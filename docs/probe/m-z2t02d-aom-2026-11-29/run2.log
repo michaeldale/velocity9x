@@ -1,0 +1,13 @@
+00:12:46 start FlipHandled=864 D3dRenderPrimitiveCalls=23717
+00:13:17 focused: fg after=Age of Mythology
+00:14:29 +26s FlipHandled=869 D3dRenderPrimitiveCalls=23729
+00:15:17 +122s FlipHandled=1097 D3dRenderPrimitiveCalls=27878
+00:16:04 +170s FlipHandled=1303 D3dRenderPrimitiveCalls=31756
+00:16:50 +213s FlipHandled=1483 D3dRenderPrimitiveCalls=35055
+00:17:41 +265s FlipHandled=1699 D3dRenderPrimitiveCalls=39127
+00:18:27 +314s FlipHandled=1907 D3dRenderPrimitiveCalls=43055
+00:19:13 +360s FlipHandled=2101 D3dRenderPrimitiveCalls=46726
+00:19:57 +405s FlipHandled=2287 D3dRenderPrimitiveCalls=50179
+00:20:45 +448s FlipHandled=2470 D3dRenderPrimitiveCalls=53570
+00:21:32 +497s FlipHandled=2649 D3dRenderPrimitiveCalls=57328
+00:21:53 end FlipHandled=2743 D3dRenderPrimitiveCalls=59242
