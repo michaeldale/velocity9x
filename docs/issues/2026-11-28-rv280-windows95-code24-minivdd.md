@@ -114,6 +114,13 @@ in the image's source. Nothing was run on Windows 95.
   Windows 95 machine and read BOOTLOG.TXT: `Dynamic init device
   V9XMINI` means the DDB version was the cause. The 486 VLB (Windows 95
   4.00.950) is the in-house machine.
+
+  Built 2026-11-29 on branch `win95-minivdd` (`bd4f9897`, GitLab only):
+  `build-active-package.ps1 -Win40Compat` for `s3` and `ati`. Both
+  packaged `V9XMINI.VXD`s carry SDK version `0400`. The s3 image built
+  without packaging differs from the default build in two bytes, the
+  version word and one LE header byte; the ati image also drops the AGP
+  ring code (17,136 bytes against 17,648). Not loaded anywhere yet.
 - The Windows 95 version (4.00.950, A, B or C): OSR2 updated the VDD.
 - The table size the Windows 95 VDD returns, logged by the mini-VDD
   before the check, on any Windows 95 machine (the 486 VLB was offline
