@@ -120,3 +120,37 @@ A first run on the owner's card through issue 36. Ask for:
 5. One Direct3D game and one fullscreen game that flips.
 
 What it shows goes here, beside the hypotheses it kills.
+
+## First run, 1.1.0 (owner's report, 2026-11-28)
+
+On issue 36 the owner ran the released 1.1.0 (`381bbe57`) `ati` package
+and attached `V9XBOOT.INI`, `V9XDDH.INI`, `V9XENG.INI`, `V9XESC.INI`,
+`V9XHW.INI`, `V9XMODES.INI`, `V9XSYNC.INI` and `V9XTRAIL.TXT` (kept by
+the session that read them, not in the repo). No `V9XDD.INI`, `V9XDDP`
+or `V9XD32` result. They report 3DMark 99 Max 4712 on the G41 (issue 34)
+and **4165** on this card, and call it low.
+
+- `V9XHW.INI`: `Adapter=AMD Radeon HD 7570 (Turks)`,
+  `EvergreenEngine=claimed`, BARs `D0000000` / `FEAE0000` (the survey's),
+  `EngineCaps=00000017`, `Direct3D=hardware-evergreen-cp`,
+  `Direct3DMode=hardware`, `ScreenShadow=on`, `GdiAcceleration=none`,
+  `ClockStatus=unavailable`.
+- `V9XBOOT.INI`: `Stage=enable-ok`, desktop 800x600x32, BAR0 mapped
+  128 MiB (`DpmiMap=08000000:ok`), `VddReserve ... vram=134217728`;
+  VBE still reports 16 MiB.
+- `V9XDDH.INI` `Stage=setinfo-callback-missing`: the known transient
+  (`dd16.c`). `V9XENG.INI` `skipped-not-nv50` is the NVIDIA probe's.
+
+What this kills: the assumptions above that could have left the row at
+tier 0 (`map-refused` from a small BAR0, a refused CP bring-up). The
+engine was claimed and Direct3D advertised in hardware.
+
+What it does not settle:
+
+- **No drawing was checked**: the owner reports a score, not pictures.
+- **The score.** No Evergreen card has a 3DMark 99 result on record to
+  set it against, and scores are recorded, not chased. One candidate,
+  not measured on Turks: the clocks. The driver has no Evergreen clock
+  path, and the Oland ([record](2026-11-18-oland-clocks-left-by-the-bios.md)),
+  the 9500 GT ([record](2026-11-28-g96-clocks-measured.md)) and the
+  HD 4600 each ran below their own tables until the driver raised them.
