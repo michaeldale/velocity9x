@@ -1,6 +1,6 @@
 # Radeon 9200 SE on Windows 95: Code 24, the mini-VDD does not start
 
-Date: 2026-11-28. Reporter: vico, VOGONS thread t=112189, reply 322
+Date: 2026-11-28, updated 2026-11-29. Reporter: vico, VOGONS thread t=112189, reply 322
 (page 17). Card: ATI Radeon 9200 SE (RV280, `1002:5964`, claimed by the
 `ati` package as an alias of the 9250 row, not validated). OS: Windows
 95, version not given. Build: `82112c9c`, the 1.0.0 release. Status:
@@ -70,10 +70,50 @@ Windows 98 VMM AGP services `_GARTReserve`, `_GARTCommit` and
 `_GARTFree`, on the Rage 128 ring path only. On Windows 95 those would
 fault when called, not stop the devnode starting.
 
+## The logged boot (2026-11-29)
+
+vico posted a logged boot (VOGONS, post 1459778, public domain;
+[BOOTLOG.TXT](../probe/vico-rv280-win95-2026-11-28/BOOTLOG.TXT)). Right
+after `CONFIGMG`'s device init:
+
+```
+[000A2E5C] Dynamic load device  v9xmini.vxd
+[000A2E5D] Dynamic load failed  v9xmini.vxd : [000A2E5D] Not a valid device  - possibly corrupt
+```
+
+There is no `Dynamic init device V9XMINI` line, so VXDLDR rejected the
+file before any of our code ran. That **kills candidate 1**: the
+dispatch-table check is in `MiniVDD_Dynamic_Init`, which never ran. The
+16-bit side then falls back to `vga.drv` (`LoadFail = DISPLAY.drv`,
+`LoadSuccess = vga.drv`), which fits `Stage=libmain` and nothing later.
+
+What in the image the Windows 95 loader refuses is not measured. Read
+from the build, the leading candidate:
+
+- **The DDB's SDK version.** `Declare_Virtual_Device` takes
+  `DDB_SDK_Version` from `DDK_VERSION`, which the 98 DDK's `VMM.INC`
+  sets to `40Ah` unless `WIN40COMPAT` (`400h`) or `WIN31COMPAT` is
+  defined. The `V9XMINI.VXD` built from the 1.1.0 tree (`-Family ati`)
+  carries `0A 04` there (DDB at file offset `1000h`, the version at
+  `1004h`). If Windows 95's loader refuses a DDB
+  newer than its VMM's 4.00, this is the cause.
+- Less likely, the other DDB field Windows 95 might not accept on a
+  dynamically loaded device: `DDB_Req_Device_Number` is `4F9Ch`
+  (`V9XMINI_DEVICE_ID`) with a PM API entry. A duplicate id would be a
+  different VXDLDR error, not "not a valid device".
+
+The `WIN40COMPAT` build was tried (assembly only, `-Family ati`, not
+committed): everything assembles except the Rage 128 AGP ring's
+`_GARTReserve`, `_GARTCommit`, `_GARTFree` and `PG_WRITECOMBINED`, which
+are Windows 98 VMM services. Those are the only Windows 98 dependencies
+in the image's source. Nothing was run on Windows 95.
+
 ## To find out
 
-- A logged boot (F8, Logged) and `C:\BOOTLOG.TXT`: whether `V9XMINI`
-  fails to load or loads and fails its init.
+- Load a `WIN40COMPAT` build (the GART path assembled out) on any
+  Windows 95 machine and read BOOTLOG.TXT: `Dynamic init device
+  V9XMINI` means the DDB version was the cause. The 486 VLB (Windows 95
+  4.00.950) is the in-house machine.
 - The Windows 95 version (4.00.950, A, B or C): OSR2 updated the VDD.
 - The table size the Windows 95 VDD returns, logged by the mini-VDD
   before the check, on any Windows 95 machine (the 486 VLB was offline
