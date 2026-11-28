@@ -1,0 +1,80 @@
+# Radeon 9200 SE on Windows 95: Code 24, the mini-VDD does not start
+
+Date: 2026-11-28. Reporter: vico, VOGONS thread t=112189, reply 322
+(page 17). Card: ATI Radeon 9200 SE (RV280, `1002:5964`, claimed by the
+`ati` package as an alias of the 9250 row, not validated). OS: Windows
+95, version not given. Build: `82112c9c`, the 1.0.0 release. Status:
+open, cause not measured. Windows 95 is not supported in 1.0 or 1.1
+(plan item B14, README "Will it run on Windows 95 or Windows Me?"); this
+record is for the release that adds it.
+
+## What is seen
+
+Device Manager shows Code 24 for the display adapter. The same card
+"works quite well" on Windows 98 SE, per the reporter. The attached
+`V9XDIAG` files
+([V9XBOOT.INI](../probe/vico-rv280-win95-2026-11-28/V9XBOOT.INI),
+[V9XSYNC.INI](../probe/vico-rv280-win95-2026-11-28/V9XSYNC.INI),
+[V9XTRAIL.TXT](../probe/vico-rv280-win95-2026-11-28/V9XTRAIL.TXT)):
+
+- `V9XBOOT.INI`: `Stage=libmain`, `DriverInitCall=1`,
+  `DriverInitResult=ok`, and nothing later. The 16-bit driver loads and
+  is never asked to enable.
+- `V9XSYNC.INI`: `Status=no-op`, `Reason=inventory-missing-or-incomplete`.
+  The mode inventory comes from the mini-VDD's VBE collection, so it was
+  never built.
+- `V9XTRAIL.TXT`: six boots, each reaching only `libmain`.
+
+## What it matches
+
+The 486 VLB Trio64 under Windows 95 4.00.950 showed exactly this in
+August: Code 24, `libmain` only, a 4-bpp desktop. Emptying
+`Display\0000\DEFAULT\minivdd` and changing nothing else cleared it
+(Problem 0, `DN_STARTED` set, `Stage=enable-ok`)
+([handover, RESULT section](../handoffs/2026-08-22-vlb-manual-select-handover.md)).
+The ati INF names `v9xmini.vxd` in `DEFAULT\minivdd` for every PCI
+model, so the same failure is the likely cause here. Not confirmed on
+the reporter's machine.
+
+## Why the 486 workaround does not apply
+
+The S3 family reads its aperture from hardware. The ati family has no
+`read_aperture` hook: the mini-VDD's 4F9Ch VBE cache is its only source
+for the framebuffer address
+([family.psd1 Build block](../../packaging/families/ati/family.psd1)).
+Without the mini-VDD, Code 24 would likely clear but the enable would
+refuse at `fail-hardware-aperture` and fall back to 4-bpp `vga.drv`, as
+in [2026-08-26](2026-08-26-ati-package-cannot-enable.md). Inferred from
+the code and that record, not run.
+
+## Candidate causes (read from source, not measured)
+
+Nobody has looked at why `v9xmini.vxd` does not start on Windows 95;
+the August handover says so too.
+
+1. **The dispatch-table size check.**
+   [loader.asm](../../src/minivdd32/loader.asm) `MiniVDD_Dynamic_Init`
+   fails init when `VDD_Get_Mini_Dispatch_Table` returns fewer than
+   `NBR_MINI_VDD_FUNCTIONS` entries. With the 98 DDK's `MINIVDD.INC`
+   that is `NBR_MINI_VDD_FUNCTIONS_40`, 49. The DDK's S3, ATI and Cirrus
+   samples make the same check. Comments in `loader.asm` mention an
+   older 40-entry table; what the Windows 95 4.00.950 and OSR2 VDDs
+   return has never been read. If it is under 49, this check is the
+   cause, and lowering it means auditing every function index the init
+   fills above the returned count.
+2. **A failure before or beside that check**, such as the loader
+   rejecting the image. Not looked at.
+
+Also seen while reading, but not a Code 24 cause: the image calls the
+Windows 98 VMM AGP services `_GARTReserve`, `_GARTCommit` and
+`_GARTFree`, on the Rage 128 ring path only. On Windows 95 those would
+fault when called, not stop the devnode starting.
+
+## To find out
+
+- A logged boot (F8, Logged) and `C:\BOOTLOG.TXT`: whether `V9XMINI`
+  fails to load or loads and fails its init.
+- The Windows 95 version (4.00.950, A, B or C): OSR2 updated the VDD.
+- The table size the Windows 95 VDD returns, logged by the mini-VDD
+  before the check, on any Windows 95 machine (the 486 VLB was offline
+  on 2026-11-28).
