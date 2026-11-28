@@ -44,6 +44,9 @@ param(
     # Advertise monitor D0-D3 from the mini-VDD; an instrument for the Stand By
     # issue, see build-minivdd-skeleton.ps1.
     [switch]$MonitorPowerTrial,
+    # Assemble the mini-VDD for Windows 95's VMM (WIN40COMPAT); a test build,
+    # see build-minivdd-skeleton.ps1 -Win40Compat.
+    [switch]$Win40Compat,
     # The caller has already run build-shared-components.ps1 with this
     # BuildId; build-all-packages.ps1 does, once for every family.
     [switch]$SkipShared
@@ -89,7 +92,8 @@ $miniVddVbeCollect = ($familyManifest.Build.MiniVddVbeCollect -ne $false)
     -DisableVbeCollect:(-not $miniVddVbeCollect) -ModeSweep:$ModeSweep `
     -VgaReturn:$VgaReturn -NoDpms:$NoDpms -NoScreenSwitch:$NoScreenSwitch `
     -ScreenSwitchTrace:$ScreenSwitchTrace -ScreenSwitchQuiet:$ScreenSwitchQuiet `
-    -VesaTrace:$VesaTrace -MonitorPowerTrial:$MonitorPowerTrial
+    -VesaTrace:$VesaTrace -MonitorPowerTrial:$MonitorPowerTrial `
+    -Win40Compat:$Win40Compat
 & (Join-Path $PSScriptRoot "build-settings.ps1") -BuildId $BuildId `
     -ModesSummary $familyManifest.Package.ModesSummary
 & (Join-Path $PSScriptRoot "build-settings-page.ps1") -BuildId $BuildId `

@@ -4624,8 +4624,18 @@ ELSE
 ENDIF
 
 ; No input. See V9XMINI_FN_R128_AGP_RING in V9XMAPI.INC.
-V9xMini_Api_R128AgpRing:
+;
+; WIN40COMPAT (the Windows 95 build) refuses: _GARTReserve, _GARTCommit and
+; _GARTFree are Windows 98 VMM services, absent from Windows 95's VMM and
+; from the 98 DDK's VMM.INC under WIN40COMPAT. A refusal is a path the
+; caller already has: the Rage 128 runs without its AGP ring.
 IFDEF V9X_R128_MMIO
+IFNDEF WIN40COMPAT
+V9X_R128_AGP_RING EQU 1
+ENDIF
+ENDIF
+V9xMini_Api_R128AgpRing:
+IFDEF V9X_R128_AGP_RING
     cmp     V9xR128RingLinear, 0
     jne     short V9xMini_Api_R128AgpRing_Have
     mov     ebx, OFFSET32 V9xR128RingBus
