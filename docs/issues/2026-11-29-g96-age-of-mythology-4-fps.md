@@ -75,6 +75,14 @@ was never run on it.
   AoM main menu shows water. Not compared against a reference frame
   from another card; likely wrong.
 
+  The reporter's own complaint is this, not a crash or the speed
+  (chat 2026-11-28, read 2026-11-29: "it did not crash", "what is
+  draws is wrong", later "its better now but water still does not
+  draw properly"; the HD 2500 drew it right). Their issue 30
+  screenshot, `aomtesthigh.png` in the evidence folder, shows the same
+  grey sea at AoM's high settings. The water is the defect to fix
+  first; the frame rate second.
+
 ## To do
 
 - Run the `nvidia-push-ring` branch on AoM's menu and compare fps and
