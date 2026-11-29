@@ -1,0 +1,10 @@
+HAL dwCaps=14000441 dwCKeyCaps=00000000 (COLORKEY no, SRCBLT no)
+surface 16x4 -> 00000000
+surface 16x4 -> 00000000
+SetColorKey -> 00000000
+Blt DDBLT_KEYSRC                     hr=00000000 wrong pixels 0 of 64  PASS
+Blt DDBLT_KEYSRCOVERRIDE             hr=00000000 wrong pixels 0 of 64  PASS
+BltFast SRCCOLORKEY                  hr=00000000 wrong pixels 0 of 64  PASS
+Blt plain copy                       hr=00000000 wrong pixels 0 of 64  PASS
+Blt KEYSRC overlapping, same surface hr=00000000 wrong pixels 0 of 15  PASS
+RESULT PASS

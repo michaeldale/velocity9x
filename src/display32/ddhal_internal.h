@@ -1006,6 +1006,11 @@ void v9x_cpu_copy_in(V9X_DDHAL_BLTDATA *data,
                      const BYTE *source_base, DWORD source_offset,
                      BYTE *destination_base, DWORD destination_offset,
                      DWORD bytes_per_pixel);
+/* The same copy skipping source pixels equal to key (DDBLT_KEYSRC). */
+void v9x_cpu_copy_keyed_in(V9X_DDHAL_BLTDATA *data,
+                           const BYTE *source_base, DWORD source_offset,
+                           BYTE *destination_base, DWORD destination_offset,
+                           DWORD bytes_per_pixel, DWORD key);
 /* Copy rows of row_bytes at offset, stepping by pitch, from one base to
  * another of the same layout. */
 void v9x_cpu_rect_copy(BYTE *destination_base, const BYTE *source_base,

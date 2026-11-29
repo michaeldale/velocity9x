@@ -2373,13 +2373,17 @@ const V9X_ENGINE32_OPS *v9x_engine32(void)
 static DWORD v9x_srccopy_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
 {
     const DWORD allowed = V9X_DDBLT_ROP | V9X_DDBLT_WAIT |
-                          V9X_DDBLT_DONOTWAIT | V9X_DDBLT_ASYNC;
+                          V9X_DDBLT_DONOTWAIT | V9X_DDBLT_ASYNC |
+                          V9X_DDBLT_KEYSRC | V9X_DDBLT_KEYSRCOVERRIDE;
     DWORD bytes_per_pixel;
     DWORD source_offset;
     DWORD destination_offset;
     int wait;
+    int keyed;
+    DWORD key = 0ul;
     const V9X_ENGINE32_OPS *ops;
     BYTE *shadow;
+    const BYTE *source_base;
 
     data->ddRVal = V9X_DD_OK;
     if ((data->dwFlags & ~allowed) != 0ul ||
@@ -2389,10 +2393,26 @@ static DWORD v9x_srccopy_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
         !v9x_depth_is_blittable(v9x_hal->fb.bits_per_pixel)) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
     }
-    /* No stretching, mirroring, colour keying or format conversion. */
+    /* No stretching, mirroring or format conversion. DDCAPS_BLTSTRETCH is
+     * not claimed, so DirectDraw emulates a stretched blit, keyed or not,
+     * and never sends one here. */
     if (data->rSrc[2] - data->rSrc[0] != data->rDest[2] - data->rDest[0] ||
         data->rSrc[3] - data->rSrc[1] != data->rDest[3] - data->rDest[1]) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
+    }
+    /*
+     * A source colour key (DDCKEYCAPS_SRCBLT is claimed; blt_key.h says
+     * why). The override key travels in bltFX; DDBLT_KEYSRC means the
+     * source surface's own, at the LCL offset measured in 2026-09-03 (the
+     * V9X_DD_SURFACE_LCL comment). No engine is asked to key: the CPU path
+     * below does it on every family.
+     */
+    keyed = (data->dwFlags &
+             (V9X_DDBLT_KEYSRC | V9X_DDBLT_KEYSRCOVERRIDE)) != 0ul;
+    if ((data->dwFlags & V9X_DDBLT_KEYSRCOVERRIDE) != 0ul) {
+        key = data->bltFX.ddckSrcColorkey.dwColorSpaceLowValue;
+    } else if (keyed) {
+        key = data->lpDDSrcSurface->ddckCKSrcBltLow;
     }
     bytes_per_pixel = v9x_hal->fb.bits_per_pixel >> 3;
     if (!v9x_copy_rect_valid(data->lpDDSrcSurface, data->rSrc,
@@ -2403,7 +2423,7 @@ static DWORD v9x_srccopy_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
     }
     wait = (data->dwFlags &
             (V9X_DDBLT_ASYNC | V9X_DDBLT_DONOTWAIT)) == 0ul;
-    ops = v9x_engine32();
+    ops = keyed ? 0 : v9x_engine32();
     if (ops != 0 && ops->validate_status()) {
         int outcome;
         int sampled;
@@ -2439,20 +2459,32 @@ static DWORD v9x_srccopy_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
 
     shadow = v9x_shadow_for(destination_offset);
     if (shadow == 0) {
-        v9x_cpu_copy(data, source_offset, destination_offset,
-                     bytes_per_pixel);
+        if (keyed) {
+            v9x_cpu_copy_keyed_in(data,
+                                  (const BYTE *)v9x_hal->fb.linear_base,
+                                  source_offset,
+                                  (BYTE *)v9x_hal->fb.linear_base,
+                                  destination_offset, bytes_per_pixel, key);
+        } else {
+            v9x_cpu_copy(data, source_offset, destination_offset,
+                         bytes_per_pixel);
+        }
         return V9X_DDHAL_DRIVER_HANDLED;
     }
     /* Into the shadow, reading a visible source from the shadow as well
      * rather than across the bus - unless an engine left that source stale
      * there - then the rectangle out to the screen. */
-    v9x_cpu_copy_in(data,
-                    v9x_shadow_for(source_offset) != 0 &&
-                    !v9x_shadow_rect_is_stale(source_offset, data->rSrc,
-                                              bytes_per_pixel) ?
-                        shadow : (const BYTE *)v9x_hal->fb.linear_base,
-                    source_offset, shadow, destination_offset,
-                    bytes_per_pixel);
+    source_base = v9x_shadow_for(source_offset) != 0 &&
+                  !v9x_shadow_rect_is_stale(source_offset, data->rSrc,
+                                            bytes_per_pixel) ?
+                      shadow : (const BYTE *)v9x_hal->fb.linear_base;
+    if (keyed) {
+        v9x_cpu_copy_keyed_in(data, source_base, source_offset, shadow,
+                              destination_offset, bytes_per_pixel, key);
+    } else {
+        v9x_cpu_copy_in(data, source_base, source_offset, shadow,
+                        destination_offset, bytes_per_pixel);
+    }
     v9x_shadow_sync_rect(shadow, 1, destination_offset, data->rDest,
                          (DWORD)data->lpDDDestSurface->lpGbl->lPitch,
                          bytes_per_pixel);
@@ -3019,7 +3051,18 @@ DWORD __stdcall DriverInit(DWORD context)
     shared->info.ddCaps.dwSize = sizeof(V9X_DDCORECAPS);
     shared->info.ddCaps.dwCaps = V9X_DDCAPS_3D | V9X_DDCAPS_GDI |
                                  V9X_DDCAPS_BLT | V9X_DDCAPS_BLTCOLORFILL |
-                                 V9X_DDCAPS_BLTDEPTHFILL;
+                                 V9X_DDCAPS_BLTDEPTHFILL |
+                                 V9X_DDCAPS_COLORKEY;
+    /*
+     * Source colour keys on blits, served on the CPU by v9x_srccopy_body
+     * for every family. Without the cap DirectDraw refused any keyed
+     * video-memory surface, and the runtime's copy of a keyed DirectX 6
+     * managed texture with it: Croc drew untextured on every family
+     * (docs\issues\2026-11-29-colour-keyed-managed-textures-never-upload.md).
+     * Destination keys and key ranges are not claimed, so DirectDraw keeps
+     * emulating those.
+     */
+    shared->info.ddCaps.dwCKeyCaps = V9X_DDCKEYCAPS_SRCBLT;
     /*
      * DDCAPS_BLTCOLORFILL on its own is inert: without DDCAPS_BLT the runtime
      * never dispatches the Blt callback at all, which is why the bounded

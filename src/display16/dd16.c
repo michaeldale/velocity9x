@@ -1140,7 +1140,7 @@ WORD FAR PASCAL V9xDdCreateDriverObject(WORD reset)
      * caps and the dwRops table it depends on are set once in DriverInit and
      * carried through by the copy above. */
     v9x_dd_info16.ddCaps.dwCaps = V9X_DDCAPS_GDI | V9X_DDCAPS_BLT |
-        V9X_DDCAPS_BLTCOLORFILL;
+        V9X_DDCAPS_BLTCOLORFILL | V9X_DDCAPS_COLORKEY;
     v9x_dd_info16.ddCaps.ddsCaps =
         V9X_DDSCAPS_OFFSCREENPLAIN | V9X_DDSCAPS_FLIP |
         V9X_DDSCAPS_PRIMARYSURFACE | V9X_DDSCAPS_COMPLEX;

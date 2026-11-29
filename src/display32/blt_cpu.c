@@ -13,6 +13,7 @@
  * flight over the same memory.
  */
 #include "ddhal_internal.h"
+#include "velocity9x/blt_key.h"
 
 /*
  * Copy one row, in the direction that keeps an overlapping copy correct.
@@ -118,6 +119,31 @@ void v9x_cpu_copy_in(V9X_DDHAL_BLTDATA *data,
                          row_bytes);
         }
     }
+}
+
+/*
+ * The source colour-keyed copy: rectangles placed as v9x_cpu_copy_in places
+ * them, the pixel loop in src\common\blt_key.c, which picks the walk order
+ * an overlapping copy within one surface needs.
+ */
+void v9x_cpu_copy_keyed_in(V9X_DDHAL_BLTDATA *data,
+                           const BYTE *source_base, DWORD source_offset,
+                           BYTE *destination_base, DWORD destination_offset,
+                           DWORD bytes_per_pixel, DWORD key)
+{
+    LONG source_pitch = data->lpDDSrcSurface->lpGbl->lPitch;
+    LONG destination_pitch = data->lpDDDestSurface->lpGbl->lPitch;
+
+    source_offset += (DWORD)data->rSrc[1] * (DWORD)source_pitch +
+                     (DWORD)data->rSrc[0] * bytes_per_pixel;
+    destination_offset += (DWORD)data->rDest[1] * (DWORD)destination_pitch +
+                          (DWORD)data->rDest[0] * bytes_per_pixel;
+    v9x_blt_key_copy(destination_base + destination_offset,
+                     destination_pitch,
+                     source_base + source_offset, source_pitch,
+                     (DWORD)(data->rSrc[2] - data->rSrc[0]),
+                     (DWORD)(data->rSrc[3] - data->rSrc[1]),
+                     bytes_per_pixel, key);
 }
 
 void v9x_cpu_rect_copy(BYTE *destination_base, const BYTE *source_base,

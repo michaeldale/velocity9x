@@ -138,6 +138,11 @@ typedef void (FAR PASCAL *V9X_DD_CODE_PTR)();
  * runtime clears a Z buffer by locking it and writing every word from the
  * CPU, once per frame. */
 #define V9X_DDCAPS_BLTDEPTHFILL      0x10000000ul
+/* DDRAW.H:1714 and 2366: the driver keys blits by a source colour key.
+ * Without them DirectDraw refuses a keyed video-memory surface
+ * (DDERR_NOCOLORKEYHW); see blt_key.h. */
+#define V9X_DDCAPS_COLORKEY          0x00400000ul
+#define V9X_DDCKEYCAPS_SRCBLT        0x00000200ul
 /* DDRAW.H:1840, a dwCaps2 bit: video-memory surfaces may be wider than the
  * primary. */
 #define V9X_DDCAPS2_WIDESURFACES     0x00001000ul
@@ -202,6 +207,10 @@ typedef void (FAR PASCAL *V9X_DD_CODE_PTR)();
  * rectangle with bltFX.dwFillDepth. */
 #define V9X_DDBLT_DEPTHFILL          0x02000000ul
 #define V9X_DDBLT_ROP                0x00020000ul
+/* DDRAW.H:2733 and 2739: key by the source surface's colour key, or by
+ * bltFX.ddckSrcColorkey. */
+#define V9X_DDBLT_KEYSRC             0x00008000ul
+#define V9X_DDBLT_KEYSRCOVERRIDE     0x00010000ul
 #define V9X_DDBLT_WAIT               0x01000000ul
 #define V9X_DDBLT_DONOTWAIT          0x08000000ul
 #define V9X_DDROP_SRCCOPY            0x00cc0020ul

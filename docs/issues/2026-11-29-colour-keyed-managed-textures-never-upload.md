@@ -4,8 +4,10 @@ Date: 2026-11-29. Reporter: vico (VOGONS t=112189), Radeon 9200 SE on
 Windows 95, Croc: Legend of the Gobbos (`CROCD3D.EXE`) with every texture
 missing. Reproduced in-house on the netbook (GMA 950, Windows 98 SE,
 DirectX 9 runtime, intel-gma from `win95-minivdd`, boot 379), so it is not
-the card, the family or Windows 95. Status: cause found by measurement;
-not fixed.
+the card, the family or Windows 95. Status: fixed on branch
+`colour-key-blits` and measured on the netbook only
+([decision](../decisions/2026-11-29-source-colour-keyed-blits.md)); not
+merged, not run on vico's card.
 
 ## What is seen
 

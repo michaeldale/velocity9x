@@ -76,6 +76,9 @@ $sources = @(
     # The flip-path frame grab's arithmetic: pure, and host-tested in
     # tests\host\test_frame_grab.c.
     "src\common\frame_grab.c",
+    # The source colour-keyed copy behind DDBLT_KEYSRC: pure, and
+    # host-tested in tests\host\test_blt_key.c.
+    "src\common\blt_key.c",
     # PE32 export-by-ordinal walk, as arithmetic over a bounded byte range:
     # pure, and host-tested in tests\host\test_pe_export.c. The HAL uses it
     # to reach KERNEL32's Win16-mutex ordinals, which GetProcAddress refuses.
