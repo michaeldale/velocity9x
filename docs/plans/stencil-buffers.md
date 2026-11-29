@@ -125,6 +125,9 @@ Each step names its gate. Host tests are written failing first.
    Gate: new V9XD32 T24 on the netbook at 16 and 32 bpp: (a) a REPLACE
    mask then an EQUAL draw lands only inside it; (b) a Z-only clear keeps
    the stencil; (c) INCR on Z fail; (d) the write mask.
+   PASSED 2026-11-29 on the netbook, boot 381, at 32 and 16 bpp, with
+   steps 4 and 6 (`docs/decisions/2026-11-29-gen3-stencil-on-the-netbook.md`).
+   Which fill served the clears, blitter or CPU, is not counted yet.
 8. **Render-interface ABI 9.** State, clear and describe gain their
    stencil fields; validation, describe and clear in the HAL follow.
    Gate: `test_r3d_validate.c`, `test_r3d_clear.c`.
