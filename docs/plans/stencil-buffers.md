@@ -113,7 +113,13 @@ Each step names its gate. Host tests are written failing first.
    step 8.
 6. **Direct3D clears.** Clear2 and DP2's clear write stencil through the
    step 3 fills; DDBLT_DEPTHFILL on a stencil surface writes depth only.
-   Gate: V9XD32 T24 part (b).
+   Gate: V9XD32 T24 part (b). Code done 2026-11-29, gate with step 7:
+   the DEPTHFILL body takes which parts to write, a stencil surface's
+   DEPTHFILL writes depth only, Clear2 (and DP2's clear, which calls it)
+   fills a D24S8 surface through `v9x_hal_depth_stencil_fill` and never
+   the whole-cell CPU clear, and the engine ops gain an optional
+   `fill_masked` (Gen3's narrows the blitter's channels; null elsewhere,
+   where `v9x_cpu_fill_masked` serves).
 7. **Gen3 draws.** The depth buffer bound when stencil is on even with
    depth off (compare ALWAYS, writes off); the builders' S5 post-pass.
    Gate: new V9XD32 T24 on the netbook at 16 and 32 bpp: (a) a REPLACE
