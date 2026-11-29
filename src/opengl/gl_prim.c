@@ -1753,6 +1753,16 @@ void v9x_gl_prim_abi_state(V9X_GL_STATE *state,
     out->scissor_top = 0ul;
     out->scissor_right = state->drawable_width;
     out->scissor_bottom = state->drawable_height;
+    /* ABI 9's stencil, off until the ICD tracks it (step 9 of
+     * docs\plans\stencil-buffers.md). */
+    out->stencil_enable = 0ul;
+    out->stencil_func = 0ul;
+    out->stencil_ref = 0ul;
+    out->stencil_fail = 0ul;
+    out->stencil_zfail = 0ul;
+    out->stencil_pass = 0ul;
+    out->stencil_mask = 0ul;
+    out->stencil_write_mask = 0ul;
 }
 
 /* A blend factor that reads the source alpha (table 4.1/4.2). */

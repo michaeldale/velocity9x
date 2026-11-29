@@ -31,6 +31,7 @@
 #include "r3d/r3d_records.h"
 #include "r3d/r3d_validate.h"
 #include "velocity9x/r3d_abi.h"
+#include "velocity9x/blt_mask.h"
 /* V9X_PCI_DEVICE_TURKS_675D, for the Evergreen renderer name. */
 #include "velocity9x/ati_mach64.h"
 #include "velocity9x/nvidia.h"
@@ -9818,6 +9819,19 @@ static DWORD v9x_r3d_describe(const V9X_R3D_ABI_DRAW *request,
     draw->shade_mode = V9X_R3D_SHADE_GOURAUD;
     draw->fog_enable = state->fog_enable != 0ul ? 1ul : 0ul;
     draw->fog_color = state->fog_color;
+    /* ABI 9: stencil only into a depth surface that has one; the zeroed
+     * draw leaves it off everywhere else. */
+    if (state->stencil_enable != 0ul && context->stencil_bits != 0ul &&
+        context->zbuffer != 0) {
+        draw->stencil.enable = 1ul;
+        draw->stencil.func = state->stencil_func;
+        draw->stencil.ref = state->stencil_ref;
+        draw->stencil.fail = state->stencil_fail;
+        draw->stencil.zfail = state->stencil_zfail;
+        draw->stencil.pass = state->stencil_pass;
+        draw->stencil.mask = state->stencil_mask;
+        draw->stencil.write_mask = state->stencil_write_mask;
+    }
     return V9X_R3D_RESULT_OK;
 }
 
@@ -10274,6 +10288,42 @@ static DWORD v9x_r3d_clear_tiled_depth(const V9X_R3D_ABI_CLEAR *request,
     return V9X_R3D_RESULT_OK;
 }
 
+/*
+ * A D24S8 depth surface's cells, `mask`'s bits set to `value`'s, over each
+ * request rectangle or the whole target with none: the CPU's masked fill
+ * (blt_mask.h), after the drain the clear has already done. INVALID where
+ * the engine's depth is tiled, which no stencil engine's is.
+ */
+static DWORD v9x_r3d_clear_stencil_cells(const V9X_R3D_ABI_CLEAR *request,
+                                         const V9X_R3D_CLEAR *clear,
+                                         DWORD value, DWORD mask)
+{
+    DWORD index;
+
+    if (v9x_d3d_depth_tiled()) {
+        return V9X_R3D_RESULT_INVALID;
+    }
+    if (request->rect_count == 0ul) {
+        v9x_blt_fill_masked32((BYTE *)clear->depth, (LONG)clear->depth_pitch,
+                              clear->width, clear->height, value, mask);
+        return V9X_R3D_RESULT_OK;
+    }
+    for (index = 0ul; index < request->rect_count; ++index) {
+        const V9X_R3D_ABI_RECT *rect = &request->rects[index];
+
+        if (rect->right <= rect->left || rect->bottom <= rect->top) {
+            continue;
+        }
+        v9x_blt_fill_masked32((BYTE *)clear->depth +
+                                  rect->top * clear->depth_pitch +
+                                  rect->left * 4ul,
+                              (LONG)clear->depth_pitch,
+                              rect->right - rect->left,
+                              rect->bottom - rect->top, value, mask);
+    }
+    return V9X_R3D_RESULT_OK;
+}
+
 static DWORD v9x_r3d_clear_body(const V9X_R3D_ABI_CLEAR *request)
 {
     const V9X_D3D_ENGINE_OPS *ops = v9x_r3d_engine();
@@ -10342,6 +10392,31 @@ static DWORD v9x_r3d_clear_body(const V9X_R3D_ABI_CLEAR *request)
     clear.write_depth = request->write_depth;
     clear.rects = (const V9X_R3D_CLEAR_RECT *)request->rects;
     clear.rect_count = request->rect_count;
+    /* ABI 9: a depth surface with a stencil has its depth and stencil
+     * written apart, each keeping the other's bits; the clear below then
+     * does the colour alone. */
+    if (v9x_r3d_context.stencil_bits != 0ul && clear.depth != 0) {
+        DWORD mask = 0ul;
+
+        if (clear.clear_depth != 0ul && clear.write_depth != 0ul) {
+            mask |= V9X_BLT_MASK_DEPTH24;
+        }
+        if (request->clear_stencil != 0ul) {
+            mask |= (request->stencil_write_mask << 24) &
+                    V9X_BLT_MASK_STENCIL8;
+        }
+        if (mask != 0ul) {
+            result = v9x_r3d_clear_stencil_cells(
+                request, &clear,
+                (clear.depth_value & V9X_BLT_MASK_DEPTH24) |
+                    (request->stencil_value << 24),
+                mask);
+            if (result != V9X_R3D_RESULT_OK) {
+                return result;
+            }
+        }
+        clear.clear_depth = 0ul;
+    }
     if (clear.clear_depth != 0ul && clear.write_depth != 0ul &&
         v9x_d3d_depth_tiled()) {
         return v9x_r3d_clear_tiled_depth(request, &clear, full_scale);
@@ -10993,6 +11068,9 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
      * stage it drives on this chip (docs\plans\hardware-tnl.md). */
     out->tnl = ops->draw_tnl != 0 && ops->tnl_available != 0 &&
                ops->tnl_available() ? 1ul : 0ul;
+    /* ABI 9: the stencil in that 32-bit cell, where there is one. */
+    out->stencil_bits = out->depth32_bits != 0ul
+                            ? ops->limits->stencil_bits : 0ul;
     return V9X_R3D_RESULT_OK;
 }
 

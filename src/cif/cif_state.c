@@ -262,6 +262,15 @@ void v9x_cif_state_map(const V9X_CIF_STATE *state, v9x_u32 width,
 
     out->recognized = V9X_TRUE;
 
+    /* ABI 9's stencil: 3D Rage has none. */
+    out->state.stencil_enable = 0ul;
+    out->state.stencil_func = 0ul;
+    out->state.stencil_ref = 0ul;
+    out->state.stencil_fail = 0ul;
+    out->state.stencil_zfail = 0ul;
+    out->state.stencil_pass = 0ul;
+    out->state.stencil_mask = 0ul;
+    out->state.stencil_write_mask = 0ul;
     out->state.depth_enable = z_mode != V9X_C3D_EZMODE_OFF ? 1ul : 0ul;
     out->state.depth_write = z_mode == V9X_C3D_EZMODE_TESTON_WRITEZ ? 1ul : 0ul;
     if (z_func > V9X_C3D_EZCMP_ALWAYS) {

@@ -1016,6 +1016,10 @@ static void V9X_GL_API v9x_gl_clear(GLbitfield mask)
     clear.write_mask = plan.write_mask;
     clear.rects = &rect;
     clear.rect_count = 1ul;
+    /* ABI 9: no stencil until the ICD has one (step 9). */
+    clear.clear_stencil = 0ul;
+    clear.stencil_value = 0ul;
+    clear.stencil_write_mask = 0ul;
 
     /*
      * Each colour buffer the draw buffer names (4.2.3 clears those), the

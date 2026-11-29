@@ -130,6 +130,8 @@ Each step names its gate. Host tests are written failing first.
    Which fill served the clears, blitter or CPU, is not counted yet.
 8. **Render-interface ABI 9.** State, clear and describe gain their
    stencil fields; validation, describe and clear in the HAL follow.
+   Done 2026-11-29 (host tests): the front ends write the new fields
+   zero, OpenGL until step 9.
    Gate: `test_r3d_validate.c`, `test_r3d_clear.c`.
 9. **OpenGL state.** `glStencilFunc`, `glStencilOp`, `glStencilMask`,
    `glClearStencil` and the clear's STENCIL_BUFFER_BIT, the queries, the
