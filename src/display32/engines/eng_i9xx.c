@@ -121,6 +121,57 @@ static int v9x_i9xx_engine_fill(V9X_DDHAL_BLTDATA *data, DWORD offset,
 }
 
 /*
+ * A D24S8 cell's depth or stencil alone (docs\plans\stencil-buffers.md,
+ * step 6): the fill with the blitter's RGB or alpha write enable only,
+ * which is how Mesa's classic i915 intel_blit.c clears either. Any other
+ * mask - an OpenGL stencil write mask of some bits - is the CPU's.
+ */
+static int v9x_i9xx_engine_fill_masked(V9X_DDHAL_BLTDATA *data, DWORD offset,
+                                       DWORD mask, int wait)
+{
+    struct v9x_i9xx_blt blt;
+    DWORD stream[V9X_I9XX_BLT_STREAM_DWORDS];
+    DWORD written = 0ul;
+    DWORD channels;
+
+    (void)wait;
+    if (mask == 0x00fffffful) {
+        channels = V9X_I9XX_BLT_WRITE_RGB;
+    } else if (mask == 0xff000000ul) {
+        channels = V9X_I9XX_BLT_WRITE_ALPHA;
+    } else {
+        return V9X_BLT_DECLINED;
+    }
+    if (!v9x_i9xx_engine_ready()) {
+        return V9X_BLT_DECLINED;
+    }
+    /* Gen4's Z is Y-tiled and its engine has no stencil to ask about. */
+    if ((v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAPS_I9XX_G4_3D) != 0ul) {
+        return V9X_BLT_DECLINED;
+    }
+
+    blt.bytes_per_pixel = 4ul;
+    blt.vram_bytes = v9x_hal->fb.vram_bytes;
+    blt.destination_base = offset;
+    blt.destination_pitch = (DWORD)data->lpDDDestSurface->lpGbl->lPitch;
+    blt.left = (DWORD)data->rDest[0];
+    blt.top = (DWORD)data->rDest[1];
+    blt.right = (DWORD)data->rDest[2];
+    blt.bottom = (DWORD)data->rDest[3];
+    blt.source_base = 0ul;
+    blt.source_pitch = 0ul;
+    blt.source_left = 0ul;
+    blt.source_top = 0ul;
+    blt.color = data->bltFX.dwFillColor;
+    if (v9x_i9xx_build_masked_fill_blt(&blt, channels, stream,
+                                       V9X_I9XX_BLT_STREAM_DWORDS,
+                                       &written) != V9X_STATUS_OK) {
+        return V9X_BLT_DECLINED;
+    }
+    return v9x_i9xx_engine_submit(stream, written, 4ul);
+}
+
+/*
  * Screen-to-screen copy. Overlapping rectangles are refused by the builder
  * and served by the CPU copy (plan decision 7): XY_SRC_COPY_BLT has no scan
  * direction, and nothing says what it does when source and destination
@@ -171,5 +222,7 @@ const V9X_ENGINE32_OPS v9x_engine32_i9xx = {
     v9x_i9xx_engine_can_blt,
     v9x_i9xx_engine_wait_idle,
     v9x_i9xx_engine_fill,
-    v9x_i9xx_engine_copy
+    v9x_i9xx_engine_copy,
+    0ul,                          /* surface_align: the core's 8 */
+    v9x_i9xx_engine_fill_masked
 };

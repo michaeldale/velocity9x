@@ -687,6 +687,21 @@ static DWORD v9x_d3d_depth_cell_stencil(const V9X_D3D_ENGINE_LIMITS *limits,
     return limits->stencil_bits;
 }
 
+/* Only the D24S8 layout: 24 bits of depth and an 8-bit stencil above it,
+ * the one masked fills (blt_mask.h) and Gen3's blitter channels cut. */
+int v9x_d3d_depth_has_stencil(const V9X_DD_SURFACE_LCL *surface)
+{
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
+
+    if (ops == 0 || ops->limits == 0 ||
+        ops->limits->depth32_bits != 24ul ||
+        ops->limits->stencil_bits != 8ul ||
+        v9x_d3d_depth_cell_bytes(ops->limits, surface) != 4ul) {
+        return 0;
+    }
+    return v9x_d3d_depth_cell_stencil(ops->limits, surface) != 0ul;
+}
+
 DWORD v9x_d3d_depth_bytes_per_pixel(const V9X_DD_SURFACE_LCL *surface)
 {
     const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
@@ -10346,7 +10361,9 @@ static DWORD v9x_r3d_clear_body(const V9X_R3D_ABI_CLEAR *request)
  * r3d clear the render interface uses, on the context's own target and Z
  * surface, after the engine has drained so nothing it still owes lands on
  * top. Rectangles are clamped to the target;
- * one that clamps to nothing is skipped. Stencil has no buffer here.
+ * one that clamps to nothing is skipped. A D24S8 surface's depth and
+ * stencil are filled apart, each keeping the other (step 6 of
+ * docs\plans\stencil-buffers.md).
  */
 static V9X_R3D_CLEAR_RECT v9x_d3d_clear2_rects[64];
 
@@ -10433,6 +10450,39 @@ DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
     }
 
     /*
+     * A D24S8 surface: depth, stencil or both through the same path, each
+     * keeping the other's bits of the cell (docs\plans\stencil-buffers.md,
+     * step 6). Never to the CPU clear below, which writes whole cells; a
+     * rectangle the path refuses fails the clear. D3DCLEAR_STENCIL on any
+     * other surface has nothing to clear and is ignored, as before.
+     */
+    if (context->stencil_bits != 0ul && context->zbuffer != 0 &&
+        (clear.clear_depth ||
+         (data->dwFlags & V9X_D3DCLEAR_STENCIL) != 0ul)) {
+        DWORD write = (clear.clear_depth ? V9X_HAL_FILL_DEPTH : 0ul) |
+                      ((data->dwFlags & V9X_D3DCLEAR_STENCIL) != 0ul
+                           ? V9X_HAL_FILL_STENCIL : 0ul);
+        DWORD r;
+
+        for (r = 0ul; r < data->dwNumRects; ++r) {
+            const V9X_D3DRECT *rect = &data->lpRects[r];
+            LONG x1 = rect->x1 < 0 ? 0 : rect->x1;
+            LONG y1 = rect->y1 < 0 ? 0 : rect->y1;
+            LONG x2 = rect->x2 > (LONG)context->width ? (LONG)context->width
+                                                      : rect->x2;
+            LONG y2 = rect->y2 > (LONG)context->height
+                          ? (LONG)context->height : rect->y2;
+
+            if (x1 < x2 && y1 < y2 &&
+                !v9x_hal_depth_stencil_fill(context->zbuffer, x1, y1, x2, y2,
+                                            depth_full_scale,
+                                            data->dwFillStencil, write)) {
+                ok = 0;
+            }
+        }
+        clear.clear_depth = 0;
+    }
+    /*
      * The Z part through the DDBLT_DEPTHFILL path, the engine's own fill,
      * which is how the DX5 runtime clears depth (a Blt). Queued behind
      * whatever the engine is still drawing, exactly as that Blt is, so it
@@ -10514,7 +10564,10 @@ DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
         }
     }
     if (!clear.clear_color && !clear.clear_depth) {
-        data->ddrval = V9X_DD_OK;
+        if (!ok) {
+            ++v9x_hal->d3d_diagnostics.dp2_clear2_refused;
+        }
+        data->ddrval = ok ? V9X_DD_OK : 0x80070057ul;
         v9x_fpu_restore(&fpu);
         return V9X_DDHAL_DRIVER_HANDLED;
     }
