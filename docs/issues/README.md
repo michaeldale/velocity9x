@@ -1,4 +1,4 @@
-﻿# Issue records
+# Issue records
 
 An issue record is a dated defect report or investigation. Its body is appended to as the investigation moves, never rewritten. The record itself is authoritative. On 2026-11-26 every open record was re-read for gate item 4 of the [1.0 plan](../plans/release-1.0.0.md), each given a "1.0 re-read" section, and the Open list split four ways: held by a 1.0 blocker, a re-run owed on the release candidate, a known issue named in the README, or moved after 1.0 to the plan's "Not in 1.0". 35 records closed in that pass; their lines say why.
 
