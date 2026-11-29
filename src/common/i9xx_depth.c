@@ -116,3 +116,56 @@ v9x_u16 v9x_i9xx_alpha_test_bits(v9x_u32 enable, v9x_u32 d3d_compare,
                 (reference << V9X_I9XX_S6_ALPHA_REF_SHIFT);
     return V9X_TRUE;
 }
+
+/* D3DSTENCILOP_*, from the DirectX headers, for the same reason as the
+ * D3DCMP values above. */
+#define V9X_I9XX_D3DSTENCILOP_KEEP     ((v9x_u32)1ul)
+#define V9X_I9XX_D3DSTENCILOP_ZERO     ((v9x_u32)2ul)
+#define V9X_I9XX_D3DSTENCILOP_REPLACE  ((v9x_u32)3ul)
+#define V9X_I9XX_D3DSTENCILOP_INCRSAT  ((v9x_u32)4ul)
+#define V9X_I9XX_D3DSTENCILOP_DECRSAT  ((v9x_u32)5ul)
+#define V9X_I9XX_D3DSTENCILOP_INVERT   ((v9x_u32)6ul)
+#define V9X_I9XX_D3DSTENCILOP_INCR     ((v9x_u32)7ul)
+#define V9X_I9XX_D3DSTENCILOP_DECR     ((v9x_u32)8ul)
+
+v9x_u16 v9x_i9xx_stencil_op(v9x_u32 d3d_op, v9x_u32 *encoded_out)
+{
+    v9x_u32 encoded;
+
+    if (encoded_out == 0) {
+        return V9X_FALSE;
+    }
+
+    /* One arm each, as for the depth function: the two tables order INVERT
+     * and the wrapping pair differently, so no arithmetic maps them. */
+    switch (d3d_op) {
+    case V9X_I9XX_D3DSTENCILOP_KEEP:
+        encoded = V9X_I9XX_STENCILOP_KEEP;
+        break;
+    case V9X_I9XX_D3DSTENCILOP_ZERO:
+        encoded = V9X_I9XX_STENCILOP_ZERO;
+        break;
+    case V9X_I9XX_D3DSTENCILOP_REPLACE:
+        encoded = V9X_I9XX_STENCILOP_REPLACE;
+        break;
+    case V9X_I9XX_D3DSTENCILOP_INCRSAT:
+        encoded = V9X_I9XX_STENCILOP_INCRSAT;
+        break;
+    case V9X_I9XX_D3DSTENCILOP_DECRSAT:
+        encoded = V9X_I9XX_STENCILOP_DECRSAT;
+        break;
+    case V9X_I9XX_D3DSTENCILOP_INVERT:
+        encoded = V9X_I9XX_STENCILOP_INVERT;
+        break;
+    case V9X_I9XX_D3DSTENCILOP_INCR:
+        encoded = V9X_I9XX_STENCILOP_INCR;
+        break;
+    case V9X_I9XX_D3DSTENCILOP_DECR:
+        encoded = V9X_I9XX_STENCILOP_DECR;
+        break;
+    default:
+        return V9X_FALSE;
+    }
+    *encoded_out = encoded;
+    return V9X_TRUE;
+}

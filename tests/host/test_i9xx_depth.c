@@ -145,6 +145,42 @@ static void test_alpha_test_bits(void)
     DEPTHCHECK(v9x_i9xx_alpha_test_bits(1ul, 5ul, 0ul, 0) == V9X_FALSE);
 }
 
+/*
+ * D3DSTENCILOP 1-8 onto Gen3's STENCILOP (Mesa intel_context.h). The two
+ * tables are in different orders: Direct3D puts INVERT sixth and the
+ * wrapping INCR and DECR last; Gen3 puts the wrapping pair before INVERT.
+ */
+static void test_stencil_ops(void)
+{
+    v9x_u32 op = 0x5a5a5a5aul;
+
+    DEPTHCHECK(v9x_i9xx_stencil_op(1ul, &op) == V9X_TRUE); /* KEEP */
+    DEPTHCHECK(op == 0ul);
+    DEPTHCHECK(v9x_i9xx_stencil_op(2ul, &op) == V9X_TRUE); /* ZERO */
+    DEPTHCHECK(op == 1ul);
+    DEPTHCHECK(v9x_i9xx_stencil_op(3ul, &op) == V9X_TRUE); /* REPLACE */
+    DEPTHCHECK(op == 2ul);
+    DEPTHCHECK(v9x_i9xx_stencil_op(4ul, &op) == V9X_TRUE); /* INCRSAT */
+    DEPTHCHECK(op == 3ul);
+    DEPTHCHECK(v9x_i9xx_stencil_op(5ul, &op) == V9X_TRUE); /* DECRSAT */
+    DEPTHCHECK(op == 4ul);
+    DEPTHCHECK(v9x_i9xx_stencil_op(6ul, &op) == V9X_TRUE); /* INVERT */
+    DEPTHCHECK(op == 7ul);
+    DEPTHCHECK(v9x_i9xx_stencil_op(7ul, &op) == V9X_TRUE); /* INCR, wraps */
+    DEPTHCHECK(op == 5ul);
+    DEPTHCHECK(v9x_i9xx_stencil_op(8ul, &op) == V9X_TRUE); /* DECR, wraps */
+    DEPTHCHECK(op == 6ul);
+
+    /* Outside the range: refused, the output left alone - not KEEP, which
+     * would quietly ignore what the application asked for. */
+    op = 0x5a5a5a5aul;
+    DEPTHCHECK(v9x_i9xx_stencil_op(0ul, &op) == V9X_FALSE);
+    DEPTHCHECK(op == 0x5a5a5a5aul);
+    DEPTHCHECK(v9x_i9xx_stencil_op(9ul, &op) == V9X_FALSE);
+    DEPTHCHECK(op == 0x5a5a5a5aul);
+    DEPTHCHECK(v9x_i9xx_stencil_op(1ul, 0) == V9X_FALSE);
+}
+
 unsigned int v9x_run_i9xx_depth_tests(void)
 {
     depth_failures = 0u;
@@ -153,6 +189,7 @@ unsigned int v9x_run_i9xx_depth_tests(void)
     test_an_unknown_function_is_refused();
     test_the_function_3dmark99_asks_for();
     test_alpha_test_bits();
+    test_stencil_ops();
 
     return depth_failures;
 }
