@@ -7478,7 +7478,7 @@ static void v9x_d3d_ps_texture(V9X_D3D_CONTEXT *context,
     /* The shader stage keeps DirectX 8's mip filter as written. */
     out->min_filter = v9x_d3d_min_filter_fold(
         stage->min_filter, v9x_d3d_ps_mip_filter_dx7(stage->mip_filter));
-    out->mag_filter = stage->mag_filter;
+    out->mag_filter = v9x_d3d_ps_mag_filter(stage->mag_filter);
     out->op = 0ul;
     out->alpha_diffuse = 0ul;
     out->address = address >= V9X_R3D_ADDRESS_WRAP &&

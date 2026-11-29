@@ -713,10 +713,29 @@ static void mip_filter_tests(void)
     CHECK(v9x_d3d_ps_mip_filter_dx7(0xfffffffful) == 3ul);
 }
 
+/*
+ * DirectX 8's MAGFILTER numbering into DirectX 5's D3DFILTER_NEAREST 1 or
+ * LINEAR 2, which every engine's sampler mapping reads. The fixed-function
+ * stages fold it so (d3d_core.c); a shader stage handed the raw value on,
+ * and ANISOTROPIC (3) read as MIPNEAREST, a filter no magnification has:
+ * the GeForce 9500 GT refused AoM's shader draws for it
+ * (docs\issues\2026-11-29-g96-age-of-mythology-4-fps.md).
+ */
+static void mag_filter_tests(void)
+{
+    CHECK(v9x_d3d_ps_mag_filter(0ul) == 1ul);
+    CHECK(v9x_d3d_ps_mag_filter(1ul) == 1ul);
+    CHECK(v9x_d3d_ps_mag_filter(2ul) == 2ul);
+    CHECK(v9x_d3d_ps_mag_filter(3ul) == 2ul);
+    CHECK(v9x_d3d_ps_mag_filter(5ul) == 2ul);
+    CHECK(v9x_d3d_ps_mag_filter(0xfffffffful) == 2ul);
+}
+
 unsigned int v9x_run_d3d_ps_tests(void)
 {
     failures = 0u;
     mip_filter_tests();
+    mag_filter_tests();
     stage_tests();
     constant_tests();
     wide_tests();

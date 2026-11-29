@@ -53,6 +53,16 @@ v9x_u32 v9x_d3d_ps_mip_filter_dx7(v9x_u32 dx8)
     return dx8 + 1ul;
 }
 
+/* D3DFILTER_NEAREST and LINEAR (d3dtypes.h), what the core's draws carry. */
+#define V9X_D3D_PS_FILTER_NEAREST 1ul
+#define V9X_D3D_PS_FILTER_LINEAR  2ul
+
+v9x_u32 v9x_d3d_ps_mag_filter(v9x_u32 dx8)
+{
+    return dx8 >= V9X_D3D_PS_TEXF_LINEAR ? V9X_D3D_PS_FILTER_LINEAR
+                                         : V9X_D3D_PS_FILTER_NEAREST;
+}
+
 int v9x_d3d_ps_stage_state(V9X_D3D_PS_STAGE *stage, v9x_u32 state,
                            v9x_u32 value)
 {
