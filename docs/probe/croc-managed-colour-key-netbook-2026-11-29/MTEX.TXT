@@ -1,0 +1,18 @@
+"C:\V9XDIAG\MTEX.EXE" /n:1 -> textures 1 of 1, edge 64, 565, DP, z=0 tss=0 flags=0 early=0 lock=0 frames=1, failed calls 0
+"C:\V9XDIAG\MTEX.EXE" /n:1 /dip /fl -> textures 1 of 1, edge 64, 565, DIP, z=0 tss=0 flags=1 early=0 lock=0 frames=1, failed calls 0
+"C:\V9XDIAG\MTEX.EXE" /n:50 /s:32 -> textures 50 of 50, edge 32, 565, DP, z=0 tss=0 flags=0 early=0 lock=0 frames=1, failed calls 0
+"C:\V9XDIAG\MTEX.EXE" /n:50 /s:32 /dip /z /tss /fl -> textures 50 of 50, edge 32, 565, DIP, z=1 tss=1 flags=1 early=0 lock=0 frames=1, failed calls 0
+"C:\V9XDIAG\MTEX.EXE" /n:1 /early -> textures 1 of 1, edge 64, 565, DP, z=0 tss=0 flags=0 early=1 lock=0 frames=1, failed calls 0
+"C:\V9XDIAG\MTEX.EXE" /n:20 /s:32 /f4 -> textures 20 of 20, edge 32, 4444, DP, z=0 tss=0 flags=0 early=0 lock=0 frames=1, failed calls 0
+"C:\V9XDIAG\MTEX.EXE" /n:20 /s:32 /lock -> textures 20 of 20, edge 32, 565, DP, z=0 tss=0 flags=0 early=0 lock=1 frames=1, failed calls 0
+"C:\V9XDIAG\MTEX.EXE" /n:20 /s:32 /fr:5 -> textures 20 of 20, edge 32, 565, DP, z=0 tss=0 flags=0 early=0 lock=0 frames=5, failed calls 0
+"C:\V9XDIAG\MTEX.EXE" /n:20 /s:1 -> textures 20 of 20, edge 1, 565, DP, z=0 tss=0 flags=0 early=0 lock=0 frames=1, failed calls 0
+"C:\V9XDIAG\MTEX.EXE" /n:700 /s:32 /dip /fl -> textures 700 of 700, edge 32, 565, DIP, z=0 tss=0 flags=1 early=0 lock=0 frames=1, failed calls 0
+"C:\V9XDIAG\MTEX.EXE" /n:20 /s:32 /two -> textures 20 of 20, edge 32, 565, DP, z=0 tss=0 flags=0 early=0 lock=0 frames=1, failed calls 0
+"C:\V9XDIAG\MTEX.EXE" /n:20 /s:32 /rel1 -> textures 20 of 20, edge 32, 565, DP, z=0 tss=0 flags=0 early=0 lock=0 frames=1, failed calls 0
+"C:\V9XDIAG\MTEX.EXE" /n:20 /s:32 /two /rel1 -> textures 20 of 20, edge 32, 565, DP, z=0 tss=0 flags=0 early=0 lock=0 frames=1, failed calls 0
+"C:\V9XDIAG\MTEX.EXE" /n:20 /s:32 /ck -> textures 20 of 20, edge 32, 565, DP, z=0 tss=0 flags=0 early=0 lock=0 frames=1, failed calls 0
+"C:\V9XDIAG\MTEX.EXE" /n:20 /s:32 /ck /dip /fl /z /tss -> textures 20 of 20, edge 32, 565, DIP, z=1 tss=1 flags=1 early=0 lock=0 frames=1, failed calls 0
+vidmem keyed texture (DDSD_CKSRCBLT) -> 887600DC
+vidmem texture, no key -> 00000000
+"C:\V9XDIAG\MTEX.EXE" /n:0 /vk -> textures 0 of 0, edge 64, 565, DP, z=0 tss=0 flags=0 early=0 lock=0 frames=1, failed calls 0
