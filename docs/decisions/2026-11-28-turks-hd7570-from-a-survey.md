@@ -125,8 +125,8 @@ What it shows goes here, beside the hypotheses it kills.
 
 On issue 36 the owner ran the released 1.1.0 (`381bbe57`) `ati` package
 and attached `V9XBOOT.INI`, `V9XDDH.INI`, `V9XENG.INI`, `V9XESC.INI`,
-`V9XHW.INI`, `V9XMODES.INI`, `V9XSYNC.INI` and `V9XTRAIL.TXT` (kept by
-the session that read them, not in the repo). No `V9XDD.INI`, `V9XDDP`
+`V9XHW.INI`, `V9XMODES.INI`, `V9XSYNC.INI` and `V9XTRAIL.TXT`
+([../probe/github-36-turks-hd7570-1.1.0-2026-11-28/](../probe/github-36-turks-hd7570-1.1.0-2026-11-28/)). No `V9XDD.INI`, `V9XDDP`
 or `V9XD32` result. They report 3DMark 99 Max 4712 on the G41 (issue 34)
 and **4165** on this card, and call it low.
 

@@ -101,7 +101,9 @@ DirectX 5's numbering, where 3 is `MIPNEAREST`. `v9x_d3d_nv50_filter`
 refuses a mip filter for magnification, and any value outside 1-6 (NONE
 included). Haswell's sampler mapping (`v9x_d3d_hsw_filter`) refuses
 nothing and reads 3 as nearest, which fits the HD 2500 drawing the sea.
-AoM calls CREATEPIXELSHADER and SETPIXELSHADER (`V9XD7.LOG`), so it does
+AoM calls CREATEPIXELSHADER and SETPIXELSHADER (`V9XD7.LOG`; the
+owner's own copy, from their run, is `V9XD7-owner.LOG` in the evidence
+folder, with their 1.1.0 3DMark and Monster Truck Madness 2 screenshots), so it does
 draw through shaders; that the sea is the refused draws, and which
 MAGFILTER value it sets, is **not measured**. `V9XPS.LOG` on the guest
 (1.28 MB, written during run 1) was not pulled and may say.

@@ -31,8 +31,8 @@ write-combining, the backend's id list, both comparisons in
 ## First run, 1.1.0 (owner's report, 2026-11-28)
 
 On issue 34 the owner ran the released 1.1.0 (`381bbe57`) `intel-gma`
-package and attached `V9XBOOT.INI` and `V9XHW.INI` (kept by the session
-that read them, not in the repo). Their words: "Seems to work fine";
+package and attached `V9XBOOT.INI` and `V9XHW.INI`
+([../probe/github-34-g41-1.1.0-2026-11-28/](../probe/github-34-g41-1.1.0-2026-11-28/)). Their words: "Seems to work fine";
 3DMark 99 Max scored 4712; its first test "appeared to be capped at
 60FPS despite having VSYNC disabled".
 
