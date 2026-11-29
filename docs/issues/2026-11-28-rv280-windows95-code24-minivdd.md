@@ -156,12 +156,29 @@ Two new reports from that build, neither investigated:
   no IRQ (no `VPICD_Virtualize_IRQ` in `src/minivdd32`), so a shared
   interrupt is not an obvious path; nothing measured.
 
+  vico's answer (2026-11-29): on Windows 98 SE with NUSB and
+  Velocity9x the freeze does not happen; NUSB does not exist for
+  Windows 95. So the freeze is Windows 95 only, with a USB stack not
+  yet named. Whether it happens there on Standard VGA is still not
+  known.
+
+## One build, not a Windows 95 build (2026-11-29)
+
+Decided against separate Windows 95 packages. On `win95-minivdd`
+(`5a2fc86e`) `loader.asm` defines `DDK_VERSION` as `400h` ahead of
+`VMM.INC` in every build, and the `-Win40Compat` switch is gone.
+Unlike `WIN40COMPAT`, that keeps the Windows 98 VMM declarations, so
+the Rage 128 AGP ring stays in the image; its entry now asks
+`Get_VMM_Version` and refuses below `040Ah`, before any GART call.
+`run-checks` passes on the branch merged with main; all eight
+families' packaged `V9XMINI.VXD` carry SDK `0400`, device `4F9Ch`
+(DDB at `1000h`, intel-gma's at `1800h`). Not booted on Windows 95 or
+Windows 98 yet.
+
 ## Still open
 
-- Merge `win95-minivdd`: the release that adds Windows 95 (B14) needs
-  a decision on whether Windows 95 packages are separate
-  `-Win40Compat` builds or the default build drops to `400h` (which
-  takes the Rage 128 AGP ring out of the Windows 98 build too).
+- Boot the single build on Windows 98 (one machine per family) and on
+  Windows 95 before merging `win95-minivdd`.
 - The 486 VLB s3 run of the same build.
 - The Windows 95 version (4.00.950, A, B or C): OSR2 updated the VDD.
 - The table size the Windows 95 VDD returns, logged by the mini-VDD
