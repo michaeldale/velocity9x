@@ -71,6 +71,13 @@ typedef struct v9x_gl_attrib_record {
     GLboolean depth_mask;
     /* STENCIL_BUFFER_BIT */
     GLint clear_stencil;
+    GLenum stencil_func;
+    GLint stencil_ref;
+    GLuint stencil_value_mask;
+    GLenum stencil_fail;
+    GLenum stencil_zfail;
+    GLenum stencil_zpass;
+    GLuint stencil_write_mask;
     /* VIEWPORT_BIT */
     GLint viewport[4];
     GLdouble depth_near;

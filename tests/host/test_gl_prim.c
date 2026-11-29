@@ -415,6 +415,58 @@ static void test_errors_and_abi_state(void)
     PCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
 }
 
+/*
+ * The stencil as the interface takes it (docs\plans\stencil-buffers.md,
+ * step 9): only with STENCIL_TEST on and a stencil buffer; the function in
+ * D3D's numbers; GL 1.1's INCR and DECR saturate (4.1.4), so INCRSAT and
+ * DECRSAT; the reference clamped and the masks cut to the buffer's bits.
+ */
+static void test_abi_stencil(void)
+{
+    V9X_GL_STATE s;
+    V9X_GL_PIPELINE p;
+    V9X_R3D_ABI_STATE a;
+
+    scene(&s, &p);
+    v9x_gl_state_enable(&s, 0x0B90u, 1);         /* STENCIL_TEST */
+    v9x_gl_state_stencil_func(&s, 0x0202u, 1, 0xffffffffu);  /* EQUAL */
+    v9x_gl_state_stencil_op(&s, V9X_GL_KEEP, V9X_GL_INCR, V9X_GL_REPLACE);
+
+    /* No stencil buffer: off whatever the enable says. */
+    v9x_gl_prim_abi_state(&s, &p, &a);
+    PCHECK(a.stencil_enable == 0ul && a.stencil_write_mask == 0ul);
+
+    v9x_gl_state_stencil_bits(&s, 8ul);
+    v9x_gl_prim_abi_state(&s, &p, &a);
+    PCHECK(a.stencil_enable == 1ul);
+    PCHECK(a.stencil_func == 3ul);              /* EQUAL */
+    PCHECK(a.stencil_ref == 1ul);
+    PCHECK(a.stencil_fail == V9X_R3D_ABI_STENCILOP_KEEP);
+    PCHECK(a.stencil_zfail == V9X_R3D_ABI_STENCILOP_INCRSAT);
+    PCHECK(a.stencil_pass == V9X_R3D_ABI_STENCILOP_REPLACE);
+    PCHECK(a.stencil_mask == 0xfful && a.stencil_write_mask == 0xfful);
+
+    v9x_gl_state_stencil_op(&s, V9X_GL_STENCIL_ZERO, V9X_GL_DECR,
+                            V9X_GL_INVERT);
+    v9x_gl_state_stencil_func(&s, V9X_GL_STENCIL_ALWAYS, 300, 0x0fu);
+    v9x_gl_state_stencil_mask(&s, 0x1f0u);
+    v9x_gl_prim_abi_state(&s, &p, &a);
+    PCHECK(a.stencil_fail == V9X_R3D_ABI_STENCILOP_ZERO);
+    PCHECK(a.stencil_zfail == V9X_R3D_ABI_STENCILOP_DECRSAT);
+    PCHECK(a.stencil_pass == V9X_R3D_ABI_STENCILOP_INVERT);
+    PCHECK(a.stencil_func == 8ul && a.stencil_ref == 0xfful);
+    PCHECK(a.stencil_mask == 0x0ful && a.stencil_write_mask == 0xf0ul);
+    v9x_gl_state_stencil_func(&s, V9X_GL_STENCIL_ALWAYS, -4, 0x0fu);
+    v9x_gl_prim_abi_state(&s, &p, &a);
+    PCHECK(a.stencil_ref == 0ul);
+
+    /* Disabled: nothing tested and nothing written (4.1.4). */
+    v9x_gl_state_enable(&s, 0x0B90u, 0);
+    v9x_gl_prim_abi_state(&s, &p, &a);
+    PCHECK(a.stencil_enable == 0ul && a.stencil_write_mask == 0ul);
+    PCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+}
+
 /* A float's sign bit, read through its bytes (-0.0 compares equal to 0). */
 static int sign_set(float value)
 {
@@ -2323,6 +2375,7 @@ unsigned int v9x_run_gl_prim_tests(void)
     test_clipping();
     test_depth_range_and_batches();
     test_errors_and_abi_state();
+    test_abi_stencil();
     test_fragment_alpha_used();
     test_clipped_vertices_stay_inside();
     test_same_draw();

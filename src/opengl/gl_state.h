@@ -40,6 +40,16 @@
 #define V9X_GL_DEPTH_BUFFER_BIT   0x00000100u
 #define V9X_GL_ACCUM_BUFFER_BIT   0x00000200u
 #define V9X_GL_STENCIL_BUFFER_BIT 0x00000400u
+/* glStencilFunc's range (NEVER to ALWAYS, the depth test's enums) and
+ * glStencilOp's six ops. ZERO is the GL_ZERO token. */
+#define V9X_GL_STENCIL_NEVER  0x0200u
+#define V9X_GL_STENCIL_ALWAYS 0x0207u
+#define V9X_GL_STENCIL_ZERO   0x0000u
+#define V9X_GL_KEEP           0x1E00u
+#define V9X_GL_REPLACE        0x1E01u
+#define V9X_GL_INCR           0x1E02u
+#define V9X_GL_DECR           0x1E03u
+#define V9X_GL_INVERT         0x150Au
 #define V9X_GL_VIEWPORT_BIT        0x00000800u
 #define V9X_GL_TRANSFORM_BIT       0x00001000u
 #define V9X_GL_ENABLE_BIT          0x00002000u
@@ -105,9 +115,24 @@ typedef struct v9x_gl_state {
      * there is no colour-index pixel format for them to act on. */
     GLuint index_mask;
     GLfloat clear_index;
-    /* glClearStencil (4.2.3), held: no pixel format has a stencil buffer
-     * for a clear to write. */
+    /* glClearStencil (4.2.3), written by a clear only where the pixel
+     * format has a stencil buffer. */
     GLint clear_stencil;
+    /*
+     * The stencil test and write mask (4.1.4, 4.2.2; docs\plans\
+     * stencil-buffers.md step 9): glStencilFunc's function, reference and
+     * value mask, glStencilOp's three ops as GL enums, glStencilMask. The
+     * buffer's bits are stencil_bits: 8 for the D24S8 pixel format, 0 for
+     * every other, and then the test passes and nothing is written.
+     */
+    GLenum stencil_func;
+    GLint stencil_ref;
+    GLuint stencil_value_mask;
+    GLenum stencil_fail;
+    GLenum stencil_zfail;
+    GLenum stencil_zpass;
+    GLuint stencil_write_mask;
+    v9x_u32 stencil_bits;
     /* The attribute stacks' depths (gl_attrib.c), here for the queries. */
     v9x_u32 attrib_depth;
     v9x_u32 client_attrib_depth;
@@ -145,6 +170,11 @@ typedef struct v9x_gl_clear_plan {
     v9x_u32 rect_top;
     v9x_u32 rect_right;
     v9x_u32 rect_bottom;
+    /* The stencil part, with a stencil buffer only: the value and the
+     * write mask as the buffer's bits hold them. */
+    v9x_u32 clear_stencil;
+    v9x_u32 stencil_value;
+    v9x_u32 stencil_write_mask;
 } V9X_GL_CLEAR_PLAN;
 
 /* The initial state of a new context (2.x and the state tables): clear
@@ -187,8 +217,8 @@ GLboolean v9x_gl_state_cap(const V9X_GL_STATE *state, GLenum cap);
 /*
  * glClear(mask): non-zero when there is work, with `plan` describing it;
  * zero when the command was an error (recorded) or has nothing to write.
- * The stencil and accumulation bits are legal and do nothing: no pixel
- * format this ICD offers has either buffer (4.2.3).
+ * The accumulation bit is legal and does nothing, no pixel format having
+ * that buffer; the stencil bit likewise without stencil_bits (4.2.3).
  */
 int v9x_gl_state_clear(V9X_GL_STATE *state, GLbitfield mask,
                        int has_depth, V9X_GL_CLEAR_PLAN *plan);
@@ -242,6 +272,16 @@ void v9x_gl_state_index_mask(V9X_GL_STATE *state, GLuint mask);
 void v9x_gl_state_clear_index(V9X_GL_STATE *state, GLfloat index);
 /* Initially 0. INVALID_OPERATION inside Begin/End. */
 void v9x_gl_state_clear_stencil(V9X_GL_STATE *state, GLint s);
+/* glStencilFunc, glStencilOp and glStencilMask (4.1.4, 4.2.2):
+ * INVALID_ENUM for a function or op GL 1.1 does not name, nothing set;
+ * INVALID_OPERATION between glBegin and glEnd. */
+void v9x_gl_state_stencil_func(V9X_GL_STATE *state, GLenum func, GLint ref,
+                               GLuint mask);
+void v9x_gl_state_stencil_op(V9X_GL_STATE *state, GLenum fail, GLenum zfail,
+                             GLenum zpass);
+void v9x_gl_state_stencil_mask(V9X_GL_STATE *state, GLuint mask);
+/* The drawable's stencil bits, from its pixel format: 8 or 0. */
+void v9x_gl_state_stencil_bits(V9X_GL_STATE *state, v9x_u32 bits);
 
 /*
  * For glPopAttrib: every capability in an attribute group `mask` names

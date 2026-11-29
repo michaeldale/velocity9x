@@ -135,7 +135,10 @@ Each step names its gate. Host tests are written failing first.
    Gate: `test_r3d_validate.c`, `test_r3d_clear.c`.
 9. **OpenGL state.** `glStencilFunc`, `glStencilOp`, `glStencilMask`,
    `glClearStencil` and the clear's STENCIL_BUFFER_BIT, the queries, the
-   attribute stack, display lists. Gate: the GL host tests.
+   attribute stack, display lists. Gate: the GL host tests. Done
+   2026-11-29: GL 1.1's INCR and DECR clamp, so they go as INCRSAT and
+   DECRSAT; nothing reaches the engine until a pixel format sets
+   `stencil_bits`.
 10. **OpenGL pixel format 3, D24S8.** Offered only where the engine has
     stencil. Gate: V9XGLP lists it, ChoosePixelFormat with a stencil
     request picks it (and with stencil plus accumulation, whichever it

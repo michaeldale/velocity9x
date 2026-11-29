@@ -990,6 +990,7 @@ static void V9X_GL_API v9x_gl_clear(GLbitfield mask)
     unsigned int targets;
     unsigned int pass;
     v9x_u32 depth_pending;
+    v9x_u32 stencil_pending;
 
     if (context == 0 || iface == 0) {
         return;
@@ -1016,10 +1017,11 @@ static void V9X_GL_API v9x_gl_clear(GLbitfield mask)
     clear.write_mask = plan.write_mask;
     clear.rects = &rect;
     clear.rect_count = 1ul;
-    /* ABI 9: no stencil until the ICD has one (step 9). */
+    /* ABI 9: the stencil's value and write mask, as the buffer's bits hold
+     * them (v9x_gl_state_clear). */
     clear.clear_stencil = 0ul;
-    clear.stencil_value = 0ul;
-    clear.stencil_write_mask = 0ul;
+    clear.stencil_value = plan.stencil_value;
+    clear.stencil_write_mask = plan.stencil_write_mask;
 
     /*
      * Each colour buffer the draw buffer names (4.2.3 clears those), the
@@ -1029,12 +1031,15 @@ static void V9X_GL_API v9x_gl_clear(GLbitfield mask)
      */
     targets = v9x_gl_state_draw_targets(&context->state);
     depth_pending = plan.clear_depth;
+    /* The stencil lives in the depth buffer's cells and goes with it. */
+    stencil_pending = plan.clear_stencil;
     for (pass = 0u; pass < 2u; ++pass) {
         unsigned int which = pass == 0u ? V9X_GL_DRAW_BACK
                                         : V9X_GL_DRAW_FRONT;
         int colour = (targets & which) != 0u && plan.clear_color != 0ul;
 
-        if (!colour && !(pass == 1u && depth_pending != 0ul)) {
+        if (!colour && !(pass == 1u && (depth_pending != 0ul ||
+                                        stencil_pending != 0ul))) {
             continue;
         }
         clear.generation = description->generation;
@@ -1045,11 +1050,13 @@ static void V9X_GL_API v9x_gl_clear(GLbitfield mask)
         clear.clear_color = colour ? 1ul : 0ul;
         clear.clear_depth = depth_pending;
         clear.write_depth = depth_pending;
+        clear.clear_stencil = stencil_pending;
         if (clear.target.surface == 0) {
             v9x_gl_state_error(&context->state, V9X_GL_OUT_OF_MEMORY);
             continue;
         }
-        if (clear.clear_color == 0ul && clear.clear_depth == 0ul) {
+        if (clear.clear_color == 0ul && clear.clear_depth == 0ul &&
+            clear.clear_stencil == 0ul) {
             continue;
         }
         result = iface->clear(&clear);
@@ -1091,6 +1098,7 @@ static void V9X_GL_API v9x_gl_clear(GLbitfield mask)
             continue;
         }
         depth_pending = 0ul;
+        stencil_pending = 0ul;
         if (colour && which == V9X_GL_DRAW_FRONT) {
             v9x_gl_drawable_show_front(drawable);
         }
@@ -5228,6 +5236,28 @@ static void V9X_GL_API v9x_gl_clear_stencil(GLint s)
     V9X_GL_WITH_CONTEXT(v9x_gl_state_clear_stencil(&context_->state, s));
 }
 
+/* The stencil test (docs\plans\stencil-buffers.md, step 9). Like the
+ * depth mask, state only: a batch whose state changed is drawn before
+ * the next primitive joins it (v9x_gl_prim_same_draw). */
+static void V9X_GL_API v9x_gl_stencil_func(GLenum func, GLint ref,
+                                           GLuint mask)
+{
+    V9X_GL_WITH_CONTEXT(v9x_gl_state_stencil_func(&context_->state, func,
+                                                  ref, mask));
+}
+
+static void V9X_GL_API v9x_gl_stencil_op(GLenum fail, GLenum zfail,
+                                         GLenum zpass)
+{
+    V9X_GL_WITH_CONTEXT(v9x_gl_state_stencil_op(&context_->state, fail,
+                                                zfail, zpass));
+}
+
+static void V9X_GL_API v9x_gl_stencil_mask(GLuint mask)
+{
+    V9X_GL_WITH_CONTEXT(v9x_gl_state_stencil_mask(&context_->state, mask));
+}
+
 static void V9X_GL_API v9x_gl_hint(GLenum target, GLenum mode)
 {
     V9X_GL_WITH_CONTEXT(v9x_gl_state_hint(&context_->state, target, mode));
@@ -5527,6 +5557,9 @@ static void v9x_gl_install_overrides(void)
     V9X_GL_OVERRIDE(glGetTexEnvfv, v9x_gl_get_tex_envfv);
     V9X_GL_OVERRIDE(glGetTexEnviv, v9x_gl_get_tex_enviv);
     V9X_GL_OVERRIDE(glClearStencil, v9x_gl_clear_stencil);
+    V9X_GL_OVERRIDE(glStencilFunc, v9x_gl_stencil_func);
+    V9X_GL_OVERRIDE(glStencilOp, v9x_gl_stencil_op);
+    V9X_GL_OVERRIDE(glStencilMask, v9x_gl_stencil_mask);
     V9X_GL_OVERRIDE(glShadeModel, v9x_gl_shade_model);
     V9X_GL_OVERRIDE(glCullFace, v9x_gl_cull_face);
     V9X_GL_OVERRIDE(glFrontFace, v9x_gl_front_face);

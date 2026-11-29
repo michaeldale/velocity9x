@@ -168,6 +168,9 @@ static void test_all_attrib_bits(void)
     v9x_gl_prim_fog(&s, &p, V9X_GL_FOG_COLOR, fog, 1);
     v9x_gl_state_clear_depth(&s, 0.5);
     v9x_gl_state_clear_stencil(&s, 7);
+    v9x_gl_state_stencil_func(&s, 0x0202u, 1, 0x0fu);
+    v9x_gl_state_stencil_op(&s, 0x1E01u, 0x1E02u, 0x150Au);
+    v9x_gl_state_stencil_mask(&s, 0x3cu);
     v9x_gl_state_viewport(&s, 10, 20, 30, 40);
     v9x_gl_prim_depth_range(&s, &p, 0.25, 0.75);
     v9x_gl_state_matrix_mode(&s, V9X_GL_PROJECTION);
@@ -189,6 +192,12 @@ static void test_all_attrib_bits(void)
     ACHECK(p.shade_model == V9X_GL_SMOOTH);
     ACHECK(p.fog_mode == V9X_GL_EXP && p.fog_color[0] == 0.0f);
     ACHECK(s.clear_depth == 1.0 && s.clear_stencil == 0);
+    /* STENCIL_BUFFER_BIT carries the test's state too (table 6.15). */
+    ACHECK(s.stencil_func == 0x0207u && s.stencil_ref == 0 &&
+           s.stencil_value_mask == 0xFFFFFFFFul);
+    ACHECK(s.stencil_fail == 0x1E00u && s.stencil_zfail == 0x1E00u &&
+           s.stencil_zpass == 0x1E00u);
+    ACHECK(s.stencil_write_mask == 0xFFFFFFFFul);
     ACHECK(s.viewport[0] == 0 && s.viewport[2] == 320 &&
            s.viewport[3] == 200);
     ACHECK(p.depth_near == 0.0 && p.depth_far == 1.0);

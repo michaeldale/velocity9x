@@ -188,6 +188,16 @@ void v9x_gl_state_init(V9X_GL_STATE *state)
     state->index_mask = 0xFFFFFFFFul;
     state->clear_index = 0.0f;
     state->clear_stencil = 0;
+    /* The stencil defaults (table 6.15): ALWAYS, reference 0, all mask
+     * bits, KEEP for every op; no buffer until a pixel format has one. */
+    state->stencil_func = V9X_GL_STENCIL_ALWAYS;
+    state->stencil_ref = 0;
+    state->stencil_value_mask = 0xFFFFFFFFul;
+    state->stencil_fail = V9X_GL_KEEP;
+    state->stencil_zfail = V9X_GL_KEEP;
+    state->stencil_zpass = V9X_GL_KEEP;
+    state->stencil_write_mask = 0xFFFFFFFFul;
+    state->stencil_bits = 0ul;
     state->attrib_depth = 0ul;
     state->client_attrib_depth = 0ul;
 }
@@ -324,6 +334,58 @@ void v9x_gl_state_clear_stencil(V9X_GL_STATE *state, GLint s)
         return;
     }
     state->clear_stencil = s;
+}
+
+/* KEEP, ZERO, REPLACE, INCR, DECR and INVERT: GL 1.1's six (4.1.4). */
+static int v9x_gl_stencil_op_valid(GLenum op)
+{
+    return op == V9X_GL_KEEP || op == V9X_GL_STENCIL_ZERO ||
+           op == V9X_GL_REPLACE ||
+           op == V9X_GL_INCR || op == V9X_GL_DECR || op == V9X_GL_INVERT;
+}
+
+void v9x_gl_state_stencil_func(V9X_GL_STATE *state, GLenum func, GLint ref,
+                               GLuint mask)
+{
+    if (!v9x_gl_outside_begin(state)) {
+        return;
+    }
+    if (func < V9X_GL_STENCIL_NEVER || func > V9X_GL_STENCIL_ALWAYS) {
+        v9x_gl_state_error(state, V9X_GL_INVALID_ENUM);
+        return;
+    }
+    state->stencil_func = func;
+    state->stencil_ref = ref;
+    state->stencil_value_mask = mask;
+}
+
+void v9x_gl_state_stencil_op(V9X_GL_STATE *state, GLenum fail, GLenum zfail,
+                             GLenum zpass)
+{
+    if (!v9x_gl_outside_begin(state)) {
+        return;
+    }
+    if (!v9x_gl_stencil_op_valid(fail) || !v9x_gl_stencil_op_valid(zfail) ||
+        !v9x_gl_stencil_op_valid(zpass)) {
+        v9x_gl_state_error(state, V9X_GL_INVALID_ENUM);
+        return;
+    }
+    state->stencil_fail = fail;
+    state->stencil_zfail = zfail;
+    state->stencil_zpass = zpass;
+}
+
+void v9x_gl_state_stencil_mask(V9X_GL_STATE *state, GLuint mask)
+{
+    if (!v9x_gl_outside_begin(state)) {
+        return;
+    }
+    state->stencil_write_mask = mask;
+}
+
+void v9x_gl_state_stencil_bits(V9X_GL_STATE *state, v9x_u32 bits)
+{
+    state->stencil_bits = bits;
 }
 
 void v9x_gl_state_restore_caps(V9X_GL_STATE *state, const GLboolean *saved,
@@ -563,7 +625,22 @@ int v9x_gl_state_clear(V9X_GL_STATE *state, GLbitfield mask,
                         plan->write_mask != 0ul ? 1ul : 0ul;
     plan->clear_depth = (mask & V9X_GL_DEPTH_BUFFER_BIT) != 0u &&
                         has_depth && state->depth_mask ? 1ul : 0ul;
-    if (plan->clear_color == 0ul && plan->clear_depth == 0ul) {
+    /* The stencil, where the pixel format has one: the clear value and the
+     * write mask cut to the buffer's bits (4.2.3, 4.2.2); a mask with none
+     * of them writes nothing. */
+    plan->clear_stencil = 0ul;
+    plan->stencil_value = 0ul;
+    plan->stencil_write_mask = 0ul;
+    if ((mask & V9X_GL_STENCIL_BUFFER_BIT) != 0u && has_depth &&
+        state->stencil_bits != 0ul && state->stencil_bits < 32ul) {
+        v9x_u32 bits = (1ul << state->stencil_bits) - 1ul;
+
+        plan->stencil_write_mask = (v9x_u32)state->stencil_write_mask & bits;
+        plan->stencil_value = (v9x_u32)state->clear_stencil & bits;
+        plan->clear_stencil = plan->stencil_write_mask != 0ul ? 1ul : 0ul;
+    }
+    if (plan->clear_color == 0ul && plan->clear_depth == 0ul &&
+        plan->clear_stencil == 0ul) {
         return 0;
     }
 
