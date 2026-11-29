@@ -2104,6 +2104,12 @@ static int v9x_d3d_i9xx_bind_depth_surface(const V9X_R3D_DRAW *draw,
 {
     DWORD address = 0ul;
     DWORD compare = 0ul;
+    /* A stencil test with the depth test off still needs the buffer
+     * bound, stencil being its top byte: bound with ALWAYS and no depth
+     * writes, which tests and changes no depth (docs\plans\
+     * stencil-buffers.md, step 7). */
+    int stencil_only = draw->depth_enable == 0ul &&
+                       draw->stencil.enable != 0ul;
 
     *offset_out = 0ul;
     *pitch_out = 0ul;
@@ -2115,7 +2121,8 @@ static int v9x_d3d_i9xx_bind_depth_surface(const V9X_R3D_DRAW *draw,
      */
     *compare_out = V9X_I9XX_COMPAREFUNC_LESS;
 
-    if (draw->depth.offset == 0ul || draw->depth_enable == 0ul) {
+    if (draw->depth.offset == 0ul ||
+        (draw->depth_enable == 0ul && !stencil_only)) {
         return 0;
     }
     /*
@@ -2134,7 +2141,10 @@ static int v9x_d3d_i9xx_bind_depth_surface(const V9X_R3D_DRAW *draw,
      * some other comparison into a scene that asked for one this driver did
      * not recognise.
      */
-    if (v9x_i9xx_depth_func(draw->depth_func, &compare) == V9X_FALSE) {
+    if (stencil_only) {
+        compare = V9X_I9XX_COMPAREFUNC_ALWAYS_V;
+    } else if (v9x_i9xx_depth_func(draw->depth_func, &compare) ==
+               V9X_FALSE) {
         ++v9x_hal->d3d_diagnostics.i9xx_depth_skipped;
         v9x_hal->d3d_diagnostics.i9xx_depth_last_func = draw->depth_func;
         return 0;
@@ -2151,8 +2161,33 @@ static int v9x_d3d_i9xx_bind_depth_surface(const V9X_R3D_DRAW *draw,
     *offset_out = address;
     *pitch_out = draw->depth.pitch;
     *compare_out = compare;
-    *writes_out = draw->depth_write != 0ul ? 1ul : 0ul;
+    *writes_out = !stencil_only && draw->depth_write != 0ul ? 1ul : 0ul;
     return 1;
+}
+
+/*
+ * The draw's stencil as Gen3's S5 fields and MODES_4 dword
+ * (v9x_i9xx_stencil_bits), both zero with it off. 0 when it is on and
+ * cannot be drawn - no 24-bit depth bound, whose top byte it is, or a
+ * value outside Direct3D's ranges - and the caller refuses the draw: a
+ * stencil pass drawn without its test paints what a later pass masks.
+ */
+static int v9x_d3d_i9xx_stencil(const V9X_R3D_DRAW *draw, int depthed,
+                                DWORD *s5_out, DWORD *modes4_out)
+{
+    *s5_out = 0ul;
+    *modes4_out = 0ul;
+    if (draw->stencil.enable == 0ul) {
+        return 1;
+    }
+    if (!depthed || draw->depth.format != V9X_R3D_DEPTH_Z24X8) {
+        return 0;
+    }
+    return v9x_i9xx_stencil_bits(1ul, draw->stencil.func, draw->stencil.ref,
+                                 draw->stencil.fail, draw->stencil.zfail,
+                                 draw->stencil.pass, draw->stencil.mask,
+                                 draw->stencil.write_mask, s5_out,
+                                 modes4_out) != V9X_FALSE;
 }
 
 /*
@@ -2979,6 +3014,8 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
     DWORD cylinder = 0ul;
     DWORD map_bytes = 0ul;
     DWORD alpha_test = 0ul;
+    DWORD stencil_s5 = 0ul;
+    DWORD stencil_modes4 = 0ul;
     DWORD state_begin;
     DWORD state_end;
     DWORD prim_dwords;
@@ -3136,6 +3173,9 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
                              : V9X_I9XX_COLR_BUF_RGB565) |
                         V9X_I9XX_DEPTH_FRMT_24_FIXED_8_OTHER;
     }
+    if (!v9x_d3d_i9xx_stencil(draw, depthed, &stencil_s5, &stencil_modes4)) {
+        return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_STATE);
+    }
     v9x_d3d_i9xx_bind_blend(draw, &blend_src, &blend_dst);
     /*
      * ALPHATESTENABLE, ALPHAFUNC and ALPHAREF, as S6's alpha test - the
@@ -3284,6 +3324,16 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
     }
     stream[at++] = V9X_I9XX_3DSTATE_STIPPLE;
     stream[at++] = V9X_I9XX_STIPPLE_OFF;
+    /* A stencil draw's masks and two-sided disable, beside the stipple. */
+    if (stencil_s5 != 0ul) {
+        produced = v9x_i9xx_emit_stencil_masks(stream + at,
+                                               V9X_I9XX_SUBMIT_DWORDS - at,
+                                               stencil_modes4);
+        if (produced == 0ul) {
+            return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_CAPACITY);
+        }
+        at += produced;
+    }
 
     if (two_units) {
         /* Fog colour, then each unit's environment colour, as constants;
@@ -3309,7 +3359,10 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
                 &produced) != V9X_STATUS_OK ||
             (target_format != 0ul &&
              v9x_i9xx_retarget_state(stream + at, produced,
-                                     target_format) != V9X_STATUS_OK)) {
+                                     target_format) != V9X_STATUS_OK) ||
+            (stencil_s5 != 0ul &&
+             v9x_i9xx_stencil_state(stream + at, produced, stencil_s5) !=
+                 V9X_STATUS_OK)) {
             return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_STATE);
         }
         at += produced;
@@ -3352,7 +3405,10 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
                                          &produced) != V9X_STATUS_OK ||
         (target_format != 0ul &&
          v9x_i9xx_retarget_state(stream + at, produced,
-                                 target_format) != V9X_STATUS_OK)) {
+                                 target_format) != V9X_STATUS_OK) ||
+        (stencil_s5 != 0ul &&
+         v9x_i9xx_stencil_state(stream + at, produced, stencil_s5) !=
+             V9X_STATUS_OK)) {
         return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_STATE);
     }
     /* The INSET variant's rectangle: DRAW_RECT follows DST_BUF_VARS in the
@@ -3546,9 +3602,8 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
      * the INSET rectangle; both zero when it is off. */
     limits.guard_band = guard_band;
     limits.draw_inset = two_units ? 0ul : draw_inset;
-    /* No stencil yet: step 7 of docs\plans\stencil-buffers.md. */
-    limits.stencil_s5 = 0ul;
-    limits.stencil_modes4 = 0ul;
+    limits.stencil_s5 = stencil_s5;
+    limits.stencil_modes4 = stencil_modes4;
     limits.kind = V9X_I9XX_SCENE_RUNTIME;
     limits.texture_cylinder = cylinder;
     limits.texture_mip_filter = textured != 0 ? map.mip_filter : 0ul;
@@ -4204,6 +4259,8 @@ static int v9x_d3d_i9xx_draw_shader(const V9X_R3D_DRAW *draw,
     DWORD blend_src;
     DWORD blend_dst;
     DWORD alpha_test = 0ul;
+    DWORD stencil_s5 = 0ul;
+    DWORD stencil_modes4 = 0ul;
     DWORD target_format;
     DWORD produced = 0ul;
     DWORD at = 0ul;
@@ -4292,6 +4349,9 @@ static int v9x_d3d_i9xx_draw_shader(const V9X_R3D_DRAW *draw,
                              : V9X_I9XX_COLR_BUF_RGB565) |
                         V9X_I9XX_DEPTH_FRMT_24_FIXED_8_OTHER;
     }
+    if (!v9x_d3d_i9xx_stencil(draw, depthed, &stencil_s5, &stencil_modes4)) {
+        return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_STATE);
+    }
     v9x_d3d_i9xx_bind_blend(draw, &blend_src, &blend_dst);
     if (v9x_i9xx_alpha_test_bits(draw->alpha_test_enable, draw->alpha_func,
                                  draw->alpha_ref, &alpha_test) ==
@@ -4306,6 +4366,15 @@ static int v9x_d3d_i9xx_draw_shader(const V9X_R3D_DRAW *draw,
     stream[at++] = V9X_I9XX_MI_FLUSH_READ;
     stream[at++] = V9X_I9XX_3DSTATE_STIPPLE;
     stream[at++] = V9X_I9XX_STIPPLE_OFF;
+    if (stencil_s5 != 0ul) {
+        produced = v9x_i9xx_emit_stencil_masks(stream + at,
+                                               V9X_I9XX_SUBMIT_DWORDS - at,
+                                               stencil_modes4);
+        if (produced == 0ul) {
+            return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_CAPACITY);
+        }
+        at += produced;
+    }
     if (v9x_i9xx_build_shader_state(
             draw->target.offset, draw->target.pitch, draw->target.width,
             draw->target.height, maps, entry->units, cubes & entry->units,
@@ -4314,6 +4383,9 @@ static int v9x_d3d_i9xx_draw_shader(const V9X_R3D_DRAW *draw,
             V9X_I9XX_SUBMIT_DWORDS - at, &produced) != V9X_STATUS_OK ||
         (target_format != 0ul &&
          v9x_i9xx_retarget_state(stream + at, produced, target_format) !=
+             V9X_STATUS_OK) ||
+        (stencil_s5 != 0ul &&
+         v9x_i9xx_stencil_state(stream + at, produced, stencil_s5) !=
              V9X_STATUS_OK)) {
         return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_STATE);
     }
@@ -4372,8 +4444,8 @@ static int v9x_d3d_i9xx_draw_shader(const V9X_R3D_DRAW *draw,
     limits.target_format = target_format;
     limits.guard_band = 0ul;
     limits.draw_inset = 0ul;
-    limits.stencil_s5 = 0ul;
-    limits.stencil_modes4 = 0ul;
+    limits.stencil_s5 = stencil_s5;
+    limits.stencil_modes4 = stencil_modes4;
     limits.kind = V9X_I9XX_SCENE_RUNTIME;
     limits.breadcrumb_offset = 0ul;
     decl.units = entry->units;
