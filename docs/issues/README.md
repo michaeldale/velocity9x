@@ -1,4 +1,4 @@
-# Issue records
+﻿# Issue records
 
 An issue record is a dated defect report or investigation. Its body is appended to as the investigation moves, never rewritten. The record itself is authoritative. On 2026-11-26 every open record was re-read for gate item 4 of the [1.0 plan](../plans/release-1.0.0.md), each given a "1.0 re-read" section, and the Open list split four ways: held by a 1.0 blocker, a re-run owed on the release candidate, a known issue named in the README, or moved after 1.0 to the plan's "Not in 1.0". 35 records closed in that pass; their lines say why.
 
@@ -233,4 +233,4 @@ An issue record is a dated defect report or investigation. Its body is appended 
 - [2026-09-10 A render-target switch silently loses every texture](2026-09-10-a-target-switch-loses-every-texture.md)
 - [2026-09-11 Every Final Reality texture is refused for having no pixel format](2026-09-11-every-final-reality-texture-is-refused-for-having-no-pixel-format.md)
 - [2026-09-26 The floppy transfer folder no longer fits once the OpenGL ICD is packaged](2026-09-26-floppy-over-capacity-with-opengl-icd.md)
-- [2026-11-29 Colour-keyed managed textures never reach video memory: Croc (vico, Radeon 9200 SE, Windows 95; reproduced on the GMA 950 netbook) draws untextured because the driver reports no colour-key caps, so DirectDraw refuses a keyed video-memory surface (DDERR_NOCOLORKEYHW) and the runtime's copy of a keyed DirectX 6 managed texture fails silently; every family; fixed on branch colour-key-blits by a CPU source-keyed blit and the caps, measured on the netbook (Croc textured), not merged](2026-11-29-colour-keyed-managed-textures-never-upload.md)
+- [2026-11-29 Colour-keyed managed textures never reach video memory: Croc (vico, Radeon 9200 SE, Windows 95; reproduced on the GMA 950 netbook) draws untextured because the driver reports no colour-key caps, so DirectDraw refuses a keyed video-memory surface (DDERR_NOCOLORKEYHW) and the runtime's copy of a keyed DirectX 6 managed texture fails silently; every family; fixed on branch colour-key-blits by a CPU source-keyed blit and the caps, measured on the netbook (Croc textured), merged to main 3a66085b without other machines' release checks](2026-11-29-colour-keyed-managed-textures-never-upload.md)

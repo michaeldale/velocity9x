@@ -6,8 +6,9 @@ missing. Reproduced in-house on the netbook (GMA 950, Windows 98 SE,
 DirectX 9 runtime, intel-gma from `win95-minivdd`, boot 379), so it is not
 the card, the family or Windows 95. Status: fixed on branch
 `colour-key-blits` and measured on the netbook only
-([decision](../decisions/2026-11-29-source-colour-keyed-blits.md)); not
-merged, not run on vico's card.
+([decision](../decisions/2026-11-29-source-colour-keyed-blits.md));
+merged to main as `3a66085b` on 2026-11-29 without other machines' release
+checks; not run on vico's card.
 
 ## What is seen
 
