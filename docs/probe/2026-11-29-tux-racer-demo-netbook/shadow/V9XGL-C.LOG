@@ -1,0 +1,216 @@
+1 pid=FFFC847F attach instance=013A0000 tls=14 version=1.2.0 V9XGL build=71f90cce-dirty time=2026-11-30 00:20:07 uptime-ms=4774018 exe=C:\TUXDEMO\GAME\TUXRACER.EXE
+2 pid=FFFC847F DrvValidateVersion version=1
+3 pid=FFFC847F DrvSetCallbackProcs count=3 procs=78B23978
+4 pid=FFFC847F describe result=0 engine=3 formats=00000002
+5 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+6 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=40 -> count=3
+7 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+8 pid=FFFC847F DrvDescribePixelFormat index=2 bytes=40 -> count=3
+9 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+10 pid=FFFC847F DrvDescribePixelFormat index=3 bytes=40 -> count=3
+11 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+12 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+13 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+14 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+15 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+16 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+17 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+18 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+19 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+20 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+21 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+22 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+23 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+24 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+25 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+26 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+27 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+28 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+29 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+30 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+31 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+32 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+33 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+34 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+35 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+36 pid=FFFC847F DrvSetPixelFormat hdc=00000DDE index=3 recorded=1
+37 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+38 pid=FFFC847F DrvDescribePixelFormat index=3 bytes=40 -> count=3
+39 pid=FFFC847F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+40 pid=FFFC847F DrvDescribePixelFormat index=3 bytes=40 -> count=3
+41 pid=FFFC847F DrvCreateLayerContext hdc=00000DDE layer=0 -> 1
+42 pid=FFFC847F drawable window=000004F4 640x480
+43 pid=FFFC847F   depth cell=32 bits=24
+44 pid=FFFC847F DrvSetContext hdc=00000DDE context=1 -> 1
+45 pid=FFFC847F tnl allowed=0 batches=0 triangles=0
+46 pid=FFFC847F state tex=0 size=00000000 tex=00000000 blend=00020100 depth=00020100 colour=FF0000FF mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+47 pid=FFFC847F time interval-ms=4774229 swaps=0 present-ms=0 draw-ms=225588569 upload-ms=0
+48 pid=FFFC847F tsc frames=0 wall-ms=4774229 vertex-ms=3332463 flush-in-vertex-ms=0 flush-other-ms=20235413 bind-ms=8121550 iface-ms=2629205 beginend-ms=4621575 swap-ms=0 vertices=4 flushes=1 draws=1 sink-ms=3284686 sink-prep-ms=2068114 sinks=1
+49 pid=FFFC847F sink begin-ms=2250775 flush-ms=0 copy-ms=62635 prep-texture-ms=1997322 prep-state-ms=64091 prep-same-ms=4370
+50 pid=FFFC847F hwno hwtex-ms=29424 iface-cpu-ms=0 not-cpu=1 square-side=0 too-big=0 format=0 no-object=0 no-record=0 table-full=0 unusable=0 backoff=0 make-failed=0 square-alloc=0 upload=0
+51 pid=FFFC847F prim transform-ms=113034 inside-ms=38746 window-ms=7574 assemble-ms=2175613 history-ms=18062 fast=0 clipped=2 culled=0
+52 pid=FFFC847F entry texsub-ms=0/0 teximage-ms=0/0 bind-ms=0/0 param-ms=0/0 env-ms=0/0 other-ms=0/0 tex-flush-ms=0/0 select-ms=0/0 mtexcoord-ms=0/0 enable-ms=999826/1
+53 pid=FFFC847F paths batches/triangles untextured=1/7 hw=0/0 cpu=0/0 cpu-nonsquare=0/0 hw-refused=0/0 two-units=0/0 split=0/0 split-declined=0
+54 pid=FFFC847F stencil batches=0 colour-masked=0 failed=0
+55 pid=FFFC847F counters dlist compiles=0 calls=0 array-draws=0 not-compiled=0 extensions-not-compiled=0
+56 pid=FFFC847F counters hwtex lost=0
+57 pid=FFFC847F counters tnl batches=0 triangles=0 refused=0 failed=0
+58 pid=FFFC847F counters tnl-capture culled=0 abandoned=0 cached=0 declined=0
+59 pid=FFFC847F counters tnl-hold flush-for-screen=0 new-segment=0 flush-for-frame=0 joined=0 flush-segments-full=0
+60 pid=FFFC847F counters hwtex live=0 creates=0 create-failed=0 evictions=0 uploads=0 partial=0 upload-kb=0 squared=0 alpha-dropped=0 fog-dropped=0 stubs=0 failed r4=0 r7=0 r8=0 other=0
+61 pid=FFFC847F counters refused draw-invalid=0 clear-invalid=0 clear-other=0 targets-refused=0 targets-padded=0
+62 pid=FFFC847F DrvGetProcAddress name=glLockArraysEXT -> entry
+63 pid=FFFC847F DrvGetProcAddress name=glUnlockArraysEXT -> entry
+64 pid=FFFC847F state tex=2 size=00400040 tex=01040202 blend=01050600 depth=00020102 colour=66FFFFFF mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+65 pid=FFFC847F state tex=5 size=01000100 tex=01040202 blend=01050600 depth=00020102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+66 pid=FFFC847F state tex=6 size=01000100 tex=01040202 blend=01050600 depth=00020102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+67 pid=FFFC847F state tex=3 size=01000100 tex=01040202 blend=01050600 depth=00020102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+68 pid=FFFC847F state tex=4 size=01000100 tex=01040202 blend=01050600 depth=00020102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+69 pid=FFFC847F state tex=7 size=01000100 tex=01040202 blend=01050600 depth=00020102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+70 pid=FFFC847F state tex=15 size=02000200 tex=01040202 blend=01050600 depth=00020102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+71 pid=FFFC847F time interval-ms=10198 swaps=35 present-ms=22 draw-ms=41 upload-ms=7
+72 pid=FFFC847F tsc frames=35 wall-ms=10198 vertex-ms=77 flush-in-vertex-ms=0 flush-other-ms=71 bind-ms=17 iface-ms=41 beginend-ms=126 swap-ms=23 vertices=55628 flushes=594 draws=594 sink-ms=96 sink-prep-ms=27 sinks=12485
+73 pid=FFFC847F sink begin-ms=28 flush-ms=64 copy-ms=4 prep-texture-ms=10 prep-state-ms=10 prep-same-ms=6
+74 pid=FFFC847F hwno hwtex-ms=10 iface-cpu-ms=0 not-cpu=1 square-side=0 too-big=0 format=0 no-object=0 no-record=0 table-full=0 unusable=0 backoff=0 make-failed=0 square-alloc=0 upload=0
+75 pid=FFFC847F prim transform-ms=14 inside-ms=12 window-ms=19 assemble-ms=22 history-ms=3 fast=23986 clipped=3828 culled=0
+76 pid=FFFC847F entry texsub-ms=0/0 teximage-ms=815/346 bind-ms=0/277 param-ms=0/182 env-ms=0/1 other-ms=0/572 tex-flush-ms=0/0 select-ms=0/0 mtexcoord-ms=0/0 enable-ms=0/15
+77 pid=FFFC847F paths batches/triangles untextured=2/14 hw=593/25412 cpu=0/0 cpu-nonsquare=0/0 hw-refused=0/0 two-units=0/0 split=0/0 split-declined=0
+78 pid=FFFC847F stencil batches=1 colour-masked=0 failed=0
+79 pid=FFFC847F counters dlist compiles=60 calls=0 array-draws=434 not-compiled=0 extensions-not-compiled=0
+80 pid=FFFC847F counters hwtex lost=0
+81 pid=FFFC847F counters tnl batches=0 triangles=0 refused=0 failed=0
+82 pid=FFFC847F counters tnl-capture culled=0 abandoned=0 cached=0 declined=0
+83 pid=FFFC847F counters tnl-hold flush-for-screen=0 new-segment=0 flush-for-frame=0 joined=0 flush-segments-full=0
+84 pid=FFFC847F counters hwtex live=7 creates=7 create-failed=0 evictions=0 uploads=7 partial=0 upload-kb=1542 squared=0 alpha-dropped=0 fog-dropped=0 stubs=0 failed r4=0 r7=0 r8=0 other=0
+85 pid=FFFC847F counters refused draw-invalid=0 clear-invalid=0 clear-other=0 targets-refused=0 targets-padded=0
+86 pid=FFFC847F state tex=35 size=01000100 tex=01040202 blend=01050600 depth=00020102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+87 pid=FFFC847F state tex=36 size=01000100 tex=01040202 blend=01050600 depth=00020102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+88 pid=FFFC847F state tex=37 size=01000100 tex=01040202 blend=01050600 depth=00020102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+89 pid=FFFC847F state tex=38 size=01000100 tex=01040202 blend=01050600 depth=00020102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+90 pid=FFFC847F state tex=39 size=01000080 tex=01040202 blend=01050600 depth=00020102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+91 pid=FFFC847F time interval-ms=10188 swaps=48 present-ms=28 draw-ms=65 upload-ms=3
+92 pid=FFFC847F tsc frames=48 wall-ms=10188 vertex-ms=124 flush-in-vertex-ms=0 flush-other-ms=118 bind-ms=44 iface-ms=65 beginend-ms=213 swap-ms=28 vertices=88100 flushes=923 draws=923 sink-ms=166 sink-prep-ms=41 sinks=19247
+93 pid=FFFC847F sink begin-ms=44 flush-ms=117 copy-ms=5 prep-texture-ms=16 prep-state-ms=13 prep-same-ms=10
+94 pid=FFFC847F hwno hwtex-ms=5 iface-cpu-ms=0 not-cpu=0 square-side=0 too-big=0 format=0 no-object=0 no-record=0 table-full=0 unusable=0 backoff=0 make-failed=0 square-alloc=0 upload=0
+95 pid=FFFC847F prim transform-ms=22 inside-ms=19 window-ms=28 assemble-ms=37 history-ms=6 fast=36887 clipped=7163 culled=0
+96 pid=FFFC847F entry texsub-ms=0/0 teximage-ms=0/0 bind-ms=1/553 param-ms=0/0 env-ms=0/0 other-ms=0/0 tex-flush-ms=0/0 select-ms=0/0 mtexcoord-ms=0/0 enable-ms=0/0
+97 pid=FFFC847F paths batches/triangles untextured=2/14 hw=1516/64653 cpu=0/0 cpu-nonsquare=0/0 hw-refused=0/0 two-units=0/0 split=0/0 split-declined=0
+98 pid=FFFC847F stencil batches=1 colour-masked=0 failed=0
+99 pid=FFFC847F counters dlist compiles=60 calls=0 array-draws=434 not-compiled=0 extensions-not-compiled=0
+100 pid=FFFC847F counters hwtex lost=0
+101 pid=FFFC847F counters tnl batches=0 triangles=0 refused=0 failed=0
+102 pid=FFFC847F counters tnl-capture culled=0 abandoned=0 cached=0 declined=0
+103 pid=FFFC847F counters tnl-hold flush-for-screen=0 new-segment=0 flush-for-frame=0 joined=0 flush-segments-full=0
+104 pid=FFFC847F counters hwtex live=12 creates=12 create-failed=0 evictions=0 uploads=12 partial=0 upload-kb=2307 squared=0 alpha-dropped=0 fog-dropped=0 stubs=0 failed r4=0 r7=0 r8=0 other=0
+105 pid=FFFC847F counters refused draw-invalid=0 clear-invalid=0 clear-other=0 targets-refused=0 targets-padded=0
+106 pid=FFFC847F state tex=1 size=00400040 tex=01040202 blend=01050600 depth=00020102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+107 pid=FFFC847F state tex=7 size=00000000 tex=00000000 blend=01050600 depth=00020100 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+108 pid=FFFC847F state tex=22 size=00400040 tex=01040202 blend=01050600 depth=00020102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+109 pid=FFFC847F state tex=22 size=00000000 tex=00000000 blend=01050600 depth=00020100 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+110 pid=FFFC847F state tex=41 size=01000100 tex=01010200 blend=00050601 depth=01040102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=1 tex1=0/00000000 env1=000000
+111 pid=FFFC847F state tex=41 size=00000000 tex=00000000 blend=01050201 depth=01030100 colour=FF000000 mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+112 pid=FFFC847F state tex=11 size=00800080 tex=01010200 blend=01050600 depth=00020102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+113 pid=FFFC847F state tex=24 size=00400040 tex=01010200 blend=01050600 depth=00020102 colour=99FFFFFF mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+114 pid=FFFC847F state tex=24 size=00000000 tex=00000000 blend=01050600 depth=00020100 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+115 pid=FFFC847F state tex=26 size=00400040 tex=01010200 blend=01050600 depth=00020102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+116 pid=FFFC847F state tex=26 size=00000000 tex=00000000 blend=01050600 depth=00020100 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+117 pid=FFFC847F state tex=25 size=00400040 tex=01010200 blend=01050600 depth=00020102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+118 pid=FFFC847F time interval-ms=10028 swaps=41 present-ms=23 draw-ms=105 upload-ms=3
+119 pid=FFFC847F tsc frames=41 wall-ms=10028 vertex-ms=115 flush-in-vertex-ms=0 flush-other-ms=184 bind-ms=65 iface-ms=105 beginend-ms=212 swap-ms=24 vertices=79992 flushes=1889 draws=1889 sink-ms=241 sink-prep-ms=45 sinks=20417
+120 pid=FFFC847F sink begin-ms=41 flush-ms=185 copy-ms=8 prep-texture-ms=18 prep-state-ms=14 prep-same-ms=11
+121 pid=FFFC847F hwno hwtex-ms=6 iface-cpu-ms=0 not-cpu=498 square-side=0 too-big=0 format=0 no-object=0 no-record=0 table-full=0 unusable=0 backoff=0 make-failed=0 square-alloc=0 upload=0
+122 pid=FFFC847F prim transform-ms=34 inside-ms=32 window-ms=51 assemble-ms=52 history-ms=9 fast=55795 clipped=6767 culled=26352
+123 pid=FFFC847F entry texsub-ms=0/0 teximage-ms=275/112 bind-ms=1/1028 param-ms=0/70 env-ms=0/0 other-ms=0/182 tex-flush-ms=0/0 select-ms=0/0 mtexcoord-ms=0/0 enable-ms=1/2046
+124 pid=FFFC847F paths batches/triangles untextured=500/11558 hw=2907/111125 cpu=0/0 cpu-nonsquare=0/0 hw-refused=0/0 two-units=0/0 split=0/0 split-declined=0
+125 pid=FFFC847F stencil batches=1 colour-masked=0 failed=0
+126 pid=FFFC847F counters dlist compiles=60 calls=480 array-draws=434 not-compiled=0 extensions-not-compiled=0
+127 pid=FFFC847F counters hwtex lost=0
+128 pid=FFFC847F counters tnl batches=0 triangles=0 refused=0 failed=0
+129 pid=FFFC847F counters tnl-capture culled=0 abandoned=0 cached=0 declined=0
+130 pid=FFFC847F counters tnl-hold flush-for-screen=0 new-segment=0 flush-for-frame=0 joined=0 flush-segments-full=0
+131 pid=FFFC847F counters hwtex live=19 creates=19 create-failed=0 evictions=0 uploads=19 partial=0 upload-kb=2569 squared=0 alpha-dropped=672 fog-dropped=0 stubs=0 failed r4=0 r7=0 r8=0 other=0
+132 pid=FFFC847F counters refused draw-invalid=0 clear-invalid=0 clear-other=0 targets-refused=0 targets-padded=0
+133 pid=FFFC847F time interval-ms=10115 swaps=41 present-ms=23 draw-ms=56 upload-ms=0
+134 pid=FFFC847F tsc frames=41 wall-ms=10115 vertex-ms=103 flush-in-vertex-ms=0 flush-other-ms=83 bind-ms=25 iface-ms=56 beginend-ms=164 swap-ms=24 vertices=74120 flushes=765 draws=765 sink-ms=123 sink-prep-ms=33 sinks=16248
+135 pid=FFFC847F sink begin-ms=38 flush-ms=82 copy-ms=5 prep-texture-ms=14 prep-state-ms=11 prep-same-ms=8
+136 pid=FFFC847F hwno hwtex-ms=1 iface-cpu-ms=0 not-cpu=0 square-side=0 too-big=0 format=0 no-object=0 no-record=0 table-full=0 unusable=0 backoff=0 make-failed=0 square-alloc=0 upload=0
+137 pid=FFFC847F prim transform-ms=18 inside-ms=17 window-ms=24 assemble-ms=30 history-ms=4 fast=31171 clipped=5889 culled=0
+138 pid=FFFC847F entry texsub-ms=0/0 teximage-ms=1250/488 bind-ms=1/430 param-ms=0/318 env-ms=0/0 other-ms=1/741 tex-flush-ms=0/0 select-ms=0/0 mtexcoord-ms=0/0 enable-ms=0/0
+139 pid=FFFC847F paths batches/triangles untextured=500/11558 hw=3672/144337 cpu=0/0 cpu-nonsquare=0/0 hw-refused=0/0 two-units=0/0 split=0/0 split-declined=0
+140 pid=FFFC847F stencil batches=1 colour-masked=0 failed=0
+141 pid=FFFC847F counters dlist compiles=60 calls=480 array-draws=434 not-compiled=0 extensions-not-compiled=0
+142 pid=FFFC847F counters hwtex lost=0
+143 pid=FFFC847F counters tnl batches=0 triangles=0 refused=0 failed=0
+144 pid=FFFC847F counters tnl-capture culled=0 abandoned=0 cached=0 declined=0
+145 pid=FFFC847F counters tnl-hold flush-for-screen=0 new-segment=0 flush-for-frame=0 joined=0 flush-segments-full=0
+146 pid=FFFC847F counters hwtex live=19 creates=19 create-failed=0 evictions=0 uploads=19 partial=0 upload-kb=2569 squared=0 alpha-dropped=672 fog-dropped=0 stubs=0 failed r4=0 r7=0 r8=0 other=0
+147 pid=FFFC847F counters refused draw-invalid=0 clear-invalid=0 clear-other=0 targets-refused=0 targets-padded=0
+148 pid=FFFC847F time interval-ms=10104 swaps=42 present-ms=24 draw-ms=57 upload-ms=0
+149 pid=FFFC847F tsc frames=42 wall-ms=10104 vertex-ms=107 flush-in-vertex-ms=0 flush-other-ms=85 bind-ms=25 iface-ms=57 beginend-ms=170 swap-ms=24 vertices=75368 flushes=798 draws=798 sink-ms=129 sink-prep-ms=37 sinks=16974
+150 pid=FFFC847F sink begin-ms=38 flush-ms=84 copy-ms=5 prep-texture-ms=14 prep-state-ms=11 prep-same-ms=11
+151 pid=FFFC847F hwno hwtex-ms=1 iface-cpu-ms=0 not-cpu=0 square-side=0 too-big=0 format=0 no-object=0 no-record=0 table-full=0 unusable=0 backoff=0 make-failed=0 square-alloc=0 upload=0
+152 pid=FFFC847F prim transform-ms=20 inside-ms=16 window-ms=25 assemble-ms=32 history-ms=4 fast=32510 clipped=5174 culled=0
+153 pid=FFFC847F entry texsub-ms=0/0 teximage-ms=922/288 bind-ms=1/369 param-ms=0/132 env-ms=0/0 other-ms=2/429 tex-flush-ms=0/0 select-ms=0/0 mtexcoord-ms=0/0 enable-ms=0/0
+154 pid=FFFC847F paths batches/triangles untextured=500/11558 hw=4470/179148 cpu=0/0 cpu-nonsquare=0/0 hw-refused=0/0 two-units=0/0 split=0/0 split-declined=0
+155 pid=FFFC847F stencil batches=1 colour-masked=0 failed=0
+156 pid=FFFC847F counters dlist compiles=94 calls=480 array-draws=1085 not-compiled=0 extensions-not-compiled=0
+157 pid=FFFC847F counters hwtex lost=0
+158 pid=FFFC847F counters tnl batches=0 triangles=0 refused=0 failed=0
+159 pid=FFFC847F counters tnl-capture culled=0 abandoned=0 cached=0 declined=0
+160 pid=FFFC847F counters tnl-hold flush-for-screen=0 new-segment=0 flush-for-frame=0 joined=0 flush-segments-full=0
+161 pid=FFFC847F counters hwtex live=19 creates=19 create-failed=0 evictions=0 uploads=19 partial=0 upload-kb=2569 squared=0 alpha-dropped=672 fog-dropped=0 stubs=0 failed r4=0 r7=0 r8=0 other=0
+162 pid=FFFC847F counters refused draw-invalid=0 clear-invalid=0 clear-other=0 targets-refused=0 targets-padded=0
+163 pid=FFFC847F state tex=46 size=02000200 tex=01010200 blend=00050600 depth=00020002 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=1 tex1=0/00000000 env1=000000
+164 pid=FFFC847F cva first glLockArraysEXT first=251 count=647
+165 pid=FFFC847F state tex=49 size=00000000 tex=00000000 blend=01050600 depth=01020100 colour=FF87736E mask=7 scissor=0,0,640,480 fog=1 tex1=0/00000000 env1=000000
+166 pid=FFFC847F state tex=94 size=01000100 tex=01010200 blend=01050600 depth=01040102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=1 tex1=0/00000000 env1=000000
+167 pid=FFFC847F state tex=91 size=01000100 tex=01010200 blend=01050600 depth=01040102 colour=D8FFFFFF mask=7 scissor=0,0,640,480 fog=1 tex1=0/00000000 env1=000000
+168 pid=FFFC847F state tex=74 size=01000100 tex=01010200 blend=01050600 depth=01040102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=1 tex1=0/00000000 env1=000000
+169 pid=FFFC847F state tex=99 size=01000100 tex=01010200 blend=01050600 depth=01040102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=1 tex1=0/00000000 env1=000000
+170 pid=FFFC847F state tex=102 size=01000100 tex=01010200 blend=01050600 depth=01040102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=1 tex1=0/00000000 env1=000000
+171 pid=FFFC847F state tex=103 size=01000100 tex=01010200 blend=01050600 depth=01040102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=1 tex1=0/00000000 env1=000000
+172 pid=FFFC847F state tex=115 size=00800080 tex=01010200 blend=00050601 depth=01040102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=1 tex1=0/00000000 env1=000000
+173 pid=FFFC847F state tex=114 size=00800080 tex=01010200 blend=00050601 depth=01040102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=1 tex1=0/00000000 env1=000000
+174 pid=FFFC847F state tex=112 size=01000100 tex=01010200 blend=00050601 depth=01040102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=1 tex1=0/00000000 env1=000000
+175 pid=FFFC847F state tex=111 size=01000100 tex=01040202 blend=00050601 depth=01040102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=1 tex1=0/00000000 env1=000000
+176 pid=FFFC847F state tex=142 size=01000100 tex=01010200 blend=00050601 depth=01040102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=1 tex1=0/00000000 env1=000000
+177 pid=FFFC847F state tex=139 size=01000100 tex=01040202 blend=00050601 depth=01040102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=1 tex1=0/00000000 env1=000000
+178 pid=FFFC847F state tex=135 size=01000100 tex=01040202 blend=00050601 depth=01040102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=1 tex1=0/00000000 env1=000000
+179 pid=FFFC847F state tex=138 size=01000100 tex=01040202 blend=00050601 depth=01040102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=1 tex1=0/00000000 env1=000000
+180 pid=FFFC847F state tex=134 size=01000100 tex=01010200 blend=00050601 depth=01040102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=1 tex1=0/00000000 env1=000000
+181 pid=FFFC847F state tex=149 size=01000100 tex=01010200 blend=00050601 depth=01040102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=1 tex1=0/00000000 env1=000000
+182 pid=FFFC847F state tex=149 size=00000000 tex=00000000 blend=01050201 depth=01030100 colour=FF000000 mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+183 pid=FFFC847F state tex=18 size=00800080 tex=01040202 blend=01050600 depth=00020102 colour=80333333 mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+184 pid=FFFC847F state tex=19 size=00800080 tex=01040202 blend=01050600 depth=00020102 colour=80333333 mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+185 pid=FFFC847F state tex=17 size=00800080 tex=01040202 blend=01050600 depth=00020102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+186 pid=FFFC847F state tex=16 size=00400040 tex=01040202 blend=01050600 depth=00020102 colour=FFFFFFFF mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+187 pid=FFFC847F time interval-ms=10008 swaps=37 present-ms=21 draw-ms=124 upload-ms=20
+188 pid=FFFC847F tsc frames=37 wall-ms=10008 vertex-ms=76 flush-in-vertex-ms=0 flush-other-ms=276 bind-ms=118 iface-ms=124 beginend-ms=216 swap-ms=22 vertices=47809 flushes=1773 draws=1773 sink-ms=330 sink-prep-ms=41 sinks=18415
+189 pid=FFFC847F sink begin-ms=27 flush-ms=276 copy-ms=9 prep-texture-ms=16 prep-state-ms=14 prep-same-ms=10
+190 pid=FFFC847F hwno hwtex-ms=24 iface-cpu-ms=0 not-cpu=304 square-side=0 too-big=0 format=0 no-object=0 no-record=0 table-full=0 unusable=0 backoff=0 make-failed=0 square-alloc=0 upload=0
+191 pid=FFFC847F prim transform-ms=45 inside-ms=41 window-ms=73 assemble-ms=105 history-ms=8 fast=69807 clipped=9883 culled=27713
+192 pid=FFFC847F entry texsub-ms=0/0 teximage-ms=69/18 bind-ms=2/910 param-ms=0/12 env-ms=0/0 other-ms=2/33 tex-flush-ms=0/0 select-ms=0/0 mtexcoord-ms=0/0 enable-ms=1/2347
+193 pid=FFFC847F paths batches/triangles untextured=804/21698 hw=5939/243682 cpu=0/0 cpu-nonsquare=0/0 hw-refused=0/0 two-units=0/0 split=0/0 split-declined=0
+194 pid=FFFC847F stencil batches=1 colour-masked=0 failed=0
+195 pid=FFFC847F counters dlist compiles=134 calls=1140 array-draws=1342 not-compiled=0 extensions-not-compiled=0
+196 pid=FFFC847F counters hwtex lost=0
+197 pid=FFFC847F counters tnl batches=0 triangles=0 refused=0 failed=0
+198 pid=FFFC847F counters tnl-capture culled=0 abandoned=0 cached=0 declined=0
+199 pid=FFFC847F counters tnl-hold flush-for-screen=0 new-segment=0 flush-for-frame=0 joined=0 flush-segments-full=0
+200 pid=FFFC847F counters hwtex live=36 creates=40 create-failed=0 evictions=0 uploads=40 partial=0 upload-kb=5851 squared=0 alpha-dropped=1489 fog-dropped=0 stubs=0 failed r4=0 r7=0 r8=0 other=0
+201 pid=FFFC847F counters refused draw-invalid=0 clear-invalid=0 clear-other=0 targets-refused=0 targets-padded=0
+202 pid=FFFC847F time interval-ms=10030 swaps=41 present-ms=23 draw-ms=302 upload-ms=9
+203 pid=FFFC847F tsc frames=41 wall-ms=10030 vertex-ms=16 flush-in-vertex-ms=0 flush-other-ms=489 bind-ms=152 iface-ms=302 beginend-ms=86 swap-ms=24 vertices=7688 flushes=4452 draws=4452 sink-ms=581 sink-prep-ms=61 sinks=23799
+204 pid=FFFC847F sink begin-ms=4 flush-ms=491 copy-ms=22 prep-texture-ms=26 prep-state-ms=21 prep-same-ms=14
+205 pid=FFFC847F hwno hwtex-ms=18 iface-cpu-ms=0 not-cpu=1215 square-side=0 too-big=0 format=0 no-object=0 no-record=0 table-full=0 unusable=0 backoff=0 make-failed=0 square-alloc=0 upload=0
+206 pid=FFFC847F prim transform-ms=135 inside-ms=99 window-ms=192 assemble-ms=302 history-ms=19 fast=161413 clipped=42142 culled=92777
+207 pid=FFFC847F entry texsub-ms=0/0 teximage-ms=0/0 bind-ms=4/2502 param-ms=0/0 env-ms=0/0 other-ms=0/0 tex-flush-ms=0/0 select-ms=0/0 mtexcoord-ms=0/0 enable-ms=2/8045
+208 pid=FFFC847F paths batches/triangles untextured=2019/61947 hw=9176/377644 cpu=0/0 cpu-nonsquare=0/0 hw-refused=0/0 two-units=0/0 split=0/0 split-declined=0
+209 pid=FFFC847F stencil batches=1 colour-masked=0 failed=0
+210 pid=FFFC847F counters dlist compiles=134 calls=3487 array-draws=1342 not-compiled=0 extensions-not-compiled=0
+211 pid=FFFC847F counters hwtex lost=0
+212 pid=FFFC847F counters tnl batches=0 triangles=0 refused=0 failed=0
+213 pid=FFFC847F counters tnl-capture culled=0 abandoned=0 cached=0 declined=0
+214 pid=FFFC847F counters tnl-hold flush-for-screen=0 new-segment=0 flush-for-frame=0 joined=0 flush-segments-full=0
+215 pid=FFFC847F counters hwtex live=44 creates=48 create-failed=0 evictions=0 uploads=48 partial=0 upload-kb=6763 squared=0 alpha-dropped=4502 fog-dropped=0 stubs=0 failed r4=0 r7=0 r8=0 other=0
+216 pid=FFFC847F counters refused draw-invalid=0 clear-invalid=0 clear-other=0 targets-refused=0 targets-padded=0

@@ -2124,6 +2124,15 @@ static DWORD v9x_gl_tnl_triangles;
 static DWORD v9x_gl_tnl_refused;
 static DWORD v9x_gl_tnl_failed;
 
+/* Batches drawn with the stencil test on, those with every colour channel
+ * masked (stencil-only passes, as shadow volumes draw), and those the HAL
+ * did not take: whether a program uses its stencil at all, which the
+ * call census at exit also says but only on a clean exit. Measurement
+ * only; logged beside the paths. */
+static DWORD v9x_gl_stencil_batches;
+static DWORD v9x_gl_stencil_masked;
+static DWORD v9x_gl_stencil_failed;
+
 static void v9x_gl_path_note(unsigned int path, v9x_u32 triangles)
 {
     ++v9x_gl_path_batches[path];
@@ -2276,6 +2285,10 @@ static void v9x_gl_path_log(void)
               v9x_gl_mtex_batches, v9x_gl_mtex_triangles,
               v9x_gl_split_batches, v9x_gl_split_triangles,
               v9x_gl_split_declined);
+    v9x_gl_log(text);
+    wsprintfA(text, "stencil batches=%lu colour-masked=%lu failed=%lu",
+              v9x_gl_stencil_batches, v9x_gl_stencil_masked,
+              v9x_gl_stencil_failed);
     v9x_gl_log(text);
 }
 
@@ -2469,6 +2482,15 @@ static v9x_u32 v9x_gl_draw_into(V9X_GL_CONTEXT *context,
         ++v9x_gl_count_draws;
     }
     v9x_gl_path_note(path, pending->triangles);
+    if (draw.state.stencil_enable != 0ul) {
+        ++v9x_gl_stencil_batches;
+        if (draw.state.write_mask == 0ul) {
+            ++v9x_gl_stencil_masked;
+        }
+        if (result != V9X_R3D_RESULT_OK) {
+            ++v9x_gl_stencil_failed;
+        }
+    }
     if (result == V9X_R3D_RESULT_STALE && v9x_gl_redescribe_all()) {
         drawable = v9x_gl_bind_window(context,
                                       v9x_gl_context_window(context));
