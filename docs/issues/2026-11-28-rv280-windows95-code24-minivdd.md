@@ -4,7 +4,9 @@ Date: 2026-11-28, updated 2026-11-29. Reporter: vico, VOGONS thread t=112189, re
 (page 17). Card: ATI Radeon 9200 SE (RV280, `1002:5964`, claimed by the
 `ati` package as an alias of the 9250 row, not validated). OS: Windows
 95, version not given. Build: `82112c9c`, the 1.0.0 release. Status:
-open, cause not measured. Windows 95 is not supported in 1.0 or 1.1
+Code 24 cleared on the reporter's machine by the `WIN40COMPAT` test
+build (`bd4f9897`, 2026-11-29); not merged. Two new reports from that
+build are open below. Windows 95 is not supported in 1.0 or 1.1
 (plan item B14, README "Will it run on Windows 95 or Windows Me?"); this
 record is for the release that adds it.
 
@@ -121,6 +123,46 @@ in the image's source. Nothing was run on Windows 95.
   without packaging differs from the default build in two bytes, the
   version word and one LE header byte; the ati image also drops the AGP
   ring code (17,136 bytes against 17,648). Not loaded anywhere yet.
+## The WIN40COMPAT build on the reporter's machine (2026-11-29)
+
+vico installed `velocity9x-1.2.0-bd4f9897-ati-win95test.zip` (ati
+package built with `-Win40Compat`, SHA-256 `f9ab5587…df71b1`) on the
+same Radeon 9200 SE and Windows 95 and reported on VOGONS: "This time I
+was able to install it on Windows 95, and the desktop looks quite good."
+No `V9XDIAG` files or BOOTLOG came with it, so `Stage=enable-ok` and a
+`Dynamic init device V9XMINI` line are not seen. A working desktop at
+more than 4 bpp needs the mini-VDD's VBE cache on ati (see above), so
+the mini-VDD loaded.
+
+What that build changed against 1.0.0, for the loader: the DDB's
+`DDB_SDK_Version` (`40Ah` to `400h`) and the Rage 128 AGP ring's
+`_GARTReserve` / `_GARTCommit` / `_GARTFree` calls assembled out. VxD
+service calls are `int 20h` dynalinks patched on first call, not
+imports the loader resolves, so the GART calls cannot have made
+VXDLDR refuse the file. The SDK version is therefore the cause, by
+inference from one machine; not yet seen on the 486 (s3,
+4.00.950), which is the second check.
+
+Two new reports from that build, neither investigated:
+
+- **Croc shows artifacts.** Mode, renderer (Direct3D or software) and
+  bit depth not given. vico was asked (2026-11-29) for a
+  `V9XTRACE -grab:100x10` run, a `V9XTRACE` snapshot after the game,
+  and the `C:\V9XDIAG` folder.
+- **The PC hard-freezes when a USB flash drive is inserted**, since
+  the driver went in. Not known whether it happens on Standard VGA, or
+  which USB stack (OSR2.1 USB supplement or third-party) is installed;
+  vico was asked both, and for a BOOTLOG.TXT. The mini-VDD virtualizes
+  no IRQ (no `VPICD_Virtualize_IRQ` in `src/minivdd32`), so a shared
+  interrupt is not an obvious path; nothing measured.
+
+## Still open
+
+- Merge `win95-minivdd`: the release that adds Windows 95 (B14) needs
+  a decision on whether Windows 95 packages are separate
+  `-Win40Compat` builds or the default build drops to `400h` (which
+  takes the Rage 128 AGP ring out of the Windows 98 build too).
+- The 486 VLB s3 run of the same build.
 - The Windows 95 version (4.00.950, A, B or C): OSR2 updated the VDD.
 - The table size the Windows 95 VDD returns, logged by the mini-VDD
   before the check, on any Windows 95 machine (the 486 VLB was offline
