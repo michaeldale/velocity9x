@@ -73,6 +73,29 @@ the colour-masked draw), installed whole; reports in `opengl/`.
   REPLACE mask through a depth-only clear, two colour-masked INCR passes
   under write mask 07h counting to 2, `STENCIL_WRITEMASK` reads 7).
 
+## Tux Racer 1.1 demo (2026-11-30, boot 383)
+
+`docs/probe/2026-11-29-tux-racer-demo-netbook/`. The demo sets format 3
+itself and runs on the ICD: its menus, then a practice race on Bunny Hill
+windowed at 640x480, past two minutes. The ICD's counters for one
+10.3-second stretch of the race: 45 swaps (4.4 frames a second), and
+all 30,519 textured and 8,680 untextured batches (1.5 million
+triangles in all) to the engine, none to the CPU and none refused.
+
+What it needed was not a DirectSound stand-in: the game reads
+`config\options.txt` beside its exe, which it writes on first run, not
+the shipped `courses\common\config\options.txt`; with `no_audio true`
+there it skips DirectSound and starts on a machine with no sound driver.
+
+Not established: whether the game chose to draw its stencil shadow (it
+times frames with and without stencil and keeps the faster; it printed
+nothing to stdout.txt), and whether what is under Tux is right - a
+lighter patch, not an obvious dark shadow (`race-0157.png`). The mountain
+backdrop shows darker horizontal bands (`race-0007.png`), not compared
+with a reference. Keys and the close box did not reach the game while it
+raced, so it was ended by the agent's `kill` and the ICD's exit census
+(which counts glStencil* calls) was not written.
+
 ## What was not measured
 
 - **Which fill served the clears.** Clear2 sends a D24S8 surface's

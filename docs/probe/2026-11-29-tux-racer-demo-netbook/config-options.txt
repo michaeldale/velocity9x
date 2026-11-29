@@ -1,0 +1,694 @@
+# Tux Racer 1.1 DEMO configuration file
+#
+namespace eval TuxRacerConfig {
+
+# data_dir
+#
+# The location of the Tux Racer data files
+#
+set data_dir "."
+
+# language
+#
+# The language to use for in-game strings.  Can be 'english',
+# 'french', 'italian', 'german', or 'spanish'.
+#
+set language "english"
+
+# fullscreen
+#
+# If true then the game will run in full-screen mode.
+#
+set fullscreen false
+
+# x_resolution
+#
+# The horizontal size of the Tux Racer window
+#
+set x_resolution 640
+
+# y_resolution
+#
+# The vertical size of the Tux Racer window
+#
+set y_resolution 480
+
+# bpp_mode
+#
+# Controls how many bits per pixel are used in the game.
+# Valid values are:
+#
+#  0: Use current bpp setting of operating system
+#  1: 16 bpp
+#  2: 32 bpp
+# Note that some cards (e.g., Voodoo1, Voodoo2, Voodoo3) only support
+# 16 bits per pixel.
+#
+set bpp_mode 0
+
+# capture_mouse
+#
+# If true, then the mouse will not be able to leave the 
+# Tux Racer window.
+# If you lose keyboard focus while running Tux Racer, try setting
+# this to true.
+#
+set capture_mouse false
+
+# force_window_position
+#
+# If true, then the Tux Racer window will automatically be
+# placed at (0,0)
+#
+set force_window_position false
+
+# player1_turn_left_key
+#
+# Key binding for turning left (player 1)
+#
+set player1_turn_left_key "a"
+
+# player1_turn_right_key
+#
+# Key binding for turning right (player 1)
+#
+set player1_turn_right_key "d"
+
+# player1_trick_modifier_key
+#
+# Key binding for doing tricks (player 1)
+#
+set player1_trick_modifier_key "left_shift"
+
+# player1_brake_key
+#
+# Key binding for braking (player 1)
+#
+set player1_brake_key "s"
+
+# player1_paddle_key
+#
+# Key binding for paddling (on the ground) and flapping (in the air) (player 1)
+#
+set player1_paddle_key "w"
+
+# player1_jump_key
+#
+# Key binding for jumping (player 1)
+#
+set player1_jump_key "space"
+
+# player1_change_view_key
+#
+# Key binding for changing player's view (player 1)
+#
+set player1_change_view_key "1"
+
+# player1_reset_key
+#
+# Key binding for resetting the player position (player 1)
+#
+set player1_reset_key "tab"
+
+# player1_pause_key
+#
+# Key binding for pausing the game (player 1)
+#
+set player1_pause_key "p"
+
+# player2_turn_left_key
+#
+# Key binding for turning left (player 2)
+#
+set player2_turn_left_key "left"
+
+# player2_turn_right_key
+#
+# Key binding for turning right (player 2)
+#
+set player2_turn_right_key "right"
+
+# player2_trick_modifier_key
+#
+# Key binding for doing tricks (player 2)
+#
+set player2_trick_modifier_key "KP."
+
+# player2_brake_key
+#
+# Key binding for braking (player 2)
+#
+set player2_brake_key "down"
+
+# player2_paddle_key
+#
+# Key binding for paddling (on the ground) and flapping (in the air) (player 2)
+#
+set player2_paddle_key "up"
+
+# player2_jump_key
+#
+# Key binding for jumping (player 2)
+#
+set player2_jump_key "KP0"
+
+# player2_change_view_key
+#
+# Key binding for changing player's view (player 2)
+#
+set player2_change_view_key "KP1"
+
+# player2_reset_key
+#
+# Key binding for resetting the player position (player 2)
+#
+set player2_reset_key "KP+"
+
+# player2_pause_key
+#
+# Key binding for pausing the game (player 2)
+#
+set player2_pause_key "KP-"
+
+# player1_view_mode
+#
+# View mode for player 1. Possible values are
+#
+#   0: Behind
+#   1: Follow
+#   2: Above
+#
+set player1_view_mode 1
+
+# player2_view_mode
+#
+# View mode for player 2. Possible values are
+#
+#   0: Behind
+#   1: Follow
+#   2: Above
+#
+set player2_view_mode 1
+
+# screenshot_key
+#
+# Key binding for taking a screenshot
+#
+set screenshot_key "="
+
+# prev_player_key
+#
+# Key binding for switching camera to previous player
+#
+set prev_player_key "9"
+
+# next_player_key
+#
+# Key binding for switching camera to next player
+#
+set next_player_key "0"
+
+# player1_joystick
+#
+# A value of -1 means use the keyboard, 0 means use joystick 1, and
+# 1 means use joystick 2
+#
+set player1_joystick -1
+
+# player2_joystick
+#
+# A value of -1 means use the keyboard, 0 means use joystick 1, and
+# 1 means use joystick 2
+#
+set player2_joystick -1
+
+# joystick1_invert_x_axis
+#
+# If true then the direction of the joystick 1's x axis will be
+# inverted.
+#
+set joystick1_invert_x_axis false
+
+# joystick1_invert_y_axis
+#
+# If true then the direction of the joystick 1's y axis will be
+# inverted.
+#
+set joystick1_invert_y_axis false
+
+# joystick1_paddle_button
+#
+# Joystick 1 button for paddling (numbering starts at 0).
+# Set to -1 to disable.  If disabled then pushing up on the
+# control stick will cause the player to paddle.
+#
+set joystick1_paddle_button -1
+
+# joystick1_brake_button
+#
+# Joystick 1 button for braking (numbering starts at 0).
+# Set to -1 to disable.  If disabled then pushing down on the
+# control stick will cause the player to paddle.
+#
+set joystick1_brake_button -1
+
+# joystick1_jump_button
+#
+# Joystick 1 button for jumping (numbering starts at 0)
+#
+set joystick1_jump_button -1
+
+# joystick1_trick_button
+#
+# Joystick 1 button for doing tricks (numbering starts at 0)
+#
+set joystick1_trick_button -1
+
+# joystick1_reset_button
+#
+# Joystick 1 button for resetting position (numbering starts at 0)
+#
+set joystick1_reset_button -1
+
+# joystick1_pause_button
+#
+# Joystick 1 button for pausing the game (numbering starts at 0)
+#
+set joystick1_pause_button -1
+
+# joystick1_change_view_button
+#
+# Joystick 1 button for changing view (numbering starts at 0)
+#
+set joystick1_change_view_button -1
+
+# joystick2_invert_x_axis
+#
+# If true then the direction of the joystick 2's x axis will be
+# inverted.
+#
+set joystick2_invert_x_axis false
+
+# joystick2_invert_y_axis
+#
+# If true then the direction of the joystick 2's y axis will be
+# inverted.
+#
+set joystick2_invert_y_axis false
+
+# joystick2_paddle_button
+#
+# Joystick 2 button for paddling (numbering starts at 0).
+# Set to -1 to disable.
+#
+set joystick2_paddle_button -1
+
+# joystick2_brake_button
+#
+# Joystick 2 button for braking (numbering starts at 0).
+# Set to -1 to disable.
+#
+set joystick2_brake_button 2
+
+# joystick2_jump_button
+#
+# Joystick 2 button for jumping (numbering starts at 0)
+#
+set joystick2_jump_button 3
+
+# joystick2_trick_button
+#
+# Joystick 2 button for doing tricks (numbering starts at 0)
+#
+set joystick2_trick_button 1
+
+# joystick2_reset_button
+#
+# Joystick 2 button for resetting position (numbering starts at 0)
+#
+set joystick2_reset_button -1
+
+# joystick2_pause_button
+#
+# Joystick 2 button for pausing the game (numbering starts at 0)
+#
+set joystick2_pause_button -1
+
+# joystick2_change_view_button
+#
+# Joystick 2 button for changing view (numbering starts at 0)
+#
+set joystick2_change_view_button -1
+
+# joystick_continue_button
+#
+# Joystick button for moving past intro, paused, and 
+# game over screens (numbering starts at 0)
+#
+set joystick_continue_button 0
+
+# no_audio
+#
+# If True, then audio in the game is completely disabled.
+#
+set no_audio true
+
+# sound_enabled
+#
+# Use this to turn sound effects on and off.
+#
+set sound_enabled true
+
+# music_enabled
+#
+# Use this to turn music on and off.
+#
+set music_enabled true
+
+# sound_volume
+#
+# This controls the sound volume (valid range is 0-127).
+#
+set sound_volume 127
+
+# music_volume
+#
+# This controls the music volume (valid range is 0-127).
+#
+set music_volume 64
+
+# audio_freq_mode
+#
+# The controls the frequency of the audio.  Valid values are:
+# 
+#   0: 11025 Hz
+#   1: 22050 Hz
+#   2: 44100 Hz
+#
+set audio_freq_mode 1
+
+# audio_format_mode
+#
+# This controls the number of bits per sample for the audio.
+# Valid values are:
+#
+#   0: 8 bits
+#   1: 16 bits
+#
+set audio_format_mode 1
+
+# audio_stereo
+#
+# Audio will be played in stereo of true, and mono if false
+#
+set audio_stereo true
+
+# audio_buffer_size
+#
+# [EXPERT] Controls the size of the audio buffer.  
+# Increase the buffer size if you experience choppy audio
+# (at the cost of greater audio latency)
+#
+set audio_buffer_size 1024
+
+# audio_3d_quality
+#
+# Quality of software emulation for 3D sounds.
+# Valid values range from 0-2, with 0 being the most efficient
+# and 2 having the highest quality.
+#
+set audio_3d_quality 0
+
+# speed_mode
+#
+# [EXPERT] This is an "undocumented" gameplay feature.
+# If true, then the friction coefficients in the game are
+# reduced by 20%, resulting in a substantial increase in speed.
+#
+set speed_mode false
+
+# draw_hud
+#
+# If this is False then the in-game HUD (heads-up-display)
+# will not be drawn.
+#
+set draw_hud true
+
+# display_fps
+#
+# Set this to true to display the current framerate in Hz.
+#
+set display_fps false
+
+# display_tri_count
+#
+# Set this to true to display the per-frame triangle count.
+#
+set display_tri_count false
+
+# desired_fps
+#
+# Set this to your desired framerate in Hz.
+#
+set desired_fps 30
+
+# auto_adjust_detail
+#
+# If true then the detail levels will be automatically adjusted
+# to try to achieved 'desired_fps'
+#
+set auto_adjust_detail false
+
+# low_detail_distance
+#
+# Distance at which low detail models will be used (0-10)
+
+#
+set low_detail_distance 10
+
+# display_course_map
+#
+# Set this to true to display the course map during racing.
+#
+set display_course_map false
+
+# course_detail_level
+#
+# [EXPERT] This controls how accurately the course terrain is 
+# rendered. A high value results in greater accuracy at the cost of 
+# performance, and vice versa.  This value can be decreased and 
+# increased in 10% increments at runtime using the F9 and F10 keys.
+# To better see the effect, activate wireframe mode using the F11 
+# key (this is a toggle).
+#
+set course_detail_level 75
+
+# forward_clip_distance
+#
+# Controls how far ahead of the camera the course
+# is rendered.  Larger values mean that more of the course is
+# rendered, resulting in slower performance. Decreasing this 
+# value is an effective way to improve framerates.
+#
+set forward_clip_distance 75
+
+# use_hires_fonts
+#
+# If true, then a high-resolution font texture will be used.
+#
+set use_hires_fonts true
+
+# draw_reflections
+#
+# If true, then object reflections are drawn in reflective terrain
+#
+set draw_reflections true
+
+# draw_shadows
+#
+# If true, then object shadows are drawn
+#
+set draw_shadows true
+
+# draw_player_shadows
+#
+# If true (and draw_shadows is true), then shadows are drawn for players
+#
+set draw_player_shadows true
+
+# bump_mapping
+#
+# If true, then bump-mapping of objects will be enabled
+#
+set bump_mapping true
+
+# shadow_polygon_offset
+#
+# [EXPERT] Shadow volumes are drawn with this constant offset in
+# their Z coordinate, to reduce self-shadowing artifacts.
+#
+set shadow_polygon_offset 500
+
+# terrain_blending
+#
+# Controls the blending of the terrain textures.  Setting this
+# to false will help improve performance.
+#
+set terrain_blending true
+
+# perfect_terrain_blending
+#
+# [EXPERT] If true, then terrain triangles with three different
+# terrain types at the vertices will be blended correctly
+# (instead of using a faster but imperfect approximation).
+#
+set perfect_terrain_blending false
+
+# use_textured_terrain_transitions
+#
+# [EXPERT] If true, then different terrain types will be blended
+# together using a "transition mask" texture.  (This is only
+# supported on graphics accelerators with at least two texture
+# units.) Turning this off may or may not improve performance.
+#
+set use_textured_terrain_transitions true
+
+# terrain_envmap
+#
+# If true, then the ice will be drawn with an "environment map",
+# which gives the ice a shiny appearance.  Setting this to false
+# will help improve performance.
+#
+set terrain_envmap true
+
+# disable_fog
+#
+# If true, then fog will be turned off.  Some Linux drivers for the
+# ATI Rage128 seem to have a bug in their fog implementation which
+# makes the screen nearly pure white when racing; if you experience
+# this problem then set this variable to true.
+#
+set disable_fog false
+
+# draw_particles
+#
+# Controls the drawing of snow particles that are kicked up as Tux
+# turns and brakes.  Setting this to false should help improve 
+# performance.
+#
+set draw_particles true
+
+# track_marks
+#
+# If true, then the players will leave track marks in the snow.
+#
+set track_marks true
+
+# ui_snow
+#
+# If true, then the ui screens will have falling snow.
+#
+set ui_snow true
+
+# nice_fog
+#
+# [EXPERT] If true, then the GL_NICEST hint will be used when
+# rendering fog.  On some cards, setting this to false may improve
+# performance.
+#
+set nice_fog true
+
+# use_cva
+#
+# [EXPERT] If true, then compiled vertex arrays will be used when
+# drawing the terrain.  Whether or not this helps performance
+# is driver- and card-dependent.
+#
+set use_cva true
+
+# use_var
+#
+# [EXPERT] If this is true then the nVidia Vertex Array Range
+# OpenGL extension will be used (but only if the hardware
+# supports it).
+#
+set use_var false
+
+# disable_stencil_buffer
+#
+# [EXPERT] If true, then the graphics card's stencil buffer will
+# not be used even if the game detects that one is present.
+#
+set disable_stencil_buffer false
+
+# do_intro_animation
+#
+# If false, then the introductory animation sequence will be skipped.
+#
+set do_intro_animation true
+
+# mipmap_type
+#
+# [EXPERT] Allows you to control which type of texture
+# interpolation/mipmapping is used when rendering textures.  The
+# values correspond to the following OpenGL settings:
+#
+#  0: GL_NEAREST
+#  1: GL_LINEAR
+#  2: GL_NEAREST_MIPMAP_NEAREST
+#  3: GL_LINEAR_MIPMAP_NEAREST
+#  4: GL_NEAREST_MIPMAP_LINEAR
+#  5: GL_LINEAR_MIPMAP_LINEAR
+#
+# On some cards, you may be able to improve performance by
+# decreasing this number, at the cost of lower image quality.
+#
+set mipmap_type 3
+
+# ode_solver
+#
+# Selects the ODE (ordinary differential equation) solver.  
+# Possible values are:
+#
+#   0: Modified Euler     (fastest but least accurate)
+#   1: Runge-Kutta (2,3)
+#   2: Runge-Kutta (4,5)  (slowest but most accurate)
+#
+set ode_solver 1
+
+# fov
+#
+# [EXPERT] Sets the camera field-of-view
+#
+set fov 60
+
+# debug
+#
+# [EXPERT] Controls the Tux Racer debugging modes
+#
+set debug ""
+
+# warning_level
+#
+# [EXPERT] Controls the Tux Racer warning messages
+#
+set warning_level 100
+
+# first_start
+#
+# [EXPERT] Used to detect if this is the first time the game has
+# been run.
+#
+set first_start true
+
+# write_diagnostic_log
+#
+# If true, then a file called diagnostic_log.txt will be generated
+# which you should attach to any bug reports you make.
+# To generate the file, set this variable to "true", and
+# then run the game so that you reproduce the bug, if possible.
+#
+set write_diagnostic_log false
+
+
+} ;# namespace TuxRacerConfig
