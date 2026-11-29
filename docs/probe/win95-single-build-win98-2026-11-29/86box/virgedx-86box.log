@@ -1,0 +1,14 @@
+[+0:00] agent 0.19.0, boot 710, desktop True
+[+0:00] updating agent 0.19.0 -> 0.20.1
+[+0:06] agent now 0.20.1
+[+0:08] display card present: 5333:8A01
+[+0:12] staged 8 files; resetting
+[+0:50] reset: boot 711 -> 712
+[+1:06] installed: 8 of 8
+[+1:07] probes in place: sent 7 of 7
+[+2:37] V9XD32 bpp16 exit=1
+[+3:09] V9XGLP.EXE exit=0
+[+3:25] V9XGLIDP.EXE exit=1
+[+3:25] V9XR3DP.EXE exit=0
+[+3:34] V9XWPRS.EXE exit=0
+[+3:36] V9XFBCMP.EXE exit=0
