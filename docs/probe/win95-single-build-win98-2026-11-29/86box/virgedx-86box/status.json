@@ -1,0 +1,19 @@
+{
+    "Name":  "virgedx-86box",
+    "Family":  "s3",
+    "Baseline":  false,
+    "BootBefore":  711,
+    "BootAfter":  712,
+    "Installed":  8,
+    "Error":  null,
+    "Offline":  false,
+    "Agent":  "0.20.1",
+    "Boot":  710,
+    "Desktop":  true,
+    "AnswerSeconds":  0,
+    "ThreeDMark":  null,
+    "Counters":  null,
+    "CounterFlags":  null,
+    "Adapter":  "5333:8A01",
+    "AdapterMismatch":  false
+}

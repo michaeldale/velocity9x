@@ -177,7 +177,7 @@ Windows 98 yet.
 
 ### On Windows 98 (2026-11-29)
 
-`run-release-checks.ps1` on the four machines online, build
+`run-release-checks.ps1` on the four machines online and one 86Box guest, build
 `a391def1-dirty`
 ([record and evidence](../probe/win95-single-build-win98-2026-11-29/release-checks.md)):
 
@@ -193,7 +193,13 @@ Windows 98 yet.
   this build, the agent update, or the machine switched off. Its
   owner has not been asked.
 
-Not covered: 3dfx, matrox, s3, sis, vbe (A8U4I5 and the Haswell were
+- 86Box `Win86SE`, emulated ViRGE/DX (s3), boots 711 to 712
+  ([record](../probe/win95-single-build-win98-2026-11-29/86box/release-checks.md)):
+  8 of 8 installed; V9XGLIDP FogTable and V9XD32 T21 fail, the same
+  two the real ViRGE/DX failed in the 1.0 checks
+  ([virgedx-1.0](../probe/virgedx-1.0-2026-11-27/2026-11-27-0.61.0-release-checks.md)).
+
+Not covered: 3dfx, matrox, sis, vbe (A8U4I5 and the Haswell were
 offline).
 
 ## Still open
