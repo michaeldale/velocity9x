@@ -1262,6 +1262,99 @@ static void v9x_glp_polygon_offset(GLint width, GLint height)
 }
 
 /*
+ * Stencil (docs\plans\stencil-buffers.md, step 10), when the context's
+ * format has a stencil (STENCIL_BITS non-zero; format 3 on Gen3, so run
+ * with /format:3); StencilResult=SKIPPED-NO-STENCIL otherwise. On the
+ * cleared blue window:
+ *   Mask: ALWAYS ref 1, REPLACE on pass, a red quad over the left half,
+ *     then a depth-only clear, which must keep the stencil;
+ *   Equal: EQUAL ref 1, KEEP, a green quad over the whole window: green
+ *     on the left, blue on the right (StencilEqualIn / Out);
+ *   Incr: a 3-bit write mask, INCR on pass twice over the right half with
+ *     ALWAYS, then EQUAL ref 2 yellow over everything: yellow on the right
+ *     only (StencilIncrIn / Out), so INCR counted and the left's 1 was
+ *     never touched;
+ *   queries: STENCIL_BITS, and STENCIL_WRITEMASK as set.
+ * StencilResult sums the checks.
+ */
+static void v9x_glp_stencil(GLint width, GLint height)
+{
+    GLint bits = 0;
+    GLint mask = 0;
+    DWORD rgb;
+    DWORD failures = 0ul;
+
+    glGetIntegerv(GL_STENCIL_BITS, &bits);
+    v9x_glp_uint("StencilBits", (DWORD)bits);
+    if (bits == 0) {
+        v9x_glp_text("StencilResult", "SKIPPED-NO-STENCIL");
+        return;
+    }
+    glViewport(0, 0, width, height);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0.0, (GLdouble)width, 0.0, (GLdouble)height, -1.0, 1.0);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_BLEND);
+    glDisable(GL_ALPHA_TEST);
+    glDisable(GL_DEPTH_TEST);
+    glClearColor(0.0f, 0.0f, 1.0f, 1.0f);
+    glClearStencil(0);
+    glStencilMask(0xffu);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+
+    glEnable(GL_STENCIL_TEST);
+    glStencilFunc(GL_ALWAYS, 1, 0xffu);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+    glColor3f(1.0f, 0.0f, 0.0f);
+    v9x_glp_rect(0.0f, 0.0f, (GLfloat)(width / 2), (GLfloat)height);
+    glClear(GL_DEPTH_BUFFER_BIT);
+
+    glStencilFunc(GL_EQUAL, 1, 0xffu);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+    glColor3f(0.0f, 1.0f, 0.0f);
+    v9x_glp_rect(0.0f, 0.0f, (GLfloat)width, (GLfloat)height);
+    glFinish();
+    rgb = v9x_glp_read(width / 4, height / 2);
+    v9x_glp_hex("StencilEqualIn", rgb);
+    failures += v9x_glp_near(rgb, 0ul, 255ul, 0ul) ? 0ul : 1ul;
+    rgb = v9x_glp_read(width * 3 / 4, height / 2);
+    v9x_glp_hex("StencilEqualOut", rgb);
+    failures += v9x_glp_near(rgb, 0ul, 0ul, 255ul) ? 0ul : 1ul;
+
+    glStencilMask(0x07u);
+    glStencilFunc(GL_ALWAYS, 0, 0xffu);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_INCR);
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    v9x_glp_rect((GLfloat)(width / 2), 0.0f, (GLfloat)width,
+                 (GLfloat)height);
+    v9x_glp_rect((GLfloat)(width / 2), 0.0f, (GLfloat)width,
+                 (GLfloat)height);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glStencilFunc(GL_EQUAL, 2, 0xffu);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+    glColor3f(1.0f, 1.0f, 0.0f);
+    v9x_glp_rect(0.0f, 0.0f, (GLfloat)width, (GLfloat)height);
+    glFinish();
+    rgb = v9x_glp_read(width * 3 / 4, height / 2);
+    v9x_glp_hex("StencilIncrIn", rgb);
+    failures += v9x_glp_near(rgb, 255ul, 255ul, 0ul) ? 0ul : 1ul;
+    rgb = v9x_glp_read(width / 4, height / 2);
+    v9x_glp_hex("StencilIncrOut", rgb);
+    failures += v9x_glp_near(rgb, 0ul, 255ul, 0ul) ? 0ul : 1ul;
+
+    glGetIntegerv(GL_STENCIL_WRITEMASK, &mask);
+    v9x_glp_hex("StencilWriteMaskQuery", (DWORD)mask);
+    failures += mask == 0x07 ? 0ul : 1ul;
+    glStencilMask(0xffu);
+    glDisable(GL_STENCIL_TEST);
+    v9x_glp_hex("ErrorAfterStencil", (DWORD)glGetError());
+    v9x_glp_text("StencilResult", failures == 0ul ? "PASS" : "FAIL");
+}
+
+/*
  * GL_EXT_compiled_vertex_array, offered on every engine: advertised, both
  * entry points, the extension's errors, ARRAY_ELEMENT_LOCK_FIRST/COUNT_EXT,
  * and a glDrawArrays inside the locked range that must put its green on
@@ -2573,6 +2666,49 @@ void __stdcall V9xGlProbeEntry(void)
         }
         wsprintfA(prefix, "F%d", index);
         v9x_glp_format(prefix, &pfd);
+    }
+
+    /*
+     * What a stencil request picks, then stencil with accumulation, as
+     * Tux Racer 1.1 asks: on M-KCC008 any stencil or accumulation bit
+     * picked a generic format while the ICD offered neither
+     * (docs\plans\stencil-buffers.md). Recorded, not judged; each with
+     * whether the pick is the ICD's (no PFD_GENERIC_FORMAT).
+     */
+    {
+        static const BYTE accum[2] = { 0u, 32u };
+        static const char *const names[2] = { "StencilChosen",
+                                              "StencilAccumChosen" };
+        unsigned int i;
+
+        for (i = 0u; i < 2u; ++i) {
+            char key[40];
+            int pick;
+
+            v9x_glp_zero(&pfd, sizeof(pfd));
+            pfd.nSize = sizeof(pfd);
+            pfd.nVersion = 1;
+            pfd.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL |
+                          PFD_DOUBLEBUFFER;
+            pfd.iPixelType = PFD_TYPE_RGBA;
+            pfd.cColorBits = 16;
+            pfd.cDepthBits = 16;
+            pfd.cStencilBits = 1;
+            pfd.cAccumBits = accum[i];
+            pfd.iLayerType = PFD_MAIN_PLANE;
+            pick = ChoosePixelFormat(hdc, &pfd);
+            v9x_glp_uint(names[i], (DWORD)pick);
+            v9x_glp_zero(&pfd, sizeof(pfd));
+            wsprintfA(key, "%sIcd", names[i]);
+            v9x_glp_uint(key,
+                         pick != 0 &&
+                                 DescribePixelFormat(hdc, pick, sizeof(pfd),
+                                                     &pfd) != 0 &&
+                                 (pfd.dwFlags & PFD_GENERIC_FORMAT) == 0ul
+                             ? 1ul : 0ul);
+            wsprintfA(key, "%sStencilBits", names[i]);
+            v9x_glp_uint(key, pfd.cStencilBits);
+        }
     }
 
     /* GLQuake's request (gl_vidnt.c bSetupPixelFormat). */
@@ -4288,6 +4424,8 @@ void __stdcall V9xGlProbeEntry(void)
                              client.bottom - client.top);
             v9x_glp_polygon_offset(client.right - client.left,
                                    client.bottom - client.top);
+            v9x_glp_stencil(client.right - client.left,
+                            client.bottom - client.top);
             v9x_glp_cva(client.right - client.left,
                         client.bottom - client.top);
             v9x_glp_fog(client.right - client.left,

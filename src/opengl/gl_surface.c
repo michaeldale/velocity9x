@@ -37,6 +37,12 @@ struct v9x_gl_drawable {
     /* The depth cell the window's pixel format asked for: 32 for the
      * deeper format, 16 (or 0, unset) for the first. */
     DWORD depth_cell;
+    /* Non-zero when the format asked for a stencil in that 32-bit cell
+     * (format 3, D24S8), and `stencil_made` when the depth surface was
+     * made with one: DirectDraw may refuse it, and the drawable then has
+     * D24X8 and no stencil, as format 2. */
+    DWORD stencil;
+    DWORD stencil_made;
 };
 
 static HMODULE v9x_gl_ddraw_module;
@@ -231,13 +237,79 @@ int v9x_gl_device_redescribe(void)
     return v9x_gl_describe_now();
 }
 
+/* IID_IDirectDraw4 and IID_IDirectDrawSurface, from ddraw.h's
+ * DEFINE_GUIDs: the ICD links no GUID library. */
+static const GUID v9x_gl_iid_ddraw4 = {
+    0x9c59509aul, 0x39bd, 0x11d1,
+    { 0x8c, 0x4a, 0x00, 0xc0, 0x4f, 0xd9, 0x30, 0xc5 }
+};
+static const GUID v9x_gl_iid_surface = {
+    0x6c14db81ul, 0xa733, 0x11ce,
+    { 0xa5, 0x21, 0x00, 0x20, 0xaf, 0x0b, 0xe5, 0x60 }
+};
+
+/*
+ * A D24S8 Z surface: stencil above 32 - s depth bits, as V9XD32's T24
+ * made it. Through IDirectDraw4, because DirectDraw 1's CreateSurface
+ * refuses a Z buffer described by a pixel format (DDERR_INVALIDPARAMS on
+ * the netbook, 2026-11-29); the surface is handed back as the
+ * IDirectDrawSurface the rest of the ICD and the HAL take.
+ */
+static LPDIRECTDRAWSURFACE v9x_gl_make_stencil_depth(DWORD width,
+                                                     DWORD height,
+                                                     DWORD stencil_bits)
+{
+    DDSURFACEDESC2 desc;
+    IDirectDraw4 *ddraw4 = 0;
+    IDirectDrawSurface4 *surface4 = 0;
+    LPDIRECTDRAWSURFACE surface = 0;
+    HRESULT hr;
+
+    hr = IDirectDraw_QueryInterface(v9x_gl_ddraw, &v9x_gl_iid_ddraw4,
+                                    (void **)&ddraw4);
+    if (hr != DD_OK || ddraw4 == 0) {
+        v9x_gl_log3("stencil depth: no IDirectDraw4 hr=%08lX", (DWORD)hr,
+                    0ul, 0ul);
+        return 0;
+    }
+    v9x_gl_surface_zero(&desc, sizeof(desc));
+    desc.dwSize = sizeof(desc);
+    desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+    desc.dwWidth = width;
+    desc.dwHeight = height;
+    desc.ddsCaps.dwCaps = DDSCAPS_ZBUFFER | DDSCAPS_VIDEOMEMORY;
+    desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+    desc.ddpfPixelFormat.dwFlags = DDPF_ZBUFFER | DDPF_STENCILBUFFER;
+    desc.ddpfPixelFormat.dwZBufferBitDepth = 32ul;
+    desc.ddpfPixelFormat.dwStencilBitDepth = stencil_bits;
+    desc.ddpfPixelFormat.dwZBitMask = 0xfffffffful >> stencil_bits;
+    desc.ddpfPixelFormat.dwStencilBitMask = ~(0xfffffffful >> stencil_bits);
+    hr = ddraw4->lpVtbl->CreateSurface(ddraw4, &desc, &surface4, 0);
+    if (hr == DD_OK && surface4 != 0) {
+        hr = surface4->lpVtbl->QueryInterface(surface4, &v9x_gl_iid_surface,
+                                              (void **)&surface);
+        surface4->lpVtbl->Release(surface4);
+    }
+    ddraw4->lpVtbl->Release(ddraw4);
+    if (hr != DD_OK || surface == 0) {
+        v9x_gl_log3("stencil depth %lux%lu failed hr=%08lX", width, height,
+                    (DWORD)hr);
+        return 0;
+    }
+    return surface;
+}
+
 static LPDIRECTDRAWSURFACE v9x_gl_make_surface(DWORD caps, DWORD width,
-                                               DWORD height, DWORD depth_bits)
+                                               DWORD height, DWORD depth_bits,
+                                               DWORD stencil_bits)
 {
     DDSURFACEDESC desc;
     LPDIRECTDRAWSURFACE surface = 0;
     HRESULT hr;
 
+    if (depth_bits == 32ul && stencil_bits != 0ul && stencil_bits < 32ul) {
+        return v9x_gl_make_stencil_depth(width, height, stencil_bits);
+    }
     v9x_gl_surface_zero(&desc, sizeof(desc));
     desc.dwSize = sizeof(desc);
     desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
@@ -301,7 +373,8 @@ static struct v9x_gl_drawable *v9x_gl_drawable_claim(HWND window)
     return drawable;
 }
 
-int v9x_gl_drawable_set_depth(void *window, v9x_u32 depth_cell)
+int v9x_gl_drawable_set_depth(void *window, v9x_u32 depth_cell,
+                              v9x_u32 stencil)
 {
     struct v9x_gl_drawable *drawable;
 
@@ -312,11 +385,18 @@ int v9x_gl_drawable_set_depth(void *window, v9x_u32 depth_cell)
     if (drawable == 0) {
         return 0;
     }
-    if (drawable->depth_cell != depth_cell) {
+    if (drawable->depth_cell != depth_cell || drawable->stencil != stencil) {
         v9x_gl_drawable_release_surfaces(drawable);
         drawable->depth_cell = depth_cell;
+        drawable->stencil = stencil;
     }
     return 1;
+}
+
+v9x_u32 v9x_gl_drawable_stencil_bits(const V9X_GL_DRAWABLE *drawable)
+{
+    return drawable->stencil_made != 0ul ? v9x_gl_description.stencil_bits
+                                         : 0ul;
 }
 
 /* The cell a drawable's depth surface is made at: 32 only while the
@@ -351,14 +431,30 @@ static int v9x_gl_drawable_make(struct v9x_gl_drawable *drawable,
     drawable->back = v9x_gl_make_surface(DDSCAPS_OFFSCREENPLAIN |
                                          DDSCAPS_VIDEOMEMORY |
                                          DDSCAPS_3DDEVICE,
-                                         surface_width, height, 0ul);
+                                         surface_width, height, 0ul, 0ul);
     /* dwZBufferBitDepth 32 is how V9XD32 made the Z24 and 32-bit Z
      * surfaces the HAL measured (2026-10-18); the HAL reads the cell from
-     * the surface's own pixel format. */
-    drawable->depth = v9x_gl_make_surface(DDSCAPS_ZBUFFER |
-                                          DDSCAPS_VIDEOMEMORY,
-                                          surface_width, height,
-                                          v9x_gl_drawable_cell(drawable));
+     * the surface's own pixel format. Format 3's stencil first, and the
+     * plain cell when DirectDraw refuses it: format 2 then, logged. */
+    drawable->depth = 0;
+    drawable->stencil_made = 0ul;
+    if (drawable->stencil != 0ul && v9x_gl_drawable_cell(drawable) == 32ul &&
+        v9x_gl_description.stencil_bits != 0ul) {
+        drawable->depth = v9x_gl_make_surface(
+            DDSCAPS_ZBUFFER | DDSCAPS_VIDEOMEMORY, surface_width, height,
+            32ul, v9x_gl_description.stencil_bits);
+        drawable->stencil_made = drawable->depth != 0 ? 1ul : 0ul;
+        if (drawable->depth == 0) {
+            v9x_gl_log("drawable: stencil depth refused, made without");
+        }
+    }
+    if (drawable->depth == 0) {
+        drawable->depth = v9x_gl_make_surface(DDSCAPS_ZBUFFER |
+                                              DDSCAPS_VIDEOMEMORY,
+                                              surface_width, height,
+                                              v9x_gl_drawable_cell(drawable),
+                                              0ul);
+    }
     if (drawable->back == 0 || drawable->depth == 0) {
         v9x_gl_drawable_release_surfaces(drawable);
         return 0;
@@ -819,7 +915,7 @@ void *v9x_gl_drawable_front(V9X_GL_DRAWABLE *drawable)
                                           DDSCAPS_VIDEOMEMORY |
                                           DDSCAPS_3DDEVICE,
                                           drawable->surface_width,
-                                          drawable->height, 0ul);
+                                          drawable->height, 0ul, 0ul);
     if (drawable->front == 0) {
         v9x_gl_log("front: surface refused");
         return 0;

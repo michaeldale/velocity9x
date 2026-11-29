@@ -2053,6 +2053,20 @@ static void v9x_d3d_i9xx_bind_blend(const V9X_R3D_DRAW *draw,
 
     *src_out = 0ul;
     *dst_out = 0ul;
+    /*
+     * Every colour channel masked (a render-interface draw's write_mask
+     * zero): a stencil or depth-only pass, as shadow volumes draw. Blended
+     * ZERO, ONE, which leaves every target pixel as it was while the depth
+     * and stencil units run; the blend path is the measured one, where
+     * S5's per-channel write disables are not. Found by V9XGLP's stencil
+     * scene on the netbook, whose colour-masked INCR passes were refused
+     * whole (docs\plans\stencil-buffers.md, step 10).
+     */
+    if (draw->explicit_state != 0ul && draw->write_mask == 0ul) {
+        *src_out = v9x_d3d_i9xx_blend_factor(V9X_R3D_BLEND_ZERO);
+        *dst_out = v9x_d3d_i9xx_blend_factor(V9X_R3D_BLEND_ONE);
+        return;
+    }
     if (draw->blend_enable == 0ul) {
         return;
     }
@@ -3798,7 +3812,8 @@ static int v9x_d3d_i9xx_accepts(const V9X_R3D_DRAW *draw)
         }
     }
     if (draw->explicit_state != 0ul &&
-        (draw->texture.levels != 0 || draw->write_mask != 7ul ||
+        (draw->texture.levels != 0 ||
+         (draw->write_mask != 7ul && draw->write_mask != 0ul) ||
          draw->scissor_left != 0ul || draw->scissor_top != 0ul ||
          draw->scissor_right != draw->target.width ||
          draw->scissor_bottom != draw->target.height)) {

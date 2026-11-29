@@ -142,7 +142,12 @@ Each step names its gate. Host tests are written failing first.
 10. **OpenGL pixel format 3, D24S8.** Offered only where the engine has
     stencil. Gate: V9XGLP lists it, ChoosePixelFormat with a stencil
     request picks it (and with stencil plus accumulation, whichever it
-    picks is recorded), and a stencil scene draws exactly.
+    picks is recorded), and a stencil scene draws exactly. PASSED
+    2026-11-29 on the netbook, boot 383: stencil picks format 3;
+    stencil with accumulation picks a generic format (decision 4's
+    question is answered: Tux Racer 1.1 needs accumulation too). Needed
+    a DirectDraw 4 Z surface and colour-masked draws on Gen3
+    (`docs/decisions/2026-11-29-gen3-stencil-on-the-netbook.md`).
 11. **Games.** Tux Racer 1.1 on the netbook: `DrvSetPixelFormat index=3`
     in V9XGL.LOG and the game accelerated; then a Direct3D 7 or 8 game
     with stencil shadows, not chosen yet.

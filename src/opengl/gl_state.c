@@ -618,9 +618,9 @@ int v9x_gl_state_clear(V9X_GL_STATE *state, GLbitfield mask,
     if (state->color_mask[2]) {
         plan->write_mask |= V9X_GL_CLEAR_BLUE;
     }
-    /* No pixel format this ICD offers has alpha, stencil or accumulation
-     * planes: those bits, and colour with every RGB channel masked, write
-     * nothing. */
+    /* No pixel format this ICD offers has alpha or accumulation planes:
+     * those bits, and colour with every RGB channel masked, write nothing.
+     * The stencil is below. */
     plan->clear_color = (mask & V9X_GL_COLOR_BUFFER_BIT) != 0u &&
                         plan->write_mask != 0ul ? 1ul : 0ul;
     plan->clear_depth = (mask & V9X_GL_DEPTH_BUFFER_BIT) != 0u &&

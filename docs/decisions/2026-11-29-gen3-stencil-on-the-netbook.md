@@ -46,6 +46,33 @@ Every other probe passed on the same boot (V9XD32 at DDI 5 and 6,
 V9XGLP, V9XGLIDP, V9XR3DP, V9XWPRS, V9XFBCMP;
 `release-checks-summary.md`).
 
+## OpenGL (step 10), boot 383
+
+Build 9a42ed53 plus step 10 (format 3, the DirectDraw 4 stencil surface,
+the colour-masked draw), installed whole; reports in `opengl/`.
+
+- The ICD lists format 3: 16 colour bits on this desktop, 24 depth, 8
+  stencil, not generic. `ChoosePixelFormat` for a stencil request picks
+  it (`StencilChosen=3`, `StencilChosenIcd=1`). For stencil with
+  accumulation it picks generic format 7 (`StencilAccumChosenIcd=0`):
+  Tux Racer 1.1's request still lands on Windows' software formats
+  until the ICD offers accumulation. GLQuake's request still picks
+  format 1.
+- The first attempt reported `STENCIL_BITS` 0 on format 3: DirectDraw 1's
+  CreateSurface refused a Z buffer described by its pixel format
+  (`hr=80070057`, `V9XGL-format3-ddraw1-refused.LOG`), and the drawable
+  fell back to D24X8 as designed. The ICD now makes that surface through
+  IDirectDraw4 and hands back its IDirectDrawSurface, as T24 made it
+  through IDirectDraw7.
+- The second reported EQUAL right and INCR wrong: the INCR passes drew
+  with every colour channel masked, and Gen3's `accepts()` refused any
+  render-interface draw whose write mask was not all three channels, so
+  they never reached the engine. Such a draw now goes as blend ZERO, ONE.
+  A partial colour mask is still refused.
+- `V9XGLP /format:3` then: `StencilResult=PASS` (EQUAL inside the
+  REPLACE mask through a depth-only clear, two colour-masked INCR passes
+  under write mask 07h counting to 2, `STENCIL_WRITEMASK` reads 7).
+
 ## What was not measured
 
 - **Which fill served the clears.** Clear2 sends a D24S8 surface's

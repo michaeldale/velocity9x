@@ -20,10 +20,11 @@
  * inside each render-interface call, never the reverse.
  *
  * Pixel formats: the desktop's layout as the HAL's describe offers it
- * (565, 555 or X8R8G8B8), double-buffered, no alpha, stencil or
- * accumulation; format 1 with 16-bit depth, and format 2 with the deeper
- * depth buffer where the engine takes a 32-bit cell (24 bits on Intel, 32
- * on the MGA-2164W). When the engine offers no layout - the ViRGE on a 565
+ * (565, 555 or X8R8G8B8), double-buffered, no alpha or accumulation;
+ * format 1 with 16-bit depth, format 2 with the deeper depth buffer where
+ * the engine takes a 32-bit cell (24 bits on Intel, 32 on the MGA-2164W),
+ * and format 3 that cell with an 8-bit stencil where the engine has one
+ * (Gen3, D24S8). When the engine offers no layout - the ViRGE on a 565
  * desktop - the ICD lists no formats and OPENGL32 serves its generic ones.
  *
  * Every Drv* call and every first call of a stub is appended to
@@ -918,6 +919,8 @@ static V9X_GL_DRAWABLE *v9x_gl_bind_window(V9X_GL_CONTEXT *context,
                           v9x_gl_device_format(), !context->bound_once);
     v9x_gl_state_depth_bits(&context->state,
                             v9x_gl_drawable_depth_bits(drawable));
+    v9x_gl_state_stencil_bits(&context->state,
+                              v9x_gl_drawable_stencil_bits(drawable));
     context->bound_once = 1;
     context->drawable = drawable;
     return drawable;
@@ -5600,27 +5603,40 @@ static void v9x_gl_install_overrides(void)
 /* ---- Pixel formats ------------------------------------------------- */
 
 /* The formats offered: none unless the engine can write the desktop's
- * layout; then 16-bit depth as format 1, and the deeper depth as format 2
- * where the engine takes a 32-bit cell. Format 1 stays what it was, so an
- * application that takes the first format draws as it did before format 2
- * existed. Opening the device here is deliberate: DescribePixelFormat is
- * the runtime's first question, and the answer depends on the engine. */
+ * layout; then 16-bit depth as format 1, the deeper depth as format 2
+ * where the engine takes a 32-bit cell, and that cell with a stencil as
+ * format 3 where the engine has one (D24S8, docs\plans\
+ * stencil-buffers.md step 10). Each earlier format stays what it was, so
+ * an application that takes it draws as it did before the next existed.
+ * Opening the device here is deliberate: DescribePixelFormat is the
+ * runtime's first question, and the answer depends on the engine. */
 static int v9x_gl_format_count(void)
 {
     int count = 0;
 
     EnterCriticalSection(&v9x_gl_lock);
     if (v9x_gl_device_open() && v9x_gl_device_format() != 0ul) {
-        count = v9x_gl_device_description()->depth32_bits != 0ul ? 2 : 1;
+        const V9X_R3D_ABI_DESCRIBE *description =
+            v9x_gl_device_description();
+
+        count = description->depth32_bits == 0ul
+                    ? 1
+                    : (description->stencil_bits != 0ul ? 3 : 2);
     }
     LeaveCriticalSection(&v9x_gl_lock);
     return count;
 }
 
-/* The depth cell of a format index: 32 for format 2, 16 otherwise. */
+/* The depth cell of a format index: 32 for formats 2 and 3, 16 for 1. */
 static v9x_u32 v9x_gl_format_cell(LONG index)
 {
-    return index == 2 ? 32ul : 16ul;
+    return index == 2 || index == 3 ? 32ul : 16ul;
+}
+
+/* Whether a format index carries a stencil: format 3 alone. */
+static v9x_u32 v9x_gl_format_stencil(LONG index)
+{
+    return index == 3 ? 1ul : 0ul;
 }
 
 static void v9x_gl_describe(PIXELFORMATDESCRIPTOR *pfd, LONG index)
@@ -5642,6 +5658,10 @@ static void v9x_gl_describe(PIXELFORMATDESCRIPTOR *pfd, LONG index)
     pfd->cDepthBits = (BYTE)(v9x_gl_format_cell(index) == 32ul
                                  ? v9x_gl_device_description()->depth32_bits
                                  : 16ul);
+    pfd->cStencilBits =
+        (BYTE)(v9x_gl_format_stencil(index) != 0ul
+                   ? v9x_gl_device_description()->stencil_bits
+                   : 0ul);
     pfd->iLayerType = PFD_MAIN_PLANE;
     /* X8R8G8B8: colour bits are the desktop's 32, as the generic formats
      * on the same desktop count them; no alpha bits, since the pad byte is
@@ -5767,7 +5787,8 @@ BOOL __stdcall DrvSetPixelFormat(HDC hdc, LONG index)
     }
     EnterCriticalSection(&v9x_gl_lock);
     recorded = v9x_gl_drawable_set_depth(WindowFromDC(hdc),
-                                         v9x_gl_format_cell(index));
+                                         v9x_gl_format_cell(index),
+                                         v9x_gl_format_stencil(index));
     LeaveCriticalSection(&v9x_gl_lock);
     v9x_gl_log3("DrvSetPixelFormat hdc=%08lX index=%ld recorded=%ld",
                 (DWORD)hdc, (DWORD)index, (DWORD)recorded);

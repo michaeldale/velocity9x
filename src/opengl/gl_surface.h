@@ -32,10 +32,15 @@ int v9x_gl_device_redescribe(void);
  * _XRGB1555 or _XRGB8888, or zero for none. */
 v9x_u32 v9x_gl_device_format(void);
 
-/* The depth cell a window's pixel format asked for, 16 or 32, recorded
- * when the format is set and used when its surfaces are next made. Zero
- * when no drawable can be had for the window. */
-int v9x_gl_drawable_set_depth(void *window, v9x_u32 depth_cell);
+/* The depth cell a window's pixel format asked for, 16 or 32, and
+ * whether a stencil in it (format 3), recorded when the format is set and
+ * used when its surfaces are next made. Zero when no drawable can be had
+ * for the window. */
+int v9x_gl_drawable_set_depth(void *window, v9x_u32 depth_cell,
+                              v9x_u32 stencil);
+/* The bits of stencil the drawable's depth buffer holds: describe's
+ * stencil_bits when it was made with one, else 0. */
+v9x_u32 v9x_gl_drawable_stencil_bits(const V9X_GL_DRAWABLE *drawable);
 /* The bits of depth a drawable's depth buffer holds: 16, or the describe's
  * depth32_bits for a 32-bit cell. */
 v9x_u32 v9x_gl_drawable_depth_bits(const V9X_GL_DRAWABLE *drawable);
