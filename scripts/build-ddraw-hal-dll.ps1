@@ -79,6 +79,9 @@ $sources = @(
     # The source colour-keyed copy behind DDBLT_KEYSRC: pure, and
     # host-tested in tests\host\test_blt_key.c.
     "src\common\blt_key.c",
+    # Masked 32-bit fills, depth- or stencil-only clears of a D24S8 cell:
+    # pure, and host-tested in tests\host\test_blt_mask.c.
+    "src\common\blt_mask.c",
     # PE32 export-by-ordinal walk, as arithmetic over a bounded byte range:
     # pure, and host-tested in tests\host\test_pe_export.c. The HAL uses it
     # to reach KERNEL32's Win16-mutex ordinals, which GetProcAddress refuses.

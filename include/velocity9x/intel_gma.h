@@ -698,6 +698,14 @@ v9x_status v9x_i9xx_build_breadcrumb_stream(
 #define V9X_I9XX_BLT_DEPTH_8             ((v9x_u32)0x00000000ul)
 #define V9X_I9XX_BLT_DEPTH_565           ((v9x_u32)0x01000000ul)
 #define V9X_I9XX_BLT_WRITE_ARGB          ((v9x_u32)0x00300000ul)
+/*
+ * The two halves of that pair (Mesa 20.3.5 intel_reg.h XY_BLT_WRITE_ALPHA
+ * 1 << 21, XY_BLT_WRITE_RGB 1 << 20). Mesa's classic i915 intel_blit.c
+ * clears a D24S8 buffer with them: depth by RGB alone, stencil by alpha
+ * alone, the stencil value at bits 31:24. Unmeasured on this part.
+ */
+#define V9X_I9XX_BLT_WRITE_ALPHA         ((v9x_u32)0x00200000ul)
+#define V9X_I9XX_BLT_WRITE_RGB           ((v9x_u32)0x00100000ul)
 #define V9X_I9XX_BLT_COLOR_DWORDS        6ul
 #define V9X_I9XX_BLT_COPY_DWORDS         8ul
 /* BR13's pitch and each coordinate are 16-bit fields; the audit bounds the
@@ -746,9 +754,34 @@ v9x_status v9x_i9xx_build_copy_blt(const struct v9x_i9xx_blt *blt,
                                    v9x_u32 *stream, v9x_u32 capacity,
                                    v9x_u32 *written);
 /*
+ * A 32-bpp fill writing only `channels`: V9X_I9XX_BLT_WRITE_RGB (a D24S8
+ * cell's depth), V9X_I9XX_BLT_WRITE_ALPHA (its stencil) or both, the last
+ * the plain fill exactly. INVALID_ARGUMENT for any other channel set or
+ * another depth. Flat builds only (docs\plans\stencil-buffers.md, step 3):
+ * i9xx_blt.c is linked into the 16-bit driver's LEAFCODE too, which has
+ * no stencil to clear and no bytes to spare. Open Watcom defines _M_IX86
+ * for 16-bit targets, so for it only __386__ says flat.
+ */
+#if defined(__WATCOMC__)
+#if defined(__386__)
+#define V9X_I9XX_BLT_MASKED 1
+#else
+#define V9X_I9XX_BLT_MASKED 0
+#endif
+#else
+#define V9X_I9XX_BLT_MASKED 1
+#endif
+#if V9X_I9XX_BLT_MASKED
+v9x_status v9x_i9xx_build_masked_fill_blt(const struct v9x_i9xx_blt *blt,
+                                          v9x_u32 channels,
+                                          v9x_u32 *stream, v9x_u32 capacity,
+                                          v9x_u32 *written);
+#endif
+/*
  * The 2D allowlist, applied to the sealed stream and trusting nothing the
  * builders did: 8- or 16-bpp fills and copies wholly inside vram_bytes,
- * each followed by MI_FLUSH; MI_FLUSH and MI_NOOP; and, when
+ * each followed by MI_FLUSH (a 32-bpp fill also with RGB or alpha alone,
+ * in flat builds); MI_FLUSH and MI_NOOP; and, when
  * breadcrumb_offset is non-zero, exactly one breadcrumb packet there,
  * directly behind an MI_FLUSH and followed by nothing but MI_NOOP. When
  * breadcrumb_offset is zero no breadcrumb is accepted. V9X_TRUE, or

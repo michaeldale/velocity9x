@@ -82,6 +82,12 @@ Each step names its gate. Host tests are written failing first.
    `stencil_modes4`; nothing emits them until step 7.
 3. **Channel-masked depth fills.** RGB-only and alpha-only blitter fills
    at 32 bpp, and `v9x_cpu_fill_masked`. Gate: `test_i9xx_blt.c`.
+   Done 2026-11-29: `v9x_i9xx_build_masked_fill_blt` and the decoder's
+   two masked forms (flat builds only), `v9x_blt_fill_masked32` in
+   `src/common/blt_mask.c` (`test_blt_mask.c`), and the HAL's
+   `v9x_cpu_fill_masked`. Sourced by use: Mesa's classic i915
+   `intel_blit.c` clears depth with RGB alone and stencil with alpha
+   alone. Unmeasured on silicon; step 6 is the first caller.
 4. **Direct3D formats and caps.** `stencil_bits` in the engine limits
    (Gen3 8), `DDPF_STENCILBUFFER` and D24S8 in the Z pixel formats and the
    DDI 8 list, `dwStencilCaps` where the engine has stencil, the context's

@@ -1002,6 +1002,8 @@ void v9x_cpu_copy(V9X_DDHAL_BLTDATA *data, DWORD source_offset,
                   DWORD destination_offset, DWORD bytes_per_pixel);
 void v9x_cpu_fill_in(V9X_DDHAL_BLTDATA *data, BYTE *base, DWORD offset,
                      DWORD bytes_per_pixel);
+/* A 32-bit fill of `mask`'s bits only: a D24S8 depth or stencil clear. */
+void v9x_cpu_fill_masked(V9X_DDHAL_BLTDATA *data, DWORD offset, DWORD mask);
 void v9x_cpu_copy_in(V9X_DDHAL_BLTDATA *data,
                      const BYTE *source_base, DWORD source_offset,
                      BYTE *destination_base, DWORD destination_offset,

@@ -186,6 +186,35 @@ v9x_status v9x_i9xx_build_fill_blt(const struct v9x_i9xx_blt *blt,
     return V9X_STATUS_OK;
 }
 
+#if V9X_I9XX_BLT_MASKED
+v9x_status v9x_i9xx_build_masked_fill_blt(const struct v9x_i9xx_blt *blt,
+                                          v9x_u32 channels,
+                                          v9x_u32 *stream, v9x_u32 capacity,
+                                          v9x_u32 *written)
+{
+    v9x_status status;
+
+    if (written != 0) {
+        *written = 0ul;
+    }
+
+    /* Some channel, and no bit outside the pair; 32 bpp, the only depth
+     * whose packet has channels to choose. */
+    if (blt == 0 || blt->bytes_per_pixel != 4ul || channels == 0ul ||
+        (channels & ~V9X_I9XX_BLT_WRITE_ARGB) != 0ul) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    status = v9x_i9xx_build_fill_blt(blt, stream, capacity, written);
+    if (status != V9X_STATUS_OK) {
+        return status;
+    }
+
+    /* The plain fill with its pair of write enables narrowed. */
+    stream[0] = (stream[0] & ~V9X_I9XX_BLT_WRITE_ARGB) | channels;
+    return V9X_STATUS_OK;
+}
+#endif
+
 v9x_status v9x_i9xx_build_copy_blt(const struct v9x_i9xx_blt *blt,
                                    v9x_u32 *stream, v9x_u32 capacity,
                                    v9x_u32 *written)
@@ -308,7 +337,19 @@ v9x_u16 v9x_i9xx_decode_blt_stream(const v9x_u32 *stream,
         if (command == V9X_I9XX_MI_NOOP || command == V9X_I9XX_MI_FLUSH) {
             ++index;
 
-        } else if (command == fill_command &&
+        } else if ((command == fill_command
+#if V9X_I9XX_BLT_MASKED
+                    /* A 32-bpp fill of RGB or alpha alone: a D24S8
+                     * cell's depth or stencil (step 3 of
+                     * docs\plans\stencil-buffers.md). Never the
+                     * breadcrumb's word, which writes both. */
+                    || (bytes_per_pixel == 4ul &&
+                        (command == (V9X_I9XX_XY_COLOR_BLT_2D |
+                                     V9X_I9XX_BLT_WRITE_RGB) ||
+                         command == (V9X_I9XX_XY_COLOR_BLT_2D |
+                                     V9X_I9XX_BLT_WRITE_ALPHA)))
+#endif
+                    ) &&
                    !(breadcrumb_offset != 0ul &&
                      command == V9X_I9XX_XY_COLOR_BLT &&
                      dword_count - index > 4ul &&
