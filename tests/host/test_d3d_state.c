@@ -79,7 +79,21 @@ static void test_every_field_routes(void)
     raw.alpha_test_enable = 119ul; raw.alpha_func = 120ul; raw.alpha_ref = 121ul;
     raw.alpha_force = 122ul; raw.color_key_enable = 123ul;
     raw.texture_alpha_diffuse = 124ul;
+    raw.stencil_bits = 8ul; raw.stencil_enable = 125ul;
+    raw.stencil_func = 126ul; raw.stencil_ref = 127ul;
+    raw.stencil_fail = 128ul; raw.stencil_zfail = 129ul;
+    raw.stencil_pass = 130ul; raw.stencil_mask = 131ul;
+    raw.stencil_write_mask = 132ul;
     v9x_d3d_state_fill(&raw, &draw);
+    /* The enable as a boolean (test_stencil_needs_a_buffer). */
+    SCHECK(draw.stencil.enable == 1ul);
+    SCHECK(draw.stencil.func == 126ul);
+    SCHECK(draw.stencil.ref == 127ul);
+    SCHECK(draw.stencil.fail == 128ul);
+    SCHECK(draw.stencil.zfail == 129ul);
+    SCHECK(draw.stencil.pass == 130ul);
+    SCHECK(draw.stencil.mask == 131ul);
+    SCHECK(draw.stencil.write_mask == 132ul);
     SCHECK(draw.depth_enable == 101ul);
     SCHECK(draw.depth_write == 102ul);
     SCHECK(draw.depth_func == 103ul);
@@ -108,6 +122,49 @@ static void test_every_field_routes(void)
     SCHECK(draw.target.offset == 0xAAAAAAAAul);
     SCHECK(draw.depth.pitch == 0xAAAAAAAAul);
     SCHECK(draw.texture.object == (void *)0xAAAAAAAAul);
+}
+
+/*
+ * Stencil states with no stencil in the bound depth surface (a D16 or
+ * D24X8 one, or none): the draw's stencil is off and every field of it
+ * zero, whatever the application set, so no engine tests or writes a
+ * stencil byte that is not there (docs\plans\stencil-buffers.md, step 5).
+ */
+static void test_stencil_needs_a_buffer(void)
+{
+    V9X_D3D_STATE_RAW raw;
+    V9X_R3D_DRAW draw;
+
+    memset(&raw, 0, sizeof(raw));
+    memset(&draw, 0xAA, sizeof(draw));
+    raw.stencil_bits = 0ul;
+    raw.stencil_enable = 1ul;
+    raw.stencil_func = 3ul;
+    raw.stencil_ref = 1ul;
+    raw.stencil_fail = 2ul;
+    raw.stencil_zfail = 2ul;
+    raw.stencil_pass = 3ul;
+    raw.stencil_mask = 0xfffffffful;
+    raw.stencil_write_mask = 0xfffffffful;
+    v9x_d3d_state_fill(&raw, &draw);
+    SCHECK(draw.stencil.enable == 0ul);
+    SCHECK(draw.stencil.func == 0ul && draw.stencil.ref == 0ul);
+    SCHECK(draw.stencil.fail == 0ul && draw.stencil.zfail == 0ul &&
+           draw.stencil.pass == 0ul);
+    SCHECK(draw.stencil.mask == 0ul && draw.stencil.write_mask == 0ul);
+
+    /* With the buffer, the same states arrive; enable as a boolean. */
+    raw.stencil_bits = 8ul;
+    raw.stencil_enable = 7ul;
+    v9x_d3d_state_fill(&raw, &draw);
+    SCHECK(draw.stencil.enable == 1ul);
+    SCHECK(draw.stencil.func == 3ul && draw.stencil.pass == 3ul);
+    SCHECK(draw.stencil.write_mask == 0xfffffffful);
+
+    /* Off with the buffer: still described, so the engine sees it off. */
+    raw.stencil_enable = 0ul;
+    v9x_d3d_state_fill(&raw, &draw);
+    SCHECK(draw.stencil.enable == 0ul);
 }
 
 /*
@@ -584,6 +641,7 @@ unsigned int v9x_run_d3d_state_tests(void)
     test_stage0_alpha_diffuse();
     test_values_match_d3dtypes();
     test_every_field_routes();
+    test_stencil_needs_a_buffer();
     test_undefined_address_is_clamp();
     test_depth_active_needs_all_three();
     test_depth_fill_value();

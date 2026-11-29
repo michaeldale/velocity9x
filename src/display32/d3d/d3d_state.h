@@ -47,6 +47,17 @@ typedef struct v9x_d3d_state_raw {
     v9x_u32 alpha_force;
     v9x_u32 color_key_enable;
     v9x_u32 texture_alpha_diffuse;
+    /* Render states 52-59, and the bound depth surface's stencil bits:
+     * with none, the draw's stencil is off whatever the states say. */
+    v9x_u32 stencil_bits;
+    v9x_u32 stencil_enable;
+    v9x_u32 stencil_func;
+    v9x_u32 stencil_ref;
+    v9x_u32 stencil_fail;
+    v9x_u32 stencil_zfail;
+    v9x_u32 stencil_pass;
+    v9x_u32 stencil_mask;
+    v9x_u32 stencil_write_mask;
 } V9X_D3D_STATE_RAW;
 
 /* Fill every state field of draw from raw; the surfaces are left alone. */

@@ -209,6 +209,20 @@ typedef struct v9x_d3d_context {
     DWORD alpha_func;
     DWORD alpha_ref;
     /*
+     * Render states 52-59, raw (docs\plans\stencil-buffers.md, step 5).
+     * Direct3D's defaults: off, ALWAYS, reference 0, every op KEEP, both
+     * masks FFFFFFFFh. Drawn only where stencil_bits says the depth
+     * surface has a stencil (v9x_d3d_state_fill).
+     */
+    DWORD stencil_enable;
+    DWORD stencil_func;
+    DWORD stencil_ref;
+    DWORD stencil_fail;
+    DWORD stencil_zfail;
+    DWORD stencil_pass;
+    DWORD stencil_mask;
+    DWORD stencil_write_mask;
+    /*
      * Texture stage 0 as DrawPrimitives2 states it (D3DTSS_*), kept so the
      * stage can be re-expressed as the DX5 fields above whenever one of its
      * states changes: the texture handle, the colour and alpha combines and

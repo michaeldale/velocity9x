@@ -42,6 +42,15 @@ typedef char v9x_d3d_state_assert_shade[
     (V9X_R3D_SHADE_FLAT == V9X_D3D_STATE_SHADE_FLAT &&
      V9X_R3D_SHADE_GOURAUD == V9X_D3D_STATE_SHADE_GOURAUD) ? 1 : -1];
 
+/* D3DSTENCILOP_KEEP 1 to DECR 8 (d3dtypes.h), which the neutral stencil
+ * ops restate one to one. */
+typedef char v9x_d3d_state_assert_stencilop[
+    (V9X_R3D_STENCILOP_KEEP == 1ul && V9X_R3D_STENCILOP_ZERO == 2ul &&
+     V9X_R3D_STENCILOP_REPLACE == 3ul && V9X_R3D_STENCILOP_INCRSAT == 4ul &&
+     V9X_R3D_STENCILOP_DECRSAT == 5ul && V9X_R3D_STENCILOP_INVERT == 6ul &&
+     V9X_R3D_STENCILOP_INCR == 7ul && V9X_R3D_STENCILOP_DECR == 8ul)
+        ? 1 : -1];
+
 void v9x_d3d_state_fill(const V9X_D3D_STATE_RAW *raw, V9X_R3D_DRAW *draw)
 {
     draw->depth_enable = raw->z_enable;
@@ -78,6 +87,32 @@ void v9x_d3d_state_fill(const V9X_D3D_STATE_RAW *raw, V9X_R3D_DRAW *draw)
     draw->color_key_enable = raw->color_key_enable;
     draw->alpha_force = raw->alpha_force;
     draw->texture.alpha_diffuse = raw->texture_alpha_diffuse;
+
+    /*
+     * Stencil only where the depth surface has one: a D16 or D24X8 buffer
+     * has no byte to test, and an application may set the states anyway.
+     * Every field is written either way - `draw` is the core's
+     * uninitialised local - and zero with no buffer.
+     */
+    if (raw->stencil_bits == 0ul) {
+        draw->stencil.enable = 0ul;
+        draw->stencil.func = 0ul;
+        draw->stencil.ref = 0ul;
+        draw->stencil.fail = 0ul;
+        draw->stencil.zfail = 0ul;
+        draw->stencil.pass = 0ul;
+        draw->stencil.mask = 0ul;
+        draw->stencil.write_mask = 0ul;
+        return;
+    }
+    draw->stencil.enable = raw->stencil_enable != 0ul ? 1ul : 0ul;
+    draw->stencil.func = raw->stencil_func;
+    draw->stencil.ref = raw->stencil_ref;
+    draw->stencil.fail = raw->stencil_fail;
+    draw->stencil.zfail = raw->stencil_zfail;
+    draw->stencil.pass = raw->stencil_pass;
+    draw->stencil.mask = raw->stencil_mask;
+    draw->stencil.write_mask = raw->stencil_write_mask;
 }
 
 v9x_u32 v9x_d3d_state_depth_fill(v9x_u32 value, v9x_u32 depth_bits,

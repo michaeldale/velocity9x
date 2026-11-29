@@ -104,7 +104,13 @@ Each step names its gate. Host tests are written failing first.
    it would be refused.
 5. **Direct3D render states 52-59.** Tracked, defaulted (off, ALWAYS,
    KEEP, masks FFh), carried to the draw, zeroed with no stencil. Gate:
-   `test_d3d_state.c`.
+   `test_d3d_state.c`. Done 2026-11-29: `V9X_R3D_DRAW.stencil`, the
+   context's eight states (defaults off, ALWAYS, 0, KEEP, masks
+   FFFFFFFFh as d3dtypes.h has them), set through
+   `v9x_d3d_apply_state` for DX5 and DP2 alike, and
+   `v9x_d3d_state_fill` zeroing the whole stencil when the bound surface
+   has none. The render interface's draws are zeroed and stay off until
+   step 8.
 6. **Direct3D clears.** Clear2 and DP2's clear write stencil through the
    step 3 fills; DDBLT_DEPTHFILL on a stencil surface writes depth only.
    Gate: V9XD32 T24 part (b).

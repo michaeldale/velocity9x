@@ -680,6 +680,16 @@ typedef struct v9x_ddhalinfo {
 #define V9X_D3DRENDERSTATE_ALPHATESTENABLE          15ul
 #define V9X_D3DRENDERSTATE_ALPHAREF                 24ul
 #define V9X_D3DRENDERSTATE_ALPHAFUNC                25ul
+/* Stencil (d3dtypes.h, DirectX 6): enable, the three ops, the comparison,
+ * the reference and the two masks. */
+#define V9X_D3DRENDERSTATE_STENCILENABLE            52ul
+#define V9X_D3DRENDERSTATE_STENCILFAIL              53ul
+#define V9X_D3DRENDERSTATE_STENCILZFAIL             54ul
+#define V9X_D3DRENDERSTATE_STENCILPASS              55ul
+#define V9X_D3DRENDERSTATE_STENCILFUNC              56ul
+#define V9X_D3DRENDERSTATE_STENCILREF               57ul
+#define V9X_D3DRENDERSTATE_STENCILMASK              58ul
+#define V9X_D3DRENDERSTATE_STENCILWRITEMASK         59ul
 /* D3DCMP_*, the comparison functions D3DRENDERSTATE_ZFUNC selects between.
  * The chip's own encoding is a different order entirely; the engine maps
  * between them. */

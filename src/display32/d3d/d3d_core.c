@@ -667,6 +667,8 @@ static DWORD v9x_d3d_depth_cell_bytes(const V9X_D3D_ENGINE_LIMITS *limits,
     return 0ul;
 }
 
+static void v9x_d3d_context_stencil_defaults(V9X_D3D_CONTEXT *context);
+
 /* Bits of stencil in a depth surface v9x_d3d_depth_cell_bytes accepted:
  * the engine's stencil_bits for a DDPF_STENCILBUFFER format, else 0. */
 static DWORD v9x_d3d_depth_cell_stencil(const V9X_D3D_ENGINE_LIMITS *limits,
@@ -902,6 +904,15 @@ static void v9x_d3d_describe_draw(const V9X_D3D_ENGINE_OPS *ops,
     raw.alpha_ref = context->alpha_ref;
     raw.alpha_force = context->alpha_force;
     raw.color_key_enable = context->color_key_enable;
+    raw.stencil_bits = context->stencil_bits;
+    raw.stencil_enable = context->stencil_enable;
+    raw.stencil_func = context->stencil_func;
+    raw.stencil_ref = context->stencil_ref;
+    raw.stencil_fail = context->stencil_fail;
+    raw.stencil_zfail = context->stencil_zfail;
+    raw.stencil_pass = context->stencil_pass;
+    raw.stencil_mask = context->stencil_mask;
+    raw.stencil_write_mask = context->stencil_write_mask;
     v9x_d3d_state_fill(&raw, draw);
 
     /* A doubled stage 0 stated beside its DX5 blend, for an engine that
@@ -2698,6 +2709,7 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
             context->alpha_test_enable = 0ul;
             context->alpha_func = V9X_D3DCMP_ALWAYS;
             context->alpha_ref = 0ul;
+            v9x_d3d_context_stencil_defaults(context);
             /* Direct3D's stage-0 defaults (d3dtypes.h): modulate the
              * texture by the diffuse colour, take alpha from the texture,
              * point sampling, no mip-mapping. */
@@ -2865,6 +2877,7 @@ DWORD __stdcall V9xD3dContextDestroy(V9X_D3DHAL_CONTEXTDESTROYDATA *data)
     context->alpha_test_enable = 0ul;
     context->alpha_func = 0ul;
     context->alpha_ref = 0ul;
+    v9x_d3d_context_stencil_defaults(context);
     data->ddrval = V9X_DD_OK;
     ++v9x_hal->d3d_diagnostics.context_destroys;
     /* The capture (d3d_dp2_ring.h) is written when its process has no
@@ -2949,6 +2962,7 @@ DWORD __stdcall V9xD3dContextDestroyAll(
             v9x_d3d_contexts[index].alpha_test_enable = 0ul;
             v9x_d3d_contexts[index].alpha_func = 0ul;
             v9x_d3d_contexts[index].alpha_ref = 0ul;
+            v9x_d3d_context_stencil_defaults(&v9x_d3d_contexts[index]);
         }
     }
     data->ddrval = V9X_DD_OK;
@@ -3372,9 +3386,49 @@ static void v9x_d3d_apply_state(V9X_D3D_CONTEXT *context, DWORD type,
             v9x_hal->d3d_diagnostics.alpha_test_ref_last = argument;
         }
         break;
+    /* Stencil, raw: the engine's translation refuses what does not map,
+     * as for ZFUNC. */
+    case V9X_D3DRENDERSTATE_STENCILENABLE:
+        context->stencil_enable = argument != 0ul;
+        break;
+    case V9X_D3DRENDERSTATE_STENCILFAIL:
+        context->stencil_fail = argument;
+        break;
+    case V9X_D3DRENDERSTATE_STENCILZFAIL:
+        context->stencil_zfail = argument;
+        break;
+    case V9X_D3DRENDERSTATE_STENCILPASS:
+        context->stencil_pass = argument;
+        break;
+    case V9X_D3DRENDERSTATE_STENCILFUNC:
+        context->stencil_func = argument;
+        break;
+    case V9X_D3DRENDERSTATE_STENCILREF:
+        context->stencil_ref = argument;
+        break;
+    case V9X_D3DRENDERSTATE_STENCILMASK:
+        context->stencil_mask = argument;
+        break;
+    case V9X_D3DRENDERSTATE_STENCILWRITEMASK:
+        context->stencil_write_mask = argument;
+        break;
     default:
         break;
     }
+}
+
+/* Direct3D's stencil defaults (d3dtypes.h): off, ALWAYS, reference 0,
+ * KEEP for every op, all mask bits. */
+static void v9x_d3d_context_stencil_defaults(V9X_D3D_CONTEXT *context)
+{
+    context->stencil_enable = 0ul;
+    context->stencil_func = V9X_D3DCMP_ALWAYS;
+    context->stencil_ref = 0ul;
+    context->stencil_fail = V9X_R3D_STENCILOP_KEEP;
+    context->stencil_zfail = V9X_R3D_STENCILOP_KEEP;
+    context->stencil_pass = V9X_R3D_STENCILOP_KEEP;
+    context->stencil_mask = 0xfffffffful;
+    context->stencil_write_mask = 0xfffffffful;
 }
 
 DWORD __stdcall V9xD3dRenderState(V9X_D3DHAL_RENDERSTATEDATA *data)
