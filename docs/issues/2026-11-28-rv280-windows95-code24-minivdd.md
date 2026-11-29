@@ -162,6 +162,37 @@ Two new reports from that build, neither investigated:
   yet named. Whether it happens there on Standard VGA is still not
   known.
 
+### Croc and the freeze: vico's files (2026-11-29)
+
+vico sent `C:\V9XDIAG` from a `V9XTRACE -grab:100x10` run of Croc on
+the `bd4f9897` build
+([files, grabs as PNG](../probe/vico-rv280-win95-croc-2026-11-29/)).
+Desktop 1024x768x16, Croc set to Direct3D at 1024x768 per vico;
+DirectX 4.08.00.0400 (8.0).
+
+- The driver is healthy on Windows 95: `Stage=enable-ok` on three
+  boots, VBE cache built, `Direct3D=hardware-rv280-pio`.
+- The grabs are 800x600, not the 1024x768 vico set. Croc ran as
+  `CROCD3D.EXE` (one D3D context, 2,349 flips handled).
+- **Every texture is missing.** The frames show correct geometry and
+  vertex lighting on white, and HUD sprites as plain quads. The
+  snapshot says why at the driver: `CountCreateSurface=2` and
+  `CountCanCreateSurface=2` (the primary and its back buffer only),
+  `TexturePlaced=1`, `DrawsNoHandle=207863` of which
+  `NoHandleWithUv=206507`, `TextureHandleSets=315797` with the last
+  handle 0. Croc drew with texture coordinates and no texture, and no
+  texture surface ever reached the HAL.
+- Not known why. The RV280 path lists five texture formats (565,
+  1555, 4444, 8888, X8888); the HAL has no palettised (PAL8) format
+  anywhere and no alpha-less 555. If Croc only takes one of those it
+  would find no match and go untextured. Unchecked: what Croc asks
+  for, and whether it textures on Windows 98 SE with the same card,
+  which would make this Windows 95 specific.
+
+**The USB freeze is not the driver's**: vico reports the PC still
+freezes after Velocity9x was uninstalled. Nothing for this record
+beyond that.
+
 ## One build, not a Windows 95 build (2026-11-29)
 
 Decided against separate Windows 95 packages. On `win95-minivdd`
