@@ -175,10 +175,32 @@ families' packaged `V9XMINI.VXD` carry SDK `0400`, device `4F9Ch`
 (DDB at `1000h`, intel-gma's at `1800h`). Not booted on Windows 95 or
 Windows 98 yet.
 
+### On Windows 98 (2026-11-29)
+
+`run-release-checks.ps1` on the four machines online, build
+`a391def1-dirty`
+([record and evidence](../probe/win95-single-build-win98-2026-11-29/release-checks.md)):
+
+- Netbook GMA 950 (intel-gma): all 8 files installed, 7 of 7 probe
+  runs pass; no verdict changed from 1.1.0.
+- M-5CAPM3 X1300 (ati): 8 of 8 installed, every probe passes, so the
+  400h mini-VDD loads and serves the ati aperture on Windows 98.
+- M-7V636C RIVA 128ZX (nvidia): 8 of 8 installed; V9XGLIDP BlendHalf
+  and V9XD32 T21 fail, both as in the 1.1.0 checks.
+- M-XP7053 Carrizo (ati): staged, reset, and never checked in again
+  (relay last seen 05:36:56Z, the reset). The same restart also moved
+  its agent from 0.19.0 to 0.20.1. Cause not known: a boot hang on
+  this build, the agent update, or the machine switched off. Its
+  owner has not been asked.
+
+Not covered: 3dfx, matrox, s3, sis, vbe (A8U4I5 and the Haswell were
+offline).
+
 ## Still open
 
-- Boot the single build on Windows 98 (one machine per family) and on
-  Windows 95 before merging `win95-minivdd`.
+- The Carrizo: find out why it did not come back.
+- The remaining families on Windows 98, and the 486 on Windows 95,
+  before merging `win95-minivdd`.
 - The 486 VLB s3 run of the same build.
 - The Windows 95 version (4.00.950, A, B or C): OSR2 updated the VDD.
 - The table size the Windows 95 VDD returns, logged by the mini-VDD
