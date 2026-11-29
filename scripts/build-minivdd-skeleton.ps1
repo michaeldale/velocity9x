@@ -85,13 +85,6 @@ param(
     # whether Windows calls SET_MONITOR_POWER_STATE across an APM Stand By.
     # An instrument: the 2026-08-11 decision withholds the low states.
     [switch]$MonitorPowerTrial,
-    # -Win40Compat assembles with WIN40COMPAT, so the DDB carries SDK version
-    # 400h (Windows 95's VMM) instead of the 98 DDK's default 40Ah, and the
-    # Rage 128 AGP ring's Windows 98 GART services are assembled out. A
-    # test build for the Windows 95 Code 24
-    # (docs\issues\2026-11-28-rv280-windows95-code24-minivdd.md): Windows 95's
-    # loader refused the 40Ah image as "not a valid device". Not yet run.
-    [switch]$Win40Compat,
     # Which family's baseline VBE mode numbers become the generated rescue-probe
     # list. The mini-VDD image itself is family-independent apart from this list
     # and the -DisableVbeCollect gate, which is why the parameter is optional:
@@ -443,9 +436,6 @@ $assemblerArguments = @(
 )
 if ($DisableVbeCollect) {
     $assemblerArguments = @("-DV9X_NO_VBE_COLLECT") + $assemblerArguments
-}
-if ($Win40Compat) {
-    $assemblerArguments = @("-DWIN40COMPAT") + $assemblerArguments
 }
 if ($ModeSweep) {
     if ($DisableVbeCollect) {

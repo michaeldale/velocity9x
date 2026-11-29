@@ -12,6 +12,16 @@
 ; second one with an exception.
 .586p
 
+; The DDB's SDK version: 400h, Windows 95's VMM, in every build. The 98 DDK's
+; VMM.INC defaults DDK_VERSION to 40Ah unless WIN40COMPAT is defined, and
+; Windows 95's VXDLDR refuses a 40Ah image as "Not a valid device - possibly
+; corrupt" before its init runs (docs\issues\2026-11-28-rv280-windows95-
+; code24-minivdd.md). Defining DDK_VERSION here, not WIN40COMPAT, keeps the
+; Windows 98 VMM services declared; the one path that calls them asks the
+; VMM's version first (V9xMini_Api_R128AgpRing). Windows 98 loads 400h
+; devices: every Windows 95 VxD is one.
+DDK_VERSION EQU 400h
+
 .xlist
 include VMM.INC
 include MINIVDD.INC
@@ -4625,19 +4635,19 @@ ENDIF
 
 ; No input. See V9XMINI_FN_R128_AGP_RING in V9XMAPI.INC.
 ;
-; WIN40COMPAT (the Windows 95 build) refuses: _GARTReserve, _GARTCommit and
-; _GARTFree are Windows 98 VMM services, absent from Windows 95's VMM and
-; from the 98 DDK's VMM.INC under WIN40COMPAT. A refusal is a path the
-; caller already has: the Rage 128 runs without its AGP ring.
-IFDEF V9X_R128_MMIO
-IFNDEF WIN40COMPAT
-V9X_R128_AGP_RING EQU 1
-ENDIF
-ENDIF
+; Refuses below the Windows 98 VMM (4.10): _GARTReserve, _GARTCommit and
+; _GARTFree are Windows 98 VMM services that Windows 95's VMM does not have,
+; and a VMMcall to a missing service faults when it is made, not when the
+; image loads. A refusal is a path the caller already has: the Rage 128 runs
+; without its AGP ring.
+V9X_VMM_VERSION_WIN98 EQU 040Ah
 V9xMini_Api_R128AgpRing:
-IFDEF V9X_R128_AGP_RING
+IFDEF V9X_R128_MMIO
     cmp     V9xR128RingLinear, 0
     jne     short V9xMini_Api_R128AgpRing_Have
+    VMMcall Get_VMM_Version
+    cmp     ax, V9X_VMM_VERSION_WIN98
+    jb      short V9xMini_Api_R128AgpRing_Refused
     mov     ebx, OFFSET32 V9xR128RingBus
     VMMcall _GARTReserve,<0,V9X_R128_RING_PAGES,0,ebx,PG_WRITECOMBINED>
     test    eax, eax
