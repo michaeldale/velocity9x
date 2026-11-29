@@ -83,8 +83,41 @@ was never run on it.
   grey sea at AoM's high settings. The water is the defect to fix
   first; the frame rate second.
 
+## The water: a candidate from the snapshot (2026-11-29, offline)
+
+The run-1 snapshot holds `M64Policy13=33345` and `M64PolicyLast=13`:
+the GeForce path refused 33,345 draws, every one for reason 13,
+`V9X_D3D_NV50_REFUSE_TEXTURE_FILTER` (`d3d_nv50_map.h`; the nv50 path
+counts its refusals in the Mach64's array). A refused draw is not drawn.
+`Dp2Stage0Approximated=66690` is twice that, which may be the same
+draws; not established.
+
+Read from the code, where a filter can be refused: the fixed-function
+stages fold MAGFILTER to `D3DFILTER_NEAREST` or `LINEAR` as they store it
+(`d3d_core.c`), but the pixel shader path's `v9x_d3d_ps_texture` copied
+the stage's raw DirectX 8 `MAGFILTER` into the draw. DirectX 8 numbers
+it NONE 0, POINT 1, LINEAR 2, ANISOTROPIC 3; the draw's field is
+DirectX 5's numbering, where 3 is `MIPNEAREST`. `v9x_d3d_nv50_filter`
+refuses a mip filter for magnification, and any value outside 1-6 (NONE
+included). Haswell's sampler mapping (`v9x_d3d_hsw_filter`) refuses
+nothing and reads 3 as nearest, which fits the HD 2500 drawing the sea.
+AoM calls CREATEPIXELSHADER and SETPIXELSHADER (`V9XD7.LOG`; the
+owner's own copy, from their run, is `V9XD7-owner.LOG` in the evidence
+folder, with their 1.1.0 3DMark and Monster Truck Madness 2 screenshots), so it does
+draw through shaders; that the sea is the refused draws, and which
+MAGFILTER value it sets, is **not measured**. `V9XPS.LOG` on the guest
+(1.28 MB, written during run 1) was not pulled and may say.
+
+Candidate fix on branch `nv50-ps-mag-filter`: `v9x_d3d_ps_mag_filter`
+folds the shader stage's value as the fixed-function stages do, with a
+host test written first and seen failing (NONE and ANISOTROPIC). It
+changes every engine's shader draws: on Haswell, ANISOTROPIC now
+magnifies linear instead of nearest.
+
 ## To do
 
+- Pull `C:\V9XDIAG\V9XPS.LOG` from M-Z2T02D, then run AoM's menu on the
+  `nv50-ps-mag-filter` build: grab the sea, and read `M64Policy13`.
 - Run the `nvidia-push-ring` branch on AoM's menu and compare fps and
   the polling share with this record.
 - Or batch across settle flushes: fewer batches, or no drain when the
