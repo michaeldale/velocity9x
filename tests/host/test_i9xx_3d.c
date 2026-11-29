@@ -16,6 +16,7 @@
 #include "velocity9x/intel_gen3_3d.h"
 #include "velocity9x/intel_gma.h"
 #include "velocity9x/i9xx_fs.h"
+#include "velocity9x/i9xx_depth.h"
 /* The Gen3 render-target binding is a leaf unit precisely so this file can
  * reach it; the engine that calls it needs the DDHAL headers and cannot be
  * built here. */
@@ -505,6 +506,8 @@ static void v9x_test_limits(struct v9x_i9xx_decode_limits *limits,
     limits->target_format = 0ul;
     limits->guard_band = 0ul;
     limits->draw_inset = 0ul;
+    limits->stencil_s5 = 0ul;
+    limits->stencil_modes4 = 0ul;
 }
 
 static void test_decoder_accepts_golden(void)
@@ -7102,9 +7105,244 @@ static void test_runtime_xrgb8888_target(void)
 #endif
 }
 
+/*
+ * Stencil state (docs\plans\stencil-buffers.md, step 2): the S5 stencil
+ * fields OR'd into a retargeted 24-bit-depth block, _3DSTATE_MODES_4 and
+ * BACKFACE_STENCIL_OPS (two-sided off) at the batch head, and the decoder
+ * taking each only as the limits declare it. Flat builds only.
+ */
+static void test_runtime_stencil_state(void)
+{
+#if V9X_I9XX_TWO_UNITS
+    struct v9x_i9xx_decode_limits limits;
+    struct v9x_i9xx_decode_limits bad;
+    static v9x_u32 stream[256];
+    static v9x_u32 pristine[256];
+    v9x_u32 xyzw[3ul * 4ul];
+    v9x_u32 colors[3];
+    v9x_u32 produced = 0ul;
+    v9x_u32 state = 0ul;
+    v9x_u32 state_at = 0ul;
+    v9x_u32 s5_at = 0ul;
+    v9x_u32 at = 0ul;
+    v9x_u32 index = 0ul;
+    v9x_u32 s5 = 0ul;
+    v9x_u32 modes4 = 0ul;
+    const v9x_u32 one = 0x3f800000ul;
+    const v9x_u32 surface = 0x00200000ul;
+    const v9x_u32 pitch = 1024ul;
+    const v9x_u32 width = 512ul;
+    const v9x_u32 height = 384ul;
+    const v9x_u32 depth_offset = 0x00400000ul;
+    const v9x_u32 depth_pitch = 2048ul;
+    const v9x_u32 format = V9X_I9XX_COLR_BUF_RGB565 |
+                           V9X_I9XX_DEPTH_FRMT_24_FIXED_8_OTHER;
+    const v9x_u32 load = V9X_I9XX_3DSTATE_LOAD_STATE_IMM1 |
+                         V9X_I9XX_I1_LOAD_S2 | V9X_I9XX_I1_LOAD_S3 |
+                         V9X_I9XX_I1_LOAD_S4 | V9X_I9XX_I1_LOAD_S5 |
+                         V9X_I9XX_I1_LOAD_S6 | 4ul;
+
+    /* A shadow-volume mask pass: ALWAYS, REPLACE with ref 1, masks FFh. */
+    CHECK(v9x_i9xx_stencil_bits(1ul, 8ul, 1ul, 1ul, 1ul, 3ul, 0xfful,
+                                0xfful, &s5, &modes4) == V9X_TRUE);
+
+    v9x_test_limits(&limits, surface, pitch * height,
+                    V9X_I9XX_SCENE_RUNTIME);
+    limits.target_pitch = pitch;
+    limits.target_width = width;
+    limits.target_height = height;
+    limits.depth_offset = depth_offset;
+    limits.depth_bytes = height * depth_pitch;
+    limits.depth_pitch = depth_pitch;
+    limits.depth_writes = 1ul;
+    limits.depth_compare = V9X_I9XX_COMPAREFUNC_LESS;
+    limits.target_format = format;
+    limits.stencil_s5 = s5;
+    limits.stencil_modes4 = modes4;
+
+    /* The head: flush, stipple off, then the two stencil packets. */
+    stream[at++] = V9X_I9XX_MI_FLUSH_READ;
+    stream[at++] = V9X_I9XX_3DSTATE_STIPPLE;
+    stream[at++] = V9X_I9XX_STIPPLE_OFF;
+    CHECK(v9x_i9xx_emit_stencil_masks(stream + at, 256ul - at, modes4) ==
+          2ul);
+    CHECK(stream[at] == modes4);
+    CHECK(stream[at + 1ul] == 0x68000002ul);
+    at += 2ul;
+
+    state_at = at;
+    CHECK(v9x_i9xx_build_runtime_state(surface, pitch, width, height, 0,
+                                       depth_offset, depth_pitch, 1ul,
+                                       V9X_I9XX_COMPAREFUNC_LESS, 0ul, 0ul,
+                                       0ul, 0ul, stream + at, 256ul - at,
+                                       &produced) == V9X_STATUS_OK);
+    state = produced;
+    s5_at = state_at + state - 6ul + 4ul;
+    CHECK(stream[s5_at - 4ul] == load);
+
+    /* Stencil before the retarget: the block is still 16-bit depth, which
+     * has no stencil byte, so refused and untouched. */
+    CHECK(v9x_i9xx_stencil_state(stream + state_at, state, s5) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(stream[s5_at] == V9X_I9XX_S5_PHASE5);
+
+    CHECK(v9x_i9xx_retarget_state(stream + state_at, state, format) ==
+          V9X_STATUS_OK);
+    CHECK(v9x_i9xx_stencil_state(stream + state_at, state, s5) ==
+          V9X_STATUS_OK);
+    CHECK(stream[s5_at] == s5);
+    /* Twice is refused: the S5 is no longer the retarget's. */
+    CHECK(v9x_i9xx_stencil_state(stream + state_at, state, s5) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    at += state;
+
+    CHECK(v9x_i9xx_build_fragment_program(stream + at, 256ul - at,
+                                          &produced) == V9X_STATUS_OK);
+    at += produced;
+    xyzw[0] = 0x43204000ul; xyzw[1] = 0x42f00000ul;
+    xyzw[2] = 0ul;          xyzw[3] = one;
+    xyzw[4] = 0x43c80000ul; xyzw[5] = 0x42f00000ul;
+    xyzw[6] = 0ul;          xyzw[7] = one;
+    xyzw[8] = 0x43a00000ul; xyzw[9] = 0x43480000ul;
+    xyzw[10] = 0ul;         xyzw[11] = one;
+    colors[0] = 0x00c0ffeeul;
+    colors[1] = 0xdeadbeeful;
+    colors[2] = 0x12345678ul;
+    CHECK(v9x_i9xx_build_runtime_run(xyzw, colors, 1ul, width, height,
+                                     stream + at, 256ul - at, &produced) ==
+          V9X_STATUS_OK);
+    at += produced;
+    for (index = 0ul; index < at; ++index) {
+        pristine[index] = stream[index];
+    }
+
+    /* As declared: accepted. */
+    CHECK(v9x_i9xx_decode_phase5_stream(stream, at, &limits, &index) ==
+          V9X_I9XX_P5_OK);
+
+    /* Not declared: the MODES_4 is refused where it stands. */
+    bad = limits;
+    bad.stencil_s5 = 0ul;
+    bad.stencil_modes4 = 0ul;
+    CHECK(v9x_i9xx_decode_phase5_stream(stream, at, &bad, &index) !=
+          V9X_I9XX_P5_OK);
+    CHECK(index == 3ul);
+
+    /* A different mask, a two-sided BACKFACE, a different S5: refused. */
+    stream[3] = modes4 & ~0x000000fful;
+    CHECK(v9x_i9xx_decode_phase5_stream(stream, at, &limits, &index) !=
+          V9X_I9XX_P5_OK);
+    CHECK(index == 3ul);
+    stream[3] = pristine[3];
+    stream[4] = 0x68000003ul;
+    CHECK(v9x_i9xx_decode_phase5_stream(stream, at, &limits, &index) !=
+          V9X_I9XX_P5_OK);
+    CHECK(index == 4ul);
+    stream[4] = pristine[4];
+    stream[s5_at] = s5 ^ (1ul << V9X_I9XX_S5_STENCIL_REF_SHIFT);
+    CHECK(v9x_i9xx_decode_phase5_stream(stream, at, &limits, &index) !=
+          V9X_I9XX_P5_OK);
+    CHECK(index == s5_at);
+    stream[s5_at] = pristine[s5_at];
+
+    /* Either head packet missing: refused at the draw. */
+    stream[3] = V9X_I9XX_MI_NOOP;
+    CHECK(v9x_i9xx_decode_phase5_stream(stream, at, &limits, &index) !=
+          V9X_I9XX_P5_OK);
+    CHECK(index > s5_at);
+    stream[3] = pristine[3];
+    stream[4] = V9X_I9XX_MI_NOOP;
+    CHECK(v9x_i9xx_decode_phase5_stream(stream, at, &limits, &index) !=
+          V9X_I9XX_P5_OK);
+    CHECK(index > s5_at);
+    stream[4] = pristine[4];
+
+    /* Limits that cannot describe a stencil draw: refused up front. */
+    bad = limits;
+    bad.target_format = V9X_I9XX_COLR_BUF_RGB565;
+    CHECK(v9x_i9xx_decode_phase5_stream(stream, at, &bad, &index) !=
+          V9X_I9XX_P5_OK);
+    CHECK(index == 0ul);
+    bad = limits;
+    bad.depth_bytes = 0ul;
+    bad.depth_offset = 0ul;
+    CHECK(v9x_i9xx_decode_phase5_stream(stream, at, &bad, &index) !=
+          V9X_I9XX_P5_OK);
+    CHECK(index == 0ul);
+    bad = limits;
+    bad.stencil_s5 = s5 | 0x01000000ul;
+    CHECK(v9x_i9xx_decode_phase5_stream(stream, at, &bad, &index) !=
+          V9X_I9XX_P5_OK);
+    CHECK(index == 0ul);
+    bad = limits;
+    bad.stencil_s5 = s5 & ~V9X_I9XX_S5_STENCIL_TEST_ENABLE;
+    CHECK(v9x_i9xx_decode_phase5_stream(stream, at, &bad, &index) !=
+          V9X_I9XX_P5_OK);
+    CHECK(index == 0ul);
+    bad = limits;
+    bad.stencil_modes4 = 0ul;
+    CHECK(v9x_i9xx_decode_phase5_stream(stream, at, &bad, &index) !=
+          V9X_I9XX_P5_OK);
+    CHECK(index == 0ul);
+    bad = limits;
+    bad.stencil_modes4 = modes4 | 0x00800000ul;    /* logic op enable */
+    CHECK(v9x_i9xx_decode_phase5_stream(stream, at, &bad, &index) !=
+          V9X_I9XX_P5_OK);
+    CHECK(index == 0ul);
+    bad = limits;
+    bad.kind = V9X_I9XX_SCENE_PLAIN;
+    CHECK(v9x_i9xx_decode_phase5_stream(stream, at, &bad, &index) !=
+          V9X_I9XX_P5_OK);
+
+    /* An ARGB8888 target keeps its alpha write-disable beside stencil. */
+    for (index = 0ul; index < at; ++index) {
+        stream[index] = pristine[index];
+    }
+    stream[s5_at] = V9X_I9XX_S5_PHASE5;
+    stream[state_at + V9X_I9XX_DST_BUF_VARS_AT + 1ul] =
+        V9X_I9XX_COLR_BUF_RGB565 | V9X_I9XX_DSTORG_HORT_BIAS_HALF |
+        V9X_I9XX_DSTORG_VERT_BIAS_HALF;
+    CHECK(v9x_i9xx_retarget_state(stream + state_at, state,
+                                  V9X_I9XX_COLR_BUF_ARGB8888 |
+                                  V9X_I9XX_DEPTH_FRMT_24_FIXED_8_OTHER) ==
+          V9X_STATUS_OK);
+    CHECK(v9x_i9xx_stencil_state(stream + state_at, state, s5) ==
+          V9X_STATUS_OK);
+    CHECK(stream[s5_at] == (V9X_I9XX_S5_WRITEDISABLE_ALPHA | s5));
+    limits.target_format = V9X_I9XX_COLR_BUF_ARGB8888 |
+                           V9X_I9XX_DEPTH_FRMT_24_FIXED_8_OTHER;
+    CHECK(v9x_i9xx_decode_phase5_stream(stream, at, &limits, &index) ==
+          V9X_I9XX_P5_OK);
+
+    /* The helpers' own refusals. */
+    for (index = 0ul; index < at; ++index) {
+        stream[index] = pristine[index];
+    }
+    stream[s5_at] = V9X_I9XX_S5_PHASE5;
+    CHECK(v9x_i9xx_stencil_state(stream + state_at, state, 0ul) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_i9xx_stencil_state(stream + state_at, state,
+                                 s5 | 0x01000000ul) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_i9xx_stencil_state(stream + state_at, state,
+                                 s5 & ~V9X_I9XX_S5_STENCIL_TEST_ENABLE) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_i9xx_stencil_state(0, state, s5) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(stream[s5_at] == V9X_I9XX_S5_PHASE5);
+    CHECK(v9x_i9xx_emit_stencil_masks(stream, 1ul, modes4) == 0ul);
+    CHECK(v9x_i9xx_emit_stencil_masks(stream, 2ul, 0ul) == 0ul);
+    CHECK(v9x_i9xx_emit_stencil_masks(stream, 2ul,
+                                      modes4 | 0x00800000ul) == 0ul);
+    CHECK(v9x_i9xx_emit_stencil_masks(0, 2ul, modes4) == 0ul);
+    CHECK(stream[0] == pristine[0] && stream[1] == pristine[1]);
+#endif
+}
+
 unsigned int v9x_run_i9xx_3d_tests(void)
 {
     test_runtime_xrgb8888_target();
+    test_runtime_stencil_state();
     test_float_round_trip();
     test_float_refusals();
     test_fragment_program();

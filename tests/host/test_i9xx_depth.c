@@ -181,6 +181,73 @@ static void test_stencil_ops(void)
     DEPTHCHECK(v9x_i9xx_stencil_op(1ul, 0) == V9X_FALSE);
 }
 
+/*
+ * The whole stencil state as Gen3 takes it: S5's fields (Mesa intel_reg.h,
+ * REF 23:16, FUNC 15:13, FAIL 12:10, PASS_Z_FAIL 9:7, PASS_Z_PASS 6:4,
+ * WRITE_ENABLE bit 3, TEST_ENABLE bit 2) and _3DSTATE_MODES_4's masks
+ * (i915_reg.h: CMD_3D | 0x0d << 24, test mask 15:8 enabled by bit 17,
+ * write mask 7:0 enabled by bit 16).
+ */
+static void test_stencil_bits(void)
+{
+    v9x_u32 s5 = 0x5a5a5a5aul;
+    v9x_u32 modes4 = 0x5a5a5a5aul;
+
+    /* Off: nothing in S5 and no MODES_4 at all. */
+    DEPTHCHECK(v9x_i9xx_stencil_bits(0ul, 3ul, 1ul, 1ul, 1ul, 3ul,
+                                     0xfffffffful, 0xfffffffful,
+                                     &s5, &modes4) == V9X_TRUE);
+    DEPTHCHECK(s5 == 0ul);
+    DEPTHCHECK(modes4 == 0ul);
+
+    /* A shadow-volume mask pass: ALWAYS, REPLACE on pass with ref 1,
+     * masks FFh (Direct3D's DWORD masks, high bits ignored). */
+    DEPTHCHECK(v9x_i9xx_stencil_bits(1ul, 8ul, 1ul, 1ul, 1ul, 3ul,
+                                     0xfffffffful, 0xfffffffful,
+                                     &s5, &modes4) == V9X_TRUE);
+    DEPTHCHECK(s5 == ((1ul << 16) | (0ul << 13) | (0ul << 10) |
+                      (0ul << 7) | (2ul << 4) | 0x8ul | 0x4ul));
+    DEPTHCHECK(modes4 == (0x6d000000ul | 0x00020000ul | 0x0000ff00ul |
+                          0x00010000ul | 0x000000fful));
+
+    /* An EQUAL test against 1 that writes nothing: the write enable still
+     * set, as Mesa sets it, and the write mask carried as zero. */
+    DEPTHCHECK(v9x_i9xx_stencil_bits(1ul, 3ul, 1ul, 1ul, 1ul, 1ul,
+                                     0x0ful, 0ul, &s5, &modes4) ==
+               V9X_TRUE);
+    DEPTHCHECK(s5 == ((1ul << 16) | (3ul << 13) | 0x8ul | 0x4ul));
+    DEPTHCHECK(modes4 == (0x6d000000ul | 0x00020000ul | 0x00000f00ul |
+                          0x00010000ul));
+
+    /* INCR on Z fail, DECR on fail, INVERT on pass, reference 0x80
+     * (only the low byte of a larger one). */
+    DEPTHCHECK(v9x_i9xx_stencil_bits(1ul, 2ul, 0x180ul, 8ul, 7ul, 6ul,
+                                     0xfful, 0xfful, &s5, &modes4) ==
+               V9X_TRUE);
+    DEPTHCHECK(s5 == ((0x80ul << 16) | (2ul << 13) | (6ul << 10) |
+                      (5ul << 7) | (7ul << 4) | 0x8ul | 0x4ul));
+
+    /* Anything unmappable refuses the whole state, outputs untouched. */
+    s5 = 0x5a5a5a5aul;
+    modes4 = 0x5a5a5a5aul;
+    DEPTHCHECK(v9x_i9xx_stencil_bits(1ul, 9ul, 0ul, 1ul, 1ul, 1ul,
+                                     0xfful, 0xfful, &s5, &modes4) ==
+               V9X_FALSE);
+    DEPTHCHECK(v9x_i9xx_stencil_bits(1ul, 8ul, 0ul, 0ul, 1ul, 1ul,
+                                     0xfful, 0xfful, &s5, &modes4) ==
+               V9X_FALSE);
+    DEPTHCHECK(v9x_i9xx_stencil_bits(1ul, 8ul, 0ul, 1ul, 9ul, 1ul,
+                                     0xfful, 0xfful, &s5, &modes4) ==
+               V9X_FALSE);
+    DEPTHCHECK(v9x_i9xx_stencil_bits(1ul, 8ul, 0ul, 1ul, 1ul, 0ul,
+                                     0xfful, 0xfful, &s5, &modes4) ==
+               V9X_FALSE);
+    DEPTHCHECK(s5 == 0x5a5a5a5aul && modes4 == 0x5a5a5a5aul);
+    DEPTHCHECK(v9x_i9xx_stencil_bits(1ul, 8ul, 0ul, 1ul, 1ul, 1ul,
+                                     0xfful, 0xfful, 0, &modes4) ==
+               V9X_FALSE);
+}
+
 unsigned int v9x_run_i9xx_depth_tests(void)
 {
     depth_failures = 0u;
@@ -190,6 +257,7 @@ unsigned int v9x_run_i9xx_depth_tests(void)
     test_the_function_3dmark99_asks_for();
     test_alpha_test_bits();
     test_stencil_ops();
+    test_stencil_bits();
 
     return depth_failures;
 }

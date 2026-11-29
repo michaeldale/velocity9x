@@ -94,4 +94,24 @@ v9x_u16 v9x_i9xx_alpha_test_bits(v9x_u32 enable, v9x_u32 d3d_compare,
  */
 v9x_u16 v9x_i9xx_stencil_op(v9x_u32 d3d_op, v9x_u32 *encoded_out);
 
+/*
+ * The whole stencil state for one draw: S5's stencil fields to OR into the
+ * S2..S6 load, and the _3DSTATE_MODES_4 dword carrying the test and write
+ * masks (intel_gen3_3d.h). From Direct3D's render states 52-59: the
+ * enable, STENCILFUNC (D3DCMP), STENCILREF, STENCILFAIL, STENCILZFAIL,
+ * STENCILPASS (D3DSTENCILOP), STENCILMASK and STENCILWRITEMASK; the masks
+ * and reference are DWORDs of which an 8-bit buffer uses the low byte.
+ *
+ * Off: both outputs zero (no MODES_4 is emitted). On: TEST_ENABLE and
+ * WRITE_ENABLE both, as Mesa sets them; the write mask governs. Any
+ * value that does not map refuses the whole state with both outputs
+ * untouched; the caller then refuses the draw. Step 2 of
+ * docs\plans\stencil-buffers.md.
+ */
+v9x_u16 v9x_i9xx_stencil_bits(v9x_u32 enable, v9x_u32 d3d_func,
+                              v9x_u32 ref, v9x_u32 d3d_fail,
+                              v9x_u32 d3d_zfail, v9x_u32 d3d_pass,
+                              v9x_u32 test_mask, v9x_u32 write_mask,
+                              v9x_u32 *s5_out, v9x_u32 *modes4_out);
+
 #endif /* VELOCITY9X_I9XX_DEPTH_H */

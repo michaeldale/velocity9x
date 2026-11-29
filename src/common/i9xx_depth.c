@@ -169,3 +169,61 @@ v9x_u16 v9x_i9xx_stencil_op(v9x_u32 d3d_op, v9x_u32 *encoded_out)
     *encoded_out = encoded;
     return V9X_TRUE;
 }
+
+v9x_u16 v9x_i9xx_stencil_bits(v9x_u32 enable, v9x_u32 d3d_func,
+                              v9x_u32 ref, v9x_u32 d3d_fail,
+                              v9x_u32 d3d_zfail, v9x_u32 d3d_pass,
+                              v9x_u32 test_mask, v9x_u32 write_mask,
+                              v9x_u32 *s5_out, v9x_u32 *modes4_out)
+{
+    v9x_u32 function;
+    v9x_u32 fail;
+    v9x_u32 zfail;
+    v9x_u32 pass;
+    v9x_u32 s5;
+
+    if (s5_out == 0 || modes4_out == 0) {
+        return V9X_FALSE;
+    }
+    if (enable == 0ul) {
+        *s5_out = 0ul;
+        *modes4_out = 0ul;
+        return V9X_TRUE;
+    }
+
+    /* Every field maps or the whole state is refused: a half-translated
+     * stencil state writes the wrong values into a buffer later passes
+     * test against, which is worse than not drawing. */
+    if (v9x_i9xx_depth_func(d3d_func, &function) == V9X_FALSE) {
+        return V9X_FALSE;
+    }
+    if (v9x_i9xx_stencil_op(d3d_fail, &fail) == V9X_FALSE) {
+        return V9X_FALSE;
+    }
+    if (v9x_i9xx_stencil_op(d3d_zfail, &zfail) == V9X_FALSE) {
+        return V9X_FALSE;
+    }
+    if (v9x_i9xx_stencil_op(d3d_pass, &pass) == V9X_FALSE) {
+        return V9X_FALSE;
+    }
+
+    /* Both enables together, as both Mesa drivers set them: a write mask
+     * of zero in MODES_4 is what keeps a test-only pass from writing. */
+    s5 = V9X_I9XX_S5_STENCIL_TEST_ENABLE |
+         V9X_I9XX_S5_STENCIL_WRITE_ENABLE |
+         ((ref & V9X_I9XX_STENCIL_BYTE) << V9X_I9XX_S5_STENCIL_REF_SHIFT) |
+         (function << V9X_I9XX_S5_STENCIL_FUNC_SHIFT) |
+         (fail << V9X_I9XX_S5_STENCIL_FAIL_SHIFT) |
+         (zfail << V9X_I9XX_S5_STENCIL_ZFAIL_SHIFT) |
+         (pass << V9X_I9XX_S5_STENCIL_ZPASS_SHIFT);
+
+    *s5_out = s5;
+    *modes4_out = V9X_I9XX_3DSTATE_MODES_4 |
+                  V9X_I9XX_MODES4_ENABLE_TEST_MASK |
+                  ((test_mask & V9X_I9XX_STENCIL_BYTE) <<
+                   V9X_I9XX_MODES4_TEST_MASK_SHIFT) |
+                  V9X_I9XX_MODES4_ENABLE_WRITE_MASK |
+                  ((write_mask & V9X_I9XX_STENCIL_BYTE) <<
+                   V9X_I9XX_MODES4_WRITE_MASK_SHIFT);
+    return V9X_TRUE;
+}

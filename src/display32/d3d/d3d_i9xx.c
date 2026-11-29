@@ -3540,6 +3540,9 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
      * the INSET rectangle; both zero when it is off. */
     limits.guard_band = guard_band;
     limits.draw_inset = two_units ? 0ul : draw_inset;
+    /* No stencil yet: step 7 of docs\plans\stencil-buffers.md. */
+    limits.stencil_s5 = 0ul;
+    limits.stencil_modes4 = 0ul;
     limits.kind = V9X_I9XX_SCENE_RUNTIME;
     limits.texture_cylinder = cylinder;
     limits.texture_mip_filter = textured != 0 ? map.mip_filter : 0ul;
@@ -4363,6 +4366,8 @@ static int v9x_d3d_i9xx_draw_shader(const V9X_R3D_DRAW *draw,
     limits.target_format = target_format;
     limits.guard_band = 0ul;
     limits.draw_inset = 0ul;
+    limits.stencil_s5 = 0ul;
+    limits.stencil_modes4 = 0ul;
     limits.kind = V9X_I9XX_SCENE_RUNTIME;
     limits.breadcrumb_offset = 0ul;
     decl.units = entry->units;

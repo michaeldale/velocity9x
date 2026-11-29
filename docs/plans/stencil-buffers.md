@@ -35,7 +35,8 @@ Gen3 fields from Mesa 20.3.5, both its classic and gallium i915 drivers
   DECRSAT 4, INCR 5, DECR 6, INVERT 7. Gallium's
   `i915_translate_stencil_op` maps the saturating API ops to INCRSAT and
   DECRSAT and the wrapping ones to INCR and DECR.
-- `_3DSTATE_MODES_4` (`i830_reg.h`): `CMD_3D | (0x16 << 24)`, test mask
+- `_3DSTATE_MODES_4` (`i915_reg.h`): `CMD_3D | (0x0d << 24)`; `i830_reg.h`'s
+  `0x16` is Gen2's and Gen3's `COORD_SET_BINDINGS`. Test mask
   15:8 enabled by bit 17, write mask 7:0 enabled by bit 16.
 - `_3DSTATE_BACKFACE_STENCIL_OPS` (`i915_reg.h`): `CMD_3D | (0x8 << 24)`;
   emitted with two-sided stencil off.
@@ -73,8 +74,12 @@ Each step names its gate. Host tests are written failing first.
    `test_i9xx_depth.c`.
 2. **Gen3 state words.** S5 stencil bits OR'd in after the retarget,
    `_3DSTATE_MODES_4` (both masks) and `_3DSTATE_BACKFACE_STENCIL_OPS`
-   (two-sided off) at each batch head beside the stipple pair, the
-   decoder taught both. Gate: `test_i9xx_3d.c`.
+   (two-sided off) at the head of a stencil batch only, the decoder
+   taught both. A batch without stencil leaves S5's enables clear, so
+   the masks it does not send cannot matter. Gate: `test_i9xx_3d.c`.
+   Done 2026-11-29: `v9x_i9xx_stencil_bits`, `v9x_i9xx_stencil_state`,
+   `v9x_i9xx_emit_stencil_masks`, limits `stencil_s5` and
+   `stencil_modes4`; nothing emits them until step 7.
 3. **Channel-masked depth fills.** RGB-only and alpha-only blitter fills
    at 32 bpp, and `v9x_cpu_fill_masked`. Gate: `test_i9xx_blt.c`.
 4. **Direct3D formats and caps.** `stencil_bits` in the engine limits
