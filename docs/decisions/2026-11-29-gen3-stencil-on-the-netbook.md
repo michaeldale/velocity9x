@@ -96,6 +96,33 @@ with a reference. Keys and the close box did not reach the game while it
 raced, so it was ended by the agent's `kill` and the ICD's exit census
 (which counts glStencil* calls) was not written.
 
+## Tux Racer's shadow (2026-11-30, boot 383)
+
+`docs/probe/2026-11-29-tux-racer-demo-netbook/shadow/`.
+
+- Race starts with stencil on and with `disable_stencil_buffer true`
+  look the same: no shadow under Tux in either (`shadow-compare.png`,
+  `shadow-zoom.png`). The game's own race preview (`ref-thumb.png`, the
+  developers' frame) has a faint grey shadow to Tux's lower left; the
+  light streak behind him in every frame is his ski trail, which the
+  preview has too.
+- The ICD now logs stencil-tested batches beside the path counters.
+  Over a race with stencil on: **one** stencil batch in the whole run,
+  none with the colour masked, none refused (`V9XGL-C.LOG`). Over
+  startup and the menus, to a clean Quit, the call census has
+  glStencilFunc and glStencilOp once each (`V9XGL-quit.LOG`).
+- So on this machine the game draws no shadow volumes at all, and the
+  stencil path is not what loses the shadow. The binary says it times
+  frames with and without stencil ("Test FPS with stencil") and keeps
+  the faster; at about 4 frames a second that is the likely reason, but
+  the demo prints neither timing (stdout and stderr hold only its
+  banner), so it is inferred, not measured. The game has no option to
+  skip the test.
+
+The stencil path's own measurement remains V9XD32 T24 and V9XGLP's
+stencil scene, both passing; no game has yet been seen drawing stencil
+shadows on Gen3.
+
 ## What was not measured
 
 - **Which fill served the clears.** Clear2 sends a D24S8 surface's
