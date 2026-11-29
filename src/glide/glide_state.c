@@ -454,6 +454,15 @@ void v9x_glide_state_map(const V9X_GLIDE_STATE *state,
     /* grColorMask is all three channels or none; its alpha argument has no
      * buffer to mask, as the targets are RGB565. */
     abi->write_mask = state->color_mask != 0ul ? V9X_R3D_ABI_WRITE_RGB : 0ul;
+    /* ABI 9's stencil: Glide 2 and 3 have none. */
+    abi->stencil_enable = 0ul;
+    abi->stencil_func = 0ul;
+    abi->stencil_ref = 0ul;
+    abi->stencil_fail = 0ul;
+    abi->stencil_zfail = 0ul;
+    abi->stencil_pass = 0ul;
+    abi->stencil_mask = 0ul;
+    abi->stencil_write_mask = 0ul;
     v9x_glide_map_scissor(state, abi);
 
     v9x_glide_map_combine(state, out);

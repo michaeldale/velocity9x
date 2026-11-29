@@ -39,6 +39,7 @@
 #define V9X_GL_CULL_FACE      0x0B44u
 #define V9X_GL_BLEND          0x0BE2u
 #define V9X_GL_ALPHA_TEST     0x0BC0u
+#define V9X_GL_STENCIL_TEST   0x0B90u
 #define V9X_GL_POLYGON_OFFSET_FILL 0x8037u
 
 #define V9X_GL_FOG            0x0B60u

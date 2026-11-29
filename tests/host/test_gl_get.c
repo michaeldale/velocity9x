@@ -315,6 +315,24 @@ static void test_stack_depth_and_stencil_queries(void)
     s.in_begin = 0;
     GGCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_OPERATION);
     GGCHECK(geti(0x0B91u) == 5);
+
+    /* The stencil test's state (table 6.15) as set, the defaults first;
+     * the masks are bit patterns, all ones reading -1 as integers. */
+    GGCHECK(geti(0x0B92u) == 0x0207 && geti(0x0B97u) == 0);
+    GGCHECK(geti(0x0B93u) == -1 && geti(0x0B98u) == -1);
+    GGCHECK(geti(0x0B94u) == 0x1E00 && geti(0x0B95u) == 0x1E00 &&
+            geti(0x0B96u) == 0x1E00);
+    v9x_gl_state_stencil_func(&s, 0x0203u, 2, 0x0fu);   /* LEQUAL */
+    v9x_gl_state_stencil_op(&s, 0x1E01u, 0x1E02u, 0x150Au);
+    v9x_gl_state_stencil_mask(&s, 0x3cu);
+    GGCHECK(geti(0x0B92u) == 0x0203 && geti(0x0B97u) == 2 &&
+            geti(0x0B93u) == 0x0f && geti(0x0B98u) == 0x3c);
+    GGCHECK(geti(0x0B94u) == 0x1E01 && geti(0x0B95u) == 0x1E02 &&
+            geti(0x0B96u) == 0x150A);
+    /* STENCIL_BITS: the pixel format's. */
+    GGCHECK(geti(0x0D57u) == 0);
+    v9x_gl_state_stencil_bits(&s, 8ul);
+    GGCHECK(geti(0x0D57u) == 8);
     v9x_gl_textures_release(&t);
 }
 

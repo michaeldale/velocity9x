@@ -177,6 +177,41 @@
 #define V9X_I9XX_S5_WRITEDISABLE_ALPHA   ((v9x_u32)0x80000000ul)
 
 /*
+ * S5's STENCIL fields. Mesa 20.3.5 intel_reg.h (classic i915) and gallium
+ * i915_reg.h agree: reference 23:16, test function 15:13 (the depth
+ * test's COMPAREFUNC table), the three operations at 12:10 (stencil
+ * fail), 9:7 (pass, depth fail) and 6:4 (both pass), write enable bit 3,
+ * test enable bit 2. Not measured on silicon yet; step 2 of
+ * docs\plans\stencil-buffers.md.
+ */
+#define V9X_I9XX_S5_STENCIL_REF_SHIFT        16u
+#define V9X_I9XX_S5_STENCIL_FUNC_SHIFT       13u
+#define V9X_I9XX_S5_STENCIL_FAIL_SHIFT       10u
+#define V9X_I9XX_S5_STENCIL_ZFAIL_SHIFT      7u
+#define V9X_I9XX_S5_STENCIL_ZPASS_SHIFT      4u
+#define V9X_I9XX_S5_STENCIL_WRITE_ENABLE     ((v9x_u32)0x00000008ul)
+#define V9X_I9XX_S5_STENCIL_TEST_ENABLE      ((v9x_u32)0x00000004ul)
+/* Every bit above: what the decoder lets through beyond the base S5. */
+#define V9X_I9XX_S5_STENCIL_FIELDS           ((v9x_u32)0x00fffffcul)
+
+/*
+ * _3DSTATE_MODES_4: the stencil test and write masks. CMD_3D | 0x0d << 24
+ * in every Gen3 header (Mesa 20.3.5 classic and gallium i915_reg.h, xf86
+ * sna gen3_render.h and uxa i915_reg.h). i830_reg.h's 0x16 is Gen2's and
+ * on Gen3 is COORD_SET_BINDINGS (V9X_I9XX_3DSTATE_COORD_SET_BIND above);
+ * the plan first carried that value. The test mask sits at 15:8 and is
+ * taken only with bit 17 set, the write mask at 7:0 with bit 16. One
+ * dword. The logic-op enable, bit 23, stays clear, so the packet changes
+ * nothing else.
+ */
+#define V9X_I9XX_3DSTATE_MODES_4             ((v9x_u32)0x6d000000ul)
+#define V9X_I9XX_MODES4_ENABLE_TEST_MASK     ((v9x_u32)0x00020000ul)
+#define V9X_I9XX_MODES4_TEST_MASK_SHIFT      8u
+#define V9X_I9XX_MODES4_ENABLE_WRITE_MASK    ((v9x_u32)0x00010000ul)
+#define V9X_I9XX_MODES4_WRITE_MASK_SHIFT     0u
+#define V9X_I9XX_STENCIL_BYTE                ((v9x_u32)0x000000fful)
+
+/*
  * S6: colour writes ENABLED, and nothing else.
  *
  * This was zero until 2026-09-15, on the reasoning that every relevant enable
@@ -1881,6 +1916,29 @@ v9x_status v9x_i9xx_build_two_unit_state(
 #define V9X_I9XX_DST_BUF_VARS_AT          18ul
 v9x_status v9x_i9xx_retarget_state(v9x_u32 *stream, v9x_u32 written,
                                    v9x_u32 format);
+
+/*
+ * Stencil (docs\plans\stencil-buffers.md, step 2), the 32-bit HAL alone.
+ *
+ * v9x_i9xx_stencil_state ORs `s5_stencil` (v9x_i9xx_stencil_bits) into the
+ * S5 of a block v9x_i9xx_retarget_state has already given 24-bit depth:
+ * the stencil byte is the top of that 32-bit cell and a 16-bit depth
+ * buffer has none. Refuses, writing nothing, a block without 24-bit depth
+ * or whose S5 already carries stencil, and bits outside the stencil
+ * fields or without the test enable.
+ *
+ * v9x_i9xx_emit_stencil_masks writes the batch head's pair: `modes4` (the
+ * MODES_4 header with both mask enables and nothing else) and
+ * BACKFACE_STENCIL_OPS with two-sided stencil off. Returns the two dwords
+ * written, or zero having written nothing.
+ */
+#define V9X_I9XX_BACKFACE_STENCIL_OFF  ((v9x_u32)0x68000002ul)
+v9x_status v9x_i9xx_stencil_state(v9x_u32 *stream, v9x_u32 written,
+                                  v9x_u32 s5_stencil);
+v9x_u32 v9x_i9xx_emit_stencil_masks(v9x_u32 *stream, v9x_u32 capacity,
+                                    v9x_u32 modes4);
+/* The only bits a MODES_4 this driver emits may carry. */
+#define V9X_I9XX_MODES4_STENCIL_ONLY   ((v9x_u32)0x0003fffful)
 /* A map format's bytes a texel: 4 for MAPSURF_32BIT, else 2. 32-bit side
  * only, so the 16-bit build keeps its two and its I9XXCODE bytes. */
 v9x_u32 v9x_i9xx_map_texel_bytes(v9x_u32 format);
@@ -2134,6 +2192,16 @@ struct v9x_i9xx_decode_limits {
 #if V9X_I9XX_TWO_UNITS
     v9x_u32 guard_band;
     v9x_u32 draw_inset;
+    /*
+     * Stencil (docs\plans\stencil-buffers.md): the S5 stencil fields the
+     * stream carries beyond the base S5, and the MODES_4 dword it must
+     * emit with BACKFACE_STENCIL_OPS two-sided off. Zero for both - every
+     * caller that clears the limits - forbids the packets and the fields.
+     * Non-zero only for a runtime stream with 24-bit depth and a depth
+     * range declared. Append-only, as above.
+     */
+    v9x_u32 stencil_s5;
+    v9x_u32 stencil_modes4;
 #endif
 };
 /* The largest guard_band the decoder accepts: the engine's coordinate

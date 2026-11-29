@@ -25,6 +25,7 @@
 #define V9X_D3DFMT_Q8W8V8U8 63ul
 #define V9X_D3DFMT_D16      80ul
 #define V9X_D3DFMT_D24X8    77ul
+#define V9X_D3DFMT_D24S8    75ul
 /* MAKEFOURCC('D','X','T','1') and so on. */
 #define V9X_D3DFMT_DXT1     0x31545844ul
 #define V9X_D3DFMT_DXT3     0x33545844ul
@@ -76,14 +77,15 @@ typedef struct v9x_d3d_format8 {
 /*
  * The format list: every texture format (D3DFORMATs, zeros skipped), the
  * display and render formats for renders (V9X_D3D_RENDERS_*), and depth
- * formats for depth16_bits (16: D16) and depth32_bits (24: D24X8), each
- * with the colour depth free, as the DDI 7 description already allows
- * any pairing. One entry per format, its operations merged. Writes at
- * most room entries; returns how many there are.
+ * formats for depth16_bits (16: D16) and depth32_bits (24: D24X8, and
+ * D24S8 too with stencil_bits 8), each with the colour depth free, as the
+ * DDI 7 description already allows any pairing. One entry per format, its
+ * operations merged. Writes at most room entries; returns how many there
+ * are.
  */
 v9x_u32 v9x_d3d_caps8_formats(const v9x_u32 *textures, v9x_u32 texture_count,
                               v9x_u32 renders, v9x_u32 depth16_bits,
-                              v9x_u32 depth32_bits, V9X_D3D_FORMAT8 *out,
-                              v9x_u32 room);
+                              v9x_u32 depth32_bits, v9x_u32 stencil_bits,
+                              V9X_D3D_FORMAT8 *out, v9x_u32 room);
 
 #endif

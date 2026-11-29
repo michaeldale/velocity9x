@@ -108,6 +108,33 @@ int v9x_r3d_triangle_on_target(const V9X_R3D_VERTEX *triangle,
 #define V9X_R3D_CMP_GREATEREQUAL   7ul
 #define V9X_R3D_CMP_ALWAYS         8ul
 
+/* D3DSTENCILOP_*: the saturating INCRSAT and DECRSAT, then INVERT, then
+ * the wrapping INCR and DECR. */
+#define V9X_R3D_STENCILOP_KEEP     1ul
+#define V9X_R3D_STENCILOP_ZERO     2ul
+#define V9X_R3D_STENCILOP_REPLACE  3ul
+#define V9X_R3D_STENCILOP_INCRSAT  4ul
+#define V9X_R3D_STENCILOP_DECRSAT  5ul
+#define V9X_R3D_STENCILOP_INVERT   6ul
+#define V9X_R3D_STENCILOP_INCR     7ul
+#define V9X_R3D_STENCILOP_DECR     8ul
+
+/*
+ * The stencil test of one draw: Direct3D's render states 52-59 as they
+ * stand, func a V9X_R3D_CMP_*, the three ops V9X_R3D_STENCILOP_*, the
+ * reference and masks DWORDs of which an 8-bit buffer uses the low byte.
+ */
+typedef struct v9x_r3d_stencil {
+    v9x_u32 enable;
+    v9x_u32 func;
+    v9x_u32 ref;
+    v9x_u32 fail;
+    v9x_u32 zfail;
+    v9x_u32 pass;
+    v9x_u32 mask;
+    v9x_u32 write_mask;
+} V9X_R3D_STENCIL;
+
 #define V9X_R3D_BLEND_ZERO         1ul
 #define V9X_R3D_BLEND_ONE          2ul
 #define V9X_R3D_BLEND_SRCCOLOR     3ul
@@ -304,6 +331,9 @@ typedef struct v9x_r3d_draw {
      */
     V9X_R3D_TEXTURE texture1;
     const float *texcoords1;
+    /* The stencil test (docs\plans\stencil-buffers.md); enable zero, and
+     * every field with it, unless the depth surface has a stencil. */
+    V9X_R3D_STENCIL stencil;
 } V9X_R3D_DRAW;
 
 /*

@@ -127,6 +127,10 @@ typedef struct v9x_d3d_context {
     /* Bytes a depth cell occupies: 2, or 4 for a 32-bit depth buffer on an
      * engine with depth32_bits; 0 with none bound. */
     DWORD depth_bytes;
+    /* Bits of stencil in the bound depth surface: the engine's
+     * stencil_bits for a Z surface made with DDPF_STENCILBUFFER, 0 for any
+     * other or none. Stencil render states draw only where this is set. */
+    DWORD stencil_bits;
     DWORD z_enable;
     DWORD z_write;
     DWORD z_func;
@@ -204,6 +208,20 @@ typedef struct v9x_d3d_context {
     DWORD alpha_test_enable;
     DWORD alpha_func;
     DWORD alpha_ref;
+    /*
+     * Render states 52-59, raw (docs\plans\stencil-buffers.md, step 5).
+     * Direct3D's defaults: off, ALWAYS, reference 0, every op KEEP, both
+     * masks FFFFFFFFh. Drawn only where stencil_bits says the depth
+     * surface has a stencil (v9x_d3d_state_fill).
+     */
+    DWORD stencil_enable;
+    DWORD stencil_func;
+    DWORD stencil_ref;
+    DWORD stencil_fail;
+    DWORD stencil_zfail;
+    DWORD stencil_pass;
+    DWORD stencil_mask;
+    DWORD stencil_write_mask;
     /*
      * Texture stage 0 as DrawPrimitives2 states it (D3DTSS_*), kept so the
      * stage can be re-expressed as the DX5 fields above whenever one of its
@@ -583,6 +601,15 @@ typedef struct v9x_d3d_engine_limits {
      */
     DWORD indexed_pool_vertices;
     DWORD indexed_two_units;
+    /*
+     * Bits of stencil in the engine's 32-bit depth cell beside depth32_bits
+     * of depth: 8 for Gen3's D24S8, whose stencil is the cell's top byte
+     * (docs\plans\stencil-buffers.md). Nonzero publishes the D24S8 Z format
+     * (DDI 7 and 8) and dwStencilCaps; zero, every other engine, publishes
+     * neither and refuses a Z surface that asks for stencil. Appended
+     * 2026-11-29; an initialiser that stops short leaves it zero.
+     */
+    DWORD stencil_bits;
     /*
      * APPEND ONLY, and the reason is not style. The initialisers below are
      * positional - C89 has no designated form - and every member is an

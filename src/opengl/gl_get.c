@@ -212,6 +212,24 @@ static int v9x_gl_query(const V9X_GL_STATE *state,
         return 1;
     case 0x0B91u: v9x_gl_one(out, V9X_GL_CLASS_INTEGER, state->clear_stencil);
         return 1;
+    /* The stencil test (table 6.15): function, reference and ops as set,
+     * the masks as bit patterns like the index mask. */
+    case 0x0B92u: v9x_gl_one(out, V9X_GL_CLASS_INTEGER, state->stencil_func);
+        return 1;
+    case 0x0B93u: v9x_gl_one(out, V9X_GL_CLASS_INTEGER,
+                             (double)(GLint)state->stencil_value_mask);
+        return 1;
+    case 0x0B94u: v9x_gl_one(out, V9X_GL_CLASS_INTEGER, state->stencil_fail);
+        return 1;
+    case 0x0B95u: v9x_gl_one(out, V9X_GL_CLASS_INTEGER, state->stencil_zfail);
+        return 1;
+    case 0x0B96u: v9x_gl_one(out, V9X_GL_CLASS_INTEGER, state->stencil_zpass);
+        return 1;
+    case 0x0B97u: v9x_gl_one(out, V9X_GL_CLASS_INTEGER, state->stencil_ref);
+        return 1;
+    case 0x0B98u: v9x_gl_one(out, V9X_GL_CLASS_INTEGER,
+                             (double)(GLint)state->stencil_write_mask);
+        return 1;
     /* The attribute stacks' depths (table 6.30). */
     case 0x0BB0u: v9x_gl_one(out, V9X_GL_CLASS_INTEGER,
                              (GLint)state->attrib_depth); return 1;
@@ -296,9 +314,11 @@ static int v9x_gl_query(const V9X_GL_STATE *state,
     case 0x0D56u: v9x_gl_one(out, V9X_GL_CLASS_INTEGER,
                              (double)state->depth_bits);
         return 1;
+    case 0x0D57u: v9x_gl_one(out, V9X_GL_CLASS_INTEGER,
+                             (double)state->stencil_bits);
+        return 1;
     case 0x0D51u:
     case 0x0D55u:
-    case 0x0D57u:
     case 0x0D58u:
     case 0x0D59u:
     case 0x0D5Au:

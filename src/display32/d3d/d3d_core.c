@@ -31,6 +31,7 @@
 #include "r3d/r3d_records.h"
 #include "r3d/r3d_validate.h"
 #include "velocity9x/r3d_abi.h"
+#include "velocity9x/blt_mask.h"
 /* V9X_PCI_DEVICE_TURKS_675D, for the Evergreen renderer name. */
 #include "velocity9x/ati_mach64.h"
 #include "velocity9x/nvidia.h"
@@ -645,6 +646,18 @@ static DWORD v9x_d3d_depth_cell_bytes(const V9X_D3D_ENGINE_LIMITS *limits,
         return limits->depth_bits_per_pixel >> 3;
     }
     format = &surface->lpGbl->ddpfSurface;
+    /* A stencil format is the engine's 32-bit cell with its stencil, and
+     * nothing else: an engine without one refuses it rather than drawing
+     * the depth and dropping every stencil state. */
+    if ((format->dwFlags & V9X_DDPF_ZBUFFER) != 0ul &&
+        (format->dwFlags & V9X_DDPF_STENCILBUFFER) != 0ul) {
+        if (format->dwRGBBitCount == 32ul && limits->depth32_bits != 0ul &&
+            limits->stencil_bits != 0ul &&
+            format->dwRBitMask == limits->stencil_bits) {
+            return 4ul;
+        }
+        return 0ul;
+    }
     if ((format->dwFlags & V9X_DDPF_ZBUFFER) == 0ul ||
         format->dwRGBBitCount == limits->depth_bits_per_pixel) {
         return limits->depth_bits_per_pixel >> 3;
@@ -653,6 +666,41 @@ static DWORD v9x_d3d_depth_cell_bytes(const V9X_D3D_ENGINE_LIMITS *limits,
         return 4ul;
     }
     return 0ul;
+}
+
+static void v9x_d3d_context_stencil_defaults(V9X_D3D_CONTEXT *context);
+
+/* Bits of stencil in a depth surface v9x_d3d_depth_cell_bytes accepted:
+ * the engine's stencil_bits for a DDPF_STENCILBUFFER format, else 0. */
+static DWORD v9x_d3d_depth_cell_stencil(const V9X_D3D_ENGINE_LIMITS *limits,
+                                        const V9X_DD_SURFACE_LCL *surface)
+{
+    const V9X_DDPIXELFORMAT *format;
+
+    if (surface == 0 || surface->lpGbl == 0 ||
+        (surface->dwFlags & V9X_DDRAWISURF_HASPIXELFORMAT) == 0ul) {
+        return 0ul;
+    }
+    format = &surface->lpGbl->ddpfSurface;
+    if ((format->dwFlags & V9X_DDPF_STENCILBUFFER) == 0ul) {
+        return 0ul;
+    }
+    return limits->stencil_bits;
+}
+
+/* Only the D24S8 layout: 24 bits of depth and an 8-bit stencil above it,
+ * the one masked fills (blt_mask.h) and Gen3's blitter channels cut. */
+int v9x_d3d_depth_has_stencil(const V9X_DD_SURFACE_LCL *surface)
+{
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
+
+    if (ops == 0 || ops->limits == 0 ||
+        ops->limits->depth32_bits != 24ul ||
+        ops->limits->stencil_bits != 8ul ||
+        v9x_d3d_depth_cell_bytes(ops->limits, surface) != 4ul) {
+        return 0;
+    }
+    return v9x_d3d_depth_cell_stencil(ops->limits, surface) != 0ul;
 }
 
 DWORD v9x_d3d_depth_bytes_per_pixel(const V9X_DD_SURFACE_LCL *surface)
@@ -872,6 +920,15 @@ static void v9x_d3d_describe_draw(const V9X_D3D_ENGINE_OPS *ops,
     raw.alpha_ref = context->alpha_ref;
     raw.alpha_force = context->alpha_force;
     raw.color_key_enable = context->color_key_enable;
+    raw.stencil_bits = context->stencil_bits;
+    raw.stencil_enable = context->stencil_enable;
+    raw.stencil_func = context->stencil_func;
+    raw.stencil_ref = context->stencil_ref;
+    raw.stencil_fail = context->stencil_fail;
+    raw.stencil_zfail = context->stencil_zfail;
+    raw.stencil_pass = context->stencil_pass;
+    raw.stencil_mask = context->stencil_mask;
+    raw.stencil_write_mask = context->stencil_write_mask;
     v9x_d3d_state_fill(&raw, draw);
 
     /* A doubled stage 0 stated beside its DX5 blend, for an engine that
@@ -2362,6 +2419,9 @@ static int v9x_d3d_set_target_lcl(V9X_D3D_CONTEXT *context,
     context->depth_offset = depth_offset;
     context->depth_pitch = depth_pitch;
     context->depth_bytes = depth_cell;
+    context->stencil_bits = depth != 0 && depth_cell == 4ul
+                                ? v9x_d3d_depth_cell_stencil(limits, depth)
+                                : 0ul;
     /*
      * Attaching a depth surface turns depth testing on; detaching turns it
      * off. That is the DDK's behaviour (D3DCB2.C:57-66), and it is what makes
@@ -2472,6 +2532,7 @@ static int v9x_d3d_set_target_raw(V9X_D3D_CONTEXT *context,
      * no depth format. */
     context->depth_bytes = has_depth ? limits->depth_bits_per_pixel >> 3
                                      : 0ul;
+    context->stencil_bits = 0ul;
     context->z_enable = has_depth ? 1ul : 0ul;
     context->z_write = has_depth ? 1ul : 0ul;
     return 1;
@@ -2664,6 +2725,7 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
             context->alpha_test_enable = 0ul;
             context->alpha_func = V9X_D3DCMP_ALWAYS;
             context->alpha_ref = 0ul;
+            v9x_d3d_context_stencil_defaults(context);
             /* Direct3D's stage-0 defaults (d3dtypes.h): modulate the
              * texture by the diffuse colour, take alpha from the texture,
              * point sampling, no mip-mapping. */
@@ -2824,12 +2886,14 @@ DWORD __stdcall V9xD3dContextDestroy(V9X_D3DHAL_CONTEXTDESTROYDATA *data)
     context->depth_offset = 0ul;
     context->depth_pitch = 0ul;
     context->depth_bytes = 0ul;
+    context->stencil_bits = 0ul;
     context->z_enable = 0ul;
     context->z_write = 0ul;
     context->z_func = 0ul;
     context->alpha_test_enable = 0ul;
     context->alpha_func = 0ul;
     context->alpha_ref = 0ul;
+    v9x_d3d_context_stencil_defaults(context);
     data->ddrval = V9X_DD_OK;
     ++v9x_hal->d3d_diagnostics.context_destroys;
     /* The capture (d3d_dp2_ring.h) is written when its process has no
@@ -2914,6 +2978,7 @@ DWORD __stdcall V9xD3dContextDestroyAll(
             v9x_d3d_contexts[index].alpha_test_enable = 0ul;
             v9x_d3d_contexts[index].alpha_func = 0ul;
             v9x_d3d_contexts[index].alpha_ref = 0ul;
+            v9x_d3d_context_stencil_defaults(&v9x_d3d_contexts[index]);
         }
     }
     data->ddrval = V9X_DD_OK;
@@ -3337,9 +3402,49 @@ static void v9x_d3d_apply_state(V9X_D3D_CONTEXT *context, DWORD type,
             v9x_hal->d3d_diagnostics.alpha_test_ref_last = argument;
         }
         break;
+    /* Stencil, raw: the engine's translation refuses what does not map,
+     * as for ZFUNC. */
+    case V9X_D3DRENDERSTATE_STENCILENABLE:
+        context->stencil_enable = argument != 0ul;
+        break;
+    case V9X_D3DRENDERSTATE_STENCILFAIL:
+        context->stencil_fail = argument;
+        break;
+    case V9X_D3DRENDERSTATE_STENCILZFAIL:
+        context->stencil_zfail = argument;
+        break;
+    case V9X_D3DRENDERSTATE_STENCILPASS:
+        context->stencil_pass = argument;
+        break;
+    case V9X_D3DRENDERSTATE_STENCILFUNC:
+        context->stencil_func = argument;
+        break;
+    case V9X_D3DRENDERSTATE_STENCILREF:
+        context->stencil_ref = argument;
+        break;
+    case V9X_D3DRENDERSTATE_STENCILMASK:
+        context->stencil_mask = argument;
+        break;
+    case V9X_D3DRENDERSTATE_STENCILWRITEMASK:
+        context->stencil_write_mask = argument;
+        break;
     default:
         break;
     }
+}
+
+/* Direct3D's stencil defaults (d3dtypes.h): off, ALWAYS, reference 0,
+ * KEEP for every op, all mask bits. */
+static void v9x_d3d_context_stencil_defaults(V9X_D3D_CONTEXT *context)
+{
+    context->stencil_enable = 0ul;
+    context->stencil_func = V9X_D3DCMP_ALWAYS;
+    context->stencil_ref = 0ul;
+    context->stencil_fail = V9X_R3D_STENCILOP_KEEP;
+    context->stencil_zfail = V9X_R3D_STENCILOP_KEEP;
+    context->stencil_pass = V9X_R3D_STENCILOP_KEEP;
+    context->stencil_mask = 0xfffffffful;
+    context->stencil_write_mask = 0xfffffffful;
 }
 
 DWORD __stdcall V9xD3dRenderState(V9X_D3DHAL_RENDERSTATEDATA *data)
@@ -8572,6 +8677,15 @@ static void v9x_d3d_extended_caps7(V9X_D3DHAL_D3DEXTENDEDCAPS7 *caps)
         }
     }
     caps->dvMaxVertexW = 1.0e10f;
+    /* Every stencil operation, on an engine with a stencil in its depth
+     * cell (limits->stencil_bits): Gen3's S5 encodes all eight. */
+    {
+        const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_publish_engine();
+
+        if (ops != 0 && ops->limits != 0 && ops->limits->stencil_bits != 0ul) {
+            caps->dwStencilCaps = V9X_D3DSTENCILCAPS_ALL8;
+        }
+    }
     /* The T&L device's lights and vertex processing, for a DDI 7 process
      * (hardware T&L step 6): no clip planes, no blend matrices, no
      * texture generation. */
@@ -8589,10 +8703,10 @@ static void v9x_d3d_extended_caps7(V9X_D3DHAL_D3DEXTENDEDCAPS7 *caps)
 
 /*
  * GUID_ZPixelFormats: a DWORD count, then that many DDPIXELFORMATs. The
- * engine's one depth format, which is all any engine here has - its width
- * from the engine limits the core already sizes Z surfaces by. The Z
- * fields share the RGB slots: bit depth, stencil depth, Z mask, stencil
- * mask.
+ * engine's 16-bit depth format, its 32-bit one where it has one, and that
+ * cell with a stencil where it has that - widths from the engine limits
+ * the core already sizes Z surfaces by. The Z fields share the RGB slots:
+ * bit depth, stencil depth, Z mask, stencil mask.
  */
 static DWORD v9x_d3d_z_pixel_formats(BYTE *out, DWORD room)
 {
@@ -8603,12 +8717,20 @@ static DWORD v9x_d3d_z_pixel_formats(BYTE *out, DWORD room)
      * engine that takes one: D24X8 to Direct3D 8. */
     DWORD bits32 = ops != 0 && ops->limits != 0
                        ? ops->limits->depth32_bits : 0ul;
-    DWORD answer[1 + 2ul * (sizeof(V9X_DDPIXELFORMAT) / sizeof(DWORD))];
+    /* And that cell with stencil_bits of stencil above the depth: D24S8,
+     * DDPF_STENCILBUFFER with the stencil's depth in the R slot and its
+     * mask in the B slot. */
+    DWORD stencil = bits32 != 0ul && ops->limits->stencil_bits != 0ul &&
+                            bits32 + ops->limits->stencil_bits <= 32ul
+                        ? ops->limits->stencil_bits : 0ul;
+    DWORD answer[1 + 3ul * (sizeof(V9X_DDPIXELFORMAT) / sizeof(DWORD))];
     V9X_DDPIXELFORMAT *format = (V9X_DDPIXELFORMAT *)&answer[1];
     DWORD bytes;
     DWORD index;
 
-    answer[0] = bits != 0ul ? (bits32 != 0ul ? 2ul : 1ul) : 0ul;
+    answer[0] = bits != 0ul
+                    ? (bits32 != 0ul ? (stencil != 0ul ? 3ul : 2ul) : 1ul)
+                    : 0ul;
     format->dwSize = sizeof(V9X_DDPIXELFORMAT);
     format->dwFlags = V9X_DDPF_ZBUFFER;
     format->dwFourCC = 0ul;
@@ -8621,6 +8743,11 @@ static DWORD v9x_d3d_z_pixel_formats(BYTE *out, DWORD room)
     format[1].dwRGBBitCount = 32ul;
     format[1].dwGBitMask = bits32 >= 32ul ? 0xfffffffful
                                           : (1ul << bits32) - 1ul;
+    format[2] = format[1];
+    format[2].dwFlags = V9X_DDPF_ZBUFFER | V9X_DDPF_STENCILBUFFER;
+    format[2].dwRBitMask = stencil;
+    format[2].dwBBitMask = stencil != 0ul
+                               ? ((1ul << stencil) - 1ul) << bits32 : 0ul;
     bytes = sizeof(DWORD) +
             answer[0] * (DWORD)sizeof(V9X_DDPIXELFORMAT);
     for (index = 0ul; out != 0 && index < bytes && index < room; ++index) {
@@ -8797,7 +8924,7 @@ static void v9x_d3d_caps8(V9X_D3DCAPS8 *caps)
 
 /* DDI 8's format list (d3d_caps8.h): the published texture formats, the
  * render depths and the engine's depth formats. */
-#define V9X_D3D_FORMATS8_ROOM 20ul
+#define V9X_D3D_FORMATS8_ROOM 21ul
 
 static DWORD v9x_d3d_formats8(V9X_D3D_FORMAT8 *list)
 {
@@ -8857,6 +8984,7 @@ static DWORD v9x_d3d_formats8(V9X_D3D_FORMAT8 *list)
         ops != 0 && ops->limits != 0 ? ops->limits->depth_bits_per_pixel
                                      : 0ul,
         ops != 0 && ops->limits != 0 ? ops->limits->depth32_bits : 0ul,
+        ops != 0 && ops->limits != 0 ? ops->limits->stencil_bits : 0ul,
         list, V9X_D3D_FORMATS8_ROOM);
 }
 
@@ -9691,6 +9819,19 @@ static DWORD v9x_r3d_describe(const V9X_R3D_ABI_DRAW *request,
     draw->shade_mode = V9X_R3D_SHADE_GOURAUD;
     draw->fog_enable = state->fog_enable != 0ul ? 1ul : 0ul;
     draw->fog_color = state->fog_color;
+    /* ABI 9: stencil only into a depth surface that has one; the zeroed
+     * draw leaves it off everywhere else. */
+    if (state->stencil_enable != 0ul && context->stencil_bits != 0ul &&
+        context->zbuffer != 0) {
+        draw->stencil.enable = 1ul;
+        draw->stencil.func = state->stencil_func;
+        draw->stencil.ref = state->stencil_ref;
+        draw->stencil.fail = state->stencil_fail;
+        draw->stencil.zfail = state->stencil_zfail;
+        draw->stencil.pass = state->stencil_pass;
+        draw->stencil.mask = state->stencil_mask;
+        draw->stencil.write_mask = state->stencil_write_mask;
+    }
     return V9X_R3D_RESULT_OK;
 }
 
@@ -10147,6 +10288,42 @@ static DWORD v9x_r3d_clear_tiled_depth(const V9X_R3D_ABI_CLEAR *request,
     return V9X_R3D_RESULT_OK;
 }
 
+/*
+ * A D24S8 depth surface's cells, `mask`'s bits set to `value`'s, over each
+ * request rectangle or the whole target with none: the CPU's masked fill
+ * (blt_mask.h), after the drain the clear has already done. INVALID where
+ * the engine's depth is tiled, which no stencil engine's is.
+ */
+static DWORD v9x_r3d_clear_stencil_cells(const V9X_R3D_ABI_CLEAR *request,
+                                         const V9X_R3D_CLEAR *clear,
+                                         DWORD value, DWORD mask)
+{
+    DWORD index;
+
+    if (v9x_d3d_depth_tiled()) {
+        return V9X_R3D_RESULT_INVALID;
+    }
+    if (request->rect_count == 0ul) {
+        v9x_blt_fill_masked32((BYTE *)clear->depth, (LONG)clear->depth_pitch,
+                              clear->width, clear->height, value, mask);
+        return V9X_R3D_RESULT_OK;
+    }
+    for (index = 0ul; index < request->rect_count; ++index) {
+        const V9X_R3D_ABI_RECT *rect = &request->rects[index];
+
+        if (rect->right <= rect->left || rect->bottom <= rect->top) {
+            continue;
+        }
+        v9x_blt_fill_masked32((BYTE *)clear->depth +
+                                  rect->top * clear->depth_pitch +
+                                  rect->left * 4ul,
+                              (LONG)clear->depth_pitch,
+                              rect->right - rect->left,
+                              rect->bottom - rect->top, value, mask);
+    }
+    return V9X_R3D_RESULT_OK;
+}
+
 static DWORD v9x_r3d_clear_body(const V9X_R3D_ABI_CLEAR *request)
 {
     const V9X_D3D_ENGINE_OPS *ops = v9x_r3d_engine();
@@ -10215,6 +10392,31 @@ static DWORD v9x_r3d_clear_body(const V9X_R3D_ABI_CLEAR *request)
     clear.write_depth = request->write_depth;
     clear.rects = (const V9X_R3D_CLEAR_RECT *)request->rects;
     clear.rect_count = request->rect_count;
+    /* ABI 9: a depth surface with a stencil has its depth and stencil
+     * written apart, each keeping the other's bits; the clear below then
+     * does the colour alone. */
+    if (v9x_r3d_context.stencil_bits != 0ul && clear.depth != 0) {
+        DWORD mask = 0ul;
+
+        if (clear.clear_depth != 0ul && clear.write_depth != 0ul) {
+            mask |= V9X_BLT_MASK_DEPTH24;
+        }
+        if (request->clear_stencil != 0ul) {
+            mask |= (request->stencil_write_mask << 24) &
+                    V9X_BLT_MASK_STENCIL8;
+        }
+        if (mask != 0ul) {
+            result = v9x_r3d_clear_stencil_cells(
+                request, &clear,
+                (clear.depth_value & V9X_BLT_MASK_DEPTH24) |
+                    (request->stencil_value << 24),
+                mask);
+            if (result != V9X_R3D_RESULT_OK) {
+                return result;
+            }
+        }
+        clear.clear_depth = 0ul;
+    }
     if (clear.clear_depth != 0ul && clear.write_depth != 0ul &&
         v9x_d3d_depth_tiled()) {
         return v9x_r3d_clear_tiled_depth(request, &clear, full_scale);
@@ -10234,7 +10436,9 @@ static DWORD v9x_r3d_clear_body(const V9X_R3D_ABI_CLEAR *request)
  * r3d clear the render interface uses, on the context's own target and Z
  * surface, after the engine has drained so nothing it still owes lands on
  * top. Rectangles are clamped to the target;
- * one that clamps to nothing is skipped. Stencil has no buffer here.
+ * one that clamps to nothing is skipped. A D24S8 surface's depth and
+ * stencil are filled apart, each keeping the other (step 6 of
+ * docs\plans\stencil-buffers.md).
  */
 static V9X_R3D_CLEAR_RECT v9x_d3d_clear2_rects[64];
 
@@ -10321,6 +10525,39 @@ DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
     }
 
     /*
+     * A D24S8 surface: depth, stencil or both through the same path, each
+     * keeping the other's bits of the cell (docs\plans\stencil-buffers.md,
+     * step 6). Never to the CPU clear below, which writes whole cells; a
+     * rectangle the path refuses fails the clear. D3DCLEAR_STENCIL on any
+     * other surface has nothing to clear and is ignored, as before.
+     */
+    if (context->stencil_bits != 0ul && context->zbuffer != 0 &&
+        (clear.clear_depth ||
+         (data->dwFlags & V9X_D3DCLEAR_STENCIL) != 0ul)) {
+        DWORD write = (clear.clear_depth ? V9X_HAL_FILL_DEPTH : 0ul) |
+                      ((data->dwFlags & V9X_D3DCLEAR_STENCIL) != 0ul
+                           ? V9X_HAL_FILL_STENCIL : 0ul);
+        DWORD r;
+
+        for (r = 0ul; r < data->dwNumRects; ++r) {
+            const V9X_D3DRECT *rect = &data->lpRects[r];
+            LONG x1 = rect->x1 < 0 ? 0 : rect->x1;
+            LONG y1 = rect->y1 < 0 ? 0 : rect->y1;
+            LONG x2 = rect->x2 > (LONG)context->width ? (LONG)context->width
+                                                      : rect->x2;
+            LONG y2 = rect->y2 > (LONG)context->height
+                          ? (LONG)context->height : rect->y2;
+
+            if (x1 < x2 && y1 < y2 &&
+                !v9x_hal_depth_stencil_fill(context->zbuffer, x1, y1, x2, y2,
+                                            depth_full_scale,
+                                            data->dwFillStencil, write)) {
+                ok = 0;
+            }
+        }
+        clear.clear_depth = 0;
+    }
+    /*
      * The Z part through the DDBLT_DEPTHFILL path, the engine's own fill,
      * which is how the DX5 runtime clears depth (a Blt). Queued behind
      * whatever the engine is still drawing, exactly as that Blt is, so it
@@ -10402,7 +10639,10 @@ DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
         }
     }
     if (!clear.clear_color && !clear.clear_depth) {
-        data->ddrval = V9X_DD_OK;
+        if (!ok) {
+            ++v9x_hal->d3d_diagnostics.dp2_clear2_refused;
+        }
+        data->ddrval = ok ? V9X_DD_OK : 0x80070057ul;
         v9x_fpu_restore(&fpu);
         return V9X_DDHAL_DRIVER_HANDLED;
     }
@@ -10828,6 +11068,9 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
      * stage it drives on this chip (docs\plans\hardware-tnl.md). */
     out->tnl = ops->draw_tnl != 0 && ops->tnl_available != 0 &&
                ops->tnl_available() ? 1ul : 0ul;
+    /* ABI 9: the stencil in that 32-bit cell, where there is one. */
+    out->stencil_bits = out->depth32_bits != 0ul
+                            ? ops->limits->stencil_bits : 0ul;
     return V9X_R3D_RESULT_OK;
 }
 

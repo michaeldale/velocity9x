@@ -3118,6 +3118,353 @@ release:
 }
 
 /*
+ * T24, stencil (docs\plans\stencil-buffers.md, steps 4, 6 and 7): a
+ * DirectX 7 device on T16's kind of off-screen target with a D24S8 Z
+ * surface attached - DDPF_ZBUFFER | DDPF_STENCILBUFFER, 32 bits, 8 of
+ * stencil - cleared to black, depth 1.0 and stencil 0, then four parts in
+ * their own 48x48 regions, pre-transformed quads with lighting off:
+ *   a. REPLACE ref 1 over region A's inner 24x24, then an EQUAL ref 1
+ *      green quad over all of A: green inside, black around it;
+ *   b. REPLACE ref 2 over B's inner square, a ZBUFFER-only clear, then
+ *      EQUAL ref 2 blue over B: the clear kept the stencil, so blue
+ *      inside, black around it;
+ *   c. a near grey quad (z 0.2) over C's inner square, then a far yellow
+ *      quad (z 0.8) over all of C with ZFAIL INCR, then EQUAL ref 1
+ *      magenta over C with ZFUNC ALWAYS: magenta where the far quad
+ *      failed depth, yellow around it;
+ *   d. REPLACE ref 3 under write mask 01h over D's inner square, then
+ *      EQUAL ref 1 cyan over D: cyan inside (1 stored, not 3).
+ * Skipped where the HAL device reports no stencil caps or the Z surface
+ * cannot be made. The stencil bytes of A and B are read back from the Z
+ * surface too. Gen3 alone offers stencil (2026-11-29).
+ */
+#define DD7_ADD_ATTACHED_SURFACE 3
+#define D32_DDPF_ZBUFFER 0x00000400ul
+#define D32_DDPF_STENCILBUFFER 0x00004000ul
+#define D32_D3DCLEAR_ZBUFFER 0x00000002ul
+#define D32_D3DCLEAR_STENCIL 0x00000004ul
+#define D32_RS_STENCILENABLE 52ul
+#define D32_RS_STENCILFAIL 53ul
+#define D32_RS_STENCILZFAIL 54ul
+#define D32_RS_STENCILPASS 55ul
+#define D32_RS_STENCILFUNC 56ul
+#define D32_RS_STENCILREF 57ul
+#define D32_RS_STENCILMASK 58ul
+#define D32_RS_STENCILWRITEMASK 59ul
+#define D32_STENCILOP_KEEP 1ul
+#define D32_STENCILOP_REPLACE 3ul
+#define D32_STENCILOP_INCR 7ul
+#define D32_T24_CMP_EQUAL 3ul
+#define D32_T24_CMP_ALWAYS 8ul
+/* D3DDEVICEDESC7's dwStencilCaps, after the primitive caps, the depths,
+ * the texture limits and the guard band. */
+#define D32_T24_STENCIL_CAPS_DWORD 43
+#define D32_T24_TOP 32.0f
+#define D32_T24_SIZE 48.0f
+#define D32_T24_INSET 12.0f
+
+/* A quad, two triangles, at (x, y) and `size` square. */
+static void d32_t24_quad(D32_TLVERTEX *v, float x, float y, float size,
+                         float z, DWORD colour)
+{
+    d32_vertex(&v[0], x, y, z, colour);
+    d32_vertex(&v[1], x + size, y, z, colour);
+    d32_vertex(&v[2], x, y + size, z, colour);
+    d32_vertex(&v[3], x + size, y, z, colour);
+    d32_vertex(&v[4], x + size, y + size, z, colour);
+    d32_vertex(&v[5], x, y + size, z, colour);
+}
+
+static HRESULT d32_t24_draw(D32_OBJECT *device7, float x, float y,
+                            float size, float z, DWORD colour)
+{
+    D32_TLVERTEX v[6];
+    HRESULT hr;
+
+    d32_t24_quad(v, x, y, size, z, colour);
+    hr = ((d32_scene_fn)device7->vtbl[D3DDEV7_BEGIN_SCENE])(device7);
+    if (hr == 0) {
+        hr = ((d32_draw7_fn)device7->vtbl[D3DDEV7_DRAW_PRIMITIVE])(
+            device7, D3DPT_TRIANGLELIST, D32_FVF_TLVERTEX, v, 6ul, 0ul);
+        ((d32_scene_fn)device7->vtbl[D3DDEV7_END_SCENE])(device7);
+    }
+    return hr;
+}
+
+/* The stencil states a part needs, the rest left as they stand. */
+static void d32_t24_stencil(D32_OBJECT *device7, DWORD func, DWORD ref,
+                            DWORD zfail, DWORD pass, DWORD write_mask)
+{
+    d32_render_state7(device7, D32_RS_STENCILENABLE, 1ul);
+    d32_render_state7(device7, D32_RS_STENCILFUNC, func);
+    d32_render_state7(device7, D32_RS_STENCILREF, ref);
+    d32_render_state7(device7, D32_RS_STENCILFAIL, D32_STENCILOP_KEEP);
+    d32_render_state7(device7, D32_RS_STENCILZFAIL, zfail);
+    d32_render_state7(device7, D32_RS_STENCILPASS, pass);
+    d32_render_state7(device7, D32_RS_STENCILMASK, 0xfffffffful);
+    d32_render_state7(device7, D32_RS_STENCILWRITEMASK, write_mask);
+}
+
+/* The region at column `column`: its inner square's centre must be
+ * `inside` and a point 6 pixels in from its corner `outside`. */
+static DWORD d32_t24_judge(const D32_SURFACE_DESC *desc, DWORD column,
+                           const char *name, DWORD inside, DWORD outside)
+{
+    char key[40];
+    DWORD left = 16ul + column * 64ul;
+    DWORD top = (DWORD)D32_T24_TOP;
+    DWORD in = d32_pixel(desc, left + 24ul, top + 24ul);
+    DWORD out = d32_pixel(desc, left + 6ul, top + 6ul);
+    DWORD failures = 0ul;
+
+    wsprintfA(key, "T24%sInside", name);
+    d32_hx(key, in);
+    wsprintfA(key, "T24%sOutside", name);
+    d32_hx(key, out);
+    failures += d32_near(in, inside, 16ul) ? 0ul : 1ul;
+    failures += d32_near(out, outside, 16ul) ? 0ul : 1ul;
+    wsprintfA(key, "T24%sOk", name);
+    d32_hx(key, failures == 0ul);
+    return failures;
+}
+
+static DWORD d32_stencil(void)
+{
+    D32_OBJECT *ddraw7 = 0;
+    D32_OBJECT *d3d7 = 0;
+    D32_OBJECT *back7 = 0;
+    D32_OBJECT *z7 = 0;
+    D32_OBJECT *device7 = 0;
+    D32_SURFACE_DESC desc;
+    DWORD desc2[D32_DESC2_DWORDS];
+    d32_create_ex_fn create_ex;
+    D32_VIEWPORT7 view;
+    DWORD caps[64];
+    DWORD failures = 0ul;
+    DWORD column;
+    float x;
+    float inner;
+    HRESULT hr;
+
+    d32_line("Stage", "10h-t24-stencil");
+    create_ex = (d32_create_ex_fn)GetProcAddress(
+        GetModuleHandleA("DDRAW.DLL"), "DirectDrawCreateEx");
+    hr = create_ex != 0 ? create_ex(0, (void **)&ddraw7, &d32_iid_ddraw7, 0)
+                        : (HRESULT)0x80004002ul;
+    if (hr == 0) {
+        hr = ((d32_cooperate_fn)ddraw7->vtbl[DD7_SET_COOPERATIVE_LEVEL])(
+            ddraw7, 0, D32_DDSCL_NORMAL);
+    }
+    if (hr == 0) {
+        hr = ((d32_query_fn)ddraw7->vtbl[COM_QUERY_INTERFACE])(
+            ddraw7, &d32_iid_d3d7, (void **)&d3d7);
+    }
+    d32_hx("T24D3D7Hr", (DWORD)hr);
+    if (hr != 0) {
+        d32_line("T24Result", "SKIPPED-NO-D3D7");
+        goto release;
+    }
+
+    /* The target, as T16's. */
+    d32_zero(desc2, sizeof(desc2));
+    desc2[0] = sizeof(desc2);
+    desc2[1] = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+    desc2[2] = D32_HEIGHT;
+    desc2[3] = D32_WIDTH;
+    desc2[D32_DESC2_CAPS] = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE |
+                            DDSCAPS_VIDEOMEMORY;
+    hr = ((d32_create_surface7_fn)ddraw7->vtbl[DD7_CREATE_SURFACE])(
+        ddraw7, desc2, &back7, 0);
+    d32_hx("T24TargetHr", (DWORD)hr);
+
+    /* The D24S8 Z surface, its pixel format's Z fields in the RGB slots:
+     * bit depth, stencil depth, Z mask, stencil mask. */
+    if (hr == 0) {
+        d32_zero(desc2, sizeof(desc2));
+        desc2[0] = sizeof(desc2);
+        desc2[1] = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc2[2] = D32_HEIGHT;
+        desc2[3] = D32_WIDTH;
+        desc2[D32_DESC2_FORMAT] = 32ul;
+        desc2[D32_DESC2_FORMAT + 1] = D32_DDPF_ZBUFFER |
+                                      D32_DDPF_STENCILBUFFER;
+        desc2[D32_DESC2_FORMAT + 3] = 32ul;
+        desc2[D32_DESC2_FORMAT + 4] = 8ul;
+        desc2[D32_DESC2_FORMAT + 5] = 0x00fffffful;
+        desc2[D32_DESC2_FORMAT + 6] = 0xff000000ul;
+        desc2[D32_DESC2_CAPS] = DDSCAPS_ZBUFFER | DDSCAPS_VIDEOMEMORY;
+        hr = ((d32_create_surface7_fn)ddraw7->vtbl[DD7_CREATE_SURFACE])(
+            ddraw7, desc2, &z7, 0);
+        d32_hx("T24ZCreateHr", (DWORD)hr);
+        if (hr != 0) {
+            d32_line("T24Result", "SKIPPED-NO-D24S8");
+            goto release;
+        }
+        hr = ((d32_attach_fn)back7->vtbl[DD7_ADD_ATTACHED_SURFACE])(back7,
+                                                                     z7);
+        d32_hx("T24AttachHr", (DWORD)hr);
+    }
+    if (hr == 0) {
+        hr = ((d32_create_device7_fn)d3d7->vtbl[D3D7_CREATE_DEVICE])(
+            d3d7, &d32_iid_d3d_hal, back7, &device7);
+        d32_hx("T24CreateDeviceHr", (DWORD)hr);
+    }
+    if (hr != 0 || device7 == 0) {
+        d32_line("T24Result", "NO-DEVICE7");
+        ++failures;
+        goto release;
+    }
+    d32_zero(caps, sizeof(caps));
+    hr = ((d32_caps7_fn)device7->vtbl[D3DDEV7_GET_CAPS])(device7, caps);
+    d32_hx("T24StencilCaps", caps[D32_T24_STENCIL_CAPS_DWORD]);
+    if (hr != 0 || caps[D32_T24_STENCIL_CAPS_DWORD] == 0ul) {
+        d32_line("T24Result", "SKIPPED-NO-STENCIL-CAPS");
+        goto release;
+    }
+
+    view.dwX = 0ul;
+    view.dwY = 0ul;
+    view.dwWidth = D32_WIDTH;
+    view.dwHeight = D32_HEIGHT;
+    view.dvMinZ = 0.0f;
+    view.dvMaxZ = 1.0f;
+    ((d32_viewport7_fn)device7->vtbl[D3DDEV7_SET_VIEWPORT])(device7, &view);
+    d32_render_state7(device7, D3DRENDERSTATE_CULLMODE, D3DCULL_NONE);
+    d32_render_state7(device7, D3DRENDERSTATE_DITHERENABLE, 0ul);
+    d32_render_state7(device7, D32_D3DRENDERSTATE_LIGHTING, 0ul);
+    d32_render_state7(device7, D3DRENDERSTATE_ZENABLE, 1ul);
+    d32_render_state7(device7, D3DRENDERSTATE_ZWRITEENABLE, 1ul);
+    d32_render_state7(device7, D3DRENDERSTATE_ZFUNC, D3DCMP_LESS);
+    hr = ((d32_clear7_fn)device7->vtbl[D3DDEV7_CLEAR])(
+        device7, 0ul, 0,
+        D32_D3DCLEAR_TARGET | D32_D3DCLEAR_ZBUFFER | D32_D3DCLEAR_STENCIL,
+        0xff000000ul, 1.0f, 0ul);
+    d32_hx("T24ClearHr", (DWORD)hr);
+    inner = D32_T24_SIZE - 2.0f * D32_T24_INSET;
+
+    /* a. */
+    x = 16.0f;
+    d32_t24_stencil(device7, D32_T24_CMP_ALWAYS, 1ul, D32_STENCILOP_KEEP,
+                    D32_STENCILOP_REPLACE, 0xfffffffful);
+    d32_hx("T24MaskAHr", (DWORD)d32_t24_draw(device7, x + D32_T24_INSET,
+                                              D32_T24_TOP + D32_T24_INSET,
+                                              inner, 0.5f, 0xff400000ul));
+    d32_t24_stencil(device7, D32_T24_CMP_EQUAL, 1ul, D32_STENCILOP_KEEP,
+                    D32_STENCILOP_KEEP, 0xfffffffful);
+    d32_render_state7(device7, D3DRENDERSTATE_ZFUNC, D32_T24_CMP_ALWAYS);
+    d32_hx("T24EqualAHr", (DWORD)d32_t24_draw(device7, x, D32_T24_TOP,
+                                               D32_T24_SIZE, 0.5f,
+                                               0xff00ff00ul));
+
+    /* b. */
+    x = 80.0f;
+    d32_render_state7(device7, D3DRENDERSTATE_ZFUNC, D3DCMP_LESS);
+    d32_t24_stencil(device7, D32_T24_CMP_ALWAYS, 2ul, D32_STENCILOP_KEEP,
+                    D32_STENCILOP_REPLACE, 0xfffffffful);
+    d32_hx("T24MaskBHr", (DWORD)d32_t24_draw(device7, x + D32_T24_INSET,
+                                              D32_T24_TOP + D32_T24_INSET,
+                                              inner, 0.5f, 0xff000040ul));
+    d32_hx("T24ZOnlyClearHr",
+           (DWORD)((d32_clear7_fn)device7->vtbl[D3DDEV7_CLEAR])(
+               device7, 0ul, 0, D32_D3DCLEAR_ZBUFFER, 0ul, 1.0f, 0ul));
+    d32_t24_stencil(device7, D32_T24_CMP_EQUAL, 2ul, D32_STENCILOP_KEEP,
+                    D32_STENCILOP_KEEP, 0xfffffffful);
+    d32_hx("T24EqualBHr", (DWORD)d32_t24_draw(device7, x, D32_T24_TOP,
+                                               D32_T24_SIZE, 0.5f,
+                                               0xff0000fful));
+
+    /* c. */
+    x = 144.0f;
+    d32_render_state7(device7, D32_RS_STENCILENABLE, 0ul);
+    d32_hx("T24NearCHr", (DWORD)d32_t24_draw(device7, x + D32_T24_INSET,
+                                              D32_T24_TOP + D32_T24_INSET,
+                                              inner, 0.2f, 0xff808080ul));
+    d32_t24_stencil(device7, D32_T24_CMP_ALWAYS, 0ul, D32_STENCILOP_INCR,
+                    D32_STENCILOP_KEEP, 0xfffffffful);
+    d32_hx("T24FarCHr", (DWORD)d32_t24_draw(device7, x, D32_T24_TOP,
+                                             D32_T24_SIZE, 0.8f,
+                                             0xffffff00ul));
+    d32_t24_stencil(device7, D32_T24_CMP_EQUAL, 1ul, D32_STENCILOP_KEEP,
+                    D32_STENCILOP_KEEP, 0xfffffffful);
+    d32_render_state7(device7, D3DRENDERSTATE_ZFUNC, D32_T24_CMP_ALWAYS);
+    d32_hx("T24EqualCHr", (DWORD)d32_t24_draw(device7, x, D32_T24_TOP,
+                                               D32_T24_SIZE, 0.1f,
+                                               0xffff00fful));
+
+    /* d. */
+    x = 208.0f;
+    d32_render_state7(device7, D3DRENDERSTATE_ZFUNC, D3DCMP_LESS);
+    d32_t24_stencil(device7, D32_T24_CMP_ALWAYS, 3ul, D32_STENCILOP_KEEP,
+                    D32_STENCILOP_REPLACE, 0x00000001ul);
+    d32_hx("T24MaskDHr", (DWORD)d32_t24_draw(device7, x + D32_T24_INSET,
+                                              D32_T24_TOP + D32_T24_INSET,
+                                              inner, 0.5f, 0xff004040ul));
+    d32_t24_stencil(device7, D32_T24_CMP_EQUAL, 1ul, D32_STENCILOP_KEEP,
+                    D32_STENCILOP_KEEP, 0xfffffffful);
+    d32_render_state7(device7, D3DRENDERSTATE_ZFUNC, D32_T24_CMP_ALWAYS);
+    d32_hx("T24EqualDHr", (DWORD)d32_t24_draw(device7, x, D32_T24_TOP,
+                                               D32_T24_SIZE, 0.5f,
+                                               0xff00fffful));
+    d32_render_state7(device7, D32_RS_STENCILENABLE, 0ul);
+
+    /* The target, through DDSURFACEDESC2 as T16 reads it. */
+    d32_zero(desc2, sizeof(desc2));
+    desc2[0] = sizeof(desc2);
+    hr = ((d32_lock7_fn)back7->vtbl[DDS_LOCK])(back7, 0, desc2, DDLOCK_WAIT,
+                                               0);
+    d32_hx("T24LockHr", (DWORD)hr);
+    if (hr != 0 || desc2[9] == 0ul) {
+        ++failures;
+        goto release;
+    }
+    d32_zero(&desc, sizeof(desc));
+    desc.lPitch = (LONG)desc2[4];
+    desc.lpSurface = (void *)desc2[9];
+    failures += d32_t24_judge(&desc, 0ul, "A", 0x0000ff00ul, 0ul);
+    failures += d32_t24_judge(&desc, 1ul, "B", 0x000000fful, 0ul);
+    failures += d32_t24_judge(&desc, 2ul, "C", 0x00ff00fful, 0x00ffff00ul);
+    failures += d32_t24_judge(&desc, 3ul, "D", 0x0000fffful, 0ul);
+    ((d32_unlock7_fn)back7->vtbl[DDS_UNLOCK])(back7, 0);
+
+    /* The cells themselves, A's and B's inner centres: the stencil byte
+     * and the depth beside it, for the record. */
+    d32_zero(desc2, sizeof(desc2));
+    desc2[0] = sizeof(desc2);
+    hr = ((d32_lock7_fn)z7->vtbl[DDS_LOCK])(z7, 0, desc2, DDLOCK_WAIT, 0);
+    d32_hx("T24ZLockHr", (DWORD)hr);
+    if (hr == 0 && desc2[9] != 0ul) {
+        for (column = 0ul; column < 2ul; ++column) {
+            const DWORD *row = (const DWORD *)((const BYTE *)desc2[9] +
+                                               ((DWORD)D32_T24_TOP + 24ul) *
+                                                   desc2[4]);
+
+            d32_hx(column == 0ul ? "T24CellA" : "T24CellB",
+                   row[16ul + column * 64ul + 24ul]);
+        }
+        ((d32_unlock7_fn)z7->vtbl[DDS_UNLOCK])(z7, 0);
+    }
+    d32_line("T24Result", failures == 0ul ? "PASS" : "FAIL");
+
+release:
+    if (device7 != 0) {
+        ((d32_release_fn)device7->vtbl[COM_RELEASE])(device7);
+    }
+    if (z7 != 0) {
+        ((d32_release_fn)z7->vtbl[COM_RELEASE])(z7);
+    }
+    if (back7 != 0) {
+        ((d32_release_fn)back7->vtbl[COM_RELEASE])(back7);
+    }
+    if (d3d7 != 0) {
+        ((d32_release_fn)d3d7->vtbl[COM_RELEASE])(d3d7);
+    }
+    if (ddraw7 != 0) {
+        ((d32_release_fn)ddraw7->vtbl[COM_RELEASE])(ddraw7);
+    }
+    return failures;
+}
+
+/*
  * T18, the T&L device (docs\plans\hardware-tnl.md step 6's gate): the same
  * lit scenes drawn twice, once on the HAL device - which the runtime
  * transforms and lights itself, sending pre-transformed vertices - and
@@ -8139,6 +8486,7 @@ void WINAPI V9xD3d32ProbeEntry(void)
     /* T12 after the DX5 device is gone, on the same back buffer. */
     failures += d32_two_stage(ddraw, back, texture_surface);
     failures += d32_dx7(ddraw, back);
+    failures += d32_stencil();
     failures += d32_tnl();
     d32_d3d89();
     if (offscreen != 0) {

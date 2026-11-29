@@ -470,8 +470,113 @@ static void test_decoder_refusals(void)
 #undef TEST_RESET
 }
 
+/*
+ * Channel-masked fills of a 32-bit depth-stencil cell
+ * (docs\plans\stencil-buffers.md, step 3): RGB alone writes the 24 depth
+ * bits and alpha alone the stencil byte, the way Mesa's classic i915
+ * intel_blit.c clears depth and stencil. Flat builds only.
+ */
+static void test_masked_fill(void)
+{
+#if V9X_I9XX_BLT_MASKED
+    struct v9x_i9xx_blt blt;
+    v9x_u32 stream[V9X_I9XX_BLT_STREAM_DWORDS];
+    v9x_u32 plain[V9X_I9XX_BLT_STREAM_DWORDS];
+    v9x_u32 written = 0ul;
+    v9x_u32 rejected = 99ul;
+    v9x_u32 at;
+    v9x_u32 index;
+
+    test_blt_defaults(&blt);
+    blt.bytes_per_pixel = 4ul;
+    blt.destination_base = 0x00100000ul;
+    blt.destination_pitch = 2560ul;
+    blt.color = 0x12345678ul;
+
+    /* Depth alone: RGB write only, the colour whole. */
+    CHECK(v9x_i9xx_build_masked_fill_blt(&blt, V9X_I9XX_BLT_WRITE_RGB, stream,
+                                         V9X_I9XX_BLT_STREAM_DWORDS,
+                                         &written) == V9X_STATUS_OK);
+    CHECK(written == 7ul);
+    CHECK(stream[0] == 0x54100004ul);
+    CHECK(stream[1] == 0x03f00a00ul);
+    CHECK(stream[4] == 0x00100000ul);
+    CHECK(stream[5] == 0x12345678ul);
+    CHECK(stream[6] == V9X_I9XX_MI_FLUSH);
+    at = test_seal(stream, written, TEST_CRUMB);
+    CHECK(v9x_i9xx_decode_blt_stream(stream, at, 4ul, TEST_VRAM, TEST_CRUMB,
+                                     &rejected) == V9X_TRUE);
+    /* Not a 16-bpp packet: 8 and 16 bpp have no channels to choose. */
+    CHECK(v9x_i9xx_decode_blt_stream(stream, at, 2ul, TEST_VRAM, TEST_CRUMB,
+                                     &rejected) == V9X_FALSE);
+    CHECK(rejected == 0ul);
+
+    /* Stencil alone: alpha write only. */
+    CHECK(v9x_i9xx_build_masked_fill_blt(&blt, V9X_I9XX_BLT_WRITE_ALPHA,
+                                         stream, V9X_I9XX_BLT_STREAM_DWORDS,
+                                         &written) == V9X_STATUS_OK);
+    CHECK(stream[0] == 0x54200004ul);
+    at = test_seal(stream, written, TEST_CRUMB);
+    CHECK(v9x_i9xx_decode_blt_stream(stream, at, 4ul, TEST_VRAM, TEST_CRUMB,
+                                     &rejected) == V9X_TRUE);
+
+    /* Both is the plain fill, dword for dword. */
+    CHECK(v9x_i9xx_build_masked_fill_blt(&blt, V9X_I9XX_BLT_WRITE_ARGB,
+                                         stream, V9X_I9XX_BLT_STREAM_DWORDS,
+                                         &written) == V9X_STATUS_OK);
+    CHECK(v9x_i9xx_build_fill_blt(&blt, plain, V9X_I9XX_BLT_STREAM_DWORDS,
+                                  &at) == V9X_STATUS_OK);
+    CHECK(at == written);
+    for (index = 0ul; index < written; ++index) {
+        CHECK(stream[index] == plain[index]);
+    }
+
+    /* No channel, a bit outside the pair, or a depth without channels:
+     * refused, nothing reported written. */
+    written = 99ul;
+    CHECK(v9x_i9xx_build_masked_fill_blt(&blt, 0ul, stream,
+                                         V9X_I9XX_BLT_STREAM_DWORDS,
+                                         &written) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(written == 0ul);
+    CHECK(v9x_i9xx_build_masked_fill_blt(&blt, 0x00400000ul, stream,
+                                         V9X_I9XX_BLT_STREAM_DWORDS,
+                                         &written) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_i9xx_build_masked_fill_blt(&blt, V9X_I9XX_BLT_WRITE_RGB |
+                                         0x00400000ul, stream,
+                                         V9X_I9XX_BLT_STREAM_DWORDS,
+                                         &written) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    blt.bytes_per_pixel = 2ul;
+    blt.destination_pitch = TEST_PITCH;
+    CHECK(v9x_i9xx_build_masked_fill_blt(&blt, V9X_I9XX_BLT_WRITE_RGB, stream,
+                                         V9X_I9XX_BLT_STREAM_DWORDS,
+                                         &written) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_i9xx_build_masked_fill_blt(0, V9X_I9XX_BLT_WRITE_RGB, stream,
+                                         V9X_I9XX_BLT_STREAM_DWORDS,
+                                         &written) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+
+    /* A masked copy is not a thing this driver sends. */
+    blt.bytes_per_pixel = 4ul;
+    blt.destination_pitch = 2560ul;
+    blt.source_pitch = 2560ul;
+    blt.source_base = 0x0022c000ul;
+    CHECK(v9x_i9xx_build_copy_blt(&blt, stream, V9X_I9XX_BLT_STREAM_DWORDS,
+                                  &written) == V9X_STATUS_OK);
+    stream[0] = V9X_I9XX_XY_SRC_COPY_BLT | V9X_I9XX_BLT_WRITE_RGB;
+    at = test_seal(stream, written, TEST_CRUMB);
+    CHECK(v9x_i9xx_decode_blt_stream(stream, at, 4ul, TEST_VRAM, TEST_CRUMB,
+                                     &rejected) == V9X_FALSE);
+    CHECK(rejected == 0ul);
+#endif
+}
+
 unsigned int v9x_run_i9xx_blt_tests(void)
 {
+    test_masked_fill();
     test_fill_golden();
     test_copy_golden();
     test_golden_32();

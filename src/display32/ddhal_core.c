@@ -18,6 +18,7 @@
 #include "velocity9x/trace_fold.h"
 #include "velocity9x/vsync.h"
 #include "velocity9x/texfmt.h"
+#include "velocity9x/blt_mask.h"
 
 #ifndef V9X_BUILD_ID
 #define V9X_BUILD_ID "local"
@@ -2584,12 +2585,30 @@ static DWORD v9x_colorfill_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
  * colour fill does would refuse a legitimate depth clear on an 8- or 32-bpp
  * desktop for a reason that has nothing to do with the surface being filled.
  */
+/*
+ * The body, with which parts of a D24S8 cell to write (V9X_HAL_FILL_*) and
+ * the stencil byte for the second. A surface without a stencil is filled
+ * whole whatever `write` says, as it always was. On a stencil surface a
+ * DDBLT_DEPTHFILL writes the depth alone (plan decision 2): the cell's
+ * top byte is the stencil, and a depth clear that zeroed it would erase
+ * every shadow volume's count between passes.
+ */
+static DWORD v9x_depthfill_cells(V9X_DDHAL_BLTDATA *data, int *engine_used,
+                                 DWORD stencil, DWORD write);
+
 static DWORD v9x_depthfill_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
+{
+    return v9x_depthfill_cells(data, engine_used, 0ul, V9X_HAL_FILL_DEPTH);
+}
+
+static DWORD v9x_depthfill_cells(V9X_DDHAL_BLTDATA *data, int *engine_used,
+                                 DWORD stencil, DWORD write)
 {
     const DWORD allowed = V9X_DDBLT_DEPTHFILL | V9X_DDBLT_WAIT |
                           V9X_DDBLT_DONOTWAIT | V9X_DDBLT_ASYNC;
     DWORD bytes_per_pixel;
     DWORD offset;
+    DWORD mask = 0ul;
     int wait;
     int outcome = V9X_BLT_DECLINED;
     const V9X_ENGINE32_OPS *ops;
@@ -2623,13 +2642,36 @@ static DWORD v9x_depthfill_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
     data->bltFX.dwFillColor =
         v9x_d3d_depth_fill_value(data->bltFX.dwFillColor, bytes_per_pixel);
 
+    /* A D24S8 cell: the parts asked for, the stencil in the top byte. Both
+     * is the plain fill of the composed value; neither is nothing to do. */
+    if (v9x_d3d_depth_has_stencil(data->lpDDDestSurface)) {
+        if ((write & V9X_HAL_FILL_DEPTH) != 0ul) {
+            mask |= V9X_BLT_MASK_DEPTH24;
+        }
+        if ((write & V9X_HAL_FILL_STENCIL) != 0ul) {
+            mask |= V9X_BLT_MASK_STENCIL8;
+        }
+        if (mask == 0ul) {
+            return V9X_DDHAL_DRIVER_HANDLED;
+        }
+        data->bltFX.dwFillColor =
+            (data->bltFX.dwFillColor & V9X_BLT_MASK_DEPTH24) |
+            ((stencil << 24) & V9X_BLT_MASK_STENCIL8);
+        if (mask == (V9X_BLT_MASK_DEPTH24 | V9X_BLT_MASK_STENCIL8)) {
+            mask = 0ul;
+        }
+    }
+
     ops = v9x_engine32();
-    if (ops != 0 && ops->validate_status()) {
+    if (ops != 0 && ops->validate_status() &&
+        (mask == 0ul || ops->fill_masked != 0)) {
         V9X_D3D_BLT_FLIP_RECORD record;
         int sampled = v9x_note_engine_blt_flip_pending(
             &record, V9X_D3D_BLT_DEPTH, offset, 0xfffffffful);
 
-        outcome = ops->fill(data, offset, bytes_per_pixel, wait);
+        outcome = mask == 0ul
+                      ? ops->fill(data, offset, bytes_per_pixel, wait)
+                      : ops->fill_masked(data, offset, mask, wait);
         v9x_note_engine_blt_result(&record, sampled, outcome);
     }
     if (outcome == V9X_BLT_BUSY) {
@@ -2651,8 +2693,43 @@ static DWORD v9x_depthfill_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
         data->ddRVal = V9X_DDERR_WASSTILLDRAWING;
         return V9X_DDHAL_DRIVER_HANDLED;
     }
-    v9x_cpu_fill(data, offset, bytes_per_pixel);
+    if (mask != 0ul) {
+        v9x_cpu_fill_masked(data, offset, mask);
+    } else {
+        v9x_cpu_fill(data, offset, bytes_per_pixel);
+    }
     return V9X_DDHAL_DRIVER_HANDLED;
+}
+
+/*
+ * v9x_hal_depth_fill's D24S8 form, for Clear2: the depth, the stencil or
+ * both of one rectangle, the other part of each cell kept. 1 when filled.
+ */
+int v9x_hal_depth_stencil_fill(V9X_DD_SURFACE_LCL *surface, LONG left,
+                               LONG top, LONG right, LONG bottom,
+                               DWORD value, DWORD stencil, DWORD write)
+{
+    V9X_DDHAL_BLTDATA data;
+    BYTE *bytes = (BYTE *)&data;
+    DWORD i;
+    int engine_used = 0;
+
+    for (i = 0ul; i < sizeof(data); ++i) {
+        bytes[i] = 0u;
+    }
+    data.lpDDDestSurface = surface;
+    data.rDest[0] = left;
+    data.rDest[1] = top;
+    data.rDest[2] = right;
+    data.rDest[3] = bottom;
+    data.dwFlags = V9X_DDBLT_DEPTHFILL | V9X_DDBLT_WAIT;
+    data.bltFX.dwFillColor = value;
+    if (surface == 0 ||
+        v9x_depthfill_cells(&data, &engine_used, stencil, write) !=
+            V9X_DDHAL_DRIVER_HANDLED) {
+        return 0;
+    }
+    return data.ddRVal == V9X_DD_OK;
 }
 
 /*

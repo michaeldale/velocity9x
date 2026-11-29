@@ -478,6 +478,16 @@ typedef struct v9x_engine32_ops {
      * bytes (docs\decisions\2026-11-14-gt218-3d-d3d-builders.md).
      */
     DWORD surface_align;
+    /*
+     * A 32-bpp fill of `mask`'s bits only, the value in
+     * bltFX.dwFillColor: a D24S8 cell's depth (00FFFFFFh) or stencil
+     * (FF000000h) alone (docs\plans\stencil-buffers.md, step 6). Returns
+     * as fill does; an engine may decline any mask, and the CPU's masked
+     * fill serves it. APPENDED 2026-11-29: tables that stop short leave
+     * it null, and the CPU serves every masked fill.
+     */
+    int (*fill_masked)(V9X_DDHAL_BLTDATA *data, DWORD offset, DWORD mask,
+                       int wait);
 } V9X_ENGINE32_OPS;
 
 /* One table per engine, each in its own module under engines\. */
@@ -1002,6 +1012,8 @@ void v9x_cpu_copy(V9X_DDHAL_BLTDATA *data, DWORD source_offset,
                   DWORD destination_offset, DWORD bytes_per_pixel);
 void v9x_cpu_fill_in(V9X_DDHAL_BLTDATA *data, BYTE *base, DWORD offset,
                      DWORD bytes_per_pixel);
+/* A 32-bit fill of `mask`'s bits only: a D24S8 depth or stencil clear. */
+void v9x_cpu_fill_masked(V9X_DDHAL_BLTDATA *data, DWORD offset, DWORD mask);
 void v9x_cpu_copy_in(V9X_DDHAL_BLTDATA *data,
                      const BYTE *source_base, DWORD source_offset,
                      BYTE *destination_base, DWORD destination_offset,
@@ -1102,6 +1114,9 @@ V9X_D3D_COLOR_KEY *v9x_d3d_color_key_find(const V9X_DD_SURFACE_LCL *surface);
 /* This depth surface's cell: 2, 4 for a 32-bit one the engine takes, 0
  * when the engine has none or does not take this one. */
 DWORD v9x_d3d_depth_bytes_per_pixel(const V9X_DD_SURFACE_LCL *surface);
+/* Non-zero when this depth surface is the engine's D24S8 cell: depth in
+ * the low 24 bits, an 8-bit stencil in the top byte. */
+int v9x_d3d_depth_has_stencil(const V9X_DD_SURFACE_LCL *surface);
 /* A DDBLT_DEPTHFILL value in the fitted engine's depth scale, for a cell
  * of that many bytes. */
 DWORD v9x_d3d_depth_fill_value(DWORD value, DWORD bytes_per_pixel);
@@ -1115,6 +1130,14 @@ void v9x_d3d_dp2_flush_pending(void);
 /* ddhal_core.c: a depth-surface rectangle through the DEPTHFILL path. */
 int v9x_hal_depth_fill(V9X_DD_SURFACE_LCL *surface, LONG left, LONG top,
                        LONG right, LONG bottom, DWORD value);
+/* ddhal_core.c: the same rectangle of a D24S8 surface, writing its depth
+ * (value on the depth's full scale), its stencil (stencil's low byte), or
+ * both, per write's V9X_HAL_FILL_* bits; the other part is kept. */
+#define V9X_HAL_FILL_DEPTH   0x1ul
+#define V9X_HAL_FILL_STENCIL 0x2ul
+int v9x_hal_depth_stencil_fill(V9X_DD_SURFACE_LCL *surface, LONG left,
+                               LONG top, LONG right, LONG bottom,
+                               DWORD value, DWORD stencil, DWORD write);
 /* ddhal_core.c: a render-target rectangle through the COLORFILL path. */
 int v9x_hal_color_fill(V9X_DD_SURFACE_LCL *surface, LONG left, LONG top,
                        LONG right, LONG bottom, DWORD value);

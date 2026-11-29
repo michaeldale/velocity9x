@@ -311,6 +311,59 @@ static void state_reset(V9X_R3D_ABI_STATE *s)
     s->scissor_top = 0ul;
     s->scissor_right = 640ul;
     s->scissor_bottom = 480ul;
+    s->stencil_enable = 1ul;
+    s->stencil_func = V9X_R3D_CMP_EQUAL;
+    s->stencil_ref = 1ul;
+    s->stencil_fail = V9X_R3D_ABI_STENCILOP_KEEP;
+    s->stencil_zfail = V9X_R3D_ABI_STENCILOP_INCR;
+    s->stencil_pass = V9X_R3D_ABI_STENCILOP_REPLACE;
+    s->stencil_mask = 0xfful;
+    s->stencil_write_mask = 0xfful;
+}
+
+/*
+ * ABI 9's stencil (docs\plans\stencil-buffers.md, step 8): the function
+ * and the three ops read only under the enable, as the other tests'
+ * selectors are; the reference and both masks are bytes always, the
+ * buffer being 8 bits.
+ */
+static void test_state_stencil(void)
+{
+    V9X_R3D_ABI_STATE s;
+
+    state_reset(&s);
+    VCHECK(v9x_r3d_validate_state(&s, 640ul, 480ul) == V9X_R3D_RESULT_OK);
+    s.stencil_func = 9ul;
+    VCHECK(v9x_r3d_validate_state(&s, 640ul, 480ul) == V9X_R3D_RESULT_INVALID);
+    state_reset(&s);
+    s.stencil_fail = 0ul;
+    VCHECK(v9x_r3d_validate_state(&s, 640ul, 480ul) == V9X_R3D_RESULT_INVALID);
+    state_reset(&s);
+    s.stencil_zfail = 9ul;
+    VCHECK(v9x_r3d_validate_state(&s, 640ul, 480ul) == V9X_R3D_RESULT_INVALID);
+    state_reset(&s);
+    s.stencil_pass = 9ul;
+    VCHECK(v9x_r3d_validate_state(&s, 640ul, 480ul) == V9X_R3D_RESULT_INVALID);
+    state_reset(&s);
+    s.stencil_ref = 256ul;
+    VCHECK(v9x_r3d_validate_state(&s, 640ul, 480ul) == V9X_R3D_RESULT_INVALID);
+    state_reset(&s);
+    s.stencil_mask = 0x100ul;
+    VCHECK(v9x_r3d_validate_state(&s, 640ul, 480ul) == V9X_R3D_RESULT_INVALID);
+    state_reset(&s);
+    s.stencil_write_mask = 0x100ul;
+    VCHECK(v9x_r3d_validate_state(&s, 640ul, 480ul) == V9X_R3D_RESULT_INVALID);
+
+    /* Disabled: the selectors are not read, the bytes still are. */
+    state_reset(&s);
+    s.stencil_enable = 0ul;
+    s.stencil_func = 0ul;
+    s.stencil_fail = 0ul;
+    s.stencil_zfail = 0ul;
+    s.stencil_pass = 0ul;
+    VCHECK(v9x_r3d_validate_state(&s, 640ul, 480ul) == V9X_R3D_RESULT_OK);
+    s.stencil_ref = 256ul;
+    VCHECK(v9x_r3d_validate_state(&s, 640ul, 480ul) == V9X_R3D_RESULT_INVALID);
 }
 
 static void test_state_ranges(void)
@@ -640,6 +693,9 @@ static void test_clear_header_and_rects(void)
     c.write_depth = 0ul;
     c.rects = rects;
     c.rect_count = 2ul;
+    c.clear_stencil = 0ul;
+    c.stencil_value = 0ul;
+    c.stencil_write_mask = 0xfful;
     VCHECK(v9x_r3d_validate_clear(&c, 3ul) == V9X_R3D_RESULT_OK);
     VCHECK(v9x_r3d_validate_clear(0, 3ul) == V9X_R3D_RESULT_INVALID);
     c.struct_bytes = 4ul;
@@ -665,6 +721,21 @@ static void test_clear_header_and_rects(void)
     c.depth_value = 0x01000000ul;
     VCHECK(v9x_r3d_validate_clear(&c, 3ul) == V9X_R3D_RESULT_INVALID);
     c.depth_value = 0ul;
+    /* ABI 9's stencil clear: a depth surface to hold it, byte values. */
+    c.clear_stencil = 1ul;      /* stencil asked for, no depth surface */
+    VCHECK(v9x_r3d_validate_clear(&c, 3ul) == V9X_R3D_RESULT_INVALID);
+    c.depth.surface = &target;
+    VCHECK(v9x_r3d_validate_clear(&c, 3ul) == V9X_R3D_RESULT_OK);
+    c.stencil_value = 0x100ul;
+    VCHECK(v9x_r3d_validate_clear(&c, 3ul) == V9X_R3D_RESULT_INVALID);
+    c.stencil_value = 0xfful;
+    c.stencil_write_mask = 0x100ul;
+    VCHECK(v9x_r3d_validate_clear(&c, 3ul) == V9X_R3D_RESULT_INVALID);
+    c.stencil_write_mask = 0xfful;
+    VCHECK(v9x_r3d_validate_clear(&c, 3ul) == V9X_R3D_RESULT_OK);
+    c.clear_stencil = 0ul;
+    c.stencil_value = 0ul;
+    c.depth.surface = 0;
 
     rects[0].left = 0ul;
     rects[0].top = 0ul;
@@ -878,6 +949,7 @@ unsigned int v9x_run_r3d_validate_tests(void)
     test_cpu_levels();
     test_texture_description();
     test_state_ranges();
+    test_state_stencil();
     test_draw_header();
     test_draw_second_unit();
     test_raw_surfaces();

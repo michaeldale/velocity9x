@@ -718,6 +718,10 @@ v9x_u16 v9x_i9xx_decode_phase5_stream(
     v9x_u16 saw_texture_paint = V9X_FALSE;
     v9x_u16 saw_depth_clear = V9X_FALSE;
     v9x_u16 saw_iab_disable = V9X_FALSE;
+#if V9X_I9XX_TWO_UNITS
+    v9x_u16 saw_stencil_modes4 = V9X_FALSE;
+    v9x_u16 saw_stencil_backface = V9X_FALSE;
+#endif
     /* One bit per texture quadrant painted, so the four can be required to be
      * four DIFFERENT ones rather than four of anything. */
     v9x_u32 painted = 0ul;
@@ -839,6 +843,27 @@ v9x_u16 v9x_i9xx_decode_phase5_stream(
     if (limits->guard_band != 0ul &&
         v9x_i9xx_float_from_int(limits->guard_band, &band_bits) !=
             V9X_I9XX_FLOAT_OK) {
+        V9X_I9XX_REJECT(V9X_I9XX_P5_TRUNCATED, 0ul);
+    }
+    /*
+     * Stencil, declared whole or not at all: S5 fields that test, a
+     * MODES_4 of the two masks and nothing else, a runtime stream, a depth
+     * range, and 24-bit depth - the stencil byte is the top of that cell,
+     * and a 16-bit depth buffer has none to test against.
+     */
+    if ((limits->stencil_s5 != 0ul || limits->stencil_modes4 != 0ul) &&
+        (limits->kind != V9X_I9XX_SCENE_RUNTIME ||
+         depthed == V9X_FALSE ||
+         (limits->target_format & V9X_I9XX_DEPTH_FRMT_24_FIXED_8_OTHER) ==
+             0ul ||
+         (limits->stencil_s5 & ~V9X_I9XX_S5_STENCIL_FIELDS) != 0ul ||
+         (limits->stencil_s5 & V9X_I9XX_S5_STENCIL_TEST_ENABLE) == 0ul ||
+         (limits->stencil_modes4 & ~V9X_I9XX_MODES4_STENCIL_ONLY) !=
+             V9X_I9XX_3DSTATE_MODES_4 ||
+         (limits->stencil_modes4 & V9X_I9XX_MODES4_ENABLE_TEST_MASK) ==
+             0ul ||
+         (limits->stencil_modes4 & V9X_I9XX_MODES4_ENABLE_WRITE_MASK) ==
+             0ul)) {
         V9X_I9XX_REJECT(V9X_I9XX_P5_TRUNCATED, 0ul);
     }
 #endif
@@ -1511,13 +1536,15 @@ v9x_u16 v9x_i9xx_decode_phase5_stream(
             }
 #if V9X_I9XX_TWO_UNITS
             /* S5 in the flat decoder: zero, or for an ARGB8888 target the
-             * alpha writes disabled, so the X byte is never written. The
+             * alpha writes disabled, so the X byte is never written; with
+             * exactly the declared stencil fields beside either. The
              * 16-bit decoder has never checked S5. */
             if (stream[index + 4ul] !=
-                    ((limits->target_format & V9X_I9XX_COLR_BUF_MASK) ==
-                             V9X_I9XX_COLR_BUF_ARGB8888
-                         ? V9X_I9XX_S5_WRITEDISABLE_ALPHA
-                         : V9X_I9XX_S5_PHASE5)) {
+                    (((limits->target_format & V9X_I9XX_COLR_BUF_MASK) ==
+                              V9X_I9XX_COLR_BUF_ARGB8888
+                          ? V9X_I9XX_S5_WRITEDISABLE_ALPHA
+                          : V9X_I9XX_S5_PHASE5) |
+                     limits->stencil_s5)) {
                 V9X_I9XX_REJECT(V9X_I9XX_P5_FORMAT, index + 4ul);
             }
 #endif
@@ -2056,6 +2083,31 @@ v9x_u16 v9x_i9xx_decode_phase5_stream(
                 V9X_I9XX_REJECT(V9X_I9XX_P5_BAD_LENGTH, index + 1ul);
             }
             index += 2ul;
+
+        } else if ((command & 0xff000000ul) == V9X_I9XX_3DSTATE_MODES_4) {
+            /*
+             * The stencil masks (docs\plans\stencil-buffers.md), only as
+             * declared and only the exact dword: the same opcode with the
+             * logic-op enable would change every colour write.
+             */
+            if (limits->stencil_modes4 == 0ul ||
+                command != limits->stencil_modes4) {
+                V9X_I9XX_REJECT(V9X_I9XX_P5_TEXTURE_STATE, index);
+            }
+            saw_stencil_modes4 = V9X_TRUE;
+            index += 1ul;
+
+        } else if ((command & 0xff000000ul) ==
+                   (V9X_I9XX_BACKFACE_STENCIL_OFF & 0xff000000ul)) {
+            /* Two-sided stencil off, with its modify enable, beside a
+             * declared stencil state; any other form would set back-face
+             * operations nothing asked for. */
+            if (limits->stencil_modes4 == 0ul ||
+                command != V9X_I9XX_BACKFACE_STENCIL_OFF) {
+                V9X_I9XX_REJECT(V9X_I9XX_P5_TEXTURE_STATE, index);
+            }
+            saw_stencil_backface = V9X_TRUE;
+            index += 1ul;
 #endif
 
         } else if (command == V9X_I9XX_MI_NOOP ||
@@ -2143,6 +2195,15 @@ v9x_u16 v9x_i9xx_decode_phase5_stream(
                 saw_iab_disable == V9X_FALSE) {
                 V9X_I9XX_REJECT(V9X_I9XX_P5_MISSING_PACKET, index);
             }
+#if V9X_I9XX_TWO_UNITS
+            /* A stencil draw without its masks or the two-sided disable
+             * would test and write with whatever the engine last held. */
+            if (limits->stencil_s5 != 0ul &&
+                (saw_stencil_modes4 == V9X_FALSE ||
+                 saw_stencil_backface == V9X_FALSE)) {
+                V9X_I9XX_REJECT(V9X_I9XX_P5_MISSING_PACKET, index);
+            }
+#endif
             /*
              * The stride follows the mode, and so does the payload. A textured
              * vertex is seven dwords, not five: the same three vertices make a

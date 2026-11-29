@@ -14,6 +14,7 @@
  */
 #include "ddhal_internal.h"
 #include "velocity9x/blt_key.h"
+#include "velocity9x/blt_mask.h"
 
 /*
  * Copy one row, in the direction that keeps an overlapping copy correct.
@@ -156,6 +157,24 @@ void v9x_cpu_rect_copy(BYTE *destination_base, const BYTE *source_base,
         v9x_copy_row(destination_base + offset + row * pitch,
                      source_base + offset + row * pitch, row_bytes);
     }
+}
+
+/*
+ * A 32-bit fill of the bits in `mask` only, placed as v9x_cpu_fill_in
+ * places a fill: a D24S8 cell's depth or stencil alone
+ * (docs\plans\stencil-buffers.md, step 3). The pixel loop is
+ * src\common\blt_mask.c.
+ */
+void v9x_cpu_fill_masked(V9X_DDHAL_BLTDATA *data, DWORD offset, DWORD mask)
+{
+    LONG pitch = data->lpDDDestSurface->lpGbl->lPitch;
+
+    offset += (DWORD)data->rDest[1] * (DWORD)pitch +
+              (DWORD)data->rDest[0] * 4ul;
+    v9x_blt_fill_masked32((BYTE *)v9x_hal->fb.linear_base + offset, pitch,
+                          (DWORD)(data->rDest[2] - data->rDest[0]),
+                          (DWORD)(data->rDest[3] - data->rDest[1]),
+                          data->bltFX.dwFillColor, mask);
 }
 
 void v9x_cpu_fill(V9X_DDHAL_BLTDATA *data, DWORD offset,

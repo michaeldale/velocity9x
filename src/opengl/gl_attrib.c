@@ -77,6 +77,13 @@ void v9x_gl_attrib_push(V9X_GL_STATE *state, const V9X_GL_PIPELINE *pipeline,
     r->clear_depth = state->clear_depth;
     r->depth_mask = state->depth_mask;
     r->clear_stencil = state->clear_stencil;
+    r->stencil_func = state->stencil_func;
+    r->stencil_ref = state->stencil_ref;
+    r->stencil_value_mask = state->stencil_value_mask;
+    r->stencil_fail = state->stencil_fail;
+    r->stencil_zfail = state->stencil_zfail;
+    r->stencil_zpass = state->stencil_zpass;
+    r->stencil_write_mask = state->stencil_write_mask;
 
     v9x_gl_attrib_copy4i(r->viewport, state->viewport);
     r->depth_near = pipeline->depth_near;
@@ -169,6 +176,13 @@ void v9x_gl_attrib_pop(V9X_GL_STATE *state, V9X_GL_PIPELINE *pipeline,
     }
     if ((mask & V9X_GL_STENCIL_BUFFER_BIT) != 0u) {
         state->clear_stencil = r->clear_stencil;
+        state->stencil_func = r->stencil_func;
+        state->stencil_ref = r->stencil_ref;
+        state->stencil_value_mask = r->stencil_value_mask;
+        state->stencil_fail = r->stencil_fail;
+        state->stencil_zfail = r->stencil_zfail;
+        state->stencil_zpass = r->stencil_zpass;
+        state->stencil_write_mask = r->stencil_write_mask;
     }
     if ((mask & V9X_GL_VIEWPORT_BIT) != 0u) {
         v9x_gl_attrib_copy4i(state->viewport, r->viewport);

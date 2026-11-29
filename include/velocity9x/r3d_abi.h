@@ -44,8 +44,11 @@
  *    the OpenGL ICD's 24-bit depth format.
  * 7: describe's tnl, and draw_tnl: untransformed vertices with a T&L key
  *    and constant block (2026-10-26, docs\plans\hardware-tnl.md, step 3).
- * 8: a T&L draw's normals, for lit keys (2026-10-27, step 4). */
-#define V9X_R3D_ABI_VERSION 8ul
+ * 8: a T&L draw's normals, for lit keys (2026-10-27, step 4).
+ * 9: stencil - the state's eight stencil fields, the clear's stencil and
+ *    describe's stencil_bits (2026-11-29, docs\plans\stencil-buffers.md,
+ *    step 8). */
+#define V9X_R3D_ABI_VERSION 9ul
 
 #if defined(__WATCOMC__) || defined(_MSC_VER)
 #define V9X_R3D_CALL __stdcall
@@ -233,7 +236,31 @@ typedef struct v9x_r3d_abi_state {
     v9x_u32 scissor_top;
     v9x_u32 scissor_right;
     v9x_u32 scissor_bottom;
+    /*
+     * ABI 9: the stencil test, drawn only into a depth buffer with a
+     * stencil (describe's stencil_bits) and ignored otherwise. The function
+     * a V9X_R3D_CMP_* and the three ops V9X_R3D_ABI_STENCILOP_*, read only
+     * under the enable; the reference and masks are bytes.
+     */
+    v9x_u32 stencil_enable;
+    v9x_u32 stencil_func;
+    v9x_u32 stencil_ref;
+    v9x_u32 stencil_fail;
+    v9x_u32 stencil_zfail;
+    v9x_u32 stencil_pass;
+    v9x_u32 stencil_mask;
+    v9x_u32 stencil_write_mask;
 } V9X_R3D_ABI_STATE;
+
+/* Stencil operations: Direct3D's D3DSTENCILOP numbers, as r3d.h's. */
+#define V9X_R3D_ABI_STENCILOP_KEEP    1ul
+#define V9X_R3D_ABI_STENCILOP_ZERO    2ul
+#define V9X_R3D_ABI_STENCILOP_REPLACE 3ul
+#define V9X_R3D_ABI_STENCILOP_INCRSAT 4ul
+#define V9X_R3D_ABI_STENCILOP_DECRSAT 5ul
+#define V9X_R3D_ABI_STENCILOP_INVERT  6ul
+#define V9X_R3D_ABI_STENCILOP_INCR    7ul
+#define V9X_R3D_ABI_STENCILOP_DECR    8ul
 
 /*
  * The HAL's answer to describe. `generation` changes whenever DriverInit
@@ -308,6 +335,10 @@ typedef struct v9x_r3d_abi_describe {
      * draw_tnl may still be UNSUPPORTED for a key the engine cannot run
      * yet, and the ICD then draws that batch through draw. */
     v9x_u32 tnl;
+    /* ABI 9: bits of stencil beside depth32_bits in the 32-bit cell, 8 on
+     * Gen3 (D24S8); zero where the engine draws no stencil, and the ICD
+     * then offers no pixel format with one. */
+    v9x_u32 stencil_bits;
 } V9X_R3D_ABI_DESCRIBE;
 
 #define V9X_R3D_ABI_HWTEX_SQUARE     1ul    /* width equal to height */
@@ -461,6 +492,12 @@ typedef struct v9x_r3d_abi_clear {
     v9x_u32 write_depth;
     const V9X_R3D_ABI_RECT *rects;  /* drawable and scissor, intersected */
     v9x_u32 rect_count;
+    /* ABI 9: the depth surface's stencil to stencil_value, only the bits
+     * of stencil_write_mask written (glStencilMask); both bytes. Ignored
+     * for a depth buffer without a stencil. */
+    v9x_u32 clear_stencil;
+    v9x_u32 stencil_value;
+    v9x_u32 stencil_write_mask;
 } V9X_R3D_ABI_CLEAR;
 
 typedef v9x_u32 (V9X_R3D_CALL *V9X_R3D_DESCRIBE_FN)(
@@ -503,13 +540,22 @@ typedef const V9X_R3D_INTERFACE *(V9X_R3D_CALL *V9X_R3D_ENTRY_FN)(
 typedef char v9x_r3d_abi_assert_vertex[sizeof(V9X_R3D_ABI_VERTEX) == 32 ? 1 : -1];
 typedef char v9x_r3d_abi_assert_level[sizeof(V9X_R3D_ABI_LEVEL) == 20 ? 1 : -1];
 typedef char v9x_r3d_abi_assert_texture[sizeof(V9X_R3D_ABI_TEXTURE) == 48 ? 1 : -1];
-typedef char v9x_r3d_abi_assert_state[sizeof(V9X_R3D_ABI_STATE) == 64 ? 1 : -1];
-typedef char v9x_r3d_abi_assert_describe[sizeof(V9X_R3D_ABI_DESCRIBE) == 88 ? 1 : -1];
+typedef char v9x_r3d_abi_assert_state[sizeof(V9X_R3D_ABI_STATE) == 96 ? 1 : -1];
+typedef char v9x_r3d_abi_assert_describe[sizeof(V9X_R3D_ABI_DESCRIBE) == 92 ? 1 : -1];
 typedef char v9x_r3d_abi_assert_tnl_draw[sizeof(V9X_R3D_ABI_TNL_DRAW) == 72 ? 1 : -1];
 typedef char v9x_r3d_abi_assert_tnl_segment[sizeof(V9X_R3D_ABI_TNL_SEGMENT) == 16 ? 1 : -1];
 typedef char v9x_r3d_abi_assert_raw[sizeof(V9X_R3D_ABI_RAW) == 20 ? 1 : -1];
-typedef char v9x_r3d_abi_assert_draw[sizeof(V9X_R3D_ABI_DRAW) == 228 ? 1 : -1];
-typedef char v9x_r3d_abi_assert_clear[sizeof(V9X_R3D_ABI_CLEAR) == 48 ? 1 : -1];
+typedef char v9x_r3d_abi_assert_draw[sizeof(V9X_R3D_ABI_DRAW) == 260 ? 1 : -1];
+typedef char v9x_r3d_abi_assert_clear[sizeof(V9X_R3D_ABI_CLEAR) == 60 ? 1 : -1];
+/* The stencil ops restate r3d.h's, which restate Direct3D's. */
+typedef char v9x_r3d_abi_assert_stencilop[
+    (V9X_R3D_ABI_STENCILOP_KEEP == 1ul && V9X_R3D_ABI_STENCILOP_ZERO == 2ul &&
+     V9X_R3D_ABI_STENCILOP_REPLACE == 3ul &&
+     V9X_R3D_ABI_STENCILOP_INCRSAT == 4ul &&
+     V9X_R3D_ABI_STENCILOP_DECRSAT == 5ul &&
+     V9X_R3D_ABI_STENCILOP_INVERT == 6ul &&
+     V9X_R3D_ABI_STENCILOP_INCR == 7ul && V9X_R3D_ABI_STENCILOP_DECR == 8ul)
+        ? 1 : -1];
 typedef char v9x_r3d_abi_assert_interface[sizeof(V9X_R3D_INTERFACE) == 32 ? 1 : -1];
 #endif
 

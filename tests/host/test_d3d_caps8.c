@@ -93,8 +93,9 @@ static void format_tests(void)
     textures[5] = 0ul;
     n = v9x_d3d_caps8_formats(textures, 6ul,
                               V9X_D3D_RENDERS_16 | V9X_D3D_RENDERS_32,
-                              16ul, 24ul, list, 16ul);
+                              16ul, 24ul, 0ul, list, 16ul);
     CHECK(n == 7ul);
+    CHECK(find(list, n, V9X_D3DFMT_D24S8) == 0);
     f = find(list, n, V9X_D3DFMT_R5G6B5);
     CHECK(f != 0 && f->operations ==
           (V9X_D3DFORMAT_OP_TEXTURE | V9X_D3DFORMAT_OP_DISPLAYMODE |
@@ -121,15 +122,34 @@ static void format_tests(void)
     /* A 16 bpp-only engine with no 32-bit depth: no X8R8G8B8 display
      * format beyond its texture, no D24X8. */
     n = v9x_d3d_caps8_formats(textures, 3ul, V9X_D3D_RENDERS_16, 16ul, 0ul,
-                              list, 16ul);
+                              0ul, list, 16ul);
     CHECK(n == 4ul && find(list, n, V9X_D3DFMT_X8R8G8B8) == 0 &&
           find(list, n, V9X_D3DFMT_D24X8) == 0);
+
+    /* Gen3's: an 8-bit stencil in the 32-bit cell adds D24S8 beside
+     * D24X8 (docs\plans\stencil-buffers.md, step 4). */
+    n = v9x_d3d_caps8_formats(textures, 6ul,
+                              V9X_D3D_RENDERS_16 | V9X_D3D_RENDERS_32,
+                              16ul, 24ul, 8ul, list, 16ul);
+    CHECK(n == 8ul);
+    CHECK(find(list, n, V9X_D3DFMT_D24X8) != 0);
+    f = find(list, n, V9X_D3DFMT_D24S8);
+    CHECK(f != 0 && f->operations ==
+          (V9X_D3DFORMAT_OP_ZSTENCIL |
+           V9X_D3DFORMAT_OP_ZSTENCIL_WITH_ARBITRARY_COLOR_DEPTH));
+    /* Stencil without a 24-bit cell, or of another width: no D24S8. */
+    n = v9x_d3d_caps8_formats(textures, 6ul, V9X_D3D_RENDERS_16, 16ul, 0ul,
+                              8ul, list, 16ul);
+    CHECK(find(list, n, V9X_D3DFMT_D24S8) == 0);
+    n = v9x_d3d_caps8_formats(textures, 6ul, V9X_D3D_RENDERS_16, 16ul, 24ul,
+                              1ul, list, 16ul);
+    CHECK(find(list, n, V9X_D3DFMT_D24S8) == 0);
 
     /* The count is whole even when the room is not. */
     memset(list, 0, sizeof(list));
     n = v9x_d3d_caps8_formats(textures, 6ul,
                               V9X_D3D_RENDERS_16 | V9X_D3D_RENDERS_32,
-                              16ul, 24ul, list, 2ul);
+                              16ul, 24ul, 0ul, list, 2ul);
     CHECK(n == 7ul && list[2].format == 0ul);
 }
 

@@ -994,4 +994,60 @@ v9x_status v9x_i9xx_retarget_state(v9x_u32 *stream, v9x_u32 written,
     }
     return V9X_STATUS_OK;
 }
+
+v9x_status v9x_i9xx_stencil_state(v9x_u32 *stream, v9x_u32 written,
+                                  v9x_u32 s5_stencil)
+{
+    v9x_u32 index;
+
+    if (stream == 0 || written < V9X_I9XX_DST_BUF_VARS_AT + 2ul ||
+        written < 6ul ||
+        (s5_stencil & ~V9X_I9XX_S5_STENCIL_FIELDS) != 0ul ||
+        (s5_stencil & V9X_I9XX_S5_STENCIL_TEST_ENABLE) == 0ul) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+
+    /* 24-bit depth, as only the retarget writes it: the stencil byte is
+     * the top of that cell, and a 16-bit depth buffer has none. */
+    if (stream[V9X_I9XX_DST_BUF_VARS_AT] != V9X_I9XX_3DSTATE_DST_BUF_VARS ||
+        (stream[V9X_I9XX_DST_BUF_VARS_AT + 1ul] &
+         V9X_I9XX_DEPTH_FRMT_24_FIXED_8_OTHER) == 0ul) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+
+    /* The S2..S6 load ends the block, as the retarget finds it; its S5 is
+     * one the retarget wrote, with no stencil in it yet. */
+    index = written - 6ul;
+    if (stream[index] != (V9X_I9XX_3DSTATE_LOAD_STATE_IMM1 |
+                          V9X_I9XX_I1_LOAD_S2 | V9X_I9XX_I1_LOAD_S3 |
+                          V9X_I9XX_I1_LOAD_S4 | V9X_I9XX_I1_LOAD_S5 |
+                          V9X_I9XX_I1_LOAD_S6 | 4ul) ||
+        (stream[index + 4ul] != V9X_I9XX_S5_PHASE5 &&
+         stream[index + 4ul] != V9X_I9XX_S5_WRITEDISABLE_ALPHA)) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    stream[index + 4ul] |= s5_stencil;
+    return V9X_STATUS_OK;
+}
+
+v9x_u32 v9x_i9xx_emit_stencil_masks(v9x_u32 *stream, v9x_u32 capacity,
+                                    v9x_u32 modes4)
+{
+    /* The header and both mask enables, and nothing past the two masks:
+     * the logic-op enable at bit 23 would change the colour writes. */
+    if (stream == 0 || capacity < 2ul ||
+        (modes4 & ~V9X_I9XX_MODES4_STENCIL_ONLY) !=
+            V9X_I9XX_3DSTATE_MODES_4 ||
+        (modes4 & V9X_I9XX_MODES4_ENABLE_TEST_MASK) == 0ul ||
+        (modes4 & V9X_I9XX_MODES4_ENABLE_WRITE_MASK) == 0ul) {
+        return 0ul;
+    }
+
+    /* Two-sided off with its modify enable, as both Mesa drivers send it
+     * for one-sided stencil; without it the back faces would test with
+     * whatever two-sided state the engine last held. */
+    stream[0] = modes4;
+    stream[1] = V9X_I9XX_BACKFACE_STENCIL_OFF;
+    return 2ul;
+}
 #endif /* V9X_I9XX_TWO_UNITS */

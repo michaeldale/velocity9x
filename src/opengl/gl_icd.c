@@ -20,10 +20,11 @@
  * inside each render-interface call, never the reverse.
  *
  * Pixel formats: the desktop's layout as the HAL's describe offers it
- * (565, 555 or X8R8G8B8), double-buffered, no alpha, stencil or
- * accumulation; format 1 with 16-bit depth, and format 2 with the deeper
- * depth buffer where the engine takes a 32-bit cell (24 bits on Intel, 32
- * on the MGA-2164W). When the engine offers no layout - the ViRGE on a 565
+ * (565, 555 or X8R8G8B8), double-buffered, no alpha or accumulation;
+ * format 1 with 16-bit depth, format 2 with the deeper depth buffer where
+ * the engine takes a 32-bit cell (24 bits on Intel, 32 on the MGA-2164W),
+ * and format 3 that cell with an 8-bit stencil where the engine has one
+ * (Gen3, D24S8). When the engine offers no layout - the ViRGE on a 565
  * desktop - the ICD lists no formats and OPENGL32 serves its generic ones.
  *
  * Every Drv* call and every first call of a stub is appended to
@@ -918,6 +919,8 @@ static V9X_GL_DRAWABLE *v9x_gl_bind_window(V9X_GL_CONTEXT *context,
                           v9x_gl_device_format(), !context->bound_once);
     v9x_gl_state_depth_bits(&context->state,
                             v9x_gl_drawable_depth_bits(drawable));
+    v9x_gl_state_stencil_bits(&context->state,
+                              v9x_gl_drawable_stencil_bits(drawable));
     context->bound_once = 1;
     context->drawable = drawable;
     return drawable;
@@ -990,6 +993,7 @@ static void V9X_GL_API v9x_gl_clear(GLbitfield mask)
     unsigned int targets;
     unsigned int pass;
     v9x_u32 depth_pending;
+    v9x_u32 stencil_pending;
 
     if (context == 0 || iface == 0) {
         return;
@@ -1016,6 +1020,11 @@ static void V9X_GL_API v9x_gl_clear(GLbitfield mask)
     clear.write_mask = plan.write_mask;
     clear.rects = &rect;
     clear.rect_count = 1ul;
+    /* ABI 9: the stencil's value and write mask, as the buffer's bits hold
+     * them (v9x_gl_state_clear). */
+    clear.clear_stencil = 0ul;
+    clear.stencil_value = plan.stencil_value;
+    clear.stencil_write_mask = plan.stencil_write_mask;
 
     /*
      * Each colour buffer the draw buffer names (4.2.3 clears those), the
@@ -1025,12 +1034,15 @@ static void V9X_GL_API v9x_gl_clear(GLbitfield mask)
      */
     targets = v9x_gl_state_draw_targets(&context->state);
     depth_pending = plan.clear_depth;
+    /* The stencil lives in the depth buffer's cells and goes with it. */
+    stencil_pending = plan.clear_stencil;
     for (pass = 0u; pass < 2u; ++pass) {
         unsigned int which = pass == 0u ? V9X_GL_DRAW_BACK
                                         : V9X_GL_DRAW_FRONT;
         int colour = (targets & which) != 0u && plan.clear_color != 0ul;
 
-        if (!colour && !(pass == 1u && depth_pending != 0ul)) {
+        if (!colour && !(pass == 1u && (depth_pending != 0ul ||
+                                        stencil_pending != 0ul))) {
             continue;
         }
         clear.generation = description->generation;
@@ -1041,11 +1053,13 @@ static void V9X_GL_API v9x_gl_clear(GLbitfield mask)
         clear.clear_color = colour ? 1ul : 0ul;
         clear.clear_depth = depth_pending;
         clear.write_depth = depth_pending;
+        clear.clear_stencil = stencil_pending;
         if (clear.target.surface == 0) {
             v9x_gl_state_error(&context->state, V9X_GL_OUT_OF_MEMORY);
             continue;
         }
-        if (clear.clear_color == 0ul && clear.clear_depth == 0ul) {
+        if (clear.clear_color == 0ul && clear.clear_depth == 0ul &&
+            clear.clear_stencil == 0ul) {
             continue;
         }
         result = iface->clear(&clear);
@@ -1087,6 +1101,7 @@ static void V9X_GL_API v9x_gl_clear(GLbitfield mask)
             continue;
         }
         depth_pending = 0ul;
+        stencil_pending = 0ul;
         if (colour && which == V9X_GL_DRAW_FRONT) {
             v9x_gl_drawable_show_front(drawable);
         }
@@ -5224,6 +5239,28 @@ static void V9X_GL_API v9x_gl_clear_stencil(GLint s)
     V9X_GL_WITH_CONTEXT(v9x_gl_state_clear_stencil(&context_->state, s));
 }
 
+/* The stencil test (docs\plans\stencil-buffers.md, step 9). Like the
+ * depth mask, state only: a batch whose state changed is drawn before
+ * the next primitive joins it (v9x_gl_prim_same_draw). */
+static void V9X_GL_API v9x_gl_stencil_func(GLenum func, GLint ref,
+                                           GLuint mask)
+{
+    V9X_GL_WITH_CONTEXT(v9x_gl_state_stencil_func(&context_->state, func,
+                                                  ref, mask));
+}
+
+static void V9X_GL_API v9x_gl_stencil_op(GLenum fail, GLenum zfail,
+                                         GLenum zpass)
+{
+    V9X_GL_WITH_CONTEXT(v9x_gl_state_stencil_op(&context_->state, fail,
+                                                zfail, zpass));
+}
+
+static void V9X_GL_API v9x_gl_stencil_mask(GLuint mask)
+{
+    V9X_GL_WITH_CONTEXT(v9x_gl_state_stencil_mask(&context_->state, mask));
+}
+
 static void V9X_GL_API v9x_gl_hint(GLenum target, GLenum mode)
 {
     V9X_GL_WITH_CONTEXT(v9x_gl_state_hint(&context_->state, target, mode));
@@ -5523,6 +5560,9 @@ static void v9x_gl_install_overrides(void)
     V9X_GL_OVERRIDE(glGetTexEnvfv, v9x_gl_get_tex_envfv);
     V9X_GL_OVERRIDE(glGetTexEnviv, v9x_gl_get_tex_enviv);
     V9X_GL_OVERRIDE(glClearStencil, v9x_gl_clear_stencil);
+    V9X_GL_OVERRIDE(glStencilFunc, v9x_gl_stencil_func);
+    V9X_GL_OVERRIDE(glStencilOp, v9x_gl_stencil_op);
+    V9X_GL_OVERRIDE(glStencilMask, v9x_gl_stencil_mask);
     V9X_GL_OVERRIDE(glShadeModel, v9x_gl_shade_model);
     V9X_GL_OVERRIDE(glCullFace, v9x_gl_cull_face);
     V9X_GL_OVERRIDE(glFrontFace, v9x_gl_front_face);
@@ -5563,27 +5603,40 @@ static void v9x_gl_install_overrides(void)
 /* ---- Pixel formats ------------------------------------------------- */
 
 /* The formats offered: none unless the engine can write the desktop's
- * layout; then 16-bit depth as format 1, and the deeper depth as format 2
- * where the engine takes a 32-bit cell. Format 1 stays what it was, so an
- * application that takes the first format draws as it did before format 2
- * existed. Opening the device here is deliberate: DescribePixelFormat is
- * the runtime's first question, and the answer depends on the engine. */
+ * layout; then 16-bit depth as format 1, the deeper depth as format 2
+ * where the engine takes a 32-bit cell, and that cell with a stencil as
+ * format 3 where the engine has one (D24S8, docs\plans\
+ * stencil-buffers.md step 10). Each earlier format stays what it was, so
+ * an application that takes it draws as it did before the next existed.
+ * Opening the device here is deliberate: DescribePixelFormat is the
+ * runtime's first question, and the answer depends on the engine. */
 static int v9x_gl_format_count(void)
 {
     int count = 0;
 
     EnterCriticalSection(&v9x_gl_lock);
     if (v9x_gl_device_open() && v9x_gl_device_format() != 0ul) {
-        count = v9x_gl_device_description()->depth32_bits != 0ul ? 2 : 1;
+        const V9X_R3D_ABI_DESCRIBE *description =
+            v9x_gl_device_description();
+
+        count = description->depth32_bits == 0ul
+                    ? 1
+                    : (description->stencil_bits != 0ul ? 3 : 2);
     }
     LeaveCriticalSection(&v9x_gl_lock);
     return count;
 }
 
-/* The depth cell of a format index: 32 for format 2, 16 otherwise. */
+/* The depth cell of a format index: 32 for formats 2 and 3, 16 for 1. */
 static v9x_u32 v9x_gl_format_cell(LONG index)
 {
-    return index == 2 ? 32ul : 16ul;
+    return index == 2 || index == 3 ? 32ul : 16ul;
+}
+
+/* Whether a format index carries a stencil: format 3 alone. */
+static v9x_u32 v9x_gl_format_stencil(LONG index)
+{
+    return index == 3 ? 1ul : 0ul;
 }
 
 static void v9x_gl_describe(PIXELFORMATDESCRIPTOR *pfd, LONG index)
@@ -5605,6 +5658,10 @@ static void v9x_gl_describe(PIXELFORMATDESCRIPTOR *pfd, LONG index)
     pfd->cDepthBits = (BYTE)(v9x_gl_format_cell(index) == 32ul
                                  ? v9x_gl_device_description()->depth32_bits
                                  : 16ul);
+    pfd->cStencilBits =
+        (BYTE)(v9x_gl_format_stencil(index) != 0ul
+                   ? v9x_gl_device_description()->stencil_bits
+                   : 0ul);
     pfd->iLayerType = PFD_MAIN_PLANE;
     /* X8R8G8B8: colour bits are the desktop's 32, as the generic formats
      * on the same desktop count them; no alpha bits, since the pad byte is
@@ -5730,7 +5787,8 @@ BOOL __stdcall DrvSetPixelFormat(HDC hdc, LONG index)
     }
     EnterCriticalSection(&v9x_gl_lock);
     recorded = v9x_gl_drawable_set_depth(WindowFromDC(hdc),
-                                         v9x_gl_format_cell(index));
+                                         v9x_gl_format_cell(index),
+                                         v9x_gl_format_stencil(index));
     LeaveCriticalSection(&v9x_gl_lock);
     v9x_gl_log3("DrvSetPixelFormat hdc=%08lX index=%ld recorded=%ld",
                 (DWORD)hdc, (DWORD)index, (DWORD)recorded);

@@ -257,6 +257,15 @@ static int v9x_r3d_validate_factor(v9x_u32 factor)
     return factor >= V9X_R3D_BLEND_ZERO && factor <= V9X_R3D_BLEND_SRCALPHASAT;
 }
 
+/* KEEP to DECR. An 8-bit stencil's reference and masks are bytes. */
+#define V9X_R3D_STENCIL_BYTE_MAX 0x000000fful
+
+static int v9x_r3d_validate_stencil_op(v9x_u32 op)
+{
+    return op >= V9X_R3D_ABI_STENCILOP_KEEP &&
+           op <= V9X_R3D_ABI_STENCILOP_DECR;
+}
+
 v9x_u32 v9x_r3d_validate_state(const V9X_R3D_ABI_STATE *state,
                                v9x_u32 width, v9x_u32 height)
 {
@@ -285,6 +294,19 @@ v9x_u32 v9x_r3d_validate_state(const V9X_R3D_ABI_STATE *state,
     if (state->scissor_left > state->scissor_right ||
         state->scissor_top > state->scissor_bottom ||
         state->scissor_right > width || state->scissor_bottom > height) {
+        return V9X_R3D_RESULT_INVALID;
+    }
+    /* ABI 9's stencil: the selectors under the enable, the bytes always. */
+    if (state->stencil_enable != 0ul &&
+        (!v9x_r3d_validate_compare(state->stencil_func) ||
+         !v9x_r3d_validate_stencil_op(state->stencil_fail) ||
+         !v9x_r3d_validate_stencil_op(state->stencil_zfail) ||
+         !v9x_r3d_validate_stencil_op(state->stencil_pass))) {
+        return V9X_R3D_RESULT_INVALID;
+    }
+    if (state->stencil_ref > V9X_R3D_STENCIL_BYTE_MAX ||
+        state->stencil_mask > V9X_R3D_STENCIL_BYTE_MAX ||
+        state->stencil_write_mask > V9X_R3D_STENCIL_BYTE_MAX) {
         return V9X_R3D_RESULT_INVALID;
     }
     return V9X_R3D_RESULT_OK;
@@ -350,12 +372,15 @@ v9x_u32 v9x_r3d_validate_clear(const V9X_R3D_ABI_CLEAR *clear,
         return V9X_R3D_RESULT_STALE;
     }
     if (clear->target.surface == 0 ||
-        (clear->clear_depth != 0ul && clear->depth.surface == 0) ||
+        ((clear->clear_depth != 0ul || clear->clear_stencil != 0ul) &&
+         clear->depth.surface == 0) ||
         (clear->rect_count != 0ul && clear->rects == 0)) {
         return V9X_R3D_RESULT_INVALID;
     }
     if (clear->color_value > 0x00fffffful || clear->depth_value > 0x00fffffful ||
-        clear->write_mask > V9X_R3D_ABI_WRITE_RGB) {
+        clear->write_mask > V9X_R3D_ABI_WRITE_RGB ||
+        clear->stencil_value > V9X_R3D_STENCIL_BYTE_MAX ||
+        clear->stencil_write_mask > V9X_R3D_STENCIL_BYTE_MAX) {
         return V9X_R3D_RESULT_INVALID;
     }
     return V9X_R3D_RESULT_OK;

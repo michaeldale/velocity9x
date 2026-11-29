@@ -192,9 +192,9 @@ static void test_clear_plan(void)
     GCHECK(v9x_gl_state_clear(&s, V9X_GL_DEPTH_BUFFER_BIT, 0, &p) == 0);
     GCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
 
-    /* Stencil and accumulation bits are legal and absent; any other bit is
-     * INVALID_VALUE and clears nothing; inside glBegin it is
-     * INVALID_OPERATION. */
+    /* Stencil and accumulation bits are legal and, with no such buffer,
+     * absent; any other bit is INVALID_VALUE and clears nothing; inside
+     * glBegin it is INVALID_OPERATION. */
     GCHECK(v9x_gl_state_clear(&s, V9X_GL_STENCIL_BUFFER_BIT |
                                   V9X_GL_ACCUM_BUFFER_BIT, 1, &p) == 0);
     GCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
@@ -203,6 +203,72 @@ static void test_clear_plan(void)
     s.in_begin = 1;
     GCHECK(v9x_gl_state_clear(&s, V9X_GL_COLOR_BUFFER_BIT, 1, &p) == 0);
     GCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_OPERATION);
+}
+
+/*
+ * The stencil commands (4.1.4, 4.2.2, 4.2.3; docs\plans\stencil-buffers.md
+ * step 9): the initial state, the enum checks, glBegin, and glClear's
+ * stencil part, which needs a stencil buffer (stencil_bits) and a write
+ * mask with some of its bits.
+ */
+static void test_stencil_state(void)
+{
+    V9X_GL_STATE s;
+    V9X_GL_CLEAR_PLAN p;
+
+    bound(&s);
+    GCHECK(s.stencil_func == 0x0207u);          /* ALWAYS */
+    GCHECK(s.stencil_ref == 0);
+    GCHECK(s.stencil_value_mask == 0xffffffffu);
+    GCHECK(s.stencil_write_mask == 0xffffffffu);
+    GCHECK(s.stencil_fail == 0x1E00u && s.stencil_zfail == 0x1E00u &&
+           s.stencil_zpass == 0x1E00u);         /* KEEP */
+    GCHECK(s.stencil_bits == 0u);
+
+    v9x_gl_state_stencil_func(&s, 0x0202u, 3, 0x0fu);  /* EQUAL */
+    GCHECK(s.stencil_func == 0x0202u && s.stencil_ref == 3 &&
+           s.stencil_value_mask == 0x0fu);
+    v9x_gl_state_stencil_func(&s, 0x0208u, 7, 0u);
+    GCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_ENUM);
+    GCHECK(s.stencil_func == 0x0202u && s.stencil_ref == 3);
+
+    /* ZERO is 0 and INVERT 0x150A, outside the 0x1E00 run. */
+    v9x_gl_state_stencil_op(&s, 0u, 0x1E02u, 0x150Au);
+    GCHECK(s.stencil_fail == 0u && s.stencil_zfail == 0x1E02u &&
+           s.stencil_zpass == 0x150Au);
+    v9x_gl_state_stencil_op(&s, 0x1E00u, 0x1E04u, 0x1E00u);
+    GCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_ENUM);
+    GCHECK(s.stencil_zfail == 0x1E02u);
+
+    v9x_gl_state_stencil_mask(&s, 0x3cu);
+    GCHECK(s.stencil_write_mask == 0x3cu);
+    s.in_begin = 1;
+    v9x_gl_state_stencil_mask(&s, 0u);
+    GCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_OPERATION);
+    GCHECK(s.stencil_write_mask == 0x3cu);
+    s.in_begin = 0;
+
+    /* No stencil buffer: the bit is legal and writes nothing. */
+    v9x_gl_state_clear_stencil(&s, 5);
+    GCHECK(v9x_gl_state_clear(&s, V9X_GL_STENCIL_BUFFER_BIT, 1, &p) == 0);
+    GCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+
+    /* Eight bits: the value and mask as bytes, the value masked by
+     * 2^s - 1 (4.2.3). */
+    v9x_gl_state_stencil_bits(&s, 8u);
+    GCHECK(v9x_gl_state_clear(&s, V9X_GL_STENCIL_BUFFER_BIT, 1, &p) != 0);
+    GCHECK(p.clear_stencil == 1ul && p.clear_color == 0ul &&
+           p.clear_depth == 0ul);
+    GCHECK(p.stencil_value == 5ul && p.stencil_write_mask == 0x3cul);
+    v9x_gl_state_clear_stencil(&s, 0x1ff);
+    GCHECK(v9x_gl_state_clear(&s, V9X_GL_STENCIL_BUFFER_BIT, 1, &p) != 0);
+    GCHECK(p.stencil_value == 0xfful);
+    GCHECK(v9x_gl_state_clear(&s, V9X_GL_COLOR_BUFFER_BIT, 1, &p) != 0);
+    GCHECK(p.clear_stencil == 0ul);
+
+    /* A write mask with none of the buffer's bits writes no stencil. */
+    v9x_gl_state_stencil_mask(&s, 0x100u);
+    GCHECK(v9x_gl_state_clear(&s, V9X_GL_STENCIL_BUFFER_BIT, 1, &p) == 0);
 }
 
 /* Which colour buffers a draw writes and a read reads, per buffer name. */
@@ -244,6 +310,7 @@ unsigned int v9x_run_gl_state_tests(void)
     test_error_model();
     test_state_commands();
     test_clear_plan();
+    test_stencil_state();
     test_buffer_targets();
     if (gl_state_failures == 0u) {
         printf("PASS: OpenGL context state and clear plan\n");

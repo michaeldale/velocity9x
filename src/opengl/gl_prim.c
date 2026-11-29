@@ -1718,6 +1718,28 @@ static void v9x_gl_prim_assemble(V9X_GL_STATE *state,
     v9x_gl_prim_prof_mark(pipeline, V9X_GL_PRIM_PROF_HISTORY, mark);
 }
 
+/* A GL 1.1 stencil op as the interface's (Direct3D's). GL 1.1's INCR and
+ * DECR clamp at the buffer's range (4.1.4): Direct3D's INCRSAT and
+ * DECRSAT, not its wrapping INCR and DECR. The setter admitted only
+ * these six, so the last arm is KEEP for the record, not a fallback. */
+static v9x_u32 v9x_gl_prim_stencil_op(GLenum op)
+{
+    switch (op) {
+    case V9X_GL_STENCIL_ZERO:
+        return V9X_R3D_ABI_STENCILOP_ZERO;
+    case V9X_GL_REPLACE:
+        return V9X_R3D_ABI_STENCILOP_REPLACE;
+    case V9X_GL_INCR:
+        return V9X_R3D_ABI_STENCILOP_INCRSAT;
+    case V9X_GL_DECR:
+        return V9X_R3D_ABI_STENCILOP_DECRSAT;
+    case V9X_GL_INVERT:
+        return V9X_R3D_ABI_STENCILOP_INVERT;
+    default:
+        return V9X_R3D_ABI_STENCILOP_KEEP;
+    }
+}
+
 void v9x_gl_prim_abi_state(V9X_GL_STATE *state,
                            const V9X_GL_PIPELINE *pipeline,
                            V9X_R3D_ABI_STATE *out)
@@ -1753,6 +1775,35 @@ void v9x_gl_prim_abi_state(V9X_GL_STATE *state,
     out->scissor_top = 0ul;
     out->scissor_right = state->drawable_width;
     out->scissor_bottom = state->drawable_height;
+    /* ABI 9's stencil (docs\plans\stencil-buffers.md, step 9): only with
+     * the test on and a buffer to test; with it off the buffer is not
+     * modified either (4.1.4), so every field is zero. */
+    out->stencil_enable = 0ul;
+    out->stencil_func = 0ul;
+    out->stencil_ref = 0ul;
+    out->stencil_fail = 0ul;
+    out->stencil_zfail = 0ul;
+    out->stencil_pass = 0ul;
+    out->stencil_mask = 0ul;
+    out->stencil_write_mask = 0ul;
+    if (v9x_gl_state_cap(state, V9X_GL_STENCIL_TEST) &&
+        state->stencil_bits != 0ul && state->stencil_bits < 32ul) {
+        v9x_u32 bits = (1ul << state->stencil_bits) - 1ul;
+
+        out->stencil_enable = 1ul;
+        out->stencil_func =
+            (v9x_u32)(state->stencil_func - V9X_GL_STENCIL_NEVER) + 1ul;
+        /* The reference clamped to [0, 2^s - 1] (4.1.4). */
+        out->stencil_ref = state->stencil_ref < 0
+                               ? 0ul
+                               : ((v9x_u32)state->stencil_ref > bits
+                                      ? bits : (v9x_u32)state->stencil_ref);
+        out->stencil_fail = v9x_gl_prim_stencil_op(state->stencil_fail);
+        out->stencil_zfail = v9x_gl_prim_stencil_op(state->stencil_zfail);
+        out->stencil_pass = v9x_gl_prim_stencil_op(state->stencil_zpass);
+        out->stencil_mask = (v9x_u32)state->stencil_value_mask & bits;
+        out->stencil_write_mask = (v9x_u32)state->stencil_write_mask & bits;
+    }
 }
 
 /* A blend factor that reads the source alpha (table 4.1/4.2). */
