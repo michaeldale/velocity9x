@@ -94,6 +94,14 @@ Each step names its gate. Host tests are written failing first.
    stencil bits taken from its Z surface. Gate: `test_d3d_caps8.c`, then
    V9XD32's caps and Z formats on the netbook, which also shows how the
    DirectX 8 runtime describes D24S8 to CreateSurface (unmeasured).
+   Host half done 2026-11-29: limits `stencil_bits` (Gen3 8), D24S8 as
+   the third GUID_ZPixelFormats entry (stencil depth 8 in the R slot,
+   mask FF000000h in B) and in the DDI 8 list, dwStencilCaps all eight
+   ops, `v9x_d3d_depth_cell_bytes` taking a DDPF_STENCILBUFFER surface
+   only on an engine with that stencil and the context's
+   `stencil_bits`. The netbook half goes with step 7's boot; if DX8
+   describes D24S8 without dwStencilBitDepth, the cell check is where
+   it would be refused.
 5. **Direct3D render states 52-59.** Tracked, defaulted (off, ALWAYS,
    KEEP, masks FFh), carried to the draw, zeroed with no stencil. Gate:
    `test_d3d_state.c`.

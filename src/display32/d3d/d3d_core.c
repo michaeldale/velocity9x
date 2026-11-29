@@ -645,6 +645,18 @@ static DWORD v9x_d3d_depth_cell_bytes(const V9X_D3D_ENGINE_LIMITS *limits,
         return limits->depth_bits_per_pixel >> 3;
     }
     format = &surface->lpGbl->ddpfSurface;
+    /* A stencil format is the engine's 32-bit cell with its stencil, and
+     * nothing else: an engine without one refuses it rather than drawing
+     * the depth and dropping every stencil state. */
+    if ((format->dwFlags & V9X_DDPF_ZBUFFER) != 0ul &&
+        (format->dwFlags & V9X_DDPF_STENCILBUFFER) != 0ul) {
+        if (format->dwRGBBitCount == 32ul && limits->depth32_bits != 0ul &&
+            limits->stencil_bits != 0ul &&
+            format->dwRBitMask == limits->stencil_bits) {
+            return 4ul;
+        }
+        return 0ul;
+    }
     if ((format->dwFlags & V9X_DDPF_ZBUFFER) == 0ul ||
         format->dwRGBBitCount == limits->depth_bits_per_pixel) {
         return limits->depth_bits_per_pixel >> 3;
@@ -653,6 +665,24 @@ static DWORD v9x_d3d_depth_cell_bytes(const V9X_D3D_ENGINE_LIMITS *limits,
         return 4ul;
     }
     return 0ul;
+}
+
+/* Bits of stencil in a depth surface v9x_d3d_depth_cell_bytes accepted:
+ * the engine's stencil_bits for a DDPF_STENCILBUFFER format, else 0. */
+static DWORD v9x_d3d_depth_cell_stencil(const V9X_D3D_ENGINE_LIMITS *limits,
+                                        const V9X_DD_SURFACE_LCL *surface)
+{
+    const V9X_DDPIXELFORMAT *format;
+
+    if (surface == 0 || surface->lpGbl == 0 ||
+        (surface->dwFlags & V9X_DDRAWISURF_HASPIXELFORMAT) == 0ul) {
+        return 0ul;
+    }
+    format = &surface->lpGbl->ddpfSurface;
+    if ((format->dwFlags & V9X_DDPF_STENCILBUFFER) == 0ul) {
+        return 0ul;
+    }
+    return limits->stencil_bits;
 }
 
 DWORD v9x_d3d_depth_bytes_per_pixel(const V9X_DD_SURFACE_LCL *surface)
@@ -2362,6 +2392,9 @@ static int v9x_d3d_set_target_lcl(V9X_D3D_CONTEXT *context,
     context->depth_offset = depth_offset;
     context->depth_pitch = depth_pitch;
     context->depth_bytes = depth_cell;
+    context->stencil_bits = depth != 0 && depth_cell == 4ul
+                                ? v9x_d3d_depth_cell_stencil(limits, depth)
+                                : 0ul;
     /*
      * Attaching a depth surface turns depth testing on; detaching turns it
      * off. That is the DDK's behaviour (D3DCB2.C:57-66), and it is what makes
@@ -2472,6 +2505,7 @@ static int v9x_d3d_set_target_raw(V9X_D3D_CONTEXT *context,
      * no depth format. */
     context->depth_bytes = has_depth ? limits->depth_bits_per_pixel >> 3
                                      : 0ul;
+    context->stencil_bits = 0ul;
     context->z_enable = has_depth ? 1ul : 0ul;
     context->z_write = has_depth ? 1ul : 0ul;
     return 1;
@@ -2824,6 +2858,7 @@ DWORD __stdcall V9xD3dContextDestroy(V9X_D3DHAL_CONTEXTDESTROYDATA *data)
     context->depth_offset = 0ul;
     context->depth_pitch = 0ul;
     context->depth_bytes = 0ul;
+    context->stencil_bits = 0ul;
     context->z_enable = 0ul;
     context->z_write = 0ul;
     context->z_func = 0ul;
@@ -8572,6 +8607,15 @@ static void v9x_d3d_extended_caps7(V9X_D3DHAL_D3DEXTENDEDCAPS7 *caps)
         }
     }
     caps->dvMaxVertexW = 1.0e10f;
+    /* Every stencil operation, on an engine with a stencil in its depth
+     * cell (limits->stencil_bits): Gen3's S5 encodes all eight. */
+    {
+        const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_publish_engine();
+
+        if (ops != 0 && ops->limits != 0 && ops->limits->stencil_bits != 0ul) {
+            caps->dwStencilCaps = V9X_D3DSTENCILCAPS_ALL8;
+        }
+    }
     /* The T&L device's lights and vertex processing, for a DDI 7 process
      * (hardware T&L step 6): no clip planes, no blend matrices, no
      * texture generation. */
@@ -8589,10 +8633,10 @@ static void v9x_d3d_extended_caps7(V9X_D3DHAL_D3DEXTENDEDCAPS7 *caps)
 
 /*
  * GUID_ZPixelFormats: a DWORD count, then that many DDPIXELFORMATs. The
- * engine's one depth format, which is all any engine here has - its width
- * from the engine limits the core already sizes Z surfaces by. The Z
- * fields share the RGB slots: bit depth, stencil depth, Z mask, stencil
- * mask.
+ * engine's 16-bit depth format, its 32-bit one where it has one, and that
+ * cell with a stencil where it has that - widths from the engine limits
+ * the core already sizes Z surfaces by. The Z fields share the RGB slots:
+ * bit depth, stencil depth, Z mask, stencil mask.
  */
 static DWORD v9x_d3d_z_pixel_formats(BYTE *out, DWORD room)
 {
@@ -8603,12 +8647,20 @@ static DWORD v9x_d3d_z_pixel_formats(BYTE *out, DWORD room)
      * engine that takes one: D24X8 to Direct3D 8. */
     DWORD bits32 = ops != 0 && ops->limits != 0
                        ? ops->limits->depth32_bits : 0ul;
-    DWORD answer[1 + 2ul * (sizeof(V9X_DDPIXELFORMAT) / sizeof(DWORD))];
+    /* And that cell with stencil_bits of stencil above the depth: D24S8,
+     * DDPF_STENCILBUFFER with the stencil's depth in the R slot and its
+     * mask in the B slot. */
+    DWORD stencil = bits32 != 0ul && ops->limits->stencil_bits != 0ul &&
+                            bits32 + ops->limits->stencil_bits <= 32ul
+                        ? ops->limits->stencil_bits : 0ul;
+    DWORD answer[1 + 3ul * (sizeof(V9X_DDPIXELFORMAT) / sizeof(DWORD))];
     V9X_DDPIXELFORMAT *format = (V9X_DDPIXELFORMAT *)&answer[1];
     DWORD bytes;
     DWORD index;
 
-    answer[0] = bits != 0ul ? (bits32 != 0ul ? 2ul : 1ul) : 0ul;
+    answer[0] = bits != 0ul
+                    ? (bits32 != 0ul ? (stencil != 0ul ? 3ul : 2ul) : 1ul)
+                    : 0ul;
     format->dwSize = sizeof(V9X_DDPIXELFORMAT);
     format->dwFlags = V9X_DDPF_ZBUFFER;
     format->dwFourCC = 0ul;
@@ -8621,6 +8673,11 @@ static DWORD v9x_d3d_z_pixel_formats(BYTE *out, DWORD room)
     format[1].dwRGBBitCount = 32ul;
     format[1].dwGBitMask = bits32 >= 32ul ? 0xfffffffful
                                           : (1ul << bits32) - 1ul;
+    format[2] = format[1];
+    format[2].dwFlags = V9X_DDPF_ZBUFFER | V9X_DDPF_STENCILBUFFER;
+    format[2].dwRBitMask = stencil;
+    format[2].dwBBitMask = stencil != 0ul
+                               ? ((1ul << stencil) - 1ul) << bits32 : 0ul;
     bytes = sizeof(DWORD) +
             answer[0] * (DWORD)sizeof(V9X_DDPIXELFORMAT);
     for (index = 0ul; out != 0 && index < bytes && index < room; ++index) {
@@ -8797,7 +8854,7 @@ static void v9x_d3d_caps8(V9X_D3DCAPS8 *caps)
 
 /* DDI 8's format list (d3d_caps8.h): the published texture formats, the
  * render depths and the engine's depth formats. */
-#define V9X_D3D_FORMATS8_ROOM 20ul
+#define V9X_D3D_FORMATS8_ROOM 21ul
 
 static DWORD v9x_d3d_formats8(V9X_D3D_FORMAT8 *list)
 {
@@ -8857,6 +8914,7 @@ static DWORD v9x_d3d_formats8(V9X_D3D_FORMAT8 *list)
         ops != 0 && ops->limits != 0 ? ops->limits->depth_bits_per_pixel
                                      : 0ul,
         ops != 0 && ops->limits != 0 ? ops->limits->depth32_bits : 0ul,
+        ops != 0 && ops->limits != 0 ? ops->limits->stencil_bits : 0ul,
         list, V9X_D3D_FORMATS8_ROOM);
 }
 

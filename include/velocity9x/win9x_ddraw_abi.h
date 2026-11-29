@@ -165,6 +165,9 @@ typedef void (FAR PASCAL *V9X_DD_CODE_PTR)();
 #define V9X_DDPF_RGB                 0x00000040ul
 #define V9X_DDPF_PALETTEINDEXED8     0x00000020ul
 #define V9X_DDPF_ZBUFFER             0x00000400ul
+/* ddraw.h: the Z format carries a stencil, its bit depth in the R slot
+ * (dwStencilBitDepth), its mask in the B slot (dwStencilBitMask). */
+#define V9X_DDPF_STENCILBUFFER       0x00004000ul
 #define V9X_VIDMEM_ISLINEAR          0x00000001ul
 #define V9X_DDMODEINFO_PALETTIZED        0x0001u
 #define V9X_DDHALINFO_ISPRIMARYDISPLAY 0x00000001ul
@@ -878,6 +881,8 @@ typedef char v9x_assert_misc2_size[
 #define V9X_D3DTFP_NONE                    1ul
 #define V9X_D3DTFP_POINT                   2ul
 #define V9X_D3DTFP_LINEAR                  3ul
+/* d3dcaps.h: D3DSTENCILCAPS, one bit per D3DSTENCILOP, KEEP to DECR. */
+#define V9X_D3DSTENCILCAPS_ALL8           0x000000fful
 /* d3dcaps.h: D3DTEXOPCAPS for the ops above. */
 #define V9X_D3DTEXOPCAPS_DISABLE          0x00000001ul
 #define V9X_D3DTEXOPCAPS_SELECTARG1       0x00000002ul

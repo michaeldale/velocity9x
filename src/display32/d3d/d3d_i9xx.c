@@ -207,7 +207,13 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_i9xx_limits = {
      * boot 341, FfBemL8). MT_16BIT_BUMP_655LDVDU had one pixel of 984
      * wrong by 66 in a channel there, cause not found, and is not
      * published. */
-    V9X_D3D_BUMP_LUM_X8L8V8U8   /* bump_luminance         */
+    V9X_D3D_BUMP_LUM_X8L8V8U8,  /* bump_luminance         */
+    0ul,                        /* batch_triangles        */
+    0ul,                        /* indexed_pool_vertices  */
+    0ul,                        /* indexed_two_units      */
+    /* D24S8: S5's stencil test on the top byte of the D24X8 cell
+     * (docs\plans\stencil-buffers.md). */
+    8ul                         /* stencil_bits           */
 };
 
 /*

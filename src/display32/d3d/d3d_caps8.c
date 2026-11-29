@@ -115,7 +115,8 @@ v9x_u32 v9x_d3d_caps8_format_of(v9x_u32 flags, v9x_u32 bits, v9x_u32 red,
 /* The most texture formats any engine publishes is five (the shared
  * block's slots); the list is built whole here, then copied. */
 #define V9X_CAPS8_TEXTURES_MAX 16ul
-#define V9X_CAPS8_FORMATS_MAX  (V9X_CAPS8_TEXTURES_MAX + 4ul)
+/* The textures, two render formats and three depth formats. */
+#define V9X_CAPS8_FORMATS_MAX  (V9X_CAPS8_TEXTURES_MAX + 5ul)
 
 /* Add operations to format's entry, making it if it is new. */
 static v9x_u32 v9x_d3d_caps8_add(V9X_D3D_FORMAT8 *list, v9x_u32 count,
@@ -136,8 +137,8 @@ static v9x_u32 v9x_d3d_caps8_add(V9X_D3D_FORMAT8 *list, v9x_u32 count,
 
 v9x_u32 v9x_d3d_caps8_formats(const v9x_u32 *textures, v9x_u32 texture_count,
                               v9x_u32 renders, v9x_u32 depth16_bits,
-                              v9x_u32 depth32_bits, V9X_D3D_FORMAT8 *out,
-                              v9x_u32 room)
+                              v9x_u32 depth32_bits, v9x_u32 stencil_bits,
+                              V9X_D3D_FORMAT8 *out, v9x_u32 room)
 {
     V9X_D3D_FORMAT8 list[V9X_CAPS8_FORMATS_MAX];
     V9X_D3D_FORMAT8 *all = list;
@@ -169,6 +170,10 @@ v9x_u32 v9x_d3d_caps8_formats(const v9x_u32 *textures, v9x_u32 texture_count,
     }
     if (depth32_bits == 24ul) {
         count = v9x_d3d_caps8_add(all, count, V9X_D3DFMT_D24X8, depth);
+        /* The same cell with its top byte a stencil. */
+        if (stencil_bits == 8ul) {
+            count = v9x_d3d_caps8_add(all, count, V9X_D3DFMT_D24S8, depth);
+        }
     }
     for (i = 0ul; i < count && i < room; ++i) {
         out[i] = all[i];
