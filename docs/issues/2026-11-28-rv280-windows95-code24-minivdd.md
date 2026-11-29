@@ -189,6 +189,23 @@ DirectX 4.08.00.0400 (8.0).
   for, and whether it textures on Windows 98 SE with the same card,
   which would make this Windows 95 specific.
 
+**Croc on the netbook (2026-11-29).** The full game, `CrocD3D.exe`
+(652 KiB, 2000-04-07), from the Level July 2000 cover disc via
+discmaster, installed Compact on the GMA 950 (Windows 98 SE, DirectX
+4.09.00.0904, this branch's intel-gma set, boot 379; `No FMV`=1 and an
+ISO with `ANI2\BALL.AN2` mounted for its CD check). Under "D3D Hardware
+Acceleration" at 640x480x16 it quits silently within a frame, three
+runs out of three. The trace ring for one run: CanCreateSurface and
+CreateSurface for the primary and its back buffer, AddAttachedSurface,
+D3dContextCreate, D3dSetRenderTarget, one Blt, one Lock/Unlock, one
+Flip, then teardown. No Z buffer, no texture, no draw, and no HAL call
+fails. Software mode runs. So on this machine too Croc gives up before
+creating any texture; it exits here where vico's Windows 95 run went on
+untextured. What it tests and rejects is not known: `CrocD3D.exe` is
+BRender with a `d3drend` driver, and nothing the HAL sees says why. The
+`PAL8` string in it is a file-chunk tag beside `MAD1`, not a texture
+format.
+
 **The USB freeze is not the driver's**: vico reports the PC still
 freezes after Velocity9x was uninstalled. Nothing for this record
 beyond that.
