@@ -1,0 +1,62 @@
+1 pid=FFFD4C9F attach instance=013A0000 tls=14 version=1.2.0 V9XGL build=9a42ed53-dirty time=2026-11-29 23:41:35 uptime-ms=2461895 exe=C:\TUXDEMO\GAME\TUXRACER.EXE
+2 pid=FFFD4C9F DrvValidateVersion version=1
+3 pid=FFFD4C9F DrvSetCallbackProcs count=3 procs=78B23978
+4 pid=FFFD4C9F describe result=0 engine=3 formats=00000020
+5 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+6 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=40 -> count=3
+7 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+8 pid=FFFD4C9F DrvDescribePixelFormat index=2 bytes=40 -> count=3
+9 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+10 pid=FFFD4C9F DrvDescribePixelFormat index=3 bytes=40 -> count=3
+11 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+12 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+13 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+14 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+15 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+16 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+17 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+18 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+19 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+20 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+21 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+22 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+23 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+24 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+25 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+26 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+27 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+28 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+29 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+30 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+31 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+32 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+33 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+34 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+35 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+36 pid=FFFD4C9F DrvSetPixelFormat hdc=0000093A index=3 recorded=1
+37 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+38 pid=FFFD4C9F DrvDescribePixelFormat index=3 bytes=40 -> count=3
+39 pid=FFFD4C9F DrvDescribePixelFormat index=1 bytes=0 -> count=3
+40 pid=FFFD4C9F DrvDescribePixelFormat index=3 bytes=40 -> count=3
+41 pid=FFFD4C9F DrvCreateLayerContext hdc=0000093A layer=0 -> 1
+42 pid=FFFD4C9F drawable window=000004D4 640x480
+43 pid=FFFD4C9F   depth cell=32 bits=24
+44 pid=FFFD4C9F DrvSetContext hdc=0000093A context=1 -> 1
+45 pid=FFFD4C9F tnl allowed=0 batches=0 triangles=0
+46 pid=FFFD4C9F state tex=0 size=00000000 tex=00000000 blend=00020100 depth=00020100 colour=FF0000FF mask=7 scissor=0,0,640,480 fog=0 tex1=0/00000000 env1=000000
+47 pid=FFFD4C9F time interval-ms=2462103 swaps=0 present-ms=0 draw-ms=77618689 upload-ms=0
+48 pid=FFFD4C9F tsc frames=0 wall-ms=2462103 vertex-ms=1746565 flush-in-vertex-ms=0 flush-other-ms=106133871 bind-ms=12383778 iface-ms=1328049 beginend-ms=2413108 swap-ms=0 vertices=4 flushes=1 draws=1 sink-ms=1745649 sink-prep-ms=1094828 sinks=1
+49 pid=FFFD4C9F sink begin-ms=1147333 flush-ms=0 copy-ms=42584 prep-texture-ms=1060180 prep-state-ms=31747 prep-same-ms=2289
+50 pid=FFFD4C9F hwno hwtex-ms=32968 iface-cpu-ms=0 not-cpu=1 square-side=0 too-big=0 format=0 no-object=0 no-record=0 table-full=0 unusable=0 backoff=0 make-failed=0 square-alloc=0 upload=0
+51 pid=FFFD4C9F prim transform-ms=54337 inside-ms=22437 window-ms=5189 assemble-ms=1127338 history-ms=9158 fast=0 clipped=2 culled=0
+52 pid=FFFD4C9F entry texsub-ms=0/0 teximage-ms=0/0 bind-ms=0/0 param-ms=0/0 env-ms=0/0 other-ms=0/0 tex-flush-ms=0/0 select-ms=0/0 mtexcoord-ms=0/0 enable-ms=528869/1
+53 pid=FFFD4C9F paths batches/triangles untextured=1/7 hw=0/0 cpu=0/0 cpu-nonsquare=0/0 hw-refused=0/0 two-units=0/0 split=0/0 split-declined=0
+54 pid=FFFD4C9F counters dlist compiles=0 calls=0 array-draws=0 not-compiled=0 extensions-not-compiled=0
+55 pid=FFFD4C9F counters hwtex lost=0
+56 pid=FFFD4C9F counters tnl batches=0 triangles=0 refused=0 failed=0
+57 pid=FFFD4C9F counters tnl-capture culled=0 abandoned=0 cached=0 declined=0
+58 pid=FFFD4C9F counters tnl-hold flush-for-screen=0 new-segment=0 flush-for-frame=0 joined=0 flush-segments-full=0
+59 pid=FFFD4C9F counters hwtex live=0 creates=0 create-failed=0 evictions=0 uploads=0 partial=0 upload-kb=0 squared=0 alpha-dropped=0 fog-dropped=0 stubs=0 failed r4=0 r7=0 r8=0 other=0
+60 pid=FFFD4C9F counters refused draw-invalid=0 clear-invalid=0 clear-other=0 targets-refused=0 targets-padded=0
+61 pid=FFFD4C9F DrvGetProcAddress name=glLockArraysEXT -> entry
+62 pid=FFFD4C9F DrvGetProcAddress name=glUnlockArraysEXT -> entry

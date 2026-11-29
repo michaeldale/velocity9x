@@ -1,7 +1,35 @@
 # Accumulation buffers: OpenGL, on the CPU
 
-Status: Open, planned 2026-11-29. Branch `stencil` (it builds on that
-branch's pixel format 3), or its own branch cut from it.
+Status: Parked 2026-11-29 after step 0: Tux Racer 1.1 does not need it.
+Branch `stencil` (it builds on that branch's pixel format 3).
+
+## Step 0's answer (2026-11-29, netbook boot 383)
+
+The Tux Racer 1.1 demo (`tuxracer-demo-1.1-win.exe`, SHA-256
+F52D5816...1233, from PCGamingWiki's archive; its InstallShield setup
+needs an ISScript engine it can no longer download, so the files were
+laid out from the MSI's tables) run windowed at 640x480 on the netbook:
+
+- OPENGL32 described the ICD's three formats and **set format 3**
+  (D24S8) itself: `DrvSetPixelFormat index=3`, depth cell 32, 24 bits
+  (`docs/probe/2026-11-29-tux-racer-demo-netbook/V9XGL-tuxracer.LOG`).
+  So the game's request has no accumulation bits; with stencil offered,
+  it takes the ICD. The stencil plan was the fix.
+- The binary imports glStencilOp, glStencilFunc and glClearStencil and
+  not glAccum; it times frames with and without stencil and keeps
+  whichever is faster ("Test FPS with stencil").
+- The game then stops at "Error creating DirectSound object:
+  DSERR_NODRIVER": the netbook has no sound driver, and `no_audio true`
+  in the shipped options does not avoid it. It drew one untextured batch
+  before that. Running it needs a Gen3 machine with sound, or a
+  DirectSound stand-in.
+
+M-KCC008's failure (any stencil or accumulation bit picking a generic
+format) was V9XGLP's own request with accumulation; the game's own
+request is stencil alone, which the 9500 GT cannot offer until its
+engine has stencil (stencil plan, Later).
+
+The steps below stay as written for a program that does call glAccum.
 
 ## Why
 
