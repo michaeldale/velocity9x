@@ -298,6 +298,7 @@ void v9x_d3d_ps_forget(V9X_D3D_PS_SHADER *table, v9x_u32 slots,
 #define V9X_D3D_PSF_OP_ADD   2ul
 #define V9X_D3D_PSF_OP_MUL   5ul
 #define V9X_D3D_PSF_OP_DP3   8ul
+#define V9X_D3D_PSF_OP_LRP   18ul
 #define V9X_D3D_PSF_OP_TEX   66ul
 #define V9X_D3D_PSF_OP_TEXBEM 67ul
 #define V9X_D3D_PSF_OP_TEXBEML 68ul
@@ -306,6 +307,7 @@ void v9x_d3d_ps_forget(V9X_D3D_PS_SHADER *table, v9x_u32 slots,
 #define V9X_D3D_PSF_SIGNED   ((v9x_u32)V9X_PS11_SRC_SIGN << 24)
 #define V9X_D3D_PSF_SATURATE 0x00100000ul
 #define V9X_D3D_PSF_XYZW     (0xe4ul << 16)
+#define V9X_D3D_PSF_WWWW     (0xfful << 16)
 #define V9X_D3D_PSF_MASK_ALL 0xful
 #define V9X_D3D_PSF_MASK_RGB 0x7ul
 #define V9X_D3D_PSF_MASK_A   0x8ul
@@ -319,6 +321,7 @@ void v9x_d3d_ps_forget(V9X_D3D_PS_SHADER *table, v9x_u32 slots,
 #define V9X_D3D_PSF_TOP_MODULATE2X 5ul
 #define V9X_D3D_PSF_TOP_MODULATE4X 6ul
 #define V9X_D3D_PSF_TOP_ADD        7ul
+#define V9X_D3D_PSF_TOP_BLENDFACTORALPHA 14ul
 #define V9X_D3D_PSF_TOP_BUMPENVMAP 22ul
 #define V9X_D3D_PSF_TOP_BUMPENVMAPLUMINANCE 23ul
 #define V9X_D3D_PSF_TOP_DOTPRODUCT3 24ul
@@ -419,6 +422,7 @@ static int v9x_d3d_psf_op_reads(v9x_u32 op, int *reads1, int *reads2)
     case V9X_D3D_PSF_TOP_MODULATE2X:
     case V9X_D3D_PSF_TOP_MODULATE4X:
     case V9X_D3D_PSF_TOP_ADD:
+    case V9X_D3D_PSF_TOP_BLENDFACTORALPHA:
     case V9X_D3D_PSF_TOP_DOTPRODUCT3:
         *reads1 = 1;
         *reads2 = 1;
@@ -478,6 +482,19 @@ static void v9x_d3d_psf_combine(V9X_D3D_PSF *b, v9x_u32 op, v9x_u32 arg1,
         v9x_d3d_psf_put(b, dst);
         v9x_d3d_psf_put(b, v9x_d3d_psf_source_signed(arg1, stage));
         v9x_d3d_psf_put(b, v9x_d3d_psf_source_signed(arg2, stage));
+        return;
+    }
+    if (op == V9X_D3D_PSF_TOP_BLENDFACTORALPHA) {
+        /* lrp: the factor's alpha, replicated, weighs arg1 against
+         * arg2 - Arg1 Af + Arg2 (1 - Af). */
+        v9x_d3d_psf_put(b, V9X_D3D_PSF_OP_LRP |
+                               (coissue ? V9X_D3D_PSF_COISSUE : 0ul));
+        v9x_d3d_psf_put(b, dst);
+        v9x_d3d_psf_put(b, v9x_d3d_psf_reg(V9X_PS11_FILE_CONST,
+                                           V9X_D3D_PSF_C_FACTOR) |
+                               V9X_D3D_PSF_WWWW);
+        v9x_d3d_psf_put(b, v9x_d3d_psf_source(arg1, stage));
+        v9x_d3d_psf_put(b, v9x_d3d_psf_source(arg2, stage));
         return;
     }
     v9x_d3d_psf_put(b, opcode | (coissue ? V9X_D3D_PSF_COISSUE : 0ul));
@@ -646,7 +663,11 @@ int v9x_d3d_ps_fixed_needs(const V9X_D3D_STATE_STAGE *stages, v9x_u32 count)
         if (stages[i].color_op == V9X_D3D_PSF_TOP_DISABLE) {
             return 0;
         }
+        /* BLENDFACTORALPHA too: the units have no op for it
+         * (v9x_d3d_state_stage_color), and Age of Mythology's sea is
+         * drawn with it on stage 1 (2026-12-01). */
         if (stages[i].color_op == V9X_D3D_PSF_TOP_DOTPRODUCT3 ||
+            stages[i].color_op == V9X_D3D_PSF_TOP_BLENDFACTORALPHA ||
             v9x_d3d_psf_is_bump(stages[i].color_op)) {
             return 1;
         }
