@@ -1,0 +1,51 @@
+os       product_name=Microsoft Windows 98  version_number=4.10.2222  sub_version=A  plus_version=IE 5 6.0.2800.1106  major=4  minor=10  build=2222  platform=1  csd=A  registered_owner=(removed)  directx=4.09.00.0904  ie_version=6.0.2800.1106  clean_boot=0
+cpu      count=1  type=586  vendor=GenuineIntel  brand=Intel(R) Pentium(R) III CPU - S         1400MHz  family=6  model=11  stepping=4  features=fpu tsc cmov mmx sse  mhz=1407  reg_vendor=GenuineIntel  reg_identifier=x86 Family 6 Model 11 Stepping 4
+memory   total_phys=536268800  avail_phys=385675264  total_page=1611210752  avail_page=1611210752  load=17
+drive    letter=A  type=removable
+drive    letter=B  type=removable
+drive    letter=C  type=fixed  fs=FAT32  serial=292F-1A0C  total=53681455104  free=52390690816
+drive    letter=D  type=fixed  fs=FAT32  serial=C26A-592B  total=150193635328  free=118326460416
+drive    letter=E  type=removable
+drive    letter=F  type=cdrom
+drive    letter=G  type=cdrom
+display  desc=Voodoo5 5500 AGP  provider=3dfx Interactive, Inc.  width=800  height=600  bpp=16
+net      hostname=(removed)  ip=192.168.10.233
+bios     date=09/20/02  name=Award  version=Award Medallion BIOS v6.0
+device   class=Display  desc=Voodoo5 5500 AGP  provider=3dfx Interactive, Inc.  driver_date=11- 6-2001  id=PCI\VEN_121A&DEV_0009&SUBSYS_0002121A&REV_01\000800
+device   class=Monitor  desc=Plug and Play Monitor  provider=Microsoft  driver_date=4-23-1999  id=MONITOR\DEL4025\PCI_VEN_121A&DEV_0009&SUBSYS_0002121A&REV_01_000800
+device   class=MEDIA  desc=SoundFont MIDI Router  driver_date=0- 0-1980  id=ROOT\MEDIA\0000
+device   class=MEDIA  desc=Creative Audigy Audio Processor  provider=Creative Technology, Ltd.  driver_date=9-10-2001  id=PCI\VEN_1102&DEV_0004&SUBSYS_00511102&REV_03\68F000
+device   class=MEDIA  desc=Creative Audigy Gameport  provider=Creative Technology, Ltd.  driver_date=9-10-2001  id=PCI\VEN_1102&DEV_7003&SUBSYS_00401102&REV_03\69F000
+device   class=MEDIA  desc=HID-compliant game controller  provider=Microsoft  driver_date=12-12-2002  id=HID\VID_046D&PID_C215\0000USB&VID_046D&PID_C215&INST_0
+device   class=MEDIA  desc=Creative Joystick Emulation  provider=Creative Technology, Ltd.  driver_date=9-10-2001  id=VIRTUAL\EMU10KX_JOYSTICKEMULATION\PCI&VEN_1102&DEV_7003&SUBSYS_00401102&REV_03&69F000
+device   class=Net  desc=Intel(R) PRO/100+ Management Adapter  provider=Microsoft  driver_date=4-23-1999  id=PCI\VEN_8086&DEV_1229&SUBSYS_000C8086&REV_08\60F000
+device   class=hdc  desc=Intel(R) 82801BA Ultra ATA Storage Controller - 244B  provider=Intel  driver_date=4-13-2000  id=PCI\VEN_8086&DEV_244B&SUBSYS_80271043&REV_02\BUS_00&DEV_1F&FUNC_01
+device   class=hdc  desc=Primary IDE controller (dual fifo)  provider=Intel  driver_date=4-13-2000  id=MF\CHILD0000\PCI&VEN_8086&DEV_244B&SUBSYS_80271043&REV_02&BUS_00&DEV_1F&FUNC_01
+device   class=hdc  desc=Secondary IDE controller (dual fifo)  provider=Intel  driver_date=4-13-2000  id=MF\CHILD0001\PCI&VEN_8086&DEV_244B&SUBSYS_80271043&REV_02&BUS_00&DEV_1F&FUNC_01
+device   class=SCSIAdapter  desc=D347PRT SCSI Controller  provider=Generic  driver_date=08/22/2004  id=PCI\D347PRT&0&0&0\0000
+device   class=CDROM  desc=(CD-Rom Drive)  provider=Microsoft  driver_date=4-23-1999  id=SCSI\ASUS____DRW-1604P_______1\MF&CHILD0001&PCI&VEN_8086&DEV_244B&SUBSYS_80271043&REV_02&BUS_00&DEV_1F&FUNC_0100
+device   class=CDROM  desc=(CD-Rom Drive)  provider=Microsoft  driver_date=4-23-1999  id=SCSI\GENERIC_DVD-ROM_________1\PCI&D347PRT&0&0&0&000000
+device   class=fdc  desc=Standard Floppy Disk Controller  provider=(Standard floppy disk controllers)  driver_date=4-23-1999  id=ACPI\*PNP0700\0
+device   class=DiskDrive  desc=Disk drive  provider=(Standard disk drives)  driver_date=4-23-1999  id=ESDI\MAXTOR_6L200P0___________\MF&CHILD0000&PCI&VEN_8086&DEV_244B&SUBSYS_80271043&REV_02&BUS_00&DEV_1F&FUNC_0100
+device   class=DiskDrive  desc=Disk drive  provider=(Standard disk drives)  driver_date=4-23-1999  id=SCSI\IOMEGA__ZIP_100_________1\MF&CHILD0000&PCI&VEN_8086&DEV_244B&SUBSYS_80271043&REV_02&BUS_00&DEV_1F&FUNC_0110
+device   class=DiskDrive  desc=Disk drive  provider=(Standard disk drives)  driver_date=4-23-1999  id=FLOP\GENERIC_NEC__FLOPPY_DISK_\ACPI&*PNP0700&000
+device   class=DiskDrive  desc=Disk drive  provider=(Standard disk drives)  driver_date=4-23-1999  id=FLOP\GENERIC_NEC__FLOPPY_DISK_\ACPI&*PNP0700&010
+device   class=USB  desc=Intel(R) 82801BA/BAM USB Universal Host Controller - 2442  provider=Intel  driver_date=4-13-2000  id=PCI\VEN_8086&DEV_2442&SUBSYS_80271043&REV_02\BUS_00&DEV_1F&FUNC_02
+device   class=USB  desc=Intel(R) 82801BA/BAM USB Universal Host Controller - 2444  provider=Intel  driver_date=4-13-2000  id=PCI\VEN_8086&DEV_2444&SUBSYS_80271043&REV_02\BUS_00&DEV_1F&FUNC_04
+device   class=USB  desc=ALi PCI to USB Open Host Controller  provider=Microsoft  driver_date=4-23-1999  id=PCI\VEN_10B9&DEV_5237&SUBSYS_523710B9&REV_03\58F000
+device   class=USB  desc=ALi PCI to USB Open Host Controller  provider=Microsoft  driver_date=4-23-1999  id=PCI\VEN_10B9&DEV_5237&SUBSYS_523710B9&REV_03\59F000
+device   class=USB  desc=ALi PCI to USB Open Host Controller  provider=Microsoft  driver_date=4-23-1999  id=PCI\VEN_10B9&DEV_5237&SUBSYS_523710B9&REV_03\5AF000
+device   class=USB  desc=ULi/ALi USB 2.0 Enhanced Host Controller  provider=Microsoft  driver_date=5-29-2007  id=PCI\VEN_10B9&DEV_5239&SUBSYS_523910B9&REV_01\5BF000
+device   class=USB  desc=USB Root Hub  provider=Intel  driver_date=4-13-2000  id=USB\ROOT_HUB\PCI&VEN_10B9&DEV_5237&SUBSYS_523710B9&REV_03&58F000
+device   class=USB  desc=USB Root Hub  provider=Intel  driver_date=4-13-2000  id=USB\ROOT_HUB\PCI&VEN_10B9&DEV_5237&SUBSYS_523710B9&REV_03&59F000
+device   class=USB  desc=USB Root Hub  provider=Intel  driver_date=4-13-2000  id=USB\ROOT_HUB\PCI&VEN_10B9&DEV_5237&SUBSYS_523710B9&REV_03&5AF000
+device   class=USB  desc=USB 2.0 Root Hub  provider=Microsoft  driver_date=5-29-2007  id=USB\ROOT_HUB20\PCI&VEN_10B9&DEV_5239&SUBSYS_523910B9&REV_01&5BF000
+device   class=USB  desc=USB Root Hub  provider=Intel  driver_date=4-13-2000  id=USB\ROOT_HUB\PCI&VEN_8086&DEV_2442&SUBSYS_80271043&REV_02&BUS_00&DEV_1F&FUNC_02
+device   class=USB  desc=USB Composite Device  provider=Microsoft  driver_date=4-23-1999  id=USB\VID_046D&PID_C31C\INST_0
+device   class=USB  desc=USB Root Hub  provider=Intel  driver_date=4-13-2000  id=USB\ROOT_HUB\PCI&VEN_8086&DEV_2444&SUBSYS_80271043&REV_02&BUS_00&DEV_1F&FUNC_04
+device   class=Mouse  desc=Standard PS/2 Port Mouse  provider=Microsoft  driver_date=4-23-1999  id=ROOT\*PNP0F0E\0000  problem=24
+device   class=Mouse  desc=Microsoft USB IntelliMouse Explorer 3.0 (IntelliPoint)  provider=Microsoft  driver_date=4-11-2002  id=USB\VID_045E&PID_0047\INST_0
+device   class=Mouse  desc=HID-compliant mouse  provider=Microsoft  driver_date=4-11-2002  id=HID\VID_045E&PID_0047\0000USB&VID_045E&PID_0047&INST_0
+device   class=Keyboard  desc=Standard 101/102-Key or Microsoft Natural Keyboard  provider=Microsoft  driver_date=4-23-1999  id=ACPI\*PNP0303\0
+device   class=Keyboard  desc=HID-compliant keyboard  provider=Microsoft  driver_date=4-23-1999  id=HID\VID_046D&PID_C31C&MI_00\0000USB&VID_046D&PID_C31C&MI_00&0USB&VID_046D&PID_C31C&INST_0
+meta     devices=live  install_id=(removed)  discovery=on

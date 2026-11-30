@@ -1,0 +1,11 @@
+﻿
+
+Success     : True
+AgentBuild  : v0.20.1
+CurrentMode : @{Width=800; Height=600; BitsPerPixel=16; RefreshHz=0}
+SavedMode   : @{Width=800; Height=600; BitsPerPixel=16; RefreshHz=0}
+ModeDiffers : False
+Restored    : False
+
+
+
