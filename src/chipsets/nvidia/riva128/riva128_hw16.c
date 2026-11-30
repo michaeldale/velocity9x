@@ -128,5 +128,9 @@ const V9X_HW16_DEVICE v9x_riva128_device = {
      * (eng_nv3.c). The HAL drains before each engine kick (eng_nv3.c,
      * d3d_nv3.c), as on every chip that opted in. */
     V9X_HW16_WC_VRAM,
-    0                       /* write_combine_fallback */
+    0,                      /* write_combine_fallback */
+    /* The screen shadow at 16 bpp, where GDI has no engine and every
+     * screen read was uncached (a scroll 81-141 ms write-combined, boot
+     * 85); at 8 and 32 bpp GDI draws on the engine, past any shadow. */
+    V9X_HW16_SCREEN_SHADOW_16BPP
 };

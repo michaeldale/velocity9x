@@ -22,7 +22,9 @@
  * went there from the start (2026-11-24), with _TEXT 517 bytes short of
  * its budget and I9XXCODE full: src\display16\gdi_gen3.c and cursor16.c,
  * and the pure C they call near, src\chipsets\intel\i9xx_gdi.c,
- * i9xx_blt.c, i9xx_flip.c and i9xx_cursor.c.
+ * i9xx_blt.c, i9xx_flip.c and i9xx_cursor.c. The nvidia family took the
+ * screen shadow for the RIVA 128 (2026-11-30) and moved mtrr.c, edid.c and
+ * palette16.c with it, when _TEXT went 1,065 bytes past its budget.
  *
  * Open Watcom's compact model compiles every C call near, and a near call
  * cannot cross a segment (velocity9x\intel16.h says why that is a wild
