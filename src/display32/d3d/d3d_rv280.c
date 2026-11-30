@@ -240,10 +240,11 @@ static int v9x_d3d_rv280_texture_format(const V9X_DD_SURFACE_LCL *surface,
  * measured), nearest and bilinear, wrap and clamp, perspective-correct,
  * decal, modulate and modulate-alpha; specular, vertex fog from the
  * specular alpha, and FOGTABLE emulated per vertex in the core (d3d_fog.h).
- * TRANSPARENCY: source colour keys by rewriting the key's texels to alpha
- * 0 and an alpha test, not the chroma key, whose key register no source
- * names (d3d_rv280_map.h; docs\issues\2026-11-30-rv280-colour-keyed-draws-
- * refused.md). Not yet measured on an R200.
+ * Source colour keys by rewriting the key's texels to alpha 0 and an
+ * alpha test, not the chroma key, whose key register no source names
+ * (d3d_rv280_map.h; docs\issues\2026-11-30-rv280-colour-keyed-draws-
+ * refused.md); TRANSPARENCY itself is not claimed (below). Not yet
+ * measured on an R200.
  */
 static void v9x_d3d_rv280_describe_caps(V9X_DD_SHARED *shared)
 {
@@ -298,10 +299,14 @@ static void v9x_d3d_rv280_describe_caps(V9X_DD_SHARED *shared)
         V9X_D3DPSHADECAPS_SPECULARGOURAUDRGB |
         V9X_D3DPSHADECAPS_ALPHAFLATBLEND |
         V9X_D3DPSHADECAPS_ALPHAGOURAUDBLEND;
+    /* TRANSPARENCY is not claimed while keyed draws are measured: with it
+     * claimed (703adc61, 57aab177) Croc hung or closed at once on vico's
+     * RV280, and without it (b04984b1) Croc keyed its draws anyway, so
+     * leaving it out separates the claim from the keyed draws (issue
+     * record 2026-11-30). */
     tri->dwTextureCaps = V9X_D3DPTEXTURECAPS_PERSPECTIVE |
                          V9X_D3DPTEXTURECAPS_POW2 |
-                         V9X_D3DPTEXTURECAPS_ALPHA |
-                         V9X_D3DPTEXTURECAPS_TRANSPARENCY;
+                         V9X_D3DPTEXTURECAPS_ALPHA;
     /* No mip filters: only level 0 is sampled, so claiming them failed
      * V9XD32's T21 (every quad level 0, M-HNBJNV boot 20). A mip filter
      * that arrives anyway is drawn as its level filter. */
