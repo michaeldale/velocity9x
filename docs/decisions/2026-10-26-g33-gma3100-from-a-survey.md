@@ -75,9 +75,38 @@ write-combining as the rest of Gen3.
 - `[Chipset]` and `[Aperture]` are empty (no Intel port probe; no
   aperture switch), so nothing here was read from MMIO.
 
+## Field report V9X-XBWAX7, 2026-11-30: 1.1.0 on a G33/G31
+
+The first run on the silicon. A V9XTRACE report with no description and
+no contact, from a board other than the survey's (BAR0 `FE980000`, not
+`FF900000`; subsystem `1019:294F`, rev 02). The updater moved it from
+0.60.0 to 1.1.0 `381bbe57` on 2026-11-28, so it had been on the driver
+before. Files:
+[`2026-11-30-g33-gma3100-v9x-xbwax7/`](../probe/2026-11-30-g33-gma3100-v9x-xbwax7/)
+(V9XSNAP.INI as a marked excerpt; the full file stays in the report).
+
+What it shows, at 1280x1024x32, 11.6 minutes after boot:
+
+- Mode set: pipe A on (`PIPEACONF` `80000000`), active 1280x1024 in
+  totals 1688x1066, plane stride `1400h`. `INTELMM.TXT` read-back PASS.
+- 8 MiB (`0x7F0000`) from VBE, aperture `D0000000` write-combined
+  (`MtrrWrite=ok`); the BIOS's own MTRRs cover `7F700000`-`80000000`
+  uncached, which is presumably stolen memory and GTT below 2 GiB.
+- Engine up: `EngineType=3`, caps `00802614`, ring at the reserve; no
+  FIFO or idle timeouts, no resets. `EngineStatusEnable=map-refused` is
+  the normal first-enable reading on this family (`intel_hw16.c`).
+- GDI copy acceleration and the hardware cursor on.
+- DirectDraw opened and closed three times, every GetDriverInfo answered.
+  No Direct3D context, no draw, no flip: the 3D half of the descriptor
+  is still unmeasured.
+- VBE mode `0103h` reports pitch 832 here too.
+
+So the mode set, the ring opening and 2D acceleration hold on G33/G31.
+Whether the user saw a fault is not known.
+
 ## Not measured
 
-All of it on silicon: the ring opening at the reserve, blits, flips,
+All of it on silicon (2D since answered by V9X-XBWAX7, above): the ring opening at the reserve, blits, flips,
 Direct3D, and whether FW_BLC as the 945 programs it suits a desktop pipe
 at the BIOS's modes. If a boot fails, the engine status words in
 V9XHW.INI and the Intel GTT inventory say which step stopped. The Q35 (`29B2`) and Q33 (`29D2`) are the same core and are not
