@@ -135,6 +135,28 @@ So on 1.1.0 the G31 passes Direct3D (DDI 5, 6 and 7), OpenGL and Glide
 in the probes. Games, flips under load and the watermarks stay
 unmeasured, and so does main (stencil) on this part.
 
+## The development build, 2026-11-30 (63d9fb18)
+
+The owner agreed to installs. `run-release-checks.ps1 -Machine g31`
+installed 63d9fb18's `intel-gma` package (main with stencil and render
+ABI 9, plus RV280-only changes) by WININIT and `reset`, boot 2 to 3, 8
+of 8 files hash-checked, the logon dialog cancelled. Evidence:
+[`release-probes-63d9fb18/`](../probe/2026-11-30-g33-gma3100-v9x-xbwax7/release-probes-63d9fb18/).
+
+| Check | Result |
+|---|---|
+| V9XD32 default, `/ddi6` | PASS; T24 (stencil) PASS |
+| V9XD32 `/ddi5` | PASS; T24 skipped (no D24S8 at DDI 5, as everywhere) |
+| V9XGLP | PASS; stencil skipped at the default format |
+| V9XGLP `/format:3` | PASS; stencil PASS, 24-bit depth with 8-bit stencil on the ICD |
+| V9XGLIDP | PASS, 0 failures |
+| V9XR3DP | COMPLETE (the 1.1.0 negotiate failure was the newer probe) |
+| V9XWPRS | PASS, 0.39 / 0.43 ms |
+| V9XFBCMP | PASS |
+
+The first stencil on a GMA 3100, in Direct3D and OpenGL. 3DMark 2000 is
+not installed here; no game run.
+
 ## Not measured
 
 All of it on silicon (2D since answered by V9X-XBWAX7, above): the ring opening at the reserve, blits, flips,
