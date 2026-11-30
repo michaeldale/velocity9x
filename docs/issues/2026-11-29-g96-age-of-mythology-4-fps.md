@@ -5,7 +5,9 @@ Date: 2026-11-29. Reporter: Avon (M-Z2T02D, report V9X-5CDHR1, and chat
 hd2500 it worked", "games don't work well dx8 games"). Card: GeForce
 9500 GT (G96, `10DE:0640`). Build: 1.1.0 (`381bbe57`), all four driver
 files stamped so in the snapshot. Game: Age of Mythology, retail, D3D8,
-1024x768x16 (its own setting). Status: open, cause measured, not fixed.
+1024x768x16 (its own setting). Status: the sea fixed on branch
+`aom-water` and run on the card (2026-12-01, below); the owner has not
+seen it.
 Evidence: [m-z2t02d-aom-2026-11-29/](../probe/m-z2t02d-aom-2026-11-29/).
 
 ## What was measured
@@ -138,11 +140,45 @@ is unchanged. The water is drawn, wrongly. Which pass draws it is not
 identified; the cube maps sampled on stage 3 are a candidate, not
 shown.
 
+**Correction (2026-12-01):** the cube, `texm3x3vspec` and Q8W8V8U8 lines
+above are not AoM's. `V9XPS.LOG` has a 6,000-line budget held in HAL
+statics until a reboot; that run's snapshot dates the file 11-30 17:43,
+before AoM started at 23:10, and the release probes run after an
+install spend most of the budget. The shader in it is 3DMark 2001 SE
+Nature's water. AoM's menu draws no pixel shader and no cube map.
+
+## The sea found and drawn (2026-12-01)
+
+[`m-kcc008-aom-stage-census-2026-12-01/`](../probe/m-kcc008-aom-stage-census-2026-12-01/),
+each run on a restart after the install so the log is AoM's alone.
+
+A stage census (a diagnostic build, `7a643b36`, not for main) logged
+each distinct DDI 8 fixed-function stage setup and its draw count. Of
+six, two ran 41,825 draws each, the sea's two passes:
+
+| | Stage 0 | Stage 1 | Stage 2 | Path |
+|---|---|---|---|---|
+| A | SELECTARG1 texture | BLENDFACTORALPHA texture, current | MODULATE current, diffuse | units |
+| B | DOTPRODUCT3 texture, specular | MODULATE current, tfactor | off | stages' program |
+
+The units have no op for BLENDFACTORALPHA (`v9x_d3d_state_stage_color`),
+so pass A's pair was refused and stage 0 drew alone: one water texel,
+unblended and unlit. Pass B is the one whose 25,000 draws main refused
+for the texture filter.
+
+The fix (branch `aom-water`): `v9x_d3d_ps_fixed` writes BLENDFACTORALPHA
+as `lrp` with the factor's alpha replicated, and `v9x_d3d_ps_fixed_needs`
+sends a setup with it to the program; with it the MAGFILTER fold
+(1baef674). Census on boot 18; run as `fc85ff56` (the fix, the fold and
+the census) on boot 20: pass A through the program, nothing refused (`M64Policy13=0`, no
+dropped shader draws), and the lighthouse bay, grey-white on the census
+build (`census-7a643b36/grab5.png`), is blue water with surf
+(`fix-fc85ff56/grab3.png`, `grab5.png`). The snowy bay was not on screen
+in that run.
+
 ## To do
 
-- Identify the water pass: a build that refuses cube-sampling draws on
-  this engine, run on the menu, shows whether the sea changes.
-- Take a reference grab of the AoM menu on the HD 2500 for the sea and
-  the band.
+- The owner's eyes on the sea in a game, and the snowy menu scene.
+- The striped band, if it shows again.
 - The frame rate (28-30 fps on the menu) is no longer the complaint;
   batching across settle flushes stays an idea, not a task.
