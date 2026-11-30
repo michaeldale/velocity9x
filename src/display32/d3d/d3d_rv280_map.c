@@ -128,6 +128,27 @@ static int v9x_d3d_rv280_combine(v9x_u32 op, int has_alpha,
     return 0;
 }
 
+/* The colour bits of a texel in the texture's format: RGB565 all 16,
+ * ARGB1555 the low 15, ARGB4444 the low 12, 32-bit layouts the low 24. */
+#define V9X_D3D_RV280_KEY_MASK_565  0x0000fffful
+#define V9X_D3D_RV280_KEY_MASK_1555 0x00007ffful
+#define V9X_D3D_RV280_KEY_MASK_4444 0x00000ffful
+#define V9X_D3D_RV280_KEY_MASK_8888 0x00fffffful
+
+static v9x_u32 v9x_d3d_rv280_key_mask(const V9X_D3D_RV280_TEXTURE *resolved)
+{
+    if (resolved->bytes_per_pixel == 4ul) {
+        return V9X_D3D_RV280_KEY_MASK_8888;
+    }
+    if (resolved->format == V9X_RV280_TEXFMT_ARGB1555) {
+        return V9X_D3D_RV280_KEY_MASK_1555;
+    }
+    if (resolved->format == V9X_RV280_TEXFMT_ARGB4444) {
+        return V9X_D3D_RV280_KEY_MASK_4444;
+    }
+    return V9X_D3D_RV280_KEY_MASK_565;
+}
+
 /* A power of two from 1 to the builder's 2048. */
 static int v9x_d3d_rv280_texture_side(v9x_u32 side)
 {
@@ -155,10 +176,15 @@ static v9x_u32 v9x_d3d_rv280_map_texture(const V9X_R3D_DRAW *draw,
         !v9x_d3d_rv280_texture_side(resolved->height)) {
         return V9X_D3D_RV280_REFUSE_TEXTURE_SHAPE;
     }
-    /* The texture unit's chroma key is not built yet. Enabled with no key
-     * on the texture, it means nothing. */
+    /* A source colour key by the texture unit's chroma key. Direct3D keys
+     * on colour alone, so the compare mask keeps only the format's colour
+     * bits and a texel's alpha cannot stop a match. Enabled with no key on
+     * the texture, it means nothing. Unmeasured on an R200 (rv280_3d.h). */
     if (draw->color_key_enable != 0ul && resolved->has_key) {
-        return V9X_D3D_RV280_REFUSE_COLOR_KEY;
+        state->texture.chroma_key_enable = 1ul;
+        state->texture.chroma_mask = v9x_d3d_rv280_key_mask(resolved);
+        state->texture.chroma_key = resolved->key &
+                                    state->texture.chroma_mask;
     }
     /* The cylindrical WRAPU/WRAPV states have no chip function. */
     if (sampler->wrap_u != 0ul || sampler->wrap_v != 0ul) {

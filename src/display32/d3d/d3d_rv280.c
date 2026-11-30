@@ -240,7 +240,9 @@ static int v9x_d3d_rv280_texture_format(const V9X_DD_SURFACE_LCL *surface,
  * measured), nearest and bilinear, wrap and clamp, perspective-correct,
  * decal, modulate and modulate-alpha; specular, vertex fog from the
  * specular alpha, and FOGTABLE emulated per vertex in the core (d3d_fog.h).
- * No colour key: TRANSPARENCY is not claimed.
+ * TRANSPARENCY: source colour keys by the texture unit's chroma key, from
+ * the register headers and not yet measured on an R200 (rv280_3d.h;
+ * docs\issues\2026-11-30-rv280-colour-keyed-draws-refused.md).
  */
 static void v9x_d3d_rv280_describe_caps(V9X_DD_SHARED *shared)
 {
@@ -297,7 +299,8 @@ static void v9x_d3d_rv280_describe_caps(V9X_DD_SHARED *shared)
         V9X_D3DPSHADECAPS_ALPHAGOURAUDBLEND;
     tri->dwTextureCaps = V9X_D3DPTEXTURECAPS_PERSPECTIVE |
                          V9X_D3DPTEXTURECAPS_POW2 |
-                         V9X_D3DPTEXTURECAPS_ALPHA;
+                         V9X_D3DPTEXTURECAPS_ALPHA |
+                         V9X_D3DPTEXTURECAPS_TRANSPARENCY;
     /* No mip filters: only level 0 is sampled, so claiming them failed
      * V9XD32's T21 (every quad level 0, M-HNBJNV boot 20). A mip filter
      * that arrives anyway is drawn as its level filter. */
@@ -378,6 +381,7 @@ static void v9x_d3d_rv280_resolve_texture(const V9X_R3D_TEXTURE *sampler,
     texture->pitch_bytes = 0ul;
     texture->offset = 0ul;
     texture->has_key = 0;
+    texture->key = 0ul;
 
     surface = (const V9X_DD_SURFACE_LCL *)sampler->object;
     if (surface == 0 || surface->lpGbl == 0 ||
@@ -402,6 +406,7 @@ static void v9x_d3d_rv280_resolve_texture(const V9X_R3D_TEXTURE *sampler,
     texture->offset = offset;
     if ((surface->dwFlags & V9X_DDRAWISURF_HASCKEYSRCBLT) != 0ul) {
         texture->has_key = 1;
+        texture->key = surface->ddckCKSrcBltLow;
     }
 
     /* Where the texture is, its pitch, and its first 16 bits at the corner
@@ -611,6 +616,11 @@ static int v9x_d3d_rv280_draw(const V9X_R3D_DRAW *draw,
     v9x_hal->d3d_diagnostics.m64_triangles += triangle_count;
     if (textured) {
         ++v9x_hal->d3d_diagnostics.m64_texture_draws;
+    }
+    /* Keyed draws, counted so a field report says whether any reached the
+     * chroma key (V9XSNA ColorKeyDraws). */
+    if (textured && state.texture.chroma_key_enable != 0ul) {
+        ++v9x_hal->d3d_diagnostics.color_key_draws;
     }
 
     /* The target, Z buffer and textures may hold CPU writes still in the

@@ -195,6 +195,22 @@
 #define V9X_RV280_TEXFMT_ARGB1555       1ul
 #define V9X_RV280_TEXFMT_ARGB4444       2ul
 #define V9X_RV280_TEXFMT_XRGB8888       3ul
+/*
+ * The texture unit's chroma key, from the register headers and NOT YET
+ * MEASURED on any R200 (docs\issues\2026-11-30-rv280-colour-keyed-draws-
+ * refused.md):
+ *   - PP_TXFORMAT_n CHROMA_KEY_ENABLE, bit 29 (r200_reg.h:919);
+ *   - PP_MISC CHROMA_FUNC in 17:16, FAIL 0, PASS 1, NEQUAL 2, EQUAL 3, and
+ *     CHROMA_KEY_NEAREST (bit 18 clear) against KEY_ZERO (r200_reg.h:43-48);
+ *     NEQUAL is taken to pass a texel unequal to the key;
+ *   - the key and its compare mask in CLR_CMP_CLR_3D and CLR_CMP_MASK_3D
+ *     (radeon_reg.h:204, 213, the R100's and the Rage 128's offsets; the
+ *     R200 header lists no key register, so these are a hypothesis).
+ */
+#define V9X_RV280_CLR_CMP_CLR_3D        0x1a24ul
+#define V9X_RV280_CLR_CMP_MASK_3D       0x1a28ul
+#define V9X_RV280_TXFORMAT_CHROMA_KEY   0x20000000ul
+#define V9X_RV280_PP_CHROMA_FUNC_NEQUAL 0x00020000ul
 #define V9X_RV280_TXFORMAT_WIDTH_SHIFT  8u
 #define V9X_RV280_TXFORMAT_HEIGHT_SHIFT 12u
 /* PP_TXOFFSET_0's alignment (R200_TXO_OFFSET_MASK FFFFFFE0h), the pitch's
@@ -394,6 +410,11 @@ struct v9x_rv280_3d_texture {
     v9x_u32 linear;
     /* Non-zero to clamp S and T to the last texel, else wrap. */
     v9x_u32 clamp;
+    /* Non-zero for the texture unit's chroma key: a texel equal to
+     * chroma_key in the bits chroma_mask keeps is not drawn. */
+    v9x_u32 chroma_key_enable;
+    v9x_u32 chroma_key;
+    v9x_u32 chroma_mask;
 };
 
 /* RB3D_CNTL = 0 (RADEONEngineInit), then RADEONInit3DEngine's R200 branch:

@@ -446,14 +446,45 @@ static void test_texture(void)
     CHECK(map(&draw, &resolved, 0ul, &state) == V9X_D3D_RV280_REFUSE_NONE);
     CHECK(builds(&state));
 
-    /* A colour key on a keyed texture is not built; enabled with no key it
-     * means nothing. */
+    /* A colour key: enabled with no key on the texture it means nothing;
+     * on a keyed texture, the texture unit's chroma key with the key's low
+     * value and the format's colour bits as the compare mask, so a texel's
+     * alpha bits do not stop a match. Without COLORKEYENABLE a keyed
+     * texture draws unkeyed. */
     base_texture(&draw, &resolved);
     draw.color_key_enable = 1ul;
     CHECK(map(&draw, &resolved, 0ul, &state) == V9X_D3D_RV280_REFUSE_NONE);
+    CHECK(state.texture.chroma_key_enable == 0ul);
     resolved.has_key = 1;
-    CHECK(map(&draw, &resolved, 0ul, &state) ==
-          V9X_D3D_RV280_REFUSE_COLOR_KEY);
+    resolved.key = 0x0000f81ful;
+    CHECK(map(&draw, &resolved, 0ul, &state) == V9X_D3D_RV280_REFUSE_NONE);
+    CHECK(state.texture.chroma_key_enable == 1ul);
+    CHECK(state.texture.chroma_key == 0x0000f81ful);
+    CHECK(state.texture.chroma_mask == 0x0000fffful);
+    CHECK(builds(&state));
+    resolved.format = V9X_RV280_TEXFMT_ARGB1555;
+    resolved.key = 0x00007c00ul;
+    CHECK(map(&draw, &resolved, 0ul, &state) == V9X_D3D_RV280_REFUSE_NONE);
+    CHECK(state.texture.chroma_key == 0x00007c00ul);
+    CHECK(state.texture.chroma_mask == 0x00007ffful);
+    resolved.format = V9X_RV280_TEXFMT_ARGB4444;
+    resolved.key = 0x0000f000ul;
+    CHECK(map(&draw, &resolved, 0ul, &state) == V9X_D3D_RV280_REFUSE_NONE);
+    CHECK(state.texture.chroma_key == 0ul);
+    CHECK(state.texture.chroma_mask == 0x00000ffful);
+    resolved.format = V9X_RV280_TEXFMT_DEFAULT;
+    resolved.bytes_per_pixel = 4ul;
+    resolved.pitch_bytes = 256ul;
+    resolved.key = 0xff00ff00ul;
+    CHECK(map(&draw, &resolved, 0ul, &state) == V9X_D3D_RV280_REFUSE_NONE);
+    CHECK(state.texture.chroma_key == 0x0000ff00ul);
+    CHECK(state.texture.chroma_mask == 0x00fffffful);
+    resolved.format = V9X_RV280_TEXFMT_XRGB8888;
+    CHECK(map(&draw, &resolved, 0ul, &state) == V9X_D3D_RV280_REFUSE_NONE);
+    CHECK(state.texture.chroma_mask == 0x00fffffful);
+    draw.color_key_enable = 0ul;
+    CHECK(map(&draw, &resolved, 0ul, &state) == V9X_D3D_RV280_REFUSE_NONE);
+    CHECK(state.texture.chroma_key_enable == 0ul);
 }
 
 /* Everything together, as a typical game draw, at 32 bpp. */

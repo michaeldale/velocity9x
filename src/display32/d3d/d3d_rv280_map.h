@@ -46,8 +46,10 @@ typedef struct v9x_d3d_rv280_texture {
     v9x_u32 height;
     v9x_u32 pitch_bytes;
     v9x_u32 offset;
-    /* The surface has a source colour key (DDRAWISURF_HASCKEYSRCBLT). */
+    /* The surface has a source colour key (DDRAWISURF_HASCKEYSRCBLT), and
+     * its low value in the surface's pixel format. */
     int has_key;
+    v9x_u32 key;
 } V9X_D3D_RV280_TEXTURE;
 
 #define V9X_D3D_RV280_REFUSE_NONE            0ul
@@ -61,7 +63,9 @@ typedef struct v9x_d3d_rv280_texture {
 #define V9X_D3D_RV280_REFUSE_DEPTH_SURFACE   6ul  /* not Z16 */
 #define V9X_D3D_RV280_REFUSE_SHADE           7ul  /* neither flat nor
                                                      Gouraud */
-#define V9X_D3D_RV280_REFUSE_COLOR_KEY       8ul  /* not built yet */
+#define V9X_D3D_RV280_REFUSE_COLOR_KEY       8ul  /* no longer returned:
+                                                     keyed by the chroma
+                                                     key since 2026-11-30 */
 #define V9X_D3D_RV280_REFUSE_TEXTURE_FORMAT  9ul
 #define V9X_D3D_RV280_REFUSE_TEXTURE_SHAPE   10ul
 #define V9X_D3D_RV280_REFUSE_TEXTURE_OP      11ul /* DECALALPHA, ADD */
