@@ -397,6 +397,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_d3dmode.c',
         'tests\host\test_vsync.c',
         'tests\host\test_texfmt.c',
+        'tests\host\test_avivo_lut.c',
         'tests\host\test_vbe_crtc.c',
         'tests\host\test_d3d_raster.c',
         'tests\host\test_r3d_clip.c',

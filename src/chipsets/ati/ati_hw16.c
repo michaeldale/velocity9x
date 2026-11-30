@@ -85,44 +85,31 @@ extern const V9X_HW16_DEVICE v9x_ati_4c4e_device;
 extern const V9X_HW16_DEVICE v9x_ati_4c52_device;
 extern const V9X_HW16_DEVICE v9x_ati_4c53_device;
 
-/* ati_gamma16.c, in LEAFCODE: the Mach64 DAC write itself. */
+/* ati_gamma16.c, in LEAFCODE: which rows have a table writer, and the
+ * writes themselves. */
 extern unsigned short V9X_LEAF_FAR v9x_ati_load_gamma_leaf(
     volatile unsigned char *registers,
     unsigned long register_bytes,
-    const unsigned char *table);
+    const unsigned char *table,
+    const V9X_HW16_DEVICE *device);
+extern unsigned short V9X_LEAF_FAR v9x_ati_gamma_device_leaf(
+    const V9X_HW16_DEVICE *device);
 
 /*
- * A gamma ramp into the Mach64 DAC table. The ops table's hook is a near
- * pointer, so it points here and this calls the body far.
+ * The gamma hooks. The ops table's hooks are near pointers, so they point
+ * here and these call the bodies far.
  */
 static unsigned short v9x_ati_load_gamma(volatile unsigned char *registers,
                                          unsigned long register_bytes,
                                          const unsigned char *table)
 {
-    return v9x_ati_load_gamma_leaf(registers, register_bytes, table);
+    return v9x_ati_load_gamma_leaf(registers, register_bytes, table,
+                                   v9x_hw16_active_device());
 }
 
-/*
- * The rows whose DAC is the Mach64's DAC_REGS at 04C0h: the Rage IIC (the
- * Rage II class) and the Mobility-M (the Rage Pro class, which includes
- * the Rage XL the hook was measured on). Their aliases share the two
- * rows' engine descriptors, so the descriptor identifies the class. Every
- * other row with a register window has its palette elsewhere - the Rage
- * 128 and the Radeons at PALETTE_INDEX/DATA, Evergreen and GCN in the
- * display controller's DC_LUT - so the hook would write an unrelated
- * register there; those rows claim no gamma until each has its own table
- * writer.
- */
 static unsigned short v9x_ati_gamma_device(const V9X_HW16_DEVICE *device)
 {
-    /* The VT2, VT3 and VT4 have no descriptor at all. */
-    if (device->fill_engine_descriptor == 0) {
-        return 0u;
-    }
-    return device->fill_engine_descriptor ==
-               v9x_rage_mobility_device.fill_engine_descriptor ||
-           device->fill_engine_descriptor ==
-               v9x_rage_iic_device.fill_engine_descriptor;
+    return v9x_ati_gamma_device_leaf(device);
 }
 
 /* The GCN 1 rows - the Oland, its 6611 alias and the FirePro W4100, W7000
@@ -400,6 +387,6 @@ const V9X_HW16_OPS v9x_hw16 = {
      * ramp (docs\probe\a8u4i5-rage-xl-pal8-2026-10-14\run2-palread).
      */
     v9x_ati_load_gamma,
-    /* Only the Mach64-class rows have that DAC. */
+    /* The Mach64-class rows' DAC and the AVIVO rows' LUT (ati_gamma16.c). */
     v9x_ati_gamma_device
 };

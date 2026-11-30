@@ -516,21 +516,33 @@ unsigned short v9x_active_width = 0u;
 #include "../../src/chipsets/generic/vbe/vbe_hw16.c"
 #undef v9x_hw16
 
-/* ati_gamma16.c's register write, which ati_hw16.c's hook calls; the
- * tests below ask which rows claim gamma and never write a ramp. */
-unsigned short v9x_ati_load_gamma_leaf(volatile unsigned char *registers,
-                                       unsigned long register_bytes,
-                                       const unsigned char *table)
+/* runtime.asm's 32-bit register entries, which ati_gamma16.c's AVIVO
+ * writer calls: every write recorded, and LUT_SEL read back as a value
+ * with bit 0 and a neighbour set, so the test sees what is kept. */
+#define V9X_TEST_ENGINE_WRITES 300u
+#define V9X_TEST_LUT_SEL_READ  0x00000101ul
+static unsigned short v9x_test_engine_offsets[V9X_TEST_ENGINE_WRITES];
+static unsigned long v9x_test_engine_values[V9X_TEST_ENGINE_WRITES];
+static unsigned int v9x_test_engine_count = 0u;
+
+unsigned long V9xEngineRead(unsigned short offset)
 {
-    (void)registers;
-    (void)register_bytes;
-    (void)table;
-    return 0u;
+    return offset == 0x6108u ? V9X_TEST_LUT_SEL_READ : 0ul;
+}
+
+void V9xEngineWrite(unsigned short offset, unsigned long value)
+{
+    if (v9x_test_engine_count < V9X_TEST_ENGINE_WRITES) {
+        v9x_test_engine_offsets[v9x_test_engine_count] = offset;
+        v9x_test_engine_values[v9x_test_engine_count] = value;
+    }
+    ++v9x_test_engine_count;
 }
 
 #define v9x_hw16 v9x_hw16_ati
 #include "../../src/chipsets/ati/ati_hw16.c"
 #undef v9x_hw16
+#include "../../src/chipsets/ati/ati_gamma16.c"
 
 #define v9x_hw16 v9x_hw16_sis
 #include "../../src/chipsets/sis/sis_hw16.c"
@@ -754,9 +766,10 @@ static void test_pci_miss_strategies_are_exclusive(void)
  * scans out through. A family with load_gamma must say which devices those
  * are, and in the ati family only the Mach64-class rows (the Rage IIC and
  * the Mobility-M, and the aliases that share their descriptors) have the
- * DAC at 04C0h that its hook writes; the Rage 128, Evergreen and GCN rows
- * do not (docs\issues\2026-11-09-ati-gamma-hook-writes-mach64-dac-on-
- * evergreen.md).
+ * DAC at 04C0h that its hook writes, and the AVIVO rows (the X1300 and the
+ * RS690) the LUT its second writer loads; the Rage 128, R200, Evergreen and
+ * GCN rows do not (docs\issues\2026-11-09-ati-gamma-hook-writes-mach64-dac-
+ * on-evergreen.md).
  */
 static void test_gamma_only_where_the_hook_writes_the_dac(void)
 {
@@ -783,7 +796,8 @@ static void test_gamma_only_where_the_hook_writes_the_dac(void)
     HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_si_oland_6611_device) == 0u);
     HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_si_tahiti_w9000_device) == 0u);
     HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_vi_carrizo_device) == 0u);
-    HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_rs690_device) == 0u);
+    HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_rs690_device) != 0u);
+    HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_rv515_x1300_device) != 0u);
     HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_rv280_9250_device) == 0u);
 
     /* Every row that claims it names a register window to write through. */
@@ -795,14 +809,65 @@ static void test_gamma_only_where_the_hook_writes_the_dac(void)
             ++claimed;
         }
     }
-    /* The Rage IIC, the Mobility-M and their 27 aliases. */
-    HCHECK("ati", claimed == 29u);
+    /* The Rage IIC, the Mobility-M and their 27 aliases; the X1300 and
+     * the RS690. */
+    HCHECK("ati", claimed == 31u);
+}
+
+/*
+ * The AVIVO writer's register sequence, as Linux's avivo_crtc_load_lut:
+ * ten setup writes, 256 entries into DC_LUT_30_COLOR, then LUT_SEL with
+ * only bit 0 cleared. The Mach64 rows never reach it.
+ */
+static void test_avivo_gamma_writes_lut_a(void)
+{
+    static unsigned char registers[0x10000];
+    static unsigned char table[3][256];
+    unsigned int index;
+    unsigned int entries = 0u;
+
+    for (index = 0u; index < 256u; ++index) {
+        table[0][index] = (unsigned char)index;
+        table[1][index] = (unsigned char)(255u - index);
+        table[2][index] = 0x80u;
+    }
+
+    v9x_test_engine_count = 0u;
+    HCHECK("ati", v9x_ati_load_gamma_leaf(registers, sizeof(registers),
+                                          &table[0][0],
+                                          &v9x_rage_mobility_device) == 1u);
+    HCHECK("ati", v9x_test_engine_count == 0u);
+
+    v9x_test_engine_count = 0u;
+    HCHECK("ati", v9x_ati_load_gamma_leaf(registers, sizeof(registers),
+                                          &table[0][0],
+                                          &v9x_rv515_x1300_device) == 1u);
+    HCHECK("ati", v9x_test_engine_count == 267u);
+    if (v9x_test_engine_count != 267u) {
+        return;
+    }
+    HCHECK("ati", v9x_test_engine_offsets[0] == 0x64c0u);
+    HCHECK("ati", v9x_test_engine_values[4] == 0xfffful);
+    HCHECK("ati", v9x_test_engine_offsets[9] == 0x649cu);
+    HCHECK("ati", v9x_test_engine_values[9] == 0x3ful);
+    for (index = 10u; index < 266u; ++index) {
+        if (v9x_test_engine_offsets[index] == 0x6494u) {
+            ++entries;
+        }
+    }
+    HCHECK("ati", entries == 256u);
+    /* Entry 0: red 0, green FFh, blue 80h. */
+    HCHECK("ati", v9x_test_engine_values[10] == 0x000ffe02ul);
+    HCHECK("ati", v9x_test_engine_offsets[266] == 0x6108u);
+    HCHECK("ati", v9x_test_engine_values[266] == 0x00000100ul);
+    HCHECK("ati", registers[0x6488u] == 0u);
 }
 
 unsigned int v9x_run_hw16_mode_tests(void)
 {
     hw16_failures = 0u;
     test_gamma_only_where_the_hook_writes_the_dac();
+    test_avivo_gamma_writes_lut_a();
     test_mode_tables_match_manifests();
     test_device_lists_cover_every_manifest_id();
     test_mode_pitches_are_packed();
