@@ -1,4 +1,4 @@
-# The RIVA 128ZX's 80 ms present: an uncached frame buffer under CPU copies; write-combining takes it to 55 ms
+# The RIVA 128ZX's 80 ms present: an uncached frame buffer under CPU copies; write-combining takes it to 55 ms, the screen shadow takes scrolls from 190 to 15 ms
 
 Date: 2026-11-30
 Machine: M-7V636C (Pentium II 333, Intel 440LX, Windows 98, STB Velocity
@@ -55,14 +55,34 @@ The probes give the same verdicts as on 63d9fb18: V9XD32 `/bpp16` fails
 T21 and V9XGLIDP fails BlendHalf (both known), the rest pass, V9XFBCMP
 included.
 
+## The screen shadow at 16 bpp (8b94c5ce, boot 86)
+
+Reads stayed uncached and dominated, so the `nvidia` family took the
+screen shadow the `vbe` and `ati` families have: GDI draws into a copy
+in system memory and changes are copied out. The RIVA row asks for it
+with a new `screen_shadow` value, `V9X_HW16_SCREEN_SHADOW_16BPP`: at 8
+and 32 bpp its GDI draws on the engine, which would write past a shadow,
+so `ddi.c` leaves it off there. Installed the same way, boot 85 to 86,
+8 of 8 hashes; `V9XHW.INI` `ScreenShadow=on`.
+
+| Scroll (ms, run 1, BitBlt / ScrollDC) | Uncached | Write-combined | + shadow |
+|---|---:|---:|---:|
+| Up | 190 / 202 | 84 / 85 | 15.1 / 16.0 |
+| Down | 191 / 196 | 138 / 137 | 14.4 / 14.7 |
+| Left | 155 / 158 | 81 / 87 | 15.5 / 15.0 |
+| Right | 158 / 166 | 133 / 139 | 14.0 / 14.2 |
+
+Run 2 within 6 % (evidence). The backward-copy penalty is gone with it.
+The windowed present is unchanged at 56.0 / 56.6 ms: it copies from a
+back buffer in video memory, which is still read uncached. Probe
+verdicts are the same (T21 and BlendHalf known); V9XFBCMP, which
+compares what GDI reads with the frame buffer, passes with 0 differing
+pixels.
+
 ## What is left
 
-- Reads stay uncached, and now dominate: a present still costs 55 ms.
-- Copies that run backwards (content moving down or right) cost 60 %
-  more than forwards ones with write-combining, where they cost about the
-  same uncached. Not looked into.
-- The `ati` families answer slow frame-buffer reads with the screen
-  shadow (GDI draws into system memory, `shadow16.c`); whether the
-  `nvidia` family could take it at 16 bpp, where its GDI has no engine,
-  is not examined.
-- Nothing measured on the screen itself; the owner has not been asked.
+- The windowed present, 56 ms, bound by uncached reads of the video
+  memory back buffer.
+- Nothing seen on the screen itself; the owner has not been asked.
+- 8 and 32 bpp are unchanged by the shadow (off there by design), and
+  not re-measured.
