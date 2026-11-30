@@ -68,10 +68,26 @@ the ViRGE.
 a8d36029 (8 of 8 hashes): `KeyGone` 808080 / 8410, `T20Ok` FFFFh,
 V9XD32 PASS at both depths; all seven release probes exit 0.
 
+## Three more engines on main (deda3876), 2026-11-30
+
+`run-release-checks.ps1 -Machine riva128,g96,hd4000p2`, main's code
+(stamped `-dirty` only for the 0.52.0 S3 zip Defender removes from the
+worktree). Evidence: `sweep-deda3876/`.
+
+| Card | T20 key points (Red / Gone / Blue / White) | Reading |
+|---|---|---|
+| RIVA 128 (NV3), 16 bpp | 7C00 / 4210 / 001F / 7FFF, `T20Ok` FFF3h | keyed correctly; T20's key points are outside its verdict (no TRANSPARENCY), V9XD32's one failure is the known T21 |
+| 9500 GT (NV50), 16 and 32 bpp | all the grey quad, `T20Ok` F203h | the keyed draw is refused, so nothing is drawn over the grey: what 1.1.0 did, before 3a66085b; its one failure is the known T5 |
+| HD 4000 (Gen7), default / DDI 6 / DDI 5 | all the grey quad | the same refusal; V9XD32 passes at every level |
+
+So the fix gives the NV3 its key and returns the NV50 and Gen7 to their
+1.1.0 behaviour, where a keyed draw is refused rather than drawn
+unkeyed. Neither claims TRANSPARENCY.
+
 ## Not done
 
-- No other engine run with the fix. The same change reaches all eleven;
-  each keyed path should get its T20 or game check.
+- Not yet run with the fix: Evergreen, R6xx, VI, Mach64, MGA, Gen4, the
+  ViRGE, RV280.
 - Vico's RV280 test builds 2 and 3 (on `rv280-colour-key-issue`) test the
   old bit too, so on them a texture keyed through the hardware path reads
   as unkeyed; what that did to Croc is not known.

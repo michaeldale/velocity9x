@@ -1,0 +1,13 @@
+[+0:11] agent 0.20.1, boot 13, desktop True
+[+0:27] display card present: 10DE:0640
+[+2:01] staged 8 files; resetting
+[+3:36] reset: boot 13 -> 14
+[+4:04] installed: 8 of 8
+[+4:47] probes in place: sent 7 of 7
+[+5:18] V9XD32 default exit=1
+[+5:32] V9XD32 bpp16 exit=1
+[+6:10] V9XGLP.EXE exit=0
+[+6:19] V9XGLIDP.EXE exit=0
+[+6:24] V9XR3DP.EXE exit=0
+[+6:42] V9XWPRS.EXE exit=0
+[+6:52] V9XFBCMP.EXE exit=0
