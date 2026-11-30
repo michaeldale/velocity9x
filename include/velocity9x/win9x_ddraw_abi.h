@@ -1391,9 +1391,20 @@ typedef struct v9x_dd_surface_lcl {
     DWORD ddckCKSrcBltHigh;
 } V9X_DD_SURFACE_LCL;
 
-/* dwFlags bit set on that same measured LCL and on no other surface the
- * probe drew: the surface carries a source blit colour key. */
-#define V9X_DDRAWISURF_HASCKEYSRCBLT 0x00080000ul
+/*
+ * dwFlags bit for "the surface carries a source blit colour key"
+ * (DDRAWISURF_HASCKEYSRCBLT in DDK ddrawi.h).
+ *
+ * This was 00080000h, the bit measured on a keyed LCL (ea25f586) while the
+ * driver claimed no colour-key caps; that is DDRAWISURF_SW_CKEYSRCBLT, the
+ * key emulated in software. Once 3a66085b claimed DDCKEYCAPS_SRCBLT,
+ * DirectDraw stopped setting it and every engine that keys from the record
+ * saw no key: on the X1300 (M-5CAPM3, 2026-11-30) the same keyed texture's
+ * dwFlags read 00080800h on 804d0a17 and 00000800h on 3a66085b, the key
+ * drawn on the latter. 800h is set in both
+ * (docs\issues\2026-11-30-x1300-colour-key-lost-after-srcblt-caps.md).
+ */
+#define V9X_DDRAWISURF_HASCKEYSRCBLT 0x00000800ul
 
 /*
  * One node of a surface's attachment list - DDRAWI's ATTACHLIST (ddrawi.h),
