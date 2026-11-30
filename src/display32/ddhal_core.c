@@ -1458,6 +1458,28 @@ static int v9x_texture_layout_unpublished(const V9X_DDSURFACEDESC *desc)
     return v9x_texfmt_unpublished_32(&want, published, count) != 0ul;
 }
 
+/*
+ * A video-memory depth surface with a stencil the engine has no stencil
+ * for. Under a forced DDI 6 DirectDraw let V9XD32's T24 make a D24S8
+ * surface on the HD 4000, and the context then refused it, so Direct3D's
+ * CreateDevice failed with E_FAIL (M-P2BQPT, 2026-11-30,
+ * docs\decisions\2026-11-30-hd4000-m-p2bqpt-first-run.md). Refused here,
+ * the creation fails, as the default and DDI 5 paths already make it.
+ * Only stencil formats are judged: a plain depth format keeps the
+ * acceptance it had.
+ */
+static int v9x_depth_stencil_refused(const V9X_DDSURFACEDESC *desc)
+{
+    if (desc == 0 ||
+        (desc->ddsCaps.dwCaps & V9X_DDSCAPS_ZBUFFER) == 0ul ||
+        (desc->ddsCaps.dwCaps & V9X_DDSCAPS_SYSTEMMEMORY) != 0ul ||
+        (desc->dwFlags & V9X_DDSD_PIXELFORMAT) == 0ul ||
+        (desc->ddpfPixelFormat.dwFlags & V9X_DDPF_STENCILBUFFER) == 0ul) {
+        return 0;
+    }
+    return v9x_d3d_depth_format_bytes(&desc->ddpfPixelFormat) == 0ul;
+}
+
 DWORD __stdcall V9xHalCanCreateSurface(
     V9X_DDHAL_CANCREATESURFACEDATA *data)
 {
@@ -1467,7 +1489,8 @@ DWORD __stdcall V9xHalCanCreateSurface(
     DWORD result = V9X_DD_OK;
 
     v9x_trace_enter(V9X_TRACE_CANCREATESURFACE, caps);
-    if (v9x_texture_layout_unpublished(desc)) {
+    if (v9x_texture_layout_unpublished(desc) ||
+        v9x_depth_stencil_refused(desc)) {
         result = V9X_DDERR_INVALIDPIXELFORMAT;
     }
     if (data != 0) {

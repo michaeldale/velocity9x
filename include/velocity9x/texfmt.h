@@ -39,4 +39,28 @@ v9x_u32 v9x_texfmt_unpublished_32(const struct v9x_texfmt *want,
                                   const struct v9x_texfmt *published,
                                   v9x_u32 count);
 
+/*
+ * The depth cell, in bytes, an engine gives a depth surface of this pixel
+ * format; 0 when the engine does not take it. DirectDraw keeps the Z
+ * fields in the RGB slots: bits is the bit depth and red the stencil
+ * depth. depth_bits_per_pixel is the engine's own depth width (16 for
+ * every engine with depth), depth32_bits how many bits of a 32-bit cell
+ * hold depth (0 for none) and stencil_bits the stencil above them (0 for
+ * none).
+ *
+ *   - a format without DDPF_ZBUFFER, or at the engine's own width: that
+ *     width's cell;
+ *   - 32 bits on an engine with depth32_bits: 4;
+ *   - DDPF_STENCILBUFFER: 4 only at 32 bits with exactly the engine's
+ *     stencil_bits, else 0. An engine without stencil refuses it rather
+ *     than drawing the depth and dropping every stencil state;
+ *   - anything else: 0.
+ *
+ * Shared by the Direct3D context (d3d_core.c) and CanCreateSurface, which
+ * refuses a stencil depth surface the engine would refuse later.
+ */
+v9x_u32 v9x_texfmt_depth_cell(const struct v9x_texfmt *want,
+                              v9x_u32 depth_bits_per_pixel,
+                              v9x_u32 depth32_bits, v9x_u32 stencil_bits);
+
 #endif

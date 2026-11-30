@@ -827,6 +827,9 @@ const V9X_D3D_ENGINE_OPS *v9x_d3d_engine(void);
  * rule it enforces forbids chip *names* and a bare constant has none.
  */
 DWORD v9x_d3d_depth_bytes_per_pixel(const V9X_DD_SURFACE_LCL *surface);
+/* The same question for a depth surface not yet made, from the pixel
+ * format CanCreateSurface was given: 0 when the engine would refuse it. */
+DWORD v9x_d3d_depth_format_bytes(const V9X_DDPIXELFORMAT *format);
 
 /*
  * Engine-placed surfaces, in d3d_place.c, for an engine's create_surface and

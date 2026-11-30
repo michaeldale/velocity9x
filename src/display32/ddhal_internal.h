@@ -1114,6 +1114,9 @@ V9X_D3D_COLOR_KEY *v9x_d3d_color_key_find(const V9X_DD_SURFACE_LCL *surface);
 /* This depth surface's cell: 2, 4 for a 32-bit one the engine takes, 0
  * when the engine has none or does not take this one. */
 DWORD v9x_d3d_depth_bytes_per_pixel(const V9X_DD_SURFACE_LCL *surface);
+/* The same for a pixel format CanCreateSurface was given: 0 when the
+ * engine would refuse a depth surface made at it. */
+DWORD v9x_d3d_depth_format_bytes(const V9X_DDPIXELFORMAT *format);
 /* Non-zero when this depth surface is the engine's D24S8 cell: depth in
  * the low 24 bits, an 8-bit stencil in the top byte. */
 int v9x_d3d_depth_has_stencil(const V9X_DD_SURFACE_LCL *surface);
