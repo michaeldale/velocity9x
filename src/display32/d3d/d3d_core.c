@@ -32,6 +32,7 @@
 #include "r3d/r3d_validate.h"
 #include "velocity9x/r3d_abi.h"
 #include "velocity9x/blt_mask.h"
+#include "velocity9x/texfmt.h"
 /* V9X_PCI_DEVICE_TURKS_675D, for the Evergreen renderer name. */
 #include "velocity9x/ati_mach64.h"
 #include "velocity9x/nvidia.h"
@@ -634,38 +635,39 @@ const V9X_D3D_ENGINE_OPS *v9x_d3d_engine(void)
  * that carries no format of its own is taken as the engine's 16-bit one,
  * which is what every depth surface was before 32-bit ones existed. 32
  * bits is 4 bytes only on an engine with depth32_bits; any other size, or
- * 32 on an engine without, is 0, which refuses it.
+ * 32 on an engine without, is 0, which refuses it. A stencil format is the
+ * engine's 32-bit cell with its stencil and nothing else. The rule is
+ * v9x_texfmt_depth_cell (texfmt.h), host-tested; CanCreateSurface asks it
+ * too, through v9x_d3d_depth_format_bytes.
  */
+static DWORD v9x_d3d_depth_format_cell(const V9X_D3D_ENGINE_LIMITS *limits,
+                                       const V9X_DDPIXELFORMAT *format)
+{
+    struct v9x_texfmt want;
+
+    if (format == 0) {
+        return v9x_texfmt_depth_cell(0, limits->depth_bits_per_pixel,
+                                     limits->depth32_bits,
+                                     limits->stencil_bits);
+    }
+    want.flags = format->dwFlags;
+    want.bits = format->dwRGBBitCount;
+    want.red = format->dwRBitMask;
+    want.green = format->dwGBitMask;
+    want.blue = format->dwBBitMask;
+    want.alpha = format->dwRGBAlphaBitMask;
+    return v9x_texfmt_depth_cell(&want, limits->depth_bits_per_pixel,
+                                 limits->depth32_bits, limits->stencil_bits);
+}
+
 static DWORD v9x_d3d_depth_cell_bytes(const V9X_D3D_ENGINE_LIMITS *limits,
                                       const V9X_DD_SURFACE_LCL *surface)
 {
-    const V9X_DDPIXELFORMAT *format;
-
     if (surface == 0 || surface->lpGbl == 0 ||
         (surface->dwFlags & V9X_DDRAWISURF_HASPIXELFORMAT) == 0ul) {
-        return limits->depth_bits_per_pixel >> 3;
+        return v9x_d3d_depth_format_cell(limits, 0);
     }
-    format = &surface->lpGbl->ddpfSurface;
-    /* A stencil format is the engine's 32-bit cell with its stencil, and
-     * nothing else: an engine without one refuses it rather than drawing
-     * the depth and dropping every stencil state. */
-    if ((format->dwFlags & V9X_DDPF_ZBUFFER) != 0ul &&
-        (format->dwFlags & V9X_DDPF_STENCILBUFFER) != 0ul) {
-        if (format->dwRGBBitCount == 32ul && limits->depth32_bits != 0ul &&
-            limits->stencil_bits != 0ul &&
-            format->dwRBitMask == limits->stencil_bits) {
-            return 4ul;
-        }
-        return 0ul;
-    }
-    if ((format->dwFlags & V9X_DDPF_ZBUFFER) == 0ul ||
-        format->dwRGBBitCount == limits->depth_bits_per_pixel) {
-        return limits->depth_bits_per_pixel >> 3;
-    }
-    if (format->dwRGBBitCount == 32ul && limits->depth32_bits != 0ul) {
-        return 4ul;
-    }
-    return 0ul;
+    return v9x_d3d_depth_format_cell(limits, &surface->lpGbl->ddpfSurface);
 }
 
 static void v9x_d3d_context_stencil_defaults(V9X_D3D_CONTEXT *context);
@@ -711,6 +713,16 @@ DWORD v9x_d3d_depth_bytes_per_pixel(const V9X_DD_SURFACE_LCL *surface)
         return 0ul;
     }
     return v9x_d3d_depth_cell_bytes(ops->limits, surface);
+}
+
+DWORD v9x_d3d_depth_format_bytes(const V9X_DDPIXELFORMAT *format)
+{
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
+
+    if (ops == 0 || ops->limits == 0) {
+        return 0ul;
+    }
+    return v9x_d3d_depth_format_cell(ops->limits, format);
 }
 
 /* The fitted engine's depth32_bits: how many bits of a 32-bit depth cell
