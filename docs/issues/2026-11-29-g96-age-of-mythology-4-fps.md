@@ -114,13 +114,35 @@ host test written first and seen failing (NONE and ANISOTROPIC). It
 changes every engine's shader draws: on Haswell, ANISOTROPIC now
 magnifies linear instead of nearest.
 
+## The two branches, run (2026-11-29, recorded on `nv50-ps-mag-filter` d99ec07c)
+
+On M-KCC008 (the same machine after a Windows reinstall), 7 minutes of
+AoM's menu each: released 1.1.0 flips about 28.5 a second, not 4 (the 4
+above was the first, unfocused run); the shader MAGFILTER fold (1baef674)
+29.7, with `M64Policy13` falling from 281,549 to 0; `nvidia-push-ring`
+hangs AoM before its first flip, twice. The sea stayed flat grey-white
+with the fold. Neither branch is on main.
+
+## Main (deda3876), 2026-11-30
+
+[`m-kcc008-aom-main-2026-11-30/`](../probe/m-kcc008-aom-main-2026-11-30/):
+the menu with six fresh grabs (old grab files deleted first,
+`GrabWritten=6`). The sea is flat grey-white
+(`grab3-menu-sea.png`); `M64Policy13=24,835` (main has no fold);
+`D3dColorKeySets=2`, no keyed draws. `V9XPS.LOG`: 144 refused shader
+draws logged (all reason 13); cube maps created and sampled, mostly on
+stage 3 from three 256x256 cubes.
+
+So the refused draws are not the sea: with them all drawn (the fold) it
+is unchanged. The water is drawn, wrongly. Which pass draws it is not
+identified; the cube maps sampled on stage 3 are a candidate, not
+shown.
+
 ## To do
 
-- Pull `C:\V9XDIAG\V9XPS.LOG` from M-Z2T02D, then run AoM's menu on the
-  `nv50-ps-mag-filter` build: grab the sea, and read `M64Policy13`.
-- Run the `nvidia-push-ring` branch on AoM's menu and compare fps and
-  the polling share with this record.
-- Or batch across settle flushes: fewer batches, or no drain when the
-  next batch only needs the push area the GPU has already fetched.
+- Identify the water pass: a build that refuses cube-sampling draws on
+  this engine, run on the menu, shows whether the sea changes.
 - Take a reference grab of the AoM menu on the HD 2500 for the sea and
   the band.
+- The frame rate (28-30 fps on the menu) is no longer the complaint;
+  batching across settle flushes stays an idea, not a task.
