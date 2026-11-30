@@ -134,8 +134,7 @@ static v9x_status v9x_rv280_check_raster(
  * in *pp_cntl_extra. */
 static v9x_status v9x_rv280_add_target(
     const struct v9x_rv280_3d_target *target, int gouraud,
-    struct v9x_rv280_3d_list *list, v9x_u32 *pp_cntl_extra,
-    v9x_u32 misc_extra)
+    struct v9x_rv280_3d_list *list, v9x_u32 *pp_cntl_extra)
 {
     const struct v9x_rv280_3d_raster *raster;
     v9x_u32 format;
@@ -322,7 +321,7 @@ static v9x_status v9x_rv280_add_target(
                          raster->z_pitch_bytes / 2ul);
     }
     v9x_rv280_3d_add(list, V9X_RV280_RB3D_ZSTENCILCNTL, zstencil);
-    v9x_rv280_3d_add(list, V9X_RV280_PP_MISC, misc | misc_extra);
+    v9x_rv280_3d_add(list, V9X_RV280_PP_MISC, misc);
     v9x_rv280_3d_add(list, V9X_RV280_PP_FOG_COLOR, fog);
     v9x_rv280_3d_add(list, V9X_RV280_SE_VTX_FMT_0, vertex_format);
     /* With W in the vertex, X, Y and Z arrive divided and the W field holds
@@ -352,7 +351,7 @@ v9x_status v9x_rv280_build_3d_target(const struct v9x_rv280_3d_target *target,
     v9x_status status;
     v9x_u32 pp_extra;
 
-    status = v9x_rv280_add_target(target, gouraud, list, &pp_extra, 0ul);
+    status = v9x_rv280_add_target(target, gouraud, list, &pp_extra);
     if (status != V9X_STATUS_OK) {
         return status;
     }
@@ -484,24 +483,9 @@ v9x_status v9x_rv280_build_3d_textured_target(
         return V9X_STATUS_INVALID_ARGUMENT;
     }
 
-    /* A source colour key by the texture unit's chroma key: TXFORMAT's
-     * enable, PP_MISC's function passing a texel unequal to the key, and
-     * the key and compare mask (rv280_3d.h; unmeasured on an R200). */
-    if (texture->chroma_key_enable != 0ul) {
-        format |= V9X_RV280_TXFORMAT_CHROMA_KEY;
-    }
-    status = v9x_rv280_add_target(target, gouraud, list, &pp_extra,
-                                  texture->chroma_key_enable != 0ul
-                                      ? V9X_RV280_PP_CHROMA_FUNC_NEQUAL
-                                      : 0ul);
+    status = v9x_rv280_add_target(target, gouraud, list, &pp_extra);
     if (status != V9X_STATUS_OK) {
         return status;
-    }
-    if (texture->chroma_key_enable != 0ul) {
-        v9x_rv280_3d_add(list, V9X_RV280_CLR_CMP_CLR_3D,
-                         texture->chroma_key & texture->chroma_mask);
-        v9x_rv280_3d_add(list, V9X_RV280_CLR_CMP_MASK_3D,
-                         texture->chroma_mask);
     }
     filter = (texture->linear ? V9X_RV280_TXFILTER_LINEAR : 0ul) |
              (texture->clamp ? V9X_RV280_TXFILTER_CLAMP_LAST : 0ul);

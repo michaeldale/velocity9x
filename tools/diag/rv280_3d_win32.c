@@ -761,9 +761,6 @@ static int rs_draw_textured(const char *name, DWORD linear, DWORD combine,
     texture.height = TEX_HEIGHT;
     texture.linear = linear;
     texture.clamp = linear;
-    texture.chroma_key_enable = 0ul;
-    texture.chroma_key = 0ul;
-    texture.chroma_mask = 0ul;
     /* Top-left, top-right, bottom-left; top-right, bottom-right,
      * bottom-left. */
     for (index = 0; index < 6; ++index) {
@@ -1882,9 +1879,6 @@ static void rs_perspective_test(void)
     texture.height = TEX_HEIGHT;
     texture.linear = 0ul;
     texture.clamp = 1ul;
-    texture.chroma_key_enable = 0ul;
-    texture.chroma_key = 0ul;
-    texture.chroma_mask = 0ul;
     left_side.w_bits = rs_ratio_bits(1l, 1l);
     left_side.colour = ARGB_RED;
     left_side.specular = 0u;

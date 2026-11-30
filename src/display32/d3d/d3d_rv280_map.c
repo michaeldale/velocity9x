@@ -128,25 +128,136 @@ static int v9x_d3d_rv280_combine(v9x_u32 op, int has_alpha,
     return 0;
 }
 
-/* The colour bits of a texel in the texture's format: RGB565 all 16,
- * ARGB1555 the low 15, ARGB4444 the low 12, 32-bit layouts the low 24. */
-#define V9X_D3D_RV280_KEY_MASK_565  0x0000fffful
-#define V9X_D3D_RV280_KEY_MASK_1555 0x00007ffful
-#define V9X_D3D_RV280_KEY_MASK_4444 0x00000ffful
-#define V9X_D3D_RV280_KEY_MASK_8888 0x00fffffful
+/* Each format's colour bits, which a key match compares, and its alpha. */
+#define V9X_D3D_RV280_COLOUR_1555 0x00007ffful
+#define V9X_D3D_RV280_ALPHA_1555  0x00008000ul
+#define V9X_D3D_RV280_COLOUR_4444 0x00000ffful
+#define V9X_D3D_RV280_COLOUR_8888 0x00fffffful
+#define V9X_D3D_RV280_ALPHA_8888  0xff000000ul
+#define V9X_D3D_RV280_TEXEL_565   0x0000fffful
 
-static v9x_u32 v9x_d3d_rv280_key_mask(const V9X_D3D_RV280_TEXTURE *resolved)
+/* An RGB565 texel's colour as ARGB1555, alpha clear: red 15:11 to 14:10,
+ * green's top five bits (10:6) to 9:5, blue in place. */
+static v9x_u32 v9x_d3d_rv280_565_colour(v9x_u32 texel)
 {
-    if (resolved->bytes_per_pixel == 4ul) {
-        return V9X_D3D_RV280_KEY_MASK_8888;
+    return ((texel & 0xf800ul) >> 1) | ((texel >> 1) & 0x03e0ul) |
+           (texel & 0x001ful);
+}
+
+v9x_u32 v9x_d3d_rv280_key_texel(v9x_u32 pass, v9x_u32 key, v9x_u32 texel)
+{
+    switch (pass) {
+    case V9X_D3D_RV280_KEY_PASS_1555:
+        return ((texel ^ key) & V9X_D3D_RV280_COLOUR_1555) == 0ul
+                   ? texel & V9X_D3D_RV280_COLOUR_1555
+                   : texel;
+    case V9X_D3D_RV280_KEY_PASS_4444:
+        return ((texel ^ key) & V9X_D3D_RV280_COLOUR_4444) == 0ul
+                   ? texel & V9X_D3D_RV280_COLOUR_4444
+                   : texel;
+    case V9X_D3D_RV280_KEY_PASS_8888:
+        return ((texel ^ key) & V9X_D3D_RV280_COLOUR_8888) == 0ul
+                   ? texel & V9X_D3D_RV280_COLOUR_8888
+                   : texel;
+    case V9X_D3D_RV280_KEY_PASS_XRGB:
+        return ((texel ^ key) & V9X_D3D_RV280_COLOUR_8888) == 0ul
+                   ? texel & V9X_D3D_RV280_COLOUR_8888
+                   : texel | V9X_D3D_RV280_ALPHA_8888;
+    case V9X_D3D_RV280_KEY_PASS_565:
+        /* All 16 bits compared, before green's low bit is lost. */
+        return ((texel ^ key) & V9X_D3D_RV280_TEXEL_565) == 0ul
+                   ? v9x_d3d_rv280_565_colour(texel)
+                   : v9x_d3d_rv280_565_colour(texel) |
+                         V9X_D3D_RV280_ALPHA_1555;
+    case V9X_D3D_RV280_KEY_PASS_565_AGAIN:
+        return ((texel ^ v9x_d3d_rv280_565_colour(key)) &
+                V9X_D3D_RV280_COLOUR_1555) == 0ul
+                   ? texel & V9X_D3D_RV280_COLOUR_1555
+                   : texel | V9X_D3D_RV280_ALPHA_1555;
     }
-    if (resolved->format == V9X_RV280_TEXFMT_ARGB1555) {
-        return V9X_D3D_RV280_KEY_MASK_1555;
+    return texel;
+}
+
+/* Whether the application's own alpha test already fails alpha 0, so a
+ * keyed texel is discarded by it unchanged: GREATER at any reference,
+ * GREATEREQUAL and EQUAL above 0, NOTEQUAL and LESS at 0, NEVER. */
+static int v9x_d3d_rv280_test_fails_zero(v9x_u32 func, v9x_u32 ref)
+{
+    switch (func) {
+    case V9X_R3D_CMP_NEVER:
+    case V9X_R3D_CMP_GREATER:
+        return 1;
+    case V9X_R3D_CMP_GREATEREQUAL:
+    case V9X_R3D_CMP_EQUAL:
+        return ref != 0ul;
+    case V9X_R3D_CMP_NOTEQUAL:
+    case V9X_R3D_CMP_LESS:
+        return ref == 0ul;
     }
-    if (resolved->format == V9X_RV280_TEXFMT_ARGB4444) {
-        return V9X_D3D_RV280_KEY_MASK_4444;
+    return 0;
+}
+
+/*
+ * A keyed draw by the alpha test (d3d_rv280_map.h): the pass to run, the
+ * format to sample, and the test. MODULATE on a texture that had no alpha
+ * multiplies alpha, so the vertex's alpha survives where the texel's is 1
+ * and a keyed texel's 0 reaches the test. A stage selecting the vertex's
+ * alpha would hide the texel's, and an application test that passes
+ * alpha 0 cannot also key: both refused.
+ */
+static v9x_u32 v9x_d3d_rv280_map_key(const V9X_R3D_DRAW *draw,
+                                     const V9X_D3D_RV280_TEXTURE *resolved,
+                                     V9X_D3D_RV280_STATE *state,
+                                     int *had_alpha)
+{
+    v9x_u32 record;
+    v9x_u32 code;
+    int from_565;
+
+    if (resolved->key_record == V9X_D3D_RV280_KEY_RECORD_FULL ||
+        draw->texture.alpha_diffuse != 0ul) {
+        return V9X_D3D_RV280_REFUSE_COLOR_KEY;
     }
-    return V9X_D3D_RV280_KEY_MASK_565;
+    if (state->raster.alpha_test_enable != 0ul) {
+        if (!v9x_d3d_rv280_test_fails_zero(
+                draw->alpha_func,
+                draw->alpha_ref & V9X_D3D_RV280_ALPHA_REF_MASK)) {
+            return V9X_D3D_RV280_REFUSE_COLOR_KEY;
+        }
+    } else {
+        (void)v9x_d3d_rv280_compare(V9X_R3D_CMP_GREATER, &code);
+        state->raster.alpha_test_enable = 1ul;
+        state->raster.alpha_func = code;
+        state->raster.alpha_ref = 0ul;
+    }
+
+    record = V9X_D3D_RV280_KEY_RECORD(resolved->key);
+    from_565 = resolved->bytes_per_pixel == 2ul &&
+               resolved->format == V9X_RV280_TEXFMT_DEFAULT;
+    if (from_565) {
+        state->key_pass = resolved->key_record == 0ul
+                              ? V9X_D3D_RV280_KEY_PASS_565
+                              : V9X_D3D_RV280_KEY_PASS_565_AGAIN;
+        state->texture.format = V9X_RV280_TEXFMT_ARGB1555;
+        *had_alpha = 0;
+    } else if (resolved->format == V9X_RV280_TEXFMT_XRGB8888) {
+        state->key_pass = V9X_D3D_RV280_KEY_PASS_XRGB;
+        state->texture.format = V9X_RV280_TEXFMT_DEFAULT;
+        *had_alpha = 0;
+    } else if (resolved->format == V9X_RV280_TEXFMT_ARGB1555) {
+        state->key_pass = V9X_D3D_RV280_KEY_PASS_1555;
+    } else if (resolved->format == V9X_RV280_TEXFMT_ARGB4444) {
+        state->key_pass = V9X_D3D_RV280_KEY_PASS_4444;
+    } else {
+        state->key_pass = V9X_D3D_RV280_KEY_PASS_8888;
+    }
+    if (resolved->key_record == record) {
+        state->key_pass = V9X_D3D_RV280_KEY_PASS_NONE;
+    }
+    state->key_draw = 1ul;
+    state->key = resolved->key;
+    state->key_record = record;
+    return V9X_D3D_RV280_REFUSE_NONE;
 }
 
 /* A power of two from 1 to the builder's 2048. */
@@ -166,6 +277,8 @@ static v9x_u32 v9x_d3d_rv280_map_texture(const V9X_R3D_DRAW *draw,
     const V9X_R3D_TEXTURE *sampler = &draw->texture;
     v9x_u32 min_linear;
     v9x_u32 mag_linear;
+    v9x_u32 reason;
+    int had_alpha;
 
     if (resolved == 0 ||
         (resolved->bytes_per_pixel != 2ul &&
@@ -176,15 +289,22 @@ static v9x_u32 v9x_d3d_rv280_map_texture(const V9X_R3D_DRAW *draw,
         !v9x_d3d_rv280_texture_side(resolved->height)) {
         return V9X_D3D_RV280_REFUSE_TEXTURE_SHAPE;
     }
-    /* A source colour key by the texture unit's chroma key. Direct3D keys
-     * on colour alone, so the compare mask keeps only the format's colour
-     * bits and a texel's alpha cannot stop a match. Enabled with no key on
-     * the texture, it means nothing. Unmeasured on an R200 (rv280_3d.h). */
+    /* The format sampled: the texture's own, or ARGB1555 for RGB565 texels
+     * a key pass has converted, keyed or not. A colour key enabled with no
+     * key on the texture means nothing. */
+    state->texture.format = resolved->format;
+    had_alpha = resolved->has_alpha;
+    if (resolved->bytes_per_pixel == 2ul &&
+        resolved->format == V9X_RV280_TEXFMT_DEFAULT &&
+        resolved->key_record != 0ul &&
+        resolved->key_record != V9X_D3D_RV280_KEY_RECORD_FULL) {
+        state->texture.format = V9X_RV280_TEXFMT_ARGB1555;
+    }
     if (draw->color_key_enable != 0ul && resolved->has_key) {
-        state->texture.chroma_key_enable = 1ul;
-        state->texture.chroma_mask = v9x_d3d_rv280_key_mask(resolved);
-        state->texture.chroma_key = resolved->key &
-                                    state->texture.chroma_mask;
+        reason = v9x_d3d_rv280_map_key(draw, resolved, state, &had_alpha);
+        if (reason != V9X_D3D_RV280_REFUSE_NONE) {
+            return reason;
+        }
     }
     /* The cylindrical WRAPU/WRAPV states have no chip function. */
     if (sampler->wrap_u != 0ul || sampler->wrap_v != 0ul) {
@@ -206,9 +326,16 @@ static v9x_u32 v9x_d3d_rv280_map_texture(const V9X_R3D_DRAW *draw,
         min_linear != mag_linear) {
         return V9X_D3D_RV280_REFUSE_TEXTURE_FILTER;
     }
-    if (!v9x_d3d_rv280_combine(sampler->op, resolved->has_alpha,
+    if (!v9x_d3d_rv280_combine(sampler->op, had_alpha,
                                sampler->alpha_diffuse, &state->combine)) {
         return V9X_D3D_RV280_REFUSE_TEXTURE_OP;
+    }
+    /* Keyed, a texture that had no alpha: MODULATE multiplies alpha, the
+     * texel's 1 keeping the vertex's and a keyed texel's 0 reaching the
+     * test (v9x_d3d_rv280_map_key). */
+    if (state->key_draw != 0ul && !had_alpha &&
+        sampler->op == V9X_R3D_TEXOP_MODULATE) {
+        state->combine = V9X_RV280_COMBINE_MODULATE;
     }
 
     state->textured = 1ul;
@@ -218,7 +345,6 @@ static v9x_u32 v9x_d3d_rv280_map_texture(const V9X_R3D_DRAW *draw,
     state->texture.offset = vram_base + resolved->offset;
     state->texture.pitch_bytes = resolved->pitch_bytes;
     state->texture.bytes_per_pixel = resolved->bytes_per_pixel;
-    state->texture.format = resolved->format;
     state->texture.width = resolved->width;
     state->texture.height = resolved->height;
     state->texture.linear = min_linear;

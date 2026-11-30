@@ -278,38 +278,6 @@ static void test_textured(void)
     texture.height = 16ul;
     texture.linear = 0ul;
     texture.clamp = 0ul;
-    texture.chroma_key_enable = 0ul;
-    texture.chroma_key = 0ul;
-    texture.chroma_mask = 0ul;
-
-    /* The chroma key: TXFORMAT's CHROMA_KEY_ENABLE (bit 29), PP_MISC's
-     * CHROMA_FUNC NEQUAL (2 at bit 16) with KEY_NEAREST (bit 18 clear),
-     * and the key and its compare mask in CLR_CMP_CLR_3D and
-     * CLR_CMP_MASK_3D (r200_reg.h 43-48 and 919; radeon_reg.h 204, 213).
-     * Without it the bit is clear, the function bits are 0, and neither
-     * compare register is written. */
-    list.count = 0u;
-    CHECK(v9x_rv280_build_3d_textured_target(&target, 0, &texture,
-                                             V9X_RV280_COMBINE_DECAL,
-                                             &list) == V9X_STATUS_OK);
-    CHECK((list_value(&list, V9X_RV280_PP_TXFORMAT_0) & 0x20000000ul) == 0ul);
-    CHECK((list_value(&list, V9X_RV280_PP_MISC) & 0x00070000ul) == 0ul);
-    CHECK(list_value(&list, V9X_RV280_CLR_CMP_CLR_3D) == 0xdeadbeeful);
-    CHECK(list_value(&list, V9X_RV280_CLR_CMP_MASK_3D) == 0xdeadbeeful);
-    texture.chroma_key_enable = 1ul;
-    texture.chroma_key = 0x0000f81ful;
-    texture.chroma_mask = 0x0000fffful;
-    list.count = 0u;
-    CHECK(v9x_rv280_build_3d_textured_target(&target, 0, &texture,
-                                             V9X_RV280_COMBINE_DECAL,
-                                             &list) == V9X_STATUS_OK);
-    CHECK(list_value(&list, V9X_RV280_PP_TXFORMAT_0) == 0x20004504ul);
-    CHECK(list_value(&list, V9X_RV280_PP_MISC) == 0x00020700ul);
-    CHECK(list_value(&list, V9X_RV280_CLR_CMP_CLR_3D) == 0x0000f81ful);
-    CHECK(list_value(&list, V9X_RV280_CLR_CMP_MASK_3D) == 0x0000fffful);
-    texture.chroma_key_enable = 0ul;
-    texture.chroma_key = 0ul;
-    texture.chroma_mask = 0ul;
 
     /* ARGB1555 and ARGB4444 with their alpha, XRGB8888 without; a format
      * whose texel size disagrees is refused. */
@@ -540,28 +508,11 @@ static void test_raster(void)
     texture.height = 16ul;
     texture.linear = 0ul;
     texture.clamp = 0ul;
-    texture.chroma_key_enable = 0ul;
-    texture.chroma_key = 0ul;
-    texture.chroma_mask = 0ul;
     CHECK(v9x_rv280_build_3d_textured_target(&target, 0, &texture,
                                              V9X_RV280_COMBINE_DECAL,
                                              &list) == V9X_STATUS_OK);
     CHECK(list_value(&list, V9X_RV280_PP_CNTL) == 0x00801010ul);
     CHECK(list_value(&list, V9X_RV280_SE_VTX_FMT_0) == 0x00000801ul);
-    /* The chroma key beside the alpha test: PP_MISC keeps the reference
-     * and function and gains the chroma function. */
-    {
-        v9x_u32 misc = list_value(&list, V9X_RV280_PP_MISC);
-
-        texture.chroma_key_enable = 1ul;
-        texture.chroma_mask = 0x0000fffful;
-        CHECK(v9x_rv280_build_3d_textured_target(&target, 0, &texture,
-                                                 V9X_RV280_COMBINE_DECAL,
-                                                 &list) == V9X_STATUS_OK);
-        CHECK(list_value(&list, V9X_RV280_PP_MISC) == (misc | 0x00020000ul));
-        texture.chroma_key_enable = 0ul;
-        texture.chroma_mask = 0ul;
-    }
 
     /* Z with no write, blending alone. */
     raster.z_write = 0ul;

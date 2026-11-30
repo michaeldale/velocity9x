@@ -50,7 +50,45 @@ typedef struct v9x_d3d_rv280_texture {
      * its low value in the surface's pixel format. */
     int has_key;
     v9x_u32 key;
+    /* What the key pass last left in the texels (V9X_D3D_RV280_KEY_RECORD
+     * of the key it keyed them for), 0 for texels as the application wrote
+     * them, or V9X_D3D_RV280_KEY_RECORD_FULL when no record could be kept.
+     * d3d_rv280.c keeps it per surface and clears it on Unlock, a Blt into
+     * the surface and TextureSwap (ddhal_internal.h, V9X_D3D_ALPHA_MASK). */
+    v9x_u32 key_record;
 } V9X_D3D_RV280_TEXTURE;
+
+/*
+ * Source colour keys by the alpha test, not the texture unit's chroma key:
+ * no source names the R200's key colour register, and the guess (the
+ * R100's CLR_CMP_CLR_3D) hung vico's PC in Croc (docs\issues\2026-11-30-
+ * rv280-colour-keyed-draws-refused.md). Before a keyed draw the texels are
+ * rewritten so that those matching the key in their colour bits have
+ * alpha 0, and the draw adds an alpha test passing alpha above 0. The
+ * ViRGE keys the same way (d3d_virge.c). Per pass:
+ *   ARGB1555, ARGB4444, ARGB8888: a matching texel's alpha is cleared;
+ *     others keep theirs.
+ *   XRGB8888: a matching texel gets alpha 00h, others FFh; sampled as
+ *     ARGB8888.
+ *   RGB565: no alpha bit, so the texels are converted in place to ARGB1555
+ *     (green loses its low bit), alpha 0 where the 565 texel equals the
+ *     key; the texture is sampled as ARGB1555 from then on, keyed or not,
+ *     until the application writes it again. 565_AGAIN re-keys texels
+ *     already converted, for a changed key.
+ */
+#define V9X_D3D_RV280_KEY_PASS_NONE       0ul
+#define V9X_D3D_RV280_KEY_PASS_1555       1ul
+#define V9X_D3D_RV280_KEY_PASS_4444       2ul
+#define V9X_D3D_RV280_KEY_PASS_8888       3ul
+#define V9X_D3D_RV280_KEY_PASS_XRGB       4ul
+#define V9X_D3D_RV280_KEY_PASS_565        5ul
+#define V9X_D3D_RV280_KEY_PASS_565_AGAIN  6ul
+
+#define V9X_D3D_RV280_KEY_RECORD(key) (0x80000000ul | ((key) & 0x00fffffful))
+#define V9X_D3D_RV280_KEY_RECORD_FULL 0x7ffffffful
+
+/* One texel after a key pass: 16-bit texels in the low half. */
+v9x_u32 v9x_d3d_rv280_key_texel(v9x_u32 pass, v9x_u32 key, v9x_u32 texel);
 
 #define V9X_D3D_RV280_REFUSE_NONE            0ul
 #define V9X_D3D_RV280_REFUSE_TARGET          1ul  /* not RGB565/XRGB8888 */
@@ -63,9 +101,9 @@ typedef struct v9x_d3d_rv280_texture {
 #define V9X_D3D_RV280_REFUSE_DEPTH_SURFACE   6ul  /* not Z16 */
 #define V9X_D3D_RV280_REFUSE_SHADE           7ul  /* neither flat nor
                                                      Gouraud */
-#define V9X_D3D_RV280_REFUSE_COLOR_KEY       8ul  /* no longer returned:
-                                                     keyed by the chroma
-                                                     key since 2026-11-30 */
+#define V9X_D3D_RV280_REFUSE_COLOR_KEY       8ul  /* a key the alpha test
+                                                     cannot express, or no
+                                                     record to keep */
 #define V9X_D3D_RV280_REFUSE_TEXTURE_FORMAT  9ul
 #define V9X_D3D_RV280_REFUSE_TEXTURE_SHAPE   10ul
 #define V9X_D3D_RV280_REFUSE_TEXTURE_OP      11ul /* DECALALPHA, ADD */
@@ -84,6 +122,14 @@ typedef struct v9x_d3d_rv280_state {
     v9x_u32 textured;
     v9x_u32 gouraud;
     v9x_u32 layout;
+    /* A keyed draw: key_draw is non-zero; key_pass is the rewrite to run
+     * over level 0 before it (NONE when the texels are already keyed for
+     * this key), with key the texture's key and key_record what to keep
+     * for the surface afterwards. */
+    v9x_u32 key_draw;
+    v9x_u32 key_pass;
+    v9x_u32 key;
+    v9x_u32 key_record;
 } V9X_D3D_RV280_STATE;
 
 /*
