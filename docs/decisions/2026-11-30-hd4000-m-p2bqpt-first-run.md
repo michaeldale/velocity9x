@@ -2,7 +2,8 @@
 
 Date: 2026-11-30
 
-Status: measured. A new remote-help tester, M-P2BQPT (computer
+Status: measured; the T24 refusal fixed in 2664cb32 and measured here
+and on the netbook. A new remote-help tester, M-P2BQPT (computer
 W9QI69A1, owner Roman), offered in chat on 2026-11-29. Desktop Ivy Bridge
 HD 4000 `8086:0162`, Windows 98 SE, agent hot-updated 0.19.0 -> 0.20.1 by
 the runner. The owner had already installed released 1.1.0 `intel-gma`;
@@ -68,7 +69,36 @@ is set, and that list has no stencil format here). It was not traced.
 
 Every engine without stencil (everything but Gen3) should show the same
 T24 failure under `/ddi6` on main; only the netbook ran T24 before this.
-Two ways out, neither taken here: have T24 skip when the device's Z
-formats (EnumZBufferFormats) list no stencil format, or have the HAL
-refuse the stencil Z surface at creation, as the default path already
-does, rather than at device creation.
+Two ways out: have T24 skip when the device's Z formats
+(EnumZBufferFormats) list no stencil format, or have the HAL refuse the
+stencil Z surface at creation, as the default path already does, rather
+than at device creation. The second was taken: an application looks for
+the refusal where the surface is made.
+
+## Fix: CanCreateSurface refuses it (2664cb32)
+
+CanCreateSurface now returns DDERR_INVALIDPIXELFORMAT for a video-memory
+Z surface whose format has DDPF_STENCILBUFFER when the engine's depth
+rule gives it no cell. Plain depth formats are not judged. The rule
+moved, unchanged, from `d3d_core.c` to `v9x_texfmt_depth_cell`
+(`src/common/texfmt.c`), with host tests for Gen3, Ivy Bridge and the
+ViRGE seen failing against a stub first. `d3d_core.c` gained one
+external, `v9x_d3d_depth_format_bytes`.
+
+Run by the release runner on 2664cb32 (clean, probes rebuilt), both
+machines installed 8 of 8 and came back from `reset`; evidence in
+`fix-2664cb32/`:
+
+| Machine | T24 /ddi6 | V9XD32 runs | Other probes |
+|---|---|---|---|
+| HD 4000, boot 10 | Z create 0x88760091, SKIPPED-NO-D24S8 | default, /ddi6, /ddi5 PASS | all PASS, R3DP COMPLETE |
+| GMA 950 netbook, boot 384 | PASS, all four regions | /ddi6, /ddi5 PASS | all PASS, R3DP COMPLETE |
+
+The netbook's default V9XGLP run chose a format without stencil
+(`Stencil SKIPPED-NO-STENCIL`, the runner's "new" line); `/format:3`,
+which makes the ICD's D24S8 surface through the changed CanCreateSurface,
+gives `StencilResult=PASS` with 8 stencil bits
+(`fix-2664cb32/gma950/glp-format3-V9XGLP.INI`).
+
+Not run: the other families' engines without stencil. They share the
+rule and the CanCreateSurface path; no hardware of theirs was booted.
