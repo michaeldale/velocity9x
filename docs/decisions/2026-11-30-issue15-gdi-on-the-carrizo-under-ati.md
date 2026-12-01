@@ -1,4 +1,4 @@
-# Issue 15's GDI slowdown, measured where we can: the Carrizo under 1.1.0 ati scrolls in 1.4-2.9 ms, with nothing to compare it against yet
+# Issue 15's GDI slowdown, measured where we can: the Carrizo scrolls alike under 1.1.0 ati and vbe, so the slowdown does not reproduce here
 
 Date: 2026-11-30
 Machine: M-XP7053 (HP, AMD GX-420GI, Radeon R7E `1002:9874`, Carrizo,
@@ -52,14 +52,39 @@ run is back at the 0.90 ms the Carrizo recorded from 0.56.0 to 0.60.0.
 So the 32 bpp figure is not evidence of a slow present by itself; it was
 not repeated.
 
+## The same machine under 1.1.0 `vbe` (boots 139-140)
+
+The released 1.1.0 `vbe` DRV/VXD/HAL and the rest were staged by WININIT
+over the `ati` set (`run-release-checks.ps1 -Machine carrizo-vbe`,
+`PackageDir` the unpacked release zip). The machine did not come back
+from the `reset` (fourth time); someone restarted it about five hours
+later. Boot 140: `V9XDISP.DRV` hashes as the `vbe` package's,
+`ScreenShadow=on`, `GdiAcceleration=none`, 1024x768x16. Evidence:
+[`vbe-1.1.0/`](../probe/issue15-carrizo-ati-1.1.0-2026-11-30/vbe-1.1.0/).
+
+| 1024x768, two runs each | `ati` 1.1.0 | `vbe` 1.1.0 |
+|---|---:|---:|
+| Scroll at 16 bpp, per call (µs) | 1,383-1,704 | 1,367-1,721 |
+| Scroll at 32 bpp | 2,689-3,118 | 2,680-3,050 |
+| Windowed present at 16 bpp, DirectDraw / OpenGL (µs) | 899 / 974 | 53,195 / 53,964 |
+| Windowed present at 32 bpp | 3,969 / 750 (one run, spiky) | 106,458 / 107,567 |
+
+Scrolling is the same under both packages to within the run-to-run
+spread, direction by direction: on this machine `ati` does not make GDI
+slower. Presents are 50-100 times faster under `ati`, whose engine does
+the copy; `vbe` reads the back buffer from video memory on the CPU.
+
+The `ati` set was put back afterwards (`-Machine carrizo-ati110`, boot
+141 to 142, 8 of 8 hashes): V9XD32 `/bpp16`, V9XGLP, V9XGLIDP, V9XWPRS
+(0.83 / 0.98 ms) and V9XFBCMP pass; V9XR3DP fails to negotiate (newer
+probe) ([`ati-restored/`](../probe/issue15-carrizo-ati-1.1.0-2026-11-30/ati-restored/)).
+
 ## What this settles, and what it does not
 
 - On this `ati` machine scrolling is steady and symmetric, at
   1.4-1.7 ms (16 bpp) and 2.7-2.9 ms (32 bpp) per 800x584 copy.
-- Whether `ati` is slower than `vbe` is still unmeasured: that needs the
-  same tool under both packages on one machine. On the Carrizo that
-  means a `vbe` install and a restart, and this machine failed to come
-  back from `reset` three times on 2026-11-28 and 2026-11-30.
+- Measured since (above): on the Carrizo, `ati` and `vbe` scroll alike.
+  Issue 15's slowdown does not reproduce on GFX8 with this tool.
 - The W9000's own symptoms (flicker, trails) may be SI-specific and are
   not reproduced here.
 

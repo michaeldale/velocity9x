@@ -1,0 +1,9 @@
+BltUpUs=1626
+BltDownUs=1372
+BltLeftUs=1655
+BltRightUs=1378
+ScrollDCUpUs=1685
+ScrollDCDownUs=1405
+ScrollDCLeftUs=1721
+ScrollDCRightUs=1390
+Done=1
