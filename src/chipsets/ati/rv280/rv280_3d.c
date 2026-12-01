@@ -454,6 +454,22 @@ v9x_status v9x_rv280_build_3d_textured_target(
         cblend = V9X_RV280_TXCBLEND_TEXEL;
         ablend = V9X_RV280_TXABLEND_DIFFUSE;
         break;
+    case V9X_RV280_COMBINE_DECAL_ALPHA:
+        cblend = V9X_RV280_TXCBLEND_DECAL_ALPHA;
+        ablend = V9X_RV280_TXABLEND_DIFFUSE;
+        break;
+    case V9X_RV280_COMBINE_DECAL_ALPHA_KEYED:
+        cblend = V9X_RV280_TXCBLEND_DECAL_ALPHA;
+        ablend = V9X_RV280_TXABLEND_MODULATE;
+        break;
+    case V9X_RV280_COMBINE_ADD:
+        cblend = V9X_RV280_TXCBLEND_ADD;
+        ablend = V9X_RV280_TXABLEND_DIFFUSE;
+        break;
+    case V9X_RV280_COMBINE_ADD_KEYED:
+        cblend = V9X_RV280_TXCBLEND_ADD;
+        ablend = V9X_RV280_TXABLEND_MODULATE;
+        break;
     default:
         return V9X_STATUS_UNSUPPORTED;
     }

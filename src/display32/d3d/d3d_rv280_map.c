@@ -104,7 +104,9 @@ static int v9x_d3d_rv280_filter(v9x_u32 filter, v9x_u32 *linear)
  * vertex's otherwise. MODULATEALPHA multiplies both. With alpha_diffuse (a
  * DX6+ stage whose alpha selects the vertex's, r3d.h), MODULATE and DECAL
  * take the vertex's alpha even from a texture that has its own. DECALALPHA
- * and ADD are not built.
+ * (the texel over the vertex colour by the texel's alpha) and ADD take the
+ * vertex's alpha, as DirectX 5 defines them; v9x_d3d_rv280_map_texture
+ * gives a keyed draw their keyed forms.
  */
 static int v9x_d3d_rv280_combine(v9x_u32 op, int has_alpha,
                                  v9x_u32 alpha_diffuse, v9x_u32 *combine)
@@ -123,6 +125,12 @@ static int v9x_d3d_rv280_combine(v9x_u32 op, int has_alpha,
         return 1;
     case V9X_R3D_TEXOP_MODULATEALPHA:
         *combine = V9X_RV280_COMBINE_MODULATE;
+        return 1;
+    case V9X_R3D_TEXOP_DECALALPHA:
+        *combine = V9X_RV280_COMBINE_DECAL_ALPHA;
+        return 1;
+    case V9X_R3D_TEXOP_ADD:
+        *combine = V9X_RV280_COMBINE_ADD;
         return 1;
     }
     return 0;
@@ -336,6 +344,17 @@ static v9x_u32 v9x_d3d_rv280_map_texture(const V9X_R3D_DRAW *draw,
     if (state->key_draw != 0ul && !had_alpha &&
         sampler->op == V9X_R3D_TEXOP_MODULATE) {
         state->combine = V9X_RV280_COMBINE_MODULATE;
+    }
+    /* Keyed, DECALALPHA and ADD: their alpha is the vertex's, which would
+     * hide a keyed texel's 0 from the test, so it is multiplied by the
+     * texel's, 1 everywhere else on a texture the key pass made (Croc's
+     * title logo, vico's 9200 SE, 2026-12-01). */
+    if (state->key_draw != 0ul) {
+        if (state->combine == V9X_RV280_COMBINE_DECAL_ALPHA) {
+            state->combine = V9X_RV280_COMBINE_DECAL_ALPHA_KEYED;
+        } else if (state->combine == V9X_RV280_COMBINE_ADD) {
+            state->combine = V9X_RV280_COMBINE_ADD_KEYED;
+        }
     }
 
     state->textured = 1ul;

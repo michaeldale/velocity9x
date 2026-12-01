@@ -359,12 +359,16 @@ static void test_texture(void)
     CHECK(map(&draw, &resolved, 0ul, &state) == V9X_D3D_RV280_REFUSE_NONE);
     CHECK(state.combine == V9X_RV280_COMBINE_MODULATE);
     CHECK(builds(&state));
+    /* DECALALPHA and ADD, the vertex's alpha (Croc's title logo on vico's
+     * 9200 SE, 2026-12-01: 21,589 draws refused for them once keyed). */
     draw.texture.op = V9X_R3D_TEXOP_DECALALPHA;
-    CHECK(map(&draw, &resolved, 0ul, &state) ==
-          V9X_D3D_RV280_REFUSE_TEXTURE_OP);
+    CHECK(map(&draw, &resolved, 0ul, &state) == V9X_D3D_RV280_REFUSE_NONE);
+    CHECK(state.combine == V9X_RV280_COMBINE_DECAL_ALPHA);
+    CHECK(builds(&state));
     draw.texture.op = V9X_R3D_TEXOP_ADD;
-    CHECK(map(&draw, &resolved, 0ul, &state) ==
-          V9X_D3D_RV280_REFUSE_TEXTURE_OP);
+    CHECK(map(&draw, &resolved, 0ul, &state) == V9X_D3D_RV280_REFUSE_NONE);
+    CHECK(state.combine == V9X_RV280_COMBINE_ADD);
+    CHECK(builds(&state));
 
     /* ARGB1555 and ARGB4444 have alpha; XRGB8888 does not, so MODULATE
      * keeps the vertex's. The format reaches the builder. */
@@ -569,6 +573,18 @@ static void test_color_key(void)
     draw.texture.op = V9X_R3D_TEXOP_DECAL;
     CHECK(map(&draw, &resolved, 0ul, &state) == V9X_D3D_RV280_REFUSE_NONE);
     CHECK(state.combine == V9X_RV280_COMBINE_DECAL);
+    /* DECALALPHA and ADD take the vertex's, which would hide a keyed
+     * texel's 0: keyed, they multiply alpha instead. */
+    draw.texture.op = V9X_R3D_TEXOP_DECALALPHA;
+    CHECK(map(&draw, &resolved, 0ul, &state) == V9X_D3D_RV280_REFUSE_NONE);
+    CHECK(state.key_draw == 1ul);
+    CHECK(state.combine == V9X_RV280_COMBINE_DECAL_ALPHA_KEYED);
+    CHECK(builds(&state));
+    draw.texture.op = V9X_R3D_TEXOP_ADD;
+    CHECK(map(&draw, &resolved, 0ul, &state) == V9X_D3D_RV280_REFUSE_NONE);
+    CHECK(state.combine == V9X_RV280_COMBINE_ADD_KEYED);
+    CHECK(builds(&state));
+    draw.texture.op = V9X_R3D_TEXOP_DECAL;
     /* A stage selecting the vertex's alpha would not see the texel's. */
     draw.texture.alpha_diffuse = 1ul;
     CHECK(map(&draw, &resolved, 0ul, &state) ==
