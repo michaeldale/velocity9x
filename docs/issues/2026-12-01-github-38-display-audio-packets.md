@@ -149,7 +149,11 @@ Later the same day the write probe ran (Michael's go-ahead):
 [2026-12-02 enabled](../decisions/2026-12-02-cezanne-dp-audio-enabled.md).
 DP audio packets now flow at 48 kHz; the owner hears sound from the
 monitor for the first time, but noise that follows playback starting and
-stopping, not music. Under investigation.
+stopping, not music. WDMHDA's DMA was then sampled read-only: it runs at
+the right rate and its buffer holds clean music, so the fault is after
+the DMA. Posted to Drew and the reporter, with a read-only Linux register
+dump requested from the reporter:
+[comment](https://github.com/michaeldale/velocity9x/issues/38#issuecomment-7329983743).
 
 Drew's answer (1) means
 the first test under WDMHDA isolates the packet enable: if the tone
