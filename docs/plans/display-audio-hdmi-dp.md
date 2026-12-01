@@ -1,0 +1,172 @@
+# Display audio: audio packets and ELD on HDMI and DisplayPort
+
+Date: 2026-12-01
+
+Status: planned, nothing started. Record:
+[2026-12-01 GitHub 38](../issues/2026-12-01-github-38-display-audio-packets.md).
+Not in 1.0 or 1.1 scope until Michael says so.
+
+## Goal
+
+When a WDM HD Audio driver (WDMHDA, WINAUDIO) plays through a GPU's
+HDMI/DP audio function, sound reaches the monitor. The display driver's
+part: after each mode set, if the sink's EDID advertises audio, turn on
+audio packets on the active link and give the codec an ELD built from
+the EDID. The audio driver keeps the codec, streams and volume.
+
+Success is measured, not heard by ear: a tone played in Windows 98 shows
+up in a capture of the HDMI output (OBS on W9QI0DAD's HDMI, recorded to
+`Y:/MWD/videos/obs`, checked with `ffmpeg -af astats` or a spectrum).
+
+## Constraints
+
+- Layering as `src/common/mtrr.c`: EDID and ELD decoding, N/CTS and DTO
+  arithmetic are pure C with host tests; register writes live in the
+  family backend, called from `post_mode_set`.
+- No INI key or V9X3D verb gating it (no gated defaults on the dev
+  driver). The gate is the sink: EDID with a CEA-861 extension that
+  sets "basic audio" or carries Short Audio Descriptors. HDMI also
+  needs the HDMI vendor block; a DVI sink gets nothing, since data
+  islands on a DVI monitor can break the picture.
+- One fix per display-engine design across every chip that has it
+  (same design, same fix), but each generation measured before it ships.
+- Mode sets stay VBE 4F02h. If the VBIOS leaves HDMI in DVI signalling
+  and only a full encoder re-program fixes it, that is a decision for
+  Michael, not something to slip in.
+
+## Machines
+
+| Target | Machine | Audio function | Output to measure |
+| --- | --- | --- | --- |
+| Evergreen DCE4 (HD 5450 Cedar) | W9QI0DAD | 1002:AA68 | HDMI into OBS capture |
+| SI DCE6.4 (Oland 6611) | M-BXMFA8 (remote help) | to read | owner's monitor |
+| DCE6.1 (HD 7660D Trinity) | M-D7TFW4 | to read | owner's monitor |
+| DCE8.3 (Mullins), DCE11 (Carrizo) | M-JJN1ZZ, M-XP7053 | to read | unknown |
+| Intel HSW / IVB / SNB | 4570, M-P2BQPT, M-NZHWBR | to read | 4570 is VGA only |
+| DCN 2.1 Renoir/Cezanne | WDMHDA#104 reporter only | 1002:1637 | reporter's FO48U, DP |
+
+W9QI0DAD comes first: we own it, it is HDMI into a capture that records
+audio (to confirm in Phase 0), and DCE4's audio is the best documented
+(Linux `radeon/evergreen_hdmi.c`, `evergreen_audio`).
+
+## Phases
+
+### Phase 0: measure before writing (W9QI0DAD, read-only)
+
+1. Confirm OBS records the capture device's audio track. Play a known
+   tone from Windows 98 under ATI's own Catalyst driver if one installs
+   on this card; if Catalyst gets sound through, that is the control.
+2. Install WDMHDA (latest Drew release) on AA68 with the `ati` package.
+   Record its debug log, GET_PIN_SENSE and ELD if the debug build prints
+   them. Expect silence (hypothesis 1).
+3. Read-only register dump after a 4F02h mode set, under our driver:
+   DIG front/back-end mode (HDMI or DVI), `HDMI_CONTROL`, `AFMT_*`,
+   `HDMI_ACR_*`, infoframe control, `AZ_*` endpoint/pin registers,
+   DCCG audio DTO. A V9X probe in the existing style (the Oland/Trinity
+   read probes are the pattern). Then the same dump under Catalyst
+   playing sound, if (1) worked: the difference is the write list.
+4. Write `docs/decisions/2026-12-xx-cedar-hdmi-audio-registers.md` with
+   both dumps and which hypotheses they killed. Hypothesis 2 (DVI mode)
+   decides whether the rest of the plan is a register enable or an
+   encoder re-program.
+
+### Phase 1: EDID extension blocks
+
+The mini-VDD collects only block 0. Read the extension count (block 0
+byte 126) and the CEA-861 block through 4F15h with block number 1, at
+the same init point; keep it cached as block 0 is. Check the 98 DDK's
+4F15h limits and that VBIOSes on our cards answer block 1 (some return
+block 0 again: compare). DDC failure stays non-fatal.
+
+### Phase 2: pure logic, host-tested (`src/common/display_audio.c`)
+
+Failing tests first, from real EDIDs (W9QI0DAD's monitor, the OBS
+capture's EDID, the FO48U's if the reporter sends it):
+
+- CEA-861 parse: basic-audio bit, Short Audio Descriptors, speaker
+  allocation, HDMI VSDB present.
+- ELD v2 build (HD Audio spec 7.3.3.34): for chips whose codec takes
+  raw ELD bytes, and the per-format descriptor words AMD's `AZ_*`
+  registers take instead.
+- HDMI Audio Clock Regeneration N/CTS for 32/44.1/48 kHz from the pixel
+  clock (HDMI 1.4 table, then the general formula), and the DP Maud/Naud
+  and DCCG DTO arithmetic for the DCE generations.
+- The sink gate above as one function, so the backends cannot disagree.
+
+### Phase 3: Evergreen DCE4 backend (W9QI0DAD)
+
+In `cedar_hw16.c`'s `post_mode_set` (or a LEAFCODE helper if `_TEXT` is
+full): find the DIG driving the active CRTC, program ACR, the AVI and
+audio infoframes, AFMT audio source, the AZ endpoint (ELD/descriptors,
+connected and ELD-valid), and enable. Write the register list only from
+Phase 0's dump and Linux's `evergreen_hdmi.c`, citing both. Then the
+tone test through OBS at 640x480 and 1024x768, 16 and 32 bpp, and across
+a mode change and a DOS box return. Gates: `check-tree`, `build-host`,
+`run-checks`.
+
+### Phase 4: the other AMD display engines we drive
+
+Cayman/Trinity (DCE5/6.1), Oland (DCE6.4), Mullins (DCE8.3), Carrizo
+(DCE11). Register offsets differ per generation (Linux `dce6_afmt`,
+`dce_v8_0`, `dce_v11_0`); the logic module does not. Each one: a dump
+(Phase 0 step 3) and a sound check by the owner or by capture.
+
+### Phase 5: Intel Gen6/7/7.5
+
+HSW/IVB/SNB ELD and audio enable (`AUD_PIN_ELD_CP_VLD`, `AUD_CONFIG`,
+`*_AUD_EDID_DATA`, DIP enable for HDMI; transcoder HDMI vs DVI mode),
+from i915's `intel_audio.c`. Needs an HDMI or DP output into something
+that plays or records sound; the 4570 is on VGA today. Drew reported
+Intel HDMI audio once working on his laptop, so check first whether
+the VBIOS already leaves it on there.
+
+### Phase 6: Renoir/Cezanne (GitHub 38's machine, WDMHDA#104)
+
+We do not drive DCN at all; that machine runs `vbe`. Options, for
+Michael to choose after Phases 0-3 show what DCE needs:
+
+- a tier-0 `ati` row for the Renoir/Cezanne display ids whose only
+  native hook is `post_mode_set` audio enable on DP (DCN 2.1 DIG
+  stream encoder SDPs, AZ endpoint, DCCG audio DTO, from Linux
+  `dcn10_stream_encoder.c` / `dce_audio.c`), the way `ati_hw16.c` rows
+  name hardware so they can grow hooks; or
+- leave it and say so on the issue.
+
+No hardware here: every step would be a probe build the reporter runs,
+with a read-only dump first. Their link is DisplayPort, where audio
+should not need a re-train (hypothesis 2 is HDMI-only).
+
+NVIDIA GT218 (HDA via the NV50 display's SOR, needs the EVO channel we
+do not use) and anything older without an HDA function are out of
+scope.
+
+## Questions to send (Michael to post; drafts, not sent)
+
+To the WDMHDA#104 reporter:
+
+1. Which port on the mini PC and which input on the FO48U: DP to DP,
+   USB-C to DP, or HDMI?
+2. From Linux with sound playing: `cat /proc/asound/card*/eld#*`, and
+   the monitor's EDID (`/sys/class/drm/card*-*/edid`, as a file).
+3. The display's PCI id (`lspci -nn` line for the VGA device).
+
+To Drew:
+
+1. Does WDMHDA read GET_PIN_SENSE / ELD, and does it refuse or mute a
+   pin with presence or ELD-valid clear? If so, the display side must
+   set them before the audio driver opens a stream.
+2. Order at boot: is it fine that the ELD appears at our first mode
+   set, possibly after WDMHDA's StartDevice? Is unsolicited-response
+   (hot-plug) handling there, or should we expect him to re-read on
+   stream open?
+3. Whether ReBIOS could do the same at POST, which would also cover
+   DOS (SBEMU), where no Windows display driver runs.
+
+## Open risks
+
+- VBIOS leaves HDMI in DVI mode (hypothesis 2): may force an encoder
+  re-program, a much larger change.
+- Audio clocks (DCCG DTO) on chips where we have not brought up clock
+  control; Phase 0 shows whether the BIOS already set them.
+- A DOS box return or a mode change from another path that skips
+  `post_mode_set` would drop audio: list every mode-set path in Phase 3.
