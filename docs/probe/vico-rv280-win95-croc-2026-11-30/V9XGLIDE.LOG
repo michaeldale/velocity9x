@@ -1,0 +1,22 @@
+1 pid=FFE1883F t=891359 attach instance=00750000 version=1.2.0 V9XGLIDE build=b04984b1 time=2026-11-29 10:10:28 uptime-ms=891355 exe=C:\ARCHIVOS DE PROGRAMA\FOX\CROC\CROC.EXE
+2 pid=FFE1883F t=892348 stub first-call grSstQueryBoards
+3 pid=FFE1883F t=910822 detach: process exiting=1
+4 pid=FFE1883F t=910822 census detach swaps=0
+5 pid=FFE1883F t=910822 census   draws: drawn=0 refused=0 culled=0 skipped-textured=0
+6 pid=FFE1883F t=910822 census   draws: fog-dropped=0 cpu-copies=0 uploads=0 surface-hits=0 evictions=0
+7 pid=FFE1883F t=910822 census   draws: surfaces-lost=0
+8 pid=FFE1883F t=910822 census   sources: calls=0 refills=0 new=0
+9 pid=FFE1883F t=910822 census   cycles(Mc): frame=0 entry=0 prepare=0 upload=0 submit=0 swap=0 clear=0 batches=0
+10 pid=FFE1883F t=910822 census   batch ends: full=0 texture=0 state=0
+11 pid=FFE1883F t=910826 census   grSstQueryBoards calls=1 lines=0
+1 pid=FFE18193 t=932645 attach instance=00750000 version=1.2.0 V9XGLIDE build=b04984b1 time=2026-11-29 10:11:09 uptime-ms=932645 exe=C:\ARCHIVOS DE PROGRAMA\FOX\CROC\CROC.EXE
+2 pid=FFE18193 t=933510 stub first-call grSstQueryBoards
+3 pid=FFE18193 t=941204 detach: process exiting=1
+4 pid=FFE18193 t=941204 census detach swaps=0
+5 pid=FFE18193 t=941204 census   draws: drawn=0 refused=0 culled=0 skipped-textured=0
+6 pid=FFE18193 t=941204 census   draws: fog-dropped=0 cpu-copies=0 uploads=0 surface-hits=0 evictions=0
+7 pid=FFE18193 t=941204 census   draws: surfaces-lost=0
+8 pid=FFE18193 t=941204 census   sources: calls=0 refills=0 new=0
+9 pid=FFE18193 t=941204 census   cycles(Mc): frame=0 entry=0 prepare=0 upload=0 submit=0 swap=0 clear=0 batches=0
+10 pid=FFE18193 t=941204 census   batch ends: full=0 texture=0 state=0
+11 pid=FFE18193 t=941204 census   grSstQueryBoards calls=1 lines=0
