@@ -28,6 +28,8 @@
 # the record says so. RestartVerb = 'reboot' restarts after the install
 # through Windows instead of v9xctl's reset (CF9h), for a board that ignores
 # the reset (vico's PII on Windows 95: the job stayed pending, 2026-12-01).
+# ThreeDMarkDir names 3DMark 2000's folder where it is not MadOnion's
+# default (the Voodoo5's is under Program Files\FutureMark).
 [CmdletBinding()]
 param(
     [string]$MachineList = $env:V9X_RELEASE_MACHINES,
@@ -555,9 +557,13 @@ if ($Worker) {
 
             Save-Snapshot (Join-Path $grabDir 'snapshot-before.ini')
             $null = Invoke-Ctl exec ($traceArgs + @{ Arguments = '-grab:40x10' }) 150
+            # Where 3DMark 2000 is installed: MadOnion's own folder unless the
+            # entry names another (a later installer used FutureMark's).
+            $markDir = if ($entry.ThreeDMarkDir) { [string]$entry.ThreeDMarkDir }
+                       else { 'C:\Program Files\MadOnion.com\3DMark2000' }
             $null = Invoke-Ctl exec @{
-                Application = 'C:\Program Files\MadOnion.com\3DMark2000\3DMark2000.exe'
-                WorkingDirectory = 'C:\Program Files\MadOnion.com\3DMark2000'; Detach = $true
+                Application = "$markDir\3DMark2000.exe"
+                WorkingDirectory = $markDir; Detach = $true
             }
             # Every step is checked: on 2026-11-06 the start click was lost
             # (a 12 s delay inside the input sequence dropped the agent's
