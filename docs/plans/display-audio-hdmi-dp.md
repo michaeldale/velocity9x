@@ -147,6 +147,15 @@ endpoint 3, AUDIO_ENABLED, then `DP_SEC_CNTL`), owner listening; it waits
 for Michael's go-ahead. If it gives sound, that register list is the
 Phase 6 hook, and Phase 0 on the HD 5450 tests the same idea on DCE4.
 
+2026-12-02, later: the write probe ran (`V9XRNAE on`,
+[decision](../decisions/2026-12-02-cezanne-dp-audio-enabled.md)). Every
+write read back; the encoder now measures Maud for 48 kHz on the HBR
+link, mute status cleared, the endpoint reports audio enabled. The owner
+hears sound from the monitor for the first time, but noise, not music: a
+hum when playback starts that dies after seconds, a crack when it stops.
+Next: a WAV with the preferred device confirmed, and WDMHDA's stream
+position over time.
+
 NVIDIA GT218 (HDA via the NV50 display's SOR, needs the EVO channel we
 do not use) and anything older without an HDA function are out of
 scope.

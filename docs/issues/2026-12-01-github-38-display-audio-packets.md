@@ -145,6 +145,12 @@ audio-enabled and there is no ELD. Hypothesis 2 does not apply (DP SST).
 The next step there is a write probe that turns the DP audio packets on,
 with the owner listening; it waits for Michael's go-ahead.
 
+Later the same day the write probe ran (Michael's go-ahead):
+[2026-12-02 enabled](../decisions/2026-12-02-cezanne-dp-audio-enabled.md).
+DP audio packets now flow at 48 kHz; the owner hears sound from the
+monitor for the first time, but noise that follows playback starting and
+stopping, not music. Under investigation.
+
 Drew's answer (1) means
 the first test under WDMHDA isolates the packet enable: if the tone
 reaches the capture, the packets were the missing piece, whatever the

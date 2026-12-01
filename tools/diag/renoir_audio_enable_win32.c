@@ -1,0 +1,605 @@
+/*
+ * V9XRNAE.EXE: turn DisplayPort audio on (or off) on an AMD Renoir/Cezanne
+ * (DCN 2.1) running the vbe package.
+ *
+ * GitHub 38 / WDMHDA#104, docs\plans\display-audio-hdmi-dp.md Phase 6.
+ * docs\decisions\2026-12-02-cezanne-dp-audio-left-off.md measured M-VEYK4N
+ * with its DP link live on one stream encoder and everything on the audio
+ * side off. This is Linux's DP audio enable, step for step, for that one
+ * encoder and one audio endpoint, so that the HD Audio driver's samples
+ * reach the monitor. Usage:
+ *
+ *   V9XRNAE state        read only: which encoder drives DP, endpoint state
+ *   V9XRNAE on [n]       enable, audio endpoint n (0-5, default 3)
+ *   V9XRNAE off [n]      Linux's disable for the same registers
+ *
+ * Every write goes through RNAE.VXD, which refuses anything outside its
+ * register lists and reads each register back. Results go to
+ * C:\V9XDIAG\V9XRNAE.INI: the encoder chosen, and for every operation
+ * its register, value before and value after.
+ *
+ * Not done here, deliberately: no ELD, no audio descriptors (Linux's
+ * az_configure). WDMHDA reads neither (Drew, GitHub 38), so this isolates
+ * the packet enable. The DTO uses Linux's Renoir DP reference clock,
+ * 600 MHz with no spread (rn_clk_mgr.c dprefclk_khz, dprefclk_ss_percentage
+ * 0); not measured on this machine.
+ */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stddef.h>
+
+#include "velocity9x/diagpaths.h"
+
+#ifndef V9X_BUILD_ID
+#define V9X_BUILD_ID "local"
+#endif
+
+#define V9X_RNAE_PATH        V9X_DIAG_PATH("V9XRNAE.INI")
+#define V9X_RNAE_VXD         "\\\\.\\RNAE.VXD"
+#define V9X_RNAE_MAGIC       0x45414e52ul
+#define V9X_RNAE_RUN         1u
+#define V9X_RNAE_OP_MAX      48u
+#define V9X_RNAE_HEADER      8u
+#define V9X_PCI_ADDRESS      ((WORD)0x0cf8u)
+#define V9X_PCI_DATA         ((WORD)0x0cfcu)
+#define V9X_PCI_ENABLE       0x80000000ul
+#define V9X_PCI_BUSES        16ul
+#define V9X_PCI_DEVICES      32ul
+#define V9X_VENDOR_ATI       0x1002ul
+#define V9X_DEVICE_CEZANNE   0x1638ul
+
+#define V9X_ST_IDENTITY_MATCH 0x00000008ul
+#define V9X_ST_OPS_RUN        0x00000020ul
+
+/* Operation kinds, as RNAE.VXD. */
+#define V9X_OP_READ     0ul
+#define V9X_OP_RMW      1ul
+#define V9X_OP_IX_READ  2ul
+#define V9X_OP_IX_RMW   3ul
+
+/* Registers (Linux v6.12 dcn_2_1_0_offset.h plus renoir_ip_offset.h
+ * DCN_BASE, times four). Encoder registers are encoder 0's; encoder n is
+ * n * 400h on. */
+#define V9X_DCCG_AUDIO_DTO_SOURCE        0x005acul
+#define V9X_DCCG_AUDIO_DTO1_PHASE        0x005b8ul
+#define V9X_DCCG_AUDIO_DTO1_MODULE       0x005bcul
+#define V9X_AFMT_AUDIO_PACKET_CONTROL2   0x154f0ul
+#define V9X_AFMT_60958_0                 0x15580ul
+#define V9X_AFMT_AUDIO_PACKET_CONTROL    0x155a8ul
+#define V9X_AFMT_INFOFRAME_CONTROL0      0x155b0ul
+#define V9X_AFMT_AUDIO_SRC_CONTROL       0x155b4ul
+#define V9X_DIG_BE_CNTL                  0x155bcul
+#define V9X_DIG_BE_EN_CNTL               0x155c0ul
+#define V9X_AFMT_CNTL                    0x15698ul
+#define V9X_DP_VID_STREAM_CNTL           0x15730ul
+#define V9X_DP_SEC_CNTL                  0x157acul
+#define V9X_DP_SEC_AUD_N                 0x157c4ul
+#define V9X_DP_SEC_TIMESTAMP             0x157d4ul
+#define V9X_ENC_STRIDE                   0x400ul
+#define V9X_ENC_COUNT                    5ul
+#define V9X_EP_COUNT                     6ul
+#define V9X_IX_PIN_SENSE                 0x23ul
+#define V9X_IX_HOT_PLUG                  0x54ul
+
+/* Fields (dcn_2_1_0_sh_mask.h). */
+#define V9X_DTO_SEL_MASK                 0x00000030ul
+#define V9X_DTO_SEL_DTO1                 0x00000010ul
+#define V9X_DTO2_USE_512FBR              0x00100000ul
+#define V9X_CHANNEL_ENABLE_MASK          0x0000ff00ul
+#define V9X_LAYOUT_OVRD                  0x00000001ul
+#define V9X_OSF_OVRD                     0x10000000ul
+#define V9X_CS_CLOCK_ACCURACY_MASK       0x30000000ul
+#define V9X_AUDIO_SAMPLE_SEND            0x00000001ul
+#define V9X_60958_CS_UPDATE              0x04000000ul
+#define V9X_AUDIO_INFO_UPDATE            0x00000080ul
+#define V9X_DIG_MODE_MASK                0x00070000ul
+#define V9X_DIG_ENABLE                   0x00000001ul
+#define V9X_AFMT_AUDIO_CLOCK_EN          0x00000001ul
+#define V9X_VID_STREAM_ENABLE            0x00000001ul
+#define V9X_SEC_STREAM_ENABLE            0x00000001ul
+#define V9X_SEC_ASP_ENABLE               0x00000010ul
+#define V9X_SEC_ATP_ENABLE               0x00000100ul
+#define V9X_SEC_AIP_ENABLE               0x00001000ul
+#define V9X_SEC_ACM_ENABLE               0x00010000ul
+#define V9X_HOT_PLUG_CG_DISABLE          0x00000001ul
+#define V9X_HOT_PLUG_AUDIO_ENABLED       0x80000000ul
+
+/* DTO1 for DP (dce_audio.c get_azalia_clock_info_dp): phase 24 MHz and
+ * module the DP reference clock, both in 100 Hz units. */
+#define V9X_DTO1_PHASE                   240000ul
+#define V9X_DTO1_MODULE                  6000000ul
+
+/* DP_SEC_AUD_N default and the auto-calculated timestamp
+ * (dcn10_stream_encoder.c DP_SEC_AUD_N__DP_SEC_AUD_N__DEFAULT 0x8000,
+ * DP_SEC_TIMESTAMP_MODE__AUTO_CALC 1). */
+#define V9X_DP_SEC_AUD_N_DEFAULT         0x8000ul
+#define V9X_DP_SEC_TIMESTAMP_AUTO        1ul
+
+/* Channels for stereo: speakers_to_channels sets FL and FR, the
+ * channel-enable field's first two bits (assumed; the union's definition
+ * was not read). */
+#define V9X_CHANNELS_STEREO              0x00000300ul
+
+#define V9X_DEFAULT_ENDPOINT             3ul
+
+static DWORD v9x_inpd(WORD port);
+#pragma aux v9x_inpd = "in eax,dx" parm [dx] value [eax] modify exact [eax]
+static void v9x_outpd(WORD port, DWORD value);
+#pragma aux v9x_outpd = "out dx,eax" parm [dx] [eax] modify exact []
+
+struct v9x_rnae_op {
+    DWORD kind;
+    DWORD offset;
+    DWORD index;
+    DWORD keep;
+    DWORD set;
+};
+
+struct v9x_rnae_request {
+    DWORD config;
+    DWORD count;
+    struct v9x_rnae_op ops[V9X_RNAE_OP_MAX];
+};
+
+struct v9x_rnae_result {
+    DWORD magic;
+    DWORD status;
+    DWORD id;
+    DWORD bar5;
+    DWORD run;
+    DWORD codec_id;
+    DWORD cf8;
+    DWORD refused;
+    DWORD before[V9X_RNAE_OP_MAX];
+    DWORD after[V9X_RNAE_OP_MAX];
+};
+
+typedef char v9x_rnae_header_matches[
+    offsetof(struct v9x_rnae_result, before) ==
+    sizeof(DWORD) * V9X_RNAE_HEADER ? 1 : -1];
+
+static struct v9x_rnae_request v9x_request;
+static struct v9x_rnae_result v9x_result;
+static const char *v9x_labels[V9X_RNAE_OP_MAX];
+static DWORD v9x_batch;
+
+static DWORD v9x_config_read(DWORD device, DWORD offset)
+{
+    DWORD saved;
+    DWORD value;
+
+    saved = v9x_inpd(V9X_PCI_ADDRESS);
+    v9x_outpd(V9X_PCI_ADDRESS, device | (offset & 0xfcul));
+    value = v9x_inpd(V9X_PCI_DATA);
+    v9x_outpd(V9X_PCI_ADDRESS, saved);
+    return value;
+}
+
+static void v9x_hex(char *text, DWORD value, int digits)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    int index;
+
+    for (index = 0; index < digits; ++index) {
+        text[index] = hex[(value >> ((digits - 1 - index) * 4)) & 15ul];
+    }
+    text[digits] = '\0';
+}
+
+static void v9x_decimal(char *text, DWORD value)
+{
+    char digits[11];
+    int count;
+    int at;
+
+    count = 0;
+    do {
+        digits[count++] = (char)('0' + (int)(value % 10ul));
+        value /= 10ul;
+    } while (value != 0ul);
+    at = 0;
+    while (count != 0) {
+        text[at++] = digits[--count];
+    }
+    text[at] = '\0';
+}
+
+static void v9x_text(const char *section, const char *key, const char *value)
+{
+    WritePrivateProfileStringA(section, key, value, V9X_RNAE_PATH);
+}
+
+static void v9x_key(const char *section, const char *key, DWORD value)
+{
+    char text[12];
+
+    v9x_hex(text, value, 8);
+    v9x_text(section, key, text);
+}
+
+static void v9x_finish(UINT code)
+{
+    WritePrivateProfileStringA(0, 0, 0, V9X_RNAE_PATH);
+    ExitProcess(code);
+}
+
+static void v9x_begin(void)
+{
+    v9x_request.count = 0ul;
+}
+
+static void v9x_op(DWORD kind, DWORD offset, DWORD index, DWORD keep,
+                   DWORD set, const char *label)
+{
+    struct v9x_rnae_op *op;
+
+    op = &v9x_request.ops[v9x_request.count];
+    op->kind = kind;
+    op->offset = offset;
+    op->index = index;
+    op->keep = keep;
+    op->set = set;
+    v9x_labels[v9x_request.count] = label;
+    ++v9x_request.count;
+}
+
+static void v9x_read(DWORD offset, const char *label)
+{
+    v9x_op(V9X_OP_READ, offset, 0ul, 0xfffffffful, 0ul, label);
+}
+
+static void v9x_rmw(DWORD offset, DWORD keep, DWORD set, const char *label)
+{
+    v9x_op(V9X_OP_RMW, offset, 0ul, keep, set, label);
+}
+
+/* Runs the batch and writes it to [Batch<n>]: Op<i>=label, Before<i>,
+ * After<i>. Returns nonzero if every operation ran. */
+static int v9x_run(const char *name)
+{
+    HANDLE device;
+    DWORD returned;
+    DWORD index;
+    BOOL ok;
+    char section[16];
+    char key[16];
+
+    lstrcpyA(section, "Batch");
+    v9x_decimal(section + 5, v9x_batch++);
+    v9x_text(section, "Name", name);
+
+    device = CreateFileA(V9X_RNAE_VXD, 0, 0, 0, CREATE_NEW,
+                         FILE_FLAG_DELETE_ON_CLOSE, 0);
+    if (device == INVALID_HANDLE_VALUE) {
+        v9x_text(section, "Result", "VXD-LOAD-FAILED");
+        v9x_key(section, "LoadError", GetLastError());
+        return 0;
+    }
+    returned = 0ul;
+    ok = DeviceIoControl(device, V9X_RNAE_RUN, &v9x_request,
+                         sizeof(v9x_request), &v9x_result,
+                         sizeof(v9x_result), &returned, 0);
+    CloseHandle(device);
+    if (!ok || returned != sizeof(v9x_result) ||
+        v9x_result.magic != V9X_RNAE_MAGIC) {
+        v9x_text(section, "Result", "DIOC-FAILED");
+        v9x_key(section, "Returned", returned);
+        return 0;
+    }
+    v9x_key(section, "Status", v9x_result.status);
+    v9x_key(section, "CodecId", v9x_result.codec_id);
+    v9x_key(section, "Refused", v9x_result.refused);
+    for (index = 0ul; index < v9x_result.run; ++index) {
+        lstrcpyA(key, "Op");
+        v9x_decimal(key + 2, index);
+        v9x_text(section, key, v9x_labels[index]);
+        lstrcpyA(key, "Before");
+        v9x_decimal(key + 6, index);
+        v9x_key(section, key, v9x_result.before[index]);
+        lstrcpyA(key, "After");
+        v9x_decimal(key + 5, index);
+        v9x_key(section, key, v9x_result.after[index]);
+    }
+    if ((v9x_result.status & V9X_ST_OPS_RUN) == 0ul ||
+        v9x_result.run != v9x_request.count) {
+        v9x_text(section, "Result", "NOT-RUN");
+        return 0;
+    }
+    v9x_text(section, "Result", "RUN");
+    return 1;
+}
+
+/* The first 1002:1638 on buses 0-15; 0 if none. */
+static DWORD v9x_find_cezanne(void)
+{
+    DWORD bus;
+    DWORD slot;
+    DWORD config;
+    DWORD id;
+
+    for (bus = 0ul; bus < V9X_PCI_BUSES; ++bus) {
+        for (slot = 0ul; slot < V9X_PCI_DEVICES; ++slot) {
+            config = V9X_PCI_ENABLE | (bus << 16) | (slot << 11);
+            id = v9x_config_read(config, 0ul);
+            if ((id & 0xfffful) == V9X_VENDOR_ATI &&
+                (id >> 16) == V9X_DEVICE_CEZANNE) {
+                return config;
+            }
+        }
+    }
+    return 0ul;
+}
+
+/* Reads every encoder's back end and video stream and the endpoints'
+ * hot-plug and pin-sense registers. Returns the one encoder that is
+ * enabled, in DP mode (DIG_MODE 0) and streaming video, or V9X_ENC_COUNT
+ * if not exactly one is. */
+static DWORD v9x_find_encoder(void)
+{
+    static const char * const be_cntl[V9X_ENC_COUNT] = {
+        "DIG0_DIG_BE_CNTL", "DIG1_DIG_BE_CNTL", "DIG2_DIG_BE_CNTL",
+        "DIG3_DIG_BE_CNTL", "DIG4_DIG_BE_CNTL"
+    };
+    static const char * const be_en[V9X_ENC_COUNT] = {
+        "DIG0_DIG_BE_EN_CNTL", "DIG1_DIG_BE_EN_CNTL", "DIG2_DIG_BE_EN_CNTL",
+        "DIG3_DIG_BE_EN_CNTL", "DIG4_DIG_BE_EN_CNTL"
+    };
+    static const char * const vid[V9X_ENC_COUNT] = {
+        "DP0_DP_VID_STREAM_CNTL", "DP1_DP_VID_STREAM_CNTL",
+        "DP2_DP_VID_STREAM_CNTL", "DP3_DP_VID_STREAM_CNTL",
+        "DP4_DP_VID_STREAM_CNTL"
+    };
+    static const char * const sec[V9X_ENC_COUNT] = {
+        "DP0_DP_SEC_CNTL", "DP1_DP_SEC_CNTL", "DP2_DP_SEC_CNTL",
+        "DP3_DP_SEC_CNTL", "DP4_DP_SEC_CNTL"
+    };
+    static const char * const hot_plug[V9X_EP_COUNT] = {
+        "EP0_HOT_PLUG_CONTROL", "EP1_HOT_PLUG_CONTROL", "EP2_HOT_PLUG_CONTROL",
+        "EP3_HOT_PLUG_CONTROL", "EP4_HOT_PLUG_CONTROL", "EP5_HOT_PLUG_CONTROL"
+    };
+    DWORD encoder;
+    DWORD endpoint;
+    DWORD found;
+    DWORD matches;
+    DWORD base;
+    DWORD at;
+
+    v9x_begin();
+    for (encoder = 0ul; encoder < V9X_ENC_COUNT; ++encoder) {
+        base = encoder * V9X_ENC_STRIDE;
+        v9x_read(V9X_DIG_BE_CNTL + base, be_cntl[encoder]);
+        v9x_read(V9X_DIG_BE_EN_CNTL + base, be_en[encoder]);
+        v9x_read(V9X_DP_VID_STREAM_CNTL + base, vid[encoder]);
+        v9x_read(V9X_DP_SEC_CNTL + base, sec[encoder]);
+    }
+    for (endpoint = 0ul; endpoint < V9X_EP_COUNT; ++endpoint) {
+        v9x_op(V9X_OP_IX_READ, endpoint, V9X_IX_HOT_PLUG, 0xfffffffful, 0ul,
+               hot_plug[endpoint]);
+    }
+    v9x_read(V9X_DCCG_AUDIO_DTO_SOURCE, "DCCG_AUDIO_DTO_SOURCE");
+    v9x_read(V9X_DCCG_AUDIO_DTO1_PHASE, "DCCG_AUDIO_DTO1_PHASE");
+    v9x_read(V9X_DCCG_AUDIO_DTO1_MODULE, "DCCG_AUDIO_DTO1_MODULE");
+    if (!v9x_run("state")) {
+        return V9X_ENC_COUNT;
+    }
+
+    found = V9X_ENC_COUNT;
+    matches = 0ul;
+    for (encoder = 0ul; encoder < V9X_ENC_COUNT; ++encoder) {
+        at = encoder * 4ul;
+        if ((v9x_result.after[at + 1ul] & V9X_DIG_ENABLE) != 0ul &&
+            (v9x_result.after[at] & V9X_DIG_MODE_MASK) == 0ul &&
+            (v9x_result.after[at + 2ul] & V9X_VID_STREAM_ENABLE) != 0ul) {
+            found = encoder;
+            ++matches;
+        }
+    }
+    if (matches != 1ul) {
+        return V9X_ENC_COUNT;
+    }
+    return found;
+}
+
+/* Linux's DP audio enable for one stream: dce110_hwseq.c builds it as
+ * wall_dto_setup (DTO1 for DP), dp_audio_setup (enc1_se_audio_setup: the
+ * AFMT source and channels), az_enable, then enable_dio_audio_packet:
+ * enc1_se_dp_audio_enable (AFMT clock, enc1_se_setup_dp_audio,
+ * enc1_se_enable_dp_audio) and audio_mute_control(false). */
+static void v9x_build_on(DWORD encoder, DWORD endpoint)
+{
+    DWORD base;
+
+    base = encoder * V9X_ENC_STRIDE;
+    v9x_begin();
+
+    /* dce_aud_wall_dto_setup, DP: select DTO1 first, then module and
+     * phase, then 512 Fs. */
+    v9x_rmw(V9X_DCCG_AUDIO_DTO_SOURCE, ~V9X_DTO_SEL_MASK, V9X_DTO_SEL_DTO1,
+            "DTO_SOURCE DTO_SEL=1");
+    v9x_rmw(V9X_DCCG_AUDIO_DTO1_MODULE, 0ul, V9X_DTO1_MODULE,
+            "DTO1_MODULE=6000000");
+    v9x_rmw(V9X_DCCG_AUDIO_DTO1_PHASE, 0ul, V9X_DTO1_PHASE,
+            "DTO1_PHASE=240000");
+    v9x_rmw(V9X_DCCG_AUDIO_DTO_SOURCE, 0xfffffffful, V9X_DTO2_USE_512FBR,
+            "DTO_SOURCE USE_512FBR=1");
+
+    /* enc1_se_audio_setup: the endpoint feeding this encoder, and the
+     * channels. */
+    v9x_rmw(V9X_AFMT_AUDIO_SRC_CONTROL + base, 0ul, endpoint,
+            "AFMT_AUDIO_SRC_SELECT=endpoint");
+    v9x_rmw(V9X_AFMT_AUDIO_PACKET_CONTROL2 + base, ~V9X_CHANNEL_ENABLE_MASK,
+            V9X_CHANNELS_STEREO, "AFMT_AUDIO_CHANNEL_ENABLE=FL|FR");
+
+    /* dce_aud_az_enable: AUDIO_ENABLED with clock gating held off, then
+     * clock gating allowed again. */
+    v9x_op(V9X_OP_IX_RMW, endpoint, V9X_IX_HOT_PLUG,
+           ~(V9X_HOT_PLUG_CG_DISABLE | V9X_HOT_PLUG_AUDIO_ENABLED),
+           V9X_HOT_PLUG_CG_DISABLE | V9X_HOT_PLUG_AUDIO_ENABLED,
+           "HOT_PLUG AUDIO_ENABLED=1 CG_DISABLE=1");
+    v9x_op(V9X_OP_IX_RMW, endpoint, V9X_IX_HOT_PLUG,
+           ~V9X_HOT_PLUG_CG_DISABLE, 0ul, "HOT_PLUG CG_DISABLE=0");
+
+    /* enc1_se_enable_audio_clock(true). */
+    v9x_rmw(V9X_AFMT_CNTL + base, ~V9X_AFMT_AUDIO_CLOCK_EN,
+            V9X_AFMT_AUDIO_CLOCK_EN, "AFMT_AUDIO_CLOCK_EN=1");
+
+    /* enc1_se_setup_dp_audio. */
+    v9x_rmw(V9X_DP_SEC_AUD_N + base, 0ul, V9X_DP_SEC_AUD_N_DEFAULT,
+            "DP_SEC_AUD_N=8000");
+    v9x_rmw(V9X_DP_SEC_TIMESTAMP + base, 0ul, V9X_DP_SEC_TIMESTAMP_AUTO,
+            "DP_SEC_TIMESTAMP_MODE=auto");
+    v9x_rmw(V9X_AFMT_AUDIO_PACKET_CONTROL + base, ~V9X_60958_CS_UPDATE,
+            V9X_60958_CS_UPDATE, "AFMT_60958_CS_UPDATE=1");
+    v9x_rmw(V9X_AFMT_AUDIO_PACKET_CONTROL2 + base,
+            ~(V9X_LAYOUT_OVRD | V9X_OSF_OVRD), 0ul,
+            "AFMT_AUDIO_LAYOUT_OVRD=0 OSF_OVRD=0");
+    v9x_rmw(V9X_AFMT_INFOFRAME_CONTROL0 + base, ~V9X_AUDIO_INFO_UPDATE,
+            V9X_AUDIO_INFO_UPDATE, "AFMT_AUDIO_INFO_UPDATE=1");
+    v9x_rmw(V9X_AFMT_60958_0 + base, ~V9X_CS_CLOCK_ACCURACY_MASK, 0ul,
+            "AFMT_60958_CS_CLOCK_ACCURACY=0");
+
+    /* enc1_se_enable_dp_audio: ASP, then ATP and AIP, then the stream
+     * enable last. */
+    v9x_rmw(V9X_DP_SEC_CNTL + base, 0xfffffffful, V9X_SEC_ASP_ENABLE,
+            "DP_SEC_ASP_ENABLE=1");
+    v9x_rmw(V9X_DP_SEC_CNTL + base, 0xfffffffful,
+            V9X_SEC_ATP_ENABLE | V9X_SEC_AIP_ENABLE,
+            "DP_SEC_ATP_ENABLE=1 AIP_ENABLE=1");
+    v9x_rmw(V9X_DP_SEC_CNTL + base, 0xfffffffful, V9X_SEC_STREAM_ENABLE,
+            "DP_SEC_STREAM_ENABLE=1");
+
+    /* enc1_se_audio_mute_control(false). */
+    v9x_rmw(V9X_AFMT_AUDIO_PACKET_CONTROL + base, ~V9X_AUDIO_SAMPLE_SEND,
+            V9X_AUDIO_SAMPLE_SEND, "AFMT_AUDIO_SAMPLE_SEND=1");
+
+    v9x_op(V9X_OP_IX_READ, endpoint, V9X_IX_PIN_SENSE, 0xfffffffful, 0ul,
+           "PIN_SENSE");
+}
+
+/* The reverse: audio_mute_control(true), enc1_se_disable_dp_audio (the
+ * stream enable kept only if another packet type is still on: none was
+ * before), enc1_se_enable_audio_clock(false), dce_aud_az_disable. The DTO
+ * is left as set. */
+static void v9x_build_off(DWORD encoder, DWORD endpoint)
+{
+    DWORD base;
+
+    base = encoder * V9X_ENC_STRIDE;
+    v9x_begin();
+    v9x_rmw(V9X_AFMT_AUDIO_PACKET_CONTROL + base, ~V9X_AUDIO_SAMPLE_SEND,
+            0ul, "AFMT_AUDIO_SAMPLE_SEND=0");
+    v9x_rmw(V9X_DP_SEC_CNTL + base,
+            ~(V9X_SEC_ASP_ENABLE | V9X_SEC_ATP_ENABLE | V9X_SEC_AIP_ENABLE |
+              V9X_SEC_ACM_ENABLE | V9X_SEC_STREAM_ENABLE), 0ul,
+            "DP_SEC_CNTL audio and stream off");
+    v9x_rmw(V9X_AFMT_CNTL + base, ~V9X_AFMT_AUDIO_CLOCK_EN, 0ul,
+            "AFMT_AUDIO_CLOCK_EN=0");
+    v9x_op(V9X_OP_IX_RMW, endpoint, V9X_IX_HOT_PLUG, 0xfffffffful,
+           V9X_HOT_PLUG_CG_DISABLE, "HOT_PLUG CG_DISABLE=1");
+    v9x_op(V9X_OP_IX_RMW, endpoint, V9X_IX_HOT_PLUG,
+           ~V9X_HOT_PLUG_AUDIO_ENABLED, 0ul, "HOT_PLUG AUDIO_ENABLED=0");
+    v9x_op(V9X_OP_IX_RMW, endpoint, V9X_IX_HOT_PLUG,
+           ~V9X_HOT_PLUG_CG_DISABLE, 0ul, "HOT_PLUG CG_DISABLE=0");
+}
+
+/* Skips the program name and returns the first argument; the second, if
+ * any, through *rest. */
+static const char *v9x_args(const char **rest)
+{
+    const char *at;
+    int quoted;
+
+    at = GetCommandLineA();
+    quoted = 0;
+    while (*at != '\0' && (quoted || (*at != ' ' && *at != '\t'))) {
+        if (*at == '"') {
+            quoted = !quoted;
+        }
+        ++at;
+    }
+    while (*at == ' ' || *at == '\t') {
+        ++at;
+    }
+    *rest = at;
+    while (**rest != '\0' && **rest != ' ' && **rest != '\t') {
+        ++*rest;
+    }
+    while (**rest == ' ' || **rest == '\t') {
+        ++*rest;
+    }
+    return at;
+}
+
+static int v9x_word_is(const char *at, const char *word)
+{
+    while (*word != '\0') {
+        if ((*at | 0x20) != *word) {
+            return 0;
+        }
+        ++at;
+        ++word;
+    }
+    return *at == '\0' || *at == ' ' || *at == '\t';
+}
+
+void __stdcall V9xRenoirAudioEnableEntry(void)
+{
+    const char *mode;
+    const char *rest;
+    DWORD config;
+    DWORD encoder;
+    DWORD endpoint;
+    int on;
+    int off;
+
+    CreateDirectoryA(V9X_DIAG_DIR, 0);
+    DeleteFileA(V9X_RNAE_PATH);
+    v9x_text("Report", "Tool", "V9XRNAE");
+    v9x_text("Report", "Build", V9X_BUILD_ID);
+
+    mode = v9x_args(&rest);
+    on = v9x_word_is(mode, "on");
+    off = v9x_word_is(mode, "off");
+    if (!on && !off && !v9x_word_is(mode, "state")) {
+        v9x_text("Report", "Result", "USAGE: V9XRNAE state | on [0-5] | off [0-5]");
+        v9x_finish(3u);
+    }
+    v9x_text("Report", "Mode", on ? "on" : (off ? "off" : "state"));
+    endpoint = V9X_DEFAULT_ENDPOINT;
+    if (*rest >= '0' && *rest <= '5') {
+        endpoint = (DWORD)(*rest - '0');
+    }
+    v9x_key("Report", "Endpoint", endpoint);
+
+    config = v9x_find_cezanne();
+    if (config == 0ul) {
+        v9x_text("Report", "Result", "NO-CEZANNE");
+        v9x_finish(1u);
+    }
+    v9x_key("Report", "Config", config);
+    v9x_request.config = config;
+
+    encoder = v9x_find_encoder();
+    if (encoder == V9X_ENC_COUNT) {
+        v9x_text("Report", "Result", "NO-SINGLE-DP-ENCODER");
+        v9x_finish(2u);
+    }
+    v9x_key("Report", "Encoder", encoder);
+    if (!on && !off) {
+        v9x_text("Report", "Result", "COMPLETE");
+        v9x_finish(0u);
+    }
+
+    if (on) {
+        v9x_build_on(encoder, endpoint);
+    } else {
+        v9x_build_off(encoder, endpoint);
+    }
+    if (!v9x_run(on ? "on" : "off")) {
+        v9x_text("Report", "Result", "WRITE-BATCH-FAILED");
+        v9x_finish(4u);
+    }
+    (void)v9x_find_encoder();
+    v9x_text("Report", "Result", "COMPLETE");
+    v9x_finish(0u);
+}
