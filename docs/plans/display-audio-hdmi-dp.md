@@ -43,7 +43,7 @@ up in a capture of the HDMI output (OBS on W9QI0DAD's HDMI, recorded to
 | DCE6.1 (HD 7660D Trinity) | M-D7TFW4 | to read | owner's monitor |
 | DCE8.3 (Mullins), DCE11 (Carrizo) | M-JJN1ZZ, M-XP7053 | to read | unknown |
 | Intel HSW / IVB / SNB | 4570, M-P2BQPT, M-NZHWBR | to read | 4570 is VGA only |
-| DCN 2.1 Cezanne 1002:1638 | WDMHDA#104 reporter only | 1002:1637 | reporter's FO48U, DP to DP, pin 09 |
+| DCN 2.1 Cezanne 1002:1638 | M-VEYK4N (WDMHDA#104 reporter, remote help) | 1002:1637 | reporter's FO48U, DP to DP, pin 09 = endpoint 3, owner listens |
 
 W9QI0DAD comes first: we own it, it is HDMI into a capture that records
 audio (to confirm in Phase 0), and DCE4's audio is the best documented
@@ -136,6 +136,16 @@ Michael to choose after Phases 0-3 show what DCE needs:
 No hardware here: every step would be a probe build the reporter runs,
 with a read-only dump first. Their link is DisplayPort, where audio
 should not need a re-train (hypothesis 2 is HDMI-only).
+
+2026-12-02: the reporter's machine is on remote help (M-VEYK4N), and the
+read-only dump has run there (`V9XRNAU`,
+[decision](../decisions/2026-12-02-cezanne-dp-audio-left-off.md)): DIG3
+drives DP SST with video running; DP secondary data, DTO1, AUDIO_ENABLED
+and the ELD are all off. So Phase 6 now runs ahead of Phase 0 on real
+hardware. Next: a write probe (DTO1, `DP_SEC_AUD_N`, AFMT source to
+endpoint 3, AUDIO_ENABLED, then `DP_SEC_CNTL`), owner listening; it waits
+for Michael's go-ahead. If it gives sound, that register list is the
+Phase 6 hook, and Phase 0 on the HD 5450 tests the same idea on DCE4.
 
 NVIDIA GT218 (HDA via the NV50 display's SOR, needs the EVO channel we
 do not use) and anything older without an HDA function are out of

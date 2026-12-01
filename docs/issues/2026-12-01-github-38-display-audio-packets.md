@@ -134,7 +134,18 @@ arrives.
 ## Next
 
 The plan's Phase 0: measure one card we own (HD 5450 in W9QI0DAD, HDMI
-into the OBS capture) before writing anything. Drew's answer (1) means
+into the OBS capture) before writing anything.
+
+2026-12-02: the reporter's machine came online for remote help
+(M-VEYK4N) and a read-only DCN 2.1 dump ran there:
+[2026-12-02 decision](../decisions/2026-12-02-cezanne-dp-audio-left-off.md).
+Hypothesis 1 holds on it: the DP link and video run, but DP secondary
+data is off, the DP audio DTO is unprogrammed, no endpoint is
+audio-enabled and there is no ELD. Hypothesis 2 does not apply (DP SST).
+The next step there is a write probe that turns the DP audio packets on,
+with the owner listening; it waits for Michael's go-ahead.
+
+Drew's answer (1) means
 the first test under WDMHDA isolates the packet enable: if the tone
 reaches the capture, the packets were the missing piece, whatever the
 ELD says. Still owed from the reporter: the FO48U's EDID file.
