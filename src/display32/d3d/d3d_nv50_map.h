@@ -76,6 +76,10 @@ typedef struct v9x_d3d_nv50_texture {
 /* Not a refusal: one triangle dropped as past the guard band or not
  * finite (d3d_nv50.c), counted with the refusals. */
 #define V9X_D3D_NV50_DROP_GUARD             19ul
+/* A stencil-tested draw with no stencil in its Z buffer, or an op or
+ * function this does not know. Code 7 was free; the snapshot counts codes
+ * below 20 (M64Policy07). */
+#define V9X_D3D_NV50_REFUSE_STENCIL         7ul
 
 /*
  * Placement rules every surface the engine binds keeps: rows on 64 bytes
@@ -107,6 +111,11 @@ typedef struct v9x_d3d_nv50_shadow_view {
     /* Zero when the shadow holds the target but this draw has no Z
      * buffer of its own: it draws into the shadow, untested. */
     v9x_u32 with_zeta;
+    /* The application's cell: 2 for a 16-bit Z buffer (Z16, or Z24S8 on
+     * the G96, which has no Z16), 4 for D24X8 and D24S8 (Z24S8); zero is
+     * read as 2. stencil is nonzero for D24S8 alone. */
+    v9x_u32 cell_bytes;
+    v9x_u32 stencil;
 } V9X_D3D_NV50_SHADOW_VIEW;
 
 /* A tiled surface's row bytes and rows, as placed: rows of 64 bytes and
@@ -145,15 +154,24 @@ v9x_u32 v9x_d3d_nv50_map_unit(const V9X_R3D_TEXTURE *sampler,
                               v9x_u32 *tic, v9x_u32 *tsc);
 
 /*
- * A depth fill of [left, right) by [top, bottom) of the shadow view's Z
- * buffer at value (the 16-bit full scale), as a draw: two triangles at
- * the value, depth test ALWAYS with writes, every colour channel masked,
- * the shadow's colour as the target it does not write. Fills state and
- * six vertices; zero for a rectangle that is empty or past the buffer.
+ * A fill of [left, right) by [top, bottom) of the shadow view's Z buffer,
+ * as a draw: two triangles, depth test ALWAYS, every colour channel
+ * masked, the shadow's colour as the target it does not write. value is
+ * the cell as the HAL composes it: the 16-bit full scale for a 2-byte
+ * cell; for a 4-byte one the depth in the low 24 bits on their own full
+ * scale and a D24S8's stencil in the top byte. parts says what is
+ * written: FILL_DEPTH writes the depth (else depth writes are off), and
+ * FILL_STENCIL the stencil, by an ALWAYS test replacing all eight bits
+ * (only on a view with stencil). Fills state and six vertices; zero for
+ * no part, a stencil part without a stencil, or a rectangle that is empty
+ * or past the buffer.
  */
+#define V9X_D3D_NV50_FILL_DEPTH      1ul
+#define V9X_D3D_NV50_FILL_STENCIL    2ul
 int v9x_d3d_nv50_depth_fill_draw(const V9X_D3D_NV50_SHADOW_VIEW *shadow,
                                  v9x_u32 left, v9x_u32 top, v9x_u32 right,
                                  v9x_u32 bottom, v9x_u32 value,
+                                 v9x_u32 parts,
                                  const v9x_u32 *fp_registers,
                                  struct v9x_nv50_d3d_state *state,
                                  V9X_R3D_VERTEX *vertices);

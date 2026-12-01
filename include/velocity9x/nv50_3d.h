@@ -251,6 +251,17 @@ void v9x_nv50_push_3d_target(struct v9x_nv50_push *push,
 #define V9X_NV50_3D_ZETA_Z16         0x13ul
 #define V9X_NV50_3D_ZETA_Z24S8       0x16ul
 
+/*
+ * The stencil test (Mesa nv50_3d.xml.h; nv50_state.c's zsa state writes
+ * ENABLE through FUNC as one run, then the reference and both masks):
+ * enable, fail op, Z-fail op, pass op, function at 1380h-1390h; reference,
+ * write mask, function mask at 1394h-139Ch. Back faces have their own set,
+ * used only with TWO_SIDE_ENABLE.
+ */
+#define V9X_8597_STENCIL_ENABLE          0x1380ul
+#define V9X_8597_STENCIL_FRONT_FUNC_REF  0x1394ul
+#define V9X_8597_STENCIL_TWO_SIDE_ENABLE 0x1594ul
+
 /* The Z buffer, depth test LESS, depth writes on. */
 void v9x_nv50_push_3d_zeta(struct v9x_nv50_push *push,
                            const struct v9x_nv50_surface *zeta,

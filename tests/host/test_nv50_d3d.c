@@ -732,6 +732,83 @@ static void test_state(void)
     }
 }
 
+/* The last value written to a single-word method, or FFFFFFFFh. */
+static v9x_u32 last_value(const struct v9x_nv50_push *push, v9x_u32 method)
+{
+    v9x_u32 at = 0ul;
+    v9x_u32 value = 0xfffffffful;
+
+    while (find_from(push, method, at, &at) != 0xfffffffful) {
+        value = push->words[at];
+    }
+    return value;
+}
+
+static void test_stencil_state(void)
+{
+    static v9x_u32 words[V9X_NV50_D3D_STATE_WORDS_MAX];
+    struct v9x_nv50_d3d_state state;
+    struct v9x_nv50_push push;
+    v9x_u32 at = 0ul;
+    v9x_u32 header;
+
+    /* No Z buffer: the stencil test off with the depth test. */
+    base_state(&state);
+    v9x_nv50_push_init(&push, words, V9X_NV50_D3D_STATE_WORDS_MAX);
+    v9x_nv50_push_d3d_state(&push, &state);
+    CHECK(push.overflow == 0ul);
+    CHECK(last_value(&push, V9X_8597_STENCIL_ENABLE) == 0ul);
+
+    /* A Z buffer, stencil off: written off, no ops sent. */
+    state.has_zeta = 1ul;
+    state.zeta.address = 0x60200000ul;
+    state.zeta.width = 640ul;
+    state.zeta.height = 480ul;
+    state.zeta.tile_mode = 0x10ul;
+    state.zeta.tiled = 1ul;
+    state.zeta_format = V9X_NV50_3D_ZETA_Z24S8;
+    state.depth_test = 1ul;
+    state.depth_write = 1ul;
+    state.depth_func = 0x0203ul;
+    v9x_nv50_push_init(&push, words, V9X_NV50_D3D_STATE_WORDS_MAX);
+    v9x_nv50_push_d3d_state(&push, &state);
+    CHECK(push.overflow == 0ul);
+    CHECK(last_value(&push, V9X_8597_STENCIL_ENABLE) == 0ul);
+    CHECK(find(&push, V9X_8597_STENCIL_FRONT_FUNC_REF, &at) == 0xfffffffful);
+
+    /* On: enable, fail, Z fail, pass and the function in one run from
+     * 1380h, then the reference, write mask and function mask from 1394h
+     * (Mesa nv50_zsa_state_create and nv50_set_stencil_ref), one-sided. */
+    state.stencil_test = 1ul;
+    state.stencil_fail = V9X_NV50_D3D_STENCIL_KEEP;
+    state.stencil_zfail = V9X_NV50_D3D_STENCIL_INCR;
+    state.stencil_zpass = V9X_NV50_D3D_STENCIL_REPLACE;
+    state.stencil_func = 0x0202ul;
+    state.stencil_ref = 0x23ul;
+    state.stencil_write_mask = 0x07ul;
+    state.stencil_func_mask = 0xf0ul;
+    v9x_nv50_push_init(&push, words, V9X_NV50_D3D_STATE_WORDS_MAX);
+    v9x_nv50_push_d3d_state(&push, &state);
+    CHECK(push.overflow == 0ul);
+    header = find(&push, V9X_8597_STENCIL_ENABLE, &at);
+    CHECK(header != 0xfffffffful && ((header >> 18) & 0x7fful) == 5ul);
+    if (header != 0xfffffffful) {
+        CHECK(words[at] == 1ul && words[at + 1ul] == 0x1e00ul &&
+              words[at + 2ul] == 0x1e02ul && words[at + 3ul] == 0x1e01ul &&
+              words[at + 4ul] == 0x0202ul);
+    }
+    header = find(&push, V9X_8597_STENCIL_FRONT_FUNC_REF, &at);
+    CHECK(header != 0xfffffffful && ((header >> 18) & 0x7fful) == 3ul);
+    if (header != 0xfffffffful) {
+        CHECK(words[at] == 0x23ul && words[at + 1ul] == 0x07ul &&
+              words[at + 2ul] == 0xf0ul);
+    }
+    CHECK(last_value(&push, V9X_8597_STENCIL_TWO_SIDE_ENABLE) == 0ul);
+    /* Depth as asked, beside it. */
+    CHECK(last_value(&push, V9X_8597_DEPTH_TEST_ENABLE) == 1ul);
+    CHECK(last_value(&push, V9X_8597_DEPTH_TEST_FUNC) == 0x0203ul);
+}
+
 static void test_vertex(void)
 {
     v9x_u32 words[V9X_NV50_D3D_VERTEX_WORDS_MAX * 2ul];
@@ -1105,6 +1182,7 @@ unsigned int v9x_run_nv50_d3d_tests(void)
     test_mip();
     test_dxt();
     test_state();
+    test_stencil_state();
     test_vertex();
     test_shader();
     return failures;

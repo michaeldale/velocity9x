@@ -6,6 +6,12 @@
 #include "velocity9x/r3d_abi.h"
 
 #define V9X_D3D_NV50_ALPHA_REF_MASK 0xfful
+/* Z24S8's stencil is 8 bits: the reference and masks are their low byte. */
+#define V9X_D3D_NV50_STENCIL_BITS   0xfful
+/* A 4-byte cell's depth bits and full scale, and where its stencil is in
+ * the value the HAL composes (ddhal_core.c's D24S8 fills). */
+#define V9X_D3D_NV50_DEPTH24_MASK   0x00fffffful
+#define V9X_D3D_NV50_STENCIL_SHIFT  24
 
 /* The colour mask's nibbles (Mesa nv50_colormask). */
 #define V9X_D3D_NV50_MASK_RED       0x00000001ul
@@ -21,6 +27,76 @@ static int v9x_d3d_nv50_compare(v9x_u32 func, v9x_u32 *code)
     }
     *code = V9X_NV50_D3D_CMP_NEVER + (func - V9X_R3D_CMP_NEVER);
     return 1;
+}
+
+/* D3DSTENCILOP_* to the class's GL ops: the saturating INCRSAT and DECRSAT
+ * are GL's INCR and DECR, Direct3D's wrapping INCR and DECR the _WRAP
+ * forms. 0 for an op outside 1-8. */
+static int v9x_d3d_nv50_stencil_op(v9x_u32 op, v9x_u32 *code)
+{
+    switch (op) {
+    case V9X_R3D_STENCILOP_KEEP:
+        *code = V9X_NV50_D3D_STENCIL_KEEP;
+        return 1;
+    case V9X_R3D_STENCILOP_ZERO:
+        *code = V9X_NV50_D3D_STENCIL_ZERO;
+        return 1;
+    case V9X_R3D_STENCILOP_REPLACE:
+        *code = V9X_NV50_D3D_STENCIL_REPLACE;
+        return 1;
+    case V9X_R3D_STENCILOP_INCRSAT:
+        *code = V9X_NV50_D3D_STENCIL_INCR;
+        return 1;
+    case V9X_R3D_STENCILOP_DECRSAT:
+        *code = V9X_NV50_D3D_STENCIL_DECR;
+        return 1;
+    case V9X_R3D_STENCILOP_INVERT:
+        *code = V9X_NV50_D3D_STENCIL_INVERT;
+        return 1;
+    case V9X_R3D_STENCILOP_INCR:
+        *code = V9X_NV50_D3D_STENCIL_INCR_WRAP;
+        return 1;
+    case V9X_R3D_STENCILOP_DECR:
+        *code = V9X_NV50_D3D_STENCIL_DECR_WRAP;
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/*
+ * The draw's stencil test into state, on the Z buffer of shadow, which
+ * must carry a stencil. With the depth test off the Z is still bound,
+ * its test off and its writes off, so the stencil has a buffer (as Gen3
+ * binds it, docs\plans\stencil-buffers.md step 7).
+ */
+static v9x_u32 v9x_d3d_nv50_map_stencil(const V9X_R3D_DRAW *draw,
+                                        const V9X_D3D_NV50_SHADOW_VIEW *shadow,
+                                        struct v9x_nv50_d3d_state *state)
+{
+    const V9X_R3D_STENCIL *stencil = &draw->stencil;
+
+    if (shadow == 0 || shadow->with_zeta == 0ul || shadow->stencil == 0ul ||
+        !v9x_d3d_nv50_compare(stencil->func, &state->stencil_func) ||
+        !v9x_d3d_nv50_stencil_op(stencil->fail, &state->stencil_fail) ||
+        !v9x_d3d_nv50_stencil_op(stencil->zfail, &state->stencil_zfail) ||
+        !v9x_d3d_nv50_stencil_op(stencil->pass, &state->stencil_zpass)) {
+        return V9X_D3D_NV50_REFUSE_STENCIL;
+    }
+    if (state->has_zeta == 0ul) {
+        state->has_zeta = 1ul;
+        state->zeta = shadow->zeta;
+        state->zeta_format = shadow->zeta_format;
+        state->depth_test = 0ul;
+        state->depth_write = 0ul;
+        state->depth_func = V9X_NV50_D3D_CMP_ALWAYS;
+    }
+    state->stencil_test = 1ul;
+    state->stencil_ref = stencil->ref & V9X_D3D_NV50_STENCIL_BITS;
+    state->stencil_func_mask = stencil->mask & V9X_D3D_NV50_STENCIL_BITS;
+    state->stencil_write_mask =
+        stencil->write_mask & V9X_D3D_NV50_STENCIL_BITS;
+    return V9X_D3D_NV50_REFUSE_NONE;
 }
 
 /*
@@ -420,6 +496,12 @@ v9x_u32 v9x_d3d_nv50_map_draw(const V9X_R3D_DRAW *draw,
         state->depth_write = draw->depth_write != 0ul ? 1ul : 0ul;
         state->depth_func = code;
     }
+    if (draw->stencil.enable != 0ul) {
+        reason = v9x_d3d_nv50_map_stencil(draw, shadow, state);
+        if (reason != V9X_D3D_NV50_REFUSE_NONE) {
+            return reason;
+        }
+    }
 
     if (draw->blend_enable != 0ul) {
         if (!v9x_d3d_nv50_factor(draw->src_blend, 1, &src) ||
@@ -539,6 +621,7 @@ void v9x_d3d_nv50_tiled_layout(v9x_u32 width, v9x_u32 height, v9x_u32 bytes,
 int v9x_d3d_nv50_depth_fill_draw(const V9X_D3D_NV50_SHADOW_VIEW *shadow,
                                  v9x_u32 left, v9x_u32 top, v9x_u32 right,
                                  v9x_u32 bottom, v9x_u32 value,
+                                 v9x_u32 parts,
                                  const v9x_u32 *fp_registers,
                                  struct v9x_nv50_d3d_state *state,
                                  V9X_R3D_VERTEX *vertices)
@@ -547,7 +630,11 @@ int v9x_d3d_nv50_depth_fill_draw(const V9X_D3D_NV50_SHADOW_VIEW *shadow,
     v9x_u32 index;
     float z;
 
-    if (left >= right || top >= bottom || right > shadow->zeta.width ||
+    if ((parts & (V9X_D3D_NV50_FILL_DEPTH | V9X_D3D_NV50_FILL_STENCIL)) ==
+            0ul ||
+        ((parts & V9X_D3D_NV50_FILL_STENCIL) != 0ul &&
+         shadow->stencil == 0ul) ||
+        left >= right || top >= bottom || right > shadow->zeta.width ||
         bottom > shadow->zeta.height) {
         return 0;
     }
@@ -567,16 +654,34 @@ int v9x_d3d_nv50_depth_fill_draw(const V9X_D3D_NV50_SHADOW_VIEW *shadow,
     state->zeta = shadow->zeta;
     state->zeta_format = shadow->zeta_format;
     state->depth_test = 1ul;
-    state->depth_write = 1ul;
+    state->depth_write = (parts & V9X_D3D_NV50_FILL_DEPTH) != 0ul ? 1ul : 0ul;
     state->depth_func = V9X_NV50_D3D_CMP_ALWAYS;
     state->fp_variant = 0ul;
     state->fp_registers = fp_registers[0];
+    /* The stencil: every pixel passes and is replaced, all eight bits. */
+    if ((parts & V9X_D3D_NV50_FILL_STENCIL) != 0ul) {
+        state->stencil_test = 1ul;
+        state->stencil_func = V9X_NV50_D3D_CMP_ALWAYS;
+        state->stencil_fail = V9X_NV50_D3D_STENCIL_REPLACE;
+        state->stencil_zfail = V9X_NV50_D3D_STENCIL_REPLACE;
+        state->stencil_zpass = V9X_NV50_D3D_STENCIL_REPLACE;
+        state->stencil_ref = (value >> V9X_D3D_NV50_STENCIL_SHIFT) &
+                             V9X_D3D_NV50_STENCIL_BITS;
+        state->stencil_write_mask = V9X_D3D_NV50_STENCIL_BITS;
+        state->stencil_func_mask = V9X_D3D_NV50_STENCIL_BITS;
+    }
 
     /* In double, as d3d_eg_map.c's fill: z passes through as the window
      * z (/z:depth16 drew 0.25 and 0.75 so), and the far plane is exactly
      * 1.0. The rectangle's edges are pixel edges, which the engine's
-     * centres at x + 0.5 already respect: no half-pixel move. */
-    z = (float)((double)(value & 0xfffful) / 65535.0);
+     * centres at x + 0.5 already respect: no half-pixel move. A 4-byte
+     * cell's depth is its low 24 bits on their own full scale. */
+    if (shadow->cell_bytes == 4ul) {
+        z = (float)((double)(value & V9X_D3D_NV50_DEPTH24_MASK) /
+                    (double)V9X_D3D_NV50_DEPTH24_MASK);
+    } else {
+        z = (float)((double)(value & 0xfffful) / 65535.0);
+    }
     for (index = 0ul; index < 6ul; ++index) {
         vertices[index].sz = z;
         vertices[index].rhw = 1.0f;

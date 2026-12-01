@@ -666,6 +666,29 @@ static int v9x_nv50_wait_idle(int wait)
     return v9x_nv50_drain(wait);
 }
 
+/*
+ * A D24S8 cell's depth or stencil alone (ddhal_core.c's masked depth
+ * fills, for Clear2 and the render interface's clears). Only a Z buffer
+ * the 3D engine placed, which is tiled and filled by a draw; any other
+ * surface is declined, and the CPU's masked fill cannot serve a tiled one
+ * either, so the fill then fails.
+ */
+static int v9x_nv50_fill_masked(V9X_DDHAL_BLTDATA *data, DWORD offset,
+                                DWORD mask, int wait)
+{
+    (void)offset;
+    if (!v9x_nv50_validate() || data == 0 ||
+        data->lpDDDestSurface == 0 ||
+        (data->lpDDDestSurface->ddsCaps & V9X_DDSCAPS_ZBUFFER) == 0ul) {
+        return V9X_BLT_DECLINED;
+    }
+    if (!v9x_nv50_wait_idle(wait)) {
+        return V9X_BLT_BUSY;
+    }
+    return v9x_d3d_nv50_depth_fill_masked(data->lpDDDestSurface, data->rDest,
+                                          data->bltFX.dwFillColor, mask);
+}
+
 static int v9x_nv50_fill(V9X_DDHAL_BLTDATA *data, DWORD offset,
                          DWORD bytes_per_pixel, int wait)
 {
@@ -892,5 +915,6 @@ const V9X_ENGINE32_OPS v9x_engine32_nv50 = {
     v9x_nv50_wait_idle,
     v9x_nv50_fill,
     v9x_nv50_copy,
-    V9X_NV50_SURFACE_ALIGN
+    V9X_NV50_SURFACE_ALIGN,
+    v9x_nv50_fill_masked
 };

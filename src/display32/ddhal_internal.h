@@ -730,6 +730,10 @@ DWORD v9x_nv50_rblock_unit_now(void);
 int v9x_d3d_nv50_resolve(void);
 int v9x_d3d_nv50_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
                             DWORD value, int wait);
+/* The same for a D24S8 buffer's depth (V9X_BLT_MASK_DEPTH24) or stencil
+ * (V9X_BLT_MASK_STENCIL8) alone, the other part of each cell kept. */
+int v9x_d3d_nv50_depth_fill_masked(V9X_DD_SURFACE_LCL *surface,
+                                   const LONG *rect, DWORD value, DWORD mask);
 /* The Evergreen CP, in engines/eg_cp.c. ready: the 3D window is mapped
  * and the CP has not failed. submit starts it if needed (once per HAL),
  * waits for queued DMA work, and puts a padded stream in the ring; drain

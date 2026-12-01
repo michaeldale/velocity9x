@@ -290,7 +290,29 @@ struct v9x_nv50_d3d_state {
      * (v9x_nv50_push_d3d_constants). Other draws write FP_CONTROL 0. */
     v9x_u32 shader;
     v9x_u32 kills;
+    /* The stencil test, sent only with has_zeta (one-sided): the function
+     * a CMP code, the ops V9X_NV50_D3D_STENCIL_*, the reference and masks
+     * an 8-bit buffer's low byte. */
+    v9x_u32 stencil_test;
+    v9x_u32 stencil_func;
+    v9x_u32 stencil_ref;
+    v9x_u32 stencil_fail;
+    v9x_u32 stencil_zfail;
+    v9x_u32 stencil_zpass;
+    v9x_u32 stencil_write_mask;
+    v9x_u32 stencil_func_mask;
 };
+
+/* Stencil ops: GL's enums, which the class takes (nv50_3d.xml.h's
+ * STENCIL_FRONT_OP_*). INCR and DECR clamp; the _WRAP forms wrap. */
+#define V9X_NV50_D3D_STENCIL_ZERO      0x0000ul
+#define V9X_NV50_D3D_STENCIL_INVERT    0x150aul
+#define V9X_NV50_D3D_STENCIL_KEEP      0x1e00ul
+#define V9X_NV50_D3D_STENCIL_REPLACE   0x1e01ul
+#define V9X_NV50_D3D_STENCIL_INCR      0x1e02ul
+#define V9X_NV50_D3D_STENCIL_DECR      0x1e03ul
+#define V9X_NV50_D3D_STENCIL_INCR_WRAP 0x8507ul
+#define V9X_NV50_D3D_STENCIL_DECR_WRAP 0x8508ul
 
 /* The colour mask: red, green, blue, alpha writes, a nibble each. */
 #define V9X_NV50_D3D_MASK_RGB        0x00000111ul

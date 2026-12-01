@@ -808,6 +808,38 @@ static void v9x_nv50_d3d_fog_constants(struct v9x_nv50_push *push,
     }
 }
 
+/*
+ * The stencil test, with a Z buffer bound: off, or on with its ops and
+ * function in one run from STENCIL_ENABLE and the reference and masks in
+ * one from FRONT_FUNC_REF, as Mesa's nv50_zsa_state_create and
+ * nv50_set_stencil_ref send them. One-sided: Direct3D 7 and GL 1.1 have
+ * no back-face stencil, so two-sided is written off rather than left to
+ * whatever the context held.
+ */
+static void v9x_nv50_d3d_stencil(struct v9x_nv50_push *push,
+                                 const struct v9x_nv50_d3d_state *state)
+{
+    v9x_u32 run[5];
+
+    if (state->stencil_test == 0ul) {
+        v9x_nv50_d3d_one(push, V9X_8597_STENCIL_ENABLE, 0ul);
+        return;
+    }
+    run[0] = 1ul;
+    run[1] = state->stencil_fail;
+    run[2] = state->stencil_zfail;
+    run[3] = state->stencil_zpass;
+    run[4] = state->stencil_func;
+    v9x_nv50_push_method(push, V9X_NV50_SUBC_3D, V9X_8597_STENCIL_ENABLE,
+                         5ul, run);
+    run[0] = state->stencil_ref;
+    run[1] = state->stencil_write_mask;
+    run[2] = state->stencil_func_mask;
+    v9x_nv50_push_method(push, V9X_NV50_SUBC_3D,
+                         V9X_8597_STENCIL_FRONT_FUNC_REF, 3ul, run);
+    v9x_nv50_d3d_one(push, V9X_8597_STENCIL_TWO_SIDE_ENABLE, 0ul);
+}
+
 void v9x_nv50_push_d3d_state(struct v9x_nv50_push *push,
                              const struct v9x_nv50_d3d_state *state)
 {
@@ -830,10 +862,12 @@ void v9x_nv50_push_d3d_state(struct v9x_nv50_push *push,
         v9x_nv50_d3d_one(push, V9X_8597_DEPTH_WRITE_ENABLE,
                          state->depth_write);
         v9x_nv50_d3d_one(push, V9X_8597_DEPTH_TEST_FUNC, state->depth_func);
+        v9x_nv50_d3d_stencil(push, state);
     } else {
         v9x_nv50_d3d_one(push, V9X_8597_ZETA_ENABLE, 0ul);
         v9x_nv50_d3d_one(push, V9X_8597_DEPTH_TEST_ENABLE, 0ul);
         v9x_nv50_d3d_one(push, V9X_8597_DEPTH_WRITE_ENABLE, 0ul);
+        v9x_nv50_d3d_one(push, V9X_8597_STENCIL_ENABLE, 0ul);
     }
 
     /* Blending as Mesa's common function: one equation, add, with the

@@ -10301,10 +10301,57 @@ static DWORD v9x_r3d_clear_tiled_depth(const V9X_R3D_ABI_CLEAR *request,
 }
 
 /*
+ * A tiled D24S8 surface's depth, stencil or both over each request
+ * rectangle or the whole target, through the engine's fill as Clear2
+ * does (v9x_hal_depth_stencil_fill): the CPU's masked fill would scatter
+ * the bits across the wrong pixels. The stencil is written whole or not
+ * at all, as that path writes it; a partial stencil write mask is
+ * INVALID, as is a rectangle the engine refuses.
+ */
+static DWORD v9x_r3d_clear_tiled_stencil(const V9X_R3D_ABI_CLEAR *request,
+                                         const V9X_R3D_CLEAR *clear,
+                                         DWORD value, DWORD mask)
+{
+    DWORD write = 0ul;
+    DWORD index;
+
+    if ((mask & V9X_BLT_MASK_DEPTH24) != 0ul) {
+        write |= V9X_HAL_FILL_DEPTH;
+    }
+    if ((mask & V9X_BLT_MASK_STENCIL8) == V9X_BLT_MASK_STENCIL8) {
+        write |= V9X_HAL_FILL_STENCIL;
+    } else if ((mask & V9X_BLT_MASK_STENCIL8) != 0ul) {
+        return V9X_R3D_RESULT_INVALID;
+    }
+    if (request->rect_count == 0ul) {
+        return v9x_hal_depth_stencil_fill(
+                   v9x_r3d_context.zbuffer, 0l, 0l, (LONG)clear->width,
+                   (LONG)clear->height, value & V9X_BLT_MASK_DEPTH24,
+                   value >> 24, write)
+                   ? V9X_R3D_RESULT_OK
+                   : V9X_R3D_RESULT_INVALID;
+    }
+    for (index = 0ul; index < request->rect_count; ++index) {
+        const V9X_R3D_ABI_RECT *rect = &request->rects[index];
+
+        if (rect->right <= rect->left || rect->bottom <= rect->top) {
+            continue;
+        }
+        if (!v9x_hal_depth_stencil_fill(
+                v9x_r3d_context.zbuffer, (LONG)rect->left, (LONG)rect->top,
+                (LONG)rect->right, (LONG)rect->bottom,
+                value & V9X_BLT_MASK_DEPTH24, value >> 24, write)) {
+            return V9X_R3D_RESULT_INVALID;
+        }
+    }
+    return V9X_R3D_RESULT_OK;
+}
+
+/*
  * A D24S8 depth surface's cells, `mask`'s bits set to `value`'s, over each
  * request rectangle or the whole target with none: the CPU's masked fill
- * (blt_mask.h), after the drain the clear has already done. INVALID where
- * the engine's depth is tiled, which no stencil engine's is.
+ * (blt_mask.h), after the drain the clear has already done; through the
+ * engine where the depth is tiled (the NV50's).
  */
 static DWORD v9x_r3d_clear_stencil_cells(const V9X_R3D_ABI_CLEAR *request,
                                          const V9X_R3D_CLEAR *clear,
@@ -10313,7 +10360,7 @@ static DWORD v9x_r3d_clear_stencil_cells(const V9X_R3D_ABI_CLEAR *request,
     DWORD index;
 
     if (v9x_d3d_depth_tiled()) {
-        return V9X_R3D_RESULT_INVALID;
+        return v9x_r3d_clear_tiled_stencil(request, clear, value, mask);
     }
     if (request->rect_count == 0ul) {
         v9x_blt_fill_masked32((BYTE *)clear->depth, (LONG)clear->depth_pitch,
@@ -10334,6 +10381,57 @@ static DWORD v9x_r3d_clear_stencil_cells(const V9X_R3D_ABI_CLEAR *request,
                               rect->bottom - rect->top, value, mask);
     }
     return V9X_R3D_RESULT_OK;
+}
+
+/*
+ * The colour part of a render-interface clear through the engine's
+ * DDBLT_COLORFILL, as Clear2 sends its colour (v9x_hal_color_fill), the
+ * colour packed as r3d_clear.c packs it. Only with all three channels
+ * written: the CPU clear's masked form reads every pixel back, which
+ * across the bus cost the 9500 GT about 380 ms of each Tux Racer menu
+ * frame, 96% of the samples (V9XPROF, M-KCC008, 2026-12-01). 1 when every
+ * rectangle was filled; 0 leaves the colour to the CPU clear.
+ */
+static int v9x_r3d_clear_color_engine(const V9X_R3D_ABI_CLEAR *request,
+                                      const V9X_R3D_CLEAR *clear)
+{
+    DWORD rgb = clear->color_value;
+    DWORD packed;
+    DWORD index;
+
+    if (v9x_r3d_context.target == 0 || !clear->write_red ||
+        !clear->write_green || !clear->write_blue) {
+        return 0;
+    }
+    if (clear->format == V9X_R3D_FORMAT_RGB565) {
+        packed = ((rgb >> 8) & 0xf800ul) | ((rgb >> 5) & 0x07e0ul) |
+                 ((rgb >> 3) & 0x001ful);
+    } else if (clear->format == V9X_R3D_FORMAT_XRGB1555) {
+        packed = ((rgb >> 9) & 0x7c00ul) | ((rgb >> 6) & 0x03e0ul) |
+                 ((rgb >> 3) & 0x001ful);
+    } else if (clear->format == V9X_R3D_FORMAT_XRGB8888) {
+        packed = rgb & 0x00fffffful;
+    } else {
+        return 0;
+    }
+    if (request->rect_count == 0ul) {
+        return v9x_hal_color_fill(v9x_r3d_context.target, 0l, 0l,
+                                  (LONG)clear->width, (LONG)clear->height,
+                                  packed);
+    }
+    for (index = 0ul; index < request->rect_count; ++index) {
+        const V9X_R3D_ABI_RECT *rect = &request->rects[index];
+
+        if (rect->right <= rect->left || rect->bottom <= rect->top) {
+            continue;
+        }
+        if (!v9x_hal_color_fill(v9x_r3d_context.target, (LONG)rect->left,
+                                (LONG)rect->top, (LONG)rect->right,
+                                (LONG)rect->bottom, packed)) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 static DWORD v9x_r3d_clear_body(const V9X_R3D_ABI_CLEAR *request)
@@ -10366,6 +10464,14 @@ static DWORD v9x_r3d_clear_body(const V9X_R3D_ABI_CLEAR *request)
                                     v9x_r3d_context.height);
     if (result != V9X_R3D_RESULT_OK) {
         return result;
+    }
+    /* The CPU writes the colour into the linear target: an engine holding
+     * a copy of it (the NV50's tiled shadow) gives its drawing back and
+     * lets the copy go, or the next draw would go on over the stale copy
+     * and the clear be lost. Before the drain, which then waits for that
+     * copy-back too. */
+    if (request->clear_color != 0ul && v9x_r3d_context.target != 0) {
+        v9x_d3d_surface_written(v9x_r3d_context.target);
     }
     /* The CPU writes both surfaces; anything the engine still owes them has
      * to land first, or it would land on top of the clear. */
@@ -10428,6 +10534,10 @@ static DWORD v9x_r3d_clear_body(const V9X_R3D_ABI_CLEAR *request)
             }
         }
         clear.clear_depth = 0ul;
+    }
+    if (clear.clear_color != 0ul &&
+        v9x_r3d_clear_color_engine(request, &clear)) {
+        clear.clear_color = 0ul;
     }
     if (clear.clear_depth != 0ul && clear.write_depth != 0ul &&
         v9x_d3d_depth_tiled()) {

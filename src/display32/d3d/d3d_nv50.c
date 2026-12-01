@@ -28,6 +28,7 @@
 #include "velocity9x/nv50_rblock.h"
 #include "velocity9x/gt218_reserve.h"
 #include "velocity9x/nvidia.h"
+#include "velocity9x/blt_mask.h"
 
 /* Triangles one batch takes: at the widest vertex (18 words) 2,048 fill
  * 110,592 of the push area's 196,608 words, with room for the setup and
@@ -61,14 +62,24 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_nv50_limits = {
     1ul,            /* pixel_centre_half */
     1ul,            /* depth_tiled: Z16 is block-linear, kind 6Ch */
     65472ul,        /* target_pitch_max_xrgb8888 */
-    0ul,            /* depth32_bits */
+    /* D24X8 and D24S8 as Z24S8 (kind 28h), which every Tesla 3D class
+     * takes (Mesa nv50_formats.c) and the G96 already used for its 16-bit
+     * buffers: Tux Racer 1.1 found no OpenGL format with a stencil and
+     * stopped (M-KCC008, 2026-12-01). */
+    24ul,           /* depth32_bits */
     1ul,            /* centre_in_engine: v9x_nv50_push_d3d_vertex adds it */
     2ul,            /* texture_stages */
     /* DDI 6 programs are told the band (coordinate_limit less a pixel),
      * far inside the measured one, so the runtime stops clipping their
      * triangles on the CPU, as on Gen3 and the HD 4600. */
     1ul,            /* guard_band_ddi6 */
-    1ul             /* dxt_textures */
+    1ul,            /* dxt_textures */
+    0ul,            /* modulate2x */
+    0ul,            /* bump_luminance */
+    0ul,            /* batch_triangles */
+    0ul,            /* indexed_pool_vertices */
+    0ul,            /* indexed_two_units */
+    8ul             /* stencil_bits: Z24S8's */
 };
 
 /*
@@ -120,6 +131,10 @@ typedef struct v9x_d3d_nv50_shadow {
     /* How far past its heap block the Z was moved, plus one: what
      * v9x_d3d_place_release must allow to recognise the block. */
     DWORD release_window;
+    /* The application's cell, 2 or 4 bytes, and whether it is D24S8
+     * (V9X_D3D_NV50_SHADOW_VIEW's cell_bytes and stencil). */
+    DWORD cell_bytes;
+    DWORD stencil;
 } V9X_D3D_NV50_SHADOW;
 
 static V9X_D3D_NV50_SHADOW v9x_d3d_nv50_shadows[V9X_D3D_NV50_SHADOWS_MAX];
@@ -273,8 +288,8 @@ static int v9x_d3d_nv50_texture_format(const V9X_DD_SURFACE_LCL *surface,
  * point and
  * bilinear, wrap, mirror and clamp, DECAL, COPY, MODULATE and
  * MODULATEALPHA, the mip filters read on level 0; specular, and vertex
- * and table fog. Z16 is published for the shadow targets of step 5b;
- * until then a Z-tested draw is refused and counted.
+ * and table fog. Z16, D24X8 and D24S8 are published for the shadow
+ * targets of step 5b, with the stencil test (the core's dwStencilCaps).
  */
 static void v9x_d3d_nv50_describe_caps(V9X_DD_SHARED *shared)
 {
@@ -361,7 +376,8 @@ static void v9x_d3d_nv50_describe_caps(V9X_DD_SHARED *shared)
     shared->d3d_extended_caps.dwMaxStippleHeight = 0ul;
     shared->d3d_global.hwCaps.dwDeviceRenderBitDepth =
         V9X_DDBD_16 | V9X_DDBD_32;
-    shared->d3d_global.hwCaps.dwDeviceZBufferBitDepth = V9X_DDBD_16;
+    shared->d3d_global.hwCaps.dwDeviceZBufferBitDepth =
+        V9X_DDBD_16 | V9X_DDBD_32;
 
     /* RGB565, ARGB1555, ARGB4444, ARGB8888, XRGB8888. */
     for (index = 0ul; index < 5ul; ++index) {
@@ -548,30 +564,39 @@ static int v9x_d3d_nv50_z24(void)
            (DWORD)V9X_PCI_DEVICE_G96_GEFORCE9500GT;
 }
 
+/* Whether a shadow's Z is Z24S8: every 4-byte cell, and every cell on
+ * the G96. */
+static int v9x_d3d_nv50_shadow_z24(const V9X_D3D_NV50_SHADOW *shadow)
+{
+    return shadow->cell_bytes == 4ul || v9x_d3d_nv50_z24();
+}
+
 /* The shadow as the map and the depth fill take it: the colour through
- * the kind-70h window, the Z through the Z16 one (Z24S8 on the G96),
- * both tiled. */
+ * the kind-70h window, the Z through the Z16 one or, for Z24S8, the
+ * kind-28h one, both tiled. */
 static void v9x_d3d_nv50_view_of(const V9X_D3D_NV50_SHADOW *shadow,
                                  DWORD with_zeta,
                                  V9X_D3D_NV50_SHADOW_VIEW *view)
 {
+    int z24 = v9x_d3d_nv50_shadow_z24(shadow);
+
     view->colour.address = V9X_NV50_VM_TILED + shadow->colour_offset;
     view->colour.pitch = 0ul;
     view->colour.width = shadow->width;
     view->colour.height = shadow->height;
     view->colour.tile_mode = V9X_D3D_NV50_TILE_MODE;
     view->colour.tiled = 1ul;
-    view->zeta.address = (v9x_d3d_nv50_z24() ? V9X_NV50_VM_Z24S8 :
-                                               V9X_NV50_VM_Z16) +
+    view->zeta.address = (z24 ? V9X_NV50_VM_Z24S8 : V9X_NV50_VM_Z16) +
                          shadow->z_offset;
     view->zeta.pitch = 0ul;
     view->zeta.width = shadow->width;
     view->zeta.height = shadow->height;
     view->zeta.tile_mode = V9X_D3D_NV50_TILE_MODE;
     view->zeta.tiled = 1ul;
-    view->zeta_format = v9x_d3d_nv50_z24() ? V9X_NV50_3D_ZETA_Z24S8 :
-                                             V9X_NV50_3D_ZETA_Z16;
+    view->zeta_format = z24 ? V9X_NV50_3D_ZETA_Z24S8 : V9X_NV50_3D_ZETA_Z16;
     view->with_zeta = with_zeta;
+    view->cell_bytes = shadow->cell_bytes;
+    view->stencil = shadow->stencil;
 }
 
 /*
@@ -1138,9 +1163,9 @@ static void v9x_d3d_nv50_release_target(DWORD offset, int flush)
 }
 
 /*
- * The shadow a draw goes to, if any: its Z buffer's when it tests Z
- * against one this engine placed, else the one holding its target. view
- * is filled for the map.
+ * The shadow a draw goes to, if any: its Z buffer's when it tests Z or
+ * stencil against one this engine placed, else the one holding its
+ * target. view is filled for the map.
  */
 static V9X_D3D_NV50_SHADOW *v9x_d3d_nv50_shadow_for(
     const V9X_R3D_DRAW *draw, V9X_D3D_NV50_SHADOW_VIEW *view)
@@ -1148,7 +1173,8 @@ static V9X_D3D_NV50_SHADOW *v9x_d3d_nv50_shadow_for(
     V9X_D3D_NV50_SHADOW *shadow = 0;
     DWORD with_zeta = 0ul;
 
-    if (draw->depth_enable != 0ul && draw->depth.object != 0) {
+    if ((draw->depth_enable != 0ul || draw->stencil.enable != 0ul) &&
+        draw->depth.object != 0) {
         shadow = v9x_d3d_nv50_shadow_of_z(draw->depth.offset);
         with_zeta = 1ul;
     }
@@ -1867,14 +1893,13 @@ static int v9x_d3d_nv50_draw_shader(const V9X_R3D_DRAW *draw,
 }
 
 /*
- * ddhal_internal.h: a rectangle of a Z buffer this engine placed, filled
- * at value (16-bit full scale) by a draw (d3d_nv50_map.h,
- * v9x_d3d_nv50_depth_fill_draw). eng_nv50.c's fill hands every depth fill
- * here: the buffer is tiled, so a linear fill would put the value in the
- * wrong pixels. Declined for a Z buffer DirectDraw placed.
+ * A rectangle of a Z buffer this engine placed, filled by a draw
+ * (d3d_nv50_map.h, v9x_d3d_nv50_depth_fill_draw): the parts mask names,
+ * from a D24S8 cell's V9X_BLT_MASK_DEPTH24 and _STENCIL8, or 0 for the
+ * whole cell - the depth, and the stencil where the buffer has one.
  */
-int v9x_d3d_nv50_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
-                            DWORD value, int wait)
+static int v9x_d3d_nv50_fill_parts(V9X_DD_SURFACE_LCL *surface,
+                                   const LONG *rect, DWORD value, DWORD mask)
 {
     struct v9x_nv50_d3d_state state;
     struct v9x_nv50_3d_scratch scratch_gpu;
@@ -1889,9 +1914,9 @@ int v9x_d3d_nv50_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
     DWORD generation;
     DWORD offset;
     DWORD index;
+    DWORD parts = 0ul;
     int setup;
 
-    (void)wait;
     if (surface == 0 || rect == 0 || surface->lpGbl == 0 ||
         rect[0] < 0l || rect[1] < 0l || !v9x_d3d_nv50_ready() ||
         !v9x_d3d_nv50_count_registers()) {
@@ -1902,10 +1927,17 @@ int v9x_d3d_nv50_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
     if (shadow == 0) {
         return V9X_BLT_DECLINED;
     }
+    if (mask == 0ul || (mask & V9X_BLT_MASK_DEPTH24) != 0ul) {
+        parts |= V9X_D3D_NV50_FILL_DEPTH;
+    }
+    if ((mask == 0ul && shadow->stencil != 0ul) ||
+        (mask & V9X_BLT_MASK_STENCIL8) != 0ul) {
+        parts |= V9X_D3D_NV50_FILL_STENCIL;
+    }
     v9x_d3d_nv50_view_of(shadow, 1ul, &view);
     if (!v9x_d3d_nv50_depth_fill_draw(&view, (v9x_u32)rect[0],
                                       (v9x_u32)rect[1], (v9x_u32)rect[2],
-                                      (v9x_u32)rect[3], value,
+                                      (v9x_u32)rect[3], value, parts,
                                       v9x_d3d_nv50_fp_registers, &state,
                                       vertices)) {
         return V9X_BLT_DECLINED;
@@ -1945,8 +1977,35 @@ int v9x_d3d_nv50_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
 }
 
 /*
- * A Z16 buffer, tiled, and its colour shadow in one heap block: the Z,
- * its rows on 64 bytes and 8-row blocks (v9x_d3d_nv50_tiled_layout),
+ * ddhal_internal.h: a rectangle of a Z buffer this engine placed, filled
+ * whole at value (the 16-bit full scale for a 2-byte cell; a 4-byte one's
+ * depth in its low 24 bits and a D24S8's stencil above). eng_nv50.c's
+ * fill hands every depth fill here: the buffer is tiled, so a linear fill
+ * would put the value in the wrong pixels. Declined for a Z buffer
+ * DirectDraw placed.
+ */
+int v9x_d3d_nv50_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
+                            DWORD value, int wait)
+{
+    (void)wait;
+    return v9x_d3d_nv50_fill_parts(surface, rect, value, 0ul);
+}
+
+/* ddhal_internal.h: the depth or the stencil of a D24S8 rectangle alone,
+ * for eng_nv50.c's fill_masked; any other mask is declined. */
+int v9x_d3d_nv50_depth_fill_masked(V9X_DD_SURFACE_LCL *surface,
+                                   const LONG *rect, DWORD value, DWORD mask)
+{
+    if (mask != V9X_BLT_MASK_DEPTH24 && mask != V9X_BLT_MASK_STENCIL8) {
+        return V9X_BLT_DECLINED;
+    }
+    return v9x_d3d_nv50_fill_parts(surface, rect, value, mask);
+}
+
+/*
+ * A Z buffer, tiled, and its colour shadow in one heap block: the Z (Z16,
+ * or Z24S8 for a 4-byte cell and on the G96), its rows on 64 bytes and
+ * 8-row blocks (v9x_d3d_nv50_tiled_layout),
  * from a row-block unit boundary, then from the next unit boundary past
  * it the colour at 4 bytes a pixel, which also holds a 16 bpp target
  * (nv50_rblock.h). Declined, touching nothing, when every shadow is in
@@ -1970,10 +2029,11 @@ static DWORD v9x_d3d_nv50_create_depth(V9X_DDHAL_CREATESURFACEDATA *data,
     DWORD base = 0ul;
     DWORD width = (DWORD)surface->lpGbl->wWidth;
     DWORD height = (DWORD)surface->lpGbl->wHeight;
+    DWORD cell = v9x_d3d_depth_bytes_per_pixel(surface);
     DWORD index;
 
-    if (data->dwSCnt != 1ul ||
-        v9x_d3d_depth_bytes_per_pixel(surface) != 2ul || unit == 0ul) {
+    if (data->dwSCnt != 1ul || (cell != 2ul && cell != 4ul) ||
+        unit == 0ul) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
     }
     for (index = 0ul; index < V9X_D3D_NV50_SHADOWS_MAX; ++index) {
@@ -1985,7 +2045,8 @@ static DWORD v9x_d3d_nv50_create_depth(V9X_DDHAL_CREATESURFACEDATA *data,
     if (shadow == 0) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
     }
-    v9x_d3d_nv50_tiled_layout(width, height, v9x_d3d_nv50_z24() ? 4ul : 2ul,
+    v9x_d3d_nv50_tiled_layout(width, height,
+                              cell == 4ul || v9x_d3d_nv50_z24() ? 4ul : 2ul,
                               &z_pitch, &rows);
     v9x_d3d_nv50_tiled_layout(width, height, 4ul, &colour_pitch, &rows);
     z_bytes = z_pitch * rows;
@@ -2021,6 +2082,8 @@ static DWORD v9x_d3d_nv50_create_depth(V9X_DDHAL_CREATESURFACEDATA *data,
     shadow->colour_offset = colour_offset;
     shadow->owner = V9X_D3D_NV50_NONE;
     shadow->dirty = 0ul;
+    shadow->cell_bytes = cell;
+    shadow->stencil = v9x_d3d_depth_has_stencil(surface) ? 1ul : 0ul;
     shadow->release_window =
         surface->lpGbl->fpVidMem - surface->lpGbl->dwReserved1 + 1ul;
     ++v9x_hal->d3d_diagnostics.texture_placed;
