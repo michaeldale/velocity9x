@@ -43,7 +43,7 @@ up in a capture of the HDMI output (OBS on W9QI0DAD's HDMI, recorded to
 | DCE6.1 (HD 7660D Trinity) | M-D7TFW4 | to read | owner's monitor |
 | DCE8.3 (Mullins), DCE11 (Carrizo) | M-JJN1ZZ, M-XP7053 | to read | unknown |
 | Intel HSW / IVB / SNB | 4570, M-P2BQPT, M-NZHWBR | to read | 4570 is VGA only |
-| DCN 2.1 Renoir/Cezanne | WDMHDA#104 reporter only | 1002:1637 | reporter's FO48U, DP |
+| DCN 2.1 Cezanne 1002:1638 | WDMHDA#104 reporter only | 1002:1637 | reporter's FO48U, DP to DP, pin 09 |
 
 W9QI0DAD comes first: we own it, it is HDMI into a capture that records
 audio (to confirm in Phase 0), and DCE4's audio is the best documented
@@ -81,7 +81,8 @@ block 0 again: compare). DDC failure stays non-fatal.
 ### Phase 2: pure logic, host-tested (`src/common/display_audio.c`)
 
 Failing tests first, from real EDIDs (W9QI0DAD's monitor, the OBS
-capture's EDID, the FO48U's if the reporter sends it):
+capture's EDID, the FO48U's if the reporter sends it, checked against
+the ELD Linux built from it, recorded in the issue record):
 
 - CEA-861 parse: basic-audio bit, Short Audio Descriptors, speaker
   allocation, HDMI VSDB present.
@@ -140,27 +141,25 @@ NVIDIA GT218 (HDA via the NV50 display's SOR, needs the EVO channel we
 do not use) and anything older without an HDA function are out of
 scope.
 
-## Questions to send (Michael to post; drafts, not sent)
+## Questions: posted 2026-12-01, answered
 
-To the WDMHDA#104 reporter:
+Full answers are in the issue record. What they change here:
 
-1. Which port on the mini PC and which input on the FO48U: DP to DP,
-   USB-C to DP, or HDMI?
-2. From Linux with sound playing: `cat /proc/asound/card*/eld#*`, and
-   the monitor's EDID (`/sys/class/drm/card*-*/edid`, as a file).
-3. The display's PCI id (`lspci -nn` line for the VGA device).
-
-To Drew:
-
-1. Does WDMHDA read GET_PIN_SENSE / ELD, and does it refuse or mute a
-   pin with presence or ELD-valid clear? If so, the display side must
-   set them before the audio driver opens a stream.
-2. Order at boot: is it fine that the ELD appears at our first mode
-   set, possibly after WDMHDA's StartDevice? Is unsolicited-response
-   (hot-plug) handling there, or should we expect him to re-read on
-   stream open?
-3. Whether ReBIOS could do the same at POST, which would also cover
-   DOS (SBEMU), where no Windows display driver runs.
+- WDMHDA does not read presence detect or the ELD; it feeds every
+  digital pin the same stream. So for WDMHDA the audio packets alone
+  decide whether sound comes out. Phase 0's WDMHDA test therefore
+  measures the packet enable by itself, and Phase 3 can land the packet
+  enable before the ELD write if that splits the work usefully. The ELD
+  stays in scope for other audio drivers (WINAUDIO not asked).
+- WDMHDA has no hot-plug (unsolicited response) handling, so the boot
+  order question does not matter for it today.
+- No vendor-independent VBE call enables display audio. A ReBIOS or DOS
+  TSR route would need per-vendor code like ours; that is Drew's and
+  the ReBIOS author's to take up, not part of this plan.
+- Reporter: DP to DP into the FO48U, display 1002:1638 rev C4. Linux
+  shows pin 09 connected with a valid ELD (stereo LPCM, 32/44.1/48 kHz,
+  16/20/24 bit, FL/FR). That ELD is the expected output for Phase 2's
+  builder test once the reporter's EDID file arrives (not yet sent).
 
 ## Open risks
 

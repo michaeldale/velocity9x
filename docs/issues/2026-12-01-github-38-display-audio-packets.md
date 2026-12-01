@@ -27,10 +27,11 @@ patches on the audio side if needed.
   VESA display driver because enabling the packets is the graphics
   driver's job.
 - [andrew-hoffman/WDMHDA#104](https://github.com/andrew-hoffman/WDMHDA/issues/104):
-  a Ryzen 9 5900HX mini PC (Cezanne; the display's PCI id not given;
+  a Ryzen 9 5900HX mini PC (Cezanne display 1002:1638 rev C4;
   HDMI/DP audio controller 1002:1637, codec "ATI R6xx HDMI" 1002:AA01), booted
   through ReBIOS (no CSM), on our `vbe` package, into a Gigabyte AORUS
-  FO48U. The reporter expects sound over DisplayPort. Sound works on
+  FO48U over DisplayPort to DisplayPort. The reporter is
+  EinVersuchIstEsWert, who also opened GitHub 27 (Cezanne support). Sound works on
   Linux and Windows 11; no sound on Windows 98 with WDMHDA 26a or 26C,
   nor with WINAUDIO, nor from DOS (SBEMU). Velocity9x has no Renoir/DCN
   support, so this machine runs `vbe` and nothing enables audio.
@@ -84,7 +85,8 @@ GPU side ever told the codec a sink is there.
    the link down, not a register flip behind a live picture. On DP,
    audio is secondary-data packets and should be addable on a live link.
 3. Without a valid ELD, some codecs mute or report no sink even with
-   packets flowing. Whether WDMHDA consults ELD/presence is Drew's to say.
+   packets flowing. WDMHDA does not consult them (Drew, below); other
+   audio drivers may.
 
 ## Questions posted (2026-12-01)
 
@@ -93,10 +95,46 @@ The plan's questions, posted from Michael's account: to the reporter on
 (port and input, Linux ELD and EDID, display PCI id), and to Drew on
 [velocity9x#38](https://github.com/michaeldale/velocity9x/issues/38#issuecomment-7303026130)
 (pin sense / ELD use, ordering against StartDevice, ReBIOS at POST).
-No answers yet.
+
+### Drew's answers (2026-12-01)
+
+1. WDMHDA does not read presence detect on digital pins. It assigns the
+   same output stream to every digital pin, connected or not. So for
+   WDMHDA the ELD and the pin-sense bits are not what makes sound come
+   out; the audio packets on the link are. (WINAUDIO and other drivers
+   may differ; not asked.)
+2. Unsolicited (hot-plug) responses are not handled. An ELD that appears
+   after StartDevice would have to be picked up in his headphone-jack
+   polling thread, or by re-architecting that part. Moot for WDMHDA
+   today, given (1).
+3. ReBIOS, or a DOS TSR before Windows loads, could perhaps do it. Some
+   Intel chipset BIOSes already enable iGPU audio. He knows of no
+   vendor-independent VBE function for it (the VBE 3.0 core spec names a
+   "VBE Audio Interface", which he thinks is something else), so a TSR
+   would have to know AMD, Intel and NVIDIA across 20 years of chips.
+
+### Reporter's answers on WDMHDA#104 (2026-12-01)
+
+1. Port: DisplayPort to DisplayPort.
+2. Linux ELD with sound playing: only pin 09 (converter 08) has
+   `monitor_present 1` and `eld_valid 1`; pins 03, 05 and 07 are 0. The
+   ELD: version 2, `connection_type DisplayPort`, monitor name
+   `AORUS FO48U`, manufacturer 0x541C, product 0x4800, speakers FL/FR,
+   one SAD: LPCM, 2 channels, 32/44.1/48 kHz, 16/20/24 bit. No HDCP, no
+   ACP/ISRC (`support_ai 0`), audio sync delay 0. The EDID file was not
+   sent; the reporter says more can follow at the weekend (Windows 98
+   network now through a USB Ethernet dongle).
+3. Display PCI id: 1002:1638 rev C4 (Cezanne), at 04:00.0; audio
+   function 04:00.1 is 1002:1637.
+
+The ELD is the minimum a DP sink can advertise: basic stereo LPCM. It is
+a ready-made expected value for Phase 2's ELD builder test once the EDID
+arrives.
 
 ## Next
 
 The plan's Phase 0: measure one card we own (HD 5450 in W9QI0DAD, HDMI
-into the OBS capture) before writing anything. Questions for the
-reporters are listed in the plan.
+into the OBS capture) before writing anything. Drew's answer (1) means
+the first test under WDMHDA isolates the packet enable: if the tone
+reaches the capture, the packets were the missing piece, whatever the
+ELD says. Still owed from the reporter: the FO48U's EDID file.
