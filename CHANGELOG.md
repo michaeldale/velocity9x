@@ -4,7 +4,88 @@ All notable Velocity9x changes are recorded here. The project uses semantic
 version numbers for product milestones; diagnostic builds retain a separate
 build identifier so exact guest-tested binaries remain traceable.
 
-## 1.2.0 - not yet released
+## 1.2.0 - 2026-12-01
+
+- **All packages: one build for Windows 95 and Windows 98.** Windows 95
+  refused the mini-VDD with Code 24 ("not a valid device") because it
+  carried the Windows 98 DDK's version stamp. Every mini-VDD is now
+  stamped for Windows 95 (SDK 400h), keeping the Windows 98 services it
+  uses and checking the system version before the one Windows 98-only
+  path (the Rage 128's AGP ring). Measured on vico's Radeon 9200 SE under
+  Windows 95, and with every release probe passing on the GMA 950 and the
+  X1300 under Windows 98
+  ([issue](docs/issues/2026-11-28-rv280-windows95-code24-minivdd.md)).
+- **Stencil buffers, Direct3D and OpenGL**, on the GMA 950/900 (Gen3)
+  and on the GeForce 9500 GT and 210 (NV50). Direct3D gets the D24S8 Z
+  format and the stencil render states, with depth and stencil cleared
+  apart. OpenGL gets pixel format 3, D24S8, with `glStencilFunc`,
+  `glStencilOp`, `glStencilMask` and the stencil clear. The GeForce
+  cards also gain the D24X8 format. The new V9XD32 test T24 (a mask,
+  a depth-only clear that keeps the stencil, INCR on depth fail and the
+  write mask) passes at 16 and 32 bpp on the netbook and the 9500 GT, and
+  V9XGLP's stencil scene passes on both. Tux Racer 1.1, which wants a
+  stencil format, picks format 3 by itself. It now starts on the 9500 GT,
+  where it stopped with "Unable to create GL context" (GitHub issue 30).
+  On the netbook it races. The GeForce 210 has not run it; engines
+  without a stencil now refuse a stencil Z surface when it is created
+  ([plan](docs/plans/stencil-buffers.md),
+  [Gen3](docs/decisions/2026-11-29-gen3-stencil-on-the-netbook.md),
+  [9500 GT](docs/decisions/2026-12-01-g96-stencil-tux-racer.md),
+  [refusal](docs/decisions/2026-11-30-hd4000-m-p2bqpt-first-run.md)).
+- **All packages, OpenGL: colour clears on the engine.** A clear that
+  writes all three colour channels now goes through the card's fill, as
+  Direct3D's clears already did, instead of a CPU loop that read every
+  pixel back. Tux Racer's menu went from 2.6 to about 300 frames a
+  second on the 9500 GT, and from about 5 to 9.5 on the netbook (other
+  changes came in between there). Measured on those two only
+  ([record](docs/decisions/2026-12-01-g96-stencil-tux-racer.md)).
+- **All packages: source colour-keyed blits, and the colour-key
+  capabilities that need them.** DirectDraw's `DDBLT_KEYSRC` copies are
+  done with the key on the CPU, and the driver now says it can, so
+  games that load textures by keyed copies get them. Croc drew every
+  surface untextured before
+  ([record](docs/decisions/2026-11-29-source-colour-keyed-blits.md),
+  [issue](docs/issues/2026-11-29-colour-keyed-managed-textures-never-upload.md)).
+  The first build claimed the wrong capability bit, which lost the key
+  of keyed textures on the X1300; fixed before this release
+  ([issue](docs/issues/2026-11-30-x1300-colour-key-lost-after-srcblt-caps.md)).
+  The colour-key test T20 passes on the X1300 and the Carrizo (16 and 32
+  bpp)
+  ([Carrizo](docs/decisions/2026-12-01-carrizo-colour-key-on-main.md)).
+- **`ati` package, Radeon 9200 SE/9250 (RV280): colour-keyed Direct3D
+  draws, DECALALPHA and ADD.** Keyed draws were refused; they now key by
+  the alpha test, on the texel's own alpha when nothing else uses it. The
+  DECALALPHA and ADD texture blends are drawn. Croc's title logo and
+  textures draw whole on vico's card under Windows 95; the orange crate
+  and a screen after the intro video are still reported wrong
+  ([issue](docs/issues/2026-11-30-rv280-colour-keyed-draws-refused.md)).
+- **`nvidia` package, GeForce 9500 GT: Age of Mythology's sea.** It was
+  flat grey: one pass blends two textures by the blend factor's alpha,
+  which the texture units have no operation for, and a shader stage's
+  magnification filter was refused. Both are drawn now, and the sea is
+  blue with waves. The menu's frame rate (about 4 fps, one engine drain
+  per batch) is not changed
+  ([issue](docs/issues/2026-11-29-g96-age-of-mythology-4-fps.md)).
+- **`ati` package, Radeon X1300 and X1200 (RS690): hardware gamma.**
+  The gamma ramp was written only on the older Radeons, so Quake 3 on the
+  X1300 was dark and its brightness setting did nothing. The driver now
+  writes the newer chips' colour lookup table (Linux radeon's
+  sequence), and Quake 3 reports hardware gamma. Measured on the X1300;
+  the RS690 has not run it. A program killed while its ramp is set
+  leaves it on the desktop until a restart
+  ([issue](docs/issues/2026-11-30-x1300-quake3-dark-no-hardware-gamma.md)).
+- **`nvidia` package, RIVA 128/128ZX: the frame buffer write-combined,
+  and a screen shadow at 16 bpp.** A windowed present took about 80 ms;
+  write-combining takes it to 55 ms. GDI scrolls went from 81 to 141 ms
+  to 14 to 16 ms with the screen shadow
+  ([record](docs/decisions/2026-11-30-riva128-write-combining.md)).
+- **First runs recorded** on the G31/G33 (GMA 3100), a second HD 4000,
+  the G41, the HD 7570 (Turks), the Voodoo5 5500 (every probe passes but
+  Glide's, which fails on 3dfx's own driver too) and the Carrizo, W4100,
+  W7000 and W9000 of GitHub issue 15
+  ([G31](docs/decisions/2026-11-30-audit-m-ac698p-voodoo5-m-xe3n3x-g31.md),
+  [Voodoo5](docs/decisions/2026-12-01-voodoo5-first-velocity9x-probes.md),
+  [Carrizo](docs/decisions/2026-11-30-issue15-gdi-on-the-carrizo-under-ati.md)).
 
 ## 1.1.0 - 2026-11-28
 
