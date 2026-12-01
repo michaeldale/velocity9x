@@ -91,6 +91,28 @@ format (Mesa `nv50_formats.c`).
   `StencilResult=PASS`. V9XGLP's own run took 9 s instead of 36.
   `LitResult=differ` is as on every earlier G96 run.
 
+## The netbook (GMA 950) on the same build
+
+The OpenGL clear change reaches every chip, so main (503755e2) was
+installed on the netbook (boot 385, by `run-release-checks.ps1 -Machine
+gma950`). Evidence is in `netbook-gma950/`.
+
+- Release probes: 7 of 7 runs exit 0. V9XD32 at DDI 6 and DDI 5 skips
+  only what those DDIs always skip. V9XGLP `Result=PASS`;
+  `LitResult=differ` is as on the netbook's earlier runs.
+- `V9XGLP /format:3`: `StencilResult=PASS`, the same four colours as on
+  the 9500 GT.
+- The Tux Racer 1.1 demo, windowed 640x480, menu (`tux-menu.png`):
+  format 3, every batch on the engine, none refused. It drew 86 to 95
+  swaps per 10 s, against 47 to 51 on 2026-11-30 (build 9a42ed53-dirty,
+  `docs/probe/2026-11-29-tux-racer-demo-netbook/V9XGL-race.LOG`). Other
+  commits came in between, so the doubling is not attributed to the clear
+  alone.
+- Quake 2 demo, `+set timedemo 1` attract loop, 640x480 fullscreen:
+  four full passes at 27.6, 27.9, 28.0 and 28.0 fps, and a clean quit
+  (`q2-qconsole.log`). The last recorded netbook figure is 19.6 to 19.8
+  (2026-10-01), many builds ago; this shows no regression, not a gain.
+
 ## Not established
 
 - A race. The agent's keys and clicks did not reach the game's menu (the
@@ -101,7 +123,7 @@ format (Mesa `nv50_formats.c`).
   GT218 has run this.
 - Other engines: the render-interface colour clear now goes through the
   engine fill on every chip, which Clear2 already did for Direct3D. That
-  path is unmeasured for OpenGL anywhere but this card.
+  path is measured for OpenGL only on the 9500 GT and the netbook.
 - Direct3D's Clear2 colour fill does not call `surface_written`. An NV50
   shadow holding the target therefore keeps drawing over the stale copy
   after a Clear2 colour clear. No game has shown it; it is untested, not
