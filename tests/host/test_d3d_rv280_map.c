@@ -669,9 +669,27 @@ static void test_full(void)
     CHECK(builds(&state));
 }
 
+/*
+ * A TL vertex's depth as the engine is given it: clamped to [0, 1]. Croc's
+ * title logo has vertices below 0 (571 in vico's run, 2026-12-01), and the
+ * R200 cut those letters along straight lines where the GMA 950 drew them
+ * whole. Bit patterns in and out; inside the range unchanged.
+ */
+static void test_vertex_depth(void)
+{
+    CHECK(v9x_d3d_rv280_vertex_z(0x3f000000ul) == 0x3f000000ul); /* 0.5 */
+    CHECK(v9x_d3d_rv280_vertex_z(0x00000000ul) == 0x00000000ul); /* 0 */
+    CHECK(v9x_d3d_rv280_vertex_z(0x3f800000ul) == 0x3f800000ul); /* 1 */
+    CHECK(v9x_d3d_rv280_vertex_z(0xbd4ccccdul) == 0x00000000ul); /* -0.05 */
+    CHECK(v9x_d3d_rv280_vertex_z(0x80000000ul) == 0x00000000ul); /* -0 */
+    CHECK(v9x_d3d_rv280_vertex_z(0x3f8ccccdul) == 0x3f800000ul); /* 1.1 */
+    CHECK(v9x_d3d_rv280_vertex_z(0x7f000000ul) == 0x3f800000ul); /* large */
+}
+
 unsigned int v9x_run_d3d_rv280_map_tests(void)
 {
     failures = 0u;
+    test_vertex_depth();
     test_target();
     test_refusals();
     test_depth();

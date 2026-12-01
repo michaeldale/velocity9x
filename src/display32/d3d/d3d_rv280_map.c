@@ -504,3 +504,27 @@ v9x_u32 v9x_d3d_rv280_map_draw(const V9X_R3D_DRAW *draw,
     }
     return v9x_d3d_rv280_map_texture(draw, resolved, vram_base, state);
 }
+
+/*
+ * A TL vertex's depth, clamped to [0, 1] before the engine sees it.
+ * Direct3D leaves a pre-transformed depth outside that range undefined,
+ * and the cards of the time draw it. The R200's setup cut Croc's title
+ * logo, whose near letters have depths below 0 (571 vertices in vico's
+ * run), along straight lines where the GMA 950 drew them whole
+ * (docs\issues\2026-11-30-rv280-colour-keyed-draws-refused.md). On the
+ * bits: a set sign is below 0 (and -0 is 0), and positive floats order
+ * as their patterns do. The core has already refused non-finite depths.
+ */
+#define V9X_D3D_RV280_FLOAT_SIGN 0x80000000ul
+#define V9X_D3D_RV280_FLOAT_ONE  0x3f800000ul
+
+v9x_u32 v9x_d3d_rv280_vertex_z(v9x_u32 z_bits)
+{
+    if ((z_bits & V9X_D3D_RV280_FLOAT_SIGN) != 0ul) {
+        return 0ul;
+    }
+    if (z_bits > V9X_D3D_RV280_FLOAT_ONE) {
+        return V9X_D3D_RV280_FLOAT_ONE;
+    }
+    return z_bits;
+}
