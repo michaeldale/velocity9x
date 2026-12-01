@@ -1080,6 +1080,9 @@
             # (docs\decisions\2026-11-12-ati-screen-shadow.md).
             @{ Name = 'shadow'; Path = 'src\common\shadow.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'shadow16'; Path = 'src\display16\shadow16.c'; CodeSegment = 'LEAFCODE' }
+            # GDI's cursor kept for the HAL to draw into flipped pages
+            # (velocity9x\flip_cursor.h); called from shadow16.c, so beside it.
+            @{ Name = 'flip_cursor'; Path = 'src\common\flip_cursor.c'; CodeSegment = 'LEAFCODE' }
             # The Direct3D back-end decision behind [Velocity9x] Direct3D.
             # Pure policy, host-tested; dd16.c resolves it at Enable and every
             # family publishes the result as Direct3DMode= whether or not it

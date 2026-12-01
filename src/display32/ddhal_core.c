@@ -1210,6 +1210,46 @@ static DWORD v9x_frame_grab_write(const struct v9x_frame_grab_plan *plan,
 }
 
 /*
+ * GDI's cursor into the page this flip puts on screen
+ * (velocity9x\flip_cursor.h, docs\plans\pointer-over-flipped-games.md).
+ * Without a hardware cursor the DIB Engine draws the cursor into GDI's
+ * buffer only, so a full-screen program that flips its own pages and keeps
+ * the Windows cursor never shows it: Age of Mythology on the 9500 GT, in
+ * none of six grabbed frames (docs\issues\2026-12-01-g96-aom-pointer-
+ * missing.md). Only while a process holds exclusive mode and has not
+ * flipped back to GDI's surface, and only once the page is drawn: the
+ * caller has drained the engine. Nothing is put back afterwards. A
+ * program that flips redraws its whole page, and a restore at the moment
+ * the flip is taken could land on the next frame on engines whose draws do
+ * not wait for it.
+ *
+ * Drawn from the shared block itself, not a copy: the structure is 4,372
+ * bytes, over this DLL's stack-frame limit, and a static copy would be as
+ * big in every process. Skipped while the 16-bit side is writing it (an odd
+ * serial). A mouse move that lands during the draw can leave this one
+ * frame's cursor part at the old position; the next flip draws it whole.
+ */
+static void v9x_flip_cursor_into(DWORD offset)
+{
+    const struct v9x_flip_cursor *cursor;
+
+    if (v9x_hal == 0 || !v9x_present_exclusive || v9x_present_gdi_flipped ||
+        v9x_hal->fb.linear_base == 0ul) {
+        return;
+    }
+    cursor = &v9x_hal->flip_cursor;
+    if ((*(const volatile v9x_u32 *)&cursor->serial & 1ul) != 0ul ||
+        cursor->shown == 0u) {
+        return;
+    }
+    (void)v9x_flip_cursor_draw(cursor,
+                               (v9x_u8 *)(v9x_hal->fb.linear_base + offset),
+                               v9x_hal->fb.pitch,
+                               v9x_hal->fb.bits_per_pixel / 8ul,
+                               v9x_hal->fb.width, v9x_hal->fb.height);
+}
+
+/*
  * The frame grab (frame_grab.h), at an accepted flip: when this is the
  * interval-th flip since the last, the buffer just made the front is
  * written whole. The engine is drained first, so an engine that queues its
@@ -1363,7 +1403,13 @@ static DWORD v9x_flip_body(V9X_DDHAL_FLIPDATA *data)
          * that, 324 ms for 20 flips under Always off
          * (docs\decisions\2026-10-04-vsync-setting.md). The new front
          * buffer's CPU writes out of the write-combining buffers first: a
-         * plane-base flip is an MMIO write with no ring TAIL behind it. */
+         * plane-base flip is an MMIO write with no ring TAIL behind it.
+         * GDI's cursor goes into it first, while it is still off screen;
+         * an engine that queues its flips may still be drawing it, so not
+         * there. */
+        if (!queued) {
+            v9x_flip_cursor_into(offset);
+        }
         v9x_wc_drain();
         /* The DirectDraw object a scanout may take a block from for an
          * unsynced flip (Haswell's copy target, hsw_scanout.c). */

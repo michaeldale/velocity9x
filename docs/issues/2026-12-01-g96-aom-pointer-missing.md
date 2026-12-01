@@ -1,7 +1,9 @@
 # GeForce 9500 GT: Age of Mythology's pointer is missing or only sometimes seen
 
-Date: 2026-12-01. Status: cause found; worked around on the owner's PC
-by AoM's own setting; no driver fix.
+Date: 2026-12-01. Status: driver fix built and measured on M-KCC008,
+not yet released: the HAL draws GDI's cursor into flipped pages
+([record](../decisions/2026-12-01-flip-cursor.md)). AoM's own setting
+is back at its stock `win32Cursor=1` there.
 
 Machine: M-KCC008 (Avon1, GitHub issue 30), GeForce 9500 GT G96
 `10DE:0640`, released 1.2.0 `nvidia` package. AoM at 1024x768x16,

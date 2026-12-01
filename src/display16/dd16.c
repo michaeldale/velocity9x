@@ -696,6 +696,19 @@ static V9X_DD_SHARED FAR *v9x_dd_block(void)
     }
     v9x_dd_shared->dwSize = sizeof(V9X_DD_SHARED);
     v9x_dd_shared->abi = V9X_DD_SHARED_ABI;
+#ifdef V9X_SCREEN_SHADOW
+    /*
+     * Where the cursor thunks keep GDI's cursor for the pages a full-screen
+     * program flips (velocity9x\flip_cursor.h). Attached here, for the
+     * block's whole life, and never detached: a colour cursor is passed in
+     * the screen's pixel format, so USER sets it again across a mode change,
+     * and a shape set while the block was detached would be lost, leaving
+     * one the HAL will not draw on the new mode's pages. Not what hid Age
+     * of Mythology's pointer on M-KCC008 (that was the capture refusing
+     * its 16-bit shape, flip_cursor.c); not measured on its own.
+     */
+    v9x_shadow16_attach_flip_cursor(&v9x_dd_shared->flip_cursor);
+#endif
     /*
      * This side's half of the trace identity: the build and the clock. The
      * block is made once per boot - the selector outlives every mode change -

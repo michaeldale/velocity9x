@@ -6,6 +6,17 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.3.0 - not yet released
 
+- **`nvidia`, `ati` and `vbe` packages: the Windows pointer over
+  full-screen games that flip pages.** Without a hardware cursor, the
+  pointer was drawn only into Windows' own picture. A game that flips
+  its own pages and keeps the Windows pointer showed none: Age of
+  Mythology on a GeForce 9500 GT, in 0 of 6 grabbed frames. The
+  DirectDraw driver now draws the pointer into each page as it is
+  flipped on screen, in black and white or in colour at 16 and 32 bits.
+  It is now in 6 of 6 frames. Measured on that one machine; at 32 bits
+  and in other games it has not been seen on screen
+  ([record](docs/decisions/2026-12-01-flip-cursor.md)).
+
 - **`3dfx` package, Voodoo4 and Voodoo5: specular lighting drawn.** A
   Direct3D draw whose vertices carried specular colour was refused and
   not drawn at all. In 3DMark 2000 that was about 14,000 draws, most of

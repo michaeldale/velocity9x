@@ -9,6 +9,7 @@
 /* The screen shadow's stale rectangle, written by the HAL and read by the
  * 16-bit side; fixed-width fields only. */
 #include "velocity9x/shadow.h"
+#include "velocity9x/flip_cursor.h"
 
 /*
  * Minimal Windows 9x DirectDraw HAL ABI used by Velocity9x, written from
@@ -4782,6 +4783,15 @@ typedef struct v9x_dd_shared {
      * Appended 2026-11-25 within ABI 2026112001.
      */
     DWORD shadow_hold;
+    /*
+     * GDI's cursor as the 16-bit driver last set and moved it, for the HAL
+     * to draw into each page a full-screen program flips on screen while it
+     * holds exclusive mode (velocity9x\flip_cursor.h, docs\plans\
+     * pointer-over-flipped-games.md). Written by the cursor thunks, at
+     * interrupt time for a move, under the structure's own serial; read by
+     * the HAL at Flip. Appended 2026-12-01 within ABI 2026112001.
+     */
+    struct v9x_flip_cursor flip_cursor;
 } V9X_DD_SHARED;
 
 #pragma pack(pop)
@@ -4859,7 +4869,7 @@ typedef char v9x_dd_assert_opengl_getinfo[
 /* Must match V9X_DD_SHARED_BYTES in src/display16/runtime.asm, which is the
  * size the 16-bit side DPMI-allocates and the limit it sets on the selector. */
 typedef char v9x_dd_assert_shared_fits_dpmi_block[
-    sizeof(V9X_DD_SHARED) <= 12288 ? 1 : -1];
+    sizeof(V9X_DD_SHARED) <= 20480 ? 1 : -1];
 
 /*
  * How much of Gen3's second aperture the driver maps, in bytes.

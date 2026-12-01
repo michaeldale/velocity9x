@@ -203,6 +203,9 @@
             # V9X_HW16_SCREEN_SHADOW_16BPP). In LEAFCODE, as on ati.
             @{ Name = 'shadow'; Path = 'src\common\shadow.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'shadow16'; Path = 'src\display16\shadow16.c'; CodeSegment = 'LEAFCODE' }
+            # GDI's cursor kept for the HAL to draw into flipped pages
+            # (velocity9x\flip_cursor.h); called from shadow16.c, so beside it.
+            @{ Name = 'flip_cursor'; Path = 'src\common\flip_cursor.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'modes16'; Path = 'src\display16\modes16.c' }
             @{ Name = 'riva128_hw16'; Path = 'src\chipsets\nvidia\riva128\riva128_hw16.c' }
             @{ Name = 'gt218_hw16'; Path = 'src\chipsets\nvidia\gt218\gt218_hw16.c' }

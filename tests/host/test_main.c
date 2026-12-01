@@ -93,6 +93,10 @@ unsigned int v9x_run_texfmt_tests(void);
  * the 8-bit gamma ramp. */
 unsigned int v9x_run_avivo_lut_tests(void);
 
+/* tests\host\test_flip_cursor.c: GDI's cursor taken from its CURSORSHAPE and
+ * drawn into a flipped page. */
+unsigned int v9x_run_flip_cursor_tests(void);
+
 /* tests\host\test_shadow.c: the vbe screen shadow's rectangle arithmetic,
  * same convention. */
 unsigned int v9x_run_shadow_tests(void);
@@ -1582,6 +1586,7 @@ int main(int argc, char **argv)
     failures += v9x_run_vsync_tests();
     failures += v9x_run_texfmt_tests();
     failures += v9x_run_avivo_lut_tests();
+    failures += v9x_run_flip_cursor_tests();
     failures += v9x_run_shadow_tests();
     failures += v9x_run_vbe_crtc_tests();
 #ifdef __WATCOMC__

@@ -8,6 +8,7 @@
 #include "win9x_display_abi.h"
 #include "velocity9x/leaf16.h"
 #include "velocity9x/shadow.h"
+#include "velocity9x/flip_cursor.h"
 
 /*
  * The five entries ddi.c and dd16.c call are far: the ati family compiles
@@ -45,6 +46,13 @@ void V9X_LEAF_FAR v9x_shadow16_flush_all(void);
 void V9X_LEAF_FAR v9x_shadow16_attach_stale(
     struct v9x_shadow_dirty FAR *stale, struct v9x_shadow_event FAR *log,
     DWORD FAR *log_count, DWORD FAR *direction_set, DWORD FAR *hold);
+
+/* Where the cursor thunks keep GDI's cursor for the HAL to draw into the
+ * pages a full-screen program flips (V9X_DD_SHARED.flip_cursor,
+ * velocity9x\flip_cursor.h); null to detach. dd16.c attaches it with the
+ * rest of the block, whether or not the shadow itself is on. */
+void V9X_LEAF_FAR v9x_shadow16_attach_flip_cursor(
+    struct v9x_flip_cursor FAR *cursor);
 
 /* The screen PDEVICE's deBeginAccess and deEndAccess while the shadow is
  * active. */
