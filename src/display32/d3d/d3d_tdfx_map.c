@@ -258,7 +258,6 @@ v9x_u32 v9x_d3d_tdfx_map_draw(const V9X_R3D_DRAW *draw,
                               const V9X_D3D_TDFX_TEXTURE *resolved,
                               v9x_u32 vram_base,
                               v9x_u32 vram_bytes,
-                              v9x_u32 specular_rgb,
                               struct v9x_tdfx_3d_state *state)
 {
     v9x_u32 code;
@@ -290,13 +289,10 @@ v9x_u32 v9x_d3d_tdfx_map_draw(const V9X_R3D_DRAW *draw,
         draw->shade_mode != V9X_R3D_SHADE_GOURAUD) {
         return V9X_D3D_TDFX_REFUSE_SHADE;
     }
-    /* Neither is built yet; SPECULARENABLE defaults on, so specular is
-     * refused only where a vertex would add colour. */
+    /* Fog is not built. Specular is a second pass the engine adds
+     * (v9x_d3d_tdfx_specular_pass). */
     if (draw->fog_enable != 0ul) {
         return V9X_D3D_TDFX_REFUSE_FOG;
-    }
-    if (draw->specular_enable != 0ul && specular_rgb != 0ul) {
-        return V9X_D3D_TDFX_REFUSE_SPECULAR;
     }
 
     state->vram_bytes = vram_base + vram_bytes;
@@ -344,6 +340,36 @@ v9x_u32 v9x_d3d_tdfx_map_draw(const V9X_R3D_DRAW *draw,
         return V9X_D3D_TDFX_REFUSE_NONE;
     }
     return v9x_d3d_tdfx_map_texture(draw, resolved, vram_base, state);
+}
+
+int v9x_d3d_tdfx_specular_pass(const struct v9x_tdfx_3d_state *first,
+                               struct v9x_tdfx_3d_state *second)
+{
+    /* Direct3D adds the specular to the source before blending; added
+     * afterwards it is the same only when the source is taken whole. */
+    if (first->blend_enable != 0ul &&
+        first->blend_src != V9X_TDFX_BLEND_ONE) {
+        return 0;
+    }
+    /* Pixels an alpha test rejected must get no specular: only a written
+     * Z, compared EQUAL, says which they were. */
+    if (first->alpha_test != 0ul &&
+        (first->depth_enable == 0ul || first->depth_write == 0ul)) {
+        return 0;
+    }
+    *second = *first;
+    second->texture_enable = 0ul;
+    second->alpha_test = 0ul;
+    second->blend_enable = 1ul;
+    second->blend_src = V9X_TDFX_BLEND_ONE;
+    second->blend_dst = V9X_TDFX_BLEND_ONE;
+    if (first->depth_enable != 0ul) {
+        if (first->depth_write != 0ul) {
+            second->depth_func = V9X_TDFX_CMP_EQUAL;
+        }
+        second->depth_write = 0ul;
+    }
+    return 1;
 }
 
 /* Z in depth counts, inside the buffer's range. */
@@ -423,6 +449,27 @@ int v9x_d3d_tdfx_triangle(const V9X_R3D_VERTEX *triangle,
             out[index].sow = 0.0f;
             out[index].tow = 0.0f;
         }
+    }
+    return 1;
+}
+
+int v9x_d3d_tdfx_specular_triangle(const V9X_R3D_VERTEX *triangle,
+                                   v9x_u32 shade_mode,
+                                   struct v9x_tdfx_3d_vertex *out)
+{
+    const V9X_R3D_VERTEX *colour;
+    v9x_u32 index;
+    int flat = shade_mode == V9X_R3D_SHADE_FLAT;
+
+    if (!v9x_d3d_tdfx_triangle(triangle, shade_mode, 0, out)) {
+        return 0;
+    }
+    for (index = 0ul; index < 3ul; ++index) {
+        colour = flat ? &triangle[0] : &triangle[index];
+        out[index].r = (float)((colour->specular >> 16) & 0xfful);
+        out[index].g = (float)((colour->specular >> 8) & 0xfful);
+        out[index].b = (float)(colour->specular & 0xfful);
+        out[index].a = 255.0f;
     }
     return 1;
 }
