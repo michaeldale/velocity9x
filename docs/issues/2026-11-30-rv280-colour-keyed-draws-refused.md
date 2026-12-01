@@ -241,6 +241,42 @@ run, so those are drawn as they are: either texels that match the key
 (which correct keying makes transparent too) or depth between the
 letter pieces. Not established; no reference frame from other hardware.
 
+vico, on 9bf66a9d: "The title and the orange box still look just as
+bad".
+
+### The logo's cuts: the key's alpha test saw the vertex alpha (2026-12-01)
+
+What it was not, measured in turn:
+
+- **Refusals or the core:** none refused, `R3dListCulled=0`, and the
+  core's clipper cuts only at the screen edges (`r3d_clip.c`).
+- **Depth outside [0, 1]:** the depth census counted 571 vertices below
+  0, and a7ae88fe clamped every vertex's depth for the engine. Run on
+  boot 17: the same cuts (`zclamp-a7ae88fe/logo-still-cut-zoom.png`).
+  Reverted (218e9cd6).
+
+The reference: the same title on the netbook's GMA 950 (Croc in
+`C:\Program Files\Fox\Croc`, the 11-29 proxy present but not loaded,
+`DDPROXY.LOG` unchanged) draws every letter whole with its gold extruded
+sides (`netbook-gma950-reference/`). On the 9200 SE those sides were
+missing and the cuts ran along triangle edges
+(`decalalpha-9bf66a9d/logo-cut-zoom.png`).
+
+The cause: a keyed draw's alpha test GREATER 0 tested the stage's output
+alpha, the texel's times the vertex's for MODULATE and the keyed
+DECALALPHA and ADD forms. Faces lit with vertex alpha 0, which changes
+nothing with blending off, were discarded whole. 69fadcfe gives a keyed
+draw with neither blending nor the application's own alpha test the
+texel's alpha alone (blended or tested, the product stays). Run on
+boot 18 (HAL `69fadcfe-dirty`, the dirt untracked evidence), Croc two
+minutes, no fault, nothing refused: the assembled logo is whole, every
+letter with its extruded sides, as on the GMA 950
+(`texelalpha-69fadcfe/logo-whole-zoom.png`). That the vertex alpha was
+0 is inferred from the fix working, not read from a vertex.
+
+Not checked: the orange crate vico names, in play; the screen after the
+intro video not being full screen (vico, 02:19Z).
+
 ## Also reported, not investigated
 
 - Gex: Enter the Gecko does not start, with or without its 3D patch. No
