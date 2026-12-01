@@ -398,6 +398,17 @@ static void test_textured(void)
           V9X_STATUS_OK);
     CHECK(list_value(&list, V9X_RV280_PP_TXCBLEND_0) == 0x0010100aul);
     CHECK(list_value(&list, V9X_RV280_PP_TXABLEND_0) == 0x0000008aul);
+    /* Their texel-alpha forms: the same colour, the texel's alpha alone. */
+    CHECK(v9x_rv280_build_3d_textured_target(
+              &target, 1, &texture, V9X_RV280_COMBINE_DECAL_ALPHA_TEXEL,
+              &list) == V9X_STATUS_OK);
+    CHECK(list_value(&list, V9X_RV280_PP_TXCBLEND_0) == 0x30002d44ul);
+    CHECK(list_value(&list, V9X_RV280_PP_TXABLEND_0) == 0x0010000aul);
+    CHECK(v9x_rv280_build_3d_textured_target(
+              &target, 1, &texture, V9X_RV280_COMBINE_ADD_TEXEL, &list) ==
+          V9X_STATUS_OK);
+    CHECK(list_value(&list, V9X_RV280_PP_TXCBLEND_0) == 0x0010100aul);
+    CHECK(list_value(&list, V9X_RV280_PP_TXABLEND_0) == 0x0010000aul);
     /* A small texture's rows are padded to 32 bytes: 8 x 8 at 16 bpp has
      * 16-byte rows and a 32-byte pitch. */
     texture.width = 8ul;

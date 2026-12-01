@@ -527,8 +527,11 @@ static void test_color_key(void)
     CHECK(state.raster.alpha_test_enable == 0ul);
 
     /* RGB565, never rewritten: converted to ARGB1555 and keyed, sampled
-     * as ARGB1555, an alpha test GREATER 0 added (code 5), and MODULATE
-     * multiplies alpha so the vertex's survives where the texel's is 1. */
+     * as ARGB1555, an alpha test GREATER 0 added (code 5). With neither
+     * blending nor the application's own alpha test, alpha decides nothing
+     * but the key, so the output alpha is the texel's alone: a vertex
+     * alpha of 0 must not discard the triangle (Croc's title logo lost
+     * whole faces to it on vico's 9200 SE, 2026-12-01). */
     resolved.has_key = 1;
     resolved.key = 0x0000ul;
     CHECK(map(&draw, &resolved, 0ul, &state) == V9X_D3D_RV280_REFUSE_NONE);
@@ -540,8 +543,16 @@ static void test_color_key(void)
     CHECK(state.raster.alpha_test_enable == 1ul);
     CHECK(state.raster.alpha_func == 5ul);
     CHECK(state.raster.alpha_ref == 0ul);
-    CHECK(state.combine == V9X_RV280_COMBINE_MODULATE);
+    CHECK(state.combine == V9X_RV280_COMBINE_MODULATE_TEXEL_ALPHA);
     CHECK(builds(&state));
+    /* Blended, the vertex's alpha matters: MODULATE multiplies alpha, so
+     * it survives where the texel's is 1 and a keyed texel's 0 is tested. */
+    draw.blend_enable = 1ul;
+    draw.src_blend = V9X_R3D_BLEND_SRCALPHA;
+    draw.dst_blend = V9X_R3D_BLEND_INVSRCALPHA;
+    CHECK(map(&draw, &resolved, 0ul, &state) == V9X_D3D_RV280_REFUSE_NONE);
+    CHECK(state.combine == V9X_RV280_COMBINE_MODULATE);
+    draw.blend_enable = 0ul;
     /* Already keyed for this key: no pass. For another key: re-keyed. */
     resolved.key_record = V9X_D3D_RV280_KEY_RECORD(0x0000ul);
     CHECK(map(&draw, &resolved, 0ul, &state) == V9X_D3D_RV280_REFUSE_NONE);
@@ -574,16 +585,26 @@ static void test_color_key(void)
     CHECK(map(&draw, &resolved, 0ul, &state) == V9X_D3D_RV280_REFUSE_NONE);
     CHECK(state.combine == V9X_RV280_COMBINE_DECAL);
     /* DECALALPHA and ADD take the vertex's, which would hide a keyed
-     * texel's 0: keyed, they multiply alpha instead. */
+     * texel's 0. Unblended, with no application test, they take the
+     * texel's alone; blended, they multiply the two. */
     draw.texture.op = V9X_R3D_TEXOP_DECALALPHA;
     CHECK(map(&draw, &resolved, 0ul, &state) == V9X_D3D_RV280_REFUSE_NONE);
     CHECK(state.key_draw == 1ul);
-    CHECK(state.combine == V9X_RV280_COMBINE_DECAL_ALPHA_KEYED);
+    CHECK(state.combine == V9X_RV280_COMBINE_DECAL_ALPHA_TEXEL);
     CHECK(builds(&state));
     draw.texture.op = V9X_R3D_TEXOP_ADD;
     CHECK(map(&draw, &resolved, 0ul, &state) == V9X_D3D_RV280_REFUSE_NONE);
-    CHECK(state.combine == V9X_RV280_COMBINE_ADD_KEYED);
+    CHECK(state.combine == V9X_RV280_COMBINE_ADD_TEXEL);
     CHECK(builds(&state));
+    draw.blend_enable = 1ul;
+    draw.src_blend = V9X_R3D_BLEND_SRCALPHA;
+    draw.dst_blend = V9X_R3D_BLEND_INVSRCALPHA;
+    CHECK(map(&draw, &resolved, 0ul, &state) == V9X_D3D_RV280_REFUSE_NONE);
+    CHECK(state.combine == V9X_RV280_COMBINE_ADD_KEYED);
+    draw.texture.op = V9X_R3D_TEXOP_DECALALPHA;
+    CHECK(map(&draw, &resolved, 0ul, &state) == V9X_D3D_RV280_REFUSE_NONE);
+    CHECK(state.combine == V9X_RV280_COMBINE_DECAL_ALPHA_KEYED);
+    draw.blend_enable = 0ul;
     draw.texture.op = V9X_R3D_TEXOP_DECAL;
     /* A stage selecting the vertex's alpha would not see the texel's. */
     draw.texture.alpha_diffuse = 1ul;
@@ -635,14 +656,14 @@ static void test_color_key(void)
     CHECK(state.key_pass == V9X_D3D_RV280_KEY_PASS_8888);
     CHECK(state.key_record == V9X_D3D_RV280_KEY_RECORD(0x0000ff00ul));
     CHECK(builds(&state));
-    /* XRGB8888 is keyed in its spare byte and sampled as ARGB8888, with
-     * MODULATE multiplying alpha as for RGB565. */
+    /* XRGB8888 is keyed in its spare byte and sampled as ARGB8888; unblended
+     * and untested, its alpha is the texel's alone, as for RGB565. */
     resolved.format = V9X_RV280_TEXFMT_XRGB8888;
     resolved.has_alpha = 0;
     CHECK(map(&draw, &resolved, 0ul, &state) == V9X_D3D_RV280_REFUSE_NONE);
     CHECK(state.key_pass == V9X_D3D_RV280_KEY_PASS_XRGB);
     CHECK(state.texture.format == V9X_RV280_TEXFMT_DEFAULT);
-    CHECK(state.combine == V9X_RV280_COMBINE_MODULATE);
+    CHECK(state.combine == V9X_RV280_COMBINE_MODULATE_TEXEL_ALPHA);
     CHECK(builds(&state));
 }
 

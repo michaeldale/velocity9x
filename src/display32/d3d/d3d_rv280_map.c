@@ -356,6 +356,27 @@ static v9x_u32 v9x_d3d_rv280_map_texture(const V9X_R3D_DRAW *draw,
             state->combine = V9X_RV280_COMBINE_ADD_KEYED;
         }
     }
+    /* Keyed, with neither blending nor the application's own alpha test,
+     * alpha decides nothing but the key: the texel's alone, so a vertex
+     * alpha of 0 does not discard the triangle with it. Croc's title logo
+     * lost whole faces to that on vico's 9200 SE (2026-12-01); a colour
+     * key compares texels only. Blended or tested, the vertex's alpha
+     * matters and the product stays. */
+    if (state->key_draw != 0ul && draw->blend_enable == 0ul &&
+        draw->alpha_test_enable == 0ul) {
+        switch (state->combine) {
+        case V9X_RV280_COMBINE_MODULATE:
+        case V9X_RV280_COMBINE_MODULATE_DIFFUSE_ALPHA:
+            state->combine = V9X_RV280_COMBINE_MODULATE_TEXEL_ALPHA;
+            break;
+        case V9X_RV280_COMBINE_DECAL_ALPHA_KEYED:
+            state->combine = V9X_RV280_COMBINE_DECAL_ALPHA_TEXEL;
+            break;
+        case V9X_RV280_COMBINE_ADD_KEYED:
+            state->combine = V9X_RV280_COMBINE_ADD_TEXEL;
+            break;
+        }
+    }
 
     state->textured = 1ul;
     state->layout |= V9X_RV280_LAYOUT_ST;

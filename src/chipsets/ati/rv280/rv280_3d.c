@@ -470,6 +470,14 @@ v9x_status v9x_rv280_build_3d_textured_target(
         cblend = V9X_RV280_TXCBLEND_ADD;
         ablend = V9X_RV280_TXABLEND_MODULATE;
         break;
+    case V9X_RV280_COMBINE_DECAL_ALPHA_TEXEL:
+        cblend = V9X_RV280_TXCBLEND_DECAL_ALPHA;
+        ablend = V9X_RV280_TXABLEND_TEXEL;
+        break;
+    case V9X_RV280_COMBINE_ADD_TEXEL:
+        cblend = V9X_RV280_TXCBLEND_ADD;
+        ablend = V9X_RV280_TXABLEND_TEXEL;
+        break;
     default:
         return V9X_STATUS_UNSUPPORTED;
     }
