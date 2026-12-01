@@ -74,11 +74,12 @@ The owner's report, in the agent chat (23:37-23:40 UTC), playing a MIDI
 file: "I hear something ... But not that it should be", "only noises",
 "humming cracks", "but not music"; the first sound ever from this
 monitor under Windows 98. Then: "On stopping i hear one crack", "When
-starting i hear humming. But it stopps after seconds". So the sound
-follows the stream starting and stopping: the codec's samples reach the
-monitor, but not as music. Not yet known: which device the MIDI
-synthesizer plays to (WDMHDA or the machine's USB audio adapter; asked),
-and whether a WAV behaves the same.
+starting i hear humming. But it stopps after seconds", "The music shold
+play longer"; the preferred device is "AMD HD Audio" (WDMHDA), and the
+hum comes from the monitor. So the sound follows the stream starting and
+stopping, and stops seconds into a longer piece: the codec's samples
+reach the monitor, but not as music, and not for long. Not yet known:
+whether a WAV behaves the same.
 
 Candidates, none tested:
 
