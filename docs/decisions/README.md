@@ -308,7 +308,7 @@ A decision record is a dated finding or choice, with the evidence that produced 
 - [2026-11-24 1.0 gate item 2 on four 86Box guests (Trio64, Trio32, Millennium, Mach64 VT2) on main: no probe verdict moved since the baseline; the Trio32's owed 16 bpp run done (FBCMP and WPRS pass)](2026-11-24-1.0-86box-gate-checks.md)
 - [2026-11-18 HD 4600 batch size and indexed pieces: the core cut Haswell batches at 64 triangles and declined indexed calls past one slot; batches a slot long and indexed calls in slot-sized pieces take the i5-4570's 3DMark 2001 SE from 3388 to 3888](2026-11-18-haswell-batch-size-and-indexed-pieces.md)
 - [2026-12-02 Cezanne (1002:1638) under ReBIOS on `vbe`, read-only DCN 2.1 dump: the DP link and video stream run on DIG3, but DP secondary data is off, DTO1 unprogrammed, no endpoint AUDIO_ENABLED and no ELD; WDMHDA's setup reaches endpoints 0-3 and stops there](2026-12-02-cezanne-dp-audio-left-off.md)
-- [2026-12-02 Cezanne DP audio turned on from Windows 98 with Linux's register sequence: Maud measures 48 kHz on the HBR link, the endpoint reports audio enabled; the owner hears noise that follows playback, not music](2026-12-02-cezanne-dp-audio-enabled.md)
+- [2026-12-02 Cezanne DP audio turned on from Windows 98 with Linux's register sequence: Maud measures 48 kHz on the HBR link, the endpoint reports audio enabled; the owner hears noise that follows playback, not music; WDMHDA's DMA runs at 192 KB/s and its buffer holds clean music, so the fault is after the DMA](2026-12-02-cezanne-dp-audio-enabled.md)
 
 ## Matrox
 

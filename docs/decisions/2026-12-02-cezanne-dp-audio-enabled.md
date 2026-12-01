@@ -96,12 +96,50 @@ Not checked: the audio after a mode change, a DOS box, or a reboot (the
 state is not kept: nothing re-applies it); the ELD; any channel layout
 but stereo.
 
+## The audio driver's side: its DMA and its data are right
+
+`V9XRNHD.EXE` + `RNHD.VXD` (new: `tools/diag/hda_dma_probe*.{asm,c}`,
+`scripts/build-hda-dma-probe.ps1`) read the HD Audio controller 1002:1637
+(04:00.1, BAR0 F0200000) without writing it: 24 samples 250 ms apart of
+WALCLK, INTSTS and every stream descriptor, the running stream's BDL, and
+a copy of its cyclic buffer each sample. Two runs while the owner played
+music
+([positions](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNHD-positions.INI),
+[buffer](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNHD-buffer.INI)):
+
+- GCAP: no input streams, four output. Output stream 0 runs throughout:
+  control 500006h (stream tag 5, RUN, interrupt on completion), status
+  20h (FIFO ready), format 0011h (48 kHz, 16-bit, 2 channels), the tag
+  and format the converters on endpoints 0-3 hold.
+- LPIB advances at 192,000 bytes per WALCLK second (52,384 bytes in
+  0.273 s between the first two samples), the exact byte rate of that
+  format, through the 128 KiB buffer, over 5.8 s. The DMA does not stall.
+- BDL: 73 entries of 700h bytes, contiguous from DEDB0000h, IOC on each:
+  130,816 bytes, while CBL is 20000h (131,072). The specification wants
+  the two equal; a 256-byte mismatch, WDMHDA's to look at, would at worst
+  click once per 0.68 s wrap, not replace the music.
+- The buffer is refilled: about 64 of its 128 1 KiB blocks change every
+  250 ms (192 KB/s), sample peaks 10,400-14,700. Three raw copies (not
+  committed: they are the owner's music) read as clean 48 kHz stereo PCM:
+  smooth waveforms, RMS about 3,000, left/right correlation 0.95-0.96.
+
+So the samples are music up to the controller's DMA. The corruption is
+after it: between the controller and the codec's converter, inside the
+codec/AZ endpoint, in the encoder's audio path, or in how the monitor
+reads the packets. The display-side packet registers after the enable
+(V9XRNAU-after-on.INI, decoded): DP_SEC_CNTL 1111h, mute clear, Maud
+48 kHz; still at reset: the IEC 60958 channel status words
+(AFMT_60958_0/1/2: sampling frequency, word length and channel numbers
+0) and the audio infoframe source (AFMT_INFOFRAME_CONTROL0 0), which
+Linux does not program for DP either.
+
 ## Next
 
-A WAV played through WDMHDA, with the preferred device confirmed, to
-separate the stream from the sink's format. Then WDMHDA's stream
-position over a few seconds (the HD Audio controller's LPIB) to see
-whether its DMA keeps running. If the music is right, this register list
+Not settled: whether Linux on this machine reads the same values in the
+AFMT/DP_SEC registers while it plays music correctly. A read-only dump
+under Linux (`umr`, or `/sys/kernel/debug/dri/0/amdgpu_regs` at the
+offsets above) is the cheapest comparison and would show what our
+sequence leaves out. If the music comes right, this register list
 becomes the Phase 6 hook and the template for Phase 3 on DCE4.
 
 The enable is still in place on M-VEYK4N (until the next mode change or
