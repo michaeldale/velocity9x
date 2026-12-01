@@ -1,0 +1,5 @@
+[+0:07] agent 0.20.1, boot 13, desktop True
+[+0:56] display card present: 1002:5964, 1002:5D44
+[+5:37] staged 8 files; resetting (reboot)
+[+6:44] reset: boot 13 -> 14
+[+11:54] ERROR: Desktop not ready after 240 s and no dialog to say why; look at the machine.

@@ -218,6 +218,29 @@ applied the staged files, and the HAL's SHA-256 matched the build.
 Not checked: vico's own eyes in a level, the HUD icons, and Croc past
 the title demo.
 
+### The title logo's holes: DECALALPHA and ADD (2026-12-01, 9bf66a9d)
+
+vico, on e4579ff3: "it looks better, but there are still details to
+fix", "the title looks like it has holes in it". That run's first grab
+(`alpha-key-e4579ff3/title-logo-holes-grab1.png`) shows the menu's 3D
+logo with only the first C whole. Its 21,589 refused draws were the
+texture op, mask 108h: DX5 DECALALPHA and ADD, which the RV280 path
+lacked. 9bf66a9d adds both (LERP 30002D44h; MADD 0010100Ah), the
+keyed forms multiplying alpha.
+
+Run on boot 14 (installed by `reboot`; the runner then timed out on the
+desktop, but the HAL in the snapshot is 9bf66a9d), Croc two minutes, no
+fault: **no draw refused at all** (`M64PolicyLast=0`,
+`M64TexOpRefused=0`), `D3dColorKeyDraws=416,456`, 930 texel passes.
+Grabs in `decalalpha-9bf66a9d/`: the "Press any key" title with the
+logo whole and the sparkles drawn; the 3D logo assembling (fragments
+flying in, as Croc animates it); and the 3D logo assembled, every
+letter present, with small dark square notches at the foot of the R
+and O and one corner of the last C cut. Nothing was refused in that
+run, so those are drawn as they are: either texels that match the key
+(which correct keying makes transparent too) or depth between the
+letter pieces. Not established; no reference frame from other hardware.
+
 ## Also reported, not investigated
 
 - Gex: Enter the Gecko does not start, with or without its 3D patch. No
