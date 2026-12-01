@@ -1567,12 +1567,26 @@ static void v9x_request_back_buffer_blocks(V9X_DDHAL_CREATESURFACEDATA *data)
     V9X_DD_SURFACE_LCL **list = (V9X_DD_SURFACE_LCL **)data->lplpSList;
     V9X_DDSURFACEDESC *desc = (V9X_DDSURFACEDESC *)data->lpDDSurfaceDesc;
     DWORD pitch;
+    DWORD align;
     DWORD index;
 
     if (v9x_hal == 0 || list == 0 || v9x_hal->info.vmiData.lDisplayPitch <= 0l) {
         return;
     }
     pitch = (DWORD)v9x_hal->info.vmiData.lDisplayPitch;
+    /*
+     * DirectDraw rounds the packed row up to dwOffscreenAlign, so that, not
+     * the packed row, is the pitch it would give. On NV50 the alignment is
+     * 256 (eng_nv50.c), and a 640x480x8 chain's back buffer came back at
+     * 768 against the primary's 640: SpongeBob's frames, five striped
+     * copies across the screen (V9XDDP /pal8, M-KCC008, 2026-12-02;
+     * docs\issues\2026-12-01-g96-spongebob-768-pitch.md). A power of two,
+     * 8 unless an engine asked for more (DriverInit).
+     */
+    align = v9x_hal->info.vmiData.dwOffscreenAlign;
+    if (align < 8ul || (align & (align - 1ul)) != 0ul) {
+        align = 8ul;
+    }
     for (index = 0ul; index < data->dwSCnt; ++index) {
         V9X_DD_SURFACE_LCL *surface = list[index];
         DWORD packed;
@@ -1597,7 +1611,8 @@ static void v9x_request_back_buffer_blocks(V9X_DDHAL_CREATESURFACEDATA *data)
             continue;
         }
         packed = ((DWORD)surface->lpGbl->wWidth *
-                  (v9x_hal->fb.bits_per_pixel / 8ul) + 7ul) & ~7ul;
+                  (v9x_hal->fb.bits_per_pixel / 8ul) + align - 1ul) &
+                 ~(align - 1ul);
         if (packed == pitch) {
             continue;
         }

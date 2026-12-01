@@ -6,6 +6,17 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.3.0 - not yet released
 
+- **`nvidia` package: 256-colour full-screen games drawn whole.** In an
+  8 bpp mode, a game's back buffer was given wider rows than the
+  screen: 768 bytes against 640. The engine wants its surfaces on 256
+  bytes, and the driver's check for this missed the rounding. Each
+  flipped frame showed as five striped copies across the screen
+  (SpongeBob: Operation Krabby Patty on a GeForce 9500 GT). Back buffers
+  now share the screen's row length in every mode. Measured on that one
+  machine, with one frame of the game grabbed; the owner has not yet
+  played it
+  ([record](docs/issues/2026-12-01-g96-spongebob-768-pitch.md)).
+
 - **`nvidia`, `ati` and `vbe` packages: the Windows pointer over
   full-screen games that flip pages.** Without a hardware cursor, the
   pointer was drawn only into Windows' own picture. A game that flips
