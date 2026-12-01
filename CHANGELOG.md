@@ -6,6 +6,18 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.3.0 - not yet released
 
+- **`3dfx` package, Voodoo4 and Voodoo5: specular lighting drawn.** A
+  Direct3D draw whose vertices carried specular colour was refused and
+  not drawn at all. In 3DMark 2000 that was about 14,000 draws, most of
+  the Adventure test's scenery, which stayed nearly black. The chip has
+  one colour iterator, so the specular is now added in a second pass per
+  triangle. Where that would not be exact (an alpha-scaled blend, or an
+  alpha test without depth writes) the draw is drawn without its
+  specular. On the Voodoo5 no draw is refused now and the scene draws;
+  the 3DMark 2000 score went from 571 to 475, the cost of drawing what
+  was skipped. Not run on the Voodoo4 or in a game
+  ([record](docs/decisions/2026-12-01-voodoo5-3dmark2000.md)).
+
 ## 1.2.0 - 2026-12-01
 
 - **All packages: one build for Windows 95 and Windows 98.** Windows 95
