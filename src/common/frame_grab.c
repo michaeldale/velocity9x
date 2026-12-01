@@ -15,11 +15,18 @@ v9x_u16 v9x_frame_grab_plan(v9x_u32 offset, v9x_u32 width, v9x_u32 height,
     v9x_u32 last_row;
 
     if (plan == 0 || width == 0ul || height == 0ul || pitch == 0ul ||
-        width > V9X_FRAME_GRAB_WIDTH_MAX || red_mask == 0ul ||
-        green_mask == 0ul || blue_mask == 0ul) {
+        width > V9X_FRAME_GRAB_WIDTH_MAX) {
         return V9X_FALSE;
     }
-    if (bits_per_pixel == 16ul) {
+    /* 8 bpp is written as its indices (v9x_frame_grab_row) and needs no
+     * masks; the others are decoded by them. */
+    if (bits_per_pixel != 8ul &&
+        (red_mask == 0ul || green_mask == 0ul || blue_mask == 0ul)) {
+        return V9X_FALSE;
+    }
+    if (bits_per_pixel == 8ul) {
+        bytes_per_pixel = 1ul;
+    } else if (bits_per_pixel == 16ul) {
         bytes_per_pixel = 2ul;
     } else if (bits_per_pixel == 32ul) {
         bytes_per_pixel = 4ul;
@@ -125,6 +132,21 @@ void v9x_frame_grab_row(const struct v9x_frame_grab_plan *plan,
 {
     v9x_u32 x;
     v9x_u32 at = 0ul;
+
+    /* 8 bpp: the HAL has no copy of the palette, so each index is written
+     * as a grey of that value. The layout of a frame reads from that; its
+     * colours do not. */
+    if (plan->bytes_per_pixel == 1ul) {
+        for (x = 0ul; x < plan->width; ++x) {
+            out[at++] = line[x];
+            out[at++] = line[x];
+            out[at++] = line[x];
+        }
+        while (at < plan->row_bytes) {
+            out[at++] = 0u;
+        }
+        return;
+    }
 
     for (x = 0ul; x < plan->width; ++x) {
         const v9x_u8 *p = line + x * plan->bytes_per_pixel;

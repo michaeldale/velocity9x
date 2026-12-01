@@ -41,9 +41,7 @@ static void test_the_refusals(void)
     struct v9x_frame_grab_plan plan;
 
     plan.width = 0x5a5a5a5aul;
-    /* 8 and 24 bpp. */
-    GRABCHECK(v9x_frame_grab_plan(0ul, 640ul, 480ul, 640ul, 8ul, 0x400000ul,
-                                  1ul, 1ul, 1ul, &plan) == V9X_FALSE);
+    /* 24 bpp. */
     GRABCHECK(v9x_frame_grab_plan(0ul, 640ul, 480ul, 1920ul, 24ul,
                                   0x400000ul, 1ul, 1ul, 1ul, &plan) ==
               V9X_FALSE);
@@ -177,6 +175,18 @@ static void test_a_row(void)
     v9x_frame_grab_row(&plan, quad, out);
     GRABCHECK(out[0] == 0x56u && out[1] == 0x34u && out[2] == 0x12u);
     GRABCHECK(out[3] == 0u && out[4] == 0u && out[5] == 0u);
+
+    /* 8 bpp: no palette in the HAL, so the index itself, as grey. The
+     * masks do not matter. A row of 3 pads to 12 BMP bytes. */
+    GRABCHECK(v9x_frame_grab_plan(0ul, 3ul, 1ul, 4ul, 8ul, 0x1000ul, 0ul,
+                                  0ul, 0ul, &plan) == V9X_TRUE);
+    GRABCHECK(plan.bytes_per_pixel == 1ul && plan.row_bytes == 12ul);
+    out[9] = out[10] = out[11] = 0xEEu;
+    v9x_frame_grab_row(&plan, quad, out);
+    GRABCHECK(out[0] == 0x56u && out[1] == 0x56u && out[2] == 0x56u);
+    GRABCHECK(out[3] == 0x34u && out[4] == 0x34u && out[5] == 0x34u);
+    GRABCHECK(out[6] == 0x12u && out[7] == 0x12u && out[8] == 0x12u);
+    GRABCHECK(out[9] == 0u && out[10] == 0u && out[11] == 0u);
 }
 
 static void test_the_schedule(void)

@@ -41,7 +41,7 @@ struct v9x_frame_grab_plan {
     v9x_u32 width;
     v9x_u32 height;
     v9x_u32 pitch;              /* source bytes per row                   */
-    v9x_u32 bytes_per_pixel;    /* 2 or 4                                 */
+    v9x_u32 bytes_per_pixel;    /* 1, 2 or 4                              */
     v9x_u32 red_mask;
     v9x_u32 green_mask;
     v9x_u32 blue_mask;
@@ -49,8 +49,8 @@ struct v9x_frame_grab_plan {
     v9x_u32 file_bytes;         /* header and every row                   */
 };
 
-/* V9X_TRUE and a plan, or V9X_FALSE and *plan untouched: 16 or 32 bits
- * per pixel only (8 bpp needs a palette), every mask non-zero, the width
+/* V9X_TRUE and a plan, or V9X_FALSE and *plan untouched: 8, 16 or 32 bits
+ * per pixel, every mask non-zero except at 8 (written as indices), the width
  * at most V9X_FRAME_GRAB_WIDTH_MAX, a row inside the pitch and the last
  * row inside vram_bytes, all without overflowing a 32-bit product. */
 v9x_u16 v9x_frame_grab_plan(v9x_u32 offset, v9x_u32 width, v9x_u32 height,
@@ -68,7 +68,8 @@ void v9x_frame_grab_bmp_header(const struct v9x_frame_grab_plan *plan,
                                v9x_u8 *out);
 
 /* One source row to the plan's row_bytes of BMP: blue, green, red, then
- * zero padding. */
+ * zero padding. At 8 bpp each index is written as a grey of that value:
+ * the HAL has no palette. */
 void v9x_frame_grab_row(const struct v9x_frame_grab_plan *plan,
                         const v9x_u8 *line, v9x_u8 *out);
 
