@@ -90,10 +90,6 @@ typedef struct v9x_d3d_rv280_texture {
 /* One texel after a key pass: 16-bit texels in the low half. */
 v9x_u32 v9x_d3d_rv280_key_texel(v9x_u32 pass, v9x_u32 key, v9x_u32 texel);
 
-/* A TL vertex's depth bits as the engine is given them, clamped to [0, 1]
- * (d3d_rv280_map.c says why). */
-v9x_u32 v9x_d3d_rv280_vertex_z(v9x_u32 z_bits);
-
 #define V9X_D3D_RV280_REFUSE_NONE            0ul
 #define V9X_D3D_RV280_REFUSE_TARGET          1ul  /* not RGB565/XRGB8888 */
 #define V9X_D3D_RV280_REFUSE_EXPLICIT        2ul  /* a bad scissor, CPU

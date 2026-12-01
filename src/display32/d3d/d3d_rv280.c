@@ -637,11 +637,7 @@ static int v9x_d3d_rv280_write_run(const V9X_R3D_VERTEX *vertices,
                 !v9x_d3d_rv280_room(V9X_D3D_RV280_FIFO_BATCH)) {
                 return 0;
             }
-            /* The third dword is sz, clamped (v9x_d3d_rv280_vertex_z). */
-            v9x_d3d_rv280_write(V9X_RV280_SE_PORT_DATA0,
-                                index == 2ul
-                                    ? v9x_d3d_rv280_vertex_z(words[index])
-                                    : words[index]);
+            v9x_d3d_rv280_write(V9X_RV280_SE_PORT_DATA0, words[index]);
             ++written;
         }
     }
