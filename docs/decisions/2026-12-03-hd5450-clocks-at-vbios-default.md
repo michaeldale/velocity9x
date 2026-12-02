@@ -50,5 +50,10 @@ table wrote a register or read outside the 128 KiB window.
 ## Incidental
 
 `V9XHW.INI` at boot 318 says `DisplayAudio=ddc-no-matching-line`, where
-boot 316 had `on dig3 ... ddc3 pll`. Not investigated: whether the HDMI
-sink or cabling changed between the boots is not known.
+boot 316 had `on dig3 ... ddc3 pll`. That outcome means no DDC line the
+VBIOS lists answered with an EDID (`eg_audio16.c`,
+`v9x_eg_ddc_block1`). The card's only HDMI sink is the MS2109 capture,
+which takes its power from the OBS machine's USB, and that machine was
+off on 2026-12-03. A sink with no power gives no EDID, which fits; it is
+an inference, not checked. The hook runs at every mode set, so the next
+boot with the OBS machine on settles it from `V9XHW.INI` alone.
