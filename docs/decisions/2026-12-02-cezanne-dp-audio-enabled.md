@@ -349,3 +349,14 @@ boot: the display's DP audio enable and the codec's channel map (still
 no ELD written, and no `UpdatePmeRestore`). Whether the monitor plays the
 tone is **not known**: nobody was listening. The owner was asked by chat
 to play TONE440.WAV and music before any restart and to report.
+
+Owner's answer, 11:05-11:17 UTC, same boot: TONE440.WAV gives "humming
+5 Sekonds and a crack in the end"; music: "everything humms but between
+2 and 5 Seconds. Nothing else", "and a crack when the music should
+ended"; a volume change gives a short hum too. So the codec channel map
+does not change the symptom: it is the first run's, a hum that follows
+the stream's start and a crack at its stop, never the content. The
+owner then restarted ("now I hear nothing", as expected with the
+display side back to the VBIOS's state). Still untried together on one
+fresh boot: the ELD and `UpdatePmeRestore`; and not compared at all,
+the codec's state while Linux plays.
