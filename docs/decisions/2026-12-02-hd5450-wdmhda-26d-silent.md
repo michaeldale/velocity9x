@@ -221,6 +221,16 @@ on the display side: the encoder mode (DVI), the audio DTO (which also
 clocks the HD Audio controller), and the audio packets, infoframes and
 azalia pin state that `radeon_audio_hdmi_mode_set` writes.
 
+## Did 26D's AMD verbs matter here? No
+
+`V9XRNHV rev` (new mode; the verb probe now also accepts AA68) read the
+codec's root node through the immediate command interface: vendor
+`1002AA01`, revision `00100200h`. Revision byte (bits 15:8) 2: below the
+3 at which Linux `patch_hdmi.c` and WDMHDA 26D send the AMD channel-map
+verbs, so 26D sent none of them on this card. The working result needed
+nothing from the audio side beyond what WDMHDA already did; no WDMHDA
+test build is needed for DCE4 (26C was not itself run).
+
 ## Where this leaves Phase 0
 
 1. The display side is as hypothesis 1 says: nothing enables HDMI audio

@@ -7,7 +7,9 @@ the HD 5450 in the i5-4570 under Windows 98 with WDMHDA 26D, once a
 probe switches the encoder from the VBIOS's DVI mode to HDMI and writes
 Linux's DCE4 enable
 ([record](../decisions/2026-12-02-hd5450-wdmhda-26d-silent.md); probes
-`V9XEGAE on` + `hdmi`). Phase 6 probes ran on the reporter's Cezanne (no
+`V9XEGAE on` + `hdmi`). The display/audio driver split and why no
+WDMHDA test build is needed for DCE4 are in "Display driver vs audio
+driver". Phase 6 probes ran on the reporter's Cezanne (no
 working audio yet: see its section); Phases 1-5 not started. Record:
 [2026-12-01 GitHub 38](../issues/2026-12-01-github-38-display-audio-packets.md).
 Not in 1.0 or 1.1 scope until Michael says so.
@@ -38,7 +40,10 @@ up in a capture of the HDMI output (OBS on W9QI0DAD's HDMI, recorded to
   (same design, same fix), but each generation measured before it ships.
 - Mode sets stay VBE 4F02h. If the VBIOS leaves HDMI in DVI signalling
   and only a full encoder re-program fixes it, that is a decision for
-  Michael, not something to slip in.
+  Michael, not something to slip in. Measured on DCE4 (2026-12-02): the
+  VBIOS does leave HDMI in DVI mode, but switching it is three register
+  writes on the live link (the mode field, `TMDS_CTL_BITS`,
+  `DIG_START`), not a re-program; the picture stays.
 
 ## Design: one shared module, one backend per display engine
 
@@ -89,29 +94,75 @@ Which package carries a backend:
   so its DCN 2.1 backend goes in that family and does not need the
   tier-0 row.
 
-The HD Audio side stays the audio driver's: codec verbs, streams, the
-AMD channel map (2026-12-02: WDMHDA does not send the AMD vendor verbs;
-asked of Drew). The display driver does not send codec verbs in the
-shipping design; `V9XRNHV` doing so was a probe.
+## Display driver vs audio driver (measured on the HD 5450, 2026-12-02)
+
+Linux splits it the same way: radeon/amdgpu write every display
+register, the HD Audio driver only talks to the controller and codec.
+Everything below on the display side depends on the mode, the pixel
+clock or the EDID, which only the display driver knows, sits in the
+display BAR, and is undone by every VBIOS mode set; so it is redone
+after each one.
+
+| Step | Depends on | Owner |
+| --- | --- | --- |
+| Encoder in HDMI mode, not DVI (DCE4: `DIG_FE_CNTL` 14:12 = 3, `TMDS_CTL_BITS` 0, `DIG_START`) | sink is HDMI (EDID HDMI VSDB) | display |
+| Audio DTO (also the HD Audio controller's clock, see below) | pixel clock | display |
+| ACR N/CTS | pixel clock | display |
+| AVI infoframe | mode (VIC, aspect) | display |
+| Null/GC packets, audio infoframe send, 60958 channel status, audio packet setup, `AUDIO_SAMPLE_SEND` | sink takes audio | display |
+| Azalia pin: HDMI/DP connection, speaker allocation, SADs, lip-sync, `AUDIO_ENABLED` (the codec's presence/ELD view) | EDID audio blocks | display |
+| AV mute around the writes (`HDMI_GC`) | mode set | display |
+| Controller, CORB/RIRB, streams, converter format, pin control | the audio driver's own | audio |
+| AMD channel-map vendor verbs (codec revision 3+, e.g. Cezanne) | codec revision | audio (WDMHDA 26D has them) |
+| Reading the sink's capabilities (ELD) if it wants them | codec verbs | audio, reading what the display side wrote |
+
+No run-time messages are needed between the two drivers on DCE4: the
+audio format the codec stream uses is picked up by the formatter itself
+(`AFMT_STATUS` format trigger), and everything else is set once per mode.
+
+Consequences measured on the HD 5450:
+
+- **The DTO clocks the HD Audio controller.** With the VBIOS's DTO
+  (phase 0, module 1) WDMHDA's stream ran at ~80 KB/s and stopped after
+  ~2.5 s; with Linux's DTO it ran at 192 KB/s with a 24 MHz wall clock.
+  So the display side must program the DTO before anything streams. In
+  Windows the first mode set comes before any sound; DOS sound (SBEMU)
+  before Windows would not get it.
+- **No audio-driver test build is needed for DCE4.** The codec reads
+  `1002AA01` revision `00100200h` (revision byte 2), below the 3 at which
+  Linux and WDMHDA 26D send the AMD vendor verbs, so 26D ran on it exactly
+  as earlier WDMHDA builds would (26C itself was not run). The working
+  path was entirely display-side. Rev-3+ codecs (DCE6 and later, the
+  Cezanne's is `100700h`) are where 26D's verbs matter; the Cezanne case
+  is still open.
+- **Mode sets.** The backend runs from `post_mode_set` on both 4F02h
+  paths, the DOS-box return and resume, with AV mute set first and
+  cleared last, as Linux does. Untested: whether WDMHDA's stream survives
+  a mode set mid-playback, and whether a plain mode change (no DOS box)
+  puts the encoder back in DVI.
+- **The gate is the EDID.** HDMI mode and audio only when block 1 has
+  the HDMI VSDB and basic audio or SADs; a DVI sink is left in DVI mode
+  with nothing sent. That makes Phase 1 (EDID extension blocks) a
+  prerequisite of the backend.
+
+The display driver does not send codec verbs in the shipping design;
+`V9XRNHV` doing so was a probe.
 
 ## Order when this resumes
 
-1. **Phase 0 on the HD 5450 (W9QI0DAD), or Phase 5 first on the HD 4600
-   (the i5-4570).** Either is our own machine with its output into the
-   OBS capture, so the result is recorded, not heard. The HD 5450 is DCE4,
-   the best documented AMD engine. The HD 4600 is easier to power on
-   (Michael, 2026-12-02) but today feeds the capture from its VGA port,
-   which carries no audio: it needs the board's HDMI or DisplayPort
-   output into the capture instead, WDMHDA (or another HD Audio driver)
-   on the PCH's HD Audio controller with its Haswell HDMI codec, and the
-   BIOS's internal-graphics audio option on if it has one. Intel is also
-   the case Drew reported working once on a laptop, so the first
-   read-only step there is whether the BIOS already leaves audio on.
-   Whichever runs first becomes the generation the others are modelled
-   on.
-2. **Phases 1-2:** EDID extension blocks, then the shared module with its
-   tests.
-3. **Phase 3:** the DCE4 backend in the `ati` family, all mode-set paths.
+1. **Phase 0: done on DCE4** (HD 5450 in the i5-4570, 2026-12-02): the
+   register list is `V9XEGAE`'s `on` followed by `hdmi`. The HD 4600 is
+   the next in-house check for Intel when its HDMI/DP output can feed
+   the capture.
+2. **Phases 1-2:** EDID extension blocks (block 1 cached by the mini-VDD;
+   the capture's EDID is the first fixture), then the shared module
+   with host tests whose expected values are the HD 5450's measured
+   ones (74.25 MHz: DTO 48000/74250, ACR N 6144 / CTS 74250, the AVI
+   bytes `00281033h`/`4`/`0`/`02000000h`).
+3. **Phase 3:** the DCE4 backend in the `ati` family from that list, all
+   mode-set paths, then measured on the HD 5450: picture, tone, and a
+   mode change and DOS box round trip while audio is on. No WDMHDA
+   change needed for it.
 4. **Phases 4-5:** the other AMD generations, then Intel, each with a
    read-only dump first and an owner or capture check.
 5. **Phase 6 (DCN 2.1):** only after the above, and after the
@@ -125,14 +176,20 @@ Tools already in the tree for this work, all from 2026-12-02 on DCN 2.1:
 per-step switches), `V9XRNHD` (read-only HD Audio DMA sampler, copies
 the cyclic buffer), `V9XRNHV` (AMD codec verbs through the immediate
 command interface), `V9XRNSM` (VBIOS SMU message). The two HD Audio ones
-(`RNHD`, `RNHV`) only check for 1002:1637; their logic is generic HD
-Audio and would serve the HD 5450's AA68 with an id added.
+(`RNHD`, `RNHV`) also accept the HD 5450's AA68 since 2026-12-02 (`RNHV
+rev` reads the codec's vendor and revision). For DCE4: `V9XEGMM /audio`
+(read-only dump), `V9XEGMM /rom` (the shadowed VBIOS, for
+`docs/probe/oland-clocks-2026-11-18/atom_sim.py`), and `V9XEGAE`
+(`state`, `on`, `off`, `hdmi`, `dvi`, `test`, `testoff`). The
+simulator's DVI-vs-HDMI comparison of `DIGxEncoderControl` is how the
+encoder-mode registers were found; the same step will find them on the
+other AMD generations.
 
 ## Machines
 
 | Target | Machine | Audio function | Output to measure |
 | --- | --- | --- | --- |
-| Evergreen DCE4 (HD 5450 Cedar) | W9QI0DAD | 1002:AA68 | HDMI into OBS capture |
+| Evergreen DCE4 (HD 5450 Cedar) | the i5-4570 (W9QI5A83) since 2026-12-02 | 1002:AA68, codec 1002AA01 rev 00100200h | HDMI into OBS capture: working |
 | SI DCE6.4 (Oland 6611) | M-BXMFA8 (remote help) | to read | owner's monitor |
 | DCE6.1 (HD 7660D Trinity) | M-D7TFW4 | to read | owner's monitor |
 | DCE8.3 (Mullins), DCE11 (Carrizo) | M-JJN1ZZ, M-XP7053 | to read | unknown |

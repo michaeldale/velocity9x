@@ -18,8 +18,12 @@
 ;
 ; Accepted verbs only: codec address 0, node 02h-0Dh, and a 12-bit verb
 ; in 770h-789h (the AMD set verbs), F70h-F89h (their gets) or F09h (Get
-; Pin Sense: presence detect and ELD valid), with an 8-bit payload. Anything else refuses the whole list. Nothing else is
-; written: BAR0 is mapped as in hda_dma_probe.asm (1002:1637 only).
+; Pin Sense: presence detect and ELD valid), with an 8-bit payload; and
+; exactly two reads of the root node (node 0): Get Parameter (F00h)
+; Vendor ID (00h) and Revision ID (02h), specification section 7.3.4.1-2.
+; Anything else refuses the whole list. Nothing else is written: BAR0 is
+; mapped as in hda_dma_probe.asm (1002:1637, or 1002:AA68, the HD 5450's
+; HDMI audio function, since 2026-12-02).
 
 .386p
 
@@ -35,6 +39,9 @@ HV_MAGIC                equ 56484e52h ; "RNHV"
 HV_DIOC_RUN             equ 1
 HV_VENDOR_ATI           equ 1002h
 HV_DEVICE_AUDIO         equ 1637h
+HV_DEVICE_AUDIO_EG      equ 0aa68h
+HV_ROOT_VENDOR          equ 000f0000h ; node 0, Get Parameter, Vendor ID
+HV_ROOT_REVISION        equ 000f0002h ; node 0, Get Parameter, Revision ID
 HV_CFG_BAR0             equ 10h
 HV_CFG_BAR0_HIGH        equ 14h
 HV_MMIO_BYTES           equ 00004000h
@@ -138,6 +145,10 @@ EndProc HV_Pci_Read
 BeginProc HV_Verb_Allowed
     push    eax
     push    edx
+    cmp     eax, HV_ROOT_VENDOR
+    je      short HV_Verb_Yes
+    cmp     eax, HV_ROOT_REVISION
+    je      short HV_Verb_Yes
     test    eax, HV_CAD_MASK
     jnz     short HV_Verb_No
     mov     edx, eax
@@ -280,6 +291,8 @@ BeginProc HV_Capture
     or      HVResult[4], HV_ST_ATI
     shr     eax, 16
     cmp     ax, HV_DEVICE_AUDIO
+    je      short HV_Capture_Check_Base
+    cmp     ax, HV_DEVICE_AUDIO_EG
     je      short HV_Capture_Check_Base
     or      HVResult[4], HV_ST_NOT_AUDIO
     jmp     HV_Capture_Done

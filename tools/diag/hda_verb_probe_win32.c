@@ -12,6 +12,8 @@
  *   V9XRNHV get    read the AMD verbs and Get Pin Sense (F09h: bit 31
  *                  presence detect, bit 30 ELD valid) on pins 03h-09h
  *   V9XRNHV set    send Linux's stereo setup to those pins, then read back
+ *   V9XRNHV rev    read only the codec's vendor and revision IDs
+ *                  (1002:AA68 too, the HD 5450's HDMI audio)
  *
  * The setup, as sound/pci/hda/patch_hdmi.c does it for a codec of
  * revision 3 or later (this one reports 100700h): atihdmi_init sends
@@ -51,6 +53,7 @@
 #define V9X_PCI_FUNCTIONS    8ul
 #define V9X_VENDOR_ATI       0x1002ul
 #define V9X_DEVICE_AUDIO     0x1637ul
+#define V9X_DEVICE_AUDIO_EG  0xaa68ul
 
 /* AMD vendor verbs (patch_hdmi.c ATI_VERB_*). */
 #define V9X_ATI_SET_CHANNEL_ALLOCATION 0x771ul
@@ -278,7 +281,24 @@ static int v9x_run_sets(HANDLE device)
     return v9x_run(device, "set-2");
 }
 
-/* The first 1002:1637 on buses 0-15, any function; 0 if none. */
+/* rev: the root node's Vendor ID and Revision ID (Get Parameter F00h,
+ * parameters 00h and 02h; HD Audio specification 7.3.4.1-2). Linux's
+ * patch_hdmi.c treats codec 1002AA01 as AMD's multichannel-capable kind
+ * (and sends the vendor verbs) when revision bits 15:8 are 3 or more;
+ * WDMHDA 26D applies the same test. */
+#define V9X_ROOT_VENDOR   0x000f0000ul
+#define V9X_ROOT_REVISION 0x000f0002ul
+
+static int v9x_run_root(HANDLE device)
+{
+    v9x_request.count = 0ul;
+    v9x_add(V9X_ROOT_VENDOR);
+    v9x_add(V9X_ROOT_REVISION);
+    return v9x_run(device, "root");
+}
+
+/* The first 1002:1637 or 1002:AA68 (the HD 5450's HDMI audio) on buses
+ * 0-15, any function; 0 if none. */
 static DWORD v9x_find_audio(void)
 {
     DWORD bus;
@@ -294,7 +314,8 @@ static DWORD v9x_find_audio(void)
                          (function << 8);
                 id = v9x_config_read(config, 0ul);
                 if ((id & 0xfffful) == V9X_VENDOR_ATI &&
-                    (id >> 16) == V9X_DEVICE_AUDIO) {
+                    ((id >> 16) == V9X_DEVICE_AUDIO ||
+                     (id >> 16) == V9X_DEVICE_AUDIO_EG)) {
                     return config;
                 }
             }
@@ -341,6 +362,7 @@ void __stdcall V9xHdaVerbEntry(void)
     HANDLE device;
     DWORD config;
     int set;
+    int rev;
     int ok;
 
     CreateDirectoryA(V9X_DIAG_DIR, 0);
@@ -350,15 +372,16 @@ void __stdcall V9xHdaVerbEntry(void)
 
     mode = v9x_first_arg();
     set = v9x_word_is(mode, "set");
-    if (!set && !v9x_word_is(mode, "get")) {
-        v9x_text("Report", "Result", "USAGE: V9XRNHV get | set");
+    rev = v9x_word_is(mode, "rev");
+    if (!set && !rev && !v9x_word_is(mode, "get")) {
+        v9x_text("Report", "Result", "USAGE: V9XRNHV get | set | rev");
         v9x_finish(3u);
     }
-    v9x_text("Report", "Mode", set ? "set" : "get");
+    v9x_text("Report", "Mode", set ? "set" : (rev ? "rev" : "get"));
 
     config = v9x_find_audio();
     if (config == 0ul) {
-        v9x_text("Report", "Result", "NO-1002-1637");
+        v9x_text("Report", "Result", "NO-AMD-HDMI-AUDIO");
         v9x_finish(1u);
     }
     v9x_key("Report", "Config", config);
@@ -372,6 +395,12 @@ void __stdcall V9xHdaVerbEntry(void)
         v9x_finish(2u);
     }
 
+    if (rev) {
+        ok = v9x_run_root(device);
+        CloseHandle(device);
+        v9x_text("Report", "Result", ok ? "COMPLETE" : "FAILED");
+        v9x_finish(ok ? 0u : 4u);
+    }
     ok = v9x_run_gets(device);
     if (ok && set) {
         ok = v9x_run_sets(device);
