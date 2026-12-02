@@ -10,7 +10,7 @@
  * reach the monitor. Usage:
  *
  *   V9XRNAE state        read only: which encoder drives DP, endpoint state
- *   V9XRNAE on [n] [nosplit] [nospeaker] [dto600] [chmap]
+ *   V9XRNAE on [n] [nosplit] [nospeaker] [dto600] [chmap] [eld]
  *                        enable, audio endpoint n (0-5, default 3);
  *                        the switches drop one Linux step each
  *   V9XRNAE off [n]      Linux's disable for the same registers
@@ -209,6 +209,32 @@ static int v9x_dto600 = 0;
 /* "on" switch chmap: also write the codec's channel map (see
  * V9X_MULTICHANNEL_STEREO), which WDMHDA does not send. */
 static int v9x_chmap = 0;
+
+/* "on" switch eld: write the ELD's sink fields as dce_aud_az_configure
+ * does (SINK_INFO0-8), with the values Linux reported for M-VEYK4N's
+ * monitor in its ELD (GitHub 38: manufacture_id 0x541C, product_id
+ * 0x4800, monitor_name "AORUS FO48U"). AUDIO_DESCRIPTOR0 already holds
+ * a stereo LPCM descriptor at reset (07010701h) and is left alone. */
+static int v9x_eld = 0;
+
+#define V9X_IX_SINK_INFO0                0x3aul
+#define V9X_SINK_COUNT                   9ul
+static const DWORD v9x_sink_info[V9X_SINK_COUNT] = {
+    0x4800541cul,                  /* SINK_INFO0: product, manufacturer */
+    11ul,                          /* SINK_INFO1: description length */
+    0ul,                           /* SINK_INFO2: port id 0 */
+    0ul,                           /* SINK_INFO3: port id 1 */
+    0x55524f41ul,                  /* SINK_INFO4: 'A','O','R','U' */
+    0x4f462053ul,                  /* SINK_INFO5: 'S',' ','F','O' */
+    0x00553834ul,                  /* SINK_INFO6: '4','8','U',0 */
+    0ul,                           /* SINK_INFO7 */
+    0ul                            /* SINK_INFO8 */
+};
+static const char * const v9x_sink_labels[V9X_SINK_COUNT] = {
+    "SINK_INFO0 eld", "SINK_INFO1 eld", "SINK_INFO2 eld", "SINK_INFO3 eld",
+    "SINK_INFO4 eld", "SINK_INFO5 eld", "SINK_INFO6 eld", "SINK_INFO7 eld",
+    "SINK_INFO8 eld"
+};
 
 static DWORD v9x_config_read(DWORD device, DWORD offset)
 {
@@ -490,6 +516,15 @@ static void v9x_build_on(DWORD encoder, DWORD endpoint)
                V9X_SPEAKER_KEEP, 0ul, "CHANNEL_SPEAKER cleared (nospeaker)");
     }
 
+    if (v9x_eld) {
+        DWORD sink;
+
+        for (sink = 0ul; sink < V9X_SINK_COUNT; ++sink) {
+            v9x_op(V9X_OP_IX_RMW, endpoint, V9X_IX_SINK_INFO0 + sink, 0ul,
+                   v9x_sink_info[sink], v9x_sink_labels[sink]);
+        }
+    }
+
     if (v9x_chmap) {
         v9x_op(V9X_OP_IX_RMW, endpoint, V9X_IX_MULTICHANNEL_MODE, 0ul,
                V9X_MULTICHANNEL_MODE_SINGLE, "MULTICHANNEL_MODE=single");
@@ -656,7 +691,7 @@ void __stdcall V9xRenoirAudioEnableEntry(void)
     off = v9x_word_is(mode, "off");
     if (!on && !off && !v9x_word_is(mode, "state")) {
         v9x_text("Report", "Result",
-                 "USAGE: V9XRNAE state | on [0-5] [nosplit] [nospeaker] [dto600] [chmap] | off [0-5]");
+                 "USAGE: V9XRNAE state | on [0-5] [nosplit] [nospeaker] [dto600] [chmap] [eld] | off [0-5]");
         v9x_finish(3u);
     }
     v9x_text("Report", "Mode", on ? "on" : (off ? "off" : "state"));
@@ -669,6 +704,8 @@ void __stdcall V9xRenoirAudioEnableEntry(void)
     v9x_speaker = !v9x_has_word(rest, "nospeaker");
     v9x_dto600 = v9x_has_word(rest, "dto600");
     v9x_chmap = v9x_has_word(rest, "chmap");
+    v9x_eld = v9x_has_word(rest, "eld");
+    v9x_text("Report", "Eld", v9x_eld ? "written" : "untouched");
     v9x_text("Report", "ChannelMap", v9x_chmap ? "written" : "untouched");
     v9x_text("Report", "Dto1Module", v9x_dto600 ? "6000000" : "5988740");
     v9x_text("Report", "SdpSplitting", v9x_split ? "on" : "off");

@@ -220,6 +220,46 @@ a WDMHDA test build sending, for 1002:AA01 rev >= 3, 772h = 0, 789h = 1,
 digital pins before the stream starts. With it, the display-side enable
 here plus his verbs would be Linux's whole sequence.
 
+### The verbs sent from here (Michael's go-ahead)
+
+`V9XRNHV.EXE` + `RNHV.VXD` (new: `tools/diag/hda_verb_probe*.{asm,c}`,
+`scripts/build-hda-verb-probe.ps1`) send codec verbs through the
+controller's immediate command interface (HD Audio 1.0a 3.4.3; ICOI 60h,
+IRII 64h, ICS 68h), accepting only the AMD verbs 770h-789h and their
+gets on nodes 02h-0Dh. WDMHDA keeps CORB/RIRB; the specification does
+not promise both paths at once, so each verb waits for the interface and
+times out boundedly. 00:54 UTC, `get`: all 24 read verbs answered, with
+WDMHDA loaded; on pins 03h, 05h, 07h and 09h, mode 0 (paired), every
+slot 0 (off), channel allocation 0
+([V9XRNHV-get1.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNHV-get1.INI)).
+00:56, `set` (DP audio still on from the `chmap` run): 772h = 0,
+789h = 1, 771h = 0, 777h = 01h, 785h = 11h, the other slots 0, on all
+four pins; all answered, and read back mode 1, slot 0 = 01h, slot 1 = 11h
+([V9XRNHV-set1.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNHV-set1.INI)).
+No stream was running at that moment; the owner was asked to start the
+music: "nothing". Read back afterwards (`get`, 00:59): the map held
+(mode 1, slot 0 = 01h, slot 1 = 11h on pin 09h), and `V9XRNHD` showed
+stream 0 running with music in the buffer (peaks about 27,700), DP audio
+still on. So the codec channel map, on its own, is not what is missing.
+
+Two more, 01:00 UTC. Get Pin Sense (F09h, added to the verb tool as a
+read) on pin 09h answers FFFFFFFFh: presence detect and ELD valid both
+set, before and after, so the codec does not gate on those. `V9XRNAE on
+3 eld` (new switch, whitelist SINK_INFO0-8) wrote the ELD's sink fields
+as `dce_aud_az_configure` does, with the values Linux reported:
+SINK_INFO0 4800541Ch, SINK_INFO1 0Bh, SINK_INFO4-6 "AORUS FO48U"; all
+read back ([V9XRNAE-eld.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNAE-eld.INI)).
+AUDIO_DESCRIPTOR0 already reads a stereo LPCM descriptor (07010701h).
+Owner, 01:02: "I hear nothing". The owner asked whether to reinstall
+WDMHDA; asked not to, since that would reset the codec map.
+
+So with Linux's display-side registers (as far as its dump shows them),
+Linux's codec channel map, and the ELD sink fields, all in place and the
+stream carrying music, the monitor is silent. Not yet compared with
+Linux: the codec's own state while Linux plays (converter, pin and AMD
+verb values through `hda-verb`, or `/proc/asound/card*/codec#*` during
+playback), and the SMU `UpdatePmeRestore` message.
+
 Also found, not tried: Linux sends the SMU message `UpdatePmeRestore`
 (rn_clk_mgr_vbios_smu.c, `enable_pme_wa`) before the first audio stream,
 to wake the audio block from D3; the patches that added it describe lost

@@ -22,7 +22,9 @@
 ;   which dce_audio.c dce_aud_az_configure writes), 36h, 57h and 58h
 ;   (_MULTICHANNEL_ENABLE, _ENABLE2, _MODE: the channel map Linux's
 ;   sound/pci/hda/patch_hdmi.c sets through the ATI vendor verbs 777h-789h),
-;   and 23h (pin sense, read only), through the endpoint's INDEX/DATA pair;
+;   3Ah-42h (_SINK_INFO0-8, the ELD's sink fields dce_aud_az_configure
+;   writes), and 23h (pin sense, read only), through the endpoint's
+;   INDEX/DATA pair;
 ;   the index is saved before and put back after each such operation.
 ; Offsets are Linux v6.12 dcn_2_1_0_offset.h plus renoir_ip_offset.h
 ; DCN_BASE, times four, as renoir_audio_probe.asm.
@@ -68,6 +70,8 @@ RE_IX_CHANNEL_SPEAKER   equ 25h
 RE_IX_MULTICHANNEL      equ 36h
 RE_IX_MULTICHANNEL2     equ 57h
 RE_IX_MULTICHANNEL_MODE equ 58h
+RE_IX_SINK_INFO_FIRST   equ 3ah
+RE_IX_SINK_INFO_LAST    equ 42h
 RE_IX_PIN_SENSE         equ 23h
 
 ; Operation kinds.
@@ -208,7 +212,7 @@ RE_Op_Kind_Read:
     ja      short RE_Op_Indexed
 
     test    edx, 3
-    jnz     short RE_Op_No
+    jnz     RE_Op_No
     mov     esi, OFFSET32 REPlain
     mov     ecx, RE_PLAIN_COUNT
     call    RE_Window_Allowed
@@ -242,6 +246,11 @@ RE_Op_Indexed:
     je      short RE_Op_Yes
     cmp     ecx, RE_IX_MULTICHANNEL_MODE
     je      short RE_Op_Yes
+    cmp     ecx, RE_IX_SINK_INFO_FIRST
+    jb      short RE_Op_Not_Sink
+    cmp     ecx, RE_IX_SINK_INFO_LAST
+    jbe     short RE_Op_Yes
+RE_Op_Not_Sink:
     cmp     eax, RE_OP_IX_READ
     jne     short RE_Op_No
     cmp     ecx, RE_IX_PIN_SENSE
