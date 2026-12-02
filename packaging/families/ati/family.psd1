@@ -1101,6 +1101,9 @@
             # LEAFCODE (_TEXT has no room; eg_audio16.c calls only
             # runtime.asm's FAR entries).
             @{ Name = 'display_audio'; Path = 'src\common\display_audio.c'; CodeSegment = 'LEAFCODE' }
+            # EDID block 1 over the card's DDC lines, for a VBIOS whose
+            # 4F15h ignores the block number (the HD 5450's).
+            @{ Name = 'atom_ddc'; Path = 'src\common\atom_ddc.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'eg_audio'; Path = 'src\chipsets\ati\evergreen\eg_audio.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'eg_audio16'; Path = 'src\chipsets\ati\evergreen\eg_audio16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'carrizo_hw16'; Path = 'src\chipsets\ati\vi\carrizo_hw16.c' }

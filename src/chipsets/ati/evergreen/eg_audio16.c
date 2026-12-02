@@ -27,7 +27,10 @@
 #include "velocity9x/leaf16.h"
 #include "velocity9x/display_audio.h"
 #include "velocity9x/eg_audio.h"
+#include "velocity9x/atom_ddc.h"
 
+/* runtime.asm, every family: a selector over the shadowed VBIOS. */
+extern unsigned short __far __pascal V9xRomSelector(void);
 /* runtime.asm, ati family only. */
 extern unsigned short __far __pascal V9xPciReadEgBars(
     unsigned long __far *bar0, unsigned long __far *bar2);
@@ -60,6 +63,15 @@ extern unsigned long v9x_minivdd_edid3;
 #define V9X_EG_KEEP_ALL           0xfffffffful
 #define V9X_EG_DEAD_REGISTER      0xfffffffful
 
+/* EDID over DDC (atom_ddc.h): block 1's word offset, how much of block 0
+ * identifies the monitor (header, vendor, product, serial), the VBIOS
+ * image's addressable size through V9xRomSelector's 64 KiB selector, and
+ * half an I2C bit in register reads. */
+#define V9X_EG_EDID_BLOCK1_OFFSET 0x80u
+#define V9X_EG_DDC_MATCH_BYTES    16u
+#define V9X_EG_ROM_LIMIT          0xfffful
+#define V9X_EG_DDC_WAIT_READS     8u
+
 /* EDID is read once per driver load: the monitor it describes is the one
  * the mini-VDD found at boot, and its block does not change after. */
 #define V9X_EG_SINK_UNREAD        0u
@@ -67,11 +79,13 @@ extern unsigned long v9x_minivdd_edid3;
 
 static unsigned short v9x_eg_sink_state = V9X_EG_SINK_UNREAD;
 static unsigned short v9x_eg_sink_valid;
-/* Why block 1 gave no sink: unread (the mini-VDD has none: no extension
- * counted, or the BIOS refused 4F15h block 1), or read and not CEA-861,
- * with its first byte (a BIOS that ignores DX hands block 0 back, 00h). */
-static const char *v9x_eg_sink_why = "edid-block1-unread";
-static char v9x_eg_sink_text[32];
+/* Why there is no sink: the DDC route's last refusal (ddc-*), reached when
+ * the VBE's block 1 was missing or not CEA-861 (this card's VBIOS ignores
+ * DX in 4F15h and hands block 0 back). Where the sink came from when there
+ * is one, and which DDC line. */
+static const char *v9x_eg_sink_why = "not-read";
+static const char *v9x_eg_sink_source = "none";
+static unsigned short v9x_eg_sink_line;
 
 static char v9x_eg_hex_digit(unsigned short value);
 static struct v9x_display_audio_sink v9x_eg_sink;
@@ -87,20 +101,17 @@ static unsigned long v9x_eg_read(unsigned long offset)
     return V9xEgAudioRmw(offset, V9X_EG_KEEP_ALL, 0ul);
 }
 
-static void v9x_eg_read_sink(void)
+/* One EDID block from the mini-VDD's cache: chunks first .. first + 7. */
+static unsigned short v9x_eg_vbe_block(unsigned short first, v9x_u8 *block)
 {
-    static v9x_u8 block[V9X_EG_EDID_BYTES];
     unsigned short chunk;
     unsigned long slice[4];
     const v9x_u8 *bytes = (const v9x_u8 *)slice;
     unsigned short byte;
 
-    v9x_eg_sink_state = V9X_EG_SINK_READ;
-    v9x_eg_sink_valid = 0u;
     for (chunk = 0u; chunk < V9X_EG_EDID_CHUNKS; ++chunk) {
-        if (V9xMiniVbeEdidChunk(
-                (unsigned short)(V9X_EG_EDID_EXT_FIRST + chunk)) == 0u) {
-            return;
+        if (V9xMiniVbeEdidChunk((unsigned short)(first + chunk)) == 0u) {
+            return 0u;
         }
         slice[0] = v9x_minivdd_edid0;
         slice[1] = v9x_minivdd_edid1;
@@ -112,22 +123,124 @@ static void v9x_eg_read_sink(void)
             block[chunk * 16u + byte] = bytes[byte];
         }
     }
-    if (v9x_display_audio_parse_cea(block, &v9x_eg_sink) == V9X_TRUE) {
+    return 1u;
+}
+
+/* atom_ddc.c's platform side: the register window through runtime.asm,
+ * and half an I2C bit as eight register reads (each a PCIe round trip,
+ * about a microsecond; DDC has no lower speed limit, so long is safe). */
+v9x_u32 V9X_LEAF_FAR v9x_ddc_reg_read(v9x_u32 offset)
+{
+    return V9xEgAudioRmw(offset, V9X_EG_KEEP_ALL, 0ul);
+}
+
+void V9X_LEAF_FAR v9x_ddc_reg_write(v9x_u32 offset, v9x_u32 value)
+{
+    (void)V9xEgAudioRmw(offset, 0ul, value);
+}
+
+void V9X_LEAF_FAR v9x_ddc_wait(void)
+{
+    unsigned short read;
+
+    for (read = 0u; read < V9X_EG_DDC_WAIT_READS; ++read) {
+        (void)V9xEgAudioRmw(V9X_EG_CRTC0_CONTROL, V9X_EG_KEEP_ALL, 0ul);
+    }
+}
+
+/*
+ * Block 1 over the card's own DDC lines, for a VBIOS that will not hand
+ * it over through 4F15h (this card's ignores DX). The lines come from the
+ * VBIOS's GPIO_I2C_Info table; the monitor's is the one whose block 0
+ * matches the first 16 bytes the VBE read (header, vendor, product,
+ * serial), or, with no VBE block 0, the first with a valid EDID header.
+ */
+static unsigned short v9x_eg_ddc_block1(v9x_u8 *block)
+{
+    static struct v9x_ddc_line lines[V9X_DDC_LINES_MAX];
+    static v9x_u8 vbe0[V9X_EG_EDID_BYTES];
+    static const v9x_u8 header[8] = {
+        0x00u, 0xffu, 0xffu, 0xffu, 0xffu, 0xffu, 0xffu, 0x00u
+    };
+    v9x_u8 head[V9X_EG_DDC_MATCH_BYTES];
+    const v9x_u8 *rom;
+    unsigned short selector;
+    unsigned long rom_bytes;
+    unsigned short count;
+    unsigned short line;
+    unsigned short byte;
+    unsigned short have_vbe0;
+    unsigned short same;
+
+    selector = V9xRomSelector();
+    if (selector == 0u) {
+        v9x_eg_sink_why = "ddc-no-rom";
+        return 0u;
+    }
+    rom = (const v9x_u8 *)((unsigned long)selector << 16);
+    if (rom[0] != 0x55u || rom[1] != 0xaau) {
+        v9x_eg_sink_why = "ddc-no-rom";
+        return 0u;
+    }
+    rom_bytes = (unsigned long)rom[2] << 9;
+    if (rom_bytes > V9X_EG_ROM_LIMIT) {
+        rom_bytes = V9X_EG_ROM_LIMIT;
+    }
+    count = v9x_atom_ddc_lines(rom, rom_bytes, lines, V9X_DDC_LINES_MAX);
+    if (count == 0u) {
+        v9x_eg_sink_why = "ddc-no-lines";
+        return 0u;
+    }
+    have_vbe0 = v9x_eg_vbe_block(0u, vbe0);
+
+    for (line = 0u; line < count; ++line) {
+        if (v9x_ddc_read_edid(&lines[line], 0u, head,
+                              V9X_EG_DDC_MATCH_BYTES) != V9X_TRUE) {
+            continue;
+        }
+        same = 1u;
+        for (byte = 0u; byte < V9X_EG_DDC_MATCH_BYTES; ++byte) {
+            if (have_vbe0 ? head[byte] != vbe0[byte]
+                          : (byte < 8u && head[byte] != header[byte])) {
+                same = 0u;
+            }
+        }
+        if (!same) {
+            continue;
+        }
+        if (v9x_ddc_read_edid(&lines[line], V9X_EG_EDID_BLOCK1_OFFSET, block,
+                              V9X_EG_EDID_BYTES) != V9X_TRUE) {
+            v9x_eg_sink_why = "ddc-block1-unread";
+            return 0u;
+        }
+        v9x_eg_sink_line = line;
+        return 1u;
+    }
+    v9x_eg_sink_why = "ddc-no-matching-line";
+    return 0u;
+}
+
+static void v9x_eg_read_sink(void)
+{
+    static v9x_u8 block[V9X_EG_EDID_BYTES];
+
+    v9x_eg_sink_state = V9X_EG_SINK_READ;
+    v9x_eg_sink_valid = 0u;
+    if (v9x_eg_vbe_block(V9X_EG_EDID_EXT_FIRST, block) != 0u &&
+        v9x_display_audio_parse_cea(block, &v9x_eg_sink) == V9X_TRUE) {
         v9x_eg_sink_valid = 1u;
+        v9x_eg_sink_source = "vbe";
         return;
     }
-    {
-        static const char prefix[] = "edid-block1-not-cea b0=";
-        unsigned short at;
-
-        for (at = 0u; prefix[at] != '\0'; ++at) {
-            v9x_eg_sink_text[at] = prefix[at];
-        }
-        v9x_eg_sink_text[at++] = v9x_eg_hex_digit((unsigned short)(block[0] >> 4));
-        v9x_eg_sink_text[at++] = v9x_eg_hex_digit((unsigned short)(block[0] & 15u));
-        v9x_eg_sink_text[at] = '\0';
-        v9x_eg_sink_why = v9x_eg_sink_text;
+    if (v9x_eg_ddc_block1(block) == 0u) {
+        return;
     }
+    if (v9x_display_audio_parse_cea(block, &v9x_eg_sink) != V9X_TRUE) {
+        v9x_eg_sink_why = "ddc-block1-not-cea";
+        return;
+    }
+    v9x_eg_sink_valid = 1u;
+    v9x_eg_sink_source = "ddc";
 }
 
 /* The register window, mapped once (EG_MAP maps once and hands the same
@@ -176,6 +289,15 @@ static void v9x_eg_audio_record_on(unsigned short dig, unsigned short h,
         v9x_eg_audio_text[at++] =
             v9x_eg_hex_digit((unsigned short)((v >> shift) & 15u));
     }
+    /* " vbe", or " ddc" and the GPIO_I2C_Info entry: where block 1 came
+     * from. */
+    v9x_eg_audio_text[at++] = ' ';
+    for (shift = 0u; v9x_eg_sink_source[shift] != '\0'; ++shift) {
+        v9x_eg_audio_text[at++] = v9x_eg_sink_source[shift];
+    }
+    if (v9x_eg_sink_source[0] == 'd') {
+        v9x_eg_audio_text[at++] = v9x_eg_hex_digit(v9x_eg_sink_line);
+    }
     v9x_eg_audio_text[at] = '\0';
     v9x_eg_audio_outcome = v9x_eg_audio_text;
 }
@@ -196,6 +318,11 @@ void V9X_LEAF_FAR v9x_eg_audio_after_mode_set(const V9X_HW16_DEVICE *device)
          device->device_id != V9X_EG_AUDIO_REDWOOD)) {
         return;
     }
+    /* The window first: reading block 1 over DDC needs it. */
+    if (v9x_eg_map() == 0u) {
+        v9x_eg_audio_outcome = "map-refused";
+        return;
+    }
     if (v9x_eg_sink_state == V9X_EG_SINK_UNREAD) {
         v9x_eg_read_sink();
     }
@@ -205,10 +332,6 @@ void V9X_LEAF_FAR v9x_eg_audio_after_mode_set(const V9X_HW16_DEVICE *device)
     }
     if (v9x_display_audio_wanted(&v9x_eg_sink) != V9X_TRUE) {
         v9x_eg_audio_outcome = "sink-not-hdmi-audio";
-        return;
-    }
-    if (v9x_eg_map() == 0u) {
-        v9x_eg_audio_outcome = "map-refused";
         return;
     }
 

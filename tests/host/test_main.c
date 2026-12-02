@@ -50,6 +50,10 @@ unsigned int v9x_run_edid_tests(void);
  * and the DCE4 register list, same convention. */
 unsigned int v9x_run_display_audio_tests(void);
 
+/* tests\host\test_atom_ddc.c: EDID over GPIO DDC against a simulated bus
+ * and EEPROM, same convention. */
+unsigned int v9x_run_atom_ddc_tests(void);
+
 /* tests\host\test_vbios_panel.c: the panel-mode slot patch for Intel video
  * BIOSes, same convention. */
 unsigned int v9x_run_vbios_panel_tests(void);
@@ -1568,6 +1572,7 @@ int main(int argc, char **argv)
     failures += v9x_run_vbe_cache_tests();
     failures += v9x_run_edid_tests();
     failures += v9x_run_display_audio_tests();
+    failures += v9x_run_atom_ddc_tests();
     failures += v9x_run_vbios_panel_tests();
     failures += v9x_run_mtrr_tests();
     failures += v9x_run_pat_tests();

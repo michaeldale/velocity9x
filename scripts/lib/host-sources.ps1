@@ -24,6 +24,8 @@ function Get-V9xHostSourceNames {
         'src\common\edid.c',
         # HDMI audio: sink, timings, DTO, AVI infoframe.
         'src\common\display_audio.c',
+        # EDID over a GPU's DDC lines by GPIO bit-banging.
+        'src\common\atom_ddc.c',
         # The panel-mode slot patch for Intel video BIOSes.
         'src\common\vbios_panel.c',
         'src\common\mtrr.c',
@@ -389,6 +391,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_vbe_cache.c',
         'tests\host\test_edid.c',
         'tests\host\test_display_audio.c',
+        'tests\host\test_atom_ddc.c',
         'tests\host\test_vbios_panel.c',
         'tests\host\test_mtrr.c',
         'tests\host\test_pat.c',

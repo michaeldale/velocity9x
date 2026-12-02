@@ -1,0 +1,9 @@
+rom header 01D4 data master A886 GPIO_I2C_Info AB5C size 220 frev 1 crev 1
+0 id 90 mux 0 hw 1 eng 1  clk mask/en/y/a 6430 6438 643C 6434  data 6430 6438 643C 6434  shifts 0 0 0 0 8 8 8 8
+1 id 91 mux 1 hw 1 eng 1  clk mask/en/y/a 6440 6448 644C 6444  data 6440 6448 644C 6444  shifts 0 0 0 0 8 8 8 8
+2 id 92 mux 2 hw 1 eng 1  clk mask/en/y/a 6450 6458 645C 6454  data 6450 6458 645C 6454  shifts 0 0 0 0 8 8 8 8
+3 id 93 mux 3 hw 1 eng 1  clk mask/en/y/a 6460 6468 646C 6464  data 6460 6468 646C 6464  shifts 0 0 0 0 8 8 8 8
+4 id 94 mux 4 hw 1 eng 1  clk mask/en/y/a 6470 6478 647C 6474  data 6470 6478 647C 6474  shifts 0 0 0 0 8 8 8 8
+5 id 95 mux 5 hw 1 eng 1  clk mask/en/y/a 6480 6488 648C 6484  data 6480 6488 648C 6484  shifts 0 0 0 0 8 8 8 8
+6 id 96 mux 6 hw 1 eng 1  clk mask/en/y/a 6560 6568 656C 6564  data 6560 6568 656C 6564  shifts 0 0 0 0 1 1 1 1
+7 id 00 mux 0 hw 0 eng 0  clk mask/en/y/a 64D8 64E0 64E4 64DC  data 64D8 64E0 64E4 64DC  shifts 0 0 0 0 0 0 0 0

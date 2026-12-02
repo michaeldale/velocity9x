@@ -1,4 +1,4 @@
-# HD 5450: HDMI audio from the ati driver itself; EDID block 1 is the gap
+# HD 5450: HDMI audio from the ati driver itself, EDID block 1 over DDC
 
 Date: 2026-12-02
 
@@ -66,11 +66,36 @@ card is fitted (config space reads FFFFFFFFh).
   the final build correctly leaves audio off. Not known yet whether other
   BIOSes (Juniper, Redwood boards) do the same.
 
+## Block 1 over the card's own DDC (Michael: "Read it over GPU DDC")
+
+`src/common/atom_ddc.c` reads EDID by GPIO bit-banging the way Linux
+radeon does by default (radeon_i2c.c pre_xfer / set_clock / get_clock /
+post_xfer under i2c-algo-bit): the lines from the VBIOS's
+`GPIO_I2C_Info` table (this ROM's: `gpio-i2c-info.txt`, from
+`gpio_i2c.py`; DDC1-6 at 6430h-648Fh and one at 6560h, clock bit 0, data
+bit 8, plus the entry with I2C id 00h Linux patches on Evergreen, left
+out), pads switched to DDC mode and every touched register put back
+afterwards. Host-tested against a simulated open-drain bus with a 24C02
+EDID EEPROM (`tests/host/test_atom_ddc.c`: block 1 read, NACK, held
+clock, pads restored). `eg_audio16.c` uses it when the VBE's block 1 is
+missing or not CEA-861: the monitor's line is the one whose first 16
+bytes of block 0 match the VBE's; half an I2C bit is eight register
+reads.
+
+Boot 313 (final build): `DisplayAudio=on dig3 0671x02ED ddc3` (block 1
+from the table's fourth line, I2C id 93h), picture unchanged, and the
+capture records the 1 kHz tone steady for the whole playback, silence
+before and after (`19-32-53.mkv`). After a live switch to 800x600x16
+(V9XMSW) the tone still arrives (`19-33-46.mkv`); whether the hook
+re-applied it or that mode set left the encoder alone was not told apart
+(V9XHW.INI is written at boot).
+
+**HDMI audio works on the HD 5450 under Windows 98 from the driver
+alone**, with WDMHDA 26D and no probe.
+
 ## Open
 
-1. EDID block 1 needs another route on this card: the GPU's own DDC (Linux
-   reads EDID over hardware I2C, radeon_i2c / AtomBIOS
-   ProcessI2cChannelTransaction) or GPIO bit-banging, or a decision to fall
-   back to a heuristic when block 1 is unreadable. Michael to decide.
-2. Not yet run: a mode change and a DOS-box round trip with audio on (the
-   hook runs on both paths; untested on the card).
+1. A DOS-box round trip with audio on (the reset path runs the hook;
+   not run here: DOS programs through the agent upset this machine's
+   restarts).
+2. Juniper and Redwood take the same code untested.
