@@ -110,7 +110,9 @@ faster. SHA-256 `88e7a0ae29c15348c148696f75423d1a1de4c2672f5724c21bb3fb78e9dc26f
 For the reporter on
 [GitHub issue 21](https://github.com/michaeldale/velocity9x/issues/21),
 which names the CPU: a Phenom II X6 1090T, so a result would be the first
-PAT measurement on an AMD CPU. Not run anywhere yet.
+PAT measurement on an AMD CPU. Not run anywhere yet. Attached to
+[the issue](https://github.com/michaeldale/velocity9x/issues/21#issuecomment-7343616244)
+the same day (issue left closed).
 
 ## Done when
 
