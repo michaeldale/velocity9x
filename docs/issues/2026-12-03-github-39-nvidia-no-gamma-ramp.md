@@ -10,10 +10,20 @@ changes brightness.
 ## Seen
 
 Unreal Tournament (v432), Direct3D renderer, 1024x768x32: the Brightness
-slider in Preferences > Video changes nothing on screen. The report also
-says CPU clock and RAM "are not displayed correctly", without saying
-where. Nothing in the screenshot shows them; probably not this driver,
-asked.
+slider in Preferences > Video changes nothing on screen.
+
+The report also says the clocks and memory "are not displayed
+correctly". Michael places them on the Velocity9x settings page: the
+core clock, memory clock and video memory it reads from `V9XHW.INI`
+(`settings_status.c`). Which value is wrong, and by how much, the
+report does not say. On the G96 the clocks come from the decode and
+reclock measured on one board, Avon1's 9500 GT (VBIOS 62.94.2C.00.91,
+GDDR3; [2026-11-28-g96-clocks-measured.md](../decisions/2026-11-28-g96-clocks-measured.md)).
+The reclock builds only from that board's POST coefficients (400/800)
+and VID 0, then sets 550/1400. A 9500 GT on other memory (DDR2) or
+another VBIOS may decode differently, or have a different level 3.
+Asked for the page, `V9XHW.INI`, and the clocks and memory GPU-Z gives
+under Windows 2000.
 
 ## Why
 
