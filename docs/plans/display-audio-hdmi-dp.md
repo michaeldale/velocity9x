@@ -80,7 +80,10 @@ Which package carries a backend:
   that picks an audio backend and nothing else (no acceleration): the
   "tier-0 row" of Phase 6. That changes what `vbe` is, so it is Michael's
   decision, taken once a backend is proven on a native family. Without
-  it, a `vbe`-only chip (Renoir/Cezanne today) gets no display audio.
+  it, a `vbe`-only chip gets no display audio. Renoir/Cezanne is `vbe`
+  today, but Michael plans native support for it (2D, 3D; 2026-12-02),
+  so its DCN 2.1 backend goes in that family and does not need the
+  tier-0 row.
 
 The HD Audio side stays the audio driver's: codec verbs, streams, the
 AMD channel map (2026-12-02: WDMHDA does not send the AMD vendor verbs;
@@ -107,9 +110,11 @@ shipping design; `V9XRNHV` doing so was a probe.
 3. **Phase 3:** the DCE4 backend in the `ati` family, all mode-set paths.
 4. **Phases 4-5:** the other AMD generations, then Intel, each with a
    read-only dump first and an owner or capture check.
-5. **Phase 6 (DCN 2.1 / `vbe`):** only after the above, and after the
+5. **Phase 6 (DCN 2.1):** only after the above, and after the
    Cezanne's noise is understood (codec state under Linux; a WDMHDA build
-   with the AMD verbs). Then the `vbe` tier-0 decision.
+   with the AMD verbs). It lands with native Cezanne support when that
+   work starts; the `vbe` tier-0 decision is then only for chips with no
+   native family.
 
 Tools already in the tree for this work, all from 2026-12-02 on DCN 2.1:
 `V9XRNAU` (read-only display-audio dump), `V9XRNAE` (enable sequence with
@@ -217,6 +222,11 @@ Michael to choose after Phases 0-3 show what DCE needs:
   `dcn10_stream_encoder.c` / `dce_audio.c`), the way `ati_hw16.c` rows
   name hardware so they can grow hooks; or
 - leave it and say so on the issue.
+
+2026-12-02 (later): Michael plans native Renoir/Cezanne support (2D and
+3D), so the first option becomes the family's own `post_mode_set` hook
+rather than a tier-0 row, and the second is off the table. The machine
+is powered off for now.
 
 No hardware here: every step would be a probe build the reporter runs,
 with a read-only dump first. Their link is DisplayPort, where audio
