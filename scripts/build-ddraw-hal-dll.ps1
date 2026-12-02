@@ -98,6 +98,9 @@ $sources = @(
     # The screen shadow's rectangle arithmetic: the HAL marks what an engine
     # copy left stale (tests\host\test_shadow.c).
     "src\common\shadow.c",
+    # GDI's cursor drawn into the pages a full-screen program flips
+    # (tests\host\test_flip_cursor.c).
+    "src\common\flip_cursor.c",
     "src\display32\ddhal_core.c",
     # The Win16 mutex measurement: resolves _ConfirmWin16Lock through the
     # walk above and counts its answer at six callback entry points.

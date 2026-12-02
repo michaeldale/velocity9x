@@ -1,22 +1,59 @@
 /*
- * The ati family's gamma hook body, in LEAFCODE (leaf16.h).
+ * The ati family's gamma hook bodies, in LEAFCODE (leaf16.h).
  *
  * The family's _TEXT was 43 bytes past its 57,344-byte budget once the
  * gamma hook learned which rows have the Mach64 DAC (2026-11-23,
  * docs\issues\2026-11-09-ati-gamma-hook-writes-mach64-dac-on-evergreen.md),
- * so the body moved here and ati_hw16.c keeps a near stub: the ops table's
- * hook is a near pointer and cannot point across a segment. This module
- * calls nothing.
+ * so the bodies moved here and ati_hw16.c keeps near stubs: the ops
+ * table's hooks are near pointers and cannot point across a segment. This
+ * module calls only runtime.asm's FAR entries.
  *
- * A gamma ramp into the DAC table through DAC_REGS (MM 0_30): byte 0 the
- * write index, byte 1 the data port, red, green, blue per entry. DAC_CNTL
- * (MM 0_31) PALETTE_ACCESS_CNTL, bit 5 on the LT Pro and later, is cleared
- * for the write so the primary table - the one the CRTC scans through - is
- * the one written, and put back after. DAC_8BIT_EN, bit 8, says whether
- * an entry takes eight bits or six; the Rage XL's read 8601010A, eight.
- * Offsets are the HAL's: block 0 at 400h of the register window.
+ * Two table writers, chosen by row:
+ *
+ * - The Mach64 DAC, through DAC_REGS (MM 0_30): byte 0 the write index,
+ *   byte 1 the data port, red, green, blue per entry. DAC_CNTL (MM 0_31)
+ *   PALETTE_ACCESS_CNTL, bit 5 on the LT Pro and later, is cleared for the
+ *   write so the primary table - the one the CRTC scans through - is the
+ *   one written, and put back after. DAC_8BIT_EN, bit 8, says whether an
+ *   entry takes eight bits or six; the Rage XL's read 8601010A, eight.
+ *   Offsets are the HAL's: block 0 at 400h of the register window.
+ *
+ * - The AVIVO display controller's LUT A (velocity9x\avivo_lut.h), on the
+ *   RV515 X1300 and the RS690 X1200, in the sequence of Linux radeon's
+ *   avivo_crtc_load_lut. Quake 3 on the X1300 logged "GAMMA: software w/
+ *   0 overbright bits" while these rows claimed no gamma
+ *   (docs\issues\2026-11-30-x1300-quake3-dark-no-hardware-gamma.md).
+ *   Its registers take 32-bit stores: a C store of a DWORD here is two
+ *   16-bit writes, and Linux writes the 256 entries with no index between
+ *   them, so DC_LUT_30_COLOR steps its index per write and a split store
+ *   would step it twice. Every one goes through V9xEngineWrite. ddi.c's v9x_program_gamma has
+ *   just described V9xEngineSel over the same window it passes here.
+ *
+ * Every other row with a register window has its palette elsewhere - the
+ * Rage 128 and the R100/R200 Radeons at PALETTE_INDEX/DATA, Evergreen and
+ * GCN in their own DC_LUT blocks - so neither writer is right there; those
+ * rows claim no gamma until each has its own.
  */
+#include "velocity9x/hw16.h"
 #include "velocity9x/leaf16.h"
+#include "velocity9x/avivo_lut.h"
+
+/* runtime.asm: one 32-bit access through V9xEngineSel. The host test
+ * (test_hw16_modes.c) builds this module flat, with recording stubs. */
+#if defined(__WATCOMC__) && defined(_M_I86)
+#define V9X_ATI_GAMMA_RUNTIME __far __pascal
+#else
+#define V9X_ATI_GAMMA_RUNTIME
+#endif
+extern unsigned long V9X_ATI_GAMMA_RUNTIME V9xEngineRead(
+    unsigned short offset);
+extern void V9X_ATI_GAMMA_RUNTIME V9xEngineWrite(unsigned short offset,
+                                                 unsigned long value);
+
+extern const V9X_HW16_DEVICE v9x_rage_mobility_device;
+extern const V9X_HW16_DEVICE v9x_rage_iic_device;
+extern const V9X_HW16_DEVICE v9x_rs690_device;
+extern const V9X_HW16_DEVICE v9x_rv515_x1300_device;
 
 #define V9X_ATI_DAC_REGS        0x04c0u
 #define V9X_ATI_DAC_DATA        0x04c1u
@@ -24,7 +61,37 @@
 #define V9X_ATI_DAC_PAL_SECOND  0x20u
 #define V9X_ATI_DAC_8BIT_HIGH   0x01u   /* bit 8: byte 1 of DAC_CNTL, bit 0 */
 
-unsigned short V9X_LEAF_FAR v9x_ati_load_gamma_leaf(
+/* The Mach64 rows: the Rage IIC (the Rage II class) and the Mobility-M
+ * (the Rage Pro class, which includes the Rage XL the hook was measured
+ * on). Their aliases share the two rows' engine descriptors, so the
+ * descriptor identifies the class. The VT2, VT3 and VT4 have no
+ * descriptor at all. */
+static unsigned short v9x_ati_mach64_dac_row(const V9X_HW16_DEVICE *device)
+{
+    if (device == 0 || device->fill_engine_descriptor == 0) {
+        return 0u;
+    }
+    return device->fill_engine_descriptor ==
+               v9x_rage_mobility_device.fill_engine_descriptor ||
+           device->fill_engine_descriptor ==
+               v9x_rage_iic_device.fill_engine_descriptor;
+}
+
+/* The AVIVO rows. The RS690 has the same display controller and register
+ * window as the X1300 (rv515_engine16.c maps the X1300 through the RS690's
+ * routine); its LUT writer was measured on the X1300 only. */
+static unsigned short v9x_ati_avivo_row(const V9X_HW16_DEVICE *device)
+{
+    return device == &v9x_rv515_x1300_device || device == &v9x_rs690_device;
+}
+
+unsigned short V9X_LEAF_FAR v9x_ati_gamma_device_leaf(
+    const V9X_HW16_DEVICE *device)
+{
+    return v9x_ati_mach64_dac_row(device) || v9x_ati_avivo_row(device);
+}
+
+static unsigned short v9x_ati_load_gamma_mach64(
     volatile unsigned char *registers,
     unsigned long register_bytes,
     const unsigned char *table)
@@ -33,8 +100,7 @@ unsigned short V9X_LEAF_FAR v9x_ati_load_gamma_leaf(
     unsigned short shift;
     unsigned short index;
 
-    if (registers == 0 || table == 0 ||
-        register_bytes <= (unsigned long)V9X_ATI_DAC_CNTL + 1ul) {
+    if (register_bytes <= (unsigned long)V9X_ATI_DAC_CNTL + 1ul) {
         return 0u;
     }
     access = registers[V9X_ATI_DAC_CNTL];
@@ -57,4 +123,61 @@ unsigned short V9X_LEAF_FAR v9x_ati_load_gamma_leaf(
         registers[V9X_ATI_DAC_CNTL] = access;
     }
     return 1u;
+}
+
+/*
+ * LUT A, as avivo_crtc_load_lut writes it for CRTC 0: no black or white
+ * offset, LUT A addressed for write in its 30-bit mode with every channel
+ * enabled, index 0, 256 entries, and D1GRPH_LUT_SEL's bit 0 cleared so D1
+ * scans through LUT A. Linux writes RW_INDEX as a byte; it is a byte here
+ * too. LUT_SEL's other bits are kept, as Linux's WREG32_P keeps them.
+ */
+static unsigned short v9x_ati_load_gamma_avivo(
+    volatile unsigned char *registers,
+    unsigned long register_bytes,
+    const unsigned char *table)
+{
+    unsigned short index;
+
+    if (register_bytes <= (unsigned long)V9X_AVIVO_DC_LUTA_WHITE_OFFSET_RED) {
+        return 0u;
+    }
+    V9xEngineWrite(V9X_AVIVO_DC_LUTA_CONTROL, 0ul);
+    V9xEngineWrite(V9X_AVIVO_DC_LUTA_BLACK_OFFSET_BLUE, 0ul);
+    V9xEngineWrite(V9X_AVIVO_DC_LUTA_BLACK_OFFSET_GREEN, 0ul);
+    V9xEngineWrite(V9X_AVIVO_DC_LUTA_BLACK_OFFSET_RED, 0ul);
+    V9xEngineWrite(V9X_AVIVO_DC_LUTA_WHITE_OFFSET_BLUE, V9X_AVIVO_LUT_WHITE);
+    V9xEngineWrite(V9X_AVIVO_DC_LUTA_WHITE_OFFSET_GREEN, V9X_AVIVO_LUT_WHITE);
+    V9xEngineWrite(V9X_AVIVO_DC_LUTA_WHITE_OFFSET_RED, V9X_AVIVO_LUT_WHITE);
+
+    V9xEngineWrite(V9X_AVIVO_DC_LUT_RW_SELECT, 0ul);
+    V9xEngineWrite(V9X_AVIVO_DC_LUT_RW_MODE, 0ul);
+    V9xEngineWrite(V9X_AVIVO_DC_LUT_WRITE_EN_MASK, V9X_AVIVO_LUT_WRITE_ALL);
+    registers[V9X_AVIVO_DC_LUT_RW_INDEX] = 0u;
+    for (index = 0u; index < 256u; ++index) {
+        V9xEngineWrite(V9X_AVIVO_DC_LUT_30_COLOR,
+                       v9x_avivo_lut_entry(table[index],
+                                           table[256u + index],
+                                           table[512u + index]));
+    }
+
+    V9xEngineWrite(V9X_AVIVO_D1GRPH_LUT_SEL,
+                   V9xEngineRead(V9X_AVIVO_D1GRPH_LUT_SEL) &
+                       ~V9X_AVIVO_LUT_SEL_CRTC);
+    return 1u;
+}
+
+unsigned short V9X_LEAF_FAR v9x_ati_load_gamma_leaf(
+    volatile unsigned char *registers,
+    unsigned long register_bytes,
+    const unsigned char *table,
+    const V9X_HW16_DEVICE *device)
+{
+    if (registers == 0 || table == 0) {
+        return 0u;
+    }
+    if (v9x_ati_avivo_row(device)) {
+        return v9x_ati_load_gamma_avivo(registers, register_bytes, table);
+    }
+    return v9x_ati_load_gamma_mach64(registers, register_bytes, table);
 }

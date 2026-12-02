@@ -176,6 +176,14 @@
  * the mask (radeon_exa_render.c:1096-1106). */
 #define V9X_RV280_TXCBLEND_MODULATE     0x0000008aul
 #define V9X_RV280_TXABLEND_MODULATE     0x0000008aul
+/* Decal-alpha: OP_LERP (3 << 28), A = diffuse colour (4), B = R0 colour
+ * (10 at bit 5), C = R0 alpha (11 at bit 10): A (1 - C) + B C, the
+ * operand order of Mesa 7.4.4 r200_texstate.c's GL_INTERPOLATE (arg 0 to
+ * B, arg 1 to A, arg 2 to C). Not yet measured on the 9200 SE. */
+#define V9X_RV280_TXCBLEND_DECAL_ALPHA  0x30002d44ul
+/* Add: A = R0 (texel), B = ZERO complemented, C = diffuse (4 at bit 10),
+ * MADD: out = texel * 1 + diffuse, clamped by TXCBLEND2's CLAMP_0_1. */
+#define V9X_RV280_TXCBLEND_ADD          0x0010100aul
 /* PP_TXFILTER_0: MAG and MIN LINEAR bits 0 and 1; CLAMP_S at 23, CLAMP_T
  * at 27, WRAP 0, CLAMP_LAST 2 (radeon_reg.h:2639-2684). */
 #define V9X_RV280_TXFILTER_LINEAR       0x00000003ul
@@ -210,7 +218,15 @@
  *   MODULATE                texel * diffuse, texel alpha * diffuse alpha;
  *   MODULATE_TEXEL_ALPHA    texel * diffuse, texel alpha;
  *   MODULATE_DIFFUSE_ALPHA  texel * diffuse, diffuse alpha;
- *   DECAL_DIFFUSE_ALPHA     texel, diffuse alpha.
+ *   DECAL_DIFFUSE_ALPHA     texel, diffuse alpha;
+ *   DECAL_ALPHA             texel over diffuse by texel alpha, diffuse
+ *                           alpha (DX5 DECALALPHA);
+ *   ADD                     texel + diffuse, diffuse alpha (DX5 ADD);
+ *   DECAL_ALPHA_KEYED, ADD_KEYED  the same colour, texel alpha * diffuse
+ *                           alpha, so a colour-keyed texel's alpha 0
+ *                           reaches the alpha test (d3d_rv280_map.h);
+ *   DECAL_ALPHA_TEXEL, ADD_TEXEL  the same colour, texel alpha alone, for
+ *                           a keyed draw whose alpha decides nothing else.
  * The alpha forms are TXABLEND_0 with the same selectors TXCBLEND_0 uses:
  * R0 alpha (10) for the texel's, diffuse alpha (4) for the vertex's. */
 #define V9X_RV280_COMBINE_DECAL                  0u
@@ -218,6 +234,12 @@
 #define V9X_RV280_COMBINE_MODULATE_TEXEL_ALPHA   2u
 #define V9X_RV280_COMBINE_MODULATE_DIFFUSE_ALPHA 3u
 #define V9X_RV280_COMBINE_DECAL_DIFFUSE_ALPHA    4u
+#define V9X_RV280_COMBINE_DECAL_ALPHA            5u
+#define V9X_RV280_COMBINE_DECAL_ALPHA_KEYED      6u
+#define V9X_RV280_COMBINE_ADD                    7u
+#define V9X_RV280_COMBINE_ADD_KEYED              8u
+#define V9X_RV280_COMBINE_DECAL_ALPHA_TEXEL      9u
+#define V9X_RV280_COMBINE_ADD_TEXEL              10u
 /* A power-of-two texture's rows are 32-byte aligned on the R200 (Mesa
  * radeon_common_context.c:188, texture_row_align 32, used by
  * radeon_mipmap_tree.c get_texture_image_row_stride). */

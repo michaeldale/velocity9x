@@ -730,6 +730,10 @@ DWORD v9x_nv50_rblock_unit_now(void);
 int v9x_d3d_nv50_resolve(void);
 int v9x_d3d_nv50_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
                             DWORD value, int wait);
+/* The same for a D24S8 buffer's depth (V9X_BLT_MASK_DEPTH24) or stencil
+ * (V9X_BLT_MASK_STENCIL8) alone, the other part of each cell kept. */
+int v9x_d3d_nv50_depth_fill_masked(V9X_DD_SURFACE_LCL *surface,
+                                   const LONG *rect, DWORD value, DWORD mask);
 /* The Evergreen CP, in engines/eg_cp.c. ready: the 3D window is mapped
  * and the CP has not failed. submit starts it if needed (once per HAL),
  * waits for queued DMA work, and puts a padded stream in the ring; drain
@@ -1114,6 +1118,9 @@ V9X_D3D_COLOR_KEY *v9x_d3d_color_key_find(const V9X_DD_SURFACE_LCL *surface);
 /* This depth surface's cell: 2, 4 for a 32-bit one the engine takes, 0
  * when the engine has none or does not take this one. */
 DWORD v9x_d3d_depth_bytes_per_pixel(const V9X_DD_SURFACE_LCL *surface);
+/* The same for a pixel format CanCreateSurface was given: 0 when the
+ * engine would refuse a depth surface made at it. */
+DWORD v9x_d3d_depth_format_bytes(const V9X_DDPIXELFORMAT *format);
 /* Non-zero when this depth surface is the engine's D24S8 cell: depth in
  * the low 24 bits, an 8-bit stencil in the top byte. */
 int v9x_d3d_depth_has_stencil(const V9X_DD_SURFACE_LCL *surface);

@@ -373,6 +373,42 @@ static void test_textured(void)
               &list) == V9X_STATUS_OK);
     CHECK(list_value(&list, V9X_RV280_PP_TXCBLEND_0) == 0x0010000aul);
     CHECK(list_value(&list, V9X_RV280_PP_TXABLEND_0) == 0x00001000ul);
+    /* DECALALPHA: LERP from diffuse (A, 4) to the texel (B, R0 colour 10)
+     * by the texel's alpha (C, R0 alpha 11), Mesa r200_texstate.c's
+     * GL_INTERPOLATE order; alpha the vertex's, or for a keyed draw the
+     * product, so a keyed texel's 0 reaches the alpha test. */
+    CHECK(v9x_rv280_build_3d_textured_target(
+              &target, 1, &texture, V9X_RV280_COMBINE_DECAL_ALPHA, &list) ==
+          V9X_STATUS_OK);
+    CHECK(list_value(&list, V9X_RV280_PP_TXCBLEND_0) == 0x30002d44ul);
+    CHECK(list_value(&list, V9X_RV280_PP_TXABLEND_0) == 0x00001000ul);
+    CHECK(v9x_rv280_build_3d_textured_target(
+              &target, 1, &texture, V9X_RV280_COMBINE_DECAL_ALPHA_KEYED,
+              &list) == V9X_STATUS_OK);
+    CHECK(list_value(&list, V9X_RV280_PP_TXCBLEND_0) == 0x30002d44ul);
+    CHECK(list_value(&list, V9X_RV280_PP_TXABLEND_0) == 0x0000008aul);
+    /* ADD: texel * 1 + diffuse, clamped by TXCBLEND2; alpha as above. */
+    CHECK(v9x_rv280_build_3d_textured_target(
+              &target, 1, &texture, V9X_RV280_COMBINE_ADD, &list) ==
+          V9X_STATUS_OK);
+    CHECK(list_value(&list, V9X_RV280_PP_TXCBLEND_0) == 0x0010100aul);
+    CHECK(list_value(&list, V9X_RV280_PP_TXABLEND_0) == 0x00001000ul);
+    CHECK(v9x_rv280_build_3d_textured_target(
+              &target, 1, &texture, V9X_RV280_COMBINE_ADD_KEYED, &list) ==
+          V9X_STATUS_OK);
+    CHECK(list_value(&list, V9X_RV280_PP_TXCBLEND_0) == 0x0010100aul);
+    CHECK(list_value(&list, V9X_RV280_PP_TXABLEND_0) == 0x0000008aul);
+    /* Their texel-alpha forms: the same colour, the texel's alpha alone. */
+    CHECK(v9x_rv280_build_3d_textured_target(
+              &target, 1, &texture, V9X_RV280_COMBINE_DECAL_ALPHA_TEXEL,
+              &list) == V9X_STATUS_OK);
+    CHECK(list_value(&list, V9X_RV280_PP_TXCBLEND_0) == 0x30002d44ul);
+    CHECK(list_value(&list, V9X_RV280_PP_TXABLEND_0) == 0x0010000aul);
+    CHECK(v9x_rv280_build_3d_textured_target(
+              &target, 1, &texture, V9X_RV280_COMBINE_ADD_TEXEL, &list) ==
+          V9X_STATUS_OK);
+    CHECK(list_value(&list, V9X_RV280_PP_TXCBLEND_0) == 0x0010100aul);
+    CHECK(list_value(&list, V9X_RV280_PP_TXABLEND_0) == 0x0010000aul);
     /* A small texture's rows are padded to 32 bytes: 8 x 8 at 16 bpp has
      * 16-byte rows and a 32-byte pitch. */
     texture.width = 8ul;
@@ -418,7 +454,7 @@ static void test_textured(void)
                                              &list) ==
           V9X_STATUS_INVALID_ARGUMENT);
     texture.offset = HN_SURFACE + 0x10000ul;
-    CHECK(v9x_rv280_build_3d_textured_target(&target, 0, &texture, 7u,
+    CHECK(v9x_rv280_build_3d_textured_target(&target, 0, &texture, 99u,
                                              &list) ==
           V9X_STATUS_UNSUPPORTED);
     texture.bytes_per_pixel = 1ul;

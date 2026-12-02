@@ -5,7 +5,9 @@ Date: 2026-11-29. Reporter: Avon (M-Z2T02D, report V9X-5CDHR1, and chat
 hd2500 it worked", "games don't work well dx8 games"). Card: GeForce
 9500 GT (G96, `10DE:0640`). Build: 1.1.0 (`381bbe57`), all four driver
 files stamped so in the snapshot. Game: Age of Mythology, retail, D3D8,
-1024x768x16 (its own setting). Status: open, cause measured, not fixed.
+1024x768x16 (its own setting). Status: the sea fixed on branch
+`aom-water` and run on the card (2026-12-01, below); the owner has not
+seen it.
 Evidence: [m-z2t02d-aom-2026-11-29/](../probe/m-z2t02d-aom-2026-11-29/).
 
 ## What was measured
@@ -114,13 +116,69 @@ host test written first and seen failing (NONE and ANISOTROPIC). It
 changes every engine's shader draws: on Haswell, ANISOTROPIC now
 magnifies linear instead of nearest.
 
+## The two branches, run (2026-11-29, recorded on `nv50-ps-mag-filter` d99ec07c)
+
+On M-KCC008 (the same machine after a Windows reinstall), 7 minutes of
+AoM's menu each: released 1.1.0 flips about 28.5 a second, not 4 (the 4
+above was the first, unfocused run); the shader MAGFILTER fold (1baef674)
+29.7, with `M64Policy13` falling from 281,549 to 0; `nvidia-push-ring`
+hangs AoM before its first flip, twice. The sea stayed flat grey-white
+with the fold. Neither branch is on main.
+
+## Main (deda3876), 2026-11-30
+
+[`m-kcc008-aom-main-2026-11-30/`](../probe/m-kcc008-aom-main-2026-11-30/):
+the menu with six fresh grabs (old grab files deleted first,
+`GrabWritten=6`). The sea is flat grey-white
+(`grab3-menu-sea.png`); `M64Policy13=24,835` (main has no fold);
+`D3dColorKeySets=2`, no keyed draws. `V9XPS.LOG`: 144 refused shader
+draws logged (all reason 13); cube maps created and sampled, mostly on
+stage 3 from three 256x256 cubes.
+
+So the refused draws are not the sea: with them all drawn (the fold) it
+is unchanged. The water is drawn, wrongly. Which pass draws it is not
+identified; the cube maps sampled on stage 3 are a candidate, not
+shown.
+
+**Correction (2026-12-01):** the cube, `texm3x3vspec` and Q8W8V8U8 lines
+above are not AoM's. `V9XPS.LOG` has a 6,000-line budget held in HAL
+statics until a reboot; that run's snapshot dates the file 11-30 17:43,
+before AoM started at 23:10, and the release probes run after an
+install spend most of the budget. The shader in it is 3DMark 2001 SE
+Nature's water. AoM's menu draws no pixel shader and no cube map.
+
+## The sea found and drawn (2026-12-01)
+
+[`m-kcc008-aom-stage-census-2026-12-01/`](../probe/m-kcc008-aom-stage-census-2026-12-01/),
+each run on a restart after the install so the log is AoM's alone.
+
+A stage census (a diagnostic build, `7a643b36`, not for main) logged
+each distinct DDI 8 fixed-function stage setup and its draw count. Of
+six, two ran 41,825 draws each, the sea's two passes:
+
+| | Stage 0 | Stage 1 | Stage 2 | Path |
+|---|---|---|---|---|
+| A | SELECTARG1 texture | BLENDFACTORALPHA texture, current | MODULATE current, diffuse | units |
+| B | DOTPRODUCT3 texture, specular | MODULATE current, tfactor | off | stages' program |
+
+The units have no op for BLENDFACTORALPHA (`v9x_d3d_state_stage_color`),
+so pass A's pair was refused and stage 0 drew alone: one water texel,
+unblended and unlit. Pass B is the one whose 25,000 draws main refused
+for the texture filter.
+
+The fix (branch `aom-water`): `v9x_d3d_ps_fixed` writes BLENDFACTORALPHA
+as `lrp` with the factor's alpha replicated, and `v9x_d3d_ps_fixed_needs`
+sends a setup with it to the program; with it the MAGFILTER fold
+(1baef674). Census on boot 18; run as `fc85ff56` (the fix, the fold and
+the census) on boot 20: pass A through the program, nothing refused (`M64Policy13=0`, no
+dropped shader draws), and the lighthouse bay, grey-white on the census
+build (`census-7a643b36/grab5.png`), is blue water with surf
+(`fix-fc85ff56/grab3.png`, `grab5.png`). The snowy bay was not on screen
+in that run.
+
 ## To do
 
-- Pull `C:\V9XDIAG\V9XPS.LOG` from M-Z2T02D, then run AoM's menu on the
-  `nv50-ps-mag-filter` build: grab the sea, and read `M64Policy13`.
-- Run the `nvidia-push-ring` branch on AoM's menu and compare fps and
-  the polling share with this record.
-- Or batch across settle flushes: fewer batches, or no drain when the
-  next batch only needs the push area the GPU has already fetched.
-- Take a reference grab of the AoM menu on the HD 2500 for the sea and
-  the band.
+- The owner's eyes on the sea in a game, and the snowy menu scene.
+- The striped band, if it shows again.
+- The frame rate (28-30 fps on the menu) is no longer the complaint;
+  batching across settle flushes stays an idea, not a task.

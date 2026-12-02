@@ -217,7 +217,11 @@ EXTRN _v9x_gdi_engine_dirty:WORD
 ;
 ; Three pages since the trace identity (2026-10-06): two builds, a clock
 ; stamp and an eight-row process table did not fit the 164 bytes left.
-V9X_DD_SHARED_BYTES EQU 12288
+;
+; Five since the flipped-page cursor (2026-12-01): GDI's cursor shape,
+; colour image and position, 4,372 bytes (velocity9x\flip_cursor.h), did
+; not fit in three.
+V9X_DD_SHARED_BYTES EQU 20480
 
 .code
 

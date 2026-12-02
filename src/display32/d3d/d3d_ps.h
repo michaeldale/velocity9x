@@ -81,6 +81,14 @@ int v9x_d3d_ps_stage_state(V9X_D3D_PS_STAGE *stage, v9x_u32 state,
  */
 v9x_u32 v9x_d3d_ps_mip_filter_dx7(v9x_u32 dx8);
 
+/*
+ * A DirectX 8 MAGFILTER value as DirectX 5's D3DFILTER_NEAREST (1) or
+ * D3DFILTER_LINEAR (2), the two a magnification filter can be, folded as
+ * the fixed-function stages fold it: LINEAR and anything above it
+ * (ANISOTROPIC, the cubics) is LINEAR, NONE and POINT are NEAREST.
+ */
+v9x_u32 v9x_d3d_ps_mag_filter(v9x_u32 dx8);
+
 /* SETPIXELSHADERCONST: count registers from first, four float bits each.
  * Registers past c7 are not kept (1.1 has eight). */
 void v9x_d3d_ps_set_constants(float c[8][4], v9x_u32 first, v9x_u32 count,

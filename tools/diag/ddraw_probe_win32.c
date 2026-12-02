@@ -1430,6 +1430,50 @@ static void v9x_pal8_mode_test(struct v9x_dd *ddraw, const char *prefix,
         palette->vtbl->Release(palette);
     }
     primary->vtbl->Release(primary);
+
+    /*
+     * A flip chain in the same mode, and the back buffer's pitch: it is
+     * scanned out after a flip, so it must be the primary's. SpongeBob
+     * (Operation Krabby Patty) on the GeForce 9500 GT wrote its frames at
+     * a 768-byte pitch into 640x480x8 pages scanned at 640
+     * (docs\issues\2026-12-01-g96-spongebob-768-pitch.md).
+     */
+    {
+        struct v9x_dds *chain = 0;
+        struct v9x_dds *back = 0;
+        V9X_DDSCAPS caps;
+
+        v9x_zero(&desc, sizeof(desc));
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = V9X_DDSD_CAPS | V9X_DDSD_BACKBUFFERCOUNT;
+        desc.ddsCaps.dwCaps = V9X_DDSCAPS_PRIMARYSURFACE | V9X_DDSCAPS_FLIP |
+                              V9X_DDSCAPS_COMPLEX;
+        desc.dwBackBufferCount = 1ul;
+        hr = ddraw->vtbl->CreateSurface(ddraw, &desc, &chain, 0);
+        v9x_compose_key(key, prefix, "ChainHr");
+        v9x_write_hresult(key, hr);
+        if (hr != 0) {
+            return;
+        }
+        caps.dwCaps = V9X_DDSCAPS_BACKBUFFER;
+        if (chain->vtbl->GetAttachedSurface(chain, &caps, &back) == 0) {
+            v9x_zero(&desc, sizeof(desc));
+            desc.dwSize = sizeof(desc);
+            if (back->vtbl->GetSurfaceDesc(back, &desc) == 0) {
+                v9x_compose_key(key, prefix, "BackPitch");
+                v9x_write_uint(key, (DWORD)desc.lPitch);
+            }
+            v9x_zero(&desc, sizeof(desc));
+            desc.dwSize = sizeof(desc);
+            if (back->vtbl->Lock(back, 0, &desc, V9X_DDLOCK_WAIT, 0) == 0) {
+                v9x_compose_key(key, prefix, "BackLockPitch");
+                v9x_write_uint(key, (DWORD)desc.lPitch);
+                back->vtbl->Unlock(back, desc.lpSurface);
+            }
+            back->vtbl->Release(back);
+        }
+        chain->vtbl->Release(chain);
+    }
 }
 
 /*

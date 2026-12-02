@@ -1,0 +1,19 @@
+{
+    "Name":  "g96",
+    "Family":  "nvidia",
+    "Baseline":  false,
+    "BootBefore":  13,
+    "BootAfter":  14,
+    "Installed":  8,
+    "Error":  null,
+    "Offline":  false,
+    "Agent":  "0.20.1",
+    "Boot":  13,
+    "Desktop":  true,
+    "AnswerSeconds":  11,
+    "ThreeDMark":  null,
+    "Counters":  null,
+    "CounterFlags":  null,
+    "Adapter":  "10DE:0640",
+    "AdapterMismatch":  false
+}

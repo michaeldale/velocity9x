@@ -57,6 +57,8 @@
 
 static struct v9x_tdfx_3d_words v9x_d3d_tdfx_state_words;
 static struct v9x_tdfx_3d_words v9x_d3d_tdfx_triangle_words;
+/* The specular pass's state (v9x_d3d_tdfx_specular_pass). */
+static struct v9x_tdfx_3d_words v9x_d3d_tdfx_specular_words;
 
 /*
  * The colour and clip fields hold 12 bits and a linear stride 14 bytes in
@@ -227,8 +229,9 @@ static int v9x_d3d_tdfx_texture_format(const V9X_DD_SURFACE_LCL *surface,
 /*
  * What the builder expresses and d3d_tdfx_map.c accepts: Z and alpha tests
  * with every function, the blend factors of the 16-bit target, Gouraud,
- * textures to 8:1 and their mip chains with replace and modulate. No fog,
- * no specular, no colour key; those are refused per draw. No blend between
+ * textures to 8:1 and their mip chains with replace and modulate, and
+ * specular as a second pass. No fog, no colour key; those are refused per
+ * draw. No blend between
  * levels: LINEARMIPNEAREST and LINEARMIPLINEAR are not advertised.
  */
 static void v9x_d3d_tdfx_describe_caps(V9X_DD_SHARED *shared)
@@ -279,6 +282,8 @@ static void v9x_d3d_tdfx_describe_caps(V9X_DD_SHARED *shared)
         V9X_D3DPBLENDCAPS_SRCCOLOR | V9X_D3DPBLENDCAPS_INVSRCCOLOR;
     tri->dwShadeCaps =
         V9X_D3DPSHADECAPS_COLORFLATRGB | V9X_D3DPSHADECAPS_COLORGOURAUDRGB |
+        V9X_D3DPSHADECAPS_SPECULARFLATRGB |
+        V9X_D3DPSHADECAPS_SPECULARGOURAUDRGB |
         V9X_D3DPSHADECAPS_ALPHAFLATBLEND |
         V9X_D3DPSHADECAPS_ALPHAGOURAUDBLEND;
     /* Not SQUAREONLY, which 3dfx's driver does not set either (boot 430:
@@ -566,8 +571,8 @@ static void v9x_d3d_tdfx_note_mip_draw(const V9X_R3D_DRAW *draw,
     }
 }
 
-/* Passive, as the contract requires: the vertices' specular colour is not
- * known here, so draw() checks it again. */
+/* Passive, as the contract requires: the vertices are not known here, so
+ * draw() decides the specular pass. */
 static int v9x_d3d_tdfx_accepts(const V9X_R3D_DRAW *draw)
 {
     V9X_D3D_TDFX_TEXTURE resolved;
@@ -579,11 +584,38 @@ static int v9x_d3d_tdfx_accepts(const V9X_R3D_DRAW *draw)
     }
     v9x_d3d_tdfx_resolve_texture(draw, &resolved);
     reason = v9x_d3d_tdfx_map_draw(draw, &resolved, v9x_d3d_tdfx_vram_base(),
-                                   v9x_hal->fb.vram_bytes, 0ul, &state);
+                                   v9x_hal->fb.vram_bytes, &state);
     if (reason != V9X_D3D_TDFX_REFUSE_NONE && reason < 20ul) {
         ++v9x_hal->d3d_diagnostics.m64_accept_policy[reason];
     }
     return reason == V9X_D3D_TDFX_REFUSE_NONE;
+}
+
+/*
+ * A triangle's specular as a second pass (d3d_tdfx_map.h): its words after
+ * the second pass's state, then the first pass's state back for the next
+ * triangle. A triangle whose vertices carry no specular adds nothing and
+ * is skipped. 0 when a write failed.
+ */
+static int v9x_d3d_tdfx_emit_specular(const struct v9x_tdfx_3d_state *second,
+                                      const V9X_R3D_VERTEX *triangle,
+                                      v9x_u32 shade_mode)
+{
+    struct v9x_tdfx_3d_vertex corners[3];
+
+    if (v9x_d3d_tdfx_specular_rgb(triangle, 3ul) == 0ul ||
+        !v9x_d3d_tdfx_specular_triangle(triangle, shade_mode, corners)) {
+        return 1;
+    }
+    v9x_d3d_tdfx_triangle_words.count = 0u;
+    if (v9x_tdfx_3d_build_triangle(second, corners,
+                                   &v9x_d3d_tdfx_triangle_words) !=
+        V9X_STATUS_OK) {
+        return 0;
+    }
+    return v9x_d3d_tdfx_emit(&v9x_d3d_tdfx_specular_words) &&
+           v9x_d3d_tdfx_emit(&v9x_d3d_tdfx_triangle_words) &&
+           v9x_d3d_tdfx_emit(&v9x_d3d_tdfx_state_words);
 }
 
 static int v9x_d3d_tdfx_draw(const V9X_R3D_DRAW *draw,
@@ -592,10 +624,12 @@ static int v9x_d3d_tdfx_draw(const V9X_R3D_DRAW *draw,
 {
     V9X_D3D_TDFX_TEXTURE resolved;
     struct v9x_tdfx_3d_state state;
+    struct v9x_tdfx_3d_state second;
     struct v9x_tdfx_3d_vertex corners[3];
     DWORD index;
     DWORD packets = 0ul;
     v9x_u32 reason;
+    int specular = 0;
 
     if (draw == 0 || vertices == 0 || triangle_count == 0ul ||
         triangle_count > V9X_D3D_TDFX_MAX_TRIANGLES ||
@@ -606,10 +640,7 @@ static int v9x_d3d_tdfx_draw(const V9X_R3D_DRAW *draw,
     /* The mapping first: nothing below runs for a draw it refuses. */
     v9x_d3d_tdfx_resolve_texture(draw, &resolved);
     reason = v9x_d3d_tdfx_map_draw(draw, &resolved, v9x_d3d_tdfx_vram_base(),
-                                   v9x_hal->fb.vram_bytes,
-                                   v9x_d3d_tdfx_specular_rgb(vertices,
-                                       triangle_count * 3ul),
-                                   &state);
+                                   v9x_hal->fb.vram_bytes, &state);
     if (reason != V9X_D3D_TDFX_REFUSE_NONE) {
         v9x_d3d_tdfx_count_refusal(draw, reason);
         return 0;
@@ -617,6 +648,22 @@ static int v9x_d3d_tdfx_draw(const V9X_R3D_DRAW *draw,
     if (v9x_tdfx_3d_build_state(&state, &v9x_d3d_tdfx_state_words) !=
         V9X_STATUS_OK) {
         return 0;
+    }
+    /* Specular, where a vertex carries it: a second pass where that is
+     * exact, else the draw without it, counted under the old refusal's
+     * code. Until 2026-12-01 such a draw was refused and not drawn at all:
+     * 14,353 in one 3DMark 2000 run on the Voodoo5, 14,266 on the Voodoo4
+     * (docs\decisions\2026-12-01-voodoo5-3dmark2000.md). */
+    if (draw->specular_enable != 0ul &&
+        v9x_d3d_tdfx_specular_rgb(vertices, triangle_count * 3ul) != 0ul) {
+        if (v9x_d3d_tdfx_specular_pass(&state, &second) &&
+            v9x_tdfx_3d_build_state(&second,
+                                    &v9x_d3d_tdfx_specular_words) ==
+                V9X_STATUS_OK) {
+            specular = 1;
+        } else {
+            v9x_d3d_tdfx_count_refusal(draw, V9X_D3D_TDFX_REFUSE_SPECULAR);
+        }
     }
     v9x_d3d_tdfx_note_mip_draw(draw, &state, &resolved, vertices);
 
@@ -652,6 +699,11 @@ static int v9x_d3d_tdfx_draw(const V9X_R3D_DRAW *draw,
             }
         }
         if (!v9x_d3d_tdfx_emit(&v9x_d3d_tdfx_triangle_words)) {
+            return 0;
+        }
+        if (specular &&
+            !v9x_d3d_tdfx_emit_specular(&second, vertices + index * 3ul,
+                                        draw->shade_mode)) {
             return 0;
         }
         ++packets;

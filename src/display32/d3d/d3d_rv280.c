@@ -240,7 +240,11 @@ static int v9x_d3d_rv280_texture_format(const V9X_DD_SURFACE_LCL *surface,
  * measured), nearest and bilinear, wrap and clamp, perspective-correct,
  * decal, modulate and modulate-alpha; specular, vertex fog from the
  * specular alpha, and FOGTABLE emulated per vertex in the core (d3d_fog.h).
- * No colour key: TRANSPARENCY is not claimed.
+ * Source colour keys by rewriting the key's texels to alpha 0 and an
+ * alpha test, not the chroma key, whose key register no source names
+ * (d3d_rv280_map.h; docs\issues\2026-11-30-rv280-colour-keyed-draws-
+ * refused.md); TRANSPARENCY itself is not claimed (below). Not yet
+ * measured on an R200.
  */
 static void v9x_d3d_rv280_describe_caps(V9X_DD_SHARED *shared)
 {
@@ -295,6 +299,11 @@ static void v9x_d3d_rv280_describe_caps(V9X_DD_SHARED *shared)
         V9X_D3DPSHADECAPS_SPECULARGOURAUDRGB |
         V9X_D3DPSHADECAPS_ALPHAFLATBLEND |
         V9X_D3DPSHADECAPS_ALPHAGOURAUDBLEND;
+    /* TRANSPARENCY is not claimed while keyed draws are measured: with it
+     * claimed (703adc61, 57aab177) Croc hung or closed at once on vico's
+     * RV280, and without it (b04984b1) Croc keyed its draws anyway, so
+     * leaving it out separates the claim from the keyed draws (issue
+     * record 2026-11-30). */
     tri->dwTextureCaps = V9X_D3DPTEXTURECAPS_PERSPECTIVE |
                          V9X_D3DPTEXTURECAPS_POW2 |
                          V9X_D3DPTEXTURECAPS_ALPHA;
@@ -378,6 +387,8 @@ static void v9x_d3d_rv280_resolve_texture(const V9X_R3D_TEXTURE *sampler,
     texture->pitch_bytes = 0ul;
     texture->offset = 0ul;
     texture->has_key = 0;
+    texture->key = 0ul;
+    texture->key_record = 0ul;
 
     surface = (const V9X_DD_SURFACE_LCL *)sampler->object;
     if (surface == 0 || surface->lpGbl == 0 ||
@@ -400,8 +411,18 @@ static void v9x_d3d_rv280_resolve_texture(const V9X_R3D_TEXTURE *sampler,
     texture->height = (DWORD)surface->lpGbl->wHeight;
     texture->pitch_bytes = (DWORD)surface->lpGbl->lPitch;
     texture->offset = offset;
+    /* A keyed texture's record of what the key pass left in its texels,
+     * kept in the alpha-mask table, which Unlock, a Blt into the surface
+     * and TextureSwap clear (ddhal_internal.h); FULL when the table has no
+     * slot, and the keyed draw is refused rather than risk converting
+     * RGB565 texels twice. */
     if ((surface->dwFlags & V9X_DDRAWISURF_HASCKEYSRCBLT) != 0ul) {
+        V9X_D3D_ALPHA_MASK *record = v9x_d3d_alpha_mask_entry(surface);
+
         texture->has_key = 1;
+        texture->key = surface->ddckCKSrcBltLow;
+        texture->key_record = record != 0 ? record->key
+                                          : V9X_D3D_RV280_KEY_RECORD_FULL;
     }
 
     /* Where the texture is, its pitch, and its first 16 bits at the corner
@@ -456,6 +477,64 @@ static void v9x_d3d_rv280_count_refusal(const V9X_R3D_DRAW *draw,
         diagnostics->blend_last_pair =
             (draw->src_blend << 16) | (draw->dst_blend & 0xfffful);
     }
+}
+
+/*
+ * A keyed draw's texel pass (d3d_rv280_map.h): level 0, the only level
+ * sampled, rewritten through the frame buffer mapping so the key's texels
+ * have alpha 0, then the surface's record set so the pass runs once per
+ * upload. Called after v9x_rv280_3d_start, which leaves the engine idle,
+ * so no draw is reading the texels. 0 when the surface or its record is
+ * gone, and the draw is not made.
+ */
+static int v9x_d3d_rv280_apply_key(const V9X_R3D_DRAW *draw,
+                                   const V9X_D3D_RV280_STATE *state)
+{
+    const V9X_DD_SURFACE_LCL *surface =
+        (const V9X_DD_SURFACE_LCL *)draw->texture.object;
+    V9X_D3D_ALPHA_MASK *record;
+    DWORD offset;
+    DWORD x;
+    DWORD y;
+
+    if (state->key_pass == V9X_D3D_RV280_KEY_PASS_NONE) {
+        return 1;
+    }
+    record = v9x_d3d_alpha_mask_entry(surface);
+    offset = surface != 0 ? v9x_surface_offset(surface) : 0xfffffffful;
+    if (record == 0 || offset == 0xfffffffful) {
+        return 0;
+    }
+    for (y = 0ul; y < state->texture.height; ++y) {
+        volatile BYTE *row = (volatile BYTE *)(v9x_hal->fb.linear_base +
+                                               offset +
+                                               y * state->texture.pitch_bytes);
+
+        for (x = 0ul; x < state->texture.width; ++x) {
+            if (state->texture.bytes_per_pixel == 2ul) {
+                volatile WORD *texel = (volatile WORD *)row + x;
+                WORD value = *texel;
+                WORD keyed = (WORD)v9x_d3d_rv280_key_texel(
+                    state->key_pass, state->key, value);
+
+                if (keyed != value) {
+                    *texel = keyed;
+                }
+            } else {
+                volatile DWORD *texel = (volatile DWORD *)row + x;
+                DWORD value = *texel;
+                DWORD keyed = v9x_d3d_rv280_key_texel(state->key_pass,
+                                                      state->key, value);
+
+                if (keyed != value) {
+                    *texel = keyed;
+                }
+            }
+        }
+    }
+    record->key = state->key_record;
+    ++v9x_hal->d3d_diagnostics.color_key_rewrites;
+    return 1;
 }
 
 /* The mapping, then the state into v9x_d3d_rv280_list; on success the
@@ -611,6 +690,16 @@ static int v9x_d3d_rv280_draw(const V9X_R3D_DRAW *draw,
     v9x_hal->d3d_diagnostics.m64_triangles += triangle_count;
     if (textured) {
         ++v9x_hal->d3d_diagnostics.m64_texture_draws;
+    }
+    /* Keyed draws, counted so a field report says whether any were drawn
+     * (V9XSNA ColorKeyDraws), with their texel passes (ColorKeyRewrites). */
+    if (textured && state.key_draw != 0ul) {
+        if (!v9x_d3d_rv280_apply_key(draw, &state)) {
+            ++v9x_hal->d3d_diagnostics.m64_refused;
+            v9x_d3d_rv280_count_refusal(draw, V9X_D3D_RV280_REFUSE_COLOR_KEY);
+            return 0;
+        }
+        ++v9x_hal->d3d_diagnostics.color_key_draws;
     }
 
     /* The target, Z buffer and textures may hold CPU writes still in the

@@ -75,9 +75,91 @@ write-combining as the rest of Gen3.
 - `[Chipset]` and `[Aperture]` are empty (no Intel port probe; no
   aperture switch), so nothing here was read from MMIO.
 
+## Field report V9X-XBWAX7, 2026-11-30: 1.1.0 on a G33/G31
+
+The first run on the silicon. A V9XTRACE report with no description and
+no contact, from a board other than the survey's (BAR0 `FE980000`, not
+`FF900000`; subsystem `1019:294F`, rev 02). The updater moved it from
+0.60.0 to 1.1.0 `381bbe57` on 2026-11-28, so it had been on the driver
+before. Files:
+[`2026-11-30-g33-gma3100-v9x-xbwax7/`](../probe/2026-11-30-g33-gma3100-v9x-xbwax7/)
+(V9XSNAP.INI as a marked excerpt; the full file stays in the report).
+
+What it shows, at 1280x1024x32, 11.6 minutes after boot:
+
+- Mode set: pipe A on (`PIPEACONF` `80000000`), active 1280x1024 in
+  totals 1688x1066, plane stride `1400h`. `INTELMM.TXT` read-back PASS.
+- 8 MiB (`0x7F0000`) from VBE, aperture `D0000000` write-combined
+  (`MtrrWrite=ok`); the BIOS's own MTRRs cover `7F700000`-`80000000`
+  uncached, which is presumably stolen memory and GTT below 2 GiB.
+- Engine up: `EngineType=3`, caps `00802614`, ring at the reserve; no
+  FIFO or idle timeouts, no resets. `EngineStatusEnable=map-refused` is
+  the normal first-enable reading on this family (`intel_hw16.c`).
+- GDI copy acceleration and the hardware cursor on.
+- DirectDraw opened and closed three times, every GetDriverInfo answered.
+  No Direct3D context, no draw, no flip: the 3D half of the descriptor
+  is still unmeasured.
+- VBE mode `0103h` reports pitch 832 here too.
+
+So the mode set, the ring opening and 2D acceleration hold on G33/G31.
+Whether the user saw a fault is not known.
+
+## Release probes on the same machine, 2026-11-30
+
+The board is `M-XE3N3X` (ECS, ICH7, so a G31;
+[audit](2026-11-30-audit-m-ac698p-voodoo5-m-xe3n3x-g31.md)).
+`run-release-checks.ps1 -Baseline` on the installed 1.1.0, boot 2,
+1280x1024x32, probes built at `2664cb32`. Evidence:
+[`release-probes-1.1.0/`](../probe/2026-11-30-g33-gma3100-v9x-xbwax7/release-probes-1.1.0/).
+
+| Check | Result |
+|---|---|
+| V9XD32 default, `/ddi6`, `/ddi5` | PASS, `Failures=0` (T24 stencil skipped: no stencil caps on 1.1.0) |
+| V9XGLP | PASS (stencil skipped, `LitResult=differ`, `TnlResult=match`) |
+| V9XGLIDP | PASS, 0 failures |
+| V9XWPRS | PASS; present 0.39 ms DirectDraw, 0.41 ms OpenGL |
+| V9XFBCMP | PASS, 1920-wide surface claimed and correct |
+| V9XR3DP | FAIL-NEGOTIATE |
+
+- V9XR3DP's `NegotiateWrongVersion=1`, `Negotiated=0`: the probe is
+  from `2664cb32`, after render ABI 9 (stencil, `8c18dbb2`); 1.1.0's
+  HAL speaks the older ABI and refuses it. A probe/driver mismatch of
+  this baseline run, not a G31 defect. Not rerun with a 1.1.0 probe.
+- The snapshot after the run shows no FIFO, idle, ring-space or
+  breadcrumb timeouts and no engine resets.
+- V9XWPRS reports the OpenGL renderer string as "Velocity9x GMA 950" on
+  this part.
+- 3DMark 2000 is not installed on the machine; not run.
+
+So on 1.1.0 the G31 passes Direct3D (DDI 5, 6 and 7), OpenGL and Glide
+in the probes. Games, flips under load and the watermarks stay
+unmeasured, and so does main (stencil) on this part.
+
+## The development build, 2026-11-30 (63d9fb18)
+
+The owner agreed to installs. `run-release-checks.ps1 -Machine g31`
+installed 63d9fb18's `intel-gma` package (main with stencil and render
+ABI 9, plus RV280-only changes) by WININIT and `reset`, boot 2 to 3, 8
+of 8 files hash-checked, the logon dialog cancelled. Evidence:
+[`release-probes-63d9fb18/`](../probe/2026-11-30-g33-gma3100-v9x-xbwax7/release-probes-63d9fb18/).
+
+| Check | Result |
+|---|---|
+| V9XD32 default, `/ddi6` | PASS; T24 (stencil) PASS |
+| V9XD32 `/ddi5` | PASS; T24 skipped (no D24S8 at DDI 5, as everywhere) |
+| V9XGLP | PASS; stencil skipped at the default format |
+| V9XGLP `/format:3` | PASS; stencil PASS, 24-bit depth with 8-bit stencil on the ICD |
+| V9XGLIDP | PASS, 0 failures |
+| V9XR3DP | COMPLETE (the 1.1.0 negotiate failure was the newer probe) |
+| V9XWPRS | PASS, 0.39 / 0.43 ms |
+| V9XFBCMP | PASS |
+
+The first stencil on a GMA 3100, in Direct3D and OpenGL. 3DMark 2000 is
+not installed here; no game run.
+
 ## Not measured
 
-All of it on silicon: the ring opening at the reserve, blits, flips,
+All of it on silicon (2D since answered by V9X-XBWAX7, above): the ring opening at the reserve, blits, flips,
 Direct3D, and whether FW_BLC as the 945 programs it suits a desktop pipe
 at the BIOS's modes. If a boot fails, the engine status words in
 V9XHW.INI and the Intel GTT inventory say which step stopped. The Q35 (`29B2`) and Q33 (`29D2`) are the same core and are not

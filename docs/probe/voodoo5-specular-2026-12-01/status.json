@@ -1,0 +1,19 @@
+{
+    "Name":  "voodoo5",
+    "Family":  "3dfx",
+    "Baseline":  false,
+    "BootBefore":  6,
+    "BootAfter":  7,
+    "Installed":  6,
+    "Error":  null,
+    "Offline":  false,
+    "Agent":  "0.20.1",
+    "Boot":  6,
+    "Desktop":  true,
+    "AnswerSeconds":  5,
+    "ThreeDMark":  "finished in 7.8 min, last FlipHandled 0",
+    "Counters":  "draws +173621, into presented +235189, refused batches +0, engine stalls +0, FilterMagSeen 0x6",
+    "CounterFlags":  "drew into the page on screen 235189 times (flicker)",
+    "Adapter":  "121A:0009",
+    "AdapterMismatch":  false
+}

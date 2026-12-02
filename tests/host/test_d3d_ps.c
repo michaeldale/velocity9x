@@ -234,6 +234,7 @@ static void table_tests(void)
 #define TOP_MODULATE2X 5ul
 #define TOP_ADD        7ul
 #define TOP_BLENDDIFFUSEALPHA 12ul
+#define TOP_BLENDFACTORALPHA 14ul
 #define TOP_BUMPENVMAP 22ul
 #define TOP_BUMPENVMAPLUMINANCE 23ul
 #define TOP_DOT3       24ul
@@ -635,6 +636,67 @@ static void fixed_bump_tests(void)
     CHECK(!needs2(&s0, &s1,1));
 }
 
+/* Three stages through ff3_sample with the texture factor; the vertex
+ * colour (0.5, 0.5, 1, 0.5). 0 when nothing was generated or parsed. */
+static int ff3_run(const V9X_D3D_STATE_STAGE three[3], v9x_u32 factor,
+                   float out[4])
+{
+    V9X_D3D_PS_STAGE stages[V9X_D3D_PS_STAGES];
+    v9x_u32 tokens[V9X_D3D_PS_FIXED_DWORDS];
+    V9X_PS11_PROGRAM program;
+    V9X_PS11_ENV env;
+    V9X_PS11_PIXEL pixel;
+    float none[8][4];
+    v9x_u32 dwords;
+    v9x_u32 where;
+    v9x_u32 s;
+
+    for (s = 0ul; s < V9X_D3D_PS_STAGES; ++s) {
+        v9x_d3d_ps_stage_reset(&stages[s], s);
+    }
+    dwords = v9x_d3d_ps_fixed(three, 3ul, 0, tokens);
+    if (dwords == 0ul ||
+        v9x_ps11_parse(tokens, dwords, &program, &where) != V9X_PS11_OK) {
+        return 0;
+    }
+    memset(none, 0, sizeof(none));
+    v9x_d3d_ps_env(none, stages, 0ul, &env);
+    env.unbound = 0ul;
+    v9x_d3d_ps_fixed_env(&program, stages, factor, &env);
+    memset(&pixel, 0, sizeof(pixel));
+    pixel.v[0][0] = 0.5f; pixel.v[0][1] = 0.5f;
+    pixel.v[0][2] = 1.0f; pixel.v[0][3] = 0.5f;
+    return v9x_ps11_run(&program, &env, &pixel, ff3_sample, 0, out);
+}
+
+/*
+ * BLENDFACTORALPHA: Arg1 x Af + Arg2 x (1 - Af), Af the texture factor's
+ * alpha. Age of Mythology's sea on the 9500 GT (2026-12-01, stage census):
+ * stage 0 the first water texel, stage 1 BLENDFACTORALPHA of its texel
+ * over CURRENT in colour and alpha, stage 2 that times the vertex colour.
+ * The unit pair has no op for it, so it needs the stages' program.
+ */
+static void fixed_blend_factor_tests(void)
+{
+    V9X_D3D_STATE_STAGE three[3];
+    float out[4];
+
+    ff_stage(&three[0], TOP_SELECT1, TA_TEXTURE, TA_CURRENT,
+             TOP_SELECT1, TA_TEXTURE, TA_CURRENT);
+    ff_stage(&three[1], TOP_BLENDFACTORALPHA, TA_TEXTURE, TA_CURRENT,
+             TOP_BLENDFACTORALPHA, TA_TEXTURE, TA_CURRENT);
+    ff_stage(&three[2], TOP_MODULATE, TA_CURRENT, TA_DIFFUSE,
+             TOP_MODULATE, TA_CURRENT, TA_DIFFUSE);
+    CHECK(v9x_d3d_ps_fixed_needs(three, 3ul));
+    /* Factor alpha 1: stage 1's texel (0.5, 0.25, 0, 1), times the
+     * vertex colour. */
+    CHECK(ff3_run(three, 0xff000000ul, out) &&
+          ff_is(out, 0.25f, 0.125f, 0.0f, 0.5f));
+    /* Factor alpha 0: stage 0's (0.25, 0.5, 0.75, 0.5), times it. */
+    CHECK(ff3_run(three, 0x00fffffful, out) &&
+          ff_is(out, 0.125f, 0.25f, 0.75f, 0.25f));
+}
+
 /*
  * DirectX 8's MIPFILTER numbering (D3DTEXF_NONE 0, POINT 1, LINEAR 2,
  * ANISOTROPIC 3, FLATCUBIC 4, GAUSSIANCUBIC 5; d3d8types.h) into DirectX 7's
@@ -651,15 +713,35 @@ static void mip_filter_tests(void)
     CHECK(v9x_d3d_ps_mip_filter_dx7(0xfffffffful) == 3ul);
 }
 
+/*
+ * DirectX 8's MAGFILTER numbering into DirectX 5's D3DFILTER_NEAREST 1 or
+ * LINEAR 2, which every engine's sampler mapping reads. The fixed-function
+ * stages fold it so (d3d_core.c); a shader stage handed the raw value on,
+ * and ANISOTROPIC (3) read as MIPNEAREST, a filter no magnification has:
+ * the GeForce 9500 GT refused AoM's shader draws for it
+ * (docs\issues\2026-11-29-g96-age-of-mythology-4-fps.md).
+ */
+static void mag_filter_tests(void)
+{
+    CHECK(v9x_d3d_ps_mag_filter(0ul) == 1ul);
+    CHECK(v9x_d3d_ps_mag_filter(1ul) == 1ul);
+    CHECK(v9x_d3d_ps_mag_filter(2ul) == 2ul);
+    CHECK(v9x_d3d_ps_mag_filter(3ul) == 2ul);
+    CHECK(v9x_d3d_ps_mag_filter(5ul) == 2ul);
+    CHECK(v9x_d3d_ps_mag_filter(0xfffffffful) == 2ul);
+}
+
 unsigned int v9x_run_d3d_ps_tests(void)
 {
     failures = 0u;
     mip_filter_tests();
+    mag_filter_tests();
     stage_tests();
     constant_tests();
     wide_tests();
     table_tests();
     fixed_tests();
     fixed_bump_tests();
+    fixed_blend_factor_tests();
     return failures;
 }

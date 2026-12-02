@@ -250,8 +250,9 @@ static void test_tiled(void)
      * rectangle, two triangles at value / 65535, no half-pixel move. */
     base_shadow(&view);
     CHECK(v9x_d3d_nv50_depth_fill_draw(&view, 10ul, 20ul, 110ul, 70ul,
-                                       0xfffful, registers, &state,
-                                       vertices));
+                                       0xfffful, V9X_D3D_NV50_FILL_DEPTH,
+                                       registers, &state, vertices));
+    CHECK(state.stencil_test == 0ul);
     CHECK(state.target.address == view.colour.address &&
           state.target.tiled == 1ul);
     CHECK(state.color_mask == 0ul);
@@ -269,13 +270,153 @@ static void test_tiled(void)
     CHECK(vertices[0].sx == 10.0f && vertices[0].sy == 20.0f);
     CHECK(vertices[4].sx == 110.0f && vertices[4].sy == 70.0f);
     CHECK(v9x_d3d_nv50_depth_fill_draw(&view, 0ul, 0ul, 640ul, 480ul, 0ul,
-                                       registers, &state, vertices) &&
+                                       V9X_D3D_NV50_FILL_DEPTH, registers,
+                                       &state, vertices) &&
           vertices[0].sz == 0.0f);
     /* Empty, or past the buffer. */
     CHECK(!v9x_d3d_nv50_depth_fill_draw(&view, 5ul, 5ul, 5ul, 9ul, 0ul,
-                                        registers, &state, vertices));
+                                        V9X_D3D_NV50_FILL_DEPTH, registers,
+                                        &state, vertices));
     CHECK(!v9x_d3d_nv50_depth_fill_draw(&view, 0ul, 0ul, 641ul, 9ul, 0ul,
+                                        V9X_D3D_NV50_FILL_DEPTH, registers,
+                                        &state, vertices));
+    /* No part, or a stencil part on a Z buffer without one. */
+    CHECK(!v9x_d3d_nv50_depth_fill_draw(&view, 0ul, 0ul, 8ul, 8ul, 0ul, 0ul,
                                         registers, &state, vertices));
+    CHECK(!v9x_d3d_nv50_depth_fill_draw(&view, 0ul, 0ul, 8ul, 8ul, 0ul,
+                                        V9X_D3D_NV50_FILL_STENCIL, registers,
+                                        &state, vertices));
+}
+
+/* A 640x480 D24S8 buffer's shadow view: the Z through the Z24S8 window. */
+static void stencil_shadow(V9X_D3D_NV50_SHADOW_VIEW *view)
+{
+    base_shadow(view);
+    view->zeta.address = V9X_NV50_VM_Z24S8 + 0x00400000ul;
+    view->zeta_format = V9X_NV50_3D_ZETA_Z24S8;
+    view->cell_bytes = 4ul;
+    view->stencil = 1ul;
+}
+
+static void test_stencil_fill(void)
+{
+    V9X_D3D_NV50_SHADOW_VIEW view;
+    struct v9x_nv50_d3d_state state;
+    V9X_R3D_VERTEX vertices[6];
+    v9x_u32 index;
+
+    /* Both parts of a D24S8 cell: depth from the low 24 bits on their own
+     * full scale, the stencil written as the top byte by an ALWAYS test
+     * replacing every pixel, all eight bits. */
+    stencil_shadow(&view);
+    CHECK(v9x_d3d_nv50_depth_fill_draw(
+        &view, 0ul, 0ul, 64ul, 32ul, 0x17fffffful,
+        V9X_D3D_NV50_FILL_DEPTH | V9X_D3D_NV50_FILL_STENCIL, registers,
+        &state, vertices));
+    CHECK(state.zeta_format == V9X_NV50_3D_ZETA_Z24S8 &&
+          state.depth_test == 1ul && state.depth_write == 1ul &&
+          state.depth_func == V9X_NV50_D3D_CMP_ALWAYS);
+    CHECK(state.stencil_test == 1ul &&
+          state.stencil_func == V9X_NV50_D3D_CMP_ALWAYS &&
+          state.stencil_fail == V9X_NV50_D3D_STENCIL_REPLACE &&
+          state.stencil_zfail == V9X_NV50_D3D_STENCIL_REPLACE &&
+          state.stencil_zpass == V9X_NV50_D3D_STENCIL_REPLACE &&
+          state.stencil_ref == 0x17ul && state.stencil_write_mask == 0xfful &&
+          state.stencil_func_mask == 0xfful);
+    for (index = 0ul; index < 6ul; ++index) {
+        CHECK(vertices[index].sz == 1.0f);
+    }
+    CHECK(v9x_d3d_nv50_depth_fill_draw(&view, 0ul, 0ul, 64ul, 32ul,
+                                       0x00000000ul,
+                                       V9X_D3D_NV50_FILL_DEPTH, registers,
+                                       &state, vertices) &&
+          vertices[0].sz == 0.0f && state.stencil_test == 0ul &&
+          state.depth_write == 1ul);
+    /* Half scale on 24 bits, not 16. */
+    CHECK(v9x_d3d_nv50_depth_fill_draw(&view, 0ul, 0ul, 64ul, 32ul,
+                                       0x00800000ul,
+                                       V9X_D3D_NV50_FILL_DEPTH, registers,
+                                       &state, vertices) &&
+          vertices[0].sz > 0.4999f && vertices[0].sz < 0.5001f);
+
+    /* The stencil alone: depth writes off, the depth kept. */
+    CHECK(v9x_d3d_nv50_depth_fill_draw(&view, 0ul, 0ul, 64ul, 32ul,
+                                       0x05123456ul,
+                                       V9X_D3D_NV50_FILL_STENCIL, registers,
+                                       &state, vertices));
+    CHECK(state.depth_write == 0ul && state.stencil_test == 1ul &&
+          state.stencil_ref == 0x05ul && state.color_mask == 0ul);
+}
+
+static void test_stencil(void)
+{
+    V9X_R3D_DRAW draw;
+    struct v9x_nv50_d3d_state state;
+    V9X_D3D_NV50_SHADOW_VIEW view;
+    v9x_u32 specular;
+
+    base_draw(&draw);
+    draw.depth.object = &depth_object;
+    draw.depth.offset = 0x00300000ul;
+    draw.stencil.enable = 1ul;
+    draw.stencil.func = V9X_R3D_CMP_EQUAL;
+    draw.stencil.ref = 0x00000123ul;
+    draw.stencil.fail = V9X_R3D_STENCILOP_KEEP;
+    draw.stencil.zfail = V9X_R3D_STENCILOP_INCRSAT;
+    draw.stencil.pass = V9X_R3D_STENCILOP_REPLACE;
+    draw.stencil.mask = 0xfffffff0ul;
+    draw.stencil.write_mask = 0x00000107ul;
+
+    /* No shadow, or one whose Z has no stencil: refused. */
+    CHECK(map(&draw, 0, &state, &specular) == V9X_D3D_NV50_REFUSE_STENCIL);
+    base_shadow(&view);
+    CHECK(map_shadow(&draw, &view, &state) == V9X_D3D_NV50_REFUSE_STENCIL);
+
+    /* Depth off: the Z bound for its stencil, the depth test off; the
+     * reference and masks the low byte; the ops GL's, INCRSAT clamping. */
+    stencil_shadow(&view);
+    CHECK(map_shadow(&draw, &view, &state) == V9X_D3D_NV50_REFUSE_NONE);
+    CHECK(state.has_zeta == 1ul && state.zeta.address == view.zeta.address &&
+          state.zeta_format == V9X_NV50_3D_ZETA_Z24S8);
+    CHECK(state.depth_test == 0ul && state.depth_write == 0ul);
+    CHECK(state.stencil_test == 1ul && state.stencil_func == 0x0202ul &&
+          state.stencil_ref == 0x23ul && state.stencil_func_mask == 0xf0ul &&
+          state.stencil_write_mask == 0x07ul);
+    CHECK(state.stencil_fail == 0x1e00ul && state.stencil_zfail == 0x1e02ul &&
+          state.stencil_zpass == 0x1e01ul);
+
+    /* With the depth test: both. */
+    draw.depth_enable = 1ul;
+    draw.depth_write = 1ul;
+    draw.depth_func = V9X_R3D_CMP_LESS;
+    CHECK(map_shadow(&draw, &view, &state) == V9X_D3D_NV50_REFUSE_NONE);
+    CHECK(state.depth_test == 1ul && state.depth_write == 1ul &&
+          state.depth_func == 0x0201ul && state.stencil_test == 1ul);
+
+    /* The rest of the ops. */
+    draw.stencil.fail = V9X_R3D_STENCILOP_ZERO;
+    draw.stencil.zfail = V9X_R3D_STENCILOP_DECRSAT;
+    draw.stencil.pass = V9X_R3D_STENCILOP_INVERT;
+    CHECK(map_shadow(&draw, &view, &state) == V9X_D3D_NV50_REFUSE_NONE);
+    CHECK(state.stencil_fail == 0ul && state.stencil_zfail == 0x1e03ul &&
+          state.stencil_zpass == 0x150aul);
+    draw.stencil.zfail = V9X_R3D_STENCILOP_INCR;
+    draw.stencil.pass = V9X_R3D_STENCILOP_DECR;
+    CHECK(map_shadow(&draw, &view, &state) == V9X_D3D_NV50_REFUSE_NONE);
+    CHECK(state.stencil_zfail == 0x8507ul && state.stencil_zpass == 0x8508ul);
+
+    /* An unknown op or function is refused. */
+    draw.stencil.pass = 9ul;
+    CHECK(map_shadow(&draw, &view, &state) == V9X_D3D_NV50_REFUSE_STENCIL);
+    draw.stencil.pass = V9X_R3D_STENCILOP_KEEP;
+    draw.stencil.func = 0ul;
+    CHECK(map_shadow(&draw, &view, &state) == V9X_D3D_NV50_REFUSE_STENCIL);
+
+    /* Stencil off on a stencil Z: none sent. */
+    draw.stencil.enable = 0ul;
+    draw.stencil.func = V9X_R3D_CMP_ALWAYS;
+    CHECK(map_shadow(&draw, &view, &state) == V9X_D3D_NV50_REFUSE_NONE &&
+          state.stencil_test == 0ul);
 }
 
 static void test_blend_and_alpha(void)
@@ -760,6 +901,8 @@ unsigned int v9x_run_d3d_nv50_map_tests(void)
     test_target();
     test_depth();
     test_tiled();
+    test_stencil_fill();
+    test_stencil();
     test_blend_and_alpha();
     test_texture();
     test_lit();

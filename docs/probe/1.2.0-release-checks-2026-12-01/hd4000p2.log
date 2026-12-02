@@ -1,0 +1,15 @@
+[+0:03] agent 0.20.1, boot 15, desktop True
+[+0:28] display card present: 8086:0162
+[+0:28] the list gives no PciId for hd4000p2; card not compared
+[+2:52] staged 8 files; resetting (reset)
+[+3:31] reset: boot 15 -> 16
+[+4:39] installed: 8 of 8
+[+5:46] probes in place: sent 7 of 7
+[+6:32] V9XD32 default exit=0
+[+6:55] V9XD32 ddi6 exit=0
+[+7:19] V9XD32 ddi5 exit=0
+[+7:32] V9XGLP.EXE exit=0
+[+7:45] V9XGLIDP.EXE exit=0
+[+7:54] V9XR3DP.EXE exit=0
+[+8:03] V9XWPRS.EXE exit=0
+[+8:12] V9XFBCMP.EXE exit=0

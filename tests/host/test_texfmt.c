@@ -91,6 +91,48 @@ static void test_not_judged(void)
     CHECK(v9x_texfmt_unpublished_32(&bgr, list, 1ul) != 0ul);
 }
 
+/*
+ * Depth cells, v9x_texfmt_depth_cell. The engines: Gen3, 16-bit depth,
+ * 24 bits of a 32-bit cell and an 8-bit stencil (D24S8); Ivy Bridge, the
+ * same without stencil; the ViRGE, 16-bit depth alone. V9XD32 T24 under
+ * /ddi6 on the HD 4000 (M-P2BQPT, 2026-11-30) made a D24S8 surface the
+ * Ivy Bridge engine then refused at context creation.
+ */
+#define ZBUFFER 0x00000400ul
+#define STENCIL 0x00004000ul
+
+static void test_depth_cells(void)
+{
+    struct v9x_texfmt z16 = { ZBUFFER, 16ul, 0ul, 0xfffful, 0ul, 0ul };
+    struct v9x_texfmt z32 = { ZBUFFER, 32ul, 0ul, 0x00fffffful, 0ul, 0ul };
+    struct v9x_texfmt d24s8 = { ZBUFFER | STENCIL, 32ul, 8ul, 0x00fffffful,
+                                0xff000000ul, 0ul };
+    struct v9x_texfmt d15s1 = { ZBUFFER | STENCIL, 16ul, 1ul, 0x7ffful,
+                                0x8000ul, 0ul };
+    struct v9x_texfmt d24s4 = { ZBUFFER | STENCIL, 32ul, 4ul, 0x00fffffful,
+                                0x0f000000ul, 0ul };
+    struct v9x_texfmt z24 = { ZBUFFER, 24ul, 0ul, 0x00fffffful, 0ul, 0ul };
+    struct v9x_texfmt no_z = { 0ul, 0ul, 0ul, 0ul, 0ul, 0ul };
+
+    /* Gen3. */
+    CHECK(v9x_texfmt_depth_cell(&z16, 16ul, 24ul, 8ul) == 2ul);
+    CHECK(v9x_texfmt_depth_cell(&z32, 16ul, 24ul, 8ul) == 4ul);
+    CHECK(v9x_texfmt_depth_cell(&d24s8, 16ul, 24ul, 8ul) == 4ul);
+    CHECK(v9x_texfmt_depth_cell(&d24s4, 16ul, 24ul, 8ul) == 0ul);
+    CHECK(v9x_texfmt_depth_cell(&d15s1, 16ul, 24ul, 8ul) == 0ul);
+    /* Ivy Bridge: the 32-bit cell, and no stencil in it. */
+    CHECK(v9x_texfmt_depth_cell(&z16, 16ul, 24ul, 0ul) == 2ul);
+    CHECK(v9x_texfmt_depth_cell(&z32, 16ul, 24ul, 0ul) == 4ul);
+    CHECK(v9x_texfmt_depth_cell(&d24s8, 16ul, 24ul, 0ul) == 0ul);
+    /* The ViRGE: 16 bits only. */
+    CHECK(v9x_texfmt_depth_cell(&z32, 16ul, 0ul, 0ul) == 0ul);
+    CHECK(v9x_texfmt_depth_cell(&d24s8, 16ul, 0ul, 0ul) == 0ul);
+    /* A width no engine takes, and a format that is not a depth one. */
+    CHECK(v9x_texfmt_depth_cell(&z24, 16ul, 24ul, 8ul) == 0ul);
+    CHECK(v9x_texfmt_depth_cell(&no_z, 16ul, 24ul, 8ul) == 2ul);
+    CHECK(v9x_texfmt_depth_cell(0, 16ul, 24ul, 8ul) == 2ul);
+}
+
 unsigned int v9x_run_texfmt_tests(void)
 {
     failures = 0u;
@@ -98,5 +140,6 @@ unsigned int v9x_run_texfmt_tests(void)
     test_rage128();
     test_both_published();
     test_not_judged();
+    test_depth_cells();
     return failures;
 }

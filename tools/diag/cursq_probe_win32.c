@@ -92,25 +92,16 @@ static void v9x_csq_hr(const char *section, const char *key, HRESULT hr)
     v9x_csq_text(section, key, text);
 }
 
-/* The shadow's event log, found as V9XFBCMP finds it. */
-static void v9x_csq_log(const char *section)
+/* The DirectDraw shared block, found as V9XFBCMP finds it; 0 when the
+ * driver does not answer or the block is not this build's. */
+static const V9X_DD_SHARED *v9x_csq_shared(void)
 {
-    static const char *const names[] = {
-        "?", "begin", "end", "take", "overlap", "copy", "output", "cursor",
-        "flush-all", "stale"
-    };
     V9X_DCICMD command;
     V9X_DD32BITDRIVERDATA driver;
     const V9X_DD_SHARED *shared;
     HDC dc;
     int result;
-    DWORD count;
-    DWORD first;
-    DWORD number;
-    char key[16];
-    char value[64];
 
-    WritePrivateProfileStringA(section, 0, 0, V9X_CSQ_PATH);
     v9x_csq_zero(&command, sizeof(command));
     v9x_csq_zero(&driver, sizeof(driver));
     command.dwCommand = V9X_DDGET32BITDRIVERNAME;
@@ -127,6 +118,29 @@ static void v9x_csq_log(const char *section)
         IsBadReadPtr(shared, sizeof(*shared)) ||
         shared->dwSize != sizeof(*shared) ||
         shared->abi != V9X_DD_SHARED_ABI) {
+        return 0;
+    }
+
+    return shared;
+}
+
+/* The shadow's event log. */
+static void v9x_csq_log(const char *section)
+{
+    static const char *const names[] = {
+        "?", "begin", "end", "take", "overlap", "copy", "output", "cursor",
+        "flush-all", "stale"
+    };
+    const V9X_DD_SHARED *shared;
+    DWORD count;
+    DWORD first;
+    DWORD number;
+    char key[16];
+    char value[64];
+
+    WritePrivateProfileStringA(section, 0, 0, V9X_CSQ_PATH);
+    shared = v9x_csq_shared();
+    if (shared == 0) {
         v9x_csq_text(section, "Taken", "no");
         return;
     }
@@ -146,6 +160,103 @@ static void v9x_csq_log(const char *section)
                   (int)event->rect.bottom);
         v9x_csq_text(section, key, value);
     }
+}
+
+/*
+ * /peek: the cursor the 16-bit driver keeps for flipped pages
+ * (velocity9x\flip_cursor.h), as it stands while another program runs full
+ * screen. No window, no DirectDraw, so the program in front keeps its
+ * mode. The AND mask's opaque pixels and the colour image's nonzero bytes
+ * are counted, to tell an empty capture from a real one.
+ */
+static void v9x_csq_peek(void)
+{
+    const V9X_DD_SHARED *shared;
+    const struct v9x_flip_cursor *cursor;
+    DWORD opaque = 0ul;
+    DWORD colored = 0ul;
+    DWORD index;
+    DWORD bit;
+    HDC dc;
+
+    WritePrivateProfileStringA("FlipCursor", 0, 0, V9X_CSQ_PATH);
+    v9x_csq_text("FlipCursor", "Build", V9X_BUILD_ID);
+    shared = v9x_csq_shared();
+    if (shared == 0) {
+        v9x_csq_text("FlipCursor", "Taken", "no");
+        return;
+    }
+
+    cursor = &shared->flip_cursor;
+    for (index = 0ul; index < V9X_FLIP_CURSOR_MASK_BYTES; ++index) {
+        for (bit = 0ul; bit < 8ul; ++bit) {
+            if ((cursor->and_mask[index] & (0x80u >> bit)) == 0u) {
+                ++opaque;
+            }
+        }
+    }
+    for (index = 0ul; index < V9X_FLIP_CURSOR_COLOR_BYTES; ++index) {
+        if (cursor->color[index] != 0u) {
+            ++colored;
+        }
+    }
+    v9x_csq_uint("FlipCursor", "Serial", cursor->serial);
+    v9x_csq_uint("FlipCursor", "Shown", cursor->shown);
+    v9x_csq_uint("FlipCursor", "X", (DWORD)(long)cursor->x);
+    v9x_csq_uint("FlipCursor", "Y", (DWORD)(long)cursor->y);
+    v9x_csq_uint("FlipCursor", "HotX", cursor->hot_x);
+    v9x_csq_uint("FlipCursor", "HotY", cursor->hot_y);
+    v9x_csq_uint("FlipCursor", "Width", cursor->width);
+    v9x_csq_uint("FlipCursor", "Height", cursor->height);
+    v9x_csq_uint("FlipCursor", "BitsPixel", cursor->bits_pixel);
+    v9x_csq_uint("FlipCursor", "OpaquePixels", opaque);
+    v9x_csq_uint("FlipCursor", "ColorBytesNonzero", colored);
+    v9x_csq_uint("FlipCursor", "Shapes", cursor->shapes);
+    v9x_csq_uint("FlipCursor", "Nulls", cursor->nulls);
+    v9x_csq_uint("FlipCursor", "Refused", cursor->refused);
+    {
+        char text[48];
+
+        wsprintfA(text, "%04X %04X %04X %04X %04X %04X",
+                  (unsigned int)cursor->header[0],
+                  (unsigned int)cursor->header[1],
+                  (unsigned int)cursor->header[2],
+                  (unsigned int)cursor->header[3],
+                  (unsigned int)cursor->header[4],
+                  (unsigned int)cursor->header[5]);
+        v9x_csq_text("FlipCursor", "LastHeader", text);
+    }
+    dc = GetDC(0);
+    if (dc != 0) {
+        v9x_csq_uint("FlipCursor", "ScreenBits",
+                     (DWORD)GetDeviceCaps(dc, BITSPIXEL));
+        ReleaseDC(0, dc);
+    }
+}
+
+/* Whether the command line holds word (lower case), in any case. No C
+ * runtime: the probe starts at its own entry point. */
+static int v9x_csq_has_switch(const char *word)
+{
+    const char *line = GetCommandLineA();
+    const char *at;
+    const char *want;
+
+    for (; *line != '\0'; ++line) {
+        at = line;
+        want = word;
+        while (*want != '\0' && *at != '\0' &&
+               (*at == *want || (*at >= 'A' && *at <= 'Z' &&
+                                 *at + ('a' - 'A') == *want))) {
+            ++at;
+            ++want;
+        }
+        if (*want == '\0') {
+            return 1;
+        }
+    }
+
+    return 0;
 }
 
 static void v9x_csq_pump(void)
@@ -483,6 +594,10 @@ void __stdcall V9xCursorSquareProbeEntry(void)
     HRESULT hr;
 
     CreateDirectoryA("C:\\V9XDIAG", 0);
+    if (v9x_csq_has_switch("/peek")) {
+        v9x_csq_peek();
+        ExitProcess(0u);
+    }
     WritePrivateProfileStringA("CursorSquare", 0, 0, V9X_CSQ_PATH);
     v9x_csq_text("CursorSquare", "Build", V9X_BUILD_ID);
     v9x_csq_log("ShadowLogBefore");

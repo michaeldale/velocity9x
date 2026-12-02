@@ -45,7 +45,10 @@ typedef struct v9x_d3d_tdfx_texture {
 #define V9X_D3D_TDFX_REFUSE_BLEND           4ul
 #define V9X_D3D_TDFX_REFUSE_ALPHA_FUNC      5ul
 #define V9X_D3D_TDFX_REFUSE_FOG             6ul  /* not built */
-#define V9X_D3D_TDFX_REFUSE_SPECULAR        7ul  /* not built */
+/* Not a refusal since 2026-12-01: counted under this code when a draw
+ * with specular colour is drawn without it, because no second pass can
+ * add it exactly (v9x_d3d_tdfx_specular_pass). */
+#define V9X_D3D_TDFX_REFUSE_SPECULAR        7ul
 #define V9X_D3D_TDFX_REFUSE_COLOR_KEY       8ul  /* not built */
 #define V9X_D3D_TDFX_REFUSE_TEXTURE_FORMAT  9ul
 #define V9X_D3D_TDFX_REFUSE_TEXTURE_SHAPE   10ul
@@ -59,17 +62,40 @@ typedef struct v9x_d3d_tdfx_texture {
  * starts in video memory (the desktop's offset; d3d_tdfx.c derives it), and
  * every offset in the draw is moved by it, because the engine addresses
  * video memory from its first byte. vram_bytes is the memory the draw may
- * reach from vram_base. specular_rgb is non-zero when some vertex of the
- * batch carries specular colour. Returns a V9X_D3D_TDFX_REFUSE_* reason; on
- * NONE, state is ready for v9x_tdfx_3d_build_state, which makes the
- * remaining range checks.
+ * reach from vram_base. Returns a V9X_D3D_TDFX_REFUSE_* reason; on NONE,
+ * state is ready for v9x_tdfx_3d_build_state, which makes the remaining
+ * range checks. Specular is not part of it: see below.
  */
 v9x_u32 v9x_d3d_tdfx_map_draw(const V9X_R3D_DRAW *draw,
                               const V9X_D3D_TDFX_TEXTURE *resolved,
                               v9x_u32 vram_base,
                               v9x_u32 vram_bytes,
-                              v9x_u32 specular_rgb,
                               struct v9x_tdfx_3d_state *state);
+
+/*
+ * Specular. The VSA-100 iterates one colour, so a texel times the diffuse
+ * plus the specular is two passes: the draw as mapped, then each triangle
+ * again in its specular colour, untextured, added ONE + ONE. The engine
+ * sends the two per triangle, so overlapping triangles add as one pass
+ * would. The second pass's depth test is EQUAL without writes after a
+ * first pass that wrote Z (only the pixels it wrote), and the first pass's
+ * own test after one that did not.
+ *
+ * v9x_d3d_tdfx_specular_pass fills second from first and returns 1 where
+ * that is exact. It returns 0 where it is not: a first pass blended with a
+ * source factor other than ONE, which would scale the specular too, and an
+ * alpha test with no Z written, whose rejections nothing replays. The
+ * engine then draws the first pass alone, without the specular.
+ *
+ * v9x_d3d_tdfx_specular_triangle: the second pass's vertices, as
+ * v9x_d3d_tdfx_triangle's untextured ones but with each vertex's specular
+ * RGB (vertex 0's when flat) and alpha 255. Zero where that one is zero.
+ */
+int v9x_d3d_tdfx_specular_pass(const struct v9x_tdfx_3d_state *first,
+                               struct v9x_tdfx_3d_state *second);
+int v9x_d3d_tdfx_specular_triangle(const V9X_R3D_VERTEX *triangle,
+                                   v9x_u32 shade_mode,
+                                   struct v9x_tdfx_3d_vertex *out);
 
 /*
  * One triangle's vertices in the builder's units: positions as they come,

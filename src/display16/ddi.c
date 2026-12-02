@@ -2235,6 +2235,17 @@ static WORD v9x_shadow_bits_selector(void)
         v9x_shadow_state = "off-chip";
         return v9x_screen_selector;
     }
+#ifdef V9X_NVIDIA_FAMILY
+    /* A chip whose GDI has an engine except at 16 bpp (hw16.h): the RIVA
+     * 128 only, so the ati and vbe images do not carry it (ati's _TEXT is
+     * at its budget). */
+    if (device->screen_shadow == V9X_HW16_SCREEN_SHADOW_16BPP &&
+        v9x_selected_mode->bits_per_pixel != 16u) {
+        v9x_shadow16_disable();
+        v9x_shadow_state = "off-depth";
+        return v9x_screen_selector;
+    }
+#endif
     if (OpenFile(V9X_DIAG_NOSHADOW_TXT, &marker, OF_EXIST) != HFILE_ERROR) {
         v9x_shadow16_disable();
         v9x_shadow_state = "off-marker";

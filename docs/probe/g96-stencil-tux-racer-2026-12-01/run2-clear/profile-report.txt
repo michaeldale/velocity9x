@@ -1,0 +1,40 @@
+Samples 64818 of 64818 in [0, 2147483647) ms
+
+By module:
+  96.6%     62641  V9XHAL.DLL
+   2.4%      1554  KERNEL32.DLL
+   0.4%       244  V9XGL.DLL
+   0.2%       126  TUXRACER.EXE
+   0.2%       101  MSVCRT.DLL
+   0.1%        49  GLU32.DLL
+   0.1%        44  TCL83.DLL
+   0.0%        23  16-bit cs=003B base=FFFFFFFF
+   0.0%        16  CRTDLL.DLL
+   0.0%         6  16-bit cs=0177 base=000097A0
+   0.0%         5  16-bit cs=039F base=80725000
+   0.0%         4  16-bit cs=1767 base=8076A000
+   0.0%         2  OPENGL32.DLL
+   0.0%         2  16-bit cs=0357 base=8070F000
+   0.0%         1  DSOUND.DLL
+
+V9XHAL.DLL by object (share of all samples):
+  96.4%     62489  r3d_clear
+   0.2%       119  nv3_2d
+   0.0%         7  nv50_d3d
+   0.0%         7  nv50_shader
+   0.0%         5  d3d_core
+   0.0%         4  d3d_nv50
+   0.0%         4  nv50_2d
+   0.0%         2  ddhal_core
+   0.0%         2  d3d_nv50_map
+   0.0%         1  eng_nv50
+   0.0%         1  r3d_validate
+
+V9XHAL.DLL by nearest public symbol:
+  96.4%     62489  r3d_clear!v9x_r3d_clear_
+   0.2%       119  nv3_2d!v9x_nv3_build_copy_
+   0.0%         7  nv50_shader!v9x_nv50_sh_exit_
+   0.0%         6  nv50_d3d!v9x_nv50_push_d3d_vertex_
+   0.0%         4  d3d_core!v9x_d3d_render_new_session_
+   0.0%         4  nv50_2d!v9x_nv50_push_init_
+   0.0%         4  d3d_nv50!v9x_d3d_nv50_resolve_

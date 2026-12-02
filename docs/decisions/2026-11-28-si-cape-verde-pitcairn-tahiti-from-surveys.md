@@ -225,3 +225,41 @@ by the six images and the per-chip tables; it has no size budget.
 
 Until then all three are Recognised: they bind, and nothing says they
 work.
+
+## First field report: 1.1.0 `ati` on all three (2026-11-29)
+
+The owner (GitHub issue 15) installed the released 1.1.0 `ati` package
+on the W4100, W7000 and W9000 machines (Win98 SE, 1920x1080x32) and sent
+V9XBOOT.INI and V9XHW.INI from each
+([`../probe/issue15-si-ati-1.1.0-2026-11-29/`](../probe/issue15-si-ati-1.1.0-2026-11-29/)).
+
+From the files, the same on all three:
+
+- `Stage=enable-ok`, the engine up (`OlandEngine=engine`, map reason
+  0), `EngineCaps=40800017`, `Direct3DMode=hardware`,
+  `GdiAcceleration=none`, `ScreenShadow=on`.
+- Write combining: the W4100 by MTRR (`MtrrWrite=ok s=6`), the W7000
+  and W9000 by PAT (`MtrrWrite=refused`, `PatWrite=ok`), as under `vbe`.
+  The W9000's BIOS covers its aperture (E0000000) with a write-through
+  MTRR under a write-back default; PAT's write-combining then applies.
+- `ClockStatus=unavailable`: the clocks are the BIOS's, as expected
+  above.
+
+From the owner: DirectDraw and Direct3D 7 to 9 tests complete smoothly
+on all three, with no visible difference between them. So the
+shader-engine setup the W7000 and W9000 needed works at least that far
+(not measured beyond the owner's own tests: no V9XDDP or V9XD32 report).
+
+The defect: GDI is slower than under `vbe` on all three, worst on the
+W9000. Scrolling is slow and flickers, and dragging a window with its
+contents leaves trails for a while. The files do not explain it: both
+drivers run the screen shadow, with no GDI engine, over the same write
+combining. Differences between the families not yet looked at on these
+cards: the engine's DirectDraw blits beside GDI (the shadow's stale
+rectangles and their read-backs), and anything the `ati` driver waits on
+when GDI begins an access. Needs a measurement: dispbench or `scrollt`
+under each package on the W9000, or the remote agent.
+
+The owner looked for `V9XDD.INI` and found `V9XDDH.INI`: V9XDD.INI is
+written only by the `V9XDDP.EXE` probe, which they did not run. The
+request should have named the probe.

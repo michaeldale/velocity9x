@@ -1210,6 +1210,46 @@ static DWORD v9x_frame_grab_write(const struct v9x_frame_grab_plan *plan,
 }
 
 /*
+ * GDI's cursor into the page this flip puts on screen
+ * (velocity9x\flip_cursor.h, docs\plans\pointer-over-flipped-games.md).
+ * Without a hardware cursor the DIB Engine draws the cursor into GDI's
+ * buffer only, so a full-screen program that flips its own pages and keeps
+ * the Windows cursor never shows it: Age of Mythology on the 9500 GT, in
+ * none of six grabbed frames (docs\issues\2026-12-01-g96-aom-pointer-
+ * missing.md). Only while a process holds exclusive mode and has not
+ * flipped back to GDI's surface, and only once the page is drawn: the
+ * caller has drained the engine. Nothing is put back afterwards. A
+ * program that flips redraws its whole page, and a restore at the moment
+ * the flip is taken could land on the next frame on engines whose draws do
+ * not wait for it.
+ *
+ * Drawn from the shared block itself, not a copy: the structure is 4,372
+ * bytes, over this DLL's stack-frame limit, and a static copy would be as
+ * big in every process. Skipped while the 16-bit side is writing it (an odd
+ * serial). A mouse move that lands during the draw can leave this one
+ * frame's cursor part at the old position; the next flip draws it whole.
+ */
+static void v9x_flip_cursor_into(DWORD offset)
+{
+    const struct v9x_flip_cursor *cursor;
+
+    if (v9x_hal == 0 || !v9x_present_exclusive || v9x_present_gdi_flipped ||
+        v9x_hal->fb.linear_base == 0ul) {
+        return;
+    }
+    cursor = &v9x_hal->flip_cursor;
+    if ((*(const volatile v9x_u32 *)&cursor->serial & 1ul) != 0ul ||
+        cursor->shown == 0u) {
+        return;
+    }
+    (void)v9x_flip_cursor_draw(cursor,
+                               (v9x_u8 *)(v9x_hal->fb.linear_base + offset),
+                               v9x_hal->fb.pitch,
+                               v9x_hal->fb.bits_per_pixel / 8ul,
+                               v9x_hal->fb.width, v9x_hal->fb.height);
+}
+
+/*
  * The frame grab (frame_grab.h), at an accepted flip: when this is the
  * interval-th flip since the last, the buffer just made the front is
  * written whole. The engine is drained first, so an engine that queues its
@@ -1363,7 +1403,13 @@ static DWORD v9x_flip_body(V9X_DDHAL_FLIPDATA *data)
          * that, 324 ms for 20 flips under Always off
          * (docs\decisions\2026-10-04-vsync-setting.md). The new front
          * buffer's CPU writes out of the write-combining buffers first: a
-         * plane-base flip is an MMIO write with no ring TAIL behind it. */
+         * plane-base flip is an MMIO write with no ring TAIL behind it.
+         * GDI's cursor goes into it first, while it is still off screen;
+         * an engine that queues its flips may still be drawing it, so not
+         * there. */
+        if (!queued) {
+            v9x_flip_cursor_into(offset);
+        }
         v9x_wc_drain();
         /* The DirectDraw object a scanout may take a block from for an
          * unsynced flip (Haswell's copy target, hsw_scanout.c). */
@@ -1458,6 +1504,28 @@ static int v9x_texture_layout_unpublished(const V9X_DDSURFACEDESC *desc)
     return v9x_texfmt_unpublished_32(&want, published, count) != 0ul;
 }
 
+/*
+ * A video-memory depth surface with a stencil the engine has no stencil
+ * for. Under a forced DDI 6 DirectDraw let V9XD32's T24 make a D24S8
+ * surface on the HD 4000, and the context then refused it, so Direct3D's
+ * CreateDevice failed with E_FAIL (M-P2BQPT, 2026-11-30,
+ * docs\decisions\2026-11-30-hd4000-m-p2bqpt-first-run.md). Refused here,
+ * the creation fails, as the default and DDI 5 paths already make it.
+ * Only stencil formats are judged: a plain depth format keeps the
+ * acceptance it had.
+ */
+static int v9x_depth_stencil_refused(const V9X_DDSURFACEDESC *desc)
+{
+    if (desc == 0 ||
+        (desc->ddsCaps.dwCaps & V9X_DDSCAPS_ZBUFFER) == 0ul ||
+        (desc->ddsCaps.dwCaps & V9X_DDSCAPS_SYSTEMMEMORY) != 0ul ||
+        (desc->dwFlags & V9X_DDSD_PIXELFORMAT) == 0ul ||
+        (desc->ddpfPixelFormat.dwFlags & V9X_DDPF_STENCILBUFFER) == 0ul) {
+        return 0;
+    }
+    return v9x_d3d_depth_format_bytes(&desc->ddpfPixelFormat) == 0ul;
+}
+
 DWORD __stdcall V9xHalCanCreateSurface(
     V9X_DDHAL_CANCREATESURFACEDATA *data)
 {
@@ -1467,7 +1535,8 @@ DWORD __stdcall V9xHalCanCreateSurface(
     DWORD result = V9X_DD_OK;
 
     v9x_trace_enter(V9X_TRACE_CANCREATESURFACE, caps);
-    if (v9x_texture_layout_unpublished(desc)) {
+    if (v9x_texture_layout_unpublished(desc) ||
+        v9x_depth_stencil_refused(desc)) {
         result = V9X_DDERR_INVALIDPIXELFORMAT;
     }
     if (data != 0) {
@@ -1498,12 +1567,26 @@ static void v9x_request_back_buffer_blocks(V9X_DDHAL_CREATESURFACEDATA *data)
     V9X_DD_SURFACE_LCL **list = (V9X_DD_SURFACE_LCL **)data->lplpSList;
     V9X_DDSURFACEDESC *desc = (V9X_DDSURFACEDESC *)data->lpDDSurfaceDesc;
     DWORD pitch;
+    DWORD align;
     DWORD index;
 
     if (v9x_hal == 0 || list == 0 || v9x_hal->info.vmiData.lDisplayPitch <= 0l) {
         return;
     }
     pitch = (DWORD)v9x_hal->info.vmiData.lDisplayPitch;
+    /*
+     * DirectDraw rounds the packed row up to dwOffscreenAlign, so that, not
+     * the packed row, is the pitch it would give. On NV50 the alignment is
+     * 256 (eng_nv50.c), and a 640x480x8 chain's back buffer came back at
+     * 768 against the primary's 640: SpongeBob's frames, five striped
+     * copies across the screen (V9XDDP /pal8, M-KCC008, 2026-12-02;
+     * docs\issues\2026-12-01-g96-spongebob-768-pitch.md). A power of two,
+     * 8 unless an engine asked for more (DriverInit).
+     */
+    align = v9x_hal->info.vmiData.dwOffscreenAlign;
+    if (align < 8ul || (align & (align - 1ul)) != 0ul) {
+        align = 8ul;
+    }
     for (index = 0ul; index < data->dwSCnt; ++index) {
         V9X_DD_SURFACE_LCL *surface = list[index];
         DWORD packed;
@@ -1528,7 +1611,8 @@ static void v9x_request_back_buffer_blocks(V9X_DDHAL_CREATESURFACEDATA *data)
             continue;
         }
         packed = ((DWORD)surface->lpGbl->wWidth *
-                  (v9x_hal->fb.bits_per_pixel / 8ul) + 7ul) & ~7ul;
+                  (v9x_hal->fb.bits_per_pixel / 8ul) + align - 1ul) &
+                 ~(align - 1ul);
         if (packed == pitch) {
             continue;
         }

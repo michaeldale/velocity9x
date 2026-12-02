@@ -1,0 +1,27 @@
+[+0:04] agent 0.20.1, boot 6, desktop True
+[+0:25] display card present: 121A:0009
+[+2:14] staged 6 files; resetting (reset)
+[+3:30] reset: boot 6 -> 7
+[+3:38] logon dialog cancelled
+[+4:00] installed: 6 of 6
+[+4:54] probes in place: sent 7 of 7
+[+5:36] 3DMark started after 1 start input(s)
+[+6:14] 3DMark +0.6 min: FlipHandled 0, draw calls 28486
+[+6:57] 3DMark +1.3 min: FlipHandled 0, draw calls 50418
+[+7:40] 3DMark +2.1 min: FlipHandled 0, draw calls 67386
+[+8:23] 3DMark +2.8 min: FlipHandled 0, draw calls 84076
+[+9:06] 3DMark +3.5 min: FlipHandled 0, draw calls 99688
+[+9:49] 3DMark +4.2 min: FlipHandled 0, draw calls 117439
+[+10:32] 3DMark +4.9 min: FlipHandled 0, draw calls 135136
+[+11:14] 3DMark +5.6 min: FlipHandled 0, draw calls 149809
+[+11:56] 3DMark +6.3 min: FlipHandled 0, draw calls 150035
+[+12:40] 3DMark +7.1 min: FlipHandled 0, draw calls 164351
+[+13:22] 3DMark +7.8 min: FlipHandled 0, draw calls 173621
+[+13:26] 3DMark finished in 7.8 min, last FlipHandled 0
+[+14:04] 3DMark counters: draws +173621, into presented +235189, refused batches +0, engine stalls +0, FilterMagSeen 0x6; LOOK: drew into the page on screen 235189 times (flicker)
+[+14:42] V9XD32 bpp16 exit=0
+[+14:53] V9XGLP.EXE exit=0
+[+15:00] V9XGLIDP.EXE exit=1
+[+15:07] V9XR3DP.EXE exit=0
+[+15:14] V9XWPRS.EXE exit=0
+[+15:22] V9XFBCMP.EXE exit=0

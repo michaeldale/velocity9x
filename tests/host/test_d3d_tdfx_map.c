@@ -50,7 +50,7 @@ static v9x_u32 map(const V9X_R3D_DRAW *draw,
                    const V9X_D3D_TDFX_TEXTURE *resolved,
                    struct v9x_tdfx_3d_state *state)
 {
-    return v9x_d3d_tdfx_map_draw(draw, resolved, BASE, VRAM, 0ul, state);
+    return v9x_d3d_tdfx_map_draw(draw, resolved, BASE, VRAM, state);
 }
 
 static void test_untextured(void)
@@ -190,12 +190,11 @@ static void test_fog_specular_explicit(void)
     draw.fog_enable = 1ul;
     CHECK(map(&draw, 0, &state) == V9X_D3D_TDFX_REFUSE_FOG);
 
-    /* SPECULARENABLE defaults on: refused only when a vertex adds colour. */
+    /* Specular is no longer refused: the engine adds it in a second pass
+     * (v9x_d3d_tdfx_specular_pass) or draws without it. */
     base_draw(&draw);
     draw.specular_enable = 1ul;
     CHECK(map(&draw, 0, &state) == V9X_D3D_TDFX_REFUSE_NONE);
-    CHECK(v9x_d3d_tdfx_map_draw(&draw, 0, BASE, VRAM, 0x00102030ul,
-                                &state) == V9X_D3D_TDFX_REFUSE_SPECULAR);
 
     /* A render-interface draw is honoured exactly or refused: all of RGB
      * written, no CPU texture levels; its scissor goes to the clip
@@ -513,6 +512,119 @@ static void test_triangle(void)
     }
 }
 
+/* A textured, depth-tested and written opaque draw's state, mapped. */
+static void specular_first(struct v9x_tdfx_3d_state *first)
+{
+    V9X_R3D_DRAW draw;
+    V9X_D3D_TDFX_TEXTURE resolved;
+
+    base_draw(&draw);
+    base_texture(&draw, &resolved);
+    draw.depth_enable = 1ul;
+    draw.depth_write = 1ul;
+    draw.depth_func = V9X_R3D_CMP_LESSEQUAL;
+    draw.depth.object = &surface_object;
+    draw.depth.offset = 0x00300000ul;
+    draw.depth.pitch = 1280ul;
+    CHECK(map(&draw, &resolved, first) == V9X_D3D_TDFX_REFUSE_NONE);
+    CHECK(first->texture_enable == 1ul && first->depth_write == 1ul);
+}
+
+static void test_specular_pass(void)
+{
+    struct v9x_tdfx_3d_state first;
+    struct v9x_tdfx_3d_state second;
+
+    /* Opaque, Z written: the second pass is the same target and Z,
+     * untextured, added ONE + ONE where the first pass's Z is EQUAL,
+     * without writing Z. */
+    specular_first(&first);
+    CHECK(v9x_d3d_tdfx_specular_pass(&first, &second));
+    CHECK(second.target.offset == first.target.offset &&
+          second.width == first.width && second.vram_bytes == first.vram_bytes);
+    CHECK(second.texture_enable == 0ul);
+    CHECK(second.blend_enable == 1ul &&
+          second.blend_src == V9X_TDFX_BLEND_ONE &&
+          second.blend_dst == V9X_TDFX_BLEND_ONE);
+    CHECK(second.depth_enable == 1ul &&
+          second.depth.offset == first.depth.offset &&
+          second.depth_func == V9X_TDFX_CMP_EQUAL &&
+          second.depth_write == 0ul);
+    CHECK(second.alpha_test == 0ul);
+
+    /* Z tested but not written: the same test again. */
+    specular_first(&first);
+    first.depth_write = 0ul;
+    CHECK(v9x_d3d_tdfx_specular_pass(&first, &second));
+    CHECK(second.depth_func == V9X_TDFX_CMP_LEQUAL &&
+          second.depth_write == 0ul);
+
+    /* No Z: no test. */
+    specular_first(&first);
+    first.depth_enable = 0ul;
+    CHECK(v9x_d3d_tdfx_specular_pass(&first, &second));
+    CHECK(second.depth_enable == 0ul);
+
+    /* Blended with a source factor of ONE: the specular adds as it would
+     * have inside the source. Any other source factor scales it, which the
+     * second pass cannot: no pass. */
+    specular_first(&first);
+    first.blend_enable = 1ul;
+    first.blend_src = V9X_TDFX_BLEND_ONE;
+    first.blend_dst = V9X_TDFX_BLEND_INV_SRC_ALPHA;
+    CHECK(v9x_d3d_tdfx_specular_pass(&first, &second));
+    CHECK(second.blend_src == V9X_TDFX_BLEND_ONE &&
+          second.blend_dst == V9X_TDFX_BLEND_ONE);
+    first.blend_src = V9X_TDFX_BLEND_SRC_ALPHA;
+    CHECK(!v9x_d3d_tdfx_specular_pass(&first, &second));
+
+    /* Alpha-tested: with Z written, EQUAL replays the test's outcome; with
+     * no Z written nothing does, so no pass. */
+    specular_first(&first);
+    first.alpha_test = 1ul;
+    first.alpha_func = V9X_TDFX_CMP_GREATER;
+    CHECK(v9x_d3d_tdfx_specular_pass(&first, &second));
+    CHECK(second.alpha_test == 0ul &&
+          second.depth_func == V9X_TDFX_CMP_EQUAL);
+    first.depth_write = 0ul;
+    CHECK(!v9x_d3d_tdfx_specular_pass(&first, &second));
+    first.depth_enable = 0ul;
+    CHECK(!v9x_d3d_tdfx_specular_pass(&first, &second));
+}
+
+static void test_specular_triangle(void)
+{
+    V9X_R3D_VERTEX t[3];
+    struct v9x_tdfx_3d_vertex out[3];
+
+    corner(&t[0], 10.0f, 10.0f, 0xff804020ul);
+    corner(&t[1], 100.0f, 10.0f, 0x80ff0000ul);
+    corner(&t[2], 10.0f, 100.0f, 0x000000fful);
+    t[0].specular = 0x11204060ul;
+    t[1].specular = 0x220000fful;
+    t[2].specular = 0x33ff0000ul;
+
+    /* The specular's RGB as the colour, opaque alpha, untextured; the
+     * position and Z as the first pass's. */
+    CHECK(v9x_d3d_tdfx_specular_triangle(t, V9X_R3D_SHADE_GOURAUD, out));
+    CHECK(out[0].r == 32.0f && out[0].g == 64.0f && out[0].b == 96.0f &&
+          out[0].a == 255.0f);
+    CHECK(out[1].r == 0.0f && out[1].b == 255.0f && out[1].a == 255.0f);
+    CHECK(out[2].r == 255.0f && out[2].g == 0.0f);
+    CHECK(out[0].x == 10.0f && out[1].x == 100.0f &&
+          out[0].z == 0.5f * 65535.0f);
+    CHECK(out[0].oow == 1.0f && out[0].sow == 0.0f && out[0].tow == 0.0f);
+
+    /* Flat: vertex 0's specular throughout. */
+    CHECK(v9x_d3d_tdfx_specular_triangle(t, V9X_R3D_SHADE_FLAT, out));
+    CHECK(out[1].r == 32.0f && out[2].b == 96.0f);
+
+    /* What the first pass would not draw, this does not either. */
+    t[2].sx = 55.0f;
+    t[2].sy = 10.0f;
+    CHECK(!v9x_d3d_tdfx_specular_triangle(t, V9X_R3D_SHADE_GOURAUD, out));
+}
+
 unsigned int v9x_run_d3d_tdfx_map_tests(void)
 {
     failures = 0u;
@@ -522,5 +634,7 @@ unsigned int v9x_run_d3d_tdfx_map_tests(void)
     test_fog_specular_explicit();
     test_texture();
     test_triangle();
+    test_specular_pass();
+    test_specular_triangle();
     return failures;
 }

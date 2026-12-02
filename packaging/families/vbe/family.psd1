@@ -118,8 +118,12 @@
             # reads stop crossing the bus (docs\plans\vbe-shadow-
             # framebuffer.md). shadow is the host-tested rectangle
             # arithmetic, shadow16 the state and the copies.
-            @{ Name = 'shadow'; Path = 'src\common\shadow.c' }
-            @{ Name = 'shadow16'; Path = 'src\display16\shadow16.c' }
+            @{ Name = 'shadow'; Path = 'src\common\shadow.c'; CodeSegment = 'LEAFCODE' }
+            @{ Name = 'shadow16'; Path = 'src\display16\shadow16.c'; CodeSegment = 'LEAFCODE' }
+            # GDI's cursor kept for the HAL to draw into flipped pages
+            # (velocity9x\flip_cursor.h). The three in LEAFCODE, as on ati and
+            # nvidia, since the cursor took _TEXT 286 bytes past its budget.
+            @{ Name = 'flip_cursor'; Path = 'src\common\flip_cursor.c'; CodeSegment = 'LEAFCODE' }
             # The Direct3D back-end decision behind [Velocity9x] Direct3D.
             # Pure policy, host-tested; dd16.c resolves it at Enable and every
             # family publishes the result as Direct3DMode= whether or not it

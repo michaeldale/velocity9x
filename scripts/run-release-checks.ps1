@@ -25,7 +25,11 @@
 # emulator guest on a forwarded port), D32Runs, and PciId: the display
 # card's VVVV:DDDD id (an array for more than one), checked before anything is
 # installed. A machine whose present card differs is skipped and its row in
-# the record says so.
+# the record says so. RestartVerb = 'reboot' restarts after the install
+# through Windows instead of v9xctl's reset (CF9h), for a board that ignores
+# the reset (vico's PII on Windows 95: the job stayed pending, 2026-12-01).
+# ThreeDMarkDir names 3DMark 2000's folder where it is not MadOnion's
+# default (the Voodoo5's is under Program Files\FutureMark).
 [CmdletBinding()]
 param(
     [string]$MachineList = $env:V9X_RELEASE_MACHINES,
@@ -425,11 +429,12 @@ if ($Worker) {
                 [Text.Encoding]::ASCII)
             & $controller put -Source $wininit -Destination 'C:\WINDOWS\WININIT.INI' `
                 @connection -ConnectTimeoutSeconds 60 | Out-Null
-            Note "staged $($installFiles.Count) files; resetting"
+            $restart = if ($entry.RestartVerb -eq 'reboot') { 'reboot' } else { 'reset' }
+            Note "staged $($installFiles.Count) files; resetting ($restart)"
             # The i5-4570 takes over five minutes to come back, so the reset
             # waits that long for the agent. The desktop is waited for
             # separately, in short rounds, below.
-            $reset = Invoke-Ctl reset @{ WaitSeconds = 420 } 60
+            $reset = Invoke-Ctl $restart @{ WaitSeconds = 420 } 60
             $status.BootBefore = $reset.PreviousBootCounter
             $status.BootAfter = $reset.BootCounter
             Note "reset: boot $($reset.PreviousBootCounter) -> $($reset.BootCounter)"
@@ -552,9 +557,13 @@ if ($Worker) {
 
             Save-Snapshot (Join-Path $grabDir 'snapshot-before.ini')
             $null = Invoke-Ctl exec ($traceArgs + @{ Arguments = '-grab:40x10' }) 150
+            # Where 3DMark 2000 is installed: MadOnion's own folder unless the
+            # entry names another (a later installer used FutureMark's).
+            $markDir = if ($entry.ThreeDMarkDir) { [string]$entry.ThreeDMarkDir }
+                       else { 'C:\Program Files\MadOnion.com\3DMark2000' }
             $null = Invoke-Ctl exec @{
-                Application = 'C:\Program Files\MadOnion.com\3DMark2000\3DMark2000.exe'
-                WorkingDirectory = 'C:\Program Files\MadOnion.com\3DMark2000'; Detach = $true
+                Application = "$markDir\3DMark2000.exe"
+                WorkingDirectory = $markDir; Detach = $true
             }
             # Every step is checked: on 2026-11-06 the start click was lost
             # (a 12 s delay inside the input sequence dropped the agent's
@@ -1003,7 +1012,7 @@ while ($running.Count -gt 0) {
         }
         $quietMinutes = ((Get-Date) - (Get-Item -LiteralPath $p.Log).LastWriteTime).TotalMinutes
         $lastLine = @(Read-V9xNewLines -Path $p.Log -Skip 0) | Select-Object -Last 1
-        if ($lastLine -like '*resetting' -and $quietMinutes -gt $RebootMinutes) {
+        if ($lastLine -like '*resetting*' -and $quietMinutes -gt $RebootMinutes) {
             Stop-V9xWorker $p "did not come back within $RebootMinutes min of its reset; look at the machine" $true
         } elseif ($quietMinutes -gt $StallMinutes) {
             Stop-V9xWorker $p "no progress for $StallMinutes min after '$lastLine'" $false

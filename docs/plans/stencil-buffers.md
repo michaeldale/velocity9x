@@ -162,3 +162,8 @@ Each step names its gate. Host tests are written failing first.
 Other engines (limits plus their builders' stencil state; Haswell and
 Gen4 already emit zeroed stencil state), the CPU rasteriser, two-sided
 stencil, accumulation buffers, a 3D stencil clear.
+
+The NV50 followed on 2026-12-01: D24X8, D24S8 and the stencil test on the
+9500 GT, T24 and V9XGLP's stencil scene passing, Tux Racer 1.1 starting
+on format 3 (`docs/decisions/2026-12-01-g96-stencil-tux-racer.md`). The
+GT218 is unmeasured.

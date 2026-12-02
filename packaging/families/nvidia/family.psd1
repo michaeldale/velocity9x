@@ -187,14 +187,25 @@
             # 203 bytes past its budget (leaf16.h).
             @{ Name = 'vbe_parse'; Path = 'src\common\vbe_parse.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'vbe_modes'; Path = 'src\common\vbe_modes.c' }
-            @{ Name = 'edid'; Path = 'src\common\edid.c' }
-            @{ Name = 'mtrr'; Path = 'src\common\mtrr.c' }
+            # In LEAFCODE, as on ati, since the screen shadow took _TEXT 1,065
+            # bytes past its budget (leaf16.h).
+            @{ Name = 'edid'; Path = 'src\common\edid.c'; CodeSegment = 'LEAFCODE' }
+            @{ Name = 'mtrr'; Path = 'src\common\mtrr.c'; CodeSegment = 'LEAFCODE' }
             # The PAT plan, for gt218_hw16.c's write-combining fallback.
             @{ Name = 'pat'; Path = 'src\common\pat.c' }
             # In LEAFCODE, as on intel-gma, since pat.c took _TEXT 287 bytes
             # past its budget.
             @{ Name = 'd3dmode'; Path = 'src\common\d3dmode.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'vsync'; Path = 'src\common\vsync.c'; CodeSegment = 'LEAFCODE' }
+            # The screen shadow, as the vbe and ati families have it, for the
+            # RIVA 128 at 16 bpp, where its GDI has no engine and every screen
+            # read is uncached (riva128_hw16.c, hw16.h
+            # V9X_HW16_SCREEN_SHADOW_16BPP). In LEAFCODE, as on ati.
+            @{ Name = 'shadow'; Path = 'src\common\shadow.c'; CodeSegment = 'LEAFCODE' }
+            @{ Name = 'shadow16'; Path = 'src\display16\shadow16.c'; CodeSegment = 'LEAFCODE' }
+            # GDI's cursor kept for the HAL to draw into flipped pages
+            # (velocity9x\flip_cursor.h); called from shadow16.c, so beside it.
+            @{ Name = 'flip_cursor'; Path = 'src\common\flip_cursor.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'modes16'; Path = 'src\display16\modes16.c' }
             @{ Name = 'riva128_hw16'; Path = 'src\chipsets\nvidia\riva128\riva128_hw16.c' }
             @{ Name = 'gt218_hw16'; Path = 'src\chipsets\nvidia\gt218\gt218_hw16.c' }
@@ -204,7 +215,7 @@
             @{ Name = 'enable16'; Path = 'src\display16\enable16.c' }
             @{ Name = 'display_component'; Path = 'src\display16\display_component.c' }
             @{ Name = 'loader'; Path = 'src\display16\loader.c' }
-            @{ Name = 'palette16'; Path = 'src\display16\palette16.c' }
+            @{ Name = 'palette16'; Path = 'src\display16\palette16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'ddi'; Path = 'src\display16\ddi.c' }
             @{ Name = 'sswitch16'; Path = 'src\display16\sswitch16.c'; CodeSegment = 'SSWCODE' }
             @{ Name = 'dd16'; Path = 'src\display16\dd16.c' }
@@ -219,12 +230,16 @@
         )
         # gdi_accel.c's NV3 fill and copy, compiled into this family only;
         # enable16.c's BAR aperture, which the GT218 row asks for
-        # (hw16.h aperture_from_bar).
-        Defines = @('V9X_NVIDIA_FAMILY', 'V9X_HW16_APERTURE_FROM_BAR')
+        # (hw16.h aperture_from_bar). V9X_SCREEN_SHADOW: the screen shadow in
+        # ddi.c, dd16.c, runtime.asm and the cursor thunks, used only by a
+        # chip that sets screen_shadow (the RIVA 128, at 16 bpp).
+        Defines = @('V9X_NVIDIA_FAMILY', 'V9X_HW16_APERTURE_FROM_BAR',
+                    'V9X_SCREEN_SHADOW')
         # runtime.asm's BAR0 read and mini-VDD map for the 2D engine;
         # V9X_PAT_ROUTE, its PAT verbs, for gt218_hw16.c's write-combining
         # fallback (the 9500 GT's BIOS leaves no MTRR free).
-        RuntimeDefines = @('V9X_NVIDIA_FAMILY', 'V9X_PAT_ROUTE')
+        RuntimeDefines = @('V9X_NVIDIA_FAMILY', 'V9X_PAT_ROUTE',
+                           'V9X_SCREEN_SHADOW')
         SkeletonOutput = 'build\win16-ddi-nvidia'
         PackageOutput = 'build\win98se-nvidia'
         VmStageDirectory = 'build\vm-probe\NVIDIA'

@@ -48,15 +48,29 @@ extern WORD FAR PASCAL V9xDibOutputCall(void FAR *device, WORD style,
                                         void FAR *clip);
 
 /* The DDK's cursorShape header (98DDK\inc\win98\inc16\WINDEFS.INC:110-116):
- * hot spot, then the shape's size in pixels. Only these four words are read.
- * The shape's top-left is the position less the hot spot, as the XGA sample
- * places its sprite (98DDK\src\display\mini\xga\CURSOR.ASM:535-546). */
+ * hot spot, the shape's size in pixels, bytes a mask row, planes and bits a
+ * pixel; the AND mask then the XOR mask follow it. The shadow reads the
+ * first four words; the flipped-page cursor reads it all. The shape's
+ * top-left is the position less the hot spot, as the XGA sample places its
+ * sprite (98DDK\src\display\mini\xga\CURSOR.ASM:535-546). */
 typedef struct v9x_cursor_shape {
     short csHotX;
     short csHotY;
     short csWidth;
     short csHeight;
+    short csWidthBytes;
+    BYTE csPlanes;
+    BYTE csBitsPixel;
 } V9X_CURSOR_SHAPE;
+
+typedef char v9x_cursor_shape_is_12_bytes[
+    sizeof(V9X_CURSOR_SHAPE) == 12u ? 1 : -1];
+
+/* The largest shape the flipped-page cursor is handed: 32 rows of at most
+ * 32 pixels of 4 bytes. v9x_flip_cursor_take refuses anything else too;
+ * this keeps the offsets it computes inside 16 bits. */
+#define V9X_FLIP_CURSOR_ROWS_MAX ((short)V9X_FLIP_CURSOR_SIDE)
+#define V9X_FLIP_CURSOR_GDI_ROW_MAX ((short)V9X_FLIP_CURSOR_COLOR_ROW_BYTES)
 
 static WORD v9x_shadow_on;
 static WORD v9x_shadow_width;
@@ -94,6 +108,10 @@ static DWORD FAR *v9x_shadow_direction_set;
 /* The HAL's word that a process holds exclusive mode and GDI is off the
  * screen (V9X_DD_SHARED.shadow_hold); null until dd16.c attaches it. */
 static DWORD FAR *v9x_shadow_hold;
+
+/* GDI's cursor for the HAL's flipped pages (V9X_DD_SHARED.flip_cursor);
+ * null until dd16.c attaches it. */
+static struct v9x_flip_cursor FAR *v9x_flip_cursor;
 
 /* Append one event. No lock: the log is diagnostic, and an event lost to
  * the mouse interrupt or the HAL writing at the same moment costs a line. */
@@ -365,6 +383,78 @@ void V9X_LEAF_FAR v9x_shadow16_attach_stale(
     v9x_shadow_log_count = log_count;
     v9x_shadow_direction_set = direction_set;
     v9x_shadow_hold = hold;
+}
+
+void V9X_LEAF_FAR v9x_shadow16_attach_flip_cursor(
+    struct v9x_flip_cursor FAR *cursor)
+{
+    v9x_flip_cursor = cursor;
+}
+
+/*
+ * The flipped-page cursor's serial: odd while the fields below it are
+ * being written (velocity9x\flip_cursor.h). Through a volatile pointer, so
+ * the two increments stay either side of the writes they bracket.
+ */
+static void v9x_flip_cursor_bump(void)
+{
+    volatile v9x_u32 FAR *serial = &v9x_flip_cursor->serial;
+
+    *serial = *serial + 1ul;
+}
+
+/* GDI's new shape, or none: kept for the HAL whether or not the shadow is
+ * on, since the flipped pages are drawn either way. */
+static void v9x_flip_cursor_note_shape(void FAR *shape)
+{
+    const V9X_CURSOR_SHAPE FAR *cursor = (const V9X_CURSOR_SHAPE FAR *)shape;
+    const v9x_u16 FAR *header = (const v9x_u16 FAR *)shape;
+    v9x_status status = V9X_STATUS_UNSUPPORTED;
+    v9x_u16 word;
+
+    if (v9x_flip_cursor == 0) {
+        return;
+    }
+    v9x_flip_cursor_bump();
+    ++v9x_flip_cursor->shapes;
+    if (cursor == 0) {
+        ++v9x_flip_cursor->nulls;
+        v9x_flip_cursor->shown = 0u;
+        v9x_flip_cursor_bump();
+        return;
+    }
+
+    for (word = 0u; word < 6u; ++word) {
+        v9x_flip_cursor->header[word] = header[word];
+    }
+    if (cursor->csHeight > 0 &&
+        cursor->csHeight <= V9X_FLIP_CURSOR_ROWS_MAX &&
+        cursor->csWidthBytes > 0 &&
+        cursor->csWidthBytes <= V9X_FLIP_CURSOR_GDI_ROW_MAX) {
+        /* The AND mask then the XOR image follow the header. */
+        status = v9x_flip_cursor_take(v9x_flip_cursor, cursor->csHotX,
+                                      cursor->csHotY, cursor->csWidth,
+                                      cursor->csHeight, cursor->csWidthBytes,
+                                      cursor->csPlanes, cursor->csBitsPixel,
+                                      (const v9x_u8 FAR *)(cursor + 1));
+    }
+    if (status != V9X_STATUS_OK) {
+        ++v9x_flip_cursor->refused;
+        v9x_flip_cursor->shown = 0u;
+    }
+    v9x_flip_cursor_bump();
+}
+
+/* The hot spot's new position, from the mouse interrupt. */
+static void v9x_flip_cursor_note_position(WORD x, WORD y)
+{
+    if (v9x_flip_cursor == 0) {
+        return;
+    }
+    v9x_flip_cursor_bump();
+    v9x_flip_cursor->x = (v9x_s16)x;
+    v9x_flip_cursor->y = (v9x_s16)y;
+    v9x_flip_cursor_bump();
 }
 
 static WORD v9x_shadow_begin_access(void FAR *device,
@@ -753,6 +843,7 @@ void __loadds FAR PASCAL V9xShadowSetCursor(void FAR *shape)
     WORD saved = v9x_shadow_enter();
 
     v9x_shadow_set_cursor(shape);
+    v9x_flip_cursor_note_shape(shape);
     v9x_shadow_flags_restore(saved);
 }
 
@@ -761,6 +852,7 @@ void __loadds FAR PASCAL V9xShadowMoveCursor(WORD x, WORD y)
     WORD saved = v9x_shadow_enter();
 
     v9x_shadow_move_cursor(x, y);
+    v9x_flip_cursor_note_position(x, y);
     v9x_shadow_flags_restore(saved);
 }
 

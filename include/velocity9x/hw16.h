@@ -268,6 +268,10 @@ typedef struct v9x_hw16_device {
 
 /* V9X_HW16_DEVICE.screen_shadow: this chip's GDI draws into the shadow. */
 #define V9X_HW16_SCREEN_SHADOW  1u
+/* Into the shadow at 16 bpp only: for a chip whose GDI has an engine at the
+ * other depths, which would draw past the shadow (the RIVA 128, whose engine
+ * sets bit 15 at 16 bpp and so draws GDI there on the CPU, eng_nv3.c). */
+#define V9X_HW16_SCREEN_SHADOW_16BPP 2u
 
 /* VBE 4F02h mode-set flags. The S3 BIOS wants the S3/VBE no-clear bit; the
  * generic linear-framebuffer bit is what a tier-0 card needs. */
