@@ -1,6 +1,11 @@
 # Stencil buffers: Direct3D and OpenGL, Gen3 first
 
-Status: Open, started 2026-11-29. Branch `stencil`.
+Status: done on Gen3. Started 2026-11-29; steps 1-10 passed on the
+netbook by 2026-11-29, merged to main 2026-11-30 (`8c18dbb2`). Step 11
+in part: the Tux Racer 1.1 demo takes pixel format 3 and races with
+every draw on the engine (boot 383), but draws no shadow volumes, so
+the game shows no stencil use; a Direct3D stencil-shadow game is not
+chosen. Other engines are under Later.
 
 ## Why
 

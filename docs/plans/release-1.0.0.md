@@ -1,6 +1,12 @@
 # Release 1.0.0: a stable release
 
-Status: proposed 2026-11-21, from a desk review of the issue index, the
+Status: done. 1.0.0 released 2026-11-28 (`v1.0.0` on `75e4a17d`); see
+the last Progress entry. B5 and the owed re-runs were closed for 1.0 and
+left for a later release (2026-11-27); B13's last step, one installed
+machine taking a release through Check for updates, is still owed. "Not
+in 1.0" below stays the list of what was deferred.
+
+Proposed 2026-11-21, from a desk review of the issue index, the
 README's card tables and known issues, `docs/STATUS.md`, every
 release-check record from 0.42.0 to 0.60.0 and GitHub issues 16 and 21.
 The individual issue records were not re-read, only their index lines.
