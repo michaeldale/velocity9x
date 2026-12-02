@@ -19,9 +19,11 @@
 ;   DP_VID_STREAM_CNTL, read only;
 ;   for audio endpoints 0-5, the indexed registers 54h
 ;   (AZALIA_F0_CODEC_PIN_CONTROL_HOT_PLUG_CONTROL) and 25h (_CHANNEL_SPEAKER,
-;   which dce_audio.c dce_aud_az_configure writes), and 23h (pin sense,
-;   read only), through the endpoint's INDEX/DATA pair; the index is saved
-;   before and put back after each such operation.
+;   which dce_audio.c dce_aud_az_configure writes), 36h, 57h and 58h
+;   (_MULTICHANNEL_ENABLE, _ENABLE2, _MODE: the channel map Linux's
+;   sound/pci/hda/patch_hdmi.c sets through the ATI vendor verbs 777h-789h),
+;   and 23h (pin sense, read only), through the endpoint's INDEX/DATA pair;
+;   the index is saved before and put back after each such operation.
 ; Offsets are Linux v6.12 dcn_2_1_0_offset.h plus renoir_ip_offset.h
 ; DCN_BASE, times four, as renoir_audio_probe.asm.
 ;
@@ -63,6 +65,9 @@ RE_EP_STRIDE            equ 18h
 RE_EP_DATA              equ 4
 RE_IX_HOT_PLUG          equ 54h
 RE_IX_CHANNEL_SPEAKER   equ 25h
+RE_IX_MULTICHANNEL      equ 36h
+RE_IX_MULTICHANNEL2     equ 57h
+RE_IX_MULTICHANNEL_MODE equ 58h
 RE_IX_PIN_SENSE         equ 23h
 
 ; Operation kinds.
@@ -230,6 +235,12 @@ RE_Op_Indexed:
     cmp     ecx, RE_IX_HOT_PLUG
     je      short RE_Op_Yes
     cmp     ecx, RE_IX_CHANNEL_SPEAKER
+    je      short RE_Op_Yes
+    cmp     ecx, RE_IX_MULTICHANNEL
+    je      short RE_Op_Yes
+    cmp     ecx, RE_IX_MULTICHANNEL2
+    je      short RE_Op_Yes
+    cmp     ecx, RE_IX_MULTICHANNEL_MODE
     je      short RE_Op_Yes
     cmp     eax, RE_OP_IX_READ
     jne     short RE_Op_No

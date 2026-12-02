@@ -114,10 +114,10 @@ music
 - LPIB advances at 192,000 bytes per WALCLK second (52,384 bytes in
   0.273 s between the first two samples), the exact byte rate of that
   format, through the 128 KiB buffer, over 5.8 s. The DMA does not stall.
-- BDL: 73 entries of 700h bytes, contiguous from DEDB0000h, IOC on each:
-  130,816 bytes, while CBL is 20000h (131,072). The specification wants
-  the two equal; a 256-byte mismatch, WDMHDA's to look at, would at worst
-  click once per 0.68 s wrap, not replace the music.
+- BDL: 73 entries, contiguous from DEDB0000h, IOC on each, matching CBL
+  20000h. (First read here as 73 x 700h = 130,816 bytes, a 256-byte
+  shortfall; the probe listed only 64 entries. Drew on GitHub 38: the
+  last entry is 800h and absorbs the 256 bytes, so there is no mismatch.)
 - The buffer is refilled: about 64 of its 128 1 KiB blocks change every
   250 ms (192 KB/s), sample peaks 10,400-14,700. Three raw copies (not
   committed: they are the owner's music) read as clean 48 kHz stereo PCM:
@@ -164,6 +164,66 @@ now writes CHANNEL_SPEAKER = 00020001h (FL/FR, DP connection) before
 `az_enable`, sets SDP splitting, and uses Linux's DTO1 module 5,988,740.
 Retest with the owner listening. If the music comes right, this register
 list becomes the Phase 6 hook and the template for Phase 3 on DCE4.
+
+## Retest, 00:26 UTC
+
+`V9XRNAE on` with the three additions
+([V9XRNAE-on2.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNAE-on2.INI)):
+all 22 operations read back (CHANNEL_SPEAKER 00020001h, FRAMING4
+00000001h, DTO1 5B6184h). The owner, music playing: "nothing", not even
+the hum of the first run. A read-only dump after it
+([V9XRNAU-after-on2.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNAU-after-on2.INI))
+differs from the first run's only in those three registers and in Maud
+(0BACh, the new DTO); `V9XRNHD` shows the DMA still running with music in
+the buffer (peaks about 18,000). So one of the three additions silenced
+the monitor. `V9XRNAE` gained `nosplit` and `nospeaker` switches to drop
+one at a time. `on 3 nosplit` at 00:31 (SDP splitting back to 0, the
+rest kept): "nothing". `on 3 nosplit nospeaker` at 00:36 (CHANNEL_SPEAKER
+back to 0 as well, so only the DTO module differs from the first run):
+"nothing". Then, at 00:41, `off 3` (mute status back to set, as before
+the first run) and `on 3 nosplit nospeaker dto600`: the first run's
+settings exactly, from the same off state: "nothing". So the first run's
+register state, reproduced, no longer gives the hum. The dumps show no
+other difference in the registers we read (display side and audio
+endpoints). Between the first run and the retests the machine was
+restarted twice (Linux and back), so the difference may be outside the
+registers we read: the monitor's audio state, or the playback (asked).
+Owner, 00:44 UTC: the monitor's volume is on (turned up further), and
+its audio works under Linux. Restarting playback: "nothing".
+
+## The codec's channel map (ATI vendor verbs)
+
+Linux's HD Audio codec driver (sound/pci/hda/patch_hdmi.c, the ATI
+section) treats a 1002:AA01 codec of revision 3 or later (this one reads
+100700h) as fully remappable: `atihdmi_init` sends
+`ATI_VERB_SET_MULTICHANNEL_MODE` = single, and
+`atihdmi_pin_set_slot_channel` maps each output slot with
+`(channel << 4) | ATI_OUT_ENABLE` through verbs 777h-77Ah (even slots)
+and 785h-788h (odd slots); for stereo, slot 0 <- channel 0 and slot 1 <-
+channel 1. WDMHDA sends none of these AMD-specific verbs. The matching
+endpoint registers (MULTICHANNEL_ENABLE 36h, _ENABLE2 57h, _MODE 58h)
+read 0 on every endpoint here: every slot disabled. That fits "no
+music".
+
+`V9XRNAE` gained a `chmap` switch writing those three registers through
+the display side's endpoint index port. Run at 00:49 UTC after `off 3`
+(`on 3 chmap`, the rest as Linux): every other write read back, but the
+three channel-map registers read back 0 after being written
+([V9XRNAE-chmap.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNAE-chmap.INI)).
+So on this endpoint they change only through the codec's verbs, which is
+the audio driver's side. Owner, music playing: "I hear nothing".
+
+Asked of Drew on GitHub 38
+([comment](https://github.com/michaeldale/velocity9x/issues/38#issuecomment-7331030318)):
+a WDMHDA test build sending, for 1002:AA01 rev >= 3, 772h = 0, 789h = 1,
+777h = 01h, 785h = 11h, the other slots 0, and 771h = 0, to the connected
+digital pins before the stream starts. With it, the display-side enable
+here plus his verbs would be Linux's whole sequence.
+
+Also found, not tried: Linux sends the SMU message `UpdatePmeRestore`
+(rn_clk_mgr_vbios_smu.c, `enable_pme_wa`) before the first audio stream,
+to wake the audio block from D3; the patches that added it describe lost
+DP audio, not noise.
 
 The enable is still in place on M-VEYK4N (until the next mode change or
 reboot); `V9XRNAE off` reverses it.

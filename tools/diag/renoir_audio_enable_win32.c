@@ -10,7 +10,9 @@
  * reach the monitor. Usage:
  *
  *   V9XRNAE state        read only: which encoder drives DP, endpoint state
- *   V9XRNAE on [n]       enable, audio endpoint n (0-5, default 3)
+ *   V9XRNAE on [n] [nosplit] [nospeaker] [dto600] [chmap]
+ *                        enable, audio endpoint n (0-5, default 3);
+ *                        the switches drop one Linux step each
  *   V9XRNAE off [n]      Linux's disable for the same registers
  *
  * Every write goes through RNAE.VXD, which refuses anything outside its
@@ -82,6 +84,22 @@
 #define V9X_DP_SEC_FRAMING4              0x157c0ul
 #define V9X_IX_PIN_SENSE                 0x23ul
 #define V9X_IX_CHANNEL_SPEAKER           0x25ul
+#define V9X_IX_MULTICHANNEL              0x36ul
+#define V9X_IX_MULTICHANNEL2             0x57ul
+#define V9X_IX_MULTICHANNEL_MODE         0x58ul
+
+/* The codec's channel map, as Linux's sound/pci/hda/patch_hdmi.c sets it
+ * on a 1002:AA01 codec of revision 3 or later (this one reads 100700h):
+ * atihdmi_init writes ATI_VERB_SET_MULTICHANNEL_MODE = single (1), and
+ * atihdmi_pin_set_slot_channel maps each slot with (channel << 4) |
+ * ATI_OUT_ENABLE, even slots through MULTICHANNEL_01/23/45/67, odd ones
+ * through MULTICHANNEL_1/3/5/7. Those verbs land in these endpoint
+ * registers (dcn_2_1_0_sh_mask.h: MULTICHANNEL01_ENABLE bit 0,
+ * _CHANNEL_ID 7:4, the next slot pair a byte up; ENABLE2 the odd slots).
+ * Stereo: slot 0 <- channel 0, slot 1 <- channel 1, the rest off. */
+#define V9X_MULTICHANNEL_STEREO          0x00000001ul
+#define V9X_MULTICHANNEL2_STEREO         0x00000011ul
+#define V9X_MULTICHANNEL_MODE_SINGLE     0x00000001ul
 #define V9X_IX_HOT_PLUG                  0x54ul
 
 /* Fields (dcn_2_1_0_sh_mask.h). */
@@ -123,6 +141,7 @@
  * 600,000 kHz. */
 #define V9X_DTO1_PHASE                   240000ul
 #define V9X_DTO1_MODULE                  5988740ul
+#define V9X_DTO1_MODULE_NO_SPREAD        6000000ul
 
 /* DP_SEC_AUD_N default and the auto-calculated timestamp
  * (dcn10_stream_encoder.c DP_SEC_AUD_N__DP_SEC_AUD_N__DEFAULT 0x8000,
@@ -177,6 +196,19 @@ static struct v9x_rnae_request v9x_request;
 static struct v9x_rnae_result v9x_result;
 static const char *v9x_labels[V9X_RNAE_OP_MAX];
 static DWORD v9x_batch;
+
+/* "on" switches, to drop one Linux step at a time: nosplit leaves SDP
+ * splitting off, nospeaker leaves CHANNEL_SPEAKER at zero. */
+static int v9x_split = 1;
+static int v9x_speaker = 1;
+
+/* "on" switch dto600: DTO1 module for 600 MHz with no spread, the first
+ * run's value. */
+static int v9x_dto600 = 0;
+
+/* "on" switch chmap: also write the codec's channel map (see
+ * V9X_MULTICHANNEL_STEREO), which WDMHDA does not send. */
+static int v9x_chmap = 0;
 
 static DWORD v9x_config_read(DWORD device, DWORD offset)
 {
@@ -431,8 +463,9 @@ static void v9x_build_on(DWORD encoder, DWORD endpoint)
      * phase, then 512 Fs. */
     v9x_rmw(V9X_DCCG_AUDIO_DTO_SOURCE, ~V9X_DTO_SEL_MASK, V9X_DTO_SEL_DTO1,
             "DTO_SOURCE DTO_SEL=1");
-    v9x_rmw(V9X_DCCG_AUDIO_DTO1_MODULE, 0ul, V9X_DTO1_MODULE,
-            "DTO1_MODULE=5988740");
+    v9x_rmw(V9X_DCCG_AUDIO_DTO1_MODULE, 0ul,
+            v9x_dto600 ? V9X_DTO1_MODULE_NO_SPREAD : V9X_DTO1_MODULE,
+            v9x_dto600 ? "DTO1_MODULE=6000000 (dto600)" : "DTO1_MODULE=5988740");
     v9x_rmw(V9X_DCCG_AUDIO_DTO1_PHASE, 0ul, V9X_DTO1_PHASE,
             "DTO1_PHASE=240000");
     v9x_rmw(V9X_DCCG_AUDIO_DTO_SOURCE, 0xfffffffful, V9X_DTO2_USE_512FBR,
@@ -448,14 +481,31 @@ static void v9x_build_on(DWORD encoder, DWORD endpoint)
     /* dce_aud_az_configure: the speaker allocation and the connection
      * type, which tells the endpoint the sink is DP. The ELD and audio
      * descriptors it also writes are left out (WDMHDA reads neither). */
-    v9x_op(V9X_OP_IX_RMW, endpoint, V9X_IX_CHANNEL_SPEAKER, V9X_SPEAKER_KEEP,
-           V9X_SPEAKER_DP_STEREO, "CHANNEL_SPEAKER FL|FR DP_CONNECTION=1");
+    if (v9x_speaker) {
+        v9x_op(V9X_OP_IX_RMW, endpoint, V9X_IX_CHANNEL_SPEAKER,
+               V9X_SPEAKER_KEEP, V9X_SPEAKER_DP_STEREO,
+               "CHANNEL_SPEAKER FL|FR DP_CONNECTION=1");
+    } else {
+        v9x_op(V9X_OP_IX_RMW, endpoint, V9X_IX_CHANNEL_SPEAKER,
+               V9X_SPEAKER_KEEP, 0ul, "CHANNEL_SPEAKER cleared (nospeaker)");
+    }
+
+    if (v9x_chmap) {
+        v9x_op(V9X_OP_IX_RMW, endpoint, V9X_IX_MULTICHANNEL_MODE, 0ul,
+               V9X_MULTICHANNEL_MODE_SINGLE, "MULTICHANNEL_MODE=single");
+        v9x_op(V9X_OP_IX_RMW, endpoint, V9X_IX_MULTICHANNEL, 0ul,
+               V9X_MULTICHANNEL_STEREO, "MULTICHANNEL slot0<-ch0 enabled");
+        v9x_op(V9X_OP_IX_RMW, endpoint, V9X_IX_MULTICHANNEL2, 0ul,
+               V9X_MULTICHANNEL2_STEREO, "MULTICHANNEL2 slot1<-ch1 enabled");
+    }
 
     /* dcn20_stream_encoder.c enc2_stream_encoder_dp_set_stream_attribute:
      * SDP splitting, which Linux turns on for this monitor (the sink
      * reports it can take split SDPs). */
     v9x_rmw(V9X_DP_SEC_FRAMING4 + base, ~V9X_SDP_SPLITTING,
-            V9X_SDP_SPLITTING, "DP_SST_SDP_SPLITTING=1");
+            v9x_split ? V9X_SDP_SPLITTING : 0ul,
+            v9x_split ? "DP_SST_SDP_SPLITTING=1" :
+                        "DP_SST_SDP_SPLITTING=0 (nosplit)");
 
     /* dce_aud_az_enable: AUDIO_ENABLED with clock gating held off, then
      * clock gating allowed again. */
@@ -569,6 +619,23 @@ static int v9x_word_is(const char *at, const char *word)
     return *at == '\0' || *at == ' ' || *at == '\t';
 }
 
+/* Nonzero if a space-separated word in text equals word (lower case). */
+static int v9x_has_word(const char *text, const char *word)
+{
+    while (*text != '\0') {
+        while (*text == ' ' || *text == '\t') {
+            ++text;
+        }
+        if (v9x_word_is(text, word)) {
+            return 1;
+        }
+        while (*text != '\0' && *text != ' ' && *text != '\t') {
+            ++text;
+        }
+    }
+    return 0;
+}
+
 void __stdcall V9xRenoirAudioEnableEntry(void)
 {
     const char *mode;
@@ -588,7 +655,8 @@ void __stdcall V9xRenoirAudioEnableEntry(void)
     on = v9x_word_is(mode, "on");
     off = v9x_word_is(mode, "off");
     if (!on && !off && !v9x_word_is(mode, "state")) {
-        v9x_text("Report", "Result", "USAGE: V9XRNAE state | on [0-5] | off [0-5]");
+        v9x_text("Report", "Result",
+                 "USAGE: V9XRNAE state | on [0-5] [nosplit] [nospeaker] [dto600] [chmap] | off [0-5]");
         v9x_finish(3u);
     }
     v9x_text("Report", "Mode", on ? "on" : (off ? "off" : "state"));
@@ -597,6 +665,14 @@ void __stdcall V9xRenoirAudioEnableEntry(void)
         endpoint = (DWORD)(*rest - '0');
     }
     v9x_key("Report", "Endpoint", endpoint);
+    v9x_split = !v9x_has_word(rest, "nosplit");
+    v9x_speaker = !v9x_has_word(rest, "nospeaker");
+    v9x_dto600 = v9x_has_word(rest, "dto600");
+    v9x_chmap = v9x_has_word(rest, "chmap");
+    v9x_text("Report", "ChannelMap", v9x_chmap ? "written" : "untouched");
+    v9x_text("Report", "Dto1Module", v9x_dto600 ? "6000000" : "5988740");
+    v9x_text("Report", "SdpSplitting", v9x_split ? "on" : "off");
+    v9x_text("Report", "ChannelSpeaker", v9x_speaker ? "set" : "cleared");
 
     config = v9x_find_cezanne();
     if (config == 0ul) {
