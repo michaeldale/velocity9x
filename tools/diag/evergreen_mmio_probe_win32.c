@@ -25,6 +25,11 @@
  * puts back ([Smc] and [Smu] sections; v9x_request_build_smu); and with
  * /sclk:XX on Trinity, which sets the engine clock's divider ID as the
  * VBIOS's SetEngineClock does ([Sclk]; 46h is 200 MHz, 32h 304 MHz).
+ *
+ * /audio reads the display side of HDMI/DP audio instead of the engines
+ * and scanout: the audio DTOs, the azalia pin, and each DIG encoder's
+ * mode and HDMI/AFMT/DP packet state ([Audio], [Dig0]-[Dig5]); still
+ * read-only (docs\plans\display-audio-hdmi-dp.md Phase 0).
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -975,12 +980,261 @@ static void v9x_decode_crtc(DWORD crtc)
                 V9X_EG_IN_VBLANK) != 0ul);
 }
 
+/*
+ * /audio: what the VBIOS mode set left in the display side of HDMI/DP
+ * audio (docs\plans\display-audio-hdmi-dp.md Phase 0, GitHub 38). Linux
+ * radeon evergreend.h and evergreen_reg.h; the enable sequence that sets
+ * these is evergreen_hdmi.c's (dce4_hdmi_audio_set_dto, dce4_set_audio_packet,
+ * evergreen_hdmi_enable). The VxD's EGWindows carry the same list.
+ */
+static const struct v9x_egmm_register v9x_audio_global[] = {
+    { 0x05acul, "DCCG_AUDIO_DTO_SOURCE" },
+    { 0x05b0ul, "DCCG_AUDIO_DTO0_PHASE" },
+    { 0x05b4ul, "DCCG_AUDIO_DTO0_MODULE" },
+    { 0x05bcul, "DCCG_AUDIO_DTO0_CNTL" },
+    { 0x05c0ul, "DCCG_AUDIO_DTO1_PHASE" },
+    { 0x05c4ul, "DCCG_AUDIO_DTO1_MODULE" },
+    { 0x05ccul, "DCCG_AUDIO_DTO1_CNTL" },
+    { 0x5e78ul, "AZ_HOT_PLUG_CONTROL" },
+    { 0x5f78ul, "AZ_F0_CODEC_PIN0_CONTROL_CHANNEL_SPEAKER" },
+    { 0x5f84ul, "AZ_PIN0_AUDIO_DESCRIPTOR0 (LPCM)" },
+    { 0x5f88ul, "AZ_PIN0_AUDIO_DESCRIPTOR1" },
+    { 0x5f8cul, "AZ_PIN0_AUDIO_DESCRIPTOR2" },
+    { 0x5f90ul, "AZ_PIN0_AUDIO_DESCRIPTOR3" },
+    { 0x5f94ul, "AZ_PIN0_AUDIO_DESCRIPTOR4" },
+    { 0x5f98ul, "AZ_PIN0_AUDIO_DESCRIPTOR5" },
+    { 0x5f9cul, "AZ_PIN0_AUDIO_DESCRIPTOR6" },
+    { 0x5fa0ul, "AZ_PIN0_AUDIO_DESCRIPTOR7" },
+    { 0x5fa4ul, "AZ_PIN0_AUDIO_DESCRIPTOR8" },
+    { 0x5fa8ul, "AZ_PIN0_AUDIO_DESCRIPTOR9" },
+    { 0x5facul, "AZ_PIN0_AUDIO_DESCRIPTOR10" },
+    { 0x5fb0ul, "AZ_PIN0_AUDIO_DESCRIPTOR11" },
+    { 0x5fb4ul, "AZ_PIN0_AUDIO_DESCRIPTOR12" },
+    { 0x5fb8ul, "AZ_PIN0_AUDIO_DESCRIPTOR13" },
+    { 0x5fe4ul, "AZ_CHANNEL_COUNT_CONTROL" },
+    { 0x5fe8ul, "AZ_PIN0_RESPONSE_LIPSYNC" },
+    { 0x5fecul, "AZ_PIN0_RESPONSE_HBR" },
+    { 0x5ff4ul, "AZ_PIN0_RESPONSE_AV_ASSOCIATION0" },
+    { 0x5ff8ul, "AZ_PIN0_RESPONSE_AV_ASSOCIATION1" },
+    { 0x5ffcul, "AZ_PIN0_RESPONSE_AV_NUMBER" }
+};
+
+/* One DIG encoder's block, at DIG0's offsets. */
+static const struct v9x_egmm_register v9x_audio_dig[] = {
+    { 0x7000ul, "DIG_FE_CNTL" },
+    { 0x7030ul, "HDMI_CONTROL" },
+    { 0x7034ul, "HDMI_STATUS" },
+    { 0x7038ul, "HDMI_AUDIO_PACKET_CONTROL" },
+    { 0x703cul, "HDMI_ACR_PACKET_CONTROL" },
+    { 0x7040ul, "HDMI_VBI_PACKET_CONTROL" },
+    { 0x7044ul, "HDMI_INFOFRAME_CONTROL0" },
+    { 0x7048ul, "HDMI_INFOFRAME_CONTROL1" },
+    { 0x704cul, "HDMI_GENERIC_PACKET_CONTROL" },
+    { 0x7058ul, "HDMI_GC" },
+    { 0x705cul, "AFMT_AUDIO_PACKET_CONTROL2" },
+    { 0x70dcul, "HDMI_ACR_32_0" },
+    { 0x70e0ul, "HDMI_ACR_32_1" },
+    { 0x70e4ul, "HDMI_ACR_44_0" },
+    { 0x70e8ul, "HDMI_ACR_44_1" },
+    { 0x70ecul, "HDMI_ACR_48_0" },
+    { 0x70f0ul, "HDMI_ACR_48_1" },
+    { 0x70f4ul, "HDMI_ACR_STATUS_0" },
+    { 0x70f8ul, "HDMI_ACR_STATUS_1" },
+    { 0x70fcul, "AFMT_AUDIO_INFO0" },
+    { 0x7100ul, "AFMT_AUDIO_INFO1" },
+    { 0x7104ul, "AFMT_60958_0" },
+    { 0x7108ul, "AFMT_60958_1" },
+    { 0x7120ul, "AFMT_60958_2" },
+    { 0x7128ul, "AFMT_STATUS" },
+    { 0x712cul, "AFMT_AUDIO_PACKET_CONTROL" },
+    { 0x7130ul, "AFMT_VBI_PACKET_CONTROL" },
+    { 0x7134ul, "AFMT_INFOFRAME_CONTROL0" },
+    { 0x7140ul, "DIG_BE_CNTL" },
+    { 0x7144ul, "DIG_BE_EN_CNTL" },
+    { 0x7280ul, "DP_SEC_CNTL" },
+    { 0x7294ul, "DP_SEC_AUD_N" },
+    { 0x72a4ul, "DP_SEC_TIMESTAMP" },
+    { 0x730cul, "DP_VID_STREAM_CNTL" }
+};
+
+#define V9X_AUDIO_GLOBAL_COUNT \
+    (sizeof(v9x_audio_global) / sizeof(v9x_audio_global[0]))
+#define V9X_AUDIO_DIG_REG_COUNT \
+    (sizeof(v9x_audio_dig) / sizeof(v9x_audio_dig[0]))
+
+/* Six DIG encoders on DCE4 (Linux radeon_afmt_init), at NI_DIG0-5's
+ * offsets; the DP blocks sit at the same offsets (EVERGREEN_DP0-5). */
+#define V9X_EG_DIG_COUNT 6u
+static const DWORD v9x_dig_offsets[V9X_EG_DIG_COUNT] = {
+    0x00000ul, 0x00c00ul, 0x09800ul, 0x0a400ul, 0x0b000ul, 0x0bc00ul
+};
+
+typedef char v9x_egmm_audio_fits[
+    V9X_AUDIO_GLOBAL_COUNT + V9X_AUDIO_DIG_REG_COUNT * V9X_EG_DIG_COUNT +
+    V9X_EG_CRTC_COUNT <= V9X_EGMM_OFFSET_MAX ? 1 : -1];
+
+/* Field layouts the decode reads (evergreend.h, evergreen_reg.h).
+ * DIG_BE_CNTL 18:16 is the encoder mode AtomBIOS programs (atombios.h
+ * ATOM_ENCODER_MODE_DP 0, _LVDS 1, _DVI 2, _HDMI 3); 13:8 the front ends
+ * it takes. DIG_FE_CNTL 1:0 the CRTC it scans. */
+#define V9X_EG_DIG_FE_CNTL          0x7000ul
+#define V9X_EG_HDMI_CONTROL         0x7030ul
+#define V9X_EG_HDMI_STATUS          0x7034ul
+#define V9X_EG_HDMI_ACR_PACKET      0x703cul
+#define V9X_EG_HDMI_INFOFRAME0      0x7044ul
+#define V9X_EG_HDMI_GC              0x7058ul
+#define V9X_EG_AFMT_STATUS          0x7128ul
+#define V9X_EG_AFMT_AUDIO_PACKET    0x712cul
+#define V9X_EG_DIG_BE_CNTL          0x7140ul
+#define V9X_EG_DIG_BE_EN_CNTL       0x7144ul
+#define V9X_EG_DP_SEC_CNTL          0x7280ul
+#define V9X_EG_DCCG_DTO_SOURCE      0x05acul
+#define V9X_EG_DCCG_DTO0_PHASE      0x05b0ul
+#define V9X_EG_DCCG_DTO0_MODULE     0x05b4ul
+#define V9X_EG_DCCG_DTO1_PHASE      0x05c0ul
+#define V9X_EG_DCCG_DTO1_MODULE     0x05c4ul
+#define V9X_EG_AZ_HOT_PLUG          0x5e78ul
+#define V9X_EG_AZ_CHANNEL_SPEAKER   0x5f78ul
+#define V9X_EG_AZ_DESCRIPTOR0       0x5f84ul
+#define V9X_EG_DTO_SEL              0x00000010ul
+#define V9X_EG_HDMI_CONNECTION      0x00010000ul
+#define V9X_EG_DP_CONNECTION        0x00020000ul
+#define V9X_EG_AFMT_AUDIO_ENABLE    0x00000010ul
+#define V9X_EG_AUDIO_SAMPLE_SEND    0x00000001ul
+#define V9X_EG_AUDIO_INFO_SEND      0x00000010ul
+#define V9X_EG_AUDIO_INFO_CONT      0x00000020ul
+#define V9X_EG_ACR_SEND             0x00000001ul
+#define V9X_EG_ACR_CONT             0x00000002ul
+#define V9X_EG_GC_AVMUTE            0x00000001ul
+#define V9X_EG_HDMI_ACTIVE_AVMUTE   0x00000001ul
+#define V9X_EG_HDMI_AUDIO_ERROR     0x00010000ul
+#define V9X_EG_DP_SEC_STREAM_ENABLE 0x00000001ul
+#define V9X_EG_DP_SEC_ASP_ENABLE    0x00000010ul
+#define V9X_EG_SYMCLK_FE_ON         0x01000000ul
+
+static const char * const v9x_encoder_modes[8] = {
+    "DP", "LVDS", "DVI", "HDMI", "4", "5", "6", "7"
+};
+
+static void v9x_request_build_audio(void)
+{
+    static const char * const prefixes[V9X_EG_DIG_COUNT] = {
+        "DIG0.", "DIG1.", "DIG2.", "DIG3.", "DIG4.", "DIG5."
+    };
+    static const char * const crtc_prefixes[V9X_EG_CRTC_COUNT] = {
+        "D1.", "D2.", "D3.", "D4."
+    };
+    DWORD index;
+    DWORD dig;
+
+    v9x_request.count = 0ul;
+    for (index = 0ul; index < V9X_AUDIO_GLOBAL_COUNT; ++index) {
+        v9x_request_add(v9x_audio_global[index].offset, "",
+                        v9x_audio_global[index].name);
+    }
+    for (dig = 0ul; dig < V9X_EG_DIG_COUNT; ++dig) {
+        for (index = 0ul; index < V9X_AUDIO_DIG_REG_COUNT; ++index) {
+            v9x_request_add(v9x_audio_dig[index].offset +
+                            v9x_dig_offsets[dig], prefixes[dig],
+                            v9x_audio_dig[index].name);
+        }
+    }
+    for (index = 0ul; index < V9X_EG_CRTC_COUNT; ++index) {
+        v9x_request_add(V9X_EG_CRTC_CONTROL + v9x_crtc_offsets[index],
+                        crtc_prefixes[index], "CRTC_CONTROL");
+    }
+}
+
+/* The audio clock and the codec pin as the display side presents them. */
+static void v9x_decode_audio_global(void)
+{
+    DWORD value;
+    DWORD crtc;
+    char key[24];
+
+    value = v9x_value(V9X_EG_DCCG_DTO_SOURCE);
+    v9x_number("Audio", "DtoSelected", (value & V9X_EG_DTO_SEL) != 0ul);
+    v9x_number("Audio", "DtoSourceCrtc", value & 0x7ul);
+    v9x_number("Audio", "Dto0Phase", v9x_value(V9X_EG_DCCG_DTO0_PHASE));
+    v9x_number("Audio", "Dto0Module", v9x_value(V9X_EG_DCCG_DTO0_MODULE));
+    v9x_number("Audio", "Dto1Phase", v9x_value(V9X_EG_DCCG_DTO1_PHASE));
+    v9x_number("Audio", "Dto1Module", v9x_value(V9X_EG_DCCG_DTO1_MODULE));
+    v9x_key("Audio", "HotPlugControl", v9x_value(V9X_EG_AZ_HOT_PLUG));
+    value = v9x_value(V9X_EG_AZ_CHANNEL_SPEAKER);
+    v9x_key("Audio", "SpeakerAllocation", value & 0x7ful);
+    v9x_yes_no("Audio", "PinHdmiConnection",
+               (value & V9X_EG_HDMI_CONNECTION) != 0ul);
+    v9x_yes_no("Audio", "PinDpConnection",
+               (value & V9X_EG_DP_CONNECTION) != 0ul);
+    v9x_key("Audio", "LpcmDescriptor", v9x_value(V9X_EG_AZ_DESCRIPTOR0));
+    for (crtc = 0ul; crtc < V9X_EG_CRTC_COUNT; ++crtc) {
+        lstrcpyA(key, "Crtc0Enabled");
+        key[4] = (char)('0' + (int)crtc);
+        v9x_yes_no("Audio", key,
+                   (v9x_value(V9X_EG_CRTC_CONTROL + v9x_crtc_offsets[crtc]) &
+                    V9X_EG_ENABLE_BIT) != 0ul);
+    }
+}
+
+/* One encoder: whether it runs, in which mode, from which CRTC, and the
+ * packet switches an HDMI or DP audio stream needs. */
+static void v9x_decode_audio_dig(DWORD dig)
+{
+    char section[8];
+    DWORD base;
+    DWORD value;
+
+    lstrcpyA(section, "Dig0");
+    section[3] = (char)('0' + (int)dig);
+    base = v9x_dig_offsets[dig];
+
+    value = v9x_value(V9X_EG_DIG_BE_EN_CNTL + base);
+    v9x_yes_no(section, "BackendEnabled",
+               (value & V9X_EG_ENABLE_BIT) != 0ul);
+    value = v9x_value(V9X_EG_DIG_BE_CNTL + base);
+    v9x_text(section, "EncoderMode", v9x_encoder_modes[(value >> 16) & 7ul]);
+    v9x_key(section, "BackendFrontEnds", (value >> 8) & 0x3ful);
+    value = v9x_value(V9X_EG_DIG_FE_CNTL + base);
+    v9x_number(section, "FrontEndCrtc", value & 0x3ul);
+    v9x_yes_no(section, "FrontEndSymclkOn",
+               (value & V9X_EG_SYMCLK_FE_ON) != 0ul);
+
+    v9x_key(section, "HdmiControl", v9x_value(V9X_EG_HDMI_CONTROL + base));
+    value = v9x_value(V9X_EG_HDMI_STATUS + base);
+    v9x_yes_no(section, "HdmiActiveAvmute",
+               (value & V9X_EG_HDMI_ACTIVE_AVMUTE) != 0ul);
+    v9x_yes_no(section, "HdmiAudioPacketError",
+               (value & V9X_EG_HDMI_AUDIO_ERROR) != 0ul);
+    value = v9x_value(V9X_EG_HDMI_ACR_PACKET + base);
+    v9x_yes_no(section, "AcrSend", (value & V9X_EG_ACR_SEND) != 0ul);
+    v9x_yes_no(section, "AcrContinuous", (value & V9X_EG_ACR_CONT) != 0ul);
+    value = v9x_value(V9X_EG_HDMI_INFOFRAME0 + base);
+    v9x_yes_no(section, "AudioInfoframeSend",
+               (value & V9X_EG_AUDIO_INFO_SEND) != 0ul);
+    v9x_yes_no(section, "AudioInfoframeContinuous",
+               (value & V9X_EG_AUDIO_INFO_CONT) != 0ul);
+    v9x_yes_no(section, "GcAvmute",
+               (v9x_value(V9X_EG_HDMI_GC + base) & V9X_EG_GC_AVMUTE) != 0ul);
+    v9x_yes_no(section, "AfmtAudioEnable",
+               (v9x_value(V9X_EG_AFMT_STATUS + base) &
+                V9X_EG_AFMT_AUDIO_ENABLE) != 0ul);
+    v9x_yes_no(section, "AudioSampleSend",
+               (v9x_value(V9X_EG_AFMT_AUDIO_PACKET + base) &
+                V9X_EG_AUDIO_SAMPLE_SEND) != 0ul);
+    value = v9x_value(V9X_EG_DP_SEC_CNTL + base);
+    v9x_yes_no(section, "DpSecStream",
+               (value & V9X_EG_DP_SEC_STREAM_ENABLE) != 0ul);
+    v9x_yes_no(section, "DpSecAudioPackets",
+               (value & V9X_EG_DP_SEC_ASP_ENABLE) != 0ul);
+}
+
 void __stdcall V9xEvergreenMmioEntry(void)
 {
     DWORD config;
     DWORD crtc;
     int trinity;
     int smu;
+    int audio;
 
     CreateDirectoryA(V9X_DIAG_DIR, 0);
     DeleteFileA(V9X_EGMM_PATH);
@@ -1011,11 +1265,17 @@ void __stdcall V9xEvergreenMmioEntry(void)
         v9x_set_sclk(config, v9x_sclk_switch());
     }
     smu = trinity && v9x_switch("/smu");
+    audio = !smu && v9x_switch("/audio");
     if (smu) {
         v9x_text("Report", "Access", "mmio-read-only, smc-index-read");
     }
     v9x_request.config = config;
-    v9x_request_build(trinity, !smu);
+    if (audio) {
+        v9x_text("Report", "Mode", "audio");
+        v9x_request_build_audio();
+    } else {
+        v9x_request_build(trinity, !smu);
+    }
     if (smu) {
         v9x_request_build_smu();
     }
@@ -1030,6 +1290,15 @@ void __stdcall V9xEvergreenMmioEntry(void)
     v9x_key("Report", "MemSize", v9x_result.memsize);
     v9x_number("Report", "Accepted", v9x_result.accepted);
     v9x_publish_mmio();
+    if (audio) {
+        v9x_decode_audio_global();
+        for (crtc = 0ul; crtc < V9X_EG_DIG_COUNT; ++crtc) {
+            v9x_decode_audio_dig(crtc);
+        }
+        v9x_text("Report", "Result", "COMPLETE");
+        WritePrivateProfileStringA(0, 0, 0, V9X_EGMM_PATH);
+        ExitProcess(0u);
+    }
     v9x_decode_global(trinity);
     if (smu) {
         v9x_decode_smu();

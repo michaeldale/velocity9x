@@ -61,3 +61,61 @@ so it is not a result.
   Linux `radeon/evergreen_hdmi.c` offsets), the codec's revision through
   the immediate command interface, and a positive control for the
   capture's audio.
+
+Michael, the same day: the card's HDMI connector, an HDMI cable, into the
+HDMI-to-USB capture. So the link can carry audio.
+
+## Read-only probes (boot 307)
+
+`V9XEGMM /audio` (new mode of the Evergreen register probe,
+`tools/diag/evergreen_mmio_probe*`): the audio DTOs, the azalia pin
+registers DCE4 keeps as plain MMIO, and all six DIG encoders' HDMI, AFMT
+and DP secondary-stream registers, read twice, nothing written. INIs in
+[docs/probe/2026-12-02-hd5450-audio-w9qi5a83/](../probe/2026-12-02-hd5450-audio-w9qi5a83/).
+
+- **The encoder driving the screen is DIG3**: `DIG_FE_CNTL` 01002100h
+  (symbol clock on, CRTC0), the only front end with its clock on; CRTC0
+  is the only controller enabled.
+- **Its HDMI packet engine sends nothing**: `HDMI_INFOFRAME_CONTROL0` 0
+  (no AVI, no audio infoframe), `HDMI_VBI_PACKET_CONTROL` 0 (no null or
+  GC packets), `HDMI_ACR_PACKET_CONTROL` 00010000h (no ACR send),
+  `AFMT_AUDIO_PACKET_CONTROL` 04000800h (`AUDIO_SAMPLE_SEND` clear),
+  `AFMT_STATUS` 10000000h (`AZ_FORMAT_WTRIG`: a format was set by the
+  audio driver, `AUDIO_ENABLE` clear). With no infoframes at all the link
+  is most likely in DVI-style TMDS with no data islands: hypothesis 2
+  of the issue, unconfirmed because the encoder-mode field this probe
+  decodes (`DIG_BE_CNTL`, Linux's NI_ name) reads 0 on every encoder and
+  is probably not DCE4's.
+- **No audio clock**: `DCCG_AUDIO_DTO_SOURCE` 10h (DTO1 selected),
+  DTO0 phase 0 / module 1, DTO1 phase and module 0.
+- **The codec pin is told nothing**: `AZ_..._CHANNEL_SPEAKER` 0 (no
+  HDMI or DP connection, no speakers), the LPCM descriptor 07010701h
+  (not an ELD from the TV's EDID; looks like a reset value),
+  `AZ_HOT_PLUG_CONTROL` F0h.
+- A second run while Sound Recorder played the 60 s tone read the same
+  values, byte for byte.
+
+`V9XRNHD` (the DMA sampler, now also accepting `1002:AA68`) during the
+60 s tone: stream 0 ran with format 11h (48 kHz, 16-bit, stereo), the
+BDL WDMHDA builds (73 entries, 128 KiB), and its position advanced about
+20,000 bytes per 250 ms sample, roughly 80 KB/s against the 192 KB/s
+48 kHz stereo needs; it stopped after ten samples (~2.5 s), and Sound
+Recorder showed 60.00 s about five seconds after Play. The controller's
+wall clock (`WALCLK`) advanced about 155 million counts per 250 ms,
+which does not fit its 24 MHz specification, so time here is taken from
+the host's `Sleep`, not from it. On the Cezanne the same sampler read
+exactly 192,000 B/s. So on this card **the HD Audio side does not stream
+normally either**: the silence has two causes in series until one is
+fixed.
+
+## Where this leaves Phase 0
+
+1. The display side is as hypothesis 1 says: nothing enables HDMI audio
+   on DCE4 under the VBIOS mode, and likely not even HDMI data islands.
+2. WDMHDA 26D's stream on `1002:AA68` runs slow and ends early; worth a
+   report to Drew with the sampler INI. Not known whether the controller
+   needs something from the display side (its clock) to run at rate.
+3. The next display-side step is a write probe with Linux's DCE4 enable
+   (`evergreen_hdmi_enable`, `dce4_hdmi_audio_set_dto`,
+   `dce4_set_audio_packet`, the ACR and infoframes), plus finding the
+   real DCE4 encoder-mode register; it needs Michael's go-ahead.

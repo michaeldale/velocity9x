@@ -21,7 +21,8 @@
 ; saved and restored around each configuration read.
 ;
 ; Refuses anything that is not 1002:1637 (Renoir/Cezanne HDMI/DP Audio,
-; the reporter's lspci), and BARs above 4 GiB.
+; the reporter's lspci) or 1002:AA68 (the HD 5450's HDMI audio function,
+; Phase 0 on the i5-4570, 2026-12-02), and BARs above 4 GiB.
 
 .386p
 
@@ -37,6 +38,7 @@ HD_MAGIC                equ 44484e52h ; "RNHD"
 HD_DIOC_READ            equ 1
 HD_VENDOR_ATI           equ 1002h
 HD_DEVICE_AUDIO         equ 1637h
+HD_DEVICE_AUDIO_EG      equ 0aa68h
 HD_CFG_BAR0             equ 10h
 HD_CFG_BAR0_HIGH        equ 14h
 HD_MMIO_BYTES           equ 00004000h
@@ -230,6 +232,8 @@ BeginProc HD_Capture
     or      HDResult[4], HD_ST_ATI
     shr     eax, 16
     cmp     ax, HD_DEVICE_AUDIO
+    je      short HD_Capture_Check_Base
+    cmp     ax, HD_DEVICE_AUDIO_EG
     je      short HD_Capture_Check_Base
     or      HDResult[4], HD_ST_NOT_AUDIO
     jmp     HD_Capture_Done

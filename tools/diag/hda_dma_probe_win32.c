@@ -54,6 +54,7 @@
 #define V9X_PCI_FUNCTIONS    8ul
 #define V9X_VENDOR_ATI       0x1002ul
 #define V9X_DEVICE_AUDIO     0x1637ul
+#define V9X_DEVICE_AUDIO_EG  0xaa68ul
 
 #define V9X_ST_REGS_READ     0x00000008ul
 #define V9X_ST_BDL_READ      0x00000040ul
@@ -191,8 +192,8 @@ static DWORD v9x_reg(DWORD offset)
     return v9x_result.regs[offset >> 2];
 }
 
-/* The first 1002:1637 on buses 0-15, any function; 0 if none. On
- * M-VEYK4N it is 04:00.1. */
+/* The first 1002:1637 or 1002:AA68 (the HD 5450's HDMI audio) on buses
+ * 0-15, any function; 0 if none. On M-VEYK4N it is 04:00.1. */
 static DWORD v9x_find_audio(void)
 {
     DWORD bus;
@@ -208,7 +209,8 @@ static DWORD v9x_find_audio(void)
                          (function << 8);
                 id = v9x_config_read(config, 0ul);
                 if ((id & 0xfffful) == V9X_VENDOR_ATI &&
-                    (id >> 16) == V9X_DEVICE_AUDIO) {
+                    ((id >> 16) == V9X_DEVICE_AUDIO ||
+                     (id >> 16) == V9X_DEVICE_AUDIO_EG)) {
                     return config;
                 }
             }
@@ -449,7 +451,7 @@ void __stdcall V9xHdaDmaEntry(void)
 
     config = v9x_find_audio();
     if (config == 0ul) {
-        v9x_text("Report", "Result", "NO-1002-1637");
+        v9x_text("Report", "Result", "NO-AMD-HDMI-AUDIO");
         v9x_finish(1u);
     }
     v9x_key("Report", "Config", config);

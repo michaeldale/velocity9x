@@ -38,7 +38,8 @@
 ; evergreen.c evergreen_mc_init) must be non-zero and at most 4096. A
 ; window that decodes nothing reads FFFFFFFFh and fails it.
 ;
-; Offsets are accepted only inside EGWindows below, and only for the four
+; Offsets are accepted only inside EGWindows below: the display audio
+; block's (all six DIG encoders, 2026-12-02), and otherwise only for the four
 ; display controllers Cedar and Caicos have (Linux radeon_asic.c: num_crtc
 ; = 4 for CHIP_CEDAR and CHIP_CAICOS; Juniper's fifth and sixth are not
 ; read yet). Left out on purpose, because a read has a side effect or
@@ -208,7 +209,94 @@ EGWindows label dword
     dd 112a0h, 112a4h
     dd 112d4h, 112d8h
     dd 112f4h, 112fch
-EG_WINDOW_COUNT         equ 84
+    ; Display audio (V9XEGMM /audio, docs\plans\display-audio-hdmi-dp.md
+    ; Phase 0): the audio DTOs, the azalia pin registers DCE4 keeps as
+    ; plain MMIO (evergreend.h; Linux radeon_audio.c dce4_funcs reads them
+    ; with RREG32, no index), and each of the six DIG encoders' HDMI, AFMT
+    ; and DP secondary-stream registers (Linux radeon_afmt_init: six AFMT
+    ; blocks on DCE4 other than DCE4.1; DIG offsets NI_DIG0-5, DP offsets
+    ; EVERGREEN_DP0-5 in evergreen_reg.h). Status registers only read.
+    dd 05ach, 05b8h     ; DCCG_AUDIO_DTO_SOURCE, DTO0_PHASE, DTO0_MODULE
+    dd 05bch, 05c8h     ; DCCG_AUDIO_DTO0_CNTL, DTO1_PHASE, DTO1_MODULE
+    dd 05cch, 05d0h     ; DCCG_AUDIO_DTO1_CNTL
+    dd 5e78h, 5e7ch     ; AZ_HOT_PLUG_CONTROL
+    dd 5f78h, 5f7ch     ; AZ_F0_CODEC_PIN0_CONTROL_CHANNEL_SPEAKER
+    dd 5f84h, 5fbch     ; AZ_F0_CODEC_PIN0_CONTROL_AUDIO_DESCRIPTOR0-13
+    dd 5fe4h, 5ff0h     ; AZ_CHANNEL_COUNT_CONTROL, _RESPONSE_LIPSYNC, _HBR
+    dd 5ff4h, 6000h     ; _RESPONSE_AV_ASSOCIATION0/1, _AV_NUMBER
+    ; DIG0 (+0h)
+    dd 7000h, 7004h     ; DIG_FE_CNTL
+    dd 7030h, 7050h     ; HDMI_CONTROL .. HDMI_GENERIC_PACKET_CONTROL
+    dd 7058h, 7060h     ; HDMI_GC, AFMT_AUDIO_PACKET_CONTROL2
+    dd 70dch, 710ch     ; HDMI_ACR_32_0 .. AFMT_60958_1
+    dd 7120h, 7124h     ; AFMT_60958_2
+    dd 7128h, 7138h     ; AFMT_STATUS .. AFMT_INFOFRAME_CONTROL0
+    dd 7140h, 7148h     ; DIG_BE_CNTL, DIG_BE_EN_CNTL
+    dd 7280h, 7284h     ; DP_SEC_CNTL
+    dd 7294h, 7298h     ; DP_SEC_AUD_N
+    dd 72a4h, 72a8h     ; DP_SEC_TIMESTAMP
+    dd 730ch, 7310h     ; DP_VID_STREAM_CNTL
+    ; DIG1 (+0C00h)
+    dd 7c00h, 7c04h
+    dd 7c30h, 7c50h
+    dd 7c58h, 7c60h
+    dd 7cdch, 7d0ch
+    dd 7d20h, 7d24h
+    dd 7d28h, 7d38h
+    dd 7d40h, 7d48h
+    dd 7e80h, 7e84h
+    dd 7e94h, 7e98h
+    dd 7ea4h, 7ea8h
+    dd 7f0ch, 7f10h
+    ; DIG2 (+9800h)
+    dd 10800h, 10804h
+    dd 10830h, 10850h
+    dd 10858h, 10860h
+    dd 108dch, 1090ch
+    dd 10920h, 10924h
+    dd 10928h, 10938h
+    dd 10940h, 10948h
+    dd 10a80h, 10a84h
+    dd 10a94h, 10a98h
+    dd 10aa4h, 10aa8h
+    dd 10b0ch, 10b10h
+    ; DIG3 (+0A400h)
+    dd 11400h, 11404h
+    dd 11430h, 11450h
+    dd 11458h, 11460h
+    dd 114dch, 1150ch
+    dd 11520h, 11524h
+    dd 11528h, 11538h
+    dd 11540h, 11548h
+    dd 11680h, 11684h
+    dd 11694h, 11698h
+    dd 116a4h, 116a8h
+    dd 1170ch, 11710h
+    ; DIG4 (+0B000h)
+    dd 12000h, 12004h
+    dd 12030h, 12050h
+    dd 12058h, 12060h
+    dd 120dch, 1210ch
+    dd 12120h, 12124h
+    dd 12128h, 12138h
+    dd 12140h, 12148h
+    dd 12280h, 12284h
+    dd 12294h, 12298h
+    dd 122a4h, 122a8h
+    dd 1230ch, 12310h
+    ; DIG5 (+0BC00h)
+    dd 12c00h, 12c04h
+    dd 12c30h, 12c50h
+    dd 12c58h, 12c60h
+    dd 12cdch, 12d0ch
+    dd 12d20h, 12d24h
+    dd 12d28h, 12d38h
+    dd 12d40h, 12d48h
+    dd 12e80h, 12e84h
+    dd 12e94h, 12e98h
+    dd 12ea4h, 12ea8h
+    dd 12f0ch, 12f10h
+EG_WINDOW_COUNT         equ 158
 
 EGResult label dword
     dd EG_MAGIC                 ; 00 magic
