@@ -101,6 +101,17 @@ link map `_TEXT` is 56,977 bytes (was 57,321), and `V9XMINIPATINFO`,
 (segment 3). Nothing has run on hardware: the same day W9QI0DAD (HD 5450,
 the MTRR-route check below) did not answer at 10.0.1.172.
 
+## Test build (4f3141c7, 2026-12-02)
+
+`velocity9x-1.3.0-4f3141c7-ati-pat-test.zip`: the whole ati package at
+4f3141c7 (branch `ati-pat-write-combining`; DRV, VXD and HAL carry that
+build id) plus a TESTBUILD.TXT asking for `V9XBOOT.INI` and whether 2D is
+faster. SHA-256 `88e7a0ae29c15348c148696f75423d1a1de4c2672f5724c21bb3fb78e9dc26fe`.
+For the reporter on
+[GitHub issue 21](https://github.com/michaeldale/velocity9x/issues/21),
+which names the CPU: a Phenom II X6 1090T, so a result would be the first
+PAT measurement on an AMD CPU. Not run anywhere yet.
+
 ## Done when
 
 - The reporter's HD 5770 boots with `PatWrite=ok pages=00008000` and an
@@ -110,6 +121,6 @@ the MTRR-route check below) did not answer at 10.0.1.172.
 
 ## Not known
 
-- PAT on an AMD CPU: still not measured on any machine. The report does
-  not name its CPU.
+- PAT on an AMD CPU: still not measured on any machine. Issue 21 names
+  the reporter's CPU: a Phenom II X6 1090T.
 - Whether the W7000 and W9000 now boot with `PatWrite=ok` under ati.
