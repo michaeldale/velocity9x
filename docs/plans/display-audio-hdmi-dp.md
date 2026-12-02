@@ -2,7 +2,9 @@
 
 Date: 2026-12-01
 
-Status: planned, nothing started. Record:
+Status: parked 2026-12-02, to resume later. Phase 6 probes ran on the
+reporter's Cezanne (no working audio yet: see its section); Phases 0-5
+not started. Record:
 [2026-12-01 GitHub 38](../issues/2026-12-01-github-38-display-audio-packets.md).
 Not in 1.0 or 1.1 scope until Michael says so.
 
@@ -33,6 +35,89 @@ up in a capture of the HDMI output (OBS on W9QI0DAD's HDMI, recorded to
 - Mode sets stay VBE 4F02h. If the VBIOS leaves HDMI in DVI signalling
   and only a full encoder re-program fixes it, that is a decision for
   Michael, not something to slip in.
+
+## Design: one shared module, one backend per display engine
+
+There is no vendor-neutral way to do this. VBE sets modes and nothing
+else; no VBE call enables display audio (Drew, GitHub 38: the VBE 3.0
+"VBE Audio Interface" is something else). Every GPU needs the same
+steps (audio packets on, audio clock, encoder audio source, endpoint
+audio-enabled, ELD), but the registers move with each display-engine
+generation, so the work is per generation, not per card:
+
+| Generation | Chips we drive or have reached | Register reference |
+| --- | --- | --- |
+| AMD DCE4/5 | HD 5450, HD 5570, HD 5770, Cayman | Linux `radeon/evergreen_hdmi.c` |
+| AMD DCE6 | Oland, Trinity | Linux `radeon/dce6_afmt.c` |
+| AMD DCE8 | Mullins | Linux `amdgpu/dce_v8_0.c` |
+| AMD DCE11 | Carrizo | Linux `amdgpu/dce_v11_0.c` |
+| AMD DCN 2.1 | Renoir/Cezanne (vbe only) | Linux `display/dc/dcn21`, `dce_audio.c`; probed 2026-12-02 |
+| Intel Gen5-7.5 | Ironlake, SNB, IVB, HSW | Linux `i915/display/intel_audio.c` |
+| NVIDIA | GT218, G96 | out of scope (display engine through the EVO channel) |
+
+So the code splits in two:
+
+1. **Shared, host-tested** (`src/common/display_audio.c`, Phase 2): the
+   sink gate (CEA-861 basic audio or SADs, HDMI VSDB for HDMI), the ELD
+   from the EDID, HDMI ACR N/CTS, DP and DTO arithmetic. Pure C with
+   unit tests, the `mtrr.c` pattern. Every backend calls it; none
+   re-derives it.
+2. **One backend per generation**, register writes only: find the
+   encoder actually driving the screen (as `V9XRNAE` finds the enabled,
+   streaming DIG on DCN 2.1), then that generation's enable sequence.
+   Called from the family's `post_mode_set`, which `enable16.c` runs after
+   each 4F02h on both mode-set paths (lines 1313 and 1438 at writing).
+   Every other path that changes the mode (DOS box return, resume) has
+   to reach it too: Phase 3 lists them.
+
+Which package carries a backend:
+
+- **Native families** (`ati`, `intel-gma`): the backend sits beside the
+  family's other hardware code, in its LEAFCODE segment if `_TEXT` is
+  full.
+- **`vbe`**: today it never touches chip registers, which is why it runs
+  on any card. Giving it audio means a short PCI-id table in `vbe_hw16`
+  that picks an audio backend and nothing else (no acceleration): the
+  "tier-0 row" of Phase 6. That changes what `vbe` is, so it is Michael's
+  decision, taken once a backend is proven on a native family. Without
+  it, a `vbe`-only chip (Renoir/Cezanne today) gets no display audio.
+
+The HD Audio side stays the audio driver's: codec verbs, streams, the
+AMD channel map (2026-12-02: WDMHDA does not send the AMD vendor verbs;
+asked of Drew). The display driver does not send codec verbs in the
+shipping design; `V9XRNHV` doing so was a probe.
+
+## Order when this resumes
+
+1. **Phase 0 on the HD 5450 (W9QI0DAD), or Phase 5 first on the HD 4600
+   (the i5-4570).** Either is our own machine with its output into the
+   OBS capture, so the result is recorded, not heard. The HD 5450 is DCE4,
+   the best documented AMD engine. The HD 4600 is easier to power on
+   (Michael, 2026-12-02) but today feeds the capture from its VGA port,
+   which carries no audio: it needs the board's HDMI or DisplayPort
+   output into the capture instead, WDMHDA (or another HD Audio driver)
+   on the PCH's HD Audio controller with its Haswell HDMI codec, and the
+   BIOS's internal-graphics audio option on if it has one. Intel is also
+   the case Drew reported working once on a laptop, so the first
+   read-only step there is whether the BIOS already leaves audio on.
+   Whichever runs first becomes the generation the others are modelled
+   on.
+2. **Phases 1-2:** EDID extension blocks, then the shared module with its
+   tests.
+3. **Phase 3:** the DCE4 backend in the `ati` family, all mode-set paths.
+4. **Phases 4-5:** the other AMD generations, then Intel, each with a
+   read-only dump first and an owner or capture check.
+5. **Phase 6 (DCN 2.1 / `vbe`):** only after the above, and after the
+   Cezanne's noise is understood (codec state under Linux; a WDMHDA build
+   with the AMD verbs). Then the `vbe` tier-0 decision.
+
+Tools already in the tree for this work, all from 2026-12-02 on DCN 2.1:
+`V9XRNAU` (read-only display-audio dump), `V9XRNAE` (enable sequence with
+per-step switches), `V9XRNHD` (read-only HD Audio DMA sampler, copies
+the cyclic buffer), `V9XRNHV` (AMD codec verbs through the immediate
+command interface), `V9XRNSM` (VBIOS SMU message). The two HD Audio ones
+(`RNHD`, `RNHV`) only check for 1002:1637; their logic is generic HD
+Audio and would serve the HD 5450's AA68 with an id added.
 
 ## Machines
 
