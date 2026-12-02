@@ -862,10 +862,93 @@ static v9x_u32 v9x_gl_tex_source_offset(const V9X_GL_TEXTURES *textures,
                pixel_bytes;
 }
 
-/* Bytes in one component of a transfer type the uploads convert. */
-static unsigned int v9x_gl_tex_type_bytes(GLenum type)
+/* GL_EXT_packed_pixels' types: one element per pixel, its fields the
+ * format's components from the most significant bits down. */
+#define V9X_GL_UNSIGNED_BYTE_3_3_2        0x8032u
+#define V9X_GL_UNSIGNED_SHORT_4_4_4_4     0x8033u
+#define V9X_GL_UNSIGNED_SHORT_5_5_5_1     0x8034u
+#define V9X_GL_UNSIGNED_INT_8_8_8_8       0x8035u
+#define V9X_GL_UNSIGNED_INT_10_10_10_2    0x8036u
+
+/* A packed type's field widths in bits, first (most significant) field
+ * first, and how many there are: the components its format must have. */
+typedef struct v9x_gl_tex_packing {
+    GLenum type;
+    unsigned int fields;
+    unsigned char width[4];
+} V9X_GL_TEX_PACKING;
+
+static const V9X_GL_TEX_PACKING v9x_gl_tex_packings[] = {
+    { V9X_GL_UNSIGNED_BYTE_3_3_2, 3u, { 3u, 3u, 2u, 0u } },
+    { V9X_GL_UNSIGNED_SHORT_4_4_4_4, 4u, { 4u, 4u, 4u, 4u } },
+    { V9X_GL_UNSIGNED_SHORT_5_5_5_1, 4u, { 5u, 5u, 5u, 1u } },
+    { V9X_GL_UNSIGNED_INT_8_8_8_8, 4u, { 8u, 8u, 8u, 8u } },
+    { V9X_GL_UNSIGNED_INT_10_10_10_2, 4u, { 10u, 10u, 10u, 2u } }
+};
+
+/* The packing of a packed type, or null for one that is not packed. */
+static const V9X_GL_TEX_PACKING *v9x_gl_tex_packing(GLenum type)
 {
-    return type == V9X_GL_UNSIGNED_SHORT ? 2u : 1u;
+    unsigned int i;
+
+    for (i = 0u; i < sizeof(v9x_gl_tex_packings) /
+                         sizeof(v9x_gl_tex_packings[0]); ++i) {
+        if (v9x_gl_tex_packings[i].type == type) {
+            return &v9x_gl_tex_packings[i];
+        }
+    }
+    return 0;
+}
+
+/* Bytes in one pixel of `components` components in a transfer type the
+ * uploads convert: a packed type's element holds the whole pixel. */
+static unsigned int v9x_gl_tex_pixel_bytes(GLenum type,
+                                           unsigned int components)
+{
+    if (type == V9X_GL_UNSIGNED_BYTE_3_3_2) {
+        return 1u;
+    }
+    if (type == V9X_GL_UNSIGNED_SHORT_4_4_4_4 ||
+        type == V9X_GL_UNSIGNED_SHORT_5_5_5_1) {
+        return 2u;
+    }
+    if (type == V9X_GL_UNSIGNED_INT_8_8_8_8 ||
+        type == V9X_GL_UNSIGNED_INT_10_10_10_2) {
+        return 4u;
+    }
+    return components * (type == V9X_GL_UNSIGNED_SHORT ? 2u : 1u);
+}
+
+/*
+ * One packed element's fields as bytes. The element is read in memory
+ * order, swapped when UNPACK_SWAP_BYTES says so, and its first field is in
+ * the most significant bits; a field f of n bits stands for f / (2^n - 1)
+ * (EXT_packed_pixels), rounded here to the nearest byte step.
+ */
+static void v9x_gl_tex_fetch_packed(const V9X_GL_TEXTURES *textures,
+                                    const v9x_u8 *source, GLenum type,
+                                    v9x_u8 *bytes)
+{
+    const V9X_GL_TEX_PACKING *packing = v9x_gl_tex_packing(type);
+    unsigned int size = v9x_gl_tex_pixel_bytes(type, 0u);
+    v9x_u32 element = 0ul;
+    unsigned int shift = size * 8u;
+    unsigned int i;
+
+    /* Little endian in memory, as every x86 GL reads a native element. */
+    for (i = 0u; i < size; ++i) {
+        unsigned int at = textures->unpack_swap_bytes ? i : size - 1u - i;
+
+        element = (element << 8) | source[at];
+    }
+    for (i = 0u; i < packing->fields; ++i) {
+        v9x_u32 maximum = (1ul << packing->width[i]) - 1ul;
+        v9x_u32 value;
+
+        shift -= packing->width[i];
+        value = (element >> shift) & maximum;
+        bytes[i] = (v9x_u8)((value * 255ul + maximum / 2ul) / maximum);
+    }
 }
 
 /*
@@ -881,6 +964,10 @@ static void v9x_gl_tex_fetch(const V9X_GL_TEXTURES *textures,
     unsigned int i;
     v9x_u32 value;
 
+    if (v9x_gl_tex_packing(type) != 0) {
+        v9x_gl_tex_fetch_packed(textures, source, type, bytes);
+        return;
+    }
     for (i = 0u; i < components; ++i) {
         if (type != V9X_GL_UNSIGNED_SHORT) {
             bytes[i] = source[i];
@@ -896,9 +983,20 @@ static void v9x_gl_tex_fetch(const V9X_GL_TEXTURES *textures,
 static int v9x_gl_tex_format_checks(V9X_GL_STATE *state, GLenum target,
                                     GLenum format, GLenum type)
 {
+    const V9X_GL_TEX_PACKING *packing = v9x_gl_tex_packing(type);
+
     if (target != V9X_GL_TEXTURE_2D || v9x_gl_tex_components(format) == 0u) {
         v9x_gl_state_error(state, V9X_GL_INVALID_ENUM);
         return 0;
+    }
+    /* A packed type's fields are the format's components, so the counts
+     * must agree: INVALID_OPERATION otherwise (EXT_packed_pixels). */
+    if (packing != 0) {
+        if (packing->fields != v9x_gl_tex_components(format)) {
+            v9x_gl_state_error(state, V9X_GL_INVALID_OPERATION);
+            return 0;
+        }
+        return 1;
     }
     /* UNSIGNED_BYTE, and UNSIGNED_SHORT for Windows 98's GLU32.DLL, whose
      * gluBuild2DMipmaps uploads every level in it. The other transfer
@@ -948,7 +1046,7 @@ void v9x_gl_tex_image_2d(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
         return;
     }
     components = v9x_gl_tex_components(format);
-    pixel_bytes = components * v9x_gl_tex_type_bytes(type);
+    pixel_bytes = v9x_gl_tex_pixel_bytes(type, components);
     for (y = 0; y < height; ++y) {
         for (x = 0; x < width; ++x) {
             v9x_u16 value = 0u;
@@ -1017,7 +1115,7 @@ void v9x_gl_tex_sub_image_2d(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
         return;
     }
     components = v9x_gl_tex_components(format);
-    pixel_bytes = components * v9x_gl_tex_type_bytes(type);
+    pixel_bytes = v9x_gl_tex_pixel_bytes(type, components);
     for (y = 0; y < height; ++y) {
         for (x = 0; x < width; ++x) {
             v9x_gl_tex_fetch(textures,

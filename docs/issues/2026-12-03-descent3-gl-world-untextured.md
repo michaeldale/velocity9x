@@ -1,0 +1,77 @@
+# Descent 3 under OpenGL draws its world untextured: no GL_EXT_packed_pixels, so it uploads mip chains that stop at 8x8
+
+Date: 2026-12-03. Status: **fix on the host (packed-pixel uploads and the
+extension offered); not run on any machine or with the game.**
+[GitHub issue 36](https://github.com/michaeldale/velocity9x/issues/36),
+mesterak6271: Radeon HD 7570 and HD 5450, both on our ati driver, V9XGL
+1.1.0 (`381bbe57`).
+
+## Seen
+
+"OpenGL looks terrible but the same on both cards with everything
+looking as grey scale". In the reporter's three photos the menus, the HUD
+and the cockpit bitmaps are textured and in colour; the 3D world (walls,
+doors, the Guide-Bot) is flat vertex-lit polygons with no texture at all,
+which reads as grey. Direct3D draws the same level correctly on both
+cards.
+
+The V9XGL.LOG (`MAIN.EXE`, 640x480, 16-bit depth): in the last context
+`untextured=209137/8010008` against `hw=444555/2595874`, three triangles
+in four drawn untextured. `glActiveTextureARB -> NULL` (one unit on this
+engine). Every first-seen textured state (48, the table's limit) is from
+the menus.
+
+## Why
+
+Descent 3's OpenGL renderer, in the released source
+(DescentDevelopers/Descent3 `legacy/renderer/opengl.cpp`,
+`opengl_Upload_bitmap`), has two upload paths, picked by
+`opengl_CheckExtension("GL_EXT_packed_pixels")`:
+
+- packed: level 0 and, for a mipped bitmap, `NUM_MIP_LEVELS + 3` levels
+  in `UNSIGNED_SHORT_5_5_5_1` or `4_4_4_4`, the last three halving the
+  8x8 level down to 1x1 ("ryan added +3", so a complete chain);
+- RGBA bytes: `limit = NUM_MIP_LEVELS`, five levels, 128x128 down to
+  8x8 (`lib/bitmap.h`: `NUM_MIP_LEVELS 5`).
+
+A mipped bitmap gets `GL_LINEAR_MIPMAP_NEAREST` or
+`GL_NEAREST_MIPMAP_NEAREST`. Our extension string never offered
+`GL_EXT_packed_pixels`, so the game took the RGBA path, and a mipmap
+filter over a chain that stops at 8x8 is an incomplete texture (3.8.9):
+`v9x_gl_tex_complete` returns 0 and the draw goes untextured, as the
+spec says. The menus and HUD are unmipped bitmaps (one level, a non-mip
+filter), which is why they drew. The cards of the time offered the
+extension, so the game never reached its incomplete path there.
+
+Not chosen: sampling whatever levels an incomplete chain has. That breaks
+the spec's rule, which our tests pin, for one game's fallback path.
+
+## The change
+
+- `gl_texture.c`: `glTexImage2D` and `glTexSubImage2D` take the five
+  `EXT_packed_pixels` types (`UNSIGNED_BYTE_3_3_2`,
+  `UNSIGNED_SHORT_4_4_4_4`, `UNSIGNED_SHORT_5_5_5_1`,
+  `UNSIGNED_INT_8_8_8_8`, `UNSIGNED_INT_10_10_10_2`). The element is
+  read little-endian (byte-swapped under `UNPACK_SWAP_BYTES`), its first
+  field from the top bits, each field scaled to a byte and then stored as
+  before. A format whose component count the type lacks is
+  `INVALID_OPERATION`.
+- `gl_icd.c`: `GL_EXT_packed_pixels` is in the extension string on every
+  engine. Only the texture uploads take the packed types; `glDrawPixels`
+  still takes `UNSIGNED_BYTE` alone.
+- `tests/host/test_gl_texture.c` `test_packed_pixel_uploads`: each type's
+  texels, the byte swap, a sub-image, both refusals, and an 8x8-to-1x1
+  `5_5_5_1` chain with `LINEAR_MIPMAP_NEAREST` complete. Watched failing
+  first (the upload refused, nothing stored).
+
+Gates: build-host and run-checks passed.
+
+## Not known
+
+- Whether Descent 3 then draws its world on either card: no test machine
+  here has the game. The fix rests on the source and the log, not on a
+  run.
+- The "OpenGL drivers are buggy" prompt the HD 7570 showed in Descent 3's
+  setup: what it checks is not in the renderer source read here.
+- The texture storage is still ARGB4444 for RGBA (`5_5_5_1` colour loses
+  a bit per channel), as for every RGBA upload.

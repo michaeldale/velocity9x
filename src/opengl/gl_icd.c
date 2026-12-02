@@ -776,12 +776,19 @@ static const GLubyte * V9X_GL_API v9x_gl_get_string(GLenum name)
         /* With the trailing space: GLQuake looks for the name followed by
          * one (gl_vidnt.c:580), so it must not end the string bare.
          * GL_EXT_compiled_vertex_array needs nothing from the engine and is
-         * offered on every one. */
+         * offered on every one, as is GL_EXT_packed_pixels, which is
+         * conversion at upload (gl_texture.c). Descent 3 uploads whole mip
+         * chains only when it is offered; without it, five levels that
+         * stop at 8x8, so its world drew untextured (issue 36). Only the
+         * texture uploads take the packed types; glDrawPixels takes
+         * UNSIGNED_BYTE alone, as before. */
         return (const GLubyte *)(v9x_gl_two_units()
                                      ? "GL_ARB_multitexture "
                                        "GL_EXT_compiled_vertex_array "
+                                       "GL_EXT_packed_pixels "
                                        "GL_SGIS_multitexture "
-                                     : "GL_EXT_compiled_vertex_array ");
+                                     : "GL_EXT_compiled_vertex_array "
+                                       "GL_EXT_packed_pixels ");
     default:
         v9x_gl_state_error(&v9x_gl_current()->state, V9X_GL_INVALID_ENUM);
         return 0;

@@ -306,6 +306,120 @@ static void test_unsigned_short_uploads(void)
     TCHECK(outstanding == 0l);
 }
 
+/*
+ * GL_EXT_packed_pixels: one element per pixel, its fields the format's
+ * components from the most significant bits down. Descent 3 uploads its
+ * whole mip chain in UNSIGNED_SHORT_5_5_5_1 or 4_4_4_4 when the extension
+ * is offered; without it, it uploads RGBA bytes and only five levels
+ * (128 to 8), an incomplete texture, and the world draws untextured
+ * (issue 36, 2026-12-03).
+ */
+static void test_packed_pixel_uploads(void)
+{
+    V9X_GL_STATE s;
+    V9X_GL_TEXTURES t;
+    const V9X_GL_TEXOBJ *o;
+    V9X_R3D_ABI_TEXTURE d;
+    V9X_R3D_ABI_LEVEL levels[V9X_GL_TEXTURE_LEVELS];
+    /* Red opaque, green transparent, blue opaque, white opaque. */
+    static const GLushort p5551[4] = { 0xF801u, 0x07C0u, 0x003Fu, 0xFFFFu };
+    /* Red at 0xF alpha 8, then green, blue, white at alpha 0xF. */
+    static const GLushort p4444[4] = { 0xF008u, 0x0F0Fu, 0x00FFu, 0xFFFFu };
+    static const GLubyte p332[2] = { 0xE0u, 0x1Cu };
+    static const v9x_u32 p8888[1] = { 0x11223344ul };
+    static const v9x_u32 p1010102[1] = { 0xFFC00003ul };
+    GLushort chain[8 * 8];
+    GLsizei edge;
+    GLint level;
+    unsigned int i;
+
+    fresh(&s, &t);
+    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 0x8057, 2, 2, 0,
+                        V9X_GL_RGBA, 0x8034u, p5551);   /* RGB5_A1 */
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    o = bound_object(&t);
+    TCHECK(o->levels[0].texels[0] == 0xFF00u &&
+           o->levels[0].texels[1] == 0x00F0u &&
+           o->levels[0].texels[2] == 0xF00Fu &&
+           o->levels[0].texels[3] == 0xFFFFu);
+
+    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 0x8056, 2, 2, 0,
+                        V9X_GL_RGBA, 0x8033u, p4444);   /* RGBA4 */
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    o = bound_object(&t);
+    TCHECK(o->levels[0].texels[0] == 0x8F00u &&
+           o->levels[0].texels[1] == 0xF0F0u &&
+           o->levels[0].texels[2] == 0xF00Fu &&
+           o->levels[0].texels[3] == 0xFFFFu);
+
+    /* 3_3_2 is RGB: full red, then full green, as RGB565. */
+    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 3, 2, 1, 0,
+                        V9X_GL_RGB, 0x8032u, p332);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    o = bound_object(&t);
+    TCHECK(o->levels[0].texels[0] == 0xF800u &&
+           o->levels[0].texels[1] == 0x07E0u);
+
+    /* 8_8_8_8: R 11h, G 22h, B 33h, A 44h, each to four bits. */
+    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 4, 1, 1, 0,
+                        V9X_GL_RGBA, 0x8035u, p8888);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    o = bound_object(&t);
+    TCHECK(o->levels[0].texels[0] == 0x4123u);
+
+    /* 10_10_10_2: full red, alpha 3 of 3. */
+    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 4, 1, 1, 0,
+                        V9X_GL_RGBA, 0x8036u, p1010102);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    o = bound_object(&t);
+    TCHECK(o->levels[0].texels[0] == 0xFF00u);
+
+    /* UNPACK_SWAP_BYTES swaps the element's bytes. */
+    v9x_gl_pixel_store(&s, &t, 0x0CF0u, 1);
+    chain[0] = 0x01F8u;                 /* 0xF801 once swapped */
+    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 4, 1, 1, 0,
+                        V9X_GL_RGBA, 0x8034u, chain);
+    o = bound_object(&t);
+    TCHECK(o->levels[0].texels[0] == 0xFF00u);
+    v9x_gl_pixel_store(&s, &t, 0x0CF0u, 0);
+
+    /* A sub-image in a packed type. */
+    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 4, 2, 2, 0,
+                        V9X_GL_RGBA, 0x8034u, p5551);
+    v9x_gl_tex_sub_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 1, 1, 1, 1,
+                            V9X_GL_RGBA, 0x8034u, p5551);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    o = bound_object(&t);
+    TCHECK(o->levels[0].texels[3] == 0xFF00u);
+
+    /* A format whose component count the type does not have: the
+     * extension's INVALID_OPERATION, nothing stored. */
+    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 3, 1, 1, 0,
+                        V9X_GL_RGB, 0x8034u, p5551);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_OPERATION);
+    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 4, 1, 1, 0,
+                        V9X_GL_RGBA, 0x8032u, p332);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_OPERATION);
+
+    /* Descent 3's packed path: 8x8 down to 1x1 in 5_5_5_1 with
+     * LINEAR_MIPMAP_NEAREST is complete, four levels. */
+    for (i = 0u; i < sizeof(chain) / sizeof(chain[0]); ++i) {
+        chain[i] = 0xFFFFu;
+    }
+    v9x_gl_state_enable(&s, V9X_GL_TEXTURE_2D, 1);
+    v9x_gl_tex_parameter(&s, &t, V9X_GL_TEXTURE_2D, V9X_GL_TEXTURE_MIN_FILTER,
+                         (GLint)V9X_GL_LINEAR_MIPMAP_NEAREST);
+    for (level = 0, edge = 8; level < 4; ++level, edge /= 2) {
+        v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, level, 0x8057, edge,
+                            edge, 0, V9X_GL_RGBA, 0x8034u, chain);
+    }
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    v9x_gl_tex_describe(&s, &t, &d, levels);
+    TCHECK(d.storage == V9X_R3D_ABI_TEXTURE_CPU && d.level_count == 4ul);
+    v9x_gl_textures_release(&t);
+    TCHECK(outstanding == 0l);
+}
+
 static void upload_chain(V9X_GL_STATE *s, V9X_GL_TEXTURES *t,
                          unsigned int levels)
 {
@@ -1253,6 +1367,7 @@ unsigned int v9x_run_gl_texture_tests(void)
     test_names_and_binding();
     test_uploads();
     test_unsigned_short_uploads();
+    test_packed_pixel_uploads();
     test_completeness_and_describe();
     test_fit_to_size_max();
     test_lookup_after_reuse_and_growth();
