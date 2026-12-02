@@ -1,0 +1,10 @@
+﻿   1.6 F01M0811 play
+  12.1 F02S0822 play
+  22.6 F03M1622 play
+  33.0 F04S1632 play
+  43.4 F05S1644 play
+  54.0 F06S1648 play
+  64.4 F07M1644 play
+  74.9 F08LR44 play
+  85.4 F09S0844 play
+  94.6 end

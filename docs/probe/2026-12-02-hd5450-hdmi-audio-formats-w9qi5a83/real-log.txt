@@ -1,0 +1,7 @@
+﻿   0.4 FISH start
+       FISH Fmt=00004011
+       window: Fish.wav - Media Player (playing) | MPlayer
+  95.3 SNIPPET start
+       SNIPPET Fmt=00004011
+       window: SNIPPET.MP3 - Windows Media Player | Media Player 2
+ 161.8 end

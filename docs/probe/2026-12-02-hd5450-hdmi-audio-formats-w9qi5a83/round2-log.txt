@@ -1,0 +1,10 @@
+﻿   0.4 F01M0811 mplayer
+   9.5 F02S0822 mplayer
+  18.6 F03M1622 mplayer
+  27.7 F04S1632 mplayer
+  36.8 F05S1644 mplayer
+  45.9 F06S1648 mplayer
+  55.0 F07M1644 mplayer
+  64.1 F08LR44 mplayer
+  73.2 F09S0844 mplayer
+  82.2 end
