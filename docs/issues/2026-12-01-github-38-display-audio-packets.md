@@ -162,6 +162,14 @@ crack whatever is played. Drew asked for the AMD verbs in WDMHDA
 ([comment](https://github.com/michaeldale/velocity9x/issues/38#issuecomment-7331030318)).
 Status: open, waiting on Drew or on a Linux codec-state capture.
 
+Same evening: **HDMI audio working on the HD 5450** (DCE4, in the
+i5-4570, WDMHDA 26D), once the encoder is switched from the VBIOS's DVI
+mode to HDMI and Linux's DCE4 enable is written
+([record](../decisions/2026-12-02-hd5450-wdmhda-26d-silent.md)). No
+WDMHDA change needed for it (codec revision 2). Posted:
+[comment](https://github.com/michaeldale/velocity9x/issues/38#issuecomment-7338388212).
+Status: open until the display driver does it itself (plan Phases 1-3).
+
 Drew's answer (1) means
 the first test under WDMHDA isolates the packet enable: if the tone
 reaches the capture, the packets were the missing piece, whatever the
