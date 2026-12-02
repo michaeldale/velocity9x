@@ -20,8 +20,14 @@
 ;   B000h, BC00h from DIG0): HDMI_CONTROL, HDMI_AUDIO_PACKET_CONTROL ..
 ;   HDMI_GENERIC_PACKET_CONTROL, HDMI_GC, AFMT_AUDIO_PACKET_CONTROL2,
 ;   AFMT_AVI_INFO0-3, HDMI_ACR_32_0 .. HDMI_ACR_48_1, AFMT_AUDIO_INFO0/1,
-;   AFMT_60958_0-2, AFMT_AUDIO_PACKET_CONTROL, AFMT_VBI_PACKET_CONTROL,
-;   AFMT_INFOFRAME_CONTROL0: read and write; DIG_FE_CNTL, HDMI_STATUS,
+;   AFMT_60958_0-2, AFMT_RAMP_CONTROL0-3 (the formatter's test-signal
+;   generator), AFMT_AUDIO_PACKET_CONTROL, AFMT_VBI_PACKET_CONTROL,
+;   AFMT_INFOFRAME_CONTROL0, and the encoder-mode registers the VBIOS's
+;   DIGxEncoderControl (table 4) writes when it sets up HDMI rather than
+;   DVI, found by running that table in docs\probe\oland-clocks-2026-11-18\
+;   atom_sim.py against this card's ROM: DIG_FE_CNTL (mode in bits 14:12,
+;   DIG_START bit 10), DIG_CLOCK_PATTERN, TMDS_CNTL, TMDS_CTL_BITS (names
+;   from amdgpu dce_6_0_d.h): read and write; HDMI_STATUS,
 ;   HDMI_ACR_STATUS_0/1 and AFMT_STATUS: read only (status bits that
 ;   clear on a written 1 are never written);
 ;   CRTC0's CRTC_H_TOTAL (6E00h), CRTC_V_TOTAL (6E1Ch) and CRTC_CONTROL
@@ -105,7 +111,8 @@ EA_PLAIN_COUNT          equ 10
 
 ; Per-encoder windows at DIG0's offsets: start, limit, writable.
 EAEncoder label dword
-    dd 7000h, 7004h, 0      ; DIG_FE_CNTL
+    dd 7000h, 7004h, 1      ; DIG_FE_CNTL (DCE4 keeps the encoder mode here)
+    dd 700ch, 7010h, 1      ; DIG_CLOCK_PATTERN
     dd 7030h, 7034h, 1      ; HDMI_CONTROL
     dd 7034h, 7038h, 0      ; HDMI_STATUS
     dd 7038h, 7050h, 1      ; HDMI_AUDIO_PACKET_CONTROL .. GENERIC_PACKET_CONTROL
@@ -114,10 +121,13 @@ EAEncoder label dword
     dd 70dch, 70f4h, 1      ; HDMI_ACR_32_0 .. HDMI_ACR_48_1
     dd 70f4h, 70fch, 0      ; HDMI_ACR_STATUS_0/1
     dd 70fch, 710ch, 1      ; AFMT_AUDIO_INFO0/1, AFMT_60958_0/1
+    dd 7110h, 7120h, 1      ; AFMT_RAMP_CONTROL0-3 (the test generator)
     dd 7120h, 7124h, 1      ; AFMT_60958_2
     dd 7128h, 712ch, 0      ; AFMT_STATUS
     dd 712ch, 7138h, 1      ; AFMT_AUDIO_PACKET_CONTROL .. AFMT_INFOFRAME_CONTROL0
-EA_ENCODER_COUNT        equ 12
+    dd 71f0h, 71f4h, 1      ; TMDS_CNTL
+    dd 720ch, 7210h, 1      ; TMDS_CTL_BITS
+EA_ENCODER_COUNT        equ 16
 
 ; The DIG blocks' offsets from DIG0 (evergreen_reg.h NI_DIG0-5).
 EADigOffsets label dword

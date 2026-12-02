@@ -1,4 +1,7 @@
-# HD 5450 in the i5-4570: WDMHDA 26D plays, the capture hears nothing
+# HD 5450 in the i5-4570: silent under the VBIOS, HDMI audio working once the display side is set up
+
+The file name records where the day started (WDMHDA 26D silent); the
+last sections record the working result.
 
 Date: 2026-12-02
 
@@ -146,6 +149,78 @@ bits. INIs `V9XEGAE-*.INI` in the evidence folder.
 - Left with audio `on` (boot 307) for a listen; a reboot restores the
   VBIOS state.
 
+## The capture is proven; the link carries no audio (18:17-18:23)
+
+Michael plugged his MacBook Pro into the same capture with
+"MACROSILICON" chosen as its output: audio arrived in OBS. So the
+capture and OBS pass HDMI audio, and the silence is the HD 5450's.
+He then reconnected the card and changed the OBS sources ("Audio Input
+Capture" no longer exists); recordings since use his setup.
+
+After the replug every register written by `on` still reads as written
+(`V9XEGAE-replug.INI`). One recording (`18-22-17.mkv`, audio track as
+OBS now mixes it) then covered:
+
+1. the 1 kHz tone through WDMHDA for 15 s;
+2. `V9XEGAE test` for 12 s: the audio formatter's own test generator
+   (`AFMT_AUDIO_TEST_EN` with `AFMT_RAMP_CONTROL0-3`: max 200000h, min 0,
+   step 2000h), which does not depend on the codec at all. Linux never
+   uses it, so its waveform is not documented, but it is not silence;
+3. `testoff`.
+
+All three phases read RMS 0.1-0.5, digital silence, with no 1 kHz and
+no ramp fundamental. **Even the formatter's own signal does not reach
+the sink, so the HDMI link is not carrying audio packets.** The likely
+reason is the one no register here can change: the VBIOS set the
+encoder up in DVI mode (no data islands) at mode set, and DCE4's
+encoder mode is not at the DCE5/DCE6 `DIG_BE_CNTL` address (reads 0 on
+all six encoders). Linux sets it through AtomBIOS `DIGxEncoderControl`
+with `ATOM_ENCODER_MODE_HDMI` at mode set.
+
+## The encoder was in DVI mode; switched to HDMI, the tone arrives (18:23-18:28)
+
+`V9XEGMM /rom` (new switch, as V9XSIMM's) copied the VBIOS shadowed at
+C0000h (the HD 5450 is the primary adapter here): 59,392 bytes,
+Gigabyte `GV-R545OC-512I/F30`, ATOMBIOSBK-ATI 012.017.000.004 (AMD's
+code: kept out of the tree). Its command table 4, `DIGxEncoderControl`
+(what Linux runs on DCE4), was run in
+`docs/probe/oland-clocks-2026-11-18/atom_sim.py`, seeded from the
+`/audio` snapshot, with Linux's v3 parameters for this link (action
+`ATOM_ENCODER_CMD_SETUP` 0Fh, 7425 x 10 kHz, DIG 3, 4 lanes, 8 bpc)
+and `ucEncoderMode` 2 (DVI), then 3 (HDMI). Traces
+`sim-dig-mode2.txt` / `sim-dig-mode3.txt` in the evidence folder. The
+two differ only in:
+
+- **`DIG_FE_CNTL` bits 14:12, the encoder mode**: 2 for DVI, 3 for HDMI
+  (DIG3 read 01002100h: **DVI**, so the VBIOS drives its HDMI port as
+  DVI). DCE4 keeps the mode in the front end; the DCE5/DCE6
+  `DIG_BE_CNTL` address reads 0 here, which is why the earlier decode
+  found nothing. Then `DIG_START` (bit 10) is set; it reads back clear.
+- **`TMDS_CTL_BITS` (720Ch per DIG) bit 0**: 1 for DVI, 0 for HDMI.
+- Both write `DIG_CLOCK_PATTERN` 1Fh and leave `TMDS_CNTL` as read.
+
+Names from amdgpu `dce_6_0_d.h`, which matches DCE4 at every register
+both name. `V9XEGAE hdmi` (new mode) writes exactly that on a live link:
+mode 3, `TMDS_CTL_BITS` 0, clock pattern 1Fh, `DIG_START` pulsed. The
+picture stayed; the capture showed it doubled for a moment while it
+re-synchronised, then normal.
+
+Recording `18-26-42.mkv` (OBS as Michael set it up), with the enable
+from `on` still in place:
+
+| Time | Source | Capture audio |
+|---|---|---|
+| 7.5-22 s | WDMHDA 26D playing the 1 kHz tone (Sound Recorder) | RMS ~3,000, a single steady 1,000 Hz peak |
+| 22.5-35 s | `V9XEGAE test` (formatter test generator) | RMS ~9,900, broadband |
+| after `testoff` | nothing | RMS 0.0 |
+
+**HDMI audio works on the HD 5450 under Windows 98**: WDMHDA 26D on
+`1002:AA68`, with the display side set up as Linux does it plus the
+encoder switched from DVI to HDMI mode. Three things were missing, all
+on the display side: the encoder mode (DVI), the audio DTO (which also
+clocks the HD Audio controller), and the audio packets, infoframes and
+azalia pin state that `radeon_audio_hdmi_mode_set` writes.
+
 ## Where this leaves Phase 0
 
 1. The display side is as hypothesis 1 says: nothing enables HDMI audio
@@ -154,6 +229,10 @@ bits. INIs `V9XEGAE-*.INI` in the evidence folder.
    Linux's DTO the controller runs at rate (above). Any display driver
    that enables HDMI audio must program the DTO before the audio driver
    streams.
-3. Linux's DCE4 enable is written and takes. What is missing is a
-   verified listener: Michael to confirm which OBS source carries the
-   capture card's audio (or listen), then a recording with the tone.
+3. Done for DCE4: the encoder-mode switch plus Linux's enable gives
+   audio at the sink. Phase 0's register list is `V9XEGAE`'s `on` +
+   `hdmi` (order as run: `on` first, `hdmi` second; the reverse order
+   is not tested). Not measured: whether the order matters, what a
+   later VBIOS mode set (DOS box, mode change) does to it, and other
+   clocks than 74.25 MHz. Phase 3 (the DCE4 backend in `post_mode_set`)
+   can start from this list.

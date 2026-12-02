@@ -2,9 +2,13 @@
 
 Date: 2026-12-01
 
-Status: parked 2026-12-02, to resume later. Phase 6 probes ran on the
-reporter's Cezanne (no working audio yet: see its section); Phases 0-5
-not started. Record:
+Status: Phase 0 done on DCE4, 2026-12-02 evening: HDMI audio works on
+the HD 5450 in the i5-4570 under Windows 98 with WDMHDA 26D, once a
+probe switches the encoder from the VBIOS's DVI mode to HDMI and writes
+Linux's DCE4 enable
+([record](../decisions/2026-12-02-hd5450-wdmhda-26d-silent.md); probes
+`V9XEGAE on` + `hdmi`). Phase 6 probes ran on the reporter's Cezanne (no
+working audio yet: see its section); Phases 1-5 not started. Record:
 [2026-12-01 GitHub 38](../issues/2026-12-01-github-38-display-audio-packets.md).
 Not in 1.0 or 1.1 scope until Michael says so.
 

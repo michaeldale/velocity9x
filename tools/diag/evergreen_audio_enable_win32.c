@@ -25,7 +25,9 @@
  *   mask 0Fh) and evergreen_hdmi_enable's infoframe and sample-send bits.
  *
  * Modes: state (read only), on, off (evergreen_hdmi_enable(false) and
- * dce4_audio_enable(0)). Options: /clock:<kHz> (default from the CRTC
+ * dce4_audio_enable(0)), test / testoff (the formatter's built-in test
+ * signal, v9x_build_test), hdmi / dvi (the encoder mode the VBIOS's
+ * DIGxEncoderControl sets, v9x_build_mode). Options: /clock:<kHz> (default from the CRTC
  * timing: 25175 for 800x525, 74250 for 1650x750; refused unless
  * radeon_audio_acr's table has it),
  * /speaker:<hex> (CEA speaker allocation, default 01h, FL/FR),
@@ -83,6 +85,9 @@
 #define V9X_CRTC0_V_TOTAL        0x6e1cul
 #define V9X_CRTC0_CONTROL        0x6e70ul
 #define V9X_DIG_FE_CNTL          0x7000ul
+#define V9X_DIG_CLOCK_PATTERN    0x700cul
+#define V9X_TMDS_CNTL            0x71f0ul
+#define V9X_TMDS_CTL_BITS        0x720cul
 #define V9X_HDMI_CONTROL         0x7030ul
 #define V9X_HDMI_STATUS          0x7034ul
 #define V9X_HDMI_AUDIO_PACKET    0x7038ul
@@ -469,6 +474,10 @@ static void v9x_build_state(DWORD base)
     if (base == 0xfffffffful) {
         return;
     }
+    v9x_read(V9X_DIG_FE_CNTL + base, "DIG_FE_CNTL");
+    v9x_read(V9X_DIG_CLOCK_PATTERN + base, "DIG_CLOCK_PATTERN");
+    v9x_read(V9X_TMDS_CNTL + base, "TMDS_CNTL");
+    v9x_read(V9X_TMDS_CTL_BITS + base, "TMDS_CTL_BITS");
     v9x_read(V9X_HDMI_CONTROL + base, "HDMI_CONTROL");
     v9x_read(V9X_HDMI_STATUS + base, "HDMI_STATUS");
     v9x_read(V9X_HDMI_AUDIO_PACKET + base, "HDMI_AUDIO_PACKET_CONTROL");
@@ -636,6 +645,73 @@ static void v9x_build_off(DWORD base)
     v9x_write(V9X_HDMI_VBI_PACKET + base, 0ul, "VbiPacketOff");
 }
 
+/* test: the audio formatter's own test signal instead of the codec's
+ * samples (evergreend.h AFMT_AUDIO_TEST_EN, bit 12 of
+ * AFMT_AUDIO_PACKET_CONTROL, and AFMT_RAMP_CONTROL0-3: MAX_COUNT,
+ * MIN_COUNT, INC_COUNT, DEC_COUNT, 24 bits each). Linux never uses it,
+ * so the waveform is not documented; a ramp from 0 to 200000h in steps of
+ * 2000h is meant to give a triangle of a quarter of full scale, 512
+ * samples a period (93.75 Hz at 48 kHz), if the counts are 24-bit
+ * samples per frame. Any sound at all says the link carries audio
+ * packets; silence says it does not, whatever the codec sends. testoff
+ * clears the test bit. */
+#define V9X_AFMT_RAMP0          0x7110ul
+#define V9X_AFMT_AUDIO_TEST_EN  0x00001000ul
+#define V9X_RAMP_MAX            0x00200000ul
+#define V9X_RAMP_STEP           0x00002000ul
+
+static void v9x_build_test(DWORD base, int enable)
+{
+    v9x_request.count = 0ul;
+    if (!enable) {
+        v9x_rmw(V9X_AFMT_AUDIO_PACKET + base, ~V9X_AFMT_AUDIO_TEST_EN, 0ul,
+                "TestOff");
+        return;
+    }
+    v9x_write(V9X_AFMT_RAMP0 + base, V9X_RAMP_MAX, "RampMax");
+    v9x_write(V9X_AFMT_RAMP0 + base + 0x04ul, 0ul, "RampMin");
+    v9x_write(V9X_AFMT_RAMP0 + base + 0x08ul, V9X_RAMP_STEP, "RampInc");
+    v9x_write(V9X_AFMT_RAMP0 + base + 0x0cul, V9X_RAMP_STEP, "RampDec");
+    v9x_rmw(V9X_AFMT_AUDIO_PACKET + base, 0xfffffffful,
+            V9X_AFMT_AUDIO_TEST_EN | V9X_AFMT_SAMPLE_SEND, "TestOn");
+    v9x_read(V9X_AFMT_STATUS + base, "AFMT_STATUS");
+    v9x_read(V9X_HDMI_STATUS + base, "HDMI_STATUS");
+}
+
+/* hdmi / dvi: the encoder-mode writes the VBIOS's DIGxEncoderControl
+ * (command table 4, action ATOM_ENCODER_CMD_SETUP, DIG 3, 74.25 MHz, 4
+ * lanes, 8 bpc) makes, found by running the table from this card's ROM in
+ * docs\probe\oland-clocks-2026-11-18\atom_sim.py with ucEncoderMode 3 and
+ * 2 and comparing: DIG_FE_CNTL bits 14:12 take the mode (2 DVI, 3 HDMI),
+ * TMDS_CTL_BITS bit 0 is 1 for DVI and 0 for HDMI, DIG_CLOCK_PATTERN gets
+ * 1Fh either way, and DIG_FE_CNTL's DIG_START (bit 10) is set last. The
+ * VBIOS's own DVI setup left DIG_START clear by the time Windows ran, so
+ * it is pulsed (set, then cleared) here. Names: amdgpu dce_6_0_d.h,
+ * whose DCE6 layout matches DCE4 at every register both name. */
+#define V9X_DIG_MODE_MASK        0x00007000ul
+#define V9X_DIG_MODE_DVI         0x00002000ul
+#define V9X_DIG_MODE_HDMI        0x00003000ul
+#define V9X_DIG_START            0x00000400ul
+#define V9X_TMDS_CTL_DVI         0x00000001ul
+#define V9X_CLOCK_PATTERN_MASK   0x000003fful
+#define V9X_CLOCK_PATTERN_TMDS   0x0000001ful
+
+static void v9x_build_mode(DWORD base, int hdmi)
+{
+    v9x_request.count = 0ul;
+    v9x_rmw(V9X_DIG_FE_CNTL + base, ~V9X_DIG_MODE_MASK,
+            hdmi ? V9X_DIG_MODE_HDMI : V9X_DIG_MODE_DVI, "EncoderMode");
+    v9x_rmw(V9X_TMDS_CTL_BITS + base, ~V9X_TMDS_CTL_DVI,
+            hdmi ? 0ul : V9X_TMDS_CTL_DVI, "TmdsCtlBits");
+    v9x_rmw(V9X_DIG_CLOCK_PATTERN + base, ~V9X_CLOCK_PATTERN_MASK,
+            V9X_CLOCK_PATTERN_TMDS, "ClockPattern");
+    v9x_rmw(V9X_DIG_FE_CNTL + base, 0xfffffffful, V9X_DIG_START, "DigStart");
+    v9x_rmw(V9X_DIG_FE_CNTL + base, ~V9X_DIG_START, 0ul, "DigStartClear");
+    v9x_read(V9X_TMDS_CNTL + base, "TMDS_CNTL");
+    v9x_read(V9X_HDMI_STATUS + base, "HDMI_STATUS");
+    v9x_read(V9X_AFMT_STATUS + base, "AFMT_STATUS");
+}
+
 /* The DIG whose front end has its symbol clock on and scans CRTC0, from a
  * state run; V9X_DIG_COUNT if none or more than one. */
 static DWORD v9x_active_dig(void)
@@ -671,6 +747,10 @@ void __stdcall V9xEvergreenAudioEnableEntry(void)
     DWORD vic;
     int on;
     int off;
+    int test;
+    int testoff;
+    int hdmi;
+    int dvi;
 
     CreateDirectoryA(V9X_DIAG_DIR, 0);
     DeleteFileA(V9X_EGAE_PATH);
@@ -679,7 +759,13 @@ void __stdcall V9xEvergreenAudioEnableEntry(void)
 
     on = v9x_find(" on") != 0;
     off = v9x_find(" off") != 0;
-    v9x_text("Report", "Mode", on ? "on" : (off ? "off" : "state"));
+    testoff = v9x_find(" testoff") != 0;
+    test = !testoff && v9x_find(" test") != 0;
+    hdmi = v9x_find(" hdmi") != 0;
+    dvi = v9x_find(" dvi") != 0;
+    v9x_text("Report", "Mode", on ? "on" : (off ? "off" :
+             (test ? "test" : (testoff ? "testoff" :
+             (hdmi ? "hdmi" : (dvi ? "dvi" : "state"))))));
 
     speaker = v9x_option("/speaker:", 0x01ul, 1);
     v9x_key("Report", "Speaker", speaker);
@@ -748,8 +834,12 @@ void __stdcall V9xEvergreenAudioEnableEntry(void)
         v9x_build_on(base, acr, speaker, v9x_find("/noavi") == 0, vic);
     } else if (off) {
         v9x_build_off(base);
+    } else if (test || testoff) {
+        v9x_build_test(base, test);
+    } else if (hdmi || dvi) {
+        v9x_build_mode(base, hdmi);
     }
-    if (on || off) {
+    if (on || off || test || testoff || hdmi || dvi) {
         if (!v9x_run()) {
             v9x_finish(2u);
         }

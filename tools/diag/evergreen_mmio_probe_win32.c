@@ -1228,6 +1228,44 @@ static void v9x_decode_audio_dig(DWORD dig)
                (value & V9X_EG_DP_SEC_ASP_ENABLE) != 0ul);
 }
 
+/*
+ * /rom: the video BIOS image the system BIOS shadowed at C0000h, copied to
+ * V9XROM.BIN for its AtomBIOS tables (V9XSIMM's /rom, si_mmio_probe_win32.c;
+ * docs\plans\ati-evergreen-clocks-from-the-vbios.md step 2). Win98 maps the
+ * system VM's first megabyte at linear 0 in every Win32 process, so this
+ * reads memory and touches nothing on the card; it is the card's only when
+ * the card is the primary adapter. The length is the option ROM header's
+ * (55h AAh, then the size in 512-byte blocks).
+ */
+#define V9X_ROM_SHADOW   0x000c0000ul
+#define V9X_ROM_BLOCK    512ul
+#define V9X_ROM_PATH     V9X_DIAG_PATH("V9XROM.BIN")
+
+static void v9x_dump_rom(void)
+{
+    const BYTE *rom = (const BYTE *)V9X_ROM_SHADOW;
+    DWORD bytes;
+    DWORD written = 0ul;
+    HANDLE file;
+
+    if (rom[0] != 0x55u || rom[1] != 0xaau) {
+        v9x_text("Rom", "Result", "NO-SIGNATURE");
+        return;
+    }
+    bytes = (DWORD)rom[2] * V9X_ROM_BLOCK;
+    v9x_number("Rom", "Bytes", bytes);
+    file = CreateFileA(V9X_ROM_PATH, GENERIC_WRITE, 0, 0, CREATE_ALWAYS,
+                       FILE_ATTRIBUTE_NORMAL, 0);
+    if (file == INVALID_HANDLE_VALUE) {
+        v9x_text("Rom", "Result", "CREATE-FAILED");
+        return;
+    }
+    WriteFile(file, rom, bytes, &written, 0);
+    CloseHandle(file);
+    v9x_number("Rom", "Written", written);
+    v9x_text("Rom", "Result", written == bytes ? "WRITTEN" : "SHORT");
+}
+
 void __stdcall V9xEvergreenMmioEntry(void)
 {
     DWORD config;
@@ -1241,6 +1279,9 @@ void __stdcall V9xEvergreenMmioEntry(void)
     v9x_text("Report", "Tool", "V9XEGMM");
     v9x_text("Report", "Build", V9X_BUILD_ID);
     v9x_text("Report", "Access", "mmio-read-only");
+    if (v9x_switch("/rom")) {
+        v9x_dump_rom();
+    }
 
     config = v9x_find_device();
     if (config == 0ul) {
