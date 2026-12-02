@@ -18,11 +18,12 @@
  * C:\V9XDIAG\V9XRNAE.INI: the encoder chosen, and for every operation
  * its register, value before and value after.
  *
- * Not done here, deliberately: no ELD, no audio descriptors (Linux's
- * az_configure). WDMHDA reads neither (Drew, GitHub 38), so this isolates
- * the packet enable. The DTO uses Linux's Renoir DP reference clock,
- * 600 MHz with no spread (rn_clk_mgr.c dprefclk_khz, dprefclk_ss_percentage
- * 0); not measured on this machine.
+ * Not done here: the ELD and audio descriptors that Linux's az_configure
+ * also writes (WDMHDA reads neither; Drew, GitHub 38). The endpoint's
+ * CHANNEL_SPEAKER (speaker allocation and DP connection type), SDP
+ * splitting and the spread-adjusted DTO were added after a Linux register
+ * dump from M-VEYK4N showed them set there; the first run lacked them and
+ * gave noise instead of music.
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -78,7 +79,9 @@
 #define V9X_ENC_STRIDE                   0x400ul
 #define V9X_ENC_COUNT                    5ul
 #define V9X_EP_COUNT                     6ul
+#define V9X_DP_SEC_FRAMING4              0x157c0ul
 #define V9X_IX_PIN_SENSE                 0x23ul
+#define V9X_IX_CHANNEL_SPEAKER           0x25ul
 #define V9X_IX_HOT_PLUG                  0x54ul
 
 /* Fields (dcn_2_1_0_sh_mask.h). */
@@ -103,11 +106,23 @@
 #define V9X_SEC_ACM_ENABLE               0x00010000ul
 #define V9X_HOT_PLUG_CG_DISABLE          0x00000001ul
 #define V9X_HOT_PLUG_AUDIO_ENABLED       0x80000000ul
+#define V9X_SDP_SPLITTING                0x00000001ul
+
+/* CHANNEL_SPEAKER as dce_aud_az_configure leaves it for DP stereo:
+ * SPEAKER_ALLOCATION 6:0 = FL/FR (CEA-861 speaker allocation bit 0),
+ * LFE_PLAYBACK_LEVEL 25:24, HDMI_CONNECTION 16 and EXTRA_CONNECTION_INFO
+ * bit 18 cleared, DP_CONNECTION 17 set. */
+#define V9X_SPEAKER_KEEP                 0xfcfcff80ul
+#define V9X_SPEAKER_DP_STEREO            0x00020001ul
 
 /* DTO1 for DP (dce_audio.c get_azalia_clock_info_dp): phase 24 MHz and
- * module the DP reference clock, both in 100 Hz units. */
+ * module the DP reference clock, both in 100 Hz units. The module is
+ * what Linux wrote on M-VEYK4N (amdgpu_regs dump, GitHub 38,
+ * 2026-12-02): 598,874 kHz, the 600 MHz DPREFCLK less its spread
+ * (dce_clk_mgr.c dce_adjust_dp_ref_freq_for_ss); the first run used
+ * 600,000 kHz. */
 #define V9X_DTO1_PHASE                   240000ul
-#define V9X_DTO1_MODULE                  6000000ul
+#define V9X_DTO1_MODULE                  5988740ul
 
 /* DP_SEC_AUD_N default and the auto-calculated timestamp
  * (dcn10_stream_encoder.c DP_SEC_AUD_N__DP_SEC_AUD_N__DEFAULT 0x8000,
@@ -417,7 +432,7 @@ static void v9x_build_on(DWORD encoder, DWORD endpoint)
     v9x_rmw(V9X_DCCG_AUDIO_DTO_SOURCE, ~V9X_DTO_SEL_MASK, V9X_DTO_SEL_DTO1,
             "DTO_SOURCE DTO_SEL=1");
     v9x_rmw(V9X_DCCG_AUDIO_DTO1_MODULE, 0ul, V9X_DTO1_MODULE,
-            "DTO1_MODULE=6000000");
+            "DTO1_MODULE=5988740");
     v9x_rmw(V9X_DCCG_AUDIO_DTO1_PHASE, 0ul, V9X_DTO1_PHASE,
             "DTO1_PHASE=240000");
     v9x_rmw(V9X_DCCG_AUDIO_DTO_SOURCE, 0xfffffffful, V9X_DTO2_USE_512FBR,
@@ -429,6 +444,18 @@ static void v9x_build_on(DWORD encoder, DWORD endpoint)
             "AFMT_AUDIO_SRC_SELECT=endpoint");
     v9x_rmw(V9X_AFMT_AUDIO_PACKET_CONTROL2 + base, ~V9X_CHANNEL_ENABLE_MASK,
             V9X_CHANNELS_STEREO, "AFMT_AUDIO_CHANNEL_ENABLE=FL|FR");
+
+    /* dce_aud_az_configure: the speaker allocation and the connection
+     * type, which tells the endpoint the sink is DP. The ELD and audio
+     * descriptors it also writes are left out (WDMHDA reads neither). */
+    v9x_op(V9X_OP_IX_RMW, endpoint, V9X_IX_CHANNEL_SPEAKER, V9X_SPEAKER_KEEP,
+           V9X_SPEAKER_DP_STEREO, "CHANNEL_SPEAKER FL|FR DP_CONNECTION=1");
+
+    /* dcn20_stream_encoder.c enc2_stream_encoder_dp_set_stream_attribute:
+     * SDP splitting, which Linux turns on for this monitor (the sink
+     * reports it can take split SDPs). */
+    v9x_rmw(V9X_DP_SEC_FRAMING4 + base, ~V9X_SDP_SPLITTING,
+            V9X_SDP_SPLITTING, "DP_SST_SDP_SPLITTING=1");
 
     /* dce_aud_az_enable: AUDIO_ENABLED with clock gating held off, then
      * clock gating allowed again. */

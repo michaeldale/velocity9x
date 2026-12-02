@@ -133,14 +133,37 @@ reads the packets. The display-side packet registers after the enable
 0) and the audio infoframe source (AFMT_INFOFRAME_CONTROL0 0), which
 Linux does not program for DP either.
 
+## Linux on the same machine, playing music correctly
+
+The reporter read the same registers under Linux through amdgpu's
+debugfs `amdgpu_regs` while music played over DP (GitHub 38, second
+attempt; the first file was empty because the command assumed `dri/0`):
+[linux-amdgpu-regs.txt](../probe/2026-12-02-cezanne-audio-m-veyk4n/linux-amdgpu-regs.txt).
+Linux drives the same encoder (DIG3) from the same endpoint (AFMT source
+3), with the same channel enable (0300h, so that assumption holds), the
+same AFMT_AUDIO_INFO0 (170h) and the same all-zero IEC 60958 words. It
+differs in four registers only:
+
+| Register | Linux | Ours | Reading |
+| --- | --- | --- | --- |
+| DCCG_AUDIO_DTO1_MODULE | 005B6184h | 005B8D80h | 598,874 kHz: 600 MHz less a 0.375 % down-spread (`dce_adjust_dp_ref_freq_for_ss`); ours ignored the spread, 0.19 % off |
+| DP3_DP_SEC_FRAMING4 | 00000001h | 0 | DP_SST_SDP_SPLITTING: Linux splits SDPs, which this sink supports |
+| DP3_DP_SEC_CNTL | 08501111h | 00001111h | Linux also sends GSP0, GSP2, GSP7 (generic packets, not audio) |
+| DP3_DP_SEC_AUD_M_READBACK | 3E4h | 0BA4h | Linux trains the link at 8.1 Gb/s (Maud gives 808 MHz), ReBIOS at 2.7 |
+
+The dump cannot show the endpoint's indexed registers (they need the
+index written). Linux's `dce_aud_az_configure`, which our first sequence
+skipped, writes one of them: CHANNEL_SPEAKER (25h), with the speaker
+allocation and a DP_CONNECTION bit; on our machine it reads 0. That is
+the likeliest reason for noise in place of music.
+
 ## Next
 
-Not settled: whether Linux on this machine reads the same values in the
-AFMT/DP_SEC registers while it plays music correctly. A read-only dump
-under Linux (`umr`, or `/sys/kernel/debug/dri/0/amdgpu_regs` at the
-offsets above) is the cheapest comparison and would show what our
-sequence leaves out. If the music comes right, this register list
-becomes the Phase 6 hook and the template for Phase 3 on DCE4.
+`V9XRNAE` updated (whitelist: CHANNEL_SPEAKER and DP_SEC_FRAMING4): it
+now writes CHANNEL_SPEAKER = 00020001h (FL/FR, DP connection) before
+`az_enable`, sets SDP splitting, and uses Linux's DTO1 module 5,988,740.
+Retest with the owner listening. If the music comes right, this register
+list becomes the Phase 6 hook and the template for Phase 3 on DCE4.
 
 The enable is still in place on M-VEYK4N (until the next mode change or
 reboot); `V9XRNAE off` reverses it.

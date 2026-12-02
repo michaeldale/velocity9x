@@ -14,11 +14,12 @@
 ; 128 KiB-aligned memory BAR5, as RNAU.VXD):
 ;   DCCG audio DTO registers 5ACh-5BFh: read and write;
 ;   for each of the five stream encoders (DIG0/DP0 offsets plus n * 400h,
-;   n 0-4): the AFMT audio registers and DP_SEC_CNTL / _AUD_N /
-;   _TIMESTAMP, read and write; DIG_BE_CNTL, DIG_BE_EN_CNTL and
+;   n 0-4): the AFMT audio registers and DP_SEC_CNTL / _FRAMING4 /
+;   _AUD_N / _TIMESTAMP, read and write; DIG_BE_CNTL, DIG_BE_EN_CNTL and
 ;   DP_VID_STREAM_CNTL, read only;
-;   for audio endpoints 0-5, the indexed register 54h
-;   (AZALIA_F0_CODEC_PIN_CONTROL_HOT_PLUG_CONTROL) and 23h (pin sense,
+;   for audio endpoints 0-5, the indexed registers 54h
+;   (AZALIA_F0_CODEC_PIN_CONTROL_HOT_PLUG_CONTROL) and 25h (_CHANNEL_SPEAKER,
+;   which dce_audio.c dce_aud_az_configure writes), and 23h (pin sense,
 ;   read only), through the endpoint's INDEX/DATA pair; the index is saved
 ;   before and put back after each such operation.
 ; Offsets are Linux v6.12 dcn_2_1_0_offset.h plus renoir_ip_offset.h
@@ -61,6 +62,7 @@ RE_EP_INDEX0            equ 0e118h
 RE_EP_STRIDE            equ 18h
 RE_EP_DATA              equ 4
 RE_IX_HOT_PLUG          equ 54h
+RE_IX_CHANNEL_SPEAKER   equ 25h
 RE_IX_PIN_SENSE         equ 23h
 
 ; Operation kinds.
@@ -109,9 +111,10 @@ REEncoder label dword
     dd 015698h, 01569ch, 1  ; AFMT_CNTL
     dd 015730h, 015734h, 0  ; DP_VID_STREAM_CNTL
     dd 0157ach, 0157b0h, 1  ; DP_SEC_CNTL
+    dd 0157c0h, 0157c4h, 1  ; DP_SEC_FRAMING4
     dd 0157c4h, 0157c8h, 1  ; DP_SEC_AUD_N
     dd 0157d4h, 0157d8h, 1  ; DP_SEC_TIMESTAMP
-RE_ENCODER_COUNT        equ 10
+RE_ENCODER_COUNT        equ 11
 
 REResult label dword
     dd RE_MAGIC                 ; 00 magic
@@ -225,6 +228,8 @@ RE_Op_Indexed:
     jae     short RE_Op_No
     mov     ecx, [edi+8]
     cmp     ecx, RE_IX_HOT_PLUG
+    je      short RE_Op_Yes
+    cmp     ecx, RE_IX_CHANNEL_SPEAKER
     je      short RE_Op_Yes
     cmp     eax, RE_OP_IX_READ
     jne     short RE_Op_No
