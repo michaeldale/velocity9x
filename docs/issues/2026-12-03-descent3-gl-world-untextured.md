@@ -66,6 +66,21 @@ the spec's rule, which our tests pin, for one game's fallback path.
 
 Gates: build-host and run-checks passed.
 
+## Test build (3927f7a6, 2026-12-03)
+
+`velocity9x-1.2.0-3927f7a6-ati-gl-test.zip`: the ati package of v1.2.0
+with this change's code cherry-picked (branch `gl-packed-pixels-1.2`,
+commit 3927f7a6), so it carries none of main's untested PAT fallback
+(the build that stopped the W9000,
+[2026-12-02-ati-no-pat-write-combining.md](2026-12-02-ati-no-pat-write-combining.md)).
+TESTBUILD.TXT asks whether the world is textured, for V9XGL.LOG and for
+the card. SHA-256
+`03369fe613937928e2d44291ccac3685250a07e2b00144ecc55d7df3ba585180`;
+V9XGL.DLL `729886212baeba8e63a6179a9fb872cfdbcac314896e5ac5728ba3239c2bb55d`.
+Attached to
+[issue 36](https://github.com/michaeldale/velocity9x/issues/36#issuecomment-7359819509);
+the attachment downloaded anonymously with the same hash.
+
 ## Not known
 
 - Whether Descent 3 then draws its world on either card: no test machine
