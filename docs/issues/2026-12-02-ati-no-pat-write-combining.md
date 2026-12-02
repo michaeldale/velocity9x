@@ -1,6 +1,7 @@
 # HD 5770 (V9X-5E7GFS): the ati family never write-combines where the BIOS's MTRRs refuse; no PAT fallback
 
-Date: 2026-12-02. Status: **open; fix implemented, untested on hardware.**
+Date: 2026-12-02. Status: **open; the test build stops a FirePro W9000
+at boot (below); cause not found.**
 Field report V9X-5E7GFS (no contact given).
 
 ## Seen
@@ -113,6 +114,45 @@ which names the CPU: a Phenom II X6 1090T, so a result would be the first
 PAT measurement on an AMD CPU. Not run anywhere yet. Attached to
 [the issue](https://github.com/michaeldale/velocity9x/issues/21#issuecomment-7343616244)
 the same day (issue left closed).
+
+## The test build on a FirePro W9000 (2026-12-02)
+
+[Issue 15](https://github.com/michaeldale/velocity9x/issues/15#issuecomment-7349751500),
+lss4: the same zip on the W9000 (Tahiti `1002:6780`) stops at boot with
+"Exception `0D` at `1677:00000785`". 1.2.0 boots on that machine; lss4 ran
+3DMark 2001 on it after going back. This is the first machine the PAT
+route has run on under ati: in its 1.1.0 record
+(`../probe/issue15-si-ati-1.1.0-2026-11-29/V9XBOOT-W9000.INI`) the BIOS
+types the 256 MiB BAR at E0000000 write-through (pair 4), the MTRR plan
+refuses (reason 7), and so this build calls the fallback. That machine's
+vbe boots wrote `PatWrite=ok pages=00001000`, so PAT itself works on its
+CPU with 16 MiB; the ati row asks for 128 MiB.
+
+Checked, by rebuilding 4f3141c7 in a worktree (its V9XDISP.DRV matches
+the zip's byte for byte apart from the build path in the non-resident
+name table):
+
+- `0785` is not in V9XDISP.DRV. In `_TEXT` it falls inside an instruction
+  of `v9x_vbe_build_mode_table_ex_`, in LEAFCODE inside one in
+  `vbe_parse.c`; SSWCODE is 21Fh bytes. No other 16-bit module of ours
+  runs at boot (V9X16LD.EXE is a test tool). The faulting code is
+  probably Windows' own (GDI, DIBENG, USER), reached through something
+  the driver did or handed it.
+- `ati_wc16.c` and the stub, disassembled: the far-pointer arguments
+  carry SS, PASCAL argument order and `retf`/`ret` counts match, the
+  returned record is DS-based, and the stub's prototype matches
+  `hw16.h`'s.
+- The mini-VDD's cover checks every page of the range before editing
+  any, so 128 MiB against 16 MiB changes only the count.
+
+The other changes since 1.2.0 that reach the SI rows (screen-shadow
+flipped-page cursor, the 20 KiB shared block, vbe16.c in LEAFCODE) also
+reach the HD 5450, which runs them (boot 316), so the PAT route is the
+W9000's one difference from a machine where the build works. That
+is an inference, not a measurement. Asked of lss4: `V9XBOOT.INI` from
+the failing boot, the message's full text, and whether an empty
+`C:\V9XDIAG\NOWC.TXT` (which skips the fallback, `PatWrite=off-marker`)
+lets the same build boot.
 
 ## Done when
 
