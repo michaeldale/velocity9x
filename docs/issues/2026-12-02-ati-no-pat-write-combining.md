@@ -1,7 +1,8 @@
 # HD 5770 (V9X-5E7GFS): the ati family never write-combines where the BIOS's MTRRs refuse; no PAT fallback
 
-Date: 2026-12-02. Status: **open; the test build stops a FirePro W9000
-at boot (below); cause not found.**
+Date: 2026-12-02. Status: **open; the fix works on the reporter's HD 5770
+(i7-860) and on the HD 5450 in the i5-4570; the same build stops a
+FirePro W9000 at boot (below), cause not found.**
 Field report V9X-5E7GFS (no contact given).
 
 ## Seen
@@ -154,10 +155,29 @@ the failing boot, the message's full text, and whether an empty
 `C:\V9XDIAG\NOWC.TXT` (which skips the fallback, `PatWrite=off-marker`)
 lets the same build boot.
 
+## The fix on two machines (2026-12-03)
+
+- **The reporter's HD 5770**, report V9X-H57WX0 (alectrona6400, issue
+  21): the 4f3141c7 test build on an i7-860 under Windows ME. The BIOS
+  shape is V9X-5E7GFS's (pair 3 UC at D0000000, 256 MiB), so
+  `MtrrWrite=refused` with r=11 again, then `PatWrite=ok pages=00008000
+  hi=00070101` and `EvergreenEngine=claimed`. In the reporter's words,
+  "2D acceleration works now". The Phenom II X6 was not tried: the
+  reporter's boards for it do not run 9x well, so PAT on an AMD CPU is
+  still unmeasured.
+- **The HD 5450 in the i5-4570**, boot 318 (main's ati set, e7eaab0e):
+  this BIOS also covers the card's BAR at E0000000 with a UC pair (pair
+  6), `MtrrWrite=refused` r=11, `PatWrite=ok pages=00008000`, and
+  Windows boots and runs normally (boots 316-318 carried the fallback).
+
+Both are Intel CPUs with a UC MTRR over the BAR. The W9000's BIOS types
+its BAR write-through (pair 4 type 4), not UC; whether that, its CPU, or
+something else is the difference is not known.
+
 ## Done when
 
 - The reporter's HD 5770 boots with `PatWrite=ok pages=00008000` and an
-  intact desktop, and says whether 2D is still slow.
+  intact desktop, and says whether 2D is still slow. **Met** (V9X-H57WX0).
 - A machine whose MTRR route works (W9QI0DAD) boots unchanged: `MtrrWrite=ok`
   and no new `PatWrite=` key.
 
