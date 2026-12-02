@@ -1,0 +1,52 @@
+# GitHub 39: UT99's brightness does nothing on a 9500 GT; the nvidia family has no gamma ramp
+
+Date: 2026-12-03. Status: **open; cause read from the code, no hook
+written, nothing measured.**
+[GitHub issue 39](https://github.com/michaeldale/velocity9x/issues/39),
+JuandresPUCE: GeForce 9500 GT (G96), Windows 98 SE, Velocity9x 1.2.0,
+DirectX 9.0b. The same hardware under Windows 2000 with NVIDIA 258.96
+changes brightness.
+
+## Seen
+
+Unreal Tournament (v432), Direct3D renderer, 1024x768x32: the Brightness
+slider in Preferences > Video changes nothing on screen. The report also
+says CPU clock and RAM "are not displayed correctly", without saying
+where. Nothing in the screenshot shows them; probably not this driver,
+asked.
+
+## Why
+
+UT99's Direct3D renderer sets brightness through DirectDraw's gamma
+control, which DirectDraw offers only when the display driver claims
+`C1_GAMMA_RAMP` and answers ordinal 32
+([2026-10-14-gamma-ramp-ordinal-32.md](../decisions/2026-10-14-gamma-ramp-ordinal-32.md)).
+`ddi.c` claims it only for a family with `load_gamma` and `gamma_device`
+hooks whose device says its table is the one scanned out. Only the ati
+family has them, and only for its Mach64-DAC and AVIVO rows. The nvidia
+family has neither, so on every NVIDIA row `SetDeviceGammaRamp` fails and
+`DDCAPS2_PRIMARYGAMMA` is clear: the slider has nothing to call. The same
+gap as the vbe family's
+([2026-11-06-no-gamma-ramp-at-8bpp-or-on-vbe.md](2026-11-06-no-gamma-ramp-at-8bpp-or-on-vbe.md)).
+
+## What a hook needs, not yet known
+
+In the modes the VBE sets, the Tesla head scans out through the VGA
+emulation, not an EVO channel (`include/velocity9x/nv50_crtc.h`,
+measured on the GT218). Whether the VGA DAC table (3C8h/3C9h, or the
+same table through BAR0) is applied to 16 and 32 bpp pixels there, as
+the RAMDAC palette is on the pre-NV50 chips when it is not bypassed, is
+not measured. The first step is a probe on a Tesla card: under a 32-bpp
+desktop, write a dimmed ramp to the DAC and look at the picture, then put
+the identity back. If the DAC is bypassed, the next candidates are the
+VBIOS's own gamma (VBE 4F09h with a direct-colour flag) and the head's
+LUT through EVO, which is much more work.
+
+Machines: Avon1's G96, M-KCC008 (offline 2026-12-03); W9QI0DAD's GT210
+is out (HD 5450 since 2026-11-26).
+
+## Done when
+
+A Tesla row claims `C1_GAMMA_RAMP`, `SetDeviceGammaRamp` changes the
+picture on a measured card, and UT99's slider works on the reporter's
+9500 GT.
