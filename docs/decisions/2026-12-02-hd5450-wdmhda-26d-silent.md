@@ -108,14 +108,52 @@ exactly 192,000 B/s. So on this card **the HD Audio side does not stream
 normally either**: the silence has two causes in series until one is
 fixed.
 
+## Linux's DCE4 enable, written (Michael's go-ahead, boot 307)
+
+`V9XEGAE` (new: `tools/diag/evergreen_audio_enable*`,
+`scripts/build-evergreen-audio-enable.ps1`) writes what
+`radeon_audio_hdmi_mode_set`, `dce4_audio_enable` and
+`evergreen_hdmi_enable` write, in that order, to the DIG whose front end
+runs on CRTC0 (DIG3), each write read back; `off` undoes the enable
+bits. INIs `V9XEGAE-*.INI` in the evidence folder.
+
+- **The VBIOS mode is 1280x720p60, not 640x480**: CRTC0's totals read
+  1650x750 (CEA VIC 4, 74.25 MHz); the 640x480 desktop is scaled. The
+  probe takes clock and VIC from the totals: DTO0 phase 48000 / module
+  74250, ACR N 6144 / CTS 74250 at 48 kHz, AVI infoframe VIC 4, 16:9.
+- Every write read back as written; the picture stayed (capture
+  screenshot after `on`). `HDMI_ACR_STATUS_1` then reads 1800h (N =
+  6144 going out); during playback `AFMT_STATUS` reads 50000010h:
+  `AUDIO_ENABLE` set, so the encoder takes the codec's stream.
+- **The audio DTO is also the HD Audio controller's clock.** With it
+  programmed, `V9XRNHD` during the 60 s tone reads `WALCLK` advancing
+  ~6.16 million per 256 ms sample (24 MHz, as the specification says),
+  the stream position ~49,000 bytes per sample (192 KB/s) and the stream
+  running through all 24 samples, its buffer changing every sample.
+  Before, with the DTO as the VBIOS left it, the same controller ran at
+  ~80 KB/s, `WALCLK` was ~25 times too fast and the stream ended after
+  ~2.5 s. So the slow WDMHDA stream was a display-side fault, not
+  WDMHDA's.
+- **The capture still recorded no tone**: 20 s of the tone playing in
+  real time (`17-45-38.mkv`) reads RMS 0.3 throughout, digital silence.
+  But so does a control with audio `off` (`17-46-21.mkv`), and the
+  earlier recordings' noise (RMS 150-4000) is gone without any change
+  here, so it was probably the room microphone ("Mic/Aux", the default
+  device). Which OBS source carries the capture card's own audio, if
+  any, could not be told through the OBS tools ("Audio Input Capture" is
+  a WASAPI id with no name; the video source shows no audio settings).
+  The capture result is therefore **unknown, not negative**.
+- Left with audio `on` (boot 307) for a listen; a reboot restores the
+  VBIOS state.
+
 ## Where this leaves Phase 0
 
 1. The display side is as hypothesis 1 says: nothing enables HDMI audio
    on DCE4 under the VBIOS mode, and likely not even HDMI data islands.
-2. WDMHDA 26D's stream on `1002:AA68` runs slow and ends early; worth a
-   report to Drew with the sampler INI. Not known whether the controller
-   needs something from the display side (its clock) to run at rate.
-3. The next display-side step is a write probe with Linux's DCE4 enable
-   (`evergreen_hdmi_enable`, `dce4_hdmi_audio_set_dto`,
-   `dce4_set_audio_packet`, the ACR and infoframes), plus finding the
-   real DCE4 encoder-mode register; it needs Michael's go-ahead.
+2. WDMHDA 26D's slow, short stream was the unprogrammed audio DTO: with
+   Linux's DTO the controller runs at rate (above). Any display driver
+   that enables HDMI audio must program the DTO before the audio driver
+   streams.
+3. Linux's DCE4 enable is written and takes. What is missing is a
+   verified listener: Michael to confirm which OBS source carries the
+   capture card's audio (or listen), then a recording with the tone.
