@@ -1,0 +1,11 @@
+[EvergreenClocks]
+Result=read
+Device=26873
+DefaultSclk10kHz=70000
+DefaultMclk10kHz=80000
+Sclk10kHz=69999
+Mclk10kHz=79987
+TableWrote=0
+BadOffset=0
+FaultOpcode=0
+FaultOffset=0
