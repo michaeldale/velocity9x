@@ -94,6 +94,11 @@
 #include "velocity9x/hw16.h"
 #include "velocity9x/engine_abi.h"
 
+/* ati_hw16.c: the PAT write-combining fallback the WC rows name. */
+void v9x_ati_write_combine(unsigned long linear, unsigned long bytes,
+                           unsigned short mtrr_reason,
+                           void (*write)(const char *key, const char *value));
+
 /* eg_audio16.c (LEAFCODE): the HDMI audio outcome, for the diagnostics. */
 const char * V9X_LEAF_FAR v9x_eg_audio_state(void);
 
@@ -411,7 +416,7 @@ const V9X_HW16_DEVICE v9x_evergreen_cedar_device = {
      * MiB is write-combined too, as the Oland's (V9X_HW16_WC_BAR256); not
      * yet run on an Evergreen card. */
     V9X_HW16_WC_BAR256,
-    0,                      /* write_combine_fallback */
+    v9x_ati_write_combine,  /* write_combine_fallback: PAT (ati_hw16.c) */
     /* GDI has no engine on any Evergreen chip and reads the screen at 8
      * MB/s on Trinity, so it draws into the shadow, as Carrizo's does
      * (docs\decisions\2026-11-12-ati-screen-shadow.md). */
@@ -434,7 +439,7 @@ const V9X_HW16_DEVICE v9x_evergreen_juniper_device = {
     V9X_CEDAR_MAP_BYTES,
     0,                      /* engine_reserve_offset */
     V9X_HW16_WC_BAR256,     /* as Cedar's */
-    0,                      /* write_combine_fallback */
+    v9x_ati_write_combine,  /* write_combine_fallback: PAT (ati_hw16.c) */
     V9X_HW16_SCREEN_SHADOW  /* as Cedar's */
 };
 
@@ -454,7 +459,7 @@ const V9X_HW16_DEVICE v9x_evergreen_redwood_device = {
     V9X_CEDAR_MAP_BYTES,
     0,                      /* engine_reserve_offset */
     V9X_HW16_WC_BAR256,     /* as Cedar's */
-    0,                      /* write_combine_fallback */
+    v9x_ati_write_combine,  /* write_combine_fallback: PAT (ati_hw16.c) */
     V9X_HW16_SCREEN_SHADOW  /* as Cedar's */
 };
 
@@ -475,7 +480,7 @@ const V9X_HW16_DEVICE v9x_evergreen_turks_device = {
     V9X_CEDAR_MAP_BYTES,
     0,                      /* engine_reserve_offset */
     V9X_HW16_WC_BAR256,     /* as Cedar's */
-    0,                      /* write_combine_fallback */
+    v9x_ati_write_combine,  /* write_combine_fallback: PAT (ati_hw16.c) */
     V9X_HW16_SCREEN_SHADOW  /* as Cedar's */
 };
 
@@ -495,7 +500,7 @@ const V9X_HW16_DEVICE v9x_evergreen_caicos_device = {
     V9X_CEDAR_MAP_BYTES,
     0,                      /* engine_reserve_offset */
     V9X_HW16_WC_BAR256,     /* as Cedar's */
-    0,                      /* write_combine_fallback */
+    v9x_ati_write_combine,  /* write_combine_fallback: PAT (ati_hw16.c) */
     V9X_HW16_SCREEN_SHADOW  /* as Cedar's */
 };
 
@@ -523,7 +528,7 @@ const V9X_HW16_DEVICE v9x_evergreen_trinity_device = {
      * 2026-11-18 the whole 256 MiB BAR0, the CP's ring window at 240 MiB
      * included, as the Oland's (V9X_HW16_WC_BAR256); not yet run here. */
     V9X_HW16_WC_BAR256,
-    0,                      /* write_combine_fallback */
+    v9x_ati_write_combine,  /* write_combine_fallback: PAT (ati_hw16.c) */
     V9X_HW16_SCREEN_SHADOW  /* as Cedar's */
 };
 

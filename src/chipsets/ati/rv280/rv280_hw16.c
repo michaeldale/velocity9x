@@ -28,6 +28,11 @@
 #include "velocity9x/hw16.h"
 #include "velocity9x/engine_abi.h"
 
+/* ati_hw16.c: the PAT write-combining fallback the WC rows name. */
+void v9x_ati_write_combine(unsigned long linear, unsigned long bytes,
+                           unsigned short mtrr_reason,
+                           void (*write)(const char *key, const char *value));
+
 /* runtime.asm, ati family only. */
 extern unsigned short __far __pascal V9xPciReadAtiMmioBar(
     unsigned long __far *base);
@@ -90,7 +95,7 @@ static void v9x_rv280_fill_engine(unsigned long framebuffer_linear_base,
     0ul,                    /* map_bytes: the VBE's size */ \
     0,                      /* engine_reserve_offset */ \
     V9X_HW16_WC_MAPPING, \
-    0,                      /* write_combine_fallback */ \
+    v9x_ati_write_combine,  /* write_combine_fallback: PAT (ati_hw16.c) */ \
     V9X_HW16_SCREEN_SHADOW
 
 /*

@@ -1060,7 +1060,10 @@
         Sources = @(
             @{ Name = 'build'; Path = 'src\common\build.c' }
             @{ Name = 'log'; Path = 'src\common\log.c' }
-            @{ Name = 'mode'; Path = 'src\common\mode.c' }
+            # src\common\mode.c is not linked here: nothing in this image
+            # calls it (the backends that do are host-built), its 32-bit
+            # multiply and divide keep it out of LEAFCODE, and its 492 bytes
+            # of _TEXT made room for the PAT fallback's stub (V9X-5E7GFS).
             # In LEAFCODE with vsync.c below: nothing in this image calls it
             # (the backends that do are host-built), and _TEXT is full.
             @{ Name = 'resources'; Path = 'src\common\resources.c'; CodeSegment = 'LEAFCODE' }
@@ -1073,6 +1076,9 @@
             # few places through far entries, have a segment of their own.
             @{ Name = 'edid'; Path = 'src\common\edid.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'mtrr'; Path = 'src\common\mtrr.c'; CodeSegment = 'LEAFCODE' }
+            # The PAT plan, for ati_wc16.c's write-combining fallback, which
+            # calls it near from LEAFCODE.
+            @{ Name = 'pat'; Path = 'src\common\pat.c'; CodeSegment = 'LEAFCODE' }
             # The screen shadow, as the vbe family has it, for the chips whose
             # GDI has no engine: the Evergreen, VI and CIK rows set
             # V9X_HW16_DEVICE.screen_shadow; Mach64 and the Rages keep GDI
@@ -1123,6 +1129,9 @@
             @{ Name = 'ati_hw16';Path = 'src\chipsets\ati\ati_hw16.c' }
             # The gamma hook's body: _TEXT has no room (ati_gamma16.c).
             @{ Name = 'ati_gamma16'; Path = 'src\chipsets\ati\ati_gamma16.c'; CodeSegment = 'LEAFCODE' }
+            # The write-combining fallback's body, PAT where the BIOS's MTRRs
+            # refuse (V9X-5E7GFS): _TEXT has no room (ati_wc16.c).
+            @{ Name = 'ati_wc16'; Path = 'src\chipsets\ati\ati_wc16.c'; CodeSegment = 'LEAFCODE' }
             # In LEAFCODE since the display-audio hook's call sites took
             # _TEXT 65 bytes past its budget (2026-12-02): three INT 10h
             # wrappers, no 32-bit arithmetic, called far from enable16.c
@@ -1154,9 +1163,10 @@
         # entries far, since it is compiled in LEAFCODE here (vbe16.h).
         Defines = @('V9X_DURABLE_TRAIL', 'V9X_SCREEN_SHADOW',
                     'V9X_HW16_AFTER_MODE_SET', 'V9X_VBE16_LEAF')
-        # runtime.asm's BAR2 read and mini-VDD map for the Mobility engine.
+        # runtime.asm's BAR2 read and mini-VDD map for the Mobility engine;
+        # V9X_PAT_ROUTE_LEAF, its PAT verbs in LEAFCODE, for ati_wc16.c.
         RuntimeDefines = @('V9X_ATI_FAMILY', 'V9X_DURABLE_TRAIL',
-                           'V9X_SCREEN_SHADOW')
+                           'V9X_SCREEN_SHADOW', 'V9X_PAT_ROUTE_LEAF')
         SkeletonOutput = 'build\win16-ddi-ati'
         PackageOutput = 'build\win98se-ati'
         VmStageDirectory = 'build\vm-probe\ATI'

@@ -16,6 +16,12 @@
 #include "velocity9x/engine_abi.h"
 #include "velocity9x/leaf16.h"
 
+/* ati_hw16.c's PAT write-combining fallback, which the rows name; a near
+ * pointer to _TEXT, like the fill hook below. */
+void v9x_ati_write_combine(unsigned long linear, unsigned long bytes,
+                           unsigned short mtrr_reason,
+                           void (*write)(const char *key, const char *value));
+
 /* runtime.asm, ati family only. */
 extern unsigned short __far __pascal V9xPciReadSiBars(
     unsigned long __far *bar0, unsigned long __far *bar2);
@@ -181,7 +187,7 @@ extern void v9x_oland_fill_engine(unsigned long framebuffer_linear_base,
     V9X_SI_FIREPRO_MAP_BYTES, \
     0, \
     V9X_HW16_WC_BAR256, \
-    0, \
+    v9x_ati_write_combine, \
     V9X_HW16_SCREEN_SHADOW
 
 const V9X_HW16_DEVICE v9x_si_verde_w4100_device = {

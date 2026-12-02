@@ -31,6 +31,11 @@
 #include "velocity9x/hw16.h"
 #include "velocity9x/leaf16.h"
 
+/* ati_hw16.c: the PAT write-combining fallback the WC rows name. */
+void v9x_ati_write_combine(unsigned long linear, unsigned long bytes,
+                           unsigned short mtrr_reason,
+                           void (*write)(const char *key, const char *value));
+
 /* rv515_engine16.c, in LEAFCODE: the hook's body (that file says why). */
 void V9X_LEAF_FAR v9x_rv515_fill_engine_leaf(
     unsigned long *control_linear_base,
@@ -77,7 +82,7 @@ const V9X_HW16_DEVICE v9x_rv515_x1300_device = {
     /* The vbe package wrote a write-combining MTRR over the 16 MiB
      * mapping on this machine (V9XBOOT.INI MtrrWrite=ok, boot 28). */
     V9X_HW16_WC_MAPPING,
-    0,                      /* write_combine_fallback */
+    v9x_ati_write_combine,  /* write_combine_fallback: PAT (ati_hw16.c) */
     /* GDI stays on the CPU, in the shadow, as the vbe package ran it. */
     V9X_HW16_SCREEN_SHADOW
 };

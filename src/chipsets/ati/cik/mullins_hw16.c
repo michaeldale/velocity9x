@@ -26,6 +26,11 @@
 #include "velocity9x/hw16.h"
 #include "velocity9x/engine_abi.h"
 
+/* ati_hw16.c: the PAT write-combining fallback the WC rows name. */
+void v9x_ati_write_combine(unsigned long linear, unsigned long bytes,
+                           unsigned short mtrr_reason,
+                           void (*write)(const char *key, const char *value));
+
 /* runtime.asm, ati family only. */
 extern unsigned short __far __pascal V9xPciReadViBars(
     unsigned long __far *bar0, unsigned long __far *bar5);
@@ -165,7 +170,7 @@ const V9X_HW16_DEVICE v9x_cik_mullins_device = {
      * the whole BAR, so the windows are write-combined too, as the Oland's
      * (V9X_HW16_WC_BAR256); not yet run here. */
     V9X_HW16_WC_BAR256,
-    0,                      /* write_combine_fallback */
+    v9x_ati_write_combine,  /* write_combine_fallback: PAT (ati_hw16.c) */
     /* GDI has no engine here, and the R3E read its screen at 5 MB/s under
      * vbe until the shadow (docs\decisions\2026-11-12-ati-screen-shadow.md). */
     V9X_HW16_SCREEN_SHADOW

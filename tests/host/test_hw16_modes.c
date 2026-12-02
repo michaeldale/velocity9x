@@ -550,6 +550,9 @@ void v9x_eg_audio_after_mode_set(const V9X_HW16_DEVICE *device)
 #include "../../src/chipsets/ati/ati_hw16.c"
 #undef v9x_hw16
 #include "../../src/chipsets/ati/ati_gamma16.c"
+/* ati_hw16.c's write-combining stub calls it; the PAT verbs are the stubs
+ * above, and the decision is test_pat.c's. */
+#include "../../src/chipsets/ati/ati_wc16.c"
 
 #define v9x_hw16 v9x_hw16_sis
 #include "../../src/chipsets/sis/sis_hw16.c"

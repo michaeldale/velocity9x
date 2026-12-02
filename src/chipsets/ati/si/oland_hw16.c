@@ -31,6 +31,11 @@
 #include "velocity9x/hw16.h"
 #include "velocity9x/leaf16.h"
 
+/* ati_hw16.c: the PAT write-combining fallback the WC rows name. */
+void v9x_ati_write_combine(unsigned long linear, unsigned long bytes,
+                           unsigned short mtrr_reason,
+                           void (*write)(const char *key, const char *value));
+
 /*
  * The DirectDraw heap's mapping: 128 MiB of BAR0, as the Evergreen rows'
  * (cedar_hw16.c), not the family's 16 MiB. The VBE reports 16 MiB on this
@@ -119,7 +124,7 @@ const V9X_HW16_DEVICE v9x_si_oland_device = {
      * copied vertices into it at about 400 MB/s (docs\decisions\
      * 2026-11-18-gcn-batch-cost.md). */
     V9X_HW16_WC_BAR256,
-    0,                      /* write_combine_fallback */
+    v9x_ati_write_combine,  /* write_combine_fallback: PAT (ati_hw16.c) */
     /* GDI has no engine here, as on the APUs; whether a discrete card's
      * BAR reads are as slow as the R3E's is not measured, so the shadow
      * is kept (docs\decisions\2026-11-12-ati-screen-shadow.md). */
@@ -151,7 +156,7 @@ const V9X_HW16_DEVICE v9x_si_oland_6611_device = {
     V9X_OLAND_MAP_BYTES,
     0,
     V9X_HW16_WC_BAR256,
-    0,
+    v9x_ati_write_combine,
     V9X_HW16_SCREEN_SHADOW
 };
 

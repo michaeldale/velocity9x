@@ -21,6 +21,11 @@
 #include "velocity9x/hw16.h"
 #include "velocity9x/engine_abi.h"
 
+/* ati_hw16.c: the PAT write-combining fallback the WC rows name. */
+void v9x_ati_write_combine(unsigned long linear, unsigned long bytes,
+                           unsigned short mtrr_reason,
+                           void (*write)(const char *key, const char *value));
+
 /* runtime.asm, ati family only. BAR2 is read by the same config access the
  * Mach64 parts use; the map is the Rage 128's own. */
 extern unsigned short __far __pascal V9xPciReadAtiMmioBar(
@@ -122,5 +127,8 @@ const V9X_HW16_DEVICE v9x_rage128_device = {
     /* Write-combined: the CPU wrote this frame buffer at 49.9 MB/s uncached
      * against 242 under ATI's driver, which runs it write-combined on the
      * same 440BX (dispbench FbWrite, A8U4I5, 2026-10-24). */
-    1u
+    1u,
+    /* Where the BIOS's MTRRs refuse that, PAT (ati_wc16.c). A8U4I5's
+     * 440BX takes the MTRR route, so this has not run on a Rage 128. */
+    v9x_ati_write_combine
 };

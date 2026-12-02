@@ -242,6 +242,11 @@ From the files, the same on all three:
   and W9000 by PAT (`MtrrWrite=refused`, `PatWrite=ok`), as under `vbe`.
   The W9000's BIOS covers its aperture (E0000000) with a write-through
   MTRR under a write-back default; PAT's write-combining then applies.
+  **Wrong (2026-12-02):** the ati family had no PAT route then; the
+  `PatWrite=` lines were left in `V9XBOOT.INI` by the machines' earlier
+  `vbe` boots (`pages=00001000` is vbe's 16 MiB clamp), and the W7000 and
+  W9000 frame buffers were uncached under ati
+  ([issue](../issues/2026-12-02-ati-no-pat-write-combining.md)).
 - `ClockStatus=unavailable`: the clocks are the BIOS's, as expected
   above.
 

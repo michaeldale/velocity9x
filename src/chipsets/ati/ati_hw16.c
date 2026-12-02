@@ -114,6 +114,24 @@ static unsigned short v9x_ati_gamma_device(const V9X_HW16_DEVICE *device)
     return v9x_ati_gamma_device_leaf(device);
 }
 
+/* ati_wc16.c, in LEAFCODE: the PAT plan and cover, and the record. */
+extern const char * V9X_LEAF_FAR v9x_ati_write_combine_leaf(
+    unsigned long linear, unsigned long bytes, unsigned short mtrr_reason);
+
+/*
+ * V9X_HW16_DEVICE.write_combine_fallback for every row that opts in to
+ * write-combining. Here, not in LEAFCODE, for the same reason as the
+ * gamma hooks; and it writes the record itself because write is a near
+ * pointer into _TEXT too. Not static: the row tables in the chip modules
+ * name it, a family-internal symbol as v9x_cedar_measure_video_memory is.
+ */
+void v9x_ati_write_combine(unsigned long linear, unsigned long bytes,
+                           unsigned short mtrr_reason,
+                           void (*write)(const char *key, const char *value))
+{
+    write("PatWrite", v9x_ati_write_combine_leaf(linear, bytes, mtrr_reason));
+}
+
 /* The GCN 1 rows - the Oland, its 6611 alias and the FirePro W4100, W7000
  * and W9000 - share the Oland's hook (oland_hw16.c), so the descriptor
  * identifies them, as above: one comparison where a pointer per row would

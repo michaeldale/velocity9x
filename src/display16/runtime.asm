@@ -3034,13 +3034,43 @@ V9xMiniHswPipeSourceDone:
 V9XMINIHSWPIPESOURCE ENDP
 ENDIF
 
+; The PAT verbs: in _TEXT for a family whose manifest sets V9X_PAT_ROUTE
+; (intel-gma for the HD 4600, nvidia, vbe), in LEAFCODE for one that sets
+; V9X_PAT_ROUTE_LEAF (ati, whose _TEXT had 23 bytes left when field report
+; V9X-5E7GFS asked for them; ati_wc16.c calls them from LEAFCODE). In
+; LEAFCODE they cannot call V9xMiniApiInitialize, which is NEAR in _TEXT,
+; so they test the state word it leaves instead: enable16.c calls the
+; write-combining fallback only after V9xMiniMtrrInfo succeeded, and that
+; ran the probe, so the state is 1 there whenever the API is usable.
 IFDEF V9X_PAT_ROUTE
+V9X_PAT_VERBS = 1
+ENDIF
+IFDEF V9X_PAT_ROUTE_LEAF
+V9X_PAT_VERBS = 1
+LEAFCODE SEGMENT WORD PUBLIC 'LEAFCODE'
+    ASSUME CS:LEAFCODE
+ENDIF
+
+; AX nonzero and on to the verb when the mini-VDD API is usable; AX 0 and
+; on to refused when it is not.
+V9xMiniPatApiReady MACRO refused
+IFDEF V9X_PAT_ROUTE_LEAF
+    xor     ax, ax
+    cmp     V9xMiniApiState, 1
+    jne     short refused
+ELSE
+    call    V9xMiniApiInitialize
+    or      ax, ax
+    jz      short refused
+ENDIF
+ENDM
+
+IFDEF V9X_PAT_VERBS
 ; WORD FAR PASCAL V9xMiniPatInfo(DWORD FAR *low, DWORD FAR *high,
 ;                                WORD FAR *flags)
 ;
 ; PAT_INFO (V9XMAPI.INC): IA32_PAT and the V9X_PAT_CPU_* flags. Returns the
-; verb's AX; with no mini-VDD API everything is 0. Only in the families
-; whose manifest sets V9X_PAT_ROUTE (intel-gma for the HD 4600, vbe).
+; verb's AX; with no mini-VDD API everything is 0.
 PUBLIC V9XMINIPATINFO
 V9XMINIPATINFO PROC FAR
     push    bp
@@ -3054,9 +3084,7 @@ V9XMINIPATINFO PROC FAR
     xor     ebx, ebx
     xor     ecx, ecx
     xor     edx, edx
-    call    V9xMiniApiInitialize
-    or      ax, ax
-    jz      short V9xMiniPatInfoOut
+    V9xMiniPatApiReady V9xMiniPatInfoOut
     mov     eax, V9XMINI_FN_PAT_INFO
     call    dword ptr V9xMiniApiEntry
 V9xMiniPatInfoOut:
@@ -3099,9 +3127,7 @@ V9XMINIPATCOVER PROC FAR
     xor     ebx, ebx
     xor     ecx, ecx
     mov     edx, 0ffffh
-    call    V9xMiniApiInitialize
-    or      ax, ax
-    jz      short V9xMiniPatCoverOut
+    V9xMiniPatApiReady V9xMiniPatCoverOut
     mov     ebx, dword ptr [bp+30]
     mov     ecx, dword ptr [bp+26]
     mov     esi, dword ptr [bp+22]
@@ -3128,6 +3154,11 @@ V9xMiniPatCoverOut:
     pop     bp
     retf    28
 V9XMINIPATCOVER ENDP
+ENDIF
+IFDEF V9X_PAT_ROUTE_LEAF
+LEAFCODE ENDS
+
+.code
 ENDIF
 
 ; WORD FAR PASCAL V9xMiniVbeModeAt(WORD index)
