@@ -260,6 +260,59 @@ Linux: the codec's own state while Linux plays (converter, pin and AMD
 verb values through `hda-verb`, or `/proc/asound/card*/codec#*` during
 playback), and the SMU `UpdatePmeRestore` message.
 
+## The SMU's UpdatePmeRestore (Michael's go-ahead)
+
+`V9XRNSM.EXE` + `RNSM.VXD` (new: `tools/diag/renoir_smu_message*.{asm,c}`,
+`scripts/build-renoir-smu-message.ps1`) send one VBIOS SMU message the
+way `rn_vbios_smu_send_msg_with_param` does, through C2PMSG_67/83/91 at
+58A0Ch/58A4Ch/58A6Ch in BAR5 (mp_12_0_0_offset.h through MP0_BASE
+segment 0, as Linux's REG() in that file uses), accepting only
+TestMessage, GetSmuVersion and UpdatePmeRestore with parameter 0.
+01:07 UTC: GetSmuVersion answered OK with 00403F00h (SMU 64.63.0), so
+the mailbox addresses are right; then UpdatePmeRestore: response 1 (OK)
+([V9XRNSM-version.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNSM-version.INI),
+[V9XRNSM-pme.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNSM-pme.INI)).
+Owner's answer pending. The owner also said: "since restarting windows98
+i got nothing". The hum came only in the boot before the Linux round
+trip; how that boot had started (cold, or warm from another OS) was
+asked. Owner, 01:11: "I think it was restarting but i am not sure. The
+second time it was also restating." Not settled.
+
+01:13 UTC, a check of the whole state and a known sound: DP3_DP_SEC_CNTL
+1111h, endpoint 3 AUDIO_ENABLED, DTO1 set, codec map in place, Get Pin
+Sense FFFFFFFFh. A 20 s 440 Hz tone (`C:\V9XDIAG\TONE440.WAV`, 22 kHz
+mono 8-bit) played through Sound Recorder by the agent; `V9XRNHD` shows
+stream 0 running with full-scale samples in the buffer. Owner:
+"nothing". The owner then restarted Windows 98 to repeat the first run's
+sequence from a fresh boot.
+
+## Fresh boot, first run's settings again: sound
+
+01:18 UTC, right after the restart, nothing else run: `V9XRNAE on 3
+nosplit nospeaker dto600` (the first run's settings: no CHANNEL_SPEAKER,
+no SDP splitting, DTO1 for 600 MHz, no codec channel map, no ELD); every
+write read back from the same fresh values as the first run
+([V9XRNAE-fresh-on.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNAE-fresh-on.INI)).
+Then the 440 Hz tone through Sound Recorder. Owner: "I hear humming",
+"And some peep". Sound Recorder stopped at 1.75 s of 20 (screenshot);
+closing it: "Now a short hum". Played again with `V9XRNHD` started in
+the same batch file (`C:\V9XDIAG\TONEDMA.BAT`): the DMA ran at the full
+192 KB/s for the whole 5.6 s sampled, Sound Recorder reached 19.5 s, and
+the owner: "Now humming over 5 Seconds and a crack at the end". A 440 Hz
+sine is itself a hum, so this may be the tone. To tell, ten 1 kHz beeps
+(0.5 s on, 0.5 s off; `BEEPS10.WAV`, `BEEPDMA.BAT`) were played at
+01:22; DMA running during them. Owner: "The same. Humming over 5 Seconds
+and a crack at the end". No separate beeps: the sound does not follow
+the content (a steady tone and ten beeps sound alike). It follows the
+stream: a hum for about 5 s after playback starts, then silence, then a
+crack when playback stops. That is the first run's symptom, reproduced.
+
+So the sound depends on the boot, not only on our registers: after the
+writes of the later runs (CHANNEL_SPEAKER, SDP splitting, the codec map,
+ELD, the SMU message) and a return to the first run's settings, the
+monitor stayed silent until Windows was restarted. Which of those left
+the sink or the codec in a silent state is not known.
+
 Also found, not tried: Linux sends the SMU message `UpdatePmeRestore`
 (rn_clk_mgr_vbios_smu.c, `enable_pme_wa`) before the first audio stream,
 to wake the audio block from D3; the patches that added it describe lost

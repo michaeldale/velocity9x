@@ -155,6 +155,13 @@ the DMA. Posted to Drew and the reporter, with a read-only Linux register
 dump requested from the reporter:
 [comment](https://github.com/michaeldale/velocity9x/issues/38#issuecomment-7329983743).
 
+End of 2026-12-02: paused. Linux's display-side values, the codec's AMD
+channel map, the ELD and the SMU wake message were all tried without
+music; a fresh boot with the minimal enable gives ~5 s of hum and a
+crack whatever is played. Drew asked for the AMD verbs in WDMHDA
+([comment](https://github.com/michaeldale/velocity9x/issues/38#issuecomment-7331030318)).
+Status: open, waiting on Drew or on a Linux codec-state capture.
+
 Drew's answer (1) means
 the first test under WDMHDA isolates the packet enable: if the tone
 reaches the capture, the packets were the missing piece, whatever the

@@ -153,8 +153,19 @@ write read back; the encoder now measures Maud for 48 kHz on the HBR
 link, mute status cleared, the endpoint reports audio enabled. The owner
 hears sound from the monitor for the first time, but noise, not music: a
 hum when playback starts that dies after seconds, a crack when it stops.
-Next: a WAV with the preferred device confirmed, and WDMHDA's stream
-position over time.
+
+Where it stands at the end of 2026-12-02 (details in the decision
+record): WDMHDA's DMA runs and carries clean music; Linux's display-side
+values (its register dump), the codec channel map (AMD vendor verbs, sent
+from here), the ELD sink fields and the SMU UpdatePmeRestore were all
+tried. Only a fresh boot with the first, minimal enable gives sound, and
+that sound ignores the content (a tone and ten beeps both give ~5 s of
+hum and a crack). Not yet known: what the codec does with the stream
+under Linux. Next, when the reporter or Drew can: the codec's state
+under Linux while it plays (`/proc/asound/card*/codec#*`, the AMD verbs
+read with `hda-verb`), and a WDMHDA build that sends the AMD verbs
+itself. The DCE4 HD 5450 (Phase 0) is still unmeasured and may be the
+quicker route to a first working enable.
 
 NVIDIA GT218 (HDA via the NV50 display's SOR, needs the EVO channel we
 do not use) and anything older without an HDA function are out of
