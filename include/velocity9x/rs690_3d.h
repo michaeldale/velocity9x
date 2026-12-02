@@ -29,6 +29,11 @@
  *     "MAD o0, r0, 1, 0" its register header describes (r300_reg.h:1823).
  * Offsets and fields are Mesa's r300_reg.h, cross-checked against
  * xf86-video-ati's radeon_reg.h where both define them.
+ *
+ * radeon_commonfuncs.c (Copyright 2000 ATI Technologies Inc. and VA Linux
+ * Systems Inc.) and radeon_exa_render.c (Copyright 2005 Eric Anholt and
+ * Benjamin Herrenschmidt) are MIT-licensed; their notices in full are in
+ * packaging\win98se\NOTICES.TXT.
  */
 #ifndef VELOCITY9X_RS690_3D_H
 #define VELOCITY9X_RS690_3D_H

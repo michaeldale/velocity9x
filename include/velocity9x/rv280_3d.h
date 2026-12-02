@@ -15,6 +15,9 @@
  * follows the register's bit order, as Linux r200.c r200_get_vtx_size_0
  * counts them (build\external\rv280\): X, Y, then colour 0.
  *
+ * Both xf86-video-ati files are MIT-licensed; their notices in full are in
+ * packaging\win98se\NOTICES.TXT.
+ *
  * Not in those files, and so a hypothesis the draw probe measures:
  *   - diffuse-only output, TXCBLEND_0 = ARG_C diffuse with A = B = 0 and the
  *     stage's output in R0, after the single-argument pass-through at

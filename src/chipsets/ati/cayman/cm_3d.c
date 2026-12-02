@@ -204,9 +204,11 @@ const struct v9x_eg_reg_update
 };
 
 /*
- * Linux 3.9's cayman_default_state (cayman_blit_shaders.c, AMD, MIT
- * licence), word for word with its register names. Evergreen's differs
- * throughout: no SQ_LDS_ALLOC_PS before the DB packets, DB_DEPTH_INFO,
+ * Linux 3.9's cayman_default_state (cayman_blit_shaders.c, Copyright 2010
+ * Advanced Micro Devices, Inc., MIT licence; the notice in full is in
+ * packaging\win98se\NOTICES.TXT), word for word with its register names.
+ * Evergreen's differs throughout: no SQ_LDS_ALLOC_PS before the DB
+ * packets, DB_DEPTH_INFO,
  * CP_RINGID and CP_VMID, the SPI compute and wave-management registers,
  * DB_EQAA, and the AA sample locations.
  */

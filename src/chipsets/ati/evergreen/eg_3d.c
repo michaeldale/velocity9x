@@ -422,7 +422,8 @@ static v9x_u32 v9x_eg_3d_base256(v9x_u32 high, v9x_u32 low)
 /*
  * evergreen_blit_shaders.c (Linux v3.9; Copyright 2010 Advanced Micro
  * Devices, Inc.; MIT licence, reproduced in that file): Evergreen's
- * default context state, little-endian, as V9XEG3D sends it.
+ * default context state, little-endian, as V9XEG3D sends it. The notice
+ * in full is in packaging\win98se\NOTICES.TXT.
  */
 static const v9x_u32 v9x_eg_default_context[] = {
     0xc0016900ul, 0x0000023bul, 0x00000000ul,

@@ -28,8 +28,9 @@ by their owners' reports; the Radeon HD 5570 is recognised, built from a
 survey.
 
 It is written against the Windows 98 DDI, DIB Engine, DirectDraw HAL,
-Direct3D HAL and OpenGL ICD contracts, rather than derived from anyone's
-driver sources.
+Direct3D HAL and OpenGL ICD contracts. Most of the hardware programming
+follows the open-source Linux, X.Org and Mesa drivers, and a few parts
+are carried from them; [Acknowledgements](#acknowledgements) lists them.
 
 ![Quake 2 on the Intel GMA 950 through Velocity9x's OpenGL driver, at the
 first map's start](docs/images/quake2-gma950-opengl-2026-09-26.png)
@@ -1048,6 +1049,46 @@ colours), say so,** even when the driver reports success, and include a
 screenshot or photograph. If the machine failed to reach the desktop, a
 COM1 serial capture is the most useful single artefact;
 [docs/INSTALL.md](docs/INSTALL.md) explains how.
+
+## Acknowledgements
+
+Much of this hardware is documented only by the open-source drivers that
+program it. Where a register value, packet encoding or sequence came from
+one of them, the source comment beside it names the file.
+
+Carried into the driver, under their own licences
+([`packaging/win98se/NOTICES.TXT`](packaging/win98se/NOTICES.TXT) has the
+notices, and it ships in every package):
+
+- Linux nouveau's NV50 PGRAPH context generator (`ctxnv50.c`, Marcin
+  Kościelnicki), ported with its body unchanged, and xf86-video-nouveau's
+  Tesla 3D setup and EXA shader programs (Ben Skeggs).
+- AMD's GCN clear-state, golden-register and tile tables from Linux radeon
+  and amdgpu, and the Evergreen and Cayman default 3D state and blit
+  shaders from Linux 3.9.
+- xf86-video-ati 6.14.6's R6xx solid shaders and its R300/R200 3D engine
+  and composite state.
+- Linux rivafb's RIVA 128 register tables.
+- AMD and ATI command-processor microcode from linux-firmware.
+
+Followed for registers, encodings and sequences:
+
+- Linux: radeon and amdgpu (including `atom.c`, which the AtomBIOS
+  interpreter follows, and the HDMI audio setup), i915, nouveau, rivafb
+  and matroxfb.
+- Mesa: the i915, i965 (genxml, `brw_inst.h`), r128, mach64, r300, r600
+  and nv50 drivers.
+- X.Org: xf86-video-intel, xf86-video-ati, xf86-video-r128 and
+  xf86-video-nouveau.
+- envytools, for the RIVA 128's 3D object; 915resolution, for the Intel
+  video BIOS mode table; LLVM's AMDGPU assembler tests, for GCN encodings.
+
+Specifications: Intel's graphics programmer's reference manuals, ATI and
+AMD register reference guides, Matrox's specifications, 3dfx's Glide 2.4
+and Glide 3 reference manuals, VESA's VBE standard and FIPS 180-4.
+
+Built with Open Watcom, and tested on 86Box and QEMU as well as on real
+machines lent and run by testers.
 
 ## Safety and licensing
 

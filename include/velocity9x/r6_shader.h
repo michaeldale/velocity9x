@@ -11,6 +11,9 @@
  * nothing from eg_shader.c applies. The host test rebuilds both shaders
  * with xf86's own macros and holds these to them bit for bit.
  *
+ * r600_shader.c is Copyright 2008 Advanced Micro Devices, Inc., MIT
+ * licence; the notice in full is in packaging\win98se\NOTICES.TXT.
+ *
  * Shaders are arrays of dwords, little-endian, uploaded to VRAM at a
  * 256-byte boundary. Control-flow addresses count 8-byte units.
  */
