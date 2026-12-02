@@ -27,7 +27,8 @@
  * Modes: state (read only), on, off (evergreen_hdmi_enable(false) and
  * dce4_audio_enable(0)), test / testoff (the formatter's built-in test
  * signal, v9x_build_test), hdmi / dvi (the encoder mode the VBIOS's
- * DIGxEncoderControl sets, v9x_build_mode). Options: /clock:<kHz> (default from the CRTC
+ * DIGxEncoderControl sets, v9x_build_mode), rate (CRTC0's refresh and
+ * pixel clock counted over 10 s, read only). Options: /clock:<kHz> (default from the CRTC
  * timing: 25175 for 800x525, 74250 for 1650x750; refused unless
  * radeon_audio_acr's table has it),
  * /speaker:<hex> (CEA speaker allocation, default 01h, FL/FR),
@@ -84,6 +85,11 @@
 #define V9X_CRTC0_H_TOTAL        0x6e00ul
 #define V9X_CRTC0_V_TOTAL        0x6e1cul
 #define V9X_CRTC0_CONTROL        0x6e70ul
+#define V9X_CRTC0_H_BLANK        0x6e04ul
+#define V9X_CRTC0_V_BLANK        0x6e34ul
+#define V9X_CRTC0_FRAME_COUNT    0x6e98ul
+#define V9X_RATE_WAIT_MS         10000ul
+#define V9X_FRAME_COUNT_MASK     0x00fffffful
 #define V9X_DIG_FE_CNTL          0x7000ul
 #define V9X_DIG_CLOCK_PATTERN    0x700cul
 #define V9X_TMDS_CNTL            0x71f0ul
@@ -712,6 +718,72 @@ static void v9x_build_mode(DWORD base, int hdmi)
     v9x_read(V9X_AFMT_STATUS + base, "AFMT_STATUS");
 }
 
+/* rate: CRTC0's refresh and pixel clock, measured. The table in
+ * display_audio.c knows a timing by its totals, and a VBIOS can drive
+ * totals that no standard names (1664x798 under Quake 3's 1024x768 on
+ * the HD 5450), so the clock is counted, not assumed: frames in
+ * V9X_RATE_WAIT_MS by GetTickCount, times the totals. 600 frames at
+ * 60 Hz resolve the clock to about 0.2 %. */
+static void v9x_build_rate(void)
+{
+    v9x_request.count = 0ul;
+    v9x_read(V9X_CRTC0_FRAME_COUNT, "CRTC0_STATUS_FRAME_COUNT");
+    v9x_read(V9X_CRTC0_H_TOTAL, "CRTC0_H_TOTAL");
+    v9x_read(V9X_CRTC0_V_TOTAL, "CRTC0_V_TOTAL");
+    v9x_read(V9X_CRTC0_H_BLANK, "CRTC0_H_BLANK_START_END");
+    v9x_read(V9X_CRTC0_V_BLANK, "CRTC0_V_BLANK_START_END");
+}
+
+static void v9x_measure_rate(void)
+{
+    DWORD first_count;
+    DWORD first_tick;
+    DWORD frames;
+    DWORD ms;
+    DWORD htotal;
+    DWORD vtotal;
+    DWORD hblank;
+    DWORD vblank;
+
+    v9x_build_rate();
+    if (!v9x_run()) {
+        v9x_finish(2u);
+    }
+    first_tick = GetTickCount();
+    first_count = v9x_result.after[0];
+    Sleep(V9X_RATE_WAIT_MS);
+    if (!v9x_run()) {
+        v9x_finish(2u);
+    }
+    ms = GetTickCount() - first_tick;
+    v9x_publish("Rate");
+    frames = (v9x_result.after[0] - first_count) & V9X_FRAME_COUNT_MASK;
+    htotal = (v9x_result.after[1] & 0x3ffful) + 1ul;
+    vtotal = (v9x_result.after[2] & 0x3ffful) + 1ul;
+    hblank = v9x_result.after[3];
+    vblank = v9x_result.after[4];
+
+    /* BLANK_START_END: start (first blank) in 13:0, end (first active)
+     * in 29:16, as read on the HD 5450 (01400640h: 1600 and 320). */
+    v9x_number("Report", "HTotal", htotal);
+    v9x_number("Report", "VTotal", vtotal);
+    v9x_number("Report", "HActive",
+               (hblank & 0x3ffful) - ((hblank >> 16) & 0x3ffful));
+    v9x_number("Report", "VActive",
+               (vblank & 0x3ffful) - ((vblank >> 16) & 0x3ffful));
+    v9x_number("Report", "Frames", frames);
+    v9x_number("Report", "Milliseconds", ms);
+    if (ms == 0ul) {
+        v9x_text("Report", "Result", "NO-TIME");
+        v9x_finish(5u);
+    }
+    v9x_number("Report", "RefreshMilliHz", (frames * 1000000ul) / ms);
+    v9x_number("Report", "ClockKHz", (htotal * vtotal / 10ul * frames) /
+               (ms / 10ul));
+    v9x_text("Report", "Result", "COMPLETE");
+    v9x_finish(0u);
+}
+
 /* The DIG whose front end has its symbol clock on and scans CRTC0, from a
  * state run; V9X_DIG_COUNT if none or more than one. */
 static DWORD v9x_active_dig(void)
@@ -751,6 +823,7 @@ void __stdcall V9xEvergreenAudioEnableEntry(void)
     int testoff;
     int hdmi;
     int dvi;
+    int rate;
 
     CreateDirectoryA(V9X_DIAG_DIR, 0);
     DeleteFileA(V9X_EGAE_PATH);
@@ -763,9 +836,11 @@ void __stdcall V9xEvergreenAudioEnableEntry(void)
     test = !testoff && v9x_find(" test") != 0;
     hdmi = v9x_find(" hdmi") != 0;
     dvi = v9x_find(" dvi") != 0;
+    rate = v9x_find(" rate") != 0;
     v9x_text("Report", "Mode", on ? "on" : (off ? "off" :
              (test ? "test" : (testoff ? "testoff" :
-             (hdmi ? "hdmi" : (dvi ? "dvi" : "state"))))));
+             (hdmi ? "hdmi" : (dvi ? "dvi" :
+             (rate ? "rate" : "state")))))));
 
     speaker = v9x_option("/speaker:", 0x01ul, 1);
     v9x_key("Report", "Speaker", speaker);
@@ -777,6 +852,10 @@ void __stdcall V9xEvergreenAudioEnableEntry(void)
     }
     v9x_key("Report", "Config", config);
     v9x_request.config = config;
+
+    if (rate) {
+        v9x_measure_rate();
+    }
 
     /* Find the encoder. */
     v9x_build_state(0xfffffffful);

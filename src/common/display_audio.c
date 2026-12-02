@@ -73,6 +73,10 @@ static const struct v9x_display_audio_timing v9x_timings[] = {
     /* 1280x960@60 */
     { 1800u, 1000u, 108000ul, 0u, V9X_DISPLAY_AUDIO_ASPECT_NONE,
       4096ul, 108000ul, 5684ul, 108750ul, 6144ul, 108000ul },
+    /* 1280x768@60: the HD 5450 VBIOS's timing under a 1024x768 mode
+     * (Quake 3), 1280 active scaled from 1024; measured 79.54 MHz */
+    { 1664u, 798u, 79500ul, 0u, V9X_DISPLAY_AUDIO_ASPECT_NONE,
+      4096ul, 79500ul, 7056ul, 99375ul, 6144ul, 79500ul },
     /* 1280x800@60 */
     { 1680u, 831u, 83500ul, 0u, V9X_DISPLAY_AUDIO_ASPECT_NONE,
       4096ul, 83500ul, 7056ul, 104375ul, 6144ul, 83500ul },

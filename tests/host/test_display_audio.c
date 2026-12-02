@@ -183,6 +183,14 @@ static void test_timings(void)
     }
     AUDIOCHECK(v9x_display_audio_timing(1651u, 750u) == 0);
 
+    /* The HD 5450 VBIOS under Quake 3's 1024x768: 1280x768@60 (DMT),
+     * counted at 79.54 MHz with V9XEGAE rate. */
+    timing = v9x_display_audio_timing(1664u, 798u);
+    AUDIOCHECK(timing != 0);
+    if (timing != 0) {
+        AUDIOCHECK(timing->clock_khz == 79500ul && timing->vic == 0u);
+    }
+
     for (index = 0u; index < v9x_display_audio_timing_count(); ++index) {
         timing = v9x_display_audio_timing_at(index);
         AUDIOCHECK(timing != 0);

@@ -107,7 +107,10 @@ EAPlain label dword
     dd 6e00h, 6e04h, 0      ; CRTC0 CRTC_H_TOTAL
     dd 6e1ch, 6e20h, 0      ; CRTC0 CRTC_V_TOTAL
     dd 6e70h, 6e74h, 0      ; CRTC0 CRTC_CONTROL
-EA_PLAIN_COUNT          equ 10
+    dd 6e04h, 6e08h, 0      ; CRTC0 CRTC_H_BLANK_START_END
+    dd 6e34h, 6e38h, 0      ; CRTC0 CRTC_V_BLANK_START_END
+    dd 6e98h, 6e9ch, 0      ; CRTC0 CRTC_STATUS_FRAME_COUNT
+EA_PLAIN_COUNT          equ 13
 
 ; Per-encoder windows at DIG0's offsets: start, limit, writable.
 EAEncoder label dword

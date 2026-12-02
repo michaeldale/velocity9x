@@ -91,8 +91,44 @@ The first Media Player run stopped every instance on "Media Player
 settings have been changed by another program"; clicking Yes once fixed
 it for later runs. Those plays were discarded.
 
+## Quake 3: no sound, then a missing timing row
+
+Michael heard nothing through OBS with the Quake 3 demo running (boot
+313). V9XEGAE state under Quake 3 (`V9XEGAE-q3-b313-state.INI`): DIG3
+back in DVI mode (DIG_FE_CNTL 14:12 = 2, TMDS_CTL_BITS = 1), the DTO
+still at 74250. For Quake 3's 1024x768 the VBIOS drives 1664x798 totals
+with 1280x768 active (H blank 1600-320, V blank 795-27; the viewport is
+1024x768, so the scaler fills it). The timing table knew no 1664x798,
+so the hook stopped at `timing-unknown` and left the VBIOS's DVI mode.
+Leaving Quake 3 put the desktop's 720p timing back and the hook turned
+HDMI on again, which is why the desktop plays.
+
+The clock was counted, not assumed: V9XEGAE gained `rate` (read only),
+which counts CRTC_STATUS_FRAME_COUNT (6E98h; 6EA4h stayed at 0) over
+10 s. On the desktop's 720p it counts 600 frames in 10,000 ms, 74,250
+kHz; under Quake 3 599 frames in 10,008 ms, 59.852 Hz, 79,539 kHz:
+DMT 1280x768@60 (79.5 MHz). The row 1664x798 / 79500 kHz / VIC 0 is
+added to display_audio.c with Linux's ACR (4096/79500, 7056/99375,
+6144/79500) and a host test.
+
+Deployed at boot 314 (V9XDISP.DRV only), Quake 3 then failed to start
+OpenGL: V9XGL 0d79f2c0 against the merged-tree V9XDISP.DRV logged
+`describe result=5 engine=0`. A mixed set, not a defect: boot 315 has
+the whole ati set from one build. Under Quake 3 there DIG3 is in HDMI
+mode, DTO0_MODULE 1368Ch (79500), ACR CTS 79500
+(`V9XEGAE-q3-b315-state.INI`), and the capture of `map q3dm1` goes from
+a 5-26 RMS floor to the level-load burst (2,300) and steady game sound
+(200-290).
+
+The table approach holds only for timings someone has added. Each
+VBIOS output timing a game's mode maps to needs a row until the clock
+is read from the PLL instead.
+
 ## Open
 
 - Left/right placement on HDMI, with a stereo-capable capture.
 - The 11025/22050 Hz pitch offset, if a game is ever found to depend on
   it: it is the Windows mixer's, not ours.
+- The other VBIOS output timings (every VBE mode's totals on this card),
+  or reading the pixel clock from the PLL so unknown timings still get
+  audio.
