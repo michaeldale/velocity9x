@@ -87,6 +87,12 @@ V9xVbeProbeCache db V9X_VBE_PROBE_BYTES dup (0)
 ; served back in register-only 16-byte chunks. Meaningful only while
 ; V9X_VBE_ST_EDID_VALID is set in V9xVbeStatus.
 V9xVbeEdid      db V9X_VBE_EDID_BYTES dup (0)
+; EDID block 1, the first extension (normally CEA-861, where HDMI and its
+; audio capabilities are named), read once after block 0 when block 0 counts
+; at least one extension. Served as EDID_CHUNK indices 8-15 while
+; V9xVbeEdidExtValid is non-zero; the status word has no bit left for it.
+V9xVbeEdidExt   db V9X_VBE_EDID_BYTES dup (0)
+V9xVbeEdidExtValid db 0
 
 IFNDEF V9X_NO_VBE_COLLECT
 include V9XPROBE.INC
@@ -581,6 +587,10 @@ V9xVbeBufSeg    dw 0
 ; The client BX for the next V9xMini_Vbe_Call. Parked here because EBX is
 ; taken by Get_Cur_VM_Handle inside the call itself.
 V9xVbeCallBx    dw 0
+; The client DX for the next V9xMini_Vbe_Call: zero for every call but the
+; 4F15h read of EDID block 1, which names the block there (VBE/DDC 1.1,
+; function 01h: DX = block number). Put back to zero after that one call.
+V9xVbeCallDx    dw 0
 ; The client BX the last V9xMini_Vbe_Call came back with. 4F03h returns the
 ; current mode there and nothing else uses it, which is how the sweep learns
 ; the mode it has to put back.
@@ -5553,9 +5563,20 @@ V9xMini_Api_EdidChunk:
     push    ecx
     movzx   ecx, [ebp.Client_CX]
     cmp     ecx, V9X_VBE_EDID_CHUNKS
+    jb      short V9xMini_Api_EdidChunk_Block0
+    ; Indices past block 0 are block 1's, and only once it was read.
+    cmp     V9xVbeEdidExtValid, 0
+    je      short V9xMini_Api_EdidChunk_Missing
+    cmp     ecx, V9X_VBE_EDID_CHUNKS + V9X_VBE_EDID_EXT_CHUNKS
     jae     short V9xMini_Api_EdidChunk_Missing
+    sub     ecx, V9X_VBE_EDID_CHUNKS
+    shl     ecx, 4
+    add     ecx, OFFSET32 V9xVbeEdidExt
+    jmp     short V9xMini_Api_EdidChunk_Copy
+V9xMini_Api_EdidChunk_Block0:
     shl     ecx, 4
     add     ecx, OFFSET32 V9xVbeEdid
+V9xMini_Api_EdidChunk_Copy:
     mov     [ebp.Client_AX], 1
     mov     eax, [ecx]
     mov     [ebp.Client_EBX], eax
@@ -6465,7 +6486,8 @@ V9xMini_Vbe_Call_Ready:
     mov     [ebp.Client_CX], dx
     mov     ax, V9xVbeCallBx
     mov     [ebp.Client_BX], ax
-    mov     [ebp.Client_DX], 0
+    mov     ax, V9xVbeCallDx
+    mov     [ebp.Client_DX], ax
     mov     ax, V9xVbeBufSeg
     mov     [ebp.Client_ES], ax
     mov     [ebp.Client_DI], 0
@@ -7024,6 +7046,30 @@ V9xMini_Vbe_Collect_Edid_Copy:
     cld
     rep movsd
     or      V9xVbeStatus, V9X_VBE_ST_EDID_VALID
+
+    ; Block 1, when block 0 counts an extension (byte 126, EDID 1.3
+    ; section 3.12). Same scratch, cleared first; DX names the block. A
+    ; refusal costs nothing but block 1: block 0 stays valid. Its content
+    ; is judged by the host-tested parser (display_audio.c), not here.
+    cmp     V9xVbeEdid[V9X_VBE_EDID_EXT_COUNT], 0
+    je      short V9xMini_Vbe_Collect_Edid_Done
+    call    V9xMini_Vbe_Clear_Scratch
+    mov     V9xVbeCallDx, 1
+    mov     ax, 4F15h
+    mov     bx, 1                       ; BL=01h: read EDID
+    xor     cx, cx                      ; controller unit 0
+    call    V9xMini_Vbe_Call
+    mov     V9xVbeCallDx, 0
+    cmp     ax, 004Fh
+    jne     short V9xMini_Vbe_Collect_Edid_Done
+    movzx   esi, V9xVbeBufSeg
+    shl     esi, 4
+    mov     edi, OFFSET32 V9xVbeEdidExt
+    mov     ecx, V9X_VBE_EDID_BYTES / 4
+    cld
+    rep movsd
+    mov     V9xVbeEdidExtValid, 1
+V9xMini_Vbe_Collect_Edid_Done:
 
 IFDEF V9X_VBE_MODE_SWEEP
     ; Last, and only on the path where the list was trustworthy: a sweep over

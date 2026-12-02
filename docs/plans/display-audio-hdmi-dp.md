@@ -2,7 +2,15 @@
 
 Date: 2026-12-01
 
-Status: Phase 0 done on DCE4, 2026-12-02 evening: HDMI audio works on
+Status, 2026-12-02 night: Phases 1-3 built for DCE4 and in the ati
+driver (EDID block 1 through the mini-VDD, `display_audio.c`, `eg_audio.c`
++ `eg_audio16.c` on a new `after_mode_set` hook); the driver's own path
+put the tone on the capture, but the HD 5450's VBIOS ignores DX in 4F15h,
+so block 1 never arrives and audio stays off by the sink gate
+([record](../decisions/2026-12-02-hd5450-hdmi-audio-from-the-driver.md)).
+Next: block 1 over the GPU's own DDC, or Michael's call on a fallback.
+
+Earlier: Phase 0 done on DCE4, 2026-12-02 evening: HDMI audio works on
 the HD 5450 in the i5-4570 under Windows 98 with WDMHDA 26D, once a
 probe switches the encoder from the VBIOS's DVI mode to HDMI and writes
 Linux's DCE4 enable

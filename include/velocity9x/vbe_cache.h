@@ -45,10 +45,14 @@
 #define V9X_VBE_CACHE_MAX          ((v9x_u16)64u)
 #define V9X_VBE_BASELINE_PROBE_MAX ((v9x_u16)16u)
 
-/* EDID block 0 only, delivered in register-only chunks. */
+/* EDID block 0, and block 1 (the first extension) when block 0 counts one
+ * (byte V9X_VBE_EDID_EXT_COUNT), delivered in register-only chunks: block 0's
+ * first, then block 1's. */
 #define V9X_VBE_EDID_BYTES       ((v9x_u16)128u)
 #define V9X_VBE_EDID_CHUNK_BYTES ((v9x_u16)16u)
 #define V9X_VBE_EDID_CHUNKS      ((v9x_u16)8u)
+#define V9X_VBE_EDID_EXT_CHUNKS  ((v9x_u16)8u)
+#define V9X_VBE_EDID_EXT_COUNT       ((v9x_u16)126u)
 
 /*
  * Per-record flags.

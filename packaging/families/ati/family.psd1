@@ -1095,6 +1095,14 @@
             @{ Name = 'rage_iic_hw16'; Path = 'src\chipsets\ati\rageiic\rage_iic_hw16.c' }
             @{ Name = 'rage128_hw16'; Path = 'src\chipsets\ati\rage128\rage128_hw16.c' }
             @{ Name = 'cedar_hw16'; Path = 'src\chipsets\ati\evergreen\cedar_hw16.c' }
+            # HDMI audio on the DCE4 rows after each mode set
+            # (docs\plans\display-audio-hdmi-dp.md): the sink and timing
+            # policy, the register list and its application, all in
+            # LEAFCODE (_TEXT has no room; eg_audio16.c calls only
+            # runtime.asm's FAR entries).
+            @{ Name = 'display_audio'; Path = 'src\common\display_audio.c'; CodeSegment = 'LEAFCODE' }
+            @{ Name = 'eg_audio'; Path = 'src\chipsets\ati\evergreen\eg_audio.c'; CodeSegment = 'LEAFCODE' }
+            @{ Name = 'eg_audio16'; Path = 'src\chipsets\ati\evergreen\eg_audio16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'carrizo_hw16'; Path = 'src\chipsets\ati\vi\carrizo_hw16.c' }
             @{ Name = 'mullins_hw16'; Path = 'src\chipsets\ati\cik\mullins_hw16.c' }
             @{ Name = 'oland_hw16'; Path = 'src\chipsets\ati\si\oland_hw16.c' }
@@ -1109,7 +1117,11 @@
             @{ Name = 'ati_hw16';Path = 'src\chipsets\ati\ati_hw16.c' }
             # The gamma hook's body: _TEXT has no room (ati_gamma16.c).
             @{ Name = 'ati_gamma16'; Path = 'src\chipsets\ati\ati_gamma16.c'; CodeSegment = 'LEAFCODE' }
-            @{ Name = 'vbe16'; Path = 'src\display16\hw\vbe16.c' }
+            # In LEAFCODE since the display-audio hook's call sites took
+            # _TEXT 65 bytes past its budget (2026-12-02): three INT 10h
+            # wrappers, no 32-bit arithmetic, called far from enable16.c
+            # (velocity9x\vbe16.h).
+            @{ Name = 'vbe16'; Path = 'src\display16\hw\vbe16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'enable16'; Path = 'src\display16\enable16.c' }
             @{ Name = 'display_component'; Path = 'src\display16\display_component.c' }
             @{ Name = 'loader'; Path = 'src\display16\loader.c' }
@@ -1131,7 +1143,11 @@
         # V9X_SCREEN_SHADOW: the screen shadow in ddi.c, dd16.c, runtime.asm
         # and the cursor and Output thunks, used only by a chip that sets
         # screen_shadow (above).
-        Defines = @('V9X_DURABLE_TRAIL', 'V9X_SCREEN_SHADOW')
+        # V9X_HW16_AFTER_MODE_SET: the after_mode_set hook (hw16.h), for HDMI
+        # audio on the DCE4 rows (eg_audio16.c). V9X_VBE16_LEAF: vbe16.c's
+        # entries far, since it is compiled in LEAFCODE here (vbe16.h).
+        Defines = @('V9X_DURABLE_TRAIL', 'V9X_SCREEN_SHADOW',
+                    'V9X_HW16_AFTER_MODE_SET', 'V9X_VBE16_LEAF')
         # runtime.asm's BAR2 read and mini-VDD map for the Mobility engine.
         RuntimeDefines = @('V9X_ATI_FAMILY', 'V9X_DURABLE_TRAIL',
                            'V9X_SCREEN_SHADOW')

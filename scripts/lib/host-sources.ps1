@@ -22,6 +22,8 @@ function Get-V9xHostSourceNames {
         'src\common\vbe_modes.c',
         'src\common\vbe_cache.c',
         'src\common\edid.c',
+        # HDMI audio: sink, timings, DTO, AVI infoframe.
+        'src\common\display_audio.c',
         # The panel-mode slot patch for Intel video BIOSes.
         'src\common\vbios_panel.c',
         'src\common\mtrr.c',
@@ -172,6 +174,8 @@ function Get-V9xHostSourceNames {
         'src\chipsets\ati\rv515\r500_fp.c',
         # RV515 3D: the RS690 lists through the R500 fixup, R500 programs.
         'src\chipsets\ati\rv515\rv515_3d.c',
+        # DCE4 HDMI audio: the register list, no I/O.
+        'src\chipsets\ati\evergreen\eg_audio.c',
         # Evergreen async DMA: fill and copy packets, no I/O.
         'src\chipsets\ati\evergreen\eg_dma.c',
         # R6xx async DMA: fill and copy plans, no I/O.
@@ -384,6 +388,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_vbe_modes.c',
         'tests\host\test_vbe_cache.c',
         'tests\host\test_edid.c',
+        'tests\host\test_display_audio.c',
         'tests\host\test_vbios_panel.c',
         'tests\host\test_mtrr.c',
         'tests\host\test_pat.c',

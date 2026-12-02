@@ -27,6 +27,7 @@
 /* Engine type and capability values, shared with the 32-bit HAL. Header has
  * no includes of its own, so this stays inside the no-<windows.h> rule. */
 #include "velocity9x/engine_abi.h"
+#include "velocity9x/leaf16.h"
 
 /*
  * Deliberately no <windows.h>. A chip module publishes its diagnostics through
@@ -539,6 +540,33 @@ typedef struct v9x_hw16_ops {
      * and SetDeviceGammaRamp fails, as on the vbe family.
      */
     unsigned short (*gamma_device)(const V9X_HW16_DEVICE *device);
+
+    /*
+     * Runs after every completed mode set, on both the Enable path and the
+     * reset path (a full-screen DOS box's return), once the family's own
+     * follow-up (post_mode_set or the tier-0 pitch) has succeeded, with the
+     * device the PCI scan matched. On the reset path a family with a
+     * post_mode_set hook returns from it before this point, so a family
+     * that wants both has to move that return first; none has both today.
+     * It cannot fail the mode set: what it
+     * turns on is extra. APPENDED 2026-12-02, NULL in every family that
+     * does not name it. For HDMI audio, which every VBIOS mode set turns
+     * off again (docs\plans\display-audio-hdmi-dp.md): the ati family
+     * points it at src\chipsets\ati\evergreen\eg_audio16.c.
+     *
+     * A far pointer in the 16-bit build (V9X_LEAF_FAR) so it can name a
+     * LEAFCODE function directly: _TEXT has no room for a thunk, and a
+     * LEAFCODE function cannot call back into _TEXT, which is why the
+     * device is passed rather than asked for.
+     *
+     * Present only in a family whose manifest defines
+     * V9X_HW16_AFTER_MODE_SET, as V9X_HW16_APERTURE_FROM_BAR is: the field
+     * and its two call sites in enable16.c took the nvidia image 9 bytes
+     * past its _TEXT budget when every family carried them.
+     */
+#ifdef V9X_HW16_AFTER_MODE_SET
+    void (V9X_LEAF_FAR *after_mode_set)(const V9X_HW16_DEVICE *device);
+#endif
 } V9X_HW16_OPS;
 
 /* Defined once per family binary, in src\chipsets\<vendor>\*_hw16.c. */

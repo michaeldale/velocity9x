@@ -19,7 +19,8 @@ static unsigned short v9x_int10_set_mode(unsigned short ax, unsigned short bx);
     value [ax]                          \
     modify [ax bx cx dx si di es]
 
-unsigned short v9x_vbe_set_mode(unsigned short mode, unsigned short mode_flags)
+unsigned short V9X_VBE16_FAR v9x_vbe_set_mode(unsigned short mode,
+                                              unsigned short mode_flags)
 {
     return v9x_int10_set_mode(0x4f02u, (unsigned short)(mode | mode_flags))
                == 0x004fu ? 1u : 0u;
@@ -62,7 +63,7 @@ unsigned short v9x_vbe_scan_pixels = 0u;
 unsigned short v9x_vbe_scan_lines = 0u;
 
 /* Non-zero on success; the answer lands in v9x_vbe_scan_*. */
-unsigned short v9x_vbe_get_scan_line(void)
+unsigned short V9X_VBE16_FAR v9x_vbe_get_scan_line(void)
 {
     return v9x_int10_scan_line(0x4f06u, 0x0001u, 0u) == 0x004fu ? 1u : 0u;
 }
@@ -70,7 +71,7 @@ unsigned short v9x_vbe_get_scan_line(void)
 /* Ask for a stride of exactly this many pixels. Non-zero on success, with what
  * the card settled on in v9x_vbe_scan_* - which is not always what was asked
  * for, so the caller has to look rather than assume. */
-unsigned short v9x_vbe_set_scan_line_pixels(unsigned short pixels)
+unsigned short V9X_VBE16_FAR v9x_vbe_set_scan_line_pixels(unsigned short pixels)
 {
     return v9x_int10_scan_line(0x4f06u, 0x0000u, pixels) == 0x004fu ? 1u : 0u;
 }

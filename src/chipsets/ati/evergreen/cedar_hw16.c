@@ -94,6 +94,9 @@
 #include "velocity9x/hw16.h"
 #include "velocity9x/engine_abi.h"
 
+/* eg_audio16.c (LEAFCODE): the HDMI audio outcome, for the diagnostics. */
+const char * V9X_LEAF_FAR v9x_eg_audio_state(void);
+
 /* runtime.asm, ati family only. */
 extern unsigned short __far __pascal V9xPciReadEgBars(
     unsigned long __far *bar0, unsigned long __far *bar2);
@@ -354,6 +357,8 @@ void v9x_cedar_publish_diagnostics(v9x_hw16_write_fn write)
     write("EvergreenMapReason", text);
     v9x_cedar_hex(text, v9x_cedar_map_value);
     write("EvergreenMapValue", text);
+    /* HDMI audio after the last mode set (eg_audio16.c). */
+    write("DisplayAudio", v9x_eg_audio_state());
 }
 
 /*

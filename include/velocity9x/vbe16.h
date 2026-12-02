@@ -19,10 +19,22 @@
 #define VELOCITY9X_VBE16_H
 
 #include "velocity9x/vbe_parse.h"
+#include "velocity9x/leaf16.h"
 
 /* 4F02h. mode_flags carries the family's no-clear/linear bits. Non-zero on
  * success. */
-unsigned short v9x_vbe_set_mode(unsigned short mode, unsigned short mode_flags);
+/* Far in a family whose manifest defines V9X_VBE16_LEAF and compiles this
+ * module in LEAFCODE (velocity9x\leaf16.h): the ati family since
+ * 2026-12-02, its _TEXT having no room for the display-audio hook. Near
+ * everywhere else, so no other image changes. */
+#ifdef V9X_VBE16_LEAF
+#define V9X_VBE16_FAR V9X_LEAF_FAR
+#else
+#define V9X_VBE16_FAR
+#endif
+
+unsigned short V9X_VBE16_FAR v9x_vbe_set_mode(unsigned short mode,
+                                              unsigned short mode_flags);
 
 /*
  * 4F06h, the scan line length: what the card will actually scan the surface out
@@ -33,7 +45,7 @@ extern unsigned short v9x_vbe_scan_bytes;
 extern unsigned short v9x_vbe_scan_pixels;
 extern unsigned short v9x_vbe_scan_lines;
 
-unsigned short v9x_vbe_get_scan_line(void);
-unsigned short v9x_vbe_set_scan_line_pixels(unsigned short pixels);
+unsigned short V9X_VBE16_FAR v9x_vbe_get_scan_line(void);
+unsigned short V9X_VBE16_FAR v9x_vbe_set_scan_line_pixels(unsigned short pixels);
 
 #endif /* VELOCITY9X_VBE16_H */

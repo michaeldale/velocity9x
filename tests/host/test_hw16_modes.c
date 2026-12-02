@@ -528,6 +528,13 @@ unsigned short v9x_ati_load_gamma_leaf(volatile unsigned char *registers,
     return 0u;
 }
 
+/* eg_audio16.c's hook, which ati_hw16.c's table names; its logic is
+ * tested in test_display_audio.c, and nothing here sets a mode. */
+void v9x_eg_audio_after_mode_set(const V9X_HW16_DEVICE *device)
+{
+    (void)device;
+}
+
 #define v9x_hw16 v9x_hw16_ati
 #include "../../src/chipsets/ati/ati_hw16.c"
 #undef v9x_hw16

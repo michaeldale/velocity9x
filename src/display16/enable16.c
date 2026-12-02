@@ -1323,6 +1323,11 @@ WORD FAR PASCAL V9xHardwareEnable(void)
             return 0u;
         }
     }
+#ifdef V9X_HW16_AFTER_MODE_SET
+    if (v9x_hw16.after_mode_set != 0) {
+        v9x_hw16.after_mode_set(device);
+    }
+#endif
     desktop_offset = v9x_place_desktop();
 
     v9x_hardware_stage_code = 3u;
@@ -1451,6 +1456,11 @@ static WORD v9x_hardware_reset_steps(void)
     if (v9x_hw16.read_aperture == 0 && v9x_vbe_default_pitch() == 0u) {
         return 0u;
     }
+#ifdef V9X_HW16_AFTER_MODE_SET
+    if (v9x_hw16.after_mode_set != 0) {
+        v9x_hw16.after_mode_set(device);
+    }
+#endif
     /* The mapping is kept, so the offset is not used here; the mode set has
      * moved the scanout back to the start of memory, and this moves it to
      * the desktop again. */

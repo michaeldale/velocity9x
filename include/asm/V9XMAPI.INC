@@ -125,11 +125,14 @@ V9XMINI_FN_STATUS     EQU 0003h  ; out: what the init-time collection achieved
 ;                        (rsvd_mask_size << 16) | (rsvd_field_position << 24)
 ;                  EDX = memory_model | (record flags << 16)
 ;
-;   EDID_CHUNK in: CX = chunk index below V9X_VBE_EDID_CHUNKS
-;              out: AX=1 and EBX/ECX/EDX/ESI = 16 bytes of EDID block 0, low
+;   EDID_CHUNK in: CX = chunk index below V9X_VBE_EDID_CHUNKS for block 0,
+;                  or V9X_VBE_EDID_CHUNKS up to V9X_VBE_EDID_CHUNKS +
+;                  V9X_VBE_EDID_EXT_CHUNKS for block 1 (the first extension)
+;              out: AX=1 and EBX/ECX/EDX/ESI = 16 bytes of that block, low
 ;                   byte of EBX first. AX=0 when no valid block was collected
-;                   or the index is out of range. No caller pointer crosses
-;                   into the mini-VDD in either direction.
+;                   (block 1: when block 0 counts no extension or the read
+;                   failed) or the index is out of range. No caller pointer
+;                   crosses into the mini-VDD in either direction.
 V9XMINI_FN_MODE_AT    EQU 0004h
 V9XMINI_FN_MODE_MASKS EQU 0005h
 V9XMINI_FN_EDID_CHUNK EQU 0006h
@@ -805,11 +808,15 @@ V9X_VBE_MODE_QUERY_MAX    EQU 128
 V9X_VBE_CACHE_MAX         EQU 64
 V9X_VBE_BASELINE_PROBE_MAX EQU 16
 
-; EDID block 0 only. Extension blocks are counted for diagnostics and not
-; fetched.
+; EDID block 0, and block 1 (the first extension) when block 0's extension
+; count (byte V9X_VBE_EDID_EXT_COUNT) is non-zero: the CEA-861 block that names
+; HDMI and its audio. Later extensions are not fetched. Each block is
+; V9X_VBE_EDID_BYTES; block 1's chunks follow block 0's.
 V9X_VBE_EDID_BYTES        EQU 128
 V9X_VBE_EDID_CHUNK_BYTES  EQU 16
 V9X_VBE_EDID_CHUNKS       EQU 8
+V9X_VBE_EDID_EXT_CHUNKS   EQU 8
+V9X_VBE_EDID_EXT_COUNT        EQU 126
 
 ; ---------------------------------------------------------------------------
 ; The packed cache record
@@ -851,7 +858,8 @@ V9X_VBE_REC_SHIFT         EQU 5    ; 1 << V9X_VBE_REC_SHIFT = V9X_VBE_REC_BYTES
 
 ; Locked-data cost of the caches, stated here so it is reviewable next to the
 ; bounds that produce it: 64 x 32 = 2048 bytes of list-derived records, 16 x 32
-; = 512 bytes of rescue probes, and 128 bytes of EDID, for 2688 bytes. The
+; = 512 bytes of rescue probes, and 256 bytes of EDID (blocks 0 and 1), for
+; 2816 bytes. The
 ; 512-byte V86 scratch the BIOS writes into is allocated separately and is not
 ; part of this.
 V9X_VBE_CACHE_BYTES       EQU V9X_VBE_CACHE_MAX * V9X_VBE_REC_BYTES

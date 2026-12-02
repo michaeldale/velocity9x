@@ -155,6 +155,14 @@ V9xRingSel dw 0
 ; V9XI9XXDISPLAYSELECTOR and kept, as V9xEngineSel is.
 V9xDisplaySel dw 0
 ENDIF
+IFDEF V9X_ATI_FAMILY
+; One LDT descriptor over the whole 128 KiB Evergreen register window, for
+; the display-audio writes after each mode set (src\chipsets\ati\evergreen\
+; eg_audio16.c): the encoder blocks reach 12F10h, past what a 64 KiB
+; selector can address, so it is read and written with 32-bit offsets.
+; Allocated once by V9XEGAUDIOSELECTOR and kept, as V9xEngineSel is.
+V9xEgAudioSel dw 0
+ENDIF
 ; V9xEnsureDiagDir's once-latch and the directory it creates. The diagnostic
 ; INI writers all target C:\V9XDIAG (include\velocity9x\diagpaths.h), and
 ; WritePrivateProfileString fails silently into a missing directory, so the
@@ -4523,6 +4531,123 @@ V9xMiniR128AgpRingDone:
     pop     bp
     retf    12
 V9XMINIR128AGPRING ENDP
+
+; From here to LEAFCODE ENDS: the Evergreen display-audio helpers, in
+; LEAFCODE with eg_audio16.c, the C that calls them, since _TEXT has no
+; room (they took the ati image 259 bytes past its budget there). FAR, and
+; neither makes a near call, as for the Intel helpers above.
+LEAFCODE SEGMENT WORD PUBLIC 'LEAFCODE'
+    ASSUME CS:LEAFCODE
+
+; WORD FAR PASCAL V9xEgAudioSelector(DWORD linear_base)
+;
+; Describe V9xEgAudioSel over the Evergreen register window the mini-VDD
+; mapped (V9xMiniEgMap's mmio, 128 KiB) and return it in AX, 0 on failure.
+; Allocated once; base and limit set on every call, as V9XENGINESELECTOR
+; does. linear_base at [bp+6].
+V9X_EG_AUDIO_LIMIT_HIGH EQU 0001h       ; limit 0001FFFFh: 128 KiB
+PUBLIC V9XEGAUDIOSELECTOR
+V9XEGAUDIOSELECTOR PROC FAR
+    push    bp
+    mov     bp, sp
+    push    bx
+    push    cx
+    push    dx
+
+    cmp     dword ptr [bp+6], 0
+    je      short V9xEgAudioSelectorFailed
+
+    mov     ax, V9xEgAudioSel
+    cmp     ax, 0
+    jne     short V9xEgAudioSelectorDescribe
+    xor     ax, ax
+    mov     cx, 1
+    int     31h
+    jc      short V9xEgAudioSelectorFailed
+    mov     V9xEgAudioSel, ax
+
+V9xEgAudioSelectorDescribe:
+    mov     bx, V9xEgAudioSel
+    mov     dx, word ptr [bp+6]
+    mov     cx, word ptr [bp+8]
+    mov     ax, 0007h
+    int     31h
+    jc      short V9xEgAudioSelectorFree
+
+    mov     bx, V9xEgAudioSel
+    mov     cx, V9X_EG_AUDIO_LIMIT_HIGH
+    mov     dx, 0ffffh
+    mov     ax, 0008h
+    int     31h
+    jc      short V9xEgAudioSelectorFree
+
+    mov     ax, V9xEgAudioSel
+    jmp     short V9xEgAudioSelectorDone
+
+V9xEgAudioSelectorFree:
+    mov     bx, V9xEgAudioSel
+    mov     ax, 0001h
+    int     31h
+    mov     V9xEgAudioSel, 0
+V9xEgAudioSelectorFailed:
+    xor     ax, ax
+V9xEgAudioSelectorDone:
+    pop     dx
+    pop     cx
+    pop     bx
+    pop     bp
+    retf    4
+V9XEGAUDIOSELECTOR ENDP
+
+; DWORD FAR PASCAL V9xEgAudioRmw(DWORD offset, DWORD keep, DWORD set)
+;
+; One Evergreen register through V9xEgAudioSel, one 32-bit bus cycle each
+; way: read, and unless keep is all ones and set zero (a plain read),
+; write (old AND keep) OR set; then read back and return that. 0FFFFFFFFh
+; without a selector or for an offset that is unaligned or past the
+; window, so a bad caller reads as a dead register rather than writing
+; anywhere. offset at [bp+14], keep at [bp+10], set at [bp+6].
+PUBLIC V9XEGAUDIORMW
+V9XEGAUDIORMW PROC FAR
+    push    bp
+    mov     bp, sp
+    push    ebx
+    push    es
+
+    mov     eax, 0ffffffffh
+    mov     bx, V9xEgAudioSel
+    or      bx, bx
+    je      short V9xEgAudioRmwDone
+    mov     ebx, dword ptr [bp+14]
+    test    ebx, 3
+    jnz     short V9xEgAudioRmwDone
+    cmp     ebx, 0001fffch
+    ja      short V9xEgAudioRmwDone
+    mov     ax, V9xEgAudioSel
+    mov     es, ax
+    mov     eax, es:[ebx]
+    cmp     dword ptr [bp+10], 0ffffffffh
+    jne     short V9xEgAudioRmwWrite
+    cmp     dword ptr [bp+6], 0
+    je      short V9xEgAudioRmwDone
+V9xEgAudioRmwWrite:
+    and     eax, dword ptr [bp+10]
+    or      eax, dword ptr [bp+6]
+    mov     es:[ebx], eax
+    mov     eax, es:[ebx]
+V9xEgAudioRmwDone:
+    mov     dx, ax
+    shr     eax, 16
+    xchg    ax, dx
+    pop     es
+    pop     ebx
+    pop     bp
+    retf    12
+V9XEGAUDIORMW ENDP
+
+LEAFCODE ENDS
+
+.code
 ENDIF
 
 IFDEF V9X_SIS_FAMILY
