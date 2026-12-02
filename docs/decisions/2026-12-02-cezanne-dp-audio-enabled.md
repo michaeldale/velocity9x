@@ -320,3 +320,32 @@ DP audio, not noise.
 
 The enable is still in place on M-VEYK4N (until the next mode change or
 reboot); `V9XRNAE off` reverses it.
+
+## Later the same day: WDMHDA 26D on a fresh boot, no listener
+
+Michael asked for the test to run without waiting for the owner, who
+had asked that the PC not be restarted (it boots Arch Linux by default).
+Boot 22, up 3.5 h, so the display side was the VBIOS's again; WDMHDA 26D
+installed (its HDA.SYS is the checked build from the 26D zip, hash
+191F4ADE...). Probes in
+[../probe/2026-12-02-cezanne-audio-m-veyk4n/](../probe/2026-12-02-cezanne-audio-m-veyk4n/),
+files `*-b22-*`.
+
+- `V9XRNAE state` (10:18 UTC): DP_SEC_CNTL 0 on every DIG, no endpoint
+  AUDIO_ENABLED: the fresh state.
+- `V9XRNAE on 3 nosplit nospeaker dto600`, the first run's recipe: DP3
+  DP_SEC_CNTL 00001111h, EP3 HOT_PLUG_CONTROL 80000000h, DTO1 phase
+  240000 / module 6,000,000, nothing refused.
+- `TONEDMA.BAT` (the 440 Hz tone with V9XRNHD): the stream runs, the
+  position advancing through the sampled window.
+- `V9XRNHV get` afterwards: **26D has set the codec map that 26C left at
+  0**: on pins 03h, 05h, 07h and 09h, multichannel mode (789h) 1, slot 0
+  (777h) 01h, slot 1 (785h) 11h, other slots 0, channel allocation 0,
+  as Linux's patch_hdmi.c does for a revision 3 codec. Pin sense 09h
+  FFFFFFFFh, the others 7FFFFFFFh.
+
+So for the first time both sides are as Linux leaves them on a fresh
+boot: the display's DP audio enable and the codec's channel map (still
+no ELD written, and no `UpdatePmeRestore`). Whether the monitor plays the
+tone is **not known**: nobody was listening. The owner was asked by chat
+to play TONE440.WAV and music before any restart and to report.
