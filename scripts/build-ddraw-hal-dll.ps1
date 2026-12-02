@@ -234,6 +234,9 @@ $sources = @(
     # tn_clocks.c's target.
     "src\display32\engines\tn_clock_apply.c",
     "src\chipsets\ati\cayman\tn_clocks.c",
+    # The discrete Evergreen rows' clocks, read through their VBIOS's Get
+    # tables and recorded, never set.
+    "src\display32\engines\eg_clock_read.c",
     # The Carrizo 3D engine: the graphics CP and its microcode (licence in
     # NOTICES.TXT), gpu_init's list, the clear state, the PM4 streams and
     # shaders, the neutral draw to them, and the engine that submits them.

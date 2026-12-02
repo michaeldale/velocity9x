@@ -252,9 +252,14 @@ static int v9x_eg_validate(void)
     /* Trinity's engine clock as its VBIOS allows at the boot voltage,
      * before any engine of this mode starts (tn_clock_apply.c); a table
      * that stopped part way leaves the engine unclaimed. */
-    if ((v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_EG_TRINITY) != 0ul &&
-        !v9x_tn_clocks_apply()) {
-        return 0;
+    if ((v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_EG_TRINITY) != 0ul) {
+        if (!v9x_tn_clocks_apply()) {
+            return 0;
+        }
+    } else {
+        /* The discrete rows' clocks, recorded and left as the BIOS set
+         * them (eg_clock_read.c): none has been read on hardware yet. */
+        v9x_eg_clocks_report(v9x_hal->engine.pci_device);
     }
 
     v9x_eg_reset();

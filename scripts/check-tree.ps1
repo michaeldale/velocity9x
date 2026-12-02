@@ -213,6 +213,7 @@ $required = @(
     "include\velocity9x\tn_clocks.h",
     "src\chipsets\ati\cayman\tn_clocks.c",
     "src\display32\engines\tn_clock_apply.c",
+    "src\display32\engines\eg_clock_read.c",
     "tests\host\test_atombios.c",
     "include\velocity9x\eg_shader.h",
     "src\chipsets\ati\evergreen\eg_shader.c",

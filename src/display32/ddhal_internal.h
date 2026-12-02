@@ -843,6 +843,14 @@ int v9x_si_clocks_apply(DWORD device);
  * C:\V9XDIAG\V9XCLK.TXT.
  */
 int v9x_tn_clocks_apply(void);
+/*
+ * The discrete Evergreen and Northern Islands rows: the engine and memory
+ * clocks the VBIOS's own GetEngineClock and GetMemoryClock report, and
+ * FirmwareInfo's defaults, written to C:\V9XDIAG\V9XCLK.TXT at engine
+ * validation. Reads only (engines\eg_clock_read.c). device is the PCI
+ * device id the ROM must name.
+ */
+void v9x_eg_clocks_report(DWORD device);
 int v9x_vi_cp_submit(const v9x_u32 *dwords, DWORD count, DWORD fence);
 /* Batches fenced as a group (vi_cp.c's note at v9x_vi_cp_open): one with
  * no fence of its own, drawing into target and depth (GPU low halves, 0
