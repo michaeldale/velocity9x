@@ -41,6 +41,29 @@
 #define V9X_EG_DIG_MODE_MASK     0x00007000ul
 #define V9X_EG_DIG_MODE_HDMI     0x00003000ul
 
+/*
+ * PPLL1, the pixel PLL the VBIOS's mode set drives CRTC0 from on the HD
+ * 5450 (V9XEGAE pll; evergreen_reg.h names only EVERGREEN_P1PLL_SS_CNTL
+ * 414h in this block): reference divider 400h, feedback divider 404h,
+ * post divider 408h, the feedback fraction 418h.
+ */
+#define V9X_EG_PPLL1_REF_DIV     0x0400ul
+#define V9X_EG_PPLL1_FB_DIV      0x0404ul
+#define V9X_EG_PPLL1_POST_DIV    0x0408ul
+#define V9X_EG_PPLL1_FB_FRAC     0x0418ul
+
+/* PPLL1's output in kHz from the four registers as read and the
+ * reference clock (v9x_eg_audio_ref_10khz). 0 if a divider reads 0. */
+v9x_u32 V9X_LEAF_FAR v9x_eg_audio_pll_khz(v9x_u16 ref_10khz, v9x_u32 ref_div,
+                                          v9x_u32 fb_div, v9x_u32 post_div,
+                                          v9x_u32 fb_frac);
+
+/* The pixel PLL reference clock in 10 kHz units from the VBIOS image's
+ * FirmwareInfo table (Linux radeon_atom_get_clock_info's
+ * p1pll->reference_freq), 0 if the image has none. */
+v9x_u16 V9X_LEAF_FAR v9x_eg_audio_ref_10khz(const v9x_u8 *rom,
+                                            v9x_u32 rom_bytes);
+
 struct v9x_eg_audio_op {
     v9x_u32 offset;
     v9x_u32 keep;

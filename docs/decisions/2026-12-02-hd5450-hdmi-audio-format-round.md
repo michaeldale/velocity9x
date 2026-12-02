@@ -124,6 +124,10 @@ The table approach holds only for timings someone has added. Each
 VBIOS output timing a game's mode maps to needs a row until the clock
 is read from the PLL instead.
 
+Later the same day the clock is read from PPLL1 when the table misses,
+and the 1664x798 row is removed again
+([2026-12-02-hd5450-pixel-pll-audio-clock.md](2026-12-02-hd5450-pixel-pll-audio-clock.md)).
+
 ## Open
 
 - Left/right placement on HDMI, with a stereo-capable capture.

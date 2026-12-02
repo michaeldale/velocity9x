@@ -73,10 +73,6 @@ static const struct v9x_display_audio_timing v9x_timings[] = {
     /* 1280x960@60 */
     { 1800u, 1000u, 108000ul, 0u, V9X_DISPLAY_AUDIO_ASPECT_NONE,
       4096ul, 108000ul, 5684ul, 108750ul, 6144ul, 108000ul },
-    /* 1280x768@60: the HD 5450 VBIOS's timing under a 1024x768 mode
-     * (Quake 3), 1280 active scaled from 1024; measured 79.54 MHz */
-    { 1664u, 798u, 79500ul, 0u, V9X_DISPLAY_AUDIO_ASPECT_NONE,
-      4096ul, 79500ul, 7056ul, 99375ul, 6144ul, 79500ul },
     /* 1280x800@60 */
     { 1680u, 831u, 83500ul, 0u, V9X_DISPLAY_AUDIO_ASPECT_NONE,
       4096ul, 83500ul, 7056ul, 104375ul, 6144ul, 83500ul },
@@ -236,6 +232,154 @@ v9x_display_audio_timing_at(v9x_u16 index)
 v9x_u16 V9X_LEAF_FAR v9x_display_audio_timing_count(void)
 {
     return V9X_TIMING_COUNT;
+}
+
+/*
+ * 32-bit multiply and divide by shifts and adds. LEAFCODE cannot call
+ * __U4M or __U4D (leaf16.h), and a timing outside the table needs both:
+ * the PLL's output and radeon_audio_calc_cts. Both run once per mode set.
+ */
+static v9x_u32 v9x_da_mul(v9x_u32 a, v9x_u32 b)
+{
+    v9x_u32 product = 0ul;
+
+    while (b != 0ul) {
+        if ((b & 1ul) != 0ul) {
+            product += a;
+        }
+        a <<= 1;
+        b >>= 1;
+    }
+    return product;
+}
+
+/* n / d, restoring division; the remainder to *rem. d must be nonzero
+ * and below 2^31. */
+static v9x_u32 v9x_da_div(v9x_u32 n, v9x_u32 d, v9x_u32 *rem)
+{
+    v9x_u32 quotient = 0ul;
+    v9x_u32 r = 0ul;
+    v9x_u16 bit;
+
+    for (bit = 0u; bit < 32u; ++bit) {
+        r <<= 1;
+        if ((n & 0x80000000ul) != 0ul) {
+            r |= 1ul;
+        }
+        n <<= 1;
+        quotient <<= 1;
+        if (r >= d) {
+            r -= d;
+            quotient |= 1ul;
+        }
+    }
+    *rem = r;
+    return quotient;
+}
+
+static v9x_u32 v9x_da_quot(v9x_u32 n, v9x_u32 d)
+{
+    v9x_u32 rem;
+
+    return v9x_da_div(n, d, &rem);
+}
+
+/* The PLL output is worked in 100 Hz units: the integer feedback term
+ * (reference x 100 x fb, below 2^31 for any reference to 100 MHz) and the
+ * fraction to 1/10,000 (reference x frac / 100 / 100), which is under
+ * 3 kHz of VCO at 27 MHz: below 1 kHz of pixel clock after the post
+ * divider, the rounding unit. */
+#define V9X_PLL_UNITS_PER_10KHZ  100u
+#define V9X_PLL_FRAC_STEP        100ul
+#define V9X_PLL_FRAC_LIMIT       1000000ul
+
+v9x_u32 V9X_LEAF_FAR v9x_display_audio_pll_khz(v9x_u16 ref_10khz,
+                                               v9x_u16 ref_div,
+                                               v9x_u16 fb_int,
+                                               v9x_u32 fb_frac,
+                                               v9x_u16 post_div)
+{
+    v9x_u32 vco;
+    v9x_u32 divider;
+
+    if (ref_div == 0u || post_div == 0u || fb_frac >= V9X_PLL_FRAC_LIMIT) {
+        return 0ul;
+    }
+    vco = v9x_da_mul(V9X_LEAF_MUL16(ref_10khz, V9X_PLL_UNITS_PER_10KHZ),
+                     (v9x_u32)fb_int);
+    vco += v9x_da_quot(V9X_LEAF_MUL16(ref_10khz,
+                                      v9x_da_quot(fb_frac,
+                                                  V9X_PLL_FRAC_STEP)),
+                       V9X_PLL_FRAC_STEP);
+
+    /* 100 Hz units over the dividers, to the nearest kHz. */
+    divider = V9X_LEAF_MUL16(ref_div, post_div);
+    divider = v9x_da_mul(divider, 10ul);
+    return v9x_da_quot(vco + v9x_da_quot(divider, 2ul), divider);
+}
+
+static v9x_u32 v9x_da_gcd(v9x_u32 a, v9x_u32 b)
+{
+    v9x_u32 rem;
+
+    while (b != 0ul) {
+        (void)v9x_da_div(a, b, &rem);
+        a = b;
+        b = rem;
+    }
+    return a;
+}
+
+/* radeon_audio_calc_cts: N and CTS for an audio rate on a pixel clock,
+ * the smallest fraction scaled up to N of at least 128 x rate / 1000. */
+static void v9x_da_acr(v9x_u32 clock_khz, v9x_u32 rate, v9x_u32 *n_out,
+                       v9x_u32 *cts_out)
+{
+    v9x_u32 n = rate << 7;
+    v9x_u32 cts = v9x_da_mul(clock_khz, 1000ul);
+    v9x_u32 common = v9x_da_gcd(n, cts);
+    v9x_u32 scale;
+
+    n = v9x_da_quot(n, common);
+    cts = v9x_da_quot(cts, common);
+    scale = v9x_da_quot(v9x_da_quot(rate << 7, 1000ul) + (n - 1ul), n);
+    *n_out = v9x_da_mul(n, scale);
+    *cts_out = v9x_da_mul(cts, scale);
+}
+
+/* Refresh bounds for trusting a clock against the totals, and a ceiling
+ * above any pixel clock a single-link encoder drives: a larger value is a
+ * misread register, and keeps clock x 1000 inside 32 bits. */
+#define V9X_REFRESH_MIN_HZ       23ul
+#define V9X_REFRESH_MAX_HZ       121ul
+#define V9X_CLOCK_MAX_KHZ        600000ul
+
+v9x_u16 V9X_LEAF_FAR v9x_display_audio_make_timing(
+    v9x_u16 h_total, v9x_u16 v_total, v9x_u32 clock_khz,
+    struct v9x_display_audio_timing *timing)
+{
+    v9x_u32 pixels;
+    v9x_u32 refresh;
+
+    if (h_total == 0u || v_total == 0u || clock_khz == 0ul ||
+        clock_khz > V9X_CLOCK_MAX_KHZ) {
+        return V9X_FALSE;
+    }
+    pixels = V9X_LEAF_MUL16(h_total, v_total);
+    refresh = v9x_da_quot(v9x_da_mul(clock_khz, 1000ul), pixels);
+    if (refresh < V9X_REFRESH_MIN_HZ || refresh >= V9X_REFRESH_MAX_HZ) {
+        return V9X_FALSE;
+    }
+
+    timing->h_total = h_total;
+    timing->v_total = v_total;
+    timing->clock_khz = clock_khz;
+    timing->vic = 0u;
+    timing->aspect = V9X_DISPLAY_AUDIO_ASPECT_NONE;
+    v9x_da_acr(clock_khz, 32000ul, &timing->n_32, &timing->cts_32);
+    v9x_da_acr(clock_khz, 44100ul, &timing->n_44, &timing->cts_44);
+    v9x_da_acr(clock_khz, 48000ul, &timing->n_48, &timing->cts_48);
+    return V9X_TRUE;
 }
 
 void V9X_LEAF_FAR v9x_display_audio_dto(v9x_u32 clock_khz,

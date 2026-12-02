@@ -183,13 +183,9 @@ static void test_timings(void)
     }
     AUDIOCHECK(v9x_display_audio_timing(1651u, 750u) == 0);
 
-    /* The HD 5450 VBIOS under Quake 3's 1024x768: 1280x768@60 (DMT),
-     * counted at 79.54 MHz with V9XEGAE rate. */
-    timing = v9x_display_audio_timing(1664u, 798u);
-    AUDIOCHECK(timing != 0);
-    if (timing != 0) {
-        AUDIOCHECK(timing->clock_khz == 79500ul && timing->vic == 0u);
-    }
+    /* The HD 5450 VBIOS under Quake 3's 1024x768 drives 1664x798; it is
+     * not in the table, its clock comes from PPLL1 (test_pll_timing). */
+    AUDIOCHECK(v9x_display_audio_timing(1664u, 798u) == 0);
 
     for (index = 0u; index < v9x_display_audio_timing_count(); ++index) {
         timing = v9x_display_audio_timing_at(index);
@@ -211,6 +207,88 @@ static void test_timings(void)
     }
     AUDIOCHECK(v9x_display_audio_timing_at(
         v9x_display_audio_timing_count()) == 0);
+}
+
+/* A timing outside the table, from the clock the pixel PLL gives: the
+ * HD 5450's PPLL1 under Quake 3 (27 MHz x 44.152921 / 1 / 15), counted at
+ * 79,480 kHz over 120 s with V9XEGAE rate. */
+static void test_pll_timing(void)
+{
+    struct v9x_display_audio_timing timing;
+    const struct v9x_display_audio_timing *row;
+    unsigned long n;
+    unsigned long cts;
+    v9x_u16 index;
+
+    AUDIOCHECK(v9x_display_audio_pll_khz(2700u, 1u, 44u, 0ul, 16u) ==
+               74250ul);
+    AUDIOCHECK(v9x_display_audio_pll_khz(2700u, 1u, 44u, 152921ul, 15u) ==
+               79475ul);
+    AUDIOCHECK(v9x_display_audio_pll_khz(2700u, 0u, 44u, 0ul, 16u) == 0ul);
+    AUDIOCHECK(v9x_display_audio_pll_khz(2700u, 1u, 44u, 0ul, 0u) == 0ul);
+
+    AUDIOCHECK(v9x_display_audio_make_timing(1664u, 798u, 79475ul,
+                                             &timing) == V9X_TRUE);
+    AUDIOCHECK(timing.h_total == 1664u && timing.v_total == 798u);
+    AUDIOCHECK(timing.clock_khz == 79475ul && timing.vic == 0u &&
+               timing.aspect == V9X_DISPLAY_AUDIO_ASPECT_NONE);
+    calc_cts(79475ul, 32000ul, &n, &cts);
+    AUDIOCHECK(timing.n_32 == n && timing.cts_32 == cts);
+    calc_cts(79475ul, 44100ul, &n, &cts);
+    AUDIOCHECK(timing.n_44 == n && timing.cts_44 == cts);
+    calc_cts(79475ul, 48000ul, &n, &cts);
+    AUDIOCHECK(timing.n_48 == n && timing.cts_48 == cts);
+
+    /* The shift-and-add computation gives every computed table row's
+     * values, and accepts every row's clock against its totals. */
+    for (index = 0u; index < v9x_display_audio_timing_count(); ++index) {
+        row = v9x_display_audio_timing_at(index);
+        AUDIOCHECK(row != 0 &&
+                   v9x_display_audio_make_timing(row->h_total, row->v_total,
+                                                 row->clock_khz,
+                                                 &timing) == V9X_TRUE);
+        if (row == 0 || predefined(row->clock_khz)) {
+            continue;
+        }
+        AUDIOCHECK(timing.n_32 == row->n_32 && timing.cts_32 == row->cts_32);
+        AUDIOCHECK(timing.n_44 == row->n_44 && timing.cts_44 == row->cts_44);
+        AUDIOCHECK(timing.n_48 == row->n_48 && timing.cts_48 == row->cts_48);
+    }
+
+    /* A clock that makes no sane refresh on these totals (PPLL2's stale
+     * 190 MHz on the Quake 3 timing: 143 Hz) is refused, as is zero. */
+    AUDIOCHECK(v9x_display_audio_make_timing(1664u, 798u, 190286ul,
+                                             &timing) == V9X_FALSE);
+    AUDIOCHECK(v9x_display_audio_make_timing(1664u, 798u, 0ul,
+                                             &timing) == V9X_FALSE);
+    AUDIOCHECK(v9x_display_audio_make_timing(0u, 798u, 79475ul,
+                                             &timing) == V9X_FALSE);
+}
+
+/* DCE4 PPLL1 as read on the HD 5450 (V9XEGAE pll): 400h ref divider,
+ * 404h feedback divider, 408h post divider, 418h the fraction. */
+static void test_eg_pll(void)
+{
+    static v9x_u8 rom[0x200];
+
+    AUDIOCHECK(v9x_eg_audio_pll_khz(2700u, 0x00002001ul, 0x002c0010ul,
+                                    0x00000010ul, 0ul) == 74250ul);
+    AUDIOCHECK(v9x_eg_audio_pll_khz(2700u, 0x00002001ul, 0x002d0018ul,
+                                    0x0000000ful, 0x00025559ul) == 79475ul);
+
+    /* The reference clock from FirmwareInfo (master data table entry 4),
+     * offset 52h, 10 kHz units: 2700 on the HD 5450. */
+    memset(rom, 0, sizeof(rom));
+    rom[0x48] = 0x00u; rom[0x49] = 0x01u;          /* ROM header at 100h */
+    rom[0x120] = 0x40u; rom[0x121] = 0x01u;        /* master data at 140h */
+    rom[0x14c] = 0x80u; rom[0x14d] = 0x01u;        /* entry 4 at 180h */
+    rom[0x180] = 0x5cu;                            /* table size 92 */
+    rom[0x182] = 0x02u; rom[0x183] = 0x01u;        /* revision 2.1 */
+    rom[0x1d2] = 0x8cu; rom[0x1d3] = 0x0au;        /* 2700 */
+    AUDIOCHECK(v9x_eg_audio_ref_10khz(rom, sizeof(rom)) == 2700u);
+    AUDIOCHECK(v9x_eg_audio_ref_10khz(rom, 0x1d0ul) == 0u);
+    rom[0x14c] = 0u; rom[0x14d] = 0u;
+    AUDIOCHECK(v9x_eg_audio_ref_10khz(rom, sizeof(rom)) == 0u);
 }
 
 static void test_dto_and_avi(void)
@@ -352,6 +430,8 @@ unsigned int v9x_run_display_audio_tests(void)
     audio_failures = 0u;
     test_cea_parse();
     test_timings();
+    test_pll_timing();
+    test_eg_pll();
     test_dto_and_avi();
     test_eg_list();
     return audio_failures;

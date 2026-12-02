@@ -112,6 +112,98 @@ struct v9x_eg_audio_list {
     v9x_u16 count;
 };
 
+/*
+ * PPLL1's fields, as read on the HD 5450 at two clocks (V9XEGAE pll,
+ * docs\decisions\2026-12-02-hd5450-pixel-pll-audio-clock.md):
+ *
+ *   74.25 MHz: 400h 2001h, 404h 002C0010h, 408h 10h, 418h 0
+ *              = 27 MHz x 44 / 1 / 16;
+ *   79.48 MHz (counted over 120 s): 400h 2001h, 404h 002D0018h, 408h 0Fh,
+ *              418h 25559h = 27 MHz x 44.152921 / 1 / 15.
+ *
+ * The reference divider is in the low bits of 400h (2001h, 2007h, 2002h
+ * on the three PLLs of the block; bit 13, set in all three, is not
+ * decoded). The feedback integer is 404h bits 26:16. When the fraction is
+ * on (404h bit 3), 418h holds it in millionths, 20 bits, the unit
+ * AtomBIOS's SetPixelClock v5 takes it in (atombios.h ulFbDivDecFrac),
+ * and the integer field reads one more than the divider used: 45 for
+ * 44.152921. Read as 45 + fraction the clock would be 81.3 MHz, as 44 +
+ * 25559h / 2^20 79.46 MHz; the count says 79.48. The post divider is 408h
+ * bits 6:0.
+ */
+#define V9X_EG_PLL_REF_DIV_MASK     0x000003fful
+#define V9X_EG_PLL_FB_INT_SHIFT     16u
+#define V9X_EG_PLL_FB_INT_MASK      0x000007fful
+#define V9X_EG_PLL_FB_FRAC_ON       0x00000008ul
+#define V9X_EG_PLL_FB_FRAC_MASK     0x000ffffful
+#define V9X_EG_PLL_POST_DIV_MASK    0x0000007ful
+
+v9x_u32 V9X_LEAF_FAR v9x_eg_audio_pll_khz(v9x_u16 ref_10khz, v9x_u32 ref_div,
+                                          v9x_u32 fb_div, v9x_u32 post_div,
+                                          v9x_u32 fb_frac)
+{
+    v9x_u16 fb_int;
+    v9x_u32 frac = 0ul;
+
+    fb_int = (v9x_u16)((fb_div >> V9X_EG_PLL_FB_INT_SHIFT) &
+                       V9X_EG_PLL_FB_INT_MASK);
+    if ((fb_div & V9X_EG_PLL_FB_FRAC_ON) != 0ul) {
+        if (fb_int == 0u) {
+            return 0ul;
+        }
+        fb_int = (v9x_u16)(fb_int - 1u);
+        frac = fb_frac & V9X_EG_PLL_FB_FRAC_MASK;
+    }
+    return v9x_display_audio_pll_khz(
+        ref_10khz, (v9x_u16)(ref_div & V9X_EG_PLL_REF_DIV_MASK), fb_int, frac,
+        (v9x_u16)(post_div & V9X_EG_PLL_POST_DIV_MASK));
+}
+
+/* AtomBIOS: the ROM header's offset at 48h, the master data table's at
+ * header + 20h, FirmwareInfo its fifth entry (index 4) after the 4-byte
+ * table header; the reference clock (usReferenceClock in revision 1.x,
+ * usCoreReferenceClock in 2.1, the same place) at 52h in that table. */
+#define V9X_EG_ATOM_ROM_HEADER_PTR  0x48ul
+#define V9X_EG_ATOM_DATA_MASTER_OFF 0x20ul
+#define V9X_EG_ATOM_TABLE_HEADER    4ul
+#define V9X_EG_ATOM_FIRMWARE_INDEX  4ul
+#define V9X_EG_ATOM_REF_CLOCK_AT    0x52ul
+
+static v9x_u16 v9x_eg_rom16(const v9x_u8 *rom, v9x_u32 at)
+{
+    return (v9x_u16)(rom[at] | ((v9x_u16)rom[at + 1ul] << 8));
+}
+
+v9x_u16 V9X_LEAF_FAR v9x_eg_audio_ref_10khz(const v9x_u8 *rom,
+                                            v9x_u32 rom_bytes)
+{
+    v9x_u32 header;
+    v9x_u32 master;
+    v9x_u32 entry;
+    v9x_u32 table;
+
+    if (rom_bytes < V9X_EG_ATOM_ROM_HEADER_PTR + 2ul) {
+        return 0u;
+    }
+    header = v9x_eg_rom16(rom, V9X_EG_ATOM_ROM_HEADER_PTR);
+    if (header + V9X_EG_ATOM_DATA_MASTER_OFF + 2ul > rom_bytes) {
+        return 0u;
+    }
+    master = v9x_eg_rom16(rom, header + V9X_EG_ATOM_DATA_MASTER_OFF);
+    entry = master + V9X_EG_ATOM_TABLE_HEADER +
+            2ul * V9X_EG_ATOM_FIRMWARE_INDEX;
+    if (master == 0ul || entry + 2ul > rom_bytes) {
+        return 0u;
+    }
+    table = v9x_eg_rom16(rom, entry);
+    if (table == 0ul ||
+        table + V9X_EG_ATOM_REF_CLOCK_AT + 2ul > rom_bytes ||
+        v9x_eg_rom16(rom, table) < V9X_EG_ATOM_REF_CLOCK_AT + 2ul) {
+        return 0u;
+    }
+    return v9x_eg_rom16(rom, table + V9X_EG_ATOM_REF_CLOCK_AT);
+}
+
 static void v9x_eg_rmw(struct v9x_eg_audio_list *list, v9x_u32 offset,
                        v9x_u32 keep, v9x_u32 set)
 {

@@ -28,7 +28,8 @@
  * dce4_audio_enable(0)), test / testoff (the formatter's built-in test
  * signal, v9x_build_test), hdmi / dvi (the encoder mode the VBIOS's
  * DIGxEncoderControl sets, v9x_build_mode), rate (CRTC0's refresh and
- * pixel clock counted over 10 s, read only). Options: /clock:<kHz> (default from the CRTC
+ * pixel clock counted over 10 s or /ms:<n>, read only), pll (400h-4FCh dumped, read
+ * only, v9x_dump_pll). Options: /clock:<kHz> (default from the CRTC
  * timing: 25175 for 800x525, 74250 for 1650x750; refused unless
  * radeon_audio_acr's table has it),
  * /speaker:<hex> (CEA speaker allocation, default 01h, FL/FR),
@@ -734,6 +735,36 @@ static void v9x_build_rate(void)
     v9x_read(V9X_CRTC0_V_BLANK, "CRTC0_V_BLANK_START_END");
 }
 
+/* pll: every dword of 400h-4FCh, read only, under [Pll]. Linux radeon
+ * programs the pixel PLLs only through AtomBIOS's SetPixelClock on DCE4
+ * and names no divider register for them; r500_reg.h puts the AVIVO
+ * P1PLL/P2PLL dividers in this block. Dumped at two measured clocks
+ * (74.25 MHz desktop, 79.5 MHz under Quake 3) to find which words hold
+ * the reference, feedback and post dividers. */
+#define V9X_PLL_FIRST            0x0400ul
+#define V9X_PLL_LIMIT            0x0500ul
+
+static void v9x_dump_pll(void)
+{
+    DWORD offset;
+
+    v9x_request.count = 0ul;
+    for (offset = V9X_PLL_FIRST; offset < V9X_PLL_LIMIT; offset += 4ul) {
+        v9x_read(offset, "PLL");
+    }
+    if (!v9x_run()) {
+        v9x_finish(2u);
+    }
+    v9x_publish("Pll");
+    v9x_build_rate();
+    if (!v9x_run()) {
+        v9x_finish(2u);
+    }
+    v9x_publish("Rate");
+    v9x_text("Report", "Result", "COMPLETE");
+    v9x_finish(0u);
+}
+
 static void v9x_measure_rate(void)
 {
     DWORD first_count;
@@ -751,7 +782,7 @@ static void v9x_measure_rate(void)
     }
     first_tick = GetTickCount();
     first_count = v9x_result.after[0];
-    Sleep(V9X_RATE_WAIT_MS);
+    Sleep(v9x_option("/ms:", V9X_RATE_WAIT_MS, 0));
     if (!v9x_run()) {
         v9x_finish(2u);
     }
@@ -855,6 +886,9 @@ void __stdcall V9xEvergreenAudioEnableEntry(void)
 
     if (rate) {
         v9x_measure_rate();
+    }
+    if (v9x_find(" pll") != 0) {
+        v9x_dump_pll();
     }
 
     /* Find the encoder. */

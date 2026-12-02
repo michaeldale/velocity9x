@@ -14,7 +14,9 @@
  *     mode is elsewhere and nothing is measured);
  *   - EDID block 1 is a CEA-861 extension naming an HDMI sink that takes
  *     audio (display_audio.c), so a DVI monitor is left in DVI signalling;
- *   - CRTC0 runs a timing whose pixel clock the table knows;
+ *   - CRTC0 runs a timing whose pixel clock the table knows, or, for
+ *     totals it does not list, one PPLL1's dividers give that fits the
+ *     totals at 23-120 Hz (v9x_eg_pll_timing_for);
  *   - exactly one DIG front end scans CRTC0 with its clock on.
  *
  * Anything else leaves the hardware as the VBIOS set it and says why in
@@ -89,6 +91,11 @@ static unsigned short v9x_eg_sink_line;
 
 static char v9x_eg_hex_digit(unsigned short value);
 static struct v9x_display_audio_sink v9x_eg_sink;
+/* A timing outside display_audio.c's table, built from PPLL1's clock;
+ * the reference clock from the VBIOS image, read once (0: not yet). */
+static struct v9x_display_audio_timing v9x_eg_pll_timing;
+static unsigned short v9x_eg_ref_10khz;
+static unsigned short v9x_eg_timing_from_pll;
 static unsigned long v9x_eg_mmio;
 static struct v9x_eg_audio_op v9x_eg_ops[V9X_EG_AUDIO_OP_MAX];
 
@@ -155,6 +162,27 @@ void V9X_LEAF_FAR v9x_ddc_wait(void)
  * matches the first 16 bytes the VBE read (header, vendor, product,
  * serial), or, with no VBE block 0, the first with a valid EDID header.
  */
+/* The shadowed VBIOS image and its addressable size, 0 if there is none. */
+static const v9x_u8 *v9x_eg_rom(unsigned long *rom_bytes)
+{
+    const v9x_u8 *rom;
+    unsigned short selector;
+
+    selector = V9xRomSelector();
+    if (selector == 0u) {
+        return 0;
+    }
+    rom = (const v9x_u8 *)((unsigned long)selector << 16);
+    if (rom[0] != 0x55u || rom[1] != 0xaau) {
+        return 0;
+    }
+    *rom_bytes = (unsigned long)rom[2] << 9;
+    if (*rom_bytes > V9X_EG_ROM_LIMIT) {
+        *rom_bytes = V9X_EG_ROM_LIMIT;
+    }
+    return rom;
+}
+
 static unsigned short v9x_eg_ddc_block1(v9x_u8 *block)
 {
     static struct v9x_ddc_line lines[V9X_DDC_LINES_MAX];
@@ -164,27 +192,17 @@ static unsigned short v9x_eg_ddc_block1(v9x_u8 *block)
     };
     v9x_u8 head[V9X_EG_DDC_MATCH_BYTES];
     const v9x_u8 *rom;
-    unsigned short selector;
-    unsigned long rom_bytes;
+    unsigned long rom_bytes = 0ul;
     unsigned short count;
     unsigned short line;
     unsigned short byte;
     unsigned short have_vbe0;
     unsigned short same;
 
-    selector = V9xRomSelector();
-    if (selector == 0u) {
+    rom = v9x_eg_rom(&rom_bytes);
+    if (rom == 0) {
         v9x_eg_sink_why = "ddc-no-rom";
         return 0u;
-    }
-    rom = (const v9x_u8 *)((unsigned long)selector << 16);
-    if (rom[0] != 0x55u || rom[1] != 0xaau) {
-        v9x_eg_sink_why = "ddc-no-rom";
-        return 0u;
-    }
-    rom_bytes = (unsigned long)rom[2] << 9;
-    if (rom_bytes > V9X_EG_ROM_LIMIT) {
-        rom_bytes = V9X_EG_ROM_LIMIT;
     }
     count = v9x_atom_ddc_lines(rom, rom_bytes, lines, V9X_DDC_LINES_MAX);
     if (count == 0u) {
@@ -262,6 +280,45 @@ static unsigned short v9x_eg_map(void)
     return V9xEgAudioSelector(v9x_eg_mmio) != 0u ? 1u : 0u;
 }
 
+/*
+ * CRTC0's timing from PPLL1 when the table does not know the totals: the
+ * VBIOS picks a timing per mode (1664x798 under a 1024x768 mode on the HD
+ * 5450), and a table can never list them all. PPLL1 is the PLL this
+ * VBIOS drives CRTC0 from (it alone changed with the mode); the refresh
+ * check in v9x_display_audio_make_timing refuses a clock that does not
+ * fit the totals, so a VBIOS that used PPLL2 leaves audio off rather than
+ * on at a wrong rate. 0 with the reason in the outcome otherwise.
+ */
+static const struct v9x_display_audio_timing *v9x_eg_pll_timing_for(
+    unsigned short h_total, unsigned short v_total)
+{
+    const v9x_u8 *rom;
+    unsigned long rom_bytes = 0ul;
+    unsigned long clock;
+
+    if (v9x_eg_ref_10khz == 0u) {
+        rom = v9x_eg_rom(&rom_bytes);
+        if (rom != 0) {
+            v9x_eg_ref_10khz = v9x_eg_audio_ref_10khz(rom, rom_bytes);
+        }
+        if (v9x_eg_ref_10khz == 0u) {
+            v9x_eg_audio_outcome = "timing-unknown-no-refclk";
+            return 0;
+        }
+    }
+    clock = v9x_eg_audio_pll_khz(v9x_eg_ref_10khz,
+                                 v9x_eg_read(V9X_EG_PPLL1_REF_DIV),
+                                 v9x_eg_read(V9X_EG_PPLL1_FB_DIV),
+                                 v9x_eg_read(V9X_EG_PPLL1_POST_DIV),
+                                 v9x_eg_read(V9X_EG_PPLL1_FB_FRAC));
+    if (v9x_display_audio_make_timing(h_total, v_total, clock,
+                                      &v9x_eg_pll_timing) != V9X_TRUE) {
+        v9x_eg_audio_outcome = "timing-unknown-pll-mismatch";
+        return 0;
+    }
+    return &v9x_eg_pll_timing;
+}
+
 static char v9x_eg_hex_digit(unsigned short value)
 {
     return (char)(value < 10u ? '0' + value : 'A' + (value - 10u));
@@ -297,6 +354,13 @@ static void v9x_eg_audio_record_on(unsigned short dig, unsigned short h,
     }
     if (v9x_eg_sink_source[0] == 'd') {
         v9x_eg_audio_text[at++] = v9x_eg_hex_digit(v9x_eg_sink_line);
+    }
+    /* " pll": the clock came from PPLL1, not the table. */
+    if (v9x_eg_timing_from_pll != 0u) {
+        v9x_eg_audio_text[at++] = ' ';
+        v9x_eg_audio_text[at++] = 'p';
+        v9x_eg_audio_text[at++] = 'l';
+        v9x_eg_audio_text[at++] = 'l';
     }
     v9x_eg_audio_text[at] = '\0';
     v9x_eg_audio_outcome = v9x_eg_audio_text;
@@ -350,9 +414,15 @@ void V9X_LEAF_FAR v9x_eg_audio_after_mode_set(const V9X_HW16_DEVICE *device)
     timing = v9x_display_audio_timing(
         (v9x_u16)((h_total & 0x3ffful) + 1ul),
         (v9x_u16)((v_total & 0x3ffful) + 1ul));
+    v9x_eg_timing_from_pll = 0u;
     if (timing == 0) {
-        v9x_eg_audio_outcome = "timing-unknown";
-        return;
+        timing = v9x_eg_pll_timing_for(
+            (unsigned short)((h_total & 0x3ffful) + 1ul),
+            (unsigned short)((v_total & 0x3ffful) + 1ul));
+        if (timing == 0) {
+            return;
+        }
+        v9x_eg_timing_from_pll = 1u;
     }
 
     for (index = 0u; index < V9X_EG_AUDIO_DIG_COUNT; ++index) {

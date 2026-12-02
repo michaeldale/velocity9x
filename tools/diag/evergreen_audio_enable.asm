@@ -110,7 +110,8 @@ EAPlain label dword
     dd 6e04h, 6e08h, 0      ; CRTC0 CRTC_H_BLANK_START_END
     dd 6e34h, 6e38h, 0      ; CRTC0 CRTC_V_BLANK_START_END
     dd 6e98h, 6e9ch, 0      ; CRTC0 CRTC_STATUS_FRAME_COUNT
-EA_PLAIN_COUNT          equ 13
+    dd 0400h, 0500h, 0      ; pixel PLLs (r500_reg.h's AVIVO P1PLL/P2PLL block)
+EA_PLAIN_COUNT          equ 14
 
 ; Per-encoder windows at DIG0's offsets: start, limit, writable.
 EAEncoder label dword

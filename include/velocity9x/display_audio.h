@@ -10,9 +10,11 @@
  * for DCE4). Nothing here does I/O.
  *
  * The 16-bit driver runs this from LEAFCODE (velocity9x\leaf16.h), where a
- * 32-bit multiply or divide cannot be called, so nothing here multiplies
- * or divides 32-bit values: the ACR values are precomputed per timing in
- * the table and checked by the host tests against Linux's own computation.
+ * 32-bit multiply or divide cannot be called. The table's ACR values are
+ * precomputed and checked by the host tests against Linux's own
+ * computation; for a timing outside it, the clock and the ACR values are
+ * computed by shift-and-add arithmetic (display_audio.c), tested the same
+ * way.
  */
 #ifndef VELOCITY9X_DISPLAY_AUDIO_H
 #define VELOCITY9X_DISPLAY_AUDIO_H
@@ -84,6 +86,29 @@ struct v9x_display_audio_timing {
  * clock this driver knows: audio stays off then. */
 const struct v9x_display_audio_timing * V9X_LEAF_FAR
 v9x_display_audio_timing(v9x_u16 h_total, v9x_u16 v_total);
+
+/*
+ * A pixel PLL's output in kHz: reference (10 kHz units, as AtomBIOS
+ * FirmwareInfo gives it) x (fb_int + fb_frac / 1,000,000) / ref_div /
+ * post_div. 0 when a divider is 0. Exact to under 1 kHz; done in shifts
+ * and adds, as LEAFCODE needs.
+ */
+v9x_u32 V9X_LEAF_FAR v9x_display_audio_pll_khz(v9x_u16 ref_10khz,
+                                               v9x_u16 ref_div,
+                                               v9x_u16 fb_int,
+                                               v9x_u32 fb_frac,
+                                               v9x_u16 post_div);
+
+/*
+ * A timing the table does not know, from its totals and a pixel clock
+ * read from the hardware: no VIC, no aspect, the ACR values by
+ * radeon_audio_calc_cts. V9X_FALSE, timing untouched, when the clock
+ * gives these totals a refresh outside 23-121 Hz: a clock read from the
+ * wrong PLL, which audio must not trust.
+ */
+v9x_u16 V9X_LEAF_FAR v9x_display_audio_make_timing(
+    v9x_u16 h_total, v9x_u16 v_total, v9x_u32 clock_khz,
+    struct v9x_display_audio_timing *timing);
 
 /* The table itself, for the host tests. */
 const struct v9x_display_audio_timing * V9X_LEAF_FAR
