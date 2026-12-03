@@ -1,7 +1,8 @@
 # Ironlake mobile (issue 28): no Direct3D since 1.1.0; the mini-VDD refused the ring's reserve above 64 MiB
 
-Date: 2026-12-04. Status: **fixed on branch `ilk-ring-reserve`
-(65e5a8f2); not run on an Ironlake. A 1.2.0-based test build is with the
+Date: 2026-12-04. Status: **fixed on main (950b01ec, first committed
+as 65e5a8f2 on branch `ilk-ring-reserve` before a rebase); not run on an
+Ironlake. A 1.2.0-based test build is with the
 reporter.**
 
 ## Seen
