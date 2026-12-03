@@ -6,6 +6,14 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.3.0 - not yet released
 
+- **OpenGL: glCopyTexImage2D and glCopyTexSubImage2D.** Both were
+  missing: a program calling them got an OpenGL error and nothing
+  copied. Minecraft 1.0 does it every frame at its title screen and
+  printed "1282: Invalid operation" over and over. Measured on the
+  reporter's Ivy Bridge HD 2500, where the errors are gone. V9XGL.LOG
+  now also names the command behind each OpenGL error
+  ([record](docs/issues/2026-12-03-minecraft-copytexsubimage-stub.md)).
+
 - **Every package: Direct3D draws kept inside the viewport.** A game
   that draws through a viewport smaller than the screen had its
   triangles drawn past the viewport's edges, onto whatever lay beside

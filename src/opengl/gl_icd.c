@@ -60,8 +60,16 @@ static void (V9X_GL_API *v9x_gl_census_targets[V9X_GL_CENSUS_SLOTS])(void);
  * command that raised an error (v9x_gl_error_seen). A display list's
  * replay is not counted, so an error inside one names glCallList(s). */
 static unsigned int v9x_gl_census_last;
+/* And the eight before it, oldest first from v9x_gl_census_ring_at: what
+ * left the state the failing command met. */
+#define V9X_GL_CENSUS_RING 8u
+static unsigned short v9x_gl_census_ring[V9X_GL_CENSUS_RING];
+static unsigned int v9x_gl_census_ring_at;
 #define V9X_GL_CENSUS_HOOK(slot) \
-    (v9x_gl_census_last = (slot), ++v9x_gl_census_calls[slot])
+    (v9x_gl_census_ring[v9x_gl_census_ring_at++ & \
+                        (V9X_GL_CENSUS_RING - 1u)] = \
+         (unsigned short)v9x_gl_census_last, \
+     v9x_gl_census_last = (slot), ++v9x_gl_census_calls[slot])
 #define V9X_GL_CENSUS_TARGET(slot) v9x_gl_census_targets[slot]
 #define V9X_GL_DEFINE_CENSUS
 /*
@@ -689,7 +697,9 @@ void v9x_gl_log3(const char *format, v9x_u32 a, v9x_u32 b, v9x_u32 c)
 /*
  * GL errors by the command that raised them (v9x_gl_error_hook): the
  * first of each (error, command) pair logged as it happens, "gl-error
- * 0502 in glPopMatrix", and every pair's count at process exit. Until
+ * 0502 in glPopMatrix", with the eight commands before it on a
+ * "gl-error-before" line (what left the state it met), and every pair's
+ * count at process exit. Until
  * 2026-12-03 an application's GL errors left no trace here: Minecraft
  * 1.0 on an HD 2500 printed INVALID_OPERATION after every frame, and
  * nothing said which command (report V9X-SEW31Q).
@@ -730,6 +740,21 @@ static void v9x_gl_error_seen(GLenum error)
     wsprintfA(text, "gl-error %04X in %s", (unsigned int)error,
               slot < V9X_GL_SLOT_COUNT ? v9x_gl_slot_names[slot] : "?");
     v9x_gl_log(text);
+    {
+        char before[400];
+        int length = wsprintfA(before, "gl-error-before");
+        unsigned int k;
+
+        for (k = 0u; k < V9X_GL_CENSUS_RING; ++k) {
+            unsigned int s = v9x_gl_census_ring[(v9x_gl_census_ring_at + k) &
+                                                (V9X_GL_CENSUS_RING - 1u)];
+
+            length += wsprintfA(before + length, " %s",
+                                s < V9X_GL_SLOT_COUNT ? v9x_gl_slot_names[s]
+                                                      : "-");
+        }
+        v9x_gl_log(before);
+    }
 }
 
 static void v9x_gl_errors_log(void)
@@ -799,6 +824,12 @@ static void v9x_gl_stub_called(unsigned int slot)
 {
     V9X_GL_CONTEXT *context = v9x_gl_current();
 
+    /* A stub is not wrapped by the census, so it names itself, or its
+     * INVALID_OPERATION would be laid on the command before it (it was,
+     * on glBindTexture, for Minecraft's glCopyTexSubImage2D). */
+    v9x_gl_census_ring[v9x_gl_census_ring_at++ & (V9X_GL_CENSUS_RING - 1u)] =
+        (unsigned short)v9x_gl_census_last;
+    v9x_gl_census_last = slot;
     if (context != 0) {
         v9x_gl_state_error(&context->state, V9X_GL_INVALID_OPERATION);
     }
@@ -1257,6 +1288,120 @@ static void V9X_GL_API v9x_gl_read_pixels(GLint x, GLint y, GLsizei width,
                         v9x_gl_device_format(), pixels);
     v9x_gl_drawable_unlock(drawable, front);
     LeaveCriticalSection(&v9x_gl_lock);
+}
+
+/*
+ * glCopyTexImage2D and glCopyTexSubImage2D (3.8.2): the rectangle read
+ * from the framebuffer as glReadPixels reads it, then specified as the
+ * texture image or the part of one, through the same paths as
+ * glTexImage2D and glTexSubImage2D, so their errors and conversions are
+ * theirs. The application's pack and unpack state is set aside for the
+ * copy: the spec's copy takes neither. They were stubs until 2026-12-03,
+ * and Minecraft 1.0 copies the frame into a texture every frame at its
+ * title screen, so it got INVALID_OPERATION each frame and nothing
+ * copied (report V9X-SEW31Q, an HD 2500).
+ */
+static void V9X_GL_API v9x_gl_api_tex_image_2d(GLenum target, GLint level,
+                                           GLint internal_format,
+                                           GLsizei width, GLsizei height,
+                                           GLint border, GLenum format,
+                                           GLenum type, const GLvoid *pixels);
+static void V9X_GL_API v9x_gl_api_tex_sub_image_2d(GLenum target, GLint level,
+                                               GLint xoffset, GLint yoffset,
+                                               GLsizei width, GLsizei height,
+                                               GLenum format, GLenum type,
+                                               const GLvoid *pixels);
+
+static void v9x_gl_copy_to_texture(GLenum target, GLint level,
+                                   GLint internal_format, GLint xoffset,
+                                   GLint yoffset, GLint x, GLint y,
+                                   GLsizei width, GLsizei height,
+                                   GLint border, int whole)
+{
+    V9X_GL_CONTEXT *context = v9x_gl_current();
+    V9X_GL_TEXTURES *textures;
+    GLint pack[6];
+    GLint unpack[5];
+    void *pixels;
+    unsigned int i;
+
+    if (context == 0) {
+        return;
+    }
+    if (context->state.in_begin) {
+        v9x_gl_state_error(&context->state, V9X_GL_INVALID_OPERATION);
+        return;
+    }
+    if (width < 0 || height < 0) {
+        v9x_gl_state_error(&context->state, V9X_GL_INVALID_VALUE);
+        return;
+    }
+    pixels = HeapAlloc(GetProcessHeap(), 0,
+                       (DWORD)width * (DWORD)height * 4ul + 4ul);
+    if (pixels == 0) {
+        v9x_gl_state_error(&context->state, V9X_GL_OUT_OF_MEMORY);
+        return;
+    }
+    textures = &context->textures;
+    for (i = 0u; i < 6u; ++i) {
+        pack[i] = textures->pack[i];
+        textures->pack[i] = i == 5u ? 4 : 0;   /* PACK_ALIGNMENT 4 */
+    }
+    unpack[0] = textures->unpack_alignment;
+    unpack[1] = textures->unpack_swap_bytes;
+    unpack[2] = textures->unpack_row_length;
+    unpack[3] = textures->unpack_skip_rows;
+    unpack[4] = textures->unpack_skip_pixels;
+    textures->unpack_alignment = 4;
+    textures->unpack_swap_bytes = 0;
+    textures->unpack_row_length = 0;
+    textures->unpack_skip_rows = 0;
+    textures->unpack_skip_pixels = 0;
+
+    if (width != 0 && height != 0) {
+        v9x_gl_read_pixels(x, y, width, height, V9X_GL_RGBA,
+                           V9X_GL_UNSIGNED_BYTE, pixels);
+    }
+    if (whole) {
+        v9x_gl_api_tex_image_2d(target, level, internal_format, width,
+                                height, border, V9X_GL_RGBA,
+                                V9X_GL_UNSIGNED_BYTE, pixels);
+    } else {
+        v9x_gl_api_tex_sub_image_2d(target, level, xoffset, yoffset, width,
+                                    height, V9X_GL_RGBA,
+                                    V9X_GL_UNSIGNED_BYTE, pixels);
+    }
+
+    for (i = 0u; i < 6u; ++i) {
+        textures->pack[i] = pack[i];
+    }
+    textures->unpack_alignment = unpack[0];
+    textures->unpack_swap_bytes = unpack[1];
+    textures->unpack_row_length = unpack[2];
+    textures->unpack_skip_rows = unpack[3];
+    textures->unpack_skip_pixels = unpack[4];
+    HeapFree(GetProcessHeap(), 0, pixels);
+}
+
+static void V9X_GL_API v9x_gl_copy_tex_image_2d(GLenum target, GLint level,
+                                                GLenum internal_format,
+                                                GLint x, GLint y,
+                                                GLsizei width, GLsizei height,
+                                                GLint border)
+{
+    v9x_gl_copy_to_texture(target, level, (GLint)internal_format, 0, 0, x,
+                           y, width, height, border, 1);
+}
+
+static void V9X_GL_API v9x_gl_copy_tex_sub_image_2d(GLenum target,
+                                                    GLint level,
+                                                    GLint xoffset,
+                                                    GLint yoffset, GLint x,
+                                                    GLint y, GLsizei width,
+                                                    GLsizei height)
+{
+    v9x_gl_copy_to_texture(target, level, 0, xoffset, yoffset, x, y, width,
+                           height, 0, 0);
 }
 
 static void V9X_GL_API v9x_gl_flush(void)
@@ -5429,6 +5574,9 @@ static void v9x_gl_install_census(void)
     unsigned int slot;
 
     v9x_gl_census_last = V9X_GL_SLOT_COUNT;
+    for (slot = 0u; slot < V9X_GL_CENSUS_RING; ++slot) {
+        v9x_gl_census_ring[slot] = (unsigned short)V9X_GL_SLOT_COUNT;
+    }
     v9x_gl_error_hook = v9x_gl_error_seen;
     for (slot = 0u; slot < V9X_GL_SLOT_COUNT; ++slot) {
         v9x_gl_replay_targets[slot] = v9x_gl_table.entries[slot];
@@ -5460,6 +5608,8 @@ static void v9x_gl_install_overrides(void)
     V9X_GL_OVERRIDE(glFinish, v9x_gl_finish);
     V9X_GL_OVERRIDE(glFlush, v9x_gl_flush);
     V9X_GL_OVERRIDE(glReadPixels, v9x_gl_read_pixels);
+    V9X_GL_OVERRIDE(glCopyTexImage2D, v9x_gl_copy_tex_image_2d);
+    V9X_GL_OVERRIDE(glCopyTexSubImage2D, v9x_gl_copy_tex_sub_image_2d);
     V9X_GL_OVERRIDE(glNormal3f, v9x_gl_normal3f);
     V9X_GL_OVERRIDE(glNormal3fv, v9x_gl_normal3fv);
     V9X_GL_OVERRIDE(glEnableClientState, v9x_gl_enable_client_state);
