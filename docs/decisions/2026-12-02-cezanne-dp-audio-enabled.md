@@ -379,3 +379,48 @@ UNIPHY D and E, so they are not this board's wiring (that comes from
 the system BIOS's connector info). Nothing in it changes the audio
 question above: the DTO values were already Linux's. It is the image
 the native DCN 2.1 work would run its tables from.
+
+## State on 2026-12-04, after 1.3.0 and a ReBIOS update
+
+The owner installed 1.3.0 (`vbe`, 1024x768x16) and updated ReBIOS on
+2026-12-03. Read-only, 2026-12-04 ~00:00 UTC, nothing written:
+[V9XRNAU-1204.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNAU-1204.INI),
+[V9XRNHV-1204-get.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNHV-1204-get.INI).
+
+- Display side: identical to the first fresh-boot dump
+  (`V9XRNAU.INI`) except the moving DP_VID_M readback; DP3 still
+  carries the picture, DP_SEC_CNTL 0, DTO1 unprogrammed, no endpoint
+  AUDIO_ENABLED. DP_VID_M is unchanged, so the new ReBIOS trains the
+  same link as before.
+- Codec: WDMHDA (driver dated 2026-11-29) has set the AMD channel map
+  on pins 03h-09h (mode 1, slot 0 = 01h, slot 1 = 11h), as 26D did on
+  boot 22; the endpoint registers 36h/57h/58h now read 1/11h/1. Pin
+  sense 7FFFFFFFh on all four pins (presence detect clear, as expected
+  with the display side's audio off).
+
+So nothing has moved since boot 22: DP audio is off until `V9XRNAE on`
+runs, and the open questions are unchanged (ELD plus `UpdatePmeRestore`
+together on one fresh boot; the codec's state while Linux plays).
+
+### ELD and UpdatePmeRestore together, same boot (Michael's go-ahead)
+
+23:43-23:44 UTC, first writes of this boot, in Linux's order:
+`V9XRNSM pme` (response 1 before and after,
+[V9XRNSM-1204-pme.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNSM-1204-pme.INI)),
+then `V9XRNAE on 3 eld`: Linux's whole display-side enable
+(CHANNEL_SPEAKER, SDP splitting, the spread DTO1) plus the ELD sink
+fields, encoder 3, nothing refused
+([V9XRNAE-1204-on-eld.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNAE-1204-on-eld.INI)).
+WDMHDA's codec channel map was already in place. Then `TONEDMA.BAT`:
+stream 0 ran (control 20500006h) with LPIB moving through the buffer
+for the whole sample
+([V9XRNHD-1204-tone.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNHD-1204-tone.INI)).
+Owner, listening, 23:45: "I hear nothing".
+
+So every Linux step we know of, on a fresh boot with the stream
+running, gives silence, not even the hum. This matches the 2 Dec runs
+that used SDP splitting or CHANNEL_SPEAKER, which were silent too; only
+the reduced recipe (`nosplit nospeaker dto600`) has ever made a sound.
+Not separated: whether PME and ELD on top of that reduced recipe change
+anything (needs another fresh boot). The remaining unknown is still the
+codec's state while Linux plays.
