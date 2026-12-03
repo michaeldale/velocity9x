@@ -425,8 +425,13 @@ void v9x_gl_state_depth_bits(V9X_GL_STATE *state, v9x_u32 depth_bits)
     state->depth_bits = depth_bits;
 }
 
+void (*v9x_gl_error_hook)(GLenum error) = 0;
+
 void v9x_gl_state_error(V9X_GL_STATE *state, GLenum error)
 {
+    if (v9x_gl_error_hook != 0) {
+        v9x_gl_error_hook(error);
+    }
     if (state->error == V9X_GL_NO_ERROR) {
         state->error = error;
     }

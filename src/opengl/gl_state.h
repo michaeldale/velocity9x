@@ -193,6 +193,12 @@ void v9x_gl_state_depth_bits(V9X_GL_STATE *state, v9x_u32 depth_bits);
 
 /* Record an error, keeping an earlier one (2.5). */
 void v9x_gl_state_error(V9X_GL_STATE *state, GLenum error);
+/*
+ * Called with every error v9x_gl_state_error is given, recorded or not,
+ * when non-null: the ICD names the command that raised it in V9XGL.LOG
+ * (gl_icd.c). Null in the host tests, where this module stays pure.
+ */
+extern void (*v9x_gl_error_hook)(GLenum error);
 /* glGetError. */
 GLenum v9x_gl_state_get_error(V9X_GL_STATE *state);
 

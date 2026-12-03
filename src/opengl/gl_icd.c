@@ -56,7 +56,12 @@ static void v9x_gl_stub_called(unsigned int slot);
 #define V9X_GL_CENSUS_SLOTS 336u
 static DWORD v9x_gl_census_calls[V9X_GL_CENSUS_SLOTS];
 static void (V9X_GL_API *v9x_gl_census_targets[V9X_GL_CENSUS_SLOTS])(void);
-#define V9X_GL_CENSUS_HOOK(slot) (++v9x_gl_census_calls[slot])
+/* The slot of the last command an application called, for naming the
+ * command that raised an error (v9x_gl_error_seen). A display list's
+ * replay is not counted, so an error inside one names glCallList(s). */
+static unsigned int v9x_gl_census_last;
+#define V9X_GL_CENSUS_HOOK(slot) \
+    (v9x_gl_census_last = (slot), ++v9x_gl_census_calls[slot])
 #define V9X_GL_CENSUS_TARGET(slot) v9x_gl_census_targets[slot]
 #define V9X_GL_DEFINE_CENSUS
 /*
@@ -679,6 +684,72 @@ void v9x_gl_log3(const char *format, v9x_u32 a, v9x_u32 b, v9x_u32 c)
 
     wsprintfA(text, format, a, b, c);
     v9x_gl_log(text);
+}
+
+/*
+ * GL errors by the command that raised them (v9x_gl_error_hook): the
+ * first of each (error, command) pair logged as it happens, "gl-error
+ * 0502 in glPopMatrix", and every pair's count at process exit. Until
+ * 2026-12-03 an application's GL errors left no trace here: Minecraft
+ * 1.0 on an HD 2500 printed INVALID_OPERATION after every frame, and
+ * nothing said which command (report V9X-SEW31Q).
+ */
+#define V9X_GL_ERROR_PAIRS 32u
+
+typedef struct v9x_gl_error_pair {
+    unsigned int slot;
+    GLenum error;
+    DWORD count;
+} V9X_GL_ERROR_PAIR;
+
+static V9X_GL_ERROR_PAIR v9x_gl_error_pairs[V9X_GL_ERROR_PAIRS];
+static unsigned int v9x_gl_error_pair_count;
+static DWORD v9x_gl_errors_unlisted;
+
+static void v9x_gl_error_seen(GLenum error)
+{
+    char text[96];
+    unsigned int slot = v9x_gl_census_last;
+    unsigned int index;
+
+    for (index = 0u; index < v9x_gl_error_pair_count; ++index) {
+        if (v9x_gl_error_pairs[index].slot == slot &&
+            v9x_gl_error_pairs[index].error == error) {
+            ++v9x_gl_error_pairs[index].count;
+            return;
+        }
+    }
+    if (v9x_gl_error_pair_count == V9X_GL_ERROR_PAIRS) {
+        ++v9x_gl_errors_unlisted;
+        return;
+    }
+    v9x_gl_error_pairs[v9x_gl_error_pair_count].slot = slot;
+    v9x_gl_error_pairs[v9x_gl_error_pair_count].error = error;
+    v9x_gl_error_pairs[v9x_gl_error_pair_count].count = 1ul;
+    ++v9x_gl_error_pair_count;
+    wsprintfA(text, "gl-error %04X in %s", (unsigned int)error,
+              slot < V9X_GL_SLOT_COUNT ? v9x_gl_slot_names[slot] : "?");
+    v9x_gl_log(text);
+}
+
+static void v9x_gl_errors_log(void)
+{
+    char text[96];
+    unsigned int index;
+
+    for (index = 0u; index < v9x_gl_error_pair_count; ++index) {
+        wsprintfA(text, "gl-errors %04X in %s count=%lu",
+                  (unsigned int)v9x_gl_error_pairs[index].error,
+                  v9x_gl_error_pairs[index].slot < V9X_GL_SLOT_COUNT
+                      ? v9x_gl_slot_names[v9x_gl_error_pairs[index].slot]
+                      : "?",
+                  v9x_gl_error_pairs[index].count);
+        v9x_gl_log(text);
+    }
+    if (v9x_gl_errors_unlisted != 0ul) {
+        v9x_gl_log3("gl-errors unlisted=%lu", v9x_gl_errors_unlisted, 0ul,
+                    0ul);
+    }
 }
 
 /* The census at process exit: "census name=calls ..." for every
@@ -5357,6 +5428,8 @@ static void v9x_gl_install_census(void)
     static const V9X_GL_PROC census[V9X_GL_SLOT_COUNT] = V9X_GL_CENSUS_INIT;
     unsigned int slot;
 
+    v9x_gl_census_last = V9X_GL_SLOT_COUNT;
+    v9x_gl_error_hook = v9x_gl_error_seen;
     for (slot = 0u; slot < V9X_GL_SLOT_COUNT; ++slot) {
         v9x_gl_replay_targets[slot] = v9x_gl_table.entries[slot];
         if (v9x_gl_table.entries[slot] != stubs[slot]) {
@@ -6151,6 +6224,7 @@ BOOL __stdcall V9xGlEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
         v9x_gl_log3("detach slots-called=%lu stub-calls=%lu", distinct, total,
                     0ul);
         v9x_gl_census_log();
+        v9x_gl_errors_log();
         if (v9x_gl_tls != 0xfffffffful) {
             TlsFree(v9x_gl_tls);
         }

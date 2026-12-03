@@ -80,6 +80,34 @@ static void test_error_model(void)
     s.in_begin = 0;
 }
 
+/* The error hook sees every error, the ones not kept too (the ICD names
+ * each command that raises one), and changes nothing kept. */
+static unsigned long hook_calls;
+static GLenum hook_last;
+
+static void hook_record(GLenum error)
+{
+    ++hook_calls;
+    hook_last = error;
+}
+
+static void test_error_hook(void)
+{
+    V9X_GL_STATE s;
+
+    bound(&s);
+    hook_calls = 0ul;
+    v9x_gl_error_hook = hook_record;
+    v9x_gl_state_error(&s, V9X_GL_INVALID_OPERATION);
+    v9x_gl_state_error(&s, V9X_GL_INVALID_VALUE);
+    v9x_gl_error_hook = 0;
+    GCHECK(hook_calls == 2ul && hook_last == V9X_GL_INVALID_VALUE);
+    GCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_OPERATION);
+    v9x_gl_state_error(&s, V9X_GL_INVALID_ENUM);
+    GCHECK(hook_calls == 2ul);
+    GCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_ENUM);
+}
+
 static void test_state_commands(void)
 {
     V9X_GL_STATE s;
@@ -308,6 +336,7 @@ unsigned int v9x_run_gl_state_tests(void)
     gl_state_failures = 0u;
     test_initial_state();
     test_error_model();
+    test_error_hook();
     test_state_commands();
     test_clear_plan();
     test_stencil_state();
