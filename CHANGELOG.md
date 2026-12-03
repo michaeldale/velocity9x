@@ -4,6 +4,8 @@ All notable Velocity9x changes are recorded here. The project uses semantic
 version numbers for product milestones; diagnostic builds retain a separate
 build identifier so exact guest-tested binaries remain traceable.
 
+## 1.4.0 - not yet released
+
 ## 1.3.0 - 2026-12-04
 
 - **`ati` package: Direct3D twice as fast on GCN and Evergreen cards whose
