@@ -1,7 +1,8 @@
 # Descent 3 under OpenGL draws its world untextured: no GL_EXT_packed_pixels, so it uploads mip chains that stop at 8x8
 
-Date: 2026-12-03. Status: **fix on the host (packed-pixel uploads and the
-extension offered); not run on any machine or with the game.**
+Date: 2026-12-03. Status: **fixed: Descent 3 Demo 2's first level draws
+textured under OpenGL on the i5-4570's HD 5450 (main's ati set); the
+reporter's cards not yet re-run.**
 [GitHub issue 36](https://github.com/michaeldale/velocity9x/issues/36),
 mesterak6271: Radeon HD 7570 and HD 5450, both on our ati driver, V9XGL
 1.1.0 (`381bbe57`).
@@ -81,12 +82,37 @@ Attached to
 [issue 36](https://github.com/michaeldale/velocity9x/issues/36#issuecomment-7359819509);
 the attachment downloaded anonymously with the same hash.
 
+## On hardware (2026-12-03)
+
+The i5-4570 (W9QI5A83), HD 5450, boot 320, main's whole ati set from
+`e7eaab0e` (this fix included). Descent 3 Demo 2 v1.2
+(`descent3demo2.exe`, 38,149,632 bytes, MD5
+`9eb56af02f7b09cda8816c6a3070de86`, from classicdosgames.com; Michael
+approved the download) installed at `C:\Games\Descent3Demo2`. Its
+launcher lists "OpenGL - Velocity9x Radeon HD 5450"; chosen, 640x480.
+
+- Chapter 1's first room draws with its textures: walls, gratings,
+  pillars and the cockpit
+  ([../probe/2026-12-03-descent3-demo-gl-hd5450-w9qi5a83/level1-textured.png](../probe/2026-12-03-descent3-demo-gl-hd5450-w9qi5a83/level1-textured.png)),
+  the view the reporter's third photo showed untextured.
+- V9XGL.LOG for the game's process, in the level:
+  `untextured=278/739 hw=3758220/14625587`, `hwtex live=170 creates=233`,
+  `create-failed=0`, 303 swaps in 10 s. The reporter's 1.1.0 log had
+  `untextured=209137/8010008` against `hw=444555/2595874`.
+- Quake 3's demo001 on the same set: 1346 frames, 46.6 fps, menus
+  intact; its log lists `GL_EXT_packed_pixels`
+  (`q3-b320-qconsole.log` in the same folder).
+
+Driving it: the launcher's "We have found many OpenGL drivers to be
+incomplete or buggy" warning appears for every OpenGL choice, not for
+this driver; it is the prompt the HD 7570's owner saw. The TELcom
+briefing polls `KEY_STATE(KEY_ESC)` (`Descent3/TelCom.cpp`), which the
+agent's tap never reaches and its mouse moves do not move; a held
+Escape (`keybd_event` down, 600 ms, up, scan code 01h) left it.
+
 ## Not known
 
-- Whether Descent 3 then draws its world on either card: no test machine
-  here has the game. The fix rests on the source and the log, not on a
-  run.
-- The "OpenGL drivers are buggy" prompt the HD 7570 showed in Descent 3's
-  setup: what it checks is not in the renderer source read here.
+- Whether the reporter's HD 7570 and HD 5450 now draw it: the test
+  build is the same code on 1.2.0, not run by them yet.
 - The texture storage is still ARGB4444 for RGBA (`5_5_5_1` colour loses
   a bit per channel), as for every RGBA upload.
