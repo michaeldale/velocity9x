@@ -101,6 +101,18 @@ typedef struct v9x_d3d_context {
     DWORD width;
     DWORD height;
     /*
+     * The last VIEWPORTINFO since the target was set (x, y, width, height
+     * in pixels), or viewport_set zero for the whole target. Every draw the
+     * core clips is cut to it: with a guard band claimed the runtime does
+     * not, and 3DMark 2001 SE drew one view over another sharing a target
+     * (docs\issues\2026-12-03-si-aps-water-red.md).
+     */
+    DWORD viewport_set;
+    DWORD viewport_x;
+    DWORD viewport_y;
+    DWORD viewport_width;
+    DWORD viewport_height;
+    /*
      * The render target's channel layout, as one of the two values below.
      *
      * Recorded rather than assumed because a 16 bpp desktop can be 5:6:5 or

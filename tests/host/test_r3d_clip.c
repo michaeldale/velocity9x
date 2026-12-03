@@ -361,6 +361,7 @@ static void clip_list_setup(V9X_R3D_LIST *list, CLIP_SINK *sink,
     list->staging_triangles = 0ul;
     list->stats = 0;
     list->pixel_offset = 0.0f;
+    list->clip_rect = 0;
 }
 
 static void clip_fill_inside(V9X_R3D_VERTEX *v, unsigned int triangles)
@@ -736,8 +737,97 @@ static void test_wide_clip(void)
     }
 }
 
+/*
+ * A viewport smaller than the target (3DMark 2001 SE's Advanced Pixel
+ * Shader draws two side by side in one 1024x512 target): the rectangle
+ * clipper cuts at its left and top as well as its right and bottom.
+ */
+static void test_rect_clip(void)
+{
+    static const V9X_R3D_RECT right_half = { 512.0f, 0.0f, 1024.0f, 512.0f };
+    V9X_R3D_VERTEX tri[3];
+    V9X_R3D_VERTEX out[V9X_R3D_CLIP_MAX_VERTICES];
+    static float wide[3u * V9X_R3D_SHADER_FLOATS];
+    static float wide_out[V9X_R3D_CLIP_MAX_VERTICES * V9X_R3D_SHADER_FLOATS];
+    static float scratch[2u * V9X_R3D_CLIP_MAX_VERTICES *
+                         V9X_R3D_SHADER_FLOATS];
+    int count;
+    int i;
+    int on_left = 0;
+
+    tri[0] = clip_vertex(400.0f, 100.0f, 1.0f, 0xffffffff, 0.0f, 0.0f);
+    tri[1] = clip_vertex(600.0f, 100.0f, 1.0f, 0xffffffff, 1.0f, 0.0f);
+    tri[2] = clip_vertex(400.0f, 300.0f, 1.0f, 0xffffffff, 0.0f, 1.0f);
+    CLCHECK(v9x_r3d_triangle_on_rect(tri, &right_half) == 0);
+    count = v9x_r3d_clip_triangle_rect(tri, CLIP_GUARD, &right_half, out);
+    CLCHECK(count == 3);
+    for (i = 0; i < count; ++i) {
+        CLCHECK(out[i].sx >= 512.0f && out[i].sx <= 1024.0f);
+        CLCHECK(out[i].sy >= 0.0f && out[i].sy <= 512.0f);
+        if (out[i].sx == 512.0f) {
+            ++on_left;
+        }
+    }
+    CLCHECK(on_left == 2);
+
+    /* Wholly in the left half: nothing left. */
+    tri[1].sx = 500.0f;
+    CLCHECK(v9x_r3d_clip_triangle_rect(tri, CLIP_GUARD, &right_half, out) == 0);
+
+    /* Inside: on the rectangle, unchanged by the clip. */
+    tri[0].sx = 600.0f;
+    tri[1].sx = 700.0f;
+    tri[2].sx = 600.0f;
+    CLCHECK(v9x_r3d_triangle_on_rect(tri, &right_half) == 1);
+
+    /* The wide form cuts at the same left edge. */
+    clip_wide(&wide[0], 400.0f, 100.0f, 1.0f, 0.0f);
+    clip_wide(&wide[V9X_R3D_SHADER_FLOATS], 600.0f, 100.0f, 1.0f, 0.0f);
+    clip_wide(&wide[2u * V9X_R3D_SHADER_FLOATS], 400.0f, 300.0f, 1.0f, 0.0f);
+    count = v9x_r3d_clip_wide_rect(wide, CLIP_GUARD, &right_half, scratch,
+                                   wide_out);
+    CLCHECK(count == 3);
+    for (i = 0; i < count; ++i) {
+        CLCHECK(wide_out[(unsigned int)i * V9X_R3D_SHADER_FLOATS] >= 512.0f);
+    }
+}
+
+/* A list with a clip rectangle is cut to it even for an engine with a
+ * hardware guard band (clip_in_core zero): no guard band honours a
+ * Direct3D viewport. */
+static void test_list_clip_rect(void)
+{
+    static const V9X_R3D_RECT right_half = { 512.0f, 0.0f, 1024.0f, 512.0f };
+    CLIP_SINK sink;
+    V9X_R3D_LIST list;
+    V9X_R3D_VERTEX v[3];
+    unsigned long t;
+
+    v[0] = clip_vertex(400.0f, 100.0f, 1.0f, 0xffffffff, 0.0f, 0.0f);
+    v[1] = clip_vertex(600.0f, 100.0f, 1.0f, 0xffffffff, 1.0f, 0.0f);
+    v[2] = clip_vertex(400.0f, 300.0f, 1.0f, 0xffffffff, 0.0f, 1.0f);
+    clip_list_setup(&list, &sink, v, 0ul);
+    list.width = 1024.0f;
+    list.height = 512.0f;
+    list.clip_rect = &right_half;
+    CLCHECK(v9x_r3d_draw_list(&list, v, 1ul) == 1);
+    CLCHECK(sink.captured_triangles >= 1ul);
+    for (t = 0ul; t < sink.captured_triangles * 3ul && t < 48ul; ++t) {
+        CLCHECK(sink.captured[t].sx >= 512.0f);
+    }
+
+    /* Without one, the guard-band engine is sent the triangle as given. */
+    clip_list_setup(&list, &sink, v, 0ul);
+    list.width = 1024.0f;
+    list.height = 512.0f;
+    CLCHECK(v9x_r3d_draw_list(&list, v, 1ul) == 1);
+    CLCHECK(sink.count == 1u && sink.batches[0].vertices == v);
+}
+
 unsigned int v9x_run_r3d_clip_tests(void)
 {
+    test_rect_clip();
+    test_list_clip_rect();
     clip_failures = 0u;
     test_vertex_matches_tlvertex();
     test_on_target_edges_included();

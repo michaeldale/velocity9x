@@ -1876,6 +1876,46 @@ typedef char v9x_d3d_assert_r3d_vertex_offsets[
 typedef char v9x_d3d_assert_r3d_fan[
     V9X_D3D_MAX_FAN_TRIANGLES == V9X_R3D_MAX_FAN_TRIANGLES ? 1 : -1];
 
+/*
+ * The context's viewport as a clip rectangle in out, clamped to the
+ * target, or null when there is none or it covers the whole target.
+ *
+ * Null keeps every engine's path as it was: the core cuts to the target
+ * only where clip_in_core asks, and a guard-band engine is sent the
+ * triangle whole. A viewport smaller than the target is honoured by no
+ * guard band and no target scissor, so it is cut here, in the core, for
+ * every engine alike (docs\issues\2026-12-03-si-aps-water-red.md).
+ */
+static const V9X_R3D_RECT *v9x_d3d_viewport_rect(
+    const V9X_D3D_CONTEXT *context, V9X_R3D_RECT *out)
+{
+    DWORD right;
+    DWORD bottom;
+
+    if (context->viewport_set == 0ul ||
+        context->viewport_x >= context->width ||
+        context->viewport_y >= context->height) {
+        return 0;
+    }
+    right = context->viewport_x + context->viewport_width;
+    bottom = context->viewport_y + context->viewport_height;
+    if (right > context->width || right < context->viewport_x) {
+        right = context->width;
+    }
+    if (bottom > context->height || bottom < context->viewport_y) {
+        bottom = context->height;
+    }
+    if (context->viewport_x == 0ul && context->viewport_y == 0ul &&
+        right == context->width && bottom == context->height) {
+        return 0;
+    }
+    out->left = (float)(long)context->viewport_x;
+    out->top = (float)(long)context->viewport_y;
+    out->right = (float)(long)right;
+    out->bottom = (float)(long)bottom;
+    return out;
+}
+
 static int v9x_d3d_clip_triangle(const V9X_D3D_CONTEXT *context,
                                  const V9X_D3DTLVERTEX *triangle,
                                  V9X_D3DTLVERTEX *result)
@@ -1971,6 +2011,7 @@ static int v9x_d3d_draw_list(const V9X_D3D_ENGINE_OPS *ops,
     V9X_D3D_LIST_SINK sink;
     V9X_R3D_LIST list;
     V9X_R3D_LIST_STATS stats;
+    V9X_R3D_RECT viewport;
     int ok;
 
     sink.ops = ops;
@@ -1990,6 +2031,7 @@ static int v9x_d3d_draw_list(const V9X_D3D_ENGINE_OPS *ops,
     list.stats = &stats;
     /* Onto the engine's pixel centres, in the staging (v9x_d3d_centre). */
     list.pixel_offset = v9x_d3d_centre_offset(ops);
+    list.clip_rect = v9x_d3d_viewport_rect(context, &viewport);
     v9x_d3d_zcensus_vertices_of(vertices, triangle_count * 3ul);
     ok = v9x_r3d_draw_list(&list, (const V9X_R3D_VERTEX *)vertices,
                            triangle_count);
@@ -2428,6 +2470,8 @@ static int v9x_d3d_set_target_lcl(V9X_D3D_CONTEXT *context,
     context->pitch = pitch;
     context->width = width;
     context->height = height;
+    /* A new target starts with the whole of it as its viewport. */
+    context->viewport_set = 0ul;
     context->depth_offset = depth_offset;
     context->depth_pitch = depth_pitch;
     context->depth_bytes = depth_cell;
@@ -2538,6 +2582,8 @@ static int v9x_d3d_set_target_raw(V9X_D3D_CONTEXT *context,
     context->pitch = target.pitch;
     context->width = target.width;
     context->height = target.height;
+    /* A new target starts with the whole of it as its viewport. */
+    context->viewport_set = 0ul;
     context->depth_offset = has_depth ? depth.offset : 0ul;
     context->depth_pitch = has_depth ? depth.pitch : 0ul;
     /* A raw depth buffer is the engine's 16-bit one: the interface names
@@ -2878,6 +2924,8 @@ DWORD __stdcall V9xD3dContextDestroy(V9X_D3DHAL_CONTEXTDESTROYDATA *data)
     context->pitch = 0ul;
     context->width = 0ul;
     context->height = 0ul;
+    /* A new target starts with the whole of it as its viewport. */
+    context->viewport_set = 0ul;
     context->specular_enable = 0ul;
     context->fog_enable = 0ul;
     context->fog_color = 0ul;
@@ -4172,6 +4220,12 @@ static int v9x_d3d_draw_two_units(const V9X_D3D_ENGINE_OPS *ops,
                                   const V9X_R3D_VERTEX *vertices,
                                   const float *uv1, v9x_u32 triangles)
 {
+    /* The viewport's cut, both units' coordinates (r3d.h); static, as
+     * HAL callbacks run on small stacks. */
+    static V9X_R3D_VERTEX clipped[V9X_R3D_CLIP_MAX_VERTICES];
+    static V9X_R3D_VERTEX clipped1[V9X_R3D_CLIP_MAX_VERTICES];
+    static V9X_R3D_VERTEX moved[3];
+    static V9X_R3D_VERTEX moved1[3];
     unsigned long mode = v9x_d3d_cull_mode(context);
     /* Onto the engine's pixel centres, as the list builder moves a
      * one-stage batch in its staging (v9x_d3d_centre_offset). This path
@@ -4181,46 +4235,97 @@ static int v9x_d3d_draw_two_units(const V9X_D3D_ENGINE_OPS *ops,
      * shader draw had unmoved (boot 303), and none with the move (boot
      * 344). */
     float offset = v9x_d3d_centre_offset(ops);
+    float guard = ops->limits->coordinate_limit;
+    V9X_R3D_RECT viewport;
+    const V9X_R3D_RECT *rect = v9x_d3d_viewport_rect(context, &viewport);
+    DWORD capacity = (DWORD)v9x_d3d_batch_triangles(ops);
     DWORD kept = 0ul;
     DWORD index;
     DWORD word;
-    int ok;
+    int count;
+    int fan;
+    int ok = 1;
 
-    if (triangles > (v9x_u32)v9x_d3d_batch_triangles(ops)) {
+    if (triangles > (v9x_u32)capacity) {
         return 0;
     }
-    if (mode != V9X_R3D_CULL_NONE || offset != 0.0f) {
-        for (index = 0ul; index < triangles; ++index) {
-            const V9X_R3D_VERTEX *triangle = &vertices[index * 3ul];
+    if (mode == V9X_R3D_CULL_NONE && offset == 0.0f && rect == 0) {
+        v9x_d3d_batch_uv1 = uv1;
+        ok = v9x_d3d_draw_batch(ops, context,
+                                (const V9X_D3DTLVERTEX *)vertices, triangles);
+        v9x_d3d_batch_uv1 = 0;
+        return ok;
+    }
+    for (index = 0ul; index < triangles; ++index) {
+        const V9X_R3D_VERTEX *triangle = &vertices[index * 3ul];
 
-            if (mode != V9X_R3D_CULL_NONE &&
-                v9x_r3d_cull_triangle(mode, triangle[0].sx, triangle[0].sy,
-                                      triangle[1].sx, triangle[1].sy,
-                                      triangle[2].sx, triangle[2].sy)) {
+        if (mode != V9X_R3D_CULL_NONE &&
+            v9x_r3d_cull_triangle(mode, triangle[0].sx, triangle[0].sy,
+                                  triangle[1].sx, triangle[1].sy,
+                                  triangle[2].sx, triangle[2].sy)) {
+            continue;
+        }
+        /* Moved, with the second unit's pairs in a copy's tu tv, so the
+         * viewport's cut (the same positions, the same cuts) carries both,
+         * as v9x_r3d_clip_triangle_uv1 does at the target. */
+        for (word = 0ul; word < 3ul; ++word) {
+            moved[word] = triangle[word];
+            moved[word].sx += offset;
+            moved[word].sy += offset;
+            moved1[word] = moved[word];
+            moved1[word].tu = uv1[index * 6ul + word * 2ul];
+            moved1[word].tv = uv1[index * 6ul + word * 2ul + 1ul];
+        }
+        if (rect == 0 || v9x_r3d_triangle_on_rect(moved, rect)) {
+            count = 3;
+            for (word = 0ul; word < 3ul; ++word) {
+                clipped[word] = moved[word];
+                clipped1[word] = moved1[word];
+            }
+        } else {
+            count = v9x_r3d_clip_triangle_rect(moved, guard, rect, clipped);
+            if (count < 0 ||
+                v9x_r3d_clip_triangle_rect(moved1, guard, rect, clipped1) !=
+                    count) {
+                ok = 0;
                 continue;
             }
-            for (word = 0ul; word < 3ul; ++word) {
-                v9x_d3d_list_staging[kept * 3ul + word] = triangle[word];
-                v9x_d3d_list_staging[kept * 3ul + word].sx += offset;
-                v9x_d3d_list_staging[kept * 3ul + word].sy += offset;
+        }
+        /* A cut can make one triangle several: drawn in batches of the
+         * engine's bound rather than refused. */
+        for (fan = 1; fan + 1 < count; ++fan) {
+            if (kept == capacity) {
+                v9x_d3d_batch_uv1 = v9x_d3d_two_units_uv1;
+                if (!v9x_d3d_draw_batch(ops, context,
+                                        (const V9X_D3DTLVERTEX *)
+                                            v9x_d3d_list_staging,
+                                        kept)) {
+                    ok = 0;
+                }
+                v9x_d3d_batch_uv1 = 0;
+                kept = 0ul;
             }
-            for (word = 0ul; word < 6ul; ++word) {
-                v9x_d3d_two_units_uv1[kept * 6ul + word] =
-                    uv1[index * 6ul + word];
-            }
+            v9x_d3d_list_staging[kept * 3ul] = clipped[0];
+            v9x_d3d_list_staging[kept * 3ul + 1ul] = clipped[fan];
+            v9x_d3d_list_staging[kept * 3ul + 2ul] = clipped[fan + 1];
+            v9x_d3d_two_units_uv1[kept * 6ul] = clipped1[0].tu;
+            v9x_d3d_two_units_uv1[kept * 6ul + 1ul] = clipped1[0].tv;
+            v9x_d3d_two_units_uv1[kept * 6ul + 2ul] = clipped1[fan].tu;
+            v9x_d3d_two_units_uv1[kept * 6ul + 3ul] = clipped1[fan].tv;
+            v9x_d3d_two_units_uv1[kept * 6ul + 4ul] = clipped1[fan + 1].tu;
+            v9x_d3d_two_units_uv1[kept * 6ul + 5ul] = clipped1[fan + 1].tv;
             ++kept;
         }
-        if (kept == 0ul) {
-            return 1;
-        }
-        vertices = v9x_d3d_list_staging;
-        uv1 = v9x_d3d_two_units_uv1;
-        triangles = kept;
     }
-    v9x_d3d_batch_uv1 = uv1;
-    ok = v9x_d3d_draw_batch(ops, context, (const V9X_D3DTLVERTEX *)vertices,
-                            triangles);
-    v9x_d3d_batch_uv1 = 0;
+    if (kept != 0ul) {
+        v9x_d3d_batch_uv1 = v9x_d3d_two_units_uv1;
+        if (!v9x_d3d_draw_batch(ops, context,
+                                (const V9X_D3DTLVERTEX *)v9x_d3d_list_staging,
+                                kept)) {
+            ok = 0;
+        }
+        v9x_d3d_batch_uv1 = 0;
+    }
     return ok;
 }
 
@@ -7146,6 +7251,31 @@ static int v9x_d3d_ddi7_texblt(V9X_D3D_CONTEXT *context,
     return 1;
 }
 
+static void v9x_d3d_ps_flush(void);
+
+/*
+ * A VIEWPORTINFO entry (x, y, width, height): the rectangle every later
+ * draw the core clips is cut to (v9x_d3d_viewport_rect). What was gathered
+ * under the old one is drawn first.
+ */
+static void v9x_d3d_viewport_record(V9X_D3D_CONTEXT *context,
+                                    const DWORD *entry)
+{
+    if (context->viewport_set != 0ul && context->viewport_x == entry[0] &&
+        context->viewport_y == entry[1] &&
+        context->viewport_width == entry[2] &&
+        context->viewport_height == entry[3]) {
+        return;
+    }
+    v9x_d3d_dp2_draw_run();
+    v9x_d3d_ps_flush();
+    context->viewport_x = entry[0];
+    context->viewport_y = entry[1];
+    context->viewport_width = entry[2];
+    context->viewport_height = entry[3];
+    context->viewport_set = 1ul;
+}
+
 /*
  * The DirectX 7 records (the walker's dx7 sink), and VIEWPORTINFO and
  * ZRANGE, which it is shown too. Material, light, transform and viewport
@@ -7161,6 +7291,18 @@ static int v9x_d3d_dp2_dx7(void *opaque, v9x_u32 op, v9x_u32 count,
     const DWORD *words = (const DWORD *)payload;
     v9x_u32 i;
 
+    /* The viewport, for every context at every DDI: the last entry is the
+     * one that stands. */
+    if (op == V9X_DP2OP_VIEWPORTINFO && count != 0ul &&
+        bytes >= count * 16ul) {
+        v9x_d3d_viewport_record(context, words + (count - 1ul) * 4ul);
+    }
+    /* Outside DDI 7 the other records go back to the runtime's parser, as
+     * they did when such a context had no dx7 sink; VIEWPORTINFO and ZRANGE
+     * are consumed by the walker whatever this answers. */
+    if (context->ddi7 == 0ul) {
+        return 0;
+    }
     if (op < 64ul &&
         (v9x_d3d_ddi7_ops_logged[op >> 5] & (1ul << (op & 31ul))) == 0ul) {
         v9x_d3d_ddi7_ops_logged[op >> 5] |= 1ul << (op & 31ul);
@@ -7585,6 +7727,56 @@ static void v9x_d3d_ps_triangle(void *opaque, const v9x_u8 *a,
                     table, v9x_d3d_fog_table_depth(
                                table, vertex[V9X_D3D_PS_WIDE_SZ],
                                vertex[V9X_D3D_PS_WIDE_RHW])) / 255.0f;
+        }
+    }
+    /* Cut to a viewport smaller than the target, as the list builder cuts
+     * a fixed-function draw (v9x_d3d_viewport_rect); the fan's triangles
+     * take the batch's next places. */
+    {
+        static float tri[3u * V9X_R3D_SHADER_FLOATS];
+        static float cut[V9X_R3D_CLIP_MAX_VERTICES * V9X_R3D_SHADER_FLOATS];
+        static float scratch[2u * V9X_R3D_CLIP_MAX_VERTICES *
+                             V9X_R3D_SHADER_FLOATS];
+        V9X_R3D_RECT viewport;
+        const V9X_R3D_RECT *rect =
+            v9x_d3d_viewport_rect(batch->context, &viewport);
+        int inside = 1;
+        int count;
+        int fan;
+
+        if (rect != 0) {
+            for (index = 0ul; index < 3ul && inside; ++index) {
+                vertex = out + index * V9X_R3D_SHADER_FLOATS;
+                inside = vertex[0] >= rect->left && vertex[0] <= rect->right &&
+                         vertex[1] >= rect->top && vertex[1] <= rect->bottom;
+            }
+        }
+        if (!inside) {
+            for (index = 0ul; index < 3ul * V9X_R3D_SHADER_FLOATS; ++index) {
+                tri[index] = out[index];
+            }
+            count = v9x_r3d_clip_wide_rect(
+                tri, batch->ops->limits->coordinate_limit, rect, scratch,
+                cut);
+            if (count < 0) {
+                ++batch->context->ddi8_ps_dropped;
+                return;
+            }
+            for (fan = 1; fan + 1 < count; ++fan) {
+                out = v9x_d3d_ps_vertices +
+                      batch->triangles * 3ul * V9X_R3D_SHADER_FLOATS;
+                for (index = 0ul; index < V9X_R3D_SHADER_FLOATS; ++index) {
+                    out[index] = cut[index];
+                    out[V9X_R3D_SHADER_FLOATS + index] =
+                        cut[(DWORD)fan * V9X_R3D_SHADER_FLOATS + index];
+                    out[2ul * V9X_R3D_SHADER_FLOATS + index] =
+                        cut[(DWORD)(fan + 1) * V9X_R3D_SHADER_FLOATS + index];
+                }
+                if (++batch->triangles == V9X_D3D_PS_TRIANGLES) {
+                    v9x_d3d_ps_flush();
+                }
+            }
+            return;
         }
     }
     if (++batch->triangles == V9X_D3D_PS_TRIANGLES) {
@@ -8405,7 +8597,9 @@ static DWORD v9x_d3d_draw_primitives2_body(
     sink.line = v9x_d3d_dp2_line;
     sink.indexed_list = v9x_d3d_dp2_indexed_list;
     sink.record = v9x_d3d_dp2_ring_entry != 0 ? v9x_d3d_dp2_ring_record : 0;
-    sink.dx7 = user.context->ddi7 != 0ul ? v9x_d3d_dp2_dx7 : 0;
+    /* Every context, for VIEWPORTINFO; the sink refuses the other DirectX 7
+     * records outside DDI 7, as having no sink did. */
+    sink.dx7 = v9x_d3d_dp2_dx7;
     sink.dx8 = user.context->ddi8 != 0ul ? v9x_d3d_dp2_dx8 : 0;
 
     v9x_dp2_walk(&stream, &sink, &walked);
@@ -10046,6 +10240,8 @@ static DWORD v9x_r3d_draw_body(const V9X_R3D_ABI_DRAW *request,
     list.stats = 0;
     /* Already on the contract's pixel centres. */
     list.pixel_offset = 0.0f;
+    /* The render interface states its own scissor; no viewport. */
+    list.clip_rect = 0;
     if (v9x_r3d_draw_list(&list, (const V9X_R3D_VERTEX *)request->vertices,
                           request->triangle_count)) {
         outcome->submitted = sink.submitted;

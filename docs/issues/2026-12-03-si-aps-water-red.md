@@ -1,12 +1,10 @@
 # FirePro W9000 (Tahiti): 3DMark 2001 SE Advanced Pixel Shader draws much of the water red
 
-Date: 2026-12-03. Status: **cause found and confirmed by a probe build:
-draws are not clipped to the Direct3D viewport. The test renders
-refraction and reflection side by side in one 1024x512 target through
-two viewports, and the refraction pass's triangles spill into the
-reflection half. A scissor to the viewport fixes the water on the R7
-250. Not fixed on main; the bug is in the core and every engine
-(below).**
+Date: 2026-12-03. Status: **fixed in the core for every engine (branch
+`viewport-clip`), measured on the R7 250 only: draws were not clipped
+to the Direct3D viewport. The test renders refraction and reflection
+side by side in one 1024x512 target through two viewports, and the
+refraction pass's triangles spilled into the reflection half.**
 Reported on [GitHub issue 15](https://github.com/michaeldale/velocity9x/issues/15)
 by lss4 (FirePro W9000, `1002:6780`, ati 1.2.0, 1920x1080, 32-bit
 desktop as far as known), with two phone photos of the test running.
@@ -157,10 +155,39 @@ context's), and without it (vi, hsw, i9xx, nv50, r128) the engine's
 scissor is the whole target. A viewport smaller than the target is
 honoured nowhere.
 
-## Fix (not done)
+## The fix (2026-12-03)
 
-The core records VIEWPORTINFO for every context, flushes batched draws
-when it changes, clips to it where it clips (`clip_in_core`), and hands
-the guard-band engines the rectangle as a scissor to program. Each
-guard-band engine needs a scissor path for Direct3D draws, then a
-measurement on its own hardware.
+The core, not the engines: a viewport smaller than the target is cut
+in `d3d_core.c` for every engine alike, so no engine needs a scissor
+path and none changed.
+
+- `r3d_clip.c` clips to a rectangle (`V9X_R3D_RECT`):
+  `v9x_r3d_clip_triangle_rect`, `v9x_r3d_clip_wide_rect`,
+  `v9x_r3d_triangle_on_rect`; the width/height forms call them with the
+  target. `V9X_R3D_LIST.clip_rect`, when set, cuts every triangle to
+  it whatever `clip_in_core` says. Host tests (a triangle across the
+  left edge of a right-half viewport, cut and on-rect; a list on a
+  guard-band engine cut with one and passed whole without) were written
+  first and failed to build against the missing type.
+- The DP2 walker's dx7 sink is now set for every context; it records
+  VIEWPORTINFO (the last entry), drawing what was gathered under the old
+  one first, and refuses the other DirectX 7 records outside DDI 7 as an
+  absent sink did. A new target resets the viewport to the whole target.
+- `v9x_d3d_viewport_rect` gives the rectangle, clamped to the target,
+  or none when it covers the target, which leaves every path as it was.
+  The one-unit list builder sets `clip_rect` from it; the two-unit path
+  cuts each triangle with its second unit's pairs and draws in batches
+  of the engine's bound; the pixel-shader path cuts each wide triangle
+  before it joins the batch.
+
+Not covered: the DirectX 5 entry points (no VIEWPORTINFO there), points
+and lines (not cut to the viewport), and the T&L device's own draws.
+
+### Measured (R7 250 in the i5-4570, boot 330)
+
+The ati package built from this branch (`vpclip1`), V9XHAL alone
+swapped by WININIT and hash-checked. 3DMark 2001 SE Advanced Pixel
+Shader, alone, three frames grabbed: the water reflects the sky,
+clouds, trees, posts and boat, with the fish visible beneath; no brown.
+V9XD32 PASS (T19 PASS); `V9XPS.LOG`: no shader draw dropped. Other
+engines run the same core code; none has been run with it.

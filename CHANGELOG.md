@@ -6,6 +6,17 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.3.0 - not yet released
 
+- **Every package: Direct3D draws kept inside the viewport.** A game
+  that draws through a viewport smaller than the screen had its
+  triangles drawn past the viewport's edges, onto whatever lay beside
+  it. 3DMark 2001 SE's Advanced Pixel Shader draws its water's
+  refraction and reflection side by side, and the water came out
+  brown-red (a FirePro W9000, GitHub issue 15). The driver now cuts
+  every draw to the viewport. Measured on a Radeon R7 250, where the
+  water now reflects the sky and the probes pass; other cards share the
+  code but have not been run with it
+  ([record](docs/issues/2026-12-03-si-aps-water-red.md)).
+
 - **`nvidia` package: 256-colour full-screen games drawn whole.** In an
   8 bpp mode, a game's back buffer was given wider rows than the
   screen: 768 bytes against 640. The engine wants its surfaces on 256

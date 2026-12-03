@@ -131,6 +131,34 @@ int v9x_r3d_clip_triangle(const V9X_R3D_VERTEX *triangle,
                           float height,
                           V9X_R3D_VERTEX *result)
 {
+    V9X_R3D_RECT rect;
+
+    rect.left = 0.0f;
+    rect.top = 0.0f;
+    rect.right = width;
+    rect.bottom = height;
+    return v9x_r3d_clip_triangle_rect(triangle, guard_limit, &rect, result);
+}
+
+/* The edge-th side of rect, in the order left, right, top, bottom. */
+static float v9x_r3d_rect_edge(const V9X_R3D_RECT *rect, v9x_u32 edge)
+{
+    switch (edge) {
+    case 0ul:
+        return rect->left;
+    case 1ul:
+        return rect->right;
+    case 2ul:
+        return rect->top;
+    default:
+        return rect->bottom;
+    }
+}
+
+int v9x_r3d_clip_triangle_rect(const V9X_R3D_VERTEX *triangle,
+                               float guard_limit, const V9X_R3D_RECT *rect,
+                               V9X_R3D_VERTEX *result)
+{
     V9X_R3D_VERTEX buffers[2][V9X_R3D_CLIP_MAX_VERTICES];
     V9X_R3D_VERTEX *input = buffers[0];
     V9X_R3D_VERTEX *output = buffers[1];
@@ -170,8 +198,7 @@ int v9x_r3d_clip_triangle(const V9X_R3D_VERTEX *triangle,
          * (98DDK s3v\D3DRENDR.C:64, 399-427) and so does this one, and the
          * CPU rasterizer clamps to extent - 1 on its own.
          */
-        float boundary = (edge == 0ul || edge == 2ul) ? 0.0f :
-            (edge == 1ul ? width : height);
+        float boundary = v9x_r3d_rect_edge(rect, edge);
 
         if (edge < 2ul) {
             previous_inside = edge == 0ul ? previous.sx >= boundary
@@ -322,6 +349,20 @@ int v9x_r3d_clip_triangle_uv1(const V9X_R3D_VERTEX *triangle,
 int v9x_r3d_clip_wide(const float *triangle, float guard_limit, float width,
                       float height, float *scratch, float *result)
 {
+    V9X_R3D_RECT rect;
+
+    rect.left = 0.0f;
+    rect.top = 0.0f;
+    rect.right = width;
+    rect.bottom = height;
+    return v9x_r3d_clip_wide_rect(triangle, guard_limit, &rect, scratch,
+                                  result);
+}
+
+int v9x_r3d_clip_wide_rect(const float *triangle, float guard_limit,
+                           const V9X_R3D_RECT *rect, float *scratch,
+                           float *result)
+{
     float *input = scratch;
     float *output = scratch + V9X_R3D_CLIP_MAX_VERTICES *
                               V9X_R3D_SHADER_FLOATS;
@@ -344,9 +385,8 @@ int v9x_r3d_clip_wide(const float *triangle, float guard_limit, float width,
         v9x_r3d_copy_wide(input + index * V9X_R3D_SHADER_FLOATS, vertex);
     }
     for (edge = 0ul; edge < 4ul && count != 0ul; ++edge) {
-        /* The right and bottom edges at width and height, as there. */
-        float boundary = (edge == 0ul || edge == 2ul) ? 0.0f :
-            (edge == 1ul ? width : height);
+        /* The rectangle's edges, right and bottom included, as there. */
+        float boundary = v9x_r3d_rect_edge(rect, edge);
         v9x_u32 axis = edge < 2ul ? 0ul : 1ul;
         const float *previous = input + (count - 1ul) * V9X_R3D_SHADER_FLOATS;
         int previous_inside = v9x_r3d_wide_inside(previous, edge, boundary);
@@ -406,6 +446,18 @@ int v9x_r3d_triangle_on_target(const V9X_R3D_VERTEX *triangle,
                                float width,
                                float height)
 {
+    V9X_R3D_RECT rect;
+
+    rect.left = 0.0f;
+    rect.top = 0.0f;
+    rect.right = width;
+    rect.bottom = height;
+    return v9x_r3d_triangle_on_rect(triangle, &rect);
+}
+
+int v9x_r3d_triangle_on_rect(const V9X_R3D_VERTEX *triangle,
+                             const V9X_R3D_RECT *rect)
+{
     v9x_u32 index;
 
     for (index = 0ul; index < 3ul; ++index) {
@@ -413,8 +465,10 @@ int v9x_r3d_triangle_on_target(const V9X_R3D_VERTEX *triangle,
             !v9x_r3d_coordinate_finite(triangle[index].sy)) {
             return 0;
         }
-        if (!(triangle[index].sx >= 0.0f && triangle[index].sx <= width &&
-              triangle[index].sy >= 0.0f && triangle[index].sy <= height)) {
+        if (!(triangle[index].sx >= rect->left &&
+              triangle[index].sx <= rect->right &&
+              triangle[index].sy >= rect->top &&
+              triangle[index].sy <= rect->bottom)) {
             return 0;
         }
     }
@@ -485,6 +539,7 @@ int v9x_r3d_draw_list(const V9X_R3D_LIST *list,
     V9X_R3D_VERTEX clipped[V9X_R3D_CLIP_MAX_VERTICES];
     V9X_R3D_VERTEX fan_list[V9X_R3D_MAX_FAN_TRIANGLES * 3u];
     V9X_R3D_VERTEX moved[3];
+    V9X_R3D_RECT target;
     v9x_u32 run_start = 0ul;
     v9x_u32 staged = 0ul;
     v9x_u32 index;
@@ -492,6 +547,15 @@ int v9x_r3d_draw_list(const V9X_R3D_LIST *list,
     int staging_used = 0;
     int ok = 1;
 
+    /* The clip rectangle, or the target. */
+    if (list->clip_rect != 0) {
+        target = *list->clip_rect;
+    } else {
+        target.left = 0.0f;
+        target.top = 0.0f;
+        target.right = list->width;
+        target.bottom = list->height;
+    }
     if (list->stats != 0) {
         list->stats->triangles_in = triangle_count;
         list->stats->triangles_culled = 0ul;
@@ -526,9 +590,8 @@ int v9x_r3d_draw_list(const V9X_R3D_LIST *list,
             triangle = moved;
         }
 
-        if (!culled && (list->clip_in_core == 0ul ||
-                        v9x_r3d_triangle_on_target(triangle, list->width,
-                                                   list->height))) {
+        if (!culled && ((list->clip_in_core == 0ul && list->clip_rect == 0) ||
+                        v9x_r3d_triangle_on_rect(triangle, &target))) {
             if (staging_used) {
                 v9x_r3d_list_append(list, triangle, &staged, &ok);
             }
@@ -559,9 +622,8 @@ int v9x_r3d_draw_list(const V9X_R3D_LIST *list,
             continue;
         }
 
-        clipped_count = v9x_r3d_clip_triangle(triangle, list->guard_limit,
-                                              list->width, list->height,
-                                              clipped);
+        clipped_count = v9x_r3d_clip_triangle_rect(triangle, list->guard_limit,
+                                                   &target, clipped);
         if (clipped_count < 0) {
             ok = 0;
             continue;

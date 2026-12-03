@@ -66,6 +66,22 @@ int v9x_r3d_clip_triangle(const V9X_R3D_VERTEX *triangle,
                           V9X_R3D_VERTEX *result);
 
 /*
+ * A clip rectangle in screen coordinates, edges included as the target's
+ * are: a Direct3D viewport. v9x_r3d_clip_triangle is this with
+ * { 0, 0, width, height }.
+ */
+typedef struct v9x_r3d_rect {
+    float left;
+    float top;
+    float right;
+    float bottom;
+} V9X_R3D_RECT;
+
+int v9x_r3d_clip_triangle_rect(const V9X_R3D_VERTEX *triangle,
+                               float guard_limit, const V9X_R3D_RECT *rect,
+                               V9X_R3D_VERTEX *result);
+
+/*
  * The same for a triangle that also carries a second unit's coordinates,
  * uv1 holding tu1 tv1 for each of its three vertices: result as
  * v9x_r3d_clip_triangle gives it, and result_uv1 each result vertex's tu1
@@ -89,6 +105,10 @@ int v9x_r3d_clip_triangle_uv1(const V9X_R3D_VERTEX *triangle,
 int v9x_r3d_triangle_on_target(const V9X_R3D_VERTEX *triangle,
                                float width,
                                float height);
+
+/* The same on rect. */
+int v9x_r3d_triangle_on_rect(const V9X_R3D_VERTEX *triangle,
+                             const V9X_R3D_RECT *rect);
 
 /*
  * The vocabulary of a draw, numbered as Direct3D numbers the same concepts
@@ -366,6 +386,11 @@ typedef struct v9x_r3d_draw {
 int v9x_r3d_clip_wide(const float *triangle, float guard_limit, float width,
                       float height, float *scratch, float *result);
 
+/* The same cut to rect (v9x_r3d_clip_triangle_rect). */
+int v9x_r3d_clip_wide_rect(const float *triangle, float guard_limit,
+                           const V9X_R3D_RECT *rect, float *scratch,
+                           float *result);
+
 typedef struct v9x_r3d_shader {
     const V9X_PS11_PROGRAM *program;
     v9x_u32 serial;
@@ -452,6 +477,16 @@ typedef struct v9x_r3d_list {
      * triangle; the caller's array is never written. Culling sees the
      * caller's triangle, which a translation does not change. */
     float pixel_offset;
+    /*
+     * Non-null: every triangle is cut to this rectangle, whatever
+     * clip_in_core says. A Direct3D viewport smaller than the target:
+     * the runtime does not clip to it when the driver claims a guard band,
+     * and no engine's guard band or target scissor honours it, so 3DMark
+     * 2001 SE's refraction view, drawn beside its reflection in one
+     * target, was drawn over it (docs\issues\2026-12-03-si-aps-water-red.md).
+     * Null: the target, [0, width] x [0, height], as before.
+     */
+    const V9X_R3D_RECT *clip_rect;
 } V9X_R3D_LIST;
 
 /*
