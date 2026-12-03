@@ -1,6 +1,8 @@
 # FirePro W9000 (Tahiti): 3DMark 2001 SE Advanced Pixel Shader draws much of the water red
 
-Date: 2026-12-03. Status: **open; not reproduced; no SI card reachable.**
+Date: 2026-12-03. Status: **open; reproduced on the Oland R7 250 (GCN 1,
+`1002:6610`) in the i5-4570, so it is the SI path, not the W9000; one
+hypothesis killed (below).**
 Reported on [GitHub issue 15](https://github.com/michaeldale/velocity9x/issues/15)
 by lss4 (FirePro W9000, `1002:6780`, ati 1.2.0, 1920x1080, 32-bit
 desktop as far as known), with two phone photos of the test running.
@@ -75,10 +77,48 @@ reflection (candidate 1). The photos cannot separate them.
   so the Carrizo and Mullins cannot run this test.
 - Whether 1920x1080 matters. lss4's other runs were not at another size.
 
+## Reproduced on the R7 250 (2026-12-03)
+
+The Oland XT 6610 (Dell board, 2 GiB) fitted in W9QI5A83 (i5-4570) in
+place of the HD 5450. Windows matched it to the ati INF by itself;
+boot 322 runs main's ati set built from `e7eaab0e` (V9XHAL SHA-256
+0A3C6D3D..., `PatWrite=ok pages=00008000`). Desktop set to 1024x768x32
+with `V9XMSW /set`. V9XD32 passes (T19 PASS, T24 skipped for D24S8).
+
+3DMark 2001 SE Pro, 1024x768, 32-bit colour, compressed textures,
+software T&L, Advanced Pixel Shader alone, `V9XTRACE -grab:60x10`:
+the run completes; 95 flips; the grabbed frame shows the same picture
+as lss4's photos: posts and boat reflected, a light-blue sky
+reflection in patches, the rest of the water dark brown-red. Sampled
+from the grab: brown water (39, 25, 16), (34, 22, 13); the reflecting
+patch (56, 83, 112); the sky (103, 128, 165). Frames are 3DMark's art
+and are not committed.
+
+`V9XPS.LOG` for the run: 0 shader draws dropped, 936,484 shader
+triangles (`ps-summary ... 000E4A24`), no `ps-refused-draw` line. The
+water's `c0` arrives as (0.804, 0.894, 0.945, 1.0): a pale blue-white,
+so the constant is not what makes it red (candidate 3 is unlikely).
+Textures created: DXT1/3/5, Q8W8V8U8 and L6V5U5 (FourCC 3Fh and a
+BUMPDUDV|BUMPLUMINANCE 16-bit format) among the logged ones.
+
+A later grab (boot 323, below) shows fish and the riverbed through the
+brown water, so the brown is the underwater (refraction) view, and the
+reflection is drawn only where the light-blue patches are.
+
+### Killed: render-target alpha masked
+
+The SI map has no ARGB8888 target format: a 32-bit target is
+XRGB8888 and its alpha writes are off (`d3d_vi_map.c`, mask 7h). If the
+reflection pass stored its Fresnel term in a render-target texture's
+alpha, that would lose it. A HAL with the mask at Fh (boot 323, branch
+`si-rt-alpha-probe`, measurement only, not merged) drew the same brown
+water. Main's HAL was put back at boot 324 and hash-checked.
+
 ## Next
 
-On an SI card here (the Oland 6610 or 6611, if one can be fitted):
-run Advanced Pixel Shader alone with `V9XTRACE -grab` armed and the
-pixel-shader log on, and read which stages carry which formats and
-whether any draw is refused. Then the same with the second program's
-alpha forced to 1 to separate candidate 1 from 2 and 3.
+On the R7 250 (now in the i5-4570): log, for the two water programs'
+draws only, each stage's texture format, size and alpha flag, and the
+blend factors, to name the Fresnel and lightmap textures and how the
+reflection pass is blended. Then force that program's alpha to 1: if
+the water turns fully reflective, the Fresnel alpha (candidate 1) is
+the fault.
