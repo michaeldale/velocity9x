@@ -241,6 +241,29 @@ Asked of lss4: `C:\V9XDIAG\V9XTRAIL.TXT` (the ati build appends every
 stage with a time, committed to disk) and one more boot of the test
 build to see whether it repeats.
 
+### The trail: two stops at libmain; a PAT-only build (2026-12-03)
+
+lss4's `V9XTRAIL.TXT` for the failed boots is two lines, `22:52:30.50
+libmain` and `22:55:59.99 libmain`: two attempts, both stopping after
+DriverInit's first stage and before GDI's first query. The stop repeats,
+and it comes before the fallback could run.
+
+The 4f3141c7 test build carried the rest of 1.3.0's development too
+(HDMI audio's hook, vbe16.c in LEAFCODE, the flipped-page cursor, the
+shared block's growth). To separate the fallback from those, branch
+`ati-pat-1.2` is 1.2.0 plus only 4f3141c7's fallback (cherry-picked as
+e2b0252b, its HDMI-audio parts dropped), and a test-only trail
+(`V9X_ENTRY_TRAIL`, ati package only): `driverinit-ret` when DriverInit
+returns, and the first call of Enable (query and enable), ValidateMode,
+Control, UserRepaintDisable, ReEnable and Disable, each committed to
+V9XTRAIL.TXT. Build fa7986c4, gated by run-checks; on the R7 250 in the
+i5-4570 (BIOS on the PAT route, r=11) it boots (335) with the trail
+libmain, driverinit-ret, enable-query-in, query-start ... enable-ok,
+control-in and `PatWrite=ok pages=00008000`, V9XD32 passing. Posted on
+issue 15 as `velocity9x-1.2.0-fa7986c4-ati-pat-trail-test.zip`
+(SHA-256 FB0AD199...). If it boots on the W9000, the fallback is not
+the cause; if it stops, the trail's last line says where.
+
 ## Done when
 
 - The reporter's HD 5770 boots with `PatWrite=ok pages=00008000` and an
