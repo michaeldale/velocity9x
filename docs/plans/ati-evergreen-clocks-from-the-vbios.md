@@ -68,6 +68,19 @@ near 650 MHz; its 3DMark 99 4153 and 3DMark 2000 2313 were taken so.
 Asked of the owner: `V9XTRACE -vbios` (`V9XVBIOS.BIN`, not for the
 tree) for step 4, the PowerPlay table.
 
+**Step 4 done (2026-12-04), and it hits this plan's scope line.** The
+reporter's VBIOS: PowerPlay 5.1 with fixed-size states and Evergreen clock
+entries; the performance state's levels are 100/150 MHz at 900 mV (the
+boot level), 400/800 and 650/800 at 1000 mV. No level above the boot
+clocks exists at the boot VDDC, so the rule below raises nothing. VDDC is
+GPIO-switched (850-1000 mV, two pins) by the VBIOS's own SetVoltage, and
+SetMemoryClock needs indirect I/O, which the interpreter now runs. A
+driver path that raises VDDC to the performance level's 1000 mV first is
+written and host-tested on that VBIOS, not run on any card
+([record](../decisions/2026-12-04-turks-clocks-from-the-vbios.md)).
+Whether to take the voltage step, and whether a probe replay comes
+first, is Michael's call.
+
 ## Steps
 
 1. **V9XEGMM reads the clock block on discrete rows.** Today its VxD

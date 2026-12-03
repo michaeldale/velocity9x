@@ -257,9 +257,11 @@ static int v9x_eg_validate(void)
             return 0;
         }
     } else {
-        /* The discrete rows' clocks, recorded and left as the BIOS set
-         * them (eg_clock_read.c): none has been read on hardware yet. */
-        v9x_eg_clocks_report(v9x_hal->engine.pci_device);
+        /* The discrete rows' VDDC and clocks as their VBIOS's PowerPlay
+         * performance state gives them (eg_clock_apply.c), the same way. */
+        if (!v9x_eg_clocks_apply(v9x_hal->engine.pci_device)) {
+            return 0;
+        }
     }
 
     v9x_eg_reset();

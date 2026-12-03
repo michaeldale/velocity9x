@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "velocity9x/atombios.h"
+#include "velocity9x/eg_clocks.h"
 #include "velocity9x/si_clocks.h"
 #include "velocity9x/tn_clocks.h"
 
@@ -322,8 +323,9 @@ static void test_switch_mask_shift(void)
     }
 }
 
-/* What the interpreter refuses: indirect I/O, REPEAT, a parameter past the
- * caller's array, a missing table, and DELAY's microseconds counted. */
+/* What the interpreter refuses: an indirect I/O port the VBIOS does not
+ * define, REPEAT, a parameter past the caller's array, a missing table,
+ * and DELAY's microseconds counted. */
 static void test_refusals(void)
 {
     static const v9x_u8 iio[] = {
@@ -353,10 +355,63 @@ static void test_refusals(void)
     CHECK(fake_delay_us == 2015ul);
 }
 
+/* --- indirect I/O ---------------------------------------------------------- */
+
+#define IIO_AT 0x1400u
+
+/* An IndirectIOAccess table in Turks's shape: port 2 reads through an index
+ * register (dword 10h) and a data register (dword 11h), port 82h writes
+ * through them. A table writes 1234h to indirect register 55h, reads
+ * indirect register 66h into PS[0], and goes back to memory-mapped I/O. */
+static void test_iio(void)
+{
+    static const v9x_u8 programs[] = {
+        1u, 0x02u,                      /* START 2 (read) */
+        4u, 32u, 0u,                    /* CLEAR all */
+        6u, 32u, 0u, 0u,                /* MOVE_INDEX 32 bits */
+        3u, 0x10u, 0x00u,               /* WRITE index register */
+        2u, 0x11u, 0x00u,               /* READ data register */
+        9u, 0u, 0u,                     /* END */
+        1u, 0x82u,                      /* START 82h (write) */
+        4u, 32u, 0u,
+        6u, 32u, 0u, 0u,
+        3u, 0x10u, 0x00u,
+        8u, 32u, 0u, 0u,                /* MOVE_DATA 32 bits */
+        3u, 0x11u, 0x00u,               /* WRITE data register */
+        9u, 0u, 0u
+    };
+    static const v9x_u8 code[] = {
+        55u, 0x02u, 0x00u,                          /* SET_ATI_PORT 2 */
+        1u, 0x05u, 0x55u, 0x00u, 0x34u, 0x12u, 0u, 0u, /* REG[55h] = 1234h */
+        2u, 0x00u, 0x00u, 0x66u, 0x00u,             /* PS[0] = REG[66h] */
+        55u, 0x00u, 0x00u,                          /* SET_ATI_PORT 0 */
+        1u, 0x05u, 0x20u, 0x00u, 0x78u, 0x56u, 0u, 0u, /* REG[20h] = 5678h */
+        91u
+    };
+    v9x_u32 params[4] = { 0ul, 0ul, 0ul, 0ul };
+
+    fake_reset();
+    rom_reset();
+    put16(ROM_DATA + 4u + V9X_ATOM_DATA_INDIRECT_IO * 2u, IIO_AT);
+    put16(IIO_AT, 4u + (v9x_u32)sizeof(programs));
+    memcpy(&rom[IIO_AT + 4u], programs, sizeof(programs));
+    rom_table(1u, code, sizeof(code), 0u, 4u);
+    CHECK(run(1u, params, 4ul) == V9X_STATUS_OK);
+    CHECK(atom.iio[2] == IIO_AT + 6u);
+    CHECK(atom.iio[0x82] != 0ul && atom.iio[3] == 0ul);
+    /* index 55h, data 1234h, index 66h, then the direct write. */
+    CHECK(fake_writes == 4ul);
+    CHECK(fake_reg[0x44u / 4u] == 0x1234ul);
+    CHECK(fake_reg[0x40u / 4u] == 0x66ul);
+    CHECK(params[0] == 0x1234ul);
+    CHECK(fake_reg[0x80u / 4u] == 0x5678ul);
+}
+
 /* --- the clock policy on a synthetic VBIOS -------------------------------- */
 
 #define FW_AT  0x1000u
 #define PP_AT  0x1100u
+#define VO_AT  0x1300u
 
 static void clock_entry(v9x_u32 at, v9x_u32 sclk, v9x_u32 mclk, v9x_u32 vddc)
 {
@@ -523,10 +578,205 @@ static void test_tn_clock_policy(void)
     CHECK(v9x_tn_clocks_plan(0, &plan) == V9X_STATUS_INVALID_ARGUMENT);
 }
 
-/* --- W9QI0DAD's own VBIOS, when it is at hand ------------------------------ */
-
+/* A real VBIOS image, read from a path the environment names. */
 static v9x_u8 real_rom[0x20000];
 static v9x_u32 real_rom_bytes;
+
+/* --- the Evergreen / Northern Islands policy on a synthetic VBIOS --------- */
+
+/* Issue 36's HD 7570 tables in miniature (docs\decisions\2026-12-04-turks-
+ * clocks-from-the-vbios.md): boot 100/150 MHz at 900 mV; PowerPlay 5.1 with
+ * fixed 4-byte states, 16-byte clock entries and 24-byte non-clock
+ * entries; clock entries 0 650/800 at 1000 mV, 1 100/150 at 900, 2 400/800
+ * at 1000; states boot [0, 0, 0], performance [1, 2, 0], UVD [0, 0, 0];
+ * VDDC on GPIO at 850, 900, 950 and 1000 mV; a v1.2 SetVoltage. */
+static void build_eg_clock_rom(void)
+{
+    static const v9x_u8 eot[] = { 91u };
+    v9x_u32 states = PP_AT + 0x20u;
+    v9x_u32 clocks = PP_AT + 0x30u;
+    v9x_u32 nonclock = PP_AT + 0x70u;
+    v9x_u32 object = VO_AT + 4u;
+    v9x_u32 setvoltage;
+
+    rom_reset();
+    put16(ROM_DATA + 4u + V9X_ATOM_DATA_FIRMWARE_INFO * 2u, FW_AT);
+    put16(FW_AT, 108u);
+    rom[FW_AT + 2u] = 2u;
+    rom[FW_AT + 3u] = 2u;
+    put32(FW_AT + V9X_EG_FW_DEFAULT_SCLK, 10000ul);
+    put32(FW_AT + V9X_EG_FW_DEFAULT_MCLK, 15000ul);
+    put16(FW_AT + V9X_EG_FW_BOOT_VDDC, 900u);
+
+    put16(ROM_DATA + 4u + V9X_ATOM_DATA_POWERPLAY_INFO * 2u, PP_AT);
+    put16(PP_AT, 0xc0u);
+    rom[PP_AT + 2u] = 5u;
+    rom[PP_AT + 3u] = 1u;
+    rom[PP_AT + V9X_EG_PP_NUM_STATES] = 3u;
+    rom[PP_AT + V9X_EG_PP_STATE_SIZE] = 4u;
+    rom[PP_AT + V9X_EG_PP_CLOCK_SIZE] = 16u;
+    rom[PP_AT + V9X_EG_PP_NONCLOCK_SIZE] = 24u;
+    put16(PP_AT + V9X_EG_PP_STATE_ARRAY, states - PP_AT);
+    put16(PP_AT + V9X_EG_PP_CLOCK_ARRAY, clocks - PP_AT);
+    put16(PP_AT + V9X_EG_PP_NONCLOCK_ARRAY, nonclock - PP_AT);
+    put16(PP_AT + V9X_EG_PP_VOLTAGE_TIME, 1000u);
+    rom[states + 0u] = 0u;
+    rom[states + 4u] = 1u; rom[states + 5u] = 1u; rom[states + 6u] = 2u;
+    rom[states + 8u] = 2u;
+    clock_entry(clocks, 65000ul, 80000ul, 1000u);
+    clock_entry(clocks + 16u, 10000ul, 15000ul, 900u);
+    clock_entry(clocks + 32u, 40000ul, 80000ul, 1000u);
+    put16(nonclock, 0x0008u);
+    put16(nonclock + 24u, 0x0005u);
+    put16(nonclock + 48u, 0x0400u);
+
+    put16(ROM_DATA + 4u + V9X_ATOM_DATA_VOLTAGE_OBJECT * 2u, VO_AT);
+    put16(VO_AT, 42u);
+    rom[VO_AT + 2u] = 1u;
+    rom[VO_AT + 3u] = 2u;
+    rom[object] = (v9x_u8)V9X_EG_VO_TYPE_VDDC;
+    rom[object + 1u] = 38u;
+    rom[object + V9X_EG_VO_CONTROL_ID] = (v9x_u8)V9X_EG_VO_CONTROL_GPIO;
+    rom[object + V9X_EG_VO_FORMULA] = 4u;
+    put16(object + 22u, 0u); put16(object + 24u, 850u);
+    put16(object + 26u, 1u); put16(object + 28u, 900u);
+    put16(object + 30u, 2u); put16(object + 32u, 950u);
+    put16(object + 34u, 3u); put16(object + 36u, 1000u);
+
+    setvoltage = rom_table(V9X_ATOM_CMD_SET_VOLTAGE, eot, sizeof(eot), 0u, 4u);
+    rom[setvoltage + 2u] = 1u;
+    rom[setvoltage + 3u] = 2u;
+}
+
+static void test_eg_clock_policy(void)
+{
+    struct v9x_eg_clock_plan plan;
+
+    build_eg_clock_rom();
+    CHECK(v9x_atom_init(&atom, rom, ROM_BYTES, &fake_io) == V9X_STATUS_OK);
+    CHECK(v9x_eg_clocks_plan(&atom, &plan) == V9X_STATUS_OK);
+    CHECK(plan.default_sclk == 10000ul && plan.default_mclk == 15000ul);
+    CHECK(plan.boot_vddc == 900ul);
+    CHECK(plan.levels == 9ul);
+    CHECK(plan.levels_allowed == 1ul);
+    CHECK(plan.perf_sclk == 65000ul && plan.perf_mclk == 80000ul);
+    CHECK(plan.perf_vddc == 1000ul);
+    CHECK(plan.vddc_settable == 1ul);
+    CHECK(plan.sclk == 65000ul && plan.mclk == 80000ul);
+    CHECK(plan.vddc == 1000ul);
+    CHECK(plan.voltage_time_us == 1000ul);
+    CHECK(v9x_eg_clocks_set_vddc_param(1000ul) == 0x03e80001ul);
+
+    /* 1000 mV not in the voltage table: the boot-VDDC rule, which here
+     * leaves the boot clocks. */
+    put16(VO_AT + 4u + 36u, 1025u);
+    CHECK(v9x_eg_clocks_plan(&atom, &plan) == V9X_STATUS_OK);
+    CHECK(plan.vddc_settable == 0ul);
+    CHECK(plan.sclk == 10000ul && plan.mclk == 15000ul);
+    CHECK(plan.vddc == 900ul);
+
+    /* The same with an extra 300/150 level at 900 mV in the performance
+     * state: the boot-VDDC rule raises the engine to it. */
+    clock_entry(PP_AT + 0x30u + 32u, 30000ul, 15000ul, 900u);
+    CHECK(v9x_eg_clocks_plan(&atom, &plan) == V9X_STATUS_OK);
+    CHECK(plan.sclk == 30000ul && plan.mclk == 15000ul);
+    CHECK(plan.vddc == 900ul);
+    clock_entry(PP_AT + 0x30u + 32u, 40000ul, 80000ul, 1000u);
+    put16(VO_AT + 4u + 36u, 1000u);
+
+    /* VDDC on an I2C regulator: not set; the boot-VDDC rule. */
+    rom[VO_AT + 4u + V9X_EG_VO_CONTROL_ID] = 0x01u;
+    CHECK(v9x_eg_clocks_plan(&atom, &plan) == V9X_STATUS_OK);
+    CHECK(plan.vddc_settable == 0ul && plan.sclk == 10000ul);
+    rom[VO_AT + 4u + V9X_EG_VO_CONTROL_ID] = (v9x_u8)V9X_EG_VO_CONTROL_GPIO;
+
+    /* A SetVoltage of another revision: not set. */
+    rom[(v9x_u32)v9x_atom_u16(&atom, ROM_COMMANDS + 4u +
+                              V9X_ATOM_CMD_SET_VOLTAGE * 2u) + 3u] = 1u;
+    CHECK(v9x_eg_clocks_plan(&atom, &plan) == V9X_STATUS_OK);
+    CHECK(plan.vddc_settable == 0ul && plan.sclk == 10000ul);
+    rom[(v9x_u32)v9x_atom_u16(&atom, ROM_COMMANDS + 4u +
+                              V9X_ATOM_CMD_SET_VOLTAGE * 2u) + 3u] = 2u;
+
+    /* A card booted at its performance clocks (the HD 5450's 700/800):
+     * nothing to raise, no voltage change. */
+    put32(FW_AT + V9X_EG_FW_DEFAULT_SCLK, 70000ul);
+    put32(FW_AT + V9X_EG_FW_DEFAULT_MCLK, 80000ul);
+    CHECK(v9x_eg_clocks_plan(&atom, &plan) == V9X_STATUS_OK);
+    CHECK(plan.sclk == 70000ul && plan.mclk == 80000ul);
+    CHECK(plan.vddc == 900ul && plan.vddc_settable == 0ul);
+    put32(FW_AT + V9X_EG_FW_DEFAULT_SCLK, 10000ul);
+    put32(FW_AT + V9X_EG_FW_DEFAULT_MCLK, 15000ul);
+
+    /* No performance state: the boot-VDDC rule. */
+    put16(PP_AT + 0x70u + 24u, 0x0003u);
+    CHECK(v9x_eg_clocks_plan(&atom, &plan) == V9X_STATUS_OK);
+    CHECK(plan.perf_sclk == 0ul && plan.sclk == 10000ul);
+    put16(PP_AT + 0x70u + 24u, 0x0005u);
+
+    /* Another PowerPlay revision, and a state naming a non-clock entry
+     * past the image, are not read. */
+    rom[PP_AT + 2u] = 7u;
+    CHECK(v9x_eg_clocks_plan(&atom, &plan) == V9X_STATUS_UNSUPPORTED);
+    CHECK(plan.sclk == 10000ul && plan.vddc == 900ul);
+    rom[PP_AT + 2u] = 5u;
+    rom[PP_AT + 0x20u + 4u] = 200u;
+    CHECK(v9x_eg_clocks_plan(&atom, &plan) == V9X_STATUS_UNSUPPORTED);
+    CHECK(plan.sclk == 10000ul);
+
+    CHECK(v9x_eg_clocks_plan(0, &plan) == V9X_STATUS_INVALID_ARGUMENT);
+}
+
+/* Issue 36's own VBIOS (V9X_TURKS_ROM, AMD's, never in the tree): the
+ * policy's targets, and SetVoltage 1000 mV driving both VDDC GPIO bits
+ * (15 and 19): 670h the pins' enable, 678h their value, as the host trace
+ * of 2026-12-04 showed for 850, 900, 950 and 1000 mV (codes 0 to 3). */
+static void test_real_turks(void)
+{
+    const char *rom_path = getenv("V9X_TURKS_ROM");
+    struct v9x_eg_clock_plan plan;
+    v9x_u32 params[16];
+    FILE *file;
+
+    if (rom_path == 0) {
+        printf("SKIP atombios: V9X_TURKS_ROM not set\n");
+        return;
+    }
+    file = fopen(rom_path, "rb");
+    if (file == 0) {
+        CHECK(!"V9X_TURKS_ROM unreadable");
+        return;
+    }
+    real_rom_bytes = (v9x_u32)fread(real_rom, 1u, sizeof(real_rom), file);
+    fclose(file);
+    fake_reset();
+    CHECK(v9x_atom_init(&atom, real_rom, real_rom_bytes, &fake_io) ==
+          V9X_STATUS_OK);
+    CHECK(v9x_eg_clocks_plan(&atom, &plan) == V9X_STATUS_OK);
+    CHECK(plan.default_sclk == 10000ul && plan.default_mclk == 15000ul);
+    CHECK(plan.boot_vddc == 900ul);
+    CHECK(plan.sclk == 65000ul && plan.mclk == 80000ul);
+    CHECK(plan.vddc == 1000ul && plan.vddc_settable == 1ul);
+    CHECK(plan.voltage_time_us == 1000ul);
+
+    memset(params, 0, sizeof(params));
+    params[0] = v9x_eg_clocks_set_vddc_param(plan.vddc);
+    CHECK(v9x_atom_execute(&atom, V9X_ATOM_CMD_SET_VOLTAGE, params, 16ul) ==
+          V9X_STATUS_OK);
+    CHECK(fake_reg[0x670u / 4u] == 0x00088000ul);
+    CHECK(fake_reg[0x678u / 4u] == 0x00088000ul);
+
+    /* 900 mV, the boot voltage, is code 1: 670h enables both pins, 678h
+     * drives bit 15 alone. */
+    fake_reset();
+    params[0] = v9x_eg_clocks_set_vddc_param(900ul);
+    CHECK(v9x_atom_execute(&atom, V9X_ATOM_CMD_SET_VOLTAGE, params, 16ul) ==
+          V9X_STATUS_OK);
+    CHECK(fake_reg[0x670u / 4u] == 0x00088000ul);
+    CHECK(fake_reg[0x678u / 4u] == 0x00008000ul);
+}
+
+/* --- W9QI0DAD's own VBIOS, when it is at hand ------------------------------ */
 
 static int load_real(void)
 {
@@ -688,9 +938,12 @@ unsigned int v9x_run_atombios_tests(void)
     test_poll_and_limit();
     test_switch_mask_shift();
     test_refusals();
+    test_iio();
     test_clock_policy();
     test_real_vbios();
     test_tn_clock_policy();
     test_real_trinity();
+    test_eg_clock_policy();
+    test_real_turks();
     return failures;
 }

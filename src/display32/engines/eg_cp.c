@@ -794,6 +794,13 @@ int v9x_eg_cp_ready(void)
     return v9x_eg_cp_mapped() && v9x_eg_cp_state != V9X_EG_CP_FAILED;
 }
 
+/* Whether the CP was brought up and runs: eg_clock_apply.c sets no clock
+ * under it. */
+int v9x_eg_cp_running(void)
+{
+    return v9x_eg_cp_state == V9X_EG_CP_RUNNING;
+}
+
 int v9x_eg_cp_submit(const v9x_u32 *dwords, DWORD count)
 {
     if (dwords == 0 || !v9x_eg_cp_start()) {
