@@ -157,3 +157,35 @@ clock, or GetMemoryClock reads something SetMemoryClock does not
 update. Which is not known. The memory path is the one that runs
 DynamicMemorySettings through the new indirect I/O, which was traced
 only on the host.
+
+### Why the memory clock did not move: the table's own gate
+
+Read offline from the reporter's VBIOS (no card): SetMemoryClock
+(command table 11, ROM C450h) clamps and classifies the target, and for
+a memory clock above 400 MHz it runs
+
+    COMPARE_REG  A89h (byte 2A24h), 0
+    JUMP_EQ      1ECh            ; 1ECh is END_OF_TABLE
+
+So with A89h = 0 the table ends after eight steps, one register read
+and no writes, returning success. Replaying it with that register at 0
+does exactly that; with it at 1 the table runs DynamicMemorySettings
+and 166 writes. The card's record (all statuses 0, memory unchanged,
+no fault) is what the first case looks like.
+
+No command table in this VBIOS writes A89h: it is read only by table 11
+and table 64. Linux's headers do not name it; it sits in the memory
+sequencer's block (MC_SEQ_MISC1 2A04h, MC_SEQ_MISC3 2A2Ch). Linux
+(`ni.c` `ni_mc_load_microcode`) loads AMD's MC sequencer firmware
+(`TURKS_mc.bin`, BTC_MC_UCODE_SIZE words through MC_SEQ_SUP_PGM 28CCh,
+after the `turks_io_mc_regs` pairs through MC_SEQ_IO_DEBUG 2A44h/2A48h)
+whenever the memory is GDDR5 (MC_SEQ_MISC0) and the sequencer is not
+running (MC_SEQ_SUP_CNTL 28C8h bit 0), then waits for
+MC_IO_PAD_CNTL_D0 29D0h bit 8. The likeliest reading: the VBIOS's POST
+leaves the sequencer firmware unloaded, Windows 98 never loads it, and
+A89h is a status that firmware sets. **Not measured**: MC_SEQ_SUP_CNTL,
+MC_SEQ_MISC0 and A89h have not been read on the card.
+
+So: the 650 MHz engine and 1000 mV path is measured good. Memory above
+400 MHz on this card needs, at least, the sequencer running, which
+means shipping and loading AMD's MC firmware as Linux does.
