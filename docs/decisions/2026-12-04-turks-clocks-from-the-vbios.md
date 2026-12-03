@@ -135,3 +135,25 @@ answer.
   it. Only the Cedar's boot clocks have been read on hardware.
 - What happens to the Oland and Trinity tables now that indirect I/O
   runs: neither used it in the runs measured (they would have failed).
+
+## On the card: engine raised, memory not (issue 36, 2026-12-03)
+
+The reporter ran test build 514e3fbf on the HD 7570 (1002:675D):
+"No issues encountered", 3DMark 99 **12476** (was 4153), 3DMark 2000
+**4384** (was 2313).
+[V9XCLK.TXT](../probe/2026-12-04-turks-clocks-issue36/V9XCLK.TXT),
+from a later engine start (Result=cp-running, so it skipped), keeps the
+first start's record:
+
+- `LastSet=set-not-read-back`; SetVoltage, SetEngineClock and
+  SetMemoryClock all returned 0 (no fault, no bad offset).
+- Engine: 64996 (10 kHz units) read back, so 650 MHz took, and held
+  until the later start (`BeforeSclk10kHz=64996`).
+- Memory: 15000 before and after: **150 MHz, unchanged**.
+
+So the voltage and engine path works on the card, and accounts for the
+whole gain. SetMemoryClock ran to its end without changing the memory
+clock, or GetMemoryClock reads something SetMemoryClock does not
+update. Which is not known. The memory path is the one that runs
+DynamicMemorySettings through the new indirect I/O, which was traced
+only on the host.
