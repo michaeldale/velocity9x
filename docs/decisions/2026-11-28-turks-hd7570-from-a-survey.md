@@ -154,3 +154,27 @@ What it does not settle:
   path, and the Oland ([record](2026-11-18-oland-clocks-left-by-the-bios.md)),
   the 9500 GT ([record](2026-11-28-g96-clocks-measured.md)) and the
   HD 4600 each ran below their own tables until the driver raised them.
+
+## Bump mapping in 3DMark 2000 (owner's question, 2026-12-03)
+
+The owner saw 3DMark 2000's bump-mapping tests marked unsupported on
+both the HD 7570 and the HD 5450. Expected, and the same on every card
+this driver runs:
+
+- DirectX 7 programs see one texture stage on the Evergreen HAL:
+  dispbench DBCAPS on the i5-4570's HD 5450 (dispbench
+  `docs/results/w9qi5a83-hd5450-v9x-ati/20261203-115606`) reports
+  `wMaxTextureBlendStages=1` and `dwTextureOpCaps=0Bh` (DISABLE,
+  SELECTARG1, MODULATE). The Cedar's own 3DMark 2000 run recorded
+  "not supported (one texture stage)"
+  ([record](2026-10-27-cedar-3dmark2000.md)).
+- BUMPENVMAP and DOTPRODUCT3 are offered only through DDI 8 and only on
+  an engine with `draw_shader` (`d3d_core.c`), because they are drawn
+  as a ps.1.1 program; the Evergreen engine (`d3d_eg.c`) has no
+  `draw_shader`. Even the HD 4600, which runs 3DMark 2001 SE's bump
+  tests, shows them unsupported in 3DMark 2000
+  ([record](2026-10-20-haswell-3dmark2000-baseline.md)).
+
+Bump mapping on these cards would need pixel shaders on the Evergreen
+engine first (for DirectX 8), and DDI 7 bump caps and formats for
+DirectX 7 programs, which no family offers yet.

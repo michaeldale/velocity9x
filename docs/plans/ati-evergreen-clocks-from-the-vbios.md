@@ -1,6 +1,7 @@
 # Evergreen and Northern Islands discrete cards: measure the clocks the BIOS leaves, then set them from the VBIOS
 
-Date: 2026-11-29. Status: **plan, nothing measured.** Prompted by the
+Date: 2026-11-29. Status: **one card measured (2026-12-03): the HD 5450
+runs at its VBIOS defaults; the Turks not yet read.** Prompted by the
 HD 7570 (Turks) first run on issue 36: 3DMark 99 Max 4165, which the
 owner called low, with `ClockStatus=unavailable`
 ([record](../decisions/2026-11-28-turks-hd7570-from-a-survey.md)).
@@ -44,6 +45,19 @@ clock-info entries. Evergreen and NI boards of 2010-2012 may carry an
 older PPLIB revision with per-state clock indices and Evergreen's
 clock-info layout. The local `atombios.h` copy has no PPLIB clock-info
 structures, so this is to be read from a real ROM, not assumed.
+
+## Progress (2026-12-03)
+
+Steps 1-3 were short-cut for reading: the driver itself now asks the
+card's VBIOS (GetEngineClock, GetMemoryClock, FirmwareInfo's defaults)
+at engine validation of every discrete Evergreen row and writes
+`V9XCLK.TXT` (`src/display32/engines/eg_clock_read.c`). On the i5-4570's
+HD 5450 (Cedar): 699.99 / 799.87 MHz against defaults of 700 / 800
+([record](../decisions/2026-12-03-hd5450-clocks-at-vbios-default.md)).
+That card is not left low. The registers and the PowerPlay table were
+not read, so whether a level above the default exists is open. The
+Turks (issue 36) has not run this code; its owner's test build is
+1.2.0-based and predates it.
 
 ## Steps
 
