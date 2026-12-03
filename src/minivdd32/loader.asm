@@ -3404,14 +3404,19 @@ BeginProc V9xMini_I9xx_Ring_Open
     jz      V9xMini_I9xx_Ring_Open_Fail
 
     ; RING_START takes a page address, and the whole reserve must lie inside
-    ; the 64 MiB the largest Gen3 stolen-memory setting provides, or the
-    ; mapping below would reach past the memory that backs it.
+    ; the 128 MiB of stolen memory the largest setting of a part here
+    ; provides, or the mapping below would reach past the memory that backs
+    ; it. It was 64 MiB, Gen3's largest, until Ironlake's rows mapped their
+    ; 128 MiB (1.1.0): the reserve then sat at 127 MiB (7EF0000h), below the
+    ; top of the GTT's linear run from BSM, and this check refused it, so no
+    ; ring and no Direct3D (GitHub issue 28, EngineStamp ring=00000000). The
+    ; display driver places the reserve from the BIOS's own figure.
     mov     edi, ecx
     test    edi, edi
     jz      V9xMini_I9xx_Ring_Open_Fail
     test    edi, 00000fffh
     jnz     V9xMini_I9xx_Ring_Open_Fail
-    cmp     edi, 04000000h - V9X_I9XX_RESERVE_BYTES_TOTAL
+    cmp     edi, 08000000h - V9X_I9XX_RESERVE_BYTES_TOTAL
     ja      V9xMini_I9xx_Ring_Open_Fail
 
     ; A 256 MiB-aligned memory BAR, the check runtime.asm applies when it
