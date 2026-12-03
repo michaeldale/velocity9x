@@ -1,9 +1,9 @@
 # Ironlake mobile (issue 28): no Direct3D since 1.1.0; the mini-VDD refused the ring's reserve above 64 MiB
 
-Date: 2026-12-04. Status: **fixed on main (950b01ec, first committed
-as 65e5a8f2 on branch `ilk-ring-reserve` before a rebase); not run on an
-Ironlake. A 1.2.0-based test build is with the
-reporter.**
+Date: 2026-12-04. Status: **fixed (950b01ec, first committed as
+65e5a8f2 on branch `ilk-ring-reserve` before a rebase), released in
+1.3.0; measured on the reporter's Ironlake with the 1.2.0-based test
+build `2f8ee5a8`.**
 
 ## Seen
 
@@ -37,7 +37,11 @@ entries 0-7FFEh linear from BSM, so the reserve is stolen memory.
 
 ## Measured
 
-- Not on an Ironlake: none is reachable.
+- The reporter's Ironlake, test build `2f8ee5a8` (issue 28, 2026-12-03):
+  `EngineStamp=type=00000003 caps=00102414 ring=8BE99000`,
+  `Direct3DMode=hardware`, 3DMark 99 at 1366x768x32 in hardware, 2,785
+  (Race 30.0 fps). They report 3DMark 2001 offers no hardware renderer
+  on this chip; not looked into.
 - The netbook's GMA 950, whose ring takes the same check, runs the main
   build with the fix (boot 389) and the 1.2.0-based test build
   `2f8ee5a8` (boot 390), every release probe passing on both.
