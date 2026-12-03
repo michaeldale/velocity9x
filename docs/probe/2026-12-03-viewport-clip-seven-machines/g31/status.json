@@ -1,0 +1,19 @@
+{
+    "Name":  "g31",
+    "Family":  "intel-gma",
+    "Baseline":  false,
+    "BootBefore":  11,
+    "BootAfter":  12,
+    "Installed":  8,
+    "Error":  null,
+    "Offline":  false,
+    "Agent":  "0.20.1",
+    "Boot":  11,
+    "Desktop":  true,
+    "AnswerSeconds":  28,
+    "ThreeDMark":  null,
+    "Counters":  null,
+    "CounterFlags":  null,
+    "Adapter":  "8086:29C2",
+    "AdapterMismatch":  false
+}

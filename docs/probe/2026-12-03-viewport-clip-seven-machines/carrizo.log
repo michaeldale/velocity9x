@@ -1,0 +1,13 @@
+[+0:28] agent 0.20.1, boot 191, desktop True
+[+0:48] display card present: 1002:9874
+[+2:19] staged 8 files; resetting (reset)
+[+3:05] reset: boot 191 -> 192
+[+3:31] installed: 8 of 8
+[+3:47] probes in place: sent 7 of 7
+[+4:23] V9XD32 default exit=0
+[+4:46] V9XD32 bpp16 exit=0
+[+5:00] V9XGLP.EXE exit=0
+[+5:09] V9XGLIDP.EXE exit=0
+[+5:15] V9XR3DP.EXE exit=0
+[+5:21] V9XWPRS.EXE exit=0
+[+5:28] V9XFBCMP.EXE exit=0

@@ -1,0 +1,19 @@
+{
+    "Name":  "riva128",
+    "Family":  "nvidia",
+    "Baseline":  false,
+    "BootBefore":  90,
+    "BootAfter":  91,
+    "Installed":  8,
+    "Error":  null,
+    "Offline":  false,
+    "Agent":  "0.20.1",
+    "Boot":  90,
+    "Desktop":  false,
+    "AnswerSeconds":  33,
+    "ThreeDMark":  null,
+    "Counters":  null,
+    "CounterFlags":  null,
+    "Adapter":  "12D2:0018",
+    "AdapterMismatch":  false
+}

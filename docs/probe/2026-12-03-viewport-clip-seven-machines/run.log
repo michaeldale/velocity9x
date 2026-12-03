@@ -1,0 +1,16 @@
+Started gma950 (intel-gma): C:\Users\michael\AppData\Local\Temp\claude\d0f9ac92ab0a27f1\c513b3e4-2f0b-4e88-9a4c-ca210cb7e512\scratchpad\vpclip-checks\gma950.log
+Started riva128 (nvidia): C:\Users\michael\AppData\Local\Temp\claude\d0f9ac92ab0a27f1\c513b3e4-2f0b-4e88-9a4c-ca210cb7e512\scratchpad\vpclip-checks\riva128.log
+Started carrizo (ati): C:\Users\michael\AppData\Local\Temp\claude\d0f9ac92ab0a27f1\c513b3e4-2f0b-4e88-9a4c-ca210cb7e512\scratchpad\vpclip-checks\carrizo.log
+Started x1300 (ati): C:\Users\michael\AppData\Local\Temp\claude\d0f9ac92ab0a27f1\c513b3e4-2f0b-4e88-9a4c-ca210cb7e512\scratchpad\vpclip-checks\x1300.log
+Started hd4000p2 (intel-gma): C:\Users\michael\AppData\Local\Temp\claude\d0f9ac92ab0a27f1\c513b3e4-2f0b-4e88-9a4c-ca210cb7e512\scratchpad\vpclip-checks\hd4000p2.log
+Started g31 (intel-gma): C:\Users\michael\AppData\Local\Temp\claude\d0f9ac92ab0a27f1\c513b3e4-2f0b-4e88-9a4c-ca210cb7e512\scratchpad\vpclip-checks\g31.log
+Started voodoo5 (3dfx): C:\Users\michael\AppData\Local\Temp\claude\d0f9ac92ab0a27f1\c513b3e4-2f0b-4e88-9a4c-ca210cb7e512\scratchpad\vpclip-checks\voodoo5.log
+gma950 finished in 3.1 min: 7 of 7 probe runs exit 0
+carrizo finished in 5.5 min: 7 of 7 probe runs exit 0
+voodoo5 finished in 5.9 min: 5 of 6 probe runs exit 0
+x1300 finished in 6.4 min: 7 of 7 probe runs exit 0
+hd4000p2 finished in 9.3 min: 8 of 8 probe runs exit 0
+riva128 finished in 9.8 min: 4 of 6 probe runs exit 0
+g31 finished in 9.8 min: 8 of 8 probe runs exit 0
+Wrote C:\Users\michael\AppData\Local\Temp\claude\d0f9ac92ab0a27f1\c513b3e4-2f0b-4e88-9a4c-ca210cb7e512\scratchpad\vpclip-checks\2026-12-03-1.3.0-release-checks.md
+exit=0
