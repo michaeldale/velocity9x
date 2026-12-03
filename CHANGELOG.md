@@ -6,6 +6,13 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.3.0 - not yet released
 
+- **`intel-gma` package: Direct3D back on Ironlake.** Since 1.1.0,
+  which gave Ironlake its 128 MB of video memory, the 3D engine never
+  started there and Direct3D was not offered: a limit in the driver's
+  helper refused the engine's command area above 64 MB. The limit is
+  now 128 MB. Not run on an Ironlake yet
+  ([record](docs/issues/2026-12-04-ironlake-ring-refused-above-64-mib.md)).
+
 - **`intel-gma` package: more video memory on the GMA 3100 (G33/G31)
   and GMA 3150 (Pineview).** These chips get the 32 MiB texture pool in
   system memory that the GMA 950, GMA 900 and GMA X3100 already have.
