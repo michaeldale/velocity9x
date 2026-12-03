@@ -360,3 +360,22 @@ owner then restarted ("now I hear nothing", as expected with the
 display side back to the VBIOS's state). Still untried together on one
 fresh boot: the ELD and `UpdatePmeRestore`; and not compared at all,
 the codec's state while Linux plays.
+
+## The owner's VBIOS (2026-12-03)
+
+Posted on
+[issue 38](https://github.com/michaeldale/velocity9x/issues/38) as
+`cezanne-vbios.rom.tar.gz`: one image, 55,296 bytes, SHA-256
+`0f208202bdf5fbcfd41c942219983aaa8dfb99b6192253b72d19380168d45f0e`,
+PCI 1002:1638, `113-CEZANNE-021` dated 02/23/22, "Cezanne Generic
+VBIOS", AtomBIOS `017.010.000.031`, checksum valid. Not committed (it
+is AMD's); the issue attachment is the copy of record.
+
+Read offline (data tables only, no code run): AtomFirmware layout,
+FirmwareInfo v3.2 with boot engine and memory clocks of 200 MHz,
+IntegratedSystemInfo v1.12, PowerPlayInfo v9.1, Object_Header v1.4.
+The display paths are the generic image's: HDMI on UNIPHY A and B, DP on
+UNIPHY D and E, so they are not this board's wiring (that comes from
+the system BIOS's connector info). Nothing in it changes the audio
+question above: the DTO values were already Linux's. It is the image
+the native DCN 2.1 work would run its tables from.
