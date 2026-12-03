@@ -23,6 +23,11 @@
 #include "velocity9x/hw16.h"
 #include "velocity9x/engine_abi.h"
 
+/* ati_wc16.c: the CP window's PAT cover, when the frame buffer took that
+ * route (as the Oland's, oland_engine16.c). */
+extern unsigned long V9X_LEAF_FAR v9x_ati_write_combine_window_leaf(
+    unsigned long linear, unsigned long bytes);
+
 /* ati_hw16.c: the PAT write-combining fallback the WC rows name. */
 void v9x_ati_write_combine(unsigned long linear, unsigned long bytes,
                            unsigned short mtrr_reason,
@@ -105,6 +110,7 @@ static void v9x_carrizo_fill_engine(unsigned long framebuffer_linear_base,
     if (bytes >= V9X_CARRIZO_RING_WINDOW_BYTES) {
         *engine_caps |= V9X_DD_ENGINE_CAP_D3D;
     }
+    (void)v9x_ati_write_combine_window_leaf(ring, bytes);
     *ring_linear_base = ring;
     *ring_bytes = bytes;
 }

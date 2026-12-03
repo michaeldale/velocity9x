@@ -16,8 +16,9 @@
  * opts in to write-combining has checked its mapping lies inside its BAR
  * (V9X_HW16_WC_MAPPING, V9X_HW16_WC_BAR256), unlike the vbe family, which
  * cannot know its BAR and clamps to the video memory 4F00h reports. The
- * CP's ring window at BAR0 + 240 MiB is a separate mapping and is not
- * covered here; under the MTRR route V9X_HW16_WC_BAR256 covers it.
+ * CP's ring window at BAR0 + 240 MiB is a separate mapping, which the
+ * engine hooks hand to v9x_ati_write_combine_window_leaf below; under the
+ * MTRR route V9X_HW16_WC_BAR256 covers it.
  *
  * ati_hw16.c's near stub is the hook: the device table's pointers are near
  * and cannot point across a segment, and the boot-record writer it is
@@ -41,6 +42,14 @@ extern unsigned short __far __pascal V9xMiniPatCover(
 
 /* "ok pages=" or "why=" or "plan=", eight digits, " hi=", eight digits. */
 static char v9x_ati_wc_text[32];
+
+/* The MTRR reason the mapping's PAT cover was planned with, and whether
+ * that cover took: the CP window follows the mapping's route. */
+static unsigned short v9x_ati_wc_mtrr_reason;
+static unsigned short v9x_ati_wc_mapping_on;
+/* The CP window already covered, so the engine hook's repeated calls
+ * (every DirectDraw open asks for the descriptor) cover it once. */
+static unsigned long v9x_ati_wc_window_linear;
 
 /* Eight uppercase hex digits at text + at; returns the new end. */
 static unsigned short v9x_ati_wc_hex32(unsigned short at, unsigned long value)
@@ -102,5 +111,52 @@ const char * V9X_LEAF_FAR v9x_ati_write_combine_leaf(unsigned long linear,
                         &pages, &back, &why) == 0u) {
         return v9x_ati_wc_record("why=", (unsigned long)why, back);
     }
+    v9x_ati_wc_mtrr_reason = mtrr_reason;
+    v9x_ati_wc_mapping_on = 1u;
     return v9x_ati_wc_record("ok pages=", pages, back);
+}
+
+/*
+ * The CP's window at BAR0 + 240 MiB (ring, vertex arena, shader copies),
+ * which the mini-VDD maps apart from the frame buffer. Under the MTRR
+ * route V9X_HW16_WC_BAR256 covers it; under this PAT route it stayed
+ * uncached, every vertex and packet an uncached store. The 2026-11-18
+ * GCN batch-cost record measured that window uncached against
+ * write-combined on the Oland; the i5-4570's BIOS covers its 512 MiB at
+ * E0000000 with a UC range, so its R7 250 took this route
+ * (docs\decisions\2026-12-04-r7-250-cp-window-uncached.md).
+ *
+ * Only after the mapping's own cover took, with the same MTRR reason:
+ * the route is the mapping's, not a second decision. Returns the pages
+ * covered, 0 when the mapping is not on PAT or this window is already
+ * covered, or the plan's (40000000h |) or the
+ * mini-VDD's (80000000h |) reason.
+ */
+unsigned long V9X_LEAF_FAR v9x_ati_write_combine_window_leaf(
+    unsigned long linear, unsigned long bytes)
+{
+    struct v9x_pat_plan plan;
+    unsigned long low = 0ul;
+    unsigned long high = 0ul;
+    unsigned long pages = 0ul;
+    unsigned long back = 0ul;
+    unsigned short flags = 0u;
+    unsigned short why = 0u;
+
+    if (v9x_ati_wc_mapping_on == 0u || linear == 0ul ||
+        linear == v9x_ati_wc_window_linear) {
+        return 0ul;
+    }
+    bytes &= ~(V9X_PAT_PAGE_BYTES - 1ul);
+    (void)V9xMiniPatInfo(&low, &high, &flags);
+    if (v9x_pat_plan_wc(v9x_ati_wc_mtrr_reason, flags, high, linear, bytes,
+                        &plan) == V9X_FALSE) {
+        return 0x40000000ul | (unsigned long)plan.reason;
+    }
+    if (V9xMiniPatCover(linear, bytes, plan.old_high, plan.new_high,
+                        &pages, &back, &why) == 0u) {
+        return 0x80000000ul | (unsigned long)why;
+    }
+    v9x_ati_wc_window_linear = linear;
+    return pages;
 }

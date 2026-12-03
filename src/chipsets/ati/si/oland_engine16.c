@@ -35,8 +35,12 @@ extern unsigned short __far __pascal V9xMiniViMap(
  * uses beside the DMA ring (vi_cp.c). */
 #define V9X_OLAND_RING_WINDOW_BYTES 0x00400000ul
 
-/* The diagnostics: how far the hook got, then four hex values. */
-#define V9X_OLAND_DIAGNOSTIC_COUNT 5u
+/* ati_wc16.c: the CP window's PAT cover, when the mapping took that route. */
+extern unsigned long V9X_LEAF_FAR v9x_ati_write_combine_window_leaf(
+    unsigned long linear, unsigned long bytes);
+
+/* The diagnostics: how far the hook got, then five hex values. */
+#define V9X_OLAND_DIAGNOSTIC_COUNT 6u
 #define V9X_OLAND_HEX_DIGITS       8u
 
 static const char *v9x_oland_engine_state = "not-run";
@@ -48,6 +52,7 @@ static char v9x_oland_text[V9X_OLAND_HEX_DIGITS + 1u];
 #define V9X_OLAND_BAR2          1u
 #define V9X_OLAND_MAP_REASON    2u
 #define V9X_OLAND_MAP_VALUE     3u
+#define V9X_OLAND_RING_PAT      4u
 
 void V9X_LEAF_FAR v9x_oland_fill_engine_leaf(
     unsigned long *control_linear_base,
@@ -63,6 +68,7 @@ void V9X_LEAF_FAR v9x_oland_fill_engine_leaf(
     unsigned long mmio = 0ul;
     unsigned long ring = 0ul;
     unsigned long bytes = 0ul;
+    unsigned long covered;
 
     *control_linear_base = 0ul;
     *mapped_aperture_bytes = 0ul;
@@ -105,6 +111,12 @@ void V9X_LEAF_FAR v9x_oland_fill_engine_leaf(
     if (bytes >= V9X_OLAND_RING_WINDOW_BYTES) {
         *engine_caps |= V9X_DD_ENGINE_CAP_D3D | V9X_DD_ENGINE_CAP_D3D_DDI8;
     }
+    /* Write-combine the window when the frame buffer went the PAT route;
+     * a later call finds it covered and leaves the first result. */
+    covered = v9x_ati_write_combine_window_leaf(ring, bytes);
+    if (covered != 0ul) {
+        v9x_oland_values[V9X_OLAND_RING_PAT] = covered;
+    }
     *ring_linear_base = ring;
     *ring_bytes = bytes;
 }
@@ -119,7 +131,7 @@ const char * V9X_LEAF_FAR v9x_oland_diagnostic(unsigned short index,
 {
     static const char * const keys[V9X_OLAND_DIAGNOSTIC_COUNT] = {
         "OlandEngine", "OlandBar0", "OlandBar2", "OlandMapReason",
-        "OlandMapValue"
+        "OlandMapValue", "OlandRingPat"
     };
     static const char digits[] = "0123456789ABCDEF";
     unsigned long value;

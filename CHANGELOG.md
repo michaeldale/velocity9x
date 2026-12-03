@@ -6,6 +6,14 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.3.0 - not yet released
 
+- **`ati` package: Direct3D twice as fast on GCN and Evergreen cards whose
+  BIOS marks video memory uncached.** On those machines the driver
+  write-combined the frame buffer but not the 3D engine's command and
+  vertex area. On an R7 250 in an i5-4570, 3DMark 2001 SE went from
+  2537 to 5299. Carrizo, Mullins and the Evergreen cards get the same
+  change, not run on them yet
+  ([record](docs/decisions/2026-12-04-r7-250-cp-window-uncached.md)).
+
 - **`intel-gma` package: Direct3D back on Ironlake.** Since 1.1.0,
   which gave Ironlake its 128 MB of video memory, the 3D engine never
   started there and Direct3D was not offered: a limit in the driver's
