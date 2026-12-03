@@ -2,7 +2,8 @@
 
 Date: 2026-12-02. Status: **open; the fix works on the reporter's HD 5770
 (i7-860) and on the HD 5450 in the i5-4570; the same build stops a
-FirePro W9000 at boot (below), cause not found.**
+FirePro W9000 at boot (below), cause not found; its boot record says
+the stop came before the fallback runs.**
 Field report V9X-5E7GFS (no contact given).
 
 ## Seen
@@ -201,6 +202,44 @@ mappings (`V9xMiniViMap`), not inside the typed 128 MiB.
 lss4's `NOWC.TXT` run separates the fallback from the rest. If it
 boots, the next question is 16 MiB against 128 MiB on that machine; a
 build typing only the first 16 MiB answers it.
+
+### lss4's boot record: the fallback never ran (2026-12-03)
+
+[Issue 15](https://github.com/michaeldale/velocity9x/issues/15), lss4,
+the `V9XBOOT.INI` from the failing boot (mode lines left out):
+`Stage=libmain`, then `DriverInitCall=1`, `DriverInitResult=ok`, and
+`PatWrite=ok pages=00001000 hi=00070101`. The message's full text is
+"Exception 0D at 1677:00000785", no module named; then a blank screen.
+NOWC.TXT was not tried.
+
+`PatWrite=` there is **not** from that boot:
+
+- `Stage=libmain` is written at the end of `v9x_display_boot_log`
+  (DriverInit's first call) and flushed; the next stage is
+  `query-start`, the first thing GDI's first Enable does
+  (`v9x_fill_gdi_info`). The MTRR and PAT steps run inside Enable
+  (`V9xHardwareEnable`, "reached only through Enable"), after it. A boot
+  whose last stage is `libmain` never reached them.
+- Every other line is byte for byte the W9000's 1.1.0 record
+  (`../probe/issue15-si-ati-1.1.0-2026-11-29/V9XBOOT-W9000.INI`), which
+  already carried the same `PatWrite=ok pages=00001000`: 4,096 pages is
+  16 MiB, the vbe family's cover, left by an earlier vbe boot. This
+  file is never cleared.
+
+So the boot stopped after DriverInit and before GDI's first query, and
+the 128 MiB PAT cover is unlikely to be the cause. Nothing between those
+two points is new since 1.2.0 on the SI rows: `v9x_display16_start` only
+sets fields, and the atom guard ahead of `query-start` dates from 0.53.0.
+`0785` is not a plausible instruction start in any of V9XDISP.DRV's
+three code segments (`_TEXT` DE74h, LEAFCODE 51C0h, SSWCODE 220h; seg 2
+is data), and `1677` is a ring-3 LDT selector, so the fault is in a
+16-bit Windows module. What the test build changes ahead of that point
+is the mini-VDD (V9XMINI.VXD, with the PAT verbs) and V9XDISP.DRV's
+layout. Not known: whether the stop repeats.
+
+Asked of lss4: `C:\V9XDIAG\V9XTRAIL.TXT` (the ati build appends every
+stage with a time, committed to disk) and one more boot of the test
+build to see whether it repeats.
 
 ## Done when
 
