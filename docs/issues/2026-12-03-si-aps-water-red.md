@@ -1,8 +1,12 @@
 # FirePro W9000 (Tahiti): 3DMark 2001 SE Advanced Pixel Shader draws much of the water red
 
-Date: 2026-12-03. Status: **open; reproduced on the Oland R7 250 (GCN 1,
-`1002:6610`) in the i5-4570, so it is the SI path, not the W9000; one
-hypothesis killed (below).**
+Date: 2026-12-03. Status: **cause found and confirmed by a probe build:
+draws are not clipped to the Direct3D viewport. The test renders
+refraction and reflection side by side in one 1024x512 target through
+two viewports, and the refraction pass's triangles spill into the
+reflection half. A scissor to the viewport fixes the water on the R7
+250. Not fixed on main; the bug is in the core and every engine
+(below).**
 Reported on [GitHub issue 15](https://github.com/michaeldale/velocity9x/issues/15)
 by lss4 (FirePro W9000, `1002:6780`, ati 1.2.0, 1920x1080, 32-bit
 desktop as far as known), with two phone photos of the test running.
@@ -114,11 +118,49 @@ alpha, that would lose it. A HAL with the mask at Fh (boot 323, branch
 `si-rt-alpha-probe`, measurement only, not merged) drew the same brown
 water. Main's HAL was put back at boot 324 and hash-checked.
 
-## Next
+## The cause: no clip to the viewport (boots 325-328)
 
-On the R7 250 (now in the i5-4570): log, for the two water programs'
-draws only, each stage's texture format, size and alpha flag, and the
-blend factors, to name the Fresnel and lightmap textures and how the
-reflection pass is blended. Then force that program's alpha to 1: if
-the water turns fully reflective, the Fresnel alpha (candidate 1) is
-the fault.
+Probe HAL builds on branch `si-aps-log` (measurement only, pushed):
+
+- **Draw-state log (boot 325).** The four APS programs, by their
+  tokens: serial 3 `paint` (tex, mov), serial 4 `underwaterpaint`
+  (tex, texkill t1, mov), serial 1 `water` (texbem; drawn unblended)
+  and serial 2 `water_reflection_alpha` (texbem; SRCALPHA/INVSRCALPHA).
+  Stage 1 of both water programs is the same 1024x512 XRGB8888 render
+  target; the Fresnel texture is a 256x4 DXT5 with nine levels, the
+  lightmap a 2048x2048 DXT5.
+- **Forcing the reflection pass opaque (boot 325)** hid the fish but
+  left the water brown: the brown is in the render target, not in the
+  blend.
+- **Six user clip planes claimed (boot 326):** no change.
+- **Texture coordinates (boot 327):** the first vertices of the two
+  water programs read stage 1 at u 0.462 and 0.962, the same v: the
+  target holds two 512x512 views side by side, refraction on the left
+  and reflection on the right, each drawn under its own viewport.
+- **Scissor to the viewport (boot 328):** the core keeps the last
+  VIEWPORTINFO and the SI map scissors every Direct3D draw to it. The
+  water draws blue, reflecting the sky and trees, with the fish visible
+  beneath. Main's HAL restored at boot 329, hash-checked.
+
+So the refraction pass's triangles, which extend past its viewport,
+were drawn over the reflection half; the light-blue patches were where
+none did. Candidates 1-3 above are all wrong.
+
+## Why every engine is affected
+
+`d3d_core.c` passes VIEWPORTINFO only to the T&L device, on the stated
+assumption that "the runtime clips to the viewport for pre-transformed
+vertices". It does not when a guard band is claimed, and this driver
+claims one on every engine: with `clip_in_core` the core clips each
+triangle to the whole target (`list.width` and `list.height` are the
+context's), and without it (vi, hsw, i9xx, nv50, r128) the engine's
+scissor is the whole target. A viewport smaller than the target is
+honoured nowhere.
+
+## Fix (not done)
+
+The core records VIEWPORTINFO for every context, flushes batched draws
+when it changes, clips to it where it clips (`clip_in_core`), and hands
+the guard-band engines the rectangle as a scissor to program. Each
+guard-band engine needs a scissor path for Direct3D draws, then a
+measurement on its own hardware.
