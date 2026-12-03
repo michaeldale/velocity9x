@@ -17,6 +17,13 @@ build identifier so exact guest-tested binaries remain traceable.
   code but have not been run with it
   ([record](docs/issues/2026-12-03-si-aps-water-red.md)).
 
+- **Every package with pixel shaders: points and lines drawn under a
+  shader.** A DirectX 8 program that drew points or lines with its own
+  pixel shader got nothing on screen. They are now drawn as one-pixel
+  quads, as without a shader. Measured with a new probe check on a
+  Radeon R7 250 and a GMA 950; no game known to us draws them so
+  ([record](docs/issues/2026-12-03-si-aps-water-red.md)).
+
 - **`nvidia` package: 256-colour full-screen games drawn whole.** In an
   8 bpp mode, a game's back buffer was given wider rows than the
   screen: 768 bytes against 640. The engine wants its surfaces on 256

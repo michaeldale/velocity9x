@@ -7703,14 +7703,85 @@ static void v9x_d3d_ps_flush(void)
     batch->triangles = 0ul;
 }
 
+/* Table fog into a wide vertex, where the context's fog is the table's. */
+static void v9x_d3d_ps_fog(const V9X_D3D_PS_BATCH *batch, float *vertex)
+{
+    const V9X_D3D_FOG_TABLE *table = &batch->context->fog_table;
+
+    if (batch->table_fog) {
+        vertex[V9X_D3D_PS_WIDE_FOG] =
+            (float)v9x_d3d_fog_table_factor(
+                table, v9x_d3d_fog_table_depth(
+                           table, vertex[V9X_D3D_PS_WIDE_SZ],
+                           vertex[V9X_D3D_PS_WIDE_RHW])) / 255.0f;
+    }
+}
+
+/*
+ * The triangle at out, the batch's next place, taken into the batch: cut
+ * to a viewport smaller than the target first, as the list builder cuts a
+ * fixed-function draw (v9x_d3d_viewport_rect), the fan's triangles taking
+ * the batch's next places.
+ */
+static void v9x_d3d_ps_add(V9X_D3D_PS_BATCH *batch, float *out)
+{
+    static float tri[3u * V9X_R3D_SHADER_FLOATS];
+    static float cut[V9X_R3D_CLIP_MAX_VERTICES * V9X_R3D_SHADER_FLOATS];
+    static float scratch[2u * V9X_R3D_CLIP_MAX_VERTICES *
+                         V9X_R3D_SHADER_FLOATS];
+    V9X_R3D_RECT viewport;
+    const V9X_R3D_RECT *rect =
+        v9x_d3d_viewport_rect(batch->context, &viewport);
+    float *vertex;
+    DWORD index;
+    int inside = 1;
+    int count;
+    int fan;
+
+    if (rect != 0) {
+        for (index = 0ul; index < 3ul && inside; ++index) {
+            vertex = out + index * V9X_R3D_SHADER_FLOATS;
+            inside = vertex[0] >= rect->left && vertex[0] <= rect->right &&
+                     vertex[1] >= rect->top && vertex[1] <= rect->bottom;
+        }
+    }
+    if (!inside) {
+        for (index = 0ul; index < 3ul * V9X_R3D_SHADER_FLOATS; ++index) {
+            tri[index] = out[index];
+        }
+        count = v9x_r3d_clip_wide_rect(
+            tri, batch->ops->limits->coordinate_limit, rect, scratch, cut);
+        if (count < 0) {
+            ++batch->context->ddi8_ps_dropped;
+            return;
+        }
+        for (fan = 1; fan + 1 < count; ++fan) {
+            out = v9x_d3d_ps_vertices +
+                  batch->triangles * 3ul * V9X_R3D_SHADER_FLOATS;
+            for (index = 0ul; index < V9X_R3D_SHADER_FLOATS; ++index) {
+                out[index] = cut[index];
+                out[V9X_R3D_SHADER_FLOATS + index] =
+                    cut[(DWORD)fan * V9X_R3D_SHADER_FLOATS + index];
+                out[2ul * V9X_R3D_SHADER_FLOATS + index] =
+                    cut[(DWORD)(fan + 1) * V9X_R3D_SHADER_FLOATS + index];
+            }
+            if (++batch->triangles == V9X_D3D_PS_TRIANGLES) {
+                v9x_d3d_ps_flush();
+            }
+        }
+        return;
+    }
+    if (++batch->triangles == V9X_D3D_PS_TRIANGLES) {
+        v9x_d3d_ps_flush();
+    }
+}
+
 static void v9x_d3d_ps_triangle(void *opaque, const v9x_u8 *a,
                                 const v9x_u8 *b, const v9x_u8 *c)
 {
     V9X_D3D_PS_BATCH *batch = (V9X_D3D_PS_BATCH *)opaque;
     float *out = v9x_d3d_ps_vertices +
                  batch->triangles * 3ul * V9X_R3D_SHADER_FLOATS;
-    const V9X_D3D_FOG_TABLE *table = &batch->context->fog_table;
-    float *vertex;
     DWORD index;
 
     v9x_d3d_ps_wide_vertex(batch->layout, batch->context->ddi8_ps_stage, a,
@@ -7719,69 +7790,107 @@ static void v9x_d3d_ps_triangle(void *opaque, const v9x_u8 *a,
                            out + V9X_R3D_SHADER_FLOATS);
     v9x_d3d_ps_wide_vertex(batch->layout, batch->context->ddi8_ps_stage, c,
                            out + 2ul * V9X_R3D_SHADER_FLOATS);
-    if (batch->table_fog) {
-        for (index = 0ul; index < 3ul; ++index) {
-            vertex = out + index * V9X_R3D_SHADER_FLOATS;
-            vertex[V9X_D3D_PS_WIDE_FOG] =
-                (float)v9x_d3d_fog_table_factor(
-                    table, v9x_d3d_fog_table_depth(
-                               table, vertex[V9X_D3D_PS_WIDE_SZ],
-                               vertex[V9X_D3D_PS_WIDE_RHW])) / 255.0f;
-        }
+    for (index = 0ul; index < 3ul; ++index) {
+        v9x_d3d_ps_fog(batch, out + index * V9X_R3D_SHADER_FLOATS);
     }
-    /* Cut to a viewport smaller than the target, as the list builder cuts
-     * a fixed-function draw (v9x_d3d_viewport_rect); the fan's triangles
-     * take the batch's next places. */
-    {
-        static float tri[3u * V9X_R3D_SHADER_FLOATS];
-        static float cut[V9X_R3D_CLIP_MAX_VERTICES * V9X_R3D_SHADER_FLOATS];
-        static float scratch[2u * V9X_R3D_CLIP_MAX_VERTICES *
-                             V9X_R3D_SHADER_FLOATS];
-        V9X_R3D_RECT viewport;
-        const V9X_R3D_RECT *rect =
-            v9x_d3d_viewport_rect(batch->context, &viewport);
-        int inside = 1;
-        int count;
-        int fan;
+    v9x_d3d_ps_add(batch, out);
+}
 
-        if (rect != 0) {
-            for (index = 0ul; index < 3ul && inside; ++index) {
-                vertex = out + index * V9X_R3D_SHADER_FLOATS;
-                inside = vertex[0] >= rect->left && vertex[0] <= rect->right &&
-                         vertex[1] >= rect->top && vertex[1] <= rect->bottom;
+/*
+ * Points and lines under a pixel shader, as the fixed-function path draws
+ * them (v9x_d3d_dp2_line, v9x_d3d_dp2_point): one-pixel quads from
+ * v9x_dp2_line_quad and v9x_dp2_point_quad, each corner the wide vertex
+ * of the end it was copied from (A A B A B B for a line) with the quad's
+ * position, and a triangle the context's cull mode would remove turned
+ * round. They were not drawn at all until 2026-12-03 (no sink; counted
+ * undrawn; V9XD32 T19 Lines). ends holds count wide vertices, corner
+ * which end each of a quad's six corners takes.
+ */
+static void v9x_d3d_ps_quad(V9X_D3D_PS_BATCH *batch, const float *ends,
+                            const V9X_R3D_VERTEX *quad, v9x_u32 triangles,
+                            const v9x_u8 *corner)
+{
+    v9x_u32 t;
+    DWORD c;
+    DWORD index;
+
+    for (t = 0ul; t < triangles; ++t) {
+        const V9X_R3D_VERTEX *tri = quad + t * 3ul;
+        float *out = v9x_d3d_ps_vertices +
+                     batch->triangles * 3ul * V9X_R3D_SHADER_FLOATS;
+        int turned = v9x_d3d_triangle_culled(
+            batch->context, (const V9X_D3DTLVERTEX *)tri);
+
+        for (c = 0ul; c < 3ul; ++c) {
+            /* Corners 1 and 2 swap for a turned triangle; the first, the
+             * one flat shading reads, stays. */
+            DWORD from = turned && c != 0ul ? 3ul - c : c;
+            const float *end = ends + (DWORD)corner[t * 3ul + from] *
+                                          V9X_R3D_SHADER_FLOATS;
+            float *vertex = out + c * V9X_R3D_SHADER_FLOATS;
+
+            for (index = 0ul; index < V9X_R3D_SHADER_FLOATS; ++index) {
+                vertex[index] = end[index];
             }
+            vertex[0] = tri[from].sx;
+            vertex[1] = tri[from].sy;
         }
-        if (!inside) {
-            for (index = 0ul; index < 3ul * V9X_R3D_SHADER_FLOATS; ++index) {
-                tri[index] = out[index];
-            }
-            count = v9x_r3d_clip_wide_rect(
-                tri, batch->ops->limits->coordinate_limit, rect, scratch,
-                cut);
-            if (count < 0) {
-                ++batch->context->ddi8_ps_dropped;
-                return;
-            }
-            for (fan = 1; fan + 1 < count; ++fan) {
-                out = v9x_d3d_ps_vertices +
-                      batch->triangles * 3ul * V9X_R3D_SHADER_FLOATS;
-                for (index = 0ul; index < V9X_R3D_SHADER_FLOATS; ++index) {
-                    out[index] = cut[index];
-                    out[V9X_R3D_SHADER_FLOATS + index] =
-                        cut[(DWORD)fan * V9X_R3D_SHADER_FLOATS + index];
-                    out[2ul * V9X_R3D_SHADER_FLOATS + index] =
-                        cut[(DWORD)(fan + 1) * V9X_R3D_SHADER_FLOATS + index];
-                }
-                if (++batch->triangles == V9X_D3D_PS_TRIANGLES) {
-                    v9x_d3d_ps_flush();
-                }
-            }
-            return;
-        }
+        v9x_d3d_ps_add(batch, out);
     }
-    if (++batch->triangles == V9X_D3D_PS_TRIANGLES) {
-        v9x_d3d_ps_flush();
+}
+
+/* A wide vertex's position as a TL vertex, for the quad builders. */
+static void v9x_d3d_ps_position(const float *wide, V9X_R3D_VERTEX *out)
+{
+    BYTE *bytes = (BYTE *)out;
+    DWORD index;
+
+    for (index = 0ul; index < sizeof(*out); ++index) {
+        bytes[index] = 0u;
     }
+    out->sx = wide[0];
+    out->sy = wide[1];
+    out->sz = wide[2];
+    out->rhw = wide[3];
+}
+
+static void v9x_d3d_ps_line(void *opaque, const v9x_u8 *a, const v9x_u8 *b)
+{
+    static float ends[2u * V9X_R3D_SHADER_FLOATS];
+    V9X_D3D_PS_BATCH *batch = (V9X_D3D_PS_BATCH *)opaque;
+    V9X_R3D_VERTEX tl[2];
+    V9X_R3D_VERTEX quad[6];
+
+    v9x_d3d_ps_wide_vertex(batch->layout, batch->context->ddi8_ps_stage, a,
+                           ends);
+    v9x_d3d_ps_wide_vertex(batch->layout, batch->context->ddi8_ps_stage, b,
+                           ends + V9X_R3D_SHADER_FLOATS);
+    v9x_d3d_ps_fog(batch, ends);
+    v9x_d3d_ps_fog(batch, ends + V9X_R3D_SHADER_FLOATS);
+    v9x_d3d_ps_position(ends, &tl[0]);
+    v9x_d3d_ps_position(ends + V9X_R3D_SHADER_FLOATS, &tl[1]);
+    v9x_d3d_ps_quad(batch, ends, quad,
+                    v9x_dp2_line_quad((const v9x_u8 *)&tl[0],
+                                      (const v9x_u8 *)&tl[1],
+                                      (v9x_u8 *)quad),
+                    v9x_d3d_dp2_line_corner);
+}
+
+static void v9x_d3d_ps_point(void *opaque, const v9x_u8 *v)
+{
+    static const v9x_u8 one[6] = { 0u, 0u, 0u, 0u, 0u, 0u };
+    static float centre[V9X_R3D_SHADER_FLOATS];
+    V9X_D3D_PS_BATCH *batch = (V9X_D3D_PS_BATCH *)opaque;
+    V9X_R3D_VERTEX tl;
+    V9X_R3D_VERTEX quad[6];
+
+    v9x_d3d_ps_wide_vertex(batch->layout, batch->context->ddi8_ps_stage, v,
+                           centre);
+    v9x_d3d_ps_fog(batch, centre);
+    v9x_d3d_ps_position(centre, &tl);
+    v9x_d3d_ps_quad(batch, centre, quad,
+                    v9x_dp2_point_quad((const v9x_u8 *)&tl, (v9x_u8 *)quad),
+                    one);
 }
 
 static void v9x_d3d_ps_list(void *opaque, const v9x_u8 *first,
@@ -7876,8 +7985,8 @@ static void v9x_d3d_ps_begin(const V9X_D3D_ENGINE_OPS *ops,
     sink->list = v9x_d3d_ps_list;
     sink->fan = v9x_d3d_ps_fan;
     sink->triangle = v9x_d3d_ps_triangle;
-    sink->point = 0;
-    sink->line = 0;
+    sink->point = v9x_d3d_ps_point;
+    sink->line = v9x_d3d_ps_line;
     sink->record = 0;
     sink->indexed_list = 0;
 }

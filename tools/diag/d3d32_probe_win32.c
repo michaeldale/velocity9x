@@ -5785,6 +5785,171 @@ static void d32_t19_fixed_states(D32_OBJECT *device,
 }
 
 /* One program drawn and judged; 1 when it passes. */
+/*
+ * T19 Lines: a line and a point drawn under a pixel shader. A program of
+ * the application's own sends its points and lines through the HAL's
+ * shader path, which drew none until 2026-12-03 (no point or line sink:
+ * counted undrawn). mov r0, v0 over a constant colour; the line from
+ * (8, 20) to (40, 20) lights row 20 from x 8 to 39, the point (50, 30)
+ * one pixel, each judged at pixels inside and beside it.
+ */
+#define D32_T19_LINE_COLOUR  0xff20c040ul
+#define D32_T19_POINT_COLOUR 0xff4080e0ul
+#define D32_D3DPT_POINTLIST  1ul
+#define D32_D3DPT_LINELIST   2ul
+
+static const DWORD d32_t19_lines_tokens[] = {
+    D32_PT_VER11,
+    D32_PT_MOV, D32_PT_TO_R(0), D32_PT_V(0),
+    D32_PT_END
+};
+
+/* One pixel of the back buffer, as X8R8G8B8. */
+static DWORD d32_t19_pixel(const BYTE *bits, DWORD pitch, DWORD format,
+                           DWORD x, DWORD y)
+{
+    if (format == D32_D3DFMT_R5G6B5) {
+        return d32_t19_widen(((const WORD *)(bits + y * pitch))[x]);
+    }
+    return ((const DWORD *)(bits + y * pitch))[x] & 0x00fffffful;
+}
+
+/* Every channel within 2 of want, as stored at this format. */
+static int d32_t19_near(DWORD got, DWORD want, DWORD format)
+{
+    DWORD shift;
+
+    if (format == D32_D3DFMT_R5G6B5) {
+        want = d32_t19_through_565(want);
+    }
+    for (shift = 0ul; shift < 24ul; shift += 8ul) {
+        long a = (long)((got >> shift) & 0xfful);
+        long b = (long)((want >> shift) & 0xfful);
+
+        if (a - b > 2l || b - a > 2l) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static DWORD d32_t19_lines(D32_OBJECT *device, DWORD format)
+{
+    static const DWORD inside[3][2] = { { 12ul, 20ul }, { 30ul, 20ul },
+                                        { 50ul, 30ul } };
+    static const DWORD outside[3][2] = { { 30ul, 22ul }, { 45ul, 20ul },
+                                         { 52ul, 30ul } };
+    D32_T19_VERTEX line[2];
+    D32_T19_VERTEX point;
+    D32_D3DLOCKED_RECT locked;
+    D32_OBJECT *back = 0;
+    const char *verdict = "draw-failed";
+    DWORD handle = 0ul;
+    DWORD k;
+    DWORD got;
+    DWORD bad = 0ul;
+    HRESULT create_hr;
+    HRESULT set_hr = (HRESULT)0x80004005ul;
+    HRESULT line_hr = (HRESULT)0x80004005ul;
+    HRESULT point_hr = (HRESULT)0x80004005ul;
+    HRESULT back_hr;
+    HRESULT lock_hr = (HRESULT)0x80004005ul;
+
+    d32_line("T19Program", "Lines");
+    d32_zero(line, sizeof(line));
+    d32_zero(&point, sizeof(point));
+    for (k = 0ul; k < 2ul; ++k) {
+        line[k].sx = k == 0ul ? 8.0f : 40.0f;
+        line[k].sy = 20.0f;
+        line[k].sz = 0.5f;
+        line[k].rhw = 1.0f;
+        line[k].diffuse = D32_T19_LINE_COLOUR;
+    }
+    point.sx = 50.0f;
+    point.sy = 30.0f;
+    point.sz = 0.5f;
+    point.rhw = 1.0f;
+    point.diffuse = D32_T19_POINT_COLOUR;
+
+    ((d32_clear7_fn)device->vtbl[D3DDEV8_CLEAR])(
+        device, 0ul, 0, D32_D3DCLEAR_TARGET, D32_T19_GUARD, 1.0f, 0ul);
+    ((d32_scene_fn)device->vtbl[D3DDEV8_BEGIN_SCENE])(device);
+    ((d32_render_state_fn)device->vtbl[D3DDEV8_SET_RENDER_STATE])(
+        device, D32_RS_FOGENABLE, 0ul);
+    create_hr = ((d32_d3d8_create_ps_fn)
+                 device->vtbl[D3DDEV8_CREATE_PIXEL_SHADER])(
+        device, d32_t19_lines_tokens, &handle);
+    if (create_hr == 0) {
+        set_hr = ((d32_d3d8_dword_fn)device->vtbl[D3DDEV8_SET_PIXEL_SHADER])(
+            device, handle);
+    }
+    if (create_hr == 0 && set_hr == 0) {
+        line_hr = ((d32_d3d8_draw_up_fn)
+                   device->vtbl[D3DDEV8_DRAW_PRIMITIVE_UP])(
+            device, D32_D3DPT_LINELIST, 1u, line,
+            (UINT)sizeof(D32_T19_VERTEX));
+        point_hr = ((d32_d3d8_draw_up_fn)
+                    device->vtbl[D3DDEV8_DRAW_PRIMITIVE_UP])(
+            device, D32_D3DPT_POINTLIST, 1u, &point,
+            (UINT)sizeof(D32_T19_VERTEX));
+    }
+    ((d32_scene_fn)device->vtbl[D3DDEV8_END_SCENE])(device);
+    back_hr = ((d32_d3d8_back_buffer_fn)device->vtbl[D3DDEV8_GET_BACK_BUFFER])(
+        device, 0u, D32_D3DBACKBUFFER_TYPE_MONO, &back);
+    d32_zero(&locked, sizeof(locked));
+    if (back_hr == 0 && back != 0) {
+        lock_hr = ((d32_d3d8_surf_lock_fn)back->vtbl[D3DSURF8_LOCK_RECT])(
+            back, &locked, 0, D32_D3DLOCK_READONLY);
+    }
+    d32_hx("T19LinesCreateHr", (DWORD)create_hr);
+    d32_hx("T19LinesLineHr", (DWORD)line_hr);
+    d32_hx("T19LinesPointHr", (DWORD)point_hr);
+    if (line_hr == 0 && point_hr == 0 && lock_hr == 0 &&
+        locked.pBits != 0) {
+        for (k = 0ul; k < 3ul; ++k) {
+            got = d32_t19_pixel((const BYTE *)locked.pBits,
+                                (DWORD)locked.Pitch, format, inside[k][0],
+                                inside[k][1]);
+            if (!d32_t19_near(got, k < 2ul ? D32_T19_LINE_COLOUR
+                                           : D32_T19_POINT_COLOUR,
+                              format)) {
+                ++bad;
+                if (bad == 1ul) {
+                    d32_hx("T19LinesFirstBad", (inside[k][0] << 16) |
+                                               inside[k][1]);
+                    d32_hx("T19LinesFirstGot", got);
+                }
+            }
+            got = d32_t19_pixel((const BYTE *)locked.pBits,
+                                (DWORD)locked.Pitch, format, outside[k][0],
+                                outside[k][1]);
+            if (!d32_t19_near(got, D32_T19_GUARD, format)) {
+                ++bad;
+                if (bad == 1ul) {
+                    d32_hx("T19LinesFirstBad", (outside[k][0] << 16) |
+                                               outside[k][1]);
+                    d32_hx("T19LinesFirstGot", got);
+                }
+            }
+        }
+        verdict = bad == 0ul ? "pass" : "mismatch";
+    }
+    if (lock_hr == 0) {
+        ((d32_d3d8_surf_unlock_fn)back->vtbl[D3DSURF8_UNLOCK_RECT])(back);
+    }
+    if (back != 0) {
+        ((d32_release_fn)back->vtbl[COM_RELEASE])(back);
+    }
+    if (create_hr == 0) {
+        ((d32_d3d8_dword_fn)device->vtbl[D3DDEV8_SET_PIXEL_SHADER])(device,
+                                                                   0ul);
+        ((d32_d3d8_dword_fn)device->vtbl[D3DDEV8_DELETE_PIXEL_SHADER])(
+            device, handle);
+    }
+    d32_line("T19LinesVerdict", verdict);
+    return lstrcmpA(verdict, "pass") == 0 ? 1ul : 0ul;
+}
+
 static DWORD d32_t19_program(D32_OBJECT *device, DWORD program,
                              const V9X_PS11_ENV *env, DWORD format)
 {
@@ -6290,6 +6455,9 @@ static DWORD d32_ps11(void)
             reason == 0) {
             reason = d32_t19_programs[program].name;
         }
+    }
+    if (d32_t19_lines(device, mode.Format) == 0ul && reason == 0) {
+        reason = "Lines";
     }
     /* Again once every texture has been drawn, so is resident. */
     d32_hx("T19AvailableTextureMemAfter",

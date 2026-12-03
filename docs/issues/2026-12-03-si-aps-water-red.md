@@ -189,9 +189,15 @@ lines uncovered):
   triangle run as the draw's triangles, which `v9x_d3d_records_batch`
   draws through the list builder or the two-unit path: they are cut
   with the rest. Not measured.
-- **Points and lines under a pixel shader** are not drawn at all (the
-  shader sink has no point or line callback; counted as undrawn). That
-  gap predates this fix and is not the viewport's.
+- **Points and lines under a pixel shader** were not drawn at all (the
+  shader sink had no point or line callback; counted as undrawn), a gap
+  older than this fix. Drawn since 2026-12-03 as the fixed-function path
+  draws them: one-pixel quads, each corner its end's wide vertex, cut to
+  the viewport with the rest. V9XD32 T19 gains Lines (a line and a point
+  under `mov r0, v0`, read back inside and beside each): it failed on
+  main's HAL and passes with the change on the R7 250 (SI, boot 333) and
+  the GMA 950 netbook (Gen3, boot 388), the rest of V9XD32 passing on
+  both.
 - **The DirectX 5 entry points** (RenderPrimitive, DrawOnePrimitive,
   DrawPrimitives) are given no viewport: nothing reaches the driver to
   cut to, and the DX5 interface leaves clipping to the runtime. Nothing
