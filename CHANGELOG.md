@@ -6,6 +6,13 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.3.0 - not yet released
 
+- **`intel-gma` package: more video memory on the GMA 3100 (G33/G31)
+  and GMA 3150 (Pineview).** These chips get the 32 MiB texture pool in
+  system memory that the GMA 950, GMA 900 and GMA X3100 already have.
+  On a G31 at 1280x1024x32, Direct3D's texture memory went from 2 MiB
+  to 34 MiB. Not run on a Pineview
+  ([record](docs/decisions/2026-12-03-g31-texture-pool.md)).
+
 - **OpenGL: glCopyTexImage2D and glCopyTexSubImage2D.** Both were
   missing: a program calling them got an OpenGL error and nothing
   copied. Minecraft 1.0 does it every frame at its title screen and

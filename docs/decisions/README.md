@@ -316,6 +316,7 @@ A decision record is a dated finding or choice, with the evidence that produced 
 - [2026-12-03 HD 5450 clocks read through its VBIOS's Get tables (eg_clock_read.c, boot 318): engine 699.99 and memory 799.87 MHz, the FirmwareInfo defaults 700/800; the BIOS does not leave this Evergreen low, so clocks are a weaker explanation for issue 36's HD 7570 score](2026-12-03-hd5450-clocks-at-vbios-default.md)
 - [2026-12-03 Carrizo (M-XP7053) audited, then moved from the pre-1.2.0 dev build 9bf66a9d to main's ati set (e7eaab0e): boot 190, V9XD32 at 32 and 16 bpp, V9XGLP, V9XGLIDP, V9XR3DP, V9XWPRS and V9XFBCMP all pass; windowed presents 0.89 / 0.29 ms](2026-12-03-carrizo-probes-on-main-e7eaab0e.md)
 - [2026-12-03 HD 5450 on the ati PAT fallback (boots 318-320, NOWC.TXT A/B): FbWrite 74.9 to 2,958.9 MB/s, GDI bitmap-to-screen 73.5 to 2,324.9; engine copies and system-memory fills unchanged](2026-12-03-hd5450-pat-write-combining-measured.md)
+- [2026-12-03 G31 GMA 3100 (M-XE3N3X) gets the Gen3 texture pool: 64 MiB mapped, 32 MiB pool, Direct3D texture memory 2 MiB to 34 MiB, every release probe passing; Pineview takes it as the same design, unmeasured](2026-12-03-g31-texture-pool.md)
 - [2026-12-03 The viewport clip (branch viewport-clip) on seven machines: GMA 950, G31, HD 4000, Carrizo, X1300, RIVA 128 and Voodoo5; no probe verdict changed against 1.2.0; the probes use full-target viewports, so this checks the changed paths for regressions, not the cut itself](2026-12-03-viewport-clip-seven-machines.md)
 
 ## Matrox

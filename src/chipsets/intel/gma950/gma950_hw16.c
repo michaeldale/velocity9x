@@ -733,11 +733,20 @@ const V9X_HW16_DEVICE v9x_gma3150_device = {
     v9x_gma3150_fill_engine,
     2u,
     0u,
-    0ul,
+    /*
+     * 64 MiB of GMADR and the texture pool, as the GMA 950's row: the
+     * same 945 design with the same 8 MiB stolen run, so the same fix
+     * (2026-12-03, measured on the G31's GMA 3100, M-XE3N3X). Not run on
+     * a Pineview.
+     */
+    0x04000000ul,
     0,
     /* Write-combined, as the GMA 950, PAT included. */
     1u,
-    v9x_i9xx_write_combine
+    v9x_i9xx_write_combine,
+    0u,
+    /* The texture pool intel_pool16.c mapped at Enable, if any. */
+    v9x_gma950_engine_pool
 };
 
 /*
@@ -759,11 +768,21 @@ const V9X_HW16_DEVICE v9x_g33_gma3100_device = {
     v9x_gma950_fill_engine,
     2u,
     0u,
-    0ul,
+    /*
+     * 64 MiB of GMADR and the texture pool, as the GMA 950's row: its
+     * BIOS steals 8 MiB (GGC 0130h) and reports 8,323,072 bytes, of which
+     * a 1280x1024x32 screen takes 5 MiB, so Direct3D had about 2 MiB for
+     * textures (M-XE3N3X, 2026-12-03). The pool's 32 MiB sits above the
+     * stolen run and the CPU writes it through the aperture.
+     */
+    0x04000000ul,
     0,
     /* Write-combined, as the GMA 950, PAT included. */
     1u,
-    v9x_i9xx_write_combine
+    v9x_i9xx_write_combine,
+    0u,
+    /* The texture pool intel_pool16.c mapped at Enable, if any. */
+    v9x_gma950_engine_pool
 };
 
 /*

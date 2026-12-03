@@ -717,6 +717,8 @@ IFDEF V9X_INTEL_MMIO_FINGERPRINT
 V9X_I9XX_POOL_DEVICE   equ 27ae8086h     ; the gate: MICHAEL-NETBOOK's 945GSE
 V9X_I9XX_POOL_DEVICE_GM965 equ 2a028086h ; and every GM965
 V9X_I9XX_POOL_DEVICE_GMA900 equ 25928086h ; and the 915GM, GTT in BAR3
+V9X_I9XX_POOL_DEVICE_G33 equ 29c28086h   ; and the G33/G31, GTT in BAR3
+V9X_I9XX_POOL_DEVICE_PNV equ 0a0118086h  ; and Pineview, GTT in BAR3
 ; Haswell, gated to the i5-4570 (Dell subsystem 1028:05A4) by decision 3 of
 ; docs\plans\intel-haswell-system-memory-textures.md. Its GTT is
 ; V9xHswGttLinear, mapped by HSW_ENGINE_OPEN; its pool entries are junk
@@ -5702,8 +5704,13 @@ V9xMini_I9xx_Pool_Alloc_Not_Hsw:
     ; pool-decisions.md; measured on TOMMOHP, opened to the design by
     ; Michael's decision). The same PTE serves both: every frame Windows
     ; 98 hands out is below 4 GiB, so Gen4's address bits 35:32 are zero.
-    ; The 915GM's GMA 900 is the 945's design, GTT in BAR3 as there.
+    ; The 915GM's GMA 900 is the 945's design, GTT in BAR3 as there, and
+    ; so are the G33/G31's GMA 3100 and Pineview's GMA 3150 (2026-12-03).
     cmp     eax, V9X_I9XX_POOL_DEVICE_GMA900
+    je      short V9xMini_I9xx_Pool_Alloc_Bar3
+    cmp     eax, V9X_I9XX_POOL_DEVICE_G33
+    je      short V9xMini_I9xx_Pool_Alloc_Bar3
+    cmp     eax, V9X_I9XX_POOL_DEVICE_PNV
     je      short V9xMini_I9xx_Pool_Alloc_Bar3
     cmp     eax, V9X_I9XX_POOL_DEVICE
     jne     short V9xMini_I9xx_Pool_Alloc_Gm965

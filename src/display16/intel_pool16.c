@@ -40,6 +40,10 @@
 /* And the 915GM's GMA 900, the 945's design with its GTT in BAR3 too
  * (docs\decisions\2026-11-26-gma900-m8z30st-release-probes.md). */
 #define V9X_POOL_DEVICE_GMA900 0x2592u
+/* The G33/G31's GMA 3100 and Pineview's GMA 3150: the 945 design, GTT in
+ * BAR3, 8 MiB stolen (2026-12-03; the G31 measured on M-XE3N3X). */
+#define V9X_POOL_DEVICE_G33   0x29C2u
+#define V9X_POOL_DEVICE_PNV   0xA011u
 /* And the HD 4600, gated to the i5-4570 by the mini-VDD's subsystem check
  * (docs\plans\intel-haswell-system-memory-textures.md, decision 3). */
 #define V9X_POOL_DEVICE_HSW   0x0412u
@@ -196,6 +200,8 @@ void V9X_LEAF_FAR v9x_intel_pool_setup(unsigned short device_id)
 
     if (device_id != V9X_POOL_DEVICE && device_id != V9X_POOL_DEVICE_GM965 &&
         device_id != V9X_POOL_DEVICE_GMA900 &&
+        device_id != V9X_POOL_DEVICE_G33 &&
+        device_id != V9X_POOL_DEVICE_PNV &&
         device_id != V9X_POOL_DEVICE_HSW) {
         v9x_pool_result("not-gated-device", 0ul);
         return;
