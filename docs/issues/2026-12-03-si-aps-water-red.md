@@ -180,8 +180,23 @@ path and none changed.
   of the engine's bound; the pixel-shader path cuts each wide triangle
   before it joins the batch.
 
-Not covered: the DirectX 5 entry points (no VIEWPORTINFO there), points
-and lines (not cut to the viewport), and the T&L device's own draws.
+What else reaches the cut, checked by reading the code (2026-12-03, a
+correction to this list as first written, which called points and
+lines uncovered):
+
+- **Points and lines** in DrawPrimitives2 are one-pixel quads
+  (`v9x_dp2_point_quad`, `v9x_dp2_line_quad`) appended to the same
+  triangle run as the draw's triangles, which `v9x_d3d_records_batch`
+  draws through the list builder or the two-unit path: they are cut
+  with the rest. Not measured.
+- **Points and lines under a pixel shader** are not drawn at all (the
+  shader sink has no point or line callback; counted as undrawn). That
+  gap predates this fix and is not the viewport's.
+- **The DirectX 5 entry points** (RenderPrimitive, DrawOnePrimitive,
+  DrawPrimitives) are given no viewport: nothing reaches the driver to
+  cut to, and the DX5 interface leaves clipping to the runtime. Nothing
+  changed there.
+- **The T&L device** is not offered (`V9X_D3D_TNL_DEVICE_OFFERED` 0).
 
 ### Measured (R7 250 in the i5-4570, boot 330)
 
