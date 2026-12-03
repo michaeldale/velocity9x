@@ -1,7 +1,9 @@
 # Evergreen and Northern Islands discrete cards: measure the clocks the BIOS leaves, then set them from the VBIOS
 
-Date: 2026-11-29. Status: **one card measured (2026-12-03): the HD 5450
-runs at its VBIOS defaults; the Turks not yet read.** Prompted by the
+Date: 2026-11-29. Status: **two cards read (2026-12-03): the HD 5450 runs
+at its VBIOS defaults (700/800 MHz); the Turks HD 7570 runs at its
+VBIOS boot state, 100/150 MHz, so it is left low. Step 4 waits for its
+VBIOS.** Prompted by the
 HD 7570 (Turks) first run on issue 36: 3DMark 99 Max 4165, which the
 owner called low, with `ClockStatus=unavailable`
 ([record](../decisions/2026-11-28-turks-hd7570-from-a-survey.md)).
@@ -55,9 +57,16 @@ at engine validation of every discrete Evergreen row and writes
 HD 5450 (Cedar): 699.99 / 799.87 MHz against defaults of 700 / 800
 ([record](../decisions/2026-12-03-hd5450-clocks-at-vbios-default.md)).
 That card is not left low. The registers and the PowerPlay table were
-not read, so whether a level above the default exists is open. The
-Turks (issue 36) has not run this code; its owner's test build is
-1.2.0-based and predates it.
+not read, so whether a level above the default exists is open.
+
+**The Turks is left low (2026-12-03).** Issue 36's HD 7570 (`1002:675D`,
+`Device=26461`) ran the clock read in test build ebc0cbdd (1.2.0 +
+packed pixels + this read): `Sclk10kHz=9999 Mclk10kHz=15000`, defaults
+`10000`/`15000`, no table writes or bad offsets. 100 MHz engine and
+150 MHz memory, the VBIOS's boot state, where the card normally runs
+near 650 MHz; its 3DMark 99 4153 and 3DMark 2000 2313 were taken so.
+Asked of the owner: `V9XTRACE -vbios` (`V9XVBIOS.BIN`, not for the
+tree) for step 4, the PowerPlay table.
 
 ## Steps
 
