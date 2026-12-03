@@ -174,6 +174,34 @@ Both are Intel CPUs with a UC MTRR over the BAR. The W9000's BIOS types
 its BAR write-through (pair 4 type 4), not UC; whether that, its CPU, or
 something else is the difference is not known.
 
+### What the W9000 does differently (records only, 2026-12-03)
+
+lss4's three 1.1.0 records side by side:
+
+| | W4100 | W7000 | W9000 |
+|---|---|---|---|
+| MTRR default type | UC | UC | **WB** (def 0C06h) |
+| Over the BAR | nothing | UC pairs (5, 6) | pair 0 UC 2-4 GiB **and** pair 4 WT at E0000000, 256 MiB |
+| MTRR plan | ok, s=6 | refused, r=11 | refused, **r=7** (default not UC) |
+| vbe 1.1.0 PAT | - | ok, 16 MiB | ok, 16 MiB |
+
+`v9x_pat_plan_wc` accepts r=7 as it does 11, and under vbe the W9000
+already ran the same route, the same cover verb and the same IA32_PAT
+result (`hi=00070101`), on 16 MiB, and booted. Overlapping UC and WT
+pairs are UC, and a PAT WC page is WC over either (SDM vol. 3 table
+11-7), so the memory types do not explain it on paper. What is new on
+that machine under ati is the size, 128 MiB (32,768 pages, 32 page
+tables), and everything else 1.3.0 changed. Of 1.3.0's other changes,
+the only code that runs on the SI rows and not on the HD 5450 is this
+fallback: the HDMI-audio hook returns at its row check, the vbe16 far
+entries are called only from `enable16.c`, which sees the same
+declarations, and the SI ring and register windows are separate
+mappings (`V9xMiniViMap`), not inside the typed 128 MiB.
+
+lss4's `NOWC.TXT` run separates the fallback from the rest. If it
+boots, the next question is 16 MiB against 128 MiB on that machine; a
+build typing only the first 16 MiB answers it.
+
 ## Done when
 
 - The reporter's HD 5770 boots with `PatWrite=ok pages=00008000` and an
