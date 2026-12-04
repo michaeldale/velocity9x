@@ -168,4 +168,15 @@ v9x_u32 v9x_d3d_hsw_two_unit_stages(v9x_u32 color0, v9x_u32 alpha0,
 int v9x_d3d_hsw_modulate2x_stage(v9x_u32 texop, int has_alpha,
                                  v9x_u8 *stage0);
 
+/*
+ * 1 when a draw is refused for its colour key: D3DRENDERSTATE_
+ * COLORKEYENABLE is on and a bound texture carries a source colour key
+ * (keyed0, keyed1). The engine has no key test. Keying on with no keyed
+ * texture changes nothing, as on every other engine: Flight Simulator 98
+ * turns it on for its whole scene, and every textured draw was refused
+ * (docs\issues\2026-12-04-fs98-d3d-black-sky-untextured.md).
+ */
+int v9x_d3d_hsw_key_refused(v9x_u32 color_key_enable, int keyed0,
+                            int keyed1);
+
 #endif

@@ -48,3 +48,21 @@ with vsync off, fill-rate test alone, with the engine's state captured
 before the freeze if possible. Search older records for the Haswell
 3DMark 99 runs (2026-10-17) and what changed in the Gen7 path around
 0.57.
+
+## A lead from the changelog (desk study, 2026-12-04)
+
+0.57.0 (2026-11-19), the release the owner names, changed exactly the
+path a vsync-off run takes on the HD 4600 and HD 4000:
+
+- vsync off now flips into a copy target: the plane scans a
+  screen-sized block, and each flipped frame is copied into it by the
+  blitter, taken only while a game flips unsynced
+  ([record](../decisions/2026-11-19-haswell-vsync-off-async-flips.md));
+- an unsynced flip is held until the chip reports it taken.
+
+Both are on the path that always freezes here (vsync off), and the
+fill-rate test flips faster than anything else in 3DMark 99. The fault
+capture is a render-engine timeout, so the next question is how the
+render engine and the blitter order their work on the same buffers in
+that path (a render waiting on a blit that never completes, or the
+reverse). Not tested; the owner has been asked to allow a freeze test.

@@ -554,6 +554,18 @@ static int v9x_d3d_g4_test_rejects_zero(v9x_u32 function, v9x_u8 ref)
  * MODULATE_TEXALPHA do; ADD and DECAL keep the diffuse alpha and are
  * refused. A texture with no source key draws unkeyed, as Direct3D does.
  */
+/* Whether a bound texture carries a source colour key. */
+static int v9x_d3d_g4_texture_keyed(const V9X_R3D_TEXTURE *texture)
+{
+    const V9X_DD_SURFACE_LCL *surface =
+        (const V9X_DD_SURFACE_LCL *)texture->object;
+
+    if (surface == 0) {
+        return 0;
+    }
+    return (surface->dwFlags & V9X_DDRAWISURF_HASCKEYSRCBLT) != 0ul;
+}
+
 static DWORD v9x_d3d_g4_color_key(const V9X_DD_SURFACE_LCL *surface,
                                   V9X_D3D_G4_STATE *state, int *keyed)
 {
@@ -712,8 +724,13 @@ static DWORD v9x_d3d_g4_map(const V9X_R3D_DRAW *draw, V9X_D3D_G4_STATE *state)
     if (draw->texcoords1 != 0) {
         /* Two units (render interface step 4): each unit's combine is in
          * its color_op and alpha_op, `op` is not set (r3d.h). Haswell's
-         * mapping, onto this kernel's stages. */
-        if (draw->color_key_enable != 0ul) {
+         * mapping, onto this kernel's stages. A keyed texture is refused
+         * (the chroma key is set up for one unit); keying on with no keyed
+         * texture draws unkeyed, as one unit does. */
+        if (v9x_d3d_hsw_key_refused(
+                draw->color_key_enable,
+                v9x_d3d_g4_texture_keyed(&draw->texture),
+                v9x_d3d_g4_texture_keyed(&draw->texture1))) {
             return V9X_D3D_G4_REFUSE_KEY;
         }
         reason = v9x_d3d_g4_texture_unit(&draw->texture, &state->texture,

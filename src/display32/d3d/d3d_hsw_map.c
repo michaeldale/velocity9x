@@ -369,3 +369,9 @@ int v9x_d3d_hsw_bc_format(v9x_u32 flags, v9x_u32 fourcc, v9x_u16 *format,
     *block_bytes = bytes;
     return 1;
 }
+
+int v9x_d3d_hsw_key_refused(v9x_u32 color_key_enable, int keyed0,
+                            int keyed1)
+{
+    return color_key_enable != 0ul && (keyed0 || keyed1);
+}

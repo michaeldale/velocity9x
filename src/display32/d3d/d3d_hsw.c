@@ -1157,6 +1157,19 @@ static const V9X_D3D_HSW_CUBE *v9x_d3d_hsw_cube_at(DWORD offset)
  * placed is its side square with its levels, every coordinate clamped
  * (TEXCOORDMODE_CLAMP, as V9XHSWMM /ps11:1 and :3 sampled it): Direct3D's
  * address modes do not apply to cubes. */
+/* Whether a bound texture carries a source colour key; DirectDraw keeps it
+ * on the chain's top level, as d3d_eg.c reads it. */
+static int v9x_d3d_hsw_texture_keyed(const V9X_R3D_TEXTURE *texture)
+{
+    const V9X_DD_SURFACE_LCL *surface =
+        (const V9X_DD_SURFACE_LCL *)texture->object;
+
+    if (surface == 0) {
+        return 0;
+    }
+    return (surface->dwFlags & V9X_DDRAWISURF_HASCKEYSRCBLT) != 0ul;
+}
+
 static DWORD v9x_d3d_hsw_texture_unit(const V9X_R3D_TEXTURE *texture,
                                       V9X_D3D_HSW_TEXTURE *unit,
                                       int *has_alpha)
@@ -1457,7 +1470,10 @@ static DWORD v9x_d3d_hsw_map(const V9X_R3D_DRAW *draw,
     if (draw->texcoords1 != 0) {
         /* Two units (render interface step 4): each unit's combine is in
          * its color_op and alpha_op, `op` is not set (r3d.h). */
-        if (draw->color_key_enable != 0ul) {
+        if (v9x_d3d_hsw_key_refused(draw->color_key_enable,
+                                    v9x_d3d_hsw_texture_keyed(&draw->texture),
+                                    v9x_d3d_hsw_texture_keyed(
+                                        &draw->texture1))) {
             return V9X_D3D_HSW_REFUSE_KEY;
         }
         reason = v9x_d3d_hsw_texture_unit(&draw->texture, &state->texture[0],
@@ -1493,7 +1509,9 @@ static DWORD v9x_d3d_hsw_map(const V9X_R3D_DRAW *draw,
         if (!v9x_d3d_hsw_fixed_texture(&state->texture[0])) {
             return V9X_D3D_HSW_REFUSE_TEXTURE;
         }
-        if (draw->color_key_enable != 0ul) {
+        if (v9x_d3d_hsw_key_refused(draw->color_key_enable,
+                                    v9x_d3d_hsw_texture_keyed(&draw->texture),
+                                    0)) {
             return V9X_D3D_HSW_REFUSE_KEY;
         }
         op = draw->texture.op;

@@ -495,9 +495,21 @@ static void test_texel_format(void)
     CHECK(format == 0x1234u && alpha == -1 && bytes == 7ul);
 }
 
+/* Only a keyed texture under COLORKEYENABLE refuses: FS98 turns keying on
+ * for unkeyed textures. */
+static void test_key_refused(void)
+{
+    CHECK(!v9x_d3d_hsw_key_refused(0ul, 0, 0));
+    CHECK(!v9x_d3d_hsw_key_refused(0ul, 1, 1));
+    CHECK(!v9x_d3d_hsw_key_refused(1ul, 0, 0));
+    CHECK(v9x_d3d_hsw_key_refused(1ul, 1, 0));
+    CHECK(v9x_d3d_hsw_key_refused(1ul, 0, 1));
+}
+
 unsigned int v9x_run_d3d_hsw_map_tests(void)
 {
     failures = 0u;
+    test_key_refused();
     test_texel_format();
     test_signed_format();
     test_bc_format();
