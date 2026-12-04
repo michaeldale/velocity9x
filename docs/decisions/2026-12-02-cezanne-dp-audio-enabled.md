@@ -494,3 +494,25 @@ after the Linux round trip, came from Linux. That fits a state Linux
 leaves in the sink or the GPU that a warm restart into Windows 98 keeps.
 The next run is on a boot restarted from Windows 98: the reduced recipe
 that hummed, then `linux`.
+
+### The same on a boot restarted from Windows 98 (2026-12-04, 00:31 UTC)
+
+The owner restarted Windows 98 from Windows 98 (00:28). DP_SEC_CNTL
+read 0 first
+([V9XRNAE-1204c-state.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNAE-1204c-state.INI)).
+`V9XRNAE on 3 nosplit nospeaker dto600`, the recipe that hummed on 2
+Dec ([V9XRNAE-1204c-on.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNAE-1204c-on.INI)),
+then `TONELNX.BAT` at 00:31:52: converters as WDMHDA set them, the DMA
+running, then `linux` about 6 s in, every verb read back
+([V9XRNHV-1204c-linux.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNHV-1204c-linux.INI),
+[V9XRNHD-1204c-tone.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNHD-1204c-tone.INI)).
+
+Owner, 00:32-00:35: "I hear a peep and a crack at the end"; "a short
+peep at the start. The peep was a short high tone"; silence between the
+peep and the crack. Not the 440 Hz tone, and not the 5 s hum of 2 Dec;
+nothing heard when the converters changed. So the Windows-restarted
+boot does give sound where the Linux-restarted one gave none (a sound
+at start and stop), but the converters as Linux leaves them do not
+bring the stream's content through. Whether the peep instead of the hum
+comes from this boot or from the `linux` change cannot be told from one
+run.
