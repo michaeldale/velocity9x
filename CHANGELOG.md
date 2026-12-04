@@ -16,6 +16,23 @@ build identifier so exact guest-tested binaries remain traceable.
   change, not run on them yet
   ([record](docs/decisions/2026-12-04-r7-250-cp-window-uncached.md)).
 
+- **`ati` package: HDMI audio on the HD 5450, HD 5570 and HD 5770.**
+  These cards' BIOS drives the HDMI port as DVI and leaves the audio
+  clock unset, so an HD Audio driver such as WDMHDA played into
+  nothing. After every mode change the display driver now switches the
+  port to HDMI, sets the audio clock and turns on the audio packets, as
+  Linux does, but only when the monitor's EDID says HDMI with audio;
+  DVI monitors are left alone. When the BIOS does not return the EDID's
+  extension block, the driver reads it over the card's own DDC lines,
+  and for an output timing it does not list it works the audio clock
+  out from the pixel PLL. Measured on an HD 5450 with WDMHDA 26D into an
+  HDMI capture: test tones at 32 to 48 kHz, WAV and MP3 files, and
+  Quake 3's game sound at 1024x768. The HD 5570 and HD 5770 share the
+  code but have not been run with it; DisplayPort audio is not done
+  ([record](docs/decisions/2026-12-02-hd5450-hdmi-audio-from-the-driver.md),
+  [formats](docs/decisions/2026-12-02-hd5450-hdmi-audio-format-round.md),
+  [audio clock](docs/decisions/2026-12-02-hd5450-pixel-pll-audio-clock.md)).
+
 - **`intel-gma` package: Direct3D back on Ironlake.** Since 1.1.0,
   which gave Ironlake its 128 MB of video memory, the 3D engine never
   started there and Direct3D was not offered: a limit in the driver's
