@@ -1,6 +1,6 @@
 # Flight Simulator 98 under Direct3D on the HD 4000: black sky, untextured buildings
 
-Date: 2026-12-04. Status: **fixed on branch `hsw-color-key`, measured
+Date: 2026-12-04. Status: **fixed, merged to main 76221665 (branch `hsw-color-key`), measured
 on the reporter's HD 4000 (FS98 drawing through the driver, nothing
 refused); the owner's own look at the monitor owed.**
 
