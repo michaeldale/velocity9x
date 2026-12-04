@@ -23,6 +23,7 @@
 #include "ddhal_internal.h"
 #include "velocity9x/intel_hsw.h"
 #include "velocity9x/intel_hsw_3d.h"
+#include "velocity9x/intel_hsw_pipe.h"
 
 /* Status reads at about a microsecond; long enough for a full-screen 32 bpp
  * fill, short enough to tell stuck from slow. */
@@ -133,6 +134,194 @@ static int v9x_hsw_idle_now(void)
     return status[0] == status[1] && v9x_hsw_render_idle_now();
 }
 
+/*
+ * The hang record (docs\issues\2026-12-04-ivb-3dmark99-fill-rate-hang.md).
+ * 3DMark 99's fill-rate test freezes the HD 4000 whole, and a timeout's
+ * dump named one ring head and nothing about why. At the first timeout this
+ * appends what i915's error capture reads on Gen7: each ring's HEAD, TAIL,
+ * START, CTL and ACTHD, the render ring's IPEIR, IPEHR, INSTDONE, BBADDR,
+ * EIR and MI_MODE, the blitter's IPEHR, INSTDONE and EIR, ERROR_GEN6 and
+ * each ring's fault register (Vol 2c offsets; the fault and error offsets
+ * are i915's, RING_FAULT_REG at 4094h + 100h x engine id, blitter id 2).
+ * ACTHD is read again after a fixed spin, to tell a stuck engine from a
+ * slow one, and when it lies in the reserve the batch words around it are
+ * copied, so the command it stopped at can be decoded offline. Reads only.
+ */
+#define V9X_HSW_RCS_IPEIR       0x00002064ul
+#define V9X_HSW_RCS_IPEHR       0x00002068ul
+#define V9X_HSW_RCS_INSTDONE    0x0000206cul
+#define V9X_HSW_RCS_ACTHD       0x00002074ul
+#define V9X_HSW_RCS_MI_MODE     0x0000209cul
+#define V9X_HSW_RCS_EIR         0x000020b0ul
+#define V9X_HSW_RCS_BBADDR      0x00002140ul
+#define V9X_HSW_BCS_IPEHR       0x00022068ul
+#define V9X_HSW_BCS_INSTDONE    0x0002206cul
+#define V9X_HSW_BCS_ACTHD       0x00022074ul
+#define V9X_HSW_BCS_EIR         0x000220b0ul
+#define V9X_HSW_ERROR_GEN6      0x000040a0ul
+#define V9X_HSW_RCS_FAULT       0x00004094ul
+#define V9X_HSW_BCS_FAULT       0x00004294ul
+/* Gen7 render-domain done registers (i915 GEN7_SC_INSTDONE, ROW_INSTDONE). */
+#define V9X_HSW_SC_INSTDONE     0x00007100ul
+#define V9X_HSW_ROW_INSTDONE    0x0000e164ul
+/* About a millisecond of status reads between the two ACTHD samples. */
+#define V9X_HSW_HANG_SPINS      0x00000400ul
+/* Batch words after ACTHD; the slot's target surface states (0h-40h) and
+ * texture surface states with binding tables (1300h-1380h). */
+#define V9X_HSW_HANG_AFTER        16ul
+#define V9X_HSW_HANG_RT_WORDS     16ul
+#define V9X_HSW_HANG_TEX_WORDS    32ul
+/* Words a file write carries. */
+#define V9X_HSW_HANG_GROUP        8ul
+#define V9X_HSW_HANG_KEYS         40ul
+
+static V9X_TRACE_KEY v9x_hsw_hang_keys[V9X_HSW_HANG_KEYS];
+static DWORD v9x_hsw_hang_count;
+static V9X_TRACE_KEY v9x_hsw_hang_group[V9X_HSW_HANG_GROUP];
+static struct v9x_hsw_pipe_slot v9x_hsw_hang_slot;
+
+/* Each key goes to the file as soon as it is read: the first capture of
+ * this record (boot 30, 2026-12-04) wrote the fault dump and none of the
+ * record, so the machine stopped within the record's reads or right after
+ * the stall, and only a key-by-key file says which. */
+static void v9x_hsw_hang_key(const char *name, DWORD value)
+{
+    V9X_TRACE_KEY *key;
+
+    if (v9x_hsw_hang_count >= V9X_HSW_HANG_KEYS) {
+        return;
+    }
+    key = &v9x_hsw_hang_keys[v9x_hsw_hang_count++];
+    key->name = name;
+    key->index = 0ul;
+    key->indexed = 0;
+    key->value = value;
+    v9x_trace_flush_keys(0, key, 1ul);
+}
+
+static void v9x_hsw_hang_reg(const char *name, DWORD offset)
+{
+    v9x_hsw_hang_key(name, v9x_hsw_read32(offset));
+}
+
+/* `words` dwords of the reserve from `offset`, keyed `name` plus the
+ * reserve offset, eight to a file write. */
+static void v9x_hsw_hang_block(const char *name, DWORD offset, DWORD words)
+{
+    DWORD index;
+    DWORD filled = 0ul;
+    V9X_TRACE_KEY *key;
+
+    if (offset >= V9X_INTEL_HSW_RESERVE_BYTES) {
+        return;
+    }
+    if (words > (V9X_INTEL_HSW_RESERVE_BYTES - offset) / 4ul) {
+        words = (V9X_INTEL_HSW_RESERVE_BYTES - offset) / 4ul;
+    }
+    for (index = 0ul; index < words; ++index) {
+        key = &v9x_hsw_hang_group[filled++];
+        key->name = name;
+        key->index = offset + index * 4ul;
+        key->indexed = 1;
+        key->value = *(volatile DWORD *)(v9x_hal->engine.ring_linear_base +
+                                        offset + index * 4ul);
+        if (filled == V9X_HSW_HANG_GROUP || index + 1ul == words) {
+            v9x_trace_flush_keys(0, v9x_hsw_hang_group, filled);
+            filled = 0ul;
+        }
+    }
+}
+
+void v9x_hsw_trace_hang(void)
+{
+    volatile DWORD *status;
+    DWORD acthd;
+    DWORD first;
+    DWORD spins;
+
+    if (v9x_hal == 0 || v9x_hal->engine.control_linear_base == 0ul ||
+        v9x_hal->engine.ring_linear_base == 0ul) {
+        return;
+    }
+    status = v9x_hsw_status();
+    v9x_hsw_hang_count = 0ul;
+
+    /* The header and a key that reads nothing, so a file that stops here
+     * says the record started. The status page before any register: it is
+     * memory, not the GPU. */
+    v9x_trace_flush_keys("Velocity9xHswHang", 0, 0ul);
+    v9x_hsw_hang_key("Started", GetTickCount());
+    v9x_hsw_hang_key("BcsDone", status[0]);
+    v9x_hsw_hang_key("BcsSent", status[1]);
+    v9x_hsw_hang_key("RcsDone", status[V9X_INTEL_HSW_STATUS_RCS_DONE]);
+    v9x_hsw_hang_key("RcsSent", status[V9X_INTEL_HSW_STATUS_RCS_SENT]);
+    v9x_hsw_hang_key("ReserveGfx", v9x_hal->engine.reserve_offset);
+
+    v9x_hsw_hang_reg("RcsHead", V9X_INTEL_HSW_RCS_HEAD);
+    v9x_hsw_hang_reg("RcsTail", V9X_INTEL_HSW_RCS_TAIL);
+    v9x_hsw_hang_reg("RcsStart", V9X_INTEL_HSW_RCS_START);
+    v9x_hsw_hang_reg("RcsCtl", V9X_INTEL_HSW_RCS_CTL);
+    acthd = v9x_hsw_read32(V9X_HSW_RCS_ACTHD);
+    v9x_hsw_hang_key("RcsActhd", acthd);
+    v9x_hsw_hang_reg("RcsIpeir", V9X_HSW_RCS_IPEIR);
+    v9x_hsw_hang_reg("RcsIpehr", V9X_HSW_RCS_IPEHR);
+    v9x_hsw_hang_reg("RcsInstdone", V9X_HSW_RCS_INSTDONE);
+    v9x_hsw_hang_reg("RcsBbaddr", V9X_HSW_RCS_BBADDR);
+    v9x_hsw_hang_reg("RcsEir", V9X_HSW_RCS_EIR);
+    v9x_hsw_hang_reg("RcsMiMode", V9X_HSW_RCS_MI_MODE);
+    v9x_hsw_hang_reg("RcsFault", V9X_HSW_RCS_FAULT);
+
+    /* A second ACTHD and the render sequence after a fixed spin: moved
+     * means slow, the same means stopped. */
+    first = acthd;
+    for (spins = 0ul; spins < V9X_HSW_HANG_SPINS; ++spins) {
+        (void)status[V9X_INTEL_HSW_STATUS_RCS_DONE];
+    }
+    v9x_hsw_hang_reg("RcsActhdLater", V9X_HSW_RCS_ACTHD);
+    v9x_hsw_hang_key("RcsDoneLater", status[V9X_INTEL_HSW_STATUS_RCS_DONE]);
+
+    /* Memory before more registers: the reserve is read through the
+     * aperture, which answered (the status page did) where the second
+     * capture stopped at the blitter's HEAD. The stuck sequence's slot:
+     * its batch up to just past ACTHD, its targets' surface states and its
+     * textures' surface states and binding tables. */
+    if (v9x_intel_hsw_pipe_slot(status[V9X_INTEL_HSW_STATUS_RCS_DONE] + 1ul,
+                                &v9x_hsw_hang_slot) == V9X_STATUS_OK) {
+        const struct v9x_hsw_pipe_slot *slot = &v9x_hsw_hang_slot;
+        DWORD batch_gfx = v9x_hal->engine.reserve_offset + slot->batch_off;
+        DWORD batch_words = V9X_HSW_PIPE_BATCH_BYTES / 4ul;
+
+        acthd = first & ~3ul;
+        if (acthd >= batch_gfx &&
+            acthd < batch_gfx + V9X_HSW_PIPE_BATCH_BYTES) {
+            batch_words = (acthd - batch_gfx) / 4ul + V9X_HSW_HANG_AFTER;
+            if (batch_words > V9X_HSW_PIPE_BATCH_BYTES / 4ul) {
+                batch_words = V9X_HSW_PIPE_BATCH_BYTES / 4ul;
+            }
+        }
+        v9x_hsw_hang_key("SlotIndex", slot->index);
+        v9x_hsw_hang_key("SlotState", slot->state_off);
+        v9x_hsw_hang_key("SlotBatch", slot->batch_off);
+        v9x_hsw_hang_block("B", slot->batch_off, batch_words);
+        v9x_hsw_hang_block("S", slot->state_off, V9X_HSW_HANG_RT_WORDS);
+        v9x_hsw_hang_block("S",
+                           slot->state_off + V9X_HSW_SHADE_TEX_SURFACE(0),
+                           V9X_HSW_HANG_TEX_WORDS);
+    }
+
+    v9x_hsw_hang_reg("ScInstdone", V9X_HSW_SC_INSTDONE);
+    v9x_hsw_hang_reg("RowInstdone", V9X_HSW_ROW_INSTDONE);
+    v9x_hsw_hang_reg("ErrorGen6", V9X_HSW_ERROR_GEN6);
+    /* The blitter last: the second capture stopped at this first read. */
+    v9x_hsw_hang_reg("BcsHead", V9X_INTEL_HSW_BCS_HEAD);
+    v9x_hsw_hang_reg("BcsTail", V9X_INTEL_HSW_BCS_TAIL);
+    v9x_hsw_hang_reg("BcsActhd", V9X_HSW_BCS_ACTHD);
+    v9x_hsw_hang_reg("BcsIpehr", V9X_HSW_BCS_IPEHR);
+    v9x_hsw_hang_reg("BcsInstdone", V9X_HSW_BCS_INSTDONE);
+    v9x_hsw_hang_reg("BcsFault", V9X_HSW_BCS_FAULT);
+    v9x_hsw_hang_key("Finished", GetTickCount());
+}
+
 /* The head a stuck wait is traced with: the render ring's when it is the
  * one still busy, so a capture names the engine that did not finish. */
 static DWORD v9x_hsw_busy_head(void)
@@ -164,6 +353,7 @@ static int v9x_hsw_wait_idle(int wait)
         }
         if (v9x_hal->engine.idle_timeouts++ == 0ul) {
             v9x_trace_flush_fault(V9X_HSW_FAULT_TAG, v9x_hsw_busy_head());
+            v9x_hsw_trace_hang();
         }
         v9x_hal->engine.flags &= ~V9X_DD_ENGINE_VALID;
         return 0;

@@ -376,6 +376,23 @@ void v9x_trace_exit(WORD id, DWORD result);
 void v9x_trace_flush_fault(DWORD code, DWORD address);
 /* Registers, stack words and EBP frames of a fault, after the dump above. */
 void v9x_trace_flush_context(const CONTEXT *context);
+/* One key of an engine's own section appended to that dump: `name`, then
+ * `index` in hex when `indexed`, then the value. */
+typedef struct v9x_trace_key {
+    const char *name;
+    DWORD index;
+    int indexed;
+    DWORD value;
+} V9X_TRACE_KEY;
+/* A [section] of keys appended after the fault dump, as
+ * v9x_trace_flush_context appends its own: fixed storage and KERNEL32 only,
+ * so an engine can record its state at the timeout that wrote the dump. A
+ * null section appends keys to the last one; null keys write the header. */
+void v9x_trace_flush_keys(const char *section, const V9X_TRACE_KEY *keys,
+                          DWORD count);
+/* Gen6-7.5 (eng_hsw.c): both rings' registers, the status sequences and
+ * the batch words at the render engine's ACTHD, after a timeout's dump. */
+void v9x_hsw_trace_hang(void);
 
 /*
  * How each program using the HAL ends, in ddhal_watch.c (V9X_WATCH in

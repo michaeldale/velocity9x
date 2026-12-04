@@ -87,6 +87,8 @@ function Get-V9xHostSourceNames {
         'src\chipsets\intel\hsw_ps11.c',
         # Haswell pipelined render submission: slots, sequences, signatures.
         'src\chipsets\intel\hsw_pipe.c',
+        # Gen7 and Gen7.5 render workarounds: i915's lists, no I/O.
+        'src\chipsets\intel\hsw_wa.c',
         # Haswell primary-plane scanout arithmetic (Phase F3).
         'src\chipsets\intel\hsw_display.c',
         # Gen4 (GM965) 3D state and command builders, EU encoder and kernels.

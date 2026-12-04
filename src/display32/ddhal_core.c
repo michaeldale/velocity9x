@@ -405,6 +405,44 @@ static void v9x_fault_key(HANDLE file, const char *key, DWORD index,
     v9x_file_text(file, line);
 }
 
+void v9x_trace_flush_keys(const char *section, const V9X_TRACE_KEY *keys,
+                          DWORD count)
+{
+    HANDLE file;
+    char line[72];
+    char *at;
+    DWORD index;
+
+    if (keys == 0 && section == 0) {
+        return;
+    }
+    file = CreateFileA(V9X_TRACE_PATH, GENERIC_WRITE,
+                       FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_ALWAYS,
+                       FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, 0);
+    if (file == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    SetFilePointer(file, 0l, 0, FILE_END);
+    /* A null section continues the last one: a caller that may not live
+     * through its next read writes one key a call. */
+    if (section != 0) {
+        at = v9x_text_append(line, "[");
+        at = v9x_text_append(at, section);
+        at = v9x_text_append(at, "]\r\n");
+        *at = '\0';
+        v9x_file_text(file, line);
+    }
+    if (keys == 0) {
+        count = 0ul;
+    }
+    for (index = 0ul; index < count; ++index) {
+        v9x_fault_key(file, keys[index].name, keys[index].index,
+                      keys[index].indexed, keys[index].value);
+    }
+    FlushFileBuffers(file);
+    CloseHandle(file);
+}
+
 void v9x_trace_flush_context(const CONTEXT *context)
 {
     HANDLE file;

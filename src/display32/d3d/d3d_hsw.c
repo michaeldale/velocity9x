@@ -50,6 +50,7 @@
 #include "velocity9x/intel_hsw_pipe.h"
 #include "velocity9x/intel_hsw_ps11.h"
 #include "velocity9x/intel_hsw_vs.h"
+#include "velocity9x/intel_hsw_wa.h"
 #include "velocity9x/intel_snb_3d.h"
 #include "velocity9x/intel_gma.h"
 #include "r3d/r3d_cull.h"
@@ -508,6 +509,7 @@ static void v9x_d3d_hsw_quarantine(void)
     if (v9x_hal->engine.idle_timeouts++ == 0ul) {
         v9x_trace_flush_fault(V9X_D3D_HSW_FAULT_TAG,
                               v9x_d3d_hsw_read32(V9X_INTEL_HSW_RCS_HEAD));
+        v9x_hsw_trace_hang();
     }
     v9x_d3d_hsw_quarantined = 1;
     v9x_hal->engine.flags &= ~V9X_DD_ENGINE_VALID;
@@ -688,6 +690,40 @@ static int v9x_d3d_hsw_submit(const struct v9x_hsw_pipe_slot *slot, int wait)
 }
 
 /*
+ * i915's Gen7 render workarounds (velocity9x\intel_hsw_wa.h), written once
+ * per ring open before the initialising batch, while the render engine has
+ * run nothing: the HD 4000 in M-P2BQPT froze in 3DMark 99's texture test
+ * with the render engine in a batch-ending flush and the GAM busy, and
+ * none of these, several named for render hangs, had ever been written.
+ * No contexts are used and forcewake is held for the session, so the
+ * values stay. Sandy Bridge's list is i915's Gen6 one and is not here.
+ */
+static void v9x_d3d_hsw_workarounds(void)
+{
+    struct v9x_intel_hsw_wa list[V9X_INTEL_HSW_WA_MAX];
+    v9x_u32 count;
+    v9x_u32 index;
+    v9x_u8 chip = V9X_INTEL_HSW_WA_HASWELL;
+    v9x_u16 gt1 = 0u;
+
+    if (v9x_d3d_hsw_on_gen6()) {
+        return;
+    }
+    if ((v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_GEN7_IVB) != 0ul) {
+        chip = V9X_INTEL_HSW_WA_IVYBRIDGE;
+        gt1 = v9x_hal->engine.pci_device == (DWORD)V9X_PCI_DEVICE_HD2500_IVB ?
+              1u : 0u;
+    }
+    count = v9x_intel_hsw_workarounds(chip, gt1, list, V9X_INTEL_HSW_WA_MAX);
+    for (index = 0ul; index < count; ++index) {
+        v9x_d3d_hsw_write32(list[index].offset,
+                            v9x_intel_hsw_wa_value(
+                                &list[index],
+                                v9x_d3d_hsw_read32(list[index].offset)));
+    }
+}
+
+/*
  * The initialising batch (Phase C), once per ring open: the reserve is
  * zeroed at open, which removes the mark. Draw batches read the
  * initialising state too - the viewports, the scissor and the default
@@ -708,6 +744,7 @@ static int v9x_d3d_hsw_initialise(void)
         V9X_INTEL_HSW_RCS_INIT_MARK) {
         return 1;
     }
+    v9x_d3d_hsw_workarounds();
     for (index = 0ul; index < V9X_HSW_PIPE_SLOTS; ++index) {
         if (v9x_intel_hsw_pipe_slot(index, &slot) != V9X_STATUS_OK) {
             return 0;

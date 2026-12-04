@@ -1,0 +1,9 @@
+05:05:26 up boot=35 3dmark=True : 3DMark - Display Window | 3DMark 99 Max Pro - Untitled | Program Manager
+05:06:24 up boot=35 3dmark=True : 3DMark - Display Window | 3DMark 99 Max Pro - Untitled | Program Manager
+05:07:22 up boot=35 3dmark=True : 3DMark - Display Window | 3DMark 99 Max Pro - Untitled | Program Manager
+05:08:20 up boot=35 3dmark=True : 3DMark - Display Window | 3DMark 99 Max Pro - Untitled | Program Manager
+05:09:21 up boot=35 3dmark=True : 3DMark - Display Window | 3DMark 99 Max Pro - Untitled | Program Manager
+05:10:19 up boot=35 3dmark=True : 3DMark 99 Max Overall Score | 3DMark 99 Max Pro - Untitled | Program Manager
+05:10:19 main window back, run over
+
+[exited with code 0]

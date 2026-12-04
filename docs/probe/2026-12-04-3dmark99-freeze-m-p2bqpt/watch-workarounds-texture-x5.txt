@@ -1,0 +1,8 @@
+04:58:54 up boot=35 3dmark=True : 3DMark - Display Window | 3DMark 99 Max Pro - Untitled | Program Manager
+04:59:51 up boot=35 3dmark=True : 3DMark - Display Window | 3DMark 99 Max Pro - Untitled | Program Manager
+05:00:46 up boot=35 3dmark=True : 3DMark - Display Window | 3DMark 99 Max Pro - Untitled | Program Manager
+05:01:42 up boot=35 3dmark=True : 3DMark - Display Window | 3DMark 99 Max Pro - Untitled | Program Manager
+05:02:39 up boot=35 3dmark=True : Result Browser - [Database:Database1] | Result Browser | 3DMark 99 Max Pro - Untitled | Program Manager
+05:02:39 main window back, run over
+
+[exited with code 0]

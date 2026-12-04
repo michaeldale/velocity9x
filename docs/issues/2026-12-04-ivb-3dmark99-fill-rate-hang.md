@@ -1,7 +1,9 @@
 # HD 4000 / HD 4600: 3DMark 99 freezes the machine at the fill-rate test
 
-Date: 2026-12-04. Status: **open; reported, one fault capture read, not
-reproduced here.**
+Date: 2026-12-04. Status: **fixed on branch `hsw-hang-record` by
+writing i915's Gen7 render workarounds; measured on the reporter's HD
+4000 with vsync off (two runs completed after four freezes in a row);
+the HD 4600 not run.**
 
 ## Seen
 
@@ -137,3 +139,112 @@ run does not separate the two. The fill-rate test is the trigger in
 both modes; what it does differently from the game tests (very few
 draws per frame, flipping as fast as the engine allows) is where to
 look next.
+
+## A hang record: the render engine stuck in a flush, the GAM busy
+
+Michael: "Do it". `eng_hsw.c` gains `v9x_hsw_trace_hang`, called at the
+first timeout of either wait (blitter `HSWB`, render `HSW3`), appending
+`[Velocity9xHswHang]` to the fault dump (`v9x_trace_flush_keys`, new in
+`ddhal_core.c`): the status page's sequences, both rings' registers
+(Vol 2c offsets; IPEHR, INSTDONE, BBADDR, EIR, the fault registers at
+i915's offsets), reads only. Deployed with run-release-checks (boots
+28-29, probes unchanged). 3DMark 99 limited to Fill Rate and Texture
+Rendering Speed, vsync off.
+
+- Boot 29 ([V9XTRACE-boot29-record1.INI](../probe/2026-12-04-3dmark99-freeze-m-p2bqpt/V9XTRACE-boot29-record1.INI)):
+  froze at once; owner: "same spot, texture rendering". `HSW3`, the
+  fault dump complete, but none of the record: it read every register
+  before writing anything.
+- Rebuilt to write each key as it is read. Boot 31
+  ([V9XTRACE-boot31-record2.INI](../probe/2026-12-04-3dmark99-freeze-m-p2bqpt/V9XTRACE-boot31-record2.INI)):
+  froze again in the texture test, `HSW3`, and the record stops after
+  `RcsFault`, before the blitter's HEAD:
+
+| Key | Value | Reading |
+| --- | --- | --- |
+| RcsDone / RcsSent | AED2 / AED4 | two batches outstanding |
+| RcsActhd | 03EB1B9C | inside the reserve's batch slots |
+| RcsIpehr | 7A000003 | executing a PIPE_CONTROL |
+| RcsInstdone | FFF7FFFF | only bit 19 not done: GAM (IGT `init_gen7_instdone`) |
+| RcsEir, RcsFault, RcsIpeir | 0 | no error, no page fault reported |
+
+So the render engine sits in a batch-ending PIPE_CONTROL (the RT flush
+with CS stall, or the post-sync write) with the memory arbiter not
+finishing, and the CPU's next read of a GPU register (the blitter's
+ring HEAD) never returned. That last part is the whole-machine freeze:
+in the boot-26 capture the record never read the blitter and was
+written complete, and the machine froze afterwards anyway (the next
+blit or flip touches the blitter). The cause is therefore a memory
+access by the render engine that does not complete; which one is not
+known.
+
+Checked and ruled out: the stolen-reserved range (1082C0h, DF900007)
+is the top megabyte of stolen memory, above the reserve and the heap
+(`ProtectedBytes=00100000`), so the heap does not reach it; Ivy Bridge
+has no system-memory texture pool (`v9x_intel_pool_setup` is the HD
+4600's only).
+
+Next build: the record reads the stuck slot's batch up to ACTHD and its
+target and texture surface states before any further register, and the
+blitter last, to name the memory the flush is waiting on.
+
+## The batch the engine stopped in (boot 33)
+
+Boot 33 froze in the texture test again ("it made it much further ...
+16MB?"); [V9XTRACE-boot33-record3.INI](../probe/2026-12-04-3dmark99-freeze-m-p2bqpt/V9XTRACE-boot33-record3.INI)
+has the whole batch and stops, again, at the first blitter register.
+
+- ACTHD `03EB1B9C` both times (boots 31 and 33): slot 1's batch at
+  reserve 11800h, offset 39Ch, the `PIPE_CONTROL` with CS stall and
+  stall-at-scoreboard after the draw's RT-flush CS-stall
+  `PIPE_CONTROL`: the engine drains the pipeline after the draw and the
+  drain never ends. INSTDONE FFF7FFFFh (GAM), SC_INSTDONE FFFFFE9Eh,
+  ROW_INSTDONE FE10FFFCh.
+- The draw: a 6-vertex triangle list. Depth buffer D16 800x600 pitch
+  1664 at 2C0000h; vertex buffer in the reserve, bounds exact; texture
+  2D B5G6R5 256x256 pitch 512 at 0136AE40h; drawing rectangle 800x600.
+  Every address inside stolen memory; nothing out of range.
+- The stuck batch is sequence 7BFB4h, about 508,000 batches into the
+  boot: not a bad command but a rare event that the texture test's
+  batch rate reaches in a minute.
+
+## Cause: none of i915's Gen7 workarounds were written
+
+Linux's i915 writes a list of render workarounds before it uses an Ivy
+Bridge or Haswell render engine, several named for render hangs
+(`WaDisableRHWOOptimizationForRenderHang:ivb`,
+`WaDisable_RenderCache_OperationalFlush:ivb,vlv,hsw`,
+`WaForceL3Serialization:ivb`, the L3 control and chicken mode,
+`WaVSThreadDispatchOverride`, `WaDisableEarlyCull`,
+`WaDisable4x2SubspanOptimization`, `WaBCSVCSTlbInvalidationMode`, DOP
+and RCZ clock gating, `WaDisableBackToBackFlipFix`). This driver wrote
+none of them.
+
+`src/chipsets/intel/hsw_wa.c` (new, pure, host-tested in
+`test_intel_hsw.c` against i915 v6.6's values) holds i915's lists:
+GRAPHICS_VER 7's common six, Ivy Bridge's eleven plus GT1's or GT2's
+one, Haswell's six. `d3d_hsw.c` writes them once per ring open before
+the initialising batch (not on Sandy Bridge, whose list is Gen6's).
+
+Deployed by run-release-checks (boot 35): every probe passes, no
+verdict changed from 1.3.0
+([summary](../probe/2026-12-04-3dmark99-freeze-m-p2bqpt/release-checks-workarounds.md)).
+Then, vsync off throughout:
+
+- Fill Rate and Texture Rendering Speed, five repeats, title screens
+  off: completed, 04:58-05:02 UTC
+  ([watch](../probe/2026-12-04-3dmark99-freeze-m-p2bqpt/watch-workarounds-texture-x5.txt)),
+  6,381 3DRasterMarks. The runs on boots 29, 31 and 33 froze within one
+  or two minutes, in that test.
+- The whole default benchmark: completed, 05:05-05:10
+  ([watch](../probe/2026-12-04-3dmark99-freeze-m-p2bqpt/watch-workarounds-full.txt)),
+  10,072 3DMarks, 45,773 CPU 3DMarks; the owner remembered "10k+" from
+  vsync-off runs before 0.57.
+
+Two completed runs after four freezes in a row is strong evidence, not
+a count: the owner has been asked to run it more. Which workaround
+matters was not separated. Not run on a Haswell (the owner's HD 4600
+has the same freeze; its list is i915's and untested here). The
+blitter-read CPU hang after a stall remains: with the stall gone it does
+not arise, but any future render hang will still freeze the machine.
+SYSTEM.INI was restored byte for byte after the runs.

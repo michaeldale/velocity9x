@@ -279,6 +279,8 @@ $sources = @(
     "src\chipsets\intel\hsw_vs.c",
     # Pipelined render submission's slots, sequences and kernel signatures.
     "src\chipsets\intel\hsw_pipe.c",
+    # i915's Gen7 render workarounds, written before the initialising batch.
+    "src\chipsets\intel\hsw_wa.c",
     # Its plane-A flips: mechanics, then the host-tested arithmetic.
     "src\display32\engines\hsw_scanout.c",
     "src\chipsets\intel\hsw_display.c",

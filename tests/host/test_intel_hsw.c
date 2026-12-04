@@ -1,6 +1,7 @@
 #include <stdio.h>
 
 #include "velocity9x/intel_hsw.h"
+#include "velocity9x/intel_hsw_wa.h"
 #include "velocity9x/i9xx_pool.h"
 
 static unsigned int failures = 0u;
@@ -513,9 +514,84 @@ static void test_rps_request(void)
     CHECK(v9x_intel_hsw_rps_request_mhz(0x08000000ul) == 400ul);
 }
 
+/* The Gen7 workaround lists against i915 v6.6's values, and the write each
+ * kind makes (docs\issues\2026-12-04-ivb-3dmark99-fill-rate-hang.md). */
+static const struct v9x_intel_hsw_wa *find_wa(const struct v9x_intel_hsw_wa *list,
+                                              v9x_u32 count, v9x_u32 offset)
+{
+    v9x_u32 index;
+
+    for (index = 0ul; index < count; ++index) {
+        if (list[index].offset == offset) {
+            return &list[index];
+        }
+    }
+    return 0;
+}
+
+static void test_workarounds(void)
+{
+    struct v9x_intel_hsw_wa list[V9X_INTEL_HSW_WA_MAX];
+    const struct v9x_intel_hsw_wa *wa;
+    v9x_u32 count;
+
+    /* Ivy Bridge GT2, the HD 4000: the render-hang entries. */
+    count = v9x_intel_hsw_workarounds(V9X_INTEL_HSW_WA_IVYBRIDGE, 0u, list,
+                                      V9X_INTEL_HSW_WA_MAX);
+    CHECK(count == 18ul);
+    wa = find_wa(list, count, 0x7010ul);   /* COMMON_SLICE_CHICKEN1 */
+    CHECK(wa != 0 && v9x_intel_hsw_wa_value(wa, 0xfffffffful) == 0x04000000ul);
+    wa = find_wa(list, count, 0x7000ul);   /* CACHE_MODE_0: RC op flush off */
+    CHECK(wa != 0 && v9x_intel_hsw_wa_value(wa, 0ul) == 0x00010000ul);
+    wa = find_wa(list, count, 0xb01cul);   /* L3CNTLREG1 */
+    CHECK(wa != 0 && v9x_intel_hsw_wa_value(wa, 0ul) == 0x3c47ff8cul);
+    wa = find_wa(list, count, 0xb030ul);
+    CHECK(wa != 0 && v9x_intel_hsw_wa_value(wa, 0ul) == 0x20000000ul);
+    wa = find_wa(list, count, 0xb034ul);   /* L3SQCREG4: bit 27 cleared */
+    CHECK(wa != 0 && v9x_intel_hsw_wa_value(wa, 0x08000001ul) == 0x00000001ul);
+    wa = find_wa(list, count, 0x20a0ul);   /* FF_THREAD_MODE: dispatch HW */
+    CHECK(wa != 0 && v9x_intel_hsw_wa_value(wa, 0x00077ffful) == 0x00000f8ful);
+    wa = find_wa(list, count, 0x7008ul);   /* GT_MODE: WIZ hashing 16x4 */
+    CHECK(wa != 0 && v9x_intel_hsw_wa_value(wa, 0ul) == 0x02800200ul);
+    wa = find_wa(list, count, 0x229cul);   /* RING_MODE_GEN7 */
+    CHECK(wa != 0 && v9x_intel_hsw_wa_value(wa, 0ul) == 0x28002800ul);
+    wa = find_wa(list, count, 0x900cul);   /* SNPCR: medium */
+    CHECK(wa != 0 && v9x_intel_hsw_wa_value(wa, 0x00600010ul) == 0x00200010ul);
+    CHECK(find_wa(list, count, 0xf4f4ul) != 0);   /* GT2's second DOP */
+    CHECK(find_wa(list, count, 0xe100ul) == 0);   /* GT1's only */
+    CHECK(find_wa(list, count, 0xb038ul) == 0);   /* Haswell's only */
+
+    /* Ivy Bridge GT1, the HD 2500. */
+    count = v9x_intel_hsw_workarounds(V9X_INTEL_HSW_WA_IVYBRIDGE, 1u, list,
+                                      V9X_INTEL_HSW_WA_MAX);
+    CHECK(count == 18ul);
+    CHECK(find_wa(list, count, 0xe100ul) != 0);
+    CHECK(find_wa(list, count, 0xf4f4ul) == 0);
+
+    /* Haswell, the HD 4600: the common six and its own. */
+    count = v9x_intel_hsw_workarounds(V9X_INTEL_HSW_WA_HASWELL, 0u, list,
+                                      V9X_INTEL_HSW_WA_MAX);
+    CHECK(count == 12ul);
+    wa = find_wa(list, count, 0x20a0ul);   /* VS ref count FFME cleared */
+    CHECK(wa != 0 && v9x_intel_hsw_wa_value(wa, 0x0000ffffu) == 0x00007ffful);
+    CHECK(find_wa(list, count, 0x7010ul) == 0);
+
+    /* Unknown chip, short list: nothing. */
+    CHECK(v9x_intel_hsw_workarounds(7u, 0u, list,
+                                    V9X_INTEL_HSW_WA_MAX) == 0ul);
+    CHECK(v9x_intel_hsw_workarounds(V9X_INTEL_HSW_WA_IVYBRIDGE, 0u, list,
+                                    4ul) == 0ul);
+
+    /* Read-back: masked and RMW by their bits, WRITE whole. */
+    wa = find_wa(list, count, 0x209cul);   /* MI_MODE async flip perf off */
+    CHECK(wa != 0 && v9x_intel_hsw_wa_holds(wa, 0x00004000ul) == V9X_TRUE);
+    CHECK(wa != 0 && v9x_intel_hsw_wa_holds(wa, 0x00000000ul) == V9X_FALSE);
+}
+
 unsigned int v9x_run_intel_hsw_tests(void)
 {
     failures = 0u;
+    test_workarounds();
     test_ggc();
     test_aperture();
     test_layout();
