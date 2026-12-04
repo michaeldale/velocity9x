@@ -239,6 +239,10 @@ $sources = @(
     # targets.
     "src\display32\engines\eg_clock_apply.c",
     "src\chipsets\ati\evergreen\eg_clocks.c",
+    # Turks's memory sequencer start before its memory clock is raised, and
+    # the sequencer microcode (licence in NOTICES.TXT).
+    "src\chipsets\ati\evergreen\eg_mc_seq.c",
+    "src\chipsets\ati\evergreen\eg_mc_microcode.c",
     # The Carrizo 3D engine: the graphics CP and its microcode (licence in
     # NOTICES.TXT), gpu_init's list, the clear state, the PM4 streams and
     # shaders, the neutral draw to them, and the engine that submits them.

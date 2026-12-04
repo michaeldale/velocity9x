@@ -189,3 +189,27 @@ MC_SEQ_MISC0 and A89h have not been read on the card.
 So: the 650 MHz engine and 1000 mV path is measured good. Memory above
 400 MHz on this card needs, at least, the sequencer running, which
 means shipping and loading AMD's MC firmware as Linux does.
+
+### Second test build: start the sequencer as Linux does
+
+`eg_mc_seq.c` runs `ni_mc_load_microcode` step for step through the
+interpreter's register callbacks: if MC_SEQ_MISC0[31:28] is 5 (GDDR5)
+and MC_SEQ_SUP_CNTL bit 0 (RUN) is clear, write 8 and 10h to
+SUP_CNTL, the 29 `turks_io_mc_regs` pairs through MC_SEQ_IO_DEBUG, the
+6024 dwords of `TURKS_mc.bin` (linux-firmware, SHA-256
+f88017d1...0156a3d, generated into `eg_mc_microcode.c` by
+`scripts\gen-evergreen-mc-microcode.ps1`, licence in NOTICES.TXT) to
+MC_SEQ_SUP_PGM, then 8, 4 and 1, and poll MC_IO_PAD_CNTL_D0 bit 8 for
+100 ms. `eg_clock_apply.c` runs it on the Turks (1002:675D) before
+SetVoltage, only when the memory clock is to be raised; a training
+timeout leaves the memory clock alone. V9XCLK.TXT gains `McSeq` (the
+outcome) and MC_SEQ_MISC0, SUP_CNTL, A89h and PAD_CNTL around it.
+
+Host tests (`test_mc_seq`, and `test_real_turks` with the reporter's
+ROM): the write order matches Linux's; SetMemoryClock at 800 MHz writes
+nothing with A89h at 0 and runs with it non-zero.
+
+Not known until the card runs it: whether the sequencer is in fact
+stopped after POST, whether loading it sets A89h, and what retraining
+under a live scanout does on this card (Linux does the same at start-up,
+after `evergreen_mc_program`).

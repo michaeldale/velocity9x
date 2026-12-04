@@ -213,6 +213,10 @@ function Get-V9xHostSourceNames {
         # Evergreen / Northern Islands: clock and VDDC targets from the
         # VBIOS's PowerPlay and VoltageObjectInfo, no I/O.
         'src\chipsets\ati\evergreen\eg_clocks.c',
+        # Turks: the memory sequencer's microcode load through register
+        # callbacks, and the microcode (generated), no I/O of its own.
+        'src\chipsets\ati\evergreen\eg_mc_seq.c',
+        'src\chipsets\ati\evergreen\eg_mc_microcode.c',
         # Oland graphics microcode (generated from linux-firmware), data
         # only.
         'src\chipsets\ati\si\si_gfx_microcode.c',

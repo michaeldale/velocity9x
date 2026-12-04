@@ -20,6 +20,15 @@
  * interpreter runs. The HAL holds the Win16 lock, so GDI does not draw
  * while the memory clock changes.
  *
+ * On the HD 7570 the first build reached 650 MHz engine but left the
+ * memory at 150 MHz: Turks's SetMemoryClock ends at once above 400 MHz
+ * unless the memory controller's sequencer microcode has run, and the BIOS
+ * does not start it. So on a Turks, before anything is raised, the
+ * sequencer is started as Linux's ni_mc_load_microcode does
+ * (eg_mc_seq.c), when the memory is GDDR5 and the sequencer is stopped; if
+ * its training does not finish, the memory clock is left alone. The
+ * sequencer registers before and after go to the record.
+ *
  * Only before the graphics CP has started, as si_clock_apply.c: the clocks
  * are read first through GetEngineClock and GetMemoryClock (which only
  * read), and a clock already at its target is not set again, so a mode
@@ -28,9 +37,11 @@
  * The outcome goes to C:\V9XDIAG\V9XCLK.TXT whenever this runs.
  */
 #include "ddhal_internal.h"
+#include "velocity9x/ati_mach64.h"
 #include "velocity9x/atombios.h"
 #include "velocity9x/diagpaths.h"
 #include "velocity9x/eg_clocks.h"
+#include "velocity9x/eg_mc_seq.h"
 
 #define V9X_EG_CLK_LOG_PATH V9X_DIAG_PATH("V9XCLK.TXT")
 
@@ -147,6 +158,16 @@ struct v9x_eg_clk_report {
     v9x_status vddc_status;
     v9x_status sclk_status;
     v9x_status mclk_status;
+    /* The memory sequencer (Turks only): MC_SEQ_MISC0, MC_SEQ_SUP_CNTL,
+     * SetMemoryClock's gate register and MC_IO_PAD_CNTL_D0, before the
+     * load and after it, and the load's outcome. */
+    const char *mc_seq;
+    DWORD mc_misc0;
+    DWORD mc_sup_cntl_before;
+    DWORD mc_gate_before;
+    DWORD mc_sup_cntl_after;
+    DWORD mc_gate_after;
+    DWORD mc_pad_after;
 };
 
 static struct v9x_eg_clk_report v9x_eg_clk_last;
@@ -193,6 +214,16 @@ static void v9x_eg_clk_record(const struct v9x_eg_clk_report *report)
     v9x_eg_clk_number(file, "SetMclkStatus=", report->mclk_status);
     v9x_eg_clk_number(file, "AfterSclk10kHz=", report->after_sclk);
     v9x_eg_clk_number(file, "AfterMclk10kHz=", report->after_mclk);
+    v9x_eg_clk_text(file, "McSeq=");
+    v9x_eg_clk_text(file, report->mc_seq);
+    v9x_eg_clk_text(file, "\r\n");
+    v9x_eg_clk_number(file, "McSeqMisc0=", report->mc_misc0);
+    v9x_eg_clk_number(file, "McSeqSupCntlBefore=",
+                      report->mc_sup_cntl_before);
+    v9x_eg_clk_number(file, "McSeqGateBefore=", report->mc_gate_before);
+    v9x_eg_clk_number(file, "McSeqSupCntlAfter=", report->mc_sup_cntl_after);
+    v9x_eg_clk_number(file, "McSeqGateAfter=", report->mc_gate_after);
+    v9x_eg_clk_number(file, "McIoPadCntlAfter=", report->mc_pad_after);
     v9x_eg_clk_number(file, "BadOffset=", (DWORD)v9x_eg_clk_bad_offset);
     v9x_eg_clk_number(file, "FaultOpcode=", v9x_eg_clk_atom.fault_opcode);
     v9x_eg_clk_number(file, "FaultOffset=", v9x_eg_clk_atom.fault_offset);
@@ -290,6 +321,44 @@ static void v9x_eg_clk_report_reset(struct v9x_eg_clk_report *report,
     report->vddc_status = V9X_STATUS_OK;
     report->sclk_status = V9X_STATUS_OK;
     report->mclk_status = V9X_STATUS_OK;
+    report->mc_seq = "not-run";
+    report->mc_misc0 = 0ul;
+    report->mc_sup_cntl_before = 0ul;
+    report->mc_gate_before = 0ul;
+    report->mc_sup_cntl_after = 0ul;
+    report->mc_gate_after = 0ul;
+    report->mc_pad_after = 0ul;
+}
+
+/* Turks: start the memory sequencer if it is stopped, recording its
+ * registers around the load. Whether the memory clock may then be
+ * raised. */
+static int v9x_eg_clk_mc_seq(struct v9x_eg_clk_report *report)
+{
+    int outcome;
+
+    report->mc_misc0 = v9x_eg_clk_read(0, V9X_EG_MC_SEQ_MISC0);
+    report->mc_sup_cntl_before = v9x_eg_clk_read(0, V9X_EG_MC_SEQ_SUP_CNTL);
+    report->mc_gate_before = v9x_eg_clk_read(0, V9X_EG_MC_SEQ_CLOCK_GATE);
+    outcome = v9x_eg_mc_seq_start(&v9x_eg_clk_io);
+    report->mc_sup_cntl_after = v9x_eg_clk_read(0, V9X_EG_MC_SEQ_SUP_CNTL);
+    report->mc_gate_after = v9x_eg_clk_read(0, V9X_EG_MC_SEQ_CLOCK_GATE);
+    report->mc_pad_after = v9x_eg_clk_read(0, V9X_EG_MC_IO_PAD_CNTL_D0);
+
+    if (outcome == V9X_EG_MC_SEQ_LOADED) {
+        report->mc_seq = "loaded";
+        return 1;
+    }
+    if (outcome == V9X_EG_MC_SEQ_ALREADY_RUNNING) {
+        report->mc_seq = "already-running";
+        return 1;
+    }
+    if (outcome == V9X_EG_MC_SEQ_NOT_GDDR5) {
+        report->mc_seq = "not-gddr5";
+        return 1;
+    }
+    report->mc_seq = "train-timeout";
+    return 0;
 }
 
 int v9x_eg_clocks_apply(DWORD device)
@@ -337,6 +406,14 @@ int v9x_eg_clocks_apply(DWORD device)
         report->result = "cp-running";
         v9x_eg_clk_record(report);
         return 1;
+    }
+
+    /* The memory sequencer first, as Linux starts it at startup, before
+     * any clock changes. A sequencer that did not train leaves the memory
+     * clock where it is. */
+    if (raise_mclk && device == (DWORD)V9X_PCI_DEVICE_TURKS_675D) {
+        raise_mclk = v9x_eg_clk_mc_seq(report);
+        changed = 1;
     }
 
     /* The voltage the faster level needs, before any clock rises. */

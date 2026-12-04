@@ -16,6 +16,7 @@
 
 #include "velocity9x/atombios.h"
 #include "velocity9x/eg_clocks.h"
+#include "velocity9x/eg_mc_seq.h"
 #include "velocity9x/si_clocks.h"
 #include "velocity9x/tn_clocks.h"
 
@@ -774,6 +775,113 @@ static void test_real_turks(void)
           V9X_STATUS_OK);
     CHECK(fake_reg[0x670u / 4u] == 0x00088000ul);
     CHECK(fake_reg[0x678u / 4u] == 0x00008000ul);
+
+    /* SetMemoryClock above 400 MHz ends at once, writing nothing, while
+     * its gate register reads 0 (what the HD 7570 did), and runs when it
+     * does not. */
+    fake_reset();
+    params[0] = plan.mclk;
+    CHECK(v9x_atom_execute(&atom, V9X_ATOM_CMD_SET_MEMORY_CLOCK, params,
+                           16ul) == V9X_STATUS_OK);
+    CHECK(fake_writes == 0ul);
+    fake_reset();
+    fake_reg[V9X_EG_MC_SEQ_CLOCK_GATE / 4u] = 1ul;
+    memset(params, 0, sizeof(params));
+    params[0] = plan.mclk;
+    atom.step_limit = 2000ul;
+    (void)v9x_atom_execute(&atom, V9X_ATOM_CMD_SET_MEMORY_CLOCK, params,
+                           16ul);
+    CHECK(fake_writes > 0ul);
+}
+
+/* --- the Turks memory sequencer load ----------------------------------- */
+
+#define SEQ_CNTL_LOG 8u
+
+static v9x_u32 seq_cntl_log[SEQ_CNTL_LOG];
+static v9x_u32 seq_cntl_count;
+static v9x_u32 seq_pgm_count;
+static v9x_u32 seq_pgm_mismatch;
+static v9x_u32 seq_debug_count;
+static v9x_u32 seq_debug_first[2];
+static int seq_trains;
+
+static void seq_write(void *context, v9x_u32 offset, v9x_u32 value)
+{
+    if (offset == V9X_EG_MC_SEQ_SUP_CNTL) {
+        if (seq_cntl_count < SEQ_CNTL_LOG) {
+            seq_cntl_log[seq_cntl_count] = value;
+        }
+        ++seq_cntl_count;
+        if (value == V9X_EG_MC_SEQ_RUN && seq_trains) {
+            fake_reg[V9X_EG_MC_IO_PAD_CNTL_D0 / 4u] |= V9X_EG_MC_TRAIN_DONE;
+        }
+    } else if (offset == V9X_EG_MC_SEQ_SUP_PGM) {
+        if (seq_pgm_count >= V9X_EG_TURKS_MC_UCODE_DWORDS ||
+            value != v9x_eg_turks_mc_microcode[seq_pgm_count]) {
+            ++seq_pgm_mismatch;
+        }
+        ++seq_pgm_count;
+    } else if (offset == V9X_EG_MC_SEQ_IO_DEBUG_INDEX ||
+               offset == V9X_EG_MC_SEQ_IO_DEBUG_DATA) {
+        if (seq_debug_count < 2u) {
+            seq_debug_first[seq_debug_count] = value;
+        }
+        ++seq_debug_count;
+    }
+    fake_write(context, offset, value);
+}
+
+static const struct v9x_atom_io seq_io = {
+    0, fake_read, seq_write, fake_delay
+};
+
+static void seq_reset(v9x_u32 misc0, v9x_u32 sup_cntl, int trains)
+{
+    fake_reset();
+    fake_reg[V9X_EG_MC_SEQ_MISC0 / 4u] = misc0;
+    fake_reg[V9X_EG_MC_SEQ_SUP_CNTL / 4u] = sup_cntl;
+    memset(seq_cntl_log, 0, sizeof(seq_cntl_log));
+    seq_cntl_count = 0ul;
+    seq_pgm_count = 0ul;
+    seq_pgm_mismatch = 0ul;
+    seq_debug_count = 0ul;
+    seq_trains = trains;
+}
+
+static void test_mc_seq(void)
+{
+    /* MC_SEQ_MISC0[31:28] = 5 is GDDR5; other types are left alone. */
+    CHECK(v9x_eg_mc_seq_needs_load(0x50000000ul, 0ul));
+    CHECK(!v9x_eg_mc_seq_needs_load(0x50000000ul, 1ul));
+    CHECK(!v9x_eg_mc_seq_needs_load(0x20000000ul, 0ul));
+
+    seq_reset(0x20000000ul, 0ul, 1);
+    CHECK(v9x_eg_mc_seq_start(&seq_io) == V9X_EG_MC_SEQ_NOT_GDDR5);
+    CHECK(fake_writes == 0ul);
+
+    seq_reset(0x50000000ul, 1ul, 1);
+    CHECK(v9x_eg_mc_seq_start(&seq_io) == V9X_EG_MC_SEQ_ALREADY_RUNNING);
+    CHECK(fake_writes == 0ul);
+
+    /* ni_mc_load_microcode's order: reset, writable, 29 index/data pairs,
+     * every microcode dword in order, then reset, active, run. */
+    seq_reset(0x5000002aul, 0ul, 1);
+    CHECK(v9x_eg_mc_seq_start(&seq_io) == V9X_EG_MC_SEQ_LOADED);
+    CHECK(seq_cntl_count == 5ul);
+    CHECK(seq_cntl_log[0] == 0x8ul && seq_cntl_log[1] == 0x10ul);
+    CHECK(seq_cntl_log[2] == 0x8ul && seq_cntl_log[3] == 0x4ul &&
+          seq_cntl_log[4] == 0x1ul);
+    CHECK(seq_debug_count == 2ul * V9X_EG_TURKS_IO_MC_REGS);
+    CHECK(seq_debug_first[0] == 0x77ul && seq_debug_first[1] == 0xff010100ul);
+    CHECK(seq_pgm_count == V9X_EG_TURKS_MC_UCODE_DWORDS);
+    CHECK(seq_pgm_mismatch == 0ul);
+    CHECK(fake_delay_us == 0ul);
+
+    /* Training that never finishes is reported after Linux's 100 ms. */
+    seq_reset(0x50000000ul, 0ul, 0);
+    CHECK(v9x_eg_mc_seq_start(&seq_io) == V9X_EG_MC_SEQ_TRAIN_TIMEOUT);
+    CHECK(fake_delay_us == V9X_EG_MC_TRAIN_TIMEOUT_US);
 }
 
 /* --- W9QI0DAD's own VBIOS, when it is at hand ------------------------------ */
@@ -945,5 +1053,6 @@ unsigned int v9x_run_atombios_tests(void)
     test_real_trinity();
     test_eg_clock_policy();
     test_real_turks();
+    test_mc_seq();
     return failures;
 }
