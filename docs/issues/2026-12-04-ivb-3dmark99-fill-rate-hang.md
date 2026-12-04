@@ -109,3 +109,8 @@ removed).
 Not yet done: the same run with vsync on (owner: sometimes completes),
 which would say whether the 0.57.0 vsync-off copy path is required; and
 reading which ring `FCC00140` belongs to (render or blitter head).
+
+Owner, 03:16 UTC: he came back to 3DMark 99 frozen "at the texture
+fill test again (4x4 grid stage)" and hard-reset it; "it is in line
+with my own observations". So this run is the reported freeze, at the
+reported test.
