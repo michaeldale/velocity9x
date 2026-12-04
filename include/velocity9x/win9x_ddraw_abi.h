@@ -4195,6 +4195,18 @@ typedef struct v9x_d3d_diagnostics {
     DWORD nv50_pool_used;
     DWORD nv50_pool_peak;
     DWORD nv50_pool_refused;
+
+    /*
+     * Direct3D triangles the core's clipper refused and did not draw, on
+     * every engine the core clips for: a vertex not finite, or past the
+     * engine's coordinate_limit. The vertex of the last one farthest from
+     * the target, as float bits. For System Shock 2's and Final Reality's
+     * top of screen on the X1300, whose 2048 limit was never measured
+     * (2026-12-05). Appended 2026-12-05 within ABI 2026112001.
+     */
+    DWORD clip_guard_dropped;
+    DWORD clip_guard_last_x;
+    DWORD clip_guard_last_y;
 } V9X_D3D_DIAGNOSTICS;
 
 #define V9X_D3D_LOCK_KIND_PRIMARY  0u  /* the primary surface            */

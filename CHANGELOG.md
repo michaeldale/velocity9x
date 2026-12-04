@@ -78,6 +78,15 @@ build identifier so exact guest-tested binaries remain traceable.
   one (GitHub issue 29,
   [record](docs/issues/2026-12-04-minecraft-152-bgra-uploads-refused.md)).
 
+- **Glide 2: Quake II's and Half-Life's 3Dfx Mini Driver, and Descent 3,
+  find the Glide driver.** The 3dfx MiniGL these games ship limits its
+  window to 640x480 when Glide reports a 2 MiB frame buffer, and gave up
+  at 800x600; Glide now reports 4 MiB. `grSstQueryBoards`, the only Glide
+  call Descent 3 makes to look for a card, said there was none and now
+  says one. On a Radeon X1300 both games draw through Glide at 800x600;
+  Descent 3 lists Glide but was not run in game
+  ([record](docs/issues/2026-12-05-glide2-minigl-and-descent3-refused.md)).
+
 - **`intel-gma` package, HD 2000 to HD 4600: alpha-tested surfaces no
   longer cut holes in what is behind them.** In Minecraft 1.5.2 the
   ground behind tall grass and flowers showed the sky. With the alpha

@@ -453,6 +453,11 @@ typedef struct v9x_r3d_list_stats {
     v9x_u32 triangles_culled;
     v9x_u32 triangles_clipped;
     v9x_u32 sink_batches;
+    /* Triangles the clipper refused (a vertex not finite or past
+     * guard_limit), not drawn; the last of them as it arrived. refused is
+     * written only when triangles_refused is non-zero. */
+    v9x_u32 triangles_refused;
+    V9X_R3D_VERTEX refused[3];
 } V9X_R3D_LIST_STATS;
 
 typedef struct v9x_r3d_list {

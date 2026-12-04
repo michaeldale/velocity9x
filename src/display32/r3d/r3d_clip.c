@@ -561,6 +561,7 @@ int v9x_r3d_draw_list(const V9X_R3D_LIST *list,
         list->stats->triangles_culled = 0ul;
         list->stats->triangles_clipped = 0ul;
         list->stats->sink_batches = 0ul;
+        list->stats->triangles_refused = 0ul;
     }
     /* A moved triangle is a copy, so it can only leave through staging:
      * every triangle goes there from the start. Without staging there is
@@ -625,6 +626,10 @@ int v9x_r3d_draw_list(const V9X_R3D_LIST *list,
         clipped_count = v9x_r3d_clip_triangle_rect(triangle, list->guard_limit,
                                                    &target, clipped);
         if (clipped_count < 0) {
+            if (list->stats != 0) {
+                ++list->stats->triangles_refused;
+                v9x_r3d_list_copy_triangle(list->stats->refused, triangle);
+            }
             ok = 0;
             continue;
         }

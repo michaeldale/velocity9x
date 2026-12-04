@@ -84,7 +84,7 @@
         @{ Name = 'grSstIsBusy'; Bytes = 0; Return = 'u32'; Kind = 'Written' }
         @{ Name = 'grSstOrigin'; Bytes = 4; Return = 'void'; Kind = 'Stub' }
         @{ Name = 'grSstPerfStats'; Bytes = 4; Return = 'void'; Kind = 'Stub' }
-        @{ Name = 'grSstQueryBoards'; Bytes = 4; Return = 'u32'; Kind = 'Stub' }
+        @{ Name = 'grSstQueryBoards'; Bytes = 4; Return = 'u32'; Kind = 'Written' }
         @{ Name = 'grSstQueryHardware'; Bytes = 4; Return = 'u32'; Kind = 'Written' }
         @{ Name = 'grSstResetPerfStats'; Bytes = 0; Return = 'void'; Kind = 'Stub' }
         @{ Name = 'grSstScreenHeight'; Bytes = 0; Return = 'u32'; Kind = 'Stub' }

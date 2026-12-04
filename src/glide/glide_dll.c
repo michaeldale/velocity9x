@@ -72,14 +72,23 @@ typedef char v9x_glide_exports_fit_core[
 
 /*
  * What grSstQueryHardware reports: one Voodoo Graphics (GR_SSTTYPE_VOODOO,
- * 0) with 2 MiB of frame buffer and one TMU of 2 MiB, the common 4 MiB
- * board. GrHwConfiguration is num_sst, then per board the type and
- * GrVoodooConfig_t: fbRam (MiB), fbiRev, nTexelfx, sliDetect, then per TMU
- * tmuRev and tmuRam (MiB). The revisions are guesses; the census records
- * whether the game reads them.
+ * 0) with 4 MiB of frame buffer and one TMU of 2 MiB. GrHwConfiguration is
+ * num_sst, then per board the type and GrVoodooConfig_t: fbRam (MiB),
+ * fbiRev, nTexelfx, sliDetect, then per TMU tmuRev and tmuRam (MiB). The
+ * revisions are guesses; the census records whether the game reads them.
+ *
+ * The frame buffer was 2 MiB, the common 4 MiB board, until 2026-12-05.
+ * 3dfx's MiniGL (3DFXGL.DLL, shipped with Quake II and Half-Life) takes its
+ * largest window from fbRam - 2 MiB 640x480, 4 or 8 MiB 1024x768 - and
+ * gives up before grSstWinOpen when the game's window is larger, so both
+ * games' Glide modes quit at 800x600 on the X1300 (M-5CAPM3, V9XGLIDE.LOG
+ * of 2026-12-02 and -03: QueryHardware, then WinClose and Shutdown). Read
+ * from the two 3DFXGL.DLL images' code after grSstQueryHardware. This
+ * Glide opens every GrScreenResolution_t to 1600x1200, so the larger board
+ * promises nothing it cannot do.
  */
 #define V9X_GLIDE_SSTTYPE_VOODOO 0ul
-#define V9X_GLIDE_FB_MIB         2ul
+#define V9X_GLIDE_FB_MIB         4ul
 #define V9X_GLIDE_FBI_REV        2ul
 #define V9X_GLIDE_TMU_COUNT      1ul
 #define V9X_GLIDE_TMU_REV        1ul
@@ -188,6 +197,25 @@ v9x_u32 __stdcall grSstQueryHardware(v9x_u32 *config)
                    "config=%08lX -> voodoo fb=%luMiB tmus=%lu tmu0=%luMiB",
                    (v9x_u32)config, V9X_GLIDE_FB_MIB, V9X_GLIDE_TMU_COUNT,
                    V9X_GLIDE_TMU_MIB);
+    return V9X_GLIDE_TRUE;
+}
+
+/*
+ * grSstQueryBoards: how many boards are installed, in num_sst, the first
+ * word of the GrHwConfiguration; the rest is not filled (Reference Manual,
+ * which allows it before grGlideInit). It was a stub returning FXFALSE,
+ * and Descent 3, whose only Glide call it is, then offered no Glide
+ * renderer (M-5CAPM3, V9XGLIDE.LOG, 2026-12-02).
+ */
+v9x_u32 __stdcall grSstQueryBoards(v9x_u32 *config)
+{
+    v9x_u32 call = v9x_glide_count(V9X_GLIDE_IX_grSstQueryBoards);
+
+    if (config != 0) {
+        config[0] = 1ul;
+    }
+    v9x_glide_logf(V9X_GLIDE_IX_grSstQueryBoards, call,
+                   "config=%08lX -> boards=1", (v9x_u32)config);
     return V9X_GLIDE_TRUE;
 }
 

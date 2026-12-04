@@ -123,7 +123,9 @@ and so on), and games link against those names.
 ### Identity
 
 `grSstQueryHardware` / `grSstQueryBoards` report one Voodoo Graphics (SST-1)
-with 1 TMU, 2 MiB of texture memory and 2 MiB of framebuffer.
+with 1 TMU, 2 MiB of texture memory and 2 MiB of framebuffer (4 MiB since
+2026-12-05: 3dfx's MiniGL caps its window at 640x480 on a 2 MiB board;
+`docs/issues/2026-12-05-glide2-minigl-and-descent3-refused.md`).
 `grGlideGetVersion` reports 2.4x. Both are named constants citing the
 reference manual. If NFS II SE wants different values, Phase 0 shows it.
 

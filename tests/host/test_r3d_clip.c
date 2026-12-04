@@ -471,6 +471,36 @@ static void test_list_refusals(void)
 }
 
 /*
+ * A triangle the clipper refuses - a vertex past the guard band - is
+ * counted, and the last one refused is kept, so a snapshot can say how far
+ * out a game's vertices went (System Shock 2's top of screen on the X1300,
+ * 2026-12-05). The refused triangle still counts among those sent to the
+ * clipper; a triangle the clipper cut is not counted as refused.
+ */
+static void test_list_counts_guard_refusal(void)
+{
+    V9X_R3D_VERTEX v[12];
+    V9X_R3D_LIST list;
+    V9X_R3D_LIST_STATS stats;
+    CLIP_SINK sink;
+
+    clip_fill_list(v);
+    v[7].sy = -5000.0f;
+    clip_list_setup(&list, &sink, v, 1ul);
+    list.stats = &stats;
+    CLCHECK(v9x_r3d_draw_list(&list, v, 4ul) == 0);
+    CLCHECK(stats.triangles_refused == 1ul);
+    CLCHECK(stats.triangles_clipped == 2ul);
+    CLCHECK(stats.refused[1].sy == -5000.0f && stats.refused[0].sx == 100.0f);
+
+    clip_fill_list(v);
+    clip_list_setup(&list, &sink, v, 1ul);
+    list.stats = &stats;
+    CLCHECK(v9x_r3d_draw_list(&list, v, 4ul) == 1);
+    CLCHECK(stats.triangles_refused == 0ul && stats.triangles_clipped == 1ul);
+}
+
+/*
  * A pixel offset moves every triangle before it is tested and clipped, in
  * copies through the staging: Direct3D's pixel centres onto the core's
  * (d3d_core.c). The caller's array is untouched, the cut triangle's far
@@ -841,6 +871,7 @@ unsigned int v9x_run_r3d_clip_tests(void)
     test_list_runs_and_fans();
     test_list_culled_ends_run_and_is_not_sent();
     test_list_refusals();
+    test_list_counts_guard_refusal();
     test_list_merge_alternating_culls();
     test_list_pixel_offset();
     test_list_merge_clipped_middle_order();

@@ -2000,6 +2000,52 @@ static int v9x_d3d_list_culled(void *user, const V9X_R3D_VERTEX *triangle)
 }
 
 /*
+ * A triangle the clipper refused, counted (clip_guard_dropped), with the
+ * vertex of it farthest from the origin kept as float bits. A non-finite
+ * coordinate compares as nothing under Open Watcom (r3d_clip.c), so the
+ * pick is by magnitude bits: for finite floats of either sign, the larger
+ * magnitude has the larger bits once the sign is masked off, and a NaN or
+ * infinity, whose exponent is all ones, sorts above every finite value.
+ */
+#define V9X_D3D_FLOAT_MAGNITUDE 0x7ffffffful
+
+static v9x_u32 v9x_d3d_float_bits(float value)
+{
+    union {
+        float value;
+        v9x_u32 bits;
+    } stored;
+
+    stored.value = value;
+    return stored.bits;
+}
+
+static void v9x_d3d_note_guard_drop(const V9X_R3D_VERTEX *triangle)
+{
+    v9x_u32 best = 0ul;
+    v9x_u32 index;
+
+    if (v9x_hal == 0) {
+        return;
+    }
+    ++v9x_hal->d3d_diagnostics.clip_guard_dropped;
+    for (index = 0ul; index < 3ul; ++index) {
+        v9x_u32 x = v9x_d3d_float_bits(triangle[index].sx);
+        v9x_u32 y = v9x_d3d_float_bits(triangle[index].sy);
+        v9x_u32 far_bits = (x & V9X_D3D_FLOAT_MAGNITUDE) >
+                                   (y & V9X_D3D_FLOAT_MAGNITUDE)
+                               ? (x & V9X_D3D_FLOAT_MAGNITUDE)
+                               : (y & V9X_D3D_FLOAT_MAGNITUDE);
+
+        if (index == 0ul || far_bits > best) {
+            best = far_bits;
+            v9x_hal->d3d_diagnostics.clip_guard_last_x = x;
+            v9x_hal->d3d_diagnostics.clip_guard_last_y = y;
+        }
+    }
+}
+
+/*
  * A triangle list from one of the DX5 entry points, clipped where the engine
  * needs it, then drawn; r3d_clip.c says how the runs and fans are formed.
  */
@@ -2045,6 +2091,11 @@ static int v9x_d3d_draw_list(const V9X_D3D_ENGINE_OPS *ops,
             stats.triangles_clipped;
         v9x_hal->d3d_diagnostics.r3d_list_sink_batches +=
             stats.sink_batches;
+        if (stats.triangles_refused != 0ul) {
+            v9x_d3d_note_guard_drop(stats.refused);
+            v9x_hal->d3d_diagnostics.clip_guard_dropped +=
+                stats.triangles_refused - 1ul;
+        }
     }
     return ok;
 }
@@ -3919,6 +3970,7 @@ static DWORD v9x_d3d_render_primitive_body(
             v9x_d3d_apply_flat_shading(context, source);
             clipped_count = v9x_d3d_clip_triangle(context, source, clipped);
             if (clipped_count < 0) {
+                v9x_d3d_note_guard_drop((const V9X_R3D_VERTEX *)source);
                 v9x_trace_push(V9X_TRACE_D3D_PRIMREJECT,
                                0x20000000ul | index);
                 ok = 0;
@@ -4284,9 +4336,13 @@ static int v9x_d3d_draw_two_units(const V9X_D3D_ENGINE_OPS *ops,
             }
         } else {
             count = v9x_r3d_clip_triangle_rect(moved, guard, rect, clipped);
-            if (count < 0 ||
-                v9x_r3d_clip_triangle_rect(moved1, guard, rect, clipped1) !=
-                    count) {
+            if (count < 0) {
+                v9x_d3d_note_guard_drop(moved);
+                ok = 0;
+                continue;
+            }
+            if (v9x_r3d_clip_triangle_rect(moved1, guard, rect, clipped1) !=
+                count) {
                 ok = 0;
                 continue;
             }

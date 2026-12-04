@@ -2011,6 +2011,10 @@ void __stdcall V9xTraceDumpEntry(void)
     v9x_write_uint("Nv50PoolUsed", snapshot.d3d.nv50_pool_used);
     v9x_write_uint("Nv50PoolPeak", snapshot.d3d.nv50_pool_peak);
     v9x_write_uint("Nv50PoolRefused", snapshot.d3d.nv50_pool_refused);
+    /* Float bits: 0xC59C4000 is -5000.0. */
+    v9x_write_uint("ClipGuardDropped", snapshot.d3d.clip_guard_dropped);
+    v9x_write_hex("ClipGuardLastX", snapshot.d3d.clip_guard_last_x);
+    v9x_write_hex("ClipGuardLastY", snapshot.d3d.clip_guard_last_y);
     v9x_write_uint("IndexedEngineCalls", snapshot.d3d.indexed_engine_calls);
     v9x_write_uint("IndexedEngineDeclined",
                    snapshot.d3d.indexed_engine_declined);
