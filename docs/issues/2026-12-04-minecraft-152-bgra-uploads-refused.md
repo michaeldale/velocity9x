@@ -1,8 +1,9 @@
 # Minecraft 1.5.2 on an HD 2500 draws its title screen as blank boxes: BGRA, reversed packed types and the proxy texture refused
 
 Date: 2026-12-04. Status: **title screen fixed on main `4bb1ec14`;
-RESCALE_NORMAL and the holes behind tall grass (Gen6/7 Kill Pixel) fixed,
-uncommitted; all measured on the reporter's machine.**
+RESCALE_NORMAL and the holes behind tall grass (Gen6/7 Kill Pixel) fixed
+on main `1d7a0752` and `719f6a03`; the colour blend factors (the console's
+1280) fixed after them; all measured on the reporter's machine.**
 
 GitHub issue 29 (Avon1, closed; comment of 2026-12-04) and report
 V9X-QE89FR, driver 1.3.0 (`98d7ac50`), the HD 2500 `8086:0152` of
@@ -164,13 +165,64 @@ Not measured: the frame rate with Kill Pixel set (it can cost early
 depth rejection on alpha-tested draws only), the Haswell 4570 and the
 HD 3000 under the change, and Gen4/5 (`g4_3d.c`, a separate design).
 
+## Colour blend factors refused: 1280 in the console (fixed)
+
+Report V9X-XAWBKC (the reporter, on the boot 62 set, 2026-12-04 16:46):
+"there are still some opengl errors in msdos prompt but game issues are
+gone now". The console showed `1280: Invalid enum` at "Post render" in
+the reporter's `test` world (creative, a bed, torches, a full hotbar).
+V9XGL.LOG: `gl-errors 0500 in glBlendFunc count=175`; two of the
+reporter's later runs that day 282 and 106.
+
+Cause: `v9x_gl_prim_blend_func` held GL 1.1's tables (4.1.6), which
+leave SRC_COLOR and ONE_MINUS_SRC_COLOR out of the source factors and
+DST_COLOR and ONE_MINUS_DST_COLOR out of the destination ones. GL 1.4
+(and NV_blend_square before it) takes them, and Minecraft 1.5.2 sets
+them for the enchanted-item glint without asking for either; the ICD
+reports 1.1. A refused call left the previous blend in place, so the
+glint drew with whatever came before it.
+
+Fix: the four are taken on either side and handed on as D3D's factors
+(3, 4, 9, 10), which the interface already takes on both sides and
+`d3d_hsw.c` maps on both. An engine that cannot draw one refuses the
+draw, as it does for a Direct3D game asking the same. Neither the GL
+version nor the extension string changes. Host test in
+`test_gl_prim.c` (`test_errors_and_abi_state`'s tail) failed before (four
+checks) and passes after.
+
+Measured on M-KCC008 boot 64 (`d112aea3-dirty` ICD; boot 63's run went
+out with the 20:03 package by mistake: `run-release-checks.ps1`
+installs `build\win98se-intel-gma` as it stands and does not rebuild
+it, so `build-all-packages.ps1 -Family intel-gma` must run first). The
+six probes PASS on both boots. Minecraft 1.5.2, title, `world_1.5.2`,
+back to the title, Quit Game: glBlendFunc errors 106 on boot 63's
+(old) ICD, 0 on boot 64's. The reporter's `test` world at the
+reporter's window size (about 525x336, dragged by the agent), title and
+Quit Game: 0 glBlendFunc errors, where the reporter's run logged 175.
+Only the two startup errors remain in each run. The glint itself was
+not looked at in a screenshot.
+
 ## Not checked
 
 - The glTexParameteri and glGetIntegerv INVALID_ENUMs (one each per
   run, at startup): their pnames are not in the log. OptiFine prints
   `OpenGL Mipmap levels: Not available (GL12.GL_TEXTURE_MAX_LEVEL)`, so
   TEXTURE_MAX_LEVEL is the likely glTexParameteri one; not changed.
-- The OUT_OF_MEMORY in glCopyTexSubImage2D and glClear in the
-  reporter's session, after the window was resized: not seen here, not
-  explained.
+- The OUT_OF_MEMORY (0505) in glCopyTexSubImage2D (54) and glClear
+  (12), with draws failing NO_MEMORY (`result=6`), in the last seconds
+  of the reporter's V9X-XAWBKC run: **reproduced, and not memory.**
+  They come from closing Minecraft's window (its close box, or
+  WM_CLOSE) instead of Quit Game. The game draws its title screen for a
+  few more frames after the window is gone, and the ICD reports the
+  window it can no longer bind (`v9x_gl_clear`'s
+  `v9x_gl_bind_window` returning none, the copy's read, the draws'
+  target) as OUT_OF_MEMORY. Boot 64, `d112aea3-dirty`: title screen,
+  `close-window -Title Minecraft`: four draws `result=6`, glCopyTexSubImage2D
+  0505 x37, glClear 0505 x9, the same eight commands before the first
+  copy error as in the reporter's log. Three runs ended by Quit Game
+  (two full size, one in the reporter's `test` world at 525x336) logged
+  none. The snapshot in the same report has the run ending normally
+  (`Watch1Ended=2`, 70 s after attach) with 937 MB of address space
+  free at attach. Harmless (no frame left to draw into, last frames
+  only); the error code is the ICD's choice, not changed.
 - The renderer string reads "HD 4000" on this HD 2500.

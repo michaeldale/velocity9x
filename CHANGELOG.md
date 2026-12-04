@@ -58,6 +58,17 @@ build identifier so exact guest-tested binaries remain traceable.
   2500 (GitHub issue 29,
   [record](docs/issues/2026-12-04-minecraft-152-bgra-uploads-refused.md)).
 
+- **OpenGL: colour blend factors on either side.** `glBlendFunc` now
+  takes `GL_SRC_COLOR` and `GL_ONE_MINUS_SRC_COLOR` as source factors
+  and `GL_DST_COLOR` and `GL_ONE_MINUS_DST_COLOR` as destination
+  factors, as OpenGL 1.4 does. Minecraft 1.5.2 sets them for the shimmer
+  on enchanted items and printed `1280: Invalid enum` in its console
+  while one was on screen; the shimmer was drawn with whatever blend
+  came before it. On the reporter's HD 2500, in the reporter's world:
+  175 such errors before, none after (GitHub issue 29, report
+  V9X-XAWBKC,
+  [record](docs/issues/2026-12-04-minecraft-152-bgra-uploads-refused.md)).
+
 - **`intel-gma` package, HD 2000 to HD 4600: alpha-tested surfaces no
   longer cut holes in what is behind them.** In Minecraft 1.5.2 the
   ground behind tall grass and flowers showed the sky. With the alpha

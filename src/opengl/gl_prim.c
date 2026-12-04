@@ -336,10 +336,15 @@ void v9x_gl_prim_blend_func(V9X_GL_STATE *state, V9X_GL_PIPELINE *pipeline,
     }
     /* GL 1.1 leaves SRC_COLOR and ONE_MINUS_SRC_COLOR out of the source
      * factors and DST_COLOR and ONE_MINUS_DST_COLOR out of the destination
-     * ones (4.1.6, tables 4.1 and 4.2). */
-    if (v9x_gl_prim_factor(src, 1) == 0ul || src == 0x0300u ||
-        src == 0x0301u || v9x_gl_prim_factor(dst, 0) == 0ul ||
-        dst == 0x0306u || dst == 0x0307u) {
+     * ones (4.1.6, tables 4.1 and 4.2); GL 1.4 and NV_blend_square take
+     * them. They are taken here on the 1.1 context: Minecraft 1.5.2 sets
+     * them for its enchanted-item glint without asking, and refusing them
+     * left the glint drawn with whatever blend came before it and an
+     * INVALID_ENUM in its log each frame (report V9X-XAWBKC). The
+     * interface takes all of D3D's factors on either side, and an engine
+     * that cannot draw one refuses the draw as it does for a D3D game. */
+    if (v9x_gl_prim_factor(src, 1) == 0ul ||
+        v9x_gl_prim_factor(dst, 0) == 0ul) {
         v9x_gl_state_error(state, V9X_GL_INVALID_ENUM);
         return;
     }

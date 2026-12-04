@@ -413,6 +413,23 @@ static void test_errors_and_abi_state(void)
      * engine is handed changes. */
     PCHECK(p.blend_src == 0x0305u && p.blend_dst == V9X_GL_ONE);
     PCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+
+    /* GL 1.4's colour factors on the other side (NV_blend_square), which
+     * Minecraft 1.5.2's enchanted-item glint sets on a 1.1 context: taken
+     * and handed on as D3D's, not refused (report V9X-XAWBKC, 175
+     * INVALID_ENUMs on an HD 2500). */
+    v9x_gl_prim_blend_func(&s, &p, 0x0300u /* SRC_COLOR */, V9X_GL_ONE);
+    v9x_gl_prim_abi_state(&s, &p, &a);
+    PCHECK(a.src_blend == 3ul && a.dst_blend == 2ul);
+    v9x_gl_prim_blend_func(&s, &p, 0x0301u /* ONE_MINUS_SRC_COLOR */,
+                           0x0306u /* DST_COLOR */);
+    v9x_gl_prim_abi_state(&s, &p, &a);
+    PCHECK(a.src_blend == 4ul && a.dst_blend == 9ul);
+    v9x_gl_prim_blend_func(&s, &p, 0x0306u /* DST_COLOR */,
+                           0x0307u /* ONE_MINUS_DST_COLOR */);
+    v9x_gl_prim_abi_state(&s, &p, &a);
+    PCHECK(a.src_blend == 9ul && a.dst_blend == 10ul);
+    PCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
 }
 
 /*
