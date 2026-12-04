@@ -6,6 +6,39 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.4.0 - not yet released
 
+- **`ati` package: the Radeon HD 7570 runs at full speed.** Its BIOS
+  starts the card at 100 MHz engine and 150 MHz memory at 900 mV. The
+  driver now raises the voltage and the clocks to the card's own top
+  performance level (650/800 MHz at 1000 mV on the reporter's card),
+  using the routines in the card's BIOS, and first starts the GDDR5
+  memory controller's program as AMD's Linux driver does, without which
+  the BIOS will not raise the memory. On the reporter's card 3DMark 99
+  went from 4153 to 17620 and 3DMark 2000 from 2313 to 10010 (GitHub
+  issue 36). The BIOS interpreter can now run indirect register
+  programs, which other Radeon BIOS routines may also use; those have
+  not been re-run on other cards
+  ([record](docs/decisions/2026-12-04-turks-clocks-from-the-vbios.md)).
+
+- **`intel-gma` package, HD 4000 and HD 4600: 3DMark 99 no longer
+  freezes the machine.** At the texture test the 3D engine could stop
+  for good after about half a million draws, most often with vsync off,
+  and the whole machine locked up. The driver never applied the
+  hardware workarounds that Linux's Intel driver applies before using
+  these chips' 3D engines; it now does. On the reporter's HD 4000, with
+  vsync off, the texture tests ran five times and then the whole
+  benchmark completed (10,072 3DMarks), where every run before froze.
+  Not run on an HD 4600
+  ([record](docs/issues/2026-12-04-ivb-3dmark99-fill-rate-hang.md)).
+
+- **`intel-gma` package, HD 4000 to HD 4600 and GMA X3100 to 4500: Flight
+  Simulator 98 under Direct3D draws its sky and textures.** The game
+  turns colour keying on for its whole scene, and the driver refused
+  every textured draw while it was on, leaving a black sky and blank
+  buildings. A texture without a colour key now draws normally, as on
+  every other card. Measured on an HD 4000; not run on the older chips,
+  which shared the refusal only for two-texture draws
+  ([record](docs/issues/2026-12-04-fs98-d3d-black-sky-untextured.md)).
+
 ## 1.3.0 - 2026-12-04
 
 - **`ati` package: Direct3D twice as fast on GCN and Evergreen cards whose
