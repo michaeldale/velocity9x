@@ -420,6 +420,180 @@ static void test_packed_pixel_uploads(void)
     TCHECK(outstanding == 0l);
 }
 
+/*
+ * GL 1.2's BGR and BGRA formats and its reversed packed types, whose first
+ * component is in the least significant bits. Minecraft 1.5.2 uploads its
+ * textures in them; refused as INVALID_ENUM, none of its textures had an
+ * image and its title screen drew as blank boxes (report V9X-QE89FR, an
+ * HD 2500, 2026-12-04).
+ */
+static void test_bgra_and_reversed_uploads(void)
+{
+    V9X_GL_STATE s;
+    V9X_GL_TEXTURES t;
+    const V9X_GL_TEXOBJ *o;
+    /* Bytes B, G, R, A: R 11h, G 22h, B 33h, A 44h. */
+    static const GLubyte bgra[4] = { 0x33u, 0x22u, 0x11u, 0x44u };
+    /* Bytes B, G, R: blue, then red. */
+    static const GLubyte bgr[8] = { 255u, 0u, 0u,  0u, 0u, 255u,  0u, 0u };
+    /* 8_8_8_8_REV: A in the top byte, then B, G, R in the lowest, so in
+     * memory R, G, B, A, the same bytes as RGBA UNSIGNED_BYTE. */
+    static const v9x_u32 p8888rev[1] = { 0x44332211ul };
+    v9x_u32 element[1];
+    GLushort shorts[2];
+    GLubyte byte[1];
+
+    fresh(&s, &t);
+    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 4, 1, 1, 0,
+                        0x80E1u, V9X_GL_UNSIGNED_BYTE, bgra);   /* BGRA */
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    o = bound_object(&t);
+    TCHECK(o->levels[0].texels[0] == 0x4123u);
+
+    v9x_gl_pixel_store(&s, &t, V9X_GL_UNPACK_ALIGNMENT, 1);
+    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 3, 2, 1, 0,
+                        0x80E0u, V9X_GL_UNSIGNED_BYTE, bgr);    /* BGR */
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    o = bound_object(&t);
+    TCHECK(o->levels[0].texels[0] == 0x001Fu &&
+           o->levels[0].texels[1] == 0xF800u);
+
+    /* RGBA in 8_8_8_8_REV is RGBA's bytes. */
+    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 4, 1, 1, 0,
+                        V9X_GL_RGBA, 0x8367u, p8888rev);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    o = bound_object(&t);
+    TCHECK(o->levels[0].texels[0] == 0x4123u);
+
+    /* Minecraft's: BGRA in 8_8_8_8_REV, an x86 0xAARRGGBB word. */
+    element[0] = 0x44112233ul;
+    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, V9X_GL_RGBA, 1, 1, 0,
+                        0x80E1u, 0x8367u, element);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    o = bound_object(&t);
+    TCHECK(o->levels[0].texels[0] == 0x4123u);
+    /* And as a sub-image. */
+    element[0] = 0xFF0000FFul;          /* opaque blue */
+    v9x_gl_tex_sub_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 0, 0, 1, 1,
+                            0x80E1u, 0x8367u, element);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    TCHECK(o->levels[0].texels[0] == 0xF00Fu);
+
+    /* 5_6_5 and 5_6_5_REV: RGB, red first or last. */
+    shorts[0] = 0xF800u;
+    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 3, 1, 1, 0,
+                        V9X_GL_RGB, 0x8363u, shorts);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    o = bound_object(&t);
+    TCHECK(o->levels[0].texels[0] == 0xF800u);
+    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 3, 1, 1, 0,
+                        V9X_GL_RGB, 0x8364u, shorts);
+    o = bound_object(&t);
+    TCHECK(o->levels[0].texels[0] == 0x001Fu);
+
+    /* 4_4_4_4_REV: R in the low nibble, A in the top. */
+    shorts[0] = 0x8421u;
+    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 4, 1, 1, 0,
+                        V9X_GL_RGBA, 0x8365u, shorts);
+    o = bound_object(&t);
+    TCHECK(o->levels[0].texels[0] == 0x8124u);
+
+    /* 1_5_5_5_REV: R in bits 0-4, A in bit 15 (Direct3D's ARGB1555
+     * when the format is BGRA). */
+    shorts[0] = 0x801Fu;
+    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 4, 1, 1, 0,
+                        V9X_GL_RGBA, 0x8366u, shorts);
+    o = bound_object(&t);
+    TCHECK(o->levels[0].texels[0] == 0xFF00u);
+    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 4, 1, 1, 0,
+                        0x80E1u, 0x8366u, shorts);
+    o = bound_object(&t);
+    TCHECK(o->levels[0].texels[0] == 0xF00Fu);
+
+    /* 2_3_3_REV: R in bits 0-2, B in bits 6-7. */
+    byte[0] = 0x07u;
+    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 3, 1, 1, 0,
+                        V9X_GL_RGB, 0x8362u, byte);
+    o = bound_object(&t);
+    TCHECK(o->levels[0].texels[0] == 0xF800u);
+
+    /* 2_10_10_10_REV: R in bits 0-9, A in 30-31. */
+    element[0] = 0xC00003FFul;
+    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 4, 1, 1, 0,
+                        V9X_GL_RGBA, 0x8368u, element);
+    o = bound_object(&t);
+    TCHECK(o->levels[0].texels[0] == 0xFF00u);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+
+    /* A reversed type still needs its count of components. */
+    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 3, 1, 1, 0,
+                        0x80E0u, 0x8367u, element);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_OPERATION);
+    v9x_gl_textures_release(&t);
+    TCHECK(outstanding == 0l);
+}
+
+/*
+ * PROXY_TEXTURE_2D (GL 1.1, 3.8.1): an image checked, not stored; one the
+ * implementation cannot take leaves the proxy's state zero, with no error.
+ * Minecraft 1.5.2 finds its largest texture so, halving from 16384 until
+ * the width reads back non-zero; every call was INVALID_ENUM.
+ */
+static void test_proxy_texture(void)
+{
+    V9X_GL_STATE s;
+    V9X_GL_TEXTURES t;
+    const V9X_GL_TEXOBJ *o;
+    GLfloat v[1];
+    GLsizei edge;
+    GLsizei found = 0;
+
+    fresh(&s, &t);
+    for (edge = 16384; edge > 0; edge /= 2) {
+        v9x_gl_tex_image_2d(&s, &t, 0x8064u, 0, V9X_GL_RGBA, edge, edge, 0,
+                            V9X_GL_RGBA, V9X_GL_UNSIGNED_BYTE, 0);
+        TCHECK(v9x_gl_tex_get_level_parameter(&s, &t, 0x8064u, 0, 0x1000u,
+                                              v) == 1u);
+        if (v[0] != 0.0f) {
+            found = edge;
+            break;
+        }
+    }
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    TCHECK(found == (GLsizei)V9X_GL_TEXTURE_SIZE_MAX);
+    TCHECK(v9x_gl_tex_get_level_parameter(&s, &t, 0x8064u, 0, 0x1001u, v) ==
+               1u && v[0] == (GLfloat)V9X_GL_TEXTURE_SIZE_MAX);
+    TCHECK(v9x_gl_tex_get_level_parameter(&s, &t, 0x8064u, 0, 0x1003u, v) ==
+               1u && v[0] == (GLfloat)V9X_GL_RGBA);
+    TCHECK(v9x_gl_tex_get_level_parameter(&s, &t, 0x8064u, 0, 0x805Cu, v) ==
+               1u && v[0] == 4.0f);
+    /* The proxy stores nothing: the bound texture has no image, and no
+     * memory was taken. */
+    o = bound_object(&t);
+    TCHECK(o->levels[0].texels == 0 && outstanding == 0l);
+    /* Too big again: the proxy's state back to zero. */
+    v9x_gl_tex_image_2d(&s, &t, 0x8064u, 0, V9X_GL_RGBA, 1024, 1024, 0,
+                        V9X_GL_RGBA, V9X_GL_UNSIGNED_BYTE, 0);
+    TCHECK(v9x_gl_tex_get_level_parameter(&s, &t, 0x8064u, 0, 0x1000u, v) ==
+               1u && v[0] == 0.0f);
+    TCHECK(v9x_gl_tex_get_level_parameter(&s, &t, 0x8064u, 0, 0x1003u, v) ==
+               1u && v[0] == 0.0f);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    /* Arguments no image could have are still errors. */
+    v9x_gl_tex_image_2d(&s, &t, 0x8064u, 0, V9X_GL_RGBA, 3, 4, 0,
+                        V9X_GL_RGBA, V9X_GL_UNSIGNED_BYTE, 0);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_VALUE);
+    v9x_gl_tex_image_2d(&s, &t, 0x8064u, 0, V9X_GL_RGBA, 4, 4, 0,
+                        0x1234u, V9X_GL_UNSIGNED_BYTE, 0);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_ENUM);
+    /* A sub-image of a proxy is not a thing (3.8.2). */
+    v9x_gl_tex_sub_image_2d(&s, &t, 0x8064u, 0, 0, 0, 1, 1, V9X_GL_RGBA,
+                            V9X_GL_UNSIGNED_BYTE, v);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_ENUM);
+    v9x_gl_textures_release(&t);
+    TCHECK(outstanding == 0l);
+}
+
 static void upload_chain(V9X_GL_STATE *s, V9X_GL_TEXTURES *t,
                          unsigned int levels)
 {
@@ -1342,8 +1516,8 @@ static void test_texture_queries(void)
                                           (GLint)V9X_GL_TEXTURE_LEVELS,
                                           0x1000u, v) == 0u);
     TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_VALUE);
-    TCHECK(v9x_gl_tex_get_level_parameter(&s, &t, 0x8064u, 0, 0x1000u,
-                                          v) == 0u);   /* PROXY_TEXTURE_2D */
+    TCHECK(v9x_gl_tex_get_level_parameter(&s, &t, 0x8063u, 0, 0x1000u,
+                                          v) == 0u);   /* PROXY_TEXTURE_1D */
     TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_ENUM);
     TCHECK(v9x_gl_tex_get_level_parameter(&s, &t, V9X_GL_TEXTURE_2D, 0,
                                           0x1234u, v) == 0u);
@@ -1368,6 +1542,8 @@ unsigned int v9x_run_gl_texture_tests(void)
     test_uploads();
     test_unsigned_short_uploads();
     test_packed_pixel_uploads();
+    test_bgra_and_reversed_uploads();
+    test_proxy_texture();
     test_completeness_and_describe();
     test_fit_to_size_max();
     test_lookup_after_reuse_and_growth();

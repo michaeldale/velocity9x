@@ -71,6 +71,11 @@ void v9x_gl_textures_init(V9X_GL_TEXTURES *textures, V9X_GL_ALLOC_FN alloc,
     for (i = 0u; i < 6u; ++i) {
         textures->pack[i] = i == 5u ? 4 : 0;
     }
+    for (i = 0u; i < V9X_GL_TEXTURE_LEVELS; ++i) {
+        textures->proxy[i].width = 0ul;
+        textures->proxy[i].height = 0ul;
+        textures->proxy[i].base_format = 0u;
+    }
 }
 
 /* The ICD's copy of the images, through its hook. */
@@ -531,13 +536,16 @@ unsigned int v9x_gl_tex_get_level_parameter(V9X_GL_STATE *state,
                                             GLenum pname, GLfloat *out)
 {
     const V9X_GL_TEXOBJ *object;
-    const V9X_GL_TEXLEVEL *image;
+    v9x_u32 width;
+    v9x_u32 height;
+    GLenum base;
+    GLfloat absent_format;
     int present;
 
     if (!v9x_gl_tex_allowed(state)) {
         return 0u;
     }
-    if (target != V9X_GL_TEXTURE_2D) {
+    if (target != V9X_GL_TEXTURE_2D && target != V9X_GL_PROXY_TEXTURE_2D) {
         v9x_gl_state_error(state, V9X_GL_INVALID_ENUM);
         return 0u;
     }
@@ -545,28 +553,40 @@ unsigned int v9x_gl_tex_get_level_parameter(V9X_GL_STATE *state,
         v9x_gl_state_error(state, V9X_GL_INVALID_VALUE);
         return 0u;
     }
-    object = v9x_gl_texobj_find(textures,
-                                V9X_GL_TEX_SELECTED(textures).bound);
-    image = &object->levels[level];
-    present = image->texels != 0 && object->base_format != 0u;
+    if (target == V9X_GL_PROXY_TEXTURE_2D) {
+        /* A proxy that could not be made has all its state zero (3.8.1),
+         * its internal format too. */
+        width = textures->proxy[level].width;
+        height = textures->proxy[level].height;
+        base = textures->proxy[level].base_format;
+        present = base != 0u;
+        absent_format = 0.0f;
+    } else {
+        object = v9x_gl_texobj_find(textures,
+                                    V9X_GL_TEX_SELECTED(textures).bound);
+        width = object->levels[level].width;
+        height = object->levels[level].height;
+        base = object->base_format;
+        present = object->levels[level].texels != 0 && base != 0u;
+        absent_format = 1.0f;
+    }
     if (pname >= V9X_GL_TEXTURE_RED_SIZE &&
         pname <= V9X_GL_TEXTURE_INTENSITY_SIZE) {
         out[0] = present
             ? v9x_gl_tex_component_bits(
-                  object->base_format,
-                  (unsigned int)(pname - V9X_GL_TEXTURE_RED_SIZE))
+                  base, (unsigned int)(pname - V9X_GL_TEXTURE_RED_SIZE))
             : 0.0f;
         return 1u;
     }
     switch (pname) {
     case V9X_GL_TEXTURE_WIDTH:
-        out[0] = present ? (GLfloat)(long)image->width : 0.0f;
+        out[0] = present ? (GLfloat)(long)width : 0.0f;
         return 1u;
     case V9X_GL_TEXTURE_HEIGHT:
-        out[0] = present ? (GLfloat)(long)image->height : 0.0f;
+        out[0] = present ? (GLfloat)(long)height : 0.0f;
         return 1u;
     case V9X_GL_TEXTURE_INTERNAL_FORMAT:
-        out[0] = present ? (GLfloat)object->base_format : 1.0f;
+        out[0] = present ? (GLfloat)base : absent_format;
         return 1u;
     case V9X_GL_TEXTURE_BORDER:
         out[0] = 0.0f;
@@ -732,6 +752,10 @@ static GLenum v9x_gl_tex_base_format(GLint internal_format)
     return 0u;
 }
 
+/* GL 1.2's (and EXT_bgra's) formats: RGB and RGBA with blue first. */
+#define V9X_GL_BGR  0x80E0u
+#define V9X_GL_BGRA 0x80E1u
+
 /* Components per pixel of a transfer format, or zero. */
 static unsigned int v9x_gl_tex_components(GLenum format)
 {
@@ -745,8 +769,10 @@ static unsigned int v9x_gl_tex_components(GLenum format)
     case V9X_GL_LUMINANCE_ALPHA:
         return 2u;
     case V9X_GL_RGB:
+    case V9X_GL_BGR:
         return 3u;
     case V9X_GL_RGBA:
+    case V9X_GL_BGRA:
         return 4u;
     default:
         return 0u;
@@ -806,6 +832,17 @@ static v9x_u16 v9x_gl_tex_texel(const v9x_u8 *source, GLenum format,
         r = source[0];
         g = source[1];
         b = source[2];
+        break;
+    case V9X_GL_BGR:
+        b = source[0];
+        g = source[1];
+        r = source[2];
+        break;
+    case V9X_GL_BGRA:
+        b = source[0];
+        g = source[1];
+        r = source[2];
+        a = source[3];
         break;
     default:
         r = source[0];
@@ -869,21 +906,41 @@ static v9x_u32 v9x_gl_tex_source_offset(const V9X_GL_TEXTURES *textures,
 #define V9X_GL_UNSIGNED_SHORT_5_5_5_1     0x8034u
 #define V9X_GL_UNSIGNED_INT_8_8_8_8       0x8035u
 #define V9X_GL_UNSIGNED_INT_10_10_10_2    0x8036u
+/* GL 1.2's (3.6.4, table 3.8): 5_6_5 the same way, and the reversed types,
+ * whose fields run from the least significant bits up. */
+#define V9X_GL_UNSIGNED_BYTE_2_3_3_REV    0x8362u
+#define V9X_GL_UNSIGNED_SHORT_5_6_5       0x8363u
+#define V9X_GL_UNSIGNED_SHORT_5_6_5_REV   0x8364u
+#define V9X_GL_UNSIGNED_SHORT_4_4_4_4_REV 0x8365u
+#define V9X_GL_UNSIGNED_SHORT_1_5_5_5_REV 0x8366u
+#define V9X_GL_UNSIGNED_INT_8_8_8_8_REV   0x8367u
+#define V9X_GL_UNSIGNED_INT_2_10_10_10_REV 0x8368u
 
-/* A packed type's field widths in bits, first (most significant) field
- * first, and how many there are: the components its format must have. */
+/* A packed type's element size in bytes, its field widths in bits in
+ * component order (the format's first component first), how many there
+ * are (the components its format must have), and whether the first field
+ * is in the least significant bits (the _REV types) or the most. */
 typedef struct v9x_gl_tex_packing {
     GLenum type;
+    unsigned int size;
     unsigned int fields;
     unsigned char width[4];
+    int reversed;
 } V9X_GL_TEX_PACKING;
 
 static const V9X_GL_TEX_PACKING v9x_gl_tex_packings[] = {
-    { V9X_GL_UNSIGNED_BYTE_3_3_2, 3u, { 3u, 3u, 2u, 0u } },
-    { V9X_GL_UNSIGNED_SHORT_4_4_4_4, 4u, { 4u, 4u, 4u, 4u } },
-    { V9X_GL_UNSIGNED_SHORT_5_5_5_1, 4u, { 5u, 5u, 5u, 1u } },
-    { V9X_GL_UNSIGNED_INT_8_8_8_8, 4u, { 8u, 8u, 8u, 8u } },
-    { V9X_GL_UNSIGNED_INT_10_10_10_2, 4u, { 10u, 10u, 10u, 2u } }
+    { V9X_GL_UNSIGNED_BYTE_3_3_2, 1u, 3u, { 3u, 3u, 2u, 0u }, 0 },
+    { V9X_GL_UNSIGNED_SHORT_4_4_4_4, 2u, 4u, { 4u, 4u, 4u, 4u }, 0 },
+    { V9X_GL_UNSIGNED_SHORT_5_5_5_1, 2u, 4u, { 5u, 5u, 5u, 1u }, 0 },
+    { V9X_GL_UNSIGNED_INT_8_8_8_8, 4u, 4u, { 8u, 8u, 8u, 8u }, 0 },
+    { V9X_GL_UNSIGNED_INT_10_10_10_2, 4u, 4u, { 10u, 10u, 10u, 2u }, 0 },
+    { V9X_GL_UNSIGNED_BYTE_2_3_3_REV, 1u, 3u, { 3u, 3u, 2u, 0u }, 1 },
+    { V9X_GL_UNSIGNED_SHORT_5_6_5, 2u, 3u, { 5u, 6u, 5u, 0u }, 0 },
+    { V9X_GL_UNSIGNED_SHORT_5_6_5_REV, 2u, 3u, { 5u, 6u, 5u, 0u }, 1 },
+    { V9X_GL_UNSIGNED_SHORT_4_4_4_4_REV, 2u, 4u, { 4u, 4u, 4u, 4u }, 1 },
+    { V9X_GL_UNSIGNED_SHORT_1_5_5_5_REV, 2u, 4u, { 5u, 5u, 5u, 1u }, 1 },
+    { V9X_GL_UNSIGNED_INT_8_8_8_8_REV, 4u, 4u, { 8u, 8u, 8u, 8u }, 1 },
+    { V9X_GL_UNSIGNED_INT_2_10_10_10_REV, 4u, 4u, { 10u, 10u, 10u, 2u }, 1 }
 };
 
 /* The packing of a packed type, or null for one that is not packed. */
@@ -905,34 +962,29 @@ static const V9X_GL_TEX_PACKING *v9x_gl_tex_packing(GLenum type)
 static unsigned int v9x_gl_tex_pixel_bytes(GLenum type,
                                            unsigned int components)
 {
-    if (type == V9X_GL_UNSIGNED_BYTE_3_3_2) {
-        return 1u;
-    }
-    if (type == V9X_GL_UNSIGNED_SHORT_4_4_4_4 ||
-        type == V9X_GL_UNSIGNED_SHORT_5_5_5_1) {
-        return 2u;
-    }
-    if (type == V9X_GL_UNSIGNED_INT_8_8_8_8 ||
-        type == V9X_GL_UNSIGNED_INT_10_10_10_2) {
-        return 4u;
+    const V9X_GL_TEX_PACKING *packing = v9x_gl_tex_packing(type);
+
+    if (packing != 0) {
+        return packing->size;
     }
     return components * (type == V9X_GL_UNSIGNED_SHORT ? 2u : 1u);
 }
 
 /*
- * One packed element's fields as bytes. The element is read in memory
- * order, swapped when UNPACK_SWAP_BYTES says so, and its first field is in
- * the most significant bits; a field f of n bits stands for f / (2^n - 1)
- * (EXT_packed_pixels), rounded here to the nearest byte step.
+ * One packed element's fields as bytes, in component order. The element is
+ * read in memory order, swapped when UNPACK_SWAP_BYTES says so; its first
+ * field is in the most significant bits, or the least for a _REV type. A
+ * field f of n bits stands for f / (2^n - 1) (EXT_packed_pixels), rounded
+ * here to the nearest byte step.
  */
 static void v9x_gl_tex_fetch_packed(const V9X_GL_TEXTURES *textures,
-                                    const v9x_u8 *source, GLenum type,
+                                    const v9x_u8 *source,
+                                    const V9X_GL_TEX_PACKING *packing,
                                     v9x_u8 *bytes)
 {
-    const V9X_GL_TEX_PACKING *packing = v9x_gl_tex_packing(type);
-    unsigned int size = v9x_gl_tex_pixel_bytes(type, 0u);
+    unsigned int size = packing->size;
     v9x_u32 element = 0ul;
-    unsigned int shift = size * 8u;
+    unsigned int shift = packing->reversed ? 0u : size * 8u;
     unsigned int i;
 
     /* Little endian in memory, as every x86 GL reads a native element. */
@@ -945,8 +997,13 @@ static void v9x_gl_tex_fetch_packed(const V9X_GL_TEXTURES *textures,
         v9x_u32 maximum = (1ul << packing->width[i]) - 1ul;
         v9x_u32 value;
 
-        shift -= packing->width[i];
-        value = (element >> shift) & maximum;
+        if (packing->reversed) {
+            value = (element >> shift) & maximum;
+            shift += packing->width[i];
+        } else {
+            shift -= packing->width[i];
+            value = (element >> shift) & maximum;
+        }
         bytes[i] = (v9x_u8)((value * 255ul + maximum / 2ul) / maximum);
     }
 }
@@ -961,11 +1018,12 @@ static void v9x_gl_tex_fetch(const V9X_GL_TEXTURES *textures,
                              const v9x_u8 *source, GLenum type,
                              unsigned int components, v9x_u8 *bytes)
 {
+    const V9X_GL_TEX_PACKING *packing = v9x_gl_tex_packing(type);
     unsigned int i;
     v9x_u32 value;
 
-    if (v9x_gl_tex_packing(type) != 0) {
-        v9x_gl_tex_fetch_packed(textures, source, type, bytes);
+    if (packing != 0) {
+        v9x_gl_tex_fetch_packed(textures, source, packing, bytes);
         return;
     }
     for (i = 0u; i < components; ++i) {
@@ -980,12 +1038,18 @@ static void v9x_gl_tex_fetch(const V9X_GL_TEXTURES *textures,
     }
 }
 
+/* The target, format and type checks glTexImage2D and glTexSubImage2D
+ * share; only glTexImage2D takes the proxy (`proxy_allowed`), as there is
+ * no image of a proxy to replace part of (3.8.2). */
 static int v9x_gl_tex_format_checks(V9X_GL_STATE *state, GLenum target,
-                                    GLenum format, GLenum type)
+                                    GLenum format, GLenum type,
+                                    int proxy_allowed)
 {
     const V9X_GL_TEX_PACKING *packing = v9x_gl_tex_packing(type);
+    int target_ok = target == V9X_GL_TEXTURE_2D ||
+                    (proxy_allowed && target == V9X_GL_PROXY_TEXTURE_2D);
 
-    if (target != V9X_GL_TEXTURE_2D || v9x_gl_tex_components(format) == 0u) {
+    if (!target_ok || v9x_gl_tex_components(format) == 0u) {
         v9x_gl_state_error(state, V9X_GL_INVALID_ENUM);
         return 0;
     }
@@ -1025,10 +1089,37 @@ void v9x_gl_tex_image_2d(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
     GLsizei y;
 
     if (!v9x_gl_tex_allowed(state) ||
-        !v9x_gl_tex_format_checks(state, target, format, type)) {
+        !v9x_gl_tex_format_checks(state, target, format, type, 1)) {
         return;
     }
     base = v9x_gl_tex_base_format(internal_format);
+    if (target == V9X_GL_PROXY_TEXTURE_2D) {
+        V9X_GL_TEXPROXY *proxy;
+
+        /* Arguments no image could have are errors for the proxy too; one
+         * this implementation cannot make (a border, an edge past 512)
+         * zeroes the proxy's level with no error (3.8.1). */
+        if (base == 0u || level < 0 ||
+            level >= (GLint)V9X_GL_TEXTURE_LEVELS || border < 0 ||
+            border > 1 || width < 0 || height < 0 ||
+            ((width - 2 * border) & (width - 2 * border - 1)) != 0 ||
+            ((height - 2 * border) & (height - 2 * border - 1)) != 0) {
+            v9x_gl_state_error(state, V9X_GL_INVALID_VALUE);
+            return;
+        }
+        proxy = &textures->proxy[level];
+        if (border != 0 || !v9x_gl_tex_power_of_two(width) ||
+            !v9x_gl_tex_power_of_two(height)) {
+            proxy->width = 0ul;
+            proxy->height = 0ul;
+            proxy->base_format = 0u;
+            return;
+        }
+        proxy->width = (v9x_u32)width;
+        proxy->height = (v9x_u32)height;
+        proxy->base_format = base;
+        return;
+    }
     /* Borders (border 1) are legal in GL 1.1 and not implemented; refused
      * as a value the implementation cannot take. */
     if (base == 0u || level < 0 || level >= (GLint)V9X_GL_TEXTURE_LEVELS ||
@@ -1094,7 +1185,7 @@ void v9x_gl_tex_sub_image_2d(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
     GLsizei y;
 
     if (!v9x_gl_tex_allowed(state) ||
-        !v9x_gl_tex_format_checks(state, target, format, type)) {
+        !v9x_gl_tex_format_checks(state, target, format, type, 0)) {
         return;
     }
     if (level < 0 || level >= (GLint)V9X_GL_TEXTURE_LEVELS) {

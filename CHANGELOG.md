@@ -39,6 +39,16 @@ build identifier so exact guest-tested binaries remain traceable.
   which shared the refusal only for two-texture draws
   ([record](docs/issues/2026-12-04-fs98-d3d-black-sky-untextured.md)).
 
+- **OpenGL: textures in BGRA and GL 1.2's packed pixel types, and the
+  proxy texture.** Minecraft 1.5.2's title screen drew as blank boxes on
+  an HD 2500: the OpenGL driver refused 76 of its 78 texture uploads, so
+  no texture had a picture. It now takes the BGR and BGRA formats, GL
+  1.2's packed types (`5_6_5` and the `_REV` types), and
+  `GL_PROXY_TEXTURE_2D`, which Minecraft uses to find the largest texture
+  size. Checked by unit tests only; Minecraft 1.5.2 has not been run
+  (GitHub issue 29,
+  [record](docs/issues/2026-12-04-minecraft-152-bgra-uploads-refused.md)).
+
 ## 1.3.0 - 2026-12-04
 
 - **`ati` package: Direct3D twice as fast on GCN and Evergreen cards whose

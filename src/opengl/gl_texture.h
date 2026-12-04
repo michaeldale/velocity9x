@@ -19,6 +19,7 @@
 #include "gl_state.h"
 
 #define V9X_GL_TEXTURE_2D          0x0DE1u
+#define V9X_GL_PROXY_TEXTURE_2D    0x8064u
 #define V9X_GL_TEXTURE_MAG_FILTER  0x2800u
 #define V9X_GL_TEXTURE_MIN_FILTER  0x2801u
 #define V9X_GL_TEXTURE_WRAP_S      0x2802u
@@ -63,6 +64,14 @@ typedef struct v9x_gl_texlevel {
     v9x_u32 width;
     v9x_u32 height;
 } V9X_GL_TEXLEVEL;
+
+/* One level of PROXY_TEXTURE_2D (3.8.1): what the last proxy image would
+ * have been, all zero when it could not have been made. No texels. */
+typedef struct v9x_gl_texproxy {
+    v9x_u32 width;
+    v9x_u32 height;
+    GLenum base_format;
+} V9X_GL_TEXPROXY;
 
 /* A half-open rectangle of texels; empty when right <= left. */
 typedef struct v9x_gl_texrect {
@@ -175,6 +184,9 @@ typedef struct v9x_gl_textures {
     /* The pack parameters, indexed by pname - PACK_SWAP_BYTES, which
      * glReadPixels reads (gl_pixels.c). */
     GLint pack[6];
+    /* The proxy target's levels: one per context, not per unit or object,
+     * as the proxy is not a texture object (3.8.1). */
+    V9X_GL_TEXPROXY proxy[V9X_GL_TEXTURE_LEVELS];
 } V9X_GL_TEXTURES;
 
 void v9x_gl_textures_init(V9X_GL_TEXTURES *textures, V9X_GL_ALLOC_FN alloc,
@@ -204,15 +216,17 @@ int v9x_gl_tex_restore_units(V9X_GL_TEXTURES *textures,
  * glGetTexParameter, glGetTexLevelParameter and glGetTexEnv (6.1.3): the
  * values as floats in `out` (up to four), and the count; zero after
  * recording an error - INVALID_OPERATION inside Begin/End, INVALID_ENUM for
- * a target or name not taken (TEXTURE_2D only, as glTexImage2D takes: no
- * 1D textures and no proxies yet), INVALID_VALUE for a level outside the
+ * a target or name not taken (TEXTURE_2D, and PROXY_TEXTURE_2D for the
+ * level query: no 1D textures), INVALID_VALUE for a level outside the
  * chain. *colour is set non-zero when the values are a colour, which an
  * integer query maps rather than rounds (6.1.2).
  *
  * A level with no image answers width, height and sizes 0 and internal
  * format 1, the state table's initial values. An image's internal format
  * is its base format; the sizes are those it is stored with: RGB565 for
- * RGB and LUMINANCE (luminance 5), ARGB4444 for the rest.
+ * RGB and LUMINANCE (luminance 5), ARGB4444 for the rest. A proxy level
+ * answers the image its last glTexImage2D would have made, every value 0
+ * (internal format too) when that one could not have been made.
  */
 unsigned int v9x_gl_tex_get_parameter(V9X_GL_STATE *state,
                                       V9X_GL_TEXTURES *textures,
@@ -242,6 +256,13 @@ void v9x_gl_tex_env(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
                     GLenum target, GLenum pname, const GLfloat *values);
 void v9x_gl_pixel_store(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
                         GLenum pname, GLint value);
+/*
+ * glTexImage2D and glTexSubImage2D. Formats: ALPHA, LUMINANCE,
+ * LUMINANCE_ALPHA, RED/GREEN/BLUE, RGB, RGBA and GL 1.2's BGR and BGRA.
+ * Types: UNSIGNED_BYTE, UNSIGNED_SHORT, EXT_packed_pixels' five and GL
+ * 1.2's reversed packed types. glTexImage2D also takes PROXY_TEXTURE_2D,
+ * which checks the image and stores only its size and format.
+ */
 void v9x_gl_tex_image_2d(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
                          GLenum target, GLint level, GLint internal_format,
                          GLsizei width, GLsizei height, GLint border,
