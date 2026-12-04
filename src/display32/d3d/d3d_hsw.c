@@ -1940,6 +1940,7 @@ static void v9x_d3d_hsw_draw_desc(const V9X_R3D_DRAW *draw,
     d->index_count = 0ul;
     d->strip = 0u;
     d->cull = V9X_HSW_DRAW_CULL_NONE;
+    d->alpha_test = state->blend.alpha_test;
 }
 
 /*
@@ -2816,6 +2817,13 @@ static int v9x_d3d_hsw_draw_tnl_indexed(const V9X_R3D_DRAW *draw,
     vs->segments = v9x_d3d_hsw_segs;
     vs->segment_count = tnl->segment_count > 1ul ?
                             (v9x_u8)(tnl->segment_count - 1ul) : (v9x_u8)0u;
+    /* The batch's one 3DSTATE_WM serves every segment, while each points
+     * at its own blend state: Kill Pixel if any of them alpha-tests. */
+    for (seg = 1ul; seg < tnl->segment_count; ++seg) {
+        if (v9x_d3d_hsw_seg_state[seg].blend.alpha_test != 0u) {
+            d->alpha_test = 1u;
+        }
+    }
     /* The batch in the vertex area's last 4 KB, which the submission
      * starts from in place of the slot's batch area (the tail's layout
      * above). */
@@ -3660,6 +3668,7 @@ int v9x_d3d_hsw_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
     d.index_count = 0ul;
     d.strip = 0u;
     d.cull = V9X_HSW_DRAW_CULL_NONE;
+    d.alpha_test = 0u;
     v9x_intel_hsw_batch_init(&batch, v9x_d3d_hsw_reserve(slot.batch_off),
                              slot.batch_bytes / 4ul);
     if (v9x_d3d_hsw_workload(&batch, V9X_D3D_HSW_GFX(slot.state_off),

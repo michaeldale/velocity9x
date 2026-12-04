@@ -2095,16 +2095,20 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
          * writes are masked by the blend state below. A zero WM and PS,
          * with or without SBE's attribute, never retired on the 4570
          * (Phase F2b, runs 1 and 2). */
+        /* Kill Pixel for a kernel's discard and for the blend state's
+         * alpha test alike (struct v9x_hsw_draw, alpha_test). */
         if (ps != 0) {
             v9x_hsw_wm(batch, V9X_HSW_BARY_PERSPECTIVE_PIXEL,
-                       ps->kill ? V9X_HSW_WM_KILL_PIXEL : 0ul);
+                       ps->kill || draw->alpha_test ? V9X_HSW_WM_KILL_PIXEL
+                                                    : 0ul);
             /* The sampler count field is in groups of four. */
             v9x_hsw_ps_simd8(batch, draw->kernel, (v9x_u8)(1u + ps->stages),
                              ps->stages != 0u ? 1u : 0u, 1u,
                              V9X_HSW_DRAW_SETUP_GRF,
                              V9X_HSW_PS_PUSH_CONSTANTS);
         } else {
-            v9x_intel_hsw_wm(batch, V9X_HSW_BARY_PERSPECTIVE_PIXEL);
+            v9x_hsw_wm(batch, V9X_HSW_BARY_PERSPECTIVE_PIXEL,
+                       draw->alpha_test ? V9X_HSW_WM_KILL_PIXEL : 0ul);
             v9x_intel_hsw_ps_simd8(batch, draw->kernel,
                                    shade ? V9X_HSW_SHADE_BINDING_ENTRIES : 1u,
                                    shade ? 1u : 0u, 1u,

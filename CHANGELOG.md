@@ -50,6 +50,26 @@ build identifier so exact guest-tested binaries remain traceable.
   (GitHub issue 29,
   [record](docs/issues/2026-12-04-minecraft-152-bgra-uploads-refused.md)).
 
+- **OpenGL: GL 1.2's `GL_RESCALE_NORMAL`.** In a Minecraft 1.5.2 world
+  the game printed `1280: Invalid enum` every frame: it turns this
+  setting on and off around every animal and item it draws, and the
+  driver refused it. The driver now accepts it and lights those models
+  as with `GL_NORMALIZE`. Measured in the reporter's world on the HD
+  2500 (GitHub issue 29,
+  [record](docs/issues/2026-12-04-minecraft-152-bgra-uploads-refused.md)).
+
+- **`intel-gma` package, HD 2000 to HD 4600: alpha-tested surfaces no
+  longer cut holes in what is behind them.** In Minecraft 1.5.2 the
+  ground behind tall grass and flowers showed the sky. With the alpha
+  test on, the driver did not tell the chip that pixels may be thrown
+  away, so it could write depth for the see-through parts of a sprite
+  before discarding them, and anything drawn behind them later was
+  hidden. It now sets that flag for every alpha-tested draw, in
+  Direct3D and OpenGL alike. Measured in the reporter's world on the HD
+  2500; not run on Sandy Bridge or Haswell, which take the same change
+  (GitHub issue 29,
+  [record](docs/issues/2026-12-04-minecraft-152-bgra-uploads-refused.md)).
+
 ## 1.3.0 - 2026-12-04
 
 - **`ati` package: Direct3D twice as fast on GCN and Evergreen cards whose

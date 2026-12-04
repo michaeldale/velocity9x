@@ -748,6 +748,13 @@ struct v9x_hsw_draw {
     v9x_u32 index_count;
     v9x_u8 strip;
     v9x_u8 cull;
+    /* Appended 2026-12-04. alpha_test: the blend state enables the alpha
+     * test, so 3DSTATE_WM says the pixel shader may kill pixels (Pixel
+     * Shader Kill Pixel; Vol 2 requires it whenever the API alpha test is
+     * on, as for a kernel's discard). Without it the depth test and write
+     * may run before the alpha test, and a discarded pixel still writes
+     * depth. Every site that sets cull sets this. */
+    v9x_u8 alpha_test;
 };
 
 /*

@@ -970,17 +970,19 @@ static v9x_status v9x_snb_workload(struct v9x_hsw_batch *batch,
         v9x_intel_snb_wm(batch, draw->kernel, (v9x_u8)(1u + ps->stages),
                          ps->stages != 0u ? 1u : 0u, V9X_HSW_WIDE_ATTRIBUTES,
                          V9X_SNB_SETUP_GRF, V9X_HSW_BARY_PERSPECTIVE_PIXEL,
-                         ps->kill);
+                         (v9x_u8)(ps->kill || draw->alpha_test ? 1u : 0u));
     } else {
         v9x_intel_snb_clip_screen(batch);
         v9x_intel_snb_sf(batch, V9X_HSW_SHADE_ATTRIBUTES,
                          V9X_SNB_TL_READ_OFFSET, V9X_SNB_TL_READ_LENGTH,
                          draw->cull, draw->flat ? V9X_SNB_TL_FLAT_MASK : 0ul);
         /* The sampler count field is in groups of four. A depth-only draw
-         * still dispatches; its colour writes are masked by the blend. */
+         * still dispatches; its colour writes are masked by the blend.
+         * The alpha test needs Kill Pixel as Haswell's does (hsw_3d.c). */
         v9x_intel_snb_wm(batch, draw->kernel, V9X_HSW_SHADE_BINDING_ENTRIES,
                          1u, V9X_HSW_SHADE_ATTRIBUTES, V9X_SNB_SETUP_GRF,
-                         V9X_HSW_BARY_PERSPECTIVE_PIXEL, 0u);
+                         V9X_HSW_BARY_PERSPECTIVE_PIXEL,
+                         (v9x_u8)(draw->alpha_test ? 1u : 0u));
     }
     if (ps != 0) {
         v9x_intel_snb_constant_ps(batch, ps->constants, ps->constant_grfs);

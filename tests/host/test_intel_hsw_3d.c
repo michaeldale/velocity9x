@@ -687,6 +687,7 @@ static void test_phase_d_draw(void)
     draw.index_count = 0ul;
     draw.strip = 0u;
     draw.cull = V9X_HSW_DRAW_CULL_NONE;
+    draw.alpha_test = 0u;
     v9x_intel_hsw_batch_init(&batch, dw, 512ul);
     CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01824000ul, 0x2000ul, &draw,
                                       0x01821028ul, 0xc0de0041ul) ==
@@ -895,6 +896,7 @@ static void test_phase_e_shade(void)
     draw.index_count = 0ul;
     draw.strip = 0u;
     draw.cull = V9X_HSW_DRAW_CULL_NONE;
+    draw.alpha_test = 0u;
     v9x_intel_hsw_batch_init(&batch, dw, 512ul);
     CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01824000ul, 0x2000ul, &draw,
                                       0x01821028ul, 0xc0de0041ul) ==
@@ -980,6 +982,7 @@ static void test_phase_f1b_depth(void)
     draw.index_count = 0ul;
     draw.strip = 0u;
     draw.cull = V9X_HSW_DRAW_CULL_NONE;
+    draw.alpha_test = 0u;
     v9x_intel_hsw_batch_init(&batch, dw, 512ul);
     CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01824000ul, 0x2000ul, &draw,
                                       0x01821028ul, 0xc0de0041ul) ==
@@ -1076,6 +1079,7 @@ static void test_phase_f2_tl(void)
     draw.index_count = 0ul;
     draw.strip = 0u;
     draw.cull = V9X_HSW_DRAW_CULL_NONE;
+    draw.alpha_test = 0u;
     v9x_intel_hsw_batch_init(&batch, dw, 512ul);
     CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01804000ul, 0xc000ul, &draw,
                                       0x01801020ul, 7ul) == V9X_STATUS_OK);
@@ -1239,6 +1243,7 @@ static void test_indexed_cull(void)
     draw.index_count = 21ul;
     draw.strip = 0u;
     draw.cull = V9X_HSW_DRAW_CULL_CCW;
+    draw.alpha_test = 0u;
     v9x_intel_hsw_batch_init(&batch, dw, 512ul);
     CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01804000ul, 0xc000ul, &draw,
                                       0x01801020ul, 7ul) == V9X_STATUS_OK);
@@ -1401,6 +1406,7 @@ static void v9x_vs_test_draw(struct v9x_hsw_draw *draw,
     draw->index_count = 0ul;
     draw->strip = 0u;
     draw->cull = V9X_HSW_DRAW_CULL_NONE;
+    draw->alpha_test = 0u;
     vs->kernel = 0x1b40ul;
     vs->constants = 0x018055a0ul;
     vs->constant_grfs = 2u;
@@ -1826,6 +1832,7 @@ static void test_phase_f2b_depth_only(void)
     draw.index_count = 0ul;
     draw.strip = 0u;
     draw.cull = V9X_HSW_DRAW_CULL_NONE;
+    draw.alpha_test = 0u;
     v9x_intel_hsw_batch_init(&batch, dw, 512ul);
     CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01824000ul, 0x2000ul, &draw,
                                       0x01821028ul, 9ul) == V9X_STATUS_OK);
@@ -1870,6 +1877,22 @@ static void test_phase_f2b_depth_only(void)
     at = v9x_find_command(dw, batch.used, 0x7b000005ul);
     CHECK(primitives == 1ul && at < batch.used && dw[at + 2ul] == 12ul &&
           dw[at + 3ul] == 0ul);
+
+    /* The alpha test in BLEND_STATE needs WM DW1's Pixel Shader Kill Pixel
+     * (25), as a kernel's discard does: without it the depth test and
+     * write may run before the test, and a discarded pixel still writes
+     * depth (Minecraft's tall grass on the HD 2500, 2026-12-04). */
+    colour_at = v9x_find_command(colour, colour_batch.used, 0x78140001ul);
+    CHECK(colour_at < colour_batch.used &&
+          (colour[colour_at + 1ul] & 0x02000000ul) == 0ul);
+    draw.alpha_test = 1u;
+    v9x_intel_hsw_batch_init(&colour_batch, colour, 512ul);
+    CHECK(v9x_intel_hsw_draw_workload(&colour_batch, 0x01824000ul, 0x2000ul,
+                                      &draw, 0x01821028ul, 9ul) ==
+          V9X_STATUS_OK);
+    colour_at = v9x_find_command(colour, colour_batch.used, 0x78140001ul);
+    CHECK(colour_at < colour_batch.used &&
+          (colour[colour_at + 1ul] & 0x02000000ul) != 0ul);
 }
 
 /*
@@ -2053,6 +2076,7 @@ static void test_ps11_workload(void)
     draw.index_count = 0ul;
     draw.strip = 0u;
     draw.cull = V9X_HSW_DRAW_CULL_NONE;
+    draw.alpha_test = 0u;
     ps.constants = 0x01824d20ul;
     ps.constant_grfs = 7u;
     ps.stages = 4u;

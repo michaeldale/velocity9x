@@ -1,7 +1,8 @@
 # Minecraft 1.5.2 on an HD 2500 draws its title screen as blank boxes: BGRA, reversed packed types and the proxy texture refused
 
-Date: 2026-12-04. Status: **fixed on main `4bb1ec14`, measured on the
-reporter's machine.**
+Date: 2026-12-04. Status: **title screen fixed on main `4bb1ec14`;
+RESCALE_NORMAL and the holes behind tall grass (Gen6/7 Kill Pixel) fixed,
+uncommitted; all measured on the reporter's machine.**
 
 GitHub issue 29 (Avon1, closed; comment of 2026-12-04) and report
 V9X-QE89FR, driver 1.3.0 (`98d7ac50`), the HD 2500 `8086:0152` of
@@ -96,9 +97,75 @@ profile's arguments, `-TimeoutSeconds 100`, stdout captured):
   logo, splash text, buttons with their labels, the blurred panorama
   (not committed: the game's art).
 
+## In a world: RESCALE_NORMAL refused (fixed), holes behind tall grass (open)
+
+The reporter loaded a world on `4bb1ec14`'s set (report V9X-A9KGTY,
+2026-12-04): the world draws, but the console prints `1280: Invalid
+enum` "@ Post render" every frame and parts of the ground show the sky.
+V9XGL.LOG for the process: glEnable INVALID_ENUM 24,018 times and
+glDisable 23,367, around entity draws (`gl-error-before` lists
+glRotatef, glColor4f, glPushMatrix, glTranslatef, glCallList). No draw
+refused, none on the CPU.
+
+The capability table held OpenGL 1.1's 60 enables; GL 1.2's
+RESCALE_NORMAL (0x803A), which Minecraft 1.5 sets around each entity,
+was INVALID_ENUM. The pname is inferred from the call pattern, not
+logged. It is now a capability (TRANSFORM and ENABLE groups, queryable)
+and draws as NORMALIZE: for unit normals under a uniform scale, the case
+rescaling exists for, the two give the same normal. Host test
+`test_rescale_normal` (tests/host/test_gl_light.c) failed before (the
+enable set INVALID_ENUM, a normal halved by a scale of 2 lit 0.44) and
+passes after (0.84).
+
+Measured on M-KCC008 boot 61 (`5b2adeea-dirty`, the fix uncommitted, by
+`run-release-checks.ps1 -Machine hd2500`): 8 of 8 files hash-checked,
+the six probes PASS (V9XR3DP COMPLETE). The reporter's save
+`world_1.5.2` loaded through the agent (list clicks need the button held
+about 300 ms): over two minutes in the world, the process's only
+gl-errors are the startup glTexParameteri and glGetIntegerv below; the
+per-frame glEnable/glDisable errors are gone.
+
+Still wrong in the same run: sky-coloured holes in the ground, in the
+same place in two screenshots 30 s apart (not chunk loading), always
+behind tall-grass and flower sprites. That pattern fits the sprites'
+transparent texels writing depth without being discarded, so ground drawn
+after them fails the depth test. `alpha-dropped` only applies to RGB565
+textures, so the skip that drops an alpha test that can discard nothing
+was not the suspect.
+
+## Holes behind tall grass: Kill Pixel off under the alpha test (fixed)
+
+The Gen7 path (`hsw_3d.c`, Ivy Bridge and Haswell) enables Direct3D's
+and GL's alpha test in BLEND_STATE (DW1 16) but emitted 3DSTATE_WM with
+Pixel Shader Kill Pixel (DW1 25) only for a pixel shader 1.x kernel that
+discards, never for the fixed-function kernel. Ivy Bridge/Haswell Vol 2
+requires that bit whenever the API alpha test is enabled, and Mesa's
+gen7 WM state sets it for `Color.AlphaEnabled`. Without it the WM may
+run the depth test and write ahead of the shader, so a pixel the alpha
+test then discards has already written depth. Sandy Bridge's
+`snb_3d.c` had the same gap (3DSTATE_WM DW5 22) and gets the same fix.
+
+`struct v9x_hsw_draw` gains `alpha_test` (appended), filled from the
+mapped blend state in `v9x_d3d_hsw_draw_desc`, OR-ed over a T&L batch's
+segments (one WM serves them all), and zero for the depth fill. The
+batch writers set Kill Pixel for it, with or without a pixel shader.
+Host tests in `test_intel_hsw_3d.c` (`test_phase_f2b_depth_only`) and
+`test_intel_snb_3d.c` (`test_draw_workload`, `test_ps11_workload`)
+failed before (bit clear) and pass after.
+
+Measured on M-KCC008 boot 62 (`5b2adeea-dirty`, both fixes uncommitted,
+by `run-release-checks.ps1 -Machine hd2500`): 8 of 8 files, the six
+probes PASS (V9XR3DP COMPLETE). `world_1.5.2` from the same spawn: the
+ground behind tall grass and flowers draws, no sky showing through
+(agent screenshot 50 s after Play, against the boot 61 ones). V9XGL.LOG:
+only the two startup errors; `hw-refused=0`, `cpu=0/0`.
+
+Not measured: the frame rate with Kill Pixel set (it can cost early
+depth rejection on alpha-tested draws only), the Haswell 4570 and the
+HD 3000 under the change, and Gen4/5 (`g4_3d.c`, a separate design).
+
 ## Not checked
 
-- A world loaded and played; only the title screen ran.
 - The glTexParameteri and glGetIntegerv INVALID_ENUMs (one each per
   run, at startup): their pnames are not in the log. OptiFine prints
   `OpenGL Mipmap levels: Not available (GL12.GL_TEXTURE_MAX_LEVEL)`, so
