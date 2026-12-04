@@ -319,6 +319,7 @@ A decision record is a dated finding or choice, with the evidence that produced 
 - [2026-12-03 G31 GMA 3100 (M-XE3N3X) gets the Gen3 texture pool: 64 MiB mapped, 32 MiB pool, Direct3D texture memory 2 MiB to 34 MiB, every release probe passing; Pineview takes it as the same design, unmeasured](2026-12-03-g31-texture-pool.md)
 - [2026-12-04 R7 250 (i5-4570) full 3DMark 2001 SE after the viewport clip: all 21 tests complete, 2537 (vsync off, recorded not compared); no CP stall, no refusal, no dropped shader draw](2026-12-04-r7-250-3dmark2001se-after-viewport-clip.md)
 - [2026-12-04 R7 250 (i5-4570): the BIOS marks the BAR UC, so the PAT fallback ran, and it left the CP window (ring, vertices, shaders) uncached; covering it took 3DMark 2001 SE from 2537 to 5299, vsync off](2026-12-04-r7-250-cp-window-uncached.md)
+- [2026-12-04 Turks (issue 36's HD 7570): the BIOS leaves 100/150 MHz at 900 mV and every faster level needs 1000 mV; the interpreter gains indirect I/O for SetMemoryClock, and a driver path sets the performance level's VDDC and clocks, host-tested on the reporter's VBIOS, not run on a card](2026-12-04-turks-clocks-from-the-vbios.md)
 - [2026-12-03 The viewport clip (branch viewport-clip) on seven machines: GMA 950, G31, HD 4000, Carrizo, X1300, RIVA 128 and Voodoo5; no probe verdict changed against 1.2.0; the probes use full-target viewports, so this checks the changed paths for regressions, not the cut itself](2026-12-03-viewport-clip-seven-machines.md)
 
 ## Matrox

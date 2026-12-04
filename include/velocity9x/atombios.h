@@ -11,10 +11,13 @@
  * its no-change runs ended with every register where it began
  * (docs\decisions\2026-11-18-oland-clocks-left-by-the-bios.md).
  *
- * Supported: register access in memory-mapped mode only (SET_ATI_PORT 0),
- * the parameter, workspace, data-table and scratch operands, every opcode
+ * Supported: register access memory-mapped (SET_ATI_PORT 0) and through the
+ * VBIOS's indirect I/O programs (SET_ATI_PORT n, the IndirectIOAccess data
+ * table, as atom.c's atom_iio_execute runs them; Turks's
+ * DynamicMemorySettings reaches the memory controller that way), the
+ * parameter, workspace, data-table and scratch operands, every opcode
  * atom.c implements but REPEAT, SAVEREG and RESTOREREG. A table that asks
- * for anything else (indirect I/O, the PLL or MC operand) stops with
+ * for anything else (PCI or SYSIO ports, the PLL or MC operand) stops with
  * V9X_STATUS_UNSUPPORTED, before or after some of its writes: a caller
  * must treat any failure as "the hardware may be half way".
  *
@@ -39,10 +42,13 @@
 #define V9X_ATOM_CMD_SET_MEMORY_CLOCK 11u
 #define V9X_ATOM_CMD_GET_MEMORY_CLOCK 47u
 #define V9X_ATOM_CMD_GET_ENGINE_CLOCK 48u
+#define V9X_ATOM_CMD_SET_VOLTAGE      67u
 
 /* Data tables (ATOM_MASTER_LIST_OF_DATA_TABLES). */
 #define V9X_ATOM_DATA_FIRMWARE_INFO   4u
 #define V9X_ATOM_DATA_POWERPLAY_INFO  15u
+#define V9X_ATOM_DATA_INDIRECT_IO     23u
+#define V9X_ATOM_DATA_VOLTAGE_OBJECT  32u
 
 /* Arrays the interpreter owns: workspace for every table on the call
  * chain, parameter space the caller passes in, and the FB scratch. */
@@ -50,6 +56,8 @@
 #define V9X_ATOM_SCRATCH_DWORDS  64u
 #define V9X_ATOM_DEPTH_MAX       8u
 #define V9X_ATOM_STEP_LIMIT      2000000ul
+/* Indirect I/O programs, indexed by their START byte (atom.c ctx->iio). */
+#define V9X_ATOM_IIO_PORTS       256u
 
 struct v9x_atom_io {
     void *context;
@@ -80,6 +88,8 @@ struct v9x_atom {
     v9x_u32 ws_used;
     v9x_u32 ws[V9X_ATOM_WS_DWORDS];
     v9x_u32 scratch[V9X_ATOM_SCRATCH_DWORDS];
+    /* Each indirect I/O program's ROM offset, 0 where none is defined. */
+    v9x_u32 iio[V9X_ATOM_IIO_PORTS];
     /* The opcode and table offset a failure stopped at, for a report. */
     v9x_u32 fault_opcode;
     v9x_u32 fault_offset;

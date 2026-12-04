@@ -45,7 +45,9 @@ radeon/JUNIPER_me.bin, radeon/REDWOOD_me.bin (radeon/REDWOOD_pfp.bin is
 radeon/CEDAR_pfp.bin byte for byte), radeon/TURKS_pfp.bin
 (radeon/TURKS_me.bin is radeon/CAICOS_me.bin byte for byte), radeon/ARUBA_pfp.bin,
 radeon/ARUBA_me.bin, radeon/RV630_pfp.bin and radeon/RV630_me.bin,
-carried unchanged as data. linux-firmware's WHENCE: "Licence:
+carried unchanged as data. The microcode it loads into the HD 7570's
+memory controller sequencer is linux-firmware's radeon/TURKS_mc.bin,
+carried unchanged as data too. linux-firmware's WHENCE: "Licence:
 Redistributable. See LICENSE.radeon for details." LICENSE.radeon follows.
 
 Copyright (C) 2009-2017  Advanced Micro Devices, Inc. All rights reserved.

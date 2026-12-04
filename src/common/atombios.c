@@ -41,6 +41,32 @@
 #define V9X_ATOM_CASE_MAGIC   0x63u
 #define V9X_ATOM_CASE_END     0x5a5au
 
+/* Indirect I/O (atom.c ATOM_IIO_*): the data table's programs follow its
+ * four-byte header, each START, a port byte, then operations to END. A
+ * port's read program is iio[port], its write program iio[port | 80h]:
+ * issue 36's Turks VBIOS defines ports 2, 3 and 4 and their writes as 130,
+ * 131 and 132. */
+#define V9X_ATOM_IIO_HEADER     4u
+#define V9X_ATOM_IIO_NOP        0u
+#define V9X_ATOM_IIO_START      1u
+#define V9X_ATOM_IIO_READ       2u
+#define V9X_ATOM_IIO_WRITE      3u
+#define V9X_ATOM_IIO_CLEAR      4u
+#define V9X_ATOM_IIO_SET        5u
+#define V9X_ATOM_IIO_MOVE_INDEX 6u
+#define V9X_ATOM_IIO_MOVE_ATTR  7u
+#define V9X_ATOM_IIO_MOVE_DATA  8u
+#define V9X_ATOM_IIO_END        9u
+#define V9X_ATOM_IIO_PORT_MASK  0x7fu
+#define V9X_ATOM_IIO_WRITE_PORT 0x80u
+/* SET_PCI_PORT and SET_SYSIO_PORT's modes: above any ATI port number. */
+#define V9X_ATOM_IO_PCI         0x100ul
+#define V9X_ATOM_IO_SYSIO       0x200ul
+
+static const v9x_u8 v9x_atom_iio_len[10] = {
+    1u, 2u, 3u, 3u, 3u, 3u, 4u, 4u, 4u, 3u
+};
+
 static const v9x_u32 v9x_atom_arg_mask[8] = {
     0xfffffffful, 0x0000fffful, 0x00ffff00ul, 0xffff0000ul,
     0x000000fful, 0x0000ff00ul, 0x00ff0000ul, 0xff000000ul
@@ -87,6 +113,43 @@ v9x_u32 v9x_atom_u32(const struct v9x_atom *atom, v9x_u32 offset)
            (v9x_atom_u16(atom, offset + 2ul) << 16);
 }
 
+static v9x_u32 v9x_atom_list_entry(const struct v9x_atom *atom, v9x_u32 list,
+                                   v9x_u32 index);
+
+/* atom_index_iio: records where each indirect I/O program starts. A
+ * program with an operation atom.c does not know ends the indexing there,
+ * so the ports after it stay undefined and a table using one fails. */
+static void v9x_atom_index_iio(struct v9x_atom *atom)
+{
+    v9x_u32 at = v9x_atom_list_entry(atom, atom->data_list,
+                                     V9X_ATOM_DATA_INDIRECT_IO);
+    v9x_u32 op;
+
+    if (at == 0ul) {
+        return;
+    }
+    at += V9X_ATOM_IIO_HEADER;
+    while (at + 2ul <= atom->rom_bytes &&
+           v9x_atom_u8(atom, at) == V9X_ATOM_IIO_START) {
+        atom->iio[v9x_atom_u8(atom, at + 1ul)] = at + 2ul;
+        at += 2ul;
+        for (;;) {
+            if (at >= atom->rom_bytes) {
+                return;
+            }
+            op = v9x_atom_u8(atom, at);
+            if (op == V9X_ATOM_IIO_END) {
+                break;
+            }
+            if (op >= V9X_ATOM_IIO_END) {
+                return;
+            }
+            at += v9x_atom_iio_len[op];
+        }
+        at += v9x_atom_iio_len[V9X_ATOM_IIO_END];
+    }
+}
+
 v9x_status v9x_atom_init(struct v9x_atom *atom, const v9x_u8 *rom,
                          v9x_u32 rom_bytes, const struct v9x_atom_io *io)
 {
@@ -118,6 +181,7 @@ v9x_status v9x_atom_init(struct v9x_atom *atom, const v9x_u8 *rom,
         atom->command_list >= rom_bytes || atom->data_list >= rom_bytes) {
         return V9X_STATUS_UNSUPPORTED;
     }
+    v9x_atom_index_iio(atom);
     return V9X_STATUS_OK;
 }
 
@@ -182,6 +246,119 @@ static v9x_u32 v9x_atom_reg_offset(struct v9x_atom *atom, v9x_u32 index)
     return ((index + atom->reg_block) & 0x3ffffffful) * 4ul;
 }
 
+/* A field of `bits` low bits (atom.c's 0xFFFFFFFF >> (32 - bits), with 0
+ * and 32 defined). */
+static v9x_u32 v9x_atom_iio_mask(v9x_u32 bits)
+{
+    if (bits == 0ul) {
+        return 0ul;
+    }
+    if (bits >= 32ul) {
+        return 0xfffffffful;
+    }
+    return 0xfffffffful >> (32ul - bits);
+}
+
+/* Moves (source >> from) & mask(bits) into temp at bit `to`. */
+static v9x_u32 v9x_atom_iio_move(v9x_u32 temp, v9x_u32 source, v9x_u32 bits,
+                                 v9x_u32 from, v9x_u32 to)
+{
+    v9x_u32 mask = v9x_atom_iio_mask(bits);
+
+    if (from >= 32ul || to >= 32ul) {
+        return temp;
+    }
+    temp &= ~(mask << to);
+    return temp | (((source >> from) & mask) << to);
+}
+
+/* atom_iio_execute: runs the indirect I/O program at `at` for register
+ * `index` and value `data`, its READ and WRITE addressing the register
+ * file directly (Linux's ioreg path reaches the same registers through
+ * the I/O BAR or MM_INDEX). Returns the program's value. */
+static v9x_u32 v9x_atom_iio_run(struct v9x_atom *atom,
+                                struct v9x_atom_frame *frame, v9x_u32 at,
+                                v9x_u32 index, v9x_u32 data)
+{
+    v9x_u32 temp = 0xcdcdcdcdul;
+    v9x_u32 op;
+    v9x_u32 a;
+    v9x_u32 b;
+    v9x_u32 c;
+
+    for (;;) {
+        if (++atom->steps > atom->step_limit || at >= atom->rom_bytes) {
+            v9x_atom_fail(frame, V9X_STATUS_TIMEOUT);
+            return 0ul;
+        }
+        op = v9x_atom_u8(atom, at);
+        a = v9x_atom_u8(atom, at + 1ul);
+        b = v9x_atom_u8(atom, at + 2ul);
+        c = v9x_atom_u8(atom, at + 3ul);
+        switch (op) {
+        case V9X_ATOM_IIO_NOP:
+            break;
+        case V9X_ATOM_IIO_READ:
+            temp = atom->io->read(atom->io->context,
+                                  v9x_atom_u16(atom, at + 1ul) * 4ul);
+            break;
+        case V9X_ATOM_IIO_WRITE:
+            atom->io->write(atom->io->context,
+                            v9x_atom_u16(atom, at + 1ul) * 4ul, temp);
+            break;
+        case V9X_ATOM_IIO_CLEAR:
+            if (b < 32ul) {
+                temp &= ~(v9x_atom_iio_mask(a) << b);
+            }
+            break;
+        case V9X_ATOM_IIO_SET:
+            if (b < 32ul) {
+                temp |= v9x_atom_iio_mask(a) << b;
+            }
+            break;
+        case V9X_ATOM_IIO_MOVE_INDEX:
+            temp = v9x_atom_iio_move(temp, index, a, b, c);
+            break;
+        case V9X_ATOM_IIO_MOVE_ATTR:
+            temp = v9x_atom_iio_move(temp, atom->io_attr, a, b, c);
+            break;
+        case V9X_ATOM_IIO_MOVE_DATA:
+            temp = v9x_atom_iio_move(temp, data, a, b, c);
+            break;
+        case V9X_ATOM_IIO_END:
+            return temp;
+        default:
+            v9x_atom_fail(frame, V9X_STATUS_UNSUPPORTED);
+            return 0ul;
+        }
+        at += v9x_atom_iio_len[op];
+    }
+}
+
+/* The ROM offset of the indirect program for the current ATI port, its
+ * read (write 0) or its write (1); 0, with the frame failed, when there is
+ * none. */
+static v9x_u32 v9x_atom_iio_program(struct v9x_atom *atom,
+                                    struct v9x_atom_frame *frame,
+                                    v9x_u32 write)
+{
+    v9x_u32 port;
+
+    if (atom->io_mode >= V9X_ATOM_IO_PCI) {
+        v9x_atom_fail(frame, V9X_STATUS_UNSUPPORTED);
+        return 0ul;
+    }
+    port = atom->io_mode & V9X_ATOM_IIO_PORT_MASK;
+    if (write != 0ul) {
+        port |= V9X_ATOM_IIO_WRITE_PORT;
+    }
+    if (atom->iio[port] == 0ul) {
+        v9x_atom_fail(frame, V9X_STATUS_UNSUPPORTED);
+        return 0ul;
+    }
+    return atom->iio[port];
+}
+
 /* Reads a source operand of kind attr & 7 at *at. `saved` gets the whole
  * value before masking (the immediate's own value for an immediate). */
 static v9x_u32 v9x_atom_get_src_int(struct v9x_atom *atom,
@@ -198,7 +375,12 @@ static v9x_u32 v9x_atom_get_src_int(struct v9x_atom *atom,
     case V9X_ATOM_ARG_REG:
         index = v9x_atom_fetch16(atom, at);
         if (atom->io_mode != 0ul) {
-            v9x_atom_fail(frame, V9X_STATUS_UNSUPPORTED);
+            v9x_u32 program = v9x_atom_iio_program(atom, frame, 0ul);
+
+            if (program != 0ul) {
+                value = v9x_atom_iio_run(atom, frame, program,
+                                         index + atom->reg_block, 0ul);
+            }
             break;
         }
         value = atom->io->read(atom->io->context,
@@ -335,7 +517,12 @@ static void v9x_atom_put_dst(struct v9x_atom *atom,
     case V9X_ATOM_ARG_REG:
         index = v9x_atom_fetch16(atom, at);
         if (atom->io_mode != 0ul) {
-            v9x_atom_fail(frame, V9X_STATUS_UNSUPPORTED);
+            v9x_u32 program = v9x_atom_iio_program(atom, frame, 1ul);
+
+            if (program != 0ul) {
+                (void)v9x_atom_iio_run(atom, frame, program,
+                                       index + atom->reg_block, value);
+            }
             return;
         }
         atom->io->write(atom->io->context, v9x_atom_reg_offset(atom, index),
@@ -487,12 +674,12 @@ static int v9x_atom_step(struct v9x_atom *atom, struct v9x_atom_frame *frame,
         v9x_atom_binop(atom, frame, op - 49ul, at, V9X_ATOM_OP_SUB);
     } else if (op == 55ul) {
         /* SET_ATI_PORT: 0 is memory-mapped registers, anything else the
-         * indirect I/O programs, which are not supported. */
+         * indirect I/O program of that port. */
         atom->io_mode = v9x_atom_fetch16(atom, at);
     } else if (op == 56ul || op == 57ul) {
-        /* SET_PCI_PORT, SET_SYSIO_PORT. */
+        /* SET_PCI_PORT, SET_SYSIO_PORT: not supported. */
         *at += 1ul;
-        atom->io_mode = op == 56ul ? 0x100ul : 0x200ul;
+        atom->io_mode = op == 56ul ? V9X_ATOM_IO_PCI : V9X_ATOM_IO_SYSIO;
     } else if (op == 58ul) {
         atom->reg_block = v9x_atom_fetch16(atom, at);
     } else if (op == 59ul) {

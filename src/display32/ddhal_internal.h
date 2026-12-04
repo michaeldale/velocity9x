@@ -758,6 +758,7 @@ int v9x_d3d_nv50_depth_fill_masked(V9X_DD_SURFACE_LCL *surface,
  * is still busy. vertex_space gives room in the vertex arena, draining
  * first when it wraps. A timeout in any of them gives the CP up. */
 int v9x_eg_cp_ready(void);
+int v9x_eg_cp_running(void);
 int v9x_eg_cp_submit(const v9x_u32 *dwords, DWORD count);
 int v9x_eg_cp_drain(int wait);
 /* Batches flushed as a group (eg_cp.c's note at v9x_eg_cp_open): a batch
@@ -861,13 +862,15 @@ int v9x_si_clocks_apply(DWORD device);
  */
 int v9x_tn_clocks_apply(void);
 /*
- * The discrete Evergreen and Northern Islands rows: the engine and memory
- * clocks the VBIOS's own GetEngineClock and GetMemoryClock report, and
- * FirmwareInfo's defaults, written to C:\V9XDIAG\V9XCLK.TXT at engine
- * validation. Reads only (engines\eg_clock_read.c). device is the PCI
- * device id the ROM must name.
+ * The discrete Evergreen and Northern Islands rows: the VDDC, engine and
+ * memory clocks eg_clocks.c's policy picks from the card's VBIOS, set by
+ * the VBIOS's own SetVoltage, SetEngineClock and SetMemoryClock at engine
+ * validation (engines\eg_clock_apply.c). device is the PCI device id the
+ * ROM must name. 0 only when a table stopped part way; every other
+ * outcome, set or left, returns 1. The outcome goes to
+ * C:\V9XDIAG\V9XCLK.TXT.
  */
-void v9x_eg_clocks_report(DWORD device);
+int v9x_eg_clocks_apply(DWORD device);
 int v9x_vi_cp_submit(const v9x_u32 *dwords, DWORD count, DWORD fence);
 /* Batches fenced as a group (vi_cp.c's note at v9x_vi_cp_open): one with
  * no fence of its own, drawing into target and depth (GPU low halves, 0
