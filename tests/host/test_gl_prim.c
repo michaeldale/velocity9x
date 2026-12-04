@@ -2038,6 +2038,64 @@ static void test_tnl_not_captured(void)
 }
 
 /*
+ * The texture matrices (2.10.2) transform each unit's coordinates, after
+ * texgen. Minecraft's lightmap: unit 1 coordinates 0 to 240 scaled by
+ * 1/256 and moved by 8, which without the matrix clamp to the lightmap's
+ * brightest texel (issue 29). Unit 0 here halves s and adds a quarter to
+ * t. A matrix on unit 0 keeps the primitive on the CPU path, whose answer
+ * is the one checked.
+ */
+static void test_texture_matrix_in_pipeline(void)
+{
+    V9X_GL_STATE s;
+    V9X_GL_PIPELINE p;
+
+    tnl_scene(&s, &p, 1);
+    v9x_gl_pipeline_units(&p, 2ul);
+    v9x_gl_state_matrix_mode(&s, V9X_GL_TEXTURE);
+    v9x_gl_matrices_texture_unit(&s.matrices, 1u);
+    v9x_gl_state_scale(&s, 0.00390625f, 0.00390625f, 0.00390625f);
+    v9x_gl_state_translate(&s, 8.0f, 8.0f, 8.0f);
+    v9x_gl_matrices_texture_unit(&s.matrices, 0u);
+    v9x_gl_state_translate(&s, 0.0f, 0.25f, 0.0f);
+    v9x_gl_state_scale(&s, 0.5f, 1.0f, 1.0f);
+    v9x_gl_state_matrix_mode(&s, V9X_GL_MODELVIEW);
+    v9x_gl_prim_texcoord(&p, 0.5f, 0.25f, 0.0f, 1.0f);
+    v9x_gl_prim_texcoord1(&p, 240.0f, 16.0f);
+    tnl_triangle(&s, &p);
+    PCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    PCHECK(tnl_sunk_batches == 0ul && sunk_triangles == 1ul);
+    PCHECK(near_value(sunk[0].tu, 0.25f) && near_value(sunk[0].tv, 0.5f));
+    PCHECK(sunk_tex1_batches == 1ul);
+    PCHECK(near_value(sunk_tex1[0], 0.96875f) &&
+           near_value(sunk_tex1[1], 0.09375f));
+    /* The current coordinates are as given (2.7), not as transformed. */
+    PCHECK(p.tex[0] == 0.5f && p.tex[1] == 0.25f);
+    PCHECK(p.tex1[0] == 240.0f && p.tex1[1] == 16.0f);
+
+    /* A one-unit draw with unit 0's matrix set: not captured (the kernel
+     * takes s and t as given), drawn by the CPU, transformed. */
+    tnl_scene(&s, &p, 1);
+    v9x_gl_state_matrix_mode(&s, V9X_GL_TEXTURE);
+    v9x_gl_state_scale(&s, 0.5f, 1.0f, 1.0f);
+    v9x_gl_state_matrix_mode(&s, V9X_GL_MODELVIEW);
+    v9x_gl_prim_texcoord(&p, 0.5f, 0.25f, 0.0f, 1.0f);
+    tnl_triangle(&s, &p);
+    PCHECK(tnl_sunk_batches == 0ul && sunk_triangles == 1ul);
+    PCHECK(near_value(sunk[2].tu, 0.25f) && near_value(sunk[2].tv, 0.25f));
+
+    /* Unit 1's matrix alone leaves a one-unit draw capturable. */
+    tnl_scene(&s, &p, 1);
+    v9x_gl_state_matrix_mode(&s, V9X_GL_TEXTURE);
+    v9x_gl_matrices_texture_unit(&s.matrices, 1u);
+    v9x_gl_state_scale(&s, 0.5f, 0.5f, 0.5f);
+    v9x_gl_matrices_texture_unit(&s.matrices, 0u);
+    v9x_gl_state_matrix_mode(&s, V9X_GL_MODELVIEW);
+    tnl_triangle(&s, &p);
+    PCHECK(tnl_sunk_batches == 1ul && sunk_triangles == 0ul);
+}
+
+/*
  * A triangle across a plane stays one triangle for the engine. These 140,
  * each cut by the near plane, fill a batch at 128 (384 indices) and go as
  * 128 and 12, three vertices each, with nothing for the screen.
@@ -2377,6 +2435,7 @@ unsigned int v9x_run_gl_prim_tests(void)
     test_tnl_indexed_fan();
     test_tnl_cpu_cull();
     test_tnl_not_captured();
+    test_texture_matrix_in_pipeline();
     test_tnl_lit_and_fogged();
     test_tnl_clipped_and_batches();
     test_tnl_window_matches_cpu();

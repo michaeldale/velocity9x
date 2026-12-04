@@ -214,6 +214,12 @@ void v9x_gl_attrib_pop(V9X_GL_STATE *state, V9X_GL_PIPELINE *pipeline,
         !v9x_gl_tex_restore_units(textures, r->units, r->active_unit)) {
         v9x_gl_state_error(state, V9X_GL_OUT_OF_MEMORY);
     }
+    /* The restored active unit is the one MatrixMode(TEXTURE) addresses
+     * too. */
+    if ((mask & V9X_GL_TEXTURE_BIT) != 0u) {
+        v9x_gl_matrices_texture_unit(&state->matrices,
+                                     (unsigned int)textures->active);
+    }
     if ((mask & V9X_GL_SCISSOR_BIT) != 0u) {
         v9x_gl_attrib_copy4i(state->scissor, r->scissor);
     }

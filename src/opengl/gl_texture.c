@@ -8,6 +8,11 @@
 
 #define V9X_GL_TEXTURE_GROW 32ul
 
+/* A texture matrix stack per unit (gl_matrix.h): the two counts must
+ * agree, or a unit would have no stack. Fails to compile if not. */
+typedef char v9x_gl_tex_matrix_units_agree
+    [(V9X_GL_TEXTURE_UNITS == V9X_GL_MATRIX_TEXTURE_UNITS) ? 1 : -1];
+
 /* A word at a time and then the odd bytes: a describe per polygon zeroed
  * its 48-byte output a byte at a time (2026-10-01). */
 static void v9x_gl_tex_zero(void *memory, v9x_u32 bytes)
@@ -636,6 +641,8 @@ static void gl_tex_select_from(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
         return;
     }
     textures->active = (v9x_u32)(target - first);
+    v9x_gl_matrices_texture_unit(&state->matrices,
+                                 (unsigned int)textures->active);
 }
 
 void v9x_gl_tex_select(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,

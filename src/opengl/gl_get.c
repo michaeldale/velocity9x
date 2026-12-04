@@ -93,7 +93,8 @@ static int v9x_gl_query(const V9X_GL_STATE *state,
     case 0x0BA4u: v9x_gl_one(out, V9X_GL_CLASS_INTEGER,
                              matrices->projection_top + 1u); return 1;
     case 0x0BA5u: v9x_gl_one(out, V9X_GL_CLASS_INTEGER,
-                             matrices->texture_top + 1u); return 1;
+                             matrices->texture_top[matrices->texture_unit] +
+                                 1u); return 1;
     case 0x0BA2u:
         v9x_gl_four(out, V9X_GL_CLASS_INTEGER, state->viewport[0],
                     state->viewport[1], state->viewport[2],

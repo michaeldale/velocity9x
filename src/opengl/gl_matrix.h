@@ -25,6 +25,10 @@
 #define V9X_GL_PROJECTION_DEPTH 2u
 #define V9X_GL_TEXTURE_DEPTH    2u
 
+/* One texture matrix stack per texture unit (ARB_multitexture); equal to
+ * gl_texture.h's V9X_GL_TEXTURE_UNITS, which gl_texture.c checks. */
+#define V9X_GL_MATRIX_TEXTURE_UNITS 2u
+
 typedef struct v9x_gl_matrix {
     GLfloat m[16];
 } V9X_GL_MATRIX;
@@ -33,11 +37,14 @@ typedef struct v9x_gl_matrices {
     GLenum mode;
     V9X_GL_MATRIX modelview[V9X_GL_MODELVIEW_DEPTH];
     V9X_GL_MATRIX projection[V9X_GL_PROJECTION_DEPTH];
-    V9X_GL_MATRIX texture[V9X_GL_TEXTURE_DEPTH];
+    V9X_GL_MATRIX texture[V9X_GL_MATRIX_TEXTURE_UNITS][V9X_GL_TEXTURE_DEPTH];
     /* The index of each stack's top. */
     unsigned int modelview_top;
     unsigned int projection_top;
-    unsigned int texture_top;
+    unsigned int texture_top[V9X_GL_MATRIX_TEXTURE_UNITS];
+    /* The unit whose stack MatrixMode(TEXTURE) addresses: the active
+     * texture unit, which the texture module sets on every change. */
+    unsigned int texture_unit;
 } V9X_GL_MATRICES;
 
 /* Every stack one identity deep, mode MODELVIEW. */
@@ -47,8 +54,21 @@ void v9x_gl_matrices_init(V9X_GL_MATRICES *matrices);
 void v9x_gl_matrix_multiply(V9X_GL_MATRIX *out, const V9X_GL_MATRIX *a,
                             const V9X_GL_MATRIX *b);
 
-/* The top of a stack, read-only; `which` is one of the three modes. */
+/* The top of a stack, read-only; `which` is one of the three modes, and
+ * TEXTURE is the active unit's. */
 const V9X_GL_MATRIX *v9x_gl_matrix_top(const V9X_GL_MATRICES *matrices,
                                        GLenum which);
+
+/* The top of `unit`'s texture matrix stack, read-only. */
+const V9X_GL_MATRIX *v9x_gl_matrix_texture(const V9X_GL_MATRICES *matrices,
+                                           unsigned int unit);
+
+/* Non-zero when `matrix` is the identity, exactly. */
+int v9x_gl_matrix_is_identity(const V9X_GL_MATRIX *matrix);
+
+/* Selects the unit MatrixMode(TEXTURE) addresses; an out-of-range unit is
+ * ignored (the texture module refuses those first). */
+void v9x_gl_matrices_texture_unit(V9X_GL_MATRICES *matrices,
+                                  unsigned int unit);
 
 #endif /* VELOCITY9X_GL_MATRIX_H */

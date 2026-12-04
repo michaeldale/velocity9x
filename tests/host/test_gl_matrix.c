@@ -198,6 +198,42 @@ static void test_stacks(void)
     s.in_begin = 0;
 }
 
+/*
+ * ARB_multitexture (2.10.2 as GL 1.3 has it): each texture unit has its
+ * own texture matrix stack, and MatrixMode(TEXTURE) addresses the active
+ * unit's. Minecraft scales unit 1's coordinates by 1/256 there and leaves
+ * unit 0's alone (issue 29).
+ */
+static void test_texture_stack_per_unit(void)
+{
+    V9X_GL_STATE s;
+
+    v9x_gl_state_init(&s);
+    v9x_gl_state_matrix_mode(&s, V9X_GL_TEXTURE);
+    v9x_gl_matrices_texture_unit(&s.matrices, 1u);
+    v9x_gl_state_scale(&s, 0.00390625f, 0.00390625f, 0.00390625f);
+    v9x_gl_state_translate(&s, 8.0f, 8.0f, 8.0f);
+    v9x_gl_state_push_matrix(&s);
+    MCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    MCHECK(near_value(apply(&s, 0u, 240.0f, 0.0f, 0.0f), 0.96875f));
+    MCHECK(near_value(v9x_gl_matrix_texture(&s.matrices, 1u)->m[0],
+                      0.00390625f));
+    MCHECK(near_value(v9x_gl_matrix_texture(&s.matrices, 0u)->m[0], 1.0f));
+    MCHECK(near_value(v9x_gl_matrix_texture(&s.matrices, 0u)->m[12], 0.0f));
+    MCHECK(s.matrices.texture_top[1] == 1u &&
+           s.matrices.texture_top[0] == 0u);
+
+    /* Unit 0 selected again: its own stack, untouched and still able to
+     * push once. */
+    v9x_gl_matrices_texture_unit(&s.matrices, 0u);
+    MCHECK(is_identity(&s));
+    v9x_gl_state_push_matrix(&s);
+    MCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    v9x_gl_state_pop_matrix(&s);
+    v9x_gl_state_pop_matrix(&s);
+    MCHECK(v9x_gl_state_get_error(&s) == V9X_GL_STACK_UNDERFLOW);
+}
+
 unsigned int v9x_run_gl_matrix_tests(void)
 {
     gl_matrix_failures = 0u;
@@ -205,6 +241,7 @@ unsigned int v9x_run_gl_matrix_tests(void)
     test_transforms();
     test_projections();
     test_stacks();
+    test_texture_stack_per_unit();
     if (gl_matrix_failures == 0u) {
         printf("PASS: OpenGL matrix stacks\n");
     }

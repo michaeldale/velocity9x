@@ -692,14 +692,25 @@ void v9x_gl_prim_begin(V9X_GL_STATE *state, V9X_GL_PIPELINE *pipeline,
     pipeline->texgen_normalize =
         (v9x_gl_state_cap(state, V9X_GL_NORMALIZE) ||
          v9x_gl_state_cap(state, V9X_GL_RESCALE_NORMAL)) ? 1 : 0;
+    pipeline->texmat_mask = 0ul;
+    if (!v9x_gl_matrix_is_identity(
+            v9x_gl_matrix_texture(&state->matrices, 0u))) {
+        pipeline->texmat_mask |= 1ul;
+    }
+    if (pipeline->units > 1ul &&
+        !v9x_gl_matrix_is_identity(
+            v9x_gl_matrix_texture(&state->matrices, 1u))) {
+        pipeline->texmat_mask |= 2ul;
+    }
     /* Hardware T&L: filled primitives whose every effect the generated
      * kernel reproduces (gl_prim.h, tnl_capture). Step 4 added fog and
      * lighting the key can express, lit ones only with somewhere to keep
      * their normals. A FRONT_AND_BACK cull draws nothing either way and is
-     * left alone. */
+     * left alone. The kernel takes s and t as given, so a texture matrix
+     * on unit 0 keeps the primitive on the CPU path. */
     pipeline->tnl_capture =
         pipeline->tnl_allowed && mode >= V9X_GL_TRIANGLES &&
-        !pipeline->offset_on &&
+        !pipeline->offset_on && (pipeline->texmat_mask & 1ul) == 0ul &&
         pipeline->shade_model == V9X_GL_SMOOTH && pipeline->units <= 1ul &&
         pipeline->tex[3] == 1.0f &&
         !(v9x_gl_state_cap(state, V9X_GL_CULL_FACE) &&
@@ -1525,28 +1536,74 @@ static void v9x_gl_prim_tnl_abandon(V9X_GL_STATE *state,
 static void v9x_gl_prim_assemble(V9X_GL_STATE *state,
                                  V9X_GL_PIPELINE *pipeline, v9x_u32 *mark);
 
+/*
+ * The texture matrices (2.10.2) on this vertex's coordinates, in place:
+ * unit 0's all four, which the emit divides by q; unit 1's s and t, taken
+ * as (s, t, 0, 1) and divided by their q here, since unit 1 carries no q.
+ * Minecraft's lightmap is the case that needs unit 1's: its coordinates
+ * run 0 to 240 and the matrix scales them by 1/256 (issue 29).
+ */
+static void v9x_gl_prim_texmat_apply(const V9X_GL_STATE *state,
+                                     V9X_GL_PIPELINE *pipeline)
+{
+    const GLfloat *m;
+    GLfloat in[4];
+    GLfloat q;
+    unsigned int row;
+
+    if ((pipeline->texmat_mask & 1ul) != 0ul) {
+        m = v9x_gl_matrix_texture(&state->matrices, 0u)->m;
+        for (row = 0u; row < 4u; ++row) {
+            in[row] = pipeline->tex[row];
+        }
+        for (row = 0u; row < 4u; ++row) {
+            pipeline->tex[row] = m[row] * in[0] + m[4u + row] * in[1] +
+                                 m[8u + row] * in[2] + m[12u + row] * in[3];
+        }
+    }
+    if ((pipeline->texmat_mask & 2ul) != 0ul) {
+        m = v9x_gl_matrix_texture(&state->matrices, 1u)->m;
+        in[0] = pipeline->tex1[0];
+        in[1] = pipeline->tex1[1];
+        q = m[3] * in[0] + m[7] * in[1] + m[15];
+        pipeline->tex1[0] = m[0] * in[0] + m[4] * in[1] + m[12];
+        pipeline->tex1[1] = m[1] * in[0] + m[5] * in[1] + m[13];
+        if (q != 1.0f && q != 0.0f) {
+            pipeline->tex1[0] /= q;
+            pipeline->tex1[1] /= q;
+        }
+    }
+}
+
 void v9x_gl_prim_vertex(V9X_GL_STATE *state, V9X_GL_PIPELINE *pipeline,
                         GLfloat x, GLfloat y, GLfloat z, GLfloat w)
 {
     V9X_GL_VERTEX *vp;
     GLfloat object[4];
     GLfloat current_tex[4];
+    GLfloat current_tex1[2];
     v9x_u32 mark = 0ul;
     unsigned int i;
+    int replaced;
 
     if (!state->in_begin) {
         return;
     }
     /*
-     * Texgen: the generated coordinates stand in pipeline->tex for this
-     * vertex alone, so both paths below - the CPU one and the T&L capture,
-     * which each read tex - take them, and the current texture coordinate
-     * (2.7) is put back after.
+     * Texgen and the texture matrices: the coordinates they make stand in
+     * pipeline->tex and tex1 for this vertex alone, so both paths below -
+     * the CPU one and the T&L capture, which each read tex - take them,
+     * and the current texture coordinates (2.7) are put back after.
      */
-    if (pipeline->texgen_mask != 0ul) {
+    replaced = pipeline->texgen_mask != 0ul || pipeline->texmat_mask != 0ul;
+    if (replaced) {
         for (i = 0u; i < 4u; ++i) {
             current_tex[i] = pipeline->tex[i];
         }
+        current_tex1[0] = pipeline->tex1[0];
+        current_tex1[1] = pipeline->tex1[1];
+    }
+    if (pipeline->texgen_mask != 0ul) {
         object[0] = x;
         object[1] = y;
         object[2] = z;
@@ -1556,6 +1613,9 @@ void v9x_gl_prim_vertex(V9X_GL_STATE *state, V9X_GL_PIPELINE *pipeline,
                                               V9X_GL_MODELVIEW),
                             object, pipeline->normal,
                             pipeline->texgen_normalize, pipeline->tex);
+    }
+    if (pipeline->texmat_mask != 0ul) {
+        v9x_gl_prim_texmat_apply(state, pipeline);
     }
     /*
      * The last three vertices and this one live in a four-slot ring
@@ -1604,10 +1664,12 @@ void v9x_gl_prim_vertex(V9X_GL_STATE *state, V9X_GL_PIPELINE *pipeline,
     }
     pipeline->tnl_element_next = 0ul;
     v9x_gl_prim_assemble(state, pipeline, &mark);
-    if (pipeline->texgen_mask != 0ul) {
+    if (replaced) {
         for (i = 0u; i < 4u; ++i) {
             pipeline->tex[i] = current_tex[i];
         }
+        pipeline->tex1[0] = current_tex1[0];
+        pipeline->tex1[1] = current_tex1[1];
     }
 }
 

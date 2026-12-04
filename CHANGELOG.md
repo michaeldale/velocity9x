@@ -69,6 +69,15 @@ build identifier so exact guest-tested binaries remain traceable.
   V9X-XAWBKC,
   [record](docs/issues/2026-12-04-minecraft-152-bgra-uploads-refused.md)).
 
+- **OpenGL: the texture matrix is applied.** `glMatrixMode(GL_TEXTURE)`
+  was kept but never applied to texture coordinates, and both texture
+  units shared one stack. Each unit now has its own, and it transforms
+  that unit's coordinates. Minecraft 1.6.4 scales its lighting through
+  it, so caves and unlit rooms drew fully bright; on the reporter's
+  HD 2500 a room now darkens away from its torch and goes dark without
+  one (GitHub issue 29,
+  [record](docs/issues/2026-12-04-minecraft-152-bgra-uploads-refused.md)).
+
 - **`intel-gma` package, HD 2000 to HD 4600: alpha-tested surfaces no
   longer cut holes in what is behind them.** In Minecraft 1.5.2 the
   ground behind tall grass and flowers showed the sky. With the alpha

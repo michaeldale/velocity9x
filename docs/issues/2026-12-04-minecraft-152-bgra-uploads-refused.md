@@ -3,7 +3,9 @@
 Date: 2026-12-04. Status: **title screen fixed on main `4bb1ec14`;
 RESCALE_NORMAL and the holes behind tall grass (Gen6/7 Kill Pixel) fixed
 on main `1d7a0752` and `719f6a03`; the colour blend factors (the console's
-1280) fixed after them; all measured on the reporter's machine.**
+1280) fixed after them; 1.6.4's missing darkness (the texture matrix
+never applied) fixed 2026-12-05; all measured on the reporter's
+machine.**
 
 GitHub issue 29 (Avon1, closed; comment of 2026-12-04) and report
 V9X-QE89FR, driver 1.3.0 (`98d7ac50`), the HD 2500 `8086:0152` of
@@ -201,6 +203,60 @@ reporter's window size (about 525x336, dragged by the agent), title and
 Quit Game: 0 glBlendFunc errors, where the reporter's run logged 175.
 Only the two startup errors remain in each run. The glint itself was
 not looked at in a screenshot.
+
+## No darkness in 1.6.4: the texture matrix never applied (fixed)
+
+The reporter's comment of 2026-12-04 15:34 on issue 29: "In Minecraft it
+fails to show darkness", with two frames of a stone room in the
+`win981_6_4` world, Minecraft **1.6.4** (the launcher's line reads
+"Launched 1.6.4"), one with a torch and one without. Both drew the near
+blocks fully lit; without the torch only the far centre went dark, which
+is the game's fog. Frames: `owner-before-*.png` in
+[`hd2500-texture-matrix-2026-12-05/minecraft-164`](../probe/hd2500-texture-matrix-2026-12-05/minecraft-164/).
+
+Cause: the ICD kept `glMatrixMode(GL_TEXTURE)`'s matrix and answered
+queries about it, but neither the CPU vertex path nor the T&L capture
+ever applied it to texture coordinates. It also kept one stack for both
+units, where ARB_multitexture gives each unit its own. Minecraft shades
+blocks with a 16x16 lightmap on unit 1. Its coordinates run 0 to 240
+(block and sky light times 16), and the game sets unit 1's texture
+matrix to scale them by 1/256 and move them by 8. Unscaled, any light
+of 1 or more clamps to the lightmap's last texel, the brightest, so
+every block not at light 0 drew fully lit.
+
+Fix:
+
+- `gl_matrix.c`: one texture stack per unit (`V9X_GL_MATRIX_TEXTURE_UNITS`,
+  2, checked equal to `V9X_GL_TEXTURE_UNITS` at compile time);
+  MatrixMode(TEXTURE), push, pop and the queries address the active
+  unit's. `gl_texture.c` sets that unit whenever the active unit changes,
+  and `gl_attrib.c` when glPopAttrib restores it.
+- `gl_prim.c`: at Begin, which units' matrices are not the identity;
+  per vertex, after texgen, unit 0's coordinates through its matrix (all
+  four, the emit divides by q) and unit 1's s and t as `(s, t, 0, 1)`,
+  divided by their q. The current coordinates keep their values. A
+  matrix on unit 0 keeps a primitive off the T&L capture, whose kernel
+  takes s and t as given.
+- Host tests: `test_texture_stack_per_unit` (`test_gl_matrix.c`) and
+  `test_texture_matrix_in_pipeline` (`test_gl_prim.c`, Minecraft's
+  lightmap matrix on unit 1). The pipeline test failed before (four
+  checks: unit 0 and unit 1 coordinates untransformed, a unit 0 matrix
+  captured by T&L) and passes after. build-host and run-checks passed.
+
+Measured on M-KCC008, boot 67 (`57c105fb-dirty` intel-gma set, installed
+by `run-release-checks.ps1 -Machine hd2500`, six of six probe runs exit
+0; [record](../probe/hd2500-texture-matrix-2026-12-05/2026-12-05-1.4.0-release-checks.md)).
+Minecraft 1.6.4 through the reporter's launcher, the reporter's world,
+the same room: with the torch, the light falls off from the torch to the
+far corners (`torch-lit.png`); with the torch broken the room is dark
+(`torch-removed-dark.png`; levels x5 in `torch-removed-dark-x5.png` show
+the same room, its colours banded at those levels). The torch was put
+back and the world saved through Save and Quit. V9XGL.LOG for the run:
+195,978,293 two-unit triangles, no draw refused, and only the startup
+`glGetIntegerv` INVALID_ENUM (twice).
+
+Not measured: Minecraft 1.5.2 (the same lightmap code) was not re-run;
+no other game known to set a texture matrix was run.
 
 ## Not checked
 

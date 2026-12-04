@@ -322,6 +322,10 @@ typedef struct v9x_gl_pipeline {
     V9X_GL_TEXGEN texgen;
     v9x_u32 texgen_mask;
     int texgen_normalize;
+    /* The texture matrices (2.10.2), read at Begin as texgen_mask is: bit
+     * k set when unit k's is not the identity. A vertex's coordinates go
+     * through it after texgen; tex and tex1 keep the current values. */
+    v9x_u32 texmat_mask;
 } V9X_GL_PIPELINE;
 
 #define V9X_GL_PRIM_PROF_TRANSFORM 0u  /* both matrices, colour, texcoord */

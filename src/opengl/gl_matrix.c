@@ -33,13 +33,45 @@ static void v9x_gl_identity(V9X_GL_MATRIX *matrix)
 
 void v9x_gl_matrices_init(V9X_GL_MATRICES *matrices)
 {
+    unsigned int unit;
+
     matrices->mode = V9X_GL_MODELVIEW;
     matrices->modelview_top = 0u;
     matrices->projection_top = 0u;
-    matrices->texture_top = 0u;
+    matrices->texture_unit = 0u;
     v9x_gl_identity(&matrices->modelview[0]);
     v9x_gl_identity(&matrices->projection[0]);
-    v9x_gl_identity(&matrices->texture[0]);
+    for (unit = 0u; unit < V9X_GL_MATRIX_TEXTURE_UNITS; ++unit) {
+        matrices->texture_top[unit] = 0u;
+        v9x_gl_identity(&matrices->texture[unit][0]);
+    }
+}
+
+const V9X_GL_MATRIX *v9x_gl_matrix_texture(const V9X_GL_MATRICES *matrices,
+                                           unsigned int unit)
+{
+    return &matrices->texture[unit][matrices->texture_top[unit]];
+}
+
+int v9x_gl_matrix_is_identity(const V9X_GL_MATRIX *matrix)
+{
+    unsigned int index;
+
+    for (index = 0u; index < 16u; ++index) {
+        if (matrix->m[index] != ((index % 5u) == 0u ? 1.0f : 0.0f)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+void v9x_gl_matrices_texture_unit(V9X_GL_MATRICES *matrices,
+                                  unsigned int unit)
+{
+    if (unit >= V9X_GL_MATRIX_TEXTURE_UNITS) {
+        return;
+    }
+    matrices->texture_unit = unit;
 }
 
 void v9x_gl_matrix_multiply(V9X_GL_MATRIX *out, const V9X_GL_MATRIX *a,
@@ -68,7 +100,7 @@ const V9X_GL_MATRIX *v9x_gl_matrix_top(const V9X_GL_MATRICES *matrices,
         return &matrices->projection[matrices->projection_top];
     }
     if (which == V9X_GL_TEXTURE) {
-        return &matrices->texture[matrices->texture_top];
+        return v9x_gl_matrix_texture(matrices, matrices->texture_unit);
     }
     return &matrices->modelview[matrices->modelview_top];
 }
@@ -293,9 +325,9 @@ static V9X_GL_MATRIX *v9x_gl_stack(V9X_GL_STATE *state, unsigned int **top,
         return matrices->projection;
     }
     if (matrices->mode == V9X_GL_TEXTURE) {
-        *top = &matrices->texture_top;
+        *top = &matrices->texture_top[matrices->texture_unit];
         *depth = V9X_GL_TEXTURE_DEPTH;
-        return matrices->texture;
+        return matrices->texture[matrices->texture_unit];
     }
     *top = &matrices->modelview_top;
     *depth = V9X_GL_MODELVIEW_DEPTH;
