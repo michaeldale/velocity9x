@@ -1,7 +1,7 @@
 # HD 4000 / HD 4600: 3DMark 99 freezes the machine at the fill-rate test
 
-Date: 2026-12-04. Status: **fixed on branch `hsw-hang-record` by
-writing i915's Gen7 render workarounds; measured on the reporter's HD
+Date: 2026-12-04. Status: **fixed, merged to main b08bc3bd (branch
+`hsw-hang-record`), by writing i915's Gen7 render workarounds; measured on the reporter's HD
 4000 with vsync off (two runs completed after four freezes in a row);
 the HD 4600 not run.**
 
