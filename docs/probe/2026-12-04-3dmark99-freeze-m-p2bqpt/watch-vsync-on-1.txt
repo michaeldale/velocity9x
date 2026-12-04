@@ -1,0 +1,6 @@
+03:36:05 up boot=27: 3DMark - Display Window | 3DMark 99 Max Pro - Untitled | V9x Remote Agent - chat with the developer | Program Manager
+03:36:57 up boot=27: 3DMark - Display Window | 3DMark 99 Max Pro - Untitled | V9x Remote Agent - chat with the developer | Program Manager
+03:37:49 up boot=27: V9x Remote Agent - chat with the developer | Program Manager
+03:37:49 display window gone
+
+[exited with code 0]

@@ -1,0 +1,5 @@
+03:39:59 up boot=27 3dmark=True : V9x Remote Agent - chat with the developer | 3DMark 99 Max Overall Score | 3DMark 99 Max Pro - Untitled | Program Manager
+03:40:52 up boot=27 3dmark=True : V9x Remote Agent - chat with the developer | 3DMark 99 Max Overall Score | 3DMark 99 Max Pro - Untitled | Program Manager
+03:40:52 main window back, run over
+
+[exited with code 0]

@@ -114,3 +114,26 @@ Owner, 03:16 UTC: he came back to 3DMark 99 frozen "at the texture
 fill test again (4x4 grid stage)" and hard-reset it; "it is in line
 with my own observations". So this run is the reported freeze, at the
 reported test.
+
+## The same run with vsync on: completed (2026-12-04, 03:36 UTC)
+
+Boot 27, the same set, `[Velocity9x] VSync=1` (on), `V9XTRACE.INI`
+replaced by a placeholder again; a new default benchmark started at
+03:36:05. The "3DMark 99 Max Overall Score" window was up by 03:39:59
+with the machine answering throughout
+([watch-vsync-on-1.txt](../probe/2026-12-04-3dmark99-freeze-m-p2bqpt/watch-vsync-on-1.txt),
+[-2.txt](../probe/2026-12-04-3dmark99-freeze-m-p2bqpt/watch-vsync-on-2.txt)).
+No fault capture (the placeholder was still there); the snapshot after
+([V9XSNA7-vsync-on.INI](../probe/2026-12-04-3dmark99-freeze-m-p2bqpt/V9XSNA7-vsync-on.INI))
+has `VSync=1`, `DrawsFlipWaited=9308` and no engine timeout. The owner,
+watching: "around 6,000 gpumarks, and 110k+ cpu marks". SYSTEM.INI was
+put back byte for byte afterwards.
+
+One run each way: vsync off froze, vsync on completed. The owner says
+vsync on also freezes sometimes, always at the texture fill test ("never
+the wipeout scene, or the shooting gallery"), only less often. So vsync
+off raises the odds but is not shown to be required, and one completed
+run does not separate the two. The fill-rate test is the trigger in
+both modes; what it does differently from the game tests (very few
+draws per frame, flipping as fast as the engine allows) is where to
+look next.
