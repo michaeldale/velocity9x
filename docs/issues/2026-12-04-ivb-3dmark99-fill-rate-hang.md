@@ -66,3 +66,46 @@ capture is a render-engine timeout, so the next question is how the
 render engine and the blitter order their work on the same buffers in
 that path (a render waiting on a blit that never completes, or the
 reverse). Not tested; the owner has been asked to allow a freeze test.
+
+## Reproduced on M-P2BQPT, vsync off (2026-12-04, 03:07 UTC)
+
+Michael's go-ahead; the owner told by chat first. Boot 26 runs main's
+`cb4a08c2-dirty` set (the FS98 colour-key fix; nothing on the flip path
+changed since 1.3.0). `[Velocity9x] VSync=2` (off) added to SYSTEM.INI,
+backup `SYSTEM.V9X`; the old `V9XTRACE.INI` kept as `V9XTRACE.OLD` and
+replaced by a placeholder. 3DMark 99 Max, a new benchmark with the
+defaults (800x600x16, 16-bit Z, triple buffer, every test), started at
+03:07:50.
+
+The agent answered at 03:07:58, 03:08:56, 03:09:50 and 03:10:47 with
+the benchmark's display window up, then not for about two minutes, then
+answered from boot 27, uptime 27 s ([watch.txt](../probe/2026-12-04-3dmark99-freeze-m-p2bqpt/watch.txt)).
+Whether the owner reset it or something else did is asked. From about
+3 minutes into a default run, the freeze falls in the test sequence
+after the two game tests, as the owner reports, though which test was
+on screen was not seen.
+
+The new capture ([V9XTRACE-boot26-vsync-off.INI](../probe/2026-12-04-3dmark99-freeze-m-p2bqpt/V9XTRACE-boot26-vsync-off.INI)):
+
+- `FaultCode=0x48535742` ("HSWB"): `eng_hsw.c`'s `v9x_hsw_wait_idle`
+  timed out (`EngineIdleTimeouts=1`) waiting for both rings idle;
+  `FaultAddress=0xFCC00140` is `v9x_hsw_busy_head`, the render ring's
+  head when the render ring is the busy one, else the blitter's.
+- 800x600x16. `LastEnterId=0x0C`, detail 441h: a DirectDraw `Lock`
+  entered and never returned. The ring before it repeats Lock, Unlock,
+  Flip, Lock, Unlock, a colour-fill `Blt` (02000000h), and
+  `D3dDrawPrimitives` of 4 batches: a frame with few draws and
+  constant flipping.
+- 1.3.0's capture on the same machine ([V9XTRACE-1.3.0.INI](../probe/2026-12-04-3dmark99-freeze-m-p2bqpt/V9XTRACE-1.3.0.INI))
+  was the render path's own timeout ("HSW3"), in the same frame shape
+  with 9 to 26 batches.
+
+So one or both engines stop completing work in that frame, and the
+first wait to notice gives the engine up; the machine still freezes
+whole after that, which a quarantined engine alone does not explain.
+After the reset SYSTEM.INI was put back byte for byte (VSync line
+removed).
+
+Not yet done: the same run with vsync on (owner: sometimes completes),
+which would say whether the 0.57.0 vsync-off copy path is required; and
+reading which ring `FCC00140` belongs to (render or blitter head).
