@@ -34,6 +34,7 @@
 #define V9X_HSW_PS11_G_KILL    ((v9x_u8)99u)
 #define V9X_HSW_PS11_G_DOT     ((v9x_u8)100u)
 #define V9X_HSW_PS11_G_FOG     ((v9x_u8)103u)
+#define V9X_HSW_PS11_G_HEADER  ((v9x_u8)110u)  /* Ivy Bridge: g0, g1 before G_OUT */
 #define V9X_HSW_PS11_G_OUT     ((v9x_u8)112u)
 #define V9X_HSW_PS11_G_BARY    ((v9x_u8)2u)
 
@@ -49,6 +50,7 @@ typedef struct v9x_hsw_ps11_gen {
     v9x_u32 used;
     int failed;
     int gen6;   /* Sandy Bridge: sends from MRFs (intel_hsw_eu.h) */
+    int ivb;    /* Ivy Bridge: texkill through the write's header */
     const V9X_PS11_PROGRAM *program;
     const struct v9x_hsw_ps11_desc *desc;
 } V9X_HSW_PS11_GEN;
@@ -314,6 +316,26 @@ static void v9x_snb_ps11_to_mrf(V9X_HSW_PS11_GEN *g, v9x_u8 mrf, v9x_u8 grf,
         inst.dst.file = V9X_SNB_EU_FILE_MRF;
         inst.dst.type = V9X_HSW_EU_TYPE_UD;
         inst.src0 = v9x_hsw_ps11_reg((v9x_u8)(grf + k));
+        inst.src0.type = V9X_HSW_EU_TYPE_UD;
+        v9x_hsw_ps11_emit(g, &inst);
+    }
+}
+
+/* Ivy Bridge: g0 and g1, the second with the kill already in its pixel
+ * mask, to the two registers before the colours, each a mov(8)
+ * g<n>:UD g<n>:UD {NoMask}, so the write sends header and colours from
+ * one run of GRFs (Gen7 has no MRFs). */
+static void v9x_ivb_ps11_header(V9X_HSW_PS11_GEN *g)
+{
+    struct v9x_hsw_eu_inst inst;
+    v9x_u8 k;
+
+    for (k = 0u; k < 2u; ++k) {
+        v9x_hsw_ps11_inst(&inst, V9X_HSW_EU_OP_MOV,
+                          (v9x_u8)(V9X_HSW_PS11_G_HEADER + k));
+        inst.mask_disable = 1u;
+        inst.dst.type = V9X_HSW_EU_TYPE_UD;
+        inst.src0 = v9x_hsw_ps11_reg(k);
         inst.src0.type = V9X_HSW_EU_TYPE_UD;
         v9x_hsw_ps11_emit(g, &inst);
     }
@@ -875,14 +897,18 @@ static void v9x_hsw_ps11_texture(V9X_HSW_PS11_GEN *g,
  * Haswell's predicated EOT write was measured
  * (2026-10-30-haswell-ps11-step5a-probe.md). Gen6 kills through the
  * header's pixel mask instead (v9x_snb_ps11_kill_mask): g0 and g1 to m1
- * and m2, the colours to m3-m6, header present, the write unpredicated. */
+ * and m2, the colours to m3-m6, header present, the write unpredicated.
+ * Ivy Bridge draws a predicated EOT write whole (the HD 2500 drew all 335
+ * of V9XD32 T19 Kill's killed pixels, M-KCC008 boot 65), so it kills as
+ * Gen6 does, its header in g110-g111 ahead of the colours
+ * (v9x_ivb_ps11_header). */
 static void v9x_hsw_ps11_write(V9X_HSW_PS11_GEN *g, int kill)
 {
     struct v9x_hsw_eu_inst inst;
     v9x_u32 function;
     v9x_u32 desc;
     v9x_status status;
-    int header = g->gen6 && kill;
+    int header = (g->gen6 || g->ivb) && kill;
 
     status = g->gen6 ?
         v9x_intel_snb_eu_rt_write_fc(1u, 0u, V9X_HSW_RT_SIMD8_LO, 0u,
@@ -904,11 +930,15 @@ static void v9x_hsw_ps11_write(V9X_HSW_PS11_GEN *g, int kill)
     inst.dst.type = V9X_HSW_EU_TYPE_UD;
     inst.src0 = v9x_hsw_ps11_reg(V9X_HSW_PS11_G_OUT);
     inst.src0.type = V9X_HSW_EU_TYPE_UD;
-    if (kill && !g->gen6) {
+    if (kill && !header) {
         inst.pred_ctrl = 1u;
         inst.flag_subreg = V9X_HSW_PS11_FLAG_KILL;
     }
-    if (header) {
+    if (header && g->ivb) {
+        v9x_snb_ps11_kill_mask(g);
+        v9x_ivb_ps11_header(g);
+        inst.src0.nr = V9X_HSW_PS11_G_HEADER;
+    } else if (header) {
         v9x_snb_ps11_kill_mask(g);
         v9x_snb_ps11_to_mrf(g, V9X_SNB_PS_MRF, 0u, 2u);
         v9x_snb_ps11_to_mrf(g, (v9x_u8)(V9X_SNB_PS_MRF + 2u),
@@ -956,7 +986,7 @@ void v9x_intel_hsw_ps11_constants(const V9X_PS11_ENV *env,
 static v9x_status v9x_hsw_ps11_build_for(v9x_u32 *out, v9x_u32 capacity,
                                          const V9X_PS11_PROGRAM *program,
                                          const struct v9x_hsw_ps11_desc *desc,
-                                         v9x_u32 *used, int gen6)
+                                         v9x_u32 *used, int gen6, int ivb)
 {
     V9X_HSW_PS11_GEN g;
     v9x_u32 pads = 0ul;
@@ -977,6 +1007,7 @@ static v9x_status v9x_hsw_ps11_build_for(v9x_u32 *out, v9x_u32 capacity,
     g.used = 0ul;
     g.failed = 0;
     g.gen6 = gen6;
+    g.ivb = ivb;
     g.program = program;
     g.desc = desc;
 
@@ -1070,7 +1101,7 @@ v9x_status v9x_intel_hsw_ps11_build(v9x_u32 *out, v9x_u32 capacity,
                                     const struct v9x_hsw_ps11_desc *desc,
                                     v9x_u32 *used)
 {
-    return v9x_hsw_ps11_build_for(out, capacity, program, desc, used, 0);
+    return v9x_hsw_ps11_build_for(out, capacity, program, desc, used, 0, 0);
 }
 
 v9x_status v9x_intel_snb_ps11_build(v9x_u32 *out, v9x_u32 capacity,
@@ -1078,5 +1109,13 @@ v9x_status v9x_intel_snb_ps11_build(v9x_u32 *out, v9x_u32 capacity,
                                     const struct v9x_hsw_ps11_desc *desc,
                                     v9x_u32 *used)
 {
-    return v9x_hsw_ps11_build_for(out, capacity, program, desc, used, 1);
+    return v9x_hsw_ps11_build_for(out, capacity, program, desc, used, 1, 0);
+}
+
+v9x_status v9x_intel_ivb_ps11_build(v9x_u32 *out, v9x_u32 capacity,
+                                    const V9X_PS11_PROGRAM *program,
+                                    const struct v9x_hsw_ps11_desc *desc,
+                                    v9x_u32 *used)
+{
+    return v9x_hsw_ps11_build_for(out, capacity, program, desc, used, 0, 1);
 }

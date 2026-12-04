@@ -209,13 +209,17 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_hsw_limits = {
 };
 
 /*
- * Ivy Bridge: Haswell's limits with one texture stage per pass. With two,
- * 3DMark 2000's Game 1 stopped the HD 4000 mobile within a minute, twice,
- * and with one it completed with the guard band and whole indexed draws
- * on (W9QI75E0, boots 5 and 9-12: docs\issues\2026-11-05-ivb-mobile-hang-
- * in-3dmark2000-game1.md). Which pairing stops it is not known; V9XD32 T12
- * passed with two. The draw code reads v9x_d3d_hsw_limits for the rest,
- * which this table must keep equal to it.
+ * Ivy Bridge: Haswell's limits without modulate2x and the bump luminance.
+ * It had one texture stage from 2026-11-06: with two, 3DMark 2000's Game 1
+ * stopped the HD 4000 mobile within a minute, twice (W9QI75E0, boots 5
+ * and 9-12: docs\issues\2026-11-05-ivb-mobile-hang-in-3dmark2000-
+ * game1.md), cause not found. Two again from 2026-12-05, with DDI 8: DDI 8
+ * tells an application four blend stages wherever shaders run, and with
+ * one the core dropped stage 1 (V9XD32 T19's FfBem, FfBem3, FfSpec2 and
+ * FfTwo on the HD 2500, M-KCC008 boot 65; Sandy Bridge's boot 67 before
+ * it). Gen7's render workarounds went in since the hang (b08bc3bd), which
+ * may or may not have been its cause. The draw code reads
+ * v9x_d3d_hsw_limits for the rest, which this table must keep equal to it.
  */
 static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ivb_limits = {
     16ul,           /* target_bits_per_pixel */
@@ -236,7 +240,7 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ivb_limits = {
     16384ul,        /* target_pitch_max_xrgb8888 */
     24ul,           /* depth32_bits */
     1ul,            /* centre_in_engine */
-    1ul,            /* texture_stages: the difference */
+    2ul,            /* texture_stages: one 2026-11-06 to 2026-12-05 */
     1ul,            /* guard_band_ddi6: measured on W9QI75E0, boot 12 */
     1ul,            /* dxt_textures */
     /*
@@ -249,7 +253,7 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ivb_limits = {
     0ul,
     0ul,                        /* bump_luminance: none, as above */
     /* The same draw code and slots as Haswell's; no Ivy Bridge has run
-     * these three. Its one stage never asks for indexed_two_units. */
+     * these three. With two stages it may ask for indexed_two_units. */
     V9X_D3D_HSW_BATCH_TRIANGLES, /* batch_triangles */
     8192ul,                     /* indexed_pool_vertices */
     1ul                         /* indexed_two_units */
@@ -264,7 +268,7 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ivb_limits = {
  * shaders, and DDI 8 tells an application four blend stages wherever
  * shaders run: with one stage here the core dropped stage 1, and V9XD32
  * T19's two-stage rows (FfSpec2, FfTwo, FfBem, FfBem3) drew stage 0 alone
- * while ValidateDevice passed them (boot 67). Ivy Bridge has one because
+ * while ValidateDevice passed them (boot 67). Ivy Bridge had one then because
  * two stopped an HD 4000 in 3DMark 2000 (Gen7, cause not found); the
  * Gen6 kernels had drawn two units through the ICD in Quake 3 first.
  */
@@ -449,6 +453,10 @@ static v9x_status v9x_d3d_hsw_ps11_build(v9x_u32 *out, v9x_u32 capacity,
 {
     if (v9x_d3d_hsw_on_gen6()) {
         return v9x_intel_snb_ps11_build(out, capacity, program, desc, used);
+    }
+    /* Ivy Bridge (GEN7_IVB without GEN6_SNB): texkill by the header. */
+    if ((v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_GEN7_IVB) != 0ul) {
+        return v9x_intel_ivb_ps11_build(out, capacity, program, desc, used);
     }
     return v9x_intel_hsw_ps11_build(out, capacity, program, desc, used);
 }

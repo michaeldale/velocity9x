@@ -488,12 +488,17 @@ static void v9x_hsw_fill_engine_for(unsigned long chip,
          * identity bit for the scanout, and asks for RP0 with Ivy Bridge's
          * fields. Its Direct3D is the Gen6 builders', which CAP_GEN6_SNB
          * tells the HAL (docs\plans\intel-sandybridge-direct3d.md), with
-         * DDI 8 for the Gen6 PS 1.1 kernels and DXT. */
+         * DDI 8 for the Gen6 PS 1.1 kernels and DXT.
+         *
+         * Both take DDI 8: Ivy Bridge runs Haswell's Gen7 PS 1.1 kernels
+         * through the same d3d_hsw.c, and without it DirectX 8 programs
+         * see no pixel shaders at all (3DMark 2001 SE called Nature, both
+         * bump tests and both shader tests unsupported on the HD 2500,
+         * GitHub issue 29). */
         *engine_caps |= V9X_DD_ENGINE_CAP_FLIP | V9X_DD_ENGINE_CAP_GEN7_IVB |
-                        V9X_DD_ENGINE_CAP_D3D;
+                        V9X_DD_ENGINE_CAP_D3D | V9X_DD_ENGINE_CAP_D3D_DDI8;
         if (chip == V9X_HSW_OPEN_CHIP_SANDYBRIDGE) {
-            *engine_caps |= V9X_DD_ENGINE_CAP_GEN6_SNB |
-                            V9X_DD_ENGINE_CAP_D3D_DDI8;
+            *engine_caps |= V9X_DD_ENGINE_CAP_GEN6_SNB;
         }
         v9x_hsw_request_render_clock(chip);
         return;

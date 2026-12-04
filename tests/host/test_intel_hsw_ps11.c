@@ -636,6 +636,111 @@ static void gen6_kernel(void)
     CHECK(gen6_used == gen7_used + 4ul * (2ul + 3ul + 6ul + 1ul));
 }
 
+/*
+ * Ivy Bridge's kernel (v9x_intel_ivb_ps11_build): Haswell's instruction
+ * for instruction, except at a texkill's write. Predicating the EOT write
+ * on the kill flag kills nothing on the HD 2500: V9XD32 T19 Kill drew all
+ * 335 killed pixels (M-KCC008, boot 65). So, as Gen6 does: the flag ANDed
+ * into g1.7's pixel mask, g0 and g1 copied to the two registers before the
+ * colours (GRFs: Gen7 has no MRFs), and a six-register write with header,
+ * unpredicated. Without texkill the kernel is Haswell's exactly.
+ */
+#define IVB_HEADER_GRF 110ul
+#define IVB_GRF_FILE   1ul
+
+static void ivb_kernel(void)
+{
+    static v9x_u32 gen7[KERNEL_DWORDS];
+    V9X_PS11_PROGRAM program;
+    struct v9x_hsw_ps11_desc desc;
+    v9x_u32 where;
+    v9x_u32 hsw_used = 0ul;
+    v9x_u32 ivb_used = 0ul;
+    v9x_u32 expect_desc;
+    v9x_u32 function;
+    v9x_u32 i;
+    v9x_u32 j;
+
+    desc.const_grf = CONST_GRF;
+    desc.setup_grf = SETUP_GRF;
+    desc.cube = 0ul;
+    desc.projected = 0ul;
+    desc.unbound = 0ul;
+    desc.fog = 0u;
+
+    /* No texkill: Haswell's kernel. */
+    used = 0ul;
+    put(VER(1ul, 1ul));
+    put(OP_TEX); put(DST(T, 0, ALL, 0, 0));
+    put(OP_MOV); put(DST(R, 0, ALL, 0, 0)); put(SRC(T, 0, XYZW, 0));
+    put(END);
+    CHECK(v9x_ps11_parse(words, used, &program, &where) == V9X_PS11_OK);
+    CHECK(v9x_intel_hsw_ps11_build(gen7, KERNEL_DWORDS, &program, &desc,
+                                   &hsw_used) == V9X_STATUS_OK);
+    CHECK(v9x_intel_ivb_ps11_build(kernel, KERNEL_DWORDS, &program, &desc,
+                                   &ivb_used) == V9X_STATUS_OK);
+    CHECK(ivb_used == hsw_used);
+    for (i = 0ul; i < hsw_used && i < ivb_used; ++i) {
+        CHECK(kernel[i] == gen7[i]);
+    }
+
+    /* texkill: the same up to the write, then and, two movs, the write. */
+    used = 0ul;
+    put(VER(1ul, 1ul));
+    put(OP_TEX); put(DST(T, 0, ALL, 0, 0));
+    put(OP_TEXKILL); put(DST(T, 1, ALL, 0, 0));
+    put(OP_MOV); put(DST(R, 0, ALL, 0, 0)); put(SRC(T, 0, XYZW, 0));
+    put(END);
+    CHECK(v9x_ps11_parse(words, used, &program, &where) == V9X_PS11_OK);
+    CHECK(v9x_intel_hsw_ps11_build(gen7, KERNEL_DWORDS, &program, &desc,
+                                   &hsw_used) == V9X_STATUS_OK);
+    CHECK(v9x_intel_ivb_ps11_build(kernel, KERNEL_DWORDS, &program, &desc,
+                                   &ivb_used) == V9X_STATUS_OK);
+    CHECK(ivb_used == hsw_used + 4ul * 3ul);
+    if (ivb_used != hsw_used + 4ul * 3ul || hsw_used < 4ul) {
+        return;
+    }
+    for (i = 0ul; i + 4ul < hsw_used; ++i) {
+        CHECK(kernel[i] == gen7[i]);
+    }
+    j = hsw_used - 4ul;
+
+    /* and(1) g1.14<0;1,0>:UW f0.0:UW g1.14:UW {NoMask}, as Gen6's. */
+    CHECK(SNB_OPCODE(&kernel[j]) == SNB_OP_AND);
+    CHECK(((kernel[j] >> 21) & 7ul) == 0ul &&
+          (kernel[j] & 0x00000200ul) != 0ul);
+    CHECK(((kernel[j + 1ul] >> 21) & 0xfful) == 1ul);
+    CHECK(((kernel[j + 2ul] >> 5) & 0xfful) == 0x30ul &&
+          SNB_SRC0_FILE(&kernel[j]) == 0ul);
+    CHECK(((kernel[j + 3ul] >> 5) & 0xfful) == 1ul);
+    j += 4ul;
+
+    /* mov(8) g110:UD g0:UD, mov(8) g111:UD g1:UD, NoMask, GRF to GRF. */
+    for (i = 0ul; i < 2ul; ++i) {
+        CHECK(SNB_OPCODE(&kernel[j]) == SNB_OP_MOV);
+        CHECK((kernel[j] & 0x00000200ul) != 0ul);
+        CHECK(SNB_DST_FILE(&kernel[j]) == IVB_GRF_FILE);
+        CHECK(((kernel[j + 1ul] >> 21) & 0xfful) == IVB_HEADER_GRF + i);
+        CHECK(((kernel[j + 2ul] >> 5) & 0xfful) == i);
+        j += 4ul;
+    }
+
+    /* The write from g110, header and six registers, EOT, unpredicated;
+     * Haswell's is predicated. */
+    CHECK(v9x_intel_hsw_eu_rt_write_fc(1u, 0u, V9X_HSW_RT_SIMD8_LO, 0u,
+                                       &function) == V9X_STATUS_OK);
+    CHECK(v9x_intel_hsw_eu_send_desc(6u, 0u, 1u, function, &expect_desc) ==
+          V9X_STATUS_OK);
+    i = hsw_used - 4ul;
+    CHECK(SNB_OPCODE(&kernel[j]) == SNB_OP_SEND);
+    CHECK(SNB_SRC0_FILE(&kernel[j]) == IVB_GRF_FILE);
+    CHECK(((kernel[j + 2ul] >> 5) & 0xfful) == IVB_HEADER_GRF);
+    CHECK((kernel[j + 3ul] & 0x7ffffffful) == expect_desc);
+    CHECK((kernel[j + 3ul] & 0x80000000ul) != 0ul);
+    CHECK((gen7[i] & 0x000f0000ul) != 0ul &&
+          (kernel[j] & 0x000f0000ul) == 0ul);
+}
+
 /* The push block as the kernels read it (intel_hsw_ps11.h), packed from an
  * environment: c_k clamped in register k / 2, half k % 2; stage s's bump
  * matrix in register 4 + s / 2, half s % 2; its luminance terms in
@@ -680,6 +785,7 @@ unsigned int v9x_run_intel_hsw_ps11_tests(void)
     cases();
     refusals();
     gen6_kernel();
+    ivb_kernel();
     constants();
     return failures;
 }

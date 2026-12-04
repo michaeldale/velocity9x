@@ -81,6 +81,18 @@ build identifier so exact guest-tested binaries remain traceable.
   (GitHub issue 29,
   [record](docs/issues/2026-12-04-minecraft-152-bgra-uploads-refused.md)).
 
+- **`intel-gma` package, HD 2500 and HD 4000: pixel shaders for DirectX 8
+  programs.** Ivy Bridge now offers DirectX 8's driver interface, as
+  Haswell and Sandy Bridge do, so programs see pixel shader 1.1, DOT3
+  and environment bump mapping, and DXT textures. 3DMark 2001 SE had
+  called Nature, both bump-mapping tests and both pixel shader tests
+  "not supported by hardware" on the HD 2500; they now run. Shaders that
+  discard pixels (`texkill`) now discard them on Ivy Bridge, and it draws
+  two texture stages in one pass again, which DirectX 8 programs need.
+  Measured on the reporter's HD 2500 (all test programs pass, 3DMark 2001
+  SE completes); not run on an HD 4000, and no frame was checked by eye
+  ([record](docs/decisions/2026-12-05-ivb-ddi8-ps11.md)).
+
 ## 1.3.0 - 2026-12-04
 
 - **`ati` package: Direct3D twice as fast on GCN and Evergreen cards whose

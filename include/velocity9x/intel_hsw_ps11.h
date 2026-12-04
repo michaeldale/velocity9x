@@ -79,4 +79,12 @@ v9x_status v9x_intel_snb_ps11_build(v9x_u32 *out, v9x_u32 capacity,
                                     const struct v9x_hsw_ps11_desc *desc,
                                     v9x_u32 *used);
 
+/* Ivy Bridge's (Gen7) kernel: Haswell's, except that a texkill's write
+ * carries the kill in its header's pixel mask, as Gen6's does, instead of
+ * being predicated on the kill flag, which Ivy Bridge ignores. */
+v9x_status v9x_intel_ivb_ps11_build(v9x_u32 *out, v9x_u32 capacity,
+                                    const V9X_PS11_PROGRAM *program,
+                                    const struct v9x_hsw_ps11_desc *desc,
+                                    v9x_u32 *used);
+
 #endif
