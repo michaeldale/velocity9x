@@ -30,7 +30,7 @@ build identifier so exact guest-tested binaries remain traceable.
   Not run on an HD 4600
   ([record](docs/issues/2026-12-04-ivb-3dmark99-fill-rate-hang.md)).
 
-- **`intel-gma` package, HD 4000 to HD 4600 and GMA X3100 to 4500: Flight
+- **`intel-gma` package, HD 3000 to HD 4600 and GMA X3100 to 4500: Flight
   Simulator 98 under Direct3D draws its sky and textures.** The game
   turns colour keying on for its whole scene, and the driver refused
   every textured draw while it was on, leaving a black sky and blank
