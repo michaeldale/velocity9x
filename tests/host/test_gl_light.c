@@ -314,6 +314,48 @@ static void test_default_lit(void)
     LCHECK(light_near(out.color[0][1], 0.44f));
 }
 
+/*
+ * GL 1.2's RESCALE_NORMAL (0x803A), which Minecraft 1.5 enables around each
+ * entity it draws: an enable without an error, a query that reads it, and
+ * a normal that a uniform scale of 2 halved back at unit length. The
+ * default light on a +z normal is then 0.84 again (test_default_lit), not
+ * 0.04 + 0.8 * 0.5 = 0.44.
+ */
+static void test_rescale_normal(void)
+{
+    V9X_R3D_TNL_KEY key;
+    V9X_R3D_TNL_CONSTANTS c;
+    V9X_R3D_TNL_INPUT in;
+    V9X_R3D_TNL_OUTPUT out;
+    GLfloat m[16];
+
+    fresh();
+    v9x_gl_state_enable(&s, V9X_GL_LIGHTING_CAP, 1);
+    v9x_gl_state_enable(&s, V9X_GL_LIGHT0, 1);
+    memset(m, 0, sizeof(m));
+    m[0] = m[5] = m[10] = 2.0f;
+    m[15] = 1.0f;
+    memset(&in, 0, sizeof(in));
+    in.position[3] = 1.0f;
+    in.normal[2] = 1.0f;
+
+    key_from(&key, &c, m);
+    LCHECK(v9x_r3d_tnl_ref_vertex(&key, &c, &in, &out) == V9X_STATUS_OK);
+    LCHECK(light_near(out.color[0][0], 0.44f));
+
+    v9x_gl_state_enable(&s, V9X_GL_RESCALE_NORMAL, 1);
+    LCHECK(v9x_gl_state_get_error(&s) == 0u);
+    LCHECK(v9x_gl_state_cap(&s, V9X_GL_RESCALE_NORMAL));
+    key_from(&key, &c, m);
+    LCHECK((key.flags & V9X_R3D_TNL_NORMALIZE) != 0ul);
+    LCHECK(v9x_r3d_tnl_ref_vertex(&key, &c, &in, &out) == V9X_STATUS_OK);
+    LCHECK(light_near(out.color[0][0], 0.84f));
+
+    v9x_gl_state_enable(&s, V9X_GL_RESCALE_NORMAL, 0);
+    LCHECK(v9x_gl_state_get_error(&s) == 0u);
+    LCHECK(!v9x_gl_state_cap(&s, V9X_GL_RESCALE_NORMAL));
+}
+
 unsigned int v9x_run_gl_light_tests(void)
 {
     gl_light_failures = 0u;
@@ -324,5 +366,6 @@ unsigned int v9x_run_gl_light_tests(void)
     test_key();
     test_normal_matrix();
     test_default_lit();
+    test_rescale_normal();
     return gl_light_failures;
 }

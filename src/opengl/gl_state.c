@@ -62,6 +62,7 @@ static const GLenum v9x_gl_caps[V9X_GL_CAP_COUNT] = {
     0x0DB0u, 0x0DB1u, 0x0DB2u, 0x0DB3u, 0x0DB4u, /* MAP2_* */
     0x0DB5u, 0x0DB6u, 0x0DB7u, 0x0DB8u,
     0x0BA1u,                                    /* NORMALIZE */
+    0x803Au,                                    /* RESCALE_NORMAL (1.2) */
     0x0B10u,                                    /* POINT_SMOOTH */
     0x8037u,                                    /* POLYGON_OFFSET_FILL */
     0x2A02u,                                    /* POLYGON_OFFSET_LINE */
@@ -105,6 +106,7 @@ static const GLbitfield v9x_gl_cap_groups[V9X_GL_CAP_COUNT] = {
     V9X_GL_EV, V9X_GL_EV, V9X_GL_EV, V9X_GL_EV, V9X_GL_EV,
     V9X_GL_EV, V9X_GL_EV, V9X_GL_EV, V9X_GL_EV,
     V9X_GL_TR,                                  /* NORMALIZE */
+    V9X_GL_TR,                                  /* RESCALE_NORMAL */
     V9X_GL_POINT_BIT,                           /* POINT_SMOOTH */
     V9X_GL_PO, V9X_GL_PO, V9X_GL_PO,            /* POLYGON_OFFSET_* */
     V9X_GL_PO,                                  /* POLYGON_SMOOTH */

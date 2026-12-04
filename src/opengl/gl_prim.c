@@ -685,7 +685,8 @@ void v9x_gl_prim_begin(V9X_GL_STATE *state, V9X_GL_PIPELINE *pipeline,
     pipeline->fog_on = v9x_gl_state_cap(state, V9X_GL_FOG) ? 1 : 0;
     pipeline->texgen_mask = v9x_gl_texgen_enabled(state);
     pipeline->texgen_normalize =
-        v9x_gl_state_cap(state, V9X_GL_NORMALIZE) ? 1 : 0;
+        (v9x_gl_state_cap(state, V9X_GL_NORMALIZE) ||
+         v9x_gl_state_cap(state, V9X_GL_RESCALE_NORMAL)) ? 1 : 0;
     /* Hardware T&L: filled primitives whose every effect the generated
      * kernel reproduces (gl_prim.h, tnl_capture). Step 4 added fog and
      * lighting the key can express, lit ones only with somewhere to keep

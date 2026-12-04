@@ -452,7 +452,13 @@ void v9x_gl_lighting_tnl(const V9X_GL_STATE *state,
     if (lighting->local_viewer) {
         key->flags |= V9X_R3D_TNL_LOCAL_VIEWER;
     }
-    if (v9x_gl_state_cap(state, V9X_GL_NORMALIZE)) {
+    /* RESCALE_NORMAL is drawn as NORMALIZE. Rescaling exists to be the
+     * cheaper of the two and gives the same unit normal whenever the
+     * normals were unit length and the scale uniform, the case it is
+     * meant for (GL 1.2, 2.10.3); the kernel has no cheaper form to offer,
+     * and normalising is never further from the intended lighting. */
+    if (v9x_gl_state_cap(state, V9X_GL_NORMALIZE) ||
+        v9x_gl_state_cap(state, V9X_GL_RESCALE_NORMAL)) {
         key->flags |= V9X_R3D_TNL_NORMALIZE;
     }
 

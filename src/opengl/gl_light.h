@@ -39,6 +39,7 @@
 #define V9X_GL_LIGHTING_CAP           0x0B50u
 #define V9X_GL_COLOR_MATERIAL         0x0B57u
 #define V9X_GL_NORMALIZE              0x0BA1u
+#define V9X_GL_RESCALE_NORMAL         0x803Au   /* GL 1.2 */
 
 typedef struct v9x_gl_light {
     GLfloat ambient[4];

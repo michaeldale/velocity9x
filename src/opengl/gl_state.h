@@ -73,12 +73,13 @@
 
 /*
  * Every capability glEnable accepts in OpenGL 1.1 (table 6.x and the
- * command descriptions): 60 of them, one flag each - the client arrays go
+ * command descriptions), and GL 1.2's RESCALE_NORMAL: 61 of them, one flag
+ * each - the client arrays go
  * through glEnableClientState, not here. Kept as an index into
  * a table rather than a bitfield per name, so glIsEnabled and push/pop can
  * treat them uniformly when those arrive.
  */
-#define V9X_GL_CAP_COUNT 60u
+#define V9X_GL_CAP_COUNT 61u
 
 typedef struct v9x_gl_state {
     GLenum error;
