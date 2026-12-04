@@ -18,7 +18,11 @@
 ;
 ; Accepted verbs only: codec address 0, node 02h-0Dh, and a 12-bit verb
 ; in 770h-789h (the AMD set verbs), F70h-F89h (their gets) or F09h (Get
-; Pin Sense: presence detect and ELD valid), with an 8-bit payload; and
+; Pin Sense: presence detect and ELD valid), with an 8-bit payload; the
+; converter's standard controls Linux leaves differently from WDMHDA
+; (2026-12-04): Set/Get Converter Stream, Channel (706h/F06h), Set Digital
+; Converter 1 and 2 (70Dh/70Eh) and its get (F0Dh), and Get Converter
+; Format (A00h, payload 0); and
 ; exactly two reads of the root node (node 0): Get Parameter (F00h)
 ; Vendor ID (00h) and Revision ID (02h), specification section 7.3.4.1-2.
 ; Anything else refuses the whole list. Nothing else is written: BAR0 is
@@ -68,6 +72,12 @@ HV_SET_LAST             equ 789h
 HV_GET_FIRST            equ 0f70h
 HV_GET_LAST             equ 0f89h
 HV_GET_PIN_SENSE        equ 0f09h       ; HD Audio 7.3.3.15, read only
+HV_SET_STREAM           equ 706h        ; 7.3.3.11
+HV_GET_STREAM           equ 0f06h
+HV_SET_DIGITAL_1        equ 70dh        ; 7.3.3.9
+HV_SET_DIGITAL_2        equ 70eh
+HV_GET_DIGITAL          equ 0f0dh
+HV_GET_FORMAT           equ 0a00h       ; 7.3.3.8, 4-bit verb A, payload 0
 
 ; Status bits returned to the publisher.
 HV_ST_ATI               equ 00000001h
@@ -146,11 +156,11 @@ BeginProc HV_Verb_Allowed
     push    eax
     push    edx
     cmp     eax, HV_ROOT_VENDOR
-    je      short HV_Verb_Yes
+    je      HV_Verb_Yes
     cmp     eax, HV_ROOT_REVISION
-    je      short HV_Verb_Yes
+    je      HV_Verb_Yes
     test    eax, HV_CAD_MASK
-    jnz     short HV_Verb_No
+    jnz     HV_Verb_No
     mov     edx, eax
     shr     edx, HV_NID_SHIFT
     and     edx, 0ffh
@@ -158,9 +168,27 @@ BeginProc HV_Verb_Allowed
     jb      short HV_Verb_No
     cmp     edx, HV_NID_MAX
     ja      short HV_Verb_No
+    test    eax, 0ffh
+    jnz     short HV_Verb_Payload
+    mov     edx, eax
+    shr     edx, HV_VERB_SHIFT
+    and     edx, 0fffh
+    cmp     edx, HV_GET_FORMAT
+    je      short HV_Verb_Yes
+HV_Verb_Payload:
     shr     eax, HV_VERB_SHIFT
     and     eax, 0fffh
     cmp     eax, HV_GET_PIN_SENSE
+    je      short HV_Verb_Yes
+    cmp     eax, HV_SET_STREAM
+    je      short HV_Verb_Yes
+    cmp     eax, HV_GET_STREAM
+    je      short HV_Verb_Yes
+    cmp     eax, HV_SET_DIGITAL_1
+    je      short HV_Verb_Yes
+    cmp     eax, HV_SET_DIGITAL_2
+    je      short HV_Verb_Yes
+    cmp     eax, HV_GET_DIGITAL
     je      short HV_Verb_Yes
     cmp     eax, HV_SET_FIRST
     jb      short HV_Verb_No

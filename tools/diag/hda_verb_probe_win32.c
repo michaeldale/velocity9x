@@ -14,6 +14,15 @@
  *   V9XRNHV set    send Linux's stereo setup to those pins, then read back
  *   V9XRNHV rev    read only the codec's vendor and revision IDs
  *                  (1002:AA68 too, the HD 5450's HDMI audio)
+ *   V9XRNHV conv   read each converter's stream and channel (F06h),
+ *                  digital control (F0Dh) and format (A00h), and pin
+ *                  09h's sense
+ *   V9XRNHV linux  leave the converters as Linux does while it plays
+ *                  (GitHub 38's /proc dump, 2026-12-04): converter 08h's
+ *                  digital control 0281h (enabled, generation level,
+ *                  category 02h), converters 02h-06h on stream 0; then
+ *                  conv. Sent while WDMHDA's stream runs, since WDMHDA
+ *                  sets the converters up when a stream starts.
  *
  * The setup, as sound/pci/hda/patch_hdmi.c does it for a codec of
  * revision 3 or later (this one reports 100700h): atihdmi_init sends
@@ -25,7 +34,8 @@
  * the other slots (778h-77Ah, 786h-788h) to 0.
  *
  * RNHV.VXD sends through the immediate command interface and accepts only
- * the AMD verbs 770h-789h and their gets on nodes 02h-0Dh
+ * the AMD verbs 770h-789h and their gets, and the converter verbs above,
+ * on nodes 02h-0Dh
  * (hda_verb_probe.asm). Results: C:\V9XDIAG\V9XRNHV.INI, per verb its word,
  * flags and response.
  */
@@ -281,6 +291,61 @@ static int v9x_run_sets(HANDLE device)
     return v9x_run(device, "set-2");
 }
 
+/* conv and linux: the converters feeding pins 03h-09h (each pin's one
+ * connection in the Linux dump), and the standard verbs (HD Audio 1.0a
+ * 7.3.3.8, 7.3.3.9, 7.3.3.11). */
+#define V9X_CONVERTER_COUNT  4u
+static const DWORD v9x_converters[V9X_CONVERTER_COUNT] = {
+    0x02ul, 0x04ul, 0x06ul, 0x08ul
+};
+#define V9X_DP_CONVERTER     0x08ul
+#define V9X_DP_PIN           0x09ul
+#define V9X_SET_STREAM       0x706ul
+#define V9X_GET_STREAM       0xf06ul
+#define V9X_SET_DIGITAL_1    0x70dul
+#define V9X_SET_DIGITAL_2    0x70eul
+#define V9X_GET_DIGITAL      0xf0dul
+#define V9X_GET_FORMAT       0xa00ul
+/* Linux's converter 08h: "Digital: Enabled GenLevel", "Digital category:
+ * 0x2" (DigEn bit 0, L bit 7; category in the second byte). */
+#define V9X_LINUX_DIGITAL_1  0x81ul
+#define V9X_LINUX_CATEGORY   0x02ul
+
+static int v9x_run_converter_gets(HANDLE device)
+{
+    DWORD index;
+    DWORD nid;
+
+    v9x_request.count = 0ul;
+    for (index = 0ul; index < V9X_CONVERTER_COUNT; ++index) {
+        nid = v9x_converters[index];
+        v9x_add(v9x_verb(nid, V9X_GET_STREAM, 0ul));
+        v9x_add(v9x_verb(nid, V9X_GET_DIGITAL, 0ul));
+        v9x_add(v9x_verb(nid, V9X_GET_FORMAT, 0ul));
+    }
+    v9x_add(v9x_verb(V9X_DP_PIN, V9X_GET_PIN_SENSE, 0ul));
+    return v9x_run(device, "conv");
+}
+
+static int v9x_run_linux(HANDLE device)
+{
+    DWORD index;
+    DWORD nid;
+
+    v9x_request.count = 0ul;
+    v9x_add(v9x_verb(V9X_DP_CONVERTER, V9X_SET_DIGITAL_1,
+                     V9X_LINUX_DIGITAL_1));
+    v9x_add(v9x_verb(V9X_DP_CONVERTER, V9X_SET_DIGITAL_2,
+                     V9X_LINUX_CATEGORY));
+    for (index = 0ul; index < V9X_CONVERTER_COUNT; ++index) {
+        nid = v9x_converters[index];
+        if (nid != V9X_DP_CONVERTER) {
+            v9x_add(v9x_verb(nid, V9X_SET_STREAM, 0ul));
+        }
+    }
+    return v9x_run(device, "linux");
+}
+
 /* rev: the root node's Vendor ID and Revision ID (Get Parameter F00h,
  * parameters 00h and 02h; HD Audio specification 7.3.4.1-2). Linux's
  * patch_hdmi.c treats codec 1002AA01 as AMD's multichannel-capable kind
@@ -363,6 +428,8 @@ void __stdcall V9xHdaVerbEntry(void)
     DWORD config;
     int set;
     int rev;
+    int conv;
+    int linux_mode;
     int ok;
 
     CreateDirectoryA(V9X_DIAG_DIR, 0);
@@ -373,11 +440,16 @@ void __stdcall V9xHdaVerbEntry(void)
     mode = v9x_first_arg();
     set = v9x_word_is(mode, "set");
     rev = v9x_word_is(mode, "rev");
-    if (!set && !rev && !v9x_word_is(mode, "get")) {
-        v9x_text("Report", "Result", "USAGE: V9XRNHV get | set | rev");
+    conv = v9x_word_is(mode, "conv");
+    linux_mode = v9x_word_is(mode, "linux");
+    if (!set && !rev && !conv && !linux_mode && !v9x_word_is(mode, "get")) {
+        v9x_text("Report", "Result",
+                 "USAGE: V9XRNHV get | set | rev | conv | linux");
         v9x_finish(3u);
     }
-    v9x_text("Report", "Mode", set ? "set" : (rev ? "rev" : "get"));
+    v9x_text("Report", "Mode",
+             set ? "set" : (rev ? "rev" : (conv ? "conv" :
+                                          (linux_mode ? "linux" : "get"))));
 
     config = v9x_find_audio();
     if (config == 0ul) {
@@ -397,6 +469,15 @@ void __stdcall V9xHdaVerbEntry(void)
 
     if (rev) {
         ok = v9x_run_root(device);
+        CloseHandle(device);
+        v9x_text("Report", "Result", ok ? "COMPLETE" : "FAILED");
+        v9x_finish(ok ? 0u : 4u);
+    }
+    if (conv || linux_mode) {
+        ok = v9x_run_converter_gets(device);
+        if (ok && linux_mode) {
+            ok = v9x_run_linux(device) && v9x_run_converter_gets(device);
+        }
         CloseHandle(device);
         v9x_text("Report", "Result", ok ? "COMPLETE" : "FAILED");
         v9x_finish(ok ? 0u : 4u);

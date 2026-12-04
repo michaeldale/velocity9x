@@ -461,3 +461,36 @@ is a read of the converters' standard verbs alongside the AMD ones
 (F0Dh, A00h, F06h), then, with the owner listening, converter 08h's
 category and level set as Linux has them and converters 02h-06h
 moved to stream 0.
+
+### Linux's converter settings on Windows 98: still silent (2026-12-04)
+
+`V9XRNHV` gained `conv` (F06h, F0Dh and A00h on converters 02h-08h, pin
+09h's sense) and `linux` (converter 08h's digital control to Linux's
+0281h through 70Dh = 81h and 70Eh = 02h; converters 02h-06h to stream 0
+through 706h), with RNHV.VXD's whitelist widened to those verbs only.
+
+The boot had come from Arch Linux, where the owner made the dump:
+DP3_DP_SEC_CNTL read 0 first
+([V9XRNAE-1204b-state.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNAE-1204b-state.INI)).
+00:22 UTC: `V9XRNSM pme`, `V9XRNAE on 3 eld` (Linux's whole display
+side). 00:24:06: `TONELNX.BAT` starts the 440 Hz tone, reads the
+converters, samples the DMA for 6 s (stream 0 running), then sends
+`linux`
+([V9XRNHV-1204b-linux.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNHV-1204b-linux.INI),
+[V9XRNHD-1204b-tone.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNHD-1204b-tone.INI)).
+
+Before: converters 02h-08h all stream 5 channel 0 (50h), digital 0001h,
+format 0011h (48 kHz, 16-bit, 2 channels). After: 02h-06h stream 0,
+08h stream 5 with digital 0281h, format unchanged; pin 09h sense
+FFFFFFFFh. Every verb answered.
+
+Owner, 00:26: "I hear nothing". So with the display side, the AMD
+codec map (WDMHDA), the ELD and now the converters all as Linux leaves
+them, the monitor is silent. The sample width is still WDMHDA's 16-bit.
+
+The owner also noted that the only sound so far (the hum) came on boots
+restarted from Windows, while this one, like the silent runs on 2 Dec
+after the Linux round trip, came from Linux. That fits a state Linux
+leaves in the sink or the GPU that a warm restart into Windows 98 keeps.
+The next run is on a boot restarted from Windows 98: the reduced recipe
+that hummed, then `linux`.
