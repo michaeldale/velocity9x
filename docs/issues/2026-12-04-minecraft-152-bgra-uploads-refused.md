@@ -1,17 +1,19 @@
 # Minecraft 1.5.2 on an HD 2500 draws its title screen as blank boxes: BGRA, reversed packed types and the proxy texture refused
 
-Date: 2026-12-04. Status: **fixed in the ICD (host tests); not run in
-the game.**
+Date: 2026-12-04. Status: **fixed on main `4bb1ec14`, measured on the
+reporter's machine.**
 
 GitHub issue 29 (Avon1, closed; comment of 2026-12-04) and report
 V9X-QE89FR, driver 1.3.0 (`98d7ac50`), the HD 2500 `8086:0152` of
-M-Z2T02D, Windows 98 SE. Description: "minecraft 1.5.2 did not draw
+M-KCC008 (remote help), Windows 98 SE. The game is OptiFine's
+1.5.2 build (`OptiFine_1.5.2_HD_U_D5`) from the Minecraft9xLauncher,
+`C:\Minecraft9xLauncher\resources\versions\1.5.2`. Description: "minecraft 1.5.2 did not draw
 properly". The same owner's Minecraft 1.0 was fixed the day before
 ([record](2026-12-03-minecraft-copytexsubimage-stub.md)).
 
 ## Seen
 
-The screenshot shows the 1.5.2 title screen laid out with every button,
+The reporter's screenshot shows the 1.5.2 title screen laid out with every button,
 the logo and the text drawn as flat white or grey boxes, and the game's
 console printing `1282: Invalid operation` "@ Post render" every frame.
 The glview report lists GL version 1.1.0 and renderer "Velocity9x HD
@@ -70,12 +72,38 @@ Host tests `test_bgra_and_reversed_uploads` and `test_proxy_texture`
 upload stored nothing) and pass after it; the proxy test runs
 Minecraft's halving loop and gets 512.
 
+## Measured (M-KCC008, HD 2500, boot 60)
+
+`run-release-checks.ps1 -Machine hd2500` installed main's intel-gma set
+(built `6f878b38-dirty` before the commit, the same code as
+`4bb1ec14`): 8 of 8 files hash-checked, V9XGLP, V9XGLIDP, V9XD32,
+V9XFBCMP and V9XWPRS PASS, V9XR3DP COMPLETE.
+
+Minecraft 1.5.2 run through the agent (`java.exe` with the launch
+profile's arguments, `-TimeoutSeconds 100`, stdout captured):
+
+- OptiFine's startup lines read `Maximum texture size: 512x512`: the
+  proxy probe now answers.
+- One `1280: Invalid enum` "@ Pre render" at startup, then no GL ERROR
+  line; before, `1282` after every frame.
+- V9XGL.LOG for the process: no glTexImage2D, glGetTexLevelParameteriv
+  or glCopyTexSubImage2D error; one glTexParameteri and one
+  glGetIntegerv INVALID_ENUM (below). Textured draws on the hardware
+  path, e.g. one 10 s interval: 107 frames, 11 hardware textures,
+  `hw=261921/1360432` batches/triangles against 948 untextured, nothing
+  refused.
+- An agent screenshot of a second run shows the title screen drawn:
+  logo, splash text, buttons with their labels, the blurred panorama
+  (not committed: the game's art).
+
 ## Not checked
 
-- Minecraft 1.5.2 not run: M-Z2T02D has been offline since 2026-11-28
-  and there is no copy here.
-- The four glTexParameteri and two glGetIntegerv INVALID_ENUMs: their
-  pnames are not in the log. Candidates are GL 1.2 names such as
-  CLAMP_TO_EDGE or TEXTURE_MAX_LEVEL; not changed.
-- The OUT_OF_MEMORY in glCopyTexSubImage2D and glClear, near the end of
-  the session after the window was resized: not explained.
+- A world loaded and played; only the title screen ran.
+- The glTexParameteri and glGetIntegerv INVALID_ENUMs (one each per
+  run, at startup): their pnames are not in the log. OptiFine prints
+  `OpenGL Mipmap levels: Not available (GL12.GL_TEXTURE_MAX_LEVEL)`, so
+  TEXTURE_MAX_LEVEL is the likely glTexParameteri one; not changed.
+- The OUT_OF_MEMORY in glCopyTexSubImage2D and glClear in the
+  reporter's session, after the window was resized: not seen here, not
+  explained.
+- The renderer string reads "HD 4000" on this HD 2500.

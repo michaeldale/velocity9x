@@ -45,7 +45,8 @@ build identifier so exact guest-tested binaries remain traceable.
   no texture had a picture. It now takes the BGR and BGRA formats, GL
   1.2's packed types (`5_6_5` and the `_REV` types), and
   `GL_PROXY_TEXTURE_2D`, which Minecraft uses to find the largest texture
-  size. Checked by unit tests only; Minecraft 1.5.2 has not been run
+  size. On the reporter's HD 2500 the title screen now draws with its
+  textures and no OpenGL errors each frame; a world has not been played
   (GitHub issue 29,
   [record](docs/issues/2026-12-04-minecraft-152-bgra-uploads-refused.md)).
 
