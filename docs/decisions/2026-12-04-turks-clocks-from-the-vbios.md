@@ -1,9 +1,9 @@
 # Turks (issue 36's HD 7570): its BIOS leaves it at 100/150 MHz and 900 mV; the driver now sets the PowerPlay performance level, 650/800 at 1000 mV
 
-Date: 2026-12-04. Status: **implemented and host-tested on the
-reporter's own VBIOS; not run on any Evergreen or Northern Islands card.**
-No Turks or Caicos card is in reach (the HD 7470 left M-D7TFW4); the
-first run will be the reporter's.
+Date: 2026-12-04. Status: **measured on the reporter's HD 7570: 650 MHz
+engine and 800 MHz memory at 1000 mV with the second test build
+(8d741ce3); see the last section.** No Turks or Caicos card is in reach
+here (the HD 7470 left M-D7TFW4).
 
 ## Why
 
@@ -213,3 +213,19 @@ Not known until the card runs it: whether the sequencer is in fact
 stopped after POST, whether loading it sets A89h, and what retraining
 under a live scanout does on this card (Linux does the same at start-up,
 after `evergreen_mc_program`).
+
+## Second test build on the card: memory at 800 MHz (2026-12-04)
+
+The reporter ran `8d741ce3` (issue 36, 01:48 UTC): "No issues" in
+effect, 3DMark 99 **17620** (12476 with the first build, 4153 before)
+and 3DMark 2000 **10010** (4384, 2313); his HD 5450 in the same system
+on 1.4.0 gave 15782 and 7840. His
+[V9XCLK.TXT](../probe/2026-12-04-turks-clocks-issue36/V9XCLK-mc-build.TXT)
+is from a later engine start (`Result=already-set`, `McSeq=not-run`),
+so the first start's sequencer registers were overwritten; it keeps
+`LastSet=set`, `LastSetSclk10kHz=64996`, `LastSetMclk10kHz=80000`,
+`LastSetVddcMv=1000`. The memory clock reaching 80000 is only possible
+past SetMemoryClock's A89h gate, so loading the sequencer microcode
+opened it, as read from the VBIOS. Not recorded: the load's own register
+values (the record keeps only the latest validation's). Scores recorded,
+not compared beyond the reporter's own runs.
