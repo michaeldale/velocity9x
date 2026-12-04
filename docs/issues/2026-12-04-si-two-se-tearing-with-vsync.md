@@ -1,7 +1,8 @@
 # FirePro W7000 and W9000 (Pitcairn, Tahiti): horizontal tearing in 3DMark 2001 SE with vsync on; the W4100 does not tear
 
-Date: 2026-12-04. Status: **open, reported only; not reproduced here
-(no two-shader-engine GCN card in the lab).**
+Date: 2026-12-04. Status: **open; the reporter's frames (2026-12-04)
+read as display underflow, not tearing (hypothesis 4). Not reproduced
+here (no two-shader-engine GCN card in the lab).**
 Reported on [GitHub issue 15](https://github.com/michaeldale/velocity9x/issues/15)
 by lss4, comment of 2026-12-04, on 1.3.0 (`ati` package).
 
@@ -51,6 +52,39 @@ finished frames should then be impossible with vsync on.
 3. **Vsync not in effect.** If `VSync` on the settings page overrides
    the application (a diagnostic `VSync=2` left set, for instance),
    "vsync on" in 3DMark would still flip at the next line.
+
+## Frames from the reporter (issue 15, 2026-12-04 13:40)
+
+Four camera photographs of the W9000 at 1920x1080 (videos too large to
+attach). `VSync` on the settings page: "Game Decide" (on for 3DMark
+2001), one frame with "Always off". The W7000 is said to be a little
+worse and shows it at 1024x768 with vsync on too.
+
+- Car Chase, vsync on, 72 fps: thin red lines from the car to the right
+  edge, and a dotted line across the full width.
+- Vsync on, 103 fps: rows of the HUD smeared across the screen.
+- The loading screen during a fade: dashes trailing left of "Tests
+  Completed".
+- Vsync off, 160 fps: many more streaks; building edges trail lines into
+  the sky.
+
+What the frames show is not a tear. A tear is one boundary between an
+older and a newer frame; these are many single scanlines whose pixels
+are dragged sideways, on a near-still loading screen as well. That
+weakens hypotheses 1 and 3.
+
+4. **Display underflow (untested, the leading reading).** The display
+   controller runs short of memory bandwidth mid-line while 3D work
+   saturates memory, and repeats or drops pixels on that line. It fits
+   the pattern: worse at 1920x1080 (more scan-out traffic), worse with
+   vsync off (more 3D traffic), seen on the two fastest cards and not
+   on the W4100. In the code: the SI path never programs DCE6 display
+   priority or watermarks (Linux does in `dce6_program_watermarks`
+   after every mode set), so they stay as the VBIOS left them for its
+   VESA mode; and `si_clock_apply.c` raises engine and memory clocks
+   from the VBIOS boot values. Neither is measured. A screen grab reads
+   memory, not the scan-out, so it cannot show an underflow; only a
+   camera can.
 
 ## Asked of the reporter (issue 15, 2026-12-04)
 
