@@ -424,3 +424,40 @@ the reduced recipe (`nosplit nospeaker dto600`) has ever made a sound.
 Not separated: whether PME and ELD on top of that reduced recipe change
 anything (needs another fresh boot). The remaining unknown is still the
 codec's state while Linux plays.
+
+## The codec under Linux while music plays (2026-12-04)
+
+The owner's dump from Arch Linux, music playing over DP to the AORUS
+(GitHub 38,
+[comment](https://github.com/michaeldale/velocity9x/issues/38#issuecomment-7396563480)):
+[linux-codec-playing.txt](../probe/2026-12-02-cezanne-audio-m-veyk4n/linux-codec-playing.txt),
+`/proc/asound/card0/codec#0`, `eld#0.0-3` and the playback hw_params.
+
+Same codec (1002AA01, revision 100700h), same pin defaults (185600F0
+on pins 03h-09h, 585600F0 on 0Bh/0Dh), every pin's widget control 40h
+(out) as here. ELD valid only on pin 09h: AORUS FO48U, DisplayPort,
+FL/FR, one LPCM SAD (2 ch, 32/44.1/48 kHz, 16/20/24 bit), which is what
+`V9XRNAE eld` wrote. Against the endpoint registers under WDMHDA
+([V9XRNAU-1204.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNAU-1204.INI)):
+
+| | Linux | Windows 98, WDMHDA |
+| --- | --- | --- |
+| Converters streaming | 08h only (stream 1, channel 0) | 02h, 04h, 06h and 08h, all stream 5 |
+| Converters 02h/04h/06h | stream 0, digital enabled, category 0 | stream 5, digital enabled |
+| Converter 08h digital control | enabled, **GenLevel**, **category 02h** (= 0281h) | 0001h: enabled only |
+| PCM at the ALSA device | S32_LE, 2 ch, 48 kHz, period 1024, buffer 32768 frames | 16-bit, 2 ch, 48 kHz (format 0011h) |
+
+So the codec differs from Linux's in three ways we had not seen:
+converter 08h's IEC 60958 category and level bits (DIGI_CONVERT
+byte 1 bit 7 and byte 2), the three other converters carrying the
+same stream, and possibly the sample width. The width is not settled:
+the converters report 16-bit only (supported sizes 00020070h), yet the
+ALSA device runs S32_LE, and the dump does not show the stream format
+Linux writes to converter 08h (verb A00h). Linux's AMD vendor verbs do
+not appear in /proc either.
+
+None of these was tested. The cheapest next step on the Windows side
+is a read of the converters' standard verbs alongside the AMD ones
+(F0Dh, A00h, F06h), then, with the owner listening, converter 08h's
+category and level set as Linux has them and converters 02h-06h
+moved to stream 0.
