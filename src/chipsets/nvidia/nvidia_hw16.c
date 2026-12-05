@@ -30,6 +30,7 @@ extern unsigned short v9x_modes16_highcolor(void);
 
 extern const V9X_HW16_DEVICE v9x_riva128_device;
 extern const V9X_HW16_DEVICE v9x_gt218_device;
+extern const V9X_HW16_DEVICE v9x_gt218_g210_device;
 extern const V9X_HW16_DEVICE v9x_g96_device;
 /* gt218_hw16.c: the GT218's heap, the whole of its BAR1 mapping. */
 extern unsigned long v9x_gt218_measure_video_memory(
@@ -62,6 +63,7 @@ static unsigned long v9x_nvidia_general_after = 0ul;
 static const V9X_HW16_DEVICE * const v9x_nvidia_devices[] = {
     &v9x_riva128_device,
     &v9x_gt218_device,
+    &v9x_gt218_g210_device,
     &v9x_g96_device
 };
 
@@ -201,6 +203,7 @@ static void v9x_nvidia_publish_diagnostics(const V9X_HW16_DEVICE *device,
 static int v9x_nvidia_is_tesla(void)
 {
     return v9x_hw16_active_device() == &v9x_gt218_device ||
+           v9x_hw16_active_device() == &v9x_gt218_g210_device ||
            v9x_hw16_active_device() == &v9x_g96_device;
 }
 

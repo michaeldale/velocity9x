@@ -6,6 +6,23 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.4.0 - not yet released
 
+- **`nvidia` package: the GeForce G210 (PCI 10DE:0A60) is claimed.** It is
+  the GeForce 210's GT218 chip under the id its OEM boards carry; the
+  package bound only 0A65, so on such a card it stopped at boot and
+  Windows stayed at 16 colours (GitHub issue 44). It now gets the
+  GeForce 210's support unchanged. Not yet run on an 0A60 card.
+
+- **`nvidia` package, GeForce 9500 GT: the settings page shows the video
+  memory and clocks, and the clocks are raised only to the card's own
+  speeds.** The page showed 14 MB (the VBE window) and no clocks; it now
+  reads the memory size from the card and the clocks the driver records
+  at startup. The driver raised core and shader to one measured board's
+  550/1400 MHz on any card in the same start-up state; it now reads the
+  card's own performance table from its BIOS and raises them only when
+  that table says 550/1400 (GitHub issue 39). Host-tested; not yet run
+  on a card
+  ([record](docs/issues/2026-12-05-g96-reclock-another-boards-level3.md)).
+
 - **`ati` package: the Radeon HD 7570 runs at full speed.** Its BIOS
   starts the card at 100 MHz engine and 150 MHz memory at 900 mV. The
   driver now raises the voltage and the clocks to the card's own top

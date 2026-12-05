@@ -13,7 +13,7 @@
     SchemaVersion = 1
     Id = 'nvidia'
     DisplayName = 'NVIDIA RIVA 128, GeForce 210 and GeForce 9500 GT'
-    Description = 'NVIDIA RIVA 128 and 128ZX (PCI 12D2:0018): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8 and 32 bpp, Direct3D on the 3D engine at 16 bpp, CPU drawing otherwise. GeForce 210 (PCI 10DE:0A65): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8, 16 and 32 bpp, Direct3D on the 3D engine at 16 and 32 bpp with Z16, CPU drawing otherwise. GeForce 9500 GT (PCI 10DE:0640): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy, page flips, Direct3D on the 3D engine at 16 and 32 bpp with the Z kept at 24 bits, CPU drawing otherwise.'
+    Description = 'NVIDIA RIVA 128 and 128ZX (PCI 12D2:0018): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8 and 32 bpp, Direct3D on the 3D engine at 16 bpp, CPU drawing otherwise. GeForce 210 (PCI 10DE:0A65, and the GeForce G210 at 10DE:0A60): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8, 16 and 32 bpp, Direct3D on the 3D engine at 16 and 32 bpp with Z16, CPU drawing otherwise. GeForce 9500 GT (PCI 10DE:0640): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy, page flips, Direct3D on the 3D engine at 16 and 32 bpp with the Z kept at 24 bits, CPU drawing otherwise.'
 
     Chips = @(
         @{
@@ -117,6 +117,45 @@
                 Forbidden = @()
             }
             MapSymbols = @('v9x_gt218_device')
+        }
+        @{
+            Id = 'gt218-g210'
+            Name = 'NVIDIA GeForce G210'
+            VendorId = '10DE'
+            DeviceId = '0A60'
+            # The GeForce 210's GT218 under the id its OEM boards carry; the
+            # 0A65 row's hooks with the id changed (gt218_hw16.c). Seen on
+            # GitHub 44 (1.3.0), where the package stopped at
+            # fail-hardware-present for want of this id; not run on it.
+            DeviceDesc = 'Velocity9x NVIDIA GeForce G210'
+            Adapter = 'NVIDIA GeForce G210'
+            ClockDetector = 'nvidia-gt218-unavailable-v1'
+            ModeSwitching = 'vbe-lfb'
+            Acceleration = 'directdraw-fill-copy'
+            Direct3D = 'hardware-nv50'
+            EngineType = 'NV50'
+            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'D3D')
+            # What GitHub 44's VBE reports through 4F00h (vbe V9XBOOT.INI,
+            # mem=224), as on the 0A65 card.
+            VideoMemoryBytes = 14680064
+
+            Modes = @(
+                @{ BitsPerPixel = 8; Width = 640; Height = 480; RefreshRate = 60; VbeMode = '0101' }
+                @{ BitsPerPixel = 8; Width = 800; Height = 600; RefreshRate = 60; VbeMode = '0103' }
+                @{ BitsPerPixel = 8; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0105' }
+                @{ BitsPerPixel = 8; Width = 640; Height = 400; RefreshRate = 60; VbeMode = '0100' }
+                @{ BitsPerPixel = 16; Width = 640; Height = 480; RefreshRate = 60; VbeMode = '0111' }
+                @{ BitsPerPixel = 16; Width = 800; Height = 600; RefreshRate = 60; VbeMode = '0114' }
+                @{ BitsPerPixel = 16; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0117' }
+            )
+
+            Objects = @('gt218_hw16', 'gt218_reserve')
+
+            Audit = @{
+                Required = @()
+                Forbidden = @()
+            }
+            MapSymbols = @('v9x_gt218_g210_device')
         }
         @{
             Id = 'g96'
@@ -251,7 +290,7 @@
         RequiredMapSymbols = @()
         DispatchSymbol = 'v9x_hw16'
         BackendSymbols = @('v9x_riva128_device', 'v9x_gt218_device',
-                           'v9x_g96_device')
+                           'v9x_gt218_g210_device', 'v9x_g96_device')
     }
 
     Inf = @{
@@ -289,7 +328,7 @@
         Include = $true
         Folder = 'NVIDIA'
         Order = 8
-        HardwareIdHint = 'PCI 12D2:0018, 10DE:0A65, 10DE:0640'
+        HardwareIdHint = 'PCI 12D2:0018, 10DE:0A65, 10DE:0A60, 10DE:0640'
         # Installed files that ride a third disk, as every other family's do.
         ThirdDisk = @('V9XUPD.EXE', 'V9XTRACE.EXE', 'GLIDE3X.DLL',
                       'ATI3DCIF.DLL')

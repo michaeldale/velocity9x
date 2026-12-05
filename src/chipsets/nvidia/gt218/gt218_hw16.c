@@ -258,6 +258,38 @@ const V9X_HW16_DEVICE v9x_gt218_device = {
 };
 
 /*
+ * NVIDIA GeForce G210, PCI 10DE:0A60: the same GT218 die under the id its
+ * OEM boards carry (pci.ids "GT218 [GeForce G210]"), so the GeForce 210's
+ * row with the id changed: the mini-VDD maps BAR0 by PMC_BOOT_0's chipset
+ * (A8h), not by PCI id, and every hook below keys on the chipset or the
+ * row's hooks. Without it the package stopped at fail-hardware-present on
+ * GitHub 44's card (mesterak6271, 1.3.0), which runs under vbe with the
+ * GeForce 210's VBE layout: 14 MiB, every mode's framebuffer at CF000000h.
+ * Not run on an 0A60 by this driver.
+ */
+/* Not static: resolved by name in the link map by the per-object audit. */
+const V9X_HW16_DEVICE v9x_gt218_g210_device = {
+    0x10deu, 0x0a60u,
+    "NVIDIA GeForce G210",
+    "10DE", "0A60",
+    "nvidia-gt218-unavailable-v1",
+    "vbe-lfb",
+    "directdraw-fill-copy",
+    "hardware-nv50",
+    0,
+    v9x_gt218_fill_engine,
+    V9X_GT218_FRAMEBUFFER_BAR,
+    0u,                     /* packed_pitch */
+    V9X_GT218_MAP_BYTES,
+    v9x_gt218_reserve_offset,
+    V9X_HW16_WC_VRAM,       /* the GeForce 210's, above */
+    v9x_tesla_write_combine,
+    0u,                     /* screen_shadow: GDI has the engine */
+    0,                      /* engine_pool */
+    1u                      /* aperture_from_bar */
+};
+
+/*
  * NVIDIA GeForce 9500 GT, PCI 10DE:0640: a G96 (nouveau's NV96, Tesla),
  * on M-Z2T02D (docs\plans\nvidia-g96-geforce9500gt.md, Phase 3). Its VBE
  * has the GT218's layout, 14 MiB at BAR3 + 16 MiB; PMC_BOOT_0 096000C1h,
