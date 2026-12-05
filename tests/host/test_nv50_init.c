@@ -239,6 +239,15 @@ static void test_reserve(void)
     CHECK(v9x_gt218_heap_end(0x02800000ul, 0x00300000ul) == 0x00600000ul);
     CHECK(v9x_gt218_heap_end(0x02000000ul, 0x00300000ul) == 0x01e00000ul);
     CHECK(v9x_gt218_heap_end(0x000c0000ul, 0ul) == 0x000c0000ul);
+
+    /* The memory size from PFB 10020Ch, as read on M-BXMFA8's GT218 and
+     * M-Z2T02D's G96; a 4 GiB board does not fit, and a missing card
+     * reads all ones. */
+    CHECK(v9x_gt218_vram_bytes(0x20000000ul) == 0x20000000ul);
+    CHECK(v9x_gt218_vram_bytes(0x10000000ul) == 0x10000000ul);
+    CHECK(v9x_gt218_vram_bytes(0x00000001ul) == 0ul);
+    CHECK(v9x_gt218_vram_bytes(0xfffffffful) == 0ul);
+    CHECK(v9x_gt218_vram_bytes(0ul) == 0ul);
 }
 
 /* nv50_rblock.c: the row block nouveau's nv50_fb_vram_rblock computes,

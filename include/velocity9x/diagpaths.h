@@ -85,6 +85,8 @@
 
 /* 32-bit DirectDraw HAL. */
 #define V9X_DIAG_TRACE_INI   V9X_DIAG_PATH("V9XTRACE.INI")  /* ddhal_core.c */
+/* The G96's clocks at bring-up; the settings page reads it too. */
+#define V9X_DIAG_NV50_CLOCK_INI V9X_DIAG_PATH("V9XN5CLK.INI") /* eng_nv50.c */
 
 /* Win32 diagnostics (tools\diag). */
 #define V9X_DIAG_DD_INI      V9X_DIAG_PATH("V9XDD.INI")     /* ddraw_probe_win32.c */

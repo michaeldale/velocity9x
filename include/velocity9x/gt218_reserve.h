@@ -70,4 +70,15 @@ unsigned long v9x_gt218_reserve_start(unsigned long usable_bytes,
 unsigned long v9x_gt218_heap_end(unsigned long usable_bytes,
                                  unsigned long visible_bytes);
 
+/*
+ * The card's video memory from PFB 10020Ch, by nouveau's nv50 ram rule:
+ * bits 31:8 are the size in bytes, bits 7:0 its bits 39:32. Read 20000000h
+ * (512 MiB) on M-BXMFA8's GT218 and 10000000h (256 MiB) on M-Z2T02D's G96
+ * (docs\decisions\2026-11-11-gt218-register-probe.md, 2026-11-28-g96-
+ * register-probe.md). 0 for a size that does not fit 32 bits, for 0, and
+ * for all ones, which a read from a card that is not there returns.
+ */
+#define V9X_GT218_PFB_MEM_SIZE 0x0010020cul
+unsigned long v9x_gt218_vram_bytes(unsigned long pfb_mem_size);
+
 #endif

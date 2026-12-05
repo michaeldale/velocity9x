@@ -42,3 +42,11 @@ unsigned long v9x_gt218_heap_end(unsigned long usable_bytes,
     }
     return reserve;
 }
+
+unsigned long v9x_gt218_vram_bytes(unsigned long pfb_mem_size)
+{
+    if (pfb_mem_size == 0xfffffffful || (pfb_mem_size & 0xfful) != 0ul) {
+        return 0ul;
+    }
+    return pfb_mem_size & 0xffffff00ul;
+}

@@ -13,9 +13,16 @@
  *
  * The list is built only from the exact state measured: chipset 96h, both
  * PLLs on the 100 MHz PCIe reference, core and shader on their PLLs at
- * POST's coefficients, and the VID line at VID 0. Any other card or state
- * gets an empty list and keeps its clocks. Pure arithmetic: nothing here
- * touches hardware.
+ * POST's coefficients, the VID line at VID 0, and the card's own VBIOS
+ * naming 550/1400 as its level 3. Any other card or state gets an empty
+ * list and keeps its clocks: a 9500 GT whose VBIOS asks for other clocks
+ * (GitHub 39's, 62.94.1F.00.00, runs its shader at 1375 under NVIDIA's
+ * driver) is not raised to another board's.
+ *
+ * Also here, for the clock record: the three clocks decoded from their
+ * registers by nouveau's nv50_clk_read rules, and the perf table's level 3
+ * read from the VBIOS by nouveau's nvbios_perf rules. Pure arithmetic:
+ * nothing here touches hardware.
  */
 #ifndef VELOCITY9X_NV50_CLK_H
 #define VELOCITY9X_NV50_CLK_H
@@ -51,6 +58,10 @@ struct v9x_nv50_clk_input {
     v9x_u32 nvpll_ctrl;     /* 4028h */
     v9x_u32 nvpll_coef;     /* 402Ch */
     v9x_u32 gpio_0_7;       /* E104h */
+    /* The card's VBIOS's perf level 3 (v9x_nv50_perf_level3), 0 when it
+     * was not read: then the list is empty. */
+    v9x_u32 level3_core_khz;
+    v9x_u32 level3_shader_khz;
 };
 
 /*
@@ -71,5 +82,72 @@ v9x_u32 v9x_nv50_clk_pll_khz(v9x_u32 ctrl, v9x_u32 coef);
 /* Non-zero when the four PLL words decode to level 3's 550/1400. */
 v9x_u32 v9x_nv50_clk_at_level3(v9x_u32 nvpll_ctrl, v9x_u32 nvpll_coef,
                                v9x_u32 spll_ctrl, v9x_u32 spll_coef);
+
+/*
+ * The clocks as nouveau's nv50_clk_read finds them on chipsets 94h-98h,
+ * from the registers it reads there: the crystal from the straps, each
+ * PLL's reference from C050h (crystal, the PCIe reference, or one of the
+ * two reference PLLs at E81Ch and E844h), one- or two-stage PLLs, and the
+ * post-divider in each control word. Core and shader are decoded only
+ * when C040h puts them on a PLL; any other source gives 0, as does a PLL
+ * that is off.
+ */
+#define V9X_NV50_CLK_STRAPS          0x101000ul
+#define V9X_NV50_CLK_MPLL_CTRL       0x004008ul
+#define V9X_NV50_CLK_MPLL_COEF       0x00400cul
+#define V9X_NV50_CLK_REF0_COEF       0x00e81cul
+#define V9X_NV50_CLK_REF0_POST       0x00e824ul
+#define V9X_NV50_CLK_REF1_COEF       0x00e844ul
+#define V9X_NV50_CLK_REF1_POST       0x00e84cul
+
+struct v9x_nv50_clk_regs {
+    v9x_u32 straps;         /* 101000h */
+    v9x_u32 source;         /* C040h */
+    v9x_u32 ref_select;     /* C050h */
+    v9x_u32 mpll_ctrl;      /* 4008h */
+    v9x_u32 mpll_coef;      /* 400Ch */
+    v9x_u32 spll_ctrl;      /* 4020h */
+    v9x_u32 spll_coef;      /* 4024h */
+    v9x_u32 nvpll_ctrl;     /* 4028h */
+    v9x_u32 nvpll_coef;     /* 402Ch */
+    v9x_u32 ref0_coef;      /* E81Ch */
+    v9x_u32 ref0_post;      /* E824h */
+    v9x_u32 ref1_coef;      /* E844h */
+    v9x_u32 ref1_post;      /* E84Ch */
+};
+
+struct v9x_nv50_clk_khz {
+    v9x_u32 core;
+    v9x_u32 shader;
+    v9x_u32 memory;
+};
+
+void v9x_nv50_clk_read(const struct v9x_nv50_clk_regs *regs,
+                       struct v9x_nv50_clk_khz *khz);
+
+/*
+ * The VBIOS's perf level 3, the entry whose pstate is 0Fh, by nouveau's
+ * nvbios_perf_table and nvbios_perfEp rules for table versions 30h and
+ * 35h: the BIT table found by its signature, its 'P' entry (version 1 or
+ * 2) holding the table's address, then the entries. read8 returns the
+ * image's byte at an offset below rom_bytes. Every offset is checked
+ * against rom_bytes. V9X_STATUS_OK with *found set when the level is
+ * there; V9X_STATUS_OK with *found clear for an image without it (no 55AAh,
+ * no BIT, no 'P', another table version, no pstate 0Fh);
+ * V9X_STATUS_INVALID_ARGUMENT for a null pointer.
+ */
+typedef v9x_u32 (*v9x_nv50_rom_read8)(void *context, v9x_u32 offset);
+
+struct v9x_nv50_perf_level {
+    v9x_u32 found;
+    v9x_u32 version;        /* the table's */
+    v9x_u32 core_khz;
+    v9x_u32 shader_khz;
+    v9x_u32 memory_khz;
+};
+
+v9x_status v9x_nv50_perf_level3(v9x_nv50_rom_read8 read8, void *context,
+                                v9x_u32 rom_bytes,
+                                struct v9x_nv50_perf_level *level);
 
 #endif

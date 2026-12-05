@@ -60,3 +60,27 @@ is out (HD 5450 since 2026-11-26).
 A Tesla row claims `C1_GAMMA_RAMP`, `SetDeviceGammaRamp` changes the
 picture on a measured card, and UT99's slider works on the reporter's
 9500 GT.
+
+## 2026-12-05: the clocks and memory on the settings page
+
+The reporter sent `V9XHW.INI`, GPU-Z and a HWiNFO report from Windows
+2000. The settings page screenshot in the original report shows Core
+clock and Memory clock "Unavailable" and Video memory "14 MB". The
+guess above, that a DDR2 board decodes differently, was wrong. The page
+never showed G96 clocks on any board: the 16-bit driver writes
+`ClockStatus=unavailable` for every nvidia row, and the HAL keeps the
+clocks in `V9XN5CLK.INI`, which the page did not read. The 14 MB is
+`VbeVramBytes=14680064`, the VBE's window, used because the family wrote
+no `VideoMemoryBytes`. The card has 512 MB of DDR2.
+
+Fixed in source (branch g96-clocks-vram-page), not run on a card:
+
+- The nvidia family writes `VideoMemoryBytes` for the Tesla rows from
+  PFB 10020Ch, through the BAR0 window the engine hook maps. Decode
+  host-tested against the GT218's and G96's measured words.
+- On a 10DE:0640 the settings page takes core and memory from
+  `V9XN5CLK.INI` (`CoreKHz`, the new `MemoryKHz`).
+
+The same evidence showed the card at its POST clocks under 1.2.0 and the
+reclock aiming at another board's level 3:
+[2026-12-05-g96-reclock-another-boards-level3.md](2026-12-05-g96-reclock-another-boards-level3.md).

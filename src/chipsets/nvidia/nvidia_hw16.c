@@ -16,6 +16,7 @@
  */
 #include "velocity9x/hw16.h"
 #include "velocity9x/vbe_modes.h"
+#include "velocity9x/gt218_reserve.h"
 
 /* enable16.c, filled in by the tier-0 stage-3 default from VBE 4F00h. */
 extern unsigned long v9x_vbe_vram_reported;
@@ -113,14 +114,48 @@ static const char *v9x_nvidia_word(const char *value, const char *fallback)
     return value != 0 ? value : fallback;
 }
 
+static int v9x_nvidia_is_tesla(void);
+
+/*
+ * The Tesla rows' video memory, from PFB 10020Ch through the BAR0 window
+ * the engine hook has the mini-VDD map (gt218_hw16.c), the window
+ * v9x_nvidia_scan_out_555 below opens the same way. Their VBE reports a
+ * 14 MiB window through 4F00h, which is all the settings page showed for
+ * a 512 MiB 9500 GT (GitHub 39). 0 when the window is refused or the
+ * register reads no size.
+ */
+static unsigned long v9x_nvidia_tesla_vram(const V9X_HW16_DEVICE *device)
+{
+    unsigned long control = 0ul;
+    unsigned long aperture = 0ul;
+    unsigned long type = 0ul;
+    unsigned long caps = 0ul;
+    unsigned long gtt = 0ul;
+    unsigned long ring = 0ul;
+    unsigned long ring_bytes = 0ul;
+
+    if (!v9x_nvidia_is_tesla() || device->fill_engine_descriptor == 0) {
+        return 0ul;
+    }
+    device->fill_engine_descriptor(0ul, &control, &aperture, &type, &caps,
+                                   &gtt, &ring, &ring_bytes);
+    if (control == 0ul || V9xNv3Selector(control) == 0u) {
+        return 0ul;
+    }
+    return v9x_gt218_vram_bytes(V9xNv3Read(V9X_GT218_PFB_MEM_SIZE));
+}
+
 /*
  * Key order is the diagnostic contract; see the note in s3_regs16.c. No
- * NVIDIA register is read here, so the clock key says what is true.
+ * clock register is read here, so the clock key says what is true: the
+ * G96's clocks are the HAL's to record (V9XN5CLK.INI, eng_nv50.c). The
+ * Tesla rows' memory size is read, and follows VbeVramBytes.
  */
 static void v9x_nvidia_publish_diagnostics(const V9X_HW16_DEVICE *device,
                                            v9x_hw16_write_fn write)
 {
     char number[11];
+    unsigned long memory_bytes;
 
     write("SchemaVersion", "1");
     write("Adapter", device->adapter);
@@ -136,6 +171,14 @@ static void v9x_nvidia_publish_diagnostics(const V9X_HW16_DEVICE *device,
         write("VbeVramBytes", number);
     } else {
         write("VbeVramBytes", "unavailable");
+    }
+    memory_bytes = v9x_nvidia_tesla_vram(device);
+    if (memory_bytes != 0ul) {
+        v9x_nvidia_format_u32(number, memory_bytes);
+        write("VideoMemoryBytes", number);
+        write("VideoMemoryStatus", "valid");
+    } else {
+        write("VideoMemoryStatus", "unavailable");
     }
     v9x_nvidia_format_u32(number, v9x_nvidia_general_before);
     write("PramdacGeneralBefore555", number);

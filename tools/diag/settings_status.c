@@ -234,6 +234,20 @@ static BOOL v9x_parse_hex32(const char *text, DWORD *value)
     return TRUE;
 }
 
+/* Whether V9XHW.INI names this PCI vendor and device. */
+static BOOL v9x_hw_is(const char *vendor_id, const char *device_id)
+{
+    char vendor[8];
+    char device[8];
+
+    GetPrivateProfileStringA("Velocity9xHardware", "VendorId", "", vendor,
+                             sizeof(vendor), V9X_DIAG_HW_INI);
+    GetPrivateProfileStringA("Velocity9xHardware", "DeviceId", "", device,
+                             sizeof(device), V9X_DIAG_HW_INI);
+    return lstrcmpiA(vendor, vendor_id) == 0 &&
+           lstrcmpiA(device, device_id) == 0;
+}
+
 static void v9x_format_clock(char *destination,
                              DWORD capacity,
                              const char *khz_text,
@@ -684,6 +698,22 @@ void v9x_settings_collect(V9X_SETTINGS_STATUS *status,
         v9x_format_clock(status->core_clock, sizeof(status->core_clock),
             core_clock_khz,
             lstrcmpiA(core_relation, "shared-memory-clock") == 0);
+        v9x_format_clock(status->memory_clock, sizeof(status->memory_clock),
+                         memory_clock_khz, FALSE);
+    } else if (v9x_hw_is("10DE", "0640")) {
+        /*
+         * The 9500 GT's clocks are the HAL's: it may raise them after the
+         * 16-bit driver has written V9XHW.INI, so it records them itself
+         * (eng_nv50.c), and an empty record reads as Unavailable. Only for
+         * that chip, so a file left by a card since removed is not shown.
+         */
+        GetPrivateProfileStringA("Nv50Clock", "CoreKHz", "", core_clock_khz,
+            sizeof(core_clock_khz), V9X_DIAG_NV50_CLOCK_INI);
+        GetPrivateProfileStringA("Nv50Clock", "MemoryKHz", "",
+            memory_clock_khz, sizeof(memory_clock_khz),
+            V9X_DIAG_NV50_CLOCK_INI);
+        v9x_format_clock(status->core_clock, sizeof(status->core_clock),
+                         core_clock_khz, FALSE);
         v9x_format_clock(status->memory_clock, sizeof(status->memory_clock),
                          memory_clock_khz, FALSE);
     } else {

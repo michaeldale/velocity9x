@@ -264,20 +264,60 @@ static int v9x_nv50_replay(const struct v9x_nv50_init_list *list)
  * level 3, 550/1400 (nv50_clk.h, docs\decisions\
  * 2026-11-28-g96-clocks-measured.md). Run before the channel exists, so
  * nothing is on PFIFO while the script blocks it. Any other chip or clock
- * state gets an empty list. Returns 0 only when the sequencer never
- * finished, which gives the bring-up up.
+ * state, or a VBIOS whose level 3 is not 550/1400, gets an empty list.
+ * Returns 0 only when the sequencer never finished, which gives the
+ * bring-up up.
  */
 static void v9x_nv50_write_clock(const struct v9x_nv50_clk_input *before,
-                                 const char *result);
+                                 const struct v9x_nv50_perf_level *level,
+                                 DWORD rom_access, const char *result);
 
 /* The G96's chipset, the one the clock record is written for. */
 #define V9X_NV50_CHIPSET_G96 0x96ul
 
+/*
+ * The VBIOS's ROM chip through BAR0 + 300000h (PROM), as V9XN5MM /prom read
+ * it on M-Z2T02D, and only when PBUS 1850h bit 0 is clear, as it read
+ * there: nouveau's prom_init clears that bit to open the window, and this
+ * driver writes nothing to open it. The shadow at C0000h cannot stand in:
+ * POST trims it, and its 'P' pointer lands in font data. 128 KiB, the span
+ * the probe read; the first image is 63,488 bytes.
+ */
+#define V9X_NV50_PROM          0x300000ul
+#define V9X_NV50_PROM_BYTES    0x020000ul
+#define V9X_NV50_PBUS_ROM      0x001850ul
+#define V9X_NV50_PBUS_ROM_SHADOW 0x00000001ul
+
+/* One dword read per four bytes: the BIT search walks the image
+ * byte by byte. */
+struct v9x_nv50_prom_cursor {
+    DWORD at;
+    DWORD word;
+    DWORD valid;
+};
+
+static v9x_u32 v9x_nv50_prom_read8(void *context, v9x_u32 offset)
+{
+    struct v9x_nv50_prom_cursor *cursor =
+        (struct v9x_nv50_prom_cursor *)context;
+    DWORD at = offset & ~3ul;
+
+    if (cursor->valid == 0ul || cursor->at != at) {
+        cursor->word = v9x_nv50_read32(V9X_NV50_PROM + at);
+        cursor->at = at;
+        cursor->valid = 1ul;
+    }
+    return (cursor->word >> ((offset & 3ul) * 8ul)) & 0xfful;
+}
+
 static int v9x_nv50_reclock(DWORD chipset)
 {
     struct v9x_nv50_clk_input input;
+    struct v9x_nv50_perf_level level;
+    struct v9x_nv50_prom_cursor cursor;
     struct v9x_nv50_init_list list;
     v9x_u32 count = 0ul;
+    DWORD rom_access;
     int ran;
 
     input.chipset = chipset;
@@ -289,18 +329,41 @@ static int v9x_nv50_reclock(DWORD chipset)
     input.nvpll_ctrl = v9x_nv50_read32(V9X_NV50_CLK_NVPLL_CTRL);
     input.nvpll_coef = v9x_nv50_read32(V9X_NV50_CLK_NVPLL_COEF);
     input.gpio_0_7 = v9x_nv50_read32(V9X_NV50_CLK_GPIO_0_7);
+    input.level3_core_khz = 0ul;
+    input.level3_shader_khz = 0ul;
+    if (chipset != V9X_NV50_CHIPSET_G96) {
+        return 1;
+    }
+
+    level.found = 0ul;
+    level.version = 0ul;
+    level.core_khz = 0ul;
+    level.shader_khz = 0ul;
+    level.memory_khz = 0ul;
+    rom_access = v9x_nv50_read32(V9X_NV50_PBUS_ROM);
+    if ((rom_access & V9X_NV50_PBUS_ROM_SHADOW) == 0ul) {
+        cursor.at = 0ul;
+        cursor.word = 0ul;
+        cursor.valid = 0ul;
+        (void)v9x_nv50_perf_level3(v9x_nv50_prom_read8, &cursor,
+                                   V9X_NV50_PROM_BYTES, &level);
+    }
+    if (level.found != 0ul) {
+        input.level3_core_khz = level.core_khz;
+        input.level3_shader_khz = level.shader_khz;
+    }
+
     if (v9x_nv50_clk_build(&input, v9x_nv50_ops, V9X_NV50_INIT_OPS_MAX,
                            &count) != V9X_STATUS_OK || count == 0ul) {
-        if (chipset == V9X_NV50_CHIPSET_G96) {
-            v9x_nv50_write_clock(&input, "kept");
-        }
+        v9x_nv50_write_clock(&input, &level, rom_access, "kept");
         return 1;
     }
     list.count = count;
     list.fifo_end = count;
     list.gr_end = count;
     ran = v9x_nv50_replay(&list);
-    v9x_nv50_write_clock(&input, ran ? "raised" : "sequencer-timeout");
+    v9x_nv50_write_clock(&input, &level, rom_access,
+                         ran ? "raised" : "sequencer-timeout");
     return ran;
 }
 
@@ -418,14 +481,15 @@ static void v9x_nv50_fault_hex(HANDLE file, const char *key, DWORD value)
 
 /*
  * The G96's clocks at bring-up, in C:\V9XDIAG\V9XN5CLK.INI, which V9XTRACE
- * copies into its report: what the PLLs held before, what they hold now,
- * both decoded on the PCIe reference (nv50_clk.h), and whether the HAL
- * raised them (raised), left them (kept: not the state the script is
- * built for) or saw the sequencer never finish (sequencer-timeout). The
- * 16-bit driver writes V9XHW.INI before this runs, so the clocks are the
- * HAL's to report (docs\plans\nvidia-g96-reclock.md).
+ * copies into its report and the settings page shows: what core and
+ * shader ran at before, what core, shader and memory run at now (decoded
+ * by nouveau's nv50_clk_read rules, nv50_clk.h), the VBIOS's level 3 and
+ * whether the ROM could be read, and whether the HAL raised the clocks
+ * (raised), left them (kept: not the state the script is built for) or saw
+ * the sequencer never finish (sequencer-timeout). The 16-bit driver writes
+ * V9XHW.INI before this runs, so the clocks are the HAL's to report
+ * (docs\plans\nvidia-g96-reclock.md).
  */
-#define V9X_NV50_CLOCK_PATH V9X_DIAG_PATH("V9XN5CLK.INI")
 
 static void v9x_nv50_clock_khz(HANDLE file, const char *key, DWORD value)
 {
@@ -449,21 +513,49 @@ static void v9x_nv50_clock_khz(HANDLE file, const char *key, DWORD value)
 }
 
 static void v9x_nv50_write_clock(const struct v9x_nv50_clk_input *before,
-                                 const char *result)
+                                 const struct v9x_nv50_perf_level *level,
+                                 DWORD rom_access, const char *result)
 {
     HANDLE file;
-    DWORD spll_ctrl;
-    DWORD spll_coef;
-    DWORD nvpll_ctrl;
-    DWORD nvpll_coef;
+    struct v9x_nv50_clk_regs regs;
+    struct v9x_nv50_clk_khz was;
+    struct v9x_nv50_clk_khz now;
+    const char *perf;
 
-    spll_ctrl = v9x_nv50_read32(V9X_NV50_CLK_SPLL_CTRL);
-    spll_coef = v9x_nv50_read32(V9X_NV50_CLK_SPLL_COEF);
-    nvpll_ctrl = v9x_nv50_read32(V9X_NV50_CLK_NVPLL_CTRL);
-    nvpll_coef = v9x_nv50_read32(V9X_NV50_CLK_NVPLL_COEF);
+    /* Now, and before: the script moves only C040h and the four core and
+     * shader PLL words, so the rest serve both. */
+    regs.straps = v9x_nv50_read32(V9X_NV50_CLK_STRAPS);
+    regs.source = v9x_nv50_read32(V9X_NV50_CLK_SOURCE);
+    regs.ref_select = v9x_nv50_read32(V9X_NV50_CLK_REF_SELECT);
+    regs.mpll_ctrl = v9x_nv50_read32(V9X_NV50_CLK_MPLL_CTRL);
+    regs.mpll_coef = v9x_nv50_read32(V9X_NV50_CLK_MPLL_COEF);
+    regs.spll_ctrl = v9x_nv50_read32(V9X_NV50_CLK_SPLL_CTRL);
+    regs.spll_coef = v9x_nv50_read32(V9X_NV50_CLK_SPLL_COEF);
+    regs.nvpll_ctrl = v9x_nv50_read32(V9X_NV50_CLK_NVPLL_CTRL);
+    regs.nvpll_coef = v9x_nv50_read32(V9X_NV50_CLK_NVPLL_COEF);
+    regs.ref0_coef = v9x_nv50_read32(V9X_NV50_CLK_REF0_COEF);
+    regs.ref0_post = v9x_nv50_read32(V9X_NV50_CLK_REF0_POST);
+    regs.ref1_coef = v9x_nv50_read32(V9X_NV50_CLK_REF1_COEF);
+    regs.ref1_post = v9x_nv50_read32(V9X_NV50_CLK_REF1_POST);
+    v9x_nv50_clk_read(&regs, &now);
+    regs.source = before->source;
+    regs.ref_select = before->ref_select;
+    regs.spll_ctrl = before->spll_ctrl;
+    regs.spll_coef = before->spll_coef;
+    regs.nvpll_ctrl = before->nvpll_ctrl;
+    regs.nvpll_coef = before->nvpll_coef;
+    v9x_nv50_clk_read(&regs, &was);
+
+    if ((rom_access & V9X_NV50_PBUS_ROM_SHADOW) != 0ul) {
+        perf = "rom-closed";
+    } else if (level->found != 0ul) {
+        perf = "found";
+    } else {
+        perf = "absent";
+    }
 
     CreateDirectoryA(V9X_DIAG_DIR, 0);
-    file = CreateFileA(V9X_NV50_CLOCK_PATH, GENERIC_WRITE, 0, 0,
+    file = CreateFileA(V9X_DIAG_NV50_CLOCK_INI, GENERIC_WRITE, 0, 0,
                        CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
     if (file == INVALID_HANDLE_VALUE) {
         return;
@@ -471,16 +563,26 @@ static void v9x_nv50_write_clock(const struct v9x_nv50_clk_input *before,
     v9x_nv50_fault_text(file, "[Nv50Clock]\r\nResult=");
     v9x_nv50_fault_text(file, result);
     v9x_nv50_fault_text(file, "\r\n");
-    v9x_nv50_clock_khz(file, "CoreKHzBefore=",
-                       v9x_nv50_clk_pll_khz(before->nvpll_ctrl,
-                                            before->nvpll_coef));
-    v9x_nv50_clock_khz(file, "ShaderKHzBefore=",
-                       v9x_nv50_clk_pll_khz(before->spll_ctrl,
-                                            before->spll_coef));
-    v9x_nv50_clock_khz(file, "CoreKHz=",
-                       v9x_nv50_clk_pll_khz(nvpll_ctrl, nvpll_coef));
-    v9x_nv50_clock_khz(file, "ShaderKHz=",
-                       v9x_nv50_clk_pll_khz(spll_ctrl, spll_coef));
+    v9x_nv50_clock_khz(file, "CoreKHzBefore=", was.core);
+    v9x_nv50_clock_khz(file, "ShaderKHzBefore=", was.shader);
+    v9x_nv50_clock_khz(file, "CoreKHz=", now.core);
+    v9x_nv50_clock_khz(file, "ShaderKHz=", now.shader);
+    v9x_nv50_clock_khz(file, "MemoryKHz=", now.memory);
+    v9x_nv50_fault_text(file, "PerfLevel3=");
+    v9x_nv50_fault_text(file, perf);
+    v9x_nv50_fault_text(file, "\r\n");
+    v9x_nv50_fault_hex(file, "PerfVersion=", level->version);
+    v9x_nv50_clock_khz(file, "PerfCoreKHz=", level->core_khz);
+    v9x_nv50_clock_khz(file, "PerfShaderKHz=", level->shader_khz);
+    v9x_nv50_clock_khz(file, "PerfMemoryKHz=", level->memory_khz);
+    v9x_nv50_fault_hex(file, "RomAccess=", rom_access);
+    v9x_nv50_fault_hex(file, "Straps=", regs.straps);
+    v9x_nv50_fault_hex(file, "MpllCtrl=", regs.mpll_ctrl);
+    v9x_nv50_fault_hex(file, "MpllCoef=", regs.mpll_coef);
+    v9x_nv50_fault_hex(file, "Ref0Coef=", regs.ref0_coef);
+    v9x_nv50_fault_hex(file, "Ref0Post=", regs.ref0_post);
+    v9x_nv50_fault_hex(file, "Ref1Coef=", regs.ref1_coef);
+    v9x_nv50_fault_hex(file, "Ref1Post=", regs.ref1_post);
     v9x_nv50_fault_hex(file, "Source=", before->source);
     v9x_nv50_fault_hex(file, "RefSelect=", before->ref_select);
     v9x_nv50_fault_hex(file, "Gpio0to7=", before->gpio_0_7);
@@ -488,10 +590,14 @@ static void v9x_nv50_write_clock(const struct v9x_nv50_clk_input *before,
     v9x_nv50_fault_hex(file, "NvpllCoefBefore=", before->nvpll_coef);
     v9x_nv50_fault_hex(file, "SpllCtrlBefore=", before->spll_ctrl);
     v9x_nv50_fault_hex(file, "SpllCoefBefore=", before->spll_coef);
-    v9x_nv50_fault_hex(file, "NvpllCtrl=", nvpll_ctrl);
-    v9x_nv50_fault_hex(file, "NvpllCoef=", nvpll_coef);
-    v9x_nv50_fault_hex(file, "SpllCtrl=", spll_ctrl);
-    v9x_nv50_fault_hex(file, "SpllCoef=", spll_coef);
+    v9x_nv50_fault_hex(file, "NvpllCtrl=",
+                       v9x_nv50_read32(V9X_NV50_CLK_NVPLL_CTRL));
+    v9x_nv50_fault_hex(file, "NvpllCoef=",
+                       v9x_nv50_read32(V9X_NV50_CLK_NVPLL_COEF));
+    v9x_nv50_fault_hex(file, "SpllCtrl=",
+                       v9x_nv50_read32(V9X_NV50_CLK_SPLL_CTRL));
+    v9x_nv50_fault_hex(file, "SpllCoef=",
+                       v9x_nv50_read32(V9X_NV50_CLK_SPLL_COEF));
     v9x_nv50_fault_hex(file, "SourceAfter=",
                        v9x_nv50_read32(V9X_NV50_CLK_SOURCE));
     CloseHandle(file);

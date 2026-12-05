@@ -3,13 +3,20 @@
  * include\velocity9x\nv50_clk.h. Register fields, the script's steps and
  * their order are nouveau's (MIT): subdev\clk\nv50.c nv50_clk_read and
  * nv50_clk_calc, subdev\bus\hwsq.c's encoding, subdev\bus\g94.c
- * g94_bus_hwsq_exec, subdev\gpio\nv50.c's sense. The board facts (PLL
- * limits, perf level 3, the VID line) are this VBIOS's, 62.94.2C.00.91
- * (docs\decisions\2026-11-28-g96-clocks-measured.md).
+ * g94_bus_hwsq_exec, subdev\gpio\nv50.c's sense; the clock decode is
+ * nv50_clk_read, read_pll and read_pll_src, the perf table subdev\bios\
+ * perf.c and bit.c. The board facts (PLL limits, perf level 3, the VID
+ * line) are this VBIOS's, 62.94.2C.00.91
+ * (docs\decisions\2026-11-28-g96-clocks-measured.md); the card's own VBIOS
+ * must name the same level 3 before the list is built.
  */
 #include "velocity9x/nv50_clk.h"
 
 #define V9X_NV50_CLK_CHIPSET_G96   0x96ul
+
+/* Level 3 of the measured VBIOS, the clocks the script sets. */
+#define V9X_NV50_CLK_LEVEL3_CORE_KHZ   550000ul
+#define V9X_NV50_CLK_LEVEL3_SHADER_KHZ 1400000ul
 
 /* PFIFO's block word: 1 stops it fetching while the clocks move. */
 #define V9X_NV50_CLK_PFIFO_BLOCK   0x002504ul
@@ -273,10 +280,14 @@ static void v9x_nv50_clk_script(const struct v9x_nv50_clk_input *input,
     v9x_hwsq_wr32(code, V9X_NV50_CLK_PFIFO_BLOCK, 0ul);
 }
 
-/* Whether this is the state measured, the one the script is built for. */
+/* Whether this is the state measured, the one the script is built for:
+ * the registers POST left on M-Z2T02D, and a VBIOS whose level 3 is the
+ * one the script sets. */
 static v9x_u32 v9x_nv50_clk_from_post(const struct v9x_nv50_clk_input *input)
 {
     return input->chipset == V9X_NV50_CLK_CHIPSET_G96 &&
+           input->level3_core_khz == V9X_NV50_CLK_LEVEL3_CORE_KHZ &&
+           input->level3_shader_khz == V9X_NV50_CLK_LEVEL3_SHADER_KHZ &&
            (input->ref_select & V9X_NV50_CLK_REF_MASK) ==
                V9X_NV50_CLK_REF_HREF &&
            (input->source & V9X_NV50_CLK_HOOK_MASK) == V9X_NV50_CLK_HOOK &&
@@ -351,5 +362,358 @@ v9x_status v9x_nv50_clk_build(const struct v9x_nv50_clk_input *input,
     v9x_nv50_clk_put(ops, count, V9X_NV50_INIT_WAIT,
                      V9X_NV50_CLK_BUS_HWSQ_STATUS, 0ul,
                      V9X_NV50_CLK_HWSQ_BUSY);
+    return V9X_STATUS_OK;
+}
+
+/* The crystal from the straps' bits 22 and 6 (nvkm_device's rule). */
+#define V9X_NV50_CLK_STRAP_XTAL_MASK  0x00400040ul
+#define V9X_NV50_CLK_STRAP_XTAL_14318 0x00000040ul
+#define V9X_NV50_CLK_STRAP_XTAL_27000 0x00400000ul
+#define V9X_NV50_CLK_STRAP_XTAL_25000 0x00400040ul
+
+static v9x_u32 v9x_nv50_clk_crystal_khz(v9x_u32 straps)
+{
+    v9x_u32 strap = straps & V9X_NV50_CLK_STRAP_XTAL_MASK;
+
+    if (strap == V9X_NV50_CLK_STRAP_XTAL_14318) {
+        return 14318ul;
+    }
+    if (strap == V9X_NV50_CLK_STRAP_XTAL_27000) {
+        return 27000ul;
+    }
+    if (strap == V9X_NV50_CLK_STRAP_XTAL_25000) {
+        return 25000ul;
+    }
+    return 13500ul;
+}
+
+/* C050h's reference select for each PLL on 94h-98h (read_pll_src): 0 is
+ * reference PLL 1, 1 the crystal, 2 the PCIe reference, 3 reference PLL
+ * 0. */
+#define V9X_NV50_CLK_REF_SPLL_SHIFT  0u
+#define V9X_NV50_CLK_REF_MPLL_SHIFT  2u
+#define V9X_NV50_CLK_REF_NVPLL_SHIFT 11u
+#define V9X_NV50_CLK_REF_FIELD_MASK  0x3ul
+#define V9X_NV50_CLK_REF_FROM_REF1   0ul
+#define V9X_NV50_CLK_REF_FROM_XTAL   1ul
+#define V9X_NV50_CLK_REF_FROM_HREF   2ul
+
+static v9x_u32 v9x_nv50_clk_ref_khz(const struct v9x_nv50_clk_regs *regs,
+                                    unsigned int shift)
+{
+    v9x_u32 select = (regs->ref_select >> shift) & V9X_NV50_CLK_REF_FIELD_MASK;
+    v9x_u32 coef;
+    v9x_u32 post;
+    v9x_u32 n;
+    v9x_u32 m;
+    v9x_u32 p;
+
+    if (select == V9X_NV50_CLK_REF_FROM_XTAL) {
+        return v9x_nv50_clk_crystal_khz(regs->straps);
+    }
+    if (select == V9X_NV50_CLK_REF_FROM_HREF) {
+        return V9X_NV50_CLK_HREF_KHZ;
+    }
+    if (select == V9X_NV50_CLK_REF_FROM_REF1) {
+        coef = regs->ref1_coef;
+        post = regs->ref1_post;
+    } else {
+        coef = regs->ref0_coef;
+        post = regs->ref0_post;
+    }
+    /* The post-divider is the sum of the coefficient word's and the post
+     * word's three-bit fields. */
+    p = ((post >> V9X_NV50_CLK_PLL_P_SHIFT) & V9X_NV50_CLK_PLL_P_MASK) +
+        ((coef >> V9X_NV50_CLK_PLL_P_SHIFT) & V9X_NV50_CLK_PLL_P_MASK);
+    n = (coef >> V9X_NV50_CLK_PLL_N_SHIFT) & V9X_NV50_CLK_PLL_N_MASK;
+    m = coef & V9X_NV50_CLK_PLL_M_MASK;
+    if (m == 0ul) {
+        return 0ul;
+    }
+    return (v9x_nv50_clk_crystal_khz(regs->straps) * n / m) >> p;
+}
+
+/* read_pll: N1/M1 from the coefficient's low half; a second stage, N2/M2
+ * from its high half, when control bit 30 is set and bit 8 clear. The
+ * post-divider is the caller's. */
+#define V9X_NV50_CLK_PLL_TWO_STAGE_MASK 0x40000100ul
+#define V9X_NV50_CLK_PLL_TWO_STAGE      0x40000000ul
+#define V9X_NV50_CLK_PLL_N2_SHIFT       24u
+#define V9X_NV50_CLK_PLL_M2_SHIFT       16u
+
+static v9x_u32 v9x_nv50_clk_vco_khz(v9x_u32 ctrl, v9x_u32 coef, v9x_u32 ref)
+{
+    v9x_u32 n1 = (coef >> V9X_NV50_CLK_PLL_N_SHIFT) & V9X_NV50_CLK_PLL_N_MASK;
+    v9x_u32 m1 = coef & V9X_NV50_CLK_PLL_M_MASK;
+    v9x_u32 n2 = (coef >> V9X_NV50_CLK_PLL_N2_SHIFT) & V9X_NV50_CLK_PLL_N_MASK;
+    v9x_u32 m2 = (coef >> V9X_NV50_CLK_PLL_M2_SHIFT) & V9X_NV50_CLK_PLL_M_MASK;
+    v9x_u32 freq;
+
+    if ((ctrl & V9X_NV50_CLK_PLL_ENABLE) == 0ul || m1 == 0ul) {
+        return 0ul;
+    }
+    freq = ref * n1 / m1;
+    if ((ctrl & V9X_NV50_CLK_PLL_TWO_STAGE_MASK) ==
+        V9X_NV50_CLK_PLL_TWO_STAGE) {
+        if (m2 == 0ul) {
+            return 0ul;
+        }
+        freq = freq * n2 / m2;
+    }
+    return freq;
+}
+
+static v9x_u32 v9x_nv50_clk_post(v9x_u32 ctrl)
+{
+    return (ctrl >> V9X_NV50_CLK_PLL_P_SHIFT) & V9X_NV50_CLK_PLL_P_MASK;
+}
+
+/* C040h: core source bits 1:0 (2 SPLL, 3 NVPLL), shader bits 5:4 (20h
+ * NVPLL, 30h SPLL); bit 20 is the GT200 core bypass, which read_pll
+ * decodes through a divider not read here. */
+#define V9X_NV50_CLK_CORE_SRC_MASK   0x00000003ul
+#define V9X_NV50_CLK_CORE_SRC_SPLL   0x00000002ul
+#define V9X_NV50_CLK_CORE_SRC_NVPLL  0x00000003ul
+#define V9X_NV50_CLK_SHADER_SRC_MASK  0x00000030ul
+#define V9X_NV50_CLK_SHADER_SRC_NVPLL 0x00000020ul
+#define V9X_NV50_CLK_SHADER_SRC_SPLL  0x00000030ul
+#define V9X_NV50_CLK_CORE_BYPASS     0x00100000ul
+
+void v9x_nv50_clk_read(const struct v9x_nv50_clk_regs *regs,
+                       struct v9x_nv50_clk_khz *khz)
+{
+    v9x_u32 nvpll;
+    v9x_u32 spll;
+    v9x_u32 core_source;
+    v9x_u32 shader_source;
+
+    if (khz == 0) {
+        return;
+    }
+    khz->core = 0ul;
+    khz->shader = 0ul;
+    khz->memory = 0ul;
+    if (regs == 0) {
+        return;
+    }
+
+    nvpll = v9x_nv50_clk_vco_khz(regs->nvpll_ctrl, regs->nvpll_coef,
+                                 v9x_nv50_clk_ref_khz(regs,
+                                     V9X_NV50_CLK_REF_NVPLL_SHIFT));
+    spll = v9x_nv50_clk_vco_khz(regs->spll_ctrl, regs->spll_coef,
+                                v9x_nv50_clk_ref_khz(regs,
+                                    V9X_NV50_CLK_REF_SPLL_SHIFT));
+    if ((regs->source & V9X_NV50_CLK_CORE_BYPASS) != 0ul) {
+        nvpll = 0ul;
+    }
+
+    core_source = regs->source & V9X_NV50_CLK_CORE_SRC_MASK;
+    if (core_source == V9X_NV50_CLK_CORE_SRC_NVPLL) {
+        khz->core = nvpll >> v9x_nv50_clk_post(regs->nvpll_ctrl);
+    } else if (core_source == V9X_NV50_CLK_CORE_SRC_SPLL) {
+        khz->core = spll >> v9x_nv50_clk_post(regs->nvpll_ctrl);
+    }
+
+    shader_source = regs->source & V9X_NV50_CLK_SHADER_SRC_MASK;
+    if (shader_source == V9X_NV50_CLK_SHADER_SRC_SPLL) {
+        khz->shader = spll >> v9x_nv50_clk_post(regs->spll_ctrl);
+    } else if (shader_source == V9X_NV50_CLK_SHADER_SRC_NVPLL) {
+        khz->shader = nvpll >> v9x_nv50_clk_post(regs->spll_ctrl);
+    }
+
+    khz->memory = v9x_nv50_clk_vco_khz(regs->mpll_ctrl, regs->mpll_coef,
+                      v9x_nv50_clk_ref_khz(regs,
+                          V9X_NV50_CLK_REF_MPLL_SHIFT)) >>
+                  v9x_nv50_clk_post(regs->mpll_ctrl);
+}
+
+/*
+ * The perf table. The image starts with the PCI ROM signature; the BIT
+ * table is found by its own (FFh B8h "BIT"), its entry size at +9, entry
+ * count at +10, entries from +12, each id, version, length (16) and
+ * offset (16). 'P' at version 1 or 2 points at a dword holding the
+ * table's address. Versions 20h-3Fh: header length +1, entry count +2,
+ * entry length +3, sub-entry count +4 and size +5; entries follow the
+ * header, each its length plus its sub-entries. Versions 30h and 35h
+ * share an entry layout: pstate +0, core +8, shader +0Ah, memory +0Ch,
+ * each in MHz.
+ */
+#define V9X_NV50_ROM_SIG0            0x55ul
+#define V9X_NV50_ROM_SIG1            0xaaul
+#define V9X_NV50_BIT_SIG_BYTES       5ul
+#define V9X_NV50_BIT_ENTRY_SIZE      9ul
+#define V9X_NV50_BIT_ENTRY_COUNT     10ul
+#define V9X_NV50_BIT_ENTRIES         12ul
+#define V9X_NV50_BIT_ID_PERF         0x50ul     /* 'P' */
+#define V9X_NV50_BIT_PERF_MAX_VER    2ul
+#define V9X_NV50_PERF_HDR            1ul
+#define V9X_NV50_PERF_CNT            2ul
+#define V9X_NV50_PERF_LEN            3ul
+#define V9X_NV50_PERF_SNR            4ul
+#define V9X_NV50_PERF_SSZ            5ul
+#define V9X_NV50_PERF_VER_30         0x30ul
+#define V9X_NV50_PERF_VER_35         0x35ul
+#define V9X_NV50_PERF_PSTATE_LEVEL3  0x0ful
+#define V9X_NV50_PERF_CORE           0x08ul
+#define V9X_NV50_PERF_SHADER         0x0aul
+#define V9X_NV50_PERF_MEMORY         0x0cul
+#define V9X_NV50_PERF_ENTRY_MIN      (V9X_NV50_PERF_MEMORY + 2ul)
+#define V9X_NV50_KHZ_PER_MHZ         1000ul
+
+static const v9x_u8 v9x_nv50_bit_sig[V9X_NV50_BIT_SIG_BYTES] = {
+    0xffu, 0xb8u, 0x42u, 0x49u, 0x54u           /* FFh B8h "BIT" */
+};
+
+/* The image behind read8, with a flag set by any read past its end. */
+struct v9x_nv50_rom {
+    v9x_nv50_rom_read8 read8;
+    void *context;
+    v9x_u32 bytes;
+    v9x_u32 outside;
+};
+
+static v9x_u32 v9x_nv50_rom_rd8(struct v9x_nv50_rom *rom, v9x_u32 offset)
+{
+    if (offset >= rom->bytes) {
+        rom->outside = 1ul;
+        return 0ul;
+    }
+    return rom->read8(rom->context, offset) & 0xfful;
+}
+
+static v9x_u32 v9x_nv50_rom_rd16(struct v9x_nv50_rom *rom, v9x_u32 offset)
+{
+    return v9x_nv50_rom_rd8(rom, offset) |
+           (v9x_nv50_rom_rd8(rom, offset + 1ul) << 8);
+}
+
+static v9x_u32 v9x_nv50_rom_rd32(struct v9x_nv50_rom *rom, v9x_u32 offset)
+{
+    return v9x_nv50_rom_rd16(rom, offset) |
+           (v9x_nv50_rom_rd16(rom, offset + 2ul) << 16);
+}
+
+/* The BIT table's offset, 0 when the image has none (it never starts at
+ * 0, where the ROM signature is). */
+static v9x_u32 v9x_nv50_rom_find_bit(struct v9x_nv50_rom *rom)
+{
+    v9x_u32 at;
+    v9x_u32 index;
+
+    for (at = 0ul; at + V9X_NV50_BIT_SIG_BYTES <= rom->bytes; ++at) {
+        for (index = 0ul; index < V9X_NV50_BIT_SIG_BYTES; ++index) {
+            if (v9x_nv50_rom_rd8(rom, at + index) !=
+                (v9x_u32)v9x_nv50_bit_sig[index]) {
+                break;
+            }
+        }
+        if (index == V9X_NV50_BIT_SIG_BYTES) {
+            return at;
+        }
+    }
+    return 0ul;
+}
+
+/* The 'P' entry's data offset, 0 when absent or of another version. */
+static v9x_u32 v9x_nv50_rom_bit_perf(struct v9x_nv50_rom *rom, v9x_u32 bit)
+{
+    v9x_u32 count = v9x_nv50_rom_rd8(rom, bit + V9X_NV50_BIT_ENTRY_COUNT);
+    v9x_u32 size = v9x_nv50_rom_rd8(rom, bit + V9X_NV50_BIT_ENTRY_SIZE);
+    v9x_u32 entry = bit + V9X_NV50_BIT_ENTRIES;
+    v9x_u32 version;
+
+    while (count != 0ul && rom->outside == 0ul) {
+        if (v9x_nv50_rom_rd8(rom, entry) == V9X_NV50_BIT_ID_PERF) {
+            version = v9x_nv50_rom_rd8(rom, entry + 1ul);
+            if (version == 0ul || version > V9X_NV50_BIT_PERF_MAX_VER) {
+                return 0ul;
+            }
+            return v9x_nv50_rom_rd16(rom, entry + 4ul);
+        }
+        entry += size;
+        --count;
+    }
+    return 0ul;
+}
+
+v9x_status v9x_nv50_perf_level3(v9x_nv50_rom_read8 read8, void *context,
+                                v9x_u32 rom_bytes,
+                                struct v9x_nv50_perf_level *level)
+{
+    struct v9x_nv50_rom rom;
+    v9x_u32 bit;
+    v9x_u32 pointer;
+    v9x_u32 perf;
+    v9x_u32 count;
+    v9x_u32 length;
+    v9x_u32 stride;
+    v9x_u32 entry;
+    v9x_u32 index;
+
+    if (read8 == 0 || level == 0) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    level->found = 0ul;
+    level->version = 0ul;
+    level->core_khz = 0ul;
+    level->shader_khz = 0ul;
+    level->memory_khz = 0ul;
+
+    rom.read8 = read8;
+    rom.context = context;
+    rom.bytes = rom_bytes;
+    rom.outside = 0ul;
+    if (v9x_nv50_rom_rd8(&rom, 0ul) != V9X_NV50_ROM_SIG0 ||
+        v9x_nv50_rom_rd8(&rom, 1ul) != V9X_NV50_ROM_SIG1) {
+        return V9X_STATUS_OK;
+    }
+    bit = v9x_nv50_rom_find_bit(&rom);
+    if (bit == 0ul) {
+        return V9X_STATUS_OK;
+    }
+    pointer = v9x_nv50_rom_bit_perf(&rom, bit);
+    if (pointer == 0ul || rom.outside != 0ul) {
+        return V9X_STATUS_OK;
+    }
+    perf = v9x_nv50_rom_rd32(&rom, pointer);
+    if (perf == 0ul || rom.outside != 0ul) {
+        return V9X_STATUS_OK;
+    }
+
+    level->version = v9x_nv50_rom_rd8(&rom, perf);
+    if (level->version != V9X_NV50_PERF_VER_30 &&
+        level->version != V9X_NV50_PERF_VER_35) {
+        return V9X_STATUS_OK;
+    }
+    count = v9x_nv50_rom_rd8(&rom, perf + V9X_NV50_PERF_CNT);
+    length = v9x_nv50_rom_rd8(&rom, perf + V9X_NV50_PERF_LEN);
+    stride = length + v9x_nv50_rom_rd8(&rom, perf + V9X_NV50_PERF_SNR) *
+                      v9x_nv50_rom_rd8(&rom, perf + V9X_NV50_PERF_SSZ);
+    entry = perf + v9x_nv50_rom_rd8(&rom, perf + V9X_NV50_PERF_HDR);
+    if (length < V9X_NV50_PERF_ENTRY_MIN || rom.outside != 0ul) {
+        return V9X_STATUS_OK;
+    }
+
+    for (index = 0ul; index < count; ++index, entry += stride) {
+        if (v9x_nv50_rom_rd8(&rom, entry) != V9X_NV50_PERF_PSTATE_LEVEL3) {
+            continue;
+        }
+        level->core_khz = v9x_nv50_rom_rd16(&rom, entry + V9X_NV50_PERF_CORE) *
+                          V9X_NV50_KHZ_PER_MHZ;
+        level->shader_khz =
+            v9x_nv50_rom_rd16(&rom, entry + V9X_NV50_PERF_SHADER) *
+            V9X_NV50_KHZ_PER_MHZ;
+        level->memory_khz =
+            v9x_nv50_rom_rd16(&rom, entry + V9X_NV50_PERF_MEMORY) *
+            V9X_NV50_KHZ_PER_MHZ;
+        if (rom.outside != 0ul) {
+            level->core_khz = 0ul;
+            level->shader_khz = 0ul;
+            level->memory_khz = 0ul;
+            return V9X_STATUS_OK;
+        }
+        level->found = 1ul;
+        return V9X_STATUS_OK;
+    }
     return V9X_STATUS_OK;
 }
