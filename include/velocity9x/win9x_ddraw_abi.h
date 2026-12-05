@@ -4207,6 +4207,14 @@ typedef struct v9x_d3d_diagnostics {
     DWORD clip_guard_dropped;
     DWORD clip_guard_last_x;
     DWORD clip_guard_last_y;
+
+    /*
+     * Flip addresses written to a second Evergreen display controller
+     * that scanned D1's surface - a cloned monitor (eg_scanout.c; issue
+     * 21's HD 5770, 2026-12-05). Appended 2026-12-05 within ABI
+     * 2026112001.
+     */
+    DWORD flip_clone_moves;
 } V9X_D3D_DIAGNOSTICS;
 
 #define V9X_D3D_LOCK_KIND_PRIMARY  0u  /* the primary surface            */

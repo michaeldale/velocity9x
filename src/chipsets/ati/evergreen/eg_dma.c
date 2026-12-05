@@ -319,6 +319,27 @@ v9x_status v9x_eg_scanout_address(v9x_u32 heap_gpu, v9x_u32 offset,
     return V9X_STATUS_OK;
 }
 
+/* CRTC_CONTROL's CRTC_MASTER_EN and GRPH_ENABLE's GRPH_ENABLE, bit 0 of
+ * each (evergreen_reg.h). */
+#define V9X_EG_FOLLOW_CRTC_MASTER_EN 0x00000001ul
+#define V9X_EG_FOLLOW_GRPH_ENABLE    0x00000001ul
+
+int v9x_eg_scanout_follows(v9x_u32 crtc_control, v9x_u32 grph_enable,
+                           v9x_u32 high, v9x_u32 low, v9x_u32 d1_high,
+                           v9x_u32 d1_low)
+{
+    /* All ones is what a read of a register block with nothing behind it
+     * can return; such a controller is not compared. */
+    if (crtc_control == 0xfffffffful || grph_enable == 0xfffffffful) {
+        return 0;
+    }
+    if ((crtc_control & V9X_EG_FOLLOW_CRTC_MASTER_EN) == 0ul ||
+        (grph_enable & V9X_EG_FOLLOW_GRPH_ENABLE) == 0ul) {
+        return 0;
+    }
+    return high == d1_high && low == d1_low;
+}
+
 v9x_u32 v9x_eg_dma_ring_advance(v9x_u32 wptr, v9x_u32 count)
 {
     return (wptr + count + v9x_eg_dma_pad(wptr + count)) &

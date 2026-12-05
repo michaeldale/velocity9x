@@ -2015,6 +2015,7 @@ void __stdcall V9xTraceDumpEntry(void)
     v9x_write_uint("ClipGuardDropped", snapshot.d3d.clip_guard_dropped);
     v9x_write_hex("ClipGuardLastX", snapshot.d3d.clip_guard_last_x);
     v9x_write_hex("ClipGuardLastY", snapshot.d3d.clip_guard_last_y);
+    v9x_write_uint("FlipCloneMoves", snapshot.d3d.flip_clone_moves);
     v9x_write_uint("IndexedEngineCalls", snapshot.d3d.indexed_engine_calls);
     v9x_write_uint("IndexedEngineDeclined",
                    snapshot.d3d.indexed_engine_declined);

@@ -181,6 +181,15 @@ v9x_u32 v9x_eg_dma_ring_advance(v9x_u32 wptr, v9x_u32 count);
 v9x_status v9x_eg_scanout_address(v9x_u32 heap_gpu, v9x_u32 offset,
                                   v9x_u32 vram_bytes, v9x_u32 *address);
 
+/* Non-zero when a display controller follows D1: its CRTC_CONTROL master
+ * enable and GRPH_ENABLE are set and its GRPH_PRIMARY_SURFACE_ADDRESS
+ * (high, low) is D1's before the flip (d1_high, d1_low) - a cloned
+ * monitor, whose address a flip must move as well. A controller reading
+ * all ones is not one. */
+int v9x_eg_scanout_follows(v9x_u32 crtc_control, v9x_u32 grph_enable,
+                           v9x_u32 high, v9x_u32 low, v9x_u32 d1_high,
+                           v9x_u32 d1_low);
+
 /* The GPU address of VRAM's first byte, from MC_VM_FB_LOCATION: bits
  * 39:32 in *high and 31:0 in *low. INVALID_ARGUMENT when the low half is
  * above V9X_EG_FB_LOW_MAX, where the window at 240 MiB could carry into

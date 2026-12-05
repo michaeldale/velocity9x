@@ -78,6 +78,13 @@ build identifier so exact guest-tested binaries remain traceable.
   one (GitHub issue 29,
   [record](docs/issues/2026-12-04-minecraft-152-bgra-uploads-refused.md)).
 
+- **`ati` package, Radeon HD 5000 and HD 6000: cloned monitors no longer
+  flicker in 3D.** A page flip moved only the first display controller,
+  so a monitor cloned on a second one kept showing the buffer the game
+  was drawing into. Flips now move every controller showing the same
+  surface. Not yet run with cloned monitors
+  ([record](docs/issues/2026-12-05-hd5770-cloned-monitor-flicker.md)).
+
 - **Glide 2: Quake II's and Half-Life's 3Dfx Mini Driver, and Descent 3,
   find the Glide driver.** The 3dfx MiniGL these games ship limits its
   window to 640x480 when Glide reports a 2 MiB frame buffer, and gave up

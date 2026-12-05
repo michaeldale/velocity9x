@@ -460,6 +460,36 @@ static void test_ring_helpers(void)
           V9X_STATUS_INVALID_ARGUMENT);
 }
 
+/*
+ * A controller follows D1 - a clone, whose address a flip must move too -
+ * only when its CRTC and graphics plane are on and it scans the surface D1
+ * scanned before the flip. Issue 21's HD 5770 drives two cloned monitors;
+ * only the one on D1 was flipped, and the other flickered (2026-12-05).
+ */
+static void test_scanout_follows(void)
+{
+    /* On, same surface: a clone. */
+    CHECK(v9x_eg_scanout_follows(0x00000001ul, 0x00000001ul, 0ul,
+                                 0x00180000ul, 0ul, 0x00180000ul) == 1);
+    /* Other bits in the control registers do not matter. */
+    CHECK(v9x_eg_scanout_follows(0x01010001ul, 0x00000101ul, 0x0ful,
+                                 0x00300000ul, 0x0ful, 0x00300000ul) == 1);
+    /* A different surface, low or high half: a separate desktop, left. */
+    CHECK(v9x_eg_scanout_follows(0x00000001ul, 0x00000001ul, 0ul,
+                                 0x00400000ul, 0ul, 0x00180000ul) == 0);
+    CHECK(v9x_eg_scanout_follows(0x00000001ul, 0x00000001ul, 0x01ul,
+                                 0x00180000ul, 0ul, 0x00180000ul) == 0);
+    /* CRTC off, or graphics plane off: not scanning. */
+    CHECK(v9x_eg_scanout_follows(0ul, 0x00000001ul, 0ul, 0x00180000ul,
+                                 0ul, 0x00180000ul) == 0);
+    CHECK(v9x_eg_scanout_follows(0x00000001ul, 0ul, 0ul, 0x00180000ul,
+                                 0ul, 0x00180000ul) == 0);
+    /* A controller that reads all ones is not taken for a clone. */
+    CHECK(v9x_eg_scanout_follows(0xfffffffful, 0xfffffffful, 0xfffffffful,
+                                 0xfffffffful, 0xfffffffful,
+                                 0xfffffffful) == 0);
+}
+
 /* The write probe's packet headers, so the builder and the measured
  * stream agree. */
 static void test_probe_headers(void)
@@ -581,6 +611,7 @@ unsigned int v9x_run_eg_dma_tests(void)
     test_copy_refusals();
     test_copy_past_one_packet();
     test_ring_helpers();
+    test_scanout_follows();
     test_probe_headers();
     test_high_addresses();
     return failures;

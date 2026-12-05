@@ -114,14 +114,77 @@ static int v9x_eg_scanout_heap(DWORD *high, DWORD *low)
  * game at once, and 3DMark 2001 SE at 160 fps drew into it on the panel:
  * the R7 250 showed frames missing sky, car bodies and the HUD (OBS,
  * 2026-11-20). The pending bit is polled either way. */
+/*
+ * CLONED MONITORS. With the desktop cloned, the BIOS points a second
+ * controller at the surface D1 scans, and a flip that moved D1 alone left
+ * that monitor on the buffer the game draws into every other frame: on
+ * issue 21's HD 5770 (Windows Me, 1.3.0, 2026-12-04) the monitor on one
+ * output flickered in every 3D title and the other did not. Each flip now
+ * moves every other controller that scans D1's surface as well
+ * (v9x_eg_scanout_follows, host-tested); one showing another surface is
+ * left alone.
+ *
+ * Evergreen only, and only D2 to D4: CRTC1 to CRTC3 are at 0C00h, 9800h
+ * and A400h past CRTC0 (Linux evergreen_reg.h, EVERGREEN_CRTCn_REGISTER_
+ * OFFSET), and every Evergreen and Northern Islands part has at least four
+ * controllers (Linux evergreen.c gives Cedar, Caicos and Palm four); D5
+ * and D6 are on six-controller parts only and are not touched. The GCN
+ * parts this file also drives (engine type VI) have their own controller
+ * layouts, not checked; they move D1 alone, as before. Only the address is
+ * moved: D1's pending bit is the one polled, so a clone may take its new
+ * page at its own blank.
+ */
+#define V9X_EG_CLONE_CONTROLLERS 3u
+
+static const DWORD v9x_eg_clone_offsets[V9X_EG_CLONE_CONTROLLERS] = {
+    0x0c00ul, 0x9800ul, 0xa400ul
+};
+
+static void v9x_eg_scanout_write_one(DWORD base, DWORD heap_high,
+                                     v9x_u32 address, int now)
+{
+    *v9x_eg_scanout_reg(base + V9X_EG_GRPH_FLIP_CONTROL) =
+        now ? V9X_EG_FLIP_AT_HRETRACE : V9X_EG_FLIP_AT_VBLANK;
+    *v9x_eg_scanout_reg(base + V9X_EG_GRPH_PRIMARY_ADDRESS_HI) = heap_high;
+    *v9x_eg_scanout_reg(base + V9X_EG_GRPH_PRIMARY_ADDRESS) = address;
+    /* Posts the write, as Linux does. */
+    (void)*v9x_eg_scanout_reg(base + V9X_EG_GRPH_PRIMARY_ADDRESS);
+}
+
 static void v9x_eg_scanout_write(DWORD heap_high, v9x_u32 address, int now)
 {
-    *v9x_eg_scanout_reg(V9X_EG_GRPH_FLIP_CONTROL) =
-        now ? V9X_EG_FLIP_AT_HRETRACE : V9X_EG_FLIP_AT_VBLANK;
-    *v9x_eg_scanout_reg(V9X_EG_GRPH_PRIMARY_ADDRESS_HI) = heap_high;
-    *v9x_eg_scanout_reg(V9X_EG_GRPH_PRIMARY_ADDRESS) = address;
-    /* Posts the write, as Linux does. */
-    (void)*v9x_eg_scanout_reg(V9X_EG_GRPH_PRIMARY_ADDRESS);
+    DWORD d1_high = 0ul;
+    DWORD d1_low = 0ul;
+    int clones = v9x_hal->engine.engine_type ==
+                 V9X_DD_ENGINE_TYPE_ATI_EVERGREEN;
+    unsigned int index;
+
+    if (clones) {
+        d1_high = *v9x_eg_scanout_reg(V9X_EG_GRPH_PRIMARY_ADDRESS_HI);
+        d1_low = *v9x_eg_scanout_reg(V9X_EG_GRPH_PRIMARY_ADDRESS);
+    }
+    v9x_eg_scanout_write_one(0ul, heap_high, address, now);
+    if (!clones) {
+        return;
+    }
+    for (index = 0u; index < V9X_EG_CLONE_CONTROLLERS; ++index) {
+        DWORD base = v9x_eg_clone_offsets[index];
+
+        if (v9x_hal->engine.mapped_aperture_bytes <
+            base + V9X_EG_CRTC_STATUS + 4ul) {
+            continue;
+        }
+        if (!v9x_eg_scanout_follows(
+                *v9x_eg_scanout_reg(base + V9X_EG_CRTC_CONTROL),
+                *v9x_eg_scanout_reg(base + V9X_EG_GRPH_ENABLE),
+                *v9x_eg_scanout_reg(base + V9X_EG_GRPH_PRIMARY_ADDRESS_HI),
+                *v9x_eg_scanout_reg(base + V9X_EG_GRPH_PRIMARY_ADDRESS),
+                d1_high, d1_low)) {
+            continue;
+        }
+        v9x_eg_scanout_write_one(base, heap_high, address, now);
+        ++v9x_hal->d3d_diagnostics.flip_clone_moves;
+    }
 }
 
 /*
