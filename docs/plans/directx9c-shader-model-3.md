@@ -646,6 +646,7 @@ take the same IR; not in this plan.
 | 3DMark05 | SM2.0 minimum, SM2.x/3.0 paths (recalled) | not known; Windows 2000/XP listed (recalled) |
 | 3DMark06 | SM2.0 tests, SM3.0/HDR tests needing FP16 render targets, blending and filtering (recalled) | not known; XP listed (recalled) |
 | DirectX 9.0c SDK samples (HLSL, HDR, parallax occlusion) | single features, SM2 and SM3 | depends on the D3DX they link: static D3DX in older SDKs avoids the DLL question (recalled) |
+| Summer 2004 SDK's EffectEdit with [`tools/diag/sm3-effects`](../../tools/diag/sm3-effects/README.md) | SM3 by hand: flow control, predication, subroutines, vPos/vFace, texldl/texldd, c0-c223, vs_3_0 outputs, v0[aL]; each sphere self-checking | static D3DX (measured: 1.3 MB EXEs, no d3dx9 DLL); the effects pass on an RTX 4060 under Windows 11 (2026-12-06), not yet run on 98 |
 | Games | an SM2 title and an SM3 title that install on Windows 98 | none identified; finding one is part of step 4 |
 
 Scores are recorded, not compared (`no-3dmark-performance-chasing`).
