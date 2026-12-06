@@ -69,7 +69,35 @@ The agent last checked in at 02:11:07Z and did not return within the
 reboot's 420 s wait or a further 600 s ping. Not distinguished: the new
 driver hanging at boot, or Windows hanging on the way down. The `vbe` files
 are saved in `build/driver-results/m-28dfmk-vbe-installed/` (gitignored)
-for a rollback from Safe Mode. The machine needs its owner.
+for a rollback from Safe Mode.
+
+The owner power-cycled it (chat "Back up", 02:45Z). Boot counter 3, one
+boot after the probe's boot 2. The guest's activity log reads "Developer
+requested a reboot" at 13:28:16 and the agent's next start at 14:01:39
+(guest clock), so no boot in between reached the agent.
+
+Boot 3, evidence in `build/driver-results/m-28dfmk-nv34-boot1/`
+(gitignored):
+
+- The five staged `C:\V9XN*.BIN` are gone; V9XDISP.DRV, V9XMINI.VXD and
+  V9XHAL.DLL hash-match the package (agent `hash`).
+- V9XBOOT.INI `Stage=enable-ok`, `Aperture=m=4 bar=1 pci=1 b=d0000000`,
+  `DpmiMap=01000000:ok`, `MtrrWrite=ok` (16 MiB write-combining at
+  D0000000h), 1280x1024x8 at pitch 1280: as under `vbe`.
+- V9XHW.INI `Adapter=NVIDIA GeForce FX 5200`, `DeviceId=0322`,
+  `Acceleration=none`, `ScreenShadow=on`, `Direct3DMode=none`,
+  `Direct3DDefault=0`. The software Direct3D the `vbe` package offered is
+  gone, as on the GT218's tier-0 row (2026-11-11).
+- The agent's screenshot of the desktop is clean. That is a framebuffer
+  readback; nobody has reported the monitor.
+
+Which hang it was is still not settled, but the evidence leans one way:
+WININIT applies the renames early in the boot after a restart, before the
+display driver loads. If the first boot with the new files had hung in the
+driver, the power-cycled boot would have loaded the same files; it reached
+the desktop. A hang in Windows' own restart path on this SiS 630 board is
+the reading that fits, and is untested. Until it is, a restart here needs
+the owner at hand.
 
 ## What this settles and what it does not
 
