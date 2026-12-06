@@ -155,10 +155,13 @@ static void test_program_and_rect(void)
     unsigned long at;
 
     memset(&stream, 0, sizeof(stream));
-    CHECK(v9x_nv34_3d_build_program(0x00820000ul, &stream) == V9X_STATUS_OK);
+    CHECK(v9x_nv34_3d_build_program(0x00820000ul, 0ul, 1ul, &stream) ==
+          V9X_STATUS_OK);
     at = find_method(&stream, 0x08e4ul, 1ul);
     CHECK(at != 0ul && stream.words[at] == 0x00820001ul);
-    CHECK(v9x_nv34_3d_build_program(0x00820040ul, &stream) ==
+    at = find_method(&stream, 0x023cul, 1ul);
+    CHECK(at != 0ul && stream.words[at] == 1ul);
+    CHECK(v9x_nv34_3d_build_program(0x00820040ul, 0ul, 0ul, &stream) ==
           V9X_STATUS_UNSUPPORTED);
 
     /* MOV H0, f[COL0] with END, then Mesa's NOP+END. */
@@ -221,10 +224,146 @@ static void test_context(void)
     CHECK(nonzero == 29ul + 106ul + 280ul * 3ul);
 }
 
+static void set_src(struct v9x_nv34_fp_src *src, unsigned long kind,
+                    unsigned long index)
+{
+    src->kind = kind;
+    src->index = index;
+    src->swizzle = V9X_NV34_FP_SWZ_XYZW;
+    src->negate = 0ul;
+}
+
+/*
+ * The encoder against words from the sources: xf86-video-nouveau's
+ * PFP_PASS (nv30_exa.c: TXP H0, f[TEX0], t[0]; TXP H1, f[TEX1], t[1]
+ * with END) word 0 for word 0, and source 0 as its 1C9DC801h; and the
+ * colour program the probe ran on M-28DFMK (MOV H0, f[COL0]).
+ */
+static void test_encoder(void)
+{
+    static struct v9x_nv34_fp fp;
+    struct v9x_nv34_fp_insn insn;
+
+    memset(&insn, 0, sizeof(insn));
+    v9x_nv34_fp_init(&fp);
+    insn.opcode = V9X_NV34_FP_OP_TXP;
+    insn.dst = 0ul;
+    insn.dst_half = 1ul;
+    insn.mask = V9X_NV34_FP_MASK_XYZW;
+    insn.unit = 0ul;
+    set_src(&insn.src[0], V9X_NV34_FP_SRC_INPUT, V9X_NV34_FP_IN_TEX(0ul));
+    CHECK(v9x_nv34_fp_emit(&fp, &insn) == V9X_STATUS_OK);
+    insn.dst = 1ul;
+    insn.unit = 1ul;
+    set_src(&insn.src[0], V9X_NV34_FP_SRC_INPUT, V9X_NV34_FP_IN_TEX(1ul));
+    CHECK(v9x_nv34_fp_emit(&fp, &insn) == V9X_STATUS_OK);
+    CHECK(v9x_nv34_fp_end(&fp) == V9X_STATUS_OK);
+    CHECK(fp.words[0] == 0x18009e80ul);
+    CHECK(fp.words[1] == 0x1c9dc801ul);
+    CHECK(fp.words[4] == 0x1802be83ul);
+    CHECK(fp.words[5] == 0x1c9dc801ul);
+    CHECK(fp.words[8] == 0x00000001ul);
+    CHECK(fp.count == 12ul);
+    CHECK(fp.control == 0ul);
+
+    memset(&insn, 0, sizeof(insn));
+    v9x_nv34_fp_init(&fp);
+    insn.opcode = V9X_NV34_FP_OP_MOV;
+    insn.dst_half = 1ul;
+    insn.mask = V9X_NV34_FP_MASK_XYZW;
+    set_src(&insn.src[0], V9X_NV34_FP_SRC_INPUT, V9X_NV34_FP_IN_COL0);
+    CHECK(v9x_nv34_fp_emit(&fp, &insn) == V9X_STATUS_OK);
+    CHECK(v9x_nv34_fp_end(&fp) == V9X_STATUS_OK);
+    CHECK(fp.words[0] == v9x_nv34_3d_fp_colour[0]);
+    CHECK(fp.words[1] == v9x_nv34_3d_fp_colour[1]);
+
+    /* A constant follows its instruction; two inputs are refused. */
+    memset(&insn, 0, sizeof(insn));
+    v9x_nv34_fp_init(&fp);
+    insn.opcode = V9X_NV34_FP_OP_MUL;
+    insn.dst = 2ul;
+    insn.mask = V9X_NV34_FP_MASK_XYZW;
+    set_src(&insn.src[0], V9X_NV34_FP_SRC_INPUT, V9X_NV34_FP_IN_COL0);
+    set_src(&insn.src[1], V9X_NV34_FP_SRC_CONST, 0ul);
+    insn.constant[0] = 0x3f000000ul;
+    CHECK(v9x_nv34_fp_emit(&fp, &insn) == V9X_STATUS_OK);
+    CHECK(fp.count == 8ul && fp.words[4] == 0x3f000000ul);
+    CHECK((fp.words[2] & 3ul) == 2ul);
+    CHECK(v9x_nv34_fp_end(&fp) == V9X_STATUS_OK);
+    CHECK((fp.words[0] & 1ul) == 1ul);
+    CHECK(fp.regs == 3ul && fp.control == 1ul);
+    set_src(&insn.src[1], V9X_NV34_FP_SRC_INPUT, V9X_NV34_FP_IN_COL1);
+    CHECK(v9x_nv34_fp_emit(&fp, &insn) == V9X_STATUS_UNSUPPORTED);
+}
+
+/* A unit's eight words for an 8x8 A8R8G8B8 RECT texture, pitch 64, as
+ * nv30_fragtex_validate would send them; depth and clear words. */
+static void test_texture_depth_clear(void)
+{
+    static struct v9x_nv34_3d_stream stream;
+    struct v9x_nv34_3d_texture tex;
+    unsigned long at;
+
+    memset(&stream, 0, sizeof(stream));
+    tex.offset = 0x00828000ul;
+    tex.format = V9X_NV34_3D_TEXFMT_A8R8G8B8_RECT;
+    tex.width = 8ul;
+    tex.height = 8ul;
+    tex.pitch_bytes = 64ul;
+    tex.wrap = V9X_NV34_3D_WRAP_CLAMP_EDGE;
+    tex.filter = V9X_NV34_3D_FILTER_NEAREST;
+    CHECK(v9x_nv34_3d_build_texture(&stream, 0ul, &tex) == V9X_STATUS_OK);
+    at = find_method(&stream, 0x1a00ul, 8ul);
+    CHECK(at != 0ul);
+    if (at != 0ul) {
+        CHECK(stream.words[at] == 0x00828000ul);
+        CHECK(stream.words[at + 1ul] == 0x03311229ul);
+        CHECK(stream.words[at + 2ul] == 0x00030303ul);
+        CHECK(stream.words[at + 3ul] == 0x40000000ul);
+        CHECK(stream.words[at + 4ul] == 0x0040aae4ul);
+        CHECK(stream.words[at + 5ul] == 0x01012000ul);
+        CHECK(stream.words[at + 6ul] == 0x00080008ul);
+    }
+    tex.width = 6ul;
+    CHECK(v9x_nv34_3d_build_texture(&stream, 0ul, &tex) ==
+          V9X_STATUS_UNSUPPORTED);
+
+    /* nv30_draw.c's words, inputs and outputs 0, 3, 8, END on the last. */
+    memset(&stream, 0, sizeof(stream));
+    v9x_nv34_3d_build_passthrough(&stream);
+    CHECK(stream_walks(&stream));
+    CHECK(stream.words[0] == HEADER(0x1e9c, 1) && stream.words[1] == 0ul);
+    CHECK(stream.words[2] == HEADER(0x0b80, 4));
+    CHECK(stream.words[3] == 0x001f38d8ul && stream.words[4] == 0x0080001bul);
+    CHECK(stream.words[6] == 0x2000f800ul);
+    CHECK(stream.words[8] == 0x001f38d8ul && stream.words[9] == 0x0080061bul);
+    CHECK(stream.words[11] == 0x2000f80cul);
+    CHECK(stream.words[14] == 0x0080101bul);
+    CHECK(stream.words[16] == 0x2000f821ul);
+    at = find_method(&stream, 0x1e94ul, 1ul);
+    CHECK(at != 0ul && stream.words[at] == 0x103ul);
+
+    memset(&stream, 0, sizeof(stream));
+    v9x_nv34_3d_build_depth(&stream, 1ul, 1ul, V9X_NV34_3D_DEPTH_LESS);
+    CHECK(stream.words[0] == HEADER(0x0a6c, 3));
+    CHECK(stream.words[1] == 0x201ul && stream.words[2] == 1ul &&
+          stream.words[3] == 1ul);
+
+    memset(&stream, 0, sizeof(stream));
+    v9x_nv34_3d_build_clear(&stream, V9X_NV34_3D_CLEAR_DEPTH |
+                            V9X_NV34_3D_CLEAR_STENCIL, 0xffffff00ul, 0ul);
+    CHECK(stream_walks(&stream) && stream.count == 12ul);
+    CHECK(stream.words[0] == HEADER(0x1d8c, 1) &&
+          stream.words[1] == 0xffffff00ul);
+    CHECK(stream.words[4] == HEADER(0x1d94, 1) && stream.words[5] == 3ul);
+}
+
 unsigned int v9x_run_nv34_3d_tests(void)
 {
     test_float();
     test_context();
+    test_encoder();
+    test_texture_depth_clear();
     test_init_32();
     test_init_16_and_refusals();
     test_program_and_rect();

@@ -769,7 +769,10 @@ N343_Exec_Not_Wait_Mmio:
     mov     ecx, [esi+8]
     cmp     ecx, N343_PUSH_BYTES / 4 - 16
     ja      N343_Exec_Refused
+    ; N343_Wait_Idle returns its tries in ECX: the size is read again
+    ; after it (the first build skipped the wrap at the buffer's end).
     call    N343_Wait_Idle
+    mov     ecx, [esi+8]
     jnc     short N343_Exec_Begin_Idle
     ; Not idle (a trap holds the engine): the batch is skipped, its words
     ; and kick pass without writing, and the rest of the list - the

@@ -8,7 +8,14 @@ and the 3D DMA slots got a class-3Dh DMA object; then the setup ran
 clean and the first triangles (a red rectangle) were pixel-exact at 32
 and 16 bpp, with the 2D engine still exact after
 ([record](../decisions/2026-12-06-nv34-3d-setup-traps.md)). The kernel's
-PGRAPH register values were not needed. Next: Phase 3. Michael accepted
+PGRAPH register values were not needed. Phase 3 under way: the
+fragment-program encoder (host test rebuilds EXA's words), Gouraud, the
+divide by w on the fixed-function path, Z16/Z24S8 depth test and clear,
+and RECT textures (replace, modulate) are exact at 32 and 16 bpp, after
+a swizzle-word byte swap was found
+([record](../decisions/2026-12-06-nv34-3d-phase3.md)). Left in Phase 3:
+blending, alpha test, fog, specular, SIFM-swizzled textures, mipmaps,
+other texture formats, the keyed program builder. Michael accepted
 the four decisions below on 2026-12-06 (programs, SIFM, no software
 Direct3D meanwhile, a 1 MiB reserve). He asked for it on 2026-12-06
 after the 2D work in [nvidia-nv34.md](nvidia-nv34.md) finished: GDI and

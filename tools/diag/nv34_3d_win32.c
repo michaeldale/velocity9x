@@ -255,6 +255,8 @@ static DWORD v9x_saved_rdi[V9X_KERNEL_RDI_COUNT];
 static DWORD v9x_saved_fifo;
 static int v9x_kernel_mode;
 static int v9x_ctx_mode;
+static int v9x_vp_mode;
+static int v9x_texvar_mode;
 static struct v9x_nv34_setup v9x_setup_2d;
 
 static void v9x_hex(char *text, DWORD value)
@@ -912,7 +914,8 @@ static int v9x_run(const char *section, DWORD bytes, int draw)
         v9x_stream.count = 0ul;
         v9x_nv34_3d_build_bind(&v9x_stream);
         if (v9x_nv34_3d_build_program(V9X_SCRATCH_VRAM + V9X_PROGRAM_AT,
-                                      &v9x_stream) != V9X_STATUS_OK ||
+                                      0ul, 0ul, &v9x_stream) !=
+            V9X_STATUS_OK ||
             v9x_nv34_3d_build_rect(V9X_RECT_L, V9X_RECT_T, V9X_RECT_R,
                                    V9X_RECT_B, red, &v9x_stream) !=
             V9X_STATUS_OK) {
@@ -1209,6 +1212,671 @@ static int v9x_ctx_roundtrip(void)
     return pass;
 }
 
+/*
+ * /p3: Phase 3's pixel checks, on nouveau's default context (as /ctx),
+ * in one draw batch after the setup. Regions of the 256x32 target:
+ *   G (16,8)-(48,24)    Gouraud: red, green, blue, white corners;
+ *                       sampled at the four corner pixels.
+ *   W (176,8)-(208,24)  red, every position sent as (2x, 2y, 2z, 2): the
+ *                       rectangle lands here only if the engine divides
+ *                       by w.
+ *   Z A (64,4)-(96,20) red at z 0.25, then B (80,12)-(112,28) green at
+ *                       z 0.75, depth test LESS after a depth clear to 1:
+ *                       A all red, B outside A green.
+ *   T1 (128,8)-(136,16) an 8x8 A8R8G8B8 RECT texture, nearest, replace.
+ *   T2 (144,8)-(152,16) the same, modulated by magenta (1, 0, 1, 1).
+ * Everything else must keep the pattern. At 16 bpp the texture regions
+ * are compared within one step a channel (the 8888-to-565 rounding is
+ * not known).
+ */
+#define V9X_FLOAT_HALF      0x3f000000ul
+#define V9X_FLOAT_QUARTER   0x3e800000ul
+#define V9X_FLOAT_3QUARTER  0x3f400000ul
+#define V9X_FLOAT_ONE       0x3f800000ul
+#define V9X_FLOAT_TWO       0x40000000ul
+#define V9X_TEXTURE_AT      0x00028000ul
+#define V9X_TEXTURE_PITCH   64ul
+#define V9X_PROGRAM_TEX_AT  (V9X_PROGRAM_AT + 0x100ul)
+#define V9X_PROGRAM_MOD_AT  (V9X_PROGRAM_AT + 0x200ul)
+#define V9X_DEPTH_ROW       16ul
+#define V9X_CARE_PATTERN    0
+#define V9X_CARE_EXACT      1
+#define V9X_CARE_IGNORE     2
+#define V9X_CARE_NEAR       3
+
+static DWORD v9x_model[V9X_TARGET_W * V9X_TARGET_H];
+static BYTE v9x_care[V9X_TARGET_W * V9X_TARGET_H];
+static struct v9x_nv34_fp v9x_fp;
+
+/*
+ * Diagnostic textures, drawn with the replace program into T3-T5 and
+ * recorded, not compared: 1 one colour, 80402010h, for the channel
+ * order; 2 a ramp in x, 3 a ramp in y, each value in all four bytes, for
+ * which coordinate reaches the sampler.
+ */
+#define V9X_DIAG_TEXTURE_STEP 0x1000ul
+
+static DWORD v9x_diag_texel(DWORD kind, DWORD x, DWORD y)
+{
+    DWORD v;
+
+    if (kind == 1ul) {
+        return 0x80402010ul;
+    }
+    v = (kind == 2ul ? x : y) * 32ul;
+    return (v << 24) | (v << 16) | (v << 8) | v;
+}
+
+static DWORD v9x_texel(DWORD x, DWORD y)
+{
+    return 0xff000000ul | ((x * 32ul) << 16) | ((y * 32ul) << 8) |
+           (((x + y) * 16ul) & 0xf0ul);
+}
+
+/* X8R8G8B8 (alpha in the top byte, as the engine writes it) to the
+ * target's depth. */
+static DWORD v9x_to_depth(DWORD argb, DWORD bytes)
+{
+    if (bytes == 4ul) {
+        return argb;
+    }
+    return (((argb >> 19) & 0x1ful) << 11) | (((argb >> 10) & 0x3ful) << 5) |
+           ((argb >> 3) & 0x1ful);
+}
+
+static void v9x_model_rect(DWORD l, DWORD t, DWORD r, DWORD b, DWORD value,
+                           BYTE care)
+{
+    DWORD x;
+    DWORD y;
+
+    for (y = t; y < b; ++y) {
+        for (x = l; x < r; ++x) {
+            v9x_model[y * V9X_TARGET_W + x] = value;
+            v9x_care[y * V9X_TARGET_W + x] = care;
+        }
+    }
+}
+
+/* A rectangle of two triangles from four corner vertices: TL, TR, BL,
+ * BR, split along TR-BL. */
+static void v9x_quad(struct v9x_nv34_3d_vertex corner[4])
+{
+    v9x_nv34_3d_build_begin(&v9x_stream, V9X_NV34_3D_PRIM_TRIANGLES);
+    v9x_nv34_3d_build_vertex(&v9x_stream, &corner[0]);
+    v9x_nv34_3d_build_vertex(&v9x_stream, &corner[1]);
+    v9x_nv34_3d_build_vertex(&v9x_stream, &corner[2]);
+    v9x_nv34_3d_build_vertex(&v9x_stream, &corner[1]);
+    v9x_nv34_3d_build_vertex(&v9x_stream, &corner[3]);
+    v9x_nv34_3d_build_vertex(&v9x_stream, &corner[2]);
+    v9x_nv34_3d_build_end(&v9x_stream);
+}
+
+/* Corners of (l,t)-(r,b) at depth z, all w (positions multiplied by w),
+ * one colour, texture coordinates 0..tw, 0..th if tw is non-zero. */
+static void v9x_corners(struct v9x_nv34_3d_vertex corner[4], DWORD l,
+                        DWORD t, DWORD r, DWORD b, DWORD z, DWORD w,
+                        const DWORD colour[4], DWORD tw, DWORD th)
+{
+    DWORD i;
+    DWORD j;
+
+    for (i = 0ul; i < 4ul; ++i) {
+        DWORD x = (i & 1ul) != 0ul ? r : l;
+        DWORD y = (i & 2ul) != 0ul ? b : t;
+
+        corner[i].position[0] = v9x_nv34_3d_float((long)(x * w));
+        corner[i].position[1] = v9x_nv34_3d_float((long)(y * w));
+        corner[i].position[2] = z;
+        corner[i].position[3] = v9x_nv34_3d_float((long)w);
+        if (w == 2ul && z != 0ul) {
+            corner[i].position[2] = z + 0x00800000ul; /* 2z */
+        }
+        for (j = 0ul; j < 4ul; ++j) {
+            corner[i].colour[j] = colour[j];
+        }
+        corner[i].has_tex = tw != 0ul;
+        corner[i].tex[0] = v9x_nv34_3d_float((long)((i & 1ul) ? tw : 0ul));
+        corner[i].tex[1] = v9x_nv34_3d_float((long)((i & 2ul) ? th : 0ul));
+        corner[i].tex[2] = 0ul;
+        corner[i].tex[3] = V9X_FLOAT_ONE;
+    }
+}
+
+static DWORD v9x_channel_far(DWORD got, DWORD want, DWORD bytes)
+{
+    DWORD shifts[3];
+    DWORD masks[3];
+    DWORD i;
+
+    if (bytes == 4ul) {
+        return got != want;
+    }
+    shifts[0] = 11ul; masks[0] = 0x1ful;
+    shifts[1] = 5ul;  masks[1] = 0x3ful;
+    shifts[2] = 0ul;  masks[2] = 0x1ful;
+    for (i = 0ul; i < 3ul; ++i) {
+        long g = (long)((got >> shifts[i]) & masks[i]);
+        long w = (long)((want >> shifts[i]) & masks[i]);
+
+        if (g - w > 1l || w - g > 1l) {
+            return 1ul;
+        }
+    }
+    return 0ul;
+}
+
+/* One expanded colour channel (0 red, 1 green, 2 blue) as 0..255. */
+static DWORD v9x_channel(DWORD pixel, DWORD bytes, DWORD channel)
+{
+    if (bytes == 4ul) {
+        return (pixel >> (16ul - channel * 8ul)) & 0xfful;
+    }
+    if (channel == 0ul) {
+        return ((pixel >> 11) & 0x1ful) << 3;
+    }
+    if (channel == 1ul) {
+        return ((pixel >> 5) & 0x3ful) << 2;
+    }
+    return (pixel & 0x1ful) << 3;
+}
+
+static int v9x_run_p3(const char *section, DWORD bytes)
+{
+    static const DWORD red[4] = { V9X_FLOAT_ONE, 0ul, 0ul, V9X_FLOAT_ONE };
+    static const DWORD green[4] = { 0ul, V9X_FLOAT_ONE, 0ul, V9X_FLOAT_ONE };
+    static const DWORD blue[4] = { 0ul, 0ul, V9X_FLOAT_ONE, V9X_FLOAT_ONE };
+    static const DWORD white[4] = {
+        V9X_FLOAT_ONE, V9X_FLOAT_ONE, V9X_FLOAT_ONE, V9X_FLOAT_ONE
+    };
+    static const DWORD magenta[4] = {
+        V9X_FLOAT_ONE, 0ul, V9X_FLOAT_ONE, V9X_FLOAT_ONE
+    };
+    static const char *const region_names[] = {
+        "G", "W", "Z", "T1", "T2", "Outside"
+    };
+    struct v9x_nv34_3d_target target;
+    struct v9x_nv34_3d_texture texture;
+    struct v9x_nv34_3d_vertex corner[4];
+    struct v9x_nv34_fp_insn insn;
+    DWORD colour_fp_control;
+    DWORD tex_words;
+    DWORD tex_control;
+    DWORD mod_words;
+    DWORD mod_control;
+    DWORD tex_program[16];
+    DWORD mod_program[16];
+    DWORD bad[6];
+    DWORD first_bad[6];
+    DWORD first_value[6];
+    DWORD setup_begin;
+    DWORD setup_kick;
+    DWORD draw_begin;
+    DWORD draw_kick;
+    DWORD draw_drain;
+    DWORD before;
+    DWORD ctx_wait;
+    DWORD final_traps;
+    DWORD idle_begin;
+    DWORD x;
+    DWORD y;
+    DWORD i;
+    DWORD depth_clear;
+    char key[48];
+    int pass = 1;
+
+    v9x_text(section, "Bpp", bytes == 4ul ? "32" : "16");
+    target.colour_offset = V9X_SCRATCH_VRAM + V9X_TARGET_AT;
+    target.depth_offset = V9X_SCRATCH_VRAM + V9X_DEPTH_AT;
+    target.pitch_bytes = V9X_PITCH;
+    target.bytes_per_pixel = bytes;
+    target.width = V9X_TARGET_W;
+    target.height = V9X_TARGET_H;
+
+    /* The two texture programs. */
+    {
+        BYTE *bytes_of = (BYTE *)&insn;
+
+        for (i = 0ul; i < sizeof(insn); ++i) {
+            bytes_of[i] = 0;
+        }
+    }
+    v9x_nv34_fp_init(&v9x_fp);
+    insn.opcode = V9X_NV34_FP_OP_TEX;
+    insn.dst_half = 1ul;
+    insn.mask = V9X_NV34_FP_MASK_XYZW;
+    insn.src[0].kind = V9X_NV34_FP_SRC_INPUT;
+    insn.src[0].index = V9X_NV34_FP_IN_TEX(0ul);
+    insn.src[0].swizzle = V9X_NV34_FP_SWZ_XYZW;
+    insn.src[1].swizzle = V9X_NV34_FP_SWZ_XYZW;
+    insn.src[2].swizzle = V9X_NV34_FP_SWZ_XYZW;
+    v9x_nv34_fp_emit(&v9x_fp, &insn);
+    v9x_nv34_fp_end(&v9x_fp);
+    tex_words = v9x_fp.count;
+    tex_control = v9x_fp.control;
+    for (i = 0ul; i < tex_words && i < 16ul; ++i) {
+        tex_program[i] = v9x_fp.words[i];
+    }
+
+    v9x_nv34_fp_init(&v9x_fp);
+    insn.dst_half = 0ul;
+    v9x_nv34_fp_emit(&v9x_fp, &insn);              /* TEX R0, f[TEX0] */
+    insn.opcode = V9X_NV34_FP_OP_MUL;
+    insn.dst_half = 1ul;
+    insn.src[0].kind = V9X_NV34_FP_SRC_TEMP;
+    insn.src[0].index = 0ul;
+    insn.src[1].kind = V9X_NV34_FP_SRC_INPUT;
+    insn.src[1].index = V9X_NV34_FP_IN_COL0;
+    v9x_nv34_fp_emit(&v9x_fp, &insn);              /* MUL H0, R0, COL0 */
+    v9x_nv34_fp_end(&v9x_fp);
+    mod_words = v9x_fp.count;
+    mod_control = v9x_fp.control;
+    for (i = 0ul; i < mod_words && i < 16ul; ++i) {
+        mod_program[i] = v9x_fp.words[i];
+    }
+    colour_fp_control = 0ul;
+    if (tex_words > 16ul || mod_words > 16ul || v9x_fp.overflow) {
+        v9x_text(section, "Result", "PROGRAM-BUILD-FAILED");
+        return 0;
+    }
+    v9x_number(section, "ModulateRegs", v9x_fp.regs);
+
+    v9x_reset_request();
+    v9x_op(V9X_OP_SAVE, 0ul, 0ul, 0ul);
+    v9x_op(V9X_OP_VRAM_PATTERN, 0ul, V9X_SCRATCH_DWORDS, V9X_PATTERN_SEED);
+    for (i = 0ul; i < V9X_NV34_3D_FP_COLOUR_WORDS; ++i) {
+        v9x_op(V9X_OP_VRAM_WRITE, V9X_PROGRAM_AT + i * 4ul,
+               v9x_nv34_3d_fp_colour[i], 0ul);
+    }
+    for (i = 0ul; i < tex_words; ++i) {
+        v9x_op(V9X_OP_VRAM_WRITE, V9X_PROGRAM_TEX_AT + i * 4ul,
+               tex_program[i], 0ul);
+    }
+    for (i = 0ul; i < mod_words; ++i) {
+        v9x_op(V9X_OP_VRAM_WRITE, V9X_PROGRAM_MOD_AT + i * 4ul,
+               mod_program[i], 0ul);
+    }
+    for (y = 0ul; y < 8ul; ++y) {
+        for (x = 0ul; x < 8ul; ++x) {
+            v9x_op(V9X_OP_VRAM_WRITE,
+                   V9X_TEXTURE_AT + y * V9X_TEXTURE_PITCH + x * 4ul,
+                   v9x_texel(x, y), 0ul);
+            for (i = 1ul; i < 4ul; ++i) {
+                v9x_op(V9X_OP_VRAM_WRITE,
+                       V9X_TEXTURE_AT + i * V9X_DIAG_TEXTURE_STEP +
+                       y * V9X_TEXTURE_PITCH + x * 4ul,
+                       v9x_diag_texel(i, x, y), 0ul);
+            }
+        }
+    }
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_OBJECT, V9X_NV34_3D_CLASS, 0ul);
+    for (i = 1ul; i < 4ul; ++i) {
+        v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_OBJECT + i * 4ul, 0ul, 0ul);
+    }
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_DMA, V9X_NV34_3D_DMA_WORD0, 0ul);
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_DMA + 4ul, V9X_VRAM_LIMIT, 0ul);
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_DMA + 8ul, V9X_NV34_3D_DMA_WORD2,
+           0ul);
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_DMA + 12ul,
+           V9X_NV34_3D_DMA_WORD2, 0ul);
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_SLOT8, V9X_NV34_3D_HANDLE, 0ul);
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_SLOT8 + 4ul,
+           V9X_NV34_3D_CONTEXT, 0ul);
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_SLOT8 + 8ul,
+           V9X_NV34_3D_VRAM_HANDLE, 0ul);
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_SLOT8 + 12ul,
+           V9X_NV34_3D_VRAM_CONTEXT, 0ul);
+
+    v9x_batch(0, 0ul, &idle_begin);
+    before = v9x_read_traps();
+    ctx_wait = v9x_ctx_xfer(V9X_NV34_3D_CTX_XFER_LOAD);
+
+    /* The setup, opening with the 2D binds and defaults. */
+    v9x_stream.count = 0ul;
+    v9x_stream.overflow = 0ul;
+    if (!v9x_append_opening(&v9x_stream) ||
+        v9x_nv34_3d_build_init(&target, &v9x_stream) != V9X_STATUS_OK) {
+        v9x_text(section, "Result", "SETUP-BUILD-FAILED");
+        return 0;
+    }
+    v9x_nv34_3d_build_unbind(&v9x_stream);
+    setup_kick = v9x_batch(v9x_stream.words, v9x_stream.count, &setup_begin);
+
+    /* The draws; /vp through Mesa's pass-through vertex program. */
+    v9x_stream.count = 0ul;
+    v9x_nv34_3d_build_bind(&v9x_stream);
+    if (v9x_vp_mode) {
+        v9x_nv34_3d_build_passthrough(&v9x_stream);
+    }
+    v9x_text(section, "VertexPath", v9x_vp_mode ? "passthrough-program" :
+                                    "fixed-function");
+    v9x_nv34_3d_build_depth(&v9x_stream, 0ul, 0ul,
+                            V9X_NV34_3D_DEPTH_ALWAYS);
+    v9x_nv34_3d_build_program(V9X_SCRATCH_VRAM + V9X_PROGRAM_AT,
+                              colour_fp_control, 0ul, &v9x_stream);
+
+    v9x_corners(corner, 16ul, 8ul, 48ul, 24ul, 0ul, 1ul, red, 0ul, 0ul);
+    for (i = 0ul; i < 4ul; ++i) {
+        corner[1].colour[i] = green[i];
+        corner[2].colour[i] = blue[i];
+        corner[3].colour[i] = white[i];
+    }
+    v9x_quad(corner);
+
+    v9x_corners(corner, 176ul, 8ul, 208ul, 24ul, 0ul, 2ul, red, 0ul, 0ul);
+    v9x_quad(corner);
+
+    depth_clear = bytes == 4ul ? 0xffffff00ul : 0x0000fffful;
+    v9x_nv34_3d_build_clear(&v9x_stream, V9X_NV34_3D_CLEAR_DEPTH |
+                            (bytes == 4ul ? V9X_NV34_3D_CLEAR_STENCIL : 0ul),
+                            depth_clear, 0ul);
+    v9x_nv34_3d_build_depth(&v9x_stream, 1ul, 1ul, V9X_NV34_3D_DEPTH_LESS);
+    v9x_corners(corner, 64ul, 4ul, 96ul, 20ul, V9X_FLOAT_QUARTER, 1ul, red,
+                0ul, 0ul);
+    v9x_quad(corner);
+    v9x_corners(corner, 80ul, 12ul, 112ul, 28ul, V9X_FLOAT_3QUARTER, 1ul,
+                green, 0ul, 0ul);
+    v9x_quad(corner);
+    v9x_nv34_3d_build_depth(&v9x_stream, 0ul, 0ul,
+                            V9X_NV34_3D_DEPTH_ALWAYS);
+
+    texture.offset = V9X_SCRATCH_VRAM + V9X_TEXTURE_AT;
+    texture.format = V9X_NV34_3D_TEXFMT_A8R8G8B8_RECT;
+    texture.width = 8ul;
+    texture.height = 8ul;
+    texture.pitch_bytes = V9X_TEXTURE_PITCH;
+    texture.wrap = V9X_NV34_3D_WRAP_CLAMP_EDGE;
+    texture.filter = V9X_NV34_3D_FILTER_NEAREST;
+    v9x_nv34_3d_build_texture(&v9x_stream, 0ul, &texture);
+    v9x_nv34_3d_build_program(V9X_SCRATCH_VRAM + V9X_PROGRAM_TEX_AT,
+                              tex_control, 1ul, &v9x_stream);
+    v9x_corners(corner, 128ul, 8ul, 136ul, 16ul, 0ul, 1ul, white, 8ul, 8ul);
+    v9x_quad(corner);
+    v9x_nv34_3d_build_program(V9X_SCRATCH_VRAM + V9X_PROGRAM_MOD_AT,
+                              mod_control, 1ul, &v9x_stream);
+    v9x_corners(corner, 144ul, 8ul, 152ul, 16ul, 0ul, 1ul, magenta, 8ul,
+                8ul);
+    v9x_quad(corner);
+    v9x_nv34_3d_build_program(V9X_SCRATCH_VRAM + V9X_PROGRAM_TEX_AT,
+                              tex_control, 1ul, &v9x_stream);
+    for (i = 1ul; i < 4ul; ++i) {
+        texture.offset = V9X_SCRATCH_VRAM + V9X_TEXTURE_AT +
+                         i * V9X_DIAG_TEXTURE_STEP;
+        v9x_nv34_3d_build_texture(&v9x_stream, 0ul, &texture);
+        v9x_corners(corner, 200ul + i * 16ul, 8ul, 208ul + i * 16ul, 16ul,
+                    0ul, 1ul, white, 8ul, 8ul);
+        v9x_quad(corner);
+    }
+    if (v9x_texvar_mode) {
+        /* /texvar: the constant texture through six variants of the
+         * unit's words, replace program, at (16 + 16k, 8)-(24 + 16k, 16):
+         * 0 as built; 1 without format bit 10000h; 2 the swizzle's sources
+         * reversed; 3 format 06h (swizzled, normalised coordinates 0..1);
+         * 4 the filter without 2000h; 5 every output code 3. */
+        static const DWORD variants[6][4] = {
+            /* format       swizzle low  filter       coordinate max */
+            { 0x03311229ul, 0x0000e4aaul, 0x01012000ul, 8ul },
+            { 0x03301229ul, 0x0000e4aaul, 0x01012000ul, 8ul },
+            { 0x03311229ul, 0x00001baaul, 0x01012000ul, 8ul },
+            { 0x03310629ul, 0x0000e4aaul, 0x01012000ul, 1ul },
+            { 0x03311229ul, 0x0000e4aaul, 0x01010000ul, 8ul },
+            { 0x03311229ul, 0x0000e4fful, 0x01012000ul, 8ul }
+        };
+        DWORD k;
+
+        v9x_stream.count = 0ul;
+        v9x_nv34_3d_build_bind(&v9x_stream);
+        if (v9x_vp_mode) {
+            v9x_nv34_3d_build_passthrough(&v9x_stream);
+        }
+        v9x_nv34_3d_build_depth(&v9x_stream, 0ul, 0ul,
+                                V9X_NV34_3D_DEPTH_ALWAYS);
+        v9x_nv34_3d_build_program(V9X_SCRATCH_VRAM + V9X_PROGRAM_TEX_AT,
+                                  tex_control, 1ul, &v9x_stream);
+        for (k = 0ul; k < 6ul; ++k) {
+            DWORD pitch = variants[k][3] == 8ul ? V9X_TEXTURE_PITCH : 0ul;
+
+            v9x_stream.words[v9x_stream.count++] =
+                (8ul << 18) | 0x0000e000ul | 0x1a00ul;
+            v9x_stream.words[v9x_stream.count++] =
+                V9X_SCRATCH_VRAM + V9X_TEXTURE_AT + V9X_DIAG_TEXTURE_STEP;
+            v9x_stream.words[v9x_stream.count++] = variants[k][0];
+            v9x_stream.words[v9x_stream.count++] =
+                V9X_NV34_3D_WRAP_CLAMP_EDGE;
+            v9x_stream.words[v9x_stream.count++] = 0x40000000ul;
+            v9x_stream.words[v9x_stream.count++] =
+                (pitch << 16) | variants[k][1];
+            v9x_stream.words[v9x_stream.count++] = variants[k][2];
+            v9x_stream.words[v9x_stream.count++] = 0x00080008ul;
+            v9x_stream.words[v9x_stream.count++] = 0ul;
+            v9x_corners(corner, 16ul + 16ul * k, 8ul, 24ul + 16ul * k, 16ul,
+                        0ul, 1ul, white, variants[k][3], variants[k][3]);
+            v9x_quad(corner);
+        }
+    }
+    v9x_nv34_3d_build_texture_off(&v9x_stream, 0ul);
+    v9x_nv34_3d_build_unbind(&v9x_stream);
+    v9x_number(section, "DrawWords", v9x_stream.count);
+    if (v9x_stream.overflow) {
+        v9x_text(section, "Result", "DRAW-BUILD-FAILED");
+        return 0;
+    }
+    draw_kick = v9x_batch(v9x_stream.words, v9x_stream.count, &draw_begin);
+    v9x_read_traps();
+    draw_drain = v9x_drain();
+    v9x_op(V9X_OP_VRAM_BLOCK, V9X_TARGET_AT, V9X_TARGET_DWORDS, 0ul);
+    v9x_op(V9X_OP_VRAM_BLOCK, V9X_DEPTH_AT + V9X_DEPTH_ROW * V9X_PITCH,
+           V9X_PITCH / 4ul, 0ul);
+    final_traps = v9x_read_traps();
+    v9x_op(V9X_OP_RESTORE, 0ul, 0ul, 0ul);
+
+    if (v9x_request_full()) {
+        v9x_text(section, "Result", "OP-LIST-FULL");
+        return 0;
+    }
+    v9x_number(section, "SetupBeginOp", setup_begin);
+    v9x_number(section, "DrawBeginOp", draw_begin);
+    v9x_number(section, "DrawKickOp", draw_kick);
+    if (!v9x_call(section)) {
+        return 0;
+    }
+    v9x_record_traps(section, "Before", before);
+    v9x_record_op(section, "SetupBegin", setup_begin);
+    v9x_record_op(section, "DrawBegin", draw_begin);
+    v9x_record_op(section, "CtxLoadWait", ctx_wait);
+    v9x_record_op(section, "SetupKick", setup_kick);
+    v9x_record_op(section, "DrawKick", draw_kick);
+    if (v9x_record_drain(section, "Draw", draw_drain) != 0ul ||
+        v9x_value(setup_kick) == V9X_TIMEOUT ||
+        v9x_value(draw_kick) == V9X_TIMEOUT) {
+        pass = 0;
+    }
+    v9x_record_traps(section, "Final", final_traps);
+    if ((v9x_result.status & V9X_ST_COMPLETE) == 0ul) {
+        v9x_text(section, "Result", "INCOMPLETE");
+        return 0;
+    }
+
+    /* The model. */
+    for (i = 0ul; i < V9X_TARGET_W * V9X_TARGET_H; ++i) {
+        v9x_care[i] = V9X_CARE_PATTERN;
+    }
+    v9x_model_rect(16ul, 8ul, 48ul, 24ul, 0ul, V9X_CARE_IGNORE);
+    for (i = 1ul; i < 4ul; ++i) {
+        v9x_model_rect(200ul + i * 16ul, 8ul, 208ul + i * 16ul, 16ul, 0ul,
+                       V9X_CARE_IGNORE);
+    }
+    v9x_model_rect(176ul, 8ul, 208ul, 24ul,
+                   v9x_to_depth(0xffff0000ul, bytes), V9X_CARE_EXACT);
+    v9x_model_rect(80ul, 12ul, 112ul, 28ul,
+                   v9x_to_depth(0xff00ff00ul, bytes), V9X_CARE_EXACT);
+    v9x_model_rect(64ul, 4ul, 96ul, 20ul,
+                   v9x_to_depth(0xffff0000ul, bytes), V9X_CARE_EXACT);
+    for (y = 0ul; y < 8ul; ++y) {
+        for (x = 0ul; x < 8ul; ++x) {
+            DWORD t = v9x_texel(x, y);
+            BYTE care = bytes == 4ul ? V9X_CARE_EXACT : V9X_CARE_NEAR;
+
+            v9x_model[(8ul + y) * V9X_TARGET_W + 128ul + x] =
+                v9x_to_depth(t, bytes);
+            v9x_care[(8ul + y) * V9X_TARGET_W + 128ul + x] = care;
+            v9x_model[(8ul + y) * V9X_TARGET_W + 144ul + x] =
+                v9x_to_depth(t & 0xffff00fful, bytes);
+            v9x_care[(8ul + y) * V9X_TARGET_W + 144ul + x] = care;
+        }
+    }
+
+    for (i = 0ul; i < 6ul; ++i) {
+        bad[i] = 0ul;
+        first_bad[i] = 0ul;
+        first_value[i] = 0ul;
+    }
+    for (y = 0ul; y < V9X_TARGET_H; ++y) {
+        for (x = 0ul; x < V9X_TARGET_W; ++x) {
+            DWORD got = v9x_pixel(v9x_result.block, bytes, x, y);
+            DWORD at = y * V9X_TARGET_W + x;
+            DWORD region;
+            DWORD wrong;
+
+            if (x >= 176ul && x < 208ul) {
+                region = 1ul;
+            } else if (x >= 64ul && x < 112ul) {
+                region = 2ul;
+            } else if (x >= 128ul && x < 136ul) {
+                region = 3ul;
+            } else if (x >= 144ul && x < 152ul) {
+                region = 4ul;
+            } else if (x >= 16ul && x < 48ul) {
+                region = 0ul;
+            } else {
+                region = 5ul;
+            }
+            if (v9x_care[at] == V9X_CARE_IGNORE) {
+                continue;
+            }
+            if (v9x_care[at] == V9X_CARE_PATTERN) {
+                /* Pattern pixels in a region's columns but outside its
+                 * rectangles count against that region. */
+                wrong = got != v9x_pixel(v9x_pattern, bytes, x, y);
+            } else if (v9x_care[at] == V9X_CARE_NEAR) {
+                wrong = v9x_channel_far(got, v9x_model[at], bytes);
+            } else if (bytes == 4ul && region != 3ul && region != 4ul) {
+                /* Colour rectangles: the low 24 bits; the top byte is the
+                 * fragment's alpha, 1.0 here. */
+                wrong = (got & 0x00fffffful) != (v9x_model[at] & 0x00fffffful);
+            } else {
+                wrong = got != v9x_model[at];
+            }
+            if (wrong) {
+                if (bad[region] == 0ul) {
+                    first_bad[region] = (y << 16) | x;
+                    first_value[region] = got;
+                }
+                ++bad[region];
+            }
+        }
+    }
+    for (i = 0ul; i < 6ul; ++i) {
+        lstrcpyA(key, region_names[i]);
+        lstrcatA(key, "Bad");
+        v9x_number(section, key, bad[i]);
+        if (bad[i] != 0ul) {
+            lstrcpyA(key, region_names[i]);
+            lstrcatA(key, "FirstBadYX");
+            v9x_key(section, key, first_bad[i]);
+            lstrcpyA(key, region_names[i]);
+            lstrcatA(key, "FirstBadValue");
+            v9x_key(section, key, first_value[i]);
+            pass = 0;
+        }
+    }
+
+    /* Gouraud: each corner pixel's own colour should dominate. */
+    {
+        static const DWORD gx[4] = { 16ul, 47ul, 16ul, 47ul };
+        static const DWORD gy[4] = { 8ul, 8ul, 23ul, 23ul };
+        static const char *const names[4] = {
+            "GouraudTL", "GouraudTR", "GouraudBL", "GouraudBR"
+        };
+        /* Wanted high (1) or low (0) per channel R, G, B. */
+        static const DWORD want[4][3] = {
+            { 1ul, 0ul, 0ul }, { 0ul, 1ul, 0ul }, { 0ul, 0ul, 1ul },
+            { 1ul, 1ul, 1ul }
+        };
+        DWORD c;
+
+        for (i = 0ul; i < 4ul; ++i) {
+            DWORD got = v9x_pixel(v9x_result.block, bytes, gx[i], gy[i]);
+
+            v9x_key(section, names[i], got);
+            for (c = 0ul; c < 3ul; ++c) {
+                DWORD value = v9x_channel(got, bytes, c);
+
+                if ((want[i][c] && value < 0xd0ul) ||
+                    (!want[i][c] && value > 0x30ul)) {
+                    v9x_text(section, "GouraudCorners", "WRONG");
+                    pass = 0;
+                }
+            }
+        }
+        v9x_key(section, "GouraudCentre",
+                v9x_pixel(v9x_result.block, bytes, 32ul, 16ul));
+    }
+
+    if (v9x_texvar_mode) {
+        char name[16];
+
+        for (i = 0ul; i < 6ul; ++i) {
+            lstrcpyA(name, "Variant0");
+            name[7] = (char)('0' + (int)i);
+            v9x_key(section, name, v9x_pixel(v9x_result.block, bytes,
+                                             20ul + 16ul * i, 12ul));
+        }
+        v9x_text(section, "Result", "RECORDED");
+        return 1;
+    }
+
+    /* The textured rectangles' first and last rows, pixel by pixel. */
+    {
+        static const DWORD rows[2] = { 8ul, 15ul };
+        static const DWORD lefts[5] = {
+            128ul, 144ul, 216ul, 232ul, 248ul
+        };
+        char name[24];
+        DWORD r;
+        DWORD k;
+
+        for (k = 0ul; k < 5ul; ++k) {
+            for (r = 0ul; r < 2ul; ++r) {
+                for (x = 0ul; x < 8ul; ++x) {
+                    name[0] = 'T';
+                    name[1] = (char)('1' + (int)k);
+                    name[2] = '\0';
+                    lstrcatA(name, r == 0ul ? "Row0X" : "Row7X");
+                    name[lstrlenA(name) + 1] = '\0';
+                    name[lstrlenA(name)] = (char)('0' + (int)x);
+                    v9x_key(section, name,
+                            v9x_pixel(v9x_result.block, bytes,
+                                      lefts[k] + x, rows[r]));
+                }
+            }
+        }
+    }
+
+    /* The depth buffer on row 16: in A only (x 70), where A and B overlap
+     * (88), in B only (100), cleared (120). */
+    {
+        const DWORD *row = &v9x_result.block[V9X_TARGET_DWORDS];
+
+        v9x_key(section, "DepthA", v9x_pixel(row, bytes, 70ul, 0ul));
+        v9x_key(section, "DepthAB", v9x_pixel(row, bytes, 88ul, 0ul));
+        v9x_key(section, "DepthB", v9x_pixel(row, bytes, 100ul, 0ul));
+        v9x_key(section, "DepthCleared", v9x_pixel(row, bytes, 120ul, 0ul));
+    }
+    v9x_text(section, "Result", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
 static void v9x_finish(const char *result, UINT code)
 {
     v9x_text("Report", "Result", result);
@@ -1243,6 +1911,21 @@ void __stdcall V9xNv343dEntry(void)
     if (v9x_switch_given("/ctxsave")) {
         v9x_text("Report", "Mode", "ctxsave");
         pass = v9x_ctx_roundtrip();
+        v9x_finish(pass ? "PASS" : "FAIL", pass ? 0u : 2u);
+    }
+    if (v9x_switch_given("/p3")) {
+        v9x_vp_mode = v9x_switch_given("/vp");
+        v9x_texvar_mode = v9x_switch_given("/texvar");
+        v9x_text("Report", "Mode", "p3");
+        v9x_text("Report", "Context", "nouveau-default");
+        if (!v9x_write_context_image()) {
+            v9x_finish("STOPPED", 2u);
+        }
+        pass = v9x_run_p3("P3Run32", 4ul);
+        if (!v9x_preflight()) {
+            v9x_finish("REFUSED", 3u);
+        }
+        pass = v9x_run_p3("P3Run16", 2ul) && pass;
         v9x_finish(pass ? "PASS" : "FAIL", pass ? 0u : 2u);
     }
     v9x_ctx_mode = v9x_switch_given("/ctx");

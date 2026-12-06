@@ -42,6 +42,7 @@
 #define M_RC_ENABLE                 0x08fcul
 #define M_VIEWPORT_HORIZ            0x0a00ul
 #define M_VIEWPORT_TRANSLATE        0x0a20ul
+#define M_DEPTH_FUNC                0x0a6cul
 #define M_DEPTH_WRITE_ENABLE        0x0a70ul
 #define M_POLYGON_OFFSET_FACTOR     0x0a78ul
 #define M_FP_REG_CONTROL            0x1450ul
@@ -51,7 +52,11 @@
 #define M_VERTEX_BEGIN_END          0x1808ul
 #define M_POLYGON_MODE_FRONT        0x1828ul
 #define M_CULL_FACE_ENABLE          0x183cul
+#define M_TEX_OFFSET(i)             (0x1a00ul + 0x20ul * (i))
 #define M_TEX_ENABLE(i)             (0x1a0cul + 0x20ul * (i))
+#define M_CLEAR_DEPTH_VALUE         0x1d8cul
+#define M_CLEAR_COLOR_VALUE         0x1d90ul
+#define M_CLEAR_BUFFERS             0x1d94ul
 #define M_VTX_ATTR_4F(i)            (0x1c00ul + 0x10ul * (i))
 #define M_FP_CONTROL                0x1d60ul
 #define M_MULTISAMPLE_CONTROL       0x1d7cul
@@ -60,6 +65,10 @@
 #define M_UNK1DA4                   0x1da4ul
 #define M_UNK1E98                   0x1e98ul
 #define M_UNK1F80                   0x1f80ul
+#define M_VP_UPLOAD_INST            0x0b80ul
+#define M_ENGINE                    0x1e94ul
+#define M_VP_UPLOAD_FROM_ID         0x1e9cul
+#define M_VP_START_FROM_ID          0x1ea0ul
 
 /* Values. */
 #define V_FLOAT_ONE                 0x3f800000ul
@@ -90,6 +99,23 @@
 #define V9X_NV34_3D_PITCH_MAX       0xfffful
 #define V9X_NV34_3D_COLOUR_ATTR     3ul
 #define V9X_NV34_3D_POSITION_ATTR   0ul
+#define V9X_NV34_3D_TEX0_ATTR       8ul
+
+/* Texture unit words (nv30-40_3d.xml.h, nv30_texture.c). The swizzle
+ * word's low half for a format whose components land in order, as
+ * nv30_sampler_view_create builds it for the 8888 formats: S0 (bits
+ * 8-15, envytools TEX_SWIZZLE) is ZERO, ONE or S1 for each of A, R, G,
+ * B, here S1 (2) for all; S1 (bits 0-7) picks the texel component for
+ * each, W, Z, Y, X (Mesa's SWZ_SRC 0, 1, 2, 3). The first build had the
+ * two bytes swapped (E4AAh): the card returned green alone, red 1 and a
+ * reconstructed blue (M-28DFMK boot 23, docs\decisions\
+ * 2026-12-06-nv34-3d-phase3.md). */
+#define V_TEX_DMA0                  0x00000001ul
+#define V_TEX_NO_BORDER             0x00000008ul
+#define V_TEX_DIMS_2D               0x00000020ul
+#define V_TEX_FORMAT_UNK10000       0x00010000ul
+#define V_TEX_ENABLE                0x40000000ul
+#define V_TEX_SWIZZLE_ARGB          0x0000aae4ul
 
 /*
  * MOV H0, f[COL0], then NOP with END (nvfx_shader.h): word 0 is the
@@ -434,25 +460,347 @@ void v9x_nv34_3d_build_unbind(struct v9x_nv34_3d_stream *stream)
 }
 
 v9x_status v9x_nv34_3d_build_program(unsigned long program_offset,
+                                     unsigned long fp_control,
+                                     unsigned long texcoords,
                                      struct v9x_nv34_3d_stream *stream)
 {
     if (stream == 0) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
-    if ((program_offset & V9X_NV34_3D_PROGRAM_ALIGN) != 0ul) {
+    if ((program_offset & V9X_NV34_3D_PROGRAM_ALIGN) != 0ul ||
+        texcoords > 0xfful) {
         return V9X_STATUS_UNSUPPORTED;
     }
 
     v9x_nv34_3d_one(stream, M_FP_ACTIVE_PROGRAM, program_offset | V_FP_DMA0);
-    /* (registers used - 1) / 2 for one register. */
-    v9x_nv34_3d_one(stream, M_FP_CONTROL, 0ul);
+    v9x_nv34_3d_one(stream, M_FP_CONTROL, fp_control);
     v9x_nv34_3d_one(stream, M_FP_REG_CONTROL, V_FP_REG_CONTROL);
-    v9x_nv34_3d_one(stream, M_TEX_UNITS_ENABLE, 0ul);
+    v9x_nv34_3d_one(stream, M_TEX_UNITS_ENABLE, texcoords);
 
     if (stream->overflow) {
         return V9X_STATUS_INSUFFICIENT_MEMORY;
     }
     return V9X_STATUS_OK;
+}
+
+/* Encoder field positions (nvfx_shader.h). */
+#define FP_END                  0x00000001ul
+#define FP_DST_SHIFT            1u
+#define FP_DST_HALF             0x00000080ul
+#define FP_MASK_SHIFT           9u
+#define FP_INPUT_SHIFT          13u
+#define FP_UNIT_SHIFT           17u
+#define FP_OPCODE_SHIFT         24u
+#define FP_SATURATE             0x80000000ul
+#define FP_COND_TR_XYZW         0x1c9c0000ul /* test TR << 18, swz << 21 */
+#define FP_SCALE_SHIFT          28u
+#define FP_REG_TYPE_TEMP        0ul
+#define FP_REG_TYPE_INPUT       1ul
+#define FP_REG_TYPE_CONST       2ul
+#define FP_REG_INDEX_SHIFT      2u
+#define FP_REG_HALF             0x00000100ul
+#define FP_REG_SWZ_SHIFT        9u
+#define FP_REG_NEGATE           0x00020000ul
+#define FP_REGS_MAX             32ul
+
+void v9x_nv34_fp_init(struct v9x_nv34_fp *fp)
+{
+    fp->count = 0ul;
+    fp->last = 0ul;
+    fp->regs = 0ul;
+    fp->control = 0ul;
+    fp->overflow = 0ul;
+}
+
+static void v9x_nv34_fp_word(struct v9x_nv34_fp *fp, unsigned long word)
+{
+    if (fp->count >= V9X_NV34_FP_WORDS_MAX) {
+        fp->overflow = 1ul;
+        return;
+    }
+    fp->words[fp->count++] = word;
+}
+
+/* One source word; an input's register goes in word 0 (*input). Unused
+ * sources are Mesa's NONE: input type, identity swizzle. */
+static unsigned long v9x_nv34_fp_source(const struct v9x_nv34_fp_src *src,
+                                        unsigned long *input)
+{
+    unsigned long word = (src->swizzle & 0xfful) << FP_REG_SWZ_SHIFT;
+
+    if (src->negate) {
+        word |= FP_REG_NEGATE;
+    }
+    switch (src->kind) {
+    case V9X_NV34_FP_SRC_TEMP:
+        word |= FP_REG_TYPE_TEMP | (src->index << FP_REG_INDEX_SHIFT);
+        break;
+    case V9X_NV34_FP_SRC_HALF:
+        word |= FP_REG_TYPE_TEMP | FP_REG_HALF |
+                (src->index << FP_REG_INDEX_SHIFT);
+        break;
+    case V9X_NV34_FP_SRC_INPUT:
+        word |= FP_REG_TYPE_INPUT;
+        *input = src->index;
+        break;
+    case V9X_NV34_FP_SRC_CONST:
+        word |= FP_REG_TYPE_CONST;
+        break;
+    default:
+        word = FP_REG_TYPE_INPUT |
+               (V9X_NV34_FP_SWZ_XYZW << FP_REG_SWZ_SHIFT);
+        break;
+    }
+    return word;
+}
+
+v9x_status v9x_nv34_fp_emit(struct v9x_nv34_fp *fp,
+                            const struct v9x_nv34_fp_insn *insn)
+{
+    unsigned long input = 0ul;
+    unsigned long inputs = 0ul;
+    unsigned long constants = 0ul;
+    unsigned long source[3];
+    unsigned long word0;
+    unsigned long full;
+    unsigned long i;
+
+    if (fp == 0 || insn == 0) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    if (insn->dst >= FP_REGS_MAX * 2ul || insn->unit > 15ul ||
+        insn->opcode > 0x3ful || insn->scale > 7ul) {
+        return V9X_STATUS_UNSUPPORTED;
+    }
+
+    /* One input register and one constant an instruction. */
+    for (i = 0ul; i < 3ul; ++i) {
+        if (insn->src[i].kind == V9X_NV34_FP_SRC_INPUT) {
+            if (inputs != 0ul && insn->src[i].index != input) {
+                return V9X_STATUS_UNSUPPORTED;
+            }
+            ++inputs;
+        }
+        if (insn->src[i].kind == V9X_NV34_FP_SRC_CONST) {
+            ++constants;
+        }
+        source[i] = v9x_nv34_fp_source(&insn->src[i], &input);
+    }
+    if (constants > 1ul) {
+        return V9X_STATUS_UNSUPPORTED;
+    }
+
+    word0 = (insn->opcode << FP_OPCODE_SHIFT) |
+            ((insn->mask & 0xful) << FP_MASK_SHIFT) |
+            (insn->dst << FP_DST_SHIFT) |
+            (input << FP_INPUT_SHIFT) |
+            (insn->unit << FP_UNIT_SHIFT);
+    if (insn->dst_half) {
+        word0 |= FP_DST_HALF;
+        full = insn->dst / 2ul + 1ul;
+    } else {
+        full = insn->dst + 1ul;
+    }
+    if (insn->saturate) {
+        word0 |= FP_SATURATE;
+    }
+    if (full > fp->regs) {
+        fp->regs = full;
+    }
+
+    fp->last = fp->count;
+    v9x_nv34_fp_word(fp, word0);
+    v9x_nv34_fp_word(fp, source[0] | FP_COND_TR_XYZW);
+    v9x_nv34_fp_word(fp, source[1] | (insn->scale << FP_SCALE_SHIFT));
+    v9x_nv34_fp_word(fp, source[2]);
+    if (constants != 0ul) {
+        for (i = 0ul; i < 4ul; ++i) {
+            v9x_nv34_fp_word(fp, insn->constant[i]);
+        }
+    }
+
+    if (fp->overflow) {
+        return V9X_STATUS_INSUFFICIENT_MEMORY;
+    }
+    return V9X_STATUS_OK;
+}
+
+v9x_status v9x_nv34_fp_end(struct v9x_nv34_fp *fp)
+{
+    if (fp == 0 || fp->count == 0ul) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    fp->words[fp->last] |= FP_END;
+    v9x_nv34_fp_word(fp, FP_END);
+    v9x_nv34_fp_word(fp, 0ul);
+    v9x_nv34_fp_word(fp, 0ul);
+    v9x_nv34_fp_word(fp, 0ul);
+
+    /* nvfx_fragprog.c: (registers - 1) / 2 on NV3x. */
+    fp->control = fp->regs == 0ul ? 0ul : (fp->regs - 1ul) / 2ul;
+    if (fp->overflow) {
+        return V9X_STATUS_INSUFFICIENT_MEMORY;
+    }
+    return V9X_STATUS_OK;
+}
+
+/* nv30_draw.c's NV3x pass-through instruction: words 0 and 2 fixed, the
+ * input attribute at bit 9 of word 1, the output at bit 2 of word 3, END
+ * in bit 0 of word 3 on the last. */
+#define VP_WORD0                0x001f38d8ul
+#define VP_WORD1                0x0080001bul
+#define VP_WORD2                0x0836106cul
+#define VP_WORD3                0x2000f800ul
+#define VP_END                  0x00000001ul
+#define VP_INPUT_SHIFT          9u
+#define VP_OUTPUT_SHIFT         2u
+#define V_ENGINE_VP_FP          0x00000103ul
+
+void v9x_nv34_3d_build_passthrough(struct v9x_nv34_3d_stream *stream)
+{
+    static const unsigned long routes[3] = {
+        V9X_NV34_3D_POSITION_ATTR, V9X_NV34_3D_COLOUR_ATTR,
+        V9X_NV34_3D_TEX0_ATTR
+    };
+    unsigned long i;
+
+    v9x_nv34_3d_one(stream, M_VP_UPLOAD_FROM_ID, 0ul);
+    for (i = 0ul; i < 3ul; ++i) {
+        v9x_nv34_3d_method(stream, M_VP_UPLOAD_INST, 4ul);
+        v9x_nv34_3d_word(stream, VP_WORD0);
+        v9x_nv34_3d_word(stream, VP_WORD1 | (routes[i] << VP_INPUT_SHIFT));
+        v9x_nv34_3d_word(stream, VP_WORD2);
+        v9x_nv34_3d_word(stream, VP_WORD3 |
+                                 (routes[i] << VP_OUTPUT_SHIFT) |
+                                 (i == 2ul ? VP_END : 0ul));
+    }
+    v9x_nv34_3d_method(stream, M_VIEWPORT_TRANSLATE, 8ul);
+    for (i = 0ul; i < 4ul; ++i) {
+        v9x_nv34_3d_word(stream, 0ul);
+    }
+    for (i = 0ul; i < 4ul; ++i) {
+        v9x_nv34_3d_word(stream, V_FLOAT_ONE);
+    }
+    v9x_nv34_3d_one(stream, M_VP_START_FROM_ID, 0ul);
+    v9x_nv34_3d_one(stream, M_ENGINE, V_ENGINE_VP_FP);
+}
+
+void v9x_nv34_3d_build_begin(struct v9x_nv34_3d_stream *stream,
+                             unsigned long primitive)
+{
+    v9x_nv34_3d_one(stream, M_VERTEX_BEGIN_END, primitive);
+}
+
+void v9x_nv34_3d_build_end(struct v9x_nv34_3d_stream *stream)
+{
+    v9x_nv34_3d_one(stream, M_VERTEX_BEGIN_END, V_END);
+}
+
+static void v9x_nv34_3d_four(struct v9x_nv34_3d_stream *stream,
+                             unsigned long method, const unsigned long v[4])
+{
+    v9x_nv34_3d_method(stream, method, 4ul);
+    v9x_nv34_3d_word(stream, v[0]);
+    v9x_nv34_3d_word(stream, v[1]);
+    v9x_nv34_3d_word(stream, v[2]);
+    v9x_nv34_3d_word(stream, v[3]);
+}
+
+void v9x_nv34_3d_build_vertex(struct v9x_nv34_3d_stream *stream,
+                              const struct v9x_nv34_3d_vertex *vertex)
+{
+    v9x_nv34_3d_four(stream, M_VTX_ATTR_4F(V9X_NV34_3D_COLOUR_ATTR),
+                     vertex->colour);
+    if (vertex->has_tex) {
+        v9x_nv34_3d_four(stream, M_VTX_ATTR_4F(V9X_NV34_3D_TEX0_ATTR),
+                         vertex->tex);
+    }
+    v9x_nv34_3d_four(stream, M_VTX_ATTR_4F(V9X_NV34_3D_POSITION_ATTR),
+                     vertex->position);
+}
+
+void v9x_nv34_3d_build_depth(struct v9x_nv34_3d_stream *stream,
+                             unsigned long test, unsigned long write,
+                             unsigned long func)
+{
+    v9x_nv34_3d_method(stream, M_DEPTH_FUNC, 3ul);
+    v9x_nv34_3d_word(stream, func);
+    v9x_nv34_3d_word(stream, write ? 1ul : 0ul);
+    v9x_nv34_3d_word(stream, test ? 1ul : 0ul);
+}
+
+void v9x_nv34_3d_build_clear(struct v9x_nv34_3d_stream *stream,
+                             unsigned long buffers,
+                             unsigned long depth_value,
+                             unsigned long colour)
+{
+    unsigned long i;
+
+    for (i = 0ul; i < 2ul; ++i) {
+        v9x_nv34_3d_one(stream, M_CLEAR_DEPTH_VALUE, depth_value);
+        v9x_nv34_3d_one(stream, M_CLEAR_COLOR_VALUE, colour);
+        v9x_nv34_3d_one(stream, M_CLEAR_BUFFERS, buffers);
+    }
+}
+
+/* log2 of a power of two up to 4096, or 32 if it is not one. */
+static unsigned long v9x_nv34_3d_log2(unsigned long value)
+{
+    unsigned long shift;
+
+    for (shift = 0ul; shift <= 12ul; ++shift) {
+        if ((1ul << shift) == value) {
+            return shift;
+        }
+    }
+    return 32ul;
+}
+
+v9x_status v9x_nv34_3d_build_texture(struct v9x_nv34_3d_stream *stream,
+                                     unsigned long unit,
+                                     const struct v9x_nv34_3d_texture *tex)
+{
+    unsigned long log_w;
+    unsigned long log_h;
+    unsigned long format;
+
+    if (stream == 0 || tex == 0) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    log_w = v9x_nv34_3d_log2(tex->width);
+    log_h = v9x_nv34_3d_log2(tex->height);
+    if (unit > 7ul || log_w > 12ul || log_h > 12ul ||
+        (tex->offset & V9X_NV34_3D_ALIGN_MASK) != 0ul ||
+        (tex->pitch_bytes & V9X_NV34_3D_ALIGN_MASK) != 0ul ||
+        tex->pitch_bytes > V9X_NV34_3D_PITCH_MAX || tex->format > 0xfful) {
+        return V9X_STATUS_UNSUPPORTED;
+    }
+
+    /* DMA0, no border, 2D, the format, Mesa's 10000h, the log2 sizes. */
+    format = V_TEX_DMA0 | V_TEX_NO_BORDER | V_TEX_DIMS_2D |
+             (tex->format << 8) | V_TEX_FORMAT_UNK10000 |
+             (log_w << 20) | (log_h << 24);
+
+    v9x_nv34_3d_method(stream, M_TEX_OFFSET(unit), 8ul);
+    v9x_nv34_3d_word(stream, tex->offset);
+    v9x_nv34_3d_word(stream, format);
+    v9x_nv34_3d_word(stream, tex->wrap);
+    v9x_nv34_3d_word(stream, V_TEX_ENABLE);
+    v9x_nv34_3d_word(stream, (tex->pitch_bytes << 16) | V_TEX_SWIZZLE_ARGB);
+    v9x_nv34_3d_word(stream, tex->filter);
+    v9x_nv34_3d_word(stream, (tex->width << 16) | tex->height);
+    v9x_nv34_3d_word(stream, 0ul);
+
+    if (stream->overflow) {
+        return V9X_STATUS_INSUFFICIENT_MEMORY;
+    }
+    return V9X_STATUS_OK;
+}
+
+void v9x_nv34_3d_build_texture_off(struct v9x_nv34_3d_stream *stream,
+                                   unsigned long unit)
+{
+    v9x_nv34_3d_one(stream, M_TEX_ENABLE(unit), 0ul);
 }
 
 static void v9x_nv34_3d_vertex(struct v9x_nv34_3d_stream *stream,

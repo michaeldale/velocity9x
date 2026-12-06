@@ -54,7 +54,7 @@
 #define V9X_NV34_3D_2D_HANDLE       0x80000017ul
 
 /* Push-buffer words a stream may hold. */
-#define V9X_NV34_3D_STREAM_MAX      512u
+#define V9X_NV34_3D_STREAM_MAX      1024u
 
 struct v9x_nv34_3d_stream {
     unsigned long words[V9X_NV34_3D_STREAM_MAX];
@@ -104,11 +104,165 @@ void v9x_nv34_3d_build_unbind(struct v9x_nv34_3d_stream *stream);
 #define V9X_NV34_3D_FP_COLOUR_WORDS 8u
 extern const unsigned long v9x_nv34_3d_fp_colour[V9X_NV34_3D_FP_COLOUR_WORDS];
 
-/* Selects the fragment program at program_offset in video memory, with
- * no texture units (FP_ACTIVE_PROGRAM, FP_CONTROL, FP_REG_CONTROL,
- * TEX_UNITS_ENABLE, as Mesa's nv30_fragprog_validate sends them). */
+/* Selects the fragment program at program_offset in video memory
+ * (FP_ACTIVE_PROGRAM, FP_CONTROL, FP_REG_CONTROL, TEX_UNITS_ENABLE, as
+ * Mesa's nv30_fragprog_validate sends them). fp_control is the
+ * encoder's v9x_nv34_fp.control; texcoords the bitmask of texture
+ * coordinate sets it reads. Re-send after rewriting the program: the
+ * engine does not re-read it otherwise (nv30_fragprog.c). */
 v9x_status v9x_nv34_3d_build_program(unsigned long program_offset,
+                                     unsigned long fp_control,
+                                     unsigned long texcoords,
                                      struct v9x_nv34_3d_stream *stream);
+
+/*
+ * Fragment program encoder (Mesa nvfx_shader.h, nvfx_fragprog.c). An
+ * instruction is four words; a constant source puts its four words
+ * right after the instruction that reads it. One input register and one
+ * constant per instruction. Registers: temporaries R0-R31 (full) or H
+ * (half; H2i and H2i+1 share Ri); the colour output is H0.
+ */
+#define V9X_NV34_FP_WORDS_MAX       256u
+
+#define V9X_NV34_FP_OP_MOV          0x01ul
+#define V9X_NV34_FP_OP_MUL          0x02ul
+#define V9X_NV34_FP_OP_ADD          0x03ul
+#define V9X_NV34_FP_OP_MAD          0x04ul
+#define V9X_NV34_FP_OP_DP3          0x05ul
+#define V9X_NV34_FP_OP_MIN          0x08ul
+#define V9X_NV34_FP_OP_MAX          0x09ul
+#define V9X_NV34_FP_OP_TEX          0x17ul
+#define V9X_NV34_FP_OP_TXP          0x18ul
+#define V9X_NV34_FP_OP_LRP          0x1ful
+
+/* Source kinds. */
+#define V9X_NV34_FP_SRC_NONE        0ul
+#define V9X_NV34_FP_SRC_TEMP        1ul
+#define V9X_NV34_FP_SRC_HALF        2ul
+#define V9X_NV34_FP_SRC_INPUT       3ul
+#define V9X_NV34_FP_SRC_CONST       4ul
+
+/* Inputs (NVFX_FP_OP_INPUT_SRC). */
+#define V9X_NV34_FP_IN_COL0         1ul
+#define V9X_NV34_FP_IN_COL1         2ul
+#define V9X_NV34_FP_IN_FOGC         3ul
+#define V9X_NV34_FP_IN_TEX(n)       (4ul + (n))
+
+/* Swizzles: x | y << 2 | z << 4 | w << 6. */
+#define V9X_NV34_FP_SWZ_XYZW        0xe4ul
+#define V9X_NV34_FP_SWZ_WWWW        0xfful
+#define V9X_NV34_FP_MASK_XYZW       0x0ful
+
+struct v9x_nv34_fp_src {
+    unsigned long kind;
+    unsigned long index;     /* register, or input for SRC_INPUT */
+    unsigned long swizzle;
+    unsigned long negate;
+};
+
+struct v9x_nv34_fp_insn {
+    unsigned long opcode;
+    unsigned long dst;       /* register index */
+    unsigned long dst_half;  /* 1: H register */
+    unsigned long mask;
+    unsigned long saturate;
+    unsigned long scale;     /* result scale code, 0 none */
+    unsigned long unit;      /* texture unit, for TEX and TXP */
+    struct v9x_nv34_fp_src src[3];
+    unsigned long constant[4];
+};
+
+struct v9x_nv34_fp {
+    unsigned long words[V9X_NV34_FP_WORDS_MAX];
+    unsigned long count;
+    unsigned long last;      /* index of the last instruction's word 0 */
+    unsigned long regs;      /* full registers written */
+    unsigned long control;   /* FP_CONTROL, set by v9x_nv34_fp_end */
+    unsigned long overflow;
+};
+
+void v9x_nv34_fp_init(struct v9x_nv34_fp *fp);
+v9x_status v9x_nv34_fp_emit(struct v9x_nv34_fp *fp,
+                            const struct v9x_nv34_fp_insn *insn);
+/* Marks the last instruction END and appends Mesa's NOP+END. */
+v9x_status v9x_nv34_fp_end(struct v9x_nv34_fp *fp);
+
+/*
+ * One vertex by immediate attributes: colour (attribute 3), the first
+ * texture coordinate set (attribute 8) if has_tex, then position
+ * (attribute 0, which emits the vertex). Every value is IEEE float bits.
+ */
+struct v9x_nv34_3d_vertex {
+    unsigned long position[4];
+    unsigned long colour[4];
+    unsigned long tex[4];
+    unsigned long has_tex;
+};
+
+/*
+ * Mesa's pass-through vertex program for vertices already in window
+ * coordinates (nv30_draw.c nv30_render_validate, the NV3x words): one
+ * instruction copying each input attribute to its output - position 0,
+ * colour 3, texture coordinate set 0 at 8 - uploaded at slot 0 and
+ * started there, with ENGINE 103h and the viewport at translate 0,
+ * scale 1. The fixed-function path (identity matrices) draws colour
+ * and position correctly but sends texture coordinates through state
+ * nothing here sets (M-28DFMK boot 23: every row of a texture came out
+ * one colour across).
+ */
+void v9x_nv34_3d_build_passthrough(struct v9x_nv34_3d_stream *stream);
+
+#define V9X_NV34_3D_PRIM_TRIANGLES  0x00000005ul
+void v9x_nv34_3d_build_begin(struct v9x_nv34_3d_stream *stream,
+                             unsigned long primitive);
+void v9x_nv34_3d_build_vertex(struct v9x_nv34_3d_stream *stream,
+                              const struct v9x_nv34_3d_vertex *vertex);
+void v9x_nv34_3d_build_end(struct v9x_nv34_3d_stream *stream);
+
+/* Depth test and write; func is the GL-style code (200h never .. 207h
+ * always, nv30-40_3d.xml.h DEPTH_FUNC). */
+#define V9X_NV34_3D_DEPTH_LESS      0x00000201ul
+#define V9X_NV34_3D_DEPTH_ALWAYS    0x00000207ul
+void v9x_nv34_3d_build_depth(struct v9x_nv34_3d_stream *stream,
+                             unsigned long test, unsigned long write,
+                             unsigned long func);
+
+/* Clears the buffers named (1 depth, 2 stencil, F0h colour) inside the
+ * scissor, to depth_value (Z24 << 8 | stencil, or Z16) and colour. Sent
+ * twice, as Mesa's nv30_clear does on NV3x ("fixes clears sometimes not
+ * clearing"). */
+#define V9X_NV34_3D_CLEAR_DEPTH     0x00000001ul
+#define V9X_NV34_3D_CLEAR_STENCIL   0x00000002ul
+#define V9X_NV34_3D_CLEAR_COLOUR    0x000000f0ul
+void v9x_nv34_3d_build_clear(struct v9x_nv34_3d_stream *stream,
+                             unsigned long buffers,
+                             unsigned long depth_value,
+                             unsigned long colour);
+
+/*
+ * One texture unit's eight words (TEX_OFFSET .. TEX_BORDER_COLOR), as
+ * nv30_fragtex_validate sends them. A RECT texture (format codes 10h and
+ * up) is linear with unnormalised coordinates and its pitch in the
+ * swizzle word; Mesa still puts the log2 sizes in the format word.
+ */
+#define V9X_NV34_3D_TEXFMT_A8R8G8B8_RECT 0x12ul
+#define V9X_NV34_3D_TEXFMT_R5G6B5_RECT   0x11ul
+#define V9X_NV34_3D_WRAP_CLAMP_EDGE  0x00030303ul
+#define V9X_NV34_3D_FILTER_NEAREST   0x01012000ul
+struct v9x_nv34_3d_texture {
+    unsigned long offset;
+    unsigned long format;    /* TEXFMT code */
+    unsigned long width;     /* powers of two */
+    unsigned long height;
+    unsigned long pitch_bytes;
+    unsigned long wrap;
+    unsigned long filter;
+};
+v9x_status v9x_nv34_3d_build_texture(struct v9x_nv34_3d_stream *stream,
+                                     unsigned long unit,
+                                     const struct v9x_nv34_3d_texture *tex);
+void v9x_nv34_3d_build_texture_off(struct v9x_nv34_3d_stream *stream,
+                                   unsigned long unit);
 
 /*
  * A rectangle of one colour as two triangles, by immediate attributes:
