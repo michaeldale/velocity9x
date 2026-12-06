@@ -1,6 +1,7 @@
 # Loading the Cezanne's engine microcode through the PSP
 
-Date: 2026-12-06. Status: Phases 0, 1 and 2 done the same day on
+Date: 2026-12-06. Status: Phases 0, 1 and 2 done, Phase 4's loading
+done and its CP start stalled, the same day on
 M-VEYK4N ([record](../decisions/2026-12-06-cezanne-psp-ring.md)): no
 ring at boot; the PSP takes a GPCOM ring from Windows 98 without the IH
 reroute and releases it; SETUP_TMR and LOAD_IP_FW SDMA0 then complete
@@ -143,7 +144,14 @@ construction; any later heap growth has to reserve it.
    measured cost; a design change either way, for Michael.
 4. **The rest of the engines** (with the parent's Phase 6): CE, PFP, ME,
    MEC and its jump table, RLC_G and its restore lists, in Linux's order,
-   then gfx_v9_0's start sequence.
+   then gfx_v9_0's start sequence. **Loading passed, boots 63 and 64**
+   (`V9XRNPS gfx`, all ten status 0, on warm restarts; the PSP starts
+   the RLC itself). **The CP stalls** (`V9XRNPS cp`): unhalted, it
+   fetches 98h dwords and stops before its first packet, PFP/CE/RCIU
+   busy, whatever the ring holds. Next: Linux's remaining hw_init steps
+   (golden settings, constants_init, RLC restart, CSIB and clear state,
+   the KIQ), one per run. Michael left Phase 3's placement open
+   ("whichever", 2026-12-06).
 
 ## Unknowns that need a measurement
 

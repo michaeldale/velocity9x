@@ -154,3 +154,59 @@ cold start). In the mode-4 INI the load-step keys (Sdma0*After, Msg*)
 are 0 because mode 4 skips that step, not because the registers read 0.
 Not measured: whether UCODE_ADDR still reads FFFFFFFFh after the
 power-up (the test does not read it).
+
+## Phase 4, first half: the whole graphics set loads; the CP stalls
+
+Michael, 2026-12-06: placement of the loading code left open
+("whichever"); go on to the graphics engines.
+
+**The load** (`V9XRNPS gfx`, mode 5). Images from linux-firmware,
+fetched 2026-12-06 (WHENCE lists all under the same LICENSE.amdgpu):
+green_sardine_ce.bin 36,608 bytes (SHA-256 3bba10cf...70fd),
+_pfp.bin 85,760 (94e1474b...dcdc), _me.bin 69,376 (671af908...fb9c),
+_mec.bin 268,224 (0e4c6712...a6), _rlc.bin 39,928 (66f4397c...319d);
+all IP 9.3. The CP images are gfx header v1.0; the RLC image is v2.1
+with restore lists CNTL (250h bytes at 68D0h), GPM (A00h at 6B20h), SRM
+(26D8h at 7520h), ending exactly at the file's end. Payloads cut as
+`amdgpu_ucode_init_single_fw` does for PSP loading; order as
+`psp_load_non_psp_fw` walks AMDGPU_UCODE_ID; GC 9.3 has no MEC2
+(`gfx_v9_0_load_mec2_fw_bin_support`).
+
+| Boot | Result |
+| --- | --- |
+| 63, warm restart after boot 62's TMR, no DESTROY_TMR ([INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNPS-b63-gfx.INI)) | SETUP_TMR status 0: a warm restart does not need DESTROY_TMR. All ten LOAD_IP_FW (SDMA0, CE, PFP, ME, MEC 41340h, MEC jump table 380h, the three restore lists, RLC_G) status 0 |
+| 64, warm restart ([INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNPS-b64-gfx.INI)) | the same |
+
+Read-only GC registers around the load: the PSP starts the RLC itself
+after RLC_G (RLC_CNTL 0 to 1, RLC_GPM_GENERAL_6 0 to 59h, RLC_SRM_CNTL
+2 to 3); CP_ME_CNTL stays 15000000h (CE, PFP, ME halted), CP_MEC_CNTL
+50000000h; CP_PFP_UCODE_ADDR and RLC_GPM_UCODE_ADDR read FFFFFFFFh.
+GFXHUB is set up as MMHUB was found: FB F400h-F41Fh, FB_OFFSET 7F0h,
+system aperture 3D0000h-3D0800h, MX_L1_TLB_CNTL 2501h, VM_L2_CNTL
+80602h (L2 cache off), context 0 off: the same values under which SDMA0
+read and wrote the carve-out through MMHUB.
+
+**The CP** (`V9XRNSM nogfxoff`, answered OK, then `V9XRNPS cp`, mode
+6): `gfx_v9_0_cp_gfx_resume`'s registers (4 KiB ring at carve-out 76
+MiB, RB0_CNTL 709h, read-pointer writeback and write-pointer poll
+slots, no doorbell), CP_MAX_CONTEXT 7, CP_DEVICE_ID 1, CE/PFP/ME
+unhalted (CP_ME_CNTL reads 0), WPTR 256 dwords.
+
+| Run | Ring | Result |
+| --- | --- | --- |
+| Boot 63 ([INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNPS-b63-cp-scratch-only.INI)) | SET_UCONFIG_REG SCRATCH_REG0 = DEADBEEFh, NOP pad | SCRATCH_REG0 still CAFEDEADh after 2,000,000 polls; CP_RB0_RPTR 98h; writeback slot 0; CP_STAT 84808200h (CP, CE, PFP, RCIU, ROQ_RING busy); GRBM_STATUS A0003028h, GRBM_STATUS2 50000008h (CPF, CPG busy) |
+| Boot 64 ([INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNPS-b64-cp.INI)) | `cp_gfx_start`'s packets first (preamble, CONTEXT_CONTROL, SET_BASE CE partition, VGT_INDEX_TYPE), then the scratch write | identical, to the register |
+
+CE/PFP/ME were halted again after each run; the machine kept answering.
+Since the stop is identical whatever the ring holds, and RPTR 98h looks
+like a prefetch amount rather than a parse position, the CP is waiting
+on something before it executes its first packet, not on a packet.
+RCIU busy and a never-written read-pointer slot point at a register or
+memory access the microcode makes on start. Not yet done, all in
+Linux's `gfx_v9_0_hw_init` before the ring test: the GC 9.3 golden
+settings (`golden_settings_gc_9_1_rn` and the common lists),
+`gfx_v9_0_constants_init` (GRBM_CNTL, SH_MEM_CONFIG/BASES per VMID, the
+compute VMIDs), the RLC stop/reset/start Linux does even after a PSP
+load, the clear-state buffer (RLC_CSIB_ADDR/LENGTH) and CLEAR_STATE,
+and `gfx_v9_0_kiq_resume` (the KIQ, which Linux starts before the gfx
+ring). Next session: those, one at a time.
