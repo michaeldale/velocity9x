@@ -683,6 +683,41 @@ static int v9x_has_word(const char *text, const char *word)
     return 0;
 }
 
+/*
+ * ucode: does SDMA0's microcode address port take a write, or has the PSP
+ * blocked direct loading (docs\decisions\2026-12-06-cezanne-register-
+ * probe.md: every UCODE_ADDR reads FFFFFFFFh)? Read it, write 0, 10h,
+ * then 0 again, each read back. SDMA0 is halted; nothing goes through the
+ * DATA port, so no microcode is touched. Does not return.
+ */
+#define V9X_SDMA0_UCODE_ADDR             0x04980ul
+#define V9X_UCODE_TEST_VALUE             0x00000010ul
+
+static void v9x_run_ucode_test(void)
+{
+    DWORD config;
+    int ok;
+
+    v9x_text("Report", "Mode", "ucode");
+    config = v9x_find_cezanne();
+    if (config == 0ul) {
+        v9x_text("Report", "Result", "NO-CEZANNE");
+        v9x_finish(1u);
+    }
+    v9x_key("Report", "Config", config);
+    v9x_request.config = config;
+
+    v9x_begin();
+    v9x_read(V9X_SDMA0_UCODE_ADDR, "SDMA0_UCODE_ADDR");
+    v9x_rmw(V9X_SDMA0_UCODE_ADDR, 0ul, 0ul, "SDMA0_UCODE_ADDR=0");
+    v9x_rmw(V9X_SDMA0_UCODE_ADDR, 0ul, V9X_UCODE_TEST_VALUE,
+            "SDMA0_UCODE_ADDR=10h");
+    v9x_rmw(V9X_SDMA0_UCODE_ADDR, 0ul, 0ul, "SDMA0_UCODE_ADDR=0 again");
+    ok = v9x_run("ucode");
+    v9x_text("Report", "Result", ok ? "COMPLETE" : "WRITE-BATCH-FAILED");
+    v9x_finish(ok ? 0u : 4u);
+}
+
 void __stdcall V9xRenoirAudioEnableEntry(void)
 {
     const char *mode;
@@ -701,9 +736,12 @@ void __stdcall V9xRenoirAudioEnableEntry(void)
     mode = v9x_args(&rest);
     on = v9x_word_is(mode, "on");
     off = v9x_word_is(mode, "off");
+    if (v9x_word_is(mode, "ucode")) {
+        v9x_run_ucode_test();
+    }
     if (!on && !off && !v9x_word_is(mode, "state")) {
         v9x_text("Report", "Result",
-                 "USAGE: V9XRNAE state | on [0-5] [nosplit] [nospeaker] [dto600] [chmap] [eld] [mempwr] | off [0-5]");
+                 "USAGE: V9XRNAE state | on [0-5] [nosplit] [nospeaker] [dto600] [chmap] [eld] [mempwr] | off [0-5] | ucode");
         v9x_finish(3u);
     }
     v9x_text("Report", "Mode", on ? "on" : (off ? "off" : "state"));

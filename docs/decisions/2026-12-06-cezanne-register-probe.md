@@ -47,3 +47,25 @@ follows from its answer.
 
 Not read: BAR sizes, GC golden registers, the SMU's GFXOFF state (GFX was
 on here), clocks.
+
+## The write test: the port does not take a write (boot 59)
+
+`V9XRNAE ucode` (new mode; RNAE.VXD's whitelist gained SDMA0_UCODE_ADDR,
+BAR5 4980h, and nothing beside it): read, write 0, write 10h, write 0,
+each read back, SDMA0 halted
+([V9XRNAE-b58-ucode.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNAE-b58-ucode.INI);
+the name says b58, the machine had restarted to boot 59 at about 03:24
+UTC, five minutes before the test, not because of it). Every read before
+and after every write: FFFFFFFFh. No hang, no restart, the agent kept
+answering.
+
+So SDMA0's direct microcode port neither reads nor holds a value from
+Windows 98 on this machine, while SDMA0's other registers read real
+values. With the PSP apparently running, that matches Linux's choice of
+PSP loading on Renoir: direct loading, Carrizo's way, is not available
+here. The plan's Phase 3 as written cannot proceed; decision 2 (write the
+PSP path, or keep the chip at tier 0 plus display hooks) is now the next
+step, and it is Michael's.
+
+Not tried: the other engines' ports (CP, RLC), which read FFFFFFFFh the
+same way; a write after an SMU or PSP message.
