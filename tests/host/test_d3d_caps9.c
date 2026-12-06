@@ -50,12 +50,15 @@ static void value_tests(void)
     memset(&tail, 0xee, sizeof(tail));
     v9x_d3d_caps9_tail(&tail, 2ul);
 
-    /* Step 1: one adapter in its group, one target, nothing else. */
+    /* Step 1: one adapter in its group, one target, stream offsets, and
+     * nothing else. Without D3DDEVCAPS2_STREAMOFFSET (d3d9caps.h 37) the
+     * DirectX 9.0c debug runtime disables the driver: "DX9 Driver did not
+     * set D3DDEVCAPS2_STREAMOFFSET!" (the 4570, boot 347). */
     CHECK(tail.MasterAdapterOrdinal == 2ul);
     CHECK(tail.AdapterOrdinalInGroup == 0ul);
     CHECK(tail.NumberOfAdaptersInGroup == 1ul);
     CHECK(tail.NumSimultaneousRTs == 1ul);
-    CHECK(tail.DevCaps2 == 0ul);
+    CHECK(tail.DevCaps2 == 0x1ul);
     CHECK(tail.MaxNpatchTessellationLevel == 0.0f);
     CHECK(tail.Reserved5 == 0ul);
     CHECK(tail.DeclTypes == 0ul);
@@ -67,6 +70,16 @@ static void value_tests(void)
         }
     }
     CHECK(zero);
+
+    /* Caps2 gains D3DCAPS2_DYNAMICTEXTURES (d3d9caps.h 265) and keeps
+     * the rest: without it the debug runtime disables the HAL, "DX9
+     * Device must support dynamic textures" (the 4570, boot 348). */
+    CHECK(v9x_d3d_caps9_caps2(0x00080000ul) == 0x20080000ul);
+    CHECK(v9x_d3d_caps9_caps2(0ul) == 0x20000000ul);
+
+    /* RasterCaps gains D3DPRASTERCAPS_SCISSORTEST (d3d9caps.h 139): "DX9
+     * Device has to support Scissor test" (the 4570, boot 349). */
+    CHECK(v9x_d3d_caps9_raster(0x00000011ul) == 0x01000011ul);
 }
 
 unsigned int v9x_run_d3d_caps9_tests(void)

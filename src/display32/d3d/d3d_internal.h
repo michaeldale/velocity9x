@@ -91,6 +91,10 @@
  */
 #define V9X_D3D_BATCH_MAX 512u
 
+/* Vertex declarations a DDI 9 context keeps: the runtime makes one per
+ * FVF in use, so a handful; a full table refuses the next. */
+#define V9X_D3D_DDI9_DECLS 16u
+
 typedef struct v9x_d3d_context {
     DWORD active;
     DWORD pid;
@@ -339,6 +343,17 @@ typedef struct v9x_d3d_context {
     DWORD ddi9_stream_offset;
     DWORD ddi9_target;
     DWORD ddi9_depth;
+    /* DDI 9's scissor test: D3DRS_SCISSORTESTENABLE, and SETSCISSORRECT's
+     * rectangle (left, top, right, bottom in pixels, right and bottom
+     * exclusive), which v9x_d3d_viewport_rect intersects with the
+     * viewport while it is on. */
+    DWORD ddi9_scissor_enable;
+    DWORD ddi9_scissor[4];
+    /* DDI 9's vertex declarations: each CREATEVERTEXSHADERDECL handle
+     * and the FVF it describes (v9x_dp2_decl_fvf; 0 for one that
+     * describes none), for SETVERTEXSHADERDECL. 0 handle: a free slot. */
+    DWORD ddi9_decl_handle[V9X_D3D_DDI9_DECLS];
+    DWORD ddi9_decl_fvf[V9X_D3D_DDI9_DECLS];
     /* D3DRENDERSTATE_TEXTUREFACTOR as set (D3DCOLOR; ContextCreate sets
      * Direct3D's opaque white): D3DTA_TFACTOR in a stage drawn through
      * v9x_d3d_ps_fixed. No fixed-function kernel reads it. */

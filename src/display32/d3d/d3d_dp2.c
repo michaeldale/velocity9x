@@ -175,6 +175,104 @@ static int v9x_dp2_dx8_length(v9x_u32 op, v9x_u32 count,
     return 1;
 }
 
+/* D3DDECLTYPE, D3DDECLUSAGE and D3DDECLMETHOD values (d3d9types.h
+ * 236-289) the FVF fields correspond to. */
+#define V9X_DECL_FLOAT1     0u
+#define V9X_DECL_FLOAT3     2u
+#define V9X_DECL_FLOAT4     3u
+#define V9X_DECL_D3DCOLOR   4u
+#define V9X_DECL_POSITION   0u
+#define V9X_DECL_NORMAL     3u
+#define V9X_DECL_PSIZE      4u
+#define V9X_DECL_TEXCOORD   5u
+#define V9X_DECL_POSITIONT  9u
+#define V9X_DECL_COLOR      10u
+#define V9X_DECL_END_STREAM 0xffu
+/* The FVF bits (d3d8types.h; the DP2 walker's V9X_DP2_FVF_* below). */
+#define V9X_DECL_FVF_XYZ    0x002ul
+#define V9X_DECL_FVF_XYZRHW 0x004ul
+#define V9X_DECL_FVF_NORMAL 0x010ul
+#define V9X_DECL_FVF_PSIZE  0x020ul
+#define V9X_DECL_FVF_DIFFUSE  0x040ul
+#define V9X_DECL_FVF_SPECULAR 0x080ul
+#define V9X_DECL_MAX_TEXCOORDS 8u
+
+int v9x_dp2_decl_fvf(const v9x_u8 *elements, v9x_u32 count, v9x_u32 *fvf)
+{
+    /* The fields in FVF order; each element must come later than the
+     * last, at the offset the FVF packs it to. */
+    static const v9x_u8 tex_format[4] = { 3u, 0u, 1u, 2u };  /* FLOAT1-4 */
+    v9x_u32 code = 0ul;
+    v9x_u32 at = 0ul;
+    v9x_u32 phase = 0ul;
+    v9x_u32 sets = 0ul;
+    v9x_u32 i;
+
+    for (i = 0ul; i < count; ++i) {
+        const v9x_u8 *e = elements + i * 8ul;
+        v9x_u32 stream = (v9x_u32)e[0] | ((v9x_u32)e[1] << 8);
+        v9x_u32 offset = (v9x_u32)e[2] | ((v9x_u32)e[3] << 8);
+        v9x_u32 type = e[4];
+        v9x_u32 usage = e[6];
+        v9x_u32 index = e[7];
+
+        if (stream == V9X_DECL_END_STREAM) {
+            break;
+        }
+        if (stream != 0ul || e[5] != 0u || offset != at) {
+            return 0;
+        }
+        if (phase == 0ul && usage == V9X_DECL_POSITIONT &&
+            type == V9X_DECL_FLOAT4 && index == 0ul) {
+            code |= V9X_DECL_FVF_XYZRHW;
+            at += 16ul;
+            phase = 1ul;
+        } else if (phase == 0ul && usage == V9X_DECL_POSITION &&
+                   type == V9X_DECL_FLOAT3 && index == 0ul) {
+            code |= V9X_DECL_FVF_XYZ;
+            at += 12ul;
+            phase = 1ul;
+        } else if (phase == 1ul && usage == V9X_DECL_NORMAL &&
+                   type == V9X_DECL_FLOAT3 && index == 0ul) {
+            code |= V9X_DECL_FVF_NORMAL;
+            at += 12ul;
+            phase = 2ul;
+        } else if (phase >= 1ul && phase <= 2ul &&
+                   usage == V9X_DECL_PSIZE && type == V9X_DECL_FLOAT1 &&
+                   index == 0ul) {
+            code |= V9X_DECL_FVF_PSIZE;
+            at += 4ul;
+            phase = 3ul;
+        } else if (phase >= 1ul && phase <= 3ul &&
+                   usage == V9X_DECL_COLOR && type == V9X_DECL_D3DCOLOR &&
+                   index == 0ul) {
+            code |= V9X_DECL_FVF_DIFFUSE;
+            at += 4ul;
+            phase = 4ul;
+        } else if (phase >= 1ul && phase <= 4ul &&
+                   usage == V9X_DECL_COLOR && type == V9X_DECL_D3DCOLOR &&
+                   index == 1ul) {
+            code |= V9X_DECL_FVF_SPECULAR;
+            at += 4ul;
+            phase = 5ul;
+        } else if (phase >= 1ul && usage == V9X_DECL_TEXCOORD &&
+                   index == sets && sets < V9X_DECL_MAX_TEXCOORDS &&
+                   type <= V9X_DECL_FLOAT4) {
+            code |= (v9x_u32)tex_format[type] << (16ul + 2ul * sets);
+            at += 4ul * (type + 1ul);
+            ++sets;
+            phase = 6ul;
+        } else {
+            return 0;
+        }
+    }
+    if (phase == 0ul) {
+        return 0;
+    }
+    *fvf = code | (sets << 8);
+    return 1;
+}
+
 /* Bytes of each DirectX 9 record's fixed entry (um\d3dhal.h 1460-1622;
  * docs\specifications\ddi9-on-win9x.md section 5): a declaration's or a
  * function's handle and count or size, the constants' register and

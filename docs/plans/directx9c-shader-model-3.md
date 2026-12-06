@@ -284,10 +284,14 @@ Each step names its gate. A step that touches code ends with
      claimed. Declined, it falls back to DDI 8, and V9XD9 and V9XD32
      pass. The tree ships with `V9X_D3D_DDI9_VERSION_CLAIMED 0`. Premise
      1 is half settled: the runtime asks, but what a DDI 9 driver must
-     also provide is unknown. **Next: find that requirement** with the
-     DirectX 9 debug runtime (it says why it refuses a HAL) or a period
-     9x DX9 driver's GetDriverInfo2 handler, then claim version 4 again.
-     Steps 2 and 3 are host-only and can go ahead meanwhile.
+     also provide is unknown.
+   - **Then (boots 347-353)**, found with the DirectX 9 debug runtime
+     (`../decisions/2026-12-06-ddi9-step1-requirements.md`). A DDI 9
+     driver must claim stream offsets, dynamic textures and the scissor
+     test, and return an empty `[dwCommandOffset, dwErrorOffset)` span
+     when it writes no response. With them, version 4 is claimed by
+     default: V9XD9 draws and scissors right at DDI 9, V9XD32 passes, and
+     premise 1 holds. 3DMark 2001 SE not run.
 
 2. **The shader core, on the host only.**
    - Parser for vs/ps 1.0-3.0 tokens, length-checked from 2.0 by bits

@@ -1278,6 +1278,8 @@ typedef char v9x_assert_d3dcaps9_size[
 
 /* D3DQUERYTYPE_EVENT, d3d9types.h 308. */
 #define V9X_D3DQUERYTYPE_EVENT          8ul
+/* D3DRS_SCISSORTESTENABLE, d3d9types.h 1019. */
+#define V9X_D3DRS_SCISSORTESTENABLE     174ul
 
 #define V9X_D3DDEVTYPE_HAL              1ul
 /* D3DPTEXTURECAPS_CUBEMAP and MIPCUBEMAP, d3d8caps.h. */

@@ -298,6 +298,21 @@ int v9x_dp2_negative_base(V9X_DP2_DRAW *draw, const v9x_u8 *stream,
                           v9x_u32 stream_bytes, v9x_s32 offset);
 
 /*
+ * The FVF code a DirectX 9 vertex declaration (CREATEVERTEXSHADERDECL's
+ * count D3DVERTEXELEMENT9s at elements, 8 bytes each: WORD stream, WORD
+ * offset, BYTE type, method, usage, usage index; d3d9types.h 294-301)
+ * describes, into *fvf; 0 when it describes none. With software vertex
+ * processing the runtime turns SetFVF into such a declaration and sets it
+ * in place of the FVF (the 4570, boot 350: POSITIONT FLOAT4 at 0, COLOR
+ * D3DCOLOR at 16 for XYZRHW | DIFFUSE). Taken: stream 0 only, the
+ * elements in FVF order at the offsets an FVF packs them to - POSITIONT
+ * FLOAT4 or POSITION FLOAT3, NORMAL FLOAT3, PSIZE FLOAT1, COLOR 0 and 1
+ * D3DCOLOR, TEXCOORD 0.. FLOAT1-4 - with the default method. An element
+ * with stream FFh ends the list.
+ */
+int v9x_dp2_decl_fvf(const v9x_u8 *elements, v9x_u32 count, v9x_u32 *fvf);
+
+/*
  * Flexible vertex formats (dwVertexType), turned into the D3DTLVERTEX the
  * engines draw.
  *

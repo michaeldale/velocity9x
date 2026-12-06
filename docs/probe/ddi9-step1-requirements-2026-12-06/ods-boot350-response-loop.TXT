@@ -1,0 +1,61 @@
+[V9xOds]Build=ods-capture-local
+Command=C:\V9XOL\V9XD9.EXE
+[70] Direct3D9: :====> ENTER: DLLMAIN(009915d0): Process Attach: fffa0f45, tid=fffa00dd
+[74] Direct3D9: :====> EXIT: DLLMAIN(009915d0): Process Attach: fffa0f45
+[75] Direct3D9: (INFO) :Direct3D9 Debug Runtime selected.
+[77] Direct3D9: :createDC(\\.\Display1)
+[150] Direct3D9: :DeleteDC 0xee2
+[151] D3D9 Helper: Enhanced D3DDebugging disabled; Application was not compiled with D3D_DEBUG_INFO
+[205] Direct3D9: :createDC(\\.\Display1)
+[225] Direct3D9: :DeleteDC 0xee2
+[226] Direct3D9: :createDC(\\.\Display1)
+[248] Direct3D9: (INFO) :======================= Hal SWVP device selected
+[252] Direct3D9: (INFO) :HalDevice Driver Style 8
+[286] Direct3D9: (INFO) :Detected Win98
+[291] Direct3D9: (INFO) :Using P4 PSGP
+[334] Direct3D9: (ERROR) :************************************************************
+[350] Direct3D9: (ERROR) :ASSERTION FAILED! File d:\builds\nt32_chk\multimedia\directx\dxg\d3d9\fe\ddidx8.cpp Line 2046: pCmd->dwTotalSize >= sizeof( D3DHAL_DP2RESPONSE )
+[351] Direct3D9: (ERROR) :************************************************************
+[351] Direct3D9: (ERROR) :************************************************************
+[352] Direct3D9: (ERROR) :ASSERTION FAILED! File d:\builds\nt32_chk\multimedia\directx\dxg\d3d9\fe\ddidx8.cpp Line 2046: pCmd->dwTotalSize >= sizeof( D3DHAL_DP2RESPONSE )
+[353] Direct3D9: (ERROR) :************************************************************
+[353] Direct3D9: (ERROR) :************************************************************
+[354] Direct3D9: (ERROR) :ASSERTION FAILED! File d:\builds\nt32_chk\multimedia\directx\dxg\d3d9\fe\ddidx8.cpp Line 2046: pCmd->dwTotalSize >= sizeof( D3DHAL_DP2RESPONSE )
+[355] Direct3D9: (ERROR) :************************************************************
+[356] Direct3D9: (ERROR) :************************************************************
+[356] Direct3D9: (ERROR) :ASSERTION FAILED! File d:\builds\nt32_chk\multimedia\directx\dxg\d3d9\fe\ddidx8.cpp Line 2046: pCmd->dwTotalSize >= sizeof( D3DHAL_DP2RESPONSE )
+[357] Direct3D9: (ERROR) :************************************************************
+[358] Direct3D9: (ERROR) :************************************************************
+[359] Direct3D9: (ERROR) :ASSERTION FAILED! File d:\builds\nt32_chk\multimedia\directx\dxg\d3d9\fe\ddidx8.cpp Line 2046: pCmd->dwTotalSize >= sizeof( D3DHAL_DP2RESPONSE )
+[360] Direct3D9: (ERROR) :************************************************************
+[360] Direct3D9: (ERROR) :************************************************************
+[361] Direct3D9: (ERROR) :ASSERTION FAILED! File d:\builds\nt32_chk\multimedia\directx\dxg\d3d9\fe\ddidx8.cpp Line 2046: pCmd->dwTotalSize >= sizeof( D3DHAL_DP2RESPONSE )
+[362] Direct3D9: (ERROR) :************************************************************
+[363] Direct3D9: (ERROR) :************************************************************
+[363] Direct3D9: (ERROR) :ASSERTION FAILED! File d:\builds\nt32_chk\multimedia\directx\dxg\d3d9\fe\ddidx8.cpp Line 2046: pCmd->dwTotalSize >= sizeof( D3DHAL_DP2RESPONSE )
+[364] Direct3D9: (ERROR) :************************************************************
+[365] Direct3D9: (ERROR) :************************************************************
+[365] Direct3D9: (ERROR) :ASSERTION FAILED! File d:\builds\nt32_chk\multimedia\directx\dxg\d3d9\fe\ddidx8.cpp Line 2046: pCmd->dwTotalSize >= sizeof( D3DHAL_DP2RESPONSE )
+[366] Direct3D9: (ERROR) :************************************************************
+[367] Direct3D9: (ERROR) :************************************************************
+[368] Direct3D9: (ERROR) :ASSERTION FAILED! File d:\builds\nt32_chk\multimedia\directx\dxg\d3d9\fe\ddidx8.cpp Line 2046: pCmd->dwTotalSize >= sizeof( D3DHAL_DP2RESPONSE )
+[368] Direct3D9: (ERROR) :************************************************************
+[369] Direct3D9: (ERROR) :************************************************************
+[370] Direct3D9: (ERROR) :ASSERTION FAILED! File d:\builds\nt32_chk\multimedia\directx\dxg\d3d9\fe\ddidx8.cpp Line 2046: pCmd->dwTotalSize >= sizeof( D3DHAL_DP2RESPONSE )
+[371] Direct3D9: (ERROR) :************************************************************
+[371] Direct3D9: (ERROR) :************************************************************
+[372] Direct3D9: (ERROR) :ASSERTION FAILED! File d:\builds\nt32_chk\multimedia\directx\dxg\d3d9\fe\ddidx8.cpp Line 2046: pCmd->dwTotalSize >= sizeof( D3DHAL_DP2RESPONSE )
+[373] Direct3D9: (ERROR) :************************************************************
+[374] Direct3D9: (ERROR) :************************************************************
+[374] Direct3D9: (ERROR) :ASSERTION FAILED! File d:\builds\nt32_chk\multimedia\directx\dxg\d3d9\fe\ddidx8.cpp Line 2046: pCmd->dwTotalSize >= sizeof( D3DHAL_DP2RESPONSE )
+[375] Direct3D9: (ERROR) :************************************************************
+[376] Direct3D9: (ERROR) :************************************************************
+[377] Direct3D9: (ERROR) :ASSERTION FAILED! File d:\builds\nt32_chk\multimedia\directx\dxg\d3d9\fe\ddidx8.cpp Line 2046: pCmd->dwTotalSize >= sizeof( D3DHAL_DP2RESPONSE )
+[377] Direct3D9: (ERROR) :************************************************************
+[378] Direct3D9: (ERROR) :************************************************************
+[379] Direct3D9: (ERROR) :ASSERTION FAILED! File d:\builds\nt32_chk\multimedia\directx\dxg\d3d9\fe\ddidx8.cpp Line 2046: pCmd->dwTotalSize >= sizeof( D3DHAL_DP2RESPONSE )
+[380] Direct3D9: (ERROR) :************************************************************
+[380] Direct3D9: (ERROR) :************************************************************
+[381] Direct3D9: (ERROR) :ASSERTION FAILED! File d:\builds\nt32_chk\multimedia\directx\dxg\d3d9\fe\ddidx8.cpp Line 2046: pCmd->dwTotalSize >= sizeof( D3DHAL_DP2RESPONSE )
+[382] Direct3D9: (ERROR) :************************************************************
+[cut: 299791 lines in all, 99925 of them the ASSERTION FAILED line above; the program was killed after 300 s]

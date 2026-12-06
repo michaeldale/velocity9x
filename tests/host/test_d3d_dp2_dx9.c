@@ -268,9 +268,76 @@ static void handed_back_tests(void)
     CHECK(result.status == V9X_DP2_UNPARSED && dx9_calls == 0ul);
 }
 
+/* One D3DVERTEXELEMENT9, little-endian, at e. */
+static void element(v9x_u8 *e, v9x_u32 stream, v9x_u32 offset,
+                    v9x_u32 type, v9x_u32 usage, v9x_u32 index)
+{
+    e[0] = (v9x_u8)stream;
+    e[1] = (v9x_u8)(stream >> 8);
+    e[2] = (v9x_u8)offset;
+    e[3] = (v9x_u8)(offset >> 8);
+    e[4] = (v9x_u8)type;
+    e[5] = 0u;                  /* D3DDECLMETHOD_DEFAULT */
+    e[6] = (v9x_u8)usage;
+    e[7] = (v9x_u8)index;
+}
+
+/* d3d9types.h: types FLOAT1 0, FLOAT2 1, FLOAT3 2, FLOAT4 3, D3DCOLOR 4,
+ * UBYTE4 5, UNUSED 17; usages POSITION 0, NORMAL 3, PSIZE 4, TEXCOORD 5,
+ * POSITIONT 9, COLOR 10. */
+static void decl_tests(void)
+{
+    v9x_u8 e[8 * 8];
+    v9x_u32 fvf;
+
+    /* What the runtime made of V9XD9's SetFVF(XYZRHW | DIFFUSE). */
+    element(e, 0, 0, 3, 9, 0);
+    element(e + 8, 0, 16, 4, 10, 0);
+    fvf = 0xdeadul;
+    CHECK(v9x_dp2_decl_fvf(e, 2ul, &fvf) && fvf == 0x044ul);
+
+    /* XYZ, NORMAL, DIFFUSE, SPECULAR, TEX0 FLOAT2, TEX1 FLOAT3:
+     * 0x002 | 0x010 | 0x040 | 0x080 | 2 sets (0x200) | set 1 as
+     * TEXCOORDSIZE3 (1 << 18), with an end marker after. */
+    element(e, 0, 0, 2, 0, 0);
+    element(e + 8, 0, 12, 2, 3, 0);
+    element(e + 16, 0, 24, 4, 10, 0);
+    element(e + 24, 0, 28, 4, 10, 1);
+    element(e + 32, 0, 32, 1, 5, 0);
+    element(e + 40, 0, 40, 2, 5, 1);
+    element(e + 48, 0xff, 0, 17, 0, 0);
+    CHECK(v9x_dp2_decl_fvf(e, 7ul, &fvf) &&
+          fvf == (0x002ul | 0x010ul | 0x040ul | 0x080ul | 0x200ul |
+                  (1ul << 18)));
+
+    /* A gap an FVF would not leave. */
+    element(e, 0, 0, 3, 9, 0);
+    element(e + 8, 0, 20, 4, 10, 0);
+    CHECK(!v9x_dp2_decl_fvf(e, 2ul, &fvf));
+    /* A second stream. */
+    element(e, 0, 0, 3, 9, 0);
+    element(e + 8, 1, 0, 4, 10, 0);
+    CHECK(!v9x_dp2_decl_fvf(e, 2ul, &fvf));
+    /* Specular alone is an FVF (XYZRHW | SPECULAR); specular then
+     * diffuse is out of FVF order. */
+    element(e, 0, 0, 3, 9, 0);
+    element(e + 8, 0, 16, 4, 10, 1);
+    CHECK(v9x_dp2_decl_fvf(e, 2ul, &fvf) && fvf == 0x084ul);
+    element(e + 16, 0, 20, 4, 10, 0);
+    CHECK(!v9x_dp2_decl_fvf(e, 3ul, &fvf));
+    /* A type no FVF field has (UBYTE4 colour). */
+    element(e, 0, 0, 3, 9, 0);
+    element(e + 8, 0, 16, 5, 10, 0);
+    CHECK(!v9x_dp2_decl_fvf(e, 2ul, &fvf));
+    /* No position. */
+    element(e, 0, 0, 4, 10, 0);
+    CHECK(!v9x_dp2_decl_fvf(e, 1ul, &fvf));
+}
+
 unsigned int v9x_run_d3d_dp2_dx9_tests(void)
 {
     failures = 0u;
+    decl_tests();
     fixed_tests();
     variable_tests();
     bound_tests();

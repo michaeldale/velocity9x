@@ -51,6 +51,7 @@
 #define DEV9_END_SCENE 42
 #define DEV9_CLEAR 43
 #define DEV9_SET_RENDER_STATE 57
+#define DEV9_SET_SCISSOR_RECT 75
 #define DEV9_DRAW_PRIMITIVE_UP 83
 #define DEV9_SET_FVF 89
 #define SURF9_GET_DESC 12
@@ -75,6 +76,9 @@
 #define D9_RS_CULLMODE 22ul
 #define D9_CULL_NONE 1ul
 #define D9_RS_LIGHTING 137ul
+#define D9_RS_SCISSORTESTENABLE 174ul
+#define D9_CAPS_RASTER 9ul
+#define D9_PRASTERCAPS_SCISSORTEST 0x01000000ul
 #define D9_FVF_XYZRHW 0x004ul
 #define D9_FVF_DIFFUSE 0x040ul
 #define D9_PT_TRIANGLELIST 4ul
@@ -162,6 +166,10 @@ typedef HRESULT (WINAPI *d9_fvf_fn)(D9_OBJECT *, DWORD);
 typedef HRESULT (WINAPI *d9_desc_fn)(D9_OBJECT *, D9_SURFACE_DESC *);
 typedef HRESULT (WINAPI *d9_lock_fn)(D9_OBJECT *, D9_LOCKED *,
                                      const RECT *, DWORD);
+typedef HRESULT (WINAPI *d9_scissor_fn)(D9_OBJECT *, const RECT *);
+
+/* The HAL's RasterCaps, as the runtime reported them (d9_caps). */
+static DWORD d9_raster_caps;
 
 static HANDLE d9_file = INVALID_HANDLE_VALUE;
 
@@ -247,6 +255,7 @@ static void d9_caps(D9_OBJECT *d3d)
                                                        D9_DEVTYPE_HAL,
                                                        caps);
     d9_hx("CapsHr", (DWORD)hr);
+    d9_raster_caps = caps[D9_CAPS_RASTER];
     d9_hx("PixelShaderVersion", caps[D9_CAPS_PIXEL_SHADER_VERSION]);
     d9_hx("VertexShaderVersion", caps[D9_CAPS_VERTEX_SHADER_VERSION]);
     d9_hx("NumSimultaneousRTs", caps[D9_CAPS_NUM_SIMULTANEOUS_RTS]);
@@ -307,6 +316,110 @@ static void d9_vertex(D9_VERTEX *v, float x, float y, DWORD colour)
     v->z = 0.5f;
     v->rhw = 1.0f;
     v->colour = colour;
+}
+
+/*
+ * The back buffer's pixels at (x[i], y[i]) for count points, as
+ * A8R8G8B8 into argb. 0 when the buffer cannot be read or its format is
+ * not one d9_pixel reads.
+ */
+static int d9_read(D9_OBJECT *device, const char *prefix, DWORD count,
+                   const UINT *x, const UINT *y, DWORD *argb)
+{
+    D9_OBJECT *surface = 0;
+    D9_SURFACE_DESC desc;
+    D9_LOCKED locked;
+    HRESULT hr;
+    char key[32];
+    DWORD i;
+    int known = 1;
+
+    hr = ((d9_back_buffer_fn)device->vtbl[DEV9_GET_BACK_BUFFER])(
+        device, 0u, 0u, D9_BACKBUFFER_TYPE_MONO, &surface);
+    wsprintfA(key, "%sBackBufferHr", prefix);
+    d9_hx(key, (DWORD)hr);
+    if (hr != 0 || surface == 0) {
+        return 0;
+    }
+    d9_zero(&desc, sizeof(desc));
+    ((d9_desc_fn)surface->vtbl[SURF9_GET_DESC])(surface, &desc);
+    wsprintfA(key, "%sBackBufferFormat", prefix);
+    d9_hx(key, desc.format);
+    d9_zero(&locked, sizeof(locked));
+    hr = ((d9_lock_fn)surface->vtbl[SURF9_LOCK_RECT])(surface, &locked, 0,
+                                                      D9_LOCK_READONLY);
+    wsprintfA(key, "%sLockHr", prefix);
+    d9_hx(key, (DWORD)hr);
+    if (hr != 0 || locked.bits == 0) {
+        d9_release(surface);
+        return 0;
+    }
+    for (i = 0ul; i < count; ++i) {
+        int k;
+
+        argb[i] = d9_pixel(&locked, desc.format, x[i], y[i], &k);
+        known = known && k;
+    }
+    ((d9_plain_fn)surface->vtbl[SURF9_UNLOCK_RECT])(surface);
+    d9_release(surface);
+    return known;
+}
+
+/*
+ * The scissor row: the back buffer cleared blue, the scissor set to
+ * (16, 16)-(48, 48) and turned on, a red quad over the whole target,
+ * the scissor off. Inside the rectangle red, outside blue. 1 when right,
+ * also when the HAL does not claim D3DPRASTERCAPS_SCISSORTEST (skipped).
+ */
+static int d9_scissor(D9_OBJECT *device)
+{
+    static const UINT x[3] = { 32u, 4u, 60u };
+    static const UINT y[3] = { 32u, 4u, 60u };
+    RECT rect;
+    D9_VERTEX v[6];
+    DWORD argb[3];
+    HRESULT hr;
+    int pass;
+
+    if ((d9_raster_caps & D9_PRASTERCAPS_SCISSORTEST) == 0ul) {
+        d9_line("Scissor", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+    d9_line("Stage", "scissor");
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    rect.left = 16;
+    rect.top = 16;
+    rect.right = 48;
+    rect.bottom = 48;
+    hr = ((d9_scissor_fn)device->vtbl[DEV9_SET_SCISSOR_RECT])(device, &rect);
+    d9_hx("ScissorRectHr", (DWORD)hr);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+        device, D9_RS_SCISSORTESTENABLE, 1ul);
+    d9_vertex(&v[0], 0.0f, 0.0f, D9_RED);
+    d9_vertex(&v[1], (float)D9_SIDE, 0.0f, D9_RED);
+    d9_vertex(&v[2], 0.0f, (float)D9_SIDE, D9_RED);
+    d9_vertex(&v[3], (float)D9_SIDE, 0.0f, D9_RED);
+    d9_vertex(&v[4], (float)D9_SIDE, (float)D9_SIDE, D9_RED);
+    d9_vertex(&v[5], 0.0f, (float)D9_SIDE, D9_RED);
+    hr = ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 2u, v, sizeof(D9_VERTEX));
+    d9_hx("ScissorDrawHr", (DWORD)hr);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+        device, D9_RS_SCISSORTESTENABLE, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    if (!d9_read(device, "Scissor", 3ul, x, y, argb)) {
+        d9_line("Scissor", "FORMAT");
+        return 0;
+    }
+    d9_hx("ScissorInside", argb[0]);
+    d9_hx("ScissorCornerTopLeft", argb[1]);
+    d9_hx("ScissorCornerBottomRight", argb[2]);
+    pass = d9_matches(argb[0], D9_RED) && d9_matches(argb[1], D9_BLUE) &&
+           d9_matches(argb[2], D9_BLUE);
+    d9_line("Scissor", pass ? "PASS" : "FAIL");
+    return pass;
 }
 
 /* The draw check: 1 when both pixels are right. */
@@ -460,6 +573,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     }
 
     pass = d9_draw(device);
+    pass = d9_scissor(device) && pass;
 
     d9_line("Stage", "present");
     hr = ((d9_present_fn)device->vtbl[DEV9_PRESENT])(device, 0, 0, 0, 0);

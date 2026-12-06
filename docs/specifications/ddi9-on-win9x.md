@@ -504,14 +504,14 @@ named.
 
 | # | Question | Settled by |
 |---|---|---|
-| 0 | What does the runtime require of a driver that answers `GETDDIVERSION` 4? It offers no HAL to step 1's answers | open; the DirectX 9 debug runtime or a period driver |
+| 0 | What does the runtime require of a driver that answers `GETDDIVERSION` 4? | **measured** (2026-12-06-ddi9-step1-requirements.md): `D3DDEVCAPS2_STREAMOFFSET`, `D3DCAPS2_DYNAMICTEXTURES`, `D3DPRASTERCAPS_SCISSORTEST`, and an empty response span (question 7) |
 | 1 | Does the 9x runtime send `GETDDIVERSION`, and before or after `GETD3DCAPS9`? Does it require 4? | **measured** (2026-12-06-ddi9-step1-handshake.md): after `GETD3DCAPS9`, with `dwDXVersion` 9; declined, the runtime falls back to DDI 8 |
 | 2 | Does a declined `GETEXTENDEDMODECOUNT` or `GETMULTISAMPLEQUALITYLEVELS` stop device creation? | step 1; answer 0 if it does |
 | 3 | Does the runtime trust the driver's adapter ordinals in `D3DCAPS9`? | step 1, T17's read-back |
 | 4 | Do BLT, SURFACEBLT, COLORFILL, GENERATEMIPSUBLEVELS arrive with their caps 0? | step 1, per-op counts |
 | 5 | Do scissor and depth bias need drawing before the RasterCaps bits, or does the runtime fall back? | step 1 claims neither; a title that needs them asks |
 | 6 | At DDI 9 with software vertex processing: 73/76 or 45/47; 80 or 49; is the stream offset ever non-zero? | step 1, per-op counts |
-| 7 | Where does the driver write `RESPONSEQUERY`, and how does the runtime poll an `EVENT`? | step 1; a period 9x DX9 driver's DP2 handler if the log does not show it |
+| 7 | Where does the driver write `RESPONSEQUERY`, and how does the runtime poll an `EVENT`? | **inferred** (boots 350-352): the runtime reads `[dwCommandOffset, dwErrorOffset)` back as `D3DHAL_DP2RESPONSE` records, so responses go over the command buffer and end at `dwErrorOffset`; a call with none returns an empty span. How an `EVENT` is polled is still open |
 | 8 | Is `D3DCAPS9` 304 bytes to this runtime? | **measured**: `dwExpectedSize` 130h (boot 342) |
 | 9 | Does `wStage` above 7 reach the driver for samplers 8-15? | step 4, V9XD9's `s15` row |
 | 10 | Which PS 3.0 minima does the runtime check before accepting `FFFF0300h`? | step 4 |

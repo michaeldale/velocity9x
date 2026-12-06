@@ -54,4 +54,13 @@ typedef struct v9x_d3d_caps9_tail {
  */
 void v9x_d3d_caps9_tail(V9X_D3D_CAPS9_TAIL *tail, v9x_u32 adapter_ordinal);
 
+/* D3DCAPS8's Caps2 as DDI 9 answers it: with dynamic textures, which the
+ * DirectX 9.0c runtime requires of a DDI 9 driver. */
+v9x_u32 v9x_d3d_caps9_caps2(v9x_u32 caps2);
+
+/* D3DCAPS8's RasterCaps as DDI 9 answers it: with the scissor test, which
+ * the DirectX 9.0c runtime requires of a DDI 9 driver, and which the core
+ * honours by cutting to the scissor rectangle (v9x_d3d_viewport_rect). */
+v9x_u32 v9x_d3d_caps9_raster(v9x_u32 raster);
+
 #endif
