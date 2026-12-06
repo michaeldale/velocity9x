@@ -22,15 +22,6 @@ static v9x_u32 v9x_d3d_ps9_word(const v9x_u8 *at)
            ((v9x_u32)at[2] << 16) | ((v9x_u32)at[3] << 24);
 }
 
-/* A D3DCOLOR (A8R8G8B8) as r g b a on [0, 1]. */
-static void v9x_d3d_ps9_color(v9x_u32 color, float *out)
-{
-    out[0] = (float)((color >> 16) & 0xfful) / 255.0f;
-    out[1] = (float)((color >> 8) & 0xfful) / 255.0f;
-    out[2] = (float)(color & 0xfful) / 255.0f;
-    out[3] = (float)((color >> 24) & 0xfful) / 255.0f;
-}
-
 void v9x_d3d_ps9_wide_vertex(const V9X_DP2_FVF *layout,
                              const v9x_u32 set[V9X_D3D_PS9_TEXCOORDS],
                              const v9x_u8 *source,
@@ -43,24 +34,25 @@ void v9x_d3d_ps9_wide_vertex(const V9X_DP2_FVF *layout,
     for (i = 0ul; i < 4ul; ++i) {
         out[i] = v9x_d3d_ps9_float(v9x_d3d_ps9_word(source + 4ul * i));
     }
-    if (layout->diffuse != V9X_DP2_FVF_ABSENT) {
-        v9x_d3d_ps9_color(v9x_d3d_ps9_word(source + layout->diffuse),
-                          out + V9X_D3D_PS9_WIDE_V0);
-    } else {
+    /* A colour as a D3DCOLOR's bytes or, from a declaration, its floats
+     * unclamped (v9x_dp2_fvf_color). */
+    if (!v9x_dp2_fvf_color(layout, 0ul, source, out + V9X_D3D_PS9_WIDE_V0)) {
         for (i = 0ul; i < 4ul; ++i) {
             out[V9X_D3D_PS9_WIDE_V0 + i] = 1.0f;
         }
     }
-    if (layout->specular != V9X_DP2_FVF_ABSENT) {
-        v9x_d3d_ps9_color(v9x_d3d_ps9_word(source + layout->specular),
-                          out + V9X_D3D_PS9_WIDE_V1);
-    } else {
+    if (!v9x_dp2_fvf_color(layout, 1ul, source, out + V9X_D3D_PS9_WIDE_V1)) {
         for (i = 0ul; i < 3ul; ++i) {
             out[V9X_D3D_PS9_WIDE_V1 + i] = 0.0f;
         }
         out[V9X_D3D_PS9_WIDE_V1 + 3ul] = 1.0f;
     }
-    out[V9X_D3D_PS9_WIDE_FOG] = out[V9X_D3D_PS9_WIDE_V1 + 3ul];
+    /* Fog: a declaration's own element, else the specular alpha, where
+     * an FVF vertex carries it. */
+    out[V9X_D3D_PS9_WIDE_FOG] =
+        layout->fog != V9X_DP2_FVF_ABSENT
+            ? v9x_d3d_ps9_float(v9x_d3d_ps9_word(source + layout->fog))
+            : out[V9X_D3D_PS9_WIDE_V1 + 3ul];
     for (i = V9X_D3D_PS9_WIDE_FOG + 1ul; i < V9X_D3D_PS9_WIDE_FLOATS; ++i) {
         out[i] = 0.0f;
     }

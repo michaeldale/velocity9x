@@ -131,6 +131,12 @@
  * texture registers are kept in the temporaries' slots 2-5. */
 #define V9X_VI_PS20_TEMPS11    2ul
 #define V9X_VI_PS20_TREG_SLOT  2ul
+/* ps_3_0's input registers v0-v9 (registers page); this slice takes
+ * those declared COLOR0-1 or TEXCOORD0-7, the parameters the vertex
+ * carries. D3DDECLUSAGE values (umd3d9types.h). */
+#define V9X_VI_PS20_INPUTS30   10ul
+#define V9X_VI_PS20_USAGE_TEXCOORD 5ul
+#define V9X_VI_PS20_USAGE_COLOR    10ul
 
 /* The float inline constants. */
 #define V9X_VI_PS20_ZERO       0x80ul
@@ -220,6 +226,9 @@ typedef struct v9x_vi_ps20_gen {
     v9x_u32 pads;
     v9x_u32 s_lum[V9X_VI_PS20_STAGES11];
     v9x_u32 projected;
+    /* ps_3_0: each input register's parameter (the scan's). */
+    v9x_u32 sm3;
+    v9x_u32 input_param[V9X_VI_PS20_INPUTS30];
 } V9X_VI_PS20_GEN;
 
 /* What a program reads and writes, found before anything is emitted. */
@@ -234,6 +243,10 @@ typedef struct v9x_vi_ps20_scan {
     v9x_u32 bump;           /* bit N: bem reads stage N's matrix       */
     v9x_u32 legacy;         /* a ps_1_1-1_3 program                    */
     v9x_u32 lum;            /* bit N: texbeml reads stage N's terms   */
+    /* ps_3_0: on, and each input v0-v9's parameter by its dcl's
+     * semantic (COLORk k, TEXCOORDk 2 + k), or NONE. */
+    v9x_u32 sm3;
+    v9x_u32 input_param[V9X_VI_PS20_INPUTS30];
 } V9X_VI_PS20_SCAN;
 
 typedef union v9x_vi_ps20_float {
@@ -449,6 +462,8 @@ static v9x_u32 v9x_vi_ps20_abs(v9x_u32 operand)
 
 /* ---- Registers ----------------------------------------------------- */
 
+static v9x_u32 v9x_vi_ps20_param_vgpr(v9x_u32 p);
+
 /* Raw component ch of reg, index + offset (a matrix form's row), as an
  * operand: a VGPR, or an SGPR for a constant. */
 static v9x_u32 v9x_vi_ps20_register(V9X_VI_PS20_GEN *gen,
@@ -465,6 +480,15 @@ static v9x_u32 v9x_vi_ps20_register(V9X_VI_PS20_GEN *gen,
         }
         break;
     case V9X_SM_FILE_INPUT:
+        /* 3.0: the VGPRs of the parameter its semantic names. */
+        if (gen->sm3 != 0ul) {
+            if (index < V9X_VI_PS20_INPUTS30 &&
+                gen->input_param[index] != V9X_VI_PS20_NONE) {
+                return V9X_VI_VGPR(
+                    v9x_vi_ps20_param_vgpr(gen->input_param[index]) + ch);
+            }
+            break;
+        }
         if (index < V9X_VI_PS20_COLORS) {
             return V9X_VI_VGPR(V9X_VI_PS20_R_COLOR + 4ul * index + ch);
         }
@@ -1614,6 +1638,17 @@ static int v9x_vi_ps20_read(V9X_VI_PS20_SCAN *scan, const V9X_SM_REG *reg,
         v9x_u32 index = (v9x_u32)reg->index + r;
         v9x_u32 param = v9x_vi_ps20_param(reg->file, index);
 
+        /* 3.0: v# by its dcl's semantic; there is no t#. */
+        if (scan->sm3 != 0ul && (reg->file == V9X_SM_FILE_INPUT ||
+                                 reg->file == V9X_SM_FILE_TEXTURE)) {
+            if (reg->file != V9X_SM_FILE_INPUT ||
+                index >= V9X_VI_PS20_INPUTS30 ||
+                scan->input_param[index] == V9X_VI_PS20_NONE) {
+                return 0;
+            }
+            scan->params |= 1ul << scan->input_param[index];
+            continue;
+        }
         /* 1.1-1.3: t# is a texture register, loaded by nothing. */
         if (scan->legacy != 0ul && reg->file == V9X_SM_FILE_TEXTURE) {
             if (index >= V9X_VI_PS20_STAGES11) {
@@ -2083,6 +2118,10 @@ static int v9x_vi_ps20_scan(const V9X_SM_PROGRAM *program,
     scan->bump = 0ul;
     scan->legacy = 0ul;
     scan->lum = 0ul;
+    scan->sm3 = 0ul;
+    for (i = 0ul; i < V9X_VI_PS20_INPUTS30; ++i) {
+        scan->input_param[i] = V9X_VI_PS20_NONE;
+    }
     if (program->pixel && program->major == 1ul && program->minor == 4ul) {
         scan->ps14 = 1ul;
         return v9x_vi_ps20_scan14(program, desc, gen, scan);
@@ -2092,7 +2131,14 @@ static int v9x_vi_ps20_scan(const V9X_SM_PROGRAM *program,
         scan->legacy = 1ul;
         return v9x_vi_ps20_scan11(program, desc, gen, scan);
     }
-    if (!program->pixel || program->major != 2ul || program->minor != 0ul) {
+    /* ps_3_0's first slice (the PS 3.0 step): straight-line programs in
+     * 2.0's instruction set and registers, their inputs by semantic.
+     * Flow control, vPos and vFace, the 3.0-only instructions, r12 and
+     * up, and c32 and up are refused here for now. */
+    if (program->pixel && program->major == 3ul && program->minor == 0ul) {
+        scan->sm3 = 1ul;
+    } else if (!program->pixel || program->major != 2ul ||
+               program->minor != 0ul) {
         return 0;
     }
     for (i = 0ul; i < program->count; ++i) {
@@ -2103,6 +2149,29 @@ static int v9x_vi_ps20_scan(const V9X_SM_PROGRAM *program,
             continue;
         }
         if (inst->op == V9X_SM_OP_DCL) {
+            /* 3.0: an input's semantic is its parameter: COLORk k,
+             * TEXCOORDk 2 + k. vPos and vFace (the misc file) are not
+             * taken yet. */
+            if (scan->sm3 != 0ul && dst->file == V9X_SM_FILE_INPUT) {
+                if (dst->index >= V9X_VI_PS20_INPUTS30) {
+                    return 0;
+                }
+                if (inst->imm[0] == V9X_VI_PS20_USAGE_COLOR &&
+                    inst->imm[1] < V9X_VI_PS20_COLORS) {
+                    scan->input_param[dst->index] =
+                        V9X_VI_PS20_PARAM_COLOR + inst->imm[1];
+                } else if (inst->imm[0] == V9X_VI_PS20_USAGE_TEXCOORD &&
+                           inst->imm[1] < V9X_VI_PS20_TEXCOORDS) {
+                    scan->input_param[dst->index] =
+                        V9X_VI_PS20_PARAM_TEXTURE + inst->imm[1];
+                } else {
+                    return 0;
+                }
+                continue;
+            }
+            if (scan->sm3 != 0ul && dst->file != V9X_SM_FILE_SAMPLER) {
+                return 0;
+            }
             if (dst->file != V9X_SM_FILE_SAMPLER) {
                 continue;
             }
@@ -2122,10 +2191,11 @@ static int v9x_vi_ps20_scan(const V9X_SM_PROGRAM *program,
             return 0;
         }
 
-        /* texkill reads the register its operand names. */
+        /* texkill reads the register its operand names (3.0: r# or v#). */
         if (inst->op == V9X_SM_OP_TEXKILL) {
             if ((dst->file != V9X_SM_FILE_TEMP &&
-                 dst->file != V9X_SM_FILE_TEXTURE) ||
+                 dst->file != V9X_SM_FILE_TEXTURE &&
+                 !(scan->sm3 != 0ul && dst->file == V9X_SM_FILE_INPUT)) ||
                 !v9x_vi_ps20_read(scan, dst, 0ul)) {
                 return 0;
             }
@@ -2447,6 +2517,7 @@ v9x_status v9x_vi_ps20_build(v9x_u32 *words, v9x_u32 capacity,
     }
     gen.legacy = 0ul;
     gen.pads = 0ul;
+    gen.sm3 = 0ul;
     gen.projected = desc->projected;
     gen.redirect = 0ul;
     gen.mod_next = 0ul;
@@ -2457,6 +2528,10 @@ v9x_status v9x_vi_ps20_build(v9x_u32 *words, v9x_u32 capacity,
         return V9X_STATUS_UNSUPPORTED;
     }
     gen.legacy = scan.legacy;
+    gen.sm3 = scan.sm3;
+    for (i = 0ul; i < V9X_VI_PS20_INPUTS30; ++i) {
+        gen.input_param[i] = scan.input_param[i];
+    }
     gen.ps1x = scan.ps14 != 0ul || scan.legacy != 0ul ? 1ul : 0ul;
     looked_up = scan.samplers;
     gen.unbound = desc->unbound & looked_up;

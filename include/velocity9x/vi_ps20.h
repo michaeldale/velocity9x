@@ -16,6 +16,13 @@
  * with _dz/_dw; bem reads the table's BUMP block; texdepth writes oDepth;
  * phase zeroes the temporaries' alpha, the interpreter's choice.
  *
+ * ps_3_0 (the PS 3.0 step, first slice): straight-line programs in 2.0's
+ * instructions and registers (r0-r11, c0-c31, texld, oC0, oDepth), each
+ * input v0-v9 read from the parameter its dcl's semantic names (COLORk
+ * parameter k, TEXCOORDk 2 + k). Flow control, predication, vPos, vFace,
+ * the 3.0-only instructions, other semantics, r12 and up and c32 and up
+ * are refused, not mistranslated, until their slices.
+ *
  * ps_1_1 to ps_1_3 go through the same 1.x rules, with their own texture
  * registers t0-t3 (written by the texture instructions, then read and
  * written like temporaries), apart from the interpolated coordinates

@@ -1,0 +1,4 @@
+[160] Direct3D9: (ERROR) :Device supports PS3_0: MaxTextureRepeat should be at least 8192
+[165] Direct3D9: (ERROR) :Device supports PS3_0: MaxTextureRepeat should be at least 8192
+[166] Direct3D9: (ERROR) :Device supports PS3_0: MaxTextureHeight and MaxTextureWidth should be at least 4096
+[167] Direct3D9: (ERROR) :DDraw HAL does not support blt

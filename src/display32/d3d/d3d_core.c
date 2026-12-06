@@ -185,6 +185,33 @@ static V9X_D3D_PS9_STATE *v9x_d3d_ps9_state(const V9X_D3D_CONTEXT *context)
     return &v9x_d3d_ps9_states[index < V9X_D3D_CONTEXT_COUNT ? index : 0ul];
 }
 
+/*
+ * DDI 9 vertex declarations no FVF describes, as layouts
+ * (v9x_dp2_decl_layout): what software vertex processing sends for a
+ * vs_3_0, FLOAT4 colours and all (docs\decisions\2026-12-06-sm3-swvp-
+ * measurement.md). Beside the context, as the PS 2.0 state is: slot k
+ * belongs to the context's ddi9_decl_handle[k]. `current` is the slot
+ * SETVERTEXSHADERDECL chose, or NONE when the context draws by FVF.
+ */
+#define V9X_D3D_DDI9_LAYOUT_NONE 0xfffffffful
+
+typedef struct v9x_d3d_ddi9_layouts {
+    V9X_DP2_FVF layout[V9X_D3D_DDI9_DECLS];
+    DWORD valid;                        /* bit k: layout[k] holds one */
+    DWORD current;
+} V9X_D3D_DDI9_LAYOUTS;
+
+static V9X_D3D_DDI9_LAYOUTS v9x_d3d_ddi9_layouts[V9X_D3D_CONTEXT_COUNT];
+
+static V9X_D3D_DDI9_LAYOUTS *v9x_d3d_ddi9_layouts_of(
+    const V9X_D3D_CONTEXT *context)
+{
+    DWORD index = (DWORD)(context - v9x_d3d_contexts);
+
+    return &v9x_d3d_ddi9_layouts[index < V9X_D3D_CONTEXT_COUNT ? index
+                                                               : 0ul];
+}
+
 static V9X_D3D_TEXTURE v9x_d3d_textures[V9X_D3D_TEXTURE_COUNT];
 /* Where TextureCreate looks for a free slot first. */
 static DWORD v9x_d3d_texture_next;
@@ -2860,6 +2887,9 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
              * them; a slot another context left must not lend its own. */
             context->ddi8 = level == V9X_D3D_DDI8 ? 1ul : 0ul;
             context->ddi8_fvf = 0ul;
+            v9x_d3d_ddi9_layouts_of(context)->valid = 0ul;
+            v9x_d3d_ddi9_layouts_of(context)->current =
+                V9X_D3D_DDI9_LAYOUT_NONE;
             context->ddi8_stream = 0ul;
             context->ddi8_stream_stride = 0ul;
             context->ddi8_stream_user = 0ul;
@@ -7874,6 +7904,14 @@ static V9X_D3D_PS_BATCH v9x_d3d_ps_batch;
 static float v9x_d3d_ps_vertices[V9X_D3D_PS_TRIANGLES * 3u *
                                  V9X_R3D_SHADER_FLOATS];
 
+/* How many 2.0-table programs have their tokens logged, and how many of
+ * each: the version, then a ps_3_0's defs, which come before its dcls
+ * (40 words missed sm3_vs_outputs' dcls, 2026-12-06). */
+#define V9X_D3D_PS9_CODE_LOGS  12ul
+#define V9X_D3D_PS9_CODE_WORDS 96ul
+
+static DWORD v9x_d3d_ps9_code_logged = 0ul;
+
 /* CREATEPIXELSHADER entries (handle, code bytes, code): each parsed into
  * the table. A program this cannot run is logged and left out, and draws
  * under it are counted as dropped. */
@@ -7902,6 +7940,18 @@ static void v9x_d3d_ddi8_create_shaders(V9X_D3D_CONTEXT *context,
                                         entry[0],
                                         (const v9x_u32 *)(entry + 2),
                                         entry[1] / 4ul);
+            /* The first few programs' opening tokens (version, defs, dcls),
+             * for the PS 3.0 measurement: which input semantics a ps_3_0
+             * declares against what the vertex declarations carry. */
+            if (v9x_d3d_ps9_code_logged < V9X_D3D_PS9_CODE_LOGS) {
+                ++v9x_d3d_ps9_code_logged;
+                v9x_d3d_ps_log("ps9-create", entry[0], status, entry[1],
+                               entry[2]);
+                v9x_d3d_ps_log_words("ps9-code", entry + 2,
+                                     entry[1] / 4ul < V9X_D3D_PS9_CODE_WORDS
+                                         ? entry[1] / 4ul
+                                         : V9X_D3D_PS9_CODE_WORDS);
+            }
             if (status != V9X_SM_OK) {
                 v9x_d3d_ps_log("ps9-refused", entry[0], status, entry[1],
                                entry[2]);
@@ -8632,9 +8682,15 @@ static void v9x_d3d_ps9_begin(const V9X_D3D_ENGINE_OPS *ops,
     batch->shader.serial = shader->serial;
     batch->shader.constants =
         (const float (*)[4])v9x_d3d_ps9_state(context)->constants;
+    /* t N reads the set stage N's TEXCOORDINDEX names, except under a
+     * ps_3_0, whose inputs are matched by semantic: TEXCOORDk is set k,
+     * whatever the stages say (the wide vertex's slot k, which the
+     * lowering maps a TEXCOORDk input to). */
     for (s = 0ul; s < V9X_D3D_PS9_TEXCOORDS; ++s) {
-        batch->sets[s] = v9x_d3d_ps9_state(context)->stage[s].texcoord &
-                         V9X_D3D_PS9_SET_MASK;
+        batch->sets[s] = shader->program.major == 3ul
+                             ? s
+                             : v9x_d3d_ps9_state(context)->stage[s].texcoord &
+                                   V9X_D3D_PS9_SET_MASK;
     }
     for (s = 0ul; s < V9X_R3D_SHADER9_SAMPLERS; ++s) {
         v9x_d3d_ps_texture(context, &v9x_d3d_ps9_state(context)->stage[s],
@@ -8731,8 +8787,13 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
         ops = v9x_d3d_engine();
         shader = v9x_d3d_ps_fixed_shader(ops, context);
     }
-    if (context->ddi8_fvf == 0ul ||
-        !v9x_dp2_fvf_layout(context->ddi8_fvf, &layout)) {
+    /* A declaration no FVF describes draws by its own layout. */
+    if (v9x_d3d_ddi9_layouts_of(context)->current !=
+        V9X_D3D_DDI9_LAYOUT_NONE) {
+        layout = v9x_d3d_ddi9_layouts_of(context)->layout[
+            v9x_d3d_ddi9_layouts_of(context)->current];
+    } else if (context->ddi8_fvf == 0ul ||
+               !v9x_dp2_fvf_layout(context->ddi8_fvf, &layout)) {
         ++d->dp2_refused_fvf;
         d->dp2_fvf_last = context->ddi8_fvf;
         v9x_d3d_ddi7_log("dx8-fvf", context->ddi8_fvf, op, 0ul, 0ul);
@@ -8961,6 +9022,8 @@ static int v9x_d3d_dp2_dx8(void *opaque, v9x_u32 op, v9x_u32 count,
             } else {
                 context->ddi8_fvf = words[i];
             }
+            v9x_d3d_ddi9_layouts_of(context)->current =
+                V9X_D3D_DDI9_LAYOUT_NONE;
         }
         return 1;
 
@@ -9078,6 +9141,36 @@ static int v9x_d3d_dp2_dx8(void *opaque, v9x_u32 op, v9x_u32 count,
 }
 
 /*
+ * The first DECL_LOGS vertex declarations to V9XD7.LOG, for the PS 3.0
+ * step's measurement of what software vertex processing hands a driver
+ * (premises 3 and 4 of docs\plans\directx9c-shader-model-3.md):
+ * "dx9-decl" handle, element count, the FVF the core made of it (0 for
+ * none), then a "dx9-decl-el" line an element, its two D3DVERTEXELEMENT9
+ * DWORDs as they lie (stream | offset << 16; type | method << 8 | usage
+ * << 16 | index << 24; um\d3d9types.h).
+ */
+#define V9X_D3D_DDI9_DECL_LOGS     24ul
+#define V9X_D3D_DDI9_DECL_ELEMENTS 18ul
+
+static DWORD v9x_d3d_ddi9_decls_logged = 0ul;
+
+static void v9x_d3d_ddi9_log_decl(const DWORD *entry, DWORD fvf)
+{
+    const DWORD *elements = entry + 2;
+    DWORD k;
+
+    if (v9x_d3d_ddi9_decls_logged >= V9X_D3D_DDI9_DECL_LOGS) {
+        return;
+    }
+    ++v9x_d3d_ddi9_decls_logged;
+    v9x_d3d_ddi7_log("dx9-decl", entry[0], entry[1], fvf, 0ul);
+    for (k = 0ul; k < entry[1] && k < V9X_D3D_DDI9_DECL_ELEMENTS; ++k) {
+        v9x_d3d_ddi7_log("dx9-decl-el", k, elements[2ul * k],
+                         elements[2ul * k + 1ul], 0ul);
+    }
+}
+
+/*
  * A DDI 9 context's DirectX 9 records (docs\specifications\
  * ddi9-on-win9x.md section 5), at step 1 of docs\plans\directx9c-shader-
  * model-3.md: the caps claim PS 1.1, VS 0, one target, no queries and no
@@ -9119,6 +9212,7 @@ static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
                                  0ul);
                 fvf = 0ul;
             }
+            v9x_d3d_ddi9_log_decl(entry, fvf);
             for (slot = 0ul; slot < V9X_D3D_DDI9_DECLS; ++slot) {
                 if (context->ddi9_decl_handle[slot] == entry[0] ||
                     context->ddi9_decl_handle[slot] == 0ul) {
@@ -9126,8 +9220,23 @@ static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
                 }
             }
             if (slot < V9X_D3D_DDI9_DECLS) {
+                V9X_D3D_DDI9_LAYOUTS *layouts =
+                    v9x_d3d_ddi9_layouts_of(context);
+
                 context->ddi9_decl_handle[slot] = entry[0];
                 context->ddi9_decl_fvf[slot] = fvf;
+                /* One no FVF describes is kept as a layout, if the core
+                 * can draw it (logged as dx9-decl-no-layout if not). */
+                layouts->valid &= ~(1ul << slot);
+                if (fvf == 0ul) {
+                    if (v9x_dp2_decl_layout(payload + at + 8ul, entry[1],
+                                            &layouts->layout[slot])) {
+                        layouts->valid |= 1ul << slot;
+                    } else {
+                        v9x_d3d_ddi7_log("dx9-decl-no-layout", entry[0],
+                                         entry[1], 0ul, 0ul);
+                    }
+                }
             } else {
                 v9x_d3d_ddi7_log("dx9-decl-full", entry[0], 0ul, 0ul, 0ul);
             }
@@ -9143,8 +9252,15 @@ static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
         for (i = 0ul; i < count; ++i) {
             for (slot = 0ul; slot < V9X_D3D_DDI9_DECLS; ++slot) {
                 if (context->ddi9_decl_handle[slot] == words[i]) {
+                    V9X_D3D_DDI9_LAYOUTS *layouts =
+                        v9x_d3d_ddi9_layouts_of(context);
+
                     context->ddi9_decl_handle[slot] = 0ul;
                     context->ddi9_decl_fvf[slot] = 0ul;
+                    layouts->valid &= ~(1ul << slot);
+                    if (layouts->current == slot) {
+                        layouts->current = V9X_D3D_DDI9_LAYOUT_NONE;
+                    }
                 }
             }
         }
@@ -9157,6 +9273,9 @@ static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
          * draws as the FVF it was made from; one that describes none
          * draws nothing, and is logged. */
         for (i = 0ul; i < count; ++i) {
+            V9X_D3D_DDI9_LAYOUTS *layouts = v9x_d3d_ddi9_layouts_of(context);
+
+            layouts->current = V9X_D3D_DDI9_LAYOUT_NONE;
             if ((words[i] & 1ul) != 0ul) {
                 DWORD slot;
                 DWORD fvf = 0ul;
@@ -9167,7 +9286,10 @@ static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
                         break;
                     }
                 }
-                if (fvf == 0ul) {
+                if (fvf == 0ul && slot < V9X_D3D_DDI9_DECLS &&
+                    (layouts->valid & (1ul << slot)) != 0ul) {
+                    layouts->current = slot;
+                } else if (fvf == 0ul) {
                     v9x_d3d_ddi7_log("dx9-decl-handle", words[i], 0ul, 0ul,
                                      0ul);
                 }

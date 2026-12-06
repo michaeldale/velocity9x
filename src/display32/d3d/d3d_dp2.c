@@ -187,6 +187,7 @@ static int v9x_dp2_dx8_length(v9x_u32 op, v9x_u32 count,
 #define V9X_DECL_TEXCOORD   5u
 #define V9X_DECL_POSITIONT  9u
 #define V9X_DECL_COLOR      10u
+#define V9X_DECL_FOG        11u
 #define V9X_DECL_END_STREAM 0xffu
 /* The FVF bits (d3d8types.h; the DP2 walker's V9X_DP2_FVF_* below). */
 #define V9X_DECL_FVF_XYZ    0x002ul
@@ -1036,6 +1037,9 @@ int v9x_dp2_fvf_layout(v9x_u32 fvf, V9X_DP2_FVF *layout)
     }
     layout->diffuse = V9X_DP2_FVF_ABSENT;
     layout->specular = V9X_DP2_FVF_ABSENT;
+    layout->diffuse_floats = 0ul;
+    layout->specular_floats = 0ul;
+    layout->fog = V9X_DP2_FVF_ABSENT;
     layout->tex0 = V9X_DP2_FVF_ABSENT;
     layout->tex0_floats = 0ul;
     layout->tex_sets = sets;
@@ -1060,6 +1064,186 @@ int v9x_dp2_fvf_layout(v9x_u32 fvf, V9X_DP2_FVF *layout)
     }
     layout->stride = at;
     return 1;
+}
+
+int v9x_dp2_decl_layout(const v9x_u8 *elements, v9x_u32 count,
+                        V9X_DP2_FVF *layout)
+{
+    v9x_u32 end = 0ul;
+    int positioned = 0;
+    v9x_u32 i;
+
+    layout->diffuse = V9X_DP2_FVF_ABSENT;
+    layout->specular = V9X_DP2_FVF_ABSENT;
+    layout->diffuse_floats = 0ul;
+    layout->specular_floats = 0ul;
+    layout->fog = V9X_DP2_FVF_ABSENT;
+    layout->tex_sets = 0ul;
+    for (i = 0ul; i < V9X_DECL_MAX_TEXCOORDS; ++i) {
+        layout->tex[i] = V9X_DP2_FVF_ABSENT;
+        layout->tex_floats[i] = 0ul;
+    }
+
+    for (i = 0ul; i < count; ++i) {
+        const v9x_u8 *e = elements + i * 8ul;
+        v9x_u32 stream = (v9x_u32)e[0] | ((v9x_u32)e[1] << 8);
+        v9x_u32 offset = (v9x_u32)e[2] | ((v9x_u32)e[3] << 8);
+        v9x_u32 type = e[4];
+        v9x_u32 usage = e[6];
+        v9x_u32 index = e[7];
+        v9x_u32 size;
+
+        if (stream == V9X_DECL_END_STREAM) {
+            break;
+        }
+        if (stream != 0ul || e[5] != 0u || (offset & 3ul) != 0ul) {
+            return 0;
+        }
+        if (type <= V9X_DECL_FLOAT4) {
+            size = 4ul * (type + 1ul);
+        } else if (type == V9X_DECL_D3DCOLOR) {
+            size = 4ul;
+        } else {
+            return 0;
+        }
+
+        /* x y z rhw first, where every reader of a layout takes them. */
+        if (!positioned) {
+            if (usage != V9X_DECL_POSITIONT || index != 0ul ||
+                type != V9X_DECL_FLOAT4 || offset != 0ul) {
+                return 0;
+            }
+            positioned = 1;
+        } else if (usage == V9X_DECL_COLOR && index < 2ul) {
+            v9x_u32 *at = index == 0ul ? &layout->diffuse : &layout->specular;
+            v9x_u32 *floats = index == 0ul ? &layout->diffuse_floats
+                                           : &layout->specular_floats;
+
+            if (*at != V9X_DP2_FVF_ABSENT) {
+                return 0;
+            }
+            *at = offset;
+            *floats = type == V9X_DECL_D3DCOLOR ? 0ul : type + 1ul;
+        } else if (usage == V9X_DECL_TEXCOORD &&
+                   index < V9X_DECL_MAX_TEXCOORDS &&
+                   type <= V9X_DECL_FLOAT4) {
+            if (layout->tex[index] != V9X_DP2_FVF_ABSENT) {
+                return 0;
+            }
+            layout->tex[index] = offset;
+            layout->tex_floats[index] = type + 1ul;
+            if (index + 1ul > layout->tex_sets) {
+                layout->tex_sets = index + 1ul;
+            }
+        } else if (usage == V9X_DECL_FOG && index == 0ul &&
+                   type == V9X_DECL_FLOAT1 &&
+                   layout->fog == V9X_DP2_FVF_ABSENT) {
+            layout->fog = offset;
+        } else if (usage == V9X_DECL_PSIZE && index == 0ul &&
+                   type == V9X_DECL_FLOAT1) {
+            /* Points are drawn one pixel (v9x_dp2_point_quad). */
+        } else {
+            return 0;
+        }
+        if (offset + size > end) {
+            end = offset + size;
+        }
+    }
+    if (!positioned) {
+        return 0;
+    }
+    layout->tex0 = layout->tex[0];
+    layout->tex0_floats = layout->tex_floats[0];
+    layout->stride = end;
+    return 1;
+}
+
+/* Floats through the bytes, so no aliasing cast. */
+static float v9x_dp2_float_at(const v9x_u8 *p)
+{
+    union {
+        float f;
+        v9x_u32 u;
+    } bits;
+
+    bits.u = (v9x_u32)p[0] | ((v9x_u32)p[1] << 8) |
+             ((v9x_u32)p[2] << 16) | ((v9x_u32)p[3] << 24);
+    return bits.f;
+}
+
+int v9x_dp2_fvf_color(const V9X_DP2_FVF *layout, v9x_u32 which,
+                      const v9x_u8 *source, float out[4])
+{
+    v9x_u32 offset = which != 0ul ? layout->specular : layout->diffuse;
+    v9x_u32 floats = which != 0ul ? layout->specular_floats
+                                  : layout->diffuse_floats;
+    v9x_u32 k;
+
+    if (offset == V9X_DP2_FVF_ABSENT) {
+        return 0;
+    }
+    if (floats == 0ul) {
+        const v9x_u8 *c = source + offset;     /* B G R A in memory */
+
+        out[0] = (float)c[2] / 255.0f;
+        out[1] = (float)c[1] / 255.0f;
+        out[2] = (float)c[0] / 255.0f;
+        out[3] = (float)c[3] / 255.0f;
+        return 1;
+    }
+    out[0] = 0.0f;
+    out[1] = 0.0f;
+    out[2] = 0.0f;
+    out[3] = 1.0f;
+    for (k = 0ul; k < floats && k < 4ul; ++k) {
+        out[k] = v9x_dp2_float_at(source + offset + 4ul * k);
+    }
+    return 1;
+}
+
+/*
+ * Float to long, rounding to nearest. The HAL links no runtime, so a cast
+ * would pull in Watcom's __CHP helper; this is d3d_fog.c's fistp. fistp
+ * rounds a tie to even, the host's cast up: 127.5 is 128 under both.
+ */
+#ifdef __WATCOMC__
+static long v9x_dp2_to_long(float value);
+#pragma aux v9x_dp2_to_long = \
+    "sub esp,4" \
+    "fistp dword ptr [esp]" \
+    "pop eax" \
+    parm [8087] value [eax] modify exact [eax];
+#else
+static long v9x_dp2_to_long(float value)
+{
+    return (long)(value + 0.5f);
+}
+#endif
+
+/* A float colour as a D3DCOLOR's byte: saturated, rounded; NaN as 0. */
+static v9x_u32 v9x_dp2_unorm8(float x)
+{
+    if (!(x > 0.0f)) {
+        return 0ul;
+    }
+    if (x >= 1.0f) {
+        return 255ul;
+    }
+    return (v9x_u32)v9x_dp2_to_long(x * 255.0f);
+}
+
+/* Colour `which` as the D3DCOLOR the fixed-function vertex carries, or
+ * absent when the vertex has none. */
+static v9x_u32 v9x_dp2_color_word(const V9X_DP2_FVF *layout, v9x_u32 which,
+                                  const v9x_u8 *source, v9x_u32 absent)
+{
+    float rgba[4];
+
+    if (!v9x_dp2_fvf_color(layout, which, source, rgba)) {
+        return absent;
+    }
+    return (v9x_dp2_unorm8(rgba[3]) << 24) | (v9x_dp2_unorm8(rgba[0]) << 16) |
+           (v9x_dp2_unorm8(rgba[1]) << 8) | v9x_dp2_unorm8(rgba[2]);
 }
 
 int v9x_dp2_fvf_is_tlvertex(const V9X_DP2_FVF *layout)
@@ -1116,9 +1300,14 @@ void v9x_dp2_fvf_convert_set(const V9X_DP2_FVF *layout, v9x_u32 set,
         to[1] = from[1];
         to[2] = from[2];
         to[3] = from[3];
-        to[4] = layout->diffuse != V9X_DP2_FVF_ABSENT
+        /* A declaration's float colour is packed; a D3DCOLOR copied. */
+        to[4] = layout->diffuse_floats != 0ul
+                    ? v9x_dp2_color_word(layout, 0ul, source, 0ul)
+                    : layout->diffuse != V9X_DP2_FVF_ABSENT
                     ? from[layout->diffuse / 4ul] : 0xfffffffful;
-        to[5] = layout->specular != V9X_DP2_FVF_ABSENT
+        to[5] = layout->specular_floats != 0ul
+                    ? v9x_dp2_color_word(layout, 1ul, source, 0ul)
+                    : layout->specular != V9X_DP2_FVF_ABSENT
                     ? from[layout->specular / 4ul] : 0xff000000ul;
         to[6] = tex != V9X_DP2_FVF_ABSENT ? from[tex / 4ul] : 0ul;
         to[7] = tex != V9X_DP2_FVF_ABSENT && floats >= 2ul
@@ -1128,12 +1317,10 @@ void v9x_dp2_fvf_convert_set(const V9X_DP2_FVF *layout, v9x_u32 set,
     for (i = 0ul; i < 16ul; ++i) {
         tlvertex[i] = source[i];
     }
-    v9x_dp2_put(tlvertex + 16, layout->diffuse != V9X_DP2_FVF_ABSENT
-                                   ? v9x_dp2_dword(source + layout->diffuse)
-                                   : 0xfffffffful);
-    v9x_dp2_put(tlvertex + 20, layout->specular != V9X_DP2_FVF_ABSENT
-                                   ? v9x_dp2_dword(source + layout->specular)
-                                   : 0xff000000ul);
+    v9x_dp2_put(tlvertex + 16,
+                v9x_dp2_color_word(layout, 0ul, source, 0xfffffffful));
+    v9x_dp2_put(tlvertex + 20,
+                v9x_dp2_color_word(layout, 1ul, source, 0xff000000ul));
     /* Float bits are copied, never converted: 0ul is +0.0f. */
     v9x_dp2_put(tlvertex + 24, tex != V9X_DP2_FVF_ABSENT
                                    ? v9x_dp2_dword(source + tex)

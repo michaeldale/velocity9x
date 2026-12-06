@@ -587,6 +587,54 @@ Each step names its gate. A step that touches code ends with
      and 4: what a `vs_3_0`/`ps_3_0` pair under software vertex processing
      sends the driver, and whether the
      chosen tests take an SM3 path with VS 0. The answer decides step 5.
+     - Measured (2026-12-06,
+       [`2026-12-06-sm3-swvp-measurement.md`](../decisions/2026-12-06-sm3-swvp-measurement.md)),
+       premise 3: the runtime runs vs_3_0 and sends a declaration.
+       POSITIONT FLOAT4 comes first, then each output as a FLOAT4 under
+       its semantic (TEXCOORD0-7, COLOR0-1 as FLOAT4), stream 0, 176
+       bytes. No FVF describes that, so the core drops it today. The
+       ps_3_0 arrives with its comments removed. So no hardware vertex
+       stage is needed for this path; the core needs a
+       declaration-driven vertex path that matches semantics.
+     - Claiming PS 3.0 needs Microsoft's whole PS 3.0 caps list. The
+       debug runtime named 4K textures, 8K repeat, 16x anisotropy and
+       MASKZ/COLORWRITEENABLE/BLENDOP/FOGINFVF one run at a time. The
+       list also has volume textures, two-sided stencil, depth bias,
+       the blend factor, border and mirror-once addressing, and point
+       size. Each needs drawing on the Oland before the claim; this is
+       work outside the shader core.
+     - Still open: premise 4 (no title run), and whether the
+       declaration follows output-register or semantic order.
+     - Done (2026-12-06): the declaration vertex path.
+       `v9x_dp2_decl_layout` lays out a declaration no FVF describes:
+       FLOAT colours, left-out sets, fog. Every layout reader takes
+       colours through `v9x_dp2_fvf_color`.
+       - On the card: the runtime refuses such a declaration for a
+         fixed-function draw, and a vs_2_0 takes the FVF route (V9XD9
+         `Vs20Outputs` exact).
+       - Under a measurement HAL claiming PS 3.0, the vs_3_0 draw now
+         reaches `draw_shader9`, refused there only for want of a
+         ps_3_0 lowering. Its pixels wait for that lowering.
+     - Slices of the ps_3_0 lowering (2026-12-06), each host first
+       (interpreter, vi_ps20 against it in gcn_sim), then the card under
+       a measurement claim until the caps can claim 3.0 for real:
+       - 5a: straight-line, inputs by semantic, 2.0's registers and
+         instructions.
+       - 5b: flow control and predication: if/else, loop/rep with aL,
+         break(c/p), call/label/ret, setp, integer and boolean constants
+         through DP2.
+       - 5c: vPos and vFace (SPI_PS_INPUT_ENA position and face inputs,
+         the D3D9 pixel-centre and winding conventions).
+       - 5d: texldl, texldd, dsx/dsy, v#[aL].
+       - 5e: c0-c223 (SGPR windows past GCN 1's SMRD reach), r0-r31.
+       - 5f: the PS 3.0 caps list (the measured minimums: 16x
+         anisotropy, volume textures, two-sided stencil, depth bias,
+         blend factor, border addressing, point size), then the claim.
+     - Progress (2026-12-06): 5a done.
+       [`2026-12-06-ps30-straight-line.md`](../decisions/2026-12-06-ps30-straight-line.md).
+       - On the card, under a measurement claim, V9XD9 `Sm3Outputs`
+         draws green: its ten inputs (TEXCOORD0-7, COLOR0-1, FLOAT4
+         colours via the declaration path) arrive by semantic.
 
 5. **Hardware vertex shaders, only if step 4 shows they are needed.**
    VS 2.0/3.0 on GCN's VS stage: declarations (71-73), multiple streams,
@@ -646,6 +694,7 @@ take the same IR; not in this plan.
 | 3DMark05 | SM2.0 minimum, SM2.x/3.0 paths (recalled) | not known; Windows 2000/XP listed (recalled) |
 | 3DMark06 | SM2.0 tests, SM3.0/HDR tests needing FP16 render targets, blending and filtering (recalled) | not known; XP listed (recalled) |
 | DirectX 9.0c SDK samples (HLSL, HDR, parallax occlusion) | single features, SM2 and SM3 | depends on the D3DX they link: static D3DX in older SDKs avoids the DLL question (recalled) |
+| [`tools/diag/sm3-effects`](../../tools/diag/sm3-effects/README.md), as V9XD9 rows | SM3 by hand: flow control, predication, subroutines, vPos/vFace, texldl/texldd, c0-c223, vs_3_0 outputs, v0[aL]; each self-checking | the Summer 2004 EffectEdit does not run on 98 (Unicode build, needs MFC42U.DLL; measured 2026-12-06); the effects pass in it on an RTX 4060 under Windows 11; on 98 their HLSL shaders run as fxc tokens in V9XD9 (`Sm3Outputs` first) |
 | Games | an SM2 title and an SM3 title that install on Windows 98 | none identified; finding one is part of step 4 |
 
 Scores are recorded, not compared (`no-3dmark-performance-chasing`).

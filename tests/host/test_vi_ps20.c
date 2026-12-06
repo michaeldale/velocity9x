@@ -59,6 +59,13 @@ static unsigned int failures;
 #define DCL_VOLUME 0xa0000000ul
 #define DCL(f, n) OP(31, 2), ((f) == S ? DCL_2D : DCL_REG), DST(f, n, 0xf)
 #define DCL_C(n)  OP(31, 2), DCL_CUBE, DST(S, n, 0xf)
+/* ps_3_0 inputs: v n declared with a D3DDECLUSAGE and its index. */
+#define DCL_IN(usage, index, n) \
+    OP(31, 2), (DCL_REG | (usage) | ((v9x_u32)(index) << 16)), \
+    DST(V, n, 0xf)
+#define U_TEXCOORD 5u
+#define U_COLOR    10u
+#define U_NORMAL   3u
 #define DEF(n, x, y, z, w) OP(81, 5), DST(C, n, 0xf), x, y, z, w
 /* Files. */
 #define R 0u
@@ -622,6 +629,28 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
                         attribute(q * LANES + lane, 2ul + a, c);
                 }
             }
+            /* 3.0 reads its inputs by register, each the parameter its
+             * dcl's semantic names: COLORk parameter k, TEXCOORDk 2 + k
+             * (the program's own mapping; the lowering must find it). */
+            if (program.major == 3ul) {
+                v9x_u32 i;
+
+                for (i = 0ul; i < program.count; ++i) {
+                    const V9X_SM_INST *d = &program.inst[i];
+                    v9x_u32 p;
+
+                    if (d->op != 31u || d->dst.file != V ||
+                        d->dst.index >= 10u) {
+                        continue;
+                    }
+                    p = d->imm[0] == U_COLOR ? d->imm[1]
+                                             : 2ul + d->imm[1];
+                    for (c = 0ul; c < 4ul; ++c) {
+                        quad.v[lane][d->dst.index][c] =
+                            attribute(q * LANES + lane, p, c);
+                    }
+                }
+            }
         }
         memset(&constants, 0, sizeof(constants));
         constants.c = (const float (*)[4])app_c;
@@ -1173,6 +1202,70 @@ static const v9x_u32 ps14_depth[] = {
     END
 };
 
+/* Pixel shader 3.0, straight-line (the PS 3.0 step's first slice): inputs
+ * v0-v9 declared by semantic (DCL_IN). */
+
+/* Inputs out of semantic order in the registers: v0 TEXCOORD3, v1 COLOR1,
+ * v2 TEXCOORD0, v5 COLOR0. */
+static const v9x_u32 ps30_inputs[] = {
+    PS(3, 0),
+    DCL_IN(U_TEXCOORD, 3, 0),
+    DCL_IN(U_COLOR, 1, 1),
+    DCL_IN(U_TEXCOORD, 0, 2),
+    DCL_IN(U_COLOR, 0, 5),
+    DEF(0, FHALF, FQ, F3Q, F1),
+    OP(MAD, 4), DST(R, 0, 0xf), SRC(V, 0, XYZW), SRC(C, 0, XYZW),
+        SRC(V, 1, XYZW),
+    OP(ADD, 3), DST(R, 0, 0x3), SRC(R, 0, XYZW), SRC(V, 2, XYZW),
+    OP(MUL, 3), DST(R, 1, 0xf), SRC(R, 0, XYZW), SRC(V, 5, WZYX),
+    OP(MOV, 2), DST(OC, 0, 0xf), SRC(R, 1, XYZW),
+    END
+};
+
+/* A lookup through an input that is not v0 (v3 TEXCOORD5), a cmp, and
+ * oDepth from an input. */
+static const v9x_u32 ps30_texture[] = {
+    PS(3, 0),
+    DCL_IN(U_TEXCOORD, 5, 3),
+    DCL_IN(U_TEXCOORD, 1, 0),
+    DCL(S, 2),
+    OP(TEX, 3), DST(R, 1, 0xf), SRC(V, 3, XYZW), SRC(S, 2, XYZW),
+    OP(CMP, 4), DST(R, 2, 0xf), SRC(V, 0, XYZW), SRC(R, 1, XYZW),
+        SRC(V, 3, YZWX),
+    OP(MOV, 2), DST(OD, 0, 0x1), SRC(V, 0, ZZZZ),
+    OP(MOV, 2), DST(OC, 0, 0xf), SRC(R, 2, XYZW),
+    END
+};
+
+/* Refused in this slice: an input semantic the vertex does not carry
+ * (NORMAL), r12, c32, and flow control (if, 40). */
+static const v9x_u32 ps30_normal[] = {
+    PS(3, 0),
+    DCL_IN(U_NORMAL, 0, 0),
+    OP(MOV, 2), DST(OC, 0, 0xf), SRC(V, 0, XYZW),
+    END
+};
+static const v9x_u32 ps30_r12[] = {
+    PS(3, 0),
+    DCL_IN(U_TEXCOORD, 0, 0),
+    OP(MOV, 2), DST(R, 12, 0xf), SRC(V, 0, XYZW),
+    OP(MOV, 2), DST(OC, 0, 0xf), SRC(R, 12, XYZW),
+    END
+};
+static const v9x_u32 ps30_c32[] = {
+    PS(3, 0),
+    OP(MOV, 2), DST(OC, 0, 0xf), SRC(C, 32, XYZW),
+    END
+};
+static const v9x_u32 ps30_if[] = {
+    PS(3, 0),
+    DCL_IN(U_TEXCOORD, 0, 0),
+    OP(40, 1), SRC(V, 0, XXXX),
+    OP(MOV, 2), DST(OC, 0, 0xf), SRC(V, 0, XYZW),
+    OP(43, 0),
+    END
+};
+
 /* Pixel shader 1.1-1.3 (step 4e): t N is the texture register stage N
  * writes, read and written by arithmetic like a temporary. */
 
@@ -1320,8 +1413,9 @@ static const v9x_u32 ps11_dp4[] = {
     END
 };
 
-/* Refused: not ps_2_0 (2.x adds flow control, 3.0 more), a second render
- * target, a volume sampler. */
+/* A ps_3_0 that is only a def into oC0: taken now (the PS 3.0 step).
+ * Refused below: 2.x (flow control), a second render target, a volume
+ * sampler. */
 static const v9x_u32 ps_version_3[] = {
     PS(3, 0),
     DEF(0, F1, F2, F3, F4),
@@ -1608,6 +1702,15 @@ unsigned int v9x_run_vi_ps20_tests(void)
     CHECK_PS("ps_1_1 texm3x3vspec", ps11_m3x3vspec, TOLERANCE, 0ul);
     CHECK(last_info.cube == 0x8ul);
     memset(&stages14, 0, sizeof(stages14));
+
+    /* 3.0, straight-line. */
+    CHECK_PS("ps_3_0 inputs by semantic", ps30_inputs, TOLERANCE, 0ul);
+    CHECK(last_info.params == ((1ul << 0) | (1ul << 1) | (1ul << 2) |
+                               (1ul << 5)));
+    CHECK_PS("ps_3_0 texld through v3, cmp, oDepth", ps30_texture, TOLERANCE,
+             0ul);
+    CHECK(last_info.depth != 0ul && last_info.samplers == 0x4ul);
+    CHECK_PS("ps_3_0 def to oC0", ps_version_3, TOLERANCE, 0ul);
     CHECK_PS("r11 t7 v1 c31 s15", ps_limits, TOLERANCE, 0ul);
     CHECK(last_info.samplers == 0x8000ul && last_info.windowed == 0ul);
 
@@ -1670,9 +1773,12 @@ unsigned int v9x_run_vi_ps20_tests(void)
           last_info.sgprs <= 96ul && last_info.samplers == 0xfffful);
     fog_on = 0ul;
 
-    REFUSED("ps_3_0", ps_version_3, V9X_STATUS_UNSUPPORTED);
     REFUSED("ps_2_x", ps_version_2x, V9X_STATUS_UNSUPPORTED);
     REFUSED("ps_1_0", ps_version_10, V9X_STATUS_UNSUPPORTED);
+    REFUSED("ps_3_0 NORMAL input", ps30_normal, V9X_STATUS_UNSUPPORTED);
+    REFUSED("ps_3_0 r12", ps30_r12, V9X_STATUS_UNSUPPORTED);
+    REFUSED("ps_3_0 c32", ps30_c32, V9X_STATUS_UNSUPPORTED);
+    REFUSED("ps_3_0 if", ps30_if, V9X_STATUS_UNSUPPORTED);
     REFUSED("ps_1_1 texm3x3tex on a 2D stage", ps11_m3x3tex,
             V9X_STATUS_UNSUPPORTED);
     REFUSED("ps_1_3 _x2 source", ps13_x2_source, V9X_STATUS_UNSUPPORTED);

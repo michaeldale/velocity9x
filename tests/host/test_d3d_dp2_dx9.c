@@ -334,10 +334,148 @@ static void decl_tests(void)
     CHECK(!v9x_dp2_decl_fvf(e, 1ul, &fvf));
 }
 
+static float as_float32(v9x_u32 bits)
+{
+    float value;
+
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+static v9x_u32 as_bits32(float value)
+{
+    v9x_u32 bits;
+
+    memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+/*
+ * Declarations no FVF describes, as a layout (the PS 3.0 step;
+ * docs\decisions\2026-12-06-sm3-swvp-measurement.md). FOG is usage 11.
+ */
+static void decl_layout_tests(void)
+{
+    v9x_u8 e[12 * 8];
+    V9X_DP2_FVF f;
+    v9x_u32 in[12];
+    v9x_u32 out[8];
+    float rgba[4];
+    v9x_u32 i;
+
+    /* The runtime's for sm3_vs_outputs.fx's vs_3_0 (measured): POSITIONT
+     * FLOAT4, TEXCOORD0-7 FLOAT4, COLOR0-1 FLOAT4, 176 bytes. */
+    element(e, 0, 0, 3, 9, 0);
+    for (i = 0ul; i < 8ul; ++i) {
+        element(e + 8ul * (i + 1ul), 0, 16 + 16 * (unsigned int)i, 3, 5,
+                (unsigned int)i);
+    }
+    element(e + 72, 0, 144, 3, 10, 0);
+    element(e + 80, 0, 160, 3, 10, 1);
+    CHECK(!v9x_dp2_decl_fvf(e, 11ul, &in[0]));
+    CHECK(v9x_dp2_decl_layout(e, 11ul, &f));
+    CHECK(f.stride == 176ul && f.diffuse == 144ul && f.diffuse_floats == 4ul &&
+          f.specular == 160ul && f.specular_floats == 4ul &&
+          f.fog == V9X_DP2_FVF_ABSENT && f.tex_sets == 8ul &&
+          f.tex0 == 16ul && f.tex0_floats == 4ul);
+    for (i = 0ul; i < 8ul; ++i) {
+        CHECK(f.tex[i] == 16ul + 16ul * i && f.tex_floats[i] == 4ul);
+    }
+
+    /* A set left out: TEXCOORD3 alone, after a FLOAT4 colour. Sets 0-2
+     * are absent, set 3 is at 32. With an end marker. */
+    element(e, 0, 0, 3, 9, 0);
+    element(e + 8, 0, 16, 3, 10, 0);
+    element(e + 16, 0, 32, 1, 5, 3);
+    element(e + 24, 0xff, 0, 17, 0, 0);
+    CHECK(v9x_dp2_decl_layout(e, 4ul, &f));
+    CHECK(f.stride == 40ul && f.diffuse == 16ul && f.diffuse_floats == 4ul &&
+          f.specular == V9X_DP2_FVF_ABSENT && f.tex_sets == 4ul &&
+          f.tex[0] == V9X_DP2_FVF_ABSENT && f.tex[2] == V9X_DP2_FVF_ABSENT &&
+          f.tex0 == V9X_DP2_FVF_ABSENT && f.tex[3] == 32ul &&
+          f.tex_floats[3] == 2ul);
+
+    /* A fog element (FOG FLOAT1), and a point size, which is read by
+     * nothing. A D3DCOLOR colour keeps its packed form. */
+    element(e, 0, 0, 3, 9, 0);
+    element(e + 8, 0, 16, 0, 4, 0);
+    element(e + 16, 0, 20, 4, 10, 1);
+    element(e + 24, 0, 24, 0, 11, 0);
+    CHECK(v9x_dp2_decl_layout(e, 4ul, &f));
+    CHECK(f.stride == 28ul && f.fog == 24ul && f.specular == 20ul &&
+          f.specular_floats == 0ul && f.diffuse == V9X_DP2_FVF_ABSENT &&
+          f.tex_sets == 0ul);
+
+    /* An FVF's layout has packed colours and no fog. */
+    CHECK(v9x_dp2_fvf_layout(0x1c4ul, &f) && f.diffuse_floats == 0ul &&
+          f.specular_floats == 0ul && f.fog == V9X_DP2_FVF_ABSENT);
+
+    /* Refused: what a transformed vertex should not carry, or the core
+     * cannot place. */
+    element(e, 0, 0, 3, 9, 0);
+    element(e + 8, 0, 16, 2, 3, 0);             /* NORMAL */
+    CHECK(!v9x_dp2_decl_layout(e, 2ul, &f));
+    element(e + 8, 1, 0, 3, 10, 0);             /* a second stream */
+    CHECK(!v9x_dp2_decl_layout(e, 2ul, &f));
+    element(e + 8, 0, 16, 6, 10, 0);            /* SHORT2 colour */
+    CHECK(!v9x_dp2_decl_layout(e, 2ul, &f));
+    element(e + 8, 0, 18, 1, 5, 0);             /* not on a DWORD */
+    CHECK(!v9x_dp2_decl_layout(e, 2ul, &f));
+    element(e + 8, 0, 16, 1, 5, 0);             /* TEXCOORD0 twice */
+    element(e + 16, 0, 24, 1, 5, 0);
+    CHECK(!v9x_dp2_decl_layout(e, 3ul, &f));
+    element(e + 8, 0, 16, 1, 5, 8);             /* TEXCOORD8 */
+    CHECK(!v9x_dp2_decl_layout(e, 2ul, &f));
+    element(e + 8, 0, 16, 3, 10, 2);            /* COLOR2 */
+    CHECK(!v9x_dp2_decl_layout(e, 2ul, &f));
+    element(e, 0, 0, 2, 0, 0);                  /* untransformed */
+    CHECK(!v9x_dp2_decl_layout(e, 1ul, &f));
+    element(e, 0, 16, 3, 9, 0);                 /* position not first */
+    element(e + 8, 0, 0, 3, 10, 0);
+    CHECK(!v9x_dp2_decl_layout(e, 2ul, &f));
+
+    /* Colours as floats: a packed one by its bytes, a float one as read,
+     * FLOAT2 filled out as (x, y, 0, 1). */
+    element(e, 0, 0, 3, 9, 0);
+    element(e + 8, 0, 16, 4, 10, 0);
+    element(e + 16, 0, 20, 1, 10, 1);
+    CHECK(v9x_dp2_decl_layout(e, 3ul, &f) && f.stride == 28ul);
+    in[4] = 0x80ff4000ul;
+    in[5] = as_bits32(0.5f);
+    in[6] = as_bits32(2.0f);
+    CHECK(v9x_dp2_fvf_color(&f, 0ul, (const v9x_u8 *)in, rgba) &&
+          rgba[0] == 1.0f && rgba[1] == 64.0f / 255.0f && rgba[2] == 0.0f &&
+          rgba[3] == 128.0f / 255.0f);
+    CHECK(v9x_dp2_fvf_color(&f, 1ul, (const v9x_u8 *)in, rgba) &&
+          rgba[0] == 0.5f && rgba[1] == 2.0f && rgba[2] == 0.0f &&
+          rgba[3] == 1.0f);
+
+    /* The fixed-function vertex packs a float colour, saturated and
+     * rounded: (2, 0.5, -1, 0.25) is A 40h R FFh G 80h B 00h. A set left
+     * out reads as no coordinates. */
+    element(e, 0, 0, 3, 9, 0);
+    element(e + 8, 0, 16, 3, 10, 0);
+    element(e + 16, 0, 32, 1, 5, 1);
+    CHECK(v9x_dp2_decl_layout(e, 3ul, &f));
+    in[0] = 1ul; in[1] = 2ul; in[2] = 3ul; in[3] = 4ul;
+    in[4] = as_bits32(2.0f);
+    in[5] = as_bits32(0.5f);
+    in[6] = as_bits32(-1.0f);
+    in[7] = as_bits32(0.25f);
+    in[8] = as_bits32(0.75f);
+    in[9] = as_bits32(0.125f);
+    v9x_dp2_fvf_convert_set(&f, 0ul, (const v9x_u8 *)in, (v9x_u8 *)out);
+    CHECK(out[0] == 1ul && out[3] == 4ul && out[4] == 0x40ff8000ul &&
+          out[5] == 0xff000000ul && out[6] == 0ul && out[7] == 0ul);
+    v9x_dp2_fvf_convert_set(&f, 1ul, (const v9x_u8 *)in, (v9x_u8 *)out);
+    CHECK(as_float32(out[6]) == 0.75f && as_float32(out[7]) == 0.125f);
+}
+
 unsigned int v9x_run_d3d_dp2_dx9_tests(void)
 {
     failures = 0u;
     decl_tests();
+    decl_layout_tests();
     fixed_tests();
     variable_tests();
     bound_tests();

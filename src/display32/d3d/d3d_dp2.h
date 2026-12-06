@@ -339,14 +339,44 @@ typedef struct v9x_dp2_fvf {
     v9x_u32 tex0;
     v9x_u32 tex0_floats;         /* 1 to 4 when tex0 is present        */
     /* Every coordinate set, for a stage's TEXCOORDINDEX: tex[i] the byte
-     * offset of set i, tex_floats[i] its float count, tex_sets how many. */
+     * offset of set i, tex_floats[i] its float count, tex_sets how many.
+     * From a declaration a set below tex_sets may be ABSENT. */
     v9x_u32 tex_sets;
     v9x_u32 tex[8];
     v9x_u32 tex_floats[8];
+    /* What only a declaration can say (v9x_dp2_decl_layout): a colour of
+     * 1 to 4 floats rather than a D3DCOLOR (0, an FVF's), and a separate
+     * fog value. Read colours through v9x_dp2_fvf_color. */
+    v9x_u32 diffuse_floats;
+    v9x_u32 specular_floats;
+    v9x_u32 fog;
 } V9X_DP2_FVF;
 
 /* Fill layout for fvf; 0 when this driver cannot draw the format. */
 int v9x_dp2_fvf_layout(v9x_u32 fvf, V9X_DP2_FVF *layout);
+
+/*
+ * Fill layout from count D3DVERTEXELEMENT9s (an end marker stops the
+ * list), for a declaration no FVF describes; 0 when this driver cannot
+ * draw it. What software vertex processing sends for a vs_3_0 (measured,
+ * docs\decisions\2026-12-06-sm3-swvp-measurement.md): POSITIONT FLOAT4,
+ * then each output as a FLOAT4 under its semantic. Taken: stream 0,
+ * method DEFAULT, DWORD offsets; POSITIONT FLOAT4 at offset 0 (every
+ * reader takes x y z rhw from there); COLOR0-1 as D3DCOLOR or FLOAT1-4;
+ * TEXCOORD0-7 as FLOAT1-4, any of them, once; FOG FLOAT1; PSIZE FLOAT1,
+ * read by nothing. Anything else (an untransformed position, NORMAL,
+ * TANGENT, another type) is refused. The stride is the end of the last
+ * element.
+ */
+int v9x_dp2_decl_layout(const v9x_u8 *elements, v9x_u32 count,
+                        V9X_DP2_FVF *layout);
+
+/* Colour `which` (0 diffuse, 1 specular) of one vertex as r g b a: a
+ * D3DCOLOR by its bytes over 255, a float colour as read, FLOAT1-3
+ * filled out with 0 and an alpha of 1 (D3DDECLTYPE's defaults). 0 when
+ * the vertex has none, out untouched. */
+int v9x_dp2_fvf_color(const V9X_DP2_FVF *layout, v9x_u32 which,
+                      const v9x_u8 *source, float out[4]);
 
 /* One vertex of layout as a D3DTLVERTEX, its coordinates taken from set
  * `set` (a stage's TEXCOORDINDEX); a set the vertex lacks reads set 0.
