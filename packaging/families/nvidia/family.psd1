@@ -221,7 +221,7 @@
             Acceleration = 'directdraw-fill-copy'
             Direct3D = 'not-advertised'
             EngineType = 'NV34'
-            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY')
+            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP')
             # For the host matrix only, whose aperture is 64 MiB: the card
             # has 128 MiB (VBE 4F00h and PFB agree) and the row maps all of
             # it (nv34_hw16.c). 16 MiB is a size the matrix can lay out.

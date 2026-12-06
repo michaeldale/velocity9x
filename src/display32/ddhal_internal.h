@@ -597,6 +597,11 @@ int v9x_nv3_set_display_start(DWORD byte_offset);
  * NV50 stamped with V9X_DD_ENGINE_CAP_FLIP. */
 int v9x_nv50_scanout_active(void);
 int v9x_nv50_set_display_start(DWORD byte_offset);
+/* The FX 5200's start address (PCRTC 600800h, in bytes), in
+ * engines/eng_nv34.c: active only for NV34 stamped with
+ * V9X_DD_ENGINE_CAP_FLIP. */
+int v9x_nv34_scanout_active(void);
+int v9x_nv34_set_display_start(DWORD byte_offset);
 /* For the RIVA 128's D3D engine (d3d\d3d_nv3.c), in engines/eng_nv3.c:
  * the engine brought up at any depth, with the D3D object, and idle; and
  * an idle wait that is real at 16 bpp, where the 2D side's returns at

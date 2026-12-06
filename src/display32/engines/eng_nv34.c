@@ -390,6 +390,43 @@ static int v9x_nv34_can_blt(void)
     return v9x_nv34_wait_idle(0);
 }
 
+/*
+ * The display start, for page flips: PCRTC 600800h, a byte offset into
+ * video memory, which is how NV4 and later move the scanout (Linux
+ * riva_hw.c SetStartAddress for every chip after NV3; xf86-video-nv
+ * NVAdjustFrame). The probe read 0 there with the desktop at offset 0
+ * (docs\decisions\2026-12-06-nv34-register-probe.md). The drawing engine
+ * is not involved, so this holds at every depth.
+ *
+ * Written with the core's default timing, at the start of the vertical
+ * blank the VGA status port reports, as on the S3 parts. Whether NV34
+ * latches the start there or applies it at once is not measured on this
+ * card; under the second a flip can tear.
+ */
+#define V9X_NV34_PCRTC_START 0x600800ul
+
+int v9x_nv34_scanout_active(void)
+{
+    if (v9x_hal == 0 ||
+        (v9x_hal->engine.flags & V9X_DD_ENGINE_VALID) == 0ul ||
+        v9x_hal->engine.engine_type != V9X_DD_ENGINE_TYPE_NV34 ||
+        v9x_hal->engine.control_linear_base == 0ul) {
+        return 0;
+    }
+    return (v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_FLIP) != 0ul;
+}
+
+int v9x_nv34_set_display_start(DWORD byte_offset)
+{
+    if ((v9x_hal->fb.flags & V9X_DD_FB_VALID) == 0ul ||
+        (byte_offset & 3ul) != 0ul ||
+        byte_offset >= v9x_hal->fb.vram_bytes) {
+        return 0;
+    }
+    v9x_nv34_write32(V9X_NV34_PCRTC_START, byte_offset);
+    return 1;
+}
+
 const V9X_ENGINE32_OPS v9x_engine32_nv34 = {
     v9x_nv34_ready,
     v9x_nv34_validate,

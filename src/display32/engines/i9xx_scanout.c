@@ -1621,6 +1621,9 @@ int v9x_set_display_start(DWORD byte_offset)
     if (v9x_nv50_scanout_active()) {
         return v9x_nv50_set_display_start(byte_offset);
     }
+    if (v9x_nv34_scanout_active()) {
+        return v9x_nv34_set_display_start(byte_offset);
+    }
     if (v9x_r128_scanout_active()) {
         return v9x_r128_set_display_start(byte_offset);
     }
