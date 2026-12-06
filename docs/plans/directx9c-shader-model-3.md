@@ -525,9 +525,15 @@ Each step names its gate. A step that touches code ends with
          its texture swapped draw exact through `draw_shader9` (8
          triangles, 0 dropped). V9XD32 PASS; 3DMark 2001 SE completed
          all 21 tests (5544).
-       - Still owed for 4d: an alternating-devices row, shader depth
-         (refused until its Z-export state is wired), the `D3DFVF_FOG`
-         layout, and games.
+       - Shader depth works on the card: the draw sets Z_EXPORT_ENABLE
+         and SPI_SHADER_Z_FORMAT 32_R for an oDepth program. V9XD9's
+         depth rows (shader depth reversing visibility, writes off,
+         alternating with a no-depth shader) pass. A control HAL with
+         the export state off reads vertex depth in the same rows, so
+         the rows tell the two apart. One earlier control run is
+         unexplained (in the record).
+       - Still owed for 4d: an alternating-devices row, the
+         `D3DFVF_FOG` layout, and games.
    - PS 3.0: flow control, `vPos`, `vFace`, `texldl`, `texldd`, 224
      constants. Extend the full constant path, including integer and
      boolean DP2 updates, and test `c223`, context isolation and depth

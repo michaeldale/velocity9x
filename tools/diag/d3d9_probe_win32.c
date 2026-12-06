@@ -63,6 +63,8 @@
  * IDirect3DResource9 8, IDirect3DBaseTexture9 6) LockRect 19,
  * UnlockRect 20. */
 #define DEV9_CREATE_TEXTURE 23
+#define DEV9_CREATE_DEPTH_STENCIL_SURFACE 29
+#define DEV9_SET_DEPTH_STENCIL_SURFACE 39
 #define DEV9_SET_TEXTURE 65
 #define DEV9_CREATE_PIXEL_SHADER 106
 #define DEV9_SET_PIXEL_SHADER 107
@@ -115,6 +117,17 @@
 #define D9_FVF_TEX1 0x100ul
 #define D9_POOL_MANAGED 1ul
 #define D9_TEXTURE_SIDE 4u
+/* The depth rows: D3DCLEAR_ZBUFFER, D3DRS_ZENABLE 7, ZWRITEENABLE 14,
+ * ZFUNC 23, D3DCMP_LESS 2, D3DCMP_LESSEQUAL 4 (the default), D16 80,
+ * D24X8 77. */
+#define D9_CLEAR_ZBUFFER 0x00000002ul
+#define D9_RS_ZENABLE 7ul
+#define D9_RS_ZWRITEENABLE 14ul
+#define D9_RS_ZFUNC 23ul
+#define D9_CMP_LESS 2ul
+#define D9_CMP_LESSEQUAL 4ul
+#define D9_FMT_D16 80ul
+#define D9_FMT_D24X8 77ul
 
 typedef struct d9_object { void **vtbl; } D9_OBJECT;
 
@@ -202,6 +215,10 @@ typedef HRESULT (WINAPI *d9_ps_const_fn)(D9_OBJECT *, UINT, const float *,
 typedef HRESULT (WINAPI *d9_tex_lock_fn)(D9_OBJECT *, UINT, D9_LOCKED *,
                                          const RECT *, DWORD);
 typedef HRESULT (WINAPI *d9_tex_unlock_fn)(D9_OBJECT *, UINT);
+typedef HRESULT (WINAPI *d9_create_depth_fn)(D9_OBJECT *, UINT, UINT, DWORD,
+                                             DWORD, DWORD, BOOL,
+                                             D9_OBJECT **, void *);
+typedef HRESULT (WINAPI *d9_set_depth_fn)(D9_OBJECT *, D9_OBJECT *);
 
 /* The HAL's RasterCaps and PixelShaderVersion, as the runtime reported
  * them (d9_caps). */
@@ -223,6 +240,21 @@ typedef struct d9_tex_vertex {
  *   mov oC0, c31 */
 static const DWORD d9_ps_constant[] = {
     0xffff0200ul,
+    0x02000001ul, 0x800f0800ul, 0xa0e4001ful,
+    0x0000fffful
+};
+
+/*   mov oDepth, c30.x; mov oC0, c31 (oDepth's write mask all, then x
+ * alone, whichever the runtime takes). */
+static const DWORD d9_ps_depth[] = {
+    0xffff0200ul,
+    0x02000001ul, 0x900f0800ul, 0xa000001eul,
+    0x02000001ul, 0x800f0800ul, 0xa0e4001ful,
+    0x0000fffful
+};
+static const DWORD d9_ps_depth_x[] = {
+    0xffff0200ul,
+    0x02000001ul, 0x90010800ul, 0xa000001eul,
     0x02000001ul, 0x800f0800ul, 0xa0e4001ful,
     0x0000fffful
 };
@@ -644,6 +676,206 @@ static int d9_ps20(D9_OBJECT *device)
     return pass;
 }
 
+/* A full-target quad at vertex depth z under the bound shader, with c30
+ * = depth (the depth shader's oDepth) and c31 = colour, inside the
+ * current scene; nothing cleared or read. */
+static void d9_depth_quad(D9_OBJECT *device, float z, float depth,
+                          const float *colour)
+{
+    D9_TEX_VERTEX v[6];
+    float c30[4];
+    int i;
+
+    for (i = 0; i < 4; ++i) {
+        c30[i] = depth;
+    }
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+        device, 30u, c30, 1u);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+        device, 31u, colour, 1u);
+    for (i = 0; i < 6; ++i) {
+        v[i].z = z;
+        v[i].rhw = 1.0f;
+        v[i].u = 0.0f;
+        v[i].v = 0.0f;
+    }
+    v[0].x = 0.0f;  v[0].y = 0.0f;
+    v[1].x = 64.0f; v[1].y = 0.0f;
+    v[2].x = 0.0f;  v[2].y = 64.0f;
+    v[3] = v[1];
+    v[4].x = 64.0f; v[4].y = 64.0f;
+    v[5] = v[2];
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 2u, v, sizeof(D9_TEX_VERTEX));
+}
+
+/* The back buffer's centre pixel against expected, logged under key. */
+static int d9_centre_is(D9_OBJECT *device, const char *key, DWORD expected)
+{
+    static const UINT x[1] = { D9_SIDE / 2u };
+    static const UINT y[1] = { D9_SIDE / 2u };
+    DWORD argb[1];
+    char line[40];
+    int pass;
+
+    if (!d9_read(device, key, 1ul, x, y, argb)) {
+        d9_line(key, "FORMAT");
+        return 0;
+    }
+    wsprintfA(line, "%sPixel", key);
+    d9_hx(line, argb[0]);
+    pass = d9_matches(argb[0], expected);
+    d9_line(key, pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+static void d9_depth_begin(D9_OBJECT *device)
+{
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(
+        device, 0ul, 0, D9_CLEAR_TARGET | D9_CLEAR_ZBUFFER, D9_BLUE, 1.0f,
+        0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+}
+
+/*
+ * The shader-depth rows (step 4d; Microsoft Learn's Output Depth
+ * Register: oDepth replaces the interpolated depth for the test). A D16
+ * depth surface (D24X8 if not), cleared to 1.0, test LESS; the depth
+ * shader writes c30.x to oDepth and c31 to oC0. Expected visibility,
+ * worked by hand:
+ *
+ *   VertexControl  red then green at vertex z 0.2 and 0.9 under the
+ *             plain shader: red (0.9 > 0.2), so the test reads depth.
+ *
+ *   Reverse   red at vertex z 0.2 with shader depth 0.8, then green at
+ *             vertex z 0.9 with shader depth 0.3: green (0.3 < 0.8);
+ *             interpolated depth would keep red (0.9 > 0.2).
+ *   NoWrite   red with depth 0.8 and Z writes off, then green at depth
+ *             0.9: green (0.9 < the cleared 1.0); red if 0.8 was written.
+ *   Alternate green at depth 0.3, then the plain constant shader (no
+ *             oDepth) in magenta at vertex z 0.4: green stays (0.4 >
+ *             0.3); then at vertex z 0.2: magenta (0.2 < 0.3).
+ *
+ * 1 when every row is right, or skipped (no PS 2.0, or no depth surface).
+ */
+static int d9_depth(D9_OBJECT *device)
+{
+    static const float red[4] = { 1.0f, 0.0f, 0.0f, 1.0f };
+    static const float green[4] = { 0.0f, 1.0f, 0.0f, 1.0f };
+    static const float magenta[4] = { 1.0f, 0.0f, 1.0f, 1.0f };
+    D9_OBJECT *depth = 0;
+    D9_OBJECT *shader = 0;
+    D9_OBJECT *plain = 0;
+    HRESULT hr;
+    int pass;
+
+    if (d9_ps_version < D9_PS_2_0) {
+        d9_line("Depth", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+    d9_line("Stage", "depth");
+    hr = ((d9_create_depth_fn)device->vtbl[DEV9_CREATE_DEPTH_STENCIL_SURFACE])(
+        device, D9_SIDE, D9_SIDE, D9_FMT_D16, 0ul, 0ul, FALSE, &depth, 0);
+    d9_hx("DepthD16Hr", (DWORD)hr);
+    if (hr != 0 || depth == 0) {
+        depth = 0;
+        hr = ((d9_create_depth_fn)
+                  device->vtbl[DEV9_CREATE_DEPTH_STENCIL_SURFACE])(
+            device, D9_SIDE, D9_SIDE, D9_FMT_D24X8, 0ul, 0ul, FALSE, &depth,
+            0);
+        d9_hx("DepthD24X8Hr", (DWORD)hr);
+    }
+    if (hr != 0 || depth == 0) {
+        d9_line("Depth", "SKIP-NO-DEPTH-SURFACE");
+        return 1;
+    }
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_ps_depth, &shader);
+    d9_hx("DepthShaderHr", (DWORD)hr);
+    if (hr != 0 || shader == 0) {
+        shader = 0;
+        hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+            device, d9_ps_depth_x, &shader);
+        d9_hx("DepthShaderXHr", (DWORD)hr);
+    }
+    if (hr == 0 && shader != 0) {
+        hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+            device, d9_ps_constant, &plain);
+    }
+    if (hr != 0 || shader == 0 || plain == 0) {
+        d9_line("Depth", "NO-SHADER");
+        d9_release(shader);
+        d9_release(plain);
+        d9_release(depth);
+        return 0;
+    }
+    hr = ((d9_set_depth_fn)device->vtbl[DEV9_SET_DEPTH_STENCIL_SURFACE])(
+        device, depth);
+    d9_hx("DepthSetHr", (DWORD)hr);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | D9_FVF_TEX1);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device,
+                                                       D9_RS_ZENABLE, 1ul);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+        device, D9_RS_ZWRITEENABLE, 1ul);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_ZFUNC,
+                                                       D9_CMP_LESS);
+
+    /* Control: the same two quads under the plain shader, no oDepth, so
+     * the test reads vertex depth: red stays (0.9 > 0.2). Without it a
+     * green Reverse could come from no depth test at all. */
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, plain);
+    d9_depth_begin(device);
+    d9_depth_quad(device, 0.2f, 0.0f, red);
+    d9_depth_quad(device, 0.9f, 0.0f, green);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    pass = d9_centre_is(device, "DepthVertexControl", D9_RED);
+
+    /* Reverse. */
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, shader);
+    d9_depth_begin(device);
+    d9_depth_quad(device, 0.2f, 0.8f, red);
+    d9_depth_quad(device, 0.9f, 0.3f, green);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    pass = d9_centre_is(device, "DepthReverse", D9_GREEN) && pass;
+
+    /* NoWrite. */
+    d9_depth_begin(device);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+        device, D9_RS_ZWRITEENABLE, 0ul);
+    d9_depth_quad(device, 0.2f, 0.8f, red);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+        device, D9_RS_ZWRITEENABLE, 1ul);
+    d9_depth_quad(device, 0.2f, 0.9f, green);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    pass = d9_centre_is(device, "DepthNoWrite", D9_GREEN) && pass;
+
+    /* Alternate. */
+    d9_depth_begin(device);
+    d9_depth_quad(device, 0.9f, 0.3f, green);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, plain);
+    d9_depth_quad(device, 0.4f, 0.0f, magenta);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    pass = d9_centre_is(device, "DepthAlternateBehind", D9_GREEN) && pass;
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    d9_depth_quad(device, 0.2f, 0.0f, magenta);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    pass = d9_centre_is(device, "DepthAlternateFront", D9_MAGENTA) && pass;
+
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_ZFUNC,
+                                                       D9_CMP_LESSEQUAL);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device,
+                                                       D9_RS_ZENABLE, 0ul);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    ((d9_set_depth_fn)device->vtbl[DEV9_SET_DEPTH_STENCIL_SURFACE])(device,
+                                                                    0);
+    d9_release(shader);
+    d9_release(plain);
+    d9_release(depth);
+    d9_line("Depth", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
 /* The draw check: 1 when both pixels are right. */
 static int d9_draw(D9_OBJECT *device)
 {
@@ -797,6 +1029,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_draw(device);
     pass = d9_scissor(device) && pass;
     pass = d9_ps20(device) && pass;
+    pass = d9_depth(device) && pass;
 
     d9_line("Stage", "present");
     hr = ((d9_present_fn)device->vtbl[DEV9_PRESENT])(device, 0, 0, 0, 0);

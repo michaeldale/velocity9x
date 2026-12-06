@@ -1410,11 +1410,11 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
  * rewritten while it may be read. The VS is si_shader.h's wide9, over
  * d3d_ps9.h's 48-float vertex.
  *
- * Refused, counted, not drawn: a program vi_ps20.c refuses; one that
- * writes oDepth, until the depth export's state is wired and measured
- * (4d); a sampler whose dcl type is not its texture's (a cube declared,
- * a 2D bound, or the reverse). A declared sampler with no texture reads
- * (0, 0, 0, 1). Not yet run on the card.
+ * Refused, counted, not drawn: a program vi_ps20.c refuses, and a
+ * sampler whose dcl type is not its texture's (a cube declared, a 2D
+ * bound, or the reverse). A declared sampler with no texture reads (0, 0,
+ * 0, 1). A program that writes oDepth draws with the Z export enabled
+ * (vi_3d.h's ps_z_export: Z_EXPORT_ENABLE, SPI_SHADER_32_R, late Z).
  */
 #define V9X_D3D_VI_PS9_CODE_MAX  2048ul
 #define V9X_D3D_VI_PS9_ENTRIES   8ul
@@ -1432,6 +1432,7 @@ typedef struct v9x_d3d_vi_ps9_entry {
     DWORD sgprs;
     DWORD vgprs;
     DWORD kills;
+    DWORD depth;            /* it exports oDepth to MRTZ */
     v9x_u32 code[V9X_D3D_VI_PS9_CODE_MAX];
 } V9X_D3D_VI_PS9_ENTRY;
 
@@ -1440,8 +1441,7 @@ static DWORD v9x_d3d_vi_ps9_next = 0ul;
 static v9x_u32 v9x_d3d_vi_ps9_table[V9X_VI_PS20_TABLE_DWORDS];
 
 /* The entry for this shader and draw: found, or the next one taken and
- * its program translated for SI. Null when it does not translate, or
- * writes depth. */
+ * its program translated for SI. Null when it does not translate. */
 static V9X_D3D_VI_PS9_ENTRY *v9x_d3d_vi_ps9_entry(
     const V9X_R3D_SHADER9 *shader, DWORD unbound, DWORD fog,
     DWORD alpha_test, DWORD alpha_func)
@@ -1470,7 +1470,6 @@ static V9X_D3D_VI_PS9_ENTRY *v9x_d3d_vi_ps9_entry(
     desc.alpha_func = alpha_func;
     if (v9x_vi_ps20_build(entry->code, V9X_D3D_VI_PS9_CODE_MAX,
                           shader->program, &desc, &info) != V9X_STATUS_OK ||
-        info.depth != 0ul ||
         v9x_si_shader_from_vi(entry->code, info.words, 0) != V9X_STATUS_OK) {
         return 0;
     }
@@ -1484,6 +1483,7 @@ static V9X_D3D_VI_PS9_ENTRY *v9x_d3d_vi_ps9_entry(
     entry->sgprs = info.sgprs;
     entry->vgprs = info.vgprs;
     entry->kills = info.kills;
+    entry->depth = info.depth;
     return entry;
 }
 
@@ -1650,6 +1650,7 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     state.ps_vgprs = entry->vgprs;
     state.ps_sgprs = entry->sgprs;
     state.ps_kill = entry->kills;
+    state.ps_z_export = entry->depth;
     state.shader_high = state.target_high;
     state.vertex_high = state.target_high;
     state.fence_high = state.target_high;

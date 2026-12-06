@@ -846,6 +846,33 @@ static void test_gfx6_wide_vs(void)
     CHECK(v9x_si_shader_wide_vs(0, &count) == V9X_STATUS_INVALID_ARGUMENT);
 }
 
+/* The value of context register reg (its byte address over 4, A000h on)
+ * as the stream last writes it, inside a run of several or alone;
+ * FFFFFFFFh when no SET_CONTEXT_REG writes it. */
+static v9x_u32 last_context(const v9x_u32 *dwords, v9x_u32 count,
+                            v9x_u32 reg)
+{
+    v9x_u32 value = 0xfffffffful;
+    v9x_u32 at = 0ul;
+
+    while (at < count) {
+        v9x_u32 header = dwords[at];
+        v9x_u32 n = (header >> 16) & 0x3ffful;
+
+        if (header == V9X_VI_RING_NOP) {
+            ++at;
+            continue;
+        }
+        if (((header >> 8) & 0xfful) == V9X_VI_P3_SET_CONTEXT_REG &&
+            reg >= 0xa000ul + dwords[at + 1ul] &&
+            reg < 0xa000ul + dwords[at + 1ul] + n) {
+            value = dwords[at + 2ul + reg - 0xa000ul - dwords[at + 1ul]];
+        }
+        at += n + 2ul;
+    }
+    return value;
+}
+
 /* The PS 2.0 wide VS (DirectX 9 step 4c): the same over d3d_ps9.h's
  * 48-float vertex, twelve loads 16 bytes apart into v1-v48, eleven
  * parameter exports (v0, v1, t0-t7, the fog factor) and POS0. */
@@ -997,6 +1024,19 @@ static void test_gfx6_wide_draw(void)
     CHECK(rsrc);
     CHECK(swap);
     CHECK(inputs);
+
+    /* Shader depth (DirectX 9 step 4d), Mesa's sid.h: DB_SHADER_CONTROL
+     * (A203h) Z_EXPORT_ENABLE bit 0 beside KILL_ENABLE bit 6, Z_ORDER
+     * 5:4 left LATE_Z (0); SPI_SHADER_Z_FORMAT (A1C4h) SPI_SHADER_32_R
+     * (1). Without it, ZERO and no export enable, as before. */
+    CHECK(last_context(stream_dwords, stream.count, 0xa203ul) == 0x40ul);
+    CHECK(last_context(stream_dwords, stream.count, 0xa1c4ul) == 0ul);
+    draw.ps_z_export = 1ul;
+    v9x_vi_pm4_init(&stream, stream_dwords, 2048ul);
+    stream.gfx6 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    CHECK(last_context(stream_dwords, stream.count, 0xa203ul) == 0x41ul);
+    CHECK(last_context(stream_dwords, stream.count, 0xa1c4ul) == 1ul);
 }
 
 unsigned int v9x_run_si_gpu_tests(void)

@@ -71,11 +71,41 @@ T24 no D24S8, as before). 3DMark 2001 SE (DirectX 8, PS 1.1 path), all
 The HAL run was built from the working tree just before the commit that
 records this (installed by WININIT, hash checked).
 
+## Shader depth (later the same day)
+
+`vi_ps20` exports oDepth to MRTZ, channel 0, before the colour export.
+The draw now sets, when the program writes depth, `DB_SHADER_CONTROL`
+Z_EXPORT_ENABLE (bit 0, Z_ORDER left LATE_Z) and `SPI_SHADER_Z_FORMAT`
+32_R (1), both from Mesa's `sid.h`; the Oland had refused such programs
+until then. V9XD9 gained depth rows, each on a D16 depth surface cleared
+to 1.0, test LESS, worked by hand (the program's comment has the
+arithmetic):
+
+| Row | Expected | Real HAL | Z export forced off |
+|---|---|---|---|
+| VertexControl (no oDepth: red at z 0.2, green at 0.9) | red | red | red |
+| Reverse (red z 0.2 oDepth 0.8, then green z 0.9 oDepth 0.3) | green | green | **red** |
+| NoWrite (red oDepth 0.8 writes off, green oDepth 0.9) | green | green | green |
+| AlternateBehind (green oDepth 0.3, then no-oDepth magenta z 0.4) | green | green | **magenta** |
+| AlternateFront (then magenta z 0.2) | magenta | magenta | magenta |
+
+The control is the same HAL with `ps_z_export` forced to 0. With it the
+card tests the interpolated depth, so the rows tell the two apart, and
+the new state is what makes the card take the shader's. Real HAL:
+V9XD9 PASS, `ps9-summary` 26 triangles drawn, 0 dropped.
+
+One run disagrees and is not explained. The first control run had no
+VertexControl row, and its first depth draw was the depth shader's.
+Every row then read as shader depth, with the Z export state off. With
+VertexControl drawn first, the second control run read vertex depth
+as the registers say. Both reports are in the probe folder
+(`-zexport-off-first`, `-zexport-off`). Not rerun: the discriminating
+pair above is what the conclusion rests on.
+
 ## Not covered
 
 - Alternating two devices (the plan's context-isolation gate): not yet
   a V9XD9 row.
-- Shader-written depth: refused by the Oland until its Z-export state
-  is wired; no row.
+- oDepth under multisampling or with a D24 surface: only D16 was run.
 - `D3DFVF_FOG` vertices: refused; where the fog value sits is open.
 - Games and 3DMark03: none run under PS 2.0 yet.
