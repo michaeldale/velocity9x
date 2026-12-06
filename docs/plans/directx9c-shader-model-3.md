@@ -605,6 +605,16 @@ Each step names its gate. A step that touches code ends with
        work outside the shader core.
      - Still open: premise 4 (no title run), and whether the
        declaration follows output-register or semantic order.
+     - Done (2026-12-06): the declaration vertex path.
+       `v9x_dp2_decl_layout` lays out a declaration no FVF describes:
+       FLOAT colours, left-out sets, fog. Every layout reader takes
+       colours through `v9x_dp2_fvf_color`.
+       - On the card: the runtime refuses such a declaration for a
+         fixed-function draw, and a vs_2_0 takes the FVF route (V9XD9
+         `Vs20Outputs` exact).
+       - Under a measurement HAL claiming PS 3.0, the vs_3_0 draw now
+         reaches `draw_shader9`, refused there only for want of a
+         ps_3_0 lowering. Its pixels wait for that lowering.
 
 5. **Hardware vertex shaders, only if step 4 shows they are needed.**
    VS 2.0/3.0 on GCN's VS stage: declarations (71-73), multiple streams,

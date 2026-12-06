@@ -820,6 +820,118 @@ static int d9_ps13(D9_OBJECT *device)
     return pass;
 }
 
+/*   dcl v0; dcl t1.xy; mov r0, v0; mov r0.x, t1.x; mov oC0, r0 */
+static const DWORD d9_ps_decl_float[] = {
+    0xffff0200ul,
+    0x0200001ful, 0x80000000ul, 0x900f0000ul,
+    0x0200001ful, 0x80000000ul, 0xb0030001ul,
+    0x02000001ul, 0x800f0000ul, 0x90e40000ul,
+    0x02000001ul, 0x80010000ul, 0xb0000001ul,
+    0x02000001ul, 0x800f0800ul, 0x80e40000ul,
+    0x0000fffful
+};
+
+/* vs_2_0 (output registers: oPos type 4, oD# 5, oT# 6):
+ *   dcl_position v0; def c0, 0, 0.5, 1, 1; def c1, 1, 0.25, 0, 0;
+ *   mov oPos, v0; mov oD0, c0; mov oT1, c1 */
+static const DWORD d9_vs_decl_float[] = {
+    0xfffe0200ul,
+    0x0200001ful, 0x80000000ul, 0x900f0000ul,
+    0x05000051ul, 0xa00f0000ul, 0x00000000ul, 0x3f000000ul, 0x3f800000ul,
+        0x3f800000ul,
+    0x05000051ul, 0xa00f0001ul, 0x3f800000ul, 0x3e800000ul, 0x00000000ul,
+        0x00000000ul,
+    0x02000001ul, 0xc00f0000ul, 0x90e40000ul,
+    0x02000001ul, 0xd00f0000ul, 0xa0e40000ul,
+    0x02000001ul, 0xe00f0001ul, 0xa0e40001ul,
+    0x0000fffful
+};
+
+/*
+ * A vs_2_0's outputs through the core, where the HAL reports PS 2.0: the
+ * vertex shader writes oD0 (0, 0.5, 1, 1) and oT1 (1, 0.25) and no oT0,
+ * and the pixel shader returns (t1.x, v0.g, v0.b, v0.a), FFFF80FF. Under
+ * software vertex processing the runtime runs the vertex shader and
+ * sends the results in a declaration of its own (for a vs_3_0, FLOAT4
+ * colours: docs\decisions\2026-12-06-sm3-swvp-measurement.md), which
+ * V9XD7.LOG's dx9-decl lines show. The runtime refuses a fixed-function
+ * draw whose declaration no FVF describes (DrawPrimitiveUP
+ * D3DERR_INVALIDCALL, nothing sent), so a shader's outputs are how such
+ * a declaration reaches a driver. The quad is clip space, x and y -1 to
+ * 1. A draw the core cannot lay out leaves the blue clear. 1 when right,
+ * or skipped.
+ */
+static int d9_vs20_outputs(D9_OBJECT *device)
+{
+    /* D3DVERTEXELEMENT9 as WORDs: stream, offset, type | method << 8,
+     * usage | index << 8: POSITION FLOAT3 (type 2, usage 0), then
+     * D3DDECL_END. */
+    static const WORD elements[8] = {
+        0u, 0u, 2u, 0u,
+        0xffu, 0u, 17u, 0u
+    };
+    static const float quad[18] = {
+        -1.0f,  1.0f, 0.5f,   1.0f,  1.0f, 0.5f,  -1.0f, -1.0f, 0.5f,
+         1.0f,  1.0f, 0.5f,   1.0f, -1.0f, 0.5f,  -1.0f, -1.0f, 0.5f
+    };
+    static const UINT x[1] = { D9_SIDE / 2u };
+    static const UINT y[1] = { D9_SIDE / 2u };
+    D9_OBJECT *decl = 0;
+    D9_OBJECT *vs = 0;
+    D9_OBJECT *ps = 0;
+    DWORD argb[1];
+    HRESULT hr;
+    int pass = 0;
+
+    if (d9_ps_version < D9_PS_2_0) {
+        d9_line("Vs20Outputs", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+
+    d9_line("Stage", "vs20-outputs");
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_DECLARATION])(
+        device, (const DWORD *)elements, &decl);
+    d9_hx("Vs20DeclHr", (DWORD)hr);
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_SHADER])(
+        device, d9_vs_decl_float, &vs);
+    d9_hx("Vs20VsHr", (DWORD)hr);
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_ps_decl_float, &ps);
+    d9_hx("Vs20PsHr", (DWORD)hr);
+    if (decl == 0 || vs == 0 || ps == 0) {
+        d9_line("Vs20Outputs", "NO-SHADER");
+        d9_release(decl);
+        d9_release(vs);
+        d9_release(ps);
+        return 0;
+    }
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_DECLARATION])(device, decl);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, vs);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, ps);
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    hr = ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 2u, quad, 3u * sizeof(float));
+    d9_hx("Vs20OutputsDrawHr", (DWORD)hr);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    if (d9_read(device, "Vs20Outputs", 1ul, x, y, argb)) {
+        d9_hx("Vs20OutputsPixel", argb[0]);
+        pass = d9_matches(argb[0], 0xffff80fful);
+    } else {
+        d9_line("Vs20Outputs", "FORMAT");
+    }
+
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, 0);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_DECLARATION])(device, 0);
+    d9_release(decl);
+    d9_release(vs);
+    d9_release(ps);
+    d9_line("Vs20Outputs", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
 /*
  * The first Shader Model 3.0 row (the PS 3.0 step of docs\plans\
  * directx9c-shader-model-3.md), where the HAL reports PS 3.0: the vs_3_0
@@ -1385,6 +1497,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_ps13(device) && pass;
     pass = d9_depth(device) && pass;
     pass = d9_contexts(d3d, device) && pass;
+    pass = d9_vs20_outputs(device) && pass;
     pass = d9_sm3_outputs(device) && pass;
 
     d9_line("Stage", "present");

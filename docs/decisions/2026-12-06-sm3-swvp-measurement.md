@@ -150,9 +150,59 @@ would tell them apart. Either way the core should match by semantic.
 - Premise 4 (whether titles take an SM3 path with VS 0) is not touched
   by this: no title was run.
 
+## The declaration path, built and checked
+
+The core now draws a declaration no FVF describes. `v9x_dp2_decl_layout`
+turns its elements into the core's vertex layout:
+- POSITIONT FLOAT4 first
+- COLOR0-1 as D3DCOLOR or FLOAT1-4
+- any of TEXCOORD0-7 as FLOAT1-4, sets left out allowed
+- FOG and PSIZE FLOAT1
+- anything else refused, and logged as `dx9-decl-no-layout`
+
+All four readers take colours through `v9x_dp2_fvf_color`:
+- the 2.0 wide vertex: floats as given, unclamped
+- the 1.1 wide vertex: clamped to [0, 1], 1.x's v# range
+- the fixed-function vertex: packed to D3DCOLOR, saturated and rounded
+  by fistp (a cast would need Watcom's `__CHP`, which the HAL cannot
+  link)
+
+A declared fog element feeds the 2.0 wide vertex's fog slot. Host
+tests: `test_d3d_dp2_dx9.c` (the measured 11-element declaration, a
+left-out set, fog, refusals, colour packing) and `test_d3d_ps9.c`.
+Evidence: [`docs/probe/decl-path-oland-2026-12-06/`](../probe/decl-path-oland-2026-12-06/).
+
+On the 4570, three things were measured:
+
+- **The runtime refuses a fixed-function draw whose declaration no FVF
+  describes.** A pre-transformed declaration with a FLOAT4 COLOR0 and
+  TEXCOORD1 alone: DrawPrimitiveUP returned `D3DERR_INVALIDCALL`, and no
+  record reached the driver. The debug runtime said only
+  "DrawPrimitiveUP failed". So such declarations come only from the
+  runtime's own vertex shader output.
+- **A vs_2_0 takes the FVF route.** V9XD9's `Vs20Outputs` row (vs_2_0
+  writing oD0 and oT1 only, with ps_2_0) drew `FFFF80FF` exactly, as
+  worked. The runtime created no new declaration for that draw, only
+  the fixed-function rows' two. So it handed over the results some
+  other way, an FVF on the evidence, which the existing path drew. The
+  FVF itself is not logged; that it was one is an inference.
+- **The vs_3_0 draw now reaches the engine.** Under another measurement
+  HAL claiming PS 3.0, the measured 11-element declaration was taken as
+  a layout: no `dx9-decl-no-layout`, and no `dx8-fvf` drop where there
+  used to be one. `Sm3Outputs`' two triangles reached the Oland's
+  `draw_shader9`, which refused them (`ps9-refused-draw`) only because
+  vi_ps20 does not take ps_3_0 yet. Every other row passed under that
+  claim.
+
+Not checked on the card: the pixels of a FLOAT4-colour vertex. They need
+a ps_3_0 lowering, since only a vs_3_0 produces such a vertex and the
+runtime pairs it with a ps_3_0. Also open: whether a ps_2_0 v# should
+clamp a float colour. It never gets one by the evidence above.
+
 ## State left
 
 The 4570 runs a HAL built from this tree with the measurement code
-removed: logging kept, PS 2.0 claimed. V9XD9 there passes, with
-`Sm3Outputs` skipped (`V9XD9-restored-ps20.TXT`). `LoadDebugRuntime` is
-back to 0. The measurement HALs are not in the tree.
+removed: logging and the declaration path kept, PS 2.0 claimed. V9XD9
+there passes, `Vs20Outputs` included, with `Sm3Outputs` skipped
+(`decl-path-oland-2026-12-06/V9XD9-2-vs20-ps20.TXT`). `LoadDebugRuntime`
+is back to 0. The measurement HALs are not in the tree.

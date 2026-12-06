@@ -107,6 +107,45 @@ static void wide_vertex_tests(void)
         CHECK(four(out + V9X_D3D_PS9_WIDE_T + 4ul * i, 0.0f, 0.0f, 0.0f,
                    1.0f));
     }
+
+    /*
+     * A declaration no FVF describes (v9x_dp2_decl_layout): POSITIONT
+     * FLOAT4, COLOR0 FLOAT4 at 16, TEXCOORD3 FLOAT2 at 32, FOG FLOAT1 at
+     * 40. The colour goes through as floats, past [0, 1] included; sets
+     * 0-2 are absent and read (0, 0, 0, 1); fog is the element's.
+     */
+    {
+        static const v9x_u8 elements[4 * 8] = {
+            0, 0,  0, 0, 3, 0,  9, 0,
+            0, 0, 16, 0, 3, 0, 10, 0,
+            0, 0, 32, 0, 1, 0,  5, 3,
+            0, 0, 40, 0, 0, 0, 11, 0
+        };
+        static const float values[11] = {
+            1.0f, 2.0f, 3.0f, 4.0f, 2.0f, 0.5f, -1.0f, 0.25f,
+            0.75f, 0.125f, 0.4f
+        };
+
+        CHECK(v9x_dp2_decl_layout(elements, 4ul, &layout) &&
+              layout.stride == 44ul);
+        for (i = 0ul; i < 11ul; ++i) {
+            put(vertex + 4ul * i, bits(values[i]));
+        }
+        for (i = 0ul; i < V9X_D3D_PS9_TEXCOORDS; ++i) {
+            set[i] = i;
+        }
+        v9x_d3d_ps9_wide_vertex(&layout, set, vertex, out);
+        CHECK(four(out, 1.0f, 2.0f, 3.0f, 4.0f));
+        CHECK(four(out + V9X_D3D_PS9_WIDE_V0, 2.0f, 0.5f, -1.0f, 0.25f));
+        CHECK(four(out + V9X_D3D_PS9_WIDE_V1, 0.0f, 0.0f, 0.0f, 1.0f));
+        for (i = 0ul; i < 3ul; ++i) {
+            CHECK(four(out + V9X_D3D_PS9_WIDE_T + 4ul * i, 0.0f, 0.0f, 0.0f,
+                       1.0f));
+        }
+        CHECK(four(out + V9X_D3D_PS9_WIDE_T + 12u, 0.75f, 0.125f, 0.0f,
+                   1.0f));
+        CHECK(out[V9X_D3D_PS9_WIDE_FOG] == 0.4f);
+    }
 }
 
 static void constant_tests(void)

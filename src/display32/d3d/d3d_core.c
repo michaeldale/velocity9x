@@ -185,6 +185,33 @@ static V9X_D3D_PS9_STATE *v9x_d3d_ps9_state(const V9X_D3D_CONTEXT *context)
     return &v9x_d3d_ps9_states[index < V9X_D3D_CONTEXT_COUNT ? index : 0ul];
 }
 
+/*
+ * DDI 9 vertex declarations no FVF describes, as layouts
+ * (v9x_dp2_decl_layout): what software vertex processing sends for a
+ * vs_3_0, FLOAT4 colours and all (docs\decisions\2026-12-06-sm3-swvp-
+ * measurement.md). Beside the context, as the PS 2.0 state is: slot k
+ * belongs to the context's ddi9_decl_handle[k]. `current` is the slot
+ * SETVERTEXSHADERDECL chose, or NONE when the context draws by FVF.
+ */
+#define V9X_D3D_DDI9_LAYOUT_NONE 0xfffffffful
+
+typedef struct v9x_d3d_ddi9_layouts {
+    V9X_DP2_FVF layout[V9X_D3D_DDI9_DECLS];
+    DWORD valid;                        /* bit k: layout[k] holds one */
+    DWORD current;
+} V9X_D3D_DDI9_LAYOUTS;
+
+static V9X_D3D_DDI9_LAYOUTS v9x_d3d_ddi9_layouts[V9X_D3D_CONTEXT_COUNT];
+
+static V9X_D3D_DDI9_LAYOUTS *v9x_d3d_ddi9_layouts_of(
+    const V9X_D3D_CONTEXT *context)
+{
+    DWORD index = (DWORD)(context - v9x_d3d_contexts);
+
+    return &v9x_d3d_ddi9_layouts[index < V9X_D3D_CONTEXT_COUNT ? index
+                                                               : 0ul];
+}
+
 static V9X_D3D_TEXTURE v9x_d3d_textures[V9X_D3D_TEXTURE_COUNT];
 /* Where TextureCreate looks for a free slot first. */
 static DWORD v9x_d3d_texture_next;
@@ -2860,6 +2887,9 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
              * them; a slot another context left must not lend its own. */
             context->ddi8 = level == V9X_D3D_DDI8 ? 1ul : 0ul;
             context->ddi8_fvf = 0ul;
+            v9x_d3d_ddi9_layouts_of(context)->valid = 0ul;
+            v9x_d3d_ddi9_layouts_of(context)->current =
+                V9X_D3D_DDI9_LAYOUT_NONE;
             context->ddi8_stream = 0ul;
             context->ddi8_stream_stride = 0ul;
             context->ddi8_stream_user = 0ul;
@@ -8751,8 +8781,13 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
         ops = v9x_d3d_engine();
         shader = v9x_d3d_ps_fixed_shader(ops, context);
     }
-    if (context->ddi8_fvf == 0ul ||
-        !v9x_dp2_fvf_layout(context->ddi8_fvf, &layout)) {
+    /* A declaration no FVF describes draws by its own layout. */
+    if (v9x_d3d_ddi9_layouts_of(context)->current !=
+        V9X_D3D_DDI9_LAYOUT_NONE) {
+        layout = v9x_d3d_ddi9_layouts_of(context)->layout[
+            v9x_d3d_ddi9_layouts_of(context)->current];
+    } else if (context->ddi8_fvf == 0ul ||
+               !v9x_dp2_fvf_layout(context->ddi8_fvf, &layout)) {
         ++d->dp2_refused_fvf;
         d->dp2_fvf_last = context->ddi8_fvf;
         v9x_d3d_ddi7_log("dx8-fvf", context->ddi8_fvf, op, 0ul, 0ul);
@@ -8981,6 +9016,8 @@ static int v9x_d3d_dp2_dx8(void *opaque, v9x_u32 op, v9x_u32 count,
             } else {
                 context->ddi8_fvf = words[i];
             }
+            v9x_d3d_ddi9_layouts_of(context)->current =
+                V9X_D3D_DDI9_LAYOUT_NONE;
         }
         return 1;
 
@@ -9177,8 +9214,23 @@ static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
                 }
             }
             if (slot < V9X_D3D_DDI9_DECLS) {
+                V9X_D3D_DDI9_LAYOUTS *layouts =
+                    v9x_d3d_ddi9_layouts_of(context);
+
                 context->ddi9_decl_handle[slot] = entry[0];
                 context->ddi9_decl_fvf[slot] = fvf;
+                /* One no FVF describes is kept as a layout, if the core
+                 * can draw it (logged as dx9-decl-no-layout if not). */
+                layouts->valid &= ~(1ul << slot);
+                if (fvf == 0ul) {
+                    if (v9x_dp2_decl_layout(payload + at + 8ul, entry[1],
+                                            &layouts->layout[slot])) {
+                        layouts->valid |= 1ul << slot;
+                    } else {
+                        v9x_d3d_ddi7_log("dx9-decl-no-layout", entry[0],
+                                         entry[1], 0ul, 0ul);
+                    }
+                }
             } else {
                 v9x_d3d_ddi7_log("dx9-decl-full", entry[0], 0ul, 0ul, 0ul);
             }
@@ -9194,8 +9246,15 @@ static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
         for (i = 0ul; i < count; ++i) {
             for (slot = 0ul; slot < V9X_D3D_DDI9_DECLS; ++slot) {
                 if (context->ddi9_decl_handle[slot] == words[i]) {
+                    V9X_D3D_DDI9_LAYOUTS *layouts =
+                        v9x_d3d_ddi9_layouts_of(context);
+
                     context->ddi9_decl_handle[slot] = 0ul;
                     context->ddi9_decl_fvf[slot] = 0ul;
+                    layouts->valid &= ~(1ul << slot);
+                    if (layouts->current == slot) {
+                        layouts->current = V9X_D3D_DDI9_LAYOUT_NONE;
+                    }
                 }
             }
         }
@@ -9208,6 +9267,9 @@ static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
          * draws as the FVF it was made from; one that describes none
          * draws nothing, and is logged. */
         for (i = 0ul; i < count; ++i) {
+            V9X_D3D_DDI9_LAYOUTS *layouts = v9x_d3d_ddi9_layouts_of(context);
+
+            layouts->current = V9X_D3D_DDI9_LAYOUT_NONE;
             if ((words[i] & 1ul) != 0ul) {
                 DWORD slot;
                 DWORD fvf = 0ul;
@@ -9218,7 +9280,10 @@ static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
                         break;
                     }
                 }
-                if (fvf == 0ul) {
+                if (fvf == 0ul && slot < V9X_D3D_DDI9_DECLS &&
+                    (layouts->valid & (1ul << slot)) != 0ul) {
+                    layouts->current = slot;
+                } else if (fvf == 0ul) {
                     v9x_d3d_ddi7_log("dx9-decl-handle", words[i], 0ul, 0ul,
                                      0ul);
                 }
