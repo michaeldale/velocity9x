@@ -252,7 +252,9 @@ v9x_u32 v9x_sm_parse(const v9x_u32 *tokens, v9x_u32 dwords,
  * 0 at (x, y), 1 at (x + 1, y), 2 at (x, y + 1), 3 at (x + 1, y + 1).
  * fp32, with the instructions' documented special cases (Microsoft
  * Learn's asm reference, tabled in docs\specifications\ddi9-on-win9x.md
- * section 6). 1.x pixel shaders and vertex shaders are not run yet.
+ * section 6). 1.0 and 1.1 pixel shaders run by the PS 1.1 rules
+ * (ddi8-on-win9x.md section 6, d3d_ps11_ref.c), their result r0 in oC0;
+ * 1.2-1.4 and vertex shaders are not run yet.
  */
 #define V9X_SM_LANES 4u
 
@@ -280,13 +282,32 @@ typedef struct v9x_sm_texreq {
 typedef void (*v9x_sm_sample_fn)(void *user, const V9X_SM_TEXREQ *req,
                                  float rgba[4]);
 
+/*
+ * What a 1.x pixel shader takes from the texture stages, which 2.0 moved
+ * into the shader: each stage's bump matrix (m00 m01 m10 m11) and
+ * luminance scale and offset (texbem, texbeml), which stages have
+ * projected coordinates (tex and texbem divide u and v by w), and which
+ * are cube maps (looked up with three coordinates, type 3).
+ */
+typedef struct v9x_sm_stages {
+    float bump[8][4];
+    float luminance[8][2];
+    v9x_u32 projected;
+    v9x_u32 cube;
+} V9X_SM_STAGES;
+
 /* The application's constants, before the shader's def, defi and defb:
- * c_count float registers at c, and the integer and boolean ones. */
+ * c_count float registers at c, and the integer and boolean ones. For a
+ * 1.x shader also its stages (none when null) and PixelShader1xMaxValue,
+ * the range its arithmetic and constants are held to (1.0 when 0;
+ * ddi8-on-win9x.md section 6). */
 typedef struct v9x_sm_constants {
     const float (*c)[4];
     v9x_u32 c_count;
     v9x_s32 i[16][4];
     v9x_u32 b[16];
+    const V9X_SM_STAGES *stages;
+    float ps1x_max;
 } V9X_SM_CONSTANTS;
 
 /* Each lane's inputs: v0-v9 (2.x reads v0 and v1, the colours), t0-t7

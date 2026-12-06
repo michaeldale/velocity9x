@@ -315,9 +315,13 @@ Each step names its gate. A step that touches code ends with
        in `d3d_sm_math.c`), runs 2.0/2.x/3.0 pixel shaders over a quad.
        Its golden tests are worked from the Microsoft Learn pages
        recorded in the spec's section 6.
-     - Not yet: 1.x pixel shaders through the new path (2c, then the PS
-       1.1 corpus), vertex shaders, and the validator against claimed
-       caps.
+     - 2c: 1.0 and 1.1 pixel shaders run through the new core by the PS
+       1.1 rules. All 20 programs of the PS 1.1 translators' corpus
+       (`test_vi_ps11.c`) give exactly `v9x_ps11_run`'s pixels and kills
+       (`test_d3d_shader9_ps11.c`); a deliberately broken texcoord clamp
+       was caught by two of them.
+     - Not yet: 1.2-1.4, vertex shaders, and the validator against
+       claimed caps.
 
 3. **PS 2.0 on GCN, host.** Lower the IR to GCN 3 words beside
    `vi_ps11.c`: 12 temps, 32 constants, 16 samplers, 8 coordinate sets,

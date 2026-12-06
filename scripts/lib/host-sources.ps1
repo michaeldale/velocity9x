@@ -551,6 +551,8 @@ function Get-V9xHostSourceNames {
         'tests\host\gcn_sim.c',
         'tests\host\test_gcn_sim.c',
         'tests\host\test_vi_ps11.c',
+        # Its PS 1.1 corpus through the DirectX 9 core, compared.
+        'tests\host\test_d3d_shader9_ps11.c',
         'tests\host\test_main.c'
     )
 

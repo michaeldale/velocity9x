@@ -89,6 +89,15 @@ static unsigned int failures;
 
 static v9x_u32 words[128];
 static v9x_u32 used;
+
+/* tests\host\test_d3d_shader9_ps11.c: the same shader through the
+ * DirectX 9 core, compared pixel for pixel with v9x_ps11_run. */
+unsigned int v9x_sm_compare_ps11(const char *name, const v9x_u32 *tokens,
+                                 v9x_u32 dwords, const V9X_PS11_ENV *env,
+                                 v9x_u32 pixels,
+                                 float (*attribute)(v9x_u32 p, v9x_u32 a,
+                                                    v9x_u32 c),
+                                 v9x_ps11_sample_fn sample);
 static v9x_u32 program_words[PROGRAM_DWORDS];
 static v9x_u32 rewritten[PROGRAM_DWORDS];
 static v9x_u32 table[V9X_VI_PS11_TABLE_DWORDS];
@@ -464,6 +473,10 @@ static void check_case(const char *name, const V9X_PS11_ENV *env,
         return;
     }
     check_program(name, &program, env, expect_killed_some);
+    /* And the DirectX 9 core must give the same pixels
+     * (tests\host\test_d3d_shader9_ps11.c, plan step 2c). */
+    failures += v9x_sm_compare_ps11(name, words, used, env, PIXELS,
+                                    attribute, interpreter_texel);
 }
 
 static void cases(void)

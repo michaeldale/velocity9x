@@ -584,8 +584,10 @@ static void misc_tests(void)
 
 static void refusal_tests(void)
 {
+    /* 1.4 is not run yet (1.0 and 1.1 are, tests\host\test_vi_ps11.c's
+     * corpus through v9x_sm_compare_ps11). */
     static const v9x_u32 ps11[] = {
-        PS(1, 1), OP(1, 0), DST(R, 0, 0xf), SRC(V, 0, XYZW), END
+        PS(1, 4), OP(1, 0), DST(R, 0, 0xf), SRC(V, 0, XYZW), END
     };
     static const v9x_u32 vs20[] = {
         VS(2, 0), OP(1, 2), DST(R, 0, 0xf), SRC(C, 0, XYZW), END

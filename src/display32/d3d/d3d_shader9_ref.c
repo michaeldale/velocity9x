@@ -74,6 +74,15 @@ typedef struct v9x_sm_ref {
     v9x_u32 b[V9X_SM_REF_INTS];
     v9x_u32 p[V9X_SM_LANES][4];
     v9x_u32 sampler_type[V9X_SM_REF_SAMPLERS];
+    /* A 1.x shader: its texture registers (written by the texture
+     * instructions, read by the arithmetic), the texm3x3 sequence's first
+     * two dot products, the stages, and the range it is held to. */
+    int ps1x;
+    float tr[V9X_SM_LANES][V9X_SM_REF_TEXCOORDS][4];
+    float pad[V9X_SM_LANES][2];
+    v9x_u32 pads;
+    const V9X_SM_STAGES *stages;
+    float max1x;
     v9x_s32 al;
     v9x_u32 mask;
     V9X_SM_REF_FRAME frame[V9X_SM_REF_NEST];
@@ -156,13 +165,20 @@ static void v9x_sm_ref_fetch(const V9X_SM_REF *s, v9x_u32 lane,
         if ((v9x_u32)index < V9X_SM_REF_CONSTS) {
             for (k = 0ul; k < 4ul; ++k) {
                 out[k] = s->c[index][k];
+                /* 1.x constants are held to the shader's range where
+                 * they are read (ddi8-on-win9x.md section 6). */
+                if (s->ps1x) {
+                    out[k] = out[k] < -s->max1x ? -s->max1x :
+                             (out[k] > s->max1x ? s->max1x : out[k]);
+                }
             }
         }
         break;
     case V9X_SM_FILE_TEXTURE:
         if ((v9x_u32)index < V9X_SM_REF_TEXCOORDS) {
             for (k = 0ul; k < 4ul; ++k) {
-                out[k] = s->quad->t[lane][index][k];
+                out[k] = s->ps1x ? s->tr[lane][index][k]
+                                 : s->quad->t[lane][index][k];
             }
         }
         break;
@@ -289,6 +305,9 @@ static void v9x_sm_ref_write(V9X_SM_REF *s, const V9X_SM_INST *inst,
     if (dst->file == V9X_SM_FILE_TEMP &&
         (v9x_u32)index < V9X_SM_REF_TEMPS) {
         target = s->r[lane][index];
+    } else if (dst->file == V9X_SM_FILE_TEXTURE && s->ps1x &&
+               (v9x_u32)index < V9X_SM_REF_TEXCOORDS) {
+        target = s->tr[lane][index];
     } else if (dst->file == V9X_SM_FILE_COLOROUT &&
                (v9x_u32)index < V9X_SM_REF_COLOURS) {
         target = s->result->oc[lane][index];
@@ -488,6 +507,7 @@ static int v9x_sm_ref_arithmetic(const V9X_SM_REF *s, const V9X_SM_INST *inst,
     case V9X_SM_OP_MAX:
     case V9X_SM_OP_LRP:
     case V9X_SM_OP_CMP:
+    case V9X_SM_OP_CND:
     case V9X_SM_OP_FRC:
     case V9X_SM_OP_ABS:
         for (k = 0ul; k < 4ul; ++k) {
@@ -504,6 +524,9 @@ static int v9x_sm_ref_arithmetic(const V9X_SM_REF *s, const V9X_SM_INST *inst,
                 break;
             /* cmp page: src1 where src0 >= 0, else src2. */
             case V9X_SM_OP_CMP: out[k] = a[k] >= 0.0f ? b[k] : c[k];  break;
+            /* 1.x cnd: src1 where src0 > 0.5, strictly (ddi8-on-win9x.md
+             * section 6). */
+            case V9X_SM_OP_CND: out[k] = a[k] > 0.5f ? b[k] : c[k];   break;
             /* frc page: x - floor(x). */
             case V9X_SM_OP_FRC: out[k] = a[k] - v9x_sm_floor(a[k]);   break;
             default:            out[k] = v9x_sm_ref_abs(a[k]);        break;
@@ -850,6 +873,247 @@ static int v9x_sm_ref_is_flow(v9x_u32 op)
     }
 }
 
+/*
+ * A 1.x lookup for every active lane: coords per lane, their derivatives
+ * across the quad, the texture register of stage written with the result
+ * (scaled by scale[lane] in rgb when scale is given, texbeml's luminance).
+ * A stage's type is 3 for a cube, else 2 for two coordinates and 4 for
+ * three (texm3x3tex on a volume).
+ */
+static v9x_u32 v9x_sm_ref_lookup1x(V9X_SM_REF *s, v9x_u32 stage,
+                                   v9x_u32 count,
+                                   float coord[V9X_SM_LANES][4],
+                                   const float *scale)
+{
+    v9x_u32 cube = s->stages != 0 &&
+                   (s->stages->cube & (1ul << stage)) != 0ul;
+    v9x_u32 lane;
+    v9x_u32 k;
+
+    if (s->sample == 0) {
+        return V9X_SM_INVALID;
+    }
+    for (lane = 0ul; lane < V9X_SM_LANES; ++lane) {
+        V9X_SM_TEXREQ req;
+        v9x_u32 left = lane & 2ul;
+        v9x_u32 top = lane & 1ul;
+
+        if ((s->mask & (1ul << lane)) == 0ul) {
+            continue;
+        }
+        req.lane = lane;
+        req.sampler = stage;
+        req.type = cube ? 3ul : (count == 2ul ? 2ul : 4ul);
+        req.lod = V9X_SM_LOD_IMPLICIT;
+        req.value = 0.0f;
+        for (k = 0ul; k < 4ul; ++k) {
+            req.coord[k] = k < count ? coord[lane][k] : 0.0f;
+            req.ddx[k] = k < count ? coord[left + 1ul][k] - coord[left][k]
+                                   : 0.0f;
+            req.ddy[k] = k < count ? coord[top + 2ul][k] - coord[top][k]
+                                   : 0.0f;
+        }
+        s->sample(s->user, &req, s->tr[lane][stage]);
+        if (scale != 0) {
+            for (k = 0ul; k < 3ul; ++k) {
+                s->tr[lane][stage][k] *= scale[lane];
+            }
+        }
+    }
+    return V9X_SM_OK;
+}
+
+/*
+ * The 1.0/1.1 texture instructions, by the PS 1.1 rules
+ * (ddi8-on-win9x.md section 6; d3d_ps11_ref.c makes the same choices):
+ * stage N reads coordinate set N; tex and texbem divide u and v by w on a
+ * projected stage; texcoord clamps to [0, 1] with w 1; texkill tests the
+ * set, not the register; texbem adds the bump matrix times the source's
+ * r and g, texbeml then scales rgb by b times the luminance scale plus
+ * its offset, unclamped; texm3x3 dots the set with the source's rgb, the
+ * third reflecting the eye vector (a constant, or the three sets' w) for
+ * spec and vspec.
+ */
+static v9x_u32 v9x_sm_ref_texture1x(V9X_SM_REF *s, const V9X_SM_INST *inst)
+{
+    static const V9X_SM_STAGES none;
+    const V9X_SM_STAGES *stages = s->stages != 0 ? s->stages : &none;
+    v9x_u32 stage = inst->dst.index;
+    float coord[V9X_SM_LANES][4];
+    float scale[V9X_SM_LANES];
+    int projected = (stages->projected & (1ul << stage)) != 0ul;
+    int cube = (stages->cube & (1ul << stage)) != 0ul;
+    v9x_u32 lane;
+    v9x_u32 k;
+
+    if (stage >= V9X_SM_REF_TEXCOORDS) {
+        return V9X_SM_INVALID;
+    }
+    for (lane = 0ul; lane < V9X_SM_LANES; ++lane) {
+        const float *tc = s->quad->t[lane][stage];
+        float n[4];
+        float u = tc[0];
+        float v = tc[1];
+
+        if (projected) {
+            u /= tc[3];
+            v /= tc[3];
+        }
+        switch (inst->op) {
+        case V9X_SM_OP_TEX:
+            coord[lane][0] = cube ? tc[0] : u;
+            coord[lane][1] = cube ? tc[1] : v;
+            coord[lane][2] = tc[2];
+            break;
+
+        case V9X_SM_OP_TEXCOORD:
+            if ((s->mask & (1ul << lane)) != 0ul) {
+                for (k = 0ul; k < 3ul; ++k) {
+                    s->tr[lane][stage][k] = tc[k] < 0.0f ? 0.0f :
+                                            (tc[k] > 1.0f ? 1.0f : tc[k]);
+                }
+                s->tr[lane][stage][3] = 1.0f;
+            }
+            break;
+
+        case V9X_SM_OP_TEXKILL:
+            if ((s->mask & (1ul << lane)) != 0ul &&
+                (tc[0] < 0.0f || tc[1] < 0.0f || tc[2] < 0.0f)) {
+                s->result->killed |= 1ul << lane;
+            }
+            break;
+
+        case V9X_SM_OP_TEXBEM:
+        case V9X_SM_OP_TEXBEML:
+        {
+            const float *m = stages->bump[stage];
+
+            v9x_sm_ref_source(s, lane, &inst->src[0], n);
+            coord[lane][0] = u + m[0] * n[0] + m[2] * n[1];
+            coord[lane][1] = v + m[1] * n[0] + m[3] * n[1];
+            scale[lane] = n[2] * stages->luminance[stage][0] +
+                          stages->luminance[stage][1];
+            break;
+        }
+
+        case V9X_SM_OP_TEXM3X3PAD:
+            v9x_sm_ref_source(s, lane, &inst->src[0], n);
+            s->pad[lane][s->pads & 1ul] = tc[0] * n[0] + tc[1] * n[1] +
+                                          tc[2] * n[2];
+            break;
+
+        default:
+        {
+            /* The third row, then N itself (tex) or N reflected about the
+             * eye vector E: R = 2 (N.E) / (N.N) N - E. */
+            float e[4];
+            float ne;
+            float nn;
+            float kk;
+
+            v9x_sm_ref_source(s, lane, &inst->src[0], n);
+            coord[lane][0] = s->pad[lane][0];
+            coord[lane][1] = s->pad[lane][1];
+            coord[lane][2] = tc[0] * n[0] + tc[1] * n[1] + tc[2] * n[2];
+            if (inst->op == V9X_SM_OP_TEXM3X3TEX) {
+                break;
+            }
+            if (inst->op == V9X_SM_OP_TEXM3X3VSPEC) {
+                e[0] = stage >= 2ul ? s->quad->t[lane][stage - 2ul][3] : 0.0f;
+                e[1] = stage >= 1ul ? s->quad->t[lane][stage - 1ul][3] : 0.0f;
+                e[2] = tc[3];
+            } else {
+                v9x_sm_ref_source(s, lane, &inst->src[1], e);
+            }
+            ne = coord[lane][0] * e[0] + coord[lane][1] * e[1] +
+                 coord[lane][2] * e[2];
+            nn = coord[lane][0] * coord[lane][0] +
+                 coord[lane][1] * coord[lane][1] +
+                 coord[lane][2] * coord[lane][2];
+            kk = 2.0f * ne / nn;
+            for (k = 0ul; k < 3ul; ++k) {
+                coord[lane][k] = kk * coord[lane][k] - e[k];
+            }
+            break;
+        }
+        }
+    }
+
+    switch (inst->op) {
+    case V9X_SM_OP_TEX:
+        return v9x_sm_ref_lookup1x(s, stage, cube ? 3ul : 2ul, coord, 0);
+    case V9X_SM_OP_TEXBEM:
+        return v9x_sm_ref_lookup1x(s, stage, 2ul, coord, 0);
+    case V9X_SM_OP_TEXBEML:
+        return v9x_sm_ref_lookup1x(s, stage, 2ul, coord, scale);
+    case V9X_SM_OP_TEXM3X3PAD:
+        ++s->pads;
+        return V9X_SM_OK;
+    case V9X_SM_OP_TEXM3X3TEX:
+    case V9X_SM_OP_TEXM3X3SPEC:
+    case V9X_SM_OP_TEXM3X3VSPEC:
+        s->pads = 0ul;
+        return v9x_sm_ref_lookup1x(s, stage, 3ul, coord, 0);
+    default:
+        return V9X_SM_OK;
+    }
+}
+
+static int v9x_sm_ref_is_texture1x(v9x_u32 op)
+{
+    switch (op) {
+    case V9X_SM_OP_TEX:
+    case V9X_SM_OP_TEXCOORD:
+    case V9X_SM_OP_TEXKILL:
+    case V9X_SM_OP_TEXBEM:
+    case V9X_SM_OP_TEXBEML:
+    case V9X_SM_OP_TEXM3X3PAD:
+    case V9X_SM_OP_TEXM3X3TEX:
+    case V9X_SM_OP_TEXM3X3SPEC:
+    case V9X_SM_OP_TEXM3X3VSPEC:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/*
+ * One arithmetic instruction for every lane, into in. A 1.x result is
+ * then shifted (_x2, _x4, _x8, _d2, _d4, _d8) and saturated, or held to
+ * the shader's range (ddi8-on-win9x.md section 6). 0 for an opcode this
+ * does not run.
+ */
+static int v9x_sm_ref_compute(const V9X_SM_REF *s, const V9X_SM_INST *inst,
+                              float in[V9X_SM_LANES][4])
+{
+    static const float shifts[16] = {
+        1.0f, 2.0f, 4.0f, 8.0f, 1.0f, 1.0f, 1.0f, 1.0f,
+        1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.125f, 0.25f, 0.5f
+    };
+    v9x_u32 lane;
+    v9x_u32 k;
+
+    for (lane = 0ul; lane < V9X_SM_LANES; ++lane) {
+        if (!v9x_sm_ref_arithmetic(s, inst, lane, in[lane])) {
+            return 0;
+        }
+        if (!s->ps1x) {
+            continue;
+        }
+        for (k = 0ul; k < 4ul; ++k) {
+            float x = in[lane][k] * shifts[inst->dst.shift & 15u];
+            float low = (inst->dst.mod & V9X_SM_DST_SAT) != 0u ? 0.0f
+                                                              : -s->max1x;
+            float high = (inst->dst.mod & V9X_SM_DST_SAT) != 0u ? 1.0f
+                                                               : s->max1x;
+
+            /* NaN goes to the low end, as d3d_ps11_ref.c's clamp does. */
+            in[lane][k] = !(x > low) ? low : (x > high ? high : x);
+        }
+    }
+    return 1;
+}
+
 /* One instruction that is neither flow control nor a declaration. */
 static v9x_u32 v9x_sm_ref_step(V9X_SM_REF *s, const V9X_SM_INST *inst)
 {
@@ -858,6 +1122,9 @@ static v9x_u32 v9x_sm_ref_step(V9X_SM_REF *s, const V9X_SM_INST *inst)
     v9x_u32 lane;
     v9x_u32 k;
 
+    if (s->ps1x && v9x_sm_ref_is_texture1x(inst->op)) {
+        return v9x_sm_ref_texture1x(s, inst);
+    }
     switch (inst->op) {
     case V9X_SM_OP_TEX:
     case V9X_SM_OP_TEXLDL:
@@ -932,14 +1199,33 @@ static v9x_u32 v9x_sm_ref_step(V9X_SM_REF *s, const V9X_SM_INST *inst)
     }
 
     /* Arithmetic: every source read before any lane is written. */
-    for (lane = 0ul; lane < V9X_SM_LANES; ++lane) {
-        if (!v9x_sm_ref_arithmetic(s, inst, lane, in[lane])) {
-            return V9X_SM_UNSUPPORTED;
-        }
+    if (!v9x_sm_ref_compute(s, inst, in)) {
+        return V9X_SM_UNSUPPORTED;
     }
     for (lane = 0ul; lane < V9X_SM_LANES; ++lane) {
         if ((s->mask & (1ul << lane)) != 0ul) {
             v9x_sm_ref_write(s, inst, lane, in[lane]);
+        }
+    }
+    return V9X_SM_OK;
+}
+
+/* A 1.x co-issued pair: both read their sources before either writes. */
+static v9x_u32 v9x_sm_ref_pair(V9X_SM_REF *s, const V9X_SM_INST *first,
+                               const V9X_SM_INST *second)
+{
+    float a[V9X_SM_LANES][4];
+    float b[V9X_SM_LANES][4];
+    v9x_u32 lane;
+
+    if (!v9x_sm_ref_compute(s, first, a) ||
+        !v9x_sm_ref_compute(s, second, b)) {
+        return V9X_SM_UNSUPPORTED;
+    }
+    for (lane = 0ul; lane < V9X_SM_LANES; ++lane) {
+        if ((s->mask & (1ul << lane)) != 0ul) {
+            v9x_sm_ref_write(s, first, lane, a[lane]);
+            v9x_sm_ref_write(s, second, lane, b[lane]);
         }
     }
     return V9X_SM_OK;
@@ -957,7 +1243,8 @@ v9x_u32 v9x_sm_run(const V9X_SM_PROGRAM *program,
     v9x_u32 status;
     int stop = 0;
 
-    if (program->pixel == 0ul || program->major < 2ul) {
+    if (program->pixel == 0ul ||
+        (program->major == 1ul && program->minor > 1ul)) {
         return V9X_SM_UNSUPPORTED;
     }
     v9x_sm_ref_zero(s, sizeof(*s));
@@ -968,6 +1255,9 @@ v9x_u32 v9x_sm_run(const V9X_SM_PROGRAM *program,
     s->user = user;
     s->result = result;
     s->mask = V9X_SM_REF_ALL_LANES;
+    s->ps1x = program->major == 1ul;
+    s->stages = constants->stages;
+    s->max1x = constants->ps1x_max > 0.0f ? constants->ps1x_max : 1.0f;
     v9x_sm_ref_setup(s, constants);
 
     while (pc < program->count && !stop) {
@@ -990,11 +1280,26 @@ v9x_u32 v9x_sm_run(const V9X_SM_PROGRAM *program,
         }
         if (v9x_sm_ref_is_flow(inst->op)) {
             status = v9x_sm_ref_flow(s, inst, at, &pc, &stop);
+        } else if (pc < program->count &&
+                   (program->inst[pc].flags & V9X_SM_INST_COISSUE) != 0u) {
+            status = v9x_sm_ref_pair(s, inst, &program->inst[pc]);
+            ++pc;
         } else {
             status = v9x_sm_ref_step(s, inst);
         }
         if (status != V9X_SM_OK) {
             return status;
+        }
+    }
+    /* A 1.x shader's result is r0. */
+    if (s->ps1x) {
+        v9x_u32 lane;
+        v9x_u32 k;
+
+        for (lane = 0ul; lane < V9X_SM_LANES; ++lane) {
+            for (k = 0ul; k < 4ul; ++k) {
+                result->oc[lane][0][k] = s->r[lane][0][k];
+            }
         }
     }
     return V9X_SM_OK;
