@@ -6,8 +6,10 @@ Status: Phases 0-2 done on M-28DFMK. First look
 ([record](../decisions/2026-12-06-m-28dfmk-nv34-fx5200-first-look.md)); the
 tier-0 `nv34` row runs there since boot 3, `enable-ok` at 1280x1024x8; the
 read-only register probe, and BAR1's size from Config Manager
-([record](../decisions/2026-12-06-nv34-register-probe.md)). Nothing past
-Phase 2 is built. Register facts below come from the sources named under
+([record](../decisions/2026-12-06-nv34-register-probe.md)); the dense
+read shows the BIOS sets the PFIFO table registers but writes no tables
+behind them. Phase 4's tool, `V9XN34WR` with `N34WR.VXD`
+(`scripts/build-nv34-2d-probe.ps1`), is built and has not run. Register facts below come from the sources named under
 Sources unless a record says the card confirmed them.
 
 Target: the GeForce FX 5200, PCI `10DE:0322` (NV34, nouveau chipset 34h),
@@ -83,10 +85,9 @@ agree.
 
 0. **First look.** Done 2026-12-06 (owner's V9XSURV, `vbe` diagnostics).
 1. **Tier-0 row.** Done: `nv34_hw16.c`, boot 3 `enable-ok`.
-2. **Register probe.** Done: `V9XN34MM`, Config Manager read. Owed: a
-   dense read of the BIOS's RAMFC (11000h) and RAMRO (11400h), and of
-   instance 12000h-12100h, where xf86-video-nv's objects go, before
-   anything writes there. One `/dense` change; no restart.
+2. **Register probe.** Done: `V9XN34MM`, Config Manager read, and the
+   dense read of RAMHT, RAMFC, RAMRO and instance 12000h: uninitialised
+   memory, nothing to preserve.
 3. **Map the whole BAR1.** Raise the `nv34` row's mapping from 16 to
    128 MiB and size the heap from PFB 10020Ch, minus the top 512 KiB
    (instance memory) and xf86-video-nv's 128 KiB push area, as the GT218
@@ -102,6 +103,12 @@ agree.
    visible desktop is not drawn to. Record GET/PUT, PGRAPH 700h,
    PGRAPH_INTR and PFIFO_INTR before and after. Risk: a hang, which
    costs a power-cycle; the first run does setup and a single fill only.
+   Built 2026-12-06: no switch runs the bring-up and one 40x5 fill at
+   8 bpp; `/all` runs 8, 16 and 32 bpp with two fills and a blit each.
+   PMC_INTR_EN is written 0 first, so a channel fault raises no
+   interrupt. xf86-video-nv's four PTIMER writes are left out: `nv_hw.c`
+   949-952 index a 32-bit pointer with byte offsets, so they land at
+   9800h, 9840h, 9500h and 9400h, and 2D needs neither reading.
 5. **The HAL engine.** DirectDraw fill and copy through the channel, as
    eng_nv3.c does for the RIVA 128: a mini-VDD BAR0 map service for
    chipset 34h (loader.asm accepts only NV3, A8h and 96h), the engine

@@ -56,6 +56,26 @@ the register at uninitialised memory, is open. `/dense` read nouveau's
 RAMFC and RAMRO placements (18000h, 18800h), not the BIOS's (11000h,
 11400h); the next run should read those.
 
+## Second run, boot 3: the BIOS's tables are uninitialised memory
+
+`V9XN34MM /dense`, build `61f41fcf-dirty`, under the tier-0 `nvidia`
+driver, with `/dense` moved to the BIOS's own placements: RAMHT
+10000h-107FFh, RAMFC 11000h-113FFh, RAMRO 11400h-115FFh, and
+12000h-123FFh, where xf86-video-nv writes its objects. Evidence:
+`build/driver-results/m-28dfmk-nv34-probe2/V9XN34MM.INI` (gitignored).
+PMC_BOOT_0, PMC_ENABLE and the PFIFO table registers read as on the
+first run.
+
+RAMFC, RAMRO and the object range read almost entirely `FFFFFFFF`, with
+single bits dropped at scattered places (`FFDFFF7F`, `BFFFFFFF`,
+`FEFF7FFF`); RAMHT reads as denser noise. That is the pattern of video
+memory nobody wrote, not of tables: no word in any of them looks like a
+RAMHT entry (`8000xxxx` handle, context with the valid bit) or a RAMFC
+channel record. The BIOS sets the PFIFO table registers and writes
+nothing behind them. A driver therefore writes RAMHT, the objects and
+RAMFC itself, as xf86-video-nv does, and there is no BIOS state there to
+preserve.
+
 ## Tier-0 boot 1: the machine did not come back
 
 After the probe, the `nvidia` package from the same tree (`f179d768-dirty`,

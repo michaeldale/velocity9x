@@ -20,10 +20,10 @@
  * PEXTDEV, PCRTC, PRAMDAC); then PFIFO only if PMC_ENABLE has it on, and
  * PGRAPH only if it has PGRAPH on, because an engine whose enable bit is off
  * "disappears from MMIO space" (envytools pmc.rst); then PRAMIN: its first
- * 64 KiB every 100h bytes, and the whole 1 MiB every 1000h. /dense adds the
- * first 4 KiB of RAMHT, RAMFC and RAMRO at every dword, where nouveau puts
- * them (nvkm/subdev/instmem/nv04.c: RAMHT at 10000h, RAMFC at 18000h,
- * RAMRO at 18800h); the BIOS's own placement is what [Decode] reports.
+ * 64 KiB every 100h bytes, and the whole 1 MiB every 1000h. /dense adds,
+ * at every dword, the BIOS's RAMHT (first 2 KiB), RAMFC and RAMRO, and the
+ * instance range xf86-video-nv writes its objects to (see the /dense
+ * block below).
  *
  * Nothing is ever written: not a register, not video memory, not
  * configuration space. Offsets are nouveau's (engine/fifo/regsnv04.h,
@@ -671,11 +671,17 @@ void __stdcall V9xNv34MmioEntry(void)
     v9x_text("Report", "PraminCapture", "taken");
 
     if (v9x_switch_given("/dense")) {
-        /* nouveau's RAMHT start, RAMFC and RAMRO, 1 KiB per capture. */
+        /*
+         * The tables where this card's BIOS put them (PFIFO 210h-218h on
+         * the first run: RAMHT 10000h, RAMFC 11000h, RAMRO 11400h) and
+         * where xf86-video-nv writes its objects (instance 12000h-120A0h,
+         * nv_hw.c NVLoadStateExt), 1 KiB per capture.
+         */
         v9x_pramin(0x10000ul, 0x400ul, 4ul, "PraminDense");
         v9x_pramin(0x10400ul, 0x400ul, 4ul, "PraminDense");
-        v9x_pramin(0x18000ul, 0x400ul, 4ul, "PraminDense");
-        v9x_pramin(0x18800ul, 0x200ul, 4ul, "PraminDense");
+        v9x_pramin(0x11000ul, 0x400ul, 4ul, "PraminDense");
+        v9x_pramin(0x11400ul, 0x200ul, 4ul, "PraminDense");
+        v9x_pramin(0x12000ul, 0x400ul, 4ul, "PraminDense");
         v9x_text("Report", "DenseCapture", "taken");
     }
     v9x_finish("COMPLETE", 0u);
