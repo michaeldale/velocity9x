@@ -291,7 +291,10 @@ Each step names its gate. A step that touches code ends with
      test, and return an empty `[dwCommandOffset, dwErrorOffset)` span
      when it writes no response. With them, version 4 is claimed by
      default: V9XD9 draws and scissors right at DDI 9, V9XD32 passes, and
-     premise 1 holds. 3DMark 2001 SE not run.
+     premise 1 holds. 3DMark 2001 SE (a DX8 program, so DDI 8) then
+     completed all 21 tests on the same set, boot 353: 5558, recorded not
+     compared, vsync setting as left on the machine. Step 1's gate is met;
+     no DirectX 9 title beyond V9XD9 has run.
 
 2. **The shader core, on the host only.**
    - Parser for vs/ps 1.0-3.0 tokens, length-checked from 2.0 by bits
