@@ -4,8 +4,8 @@
  *
  * Registers and instance memory through BAR0, which the 16-bit side had
  * the mini-VDD map (nv34_hw16.c; PRAMIN is BAR0 + 700000h). The push
- * buffer is the first 32 KiB of the reserve at the top of the mapped
- * window (engine.reserve_offset), written through the framebuffer mapping;
+ * buffer is the first 32 KiB of the reserve the row names below instance
+ * memory (engine.reserve_offset), written through the framebuffer mapping;
  * its DMA object names the same video-memory offset. Everything written
  * comes from the host-tested builder, src\chipsets\nvidia\nv34\nv34_2d.c,
  * whose bring-up, fills and copies the Phase 4 probe ran on M-28DFMK,

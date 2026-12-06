@@ -11,8 +11,9 @@
  * NVLoadStateExt engine half for NV_ARCH_30 (nv_hw.c, commit 8234bcee),
  * one DMA channel, and NVResetGraphics's push-buffer opening. The one
  * departure is where the push buffer sits: xf86-video-nv puts it at the
- * top of video memory, this driver at a reserve at the top of the window
- * it maps; the DMA object's base names either.
+ * top of video memory, this driver at a reserve the chip's row names
+ * (nv34_hw16.c, below instance memory); the DMA object's base names
+ * either.
  */
 #ifndef VELOCITY9X_NV34_2D_H
 #define VELOCITY9X_NV34_2D_H
@@ -69,8 +70,8 @@
 #define V9X_NV34_PUSH_BYTES         0x00008000ul
 #define V9X_NV34_PUSH_DWORDS        (V9X_NV34_PUSH_BYTES / 4ul)
 #define V9X_NV34_PUSH_SKIPS         8ul
-/* The reserve the push buffer lives in, at the top of the mapped window:
- * 64 KiB, so the buffer starts 64 KiB aligned. */
+/* The reserve the push buffer lives in, where the row puts it (below
+ * instance memory): 64 KiB, so the buffer starts 64 KiB aligned. */
 #define V9X_NV34_RESERVE_BYTES      0x00010000ul
 /* A jump to offset 0 (nv_xaa.c NVDmaWait). */
 #define V9X_NV34_PUSH_JUMP_0        0x20000000ul

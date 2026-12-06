@@ -6,8 +6,8 @@
  * board, subsystem 1682:203E, revision A1, in a PCI slot. VBE 3.0 reports
  * 128 MiB and puts every mode's linear framebuffer at D0000000h, BAR1's base
  * (BAR1 = D0000008h, 128 MiB by Windows' allocation; BAR0 = D8000000h, the
- * registers). This row maps the vbe package's 16 MiB of BAR1; the rest
- * waits for Phase 3 of docs\plans\nvidia-nv34.md.
+ * registers; docs\decisions\2026-12-06-nv34-register-probe.md). This row
+ * maps all of BAR1, as the GeForce 210's does.
  *
  * The VBE sets modes. The engine hook has the mini-VDD map BAR0 (the
  * service the RIVA 128 and GT218 use, which accepts chipset 34h) and
@@ -28,22 +28,32 @@ extern unsigned short __far __pascal V9xMiniNv3MmioMap(
     unsigned long bar0, unsigned long __far *linear);
 
 /*
- * The 16 MiB the vbe package mapped on this card (V9XBOOT.INI
- * DpmiMap=01000000:ok), inside BAR1's 128 MiB.
+ * All of BAR1: 128 MiB by Windows' allocation (Config Manager), the same
+ * as the memory PFB reports (10020Ch). The vbe package and this row's
+ * first builds mapped 16 MiB of it.
  */
-#define V9X_NV34_MAP_BYTES 0x01000000ul
+#define V9X_NV34_MAP_BYTES 0x08000000ul
 
 /* BAR0, all 16 MiB, as the mini-VDD maps it (V9X_NV3_MMIO_BYTES there). */
 #define V9X_NV34_MMIO_BYTES 0x01000000ul
 
 /*
- * The engine's reserve at the top of the mapping: the HAL's 32 KiB push
+ * Instance memory: PRAMIN maps over the end of video memory (nouveau
+ * instmem\nv04.c reserves 512 KiB there; the probe read the VBIOS image at
+ * PRAMIN 0 and the tables the HAL writes sit at instance 10000h-12100h).
+ * The top 1 MiB is left to it, out of the heap.
+ */
+#define V9X_NV34_INSTANCE_BYTES 0x00100000ul
+
+/*
+ * The engine's reserve, just below instance memory: the HAL's 32 KiB push
  * buffer in a 64 KiB reserve (V9X_NV34_RESERVE_BYTES in nv34_2d.h). Its
  * video-memory offset is the push buffer's DMA object base, which must be
- * 4 KiB aligned; FF0000h is.
+ * 4 KiB aligned; 7EF0000h is.
  */
 #define V9X_NV34_RESERVE_BYTES  0x00010000ul
-#define V9X_NV34_RESERVE_OFFSET (V9X_NV34_MAP_BYTES - V9X_NV34_RESERVE_BYTES)
+#define V9X_NV34_RESERVE_OFFSET \
+    (V9X_NV34_MAP_BYTES - V9X_NV34_INSTANCE_BYTES - V9X_NV34_RESERVE_BYTES)
 
 static void v9x_nv34_fill_engine(unsigned long framebuffer_linear_base,
                                  unsigned long *control_linear_base,
@@ -98,31 +108,34 @@ const V9X_HW16_DEVICE v9x_nv34_device = {
     0,
     v9x_nv34_fill_engine,
     /* framebuffer_bar: BAR1. A record only: with no read_aperture hook and
-     * aperture_from_bar clear, the aperture comes from VBE 4F01h. */
+     * aperture_from_bar clear, the aperture comes from VBE 4F01h, which is
+     * BAR1's base on this card. */
     1u,
     0u,                     /* packed_pitch */
     V9X_NV34_MAP_BYTES,
     v9x_nv34_reserve_offset,
     /*
-     * Write-combine over the memory the BIOS reported, clamped to the
-     * mapping: what the vbe package ran on this card, one 16 MiB range at
-     * D0000000h (MtrrWrite=ok). The push buffer is inside it; the HAL
-     * drains before every PUT (eng_nv34.c).
+     * No write-combining. With the WC range this driver wrote over BAR1,
+     * the CPU's interleaved writes and reads of video memory froze
+     * M-28DFMK (a SiS 630 board, the card in a PCI slot) within minutes at
+     * 16 and 32 bpp, in Notepad and while idle, GDI acceleration off or
+     * on; uncached, the same driver idled and passed V9XGDI at 16 and
+     * 32 bpp, and with GDI on the engine at 8 and 16 bpp
+     * (docs\decisions\2026-12-06-nv34-no-shadow-freezes.md). As on the
+     * A8U4I5 PCI Trio64 (docs\issues\2026-09-06-a8u4i5-trio64-hard-locks-
+     * on-framebuffer-readback.md). The row covers every 10DE:0322 board,
+     * though only this one was measured; an AGP board might take WC,
+     * unmeasured.
      */
-    V9X_HW16_WC_VRAM,
+    0u,
     0,                      /* write_combine_fallback */
     /*
-     * GDI into the screen shadow at every depth. Without it the machine
-     * froze within minutes at 16 and 32 bpp, in Notepad and while idle, and
-     * with GDI acceleration off as well; with it, 16 and 32 bpp idled and
-     * passed V9XGDI /accel (docs\decisions\2026-12-06-nv34-no-shadow-
-     * freezes.md). The DIB Engine's interleaved writes and reads of video
-     * memory over PCI are the suspect, as on the A8U4I5 Trio64
-     * (docs\issues\2026-09-06-a8u4i5-trio64-hard-locks-on-framebuffer-
-     * readback.md); not proven. So GDI's engine arm is off for this row
-     * (gdi_accel.c): the engine would draw behind the shadow.
+     * No screen shadow: GDI's fills and copies go to the engine, which
+     * draws into video memory behind any shadow (gdi_accel.c enables the
+     * NV34 arm only for a row without one). The shadow with WC was also
+     * safe on M-28DFMK, but left GDI on the CPU.
      */
-    V9X_HW16_SCREEN_SHADOW,
+    0u,
     0,                      /* engine_pool */
     0u                      /* aperture_from_bar: the VBE's PhysBasePtr */
 };
