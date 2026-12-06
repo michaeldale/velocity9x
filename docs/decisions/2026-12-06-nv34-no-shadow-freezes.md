@@ -41,6 +41,30 @@ every time I use Notepad."
   draws into video memory behind a shadow, is off for it (gdi_accel.c
   now enables the arm only for a row without the shadow).
 
+## Write-combining is the trigger
+
+Boot 14: the shadow-off driver again (the Phase 6 row with its shadow
+off, built aside, uncommitted), `GdiAccel=0`, and the marker
+`C:\V9XDIAG\NOWC.TXT`, which makes enable16.c skip the MTRR: the boot
+record says `MtrrWrite=off-marker`, so video memory was uncached (the
+BIOS's own WC range, `Mtrr3` at C0000000h, does not cover BAR1).
+
+| Desktop | 3 minutes idle | V9XGDI `/accel` |
+|---|---|---|
+| 1024x768x16 | alive | PASS, 11,767 calls, 20/20 comparisons |
+| 1024x768x32 | alive | PASS, 21,343 calls, 20/20 comparisons |
+
+The boot stayed up through both. The same driver with the WC MTRR froze
+at 16 bpp within minutes, idle or under V9XGDI. So on this board, CPU
+writes and reads interleaved through a write-combined PCI frame buffer
+lock the machine, and uncached they do not (two runs here, one boot).
+That answers, for this machine, the question the A8U4I5 Trio64 issue
+left open. Evidence: [`no-shadow/`](../probe/m-28dfmk-nv34-fx5200-2026-12-06/no-shadow/).
+
+Two configurations are now known safe on M-28DFMK: the shadow with WC
+(boot 13), and no shadow without WC (boot 14). Only the second lets GDI
+draw on the engine.
+
 ## What the evidence points at, and what it does not settle
 
 Without the shadow the DIB Engine writes and reads video memory
