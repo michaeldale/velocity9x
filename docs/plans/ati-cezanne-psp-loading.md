@@ -1,7 +1,8 @@
 # Loading the Cezanne's engine microcode through the PSP
 
 Date: 2026-12-06. Status: Phases 0, 1 and 2 done, Phase 4's loading
-done and its CP start stalled, the same day on
+done; its CP start stalled the same day and ran its first ring on
+2026-12-07 (boot 88, MEC unhalted), on
 M-VEYK4N ([record](../decisions/2026-12-06-cezanne-psp-ring.md)): no
 ring at boot; the PSP takes a GPCOM ring from Windows 98 without the IH
 reroute and releases it; SETUP_TMR and LOAD_IP_FW SDMA0 then complete
@@ -155,9 +156,12 @@ construction; any later heap growth has to reserve it.
    nothing either; GRBM_GFX_INDEX was found at 0, not broadcast, and
    with broadcast set (boot 70) the RCIU read wait goes, but the PFP
    still runs no packet. The stall registers then read as a ring fetch
-   that never returns. `cp hub` (GFXHUB's gart_enable) and `cp mec`
-   (MEC unhalted) are built, not run; the KIQ follows only if they
-   change nothing. One per run, each after a restart and `gfx`. Michael left Phase 3's placement open
+   that never returns. **The CP ran at boot 88 (2026-12-07)**:
+   SCRATCH_REG0 DEADBEEFh and the whole 1024-dword ring consumed, once
+   the MEC was unhalted (`cp bcast hub golden consts csb rlc mec`).
+   GFXHUB's setup alone (boot 86) changed nothing; the PFP does not
+   fetch while the MEC is halted. Which other steps are needed is
+   untested. Michael left Phase 3's placement open
    ("whichever", 2026-12-06).
 
 ## Unknowns that need a measurement

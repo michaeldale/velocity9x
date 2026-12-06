@@ -269,3 +269,30 @@ next only if `hub` and `mec` leave the stall as it is. Proposed run
 order, each after a restart, `V9XRNSM nogfxoff` and `V9XRNPS gfx`:
 `cp bcast hub`, then `cp bcast hub golden consts csb rlc`, then the
 same with `mec`.
+
+**The CP runs** (2026-12-07, boots 86-88, each a restart by the owner,
+then `V9XRNPS gfx` (all ten loaded), `V9XRNSM nogfxoff` (OK), then
+`cp`; the binaries are `dc3e0c94`'s source, stamped `001aed50-dirty`
+because they were built before that commit; their SHA-256 on the
+guest matched the build):
+
+| Boot, switches | Result |
+| --- | --- |
+| 86, bcast + hub ([INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNPS-b86-cp-bcast-hub.INI)) | hub took: MX_L1_TLB_CNTL 2501h to 3D59h, VM_CONTEXT0_CNTL 007FFE80h to 007FFE01h, VM_L2_CNTL 80602h to 80603h, engine-17 invalidate acked on the first poll, no protection fault before or after (status 0, VM_L2_STATUS 0). Stall identical to boot 65's: RPTR 98h, scratch unwritten, RING_FETCHING_DATA |
+| 87, bcast + hub + golden + consts + csb + rlc ([INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNPS-b87-cp-bcast-hub-golden-consts-csb-rlc.INI)) | identical to boot 70: RPTR 98h, CE at the first SET_CONTEXT_REG (C0D46900h), no fault |
+| 88, the same + mec ([INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNPS-b88-cp-bcast-hub-golden-consts-csb-rlc-mec.INI)) | **SCRATCH_REG0 DEADBEEFh after 17 polls**; CP_RB0_RPTR 400h and the writeback slot 400h (the whole 1024-dword ring, clear-state stream and CLEAR_STATE included); CP_STAT 0, CP_BUSY_STAT 0, CP_CPF_STATUS 0; PFP header dump C0021100h (SET_BASE), ME C0004A00h (PREAMBLE_CNTL) |
+
+So the PFP waits for the MEC: with CP_MEC_CNTL at 50000000h (ME1 and
+ME2 halted, as found after the PSP load) the gfx ring is fetched for
+the CE and never for the PFP; with the MEC unhalted the ring runs at
+once. GFXHUB's setup is not what was missing: boot 86 set it and
+changed nothing, and no run ever recorded a translation fault. The
+hypothesis written above (a fetch lost in GFXHUB's L2 path) is dead.
+
+Not established: which of boot 88's other switches are also needed.
+Boot 88 had all of them. bcast cleared the PFP's register-read wait on
+boot 70, so it is likely needed; hub, golden, consts, csb and rlc are
+each unproved either way. A driver would do all of them anyway, since
+Linux does, so they will be cut down only if one costs something.
+Also unmeasured: whether the MEC can be halted again once the ring has
+run (it was restored to 50000000h after this run, with the CP idle).
