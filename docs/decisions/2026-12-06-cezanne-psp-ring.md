@@ -71,3 +71,36 @@ runs slower and its white square flickers (fine on vbe); one short
 "kernel error" window like a rundll fault around 03:39 UTC, cause
 unknown; no sound from DOS programs. Recorded against Phase 1 of the
 parent plan; not investigated.
+
+## Phase 2, first half: the TMR and SDMA0's microcode through the ring
+
+RNPS gained mode 2 (`V9XRNPS sdma FILE`): after the same ring create,
+two commands in Linux's `psp_ring_cmd_submit` form: a 64-byte frame at
+the PSP's write pointer (C2PMSG_67, in dwords), the 1024-byte command at
+ring + 4 KiB, the fence at ring + 8 KiB; an HDP write flush (NBIO
+HDP_MEM_COHERENCY_FLUSH_CNTL, BAR5 385Ch, the register Linux's remap page
+stands for) before the pointer moves; the fence polled with an HDP
+read-cache invalidate (BAR5 3FC4h) each time; then the response status at
++864. Then SDMA0 read, and the ring destroyed.
+
+Boot 60, 03:55 UTC, owner warned and present
+([V9XRNPS-b60-sdma.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNPS-b60-sdma.INI);
+image `GSSDMA.BIN` = green_sardine_sdma.bin, hash checked on the guest):
+
+| Step | Result |
+| --- | --- |
+| C2PMSG_64 before | 80030000h: the Phase 1 destroy's answer, still there |
+| Ring create | 80020000h, first poll |
+| GFX_CMD_ID_SETUP_TMR: GPU F4_0400_0000 (carve-out 64 MiB), 4 MiB, virt_phy_addr, system 7_F400_0000 (MC_VM_FB_OFFSET 7F0h << 24 plus 64 MiB) | fence 1 after 2,634 polls, status 0, write pointer 10h |
+| GFX_CMD_ID_LOAD_IP_FW, GFX_FW_TYPE_SDMA0, the 4300h-byte payload at GPU F4_0490_0000 | fence 2 after 4,395 polls, status 0 (fw_addr 0) |
+| Ring destroy | 80030000h, first poll; write pointer 20h |
+| SDMA0 after | F32_CNTL 1 (halted, as left), UCODE_ADDR still FFFFFFFFh, STATUS_REG 46DEE557h, VERSION 401h, all as before |
+
+So the PSP reads a ring, commands and a firmware image that Windows 98
+wrote through BAR0, writes fences back where Windows 98 can read them,
+and accepts the TMR and the SDMA0 image with status 0. The machine kept
+answering. What status 0 does not prove is that SDMA0 now runs the
+image: no register shows it while the engine is halted. That is the
+second half of Phase 2: SDMA0's ring set up as sdma_v4_0's gfx_resume
+does, the engine unhalted, a constant fill and a copy compared through
+BAR0. The TMR and the loaded image stay until the next restart.

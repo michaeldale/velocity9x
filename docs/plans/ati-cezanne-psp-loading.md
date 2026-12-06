@@ -3,7 +3,8 @@
 Date: 2026-12-06. Status: Phases 0 and 1 done the same day on
 M-VEYK4N ([record](../decisions/2026-12-06-cezanne-psp-ring.md)): no
 ring at boot; the PSP takes a GPCOM ring from Windows 98 without the IH
-reroute and releases it. Phase 2 (TMR and SDMA0) next. Michael chose this
+reroute and releases it; SETUP_TMR and LOAD_IP_FW SDMA0 then complete
+with status 0 (Phase 2, first half). Running SDMA0 is next. Michael chose this
 path over staying at tier 0, 2026-12-06.
 
 Parent: [ati-renoir-cezanne-gfx9.md](ati-renoir-cezanne-gfx9.md), whose
