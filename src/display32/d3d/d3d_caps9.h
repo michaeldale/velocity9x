@@ -54,6 +54,20 @@ typedef struct v9x_d3d_caps9_tail {
  */
 void v9x_d3d_caps9_tail(V9X_D3D_CAPS9_TAIL *tail, v9x_u32 adapter_ordinal);
 
+/* PS 2.0's caps for an engine that draws it (step 4d): D3DPSHADERCAPS2_0
+ * at ps_2_0's own limits (12 temporaries, 96 instruction slots, no flow
+ * control, no extended caps) and as many instructions executed. The
+ * caller sets PixelShaderVersion. */
+void v9x_d3d_caps9_ps20(V9X_D3D_CAPS9_TAIL *tail);
+
+/* D3DCAPS8's PrimitiveMiscCaps with PS 2.0 claimed: with the driver-only
+ * D3DPMISCCAPS_FOGINFVF, which the DirectX 9.0c runtime requires of a PS
+ * 2.0 driver. It promises the fog factor per pixel apart from the
+ * specular alpha, and that a vertex may carry it separately (D3DFVF_FOG,
+ * also 2000h); where in the vertex is not documented, so such a vertex
+ * is refused, and logged, by v9x_dp2_fvf_layout until one is measured. */
+v9x_u32 v9x_d3d_caps9_misc_ps20(v9x_u32 misc);
+
 /* D3DCAPS8's Caps2 as DDI 9 answers it: with dynamic textures, which the
  * DirectX 9.0c runtime requires of a DDI 9 driver. */
 v9x_u32 v9x_d3d_caps9_caps2(v9x_u32 caps2);

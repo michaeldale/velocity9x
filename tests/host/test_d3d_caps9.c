@@ -80,6 +80,27 @@ static void value_tests(void)
     /* RasterCaps gains D3DPRASTERCAPS_SCISSORTEST (d3d9caps.h 139): "DX9
      * Device has to support Scissor test" (the 4570, boot 349). */
     CHECK(v9x_d3d_caps9_raster(0x00000011ul) == 0x01000011ul);
+
+    /* PS 2.0 (step 4d): D3DPSHADERCAPS2_0 at ps_2_0's own limits, no
+     * extended caps, no flow control (d3d9caps.h 299-312; ps_2_0's
+     * register and slot limits, um\d3dhal.h). Everything else as above. */
+    memset(&tail, 0xee, sizeof(tail));
+    v9x_d3d_caps9_tail(&tail, 0ul);
+    v9x_d3d_caps9_ps20(&tail);
+    CHECK(tail.PS20Caps == 0ul);
+    CHECK(tail.PS20DynamicFlowControlDepth == 0ul);
+    CHECK(tail.PS20NumTemps == 12ul);
+    CHECK(tail.PS20StaticFlowControlDepth == 0ul);
+    CHECK(tail.PS20NumInstructionSlots == 96ul);
+    CHECK(tail.MaxPShaderInstructionsExecuted == 96ul);
+    CHECK(tail.VS20Caps == 0ul && tail.VS20NumTemps == 0ul);
+    CHECK(tail.MaxPixelShader30InstructionSlots == 0ul);
+    CHECK(tail.DevCaps2 == 0x1ul && tail.NumSimultaneousRTs == 1ul);
+
+    /* PrimitiveMiscCaps gains the driver-only D3DPMISCCAPS_FOGINFVF
+     * (2000h, um\d3dhal.h 2315): "Device that support at least shader
+     * 2.0 has to support separate fog in FVF" (the 4570, boot 354). */
+    CHECK(v9x_d3d_caps9_misc_ps20(0x00000032ul) == 0x00002032ul);
 }
 
 unsigned int v9x_run_d3d_caps9_tests(void)

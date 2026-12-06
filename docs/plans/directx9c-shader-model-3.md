@@ -514,6 +514,20 @@ Each step names its gate. A step that touches code ends with
        - To run on the card the caps must claim PS 2.0. The plan puts
          that claim at 4e, after PS 1.2-1.4; 4d needs it sooner, at
          least on the Oland. Not decided.
+     - Progress (2026-12-06): 4d started on the card, with PS 2.0
+       claimed on the Oland now, before PS 1.2-1.4 (Michael's call).
+       Record: `docs/decisions/2026-12-06-ps20-on-the-oland.md`.
+       - The claim alone disabled the HAL. The debug runtime requires
+         the driver-only `D3DPMISCCAPS_FOGINFVF`, now claimed with PS
+         2.0. `D3DFVF_FOG` vertices are refused and logged, because
+         where the fog value sits is not documented.
+       - V9XD9 PASS on boot 355: c31 changed between draws and s15 with
+         its texture swapped draw exact through `draw_shader9` (8
+         triangles, 0 dropped). V9XD32 PASS; 3DMark 2001 SE completed
+         all 21 tests (5544).
+       - Still owed for 4d: an alternating-devices row, shader depth
+         (refused until its Z-export state is wired), the `D3DFVF_FOG`
+         layout, and games.
    - PS 3.0: flow control, `vPos`, `vFace`, `texldl`, `texldd`, 224
      constants. Extend the full constant path, including integer and
      boolean DP2 updates, and test `c223`, context isolation and depth

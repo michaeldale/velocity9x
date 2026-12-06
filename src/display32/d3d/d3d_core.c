@@ -10199,6 +10199,24 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
         caps.dx8.RasterCaps = v9x_d3d_caps9_raster(caps.dx8.RasterCaps);
         v9x_d3d_caps9_tail((V9X_D3D_CAPS9_TAIL *)&caps.DevCaps2,
                            caps.dx8.AdapterOrdinal);
+        /* PS 2.0 where the engine draws it (step 4d of docs\plans\
+         * directx9c-shader-model-3.md): the version, its caps, and eight
+         * coordinate sets, which the 2.0 vertex carries (d3d_ps9.h).
+         * D3DCAPS8 stays 1.1. Claimed before PS 1.2-1.4 go through the
+         * new core (Michael, 2026-12-06), so the card can be measured. */
+        {
+            const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_publish_engine();
+
+            if (ops != 0 && ops->draw_shader9 != 0) {
+                caps.dx8.PixelShaderVersion = V9X_D3DPS_VERSION(2, 0);
+                caps.dx8.PrimitiveMiscCaps =
+                    v9x_d3d_caps9_misc_ps20(caps.dx8.PrimitiveMiscCaps);
+                caps.dx8.FVFCaps =
+                    (caps.dx8.FVFCaps & ~V9X_D3DFVFCAPS_TEXCOORDCOUNTMASK) |
+                    V9X_D3D_PS9_TEXCOORDS;
+                v9x_d3d_caps9_ps20((V9X_D3D_CAPS9_TAIL *)&caps.DevCaps2);
+            }
+        }
         for (at = 0ul; at < copy; ++at) {
             ((BYTE *)gdi2)[at] = ((const BYTE *)&caps)[at];
         }

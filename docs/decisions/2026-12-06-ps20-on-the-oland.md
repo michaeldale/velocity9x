@@ -1,0 +1,81 @@
+# Pixel shader 2.0 on the Oland: claimed, one requirement found, first draws right
+
+Date: 2026-12-06. Machine: the 4570 (W9QI5A83) with the Oland R7 250
+(1002:6610), Windows 98 SE, DirectX 9.0c. Plan:
+`docs/plans/directx9c-shader-model-3.md`, step 4 (slices 4a-4c built
+before this; this is the first card run, 4d's start). Evidence:
+`docs/probe/ps20-oland-2026-12-06/`.
+
+## What was claimed
+
+Michael asked for the claim before PS 1.2-1.4 go through the new core,
+so the card can be measured (the plan had put it last, 4e). The claim
+is in GETD3DCAPS9 only, where the engine has `draw_shader9` (the Oland):
+
+- PixelShaderVersion 2.0;
+- D3DPSHADERCAPS2_0 at ps_2_0's limits (12 temporaries, 96 slots, no
+  flow control, no extended caps) and 96 instructions executed;
+- eight coordinate sets in FVFCaps.
+
+D3DCAPS8 still says 1.1.
+
+## Boot 354: the claim alone disables the HAL
+
+V9XD9 on the claim alone: the caps came back zero and CreateDevice
+failed with D3DERR_NOTAVAILABLE (8876086Ah). The debug runtime
+(`d3d9d.dll`, Summer 2004 SDK; LoadDebugRuntime 1, captured with
+V9XODS) said why, three times:
+
+    Direct3D9: (ERROR) :HAL Disabled: Device that support at least shader
+    2.0 has to support separate fog in FVF
+
+The capability is the driver-only `D3DPMISCCAPS_FOGINFVF` (2000h,
+Windows Kit `um\d3dhal.h` 2315, "Device supports separate fog value in
+the FVF"). Microsoft Learn's "Clamping Fog Intensity Per Pixel" says a
+shader 2.0 driver must set it, that the runtime then stops clamping fog
+and sets `D3DPMISCCAPS_FOGANDSPECULARALPHA` itself, and that a vertex
+may then carry a separate fog value (`D3DFVF_FOG`, also 2000h). Neither
+the header nor that page says where in the vertex the fog value sits.
+
+So PrimitiveMiscCaps gains FOGINFVF with the PS 2.0 claim, and
+`v9x_dp2_fvf_layout` refuses an FVF with the 2000h bit: such a draw is
+logged (`dx8-fvf`) instead of drawn with every later field misplaced.
+Before this the bit was ignored. Pre-transformed vertices, as V9XD9's,
+do not carry it; when the runtime sends one is not measured.
+
+The same capture has "DDraw HAL does not support blt"; it was not
+fatal before the claim and is not now.
+
+## Boot 355: V9XD9 PASS
+
+With FOGINFVF the HAL is offered: PixelShaderVersion FFFF0200,
+CreateDevice OK. The new rows, every pixel exact against
+`d9_matches`' tolerance:
+
+| Row | Shader | Expected | Read |
+|---|---|---|---|
+| Ps20C31Green | `mov oC0, c31`, c31 green | FF00FF00 | FF00FF00 |
+| Ps20C31Magenta | the same, c31 changed to magenta | FFFF00FF | FFFF00FF |
+| Ps20S15Yellow | `texld` s15 through t0, times c31 (1, .5, 1, 1), yellow texture | FFFF8000 | FFFF8000 |
+| Ps20S15Cyan | the same, cyan texture swapped in | FF0080FF | FF0080FF |
+
+V9XPS.LOG's `ps9-summary` for the device: 0 draws dropped, 8 triangles
+drawn through `draw_shader9` (four quads). So the draws went through
+the new path, not a fallback, and c31 and s15 changed between draws
+reached the card. The draw and scissor rows still pass.
+
+V9XD32 on the same HAL: PASS (T12-T16, T19, T21; T18 no T&L device and
+T24 no D24S8, as before). 3DMark 2001 SE (DirectX 8, PS 1.1 path), all
+21 tests at 1024x768x32, compressed textures: completed, 5544.
+
+The HAL run was built from the working tree just before the commit that
+records this (installed by WININIT, hash checked).
+
+## Not covered
+
+- Alternating two devices (the plan's context-isolation gate): not yet
+  a V9XD9 row.
+- Shader-written depth: refused by the Oland until its Z-export state
+  is wired; no row.
+- `D3DFVF_FOG` vertices: refused; where the fog value sits is open.
+- Games and 3DMark03: none run under PS 2.0 yet.

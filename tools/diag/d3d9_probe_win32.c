@@ -57,6 +57,18 @@
 #define SURF9_GET_DESC 12
 #define SURF9_LOCK_RECT 13
 #define SURF9_UNLOCK_RECT 14
+/* For the PS 2.0 rows (step 4d), by the same count: IDirect3DDevice9
+ * CreateTexture 23, SetTexture 65, CreatePixelShader 106, SetPixelShader
+ * 107, SetPixelShaderConstantF 109; IDirect3DTexture9 (IUnknown 3,
+ * IDirect3DResource9 8, IDirect3DBaseTexture9 6) LockRect 19,
+ * UnlockRect 20. */
+#define DEV9_CREATE_TEXTURE 23
+#define DEV9_SET_TEXTURE 65
+#define DEV9_CREATE_PIXEL_SHADER 106
+#define DEV9_SET_PIXEL_SHADER 107
+#define DEV9_SET_PIXEL_SHADER_CONSTANT_F 109
+#define TEX9_LOCK_RECT 19
+#define TEX9_UNLOCK_RECT 20
 
 /* D3D_SDK_VERSION of the DirectX 9.0c SDK (d3d9.h). */
 #define D9_SDK_VERSION 32u
@@ -92,6 +104,17 @@
 #define D9_SIDE 64u
 #define D9_RED 0xffff0000ul
 #define D9_BLUE 0xff0000fful
+#define D9_GREEN 0xff00ff00ul
+#define D9_MAGENTA 0xffff00fful
+#define D9_YELLOW 0xffffff00ul
+#define D9_CYAN 0xff00fffful
+/* A yellow and a cyan texel times (1, 0.5, 1, 1). */
+#define D9_ORANGE 0xffff8000ul
+#define D9_AZURE 0xff0080fful
+#define D9_PS_2_0 0xffff0200ul
+#define D9_FVF_TEX1 0x100ul
+#define D9_POOL_MANAGED 1ul
+#define D9_TEXTURE_SIDE 4u
 
 typedef struct d9_object { void **vtbl; } D9_OBJECT;
 
@@ -167,9 +190,54 @@ typedef HRESULT (WINAPI *d9_desc_fn)(D9_OBJECT *, D9_SURFACE_DESC *);
 typedef HRESULT (WINAPI *d9_lock_fn)(D9_OBJECT *, D9_LOCKED *,
                                      const RECT *, DWORD);
 typedef HRESULT (WINAPI *d9_scissor_fn)(D9_OBJECT *, const RECT *);
+typedef HRESULT (WINAPI *d9_create_texture_fn)(D9_OBJECT *, UINT, UINT, UINT,
+                                               DWORD, DWORD, DWORD,
+                                               D9_OBJECT **, void *);
+typedef HRESULT (WINAPI *d9_set_texture_fn)(D9_OBJECT *, DWORD, D9_OBJECT *);
+typedef HRESULT (WINAPI *d9_create_ps_fn)(D9_OBJECT *, const DWORD *,
+                                          D9_OBJECT **);
+typedef HRESULT (WINAPI *d9_set_ps_fn)(D9_OBJECT *, D9_OBJECT *);
+typedef HRESULT (WINAPI *d9_ps_const_fn)(D9_OBJECT *, UINT, const float *,
+                                         UINT);
+typedef HRESULT (WINAPI *d9_tex_lock_fn)(D9_OBJECT *, UINT, D9_LOCKED *,
+                                         const RECT *, DWORD);
+typedef HRESULT (WINAPI *d9_tex_unlock_fn)(D9_OBJECT *, UINT);
 
-/* The HAL's RasterCaps, as the runtime reported them (d9_caps). */
+/* The HAL's RasterCaps and PixelShaderVersion, as the runtime reported
+ * them (d9_caps). */
 static DWORD d9_raster_caps;
+static DWORD d9_ps_version;
+
+/* A pre-transformed vertex with one coordinate set (XYZRHW | TEX1). */
+typedef struct d9_tex_vertex {
+    float x;
+    float y;
+    float z;
+    float rhw;
+    float u;
+    float v;
+} D9_TEX_VERTEX;
+
+/* ps_2_0, hand assembled (docs\specifications\ddi9-on-win9x.md section
+ * 6's token layout):
+ *   mov oC0, c31 */
+static const DWORD d9_ps_constant[] = {
+    0xffff0200ul,
+    0x02000001ul, 0x800f0800ul, 0xa0e4001ful,
+    0x0000fffful
+};
+
+/*   dcl t0.xy; dcl_2d s15; texld r0, t0, s15; mul r0, r0, c31;
+ *   mov oC0, r0 */
+static const DWORD d9_ps_texture[] = {
+    0xffff0200ul,
+    0x0200001ful, 0x80000000ul, 0xb0030000ul,
+    0x0200001ful, 0x90000000ul, 0xa00f080ful,
+    0x03000042ul, 0x800f0000ul, 0xb0e40000ul, 0xa0e4080ful,
+    0x03000005ul, 0x800f0000ul, 0x80e40000ul, 0xa0e4001ful,
+    0x02000001ul, 0x800f0800ul, 0x80e40000ul,
+    0x0000fffful
+};
 
 static HANDLE d9_file = INVALID_HANDLE_VALUE;
 
@@ -256,6 +324,7 @@ static void d9_caps(D9_OBJECT *d3d)
                                                        caps);
     d9_hx("CapsHr", (DWORD)hr);
     d9_raster_caps = caps[D9_CAPS_RASTER];
+    d9_ps_version = caps[D9_CAPS_PIXEL_SHADER_VERSION];
     d9_hx("PixelShaderVersion", caps[D9_CAPS_PIXEL_SHADER_VERSION]);
     d9_hx("VertexShaderVersion", caps[D9_CAPS_VERTEX_SHADER_VERSION]);
     d9_hx("NumSimultaneousRTs", caps[D9_CAPS_NUM_SIMULTANEOUS_RTS]);
@@ -422,6 +491,159 @@ static int d9_scissor(D9_OBJECT *device)
     return pass;
 }
 
+/* A D9_TEXTURE_SIDE square managed A8R8G8B8 texture of one colour, or 0. */
+static D9_OBJECT *d9_texture(D9_OBJECT *device, DWORD argb,
+                             const char *key)
+{
+    D9_OBJECT *texture = 0;
+    D9_LOCKED locked;
+    HRESULT hr;
+    UINT x;
+    UINT y;
+
+    hr = ((d9_create_texture_fn)device->vtbl[DEV9_CREATE_TEXTURE])(
+        device, D9_TEXTURE_SIDE, D9_TEXTURE_SIDE, 1u, 0ul, D9_FMT_A8R8G8B8,
+        D9_POOL_MANAGED, &texture, 0);
+    d9_hx(key, (DWORD)hr);
+    if (hr != 0 || texture == 0) {
+        return 0;
+    }
+    d9_zero(&locked, sizeof(locked));
+    hr = ((d9_tex_lock_fn)texture->vtbl[TEX9_LOCK_RECT])(texture, 0u,
+                                                         &locked, 0, 0ul);
+    if (hr != 0 || locked.bits == 0) {
+        d9_release(texture);
+        return 0;
+    }
+    for (y = 0u; y < D9_TEXTURE_SIDE; ++y) {
+        DWORD *row = (DWORD *)((BYTE *)locked.bits + (INT)y * locked.pitch);
+
+        for (x = 0u; x < D9_TEXTURE_SIDE; ++x) {
+            row[x] = argb;
+        }
+    }
+    ((d9_tex_unlock_fn)texture->vtbl[TEX9_UNLOCK_RECT])(texture, 0u);
+    return texture;
+}
+
+/* One full-target quad drawn under the bound shader and read at the
+ * centre; 1 when the pixel is expected. */
+static int d9_ps_quad(D9_OBJECT *device, const char *key, DWORD expected)
+{
+    static const UINT x[1] = { D9_SIDE / 2u };
+    static const UINT y[1] = { D9_SIDE / 2u };
+    D9_TEX_VERTEX v[6];
+    DWORD argb[1];
+    HRESULT hr;
+    char line[40];
+    int pass;
+    int i;
+
+    for (i = 0; i < 6; ++i) {
+        v[i].z = 0.5f;
+        v[i].rhw = 1.0f;
+    }
+    v[0].x = 0.0f;  v[0].y = 0.0f;  v[0].u = 0.0f; v[0].v = 0.0f;
+    v[1].x = 64.0f; v[1].y = 0.0f;  v[1].u = 1.0f; v[1].v = 0.0f;
+    v[2].x = 0.0f;  v[2].y = 64.0f; v[2].u = 0.0f; v[2].v = 1.0f;
+    v[3] = v[1];
+    v[4].x = 64.0f; v[4].y = 64.0f; v[4].u = 1.0f; v[4].v = 1.0f;
+    v[5] = v[2];
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    hr = ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 2u, v, sizeof(D9_TEX_VERTEX));
+    wsprintfA(line, "%sDrawHr", key);
+    d9_hx(line, (DWORD)hr);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    if (!d9_read(device, key, 1ul, x, y, argb)) {
+        d9_line(key, "FORMAT");
+        return 0;
+    }
+    wsprintfA(line, "%sPixel", key);
+    d9_hx(line, argb[0]);
+    pass = d9_matches(argb[0], expected);
+    d9_line(key, pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/*
+ * The PS 2.0 rows (step 4d of docs\plans\directx9c-shader-model-3.md),
+ * where the HAL reports PS 2.0: c31 drawn green, changed to magenta and
+ * drawn again, so a dropped constant update shows; then s15 sampled
+ * through t0 times c31 (1, 0.5, 1, 1), a yellow texture, then a cyan one
+ * swapped in between draws. 1 when every row is right, or skipped.
+ */
+static int d9_ps20(D9_OBJECT *device)
+{
+    static const float green[4] = { 0.0f, 1.0f, 0.0f, 1.0f };
+    static const float magenta[4] = { 1.0f, 0.0f, 1.0f, 1.0f };
+    static const float half[4] = { 1.0f, 0.5f, 1.0f, 1.0f };
+    D9_OBJECT *shader = 0;
+    D9_OBJECT *yellow;
+    D9_OBJECT *cyan;
+    HRESULT hr;
+    int pass;
+
+    if (d9_ps_version < D9_PS_2_0) {
+        d9_line("Ps20", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+
+    d9_line("Stage", "ps20-constant");
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_ps_constant, &shader);
+    d9_hx("Ps20ConstCreateHr", (DWORD)hr);
+    if (hr != 0 || shader == 0) {
+        d9_line("Ps20", "NO-SHADER");
+        return 0;
+    }
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, shader);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | D9_FVF_TEX1);
+    hr = ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+        device, 31u, green, 1u);
+    d9_hx("Ps20ConstSetHr", (DWORD)hr);
+    pass = d9_ps_quad(device, "Ps20C31Green", D9_GREEN);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+        device, 31u, magenta, 1u);
+    pass = d9_ps_quad(device, "Ps20C31Magenta", D9_MAGENTA) && pass;
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    d9_release(shader);
+
+    d9_line("Stage", "ps20-texture");
+    shader = 0;
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_ps_texture, &shader);
+    d9_hx("Ps20TexCreateHr", (DWORD)hr);
+    yellow = d9_texture(device, D9_YELLOW, "Ps20YellowHr");
+    cyan = d9_texture(device, D9_CYAN, "Ps20CyanHr");
+    if (hr != 0 || shader == 0 || yellow == 0 || cyan == 0) {
+        d9_line("Ps20", "NO-TEXTURE-SHADER");
+        d9_release(shader);
+        d9_release(yellow);
+        d9_release(cyan);
+        return 0;
+    }
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, shader);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+        device, 31u, half, 1u);
+    hr = ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul,
+                                                             yellow);
+    d9_hx("Ps20SetTextureHr", (DWORD)hr);
+    pass = d9_ps_quad(device, "Ps20S15Yellow", D9_ORANGE) && pass;
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul, cyan);
+    pass = d9_ps_quad(device, "Ps20S15Cyan", D9_AZURE) && pass;
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul, 0);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    d9_release(shader);
+    d9_release(yellow);
+    d9_release(cyan);
+    d9_line("Ps20", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
 /* The draw check: 1 when both pixels are right. */
 static int d9_draw(D9_OBJECT *device)
 {
@@ -574,6 +796,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
 
     pass = d9_draw(device);
     pass = d9_scissor(device) && pass;
+    pass = d9_ps20(device) && pass;
 
     d9_line("Stage", "present");
     hr = ((d9_present_fn)device->vtbl[DEV9_PRESENT])(device, 0, 0, 0, 0);

@@ -1000,6 +1000,7 @@ malformed:
 #define V9X_DP2_FVF_XYZRHW        0x004ul
 #define V9X_DP2_FVF_NORMAL        0x010ul
 #define V9X_DP2_FVF_RESERVED1     0x020ul
+#define V9X_DP2_FVF_FOG           0x2000ul
 #define V9X_DP2_FVF_DIFFUSE       0x040ul
 #define V9X_DP2_FVF_SPECULAR      0x080ul
 #define V9X_DP2_FVF_TEXCOUNT(f)   (((f) >> 8) & 0xful)
@@ -1015,6 +1016,14 @@ int v9x_dp2_fvf_layout(v9x_u32 fvf, V9X_DP2_FVF *layout)
 
     if ((fvf & V9X_DP2_FVF_POSITION_MASK) != V9X_DP2_FVF_XYZRHW ||
         (fvf & V9X_DP2_FVF_NORMAL) != 0ul) {
+        return 0;
+    }
+    /* The driver-only D3DFVF_FOG (um\d3dhal.h 2318), which a DDI 9 PS
+     * 2.0 driver invites by claiming D3DPMISCCAPS_FOGINFVF: a separate
+     * fog value, at a place in the vertex no document states. Refused,
+     * so the draw is logged (dx8-fvf), not drawn with every field after
+     * it misplaced. */
+    if ((fvf & V9X_DP2_FVF_FOG) != 0ul) {
         return 0;
     }
     sets = V9X_DP2_FVF_TEXCOUNT(fvf);

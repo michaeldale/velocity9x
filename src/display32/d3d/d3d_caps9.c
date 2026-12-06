@@ -40,6 +40,36 @@ void v9x_d3d_caps9_tail(V9X_D3D_CAPS9_TAIL *tail, v9x_u32 adapter_ordinal)
     tail->NumSimultaneousRTs = 1ul;
 }
 
+/* ps_2_0's register and slot limits (um\d3dhal.h 2424-2494; Microsoft
+ * Learn's ps_2_0 page): 12 temporaries and 96 instruction slots (64
+ * arithmetic, 32 texture); a 2.0 shader has no flow control, so it runs
+ * at most its 96. */
+#define V9X_D3D_CAPS9_PS20_TEMPS 12ul
+#define V9X_D3D_CAPS9_PS20_SLOTS 96ul
+
+/* D3DPMISCCAPS_FOGINFVF, driver-only (um\d3dhal.h 2315). */
+#define V9X_D3DPMISCCAPS_FOGINFVF 0x00002000ul
+
+/* Without it the debug runtime disables the HAL: "Device that support at
+ * least shader 2.0 has to support separate fog in FVF" (the 4570, boot
+ * 354). Microsoft Learn's "Clamping Fog Intensity Per Pixel" page: a
+ * shader 2.0 driver must set it, and the runtime then sets
+ * D3DPMISCCAPS_FOGANDSPECULARALPHA itself and stops clamping fog. */
+v9x_u32 v9x_d3d_caps9_misc_ps20(v9x_u32 misc)
+{
+    return misc | V9X_D3DPMISCCAPS_FOGINFVF;
+}
+
+void v9x_d3d_caps9_ps20(V9X_D3D_CAPS9_TAIL *tail)
+{
+    tail->PS20Caps = 0ul;
+    tail->PS20DynamicFlowControlDepth = 0ul;
+    tail->PS20NumTemps = V9X_D3D_CAPS9_PS20_TEMPS;
+    tail->PS20StaticFlowControlDepth = 0ul;
+    tail->PS20NumInstructionSlots = V9X_D3D_CAPS9_PS20_SLOTS;
+    tail->MaxPShaderInstructionsExecuted = V9X_D3D_CAPS9_PS20_SLOTS;
+}
+
 /* Dynamic textures: the debug runtime disables a DDI 9 HAL without them,
  * "DX9 Device must support dynamic textures and support at least 1
  * NumSimultaneousRTs" (the 4570, boot 348). Every texture here is
