@@ -97,7 +97,12 @@ What changes on Cezanne is the subject of this plan.
    owner's later remarks ("So I am blind there", "it was not selectable")
    leave open whether vbe's 800x600 was ever seen working; asked. Not
    fixed.
-2. **Read-only register probe** (`RNMM.VXD` + `V9XRNMM.EXE`, the
+2. **Done 2026-12-06** through `V9XRNAU` widened to 512 KiB, not a new
+   tool ([record](../decisions/2026-12-06-cezanne-register-probe.md)):
+   512 MiB carve-out at GPU F4_0000_0000 (system 7_F000_0000), GFX on,
+   every engine halted, every microcode ADDR port reads FFFFFFFFh, the
+   PSP apparently running. Phase 3 now starts with a one-register write
+   test of SDMA0_UCODE_ADDR. As planned: **Read-only register probe** (`RNMM.VXD` + `V9XRNMM.EXE`, the
    `V9XRNAU` pattern): the BARs and their sizes; `MC_VM_FB_LOCATION_*`,
    `MC_VM_FB_OFFSET`, the system aperture and AGP registers in both
    GFXHUB and MMHUB; `GRBM_STATUS*`, `SRBM`/`GRBM_SOFT_RESET`; CP, RLC
