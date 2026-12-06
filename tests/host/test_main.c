@@ -203,6 +203,8 @@ unsigned int v9x_run_d3d_caps8_tests(void);
 unsigned int v9x_run_d3d_caps9_tests(void);
 /* tests\host\test_d3d_dp2_dx9.c: the walker's DirectX 9 record lengths. */
 unsigned int v9x_run_d3d_dp2_dx9_tests(void);
+/* tests\host\test_d3d_shader9.c: shader tokens 1.0-3.0 into one list. */
+unsigned int v9x_run_d3d_shader9_tests(void);
 /* tests\host\test_d3d_ps.c: the core's pixel shader state. */
 unsigned int v9x_run_d3d_ps_tests(void);
 
@@ -1642,6 +1644,7 @@ int main(int argc, char **argv)
     failures += v9x_run_d3d_caps8_tests();
     failures += v9x_run_d3d_caps9_tests();
     failures += v9x_run_d3d_dp2_dx9_tests();
+    failures += v9x_run_d3d_shader9_tests();
     failures += v9x_run_d3d_ps11_tests();
     failures += v9x_run_d3d_ps_tests();
     failures += v9x_run_d3d_handles_tests();
