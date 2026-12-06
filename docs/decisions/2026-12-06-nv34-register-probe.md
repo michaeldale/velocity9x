@@ -105,8 +105,14 @@ the owner at hand.
   not only from the VBE.
 - PGRAPH is off under VBE, as on the RIVA 128. A 2D engine bring-up has to
   enable it, as nouveau's `nv04_gr`-style init does, and load a context.
-- BAR1's size is still not read. 128 MiB of memory and BAR0 128 MiB above
-  BAR1 fit a 128 MiB BAR1, but the tier-0 row keeps the 16 MiB mapping.
+- BAR1 is 128 MiB. Read after boot 3 from Windows' own allocation
+  (`HKDD\Config Manager\Enum\C29AA280`, saved as
+  [`cm-enum-0322.json`](../probe/m-28dfmk-nv34-fx5200-2026-12-06/cm-enum-0322.json)):
+  memory D8000000-D8FFFFFF (BAR0, 16 MiB), D0000000-D7FFFFFF (BAR1,
+  128 MiB), 2C000000-2C01FFFF (the ROM BAR, 128 KiB), C0000-CEFFF (the
+  shadowed VBIOS), and the VGA ranges. No config-space write was needed.
+  The tier-0 row still maps 16 MiB; widening it is Phase 3 of
+  [the plan](../plans/nvidia-nv34.md).
 - Not decoded: the PLLs (core and memory clocks), PFB_CONFIG_0, the straps,
   the tile regions (every region's enable bit 0 is clear; the other bits
   read as noise).
