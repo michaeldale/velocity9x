@@ -35,7 +35,19 @@ Phase 1, whose gate is "no change in behaviour from vbe".
   screenshot is clean, and OTG0's totals are the same in both modes:
   ReBIOS scales every mode to one output timing. The stride is ruled
   out; the owner's "stretched" points at ReBIOS's scaler.
-- (2), (3), (4): nothing measured.
+- (2) Boot 62 (bb7d6c9e's ati set, 1024x768x16), `V9XDDP.EXE` from the
+  branch build ([V9XDD](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XDD-b62-ati.INI),
+  [V9XDD2](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XDD2-b62-ati.INI)):
+  Result=COMPLETE in 9.7 s, owner saw only the probe's own patterns. Ten
+  WaitForVerticalBlank calls took 166 ms (60 Hz, as GetMonitorFrequency
+  says). 640x480 flip chain created; every render-target size (320 to
+  1024) passes. The probe has no flip-rate or blit-time keys, so it does
+  not settle the DxDiag flicker; it does show one thing the source
+  reading below got wrong: V9XHW.INI says `Direct3D=not-advertised
+  Direct3DMode=software Direct3DDefault=0`, yet DirectDraw lists a
+  "Direct3D HAL" device (HwFlags 451, RGB565 target, 16-bit Z) and the
+  probe drew through it. Not investigated.
+- (3), (4): nothing measured.
 
 ## What differs between the two packages for this chip (source reading)
 
