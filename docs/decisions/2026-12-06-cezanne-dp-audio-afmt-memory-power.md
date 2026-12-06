@@ -95,8 +95,9 @@ only, hash-matched), boot 58, a Windows 98 restart, nothing run by hand:
 
 Found on the way, not audio: at 800x600x16 the owner saw the screen
 "totally glitched"; 1024x768 is fine. ReBIOS gives that mode a 1664-byte
-pitch, which V9XMODES.INI reports; whether the vbe package showed it the
-same way is asked. Not investigated.
+pitch, which V9XMODES.INI reports. The owner says 800x600 worked under
+the vbe package, so it is the ati row's regression; not investigated
+(plan Phase 1).
 
 ## What it means for the driver
 

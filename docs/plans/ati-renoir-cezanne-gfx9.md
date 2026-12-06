@@ -80,6 +80,11 @@ What changes on Cezanne is the subject of this plan.
    V9XHW.INI `Adapter=AMD Radeon Vega (Cezanne)`, desktop normal per the
    owner. Device Manager still shows the vbe INF's name until the ati
    package is installed properly. GDI and mode-cycle runs not done.
+   **Gate not met at 800x600x16:** a live switch there (boot 58) gave a
+   "totally glitched" screen, where the owner says the vbe package's
+   800x600 worked. ReBIOS gives that mode a 1664-byte pitch, the only
+   16 bpp baseline row whose pitch is not width x 2; 1024x768x16 (pitch
+   2048) is fine. Open, not investigated.
 2. **Read-only register probe** (`RNMM.VXD` + `V9XRNMM.EXE`, the
    `V9XRNAU` pattern): the BARs and their sizes; `MC_VM_FB_LOCATION_*`,
    `MC_VM_FB_OFFSET`, the system aperture and AGP registers in both
