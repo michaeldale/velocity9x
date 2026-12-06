@@ -55,7 +55,7 @@
 #define V9X_RNPS_VXD         "\\\\.\\RNPS.VXD"
 #define V9X_RNPS_MAGIC       0x53504e52ul
 #define V9X_RNPS_RUN         1u
-#define V9X_RNPS_DWORDS      160u
+#define V9X_RNPS_DWORDS      176u
 #define V9X_RNPS_BASE_KEYS   64u
 #define V9X_RNPS_MODE_RING   1ul
 #define V9X_RNPS_MODE_SDMA   2ul
@@ -65,6 +65,20 @@
 #define V9X_RNPS_MODE_CP     6ul
 #define V9X_R_CP             148u
 #define V9X_CP_KEY_COUNT     12u
+#define V9X_R_CP_EXTRA       160u
+#define V9X_CP_EXTRA_COUNT   15u
+/* cp's switches, the mode dword's bits 8 up (renoir_psp_ring.asm). */
+#define V9X_CPF_GOLDEN       0x100ul
+#define V9X_CPF_CONSTANTS    0x200ul
+#define V9X_CPF_RLC_RESTART  0x400ul
+
+static const char * const v9x_cp_extra_keys[V9X_CP_EXTRA_COUNT] = {
+    "CpStalledStat1", "CpStalledStat2", "CpStalledStat3", "CpBusyStat",
+    "CpCpfStatus", "CpCpfBusyStat", "CpCpfStalledStat1", "CpRoqRbStat",
+    "CpCeHeaderDump", "CpFlags", "CpGbAddrConfigBefore",
+    "CpGbAddrConfigAfter", "CpGrbmCntlAfter", "CpShMemConfigAfter",
+    "CpRlcCntlAfterSteps"
+};
 
 static const char * const v9x_cp_keys[V9X_CP_KEY_COUNT] = {
     "CpPolls", "CpScratchAfter", "CpRb0Rptr", "CpRptrWriteback",
@@ -552,7 +566,32 @@ void __stdcall V9xRenoirPspRingEntry(void)
             v9x_finish(5u);
         }
     } else if (v9x_word_is(args, "cp")) {
+        const char *word;
+
         v9x_request.mode = V9X_RNPS_MODE_CP;
+        /* Switch words after "cp", in any order. */
+        word = args + 2;
+        for (;;) {
+            while (*word == ' ' || *word == '\t') {
+                ++word;
+            }
+            if (*word == '\0') {
+                break;
+            }
+            if (v9x_word_is(word, "golden")) {
+                v9x_request.mode |= V9X_CPF_GOLDEN;
+            } else if (v9x_word_is(word, "consts")) {
+                v9x_request.mode |= V9X_CPF_CONSTANTS;
+            } else if (v9x_word_is(word, "rlc")) {
+                v9x_request.mode |= V9X_CPF_RLC_RESTART;
+            } else {
+                v9x_text("Result", "USAGE: V9XRNPS cp [golden] [consts] [rlc]");
+                v9x_finish(5u);
+            }
+            while (*word != '\0' && *word != ' ' && *word != '\t') {
+                ++word;
+            }
+        }
     } else if (*args != '\0') {
         v9x_text("Result",
                  "USAGE: V9XRNPS | V9XRNPS sdma FILE | V9XRNPS run FILE | V9XRNPS test | V9XRNPS gfx | V9XRNPS cp");
@@ -587,16 +626,21 @@ void __stdcall V9xRenoirPspRingEntry(void)
     for (index = 1ul; index < V9X_RNPS_BASE_KEYS; ++index) {
         v9x_key(v9x_rnps_keys[index], v9x_result[index]);
     }
-    if (v9x_request.mode == V9X_RNPS_MODE_GFX ||
-        v9x_request.mode == V9X_RNPS_MODE_CP) {
+    if ((v9x_request.mode & 0xfful) == V9X_RNPS_MODE_GFX ||
+        (v9x_request.mode & 0xfful) == V9X_RNPS_MODE_CP) {
         char name[40];
         int at;
         int from;
         DWORD entry;
 
         for (entry = 0ul; entry < V9X_CP_KEY_COUNT &&
-                          v9x_request.mode == V9X_RNPS_MODE_CP; ++entry) {
+                          (v9x_request.mode & 0xfful) == V9X_RNPS_MODE_CP; ++entry) {
             v9x_key(v9x_cp_keys[entry], v9x_result[V9X_R_CP + entry]);
+        }
+        for (entry = 0ul; entry < V9X_CP_EXTRA_COUNT &&
+                          (v9x_request.mode & 0xfful) == V9X_RNPS_MODE_CP; ++entry) {
+            v9x_key(v9x_cp_extra_keys[entry],
+                    v9x_result[V9X_R_CP_EXTRA + entry]);
         }
         v9x_key("GfxLoaded", v9x_result[V9X_R_GFX_LOADED]);
         for (entry = 0ul; entry < v9x_gfx_count; ++entry) {
@@ -628,31 +672,31 @@ void __stdcall V9xRenoirPspRingEntry(void)
         }
     }
     want = V9X_RNPS_CREATED | V9X_RNPS_DESTROYED;
-    if (v9x_request.mode == V9X_RNPS_MODE_GFX) {
+    if ((v9x_request.mode & 0xfful) == V9X_RNPS_MODE_GFX) {
         want |= V9X_RNPS_TMR_OK | V9X_RNPS_GFX_LOADED;
     }
-    if (v9x_request.mode == V9X_RNPS_MODE_SDMA ||
-        v9x_request.mode == V9X_RNPS_MODE_RUN) {
+    if ((v9x_request.mode & 0xfful) == V9X_RNPS_MODE_SDMA ||
+        (v9x_request.mode & 0xfful) == V9X_RNPS_MODE_RUN) {
         want |= V9X_RNPS_TMR_OK | V9X_RNPS_LOAD_OK;
     }
-    if (v9x_request.mode == V9X_RNPS_MODE_RUN) {
+    if ((v9x_request.mode & 0xfful) == V9X_RNPS_MODE_RUN) {
         want |= V9X_RNPS_SDMA_EXACT;
     }
-    if (v9x_request.mode == V9X_RNPS_MODE_TEST) {
+    if ((v9x_request.mode & 0xfful) == V9X_RNPS_MODE_TEST) {
         want = V9X_RNPS_SDMA_EXACT;
     }
-    if (v9x_request.mode == V9X_RNPS_MODE_CP) {
+    if ((v9x_request.mode & 0xfful) == V9X_RNPS_MODE_CP) {
         want = V9X_RNPS_CP_RAN;
     }
     if ((v9x_result[1] & want) == want) {
         v9x_text("Result",
-                 v9x_request.mode == V9X_RNPS_MODE_RING ?
+                 (v9x_request.mode & 0xfful) == V9X_RNPS_MODE_RING ?
                      "RING-CREATED-AND-DESTROYED" :
-                 v9x_request.mode == V9X_RNPS_MODE_SDMA ?
+                 (v9x_request.mode & 0xfful) == V9X_RNPS_MODE_SDMA ?
                      "SDMA0-LOADED-THROUGH-PSP" :
-                 v9x_request.mode == V9X_RNPS_MODE_GFX ?
+                 (v9x_request.mode & 0xfful) == V9X_RNPS_MODE_GFX ?
                      "GFX-SET-LOADED-THROUGH-PSP" :
-                 v9x_request.mode == V9X_RNPS_MODE_CP ?
+                 (v9x_request.mode & 0xfful) == V9X_RNPS_MODE_CP ?
                      "CP-RAN-SCRATCH-DEADBEEF" :
                      "SDMA0-RAN-BYTE-EXACT");
         v9x_finish(0u);

@@ -57,7 +57,17 @@
 ;      run, with the scratch write alone, left PFP, CE and RCIU busy and
 ;      the scratch unwritten.) Then CE, PFP and ME halted again. GC
 ;      registers read before and after. Needs a CP never started since
-;      the restart: its read pointer is not reset here.
+;      the restart: its read pointer is not reset here. At the stall or
+;      the result, the CP's own stall registers are read (CP_STALLED_STAT1
+;      to 3, CP_BUSY_STAT, CP_CPF_STATUS, CP_CPF_BUSY_STAT,
+;      CP_CPF_STALLED_STAT1, CP_ROQ_RB_STAT, CP_CE_HEADER_DUMP).
+;      Switches, in the mode dword's bits 8 up, each a step of Linux's
+;      gfx_v9_0_hw_init before the CP, done in Linux's order before the
+;      ring setup: 100h golden_settings_gc_9_1_rn (12 read-modify-writes,
+;      soc15_program_register_sequence); 200h constants_init's GRBM_CNTL
+;      READ_TIMEOUT FFh and VMID 0's SH_MEM_CONFIG (ALIGNMENT_MODE
+;      unaligned) and SH_MEM_BASES 0; 400h rlc_resume's RLC stop
+;      (RLC_ENABLE_F32 0, settle), RLC_CGCG_CGLS_CTRL 0, RLC start.
 ;
 ; The SDMA0 test (Phase 2's second half): sdma_v4_0_start for one gfx ring
 ; with the microcode already loaded by the PSP: SEM_WAIT_FAIL_TIMER_CNTL 0;
@@ -253,6 +263,23 @@ PS_SCRATCH_BEFORE       equ 0cafedeadh
 PS_SCRATCH_VALUE        equ 0deadbeefh
 PS_CP_POLL_MAX          equ 2000000
 PS_R_CP                 equ 148 * 4     ; mode 6's own dwords, 148-159
+PS_R_CP_STALL           equ 160 * 4     ; 160-168, PSCpStallRegs
+PS_R_CP_FLAGS           equ 169 * 4
+PS_R_CP_STEPS           equ 170 * 4     ; 170-174, see PS_Cp_Steps
+PS_CP_STALL_COUNT       equ 9
+PS_CP_GOLDEN_COUNT      equ 12
+; Mode 6 switches (PSCpFlags, the mode dword >> 8).
+PS_CPF_GOLDEN           equ 1
+PS_CPF_CONSTANTS        equ 2
+PS_CPF_RLC_RESTART      equ 4
+PS_GC_GRBM_CNTL         equ 08000h
+PS_GRBM_READ_TIMEOUT    equ 000000ffh
+PS_GC_SH_MEM_CONFIG     equ 08c34h
+PS_GC_SH_MEM_BASES      equ 08c28h
+PS_SH_MEM_UNALIGNED     equ 3 SHL 3     ; ALIGNMENT_MODE, SH_MEM_ALIGNMENT_MODE_UNALIGNED
+PS_GC_RLC_CGCG_CGLS     equ 3b124h
+PS_GC_GB_ADDR_CONFIG    equ 098f8h
+PS_RLC_ENABLE_F32       equ 00000001h
 PS_TMR_OFFSET           equ 04000000h
 PS_TMR_BYTES            equ 00400000h
 
@@ -317,7 +344,7 @@ PS_IN_MIN_BYTES         equ 12
 ; Dwords 64 on are mode 5's: entries loaded with status 0, then each
 ; entry's response status, each entry's fence polls, then the GC reads
 ; before and after.
-PS_RESULT_DWORDS        equ 160
+PS_RESULT_DWORDS        equ 176
 PS_R_GFX_LOADED         equ 64 * 4
 PS_R_GFX_STATUS         equ 65 * 4
 PS_R_GFX_POLLS          equ 77 * 4
@@ -390,8 +417,9 @@ PSResult label dword
     dd 0                        ; 61 read-pointer writeback slot
     dd 0                        ; 62 GFX_CONTEXT_STATUS after
     dd 0                        ; 63 SDMA0_F32_CNTL after the re-halt
-    dd (PS_RESULT_DWORDS - 64) dup (0) ; 64-159 mode 5
+    dd (PS_RESULT_DWORDS - 64) dup (0) ; 64-175 modes 5 and 6
 PSConfig     dd 0
+PSCpFlags    dd 0
 PSMode       dd 0
 PSFwBytes    dd 0
 PSFwSource   dd 0
@@ -441,6 +469,31 @@ PSGcRegs label dword
     dd 30100h   ; SCRATCH_REG0
     dd 3e050h   ; CP_PFP_UCODE_ADDR
     dd 3e0f0h   ; RLC_GPM_UCODE_ADDR
+; Mode 6's stall reads, BAR5 offsets, in PSResult order from 160.
+PSCpStallRegs label dword
+    dd 08674h   ; CP_STALLED_STAT1
+    dd 08678h   ; CP_STALLED_STAT2
+    dd 08670h   ; CP_STALLED_STAT3
+    dd 0867ch   ; CP_BUSY_STAT
+    dd 0821ch   ; CP_CPF_STATUS
+    dd 08220h   ; CP_CPF_BUSY_STAT
+    dd 08224h   ; CP_CPF_STALLED_STAT1
+    dd 08780h   ; CP_ROQ_RB_STAT
+    dd 08690h   ; CP_CE_HEADER_DUMP
+; golden_settings_gc_9_1_rn: BAR5 offset, and-mask, or-mask.
+PSCpGolden label dword
+    dd 09a00h, 0fffdf3cfh, 00014104h    ; CB_HW_CONTROL
+    dd 09a08h, 0ff7fffffh, 0a000000h    ; CB_HW_CONTROL_2
+    dd 09834h, 0f00fffffh, 00000400h    ; DB_DEBUG2
+    dd 098f8h, 0f3e777ffh, 24000042h    ; GB_ADDR_CONFIG
+    dd 09908h, 0f3e777ffh, 24000042h    ; GB_ADDR_CONFIG_READ
+    dd 08bf0h, 3fffffffh, 00000001h     ; PA_SC_ENHANCE
+    dd 08bf4h, 0ffffffffh, 04040000h    ; PA_SC_ENHANCE_1
+    dd 30a04h, 0000ff0fh, 00000000h     ; PA_SC_LINE_STIPPLE_STATE
+    dd 09508h, 0fffffeefh, 010b0000h    ; TA_CNTL_AUX
+    dd 0ac10h, 0ffffffffh, 00000000h    ; TCP_CHAN_STEER_HI
+    dd 0ac0ch, 0ffffffffh, 00003120h    ; TCP_CHAN_STEER_LO
+    dd 09c30h, 0ffffffffh, 0000cccch    ; GCEA_PROBE_MAP
 ; Mode 6's ring program (soc15d.h opcodes; header comment).
 PSCpProgram label dword
     dd 0c0004a00h, 20000000h            ; PREAMBLE_CNTL, BEGIN_CLEAR_STATE
@@ -828,10 +881,78 @@ EndProc PS_Load_Gfx
 ; writeback, +16 GRBM_STATUS, +20 CP_STAT, +24 CP_ME_CNTL running,
 ; +28 RLC_CNTL, +32 CP_RB0_CNTL read back, +36 CP_ME_CNTL re-halted,
 ; +40 RLC_STAT, +44 CP_RB0_BASE read back.
+; Mode 6's switched steps (header comment), EBX = BAR5 mapping, ESI = MP0
+; page. Results at PS_R_CP_STEPS: +0 GB_ADDR_CONFIG before, +4 after,
+; +8 GRBM_CNTL after, +12 SH_MEM_CONFIG after, +16 RLC_CNTL after.
+BeginProc PS_Cp_Steps
+    pushad
+    mov     eax, PSCpFlags
+    mov     PSResult[PS_R_CP_FLAGS], eax
+    mov     eax, [ebx+PS_GC_GB_ADDR_CONFIG]
+    mov     PSResult[PS_R_CP_STEPS+0], eax
+
+    test    PSCpFlags, PS_CPF_GOLDEN
+    jz      short PS_Cp_Steps_Constants
+    ; soc15_program_register_sequence: an all-ones and-mask writes the
+    ; value; otherwise clear the mask's bits and OR in value AND mask.
+    mov     edi, OFFSET32 PSCpGolden
+    mov     ecx, PS_CP_GOLDEN_COUNT
+PS_Cp_Golden_Next:
+    mov     edx, [edi]
+    mov     eax, [edi+8]
+    cmp     dword ptr [edi+4], 0ffffffffh
+    je      short PS_Cp_Golden_Write
+    mov     ebp, [edi+4]
+    and     eax, ebp
+    not     ebp
+    and     ebp, [ebx+edx]
+    or      eax, ebp
+PS_Cp_Golden_Write:
+    mov     [ebx+edx], eax
+    add     edi, 12
+    dec     ecx
+    jnz     short PS_Cp_Golden_Next
+
+PS_Cp_Steps_Constants:
+    test    PSCpFlags, PS_CPF_CONSTANTS
+    jz      short PS_Cp_Steps_Rlc
+    mov     eax, [ebx+PS_GC_GRBM_CNTL]
+    or      eax, PS_GRBM_READ_TIMEOUT
+    mov     [ebx+PS_GC_GRBM_CNTL], eax
+    mov     dword ptr [ebx+PS_GC_SH_MEM_CONFIG], PS_SH_MEM_UNALIGNED
+    mov     dword ptr [ebx+PS_GC_SH_MEM_BASES], 0
+
+PS_Cp_Steps_Rlc:
+    test    PSCpFlags, PS_CPF_RLC_RESTART
+    jz      short PS_Cp_Steps_Done
+    mov     eax, [ebx+PS_GC_RLC_CNTL]
+    and     eax, NOT PS_RLC_ENABLE_F32
+    mov     [ebx+PS_GC_RLC_CNTL], eax
+    call    PS_Settle
+    mov     dword ptr [ebx+PS_GC_RLC_CGCG_CGLS], 0
+    mov     eax, [ebx+PS_GC_RLC_CNTL]
+    or      eax, PS_RLC_ENABLE_F32
+    mov     [ebx+PS_GC_RLC_CNTL], eax
+    call    PS_Settle
+
+PS_Cp_Steps_Done:
+    mov     eax, [ebx+PS_GC_GB_ADDR_CONFIG]
+    mov     PSResult[PS_R_CP_STEPS+4], eax
+    mov     eax, [ebx+PS_GC_GRBM_CNTL]
+    mov     PSResult[PS_R_CP_STEPS+8], eax
+    mov     eax, [ebx+PS_GC_SH_MEM_CONFIG]
+    mov     PSResult[PS_R_CP_STEPS+12], eax
+    mov     eax, [ebx+PS_GC_RLC_CNTL]
+    mov     PSResult[PS_R_CP_STEPS+16], eax
+    popad
+    ret
+EndProc PS_Cp_Steps
+
 BeginProc PS_Cp_Test
     pushad
     mov     ebx, PSMmio
     mov     esi, PSMp0
+    call    PS_Cp_Steps
 
     ; The ring and slots zeroed; the program: one SET_UCONFIG_REG, then a
     ; NOP over the rest of the 256 dwords.
@@ -927,6 +1048,20 @@ PS_Cp_Read:
     mov     PSResult[PS_R_CP+20], eax
     mov     eax, [ebx+PS_GC_RLC_STAT]
     mov     PSResult[PS_R_CP+40], eax
+    ; What the CP is waiting on, before the halt changes it.
+    push    esi
+    mov     esi, OFFSET32 PSCpStallRegs
+    mov     edi, OFFSET32 PSResult + PS_R_CP_STALL
+    mov     ecx, PS_CP_STALL_COUNT
+PS_Cp_Stall_Next:
+    mov     edx, [esi]
+    mov     eax, [ebx+edx]
+    mov     [edi], eax
+    add     esi, 4
+    add     edi, 4
+    dec     ecx
+    jnz     short PS_Cp_Stall_Next
+    pop     esi
 
     ; CE, PFP and ME halted again, as found.
     mov     eax, [ebx+PS_GC_CP_ME_CNTL]
@@ -1634,6 +1769,10 @@ BeginProc PS_W32_DeviceIoControl
     mov     eax, [ebp+PS_IN_CONFIG]
     mov     PSConfig, eax
     mov     eax, [ebp+PS_IN_MODE]
+    mov     edx, eax
+    shr     edx, 8
+    mov     PSCpFlags, edx
+    and     eax, 0ffh
     mov     PSMode, eax
     ; The image must lie inside the caller's buffer.
     mov     eax, [ebp+PS_IN_FW_BYTES]
