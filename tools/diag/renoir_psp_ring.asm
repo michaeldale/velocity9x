@@ -26,6 +26,18 @@
 ;      stays halted.
 ;   3  Mode 2, then, if the load answered status 0, the SDMA0 test below.
 ;   4  The SDMA0 test alone, for a boot whose image is already loaded.
+;   5  The graphics set (the PSP plan's Phase 4, first half): ring create,
+;      SETUP_TMR as mode 2, then LOAD_IP_FW once per entry of a table the
+;      caller puts at the start of the image area (a count, then up to 12
+;      pairs of fw type and payload bytes; the payloads follow, in table
+;      order), stopping at the first that does not answer status 0; the
+;      ring destroyed. The caller builds Linux's psp_load_non_psp_fw order
+;      for GC 9.3: SDMA0, CP_CE, CP_PFP, CP_ME, CP_MEC, CP_MEC_ME1 (the
+;      jump table), the RLC restore lists CNTL, GPM, SRM, RLC_G. Nothing
+;      is started. Before the ring and after the destroy it reads, and
+;      never writes, 29 GC registers (PSGcRegs): GFXHUB's aperture and
+;      VM state, GRBM/CP/RLC status and control, SCRATCH_REG0 and two
+;      microcode address ports.
 ;
 ; The SDMA0 test (Phase 2's second half): sdma_v4_0_start for one gfx ring
 ; with the microcode already loaded by the PSP: SEM_WAIT_FAIL_TIMER_CNTL 0;
@@ -169,7 +181,14 @@ PS_RING_BYTES           equ 1000h
 PS_CMD_AT               equ 1000h
 PS_FENCE_AT             equ 2000h
 PS_FW_OFFSET            equ 04900000h
-PS_FW_MAX               equ 8000h
+PS_FW_MAX               equ 80000h      ; mode 5's whole set; below 74 MiB
+; Mode 5's table at the start of the image area: count, then pairs.
+PS_GFX_MAX_ENTRIES      equ 12
+PS_GFX_TABLE_BYTES      equ 4 + PS_GFX_MAX_ENTRIES * 8
+; All of BAR5, for mode 5's GC reads (gc_9_0_offset.h indices, GC_BASE
+; segments 2000h and A000h, times four).
+PS_MMIO_BYTES           equ 80000h
+PS_GC_REG_COUNT         equ 29
 PS_TMR_OFFSET           equ 04000000h
 PS_TMR_BYTES            equ 00400000h
 
@@ -218,6 +237,8 @@ PS_ST_MODE_INVALID      equ 00020000h
 PS_ST_SDMA_RAN          equ 00040000h
 PS_ST_SDMA_TIMEOUT      equ 00080000h
 PS_ST_SDMA_EXACT        equ 00100000h
+PS_ST_GFX_LOADED        equ 00200000h   ; every mode-5 entry status 0
+PS_ST_TABLE_INVALID     equ 00400000h
 
 ; Input: configuration address, mode, image bytes, image.
 PS_IN_CONFIG            equ 0
@@ -227,7 +248,15 @@ PS_IN_FW                equ 12
 PS_IN_MIN_BYTES         equ 12
 
 ; Output, in dwords. Must match renoir_psp_ring_win32.c's key table.
-PS_RESULT_DWORDS        equ 64
+; Dwords 64 on are mode 5's: entries loaded with status 0, then each
+; entry's response status, each entry's fence polls, then the GC reads
+; before and after.
+PS_RESULT_DWORDS        equ 160
+PS_R_GFX_LOADED         equ 64 * 4
+PS_R_GFX_STATUS         equ 65 * 4
+PS_R_GFX_POLLS          equ 77 * 4
+PS_R_GC_BEFORE          equ 90 * 4
+PS_R_GC_AFTER           equ 119 * 4
 
 VxD_LOCKED_DATA_SEG
 PSResult label dword
@@ -295,6 +324,7 @@ PSResult label dword
     dd 0                        ; 61 read-pointer writeback slot
     dd 0                        ; 62 GFX_CONTEXT_STATUS after
     dd 0                        ; 63 SDMA0_F32_CNTL after the re-halt
+    dd (PS_RESULT_DWORDS - 64) dup (0) ; 64-159 mode 5
 PSConfig     dd 0
 PSMode       dd 0
 PSFwBytes    dd 0
@@ -310,6 +340,40 @@ PSSd         dd 0
 PSData       dd 0
 PSSdGpuLo    dd 0
 PSSdGpuHi    dd 0
+PSMmio       dd 0
+PSGfxSource  dd 0
+PSGfxIndex   dd 0
+; Mode 5's GC reads, BAR5 offsets, in PSResult order (win32 key table).
+PSGcRegs label dword
+    dd 0a600h   ; GFXHUB MC_VM_FB_LOCATION_BASE
+    dd 0a604h   ; MC_VM_FB_LOCATION_TOP
+    dd 0a5ach   ; MC_VM_FB_OFFSET
+    dd 0a614h   ; MC_VM_SYSTEM_APERTURE_LOW_ADDR
+    dd 0a618h   ; MC_VM_SYSTEM_APERTURE_HIGH_ADDR
+    dd 0a61ch   ; MC_VM_MX_L1_TLB_CNTL
+    dd 0a200h   ; VM_CONTEXT0_CNTL
+    dd 0a100h   ; VM_L2_CNTL
+    dd 0a610h   ; MC_VM_AGP_BASE
+    dd 0a60ch   ; MC_VM_AGP_BOT
+    dd 0a608h   ; MC_VM_AGP_TOP
+    dd 08010h   ; GRBM_STATUS
+    dd 08008h   ; GRBM_STATUS2
+    dd 08680h   ; CP_STAT
+    dd 086d8h   ; CP_ME_CNTL
+    dd 08234h   ; CP_MEC_CNTL
+    dd 08210h   ; CP_CPC_STATUS
+    dd 0c104h   ; CP_RB0_CNTL
+    dd 08684h   ; CP_ME_HEADER_DUMP
+    dd 08688h   ; CP_PFP_HEADER_DUMP
+    dd 3b000h   ; RLC_CNTL
+    dd 3b010h   ; RLC_STAT
+    dd 3b100h   ; RLC_GPM_STAT
+    dd 3b1a4h   ; RLC_GPM_GENERAL_6
+    dd 3b124h   ; RLC_CGCG_CGLS_CTRL
+    dd 3b200h   ; RLC_SRM_CNTL
+    dd 30100h   ; SCRATCH_REG0
+    dd 3e050h   ; CP_PFP_UCODE_ADDR
+    dd 3e0f0h   ; RLC_GPM_UCODE_ADDR
 ; sdma_v4_0.c golden_settings_sdma_4_3, which Linux applies to SDMA IP
 ; 4.1.2 (Renoir) before the start: page offset, and-mask, or-mask.
 PSGolden label dword
@@ -494,11 +558,10 @@ BeginProc PS_Cmd_Begin
     ret
 EndProc PS_Cmd_Begin
 
-; Mode 2's commands, after a good ring create. ESI = MP0 page.
-BeginProc PS_Load_Sdma
+; GFX_CMD_ID_SETUP_TMR (psp_prep_tmr_cmd_buf), for modes 2 and 5. ESI =
+; MP0 page. CF set unless the PSP answered status 0.
+BeginProc PS_Setup_Tmr
     pushad
-
-    ; GFX_CMD_ID_SETUP_TMR (psp_prep_tmr_cmd_buf).
     mov     eax, PS_GFX_SETUP_TMR
     call    PS_Cmd_Begin
     mov     eax, PSResult[120]
@@ -515,16 +578,30 @@ BeginProc PS_Load_Sdma
     mov     PSResult[136], ecx
     mov     eax, [esi+PS_MP0_C2PMSG_67]
     mov     PSResult[144], eax
-    jnc     short PS_Load_Tmr_Done
+    jnc     short PS_Tmr_Fenced
     or      PSResult[4], PS_ST_TMR_TIMEOUT
-    jmp     PS_Load_Exit
-PS_Load_Tmr_Done:
+    jmp     short PS_Tmr_Failed
+PS_Tmr_Fenced:
     mov     edi, PSBuf
     mov     eax, [edi+PS_CMD_AT+PS_RESP_STATUS_AT]
     mov     PSResult[140], eax
     test    eax, eax
-    jnz     PS_Load_Exit
+    jnz     short PS_Tmr_Failed
     or      PSResult[4], PS_ST_TMR_OK
+    popad
+    clc
+    ret
+PS_Tmr_Failed:
+    popad
+    stc
+    ret
+EndProc PS_Setup_Tmr
+
+; Mode 2's commands, after a good ring create. ESI = MP0 page.
+BeginProc PS_Load_Sdma
+    pushad
+    call    PS_Setup_Tmr
+    jc      PS_Load_Exit
 
     ; The image, to 73 MiB, then GFX_CMD_ID_LOAD_IP_FW SDMA0
     ; (psp_prep_load_ip_fw_cmd_buf).
@@ -583,6 +660,134 @@ PS_Load_Exit:
     popad
     ret
 EndProc PS_Load_Sdma
+
+; EDI = PSResult offset. Reads PSGcRegs into PSResult from there.
+BeginProc PS_Gc_Read
+    pushad
+    mov     ebx, PSMmio
+    mov     esi, OFFSET32 PSGcRegs
+    mov     ecx, PS_GC_REG_COUNT
+    add     edi, OFFSET32 PSResult
+PS_Gc_Read_Next:
+    mov     edx, [esi]
+    mov     eax, [ebx+edx]
+    mov     [edi], eax
+    add     esi, 4
+    add     edi, 4
+    dec     ecx
+    jnz     short PS_Gc_Read_Next
+    popad
+    ret
+EndProc PS_Gc_Read
+
+; Mode 5's commands, after a good ring create. ESI = MP0 page. The
+; table (header comment) at PSFwSource was checked by PS_Run.
+BeginProc PS_Load_Gfx
+    pushad
+    call    PS_Setup_Tmr
+    jc      PS_Gfx_Exit
+
+    mov     eax, PSFwSource
+    add     eax, PS_GFX_TABLE_BYTES
+    mov     PSGfxSource, eax
+    mov     PSGfxIndex, 0
+
+PS_Gfx_Next:
+    mov     ebx, PSGfxIndex
+    mov     ebp, PSFwSource
+    cmp     ebx, [ebp]
+    jae     PS_Gfx_All_Loaded
+
+    ; Entry EBX: type at table + 4 + EBX*8, bytes at + 8. The payload to
+    ; 73 MiB.
+    push    esi
+    mov     esi, PSGfxSource
+    mov     edi, PSFw
+    mov     ecx, [ebp+ebx*8+8]
+    shr     ecx, 2
+    cld
+    rep     movsd
+    mov     PSGfxSource, esi
+    pop     esi
+
+    ; GFX_CMD_ID_LOAD_IP_FW, as mode 2.
+    mov     eax, PS_GFX_LOAD_IP_FW
+    call    PS_Cmd_Begin
+    mov     eax, PSResult[32]
+    sub     eax, PS_BUF_OFFSET
+    mov     edx, PSResult[36]
+    sbb     edx, 0
+    add     eax, PS_FW_OFFSET
+    adc     edx, 0
+    mov     [edi+PS_CMD_FIELDS_AT+0], eax
+    mov     [edi+PS_CMD_FIELDS_AT+4], edx
+    mov     eax, [ebp+ebx*8+8]
+    mov     [edi+PS_CMD_FIELDS_AT+8], eax
+    mov     eax, [ebp+ebx*8+4]
+    mov     [edi+PS_CMD_FIELDS_AT+12], eax
+    call    PS_Submit
+    mov     PSResult[PS_R_GFX_POLLS+ebx*4], ecx
+    jnc     short PS_Gfx_Fenced
+    or      PSResult[4], PS_ST_LOAD_TIMEOUT
+    jmp     short PS_Gfx_Exit
+PS_Gfx_Fenced:
+    mov     edi, PSBuf
+    mov     eax, [edi+PS_CMD_AT+PS_RESP_STATUS_AT]
+    mov     PSResult[PS_R_GFX_STATUS+ebx*4], eax
+    test    eax, eax
+    jnz     short PS_Gfx_Exit
+    inc     ebx
+    mov     PSGfxIndex, ebx
+    mov     PSResult[PS_R_GFX_LOADED], ebx
+    jmp     PS_Gfx_Next
+
+PS_Gfx_All_Loaded:
+    or      PSResult[4], PS_ST_GFX_LOADED
+PS_Gfx_Exit:
+    popad
+    ret
+EndProc PS_Load_Gfx
+
+; Mode 5's table at PSFwSource, against PSFwBytes: a count of 1 to 12,
+; every size non-zero and whole dwords, and the payloads exactly filling
+; the image area after the table. CF set if not.
+BeginProc PS_Check_Table
+    pushad
+    mov     eax, PSFwBytes
+    cmp     eax, PS_GFX_TABLE_BYTES
+    jb      short PS_Table_Bad
+    sub     eax, PS_GFX_TABLE_BYTES
+    mov     ebp, PSFwSource
+    mov     ecx, [ebp]
+    test    ecx, ecx
+    jz      short PS_Table_Bad
+    cmp     ecx, PS_GFX_MAX_ENTRIES
+    ja      short PS_Table_Bad
+    xor     edx, edx
+    xor     ebx, ebx
+PS_Table_Next:
+    mov     edi, [ebp+ebx*8+8]
+    test    edi, edi
+    jz      short PS_Table_Bad
+    test    edi, 3
+    jnz     short PS_Table_Bad
+    cmp     edi, PS_FW_MAX
+    ja      short PS_Table_Bad
+    add     edx, edi
+    inc     ebx
+    cmp     ebx, ecx
+    jb      short PS_Table_Next
+    cmp     edx, eax
+    jne     short PS_Table_Bad
+    popad
+    clc
+    ret
+PS_Table_Bad:
+    or      PSResult[4], PS_ST_TABLE_INVALID
+    popad
+    stc
+    ret
+EndProc PS_Check_Table
 
 ; EAX = an offset in the carve-out. Returns EDX:EAX = its GPU address.
 BeginProc PS_Gpu
@@ -870,6 +1075,8 @@ BeginProc PS_Run
     je      short PS_Run_Check_Image
     cmp     eax, 3
     je      short PS_Run_Check_Image
+    cmp     eax, 5
+    je      short PS_Run_Check_Image
     or      PSResult[4], PS_ST_MODE_INVALID
     jmp     PS_Run_Done
 PS_Run_Check_Image:
@@ -879,7 +1086,12 @@ PS_Run_Check_Image:
     cmp     eax, PS_FW_MAX
     ja      short PS_Run_Bad_Image
     test    eax, 3
-    jz      short PS_Run_Mode_Ok
+    jnz     short PS_Run_Bad_Image
+    cmp     PSMode, 5
+    jne     short PS_Run_Mode_Ok
+    call    PS_Check_Table
+    jnc     short PS_Run_Mode_Ok
+    jmp     PS_Run_Done
 PS_Run_Bad_Image:
     or      PSResult[4], PS_ST_IMAGE_INVALID
     jmp     PS_Run_Done
@@ -949,6 +1161,11 @@ PS_Run_Bars:
     call    PS_Map
     jc      PS_Run_Done
     mov     PSSdma, eax
+    mov     eax, ebx
+    mov     ecx, PS_MMIO_BYTES
+    call    PS_Map
+    jc      PS_Run_Done
+    mov     PSMmio, eax
     ; The carve-out buffers and the image staging.
     mov     ebx, PSResult[12]
     and     ebx, NOT 0fh
@@ -1030,6 +1247,11 @@ PS_Run_Bars:
     jmp     PS_Run_Done
 
 PS_Run_Mailbox:
+    cmp     PSMode, 5
+    jne     short PS_Run_Mailbox_Read
+    mov     edi, PS_R_GC_BEFORE
+    call    PS_Gc_Read
+PS_Run_Mailbox_Read:
     ; The mailbox before.
     mov     esi, PSMp0
     mov     eax, [esi+PS_MP0_C2PMSG_64]
@@ -1095,6 +1317,11 @@ PS_Run_Read_After_Create:
     je      short PS_Run_Destroy
     test    PSResult[4], PS_ST_CREATED
     jz      short PS_Run_Destroy
+    cmp     PSMode, 5
+    jne     short PS_Run_Load_Sdma
+    call    PS_Load_Gfx
+    jmp     short PS_Run_Destroy
+PS_Run_Load_Sdma:
     call    PS_Load_Sdma
 
 PS_Run_Destroy:
@@ -1121,6 +1348,13 @@ PS_Run_After:
     mov     eax, [edi+PS_FENCE_AT]
     mov     PSResult[108], eax
 
+    cmp     PSMode, 5
+    jne     short PS_Run_Mode_3
+    mov     edi, PS_R_GC_AFTER
+    call    PS_Gc_Read
+    jmp     short PS_Run_Done
+
+PS_Run_Mode_3:
     ; Mode 3: run SDMA0 on the image the PSP just accepted.
     cmp     PSMode, 3
     jne     short PS_Run_Done
@@ -1160,6 +1394,7 @@ BeginProc PS_Reset_Result
     mov     PSData, eax
     mov     PSSdGpuLo, eax
     mov     PSSdGpuHi, eax
+    mov     PSMmio, eax
     popad
     ret
 EndProc PS_Reset_Result

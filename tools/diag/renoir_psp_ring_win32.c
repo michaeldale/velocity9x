@@ -16,6 +16,20 @@
  *                      byte through BAR0, and halted again
  *   V9XRNPS test       that SDMA0 test alone (the image already loaded
  *                      earlier in this boot)
+ *   V9XRNPS gfx        the PSP plan's Phase 4, first half: the ring,
+ *                      SETUP_TMR, then LOAD_IP_FW for Linux's whole GC 9.3
+ *                      set in psp_load_non_psp_fw's order, from the
+ *                      current directory: GSSDMA.BIN (SDMA0), GSCE.BIN
+ *                      (CP_CE), GSPFP.BIN (CP_PFP), GSME.BIN (CP_ME),
+ *                      GSMEC.BIN (CP_MEC and its jump table), GSRLC.BIN
+ *                      (the restore lists CNTL, GPM, SRM, then RLC_G);
+ *                      nothing started; GC registers read before and after
+ *
+ * For gfx, each payload is cut as amdgpu_ucode_init_single_fw does for
+ * PSP loading: the MEC without its jump table (ucode_size_bytes - jt_size
+ * * 4) and the table alone (jt_size * 4 from jt_offset * 4 into the
+ * array); the restore lists from rlc_firmware_header_v2_1's sizes and
+ * offsets; everything else ucode_size_bytes from ucode_array_offset_bytes.
  *
  * FILE is an amdgpu image: a little-endian common_firmware_header (Linux
  * amdgpu_ucode.h: size_bytes at 0, ucode_version at 10h, ucode_size_bytes
@@ -37,13 +51,62 @@
 #define V9X_RNPS_VXD         "\\\\.\\RNPS.VXD"
 #define V9X_RNPS_MAGIC       0x53504e52ul
 #define V9X_RNPS_RUN         1u
-#define V9X_RNPS_DWORDS      64u
+#define V9X_RNPS_DWORDS      160u
+#define V9X_RNPS_BASE_KEYS   64u
 #define V9X_RNPS_MODE_RING   1ul
 #define V9X_RNPS_MODE_SDMA   2ul
 #define V9X_RNPS_MODE_RUN    3ul
 #define V9X_RNPS_MODE_TEST   4ul
-#define V9X_FW_MAX           0x8000ul
-#define V9X_FILE_MAX         0x10000ul
+#define V9X_RNPS_MODE_GFX    5ul
+#define V9X_FW_MAX           0x80000ul
+#define V9X_FILE_MAX         0x48000ul
+
+/* Mode 5's table, as renoir_psp_ring.asm: a count, then type/bytes
+ * pairs; the payloads follow it. Result dwords from 64 on. */
+#define V9X_GFX_MAX_ENTRIES  12u
+#define V9X_GFX_TABLE_BYTES  (4ul + V9X_GFX_MAX_ENTRIES * 8ul)
+#define V9X_R_GFX_LOADED     64u
+#define V9X_R_GFX_STATUS     65u
+#define V9X_R_GFX_POLLS      77u
+#define V9X_R_GC_BEFORE      90u
+#define V9X_R_GC_AFTER       119u
+#define V9X_GC_REG_COUNT     29u
+
+/* psp_gfx_if.h enum psp_gfx_fw_type. */
+#define V9X_FW_CP_ME         1ul
+#define V9X_FW_CP_PFP        2ul
+#define V9X_FW_CP_CE         3ul
+#define V9X_FW_CP_MEC        4ul
+#define V9X_FW_CP_MEC_ME1    5ul
+#define V9X_FW_RLC_G         8ul
+#define V9X_FW_SDMA0         9ul
+#define V9X_FW_RLC_GPM_MEM   20ul
+#define V9X_FW_RLC_SRM_MEM   21ul
+#define V9X_FW_RLC_SRM_CNTL  22ul
+
+/* gfx_firmware_header_v1_0 after the common header; rlc v2_1's restore
+ * list fields (amdgpu_ucode.h: v2_0 ends at 68h). */
+#define V9X_HDR_JT_OFFSET    0x24u
+#define V9X_HDR_JT_SIZE      0x28u
+#define V9X_RLC_CNTL_SIZE    0x74u
+#define V9X_RLC_CNTL_OFFSET  0x78u
+#define V9X_RLC_GPM_SIZE     0x84u
+#define V9X_RLC_GPM_OFFSET   0x88u
+#define V9X_RLC_SRM_SIZE     0x94u
+#define V9X_RLC_SRM_OFFSET   0x98u
+#define V9X_RLC_V21_MIN      0x9cu
+#define V9X_HDR_VERSION      0x08u   /* major (16 bits), minor (16 bits) */
+
+static const char * const v9x_gc_keys[V9X_GC_REG_COUNT] = {
+    "GcFbLocationBase", "GcFbLocationTop", "GcFbOffset",
+    "GcSysApertureLow", "GcSysApertureHigh", "GcMxL1TlbCntl",
+    "GcVmContext0Cntl", "GcVmL2Cntl", "GcAgpBase", "GcAgpBot", "GcAgpTop",
+    "GrbmStatus", "GrbmStatus2", "CpStat", "CpMeCntl", "CpMecCntl",
+    "CpCpcStatus", "CpRb0Cntl", "CpMeHeaderDump", "CpPfpHeaderDump",
+    "RlcCntl", "RlcStat", "RlcGpmStat", "RlcGpmGeneral6",
+    "RlcCgcgCglsCtrl", "RlcSrmCntl", "ScratchReg0", "CpPfpUcodeAddr",
+    "RlcGpmUcodeAddr"
+};
 #define V9X_PCI_ADDRESS      ((WORD)0x0cf8u)
 #define V9X_PCI_DATA         ((WORD)0x0cfcu)
 #define V9X_PCI_ENABLE       0x80000000ul
@@ -65,7 +128,7 @@ static void v9x_outpd(WORD port, DWORD value);
 #pragma aux v9x_outpd = "out dx,eax" parm [dx] [eax] modify exact []
 
 /* RNPS.VXD's output, dword for dword (renoir_psp_ring.asm PSResult). */
-static const char * const v9x_rnps_keys[V9X_RNPS_DWORDS] = {
+static const char * const v9x_rnps_keys[V9X_RNPS_BASE_KEYS] = {
     "Magic", "Status", "Id", "Bar0", "Bar0High", "Bar5", "Cf8",
     "FbLocationBase", "RingLow", "RingHigh",
     "Msg64Before", "Msg67Before", "Msg69Before", "Msg70Before",
@@ -93,6 +156,7 @@ static const char * const v9x_rnps_keys[V9X_RNPS_DWORDS] = {
 #define V9X_RNPS_TMR_OK      0x00004000ul
 #define V9X_RNPS_LOAD_OK     0x00010000ul
 #define V9X_RNPS_SDMA_EXACT  0x00100000ul
+#define V9X_RNPS_GFX_LOADED  0x00200000ul
 
 struct v9x_rnps_request {
     DWORD config;
@@ -100,6 +164,10 @@ struct v9x_rnps_request {
     DWORD fw_bytes;
     BYTE fw[V9X_FW_MAX];
 };
+
+/* Mode 5: one table entry being appended. */
+static DWORD v9x_gfx_count;
+static DWORD v9x_gfx_fill;
 
 static struct v9x_rnps_request v9x_request;
 static BYTE v9x_file[V9X_FILE_MAX];
@@ -260,6 +328,173 @@ static int v9x_load_image(const char *args)
     return 1;
 }
 
+static void v9x_put32(BYTE *at, DWORD value)
+{
+    at[0] = (BYTE)value;
+    at[1] = (BYTE)(value >> 8);
+    at[2] = (BYTE)(value >> 16);
+    at[3] = (BYTE)(value >> 24);
+}
+
+/* Reads NAME whole into v9x_file; returns its size, 0 on failure (after
+ * recording why). The size must match the header's size_bytes. */
+static DWORD v9x_read_image(const char *name)
+{
+    HANDLE file;
+    DWORD got;
+
+    file = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING,
+                       0, 0);
+    if (file == INVALID_HANDLE_VALUE) {
+        v9x_text("Result", "IMAGE-NOT-FOUND");
+        v9x_text("MissingImage", name);
+        return 0ul;
+    }
+    got = 0ul;
+    if (!ReadFile(file, v9x_file, sizeof(v9x_file), &got, 0)) {
+        got = 0ul;
+    }
+    CloseHandle(file);
+    if (got < V9X_HDR_MIN || v9x_le32(v9x_file + V9X_HDR_SIZE_BYTES) != got) {
+        v9x_text("Result", "IMAGE-HEADER-INCONSISTENT");
+        v9x_text("BadImage", name);
+        return 0ul;
+    }
+    return got;
+}
+
+/* Appends BYTES of v9x_file from OFFSET as fw TYPE. Returns nonzero on
+ * success. KEY names the entry in the report. */
+static int v9x_gfx_add(const char *key, DWORD type, DWORD offset,
+                       DWORD bytes, DWORD file_bytes)
+{
+    char name[32];
+    DWORD index;
+    int at;
+
+    if (bytes == 0ul || (bytes & 3ul) != 0ul || offset > file_bytes ||
+        bytes > file_bytes - offset ||
+        v9x_gfx_count >= V9X_GFX_MAX_ENTRIES ||
+        bytes > V9X_FW_MAX - v9x_gfx_fill) {
+        v9x_text("Result", "IMAGE-HEADER-INCONSISTENT");
+        v9x_text("BadEntry", key);
+        return 0;
+    }
+    for (index = 0ul; index < bytes; ++index) {
+        v9x_request.fw[v9x_gfx_fill + index] = v9x_file[offset + index];
+    }
+    v9x_put32(v9x_request.fw + 4ul + v9x_gfx_count * 8ul, type);
+    v9x_put32(v9x_request.fw + 8ul + v9x_gfx_count * 8ul, bytes);
+
+    /* Fw<n>Name / Type / Bytes in the report. */
+    name[0] = 'F';
+    name[1] = 'w';
+    name[2] = (char)('0' + (int)(v9x_gfx_count / 10ul));
+    name[3] = (char)('0' + (int)(v9x_gfx_count % 10ul));
+    for (at = 0; "Name"[at] != '\0'; ++at) {
+        name[4 + at] = "Name"[at];
+    }
+    name[4 + at] = '\0';
+    v9x_text(name, key);
+    name[4] = 'T'; name[5] = 'y'; name[6] = 'p'; name[7] = 'e'; name[8] = '\0';
+    v9x_key(name, type);
+    name[4] = 'B'; name[5] = 'y'; name[6] = 't'; name[7] = 'e';
+    name[8] = 's'; name[9] = '\0';
+    v9x_key(name, bytes);
+
+    v9x_gfx_fill += bytes;
+    ++v9x_gfx_count;
+    return 1;
+}
+
+/* The common case: ucode_size_bytes from ucode_array_offset_bytes. */
+static int v9x_gfx_add_plain(const char *key, DWORD type, DWORD got)
+{
+    return v9x_gfx_add(key, type, v9x_le32(v9x_file + V9X_HDR_ARRAY_OFFSET),
+                       v9x_le32(v9x_file + V9X_HDR_UCODE_BYTES), got);
+}
+
+/* Mode 5's request: the table, then every payload, in Linux's order. */
+static int v9x_build_gfx(void)
+{
+    DWORD got;
+    DWORD array;
+    DWORD ucode;
+    DWORD jt_offset;
+    DWORD jt_size;
+
+    v9x_gfx_count = 0ul;
+    v9x_gfx_fill = V9X_GFX_TABLE_BYTES;
+
+    got = v9x_read_image("GSSDMA.BIN");
+    if (got == 0ul || !v9x_gfx_add_plain("SDMA0", V9X_FW_SDMA0, got)) {
+        return 0;
+    }
+    got = v9x_read_image("GSCE.BIN");
+    if (got == 0ul || !v9x_gfx_add_plain("CP_CE", V9X_FW_CP_CE, got)) {
+        return 0;
+    }
+    got = v9x_read_image("GSPFP.BIN");
+    if (got == 0ul || !v9x_gfx_add_plain("CP_PFP", V9X_FW_CP_PFP, got)) {
+        return 0;
+    }
+    got = v9x_read_image("GSME.BIN");
+    if (got == 0ul || !v9x_gfx_add_plain("CP_ME", V9X_FW_CP_ME, got)) {
+        return 0;
+    }
+
+    got = v9x_read_image("GSMEC.BIN");
+    if (got == 0ul) {
+        return 0;
+    }
+    array = v9x_le32(v9x_file + V9X_HDR_ARRAY_OFFSET);
+    ucode = v9x_le32(v9x_file + V9X_HDR_UCODE_BYTES);
+    jt_offset = v9x_le32(v9x_file + V9X_HDR_JT_OFFSET);
+    jt_size = v9x_le32(v9x_file + V9X_HDR_JT_SIZE);
+    if (jt_size * 4ul >= ucode) {
+        v9x_text("Result", "IMAGE-HEADER-INCONSISTENT");
+        v9x_text("BadEntry", "CP_MEC");
+        return 0;
+    }
+    if (!v9x_gfx_add("CP_MEC", V9X_FW_CP_MEC, array, ucode - jt_size * 4ul,
+                     got) ||
+        !v9x_gfx_add("CP_MEC_JT", V9X_FW_CP_MEC_ME1,
+                     array + jt_offset * 4ul, jt_size * 4ul, got)) {
+        return 0;
+    }
+
+    got = v9x_read_image("GSRLC.BIN");
+    if (got == 0ul) {
+        return 0;
+    }
+    /* rlc_firmware_header v2.1 or later carries the restore lists. */
+    if (got < V9X_RLC_V21_MIN ||
+        (v9x_le32(v9x_file + V9X_HDR_VERSION) & 0xfffful) != 2ul ||
+        (v9x_le32(v9x_file + V9X_HDR_VERSION) >> 16) < 1ul) {
+        v9x_text("Result", "IMAGE-HEADER-INCONSISTENT");
+        v9x_text("BadEntry", "RLC header not v2.1");
+        return 0;
+    }
+    if (!v9x_gfx_add("RLC_SRM_CNTL", V9X_FW_RLC_SRM_CNTL,
+                     v9x_le32(v9x_file + V9X_RLC_CNTL_OFFSET),
+                     v9x_le32(v9x_file + V9X_RLC_CNTL_SIZE), got) ||
+        !v9x_gfx_add("RLC_GPM_MEM", V9X_FW_RLC_GPM_MEM,
+                     v9x_le32(v9x_file + V9X_RLC_GPM_OFFSET),
+                     v9x_le32(v9x_file + V9X_RLC_GPM_SIZE), got) ||
+        !v9x_gfx_add("RLC_SRM_MEM", V9X_FW_RLC_SRM_MEM,
+                     v9x_le32(v9x_file + V9X_RLC_SRM_OFFSET),
+                     v9x_le32(v9x_file + V9X_RLC_SRM_SIZE), got) ||
+        !v9x_gfx_add_plain("RLC_G", V9X_FW_RLC_G, got)) {
+        return 0;
+    }
+
+    v9x_put32(v9x_request.fw, v9x_gfx_count);
+    v9x_request.fw_bytes = v9x_gfx_fill;
+    v9x_key("GfxEntries", v9x_gfx_count);
+    v9x_key("GfxBytes", v9x_gfx_fill);
+    return 1;
+}
+
 static int v9x_word_is(const char *at, const char *word)
 {
     while (*word != '\0') {
@@ -297,9 +532,14 @@ void __stdcall V9xRenoirPspRingEntry(void)
         }
     } else if (v9x_word_is(args, "test")) {
         v9x_request.mode = V9X_RNPS_MODE_TEST;
+    } else if (v9x_word_is(args, "gfx")) {
+        v9x_request.mode = V9X_RNPS_MODE_GFX;
+        if (!v9x_build_gfx()) {
+            v9x_finish(5u);
+        }
     } else if (*args != '\0') {
         v9x_text("Result",
-                 "USAGE: V9XRNPS | V9XRNPS sdma FILE | V9XRNPS run FILE | V9XRNPS test");
+                 "USAGE: V9XRNPS | V9XRNPS sdma FILE | V9XRNPS run FILE | V9XRNPS test | V9XRNPS gfx");
         v9x_finish(5u);
     }
 
@@ -328,10 +568,48 @@ void __stdcall V9xRenoirPspRingEntry(void)
         v9x_text("Result", "DIOC-FAILED");
         v9x_finish(3u);
     }
-    for (index = 1ul; index < V9X_RNPS_DWORDS; ++index) {
+    for (index = 1ul; index < V9X_RNPS_BASE_KEYS; ++index) {
         v9x_key(v9x_rnps_keys[index], v9x_result[index]);
     }
+    if (v9x_request.mode == V9X_RNPS_MODE_GFX) {
+        char name[40];
+        int at;
+        int from;
+        DWORD entry;
+
+        v9x_key("GfxLoaded", v9x_result[V9X_R_GFX_LOADED]);
+        for (entry = 0ul; entry < v9x_gfx_count; ++entry) {
+            name[0] = 'F';
+            name[1] = 'w';
+            name[2] = (char)('0' + (int)(entry / 10ul));
+            name[3] = (char)('0' + (int)(entry % 10ul));
+            name[4] = 'S'; name[5] = 't'; name[6] = 'a'; name[7] = 't';
+            name[8] = 'u'; name[9] = 's'; name[10] = '\0';
+            v9x_key(name, v9x_result[V9X_R_GFX_STATUS + entry]);
+            name[4] = 'P'; name[5] = 'o'; name[6] = 'l'; name[7] = 'l';
+            name[8] = 's'; name[9] = '\0';
+            v9x_key(name, v9x_result[V9X_R_GFX_POLLS + entry]);
+        }
+        for (entry = 0ul; entry < V9X_GC_REG_COUNT; ++entry) {
+            for (at = 0; v9x_gc_keys[entry][at] != '\0'; ++at) {
+                name[at] = v9x_gc_keys[entry][at];
+            }
+            from = at;
+            name[at++] = 'B'; name[at++] = 'e'; name[at++] = 'f';
+            name[at++] = 'o'; name[at++] = 'r'; name[at++] = 'e';
+            name[at] = '\0';
+            v9x_key(name, v9x_result[V9X_R_GC_BEFORE + entry]);
+            at = from;
+            name[at++] = 'A'; name[at++] = 'f'; name[at++] = 't';
+            name[at++] = 'e'; name[at++] = 'r';
+            name[at] = '\0';
+            v9x_key(name, v9x_result[V9X_R_GC_AFTER + entry]);
+        }
+    }
     want = V9X_RNPS_CREATED | V9X_RNPS_DESTROYED;
+    if (v9x_request.mode == V9X_RNPS_MODE_GFX) {
+        want |= V9X_RNPS_TMR_OK | V9X_RNPS_GFX_LOADED;
+    }
     if (v9x_request.mode == V9X_RNPS_MODE_SDMA ||
         v9x_request.mode == V9X_RNPS_MODE_RUN) {
         want |= V9X_RNPS_TMR_OK | V9X_RNPS_LOAD_OK;
@@ -348,6 +626,8 @@ void __stdcall V9xRenoirPspRingEntry(void)
                      "RING-CREATED-AND-DESTROYED" :
                  v9x_request.mode == V9X_RNPS_MODE_SDMA ?
                      "SDMA0-LOADED-THROUGH-PSP" :
+                 v9x_request.mode == V9X_RNPS_MODE_GFX ?
+                     "GFX-SET-LOADED-THROUGH-PSP" :
                      "SDMA0-RAN-BYTE-EXACT");
         v9x_finish(0u);
     }
