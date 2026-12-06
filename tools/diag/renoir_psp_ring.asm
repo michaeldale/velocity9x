@@ -42,7 +42,7 @@
 ;      already loaded by mode 5, which leaves the RLC running: Linux's
 ;      gfx_v9_0_cp_gfx_resume and gfx_v9_0_ring_test_ring, without the
 ;      clear-state preamble and without doorbells: CP_RB_WPTR_DELAY 0,
-;      CP_RB_VMID 0, CP_RB0_CNTL RB_BUFSZ 9 RB_BLKSZ 7 (a 4 KiB ring),
+;      CP_RB_VMID 0, CP_RB0_CNTL RB_BUFSZ 10 RB_BLKSZ 8 (an 8 KiB ring),
 ;      WPTR 0, RPTR_ADDR and WPTR_POLL_ADDR in the carve-out, CNTL again
 ;      after the settle, RB0_BASE, DOORBELL_EN 0, CP_MAX_CONTEXT 7,
 ;      CP_DEVICE_ID 1, CP_ME_CNTL's CE/PFP/ME halts cleared; then
@@ -67,7 +67,15 @@
 ;      soc15_program_register_sequence); 200h constants_init's GRBM_CNTL
 ;      READ_TIMEOUT FFh and VMID 0's SH_MEM_CONFIG (ALIGNMENT_MODE
 ;      unaligned) and SH_MEM_BASES 0; 400h rlc_resume's RLC stop
-;      (RLC_ENABLE_F32 0, settle), RLC_CGCG_CGLS_CTRL 0, RLC start.
+;      (RLC_ENABLE_F32 0, settle), RLC_CGCG_CGLS_CTRL 0, RLC start;
+;      800h csb: gfx_v9_0_init_csb (the clear-state stream of
+;      renoir_gfx9_clear_state.inc, 904 dwords, in the carve-out, and
+;      RLC_CSIB_ADDR_HI/LO/LENGTH at it), done before 400h's RLC start as
+;      rlc_resume does, and the ring then carries cp_gfx_start's whole
+;      sequence: that stream (ending in CLEAR_STATE), SET_BASE,
+;      VGT_INDEX_TYPE, then the scratch write, padded to 1024 dwords;
+;      1000h bcast: GRBM_GFX_INDEX = E0000000h (SE, SH and instance
+;      broadcast), first. GRBM_GFX_INDEX is read before any step.
 ;
 ; The SDMA0 test (Phase 2's second half): sdma_v4_0_start for one gfx ring
 ; with the microcode already loaded by the PSP: SEM_WAIT_FAIL_TIMER_CNTL 0;
@@ -224,10 +232,12 @@ PS_GC_REG_COUNT         equ 29
 ; and write-pointer poll slots after it. GC registers (gc_9_0_offset.h,
 ; BAR5 offsets) and fields (gc_9_0_sh_mask.h).
 PS_CP_OFFSET            equ 04c00000h
-PS_CP_BYTES             equ 2000h
-PS_CP_RPTR_AT           equ 1000h
-PS_CP_WPTR_AT           equ 1008h
-PS_CP_RING_DWORDS       equ 256         ; written, of the 1024
+PS_CP_BYTES             equ 4000h
+PS_CP_RPTR_AT           equ 2000h       ; after the 8 KiB ring
+PS_CP_WPTR_AT           equ 2008h
+PS_CP_CSB_AT            equ 3000h       ; the clear-state buffer (csb)
+PS_CP_RING_SHORT        equ 256         ; dwords written without csb
+PS_CP_RING_LONG         equ 1024        ; with csb, of the ring's 2048
 PS_GC_CP_RB_WPTR_DELAY  equ 08704h
 PS_GC_CP_RB0_RPTR       equ 08700h
 PS_GC_CP_ME_CNTL        equ 086d8h
@@ -249,7 +259,7 @@ PS_GC_CP_RB0_BASE_HI    equ 0c2c4h
 PS_GC_RLC_CNTL          equ 3b000h
 PS_GC_RLC_STAT          equ 3b010h
 PS_GC_SCRATCH_REG0      equ 30100h
-PS_CP_RB0_CNTL_VALUE    equ 0709h       ; RB_BUFSZ 9, RB_BLKSZ 7
+PS_CP_RB0_CNTL_VALUE    equ 080ah       ; RB_BUFSZ 10, RB_BLKSZ 8: 8 KiB
 PS_CP_HALTS             equ 15000000h   ; CE_HALT, PFP_HALT, ME_HALT
 PS_CP_DOORBELL_EN       equ 40000000h
 PS_CP_MAX_CONTEXT_VALUE equ 7           ; max_hw_contexts 8, minus 1
@@ -257,8 +267,9 @@ PS_RPTR_ADDR_HI_MASK    equ 0000ffffh
 ; soc15d.h: PACKET3(op, n) = 3 << 30 | n << 16 | op << 8.
 PS_PKT3_SET_UCONFIG_1   equ 0c0017900h  ; SET_UCONFIG_REG (79h), one value
 PS_SCRATCH_UCONFIG      equ 40h         ; C040h - SET_UCONFIG_REG_START C000h
-PS_PKT3_NOP_PAD         equ 0c0ed1000h  ; NOP (10h), 237 + 1 dwords
-PS_CP_PROGRAM_DWORDS    equ 17          ; PSCpProgram, before the NOP
+PS_PKT3_NOP             equ 0c0001000h  ; NOP (10h); count n in 29:16
+PS_CP_HEAD_DWORDS       equ 7           ; PSCpHead
+PS_CP_TAIL_DWORDS       equ 10          ; PSCpTail
 PS_SCRATCH_BEFORE       equ 0cafedeadh
 PS_SCRATCH_VALUE        equ 0deadbeefh
 PS_CP_POLL_MAX          equ 2000000
@@ -272,6 +283,14 @@ PS_CP_GOLDEN_COUNT      equ 12
 PS_CPF_GOLDEN           equ 1
 PS_CPF_CONSTANTS        equ 2
 PS_CPF_RLC_RESTART      equ 4
+PS_CPF_CSB              equ 8
+PS_CPF_BROADCAST        equ 10h
+PS_GC_GRBM_GFX_INDEX    equ 30800h
+PS_GRBM_BROADCAST       equ 0e0000000h  ; SE, INSTANCE, SH broadcast writes
+PS_GC_RLC_CSIB_ADDR_LO  equ 3b288h
+PS_GC_RLC_CSIB_ADDR_HI  equ 3b28ch
+PS_GC_RLC_CSIB_LENGTH   equ 3b290h
+PS_R_CP_GFX_INDEX       equ 175 * 4
 PS_GC_GRBM_CNTL         equ 08000h
 PS_GRBM_READ_TIMEOUT    equ 000000ffh
 PS_GC_SH_MEM_CONFIG     equ 08c34h
@@ -420,6 +439,7 @@ PSResult label dword
     dd (PS_RESULT_DWORDS - 64) dup (0) ; 64-175 modes 5 and 6
 PSConfig     dd 0
 PSCpFlags    dd 0
+PSCpRingDwords dd 0
 PSMode       dd 0
 PSFwBytes    dd 0
 PSFwSource   dd 0
@@ -494,14 +514,18 @@ PSCpGolden label dword
     dd 0ac10h, 0ffffffffh, 00000000h    ; TCP_CHAN_STEER_HI
     dd 0ac0ch, 0ffffffffh, 00003120h    ; TCP_CHAN_STEER_LO
     dd 09c30h, 0ffffffffh, 0000cccch    ; GCEA_PROBE_MAP
-; Mode 6's ring program (soc15d.h opcodes; header comment).
-PSCpProgram label dword
+; Mode 6's ring program (soc15d.h opcodes; header comment): without
+; csb, PSCpHead then PSCpTail; with csb, PSCsb (the clear-state stream
+; with CLEAR_STATE, as gfx_v9_0_cp_gfx_start sends it) then PSCpTail.
+PSCpHead label dword
     dd 0c0004a00h, 20000000h            ; PREAMBLE_CNTL, BEGIN_CLEAR_STATE
     dd 0c0012800h, 80000000h, 80000000h ; CONTEXT_CONTROL
     dd 0c0004a00h, 30000000h            ; PREAMBLE_CNTL, END_CLEAR_STATE
+PSCpTail label dword
     dd 0c0021100h, 3, 8000h, 8000h      ; SET_BASE CE_PARTITION_BASE
     dd 0c0017900h, 20000243h, 0         ; SET_UCONFIG_REG (INDEX_TYPE) VGT_INDEX_TYPE
     dd PS_PKT3_SET_UCONFIG_1, PS_SCRATCH_UCONFIG, PS_SCRATCH_VALUE
+include renoir_gfx9_clear_state.inc
 ; sdma_v4_0.c golden_settings_sdma_4_3, which Linux applies to SDMA IP
 ; 4.1.2 (Renoir) before the start: page offset, and-mask, or-mask.
 PSGolden label dword
@@ -890,7 +914,16 @@ BeginProc PS_Cp_Steps
     mov     PSResult[PS_R_CP_FLAGS], eax
     mov     eax, [ebx+PS_GC_GB_ADDR_CONFIG]
     mov     PSResult[PS_R_CP_STEPS+0], eax
+    mov     eax, [ebx+PS_GC_GRBM_GFX_INDEX]
+    mov     PSResult[PS_R_CP_GFX_INDEX], eax
 
+    ; bcast: GRBM_GFX_INDEX back to broadcast, as Linux leaves it after
+    ; every amdgpu_gfx_select_se_sh.
+    test    PSCpFlags, PS_CPF_BROADCAST
+    jz      short PS_Cp_Steps_Golden
+    mov     dword ptr [ebx+PS_GC_GRBM_GFX_INDEX], PS_GRBM_BROADCAST
+
+PS_Cp_Steps_Golden:
     test    PSCpFlags, PS_CPF_GOLDEN
     jz      short PS_Cp_Steps_Constants
     ; soc15_program_register_sequence: an all-ones and-mask writes the
@@ -915,12 +948,36 @@ PS_Cp_Golden_Write:
 
 PS_Cp_Steps_Constants:
     test    PSCpFlags, PS_CPF_CONSTANTS
-    jz      short PS_Cp_Steps_Rlc
+    jz      short PS_Cp_Steps_Csb
     mov     eax, [ebx+PS_GC_GRBM_CNTL]
     or      eax, PS_GRBM_READ_TIMEOUT
     mov     [ebx+PS_GC_GRBM_CNTL], eax
     mov     dword ptr [ebx+PS_GC_SH_MEM_CONFIG], PS_SH_MEM_UNALIGNED
     mov     dword ptr [ebx+PS_GC_SH_MEM_BASES], 0
+
+PS_Cp_Steps_Csb:
+    ; csb: gfx_v9_0_init_csb, the clear-state stream in the carve-out and
+    ; the RLC's CSIB pointed at it (address low dword-aligned, length in
+    ; dwords as amdgpu_gfx_rlc_init_csb's clear_state_size).
+    test    PSCpFlags, PS_CPF_CSB
+    jz      short PS_Cp_Steps_Rlc
+    push    esi
+    mov     esi, OFFSET32 PSCsb
+    mov     edi, PSCp
+    add     edi, PS_CP_CSB_AT
+    mov     ecx, PS_CSB_DWORDS
+    cld
+    rep     movsd
+    pop     esi
+    mov     edi, PSHdp
+    mov     dword ptr [edi+PS_HDP_FLUSH], 0
+    mov     eax, [edi+PS_HDP_FLUSH]
+    mov     eax, PS_CP_OFFSET + PS_CP_CSB_AT
+    call    PS_Gpu
+    mov     [ebx+PS_GC_RLC_CSIB_ADDR_HI], edx
+    and     eax, NOT 3
+    mov     [ebx+PS_GC_RLC_CSIB_ADDR_LO], eax
+    mov     dword ptr [ebx+PS_GC_RLC_CSIB_LENGTH], PS_CSB_DWORDS
 
 PS_Cp_Steps_Rlc:
     test    PSCpFlags, PS_CPF_RLC_RESTART
@@ -952,22 +1009,45 @@ BeginProc PS_Cp_Test
     pushad
     mov     ebx, PSMmio
     mov     esi, PSMp0
-    call    PS_Cp_Steps
 
-    ; The ring and slots zeroed; the program: one SET_UCONFIG_REG, then a
-    ; NOP over the rest of the 256 dwords.
+    ; The ring, slots and clear-state buffer zeroed first (csb's step
+    ; then fills its buffer).
     mov     edi, PSCp
     mov     ecx, PS_CP_BYTES / 4
     xor     eax, eax
     cld
     rep     stosd
+    call    PS_Cp_Steps
+
+    ; The program (PSCpHead or PSCsb, then PSCpTail), then one NOP over
+    ; the rest of PSCpRingDwords; EBP = dwords written.
     mov     edi, PSCp
     push    esi
-    mov     esi, OFFSET32 PSCpProgram
-    mov     ecx, PS_CP_PROGRAM_DWORDS
+    test    PSCpFlags, PS_CPF_CSB
+    jnz     short PS_Cp_Head_Csb
+    mov     esi, OFFSET32 PSCpHead
+    mov     ecx, PS_CP_HEAD_DWORDS
+    mov     ebp, PS_CP_HEAD_DWORDS + PS_CP_TAIL_DWORDS
+    mov     PSCpRingDwords, PS_CP_RING_SHORT
+    jmp     short PS_Cp_Head_Copy
+PS_Cp_Head_Csb:
+    mov     esi, OFFSET32 PSCsb
+    mov     ecx, PS_CSB_DWORDS
+    mov     ebp, PS_CSB_DWORDS + PS_CP_TAIL_DWORDS
+    mov     PSCpRingDwords, PS_CP_RING_LONG
+PS_Cp_Head_Copy:
+    rep     movsd
+    mov     esi, OFFSET32 PSCpTail
+    mov     ecx, PS_CP_TAIL_DWORDS
     rep     movsd
     pop     esi
-    mov     dword ptr [edi], PS_PKT3_NOP_PAD
+    ; NOP count n: the packet is n + 2 dwords.
+    mov     eax, PSCpRingDwords
+    sub     eax, ebp
+    sub     eax, 2
+    shl     eax, 16
+    or      eax, PS_PKT3_NOP
+    mov     [edi], eax
 
     ; gfx_v9_0_cp_gfx_resume.
     mov     dword ptr [ebx+PS_GC_CP_RB_WPTR_DELAY], 0
@@ -1017,7 +1097,8 @@ BeginProc PS_Cp_Test
     mov     edi, PSHdp
     mov     dword ptr [edi+PS_HDP_FLUSH], 0
     mov     eax, [edi+PS_HDP_FLUSH]
-    mov     dword ptr [ebx+PS_GC_CP_RB0_WPTR], PS_CP_RING_DWORDS
+    mov     eax, PSCpRingDwords
+    mov     [ebx+PS_GC_CP_RB0_WPTR], eax
     mov     dword ptr [ebx+PS_GC_CP_RB0_WPTR_HI], 0
     xor     ecx, ecx
 PS_Cp_Wait:

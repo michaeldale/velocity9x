@@ -66,18 +66,20 @@
 #define V9X_R_CP             148u
 #define V9X_CP_KEY_COUNT     12u
 #define V9X_R_CP_EXTRA       160u
-#define V9X_CP_EXTRA_COUNT   15u
+#define V9X_CP_EXTRA_COUNT   16u
 /* cp's switches, the mode dword's bits 8 up (renoir_psp_ring.asm). */
 #define V9X_CPF_GOLDEN       0x100ul
 #define V9X_CPF_CONSTANTS    0x200ul
 #define V9X_CPF_RLC_RESTART  0x400ul
+#define V9X_CPF_CSB          0x800ul
+#define V9X_CPF_BROADCAST    0x1000ul
 
 static const char * const v9x_cp_extra_keys[V9X_CP_EXTRA_COUNT] = {
     "CpStalledStat1", "CpStalledStat2", "CpStalledStat3", "CpBusyStat",
     "CpCpfStatus", "CpCpfBusyStat", "CpCpfStalledStat1", "CpRoqRbStat",
     "CpCeHeaderDump", "CpFlags", "CpGbAddrConfigBefore",
     "CpGbAddrConfigAfter", "CpGrbmCntlAfter", "CpShMemConfigAfter",
-    "CpRlcCntlAfterSteps"
+    "CpRlcCntlAfterSteps", "CpGrbmGfxIndexBefore"
 };
 
 static const char * const v9x_cp_keys[V9X_CP_KEY_COUNT] = {
@@ -584,8 +586,13 @@ void __stdcall V9xRenoirPspRingEntry(void)
                 v9x_request.mode |= V9X_CPF_CONSTANTS;
             } else if (v9x_word_is(word, "rlc")) {
                 v9x_request.mode |= V9X_CPF_RLC_RESTART;
+            } else if (v9x_word_is(word, "csb")) {
+                v9x_request.mode |= V9X_CPF_CSB;
+            } else if (v9x_word_is(word, "bcast")) {
+                v9x_request.mode |= V9X_CPF_BROADCAST;
             } else {
-                v9x_text("Result", "USAGE: V9XRNPS cp [golden] [consts] [rlc]");
+                v9x_text("Result",
+                         "USAGE: V9XRNPS cp [golden] [consts] [rlc] [csb] [bcast]");
                 v9x_finish(5u);
             }
             while (*word != '\0' && *word != ' ' && *word != '\t') {
