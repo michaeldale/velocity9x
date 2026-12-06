@@ -1,0 +1,2 @@
+[431] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 14
+[530] Direct3D9: (WARN) :SetVertexDeclaration: NULL declaration pointer

@@ -587,6 +587,24 @@ Each step names its gate. A step that touches code ends with
      and 4: what a `vs_3_0`/`ps_3_0` pair under software vertex processing
      sends the driver, and whether the
      chosen tests take an SM3 path with VS 0. The answer decides step 5.
+     - Measured (2026-12-06,
+       [`2026-12-06-sm3-swvp-measurement.md`](../decisions/2026-12-06-sm3-swvp-measurement.md)),
+       premise 3: the runtime runs vs_3_0 and sends a declaration.
+       POSITIONT FLOAT4 comes first, then each output as a FLOAT4 under
+       its semantic (TEXCOORD0-7, COLOR0-1 as FLOAT4), stream 0, 176
+       bytes. No FVF describes that, so the core drops it today. The
+       ps_3_0 arrives with its comments removed. So no hardware vertex
+       stage is needed for this path; the core needs a
+       declaration-driven vertex path that matches semantics.
+     - Claiming PS 3.0 needs Microsoft's whole PS 3.0 caps list. The
+       debug runtime named 4K textures, 8K repeat, 16x anisotropy and
+       MASKZ/COLORWRITEENABLE/BLENDOP/FOGINFVF one run at a time. The
+       list also has volume textures, two-sided stencil, depth bias,
+       the blend factor, border and mirror-once addressing, and point
+       size. Each needs drawing on the Oland before the claim; this is
+       work outside the shader core.
+     - Still open: premise 4 (no title run), and whether the
+       declaration follows output-register or semantic order.
 
 5. **Hardware vertex shaders, only if step 4 shows they are needed.**
    VS 2.0/3.0 on GCN's VS stage: declarations (71-73), multiple streams,
@@ -646,7 +664,7 @@ take the same IR; not in this plan.
 | 3DMark05 | SM2.0 minimum, SM2.x/3.0 paths (recalled) | not known; Windows 2000/XP listed (recalled) |
 | 3DMark06 | SM2.0 tests, SM3.0/HDR tests needing FP16 render targets, blending and filtering (recalled) | not known; XP listed (recalled) |
 | DirectX 9.0c SDK samples (HLSL, HDR, parallax occlusion) | single features, SM2 and SM3 | depends on the D3DX they link: static D3DX in older SDKs avoids the DLL question (recalled) |
-| Summer 2004 SDK's EffectEdit with [`tools/diag/sm3-effects`](../../tools/diag/sm3-effects/README.md) | SM3 by hand: flow control, predication, subroutines, vPos/vFace, texldl/texldd, c0-c223, vs_3_0 outputs, v0[aL]; each sphere self-checking | static D3DX (measured: 1.3 MB EXEs, no d3dx9 DLL); the effects pass on an RTX 4060 under Windows 11 (2026-12-06), not yet run on 98 |
+| [`tools/diag/sm3-effects`](../../tools/diag/sm3-effects/README.md), as V9XD9 rows | SM3 by hand: flow control, predication, subroutines, vPos/vFace, texldl/texldd, c0-c223, vs_3_0 outputs, v0[aL]; each self-checking | the Summer 2004 EffectEdit does not run on 98 (Unicode build, needs MFC42U.DLL; measured 2026-12-06); the effects pass in it on an RTX 4060 under Windows 11; on 98 their HLSL shaders run as fxc tokens in V9XD9 (`Sm3Outputs` first) |
 | Games | an SM2 title and an SM3 title that install on Windows 98 | none identified; finding one is part of step 4 |
 
 Scores are recorded, not compared (`no-3dmark-performance-chasing`).

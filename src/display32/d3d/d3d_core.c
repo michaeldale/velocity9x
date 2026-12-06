@@ -7874,6 +7874,14 @@ static V9X_D3D_PS_BATCH v9x_d3d_ps_batch;
 static float v9x_d3d_ps_vertices[V9X_D3D_PS_TRIANGLES * 3u *
                                  V9X_R3D_SHADER_FLOATS];
 
+/* How many 2.0-table programs have their tokens logged, and how many of
+ * each: the version, then a ps_3_0's defs, which come before its dcls
+ * (40 words missed sm3_vs_outputs' dcls, 2026-12-06). */
+#define V9X_D3D_PS9_CODE_LOGS  12ul
+#define V9X_D3D_PS9_CODE_WORDS 96ul
+
+static DWORD v9x_d3d_ps9_code_logged = 0ul;
+
 /* CREATEPIXELSHADER entries (handle, code bytes, code): each parsed into
  * the table. A program this cannot run is logged and left out, and draws
  * under it are counted as dropped. */
@@ -7902,6 +7910,18 @@ static void v9x_d3d_ddi8_create_shaders(V9X_D3D_CONTEXT *context,
                                         entry[0],
                                         (const v9x_u32 *)(entry + 2),
                                         entry[1] / 4ul);
+            /* The first few programs' opening tokens (version, defs, dcls),
+             * for the PS 3.0 measurement: which input semantics a ps_3_0
+             * declares against what the vertex declarations carry. */
+            if (v9x_d3d_ps9_code_logged < V9X_D3D_PS9_CODE_LOGS) {
+                ++v9x_d3d_ps9_code_logged;
+                v9x_d3d_ps_log("ps9-create", entry[0], status, entry[1],
+                               entry[2]);
+                v9x_d3d_ps_log_words("ps9-code", entry + 2,
+                                     entry[1] / 4ul < V9X_D3D_PS9_CODE_WORDS
+                                         ? entry[1] / 4ul
+                                         : V9X_D3D_PS9_CODE_WORDS);
+            }
             if (status != V9X_SM_OK) {
                 v9x_d3d_ps_log("ps9-refused", entry[0], status, entry[1],
                                entry[2]);
@@ -9078,6 +9098,36 @@ static int v9x_d3d_dp2_dx8(void *opaque, v9x_u32 op, v9x_u32 count,
 }
 
 /*
+ * The first DECL_LOGS vertex declarations to V9XD7.LOG, for the PS 3.0
+ * step's measurement of what software vertex processing hands a driver
+ * (premises 3 and 4 of docs\plans\directx9c-shader-model-3.md):
+ * "dx9-decl" handle, element count, the FVF the core made of it (0 for
+ * none), then a "dx9-decl-el" line an element, its two D3DVERTEXELEMENT9
+ * DWORDs as they lie (stream | offset << 16; type | method << 8 | usage
+ * << 16 | index << 24; um\d3d9types.h).
+ */
+#define V9X_D3D_DDI9_DECL_LOGS     24ul
+#define V9X_D3D_DDI9_DECL_ELEMENTS 18ul
+
+static DWORD v9x_d3d_ddi9_decls_logged = 0ul;
+
+static void v9x_d3d_ddi9_log_decl(const DWORD *entry, DWORD fvf)
+{
+    const DWORD *elements = entry + 2;
+    DWORD k;
+
+    if (v9x_d3d_ddi9_decls_logged >= V9X_D3D_DDI9_DECL_LOGS) {
+        return;
+    }
+    ++v9x_d3d_ddi9_decls_logged;
+    v9x_d3d_ddi7_log("dx9-decl", entry[0], entry[1], fvf, 0ul);
+    for (k = 0ul; k < entry[1] && k < V9X_D3D_DDI9_DECL_ELEMENTS; ++k) {
+        v9x_d3d_ddi7_log("dx9-decl-el", k, elements[2ul * k],
+                         elements[2ul * k + 1ul], 0ul);
+    }
+}
+
+/*
  * A DDI 9 context's DirectX 9 records (docs\specifications\
  * ddi9-on-win9x.md section 5), at step 1 of docs\plans\directx9c-shader-
  * model-3.md: the caps claim PS 1.1, VS 0, one target, no queries and no
@@ -9119,6 +9169,7 @@ static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
                                  0ul);
                 fvf = 0ul;
             }
+            v9x_d3d_ddi9_log_decl(entry, fvf);
             for (slot = 0ul; slot < V9X_D3D_DDI9_DECLS; ++slot) {
                 if (context->ddi9_decl_handle[slot] == entry[0] ||
                     context->ddi9_decl_handle[slot] == 0ul) {

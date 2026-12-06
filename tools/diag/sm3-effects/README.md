@@ -1,29 +1,39 @@
 # Shader Model 3.0 effects for EffectEdit
 
-Test effects for the PS 3.0 step of
+Test shaders for the PS 3.0 step of
 [`docs/plans/directx9c-shader-model-3.md`](../../../docs/plans/directx9c-shader-model-3.md).
-No game or demo known to run on Windows 98 uses Shader Model 3.0, so
-these are the SM3 test application. Each effect draws a sphere that
-checks itself: green where the 3.0 feature agrees with a value worked out
-another way, a named colour for each failure.
+No game or demo known to run on Windows 98 uses Shader Model 3.0. Each
+effect draws a sphere that checks itself: green where the 3.0 feature
+agrees with a value worked out another way, a named colour for each
+failure.
 
-They do nothing yet on our driver. The caps claim PS 2.0, and the runtime
-refuses a 3.0 shader on such a device; EffectEdit reports the technique
-not valid.
+**EffectEdit does not run on Windows 98** (measured 2026-12-06,
+[`2026-12-06-sm3-swvp-measurement.md`](../../../docs/decisions/2026-12-06-sm3-swvp-measurement.md)).
+The Summer 2004 SDK's samples are Unicode builds (`RegisterClassW`,
+`CreateWindowExW`), and EffectEdit also needs `MFC42U.DLL`. So these
+effects are reference shaders in two places:
 
-## Running
+- On Windows 2000 and later, including the host, in EffectEdit as below.
+  This is how the effects themselves were proved.
+- On Windows 98 through V9XD9. `scripts/compile-sm3-effects.ps1`
+  compiles the listed HLSL shaders to tokens in
+  `tools/diag/d3d9_probe_sm3.h`, and V9XD9's SM3 rows draw them
+  (`Sm3Outputs` so far). Assembly passes need an assembler fxc does not
+  have, so they reach V9XD9 only when a row carries their tokens.
+
+On our driver the rows skip until the caps claim PS 3.0; the runtime
+refuses 3.0 shaders before that.
+
+## Running in EffectEdit (not Windows 98)
 
 1. Take `Samples\C++\Direct3D\Bin\EffectEdit.exe` from the DirectX 9.0c
    SDK, Summer 2004 (`dxsdk_sum2004.exe`). Its D3DX is linked in
-   statically, so it needs no D3DX DLL, and Windows 98 has none that is
-   new enough. That SDK's samples contain no 3.0 shader of their own, but
-   its compiler knows the 3.0 profiles.
-2. Copy it and these `.fx` files to the guest. Start it with an effect on
-   the command line, or open one from its File menu.
-3. With no `XFile` in an effect it draws a unit sphere. EffectEdit uses
-   DXUT, which takes software vertex processing where the HAL has no
-   hardware T&L, so the vs_3_0 halves run in the runtime. Drag to turn
-   the sphere; pick another technique from the Technique box.
+   statically. That SDK's samples contain no 3.0 shader of their own,
+   but its compiler knows the 3.0 profiles.
+2. Start it with an effect on the command line, or open one from its
+   File menu.
+3. With no `XFile` in an effect it draws a unit sphere. Drag to turn it;
+   pick another technique from the Technique box.
 
 `scripts/compile-sm3-effects.ps1` compiles every effect as fx_2_0 with
 the Windows SDK's `fxc.exe`, and lists each HLSL shader into
@@ -72,3 +82,8 @@ Every effect drew its pass colours. Two broken copies drew their failure
 colours: Table[100] set to 101 gave red, and level green 0.4 gave magenta.
 That establishes the effects themselves, not anything on Windows 98 or
 our driver.
+
+On the 4570 under a measurement HAL that claimed PS 3.0, V9XD9's
+`Sm3Outputs` created the vs_3_0/ps_3_0 pair and drew without error. The
+core dropped the draw because the runtime's vertex declaration has
+FLOAT4 colours, which no FVF describes. See the decision record.
