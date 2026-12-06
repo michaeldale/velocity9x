@@ -40,6 +40,14 @@
 #include "d3d_select.h"
 #include "d3d_dp2.h"
 #include "d3d_caps8.h"
+#include "d3d_caps9.h"
+
+/* d3d_caps9.h's host-built tail is V9X_D3DCAPS9's, field for field. */
+typedef char v9x_d3d_assert_caps9_tail[
+    sizeof(V9X_D3DCAPS9) == V9X_D3D_CAPS9_BYTES &&
+    sizeof(V9X_D3DCAPS8) == V9X_D3D_CAPS9_TAIL_OFFSET &&
+    sizeof(V9X_D3D_CAPS9_TAIL) ==
+        V9X_D3D_CAPS9_BYTES - V9X_D3D_CAPS9_TAIL_OFFSET ? 1 : -1];
 #include "d3d_dp2_ring.h"
 #include "d3d_handles.h"
 #include "d3d_tnl.h"
@@ -260,6 +268,20 @@ static V9X_D3D_HANDLES *v9x_d3d_handles_here(int make)
 #define V9X_D3D_TNL_DEVICE_OFFERED 0
 
 /*
+ * Whether a DDI 9 object answers GETDDIVERSION with DX9_DDI_VERSION (step
+ * 1 of docs\plans\directx9c-shader-model-3.md). Not yet: answered, the
+ * DirectX 9.0c runtime on the 4570's Oland asked D3DCAPS9 (304 bytes),
+ * the format list and the query count, and then had no HAL at all -
+ * GetDeviceCaps and CreateDevice D3DERR_NOTAVAILABLE - with no query
+ * claimed and with EVENT claimed alike (boots 342-343). Declined, it falls
+ * back to DDI 8 and DirectX 9 programs draw as before (boot 345). What a
+ * DDI 9 driver must also provide is not known yet
+ * (docs\decisions\2026-12-06-ddi9-step1-handshake.md). The rest of DDI 9
+ * stays built and host-tested; setting this to 1 claims it again.
+ */
+#define V9X_D3D_DDI9_VERSION_CLAIMED 0
+
+/*
  * Pixel shader 1.1, four textures and cube maps are claimed to a DDI 8
  * process on an engine with draw_shader (steps 5b and 5c of docs\plans\
  * haswell-ddi8-pixel-shaders.md); the one engine with it places cubes
@@ -277,6 +299,9 @@ static void v9x_d3d_ps_log(const char *tag, DWORD a, DWORD b, DWORD c,
 static void v9x_d3d_ps_log(const char *tag, DWORD a, DWORD b, DWORD c,
                            DWORD d);
 static int v9x_d3d_ddi_for_object(void);
+static int v9x_d3d_ddi9_for_object(void);
+static void v9x_d3d_ddi9_summary(const V9X_D3D_CONTEXT *context);
+static DWORD v9x_d3d_surface_handle_of(const V9X_DD_SURFACE_LCL *lcl);
 static void v9x_d3d_zcensus_vertices_of(const V9X_D3DTLVERTEX *vertices,
                                         DWORD count);
 
@@ -2767,6 +2792,17 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
             context->ddi8_stage_texture[3] = 0ul;
             context->ddi8_ps_dropped = 0ul;
             context->ddi8_ps_triangles = 0ul;
+            /* DDI 9: the target and depth as handles, for the records
+             * that replace one of them (they are LCLs here, ddi7). */
+            context->ddi9 = level == V9X_D3D_DDI8 && v9x_d3d_ddi9_for_object()
+                                ? 1ul : 0ul;
+            context->ddi9_stream_offset = 0ul;
+            context->ddi9_target = context->ddi9 != 0ul
+                ? v9x_d3d_surface_handle_of(
+                      (V9X_DD_SURFACE_LCL *)data->lpDDS) : 0ul;
+            context->ddi9_depth = context->ddi9 != 0ul
+                ? v9x_d3d_surface_handle_of(
+                      (V9X_DD_SURFACE_LCL *)data->lpDDSZ) : 0ul;
             {
                 DWORD s;
                 DWORD i;
@@ -2957,6 +2993,9 @@ DWORD __stdcall V9xD3dContextDestroy(V9X_D3DHAL_CONTEXTDESTROYDATA *data)
                          block->undrawn | (block->state.ignored << 16));
         (void)VirtualFree(block, 0ul, MEM_RELEASE);
     }
+    if (context->ddi9 != 0ul) {
+        v9x_d3d_ddi9_summary(context);
+    }
     if (context->ddi8 != 0ul) {
         v9x_d3d_ps_log("ps-summary", (DWORD)context, context->ddi8_ps_dropped,
                        context->ddi8_ps_triangles, 0ul);
@@ -2967,6 +3006,7 @@ DWORD __stdcall V9xD3dContextDestroy(V9X_D3DHAL_CONTEXTDESTROYDATA *data)
     context->pid = 0ul;
     context->ddi7 = 0ul;
     context->ddi8 = 0ul;
+    context->ddi9 = 0ul;
     context->dd_local = 0;
     context->target = 0;
     context->zbuffer = 0;
@@ -3071,6 +3111,7 @@ DWORD __stdcall V9xD3dContextDestroyAll(
             v9x_d3d_contexts[index].texture_handle = 0ul;
             v9x_d3d_contexts[index].ddi7 = 0ul;
             v9x_d3d_contexts[index].ddi8 = 0ul;
+            v9x_d3d_contexts[index].ddi9 = 0ul;
             v9x_d3d_contexts[index].dd_local = 0;
             v9x_d3d_contexts[index].texture_min = 0ul;
             v9x_d3d_contexts[index].texture_mag = 0ul;
@@ -5028,15 +5069,39 @@ static int v9x_d3d_dp2_available(void)
  * On an engine with DDI 8 (V9X_DD_ENGINE_CAP_D3D_DDI8, Haswell), a program
  * that has loaded D3D8.DLL or D3D9.DLL gets DDI 8; =7 keeps it at DDI 7,
  * and =8 gives DDI 8 to a program that loads neither
- * (docs\plans\haswell-ddi8-pixel-shaders.md step 2).
+ * (docs\plans\haswell-ddi8-pixel-shaders.md step 2). On an engine that
+ * serves DDI 9 (V9X_D3D_ENGINE_OPS.ddi9), =8 also keeps a DirectX 9
+ * program at DDI 8 (v9x_d3d_ddi9_for_object).
  */
 #define V9X_D3D_DDI_PROGRAMS "Velocity9x.Direct3DDdi"
 
-static int v9x_d3d_dp2_for_process(void)
+/* This process's entry in [Velocity9x.Direct3DDdi] of SYSTEM.INI, by the
+ * file name of its executable; 0 when it has none. */
+static UINT v9x_d3d_ddi_listed(void)
 {
     char path[MAX_PATH];
     const char *name = path;
     const char *at;
+
+    path[0] = '\0';
+    if (GetModuleFileNameA(0, path, sizeof(path)) == 0ul) {
+        path[0] = '\0';
+    }
+    path[sizeof(path) - 1u] = '\0';
+    for (at = path; *at != '\0'; ++at) {
+        if (*at == '\\' || *at == '/' || *at == ':') {
+            name = at + 1;
+        }
+    }
+    if (*name == '\0') {
+        return 0u;
+    }
+    return GetPrivateProfileIntA(V9X_D3D_DDI_PROGRAMS, name, 0,
+                                 "SYSTEM.INI");
+}
+
+static int v9x_d3d_dp2_for_process(void)
+{
     const V9X_D3D_ENGINE_OPS *engine;
     UINT listed;
     int dp2;
@@ -5063,31 +5128,18 @@ static int v9x_d3d_dp2_for_process(void)
                    (v9x_hal->engine.engine_caps &
                     V9X_DD_ENGINE_CAP_D3D_DDI8) != 0ul
                ? V9X_D3D_DDI8 : dp2;
-    path[0] = '\0';
-    if (GetModuleFileNameA(0, path, sizeof(path)) == 0ul) {
-        path[0] = '\0';
+    listed = v9x_d3d_ddi_listed();
+    if (listed == 5u) {
+        return V9X_D3D_DDI5;
     }
-    path[sizeof(path) - 1u] = '\0';
-    for (at = path; *at != '\0'; ++at) {
-        if (*at == '\\' || *at == '/' || *at == ':') {
-            name = at + 1;
-        }
+    if (listed == 6u) {
+        return V9X_D3D_DDI6;
     }
-    if (*name != '\0') {
-        listed = GetPrivateProfileIntA(V9X_D3D_DDI_PROGRAMS, name, 0,
-                                       "SYSTEM.INI");
-        if (listed == 5u) {
-            return V9X_D3D_DDI5;
-        }
-        if (listed == 6u) {
-            return V9X_D3D_DDI6;
-        }
-        if (listed == 7u) {
-            return dp2;
-        }
-        if (listed == 8u) {
-            return ddi8;
-        }
+    if (listed == 7u) {
+        return dp2;
+    }
+    if (listed == 8u) {
+        return ddi8;
     }
     /* A DirectX 8 or 9 program gets DDI 8 where there is one; elsewhere
      * the rules below, unchanged. */
@@ -5145,6 +5197,32 @@ static int v9x_d3d_ddi_for_object(void)
         return v9x_d3d_dp2_for_process();
     }
     return v9x_d3d_dp2_available() ? v9x_d3d_object_ddi6 : V9X_D3D_DDI5;
+}
+
+/*
+ * Whether the DDI 8 object is answered at DDI 9 (step 1 of
+ * docs\plans\directx9c-shader-model-3.md): its runtime announced DirectX
+ * 9 in GetDriverInfo2's DXVERSION (902h, docs\decisions\2026-10-29-
+ * haswell-ddi8-step2.md), the engine serves DDI 9, and the program is not
+ * listed =8. Decided at that DXVERSION, which every runtime sends before
+ * it asks for caps, and cleared whenever the object's level is decided
+ * again. Shared, as the level is: the object is.
+ */
+static int v9x_d3d_object_ddi9;
+
+static int v9x_d3d_ddi9_for_object(void)
+{
+    return v9x_d3d_object_ddi9 != 0 &&
+           v9x_d3d_ddi_for_object() == V9X_D3D_DDI8;
+}
+
+static int v9x_d3d_ddi9_decide(DWORD dx_version)
+{
+    const V9X_D3D_ENGINE_OPS *engine = v9x_d3d_publish_engine();
+
+    return engine != 0 && engine->ddi9 != 0ul &&
+           dx_version >= V9X_DD_RUNTIME_VERSION_DX9 &&
+           v9x_d3d_ddi_listed() != 8u;
 }
 
 /* Whether the capture diagnostic is asked for (engine_abi.h). */
@@ -6492,7 +6570,15 @@ void v9x_d3d_dp2_flush_pending(void)
 #define V9X_D3D_DDI7_LOG_LINES 1000ul
 
 static DWORD v9x_d3d_ddi7_log_lines;
-static DWORD v9x_d3d_ddi7_ops_logged[3];   /* opcodes below 96 */
+static DWORD v9x_d3d_ddi7_ops_logged[4];   /* opcodes below 128 */
+
+/* DDI 9's records counted by opcode from 71, for the summary each DDI 9
+ * context logs when it is destroyed (step 1 of docs\plans\directx9c-
+ * shader-model-3.md: which records a DirectX 9 runtime sends). Shared by
+ * every process, as the log is. */
+#define V9X_D3D_DDI9_OP_FIRST 71ul
+#define V9X_D3D_DDI9_OP_SLOTS 26ul
+static DWORD v9x_d3d_ddi9_op_counts[V9X_D3D_DDI9_OP_SLOTS];
 
 /*
  * DDI 8's pixel shaders, as the runtime sends them, in a log of their own
@@ -7339,6 +7425,39 @@ static void v9x_d3d_viewport_record(V9X_D3D_CONTEXT *context,
  * planes are consumed unused, none being claimed. STATESET goes back to
  * the runtime's parser until the log says what it sends.
  */
+/*
+ * A DDI 7 context's target and depth from CreateSurfaceEx handles, depth
+ * 0 for none: SETRENDERTARGET's entry, and at DDI 9 SETRENDERTARGET2 and
+ * SETDEPTHSTENCIL, which each change one of the two and keep the other.
+ * Every frame of a flip chain sets one, so it is logged only when it
+ * fails (3DMark 2000 filled the log with 2,800 that did).
+ */
+static void v9x_d3d_ddi7_set_target(V9X_D3D_CONTEXT *context,
+                                    DWORD target_handle, DWORD depth_handle)
+{
+    V9X_D3D_SURFACE_HANDLE *target =
+        v9x_d3d_ddi7_surface(context, target_handle);
+    V9X_D3D_SURFACE_HANDLE *depth =
+        v9x_d3d_ddi7_surface(context, depth_handle);
+    int set;
+
+    v9x_d3d_dp2_draw_run();
+    set = target != 0 &&
+          v9x_d3d_set_target_lcl(
+              context,
+              v9x_d3d_ddi7_chain_holder(
+                  (V9X_DD_SURFACE_LCL *)target->surface, target_handle),
+              depth != 0 ? (V9X_DD_SURFACE_LCL *)depth->surface : 0,
+              depth_handle != 0ul);
+    if (!set) {
+        v9x_d3d_ddi7_log("setrt-refused", target_handle, depth_handle, 0ul,
+                         0ul);
+        return;
+    }
+    context->ddi9_target = target_handle;
+    context->ddi9_depth = depth_handle;
+}
+
 static int v9x_d3d_dp2_dx7(void *opaque, v9x_u32 op, v9x_u32 count,
                            const v9x_u8 *payload, v9x_u32 bytes)
 {
@@ -7373,27 +7492,8 @@ static int v9x_d3d_dp2_dx7(void *opaque, v9x_u32 op, v9x_u32 count,
     case V9X_DP2OP_SETRENDERTARGET:
         /* The last of the entries is the one that stands. */
         for (i = 0ul; i < count; ++i) {
-            V9X_D3D_SURFACE_HANDLE *target =
-                v9x_d3d_ddi7_surface(context, words[i * 2ul]);
-            V9X_D3D_SURFACE_HANDLE *depth =
-                v9x_d3d_ddi7_surface(context, words[i * 2ul + 1ul]);
-            int set;
-
-            v9x_d3d_dp2_draw_run();
-            set = target != 0 &&
-                  v9x_d3d_set_target_lcl(
-                      context,
-                      v9x_d3d_ddi7_chain_holder(
-                          (V9X_DD_SURFACE_LCL *)target->surface,
-                          words[i * 2ul]),
-                      depth != 0 ? (V9X_DD_SURFACE_LCL *)depth->surface : 0,
-                      words[i * 2ul + 1ul] != 0ul);
-            /* Every frame of a flip chain sets one: logged only when it
-             * fails (3DMark 2000 filled the log with 2,800 that did). */
-            if (!set) {
-                v9x_d3d_ddi7_log("setrt-refused", words[i * 2ul],
-                                 words[i * 2ul + 1ul], 0ul, 0ul);
-            }
+            v9x_d3d_ddi7_set_target(context, words[i * 2ul],
+                                    words[i * 2ul + 1ul]);
         }
         return 1;
 
@@ -8269,6 +8369,19 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
             ++d->dp2_refused_buffers;
             return;
         }
+        /* DDI 9's SETSTREAMSOURCE2: the stream starts this many bytes
+         * into the buffer; 0 for every other context. */
+        if (context->ddi9_stream_offset != 0ul) {
+            if (context->ddi9_stream_offset >= stream_bytes) {
+                ++d->dp2_refused_buffers;
+                v9x_d3d_ddi7_log("dx9-offset-past", context->ddi8_stream,
+                                 context->ddi9_stream_offset, stream_bytes,
+                                 op);
+                return;
+            }
+            stream += context->ddi9_stream_offset;
+            stream_bytes -= context->ddi9_stream_offset;
+        }
     }
 
     draw.primitive = words[0];
@@ -8460,6 +8573,7 @@ static int v9x_d3d_dp2_dx8(void *opaque, v9x_u32 op, v9x_u32 count,
             context->ddi8_stream = words[i * 3ul + 1ul];
             context->ddi8_stream_stride = words[i * 3ul + 2ul];
             context->ddi8_stream_user = 0ul;
+            context->ddi9_stream_offset = 0ul;
         }
         return 1;
 
@@ -8471,6 +8585,7 @@ static int v9x_d3d_dp2_dx8(void *opaque, v9x_u32 op, v9x_u32 count,
             context->ddi8_stream = 0ul;
             context->ddi8_stream_stride = words[i * 2ul + 1ul];
             context->ddi8_stream_user = 1ul;
+            context->ddi9_stream_offset = 0ul;
         }
         return 1;
 
@@ -8550,6 +8665,157 @@ static int v9x_d3d_dp2_dx8(void *opaque, v9x_u32 op, v9x_u32 count,
         /* The other shader records, MULTIPLYTRANSFORM and the dirty
          * rectangles: nothing to do without shaders or a T&L device. */
         return 1;
+    }
+}
+
+/*
+ * A DDI 9 context's DirectX 9 records (docs\specifications\
+ * ddi9-on-win9x.md section 5), at step 1 of docs\plans\directx9c-shader-
+ * model-3.md: the caps claim PS 1.1, VS 0, one target, no queries and no
+ * DirectX 9 extras, so each record does what DDI 8 did or nothing. Every
+ * record is counted, and each opcode's first sighting and anything the
+ * caps say should not come are logged: what the runtime sends is what
+ * this step is for.
+ */
+static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
+                           const v9x_u8 *payload, v9x_u32 bytes)
+{
+    V9X_D3D_DP2_USER *user = (V9X_D3D_DP2_USER *)opaque;
+    V9X_D3D_CONTEXT *context = user->context;
+    const DWORD *words = (const DWORD *)payload;
+    v9x_u32 i;
+
+    if (op - V9X_D3D_DDI9_OP_FIRST < V9X_D3D_DDI9_OP_SLOTS) {
+        v9x_d3d_ddi9_op_counts[op - V9X_D3D_DDI9_OP_FIRST] += count;
+    }
+    if ((v9x_d3d_ddi7_ops_logged[op >> 5] & (1ul << (op & 31ul))) == 0ul) {
+        v9x_d3d_ddi7_ops_logged[op >> 5] |= 1ul << (op & 31ul);
+        v9x_d3d_ddi7_log("dx9-op", op, count, bytes,
+                         bytes >= 4ul ? words[0] : 0ul);
+    }
+    switch (op) {
+    case V9X_DP2OP_SETVERTEXSHADERDECL:
+        /* "A legacy FVF handle or a DX9 declaration handle. Bit 0 is set
+         * for DX9 declaration" (um\d3dhal.h 1267-1269). With software
+         * vertex processing the FVF is expected, as DDI 8's
+         * SETVERTEXSHADER sent; a declaration is logged and draws
+         * nothing until a later step reads declarations. */
+        for (i = 0ul; i < count; ++i) {
+            if ((words[i] & 1ul) != 0ul) {
+                v9x_d3d_ddi7_log("dx9-decl-handle", words[i], 0ul, 0ul,
+                                 0ul);
+                context->ddi8_fvf = 0ul;
+            } else {
+                context->ddi8_fvf = words[i];
+            }
+        }
+        return 1;
+
+    case V9X_DP2OP_SETVERTEXSHADERFUNC:
+        /* 0 "means fixed function pipeline" (um\d3dhal.h 1270-1271);
+         * anything else is a vertex shader, which VS 0 should not be
+         * sent. */
+        for (i = 0ul; i < count; ++i) {
+            if (words[i] != 0ul) {
+                v9x_d3d_ddi7_log("dx9-vs-func", words[i], 0ul, 0ul, 0ul);
+            }
+        }
+        return 1;
+
+    case V9X_DP2OP_SETSTREAMSOURCE2:
+        /* Stream 0 as SETSTREAMSOURCE, with a byte offset into it. */
+        for (i = 0ul; i < count; ++i) {
+            const DWORD *entry = words + i * 4ul;
+
+            if (entry[0] != 0ul) {
+                v9x_d3d_ddi7_log("dx9-stream-n", entry[0], entry[1],
+                                 entry[2], 0ul);
+                continue;
+            }
+            if (entry[2] != 0ul) {
+                v9x_d3d_ddi7_log("dx9-stream-offset", entry[1], entry[2],
+                                 entry[3], 0ul);
+            }
+            context->ddi8_stream = entry[1];
+            context->ddi9_stream_offset = entry[2];
+            context->ddi8_stream_stride = entry[3];
+            context->ddi8_stream_user = 0ul;
+        }
+        return 1;
+
+    case V9X_DP2OP_SETRENDERTARGET2:
+        /* One target: index 0 replaces it and keeps the depth. */
+        for (i = 0ul; i < count; ++i) {
+            if (words[i * 2ul] != 0ul) {
+                v9x_d3d_ddi7_log("dx9-rt-index", words[i * 2ul],
+                                 words[i * 2ul + 1ul], 0ul, 0ul);
+                continue;
+            }
+            v9x_d3d_ddi7_set_target(context, words[i * 2ul + 1ul],
+                                    context->ddi9_depth);
+        }
+        return 1;
+
+    case V9X_DP2OP_SETDEPTHSTENCIL:
+        for (i = 0ul; i < count; ++i) {
+            v9x_d3d_ddi7_set_target(context, context->ddi9_target,
+                                    words[i]);
+        }
+        return 1;
+
+    case V9X_DP2OP_SETSTREAMSOURCEFREQ:
+        /* Instancing is not claimed; a divider other than 1 says
+         * otherwise. */
+        for (i = 0ul; i < count; ++i) {
+            if (words[i * 2ul + 1ul] != 1ul) {
+                v9x_d3d_ddi7_log("dx9-stream-freq", words[i * 2ul],
+                                 words[i * 2ul + 1ul], 0ul, 0ul);
+            }
+        }
+        return 1;
+
+    case V9X_DP2OP_CREATEQUERY:
+    case V9X_DP2OP_ISSUEQUERY:
+    case V9X_DP2OP_DELETEQUERY:
+        /* No query is claimed (GETD3DQUERYCOUNT 0), so none should come;
+         * one that does is logged with its ID and type or flags. */
+        v9x_d3d_ddi7_log("dx9-query", op, count, bytes >= 4ul ? words[0]
+                                                              : 0ul,
+                         bytes >= 8ul ? words[1] : 0ul);
+        return 1;
+
+    case V9X_DP2OP_BLT:
+    case V9X_DP2OP_SURFACEBLT:
+    case V9X_DP2OP_COLORFILL:
+    case V9X_DP2OP_GENERATEMIPSUBLEVELS:
+        /* StretchRect, UpdateSurface, ColorFill and mip generation are not
+         * claimed (spec question 4): back to the runtime's parser, as
+         * DDI 8's VOLUMEBLT is. */
+        v9x_d3d_dp2_draw_run();
+        return 0;
+
+    default:
+        /* Declarations and functions made or deleted, integer and boolean
+         * constants and the scissor rectangle: nothing reads them with
+         * VS 0, PS 1.1 and no scissor claimed. */
+        return 1;
+    }
+}
+
+/* What a DDI 9 context was sent, as V9XD7.LOG lines at its destroy: one
+ * per opcode with a count, the running totals since boot (the counts are
+ * shared, as the log is). */
+static void v9x_d3d_ddi9_summary(const V9X_D3D_CONTEXT *context)
+{
+    DWORD at;
+
+    v9x_d3d_ddi7_log("dx9-summary", (DWORD)context, context->ddi9_target,
+                     context->ddi9_depth, 0ul);
+    for (at = 0ul; at < V9X_D3D_DDI9_OP_SLOTS; ++at) {
+        if (v9x_d3d_ddi9_op_counts[at] != 0ul) {
+            v9x_d3d_ddi7_log("dx9-count", V9X_D3D_DDI9_OP_FIRST + at,
+                             v9x_d3d_ddi9_op_counts[at], 0ul, 0ul);
+        }
     }
 }
 
@@ -8766,6 +9032,7 @@ static DWORD v9x_d3d_draw_primitives2_body(
      * records outside DDI 7, as having no sink did. */
     sink.dx7 = v9x_d3d_dp2_dx7;
     sink.dx8 = user.context->ddi8 != 0ul ? v9x_d3d_dp2_dx8 : 0;
+    sink.dx9 = user.context->ddi9 != 0ul ? v9x_d3d_dp2_dx9 : 0;
 
     v9x_dp2_walk(&stream, &sink, &walked);
     /*
@@ -9407,10 +9674,106 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
     switch (gdi2->dwType) {
     case V9X_D3DGDI2_TYPE_DXVERSION:
         if (expected >= sizeof(V9X_DD_DXVERSION)) {
-            v9x_d3d_ddi7_log("gdi2-dxversion",
-                             ((V9X_DD_DXVERSION *)gdi2)->dwDXVersion, 0ul,
-                             0ul, 0ul);
+            DWORD version = ((V9X_DD_DXVERSION *)gdi2)->dwDXVersion;
+
+            /* DDI 9 for a DirectX 9 runtime where the engine serves it;
+             * a DirectX 8 runtime clears it, so a DX8 program after a
+             * DX9 one keeps DDI 8. */
+            v9x_d3d_object_ddi9 = v9x_d3d_ddi9_decide(version);
+            v9x_d3d_ddi7_log("gdi2-dxversion", version,
+                             (DWORD)v9x_d3d_object_ddi9, 0ul, 0ul);
             data->dwActualSize = sizeof(V9X_DD_DXVERSION);
+            data->ddRVal = V9X_DD_OK;
+        }
+        break;
+
+    /*
+     * DDI 9 (docs\specifications\ddi9-on-win9x.md section 2), answered
+     * only for an object v9x_d3d_ddi9_for_object made DDI 9; for any other
+     * the types stay declined and a DirectX 9 runtime builds its device
+     * from D3DCAPS8, as boot 111 measured.
+     */
+    case V9X_D3DGDI2_TYPE_GETD3DCAPS9:
+    {
+        V9X_D3DCAPS9 caps;
+        DWORD copy = sizeof(caps) < expected ? sizeof(caps) : expected;
+        DWORD at;
+
+        v9x_d3d_ddi7_log("gdi2-caps9", expected, sizeof(caps),
+                         (DWORD)v9x_d3d_ddi9_for_object(), 0ul);
+        if (!v9x_d3d_ddi9_for_object()) {
+            break;
+        }
+        v9x_d3d_caps8(&caps.dx8);
+        v9x_d3d_caps9_tail((V9X_D3D_CAPS9_TAIL *)&caps.DevCaps2,
+                           caps.dx8.AdapterOrdinal);
+        for (at = 0ul; at < copy; ++at) {
+            ((BYTE *)gdi2)[at] = ((const BYTE *)&caps)[at];
+        }
+        data->dwActualSize = copy;
+        data->ddRVal = V9X_DD_OK;
+        break;
+    }
+
+    case V9X_D3DGDI2_TYPE_GETDDIVERSION:
+        /* Declined while V9X_D3D_DDI9_VERSION_CLAIMED is 0: the runtime
+         * then falls back to DDI 8 (it sends DXVERSION 802 and asks
+         * D3DCAPS8), as it does for any DX8 driver. */
+        v9x_d3d_ddi7_log("gdi2-ddiversion",
+                         expected >= sizeof(V9X_DD_GETDDIVERSIONDATA)
+                             ? ((V9X_DD_GETDDIVERSIONDATA *)gdi2)->dwDXVersion
+                             : 0ul,
+                         (DWORD)V9X_D3D_DDI9_VERSION_CLAIMED, 0ul, 0ul);
+#if V9X_D3D_DDI9_VERSION_CLAIMED
+        if (v9x_d3d_ddi9_for_object() &&
+            expected >= sizeof(V9X_DD_GETDDIVERSIONDATA)) {
+            V9X_DD_GETDDIVERSIONDATA *answer =
+                (V9X_DD_GETDDIVERSIONDATA *)gdi2;
+
+            answer->dwDDIVersion = V9X_DX9_DDI_VERSION;
+            data->dwActualSize = sizeof(*answer);
+            data->ddRVal = V9X_DD_OK;
+        }
+#endif
+        break;
+
+    case V9X_D3DGDI2_TYPE_GETEXTENDEDMODECOUNT:
+        /* None: the modes are DirectDraw's. */
+        if (v9x_d3d_ddi9_for_object() &&
+            expected >= sizeof(V9X_DD_GETEXTENDEDMODECOUNTDATA)) {
+            ((V9X_DD_GETEXTENDEDMODECOUNTDATA *)gdi2)->dwModeCount = 0ul;
+            data->dwActualSize = sizeof(V9X_DD_GETEXTENDEDMODECOUNTDATA);
+            data->ddRVal = V9X_DD_OK;
+        }
+        break;
+
+    case V9X_D3DGDI2_TYPE_GETADAPTERGROUP:
+        /* An adapter alone in its group: an identity no other adapter
+         * has, the shared block's address. Reserved words "must be 0". */
+        if (v9x_d3d_ddi9_for_object() &&
+            expected >= sizeof(V9X_DD_GETADAPTERGROUPDATA)) {
+            V9X_DD_GETADAPTERGROUPDATA *answer =
+                (V9X_DD_GETADAPTERGROUPDATA *)gdi2;
+
+            answer->ulUniqueAdapterGroupId = (DWORD)v9x_hal;
+            answer->dwReserved1 = 0ul;
+            answer->dwReserved2 = 0ul;
+            data->dwActualSize = sizeof(*answer);
+            data->ddRVal = V9X_DD_OK;
+        }
+        break;
+
+    case V9X_D3DGDI2_TYPE_GETD3DQUERYCOUNT:
+        /* No queries. EVENT needs an answer to ISSUEQUERY, and where a
+         * driver writes D3DDP2OP_RESPONSEQUERY is in no local header (the
+         * spec's question 7); claiming it unanswered could leave a
+         * program waiting on it. Claimed anyway on boot 343, it did not
+         * bring back the HAL that GETDDIVERSION's answer took away
+         * (V9X_D3D_DDI9_VERSION_CLAIMED). */
+        if (v9x_d3d_ddi9_for_object() &&
+            expected >= sizeof(V9X_DD_GETD3DQUERYCOUNTDATA)) {
+            ((V9X_DD_GETD3DQUERYCOUNTDATA *)gdi2)->dwNumQueries = 0ul;
+            data->dwActualSize = sizeof(V9X_DD_GETD3DQUERYCOUNTDATA);
             data->ddRVal = V9X_DD_OK;
         }
         break;
@@ -9537,6 +9900,10 @@ DWORD __stdcall V9xHalGetDriverInfo(V9X_DDHAL_GETDRIVERINFODATA *data)
      */
     if (v9x_d3d_guid_matches(data->guidInfo, v9x_guid_d3d_callbacks3)) {
         v9x_d3d_object_ddi6 = v9x_d3d_dp2_for_process();
+        /* DDI 9 waits for this object's DXVERSION. That it comes after
+         * Callbacks3 is inferred; were it before, GETD3DCAPS9 is declined
+         * and V9XD7.LOG shows it. */
+        v9x_d3d_object_ddi9 = 0;
     }
     ddi6 = v9x_d3d_ddi_for_object();
     v9x_d3d_apply_ddi_level(ddi6);
@@ -9586,6 +9953,7 @@ DWORD __stdcall V9xHalGetDriverInfo(V9X_DDHAL_GETDRIVERINFODATA *data)
      */
     if (v9x_d3d_guid_matches(data->guidInfo, v9x_guid_misc2_callbacks)) {
         v9x_d3d_object_ddi6 = v9x_d3d_dp2_for_process();
+        v9x_d3d_object_ddi9 = 0;
         ddi6 = v9x_d3d_ddi_for_object();
         v9x_d3d_apply_ddi_level(ddi6);
     }

@@ -329,6 +329,16 @@ typedef struct v9x_d3d_context {
     float ddi8_ps_const[8][4];
     V9X_D3D_PS_STAGE ddi8_ps_stage[4];
     DWORD ddi8_ps_triangles;
+    /* DDI 9 (step 1 of docs\plans\directx9c-shader-model-3.md): set, beside
+     * ddi8, when the context was made for an object whose runtime is
+     * DirectX 9. Then SETSTREAMSOURCE2's byte offset into stream 0 (0 after
+     * SETSTREAMSOURCE), and the CreateSurfaceEx handles of the target and
+     * depth surface, which SETRENDERTARGET2 and SETDEPTHSTENCIL each
+     * replace one of (0 when unknown, and for no depth). */
+    DWORD ddi9;
+    DWORD ddi9_stream_offset;
+    DWORD ddi9_target;
+    DWORD ddi9_depth;
     /* D3DRENDERSTATE_TEXTUREFACTOR as set (D3DCOLOR; ContextCreate sets
      * Direct3D's opaque white): D3DTA_TFACTOR in a stage drawn through
      * v9x_d3d_ps_fixed. No fixed-function kernel reads it. */
@@ -821,6 +831,19 @@ typedef struct v9x_d3d_engine_ops {
      * surface when it changed (d3d_nv3.c).
      */
     void (*surface_written)(const V9X_DD_SURFACE_LCL *surface);
+
+    /*
+     * Whether a DirectX 9 runtime is answered at DDI 9, APPENDED
+     * 2026-12-06 under the same rule (step 1 of docs\plans\directx9c-
+     * shader-model-3.md; docs\specifications\ddi9-on-win9x.md). Zero for
+     * every engine but the ones that set it, which the positional
+     * initialisers get by omission. Read only where the engine already
+     * serves DDI 8. A field here and not an engine cap bit: every
+     * engine_caps bit is taken, and the ati image's 16-bit _TEXT had 3
+     * bytes left for the code that would stamp a second word
+     * (docs\decisions\2026-12-02-hd5450-hdmi-audio-from-the-driver.md).
+     */
+    DWORD ddi9;
 } V9X_D3D_ENGINE_OPS;
 
 /* The engine for the chip this HAL was handed, or null when it has none. */

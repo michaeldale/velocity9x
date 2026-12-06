@@ -339,9 +339,14 @@ function Get-V9xHostSourceNames {
         'tests\host\test_d3d_dp2.c',
         # Its DirectX 8 records and stream draws.
         'tests\host\test_d3d_dp2_dx8.c',
+        # And its DirectX 9 records.
+        'tests\host\test_d3d_dp2_dx9.c',
         # DDI 8's D3DCAPS8 and format list from the DDI 7 description.
         'src\display32\d3d\d3d_caps8.c',
         'tests\host\test_d3d_caps8.c',
+        # DDI 9's D3DCAPS9 from D3DCAPS8.
+        'src\display32\d3d\d3d_caps9.c',
+        'tests\host\test_d3d_caps9.c',
         # Pixel shader 1.0/1.1: the parser, and the host-only reference
         # interpreter the Haswell translator is held to.
         'src\display32\d3d\d3d_ps11.c',

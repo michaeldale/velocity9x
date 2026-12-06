@@ -2280,5 +2280,9 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_oland = {
     0,                                  /* tnl_available */
     v9x_d3d_vi_lock_surface,
     v9x_d3d_vi_unlock_surface,
-    v9x_d3d_vi_draw_shader              /* draw_shader: step 5 */
+    v9x_d3d_vi_draw_shader,             /* draw_shader: step 5 */
+    0,                                  /* surface_written */
+    /* DDI 9 for a DirectX 9 runtime: the handshake, with PS 1.1 as at
+     * DDI 8 (step 1 of docs\plans\directx9c-shader-model-3.md). */
+    1ul                                 /* ddi9 */
 };

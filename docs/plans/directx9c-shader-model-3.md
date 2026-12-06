@@ -109,8 +109,11 @@ nothing on any of this.
   `SETDEPTHSTENCIL` 86, `RESPONSECONTINUE` 87, `RESPONSEQUERY` 88,
   `GENERATEMIPSUBLEVELS` 89, `DELETEQUERY` 90, `ISSUEQUERY` 91,
   `SETPIXELSHADERCONSTI` 93, `SETPIXELSHADERCONSTB` 94,
-  `SETSTREAMSOURCEFREQ` 95, `SURFACEBLT` 96. Payload layouts are not in
-  DDK8; MW `ddk\d3dhal.h` is read for them in step 0.
+  `SETSTREAMSOURCEFREQ` 95, `SURFACEBLT` 96. Payload layouts are in
+  neither DDK8 nor MW; the Windows 10 SDK's `um\d3dhal.h` on this machine
+  has them (step 0,
+  [`../specifications/ddi9-on-win9x.md`](../specifications/ddi9-on-win9x.md)
+  section 5).
 - **Format operations new for DX9** (header, DDK8 `ddrawi_ddk.h:397-438`):
   `PIXELSIZE`, `CONVERT_TO_ARGB`, `OFFSCREENPLAIN`, `SRGBREAD`, `BUMPMAP`,
   `DMAP`, `NOFILTER`, `MEMBEROFGROUP_ARGB`, `SRGBWRITE`, `NOALPHABLEND`,
@@ -242,6 +245,11 @@ Each step names its gate. A step that touches code ends with
    for 1.2-3.0 and each instruction's semantics (Microsoft Learn's asm
    reference; Wine's `shader_sm1.c` tables as the cross-check). Each line
    marked by source. No code.
+   Done 2026-12-06:
+   [`../specifications/ddi9-on-win9x.md`](../specifications/ddi9-on-win9x.md).
+   Its section 7 lists twelve questions for steps 1, 2, 4 and 5; the
+   largest is where a driver writes a query response (question 7), which
+   no local header shows.
 
 1. **DDI 9 handshake, shaders unchanged (Oland).** Answer `GETDDIVERSION`,
    `GETD3DCAPS9` (PS 1.1, VS 0, one render target, as DDI 8 claims),
@@ -254,6 +262,13 @@ Each step names its gate. A step that touches code ends with
      engine stamped with a new `V9X_DD_ENGINE_CAP_D3D_DDI9` (an ABI
      change to `engine_abi.h`; agreed before it goes in). DX8 programs
      keep DDI 8. No INI key (`no-gated-defaults-dev-driver`).
+     As built (2026-12-06): an appended `ddi9` field in the 32-bit
+     `V9X_D3D_ENGINE_OPS` that only the Oland's ops set, not a cap bit,
+     because every `engine_caps` bit is taken and the ati 16-bit image
+     had 3 bytes of `_TEXT` left; no shared-ABI change. Queries are
+     answered with a count of 0, not `EVENT` (the spec's section 2 says
+     why). `=8` in `[Velocity9x.Direct3DDdi]` holds a DX9 program at
+     DDI 8.
    - Host test: `test_d3d_caps9.c`, the `D3DCAPS9` builder against
      `D3DCAPS8`'s.
    - Gate: V9XD32 T17's D3D9 caps read back as written; T1-T19 pass
@@ -262,6 +277,17 @@ Each step names its gate. A step that touches code ends with
      draws.
    - Settles premise 1 and whether `EVENT` is enough for the runtime's
      own Present throttling.
+   - **Run 2026-12-06, boots 342-346**
+     ([`../decisions/2026-12-06-ddi9-step1-handshake.md`](../decisions/2026-12-06-ddi9-step1-handshake.md)).
+     The runtime asks `GETD3DCAPS9` (304 bytes) and `GETDDIVERSION`;
+     answered 4, it offers no HAL at all, with no query or with `EVENT`
+     claimed. Declined, it falls back to DDI 8, and V9XD9 and V9XD32
+     pass. The tree ships with `V9X_D3D_DDI9_VERSION_CLAIMED 0`. Premise
+     1 is half settled: the runtime asks, but what a DDI 9 driver must
+     also provide is unknown. **Next: find that requirement** with the
+     DirectX 9 debug runtime (it says why it refuses a HAL) or a period
+     9x DX9 driver's GetDriverInfo2 handler, then claim version 4 again.
+     Steps 2 and 3 are host-only and can go ahead meanwhile.
 
 2. **The shader core, on the host only.**
    - Parser for vs/ps 1.0-3.0 tokens, length-checked from 2.0 by bits

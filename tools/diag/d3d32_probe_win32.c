@@ -3890,7 +3890,7 @@ typedef HRESULT (WINAPI *d32_device_caps_fn)(D32_OBJECT *, UINT, DWORD,
                                              DWORD *);
 
 static void d32_d3dx_caps(const char *dll, const char *entry, UINT sdk,
-                          DWORD slot, const char *prefix)
+                          DWORD slot, const char *prefix, DWORD fields)
 {
     static DWORD caps[512];
     HMODULE module = LoadLibraryA(dll);
@@ -3932,8 +3932,10 @@ static void d32_d3dx_caps(const char *dll, const char *entry, UINT sdk,
     wsprintfA(key, "%sHalPixelShaderVersion", prefix);
     d32_hx(key, caps[51]);
     /* All 53 D3DCAPS8 fields, so the caps the runtime builds at DDI 7
-     * can be compared with the driver's D3DCAPS8 at DDI 8 field by field. */
-    for (index = 0ul; index < 53ul; ++index) {
+     * can be compared with the driver's D3DCAPS8 at DDI 8 field by field;
+     * for D3DCAPS9 all 76, its DirectX 9 tail at 53-75 (DDI 9 step 1,
+     * docs\specifications\ddi9-on-win9x.md section 3). */
+    for (index = 0ul; index < fields; ++index) {
         wsprintfA(key, "%sCaps%02lu", prefix, index);
         d32_hx(key, caps[index]);
     }
@@ -3943,8 +3945,10 @@ static void d32_d3dx_caps(const char *dll, const char *entry, UINT sdk,
 static void d32_d3d89(void)
 {
     d32_line("Stage", "10h-t17-d3d8-d3d9");
-    d32_d3dx_caps("D3D8.DLL", "Direct3DCreate8", 220u, 13ul, "T17D3D8");
-    d32_d3dx_caps("D3D9.DLL", "Direct3DCreate9", 32u, 14ul, "T17D3D9");
+    d32_d3dx_caps("D3D8.DLL", "Direct3DCreate8", 220u, 13ul, "T17D3D8",
+                  53ul);
+    d32_d3dx_caps("D3D9.DLL", "Direct3DCreate9", 32u, 14ul, "T17D3D9",
+                  76ul);
 }
 
 /*

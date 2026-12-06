@@ -175,6 +175,95 @@ static int v9x_dp2_dx8_length(v9x_u32 op, v9x_u32 count,
     return 1;
 }
 
+/* Bytes of each DirectX 9 record's fixed entry (um\d3dhal.h 1460-1622;
+ * docs\specifications\ddi9-on-win9x.md section 5): a declaration's or a
+ * function's handle and count or size, the constants' register and
+ * count, a RECT, SETSTREAMSOURCE2's stream, handle, offset and stride,
+ * BLT's and SURFACEBLT's two handles, two RECTLs, two levels and flags,
+ * COLORFILL's handle, RECTL and colour, a query's ID and type or flags,
+ * SETRENDERTARGET2's index and handle, GENERATEMIPSUBLEVELS' handle and
+ * filter, SETSTREAMSOURCEFREQ's stream and divider; else one handle. */
+static v9x_u32 v9x_dp2_dx9_entry_bytes(v9x_u32 op)
+{
+    switch (op) {
+    case V9X_DP2OP_CREATEVERTEXSHADERDECL: return 8ul;
+    case V9X_DP2OP_CREATEVERTEXSHADERFUNC: return 8ul;
+    case V9X_DP2OP_SETVERTEXSHADERCONSTI:  return 8ul;
+    case V9X_DP2OP_SETVERTEXSHADERCONSTB:  return 8ul;
+    case V9X_DP2OP_SETPIXELSHADERCONSTI:   return 8ul;
+    case V9X_DP2OP_SETPIXELSHADERCONSTB:   return 8ul;
+    case V9X_DP2OP_SETSCISSORRECT:         return 16ul;
+    case V9X_DP2OP_SETSTREAMSOURCE2:       return 16ul;
+    case V9X_DP2OP_BLT:                    return 52ul;
+    case V9X_DP2OP_SURFACEBLT:             return 52ul;
+    case V9X_DP2OP_COLORFILL:              return 24ul;
+    case V9X_DP2OP_CREATEQUERY:            return 8ul;
+    case V9X_DP2OP_ISSUEQUERY:             return 8ul;
+    case V9X_DP2OP_SETRENDERTARGET2:       return 8ul;
+    case V9X_DP2OP_GENERATEMIPSUBLEVELS:   return 8ul;
+    case V9X_DP2OP_SETSTREAMSOURCEFREQ:    return 8ul;
+    default:                               return 4ul;  /* one handle */
+    }
+}
+
+/*
+ * The length of count entries of a DirectX 9 record at data, within left
+ * bytes, into *bytes; 0 when it runs past them. After its entry a
+ * declaration carries dwNumVertexElements eight-byte D3DVERTEXELEMENT9s,
+ * a function dwSize bytes of tokens, the integer constants dwCount
+ * four-INT32 registers and the boolean ones dwCount DWORDs. Each size is
+ * checked against what is left before it is added, so none can wrap.
+ */
+static int v9x_dp2_dx9_length(v9x_u32 op, v9x_u32 count,
+                              const v9x_u8 *data, v9x_u32 left,
+                              v9x_u32 *bytes)
+{
+    v9x_u32 fixed = v9x_dp2_dx9_entry_bytes(op);
+    v9x_u32 unit;
+    v9x_u32 need = 0ul;
+    v9x_u32 i;
+
+    switch (op) {
+    case V9X_DP2OP_CREATEVERTEXSHADERDECL:
+        unit = 8ul;
+        break;
+    case V9X_DP2OP_CREATEVERTEXSHADERFUNC:
+        unit = 1ul;
+        break;
+    case V9X_DP2OP_SETVERTEXSHADERCONSTI:
+    case V9X_DP2OP_SETPIXELSHADERCONSTI:
+        unit = 16ul;
+        break;
+    case V9X_DP2OP_SETVERTEXSHADERCONSTB:
+    case V9X_DP2OP_SETPIXELSHADERCONSTB:
+        unit = 4ul;
+        break;
+    default:
+        if (count > left / fixed) {
+            return 0;
+        }
+        *bytes = count * fixed;
+        return 1;
+    }
+
+    for (i = 0ul; i < count; ++i) {
+        v9x_u32 room;
+        v9x_u32 n;
+
+        if (left - need < fixed) {
+            return 0;
+        }
+        room = left - need - fixed;
+        n = v9x_dp2_dword(data + need + 4);
+        if (n > room / unit) {
+            return 0;
+        }
+        need += fixed + n * unit;
+    }
+    *bytes = need;
+    return 1;
+}
+
 void v9x_dp2_walk(const V9X_DP2_STREAM *stream, const V9X_DP2_SINK *sink,
                   V9X_DP2_RESULT *result)
 {
@@ -743,6 +832,44 @@ void v9x_dp2_walk(const V9X_DP2_STREAM *stream, const V9X_DP2_SINK *sink,
                 goto malformed;
             }
             if (!sink->dx8(sink->user, op, count, data, need)) {
+                result->status = V9X_DP2_UNPARSED;
+                return;
+            }
+            break;
+
+        /* The DirectX 9 records, as the DirectX 8 ones: lengths here,
+         * meaning in the sink. The responses are the driver's to write and
+         * are not among them. */
+        case V9X_DP2OP_CREATEVERTEXSHADERDECL:
+        case V9X_DP2OP_DELETEVERTEXSHADERDECL:
+        case V9X_DP2OP_SETVERTEXSHADERDECL:
+        case V9X_DP2OP_CREATEVERTEXSHADERFUNC:
+        case V9X_DP2OP_DELETEVERTEXSHADERFUNC:
+        case V9X_DP2OP_SETVERTEXSHADERFUNC:
+        case V9X_DP2OP_SETVERTEXSHADERCONSTI:
+        case V9X_DP2OP_SETSCISSORRECT:
+        case V9X_DP2OP_SETSTREAMSOURCE2:
+        case V9X_DP2OP_BLT:
+        case V9X_DP2OP_COLORFILL:
+        case V9X_DP2OP_SETVERTEXSHADERCONSTB:
+        case V9X_DP2OP_CREATEQUERY:
+        case V9X_DP2OP_SETRENDERTARGET2:
+        case V9X_DP2OP_SETDEPTHSTENCIL:
+        case V9X_DP2OP_GENERATEMIPSUBLEVELS:
+        case V9X_DP2OP_DELETEQUERY:
+        case V9X_DP2OP_ISSUEQUERY:
+        case V9X_DP2OP_SETPIXELSHADERCONSTI:
+        case V9X_DP2OP_SETPIXELSHADERCONSTB:
+        case V9X_DP2OP_SETSTREAMSOURCEFREQ:
+        case V9X_DP2OP_SURFACEBLT:
+            if (sink->dx9 == 0) {
+                result->status = V9X_DP2_UNPARSED;
+                return;
+            }
+            if (!v9x_dp2_dx9_length(op, count, data, left, &need)) {
+                goto malformed;
+            }
+            if (!sink->dx9(sink->user, op, count, data, need)) {
                 result->status = V9X_DP2_UNPARSED;
                 return;
             }

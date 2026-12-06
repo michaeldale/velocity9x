@@ -319,6 +319,8 @@ $sources = @(
     "src\display32\d3d\d3d_dp2.c",
     # DDI 8's cap words and format list, tests\host\test_d3d_caps8.c.
     "src\display32\d3d\d3d_caps8.c",
+    # DDI 9's D3DCAPS9 tail, tests\host\test_d3d_caps9.c.
+    "src\display32\d3d\d3d_caps9.c",
     # Pixel shaders, step 5b: the parser, the core's shader state
     # (tests\host\test_d3d_ps.c) and the Haswell translator.
     "src\display32\d3d\d3d_ps11.c",
