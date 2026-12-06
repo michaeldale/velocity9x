@@ -1,0 +1,418 @@
+# DirectX 9.0c: DDI 9, shader model 2.0 and 3.0
+
+Status: proposed 2026-12-06. Planning only. Nothing here has been built or
+run. Each claim is marked as in
+[`../specifications/ddi8-on-win9x.md`](../specifications/ddi8-on-win9x.md):
+
+- **header**: read in a named header, line cited;
+- **measured**: in a decision or probe named beside it;
+- **tree**: today's code, file and line cited at `3abfa1f6`;
+- **recalled**: from memory of public documentation or other drivers, not
+  checked here. Every recalled claim is a premise to be settled at the
+  step named, not a fact.
+
+## Sources
+
+| Short | What |
+|---|---|
+| DDK8 | `C:\everything\vmhal9x\d3dhal_ddk.h`, `ddrawi_ddk.h`: the DX9-era DDK copy DDI 8 was built from. It has the DDI 9 DP2 ops, GetDriverInfo2 types and format ops; it has no `D3DCAPS9` and no DDI 9 payload structs |
+| MW | MinGW-w64 headers (path in `ddi8-on-win9x.md`): `ddk\d3dhal.h`, `d3d9caps.h`, `d3d9types.h` |
+| VM | vmhal9x: DDI 8 only, "DDI 9" listed as to do (`README.md`). No help past DDI 8 |
+| Wine | `dlls/wined3d/shader_sm1.c`, `dlls/d3d9/tests/visual.c`: what an implementation does, read and cited, not copied |
+
+No DirectX 9 DDK documentation is on this machine. The Windows 98 DDK has
+nothing on any of this.
+
+## What the tree has
+
+- **DDI levels per process** (tree, `d3d_core.c:243-249`): DDI 5, 6, 7, 8.
+  `v9x_d3d_dp2_for_process` (`d3d_core.c:5035`) gives DDI 8 to a process
+  that has loaded `D3D8.DLL` or `D3D9.DLL`, on an engine stamped
+  `V9X_DD_ENGINE_CAP_D3D_DDI8` (`engine_abi.h:389`) that runs T&L or has
+  `draw_shader`. `[Velocity9x.Direct3DDdi]` `=7` holds a program back.
+- **Stamped today** (tree): Haswell, Sandy Bridge, Ivy Bridge
+  (`hsw_hw16.c`), Gen3 (`gma950_hw16.c`), GT218 (`gt218_hw16.c`), the
+  Oland (`oland_engine16.c`).
+- **GetDriverInfo2** (tree, `d3d_core.c:9379`): `DXVERSION`,
+  `GETD3DCAPS8`, `GETFORMATCOUNT`, `GETFORMAT`; every other type declined
+  with `DDERR_CURRENTLYNOTAVAIL`. `D3DCAPS8` claims `PixelShaderVersion`
+  1.1 and four stages where the engine has `draw_shader`, and
+  `VertexShaderVersion` 0 always (`d3d_core.c:9248-9261`).
+- **PS 1.1 core**, shared by every back end (tree): the parser
+  (`d3d_ps11.c`, `include\velocity9x\ps11.h`), the shader table, constants
+  and a 28-float wide vertex (`d3d_ps.c`, `d3d_ps.h:28-29`), and a
+  host-only reference interpreter (`d3d_ps11_ref.c`) that V9XD32 also
+  links to compute T19's expected pixels (`scripts\build-d3d32-probe.ps1`).
+- **Per-ISA translators from the PS 1.1 IR**, each with a host model of
+  the hardware: Gen7/7.5 EU (`hsw_ps11.c`, `tests\host\hsw_eu_sim.c`),
+  i915 fragment program (`i9xx_ps11.c`, `i9xx_fs_sim.c`), GCN
+  (`vi_ps11.c`, GCN 3 words rewritten for CI and SI, `gcn_sim.c`), NV50
+  (`nv50_ps11.c`, `nv50_sh_sim.c`).
+- **A programmable vertex stage** on one chip: Haswell's `hsw_vs.c`,
+  generated per fixed-function state. The T&L device it drives is built and
+  not offered: it measured slower than the runtime's transform on the
+  i5-4570, 3DMark 2000 1558 against 2322 (measured,
+  [`../decisions/2026-10-27-haswell-tnl-step6-d3d-device.md`](../decisions/2026-10-27-haswell-tnl-step6-d3d-device.md)).
+  The GCN and GT218 plans left T&L out for that reason.
+- **R500 fragment-program encoder** (`r500_fp.c`): MAD only, one colour
+  program measured on the X1300 (tree header comment).
+
+## 1. What the 9x DirectX 9 runtime needs from a driver
+
+### Measured
+
+- **The DX9 runtime already asks.** On the i5-4570 with DirectX 9.0c
+  (4.09.00.0904), a DX9 program's runtime sends `DXVERSION` with `902`,
+  then `GETD3DCAPS9` (type `10h`); declined, it asks the DX8 sequence and
+  builds its device from `D3DCAPS8` (measured, boot 111,
+  [`../decisions/2026-10-29-haswell-ddi8-step2.md`](../decisions/2026-10-29-haswell-ddi8-step2.md)).
+  So every DX9 program today runs on DDI 8 caps, with PS 1.1 at most.
+  It also means the `DDHALINFO_GETDRIVERINFO2` flag that `dd16.c` sets
+  for DDI 8 is enough to be asked for `D3DCAPS9`; no further 16-bit
+  change is expected (inferred from the same boot).
+- What the runtime asks after a `GETD3DCAPS9` that is answered: not
+  measured. Step 1 logs it.
+
+### From the headers
+
+- **GetDriverInfo2 types** (header, DDK8 `d3dhal_ddk.h:1417-1427`, MW
+  `ddk\d3dhal.h:650-660`): `GETD3DCAPS9` 10h, `GETEXTENDEDMODECOUNT` 11h,
+  `GETEXTENDEDMODE` 12h, `GETADAPTERGROUP` 13h,
+  `GETMULTISAMPLEQUALITYLEVELS` 16h, `GETD3DQUERYCOUNT` 21h,
+  `GETD3DQUERY` 22h, `GETDDIVERSION` 23h. 18h-20h are deferred-AGP types,
+  18h and 19h marked "NT only".
+- **`GETDDIVERSION`** answers `DD_GETDDIVERSIONDATA { gdi2, dwDXVersion,
+  dwDDIVersion }` with `DX9_DDI_VERSION` = 4 (header, MW
+  `ddk\d3dhal.h:603`, `:785-789`). **Recalled:** a DX9 runtime treats a
+  driver that does not answer it as DX8-level. Step 1.
+- **Queries** (header, MW `ddk\d3dhal.h:772-783`): a count, then one
+  `D3DQUERYTYPE` per index. `D3DQUERYTYPE_EVENT` 8, `OCCLUSION` 9 (MW
+  `d3d9types.h:308-309`).
+- **`D3DCAPS9`** (header, MW `d3d9caps.h:317-404`): `D3DCAPS8`'s fields,
+  then `DevCaps2`, `MaxNpatchTessellationLevel`, `Reserved5`,
+  `MasterAdapterOrdinal`, `AdapterOrdinalInGroup`,
+  `NumberOfAdaptersInGroup`, `DeclTypes`, `NumSimultaneousRTs`,
+  `StretchRectFilterCaps`, `VS20Caps` and `PS20Caps` (`:299-312`: caps,
+  dynamic and static flow-control depth, temps, and for PS instruction
+  slots), `VertexTextureFilterCaps`, `MaxVShaderInstructionsExecuted`,
+  `MaxPShaderInstructionsExecuted`, `MaxVertexShader30InstructionSlots`,
+  `MaxPixelShader30InstructionSlots`. The struct's size is computed and
+  checked against the runtime's `dwExpectedSize` in step 1, as DDI 8's 212
+  bytes were.
+- **DP2 ops new at DDI 9** (header, DDK8 `d3dhal_ddk.h:954-977`):
+  `CREATEVERTEXSHADERDECL` 71 to `SETVERTEXSHADERFUNC` 76 (the DX8 vertex
+  shader split into declaration and function), `SETVERTEXSHADERCONSTI` 77,
+  `SETSCISSORRECT` 79, `SETSTREAMSOURCE2` 80, `BLT` 81, `COLORFILL` 82,
+  `SETVERTEXSHADERCONSTB` 83, `CREATEQUERY` 84, `SETRENDERTARGET2` 85,
+  `SETDEPTHSTENCIL` 86, `RESPONSECONTINUE` 87, `RESPONSEQUERY` 88,
+  `GENERATEMIPSUBLEVELS` 89, `DELETEQUERY` 90, `ISSUEQUERY` 91,
+  `SETPIXELSHADERCONSTI` 93, `SETPIXELSHADERCONSTB` 94,
+  `SETSTREAMSOURCEFREQ` 95, `SURFACEBLT` 96. Payload layouts are not in
+  DDK8; MW `ddk\d3dhal.h` is read for them in step 0.
+- **Format operations new for DX9** (header, DDK8 `ddrawi_ddk.h:397-438`):
+  `PIXELSIZE`, `CONVERT_TO_ARGB`, `OFFSCREENPLAIN`, `SRGBREAD`, `BUMPMAP`,
+  `DMAP`, `NOFILTER`, `MEMBEROFGROUP_ARGB`, `SRGBWRITE`, `NOALPHABLEND`,
+  `AUTOGENMIPMAP`, `VERTEXTEXTURE`, `NOTEXCOORDWRAPNORMIP`. The comment on
+  `VERTEXTEXTURE` (800000h) says the format "cannot be used by vertex
+  texture sampler", the opposite of its name; which reading the runtime
+  takes is a step 5 question. Float formats `R16F` 111 to
+  `A32B32G32R32F` 116 (MW `d3d9types.h:856-859` and neighbours).
+- **Shader tokens** (header, MW `d3d9types.h`): versions
+  `D3DPS_VERSION(major, minor)` = `FFFF0000h | major << 8 | minor`,
+  vertex `FFFE...` (`:646-647`): PS 2.0 `FFFF0200h`, 2.x `FFFF0201h`,
+  3.0 `FFFF0300h`. From 2.0 every instruction token carries its length in
+  bits 27:24 (`D3DSI_INSTLENGTH`, `:371-372`), which 1.x lacks. New
+  register types: `CONSTINT` 7, `COLOROUT` 8, `DEPTHOUT` 9, `SAMPLER` 10,
+  `CONSTBOOL` 14, `LOOP` 15, `MISCTYPE` 17 (vPos, vFace), `PREDICATE` 19
+  (`:542-554`). New opcodes include `CALL` 25, `LOOP` 27, `DCL` 31, `IF`
+  40, `BREAKC` 45, `DSX` 91, `TEXLDL` 95 (`:401-457`). Texture type in
+  `DCL` bits 30:27 (2D, cube, volume; `:487-495`). Destination modifiers
+  add partial precision and centroid (`:513-516`).
+
+### Recalled, to be settled
+
+1. **The 9x runtime serves DDI 9 at all.** Vendors shipped Windows 98/ME
+   drivers exposing PS 2.0 and PS 3.0 under DirectX 9.0c (recalled: ATI's
+   and NVIDIA's last 9x drivers). Not checked here. Step 1 settles it on
+   our driver; reading a period 9x DX9 driver's GetDriverInfo2 handler, as
+   [`intel-xp-miniport-disassembly.md`](intel-xp-miniport-disassembly.md)
+   did for another question, is the fallback if step 1 stalls.
+2. **Claiming PS 2.0 means accepting every PS 1.x.** The runtime validates
+   a `ps_1_4` against the claimed version and hands it to the driver
+   (recalled). So PS 1.2, 1.3 and 1.4 (phases, `texld`/`texcrd`, `bem`,
+   `cmp`, `dp4`, `texreg2rgb`, `texdp3`, `texm3x3`, `texdepth`), which
+   `ddi8-on-win9x.md` section 6 lists as refused, become required.
+3. **Software vertex processing runs `vs_2_0` and `vs_3_0` on the CPU**
+   in the DX9 runtime, and sends the driver transformed vertices
+   (recalled). If so, PS 2.0 and 3.0 can ship with
+   `VertexShaderVersion` 0, as DDI 8 did. How the runtime maps `vs_3_0`
+   outputs onto a `ps_3_0`'s semantic inputs when it transforms is not
+   known: an FVF with eight coordinate sets, or a declaration. Step 4.
+4. **Applications read PS 3.0 with VS 0 as not SM3.** Many titles test
+   both versions from `GetDeviceCaps`, which reports the HAL's caps, not
+   the software processor's (recalled). If so, SM3 titles need a hardware
+   vertex stage, which on Haswell measured slower than the CPU. Step 4
+   measures what the chosen tests do.
+5. **What the 9x DX9 runtime lacks.** From the header, the NT-only types
+   (18h, 19h). Recalled, unchecked: no Direct3D 9Ex (Vista, WDDM); later
+   D3DX9 DLLs (`d3dx9_NN.dll` from 2006-2007 on) and some titles'
+   installers refuse Windows 98 regardless of the driver. These limit the
+   test set (section 4), not the driver.
+
+## 2. Which silicon can do what
+
+Shader model per chip is **recalled** (vendors' published DirectX levels),
+not measured, unless a decision is named. "Work" is what this tree would
+need beyond today's PS 1.1 translator.
+
+| Family (tree) | Chips | SM, recalled | What exists | Work for SM2/SM3 |
+|---|---|---|---|---|
+| GCN (`d3d_vi.c`) | Oland, Mullins, Carrizo | SM3 and up | PS 1.1 translator, DDI 8 on the Oland, `gcn_sim.c` (one lane) | PS 2.0/3.0 lowering to GCN 3 words; exec-mask branches and loops; quad model in `gcn_sim.c` for derivatives; more CI/SI rewrite rows; VS later |
+| Intel Gen6/7/7.5 (`d3d_hsw.c`) | HD 2000-4600 | SM3 and up | PS 1.1 kernels, `hsw_vs.c`, `hsw_eu_sim.c`, DDI 8 on all three | SIMD8 PS with structured flow control (if/else/while); Gen6's MRF variant (`v9x_intel_ivb_ps11_build` precedent); kernel region past 768-byte slots |
+| Intel Gen3 (`d3d_i9xx.c`) | GMA 900, 950, 3100, 3150 | PS 2.0, no hardware VS | PS 1.1 to fragment program, `i9xx_fs_sim.c`, DDI 8 | ps_2_0 maps near one-to-one: the fragment program's limits (64 ALU, 32 texture, 4 indirections, 16 temps, 32 constants) are ps_2_0's (recalled for ps_2_0; the i915 side from [`gen3-ps11-pixel-shaders.md`](gen3-ps11-pixel-shaders.md)). SM2 only |
+| Intel Gen4/G4x (`d3d_g4.c`) | X3100, 4500 | X3100 SM3 by Intel's drivers, G4x SM4 | `g4_eu.c`; alpha+Z hang and 128K flips parked | after Gen6/7; the parked hangs first |
+| ATI R5xx (`rv515_3d.c`) | X1300 | SM3 (PS 3.0 with flow control, no vertex texture fetch) | `r500_fp.c`, MAD only | full R500 US encoder (ALU ops, flow control); R300 VAP vertex programs for VS |
+| ATI RS690 (`d3d_rs690.c`) | X1200 | SM 2.0b, R400-class fragment unit | no PS 1.1 | an R300-style fragment encoder; `r500_fp.c` does not carry |
+| ATI R6xx/Evergreen/Cayman (`d3d_r6.c`, `d3d_eg.c`) | HD 2400-6950, HD 7470, HD 7660D | SM4/SM5 | `eg_shader.c`, `cm_shader.c`, `r6_shader.c` for fixed function; no PS 1.1 | a VLIW clause compiler (ALU/TEX/CF clauses, bundle packing): the largest compiler cost here |
+| NVIDIA NV50 (`d3d_nv50.c`) | G96, GT218 | SM4 | PS 1.1 translator, `nv50_sh_sim.c`, DDI 8 | PS 2.0/3.0 lowering; no card on hand (below) |
+| ATI RV280 | 9200/9250 | PS 1.4 | | out of scope (DX8.1 silicon) |
+
+Every row above Gen3 is SM3-capable silicon by recall; none has run a
+shader beyond PS 1.1 here.
+
+## 3. Order
+
+### Which family first: GCN on the Oland
+
+- The Oland is in the i5-4570 (W9QI5A83) on the LAN, Michael's machine,
+  DDI 8 stamped since 2026-11-17
+  ([`../decisions/2026-11-17-oland-draw-shader-ddi8.md`](../decisions/2026-11-17-oland-draw-shader-ddi8.md)).
+  No remote owner to schedule.
+- GCN is a scalar, per-lane ISA with an exec mask: SM3's `if`, `loop`,
+  `rep`, `break` and predication lower to compares, `s_and_saveexec` and
+  branches, without the vec4 packing Gen's align16 or Evergreen's VLIW
+  slots need (recalled ISA model; the encoder's coverage is in
+  [`ati-gcn-ps11.md`](ati-gcn-ps11.md)).
+- One translator serves three chips through the CI/SI rewrite
+  (`v9x_cik_shader_from_vi`, `v9x_si_shader_from_vi`): Mullins and
+  Carrizo follow without a new back end.
+- The alternative is Intel Gen7.5 on the same i5-4570's HD 4600, which
+  has the only vertex-stage code (`hsw_vs.c`). It is hidden while the
+  Oland card is fitted. It goes second, with Ivy Bridge and Sandy Bridge,
+  as step 6 below. If Michael prefers Intel first, steps 0-2 do not
+  change.
+
+### The layering
+
+```
+ DP2 (DDI 9 records)                        GetDriverInfo2
+   decl/func, consts I/B, RT2, scissor,       caps 9, DDI version,
+   queries, stream source 2                    formats, queries
+          |  V9X_D3D_ENGINE_OPS (draw_shader grows; append-only)
+          v
+ Shader core, pure C, host-tested (src\display32\d3d\):
+   token parser for vs/ps 1.x-3.0 -> validator against the claimed caps
+   -> one IR with control flow -> reference interpreter (host + V9XD9)
+          v
+ Per-ISA lowering (src\chipsets\...): GCN first, then Gen EU, Gen3
+```
+
+The parser, validator, IR and interpreter know no chip and include no
+Windows or DDK headers, as the portable core must not
+([`../specifications/win9x-driver-boundaries.md`](../specifications/win9x-driver-boundaries.md);
+`d3d_ps.h` keeps its own state numbers for the same reason). When DDI 9
+lands, that spec's Direct3D paragraph gains a line for it. Each back end
+reads the IR and reports what it refuses, and the caps claim only what
+the engine's lowering accepts (the DDI 8 rule). The IR is new: the PS 1.1
+IR has no flow control, no integer or boolean constants and no
+addressing, so it is lowered into the new IR rather than extended in
+place. The PS 1.1 back ends keep working from the 1.x subset until they
+are moved over.
+
+### Steps
+
+Each step names its gate. A step that touches code ends with
+`run-checks.ps1` green; a hardware claim ends in a decision record.
+
+0. **Desk: `docs/specifications/ddi9-on-win9x.md`.** As `ddi8-on-win9x.md`
+   was for DDI 8: every DDI 9 payload from MW `ddk\d3dhal.h`, `D3DCAPS9`
+   field by field and which DDI 8 field each comes from, the token format
+   for 1.2-3.0 and each instruction's semantics (Microsoft Learn's asm
+   reference; Wine's `shader_sm1.c` tables as the cross-check). Each line
+   marked by source. No code.
+
+1. **DDI 9 handshake, shaders unchanged (Oland).** Answer `GETDDIVERSION`,
+   `GETD3DCAPS9` (PS 1.1, VS 0, one render target, as DDI 8 claims),
+   `GETD3DQUERYCOUNT`/`GETD3DQUERY` (`EVENT` only), and one adapter group;
+   decline extended modes and multisample levels if the runtime accepts
+   that. Walk the DDI 9 records a software-vertex-processing program
+   sends; log every GetDriverInfo2 type and per-op counts, as DDI 8's
+   step 2 did.
+   - Who gets it: an object whose runtime sent `DXVERSION` `902`, on an
+     engine stamped with a new `V9X_DD_ENGINE_CAP_D3D_DDI9` (an ABI
+     change to `engine_abi.h`; agreed before it goes in). DX8 programs
+     keep DDI 8. No INI key (`no-gated-defaults-dev-driver`).
+   - Host test: `test_d3d_caps9.c`, the `D3DCAPS9` builder against
+     `D3DCAPS8`'s.
+   - Gate: V9XD32 T17's D3D9 caps read back as written; T1-T19 pass
+     unchanged; 3DMark 2001 SE still completes (a DX8 program, so it
+     checks DDI 8 was not disturbed); one DX9 program (step 7's own test)
+     draws.
+   - Settles premise 1 and whether `EVENT` is enough for the runtime's
+     own Present throttling.
+
+2. **The shader core, on the host only.**
+   - Parser for vs/ps 1.0-3.0 tokens, length-checked from 2.0 by bits
+     27:24, refusing what the claimed version does not allow.
+   - The IR: registers by file, write masks, swizzles, modifiers,
+     structured flow control (`if/else/endif`, `loop/rep/endloop`,
+     `break(c)`, `call/ret`), predicate, integer and boolean constants,
+     `aL` and `a0` addressing.
+   - The reference interpreter: fp32, a 2x2 quad so `dsx`/`dsy` and the
+     implicit LOD of `texld` have a meaning, a sampler callback as
+     `v9x_ps11_ref` has.
+   - Golden tests: hand-assembled token streams (no shader compiler on
+     the host or in Windows 98), each with its source as a comment and its
+     expected output worked by hand from the spec note, then the PS 1.1
+     corpus of `test_d3d_ps11.c` run through the new path with identical
+     results. Per the project rule, a failing test first where a rule is
+     added.
+
+3. **PS 2.0 on GCN, host.** Lower the IR to GCN 3 words beside
+   `vi_ps11.c`: 12 temps, 32 constants, 16 samplers, 8 coordinate sets,
+   `texld/texldp/texldb`, `rcp/rsq/exp/log/pow/nrm/sincos` (GCN has
+   transcendental VOP1 ops; their precision against PS 2.0's is a
+   question for the spec note). Extend `gcn_sim.c` to a quad for
+   derivatives and to exec-mask branches before step 4 needs them. Gate:
+   every golden test agrees with the interpreter in `gcn_sim.c` within a
+   stated tolerance; CI/SI rewrites checked against LLVM's tables as the
+   PS 1.1 work did.
+
+4. **PS 2.0 on the Oland, then PS 3.0.**
+   - The wide vertex grows from 28 floats to eight four-float coordinate
+     sets; the clipper and every PS 1.1 back end take the new layout.
+   - Claim PS 2.0 in `D3DCAPS9` and `D3DCAPS8` stays 1.1. Then PS 1.2-1.4
+     go through the new core (premise 2).
+   - Gate for PS 2.0: V9XD9 rows (step 7) pass; 3DMark03's Pixel Shader
+     2.0 test and Game 4 run if a working 3DMark03 package exists (section
+     4).
+   - PS 3.0: flow control, `vPos`, `vFace`, `texldl`, `texldd`, 224
+     constants. Measure premises 3 and 4: what a `vs_3_0`/`ps_3_0` pair
+     under software vertex processing sends the driver, and whether the
+     chosen tests take an SM3 path with VS 0. The answer decides step 5.
+
+5. **Hardware vertex shaders, only if step 4 shows they are needed.**
+   VS 2.0/3.0 on GCN's VS stage: declarations (71-73), multiple streams,
+   `SETSTREAMSOURCEFREQ` only if instancing is claimed, vertex texture
+   fetch only if a format is offered with the `VERTEXTEXTURE` op (and the
+   op's meaning settled). Gate: V9XD9 vertex rows, then a speed comparison
+   against software processing on the same program, recorded, as the
+   Haswell T&L device was. If it is slower, it is offered only where a
+   test refuses SM3 without it, and the record says so.
+
+6. **Gen7.5, Gen7, Gen6.** The same IR lowered to SIMD8 EU kernels in
+   `hsw_ps11.c`'s successor; a shader-kernel region sized from the
+   largest captured kernel; Gen6's MRFs and Ivy Bridge's header kill as
+   the PS 1.1 work found. Gate per chip: V9XD9 and V9XD32 T19 on the
+   HD 4600 (card out of the i5-4570, Michael's call), HD 4000, HD 2500,
+   HD 3000.
+
+7. **The test program: V9XD9.** A new `tools\diag\` program, not more
+   rows in V9XD32, because it creates a DX9 device by COM from C and has
+   its own corpus; it links the shader core's interpreter for its expected
+   pixels, as V9XD32 links `d3d_ps11_ref.c`. Built and first run at step
+   1; rows added with each step:
+   - caps: `D3DCAPS9` read back, GetDriverInfo2 sequence from V9XD7.LOG;
+   - one row per golden shader: draw to an off-screen target, read back,
+     compare with the interpreter;
+   - fixed-function rows at DDI 9, so a DDI 9 regression in ordinary
+     drawing shows here first;
+   - queries: `EVENT` signals; `OCCLUSION` counts a known quad, when
+     claimed.
+
+8. **Gen3: PS 2.0, SM2 only.** The netbook (GMA 950, LAN), then the
+   GMA 900, G31 and GMA 3150 owners. No vertex shaders. Gate as step 4's
+   PS 2.0 gate.
+
+Later, each its own plan: R5xx (X1300), Evergreen/Cayman (the VLIW
+compiler), NV50 when a card is fitted, Gen4 after its parked hangs,
+RS690's SM 2.0b. OpenGL (ARB fragment/vertex programs in the ICD) could
+take the same IR; not in this plan.
+
+## 4. Tests, benchmarks and machines
+
+### Programs
+
+| Program | Uses | Runs on Windows 98? |
+|---|---|---|
+| V9XD9 (step 7) | every feature as it is claimed | ours; yes by construction |
+| 3DMark03 | PS 1.4/2.0 game tests (Game 4 Mother Nature), PS 2.0 and VS 2.0 feature tests; software vertex shaders allowed (recalled) | the 3.6.0 package's `SI3.dll` is refused by the Windows 98 loader (measured, [`../decisions/2026-11-20-gcn-z24-depth.md`](../decisions/2026-11-20-gcn-z24-depth.md)); an older package is untried |
+| 3DMark05 | SM2.0 minimum, SM2.x/3.0 paths (recalled) | not known; Windows 2000/XP listed (recalled) |
+| 3DMark06 | SM2.0 tests, SM3.0/HDR tests needing FP16 render targets, blending and filtering (recalled) | not known; XP listed (recalled) |
+| DirectX 9.0c SDK samples (HLSL, HDR, parallax occlusion) | single features, SM2 and SM3 | depends on the D3DX they link: static D3DX in older SDKs avoids the DLL question (recalled) |
+| Games | an SM2 title and an SM3 title that install on Windows 98 | none identified; finding one is part of step 4 |
+
+Scores are recorded, not compared (`no-3dmark-performance-chasing`).
+Measured with vsync on (`measure-perf-with-vsync-on`). The UL legacy keys
+are in the personal notes, not here.
+
+### Machines (state from the machine notes on 2026-12-06)
+
+| Machine | Chip | SM silicon, recalled | Use |
+|---|---|---|---|
+| i5-4570 W9QI5A83 (LAN) | Oland R7 250 (GCN 1); HD 4600 hidden | SM3+ | steps 1-5 first; step 6 if the card comes out |
+| M-JJN1ZZ, M-XP7053 (remote) | Mullins, Carrizo | SM3+ | GCN follow-up |
+| M-P2BQPT, M-KCC008, M-NZHWBR (remote) | HD 4000, HD 2500, HD 3000 | SM3+ | step 6 |
+| Netbook (LAN), M-8Z30ST, M-XE3N3X, TOMMO33 | GMA 950, 900, 3100, 3150 | PS 2.0 | step 8 |
+| M-5CAPM3 (remote) | X1300 | SM3 | R5xx plan |
+| W9QI0DAD (LAN), M-548VVR, M-D7TFW4, M-BXMFA8 (offline) | HD 5450, HD 6950, HD 7660D, HD 5770 | SM5 | Evergreen/Cayman plan |
+| M-6B21TJ, TOMMOHP | GM45, GM965 | SM3/SM4 | Gen4, after the parked hangs |
+| none | NV50 | SM4 | the GT218 and 9500 GT have left their machines; GitHub 44's G210 stops at boot (`0c920b43`) |
+
+A test with software vertex processing loads the CPU, so a slow machine's
+score says little about the shader path; the i5-4570 is the reference
+for that reason.
+
+## 5. Risks and unknowns
+
+- **Premise 1 may be false**: the 9x DX9 runtime may not offer PS 2.0 or
+  3.0 from a 9x driver, or may need an answer not in the headers. Step 1
+  is a small cost against that.
+- **Premise 4**: if SM3 titles need hardware VS, step 5 is required, and
+  on Haswell the vertex stage measured slower than the CPU. GCN's has not
+  been measured.
+- **Test programs**: no SM2 or SM3 benchmark or game is known to run on
+  Windows 98 here. V9XD9 can prove the driver; it cannot show a title
+  works.
+- **No shader compiler in the loop.** Tests are hand-assembled tokens;
+  what real compilers emit (fxc's patterns, `ps_2_a`/`2_b` extensions) is
+  seen only through captures from real programs.
+- **Precision.** PS 2.0 allows fp24 and the tests compare against an fp32
+  interpreter; Gen3's fragment program precision is not measured
+  ([`gen3-ps11-pixel-shaders.md`](gen3-ps11-pixel-shaders.md), "Not
+  known").
+- **Kernel size and caching.** SM3 shaders reach hundreds of
+  instructions; every back end's shader arena and cache was sized for
+  PS 1.1. HAL statics are global across processes
+  (`v9xhal-statics-are-global`).
+- **Handle table.** DDI 9 adds vertex declarations, functions and queries
+  to the per-process handle space, which already filled once at 3DMark
+  2001 SE (`ddi8-on-win9x.md` section 5).
+- **Float render targets and blending** (3DMark06's HDR) are engine work
+  in every back end, separate from shaders, and not scoped here.
+- **The `VERTEXTEXTURE` comment** contradicts its name (section 1).
+- **Multisampling** is declined throughout; a title that requires it is
+  out of reach.
+
+## Related
+
+- [`ddi6-drawprimitives2.md`](ddi6-drawprimitives2.md),
+  [`hardware-tnl.md`](hardware-tnl.md),
+  [`haswell-ddi8-pixel-shaders.md`](haswell-ddi8-pixel-shaders.md),
+  [`gen3-ps11-pixel-shaders.md`](gen3-ps11-pixel-shaders.md),
+  [`ati-gcn-ps11.md`](ati-gcn-ps11.md)
+- [`../specifications/ddi8-on-win9x.md`](../specifications/ddi8-on-win9x.md),
+  [`../specifications/win9x-driver-boundaries.md`](../specifications/win9x-driver-boundaries.md)
+- [`../decisions/2026-10-26-haswell-ddi7-step5-first-light.md`](../decisions/2026-10-26-haswell-ddi7-step5-first-light.md),
+  [`../decisions/2026-10-29-haswell-ddi8-step2.md`](../decisions/2026-10-29-haswell-ddi8-step2.md),
+  [`../decisions/2026-12-05-ivb-ddi8-ps11.md`](../decisions/2026-12-05-ivb-ddi8-ps11.md)
