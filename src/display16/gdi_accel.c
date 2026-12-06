@@ -2248,6 +2248,16 @@ WORD __loadds FAR PASCAL BitBlt(V9X_DIB_ENGINE FAR *destination_device,
          * probe (docs\decisions\2026-11-02-riva128-2d-engine-writes.md). */
         op.bytes_per_pixel = 4u;
         all_ones = 0xfffffffful;
+    } else if (destination_device->deBitsPixel == 32u &&
+               v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_NV34) {
+        /* The NV34's fill and copy were measured at 32 bpp by the write
+         * probe, V9XBLTX and the overlap probe; the builder picks the
+         * surface format by the colour's top byte (nv34_2d.c), and GDI's
+         * X8R8G8B8 colours carry 00 there
+         * (docs\decisions\2026-12-06-nv34-hal-engine.md). The owner found
+         * the 32 bpp desktop laggy with GDI on the uncached CPU. */
+        op.bytes_per_pixel = 4u;
+        all_ones = 0xfffffffful;
 #endif
     } else {
         ++v9x_gdi.decline_depth;
