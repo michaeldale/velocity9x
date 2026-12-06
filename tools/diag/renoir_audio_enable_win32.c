@@ -10,7 +10,7 @@
  * reach the monitor. Usage:
  *
  *   V9XRNAE state        read only: which encoder drives DP, endpoint state
- *   V9XRNAE on [n] [nosplit] [nospeaker] [dto600] [chmap] [eld]
+ *   V9XRNAE on [n] [nosplit] [nospeaker] [dto600] [chmap] [eld] [mempwr]
  *                        enable, audio endpoint n (0-5, default 3);
  *                        the switches drop one Linux step each
  *   V9XRNAE off [n]      Linux's disable for the same registers
@@ -216,6 +216,14 @@ static int v9x_chmap = 0;
  * 0x4800, monitor_name "AORUS FO48U"). AUDIO_DESCRIPTOR0 already holds
  * a stereo LPCM descriptor at reset (07010701h) and is left alone. */
 static int v9x_eld = 0;
+
+/* "on" switch mempwr: first write DIO_MEM_PWR_CTRL = 0, as Linux's
+ * dcn10_init_hw (DCN 2.1's init_hw) does to "power AFMT HDMI memory".
+ * ReBIOS leaves 6DB6D800h (V9XRNAU, boot 56, 2026-12-06); Linux's value
+ * was never read. Offset: dcn_2_1_0_offset.h mmDIO_MEM_PWR_CTRL 1EDEh in
+ * DCN_BASE segment 2 (34C0h), times four. */
+static int v9x_mempwr = 0;
+#define V9X_DIO_MEM_PWR_CTRL             0x14e78ul
 
 #define V9X_IX_SINK_INFO0                0x3aul
 #define V9X_SINK_COUNT                   9ul
@@ -485,6 +493,10 @@ static void v9x_build_on(DWORD encoder, DWORD endpoint)
     base = encoder * V9X_ENC_STRIDE;
     v9x_begin();
 
+    if (v9x_mempwr) {
+        v9x_rmw(V9X_DIO_MEM_PWR_CTRL, 0ul, 0ul, "DIO_MEM_PWR_CTRL=0 (mempwr)");
+    }
+
     /* dce_aud_wall_dto_setup, DP: select DTO1 first, then module and
      * phase, then 512 Fs. */
     v9x_rmw(V9X_DCCG_AUDIO_DTO_SOURCE, ~V9X_DTO_SEL_MASK, V9X_DTO_SEL_DTO1,
@@ -691,7 +703,7 @@ void __stdcall V9xRenoirAudioEnableEntry(void)
     off = v9x_word_is(mode, "off");
     if (!on && !off && !v9x_word_is(mode, "state")) {
         v9x_text("Report", "Result",
-                 "USAGE: V9XRNAE state | on [0-5] [nosplit] [nospeaker] [dto600] [chmap] [eld] | off [0-5]");
+                 "USAGE: V9XRNAE state | on [0-5] [nosplit] [nospeaker] [dto600] [chmap] [eld] [mempwr] | off [0-5]");
         v9x_finish(3u);
     }
     v9x_text("Report", "Mode", on ? "on" : (off ? "off" : "state"));
@@ -705,6 +717,8 @@ void __stdcall V9xRenoirAudioEnableEntry(void)
     v9x_dto600 = v9x_has_word(rest, "dto600");
     v9x_chmap = v9x_has_word(rest, "chmap");
     v9x_eld = v9x_has_word(rest, "eld");
+    v9x_mempwr = v9x_has_word(rest, "mempwr");
+    v9x_text("Report", "MemPwr", v9x_mempwr ? "written" : "untouched");
     v9x_text("Report", "Eld", v9x_eld ? "written" : "untouched");
     v9x_text("Report", "ChannelMap", v9x_chmap ? "written" : "untouched");
     v9x_text("Report", "Dto1Module", v9x_dto600 ? "6000000" : "5988740");

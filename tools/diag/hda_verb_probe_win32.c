@@ -23,6 +23,11 @@
  *                  category 02h), converters 02h-06h on stream 0; then
  *                  conv. Sent while WDMHDA's stream runs, since WDMHDA
  *                  sets the converters up when a stream starts.
+ *   V9XRNHV retag [t]  as linux, but first move WDMHDA's running stream
+ *                  from its tag (5) to Linux's (t, default 1): the first
+ *                  output descriptor's stream number, then converter 08h
+ *                  to stream t (2026-12-06). Sent while the stream runs;
+ *                  WDMHDA puts tag 5 back at its next start.
  *
  * The setup, as sound/pci/hda/patch_hdmi.c does it for a codec of
  * revision 3 or later (this one reports 100700h): atihdmi_init sends
@@ -346,6 +351,48 @@ static int v9x_run_linux(HANDLE device)
     return v9x_run(device, "linux");
 }
 
+/* retag: RNHV.VXD's pseudo-verb E000000th sets the first output stream
+ * descriptor's stream number to t (hda_verb_probe.asm). */
+#define V9X_RETAG_MARK       0xe0000000ul
+#define V9X_RETAG_DEFAULT    1ul
+#define V9X_RETAG_MAX        15ul
+#define V9X_STREAM_SHIFT     4
+
+static int v9x_run_retag(HANDLE device, DWORD tag)
+{
+    v9x_request.count = 0ul;
+    v9x_add(V9X_RETAG_MARK | tag);
+    v9x_add(v9x_verb(V9X_DP_CONVERTER, V9X_SET_STREAM,
+                     tag << V9X_STREAM_SHIFT));
+    return v9x_run(device, "retag");
+}
+
+/* The tag after "retag": one or two decimal digits, default 1; 0 if out
+ * of range. */
+static DWORD v9x_retag_arg(const char *at)
+{
+    DWORD tag;
+
+    while (*at != '\0' && *at != ' ' && *at != '\t') {
+        ++at;
+    }
+    while (*at == ' ' || *at == '\t') {
+        ++at;
+    }
+    if (*at < '0' || *at > '9') {
+        return V9X_RETAG_DEFAULT;
+    }
+    tag = 0ul;
+    while (*at >= '0' && *at <= '9') {
+        tag = tag * 10ul + (DWORD)(*at - '0');
+        if (tag > V9X_RETAG_MAX) {
+            return 0ul;
+        }
+        ++at;
+    }
+    return tag;
+}
+
 /* rev: the root node's Vendor ID and Revision ID (Get Parameter F00h,
  * parameters 00h and 02h; HD Audio specification 7.3.4.1-2). Linux's
  * patch_hdmi.c treats codec 1002AA01 as AMD's multichannel-capable kind
@@ -430,6 +477,8 @@ void __stdcall V9xHdaVerbEntry(void)
     int rev;
     int conv;
     int linux_mode;
+    int retag;
+    DWORD tag;
     int ok;
 
     CreateDirectoryA(V9X_DIAG_DIR, 0);
@@ -442,14 +491,22 @@ void __stdcall V9xHdaVerbEntry(void)
     rev = v9x_word_is(mode, "rev");
     conv = v9x_word_is(mode, "conv");
     linux_mode = v9x_word_is(mode, "linux");
-    if (!set && !rev && !conv && !linux_mode && !v9x_word_is(mode, "get")) {
+    retag = v9x_word_is(mode, "retag");
+    tag = retag ? v9x_retag_arg(mode) : 0ul;
+    if ((retag && tag == 0ul) ||
+        (!set && !rev && !conv && !linux_mode && !retag &&
+         !v9x_word_is(mode, "get"))) {
         v9x_text("Report", "Result",
-                 "USAGE: V9XRNHV get | set | rev | conv | linux");
+                 "USAGE: V9XRNHV get | set | rev | conv | linux | retag [1-15]");
         v9x_finish(3u);
     }
     v9x_text("Report", "Mode",
              set ? "set" : (rev ? "rev" : (conv ? "conv" :
-                                          (linux_mode ? "linux" : "get"))));
+                           (linux_mode ? "linux" :
+                           (retag ? "retag" : "get")))));
+    if (retag) {
+        v9x_key("Report", "Tag", tag);
+    }
 
     config = v9x_find_audio();
     if (config == 0ul) {
@@ -473,9 +530,12 @@ void __stdcall V9xHdaVerbEntry(void)
         v9x_text("Report", "Result", ok ? "COMPLETE" : "FAILED");
         v9x_finish(ok ? 0u : 4u);
     }
-    if (conv || linux_mode) {
+    if (conv || linux_mode || retag) {
         ok = v9x_run_converter_gets(device);
-        if (ok && linux_mode) {
+        if (ok && retag) {
+            ok = v9x_run_retag(device, tag) && v9x_run_linux(device) &&
+                 v9x_run_converter_gets(device);
+        } else if (ok && linux_mode) {
             ok = v9x_run_linux(device) && v9x_run_converter_gets(device);
         }
         CloseHandle(device);

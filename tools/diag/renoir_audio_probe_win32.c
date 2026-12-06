@@ -87,6 +87,15 @@ static const struct v9x_rnau_register v9x_registers[] = {
     { 0x0E330ul, "AZALIA_F0_CODEC_FUNCTION_PARAMETER_STREAM_FORMATS" },
     { 0x0E334ul, "AZALIA_F0_CODEC_FUNCTION_PARAMETER_POWER_STATES" },
     { 0x0E338ul, "AZALIA_F0_CODEC_FUNCTION_CONTROL_POWER_STATE" },
+    /* Linux's dcn10_init_hw powers the AFMT memories with
+     * DIO_MEM_PWR_CTRL = 0 (2026-12-06). */
+    { 0x14E74ul, "DIO_MEM_PWR_STATUS" },
+    { 0x14E78ul, "DIO_MEM_PWR_CTRL" },
+    { 0x14E7Cul, "DIO_MEM_PWR_CTRL2" },
+    { 0x14E80ul, "DIO_CLK_CNTL" },
+    { 0x14E84ul, "DIO_MEM_PWR_CTRL3" },
+    { 0x14EC0ul, "DIO_MEM_PWR_STATUS1" },
+    { 0x14EC8ul, "DIO_CLK_CNTL2" },
     { 0x154A0ul, "DIG0_DIG_FE_CNTL" },
     { 0x154C4ul, "DIG0_HDMI_CONTROL" },
     { 0x154C8ul, "DIG0_HDMI_STATUS" },
