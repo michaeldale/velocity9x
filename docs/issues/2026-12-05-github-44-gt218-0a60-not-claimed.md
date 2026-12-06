@@ -44,6 +44,14 @@ else keys on the PCI id. The mini-VDD maps BAR0 by PMC_BOOT_0's chipset
 Gates: check-tree, build-host, run-checks; the built INF carries the new
 row.
 
+## Test build (2026-12-06)
+
+`velocity9x-1.4.0-0c920b43-nvidia-g210-test.zip` (SHA-256
+`0761F787...E9A9289`): the nvidia package at 0c920b43, INF rows for
+0A65 and 0A60, with a TESTBUILD.TXT. Posted on the issue
+([comment](https://github.com/michaeldale/velocity9x/issues/44#issuecomment-7445909784)),
+which also answers the reply that called 16 colours normal. Not run yet.
+
 ## Not known
 
 Whether an 0A60 board's VBIOS sets the start address and modes as the

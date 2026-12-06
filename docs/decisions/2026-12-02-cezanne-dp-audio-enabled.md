@@ -516,3 +516,48 @@ at start and stop), but the converters as Linux leaves them do not
 bring the stream's content through. Whether the peep instead of the hum
 comes from this boot or from the `linux` change cannot be told from one
 run.
+
+### Linux with 16-bit samples: sample width is not the difference (2026-12-06)
+
+Drew (GitHub 38, 4 Dec 01:52 UTC): Windows 98 does not take 24- or
+32-bit formats through portcls (MSDN puts that at Windows 2000 SP3);
+WDMHDA keeps its 32-bit capability flag off on 98 because nothing then
+played, and portcls cannot pack 16-bit samples into wider containers.
+A 24-in-32 test build would mean widening every sample in WDMHDA's DMA
+wrapper (`mydma.h`). The owner then switched Linux to 16-bit output and
+sent two files made in a ChatGPT session (posted 4 Dec 12:00 UTC):
+[linux-16bit-codec-playing.txt](../probe/2026-12-02-cezanne-audio-m-veyk4n/linux-16bit-codec-playing.txt)
+(the `/proc/asound/card0/codec#0` dump while playing, without the ELD
+and hw_params sections this time) and
+[linux-16bit-regs-chatgpt.txt](../probe/2026-12-02-cezanne-audio-m-veyk4n/linux-16bit-regs-chatgpt.txt)
+(display registers in an INI layout, plus sections ChatGPT wrote).
+
+Compared with the 32-bit capture of 2 Dec:
+
+- Codec: every node identical. Converter 08h on stream 1, digital
+  `Enabled GenLevel`, category 2; the other converters idle. The codec
+  advertises 16-bit only (`bits [0x2]: 16`), so the S32_LE of the first
+  capture was ALSA's PCM format, not a wider codec format.
+- Display: all 106 registers identical to
+  [linux-amdgpu-regs.txt](../probe/2026-12-02-cezanne-audio-m-veyk4n/linux-amdgpu-regs.txt)
+  except DIG4_AFMT_STATUS (165A4h), given as 04000800h, which is the
+  value of the next register, DIG4_AFMT_AUDIO_PACKET_CONTROL. DIG4 is
+  unused; most likely a copying slip in the reformatted file.
+- The `[AudioFormat]`, `[HDA_Converter]` and `[AMD_Vendor_Verbs]`
+  sections (stream format 0011h, ramp rate B4h, channel slots 01h/11h)
+  have no raw source in the archive and are not evidence until a raw
+  `hda-verb` readback backs them. Stream format 0011h (48 kHz, 16-bit,
+  stereo) is what WDMHDA already programs.
+
+Windows 98 after `V9XRNHV linux` (04 Dec,
+[V9XRNHV-1204c-linux.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNHV-1204c-linux.INI))
+already matches the 16-bit Linux codec state: converter 08h format
+0011h, digital 0281h, the others off the stream. Only the stream tag
+differs (5 against 1), and the tag only has to match the DMA stream.
+
+So the sample-width hypothesis is dead: with the same 16-bit format,
+the same display registers and the same codec state, Linux plays and
+Windows 98 does not. What has not been compared is the state these
+dumps do not cover: the azalia endpoint registers behind the indirect
+index/data pair, the HD Audio controller (1002:1637) stream registers,
+and whatever a Linux boot leaves that a warm restart keeps.

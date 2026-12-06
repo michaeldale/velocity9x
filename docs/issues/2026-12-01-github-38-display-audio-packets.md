@@ -174,3 +174,9 @@ Drew's answer (1) means
 the first test under WDMHDA isolates the packet enable: if the tone
 reaches the capture, the packets were the missing piece, whatever the
 ELD says. Still owed from the reporter: the FO48U's EDID file.
+
+2026-12-06: the owner's Linux capture with 16-bit samples matches the
+32-bit one in every codec node and display register, and Windows 98
+after `V9XRNHV linux` already matches its codec state. Sample width is
+ruled out ([record](../decisions/2026-12-02-cezanne-dp-audio-enabled.md)).
+Still open.
