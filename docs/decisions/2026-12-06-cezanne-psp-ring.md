@@ -296,3 +296,13 @@ each unproved either way. A driver would do all of them anyway, since
 Linux does, so they will be cut down only if one costs something.
 Also unmeasured: whether the MEC can be halted again once the ring has
 run (it was restored to 50000000h after this run, with the CP idle).
+
+**The owner's ReBIOS "conflicts"** (Device Manager screenshots,
+2026-12-06; ReBIOS reports 3572 MB): three devices without a driver
+(the owner names the MediaTek Wi-Fi card, the sensor hub and the PSP
+function) each list a memory range 00000000-000FFFFF plus a small one
+at 0 (1FFFh or 3FFFh), and conflict with the display's A0000h-BFFFFh
+and the Ethernet card's C0000h range. The display's own ranges
+(E0000000h-EFFFFFFFh, F0600000h-F067FFFFh) overlap nothing. Read as
+64-bit BARs Windows 98 cannot show; not on the GPU's path, and boot 88
+ran without touching them.
