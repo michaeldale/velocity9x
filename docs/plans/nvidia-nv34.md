@@ -21,9 +21,13 @@ copies in A8R8G8B8, which keeps the top byte). Phase 6 built and pulled
 back ([record](../decisions/2026-12-06-nv34-no-shadow-freezes.md)): GDI on
 the engine passed V9XGDI at 8 bpp, but the row without its screen shadow
 froze the machine at 16 and 32 bpp, with GDI acceleration off too; with
-the shadow back on both depths passed. The row keeps the shadow and the
-GDI arm is off until the shadow can follow the engine's work. Next: that
-design, or Phase 3 (the whole BAR1), Phase 7 (flips). Register facts below come from the sources named under
+the shadow back on both depths passed. The trigger turned out to be
+write-combining: uncached, with no shadow, GDI on the engine passed too.
+Phases 3 and 6 done in config B (ab444aa0,
+[record](../decisions/2026-12-06-nv34-config-b-and-full-bar1.md)): no WC,
+no shadow, GDI and DirectDraw fill and copy on the engine, all 128 MiB of
+BAR1 mapped (DirectDraw sees 125.7 MiB); V9XGDI and V9XBLTX pass, a
+23-minute soak at 8/16/32 bpp stayed up. Next: Phase 7 (flips). Register facts below come from the sources named under
 Sources unless a record says the card confirmed them.
 
 Target: the GeForce FX 5200, PCI `10DE:0322` (NV34, nouveau chipset 34h),
