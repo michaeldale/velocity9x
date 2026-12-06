@@ -28,7 +28,9 @@
 ; (response 1 = PPSMC_Result_OK). Accepted there: 1 TestMessage, 2
 ; GetSmuVersion, 0Eh PowerUpSdma (smu_v12_0_ppsmc.h; sent with no
 ; parameter by smu_v12_0_powergate_sdma, which sdma_v4_0_hw_init calls on
-; an APU before the start sequence), parameter 0.
+; an APU before the start sequence), 08h DisableGfxOff (smu_v12_0's
+; gfx_off_control(false), which Linux's GFXOFF request count holds in
+; force from init until the driver allows it), parameter 0.
 ;
 ; If the response register is still 0 (busy) after the
 ; bounded first wait, nothing is written. Device 1002:1638, BAR5 32-bit,
@@ -66,6 +68,7 @@ SM_MSG_TEST             equ 1
 SM_MSG_VERSION          equ 2
 SM_MSG_PME_RESTORE      equ 0eh         ; VBIOS mailbox
 SM_MSG_POWER_UP_SDMA    equ 0eh         ; driver mailbox
+SM_MSG_DISABLE_GFXOFF   equ 08h         ; driver mailbox
 SM_MAILBOX_VBIOS        equ 0
 SM_MAILBOX_DRIVER       equ 1
 
@@ -211,6 +214,8 @@ BeginProc SM_Capture
     cmp     eax, SM_MSG_VERSION
     je      short SM_Capture_Msg_Ok
     cmp     eax, SM_MSG_POWER_UP_SDMA
+    je      short SM_Capture_Msg_Ok
+    cmp     eax, SM_MSG_DISABLE_GFXOFF
     je      short SM_Capture_Msg_Ok
     jmp     short SM_Capture_Refuse
 

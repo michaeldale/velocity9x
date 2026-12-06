@@ -18,6 +18,8 @@
  *   V9XRNSM drvtest     TestMessage (1)
  *   V9XRNSM sdmaup      PowerUpSdma (0Eh, smu_v12_0_ppsmc.h), as
  *                       sdma_v4_0_hw_init on an APU
+ *   V9XRNSM nogfxoff    DisableGfxOff (8), as Linux holds GFXOFF off
+ *                       through init
  *
  * RNSM.VXD accepts only those (renoir_smu_message.asm). Results:
  * C:\V9XDIAG\V9XRNSM.INI. A response of 1 is OK; FEh unknown command;
@@ -49,6 +51,7 @@
 #define V9X_MSG_VERSION      0x2ul
 #define V9X_MSG_PME_RESTORE  0xeul
 #define V9X_MSG_POWER_UP_SDMA 0xeul
+#define V9X_MSG_DISABLE_GFXOFF 0x8ul
 #define V9X_MAILBOX_VBIOS    0ul
 #define V9X_MAILBOX_DRIVER   1ul
 
@@ -207,10 +210,13 @@ void __stdcall V9xRenoirSmuEntry(void)
     } else if (v9x_word_is(mode, "sdmaup")) {
         message = V9X_MSG_POWER_UP_SDMA;
         mailbox = V9X_MAILBOX_DRIVER;
+    } else if (v9x_word_is(mode, "nogfxoff")) {
+        message = V9X_MSG_DISABLE_GFXOFF;
+        mailbox = V9X_MAILBOX_DRIVER;
     } else {
         v9x_text("Report", "Result",
                  "USAGE: V9XRNSM version | test | pme | drvversion | "
-                 "drvtest | sdmaup");
+                 "drvtest | sdmaup | nogfxoff");
         v9x_finish(3u);
     }
     v9x_key("Report", "Message", message);

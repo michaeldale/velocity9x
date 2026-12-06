@@ -38,6 +38,26 @@
 ;      never writes, 29 GC registers (PSGcRegs): GFXHUB's aperture and
 ;      VM state, GRBM/CP/RLC status and control, SCRATCH_REG0 and two
 ;      microcode address ports.
+;   6  The gfx ring test (Phase 4, second half), for a boot whose set is
+;      already loaded by mode 5, which leaves the RLC running: Linux's
+;      gfx_v9_0_cp_gfx_resume and gfx_v9_0_ring_test_ring, without the
+;      clear-state preamble and without doorbells: CP_RB_WPTR_DELAY 0,
+;      CP_RB_VMID 0, CP_RB0_CNTL RB_BUFSZ 9 RB_BLKSZ 7 (a 4 KiB ring),
+;      WPTR 0, RPTR_ADDR and WPTR_POLL_ADDR in the carve-out, CNTL again
+;      after the settle, RB0_BASE, DOORBELL_EN 0, CP_MAX_CONTEXT 7,
+;      CP_DEVICE_ID 1, CP_ME_CNTL's CE/PFP/ME halts cleared; then
+;      SCRATCH_REG0 = CAFEDEADh by MMIO and, on the ring, the packets
+;      gfx_v9_0_cp_gfx_start sends except the clear-state context
+;      registers and CLEAR_STATE (which read the RLC's CSIB, not set up
+;      here): PREAMBLE_CNTL begin, CONTEXT_CONTROL 80000000h twice,
+;      PREAMBLE_CNTL end, SET_BASE CE_PARTITION_BASE 8000h 8000h,
+;      SET_UCONFIG_REG VGT_INDEX_TYPE 0; then SET_UCONFIG_REG SCRATCH_REG0 =
+;      DEADBEEFh; padded to 256 dwords with one NOP (gfx9 align_mask
+;      FFh), WPTR = 256 dwords; SCRATCH_REG0 polled. (Boot 63's first
+;      run, with the scratch write alone, left PFP, CE and RCIU busy and
+;      the scratch unwritten.) Then CE, PFP and ME halted again. GC
+;      registers read before and after. Needs a CP never started since
+;      the restart: its read pointer is not reset here.
 ;
 ; The SDMA0 test (Phase 2's second half): sdma_v4_0_start for one gfx ring
 ; with the microcode already loaded by the PSP: SEM_WAIT_FAIL_TIMER_CNTL 0;
@@ -189,6 +209,50 @@ PS_GFX_TABLE_BYTES      equ 4 + PS_GFX_MAX_ENTRIES * 8
 ; segments 2000h and A000h, times four).
 PS_MMIO_BYTES           equ 80000h
 PS_GC_REG_COUNT         equ 29
+
+; Mode 6: the CP's ring at carve-out 76 MiB, the read-pointer writeback
+; and write-pointer poll slots after it. GC registers (gc_9_0_offset.h,
+; BAR5 offsets) and fields (gc_9_0_sh_mask.h).
+PS_CP_OFFSET            equ 04c00000h
+PS_CP_BYTES             equ 2000h
+PS_CP_RPTR_AT           equ 1000h
+PS_CP_WPTR_AT           equ 1008h
+PS_CP_RING_DWORDS       equ 256         ; written, of the 1024
+PS_GC_CP_RB_WPTR_DELAY  equ 08704h
+PS_GC_CP_RB0_RPTR       equ 08700h
+PS_GC_CP_ME_CNTL        equ 086d8h
+PS_GC_GRBM_STATUS       equ 08010h
+PS_GC_CP_STAT           equ 08680h
+PS_GC_CP_RB0_BASE       equ 0c100h
+PS_GC_CP_RB0_CNTL       equ 0c104h
+PS_GC_CP_RB0_RPTR_ADDR  equ 0c10ch
+PS_GC_CP_RB0_RPTR_ADDR_HI equ 0c110h
+PS_GC_CP_RB_WPTR_POLL_LO equ 0c118h
+PS_GC_CP_RB_WPTR_POLL_HI equ 0c11ch
+PS_GC_CP_DEVICE_ID      equ 0c12ch
+PS_GC_CP_RB_VMID        equ 0c144h
+PS_GC_CP_RB0_WPTR       equ 0c150h
+PS_GC_CP_RB0_WPTR_HI    equ 0c154h
+PS_GC_CP_RB_DOORBELL    equ 0c164h
+PS_GC_CP_MAX_CONTEXT    equ 0c2b8h
+PS_GC_CP_RB0_BASE_HI    equ 0c2c4h
+PS_GC_RLC_CNTL          equ 3b000h
+PS_GC_RLC_STAT          equ 3b010h
+PS_GC_SCRATCH_REG0      equ 30100h
+PS_CP_RB0_CNTL_VALUE    equ 0709h       ; RB_BUFSZ 9, RB_BLKSZ 7
+PS_CP_HALTS             equ 15000000h   ; CE_HALT, PFP_HALT, ME_HALT
+PS_CP_DOORBELL_EN       equ 40000000h
+PS_CP_MAX_CONTEXT_VALUE equ 7           ; max_hw_contexts 8, minus 1
+PS_RPTR_ADDR_HI_MASK    equ 0000ffffh
+; soc15d.h: PACKET3(op, n) = 3 << 30 | n << 16 | op << 8.
+PS_PKT3_SET_UCONFIG_1   equ 0c0017900h  ; SET_UCONFIG_REG (79h), one value
+PS_SCRATCH_UCONFIG      equ 40h         ; C040h - SET_UCONFIG_REG_START C000h
+PS_PKT3_NOP_PAD         equ 0c0ed1000h  ; NOP (10h), 237 + 1 dwords
+PS_CP_PROGRAM_DWORDS    equ 17          ; PSCpProgram, before the NOP
+PS_SCRATCH_BEFORE       equ 0cafedeadh
+PS_SCRATCH_VALUE        equ 0deadbeefh
+PS_CP_POLL_MAX          equ 2000000
+PS_R_CP                 equ 148 * 4     ; mode 6's own dwords, 148-159
 PS_TMR_OFFSET           equ 04000000h
 PS_TMR_BYTES            equ 00400000h
 
@@ -239,6 +303,8 @@ PS_ST_SDMA_TIMEOUT      equ 00080000h
 PS_ST_SDMA_EXACT        equ 00100000h
 PS_ST_GFX_LOADED        equ 00200000h   ; every mode-5 entry status 0
 PS_ST_TABLE_INVALID     equ 00400000h
+PS_ST_CP_TIMEOUT        equ 00800000h
+PS_ST_CP_RAN            equ 01000000h   ; SCRATCH_REG0 became DEADBEEFh
 
 ; Input: configuration address, mode, image bytes, image.
 PS_IN_CONFIG            equ 0
@@ -341,6 +407,7 @@ PSData       dd 0
 PSSdGpuLo    dd 0
 PSSdGpuHi    dd 0
 PSMmio       dd 0
+PSCp         dd 0
 PSGfxSource  dd 0
 PSGfxIndex   dd 0
 ; Mode 5's GC reads, BAR5 offsets, in PSResult order (win32 key table).
@@ -374,6 +441,14 @@ PSGcRegs label dword
     dd 30100h   ; SCRATCH_REG0
     dd 3e050h   ; CP_PFP_UCODE_ADDR
     dd 3e0f0h   ; RLC_GPM_UCODE_ADDR
+; Mode 6's ring program (soc15d.h opcodes; header comment).
+PSCpProgram label dword
+    dd 0c0004a00h, 20000000h            ; PREAMBLE_CNTL, BEGIN_CLEAR_STATE
+    dd 0c0012800h, 80000000h, 80000000h ; CONTEXT_CONTROL
+    dd 0c0004a00h, 30000000h            ; PREAMBLE_CNTL, END_CLEAR_STATE
+    dd 0c0021100h, 3, 8000h, 8000h      ; SET_BASE CE_PARTITION_BASE
+    dd 0c0017900h, 20000243h, 0         ; SET_UCONFIG_REG (INDEX_TYPE) VGT_INDEX_TYPE
+    dd PS_PKT3_SET_UCONFIG_1, PS_SCRATCH_UCONFIG, PS_SCRATCH_VALUE
 ; sdma_v4_0.c golden_settings_sdma_4_3, which Linux applies to SDMA IP
 ; 4.1.2 (Renoir) before the start: page offset, and-mask, or-mask.
 PSGolden label dword
@@ -748,6 +823,121 @@ PS_Gfx_Exit:
     ret
 EndProc PS_Load_Gfx
 
+; Mode 6 (header comment). EBX = BAR5 mapping. Results at PS_R_CP:
+; +0 polls, +4 SCRATCH_REG0 after, +8 CP_RB0_RPTR, +12 the read-pointer
+; writeback, +16 GRBM_STATUS, +20 CP_STAT, +24 CP_ME_CNTL running,
+; +28 RLC_CNTL, +32 CP_RB0_CNTL read back, +36 CP_ME_CNTL re-halted,
+; +40 RLC_STAT, +44 CP_RB0_BASE read back.
+BeginProc PS_Cp_Test
+    pushad
+    mov     ebx, PSMmio
+    mov     esi, PSMp0
+
+    ; The ring and slots zeroed; the program: one SET_UCONFIG_REG, then a
+    ; NOP over the rest of the 256 dwords.
+    mov     edi, PSCp
+    mov     ecx, PS_CP_BYTES / 4
+    xor     eax, eax
+    cld
+    rep     stosd
+    mov     edi, PSCp
+    push    esi
+    mov     esi, OFFSET32 PSCpProgram
+    mov     ecx, PS_CP_PROGRAM_DWORDS
+    rep     movsd
+    pop     esi
+    mov     dword ptr [edi], PS_PKT3_NOP_PAD
+
+    ; gfx_v9_0_cp_gfx_resume.
+    mov     dword ptr [ebx+PS_GC_CP_RB_WPTR_DELAY], 0
+    mov     dword ptr [ebx+PS_GC_CP_RB_VMID], 0
+    mov     dword ptr [ebx+PS_GC_CP_RB0_CNTL], PS_CP_RB0_CNTL_VALUE
+    mov     dword ptr [ebx+PS_GC_CP_RB0_WPTR], 0
+    mov     dword ptr [ebx+PS_GC_CP_RB0_WPTR_HI], 0
+    mov     eax, PS_CP_OFFSET + PS_CP_RPTR_AT
+    call    PS_Gpu
+    mov     [ebx+PS_GC_CP_RB0_RPTR_ADDR], eax
+    and     edx, PS_RPTR_ADDR_HI_MASK
+    mov     [ebx+PS_GC_CP_RB0_RPTR_ADDR_HI], edx
+    mov     eax, PS_CP_OFFSET + PS_CP_WPTR_AT
+    call    PS_Gpu
+    mov     [ebx+PS_GC_CP_RB_WPTR_POLL_LO], eax
+    mov     [ebx+PS_GC_CP_RB_WPTR_POLL_HI], edx
+    call    PS_Settle
+    mov     dword ptr [ebx+PS_GC_CP_RB0_CNTL], PS_CP_RB0_CNTL_VALUE
+    mov     eax, PS_CP_OFFSET
+    call    PS_Gpu
+    shrd    eax, edx, 8
+    shr     edx, 8
+    mov     [ebx+PS_GC_CP_RB0_BASE], eax
+    mov     [ebx+PS_GC_CP_RB0_BASE_HI], edx
+    mov     eax, [ebx+PS_GC_CP_RB_DOORBELL]
+    and     eax, NOT PS_CP_DOORBELL_EN
+    mov     [ebx+PS_GC_CP_RB_DOORBELL], eax
+    mov     eax, [ebx+PS_GC_CP_RB0_CNTL]
+    mov     PSResult[PS_R_CP+32], eax
+    mov     eax, [ebx+PS_GC_CP_RB0_BASE]
+    mov     PSResult[PS_R_CP+44], eax
+
+    ; gfx_v9_0_cp_gfx_start, up to the ring's contents.
+    mov     dword ptr [ebx+PS_GC_CP_MAX_CONTEXT], PS_CP_MAX_CONTEXT_VALUE
+    mov     dword ptr [ebx+PS_GC_CP_DEVICE_ID], 1
+    mov     eax, [ebx+PS_GC_CP_ME_CNTL]
+    and     eax, NOT PS_CP_HALTS
+    mov     [ebx+PS_GC_CP_ME_CNTL], eax
+    call    PS_Settle
+    mov     eax, [ebx+PS_GC_CP_ME_CNTL]
+    mov     PSResult[PS_R_CP+24], eax
+    mov     eax, [ebx+PS_GC_RLC_CNTL]
+    mov     PSResult[PS_R_CP+28], eax
+
+    ; gfx_v9_0_ring_test_ring.
+    mov     dword ptr [ebx+PS_GC_SCRATCH_REG0], PS_SCRATCH_BEFORE
+    mov     edi, PSHdp
+    mov     dword ptr [edi+PS_HDP_FLUSH], 0
+    mov     eax, [edi+PS_HDP_FLUSH]
+    mov     dword ptr [ebx+PS_GC_CP_RB0_WPTR], PS_CP_RING_DWORDS
+    mov     dword ptr [ebx+PS_GC_CP_RB0_WPTR_HI], 0
+    xor     ecx, ecx
+PS_Cp_Wait:
+    inc     ecx
+    mov     eax, [ebx+PS_GC_SCRATCH_REG0]
+    cmp     eax, PS_SCRATCH_VALUE
+    je      short PS_Cp_Ran
+    cmp     ecx, PS_CP_POLL_MAX
+    jb      short PS_Cp_Wait
+    or      PSResult[4], PS_ST_CP_TIMEOUT
+    jmp     short PS_Cp_Read
+PS_Cp_Ran:
+    or      PSResult[4], PS_ST_CP_RAN
+PS_Cp_Read:
+    mov     PSResult[PS_R_CP+0], ecx
+    mov     eax, [ebx+PS_GC_SCRATCH_REG0]
+    mov     PSResult[PS_R_CP+4], eax
+    mov     eax, [ebx+PS_GC_CP_RB0_RPTR]
+    mov     PSResult[PS_R_CP+8], eax
+    mov     edi, PSHdp
+    mov     dword ptr [edi+PS_HDP_INVALIDATE], 1
+    mov     edi, PSCp
+    mov     eax, [edi+PS_CP_RPTR_AT]
+    mov     PSResult[PS_R_CP+12], eax
+    mov     eax, [ebx+PS_GC_GRBM_STATUS]
+    mov     PSResult[PS_R_CP+16], eax
+    mov     eax, [ebx+PS_GC_CP_STAT]
+    mov     PSResult[PS_R_CP+20], eax
+    mov     eax, [ebx+PS_GC_RLC_STAT]
+    mov     PSResult[PS_R_CP+40], eax
+
+    ; CE, PFP and ME halted again, as found.
+    mov     eax, [ebx+PS_GC_CP_ME_CNTL]
+    or      eax, PS_CP_HALTS
+    mov     [ebx+PS_GC_CP_ME_CNTL], eax
+    mov     eax, [ebx+PS_GC_CP_ME_CNTL]
+    mov     PSResult[PS_R_CP+36], eax
+    popad
+    ret
+EndProc PS_Cp_Test
+
 ; Mode 5's table at PSFwSource, against PSFwBytes: a count of 1 to 12,
 ; every size non-zero and whole dwords, and the payloads exactly filling
 ; the image area after the table. CF set if not.
@@ -1071,6 +1261,8 @@ BeginProc PS_Run
     je      short PS_Run_Mode_Ok
     cmp     eax, 4
     je      short PS_Run_Mode_Ok
+    cmp     eax, 6
+    je      short PS_Run_Mode_Ok
     cmp     eax, 2
     je      short PS_Run_Check_Image
     cmp     eax, 3
@@ -1189,6 +1381,11 @@ PS_Run_Bars:
     call    PS_Map
     jc      PS_Run_Done
     mov     PSData, eax
+    lea     eax, [ebx+PS_CP_OFFSET]
+    mov     ecx, PS_CP_BYTES
+    call    PS_Map
+    jc      PS_Run_Done
+    mov     PSCp, eax
     or      PSResult[4], PS_ST_MAPPED
 
     ; The carve-out's GPU address: FB_LOCATION_BASE in 16 MiB units
@@ -1242,8 +1439,19 @@ PS_Run_Bars:
 
     ; Mode 4: the SDMA0 test alone, no PSP traffic.
     cmp     PSMode, 4
-    jne     short PS_Run_Mailbox
+    jne     short PS_Run_Cp
     call    PS_Sdma_Test
+    jmp     PS_Run_Done
+
+PS_Run_Cp:
+    ; Mode 6: the gfx ring test alone, no PSP traffic.
+    cmp     PSMode, 6
+    jne     short PS_Run_Mailbox
+    mov     edi, PS_R_GC_BEFORE
+    call    PS_Gc_Read
+    call    PS_Cp_Test
+    mov     edi, PS_R_GC_AFTER
+    call    PS_Gc_Read
     jmp     PS_Run_Done
 
 PS_Run_Mailbox:
@@ -1395,6 +1603,7 @@ BeginProc PS_Reset_Result
     mov     PSSdGpuLo, eax
     mov     PSSdGpuHi, eax
     mov     PSMmio, eax
+    mov     PSCp, eax
     popad
     ret
 EndProc PS_Reset_Result

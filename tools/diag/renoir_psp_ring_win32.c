@@ -24,6 +24,10 @@
  *                      GSMEC.BIN (CP_MEC and its jump table), GSRLC.BIN
  *                      (the restore lists CNTL, GPM, SRM, then RLC_G);
  *                      nothing started; GC registers read before and after
+ *   V9XRNPS cp         after gfx in the same boot: the CP's gfx ring set up
+ *                      as gfx_v9_0_cp_gfx_resume, CE/PFP/ME unhalted, and
+ *                      gfx_v9_0_ring_test_ring (SET_UCONFIG_REG
+ *                      SCRATCH_REG0 = DEADBEEFh); then halted again
  *
  * For gfx, each payload is cut as amdgpu_ucode_init_single_fw does for
  * PSP loading: the MEC without its jump table (ucode_size_bytes - jt_size
@@ -58,6 +62,15 @@
 #define V9X_RNPS_MODE_RUN    3ul
 #define V9X_RNPS_MODE_TEST   4ul
 #define V9X_RNPS_MODE_GFX    5ul
+#define V9X_RNPS_MODE_CP     6ul
+#define V9X_R_CP             148u
+#define V9X_CP_KEY_COUNT     12u
+
+static const char * const v9x_cp_keys[V9X_CP_KEY_COUNT] = {
+    "CpPolls", "CpScratchAfter", "CpRb0Rptr", "CpRptrWriteback",
+    "CpGrbmStatus", "CpStatRun", "CpMeCntlRunning", "CpRlcCntl",
+    "CpRb0CntlReadBack", "CpMeCntlHalted", "CpRlcStat", "CpRb0BaseReadBack"
+};
 #define V9X_FW_MAX           0x80000ul
 #define V9X_FILE_MAX         0x48000ul
 
@@ -157,6 +170,7 @@ static const char * const v9x_rnps_keys[V9X_RNPS_BASE_KEYS] = {
 #define V9X_RNPS_LOAD_OK     0x00010000ul
 #define V9X_RNPS_SDMA_EXACT  0x00100000ul
 #define V9X_RNPS_GFX_LOADED  0x00200000ul
+#define V9X_RNPS_CP_RAN      0x01000000ul
 
 struct v9x_rnps_request {
     DWORD config;
@@ -537,9 +551,11 @@ void __stdcall V9xRenoirPspRingEntry(void)
         if (!v9x_build_gfx()) {
             v9x_finish(5u);
         }
+    } else if (v9x_word_is(args, "cp")) {
+        v9x_request.mode = V9X_RNPS_MODE_CP;
     } else if (*args != '\0') {
         v9x_text("Result",
-                 "USAGE: V9XRNPS | V9XRNPS sdma FILE | V9XRNPS run FILE | V9XRNPS test | V9XRNPS gfx");
+                 "USAGE: V9XRNPS | V9XRNPS sdma FILE | V9XRNPS run FILE | V9XRNPS test | V9XRNPS gfx | V9XRNPS cp");
         v9x_finish(5u);
     }
 
@@ -571,12 +587,17 @@ void __stdcall V9xRenoirPspRingEntry(void)
     for (index = 1ul; index < V9X_RNPS_BASE_KEYS; ++index) {
         v9x_key(v9x_rnps_keys[index], v9x_result[index]);
     }
-    if (v9x_request.mode == V9X_RNPS_MODE_GFX) {
+    if (v9x_request.mode == V9X_RNPS_MODE_GFX ||
+        v9x_request.mode == V9X_RNPS_MODE_CP) {
         char name[40];
         int at;
         int from;
         DWORD entry;
 
+        for (entry = 0ul; entry < V9X_CP_KEY_COUNT &&
+                          v9x_request.mode == V9X_RNPS_MODE_CP; ++entry) {
+            v9x_key(v9x_cp_keys[entry], v9x_result[V9X_R_CP + entry]);
+        }
         v9x_key("GfxLoaded", v9x_result[V9X_R_GFX_LOADED]);
         for (entry = 0ul; entry < v9x_gfx_count; ++entry) {
             name[0] = 'F';
@@ -620,6 +641,9 @@ void __stdcall V9xRenoirPspRingEntry(void)
     if (v9x_request.mode == V9X_RNPS_MODE_TEST) {
         want = V9X_RNPS_SDMA_EXACT;
     }
+    if (v9x_request.mode == V9X_RNPS_MODE_CP) {
+        want = V9X_RNPS_CP_RAN;
+    }
     if ((v9x_result[1] & want) == want) {
         v9x_text("Result",
                  v9x_request.mode == V9X_RNPS_MODE_RING ?
@@ -628,6 +652,8 @@ void __stdcall V9xRenoirPspRingEntry(void)
                      "SDMA0-LOADED-THROUGH-PSP" :
                  v9x_request.mode == V9X_RNPS_MODE_GFX ?
                      "GFX-SET-LOADED-THROUGH-PSP" :
+                 v9x_request.mode == V9X_RNPS_MODE_CP ?
+                     "CP-RAN-SCRATCH-DEADBEEF" :
                      "SDMA0-RAN-BYTE-EXACT");
         v9x_finish(0u);
     }
