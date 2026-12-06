@@ -229,3 +229,19 @@ CLEAR_STATE, the KIQ (MEC) brought up before the gfx ring, the
 GFXHUB's own gart_enable (VM_L2 on, MX_L1_TLB as Linux sets it), and
 the GUI idle interrupt (CP_INT_CNTL_RING0). Which register the PFP
 reads is not known; the stall registers do not name it.
+
+**Clear state and broadcast** (`5fc7b681`: `cp csb` puts the 904-dword
+clear-state stream in the carve-out, points RLC_CSIB_ADDR/LENGTH at
+it before the RLC start, and sends `cp_gfx_start`'s whole sequence on
+an 8 KiB ring; `cp bcast` sets GRBM_GFX_INDEX to E0000000h first):
+
+| Boot, switches | Result |
+| --- | --- |
+| 69 (first probe run of that boot), csb + rlc ([INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNPS-b69-cp-csb-rlc.INI)) | Same stall: PFP_RCIU_READ_PENDING, RPTR 98h, scratch unwritten. CP_CE_HEADER_DUMP C0D46900h: the CE now stops at the first SET_CONTEXT_REG. GRBM_GFX_INDEX read **0** before any step: SE 0, SH 0, instance 0, no broadcast, where Linux always leaves E0000000h |
+| 70, bcast + golden + consts + csb + rlc ([INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNPS-b70-cp-bcast-golden-consts-csb-rlc.INI)) | Still no scratch write, RPTR 98h, CE at the same packet; but CP_STALLED_STAT2 0 (no PFP_RCIU_READ_PENDING) and CP_BUSY_STAT 00400000h (RCIU_PFP_BUSY gone, CE_PARSING_PACKETS only). CP_STAT 84808200h still shows RCIU_BUSY and PFP_BUSY; CP_CPF_STALLED_STAT1 RING_FETCHING_DATA; PFP header dump unchanged (DEF3DEF3) |
+
+So broadcast (or one of the boot-70 switches with it: boot 69 had csb
+and rlc already, boots 65/66 golden and consts) clears the PFP's RCIU
+read wait, but the PFP still executes nothing. Not run: bcast alone.
+Next: the KIQ, GFXHUB gart_enable, and the PFP-side state the stall
+registers have not yet shown (CP_PFP_* debug and CP_ME_* status).

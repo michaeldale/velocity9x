@@ -151,8 +151,11 @@ construction; any later heap growth has to reserve it.
    busy, whatever the ring holds; boot 65's stall registers name it:
    PFP_RCIU_READ_PENDING, a register read of the PFP's own that never
    returns. Golden settings, constants_init and an RLC restart (boot 66)
-   change nothing. Next: CSIB and clear state, the KIQ, GFXHUB's
-   gart_enable, one per run, each after a restart and `gfx`. Michael left Phase 3's placement open
+   change nothing. CSIB and the full clear-state ring (boot 69) change
+   nothing either; GRBM_GFX_INDEX was found at 0, not broadcast, and
+   with broadcast set (boot 70) the RCIU read wait goes, but the PFP
+   still runs no packet. Next: the KIQ, GFXHUB's gart_enable, more PFP
+   state, one per run, each after a restart and `gfx`. Michael left Phase 3's placement open
    ("whichever", 2026-12-06).
 
 ## Unknowns that need a measurement
