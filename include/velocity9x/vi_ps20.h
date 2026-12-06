@@ -23,7 +23,9 @@
  * yet readable), break/breakc/breakp, call/callnz/label/ret (inlined),
  * setp and predicated arithmetic. Slice 5c adds vPos (the pixel's
  * whole-number centre, z w 0) and vFace (-1 or 1), from the SPI inputs
- * below. The 3.0-only instructions, relative addressing, a predicated
+ * below. Slice 5d adds dsx/dsy (ds_swizzle_b32 quad mode), texldl,
+ * texldd (2D only) and v#[aL] (inside a loop, over a run of declared
+ * inputs, by v_movrels_b32). The other 3.0-only instructions, a predicated
  * texld, other
  * semantics, r12 and up and c32 and up are refused, not mistranslated,
  * until their slices.

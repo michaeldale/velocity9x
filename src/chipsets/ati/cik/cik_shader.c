@@ -45,7 +45,18 @@
  * on every generation before GFX10 (MIMGInstructions.td: samplers take
  * mimgopc's VI number on SI too). */
 #define CIK_MIMG_SAMPLE      0x20ul
+#define CIK_MIMG_SAMPLE_D    0x22ul
+#define CIK_MIMG_SAMPLE_L    0x24ul
 #define CIK_MIMG_SAMPLE_B    0x25ul
+
+/* DS (110110): ds_swizzle_b32 is DS_Real_vi 3Dh and DS_Real_gfx6_gfx7
+ * 35h (DSInstructions.td). */
+#define CIK_DS_PREFIX        0xd8000000ul
+#define CIK_VI_DS_OP_SHIFT   17u
+#define CIK_VI_DS_GDS        0x00010000ul
+#define CIK_CI_DS_OP_SHIFT   18u
+#define CIK_VI_DS_SWIZZLE    0x3dul
+#define CIK_CI_DS_SWIZZLE    0x35ul
 
 struct cik_op_map {
     v9x_u32 vi;
@@ -90,7 +101,10 @@ static const struct cik_op_map cik_vop1[] = {
     { 0x21ul, 0x27ul },     /* v_log_f32 */
     { 0x24ul, 0x2eul },     /* v_rsq_f32 */
     { 0x29ul, 0x35ul },     /* v_sin_f32 */
-    { 0x2aul, 0x36ul }      /* v_cos_f32 */
+    { 0x2aul, 0x36ul },     /* v_cos_f32 */
+    /* Pixel shader 3.0, v#[aL]: V_MOVRELS_B32, VOP1_Real_vi 37h against
+     * VOP1_Real_gfx6_gfx7 43h. */
+    { 0x37ul, 0x43ul }      /* v_movrels_b32 */
 };
 
 /* VOP3Instructions.td / VOP2Instructions.td: VI's VOP3-only
@@ -379,10 +393,24 @@ static v9x_u32 cik_one(v9x_u32 *words, v9x_u32 remaining, int gfx6)
     }
 
     if ((word & CIK_FORMAT6_MASK) == CIK_MIMG_PREFIX) {
-        if (((word >> 18) & 0x7ful) != CIK_MIMG_SAMPLE &&
-            ((word >> 18) & 0x7ful) != CIK_MIMG_SAMPLE_B) {
+        op = (word >> 18) & 0x7ful;
+        if (op != CIK_MIMG_SAMPLE && op != CIK_MIMG_SAMPLE_B &&
+            op != CIK_MIMG_SAMPLE_L && op != CIK_MIMG_SAMPLE_D) {
             return 0ul;
         }
+        return 2ul;
+    }
+
+    /* DS: GFX8 op 24:17 and gds 16; GFX6/7 op 25:18 and gds 17; offset
+     * 15:0 and the second word the same (DSInstructions.td DS_Real_vi
+     * against DS_Real_gfx6_gfx7). Only ds_swizzle_b32, without GDS. */
+    if ((word & CIK_FORMAT6_MASK) == CIK_DS_PREFIX) {
+        if (((word >> CIK_VI_DS_OP_SHIFT) & 0xfful) != CIK_VI_DS_SWIZZLE ||
+            (word & CIK_VI_DS_GDS) != 0ul) {
+            return 0ul;
+        }
+        words[0] = CIK_DS_PREFIX | (CIK_CI_DS_SWIZZLE << CIK_CI_DS_OP_SHIFT) |
+                   (word & 0xfffful);
         return 2ul;
     }
 

@@ -155,6 +155,7 @@
 #define V9X_VI_PS20_CALLS      4ul
 #define V9X_VI_PS20_IF_SGPRS   2ul
 #define V9X_VI_PS20_LOOP_SGPRS 6ul
+#define V9X_VI_PS20_AL_SGPR    5ul      /* a loop's aL, after count */
 #define V9X_VI_PS20_FLOW_SGPRS 48ul
 #define V9X_VI_PS20_KIND_IF    1ul
 #define V9X_VI_PS20_KIND_LOOP  2ul
@@ -263,6 +264,11 @@ typedef struct v9x_vi_ps20_gen {
     v9x_u32 flow_next;
     v9x_u32 s_int[16];
     v9x_u32 s_bool[4];
+    /* aL (slice 5d): each loop frame's i#, NONE for a rep, and the
+     * innermost loop's aL SGPR (its sixth flow SGPR), NONE outside. */
+    v9x_u32 flow_int[V9X_VI_PS20_NEST];
+    v9x_u32 flow_al[V9X_VI_PS20_NEST];
+    v9x_u32 s_al;
 } V9X_VI_PS20_GEN;
 
 /* What a program reads and writes, found before anything is emitted. */
@@ -289,6 +295,8 @@ typedef struct v9x_vi_ps20_scan {
     /* 3.0: vPos and vFace read (slice 5c). */
     v9x_u32 position;
     v9x_u32 face;
+    /* 3.0: loop (not rep) nesting as the scan walks, for v#[aL]. */
+    v9x_u32 loops;
 } V9X_VI_PS20_SCAN;
 
 typedef union v9x_vi_ps20_float {
@@ -589,6 +597,32 @@ static v9x_u32 v9x_vi_ps20_register(V9X_VI_PS20_GEN *gen,
         }
         break;
     case V9X_SM_FILE_INPUT:
+        /* 3.0's v#[aL]: M0 = 4 aL (two adds; s_lshl's number differs on
+         * GCN 1 and 2, s_add's does not), one wait state for the VALU's
+         * read of M0 as before a v_interp, then v_movrels_b32 reads the
+         * VGPR M0 past v#'s channel (the scan checked the run) into the
+         * next of the four scratch VGPRs, so one instruction's sources
+         * do not meet. */
+        if (gen->sm3 != 0ul && reg->rel != 0u) {
+            v9x_u32 scratch = V9X_VI_PS20_R_MOD + gen->mod_next;
+
+            if (gen->s_al == V9X_VI_PS20_NONE ||
+                index >= V9X_VI_PS20_INPUTS30 ||
+                gen->input_param[index] == V9X_VI_PS20_NONE) {
+                break;
+            }
+            gen->mod_next = (gen->mod_next + 1ul) % V9X_VI_PS20_MOD_SLOTS;
+            v9x_vi_ps20_put1(gen, V9X_VI_SOP2(V9X_VI_SOP2_ADD_U32, V9X_VI_M0,
+                                              gen->s_al, gen->s_al));
+            v9x_vi_ps20_put1(gen, V9X_VI_SOP2(V9X_VI_SOP2_ADD_U32, V9X_VI_M0,
+                                              V9X_VI_M0, V9X_VI_M0));
+            v9x_vi_ps20_put1(gen, v9x_vi_s_nop(0ul));
+            v9x_vi_ps20_put1(gen, v9x_vi_vop1(
+                V9X_VI_VOP1_MOVRELS_B32, scratch,
+                V9X_VI_VGPR(v9x_vi_ps20_param_vgpr(gen->input_param[index]) +
+                            ch)));
+            return V9X_VI_VGPR(scratch);
+        }
         /* 3.0: the VGPRs of the parameter its semantic names. */
         if (gen->sm3 != 0ul) {
             if (index < V9X_VI_PS20_INPUTS30 &&
@@ -1293,9 +1327,10 @@ static void v9x_vi_ps20_unbound(V9X_VI_PS20_GEN *gen,
 
 /* The sample at the address VGPRs (a cube's already folded) through
  * sampler, into inst's destination, channel k the texel's swizzled
- * channel, clamped with clamp. */
+ * channel, clamped with clamp. op is image_sample's variant
+ * (V9X_VI_MIMG_SAMPLE_B, _L, _D), or 0 for image_sample itself. */
 static void v9x_vi_ps20_sample(V9X_VI_PS20_GEN *gen, const V9X_SM_INST *inst,
-                               v9x_u32 sampler, int cube, int biased,
+                               v9x_u32 sampler, int cube, v9x_u32 op,
                                v9x_u32 swizzle, v9x_u32 clamp)
 {
     v9x_u32 t_sharp = v9x_vi_ps20_descriptors(gen, sampler);
@@ -1307,8 +1342,8 @@ static void v9x_vi_ps20_sample(V9X_VI_PS20_GEN *gen, const V9X_SM_INST *inst,
     if (cube) {
         w[0] |= V9X_VI_MIMG_DA;
     }
-    if (biased) {
-        w[0] = (w[0] & ~V9X_VI_MIMG_OP_MASK) | V9X_VI_MIMG_SAMPLE_B;
+    if (op != 0ul) {
+        w[0] = (w[0] & ~V9X_VI_MIMG_OP_MASK) | op;
     }
     v9x_vi_ps20_put(gen, w, 2ul);
     v9x_vi_ps20_put1(gen, v9x_vi_s_waitcnt(V9X_VI_WAITCNT_ALL));
@@ -1329,7 +1364,8 @@ static void v9x_vi_ps20_texture(V9X_VI_PS20_GEN *gen,
     const V9X_SM_REG *coord = &inst->src[0];
     v9x_u32 sampler = inst->src[1].index;
     int cube = gen->sampler_type[sampler] == V9X_VI_PS20_DCL_CUBE;
-    int biased = (inst->control & V9X_SM_TEX_BIAS) != 0u;
+    int biased = inst->op == V9X_SM_OP_TEX &&
+                 (inst->control & V9X_SM_TEX_BIAS) != 0u;
     v9x_u32 base = biased ? V9X_VI_PS20_R_ADDR + 1ul : V9X_VI_PS20_R_ADDR;
     v9x_u32 n = cube ? 3ul : 2ul;
     v9x_u32 clamp = (inst->dst.mod & V9X_SM_DST_SAT) != 0u ? V9X_VI_CLAMP
@@ -1338,6 +1374,44 @@ static void v9x_vi_ps20_texture(V9X_VI_PS20_GEN *gen,
 
     if ((gen->unbound & (1ul << sampler)) != 0ul) {
         v9x_vi_ps20_unbound(gen, inst, inst->src[1].swizzle);
+        return;
+    }
+
+    /*
+     * 3.0's texldl (texldl page: the level is src0.w) and texldd (texldd
+     * page: src2 and src3 the x and y gradients). image_sample_l takes
+     * the level after the coordinates, a cube's after its face;
+     * image_sample_d takes ds/dx dt/dx ds/dy dt/dy before them, 2D only
+     * here (the scan refuses a cube). Every source is read before the
+     * destination is written.
+     */
+    if (inst->op == V9X_SM_OP_TEXLDL) {
+        for (k = 0ul; k < n; ++k) {
+            v9x_vi_ps20_copy(gen, V9X_VI_PS20_R_ADDR + k,
+                             v9x_vi_ps20_source(gen, coord, 0ul, k), 0ul);
+        }
+        v9x_vi_ps20_copy(gen, V9X_VI_PS20_R_ADDR + (cube ? 3ul : 2ul),
+                         v9x_vi_ps20_source(gen, coord, 0ul, 3ul), 0ul);
+        if (cube) {
+            v9x_vi_ps20_cube(gen, V9X_VI_PS20_R_ADDR);
+        }
+        v9x_vi_ps20_sample(gen, inst, sampler, cube, V9X_VI_MIMG_SAMPLE_L,
+                           inst->src[1].swizzle, clamp);
+        return;
+    }
+    if (inst->op == V9X_SM_OP_TEXLDD) {
+        for (k = 0ul; k < 2ul; ++k) {
+            v9x_vi_ps20_copy(gen, V9X_VI_PS20_R_ADDR + k,
+                             v9x_vi_ps20_source(gen, &inst->src[2], 0ul, k),
+                             0ul);
+            v9x_vi_ps20_copy(gen, V9X_VI_PS20_R_ADDR + 2ul + k,
+                             v9x_vi_ps20_source(gen, &inst->src[3], 0ul, k),
+                             0ul);
+            v9x_vi_ps20_copy(gen, V9X_VI_PS20_R_ADDR + 4ul + k,
+                             v9x_vi_ps20_source(gen, coord, 0ul, k), 0ul);
+        }
+        v9x_vi_ps20_sample(gen, inst, sampler, 0, V9X_VI_MIMG_SAMPLE_D,
+                           inst->src[1].swizzle, clamp);
         return;
     }
 
@@ -1364,8 +1438,70 @@ static void v9x_vi_ps20_texture(V9X_VI_PS20_GEN *gen,
     if (cube) {
         v9x_vi_ps20_cube(gen, base);
     }
-    v9x_vi_ps20_sample(gen, inst, sampler, cube, biased,
+    v9x_vi_ps20_sample(gen, inst, sampler, cube,
+                       biased ? V9X_VI_MIMG_SAMPLE_B : 0ul,
                        inst->src[1].swizzle, clamp);
+}
+
+/*
+ * dsx and dsy (dsx/dsy pages): the source's rate of change across the
+ * quad, its right column less its left (dsx) or its bottom row less its
+ * top (dsy), the same in each lane of a row or column, as the
+ * interpreter takes it. GCN has no derivative instruction: each channel
+ * goes to R_WORK (modifiers applied), ds_swizzle_b32 in quad mode puts
+ * the neighbour's and the lane's own row or column start in two address
+ * VGPRs, and v_sub_f32 takes the difference (Mesa does the same on GFX6
+ * and 7, which have no DPP). The swizzle reads 0 from a lane EXEC lacks;
+ * whole-quad mode keeps every lane of the quad, outside dynamic flow.
+ * M0 is set to -1 first, as LLVM does for every DS instruction on GFX6
+ * and 7; the program's v_interps, the only M0 readers, are behind it.
+ * Results go to the texel VGPRs first, so the destination may be the
+ * source.
+ */
+#define V9X_VI_PS20_QUAD_RIGHT  V9X_VI_DS_QUAD(1, 1, 3, 3)
+#define V9X_VI_PS20_QUAD_LEFT   V9X_VI_DS_QUAD(0, 0, 2, 2)
+#define V9X_VI_PS20_QUAD_BOTTOM V9X_VI_DS_QUAD(2, 3, 2, 3)
+#define V9X_VI_PS20_QUAD_TOP    V9X_VI_DS_QUAD(0, 1, 0, 1)
+#define V9X_VI_PS20_M0_ALL      0xc1ul      /* inline -1 */
+
+static void v9x_vi_ps20_derivative(V9X_VI_PS20_GEN *gen,
+                                   const V9X_SM_INST *inst)
+{
+    int dsx = inst->op == V9X_SM_OP_DSX;
+    v9x_u32 clamp = (inst->dst.mod & V9X_SM_DST_SAT) != 0u ? V9X_VI_CLAMP
+                                                           : 0ul;
+    v9x_u32 mask = v9x_vi_ps20_mask(inst);
+    v9x_u32 k;
+
+    v9x_vi_ps20_put1(gen, v9x_vi_s_mov_m0(V9X_VI_PS20_M0_ALL));
+    for (k = 0ul; k < 4ul; ++k) {
+        if ((mask & (1ul << k)) == 0ul) {
+            continue;
+        }
+        v9x_vi_ps20_copy(gen, V9X_VI_PS20_R_WORK,
+                         v9x_vi_ps20_source(gen, &inst->src[0], 0ul, k), 0ul);
+        v9x_vi_ps20_put1(gen, V9X_VI_DS_WORD0(V9X_VI_DS_SWIZZLE_B32,
+                                              dsx ? V9X_VI_PS20_QUAD_RIGHT
+                                                  : V9X_VI_PS20_QUAD_BOTTOM));
+        v9x_vi_ps20_put1(gen, V9X_VI_DS_WORD1(V9X_VI_PS20_R_ADDR,
+                                              V9X_VI_PS20_R_WORK));
+        v9x_vi_ps20_put1(gen, V9X_VI_DS_WORD0(V9X_VI_DS_SWIZZLE_B32,
+                                              dsx ? V9X_VI_PS20_QUAD_LEFT
+                                                  : V9X_VI_PS20_QUAD_TOP));
+        v9x_vi_ps20_put1(gen, V9X_VI_DS_WORD1(V9X_VI_PS20_R_ADDR + 1ul,
+                                              V9X_VI_PS20_R_WORK));
+        v9x_vi_ps20_put1(gen, v9x_vi_s_waitcnt(V9X_VI_WAITCNT_ALL));
+        v9x_vi_ps20_alu(gen, V9X_VI_PS20_SUB, V9X_VI_PS20_R_TEXEL + k,
+                        V9X_VI_VGPR(V9X_VI_PS20_R_ADDR),
+                        V9X_VI_VGPR(V9X_VI_PS20_R_ADDR + 1ul),
+                        V9X_VI_PS20_ZERO, 0ul);
+    }
+    for (k = 0ul; k < 4ul; ++k) {
+        if ((mask & (1ul << k)) != 0ul) {
+            v9x_vi_ps20_copy(gen, v9x_vi_ps20_dst(gen, inst, k),
+                             V9X_VI_VGPR(V9X_VI_PS20_R_TEXEL + k), clamp);
+        }
+    }
 }
 
 /*
@@ -1737,6 +1873,38 @@ static v9x_u32 v9x_vi_ps20_param(v9x_u32 file, v9x_u32 index)
     return V9X_VI_PS20_NONE;
 }
 
+/*
+ * v#[aL]'s reach from input base: the run of declared inputs base,
+ * base + 1, ... whose parameters' VGPRs follow one another four apart,
+ * all interpolated, since v_movrels steps through VGPRs (v9x_vi_ps20_
+ * register). TEXCOORD0-7 then COLOR0-1 in register order is one run.
+ * aL past the run reads whatever VGPRs follow it: the ps_3_0 registers
+ * page leaves an index past the declared inputs undefined, and nothing
+ * here can bound aL, which the application sets. 0 when base itself is
+ * not declared.
+ */
+static int v9x_vi_ps20_relative(V9X_VI_PS20_SCAN *scan, v9x_u32 base)
+{
+    v9x_u32 first;
+    v9x_u32 j;
+
+    if (base >= V9X_VI_PS20_INPUTS30 ||
+        scan->input_param[base] == V9X_VI_PS20_NONE) {
+        return 0;
+    }
+    first = v9x_vi_ps20_param_vgpr(scan->input_param[base]);
+    for (j = 0ul; base + j < V9X_VI_PS20_INPUTS30; ++j) {
+        v9x_u32 p = scan->input_param[base + j];
+
+        if (p == V9X_VI_PS20_NONE ||
+            v9x_vi_ps20_param_vgpr(p) != first + 4ul * j) {
+            break;
+        }
+        scan->params |= 1ul << p;
+    }
+    return 1;
+}
+
 /* A register read: in range for the version (1.4's t registers only
  * through texld, texcrd and texkill), and what it loads. */
 static int v9x_vi_ps20_read(V9X_VI_PS20_SCAN *scan, const V9X_SM_REG *reg,
@@ -1752,8 +1920,12 @@ static int v9x_vi_ps20_read(V9X_VI_PS20_SCAN *scan, const V9X_SM_REG *reg,
     if (scan->legacy != 0ul) {
         temps = V9X_VI_PS20_TEMPS11;
     }
+    /* 3.0's one relative address, v#[aL], inside a loop (not in a
+     * matrix form's rows). */
     if (reg->rel != 0u) {
-        return 0;
+        return scan->sm3 != 0ul && reg->file == V9X_SM_FILE_INPUT &&
+               reg->rel_file == V9X_SM_FILE_LOOP && scan->loops != 0ul &&
+               rows == 0ul && v9x_vi_ps20_relative(scan, reg->index);
     }
     for (r = 0ul; r < (rows == 0ul ? 1ul : rows); ++r) {
         v9x_u32 index = (v9x_u32)reg->index + r;
@@ -1995,6 +2167,21 @@ static int v9x_vi_ps20_known(v9x_u32 op)
     default:
         return 0;
     }
+}
+
+/* 3.0's lookups with their own level of detail, and the derivatives
+ * (slice 5d); the scan takes them for a 3.0 program only. */
+static int v9x_vi_ps20_known30(v9x_u32 op)
+{
+    return op == V9X_SM_OP_TEXLDL || op == V9X_SM_OP_TEXLDD ||
+           op == V9X_SM_OP_DSX || op == V9X_SM_OP_DSY;
+}
+
+/* A lookup: its sampler is src1. */
+static int v9x_vi_ps20_lookup(v9x_u32 op)
+{
+    return op == V9X_SM_OP_TEX || op == V9X_SM_OP_TEXLDL ||
+           op == V9X_SM_OP_TEXLDD;
 }
 
 /* Read the program: what it loads, and whether everything in it is
@@ -2280,10 +2467,14 @@ static int v9x_vi_ps20_flow30(V9X_VI_PS20_SCAN *scan, const V9X_SM_INST *inst)
                inst->control <= V9X_SM_CMP_LE &&
                v9x_vi_ps20_read(scan, &inst->src[0], 0ul) &&
                v9x_vi_ps20_read(scan, &inst->src[1], 0ul);
+    case V9X_SM_OP_ENDLOOP:
+        if (scan->loops != 0ul) {
+            --scan->loops;
+        }
+        return 1;
     case V9X_SM_OP_ELSE:
     case V9X_SM_OP_ENDIF:
     case V9X_SM_OP_ENDREP:
-    case V9X_SM_OP_ENDLOOP:
     case V9X_SM_OP_BREAK:
     case V9X_SM_OP_RET:
     case V9X_SM_OP_LABEL:
@@ -2297,12 +2488,13 @@ static int v9x_vi_ps20_flow30(V9X_VI_PS20_SCAN *scan, const V9X_SM_INST *inst)
         scan->ints |= 1ul << inst->src[0].index;
         return 1;
     case V9X_SM_OP_LOOP:
-        /* aL itself is read by nothing yet (v#[aL] is slice 5d). */
+        /* aL is read through v#[aL] only (v9x_vi_ps20_relative). */
         if (inst->src[1].file != V9X_SM_FILE_CONSTINT ||
             inst->src[1].index >= 16u) {
             return 0;
         }
         scan->ints |= 1ul << inst->src[1].index;
+        ++scan->loops;
         return 1;
     case V9X_SM_OP_BREAKP:
         return v9x_vi_ps20_flag30(scan, &inst->src[0]) &&
@@ -2423,6 +2615,7 @@ static int v9x_vi_ps20_scan(const V9X_SM_PROGRAM *program,
 {
     v9x_u32 i;
     v9x_u32 s;
+    v9x_u32 graded = 0ul;   /* bit N: texldd looks up sampler N */
 
     scan->constants = 0ul;
     scan->params = 0ul;
@@ -2439,6 +2632,7 @@ static int v9x_vi_ps20_scan(const V9X_SM_PROGRAM *program,
     scan->flow_sgprs = 0ul;
     scan->position = 0ul;
     scan->face = 0ul;
+    scan->loops = 0ul;
     scan->sm3 = 0ul;
     for (i = 0ul; i < V9X_VI_PS20_INPUTS30; ++i) {
         scan->input_param[i] = V9X_VI_PS20_NONE;
@@ -2525,13 +2719,18 @@ static int v9x_vi_ps20_scan(const V9X_SM_PROGRAM *program,
                 continue;
             }
         }
-        if (!v9x_vi_ps20_known(inst->op)) {
+        if (!v9x_vi_ps20_known(inst->op) &&
+            !(scan->sm3 != 0ul && v9x_vi_ps20_known30(inst->op))) {
             return 0;
         }
+        if (inst->op == V9X_SM_OP_TEXLDD) {
+            graded |= 1ul << (inst->src[1].index & 15u);
+        }
         /* A predicated instruction: 3.0 arithmetic under p0, plain or
-         * negated; not a lookup or a kill. */
+         * negated; not a lookup, a derivative or a kill. */
         if ((inst->flags & V9X_SM_INST_PREDICATED) != 0u &&
-            (scan->sm3 == 0ul || inst->op == V9X_SM_OP_TEX ||
+            (scan->sm3 == 0ul || v9x_vi_ps20_lookup(inst->op) ||
+             v9x_vi_ps20_known30(inst->op) ||
              inst->op == V9X_SM_OP_TEXKILL ||
              !v9x_vi_ps20_flag30(scan, &inst->pred) ||
              inst->pred.file != V9X_SM_FILE_PREDICATE)) {
@@ -2553,7 +2752,7 @@ static int v9x_vi_ps20_scan(const V9X_SM_PROGRAM *program,
         for (s = 0ul; s < inst->sources && s < 4ul; ++s) {
             const V9X_SM_REG *src = &inst->src[s];
 
-            if (inst->op == V9X_SM_OP_TEX && s == 1ul) {
+            if (v9x_vi_ps20_lookup(inst->op) && s == 1ul) {
                 if (src->file != V9X_SM_FILE_SAMPLER ||
                     src->index >= V9X_VI_PS20_SAMPLERS) {
                     return 0;
@@ -2585,10 +2784,15 @@ static int v9x_vi_ps20_scan(const V9X_SM_PROGRAM *program,
         }
     }
 
-    /* Every sampler looked up must be declared. */
+    /* Every sampler looked up must be declared; texldd's 2D (a cube's
+     * gradients would need its face transform, not done here). */
     for (s = 0ul; s < V9X_VI_PS20_SAMPLERS; ++s) {
         if ((scan->samplers & (1ul << s)) != 0ul &&
             gen->sampler_type[s] == 0ul) {
+            return 0;
+        }
+        if ((graded & (1ul << s)) != 0ul &&
+            gen->sampler_type[s] != V9X_VI_PS20_DCL_2D) {
             return 0;
         }
     }
@@ -2958,19 +3162,33 @@ static void v9x_vi_ps20_patch(V9X_VI_PS20_GEN *gen, v9x_u32 at, v9x_u32 op,
  * or no lane is left; each pass ends by counting down, taking EXEC back
  * to the entry lanes not broken, and branching to the top.
  */
-static void v9x_vi_ps20_open_loop(V9X_VI_PS20_GEN *gen, v9x_u32 n)
+/* A rep (al 0) or loop (al 1) on i n. A loop also keeps aL in its sixth
+ * SGPR: i n's y to start, z added each turn (loop page), the innermost
+ * loop's the one v#[aL] reads; a rep leaves aL as it was, the
+ * interpreter's rule. */
+static void v9x_vi_ps20_open_loop(V9X_VI_PS20_GEN *gen, v9x_u32 n,
+                                  int al)
 {
     v9x_u32 base = gen->flow_next;
     v9x_u32 d = gen->flow_depth;
 
     gen->flow_kind[d] = V9X_VI_PS20_KIND_LOOP;
     gen->flow_sgpr[d] = base;
+    gen->flow_int[d] = al ? n : V9X_VI_PS20_NONE;
+    gen->flow_al[d] = gen->s_al;
     ++gen->flow_depth;
     gen->flow_next += V9X_VI_PS20_LOOP_SGPRS;
     v9x_vi_ps20_put1(gen, v9x_vi_s_mov_b64(base, V9X_VI_EXEC));
     v9x_vi_ps20_put1(gen, v9x_vi_s_mov_b64(base + 2ul, V9X_VI_PS20_ZERO));
     v9x_vi_ps20_put1(gen, V9X_VI_SOP2(V9X_VI_SOP2_ADD_U32, base + 4ul,
                                       gen->s_int[n], V9X_VI_PS20_ZERO));
+    if (al) {
+        v9x_vi_ps20_put1(gen, V9X_VI_SOP2(V9X_VI_SOP2_ADD_U32,
+                                          base + V9X_VI_PS20_AL_SGPR,
+                                          gen->s_int[n] + 1ul,
+                                          V9X_VI_PS20_ZERO));
+        gen->s_al = base + V9X_VI_PS20_AL_SGPR;
+    }
     v9x_vi_ps20_forget_windows(gen);
     gen->flow_top[d] = gen->count;
     v9x_vi_ps20_put1(gen, V9X_VI_SOPC(V9X_VI_SOPC_CMP_EQ_U32, base + 4ul,
@@ -2991,6 +3209,12 @@ static void v9x_vi_ps20_close_loop(V9X_VI_PS20_GEN *gen)
 
     v9x_vi_ps20_put1(gen, V9X_VI_SOP2(V9X_VI_SOP2_SUB_U32, base + 4ul,
                                       base + 4ul, V9X_VI_PS20_INLINE_ONE));
+    if (gen->flow_int[d] != V9X_VI_PS20_NONE) {
+        v9x_vi_ps20_put1(gen, V9X_VI_SOP2(V9X_VI_SOP2_ADD_U32,
+                                          base + V9X_VI_PS20_AL_SGPR,
+                                          base + V9X_VI_PS20_AL_SGPR,
+                                          gen->s_int[gen->flow_int[d]] + 2ul));
+    }
     v9x_vi_ps20_put1(gen, V9X_VI_SOP2(V9X_VI_SOP2_ANDN2_B64, V9X_VI_EXEC,
                                       base, base + 2ul));
     at = gen->count;
@@ -3005,6 +3229,7 @@ static void v9x_vi_ps20_close_loop(V9X_VI_PS20_GEN *gen)
     v9x_vi_ps20_forget_windows(gen);
     gen->flow_depth = d;
     gen->flow_next -= V9X_VI_PS20_LOOP_SGPRS;
+    gen->s_al = gen->flow_al[d];
 }
 
 /* setp_comp page: per channel of the mask, p0 = src0 CMP src1, as 1.0
@@ -3107,10 +3332,10 @@ static void v9x_vi_ps20_emit30(V9X_VI_PS20_GEN *gen,
             v9x_vi_ps20_close_if(gen);
             break;
         case V9X_SM_OP_REP:
-            v9x_vi_ps20_open_loop(gen, inst->src[0].index);
+            v9x_vi_ps20_open_loop(gen, inst->src[0].index, 0);
             break;
         case V9X_SM_OP_LOOP:
-            v9x_vi_ps20_open_loop(gen, inst->src[1].index);
+            v9x_vi_ps20_open_loop(gen, inst->src[1].index, 1);
             break;
         case V9X_SM_OP_ENDREP:
         case V9X_SM_OP_ENDLOOP:
@@ -3151,7 +3376,13 @@ static void v9x_vi_ps20_emit30(V9X_VI_PS20_GEN *gen,
             v9x_vi_ps20_setp(gen, inst);
             break;
         case V9X_SM_OP_TEX:
+        case V9X_SM_OP_TEXLDL:
+        case V9X_SM_OP_TEXLDD:
             v9x_vi_ps20_texture(gen, inst);
+            break;
+        case V9X_SM_OP_DSX:
+        case V9X_SM_OP_DSY:
+            v9x_vi_ps20_derivative(gen, inst);
             break;
         case V9X_SM_OP_TEXKILL:
             v9x_vi_ps20_kill(gen, inst);
@@ -3279,6 +3510,7 @@ v9x_status v9x_vi_ps20_build(v9x_u32 *words, v9x_u32 capacity,
     gen.s_limit = V9X_VI_PS20_S_LIMIT;
     gen.flow_depth = 0ul;
     gen.flow_next = V9X_VI_PS20_S_LIMIT;
+    gen.s_al = V9X_VI_PS20_NONE;
     for (i = 0ul; i < 16ul; ++i) {
         gen.s_int[i] = V9X_VI_PS20_NONE;
     }

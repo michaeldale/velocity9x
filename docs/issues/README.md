@@ -79,6 +79,8 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ### After 1.0 (the plan's "Not in 1.0")
 
+- [2026-12-06 R7 250 (i5-4570): a DirectX 9 managed four-level texture reaches video memory as its top level alone (one CreateSurface, dwSCnt 1, no DDSCAPS_MIPMAP), so texldl reads level 0; the mip filter arrives; a chain registry at CreateSurface was tried and killed; why the runtime does it is open](2026-12-06-ddi9-managed-texture-one-level-in-vidmem.md)
+
 - [2026-12-02 HD 5770 (V9X-5E7GFS, 1.2.0): the ati family never write-combines where a UC MTRR covers the BAR (`MtrrWrite=refused`, r=11); no ati row had the PAT fallback the other families have. Fix implemented (ati_wc16.c, PAT verbs in LEAFCODE); works on the reporter's HD 5770 (V9X-H57WX0, i7-860, "2D acceleration works now") and the i5-4570's HD 5450; its test build stops lss4's W9000 at boot with exception 0D outside V9XDISP.DRV, cause not found; the W7000/W9000 `PatWrite=ok` lines under ati were stale vbe keys](2026-12-02-ati-no-pat-write-combining.md)
 - [2026-12-02 HD 5450 (i5-4570): Quake 3 hitches of 67-100 ms when blood and gibs fill the screen (bots in q3dm1); no CPU path, no evictions, mid-game texture loads too small; leading hypothesis ~67 us per draw times a burst of particle draws; parked](2026-12-02-hd5450-quake3-blood-hitches.md)
 - [2026-12-03 Descent 3 under OpenGL (issue 36, HD 7570 and HD 5450) draws its world untextured: the GL offered no GL_EXT_packed_pixels, so the game uploaded mip chains stopping at 8x8, incomplete under 3.8.9; packed-pixel uploads and the extension added; Demo 2's first level draws textured on the i5-4570's HD 5450, the reporter's cards not re-run](2026-12-03-descent3-gl-world-untextured.md)

@@ -193,6 +193,31 @@ v9x_u32 v9x_vi_vop3(v9x_u32 op, v9x_u32 vdst, v9x_u32 src0, v9x_u32 src1,
  * replaced; the bias is the address's first VGPR. */
 #define V9X_VI_MIMG_OP_MASK     0x01fc0000ul
 #define V9X_VI_MIMG_SAMPLE_B    0x00940000ul
+/* image_sample_l (24h): the level after the coordinates; image_sample_d
+ * (22h): the derivatives (ds/dx, dt/dx, ds/dy, dt/dy for 2D) before
+ * them. The same numbers on GCN 1 and 2 (MIMGInstructions.td). */
+#define V9X_VI_MIMG_SAMPLE_L    0x00900000ul
+#define V9X_VI_MIMG_SAMPLE_D    0x00880000ul
+/* v_movrels_b32: vdst = the VGPR M0 past src0 (VOP1Instructions.td,
+ * VOP1_Real_vi 37h; 43h on GCN 1 and 2, cik_shader.c). */
+#define V9X_VI_VOP1_MOVRELS_B32 0x37ul
+/*
+ * ds_swizzle_b32, which moves a VGPR between the lanes of a quad without
+ * LDS: GFX8's DS encoding (DSInstructions.td DS_Real_vi), word 0
+ * 110110 op[24:17] gds[16] offset[15:0], word 1 vdst[31:24] addr[7:0].
+ * Offset bit 15 is the quad mode: lane i takes lane sel_i of its quad,
+ * sel_i at bits 2i+1:2i (GCN 3 ISA; Mesa's ac_build_ds_swizzle). Op 3Dh
+ * here, 35h on GCN 1 and 2 (cik_shader.c). Wait on LGKM_CNT for the
+ * result.
+ */
+#define V9X_VI_DS_SWIZZLE_B32   0x3dul
+#define V9X_VI_DS_WORD0(op, offset) \
+    (0xd8000000ul | ((v9x_u32)(op) << 17) | ((v9x_u32)(offset) & 0xfffful))
+#define V9X_VI_DS_WORD1(vdst, addr) \
+    (((v9x_u32)(vdst) << 24) | (v9x_u32)(addr))
+#define V9X_VI_DS_QUAD(l0, l1, l2, l3) \
+    (0x8000ul | (v9x_u32)(l0) | ((v9x_u32)(l1) << 2) | \
+     ((v9x_u32)(l2) << 4) | ((v9x_u32)(l3) << 6))
 /*
  * Scalar words for structured flow control (step 3b), as macros: the
  * layouts are LLVM's SOPInstructions.td encoding classes, SOP2

@@ -651,6 +651,16 @@ Each step names its gate. A step that touches code ends with
          hypotheses (the half-pixel offset, the FACE bit's meaning)
          survived.
        - Open: whether vFace follows D3DRS_CULLMODE.
+     - Progress (2026-12-06): 5d lowered, partly proved on the card.
+       [`2026-12-06-ps30-lod-deriv-rel.md`](../decisions/2026-12-06-ps30-lod-deriv-rel.md).
+       - dsx/dsy (ds_swizzle quad mode) and v#[aL] (aL per loop,
+         v_movrels) pass in V9XD9 `Sm3LodDeriv` under a measurement
+         claim.
+       - texldl and texldd pass on the host only: the row's managed
+         mip texture reaches video memory as one level
+         ([issue](../issues/2026-12-06-ddi9-managed-texture-one-level-in-vidmem.md)),
+         so texldl reads level 0. That is owed before the claim (5f).
+       - Refused: texldd on a cube.
 
 5. **Hardware vertex shaders, only if step 4 shows they are needed.**
    VS 2.0/3.0 on GCN's VS stage: declarations (71-73), multiple streams,

@@ -25,7 +25,10 @@
  *   SMEM    s_load_dwordx2/x4/x8, two dwords, becomes the one-dword SMRD
  *           (byte offset to dwords) and an s_nop, so lengths still hold.
  *           An offset SMRD cannot hold, or GLC, is refused.
- *   SOPP and MIMG's image_sample: unchanged.
+ *   VOP1    v_movrels_b32 renumbered too (37h to 43h).
+ *   DS      ds_swizzle_b32 only: op 3Dh at 24:17 becomes 35h at 25:18,
+ *           GDS 16 becomes 17; offset and the second word unchanged.
+ *   SOPP and MIMG's image_sample, _b, _l and _d: unchanged.
  *
  * Only the opcodes the shaders use are mapped. Anything else, and any
  * other format, refuses the whole program, so a shader can never reach

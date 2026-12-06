@@ -272,11 +272,26 @@ static void cube_point(const float *in, float out[3])
     }
 }
 
+/* What a lookup's level of detail adds to the texel (texel's bias): a
+ * texldb bias or a texldl level as given, texldd's four gradients
+ * weighted apart so a swapped pair shows. */
+static float gradient_term(float ddx_s, float ddx_t, float ddy_s,
+                           float ddy_t)
+{
+    return 0.3f * ddx_s + 0.5f * ddx_t + 0.7f * ddy_s + 1.1f * ddy_t;
+}
+
 static void interpreter_sample(void *user, const V9X_SM_TEXREQ *req,
                                float rgba[4])
 {
     float point[3];
-    float bias = req->lod == V9X_SM_LOD_BIASED ? req->value : 0.0f;
+    float bias = req->lod == V9X_SM_LOD_BIASED ||
+                 req->lod == V9X_SM_LOD_EXPLICIT ? req->value : 0.0f;
+
+    if (req->lod == V9X_SM_LOD_GRADIENTS) {
+        bias = gradient_term(req->ddx[0], req->ddx[1], req->ddy[0],
+                             req->ddy[1]);
+    }
 
     (void)user;
     /* A sampler with no texture: (0, 0, 0, 1), and no lookup for the
@@ -321,16 +336,19 @@ static void sim_sample(const v9x_u32 *t_sharp, const v9x_u32 *s_sharp,
                        const float *address, v9x_u32 dmask, float rgba[4])
 {
     v9x_u32 lane = sim.lane;
-    v9x_u32 base = (sim.mimg_word & V9X_VI_MIMG_OP_MASK) ==
-                   V9X_VI_MIMG_SAMPLE_B ? 1ul : 0ul;
+    v9x_u32 op = sim.mimg_word & V9X_VI_MIMG_OP_MASK;
+    int biased = op == V9X_VI_MIMG_SAMPLE_B;
+    int levelled = op == V9X_VI_MIMG_SAMPLE_L;
+    int graded = op == V9X_VI_MIMG_SAMPLE_D;
+    /* The coordinates' first address VGPR: after _b's bias, after _d's
+     * four derivatives. */
+    v9x_u32 base = biased ? 1ul : (graded ? 4ul : 0ul);
     v9x_u32 left = lane & 2ul;
     v9x_u32 top = lane & 1ul;
     v9x_u32 sampler = t_sharp[0];
     v9x_u32 type = t_sharp[3] >> 28;
     int da = (sim.mimg_word & V9X_VI_MIMG_DA) != 0ul;
-    int biased = (sim.mimg_word & V9X_VI_MIMG_OP_MASK) ==
-                 V9X_VI_MIMG_SAMPLE_B;
-    const float *a = biased ? address + 1 : address;
+    const float *a = address + base;
     float bias = biased ? address[0] : 0.0f;
     const V9X_SM_TEXREQ *want;
     float coords[3];
@@ -354,6 +372,14 @@ static void sim_sample(const v9x_u32 *t_sharp, const v9x_u32 *s_sharp,
     coords[0] = a[0];
     coords[1] = a[1];
     coords[2] = 0.0f;
+    /* _l's level follows the coordinates (s t, or a cube's s t face);
+     * _d's derivatives come first. */
+    if (levelled) {
+        bias = a[type == TYPE_CUBE ? 3 : 2];
+    }
+    if (graded) {
+        bias = gradient_term(address[0], address[1], address[2], address[3]);
+    }
     if (type == TYPE_CUBE) {
         count = 3ul;
         sn = (a[0] - 1.5f) * 2.0f;
@@ -375,7 +401,18 @@ static void sim_sample(const v9x_u32 *t_sharp, const v9x_u32 *s_sharp,
         sampler_wrong = "a lookup the interpreter did not make";
     } else {
         want = &requests[lane][sim_calls[lane]];
-        if (type != TYPE_CUBE) {
+        if ((want->lod == V9X_SM_LOD_EXPLICIT) != levelled ||
+            (levelled && !close_enough(bias, want->value, TOLERANCE))) {
+            sampler_wrong = "level";
+        }
+        if ((want->lod == V9X_SM_LOD_GRADIENTS) != graded ||
+            (graded && (!close_enough(address[0], want->ddx[0], TOLERANCE) ||
+                        !close_enough(address[1], want->ddx[1], TOLERANCE) ||
+                        !close_enough(address[2], want->ddy[0], TOLERANCE) ||
+                        !close_enough(address[3], want->ddy[1], TOLERANCE)))) {
+            sampler_wrong = "gradients";
+        }
+        if (type != TYPE_CUBE && !levelled && !graded) {
             for (k = 0ul; k < 2ul; ++k) {
                 float ddx = sim.address[left + 1ul][base + k] -
                             sim.address[left][base + k];
@@ -1428,12 +1465,13 @@ static const v9x_u32 ps30_consts[] = {
     END
 };
 
-/* Refused in slice 5b: v0[aL] (slice 5d), a predicated texld. */
+/* Refused: a predicated texld. */
 /* Slice 5c: vPos and vFace, the misc file (17), declared with no usage.
  * vPos read whole (z and w are 0), scaled, its fraction (0 at D3D9's
  * whole-number centres), and through cmp; vFace through cmp and if. */
 #define MISC3 17u
 #define XYXY  0x44ul
+#define YXZW  0xe1ul
 #define DCL_VPOS  OP(31, 2), DCL_REG, DST(MISC3, 0, 0x3)
 #define DCL_VFACE OP(31, 2), DCL_REG, DST(MISC3, 1, 0x1)
 static const v9x_u32 ps30_vpos[] = {
@@ -1477,16 +1515,105 @@ static const v9x_u32 ps30_vpos_vface[] = {
     END
 };
 
+/* Slice 5d: dsx and dsy of inputs, swizzled and of a temporary with a
+ * modifier and a partial mask; texldl on a 2D and a cube sampler (the
+ * level from w), with a sampler swizzle; texldd with gradients from
+ * dsx/dsy and from constants. */
+#define DSX    91u
+#define DSY    92u
+#define TEXLDD 93u
+#define TEXLDL 95u
+static const v9x_u32 ps30_dsxy[] = {
+    PS(3, 0),
+    DCL_IN(U_TEXCOORD, 0, 0),
+    DCL_IN(U_TEXCOORD, 1, 1),
+    DEF(0, FHALF, F2, F1, FM1),
+    OP(DSX, 2), DST(R, 0, 0xf), SRC(V, 0, XYZW),
+    OP(DSY, 2), DST(R, 1, 0xf), SRC(V, 1, YZWX),
+    OP(MUL, 3), DST(R, 2, 0xf), SRC(V, 0, XYZW), SRC(V, 1, WZYX),
+    OP(DSX, 2), DST(R, 3, 0x3), SRC(R, 2, XYZW) | NEGATE,
+    OP(DSY, 2), DST(R, 3, 0xc), SRC(R, 2, ZZZZ),
+    OP(ADD, 3), DST(R, 0, 0xf), SRC(R, 0, XYZW), SRC(R, 1, XYZW),
+    OP(MAD, 4), DST(OC, 0, 0xf), SRC(R, 3, XYZW), SRC(C, 0, YYYY),
+        SRC(R, 0, XYZW),
+    END
+};
+static const v9x_u32 ps30_texldl[] = {
+    PS(3, 0),
+    DCL_IN(U_TEXCOORD, 0, 0),
+    DCL_IN(U_TEXCOORD, 1, 1),
+    DCL(S, 0),
+    DCL_C(1),
+    OP(TEXLDL, 3), DST(R, 0, 0xf), SRC(V, 0, XYZW), SRC(S, 0, XYZW),
+    OP(TEXLDL, 3), DST(R, 1, 0xf), SRC(V, 1, XYZW), SRC(S, 1, YZWX),
+    OP(ADD, 3), DST(OC, 0, 0xf), SRC(R, 0, XYZW), SRC(R, 1, XYZW),
+    END
+};
+static const v9x_u32 ps30_texldd[] = {
+    PS(3, 0),
+    DCL_IN(U_TEXCOORD, 0, 0),
+    DCL_IN(U_TEXCOORD, 1, 1),
+    DCL(S, 2),
+    DEF(0, FQ, FMQ, F0, F0),
+    DEF(1, FHALF, F1H, F0, F0),
+    OP(DSX, 2), DST(R, 2, 0xf), SRC(V, 0, XYZW),
+    OP(DSY, 2), DST(R, 3, 0xf), SRC(V, 0, XYZW),
+    OP(TEXLDD, 5), DST(R, 0, 0xf), SRC(V, 1, XYZW), SRC(S, 2, XYZW),
+        SRC(R, 2, XYZW), SRC(R, 3, XYZW),
+    OP(TEXLDD, 5), DST(R, 1, 0xf), SRC(V, 0, YXZW), SRC(S, 2, WZYX),
+        SRC(C, 0, XYZW), SRC(C, 1, XYZW),
+    OP(ADD, 3), DST(OC, 0, 0xf), SRC(R, 0, XYZW), SRC(R, 1, XYZW),
+    END
+};
+/* texldd on a cube: its gradients would need the cube's own
+ * transform (refused in this slice). */
+static const v9x_u32 ps30_texldd_cube[] = {
+    PS(3, 0),
+    DCL_IN(U_TEXCOORD, 0, 0),
+    DCL_C(0),
+    DEF(0, FQ, FMQ, F0, F0),
+    OP(TEXLDD, 5), DST(R, 0, 0xf), SRC(V, 0, XYZW), SRC(S, 0, XYZW),
+        SRC(C, 0, XYZW), SRC(C, 0, YXZW),
+    OP(MOV, 2), DST(OC, 0, 0xf), SRC(R, 0, XYZW),
+    END
+};
+
+/* v#[aL] (slice 5d), inside the declared run v0-v2 (TEXCOORD0-2): a
+ * loop of three from 0; a rep inside it, which leaves aL alone, reading
+ * v0[aL] swizzled; an inner loop of two from 1 with its own aL; then the
+ * outer aL again after it. Outside a loop it is refused. */
+#define REL    0x00002000ul
 static const v9x_u32 ps30_rel[] = {
     PS(3, 0),
     DCL_IN(U_TEXCOORD, 0, 0),
-    DEFI(0, 2ul, 0ul, 1ul, 0ul),
-    OP(MOV, 2), DST(R, 0, 0xf), SRC(V, 0, XYZW),
+    DCL_IN(U_TEXCOORD, 1, 1),
+    DCL_IN(U_TEXCOORD, 2, 2),
+    DEFI(0, 3ul, 0ul, 1ul, 0ul),
+    DEFI(1, 2ul, 1ul, 1ul, 0ul),
+    DEFI(2, 2ul, 0ul, 0ul, 0ul),
+    DEF(0, F0, FHALF, F2, F1),
+    OP(MOV, 2), DST(R, 0, 0xf), SRC(C, 0, XXXX),
     OP(27, 2), SRC(AL3, 0, XYZW), SRC(I3, 0, XYZW),
         OP(ADD, 4), DST(R, 0, 0xf), SRC(R, 0, XYZW),
-            SRC(V, 0, XYZW) | 0x00002000ul, SRC(AL3, 0, XXXX),
+            SRC(V, 0, XYZW) | REL, SRC(AL3, 0, XXXX),
+        REP3(2),
+            OP(MAD, 5), DST(R, 0, 0xf), SRC(V, 0, YZWX) | REL,
+                SRC(AL3, 0, XXXX), SRC(C, 0, YYYY), SRC(R, 0, XYZW),
+        ENDREP3,
+        OP(27, 2), SRC(AL3, 0, XYZW), SRC(I3, 1, XYZW),
+            OP(ADD, 4), DST(R, 0, 0x3), SRC(R, 0, XYZW),
+                SRC(V, 0, WZYX) | REL, SRC(AL3, 0, XXXX),
+        OP(29, 0),
+        OP(MAD, 5), DST(R, 0, 0xc), SRC(V, 0, XYZW) | REL,
+            SRC(AL3, 0, XXXX), SRC(C, 0, ZZZZ), SRC(R, 0, XYZW),
     OP(29, 0),
     OP(MOV, 2), DST(OC, 0, 0xf), SRC(R, 0, XYZW),
+    END
+};
+static const v9x_u32 ps30_rel_outside[] = {
+    PS(3, 0),
+    DCL_IN(U_TEXCOORD, 0, 0),
+    OP(MOV, 3), DST(OC, 0, 0xf), SRC(V, 0, XYZW) | REL, SRC(AL3, 0, XXXX),
     END
 };
 static const v9x_u32 ps30_pred_tex[] = {
@@ -2019,6 +2146,32 @@ unsigned int v9x_run_vi_ps20_tests(void)
         app_c[0][1] = kept[1];
     }
     (void)d9_sm3_vpos_vs;
+
+    /* dsx/dsy, texldl, texldd (slice 5d). */
+    CHECK_PS("ps_3_0 dsx dsy: inputs, swizzle, negated temp, masks",
+             ps30_dsxy, TOLERANCE, 0ul);
+    CHECK_PS("ps_3_0 texldl: 2D, cube, sampler swizzle", ps30_texldl,
+             TOLERANCE, 0ul);
+    CHECK_PS("ps_3_0 texldd: dsx/dsy and constant gradients", ps30_texldd,
+             TOLERANCE, 0ul);
+    REFUSED("ps_3_0 texldd on a cube", ps30_texldd_cube,
+            V9X_STATUS_UNSUPPORTED);
+    CHECK_PS("ps_3_0 v0[aL]: loop, rep inside, inner loop, outer again",
+             ps30_rel, TOLERANCE, 0ul);
+    CHECK(last_info.params == ((1ul << 2) | (1ul << 3) | (1ul << 4)));
+    {
+        /* fxc's ps_3_0 for V9XD9's Sm3LodDeriv: c0 the target's size,
+         * i0 the loop's count of four from 0. */
+        float kept = app_c[0][0];
+
+        app_c[0][0] = 64.0f;
+        app_i[0][0] = 4;
+        app_i[0][2] = 1;
+        CHECK_PS("fxc ps_3_0 Sm3LodDeriv", d9_sm3_lod_ps, TOLERANCE, 0ul);
+        app_c[0][0] = kept;
+        memset(app_i, 0, sizeof(app_i));
+    }
+    (void)d9_sm3_lod_vs;
     /* The vertex shaders are the card rows'; nothing here runs them. */
     (void)d9_sm3_outputs_vs;
     (void)d9_sm3_flow_vs;
@@ -2090,7 +2243,8 @@ unsigned int v9x_run_vi_ps20_tests(void)
     REFUSED("ps_3_0 NORMAL input", ps30_normal, V9X_STATUS_UNSUPPORTED);
     REFUSED("ps_3_0 r12", ps30_r12, V9X_STATUS_UNSUPPORTED);
     REFUSED("ps_3_0 c32", ps30_c32, V9X_STATUS_UNSUPPORTED);
-    REFUSED("ps_3_0 v0[aL]", ps30_rel, V9X_STATUS_UNSUPPORTED);
+    REFUSED("ps_3_0 v0[aL] outside a loop", ps30_rel_outside,
+            V9X_STATUS_UNSUPPORTED);
     REFUSED("ps_3_0 predicated texld", ps30_pred_tex, V9X_STATUS_UNSUPPORTED);
     REFUSED("ps_1_1 texm3x3tex on a 2D stage", ps11_m3x3tex,
             V9X_STATUS_UNSUPPORTED);

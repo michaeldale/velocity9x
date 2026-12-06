@@ -70,6 +70,14 @@
 #define DEV9_CREATE_PIXEL_SHADER 106
 #define DEV9_SET_PIXEL_SHADER 107
 #define DEV9_SET_PIXEL_SHADER_CONSTANT_F 109
+#define DEV9_SET_SAMPLER_STATE 69
+/* D3DSAMPLERSTATETYPE MAGFILTER 5, MINFILTER 6, MIPFILTER 7; D3DTEXF_NONE
+ * 0, POINT 1 (d3d9types.h). */
+#define D9_SAMP_MAGFILTER 5ul
+#define D9_SAMP_MINFILTER 6ul
+#define D9_SAMP_MIPFILTER 7ul
+#define D9_TEXF_NONE 0ul
+#define D9_TEXF_POINT 1ul
 #define DEV9_SET_PIXEL_SHADER_CONSTANT_I 111
 #define DEV9_SET_PIXEL_SHADER_CONSTANT_B 113
 /* IDirect3DDevice9 slots for the vs_3_0 rows (umd3d9.h order). */
@@ -225,6 +233,7 @@ typedef HRESULT (WINAPI *d9_ps_const_fn)(D9_OBJECT *, UINT, const float *,
                                          UINT);
 typedef HRESULT (WINAPI *d9_ps_const_i_fn)(D9_OBJECT *, UINT, const int *,
                                            UINT);
+typedef HRESULT (WINAPI *d9_sampler_fn)(D9_OBJECT *, DWORD, DWORD, DWORD);
 typedef HRESULT (WINAPI *d9_ps_const_b_fn)(D9_OBJECT *, UINT, const BOOL *,
                                            UINT);
 typedef HRESULT (WINAPI *d9_tex_lock_fn)(D9_OBJECT *, UINT, D9_LOCKED *,
@@ -1139,6 +1148,189 @@ static int d9_sm3_flow(D9_OBJECT *device)
     return pass;
 }
 
+/* An 8 x 8 managed A8R8G8B8 texture of four levels, level k red k x 40h
+ * (k / 4 near enough), for texldl and texldd to tell the levels apart;
+ * 0 when it cannot be made. */
+#define D9_LEVELS_SIDE 8u
+#define D9_LEVELS      4u
+
+static D9_OBJECT *d9_levels_texture(D9_OBJECT *device)
+{
+    D9_OBJECT *texture = 0;
+    D9_LOCKED locked;
+    HRESULT hr;
+    UINT level;
+    UINT side;
+    UINT x;
+    UINT y;
+
+    hr = ((d9_create_texture_fn)device->vtbl[DEV9_CREATE_TEXTURE])(
+        device, D9_LEVELS_SIDE, D9_LEVELS_SIDE, D9_LEVELS, 0ul,
+        D9_FMT_A8R8G8B8, D9_POOL_MANAGED, &texture, 0);
+    d9_hx("Sm3LodTextureHr", (DWORD)hr);
+    if (hr != 0 || texture == 0) {
+        return 0;
+    }
+    for (level = 0u; level < D9_LEVELS; ++level) {
+        side = D9_LEVELS_SIDE >> level;
+        d9_zero(&locked, sizeof(locked));
+        hr = ((d9_tex_lock_fn)texture->vtbl[TEX9_LOCK_RECT])(
+            texture, level, &locked, 0, 0ul);
+        if (hr != 0 || locked.bits == 0) {
+            d9_hx("Sm3LodLockHr", (DWORD)hr);
+            d9_release(texture);
+            return 0;
+        }
+        for (y = 0u; y < side; ++y) {
+            DWORD *row = (DWORD *)((BYTE *)locked.bits +
+                                   (INT)y * locked.pitch);
+
+            for (x = 0u; x < side; ++x) {
+                row[x] = 0xff000000ul | ((DWORD)(level * 0x40u) << 16);
+            }
+        }
+        ((d9_tex_unlock_fn)texture->vtbl[TEX9_UNLOCK_RECT])(texture, level);
+    }
+    return texture;
+}
+
+/*
+ * Pixel shader 3.0's derivatives, explicit levels and v#[aL] (slice 5d),
+ * where the HAL reports PS 3.0: tools\diag\sm3-effects\
+ * sm3_lod_deriv_hlsl.fx's pair as fxc compiled it, c0 = 64 (the target),
+ * i0 = 4 (the loop over TEXCOORD0-3), s0 a four-level texture with
+ * point filtering between levels. The shader checks dsx/dsy against
+ * vPos's and the position's known steps, the v0[aL] sum, texldl's level
+ * 2 and texldd's level 1, and draws green, or red, blue, yellow or
+ * magenta for the first wrong. Four points, cleared to cyan first. 1
+ * when right, or skipped.
+ */
+static int d9_sm3_lod_deriv(D9_OBJECT *device)
+{
+    static const float identity[16] = {
+        1.0f, 0.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,  0.0f, 0.0f, 0.0f, 1.0f
+    };
+    static const float size[4] = { (float)D9_SIDE, 0.0f, 0.0f, 0.0f };
+    static const int count[4] = { 4, 0, 1, 0 };
+    static const WORD elements[8] = {
+        0u, 0u, 2u, 0u,
+        0xffu, 0u, 17u, 0u
+    };
+    static const float quad[18] = {
+        -1.0f,  1.0f, 0.5f,   1.0f,  1.0f, 0.5f,  -1.0f, -1.0f, 0.5f,
+         1.0f,  1.0f, 0.5f,   1.0f, -1.0f, 0.5f,  -1.0f, -1.0f, 0.5f
+    };
+    static const UINT x[4] = { 16u, 48u, 16u, 48u };
+    static const UINT y[4] = { 16u, 16u, 48u, 48u };
+    D9_OBJECT *decl = 0;
+    D9_OBJECT *vs = 0;
+    D9_OBJECT *ps = 0;
+    D9_OBJECT *texture = 0;
+    DWORD argb[4];
+    char key[24];
+    HRESULT hr;
+    DWORD i;
+    int pass = 0;
+
+    if (d9_ps_version < D9_PS_3_0) {
+        d9_line("Sm3LodDeriv", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+
+    d9_line("Stage", "sm3-lod-deriv");
+    texture = d9_levels_texture(device);
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_DECLARATION])(
+        device, (const DWORD *)elements, &decl);
+    d9_hx("Sm3LodDeclHr", (DWORD)hr);
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_SHADER])(
+        device, d9_sm3_lod_vs, &vs);
+    d9_hx("Sm3LodVsCreateHr", (DWORD)hr);
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_sm3_lod_ps, &ps);
+    d9_hx("Sm3LodPsCreateHr", (DWORD)hr);
+    if (texture == 0 || decl == 0 || vs == 0 || ps == 0) {
+        d9_line("Sm3LodDeriv", "NO-SHADER");
+        d9_release(texture);
+        d9_release(decl);
+        d9_release(vs);
+        d9_release(ps);
+        return 0;
+    }
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_DECLARATION])(device, decl);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, vs);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_F])(
+        device, 0u, identity, 4u);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, ps);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+        device, 0u, size, 1u);
+    ((d9_ps_const_i_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_I])(
+        device, 0u, count, 1u);
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0ul,
+                                                        texture);
+    ((d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE])(
+        device, 0ul, D9_SAMP_MINFILTER, D9_TEXF_POINT);
+    ((d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE])(
+        device, 0ul, D9_SAMP_MAGFILTER, D9_TEXF_POINT);
+    ((d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE])(
+        device, 0ul, D9_SAMP_MIPFILTER, D9_TEXF_POINT);
+
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_CYAN, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    hr = ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 2u, quad, 3u * sizeof(float));
+    d9_hx("Sm3LodDrawHr", (DWORD)hr);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    if (d9_read(device, "Sm3Lod", 4ul, x, y, argb)) {
+        pass = 1;
+        for (i = 0ul; i < 4ul; ++i) {
+            wsprintfA(key, "Sm3LodPixel%lu", (unsigned long)i);
+            d9_hx(key, argb[i]);
+            if (!d9_matches(argb[i], D9_GREEN)) {
+                pass = 0;
+            }
+        }
+        /* The first point's colour names the first check that failed
+         * (the effect's order), and what the lookup read: yellow carries
+         * texldl's red in blue, magenta texldd's in green. */
+        if (!pass) {
+            DWORD r = (argb[0] >> 16) & 0xfful;
+            DWORD g = (argb[0] >> 8) & 0xfful;
+            DWORD b = argb[0] & 0xfful;
+
+            if (r >= 0xc0ul && g < 0x40ul && b < 0x40ul) {
+                d9_line("Sm3LodFirstWrong", "derivatives");
+            } else if (r < 0x40ul && g < 0x40ul && b >= 0xc0ul) {
+                d9_line("Sm3LodFirstWrong", "v0[aL]");
+            } else if (r >= 0xc0ul && g == 0xfful) {
+                d9_line("Sm3LodFirstWrong", "texldl");
+                d9_hx("Sm3LodTexldlRed", b);
+            } else if (r >= 0xc0ul && b == 0xfful) {
+                d9_line("Sm3LodFirstWrong", "texldd");
+                d9_hx("Sm3LodTexlddRed", g);
+            } else {
+                d9_line("Sm3LodFirstWrong", "undrawn");
+            }
+        }
+    } else {
+        d9_line("Sm3LodDeriv", "FORMAT");
+    }
+
+    ((d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE])(
+        device, 0ul, D9_SAMP_MIPFILTER, D9_TEXF_NONE);
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0ul, 0);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, 0);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_DECLARATION])(device, 0);
+    d9_release(texture);
+    d9_release(decl);
+    d9_release(vs);
+    d9_release(ps);
+    d9_line("Sm3LodDeriv", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
 /*
  * Pixel shader 3.0's vPos and vFace (slice 5c), where the HAL reports PS
  * 3.0: tools\diag\sm3-effects\sm3_vpos_vface_hlsl.fx's pair as fxc
@@ -1722,6 +1914,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_sm3_outputs(device) && pass;
     pass = d9_sm3_flow(device) && pass;
     pass = d9_sm3_vpos_vface(device) && pass;
+    pass = d9_sm3_lod_deriv(device) && pass;
 
     d9_line("Stage", "present");
     hr = ((d9_present_fn)device->vtbl[DEV9_PRESENT])(device, 0, 0, 0, 0);
