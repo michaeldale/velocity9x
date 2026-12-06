@@ -60,7 +60,7 @@ RA_BASE_ALIGN           equ 0001ffffh
 RA_BAR_IO               equ 00000001h
 RA_BAR_TYPE_MASK        equ 00000006h
 RA_CODEC_VENDOR         equ 0e318h
-RA_OFFSET_MAX           equ 256
+RA_OFFSET_MAX           equ 320
 
 ; The endpoints: AZF0ENDPOINT0_AZALIA_F0_CODEC_ENDPOINT_INDEX at E118h, the
 ; next endpoint 18h on, _DATA 4 bytes after its _INDEX.
@@ -104,6 +104,45 @@ RAWindows label dword
     dd 014E74h, 014E88h ; DIO_MEM_PWR_STATUS .. DIO_MEM_PWR_CTRL3
     dd 014EC0h, 014EC4h ; DIO_MEM_PWR_STATUS1
     dd 014EC8h, 014ECCh ; DIO_CLK_CNTL2
+    ; The scanout (2026-12-06, the 800x600x16 picture): each HUBP's surface
+    ; format, tiling, viewport, enable, pitch and address, and each OTG's
+    ; totals and control. Named by dcn_2_1_0_offset.h index in the comment.
+    dd 00EA94h, 00EA98h ; HUBP0 5e5 DCSURF_SURFACE_CONFIG
+    dd 00EA9Ch, 00EAA0h ; HUBP0 5e7 DCSURF_TILING_CONFIG
+    dd 00EAA4h, 00EAACh ; HUBP0 5e9 DCSURF_PRI_VIEWPORT_START, _DIMENSION
+    dd 00EACCh, 00EAD0h ; HUBP0 5f3 DCHUBP_CNTL
+    dd 00EB1Ch, 00EB20h ; HUBPREQ0 607 DCSURF_SURFACE_PITCH
+    dd 00EB28h, 00EB2Ch ; HUBPREQ0 60a DCSURF_PRIMARY_SURFACE_ADDRESS
+    dd 00EE04h, 00EE08h ; HUBP1 5e5
+    dd 00EE0Ch, 00EE10h ; HUBP1 5e7
+    dd 00EE14h, 00EE1Ch ; HUBP1 5e9
+    dd 00EE3Ch, 00EE40h ; HUBP1 5f3
+    dd 00EE8Ch, 00EE90h ; HUBPREQ1 607
+    dd 00EE98h, 00EE9Ch ; HUBPREQ1 60a
+    dd 00F174h, 00F178h ; HUBP2 5e5
+    dd 00F17Ch, 00F180h ; HUBP2 5e7
+    dd 00F184h, 00F18Ch ; HUBP2 5e9
+    dd 00F1ACh, 00F1B0h ; HUBP2 5f3
+    dd 00F1FCh, 00F200h ; HUBPREQ2 607
+    dd 00F208h, 00F20Ch ; HUBPREQ2 60a
+    dd 00F4E4h, 00F4E8h ; HUBP3 5e5
+    dd 00F4ECh, 00F4F0h ; HUBP3 5e7
+    dd 00F4F4h, 00F4FCh ; HUBP3 5e9
+    dd 00F51Ch, 00F520h ; HUBP3 5f3
+    dd 00F56Ch, 00F570h ; HUBPREQ3 607
+    dd 00F578h, 00F57Ch ; HUBPREQ3 60a
+    dd 013FA8h, 013FACh ; OTG0 1b2a OTG_H_TOTAL
+    dd 013FBCh, 013FC0h ; OTG0 1b2f OTG_V_TOTAL
+    dd 014004h, 014008h ; OTG0 1b41 OTG_CONTROL
+    dd 0141A8h, 0141ACh ; OTG1 1b2a
+    dd 0141BCh, 0141C0h ; OTG1 1b2f
+    dd 014204h, 014208h ; OTG1 1b41
+    dd 0143A8h, 0143ACh ; OTG2 1b2a
+    dd 0143BCh, 0143C0h ; OTG2 1b2f
+    dd 014404h, 014408h ; OTG2 1b41
+    dd 0145A8h, 0145ACh ; OTG3 1b2a
+    dd 0145BCh, 0145C0h ; OTG3 1b2f
+    dd 014604h, 014608h ; OTG3 1b41
     dd 0154A0h, 0154A4h ; DIG0_DIG_FE_CNTL
     dd 0154C4h, 0154D4h ; DIG0_HDMI_CONTROL .. DIG0_HDMI_ACR_PACKET_CONTROL
     dd 0154D8h, 0154DCh ; DIG0_HDMI_INFOFRAME_CONTROL0
@@ -189,7 +228,7 @@ RAWindows label dword
     dd 0167C0h, 0167DCh ; DP4_DP_SEC_FRAMING4 .. DP4_DP_SEC_PACKET_CNTL
     dd 01684Ch, 016850h ; DP4_DP_SEC_CNTL2
     dd 016858h, 01685Ch ; DP4_DP_SEC_CNTL5
-RA_WINDOW_COUNT         equ 95
+RA_WINDOW_COUNT         equ 131
 
 ; The indexed endpoint registers read, in this order, for every endpoint
 ; (dcn_2_1_0_offset.h ixAZF0ENDPOINT0_*).

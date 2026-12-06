@@ -84,7 +84,19 @@ What changes on Cezanne is the subject of this plan.
    "totally glitched" screen, where the owner says the vbe package's
    800x600 worked. ReBIOS gives that mode a 1664-byte pitch, the only
    16 bpp baseline row whose pitch is not width x 2; 1024x768x16 (pitch
-   2048) is fine. Open, not investigated.
+   2048) is fine. Measured (boot 58, V9XRNAU now reads HUBP0-3 and
+   OTG0-3; [1024](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNAU-b58-scanout-1024.INI),
+   [800](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNAU-b58-scanout-800.INI)):
+   at 800x600 HUBP0 scans an 800x600 RGB565 viewport at pitch 340h = 832
+   pixels = 1664 bytes from offset 0, and the driver draws at 1664
+   (V9XBOOT.INI Surface); GDI's own view (screenshot) is clean. So the
+   stride the driver uses and the one the hardware scans agree, and the
+   shadow copies with that one pitch. OTG0's totals are A6Dh x 5BEh in
+   both modes: ReBIOS keeps one output timing and scales each mode to it,
+   so a scaler fault in ReBIOS's 800x600 would show under any driver. The
+   owner's later remarks ("So I am blind there", "it was not selectable")
+   leave open whether vbe's 800x600 was ever seen working; asked. Not
+   fixed.
 2. **Read-only register probe** (`RNMM.VXD` + `V9XRNMM.EXE`, the
    `V9XRNAU` pattern): the BARs and their sizes; `MC_VM_FB_LOCATION_*`,
    `MC_VM_FB_OFFSET`, the system aperture and AGP registers in both
