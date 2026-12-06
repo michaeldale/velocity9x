@@ -1,0 +1,232 @@
+#include <stdio.h>
+#include <string.h>
+
+#include "velocity9x/nv34_3d.h"
+
+static unsigned int failures = 0u;
+#define CHECK(e) do { if (!(e)) { \
+    printf("FAIL %s:%u: %s\n", __FILE__, (unsigned int)__LINE__, #e); \
+    ++failures; } } while (0)
+
+/* The header for subchannel 7: count << 18 | 7 << 13 | method. */
+#define HEADER(method, count) (((unsigned long)(count) << 18) | 0xe000ul | \
+                               (unsigned long)(method))
+
+/* The index of the word after the first header for a method, or 0. */
+static unsigned long find_method(const struct v9x_nv34_3d_stream *stream,
+                                 unsigned long method, unsigned long count)
+{
+    unsigned long i = 0ul;
+
+    while (i < stream->count) {
+        unsigned long header = stream->words[i];
+        unsigned long n = header >> 18;
+
+        if (header == HEADER(method, count)) {
+            return i + 1ul;
+        }
+        i += 1ul + n;
+    }
+    return 0ul;
+}
+
+/* Every word is either a header or data its header counted: walking the
+ * stream by counts lands exactly on its end. */
+static int stream_walks(const struct v9x_nv34_3d_stream *stream)
+{
+    unsigned long i = 0ul;
+
+    while (i < stream->count) {
+        unsigned long header = stream->words[i];
+
+        if ((header & 0xe000ul) != 0xe000ul || (header >> 18) == 0ul) {
+            return 0;
+        }
+        i += 1ul + (header >> 18);
+    }
+    return i == stream->count;
+}
+
+static void test_float(void)
+{
+    CHECK(v9x_nv34_3d_float(0l) == 0x00000000ul);
+    CHECK(v9x_nv34_3d_float(1l) == 0x3f800000ul);
+    CHECK(v9x_nv34_3d_float(-1l) == 0xbf800000ul);
+    CHECK(v9x_nv34_3d_float(2l) == 0x40000000ul);
+    CHECK(v9x_nv34_3d_float(64l) == 0x42800000ul);
+    CHECK(v9x_nv34_3d_float(255l) == 0x437f0000ul);
+    CHECK(v9x_nv34_3d_float(1280l) == 0x44a00000ul);
+    CHECK(v9x_nv34_3d_float(16777215l) == 0x4b7ffffful);
+}
+
+/* The Phase 1 probe's target: X8R8G8B8 at 8 MiB, Z24S8 64 KiB later. */
+static void test_init_32(void)
+{
+    static struct v9x_nv34_3d_stream stream;
+    struct v9x_nv34_3d_target target;
+    unsigned long at;
+
+    memset(&stream, 0, sizeof(stream));
+    target.colour_offset = 0x00800000ul;
+    target.depth_offset = 0x00810000ul;
+    target.pitch_bytes = 1024ul;
+    target.bytes_per_pixel = 4ul;
+    target.width = 256ul;
+    target.height = 64ul;
+
+    CHECK(v9x_nv34_3d_build_init(&target, &stream) == V9X_STATUS_OK);
+    CHECK(stream.overflow == 0ul);
+    CHECK(stream_walks(&stream));
+
+    /* The bind comes first. */
+    CHECK(stream.words[0] == HEADER(0x0000, 1));
+    CHECK(stream.words[1] == V9X_NV34_3D_HANDLE);
+
+    /* Colour 0 and zeta in video memory. */
+    at = find_method(&stream, 0x0194ul, 2ul);
+    CHECK(at != 0ul);
+    if (at != 0ul) {
+        CHECK(stream.words[at] == V9X_NV34_3D_VRAM_HANDLE);
+        CHECK(stream.words[at + 1ul] == V9X_NV34_3D_VRAM_HANDLE);
+    }
+
+    /* RT_HORIZ, RT_VERT, RT_FORMAT, COLOR0_PITCH, COLOR0_OFFSET. */
+    at = find_method(&stream, 0x0200ul, 5ul);
+    CHECK(at != 0ul);
+    if (at != 0ul) {
+        CHECK(stream.words[at] == (256ul << 16));
+        CHECK(stream.words[at + 1ul] == (64ul << 16));
+        CHECK(stream.words[at + 2ul] == 0x00000145ul);
+        CHECK(stream.words[at + 3ul] == ((1024ul << 16) | 1024ul));
+        CHECK(stream.words[at + 4ul] == 0x00800000ul);
+    }
+    at = find_method(&stream, 0x0214ul, 1ul);
+    CHECK(at != 0ul && stream.words[at] == 0x00810000ul);
+
+    /* Register combiners off, dither off. */
+    at = find_method(&stream, 0x08fcul, 1ul);
+    CHECK(at != 0ul && stream.words[at] == 0ul);
+    at = find_method(&stream, 0x0300ul, 1ul);
+    CHECK(at != 0ul && stream.words[at] == 0ul);
+
+    /* The identity matrices. */
+    at = find_method(&stream, 0x0480ul, 16ul);
+    CHECK(at != 0ul);
+    if (at != 0ul) {
+        CHECK(stream.words[at] == 0x3f800000ul);
+        CHECK(stream.words[at + 1ul] == 0ul);
+        CHECK(stream.words[at + 5ul] == 0x3f800000ul);
+        CHECK(stream.words[at + 15ul] == 0x3f800000ul);
+    }
+}
+
+static void test_init_16_and_refusals(void)
+{
+    static struct v9x_nv34_3d_stream stream;
+    struct v9x_nv34_3d_target target;
+    unsigned long at;
+
+    memset(&stream, 0, sizeof(stream));
+    target.colour_offset = 0x00800000ul;
+    target.depth_offset = 0x00810000ul;
+    target.pitch_bytes = 1024ul;
+    target.bytes_per_pixel = 2ul;
+    target.width = 256ul;
+    target.height = 64ul;
+    CHECK(v9x_nv34_3d_build_init(&target, &stream) == V9X_STATUS_OK);
+    at = find_method(&stream, 0x0200ul, 5ul);
+    CHECK(at != 0ul && stream.words[at + 2ul] == 0x00000123ul);
+
+    /* A misaligned offset, a pitch shorter than a row, 3 bytes a pixel. */
+    target.colour_offset = 0x00800020ul;
+    CHECK(v9x_nv34_3d_build_init(&target, &stream) == V9X_STATUS_UNSUPPORTED);
+    target.colour_offset = 0x00800000ul;
+    target.pitch_bytes = 448ul;
+    CHECK(v9x_nv34_3d_build_init(&target, &stream) == V9X_STATUS_UNSUPPORTED);
+    target.pitch_bytes = 1024ul;
+    target.bytes_per_pixel = 3ul;
+    CHECK(v9x_nv34_3d_build_init(&target, &stream) == V9X_STATUS_UNSUPPORTED);
+}
+
+static void test_program_and_rect(void)
+{
+    static struct v9x_nv34_3d_stream stream;
+    const unsigned long red[4] = { 0x3f800000ul, 0ul, 0ul, 0x3f800000ul };
+    unsigned long at;
+
+    memset(&stream, 0, sizeof(stream));
+    CHECK(v9x_nv34_3d_build_program(0x00820000ul, &stream) == V9X_STATUS_OK);
+    at = find_method(&stream, 0x08e4ul, 1ul);
+    CHECK(at != 0ul && stream.words[at] == 0x00820001ul);
+    CHECK(v9x_nv34_3d_build_program(0x00820040ul, &stream) ==
+          V9X_STATUS_UNSUPPORTED);
+
+    /* MOV H0, f[COL0] with END, then Mesa's NOP+END. */
+    CHECK(v9x_nv34_3d_fp_colour[0] == 0x01003e81ul);
+    CHECK((v9x_nv34_3d_fp_colour[0] & 1ul) == 1ul);
+    CHECK(v9x_nv34_3d_fp_colour[4] == 0x00000001ul);
+
+    memset(&stream, 0, sizeof(stream));
+    CHECK(v9x_nv34_3d_build_rect(16ul, 8ul, 48ul, 24ul, red, &stream) ==
+          V9X_STATUS_OK);
+    CHECK(stream_walks(&stream));
+    CHECK(stream.words[0] == HEADER(0x1808, 1) && stream.words[1] == 5ul);
+    CHECK(stream.words[stream.count - 2ul] == HEADER(0x1808, 1));
+    CHECK(stream.words[stream.count - 1ul] == 0ul);
+    /* Six vertices, each colour then position. */
+    CHECK(stream.count == 2ul + 6ul * 10ul + 2ul);
+    CHECK(stream.words[2] == HEADER(0x1c30, 4));
+    CHECK(stream.words[7] == HEADER(0x1c00, 4));
+    CHECK(stream.words[8] == 0x41800000ul);   /* x 16 */
+    CHECK(stream.words[9] == 0x41000000ul);   /* y 8  */
+    CHECK(v9x_nv34_3d_build_rect(48ul, 8ul, 16ul, 24ul, red, &stream) ==
+          V9X_STATUS_UNSUPPORTED);
+}
+
+/* nv34_gr_chan_new's image, spot-checked: a single word, both ends of a
+ * run, the strided loop's first and last group and its gap, the image's
+ * last float, and zeros around them. */
+static void test_context(void)
+{
+    unsigned long offset;
+    unsigned long nonzero = 0ul;
+
+    CHECK(v9x_nv34_3d_context_value(0x0028ul) == 0x00000001ul);
+    CHECK(v9x_nv34_3d_context_value(0x0024ul) == 0ul);
+    CHECK(v9x_nv34_3d_context_value(0x04d4ul) == 0x0fff0000ul);
+    CHECK(v9x_nv34_3d_context_value(0x04d8ul) == 0x0fff0000ul);
+    CHECK(v9x_nv34_3d_context_value(0x04dcul) == 0ul);
+    CHECK(v9x_nv34_3d_context_value(0x0538ul) == 0x07ff0000ul);
+    CHECK(v9x_nv34_3d_context_value(0x053cul) == 0ul);
+    CHECK(v9x_nv34_3d_context_value(0x15acul) == 0x10700ff9ul);
+    CHECK(v9x_nv34_3d_context_value(0x15b0ul) == 0x0436086cul);
+    CHECK(v9x_nv34_3d_context_value(0x15b4ul) == 0x000c001bul);
+    CHECK(v9x_nv34_3d_context_value(0x15b8ul) == 0ul);
+    CHECK(v9x_nv34_3d_context_value(0x271cul) == 0x10700ff9ul);
+    CHECK(v9x_nv34_3d_context_value(0x2724ul) == 0x000c001bul);
+    CHECK(v9x_nv34_3d_context_value(0x2728ul) == 0ul);
+    CHECK(v9x_nv34_3d_context_value(0x272cul) == 0ul);
+    CHECK(v9x_nv34_3d_context_value(0x2758ul) == 0x0000fffful);
+    CHECK(v9x_nv34_3d_context_value(0x2f00ul) == 0xbf800000ul);
+    CHECK(v9x_nv34_3d_context_value(0x2f01ul) == 0ul);
+    CHECK(v9x_nv34_3d_context_value(V9X_NV34_3D_CONTEXT_BYTES) == 0ul);
+
+    /* nv34_gr_chan_new writes 29 single words, 106 run words (2, six runs
+     * of 16, 4 and 4) and 280 groups of three. */
+    for (offset = 0ul; offset < V9X_NV34_3D_CONTEXT_BYTES; offset += 4ul) {
+        if (v9x_nv34_3d_context_value(offset) != 0ul) {
+            ++nonzero;
+        }
+    }
+    CHECK(nonzero == 29ul + 106ul + 280ul * 3ul);
+}
+
+unsigned int v9x_run_nv34_3d_tests(void)
+{
+    test_float();
+    test_context();
+    test_init_32();
+    test_init_16_and_refusals();
+    test_program_and_rect();
+    return failures;
+}

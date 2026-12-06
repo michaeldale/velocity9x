@@ -2,11 +2,18 @@
 
 Date: 2026-12-06
 
-Status: planned, nothing built. Phase 0 (sources) is done: the clones
-are listed under Sources. Michael asked for it on 2026-12-06 after the
-2D work in [nvidia-nv34.md](nvidia-nv34.md) finished: GDI and DirectDraw
-fill and copy on the engine at 8, 16 and 32 bpp, flips through PCRTC,
-on M-28DFMK (remote help, GitHub 45).
+Status: Phases 0-2 done (2026-12-06, M-28DFMK boot 23, no restart). The
+setup trapped until nouveau's default PGRAPH context image was loaded
+and the 3D DMA slots got a class-3Dh DMA object; then the setup ran
+clean and the first triangles (a red rectangle) were pixel-exact at 32
+and 16 bpp, with the 2D engine still exact after
+([record](../decisions/2026-12-06-nv34-3d-setup-traps.md)). The kernel's
+PGRAPH register values were not needed. Next: Phase 3. Michael accepted
+the four decisions below on 2026-12-06 (programs, SIFM, no software
+Direct3D meanwhile, a 1 MiB reserve). He asked for it on 2026-12-06
+after the 2D work in [nvidia-nv34.md](nvidia-nv34.md) finished: GDI and
+DirectDraw fill and copy on the engine at 8, 16 and 32 bpp, flips
+through PCRTC, on M-28DFMK (remote help, GitHub 45).
 
 Every register fact below is what nouveau does (Mesa, the X driver, the
 kernel), not a datasheet; NVIDIA published none for this engine. A fact
@@ -87,9 +94,11 @@ kernel also builds a 46DCh-byte context image of defaults; with one
 channel that never switches, the hardware may never load it, so the
 explicit setup methods must cover what it holds. Unknown.
 
-Changing the PGRAPH init also changes the 2D path the owner uses every
-day, so a new init goes through V9XBLTX and V9XGDI again before it
-ships.
+Answered on boot 23: the register values were not needed, the context
+image was. Loaded by hand (CTX_POINTER, CTX_XFER), it cleared every
+trap. The HAL's bring-up loads it, then sends the 2D opening, which the
+load replaces. That changes the 2D path the owner uses every day, so it
+goes through V9XBLTX and V9XGDI again before it ships.
 
 ## Phases
 
@@ -129,7 +138,7 @@ ships.
 
 Each live phase is announced on GitHub 45 first, as the 2D work was.
 
-## Decisions owed (Michael's)
+## Decisions (accepted by Michael, 2026-12-06)
 
 1. **Combiners or programs.** Fragment programs for everything (Mesa's
    way, one path, PS 1.x later), or programs for texture fetch and NV20

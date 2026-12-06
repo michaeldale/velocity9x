@@ -1,0 +1,1261 @@
+/*
+ * V9XN343D.EXE: NVIDIA GeForce FX 5200 (NV34) 3D engine probe.
+ *
+ * Phases 1 and 2 of docs\plans\nvidia-nv34-3d.md. Builds op lists and has
+ * N343D.VXD execute them; the VxD refuses any access outside its windows.
+ * Writes C:\V9XDIAG\V9XN343D.INI.
+ *
+ * Unlike the 2D write probe it does no bring-up: the desktop driver's 2D
+ * engine owns channel 0, so every batch here goes into the driver's push
+ * buffer at the PUT PFIFO shows (the VxD's channel ops). The words come
+ * from the shared builders, nv34_3d.c and nv34_2d.c.
+ *
+ * A preflight call reads, and changes nothing: the push buffer's DMA
+ * object (its base must be the driver's reserve, 7EF0000h), RAMHT slots 8
+ * and 9 and the instance the 3D object will use (each must be zero or
+ * already this probe's), PGRAPH's interrupt, trap and FIFO registers,
+ * the registers nouveau's nv30_gr_init writes differently from
+ * xf86-video-nv, and the RDI words it writes for chipset 34h.
+ *
+ * Each run is then one call:
+ *   1. saves the 256 KiB scratch window (video memory 8 MiB in) and fills
+ *      it with a known pattern; writes the colour fragment program at
+ *      8 MiB + 128 KiB when it will draw;
+ *   2. writes the 3D object (class 0697h) at instance 120A0h, a class-3Dh
+ *      whole-memory DMA object at 120B0h, and RAMHT slots 8 and 9 for
+ *      them; they stay after the run (see the end of v9x_run);
+ *   3. waits for idle and reads PGRAPH's interrupt and trap registers;
+ *   4. with /kernel, writes nv30_gr_init's values for those registers;
+ *   5. sends the setup (nv34_3d.c v9x_nv34_3d_build_init) for a linear
+ *      256x32 target at 8 MiB, Z 64 KiB later, then binds subchannel 7
+ *      back to the 2D object; kicks; reads the trap registers, then
+ *      drains: acknowledges up to 48 traps one by one, recording each;
+ *   6. with /tri, sends a second batch: bind, the colour program, a red
+ *      rectangle from (16,8) to (48,24) as two triangles, unbind; kicks;
+ *      reads the trap registers and drains;
+ *   7. reads the target back;
+ *   8. sends a 2D fill (nv34_2d.c) at 8 MiB + 192 KiB and reads it back,
+ *      to show the 2D engine still draws after the 3D batches;
+ *   9. acknowledges any PGRAPH interrupt and waits for idle, puts back
+ *      the registers /kernel changed, and restores the scratch window.
+ *
+ * Idle, for the VxD, is GET at PUT, PGRAPH STATUS 0 and no PGRAPH
+ * interrupt pending: a trap holds the engine with the first two true.
+ * /recover only drains, for a channel a trap still holds.
+ *
+ *   (no switch)  Phase 1: setup only, at 32 bpp. Pass: no trap, both
+ *                kicks reach idle, the target untouched, the 2D fill
+ *                exact.
+ *   /tri         Phase 2: setup and the rectangle, at 32 then 16 bpp.
+ *                Pass also needs every pixel inside the rectangle red and
+ *                every pixel outside it untouched.
+ *   /kernel      either of the above with nv30_gr_init's PGRAPH values in
+ *                place for the run (restored after).
+ *
+ * The desktop is never drawn to and no display register is written. A
+ * hang costs the owner a power-cycle.
+ */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+#include "velocity9x/diagpaths.h"
+#include "velocity9x/nv34_2d.h"
+#include "velocity9x/nv34_3d.h"
+
+#ifndef V9X_BUILD_ID
+#define V9X_BUILD_ID "local"
+#endif
+
+#define V9X_N343D_PATH      V9X_DIAG_PATH("V9XN343D.INI")
+#define V9X_N343D_VXD       "\\\\.\\N343D.VXD"
+#define V9X_N343D_MAGIC     0x44333433ul
+#define V9X_N343D_RUN       1u
+#define V9X_OP_MAX          2048u
+#define V9X_BLOCK_DWORDS    16384u
+
+/* Op codes, as nv34_3d.asm numbers them. */
+#define V9X_OP_MMIO_READ    1ul
+#define V9X_OP_MMIO_WRITE   2ul
+#define V9X_OP_VRAM_WRITE   3ul
+#define V9X_OP_VRAM_BLOCK   6ul
+#define V9X_OP_WAIT_MMIO    7ul
+#define V9X_OP_SAVE         9ul
+#define V9X_OP_RESTORE      10ul
+#define V9X_OP_VRAM_PATTERN 11ul
+#define V9X_OP_PRAMIN_WRITE 14ul
+#define V9X_OP_PRAMIN_READ  15ul
+#define V9X_OP_CHAN_BEGIN   22ul
+#define V9X_OP_CHAN_WORD    23ul
+#define V9X_OP_CHAN_KICK    24ul
+#define V9X_TIMEOUT         0xfffffffful
+
+#define V9X_ST_REFUSED      0x00000008ul
+#define V9X_ST_COMPLETE     0x00000010ul
+#define V9X_ST_TIMEOUT      0x00000040ul
+
+/* The scratch window: video memory 8 MiB in, 256 KiB. The target at its
+ * start (pitch 1024, 32 lines), Z 64 KiB in, the fragment program 128 KiB
+ * in, the 2D check 192 KiB in. */
+#define V9X_SCRATCH_VRAM    0x00800000ul
+#define V9X_SCRATCH_DWORDS  65536ul
+#define V9X_TARGET_AT       0x00000000ul
+#define V9X_DEPTH_AT        0x00010000ul
+#define V9X_PROGRAM_AT      0x00020000ul
+#define V9X_CHECK_AT        0x00030000ul
+#define V9X_PITCH           1024ul
+#define V9X_TARGET_W        256ul
+#define V9X_TARGET_H        32ul
+#define V9X_TARGET_DWORDS   (V9X_PITCH / 4ul * V9X_TARGET_H)
+#define V9X_CHECK_H         8ul
+#define V9X_CHECK_DWORDS    (V9X_PITCH / 4ul * V9X_CHECK_H)
+#define V9X_PATTERN_SEED    0x2468ace1ul
+#define V9X_PATTERN_STEP    0x9e3779b9ul
+
+/* The rectangle (pixel edges) and the 2D fill. */
+#define V9X_RECT_L          16ul
+#define V9X_RECT_T          8ul
+#define V9X_RECT_R          48ul
+#define V9X_RECT_B          24ul
+#define V9X_FILL_X          8ul
+#define V9X_FILL_Y          2ul
+#define V9X_FILL_W          40ul
+#define V9X_FILL_H          5ul
+
+/* What must hold before anything is written: the push buffer's DMA
+ * object base (nv34_2d.c writes push_offset | 2 at PRAMIN index 826h). */
+#define V9X_PUSH_DMA_BASE   0x07ef0002ul
+#define V9X_PRAMIN_PUSH_DMA 0x00002098ul
+#define V9X_PRAMIN_SLOT8    (V9X_NV34_3D_RAMHT_SLOT * 8ul)
+#define V9X_PRAMIN_OBJECT   (V9X_NV34_3D_INSTANCE - 0x010000ul)
+#define V9X_PRAMIN_DMA      (V9X_NV34_3D_DMA_INSTANCE - 0x010000ul)
+#define V9X_VRAM_LIMIT      0x07fffffful
+#define V9X_VRAM_BYTES      0x08000000ul
+#define V9X_PUSH_OFFSET     0x07ef0000ul
+
+/* The PGRAPH context image's instance: 13000h, past the bring-up's
+ * tables (to 1209Fh) and this probe's objects; CTX_POINTER takes it in
+ * 16-byte units. The saved image goes to a file. */
+#define V9X_CTX_INSTANCE    0x013000ul
+#define V9X_PRAMIN_CTX      (V9X_CTX_INSTANCE - 0x010000ul)
+#define V9X_CTX_DWORDS      ((V9X_NV34_3D_CONTEXT_BYTES + 3ul) / 4ul)
+#define V9X_CTX_FILE        V9X_DIAG_PATH("V9XN34CX.BIN")
+#define V9X_PGRAPH_CTX_CONTROL 0x400144ul
+#define V9X_PGRAPH_CTX_USER 0x400148ul
+#define V9X_OP_PRAMIN_FILL  16ul
+#define V9X_OP_PRAMIN_BLOCK 25ul
+
+/* Registers. */
+#define V9X_PFIFO_INTR      0x002100ul
+#define V9X_DMA_PUT         0x003240ul
+#define V9X_DMA_GET         0x003244ul
+#define V9X_PGRAPH_INTR     0x400100ul
+#define V9X_PGRAPH_NSTATUS  0x400104ul
+#define V9X_PGRAPH_NSOURCE  0x400108ul
+#define V9X_PGRAPH_STATUS   0x400700ul
+#define V9X_TRAPPED_ADDR    0x400704ul
+#define V9X_TRAPPED_DATA    0x400708ul
+#define V9X_PGRAPH_FIFO     0x400720ul
+#define V9X_RDI_INDEX       0x400750ul
+#define V9X_RDI_DATA        0x400754ul
+
+struct v9x_op {
+    DWORD op;
+    DWORD a;
+    DWORD b;
+    DWORD c;
+};
+
+struct v9x_request {
+    DWORD count;
+    struct v9x_op ops[V9X_OP_MAX];
+};
+
+struct v9x_result {
+    DWORD magic;
+    DWORD status;
+    DWORD id;
+    DWORD bar0;
+    DWORD bar1;
+    DWORD boot0;
+    DWORD reserved0;
+    DWORD reserved1;
+    DWORD executed;
+    DWORD refused;
+    DWORD block_used;
+    DWORD config;
+    DWORD reserved[4];
+    DWORD op_results[V9X_OP_MAX];
+    DWORD block[V9X_BLOCK_DWORDS];
+};
+
+/* nv30_gr_init's values where xf86-video-nv's differ or are absent
+ * (gr\nv30.c, Linux d14d00a5). */
+struct v9x_reg {
+    const char *name;
+    DWORD offset;
+    DWORD kernel;
+};
+
+static const struct v9x_reg v9x_kernel_regs[] = {
+    { "Debug1_400084", 0x400084ul, 0x401287c0ul },
+    { "Reg_400890", 0x400890ul, 0x01b463fful },
+    { "Debug3_40008C", 0x40008cul, 0xf2de0475ul },
+    { "Debug4_400090", 0x400090ul, 0x00008000ul },
+    { "LimitViolPix_400610", 0x400610ul, 0xf04bdff6ul },
+    { "Reg_400B80", 0x400b80ul, 0x1003d888ul },
+    { "Reg_400B84", 0x400b84ul, 0x0c000000ul },
+    { "Reg_400098", 0x400098ul, 0x00000000ul },
+    { "Reg_40009C", 0x40009cul, 0x0005ad00ul },
+    { "Reg_400B88", 0x400b88ul, 0x62ff00fful },
+    { "Reg_4000A0", 0x4000a0ul, 0x00000000ul },
+    { "Reg_4000A4", 0x4000a4ul, 0x00000008ul },
+    { "Reg_4008A8", 0x4008a8ul, 0xb784a400ul },
+    { "Reg_400BA0", 0x400ba0ul, 0x002f8685ul },
+    { "Reg_400BA4", 0x400ba4ul, 0x00231f3ful },
+    { "Reg_4008A4", 0x4008a4ul, 0x40000020ul },
+    { "Reg_4000C0", 0x4000c0ul, 0x00000016ul }
+};
+#define V9X_KERNEL_REG_COUNT \
+    (sizeof(v9x_kernel_regs) / sizeof(v9x_kernel_regs[0]))
+
+/* The RDI words nv30_gr_init writes for chipset 34h only, where
+ * xf86-video-nv copies PFB_CONFIG into EA0000h and EA0004h. */
+static const struct v9x_reg v9x_kernel_rdi[] = {
+    { "Rdi_EA0004", 0x00ea0004ul, 0x00200201ul },
+    { "Rdi_EA0008", 0x00ea0008ul, 0x00000008ul },
+    { "Rdi_EA0000", 0x00ea0000ul, 0x00000032ul },
+    { "Rdi_E00004", 0x00e00004ul, 0x00000002ul }
+};
+#define V9X_KERNEL_RDI_COUNT \
+    (sizeof(v9x_kernel_rdi) / sizeof(v9x_kernel_rdi[0]))
+
+/* Registers read around each batch. */
+static const struct v9x_reg v9x_trap_regs[] = {
+    { "PgraphIntr", V9X_PGRAPH_INTR, 0ul },
+    { "PgraphNstatus", V9X_PGRAPH_NSTATUS, 0ul },
+    { "PgraphNsource", V9X_PGRAPH_NSOURCE, 0ul },
+    { "PgraphStatus", V9X_PGRAPH_STATUS, 0ul },
+    { "TrappedAddr", V9X_TRAPPED_ADDR, 0ul },
+    { "TrappedData", V9X_TRAPPED_DATA, 0ul },
+    { "PgraphFifo", V9X_PGRAPH_FIFO, 0ul },
+    { "PfifoIntr", V9X_PFIFO_INTR, 0ul },
+    { "DmaPut", V9X_DMA_PUT, 0ul },
+    { "DmaGet", V9X_DMA_GET, 0ul }
+};
+#define V9X_TRAP_REG_COUNT (sizeof(v9x_trap_regs) / sizeof(v9x_trap_regs[0]))
+
+static struct v9x_request v9x_request;
+static struct v9x_result v9x_result;
+static struct v9x_nv34_3d_stream v9x_stream;
+static DWORD v9x_pattern[V9X_SCRATCH_DWORDS];
+
+/* Preflight values the run puts back. */
+static DWORD v9x_saved_regs[V9X_KERNEL_REG_COUNT];
+static DWORD v9x_saved_rdi[V9X_KERNEL_RDI_COUNT];
+static DWORD v9x_saved_fifo;
+static int v9x_kernel_mode;
+static int v9x_ctx_mode;
+static struct v9x_nv34_setup v9x_setup_2d;
+
+static void v9x_hex(char *text, DWORD value)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    int index;
+
+    for (index = 0; index < 8; ++index) {
+        text[index] = hex[(value >> ((7 - index) * 4)) & 15ul];
+    }
+    text[8] = '\0';
+}
+
+static void v9x_decimal(char *text, DWORD value)
+{
+    char digits[11];
+    int count = 0;
+    int at = 0;
+
+    do {
+        digits[count++] = (char)('0' + (int)(value % 10ul));
+        value /= 10ul;
+    } while (value != 0ul);
+    while (count != 0) {
+        text[at++] = digits[--count];
+    }
+    text[at] = '\0';
+}
+
+static void v9x_text(const char *section, const char *key, const char *value)
+{
+    WritePrivateProfileStringA(section, key, value, V9X_N343D_PATH);
+}
+
+static void v9x_key(const char *section, const char *key, DWORD value)
+{
+    char text[12];
+
+    v9x_hex(text, value);
+    v9x_text(section, key, text);
+}
+
+static void v9x_number(const char *section, const char *key, DWORD value)
+{
+    char text[12];
+
+    v9x_decimal(text, value);
+    v9x_text(section, key, text);
+}
+
+static int v9x_switch_given(const char *switch_text)
+{
+    const char *line = GetCommandLineA();
+    int length = lstrlenA(switch_text);
+
+    while (*line != '\0') {
+        if (CompareStringA(LOCALE_SYSTEM_DEFAULT, NORM_IGNORECASE, line,
+                           length, switch_text, length) == CSTR_EQUAL) {
+            return 1;
+        }
+        ++line;
+    }
+    return 0;
+}
+
+static void v9x_reset_request(void)
+{
+    v9x_request.count = 0ul;
+}
+
+/* Appends one op; returns its index. A full list is caught by the caller
+ * through v9x_request_full. */
+static DWORD v9x_op(DWORD op, DWORD a, DWORD b, DWORD c)
+{
+    DWORD index = v9x_request.count;
+
+    if (index >= V9X_OP_MAX) {
+        return index;
+    }
+    v9x_request.ops[index].op = op;
+    v9x_request.ops[index].a = a;
+    v9x_request.ops[index].b = b;
+    v9x_request.ops[index].c = c;
+    ++v9x_request.count;
+    return index;
+}
+
+static int v9x_request_full(void)
+{
+    return v9x_request.count >= V9X_OP_MAX;
+}
+
+static DWORD v9x_read(DWORD offset)
+{
+    return v9x_op(V9X_OP_MMIO_READ, offset, 0ul, 0ul);
+}
+
+static void v9x_write(DWORD offset, DWORD value)
+{
+    v9x_op(V9X_OP_MMIO_WRITE, offset, value, 0ul);
+}
+
+/* An RDI word: index, then the data port. Returns the read's index. */
+static DWORD v9x_rdi_read(DWORD index)
+{
+    v9x_write(V9X_RDI_INDEX, index);
+    return v9x_read(V9X_RDI_DATA);
+}
+
+static void v9x_rdi_write(DWORD index, DWORD value)
+{
+    v9x_write(V9X_RDI_INDEX, index);
+    v9x_write(V9X_RDI_DATA, value);
+}
+
+/* A batch: begin at PUT with room for the words, the words, the kick.
+ * Returns the kick's index. */
+static DWORD v9x_batch(const unsigned long *words, unsigned long count,
+                       DWORD *begin_index)
+{
+    unsigned long i;
+
+    *begin_index = v9x_op(V9X_OP_CHAN_BEGIN, 0ul, count, 0ul);
+    for (i = 0ul; i < count; ++i) {
+        v9x_op(V9X_OP_CHAN_WORD, words[i], 0ul, 0ul);
+    }
+    return v9x_op(V9X_OP_CHAN_KICK, 0ul, 0ul, 0ul);
+}
+
+/* Reads the trap set; returns the first read's index. */
+static DWORD v9x_read_traps(void)
+{
+    DWORD first = v9x_request.count;
+    unsigned long i;
+
+    for (i = 0ul; i < V9X_TRAP_REG_COUNT; ++i) {
+        v9x_read(v9x_trap_regs[i].offset);
+    }
+    return first;
+}
+
+/*
+ * Acknowledges traps one at a time, as nouveau's nv10_gr_intr does
+ * (write the interrupt back, set PGRAPH_FIFO's access bit), reading what
+ * each one trapped on first, with a pause for the next method to reach
+ * the engine. With no trap pending the reads are zero and the writes
+ * change nothing (the access bit is already set). Returns the first
+ * read's index; each round is V9X_DRAIN_OPS ops.
+ */
+#define V9X_DRAIN_ROUNDS    48ul
+#define V9X_DRAIN_OPS       8ul
+#define V9X_DRAIN_PAUSE     2000ul
+#define V9X_OP_DELAY        12ul
+
+static DWORD v9x_value(DWORD index);
+static void v9x_record_op(const char *section, const char *key, DWORD index);
+
+static DWORD v9x_drain(void)
+{
+    DWORD first = v9x_request.count;
+    unsigned long i;
+
+    for (i = 0ul; i < V9X_DRAIN_ROUNDS; ++i) {
+        v9x_read(V9X_PGRAPH_INTR);
+        v9x_read(V9X_PGRAPH_NSOURCE);
+        v9x_read(V9X_PGRAPH_NSTATUS);
+        v9x_read(V9X_TRAPPED_ADDR);
+        v9x_read(V9X_TRAPPED_DATA);
+        v9x_write(V9X_PGRAPH_INTR, 0xfffffffful);
+        v9x_write(V9X_PGRAPH_FIFO, 0x00000001ul);
+        v9x_op(V9X_OP_DELAY, V9X_DRAIN_PAUSE, 0ul, 0ul);
+    }
+    return first;
+}
+
+/* Records each drained trap as Trap<n>Addr/Data/Source/Status. Returns
+ * the number found. */
+static DWORD v9x_record_drain(const char *section, const char *prefix,
+                              DWORD first)
+{
+    static const char *const names[] = {
+        "Source", "Status", "Addr", "Data"
+    };
+    char key[48];
+    char number[12];
+    DWORD found = 0ul;
+    unsigned long i;
+    unsigned long j;
+    int at;
+
+    for (i = 0ul; i < V9X_DRAIN_ROUNDS; ++i) {
+        DWORD round = first + i * V9X_DRAIN_OPS;
+
+        if (round >= v9x_result.executed || v9x_value(round) == 0ul) {
+            continue;
+        }
+        v9x_decimal(number, found);
+        for (j = 0ul; j < 4ul; ++j) {
+            lstrcpyA(key, prefix);
+            at = lstrlenA(key);
+            lstrcpyA(key + at, "Trap");
+            lstrcpyA(key + at + 4, number);
+            lstrcatA(key, names[j]);
+            v9x_record_op(section, key, round + 1ul + j);
+        }
+        ++found;
+    }
+    lstrcpyA(key, prefix);
+    lstrcatA(key, "Traps");
+    v9x_number(section, key, found);
+    return found;
+}
+
+/*
+ * A PGRAPH context transfer of the image at V9X_CTX_INSTANCE, as
+ * nouveau's nv20_gr_chan_fini saves one: PGRAPH's FIFO access off, the
+ * pointer, the transfer, wait for STATUS 0, access back. Call with the
+ * engine idle. Returns the wait's index.
+ */
+static DWORD v9x_ctx_xfer(DWORD mode)
+{
+    DWORD wait;
+
+    v9x_write(V9X_PGRAPH_FIFO, v9x_saved_fifo & ~1ul);
+    v9x_write(V9X_NV34_3D_CTX_POINTER, V9X_CTX_INSTANCE >> 4);
+    v9x_write(V9X_NV34_3D_CTX_XFER, mode);
+    wait = v9x_op(V9X_OP_WAIT_MMIO, V9X_PGRAPH_STATUS, 0xfffffffful, 0ul);
+    v9x_write(V9X_PGRAPH_FIFO, v9x_saved_fifo);
+    return wait;
+}
+
+/* The 2D opening (nv34_2d.c, after its skips): the eight subchannel
+ * binds and the defaults GDI's fill and copy rely on, which a context
+ * load replaces. */
+static int v9x_append_opening(struct v9x_nv34_3d_stream *stream)
+{
+    unsigned long i;
+
+    if (v9x_nv34_build_setup(V9X_VRAM_BYTES, V9X_PUSH_OFFSET,
+                             &v9x_setup_2d) != V9X_STATUS_OK) {
+        return 0;
+    }
+    for (i = V9X_NV34_PUSH_SKIPS; i < v9x_setup_2d.opening_count; ++i) {
+        if (stream->count >= V9X_NV34_3D_STREAM_MAX) {
+            stream->overflow = 1ul;
+            return 0;
+        }
+        stream->words[stream->count++] = v9x_setup_2d.opening[i];
+    }
+    return 1;
+}
+
+/* One DIOC run of v9x_request. Returns nonzero when the VxD answered. */
+static int v9x_call(const char *section)
+{
+    HANDLE device;
+    DWORD returned = 0ul;
+    BOOL ok;
+
+    device = CreateFileA(V9X_N343D_VXD, 0, 0, 0, CREATE_NEW,
+                         FILE_FLAG_DELETE_ON_CLOSE, 0);
+    if (device == INVALID_HANDLE_VALUE) {
+        v9x_text(section, "Result", "VXD-LOAD-FAILED");
+        v9x_key(section, "LoadError", GetLastError());
+        return 0;
+    }
+    ok = DeviceIoControl(device, V9X_N343D_RUN, &v9x_request,
+                         sizeof(DWORD) + v9x_request.count *
+                         sizeof(struct v9x_op),
+                         &v9x_result, sizeof(v9x_result), &returned, 0);
+    CloseHandle(device);
+    if (!ok || returned != sizeof(v9x_result) ||
+        v9x_result.magic != V9X_N343D_MAGIC) {
+        v9x_text(section, "Result", "DIOC-FAILED");
+        v9x_key(section, "Returned", returned);
+        return 0;
+    }
+    v9x_key(section, "Status", v9x_result.status);
+    v9x_key(section, "Boot0", v9x_result.boot0);
+    v9x_number(section, "Ops", v9x_request.count);
+    v9x_number(section, "Executed", v9x_result.executed);
+    if ((v9x_result.status & V9X_ST_REFUSED) != 0ul) {
+        v9x_number(section, "RefusedAt", v9x_result.refused);
+    }
+    return 1;
+}
+
+static DWORD v9x_value(DWORD index)
+{
+    if (index < v9x_result.executed) {
+        return v9x_result.op_results[index];
+    }
+    return V9X_TIMEOUT;
+}
+
+static void v9x_record_op(const char *section, const char *key, DWORD index)
+{
+    if (index < v9x_result.executed) {
+        v9x_key(section, key, v9x_result.op_results[index]);
+    } else {
+        v9x_text(section, key, "not-reached");
+    }
+}
+
+/* Records the trap set read at first, each key prefixed. Returns nonzero
+ * if PGRAPH_INTR or PFIFO_INTR was set. */
+static int v9x_record_traps(const char *section, const char *prefix,
+                            DWORD first)
+{
+    char key[48];
+    unsigned long i;
+    int at;
+    int raised = 0;
+
+    for (i = 0ul; i < V9X_TRAP_REG_COUNT; ++i) {
+        lstrcpyA(key, prefix);
+        at = lstrlenA(key);
+        lstrcpyA(key + at, v9x_trap_regs[i].name);
+        v9x_record_op(section, key, first + i);
+    }
+    if (v9x_value(first) != 0ul || v9x_value(first + 7ul) != 0ul) {
+        raised = 1;
+    }
+    return raised;
+}
+
+/* The scratch pattern the VxD writes: seed, then + step each dword. */
+static void v9x_build_pattern(void)
+{
+    DWORD value = V9X_PATTERN_SEED;
+    unsigned long i;
+
+    for (i = 0ul; i < V9X_SCRATCH_DWORDS; ++i) {
+        v9x_pattern[i] = value;
+        value += V9X_PATTERN_STEP;
+    }
+}
+
+static DWORD v9x_pixel(const DWORD *dwords, DWORD bytes, DWORD x, DWORD y)
+{
+    DWORD byte = y * V9X_PITCH + x * bytes;
+    DWORD word = dwords[byte / 4ul];
+
+    if (bytes == 2ul) {
+        return (byte & 2ul) != 0ul ? word >> 16 : word & 0xfffful;
+    }
+    return word;
+}
+
+static int v9x_inside(DWORD x, DWORD y, DWORD l, DWORD t, DWORD r, DWORD b)
+{
+    return x >= l && x < r && y >= t && y < b;
+}
+
+/*
+ * Counts pixels of an area read back into the block at block_at against
+ * the pattern from pattern_at, with the rectangle expected to hold colour
+ * (under mask). Records the counts and the first bad pixel of each kind.
+ * Returns nonzero when everything matched.
+ */
+static int v9x_compare(const char *section, const char *prefix,
+                       DWORD block_at, DWORD pattern_at, DWORD lines,
+                       DWORD bytes, DWORD l, DWORD t, DWORD r, DWORD b,
+                       DWORD colour, DWORD mask)
+{
+    const DWORD *got = &v9x_result.block[block_at];
+    const DWORD *was = &v9x_pattern[pattern_at / 4ul];
+    DWORD width = V9X_PITCH / bytes;
+    DWORD in_bad = 0ul;
+    DWORD out_bad = 0ul;
+    DWORD in_first = V9X_TIMEOUT;
+    DWORD out_first = V9X_TIMEOUT;
+    DWORD in_value = 0ul;
+    DWORD out_value = 0ul;
+    DWORD x;
+    DWORD y;
+    char key[48];
+    int at;
+
+    for (y = 0ul; y < lines; ++y) {
+        for (x = 0ul; x < width; ++x) {
+            DWORD pixel = v9x_pixel(got, bytes, x, y);
+
+            if (v9x_inside(x, y, l, t, r, b)) {
+                if ((pixel & mask) != (colour & mask)) {
+                    if (in_bad == 0ul) {
+                        in_first = (y << 16) | x;
+                        in_value = pixel;
+                    }
+                    ++in_bad;
+                }
+            } else if (pixel != v9x_pixel(was, bytes, x, y)) {
+                if (out_bad == 0ul) {
+                    out_first = (y << 16) | x;
+                    out_value = pixel;
+                }
+                ++out_bad;
+            }
+        }
+    }
+
+    lstrcpyA(key, prefix);
+    at = lstrlenA(key);
+    lstrcpyA(key + at, "BadInside");
+    v9x_number(section, key, in_bad);
+    lstrcpyA(key + at, "BadOutside");
+    v9x_number(section, key, out_bad);
+    if (in_bad != 0ul) {
+        lstrcpyA(key + at, "FirstBadInsideYX");
+        v9x_key(section, key, in_first);
+        lstrcpyA(key + at, "FirstBadInsideValue");
+        v9x_key(section, key, in_value);
+    }
+    if (out_bad != 0ul) {
+        lstrcpyA(key + at, "FirstBadOutsideYX");
+        v9x_key(section, key, out_first);
+        lstrcpyA(key + at, "FirstBadOutsideValue");
+        v9x_key(section, key, out_value);
+    }
+    if (l < r) {
+        lstrcpyA(key + at, "CentreValue");
+        v9x_key(section, key, v9x_pixel(got, bytes, (l + r) / 2ul,
+                                        (t + b) / 2ul));
+    }
+    return in_bad == 0ul && out_bad == 0ul;
+}
+
+/*
+ * The preflight: reads only. Records what it found and keeps the values
+ * a /kernel run must put back. Returns nonzero when it is safe to write.
+ */
+static int v9x_preflight(void)
+{
+    static const char section[] = "Preflight";
+    DWORD push_dma;
+    DWORD slots;
+    DWORD object;
+    DWORD traps;
+    DWORD regs;
+    DWORD rdi[V9X_KERNEL_RDI_COUNT];
+    DWORD begin;
+    DWORD kick;
+    unsigned long i;
+    int ok = 1;
+
+    v9x_reset_request();
+    push_dma = v9x_op(V9X_OP_PRAMIN_READ, V9X_PRAMIN_PUSH_DMA, 0ul, 0ul);
+    slots = v9x_request.count;
+    for (i = 0ul; i < 4ul; ++i) {
+        v9x_op(V9X_OP_PRAMIN_READ, V9X_PRAMIN_SLOT8 + i * 4ul, 0ul, 0ul);
+    }
+    object = v9x_request.count;
+    for (i = 0ul; i < 4ul; ++i) {
+        v9x_op(V9X_OP_PRAMIN_READ, V9X_PRAMIN_OBJECT + i * 4ul, 0ul, 0ul);
+    }
+    traps = v9x_read_traps();
+    regs = v9x_request.count;
+    for (i = 0ul; i < V9X_KERNEL_REG_COUNT; ++i) {
+        v9x_read(v9x_kernel_regs[i].offset);
+    }
+
+    /* RDI only with the engine idle: an empty batch waits for it. */
+    v9x_batch(0, 0ul, &begin);
+    kick = v9x_request.count - 1ul;
+    for (i = 0ul; i < V9X_KERNEL_RDI_COUNT; ++i) {
+        rdi[i] = v9x_rdi_read(v9x_kernel_rdi[i].offset);
+    }
+
+    if (!v9x_call(section)) {
+        return 0;
+    }
+    if ((v9x_result.status & V9X_ST_COMPLETE) == 0ul) {
+        v9x_text(section, "Result", "INCOMPLETE");
+        return 0;
+    }
+
+    v9x_record_op(section, "PushDmaBase", push_dma);
+    if (v9x_value(push_dma) != V9X_PUSH_DMA_BASE) {
+        v9x_text(section, "Refusal", "push-buffer-not-the-driver-reserve");
+        ok = 0;
+    }
+    v9x_record_op(section, "RamhtSlot8Handle", slots);
+    v9x_record_op(section, "RamhtSlot8Context", slots + 1ul);
+    v9x_record_op(section, "RamhtSlot9Handle", slots + 2ul);
+    v9x_record_op(section, "RamhtSlot9Context", slots + 3ul);
+    /* The BIOS leaves instance memory uninitialised and the bring-up
+     * writes only slots 0-7 (first preflight on boot 23 read FDFFFFFFh
+     * and FFFFFFFFh there and at the object's instance), so anything is
+     * accepted but one of the driver's own handles. */
+    for (i = 0ul; i < 4ul; i += 2ul) {
+        DWORD handle = v9x_value(slots + i);
+
+        if (handle >= V9X_NV34_RAMHT_FIRST &&
+            handle < V9X_NV34_RAMHT_FIRST + 8ul) {
+            v9x_text(section, "Refusal", "ramht-slot-holds-a-driver-handle");
+            ok = 0;
+        }
+    }
+    v9x_record_op(section, "ObjectWord0", object);
+    v9x_record_op(section, "ObjectWord1", object + 1ul);
+    v9x_record_op(section, "ObjectWord2", object + 2ul);
+    v9x_record_op(section, "ObjectWord3", object + 3ul);
+    v9x_record_traps(section, "", traps);
+    for (i = 0ul; i < V9X_KERNEL_REG_COUNT; ++i) {
+        v9x_saved_regs[i] = v9x_value(regs + i);
+        v9x_key(section, v9x_kernel_regs[i].name, v9x_saved_regs[i]);
+    }
+    v9x_record_op(section, "IdleWaitBegin", begin);
+    v9x_record_op(section, "IdleWaitKick", kick);
+    for (i = 0ul; i < V9X_KERNEL_RDI_COUNT; ++i) {
+        v9x_saved_rdi[i] = v9x_value(rdi[i]);
+        v9x_key(section, v9x_kernel_rdi[i].name, v9x_saved_rdi[i]);
+    }
+    v9x_saved_fifo = v9x_value(traps + 6ul);
+    if ((v9x_result.status & V9X_ST_TIMEOUT) != 0ul) {
+        v9x_text(section, "Refusal", "engine-not-idle");
+        ok = 0;
+    }
+    if (v9x_value(traps) != 0ul) {
+        v9x_text(section, "Refusal", "pgraph-interrupt-pending");
+        ok = 0;
+    }
+    v9x_text(section, "Result", ok ? "SAFE" : "REFUSED");
+    return ok;
+}
+
+/* One run at one depth. Returns nonzero when everything passed. */
+static int v9x_run(const char *section, DWORD bytes, int draw)
+{
+    struct v9x_nv34_3d_target target;
+    struct v9x_nv34_fill fill;
+    struct v9x_nv34_op fill_op;
+    static const unsigned long red[4] = {
+        0x3f800000ul, 0ul, 0ul, 0x3f800000ul
+    };
+    DWORD setup_begin;
+    DWORD setup_kick;
+    DWORD draw_begin = 0ul;
+    DWORD draw_kick = 0ul;
+    DWORD fill_begin;
+    DWORD fill_kick;
+    DWORD idle_begin;
+    DWORD before;
+    DWORD after_setup;
+    DWORD after_draw = 0ul;
+    DWORD setup_drain;
+    DWORD draw_drain = 0ul;
+    DWORD ctx_control = 0ul;
+    DWORD ctx_wait = 0ul;
+    DWORD final_traps;
+    DWORD final_wait;
+    DWORD target_block;
+    DWORD red_pixel;
+    DWORD red_mask;
+    unsigned long i;
+    int pass = 1;
+    int raised;
+
+    v9x_text(section, "Bpp", bytes == 4ul ? "32" : "16");
+    v9x_text(section, "Draw", draw ? "rectangle" : "none");
+    v9x_text(section, "PgraphValues", v9x_kernel_mode ? "kernel" :
+                                      "xf86-video-nv");
+
+    target.colour_offset = V9X_SCRATCH_VRAM + V9X_TARGET_AT;
+    target.depth_offset = V9X_SCRATCH_VRAM + V9X_DEPTH_AT;
+    target.pitch_bytes = V9X_PITCH;
+    target.bytes_per_pixel = bytes;
+    target.width = V9X_TARGET_W;
+    target.height = V9X_TARGET_H;
+
+    fill.limit_bytes = 0x08000000ul;
+    fill.target_offset = V9X_SCRATCH_VRAM + V9X_CHECK_AT;
+    fill.pitch_bytes = V9X_PITCH;
+    fill.bytes_per_pixel = bytes;
+    fill.left = V9X_FILL_X;
+    fill.top = V9X_FILL_Y;
+    fill.width = V9X_FILL_W;
+    fill.height = V9X_FILL_H;
+    fill.color = bytes == 4ul ? 0x00123456ul : 0x00001234ul;
+    if (v9x_nv34_build_fill(&fill, &fill_op) != V9X_STATUS_OK) {
+        v9x_text(section, "Result", "FILL-BUILD-FAILED");
+        return 0;
+    }
+
+    v9x_reset_request();
+    v9x_op(V9X_OP_SAVE, 0ul, 0ul, 0ul);
+    v9x_op(V9X_OP_VRAM_PATTERN, 0ul, V9X_SCRATCH_DWORDS, V9X_PATTERN_SEED);
+    if (draw) {
+        for (i = 0ul; i < V9X_NV34_3D_FP_COLOUR_WORDS; ++i) {
+            v9x_op(V9X_OP_VRAM_WRITE, V9X_PROGRAM_AT + i * 4ul,
+                   v9x_nv34_3d_fp_colour[i], 0ul);
+        }
+    }
+
+    /* The 3D object, the DMA object and their RAMHT slots. */
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_OBJECT, V9X_NV34_3D_CLASS, 0ul);
+    for (i = 1ul; i < 4ul; ++i) {
+        v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_OBJECT + i * 4ul, 0ul, 0ul);
+    }
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_DMA, V9X_NV34_3D_DMA_WORD0, 0ul);
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_DMA + 4ul, V9X_VRAM_LIMIT, 0ul);
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_DMA + 8ul, V9X_NV34_3D_DMA_WORD2,
+           0ul);
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_DMA + 12ul,
+           V9X_NV34_3D_DMA_WORD2, 0ul);
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_SLOT8, V9X_NV34_3D_HANDLE, 0ul);
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_SLOT8 + 4ul,
+           V9X_NV34_3D_CONTEXT, 0ul);
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_SLOT8 + 8ul,
+           V9X_NV34_3D_VRAM_HANDLE, 0ul);
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_SLOT8 + 12ul,
+           V9X_NV34_3D_VRAM_CONTEXT, 0ul);
+
+    /* Idle, then the starting trap set; /kernel's values. */
+    v9x_batch(0, 0ul, &idle_begin);
+    before = v9x_read_traps();
+    if (v9x_kernel_mode) {
+        for (i = 0ul; i < V9X_KERNEL_REG_COUNT; ++i) {
+            v9x_write(v9x_kernel_regs[i].offset, v9x_kernel_regs[i].kernel);
+        }
+        for (i = 0ul; i < V9X_KERNEL_RDI_COUNT; ++i) {
+            v9x_rdi_write(v9x_kernel_rdi[i].offset, v9x_kernel_rdi[i].kernel);
+        }
+    }
+
+    /* /ctx: nouveau's default context, loaded with the engine idle; the
+     * setup batch then opens with the 2D binds and defaults it replaced. */
+    v9x_stream.count = 0ul;
+    v9x_stream.overflow = 0ul;
+    if (v9x_ctx_mode) {
+        ctx_control = v9x_read(V9X_PGRAPH_CTX_CONTROL);
+        v9x_read(V9X_PGRAPH_CTX_USER);
+        ctx_wait = v9x_ctx_xfer(V9X_NV34_3D_CTX_XFER_LOAD);
+        v9x_read(V9X_PGRAPH_CTX_CONTROL);
+        v9x_read(V9X_PGRAPH_CTX_USER);
+        if (!v9x_append_opening(&v9x_stream)) {
+            v9x_text(section, "Result", "OPENING-BUILD-FAILED");
+            return 0;
+        }
+    }
+
+    /* Phase 1: the setup, then subchannel 7 back to 2D. */
+    if (v9x_nv34_3d_build_init(&target, &v9x_stream) != V9X_STATUS_OK) {
+        v9x_text(section, "Result", "SETUP-BUILD-FAILED");
+        return 0;
+    }
+    v9x_nv34_3d_build_unbind(&v9x_stream);
+    v9x_number(section, "SetupWords", v9x_stream.count);
+    setup_kick = v9x_batch(v9x_stream.words, v9x_stream.count, &setup_begin);
+    after_setup = v9x_read_traps();
+    setup_drain = v9x_drain();
+
+    /* Phase 2: the rectangle. */
+    if (draw) {
+        v9x_stream.count = 0ul;
+        v9x_nv34_3d_build_bind(&v9x_stream);
+        if (v9x_nv34_3d_build_program(V9X_SCRATCH_VRAM + V9X_PROGRAM_AT,
+                                      &v9x_stream) != V9X_STATUS_OK ||
+            v9x_nv34_3d_build_rect(V9X_RECT_L, V9X_RECT_T, V9X_RECT_R,
+                                   V9X_RECT_B, red, &v9x_stream) !=
+            V9X_STATUS_OK) {
+            v9x_text(section, "Result", "DRAW-BUILD-FAILED");
+            return 0;
+        }
+        v9x_nv34_3d_build_unbind(&v9x_stream);
+        v9x_number(section, "DrawWords", v9x_stream.count);
+        draw_kick = v9x_batch(v9x_stream.words, v9x_stream.count,
+                              &draw_begin);
+        after_draw = v9x_read_traps();
+        draw_drain = v9x_drain();
+    }
+
+    /* The VxD fills its block from 0 on each call, in op order. */
+    target_block = 0ul;
+    v9x_op(V9X_OP_VRAM_BLOCK, V9X_TARGET_AT, V9X_TARGET_DWORDS, 0ul);
+
+    /* The 2D engine after the 3D batches. */
+    fill_kick = v9x_batch(fill_op.words, fill_op.count, &fill_begin);
+    v9x_op(V9X_OP_VRAM_BLOCK, V9X_CHECK_AT, V9X_CHECK_DWORDS, 0ul);
+
+    /* Clear any trap the batches left, if the FIFO bit was on to begin
+     * with (nouveau nv10_gr_intr acknowledges and sets it), and wait for
+     * the engine. */
+    v9x_write(V9X_PGRAPH_INTR, 0xfffffffful);
+    if ((v9x_saved_fifo & 1ul) != 0ul) {
+        v9x_write(V9X_PGRAPH_FIFO, v9x_saved_fifo);
+    }
+    final_wait = v9x_op(V9X_OP_WAIT_MMIO, V9X_PGRAPH_STATUS, 0xfffffffful,
+                        0ul);
+    if (v9x_kernel_mode) {
+        for (i = 0ul; i < V9X_KERNEL_REG_COUNT; ++i) {
+            v9x_write(v9x_kernel_regs[i].offset, v9x_saved_regs[i]);
+        }
+        for (i = 0ul; i < V9X_KERNEL_RDI_COUNT; ++i) {
+            v9x_rdi_write(v9x_kernel_rdi[i].offset, v9x_saved_rdi[i]);
+        }
+    }
+    final_traps = v9x_read_traps();
+
+    /* The objects and RAMHT slots stay: with a trap pending, methods still
+     * queued name them, and a handle gone from RAMHT under them is a
+     * PFIFO cache error rather than a trap. Nothing else uses slots 8
+     * and 9 or the two instances. */
+    v9x_op(V9X_OP_RESTORE, 0ul, 0ul, 0ul);
+
+    if (v9x_request_full()) {
+        v9x_text(section, "Result", "OP-LIST-FULL");
+        return 0;
+    }
+    if (!v9x_call(section)) {
+        return 0;
+    }
+
+    raised = v9x_record_traps(section, "Before", before);
+    if (v9x_ctx_mode) {
+        v9x_record_op(section, "CtxControlBefore", ctx_control);
+        v9x_record_op(section, "CtxUserBefore", ctx_control + 1ul);
+        v9x_record_op(section, "CtxLoadWait", ctx_wait);
+        v9x_record_op(section, "CtxControlAfter", ctx_wait + 2ul);
+        v9x_record_op(section, "CtxUserAfter", ctx_wait + 3ul);
+    }
+    v9x_record_op(section, "SetupBegin", setup_begin);
+    v9x_record_op(section, "SetupKick", setup_kick);
+    raised |= v9x_record_traps(section, "AfterSetup", after_setup);
+    if (v9x_record_drain(section, "Setup", setup_drain) != 0ul) {
+        raised = 1;
+    }
+    if (v9x_value(setup_kick) == V9X_TIMEOUT) {
+        pass = 0;
+    }
+    if (draw) {
+        v9x_record_op(section, "DrawBegin", draw_begin);
+        v9x_record_op(section, "DrawKick", draw_kick);
+        raised |= v9x_record_traps(section, "AfterDraw", after_draw);
+        if (v9x_record_drain(section, "Draw", draw_drain) != 0ul) {
+            raised = 1;
+        }
+        if (v9x_value(draw_kick) == V9X_TIMEOUT) {
+            pass = 0;
+        }
+    }
+    v9x_record_op(section, "FillBegin", fill_begin);
+    v9x_record_op(section, "FillKick", fill_kick);
+    v9x_record_op(section, "FinalIdleWait", final_wait);
+    v9x_record_traps(section, "Final", final_traps);
+    if (raised) {
+        v9x_text(section, "Trap", "yes");
+        pass = 0;
+    }
+
+    if ((v9x_result.status & V9X_ST_COMPLETE) == 0ul) {
+        v9x_text(section, "Result", "INCOMPLETE");
+        return 0;
+    }
+
+    /* The target: untouched after the setup alone; the rectangle red
+     * (X8R8G8B8's low 24 bits, or R5G6B5) after the draw. */
+    red_pixel = bytes == 4ul ? 0x00ff0000ul : 0x0000f800ul;
+    red_mask = bytes == 4ul ? 0x00fffffful : 0x0000fffful;
+    if (draw) {
+        if (!v9x_compare(section, "Target", target_block, V9X_TARGET_AT,
+                         V9X_TARGET_H, bytes, V9X_RECT_L, V9X_RECT_T,
+                         V9X_RECT_R, V9X_RECT_B, red_pixel, red_mask)) {
+            pass = 0;
+        }
+    } else if (!v9x_compare(section, "Target", target_block, V9X_TARGET_AT,
+                            V9X_TARGET_H, bytes, 0ul, 0ul, 0ul, 0ul, 0ul,
+                            0ul)) {
+        pass = 0;
+    }
+    if (!v9x_compare(section, "Fill2d", target_block + V9X_TARGET_DWORDS,
+                     V9X_CHECK_AT, V9X_CHECK_H, bytes, V9X_FILL_X,
+                     V9X_FILL_Y, V9X_FILL_X + V9X_FILL_W,
+                     V9X_FILL_Y + V9X_FILL_H, fill.color,
+                     bytes == 4ul ? 0x00fffffful : 0x0000fffful)) {
+        pass = 0;
+    }
+
+    v9x_text(section, "Result", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/*
+ * /recover: for a channel a run left held by a trap (the first Phase 1
+ * run on boot 23 stopped before its own acknowledges). Reads the trap
+ * set, drains, reads it again. Leaves the RAMHT slots and the object in
+ * place: methods still queued may name them.
+ */
+static int v9x_recover(void)
+{
+    static const char section[] = "Recover";
+    DWORD before;
+    DWORD drain;
+    DWORD after;
+
+    v9x_reset_request();
+    before = v9x_read_traps();
+    drain = v9x_drain();
+    after = v9x_read_traps();
+    if (!v9x_call(section)) {
+        return 0;
+    }
+    v9x_record_traps(section, "Before", before);
+    v9x_record_drain(section, "", drain);
+    v9x_record_traps(section, "After", after);
+    if (v9x_value(after) != 0ul || v9x_value(after + 3ul) != 0ul ||
+        v9x_value(after + 8ul) != v9x_value(after + 9ul)) {
+        v9x_text(section, "Result", "STILL-HELD");
+        return 0;
+    }
+    v9x_text(section, "Result", "IDLE");
+    return 1;
+}
+
+/* Writes nouveau's default context image (nv34_3d.c) at V9X_CTX_INSTANCE:
+ * zero fill, then its non-zero words. Instance memory only; nothing reads
+ * it until a load names it. */
+static int v9x_write_context_image(void)
+{
+    static const char section[] = "ContextImage";
+    unsigned long offset;
+    DWORD written = 0ul;
+
+    v9x_reset_request();
+    v9x_op(V9X_OP_PRAMIN_FILL, V9X_PRAMIN_CTX, V9X_CTX_DWORDS, 0ul);
+    for (offset = 0ul; offset < V9X_NV34_3D_CONTEXT_BYTES; offset += 4ul) {
+        DWORD value = v9x_nv34_3d_context_value(offset);
+
+        if (value != 0ul) {
+            v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_CTX + offset, value, 0ul);
+            ++written;
+        }
+    }
+    v9x_number(section, "NonZeroWords", written);
+    if (v9x_request_full()) {
+        v9x_text(section, "Result", "OP-LIST-FULL");
+        return 0;
+    }
+    if (!v9x_call(section) ||
+        (v9x_result.status & V9X_ST_COMPLETE) == 0ul) {
+        v9x_text(section, "Result", "INCOMPLETE");
+        return 0;
+    }
+    v9x_text(section, "Result", "WRITTEN");
+    return 1;
+}
+
+/*
+ * /ctxsave: saves the channel's live PGRAPH context to the image's
+ * instance, reads it back, and loads it again - which should change
+ * nothing - then shows the 2D engine still fills. The image goes to
+ * V9XN34CX.BIN; the key counts compare it with nouveau's defaults.
+ */
+static int v9x_ctx_roundtrip(void)
+{
+    static const char section[] = "CtxRoundTrip";
+    struct v9x_nv34_fill fill;
+    struct v9x_nv34_op fill_op;
+    DWORD before;
+    DWORD save_wait;
+    DWORD load_wait;
+    DWORD after;
+    DWORD fill_kick;
+    DWORD begin;
+    DWORD matches = 0ul;
+    DWORD defaults = 0ul;
+    DWORD nonzero = 0ul;
+    DWORD written;
+    HANDLE file;
+    unsigned long i;
+    int pass;
+
+    fill.limit_bytes = V9X_VRAM_BYTES;
+    fill.target_offset = V9X_SCRATCH_VRAM + V9X_CHECK_AT;
+    fill.pitch_bytes = V9X_PITCH;
+    fill.bytes_per_pixel = 4ul;
+    fill.left = V9X_FILL_X;
+    fill.top = V9X_FILL_Y;
+    fill.width = V9X_FILL_W;
+    fill.height = V9X_FILL_H;
+    fill.color = 0x00123456ul;
+    if (v9x_nv34_build_fill(&fill, &fill_op) != V9X_STATUS_OK) {
+        return 0;
+    }
+
+    v9x_reset_request();
+    v9x_op(V9X_OP_SAVE, 0ul, 0ul, 0ul);
+    v9x_op(V9X_OP_VRAM_PATTERN, 0ul, V9X_SCRATCH_DWORDS, V9X_PATTERN_SEED);
+    v9x_batch(0, 0ul, &begin);
+    before = v9x_read(V9X_PGRAPH_CTX_CONTROL);
+    v9x_read(V9X_PGRAPH_CTX_USER);
+    save_wait = v9x_ctx_xfer(V9X_NV34_3D_CTX_XFER_SAVE);
+    v9x_op(V9X_OP_PRAMIN_BLOCK, V9X_PRAMIN_CTX, V9X_CTX_DWORDS, 0ul);
+    load_wait = v9x_ctx_xfer(V9X_NV34_3D_CTX_XFER_LOAD);
+    after = v9x_read(V9X_PGRAPH_CTX_CONTROL);
+    v9x_read(V9X_PGRAPH_CTX_USER);
+    fill_kick = v9x_batch(fill_op.words, fill_op.count, &begin);
+    v9x_op(V9X_OP_VRAM_BLOCK, V9X_CHECK_AT, V9X_CHECK_DWORDS, 0ul);
+    v9x_read_traps();
+    v9x_op(V9X_OP_RESTORE, 0ul, 0ul, 0ul);
+
+    if (!v9x_call(section) ||
+        (v9x_result.status & V9X_ST_COMPLETE) == 0ul) {
+        v9x_text(section, "Result", "INCOMPLETE");
+        return 0;
+    }
+    v9x_record_op(section, "CtxControlBefore", before);
+    v9x_record_op(section, "CtxUserBefore", before + 1ul);
+    v9x_record_op(section, "SaveWait", save_wait);
+    v9x_record_op(section, "LoadWait", load_wait);
+    v9x_record_op(section, "CtxControlAfter", after);
+    v9x_record_op(section, "CtxUserAfter", after + 1ul);
+    v9x_record_op(section, "FillKick", fill_kick);
+    v9x_record_traps(section, "Final", fill_kick + 2ul);
+
+    for (i = 0ul; i < V9X_CTX_DWORDS; ++i) {
+        DWORD value = v9x_result.block[i];
+        DWORD expected = v9x_nv34_3d_context_value(i * 4ul);
+
+        if (value != 0ul) {
+            ++nonzero;
+        }
+        if (expected != 0ul) {
+            ++defaults;
+            if (value == expected) {
+                ++matches;
+            }
+        }
+    }
+    v9x_number(section, "SavedNonZeroWords", nonzero);
+    v9x_number(section, "DefaultWords", defaults);
+    v9x_number(section, "DefaultWordsMatching", matches);
+    v9x_key(section, "SavedWord0028", v9x_result.block[0x28ul / 4ul]);
+
+    file = CreateFileA(V9X_CTX_FILE, GENERIC_WRITE, 0, 0, CREATE_ALWAYS,
+                       FILE_ATTRIBUTE_NORMAL, 0);
+    if (file != INVALID_HANDLE_VALUE) {
+        WriteFile(file, v9x_result.block, V9X_CTX_DWORDS * 4ul, &written, 0);
+        CloseHandle(file);
+    }
+
+    pass = v9x_compare(section, "Fill2d", V9X_CTX_DWORDS, V9X_CHECK_AT,
+                       V9X_CHECK_H, 4ul, V9X_FILL_X, V9X_FILL_Y,
+                       V9X_FILL_X + V9X_FILL_W, V9X_FILL_Y + V9X_FILL_H,
+                       fill.color, 0x00fffffful);
+    if (v9x_value(save_wait) == V9X_TIMEOUT ||
+        v9x_value(load_wait) == V9X_TIMEOUT ||
+        v9x_value(fill_kick) == V9X_TIMEOUT) {
+        pass = 0;
+    }
+    v9x_text(section, "Result", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+static void v9x_finish(const char *result, UINT code)
+{
+    v9x_text("Report", "Result", result);
+    WritePrivateProfileStringA(0, 0, 0, V9X_N343D_PATH);
+    ExitProcess(code);
+}
+
+void __stdcall V9xNv343dEntry(void)
+{
+    int draw = v9x_switch_given("/tri");
+    int pass;
+
+    CreateDirectoryA(V9X_DIAG_DIR, 0);
+    DeleteFileA(V9X_N343D_PATH);
+    v9x_text("Report", "Tool", "V9XN343D");
+    v9x_text("Report", "Build", V9X_BUILD_ID);
+    v9x_text("Report", "Access", "nv34-3d-engine-on-the-live-channel");
+    v9x_text("Report", "Mode", draw ? "tri" : "setup");
+    v9x_kernel_mode = v9x_switch_given("/kernel");
+    v9x_text("Report", "PgraphValues", v9x_kernel_mode ? "kernel" :
+                                       "xf86-video-nv");
+    v9x_build_pattern();
+
+    if (v9x_switch_given("/recover")) {
+        v9x_text("Report", "Mode", "recover");
+        v9x_finish(v9x_recover() ? "IDLE" : "STILL-HELD",
+                   v9x_request_full() ? 4u : 0u);
+    }
+    if (!v9x_preflight()) {
+        v9x_finish("REFUSED", 3u);
+    }
+    if (v9x_switch_given("/ctxsave")) {
+        v9x_text("Report", "Mode", "ctxsave");
+        pass = v9x_ctx_roundtrip();
+        v9x_finish(pass ? "PASS" : "FAIL", pass ? 0u : 2u);
+    }
+    v9x_ctx_mode = v9x_switch_given("/ctx");
+    v9x_text("Report", "Context", v9x_ctx_mode ? "nouveau-default" : "live");
+    if (v9x_ctx_mode && !v9x_write_context_image()) {
+        v9x_finish("STOPPED", 2u);
+    }
+    pass = v9x_run("Run32", 4ul, draw);
+    if (draw && pass) {
+        if (!v9x_preflight()) {
+            v9x_finish("REFUSED", 3u);
+        }
+        pass = v9x_run("Run16", 2ul, draw);
+    }
+    v9x_finish(pass ? "PASS" : "FAIL", pass ? 0u : 2u);
+}
