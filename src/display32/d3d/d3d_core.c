@@ -8682,9 +8682,15 @@ static void v9x_d3d_ps9_begin(const V9X_D3D_ENGINE_OPS *ops,
     batch->shader.serial = shader->serial;
     batch->shader.constants =
         (const float (*)[4])v9x_d3d_ps9_state(context)->constants;
+    /* t N reads the set stage N's TEXCOORDINDEX names, except under a
+     * ps_3_0, whose inputs are matched by semantic: TEXCOORDk is set k,
+     * whatever the stages say (the wide vertex's slot k, which the
+     * lowering maps a TEXCOORDk input to). */
     for (s = 0ul; s < V9X_D3D_PS9_TEXCOORDS; ++s) {
-        batch->sets[s] = v9x_d3d_ps9_state(context)->stage[s].texcoord &
-                         V9X_D3D_PS9_SET_MASK;
+        batch->sets[s] = shader->program.major == 3ul
+                             ? s
+                             : v9x_d3d_ps9_state(context)->stage[s].texcoord &
+                                   V9X_D3D_PS9_SET_MASK;
     }
     for (s = 0ul; s < V9X_R3D_SHADER9_SAMPLERS; ++s) {
         v9x_d3d_ps_texture(context, &v9x_d3d_ps9_state(context)->stage[s],

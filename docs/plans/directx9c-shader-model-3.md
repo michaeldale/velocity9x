@@ -615,6 +615,26 @@ Each step names its gate. A step that touches code ends with
        - Under a measurement HAL claiming PS 3.0, the vs_3_0 draw now
          reaches `draw_shader9`, refused there only for want of a
          ps_3_0 lowering. Its pixels wait for that lowering.
+     - Slices of the ps_3_0 lowering (2026-12-06), each host first
+       (interpreter, vi_ps20 against it in gcn_sim), then the card under
+       a measurement claim until the caps can claim 3.0 for real:
+       - 5a: straight-line, inputs by semantic, 2.0's registers and
+         instructions.
+       - 5b: flow control and predication: if/else, loop/rep with aL,
+         break(c/p), call/label/ret, setp, integer and boolean constants
+         through DP2.
+       - 5c: vPos and vFace (SPI_PS_INPUT_ENA position and face inputs,
+         the D3D9 pixel-centre and winding conventions).
+       - 5d: texldl, texldd, dsx/dsy, v#[aL].
+       - 5e: c0-c223 (SGPR windows past GCN 1's SMRD reach), r0-r31.
+       - 5f: the PS 3.0 caps list (the measured minimums: 16x
+         anisotropy, volume textures, two-sided stencil, depth bias,
+         blend factor, border addressing, point size), then the claim.
+     - Progress (2026-12-06): 5a done.
+       [`2026-12-06-ps30-straight-line.md`](../decisions/2026-12-06-ps30-straight-line.md).
+       - On the card, under a measurement claim, V9XD9 `Sm3Outputs`
+         draws green: its ten inputs (TEXCOORD0-7, COLOR0-1, FLOAT4
+         colours via the declaration path) arrive by semantic.
 
 5. **Hardware vertex shaders, only if step 4 shows they are needed.**
    VS 2.0/3.0 on GCN's VS stage: declarations (71-73), multiple streams,
