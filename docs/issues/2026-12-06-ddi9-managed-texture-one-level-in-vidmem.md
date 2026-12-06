@@ -99,3 +99,32 @@ the runtime itself, which the measurements so far cannot reach. Until
 then texldl and texldd are unproved on the card, and any mipmapped
 DirectX 9 texture on this driver is likely drawn from its top level
 alone.
+
+## 2026-12-07 (later): DDI 9, not the caps
+
+The same managed four-level 8 x 8 texture, made and preloaded
+(`IDirect3DResource9::PreLoad`) by a temporary V9XD9 line, under a HAL
+that logged every CreateSurface and claimed no PS 3.0, once at DDI 9 and
+once at DDI 8 (`V9XD9.EXE=8` in `[Velocity9x.Direct3DDdi]`, the guest's
+SYSTEM.INI restored after and its hash matched):
+
+- **DDI 8**: one CreateSurface of four, `dwSCnt` 4, top caps 405008h
+  (MIPMAP, COMPLEX, TEXTURE, VIDEOMEMORY), the 4 x 4, 2 x 2 and 1 x 1 at
+  caps 405008h with DDSCAPS2 410000h (MIPMAPSUBLEVEL, NOTUSERLOCKABLE);
+  handled; CreateSurfaceEx then sees the top with an attachment list.
+- **DDI 9**: no CreateSurface with `dwSCnt` above 1 in the whole run.
+- **The caps are the same at both**: `TextureCaps` 34805h (MIPMAP set),
+  `TextureFilterCaps` 03030300h. GetLevelCount 4 at both.
+
+So the runtime decides by the DDI level the driver answers, not by caps.
+The PS 3.0 claim needs DDI 9, so DDI 8 is no way round it.
+
+Reading `d3d9.dll` (DirectX 9.0c, 9 July 2004, 1,660,928 bytes, image
+base 400000h) found: DirectDraw reached through `DdEntryN` imports, each
+behind a jump stub (0045A63E-0045A69E, 00553164-005531F4);
+`CheckDeviceFormat` reading TextureCaps at 3Ch of its D3DCAPS9 copy
+(00428950); the format list fixed up at device creation (0042B7xx,
+OFFSCREENPLAIN added for formats 15h-19h). The texture creation path and
+its DDI 9 branch are not found yet. A web search for what a DDI 9 driver
+must do for the runtime to create video-memory mip levels found nothing
+that settles it.
