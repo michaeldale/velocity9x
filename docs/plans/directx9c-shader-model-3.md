@@ -537,6 +537,27 @@ Each step names its gate. A step that touches code ends with
          Contexts rows).
        - Still owed for 4d: the `D3DFVF_FOG` layout, and games and
          3DMark03 under PS 2.0.
+     - Progress (2026-12-06): 4e's PS 1.4 goes through the new core.
+       - The interpreter runs 1.4 by the rules in ddi9-on-win9x.md
+         section 6. vi_ps20.c lowers it: source modifiers go into
+         scratch VGPRs, results are shifted then saturated or held to
+         max1x, and texld, texcrd, texdepth, bem, phase and cnd are
+         covered. A co-issued pair must write different channels.
+       - A DDI 9 `ps_1_4` create goes to the 2.0 table. The record
+         carries each stage's bump matrix; the Oland takes a stage's
+         cube type from its texture. The caps answer
+         PixelShader1xMaxValue 8, while 1.1 on vi_ps11 still holds to
+         [-1, 1] (a known mismatch).
+       - Host: 30 programs match the interpreter, six of them 1.4.
+         Breaking the hold, the shifts, bias, bem, phase, the _dz
+         divisor-0 case or pair ordering was caught.
+       - On the card, V9XD9's `Ps14` row passes (stage chosen by the
+         destination register, _x2, application constant). Everything
+         else in 1.4 has been run only against the interpreter on the
+         host. Record: the 1.4 section of
+         `docs/decisions/2026-12-06-ps20-on-the-oland.md`.
+       - Still owed for 4e: PS 1.2 and 1.3 through the new core, and a
+         1.4 game or benchmark on the card.
    - PS 3.0: flow control, `vPos`, `vFace`, `texldl`, `texldd`, 224
      constants. Extend the full constant path, including integer and
      boolean DP2 updates, and test `c223`, context isolation and depth

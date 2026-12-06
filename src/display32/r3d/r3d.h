@@ -429,12 +429,17 @@ typedef struct v9x_r3d_shader {
 #define V9X_R3D_SHADER9_SAMPLERS  16u
 #define V9X_R3D_SHADER9_CONSTANTS 32u
 #define V9X_R3D_SHADER9_FLOATS    48u
+#define V9X_R3D_SHADER9_BUMP      8u
 
+/* bump[N]: stage N's BUMPENVMAT00, 01, 10, 11, which a ps_1_4 program's
+ * bem reads (step 4e); a 1.4 program samples stage N as sampler N and
+ * declares nothing, so a stage is a cube when its texture is. */
 typedef struct v9x_r3d_shader9 {
     const V9X_SM_PROGRAM *program;
     v9x_u32 serial;
     const float (*constants)[4];
     V9X_R3D_TEXTURE texture[V9X_R3D_SHADER9_SAMPLERS];
+    float bump[V9X_R3D_SHADER9_BUMP][4];
 } V9X_R3D_SHADER9;
 
 /*

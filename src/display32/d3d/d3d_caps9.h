@@ -60,6 +60,12 @@ void v9x_d3d_caps9_tail(V9X_D3D_CAPS9_TAIL *tail, v9x_u32 adapter_ordinal);
  * caller sets PixelShaderVersion. */
 void v9x_d3d_caps9_ps20(V9X_D3D_CAPS9_TAIL *tail);
 
+/* PixelShader1xMaxValue with PS 2.0 claimed: 8, the least a device that
+ * runs ps_1_4 may answer (ddi9-on-win9x.md section 6's 1.4 table), and
+ * the range an engine's 1.4 lowering holds results to (vi_ps20.h's
+ * max1x). The 1.1 path on the same engine still holds to [-1, 1]. */
+#define V9X_D3D_CAPS9_PS1X_MAX 8.0f
+
 /* D3DCAPS8's PrimitiveMiscCaps with PS 2.0 claimed: with the driver-only
  * D3DPMISCCAPS_FOGINFVF, which the DirectX 9.0c runtime requires of a PS
  * 2.0 driver. It promises the fog factor per pixel apart from the

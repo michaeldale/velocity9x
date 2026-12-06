@@ -141,6 +141,7 @@ v9x_u32 v9x_vi_vintrp(v9x_u32 op, v9x_u32 vdst, v9x_u32 vsrc, v9x_u32 attr,
 #define V9X_VI_VOP2_MIN_F32     0x0aul
 #define V9X_VI_VOP2_MAX_F32     0x0bul
 #define V9X_VI_VOPC_CMP_LT_F32  0x41ul
+#define V9X_VI_VOPC_CMP_EQ_F32  0x42ul
 #define V9X_VI_VOPC_CMP_GT_F32  0x44ul
 #define V9X_VI_VOPC_CMP_GE_F32  0x46ul
 #define V9X_VCC                 106ul

@@ -500,6 +500,66 @@ named.
     offset is not stated.
   - `vFace`: below 0 is a back face; compare with 0 only.
 
+### Pixel shader 1.4
+
+Checked on 2026-12-06 in Microsoft Learn's ps_1_x pages
+(`direct3dhlsl/dx9-graphics-reference-asm-ps-registers-ps-1-x`,
+`-instructions-ps-1-x`, `-instructions-modifiers-ps-1-x`,
+`-registers-modifiers-source` and its sub-pages, `texld---ps-1-4`,
+`phase---ps`, `texcrd---ps`, `bem---ps`, `texdepth---ps`,
+`texkill---ps`, `cnd---ps`, `cmp---ps`, `-ps-differences`). The
+interpreter's choices where a page is silent are named.
+
+- **Registers:**
+  - r0-r5, c0-c7, t0-t5, v0-v1, six stages. r0 is the output.
+  - v# only in phase 2. t# is read only by texld, texcrd and texkill.
+  - Ranges: c# -1 to 1 (so constants are held there when read);
+    r# +-PixelShader1xMaxValue, which a 1.4 device claims at least 8.
+- **phase:**
+  - Splits phase 1 from phase 2; with none, everything is phase 2.
+  - Temporaries' alpha does not persist across it. The interpreter
+    sets it to 0; the page says only that it must be written again.
+- **texld:**
+  - `texld rN, src` samples stage N (the destination's number) at
+    the source's coordinates. The source is t# in either phase, or r#
+    in phase 2.
+  - D3DTTFF_PROJECTED is ignored at 1.4.
+  - A cube stage takes three coordinates, other stages two (the
+    interpreter's reading of the stage type).
+- **texcrd:** copies the source's first three channels; the fourth is
+  undefined (the interpreter writes the source's fourth where the mask
+  names it).
+- **_dz and _dw (texld, texcrd):** x and y over z or w, each 1 where
+  the divisor is 0; z and w undefined (left as read here). _dz is
+  phase 2 only.
+- **bem:** `bem dst.rg, src0, src1`:
+  - r = src0.r + M00 src1.r + M10 src1.g
+  - g = src0.g + M01 src1.r + M11 src1.g
+  - M is the bump matrix of the stage the destination's number names.
+    Phase 1 only, once per shader.
+- **texdepth r5:** the depth is r5.r / r5.g, 1 where r5.g is 0.
+- **texkill:** the operand register's first three components (t# or r#).
+- **cnd:** per component, src1 where src0 > 0.5 (1.1-1.3 test r0.a).
+  **cmp:** src1 where src0 >= 0.
+- **Source modifiers:**
+  - bias, invert (1 - x), negate, _bx2 (2(x - 0.5)) and _x2 (1.4
+    only); negate applies last.
+  - Modifiers on constants fail 1.4 validation.
+  - The order against the swizzle is not stated; swizzle first here,
+    as for 1.1.
+- **Destination modifiers:** _x2 _x4 _d2 _sat at every 1.x; _x8 _d4
+  _d8 at 1.4.
+- **Clamping:** _sat clamps to [0, 1]. The pages do not say whether
+  results without it are clamped; the 1.1 rule (held to
+  +-PixelShader1xMaxValue, ddi8-on-win9x.md section 6) is kept.
+- **Here (step 4e):** a DDI 9 `ps_1_4` create goes to the 2.0 table, and
+  an engine's 2.0 lowering runs it by these rules (vi_ps20.h on the
+  Oland). With PS 2.0 claimed, PixelShader1xMaxValue is 8. 1.1 programs
+  on the same engine still run through vi_ps11, which holds results to
+  [-1, 1]: below the caps' 8, a mismatch left until 1.1-1.3 move to the
+  new core. A co-issued pair must write different channels; one that
+  does not is refused, not run.
+
 ## 7. Open questions, and the step that settles each
 
 | # | Question | Settled by |

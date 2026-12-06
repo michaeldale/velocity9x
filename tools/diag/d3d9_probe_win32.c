@@ -271,6 +271,16 @@ static const DWORD d9_ps_texture[] = {
     0x0000fffful
 };
 
+/* ps_1_4 (1.x tokens carry no length; the result shift is the
+ * destination's bits 27:24, _x2 1):
+ *   texld r1, t0; mul_x2 r0, r1, c1 */
+static const DWORD d9_ps14_texture[] = {
+    0xffff0104ul,
+    0x00000042ul, 0x800f0001ul, 0xb0e40000ul,
+    0x00000005ul, 0x810f0000ul, 0x80e40001ul, 0xa0e40001ul,
+    0x0000fffful
+};
+
 static HANDLE d9_file = INVALID_HANDLE_VALUE;
 
 static void d9_hex(char *text, DWORD value)
@@ -673,6 +683,63 @@ static int d9_ps20(D9_OBJECT *device)
     d9_release(yellow);
     d9_release(cyan);
     d9_line("Ps20", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/*
+ * The PS 1.4 row (step 4e), where the HAL reports PS 2.0, which promises
+ * 1.4: texld r1 samples stage 1 (its destination's number) through t0,
+ * then mul_x2 by c1 (1, 0.25, 1, 0.5). A yellow texture on stage 1 alone
+ * draws (2, 0.5, 0, 1), orange once the target clamps it; a cyan one
+ * swapped in draws azure. Stage 0 has no texture, so a lookup of the
+ * wrong stage reads black. 1 when right, or skipped.
+ */
+static int d9_ps14(D9_OBJECT *device)
+{
+    static const float scale[4] = { 1.0f, 0.25f, 1.0f, 0.5f };
+    D9_OBJECT *shader = 0;
+    D9_OBJECT *yellow;
+    D9_OBJECT *cyan;
+    HRESULT hr;
+    int pass;
+
+    if (d9_ps_version < D9_PS_2_0) {
+        d9_line("Ps14", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+
+    d9_line("Stage", "ps14-texture");
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_ps14_texture, &shader);
+    d9_hx("Ps14CreateHr", (DWORD)hr);
+    yellow = d9_texture(device, D9_YELLOW, "Ps14YellowHr");
+    cyan = d9_texture(device, D9_CYAN, "Ps14CyanHr");
+    if (hr != 0 || shader == 0 || yellow == 0 || cyan == 0) {
+        d9_line("Ps14", "NO-SHADER");
+        d9_release(shader);
+        d9_release(yellow);
+        d9_release(cyan);
+        return 0;
+    }
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, shader);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | D9_FVF_TEX1);
+    hr = ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+        device, 1u, scale, 1u);
+    d9_hx("Ps14ConstSetHr", (DWORD)hr);
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0ul, 0);
+    hr = ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 1ul,
+                                                             yellow);
+    d9_hx("Ps14SetTextureHr", (DWORD)hr);
+    pass = d9_ps_quad(device, "Ps14Stage1Yellow", D9_ORANGE);
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 1ul, cyan);
+    pass = d9_ps_quad(device, "Ps14Stage1Cyan", D9_AZURE) && pass;
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 1ul, 0);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    d9_release(shader);
+    d9_release(yellow);
+    d9_release(cyan);
+    d9_line("Ps14", pass ? "PASS" : "FAIL");
     return pass;
 }
 
@@ -1145,6 +1212,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_draw(device);
     pass = d9_scissor(device) && pass;
     pass = d9_ps20(device) && pass;
+    pass = d9_ps14(device) && pass;
     pass = d9_depth(device) && pass;
     pass = d9_contexts(d3d, device) && pass;
 

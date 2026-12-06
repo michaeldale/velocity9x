@@ -7888,10 +7888,12 @@ static void v9x_d3d_ddi8_create_shaders(V9X_D3D_CONTEXT *context,
     for (i = 0ul; i < count; ++i) {
         const DWORD *entry = (const DWORD *)(payload + at);
 
-        /* DDI 9, version 2.0 or later: the 2.0 table (step 4b). The
-         * version token is ps 0xFFFF0000 | major << 8 | minor. */
+        /* DDI 9, version 2.0 or later, or 1.4: the 2.0 table (steps 4b
+         * and 4e). The version token is ps 0xFFFF0000 | major << 8 |
+         * minor. */
         if (context->ddi9 != 0ul && entry[1] >= 4ul &&
-            entry[2] >= V9X_D3D_PS9_VERSION_MIN) {
+            (entry[2] >= V9X_D3D_PS9_VERSION_MIN ||
+             entry[2] == V9X_D3D_PS9_VERSION_14)) {
             status = v9x_d3d_ps9_create(v9x_d3d_ps9_table,
                                         V9X_D3D_PS9_TABLE_SLOTS,
                                         &v9x_d3d_ps_serial, context,
@@ -8635,6 +8637,14 @@ static void v9x_d3d_ps9_begin(const V9X_D3D_ENGINE_OPS *ops,
     for (s = 0ul; s < V9X_R3D_SHADER9_SAMPLERS; ++s) {
         v9x_d3d_ps_texture(context, &v9x_d3d_ps9_state(context)->stage[s],
                            &batch->shader.texture[s]);
+    }
+    for (s = 0ul; s < V9X_R3D_SHADER9_BUMP; ++s) {
+        DWORD k;
+
+        for (k = 0ul; k < 4ul; ++k) {
+            batch->shader.bump[s][k] =
+                v9x_d3d_ps9_state(context)->stage[s].bump[k];
+        }
     }
     *sink = *walk;
     sink->user = batch;
@@ -10202,13 +10212,15 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
         /* PS 2.0 where the engine draws it (step 4d of docs\plans\
          * directx9c-shader-model-3.md): the version, its caps, and eight
          * coordinate sets, which the 2.0 vertex carries (d3d_ps9.h).
-         * D3DCAPS8 stays 1.1. Claimed before PS 1.2-1.4 go through the
-         * new core (Michael, 2026-12-06), so the card can be measured. */
+         * D3DCAPS8 stays 1.1. Claimed before PS 1.2-1.3 go through the
+         * new core (Michael, 2026-12-06), so the card can be measured;
+         * 1.4 goes through it (step 4e), so 1.x's range is 1.4's. */
         {
             const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_publish_engine();
 
             if (ops != 0 && ops->draw_shader9 != 0) {
                 caps.dx8.PixelShaderVersion = V9X_D3DPS_VERSION(2, 0);
+                caps.dx8.MaxPixelShaderValue = V9X_D3D_CAPS9_PS1X_MAX;
                 caps.dx8.PrimitiveMiscCaps =
                     v9x_d3d_caps9_misc_ps20(caps.dx8.PrimitiveMiscCaps);
                 caps.dx8.FVFCaps =

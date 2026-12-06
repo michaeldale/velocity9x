@@ -7,6 +7,15 @@
  * keep their length. 2.x and 3.0, which add flow control, predication and
  * relative addressing, are refused here.
  *
+ * ps_1_4 programs go through the same lowering by the 1.x rules (step 4e;
+ * ddi9-on-win9x.md section 6's 1.4 table): r0 is the colour, copied to
+ * oC0 at the end; every arithmetic result is shifted, then saturated or
+ * held to desc->max1x; constants are held to [-1, 1] in the table;
+ * bias, _bx2, invert and _x2 sources are computed into scratch VGPRs;
+ * texld samples the stage its destination names (a cube by desc->cube),
+ * with _dz/_dw; bem reads the table's BUMP block; texdepth writes oDepth;
+ * phase zeroes the temporaries' alpha, the interpreter's choice.
+ *
  * Pure. Each program is run in the host model of the GCN 3 instructions
  * (tests\host\gcn_sim.c) against the reference interpreter
  * (d3d_shader9_ref.c) in tests\host\test_vi_ps20.c. Nothing here has run
@@ -76,6 +85,8 @@
  *                     application's (v9x_vi_ps20_constants)
  *   FOG               the fog colour r g b, then the alpha test's
  *                     reference (a float on [0, 1]); both the caller's
+ *   BUMP + 4 N        stage N's bump matrix m00 m01 m10 m11, for 1.4's
+ *                     bem (v9x_vi_ps20_bump)
  */
 #define V9X_VI_PS20_T_SHARP        0ul
 #define V9X_VI_PS20_S_SHARP        128ul
@@ -84,13 +95,15 @@
 #define V9X_VI_PS20_CONST          0ul
 #define V9X_VI_PS20_FOG            128ul
 #define V9X_VI_PS20_ALPHA_REF      131ul
-#define V9X_VI_PS20_CONST_DWORDS   132ul
+#define V9X_VI_PS20_BUMP           132ul
+#define V9X_VI_PS20_STAGES14       6ul
+#define V9X_VI_PS20_CONST_DWORDS   156ul
 #define V9X_VI_PS20_TABLE_DWORDS   (V9X_VI_PS20_CONST_TABLE + \
                                     V9X_VI_PS20_CONST_DWORDS)
 
 /* VGPRs every program allocates (SPI_SHADER_PGM_RSRC1 VGPRS), and where
  * oC0 is before the export. */
-#define V9X_VI_PS20_VGPRS          116ul
+#define V9X_VI_PS20_VGPRS          120ul
 #define V9X_VI_PS20_OC0            2ul
 
 struct v9x_vi_ps20_desc {
@@ -101,6 +114,11 @@ struct v9x_vi_ps20_desc {
      * table's ALPHA_REF; vi_ps11.h's rule. */
     v9x_u32 alpha_test;
     v9x_u32 alpha_func;
+    /* Pixel shader 1.4 only (DirectX 9 step 4e): bit N, stage N is a
+     * cube (1.4 declares no samplers); and PixelShader1xMaxValue as
+     * float bits, the range every arithmetic result is held to. */
+    v9x_u32 cube;
+    v9x_u32 max1x;
 };
 
 /* What a built program needs from the draw beside its code. */
@@ -124,10 +142,16 @@ void v9x_vi_ps20_constants(const V9X_SM_PROGRAM *program,
                            const float (*c)[4], v9x_u32 c_count,
                            v9x_u32 table[V9X_VI_PS20_CONST_DWORDS]);
 
+/* The constant table's bump matrices for 1.4's bem: stage N's m00 m01
+ * m10 m11 from bump[N], N 0 to 5, as float bits. */
+void v9x_vi_ps20_bump(const float (*bump)[4],
+                      v9x_u32 table[V9X_VI_PS20_CONST_DWORDS]);
+
 /*
  * The program into words (capacity in dwords). V9X_STATUS_UNSUPPORTED for
- * a shader this does not translate (not ps_2_0, a register, modifier or
- * instruction outside 2.0, oC1-oC3, a volume sampler),
+ * a shader this does not translate (not ps_2_0 or ps_1_4, a register,
+ * modifier or instruction outside its version, oC1-oC3, a volume
+ * sampler),
  * V9X_STATUS_INSUFFICIENT_MEMORY when it does not fit capacity; it is
  * refused, not mistranslated.
  */

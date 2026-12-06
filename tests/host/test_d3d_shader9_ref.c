@@ -582,12 +582,199 @@ static void misc_tests(void)
     CHECK(oc_is(3ul, 0ul, 11.0f, 21.0f, 0.0f, 0.0f));
 }
 
+/*
+ * Pixel shader 1.4 (DirectX 9 step 4e; docs\specifications\
+ * ddi9-on-win9x.md section 6, from the Microsoft Learn pages named
+ * there). 1.x tokens carry no length. Every case runs with
+ * PixelShader1xMaxValue 8, the least a 1.4 device may claim.
+ */
+#define MOD(m)     ((v9x_u32)(m) << 24)
+#define SHIFT(s)   ((v9x_u32)(s) << 24)
+#define SAT14      0x00100000ul
+#define XYWW       0xf4ul          /* .xyw: x y w w */
+
+static V9X_SM_STAGES stages14;
+
+static void reset14(void)
+{
+    reset();
+    memset(&stages14, 0, sizeof(stages14));
+    constants.stages = &stages14;
+    constants.ps1x_max = 8.0f;
+}
+
+static void ps14_tests(void)
+{
+    /* texcrd page: the first three channels copied, the fourth left (a
+     * .rgb mask); _dw.xyw gives x/w and y/w (modifiers page). t0 =
+     * (0.5, 0.25, 0.75, 0.5) in every lane.
+     *   texcrd r0.rgb, t0          -> (0.5 0.25 0.75)
+     *   texcrd r1.rg, t0_dw.xyw    -> (1 0.5)
+     *   mov r0.a, r1.g             -> a 0.5 */
+    static const v9x_u32 texcrd[] = {
+        PS(1, 4),
+        OP(64, 0), DST(R, 0, 0x7), SRC(T, 0, XYZW),
+        OP(64, 0), DST(R, 1, 0x3), SRC(T, 0, XYWW) | MOD(10),
+        OP(1, 0), DST(R, 0, 0x8), SRC(R, 1, YYYY),
+        END
+    };
+    /* texld page: stage N is the destination's number, coordinates the
+     * source's; _dz in phase 2 divides by z, and gives 1 where z is 0
+     * (modifiers page). phase page: temporaries' alpha does not persist
+     * (0 here). t1 = (0.25, 0.5, 0, 1); the sampler answers (u, v,
+     * stage, 1).
+     *   texld r1, t1        -> (0.25 0.5 1 1)
+     *   texcrd r2.rgb, t1   -> (0.25 0.5 0)
+     *   phase               -> r1.a 0
+     *   texld r3, r2_dz     -> stage 3 at (1, 1): (1 1 3 1)
+     *   mul r0, r1, r3      -> (0.25 0.5 3 0) */
+    static const v9x_u32 texld[] = {
+        PS(1, 4),
+        OP(66, 0), DST(R, 1, 0xf), SRC(T, 1, XYZW),
+        OP(64, 0), DST(R, 2, 0x7), SRC(T, 1, XYZW),
+        0x0000fffdul,
+        OP(66, 0), DST(R, 3, 0xf), SRC(R, 2, XYZW) | MOD(9),
+        OP(5, 0), DST(R, 0, 0xf), SRC(R, 1, XYZW), SRC(R, 3, XYZW),
+        END
+    };
+    /* bem page: r = src0.r + M00 src1.r + M10 src1.g, g = src0.g + M01
+     * src1.r + M11 src1.g, M stage 1's (the destination's number):
+     * (0.5, 0.25, -0.5, 1). c0 = (0.1, 0.2), c1 = (0.4, 0.6).
+     *   bem r1.rg, c0, c1   -> (0.1 + 0.2 - 0.3, 0.2 + 0.1 + 0.6)
+     *   phase; mov r0, r1   -> (0 0.9 0 0) */
+    static const v9x_u32 bem[] = {
+        PS(1, 4),
+        OP(81, 0), DST(C, 0, 0xf), 0x3dcccccdul, 0x3e4ccccdul, 0ul, 0ul,
+        OP(81, 0), DST(C, 1, 0xf), 0x3ecccccdul, 0x3f19999aul, 0ul, 0ul,
+        OP(89, 0), DST(R, 1, 0x3), SRC(C, 0, XYZW), SRC(C, 1, XYZW),
+        0x0000fffdul,
+        OP(1, 0), DST(R, 0, 0xf), SRC(R, 1, XYZW),
+        END
+    };
+    /* texdepth page: depth r5.r / r5.g, 1 where r5.g is 0. t2 = (0.6,
+     * 0.8) in lane 0, (0.6, 0) in lane 1.
+     *   texcrd r5.rgb, t2; phase; texdepth r5; mov r0, t... (c0) */
+    static const v9x_u32 texdepth[] = {
+        PS(1, 4),
+        OP(81, 0), DST(C, 0, 0xf), 0x3f800000ul, 0ul, 0ul, 0x3f800000ul,
+        OP(64, 0), DST(R, 5, 0x7), SRC(T, 2, XYZW),
+        0x0000fffdul,
+        OP(87, 0), DST(R, 5, 0xf),
+        OP(1, 0), DST(R, 0, 0xf), SRC(C, 0, XYZW),
+        END
+    };
+    /* Modifiers (source modifiers page, destination modifiers page;
+     * ddi8-on-win9x.md's 1.x rule: shifted, then saturated or held to
+     * +-max): c0 = (2, -3, 0.5, 0.25) read as (1, -1, 0.5, 0.25), the
+     * registers page's -1 to 1. t0 = (0.5, 0.25, 0.75, .5).
+     *   texcrd r1.rgb, t0               -> (0.5 0.25 0.75 0)
+     *   add_x8 r2, r1_x2, r1_bx2        -> (1 0 2 -1) x 8 = (8 0 8 -8)
+     *   mul_d8 r3, r2, 1-r1             -> (4 0 2 -8) / 8
+     *                                    = (0.5 0 0.25 -1)
+     *   add r0, r3, c0                  -> (1.5 -1 0.75 -0.75) */
+    static const v9x_u32 modifiers[] = {
+        PS(1, 4),
+        OP(81, 0), DST(C, 0, 0xf), 0x40000000ul, 0xc0400000ul, 0x3f000000ul,
+            0x3e800000ul,
+        OP(64, 0), DST(R, 1, 0x7), SRC(T, 0, XYZW),
+        OP(2, 0), DST(R, 2, 0xf) | SHIFT(3), SRC(R, 1, XYZW) | MOD(7),
+            SRC(R, 1, XYZW) | MOD(4),
+        OP(5, 0), DST(R, 3, 0xf) | SHIFT(13), SRC(R, 2, XYZW),
+            SRC(R, 1, XYZW) | MOD(6),
+        OP(2, 0), DST(R, 0, 0xf), SRC(R, 3, XYZW), SRC(C, 0, XYZW),
+        END
+    };
+    /* cnd page, 1.4: per component, src1 where src0 > 0.5 (strictly);
+     * texkill page, 1.4: the register's first three components.
+     *   texcrd r1.rgb, t0 ((0.5 0.25 0.75)); texcrd r2.rgb, t1
+     *   cnd r0, r1, c0, c1 -> (c1 c1 c0); r0.a from c1
+     *   texkill r2 (t1 = (0.25, -0.5, 0) in lane 2 only) */
+    static const v9x_u32 cnd[] = {
+        PS(1, 4),
+        OP(81, 0), DST(C, 0, 0xf), 0x3f800000ul, 0x3f800000ul,
+            0x3f800000ul, 0x3f800000ul,
+        OP(81, 0), DST(C, 1, 0xf), 0ul, 0ul, 0ul, 0ul,
+        OP(64, 0), DST(R, 1, 0x7), SRC(T, 0, XYZW),
+        OP(64, 0), DST(R, 2, 0x7), SRC(T, 1, XYZW),
+        OP(80, 0), DST(R, 0, 0xf), SRC(R, 1, XYZW), SRC(C, 0, XYZW),
+            SRC(C, 1, XYZW),
+        OP(65, 0), DST(R, 2, 0xf),
+        END
+    };
+    v9x_u32 lane;
+
+    reset14();
+    for (lane = 0ul; lane < 4ul; ++lane) {
+        quad.t[lane][0][0] = 0.5f;
+        quad.t[lane][0][1] = 0.25f;
+        quad.t[lane][0][2] = 0.75f;
+        quad.t[lane][0][3] = 0.5f;
+    }
+    CHECK(RUN(texcrd) == V9X_SM_OK);
+    CHECK(oc_is(0ul, 0ul, 0.5f, 0.25f, 0.75f, 0.5f));
+
+    reset14();
+    for (lane = 0ul; lane < 4ul; ++lane) {
+        quad.t[lane][1][0] = 0.25f;
+        quad.t[lane][1][1] = 0.5f;
+        quad.t[lane][1][2] = 0.0f;
+        quad.t[lane][1][3] = 1.0f;
+    }
+    CHECK(RUN(texld) == V9X_SM_OK);
+    CHECK(oc_is(0ul, 0ul, 0.25f, 0.5f, 3.0f, 0.0f));
+    CHECK(request_count == 8ul);
+    CHECK(requests[0].sampler == 1ul && requests[0].type == 2ul &&
+          close_to(requests[0].coord[0], 0.25f) &&
+          close_to(requests[0].coord[1], 0.5f));
+    CHECK(requests[4].sampler == 3ul &&
+          close_to(requests[4].coord[0], 1.0f) &&
+          close_to(requests[4].coord[1], 1.0f));
+
+    reset14();
+    stages14.bump[1][0] = 0.5f;
+    stages14.bump[1][1] = 0.25f;
+    stages14.bump[1][2] = -0.5f;
+    stages14.bump[1][3] = 1.0f;
+    CHECK(RUN(bem) == V9X_SM_OK);
+    CHECK(oc_is(0ul, 0ul, 0.0f, 0.9f, 0.0f, 0.0f));
+
+    reset14();
+    quad.t[0][2][0] = 0.6f;
+    quad.t[0][2][1] = 0.8f;
+    quad.t[1][2][0] = 0.6f;
+    quad.t[1][2][1] = 0.0f;
+    CHECK(RUN(texdepth) == V9X_SM_OK);
+    CHECK(close_to(result.depth[0], 0.75f) && close_to(result.depth[1], 1.0f));
+    CHECK((result.depth_written & 3ul) == 3ul);
+
+    reset14();
+    for (lane = 0ul; lane < 4ul; ++lane) {
+        quad.t[lane][0][0] = 0.5f;
+        quad.t[lane][0][1] = 0.25f;
+        quad.t[lane][0][2] = 0.75f;
+        quad.t[lane][0][3] = 0.5f;
+    }
+    CHECK(RUN(modifiers) == V9X_SM_OK);
+    CHECK(oc_is(0ul, 0ul, 1.5f, -1.0f, 0.75f, -0.75f));
+
+    reset14();
+    for (lane = 0ul; lane < 4ul; ++lane) {
+        quad.t[lane][0][0] = 0.5f;
+        quad.t[lane][0][1] = 0.25f;
+        quad.t[lane][0][2] = 0.75f;
+    }
+    quad.t[2][1][0] = 0.25f;
+    quad.t[2][1][1] = -0.5f;
+    CHECK(RUN(cnd) == V9X_SM_OK);
+    CHECK(oc_is(0ul, 0ul, 0.0f, 0.0f, 1.0f, 0.0f));
+    CHECK(result.killed == 0x4ul);
+}
+
 static void refusal_tests(void)
 {
-    /* 1.4 is not run yet (1.0 and 1.1 are, tests\host\test_vi_ps11.c's
-     * corpus through v9x_sm_compare_ps11). */
+    /* 1.2 and 1.3 are not run yet (1.0, 1.1 and 1.4 are). */
     static const v9x_u32 ps11[] = {
-        PS(1, 4), OP(1, 0), DST(R, 0, 0xf), SRC(V, 0, XYZW), END
+        PS(1, 2), OP(1, 0), DST(R, 0, 0xf), SRC(V, 0, XYZW), END
     };
     static const v9x_u32 vs20[] = {
         VS(2, 0), OP(1, 2), DST(R, 0, 0xf), SRC(C, 0, XYZW), END
@@ -621,6 +808,7 @@ unsigned int v9x_run_d3d_shader9_ref_tests(void)
     loop_tests();
     predicate_tests();
     misc_tests();
+    ps14_tests();
     refusal_tests();
     return failures;
 }

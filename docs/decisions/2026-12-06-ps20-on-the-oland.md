@@ -125,6 +125,33 @@ than its 26 from the rows before, none dropped
 the third row would have read A's shader through B's c31 (FFFF80FF).
 That is reasoned from the row order; a shared-state HAL was not run.
 
+## Pixel shader 1.4 through the same path
+
+Step 4e. A DDI 9 `ps_1_4` create now goes to the 2.0 table, and
+vi_ps20.c lowers it by the 1.x rules (ddi9-on-win9x.md section 6).
+Caps answer PixelShader1xMaxValue 8 with PS 2.0. HAL built from
+e01fb3c1 plus the uncommitted 1.4 change, installed by WININIT rename,
+hash matched; R7 250 (Oland) in the 4570.
+
+V9XD9's new `Ps14` row: `texld r1, t0; mul_x2 r0, r1, c1`, c1 = (1,
+0.25, 1, 0.5), texture on stage 1 only (stage 0 empty):
+
+| Row | Expected | Read |
+|---|---|---|
+| stage 1 yellow | FFFF8000 | FFFF8000 |
+| stage 1 cyan, swapped | FF0080FF | FF0080FF |
+
+The result reads orange only if stage 1 was sampled (stage 0 would read
+black), the _x2 shift applied (green 0.25 to 0.5), and the
+application's c1 was used. Draw, Scissor, Ps20, Depth and Contexts
+pass in the same run. Its four `ps9-summary` lines show none dropped
+(`docs/probe/ps14-oland-2026-12-06/`).
+
+The card run doesn't cover bem, phase, texcrd, texdepth, _dz/_dw, cube
+stages, co-issued pairs, or a result past the target's range. Those are
+held to the interpreter in tests\host\test_vi_ps20.c only. No game or
+benchmark using 1.4 has been run.
+
 ## Not covered
 
 - oDepth under multisampling or with a D24 surface: only D16 was run.

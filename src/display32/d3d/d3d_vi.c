@@ -29,6 +29,7 @@
 #include "velocity9x/si_shader.h"
 #include "velocity9x/vi_ps11.h"
 #include "velocity9x/vi_ps20.h"
+#include "d3d_caps9.h"
 
 /* Triangles a batch takes from one call: the arena holds 2 MiB, this is
  * 48 KiB of vertices. */
@@ -1415,6 +1416,11 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
  * bound, or the reverse). A declared sampler with no texture reads (0, 0,
  * 0, 1). A program that writes oDepth draws with the Z export enabled
  * (vi_3d.h's ps_z_export: Z_EXPORT_ENABLE, SPI_SHADER_32_R, late Z).
+ *
+ * ps_1_4 (step 4e) goes the same way: it declares no samplers, so stage
+ * N is sampler N for each texld into rN, a cube when its texture is; the
+ * table adds the stages' bump matrices, and results are held to
+ * PixelShader1xMaxValue, as the caps answer it.
  */
 #define V9X_D3D_VI_PS9_CODE_MAX  2048ul
 #define V9X_D3D_VI_PS9_ENTRIES   8ul
@@ -1428,6 +1434,7 @@ typedef struct v9x_d3d_vi_ps9_entry {
     DWORD fog;
     DWORD alpha_test;
     DWORD alpha_func;
+    DWORD cube;             /* ps_1_4: the stages that are cubes */
     DWORD words;
     DWORD sgprs;
     DWORD vgprs;
@@ -1444,8 +1451,12 @@ static v9x_u32 v9x_d3d_vi_ps9_table[V9X_VI_PS20_TABLE_DWORDS];
  * its program translated for SI. Null when it does not translate. */
 static V9X_D3D_VI_PS9_ENTRY *v9x_d3d_vi_ps9_entry(
     const V9X_R3D_SHADER9 *shader, DWORD unbound, DWORD fog,
-    DWORD alpha_test, DWORD alpha_func)
+    DWORD alpha_test, DWORD alpha_func, DWORD cube)
 {
+    union {
+        float f;
+        v9x_u32 bits;
+    } max1x;
     struct v9x_vi_ps20_desc desc;
     struct v9x_vi_ps20_info info;
     V9X_D3D_VI_PS9_ENTRY *entry;
@@ -1456,7 +1467,7 @@ static V9X_D3D_VI_PS9_ENTRY *v9x_d3d_vi_ps9_entry(
         if (entry->program == shader->program &&
             entry->serial == shader->serial && entry->unbound == unbound &&
             entry->fog == fog && entry->alpha_test == alpha_test &&
-            entry->alpha_func == alpha_func) {
+            entry->alpha_func == alpha_func && entry->cube == cube) {
             return entry;
         }
     }
@@ -1468,6 +1479,9 @@ static V9X_D3D_VI_PS9_ENTRY *v9x_d3d_vi_ps9_entry(
     desc.unbound = unbound;
     desc.alpha_test = alpha_test;
     desc.alpha_func = alpha_func;
+    desc.cube = cube;
+    max1x.f = V9X_D3D_CAPS9_PS1X_MAX;
+    desc.max1x = max1x.bits;
     if (v9x_vi_ps20_build(entry->code, V9X_D3D_VI_PS9_CODE_MAX,
                           shader->program, &desc, &info) != V9X_STATUS_OK ||
         v9x_si_shader_from_vi(entry->code, info.words, 0) != V9X_STATUS_OK) {
@@ -1479,6 +1493,7 @@ static V9X_D3D_VI_PS9_ENTRY *v9x_d3d_vi_ps9_entry(
     entry->fog = fog;
     entry->alpha_test = alpha_test;
     entry->alpha_func = alpha_func;
+    entry->cube = cube;
     entry->words = info.words;
     entry->sgprs = info.sgprs;
     entry->vgprs = info.vgprs;
@@ -1487,7 +1502,9 @@ static V9X_D3D_VI_PS9_ENTRY *v9x_d3d_vi_ps9_entry(
     return entry;
 }
 
-/* The samplers the program declares, and which of them as cubes. */
+/* The samplers the program declares, and which of them as cubes; for
+ * ps_1_4, the stages its texld instructions sample (their destinations'
+ * numbers), their type left to the textures. */
 static void v9x_d3d_vi_ps9_declared(const V9X_SM_PROGRAM *program,
                                     DWORD *declared, DWORD *cubes)
 {
@@ -1498,6 +1515,13 @@ static void v9x_d3d_vi_ps9_declared(const V9X_SM_PROGRAM *program,
     for (i = 0ul; i < program->count; ++i) {
         const V9X_SM_INST *inst = &program->inst[i];
 
+        if (program->major == 1ul) {
+            if (inst->op == V9X_SM_OP_TEX &&
+                inst->dst.index < V9X_R3D_SHADER9_SAMPLERS) {
+                *declared |= 1ul << inst->dst.index;
+            }
+            continue;
+        }
         if (inst->op != V9X_SM_OP_DCL ||
             inst->dst.file != V9X_SM_FILE_SAMPLER ||
             inst->dst.index >= V9X_R3D_SHADER9_SAMPLERS) {
@@ -1538,6 +1562,7 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     DWORD table_low;
     DWORD gpu_low;
     int synced;
+    int ps14;
 
     if (draw == 0 || shader == 0 || shader->program == 0 ||
         shader->constants == 0 || vertices == 0 || triangle_count == 0ul ||
@@ -1545,6 +1570,7 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
         !v9x_vi_cp_addresses(&high, &heap_low)) {
         return 0;
     }
+    ps14 = shader->program->major == 1ul;
     v9x_d3d_vi_flip_guard(draw);
     started = V9X_TIME_BEGIN();
 
@@ -1590,6 +1616,9 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
         resolved.levels = 1ul;
         resolved.cube = 0ul;
         v9x_d3d_vi_resolve_texture(&shader->texture[sampler], &resolved);
+        if (ps14 && resolved.cube != 0ul) {
+            cubes |= 1ul << sampler;    /* 1.4: the texture decides */
+        }
         if ((resolved.cube != 0ul) != ((cubes & (1ul << sampler)) != 0ul)) {
             v9x_d3d_vi_count_refusal(draw, V9X_D3D_VI_REFUSE_STATE);
             V9X_TIME_END(V9X_TIME_DECODE, started);
@@ -1620,6 +1649,10 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     v9x_vi_ps20_constants(shader->program, shader->constants,
                           V9X_R3D_SHADER9_CONSTANTS,
                           v9x_d3d_vi_ps9_table + V9X_VI_PS20_CONST_TABLE);
+    if (ps14) {
+        v9x_vi_ps20_bump((const float (*)[4])shader->bump,
+                         v9x_d3d_vi_ps9_table + V9X_VI_PS20_CONST_TABLE);
+    }
     /* The map's fog colour is B, G, R in memory order; the table's R, G,
      * B. Its alpha reference is a float on [0, 1]. */
     index = V9X_VI_PS20_CONST_TABLE + V9X_VI_PS20_FOG;
@@ -1633,7 +1666,8 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
                                  built.fog != 0ul ? 1ul : 0ul,
                                  built.alpha_test != 0ul ? 1ul : 0ul,
                                  built.alpha_test != 0ul ? built.alpha_func
-                                                         : 0ul);
+                                                         : 0ul,
+                                 ps14 ? cubes : 0ul);
     if (entry == 0) {
         v9x_d3d_vi_count_refusal(draw, V9X_D3D_VI_REFUSE_STATE);
         V9X_TIME_END(V9X_TIME_DECODE, started);
