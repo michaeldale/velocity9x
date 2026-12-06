@@ -556,9 +556,56 @@ interpreter's choices where a page is silent are named.
   an engine's 2.0 lowering runs it by these rules (vi_ps20.h on the
   Oland). With PS 2.0 claimed, PixelShader1xMaxValue is 8. 1.1 programs
   on the same engine still run through vi_ps11, which holds results to
-  [-1, 1]: below the caps' 8, a mismatch left until 1.1-1.3 move to the
-  new core. A co-issued pair must write different channels; one that
-  does not is refused, not run.
+  [-1, 1]: below the caps' 8, a mismatch left until 1.1 moves to the new
+  core. A co-issued pair must write different channels; one that does
+  not is refused, not run.
+
+### Pixel shader 1.2 and 1.3
+
+Checked on 2026-12-06 in Microsoft Learn's `texreg2ar---ps`,
+`texreg2gb---ps`, `texreg2rgb---ps`, `texm3x2pad---ps`,
+`texm3x2tex---ps`, `texm3x2depth---ps`, `texm3x3---ps`, `texdp3---ps`,
+`texdp3tex---ps`, `cnd---ps`, the ps_1_x instructions and registers
+pages and the differences page. 1.1's rules (ddi8-on-win9x.md section 6)
+hold except where stated.
+
+- **Registers (1.1 to 1.3):** r0-r1, c0-c7, t0-t3, v0-v1. In 1.1-1.3, t#
+  is the texture register its stage's instruction writes; arithmetic
+  reads and writes it "just like temporary registers". c# ranges over -1
+  to 1 at every 1.x version, so constants are held there whatever
+  PixelShader1xMaxValue is (the interpreter used to hold 1.1-1.3 to
+  +-max; at 1.0 the two agree).
+- **New in 1.2:** `cmp`, `dp4` (two slots each), `texreg2rgb`, `texdp3`,
+  `texdp3tex`, `texm3x3`. **New in 1.3:** `texm3x2depth`. The
+  instructions table marks `texreg2gb` as 1.1, while its own page lists
+  1.2 and 1.3 only; the parser accepts it from 1.0, as before.
+- **cnd at 1.1-1.3:** src0 must be r0.a, compared > 0.5 (strictly), so
+  per-component on the replicated alpha gives the same result.
+- In each form below `tex t(n)` comes first and m > n; "set m" is
+  stage m's coordinates (x y z).
+- **texreg2ar / texreg2gb / texreg2rgb t(m), t(n):** sample stage m at
+  t(n)'s (a, r), (g, b), or (r, g, b). A 2D stage takes two, a cube
+  three. The first two "cannot" take `_bx2` and need unsigned data.
+- **texm3x2pad t(m), t(n), then texm3x2tex t(m+1), t(n):** u = set m .
+  t(n).rgb, v = set m+1 . t(n).rgb, then stage m+1 is sampled at (u, v).
+  The page gives only rgb as written; the interpreter writes all four
+  sampled channels.
+- **texm3x2depth t(m+1), t(n) (1.3):** z = set m . t(n).rgb (the pad),
+  w = set m+1 . t(n).rgb; the depth is z / w, or 1.0 where w is 0. The
+  page leaves clamping to [0, 1] to the shader; t(m+1) is unusable
+  after.
+- **texm3x3 t(m+2), t(n) (1.2):** texm3x3tex without the lookup; the
+  register gets (u', v', w', 1).
+- **texdp3 t(m), t(n) (1.2):** set m . t(n).rgb replicated to all four.
+  **texdp3tex:** stage m sampled at (that, 0, 0), a 1D lookup.
+- None of these pages mentions D3DTTFF_PROJECTED; as at 1.1 only tex
+  and texbem project here.
+- **Here (step 4e):** DDI 9 `ps_1_2` and `ps_1_3` creates go to the 2.0
+  table and run through the same 1.x lowering. `ps_1_1` stays on the 1.1
+  table (3DMark 2001 SE's 1.1 shaders run there on the Oland); the 2.0
+  lowering takes 1.1 too, for the host tests. Volume stages are refused:
+  a texm3x3 lookup needs a cube stage, and texbem, texreg2ar/gb,
+  texm3x2tex and texdp3tex need a 2D one.
 
 ## 7. Open questions, and the step that settles each
 

@@ -558,6 +558,27 @@ Each step names its gate. A step that touches code ends with
          `docs/decisions/2026-12-06-ps20-on-the-oland.md`.
        - Still owed for 4e: PS 1.2 and 1.3 through the new core, and a
          1.4 game or benchmark on the card.
+     - Progress (2026-12-06): PS 1.2 and 1.3 go through the new core.
+       - The interpreter now has the rest of 1.1-1.3: texreg2ar, gb and
+         rgb, texm3x2pad, tex and depth, texm3x3, and texdp3(tex). It
+         holds every 1.x constant to [-1, 1] (registers page).
+         Semantics are in ddi9-on-win9x.md section 6.
+       - vi_ps20.c lowers 1.1-1.3 with texture registers t0-t3, using
+         1.4's modifier and shift/hold machinery. It adds two pad VGPRs
+         (122 in all), a luminance block in the table, and projected
+         stages in the descriptor. The shader9 record carries luminance
+         and projected.
+       - DDI 9 1.2 and 1.3 creates go to the 2.0 table; 1.1 stays on
+         the 1.1 table and vi_ps11, so the PixelShader1xMaxValue
+         mismatch remains for 1.1 alone.
+       - Host: 40 programs match the interpreter, ten of them 1.1-1.3.
+         Fifteen mutations, one per new path, are each caught.
+       - Card: V9XD9's `Ps13` row (tex, texreg2ar, shift, constant)
+         passes, with the other rows. The rest of 1.1-1.3 has been
+         checked only against the interpreter on the host.
+       - Still owed for 4e: 1.x games or benchmarks on the card, and
+         moving 1.1 to the new core (which would end the range
+         mismatch, but move 3DMark 2001 SE's measured shaders).
    - PS 3.0: flow control, `vPos`, `vFace`, `texldl`, `texldd`, 224
      constants. Extend the full constant path, including integer and
      boolean DP2 updates, and test `c223`, context isolation and depth

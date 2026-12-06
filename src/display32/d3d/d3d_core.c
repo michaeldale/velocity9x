@@ -7888,12 +7888,14 @@ static void v9x_d3d_ddi8_create_shaders(V9X_D3D_CONTEXT *context,
     for (i = 0ul; i < count; ++i) {
         const DWORD *entry = (const DWORD *)(payload + at);
 
-        /* DDI 9, version 2.0 or later, or 1.4: the 2.0 table (steps 4b
-         * and 4e). The version token is ps 0xFFFF0000 | major << 8 |
-         * minor. */
+        /* DDI 9, version 2.0 or later, or 1.2-1.4: the 2.0 table (steps
+         * 4b and 4e). The version token is ps 0xFFFF0000 | major << 8 |
+         * minor. 1.1 stays on the 1.1 table, which the engines' 1.1
+         * kernels (and 3DMark 2001 SE) were measured on. */
         if (context->ddi9 != 0ul && entry[1] >= 4ul &&
             (entry[2] >= V9X_D3D_PS9_VERSION_MIN ||
-             entry[2] == V9X_D3D_PS9_VERSION_14)) {
+             (entry[2] >= V9X_D3D_PS9_VERSION_12 &&
+              entry[2] <= V9X_D3D_PS9_VERSION_14))) {
             status = v9x_d3d_ps9_create(v9x_d3d_ps9_table,
                                         V9X_D3D_PS9_TABLE_SLOTS,
                                         &v9x_d3d_ps_serial, context,
@@ -8638,12 +8640,18 @@ static void v9x_d3d_ps9_begin(const V9X_D3D_ENGINE_OPS *ops,
         v9x_d3d_ps_texture(context, &v9x_d3d_ps9_state(context)->stage[s],
                            &batch->shader.texture[s]);
     }
+    batch->shader.projected = 0ul;
     for (s = 0ul; s < V9X_R3D_SHADER9_BUMP; ++s) {
+        const V9X_D3D_PS_STAGE *stage = &v9x_d3d_ps9_state(context)->stage[s];
         DWORD k;
 
         for (k = 0ul; k < 4ul; ++k) {
-            batch->shader.bump[s][k] =
-                v9x_d3d_ps9_state(context)->stage[s].bump[k];
+            batch->shader.bump[s][k] = stage->bump[k];
+        }
+        batch->shader.luminance[s][0] = stage->lscale;
+        batch->shader.luminance[s][1] = stage->loffset;
+        if ((stage->transform & V9X_D3D_PS_TTFF_PROJECTED) != 0ul) {
+            batch->shader.projected |= 1ul << s;
         }
     }
     *sink = *walk;

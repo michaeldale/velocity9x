@@ -16,6 +16,15 @@
  * with _dz/_dw; bem reads the table's BUMP block; texdepth writes oDepth;
  * phase zeroes the temporaries' alpha, the interpreter's choice.
  *
+ * ps_1_1 to ps_1_3 go through the same 1.x rules, with their own texture
+ * registers t0-t3 (written by the texture instructions, then read and
+ * written like temporaries), apart from the interpolated coordinates
+ * they read: tex, texcoord, texkill, texbem(l), texreg2ar/gb/rgb, the
+ * texm3x2 and texm3x3 forms, texdp3(tex), as ddi9-on-win9x.md section
+ * 6's 1.1-1.3 table states them. A texm3x3 lookup needs a cube stage;
+ * the others a 2D one, except tex and texreg2rgb, either. Volume stages
+ * are refused.
+ *
  * Pure. Each program is run in the host model of the GCN 3 instructions
  * (tests\host\gcn_sim.c) against the reference interpreter
  * (d3d_shader9_ref.c) in tests\host\test_vi_ps20.c. Nothing here has run
@@ -86,7 +95,9 @@
  *   FOG               the fog colour r g b, then the alpha test's
  *                     reference (a float on [0, 1]); both the caller's
  *   BUMP + 4 N        stage N's bump matrix m00 m01 m10 m11, for 1.4's
- *                     bem (v9x_vi_ps20_bump)
+ *                     bem and 1.1-1.3's texbem (v9x_vi_ps20_bump)
+ *   LUMINANCE + 4 N   stage N's luminance scale and offset, then two
+ *                     zeros, for texbeml (v9x_vi_ps20_luminance)
  */
 #define V9X_VI_PS20_T_SHARP        0ul
 #define V9X_VI_PS20_S_SHARP        128ul
@@ -97,13 +108,15 @@
 #define V9X_VI_PS20_ALPHA_REF      131ul
 #define V9X_VI_PS20_BUMP           132ul
 #define V9X_VI_PS20_STAGES14       6ul
-#define V9X_VI_PS20_CONST_DWORDS   156ul
+#define V9X_VI_PS20_LUMINANCE      156ul
+#define V9X_VI_PS20_STAGES11       4ul
+#define V9X_VI_PS20_CONST_DWORDS   172ul
 #define V9X_VI_PS20_TABLE_DWORDS   (V9X_VI_PS20_CONST_TABLE + \
                                     V9X_VI_PS20_CONST_DWORDS)
 
 /* VGPRs every program allocates (SPI_SHADER_PGM_RSRC1 VGPRS), and where
  * oC0 is before the export. */
-#define V9X_VI_PS20_VGPRS          120ul
+#define V9X_VI_PS20_VGPRS          122ul
 #define V9X_VI_PS20_OC0            2ul
 
 struct v9x_vi_ps20_desc {
@@ -119,6 +132,10 @@ struct v9x_vi_ps20_desc {
      * float bits, the range every arithmetic result is held to. */
     v9x_u32 cube;
     v9x_u32 max1x;
+    /* Pixel shader 1.1-1.3: bit N, stage N is projected (its tex and
+     * texbem divide u and v by w; D3DTTFF_PROJECTED). The cube bits and
+     * max1x above apply to them as to 1.4. */
+    v9x_u32 projected;
 };
 
 /* What a built program needs from the draw beside its code. */
@@ -147,9 +164,14 @@ void v9x_vi_ps20_constants(const V9X_SM_PROGRAM *program,
 void v9x_vi_ps20_bump(const float (*bump)[4],
                       v9x_u32 table[V9X_VI_PS20_CONST_DWORDS]);
 
+/* The constant table's luminance terms for texbeml: stage N's scale and
+ * offset from luminance[N], N 0 to 3, as float bits, then two zeros. */
+void v9x_vi_ps20_luminance(const float (*luminance)[2],
+                           v9x_u32 table[V9X_VI_PS20_CONST_DWORDS]);
+
 /*
  * The program into words (capacity in dwords). V9X_STATUS_UNSUPPORTED for
- * a shader this does not translate (not ps_2_0 or ps_1_4, a register,
+ * a shader this does not translate (not ps_2_0 or ps_1_1-1_4, a register,
  * modifier or instruction outside its version, oC1-oC3, a volume
  * sampler),
  * V9X_STATUS_INSUFFICIENT_MEMORY when it does not fit capacity; it is

@@ -770,12 +770,163 @@ static void ps14_tests(void)
     CHECK(result.killed == 0x4ul);
 }
 
+/*
+ * Pixel shader 1.2 and 1.3 (step 4e): the 1.1 rules (ddi8-on-win9x.md
+ * section 6) and the texture instructions the 1.2 and 1.3 pages add,
+ * as ddi9-on-win9x.md section 6 tables them. Stage N is the
+ * destination's number; tN after a lookup is the texture register.
+ * The sampler answers (u, v, stage, 1); t0's lookup at (0.5, 0.25)
+ * gives n = (0.5, 0.25, 0, 1) in every case.
+ */
+static void quad_t(v9x_u32 lane, v9x_u32 set, float x, float y, float z,
+                   float w)
+{
+    quad.t[lane][set][0] = x;
+    quad.t[lane][set][1] = y;
+    quad.t[lane][set][2] = z;
+    quad.t[lane][set][3] = w;
+}
+
+static void ps13_tests(void)
+{
+    /* texreg2ar, texreg2gb, texreg2rgb pages: stage m at (tn.a, tn.r),
+     * (tn.g, tn.b), (tn.r, tn.g[, tn.b]); a 2D stage takes two.
+     *   tex t0               -> (0.5 0.25 0 1)
+     *   texreg2ar t1, t0     -> stage 1 at (1, 0.5):   (1 0.5 1 1)
+     *   texreg2gb t2, t0     -> stage 2 at (0.25, 0):  (0.25 0 2 1)
+     *   texreg2rgb t3, t1    -> stage 3 at (1, 0.5):   (1 0.5 3 1)
+     *   mul r0, t2, t3       -> (0.25 0 6 1) */
+    static const v9x_u32 reg2[] = {
+        PS(1, 3),
+        OP(66, 0), DST(T, 0, 0xf),
+        OP(69, 0), DST(T, 1, 0xf), SRC(T, 0, XYZW),
+        OP(70, 0), DST(T, 2, 0xf), SRC(T, 0, XYZW),
+        OP(82, 0), DST(T, 3, 0xf), SRC(T, 1, XYZW),
+        OP(5, 0), DST(R, 0, 0xf), SRC(T, 2, XYZW), SRC(T, 3, XYZW),
+        END
+    };
+    /* texm3x2pad, texm3x2tex pages: u = set 1 . n, v = set 2 . n, stage
+     * 2 sampled. Set 1 (1, 2, 0) gives 1, set 2 (0, 4, 1) gives 1.
+     *   -> stage 2 at (1, 1): (1 1 2 1) */
+    static const v9x_u32 m3x2[] = {
+        PS(1, 1),
+        OP(66, 0), DST(T, 0, 0xf),
+        OP(71, 0), DST(T, 1, 0xf), SRC(T, 0, XYZW),
+        OP(72, 0), DST(T, 2, 0xf), SRC(T, 0, XYZW),
+        OP(1, 0), DST(R, 0, 0xf), SRC(T, 2, XYZW),
+        END
+    };
+    /* texm3x2depth page (1.3): z = set 1 . n, w = set 2 . n, depth z / w,
+     * 1 where w is 0. Lane 0's set 2 (4, 0, 0) gives w 2, depth 0.5;
+     * lane 1's (0, 0, 0) gives w 0, depth 1. */
+    static const v9x_u32 m3x2depth[] = {
+        PS(1, 3),
+        OP(66, 0), DST(T, 0, 0xf),
+        OP(71, 0), DST(T, 1, 0xf), SRC(T, 0, XYZW),
+        OP(84, 0), DST(T, 2, 0xf), SRC(T, 0, XYZW),
+        OP(1, 0), DST(R, 0, 0xf), SRC(T, 0, XYZW),
+        END
+    };
+    /* texdp3 page (1.2): set 1 . n replicated to all four; texdp3tex
+     * page: stage 2 at (set 2 . n, 0, 0). Set 1 (1, 2, 0) gives 1, set 2
+     * (0, 2, 0) gives 0.5.
+     *   mul r0, t1, t2   -> (1 1 1 1) (0.5 0 2 1) = (0.5 0 2 1) */
+    static const v9x_u32 dp3[] = {
+        PS(1, 2),
+        OP(66, 0), DST(T, 0, 0xf),
+        OP(85, 0), DST(T, 1, 0xf), SRC(T, 0, XYZW),
+        OP(83, 0), DST(T, 2, 0xf), SRC(T, 0, XYZW),
+        OP(5, 0), DST(R, 0, 0xf), SRC(T, 1, XYZW), SRC(T, 2, XYZW),
+        END
+    };
+    /* texm3x3 page (1.2): (u', v', w', 1), no lookup. Sets 1-3 (1, 2,
+     * 0), (0, 2, 0), (-1, 0, 0) give 1, 0.5, -0.5. */
+    static const v9x_u32 m3x3[] = {
+        PS(1, 2),
+        OP(66, 0), DST(T, 0, 0xf),
+        OP(73, 0), DST(T, 1, 0xf), SRC(T, 0, XYZW),
+        OP(73, 0), DST(T, 2, 0xf), SRC(T, 0, XYZW),
+        OP(86, 0), DST(T, 3, 0xf), SRC(T, 0, XYZW),
+        OP(1, 0), DST(R, 0, 0xf), SRC(T, 3, XYZW),
+        END
+    };
+    /* Registers page: c# ranges over -1 to 1 at every 1.x version, so
+     * def c0 (2, -3, 0.5, 0) reads (1, -1, 0.5, 0) even where
+     * PixelShader1xMaxValue is 8.
+     *   mov_x2 r0, c0    -> (2 -2 1 0) */
+    static const v9x_u32 range[] = {
+        PS(1, 3),
+        OP(81, 0), DST(C, 0, 0xf), 0x40000000ul, 0xc0400000ul,
+            0x3f000000ul, 0ul,
+        OP(1, 0), DST(R, 0, 0xf) | SHIFT(1), SRC(C, 0, XYZW),
+        END
+    };
+    v9x_u32 lane;
+
+    reset14();
+    for (lane = 0ul; lane < 4ul; ++lane) {
+        quad_t(lane, 0ul, 0.5f, 0.25f, 0.75f, 1.0f);
+    }
+    CHECK(RUN(reg2) == V9X_SM_OK);
+    CHECK(oc_is(0ul, 0ul, 0.25f, 0.0f, 6.0f, 1.0f));
+    CHECK(request_count == 16ul);
+    CHECK(requests[4].sampler == 1ul && requests[4].type == 2ul &&
+          close_to(requests[4].coord[0], 1.0f) &&
+          close_to(requests[4].coord[1], 0.5f));
+    CHECK(requests[12].sampler == 3ul &&
+          close_to(requests[12].coord[0], 1.0f) &&
+          close_to(requests[12].coord[1], 0.5f));
+
+    reset14();
+    for (lane = 0ul; lane < 4ul; ++lane) {
+        quad_t(lane, 0ul, 0.5f, 0.25f, 0.0f, 1.0f);
+        quad_t(lane, 1ul, 1.0f, 2.0f, 0.0f, 0.0f);
+        quad_t(lane, 2ul, 0.0f, 4.0f, 1.0f, 0.0f);
+    }
+    CHECK(RUN(m3x2) == V9X_SM_OK);
+    CHECK(oc_is(0ul, 0ul, 1.0f, 1.0f, 2.0f, 1.0f));
+    CHECK(requests[4].sampler == 2ul && requests[4].type == 2ul);
+
+    reset14();
+    for (lane = 0ul; lane < 4ul; ++lane) {
+        quad_t(lane, 0ul, 0.5f, 0.25f, 0.0f, 1.0f);
+        quad_t(lane, 1ul, 1.0f, 2.0f, 0.0f, 0.0f);
+    }
+    quad_t(0ul, 2ul, 4.0f, 0.0f, 0.0f, 0.0f);
+    CHECK(RUN(m3x2depth) == V9X_SM_OK);
+    CHECK(close_to(result.depth[0], 0.5f) && close_to(result.depth[1], 1.0f));
+    CHECK(result.depth_written == 0xful);
+    CHECK(oc_is(0ul, 0ul, 0.5f, 0.25f, 0.0f, 1.0f));
+
+    reset14();
+    for (lane = 0ul; lane < 4ul; ++lane) {
+        quad_t(lane, 0ul, 0.5f, 0.25f, 0.0f, 1.0f);
+        quad_t(lane, 1ul, 1.0f, 2.0f, 0.0f, 0.0f);
+        quad_t(lane, 2ul, 0.0f, 2.0f, 0.0f, 0.0f);
+    }
+    CHECK(RUN(dp3) == V9X_SM_OK);
+    CHECK(oc_is(0ul, 0ul, 0.5f, 0.0f, 2.0f, 1.0f));
+    CHECK(request_count == 8ul && requests[4].sampler == 2ul &&
+          close_to(requests[4].coord[1], 0.0f));
+
+    reset14();
+    for (lane = 0ul; lane < 4ul; ++lane) {
+        quad_t(lane, 0ul, 0.5f, 0.25f, 0.0f, 1.0f);
+        quad_t(lane, 1ul, 1.0f, 2.0f, 0.0f, 0.0f);
+        quad_t(lane, 2ul, 0.0f, 2.0f, 0.0f, 0.0f);
+        quad_t(lane, 3ul, -1.0f, 0.0f, 0.0f, 0.0f);
+    }
+    CHECK(RUN(m3x3) == V9X_SM_OK);
+    CHECK(oc_is(0ul, 0ul, 1.0f, 0.5f, -0.5f, 1.0f));
+    CHECK(request_count == 4ul);
+
+    reset14();
+    CHECK(RUN(range) == V9X_SM_OK);
+    CHECK(oc_is(0ul, 0ul, 2.0f, -2.0f, 1.0f, 0.0f));
+}
+
 static void refusal_tests(void)
 {
-    /* 1.2 and 1.3 are not run yet (1.0, 1.1 and 1.4 are). */
-    static const v9x_u32 ps11[] = {
-        PS(1, 2), OP(1, 0), DST(R, 0, 0xf), SRC(V, 0, XYZW), END
-    };
     static const v9x_u32 vs20[] = {
         VS(2, 0), OP(1, 2), DST(R, 0, 0xf), SRC(C, 0, XYZW), END
     };
@@ -787,7 +938,6 @@ static void refusal_tests(void)
         END
     };
     reset();
-    CHECK(RUN(ps11) == V9X_SM_UNSUPPORTED);
     CHECK(RUN(vs20) == V9X_SM_UNSUPPORTED);
     CHECK(RUN(texld) == V9X_SM_OK);
     CHECK(v9x_sm_run(&program, &constants, &quad, 0, 0, &result) ==
@@ -809,6 +959,7 @@ unsigned int v9x_run_d3d_shader9_ref_tests(void)
     predicate_tests();
     misc_tests();
     ps14_tests();
+    ps13_tests();
     refusal_tests();
     return failures;
 }

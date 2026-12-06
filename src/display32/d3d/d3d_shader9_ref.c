@@ -166,16 +166,13 @@ static void v9x_sm_ref_fetch(const V9X_SM_REF *s, v9x_u32 lane,
         if ((v9x_u32)index < V9X_SM_REF_CONSTS) {
             for (k = 0ul; k < 4ul; ++k) {
                 out[k] = s->c[index][k];
-                /* 1.x constants are held to the shader's range where
-                 * they are read (ddi8-on-win9x.md section 6); at 1.4
-                 * to -1..1, the registers page's c# range, whatever
-                 * PixelShader1xMaxValue is. */
-                if (s->ps14) {
+                /* 1.x constants are held where they are read to -1..1,
+                 * the registers page's c# range at every 1.x version,
+                 * whatever PixelShader1xMaxValue is (at 1.0, the 1.1
+                 * rule of ddi8-on-win9x.md section 6 is the same). */
+                if (s->ps1x) {
                     out[k] = out[k] < -1.0f ? -1.0f :
                              (out[k] > 1.0f ? 1.0f : out[k]);
-                } else if (s->ps1x) {
-                    out[k] = out[k] < -s->max1x ? -s->max1x :
-                             (out[k] > s->max1x ? s->max1x : out[k]);
                 }
             }
         }
@@ -950,7 +947,10 @@ static v9x_u32 v9x_sm_ref_lookup1x(V9X_SM_REF *s, v9x_u32 stage,
  * r and g, texbeml then scales rgb by b times the luminance scale plus
  * its offset, unclamped; texm3x3 dots the set with the source's rgb, the
  * third reflecting the eye vector (a constant, or the three sets' w) for
- * spec and vspec.
+ * spec and vspec. The 1.1-1.3 rest (ddi9-on-win9x.md section 6's 1.1-1.3
+ * table): texreg2ar/gb/rgb sample at the source's channels; texm3x2
+ * dots two sets, then samples (tex) or makes depth (depth); texdp3(tex)
+ * and texm3x3 dot without a matrix lookup or without any lookup.
  */
 static v9x_u32 v9x_sm_ref_texture1x(V9X_SM_REF *s, const V9X_SM_INST *inst)
 {
@@ -1014,11 +1014,76 @@ static v9x_u32 v9x_sm_ref_texture1x(V9X_SM_REF *s, const V9X_SM_INST *inst)
             break;
         }
 
+        case V9X_SM_OP_TEXM3X2PAD:
         case V9X_SM_OP_TEXM3X3PAD:
             v9x_sm_ref_source(s, lane, &inst->src[0], n);
             s->pad[lane][s->pads & 1ul] = tc[0] * n[0] + tc[1] * n[1] +
                                           tc[2] * n[2];
             break;
+
+        /* texreg2ar, texreg2gb, texreg2rgb pages: the source's (a, r),
+         * (g, b) or (r, g, b) as coordinates. */
+        case V9X_SM_OP_TEXREG2AR:
+        case V9X_SM_OP_TEXREG2GB:
+        case V9X_SM_OP_TEXREG2RGB:
+            v9x_sm_ref_source(s, lane, &inst->src[0], n);
+            coord[lane][0] = inst->op == V9X_SM_OP_TEXREG2AR ? n[3] :
+                             (inst->op == V9X_SM_OP_TEXREG2GB ? n[1] : n[0]);
+            coord[lane][1] = inst->op == V9X_SM_OP_TEXREG2AR ? n[0] :
+                             (inst->op == V9X_SM_OP_TEXREG2GB ? n[2] : n[1]);
+            coord[lane][2] = n[2];
+            break;
+
+        /* texdp3tex page: (set . n, 0, 0); texdp3 page: set . n into all
+         * four channels of the register, no lookup. */
+        case V9X_SM_OP_TEXDP3TEX:
+        case V9X_SM_OP_TEXDP3:
+        {
+            float d;
+
+            v9x_sm_ref_source(s, lane, &inst->src[0], n);
+            d = tc[0] * n[0] + tc[1] * n[1] + tc[2] * n[2];
+            coord[lane][0] = d;
+            coord[lane][1] = 0.0f;
+            coord[lane][2] = 0.0f;
+            if (inst->op == V9X_SM_OP_TEXDP3 &&
+                (s->mask & (1ul << lane)) != 0ul) {
+                for (k = 0ul; k < 4ul; ++k) {
+                    s->tr[lane][stage][k] = d;
+                }
+            }
+            break;
+        }
+
+        /* texm3x2tex page: (pad, set . n); texm3x2depth page (1.3): the
+         * depth z / w of the same two, 1 where w is 0; texm3x3 page
+         * (1.2): (pad, pad, set . n, 1) into the register, no lookup. */
+        case V9X_SM_OP_TEXM3X2TEX:
+        case V9X_SM_OP_TEXM3X2DEPTH:
+        case V9X_SM_OP_TEXM3X3:
+        {
+            float d;
+
+            v9x_sm_ref_source(s, lane, &inst->src[0], n);
+            d = tc[0] * n[0] + tc[1] * n[1] + tc[2] * n[2];
+            coord[lane][0] = s->pad[lane][0];
+            coord[lane][1] = d;
+            coord[lane][2] = 0.0f;
+            if ((s->mask & (1ul << lane)) == 0ul) {
+                break;
+            }
+            if (inst->op == V9X_SM_OP_TEXM3X2DEPTH) {
+                s->result->depth[lane] = d == 0.0f ? 1.0f
+                                                   : s->pad[lane][0] / d;
+                s->result->depth_written |= 1ul << lane;
+            } else if (inst->op == V9X_SM_OP_TEXM3X3) {
+                s->tr[lane][stage][0] = s->pad[lane][0];
+                s->tr[lane][stage][1] = s->pad[lane][1];
+                s->tr[lane][stage][2] = d;
+                s->tr[lane][stage][3] = 1.0f;
+            }
+            break;
+        }
 
         default:
         {
@@ -1064,8 +1129,22 @@ static v9x_u32 v9x_sm_ref_texture1x(V9X_SM_REF *s, const V9X_SM_INST *inst)
         return v9x_sm_ref_lookup1x(s, stage, 2ul, coord, 0);
     case V9X_SM_OP_TEXBEML:
         return v9x_sm_ref_lookup1x(s, stage, 2ul, coord, scale);
+    case V9X_SM_OP_TEXREG2AR:
+    case V9X_SM_OP_TEXREG2GB:
+    case V9X_SM_OP_TEXDP3TEX:
+        return v9x_sm_ref_lookup1x(s, stage, 2ul, coord, 0);
+    case V9X_SM_OP_TEXREG2RGB:
+        return v9x_sm_ref_lookup1x(s, stage, cube ? 3ul : 2ul, coord, 0);
+    case V9X_SM_OP_TEXM3X2PAD:
     case V9X_SM_OP_TEXM3X3PAD:
         ++s->pads;
+        return V9X_SM_OK;
+    case V9X_SM_OP_TEXM3X2TEX:
+        s->pads = 0ul;
+        return v9x_sm_ref_lookup1x(s, stage, 2ul, coord, 0);
+    case V9X_SM_OP_TEXM3X2DEPTH:
+    case V9X_SM_OP_TEXM3X3:
+        s->pads = 0ul;
         return V9X_SM_OK;
     case V9X_SM_OP_TEXM3X3TEX:
     case V9X_SM_OP_TEXM3X3SPEC:
@@ -1089,6 +1168,15 @@ static int v9x_sm_ref_is_texture1x(v9x_u32 op)
     case V9X_SM_OP_TEXM3X3TEX:
     case V9X_SM_OP_TEXM3X3SPEC:
     case V9X_SM_OP_TEXM3X3VSPEC:
+    case V9X_SM_OP_TEXREG2AR:
+    case V9X_SM_OP_TEXREG2GB:
+    case V9X_SM_OP_TEXREG2RGB:
+    case V9X_SM_OP_TEXM3X2PAD:
+    case V9X_SM_OP_TEXM3X2TEX:
+    case V9X_SM_OP_TEXM3X2DEPTH:
+    case V9X_SM_OP_TEXM3X3:
+    case V9X_SM_OP_TEXDP3:
+    case V9X_SM_OP_TEXDP3TEX:
         return 1;
     default:
         return 0;
@@ -1372,9 +1460,7 @@ v9x_u32 v9x_sm_run(const V9X_SM_PROGRAM *program,
     v9x_u32 status;
     int stop = 0;
 
-    if (program->pixel == 0ul ||
-        (program->major == 1ul && program->minor > 1ul &&
-         program->minor != 4ul)) {
+    if (program->pixel == 0ul) {
         return V9X_SM_UNSUPPORTED;
     }
     v9x_sm_ref_zero(s, sizeof(*s));

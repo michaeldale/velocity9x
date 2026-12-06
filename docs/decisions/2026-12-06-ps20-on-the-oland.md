@@ -152,6 +152,36 @@ stages, co-issued pairs, or a result past the target's range. Those are
 held to the interpreter in tests\host\test_vi_ps20.c only. No game or
 benchmark using 1.4 has been run.
 
+## Pixel shader 1.2 and 1.3 through the same path
+
+Step 4e, second half. DDI 9 `ps_1_2` and `ps_1_3` creates go to the 2.0
+table. vi_ps20.c runs 1.1-1.3 with texture registers t0-t3 in the
+temporaries' spare slots, apart from the interpolated sets. HAL built
+from 7a7bae4b plus the uncommitted 1.3 change, installed by WININIT
+rename with a matching hash; same card.
+
+V9XD9's new `Ps13` row: `tex t0; texreg2ar t1, t0; mul r0, t0, t1;
+mul_x2 r0, r0, c1`, c1 = (1, 0.25, 1, 0.5), stage 1 cyan throughout:
+
+| Row | Expected | Read |
+|---|---|---|
+| stage 0 yellow | FF008000 | FF008000 |
+| stage 0 cyan, swapped | FF0080FF | FF0080FF |
+
+The colour depends on both lookups: t0 alone, or a texreg2ar lookup of
+the wrong stage, gives a different value. Everything else in V9XD9
+passes in the same run. The main device's `ps9-summary` reads 42
+triangles against 38 in the 1.4 run, the four extra being the two Ps13
+quads; none dropped (`docs/probe/ps13-oland-2026-12-06/`). The old 1.1
+table refuses 1.3, so these draws can only have gone through the new
+path.
+
+The card run doesn't cover texbem(l), texm3x2 and texm3x3 (including
+depth and the reflections), texdp3(tex), texcoord, texkill, projected
+stages or co-issue at 1.1-1.3. Those are held to the interpreter in
+tests\host\test_vi_ps20.c only. No game or benchmark using 1.2 or 1.3
+has been run.
+
 ## Not covered
 
 - oDepth under multisampling or with a D24 surface: only D16 was run.

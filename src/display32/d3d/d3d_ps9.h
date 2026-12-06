@@ -81,10 +81,11 @@ typedef struct v9x_d3d_ps9_shader {
 
 #define V9X_D3D_PS9_FULL 16u    /* beside the V9X_SM_* statuses */
 
-/* The lowest version token the table takes: ps_2_0; and ps_1_4, which it
- * takes too (step 4e: an engine's 2.0 lowering runs 1.4 by the 1.x
- * rules). 1.1-1.3 keep d3d_ps.h's table. */
+/* The lowest version token the table takes: ps_2_0; and ps_1_2 to 1_4,
+ * which it takes too (step 4e: an engine's 2.0 lowering runs them by
+ * the 1.x rules). 1.0 and 1.1 keep d3d_ps.h's table. */
 #define V9X_D3D_PS9_VERSION_MIN 0xffff0200ul
+#define V9X_D3D_PS9_VERSION_12  0xffff0102ul
 #define V9X_D3D_PS9_VERSION_14  0xffff0104ul
 
 v9x_u32 v9x_d3d_ps9_create(V9X_D3D_PS9_SHADER *table, v9x_u32 slots,

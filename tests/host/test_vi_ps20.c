@@ -451,6 +451,8 @@ static void fill_memory(void)
     }
     memory[CONST_AT + V9X_VI_PS20_ALPHA_REF] = as_bits(alpha_ref);
     v9x_vi_ps20_bump((const float (*)[4])stages14.bump, memory + CONST_AT);
+    v9x_vi_ps20_luminance((const float (*)[2])stages14.luminance,
+                          memory + CONST_AT);
 }
 
 static int parse(const char *name, const v9x_u32 *tokens, v9x_u32 count)
@@ -567,6 +569,7 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
     desc.alpha_func = alpha_func;
     desc.cube = stages14.cube;
     desc.max1x = as_bits(MAX1X);
+    desc.projected = stages14.projected;
     status = v9x_vi_ps20_build(program_words, PROGRAM_DWORDS, &program,
                                &desc, &info);
     if (status != V9X_STATUS_OK) {
@@ -783,8 +786,9 @@ static void refused(const char *name, const v9x_u32 *tokens, v9x_u32 count,
     desc.unbound = 0ul;
     desc.alpha_test = 0ul;
     desc.alpha_func = 0ul;
-    desc.cube = 0ul;
+    desc.cube = stages14.cube;     /* 0 but where a case sets it */
     desc.max1x = 0ul;
+    desc.projected = 0ul;
     got = v9x_vi_ps20_build(program_words, PROGRAM_DWORDS, &program, &desc,
                             &info);
     if (got != status) {
@@ -1169,6 +1173,153 @@ static const v9x_u32 ps14_depth[] = {
     END
 };
 
+/* Pixel shader 1.1-1.3 (step 4e): t N is the texture register stage N
+ * writes, read and written by arithmetic like a temporary. */
+
+/* texreg2ar, texreg2gb, texreg2rgb from looked-up registers; _bias, _x2
+ * shift, a constant. */
+static const v9x_u32 ps13_reg2[] = {
+    PS(1, 3),
+    OP(81, 0), DST(C, 0, 0xf), F3Q, FHALF, FQ, F1,
+    OP(66, 0), DST(T, 0, 0xf),
+    OP(69, 0), DST(T, 1, 0xf), SRC(T, 0, XYZW),
+    OP(70, 0), DST(T, 2, 0xf), SRC(T, 0, XYZW),
+    OP(82, 0), DST(T, 3, 0xf), SRC(T, 1, XYZW),
+    OP(5, 0), DST(R, 1, 0xf) | DSHIFT(1), SRC(T, 2, XYZW),
+        SRC(T, 3, XYZW),
+    OP(4, 0), DST(R, 0, 0xf), SRC(R, 1, XYZW), SRC(C, 0, XYZW),
+        SRC(T, 0, XYZW) | SMOD(2),
+    END
+};
+
+/* texm3x2pad and texm3x2tex on _bx2 of a lookup; texkill of set 3. */
+static const v9x_u32 ps11_m3x2[] = {
+    PS(1, 1),
+    OP(66, 0), DST(T, 0, 0xf),
+    OP(71, 0), DST(T, 1, 0xf), SRC(T, 0, XYZW) | SMOD(4),
+    OP(72, 0), DST(T, 2, 0xf), SRC(T, 0, XYZW) | SMOD(4),
+    OP(65, 0), DST(T, 3, 0xf),
+    OP(5, 0), DST(R, 0, 0xf), SRC(T, 2, XYZW), SRC(V, 0, XYZW),
+    END
+};
+
+/* texm3x2depth (1.3), texcoord. */
+static const v9x_u32 ps13_depth[] = {
+    PS(1, 3),
+    OP(66, 0), DST(T, 0, 0xf),
+    OP(71, 0), DST(T, 1, 0xf), SRC(T, 0, XYZW),
+    OP(84, 0), DST(T, 2, 0xf), SRC(T, 0, XYZW),
+    OP(64, 0), DST(T, 3, 0xf),
+    OP(2, 0), DST(R, 0, 0xf), SRC(T, 0, XYZW), SRC(T, 3, XYZW),
+    END
+};
+
+/* texdp3, texdp3tex, cmp (1.2) co-issued with a mov into alpha. */
+static const v9x_u32 ps12_dp3[] = {
+    PS(1, 2),
+    OP(66, 0), DST(T, 0, 0xf),
+    OP(85, 0), DST(T, 1, 0xf), SRC(T, 0, XYZW) | SMOD(4),
+    OP(83, 0), DST(T, 2, 0xf), SRC(T, 0, XYZW),
+    OP(64, 0), DST(T, 3, 0xf),
+    OP(88, 0), DST(R, 0, 0x7), SRC(T, 3, XYZW) | SMOD(2),
+        SRC(T, 1, XYZW), SRC(T, 2, XYZW),
+    OP(1, 0) | COISSUE, DST(R, 0, 0x8), SRC(T, 2, XYZW),
+    END
+};
+
+/* texm3x3 (1.2): the three rows written, w 1; dp4 (1.2). */
+static const v9x_u32 ps12_m3x3[] = {
+    PS(1, 2),
+    OP(66, 0), DST(T, 0, 0xf),
+    OP(73, 0), DST(T, 1, 0xf), SRC(T, 0, XYZW) | SMOD(4),
+    OP(73, 0), DST(T, 2, 0xf), SRC(T, 0, XYZW) | SMOD(4),
+    OP(86, 0), DST(T, 3, 0xf), SRC(T, 0, XYZW) | SMOD(4),
+    OP(1, 0), DST(R, 0, 0x7), SRC(T, 3, XYZW),
+    OP(9, 0), DST(R, 0, 0x8), SRC(T, 3, XYZW), SRC(T, 0, XYZW),
+    END
+};
+
+/* texm3x3tex, texm3x3spec (eye c0), texm3x3vspec: stage 3 a cube. */
+#define M3X3_PADS                                                         \
+    OP(66, 0), DST(T, 0, 0xf),                                            \
+    OP(73, 0), DST(T, 1, 0xf), SRC(T, 0, XYZW) | SMOD(4),                 \
+    OP(73, 0), DST(T, 2, 0xf), SRC(T, 0, XYZW) | SMOD(4)
+static const v9x_u32 ps11_m3x3tex[] = {
+    PS(1, 1),
+    M3X3_PADS,
+    OP(74, 0), DST(T, 3, 0xf), SRC(T, 0, XYZW) | SMOD(4),
+    OP(1, 0), DST(R, 0, 0xf), SRC(T, 3, XYZW),
+    END
+};
+static const v9x_u32 ps11_m3x3spec[] = {
+    PS(1, 1),
+    OP(81, 0), DST(C, 0, 0xf), FQ, FMH, F1, F0,
+    M3X3_PADS,
+    OP(76, 0), DST(T, 3, 0xf), SRC(T, 0, XYZW) | SMOD(4), SRC(C, 0, XYZW),
+    OP(1, 0), DST(R, 0, 0xf), SRC(T, 3, XYZW),
+    END
+};
+static const v9x_u32 ps11_m3x3vspec[] = {
+    PS(1, 1),
+    M3X3_PADS,
+    OP(77, 0), DST(T, 3, 0xf), SRC(T, 0, XYZW) | SMOD(4),
+    OP(1, 0), DST(R, 0, 0xf), SRC(T, 3, XYZW),
+    END
+};
+
+/* texbem and texbeml (stage 1 projected), on a looked-up register. */
+static const v9x_u32 ps11_bem[] = {
+    PS(1, 1),
+    OP(66, 0), DST(T, 0, 0xf),
+    OP(68, 0), DST(T, 1, 0xf), SRC(T, 0, XYZW),
+    OP(67, 0), DST(T, 2, 0xf), SRC(T, 0, XYZW),
+    OP(2, 0), DST(R, 0, 0xf), SRC(T, 1, XYZW), SRC(T, 2, XYZW),
+    END
+};
+
+/* texcoord, then arithmetic into texture registers: lrp_sat t0.rgb with a
+ * co-issued mov t0.a, then cnd on r0.a and a 1-c source, _x4 and _d2. */
+static const v9x_u32 ps11_texreg_arith[] = {
+    PS(1, 1),
+    OP(81, 0), DST(C, 0, 0xf), FQ, F3Q, FHALF, FQ,
+    OP(81, 0), DST(C, 1, 0xf), F1, FQ, F0, F3Q,
+    OP(64, 0), DST(T, 0, 0xf),
+    OP(64, 0), DST(T, 1, 0xf),
+    OP(18, 0), DST(T, 0, 0x7) | SAT, SRC(T, 1, XYZW), SRC(T, 0, XYZW),
+        SRC(C, 0, XYZW),
+    OP(1, 0) | COISSUE, DST(T, 0, 0x8), SRC(C, 1, XYZW),
+    OP(1, 0), DST(R, 0, 0x8) | DSHIFT(2), SRC(T, 1, ZZZZ),
+    OP(80, 0), DST(R, 0, 0x7), SRC(R, 0, WWWW), SRC(T, 0, XYZW),
+        SRC(C, 1, XYZW),
+    OP(5, 0), DST(R, 1, 0xf) | DSHIFT(15), SRC(T, 0, XYZW),
+        SRC(C, 1, XYZW) | SMOD(6),
+    OP(2, 0), DST(R, 0, 0xf), SRC(R, 0, XYZW), SRC(R, 1, XYZW),
+    END
+};
+
+/* Refused at 1.1-1.3: a texm3x3 lookup on a 2D stage, texbem on a cube
+ * stage, 1.4's _x2 source modifier, dp4 at 1.1 (r2 the parser
+ * refuses). */
+static const v9x_u32 ps11_bem_cube[] = {
+    PS(1, 1),
+    OP(66, 0), DST(T, 0, 0xf),
+    OP(67, 0), DST(T, 1, 0xf), SRC(T, 0, XYZW),
+    OP(1, 0), DST(R, 0, 0xf), SRC(T, 1, XYZW),
+    END
+};
+static const v9x_u32 ps13_x2_source[] = {
+    PS(1, 3),
+    OP(64, 0), DST(T, 0, 0xf),
+    OP(1, 0), DST(R, 0, 0xf), SRC(T, 0, XYZW) | SMOD(7),
+    END
+};
+static const v9x_u32 ps11_dp4[] = {
+    PS(1, 1),
+    OP(64, 0), DST(T, 0, 0xf),
+    OP(9, 0), DST(R, 0, 0xf), SRC(T, 0, XYZW), SRC(T, 0, XYZW),
+    END
+};
+
 /* Refused: not ps_2_0 (2.x adds flow control, 3.0 more), a second render
  * target, a volume sampler. */
 static const v9x_u32 ps_version_3[] = {
@@ -1183,8 +1334,8 @@ static const v9x_u32 ps_version_2x[] = {
     OP(MOV, 2), DST(OC, 0, 0xf), SRC(C, 0, XYZW),
     END
 };
-static const v9x_u32 ps_version_11[] = {
-    PS(1, 1),
+static const v9x_u32 ps_version_10[] = {
+    PS(1, 0),
     DEF(0, F1, FHALF, FQ, F0),
     OP(MOV, 2), DST(R, 0, 0xf), SRC(C, 0, XYZW),
     END
@@ -1427,6 +1578,36 @@ unsigned int v9x_run_vi_ps20_tests(void)
     CHECK_PS("ps_1_4 cube, texkill, texdepth", ps14_depth, TOLERANCE, 1ul);
     CHECK(last_info.depth != 0ul && last_info.cube == 0x4ul);
     memset(&stages14, 0, sizeof(stages14));
+
+    /* 1.1-1.3. */
+    CHECK_PS("ps_1_3 texreg2ar, gb, rgb", ps13_reg2, TOLERANCE, 0ul);
+    CHECK_PS("ps_1_1 texm3x2tex, texkill", ps11_m3x2, TOLERANCE, 0ul);
+    CHECK(last_info.kills != 0ul);
+    CHECK_PS("ps_1_3 texm3x2depth", ps13_depth, TOLERANCE, 0ul);
+    CHECK(last_info.depth != 0ul);
+    CHECK_PS("ps_1_2 texdp3, texdp3tex, cmp pair", ps12_dp3, TOLERANCE, 0ul);
+    CHECK_PS("ps_1_2 texm3x3, dp4", ps12_m3x3, TOLERANCE, 0ul);
+    CHECK_PS("ps_1_1 texcoord, arithmetic into t", ps11_texreg_arith,
+             TOLERANCE, 0ul);
+    stages14.bump[1][0] = 0.5f;
+    stages14.bump[1][1] = 0.25f;
+    stages14.bump[1][2] = -0.5f;
+    stages14.bump[1][3] = 1.0f;
+    stages14.bump[2][0] = -0.25f;
+    stages14.bump[2][1] = 0.75f;
+    stages14.bump[2][2] = 0.5f;
+    stages14.bump[2][3] = 0.125f;
+    stages14.luminance[1][0] = 0.5f;
+    stages14.luminance[1][1] = 0.25f;
+    stages14.projected = 0x2ul;
+    CHECK_PS("ps_1_1 texbeml projected, texbem", ps11_bem, TOLERANCE, 0ul);
+    memset(&stages14, 0, sizeof(stages14));
+    stages14.cube = 0x8ul;
+    CHECK_PS("ps_1_1 texm3x3tex", ps11_m3x3tex, TOLERANCE, 0ul);
+    CHECK_PS("ps_1_1 texm3x3spec", ps11_m3x3spec, TOLERANCE, 0ul);
+    CHECK_PS("ps_1_1 texm3x3vspec", ps11_m3x3vspec, TOLERANCE, 0ul);
+    CHECK(last_info.cube == 0x8ul);
+    memset(&stages14, 0, sizeof(stages14));
     CHECK_PS("r11 t7 v1 c31 s15", ps_limits, TOLERANCE, 0ul);
     CHECK(last_info.samplers == 0x8000ul && last_info.windowed == 0ul);
 
@@ -1491,7 +1672,15 @@ unsigned int v9x_run_vi_ps20_tests(void)
 
     REFUSED("ps_3_0", ps_version_3, V9X_STATUS_UNSUPPORTED);
     REFUSED("ps_2_x", ps_version_2x, V9X_STATUS_UNSUPPORTED);
-    REFUSED("ps_1_1", ps_version_11, V9X_STATUS_UNSUPPORTED);
+    REFUSED("ps_1_0", ps_version_10, V9X_STATUS_UNSUPPORTED);
+    REFUSED("ps_1_1 texm3x3tex on a 2D stage", ps11_m3x3tex,
+            V9X_STATUS_UNSUPPORTED);
+    REFUSED("ps_1_3 _x2 source", ps13_x2_source, V9X_STATUS_UNSUPPORTED);
+    REFUSED("ps_1_1 dp4", ps11_dp4, V9X_STATUS_UNSUPPORTED);
+    stages14.cube = 0x2ul;
+    REFUSED("ps_1_1 texbem on a cube stage", ps11_bem_cube,
+            V9X_STATUS_UNSUPPORTED);
+    stages14.cube = 0ul;
     REFUSED("oC1", ps_second_target, V9X_STATUS_UNSUPPORTED);
     REFUSED("a volume sampler", ps_volume, V9X_STATUS_UNSUPPORTED);
     test_constants();
