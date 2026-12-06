@@ -440,6 +440,39 @@ Each step names its gate. A step that touches code ends with
    - Gate for PS 2.0: V9XD9 rows (step 7) pass; 3DMark03's Pixel Shader
      2.0 test and Game 4 run if a working 3DMark03 package exists (section
      4).
+   - Slices (2026-12-06):
+     - 4a, host: the core's pure PS 2.0 pieces (`d3d_ps9.c`).
+       - A shader table for ps_2_0 programs, parsed by `v9x_sm_parse`.
+       - 32 constants and 16 sampler stages.
+       - A wide vertex with v0, v1, t0-t7 and the fog factor.
+       - The wide clipper taking a float count, so PS 1.1's 28-float
+         vertex and back ends stay as they are. This departs from the
+         first bullet, which grew the shared vertex: every PS 1.1 engine
+         would change with no card run for most of them.
+     - 4b, core wiring: on a DDI 9 context, ps_2_0 creates go to the
+       new table and SETPIXELSHADERCONST reaches c31. Texture stage
+       states reach sampler 15, apart from the coordinate sets. A new
+       engine hook (`draw_shader9`, appended) gets a draw record; with
+       no hook, draws are counted and dropped.
+     - 4c, Oland: `d3d_vi.c` implements the hook with `vi_ps20.c`
+       (through the GCN 1 rewrite), uploads the descriptor and constant
+       tables, and caches kernels by serial.
+     - 4d, card: the V9XD9 rows of the bullets above (s15 with c31
+       changing between draws, alternating contexts, shader depth).
+     - 4e: PS 1.2-1.4 through the new core, then the caps claim.
+     - Progress (2026-12-06): 4a is done on the host.
+       - `d3d_ps9.c` has the ps_2_0 shader table, the 32 constants and
+         the 45-float wide vertex. Each table entry holds 160 parsed
+         instructions (about 15 KiB); how many entries the HAL keeps is
+         4b's choice.
+       - `v9x_r3d_clip_wide_floats` clips any vertex width up to 48
+         floats. The 28-float entry points call it, and the existing
+         clip tests pass unchanged. A new test holds the 45-float cut
+         to the 28-float one.
+       - Recalled, not checked: that a t register of a pre-transformed
+         vertex reads its stage's TEXCOORDINDEX set, as the PS 1.1
+         path assumes. 4d's card run should settle it.
+       - Nothing in the HAL uses `d3d_ps9.c` yet.
    - PS 3.0: flow control, `vPos`, `vFace`, `texldl`, `texldd`, 224
      constants. Extend the full constant path, including integer and
      boolean DP2 updates, and test `c223`, context isolation and depth

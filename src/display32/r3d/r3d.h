@@ -391,6 +391,16 @@ int v9x_r3d_clip_wide_rect(const float *triangle, float guard_limit,
                            const V9X_R3D_RECT *rect, float *scratch,
                            float *result);
 
+/* The same for vertices of floats floats each, 5 to
+ * V9X_R3D_WIDE_MAX_FLOATS (PS 2.0's 45-float vertex, d3d_ps9.h); scratch
+ * and result sized for that many. -1 for a width out of range. The two
+ * above are this with V9X_R3D_SHADER_FLOATS. */
+#define V9X_R3D_WIDE_MAX_FLOATS 48u
+
+int v9x_r3d_clip_wide_floats(const float *triangle, v9x_u32 floats,
+                             float guard_limit, const V9X_R3D_RECT *rect,
+                             float *scratch, float *result);
+
 typedef struct v9x_r3d_shader {
     const V9X_PS11_PROGRAM *program;
     v9x_u32 serial;

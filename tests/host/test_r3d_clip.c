@@ -854,6 +854,85 @@ static void test_list_clip_rect(void)
     CLCHECK(sink.count == 1u && sink.batches[0].vertices == v);
 }
 
+/*
+ * The same clipper over a wider vertex (DirectX 9 step 4a: PS 2.0's
+ * v0, v1, t0-t7 and fog are 45 floats): the cut that test_wide_clip
+ * checks, every one of the 41 attributes perspective-correct, and the
+ * first 28 floats of each vertex equal to the 28-float clip's.
+ */
+static void test_wide_clip_floats(void)
+{
+    static float tri[3u * V9X_R3D_WIDE_MAX_FLOATS];
+    static float narrow[3u * V9X_R3D_SHADER_FLOATS];
+    static float out[V9X_R3D_CLIP_MAX_VERTICES * V9X_R3D_WIDE_MAX_FLOATS];
+    static float out28[V9X_R3D_CLIP_MAX_VERTICES * V9X_R3D_SHADER_FLOATS];
+    static float scratch[2u * V9X_R3D_CLIP_MAX_VERTICES *
+                         V9X_R3D_WIDE_MAX_FLOATS];
+    static const float x[3] = { 0.0f, 1280.0f, 0.0f };
+    static const float y[3] = { 100.0f, 100.0f, 200.0f };
+    static const float rhw[3] = { 1.0f, 0.25f, 1.0f };
+    static const float base[3] = { 0.0f, 100.0f, 0.0f };
+    const unsigned int floats = 45u;
+    V9X_R3D_RECT rect;
+    int count;
+    int count28;
+    int i;
+    int at = -1;
+    unsigned int v;
+    unsigned int k;
+
+    for (v = 0u; v < 3u; ++v) {
+        float *w = &tri[v * floats];
+
+        w[0] = x[v];
+        w[1] = y[v];
+        w[2] = 0.25f;
+        w[3] = rhw[v];
+        for (k = 4u; k < floats; ++k) {
+            w[k] = base[v] + (float)k;
+        }
+        for (k = 0u; k < V9X_R3D_SHADER_FLOATS; ++k) {
+            narrow[v * V9X_R3D_SHADER_FLOATS + k] = w[k];
+        }
+    }
+    rect.left = 0.0f;
+    rect.top = 0.0f;
+    rect.right = CLIP_WIDTH;
+    rect.bottom = CLIP_HEIGHT;
+
+    /* Too wide a vertex is refused. */
+    CLCHECK(v9x_r3d_clip_wide_floats(tri, V9X_R3D_WIDE_MAX_FLOATS + 1ul,
+                                     CLIP_GUARD, &rect, scratch, out) == -1);
+
+    count = v9x_r3d_clip_wide_floats(tri, floats, CLIP_GUARD, &rect, scratch,
+                                     out);
+    count28 = v9x_r3d_clip_wide_rect(narrow, CLIP_GUARD, &rect, scratch,
+                                     out28);
+    CLCHECK(count == 4 && count28 == 4);
+    for (i = 0; i < count && i < count28; ++i) {
+        for (k = 0u; k < V9X_R3D_SHADER_FLOATS; ++k) {
+            CLCHECK(out[(unsigned int)i * floats + k] ==
+                    out28[(unsigned int)i * V9X_R3D_SHADER_FLOATS + k]);
+        }
+        if (out[(unsigned int)i * floats] == CLIP_WIDTH &&
+            clip_near(out[(unsigned int)i * floats + 1u], 100.0f)) {
+            at = i;
+        }
+    }
+    CLCHECK(at >= 0);
+    if (at >= 0) {
+        const float *w = &out[(unsigned int)at * floats];
+
+        CLCHECK(clip_near(w[3], 0.625f));
+        for (k = 4u; k < floats; ++k) {
+            float a0 = (float)k;
+            float a1 = 100.0f + (float)k;
+
+            CLCHECK(clip_near(w[k], (a0 * 1.0f + a1 * 0.25f) * 0.5f / 0.625f));
+        }
+    }
+}
+
 unsigned int v9x_run_r3d_clip_tests(void)
 {
     test_rect_clip();
@@ -878,6 +957,7 @@ unsigned int v9x_run_r3d_clip_tests(void)
     test_list_merge_capacity_and_refusal();
     test_list_merge_unbroken_is_window();
     test_wide_clip();
+    test_wide_clip_floats();
     if (clip_failures == 0u) {
         puts("PASS: neutral core clipper and list builder");
     }

@@ -368,6 +368,9 @@ function Get-V9xHostSourceNames {
         # The core's pixel shader state: table, constants, stages, vertex.
         'src\display32\d3d\d3d_ps.c',
         'tests\host\test_d3d_ps.c',
+        # PS 2.0's core state (directx9c-shader-model-3.md step 4a).
+        'src\display32\d3d\d3d_ps9.c',
+        'tests\host\test_d3d_ps9.c',
         # DDI 7's CreateSurfaceEx handle table.
         'src\display32\d3d\d3d_handles.c',
         'tests\host\test_d3d_handles.c',

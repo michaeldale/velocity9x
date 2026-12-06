@@ -211,6 +211,8 @@ unsigned int v9x_run_d3d_sm_math_tests(void);
 unsigned int v9x_run_d3d_shader9_ref_tests(void);
 /* tests\host\test_d3d_ps.c: the core's pixel shader state. */
 unsigned int v9x_run_d3d_ps_tests(void);
+/* tests\host\test_d3d_ps9.c: PS 2.0 core state (DirectX 9 step 4a). */
+unsigned int v9x_run_d3d_ps9_tests(void);
 
 /* tests\host\test_d3d_ps11.c: the pixel shader 1.0/1.1 parser. */
 unsigned int v9x_run_d3d_ps11_tests(void);
@@ -1657,6 +1659,7 @@ int main(int argc, char **argv)
     failures += v9x_run_d3d_shader9_ref_tests();
     failures += v9x_run_d3d_ps11_tests();
     failures += v9x_run_d3d_ps_tests();
+    failures += v9x_run_d3d_ps9_tests();
     failures += v9x_run_d3d_handles_tests();
     failures += v9x_run_d3d_tnl_tests();
     failures += v9x_run_d3d_select_tests();
