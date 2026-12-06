@@ -312,6 +312,7 @@ static void test_texture_depth_clear(void)
     tex.pitch_bytes = 64ul;
     tex.wrap = V9X_NV34_3D_WRAP_CLAMP_EDGE;
     tex.filter = V9X_NV34_3D_FILTER_NEAREST;
+    tex.levels = 1ul;
     CHECK(v9x_nv34_3d_build_texture(&stream, 0ul, &tex) == V9X_STATUS_OK);
     at = find_method(&stream, 0x1a00ul, 8ul);
     CHECK(at != 0ul);
@@ -327,6 +328,49 @@ static void test_texture_depth_clear(void)
     tex.width = 6ul;
     CHECK(v9x_nv34_3d_build_texture(&stream, 0ul, &tex) ==
           V9X_STATUS_UNSUPPORTED);
+
+    /* Swizzled, two levels: MIPMAP, no pitch, MAX_LOD 1; R5G6B5 gets
+     * alpha ONE (A9E4h). */
+    memset(&stream, 0, sizeof(stream));
+    tex.width = 8ul;
+    tex.format = V9X_NV34_3D_TEXFMT_A8R8G8B8;
+    tex.levels = 2ul;
+    tex.filter = V9X_NV34_3D_FILTER_NEAREST_MIP_NEAREST;
+    CHECK(v9x_nv34_3d_build_texture(&stream, 0ul, &tex) == V9X_STATUS_OK);
+    at = find_method(&stream, 0x1a00ul, 8ul);
+    CHECK(at != 0ul);
+    if (at != 0ul) {
+        CHECK(stream.words[at + 1ul] == 0x03390629ul);
+        CHECK(stream.words[at + 3ul] == 0x40004000ul);
+        CHECK(stream.words[at + 4ul] == 0x0000aae4ul);
+        CHECK(stream.words[at + 5ul] == 0x01032000ul);
+    }
+    memset(&stream, 0, sizeof(stream));
+    tex.format = V9X_NV34_3D_TEXFMT_R5G6B5;
+    tex.levels = 1ul;
+    CHECK(v9x_nv34_3d_build_texture(&stream, 0ul, &tex) == V9X_STATUS_OK);
+    at = find_method(&stream, 0x1a00ul, 8ul);
+    CHECK(at != 0ul && stream.words[at + 4ul] == 0x0000a9e4ul);
+    tex.format = V9X_NV34_3D_TEXFMT_A8R8G8B8_RECT;
+    tex.levels = 2ul;
+    CHECK(v9x_nv34_3d_build_texture(&stream, 0ul, &tex) ==
+          V9X_STATUS_UNSUPPORTED);
+
+    /* Mesa's swizzle2d_ptr order, and packed level offsets. */
+    CHECK(v9x_nv34_3d_swizzle_index(1ul, 0ul, 8ul, 8ul) == 1ul);
+    CHECK(v9x_nv34_3d_swizzle_index(0ul, 1ul, 8ul, 8ul) == 2ul);
+    CHECK(v9x_nv34_3d_swizzle_index(2ul, 0ul, 8ul, 8ul) == 4ul);
+    CHECK(v9x_nv34_3d_swizzle_index(7ul, 7ul, 8ul, 8ul) == 63ul);
+    CHECK(v9x_nv34_3d_swizzle_index(5ul, 1ul, 8ul, 4ul) == 19ul);
+    CHECK(v9x_nv34_3d_swizzle_index(1ul, 5ul, 4ul, 8ul) == 16ul + 3ul);
+    CHECK(v9x_nv34_3d_level_offset(V9X_NV34_3D_TEXFMT_A8R8G8B8, 8ul, 8ul,
+                                   2ul) == 320ul);
+    CHECK(v9x_nv34_3d_level_offset(V9X_NV34_3D_TEXFMT_R5G6B5, 8ul, 4ul,
+                                   1ul) == 64ul);
+    CHECK(v9x_nv34_3d_level_offset(V9X_NV34_3D_TEXFMT_DXT1, 8ul, 8ul,
+                                   1ul) == 32ul);
+    CHECK(v9x_nv34_3d_level_offset(V9X_NV34_3D_TEXFMT_DXT1, 8ul, 8ul,
+                                   3ul) == 32ul + 8ul + 8ul);
 
     /* nv30_draw.c's words, inputs and outputs 0, 3, 8, END on the last. */
     memset(&stream, 0, sizeof(stream));

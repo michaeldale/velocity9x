@@ -313,10 +313,27 @@ void v9x_nv34_3d_build_clear(struct v9x_nv34_3d_stream *stream,
  * up) is linear with unnormalised coordinates and its pitch in the
  * swizzle word; Mesa still puts the log2 sizes in the format word.
  */
+#define V9X_NV34_3D_TEXFMT_A1R5G5B5      0x02ul
+#define V9X_NV34_3D_TEXFMT_A4R4G4B4      0x04ul
+#define V9X_NV34_3D_TEXFMT_R5G6B5        0x05ul
+#define V9X_NV34_3D_TEXFMT_A8R8G8B8      0x06ul
+#define V9X_NV34_3D_TEXFMT_X8R8G8B8      0x07ul
+#define V9X_NV34_3D_TEXFMT_DXT1          0x0cul
+#define V9X_NV34_3D_TEXFMT_DXT3          0x0eul
+#define V9X_NV34_3D_TEXFMT_DXT5          0x0ful
 #define V9X_NV34_3D_TEXFMT_A8R8G8B8_RECT 0x12ul
 #define V9X_NV34_3D_TEXFMT_R5G6B5_RECT   0x11ul
 #define V9X_NV34_3D_WRAP_CLAMP_EDGE  0x00030303ul
+#define V9X_NV34_3D_WRAP_REPEAT      0x00010101ul
 #define V9X_NV34_3D_FILTER_NEAREST   0x01012000ul
+/* MIN NEAREST_MIPMAP_NEAREST, MAG NEAREST. */
+#define V9X_NV34_3D_FILTER_NEAREST_MIP_NEAREST 0x01032000ul
+/*
+ * A texture. Codes under 10h are swizzled (DXT linear in 4x4 blocks),
+ * power-of-two, normalised coordinates, levels packed one after another
+ * (v9x_nv34_3d_level_offset); 10h and up are RECT (one level, pitch).
+ * levels counts mip levels, 1 for none.
+ */
 struct v9x_nv34_3d_texture {
     unsigned long offset;
     unsigned long format;    /* TEXFMT code */
@@ -325,7 +342,28 @@ struct v9x_nv34_3d_texture {
     unsigned long pitch_bytes;
     unsigned long wrap;
     unsigned long filter;
+    unsigned long levels;
 };
+
+/*
+ * The swizzled layout (Mesa nv30_transfer.c swizzle2d_ptr): x and y
+ * interleaved bit by bit, x first, inside square tiles the size of the
+ * smaller side, the tiles in rows. Returns the texel's index from the
+ * level's start. Bytes per texel (2 or 4) multiply it.
+ */
+unsigned long v9x_nv34_3d_swizzle_index(unsigned long x, unsigned long y,
+                                        unsigned long width,
+                                        unsigned long height);
+/*
+ * A level's byte offset from the texture's start: the sizes of the
+ * levels before it, each side halved down to 1 (nv30_miptree_create, no
+ * padding). bytes is bytes per texel, or for DXT (format given) the
+ * block size per 4x4 block.
+ */
+unsigned long v9x_nv34_3d_level_offset(unsigned long format,
+                                       unsigned long width,
+                                       unsigned long height,
+                                       unsigned long level);
 v9x_status v9x_nv34_3d_build_texture(struct v9x_nv34_3d_stream *stream,
                                      unsigned long unit,
                                      const struct v9x_nv34_3d_texture *tex);

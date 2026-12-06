@@ -119,6 +119,12 @@
 #define V_TEX_FORMAT_UNK10000       0x00010000ul
 #define V_TEX_ENABLE                0x40000000ul
 #define V_TEX_SWIZZLE_ARGB          0x0000aae4ul
+/* No alpha: A's S0 is ONE (nv30_transfer.c uses A9E4h for these). */
+#define V_TEX_SWIZZLE_XRGB          0x0000a9e4ul
+#define V_TEX_MIPMAP                0x00080000ul
+#define V_TEX_MAX_LOD_SHIFT         14u
+#define V_TEX_LEVELS_MAX            13ul
+#define V9X_NV34_3D_TEXFMT_RECT_FIRST 0x10ul
 
 /*
  * MOV H0, f[COL0], then NOP with END (nvfx_shader.h): word 0 is the
@@ -768,6 +774,90 @@ static unsigned long v9x_nv34_3d_log2(unsigned long value)
     return 32ul;
 }
 
+/* Formats with no alpha: R5G6B5 and X8R8G8B8, either layout. */
+static int v9x_nv34_3d_has_alpha(unsigned long format)
+{
+    return format != V9X_NV34_3D_TEXFMT_R5G6B5 &&
+           format != V9X_NV34_3D_TEXFMT_X8R8G8B8 &&
+           format != V9X_NV34_3D_TEXFMT_R5G6B5_RECT;
+}
+
+/* Mesa's swizzle2d: v's low 16 bits spread to the even bits. */
+static unsigned long v9x_nv34_3d_spread(unsigned long v)
+{
+    v &= 0xfffful;
+    v = (v | (v << 8)) & 0x00ff00fful;
+    v = (v | (v << 4)) & 0x0f0f0f0ful;
+    v = (v | (v << 2)) & 0x33333333ul;
+    v = (v | (v << 1)) & 0x55555555ul;
+    return v;
+}
+
+unsigned long v9x_nv34_3d_swizzle_index(unsigned long x, unsigned long y,
+                                        unsigned long width,
+                                        unsigned long height)
+{
+    unsigned long side = width < height ? width : height;
+    unsigned long k = v9x_nv34_3d_log2(side);
+    unsigned long mask;
+    unsigned long index;
+
+    if (k > 12ul) {
+        return 0ul;
+    }
+    mask = side - 1ul;
+    index = v9x_nv34_3d_spread(x & mask) |
+            (v9x_nv34_3d_spread(y & mask) << 1);
+    return index + ((((y >> k) * (width >> k)) + (x >> k)) << k << k);
+}
+
+static int v9x_nv34_3d_is_dxt(unsigned long format)
+{
+    return format == V9X_NV34_3D_TEXFMT_DXT1 ||
+           format == V9X_NV34_3D_TEXFMT_DXT3 ||
+           format == V9X_NV34_3D_TEXFMT_DXT5;
+}
+
+/* Bytes per texel, or per 4x4 block for DXT. */
+static unsigned long v9x_nv34_3d_texel_bytes(unsigned long format)
+{
+    switch (format) {
+    case V9X_NV34_3D_TEXFMT_A1R5G5B5:
+    case V9X_NV34_3D_TEXFMT_A4R4G4B4:
+    case V9X_NV34_3D_TEXFMT_R5G6B5:
+    case V9X_NV34_3D_TEXFMT_R5G6B5_RECT:
+        return 2ul;
+    case V9X_NV34_3D_TEXFMT_DXT1:
+        return 8ul;
+    case V9X_NV34_3D_TEXFMT_DXT3:
+    case V9X_NV34_3D_TEXFMT_DXT5:
+        return 16ul;
+    default:
+        return 4ul;
+    }
+}
+
+unsigned long v9x_nv34_3d_level_offset(unsigned long format,
+                                       unsigned long width,
+                                       unsigned long height,
+                                       unsigned long level)
+{
+    unsigned long offset = 0ul;
+    unsigned long bytes = v9x_nv34_3d_texel_bytes(format);
+    unsigned long i;
+
+    for (i = 0ul; i < level; ++i) {
+        if (v9x_nv34_3d_is_dxt(format)) {
+            offset += ((width + 3ul) / 4ul) * ((height + 3ul) / 4ul) * bytes;
+        } else {
+            offset += width * height * bytes;
+        }
+        width = width > 1ul ? width / 2ul : 1ul;
+        height = height > 1ul ? height / 2ul : 1ul;
+    }
+    return offset;
+}
+
 v9x_status v9x_nv34_3d_build_texture(struct v9x_nv34_3d_stream *stream,
                                      unsigned long unit,
                                      const struct v9x_nv34_3d_texture *tex)
@@ -775,30 +865,48 @@ v9x_status v9x_nv34_3d_build_texture(struct v9x_nv34_3d_stream *stream,
     unsigned long log_w;
     unsigned long log_h;
     unsigned long format;
+    unsigned long levels;
+    unsigned long enable;
+    unsigned long pitch;
+    int rect;
 
     if (stream == 0 || tex == 0) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
     log_w = v9x_nv34_3d_log2(tex->width);
     log_h = v9x_nv34_3d_log2(tex->height);
+    levels = tex->levels == 0ul ? 1ul : tex->levels;
+    rect = tex->format >= V9X_NV34_3D_TEXFMT_RECT_FIRST;
     if (unit > 7ul || log_w > 12ul || log_h > 12ul ||
         (tex->offset & V9X_NV34_3D_ALIGN_MASK) != 0ul ||
         (tex->pitch_bytes & V9X_NV34_3D_ALIGN_MASK) != 0ul ||
-        tex->pitch_bytes > V9X_NV34_3D_PITCH_MAX || tex->format > 0xfful) {
+        tex->pitch_bytes > V9X_NV34_3D_PITCH_MAX || tex->format > 0xfful ||
+        levels > V_TEX_LEVELS_MAX || (rect && levels != 1ul)) {
         return V9X_STATUS_UNSUPPORTED;
     }
 
-    /* DMA0, no border, 2D, the format, Mesa's 10000h, the log2 sizes. */
+    /* DMA0, no border, 2D, the format, Mesa's 10000h, the log2 sizes;
+     * MIPMAP with more than one level, the last level in ENABLE's
+     * MAX_LOD (nv30_fragtex_validate: max_lod << 6, the level << 8). */
     format = V_TEX_DMA0 | V_TEX_NO_BORDER | V_TEX_DIMS_2D |
              (tex->format << 8) | V_TEX_FORMAT_UNK10000 |
              (log_w << 20) | (log_h << 24);
+    enable = V_TEX_ENABLE;
+    if (levels > 1ul) {
+        format |= V_TEX_MIPMAP;
+        enable |= (levels - 1ul) << V_TEX_MAX_LOD_SHIFT;
+    }
+    /* RECT textures carry the pitch; swizzled and DXT ones none. */
+    pitch = rect ? tex->pitch_bytes : 0ul;
 
     v9x_nv34_3d_method(stream, M_TEX_OFFSET(unit), 8ul);
     v9x_nv34_3d_word(stream, tex->offset);
     v9x_nv34_3d_word(stream, format);
     v9x_nv34_3d_word(stream, tex->wrap);
-    v9x_nv34_3d_word(stream, V_TEX_ENABLE);
-    v9x_nv34_3d_word(stream, (tex->pitch_bytes << 16) | V_TEX_SWIZZLE_ARGB);
+    v9x_nv34_3d_word(stream, enable);
+    v9x_nv34_3d_word(stream, (pitch << 16) |
+                             (v9x_nv34_3d_has_alpha(tex->format) ?
+                              V_TEX_SWIZZLE_ARGB : V_TEX_SWIZZLE_XRGB));
     v9x_nv34_3d_word(stream, tex->filter);
     v9x_nv34_3d_word(stream, (tex->width << 16) | tex->height);
     v9x_nv34_3d_word(stream, 0ul);
