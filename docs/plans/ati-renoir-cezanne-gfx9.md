@@ -107,7 +107,10 @@ What changes on Cezanne is the subject of this plan.
    PSP apparently running. The one-register write test then ran (boot
    59): SDMA0_UCODE_ADDR read FFFFFFFFh before and after writes of 0, 10h
    and 0. **Phase 3 as written is blocked: direct loading is not
-   available; decision 2 below is next.** As planned: **Read-only register probe** (`RNMM.VXD` + `V9XRNMM.EXE`, the
+   available. Decision 2 taken (Michael, 2026-12-06): the PSP path,
+   planned in [ati-cezanne-psp-loading.md](ati-cezanne-psp-loading.md),
+   which replaces Phase 3. Firmware names are green_sardine_*, not
+   renoir_* (Linux's 1638h mapping).** As planned: **Read-only register probe** (`RNMM.VXD` + `V9XRNMM.EXE`, the
    `V9XRNAU` pattern): the BARs and their sizes; `MC_VM_FB_LOCATION_*`,
    `MC_VM_FB_OFFSET`, the system aperture and AGP registers in both
    GFXHUB and MMHUB; `GRBM_STATUS*`, `SRBM`/`GRBM_SOFT_RESET`; CP, RLC
