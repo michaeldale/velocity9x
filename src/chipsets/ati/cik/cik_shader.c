@@ -37,8 +37,11 @@
 #define CIK_FLAT_OP_SHIFT    18u
 #define CIK_FLAT_OP_MASK     0x7ful
 
-/* MIMG: op 24:18; only image_sample (20h) is used. */
+/* MIMG: op 24:18; image_sample (20h) and image_sample_b (25h), the same
+ * on every generation before GFX10 (MIMGInstructions.td: samplers take
+ * mimgopc's VI number on SI too). */
 #define CIK_MIMG_SAMPLE      0x20ul
+#define CIK_MIMG_SAMPLE_B    0x25ul
 
 struct cik_op_map {
     v9x_u32 vi;
@@ -61,7 +64,10 @@ static const struct cik_op_map cik_vop2[] = {
      * aco_opcodes.py, GFX6/GFX7 against GFX8 column. */
     { 0x02ul, 0x04ul },     /* v_sub_f32 */
     { 0x0aul, 0x0ful },     /* v_min_f32 */
-    { 0x0bul, 0x10ul }      /* v_max_f32 */
+    { 0x0bul, 0x10ul },     /* v_max_f32 */
+    /* Pixel shader 2.0 (docs\plans\directx9c-shader-model-3.md step 3a):
+     * VOP2_Real_e32e64_vi against VOP2_Real_gfx6_gfx7_gfx10. */
+    { 0x04ul, 0x07ul }      /* v_mul_legacy_f32 */
 };
 
 /* VOP1Instructions.td: the same numbers on both up to the conversions;
@@ -73,7 +79,14 @@ static const struct cik_op_map cik_vop1[] = {
     { 0x13ul, 0x13ul },     /* v_cvt_f32_ubyte2 */
     { 0x14ul, 0x14ul },     /* v_cvt_f32_ubyte3 */
     { 0x1bul, 0x20ul },     /* v_fract_f32 (vop3.s, D35Bh against D340h) */
-    { 0x22ul, 0x2aul }      /* v_rcp_f32 (vop1.s, 45h against 55h) */
+    { 0x22ul, 0x2aul },     /* v_rcp_f32 (vop1.s, 45h against 55h) */
+    /* Pixel shader 2.0: VOP1_Real_vi against VOP1_Real_gfx6_gfx7_...;
+     * GCN 1 and 2 have the clamp and legacy forms in between. */
+    { 0x20ul, 0x25ul },     /* v_exp_f32 */
+    { 0x21ul, 0x27ul },     /* v_log_f32 */
+    { 0x24ul, 0x2eul },     /* v_rsq_f32 */
+    { 0x29ul, 0x35ul },     /* v_sin_f32 */
+    { 0x2aul, 0x36ul }      /* v_cos_f32 */
 };
 
 /* VOP3Instructions.td / VOP2Instructions.td: VI's VOP3-only
@@ -309,7 +322,8 @@ static v9x_u32 cik_one(v9x_u32 *words, v9x_u32 remaining, int gfx6)
     }
 
     if ((word & CIK_FORMAT6_MASK) == CIK_MIMG_PREFIX) {
-        if (((word >> 18) & 0x7ful) != CIK_MIMG_SAMPLE) {
+        if (((word >> 18) & 0x7ful) != CIK_MIMG_SAMPLE &&
+            ((word >> 18) & 0x7ful) != CIK_MIMG_SAMPLE_B) {
             return 0ul;
         }
         return 2ul;

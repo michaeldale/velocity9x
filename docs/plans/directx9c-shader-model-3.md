@@ -351,6 +351,37 @@ Each step names its gate. A step that touches code ends with
      capacity checks and cache allocation/eviction rules. Gate: valid
      shaders at the claimed limits, including expensive lowering patterns,
      compile and fit; capacity failures cannot overwrite another kernel.
+   - Progress (2026-12-06):
+     - 3a, ps_2_0 without flow control, is done on the host:
+       `vi_ps20.c` (`include\velocity9x\vi_ps20.h`). Every 2.0
+       instruction and register file, `texld/texldp/texldb` on 2D and
+       cube samplers, `texkill`, and `oDepth` as an MRTZ export
+       (`info.depth`). The documented special cases are lowered
+       explicitly: log 0, pow of 0, nrm of a zero vector, rsq of |x|,
+       and sincos in revolutions.
+     - `test_vi_ps20.c` holds 18 programs to the interpreter in
+       `gcn_sim.c`, over two quads' pixels. oC0 must agree within 2^-12
+       (2^-10 for transcendentals) and the export within FP16's
+       precision. Kills, depth, and each lookup's sampler, coordinates
+       and bias must match. Each program goes through the GCN 2 and
+       GCN 1 rewrites, and its size is held to `info.words`.
+     - Six deliberate breaks of the lowering were each caught once the
+       sixteen-sampler program also read a window that was already
+       loaded: the log clamp, legacy multiply, nrm clamp, sincos scale,
+       destination aliasing, and descriptor windows.
+     - New opcodes (`v_exp/log/rsq/sin/cos_f32`, `v_mul_legacy_f32`,
+       `image_sample_b`) are checked against LLVM's
+       `VOP1/VOP2/MIMGInstructions.td` for GCN 1-3.
+     - Limits found:
+       - The SGPR budget holds 22 constants. More are refused, so the
+         32 that step 4's claim needs require constants outside SGPRs.
+       - Sixteen samplers fit only by reloading descriptor windows.
+       - rcp of -0 gives -infinity where the interpreter gives
+         +infinity.
+       - Hardware transcendental precision is unmeasured; the model
+         computes them in double.
+     - Not yet: a quad and exec-mask model in `gcn_sim.c` (3b),
+       kernel storage, oC1-oC3, and anything on a card.
 
 4. **PS 2.0 on the Oland, then PS 3.0.**
    - The wide vertex grows from 28 floats to eight four-float coordinate

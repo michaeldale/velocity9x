@@ -173,6 +173,31 @@ v9x_u32 v9x_vi_vop3(v9x_u32 op, v9x_u32 vdst, v9x_u32 src0, v9x_u32 src1,
                     v9x_u32 src2, v9x_u32 mods, v9x_u32 *out);
 
 /*
+ * For pixel shader 2.0 (docs\plans\directx9c-shader-model-3.md step 3a).
+ * GFX8 numbers from LLVM's VOP1Instructions.td (VOP1_Real_vi),
+ * VOP2Instructions.td (VOP2_Real_e32e64_vi) and MIMGInstructions.td
+ * (mimgopc's gfx10m column, which VI and SI take for samplers). v_sin and
+ * v_cos take revolutions: sin(S0 * 2 pi) (GCN 3 ISA guide, VOP1).
+ * v_mul_legacy_f32 is DX9's multiply: 0 times anything, infinity or NaN
+ * included, is 0.
+ */
+#define V9X_VI_VOP1_FRACT_F32   0x1bul
+#define V9X_VI_VOP1_EXP_F32     0x20ul
+#define V9X_VI_VOP1_LOG_F32     0x21ul
+#define V9X_VI_VOP1_RSQ_F32     0x24ul
+#define V9X_VI_VOP1_SIN_F32     0x29ul
+#define V9X_VI_VOP1_COS_F32     0x2aul
+#define V9X_VI_VOP2_MUL_LEGACY_F32 0x04ul
+/* image_sample_b (25h): image_sample's word with its op field (24:18)
+ * replaced; the bias is the address's first VGPR. */
+#define V9X_VI_MIMG_OP_MASK     0x01fc0000ul
+#define V9X_VI_MIMG_SAMPLE_B    0x00940000ul
+/* The depth export target (MRTZ) and an export's channel enables (3:0):
+ * depth alone is channel 0 (SPI_SHADER_Z_FORMAT 32_R). */
+#define V9X_VI_EXP_MRTZ         8ul
+#define V9X_VI_EXP_EN_MASK      0x0000000ful
+
+/*
  * s_load_dwordx<n> s[sdst..], s[sbase:sbase+1], offset (SMEM, GFX8:
  * 110000 op[25:18] imm[17] glc[16] sdata[12:6] sbase/2[5:0], then the
  * byte offset; gfx8_asm_smem.s). dwords is 2, 4 or 8 (op 1, 2, 3); the

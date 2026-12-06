@@ -105,6 +105,41 @@ static void test_ps11_encodings(void)
     expect2(smem[0], smem[1], 0xc0c401fful, 0xbf800000ul);
 }
 
+/* Pixel shader 2.0's (docs\plans\directx9c-shader-model-3.md step 3a):
+ * LLVM's VOP1Instructions.td, VOP2Instructions.td and
+ * MIMGInstructions.td, the VOP1_Real_gfx6_gfx7 line against the
+ * VOP1_Real_vi one. */
+static void test_ps20_encodings(void)
+{
+    v9x_u32 w[2];
+
+    /* v_exp_f32 v1, v2: 20h / 25h. v_log_f32: 21h / 27h. v_rsq_f32:
+     * 24h / 2Eh. v_sin_f32: 29h / 35h. v_cos_f32: 2Ah / 36h. */
+    expect1(v9x_vi_vop1(V9X_VI_VOP1_EXP_F32, 1ul, V9X_VI_VGPR(2)),
+            0x7e024b02ul);
+    expect1(v9x_vi_vop1(V9X_VI_VOP1_LOG_F32, 1ul, V9X_VI_VGPR(2)),
+            0x7e024f02ul);
+    expect1(v9x_vi_vop1(V9X_VI_VOP1_RSQ_F32, 1ul, V9X_VI_VGPR(2)),
+            0x7e025d02ul);
+    expect1(v9x_vi_vop1(V9X_VI_VOP1_SIN_F32, 1ul, V9X_VI_VGPR(2)),
+            0x7e026b02ul);
+    expect1(v9x_vi_vop1(V9X_VI_VOP1_COS_F32, 1ul, V9X_VI_VGPR(2)),
+            0x7e026d02ul);
+    /* v_mul_legacy_f32 v1, v2, v3: VOP2 04h / 07h. */
+    expect1(v9x_vi_vop2(V9X_VI_VOP2_MUL_LEGACY_F32, 1ul, V9X_VI_VGPR(2), 3ul),
+            0x0e020702ul);
+    /* v_log_f32_e64 v1, |v2|: 140h + 21h against 180h + 27h. */
+    v9x_vi_vop3(V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_LOG_F32), 1ul,
+                V9X_VI_VGPR(2), 0ul, 0ul, V9X_VI_ABS(0), w);
+    expect2(w[0], w[1], 0xd34e0101ul, 0x00000102ul);
+    /* v_mul_legacy_f32_e64 v1, v2, s3: 100h + 04h against 100h + 07h. */
+    v9x_vi_vop3(V9X_VI_VOP3_FROM_VOP2(V9X_VI_VOP2_MUL_LEGACY_F32), 1ul,
+                V9X_VI_VGPR(2), 3ul, 0ul, 0ul, w);
+    expect2(w[0], w[1], 0xd20e0001ul, 0x00000702ul);
+    /* image_sample_b is 25h on both: it passes through. */
+    expect2(0xf0940f00ul, 0x00020100ul, 0xf0940f00ul, 0x00020100ul);
+}
+
 static void test_opcode_maps(void)
 {
     /* The encoder's own words, through its constants. */
@@ -140,9 +175,11 @@ static void test_refusals(void)
     v9x_u32 words[4];
     v9x_u32 at = 0ul;
 
-    /* VOP2 op 4 (VI v_mul_legacy_f32) is not mapped: refused at word 1. */
+    /* VOP2 op 6 (VI v_mul_i32_i24) is not mapped: refused at word 1.
+     * (This was op 4, v_mul_legacy_f32, until pixel shader 2.0 mapped
+     * it.) */
     words[0] = V9X_VI_S_ENDPGM;
-    words[1] = v9x_vi_vop2(4ul, 1ul, 0x102ul, 3ul);
+    words[1] = v9x_vi_vop2(6ul, 1ul, 0x102ul, 3ul);
     CHECK(v9x_cik_shader_from_vi(words, 2ul, &at) == V9X_STATUS_UNSUPPORTED);
     CHECK(at == 1ul);
     /* SMEM (C0h prefix) is not translated. */
@@ -245,6 +282,7 @@ unsigned int v9x_run_cik_shader_tests(void)
     failures = 0u;
     test_encodings();
     test_ps11_encodings();
+    test_ps20_encodings();
     test_opcode_maps();
     test_literal();
     test_refusals();

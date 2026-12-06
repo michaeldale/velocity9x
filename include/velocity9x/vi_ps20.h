@@ -1,0 +1,125 @@
+/*
+ * GCN pixel shaders for Direct3D pixel shader 2.0: step 3a of
+ * docs\plans\directx9c-shader-model-3.md. A ps_2_0 program read by
+ * v9x_sm_parse (velocity9x/shader9.h) becomes GCN 3 words, built with the
+ * encoder in vi_shader.c; GCN 2 and GCN 1 run them after
+ * v9x_cik_shader_from_vi and v9x_si_shader_from_vi (cik_shader.h), which
+ * keep their length. 2.x and 3.0, which add flow control, predication and
+ * relative addressing, are refused here.
+ *
+ * Pure. Each program is run in the host model of the GCN 3 instructions
+ * (tests\host\gcn_sim.c) against the reference interpreter
+ * (d3d_shader9_ref.c) in tests\host\test_vi_ps20.c. Nothing here has run
+ * on a card yet.
+ *
+ * What the program expects:
+ *
+ *   v0:v1          PERSP_CENTER's i and j (SPI_PS_INPUT_ENA)
+ *   parameter 0-1  v0 and v1 (the colours), x y z w
+ *   parameter 2+N  t N, N 0 to 7, x y z w
+ *   parameter 10   the fog factor, in x, with desc->fog
+ *   s0:s1          the 64-bit address of the descriptor table
+ *   s2:s3          the 64-bit address of the constant table (four user
+ *                  SGPRs, so PRIM_MASK, which v_interp reads through M0,
+ *                  is s4)
+ *
+ * Two tables, because GCN 1 and 2 reach 1020 bytes from an SMRD's base
+ * (cik_shader.h) and sixteen samplers' descriptors and 32 constants are
+ * more than that together. Only the descriptors and constants a program
+ * reads are loaded; when every sampler's descriptors do not fit the SGPRs
+ * beside the constants, they are loaded into a window of SGPRs before the
+ * lookup that needs them, and refused only when not even one sampler's
+ * fits.
+ *
+ * It exports oC0 to MRT0, compressed (FP16 pairs, SPI_SHADER_COL_FORMAT
+ * FP16_ABGR, as every Direct3D PS in vi_shader.c); just before the export
+ * oC0 is in v2-v5 as floats. With desc->fog, oC0 is clamped to [0, 1] and
+ * its colour blended towards the fog colour as (oC0 - fog) f + fog, as
+ * vi_ps11's. A program that writes oDepth exports it to MRTZ first
+ * (info->depth: SPI_SHADER_Z_FORMAT 32_R, DB_SHADER_CONTROL
+ * Z_EXPORT_ENABLE); one that kills needs DB_SHADER_CONTROL KILL_ENABLE.
+ * oC1-oC3 (multiple render targets) are refused.
+ *
+ * Samplers are typed by the program's dcl: 2D, or cube (looked up as
+ * vi_ps11.h describes). A volume sampler is refused.
+ */
+#ifndef VELOCITY9X_VI_PS20_H
+#define VELOCITY9X_VI_PS20_H
+
+#include "velocity9x/shader9.h"
+#include "velocity9x/status.h"
+#include "velocity9x/types.h"
+
+#define V9X_VI_PS20_USER_SGPRS     4ul
+#define V9X_VI_PS20_PARAM_COLOR    0ul
+#define V9X_VI_PS20_PARAM_TEXTURE  2ul
+#define V9X_VI_PS20_PARAM_FOG      10ul
+#define V9X_VI_PS20_PARAMS         11ul
+
+/* ps_2_0's register files (um\d3dhal.h 2424-2494). */
+#define V9X_VI_PS20_SAMPLERS       16ul
+#define V9X_VI_PS20_CONSTANTS      32ul
+
+/*
+ * The descriptor table, in dwords from the address in s0:s1:
+ *
+ *   T_SHARP + 8 N     sampler N's image descriptor (TYPE 2D, or CUBE
+ *                     for a dcl_cube sampler)
+ *   S_SHARP + 4 N     sampler N's sampler descriptor
+ *
+ * The constant table, from s2:s3:
+ *
+ *   CONST + 4 k       c_k x y z w: the shader's def, else the
+ *                     application's (v9x_vi_ps20_constants)
+ *   FOG               the fog colour r g b, the caller's
+ */
+#define V9X_VI_PS20_T_SHARP        0ul
+#define V9X_VI_PS20_S_SHARP        128ul
+#define V9X_VI_PS20_DESC_DWORDS    192ul
+#define V9X_VI_PS20_CONST          0ul
+#define V9X_VI_PS20_FOG            128ul
+#define V9X_VI_PS20_CONST_DWORDS   132ul
+
+/* VGPRs every program allocates (SPI_SHADER_PGM_RSRC1 VGPRS), and where
+ * oC0 is before the export. */
+#define V9X_VI_PS20_VGPRS          116ul
+#define V9X_VI_PS20_OC0            2ul
+
+struct v9x_vi_ps20_desc {
+    v9x_u32 fog;            /* fog after the shader                   */
+};
+
+/* What a built program needs from the draw beside its code. */
+struct v9x_vi_ps20_info {
+    v9x_u32 words;          /* code dwords                            */
+    v9x_u32 vgprs;          /* V9X_VI_PS20_VGPRS                      */
+    v9x_u32 sgprs;          /* the highest SGPR read or written, + 1  */
+    v9x_u32 kills;          /* DB_SHADER_CONTROL KILL_ENABLE          */
+    v9x_u32 depth;          /* it exports depth: Z_EXPORT_ENABLE      */
+    v9x_u32 params;         /* bit p: parameter p is interpolated     */
+    v9x_u32 samplers;       /* bit N: sampler N is read               */
+    v9x_u32 cube;           /* bit N: sampler N is a cube             */
+    v9x_u32 windowed;       /* descriptors loaded at each lookup      */
+};
+
+/* The constant table's c0-c31 for program over the application's
+ * c_count constants at c (fewer read as zero), as float bits; the fog
+ * colour is left as it is. */
+void v9x_vi_ps20_constants(const V9X_SM_PROGRAM *program,
+                           const float (*c)[4], v9x_u32 c_count,
+                           v9x_u32 table[V9X_VI_PS20_CONST_DWORDS]);
+
+/*
+ * The program into words (capacity in dwords). V9X_STATUS_UNSUPPORTED for
+ * a shader this does not translate (not ps_2_0, a register, modifier or
+ * instruction outside 2.0, oC1-oC3, a volume sampler, or constants that
+ * leave no room for a sampler's descriptors),
+ * V9X_STATUS_INSUFFICIENT_MEMORY when it does not fit capacity; it is
+ * refused, not mistranslated.
+ */
+v9x_status v9x_vi_ps20_build(v9x_u32 *words, v9x_u32 capacity,
+                             const V9X_SM_PROGRAM *program,
+                             const struct v9x_vi_ps20_desc *desc,
+                             struct v9x_vi_ps20_info *info);
+
+#endif

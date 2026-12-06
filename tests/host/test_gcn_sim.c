@@ -497,12 +497,70 @@ static void test_ps11_instructions(void)
     CHECK(!v9x_gcn_sim_run(&sim, code, 3ul));
 }
 
+/* Each instruction pixel shader 2.0 adds (directx9c-shader-model-3.md
+ * step 3a), against the GCN 3 ISA guide's definitions. */
+static void test_ps20_instructions(void)
+{
+    struct v9x_gcn_sim sim;
+    v9x_u32 code[8];
+    float x;
+
+    CHECK(one(V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_EXP_F32), 0ul, 3.0f, 0.0f,
+              0.0f) == 8.0f);
+    CHECK(one(V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_LOG_F32), 0ul, 8.0f, 0.0f,
+              0.0f) == 3.0f);
+    /* v_log_f32 of 0 is -infinity; the lowering clamps it. */
+    x = one(V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_LOG_F32), 0ul, 0.0f, 0.0f,
+            0.0f);
+    CHECK(x < -3.0e38f && x * 0.5f == x);
+    CHECK(one(V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_LOG_F32), V9X_VI_ABS(0),
+              -0.25f, 0.0f, 0.0f) == -2.0f);
+    CHECK(one(V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_RSQ_F32), 0ul, 4.0f, 0.0f,
+              0.0f) == 0.5f);
+    /* v_sin and v_cos in revolutions: a quarter turn and a half. */
+    CHECK(fabs((double)one(V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_SIN_F32), 0ul,
+                           0.25f, 0.0f, 0.0f) - 1.0) < 1.0e-6);
+    CHECK(fabs((double)one(V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_COS_F32), 0ul,
+                           0.5f, 0.0f, 0.0f) + 1.0) < 1.0e-6);
+    CHECK(one(V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_FRACT_F32), 0ul, -1.25f,
+              0.0f, 0.0f) == 0.75f);
+    CHECK(one(V9X_VI_VOP3_FROM_VOP2(V9X_VI_VOP2_MUL_LEGACY_F32), 0ul, 2.0f,
+              3.0f, 0.0f) == 6.0f);
+    /* 0 times -infinity is 0 by DX9's rule, NaN by IEEE's. */
+    CHECK(one(V9X_VI_VOP3_FROM_VOP2(V9X_VI_VOP2_MUL_LEGACY_F32), 0ul, 0.0f,
+              x, 0.0f) == 0.0f);
+
+    /* image_sample_b: the bias is the first address VGPR. */
+    v9x_gcn_sim_reset(&sim);
+    sim.sample = sample;
+    samples = 0ul;
+    sim.v[4] = bits(1.5f);
+    sim.v[5] = bits(0.25f);
+    sim.v[6] = bits(0.75f);
+    v9x_vi_image_sample(8ul, 4ul, 8ul, 16ul, 0xful, code);
+    code[0] = (code[0] & ~V9X_VI_MIMG_OP_MASK) | V9X_VI_MIMG_SAMPLE_B;
+    code[2] = V9X_VI_S_ENDPGM;
+    CHECK(run(&sim, code, 3ul));
+    CHECK(samples == 1ul && sampled_at[0] == 1.5f && sampled_at[2] == 0.75f);
+    CHECK((sim.mimg_word & V9X_VI_MIMG_OP_MASK) == V9X_VI_MIMG_SAMPLE_B);
+
+    /* The depth export: channel 0 of MRTZ. */
+    v9x_gcn_sim_reset(&sim);
+    sim.v[7] = bits(0.375f);
+    v9x_vi_exp(V9X_VI_EXP_MRTZ, 0, 0, 7ul, 7ul, 7ul, 7ul, code);
+    code[0] = (code[0] & ~V9X_VI_EXP_EN_MASK) | 1ul;
+    code[2] = V9X_VI_S_ENDPGM;
+    CHECK(run(&sim, code, 3ul));
+    CHECK(sim.depth_exported && sim.depth == 0.375f && !sim.done);
+}
+
 unsigned int v9x_run_gcn_sim_tests(void)
 {
     failures = 0u;
     test_fixed_shaders();
     test_built_shaders();
     test_ps11_instructions();
+    test_ps20_instructions();
     test_two_units();
     return failures;
 }

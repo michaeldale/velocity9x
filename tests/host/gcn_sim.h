@@ -45,6 +45,8 @@ struct v9x_gcn_sim {
     /* Results. */
     float mrt0[4];
     int exported;           /* MRT0 was exported */
+    float depth;            /* MRTZ's channel 0 */
+    int depth_exported;
     int done;               /* an export with done was seen */
     int killed;             /* lane 0 left EXEC */
     v9x_u32 executed;       /* instructions run */

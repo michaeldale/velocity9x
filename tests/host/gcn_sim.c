@@ -20,6 +20,8 @@
 #define SIM_SRC_LITERAL    255ul
 #define SIM_SRC_VGPR       256ul
 
+#define SIM_TWO_PI         6.283185307179586
+
 /* The float inline constants 240-247 (0.5, -0.5, 1, -1, 2, -2, 4, -4). */
 static const v9x_u32 sim_inline_float[8] = {
     0x3f000000ul, 0xbf000000ul, 0x3f800000ul, 0xbf800000ul,
@@ -424,6 +426,9 @@ static int sim_valu(struct v9x_gcn_sim *sim, v9x_u32 op, v9x_u32 vdst,
     case 0x101ul: result = a + b; break;    /* v_add_f32 */
     case 0x102ul: result = a - b; break;    /* v_sub_f32 */
     case 0x103ul: result = b - a; break;    /* v_subrev_f32 */
+    case 0x104ul:   /* v_mul_legacy_f32: DX9's, 0 times anything is 0 */
+        result = (a == 0.0f || b == 0.0f) ? 0.0f : a * b;
+        break;
     case 0x105ul: result = a * b; break;    /* v_mul_f32 */
     case 0x10aul: result = sim_min(a, b); break;
     case 0x10bul: result = sim_max(a, b); break;
@@ -461,6 +466,19 @@ static int sim_valu(struct v9x_gcn_sim *sim, v9x_u32 op, v9x_u32 vdst,
         sim->v[vdst] = sim_u((float)(long)((src[0] >> (8u * (unsigned)(op - 0x151ul))) & 0xfful));
         return 1;
     case 0x15bul: result = a - (float)floor(a); break;  /* v_fract_f32 */
+    /* The GCN 3 ISA guide's transcendentals: v_exp_f32 2^x, v_log_f32
+     * log2 x (0 gives -infinity), v_rsq_f32 1/sqrt(x), and v_sin_f32 and
+     * v_cos_f32 of S0 * 2 pi, their argument in revolutions. The model
+     * runs them in double; the hardware's are approximate (about 1 ulp),
+     * which the shader tests' tolerances allow for. */
+    case 0x160ul: result = (float)pow(2.0, (double)a); break;
+    case 0x161ul:
+        result = a == 0.0f ? -(float)HUGE_VAL
+                           : (float)(log((double)a) / log(2.0));
+        break;
+    case 0x164ul: result = (float)(1.0 / sqrt((double)a)); break;
+    case 0x169ul: result = (float)sin((double)a * SIM_TWO_PI); break;
+    case 0x16aul: result = (float)cos((double)a * SIM_TWO_PI); break;
     case 0x162ul: result = 1.0f / a; break;             /* v_rcp_f32 */
     case 0x1c1ul: result = a * b + c; break;            /* v_mad_f32 */
     case 0x1c4ul: sim_cube(a, b, c, &id, &sc, &tc, &ma); result = id; break;
@@ -682,6 +700,14 @@ int v9x_gcn_sim_run(struct v9x_gcn_sim *sim, const v9x_u32 *code,
                     }
                 }
                 sim->exported = 1;
+            } else if (target == 8ul) {     /* MRTZ: depth in channel 0 */
+                if ((word & 0x401ul) != 0x001ul) {
+                    return sim_fail(sim, pc, "EXP MRTZ form");
+                }
+                if (sim_lane_on(sim)) {
+                    sim->depth = sim_f(sim->v[next & 0xfful]);
+                    sim->depth_exported = 1;
+                }
             } else if (target != 0ul && target != 9ul) {
                 return sim_fail(sim, pc, "EXP target");
             }
@@ -731,7 +757,11 @@ int v9x_gcn_sim_run(struct v9x_gcn_sim *sim, const v9x_u32 *code,
             v9x_u32 chan;
             v9x_u32 out = vdata;
 
-            if (((word >> 18) & 0x7ful) != 0x20ul || sim->sample == 0) {
+            /* image_sample (20h) or image_sample_b (25h), whose bias is
+             * the first address VGPR; the callback tells them apart by
+             * mimg_word. */
+            if ((((word >> 18) & 0x7ful) != 0x20ul &&
+                 ((word >> 18) & 0x7ful) != 0x25ul) || sim->sample == 0) {
                 return sim_fail(sim, pc, "MIMG opcode");
             }
             if (sim_lane_on(sim)) {

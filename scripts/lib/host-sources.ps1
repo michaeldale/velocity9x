@@ -242,6 +242,9 @@ function Get-V9xHostSourceNames {
         'src\chipsets\ati\vi\vi_shader.c',
         # GCN pixel shader 1.x programs (docs\plans\ati-gcn-ps11.md), no I/O.
         'src\chipsets\ati\vi\vi_ps11.c',
+        # GCN pixel shader 2.0 programs (directx9c-shader-model-3.md
+        # step 3a), no I/O.
+        'src\chipsets\ati\vi\vi_ps20.c',
         # Carrizo PM4 streams: CP start with the clear state, a solid draw.
         'src\chipsets\ati\vi\vi_3d.c',
         # Carrizo clear-state registers (generated from Linux), data only.
@@ -551,6 +554,7 @@ function Get-V9xHostSourceNames {
         'tests\host\gcn_sim.c',
         'tests\host\test_gcn_sim.c',
         'tests\host\test_vi_ps11.c',
+        'tests\host\test_vi_ps20.c',
         # Its PS 1.1 corpus through the DirectX 9 core, compared.
         'tests\host\test_d3d_shader9_ps11.c',
         'tests\host\test_main.c'
