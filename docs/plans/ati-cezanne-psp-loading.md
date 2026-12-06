@@ -1,14 +1,14 @@
 # Loading the Cezanne's engine microcode through the PSP
 
-Date: 2026-12-06. Status: Phases 0 and 1 done the same day on
+Date: 2026-12-06. Status: Phases 0, 1 and 2 done the same day on
 M-VEYK4N ([record](../decisions/2026-12-06-cezanne-psp-ring.md)): no
 ring at boot; the PSP takes a GPCOM ring from Windows 98 without the IH
 reroute and releases it; SETUP_TMR and LOAD_IP_FW SDMA0 then complete
-with status 0 (Phase 2, first half). The second half is built, not run:
-`V9XRNPS run GSSDMA.BIN` (load, then SDMA0 started with Linux's 4.1.2
-golden settings, a write, a 4 KiB fill, a 4 KiB copy and a fence,
-compared byte-exact, then halted again) or `V9XRNPS test` after a load in
-the same boot; it waits for the owner. Michael chose this
+with status 0 (Phase 2, first half). Phase 2 passed at boot 62 the same
+day: SDMA0 ran a write, a 4 KiB fill, a 4 KiB copy and a fence
+byte-exact, but only after the SMU message PowerUpSdma (0Eh on the
+driver mailbox, C2PMSG_66/82/90), which Linux sends in sdma_v4_0_hw_init
+on an APU; without it the engine never read its ring. Michael chose this
 path over staying at tier 0, 2026-12-06.
 
 Parent: [ati-renoir-cezanne-gfx9.md](ati-renoir-cezanne-gfx9.md), whose
@@ -130,6 +130,11 @@ construction; any later heap growth has to reserve it.
    microcode stay until the next restart, which matches a driver that does
    this once per boot. Gate: the fill and copy byte-exact; SDMA0_VERSION
    or the microcode's own version register showing the loaded image.
+   **Passed, boot 62**, with one step the plan missed: SMU PowerUpSdma
+   (driver mailbox) before the start sequence. Order that worked: ring,
+   SETUP_TMR, LOAD_IP_FW SDMA0 (engine still gated), PowerUpSdma, golden
+   settings, gfx ring, unhalt. The version-register half of the gate was
+   not checked; the byte-exact run stands in for it.
 3. **Where it lives in the driver.** The firmware images (about 400 KiB
    for SDMA, CP and RLC together) do not fit the 16-bit driver; Carrizo's
    sit in the 32-bit HAL. Options: the HAL at DirectDraw init (as

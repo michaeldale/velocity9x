@@ -104,3 +104,53 @@ image: no register shows it while the engine is halted. That is the
 second half of Phase 2: SDMA0's ring set up as sdma_v4_0's gfx_resume
 does, the engine unhalted, a constant fill and a copy compared through
 BAR0. The TMR and the loaded image stay until the next restart.
+
+## Phase 2, second half: SDMA0 runs, once the SMU powers it up
+
+Boot 62 (machine powered off at 03:59 UTC, on again in the morning),
+08:33-09:00 UTC, owner warned and present. RNPS mode 3 (`V9XRNPS run
+GSSDMA.BIN`) and mode 4 (`test`) as described in the tool's header.
+
+**First run, without a power-up**
+([V9XRNPS-b62-run.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNPS-b62-run.INI)):
+ring, SETUP_TMR and LOAD_IP_FW SDMA0 as at boot 60 (status 0 each; C2PMSG_81
+counting from 125F5Ch). Then the start sequence: RB_CNTL 41015h, F32_CNTL
+read back 0 after the unhalt, WPTR read back 60h. Nothing happened: the
+fence never came (the full 2,000,000 polls), RPTR 0, the write and fence
+slots 0, all 1,024 fill and copy dwords wrong, STATUS_REG 46DEE557h before
+and after (RB_EMPTY set), CTX_STATUS 5. The registers took the writes;
+the engine did not look at its ring.
+
+**What Linux does that the probe did not.** `sdma_v4_0_hw_init` begins,
+on an APU, with `amdgpu_dpm_set_powergating_by_smu(adev,
+AMD_IP_BLOCK_TYPE_SDMA, false)`, which on Renoir is
+`smu_v12_0_powergate_sdma`: SMU_MSG_PowerUpSdma with no parameter,
+PPSMC_MSG_PowerUpSdma = 0Eh (`smu_v12_0_ppsmc.h`, whose comment on
+PowerDownSdma reads "SDMA is power gated by default"). It goes to the
+driver's SMU mailbox, not the VBIOS one RNSM used for audio: `renoir_ppt.c`
+sets msg_reg C2PMSG_66, param_reg C2PMSG_82, resp_reg C2PMSG_90 (BAR5
+58A08h, 58A48h, 58A68h). Linux v6.12 source; the PSP load itself runs
+earlier in Linux's init (the firmware-loading phase), so a load while
+SDMA is gated is Linux's order too.
+
+RNSM gained a mailbox switch (`V9XRNSM drvversion | drvtest | sdmaup`,
+driver mailbox, those three messages only). Same boot, image still
+loaded:
+
+| Step | Result |
+| --- | --- |
+| `V9XRNSM drvversion` ([INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNSM-b62-drvversion.INI)) | response 1 (OK) before and after, parameter 00403F00h = SMU 64.63.0, the version read through the VBIOS mailbox before: the driver mailbox is where Linux says |
+| `V9XRNSM sdmaup` ([INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNSM-b62-sdmaup.INI)) | response 1 (OK) after 20h polls |
+| `V9XRNPS test` ([INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNPS-b62-test-after-sdmaup.INI)) | **Result=SDMA0-RAN-BYTE-EXACT**: fence 600DF00Dh after 12 polls; write slot DEADBEEFh; 4 KiB constant fill and 4 KiB copy byte-exact (0 wrong dwords each); RPTR = WPTR = 60h, and the RPTR writeback slot 60h; STATUS_REG 46DEED57h after (bit 11 set, otherwise idle); SDMA0 halted again after |
+
+So SDMA0 runs AMD's green_sardine microcode, loaded by the PSP from a
+ring Windows 98 built, after one SMU message. This is the plan's Phase 2
+gate and the parent plan's Phase 3 gate. Also shown: an SDMA0 load
+survives the power-up (the image was loaded while gated, as in Linux).
+Not shown: whether the engine keeps its image across a power-down and
+up again (Linux sends PowerDownSdma at hw_fini only), or whether a warm
+restart without DESTROY_TMR lets SETUP_TMR succeed again (boot 62 was a
+cold start). In the mode-4 INI the load-step keys (Sdma0*After, Msg*)
+are 0 because mode 4 skips that step, not because the registers read 0.
+Not measured: whether UCODE_ADDR still reads FFFFFFFFh after the
+power-up (the test does not read it).

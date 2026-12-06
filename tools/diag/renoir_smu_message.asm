@@ -19,7 +19,18 @@
 ;
 ; Accepted messages only: 1 TestMessage, 2 GetSmuVersion, 0Eh
 ; UpdatePmeRestore, each with parameter 0 (the value Linux sends for
-; UpdatePmeRestore). If the response register is still 0 (busy) after the
+; UpdatePmeRestore).
+;
+; Mailbox 1 is the driver's (PPSMC) mailbox instead, for the Cezanne PSP
+; plan's SDMA0 power-up: renoir_ppt.c sets msg_reg C2PMSG_66 (282h),
+; param_reg C2PMSG_82 (292h), resp_reg C2PMSG_90 (29Ah), so 58A08h,
+; 58A48h, 58A68h in BAR5; smu_cmn.c's protocol is the same as above
+; (response 1 = PPSMC_Result_OK). Accepted there: 1 TestMessage, 2
+; GetSmuVersion, 0Eh PowerUpSdma (smu_v12_0_ppsmc.h; sent with no
+; parameter by smu_v12_0_powergate_sdma, which sdma_v4_0_hw_init calls on
+; an APU before the start sequence), parameter 0.
+;
+; If the response register is still 0 (busy) after the
 ; bounded first wait, nothing is written. Device 1002:1638, BAR5 32-bit,
 ; 512 KiB aligned, mapped 512 KiB; identity check as RNAU.VXD (codec id
 ; at E318h reads 1002h in its high half).
@@ -47,10 +58,16 @@ SM_CODEC_VENDOR         equ 0e318h
 SM_C2PMSG_67            equ 58a0ch      ; message id
 SM_C2PMSG_83            equ 58a4ch      ; parameter / result
 SM_C2PMSG_91            equ 58a6ch      ; response
+SM_C2PMSG_66            equ 58a08h      ; driver mailbox: message id
+SM_C2PMSG_82            equ 58a48h      ; driver mailbox: parameter
+SM_C2PMSG_90            equ 58a68h      ; driver mailbox: response
 SM_POLL_MAX             equ 4000000
 SM_MSG_TEST             equ 1
 SM_MSG_VERSION          equ 2
-SM_MSG_PME_RESTORE      equ 0eh
+SM_MSG_PME_RESTORE      equ 0eh         ; VBIOS mailbox
+SM_MSG_POWER_UP_SDMA    equ 0eh         ; driver mailbox
+SM_MAILBOX_VBIOS        equ 0
+SM_MAILBOX_DRIVER       equ 1
 
 ; Status bits returned to the publisher.
 SM_ST_ATI               equ 00000001h
@@ -65,10 +82,11 @@ SM_ST_ADDRESS_INVALID   equ 00000100h
 SM_ST_BUSY_BEFORE       equ 00000200h
 SM_ST_TIMEOUT           equ 00000400h
 
-; Input: configuration address, message id.
+; Input: configuration address, message id, mailbox.
 SM_IN_CONFIG            equ 0
 SM_IN_MSG               equ 4
-SM_IN_BYTES             equ 8
+SM_IN_MAILBOX           equ 8
+SM_IN_BYTES             equ 12
 
 ; Output, in dwords. Must match struct v9x_rnsm_result in
 ; renoir_smu_message_win32.c.
@@ -90,7 +108,11 @@ SMResult label dword
     dd 0                        ; 11 polls used waiting for the response
 SMConfig     dd 0
 SMMsg        dd 0
+SMMailbox    dd 0
 SMMmio       dd 0
+SMMsgReg     dd SM_C2PMSG_67
+SMParamReg   dd SM_C2PMSG_83
+SMRespReg    dd SM_C2PMSG_91
 VxD_LOCKED_DATA_ENDS
 
 VxD_LOCKED_CODE_SEG
@@ -120,19 +142,24 @@ BeginProc SM_Pci_Read
     ret
 EndProc SM_Pci_Read
 
-; The message exchange. ESI = mapping.
+; The message exchange on the mailbox in SMMsgReg/SMParamReg/SMRespReg.
 BeginProc SM_Send
     pushad
     mov     esi, SMMmio
-    mov     eax, [esi+SM_C2PMSG_91]
+    mov     ebx, esi
+    add     ebx, SMRespReg              ; EBX = response register
+    mov     edi, esi
+    add     edi, SMParamReg             ; EDI = parameter register
+    add     esi, SMMsgReg               ; ESI = message register
+    mov     eax, [ebx]
     mov     SMResult[28], eax
-    mov     eax, [esi+SM_C2PMSG_83]
+    mov     eax, [edi]
     mov     SMResult[32], eax
 
     ; Wait for the SMU to be idle (response non-zero).
     mov     ecx, SM_POLL_MAX
 SM_Send_Wait_Idle:
-    cmp     dword ptr [esi+SM_C2PMSG_91], 0
+    cmp     dword ptr [ebx], 0
     jne     short SM_Send_Idle
     dec     ecx
     jnz     short SM_Send_Wait_Idle
@@ -140,10 +167,10 @@ SM_Send_Wait_Idle:
     jmp     short SM_Send_Done
 
 SM_Send_Idle:
-    mov     dword ptr [esi+SM_C2PMSG_91], 0
-    mov     dword ptr [esi+SM_C2PMSG_83], 0
+    mov     dword ptr [ebx], 0
+    mov     dword ptr [edi], 0
     mov     eax, SMMsg
-    mov     [esi+SM_C2PMSG_67], eax
+    mov     [esi], eax
     mov     SMResult[24], eax
     or      SMResult[4], SM_ST_SENT
 
@@ -151,7 +178,7 @@ SM_Send_Idle:
     mov     ecx, SM_POLL_MAX
 SM_Send_Wait_Result:
     inc     edx
-    mov     eax, [esi+SM_C2PMSG_91]
+    mov     eax, [ebx]
     test    eax, eax
     jnz     short SM_Send_Got
     dec     ecx
@@ -160,7 +187,7 @@ SM_Send_Wait_Result:
 SM_Send_Got:
     mov     SMResult[36], eax
     mov     SMResult[44], edx
-    mov     eax, [esi+SM_C2PMSG_83]
+    mov     eax, [edi]
     mov     SMResult[40], eax
 SM_Send_Done:
     popad
@@ -170,13 +197,34 @@ EndProc SM_Send
 BeginProc SM_Capture
     pushad
 
+    ; Pick the mailbox; on each, only its accepted messages.
     mov     eax, SMMsg
+    cmp     SMMailbox, SM_MAILBOX_VBIOS
+    je      short SM_Capture_Vbios
+    cmp     SMMailbox, SM_MAILBOX_DRIVER
+    jne     short SM_Capture_Refuse
+    mov     SMMsgReg, SM_C2PMSG_66
+    mov     SMParamReg, SM_C2PMSG_82
+    mov     SMRespReg, SM_C2PMSG_90
+    cmp     eax, SM_MSG_TEST
+    je      short SM_Capture_Msg_Ok
+    cmp     eax, SM_MSG_VERSION
+    je      short SM_Capture_Msg_Ok
+    cmp     eax, SM_MSG_POWER_UP_SDMA
+    je      short SM_Capture_Msg_Ok
+    jmp     short SM_Capture_Refuse
+
+SM_Capture_Vbios:
+    mov     SMMsgReg, SM_C2PMSG_67
+    mov     SMParamReg, SM_C2PMSG_83
+    mov     SMRespReg, SM_C2PMSG_91
     cmp     eax, SM_MSG_TEST
     je      short SM_Capture_Msg_Ok
     cmp     eax, SM_MSG_VERSION
     je      short SM_Capture_Msg_Ok
     cmp     eax, SM_MSG_PME_RESTORE
     je      short SM_Capture_Msg_Ok
+SM_Capture_Refuse:
     or      SMResult[4], SM_ST_MSG_REFUSED
     jmp     SM_Capture_Done
 
@@ -279,6 +327,8 @@ BeginProc SM_W32_DeviceIoControl
     mov     SMConfig, eax
     mov     eax, [ebp+SM_IN_MSG]
     mov     SMMsg, eax
+    mov     eax, [ebp+SM_IN_MAILBOX]
+    mov     SMMailbox, eax
     call    SM_Capture
 
     mov     edi, [ebx.lpvOutBuffer]
