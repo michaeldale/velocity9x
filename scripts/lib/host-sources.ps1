@@ -351,6 +351,12 @@ function Get-V9xHostSourceNames {
         # DirectX 9 shader core, docs\plans\directx9c-shader-model-3.md).
         'src\display32\d3d\d3d_shader9.c',
         'tests\host\test_d3d_shader9.c',
+        # Its interpreter's maths, without a C runtime.
+        'src\display32\d3d\d3d_sm_math.c',
+        'tests\host\test_d3d_sm_math.c',
+        # And the interpreter itself, the core's reference.
+        'src\display32\d3d\d3d_shader9_ref.c',
+        'tests\host\test_d3d_shader9_ref.c',
         # Pixel shader 1.0/1.1: the parser, and the host-only reference
         # interpreter the Haswell translator is held to.
         'src\display32\d3d\d3d_ps11.c',

@@ -428,50 +428,77 @@ register, which exists from 2.x (`D3DPS_PREDICATE_MAX_V2_1`, WK
 
 ### Semantics the interpreter must reproduce
 
-The reference interpreter (plan step 2) is the oracle for every back
-end, so each rule below becomes a golden test with its expected value
-worked by hand. Items marked recalled are checked against Microsoft
-Learn's asm reference page for that instruction before the test is
-written; a test cites the page it was worked from.
+The reference interpreter (plan step 2, `d3d_shader9_ref.c`) is the
+oracle for every back end; each rule below is a golden test in
+`tests\host\test_d3d_shader9_ref.c`, its expected value worked by hand.
+**Documented** means checked on 2026-12-06 in Microsoft Learn's page
+for the instruction, `learn.microsoft.com/en-us/windows/win32/
+direct3dhlsl/<name>---ps` (`texld---ps-2-0` for texld; the registers
+pages as named). Where a page is silent, the interpreter's choice is
+named.
 
 - **Sources:** swizzle, then modifier (as 1.1). `_abs` then negate for
-  `_absneg`. `_dz`/`_dw` divide `xy` by `z` or `w` (recalled).
+  `_absneg`. `_dz`/`_dw` (1.4) are not run yet.
 - **Destination:** write mask, then `_sat` to [0, 1]. `_pp` permits
   fp16 and changes nothing in an fp32 interpreter. `_centroid` matters
   only with multisampling, which is declined throughout.
-- **From the header:** `sincos` in 2.x takes two constant sources holding
-  `D3DSINCOSCONST1`/`2` (MW `d3d9types.h:467-468`); 3.0 drops them.
-- **Recalled, to check:** `rcp` and `rsq` of 0 give +infinity, `rsq` and
-  `log` take the absolute value, `rcp`/`rsq`/`exp`/`log` replicate one
-  scalar to the mask; `pow(x, y) = exp2(y * log2(|x|))`; `nrm` of a zero
-  vector is undefined; `exp`/`log` are full precision, `expp`/`logp`
-  partial; `cmp d, a, b, c` is `a >= 0 ? b : c` per component; `dp2add`
-  is `a.x*b.x + a.y*b.y + c.sel`; `frc` is `x - floor(x)`; `slt`/`sge`
-  give 1.0 or 0.0; `mova` rounds to nearest; `crs` writes only `xyz`.
-- **Flow control, recalled:** `rep i#` repeats `i#.x` times; `loop aL,
-  i#` runs `i#.x` times from `aL = i#.y` stepping `i#.z`; nesting depth
-  limits are the caps' static (4) and dynamic (24) depths; `if b#` is
-  static, `ifc`/`if p` dynamic; `break` leaves the innermost `loop` or
-  `rep`; `call`/`ret` with labels, a call depth limit of 4 static (and
-  the dynamic limit at 3.0).
-- **Texture, recalled:** `texld` at 2.0 samples `s#` at the coordinate
-  operand's `xy`(`z`), `texldp` divides by `w` first, `texldb` adds `w` to
-  the LOD; `texldl` takes the LOD from `w`; `texldd` takes explicit
-  gradients; implicit LOD for the others comes from the 2x2 quad's
-  derivatives, which is why the interpreter runs a quad. 2.0's
-  dependent-read limit is four levels unless `NODEPENDENTREADLIMIT`. At
-  2.0 `texkill` reads a register, not the interpolated set (in 1.x it
-  reads the set, `ddi8-on-win9x.md` section 6).
-- **Outputs, recalled:** `oC0` is required unless the shader kills
-  everything; `oC1-3` need `NumSimultaneousRTs` above 1. `oDepth` must be
-  written on every path if written on any, and replaces interpolated
-  depth for the test (the plan cites Microsoft Learn's Output Depth
-  Register for this). Fog after the shader up to 2.x; at 3.0 the shader
-  owns fog (recalled).
-- **3.0 inputs:** `v0-v9` with semantics by `dcl` usage, interpolated
-  per the declaration; `vPos` is the pixel centre in window coordinates;
-  `vFace` is positive for front faces (recalled, including which sign
-  and the half-pixel offset).
+- **Documented:**
+  - `rcp`: 1/x on a replicate swizzle, 1 gives exactly 1, 0 gives
+    infinity. The sign of that infinity is not stated: positive here.
+  - `rsq`: 1/sqrt(|x|), 0 gives infinity.
+  - `exp`: 2^x to every channel.
+  - `log`: log2(|x|), and 0 gives -FLT_MAX, not -infinity.
+  - `pow`: |src0|^src1. The page also offers exp(src1 · log(src0)), which
+    drops the abs, and leaves 0^0 unstated. Here 0 to a positive power is
+    0, and to the power 0 is 1.
+  - `nrm`: all four components times 1/sqrt(x² + y² + z²), FLT_MAX for a
+    zero vector. So w is scaled too.
+  - `frc`: x - floor(x).
+  - `crs`: the right-handed cross of xyz; w is not written.
+  - `cmp`: src1 where src0 >= 0, else src2, per channel.
+  - `dp2add`: src0.x·src1.x + src0.y·src1.y + src2's replicate.
+  - `lrp`: src0·src1 + (1 - src0)·src2.
+  - `sincos`: in 2.x it takes two constant sources holding
+    `D3DSINCOSCONST1`/`2`, writes x = cos and y = sin, and leaves the
+    other components undefined except w. In 3.0 there are no constants
+    and the others are untouched. Here they are left alone in both.
+- **Flow control, documented:**
+  - `rep i#`: `i#.x` turns, at most 255.
+  - `loop aL, i#`: `i#.x` turns, aL starting at `i#.y` and stepping by
+    `i#.z`. The value of aL after the loop is not stated: here it returns
+    to what it was.
+  - Nesting: 24 dynamic, and 4 loop/rep and 4 call deep (flow-control
+    page).
+  - `setp_comp`: per channel into p0. `(!p0)` negates.
+  - `if_comp`: the page's pseudocode reads as jumping when the comparison
+    holds; its own example runs the block when it holds. The example is
+    taken, as HLSL's `if` would.
+- **Texture, documented:**
+  - `texld`: a 2D sampler reads `.xy`, cube and volume `.xyz`.
+  - `texldp`: every coordinate over w.
+  - `texldb`: w is added to the level of detail, at most ±3 at 2.x
+    (-16 to +15 at 3.0).
+  - `texldl`: the level is w.
+  - `texldd`: explicit gradients.
+  - `dsx`/`dsy`: "adjacent pixels", the formula hardware-defined. Here
+    they are fine derivatives, each row and each column its own; texld's
+    implicit level reads the same differences.
+  - `texkill`: the pixel goes when any of x, y, z is below 0; w is not
+    tested. At 2.0 it reads the register its operand names (the page
+    states the register for 1.4 only).
+- **Outputs, documented (Output Depth Register page):**
+  - `oDepth` replaces the interpolated depth.
+  - At 2.x it is written once, by `mov`, outside flow control.
+  - At 3.0 it is written on every path if on any.
+  - Its range is [0, 1]; clamping is not stated, and only `_sat` clamps
+    here.
+  - Fog after the shader up to 2.x, and the shader's own at 3.0, is
+    recalled, not checked.
+- **3.0 inputs (ps_3_0 registers page):**
+  - `v0-v9`, with semantics by `dcl`.
+  - `vPos`: the pixel's x and y, z and w undefined. The pixel-centre
+    offset is not stated.
+  - `vFace`: below 0 is a back face; compare with 0 only.
 
 ## 7. Open questions, and the step that settles each
 

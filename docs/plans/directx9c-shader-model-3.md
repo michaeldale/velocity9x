@@ -308,6 +308,16 @@ Each step names its gate. A step that touches code ends with
      corpus of `test_d3d_ps11.c` run through the new path with identical
      results. Per the project rule, a failing test first where a rule is
      added.
+   - Progress (2026-12-06):
+     - 2a, the parser (`include\velocity9x\shader9.h`, `d3d_shader9.c`),
+       is done.
+     - 2b, the interpreter (`d3d_shader9_ref.c`, with runtime-free maths
+       in `d3d_sm_math.c`), runs 2.0/2.x/3.0 pixel shaders over a quad.
+       Its golden tests are worked from the Microsoft Learn pages
+       recorded in the spec's section 6.
+     - Not yet: 1.x pixel shaders through the new path (2c, then the PS
+       1.1 corpus), vertex shaders, and the validator against claimed
+       caps.
 
 3. **PS 2.0 on GCN, host.** Lower the IR to GCN 3 words beside
    `vi_ps11.c`: 12 temps, 32 constants, 16 samplers, 8 coordinate sets,

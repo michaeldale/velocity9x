@@ -245,4 +245,75 @@ typedef struct v9x_sm_program {
 v9x_u32 v9x_sm_parse(const v9x_u32 *tokens, v9x_u32 dwords,
                      V9X_SM_PROGRAM *program, v9x_u32 *where);
 
+/*
+ * The reference interpreter (host only, d3d_shader9_ref.c): a 2.0, 2.x or
+ * 3.0 pixel shader over one 2x2 quad, the four pixels in lock-step so
+ * dsx, dsy and texld's implicit level of detail have neighbours. Lanes:
+ * 0 at (x, y), 1 at (x + 1, y), 2 at (x, y + 1), 3 at (x + 1, y + 1).
+ * fp32, with the instructions' documented special cases (Microsoft
+ * Learn's asm reference, tabled in docs\specifications\ddi9-on-win9x.md
+ * section 6). 1.x pixel shaders and vertex shaders are not run yet.
+ */
+#define V9X_SM_LANES 4u
+
+/* How a texture instruction asks for its level of detail. */
+#define V9X_SM_LOD_IMPLICIT  0u   /* texld, texldp: from ddx and ddy      */
+#define V9X_SM_LOD_BIASED    1u   /* texldb: implicit plus value          */
+#define V9X_SM_LOD_EXPLICIT  2u   /* texldl: value                        */
+#define V9X_SM_LOD_GRADIENTS 3u   /* texldd: ddx and ddy as given         */
+
+/* One texture lookup: the lane, the sampler and its dcl texture type (0
+ * undeclared, 2 2D, 3 cube, 4 volume), the coordinates (texldp's already
+ * divided by w), their derivatives across the quad (or texldd's own) and
+ * the bias or level. */
+typedef struct v9x_sm_texreq {
+    v9x_u32 lane;
+    v9x_u32 sampler;
+    v9x_u32 type;
+    v9x_u32 lod;            /* V9X_SM_LOD_* */
+    float coord[4];
+    float ddx[4];
+    float ddy[4];
+    float value;
+} V9X_SM_TEXREQ;
+
+typedef void (*v9x_sm_sample_fn)(void *user, const V9X_SM_TEXREQ *req,
+                                 float rgba[4]);
+
+/* The application's constants, before the shader's def, defi and defb:
+ * c_count float registers at c, and the integer and boolean ones. */
+typedef struct v9x_sm_constants {
+    const float (*c)[4];
+    v9x_u32 c_count;
+    v9x_s32 i[16][4];
+    v9x_u32 b[16];
+} V9X_SM_CONSTANTS;
+
+/* Each lane's inputs: v0-v9 (2.x reads v0 and v1, the colours), t0-t7
+ * (before 3.0), vPos's x and y; and the primitive's vFace. */
+typedef struct v9x_sm_quad {
+    float v[V9X_SM_LANES][10][4];
+    float t[V9X_SM_LANES][8][4];
+    float pos[V9X_SM_LANES][2];
+    float face;
+} V9X_SM_QUAD;
+
+/* Each lane's oC0-oC3 and oDepth; bit n of depth_written and killed for
+ * lane n. A killed lane still runs to the end, its results not to be
+ * used, as its neighbours' derivatives may read it. */
+typedef struct v9x_sm_result {
+    float oc[V9X_SM_LANES][4][4];
+    float depth[V9X_SM_LANES];
+    v9x_u32 depth_written;
+    v9x_u32 killed;
+} V9X_SM_RESULT;
+
+/* Run program over the quad. V9X_SM_OK, V9X_SM_UNSUPPORTED for a shader
+ * it does not run, V9X_SM_INVALID for one that goes wrong at run time
+ * (a call too deep, a sampler with no sample function). */
+v9x_u32 v9x_sm_run(const V9X_SM_PROGRAM *program,
+                   const V9X_SM_CONSTANTS *constants,
+                   const V9X_SM_QUAD *quad, v9x_sm_sample_fn sample,
+                   void *user, V9X_SM_RESULT *result);
+
 #endif
