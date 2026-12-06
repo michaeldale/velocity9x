@@ -17,9 +17,10 @@ a swizzle-word byte swap was found
 program builder (one D3D stage, specular, table fog), blending, alpha
 test, specular and fog, exact within 2 a channel; the fog factor goes in
 texture coordinate set 7 (the specular alpha reads 1.0 on this path) and
-MODULATE2X doubles by an add (the 2X scale code did nothing). Left in
-Phase 3: swizzled textures (wrap), mipmaps, 16-bit and DXT formats, a
-second stage, stencil. Michael accepted
+MODULATE2X doubles by an add (the 2X scale code did nothing). Then
+swizzled textures with REPEAT, mipmaps, R5G6B5, A1R5G5B5, A4R4G4B4 and
+DXT1, all exact (boot 27). Left in Phase 3: DXT3/5, a second stage,
+stencil; the swizzle stays on the CPU for now. Michael accepted
 the four decisions below on 2026-12-06 (programs, SIFM, no software
 Direct3D meanwhile, a 1 MiB reserve). He asked for it on 2026-12-06
 after the 2D work in [nvidia-nv34.md](nvidia-nv34.md) finished: GDI and
