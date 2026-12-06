@@ -13,9 +13,13 @@ fragment-program encoder (host test rebuilds EXA's words), Gouraud, the
 divide by w on the fixed-function path, Z16/Z24S8 depth test and clear,
 and RECT textures (replace, modulate) are exact at 32 and 16 bpp, after
 a swizzle-word byte swap was found
-([record](../decisions/2026-12-06-nv34-3d-phase3.md)). Left in Phase 3:
-blending, alpha test, fog, specular, SIFM-swizzled textures, mipmaps,
-other texture formats, the keyed program builder. Michael accepted
+([record](../decisions/2026-12-06-nv34-3d-phase3.md)). Then the keyed
+program builder (one D3D stage, specular, table fog), blending, alpha
+test, specular and fog, exact within 2 a channel; the fog factor goes in
+texture coordinate set 7 (the specular alpha reads 1.0 on this path) and
+MODULATE2X doubles by an add (the 2X scale code did nothing). Left in
+Phase 3: swizzled textures (wrap), mipmaps, 16-bit and DXT formats, a
+second stage, stencil. Michael accepted
 the four decisions below on 2026-12-06 (programs, SIFM, no software
 Direct3D meanwhile, a 1 MiB reserve). He asked for it on 2026-12-06
 after the 2D work in [nvidia-nv34.md](nvidia-nv34.md) finished: GDI and

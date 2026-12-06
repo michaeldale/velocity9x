@@ -100,6 +100,9 @@
 #define V9X_NV34_3D_COLOUR_ATTR     3ul
 #define V9X_NV34_3D_POSITION_ATTR   0ul
 #define V9X_NV34_3D_TEX0_ATTR       8ul
+/* NV10-style attribute numbering: 0 position, 1 weight, 2 normal,
+ * 3 colour, 4 secondary colour, 5 fog, 8 and up texture coordinates. */
+#define V9X_NV34_3D_SPECULAR_ATTR   4ul
 
 /* Texture unit words (nv30-40_3d.xml.h, nv30_texture.c). The swizzle
  * word's low half for a format whose components land in order, as
@@ -711,9 +714,18 @@ void v9x_nv34_3d_build_vertex(struct v9x_nv34_3d_stream *stream,
 {
     v9x_nv34_3d_four(stream, M_VTX_ATTR_4F(V9X_NV34_3D_COLOUR_ATTR),
                      vertex->colour);
+    if (vertex->has_specular) {
+        v9x_nv34_3d_four(stream, M_VTX_ATTR_4F(V9X_NV34_3D_SPECULAR_ATTR),
+                         vertex->specular);
+    }
     if (vertex->has_tex) {
         v9x_nv34_3d_four(stream, M_VTX_ATTR_4F(V9X_NV34_3D_TEX0_ATTR),
                          vertex->tex);
+    }
+    if (vertex->has_extra && vertex->extra_attr != 0ul &&
+        vertex->extra_attr < 16ul) {
+        v9x_nv34_3d_four(stream, M_VTX_ATTR_4F(vertex->extra_attr),
+                         vertex->extra);
     }
     v9x_nv34_3d_four(stream, M_VTX_ATTR_4F(V9X_NV34_3D_POSITION_ATTR),
                      vertex->position);
@@ -801,6 +813,263 @@ void v9x_nv34_3d_build_texture_off(struct v9x_nv34_3d_stream *stream,
                                    unsigned long unit)
 {
     v9x_nv34_3d_one(stream, M_TEX_ENABLE(unit), 0ul);
+}
+
+void v9x_nv34_3d_build_blend(struct v9x_nv34_3d_stream *stream,
+                             unsigned long enable, unsigned long src,
+                             unsigned long dst)
+{
+    /* ENABLE, SRC (rgb | alpha << 16), DST, COLOR, EQUATION. */
+    v9x_nv34_3d_method(stream, M_BLEND_FUNC_ENABLE, 5ul);
+    v9x_nv34_3d_word(stream, enable ? 1ul : 0ul);
+    v9x_nv34_3d_word(stream, src | (src << 16));
+    v9x_nv34_3d_word(stream, dst | (dst << 16));
+    v9x_nv34_3d_word(stream, 0ul);
+    v9x_nv34_3d_word(stream, V_BLEND_EQUATION_ADD);
+}
+
+void v9x_nv34_3d_build_alpha_test(struct v9x_nv34_3d_stream *stream,
+                                  unsigned long enable, unsigned long func,
+                                  unsigned long ref)
+{
+    v9x_nv34_3d_method(stream, M_ALPHA_FUNC_ENABLE, 3ul);
+    v9x_nv34_3d_word(stream, enable ? 1ul : 0ul);
+    v9x_nv34_3d_word(stream, func);
+    v9x_nv34_3d_word(stream, ref & 0xfful);
+}
+
+/* Fixed-function program helpers: registers R0 texel, R1 result, R2
+ * secondary colour. */
+#define FFP_R_TEXEL             0ul
+#define FFP_R_RESULT            1ul
+#define FFP_R_SPECULAR          2ul
+#define FFP_MASK_RGB            0x07ul  /* x y z */
+#define FFP_MASK_A              0x08ul  /* w     */
+#define FFP_SWZ_XXXX            0x00ul
+#define FFP_TEXCOORDS_TEX7      0x80ul
+
+static void v9x_nv34_ffp_src(struct v9x_nv34_fp_src *src, unsigned long kind,
+                             unsigned long index, unsigned long swizzle)
+{
+    src->kind = kind;
+    src->index = index;
+    src->swizzle = swizzle;
+    src->negate = 0ul;
+}
+
+static void v9x_nv34_ffp_clear(struct v9x_nv34_fp_insn *insn)
+{
+    unsigned long i;
+
+    insn->opcode = 0ul;
+    insn->dst = 0ul;
+    insn->dst_half = 0ul;
+    insn->mask = 0ul;
+    insn->saturate = 0ul;
+    insn->scale = 0ul;
+    insn->unit = 0ul;
+    for (i = 0ul; i < 3ul; ++i) {
+        v9x_nv34_ffp_src(&insn->src[i], V9X_NV34_FP_SRC_NONE, 0ul,
+                         V9X_NV34_FP_SWZ_XYZW);
+    }
+    for (i = 0ul; i < 4ul; ++i) {
+        insn->constant[i] = 0ul;
+    }
+}
+
+/* One stage op into R1 under mask: arg texel R0, diffuse f[COL0]. */
+static v9x_status v9x_nv34_ffp_op(struct v9x_nv34_fp *fp, unsigned long op,
+                                  unsigned long mask)
+{
+    struct v9x_nv34_fp_insn insn;
+
+    v9x_nv34_ffp_clear(&insn);
+    insn.dst = FFP_R_RESULT;
+    insn.mask = mask;
+    switch (op) {
+    case V9X_NV34_FFP_DIFFUSE:
+        insn.opcode = V9X_NV34_FP_OP_MOV;
+        v9x_nv34_ffp_src(&insn.src[0], V9X_NV34_FP_SRC_INPUT,
+                         V9X_NV34_FP_IN_COL0, V9X_NV34_FP_SWZ_XYZW);
+        break;
+    case V9X_NV34_FFP_TEXTURE:
+        insn.opcode = V9X_NV34_FP_OP_MOV;
+        v9x_nv34_ffp_src(&insn.src[0], V9X_NV34_FP_SRC_TEMP, FFP_R_TEXEL,
+                         V9X_NV34_FP_SWZ_XYZW);
+        break;
+    case V9X_NV34_FFP_MODULATE:
+    case V9X_NV34_FFP_MODULATE2X:
+        insn.opcode = V9X_NV34_FP_OP_MUL;
+        v9x_nv34_ffp_src(&insn.src[0], V9X_NV34_FP_SRC_TEMP, FFP_R_TEXEL,
+                         V9X_NV34_FP_SWZ_XYZW);
+        v9x_nv34_ffp_src(&insn.src[1], V9X_NV34_FP_SRC_INPUT,
+                         V9X_NV34_FP_IN_COL0, V9X_NV34_FP_SWZ_XYZW);
+        if (op == V9X_NV34_FFP_MODULATE2X) {
+            v9x_status status = v9x_nv34_fp_emit(fp, &insn);
+
+            if (status != V9X_STATUS_OK) {
+                return status;
+            }
+            /* Doubled by an add: the result-scale code 1 (2X) Mesa
+             * defines left the product as it was on the card (boot 23). */
+            v9x_nv34_ffp_clear(&insn);
+            insn.opcode = V9X_NV34_FP_OP_ADD;
+            insn.dst = FFP_R_RESULT;
+            insn.mask = mask;
+            insn.saturate = 1ul;
+            v9x_nv34_ffp_src(&insn.src[0], V9X_NV34_FP_SRC_TEMP,
+                             FFP_R_RESULT, V9X_NV34_FP_SWZ_XYZW);
+            v9x_nv34_ffp_src(&insn.src[1], V9X_NV34_FP_SRC_TEMP,
+                             FFP_R_RESULT, V9X_NV34_FP_SWZ_XYZW);
+        }
+        break;
+    case V9X_NV34_FFP_ADD:
+        insn.opcode = V9X_NV34_FP_OP_ADD;
+        insn.saturate = 1ul;
+        v9x_nv34_ffp_src(&insn.src[0], V9X_NV34_FP_SRC_TEMP, FFP_R_TEXEL,
+                         V9X_NV34_FP_SWZ_XYZW);
+        v9x_nv34_ffp_src(&insn.src[1], V9X_NV34_FP_SRC_INPUT,
+                         V9X_NV34_FP_IN_COL0, V9X_NV34_FP_SWZ_XYZW);
+        break;
+    case V9X_NV34_FFP_BLEND_TEXTURE_ALPHA:
+        /* LRP: texel.a * texel + (1 - texel.a) * diffuse. */
+        insn.opcode = V9X_NV34_FP_OP_LRP;
+        v9x_nv34_ffp_src(&insn.src[0], V9X_NV34_FP_SRC_TEMP, FFP_R_TEXEL,
+                         V9X_NV34_FP_SWZ_WWWW);
+        v9x_nv34_ffp_src(&insn.src[1], V9X_NV34_FP_SRC_TEMP, FFP_R_TEXEL,
+                         V9X_NV34_FP_SWZ_XYZW);
+        v9x_nv34_ffp_src(&insn.src[2], V9X_NV34_FP_SRC_INPUT,
+                         V9X_NV34_FP_IN_COL0, V9X_NV34_FP_SWZ_XYZW);
+        break;
+    default:
+        return V9X_STATUS_UNSUPPORTED;
+    }
+    return v9x_nv34_fp_emit(fp, &insn);
+}
+
+static int v9x_nv34_ffp_reads_texture(unsigned long op)
+{
+    return op != V9X_NV34_FFP_DIFFUSE;
+}
+
+v9x_status v9x_nv34_ffp_build(const struct v9x_nv34_ffp_key *key,
+                              struct v9x_nv34_fp *fp,
+                              unsigned long *fog_word,
+                              unsigned long *texcoords)
+{
+    struct v9x_nv34_fp_insn insn;
+    unsigned long i;
+    int texture;
+    v9x_status status;
+
+    if (key == 0 || fp == 0 || fog_word == 0 || texcoords == 0) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    if (key->colour_op > V9X_NV34_FFP_BLEND_TEXTURE_ALPHA ||
+        (key->alpha_op != V9X_NV34_FFP_DIFFUSE &&
+         key->alpha_op != V9X_NV34_FFP_TEXTURE &&
+         key->alpha_op != V9X_NV34_FFP_MODULATE)) {
+        return V9X_STATUS_UNSUPPORTED;
+    }
+
+    if (key->fog && key->fog_source > V9X_NV34_FFP_FOG_TEX7) {
+        return V9X_STATUS_UNSUPPORTED;
+    }
+
+    v9x_nv34_fp_init(fp);
+    *fog_word = 0ul;
+    texture = v9x_nv34_ffp_reads_texture(key->colour_op) ||
+              v9x_nv34_ffp_reads_texture(key->alpha_op);
+    *texcoords = texture ? 1ul : 0ul;
+    if (key->fog && key->fog_source == V9X_NV34_FFP_FOG_TEX7) {
+        *texcoords |= FFP_TEXCOORDS_TEX7;
+    }
+
+    if (texture) {
+        v9x_nv34_ffp_clear(&insn);
+        insn.opcode = V9X_NV34_FP_OP_TEX;
+        insn.dst = FFP_R_TEXEL;
+        insn.mask = V9X_NV34_FP_MASK_XYZW;
+        v9x_nv34_ffp_src(&insn.src[0], V9X_NV34_FP_SRC_INPUT,
+                         V9X_NV34_FP_IN_TEX(0ul), V9X_NV34_FP_SWZ_XYZW);
+        status = v9x_nv34_fp_emit(fp, &insn);
+        if (status != V9X_STATUS_OK) {
+            return status;
+        }
+    }
+    status = v9x_nv34_ffp_op(fp, key->colour_op, FFP_MASK_RGB);
+    if (status == V9X_STATUS_OK) {
+        status = v9x_nv34_ffp_op(fp, key->alpha_op, FFP_MASK_A);
+    }
+    if (status != V9X_STATUS_OK) {
+        return status;
+    }
+
+    /* The secondary colour to a temporary: one input an instruction. */
+    if (key->specular ||
+        (key->fog && key->fog_source == V9X_NV34_FFP_FOG_SPECULAR_ALPHA)) {
+        v9x_nv34_ffp_clear(&insn);
+        insn.opcode = V9X_NV34_FP_OP_MOV;
+        insn.dst = FFP_R_SPECULAR;
+        insn.mask = V9X_NV34_FP_MASK_XYZW;
+        v9x_nv34_ffp_src(&insn.src[0], V9X_NV34_FP_SRC_INPUT,
+                         V9X_NV34_FP_IN_COL1, V9X_NV34_FP_SWZ_XYZW);
+        status = v9x_nv34_fp_emit(fp, &insn);
+    }
+    if (status == V9X_STATUS_OK && key->specular) {
+        v9x_nv34_ffp_clear(&insn);
+        insn.opcode = V9X_NV34_FP_OP_ADD;
+        insn.dst = FFP_R_RESULT;
+        insn.mask = FFP_MASK_RGB;
+        insn.saturate = 1ul;
+        v9x_nv34_ffp_src(&insn.src[0], V9X_NV34_FP_SRC_TEMP, FFP_R_RESULT,
+                         V9X_NV34_FP_SWZ_XYZW);
+        v9x_nv34_ffp_src(&insn.src[1], V9X_NV34_FP_SRC_TEMP, FFP_R_SPECULAR,
+                         V9X_NV34_FP_SWZ_XYZW);
+        status = v9x_nv34_fp_emit(fp, &insn);
+    }
+    if (status == V9X_STATUS_OK && key->fog) {
+        /* LRP: f * result + (1 - f) * fog colour, f in specular alpha. */
+        v9x_nv34_ffp_clear(&insn);
+        insn.opcode = V9X_NV34_FP_OP_LRP;
+        insn.dst = FFP_R_RESULT;
+        insn.mask = FFP_MASK_RGB;
+        if (key->fog_source == V9X_NV34_FFP_FOG_FOGC) {
+            v9x_nv34_ffp_src(&insn.src[0], V9X_NV34_FP_SRC_INPUT,
+                             V9X_NV34_FP_IN_FOGC, FFP_SWZ_XXXX);
+        } else if (key->fog_source == V9X_NV34_FFP_FOG_TEX7) {
+            v9x_nv34_ffp_src(&insn.src[0], V9X_NV34_FP_SRC_INPUT,
+                             V9X_NV34_FP_IN_TEX(7ul), FFP_SWZ_XXXX);
+        } else {
+            v9x_nv34_ffp_src(&insn.src[0], V9X_NV34_FP_SRC_TEMP,
+                             FFP_R_SPECULAR, V9X_NV34_FP_SWZ_WWWW);
+        }
+        v9x_nv34_ffp_src(&insn.src[1], V9X_NV34_FP_SRC_TEMP, FFP_R_RESULT,
+                         V9X_NV34_FP_SWZ_XYZW);
+        v9x_nv34_ffp_src(&insn.src[2], V9X_NV34_FP_SRC_CONST, 0ul,
+                         V9X_NV34_FP_SWZ_XYZW);
+        for (i = 0ul; i < 4ul; ++i) {
+            insn.constant[i] = key->fog_colour[i];
+        }
+        *fog_word = fp->count + 4ul;
+        status = v9x_nv34_fp_emit(fp, &insn);
+    }
+    if (status != V9X_STATUS_OK) {
+        return status;
+    }
+
+    v9x_nv34_ffp_clear(&insn);
+    insn.opcode = V9X_NV34_FP_OP_MOV;
+    insn.dst = 0ul;
+    insn.dst_half = 1ul;
+    insn.mask = V9X_NV34_FP_MASK_XYZW;
+    v9x_nv34_ffp_src(&insn.src[0], V9X_NV34_FP_SRC_TEMP, FFP_R_RESULT,
+                     V9X_NV34_FP_SWZ_XYZW);
+    status = v9x_nv34_fp_emit(fp, &insn);
+    if (status != V9X_STATUS_OK) {
+        return status;
+    }
+    return v9x_nv34_fp_end(fp);
 }
 
 static void v9x_nv34_3d_vertex(struct v9x_nv34_3d_stream *stream,

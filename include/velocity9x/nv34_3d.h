@@ -197,7 +197,75 @@ struct v9x_nv34_3d_vertex {
     unsigned long colour[4];
     unsigned long tex[4];
     unsigned long has_tex;
+    /* The secondary colour (attribute 4), D3D's specular with the table
+     * fog factor in its alpha (d3d_fog.h), sent if has_specular. */
+    unsigned long specular[4];
+    unsigned long has_specular;
+    /* One more attribute, sent if has_extra: the fog factor's carrier
+     * (V9X_NV34_FFP_FOG_ATTR or _TEX7_ATTR). */
+    unsigned long extra[4];
+    unsigned long extra_attr;
+    unsigned long has_extra;
 };
+
+/* Blending: src and dst are GL factor codes (0 zero, 1 one, 302h source
+ * alpha, 303h one minus source alpha, ...), the same for colour and alpha;
+ * equation FUNC_ADD. Alpha test: func as DEPTH_FUNC's codes, ref 0..255. */
+#define V9X_NV34_3D_BLEND_ZERO          0x0000ul
+#define V9X_NV34_3D_BLEND_ONE           0x0001ul
+#define V9X_NV34_3D_BLEND_SRC_ALPHA     0x0302ul
+#define V9X_NV34_3D_BLEND_INV_SRC_ALPHA 0x0303ul
+#define V9X_NV34_3D_FUNC_GREATER        0x00000204ul
+void v9x_nv34_3d_build_blend(struct v9x_nv34_3d_stream *stream,
+                             unsigned long enable, unsigned long src,
+                             unsigned long dst);
+void v9x_nv34_3d_build_alpha_test(struct v9x_nv34_3d_stream *stream,
+                                  unsigned long enable, unsigned long func,
+                                  unsigned long ref);
+
+/*
+ * The fixed-function fragment program for one texture stage, as D3D's
+ * stage 0 with specular and table fog after it. Colour op and alpha op
+ * as below; specular adds the secondary colour's rgb (saturated); fog
+ * blends towards fog_colour by the secondary colour's alpha (D3D's fog
+ * factor: 1 no fog). The fog colour is a constant inside the program:
+ * *fog_word is the index of its first word (red, green, blue, alpha as
+ * IEEE floats), to patch when it changes, or 0 with no fog.
+ */
+#define V9X_NV34_FFP_DIFFUSE            0ul  /* SELECTARG1 diffuse  */
+#define V9X_NV34_FFP_TEXTURE            1ul  /* SELECTARG1 texture  */
+#define V9X_NV34_FFP_MODULATE           2ul
+#define V9X_NV34_FFP_MODULATE2X         3ul
+#define V9X_NV34_FFP_ADD                4ul
+#define V9X_NV34_FFP_BLEND_TEXTURE_ALPHA 5ul
+
+/*
+ * Where the fog factor comes from. The secondary colour's alpha, where
+ * D3D keeps it, reads 1.0 in the program on the fixed-function vertex
+ * path (M-28DFMK boot 23, docs\decisions\2026-12-06-nv34-3d-phase3.md),
+ * so the factor is sent in another attribute's x: the fog coordinate
+ * (attribute 5, input FOGC) or texture coordinate set 7 (attribute 15,
+ * input TEX7, texcoords bit 7).
+ */
+#define V9X_NV34_FFP_FOG_SPECULAR_ALPHA 0ul
+#define V9X_NV34_FFP_FOG_FOGC           1ul
+#define V9X_NV34_FFP_FOG_TEX7           2ul
+#define V9X_NV34_FFP_FOG_ATTR           5ul
+#define V9X_NV34_FFP_TEX7_ATTR          15ul
+
+struct v9x_nv34_ffp_key {
+    unsigned long colour_op;
+    unsigned long alpha_op;    /* DIFFUSE, TEXTURE or MODULATE */
+    unsigned long specular;
+    unsigned long fog;
+    unsigned long fog_source;
+    unsigned long fog_colour[4];
+};
+
+v9x_status v9x_nv34_ffp_build(const struct v9x_nv34_ffp_key *key,
+                              struct v9x_nv34_fp *fp,
+                              unsigned long *fog_word,
+                              unsigned long *texcoords);
 
 /*
  * Mesa's pass-through vertex program for vertices already in window

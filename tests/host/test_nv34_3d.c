@@ -358,8 +358,72 @@ static void test_texture_depth_clear(void)
     CHECK(stream.words[4] == HEADER(0x1d94, 1) && stream.words[5] == 3ul);
 }
 
+/* The keyed fixed-function builder: instruction by instruction for
+ * MODULATE/MODULATE, and the fog constant's place for a fogged,
+ * specular DIFFUSE program. */
+static void test_ffp(void)
+{
+    static struct v9x_nv34_fp fp;
+    struct v9x_nv34_ffp_key key;
+    unsigned long fog_word;
+    unsigned long texcoords;
+
+    memset(&key, 0, sizeof(key));
+    key.colour_op = V9X_NV34_FFP_MODULATE;
+    key.alpha_op = V9X_NV34_FFP_MODULATE;
+    CHECK(v9x_nv34_ffp_build(&key, &fp, &fog_word, &texcoords) ==
+          V9X_STATUS_OK);
+    CHECK(texcoords == 1ul && fog_word == 0ul);
+    /* TEX R0, f[TEX0], t[0]; MUL R1.xyz; MUL R1.w; MOV H0, R1 END;
+     * NOP END. */
+    CHECK(fp.count == 20ul);
+    CHECK(fp.words[0] == 0x17009e00ul);
+    CHECK(fp.words[4] == (0x02000000ul | (0x7ul << 9) | (1ul << 1) |
+                          (1ul << 13)));
+    CHECK(fp.words[8] == (0x02000000ul | (0x8ul << 9) | (1ul << 1) |
+                          (1ul << 13)));
+    CHECK(fp.words[12] == (0x01000000ul | (0xful << 9) | 0x80ul | 1ul));
+    CHECK(fp.words[13] == (0x1c9c0000ul | (1ul << 2) | (0xe4ul << 9)));
+    CHECK(fp.words[16] == 1ul);
+    CHECK(fp.control == 0ul);
+
+    memset(&key, 0, sizeof(key));
+    key.colour_op = V9X_NV34_FFP_DIFFUSE;
+    key.alpha_op = V9X_NV34_FFP_DIFFUSE;
+    key.specular = 1ul;
+    key.fog = 1ul;
+    key.fog_colour[0] = 0x3f800000ul;
+    key.fog_colour[3] = 0x3f800000ul;
+    CHECK(v9x_nv34_ffp_build(&key, &fp, &fog_word, &texcoords) ==
+          V9X_STATUS_OK);
+    CHECK(texcoords == 0ul);
+    CHECK(fog_word != 0ul && fp.words[fog_word] == 0x3f800000ul &&
+          fp.words[fog_word + 1ul] == 0ul);
+    /* The LRP's third source is the constant. */
+    CHECK((fp.words[fog_word - 1ul] & 3ul) == 2ul);
+    CHECK((fp.words[fog_word - 4ul] >> 24) == 0x1ful);
+    CHECK(fp.regs == 3ul && fp.control == 1ul);
+
+    /* Fog from texture coordinate set 7: the LRP reads input TEX7.x,
+     * texcoords gains bit 7, and without specular there is no MOV of
+     * the secondary colour (two registers). */
+    key.specular = 0ul;
+    key.fog_source = V9X_NV34_FFP_FOG_TEX7;
+    CHECK(v9x_nv34_ffp_build(&key, &fp, &fog_word, &texcoords) ==
+          V9X_STATUS_OK);
+    CHECK(texcoords == 0x80ul);
+    CHECK(((fp.words[fog_word - 4ul] >> 13) & 0xful) == 11ul);
+    CHECK(((fp.words[fog_word - 3ul] >> 9) & 0xfful) == 0ul);
+    CHECK(fp.regs == 2ul);
+
+    key.alpha_op = V9X_NV34_FFP_ADD;
+    CHECK(v9x_nv34_ffp_build(&key, &fp, &fog_word, &texcoords) ==
+          V9X_STATUS_UNSUPPORTED);
+}
+
 unsigned int v9x_run_nv34_3d_tests(void)
 {
+    test_ffp();
     test_float();
     test_context();
     test_encoder();
