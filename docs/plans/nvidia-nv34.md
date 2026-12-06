@@ -17,8 +17,13 @@ leave the channel, PGRAPH and instance memory untouched (only the pixel
 clock and PRAMDAC general control move). Phase 5 done
 ([record](../decisions/2026-12-06-nv34-hal-engine.md)): DirectDraw fill
 and copy run on the engine, V9XBLTX byte-exact at 16 and 32 bpp (32 bpp
-copies in A8R8G8B8, which keeps the top byte). Next: Phase 6 (GDI),
-Phase 3 (the whole BAR1), Phase 7 (flips). Register facts below come from the sources named under
+copies in A8R8G8B8, which keeps the top byte). Phase 6 built and pulled
+back ([record](../decisions/2026-12-06-nv34-no-shadow-freezes.md)): GDI on
+the engine passed V9XGDI at 8 bpp, but the row without its screen shadow
+froze the machine at 16 and 32 bpp, with GDI acceleration off too; with
+the shadow back on both depths passed. The row keeps the shadow and the
+GDI arm is off until the shadow can follow the engine's work. Next: that
+design, or Phase 3 (the whole BAR1), Phase 7 (flips). Register facts below come from the sources named under
 Sources unless a record says the card confirmed them.
 
 Target: the GeForce FX 5200, PCI `10DE:0322` (NV34, nouveau chipset 34h),

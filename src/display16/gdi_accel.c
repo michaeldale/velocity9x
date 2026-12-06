@@ -1873,10 +1873,15 @@ void v9x_gdi_accel_configure(void)
      * channel (docs\plans\nvidia-nv34.md, Phase 6); text stays on the CPU
      * (the text gate above). Whether the channel is live is asked per
      * operation at gate 8: the HAL builds it on its first DirectDraw use
-     * or at logon (V9xEngineStart). */
+     * or at logon (V9xEngineStart). Only on a row without the screen
+     * shadow, since the engine draws into video memory behind it; the
+     * FX 5200's row keeps the shadow, because M-28DFMK froze without it
+     * (docs\decisions\2026-12-06-nv34-no-shadow-freezes.md), so the arm
+     * is off there until the shadow can follow the engine's work. */
     v9x_gdi_nv34_reserve = 0ul;
     if (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_NV34 &&
-        (v9x_driver_pdevice == 0 ||
+        (device == 0 || device->screen_shadow != 0u ||
+         v9x_driver_pdevice == 0 ||
          (v9x_driver_pdevice->deBitsPixel != 8 &&
           v9x_driver_pdevice->deBitsPixel != 16 &&
           v9x_driver_pdevice->deBitsPixel != 32))) {

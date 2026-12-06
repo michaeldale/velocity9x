@@ -112,13 +112,17 @@ const V9X_HW16_DEVICE v9x_nv34_device = {
     V9X_HW16_WC_VRAM,
     0,                      /* write_combine_fallback */
     /*
-     * No screen shadow: GDI's fills and copies go to the engine, which
-     * draws into video memory past any shadow (gdi_accel.c's NV34 arm), as
-     * on the GT218. Until the HAL has built the channel (the first
-     * DirectDraw use, or V9xEngineStart at logon), GDI draws on the CPU
-     * straight into video memory, reads crossing 33 MHz PCI.
+     * GDI into the screen shadow at every depth. Without it the machine
+     * froze within minutes at 16 and 32 bpp, in Notepad and while idle, and
+     * with GDI acceleration off as well; with it, 16 and 32 bpp idled and
+     * passed V9XGDI /accel (docs\decisions\2026-12-06-nv34-no-shadow-
+     * freezes.md). The DIB Engine's interleaved writes and reads of video
+     * memory over PCI are the suspect, as on the A8U4I5 Trio64
+     * (docs\issues\2026-09-06-a8u4i5-trio64-hard-locks-on-framebuffer-
+     * readback.md); not proven. So GDI's engine arm is off for this row
+     * (gdi_accel.c): the engine would draw behind the shadow.
      */
-    0u,
+    V9X_HW16_SCREEN_SHADOW,
     0,                      /* engine_pool */
     0u                      /* aperture_from_bar: the VBE's PhysBasePtr */
 };
