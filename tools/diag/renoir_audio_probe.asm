@@ -190,7 +190,7 @@ RAWindows label dword
     dd 058184h, 058188h ; MP0_C2PMSG_33
     dd 05818Ch, 058194h ; MP0_C2PMSG_35, _36
     dd 0581E8h, 0581F0h ; MP0_C2PMSG_58, _59
-    dd 058200h, 058204h ; MP0_C2PMSG_64
+    dd 058200h, 058210h ; MP0_C2PMSG_64 .. _67 (67: the KM ring's write pointer)
     dd 058214h, 058220h ; MP0_C2PMSG_69 .. _71
     dd 058244h, 058248h ; MP0_C2PMSG_81
     dd 058294h, 0582A0h ; MP0_C2PMSG_101 .. _103

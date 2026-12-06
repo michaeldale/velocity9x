@@ -1,7 +1,10 @@
 # Loading the Cezanne's engine microcode through the PSP
 
-Date: 2026-12-06. Status: proposed (Michael chose this path over staying
-at tier 0, 2026-12-06). Nothing coded.
+Date: 2026-12-06. Status: Phases 0 and 1 done the same day on
+M-VEYK4N ([record](../decisions/2026-12-06-cezanne-psp-ring.md)): no
+ring at boot; the PSP takes a GPCOM ring from Windows 98 without the IH
+reroute and releases it. Phase 2 (TMR and SDMA0) next. Michael chose this
+path over staying at tier 0, 2026-12-06.
 
 Parent: [ati-renoir-cezanne-gfx9.md](ati-renoir-cezanne-gfx9.md), whose
 Phase 3 (SDMA0 microcode through its own port, Carrizo's way) is blocked:
