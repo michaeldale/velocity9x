@@ -34,6 +34,11 @@
  *                with both fills and the blit.
  *   /argb        one run at 32 bpp in surface format 0Ah (A8R8G8B8),
  *                compared in all 32 bits.
+ *   /overlap     8, 16 and 32 bpp (A8R8G8B8): fill A, then six blits
+ *                whose source and destination overlap, one per direction,
+ *                against a model that copies through a temporary. Any bad
+ *                pixel, in any region, is a direction the engine gets
+ *                wrong.
  *
  * The desktop is never drawn to and no display register is written; the
  * desktop mode does not matter. A hang costs the owner a power-cycle.
@@ -452,6 +457,40 @@ static void v9x_bring_up(void)
     v9x_write(0x002500ul, 0x00000001ul);
 }
 
+/*
+ * /overlap: blits whose source and destination overlap within the scratch
+ * surface, one in each direction, applied in order after fill A. The model
+ * copies each through a temporary, which is what a correct overlapping
+ * copy produces whatever order the engine walks in.
+ */
+struct v9x_overlap_blit {
+    DWORD sx;
+    DWORD sy;
+    DWORD w;
+    DWORD h;
+    DWORD dx;
+    DWORD dy;
+};
+
+static const struct v9x_overlap_blit v9x_overlap_blits[] = {
+    { 10ul, 10ul, 60ul, 20ul, 14ul, 12ul },  /* down and right */
+    { 14ul, 12ul, 60ul, 20ul,  8ul,  8ul },  /* up and left    */
+    { 20ul, 30ul, 50ul, 15ul, 20ul, 34ul },  /* down only      */
+    { 20ul, 30ul, 50ul, 15ul, 26ul, 30ul },  /* right only     */
+    { 40ul, 40ul, 50ul, 10ul, 36ul, 40ul },  /* left only      */
+    { 40ul, 45ul, 50ul, 10ul, 40ul, 41ul }   /* up only        */
+};
+
+#define V9X_OVERLAP_COUNT \
+    (sizeof(v9x_overlap_blits) / sizeof(v9x_overlap_blits[0]))
+
+static int v9x_overlap_mode;
+
+/* The model's temporary: the largest overlap blit is 60x20. */
+#define V9X_OVERLAP_TEMP_W 64ul
+#define V9X_OVERLAP_TEMP_H 24ul
+static DWORD v9x_overlap_temp[V9X_OVERLAP_TEMP_W * V9X_OVERLAP_TEMP_H];
+
 /* nv_xaa.c NVResetGraphics and the draws, into the push buffer. */
 static void v9x_build_push(const struct v9x_depth *depth, int first)
 {
@@ -495,7 +534,14 @@ static void v9x_build_push(const struct v9x_depth *depth, int first)
     v9x_method(V9X_RECT_RECTS, 2ul);
     v9x_push((V9X_FILL_A_X << 16) | V9X_FILL_A_Y);
     v9x_push((V9X_FILL_A_W << 16) | V9X_FILL_A_H);
-    if (!first) {
+    if (v9x_overlap_mode) {
+        for (s = 0ul; s < V9X_OVERLAP_COUNT; ++s) {
+            v9x_method(V9X_BLIT_POINT_SRC, 3ul);
+            v9x_push((v9x_overlap_blits[s].sy << 16) | v9x_overlap_blits[s].sx);
+            v9x_push((v9x_overlap_blits[s].dy << 16) | v9x_overlap_blits[s].dx);
+            v9x_push((v9x_overlap_blits[s].h << 16) | v9x_overlap_blits[s].w);
+        }
+    } else if (!first) {
         v9x_method(V9X_RECT_COLOR, 1ul);
         v9x_push(depth->colour_b);
         v9x_method(V9X_RECT_RECTS, 2ul);
@@ -562,6 +608,28 @@ static void v9x_build_model(const struct v9x_depth *depth, int first)
     }
     v9x_model_fill(depth->bytes, V9X_FILL_A_X, V9X_FILL_A_Y, V9X_FILL_A_W,
                    V9X_FILL_A_H, depth->colour_a);
+    if (v9x_overlap_mode) {
+        for (i = 0ul; i < V9X_OVERLAP_COUNT; ++i) {
+            const struct v9x_overlap_blit *b = &v9x_overlap_blits[i];
+
+            for (y = 0ul; y < b->h; ++y) {
+                for (x = 0ul; x < b->w; ++x) {
+                    v9x_overlap_temp[y * V9X_OVERLAP_TEMP_W + x] =
+                        v9x_pixel_get(v9x_model, depth->bytes, b->sx + x,
+                                      b->sy + y);
+                }
+            }
+            for (y = 0ul; y < b->h; ++y) {
+                for (x = 0ul; x < b->w; ++x) {
+                    v9x_pixel_set(v9x_model, depth->bytes, b->dx + x,
+                                  b->dy + y,
+                                  v9x_overlap_temp[y * V9X_OVERLAP_TEMP_W +
+                                                   x]);
+                }
+            }
+        }
+        return;
+    }
     if (first) {
         return;
     }
@@ -819,6 +887,19 @@ void __stdcall V9xNv34WriteEntry(void)
     v9x_text("Report", "Access", "nv34-2d-engine-writes");
     v9x_text("Report", "Mode", all ? "all" : "first");
 
+    if (v9x_switch_given("/overlap")) {
+        /* 8 and 16 bpp, and 32 bpp in A8R8G8B8, the format copies use. */
+        static const DWORD depths[] = { 0ul, 1ul, 3ul };
+
+        v9x_overlap_mode = 1;
+        v9x_text("Report", "Mode", "overlap");
+        for (index = 0ul; index < 3ul; ++index) {
+            if (!v9x_run(&v9x_depths[depths[index]], 0)) {
+                v9x_finish("STOPPED", 2u);
+            }
+        }
+        v9x_finish("COMPLETE", 0u);
+    }
     if (v9x_switch_given("/argb")) {
         v9x_text("Report", "Mode", "argb");
         if (!v9x_run(&v9x_depths[3], 0)) {

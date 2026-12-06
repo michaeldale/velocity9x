@@ -13,7 +13,7 @@
     SchemaVersion = 1
     Id = 'nvidia'
     DisplayName = 'NVIDIA RIVA 128, GeForce 210, GeForce 9500 GT and GeForce FX 5200'
-    Description = 'NVIDIA RIVA 128 and 128ZX (PCI 12D2:0018): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8 and 32 bpp, Direct3D on the 3D engine at 16 bpp, CPU drawing otherwise. GeForce 210 (PCI 10DE:0A65, and the GeForce G210 at 10DE:0A60): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8, 16 and 32 bpp, Direct3D on the 3D engine at 16 and 32 bpp with Z16, CPU drawing otherwise. GeForce 9500 GT (PCI 10DE:0640): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy, page flips, Direct3D on the 3D engine at 16 and 32 bpp with the Z kept at 24 bits, CPU drawing otherwise. GeForce FX 5200 (PCI 10DE:0322): VBE mode set, the 2D engine for DirectDraw fill and copy at 8, 16 and 32 bpp, CPU drawing otherwise.'
+    Description = 'NVIDIA RIVA 128 and 128ZX (PCI 12D2:0018): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8 and 32 bpp, Direct3D on the 3D engine at 16 bpp, CPU drawing otherwise. GeForce 210 (PCI 10DE:0A65, and the GeForce G210 at 10DE:0A60): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8, 16 and 32 bpp, Direct3D on the 3D engine at 16 and 32 bpp with Z16, CPU drawing otherwise. GeForce 9500 GT (PCI 10DE:0640): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy, page flips, Direct3D on the 3D engine at 16 and 32 bpp with the Z kept at 24 bits, CPU drawing otherwise. GeForce FX 5200 (PCI 10DE:0322): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8, 16 and 32 bpp, CPU drawing otherwise.'
 
     Chips = @(
         @{
@@ -213,8 +213,8 @@
             ModeSwitching = 'vbe-lfb'
             # The NV04-style 2D engine for DirectDraw fill and copy
             # (eng_nv34.c, after the Phase 4 probe: docs\decisions\
-            # 2026-12-06-nv34-2d-engine-writes.md); GDI on the CPU, no
-            # Direct3D engine.
+            # 2026-12-06-nv34-2d-engine-writes.md) and GDI fill and copy
+            # on the HAL's channel (gdi_accel.c); no Direct3D engine.
             Acceleration = 'directdraw-fill-copy'
             Direct3D = 'not-advertised'
             EngineType = 'NV34'
@@ -237,7 +237,7 @@
                 @{ BitsPerPixel = 16; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0117' }
             )
 
-            Objects = @('nv34_hw16')
+            Objects = @('nv34_hw16', 'nv34_2d')
 
             # No register sequence at tier-0.
             Audit = @{
@@ -267,7 +267,10 @@
             @{ Name = 'build'; Path = 'src\common\build.c' }
             @{ Name = 'log'; Path = 'src\common\log.c' }
             @{ Name = 'mode'; Path = 'src\common\mode.c' }
-            @{ Name = 'resources'; Path = 'src\common\resources.c' }
+            # In LEAFCODE, as on ati and intel-gma: nothing in this image
+            # calls it, and _TEXT went past its budget with the FX 5200's
+            # GDI arm (leaf16.h).
+            @{ Name = 'resources'; Path = 'src\common\resources.c'; CodeSegment = 'LEAFCODE' }
             # In LEAFCODE since the one-display guard in ddi.c took _TEXT
             # 203 bytes past its budget (leaf16.h).
             @{ Name = 'vbe_parse'; Path = 'src\common\vbe_parse.c'; CodeSegment = 'LEAFCODE' }
@@ -311,6 +314,14 @@
             # segment of their own to keep _TEXT under its budget; every
             # call in is far (velocity9x\nv50_chan.h, V9X_NV50_FAR).
             @{ Name = 'nv50_2d'; Path = 'src\chipsets\nvidia\gt218\nv50_2d.c'; CodeSegment = 'NV50CODE' }
+            # The FX 5200's fill and copy builders, for gdi_accel.c's NV34
+            # arm, in a segment of their own as nv50_2d's are; every call in
+            # is far (velocity9x\nv34_2d.h, V9X_NV34_FAR). The bring-up is
+            # not compiled here.
+            @{ Name = 'nv34_2d'; Path = 'src\chipsets\nvidia\nv34\nv34_2d.c'; CodeSegment = 'NV34CODE' }
+            # gdi_accel.c's NV34 channel test and submission, beside the
+            # builders: _TEXT has no room (gdi_nv34.c).
+            @{ Name = 'gdi_nv34'; Path = 'src\display16\gdi_nv34.c'; CodeSegment = 'NV34CODE' }
             # Ordinal 1, last so it links after the runtime symbols it calls.
             @{ Name = 'gdi_accel'; Path = 'src\display16\gdi_accel.c' }
         )

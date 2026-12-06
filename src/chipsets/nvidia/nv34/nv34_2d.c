@@ -54,10 +54,18 @@
 /* The instance word for xf86-video-nv's PRAMIN index i: 10000h + 4i. */
 #define V9X_NV34_PRAMIN_WORD(i)     (V9X_NV34_RAMHT_INSTANCE + (i) * 4ul)
 
-unsigned long v9x_nv34_header(unsigned long tag, unsigned long count)
+unsigned long V9X_NV34_FAR v9x_nv34_header(unsigned long tag,
+                                           unsigned long count)
 {
     return (count << V9X_NV34_COUNT_SHIFT) | tag;
 }
+
+/*
+ * The bring-up is the HAL's alone (eng_nv34.c); the 16-bit driver's GDI arm
+ * only draws on the channel the HAL built, so its build of this file leaves
+ * the bring-up and its tables out.
+ */
+#if !V9X_NV34_16BIT
 
 static void v9x_nv34_step(struct v9x_nv34_setup *setup, unsigned long kind,
                           unsigned long offset, unsigned long value,
@@ -311,6 +319,8 @@ v9x_status v9x_nv34_build_setup(unsigned long vram_bytes,
     return V9X_STATUS_OK;
 }
 
+#endif /* !V9X_NV34_16BIT */
+
 /*
  * 32 bpp: what each surface format does to the top byte, measured on
  * M-28DFMK (docs\decisions\2026-12-06-nv34-2d-engine-writes.md). Format 6
@@ -355,6 +365,26 @@ static void v9x_nv34_put(struct v9x_nv34_op *op, unsigned long word)
     }
 }
 
+/*
+ * a times b, b at most 7FFFh, by shifts of one and adds. The 16-bit
+ * driver links these builders into NV34CODE, and a 32-bit multiply there
+ * would call Open Watcom's __U4M helper in _TEXT, a near call that cannot
+ * cross the segment (nv50_chan.h has the same rule).
+ */
+static unsigned long v9x_nv34_mul(unsigned long a, unsigned long b)
+{
+    unsigned long product = 0ul;
+
+    while (b != 0ul) {
+        if ((b & 1ul) != 0ul) {
+            product += a;
+        }
+        a <<= 1;
+        b >>= 1;
+    }
+    return product;
+}
+
 /* A surface and rectangle inside limit_bytes, at the engine's limits.
  * Returns the byte just past the rectangle's last pixel, or 0. */
 static unsigned long v9x_nv34_rect_end(unsigned long limit_bytes,
@@ -376,20 +406,21 @@ static unsigned long v9x_nv34_rect_end(unsigned long limit_bytes,
         width > V9X_NV34_COORD_MAX || height > V9X_NV34_COORD_MAX ||
         left + width > V9X_NV34_COORD_MAX + 1ul ||
         top + height > V9X_NV34_COORD_MAX + 1ul ||
-        (left + width) * bytes_per_pixel > pitch ||
+        v9x_nv34_mul(bytes_per_pixel, left + width) > pitch ||
         offset >= limit_bytes) {
         return 0ul;
     }
     last_row = top + height - 1ul;
     /* last_row < 8000h and pitch < 10000h, so the product fits. */
-    row_end = last_row * pitch + (left + width) * bytes_per_pixel;
+    row_end = v9x_nv34_mul(pitch, last_row) +
+              v9x_nv34_mul(bytes_per_pixel, left + width);
     if (row_end > limit_bytes - offset) {
         return 0ul;
     }
     return offset + row_end;
 }
 
-v9x_status v9x_nv34_build_fill(const struct v9x_nv34_fill *fill,
+v9x_status V9X_NV34_FAR v9x_nv34_build_fill(const struct v9x_nv34_fill *fill,
                                struct v9x_nv34_op *op)
 {
     unsigned long surface;
@@ -429,7 +460,7 @@ v9x_status v9x_nv34_build_fill(const struct v9x_nv34_fill *fill,
     return V9X_STATUS_OK;
 }
 
-v9x_status v9x_nv34_build_copy(const struct v9x_nv34_copy *copy,
+v9x_status V9X_NV34_FAR v9x_nv34_build_copy(const struct v9x_nv34_copy *copy,
                                struct v9x_nv34_op *op)
 {
     unsigned long surface;
@@ -456,16 +487,24 @@ v9x_status v9x_nv34_build_copy(const struct v9x_nv34_copy *copy,
     if (source_end == 0ul || destination_end == 0ul) {
         return V9X_STATUS_UNSUPPORTED;
     }
-    /* The byte spans the two rectangles cover; overlapping spans go to the
-     * CPU, which may refuse rectangles that never share a pixel. */
+    /*
+     * Overlap within one surface (same offset, same pitch) is the engine's:
+     * V9XN34WR /overlap measured six overlapping blits, one per direction,
+     * exact at 8, 16 and 32 bpp. Overlapping byte spans between surfaces
+     * that differ in offset or pitch were not measured and go to the CPU,
+     * which may refuse rectangles that never share a pixel.
+     */
     source_start = copy->source_offset +
-                   copy->source_top * copy->source_pitch_bytes +
-                   copy->source_left * copy->bytes_per_pixel;
+                   v9x_nv34_mul(copy->source_pitch_bytes, copy->source_top) +
+                   v9x_nv34_mul(copy->bytes_per_pixel, copy->source_left);
     destination_start = copy->destination_offset +
-                        copy->destination_top *
-                            copy->destination_pitch_bytes +
-                        copy->destination_left * copy->bytes_per_pixel;
-    if (source_start < destination_end && destination_start < source_end) {
+                        v9x_nv34_mul(copy->destination_pitch_bytes,
+                                     copy->destination_top) +
+                        v9x_nv34_mul(copy->bytes_per_pixel,
+                                     copy->destination_left);
+    if (source_start < destination_end && destination_start < source_end &&
+        (copy->source_offset != copy->destination_offset ||
+         copy->source_pitch_bytes != copy->destination_pitch_bytes)) {
         return V9X_STATUS_UNSUPPORTED;
     }
     if (copy->bytes_per_pixel == 4ul) {

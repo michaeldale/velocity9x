@@ -231,10 +231,17 @@ static void test_copy(void)
     CHECK(op.words[7] == 0x00010078ul);
     CHECK(op.words[8] == 0x00070050ul);   /* h << 16 | w */
 
-    /* The probe's blit, rows 1-7 to rows 1-7 of the same surface, shares
-     * byte spans: refused. */
+    /* Overlap within one surface is the engine's (V9XN34WR /overlap). */
     copy.source_top = 1ul;
+    copy.destination_left = 6ul;
+    CHECK(v9x_nv34_build_copy(&copy, &op) == V9X_STATUS_OK);
+    CHECK(op.words[7] == 0x00010006ul);
+
+    /* Overlapping spans between surfaces of different offset: refused. */
+    copy.destination_offset = 0x00800040ul;
     CHECK(v9x_nv34_build_copy(&copy, &op) == V9X_STATUS_UNSUPPORTED);
+    copy.destination_offset = 0x00800000ul;
+    copy.destination_left = 120ul;
 
     /* Separate surfaces with their own pitches. */
     copy.source_offset = 0x00400000ul;

@@ -110,6 +110,8 @@ $required = @(
     "src\chipsets\nvidia\gt218\gt218_hw16.c",
     "src\chipsets\nvidia\nv34\nv34_hw16.c",
     "src\chipsets\nvidia\nv34\nv34_2d.c",
+    "src\display16\gdi_nv34.c",
+    "src\display16\gdi_nv34.h",
     "src\display32\engines\eng_nv34.c",
     "tests\host\test_nv34_2d.c",
     "include\velocity9x\nv50_grctx.h",

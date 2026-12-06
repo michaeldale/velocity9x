@@ -21,9 +21,14 @@
  *
  * Every operation waits for the engine to be idle first (GET at PUT, then
  * PGRAPH STATUS 0, nv_xaa.c NVSync), so the push buffer is never shared
- * with work in flight. When the next operation would not fit, a jump to
- * offset 0 goes where it would have, and PUT restarts past the eight zero
- * dwords at the buffer's start (nv_xaa.c NVDmaWait and its SKIPS).
+ * with work in flight, and then writes at PUT as PFIFO holds it. The
+ * 16-bit driver's GDI arm draws on the same channel the same way
+ * (gdi_accel.c), so neither side keeps a position of its own; after each
+ * kick the writer waits for PFIFO's PUT to show it, so the next idle test
+ * means what it says, as gdi_accel.c's NV50 arm does. When the next
+ * operation would not fit, a jump to offset 0 goes where it would have,
+ * and PUT restarts past the eight zero dwords at the buffer's start
+ * (nv_xaa.c NVDmaWait and its SKIPS).
  *
  * There is no recovery path: a timeout raises idle_timeouts, gives the
  * engine up for the mode and declines to the CPU, as eng_nv3.c does.
@@ -43,10 +48,13 @@
  * offset rule (nv34_2d.h). */
 #define V9X_NV34_SURFACE_ALIGN 64ul
 
-/* The next free push dword. V9XHAL's statics are shared by every process,
- * which is what an engine's state is. */
-static DWORD v9x_nv34_put;
-/* The video memory size the bring-up named, for the hold check. */
+/* A kick shows in PFIFO's PUT at once on the GT218 (gdi_accel.c); this only
+ * has to end. */
+#define V9X_NV34_PUT_SPINS 0x00010000ul
+
+/* The video memory size the bring-up named, for the hold check. V9XHAL's
+ * statics are shared by every process, which is what an engine's state
+ * is. */
 static DWORD v9x_nv34_vram;
 
 static int v9x_nv34_ready(void)
@@ -93,18 +101,34 @@ static DWORD v9x_nv34_vram_bytes(void)
     return bytes;
 }
 
-/* PUT, after the CPU's writes to the buffer have left the write-combining
- * buffers (the framebuffer mapping is write-combined). */
-static void v9x_nv34_kick(DWORD put)
+/* The next free push dword: PFIFO's PUT. */
+static DWORD v9x_nv34_put_now(void)
 {
-    v9x_wc_drain();
-    v9x_nv34_write32(V9X_NV34_USER_PUT, put * 4ul);
-    v9x_nv34_put = put;
+    return v9x_nv34_read32(V9X_NV34_CACHE1_DMA_PUT) / 4ul;
 }
 
+/* PUT, after the CPU's writes to the buffer have left the write-combining
+ * buffers (the framebuffer mapping is write-combined), then a wait for
+ * PFIFO's PUT to show it. */
+static int v9x_nv34_kick(DWORD put)
+{
+    DWORD spins = V9X_NV34_PUT_SPINS;
+
+    v9x_wc_drain();
+    v9x_nv34_write32(V9X_NV34_USER_PUT, put * 4ul);
+    while (v9x_nv34_read32(V9X_NV34_CACHE1_DMA_PUT) != put * 4ul) {
+        if (spins-- == 0ul) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* The pusher has caught up with PUT and PGRAPH is idle. */
 static int v9x_nv34_idle_now(void)
 {
-    return v9x_nv34_read32(V9X_NV34_USER_GET) == v9x_nv34_put * 4ul &&
+    return v9x_nv34_read32(V9X_NV34_USER_GET) ==
+               v9x_nv34_read32(V9X_NV34_CACHE1_DMA_PUT) &&
            v9x_nv34_read32(V9X_NV34_PGRAPH_STATUS) == 0ul;
 }
 
@@ -151,13 +175,11 @@ static int v9x_nv34_bring_up(void)
     }
 
     /* The bring-up left DMA PUT and GET at 0; the opening runs from 0. */
-    v9x_nv34_put = 0ul;
     push = v9x_nv34_push();
     for (index = 0ul; index < setup.opening_count; ++index) {
         push[index] = setup.opening[index];
     }
-    v9x_nv34_kick(setup.opening_count);
-    if (!v9x_nv34_spin_idle()) {
+    if (!v9x_nv34_kick(setup.opening_count) || !v9x_nv34_spin_idle()) {
         return 0;
     }
     v9x_nv34_vram = vram;
@@ -248,26 +270,39 @@ static int v9x_nv34_wait_idle(int wait)
 static int v9x_nv34_emit(const struct v9x_nv34_op *op)
 {
     volatile DWORD *push = v9x_nv34_push();
+    DWORD put = v9x_nv34_put_now();
     DWORD index;
 
     /* The source or destination may hold CPU writes still in the
      * write-combining buffers: GDI's, or a surface just unlocked. */
     v9x_wc_drain();
-    if (v9x_nv34_put + op->count + 1ul >= V9X_NV34_PUSH_DWORDS) {
-        push[v9x_nv34_put] = V9X_NV34_PUSH_JUMP_0;
-        v9x_nv34_kick(V9X_NV34_PUSH_SKIPS);
-        if (!v9x_nv34_spin_idle()) {
+    if (put < V9X_NV34_PUSH_SKIPS || put >= V9X_NV34_PUSH_DWORDS) {
+        /* Not a PUT either side writes: the channel is not the one the
+         * bring-up left. */
+        v9x_hal->engine.flags &= ~V9X_DD_ENGINE_STATUS_VALIDATED;
+        return 0;
+    }
+    if (put + op->count + 1ul >= V9X_NV34_PUSH_DWORDS) {
+        push[put] = V9X_NV34_PUSH_JUMP_0;
+        if (!v9x_nv34_kick(V9X_NV34_PUSH_SKIPS) || !v9x_nv34_spin_idle()) {
             if (v9x_hal->engine.idle_timeouts++ == 0ul) {
                 v9x_trace_flush_fault(0x4e33344aul, V9X_NV34_USER_GET);
             }
             v9x_hal->engine.flags &= ~V9X_DD_ENGINE_VALID;
             return 0;
         }
+        put = V9X_NV34_PUSH_SKIPS;
     }
     for (index = 0ul; index < op->count; ++index) {
-        push[v9x_nv34_put + index] = op->words[index];
+        push[put + index] = op->words[index];
     }
-    v9x_nv34_kick(v9x_nv34_put + op->count);
+    if (!v9x_nv34_kick(put + op->count)) {
+        if (v9x_hal->engine.idle_timeouts++ == 0ul) {
+            v9x_trace_flush_fault(0x4e333450ul, V9X_NV34_CACHE1_DMA_PUT);
+        }
+        v9x_hal->engine.flags &= ~V9X_DD_ENGINE_VALID;
+        return 0;
+    }
     v9x_present_note_submission();
     return 1;
 }

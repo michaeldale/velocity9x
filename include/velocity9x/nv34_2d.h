@@ -19,6 +19,21 @@
 
 #include "velocity9x/status.h"
 
+/*
+ * The 16-bit driver links the fill and copy builders, and the header,
+ * into a code segment of their own (NV34CODE in the nvidia manifest), as
+ * nv50_chan.h's are, to keep _TEXT under its budget: every call in is far
+ * there. The bring-up is the HAL's alone and is not compiled into the
+ * 16-bit driver.
+ */
+#if defined(__WATCOMC__) && defined(_M_I86)
+#define V9X_NV34_16BIT 1
+#define V9X_NV34_FAR __far
+#else
+#define V9X_NV34_16BIT 0
+#define V9X_NV34_FAR
+#endif
+
 /* BAR0 registers. */
 #define V9X_NV34_PMC_ENABLE         0x000200ul
 #define V9X_NV34_PFIFO_RAMHT        0x002210ul
@@ -124,14 +139,15 @@ struct v9x_nv34_fill {
     unsigned long color;
 };
 
-v9x_status v9x_nv34_build_fill(const struct v9x_nv34_fill *fill,
-                               struct v9x_nv34_op *op);
+v9x_status V9X_NV34_FAR v9x_nv34_build_fill(const struct v9x_nv34_fill *fill,
+                                            struct v9x_nv34_op *op);
 
 /*
  * Screen copy through the blit object. Source and destination may be
- * different surfaces with their own pitches. A copy whose rectangles
- * overlap in video memory is refused: the engine's direction handling was
- * not measured, and the CPU serves it.
+ * different surfaces with their own pitches. Rectangles that overlap
+ * within one surface (same offset and pitch) are the engine's, measured
+ * exact in every direction; overlap between surfaces that differ in
+ * offset or pitch was not measured and is refused, for the CPU.
  */
 struct v9x_nv34_copy {
     unsigned long limit_bytes;
@@ -148,11 +164,19 @@ struct v9x_nv34_copy {
     unsigned long height;
 };
 
-v9x_status v9x_nv34_build_copy(const struct v9x_nv34_copy *copy,
-                               struct v9x_nv34_op *op);
+v9x_status V9X_NV34_FAR v9x_nv34_build_copy(const struct v9x_nv34_copy *copy,
+                                            struct v9x_nv34_op *op);
 
 /* The method header: count << 18 | subchannel << 13 | method
  * (nv_local.h NVDmaStart; nv_dma.h's offsets carry the subchannel). */
-unsigned long v9x_nv34_header(unsigned long tag, unsigned long count);
+unsigned long V9X_NV34_FAR v9x_nv34_header(unsigned long tag,
+                                           unsigned long count);
+
+/* Registers both sides read to share the channel: PFIFO's copy of DMA PUT
+ * and GET (engine\fifo\regsnv04.h), equal once the pusher has caught up.
+ * Every operation waits for idle first and then writes at PUT, so the HAL
+ * and the 16-bit driver keep no position of their own. */
+#define V9X_NV34_CACHE1_DMA_PUT     0x003240ul
+#define V9X_NV34_CACHE1_DMA_GET     0x003244ul
 
 #endif

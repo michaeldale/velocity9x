@@ -15,7 +15,8 @@
  * engine (engines\eng_nv34.c) brings PFIFO, PGRAPH and the instance
  * tables up itself, as the Phase 4 probe ran them
  * (docs\decisions\2026-12-06-nv34-2d-engine-writes.md). No register is
- * written from here. GDI stays on the CPU, into the screen shadow.
+ * written from here. GDI's fills and copies use the HAL's channel once it
+ * exists (gdi_accel.c).
  */
 #include "velocity9x/hw16.h"
 #include "velocity9x/engine_abi.h"
@@ -111,11 +112,13 @@ const V9X_HW16_DEVICE v9x_nv34_device = {
     V9X_HW16_WC_VRAM,
     0,                      /* write_combine_fallback */
     /*
-     * GDI into the screen shadow at every depth, as under vbe on this card
-     * (V9XHW.INI ScreenShadow=on): GDI has no engine here yet, and every
-     * screen read crosses 33 MHz PCI.
+     * No screen shadow: GDI's fills and copies go to the engine, which
+     * draws into video memory past any shadow (gdi_accel.c's NV34 arm), as
+     * on the GT218. Until the HAL has built the channel (the first
+     * DirectDraw use, or V9xEngineStart at logon), GDI draws on the CPU
+     * straight into video memory, reads crossing 33 MHz PCI.
      */
-    V9X_HW16_SCREEN_SHADOW,
+    0u,
     0,                      /* engine_pool */
     0u                      /* aperture_from_bar: the VBE's PhysBasePtr */
 };
