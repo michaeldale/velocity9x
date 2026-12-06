@@ -8,8 +8,12 @@ tier-0 `nv34` row runs there since boot 3, `enable-ok` at 1280x1024x8; the
 read-only register probe, and BAR1's size from Config Manager
 ([record](../decisions/2026-12-06-nv34-register-probe.md)); the dense
 read shows the BIOS sets the PFIFO table registers but writes no tables
-behind them. Phase 4's tool, `V9XN34WR` with `N34WR.VXD`
-(`scripts/build-nv34-2d-probe.ps1`), is built and has not run. Register facts below come from the sources named under
+behind them. Phase 4 done
+([record](../decisions/2026-12-06-nv34-2d-engine-writes.md)):
+xf86-video-nv's bring-up runs clean on the card; fills and a blit are
+exact at 8 and 16 bpp (R5G6B5) and in all 24 colour bits at 32 bpp
+(X8R8G8B8 writes the top byte 0); no interrupt, no timeout. Next: whether
+a mode set clears the engine state, then Phase 5. Register facts below come from the sources named under
 Sources unless a record says the card confirmed them.
 
 Target: the GeForce FX 5200, PCI `10DE:0322` (NV34, nouveau chipset 34h),
