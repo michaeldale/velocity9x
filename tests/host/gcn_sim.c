@@ -806,15 +806,23 @@ int v9x_gcn_sim_run(struct v9x_gcn_sim *sim, const v9x_u32 *code,
             int literal_used = 0;
 
             op = (word >> 23) & 0x7ful;
-            if (op == 0x00ul || op == 0x01ul) {
+            if (op == 0x00ul || op == 0x01ul || op == 0x04ul) {
+                v9x_u32 carry = op == 0x04ul && sim->scc != 0ul ? 1ul : 0ul;
+
                 if (!sim_read(sim, 0ul, s0, next, has_next, &src[0],
                               &literal_used) ||
                     !sim_read(sim, 0ul, s1, next, has_next, &src[1],
                               &literal_used)) {
                     return sim_fail(sim, pc, "SOP2 source");
                 }
-                result = op == 0x00ul ? src[0] + src[1] : src[0] - src[1];
-                sim->scc = op == 0x00ul ? result < src[0] : src[0] < src[1];
+                if (op == 0x01ul) {     /* s_sub_u32: SCC the borrow */
+                    result = src[0] - src[1];
+                    sim->scc = src[0] < src[1];
+                } else {                /* s_add_u32, s_addc_u32 */
+                    result = src[0] + src[1] + carry;
+                    sim->scc = result < src[0] ||
+                               (result == src[0] && carry != 0ul);
+                }
                 if (!sim_write32(sim, sdst, result)) {
                     return sim_fail(sim, pc, "SOP2 destination");
                 }

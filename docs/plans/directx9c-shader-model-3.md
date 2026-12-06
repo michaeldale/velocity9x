@@ -492,6 +492,28 @@ Each step names its gate. A step that touches code ends with
          shader until 4e. The HAL builds, and its parser and `d3d_ps9.c`
          are host-tested; the core wiring itself has no host test and
          has not run on a card.
+     - Progress (2026-12-06): 4c is built and not run.
+       - The Oland's `draw_shader9` builds and caches `vi_ps20` kernels
+         by serial and draw state, rewritten for SI. It fills one table
+         (each declared sampler's T#/S#, c0-c31, fog colour, alpha
+         reference) and draws through `v9x_vi_3d_tl_draw` with
+         `si_shader.h`'s new wide9 VS. That VS reads 12 quads from a
+         192-byte vertex into 11 parameters. `vi_3d.c` is unchanged.
+       - To fit the PS 1.1 draw interface, `vi_ps20` now takes one
+         table pointer (two user SGPRs). It computes the constant
+         table's address with `s_add_u32`/`s_addc_u32`; the model and
+         the GCN 1/2 rewrite gained `s_addc_u32`. SI's number (4) is
+         from LLVM's verbatim line; GFX8's only from a summary.
+       - It also gained the alpha test and unbound samplers, which read
+         (0, 0, 0, 1). The core's vertex grew to 48 floats (three of
+         padding).
+       - Host: 24 programs match the interpreter. Breaking the alpha
+         test's reference and the unbound handling was caught.
+       - Refused, counted: shaders writing oDepth (no Z-export state
+         yet), and samplers whose dcl type differs from their texture.
+       - To run on the card the caps must claim PS 2.0. The plan puts
+         that claim at 4e, after PS 1.2-1.4; 4d needs it sooner, at
+         least on the Oland. Not decided.
    - PS 3.0: flow control, `vPos`, `vFace`, `texldl`, `texldd`, 224
      constants. Extend the full constant path, including integer and
      boolean DP2 updates, and test `c223`, context isolation and depth

@@ -140,6 +140,7 @@ static const struct cik_op_map cik_sop1[] = {
 static const struct cik_op_map cik_sop2[] = {
     { 0x00ul, 0x00ul },     /* s_add_u32 */
     { 0x01ul, 0x01ul },     /* s_sub_u32 */
+    { 0x04ul, 0x04ul },     /* s_addc_u32 (step 4c) */
     { 0x0dul, 0x0ful },     /* s_and_b64 */
     { 0x0ful, 0x11ul },     /* s_or_b64 */
     { 0x11ul, 0x13ul },     /* s_xor_b64 */

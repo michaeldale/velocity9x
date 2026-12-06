@@ -18,12 +18,13 @@
  *   parameter 0-1  v0 and v1 (the colours), x y z w
  *   parameter 2+N  t N, N 0 to 7, x y z w
  *   parameter 10   the fog factor, in x, with desc->fog
- *   s0:s1          the 64-bit address of the descriptor table
- *   s2:s3          the 64-bit address of the constant table (four user
- *                  SGPRs, so PRIM_MASK, which v_interp reads through M0,
- *                  is s4)
+ *   s0:s1          the 64-bit address of the table below (two user
+ *                  SGPRs, as vi_ps11's, so PRIM_MASK, which v_interp
+ *                  reads through M0, is s2)
  *
- * Two tables, because GCN 1 and 2 reach 1020 bytes from an SMRD's base
+ * The table is two: the descriptors from s0:s1 and the constants
+ * CONST_TABLE dwords on, whose address the program computes into s4:s5,
+ * because GCN 1 and 2 reach 1020 bytes from an SMRD's base
  * (cik_shader.h) and sixteen samplers' descriptors and 32 constants are
  * more than that together. Only the descriptors and constants a program
  * reads are loaded. When they do not all fit the SGPRs, the samplers'
@@ -37,8 +38,10 @@
  * its colour blended towards the fog colour as (oC0 - fog) f + fog, as
  * vi_ps11's. A program that writes oDepth exports it to MRTZ first
  * (info->depth: SPI_SHADER_Z_FORMAT 32_R, DB_SHADER_CONTROL
- * Z_EXPORT_ENABLE); one that kills needs DB_SHADER_CONTROL KILL_ENABLE.
- * oC1-oC3 (multiple render targets) are refused.
+ * Z_EXPORT_ENABLE); one that kills, or alpha-tests (desc->alpha_test),
+ * needs DB_SHADER_CONTROL KILL_ENABLE. oC1-oC3 (multiple render targets)
+ * are refused. A sampler in desc->unbound has no texture: its lookups
+ * read (0, 0, 0, 1) and load no descriptors.
  *
  * Samplers are typed by the program's dcl: 2D, or cube (looked up as
  * vi_ps11.h describes). A volume sampler is refused.
@@ -50,7 +53,7 @@
 #include "velocity9x/status.h"
 #include "velocity9x/types.h"
 
-#define V9X_VI_PS20_USER_SGPRS     4ul
+#define V9X_VI_PS20_USER_SGPRS     2ul
 #define V9X_VI_PS20_PARAM_COLOR    0ul
 #define V9X_VI_PS20_PARAM_TEXTURE  2ul
 #define V9X_VI_PS20_PARAM_FOG      10ul
@@ -67,18 +70,23 @@
  *                     for a dcl_cube sampler)
  *   S_SHARP + 4 N     sampler N's sampler descriptor
  *
- * The constant table, from s2:s3:
+ * The constant table, CONST_TABLE dwords on, in dwords from its start:
  *
  *   CONST + 4 k       c_k x y z w: the shader's def, else the
  *                     application's (v9x_vi_ps20_constants)
- *   FOG               the fog colour r g b, the caller's
+ *   FOG               the fog colour r g b, then the alpha test's
+ *                     reference (a float on [0, 1]); both the caller's
  */
 #define V9X_VI_PS20_T_SHARP        0ul
 #define V9X_VI_PS20_S_SHARP        128ul
 #define V9X_VI_PS20_DESC_DWORDS    192ul
+#define V9X_VI_PS20_CONST_TABLE    192ul
 #define V9X_VI_PS20_CONST          0ul
 #define V9X_VI_PS20_FOG            128ul
+#define V9X_VI_PS20_ALPHA_REF      131ul
 #define V9X_VI_PS20_CONST_DWORDS   132ul
+#define V9X_VI_PS20_TABLE_DWORDS   (V9X_VI_PS20_CONST_TABLE + \
+                                    V9X_VI_PS20_CONST_DWORDS)
 
 /* VGPRs every program allocates (SPI_SHADER_PGM_RSRC1 VGPRS), and where
  * oC0 is before the export. */
@@ -87,6 +95,12 @@
 
 struct v9x_vi_ps20_desc {
     v9x_u32 fog;            /* fog after the shader                   */
+    v9x_u32 unbound;        /* bit N: sampler N has no texture        */
+    /* The alpha test after it: the pixel kept where clamp(oC0.a) FUNC
+     * ref holds, alpha_func a V9X_VI_VOPC_CMPX_* (vi_shader.h), ref the
+     * table's ALPHA_REF; vi_ps11.h's rule. */
+    v9x_u32 alpha_test;
+    v9x_u32 alpha_func;
 };
 
 /* What a built program needs from the draw beside its code. */

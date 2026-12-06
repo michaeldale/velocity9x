@@ -169,11 +169,14 @@ v9x_status v9x_si_shader_tl2_vs(v9x_u32 *out, v9x_u32 *count)
  * order, so quad q is v[1 + 4q]. The loads are SI words; the wait and
  * the exports a GCN 3 tail rewritten, as the TL VS's are. */
 #define SI_WIDE_QUADS               7ul
+#define SI_WIDE9_QUADS              12ul
 #define SI_WIDE_FIRST_VGPR          1ul
 
-v9x_status v9x_si_shader_wide_vs(v9x_u32 *out, v9x_u32 *count)
+/* Either wide VS: quads loads, then quads - 1 parameters and POS0. */
+static v9x_status si_shader_wide(v9x_u32 *out, v9x_u32 *count,
+                                 v9x_u32 quads, v9x_u32 dwords)
 {
-    v9x_u32 tail[2ul * V9X_SI_WIDE_PARAMS + 4ul];
+    v9x_u32 tail[2ul * SI_WIDE9_QUADS + 4ul];
     v9x_u32 tail_count = 0ul;
     v9x_u32 at = 0ul;
     v9x_u32 quad;
@@ -182,7 +185,7 @@ v9x_status v9x_si_shader_wide_vs(v9x_u32 *out, v9x_u32 *count)
     if (out == 0 || count == 0) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
-    for (quad = 0ul; quad < SI_WIDE_QUADS; ++quad) {
+    for (quad = 0ul; quad < quads; ++quad) {
         si_buffer_load_dwordx4_idxen(SI_WIDE_FIRST_VGPR + 4ul * quad, 0ul,
                                      SI_TL_RESOURCE_SGPR, 16ul * quad,
                                      out + at);
@@ -190,7 +193,7 @@ v9x_status v9x_si_shader_wide_vs(v9x_u32 *out, v9x_u32 *count)
     }
 
     tail[tail_count++] = v9x_vi_s_waitcnt(V9X_VI_WAITCNT_ALL);
-    for (quad = 1ul; quad < SI_WIDE_QUADS; ++quad) {
+    for (quad = 1ul; quad < quads; ++quad) {
         v = SI_WIDE_FIRST_VGPR + 4ul * quad;
         tail_count += v9x_vi_exp(V9X_VI_EXP_PARAM0 + quad - 1ul, 0, 0, v,
                                  v + 1ul, v + 2ul, v + 3ul,
@@ -208,6 +211,16 @@ v9x_status v9x_si_shader_wide_vs(v9x_u32 *out, v9x_u32 *count)
         out[at++] = tail[v];
     }
     *count = at;
-    return at == V9X_SI_WIDE_VS_DWORDS ? V9X_STATUS_OK
-                                       : V9X_STATUS_UNSUPPORTED;
+    return at == dwords ? V9X_STATUS_OK : V9X_STATUS_UNSUPPORTED;
+}
+
+v9x_status v9x_si_shader_wide_vs(v9x_u32 *out, v9x_u32 *count)
+{
+    return si_shader_wide(out, count, SI_WIDE_QUADS, V9X_SI_WIDE_VS_DWORDS);
+}
+
+v9x_status v9x_si_shader_wide9_vs(v9x_u32 *out, v9x_u32 *count)
+{
+    return si_shader_wide(out, count, SI_WIDE9_QUADS,
+                          V9X_SI_WIDE9_VS_DWORDS);
 }

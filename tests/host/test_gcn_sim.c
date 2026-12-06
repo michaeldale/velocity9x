@@ -714,6 +714,22 @@ static void test_branches(void)
     CHECK(sim.v[0][8] == 0xccccccccul && sim.vcc[0] == 0ul);
     CHECK(sim.s[12] == 0xfffffffful && sim.scc != 0ul);
     CHECK(sim.s[14] == 0x13ul && sim.s[15] == 0ul && sim.s[16] == 0x10ul);
+
+    /* A 64-bit address plus a literal, as vi_ps20.c finds its constant
+     * table: s_add_u32 carries into SCC, s_addc_u32 adds it. */
+    n = 0ul;
+    code[n++] = V9X_VI_SOP2(V9X_VI_SOP2_ADD_U32, 4ul, 0ul, V9X_VI_LITERAL);
+    code[n++] = 0x00000300ul;
+    code[n++] = V9X_VI_SOP2(V9X_VI_SOP2_ADDC_U32, 5ul, 1ul, 0x80ul);
+    code[n++] = V9X_VI_S_ENDPGM;
+    quad(&sim, 0x1ul, split);
+    sim.s[0] = 0xfffffe00ul;
+    sim.s[1] = 0x00000001ul;
+    CHECK(run(&sim, code, n));
+    CHECK(sim.s[4] == 0x00000100ul && sim.s[5] == 0x00000002ul);
+    sim.s[0] = 0x00400000ul;
+    CHECK(run(&sim, code, n));
+    CHECK(sim.s[4] == 0x00400300ul && sim.s[5] == 0x00000001ul);
 }
 
 unsigned int v9x_run_gcn_sim_tests(void)

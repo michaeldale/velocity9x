@@ -55,4 +55,16 @@ v9x_status v9x_si_shader_tl2_vs(v9x_u32 *out, v9x_u32 *count);
 #define V9X_SI_WIDE_PARAMS        6ul
 v9x_status v9x_si_shader_wide_vs(v9x_u32 *out, v9x_u32 *count);
 
+/*
+ * The same for pixel shader 2.0 (docs\plans\directx9c-shader-model-3.md
+ * step 4c): d3d_ps9.h's 48-float vertex (sx sy sz rhw, v0, v1, t0-t7, the
+ * fog factor and three floats of padding, so twelve whole loads), the
+ * eleven after the position to parameters 0-10, vi_ps20.h's order.
+ */
+#define V9X_SI_WIDE9_VS_DWORDS    50ul
+#define V9X_SI_WIDE9_VS_VGPRS     52ul
+#define V9X_SI_WIDE9_VERTEX_BYTES 192ul
+#define V9X_SI_WIDE9_PARAMS       11ul
+v9x_status v9x_si_shader_wide9_vs(v9x_u32 *out, v9x_u32 *count);
+
 #endif

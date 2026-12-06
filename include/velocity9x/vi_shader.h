@@ -214,6 +214,7 @@ v9x_u32 v9x_vi_vop3(v9x_u32 op, v9x_u32 vdst, v9x_u32 src0, v9x_u32 src1,
      (v9x_u32)(ssrc0))
 #define V9X_VI_SOP2_ADD_U32         0x00ul
 #define V9X_VI_SOP2_SUB_U32         0x01ul
+#define V9X_VI_SOP2_ADDC_U32        0x04ul
 #define V9X_VI_SOP2_AND_B64         0x0dul
 #define V9X_VI_SOP2_OR_B64          0x0ful
 #define V9X_VI_SOP2_XOR_B64         0x11ul

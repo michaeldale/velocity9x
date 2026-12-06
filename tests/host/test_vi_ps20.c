@@ -147,14 +147,14 @@ static unsigned int failures;
 #define FP16_LARGEST   65504.0f
 
 /* The T# TYPE (dword 3, 31:28; SQ_RSRC_IMG_*); the test puts sampler N
- * in the T#'s dword 0 and N + 100h in the S#'s. The constant table is
- * 1 KiB past the descriptor table, in the one memory the model reads. */
+ * in the T#'s dword 0 and N + 100h in the S#'s. The constant table
+ * follows the descriptors, CONST_TABLE dwords in (vi_ps20.h). */
 #define TYPE_2D        9ul
 #define TYPE_CUBE      11ul
 #define TABLE_LOW      0x00800000ul
 #define TABLE_HIGH     0x00000001ul
-#define CONST_AT       256ul
-#define MEMORY_DWORDS  (CONST_AT + V9X_VI_PS20_CONST_DWORDS)
+#define CONST_AT       V9X_VI_PS20_CONST_TABLE
+#define MEMORY_DWORDS  V9X_VI_PS20_TABLE_DWORDS
 #define REQUESTS       32ul
 
 static V9X_SM_INST room[160];
@@ -177,6 +177,12 @@ static const char *sampler_wrong;
 static v9x_u32 derivatives_checked;
 /* Fog after the shader for the next cases, and its colour. */
 static v9x_u32 fog_on;
+/* The samplers with no texture, and the alpha test (its v_cmpx and
+ * reference), for the next cases. */
+static v9x_u32 unbound_on;
+static v9x_u32 alpha_on;
+static v9x_u32 alpha_func;
+static float alpha_ref;
 static float fog_rgb[3];
 /* Programs run through the model, the largest, and the most SGPRs. */
 static v9x_u32 checked;
@@ -253,6 +259,15 @@ static void interpreter_sample(void *user, const V9X_SM_TEXREQ *req,
     float bias = req->lod == V9X_SM_LOD_BIASED ? req->value : 0.0f;
 
     (void)user;
+    /* A sampler with no texture: (0, 0, 0, 1), and no lookup for the
+     * model to match. */
+    if ((unbound_on & (1ul << req->sampler)) != 0ul) {
+        rgba[0] = 0.0f;
+        rgba[1] = 0.0f;
+        rgba[2] = 0.0f;
+        rgba[3] = 1.0f;
+        return;
+    }
     if (req->lane < LANES && request_count[req->lane] < REQUESTS) {
         requests[req->lane][request_count[req->lane]] = *req;
     }
@@ -426,6 +441,7 @@ static void fill_memory(void)
     for (i = 0ul; i < 3ul; ++i) {
         memory[CONST_AT + V9X_VI_PS20_FOG + i] = as_bits(fog_rgb[i]);
     }
+    memory[CONST_AT + V9X_VI_PS20_ALPHA_REF] = as_bits(alpha_ref);
 }
 
 static int parse(const char *name, const v9x_u32 *tokens, v9x_u32 count)
@@ -468,14 +484,12 @@ static int run_quad(const char *name, v9x_u32 q, v9x_u32 exec,
         }
         sim_calls[lane] = 0ul;
     }
-    for (a = 5ul; a < V9X_GCN_SIM_SGPRS; ++a) {
+    for (a = 3ul; a < V9X_GCN_SIM_SGPRS; ++a) {
         sim.s[a] = GARBAGE;
     }
     sim.s[0] = TABLE_LOW;
     sim.s[1] = TABLE_HIGH;
-    sim.s[2] = TABLE_LOW + CONST_AT * 4ul;
-    sim.s[3] = TABLE_HIGH;
-    sim.s[4] = 0x12345678ul;            /* PRIM_MASK */
+    sim.s[2] = 0x12345678ul;            /* PRIM_MASK */
     sim.memory = memory;
     sim.memory_low = TABLE_LOW;
     sim.memory_high = TABLE_HIGH;
@@ -532,12 +546,16 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
     v9x_u32 c;
     v9x_u32 killed = 0ul;
     v9x_u32 pixels = 0ul;
+    v9x_u32 alpha_killed = 0ul;
     int bad = 0;
 
     if (!parse(name, tokens, count)) {
         return;
     }
     desc.fog = fog_on;
+    desc.unbound = unbound_on;
+    desc.alpha_test = alpha_on;
+    desc.alpha_func = alpha_func;
     status = v9x_vi_ps20_build(program_words, PROGRAM_DWORDS, &program,
                                &desc, &info);
     if (status != V9X_STATUS_OK) {
@@ -658,6 +676,19 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
                     want[c] = (want[c] - fog_rgb[c]) * f + fog_rgb[c];
                 }
             }
+            /* The alpha test on oC0.a clamped: GE or LT, the two the
+             * cases use, as test_vi_ps11.c's. */
+            if (alpha_on && kept) {
+                float al = want[3] < 0.0f ? 0.0f :
+                           (want[3] > 1.0f ? 1.0f : want[3]);
+                int pass = alpha_func == V9X_VI_VOPC_CMPX_GE_F32
+                               ? al >= alpha_ref : al < alpha_ref;
+
+                if (!pass) {
+                    kept = 0;
+                    ++alpha_killed;
+                }
+            }
             if (!kept) {
                 ++killed;
             }
@@ -705,7 +736,14 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
             }
         }
     }
-    CHECK((info.kills != 0ul) == (killed != 0ul || expect_killed_some != 0ul));
+    CHECK((info.kills != 0ul) ==
+          (killed != 0ul || expect_killed_some != 0ul || alpha_on != 0ul));
+    if (alpha_on && (alpha_killed == 0ul || alpha_killed == pixels)) {
+        printf("FAIL %s: the alpha test killed %lu of %lu; the test needs "
+               "some of each\n", name, (unsigned long)alpha_killed,
+               (unsigned long)pixels);
+        bad = 1;
+    }
     if (expect_killed_some && (killed == 0ul || killed == pixels)) {
         printf("FAIL %s: the inputs killed %lu of %lu; the test needs some "
                "of each\n", name, (unsigned long)killed,
@@ -729,6 +767,9 @@ static void refused(const char *name, const v9x_u32 *tokens, v9x_u32 count,
         return;
     }
     desc.fog = 0ul;
+    desc.unbound = 0ul;
+    desc.alpha_test = 0ul;
+    desc.alpha_func = 0ul;
     got = v9x_vi_ps20_build(program_words, PROGRAM_DWORDS, &program, &desc,
                             &info);
     if (got != status) {
@@ -996,6 +1037,19 @@ static const v9x_u32 ps_limits[] = {
     END
 };
 
+/* For the alpha test: a lookup for the colour, t0.w (0.0045 + 0.0775 p
+ * at pixel p) for the alpha, so a reference of 0.25 splits the pixels. */
+static const v9x_u32 ps_alpha[] = {
+    PS(2, 0),
+    DEF(0, FHALF, F3Q, F1H, F1),
+    DCL(T, 0), DCL(S, 0),
+    OP(TEX, 3), DST(R, 0, 0xf), SRC(T, 0, XYZW), SRC(S, 0, XYZW),
+    OP(MUL, 3), DST(R, 1, 0x7), SRC(R, 0, XYZW), SRC(C, 0, XYZW),
+    OP(MOV, 2), DST(R, 1, 0x8), SRC(T, 0, WWWW),
+    OP(MOV, 2), DST(OC, 0, 0xf), SRC(R, 1, XYZW),
+    END
+};
+
 /* Refused: not ps_2_0 (2.x adds flow control, 3.0 more), a second render
  * target, a volume sampler. */
 static const v9x_u32 ps_version_3[] = {
@@ -1256,7 +1310,27 @@ unsigned int v9x_run_vi_ps20_tests(void)
     fog_rgb[2] = 0.75f;
     CHECK_PS("arithmetic with fog", ps_arithmetic, TOLERANCE, 0ul);
     CHECK_PS("texld cube with fog", ps_texture_cube, TOLERANCE, 0ul);
+
+    /* Fog and the alpha test together: LT, after fog, on the colour's
+     * alpha (fog does not change it). */
+    alpha_on = 1ul;
+    alpha_func = V9X_VI_VOPC_CMPX_LT_F32;
+    alpha_ref = 0.25f;
+    CHECK_PS("fog, alpha LT", ps_alpha, TOLERANCE, 0ul);
     fog_on = 0ul;
+
+    /* The alpha test alone, GE. */
+    alpha_func = V9X_VI_VOPC_CMPX_GE_F32;
+    CHECK_PS("alpha GE", ps_alpha, TOLERANCE, 0ul);
+    CHECK(last_info.kills != 0ul);
+    alpha_on = 0ul;
+
+    /* Sampler 1 with no texture: (0, 0, 0, 1), and only s0's
+     * descriptors loaded. */
+    unbound_on = 0x2ul;
+    CHECK_PS("texld 2D, s1 unbound", ps_texture_2d, TOLERANCE, 0ul);
+    CHECK(last_info.samplers == 0x3ul);
+    unbound_on = 0ul;
 
     /* The SGPR budget: 88 from s8, four for each constant read. 22 are
      * preloaded; from 23 the constants go through reloaded windows. */

@@ -28,6 +28,7 @@
 #include "velocity9x/cik_shader.h"
 #include "velocity9x/si_shader.h"
 #include "velocity9x/vi_ps11.h"
+#include "velocity9x/vi_ps20.h"
 
 /* Triangles a batch takes from one call: the arena holds 2 MiB, this is
  * 48 KiB of vertices. */
@@ -1398,6 +1399,315 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
     return 1;
 }
 
+/*
+ * PIXEL SHADER 2.0, step 4c of docs\plans\directx9c-shader-model-3.md,
+ * the Oland alone: a list of triangles under a DirectX 9 ps_2_0 shader
+ * (d3d_internal.h, draw_shader9), drawn as the 1.1 path above draws its
+ * own. The program is v9x_vi_ps20_build's, rewritten for SI; its table
+ * (vi_ps20.h) holds each declared sampler's T# and S#, the constants, the
+ * fog colour and the alpha test's reference, and goes into the vertex
+ * arena with the program and the vertices, so nothing on the GPU is
+ * rewritten while it may be read. The VS is si_shader.h's wide9, over
+ * d3d_ps9.h's 48-float vertex.
+ *
+ * Refused, counted, not drawn: a program vi_ps20.c refuses; one that
+ * writes oDepth, until the depth export's state is wired and measured
+ * (4d); a sampler whose dcl type is not its texture's (a cube declared,
+ * a 2D bound, or the reverse). A declared sampler with no texture reads
+ * (0, 0, 0, 1). Not yet run on the card.
+ */
+#define V9X_D3D_VI_PS9_CODE_MAX  2048ul
+#define V9X_D3D_VI_PS9_ENTRIES   8ul
+#define V9X_D3D_VI_PS9_CHUNK     128ul
+#define V9X_D3D_VI_PS9_DCL_CUBE  3ul
+
+typedef struct v9x_d3d_vi_ps9_entry {
+    const V9X_SM_PROGRAM *program;      /* null: an empty entry */
+    DWORD serial;
+    DWORD unbound;
+    DWORD fog;
+    DWORD alpha_test;
+    DWORD alpha_func;
+    DWORD words;
+    DWORD sgprs;
+    DWORD vgprs;
+    DWORD kills;
+    v9x_u32 code[V9X_D3D_VI_PS9_CODE_MAX];
+} V9X_D3D_VI_PS9_ENTRY;
+
+static V9X_D3D_VI_PS9_ENTRY v9x_d3d_vi_ps9_cache[V9X_D3D_VI_PS9_ENTRIES];
+static DWORD v9x_d3d_vi_ps9_next = 0ul;
+static v9x_u32 v9x_d3d_vi_ps9_table[V9X_VI_PS20_TABLE_DWORDS];
+
+/* The entry for this shader and draw: found, or the next one taken and
+ * its program translated for SI. Null when it does not translate, or
+ * writes depth. */
+static V9X_D3D_VI_PS9_ENTRY *v9x_d3d_vi_ps9_entry(
+    const V9X_R3D_SHADER9 *shader, DWORD unbound, DWORD fog,
+    DWORD alpha_test, DWORD alpha_func)
+{
+    struct v9x_vi_ps20_desc desc;
+    struct v9x_vi_ps20_info info;
+    V9X_D3D_VI_PS9_ENTRY *entry;
+    DWORD n;
+
+    for (n = 0ul; n < V9X_D3D_VI_PS9_ENTRIES; ++n) {
+        entry = &v9x_d3d_vi_ps9_cache[n];
+        if (entry->program == shader->program &&
+            entry->serial == shader->serial && entry->unbound == unbound &&
+            entry->fog == fog && entry->alpha_test == alpha_test &&
+            entry->alpha_func == alpha_func) {
+            return entry;
+        }
+    }
+    n = v9x_d3d_vi_ps9_next;
+    v9x_d3d_vi_ps9_next = (n + 1ul) % V9X_D3D_VI_PS9_ENTRIES;
+    entry = &v9x_d3d_vi_ps9_cache[n];
+    entry->program = 0;
+    desc.fog = fog;
+    desc.unbound = unbound;
+    desc.alpha_test = alpha_test;
+    desc.alpha_func = alpha_func;
+    if (v9x_vi_ps20_build(entry->code, V9X_D3D_VI_PS9_CODE_MAX,
+                          shader->program, &desc, &info) != V9X_STATUS_OK ||
+        info.depth != 0ul ||
+        v9x_si_shader_from_vi(entry->code, info.words, 0) != V9X_STATUS_OK) {
+        return 0;
+    }
+    entry->program = shader->program;
+    entry->serial = shader->serial;
+    entry->unbound = unbound;
+    entry->fog = fog;
+    entry->alpha_test = alpha_test;
+    entry->alpha_func = alpha_func;
+    entry->words = info.words;
+    entry->sgprs = info.sgprs;
+    entry->vgprs = info.vgprs;
+    entry->kills = info.kills;
+    return entry;
+}
+
+/* The samplers the program declares, and which of them as cubes. */
+static void v9x_d3d_vi_ps9_declared(const V9X_SM_PROGRAM *program,
+                                    DWORD *declared, DWORD *cubes)
+{
+    DWORD i;
+
+    *declared = 0ul;
+    *cubes = 0ul;
+    for (i = 0ul; i < program->count; ++i) {
+        const V9X_SM_INST *inst = &program->inst[i];
+
+        if (inst->op != V9X_SM_OP_DCL ||
+            inst->dst.file != V9X_SM_FILE_SAMPLER ||
+            inst->dst.index >= V9X_R3D_SHADER9_SAMPLERS) {
+            continue;
+        }
+        *declared |= 1ul << inst->dst.index;
+        if (inst->imm[2] == V9X_D3D_VI_PS9_DCL_CUBE) {
+            *cubes |= 1ul << inst->dst.index;
+        }
+    }
+}
+
+static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
+                                   const V9X_R3D_SHADER9 *shader,
+                                   const float *vertices,
+                                   DWORD triangle_count)
+{
+    struct v9x_vi_tl_draw state;
+    struct v9x_vi_tl_draw unit;
+    struct v9x_vi_d3d_ps built;
+    struct v9x_vi_pm4 stream;
+    V9X_D3D_VI_TEXTURE none;
+    V9X_D3D_VI_TEXTURE resolved;
+    V9X_D3D_VI_PS9_ENTRY *entry;
+    v9x_u32 sharps[V9X_VI_TEXTURE_SHARP_DWORDS];
+    v9x_u32 ps;
+    v9x_u32 reason;
+    DWORD high;
+    DWORD heap_low;
+    DWORD declared;
+    DWORD cubes;
+    DWORD unbound = 0ul;
+    DWORD sampler;
+    DWORD index;
+    DWORD chunk;
+    DWORD started;
+    DWORD ps_low;
+    DWORD table_low;
+    DWORD gpu_low;
+    int synced;
+
+    if (draw == 0 || shader == 0 || shader->program == 0 ||
+        shader->constants == 0 || vertices == 0 || triangle_count == 0ul ||
+        !v9x_d3d_vi_ready() || !v9x_d3d_vi_gfx6() ||
+        !v9x_vi_cp_addresses(&high, &heap_low)) {
+        return 0;
+    }
+    v9x_d3d_vi_flip_guard(draw);
+    started = V9X_TIME_BEGIN();
+
+    /* The fixed-function map for target, depth, blend, and the alpha
+     * test's and fog's terms, as the 1.1 path takes it (the same static
+     * draw: both run under the Win16 lock). */
+    v9x_d3d_vi_ps_plain = *draw;
+    v9x_d3d_vi_ps_plain.texture.object = 0;
+    v9x_d3d_vi_ps_plain.texture.levels = 0;
+    v9x_d3d_vi_ps_plain.texture1.object = 0;
+    v9x_d3d_vi_ps_plain.texture1.levels = 0;
+    v9x_d3d_vi_ps_plain.texcoords1 = 0;
+    v9x_d3d_vi_ps_plain.specular_enable = 0ul;
+    v9x_d3d_vi_ps_plain.color_key_enable = 0ul;
+    none.format = V9X_D3D_VI_TEXTURE_UNKNOWN;
+    none.levels = 1ul;
+    none.cube = 0ul;
+    none.snorm = 0ul;
+    reason = v9x_d3d_vi_map_draw(&v9x_d3d_vi_ps_plain, &none, 0, high,
+                                 heap_low, v9x_d3d_vi_depth_bytes(draw),
+                                 &state, 0, &ps, &built);
+    if (reason != V9X_D3D_VI_REFUSE_NONE) {
+        v9x_d3d_vi_count_refusal(draw, reason);
+        V9X_TIME_END(V9X_TIME_DECODE, started);
+        return 0;
+    }
+
+    /* Each declared sampler's T# and S#; a sampler with no texture is
+     * unbound. */
+    for (index = 0ul; index < V9X_VI_PS20_TABLE_DWORDS; ++index) {
+        v9x_d3d_vi_ps9_table[index] = 0ul;
+    }
+    v9x_d3d_vi_ps9_declared(shader->program, &declared, &cubes);
+    for (sampler = 0ul; sampler < V9X_R3D_SHADER9_SAMPLERS; ++sampler) {
+        if ((declared & (1ul << sampler)) == 0ul) {
+            continue;
+        }
+        if (shader->texture[sampler].object == 0) {
+            unbound |= 1ul << sampler;
+            continue;
+        }
+        resolved.format = V9X_D3D_VI_TEXTURE_UNKNOWN;
+        resolved.levels = 1ul;
+        resolved.cube = 0ul;
+        v9x_d3d_vi_resolve_texture(&shader->texture[sampler], &resolved);
+        if ((resolved.cube != 0ul) != ((cubes & (1ul << sampler)) != 0ul)) {
+            v9x_d3d_vi_count_refusal(draw, V9X_D3D_VI_REFUSE_STATE);
+            V9X_TIME_END(V9X_TIME_DECODE, started);
+            return 0;
+        }
+        reason = v9x_d3d_vi_map_shader_unit(&shader->texture[sampler],
+                                            &resolved, high, heap_low, &unit);
+        if (reason != V9X_D3D_VI_REFUSE_NONE) {
+            v9x_d3d_vi_count_refusal(draw, reason);
+            V9X_TIME_END(V9X_TIME_DECODE, started);
+            return 0;
+        }
+        /* Fenced as a group (vi_cp.c), as the 1.1 path's stages. */
+        if (!v9x_vi_cp_before_read(unit.texture_low)) {
+            V9X_TIME_END(V9X_TIME_DECODE, started);
+            return 0;
+        }
+        v9x_vi_3d_texture_sharps(&unit, sharps);
+        for (index = 0ul; index < 8ul; ++index) {
+            v9x_d3d_vi_ps9_table[V9X_VI_PS20_T_SHARP + 8ul * sampler +
+                                 index] = sharps[index];
+        }
+        for (index = 0ul; index < 4ul; ++index) {
+            v9x_d3d_vi_ps9_table[V9X_VI_PS20_S_SHARP + 4ul * sampler +
+                                 index] = sharps[8ul + index];
+        }
+    }
+    v9x_vi_ps20_constants(shader->program, shader->constants,
+                          V9X_R3D_SHADER9_CONSTANTS,
+                          v9x_d3d_vi_ps9_table + V9X_VI_PS20_CONST_TABLE);
+    /* The map's fog colour is B, G, R in memory order; the table's R, G,
+     * B. Its alpha reference is a float on [0, 1]. */
+    index = V9X_VI_PS20_CONST_TABLE + V9X_VI_PS20_FOG;
+    v9x_d3d_vi_ps9_table[index] = built.fog_colour[2];
+    v9x_d3d_vi_ps9_table[index + 1ul] = built.fog_colour[1];
+    v9x_d3d_vi_ps9_table[index + 2ul] = built.fog_colour[0];
+    v9x_d3d_vi_ps9_table[V9X_VI_PS20_CONST_TABLE + V9X_VI_PS20_ALPHA_REF] =
+        built.alpha_ref;
+
+    entry = v9x_d3d_vi_ps9_entry(shader, unbound,
+                                 built.fog != 0ul ? 1ul : 0ul,
+                                 built.alpha_test != 0ul ? 1ul : 0ul,
+                                 built.alpha_test != 0ul ? built.alpha_func
+                                                         : 0ul);
+    if (entry == 0) {
+        v9x_d3d_vi_count_refusal(draw, V9X_D3D_VI_REFUSE_STATE);
+        V9X_TIME_END(V9X_TIME_DECODE, started);
+        return 0;
+    }
+
+    state.texture_low = 0ul;
+    state.target_swap = draw->target.format == V9X_R3D_FORMAT_RGB565
+                            ? V9X_VI_CB_SWAP_STD_REV : V9X_VI_CB_SWAP_ALT;
+    state.vs_low = v9x_vi_cp_shader_low(V9X_VI_CP_SLOT_VS_WIDE9);
+    state.vs_vgprs = V9X_SI_WIDE9_VS_VGPRS;
+    state.vertex_stride = V9X_SI_WIDE9_VERTEX_BYTES;
+    state.params = V9X_SI_WIDE9_PARAMS;
+    state.ps_vgprs = entry->vgprs;
+    state.ps_sgprs = entry->sgprs;
+    state.ps_kill = entry->kills;
+    state.shader_high = state.target_high;
+    state.vertex_high = state.target_high;
+    state.fence_high = state.target_high;
+    state.ps_table_high = state.target_high;
+
+    while (triangle_count != 0ul) {
+        chunk = triangle_count > V9X_D3D_VI_PS9_CHUNK ? V9X_D3D_VI_PS9_CHUNK
+                                                      : triangle_count;
+        ps_low = v9x_d3d_vi_arena_copy(entry->code, entry->words,
+                                       V9X_VI_CP_SHADER_PAD);
+        table_low = ps_low != 0ul
+                        ? v9x_d3d_vi_arena_copy(v9x_d3d_vi_ps9_table,
+                                                V9X_VI_PS20_TABLE_DWORDS, 0ul)
+                        : 0ul;
+        gpu_low = table_low != 0ul
+                      ? v9x_d3d_vi_arena_copy(
+                            (const v9x_u32 *)vertices,
+                            chunk * 3ul * V9X_R3D_SHADER9_FLOATS, 0ul)
+                      : 0ul;
+        if (gpu_low == 0ul) {
+            V9X_TIME_END(V9X_TIME_DECODE, started);
+            return 0;
+        }
+        state.ps_low = ps_low;
+        state.ps_table_low = table_low;
+        state.vertex_low = gpu_low;
+        state.vertex_count = chunk * 3ul;
+        state.no_fence = 1ul;
+        synced = v9x_vi_cp_sync_due();
+        state.no_cache_sync = synced ? 0ul : 1ul;
+
+        v9x_d3d_vi_stream_init(&stream);
+        if (v9x_vi_3d_tl_draw(&stream, &state) != V9X_STATUS_OK) {
+            v9x_d3d_vi_count_refusal(draw, V9X_D3D_VI_REFUSE_STATE);
+            V9X_TIME_END(V9X_TIME_DECODE, started);
+            return 0;
+        }
+        v9x_vi_pm4_pad(&stream);
+        if (stream.overflow != 0ul) {
+            v9x_d3d_vi_count_refusal(draw, V9X_D3D_VI_REFUSE_OVERFLOW);
+            V9X_TIME_END(V9X_TIME_DECODE, started);
+            return 0;
+        }
+        V9X_TIME_END(V9X_TIME_DECODE, started);
+        if (!v9x_vi_cp_submit_open(stream.dwords, stream.count,
+                                   state.target_low, state.depth_low,
+                                   synced)) {
+            return 0;
+        }
+        v9x_present_note_submission();
+        started = V9X_TIME_BEGIN();
+        vertices += chunk * 3ul * V9X_R3D_SHADER9_FLOATS;
+        triangle_count -= chunk;
+    }
+    V9X_TIME_END(V9X_TIME_DECODE, started);
+    return 1;
+}
+
 /* One corner of a fill's rectangle: a flat colour, no texture. */
 static void v9x_d3d_vi_fill_vertex(V9X_R3D_VERTEX *vertex, LONG x, LONG y,
                                    float z, DWORD color)
@@ -2284,5 +2594,6 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_oland = {
     0,                                  /* surface_written */
     /* DDI 9 for a DirectX 9 runtime: the handshake, with PS 1.1 as at
      * DDI 8 (step 1 of docs\plans\directx9c-shader-model-3.md). */
-    1ul                                 /* ddi9 */
+    1ul,                                /* ddi9 */
+    v9x_d3d_vi_draw_shader9             /* draw_shader9: DX9 step 4c */
 };

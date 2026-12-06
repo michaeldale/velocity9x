@@ -846,6 +846,40 @@ static void test_gfx6_wide_vs(void)
     CHECK(v9x_si_shader_wide_vs(0, &count) == V9X_STATUS_INVALID_ARGUMENT);
 }
 
+/* The PS 2.0 wide VS (DirectX 9 step 4c): the same over d3d_ps9.h's
+ * 48-float vertex, twelve loads 16 bytes apart into v1-v48, eleven
+ * parameter exports (v0, v1, t0-t7, the fog factor) and POS0. */
+static void test_gfx6_wide9_vs(void)
+{
+    v9x_u32 words[64];
+    v9x_u32 count = 0ul;
+    v9x_u32 index;
+    int exports = 0;
+
+    CHECK(v9x_si_shader_wide9_vs(words, &count) == V9X_STATUS_OK);
+    CHECK(count == V9X_SI_WIDE9_VS_DWORDS);
+    CHECK(count * 0ul + V9X_SI_WIDE9_VERTEX_BYTES == 192ul &&
+          count * 0ul + V9X_SI_WIDE9_PARAMS == 11ul);
+    CHECK(words[0] == 0xe0382000ul && words[1] == 0x80000100ul);
+    CHECK(words[22] == 0xe03820b0ul && words[23] == 0x80002d00ul);
+    CHECK(words[24] == v9x_vi_s_waitcnt(V9X_VI_WAITCNT_ALL));
+    for (index = 25ul; index + 1ul < count; index += 2ul) {
+        if ((words[index] & 0xfc000000ul) == 0xf8000000ul) {
+            ++exports;
+        }
+    }
+    CHECK(exports == 12);
+    CHECK(((words[25] >> 4) & 0x3ful) == 32ul &&
+          words[26] == 0x08070605ul);                 /* PARAM0, v5-v8 */
+    CHECK(((words[45] >> 4) & 0x3ful) == 42ul &&
+          words[46] == 0x302f2e2dul);                 /* PARAM10, v45-48 */
+    CHECK(((words[47] >> 4) & 0x3ful) == 12ul &&
+          (words[47] & 0x800ul) != 0ul &&
+          words[48] == 0x04030201ul);                 /* POS0 done */
+    CHECK(words[49] == V9X_VI_S_ENDPGM);
+    CHECK(v9x_si_shader_wide9_vs(0, &count) == V9X_STATUS_INVALID_ARGUMENT);
+}
+
 /* The TL2 VS: the TL VS with a third load (s4-s7, IDXEN on v0) after its
  * two and parameter 3's export ahead of POS0's. */
 static void test_gfx6_tl2_vs(void)
@@ -984,6 +1018,7 @@ unsigned int v9x_run_si_gpu_tests(void)
     test_gfx6_tl_vs();
     test_gfx6_tl_draw();
     test_gfx6_wide_vs();
+    test_gfx6_wide9_vs();
     test_gfx6_tl2_vs();
     test_gfx6_wide_draw();
     return failures;

@@ -61,6 +61,9 @@ void v9x_d3d_ps9_wide_vertex(const V9X_DP2_FVF *layout,
         out[V9X_D3D_PS9_WIDE_V1 + 3ul] = 1.0f;
     }
     out[V9X_D3D_PS9_WIDE_FOG] = out[V9X_D3D_PS9_WIDE_V1 + 3ul];
+    for (i = V9X_D3D_PS9_WIDE_FOG + 1ul; i < V9X_D3D_PS9_WIDE_FLOATS; ++i) {
+        out[i] = 0.0f;
+    }
 
     for (n = 0ul; n < V9X_D3D_PS9_TEXCOORDS; ++n) {
         float *t = out + V9X_D3D_PS9_WIDE_T + 4ul * n;

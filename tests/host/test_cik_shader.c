@@ -163,6 +163,9 @@ static void test_branch_encodings(void)
             0x800c810cul);
     expect1(V9X_VI_SOP2(V9X_VI_SOP2_SUB_U32, 12ul, 12ul, 0x81ul),
             0x808c810cul);
+    /* s_addc_u32 s5, s1, 0: SOP2 4 on both (step 4c). */
+    expect1(V9X_VI_SOP2(V9X_VI_SOP2_ADDC_U32, 5ul, 1ul, 0x80ul),
+            0x82058001ul);
     /* s_and_saveexec_b64 s[10:11], vcc. */
     expect1(V9X_VI_SOP1(V9X_VI_SOP1_AND_SAVEEXEC_B64, 10ul, V9X_VCC),
             0xbe8a246aul);

@@ -94,6 +94,7 @@ static void wide_vertex_tests(void)
     CHECK(four(out + V9X_D3D_PS9_WIDE_T + 12u, 0.0f, 0.0f, 0.0f, 1.0f));
     CHECK(four(out + V9X_D3D_PS9_WIDE_T + 28u, 0.5f, 1.0f, 0.0f, 1.0f));
     CHECK(out[V9X_D3D_PS9_WIDE_FOG] == 51.0f / 255.0f);
+    CHECK(out[45] == 0.0f && out[46] == 0.0f && out[47] == 0.0f);
 
     /* No colours and no sets: white, black with alpha 1, no fog, and
      * every t (0, 0, 0, 1). */

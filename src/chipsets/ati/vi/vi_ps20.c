@@ -65,9 +65,10 @@
  *   v114        oDepth
  *   v115        the fog factor
  *
- * SGPRs: s0:s1 the descriptor table, s2:s3 the constant table, s4
- * PRIM_MASK, s6:s7 the pixels' EXEC, then from s8 in fours (the alignment
- * s_load_dwordx4/x8 and image_sample's T# and S# need) the fog colour, the
+ * SGPRs: s0:s1 the table, s2 PRIM_MASK, s4:s5 the constant table (s0:s1
+ * plus CONST_TABLE dwords), s6:s7 the pixels' EXEC, then from s8 in
+ * fours (the alignment s_load_dwordx4/x8 and image_sample's T# and S#
+ * need) the fog colour, the
  * constants read, and the samplers' descriptors, twelve SGPRs a sampler.
  * What does not fit is loaded into windows (v9x_vi_ps20_place): a
  * sampler's before the lookup that needs it unless a window already holds
@@ -96,8 +97,8 @@
 #define V9X_VI_PS20_R_FOG      115ul
 
 #define V9X_VI_PS20_S_DESC     0ul
-#define V9X_VI_PS20_S_CONST    2ul
-#define V9X_VI_PS20_S_PRIM     4ul
+#define V9X_VI_PS20_S_PRIM     2ul
+#define V9X_VI_PS20_S_CONST    4ul      /* computed from s0:s1 */
 #define V9X_VI_PS20_S_EXEC     6ul
 #define V9X_VI_PS20_S_FIRST    8ul
 /* SGPRs a GCN 3 wave may use beside VCC, as vi_ps11's budget. */
@@ -173,6 +174,7 @@ typedef struct v9x_vi_ps20_gen {
     v9x_u32 window_holds[V9X_VI_PS20_WINDOWS];
     v9x_u32 window_next;
     v9x_u32 sampler_type[V9X_VI_PS20_SAMPLERS];
+    v9x_u32 unbound;        /* desc->unbound: lookups read (0, 0, 0, 1) */
     /* The constant windows, when the constants do not all fit: how many,
      * where the first starts, which constant each holds, and when each
      * was last needed (the instruction's stamp). */
@@ -869,6 +871,22 @@ static void v9x_vi_ps20_texture(V9X_VI_PS20_GEN *gen,
     v9x_u32 w[2];
     v9x_u32 k;
 
+    /* A sampler with no texture reads (0, 0, 0, 1), unsampled, as
+     * vi_ps11's unbound stages (Direct3D's value for no texture). */
+    if ((gen->unbound & (1ul << sampler)) != 0ul) {
+        for (k = 0ul; k < 4ul; ++k) {
+            v9x_u32 ch = ((v9x_u32)inst->src[1].swizzle >>
+                          (2u * (unsigned)k)) & 3ul;
+
+            if ((v9x_vi_ps20_mask(inst) & (1ul << k)) != 0ul) {
+                v9x_vi_ps20_copy(gen, v9x_vi_ps20_dst(inst, k),
+                                 ch == 3ul ? V9X_VI_PS20_ONE
+                                           : V9X_VI_PS20_ZERO, 0ul);
+            }
+        }
+        return;
+    }
+
     if ((inst->control & V9X_SM_TEX_PROJECT) != 0u) {
         v9x_vi_ps20_alu(gen, V9X_VI_PS20_RCP, V9X_VI_PS20_R_WORK,
                         v9x_vi_ps20_source(gen, coord, 0ul, 3ul),
@@ -1304,6 +1322,8 @@ v9x_status v9x_vi_ps20_build(v9x_u32 *words, v9x_u32 capacity,
     V9X_VI_PS20_SCAN scan;
     v9x_u32 w[2];
     v9x_u32 branch = V9X_VI_PS20_NONE;
+    v9x_u32 alpha_branch = V9X_VI_PS20_NONE;
+    v9x_u32 looked_up;
     v9x_u32 params;
     v9x_u32 i;
     v9x_u32 c;
@@ -1342,18 +1362,32 @@ v9x_status v9x_vi_ps20_build(v9x_u32 *words, v9x_u32 capacity,
     if (!v9x_vi_ps20_scan(program, &gen, &scan)) {
         return V9X_STATUS_UNSUPPORTED;
     }
+    looked_up = scan.samplers;
+    gen.unbound = desc->unbound & looked_up;
+    scan.samplers &= ~gen.unbound;      /* no descriptors to load */
     params = scan.params;
     if (desc->fog != 0ul) {
         params |= 1ul << V9X_VI_PS20_PARAM_FOG;
     }
 
     /* The pixels' EXEC kept and whole-quad mode on; M0 from PRIM_MASK;
-     * the table blocks the program reads while M0 settles. */
+     * the constant table's address, CONST_TABLE dwords past s0:s1, into
+     * s4:s5 (s_add_u32 carries into SCC, s_addc_u32 adds it); then the
+     * table blocks the program reads, while M0 settles. */
     v9x_vi_ps20_put1(&gen, v9x_vi_s_mov_b64(V9X_VI_PS20_S_EXEC,
                                             V9X_VI_EXEC));
     v9x_vi_ps20_put1(&gen, v9x_vi_s_wqm_b64(V9X_VI_EXEC, V9X_VI_EXEC));
     v9x_vi_ps20_put1(&gen, v9x_vi_s_mov_m0(V9X_VI_PS20_S_PRIM));
-    if (!v9x_vi_ps20_place(&gen, &scan, desc->fog)) {
+    v9x_vi_ps20_put1(&gen, V9X_VI_SOP2(V9X_VI_SOP2_ADD_U32,
+                                       V9X_VI_PS20_S_CONST,
+                                       V9X_VI_PS20_S_DESC, V9X_VI_LITERAL));
+    v9x_vi_ps20_put1(&gen, 4ul * V9X_VI_PS20_CONST_TABLE);
+    v9x_vi_ps20_put1(&gen, V9X_VI_SOP2(V9X_VI_SOP2_ADDC_U32,
+                                       V9X_VI_PS20_S_CONST + 1ul,
+                                       V9X_VI_PS20_S_DESC + 1ul,
+                                       V9X_VI_PS20_ZERO));
+    if (!v9x_vi_ps20_place(&gen, &scan,
+                           desc->fog != 0ul || desc->alpha_test != 0ul)) {
         return V9X_STATUS_UNSUPPORTED;
     }
     /* GCN 3 wants one wait state between a SALU write of M0 and a
@@ -1437,6 +1471,23 @@ v9x_status v9x_vi_ps20_build(v9x_u32 *words, v9x_u32 capacity,
         }
     }
 
+    /* The alpha test, which GCN has no fixed function for: oC0.a clamped
+     * to [0, 1] against the reference in the fog block's fourth dword,
+     * "alpha FUNC ref", as vi_ps11's. A wave left with no pixel branches
+     * to the null export. */
+    if (desc->alpha_test != 0ul) {
+        v9x_vi_ps20_copy(&gen, V9X_VI_PS20_R_WORK,
+                         V9X_VI_VGPR(V9X_VI_PS20_R_OC + 3ul), V9X_VI_CLAMP);
+        v9x_vi_ps20_put1(&gen, v9x_vi_vop1(V9X_VI_VOP1_MOV_B32,
+                                           V9X_VI_PS20_R_SCALE,
+                                           gen.s_fog + 3ul));
+        v9x_vi_ps20_put1(&gen, v9x_vi_vopc(desc->alpha_func,
+                                           V9X_VI_VGPR(V9X_VI_PS20_R_WORK),
+                                           V9X_VI_PS20_R_SCALE));
+        alpha_branch = gen.count;
+        v9x_vi_ps20_put1(&gen, v9x_vi_s_cbranch_execz(0ul));
+    }
+
     /* oDepth to MRTZ, channel 0 alone (SPI_SHADER_Z_FORMAT 32_R), before
      * the colour export that ends the program. */
     if (scan.depth != 0ul) {
@@ -1457,10 +1508,15 @@ v9x_status v9x_vi_ps20_build(v9x_u32 *words, v9x_u32 capacity,
     v9x_vi_exp_compr(V9X_VI_EXP_MRT0, 1, 1, 0ul, 1ul, w);
     v9x_vi_ps20_put(&gen, w, 2ul);
     v9x_vi_ps20_put1(&gen, V9X_VI_S_ENDPGM);
-    if (branch != V9X_VI_PS20_NONE) {
-        if (branch < gen.capacity) {
+    if (branch != V9X_VI_PS20_NONE || alpha_branch != V9X_VI_PS20_NONE) {
+        if (branch != V9X_VI_PS20_NONE && branch < gen.capacity) {
             gen.words[branch] =
                 v9x_vi_s_cbranch_execz(gen.count - branch - 1ul);
+        }
+        if (alpha_branch != V9X_VI_PS20_NONE &&
+            alpha_branch < gen.capacity) {
+            gen.words[alpha_branch] =
+                v9x_vi_s_cbranch_execz(gen.count - alpha_branch - 1ul);
         }
         v9x_vi_exp_null_done(w);
         v9x_vi_ps20_put(&gen, w, 2ul);
@@ -1476,10 +1532,10 @@ v9x_status v9x_vi_ps20_build(v9x_u32 *words, v9x_u32 capacity,
     info->words = gen.count;
     info->vgprs = V9X_VI_PS20_VGPRS;
     info->sgprs = gen.s_next;
-    info->kills = scan.kills;
+    info->kills = scan.kills != 0ul || desc->alpha_test != 0ul ? 1ul : 0ul;
     info->depth = scan.depth;
     info->params = params;
-    info->samplers = scan.samplers;
+    info->samplers = looked_up;
     info->cube = scan.cube;
     info->windowed = gen.windows != 0ul ? 1ul : 0ul;
     info->const_windowed = gen.const_windows != 0ul ? 1ul : 0ul;

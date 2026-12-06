@@ -422,13 +422,13 @@ typedef struct v9x_r3d_shader {
  * as `texture` is described, object null for none.
  *
  * The vertices are V9X_R3D_SHADER9_FLOATS floats each, three a triangle
- * in a list: sx sy sz rhw, v0 r g b a, v1 r g b a, t0-t7 x y z w, then
- * the fog factor (d3d_ps9.h's wide vertex); v9x_r3d_clip_wide_floats
- * clips them.
+ * in a list: sx sy sz rhw, v0 r g b a, v1 r g b a, t0-t7 x y z w, the
+ * fog factor and three floats of padding (d3d_ps9.h's wide vertex);
+ * v9x_r3d_clip_wide_floats clips them.
  */
 #define V9X_R3D_SHADER9_SAMPLERS  16u
 #define V9X_R3D_SHADER9_CONSTANTS 32u
-#define V9X_R3D_SHADER9_FLOATS    45u
+#define V9X_R3D_SHADER9_FLOATS    48u
 
 typedef struct v9x_r3d_shader9 {
     const V9X_SM_PROGRAM *program;

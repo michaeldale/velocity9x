@@ -35,7 +35,9 @@
 #define V9X_D3D_PS9_WIDE_V1     8u
 #define V9X_D3D_PS9_WIDE_T      12u
 #define V9X_D3D_PS9_WIDE_FOG    44u
-#define V9X_D3D_PS9_WIDE_FLOATS 45u
+/* Three floats of padding (0) after the fog factor, so a vertex is
+ * twelve whole 16-byte loads (si_shader.h's wide9 VS). */
+#define V9X_D3D_PS9_WIDE_FLOATS 48u
 
 /*
  * One XYZRHW vertex of layout as the wide vertex. Diffuse absent is
