@@ -76,6 +76,13 @@
 ;      VGT_INDEX_TYPE, then the scratch write, padded to 1024 dwords;
 ;      1000h bcast: GRBM_GFX_INDEX = E0000000h (SE, SH and instance
 ;      broadcast), first. GRBM_GFX_INDEX is read before any step.
+;      2000h hub: gfxhub_v1_0_gart_enable for VMID 0, after bcast and
+;      before the rest, as gmc_v9_0_hw_init runs before gfx_v9_0_hw_init
+;      (PS_Cp_Hub). 4000h mec: CP_MEC_CNTL 0 (MEC unhalted, as
+;      kcq_resume leaves it before Linux's ring test) after the gfx
+;      unhalt, and the value found written back at the end. GFXHUB's
+;      protection-fault status and address and VM_L2_STATUS are read
+;      with the stall registers, the fault status also before any step.
 ;
 ; The SDMA0 test (Phase 2's second half): sdma_v4_0_start for one gfx ring
 ; with the microcode already loaded by the PSP: SEM_WAIT_FAIL_TIMER_CNTL 0;
@@ -232,7 +239,8 @@ PS_GC_REG_COUNT         equ 29
 ; and write-pointer poll slots after it. GC registers (gc_9_0_offset.h,
 ; BAR5 offsets) and fields (gc_9_0_sh_mask.h).
 PS_CP_OFFSET            equ 04c00000h
-PS_CP_BYTES             equ 4000h
+PS_CP_BYTES             equ 5000h
+PS_CP_ZERO_AT           equ 4000h       ; hub's zeroed page, 4 KiB aligned
 PS_CP_RPTR_AT           equ 2000h       ; after the 8 KiB ring
 PS_CP_WPTR_AT           equ 2008h
 PS_CP_CSB_AT            equ 3000h       ; the clear-state buffer (csb)
@@ -291,6 +299,83 @@ PS_GC_RLC_CSIB_ADDR_LO  equ 3b288h
 PS_GC_RLC_CSIB_ADDR_HI  equ 3b28ch
 PS_GC_RLC_CSIB_LENGTH   equ 3b290h
 PS_R_CP_GFX_INDEX       equ 175 * 4
+PS_R_CP_FAULT           equ 176 * 4     ; 176-179 at the stall, see PS_Cp_Test
+PS_R_CP_FAULT_BEFORE    equ 180 * 4
+PS_R_CP_HUB_POLLS       equ 181 * 4
+PS_R_CP_HUB_ACK         equ 182 * 4
+PS_R_CP_MEC_BEFORE      equ 183 * 4
+PS_R_CP_MEC_RUNNING     equ 184 * 4
+PS_R_CP_HUB_PT_BASE     equ 185 * 4
+PS_CPF_HUB              equ 20h
+PS_CPF_MEC              equ 40h
+PS_GC_CP_MEC_CNTL       equ 08234h
+; GFXHUB (gc_9_0_offset.h indices in GC segment 2000h, times four) and
+; the fields gfxhub_v1_0_gart_enable sets (gc_9_0_sh_mask.h).
+PS_GC_VM_L2_CNTL        equ 0a100h
+PS_GC_VM_L2_CNTL2       equ 0a104h
+PS_GC_VM_L2_CNTL3       equ 0a108h
+PS_GC_VM_L2_STATUS      equ 0a10ch
+PS_GC_VM_L2_FAULT_CNTL2 equ 0a120h
+PS_GC_VM_L2_FAULT_STATUS equ 0a12ch
+PS_GC_VM_L2_FAULT_ADDR_LO equ 0a130h
+PS_GC_VM_L2_FAULT_ADDR_HI equ 0a134h
+PS_GC_VM_L2_FAULT_DEF_LO equ 0a138h
+PS_GC_VM_L2_FAULT_DEF_HI equ 0a13ch
+PS_GC_VM_L2_ID_LOW_LO   equ 0a144h      ; CONTEXT1_IDENTITY_APERTURE_LOW_ADDR_LO32
+PS_GC_VM_L2_ID_LOW_HI   equ 0a148h
+PS_GC_VM_L2_ID_HIGH_LO  equ 0a14ch
+PS_GC_VM_L2_ID_HIGH_HI  equ 0a150h
+PS_GC_VM_L2_ID_PHYS_LO  equ 0a154h      ; CONTEXT_IDENTITY_PHYSICAL_OFFSET_LO32
+PS_GC_VM_L2_ID_PHYS_HI  equ 0a158h
+PS_GC_VM_L2_CNTL4       equ 0a15ch
+PS_GC_VM_CTX0_CNTL      equ 0a200h
+PS_GC_VM_INV_ENG17_REQ  equ 0a2d0h
+PS_GC_VM_INV_ENG17_ACK  equ 0a318h
+PS_GC_VM_INV_ENG0_RANGE_LO equ 0a31ch   ; engine n at + n * 8
+PS_GC_VM_INV_ENG0_RANGE_HI equ 0a320h
+PS_GC_VM_CTX0_PT_BASE_LO equ 0a3ach
+PS_GC_VM_CTX0_PT_BASE_HI equ 0a3b0h
+PS_GC_VM_CTX0_PT_START_LO equ 0a42ch
+PS_GC_VM_CTX0_PT_START_HI equ 0a430h
+PS_GC_VM_CTX0_PT_END_LO equ 0a4ach
+PS_GC_VM_CTX0_PT_END_HI equ 0a4b0h
+PS_GC_MC_VM_DEFAULT_LSB equ 0a5b0h      ; SYSTEM_APERTURE_DEFAULT_ADDR_LSB
+PS_GC_MC_VM_DEFAULT_MSB equ 0a5b4h
+PS_GC_MC_VM_MX_L1_TLB   equ 0a61ch
+PS_INV_ENGINES          equ 18
+PS_INV_RANGE_LO         equ 0ffffffffh
+PS_INV_RANGE_HI         equ 1fh
+; gmc_v9_0_get_invalidate_req(0, 0): PER_VMID_INVALIDATE_REQ bit 0,
+; INVALIDATE_L2_PTES/PDE0/PDE1/PDE2 and INVALIDATE_L1_PTES (bits 18-22).
+PS_INV_REQ_VMID0        equ 007c0001h
+PS_INV_ACK_VMID0        equ 1
+PS_PTE_VALID            equ 1           ; AMDGPU_PTE_VALID, in amdgpu_gmc_pd_addr
+PS_GART_LAST_PAGE       equ 1ffh        ; 2 MiB at GPU 0, in 4 KiB pages
+PS_TLB_ENABLE_L1        equ 00000001h
+PS_TLB_ACCESS_MODE_MASK equ 00000018h   ; SYSTEM_ACCESS_MODE, 3
+PS_TLB_UNMAPPED_ACCESS  equ 00000020h   ; SYSTEM_APERTURE_UNMAPPED_ACCESS, 0
+PS_TLB_ADVANCED_MODEL   equ 00000040h
+PS_TLB_MTYPE_MASK       equ 00001800h   ; MTYPE, MTYPE_UC (3)
+PS_TLB_ATC_EN           equ 00002000h
+PS_L2_ENABLE_CACHE      equ 00000001h
+PS_L2_FRAGMENT          equ 00000002h
+PS_L2_PDE0_TAG_MODE     equ 00000100h   ; L2_PDE0_CACHE_TAG_GENERATION_MODE, 0
+PS_L2_PDE_FAULT_CLASS   equ 00040000h   ; PDE_FAULT_CLASSIFICATION, 0
+PS_L2_ID_ACCESS_MASK    equ 00180000h   ; CONTEXT1_IDENTITY_ACCESS_MODE, 1
+PS_L2_ID_ACCESS_1       equ 00080000h
+PS_L2_ID_FRAGMENT_MASK  equ 03e00000h   ; IDENTITY_MODE_FRAGMENT_SIZE, 0
+PS_L2_INVALIDATE_ALL    equ 00000003h   ; CNTL2 INVALIDATE_ALL_L1_TLBS, _L2_CACHE
+; VM_L2_CNTL3: mmVM_L2_CNTL3_DEFAULT 80100007h with translate_further's
+; BANK_SELECT 12 and L2_CACHE_BIGK_FRAGMENT_SIZE 9 (Renoir sets
+; translate_further: gmc_v9_0_sw_init, three-level page tables).
+PS_L2_CNTL3_VALUE       equ 8014800ch
+; VM_L2_CNTL4: mmVM_L2_CNTL4_DEFAULT C1h with VMC_TAP_PDE/PTE_REQUEST_PHYSICAL 0.
+PS_L2_CNTL4_VALUE       equ 00000001h
+PS_FAULT_PTE_READ_RETRY equ 00040000h   ; FAULT_CNTL2 ACTIVE_PAGE_MIGRATION_PTE_READ_RETRY
+PS_CTX_ENABLE           equ 00000001h
+PS_CTX_DEPTH_MASK       equ 00000006h   ; PAGE_TABLE_DEPTH, vmid0's 0
+PS_CTX_BLOCK_MASK       equ 00000078h   ; PAGE_TABLE_BLOCK_SIZE, vmid0's 0
+PS_CTX_RETRY            equ 00000080h   ; RETRY_PERMISSION_OR_INVALID_PAGE_FAULT, 0
 PS_GC_GRBM_CNTL         equ 08000h
 PS_GRBM_READ_TIMEOUT    equ 000000ffh
 PS_GC_SH_MEM_CONFIG     equ 08c34h
@@ -363,7 +448,7 @@ PS_IN_MIN_BYTES         equ 12
 ; Dwords 64 on are mode 5's: entries loaded with status 0, then each
 ; entry's response status, each entry's fence polls, then the GC reads
 ; before and after.
-PS_RESULT_DWORDS        equ 176
+PS_RESULT_DWORDS        equ 186
 PS_R_GFX_LOADED         equ 64 * 4
 PS_R_GFX_STATUS         equ 65 * 4
 PS_R_GFX_POLLS          equ 77 * 4
@@ -436,7 +521,7 @@ PSResult label dword
     dd 0                        ; 61 read-pointer writeback slot
     dd 0                        ; 62 GFX_CONTEXT_STATUS after
     dd 0                        ; 63 SDMA0_F32_CNTL after the re-halt
-    dd (PS_RESULT_DWORDS - 64) dup (0) ; 64-175 modes 5 and 6
+    dd (PS_RESULT_DWORDS - 64) dup (0) ; 64-185 modes 5 and 6
 PSConfig     dd 0
 PSCpFlags    dd 0
 PSCpRingDwords dd 0
@@ -916,12 +1001,19 @@ BeginProc PS_Cp_Steps
     mov     PSResult[PS_R_CP_STEPS+0], eax
     mov     eax, [ebx+PS_GC_GRBM_GFX_INDEX]
     mov     PSResult[PS_R_CP_GFX_INDEX], eax
+    mov     eax, [ebx+PS_GC_VM_L2_FAULT_STATUS]
+    mov     PSResult[PS_R_CP_FAULT_BEFORE], eax
 
     ; bcast: GRBM_GFX_INDEX back to broadcast, as Linux leaves it after
     ; every amdgpu_gfx_select_se_sh.
     test    PSCpFlags, PS_CPF_BROADCAST
-    jz      short PS_Cp_Steps_Golden
+    jz      short PS_Cp_Steps_Hub
     mov     dword ptr [ebx+PS_GC_GRBM_GFX_INDEX], PS_GRBM_BROADCAST
+
+PS_Cp_Steps_Hub:
+    test    PSCpFlags, PS_CPF_HUB
+    jz      short PS_Cp_Steps_Golden
+    call    PS_Cp_Hub
 
 PS_Cp_Steps_Golden:
     test    PSCpFlags, PS_CPF_GOLDEN
@@ -1004,6 +1096,108 @@ PS_Cp_Steps_Done:
     popad
     ret
 EndProc PS_Cp_Steps
+
+; hub (header comment): gfxhub_v1_0_gart_enable for VMID 0, then
+; gmc_v9_0_flush_gpu_tlb's MMIO invalidation of VMID 0 on engine 17.
+; EBX = BAR5 mapping. The system aperture and AGP registers are left as
+; found: the aperture already holds Linux's Renoir values (low F4_0000_0000
+; >> 18, high the carve-out's end >> 18 plus one, the Raven2 workaround)
+; and AGP is unused here. Context 0's GART is 2 MiB at GPU address 0,
+; where amdgpu_gmc_gart_location's best fit puts it below the carve-out;
+; its page table is the zeroed page at PS_CP_ZERO_AT (512 invalid PTEs),
+; and nothing here addresses that range. The same page is the system
+; aperture's default page and the protection-fault page, which Linux
+; points at its scratch and dummy pages. VMIDs 1-15 are not set up.
+BeginProc PS_Cp_Hub
+    pushad
+
+    ; init_gart_aperture_regs. A page table in VRAM is given by its system
+    ; physical address (gmc_v9_0_get_vm_pde's amdgpu_gmc_vram_mc2pa) with
+    ; AMDGPU_PTE_VALID (amdgpu_gmc_pd_addr).
+    mov     eax, PS_CP_OFFSET + PS_CP_ZERO_AT
+    call    PS_Sys
+    mov     ecx, eax
+    or      ecx, PS_PTE_VALID
+    mov     [ebx+PS_GC_VM_CTX0_PT_BASE_LO], ecx
+    mov     [ebx+PS_GC_VM_CTX0_PT_BASE_HI], edx
+    mov     dword ptr [ebx+PS_GC_VM_CTX0_PT_START_LO], 0
+    mov     dword ptr [ebx+PS_GC_VM_CTX0_PT_START_HI], 0
+    mov     dword ptr [ebx+PS_GC_VM_CTX0_PT_END_LO], PS_GART_LAST_PAGE
+    mov     dword ptr [ebx+PS_GC_VM_CTX0_PT_END_HI], 0
+    mov     ecx, [ebx+PS_GC_VM_CTX0_PT_BASE_LO]
+    mov     PSResult[PS_R_CP_HUB_PT_BASE], ecx
+
+    ; init_system_aperture_regs' default page and protection-fault page,
+    ; in 4 KiB units: bits 43:12 low, 63:44 high.
+    shrd    eax, edx, 12
+    shr     edx, 12
+    mov     [ebx+PS_GC_MC_VM_DEFAULT_LSB], eax
+    mov     [ebx+PS_GC_MC_VM_DEFAULT_MSB], edx
+    mov     [ebx+PS_GC_VM_L2_FAULT_DEF_LO], eax
+    mov     [ebx+PS_GC_VM_L2_FAULT_DEF_HI], edx
+    mov     eax, [ebx+PS_GC_VM_L2_FAULT_CNTL2]
+    or      eax, PS_FAULT_PTE_READ_RETRY
+    mov     [ebx+PS_GC_VM_L2_FAULT_CNTL2], eax
+
+    ; init_tlb_regs: L1 TLB on, SYSTEM_ACCESS_MODE 3, advanced driver
+    ; model, unmapped system-aperture access 0, MTYPE_UC, ATC_EN.
+    mov     eax, [ebx+PS_GC_MC_VM_MX_L1_TLB]
+    and     eax, NOT (PS_TLB_UNMAPPED_ACCESS OR PS_TLB_MTYPE_MASK OR PS_TLB_ACCESS_MODE_MASK)
+    or      eax, PS_TLB_ENABLE_L1 OR PS_TLB_ACCESS_MODE_MASK OR PS_TLB_ADVANCED_MODEL OR PS_TLB_MTYPE_MASK OR PS_TLB_ATC_EN
+    mov     [ebx+PS_GC_MC_VM_MX_L1_TLB], eax
+
+    ; init_cache_regs: the L2 on (found off), fragment processing,
+    ; identity access mode 1; then invalidate all, CNTL3 and CNTL4.
+    mov     eax, [ebx+PS_GC_VM_L2_CNTL]
+    and     eax, NOT (PS_L2_PDE0_TAG_MODE OR PS_L2_PDE_FAULT_CLASS OR PS_L2_ID_ACCESS_MASK OR PS_L2_ID_FRAGMENT_MASK)
+    or      eax, PS_L2_ENABLE_CACHE OR PS_L2_FRAGMENT OR PS_L2_ID_ACCESS_1
+    mov     [ebx+PS_GC_VM_L2_CNTL], eax
+    mov     eax, [ebx+PS_GC_VM_L2_CNTL2]
+    or      eax, PS_L2_INVALIDATE_ALL
+    mov     [ebx+PS_GC_VM_L2_CNTL2], eax
+    mov     dword ptr [ebx+PS_GC_VM_L2_CNTL3], PS_L2_CNTL3_VALUE
+    mov     dword ptr [ebx+PS_GC_VM_L2_CNTL4], PS_L2_CNTL4_VALUE
+
+    ; enable_system_domain: context 0 on, depth 0, block size 0, no retry.
+    mov     eax, [ebx+PS_GC_VM_CTX0_CNTL]
+    and     eax, NOT (PS_CTX_DEPTH_MASK OR PS_CTX_BLOCK_MASK OR PS_CTX_RETRY)
+    or      eax, PS_CTX_ENABLE
+    mov     [ebx+PS_GC_VM_CTX0_CNTL], eax
+
+    ; disable_identity_aperture.
+    mov     dword ptr [ebx+PS_GC_VM_L2_ID_LOW_LO], 0ffffffffh
+    mov     dword ptr [ebx+PS_GC_VM_L2_ID_LOW_HI], 0fh
+    mov     dword ptr [ebx+PS_GC_VM_L2_ID_HIGH_LO], 0
+    mov     dword ptr [ebx+PS_GC_VM_L2_ID_HIGH_HI], 0
+    mov     dword ptr [ebx+PS_GC_VM_L2_ID_PHYS_LO], 0
+    mov     dword ptr [ebx+PS_GC_VM_L2_ID_PHYS_HI], 0
+
+    ; program_invalidation: every engine's range the whole space.
+    xor     ecx, ecx
+PS_Hub_Range_Next:
+    mov     dword ptr [ebx+ecx*8+PS_GC_VM_INV_ENG0_RANGE_LO], PS_INV_RANGE_LO
+    mov     dword ptr [ebx+ecx*8+PS_GC_VM_INV_ENG0_RANGE_HI], PS_INV_RANGE_HI
+    inc     ecx
+    cmp     ecx, PS_INV_ENGINES
+    jb      short PS_Hub_Range_Next
+
+    ; gmc_v9_0_flush_gpu_tlb(vmid 0, GFXHUB, flush type 0) by MMIO: the
+    ; request on engine 17, then its ACK bit for VMID 0.
+    mov     dword ptr [ebx+PS_GC_VM_INV_ENG17_REQ], PS_INV_REQ_VMID0
+    xor     ecx, ecx
+PS_Hub_Ack_Wait:
+    inc     ecx
+    mov     eax, [ebx+PS_GC_VM_INV_ENG17_ACK]
+    test    eax, PS_INV_ACK_VMID0
+    jnz     short PS_Hub_Acked
+    cmp     ecx, PS_POLL_MAX
+    jb      short PS_Hub_Ack_Wait
+PS_Hub_Acked:
+    mov     PSResult[PS_R_CP_HUB_POLLS], ecx
+    mov     PSResult[PS_R_CP_HUB_ACK], eax
+    popad
+    ret
+EndProc PS_Cp_Hub
 
 BeginProc PS_Cp_Test
     pushad
@@ -1092,6 +1286,19 @@ PS_Cp_Head_Copy:
     mov     eax, [ebx+PS_GC_RLC_CNTL]
     mov     PSResult[PS_R_CP+28], eax
 
+    ; mec: gfx_v9_0_cp_compute_enable(true), as kcq_resume does before
+    ; Linux's ring test.
+    mov     eax, [ebx+PS_GC_CP_MEC_CNTL]
+    mov     PSResult[PS_R_CP_MEC_BEFORE], eax
+    test    PSCpFlags, PS_CPF_MEC
+    jz      short PS_Cp_Ring_Test
+    mov     dword ptr [ebx+PS_GC_CP_MEC_CNTL], 0
+    call    PS_Settle
+    mov     eax, [ebx+PS_GC_CP_MEC_CNTL]
+    mov     PSResult[PS_R_CP_MEC_RUNNING], eax
+
+PS_Cp_Ring_Test:
+
     ; gfx_v9_0_ring_test_ring.
     mov     dword ptr [ebx+PS_GC_SCRATCH_REG0], PS_SCRATCH_BEFORE
     mov     edi, PSHdp
@@ -1143,13 +1350,28 @@ PS_Cp_Stall_Next:
     dec     ecx
     jnz     short PS_Cp_Stall_Next
     pop     esi
+    ; Whether a GFXHUB translation faulted: protection-fault status, its
+    ; address (4 KiB page, low and high), VM_L2_STATUS.
+    mov     eax, [ebx+PS_GC_VM_L2_FAULT_STATUS]
+    mov     PSResult[PS_R_CP_FAULT+0], eax
+    mov     eax, [ebx+PS_GC_VM_L2_FAULT_ADDR_LO]
+    mov     PSResult[PS_R_CP_FAULT+4], eax
+    mov     eax, [ebx+PS_GC_VM_L2_FAULT_ADDR_HI]
+    mov     PSResult[PS_R_CP_FAULT+8], eax
+    mov     eax, [ebx+PS_GC_VM_L2_STATUS]
+    mov     PSResult[PS_R_CP_FAULT+12], eax
 
-    ; CE, PFP and ME halted again, as found.
+    ; CE, PFP and ME halted again, as found; the MEC as found.
     mov     eax, [ebx+PS_GC_CP_ME_CNTL]
     or      eax, PS_CP_HALTS
     mov     [ebx+PS_GC_CP_ME_CNTL], eax
     mov     eax, [ebx+PS_GC_CP_ME_CNTL]
     mov     PSResult[PS_R_CP+36], eax
+    test    PSCpFlags, PS_CPF_MEC
+    jz      short PS_Cp_Halted
+    mov     eax, PSResult[PS_R_CP_MEC_BEFORE]
+    mov     [ebx+PS_GC_CP_MEC_CNTL], eax
+PS_Cp_Halted:
     popad
     ret
 EndProc PS_Cp_Test
@@ -1202,6 +1424,22 @@ BeginProc PS_Gpu
     adc     edx, 0
     ret
 EndProc PS_Gpu
+
+; EAX = carve-out offset. Returns EDX:EAX = its system physical address,
+; MC_VM_FB_OFFSET << 24 plus the offset (amdgpu_gmc_vram_mc2pa), from
+; MMHUB's FB_OFFSET as PS_Run read and checked it (result dword 29).
+BeginProc PS_Sys
+    push    ecx
+    mov     ecx, eax
+    mov     eax, PSResult[116]
+    mov     edx, eax
+    shr     edx, 8
+    shl     eax, 24
+    add     eax, ecx
+    adc     edx, 0
+    pop     ecx
+    ret
+EndProc PS_Sys
 
 ; EDI = write position in the SDMA ring, EAX = carve-out offset. Stores
 ; the GPU address low then high.

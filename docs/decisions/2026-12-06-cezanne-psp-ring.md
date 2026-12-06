@@ -245,3 +245,27 @@ and rlc already, boots 65/66 golden and consts) clears the PFP's RCIU
 read wait, but the PFP still executes nothing. Not run: bcast alone.
 Next: the KIQ, GFXHUB gart_enable, and the PFP-side state the stall
 registers have not yet shown (CP_PFP_* debug and CP_ME_* status).
+
+Read again, boot 70's registers point at memory rather than at the
+PFP: CP_CPF_STATUS 94000023h (CSF and ROQ_RING busy), CP_CPF_BUSY_STAT
+2 (CSF_RING_BUSY) and CP_CPF_STALLED_STAT1 RING_FETCHING_DATA say the
+fetcher's ring read for the PFP is outstanding; the CE's copy arrived.
+GFXHUB was found with its VM L2 cache off and context 0 off, which
+Linux never runs the CP under. Hypothesis, unmeasured: a fetch through
+GFXHUB's L2 path never returns while it is not set up.
+
+**Built, not run** (this commit): `cp hub` (2000h) runs
+`gfxhub_v1_0_gart_enable` for VMID 0 after bcast and before the other
+steps (L2 cache on, CNTL2-4, MX_L1_TLB SYSTEM_ACCESS_MODE 3 / advanced
+driver model / MTYPE_UC, context 0 on with a 2 MiB GART at GPU 0 whose
+table is a zeroed page, identity aperture off, invalidation ranges,
+then an engine-17 TLB invalidate with its ACK polled). The system
+aperture and AGP stay as found. `cp mec` (4000h) unhalts the MEC
+before the ring test, as `kcq_resume` does, and restores CP_MEC_CNTL
+after. Every `cp` run now also reads GFXHUB's protection-fault status
+and address and VM_L2_STATUS, before the steps and at the stall. The
+KIQ itself is not built: it needs an MQD and the HQD registers, and is
+next only if `hub` and `mec` leave the stall as it is. Proposed run
+order, each after a restart, `V9XRNSM nogfxoff` and `V9XRNPS gfx`:
+`cp bcast hub`, then `cp bcast hub golden consts csb rlc`, then the
+same with `mec`.

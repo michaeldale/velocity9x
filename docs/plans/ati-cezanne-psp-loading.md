@@ -154,8 +154,10 @@ construction; any later heap growth has to reserve it.
    change nothing. CSIB and the full clear-state ring (boot 69) change
    nothing either; GRBM_GFX_INDEX was found at 0, not broadcast, and
    with broadcast set (boot 70) the RCIU read wait goes, but the PFP
-   still runs no packet. Next: the KIQ, GFXHUB's gart_enable, more PFP
-   state, one per run, each after a restart and `gfx`. Michael left Phase 3's placement open
+   still runs no packet. The stall registers then read as a ring fetch
+   that never returns. `cp hub` (GFXHUB's gart_enable) and `cp mec`
+   (MEC unhalted) are built, not run; the KIQ follows only if they
+   change nothing. One per run, each after a restart and `gfx`. Michael left Phase 3's placement open
    ("whichever", 2026-12-06).
 
 ## Unknowns that need a measurement

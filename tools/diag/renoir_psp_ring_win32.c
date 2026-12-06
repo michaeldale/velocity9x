@@ -55,7 +55,7 @@
 #define V9X_RNPS_VXD         "\\\\.\\RNPS.VXD"
 #define V9X_RNPS_MAGIC       0x53504e52ul
 #define V9X_RNPS_RUN         1u
-#define V9X_RNPS_DWORDS      176u
+#define V9X_RNPS_DWORDS      186u
 #define V9X_RNPS_BASE_KEYS   64u
 #define V9X_RNPS_MODE_RING   1ul
 #define V9X_RNPS_MODE_SDMA   2ul
@@ -66,20 +66,25 @@
 #define V9X_R_CP             148u
 #define V9X_CP_KEY_COUNT     12u
 #define V9X_R_CP_EXTRA       160u
-#define V9X_CP_EXTRA_COUNT   16u
+#define V9X_CP_EXTRA_COUNT   26u
 /* cp's switches, the mode dword's bits 8 up (renoir_psp_ring.asm). */
 #define V9X_CPF_GOLDEN       0x100ul
 #define V9X_CPF_CONSTANTS    0x200ul
 #define V9X_CPF_RLC_RESTART  0x400ul
 #define V9X_CPF_CSB          0x800ul
 #define V9X_CPF_BROADCAST    0x1000ul
+#define V9X_CPF_HUB          0x2000ul
+#define V9X_CPF_MEC          0x4000ul
 
 static const char * const v9x_cp_extra_keys[V9X_CP_EXTRA_COUNT] = {
     "CpStalledStat1", "CpStalledStat2", "CpStalledStat3", "CpBusyStat",
     "CpCpfStatus", "CpCpfBusyStat", "CpCpfStalledStat1", "CpRoqRbStat",
     "CpCeHeaderDump", "CpFlags", "CpGbAddrConfigBefore",
     "CpGbAddrConfigAfter", "CpGrbmCntlAfter", "CpShMemConfigAfter",
-    "CpRlcCntlAfterSteps", "CpGrbmGfxIndexBefore"
+    "CpRlcCntlAfterSteps", "CpGrbmGfxIndexBefore", "CpGcFaultStatus",
+    "CpGcFaultAddrLow", "CpGcFaultAddrHigh", "CpGcVmL2Status",
+    "CpGcFaultStatusBefore", "CpHubInvalidatePolls", "CpHubInvalidateAck",
+    "CpMecCntlBefore", "CpMecCntlRunning", "CpHubPtBaseReadBack"
 };
 
 static const char * const v9x_cp_keys[V9X_CP_KEY_COUNT] = {
@@ -590,9 +595,13 @@ void __stdcall V9xRenoirPspRingEntry(void)
                 v9x_request.mode |= V9X_CPF_CSB;
             } else if (v9x_word_is(word, "bcast")) {
                 v9x_request.mode |= V9X_CPF_BROADCAST;
+            } else if (v9x_word_is(word, "hub")) {
+                v9x_request.mode |= V9X_CPF_HUB;
+            } else if (v9x_word_is(word, "mec")) {
+                v9x_request.mode |= V9X_CPF_MEC;
             } else {
                 v9x_text("Result",
-                         "USAGE: V9XRNPS cp [golden] [consts] [rlc] [csb] [bcast]");
+                         "USAGE: V9XRNPS cp [golden] [consts] [rlc] [csb] [bcast] [hub] [mec]");
                 v9x_finish(5u);
             }
             while (*word != '\0' && *word != ' ' && *word != '\t') {
