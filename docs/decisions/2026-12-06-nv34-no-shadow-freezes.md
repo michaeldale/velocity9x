@@ -65,6 +65,30 @@ Two configurations are now known safe on M-28DFMK: the shadow with WC
 (boot 13), and no shadow without WC (boot 14). Only the second lets GDI
 draw on the engine.
 
+## Config B: no shadow, no write-combining, GDI on the engine
+
+Boots 15-17: a test driver (uncommitted) with the row's `write_combine`
+and `screen_shadow` both 0, so no MTRR covers BAR1 (`Mtrr0-7` list none at
+D0000000h) and gdi_accel.c's NV34 arm is live
+(`GdiAcceleration=gdi-fill-copy-overlap`); the original SYSTEM.INI back
+(no `GdiAccel=0`), the NOWC marker deleted. V9xEngineStart wrote
+`Result=filled` at logon.
+
+| Boot | Desktop | Idle 3 min | V9XGDI `/accel` |
+|---|---|---|---|
+| 15 | 1280x1024x8 | alive | PASS on the engine: 160 fills, 131 copies, 20/20, no idle timeout |
+| 15 | 1024x768x16 | alive | alive; FAIL `poisoned-before-run`: the 8 bpp run's injected fault poisons GDI for the rest of the boot, so this ran on the CPU (uncached) |
+| 15 | 1024x768x32 | alive | alive; FAIL `poisoned-before-run` (and no family accelerates 32 bpp GDI) |
+| 17 | 1024x768x16, fresh boot | -- | PASS on the engine: 160 fills, 131 copies, 20/20, no idle timeout; alive after |
+
+One unexplained restart: boot 16 (1024x768x16, requested by `reboot`)
+reached the agent at 18:22:00, the logon prompt was cancelled at
+18:22:16, and boot 17's agent started at 18:22:54. A requested restart
+took 32 s to reach the agent, so boot 17 began about 6 s after logon,
+when the Run entries (V9xEngineStart among them) start. No freeze was
+seen, the machine came back on its own, and nothing records why. The
+owner may have restarted it; not asked.
+
 ## What the evidence points at, and what it does not settle
 
 Without the shadow the DIB Engine writes and reads video memory
