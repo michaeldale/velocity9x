@@ -532,8 +532,11 @@ Each step names its gate. A step that touches code ends with
          the export state off reads vertex depth in the same rows, so
          the rows tell the two apart. One earlier control run is
          unexplained (in the record).
-       - Still owed for 4d: an alternating-devices row, the
-         `D3DFVF_FOG` layout, and games.
+       - Two devices at once pass: c31 and s15 changes on one never
+         reach the other across seven alternating draws (V9XD9
+         Contexts rows).
+       - Still owed for 4d: the `D3DFVF_FOG` layout, and games and
+         3DMark03 under PS 2.0.
    - PS 3.0: flow control, `vPos`, `vFace`, `texldl`, `texldd`, 224
      constants. Extend the full constant path, including integer and
      boolean DP2 updates, and test `c223`, context isolation and depth

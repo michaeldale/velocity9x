@@ -876,6 +876,122 @@ static int d9_depth(D9_OBJECT *device)
     return pass;
 }
 
+/* A second windowed HAL device beside the first, its own window at x;
+ * 0 when it cannot be made. */
+static D9_OBJECT *d9_second_device(D9_OBJECT *d3d, HWND *window)
+{
+    D9_OBJECT *device = 0;
+    D9_PRESENT present;
+    HRESULT hr;
+
+    *window = CreateWindowExA(0ul, "Velocity9xD3d9ProbeWindow",
+                              "Velocity9x Direct3D 9 probe B", WS_POPUP,
+                              (int)D9_SIDE * 2, 0, D9_SIDE, D9_SIDE, 0, 0,
+                              GetModuleHandleA(0), 0);
+    if (*window == 0) {
+        return 0;
+    }
+    ShowWindow(*window, SW_SHOWNORMAL);
+    d9_zero(&present, sizeof(present));
+    present.width = D9_SIDE;
+    present.height = D9_SIDE;
+    present.format = 0ul;
+    present.back_buffers = 1u;
+    present.swap_effect = D9_SWAPEFFECT_COPY;
+    present.window = *window;
+    present.windowed = TRUE;
+    present.flags = D9_PRESENTFLAG_LOCKABLE_BACKBUFFER;
+    present.interval = D9_PRESENT_INTERVAL_IMMEDIATE;
+    hr = ((d9_create_device_fn)d3d->vtbl[D3D9_CREATE_DEVICE])(
+        d3d, 0u, D9_DEVTYPE_HAL, *window,
+        D9_CREATE_SOFTWARE_VERTEXPROCESSING, &present, &device);
+    d9_hx("ContextsCreateDeviceHr", (DWORD)hr);
+    return hr == 0 ? device : 0;
+}
+
+/*
+ * Two devices at once (step 4d's context-isolation gate): each driver
+ * context keeps its own PS 2.0 constants and samplers (d3d_core.c's
+ * per-slot state). Device A runs the c31 shader, device B the s15
+ * shader times c31 with a yellow texture. Draws alternate, each device
+ * changing only its own state, and every read must show only its own:
+ *
+ *   A green;  B orange (yellow x (1, .5, 1, 1));
+ *   A again, nothing set: green (B's c31 did not reach A);
+ *   A's c31 set magenta, then B drawn: orange (A's did not reach B);
+ *   A magenta; B's texture swapped to cyan: B azure, then A magenta.
+ */
+static int d9_contexts(D9_OBJECT *d3d, D9_OBJECT *a)
+{
+    static const float green[4] = { 0.0f, 1.0f, 0.0f, 1.0f };
+    static const float magenta[4] = { 1.0f, 0.0f, 1.0f, 1.0f };
+    static const float half[4] = { 1.0f, 0.5f, 1.0f, 1.0f };
+    D9_OBJECT *b;
+    D9_OBJECT *shader_a = 0;
+    D9_OBJECT *shader_b = 0;
+    D9_OBJECT *yellow = 0;
+    D9_OBJECT *cyan = 0;
+    HWND window = 0;
+    int pass;
+
+    if (d9_ps_version < D9_PS_2_0) {
+        d9_line("Contexts", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+    d9_line("Stage", "contexts");
+    b = d9_second_device(d3d, &window);
+    if (b == 0) {
+        d9_line("Contexts", "NO-SECOND-DEVICE");
+        if (window != 0) {
+            DestroyWindow(window);
+        }
+        return 0;
+    }
+    ((d9_create_ps_fn)a->vtbl[DEV9_CREATE_PIXEL_SHADER])(a, d9_ps_constant,
+                                                         &shader_a);
+    ((d9_create_ps_fn)b->vtbl[DEV9_CREATE_PIXEL_SHADER])(b, d9_ps_texture,
+                                                         &shader_b);
+    yellow = d9_texture(b, D9_YELLOW, "ContextsYellowHr");
+    cyan = d9_texture(b, D9_CYAN, "ContextsCyanHr");
+    if (shader_a == 0 || shader_b == 0 || yellow == 0 || cyan == 0) {
+        d9_line("Contexts", "NO-SHADER");
+        pass = 0;
+    } else {
+        ((d9_set_ps_fn)a->vtbl[DEV9_SET_PIXEL_SHADER])(a, shader_a);
+        ((d9_fvf_fn)a->vtbl[DEV9_SET_FVF])(a, D9_FVF_XYZRHW | D9_FVF_TEX1);
+        ((d9_ps_const_fn)a->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+            a, 31u, green, 1u);
+        ((d9_set_ps_fn)b->vtbl[DEV9_SET_PIXEL_SHADER])(b, shader_b);
+        ((d9_fvf_fn)b->vtbl[DEV9_SET_FVF])(b, D9_FVF_XYZRHW | D9_FVF_TEX1);
+        ((d9_ps_const_fn)b->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+            b, 31u, half, 1u);
+        ((d9_set_texture_fn)b->vtbl[DEV9_SET_TEXTURE])(b, 15ul, yellow);
+
+        pass = d9_ps_quad(a, "ContextsAGreen", D9_GREEN);
+        pass = d9_ps_quad(b, "ContextsBOrange", D9_ORANGE) && pass;
+        pass = d9_ps_quad(a, "ContextsAStillGreen", D9_GREEN) && pass;
+        ((d9_ps_const_fn)a->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+            a, 31u, magenta, 1u);
+        pass = d9_ps_quad(b, "ContextsBStillOrange", D9_ORANGE) && pass;
+        pass = d9_ps_quad(a, "ContextsAMagenta", D9_MAGENTA) && pass;
+        ((d9_set_texture_fn)b->vtbl[DEV9_SET_TEXTURE])(b, 15ul, cyan);
+        pass = d9_ps_quad(b, "ContextsBAzure", D9_AZURE) && pass;
+        pass = d9_ps_quad(a, "ContextsAStillMagenta", D9_MAGENTA) && pass;
+
+        ((d9_set_texture_fn)b->vtbl[DEV9_SET_TEXTURE])(b, 15ul, 0);
+        ((d9_set_ps_fn)b->vtbl[DEV9_SET_PIXEL_SHADER])(b, 0);
+        ((d9_set_ps_fn)a->vtbl[DEV9_SET_PIXEL_SHADER])(a, 0);
+    }
+    d9_release(shader_a);
+    d9_release(shader_b);
+    d9_release(yellow);
+    d9_release(cyan);
+    d9_release(b);
+    DestroyWindow(window);
+    d9_line("Contexts", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
 /* The draw check: 1 when both pixels are right. */
 static int d9_draw(D9_OBJECT *device)
 {
@@ -1030,6 +1146,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_scissor(device) && pass;
     pass = d9_ps20(device) && pass;
     pass = d9_depth(device) && pass;
+    pass = d9_contexts(d3d, device) && pass;
 
     d9_line("Stage", "present");
     hr = ((d9_present_fn)device->vtbl[DEV9_PRESENT])(device, 0, 0, 0, 0);

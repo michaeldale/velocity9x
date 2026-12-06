@@ -102,10 +102,31 @@ as the registers say. Both reports are in the probe folder
 (`-zexport-off-first`, `-zexport-off`). Not rerun: the discriminating
 pair above is what the conclusion rests on.
 
+## Two devices at once
+
+The plan's context-isolation gate. V9XD9 opens a second windowed HAL
+device. Device A runs the c31 shader; B runs the s15 shader times c31
+with a yellow texture. The draws alternate, each device changing only
+its own state:
+
+| Row | Expected | Read |
+|---|---|---|
+| A, c31 green | FF00FF00 | FF00FF00 |
+| B, c31 (1, .5, 1, 1), yellow | FFFF8000 | FFFF8000 |
+| A again, nothing set | FF00FF00 | FF00FF00 |
+| A's c31 set magenta; B drawn | FFFF8000 | FFFF8000 |
+| A | FFFF00FF | FFFF00FF |
+| B's texture swapped to cyan; B | FF0080FF | FF0080FF |
+| A | FFFF00FF | FFFF00FF |
+
+V9XPS.LOG has one `ps9-summary` per context: B 6 triangles, A 8 more
+than its 26 from the rows before, none dropped
+(`V9XPS-ps9-summary-contexts.TXT`). If the PS 2.0 state were shared,
+the third row would have read A's shader through B's c31 (FFFF80FF).
+That is reasoned from the row order; a shared-state HAL was not run.
+
 ## Not covered
 
-- Alternating two devices (the plan's context-isolation gate): not yet
-  a V9XD9 row.
 - oDepth under multisampling or with a D24 surface: only D16 was run.
 - `D3DFVF_FOG` vertices: refused; where the fog value sits is open.
 - Games and 3DMark03: none run under PS 2.0 yet.
