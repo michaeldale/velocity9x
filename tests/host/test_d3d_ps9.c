@@ -158,12 +158,15 @@ static void constant_tests(void)
     for (i = 0ul; i < 16ul; ++i) {
         values[i] = bits((float)i + 0.25f);
     }
-    /* c30 to c33: only c30 and c31 exist. */
-    CHECK(v9x_d3d_ps9_set_constants(c, 30ul, 4ul, values) == 2ul);
-    CHECK(four(c[30], 0.25f, 1.25f, 2.25f, 3.25f));
-    CHECK(four(c[31], 4.25f, 5.25f, 6.25f, 7.25f));
-    CHECK(c[29][0] == 0.0f);
-    CHECK(v9x_d3d_ps9_set_constants(c, 32ul, 1ul, values) == 0ul);
+    /* c222 to c225: only c222 and c223 exist (3.0's 224, slice 5e); c32
+     * is kept, which 2.0's 32 dropped. */
+    CHECK(v9x_d3d_ps9_set_constants(c, 222ul, 4ul, values) == 2ul);
+    CHECK(four(c[222], 0.25f, 1.25f, 2.25f, 3.25f));
+    CHECK(four(c[223], 4.25f, 5.25f, 6.25f, 7.25f));
+    CHECK(c[221][0] == 0.0f);
+    CHECK(v9x_d3d_ps9_set_constants(c, 224ul, 1ul, values) == 0ul);
+    CHECK(v9x_d3d_ps9_set_constants(c, 32ul, 1ul, values) == 1ul);
+    CHECK(four(c[32], 0.25f, 1.25f, 2.25f, 3.25f));
     CHECK(v9x_d3d_ps9_set_constants(c, 0ul, 1ul, values + 12) == 1ul);
     CHECK(four(c[0], 12.25f, 13.25f, 14.25f, 15.25f));
 }

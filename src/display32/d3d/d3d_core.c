@@ -165,7 +165,7 @@ static V9X_D3D_CONTEXT v9x_d3d_contexts[V9X_D3D_CONTEXT_COUNT];
  * directx9c-shader-model-3.md, d3d_ps9.h), beside its context slot rather
  * than in it: 1.5 KiB more in V9X_D3D_CONTEXT pushed two functions that
  * hold one on the stack past the HAL's 2 KiB frame limit. SETPIXELSHADER-
- * CONST's c0-c31; each of samplers 0-15 as its texture stage states set
+ * CONST's c0-c223; each of samplers 0-15 as its texture stage states set
  * it (stage N's TEXCOORDINDEX also names the set t N reads); and the
  * triangles drawn and draws dropped under a 2.0 shader.
  */

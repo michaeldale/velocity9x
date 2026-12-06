@@ -1,0 +1,8 @@
+// Registers:
+//
+//   Name          Reg   Size
+//   ------------- ----- ----
+//   WorldViewProj c224     4
+//
+
+    vs_3_0

@@ -19,16 +19,16 @@
  * instructions and registers (r0-r11, c0-c31, texld, oC0, oDepth), each
  * input v0-v9 read from the parameter its dcl's semantic names (COLORk
  * parameter k, TEXCOORDk 2 + k). Slice 5b adds flow control under exec
- * masks: if/ifc/if b#/if p0, else, rep and loop on i# (aL counted, not
- * yet readable), break/breakc/breakp, call/callnz/label/ret (inlined),
+ * masks: if/ifc/if b#/if p0, else, rep and loop on i#,
+ * break/breakc/breakp, call/callnz/label/ret (inlined),
  * setp and predicated arithmetic. Slice 5c adds vPos (the pixel's
  * whole-number centre, z w 0) and vFace (-1 or 1), from the SPI inputs
  * below. Slice 5d adds dsx/dsy (ds_swizzle_b32 quad mode), texldl,
  * texldd (2D only) and v#[aL] (inside a loop, over a run of declared
- * inputs, by v_movrels_b32). The other 3.0-only instructions, a predicated
- * texld, other
- * semantics, r12 and up and c32 and up are refused, not mistranslated,
- * until their slices.
+ * inputs, by v_movrels_b32). Slice 5e adds c32-c223 (the HIGH block,
+ * windowed) and r12-r31 (above the fixed VGPRs). The other 3.0-only
+ * instructions, a predicated texld, other semantics, oC1-oC3 and texldd
+ * on a cube are refused, not mistranslated.
  *
  * ps_1_1 to ps_1_3 go through the same 1.x rules, with their own texture
  * registers t0-t3 (written by the texture instructions, then read and
@@ -120,6 +120,10 @@
  *                     then y z w as given (v9x_vi_ps20_ints)
  *   BOOLS + N         b N as the float 1.0 or 0.0, so a float compare
  *                     reads it (v9x_vi_ps20_bools)
+ *   HIGH + 4 (k - 32) 3.0's c32-c223, as CONST's (slice 5e): there only
+ *                     for a program that reads them (info->table_dwords),
+ *                     and past what an SMRD reaches from either base on
+ *                     GCN 1, so each window load computes its address
  */
 #define V9X_VI_PS20_T_SHARP        0ul
 #define V9X_VI_PS20_S_SHARP        128ul
@@ -137,10 +141,22 @@
 #define V9X_VI_PS20_CONST_DWORDS   252ul
 #define V9X_VI_PS20_TABLE_DWORDS   (V9X_VI_PS20_CONST_TABLE + \
                                     V9X_VI_PS20_CONST_DWORDS)
+/* 3.0's c32-c223 after them (um\d3dhal.h: 224 float constants). */
+#define V9X_VI_PS20_CONSTANTS30    224ul
+#define V9X_VI_PS20_HIGH           V9X_VI_PS20_CONST_DWORDS
+#define V9X_VI_PS20_HIGH_DWORDS    (4ul * (V9X_VI_PS20_CONSTANTS30 - \
+                                           V9X_VI_PS20_CONSTANTS))
+#define V9X_VI_PS20_TABLE30_DWORDS (V9X_VI_PS20_TABLE_DWORDS + \
+                                    V9X_VI_PS20_HIGH_DWORDS)
 
-/* VGPRs every program allocates (SPI_SHADER_PGM_RSRC1 VGPRS), and where
- * oC0 is before the export. */
+/* The VGPRs a program allocates at least (SPI_SHADER_PGM_RSRC1 VGPRS),
+ * and where oC0 is before the export. 3.0's r12-r31 sit above them, four
+ * VGPRs each, and a program that writes them allocates as far as the
+ * highest (info->vgprs, at most V9X_VI_PS20_VGPRS30). */
 #define V9X_VI_PS20_VGPRS          127ul
+#define V9X_VI_PS20_TEMPS30        32ul
+#define V9X_VI_PS20_VGPRS30        (V9X_VI_PS20_VGPRS + 4ul * \
+                                    (V9X_VI_PS20_TEMPS30 - 12ul))
 #define V9X_VI_PS20_OC0            2ul
 
 struct v9x_vi_ps20_desc {
@@ -178,11 +194,16 @@ struct v9x_vi_ps20_info {
      * expects after v0:v1, as "What the program expects" lists them. */
     v9x_u32 position;       /* POS_X_FLOAT and POS_Y_FLOAT            */
     v9x_u32 face;           /* FRONT_FACE, FRONT_FACE_ALL_BITS        */
+    /* The table's dwords from s0:s1 the program reads: TABLE_DWORDS, or
+     * TABLE30_DWORDS for a 3.0 program that reads c32 or above. */
+    v9x_u32 table_dwords;
 };
 
 /* The constant table's c0-c31 for program over the application's
  * c_count constants at c (fewer read as zero), as float bits; the fog
- * colour is left as it is. */
+ * colour is left as it is. For a 3.0 program that reads c32 or above
+ * also the HIGH block, c32-c223, so table then has HIGH_DWORDS more room
+ * (info->table_dwords says which). */
 void v9x_vi_ps20_constants(const V9X_SM_PROGRAM *program,
                            const float (*c)[4], v9x_u32 c_count,
                            v9x_u32 table[V9X_VI_PS20_CONST_DWORDS]);

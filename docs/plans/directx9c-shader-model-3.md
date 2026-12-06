@@ -661,6 +661,17 @@ Each step names its gate. A step that touches code ends with
          ([issue](../issues/2026-12-06-ddi9-managed-texture-one-level-in-vidmem.md)),
          so texldl reads level 0. That is owed before the claim (5f).
        - Refused: texldd on a cube.
+     - Progress (2026-12-06): 5e done.
+       [`2026-12-06-ps30-high-registers.md`](../decisions/2026-12-06-ps30-high-registers.md).
+       - c32-c223 in a HIGH table block, windowed with computed
+         addresses (past GCN 1's SMRD reach); r12-r31 above the fixed
+         VGPRs, allocated only as far as used; the core keeps 224
+         constants.
+       - V9XD9 `Sm3Constants` and `Sm3Temps` pass on the card under a
+         measurement claim.
+       - Owed before the claim (5f): the core holds a program of 160
+         parsed instructions; ps_3_0's 512 slots need more (the
+         measurement caps already claim 512).
 
 5. **Hardware vertex shaders, only if step 4 shows they are needed.**
    VS 2.0/3.0 on GCN's VS stage: declarations (71-73), multiple streams,

@@ -18,7 +18,7 @@ effects are reference shaders in two places:
 - On Windows 98 through V9XD9. `scripts/compile-sm3-effects.ps1`
   compiles the listed HLSL shaders to tokens in
   `tools/diag/d3d9_probe_sm3.h`, and V9XD9's SM3 rows draw them
-  (`Sm3Outputs`, `Sm3Flow`, `Sm3VposVface`, `Sm3LodDeriv`). Assembly passes need an assembler fxc does not
+  (`Sm3Outputs`, `Sm3Flow`, `Sm3VposVface`, `Sm3LodDeriv`, `Sm3Constants`). Assembly passes need an assembler fxc does not
   have, so they reach V9XD9 only when a row carries their tokens.
 
 On our driver the rows skip until the caps claim PS 3.0; the runtime
@@ -55,6 +55,7 @@ assembly, which assembles to the same tokens under either compiler.
 | `sm3_flow_hlsl.fx` (HLSL, V9XD9 `Sm3Flow`) | `[loop]`/`[branch]` HLSL as fxc keeps it dynamic: `rep i0` with a break in an `if`, `if`/`else` on y, `if b0` around a nested `rep`; the count (`Count`, i0) and `Flip` (b0) from the application | eight green bands | red loop, blue if/else, yellow b0 or the nested rep |
 | `sm3_vpos_vface_hlsl.fx` (HLSL, V9XD9 `Sm3VposVface`) | vPos against the pixel the interpolated position names (no dsx/dsy); vFace's sign; culling off | green front faces, blue back faces | red, with the x and y errors in green and blue (FF8080 is a half-pixel centre offset) |
 | `sm3_lod_deriv_hlsl.fx` (HLSL, V9XD9 `Sm3LodDeriv`) | dsx/dsy of vPos and the position against their known steps; a [loop] over an input array (fxc: `v0[aL]`); `tex2Dlod` (texldl) and `tex2Dgrad` (texldd) on a four-level texture the application fills, level k red k/4 | green | red derivatives, blue v0[aL], yellow texldl (its red in blue), magenta texldd (its red in green) |
+| `sm3_high_constants.fx` (HLSL, V9XD9 `Sm3Constants`) | every fifth of c0-c220 summed (4950) and c223 read, all 224 set by the application; about 57 instructions, inside the driver's 160 | green | red the sum (how far in green and blue), blue c223 |
 
 ## What came out of writing them
 

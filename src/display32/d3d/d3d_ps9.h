@@ -7,7 +7,8 @@
  *   - the shader table: CREATEPIXELSHADER's ps_2_0 programs, parsed by
  *     v9x_sm_parse (velocity9x/shader9.h), found by owner and handle,
  *     each with a serial that names its kernel to an engine's cache;
- *   - the constants c0-c31 as SETPIXELSHADERCONST wrote them;
+ *   - the constants c0-c223 (3.0's; 2.0 reads c0-c31) as
+ *     SETPIXELSHADERCONST wrote them;
  *   - the wide vertex an engine draws: sx sy sz rhw, v0 (diffuse) and v1
  *     (specular) as four floats each, t0-t7 four floats each, then the
  *     fog factor.
@@ -25,8 +26,9 @@
 #include "velocity9x/types.h"
 #include "d3d_dp2.h"
 
-/* ps_2_0's register files (um\d3dhal.h 2424-2494). */
-#define V9X_D3D_PS9_CONSTANTS   32u
+/* The register files (um\d3dhal.h 2424-2494): ps_3_0's 224 float
+ * constants (slice 5e), which hold ps_2_0's 32. */
+#define V9X_D3D_PS9_CONSTANTS   224u
 #define V9X_D3D_PS9_SAMPLERS    16u
 #define V9X_D3D_PS9_TEXCOORDS   8u
 

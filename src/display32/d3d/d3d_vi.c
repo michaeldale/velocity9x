@@ -1444,12 +1444,13 @@ typedef struct v9x_d3d_vi_ps9_entry {
     DWORD depth;            /* it exports oDepth to MRTZ */
     DWORD position;         /* it reads vPos: POS_X/Y_FLOAT */
     DWORD face;             /* it reads vFace: FRONT_FACE */
+    DWORD table_dwords;     /* the table it reads (c32 up: longer) */
     v9x_u32 code[V9X_D3D_VI_PS9_CODE_MAX];
 } V9X_D3D_VI_PS9_ENTRY;
 
 static V9X_D3D_VI_PS9_ENTRY v9x_d3d_vi_ps9_cache[V9X_D3D_VI_PS9_ENTRIES];
 static DWORD v9x_d3d_vi_ps9_next = 0ul;
-static v9x_u32 v9x_d3d_vi_ps9_table[V9X_VI_PS20_TABLE_DWORDS];
+static v9x_u32 v9x_d3d_vi_ps9_table[V9X_VI_PS20_TABLE30_DWORDS];
 
 /* The entry for this shader and draw: found, or the next one taken and
  * its program translated for SI. Null when it does not translate. */
@@ -1508,6 +1509,7 @@ static V9X_D3D_VI_PS9_ENTRY *v9x_d3d_vi_ps9_entry(
     entry->depth = info.depth;
     entry->position = info.position;
     entry->face = info.face;
+    entry->table_dwords = info.table_dwords;
     return entry;
 }
 
@@ -1737,7 +1739,7 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
                                        V9X_VI_CP_SHADER_PAD);
         table_low = ps_low != 0ul
                         ? v9x_d3d_vi_arena_copy(v9x_d3d_vi_ps9_table,
-                                                V9X_VI_PS20_TABLE_DWORDS, 0ul)
+                                                entry->table_dwords, 0ul)
                         : 0ul;
         gpu_low = table_low != 0ul
                       ? v9x_d3d_vi_arena_copy(

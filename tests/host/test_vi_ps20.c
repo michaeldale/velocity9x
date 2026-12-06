@@ -32,6 +32,7 @@
  * effects.ps1), so the host runs the tokens the card row draws. */
 #define DWORD v9x_u32
 #include "../../tools/diag/d3d9_probe_sm3.h"
+#include "../../tools/diag/d3d9_probe_sm3_asm.h"
 #undef DWORD
 
 static unsigned int failures;
@@ -167,7 +168,7 @@ static unsigned int failures;
 #define TABLE_LOW      0x00800000ul
 #define TABLE_HIGH     0x00000001ul
 #define CONST_AT       V9X_VI_PS20_CONST_TABLE
-#define MEMORY_DWORDS  V9X_VI_PS20_TABLE_DWORDS
+#define MEMORY_DWORDS  V9X_VI_PS20_TABLE30_DWORDS
 #define REQUESTS       32ul
 
 static V9X_SM_INST room[160];
@@ -175,7 +176,7 @@ static V9X_SM_PROGRAM program;
 static V9X_SM_CONSTANTS constants;
 static V9X_SM_QUAD quad;
 static V9X_SM_RESULT result;
-static float app_c[32][4];
+static float app_c[V9X_VI_PS20_CONSTANTS30][4];
 static v9x_u32 program_words[PROGRAM_DWORDS];
 static v9x_u32 again[PROGRAM_DWORDS];
 static v9x_u32 rewritten[PROGRAM_DWORDS];
@@ -516,7 +517,8 @@ static void fill_memory(void)
         memory[V9X_VI_PS20_T_SHARP + 8ul * n + 3ul] = type << 28;
         memory[V9X_VI_PS20_S_SHARP + 4ul * n] = 0x100ul + n;
     }
-    v9x_vi_ps20_constants(&program, (const float (*)[4])app_c, 32ul,
+    v9x_vi_ps20_constants(&program, (const float (*)[4])app_c,
+                          V9X_VI_PS20_CONSTANTS30,
                           memory + CONST_AT);
     for (i = 0ul; i < 3ul; ++i) {
         memory[CONST_AT + V9X_VI_PS20_FOG + i] = as_bits(fog_rgb[i]);
@@ -590,7 +592,8 @@ static int run_quad(const char *name, v9x_u32 q, v9x_u32 exec,
     sim.memory = memory;
     sim.memory_low = TABLE_LOW;
     sim.memory_high = TABLE_HIGH;
-    sim.memory_dwords = MEMORY_DWORDS;
+    /* Only the table the program says it reads (info->table_dwords). */
+    sim.memory_dwords = last_info.table_dwords;
     sim.sample = sim_sample;
     sampler_wrong = 0;
     if (!v9x_gcn_sim_run(&sim, program_words, words)) {
@@ -665,7 +668,14 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
         return;
     }
     last_info = info;
-    CHECK(info.vgprs == V9X_VI_PS20_VGPRS);
+    /* At least the fixed VGPRs; more only for 3.0's r12 up, as far as
+     * the highest. The table is the base one unless c32 up is read. */
+    CHECK(info.vgprs >= V9X_VI_PS20_VGPRS &&
+          info.vgprs <= V9X_VI_PS20_VGPRS30 &&
+          (program.major == 3ul || info.vgprs == V9X_VI_PS20_VGPRS));
+    CHECK(info.table_dwords == V9X_VI_PS20_TABLE_DWORDS ||
+          (program.major == 3ul &&
+           info.table_dwords == V9X_VI_PS20_TABLE30_DWORDS));
     CHECK(info.sgprs <= 96ul);
     ++checked;
     if (info.words > largest) {
@@ -740,7 +750,7 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
         }
         memset(&constants, 0, sizeof(constants));
         constants.c = (const float (*)[4])app_c;
-        constants.c_count = 32ul;
+        constants.c_count = V9X_VI_PS20_CONSTANTS30;
         constants.stages = &stages14;
         constants.ps1x_max = MAX1X;
         memcpy(constants.i, app_i, sizeof(constants.i));
@@ -1635,16 +1645,68 @@ static const v9x_u32 ps30_normal[] = {
     OP(MOV, 2), DST(OC, 0, 0xf), SRC(V, 0, XYZW),
     END
 };
+/* Slice 5e: c32-c223 and r12-r31. High constants by several
+ * instructions, one defined, an m4x4's rows c200-c203, inside a rep (the
+ * windows forgotten at its edges), beside low ones; more distinct high
+ * constants than there are windows; the temporaries r11-r31 each
+ * written from the last and read back. c224 and r32 never reach the
+ * lowering: v9x_sm_parse refuses them. */
+#define DP4OP 9u
+static const v9x_u32 ps30_high_consts[] = {
+    PS(3, 0),
+    DCL_IN(U_TEXCOORD, 0, 0),
+    DEFI(0, 3ul, 0ul, 0ul, 0ul),
+    DEF(150, F2, FHALF, FM1, FQ),
+    OP(MUL, 3), DST(R, 0, 0xf), SRC(V, 0, XYZW), SRC(C, 32, XYZW),
+    OP(MAD, 4), DST(R, 0, 0xf), SRC(R, 0, XYZW), SRC(C, 223, WZYX),
+        SRC(C, 100, XYZW),
+    OP(ADD, 3), DST(R, 0, 0xf), SRC(R, 0, XYZW), SRC(C, 150, XYZW),
+    OP(DP4OP, 3), DST(R, 1, 0x1), SRC(R, 0, XYZW), SRC(C, 5, XYZW),
+    OP(M4X4, 3), DST(R, 2, 0xf), SRC(V, 0, XYZW), SRC(C, 200, XYZW),
+    OP(ADD, 3), DST(R, 0, 0xf), SRC(R, 0, XYZW), SRC(R, 2, XYZW),
+    REP3(0),
+        OP(MAD, 4), DST(R, 0, 0xf), SRC(R, 0, XYZW), SRC(C, 64, XXXX),
+            SRC(C, 33, XYZW),
+    ENDREP3,
+    OP(MAD, 4), DST(OC, 0, 0xf), SRC(R, 1, XXXX), SRC(C, 31, XYZW),
+        SRC(R, 0, XYZW),
+    END
+};
+#define ADDC(n) OP(ADD, 3), DST(R, 0, 0xf), SRC(R, 0, XYZW), SRC(C, n, XYZW)
+static const v9x_u32 ps30_many_consts[] = {
+    PS(3, 0),
+    DCL_IN(U_TEXCOORD, 0, 0),
+    OP(MOV, 2), DST(R, 0, 0xf), SRC(V, 0, XYZW),
+    ADDC(40), ADDC(41), ADDC(42), ADDC(43), ADDC(44), ADDC(45), ADDC(46),
+    ADDC(47), ADDC(48), ADDC(49), ADDC(50), ADDC(51), ADDC(52), ADDC(53),
+    ADDC(54), ADDC(55), ADDC(56), ADDC(57), ADDC(58), ADDC(59), ADDC(60),
+    ADDC(61), ADDC(62), ADDC(63), ADDC(64), ADDC(65), ADDC(66), ADDC(67),
+    ADDC(40), ADDC(67), ADDC(1), ADDC(222),
+    OP(MOV, 2), DST(OC, 0, 0xf), SRC(R, 0, XYZW),
+    END
+};
+#define NEXTR(n) OP(MAD, 4), DST(R, n, 0xf), SRC(R, (n) - 1u, YZWX), \
+                 SRC(C, 0, XXXX), SRC(V, 0, XYZW)
+static const v9x_u32 ps30_high_temps[] = {
+    PS(3, 0),
+    DCL_IN(U_TEXCOORD, 0, 0),
+    DEF(0, FHALF, F0, F1, FM1),
+    OP(MOV, 2), DST(R, 11, 0xf), SRC(V, 0, XYZW),
+    NEXTR(12), NEXTR(13), NEXTR(14), NEXTR(15), NEXTR(16), NEXTR(17),
+    NEXTR(18), NEXTR(19), NEXTR(20), NEXTR(21), NEXTR(22), NEXTR(23),
+    NEXTR(24), NEXTR(25), NEXTR(26), NEXTR(27), NEXTR(28), NEXTR(29),
+    NEXTR(30), NEXTR(31),
+    OP(ADD, 3), DST(R, 31, 0x3), SRC(R, 31, XYZW), SRC(R, 12, WZYX),
+    OP(MAD, 4), DST(OC, 0, 0xf), SRC(R, 20, XYZW), SRC(C, 0, XXXX),
+        SRC(R, 31, XYZW),
+    END
+};
+/* r12 alone, so the VGPR count follows the highest temporary. */
 static const v9x_u32 ps30_r12[] = {
     PS(3, 0),
     DCL_IN(U_TEXCOORD, 0, 0),
     OP(MOV, 2), DST(R, 12, 0xf), SRC(V, 0, XYZW),
     OP(MOV, 2), DST(OC, 0, 0xf), SRC(R, 12, XYZW),
-    END
-};
-static const v9x_u32 ps30_c32[] = {
-    PS(3, 0),
-    OP(MOV, 2), DST(OC, 0, 0xf), SRC(C, 32, XYZW),
     END
 };
 
@@ -2017,9 +2079,10 @@ unsigned int v9x_run_vi_ps20_tests(void)
     largest = 0ul;
     most_sgprs = 0ul;
     fog_on = 0ul;
-    for (k = 0ul; k < 32ul; ++k) {
+    for (k = 0ul; k < V9X_VI_PS20_CONSTANTS30; ++k) {
         for (c = 0ul; c < 4ul; ++c) {
-            app_c[k][c] = 0.11f * (float)(k % 7ul) - 0.07f * (float)c - 0.2f;
+            app_c[k][c] = 0.11f * (float)(k % 7ul) - 0.07f * (float)c - 0.2f +
+                          0.013f * (float)(k / 7ul);
         }
     }
 
@@ -2241,8 +2304,31 @@ unsigned int v9x_run_vi_ps20_tests(void)
     REFUSED("ps_2_x", ps_version_2x, V9X_STATUS_UNSUPPORTED);
     REFUSED("ps_1_0", ps_version_10, V9X_STATUS_UNSUPPORTED);
     REFUSED("ps_3_0 NORMAL input", ps30_normal, V9X_STATUS_UNSUPPORTED);
-    REFUSED("ps_3_0 r12", ps30_r12, V9X_STATUS_UNSUPPORTED);
-    REFUSED("ps_3_0 c32", ps30_c32, V9X_STATUS_UNSUPPORTED);
+    /* c32-c223 and r12-r31 (slice 5e). */
+    CHECK_PS("ps_3_0 c32-c223: def, m4x4 rows, in a rep, beside c0-c31",
+             ps30_high_consts, TOLERANCE, 0ul);
+    CHECK(last_info.table_dwords == V9X_VI_PS20_TABLE30_DWORDS &&
+          last_info.const_windowed != 0ul);
+    CHECK_PS("ps_3_0 more high constants than windows", ps30_many_consts,
+             TOLERANCE, 0ul);
+    CHECK_PS("ps_3_0 r11-r31 each from the last", ps30_high_temps,
+             TOLERANCE, 0ul);
+    CHECK(last_info.vgprs == V9X_VI_PS20_VGPRS30 &&
+          last_info.table_dwords == V9X_VI_PS20_TABLE_DWORDS);
+    CHECK_PS("ps_3_0 r12 alone", ps30_r12, TOLERANCE, 0ul);
+    CHECK(last_info.vgprs == V9X_VI_PS20_VGPRS + 4ul);
+    /* fxc's ps_3_0 for V9XD9's Sm3Constants (sm3_high_constants.fx):
+     * every fifth of c0-c220 and c223, its literals in c1 and c2. */
+    CHECK_PS("fxc ps_3_0 Sm3Constants", d9_sm3_constants_ps, TOLERANCE,
+             0ul);
+    CHECK(last_info.table_dwords == V9X_VI_PS20_TABLE30_DWORDS);
+    (void)d9_sm3_constants_vs;
+    CHECK_PS("V9XD9's hand ps_3_0 Sm3Temps: r11-r31", d9_sm3_temps_ps,
+             TOLERANCE, 0ul);
+    CHECK(last_info.vgprs == V9X_VI_PS20_VGPRS30);
+    CHECK_PS("V9XD9's hand ps_3_0 Sm3Constants smallest: mov oC0, c40",
+             d9_sm3_c40_ps, TOLERANCE, 0ul);
+    CHECK(last_info.table_dwords == V9X_VI_PS20_TABLE30_DWORDS);
     REFUSED("ps_3_0 v0[aL] outside a loop", ps30_rel_outside,
             V9X_STATUS_UNSUPPORTED);
     REFUSED("ps_3_0 predicated texld", ps30_pred_tex, V9X_STATUS_UNSUPPORTED);

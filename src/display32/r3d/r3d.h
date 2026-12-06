@@ -417,7 +417,7 @@ typedef struct v9x_r3d_shader {
  *
  * program: the parsed shader (velocity9x/shader9.h), its dcl naming each
  * sampler's type; serial names it while it lives, for an engine's kernel
- * cache. constants: c0-c31 as the application set them, before the
+ * cache. constants: c0-c223 as the application set them, before the
  * shader's def, which the engine applies. texture[N]: sampler N's texture
  * as `texture` is described, object null for none.
  *
@@ -427,7 +427,7 @@ typedef struct v9x_r3d_shader {
  * v9x_r3d_clip_wide_floats clips them.
  */
 #define V9X_R3D_SHADER9_SAMPLERS  16u
-#define V9X_R3D_SHADER9_CONSTANTS 32u
+#define V9X_R3D_SHADER9_CONSTANTS 224u  /* ps_3_0's; 2.0 reads 32 */
 #define V9X_R3D_SHADER9_FLOATS    48u
 #define V9X_R3D_SHADER9_BUMP      8u
 

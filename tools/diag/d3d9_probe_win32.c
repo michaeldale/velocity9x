@@ -3,6 +3,7 @@
 
 #include "probe_lock.h"
 #include "d3d9_probe_sm3.h"
+#include "d3d9_probe_sm3_asm.h"
 
 #ifndef V9X_BUILD_ID
 #define V9X_BUILD_ID "local"
@@ -1148,6 +1149,249 @@ static int d9_sm3_flow(D9_OBJECT *device)
     return pass;
 }
 
+/* The identity, for a vs_3_0 WorldViewProj wherever fxc put it. */
+static const float d9_identity[16] = {
+    1.0f, 0.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f, 0.0f,
+    0.0f, 0.0f, 1.0f, 0.0f,  0.0f, 0.0f, 0.0f, 1.0f
+};
+
+/*
+ * One full-target quad under vs and ps (vs_3_0's c0-c3 the identity, so
+ * the quad is clip space), cleared to magenta first, read at count of
+ * the four quadrant centres into argb. 1 when it could be read.
+ */
+static int d9_sm3_quad(D9_OBJECT *device, D9_OBJECT *vs, D9_OBJECT *ps,
+                       const char *prefix, DWORD count, DWORD *argb)
+{
+    static const float identity[16] = {
+        1.0f, 0.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,  0.0f, 0.0f, 0.0f, 1.0f
+    };
+    static const WORD elements[8] = {
+        0u, 0u, 2u, 0u,
+        0xffu, 0u, 17u, 0u
+    };
+    static const float quad[18] = {
+        -1.0f,  1.0f, 0.5f,   1.0f,  1.0f, 0.5f,  -1.0f, -1.0f, 0.5f,
+         1.0f,  1.0f, 0.5f,   1.0f, -1.0f, 0.5f,  -1.0f, -1.0f, 0.5f
+    };
+    static const UINT x[4] = { 16u, 48u, 16u, 48u };
+    static const UINT y[4] = { 16u, 16u, 48u, 48u };
+    D9_OBJECT *decl = 0;
+    char key[32];
+    HRESULT hr;
+    int read;
+
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_DECLARATION])(
+        device, (const DWORD *)elements, &decl);
+    if (decl == 0) {
+        wsprintfA(key, "%sDeclHr", prefix);
+        d9_hx(key, (DWORD)hr);
+        return 0;
+    }
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_DECLARATION])(device, decl);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, vs);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_F])(
+        device, 0u, identity, 4u);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, ps);
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_MAGENTA, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    hr = ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 2u, quad, 3u * sizeof(float));
+    wsprintfA(key, "%sDrawHr", prefix);
+    d9_hx(key, (DWORD)hr);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    read = d9_read(device, prefix, count, x, y, argb);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, 0);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_DECLARATION])(device, 0);
+    d9_release(decl);
+    return read;
+}
+
+/*
+ * Pixel shader 3.0's high constants (slice 5e), where the HAL reports PS
+ * 3.0: tools\diag\sm3-effects\sm3_high_constants.fx's pair as fxc
+ * compiled it, every fifth of c0-c220 summed and c223 read, with the
+ * application setting all of c0-c223: c_i = (i, 0, 0, 1), c223 =
+ * (0.001, 0, 0, 1). Green when right, red (how far in green and blue) or
+ * blue for c223. 1 when right, or skipped.
+ */
+static int d9_sm3_constants(D9_OBJECT *device)
+{
+    static float table[224 * 4];
+    D9_OBJECT *vs = 0;
+    D9_OBJECT *ps = 0;
+    DWORD argb[4];
+    char key[28];
+    HRESULT hr;
+    DWORD i;
+    int pass = 0;
+
+    if (d9_ps_version < D9_PS_3_0) {
+        d9_line("Sm3Constants", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+
+    d9_line("Stage", "sm3-constants");
+    for (i = 0ul; i < 224ul; ++i) {
+        table[4ul * i] = i == 223ul ? 0.001f : (float)i;
+        table[4ul * i + 1ul] = 0.0f;
+        table[4ul * i + 2ul] = 0.0f;
+        table[4ul * i + 3ul] = 1.0f;
+    }
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_SHADER])(
+        device, d9_sm3_constants_vs, &vs);
+    d9_hx("Sm3ConstantsVsCreateHr", (DWORD)hr);
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_sm3_constants_ps, &ps);
+    d9_hx("Sm3ConstantsPsCreateHr", (DWORD)hr);
+    if (vs == 0 || ps == 0) {
+        d9_line("Sm3Constants", "NO-SHADER");
+        d9_release(vs);
+        d9_release(ps);
+        return 0;
+    }
+    hr = ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+        device, 0u, table, 224u);
+    d9_hx("Sm3ConstantsSetHr", (DWORD)hr);
+    /* The effect binds Table to c0 for both shaders, so fxc put the
+     * vs_3_0's WorldViewProj at c224: the identity there too, or every
+     * vertex lands on the origin (the first runs, 2026-12-06: the
+     * target left as cleared). d9_sm3_quad sets c0-c3 as well. */
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_F])(
+        device, 224u, d9_identity, 4u);
+    if (d9_sm3_quad(device, vs, ps, "Sm3Constants", 4ul, argb)) {
+        pass = 1;
+        for (i = 0ul; i < 4ul; ++i) {
+            wsprintfA(key, "Sm3ConstantsPixel%lu", (unsigned long)i);
+            d9_hx(key, argb[i]);
+            if (!d9_matches(argb[i], D9_GREEN)) {
+                pass = 0;
+            }
+        }
+    } else {
+        d9_line("Sm3Constants", "FORMAT");
+    }
+    d9_release(ps);
+    ps = 0;
+
+    /* The smallest case beside it: mov oC0, c40, c40 set green. */
+    table[4ul * 40ul] = 0.0f;
+    table[4ul * 40ul + 1ul] = 1.0f;
+    table[4ul * 40ul + 2ul] = 0.0f;
+    table[4ul * 40ul + 3ul] = 1.0f;
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_sm3_c40_ps, &ps);
+    d9_hx("Sm3ConstantsC40PsCreateHr", (DWORD)hr);
+    if (ps != 0) {
+        ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+            device, 0u, table, 224u);
+        if (d9_sm3_quad(device, vs, ps, "Sm3ConstantsC40", 1ul, argb)) {
+            d9_hx("Sm3ConstantsC40Pixel", argb[0]);
+            if (!d9_matches(argb[0], D9_GREEN)) {
+                pass = 0;
+            }
+        } else {
+            pass = 0;
+        }
+    } else {
+        pass = 0;
+    }
+    d9_release(vs);
+    d9_release(ps);
+    d9_line("Sm3Constants", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/* x within two steps of 8 bits of want, want on [0, 1]. */
+static int d9_channel_near(DWORD x, float want)
+{
+    float got = (float)x / 255.0f;
+    float d = got - want;
+
+    return d < 0.01f && d > -0.01f;
+}
+
+/*
+ * Pixel shader 3.0's r12-r31 (slice 5e), where the HAL reports PS 3.0:
+ * d3d9_probe_sm3_asm.h's hand-assembled chain r11-r31 from TEXCOORD0
+ * (sm3_vs_outputs.fx's vs_3_0, which writes (1, -0.5, 0, 3.5) there).
+ * The colour is worked out here the same way and the pixel held to it
+ * within two 8-bit steps. A program past r11 allocates more VGPRs than
+ * the others (vi_ps20.h), which this checks the card takes. 1 when
+ * right, or skipped.
+ */
+static int d9_sm3_temps(D9_OBJECT *device)
+{
+    static const float t0[4] = { 1.0f, -0.5f, 0.0f, 3.5f };
+    D9_OBJECT *vs = 0;
+    D9_OBJECT *ps = 0;
+    float r[4];
+    float next[4];
+    float r12[4];
+    float want[4];
+    DWORD argb[1];
+    HRESULT hr;
+    DWORD n;
+    DWORD k;
+    int pass = 0;
+
+    if (d9_ps_version < D9_PS_3_0) {
+        d9_line("Sm3Temps", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+
+    for (k = 0ul; k < 4ul; ++k) {
+        r[k] = t0[k];
+    }
+    for (n = 12ul; n <= 31ul; ++n) {
+        for (k = 0ul; k < 4ul; ++k) {
+            next[k] = r[(k + 1ul) & 3ul] * 0.5f + t0[k];
+        }
+        for (k = 0ul; k < 4ul; ++k) {
+            r[k] = next[k];
+            if (n == 12ul) {
+                r12[k] = next[k];
+            }
+        }
+    }
+    r[0] += r12[3];
+    r[1] += r12[2];
+    for (k = 0ul; k < 4ul; ++k) {
+        want[k] = r[k] * 0.0625f + 0.5f;
+    }
+
+    d9_line("Stage", "sm3-temps");
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_SHADER])(
+        device, d9_sm3_outputs_vs, &vs);
+    d9_hx("Sm3TempsVsCreateHr", (DWORD)hr);
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_sm3_temps_ps, &ps);
+    d9_hx("Sm3TempsPsCreateHr", (DWORD)hr);
+    if (vs == 0 || ps == 0) {
+        d9_line("Sm3Temps", "NO-SHADER");
+        d9_release(vs);
+        d9_release(ps);
+        return 0;
+    }
+    if (d9_sm3_quad(device, vs, ps, "Sm3Temps", 1ul, argb)) {
+        d9_hx("Sm3TempsPixel", argb[0]);
+        /* Red, green and blue: the back buffer is X8R8G8B8, whose
+         * fourth byte reads FFh whatever w was. */
+        pass = d9_channel_near((argb[0] >> 16) & 0xfful, want[0]) &&
+               d9_channel_near((argb[0] >> 8) & 0xfful, want[1]) &&
+               d9_channel_near(argb[0] & 0xfful, want[2]);
+    } else {
+        d9_line("Sm3Temps", "FORMAT");
+    }
+    d9_release(vs);
+    d9_release(ps);
+    d9_line("Sm3Temps", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
 /* An 8 x 8 managed A8R8G8B8 texture of four levels, level k red k x 40h
  * (k / 4 near enough), for texldl and texldd to tell the levels apart;
  * 0 when it cannot be made. */
@@ -1915,6 +2159,8 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_sm3_flow(device) && pass;
     pass = d9_sm3_vpos_vface(device) && pass;
     pass = d9_sm3_lod_deriv(device) && pass;
+    pass = d9_sm3_constants(device) && pass;
+    pass = d9_sm3_temps(device) && pass;
 
     d9_line("Stage", "present");
     hr = ((d9_present_fn)device->vtbl[DEV9_PRESENT])(device, 0, 0, 0, 0);
