@@ -21,8 +21,10 @@
  * parameter k, TEXCOORDk 2 + k). Slice 5b adds flow control under exec
  * masks: if/ifc/if b#/if p0, else, rep and loop on i# (aL counted, not
  * yet readable), break/breakc/breakp, call/callnz/label/ret (inlined),
- * setp and predicated arithmetic. vPos, vFace, the 3.0-only
- * instructions, relative addressing, a predicated texld, other
+ * setp and predicated arithmetic. Slice 5c adds vPos (the pixel's
+ * whole-number centre, z w 0) and vFace (-1 or 1), from the SPI inputs
+ * below. The 3.0-only instructions, relative addressing, a predicated
+ * texld, other
  * semantics, r12 and up and c32 and up are refused, not mistranslated,
  * until their slices.
  *
@@ -43,6 +45,10 @@
  * What the program expects:
  *
  *   v0:v1          PERSP_CENTER's i and j (SPI_PS_INPUT_ENA)
+ *   v2 on          with info->position, POS_X_FLOAT and POS_Y_FLOAT
+ *                  (the pixel's centre, x + 0.5); then, with
+ *                  info->face, FRONT_FACE (FRONT_FACE_ALL_BITS: zero
+ *                  for a back face, a clockwise triangle the front)
  *   parameter 0-1  v0 and v1 (the colours), x y z w
  *   parameter 2+N  t N, N 0 to 7, x y z w
  *   parameter 10   the fog factor, in x, with desc->fog
@@ -132,7 +138,7 @@
 
 /* VGPRs every program allocates (SPI_SHADER_PGM_RSRC1 VGPRS), and where
  * oC0 is before the export. */
-#define V9X_VI_PS20_VGPRS          126ul
+#define V9X_VI_PS20_VGPRS          127ul
 #define V9X_VI_PS20_OC0            2ul
 
 struct v9x_vi_ps20_desc {
@@ -166,6 +172,10 @@ struct v9x_vi_ps20_info {
     v9x_u32 cube;           /* bit N: sampler N is a cube             */
     v9x_u32 windowed;       /* descriptors loaded at each lookup      */
     v9x_u32 const_windowed; /* constants loaded before each use       */
+    /* 3.0's vPos and vFace (slice 5c): the SPI inputs the program
+     * expects after v0:v1, as "What the program expects" lists them. */
+    v9x_u32 position;       /* POS_X_FLOAT and POS_Y_FLOAT            */
+    v9x_u32 face;           /* FRONT_FACE, FRONT_FACE_ALL_BITS        */
 };
 
 /* The constant table's c0-c31 for program over the application's

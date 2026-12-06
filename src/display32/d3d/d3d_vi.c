@@ -1442,6 +1442,8 @@ typedef struct v9x_d3d_vi_ps9_entry {
     DWORD vgprs;
     DWORD kills;
     DWORD depth;            /* it exports oDepth to MRTZ */
+    DWORD position;         /* it reads vPos: POS_X/Y_FLOAT */
+    DWORD face;             /* it reads vFace: FRONT_FACE */
     v9x_u32 code[V9X_D3D_VI_PS9_CODE_MAX];
 } V9X_D3D_VI_PS9_ENTRY;
 
@@ -1504,6 +1506,8 @@ static V9X_D3D_VI_PS9_ENTRY *v9x_d3d_vi_ps9_entry(
     entry->vgprs = info.vgprs;
     entry->kills = info.kills;
     entry->depth = info.depth;
+    entry->position = info.position;
+    entry->face = info.face;
     return entry;
 }
 
@@ -1719,6 +1723,8 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     state.ps_sgprs = entry->sgprs;
     state.ps_kill = entry->kills;
     state.ps_z_export = entry->depth;
+    state.ps_position = entry->position;
+    state.ps_face = entry->face;
     state.shader_high = state.target_high;
     state.vertex_high = state.target_high;
     state.fence_high = state.target_high;

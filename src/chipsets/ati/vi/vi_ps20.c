@@ -103,6 +103,15 @@
 #define V9X_VI_PS20_MOD_SLOTS  4ul
 #define V9X_VI_PS20_R_PAD      120ul    /* 1.1-1.3: two texm3x pad rows */
 #define V9X_VI_PS20_R_PRED     122ul    /* 3.0: p0 x y z w, 1.0 or 0.0 */
+/* 3.0: vPos x y in 1.x's pad rows, which 3.0 has no use for, and vFace
+ * past p0 (V9X_VI_PS20_VGPRS). */
+#define V9X_VI_PS20_R_POS      V9X_VI_PS20_R_PAD
+#define V9X_VI_PS20_R_FACE     126ul
+/* The misc file's registers (ps_3_0 registers page): vPos 0, vFace 1. */
+#define V9X_VI_PS20_MISC_POSITION 0u
+#define V9X_VI_PS20_MISC_FACE     1u
+/* The SPI's first input VGPR after PERSP_CENTER's i and j. */
+#define V9X_VI_PS20_SPI_EXTRA  2ul
 
 #define V9X_VI_PS20_S_DESC     0ul
 #define V9X_VI_PS20_S_PRIM     2ul
@@ -277,6 +286,9 @@ typedef struct v9x_vi_ps20_scan {
     v9x_u32 ints;
     v9x_u32 bools;
     v9x_u32 flow_sgprs;
+    /* 3.0: vPos and vFace read (slice 5c). */
+    v9x_u32 position;
+    v9x_u32 face;
 } V9X_VI_PS20_SCAN;
 
 typedef union v9x_vi_ps20_float {
@@ -588,6 +600,18 @@ static v9x_u32 v9x_vi_ps20_register(V9X_VI_PS20_GEN *gen,
         }
         if (index < V9X_VI_PS20_COLORS) {
             return V9X_VI_VGPR(V9X_VI_PS20_R_COLOR + 4ul * index + ch);
+        }
+        break;
+    case V9X_SM_FILE_MISCTYPE:
+        /* 3.0: vPos x y, its z w zero (the interpreter's choice: the
+         * registers page leaves them undefined); vFace's ±1 in every
+         * channel. The prologue (v9x_vi_ps20_misc_inputs) put them. */
+        if (gen->sm3 != 0ul && index == V9X_VI_PS20_MISC_POSITION) {
+            return ch < 2ul ? V9X_VI_VGPR(V9X_VI_PS20_R_POS + ch)
+                            : V9X_VI_PS20_ZERO;
+        }
+        if (gen->sm3 != 0ul && index == V9X_VI_PS20_MISC_FACE) {
+            return V9X_VI_VGPR(V9X_VI_PS20_R_FACE);
         }
         break;
     case V9X_SM_FILE_TEXTURE:
@@ -1746,6 +1770,17 @@ static int v9x_vi_ps20_read(V9X_VI_PS20_SCAN *scan, const V9X_SM_REG *reg,
             scan->params |= 1ul << scan->input_param[index];
             continue;
         }
+        /* 3.0: vPos and vFace, from the SPI's own inputs. */
+        if (scan->sm3 != 0ul && reg->file == V9X_SM_FILE_MISCTYPE) {
+            if (index == V9X_VI_PS20_MISC_POSITION) {
+                scan->position = 1ul;
+            } else if (index == V9X_VI_PS20_MISC_FACE) {
+                scan->face = 1ul;
+            } else {
+                return 0;
+            }
+            continue;
+        }
         /* 1.1-1.3: t# is a texture register, loaded by nothing. */
         if (scan->legacy != 0ul && reg->file == V9X_SM_FILE_TEXTURE) {
             if (index >= V9X_VI_PS20_STAGES11) {
@@ -2402,6 +2437,8 @@ static int v9x_vi_ps20_scan(const V9X_SM_PROGRAM *program,
     scan->ints = 0ul;
     scan->bools = 0ul;
     scan->flow_sgprs = 0ul;
+    scan->position = 0ul;
+    scan->face = 0ul;
     scan->sm3 = 0ul;
     for (i = 0ul; i < V9X_VI_PS20_INPUTS30; ++i) {
         scan->input_param[i] = V9X_VI_PS20_NONE;
@@ -2434,8 +2471,14 @@ static int v9x_vi_ps20_scan(const V9X_SM_PROGRAM *program,
         }
         if (inst->op == V9X_SM_OP_DCL) {
             /* 3.0: an input's semantic is its parameter: COLORk k,
-             * TEXCOORDk 2 + k. vPos and vFace (the misc file) are not
-             * taken yet. */
+             * TEXCOORDk 2 + k. vPos and vFace (the misc file, no
+             * usage) are what their reads ask of the SPI. */
+            if (scan->sm3 != 0ul && dst->file == V9X_SM_FILE_MISCTYPE) {
+                if (dst->index > V9X_VI_PS20_MISC_FACE) {
+                    return 0;
+                }
+                continue;
+            }
             if (scan->sm3 != 0ul && dst->file == V9X_SM_FILE_INPUT) {
                 if (dst->index >= V9X_VI_PS20_INPUTS30) {
                     return 0;
@@ -3141,6 +3184,43 @@ static void v9x_vi_ps20_kill(V9X_VI_PS20_GEN *gen, const V9X_SM_INST *inst)
     }
 }
 
+/*
+ * 3.0's vPos and vFace from the SPI inputs after v0:v1 (SPI_PS_INPUT_ENA
+ * bit order: POS_X_FLOAT, POS_Y_FLOAT, FRONT_FACE), copied out before
+ * anything writes v2 up (oC0 lives there).
+ *
+ * vPos: the hardware's position is the pixel's centre in its own frame,
+ * x + 0.5; D3D9 puts the centre on the whole number (the PA is told so,
+ * PIX_CENTER clear, d3d_vi.c), and vPos is that number. So 0.5 off.
+ *
+ * vFace: with FRONT_FACE_ALL_BITS the input is zero for a back face and
+ * nonzero for a front one (vi_3d.c's SPI_BARYC_CNTL); ACO tests it the
+ * same way. vFace's sign is all D3D9 defines, so -1 or 1. Which winding
+ * is front is PA_SU_SC_MODE_CNTL FACE's business (vi_3d.c).
+ */
+static void v9x_vi_ps20_misc_inputs(V9X_VI_PS20_GEN *gen,
+                                    const V9X_VI_PS20_SCAN *scan)
+{
+    v9x_u32 at = V9X_VI_PS20_SPI_EXTRA;
+    v9x_u32 c;
+
+    if (scan->position != 0ul) {
+        for (c = 0ul; c < 2ul; ++c) {
+            v9x_vi_ps20_alu(gen, V9X_VI_PS20_ADD, V9X_VI_PS20_R_POS + c,
+                            V9X_VI_VGPR(at + c), V9X_VI_PS20_NEG_HALF,
+                            V9X_VI_PS20_ZERO, 0ul);
+        }
+        at += 2ul;
+    }
+    if (scan->face != 0ul) {
+        v9x_vi_ps20_alu(gen, V9X_VI_VOPC_CMP_EQ_U32, V9X_VCC,
+                        V9X_VI_VGPR(at), V9X_VI_PS20_ZERO, V9X_VI_PS20_ZERO,
+                        0ul);
+        v9x_vi_ps20_alu(gen, V9X_VI_PS20_CNDMASK, V9X_VI_PS20_R_FACE,
+                        V9X_VI_PS20_ONE, V9X_VI_PS20_NEG_ONE, V9X_VCC, 0ul);
+    }
+}
+
 v9x_status v9x_vi_ps20_build(v9x_u32 *words, v9x_u32 capacity,
                              const V9X_SM_PROGRAM *program,
                              const struct v9x_vi_ps20_desc *desc,
@@ -3261,6 +3341,7 @@ v9x_status v9x_vi_ps20_build(v9x_u32 *words, v9x_u32 capacity,
         }
     }
     v9x_vi_ps20_put1(&gen, v9x_vi_s_waitcnt(V9X_VI_WAITCNT_ALL));
+    v9x_vi_ps20_misc_inputs(&gen, &scan);
 
     /* oC0's channels the program leaves unwritten export 0; the kill
      * minimum starts at 0, so only a negative channel lowers it. */
@@ -3470,5 +3551,7 @@ v9x_status v9x_vi_ps20_build(v9x_u32 *words, v9x_u32 capacity,
     info->cube = scan.cube;
     info->windowed = gen.windows != 0ul ? 1ul : 0ul;
     info->const_windowed = gen.const_windows != 0ul ? 1ul : 0ul;
+    info->position = scan.position;
+    info->face = scan.face;
     return V9X_STATUS_OK;
 }

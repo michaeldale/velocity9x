@@ -642,6 +642,15 @@ Each step names its gate. A step that touches code ends with
        - On the card, under a measurement claim, V9XD9 `Sm3Flow` (fxc's
          rep/break/if/else/if b0) draws green at all sixteen points.
        - Left for 5d: aL read (`v#[aL]`); a predicated texld.
+     - Progress (2026-12-06): 5c done.
+       [`2026-12-06-ps30-vpos-vface.md`](../decisions/2026-12-06-ps30-vpos-vface.md).
+       - vPos from POS_X/Y_FLOAT less 0.5; vFace from FRONT_FACE (all
+         bits) with PA_SU_SC_MODE_CNTL FACE set, clockwise front.
+       - On the card, under a measurement claim, V9XD9 `Sm3VposVface`:
+         vPos exact at eight points, vFace's sign by winding. Both
+         hypotheses (the half-pixel offset, the FACE bit's meaning)
+         survived.
+       - Open: whether vFace follows D3DRS_CULLMODE.
 
 5. **Hardware vertex shaders, only if step 4 shows they are needed.**
    VS 2.0/3.0 on GCN's VS stage: declarations (71-73), multiple streams,

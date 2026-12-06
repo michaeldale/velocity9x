@@ -1626,6 +1626,72 @@ static void test_tl_blend_kill(void)
     CHECK(at < stream.count && buffer[at + 3ul] == 0x01300000ul);
 }
 
+/* The last write of a context register, which is the one that holds. */
+static v9x_u32 find_last_context(const v9x_u32 *dwords, v9x_u32 count,
+                                 v9x_u32 reg)
+{
+    v9x_u32 last = 0ul;
+    v9x_u32 at = 0ul;
+    v9x_u32 found;
+
+    while (at < count) {
+        found = find_context(dwords + at, count - at, reg);
+        if (found == 0ul) {
+            break;
+        }
+        last = at + found;
+        at = last;
+    }
+    return last;
+}
+
+/* Pixel shader 3.0's vPos and vFace (slice 5c): SPI_PS_INPUT_ENA and
+ * _ADDR (A1B3h, A1B4h) gain POS_X/Y_FLOAT (300h) and FRONT_FACE (1000h)
+ * after PERSP_CENTER (2); with the face, SPI_BARYC_CNTL (A1B8h)
+ * FRONT_FACE_ALL_BITS (1000000h) and PA_SU_SC_MODE_CNTL (A205h) FACE
+ * (4), clockwise front. Neither: PERSP_CENTER alone, both registers 0. */
+static void test_tl_position_face(void)
+{
+    struct v9x_vi_pm4 stream;
+    struct v9x_vi_tl_draw draw;
+    v9x_u32 at;
+
+    base_tl(&draw);
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    at = find_last_context(buffer, stream.count, 0xa1b3ul);
+    CHECK(at != 0ul && buffer[at] == 2ul && buffer[at + 1ul] == 2ul);
+    at = find_last_context(buffer, stream.count, 0xa1b8ul);
+    CHECK(at != 0ul && buffer[at] == 0ul);
+    at = find_last_context(buffer, stream.count, 0xa205ul);
+    CHECK(at != 0ul && buffer[at] == 0ul);
+
+    draw.ps_position = 1ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    at = find_last_context(buffer, stream.count, 0xa1b3ul);
+    CHECK(at != 0ul && buffer[at] == 0x302ul && buffer[at + 1ul] == 0x302ul);
+    at = find_last_context(buffer, stream.count, 0xa205ul);
+    CHECK(at != 0ul && buffer[at] == 0ul);
+
+    draw.ps_face = 1ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    at = find_last_context(buffer, stream.count, 0xa1b3ul);
+    CHECK(at != 0ul && buffer[at] == 0x1302ul &&
+          buffer[at + 1ul] == 0x1302ul);
+    at = find_last_context(buffer, stream.count, 0xa1b8ul);
+    CHECK(at != 0ul && buffer[at] == 0x01000000ul);
+    at = find_last_context(buffer, stream.count, 0xa205ul);
+    CHECK(at != 0ul && buffer[at] == 4ul);
+
+    draw.ps_position = 0ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    at = find_last_context(buffer, stream.count, 0xa1b3ul);
+    CHECK(at != 0ul && buffer[at] == 0x1002ul);
+}
+
 /* With probe addresses, each stage takes six user SGPRs: the four it had,
  * then its probe address low and high. */
 static void test_probe_rect(void)
@@ -1798,6 +1864,7 @@ unsigned int v9x_run_vi_3d_tests(void)
     test_tl_texture();
     test_tl_d3d_options();
     test_tl_blend_kill();
+    test_tl_position_face();
     test_tl_mips();
     test_mip_layout();
     test_cube_layout();

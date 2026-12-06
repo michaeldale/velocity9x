@@ -1139,6 +1139,112 @@ static int d9_sm3_flow(D9_OBJECT *device)
     return pass;
 }
 
+/*
+ * Pixel shader 3.0's vPos and vFace (slice 5c), where the HAL reports PS
+ * 3.0: tools\diag\sm3-effects\sm3_vpos_vface_hlsl.fx's pair as fxc
+ * compiled it, c0 the target's 64 x 64. The left half is drawn clockwise
+ * on the screen (Direct3D's front face), the right half anticlockwise,
+ * culling off. Each pixel checks vPos against the pixel its interpolated
+ * position names (red, with the x and y errors in green and blue, when
+ * off by more than a quarter), then draws vFace's sign: green front,
+ * blue back; cleared to magenta first, so an undrawn pixel fails. Four
+ * points each side. 1 when right, or skipped.
+ */
+static int d9_sm3_vpos_vface(D9_OBJECT *device)
+{
+    static const float identity[16] = {
+        1.0f, 0.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,  0.0f, 0.0f, 0.0f, 1.0f
+    };
+    static const float size[4] = { (float)D9_SIDE, (float)D9_SIDE, 0.0f,
+                                   0.0f };
+    /* POSITION FLOAT3, then D3DDECL_END, as d9_sm3_outputs's. */
+    static const WORD elements[8] = {
+        0u, 0u, 2u, 0u,
+        0xffu, 0u, 17u, 0u
+    };
+    /* Clip space, z 0.5. Left: top-left, top-middle, bottom-left, then
+     * top-middle, bottom-middle, bottom-left, each clockwise as seen.
+     * Right: the same corners taken the other way round. */
+    static const float halves[36] = {
+        -1.0f,  1.0f, 0.5f,   0.0f,  1.0f, 0.5f,  -1.0f, -1.0f, 0.5f,
+         0.0f,  1.0f, 0.5f,   0.0f, -1.0f, 0.5f,  -1.0f, -1.0f, 0.5f,
+         0.0f,  1.0f, 0.5f,   0.0f, -1.0f, 0.5f,   1.0f,  1.0f, 0.5f,
+         1.0f,  1.0f, 0.5f,   0.0f, -1.0f, 0.5f,   1.0f, -1.0f, 0.5f
+    };
+    static const UINT x[8] = { 8u, 24u, 8u, 24u, 40u, 56u, 40u, 56u };
+    static const UINT y[8] = { 16u, 16u, 48u, 48u, 16u, 16u, 48u, 48u };
+    D9_OBJECT *decl = 0;
+    D9_OBJECT *vs = 0;
+    D9_OBJECT *ps = 0;
+    DWORD argb[8];
+    char key[28];
+    HRESULT hr;
+    DWORD i;
+    int pass = 0;
+
+    if (d9_ps_version < D9_PS_3_0) {
+        d9_line("Sm3VposVface", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+
+    d9_line("Stage", "sm3-vpos-vface");
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_DECLARATION])(
+        device, (const DWORD *)elements, &decl);
+    d9_hx("Sm3VposDeclHr", (DWORD)hr);
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_SHADER])(
+        device, d9_sm3_vpos_vs, &vs);
+    d9_hx("Sm3VposVsCreateHr", (DWORD)hr);
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_sm3_vpos_ps, &ps);
+    d9_hx("Sm3VposPsCreateHr", (DWORD)hr);
+    if (decl == 0 || vs == 0 || ps == 0) {
+        d9_line("Sm3VposVface", "NO-SHADER");
+        d9_release(decl);
+        d9_release(vs);
+        d9_release(ps);
+        return 0;
+    }
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+        device, D9_RS_CULLMODE, D9_CULL_NONE);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_DECLARATION])(device, decl);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, vs);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_F])(
+        device, 0u, identity, 4u);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, ps);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+        device, 0u, size, 1u);
+
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_MAGENTA, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    hr = ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 4u, halves, 3u * sizeof(float));
+    d9_hx("Sm3VposDrawHr", (DWORD)hr);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    if (d9_read(device, "Sm3Vpos", 8ul, x, y, argb)) {
+        pass = 1;
+        for (i = 0ul; i < 8ul; ++i) {
+            wsprintfA(key, "Sm3VposPixel%lu", (unsigned long)i);
+            d9_hx(key, argb[i]);
+            if (!d9_matches(argb[i], i < 4ul ? D9_GREEN : D9_BLUE)) {
+                pass = 0;
+            }
+        }
+    } else {
+        d9_line("Sm3VposVface", "FORMAT");
+    }
+
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, 0);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_DECLARATION])(device, 0);
+    d9_release(decl);
+    d9_release(vs);
+    d9_release(ps);
+    d9_line("Sm3VposVface", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
 /* A full-target quad at vertex depth z under the bound shader, with c30
  * = depth (the depth shader's oDepth) and c31 = colour, inside the
  * current scene; nothing cleared or read. */
@@ -1615,6 +1721,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_vs20_outputs(device) && pass;
     pass = d9_sm3_outputs(device) && pass;
     pass = d9_sm3_flow(device) && pass;
+    pass = d9_sm3_vpos_vface(device) && pass;
 
     d9_line("Stage", "present");
     hr = ((d9_present_fn)device->vtbl[DEV9_PRESENT])(device, 0, 0, 0, 0);

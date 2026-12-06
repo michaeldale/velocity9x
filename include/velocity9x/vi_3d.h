@@ -256,6 +256,13 @@ struct v9x_vi_tl_draw {
      * Z16 (v9x_vi_z32_detile_band), its pitch and height still in
      * pixels. */
     v9x_u32 depth_32;
+    /* APPENDED for pixel shader 3.0's vPos and vFace (slice 5c of
+     * docs\plans\directx9c-shader-model-3.md); zero keeps the meaning
+     * above. Nonzero ps_position: the PS takes POS_X_FLOAT and
+     * POS_Y_FLOAT after PERSP_CENTER. Nonzero ps_face: then FRONT_FACE,
+     * all bits, nonzero for Direct3D's front face (vi_ps20.h's info). */
+    v9x_u32 ps_position;
+    v9x_u32 ps_face;
 };
 
 /*

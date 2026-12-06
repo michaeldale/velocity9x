@@ -90,6 +90,19 @@
 #define VI_COL_FORMAT_FP16_ABGR     0x00000004ul
 /* SPI_PS_INPUT_ENA/ADDR PERSP_CENTER_ENA: one barycentric must be on. */
 #define VI_PS_INPUT_PERSP_CENTER    0x00000002ul
+/* SPI_PS_INPUT_ENA/ADDR POS_X_FLOAT_ENA (8), POS_Y_FLOAT_ENA (9) and
+ * FRONT_FACE_ENA (12); the inputs follow PERSP_CENTER's two VGPRs in bit
+ * order (radeonsi's si_get_ps_input_vgpr layout). */
+#define VI_PS_INPUT_POS_XY          0x00000300ul
+#define VI_PS_INPUT_FRONT_FACE      0x00001000ul
+/* SPI_BARYC_CNTL FRONT_FACE_ALL_BITS (24): the face input is zero or
+ * nonzero as a whole word (RADV and ACO's choice), not a sign bit. */
+#define VI_BARYC_FRONT_FACE_ALL_BITS 0x01000000ul
+/* PA_SU_SC_MODE_CNTL FACE (2): set, a clockwise triangle is the front
+ * one. Direct3D's front face is clockwise on the screen (y down, the
+ * frame these vertices arrive in, VI_VTE_SCREEN_SPACE). Culling stays
+ * off: the core culls. */
+#define VI_SC_MODE_FACE_CW          0x00000004ul
 /* SPI_VS_OUT_CONFIG VS_EXPORT_COUNT at 5:1, parameters less one;
  * SPI_PS_IN_CONTROL NUM_INTERP at 5:0; SPI_PS_INPUT_CNTL_n OFFSET at 5:0,
  * the VS parameter PS input n reads. */
@@ -1139,6 +1152,22 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
                         (draw->ps_kill != 0ul ? VI_DB_SHADER_KILL_ENABLE
                                               : 0ul));
         v9x_vi_context1(stream, VI_SPI_SHADER_Z_FORMAT, VI_Z_FORMAT_32_R);
+    }
+    /* Pixel shader 3.0's vPos and vFace (vi_ps20.h): the SPI's position
+     * and face inputs after PERSP_CENTER, the face as a whole word, and
+     * the PA's front as Direct3D's. The common state's values otherwise. */
+    if (draw->ps_position != 0ul || draw->ps_face != 0ul) {
+        values[0] = VI_PS_INPUT_PERSP_CENTER |
+                    (draw->ps_position != 0ul ? VI_PS_INPUT_POS_XY : 0ul) |
+                    (draw->ps_face != 0ul ? VI_PS_INPUT_FRONT_FACE : 0ul);
+        values[1] = values[0];
+        v9x_vi_pm4_set_context(stream, VI_SPI_PS_INPUT_ENA, values, 2ul);
+        if (draw->ps_face != 0ul) {
+            v9x_vi_context1(stream, VI_SPI_BARYC_CNTL,
+                            VI_BARYC_FRONT_FACE_ALL_BITS);
+            v9x_vi_context1(stream, VI_PA_SU_SC_MODE_CNTL,
+                            VI_SC_MODE_FACE_CW);
+        }
     }
     /* A component swap: CB_COLOR0_INFO again with it, the common state's
      * value otherwise. */

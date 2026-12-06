@@ -412,6 +412,25 @@ static void sim_sample(const v9x_u32 *t_sharp, const v9x_u32 *s_sharp,
     texel(sampler, count, coords, bias, rgba);
 }
 
+/* Lane's pixel in quad q, axis 0 x or 1 y, as D3D9's vPos gives it (the
+ * pixel's centre, a whole number): quad 0 at (10, 20), quad 1 at (37, 3).
+ * Quad 0's primitive faces front, quad 1's back. */
+static float pixel_at(v9x_u32 q, v9x_u32 lane, v9x_u32 axis)
+{
+    if (axis == 0ul) {
+        return (float)((q == 0ul ? 10ul : 37ul) + (lane & 1ul));
+    }
+    return (float)((q == 0ul ? 20ul : 3ul) + (lane >> 1));
+}
+
+/* What the hardware hands the program for them (vi_ps20.h): POS_X_FLOAT
+ * and POS_Y_FLOAT at the pixel's centre in its own frame, half a pixel
+ * on from D3D9's, and FRONT_FACE with FRONT_FACE_ALL_BITS, all ones for
+ * front and zero for back. Checked on the card by V9XD9's Sm3VposVface. */
+#define HW_CENTRE  0.5f
+#define HW_FRONT   0xfffffffful
+#define HW_BACK    0x00000000ul
+
 /* Input a, component c at pixel p (a 10 is the fog factor): planes that
  * cross zero between pixels, so kills and cmp split them. */
 static float attribute(v9x_u32 p, v9x_u32 a, v9x_u32 c)
@@ -504,6 +523,18 @@ static int run_quad(const char *name, v9x_u32 q, v9x_u32 exec,
     for (lane = 0ul; lane < LANES; ++lane) {
         for (a = 2ul; a < V9X_GCN_SIM_VGPRS; ++a) {
             sim.v[lane][a] = GARBAGE;
+        }
+        /* After PERSP_CENTER's i and j, the inputs SPI_PS_INPUT_ENA
+         * adds, in its bit order: POS_X_FLOAT, POS_Y_FLOAT, FRONT_FACE. */
+        a = 2ul;
+        if (last_info.position != 0ul) {
+            sim.v[lane][a++] = as_bits(pixel_at(q, lane, 0ul) +
+                                          HW_CENTRE);
+            sim.v[lane][a++] = as_bits(pixel_at(q, lane, 1ul) +
+                                          HW_CENTRE);
+        }
+        if (last_info.face != 0ul) {
+            sim.v[lane][a] = q == 0ul ? HW_FRONT : HW_BACK;
         }
         for (a = 0ul; a < V9X_GCN_SIM_ATTRS; ++a) {
             for (c = 0ul; c < 4ul; ++c) {
@@ -662,6 +693,13 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
                     }
                 }
             }
+            quad.pos[lane][0] = pixel_at(q, lane, 0ul);
+            quad.pos[lane][1] = pixel_at(q, lane, 1ul);
+        }
+        {
+            /* vFace: its sign is all D3D9 promises; the interpreter
+             * hands on what it is given. */
+            quad.face = q == 0ul ? 1.0f : -1.0f;
         }
         memset(&constants, 0, sizeof(constants));
         constants.c = (const float (*)[4])app_c;
@@ -1391,6 +1429,54 @@ static const v9x_u32 ps30_consts[] = {
 };
 
 /* Refused in slice 5b: v0[aL] (slice 5d), a predicated texld. */
+/* Slice 5c: vPos and vFace, the misc file (17), declared with no usage.
+ * vPos read whole (z and w are 0), scaled, its fraction (0 at D3D9's
+ * whole-number centres), and through cmp; vFace through cmp and if. */
+#define MISC3 17u
+#define XYXY  0x44ul
+#define DCL_VPOS  OP(31, 2), DCL_REG, DST(MISC3, 0, 0x3)
+#define DCL_VFACE OP(31, 2), DCL_REG, DST(MISC3, 1, 0x1)
+static const v9x_u32 ps30_vpos[] = {
+    PS(3, 0),
+    DCL_VPOS,
+    DEF(0, 0x3c800000ul, 0x3d000000ul, F1, FM1),    /* 1/64, 1/32 */
+    OP(MUL, 3), DST(R, 0, 0x3), SRC(MISC3, 0, XYZW), SRC(C, 0, XYZW),
+    OP(MOV, 2), DST(R, 0, 0xc), SRC(MISC3, 0, XYZW),
+    OP(FRC, 2), DST(R, 1, 0x3), SRC(MISC3, 0, XYZW),
+    OP(ADD, 3), DST(R, 1, 0x4), SRC(MISC3, 0, XXXX), SRC(C, 0, WWWW),
+    OP(CMP, 4), DST(R, 1, 0x8), SRC(R, 1, ZZZZ), SRC(C, 0, ZZZZ),
+        SRC(C, 0, WWWW),
+    OP(ADD, 3), DST(OC, 0, 0xf), SRC(R, 0, XYZW), SRC(R, 1, XYZW),
+    END
+};
+static const v9x_u32 ps30_vface[] = {
+    PS(3, 0),
+    DCL_IN(U_TEXCOORD, 0, 0),
+    DCL_VFACE,
+    DEF(0, FHALF, F0, F1, FM1),
+    OP(CMP, 4), DST(R, 0, 0xf), SRC(MISC3, 1, XXXX), SRC(V, 0, XYZW),
+        SRC(C, 0, XXXX),
+    IFC(1), SRC(MISC3, 1, XXXX), SRC(C, 0, YYYY),
+        OP(ADD, 3), DST(R, 0, 0x2), SRC(R, 0, YYYY), SRC(C, 0, ZZZZ),
+    ELSE3,
+        OP(MUL, 3), DST(R, 0, 0x4), SRC(MISC3, 1, XXXX), SRC(V, 0, ZZZZ),
+    ENDIF3,
+    OP(MOV, 2), DST(OC, 0, 0xf), SRC(R, 0, XYZW),
+    END
+};
+static const v9x_u32 ps30_vpos_vface[] = {
+    PS(3, 0),
+    DCL_VFACE,
+    DCL_IN(U_TEXCOORD, 2, 0),
+    DCL_VPOS,
+    DEF(0, 0x3c800000ul, FHALF, F1, FM1),
+    OP(MAD, 4), DST(R, 0, 0xf), SRC(MISC3, 0, XYXY), SRC(C, 0, XXXX),
+        SRC(V, 0, XYZW),
+    OP(MUL, 3), DST(R, 0, 0x8), SRC(R, 0, WWWW), SRC(MISC3, 1, XXXX),
+    OP(MOV, 2), DST(OC, 0, 0xf), SRC(R, 0, XYZW),
+    END
+};
+
 static const v9x_u32 ps30_rel[] = {
     PS(3, 0),
     DCL_IN(U_TEXCOORD, 0, 0),
@@ -1907,6 +1993,32 @@ unsigned int v9x_run_vi_ps20_tests(void)
     memset(app_i, 0, sizeof(app_i));
     memset(app_b, 0, sizeof(app_b));
     CHECK_PS("fxc ps_3_0 Sm3Outputs", d9_sm3_outputs_ps, TOLERANCE, 0ul);
+    CHECK(last_info.position == 0ul && last_info.face == 0ul);
+
+    /* vPos and vFace (slice 5c): each asks the SPI for its inputs. */
+    CHECK_PS("ps_3_0 vPos whole, scaled, fraction, cmp", ps30_vpos,
+             TOLERANCE, 0ul);
+    CHECK(last_info.position != 0ul && last_info.face == 0ul &&
+          last_info.params == 0ul);
+    CHECK_PS("ps_3_0 vFace through cmp and if", ps30_vface, TOLERANCE, 0ul);
+    CHECK(last_info.position == 0ul && last_info.face != 0ul);
+    CHECK_PS("ps_3_0 vPos, vFace and an input", ps30_vpos_vface, TOLERANCE,
+             0ul);
+    CHECK(last_info.position != 0ul && last_info.face != 0ul);
+    {
+        /* fxc's ps_3_0 for V9XD9's Sm3VposVface, c0 the target's size. */
+        float kept[2];
+
+        kept[0] = app_c[0][0];
+        kept[1] = app_c[0][1];
+        app_c[0][0] = 64.0f;
+        app_c[0][1] = 64.0f;
+        CHECK_PS("fxc ps_3_0 Sm3VposVface", d9_sm3_vpos_ps, TOLERANCE, 0ul);
+        CHECK(last_info.position != 0ul && last_info.face != 0ul);
+        app_c[0][0] = kept[0];
+        app_c[0][1] = kept[1];
+    }
+    (void)d9_sm3_vpos_vs;
     /* The vertex shaders are the card rows'; nothing here runs them. */
     (void)d9_sm3_outputs_vs;
     (void)d9_sm3_flow_vs;
