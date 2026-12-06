@@ -1159,6 +1159,10 @@
             @{ Name = 'atom_ddc'; Path = 'src\common\atom_ddc.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'eg_audio'; Path = 'src\chipsets\ati\evergreen\eg_audio.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'eg_audio16'; Path = 'src\chipsets\ati\evergreen\eg_audio16.c'; CodeSegment = 'LEAFCODE' }
+            # The Cezanne's DP audio: the list (pure) and the hook, which
+            # also dispatches the family's after_mode_set.
+            @{ Name = 'dcn21_audio'; Path = 'src\chipsets\ati\soc15\dcn21_audio.c'; CodeSegment = 'LEAFCODE' }
+            @{ Name = 'cezanne_audio16'; Path = 'src\chipsets\ati\soc15\cezanne_audio16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'carrizo_hw16'; Path = 'src\chipsets\ati\vi\carrizo_hw16.c' }
             @{ Name = 'mullins_hw16'; Path = 'src\chipsets\ati\cik\mullins_hw16.c' }
             @{ Name = 'oland_hw16'; Path = 'src\chipsets\ati\si\oland_hw16.c' }

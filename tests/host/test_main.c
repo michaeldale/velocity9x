@@ -49,6 +49,9 @@ unsigned int v9x_run_edid_tests(void);
 /* tests\host\test_display_audio.c: HDMI audio sink, timings, DTO, AVI
  * and the DCE4 register list, same convention. */
 unsigned int v9x_run_display_audio_tests(void);
+/* tests\host\test_dcn21_audio.c: the DCN 2.1 DP audio register list
+ * against the run measured on M-VEYK4N, same convention. */
+unsigned int v9x_run_dcn21_audio_tests(void);
 
 /* tests\host\test_atom_ddc.c: EDID over GPIO DDC against a simulated bus
  * and EEPROM, same convention. */
@@ -1580,6 +1583,7 @@ int main(int argc, char **argv)
     failures += v9x_run_vbe_cache_tests();
     failures += v9x_run_edid_tests();
     failures += v9x_run_display_audio_tests();
+    failures += v9x_run_dcn21_audio_tests();
     failures += v9x_run_atom_ddc_tests();
     failures += v9x_run_vbios_panel_tests();
     failures += v9x_run_mtrr_tests();

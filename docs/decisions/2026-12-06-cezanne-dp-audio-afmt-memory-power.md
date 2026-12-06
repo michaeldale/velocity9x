@@ -74,6 +74,30 @@ Two side facts from that test, both measured on boot 55:
   Blaster. The hum of the 2 Dec runs was the sink's, not our stream's
   content.
 
+## From the driver itself (boot 58)
+
+The list as `V9XRNAE on 3 mempwr` writes it is now the ati family's
+after_mode_set for the Cezanne row (`soc15/dcn21_audio.c`, host-tested
+against the boot-57 run; `cezanne_audio16.c` maps BAR5 through DPMI and
+applies it). Installed by WININIT over boot 57's ati set (V9XDISP.DRV
+only, hash-matched), boot 58, a Windows 98 restart, nothing run by hand:
+
+- V9XHW.INI `DisplayAudio=on dig3`.
+- [V9XRNAU-b58-driver-hook.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNAU-b58-driver-hook.INI):
+  DIO_MEM_PWR_CTRL 0, DTO1 5B6184h/3A980h, DP3_DP_SEC_CNTL 1111h, unmuted,
+  SDP splitting on: the measured state.
+- Owner: "I hear the windows welcome sound the first time".
+- Live switch to 800x600x16 (`V9XMSW /set`), the tone, then back to
+  1024x768x16 and the tone again: the registers came back on after each
+  mode set ([800x600](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNAU-b58-800x600.INI),
+  [1024x768](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNAU-b58-back-1024.INI));
+  owner: "sound is good" for both.
+
+Found on the way, not audio: at 800x600x16 the owner saw the screen
+"totally glitched"; 1024x768 is fine. ReBIOS gives that mode a 1664-byte
+pitch, which V9XMODES.INI reports; whether the vbe package showed it the
+same way is asked. Not investigated.
+
 ## What it means for the driver
 
 The display-audio hook for this family
@@ -85,10 +109,14 @@ channels, CHANNEL_SPEAKER, SDP splitting, endpoint enable, AFMT clock,
 DP_SEC audio packets, unmute), plus the ELD sink fields and the SMU's
 UpdatePmeRestore as this run had them.
 
-Not separated (one run had them all): whether the ELD, the SMU message,
-CHANNEL_SPEAKER or SDP splitting are needed once the memories are on.
-The 2 Dec runs without them gave hum, but those also lacked the memory
-write. Not checked: after a mode change, a DOS box, or another restart
+Boot 57 (a Windows 98 restart, now on the ati driver's tier-0 Cezanne row
+with no audio hook) separated two of them: `V9XRNAE on 3 mempwr` alone,
+no SMU message and no ELD
+([V9XRNAE-b57-mempwr-only.INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNAE-b57-mempwr-only.INI)),
+then the tone. Owner, 02:46 UTC: "I hear sound", "clear sound", "Its
+working". So neither UpdatePmeRestore nor the ELD sink fields is needed.
+Still not separated: CHANNEL_SPEAKER and SDP splitting, which that list
+keeps, as Linux does. Not checked: after a mode change, a DOS box, or another restart
 (nothing re-applies the state yet), music and games (asked), 48 kHz
 content, and DCE generations, where the same register name does not
 exist.

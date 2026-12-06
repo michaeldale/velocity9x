@@ -545,11 +545,17 @@ void V9xEngineWrite(unsigned short offset, unsigned long value)
     ++v9x_test_engine_count;
 }
 
-/* eg_audio16.c's hook, which ati_hw16.c's table names; its logic is
- * tested in test_display_audio.c, and nothing here sets a mode. */
-void v9x_eg_audio_after_mode_set(const V9X_HW16_DEVICE *device)
+/* cezanne_audio16.c's dispatch, which ati_hw16.c's table names, and the
+ * Cezanne hook's outcome; the register lists are tested in
+ * test_display_audio.c and test_dcn21_audio.c, and nothing here sets a
+ * mode. */
+void v9x_ati_audio_after_mode_set(const V9X_HW16_DEVICE *device)
 {
     (void)device;
+}
+const char *v9x_dcn21_audio_state(void)
+{
+    return "not-run";
 }
 
 #define v9x_hw16 v9x_hw16_ati

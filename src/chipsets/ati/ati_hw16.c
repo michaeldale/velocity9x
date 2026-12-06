@@ -32,8 +32,11 @@ extern const V9X_HW16_DEVICE v9x_evergreen_trinity_device;
 /* cedar_hw16.c: the Evergreen engine hook's outcome, and its heap, for
  * both of its rows. */
 void v9x_cedar_publish_diagnostics(v9x_hw16_write_fn write);
-/* eg_audio16.c (LEAFCODE): HDMI audio after each mode set, DCE4 rows. */
-void V9X_LEAF_FAR v9x_eg_audio_after_mode_set(const V9X_HW16_DEVICE *device);
+/* cezanne_audio16.c (LEAFCODE): display audio after each mode set, the
+ * Cezanne's DP itself and the DCE4 rows' HDMI through eg_audio16.c; and
+ * the Cezanne hook's outcome. */
+void V9X_LEAF_FAR v9x_ati_audio_after_mode_set(const V9X_HW16_DEVICE *device);
+const char * V9X_LEAF_FAR v9x_dcn21_audio_state(void);
 unsigned long v9x_cedar_measure_video_memory(unsigned long mapped_bytes,
                                              unsigned long reported_bytes);
 extern const V9X_HW16_DEVICE v9x_vi_carrizo_device;
@@ -333,6 +336,9 @@ static void v9x_ati_publish_diagnostics(const V9X_HW16_DEVICE *device,
     if (device == &v9x_cik_mullins_device) {
         v9x_mullins_publish_diagnostics(write);
     }
+    if (device == &v9x_soc15_cezanne_device) {
+        write("DisplayAudio", v9x_dcn21_audio_state());
+    }
     if (v9x_ati_si_row(device)) {
         v9x_oland_publish_diagnostics(write);
     }
@@ -414,9 +420,10 @@ const V9X_HW16_OPS v9x_hw16 = {
     /* The Mach64-class rows' DAC and the AVIVO rows' LUT (ati_gamma16.c). */
     v9x_ati_gamma_device
 #ifdef V9X_HW16_AFTER_MODE_SET
-    /* HDMI audio on the DCE4 rows (HD 5450, 5570, 5770), redone after each
-     * mode set because the VBIOS turns it off; the function picks the rows
-     * itself (docs\plans\display-audio-hdmi-dp.md). */
-    , v9x_eg_audio_after_mode_set
+    /* HDMI audio on the DCE4 rows (HD 5450, 5570, 5770) and DP audio on
+     * the Cezanne, redone after each mode set because the VBIOS turns it
+     * off; the functions pick their rows themselves
+     * (docs\plans\display-audio-hdmi-dp.md). */
+    , v9x_ati_audio_after_mode_set
 #endif
 };

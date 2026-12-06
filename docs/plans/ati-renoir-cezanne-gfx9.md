@@ -2,8 +2,9 @@
 
 Date: 2026-12-02
 
-Status: Phase 1 coded 2026-12-06 (branch `cezanne-native`, gates pass,
-not yet installed on the machine); DP audio understood the same day
+Status: Phase 1 coded and installed on M-VEYK4N 2026-12-06 (branch
+`cezanne-native`, boot 57: the driver reports the Cezanne row, the owner
+sees a normal desktop); DP audio understood and hooked the same day
 ([AFMT memory power](../decisions/2026-12-06-cezanne-dp-audio-afmt-memory-power.md)).
 Michael plans native support (2D, then
 3D) on the GitHub 27 reporter's machine. What
@@ -74,7 +75,11 @@ What changes on Cezanne is the subject of this plan.
    behaviour from `vbe`. Coded 2026-12-06 with the vbe package's
    behaviour on this machine (screen shadow on, no write-combining yet);
    the tree name is the plan's `soc15/` (decision 1 below still open).
-   Host tests, check-tree and run-checks pass; the install is owed.
+   Host tests, check-tree and run-checks pass. Installed by WININIT
+   rename over the vbe devnode (boot 57): all six files hash-match,
+   V9XHW.INI `Adapter=AMD Radeon Vega (Cezanne)`, desktop normal per the
+   owner. Device Manager still shows the vbe INF's name until the ati
+   package is installed properly. GDI and mode-cycle runs not done.
 2. **Read-only register probe** (`RNMM.VXD` + `V9XRNMM.EXE`, the
    `V9XRNAU` pattern): the BARs and their sizes; `MC_VM_FB_LOCATION_*`,
    `MC_VM_FB_OFFSET`, the system aperture and AGP registers in both
@@ -107,7 +112,10 @@ What changes on Cezanne is the subject of this plan.
    DCN init does, then Linux's DP enable; the owner heard clean sound
    ([record](../decisions/2026-12-06-cezanne-dp-audio-afmt-memory-power.md)).
    Needs only BAR5 and the mode set, not the engines, so it can come
-   straight after Phase 1.
+   straight after Phase 1. Coded 2026-12-06: `soc15/dcn21_audio.c` (the
+   list, host-tested against the boot-57 run) and `cezanne_audio16.c`
+   (BAR5 mapped through DPMI by `V9xDcnAudioMap`, applied after every
+   mode set, outcome in V9XHW.INI `DisplayAudio=`).
 
 ## Unknowns that need a measurement
 

@@ -182,6 +182,8 @@ function Get-V9xHostSourceNames {
         'src\chipsets\ati\rv515\rv515_3d.c',
         # DCE4 HDMI audio: the register list, no I/O.
         'src\chipsets\ati\evergreen\eg_audio.c',
+        # DCN 2.1 DP audio (Cezanne): the register list, no I/O.
+        'src\chipsets\ati\soc15\dcn21_audio.c',
         # Evergreen async DMA: fill and copy packets, no I/O.
         'src\chipsets\ati\evergreen\eg_dma.c',
         # R6xx async DMA: fill and copy plans, no I/O.
@@ -402,6 +404,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_vbe_cache.c',
         'tests\host\test_edid.c',
         'tests\host\test_display_audio.c',
+        'tests\host\test_dcn21_audio.c',
         'tests\host\test_atom_ddc.c',
         'tests\host\test_vbios_panel.c',
         'tests\host\test_mtrr.c',

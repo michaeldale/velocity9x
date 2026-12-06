@@ -162,6 +162,10 @@ IFDEF V9X_ATI_FAMILY
 ; selector can address, so it is read and written with 32-bit offsets.
 ; Allocated once by V9XEGAUDIOSELECTOR and kept, as V9xEngineSel is.
 V9xEgAudioSel dw 0
+; The Cezanne's BAR5 register window, mapped once by V9XDCNAUDIOMAP for
+; the DP audio writes after each mode set (src\chipsets\ati\soc15\
+; cezanne_audio16.c); 0 until then.
+V9xDcnAudioLinear dd 0
 ENDIF
 ; V9xEnsureDiagDir's once-latch and the directory it creates. The diagnostic
 ; INI writers all target C:\V9XDIAG (include\velocity9x\diagpaths.h), and
@@ -4573,6 +4577,82 @@ V9XMINIR128AGPRING ENDP
 ; neither makes a near call, as for the Intel helpers above.
 LEAFCODE SEGMENT WORD PUBLIC 'LEAFCODE'
     ASSUME CS:LEAFCODE
+
+; DWORD FAR PASCAL V9xDcnAudioMap(void)
+;
+; The Cezanne (1002:1638) register window, BAR5 (24h), mapped through DPMI
+; 0800h for 128 KiB, which covers every register the DP audio list touches
+; (DIO 14E78h to the last encoder block, 16xxxh). Returns the linear base,
+; 0 on any refusal: no PCI BIOS answer, an I/O or 64-bit BAR (a 64-bit
+; BAR5's high half would be 28h, the CardBus pointer), a base of zero or
+; one not 128 KiB aligned, or a failed map. Mapped once and kept; a second
+; call returns the first mapping. M-VEYK4N reads F0600000h. A read-only
+; config access. Self-contained (INT 1Ah B102h by id), so it needs nothing
+; in _TEXT.
+V9X_DCN_VENDOR          EQU 1002h
+V9X_DCN_DEVICE          EQU 1638h
+V9X_DCN_BAR5            EQU 0024h
+V9X_DCN_BAR_FLAGS       EQU 0000000fh
+V9X_DCN_MAP_ALIGN       EQU 0001ffffh
+V9X_DCN_MAP_HIGH        EQU 0002h       ; 00020000h bytes
+PUBLIC V9XDCNAUDIOMAP
+V9XDCNAUDIOMAP PROC FAR
+    push    bx
+    push    ecx
+    push    si
+    push    di
+
+    mov     eax, V9xDcnAudioLinear
+    or      eax, eax
+    jnz     short V9xDcnAudioMapDone
+
+    mov     ax, 0b102h
+    mov     cx, V9X_DCN_DEVICE
+    mov     dx, V9X_DCN_VENDOR
+    xor     si, si
+    int     1ah
+    jc      short V9xDcnAudioMapFailed
+    or      ah, ah
+    jnz     short V9xDcnAudioMapFailed
+
+    mov     ax, 0b10ah
+    mov     di, V9X_DCN_BAR5
+    int     1ah
+    jc      short V9xDcnAudioMapFailed
+    or      ah, ah
+    jnz     short V9xDcnAudioMapFailed
+    ; Memory, 32-bit (bits 2:0 all zero; prefetchable bit 3 either way).
+    test    ecx, 7
+    jnz     short V9xDcnAudioMapFailed
+    and     ecx, NOT V9X_DCN_BAR_FLAGS
+    jz      short V9xDcnAudioMapFailed
+    test    ecx, V9X_DCN_MAP_ALIGN
+    jnz     short V9xDcnAudioMapFailed
+
+    mov     bx, cx
+    shr     ecx, 16
+    xchg    bx, cx                      ; BX:CX = physical
+    mov     si, V9X_DCN_MAP_HIGH
+    xor     di, di                      ; SI:DI = bytes
+    mov     ax, 0800h
+    int     31h
+    jc      short V9xDcnAudioMapFailed
+    mov     word ptr V9xDcnAudioLinear, cx
+    mov     word ptr V9xDcnAudioLinear+2, bx
+    mov     eax, V9xDcnAudioLinear
+    jmp     short V9xDcnAudioMapDone
+
+V9xDcnAudioMapFailed:
+    xor     eax, eax
+V9xDcnAudioMapDone:
+    mov     edx, eax
+    shr     edx, 16
+    pop     di
+    pop     si
+    pop     ecx
+    pop     bx
+    retf
+V9XDCNAUDIOMAP ENDP
 
 ; WORD FAR PASCAL V9xEgAudioSelector(DWORD linear_base)
 ;
