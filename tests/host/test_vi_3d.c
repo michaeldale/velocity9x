@@ -1626,6 +1626,46 @@ static void test_tl_blend_kill(void)
     CHECK(at < stream.count && buffer[at + 3ul] == 0x01300000ul);
 }
 
+/* 5f1's blending: COLOR_COMB_FCN (7:5) and ALPHA_COMB_FCN (23:21) from
+ * V9X_VI_BLEND_COMB, and the constant colour in CB_BLEND_RED..ALPHA
+ * (A105h-A108h) only when the draw states one. */
+static v9x_u32 blend_comb(v9x_u32 fcn)
+{
+    return V9X_VI_BLEND_COMB(fcn);
+}
+
+static void test_tl_blend_constant(void)
+{
+    struct v9x_vi_pm4 stream;
+    struct v9x_vi_tl_draw draw;
+    v9x_u32 at;
+
+    CHECK(blend_comb(V9X_VI_BLEND_FCN_SRC_MINUS_DST) == 0x00200020ul);
+    CHECK(blend_comb(V9X_VI_BLEND_FCN_DST_MINUS_SRC) == 0x00800080ul);
+    CHECK((v9x_vi_3d_blend(V9X_VI_BLEND_CONSTANT_COLOR,
+                           V9X_VI_BLEND_ONE_MINUS_CONSTANT_COLOR) |
+           blend_comb(V9X_VI_BLEND_FCN_MAX)) == 0x4e6d0e6dul);
+
+    base_tl(&draw);
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    CHECK(find_context(buffer, stream.count, 0xa105ul) == 0ul);
+
+    draw.blend_control = v9x_vi_3d_blend(V9X_VI_BLEND_CONSTANT_COLOR,
+                                         V9X_VI_BLEND_ZERO);
+    draw.blend_constant = 1ul;
+    draw.blend_red = 0x3f800000ul;
+    draw.blend_green = 0x3f000000ul;
+    draw.blend_blue = 0x3e800000ul;
+    draw.blend_alpha = 0ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    at = find_context(buffer, stream.count, 0xa105ul);
+    CHECK(at != 0ul && buffer[at] == 0x3f800000ul &&
+          buffer[at + 1ul] == 0x3f000000ul &&
+          buffer[at + 2ul] == 0x3e800000ul && buffer[at + 3ul] == 0ul);
+}
+
 /* The last write of a context register, which is the one that holds. */
 static v9x_u32 find_last_context(const v9x_u32 *dwords, v9x_u32 count,
                                  v9x_u32 reg)
@@ -1864,6 +1904,7 @@ unsigned int v9x_run_vi_3d_tests(void)
     test_tl_texture();
     test_tl_d3d_options();
     test_tl_blend_kill();
+    test_tl_blend_constant();
     test_tl_position_face();
     test_tl_mips();
     test_mip_layout();

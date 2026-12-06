@@ -167,6 +167,24 @@ typedef struct v9x_r3d_stencil {
 #define V9X_R3D_BLEND_DESTCOLOR    9ul
 #define V9X_R3D_BLEND_INVDESTCOLOR 10ul
 #define V9X_R3D_BLEND_SRCALPHASAT  11ul
+/* DirectX 9's (d3d9types.h D3DBLEND 12-15), which only the Direct3D
+ * front end states: BOTH* as a source sets both factors; BLENDFACTOR
+ * takes the draw's blend_factor. An engine that does not know them
+ * refuses the draw. */
+#define V9X_R3D_BLEND_BOTHSRCALPHA    12ul
+#define V9X_R3D_BLEND_BOTHINVSRCALPHA 13ul
+#define V9X_R3D_BLEND_BLENDFACTOR     14ul
+#define V9X_R3D_BLEND_INVBLENDFACTOR  15ul
+
+/* D3DBLENDOP 1-5 (d3d9types.h): the source term less the destination
+ * term, the reverse, and the per-channel minimum and maximum, which
+ * Direct3D takes of the colours unscaled. A draw's blend_op of 0 adds,
+ * as ADD does. */
+#define V9X_R3D_BLENDOP_ADD         1ul
+#define V9X_R3D_BLENDOP_SUBTRACT    2ul
+#define V9X_R3D_BLENDOP_REVSUBTRACT 3ul
+#define V9X_R3D_BLENDOP_MIN         4ul
+#define V9X_R3D_BLENDOP_MAX         5ul
 
 #define V9X_R3D_FILTER_NEAREST          1ul
 #define V9X_R3D_FILTER_LINEAR           2ul
@@ -305,6 +323,18 @@ typedef struct v9x_r3d_draw {
     v9x_u32 blend_enable;
     v9x_u32 src_blend;
     v9x_u32 dst_blend;
+    /*
+     * DirectX 9's blending (slice 5f1 of docs\plans\directx9c-shader-
+     * model-3.md), from the Direct3D front end; every other caller leaves
+     * them 0, which means what it meant before. blend_op: a
+     * V9X_R3D_BLENDOP_*, 0 for ADD. blend_factor: D3DRS_BLENDFACTOR's
+     * D3DCOLOR, read only under a BLENDFACTOR factor. color_write_off:
+     * the channels D3DRS_COLORWRITEENABLE leaves alone (RED 1, GREEN 2,
+     * BLUE 4, ALPHA 8), 0 when every channel is written.
+     */
+    v9x_u32 blend_op;
+    v9x_u32 blend_factor;
+    v9x_u32 color_write_off;
     v9x_u32 alpha_test_enable;
     v9x_u32 alpha_func;
     v9x_u32 alpha_ref;

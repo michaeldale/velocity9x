@@ -1028,6 +1028,9 @@ static void v9x_d3d_describe_draw(const V9X_D3D_ENGINE_OPS *ops,
     raw.stencil_pass = context->stencil_pass;
     raw.stencil_mask = context->stencil_mask;
     raw.stencil_write_mask = context->stencil_write_mask;
+    raw.blend_op = context->blend_op;
+    raw.blend_factor = context->blend_factor;
+    raw.color_write = context->color_write;
     v9x_d3d_state_fill(&raw, draw);
 
     /* A doubled stage 0 stated beside its DX5 blend, for an engine that
@@ -3752,6 +3755,15 @@ static void v9x_d3d_apply_state(V9X_D3D_CONTEXT *context, DWORD type,
     case V9X_D3DRENDERSTATE_STENCILWRITEMASK:
         context->stencil_write_mask = argument;
         break;
+    case V9X_D3DRS_BLENDOP:
+        context->blend_op = argument;
+        break;
+    case V9X_D3DRS_BLENDFACTOR:
+        context->blend_factor = argument;
+        break;
+    case V9X_D3DRS_COLORWRITEENABLE:
+        context->color_write = argument;
+        break;
     default:
         break;
     }
@@ -3769,6 +3781,12 @@ static void v9x_d3d_context_stencil_defaults(V9X_D3D_CONTEXT *context)
     context->stencil_pass = V9X_R3D_STENCILOP_KEEP;
     context->stencil_mask = 0xfffffffful;
     context->stencil_write_mask = 0xfffffffful;
+    /* And DirectX 9's blending (d3d9types.h): ADD, a white factor, every
+     * channel written. Set here because every context start and reset
+     * calls this. */
+    context->blend_op = V9X_R3D_BLENDOP_ADD;
+    context->blend_factor = 0xfffffffful;
+    context->color_write = 0xful;
 }
 
 DWORD __stdcall V9xD3dRenderState(V9X_D3DHAL_RENDERSTATEDATA *data)
@@ -10430,6 +10448,30 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
         caps.dx8.RasterCaps = v9x_d3d_caps9_raster(caps.dx8.RasterCaps);
         v9x_d3d_caps9_tail((V9X_D3D_CAPS9_TAIL *)&caps.DevCaps2,
                            caps.dx8.AdapterOrdinal);
+        /* DirectX 9's blending where the engine draws it (slice 5f1 of
+         * docs\plans\directx9c-shader-model-3.md). The destination
+         * factors stop short of SRCALPHASAT and BOTH*, as the PS 3.0
+         * list does. */
+        {
+            const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_publish_engine();
+
+            if (ops != 0 && ops->limits != 0 && ops->limits->blend9 != 0ul) {
+                caps.dx8.PrimitiveMiscCaps |=
+                    V9X_D3DPMISCCAPS_COLORWRITEENABLE |
+                    V9X_D3DPMISCCAPS_BLENDOP;
+                caps.dx8.SrcBlendCaps |=
+                    V9X_D3DPBLENDCAPS_DESTALPHA |
+                    V9X_D3DPBLENDCAPS_INVDESTALPHA |
+                    V9X_D3DPBLENDCAPS_SRCALPHASAT |
+                    V9X_D3DPBLENDCAPS_BOTHSRCALPHA |
+                    V9X_D3DPBLENDCAPS_BOTHINVSRCALPHA |
+                    V9X_D3DPBLENDCAPS_BLENDFACTOR;
+                caps.dx8.DestBlendCaps |=
+                    V9X_D3DPBLENDCAPS_DESTALPHA |
+                    V9X_D3DPBLENDCAPS_INVDESTALPHA |
+                    V9X_D3DPBLENDCAPS_BLENDFACTOR;
+            }
+        }
         /* PS 2.0 where the engine draws it (step 4d of docs\plans\
          * directx9c-shader-model-3.md): the version, its caps, and eight
          * coordinate sets, which the 2.0 vertex carries (d3d_ps9.h).
@@ -11294,6 +11336,10 @@ static DWORD v9x_r3d_describe(const V9X_R3D_ABI_DRAW *request,
                                                 : V9X_R3D_BLEND_ONE;
     draw->dst_blend = draw->blend_enable != 0ul ? state->dst_blend
                                                 : V9X_R3D_BLEND_ZERO;
+    /* DirectX 9's blending is the Direct3D front end's alone. */
+    draw->blend_op = 0ul;
+    draw->blend_factor = 0ul;
+    draw->color_write_off = 0ul;
     draw->alpha_test_enable = state->alpha_test_enable != 0ul ? 1ul : 0ul;
     draw->alpha_func = draw->alpha_test_enable != 0ul ? state->alpha_func
                                                       : V9X_R3D_CMP_ALWAYS;

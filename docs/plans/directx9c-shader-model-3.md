@@ -692,6 +692,35 @@ Each step names its gate. A step that touches code ends with
        - V9XD9 `Sm3LodDeriv` passes under a measurement claim, and with
          it every SM3 row.
        - Still owed before the claim: the rest of the caps list.
+     - 5f, cut into slices (2026-12-07). Microsoft's "Reporting
+       Capabilities for Shader 3 Support" (PS 3.0 part) against what the
+       clean HAL publishes (V9XD9's caps dump) leaves the gaps below.
+       Each slice: core state through `d3d_state.c`, the GCN map and
+       registers, host tests, a V9XD9 row, the card at PS 2.0 (the
+       states are DirectX 9's whatever the shader version), and its caps
+       claimed at DDI 9 for an engine that draws it.
+       - 5f1: blending. D3DRS_BLENDOP (all five), BLENDFACTOR and the
+         BLENDFACTOR/INVBLENDFACTOR factors, DESTALPHA/INVDESTALPHA,
+         BOTHSRCALPHA/BOTHINVSRCALPHA, COLORWRITEENABLE.
+       - 5f2: depth bias and slope-scale depth bias, mip LOD bias;
+         COLORPERSPECTIVE (the GCN interpolates perspective-correct).
+       - 5f3: sampling. 16x anisotropy, border colour, MIRRORONCE,
+         INDEPENDENTUV; 4K textures, 8K repeat,
+         TEXREPEATNOTSCALEDBYSIZE, PROJECTED, conditional non-power-of-2.
+       - 5f4: stencil, all eight ops and two-sided, on a D24S8 format.
+       - 5f5: volume textures with mips and their filter and address
+         caps.
+       - 5f6: point size (D3DFVFCAPS_PSIZE), CLIPPLANESCALEDPOINTS,
+         CLIPTLVERTS.
+       - 5f7: the claim, with the measurement block's PS 2.0 caps
+         fields, and every V9XD9 row at PS 3.0 on the clean HAL.
+     - Progress (2026-12-07): 5f1 done.
+       [`2026-12-07-ps30-caps-5f1-blending.md`](../decisions/2026-12-07-ps30-caps-5f1-blending.md).
+       - The blend states through the core to CB_BLEND0_CONTROL,
+         CB_BLEND_RED..ALPHA and CB_TARGET_MASK; claimed at DDI 9 by the
+         engine's `blend9` limit.
+       - V9XD9 `Blend9` exact in eight cases, shader and fixed function,
+         on the clean HAL at PS 2.0.
 
 5. **Hardware vertex shaders, only if step 4 shows they are needed.**
    VS 2.0/3.0 on GCN's VS stage: declarations (71-73), multiple streams,

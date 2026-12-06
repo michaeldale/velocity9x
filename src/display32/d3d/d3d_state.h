@@ -58,6 +58,11 @@ typedef struct v9x_d3d_state_raw {
     v9x_u32 stencil_pass;
     v9x_u32 stencil_mask;
     v9x_u32 stencil_write_mask;
+    /* D3DRS_BLENDOP (171), BLENDFACTOR (193) and COLORWRITEENABLE (168),
+     * as stated; the context's defaults are ADD, FFFFFFFFh and Fh. */
+    v9x_u32 blend_op;
+    v9x_u32 blend_factor;
+    v9x_u32 color_write;
 } V9X_D3D_STATE_RAW;
 
 /* Fill every state field of draw from raw; the surfaces are left alone. */

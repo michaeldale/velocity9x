@@ -52,12 +52,27 @@ static v9x_u32 v9x_d3d_vi_unorm(v9x_u32 field, v9x_u32 max)
     return v9x_d3d_vi_float_bits((float)(long)field / (float)(long)max);
 }
 
-/* Direct3D's blend factors to CB_BLEND0_CONTROL's, as Cedar's are mapped:
- * the destination-alpha factors are not offered (an XRGB target has no
- * alpha to read), SRCALPHASAT is a source factor only. */
+/* Direct3D's blend factors to CB_BLEND0_CONTROL's. No target here keeps
+ * alpha (v9x_d3d_vi_target writes XRGB8888's off; RGB565 has none), so a
+ * destination alpha is the 1 Direct3D gives such a target: DESTALPHA is
+ * ONE and INVDESTALPHA ZERO (slice 5f1). SRCALPHASAT is a source factor
+ * only; BOTH* are handled by the caller; BLENDFACTOR is the constant
+ * colour. */
 static int v9x_d3d_vi_factor(v9x_u32 factor, int source, v9x_u32 *code)
 {
     switch (factor) {
+    case V9X_R3D_BLEND_DESTALPHA:
+        *code = V9X_VI_BLEND_ONE;
+        return 1;
+    case V9X_R3D_BLEND_INVDESTALPHA:
+        *code = V9X_VI_BLEND_ZERO;
+        return 1;
+    case V9X_R3D_BLEND_BLENDFACTOR:
+        *code = V9X_VI_BLEND_CONSTANT_COLOR;
+        return 1;
+    case V9X_R3D_BLEND_INVBLENDFACTOR:
+        *code = V9X_VI_BLEND_ONE_MINUS_CONSTANT_COLOR;
+        return 1;
     case V9X_R3D_BLEND_ZERO:
         *code = V9X_VI_BLEND_ZERO;
         return 1;
@@ -565,16 +580,84 @@ v9x_u32 v9x_d3d_vi_map_draw(const V9X_R3D_DRAW *draw,
             ~(V9X_D3D_VI_DEPTH_TILE_ROWS - 1ul);
     }
 
-    /* Blending: the colour's and the alpha's factors alike, added. */
+    /* COLORWRITEENABLE: the channels left alone come off the B, G, R bits
+     * (memory order, as an explicit draw's); all three off is no write.
+     * Alpha is not written here whatever it says. */
+    if ((draw->color_write_off & V9X_D3D_VI_WRITE_RED) != 0ul) {
+        out->target_mask &= ~V9X_D3D_VI_CB_MASK_R;
+    }
+    if ((draw->color_write_off & V9X_D3D_VI_WRITE_GREEN) != 0ul) {
+        out->target_mask &= ~V9X_D3D_VI_CB_MASK_G;
+    }
+    if ((draw->color_write_off & V9X_D3D_VI_WRITE_BLUE) != 0ul) {
+        out->target_mask &= ~V9X_D3D_VI_CB_MASK_B;
+    }
+    if ((out->target_mask & 0x7ul) == 0ul) {
+        out->target_mask_none = 1ul;
+    }
+
+    /* Blending: the colour's and the alpha's factors alike. BOTHSRCALPHA
+     * and BOTHINVSRCALPHA as the source set both and the destination is
+     * not read (d3d9types.h); MIN and MAX take the colours unscaled, so
+     * the factors are ONE, as radeonsi sets them for GL's. A BLENDFACTOR
+     * factor puts the D3DCOLOR in the constant, B G R A as the
+     * fixed-function PS exports; a shader draw exports R G B A and
+     * exchanges red and blue (d3d_vi.c). */
     if (draw->blend_enable != 0ul) {
         v9x_u32 src;
         v9x_u32 dst;
+        v9x_u32 fcn;
 
-        if (!v9x_d3d_vi_factor(draw->src_blend, 1, &src) ||
-            !v9x_d3d_vi_factor(draw->dst_blend, 0, &dst)) {
+        if (draw->src_blend == V9X_R3D_BLEND_BOTHSRCALPHA) {
+            src = V9X_VI_BLEND_SRC_ALPHA;
+            dst = V9X_VI_BLEND_ONE_MINUS_SRC_ALPHA;
+        } else if (draw->src_blend == V9X_R3D_BLEND_BOTHINVSRCALPHA) {
+            src = V9X_VI_BLEND_ONE_MINUS_SRC_ALPHA;
+            dst = V9X_VI_BLEND_SRC_ALPHA;
+        } else if (!v9x_d3d_vi_factor(draw->src_blend, 1, &src) ||
+                   !v9x_d3d_vi_factor(draw->dst_blend, 0, &dst)) {
             return V9X_D3D_VI_REFUSE_BLEND;
         }
-        out->blend_control = v9x_vi_3d_blend(src, dst);
+        switch (draw->blend_op) {
+        case 0ul:
+        case V9X_R3D_BLENDOP_ADD:
+            fcn = 0ul;
+            break;
+        case V9X_R3D_BLENDOP_SUBTRACT:
+            fcn = V9X_VI_BLEND_FCN_SRC_MINUS_DST;
+            break;
+        case V9X_R3D_BLENDOP_REVSUBTRACT:
+            fcn = V9X_VI_BLEND_FCN_DST_MINUS_SRC;
+            break;
+        case V9X_R3D_BLENDOP_MIN:
+            fcn = V9X_VI_BLEND_FCN_MIN;
+            src = V9X_VI_BLEND_ONE;
+            dst = V9X_VI_BLEND_ONE;
+            break;
+        case V9X_R3D_BLENDOP_MAX:
+            fcn = V9X_VI_BLEND_FCN_MAX;
+            src = V9X_VI_BLEND_ONE;
+            dst = V9X_VI_BLEND_ONE;
+            break;
+        default:
+            return V9X_D3D_VI_REFUSE_BLEND;
+        }
+        out->blend_control = v9x_vi_3d_blend(src, dst) |
+                             V9X_VI_BLEND_COMB(fcn);
+        if (src == V9X_VI_BLEND_CONSTANT_COLOR ||
+            src == V9X_VI_BLEND_ONE_MINUS_CONSTANT_COLOR ||
+            dst == V9X_VI_BLEND_CONSTANT_COLOR ||
+            dst == V9X_VI_BLEND_ONE_MINUS_CONSTANT_COLOR) {
+            out->blend_constant = 1ul;
+            out->blend_red = v9x_d3d_vi_unorm(draw->blend_factor & 0xfful,
+                                              255ul);
+            out->blend_green =
+                v9x_d3d_vi_unorm((draw->blend_factor >> 8) & 0xfful, 255ul);
+            out->blend_blue =
+                v9x_d3d_vi_unorm((draw->blend_factor >> 16) & 0xfful, 255ul);
+            out->blend_alpha =
+                v9x_d3d_vi_unorm((draw->blend_factor >> 24) & 0xfful, 255ul);
+        }
     }
 
     /* The built PS's options: nothing yet, then whatever below needs. */

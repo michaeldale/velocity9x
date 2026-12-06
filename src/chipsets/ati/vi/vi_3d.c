@@ -36,6 +36,9 @@
 #define VI_SPI_BARYC_CNTL           0xa1b8ul
 #define VI_SPI_SHADER_POS_FORMAT    0xa1c3ul
 #define VI_CB_BLEND0_CONTROL        0xa1e0ul
+/* CB_BLEND_RED..ALPHA, 28414h-28420h (Mesa's sid.h), the constant colour
+ * BLEND_CONSTANT_COLOR reads, as floats. */
+#define VI_CB_BLEND_RED             0xa105ul
 #define VI_DB_DEPTH_CONTROL         0xa200ul
 #define VI_CB_COLOR_CONTROL         0xa202ul
 #define VI_DB_SHADER_CONTROL        0xa203ul
@@ -1168,6 +1171,15 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
             v9x_vi_context1(stream, VI_PA_SU_SC_MODE_CNTL,
                             VI_SC_MODE_FACE_CW);
         }
+    }
+    /* The blend factor's constant colour, only when the draw states one;
+     * every other draw leaves the registers as they were, unread. */
+    if (draw->blend_constant != 0ul) {
+        values[0] = draw->blend_red;
+        values[1] = draw->blend_green;
+        values[2] = draw->blend_blue;
+        values[3] = draw->blend_alpha;
+        v9x_vi_pm4_set_context(stream, VI_CB_BLEND_RED, values, 4ul);
     }
     /* A component swap: CB_COLOR0_INFO again with it, the common state's
      * value otherwise. */

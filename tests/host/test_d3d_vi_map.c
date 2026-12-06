@@ -413,12 +413,119 @@ static void test_blend(void)
     CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
     draw.dst_blend = V9X_R3D_BLEND_SRCALPHASAT;
     CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_BLEND);
+    /* 5f1: no target here keeps alpha (XRGB8888's is written off, RGB565
+     * has none), so a destination alpha is Direct3D's 1 for such a
+     * target: DESTALPHA is ONE, INVDESTALPHA ZERO. */
     draw.src_blend = V9X_R3D_BLEND_DESTALPHA;
-    draw.dst_blend = V9X_R3D_BLEND_ZERO;
-    CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_BLEND);
-    draw.src_blend = V9X_R3D_BLEND_ONE;
     draw.dst_blend = V9X_R3D_BLEND_INVDESTALPHA;
+    CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.blend_control == v9x_vi_3d_blend(V9X_VI_BLEND_ONE,
+                                               V9X_VI_BLEND_ZERO));
+    /* BOTHSRCALPHA as the source sets both, the destination ignored;
+     * BOTHINVSRCALPHA the inverse pair; neither is a destination. */
+    draw.src_blend = V9X_R3D_BLEND_BOTHSRCALPHA;
+    draw.dst_blend = V9X_R3D_BLEND_ONE;
+    CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.blend_control ==
+          v9x_vi_3d_blend(V9X_VI_BLEND_SRC_ALPHA,
+                          V9X_VI_BLEND_ONE_MINUS_SRC_ALPHA));
+    draw.src_blend = V9X_R3D_BLEND_BOTHINVSRCALPHA;
+    CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.blend_control ==
+          v9x_vi_3d_blend(V9X_VI_BLEND_ONE_MINUS_SRC_ALPHA,
+                          V9X_VI_BLEND_SRC_ALPHA));
+    draw.src_blend = V9X_R3D_BLEND_ONE;
+    draw.dst_blend = V9X_R3D_BLEND_BOTHSRCALPHA;
     CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_BLEND);
+    /* BLENDFACTOR: the constant colour, a D3DCOLOR (A R G B) put in the
+     * CB's channels in memory order, B G R A, as the PS exports. */
+    draw.src_blend = V9X_R3D_BLEND_BLENDFACTOR;
+    draw.dst_blend = V9X_R3D_BLEND_INVBLENDFACTOR;
+    draw.blend_factor = 0x80ff4000ul;
+    CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.blend_control ==
+          v9x_vi_3d_blend(V9X_VI_BLEND_CONSTANT_COLOR,
+                          V9X_VI_BLEND_ONE_MINUS_CONSTANT_COLOR));
+    CHECK(out.blend_constant == 1ul);
+    CHECK(out.blend_red == float_bits(0.0f));
+    CHECK(out.blend_green == float_bits(64.0f / 255.0f));
+    CHECK(out.blend_blue == float_bits(1.0f));
+    CHECK(out.blend_alpha == float_bits(128.0f / 255.0f));
+    /* Without the factor in either place, no constant is stated. */
+    draw.src_blend = V9X_R3D_BLEND_ONE;
+    draw.dst_blend = V9X_R3D_BLEND_ONE;
+    CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.blend_constant == 0ul);
+    /* BLENDOP: 0 and ADD add; SUBTRACT is source less destination,
+     * REVSUBTRACT the reverse; MIN and MAX take the factors as ONE, as
+     * Direct3D ignores them; a value past MAX is refused. */
+    draw.blend_op = V9X_R3D_BLENDOP_ADD;
+    CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.blend_control == v9x_vi_3d_blend(V9X_VI_BLEND_ONE,
+                                               V9X_VI_BLEND_ONE));
+    draw.blend_op = V9X_R3D_BLENDOP_SUBTRACT;
+    CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.blend_control ==
+          (v9x_vi_3d_blend(V9X_VI_BLEND_ONE, V9X_VI_BLEND_ONE) |
+           V9X_VI_BLEND_COMB(V9X_VI_BLEND_FCN_SRC_MINUS_DST)));
+    draw.blend_op = V9X_R3D_BLENDOP_REVSUBTRACT;
+    CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.blend_control ==
+          (v9x_vi_3d_blend(V9X_VI_BLEND_ONE, V9X_VI_BLEND_ONE) |
+           V9X_VI_BLEND_COMB(V9X_VI_BLEND_FCN_DST_MINUS_SRC)));
+    draw.src_blend = V9X_R3D_BLEND_SRCALPHA;
+    draw.dst_blend = V9X_R3D_BLEND_DESTCOLOR;
+    draw.blend_op = V9X_R3D_BLENDOP_MIN;
+    CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.blend_control ==
+          (v9x_vi_3d_blend(V9X_VI_BLEND_ONE, V9X_VI_BLEND_ONE) |
+           V9X_VI_BLEND_COMB(V9X_VI_BLEND_FCN_MIN)));
+    draw.blend_op = V9X_R3D_BLENDOP_MAX;
+    CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.blend_control ==
+          (v9x_vi_3d_blend(V9X_VI_BLEND_ONE, V9X_VI_BLEND_ONE) |
+           V9X_VI_BLEND_COMB(V9X_VI_BLEND_FCN_MAX)));
+    draw.blend_op = V9X_R3D_BLENDOP_MAX + 1ul;
+    CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_BLEND);
+    /* Blending off, the op is not read. */
+    draw.blend_enable = 0ul;
+    CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.blend_control == 0ul);
+}
+
+/* 5f1's COLORWRITEENABLE: color_write_off names the channels Direct3D
+ * leaves alone (D3DCOLORWRITEENABLE_RED 1, GREEN 2, BLUE 4, ALPHA 8),
+ * taken off CB_TARGET_MASK's B, G, R bits; all three off is no write. */
+static void test_color_write(void)
+{
+    V9X_R3D_DRAW draw;
+    struct v9x_vi_tl_draw out;
+    v9x_u32 ps;
+
+    base_draw(&draw);
+    CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.target_mask == 0x7ul && out.target_mask_none == 0ul);
+    draw.color_write_off = 2ul;
+    CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.target_mask == (V9X_D3D_VI_CB_MASK_B | V9X_D3D_VI_CB_MASK_R));
+    draw.color_write_off = 1ul | 4ul;
+    CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.target_mask == V9X_D3D_VI_CB_MASK_G);
+    /* Alpha alone off changes nothing an XRGB target writes. */
+    draw.color_write_off = 8ul;
+    CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.target_mask == 0x7ul && out.target_mask_none == 0ul);
+    draw.color_write_off = 7ul;
+    CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.target_mask_none == 1ul);
+    /* RGB565 keeps its fourth bit, as an explicit draw's mask does. */
+    base_draw(&draw);
+    draw.target.format = V9X_R3D_FORMAT_RGB565;
+    draw.target.pitch = 1280ul;
+    draw.color_write_off = 1ul;
+    CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.target_mask == (V9X_D3D_VI_CB_MASK_B | V9X_D3D_VI_CB_MASK_G |
+                              0x8ul));
 }
 
 /* The alpha test, fog and the colour key take the built PS, its constants
@@ -862,6 +969,7 @@ unsigned int v9x_run_d3d_vi_map_tests(void)
     test_mips();
     test_specular();
     test_blend();
+    test_color_write();
     test_built();
     test_decal_alpha_and_opaque();
     test_modulate_texel_alpha();

@@ -113,6 +113,33 @@
 #define D9_RS_LIGHTING 137ul
 #define D9_RS_SCISSORTESTENABLE 174ul
 #define D9_CAPS_RASTER 9ul
+/* Slice 5f1's blending: D3DCAPS9 PrimitiveMiscCaps (8) and SrcBlendCaps
+ * (11); D3DPMISCCAPS_COLORWRITEENABLE 80h, BLENDOP 800h;
+ * D3DPBLENDCAPS_BLENDFACTOR 2000h; D3DRS_SRCBLEND 19, DESTBLEND 20,
+ * ALPHABLENDENABLE 27, COLORWRITEENABLE 168, BLENDOP 171, BLENDFACTOR
+ * 193; D3DBLEND and D3DBLENDOP values. */
+#define D9_CAPS_MISC 8ul
+#define D9_CAPS_SRC_BLEND 11ul
+#define D9_PMISCCAPS_BLEND9 0x00000880ul
+#define D9_PBLENDCAPS_BLENDFACTOR 0x00002000ul
+#define D9_RS_SRCBLEND 19ul
+#define D9_RS_DESTBLEND 20ul
+#define D9_RS_ALPHABLENDENABLE 27ul
+#define D9_RS_COLORWRITEENABLE 168ul
+#define D9_RS_BLENDOP 171ul
+#define D9_RS_BLENDFACTOR 193ul
+#define D9_BLEND_ZERO 1ul
+#define D9_BLEND_ONE 2ul
+#define D9_BLEND_DESTALPHA 7ul
+#define D9_BLEND_INVDESTALPHA 8ul
+#define D9_BLEND_BOTHINVSRCALPHA 13ul
+#define D9_BLEND_BLENDFACTOR 14ul
+#define D9_BLEND_INVBLENDFACTOR 15ul
+#define D9_BLENDOP_ADD 1ul
+#define D9_BLENDOP_SUBTRACT 2ul
+#define D9_BLENDOP_REVSUBTRACT 3ul
+#define D9_BLENDOP_MIN 4ul
+#define D9_BLENDOP_MAX 5ul
 #define D9_PRASTERCAPS_SCISSORTEST 0x01000000ul
 #define D9_FVF_XYZRHW 0x004ul
 #define D9_FVF_DIFFUSE 0x040ul
@@ -253,6 +280,8 @@ typedef HRESULT (WINAPI *d9_set_depth_fn)(D9_OBJECT *, D9_OBJECT *);
  * them (d9_caps). */
 static DWORD d9_raster_caps;
 static DWORD d9_ps_version;
+static DWORD d9_misc_caps;
+static DWORD d9_src_blend_caps;
 
 /* A pre-transformed vertex with one coordinate set (XYZRHW | TEX1). */
 typedef struct d9_tex_vertex {
@@ -407,6 +436,8 @@ static void d9_caps(D9_OBJECT *d3d)
     d9_hx("CapsHr", (DWORD)hr);
     d9_raster_caps = caps[D9_CAPS_RASTER];
     d9_ps_version = caps[D9_CAPS_PIXEL_SHADER_VERSION];
+    d9_misc_caps = caps[D9_CAPS_MISC];
+    d9_src_blend_caps = caps[D9_CAPS_SRC_BLEND];
     d9_hx("PixelShaderVersion", caps[D9_CAPS_PIXEL_SHADER_VERSION]);
     d9_hx("VertexShaderVersion", caps[D9_CAPS_VERTEX_SHADER_VERSION]);
     d9_hx("NumSimultaneousRTs", caps[D9_CAPS_NUM_SIMULTANEOUS_RTS]);
@@ -2196,6 +2227,175 @@ static int d9_draw(D9_OBJECT *device)
     return pass;
 }
 
+/* One slice 5f1 case (d9_blend9): the target cleared to D9_BLEND_BASE,
+ * a quad over it in argb - through the c31 pixel shader when shader is
+ * nonzero, else fixed-function from the vertex colour - under the
+ * render states already set, and the centre compared with expected. */
+#define D9_BLEND_BASE 0xff406080ul
+
+static int d9_blend_case(D9_OBJECT *device, D9_OBJECT *shader,
+                         const char *key, DWORD argb, DWORD expected)
+{
+    static const UINT x[1] = { D9_SIDE / 2u };
+    static const UINT y[1] = { D9_SIDE / 2u };
+    D9_VERTEX v[6];
+    D9_TEX_VERTEX t[6];
+    float colour[4];
+    DWORD read[1];
+    char line[40];
+    int pass;
+    int i;
+
+    colour[0] = (float)((argb >> 16) & 0xfful) / 255.0f;
+    colour[1] = (float)((argb >> 8) & 0xfful) / 255.0f;
+    colour[2] = (float)(argb & 0xfful) / 255.0f;
+    colour[3] = (float)((argb >> 24) & 0xfful) / 255.0f;
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLEND_BASE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    if (shader != 0) {
+        for (i = 0; i < 6; ++i) {
+            t[i].z = 0.5f;
+            t[i].rhw = 1.0f;
+            t[i].u = 0.0f;
+            t[i].v = 0.0f;
+        }
+        t[0].x = 0.0f;  t[0].y = 0.0f;
+        t[1].x = 64.0f; t[1].y = 0.0f;
+        t[2].x = 0.0f;  t[2].y = 64.0f;
+        t[3] = t[1];
+        t[4].x = 64.0f; t[4].y = 64.0f;
+        t[5] = t[2];
+        ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, shader);
+        ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                                D9_FVF_XYZRHW | D9_FVF_TEX1);
+        ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+            device, 31u, colour, 1u);
+        ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+            device, D9_PT_TRIANGLELIST, 2u, t, sizeof(D9_TEX_VERTEX));
+        ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    } else {
+        d9_vertex(&v[0], 0.0f, 0.0f, argb);
+        d9_vertex(&v[1], (float)D9_SIDE, 0.0f, argb);
+        d9_vertex(&v[2], 0.0f, (float)D9_SIDE, argb);
+        v[3] = v[1];
+        d9_vertex(&v[4], (float)D9_SIDE, (float)D9_SIDE, argb);
+        v[5] = v[2];
+        ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(
+            device, D9_FVF_XYZRHW | D9_FVF_DIFFUSE);
+        ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+            device, D9_PT_TRIANGLELIST, 2u, v, sizeof(D9_VERTEX));
+    }
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    if (!d9_read(device, key, 1ul, x, y, read)) {
+        d9_line(key, "FORMAT");
+        return 0;
+    }
+    wsprintfA(line, "%sPixel", key);
+    d9_hx(line, read[0]);
+    pass = d9_matches(read[0], expected);
+    d9_line(key, pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+static void d9_blend_states(D9_OBJECT *device, DWORD enable, DWORD src,
+                            DWORD dest, DWORD op, DWORD factor, DWORD write)
+{
+    d9_state_fn set = (d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE];
+
+    set(device, D9_RS_ALPHABLENDENABLE, enable);
+    set(device, D9_RS_SRCBLEND, src);
+    set(device, D9_RS_DESTBLEND, dest);
+    set(device, D9_RS_BLENDOP, op);
+    set(device, D9_RS_BLENDFACTOR, factor);
+    set(device, D9_RS_COLORWRITEENABLE, write);
+}
+
+/*
+ * Slice 5f1 of docs\plans\directx9c-shader-model-3.md: DirectX 9's
+ * blending over a target cleared to (40h, 60h, 80h). Each case runs
+ * under a ps_2_0 shader (oC0 = c31) and in fixed function, since the two
+ * export the colour in different channel orders: REVSUBTRACT and
+ * SUBTRACT of ONE x ONE, MIN and MAX, BLENDFACTOR red alone, BOTHINVSRCALPHA
+ * at alpha 40h, DESTALPHA (1 on an XRGB target), and COLORWRITEENABLE
+ * red and green. Red and blue are unlike in every expected colour, so an
+ * exchanged channel shows. 1 when right, or skipped.
+ */
+static int d9_blend9(D9_OBJECT *device)
+{
+    D9_OBJECT *shader = 0;
+    HRESULT hr;
+    int pass = 1;
+    int pathway;
+
+    if ((d9_misc_caps & D9_PMISCCAPS_BLEND9) != D9_PMISCCAPS_BLEND9 ||
+        (d9_src_blend_caps & D9_PBLENDCAPS_BLENDFACTOR) == 0ul) {
+        d9_line("Blend9", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+    d9_line("Stage", "blend9");
+    if (d9_ps_version >= D9_PS_2_0) {
+        hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+            device, d9_ps_constant, &shader);
+        d9_hx("Blend9PsCreateHr", (DWORD)hr);
+    }
+    for (pathway = 0; pathway < 2; ++pathway) {
+        D9_OBJECT *ps = pathway == 0 ? shader : 0;
+        const char *k;
+
+        if (pathway == 0 && shader == 0) {
+            continue;
+        }
+        d9_blend_states(device, 1ul, D9_BLEND_ONE, D9_BLEND_ONE,
+                        D9_BLENDOP_REVSUBTRACT, 0xfffffffful, 0xful);
+        k = pathway == 0 ? "Blend9PsRevSub" : "Blend9FfRevSub";
+        pass = d9_blend_case(device, ps, k, 0xff202020ul, 0xff204060ul) &&
+               pass;
+        d9_blend_states(device, 1ul, D9_BLEND_ONE, D9_BLEND_ONE,
+                        D9_BLENDOP_SUBTRACT, 0xfffffffful, 0xful);
+        k = pathway == 0 ? "Blend9PsSub" : "Blend9FfSub";
+        pass = d9_blend_case(device, ps, k, 0xfffffffful, 0xffbf9f7ful) &&
+               pass;
+        d9_blend_states(device, 1ul, D9_BLEND_ONE, D9_BLEND_ONE,
+                        D9_BLENDOP_MIN, 0xfffffffful, 0xful);
+        k = pathway == 0 ? "Blend9PsMin" : "Blend9FfMin";
+        pass = d9_blend_case(device, ps, k, 0xff8020fful, 0xff402080ul) &&
+               pass;
+        d9_blend_states(device, 1ul, D9_BLEND_ONE, D9_BLEND_ONE,
+                        D9_BLENDOP_MAX, 0xfffffffful, 0xful);
+        k = pathway == 0 ? "Blend9PsMax" : "Blend9FfMax";
+        pass = d9_blend_case(device, ps, k, 0xff8020fful, 0xff8060fful) &&
+               pass;
+        d9_blend_states(device, 1ul, D9_BLEND_BLENDFACTOR,
+                        D9_BLEND_INVBLENDFACTOR, D9_BLENDOP_ADD,
+                        0xffff0000ul, 0xful);
+        k = pathway == 0 ? "Blend9PsFactor" : "Blend9FfFactor";
+        pass = d9_blend_case(device, ps, k, 0xffc01010ul, 0xffc06080ul) &&
+               pass;
+        d9_blend_states(device, 1ul, D9_BLEND_BOTHINVSRCALPHA, D9_BLEND_ZERO,
+                        D9_BLENDOP_ADD, 0xfffffffful, 0xful);
+        k = pathway == 0 ? "Blend9PsBothInv" : "Blend9FfBothInv";
+        pass = d9_blend_case(device, ps, k, 0x40ff0000ul, 0xffcf1820ul) &&
+               pass;
+        d9_blend_states(device, 1ul, D9_BLEND_DESTALPHA,
+                        D9_BLEND_INVDESTALPHA, D9_BLENDOP_ADD, 0xfffffffful,
+                        0xful);
+        k = pathway == 0 ? "Blend9PsDestAlpha" : "Blend9FfDestAlpha";
+        pass = d9_blend_case(device, ps, k, 0xff808080ul, 0xff808080ul) &&
+               pass;
+        d9_blend_states(device, 0ul, D9_BLEND_ONE, D9_BLEND_ZERO,
+                        D9_BLENDOP_ADD, 0xfffffffful, 0x3ul);
+        k = pathway == 0 ? "Blend9PsWrite" : "Blend9FfWrite";
+        pass = d9_blend_case(device, ps, k, 0xfffffffful, 0xffffff80ul) &&
+               pass;
+    }
+    d9_blend_states(device, 0ul, D9_BLEND_ONE, D9_BLEND_ZERO, D9_BLENDOP_ADD,
+                    0xfffffffful, 0xful);
+    d9_release(shader);
+    d9_line("Blend9", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
 void __stdcall V9xD3d9ProbeEntry(void)
 {
     HMODULE module;
@@ -2280,6 +2480,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_ps20(device) && pass;
     pass = d9_ps14(device) && pass;
     pass = d9_ps13(device) && pass;
+    pass = d9_blend9(device) && pass;
     pass = d9_depth(device) && pass;
     pass = d9_contexts(d3d, device) && pass;
     pass = d9_vs20_outputs(device) && pass;

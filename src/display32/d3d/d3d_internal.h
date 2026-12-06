@@ -238,6 +238,11 @@ typedef struct v9x_d3d_context {
     DWORD stencil_pass;
     DWORD stencil_mask;
     DWORD stencil_write_mask;
+    /* DirectX 9's blending, slice 5f1 (D3DRS_BLENDOP, BLENDFACTOR,
+     * COLORWRITEENABLE as stated; defaults ADD, FFFFFFFFh, Fh). */
+    DWORD blend_op;
+    DWORD blend_factor;
+    DWORD color_write;
     /*
      * Texture stage 0 as DrawPrimitives2 states it (D3DTSS_*), kept so the
      * stage can be re-expressed as the DX5 fields above whenever one of its
@@ -647,6 +652,16 @@ typedef struct v9x_d3d_engine_limits {
      * 2026-11-29; an initialiser that stops short leaves it zero.
      */
     DWORD stencil_bits;
+    /*
+     * Nonzero when the engine draws DirectX 9's blending as V9X_R3D_DRAW
+     * states it - blend_op, blend_factor and the BLENDFACTOR factors,
+     * color_write_off, the destination-alpha and BOTH* factors - so DDI 9
+     * claims D3DPMISCCAPS_BLENDOP and COLORWRITEENABLE and those blend
+     * caps (slice 5f1 of docs\plans\directx9c-shader-model-3.md).
+     * Appended 2026-12-07; an initialiser that stops short leaves it
+     * zero.
+     */
+    DWORD blend9;
     /*
      * APPEND ONLY, and the reason is not style. The initialisers below are
      * positional - C89 has no designated form - and every member is an

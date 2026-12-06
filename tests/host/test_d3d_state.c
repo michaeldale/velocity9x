@@ -35,6 +35,14 @@ static const unsigned long state_pairs[][2] = {
     { 7ul, V9X_R3D_BLEND_DESTALPHA }, { 8ul, V9X_R3D_BLEND_INVDESTALPHA },
     { 9ul, V9X_R3D_BLEND_DESTCOLOR }, { 10ul, V9X_R3D_BLEND_INVDESTCOLOR },
     { 11ul, V9X_R3D_BLEND_SRCALPHASAT },
+    /* d3d9types.h's additions: D3DBLEND 12-15, D3DBLENDOP 1-5. */
+    { 12ul, V9X_R3D_BLEND_BOTHSRCALPHA },
+    { 13ul, V9X_R3D_BLEND_BOTHINVSRCALPHA },
+    { 14ul, V9X_R3D_BLEND_BLENDFACTOR },
+    { 15ul, V9X_R3D_BLEND_INVBLENDFACTOR },
+    { 1ul, V9X_R3D_BLENDOP_ADD }, { 2ul, V9X_R3D_BLENDOP_SUBTRACT },
+    { 3ul, V9X_R3D_BLENDOP_REVSUBTRACT }, { 4ul, V9X_R3D_BLENDOP_MIN },
+    { 5ul, V9X_R3D_BLENDOP_MAX },
     { 1ul, V9X_R3D_FILTER_NEAREST }, { 2ul, V9X_R3D_FILTER_LINEAR },
     { 3ul, V9X_R3D_FILTER_MIPNEAREST }, { 4ul, V9X_R3D_FILTER_MIPLINEAR },
     { 5ul, V9X_R3D_FILTER_LINEARMIPNEAREST },
@@ -84,7 +92,14 @@ static void test_every_field_routes(void)
     raw.stencil_fail = 128ul; raw.stencil_zfail = 129ul;
     raw.stencil_pass = 130ul; raw.stencil_mask = 131ul;
     raw.stencil_write_mask = 132ul;
+    raw.blend_op = 133ul; raw.blend_factor = 134ul;
+    raw.color_write = 0x5ul;
     v9x_d3d_state_fill(&raw, &draw);
+    /* 5f1: the op and the factor as stated; COLORWRITEENABLE as the
+     * channels it leaves off, so a zero means every channel. */
+    SCHECK(draw.blend_op == 133ul);
+    SCHECK(draw.blend_factor == 134ul);
+    SCHECK(draw.color_write_off == 0xaul);
     /* The enable as a boolean (test_stencil_needs_a_buffer). */
     SCHECK(draw.stencil.enable == 1ul);
     SCHECK(draw.stencil.func == 126ul);

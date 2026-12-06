@@ -263,6 +263,14 @@ struct v9x_vi_tl_draw {
      * all bits, nonzero for Direct3D's front face (vi_ps20.h's info). */
     v9x_u32 ps_position;
     v9x_u32 ps_face;
+    /* APPENDED for slice 5f1's blend factor; zero keeps the meaning
+     * above. Nonzero blend_constant: CB_BLEND_RED..ALPHA take the four
+     * float bits, the channels as the PS exports them. */
+    v9x_u32 blend_constant;
+    v9x_u32 blend_red;
+    v9x_u32 blend_green;
+    v9x_u32 blend_blue;
+    v9x_u32 blend_alpha;
 };
 
 /*
@@ -399,7 +407,18 @@ void v9x_vi_z32_retile_band(const v9x_u32 *linear, v9x_u32 *tiled,
 #define V9X_VI_BLEND_DST_COLOR            0x08ul
 #define V9X_VI_BLEND_ONE_MINUS_DST_COLOR  0x09ul
 #define V9X_VI_BLEND_SRC_ALPHA_SATURATE   0x0aul
+#define V9X_VI_BLEND_CONSTANT_COLOR       0x0dul
+#define V9X_VI_BLEND_ONE_MINUS_CONSTANT_COLOR 0x0eul
 v9x_u32 v9x_vi_3d_blend(v9x_u32 source, v9x_u32 destination);
+/* COLOR_COMB_FCN (7:5) and ALPHA_COMB_FCN (23:21) alike, ORed into
+ * v9x_vi_3d_blend's word, whose functions are DST_PLUS_SRC (0) (Mesa's
+ * sid.h V_028780_COMB_*). */
+#define V9X_VI_BLEND_FCN_SRC_MINUS_DST    1ul
+#define V9X_VI_BLEND_FCN_MIN              2ul
+#define V9X_VI_BLEND_FCN_MAX              3ul
+#define V9X_VI_BLEND_FCN_DST_MINUS_SRC    4ul
+#define V9X_VI_BLEND_COMB(fcn) \
+    ((((fcn) & 7ul) << 5) | (((fcn) & 7ul) << 21))
 
 /* The S#'s CLAMP_X/Y/Z: clamp to the last texel (the default), wrap or
  * mirror (SQ_TEX_CLAMP_LAST_TEXEL 2, SQ_TEX_WRAP 0, SQ_TEX_MIRROR 1). */

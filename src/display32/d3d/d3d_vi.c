@@ -133,7 +133,9 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_oland_limits = {
     0ul,            /* bump_luminance */
     V9X_D3D_VI_CHUNK_TRIANGLES, /* batch_triangles: the CP's chunk */
     8192ul,         /* indexed_pool_vertices: v9x_d3d_vi_draw_indexed's */
-    1ul             /* indexed_two_units */
+    1ul,            /* indexed_two_units */
+    0ul,            /* stencil_bits */
+    1ul             /* blend9: slice 5f1 */
 };
 
 /* The T# data format of a texture format the sampler reads, or UNKNOWN. */
@@ -1257,6 +1259,24 @@ static v9x_u32 v9x_d3d_vi_ps_table[V9X_VI_PS11_TABLE_DWORDS];
  * static, as HAL stacks are small. */
 static V9X_R3D_DRAW v9x_d3d_vi_ps_plain;
 
+/*
+ * A shader draw exports R G B A through a component swap (ALT, or STD_REV
+ * for RGB565), where the map's state is for the fixed-function PS's
+ * memory-order export, B G R A. CB_TARGET_MASK and CB_BLEND_RED..ALPHA
+ * name export channels (radeonsi writes GL's RGBA mask and colour to them
+ * whatever the format's swap), so red and blue are exchanged in both.
+ */
+static void v9x_d3d_vi_export_rgba(struct v9x_vi_tl_draw *state)
+{
+    v9x_u32 mask = state->target_mask;
+    v9x_u32 red = state->blend_red;
+
+    state->target_mask = (mask & ~5ul) | ((mask & 1ul) << 2) |
+                         ((mask >> 2) & 1ul);
+    state->blend_red = state->blend_blue;
+    state->blend_blue = red;
+}
+
 /* The entry for this shader and draw: found, or the next one taken and
  * its program translated for SI. Null when it does not translate. */
 static V9X_D3D_VI_PS_ENTRY *v9x_d3d_vi_ps_entry(const V9X_R3D_SHADER *shader,
@@ -1436,6 +1456,7 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
     state.texture_low = 0ul;
     state.target_swap = draw->target.format == V9X_R3D_FORMAT_RGB565
                             ? V9X_VI_CB_SWAP_STD_REV : V9X_VI_CB_SWAP_ALT;
+    v9x_d3d_vi_export_rgba(&state);
     state.vs_low = v9x_vi_cp_shader_low(V9X_VI_CP_SLOT_VS_WIDE);
     state.vs_vgprs = V9X_SI_WIDE_VS_VGPRS;
     state.vertex_stride = V9X_SI_WIDE_VERTEX_BYTES;
@@ -1840,6 +1861,7 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     state.texture_low = 0ul;
     state.target_swap = draw->target.format == V9X_R3D_FORMAT_RGB565
                             ? V9X_VI_CB_SWAP_STD_REV : V9X_VI_CB_SWAP_ALT;
+    v9x_d3d_vi_export_rgba(&state);
     state.vs_low = v9x_vi_cp_shader_low(V9X_VI_CP_SLOT_VS_WIDE9);
     state.vs_vgprs = V9X_SI_WIDE9_VS_VGPRS;
     state.vertex_stride = V9X_SI_WIDE9_VERTEX_BYTES;
