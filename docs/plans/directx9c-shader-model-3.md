@@ -5,6 +5,7 @@ run. Each claim is marked as in
 [`../specifications/ddi8-on-win9x.md`](../specifications/ddi8-on-win9x.md):
 
 - **header**: read in a named header, line cited;
+- **documented**: checked in linked public documentation; not measured here;
 - **measured**: in a decision or probe named beside it;
 - **tree**: today's code, file and line cited at `3abfa1f6`;
 - **recalled**: from memory of public documentation or other drivers, not
@@ -19,6 +20,7 @@ run. Each claim is marked as in
 | MW | MinGW-w64 headers (path in `ddi8-on-win9x.md`): `ddk\d3dhal.h`, `d3d9caps.h`, `d3d9types.h` |
 | VM | vmhal9x: DDI 8 only, "DDI 9" listed as to do (`README.md`). No help past DDI 8 |
 | Wine | `dlls/wined3d/shader_sm1.c`, `dlls/d3d9/tests/visual.c`: what an implementation does, read and cited, not copied |
+| Microsoft Learn | [Output Depth Register](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx9-graphics-reference-asm-ps-registers-output-depth), [ps_2_0](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx9-graphics-reference-asm-ps-2-0), [Shader Model 3](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-sm3): depth-output semantics, 16 PS 2.0 samplers, and the minimum 512 instruction slots for SM3; checked 2026-12-06 |
 
 No DirectX 9 DDK documentation is on this machine. The Windows 98 DDK has
 nothing on any of this.
@@ -267,10 +269,13 @@ Each step names its gate. A step that touches code ends with
    - The IR: registers by file, write masks, swizzles, modifiers,
      structured flow control (`if/else/endif`, `loop/rep/endloop`,
      `break(c)`, `call/ret`), predicate, integer and boolean constants,
-     `aL` and `a0` addressing.
+     `aL` and `a0` addressing, colour and depth outputs. Validate
+     `oDepth` writes against the shader version's rules (documented,
+     Microsoft Learn's Output Depth Register).
    - The reference interpreter: fp32, a 2x2 quad so `dsx`/`dsy` and the
      implicit LOD of `texld` have a meaning, a sampler callback as
-     `v9x_ps11_ref` has.
+     `v9x_ps11_ref` has. Return shader depth and whether it was written,
+     so the test harness can distinguish it from interpolated depth.
    - Golden tests: hand-assembled token streams (no shader compiler on
      the host or in Windows 98), each with its source as a comment and its
      expected output worked by hand from the spec note, then the PS 1.1
@@ -288,17 +293,48 @@ Each step names its gate. A step that touches code ends with
    stated tolerance; CI/SI rewrites checked against LLVM's tables as the
    PS 1.1 work did.
 
+   - Lower `oDepth` to a GCN depth export and carry depth-write metadata
+     to the draw path. Host tests check the exported value as well as
+     colour; step 4 proves its effect on depth testing.
+   - Define kernel storage against the advertised instruction limits,
+     including expansion during lowering, alignment and shader epilogues.
+     SM3 requires at least 512 instruction slots (documented, Microsoft
+     Learn's Shader Model 3), not 512 native instructions. Use a justified
+     upper bound or allocation from the compiled size, with explicit
+     capacity checks and cache allocation/eviction rules. Gate: valid
+     shaders at the claimed limits, including expensive lowering patterns,
+     compile and fit; capacity failures cannot overwrite another kernel.
+
 4. **PS 2.0 on the Oland, then PS 3.0.**
    - The wide vertex grows from 28 floats to eight four-float coordinate
      sets; the clipper and every PS 1.1 back end take the new layout.
-   - Claim PS 2.0 in `D3DCAPS9` and `D3DCAPS8` stays 1.1. Then PS 1.2-1.4
-     go through the new core (premise 2).
+   - Before claiming PS 2.0, carry all 16 sampler bindings and 32 float
+     constants from DP2 through per-context storage, state updates, the
+     draw ABI and GPU descriptor/constant uploads. Today's context holds
+     four bindings and eight constants (`d3d_internal.h:325-330`), and
+     `d3d_core.c:5551-5559` ignores shader stages above 3 (tree). Sampler
+     bindings must be independent of the eight coordinate sets. Gate:
+     V9XD9 samples `s15` using `c31`, changes both between draws, and
+     alternates contexts to detect dropped updates or leaked state.
+   - Wire shader-written depth into the GCN depth-buffer state, including
+     the depth-export enable and depth-test ordering required by the ISA.
+     `oDepth` replaces interpolated depth for testing (documented,
+     Microsoft Learn's Output Depth Register). Gate: overlapping geometry
+     whose shader depth reverses visibility, depth writes on and off, and
+     alternating shaders with and without depth output. Expected visibility
+     is worked by hand; colour-only interpreter agreement is insufficient.
+   - Once those paths pass, claim PS 2.0 in `D3DCAPS9`; `D3DCAPS8` stays
+     1.1. PS 1.2-1.4 go through the new core before that claim (premise 2).
    - Gate for PS 2.0: V9XD9 rows (step 7) pass; 3DMark03's Pixel Shader
      2.0 test and Game 4 run if a working 3DMark03 package exists (section
      4).
    - PS 3.0: flow control, `vPos`, `vFace`, `texldl`, `texldd`, 224
-     constants. Measure premises 3 and 4: what a `vs_3_0`/`ps_3_0` pair
-     under software vertex processing sends the driver, and whether the
+     constants. Extend the full constant path, including integer and
+     boolean DP2 updates, and test `c223`, context isolation and depth
+     output through flow control. Exercise maximum-size kernels and cache
+     replacement on hardware before claiming PS 3.0. Measure premises 3
+     and 4: what a `vs_3_0`/`ps_3_0` pair under software vertex processing
+     sends the driver, and whether the
      chosen tests take an SM3 path with VS 0. The answer decides step 5.
 
 5. **Hardware vertex shaders, only if step 4 shows they are needed.**
@@ -311,11 +347,13 @@ Each step names its gate. A step that touches code ends with
    test refuses SM3 without it, and the record says so.
 
 6. **Gen7.5, Gen7, Gen6.** The same IR lowered to SIMD8 EU kernels in
-   `hsw_ps11.c`'s successor; a shader-kernel region sized from the
-   largest captured kernel; Gen6's MRFs and Ivy Bridge's header kill as
-   the PS 1.1 work found. Gate per chip: V9XD9 and V9XD32 T19 on the
+   `hsw_ps11.c`'s successor; kernel allocation satisfies step 3's limits
+   using each EU backend's expansion and alignment requirements; Gen6's
+   MRFs and Ivy Bridge's header kill as the PS 1.1 work found.
+   Gate per chip: V9XD9 and V9XD32 T19 on the
    HD 4600 (card out of the i5-4570, Michael's call), HD 4000, HD 2500,
-   HD 3000.
+   HD 3000, including high sampler/constant indices, shader depth output,
+   maximum-size kernels and cache replacement.
 
 7. **The test program: V9XD9.** A new `tools\diag\` program, not more
    rows in V9XD32, because it creates a DX9 device by COM from C and has
@@ -325,6 +363,13 @@ Each step names its gate. A step that touches code ends with
    - caps: `D3DCAPS9` read back, GetDriverInfo2 sequence from V9XD7.LOG;
    - one row per golden shader: draw to an off-screen target, read back,
      compare with the interpreter;
+   - runtime state: high sampler/constant indices, updates between draws
+     and isolation between contexts, as step 4 specifies;
+   - depth output: visibility and subsequent depth tests against
+     hand-derived expectations, including switching back to interpolated
+     depth;
+   - kernel capacity: valid shaders at the advertised limits and cache
+     replacement, re-drawing an earlier shader to check its integrity;
    - fixed-function rows at DDI 9, so a DDI 9 regression in ordinary
      drawing shows here first;
    - queries: `EVENT` signals; `OCCLUSION` counts a known quad, when
@@ -393,7 +438,9 @@ for that reason.
   known").
 - **Kernel size and caching.** SM3 shaders reach hundreds of
   instructions; every back end's shader arena and cache was sized for
-  PS 1.1. HAL statics are global across processes
+  PS 1.1. Captured kernels do not bound valid shaders; steps 3, 4 and 6
+  gate storage against advertised limits and native-code expansion.
+  HAL statics are global across processes
   (`v9xhal-statics-are-global`).
 - **Handle table.** DDI 9 adds vertex declarations, functions and queries
   to the per-process handle space, which already filled once at 3DMark
