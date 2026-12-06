@@ -626,7 +626,7 @@ int v9x_gcn_sim_run(struct v9x_gcn_sim *sim, const v9x_u32 *code,
         v9x_u32 lane;
         const char *why;
 
-        if (++steps > 4096ul) {
+        if (++steps > V9X_GCN_SIM_STEPS) {
             return sim_fail(sim, pc, "runaway");
         }
         ++sim->executed;

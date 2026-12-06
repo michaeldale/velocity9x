@@ -1305,6 +1305,123 @@ static int d9_sm3_constants(D9_OBJECT *device)
     return pass;
 }
 
+static int d9_channel_near(DWORD x, float want);
+
+/*
+ * Long ps_3_0 programs (the 512-slot storage before the PS 3.0 claim),
+ * where the HAL reports PS 3.0. First tools\diag\sm3-effects\
+ * sm3_constants.fx as fxc compiled it: about 234 slots reading all of
+ * c0-c223, more than the shader table held a program of before; c_i =
+ * (i, 0, 0, 1) to c219, c220 = (0, 1, 24090, 0.5), c221 = (219, 0, 0,
+ * 1), c222 = (10^6, 0, 0, 0), c223 = (0.001, 0, 0, 1); green when right.
+ * Then d3d9_probe_sm3_asm.h's 512-slot program, which lowers past an
+ * engine's 2048-word kernel entry: its colour is worked out here and the
+ * pixel held to it within two 8-bit steps (red, green, blue; the target
+ * is X8R8G8B8). 1 when right, or skipped.
+ */
+static int d9_sm3_long(D9_OBJECT *device)
+{
+    static const float t0[4] = { 1.0f, -0.5f, 0.0f, 3.5f };
+    static float table[224 * 4];
+    static DWORD tokens[D9_SM3_LONG512_DWORDS];
+    D9_OBJECT *vs = 0;
+    D9_OBJECT *ps = 0;
+    float want[4];
+    DWORD argb[4];
+    char key[24];
+    HRESULT hr;
+    DWORD i;
+    int pass = 0;
+
+    if (d9_ps_version < D9_PS_3_0) {
+        d9_line("Sm3Long", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+
+    d9_line("Stage", "sm3-long");
+    for (i = 0ul; i < 224ul; ++i) {
+        table[4ul * i] = (float)i;
+        table[4ul * i + 1ul] = 0.0f;
+        table[4ul * i + 2ul] = 0.0f;
+        table[4ul * i + 3ul] = 1.0f;
+    }
+    table[4ul * 220ul] = 0.0f;
+    table[4ul * 220ul + 1ul] = 1.0f;
+    table[4ul * 220ul + 2ul] = 24090.0f;
+    table[4ul * 220ul + 3ul] = 0.5f;
+    table[4ul * 221ul] = 219.0f;
+    table[4ul * 222ul] = 1000000.0f;
+    table[4ul * 222ul + 3ul] = 0.0f;
+    table[4ul * 223ul] = 0.001f;
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_SHADER])(
+        device, d9_sm3_long_vs, &vs);
+    d9_hx("Sm3LongVsCreateHr", (DWORD)hr);
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_sm3_long_ps, &ps);
+    d9_hx("Sm3LongPsCreateHr", (DWORD)hr);
+    if (vs == 0 || ps == 0) {
+        d9_line("Sm3Long", "NO-SHADER");
+        d9_release(vs);
+        d9_release(ps);
+        return 0;
+    }
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+        device, 0u, table, 224u);
+    /* Table binds c0 in the vertex shader too: WorldViewProj at c224. */
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_F])(
+        device, 224u, d9_identity, 4u);
+    if (d9_sm3_quad(device, vs, ps, "Sm3Long", 4ul, argb)) {
+        pass = 1;
+        for (i = 0ul; i < 4ul; ++i) {
+            wsprintfA(key, "Sm3LongPixel%lu", (unsigned long)i);
+            d9_hx(key, argb[i]);
+            if (!d9_matches(argb[i], D9_GREEN)) {
+                pass = 0;
+            }
+        }
+    } else {
+        d9_line("Sm3Long", "FORMAT");
+    }
+    d9_release(vs);
+    d9_release(ps);
+    vs = 0;
+    ps = 0;
+
+    /* The 512-slot program behind sm3_vs_outputs.fx's vertex shader. */
+    for (i = 1ul; i < 224ul; ++i) {
+        d9_sm3_long512_constant(i, &table[4ul * i]);
+    }
+    d9_sm3_long512_want(t0, want);
+    d9_sm3_long512(tokens);
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_SHADER])(
+        device, d9_sm3_outputs_vs, &vs);
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, tokens, &ps);
+    d9_hx("Sm3Long512PsCreateHr", (DWORD)hr);
+    if (vs == 0 || ps == 0) {
+        d9_release(vs);
+        d9_release(ps);
+        d9_line("Sm3Long", "NO-SHADER-512");
+        return 0;
+    }
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+        device, 0u, table, 224u);
+    if (d9_sm3_quad(device, vs, ps, "Sm3Long512", 1ul, argb)) {
+        d9_hx("Sm3Long512Pixel", argb[0]);
+        if (!d9_channel_near((argb[0] >> 16) & 0xfful, want[0]) ||
+            !d9_channel_near((argb[0] >> 8) & 0xfful, want[1]) ||
+            !d9_channel_near(argb[0] & 0xfful, want[2])) {
+            pass = 0;
+        }
+    } else {
+        pass = 0;
+    }
+    d9_release(vs);
+    d9_release(ps);
+    d9_line("Sm3Long", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
 /* x within two steps of 8 bits of want, want on [0, 1]. */
 static int d9_channel_near(DWORD x, float want)
 {
@@ -2161,6 +2278,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_sm3_lod_deriv(device) && pass;
     pass = d9_sm3_constants(device) && pass;
     pass = d9_sm3_temps(device) && pass;
+    pass = d9_sm3_long(device) && pass;
 
     d9_line("Stage", "present");
     hr = ((d9_present_fn)device->vtbl[DEV9_PRESENT])(device, 0, 0, 0, 0);

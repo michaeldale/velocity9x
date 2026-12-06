@@ -3082,16 +3082,20 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
 static V9X_D3D_PS_SHADER v9x_d3d_ps_table[V9X_D3D_PS_TABLE_SLOTS];
 static v9x_u32 v9x_d3d_ps_serial;
 
-/* DDI 9's pixel shader 2.0 programs (step 4b of docs\plans\directx9c-
- * shader-model-3.md), apart from the 1.x table so each keeps its own
- * parse. Each slot holds its parsed instructions, about 15 KiB, so 16
- * slots are 250 KiB of the HAL's shared data; a create past them is
- * logged and its draws counted as dropped. Serials come from the same
- * counter as the 1.x table's, so an engine's kernel cache keyed by serial
- * never confuses the two. */
-#define V9X_D3D_PS9_TABLE_SLOTS 16u
+/* DDI 9's pixel shader 2.0 and 3.0 programs (step 4b of docs\plans\
+ * directx9c-shader-model-3.md), apart from the 1.x table so each keeps
+ * its own parse. The slots hold headers; their instructions share one
+ * pool (d3d_ps9.h), 2560 entries of 96 bytes, 240 KiB of the HAL's
+ * shared data as the 16 slots of 160 were: one ps_3_0 of 512 slots
+ * beside about 30 short programs. A create past slots or pool is logged
+ * and its draws counted as dropped. Serials come from the same counter as
+ * the 1.x table's, so an engine's kernel cache keyed by serial never
+ * confuses the two. */
+#define V9X_D3D_PS9_TABLE_SLOTS 32u
+#define V9X_D3D_PS9_POOL        2560u
 
 static V9X_D3D_PS9_SHADER v9x_d3d_ps9_table[V9X_D3D_PS9_TABLE_SLOTS];
+static V9X_SM_INST v9x_d3d_ps9_pool[V9X_D3D_PS9_POOL];
 
 /*
  * Everything submitted finished, and the engine left as a 2D caller would
@@ -7950,6 +7954,7 @@ static void v9x_d3d_ddi8_create_shaders(V9X_D3D_CONTEXT *context,
               entry[2] <= V9X_D3D_PS9_VERSION_14))) {
             status = v9x_d3d_ps9_create(v9x_d3d_ps9_table,
                                         V9X_D3D_PS9_TABLE_SLOTS,
+                                        v9x_d3d_ps9_pool, V9X_D3D_PS9_POOL,
                                         &v9x_d3d_ps_serial, context,
                                         entry[0],
                                         (const v9x_u32 *)(entry + 2),

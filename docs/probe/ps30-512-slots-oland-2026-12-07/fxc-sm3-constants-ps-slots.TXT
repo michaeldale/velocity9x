@@ -1,0 +1,5 @@
+    mov oC0.w, v0.x
+
+// approximately 234 instruction slots used
+//   float4x4 WorldViewProj;
+//   WorldViewProj c224     4

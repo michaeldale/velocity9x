@@ -3,8 +3,8 @@
 // docs\plans\directx9c-shader-model-3.md's PS 3.0 step, slice 5e;
 // README.md here.
 //
-// sm3_constants.fx reads all 224 registers, about 234 instructions, more
-// than the driver's shader table holds a program of yet. This one reads
+// sm3_constants.fx reads all 224 registers, about 234 instructions, which
+// the driver held no program of until the 512-slot storage. This one reads
 // every fifth, c0, c5, ... c220, and c223, 46 registers, with the
 // application setting them all:
 //

@@ -672,6 +672,16 @@ Each step names its gate. A step that touches code ends with
        - Owed before the claim (5f): the core holds a program of 160
          parsed instructions; ps_3_0's 512 slots need more (the
          measurement caps already claim 512).
+     - Progress (2026-12-07): 512-slot storage done.
+       [`2026-12-07-ps30-512-slot-storage.md`](../decisions/2026-12-07-ps30-512-slot-storage.md).
+       - One 2560-entry instruction pool for the table (the same 240
+         KiB), 32 slots, 800 entries a program; the GCN engine keeps one
+         16384-word long kernel.
+       - V9XD9 `Sm3Long` passes on the card under a measurement claim:
+         234 slots from the pool, 512 slots (6886 words) from the long
+         buffer.
+       - Still owed before the claim: texldl/texldd on the card (the
+         managed-texture issue), and the rest of the caps list.
 
 5. **Hardware vertex shaders, only if step 4 shows they are needed.**
    VS 2.0/3.0 on GCN's VS stage: declarations (71-73), multiple streams,

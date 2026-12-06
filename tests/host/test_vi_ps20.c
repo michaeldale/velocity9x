@@ -146,7 +146,7 @@ static unsigned int failures;
 #define SC2 OP(81, 5), DST(C, 1, 0xf), \
             0xbcaaaaabul, 0xbe000000ul, 0x3f800000ul, 0x3f000000ul
 
-#define PROGRAM_DWORDS 4096ul
+#define PROGRAM_DWORDS 16384ul
 #define QUADS          2ul
 #define LANES          4ul
 #define ATTRIBUTES     11ul      /* v0, v1, t0-t7, the fog factor */
@@ -171,7 +171,7 @@ static unsigned int failures;
 #define MEMORY_DWORDS  V9X_VI_PS20_TABLE30_DWORDS
 #define REQUESTS       32ul
 
-static V9X_SM_INST room[160];
+static V9X_SM_INST room[800];     /* d3d_ps9.h's PROGRAM_MAX */
 static V9X_SM_PROGRAM program;
 static V9X_SM_CONSTANTS constants;
 static V9X_SM_QUAD quad;
@@ -1896,7 +1896,7 @@ static const v9x_u32 ps_volume[] = {
 
 /* Shaders built here: n application constants added up (the SGPR budget),
  * or every sampler read and s0 again after (the descriptor window). */
-static v9x_u32 built[512];
+static v9x_u32 built[4096];
 static v9x_u32 built_count;
 
 static void emit(v9x_u32 token)
@@ -1905,6 +1905,35 @@ static void emit(v9x_u32 token)
         built[built_count] = token;
     }
     ++built_count;
+}
+
+/*
+ * A ps_3_0 of 512 instruction slots, ps_3_0's least maximum and what the
+ * PS 3.0 caps claim: 511 mads chaining r0-r11 through constants spread
+ * over c0-c223 (n x 37 mod 224, so the windows keep turning over), then
+ * mov oC0, r0. The longest program the driver's table now takes
+ * (d3d_ps9.h's PROGRAM_MAX) beside its dcl.
+ */
+static void build_long(void)
+{
+    v9x_u32 n;
+
+    built_count = 0ul;
+    emit(PS(3, 0));
+    emit(OP(31, 2));
+    emit(0x80000005ul);                 /* dcl_texcoord0 */
+    emit(DST(V, 0, 0xf));
+    for (n = 0ul; n < 511ul; ++n) {
+        emit(OP(MAD, 4));
+        emit(DST(R, n % 12ul, 0xf));
+        emit(SRC(R, (n + 1ul) % 12ul, YZWX));
+        emit(SRC(C, (n * 37ul) % 224ul, XYZW));
+        emit(SRC(V, 0, XYZW));
+    }
+    emit(OP(MOV, 2));
+    emit(DST(OC, 0, 0xf));
+    emit(SRC(R, 0, XYZW));
+    emit(END);
 }
 
 static void build_constant_sum(v9x_u32 n)
@@ -2300,6 +2329,46 @@ unsigned int v9x_run_vi_ps20_tests(void)
     CHECK(last_info.const_windowed != 0ul && last_info.windowed != 0ul &&
           last_info.sgprs <= 96ul && last_info.samplers == 0xfffful);
     fog_on = 0ul;
+
+    /* 512 slots (the 512-slot storage before the PS 3.0 claim). How
+     * long it lowers to is what an engine's code buffer must hold. */
+    build_long();
+    check("ps_3_0 of 512 slots over c0-c223", built, built_count, LOOSE,
+          0ul);
+    printf("INFO vi_ps20: 512 slots lower to %lu words\n",
+           (unsigned long)last_info.words);
+    CHECK(last_info.words <= V9X_VI_PS20_WORDS_MAX);
+
+    /* fxc's ps_3_0 for V9XD9's Sm3Long (sm3_constants.fx): about 234
+     * slots reading every one of c0-c223, past the table's old 160 and
+     * an engine entry's 2048 words. */
+    CHECK_PS("fxc ps_3_0 Sm3Long: c0-c223, 234 slots", d9_sm3_long_ps,
+             LOOSE, 0ul);
+    printf("INFO vi_ps20: Sm3Long lowers to %lu words\n",
+           (unsigned long)last_info.words);
+    (void)d9_sm3_long_vs;
+    {
+        /* V9XD9's generated 512-slot program for Sm3Long, its c1-c223 as
+         * the row sets them: past an engine entry's 2048 words. */
+        static v9x_u32 long512[D9_SM3_LONG512_DWORDS];
+        static float kept[V9X_VI_PS20_CONSTANTS30][4];
+        v9x_u32 count = d9_sm3_long512(long512);
+        v9x_u32 k;
+
+        memcpy(kept, app_c, sizeof(kept));
+        for (k = 1ul; k < V9X_VI_PS20_CONSTANTS30; ++k) {
+            d9_sm3_long512_constant(k, app_c[k]);
+        }
+        CHECK(count == D9_SM3_LONG512_DWORDS);
+        check("V9XD9's generated ps_3_0 Sm3Long: 512 slots", long512,
+              count, LOOSE, 0ul);
+        CHECK(last_info.words > 2048ul &&
+              last_info.words <= V9X_VI_PS20_WORDS_MAX);
+        printf("INFO vi_ps20: Sm3Long's 512 slots lower to %lu words\n",
+               (unsigned long)last_info.words);
+        memcpy(app_c, kept, sizeof(kept));
+        (void)d9_sm3_long512_want;
+    }
 
     REFUSED("ps_2_x", ps_version_2x, V9X_STATUS_UNSUPPORTED);
     REFUSED("ps_1_0", ps_version_10, V9X_STATUS_UNSUPPORTED);

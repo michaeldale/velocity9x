@@ -1445,11 +1445,19 @@ typedef struct v9x_d3d_vi_ps9_entry {
     DWORD position;         /* it reads vPos: POS_X/Y_FLOAT */
     DWORD face;             /* it reads vFace: FRONT_FACE */
     DWORD table_dwords;     /* the table it reads (c32 up: longer) */
+    /* The kernel: code, or the one long buffer when it did not fit. */
+    const v9x_u32 *at;
     v9x_u32 code[V9X_D3D_VI_PS9_CODE_MAX];
 } V9X_D3D_VI_PS9_ENTRY;
 
 static V9X_D3D_VI_PS9_ENTRY v9x_d3d_vi_ps9_cache[V9X_D3D_VI_PS9_ENTRIES];
 static DWORD v9x_d3d_vi_ps9_next = 0ul;
+/* One kernel too long for an entry's code (a ps_3_0 up to 512 slots,
+ * vi_ps20.h's WORDS_MAX) lives here, for the entry long_owner names;
+ * another long one takes it and that entry is emptied. */
+#define V9X_D3D_VI_PS9_NO_OWNER  0xfffffffful
+static v9x_u32 v9x_d3d_vi_ps9_long[V9X_VI_PS20_WORDS_MAX];
+static DWORD v9x_d3d_vi_ps9_long_owner = V9X_D3D_VI_PS9_NO_OWNER;
 static v9x_u32 v9x_d3d_vi_ps9_table[V9X_VI_PS20_TABLE30_DWORDS];
 
 /* The entry for this shader and draw: found, or the next one taken and
@@ -1466,6 +1474,7 @@ static V9X_D3D_VI_PS9_ENTRY *v9x_d3d_vi_ps9_entry(
     struct v9x_vi_ps20_info info;
     V9X_D3D_VI_PS9_ENTRY *entry;
     DWORD n;
+    v9x_status status;
 
     for (n = 0ul; n < V9X_D3D_VI_PS9_ENTRIES; ++n) {
         entry = &v9x_d3d_vi_ps9_cache[n];
@@ -1489,9 +1498,22 @@ static V9X_D3D_VI_PS9_ENTRY *v9x_d3d_vi_ps9_entry(
     desc.projected = projected;
     max1x.f = V9X_D3D_CAPS9_PS1X_MAX;
     desc.max1x = max1x.bits;
-    if (v9x_vi_ps20_build(entry->code, V9X_D3D_VI_PS9_CODE_MAX,
-                          shader->program, &desc, &info) != V9X_STATUS_OK ||
-        v9x_si_shader_from_vi(entry->code, info.words, 0) != V9X_STATUS_OK) {
+    entry->at = entry->code;
+    status = v9x_vi_ps20_build(entry->code, V9X_D3D_VI_PS9_CODE_MAX,
+                               shader->program, &desc, &info);
+    if (status == V9X_STATUS_INSUFFICIENT_MEMORY) {
+        if (v9x_d3d_vi_ps9_long_owner != V9X_D3D_VI_PS9_NO_OWNER) {
+            v9x_d3d_vi_ps9_cache[v9x_d3d_vi_ps9_long_owner].program = 0;
+        }
+        v9x_d3d_vi_ps9_long_owner = n;
+        entry->at = v9x_d3d_vi_ps9_long;
+        status = v9x_vi_ps20_build(v9x_d3d_vi_ps9_long,
+                                   V9X_VI_PS20_WORDS_MAX, shader->program,
+                                   &desc, &info);
+    }
+    if (status != V9X_STATUS_OK ||
+        v9x_si_shader_from_vi((v9x_u32 *)entry->at, info.words, 0) !=
+            V9X_STATUS_OK) {
         return 0;
     }
     entry->program = shader->program;
@@ -1735,7 +1757,7 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     while (triangle_count != 0ul) {
         chunk = triangle_count > V9X_D3D_VI_PS9_CHUNK ? V9X_D3D_VI_PS9_CHUNK
                                                       : triangle_count;
-        ps_low = v9x_d3d_vi_arena_copy(entry->code, entry->words,
+        ps_low = v9x_d3d_vi_arena_copy(entry->at, entry->words,
                                        V9X_VI_CP_SHADER_PAD);
         table_low = ps_low != 0ul
                         ? v9x_d3d_vi_arena_copy(v9x_d3d_vi_ps9_table,

@@ -158,6 +158,11 @@
 #define V9X_VI_PS20_VGPRS30        (V9X_VI_PS20_VGPRS + 4ul * \
                                     (V9X_VI_PS20_TEMPS30 - 12ul))
 #define V9X_VI_PS20_OC0            2ul
+/* The words an engine keeps for one long kernel: 16384 (64 KiB). A
+ * 512-slot ps_3_0 of 511 mads over c0-c223, each reloading a window,
+ * lowers to 6971 (test_vi_ps20.c); a longer lowering is refused by the
+ * build (INSUFFICIENT_MEMORY), not mistranslated. */
+#define V9X_VI_PS20_WORDS_MAX      16384ul
 
 struct v9x_vi_ps20_desc {
     v9x_u32 fog;            /* fog after the shader                   */

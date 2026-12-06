@@ -64,21 +64,29 @@ v9x_u32 v9x_d3d_ps9_set_constants(float c[V9X_D3D_PS9_CONSTANTS][4],
 /*
  * The shader table. owner is the context a shader was created on, so two
  * contexts' handles never meet; serial is unique while the HAL is loaded
- * and never 0. Each entry holds its own instructions: program.inst points
- * into the entry, so an entry is used where it lies, never copied.
- * V9X_D3D_PS9_INSTS is ps_2_0's 96 instruction slots, 26 dcl and 32 def
- * with room to spare (a matrix form is one entry but several slots). A
- * full table, or a program the parser refuses, creates nothing; a live
- * handle created again is replaced.
+ * and never 0. A shader's instructions live in a pool the caller shares
+ * between the table's entries: create parses into the largest free run
+ * of it and keeps the entries the program took (program.inst, count and
+ * room), so a pool sized as 16 of ps_2_0's programs once were holds one
+ * ps_3_0 of 512 slots beside many short ones. Entries never move: an
+ * engine may hold program.inst while the shader lives. A run is free
+ * when no live shader's program covers it.
+ *
+ * V9X_D3D_PS9_PROGRAM_MAX is what one program may take: ps_3_0's 512
+ * instruction slots (MaxPixelShader30InstructionSlots as the PS 3.0 caps
+ * claim it; a matrix form is one entry but several slots), with up to 28
+ * dcls (v0-v9, vPos, vFace, s0-s15) and 256 defs (c0-c223, i0-i15,
+ * b0-b15). A full table or pool, or a program the parser refuses,
+ * creates nothing; a live handle created again is replaced, its run
+ * freed first.
  */
-#define V9X_D3D_PS9_INSTS 160u
+#define V9X_D3D_PS9_PROGRAM_MAX 800u
 
 typedef struct v9x_d3d_ps9_shader {
     const void *owner;
     v9x_u32 handle;
     v9x_u32 serial;
     V9X_SM_PROGRAM program;
-    V9X_SM_INST inst[V9X_D3D_PS9_INSTS];
 } V9X_D3D_PS9_SHADER;
 
 #define V9X_D3D_PS9_FULL 16u    /* beside the V9X_SM_* statuses */
@@ -91,6 +99,7 @@ typedef struct v9x_d3d_ps9_shader {
 #define V9X_D3D_PS9_VERSION_14  0xffff0104ul
 
 v9x_u32 v9x_d3d_ps9_create(V9X_D3D_PS9_SHADER *table, v9x_u32 slots,
+                           V9X_SM_INST *pool, v9x_u32 pool_size,
                            v9x_u32 *serial, const void *owner,
                            v9x_u32 handle, const v9x_u32 *tokens,
                            v9x_u32 dwords);
