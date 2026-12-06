@@ -20,7 +20,7 @@ $script:V9xEngineTypes = @('NONE', 'S3_VIRGE_DX', 'S3_TRIO64',
                            'SIS_6326', 'MGA', 'TDFX', 'INTEL_GEN75',
                            'ATI_RAGE128', 'ATI_EVERGREEN', 'ATI_VI', 'NV3',
                            'ATI_RS690', 'ATI_R600', 'NV50', 'ATI_RV280',
-                           'ATI_RV515')
+                           'ATI_RV515', 'NV34')
 $script:V9xEngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP', 'VBLANK', 'D3D')
 
 function Get-V9xFamilyRoot {

@@ -366,6 +366,10 @@ unsigned int v9x_run_tdfx_2d_tests(void);
  * against rivafb's tables and the Phase 3 probe's measurements. */
 unsigned int v9x_run_nv3_2d_tests(void);
 
+/* tests\host\test_nv34_2d.c: GeForce FX 5200 bring-up, fill and copy
+ * words against xf86-video-nv's NV30 path and the Phase 4 probe. */
+unsigned int v9x_run_nv34_2d_tests(void);
+
 /* tests\host\test_nv3_3d.c: RIVA 128 D3D object, state, vertex and
  * swizzle words against what /d3d and /d3dstate drew. */
 unsigned int v9x_run_nv3_3d_tests(void);
@@ -1700,6 +1704,7 @@ int main(int argc, char **argv)
     failures += v9x_run_tdfx_hwc_tests();
     failures += v9x_run_tdfx_3d_tests();
     failures += v9x_run_nv3_2d_tests();
+    failures += v9x_run_nv34_2d_tests();
     failures += v9x_run_nv3_3d_tests();
     failures += v9x_run_nv50_grctx_tests();
     failures += v9x_run_nv50_chan_tests();

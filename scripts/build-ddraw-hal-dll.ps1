@@ -146,6 +146,10 @@ $sources = @(
     # host-tested builder.
     "src\display32\engines\eng_nv3.c",
     "src\chipsets\nvidia\nv3_2d.c",
+    # The GeForce FX 5200 2D engine: xf86-video-nv's NV30 bring-up, one DMA
+    # channel, fill and copy through the host-tested builder.
+    "src\display32\engines\eng_nv34.c",
+    "src\chipsets\nvidia\nv34\nv34_2d.c",
     # The GT218 2D engine: one PFIFO channel and class 502D, its
     # structures, context program and bring-up from the host-tested
     # builders.

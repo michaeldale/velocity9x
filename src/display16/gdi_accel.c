@@ -1820,6 +1820,12 @@ void v9x_gdi_accel_configure(void)
              (v9x_u32)v9x_driver_pdevice->deBitsPixel / 8ul) != V9X_TRUE)) {
         enabled = 0ul;
     }
+    /* The FX 5200's engine serves DirectDraw only; GDI stays on the CPU
+     * and its screen shadow until this side has an NV34 arm
+     * (docs\plans\nvidia-nv34.md, Phase 6). */
+    if (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_NV34) {
+        enabled = 0ul;
+    }
     /* The GT218 draws fill and copy at 8 and 16 bpp (5:6:5) on the HAL's
      * channel; the family has no other depth. Text stays on the CPU (the
      * text gate above). Whether the channel is live is asked per

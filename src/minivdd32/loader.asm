@@ -323,6 +323,9 @@ V9X_NV50_BOOT_CHIPSET_GT218 equ 0a800000h
 ; The G96 (GeForce 9500 GT), 096000C1h on M-Z2T02D
 ; (docs\decisions\2026-11-28-g96-register-probe.md); bits 19:16 are 0.
 V9X_NV50_BOOT_CHIPSET_G96   equ 09600000h
+; The NV34 (GeForce FX 5200), 034200B1h on M-28DFMK, same chipset field
+; (docs\decisions\2026-12-06-nv34-register-probe.md); bits 19:16 are 2.
+V9X_NV50_BOOT_CHIPSET_NV34  equ 03400000h
 V9xNv3MmioBase   dd 0
 V9xNv3MmioLinear dd 0
 ENDIF
@@ -4406,9 +4409,9 @@ IFDEF V9X_NV3_MMIO
     cmp     eax, 01000000h
     jb      V9xMini_Api_Nv3MmioMap_Refused
     cmp     eax, 0ff000000h
-    jae     short V9xMini_Api_Nv3MmioMap_Refused
+    jae     V9xMini_Api_Nv3MmioMap_Refused
     test    eax, V9X_NV3_MMIO_BYTES - 1
-    jnz     short V9xMini_Api_Nv3MmioMap_Refused
+    jnz     V9xMini_Api_Nv3MmioMap_Refused
 
     cmp     V9xNv3MmioLinear, 0
     je      short V9xMini_Api_Nv3MmioMap_Map
@@ -4423,8 +4426,9 @@ V9xMini_Api_Nv3MmioMap_Map:
     je      short V9xMini_Api_Nv3MmioMap_Failed
     mov     V9xNv3MmioLinear, eax
 
-    ; PMC_BOOT_0 must name chip 3, chipset A8h (the GT218) or 96h (the
-    ; G96); a BAR whose decode is off reads all ones and fails all three.
+    ; PMC_BOOT_0 must name chip 3, chipset A8h (the GT218), 96h (the G96)
+    ; or 34h (the NV34); a BAR whose decode is off reads all ones and fails
+    ; all four.
 V9xMini_Api_Nv3MmioMap_Check:
     mov     edx, V9xNv3MmioLinear
     mov     eax, [edx+V9X_NV3_PMC_BOOT_0]
@@ -4436,6 +4440,8 @@ V9xMini_Api_Nv3MmioMap_Check:
     cmp     ecx, V9X_NV50_BOOT_CHIPSET_GT218
     je      short V9xMini_Api_Nv3MmioMap_Known
     cmp     ecx, V9X_NV50_BOOT_CHIPSET_G96
+    je      short V9xMini_Api_Nv3MmioMap_Known
+    cmp     ecx, V9X_NV50_BOOT_CHIPSET_NV34
     jne     short V9xMini_Api_Nv3MmioMap_Refused
 V9xMini_Api_Nv3MmioMap_Known:
     mov     [ebp.Client_EBX], edx

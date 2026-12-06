@@ -164,6 +164,18 @@
  * (docs\decisions\2026-11-21-rv515-2d-write-probe.md, -tl-state.md).
  */
 #define V9X_DD_ENGINE_TYPE_ATI_RV515    18ul
+/*
+ * NVIDIA GeForce FX 5200 (NV34, NV30 generation) 2D engine
+ * (engines\eng_nv34.c): solid fill and screen copy through one PFIFO
+ * channel in DMA mode, its push buffer in a reserve at the top of the
+ * mapped window and its objects in instance memory, after xf86-video-nv's
+ * NV30 bring-up (src\chipsets\nvidia\nv34\nv34_2d.c). Measured exact at
+ * 8, 16 and 32 bpp (32 bpp's top byte written 0) on M-28DFMK
+ * (docs\decisions\2026-12-06-nv34-2d-engine-writes.md). The NV04-style
+ * engine NV4 to NV40 share, not the RIVA 128's NV3 or the Tesla's. No
+ * Direct3D engine, so d3d_select.c gives this type none.
+ */
+#define V9X_DD_ENGINE_TYPE_NV34         19ul
 
 #define V9X_DD_ENGINE_CAP_SOLID_FILL    0x00000001ul
 #define V9X_DD_ENGINE_CAP_SCREEN_COPY   0x00000002ul

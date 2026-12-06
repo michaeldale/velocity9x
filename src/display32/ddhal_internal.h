@@ -524,6 +524,7 @@ extern const V9X_ENGINE32_OPS v9x_engine32_rs690;
 extern const V9X_ENGINE32_OPS v9x_engine32_rv280;
 extern const V9X_ENGINE32_OPS v9x_engine32_r6;
 extern const V9X_ENGINE32_OPS v9x_engine32_nv50;
+extern const V9X_ENGINE32_OPS v9x_engine32_nv34;
 /* Haswell's Y-tiled Z buffers are filled by the render engine, not the
  * blitter: eng_hsw.c's fill hands a depth destination to d3d\d3d_hsw.c.
  * rect is rDest's left, top, right, bottom; value is on the surface's full

@@ -165,6 +165,12 @@ static void test_every_engine_type(void)
           V9X_D3D_SELECT_NONE },
         { 1, V9X_DD_ENGINE_TYPE_NV3, V9X_DD_ENGINE_CAP_D3D_SOFTWARE,
           V9X_D3D_SELECT_SOFTWARE },
+        /* The FX 5200: a 2D engine only, so nothing; software still wins. */
+        { 1, V9X_DD_ENGINE_TYPE_NV34,
+          V9X_DD_ENGINE_CAP_SOLID_FILL | V9X_DD_ENGINE_CAP_SCREEN_COPY,
+          V9X_D3D_SELECT_NONE },
+        { 1, V9X_DD_ENGINE_TYPE_NV34, V9X_DD_ENGINE_CAP_D3D_SOFTWARE,
+          V9X_D3D_SELECT_SOFTWARE },
         /* The GT218: the 2D engine alone selects nothing; CAP_D3D selects
          * the Tesla 3D engine (d3d_nv50.c); software still wins. */
         { 1, V9X_DD_ENGINE_TYPE_NV50,

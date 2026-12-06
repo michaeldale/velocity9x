@@ -141,6 +141,8 @@ function Get-V9xHostSourceNames {
         'src\chipsets\tdfx\tdfx_3d.c',
         # RIVA 128 2D engine: bring-up, fill and copy writes, no I/O.
         'src\chipsets\nvidia\nv3_2d.c',
+        # GeForce FX 5200 2D engine: bring-up, fill and copy words, no I/O.
+        'src\chipsets\nvidia\nv34\nv34_2d.c',
         # RIVA 128 3D: the D3D object's state, vertex and texture words.
         'src\chipsets\nvidia\nv3_3d.c',
         # GT218 PGRAPH context program generator (nouveau's), no I/O.
@@ -503,6 +505,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_tdfx_hwc.c',
         'tests\host\test_tdfx_3d.c',
         'tests\host\test_nv3_2d.c',
+        'tests\host\test_nv34_2d.c',
         'tests\host\test_nv3_3d.c',
         'tests\host\test_nv50_grctx.c',
         'tests\host\test_nv50_chan.c',

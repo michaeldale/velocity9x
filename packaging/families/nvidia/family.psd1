@@ -13,7 +13,7 @@
     SchemaVersion = 1
     Id = 'nvidia'
     DisplayName = 'NVIDIA RIVA 128, GeForce 210, GeForce 9500 GT and GeForce FX 5200'
-    Description = 'NVIDIA RIVA 128 and 128ZX (PCI 12D2:0018): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8 and 32 bpp, Direct3D on the 3D engine at 16 bpp, CPU drawing otherwise. GeForce 210 (PCI 10DE:0A65, and the GeForce G210 at 10DE:0A60): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8, 16 and 32 bpp, Direct3D on the 3D engine at 16 and 32 bpp with Z16, CPU drawing otherwise. GeForce 9500 GT (PCI 10DE:0640): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy, page flips, Direct3D on the 3D engine at 16 and 32 bpp with the Z kept at 24 bits, CPU drawing otherwise. GeForce FX 5200 (PCI 10DE:0322): VBE mode set and CPU drawing only.'
+    Description = 'NVIDIA RIVA 128 and 128ZX (PCI 12D2:0018): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8 and 32 bpp, Direct3D on the 3D engine at 16 bpp, CPU drawing otherwise. GeForce 210 (PCI 10DE:0A65, and the GeForce G210 at 10DE:0A60): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8, 16 and 32 bpp, Direct3D on the 3D engine at 16 and 32 bpp with Z16, CPU drawing otherwise. GeForce 9500 GT (PCI 10DE:0640): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy, page flips, Direct3D on the 3D engine at 16 and 32 bpp with the Z kept at 24 bits, CPU drawing otherwise. GeForce FX 5200 (PCI 10DE:0322): VBE mode set, the 2D engine for DirectDraw fill and copy at 8, 16 and 32 bpp, CPU drawing otherwise.'
 
     Chips = @(
         @{
@@ -211,12 +211,14 @@
             Adapter = 'NVIDIA GeForce FX 5200'
             ClockDetector = 'nvidia-nv34-unavailable-v1'
             ModeSwitching = 'vbe-lfb'
-            # Tier-0: no engine, the CPU draws (nv34_hw16.c; docs\decisions\
-            # 2026-12-06-m-28dfmk-nv34-fx5200-first-look.md).
-            Acceleration = 'none'
+            # The NV04-style 2D engine for DirectDraw fill and copy
+            # (eng_nv34.c, after the Phase 4 probe: docs\decisions\
+            # 2026-12-06-nv34-2d-engine-writes.md); GDI on the CPU, no
+            # Direct3D engine.
+            Acceleration = 'directdraw-fill-copy'
             Direct3D = 'not-advertised'
-            EngineType = 'NONE'
-            EngineCaps = @()
+            EngineType = 'NV34'
+            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY')
             # The 16 MiB the row maps (nv34_hw16.c), which is all the heap
             # can use. M-28DFMK's VBE reports 128 MiB through 4F00h
             # (2048 x 64 KiB), not checked against PFB, and more than the host
