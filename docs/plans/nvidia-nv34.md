@@ -12,8 +12,9 @@ behind them. Phase 4 done
 ([record](../decisions/2026-12-06-nv34-2d-engine-writes.md)):
 xf86-video-nv's bring-up runs clean on the card; fills and a blit are
 exact at 8 and 16 bpp (R5G6B5) and in all 24 colour bits at 32 bpp
-(X8R8G8B8 writes the top byte 0); no interrupt, no timeout. Next: whether
-a mode set clears the engine state, then Phase 5. Register facts below come from the sources named under
+(X8R8G8B8 writes the top byte 0); no interrupt, no timeout. VBE mode sets
+leave the channel, PGRAPH and instance memory untouched (only the pixel
+clock and PRAMDAC general control move). Next: Phase 3 and Phase 5. Register facts below come from the sources named under
 Sources unless a record says the card confirmed them.
 
 Target: the GeForce FX 5200, PCI `10DE:0322` (NV34, nouveau chipset 34h),
@@ -39,13 +40,15 @@ for days.
 - 128 MiB video memory, measured (PFB 10020Ch). PMC_BOOT_0 `034200B1`.
 - Dell 1908FP monitor (EDID).
 
-**Restarts need the owner.** The agent's `reboot` did not complete on
-2026-12-06; the power-cycled boot ran the same driver, so Windows' restart
-path is the suspect (untested). `reset` (CF9h) is an Intel southbridge
-reset and is not tried on this SiS board. Every phase that changes the
-driver therefore costs one owner-attended restart, announced on GitHub 45
-first; the owner was promised that. Probe tools run live, without a
-restart, and are the cheap loop.
+**Restarts.** The agent's `reboot` that applied the first WININIT renames
+hung on 2026-12-06 with the screen in a text mode full of orange spade
+characters (owner's description). The owner then restarted Windows
+normally with the tier-0 driver installed, and it worked. Whether a
+driver deploy (WININIT renames) restart hangs again is not known, so a
+deploy is announced on GitHub 45 first and the owner should be near the
+machine; the owner was promised that. `reset` (CF9h) is an Intel
+southbridge reset and is not tried on this SiS board. Probe tools run
+live, without a restart, and are the cheap loop.
 
 ## Sources
 
@@ -126,8 +129,8 @@ agree.
 
 ## Unknowns that need a measurement
 
-- Whether a VBE mode set clears instance memory or PGRAPH state, as on the
-  RIVA 128 (Phase 4 probe, then before and after a V9XMSW switch).
+- ~~Whether a VBE mode set clears instance memory or PGRAPH state.~~ It
+  does not (2026-12-06, V9XMSW to 1024x768x16 and back).
 - Whether the "SKIPS" race in video-memory push buffers needs the same
   workaround on this card (taken as given).
 - Whether PCI-only matters to the channel: the push buffer and every object
@@ -144,9 +147,10 @@ agree.
    GT218's on 2026-11-11) dropped the software Direct3D the `vbe` package
    offered. Restore it for rows with `Direct3D = 'not-advertised'` until
    the engine exists, or accept the gap.
-2. **Restart policy.** Either every driver change waits for the owner, or
-   one supervised test of `reset` (CF9h) on this board, with the owner at
-   the machine, to learn whether remote restarts can work.
+2. **Restart policy.** A normal Windows restart works (owner-tested). The
+   one hang was the agent's `reboot` that applied WININIT renames. Either
+   deploy and restart remotely with the owner told in advance, or test
+   `reset` (CF9h) once with the owner at the machine.
 3. **Phase 3 before Phase 4?** Phase 3 (heap) is cheap and independent; it
    can go in the same restart as Phase 5 instead, to save the owner a trip.
 

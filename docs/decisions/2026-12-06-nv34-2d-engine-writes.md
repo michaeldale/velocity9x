@@ -78,11 +78,52 @@ CACHE1_PUSH1 `00000100` (channel 0, DMA).
   PUT/GET and the CPU's own reads of the result.
 - Phase 5 (the HAL engine) can be built on exactly this sequence.
 
+## Mode sets leave the engine's state alone
+
+After `/all`, three `V9XN34MM /dense` reads: at 1280x1024x8, after
+`V9XMSW /set:1024x768x16` and after `V9XMSW /set:1280x1024x8` (both
+`Result=PASS`), each through the tier-0 driver's VBE mode set. Evidence:
+[`modeset/`](../probe/m-28dfmk-nv34-fx5200-2026-12-06/modeset/).
+
+Of every register the probe reads (PMC, PBUS, PFIFO, PFB, PEXTDEV,
+PGRAPH, PCRTC, PRAMDAC; PTIMER's clock left out), only three moved:
+
+| | 1280x1024x8 | 1024x768x16 | 1280x1024x8 again |
+|---|---|---|---|
+| PRAMDAC VPLL, VPLL2 | `0002E10E` | `00034D04` | `0002E10E` |
+| PRAMDAC_GENERAL_CONTROL | `00100100` | `00101100` | `00000100` |
+
+Bit 12 of the general control is the 5:6:5 select at 16 bpp, as on the
+RIVA 128. Bit 20 was set before the first switch and clear after the
+return to 8 bpp; what sets it is not known (xf86-video-nv sets bit 20 of
+PRAMDAC 608h, a different register, on some NV4x chips).
+
+PMC_ENABLE (`17111113`), the PFIFO channel (CACHES, MODE, PUSH1,
+DMA_PUSH, DMA_INSTANCE `1209h`, DMA PUT and GET both `ECh`), every PGRAPH
+register read, PFB_CONFIG_0 and PCRTC_START are unchanged, and the dense
+reads of RAMHT (10000h-107FFh), RAMFC, RAMRO and the objects
+(12000h-123FFh) match word for word. This BIOS's VBE mode set does not
+wipe instance memory, unlike the RIVA 128's
+([2026-11-02](2026-11-02-riva128-2d-engine-writes.md)). The driver still
+has to set the surface format and pitch for each mode, which are channel
+methods, not state the mode set could keep.
+
+## The owner's answers (chat, 2026-12-06)
+
+- 03:03Z "Screen looks good.": the tier-0 desktop on the monitor.
+- 03:04-03:05Z "Testing restart", "Restart works fine.": a normal
+  Windows restart with the tier-0 driver installed completes; that was
+  boot 4.
+- 03:06Z: when the agent's `reboot` hung (boot 2 to 3, the restart that
+  applied the WININIT renames), "the screen converted to ASCII
+  characters. A page full of orange spade characters with a black
+  background." So that hang was in a text mode, with the text buffer or
+  font not set up, not on the graphics desktop. Whether it was Windows'
+  shutdown leaving the `vbe` driver's mode, or the real-mode WININIT
+  pass at the next boot, is not known.
+
 ## Not measured
 
-- Whether a VBE mode set clears instance memory, PGRAPH or PFIFO state
-  (the RIVA 128's RAMIN was wiped by one). Next probe: run, switch mode
-  with V9XMSW, read RAMHT and PMC_ENABLE back.
 - Throughput, the A8R8G8B8 surface format, overlapping blits (the
   engine's direction handling), the pattern and line objects.
 - Anything on the monitor: the probe never draws to the visible screen.
