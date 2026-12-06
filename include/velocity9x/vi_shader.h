@@ -192,6 +192,47 @@ v9x_u32 v9x_vi_vop3(v9x_u32 op, v9x_u32 vdst, v9x_u32 src0, v9x_u32 src1,
  * replaced; the bias is the address's first VGPR. */
 #define V9X_VI_MIMG_OP_MASK     0x01fc0000ul
 #define V9X_VI_MIMG_SAMPLE_B    0x00940000ul
+/*
+ * Scalar words for structured flow control (step 3b), as macros: the
+ * layouts are LLVM's SOPInstructions.td encoding classes, SOP2
+ * 10 op[29:23] sdst[22:16] ssrc1[15:8] ssrc0[7:0]; SOPC 101111110
+ * op[22:16] ssrc1 ssrc0; SOPP 101111111 op[22:16] simm16; SOP1 101111101
+ * sdst[22:16] op[15:8] ssrc0. GFX8 numbers from the _vi defs; GCN 1/2's
+ * differ for SOP2's logical ops and SOP1 (cik_shader.c). A branch's
+ * simm16 is the signed dword offset from the word after it.
+ */
+#define V9X_VI_SOP2(op, sdst, ssrc0, ssrc1) \
+    (0x80000000ul | ((v9x_u32)(op) << 23) | ((v9x_u32)(sdst) << 16) | \
+     ((v9x_u32)(ssrc1) << 8) | (v9x_u32)(ssrc0))
+#define V9X_VI_SOPC(op, ssrc0, ssrc1) \
+    (0xbf000000ul | ((v9x_u32)(op) << 16) | ((v9x_u32)(ssrc1) << 8) | \
+     (v9x_u32)(ssrc0))
+#define V9X_VI_SOPP(op, simm16) \
+    (0xbf800000ul | ((v9x_u32)(op) << 16) | ((v9x_u32)(simm16) & 0xfffful))
+#define V9X_VI_SOP1(op, sdst, ssrc0) \
+    (0xbe800000ul | ((v9x_u32)(sdst) << 16) | ((v9x_u32)(op) << 8) | \
+     (v9x_u32)(ssrc0))
+#define V9X_VI_SOP2_ADD_U32         0x00ul
+#define V9X_VI_SOP2_SUB_U32         0x01ul
+#define V9X_VI_SOP2_AND_B64         0x0dul
+#define V9X_VI_SOP2_OR_B64          0x0ful
+#define V9X_VI_SOP2_XOR_B64         0x11ul
+#define V9X_VI_SOP2_ANDN2_B64       0x13ul
+#define V9X_VI_SOP1_AND_SAVEEXEC_B64 0x20ul
+#define V9X_VI_SOPC_CMP_EQ_U32      0x06ul
+#define V9X_VI_SOPC_CMP_LG_U32      0x07ul
+#define V9X_VI_SOPC_CMP_GT_U32      0x08ul
+#define V9X_VI_SOPC_CMP_GE_U32      0x09ul
+#define V9X_VI_SOPC_CMP_LT_U32      0x0aul
+#define V9X_VI_SOPC_CMP_LE_U32      0x0bul
+#define V9X_VI_SOPP_OP_BRANCH       0x02ul
+#define V9X_VI_SOPP_OP_CBRANCH_SCC0 0x04ul
+#define V9X_VI_SOPP_OP_CBRANCH_SCC1 0x05ul
+#define V9X_VI_SOPP_OP_CBRANCH_VCCZ 0x06ul
+#define V9X_VI_SOPP_OP_CBRANCH_VCCNZ 0x07ul
+#define V9X_VI_SOPP_OP_CBRANCH_EXECZ 0x08ul
+#define V9X_VI_SOPP_OP_CBRANCH_EXECNZ 0x09ul
+
 /* The depth export target (MRTZ) and an export's channel enables (3:0):
  * depth alone is channel 0 (SPI_SHADER_Z_FORMAT 32_R). */
 #define V9X_VI_EXP_MRTZ         8ul

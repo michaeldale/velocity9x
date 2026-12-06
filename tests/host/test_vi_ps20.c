@@ -1,18 +1,19 @@
 /*
  * The GCN pixel shader 2.0 programs (src\chipsets\ati\vi\vi_ps20.c), each
- * run in the one-pixel GCN 3 model (gcn_sim.c) for the four pixels of two
- * quads and held to the reference interpreter (d3d_shader9_ref.c): oC0
- * within a stated tolerance, the exported FP16 colour within FP16's, the
- * same pixels killed, the same depth, and every texture lookup asking for
- * the same sampler, coordinates and bias. Each program's GCN 2 and GCN 1
- * rewrites must translate. Step 3a of
+ * run in the GCN 3 model (gcn_sim.c) over two quads, a quad at a time,
+ * and held to the reference interpreter (d3d_shader9_ref.c): oC0 within a
+ * stated tolerance, the exported FP16 colour within FP16's, the same
+ * pixels killed, the same depth, and every texture lookup asking for the
+ * same sampler, coordinates and bias, with a 2D lookup's implicit
+ * derivatives across the quad the interpreter's. The second quad's lane 3
+ * is a helper, so derivatives show that whole-quad mode ran it. Each
+ * program's GCN 2 and GCN 1 rewrites must translate. Steps 3a and 3b of
  * docs\plans\directx9c-shader-model-3.md.
  *
  * The model starts every register the program does not load as garbage
- * and refuses any instruction reading two scalars (the constant bus). It
- * does not model quads, so derivatives and the implicit level of detail
- * are not compared; the lookups' coordinates are. What it cannot show is
- * the hardware disagreeing with the ISA guide; that is a card's run.
+ * and refuses any instruction reading two scalars (the constant bus).
+ * What it cannot show is the hardware disagreeing with the ISA guide;
+ * that is a card's run.
  *
  * Every shader is ps_2_0 as the runtime's validator would pass it, hand
  * assembled; the token macros are test_d3d_shader9_ref.c's.
@@ -168,12 +169,12 @@ static v9x_u32 rewritten[PROGRAM_DWORDS];
 static v9x_u32 memory[MEMORY_DWORDS];
 static struct v9x_gcn_sim sim;
 /* The interpreter's lookups, by lane, and the model's progress through
- * them. */
+ * them, by lane. */
 static V9X_SM_TEXREQ requests[LANES][REQUESTS];
 static v9x_u32 request_count[LANES];
-static v9x_u32 sim_lane;
-static v9x_u32 sim_calls;
+static v9x_u32 sim_calls[LANES];
 static const char *sampler_wrong;
+static v9x_u32 derivatives_checked;
 /* Fog after the shader for the next cases, and its colour. */
 static v9x_u32 fog_on;
 static float fog_rgb[3];
@@ -273,10 +274,22 @@ static void interpreter_sample(void *user, const V9X_SM_TEXREQ *req,
  * face), turned back into a point on the cube by v_cube*'s face table
  * (test_vi_ps11.c's sim_sample). image_sample_b puts the bias first.
  * Each lookup must be the interpreter's next one for this pixel.
+ *
+ * A 2D lookup's implicit derivatives are what the hardware would take
+ * across the quad: the address in the lane beside and the lane below,
+ * whether EXEC has them or not (sim.address). They must be the
+ * interpreter's ddx and ddy, which shows the whole quad ran (whole-quad
+ * mode) up to the lookup. A cube's are taken after the face projection,
+ * which the interpreter does not model, so they are not compared.
  */
 static void sim_sample(const v9x_u32 *t_sharp, const v9x_u32 *s_sharp,
                        const float *address, v9x_u32 dmask, float rgba[4])
 {
+    v9x_u32 lane = sim.lane;
+    v9x_u32 base = (sim.mimg_word & V9X_VI_MIMG_OP_MASK) ==
+                   V9X_VI_MIMG_SAMPLE_B ? 1ul : 0ul;
+    v9x_u32 left = lane & 2ul;
+    v9x_u32 top = lane & 1ul;
     v9x_u32 sampler = t_sharp[0];
     v9x_u32 type = t_sharp[3] >> 28;
     int da = (sim.mimg_word & V9X_VI_MIMG_DA) != 0ul;
@@ -323,10 +336,24 @@ static void sim_sample(const v9x_u32 *t_sharp, const v9x_u32 *s_sharp,
             break;
         }
     }
-    if (sim_calls >= request_count[sim_lane] || sim_calls >= REQUESTS) {
+    if (sim_calls[lane] >= request_count[lane] || sim_calls[lane] >= REQUESTS) {
         sampler_wrong = "a lookup the interpreter did not make";
     } else {
-        want = &requests[sim_lane][sim_calls];
+        want = &requests[lane][sim_calls[lane]];
+        if (type != TYPE_CUBE) {
+            for (k = 0ul; k < 2ul; ++k) {
+                float ddx = sim.address[left + 1ul][base + k] -
+                            sim.address[left][base + k];
+                float ddy = sim.address[top + 2ul][base + k] -
+                            sim.address[top][base + k];
+
+                if (!close_enough(ddx, want->ddx[k], TOLERANCE) ||
+                    !close_enough(ddy, want->ddy[k], TOLERANCE)) {
+                    sampler_wrong = "implicit derivatives";
+                }
+            }
+            ++derivatives_checked;
+        }
         if (want->sampler != sampler) {
             sampler_wrong = "sampler";
         }
@@ -346,7 +373,7 @@ static void sim_sample(const v9x_u32 *t_sharp, const v9x_u32 *s_sharp,
             }
         }
     }
-    ++sim_calls;
+    ++sim_calls[lane];
     texel(sampler, count, coords, bias, rgba);
 }
 
@@ -417,16 +444,29 @@ static int parse(const char *name, const v9x_u32 *tokens, v9x_u32 count)
     return 1;
 }
 
-/* One pixel through the model: the inputs, the tables, garbage in
- * everything else. */
-static int run_pixel(const char *name, v9x_u32 p, v9x_u32 words)
+/* Quad q through the model, its live pixels exec: the inputs, the
+ * tables, garbage in everything else. */
+static int run_quad(const char *name, v9x_u32 q, v9x_u32 exec,
+                    v9x_u32 words)
 {
+    v9x_u32 lane;
     v9x_u32 a;
     v9x_u32 c;
 
     v9x_gcn_sim_reset(&sim);
-    for (a = 2ul; a < V9X_GCN_SIM_VGPRS; ++a) {
-        sim.v[a] = GARBAGE;
+    sim.lanes = LANES;
+    sim.exec[0] = exec;
+    for (lane = 0ul; lane < LANES; ++lane) {
+        for (a = 2ul; a < V9X_GCN_SIM_VGPRS; ++a) {
+            sim.v[lane][a] = GARBAGE;
+        }
+        for (a = 0ul; a < V9X_GCN_SIM_ATTRS; ++a) {
+            for (c = 0ul; c < 4ul; ++c) {
+                sim.attr[lane][a][c] = a < ATTRIBUTES
+                    ? attribute(q * LANES + lane, a, c) : as_float(GARBAGE);
+            }
+        }
+        sim_calls[lane] = 0ul;
     }
     for (a = 5ul; a < V9X_GCN_SIM_SGPRS; ++a) {
         sim.s[a] = GARBAGE;
@@ -441,17 +481,6 @@ static int run_pixel(const char *name, v9x_u32 p, v9x_u32 words)
     sim.memory_high = TABLE_HIGH;
     sim.memory_dwords = MEMORY_DWORDS;
     sim.sample = sim_sample;
-    for (a = 0ul; a < V9X_GCN_SIM_ATTRS; ++a) {
-        for (c = 0ul; c < 4ul; ++c) {
-            sim.attr[a][c] = as_float(GARBAGE);
-        }
-    }
-    for (a = 0ul; a < ATTRIBUTES; ++a) {
-        for (c = 0ul; c < 4ul; ++c) {
-            sim.attr[a][c] = attribute(p, a, c);
-        }
-    }
-    sim_calls = 0ul;
     sampler_wrong = 0;
     if (!v9x_gcn_sim_run(&sim, program_words, words)) {
         printf("FAIL %s: the model stopped at word %lu (%08lx): %s\n", name,
@@ -488,7 +517,7 @@ static void check_rewrites(const char *name, v9x_u32 words, int *bad)
 
 /*
  * Build the shader, then run it over two quads in the interpreter and,
- * pixel by pixel, in the model. tol bounds oC0; expect_killed_some asks
+ * a quad at a time, in the model. tol bounds oC0; expect_killed_some asks
  * that the inputs kill some pixels and not all.
  */
 static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
@@ -502,6 +531,7 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
     v9x_u32 a;
     v9x_u32 c;
     v9x_u32 killed = 0ul;
+    v9x_u32 pixels = 0ul;
     int bad = 0;
 
     if (!parse(name, tokens, count)) {
@@ -571,10 +601,46 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
             return;
         }
 
+        /* The model runs the quad at once. In the second quad lane 3 is
+         * a helper: not a pixel, so never exported, but run in
+         * whole-quad mode for its neighbours' derivatives. */
+        if (!run_quad(name, q, q == 0ul ? 0xful : 0x7ul, info.words)) {
+            ++failures;
+            return;
+        }
+        if (sampler_wrong != 0) {
+            printf("FAIL %s: quad %lu sampled wrong (%s)\n", name,
+                   (unsigned long)q, sampler_wrong);
+            bad = 1;
+        }
+        if (!sim.done) {
+            printf("FAIL %s: quad %lu ended without a done export\n", name,
+                   (unsigned long)q);
+            bad = 1;
+        }
+
         for (lane = 0ul; lane < LANES; ++lane) {
             v9x_u32 p = q * LANES + lane;
+            int live = q == 0ul || lane != 3ul;
             int kept = (result.killed & (1ul << lane)) == 0ul;
+            int exported = (sim.exported & (1ul << lane)) != 0ul;
             float want[4];
+
+            if (sim_calls[lane] != request_count[lane]) {
+                printf("FAIL %s: pixel %lu made %lu lookups, the "
+                       "interpreter %lu\n", name, (unsigned long)p,
+                       (unsigned long)sim_calls[lane],
+                       (unsigned long)request_count[lane]);
+                bad = 1;
+            }
+            if (!live) {
+                if (exported || (sim.depth_exported & (1ul << lane)) != 0ul) {
+                    printf("FAIL %s: helper lane %lu exported\n", name,
+                           (unsigned long)p);
+                    bad = 1;
+                }
+                continue;
+            }
 
             for (c = 0ul; c < 4ul; ++c) {
                 want[c] = result.oc[lane][0][c];
@@ -595,29 +661,8 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
             if (!kept) {
                 ++killed;
             }
-            sim_lane = lane;
-            if (!run_pixel(name, p, info.words)) {
-                ++failures;
-                return;
-            }
-            if (sampler_wrong != 0) {
-                printf("FAIL %s: pixel %lu sampled wrong (%s)\n", name,
-                       (unsigned long)p, sampler_wrong);
-                bad = 1;
-            }
-            if (sim_calls != request_count[lane]) {
-                printf("FAIL %s: pixel %lu made %lu lookups, the "
-                       "interpreter %lu\n", name, (unsigned long)p,
-                       (unsigned long)sim_calls,
-                       (unsigned long)request_count[lane]);
-                bad = 1;
-            }
-            if (!sim.done) {
-                printf("FAIL %s: pixel %lu ended without a done export\n",
-                       name, (unsigned long)p);
-                bad = 1;
-            }
-            if (kept != !sim.killed || kept != sim.exported) {
+            ++pixels;
+            if (kept != exported) {
                 printf("FAIL %s: pixel %lu kill differs (interpreter %s)\n",
                        name, (unsigned long)p, kept ? "kept" : "killed");
                 bad = 1;
@@ -626,7 +671,8 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
                 continue;
             }
             for (c = 0ul; c < 4ul; ++c) {
-                float got = v9x_gcn_sim_vgpr(&sim, V9X_VI_PS20_OC0 + c);
+                float got = v9x_gcn_sim_lane_vgpr(&sim, lane,
+                                                  V9X_VI_PS20_OC0 + c);
 
                 if (!close_enough(got, want[c], tol)) {
                     printf("FAIL %s: pixel %lu channel %lu: program %g, "
@@ -635,23 +681,24 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
                     bad = 1;
                 }
                 if (fabs((double)want[c]) <= (double)FP16_LARGEST &&
-                    !close_enough(sim.mrt0[c], want[c], FP16_TOLERANCE)) {
+                    !close_enough(sim.mrt0[lane][c], want[c],
+                                  FP16_TOLERANCE)) {
                     printf("FAIL %s: pixel %lu channel %lu: exported %g, "
                            "interpreter %g\n", name, (unsigned long)p,
-                           (unsigned long)c, (double)sim.mrt0[c],
+                           (unsigned long)c, (double)sim.mrt0[lane][c],
                            (double)want[c]);
                     bad = 1;
                 }
             }
             if ((result.depth_written & (1ul << lane)) != 0ul) {
-                if (!sim.depth_exported ||
-                    !close_enough(sim.depth, result.depth[lane], tol)) {
+                if ((sim.depth_exported & (1ul << lane)) == 0ul ||
+                    !close_enough(sim.depth[lane], result.depth[lane], tol)) {
                     printf("FAIL %s: pixel %lu depth %g, interpreter %g\n",
-                           name, (unsigned long)p, (double)sim.depth,
+                           name, (unsigned long)p, (double)sim.depth[lane],
                            (double)result.depth[lane]);
                     bad = 1;
                 }
-            } else if (sim.depth_exported) {
+            } else if ((sim.depth_exported & (1ul << lane)) != 0ul) {
                 printf("FAIL %s: pixel %lu exported a depth it did not "
                        "write\n", name, (unsigned long)p);
                 bad = 1;
@@ -659,10 +706,10 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
         }
     }
     CHECK((info.kills != 0ul) == (killed != 0ul || expect_killed_some != 0ul));
-    if (expect_killed_some && (killed == 0ul || killed == QUADS * LANES)) {
+    if (expect_killed_some && (killed == 0ul || killed == pixels)) {
         printf("FAIL %s: the inputs killed %lu of %lu; the test needs some "
                "of each\n", name, (unsigned long)killed,
-               (unsigned long)(QUADS * LANES));
+               (unsigned long)pixels);
         bad = 1;
     }
     if (bad) {
@@ -1241,8 +1288,10 @@ unsigned int v9x_run_vi_ps20_tests(void)
     REFUSED("a volume sampler", ps_volume, V9X_STATUS_UNSUPPORTED);
     test_constants();
 
+    CHECK(derivatives_checked != 0ul);
     printf("INFO vi_ps20: %lu programs held to the interpreter, the largest "
-           "%lu words, at most %lu SGPRs\n", (unsigned long)checked,
-           (unsigned long)largest, (unsigned long)most_sgprs);
+           "%lu words, at most %lu SGPRs, %lu lookups' derivatives\n",
+           (unsigned long)checked, (unsigned long)largest,
+           (unsigned long)most_sgprs, (unsigned long)derivatives_checked);
     return failures;
 }

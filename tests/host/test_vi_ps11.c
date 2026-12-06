@@ -340,7 +340,7 @@ static void check_program(const char *name, const V9X_PS11_PROGRAM *program,
 
         v9x_gcn_sim_reset(&sim);
         for (a = 2ul; a < V9X_GCN_SIM_VGPRS; ++a) {
-            sim.v[a] = GARBAGE;
+            sim.v[0][a] = GARBAGE;
         }
         for (a = 3ul; a < V9X_GCN_SIM_SGPRS; ++a) {
             sim.s[a] = GARBAGE;
@@ -355,7 +355,7 @@ static void check_program(const char *name, const V9X_PS11_PROGRAM *program,
         sim.sample = sim_sample;
         for (a = 0ul; a < V9X_GCN_SIM_ATTRS; ++a) {
             for (c = 0ul; c < 4ul; ++c) {
-                sim.attr[a][c] = as_float(GARBAGE);
+                sim.attr[0][a][c] = as_float(GARBAGE);
             }
         }
         for (a = 0ul; a < ATTRIBUTES; ++a) {
@@ -367,7 +367,7 @@ static void check_program(const char *name, const V9X_PS11_PROGRAM *program,
                 } else {
                     pixel.tc[a - 2ul][c] = value;
                 }
-                sim.attr[a][c] = value;
+                sim.attr[0][a][c] = value;
             }
         }
         kept = v9x_ps11_run(program, env, &pixel, interpreter_texel, 0, out);
@@ -433,11 +433,11 @@ static void check_program(const char *name, const V9X_PS11_PROGRAM *program,
                        (unsigned long)c, (double)got, (double)out[c]);
                 bad = 1;
             }
-            if (!(fabs((double)(sim.mrt0[c] - out[c])) <=
+            if (!(fabs((double)(sim.mrt0[0][c] - out[c])) <=
                   (double)FP16_TOLERANCE)) {
                 printf("FAIL %s: pixel %lu channel %lu: exported %f, "
                        "interpreter %f\n", name, (unsigned long)p,
-                       (unsigned long)c, (double)sim.mrt0[c],
+                       (unsigned long)c, (double)sim.mrt0[0][c],
                        (double)out[c]);
                 bad = 1;
             }

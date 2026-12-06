@@ -389,8 +389,33 @@ Each step names its gate. A step that touches code ends with
          +infinity.
        - Hardware transcendental precision is unmeasured; the model
          computes them in double.
-     - Not yet: a quad and exec-mask model in `gcn_sim.c` (3b),
-       kernel storage, oC1-oC3, and anything on a card.
+     - 3b, the model, is done: `gcn_sim.c` runs a pixel or a quad.
+       - Each VALU, VINTRP, MIMG and EXP instruction runs per lane under
+         EXEC. A compare writes one bit per lane, 0 for a lane EXEC
+         lacks. `v_cndmask` and `v_addc` read their own lane's bit.
+       - The scalar side has what structured flow control needs:
+         `s_and_saveexec_b64`, `s_and/or/xor/andn2_b64`,
+         `s_add/sub_u32`, `s_cmp_*_u32` into SCC, and `s_branch` with
+         the SCC, VCC and EXEC conditional branches.
+       - `test_gcn_sim.c` runs if/else, a uniform loop, a divergent
+         loop and a vccz skip by hand. The GCN 1/2 numbers are from
+         LLVM's `SOPInstructions.td` and pinned in
+         `test_cik_shader.c`; the logical SOP2 ops sit two higher there.
+       - `test_vi_ps20.c` now runs each quad as one program, with a
+         helper lane in the second. Each 2D lookup's implicit
+         derivatives, read from all four lanes' addresses as the
+         hardware reads them, must equal the interpreter's (320
+         lookups). Removing `s_wqm_b64` from the lowering was caught,
+         by the derivatives and by the helper's missing lookups.
+       - The model tests were written after the model code. The
+         refactor itself was held by the existing tests, which passed
+         unchanged.
+       - Not modelled: cross-lane reads (`ds_swizzle_b32`, which
+         explicit `dsx`/`dsy` will need on GCN 1, where DPP does not
+         exist) and load latency. Cube derivatives are taken after the
+         face projection, which the interpreter does not model, so
+         they are not compared.
+     - Not yet: kernel storage, oC1-oC3, and anything on a card.
 
 4. **PS 2.0 on the Oland, then PS 3.0.**
    - The wide vertex grows from 28 floats to eight four-float coordinate

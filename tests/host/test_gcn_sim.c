@@ -54,18 +54,18 @@ static v9x_u32 bits(float value)
 static void inputs(struct v9x_gcn_sim *sim, float fog)
 {
     v9x_gcn_sim_reset(sim);
-    sim->attr[0][0] = 0.2f;
-    sim->attr[0][1] = 0.4f;
-    sim->attr[0][2] = 0.6f;
-    sim->attr[0][3] = 0.8f;
-    sim->attr[1][0] = 0.125f;
-    sim->attr[1][1] = 0.625f;
-    sim->attr[1][2] = 0.0f;
-    sim->attr[1][3] = 1.0f;
-    sim->attr[2][0] = 0.1f;
-    sim->attr[2][1] = 0.05f;
-    sim->attr[2][2] = 0.0f;
-    sim->attr[2][3] = fog;
+    sim->attr[0][0][0] = 0.2f;
+    sim->attr[0][0][1] = 0.4f;
+    sim->attr[0][0][2] = 0.6f;
+    sim->attr[0][0][3] = 0.8f;
+    sim->attr[0][1][0] = 0.125f;
+    sim->attr[0][1][1] = 0.625f;
+    sim->attr[0][1][2] = 0.0f;
+    sim->attr[0][1][3] = 1.0f;
+    sim->attr[0][2][0] = 0.1f;
+    sim->attr[0][2][1] = 0.05f;
+    sim->attr[0][2][2] = 0.0f;
+    sim->attr[0][2][3] = fog;
     sim->sample = sample;
     samples = 0ul;
 }
@@ -96,7 +96,7 @@ static void test_fixed_shaders(void)
     CHECK(run(&sim, code, count));
     CHECK(sim.exported && sim.done && !sim.killed);
     for (chan = 0ul; chan < 4ul; ++chan) {
-        CHECK(NEAR(sim.mrt0[chan], sim.attr[0][chan]));
+        CHECK(NEAR(sim.mrt0[0][chan], sim.attr[0][0][chan]));
     }
 
     /* Replace: the texel, sampled at (u, v). */
@@ -107,7 +107,7 @@ static void test_fixed_shaders(void)
     CHECK(samples == 1ul);
     CHECK(sampled_at[0] == 0.125f && sampled_at[1] == 0.625f);
     for (chan = 0ul; chan < 4ul; ++chan) {
-        CHECK(NEAR(sim.mrt0[chan], texel_value[chan]));
+        CHECK(NEAR(sim.mrt0[0][chan], texel_value[chan]));
     }
     /* EXEC back to the one pixel after whole-quad sampling. */
     CHECK((sim.exec[0] & 0xful) == 1ul);
@@ -117,10 +117,10 @@ static void test_fixed_shaders(void)
     inputs(&sim, 1.0f);
     CHECK(run(&sim, code, count));
     for (chan = 0ul; chan < 4ul; ++chan) {
-        float expect = texel_value[chan] * sim.attr[0][chan] +
-                       (chan < 3ul ? sim.attr[2][chan] : 0.0f);
+        float expect = texel_value[chan] * sim.attr[0][0][chan] +
+                       (chan < 3ul ? sim.attr[0][2][chan] : 0.0f);
 
-        CHECK(NEAR(sim.mrt0[chan], expect));
+        CHECK(NEAR(sim.mrt0[0][chan], expect));
     }
 }
 
@@ -149,10 +149,10 @@ static void test_built_shaders(void)
     CHECK(run(&sim, code, count));
     CHECK(!sim.killed && sim.exported);
     for (chan = 0ul; chan < 3ul; ++chan) {
-        float colour = texel_value[chan] * sim.attr[0][chan];
+        float colour = texel_value[chan] * sim.attr[0][0][chan];
         float expect = fog_rgb[chan] + 0.25f * (colour - fog_rgb[chan]);
 
-        CHECK(NEAR(sim.mrt0[chan], expect));
+        CHECK(NEAR(sim.mrt0[0][chan], expect));
     }
     /* Alpha 0.75 x 0.8 = 0.6 passes GE 0.5; against 0.7 it is killed and
      * the wave ends through exp null. */
@@ -177,16 +177,16 @@ static void test_built_shaders(void)
     count = v9x_vi_shader_d3d_ps_built(&ps, code);
     CHECK(count != 0ul && count <= V9X_VI_D3D_PS_DWORDS_MAX);
     inputs(&sim, 0.25f);
-    sim.attr[2][2] = 0.7f;
+    sim.attr[0][2][2] = 0.7f;
     CHECK(run(&sim, code, count));
     for (chan = 0ul; chan < 3ul; ++chan) {
-        float colour = texel_value[chan] * sim.attr[0][chan] +
-                       sim.attr[2][chan];
+        float colour = texel_value[chan] * sim.attr[0][0][chan] +
+                       sim.attr[0][2][chan];
         float expect;
 
         colour = colour > 1.0f ? 1.0f : colour;
         expect = fog_rgb[chan] + 0.25f * (colour - fog_rgb[chan]);
-        CHECK(NEAR(sim.mrt0[chan], expect));
+        CHECK(NEAR(sim.mrt0[0][chan], expect));
     }
 
     /* DX5 MODULATE on a texture with alpha keeps the texel's alpha: the
@@ -203,13 +203,13 @@ static void test_built_shaders(void)
     count = v9x_vi_shader_d3d_ps_built(&ps, code);
     CHECK(count != 0ul && count <= V9X_VI_D3D_PS_DWORDS_MAX);
     inputs(&sim, 1.0f);
-    sim.attr[0][3] = 0.3f;
+    sim.attr[0][0][3] = 0.3f;
     CHECK(run(&sim, code, count));
     CHECK(!sim.killed && sim.exported);
     for (chan = 0ul; chan < 3ul; ++chan) {
-        CHECK(NEAR(sim.mrt0[chan], texel_value[chan] * sim.attr[0][chan]));
+        CHECK(NEAR(sim.mrt0[0][chan], texel_value[chan] * sim.attr[0][0][chan]));
     }
-    CHECK(NEAR(sim.mrt0[3], texel_value[3]));
+    CHECK(NEAR(sim.mrt0[0][3], texel_value[3]));
 
     /* Colour key on the texel: the key equal to it kills, one far away
      * does not. */
@@ -330,10 +330,10 @@ static void test_two_units(void)
             largest = count;
         }
         inputs(&sim, f);
-        sim.attr[3][0] = 0.3125f;
-        sim.attr[3][1] = 0.8125f;
-        sim.attr[3][2] = 0.0f;
-        sim.attr[3][3] = 1.0f;
+        sim.attr[0][3][0] = 0.3125f;
+        sim.attr[0][3][1] = 0.8125f;
+        sim.attr[0][3][2] = 0.0f;
+        sim.attr[0][3][3] = 1.0f;
         sim.sample = unit_sample;
         sim.memory = table;
         sim.memory_dwords = V9X_VI_TWO_UNIT_TABLE_DWORDS;
@@ -350,13 +350,13 @@ static void test_two_units(void)
             continue;
         }
         for (chan = 0ul; chan < 4ul; ++chan) {
-            expect[chan] = sim.attr[0][chan];
+            expect[chan] = sim.attr[0][0][chan];
         }
         combine_c(ps.color_op[0], ps.alpha_op[0], unit_texel[0], expect);
         combine_c(ps.color_op[1], ps.alpha_op[1], unit_texel[1], expect);
         for (chan = 0ul; chan < 3ul; ++chan) {
             if (ps.specular != 0ul) {
-                expect[chan] += sim.attr[2][chan];
+                expect[chan] += sim.attr[0][2][chan];
                 expect[chan] = expect[chan] > 1.0f ? 1.0f : expect[chan];
             }
             if (ps.fog != 0ul) {
@@ -365,10 +365,10 @@ static void test_two_units(void)
             }
         }
         for (chan = 0ul; chan < 4ul; ++chan) {
-            if (!NEAR(sim.mrt0[chan], expect[chan])) {
+            if (!NEAR(sim.mrt0[0][chan], expect[chan])) {
                 printf("  two units %lu: channel %lu %f, want %f\n",
                        (unsigned long)key, (unsigned long)chan,
-                       (double)sim.mrt0[chan], (double)expect[chan]);
+                       (double)sim.mrt0[0][chan], (double)expect[chan]);
                 bad = 1;
             }
         }
@@ -388,9 +388,9 @@ static float one(v9x_u32 op, v9x_u32 mods, float a, float b, float c)
     v9x_u32 code[3];
 
     v9x_gcn_sim_reset(&sim);
-    sim.v[1] = bits(a);
-    sim.v[2] = bits(b);
-    sim.v[3] = bits(c);
+    sim.v[0][1] = bits(a);
+    sim.v[0][2] = bits(b);
+    sim.v[0][3] = bits(c);
     v9x_vi_vop3(op, 5ul, V9X_VI_VGPR(1), V9X_VI_VGPR(2), V9X_VI_VGPR(3),
                 mods, code);
     code[2] = V9X_VI_S_ENDPGM;
@@ -438,9 +438,9 @@ static void test_ps11_instructions(void)
 
     /* v_cmp_gt_f32 into s[6:7], then v_cndmask_b32 on it. */
     v9x_gcn_sim_reset(&sim);
-    sim.v[1] = bits(0.75f);
-    sim.v[2] = bits(10.0f);
-    sim.v[3] = bits(20.0f);
+    sim.v[0][1] = bits(0.75f);
+    sim.v[0][2] = bits(10.0f);
+    sim.v[0][3] = bits(20.0f);
     v9x_vi_vop3(V9X_VI_VOPC_CMP_GT_F32, 6ul, V9X_VI_VGPR(1), 0xf0ul, 0ul,
                 0ul, code);
     v9x_vi_vop3(V9X_VI_VOP3_FROM_VOP2(V9X_VI_VOP2_CNDMASK_B32), 5ul,
@@ -448,7 +448,7 @@ static void test_ps11_instructions(void)
     code[4] = V9X_VI_S_ENDPGM;
     CHECK(run(&sim, code, 5ul));
     CHECK(sim.s[6] == 1ul && v9x_gcn_sim_vgpr(&sim, 5ul) == 20.0f);
-    sim.v[1] = bits(0.25f);
+    sim.v[0][1] = bits(0.25f);
     CHECK(run(&sim, code, 5ul));
     CHECK(sim.s[6] == 0ul && v9x_gcn_sim_vgpr(&sim, 5ul) == 10.0f);
 
@@ -534,9 +534,9 @@ static void test_ps20_instructions(void)
     v9x_gcn_sim_reset(&sim);
     sim.sample = sample;
     samples = 0ul;
-    sim.v[4] = bits(1.5f);
-    sim.v[5] = bits(0.25f);
-    sim.v[6] = bits(0.75f);
+    sim.v[0][4] = bits(1.5f);
+    sim.v[0][5] = bits(0.25f);
+    sim.v[0][6] = bits(0.75f);
     v9x_vi_image_sample(8ul, 4ul, 8ul, 16ul, 0xful, code);
     code[0] = (code[0] & ~V9X_VI_MIMG_OP_MASK) | V9X_VI_MIMG_SAMPLE_B;
     code[2] = V9X_VI_S_ENDPGM;
@@ -546,12 +546,174 @@ static void test_ps20_instructions(void)
 
     /* The depth export: channel 0 of MRTZ. */
     v9x_gcn_sim_reset(&sim);
-    sim.v[7] = bits(0.375f);
+    sim.v[0][7] = bits(0.375f);
     v9x_vi_exp(V9X_VI_EXP_MRTZ, 0, 0, 7ul, 7ul, 7ul, 7ul, code);
     code[0] = (code[0] & ~V9X_VI_EXP_EN_MASK) | 1ul;
     code[2] = V9X_VI_S_ENDPGM;
     CHECK(run(&sim, code, 3ul));
-    CHECK(sim.depth_exported && sim.depth == 0.375f && !sim.done);
+    CHECK(sim.depth_exported && sim.depth[0] == 0.375f && !sim.done);
+}
+
+/* A quad of lanes, EXEC as given, v1 = values (step 3b). */
+static void quad(struct v9x_gcn_sim *sim, v9x_u32 exec, const float *v1)
+{
+    v9x_u32 lane;
+    v9x_u32 n;
+
+    v9x_gcn_sim_reset(sim);
+    sim->lanes = 4ul;
+    sim->exec[0] = exec;
+    for (lane = 0ul; lane < 4ul; ++lane) {
+        for (n = 2ul; n < V9X_GCN_SIM_VGPRS; ++n) {
+            sim->v[lane][n] = 0xccccccccul;
+        }
+        sim->v[lane][1] = bits(v1[lane]);
+    }
+    sim->sample = sample;
+    samples = 0ul;
+}
+
+static int lanes_are(const struct v9x_gcn_sim *sim, v9x_u32 n, float a,
+                     float b, float c, float d)
+{
+    return v9x_gcn_sim_lane_vgpr(sim, 0ul, n) == a &&
+           v9x_gcn_sim_lane_vgpr(sim, 1ul, n) == b &&
+           v9x_gcn_sim_lane_vgpr(sim, 2ul, n) == c &&
+           v9x_gcn_sim_lane_vgpr(sim, 3ul, n) == d;
+}
+
+/* Four lanes under EXEC: each VALU lane its own, a compare one bit per
+ * lane (0 for a lane EXEC lacks), v_cndmask its lane's bit, s_wqm the
+ * whole quad. */
+static void test_quad_lanes(void)
+{
+    static const float v1[4] = { 0.2f, 0.7f, 0.9f, 0.1f };
+    struct v9x_gcn_sim sim;
+    v9x_u32 code[16];
+
+    quad(&sim, 0xful, v1);
+    code[0] = v9x_vi_vop2(V9X_VI_VOP2_ADD_F32, 2ul, V9X_VI_FLOAT_1, 1ul);
+    code[1] = v9x_vi_vopc(V9X_VI_VOPC_CMP_LT_F32, 0xf0ul, 1ul);
+    v9x_vi_vop3(V9X_VI_VOP3_FROM_VOP2(V9X_VI_VOP2_CNDMASK_B32), 3ul, 0x80ul,
+                V9X_VI_FLOAT_1, V9X_VCC, 0ul, code + 2);
+    code[4] = V9X_VI_S_ENDPGM;
+    CHECK(run(&sim, code, 5ul));
+    CHECK(lanes_are(&sim, 2ul, 1.2f, 1.7f, 1.9f, 1.1f));
+    CHECK(sim.vcc[0] == 0x6ul);
+    CHECK(lanes_are(&sim, 3ul, 0.0f, 1.0f, 1.0f, 0.0f));
+
+    /* Lanes 0 and 2 only: lanes 1 and 3 keep what they had, and their
+     * compare bits are 0; s_wqm_b64 turns the quad back on. */
+    quad(&sim, 0x5ul, v1);
+    code[0] = v9x_vi_vop1(V9X_VI_VOP1_MOV_B32, 4ul, V9X_VI_FLOAT_1);
+    code[1] = v9x_vi_vopc(V9X_VI_VOPC_CMP_LT_F32, 0xf0ul, 1ul);
+    code[2] = v9x_vi_s_wqm_b64(V9X_VI_EXEC, V9X_VI_EXEC);
+    code[3] = V9X_VI_S_ENDPGM;
+    CHECK(run(&sim, code, 4ul));
+    CHECK(sim.v[1][4] == 0xccccccccul && sim.v[3][4] == 0xccccccccul &&
+          v9x_gcn_sim_lane_vgpr(&sim, 0ul, 4ul) == 1.0f &&
+          v9x_gcn_sim_lane_vgpr(&sim, 2ul, 4ul) == 1.0f);
+    CHECK(sim.vcc[0] == 0x4ul && sim.exec[0] == 0xful);
+
+    /* image_sample with lane 3 off: three lookups, and every lane's
+     * address seen, as the hardware's derivatives would see it. */
+    quad(&sim, 0x7ul, v1);
+    v9x_vi_image_sample(8ul, 1ul, 8ul, 16ul, 0xful, code);
+    code[2] = V9X_VI_S_ENDPGM;
+    CHECK(run(&sim, code, 3ul));
+    CHECK(samples == 3ul && sim.address[3][0] == 0.1f &&
+          sim.address[1][0] == 0.7f);
+    CHECK(sim.v[3][8] == 0xccccccccul &&
+          v9x_gcn_sim_lane_vgpr(&sim, 2ul, 8ul) == texel_value[0]);
+
+    /* An export from lanes 0, 1 and 3: those exported, lane 2 killed. */
+    quad(&sim, 0xbul, v1);
+    v9x_vi_exp(V9X_VI_EXP_MRT0, 1, 1, 1ul, 1ul, 1ul, 1ul, code);
+    code[2] = V9X_VI_S_ENDPGM;
+    CHECK(run(&sim, code, 3ul));
+    CHECK(sim.exported == 0xbul && sim.killed == 0x4ul &&
+          sim.mrt0[3][2] == 0.1f && sim.mrt0[2][0] == 0.0f);
+}
+
+/* Structured flow control as the scalar unit builds it: if/else with
+ * s_and_saveexec and s_andn2, a uniform loop on SCC, a divergent loop
+ * that drops lanes from EXEC, and s_cbranch_vccz. */
+static void test_branches(void)
+{
+    static const float split[4] = { 0.2f, 0.7f, 0.9f, 0.1f };
+    static const float high[4] = { 0.6f, 0.7f, 0.9f, 0.8f };
+    static const float counts[4] = { 1.5f, 3.5f, 0.5f, 2.5f };
+    struct v9x_gcn_sim sim;
+    v9x_u32 code[16];
+    v9x_u32 n = 0ul;
+
+    /* if (0.5 < v1) v5 = 1 else v5 = 2; v6 = v5 + 0.5. */
+    code[n++] = v9x_vi_vopc(V9X_VI_VOPC_CMP_LT_F32, 0xf0ul, 1ul);
+    code[n++] = V9X_VI_SOP1(V9X_VI_SOP1_AND_SAVEEXEC_B64, 10ul, V9X_VCC);
+    code[n++] = V9X_VI_SOPP(V9X_VI_SOPP_OP_CBRANCH_EXECZ, 1ul);    /* to 4 */
+    code[n++] = v9x_vi_vop1(V9X_VI_VOP1_MOV_B32, 5ul, V9X_VI_FLOAT_1);
+    code[n++] = V9X_VI_SOP2(V9X_VI_SOP2_ANDN2_B64, V9X_VI_EXEC, 10ul,
+                            V9X_VI_EXEC);
+    code[n++] = V9X_VI_SOPP(V9X_VI_SOPP_OP_CBRANCH_EXECZ, 1ul);    /* to 7 */
+    code[n++] = v9x_vi_vop1(V9X_VI_VOP1_MOV_B32, 5ul, 0xf4ul);   /* 2.0 */
+    code[n++] = v9x_vi_s_mov_b64(V9X_VI_EXEC, 10ul);
+    code[n++] = v9x_vi_vop2(V9X_VI_VOP2_ADD_F32, 6ul, 0xf0ul, 5ul);
+    code[n++] = V9X_VI_S_ENDPGM;
+    quad(&sim, 0xful, split);
+    CHECK(run(&sim, code, n));
+    CHECK(lanes_are(&sim, 5ul, 2.0f, 1.0f, 1.0f, 2.0f));
+    CHECK(lanes_are(&sim, 6ul, 2.5f, 1.5f, 1.5f, 2.5f));
+    CHECK(sim.exec[0] == 0xful && sim.s[10] == 0xful);
+    /* Every lane takes the if: the else is skipped, 9 words run. */
+    quad(&sim, 0xful, high);
+    CHECK(run(&sim, code, n));
+    CHECK(lanes_are(&sim, 5ul, 1.0f, 1.0f, 1.0f, 1.0f));
+    CHECK(sim.executed == 9ul);
+
+    /* for (s12 = 0; s12 < 3; ++s12) v7 += 1. */
+    n = 0ul;
+    code[n++] = V9X_VI_SOP1(0x00ul, 12ul, 0x80ul);              /* s_mov 0 */
+    code[n++] = v9x_vi_vop1(V9X_VI_VOP1_MOV_B32, 7ul, 0x80ul);
+    code[n++] = v9x_vi_vop2(V9X_VI_VOP2_ADD_F32, 7ul, V9X_VI_FLOAT_1, 7ul);
+    code[n++] = V9X_VI_SOP2(V9X_VI_SOP2_ADD_U32, 12ul, 12ul, 0x81ul);
+    code[n++] = V9X_VI_SOPC(V9X_VI_SOPC_CMP_LT_U32, 12ul, 0x83ul);
+    code[n++] = V9X_VI_SOPP(V9X_VI_SOPP_OP_CBRANCH_SCC1, 0xfffcul); /* to 2 */
+    code[n++] = V9X_VI_S_ENDPGM;
+    quad(&sim, 0xful, split);
+    CHECK(run(&sim, code, n));
+    CHECK(lanes_are(&sim, 7ul, 3.0f, 3.0f, 3.0f, 3.0f) && sim.s[12] == 3ul);
+
+    /* do { v7 += 1 } while (v7 < v1): each lane leaves EXEC when done. */
+    n = 0ul;
+    code[n++] = v9x_vi_s_mov_b64(10ul, V9X_VI_EXEC);
+    code[n++] = v9x_vi_vop1(V9X_VI_VOP1_MOV_B32, 7ul, 0x80ul);
+    code[n++] = v9x_vi_vop2(V9X_VI_VOP2_ADD_F32, 7ul, V9X_VI_FLOAT_1, 7ul);
+    code[n++] = v9x_vi_vopc(V9X_VI_VOPC_CMP_LT_F32, V9X_VI_VGPR(7), 1ul);
+    code[n++] = V9X_VI_SOP2(V9X_VI_SOP2_AND_B64, V9X_VI_EXEC, V9X_VI_EXEC,
+                            V9X_VCC);
+    code[n++] = V9X_VI_SOPP(V9X_VI_SOPP_OP_CBRANCH_EXECNZ, 0xfffcul); /* 2 */
+    code[n++] = v9x_vi_s_mov_b64(V9X_VI_EXEC, 10ul);
+    code[n++] = V9X_VI_S_ENDPGM;
+    quad(&sim, 0xful, counts);
+    CHECK(run(&sim, code, n));
+    CHECK(lanes_are(&sim, 7ul, 2.0f, 4.0f, 1.0f, 3.0f));
+    CHECK(sim.exec[0] == 0xful);
+
+    /* s_cbranch_vccz past a write when no lane compares true; s_sub_u32
+     * borrows into SCC; s_or and s_xor on pairs. */
+    n = 0ul;
+    code[n++] = v9x_vi_vopc(V9X_VI_VOPC_CMP_GT_F32, 0x80ul, 1ul);
+    code[n++] = V9X_VI_SOPP(V9X_VI_SOPP_OP_CBRANCH_VCCZ, 1ul);
+    code[n++] = v9x_vi_vop1(V9X_VI_VOP1_MOV_B32, 8ul, V9X_VI_FLOAT_1);
+    code[n++] = V9X_VI_SOP2(V9X_VI_SOP2_SUB_U32, 12ul, 0x81ul, 0x82ul);
+    code[n++] = V9X_VI_SOP2(V9X_VI_SOP2_OR_B64, 14ul, V9X_VI_EXEC, 0x90ul);
+    code[n++] = V9X_VI_SOP2(V9X_VI_SOP2_XOR_B64, 16ul, 14ul, 0x83ul);
+    code[n++] = V9X_VI_S_ENDPGM;
+    quad(&sim, 0x3ul, split);
+    CHECK(run(&sim, code, n));
+    CHECK(sim.v[0][8] == 0xccccccccul && sim.vcc[0] == 0ul);
+    CHECK(sim.s[12] == 0xfffffffful && sim.scc != 0ul);
+    CHECK(sim.s[14] == 0x13ul && sim.s[15] == 0ul && sim.s[16] == 0x10ul);
 }
 
 unsigned int v9x_run_gcn_sim_tests(void)
@@ -561,6 +723,8 @@ unsigned int v9x_run_gcn_sim_tests(void)
     test_built_shaders();
     test_ps11_instructions();
     test_ps20_instructions();
+    test_quad_lanes();
+    test_branches();
     test_two_units();
     return failures;
 }
