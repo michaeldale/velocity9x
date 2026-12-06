@@ -62,7 +62,9 @@ if ($failed -ne 0) {
 # is committed so the probe builds without fxc.
 $probeShaders = @(
     @{ Name = 'd9_sm3_outputs_vs'; Effect = 'sm3_vs_outputs.fx'; Entry = 'VS'; Target = 'vs_3_0' },
-    @{ Name = 'd9_sm3_outputs_ps'; Effect = 'sm3_vs_outputs.fx'; Entry = 'PS'; Target = 'ps_3_0' }
+    @{ Name = 'd9_sm3_outputs_ps'; Effect = 'sm3_vs_outputs.fx'; Entry = 'PS'; Target = 'ps_3_0' },
+    @{ Name = 'd9_sm3_flow_vs'; Effect = 'sm3_flow_hlsl.fx'; Entry = 'VS'; Target = 'vs_3_0' },
+    @{ Name = 'd9_sm3_flow_ps'; Effect = 'sm3_flow_hlsl.fx'; Entry = 'PS'; Target = 'ps_3_0' }
 )
 $header = New-Object System.Text.StringBuilder
 [void]$header.AppendLine('/*')

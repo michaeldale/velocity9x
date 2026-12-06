@@ -169,8 +169,16 @@ static V9X_D3D_CONTEXT v9x_d3d_contexts[V9X_D3D_CONTEXT_COUNT];
  * it (stage N's TEXCOORDINDEX also names the set t N reads); and the
  * triangles drawn and draws dropped under a 2.0 shader.
  */
+/* PS 3.0's integer and boolean registers, i0-i15 and b0-b15 (d3dhal.h
+ * 2424-2494). */
+#define V9X_D3D_PS9_INTS 16ul
+
 typedef struct v9x_d3d_ps9_state {
     float constants[V9X_D3D_PS9_CONSTANTS][4];
+    /* SETPIXELSHADERCONSTI's i0-i15 and SETPIXELSHADERCONSTB's b0-b15,
+     * which a 3.0 program's loops and branches read (PS 3.0 slice 5b). */
+    v9x_s32 ints[V9X_D3D_PS9_INTS][4];
+    v9x_u32 bools[V9X_D3D_PS9_INTS];
     V9X_D3D_PS_STAGE stage[V9X_D3D_PS9_SAMPLERS];
     DWORD triangles;
     DWORD dropped;
@@ -2946,6 +2954,12 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
                         for (i = 0ul; i < 4ul; ++i) {
                             ps9->constants[s][i] = 0.0f;
                         }
+                    }
+                    for (s = 0ul; s < V9X_D3D_PS9_INTS; ++s) {
+                        for (i = 0ul; i < 4ul; ++i) {
+                            ps9->ints[s][i] = 0;
+                        }
+                        ps9->bools[s] = 0ul;
                     }
                     for (s = 0ul; s < V9X_D3D_PS9_SAMPLERS; ++s) {
                         v9x_d3d_ps_stage_reset(&ps9->stage[s], s);
@@ -8682,6 +8696,9 @@ static void v9x_d3d_ps9_begin(const V9X_D3D_ENGINE_OPS *ops,
     batch->shader.serial = shader->serial;
     batch->shader.constants =
         (const float (*)[4])v9x_d3d_ps9_state(context)->constants;
+    batch->shader.ints =
+        (const v9x_s32 (*)[4])v9x_d3d_ps9_state(context)->ints;
+    batch->shader.bools = v9x_d3d_ps9_state(context)->bools;
     /* t N reads the set stage N's TEXCOORDINDEX names, except under a
      * ps_3_0, whose inputs are matched by semantic: TEXCOORDk is set k,
      * whatever the stages say (the wide vertex's slot k, which the
@@ -9179,6 +9196,37 @@ static void v9x_d3d_ddi9_log_decl(const DWORD *entry, DWORD fvf)
  * caps say should not come are logged: what the runtime sends is what
  * this step is for.
  */
+/* count SETPIXELSHADERCONSTI (ints) or SETPIXELSHADERCONSTB entries at
+ * payload into ps9: registers past i15/b15 are dropped, as
+ * v9x_d3d_ps9_set_constants drops those past c31. */
+static void v9x_d3d_ps9_set_ints_bools(V9X_D3D_PS9_STATE *ps9, int ints,
+                                       v9x_u32 count, const v9x_u8 *payload)
+{
+    DWORD at = 0ul;
+    v9x_u32 i;
+    v9x_u32 r;
+    v9x_u32 k;
+
+    for (i = 0ul; i < count; ++i) {
+        const DWORD *entry = (const DWORD *)(payload + at);
+        const DWORD *values = entry + 2;
+
+        for (r = 0ul; r < entry[1]; ++r) {
+            if (entry[0] + r >= V9X_D3D_PS9_INTS || entry[0] + r < entry[0]) {
+                break;
+            }
+            if (ints) {
+                for (k = 0ul; k < 4ul; ++k) {
+                    ps9->ints[entry[0] + r][k] = (v9x_s32)values[4ul * r + k];
+                }
+            } else {
+                ps9->bools[entry[0] + r] = values[r];
+            }
+        }
+        at += 8ul + entry[1] * (ints ? 16ul : 4ul);
+    }
+}
+
 static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
                            const v9x_u8 *payload, v9x_u32 bytes)
 {
@@ -9398,9 +9446,21 @@ static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
         v9x_d3d_dp2_draw_run();
         return 0;
 
+    case V9X_DP2OP_SETPIXELSHADERCONSTI:
+    case V9X_DP2OP_SETPIXELSHADERCONSTB:
+        /* Each entry dwRegister, dwCount, then dwCount registers: four
+         * INT32s each for I, one BOOL DWORD for B (d3dhal.h 1390-1397,
+         * 1291-1298); the walker has checked the lengths. */
+        v9x_d3d_dp2_draw_run();
+        v9x_d3d_ps9_set_ints_bools(v9x_d3d_ps9_state(context),
+                                   op == V9X_DP2OP_SETPIXELSHADERCONSTI,
+                                   count, payload);
+        return 1;
+
     default:
-        /* Declarations and functions made or deleted, and integer and
-         * boolean constants: nothing reads them with VS 0 and PS 1.1. */
+        /* Declarations and functions made or deleted, and the vertex
+         * shader's integer and boolean constants: nothing reads them
+         * with VS 0. */
         return 1;
     }
 }

@@ -70,6 +70,8 @@
 #define DEV9_CREATE_PIXEL_SHADER 106
 #define DEV9_SET_PIXEL_SHADER 107
 #define DEV9_SET_PIXEL_SHADER_CONSTANT_F 109
+#define DEV9_SET_PIXEL_SHADER_CONSTANT_I 111
+#define DEV9_SET_PIXEL_SHADER_CONSTANT_B 113
 /* IDirect3DDevice9 slots for the vs_3_0 rows (umd3d9.h order). */
 #define DEV9_CREATE_VERTEX_DECLARATION 86
 #define DEV9_SET_VERTEX_DECLARATION 87
@@ -221,6 +223,10 @@ typedef HRESULT (WINAPI *d9_create_ps_fn)(D9_OBJECT *, const DWORD *,
 typedef HRESULT (WINAPI *d9_set_ps_fn)(D9_OBJECT *, D9_OBJECT *);
 typedef HRESULT (WINAPI *d9_ps_const_fn)(D9_OBJECT *, UINT, const float *,
                                          UINT);
+typedef HRESULT (WINAPI *d9_ps_const_i_fn)(D9_OBJECT *, UINT, const int *,
+                                           UINT);
+typedef HRESULT (WINAPI *d9_ps_const_b_fn)(D9_OBJECT *, UINT, const BOOL *,
+                                           UINT);
 typedef HRESULT (WINAPI *d9_tex_lock_fn)(D9_OBJECT *, UINT, D9_LOCKED *,
                                          const RECT *, DWORD);
 typedef HRESULT (WINAPI *d9_tex_unlock_fn)(D9_OBJECT *, UINT);
@@ -1024,6 +1030,115 @@ static int d9_sm3_outputs(D9_OBJECT *device)
     return pass;
 }
 
+/*
+ * Pixel shader 3.0's flow control (slice 5b), where the HAL reports PS
+ * 3.0: tools\diag\sm3-effects\sm3_flow_hlsl.fx's pair as fxc compiled it.
+ * The ps_3_0 runs rep i0 with a break inside an if, an if/else on y, and
+ * if b0 around a nested rep, with i0 = 8 and b0 = TRUE set here, so the
+ * integer and boolean constants reach the driver (SETPIXELSHADERCONSTI/B).
+ * Each of eight bands across x has its own loop count; each is read above
+ * and below the middle, where the if/else goes each way. Green when all
+ * sixteen are, else red (the loop), blue (the if/else) or yellow (b0 or
+ * the nested rep). 1 when right, or skipped.
+ */
+static int d9_sm3_flow(D9_OBJECT *device)
+{
+    static const float identity[16] = {
+        1.0f, 0.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,  0.0f, 0.0f, 0.0f, 1.0f
+    };
+    /* POSITION FLOAT3, then D3DDECL_END, as d9_sm3_outputs's. */
+    static const WORD elements[8] = {
+        0u, 0u, 2u, 0u,
+        0xffu, 0u, 17u, 0u
+    };
+    static const float quad[18] = {
+        -1.0f,  1.0f, 0.5f,   1.0f,  1.0f, 0.5f,  -1.0f, -1.0f, 0.5f,
+         1.0f,  1.0f, 0.5f,   1.0f, -1.0f, 0.5f,  -1.0f, -1.0f, 0.5f
+    };
+    static const int count[4] = { 8, 0, 1, 0 };
+    static const BOOL flip[1] = { TRUE };
+    UINT x[16];
+    UINT y[16];
+    D9_OBJECT *decl = 0;
+    D9_OBJECT *vs = 0;
+    D9_OBJECT *ps = 0;
+    DWORD argb[16];
+    char key[24];
+    HRESULT hr;
+    DWORD i;
+    int pass = 0;
+
+    if (d9_ps_version < D9_PS_3_0) {
+        d9_line("Sm3Flow", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+
+    /* Band k's middle, a quarter of the way down and up. */
+    for (i = 0ul; i < 16ul; ++i) {
+        x[i] = (UINT)((2ul * (i & 7ul) + 1ul) * D9_SIDE / 16ul);
+        y[i] = (UINT)(i < 8ul ? D9_SIDE / 4u : 3u * D9_SIDE / 4u);
+    }
+
+    d9_line("Stage", "sm3-flow");
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_DECLARATION])(
+        device, (const DWORD *)elements, &decl);
+    d9_hx("Sm3FlowDeclHr", (DWORD)hr);
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_SHADER])(
+        device, d9_sm3_flow_vs, &vs);
+    d9_hx("Sm3FlowVsCreateHr", (DWORD)hr);
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_sm3_flow_ps, &ps);
+    d9_hx("Sm3FlowPsCreateHr", (DWORD)hr);
+    if (decl == 0 || vs == 0 || ps == 0) {
+        d9_line("Sm3Flow", "NO-SHADER");
+        d9_release(decl);
+        d9_release(vs);
+        d9_release(ps);
+        return 0;
+    }
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_DECLARATION])(device, decl);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, vs);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_F])(
+        device, 0u, identity, 4u);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, ps);
+    hr = ((d9_ps_const_i_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_I])(
+        device, 0u, count, 1u);
+    d9_hx("Sm3FlowConstIHr", (DWORD)hr);
+    hr = ((d9_ps_const_b_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_B])(
+        device, 0u, flip, 1u);
+    d9_hx("Sm3FlowConstBHr", (DWORD)hr);
+
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    hr = ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 2u, quad, 3u * sizeof(float));
+    d9_hx("Sm3FlowDrawHr", (DWORD)hr);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    if (d9_read(device, "Sm3Flow", 16ul, x, y, argb)) {
+        pass = 1;
+        for (i = 0ul; i < 16ul; ++i) {
+            wsprintfA(key, "Sm3FlowPixel%lu", (unsigned long)i);
+            d9_hx(key, argb[i]);
+            if (!d9_matches(argb[i], D9_GREEN)) {
+                pass = 0;
+            }
+        }
+    } else {
+        d9_line("Sm3Flow", "FORMAT");
+    }
+
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, 0);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_DECLARATION])(device, 0);
+    d9_release(decl);
+    d9_release(vs);
+    d9_release(ps);
+    d9_line("Sm3Flow", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
 /* A full-target quad at vertex depth z under the bound shader, with c30
  * = depth (the depth shader's oDepth) and c31 = colour, inside the
  * current scene; nothing cleared or read. */
@@ -1499,6 +1614,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_contexts(d3d, device) && pass;
     pass = d9_vs20_outputs(device) && pass;
     pass = d9_sm3_outputs(device) && pass;
+    pass = d9_sm3_flow(device) && pass;
 
     d9_line("Stage", "present");
     hr = ((d9_present_fn)device->vtbl[DEV9_PRESENT])(device, 0, 0, 0, 0);

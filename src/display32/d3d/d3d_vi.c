@@ -1675,6 +1675,10 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     v9x_vi_ps20_constants(shader->program, shader->constants,
                           V9X_R3D_SHADER9_CONSTANTS,
                           v9x_d3d_vi_ps9_table + V9X_VI_PS20_CONST_TABLE);
+    v9x_vi_ps20_ints(shader->program, shader->ints,
+                     v9x_d3d_vi_ps9_table + V9X_VI_PS20_CONST_TABLE);
+    v9x_vi_ps20_bools(shader->program, shader->bools,
+                      v9x_d3d_vi_ps9_table + V9X_VI_PS20_CONST_TABLE);
     if (ps1x) {
         v9x_vi_ps20_bump((const float (*)[4])shader->bump,
                          v9x_d3d_vi_ps9_table + V9X_VI_PS20_CONST_TABLE);

@@ -28,6 +28,12 @@
 #include "velocity9x/vi_ps20.h"
 #include "velocity9x/vi_shader.h"
 
+/* V9XD9's SM3 shaders as fxc compiled them (scripts\compile-sm3-
+ * effects.ps1), so the host runs the tokens the card row draws. */
+#define DWORD v9x_u32
+#include "../../tools/diag/d3d9_probe_sm3.h"
+#undef DWORD
+
 static unsigned int failures;
 #define CHECK(e) do { if (!(e)) { ++failures; \
     printf("FAIL %s:%u: %s\n", __FILE__, (unsigned int)__LINE__, #e); \
@@ -190,6 +196,9 @@ static v9x_u32 unbound_on;
 /* A 1.4 program's stages: bump matrices and cube maps; and the range
  * every 1.x case runs with, 8, the least a 1.4 device may claim. */
 static V9X_SM_STAGES stages14;
+/* The application's integer and boolean constants (3.0 flow control). */
+static v9x_s32 app_i[16][4];
+static v9x_u32 app_b[16];
 #define MAX1X 8.0f
 static v9x_u32 alpha_on;
 static v9x_u32 alpha_func;
@@ -460,6 +469,8 @@ static void fill_memory(void)
     v9x_vi_ps20_bump((const float (*)[4])stages14.bump, memory + CONST_AT);
     v9x_vi_ps20_luminance((const float (*)[2])stages14.luminance,
                           memory + CONST_AT);
+    v9x_vi_ps20_ints(&program, (const v9x_s32 (*)[4])app_i, memory + CONST_AT);
+    v9x_vi_ps20_bools(&program, app_b, memory + CONST_AT);
 }
 
 static int parse(const char *name, const v9x_u32 *tokens, v9x_u32 count)
@@ -657,6 +668,8 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
         constants.c_count = 32ul;
         constants.stages = &stages14;
         constants.ps1x_max = MAX1X;
+        memcpy(constants.i, app_i, sizeof(constants.i));
+        memcpy(constants.b, app_b, sizeof(constants.b));
         if (v9x_sm_run(&program, &constants, &quad, interpreter_sample, 0,
                        &result) != V9X_SM_OK) {
             printf("FAIL %s: the interpreter does not run it\n", name);
@@ -1237,8 +1250,172 @@ static const v9x_u32 ps30_texture[] = {
     END
 };
 
+/* Pixel shader 3.0 flow control (slice 5b). Files: I 7 (i#), B 14 (b#),
+ * AL 15, LB 18 (labels), P 19 (p0). D3DSPC compares: GT 1, EQ 2, GE 3,
+ * LT 4, NE 5, LE 6. */
+#define I3  7u
+#define B3  14u
+#define AL3 15u
+#define LB3 18u
+#define P3  19u
+#define PRED3   0x10000000ul
+#define NOTP    (13ul << 24)
+#define DEFI(n, x, y, z, w) OP(48, 5), DST(I3, n, 0xf), x, y, z, w
+#define DEFB(n, v) OP(47, 2), DST(B3, n, 0x1), v
+#define IFC(cmp) OPC(41, 2, cmp)
+#define ELSE3   OP(42, 0)
+#define ENDIF3  OP(43, 0)
+#define REP3(n) OP(38, 1), SRC(I3, n, XYZW)
+#define ENDREP3 OP(39, 0)
+#define BREAK3  OP(44, 0)
+#define BREAKC(cmp) OPC(45, 2, cmp)
+
+/* if/else nested and divergent: v0 crosses zero inside the quads. */
+static const v9x_u32 ps30_if[] = {
+    PS(3, 0),
+    DCL_IN(U_TEXCOORD, 0, 0),
+    DCL_IN(U_TEXCOORD, 1, 1),
+    DEF(0, FHALF, F0, F1, FM1),
+    OP(MOV, 2), DST(R, 0, 0xf), SRC(C, 0, YYYY),
+    IFC(1), SRC(V, 0, XXXX), SRC(C, 0, YYYY),
+        OP(MOV, 2), DST(R, 0, 0xf), SRC(V, 1, XYZW),
+        IFC(4), SRC(V, 0, YYYY), SRC(C, 0, XXXX),
+            OP(ADD, 3), DST(R, 0, 0xf), SRC(R, 0, XYZW), SRC(C, 0, ZZZZ),
+        ENDIF3,
+    ELSE3,
+        OP(MOV, 2), DST(R, 0, 0xf), SRC(V, 1, XYZW) | NEGATE,
+    ENDIF3,
+    /* Each compare on equal operands: GE LE EQ hold, GT LT NE do not. */
+    OP(MOV, 2), DST(R, 1, 0xf), SRC(C, 0, YYYY),
+    IFC(1), SRC(V, 1, XXXX), SRC(V, 1, XXXX),
+        OP(ADD, 3), DST(R, 1, 0x1), SRC(R, 1, XXXX), SRC(C, 0, ZZZZ),
+    ENDIF3,
+    IFC(3), SRC(V, 1, XXXX), SRC(V, 1, XXXX),
+        OP(ADD, 3), DST(R, 1, 0x1), SRC(R, 1, XXXX), SRC(C, 0, XXXX),
+    ENDIF3,
+    IFC(4), SRC(V, 1, YYYY), SRC(V, 1, YYYY),
+        OP(ADD, 3), DST(R, 1, 0x2), SRC(R, 1, YYYY), SRC(C, 0, ZZZZ),
+    ENDIF3,
+    IFC(6), SRC(V, 1, YYYY), SRC(V, 1, YYYY),
+        OP(ADD, 3), DST(R, 1, 0x2), SRC(R, 1, YYYY), SRC(C, 0, XXXX),
+    ENDIF3,
+    IFC(2), SRC(V, 1, ZZZZ), SRC(V, 1, ZZZZ),
+        OP(ADD, 3), DST(R, 1, 0x4), SRC(R, 1, ZZZZ), SRC(C, 0, XXXX),
+    ENDIF3,
+    IFC(5), SRC(V, 1, ZZZZ), SRC(V, 1, ZZZZ),
+        OP(ADD, 3), DST(R, 1, 0x4), SRC(R, 1, ZZZZ), SRC(C, 0, ZZZZ),
+    ENDIF3,
+    OP(ADD, 3), DST(R, 0, 0xf), SRC(R, 0, XYZW), SRC(R, 1, XYZW),
+    OP(MOV, 2), DST(OC, 0, 0xf), SRC(R, 0, XYZW),
+    END
+};
+
+/* rep loops: a breakc, a break inside an if, an inner rep. */
+static const v9x_u32 ps30_loop[] = {
+    PS(3, 0),
+    DCL_IN(U_TEXCOORD, 0, 0),
+    DCL_IN(U_TEXCOORD, 1, 1),
+    DEFI(0, 6ul, 0ul, 1ul, 0ul),
+    DEFI(1, 3ul, 0ul, 1ul, 0ul),
+    DEF(0, F0, FQ, F1, F2),
+    OP(MOV, 2), DST(R, 0, 0xf), SRC(C, 0, XXXX),
+    REP3(0),
+        OP(ADD, 3), DST(R, 0, 0xf), SRC(R, 0, XYZW), SRC(V, 0, XYZW),
+        BREAKC(1), SRC(R, 0, XXXX), SRC(C, 0, YYYY),
+        OP(ADD, 3), DST(R, 0, 0x8), SRC(R, 0, WWWW), SRC(C, 0, ZZZZ),
+        IFC(4), SRC(R, 0, YYYY), SRC(V, 1, XXXX),
+            BREAK3,
+        ENDIF3,
+        REP3(1),
+            OP(ADD, 3), DST(R, 0, 0x4), SRC(R, 0, ZZZZ), SRC(C, 0, YYYY),
+        ENDREP3,
+    ENDREP3,
+    OP(MOV, 2), DST(OC, 0, 0xf), SRC(R, 0, XYZW),
+    END
+};
+
+/* setp, predicated writes (!p0 too), if p0, callnz on p0 and on b0, call. */
+static const v9x_u32 ps30_pred[] = {
+    PS(3, 0),
+    DCL_IN(U_TEXCOORD, 0, 0),
+    DCL_IN(U_TEXCOORD, 1, 1),
+    DEF(0, F0, FHALF, F1, FM1),
+    DEF(1, FQ, FQ, FQ, FQ),
+    OPC(94, 3, 1), DST(P3, 0, 0xf), SRC(V, 0, XYZW), SRC(C, 0, XXXX),
+    OP(MOV, 2), DST(R, 0, 0xf), SRC(V, 1, XYZW),
+    OP(ADD, 4) | PRED3, DST(R, 0, 0xf), SRC(P3, 0, XYZW),
+        SRC(R, 0, XYZW), SRC(C, 0, ZZZZ),
+    OP(MUL, 4) | PRED3, DST(R, 0, 0x2), SRC(P3, 0, XXXX) | NOTP,
+        SRC(R, 0, XYZW), SRC(C, 0, WWWW),
+    OP(40, 1), SRC(P3, 0, YYYY),
+        OP(ADD, 3), DST(R, 0, 0x8), SRC(R, 0, WWWW), SRC(C, 1, XXXX),
+    ENDIF3,
+    OP(26, 2), SRC(LB3, 0, XYZW), SRC(P3, 0, ZZZZ),
+    OP(26, 2), SRC(LB3, 1, XYZW), SRC(B3, 0, XXXX),
+    OP(25, 1), SRC(LB3, 1, XYZW),
+    OP(MOV, 2), DST(OC, 0, 0xf), SRC(R, 0, XYZW),
+    OP(28, 0),
+    OP(30, 1), SRC(LB3, 0, XYZW),
+        OP(MUL, 3), DST(R, 0, 0x7), SRC(R, 0, XYZW), SRC(C, 0, YYYY),
+    OP(28, 0),
+    OP(30, 1), SRC(LB3, 1, XYZW),
+        OP(ADD, 3), DST(R, 0, 0x1), SRC(R, 0, XXXX), SRC(C, 1, YYYY),
+    OP(28, 0),
+    END
+};
+
+/* The application's i# and b#: rep i2 (4 turns), rep i3 (-2, so none),
+ * if b1 (false), if b2 (defb true over the application's false). */
+static const v9x_u32 ps30_consts[] = {
+    PS(3, 0),
+    DCL_IN(U_TEXCOORD, 0, 0),
+    DEFB(2, 1ul),
+    DEF(0, F0, F1, FHALF, F0),
+    OP(MOV, 2), DST(R, 0, 0xf), SRC(C, 0, XXXX),
+    REP3(2),
+        OP(ADD, 3), DST(R, 0, 0x1), SRC(R, 0, XXXX), SRC(C, 0, YYYY),
+    ENDREP3,
+    REP3(3),
+        OP(ADD, 3), DST(R, 0, 0x2), SRC(R, 0, YYYY), SRC(C, 0, YYYY),
+    ENDREP3,
+    OP(40, 1), SRC(B3, 1, XXXX),
+        OP(MOV, 2), DST(R, 0, 0x4), SRC(C, 0, YYYY),
+    ELSE3,
+        OP(MOV, 2), DST(R, 0, 0x4), SRC(C, 0, ZZZZ),
+    ENDIF3,
+    OP(40, 1), SRC(B3, 2, XXXX),
+        OP(ADD, 3), DST(R, 0, 0x8), SRC(V, 0, XXXX), SRC(C, 0, YYYY),
+    ENDIF3,
+    OP(MOV, 2), DST(OC, 0, 0xf), SRC(R, 0, XYZW),
+    END
+};
+
+/* Refused in slice 5b: v0[aL] (slice 5d), a predicated texld. */
+static const v9x_u32 ps30_rel[] = {
+    PS(3, 0),
+    DCL_IN(U_TEXCOORD, 0, 0),
+    DEFI(0, 2ul, 0ul, 1ul, 0ul),
+    OP(MOV, 2), DST(R, 0, 0xf), SRC(V, 0, XYZW),
+    OP(27, 2), SRC(AL3, 0, XYZW), SRC(I3, 0, XYZW),
+        OP(ADD, 4), DST(R, 0, 0xf), SRC(R, 0, XYZW),
+            SRC(V, 0, XYZW) | 0x00002000ul, SRC(AL3, 0, XXXX),
+    OP(29, 0),
+    OP(MOV, 2), DST(OC, 0, 0xf), SRC(R, 0, XYZW),
+    END
+};
+static const v9x_u32 ps30_pred_tex[] = {
+    PS(3, 0),
+    DCL_IN(U_TEXCOORD, 0, 0),
+    DCL(S, 0),
+    OPC(94, 3, 1), DST(P3, 0, 0xf), SRC(V, 0, XYZW), SRC(V, 0, YYYY),
+    OP(TEX, 4) | PRED3, DST(R, 0, 0xf), SRC(P3, 0, XYZW), SRC(V, 0, XYZW),
+        SRC(S, 0, XYZW),
+    OP(MOV, 2), DST(OC, 0, 0xf), SRC(R, 0, XYZW),
+    END
+};
+
 /* Refused in this slice: an input semantic the vertex does not carry
- * (NORMAL), r12, c32, and flow control (if, 40). */
+ * (NORMAL), r12, c32. */
 static const v9x_u32 ps30_normal[] = {
     PS(3, 0),
     DCL_IN(U_NORMAL, 0, 0),
@@ -1255,14 +1432,6 @@ static const v9x_u32 ps30_r12[] = {
 static const v9x_u32 ps30_c32[] = {
     PS(3, 0),
     OP(MOV, 2), DST(OC, 0, 0xf), SRC(C, 32, XYZW),
-    END
-};
-static const v9x_u32 ps30_if[] = {
-    PS(3, 0),
-    DCL_IN(U_TEXCOORD, 0, 0),
-    OP(40, 1), SRC(V, 0, XXXX),
-    OP(MOV, 2), DST(OC, 0, 0xf), SRC(V, 0, XYZW),
-    OP(43, 0),
     END
 };
 
@@ -1711,6 +1880,37 @@ unsigned int v9x_run_vi_ps20_tests(void)
              0ul);
     CHECK(last_info.depth != 0ul && last_info.samplers == 0x4ul);
     CHECK_PS("ps_3_0 def to oC0", ps_version_3, TOLERANCE, 0ul);
+    CHECK_PS("ps_3_0 if, else, nested", ps30_if, TOLERANCE, 0ul);
+    CHECK_PS("ps_3_0 rep, breakc, break in if, inner rep", ps30_loop,
+             TOLERANCE, 0ul);
+    app_b[0] = 1ul;
+    CHECK_PS("ps_3_0 setp, predicates, if p0, call, callnz", ps30_pred,
+             TOLERANCE, 0ul);
+    app_i[2][0] = 4;
+    app_i[3][0] = -2;
+    app_b[1] = 0ul;
+    app_b[2] = 0ul;
+    CHECK_PS("ps_3_0 application i# and b#, defb", ps30_consts, TOLERANCE,
+             0ul);
+    memset(app_i, 0, sizeof(app_i));
+    memset(app_b, 0, sizeof(app_b));
+
+    /* fxc's ps_3_0 for V9XD9's Sm3Flow row (sm3_flow_hlsl.fx): rep i0
+     * with a break in an if, if/else on an input, if b0 around a nested
+     * rep, as the row sets them (i0 8, b0 true), then b0 false. */
+    app_i[0][0] = 8;
+    app_i[0][2] = 1;
+    app_b[0] = 1ul;
+    CHECK_PS("fxc ps_3_0 Sm3Flow, b0 true", d9_sm3_flow_ps, TOLERANCE, 0ul);
+    app_b[0] = 0ul;
+    CHECK_PS("fxc ps_3_0 Sm3Flow, b0 false", d9_sm3_flow_ps, TOLERANCE, 0ul);
+    memset(app_i, 0, sizeof(app_i));
+    memset(app_b, 0, sizeof(app_b));
+    CHECK_PS("fxc ps_3_0 Sm3Outputs", d9_sm3_outputs_ps, TOLERANCE, 0ul);
+    /* The vertex shaders are the card rows'; nothing here runs them. */
+    (void)d9_sm3_outputs_vs;
+    (void)d9_sm3_flow_vs;
+
     CHECK_PS("r11 t7 v1 c31 s15", ps_limits, TOLERANCE, 0ul);
     CHECK(last_info.samplers == 0x8000ul && last_info.windowed == 0ul);
 
@@ -1778,7 +1978,8 @@ unsigned int v9x_run_vi_ps20_tests(void)
     REFUSED("ps_3_0 NORMAL input", ps30_normal, V9X_STATUS_UNSUPPORTED);
     REFUSED("ps_3_0 r12", ps30_r12, V9X_STATUS_UNSUPPORTED);
     REFUSED("ps_3_0 c32", ps30_c32, V9X_STATUS_UNSUPPORTED);
-    REFUSED("ps_3_0 if", ps30_if, V9X_STATUS_UNSUPPORTED);
+    REFUSED("ps_3_0 v0[aL]", ps30_rel, V9X_STATUS_UNSUPPORTED);
+    REFUSED("ps_3_0 predicated texld", ps30_pred_tex, V9X_STATUS_UNSUPPORTED);
     REFUSED("ps_1_1 texm3x3tex on a 2D stage", ps11_m3x3tex,
             V9X_STATUS_UNSUPPORTED);
     REFUSED("ps_1_3 _x2 source", ps13_x2_source, V9X_STATUS_UNSUPPORTED);

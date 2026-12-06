@@ -4,8 +4,7 @@
  * v9x_sm_parse (velocity9x/shader9.h) becomes GCN 3 words, built with the
  * encoder in vi_shader.c; GCN 2 and GCN 1 run them after
  * v9x_cik_shader_from_vi and v9x_si_shader_from_vi (cik_shader.h), which
- * keep their length. 2.x and 3.0, which add flow control, predication and
- * relative addressing, are refused here.
+ * keep their length. 2.x is refused here; 3.0 is taken in slices, below.
  *
  * ps_1_4 programs go through the same lowering by the 1.x rules (step 4e;
  * ddi9-on-win9x.md section 6's 1.4 table): r0 is the colour, copied to
@@ -19,9 +18,13 @@
  * ps_3_0 (the PS 3.0 step, first slice): straight-line programs in 2.0's
  * instructions and registers (r0-r11, c0-c31, texld, oC0, oDepth), each
  * input v0-v9 read from the parameter its dcl's semantic names (COLORk
- * parameter k, TEXCOORDk 2 + k). Flow control, predication, vPos, vFace,
- * the 3.0-only instructions, other semantics, r12 and up and c32 and up
- * are refused, not mistranslated, until their slices.
+ * parameter k, TEXCOORDk 2 + k). Slice 5b adds flow control under exec
+ * masks: if/ifc/if b#/if p0, else, rep and loop on i# (aL counted, not
+ * yet readable), break/breakc/breakp, call/callnz/label/ret (inlined),
+ * setp and predicated arithmetic. vPos, vFace, the 3.0-only
+ * instructions, relative addressing, a predicated texld, other
+ * semantics, r12 and up and c32 and up are refused, not mistranslated,
+ * until their slices.
  *
  * ps_1_1 to ps_1_3 go through the same 1.x rules, with their own texture
  * registers t0-t3 (written by the texture instructions, then read and
@@ -105,6 +108,10 @@
  *                     bem and 1.1-1.3's texbem (v9x_vi_ps20_bump)
  *   LUMINANCE + 4 N   stage N's luminance scale and offset, then two
  *                     zeros, for texbeml (v9x_vi_ps20_luminance)
+ *   INTS + 4 N        i N for 3.0's loops: the count (x, held to 0-255),
+ *                     then y z w as given (v9x_vi_ps20_ints)
+ *   BOOLS + N         b N as the float 1.0 or 0.0, so a float compare
+ *                     reads it (v9x_vi_ps20_bools)
  */
 #define V9X_VI_PS20_T_SHARP        0ul
 #define V9X_VI_PS20_S_SHARP        128ul
@@ -117,13 +124,15 @@
 #define V9X_VI_PS20_STAGES14       6ul
 #define V9X_VI_PS20_LUMINANCE      156ul
 #define V9X_VI_PS20_STAGES11       4ul
-#define V9X_VI_PS20_CONST_DWORDS   172ul
+#define V9X_VI_PS20_INTS           172ul
+#define V9X_VI_PS20_BOOLS          236ul
+#define V9X_VI_PS20_CONST_DWORDS   252ul
 #define V9X_VI_PS20_TABLE_DWORDS   (V9X_VI_PS20_CONST_TABLE + \
                                     V9X_VI_PS20_CONST_DWORDS)
 
 /* VGPRs every program allocates (SPI_SHADER_PGM_RSRC1 VGPRS), and where
  * oC0 is before the export. */
-#define V9X_VI_PS20_VGPRS          122ul
+#define V9X_VI_PS20_VGPRS          126ul
 #define V9X_VI_PS20_OC0            2ul
 
 struct v9x_vi_ps20_desc {
@@ -175,6 +184,18 @@ void v9x_vi_ps20_bump(const float (*bump)[4],
  * offset from luminance[N], N 0 to 3, as float bits, then two zeros. */
 void v9x_vi_ps20_luminance(const float (*luminance)[2],
                            v9x_u32 table[V9X_VI_PS20_CONST_DWORDS]);
+
+/* The constant table's i0-i15 for program over the application's ints
+ * (the program's defi replacing them): each count held to 0-255, the
+ * interpreter's rule (d3d_shader9_ref.c), y z w as given. */
+void v9x_vi_ps20_ints(const V9X_SM_PROGRAM *program,
+                      const v9x_s32 (*ints)[4],
+                      v9x_u32 table[V9X_VI_PS20_CONST_DWORDS]);
+
+/* The constant table's b0-b15 for program over the application's bools
+ * (nonzero true; the program's defb replacing them), as float bits. */
+void v9x_vi_ps20_bools(const V9X_SM_PROGRAM *program, const v9x_u32 *bools,
+                       v9x_u32 table[V9X_VI_PS20_CONST_DWORDS]);
 
 /*
  * The program into words (capacity in dwords). V9X_STATUS_UNSUPPORTED for

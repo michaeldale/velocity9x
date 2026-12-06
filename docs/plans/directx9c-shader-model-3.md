@@ -635,6 +635,13 @@ Each step names its gate. A step that touches code ends with
        - On the card, under a measurement claim, V9XD9 `Sm3Outputs`
          draws green: its ten inputs (TEXCOORD0-7, COLOR0-1, FLOAT4
          colours via the declaration path) arrive by semantic.
+     - Progress (2026-12-06): 5b done.
+       [`2026-12-06-ps30-flow-control.md`](../decisions/2026-12-06-ps30-flow-control.md).
+       - Flow control, predication and calls on the exec mask; i# and b#
+         through DP2 93/94 into the constant table.
+       - On the card, under a measurement claim, V9XD9 `Sm3Flow` (fxc's
+         rep/break/if/else/if b0) draws green at all sixteen points.
+       - Left for 5d: aL read (`v#[aL]`); a predicated texld.
 
 5. **Hardware vertex shaders, only if step 4 shows they are needed.**
    VS 2.0/3.0 on GCN's VS stage: declarations (71-73), multiple streams,

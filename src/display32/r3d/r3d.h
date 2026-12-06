@@ -440,6 +440,10 @@ typedef struct v9x_r3d_shader9 {
     const V9X_SM_PROGRAM *program;
     v9x_u32 serial;
     const float (*constants)[4];
+    /* i0-i15 and b0-b15 as the application set them, before the
+     * shader's defi and defb (pixel shader 3.0). */
+    const v9x_s32 (*ints)[4];
+    const v9x_u32 *bools;
     V9X_R3D_TEXTURE texture[V9X_R3D_SHADER9_SAMPLERS];
     float bump[V9X_R3D_SHADER9_BUMP][4];
     float luminance[V9X_R3D_SHADER9_BUMP][2];
