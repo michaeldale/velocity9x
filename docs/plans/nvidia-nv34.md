@@ -31,7 +31,10 @@ BAR1 mapped (DirectDraw sees 125.7 MiB); V9XGDI and V9XBLTX pass, a
 [record](../decisions/2026-12-06-nv34-page-flips.md)): flips through
 PCRTC 600800h, paced at 60 Hz, none declined; the monitor not seen. The
 owner reports normal use fine, games included, and 32 bpp laggy on the
-desktop (no GDI acceleration at 32 bpp, uncached). Next: Direct3D, its
+desktop (no GDI acceleration at 32 bpp, uncached); 5f8dc2f0 puts 32 bpp
+GDI on the engine, V9XGDI passes there
+([record](../decisions/2026-12-06-nv34-gdi-32bpp.md)), the lag not yet
+re-checked by the owner. Next: Direct3D, its
 own plan. Register facts below come from the sources named under
 Sources unless a record says the card confirmed them.
 
