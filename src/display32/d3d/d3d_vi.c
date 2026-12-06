@@ -581,6 +581,101 @@ static DWORD v9x_d3d_vi_caps2(const V9X_DD_SURFACE_LCL *surface)
     return *(const DWORD *)(more + V9X_DD_SURFACE_MORE_CAPS2);
 }
 
+/*
+ * DirectX 9 lightweight mip chains (V9X_DDSCAPS3_LIGHTWEIGHTMIPMAP): a top
+ * that create_surface placed with room for dwMipMapCount levels, in
+ * v9x_d3d_vi_chain_layout's order, remembered by the top's offset with its
+ * level count. The levels have no surfaces, so neither the attachment walk
+ * nor DirectDraw can find them; the sampler finds them from this record,
+ * and the core's TEXBLT fills them through v9x_d3d_vi_texture_level.
+ * Hashed by offset (256-aligned) into a window of slots, so a draw's
+ * lookup is a fixed few compares however many textures there are. A
+ * chain with no free slot in its window is placed as its top alone, as
+ * before this record. Shared by every process, as video memory is.
+ */
+#define V9X_D3D_VI_CHAINS        1024ul
+#define V9X_D3D_VI_CHAIN_WINDOW  8ul
+
+typedef struct v9x_d3d_vi_chain {
+    DWORD base;                 /* the top's offset; 0 for a free slot */
+    DWORD levels;
+} V9X_D3D_VI_CHAIN;
+
+static V9X_D3D_VI_CHAIN v9x_d3d_vi_chains[V9X_D3D_VI_CHAINS];
+
+static DWORD v9x_d3d_vi_chain_slot(DWORD offset, DWORD probe)
+{
+    return ((offset >> 8) + probe) & (V9X_D3D_VI_CHAINS - 1ul);
+}
+
+/* The lightweight chain whose top is at offset, or null. */
+static V9X_D3D_VI_CHAIN *v9x_d3d_vi_chain_at(DWORD offset)
+{
+    DWORD probe;
+
+    for (probe = 0ul; offset != 0ul && probe < V9X_D3D_VI_CHAIN_WINDOW;
+         ++probe) {
+        V9X_D3D_VI_CHAIN *chain =
+            &v9x_d3d_vi_chains[v9x_d3d_vi_chain_slot(offset, probe)];
+
+        if (chain->base == offset) {
+            return chain;
+        }
+    }
+    return 0;
+}
+
+/* A free slot in offset's window, or null. */
+static V9X_D3D_VI_CHAIN *v9x_d3d_vi_chain_free(DWORD offset)
+{
+    DWORD probe;
+
+    for (probe = 0ul; probe < V9X_D3D_VI_CHAIN_WINDOW; ++probe) {
+        V9X_D3D_VI_CHAIN *chain =
+            &v9x_d3d_vi_chains[v9x_d3d_vi_chain_slot(offset, probe)];
+
+        if (chain->base == 0ul) {
+            return chain;
+        }
+    }
+    return 0;
+}
+
+/*
+ * The levels of a lightweight chain whose top is surface: every level its
+ * edges allow, down to 1 x 1, when its DDRAWI_DDRAWSURFACE_MORE's DDSCAPS3
+ * marks it lightweight; 0 for any other surface. Windows 98's DirectDraw
+ * passes no count: dwMipMapCount there and in the surface description are
+ * 0, DDSD_MIPMAPCOUNT clear (the 4570). It needs none, because d3d9.dll
+ * makes a texture lightweight only when its levels are the whole chain
+ * (004A0270, Levels equal to the edges' count). A nonzero dwMipMapCount
+ * is taken when it is smaller, as a runtime that sends one means it.
+ */
+static DWORD v9x_d3d_vi_lightweight_levels(const V9X_DD_SURFACE_LCL *surface,
+                                           DWORD width, DWORD height)
+{
+    const BYTE *more;
+    DWORD longest = width > height ? width : height;
+    DWORD possible = 1ul;
+    DWORD count;
+
+    if (surface->lpSurfMore == 0ul) {
+        return 0ul;
+    }
+    more = (const BYTE *)surface->lpSurfMore;
+    if (IsBadReadPtr(more, V9X_DD_SURFACE_MORE_CAPS3 + 4ul) ||
+        (*(const DWORD *)(more + V9X_DD_SURFACE_MORE_CAPS3) &
+         V9X_DDSCAPS3_LIGHTWEIGHTMIPMAP) == 0ul) {
+        return 0ul;
+    }
+    while (longest > 1ul && possible < V9X_VI_MIP_LEVELS_MAX) {
+        longest >>= 1;
+        ++possible;
+    }
+    count = *(const DWORD *)(more + V9X_DD_SURFACE_MORE_MIPMAPCOUNT);
+    return count != 0ul && count < possible ? count : possible;
+}
+
 /* The face a surface's DDSCAPS2 names, 0-5 from +X, or 6 for none or
  * more than one. */
 static DWORD v9x_d3d_vi_cube_face(DWORD caps2)
@@ -603,6 +698,7 @@ static void v9x_d3d_vi_resolve_texture(const V9X_R3D_TEXTURE *sampler,
     const V9X_DD_SURFACE_LCL *surface =
         (const V9X_DD_SURFACE_LCL *)sampler->object;
     const V9X_D3D_VI_CUBE *cube;
+    const V9X_D3D_VI_CHAIN *chain;
     DWORD bytes = 0ul;
     DWORD has_alpha = 0ul;
     DWORD snorm = 0ul;
@@ -654,6 +750,11 @@ static void v9x_d3d_vi_resolve_texture(const V9X_R3D_TEXTURE *sampler,
     if (cube != 0) {
         texture->cube = 1ul;
         texture->levels = cube->levels;
+        return;
+    }
+    chain = v9x_d3d_vi_chain_at(offset);
+    if (chain != 0) {
+        texture->levels = chain->levels;
         return;
     }
     if ((surface->ddsCaps & V9X_DDSCAPS_MIPMAP) != 0ul) {
@@ -2296,6 +2397,28 @@ static DWORD v9x_d3d_vi_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
             data->ddRVal = V9X_DD_OK;
             return V9X_DDHAL_DRIVER_HANDLED;
         }
+        /* A DirectX 9 lightweight chain: its top alone, with room after it
+         * for the levels the layout puts there (the note above
+         * v9x_d3d_vi_chains). A chain that does not fit is placed as its
+         * top alone; one with no slot to be remembered in keeps its room
+         * and samples its top alone. */
+        level = v9x_d3d_vi_lightweight_levels(surface, width, height);
+        if (level > 1ul &&
+            v9x_d3d_vi_chain_layout(format, bytes, width, height, level,
+                                    offsets, pitches, &total) &&
+            v9x_d3d_place_chain(data, V9X_D3D_VI_SURFACE_ALIGN, total,
+                                offsets, pitches, &base) == 0ul) {
+            V9X_D3D_VI_CHAIN *slot = v9x_d3d_vi_chain_free(base);
+
+            if (slot != 0) {
+                slot->base = base;
+                slot->levels = level;
+            }
+            ++v9x_hal->d3d_diagnostics.texture_placed;
+            v9x_hal->d3d_diagnostics.texture_placed_bytes += total;
+            data->ddRVal = V9X_DD_OK;
+            return V9X_DDHAL_DRIVER_HANDLED;
+        }
         /* One level as a chain's level 0: the sampler widens its rows 64
          * bytes at a time until the level is whole 256-byte blocks, as the
          * chain layout measured. Rows of 64 bytes alone put a 2x2's second
@@ -2646,12 +2769,63 @@ static void v9x_d3d_vi_destroy_surface(V9X_DDHAL_DESTROYSURFACEDATA *data)
     offset = surface != 0 && surface->lpGbl != 0 ? v9x_surface_offset(surface)
                                                  : 0xfffffffful;
     if (v9x_d3d_place_release(data, V9X_D3D_VI_SURFACE_ALIGN)) {
+        V9X_D3D_VI_CHAIN *chain = v9x_d3d_vi_chain_at(offset);
+
         for (n = 0ul; n < V9X_D3D_VI_CUBES; ++n) {
             if (v9x_d3d_vi_cubes[n].base == offset) {
                 v9x_d3d_vi_cubes[n].base = 0ul;
             }
         }
+        if (chain != 0) {
+            chain->base = 0ul;
+        }
     }
+}
+
+/*
+ * Level `level` of a lightweight chain this engine placed with surface as
+ * its top (the note above v9x_d3d_vi_chains), for the core's TEXBLT: its
+ * address, its pitch in bytes and its edges. Zero for any other surface,
+ * level 0, or a level past the chain. DXT chains are never recorded (their
+ * levels are tiled), so a linear copy is right for every level answered.
+ */
+static int v9x_d3d_vi_texture_level(const V9X_DD_SURFACE_LCL *surface,
+                                    DWORD level, DWORD *memory, LONG *pitch,
+                                    DWORD *width, DWORD *height)
+{
+    v9x_u32 offsets[V9X_VI_MIP_LEVELS_MAX];
+    v9x_u32 pitches[V9X_VI_MIP_LEVELS_MAX];
+    v9x_u32 total;
+    const V9X_D3D_VI_CHAIN *chain;
+    DWORD bytes = 0ul;
+    DWORD has_alpha = 0ul;
+    DWORD snorm = 0ul;
+    DWORD format;
+    DWORD w;
+    DWORD h;
+
+    if (surface == 0 || surface->lpGbl == 0 || level == 0ul ||
+        surface->lpGbl->fpVidMem == 0ul) {
+        return 0;
+    }
+    chain = v9x_d3d_vi_chain_at(v9x_surface_offset(surface));
+    if (chain == 0 || level >= chain->levels) {
+        return 0;
+    }
+    format = v9x_d3d_vi_format_of(surface, &bytes, &has_alpha, &snorm);
+    w = (DWORD)surface->lpGbl->wWidth;
+    h = (DWORD)surface->lpGbl->wHeight;
+    if (format == V9X_D3D_VI_TEXTURE_UNKNOWN ||
+        V9X_VI_IMG_FORMAT_IS_BC(format) ||
+        !v9x_d3d_vi_chain_layout(format, bytes, w, h, chain->levels, offsets,
+                                 pitches, &total)) {
+        return 0;
+    }
+    *memory = surface->lpGbl->fpVidMem + offsets[level];
+    *pitch = (LONG)pitches[level];
+    *width = (w >> level) != 0ul ? w >> level : 1ul;
+    *height = (h >> level) != 0ul ? h >> level : 1ul;
+    return 1;
 }
 
 /* Positional: V9X_D3D_ENGINE_OPS is append-only (d3d_internal.h). */
@@ -2694,5 +2868,6 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_oland = {
     /* DDI 9 for a DirectX 9 runtime: the handshake, with PS 1.1 as at
      * DDI 8 (step 1 of docs\plans\directx9c-shader-model-3.md). */
     1ul,                                /* ddi9 */
-    v9x_d3d_vi_draw_shader9             /* draw_shader9: DX9 step 4c */
+    v9x_d3d_vi_draw_shader9,            /* draw_shader9: DX9 step 4c */
+    v9x_d3d_vi_texture_level            /* texture_level: DDI 9's chains */
 };

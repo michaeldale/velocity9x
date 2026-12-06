@@ -7468,7 +7468,9 @@ static const V9X_DD_SURFACE_LCL *v9x_d3d_mip_next(
  * point halved each level, while both chains have a level of the same
  * pixel size. A destination handle of zero asks only that the source be
  * made resident, which a texture already in video memory is. Done by the
- * CPU after the engine has finished with every surface.
+ * CPU after the engine has finished with every surface. A DirectX 9
+ * lightweight destination has a surface for its top only; its lower
+ * levels are where the engine placed them (texture_level).
  */
 static int v9x_d3d_ddi7_texblt(V9X_D3D_CONTEXT *context,
                                const v9x_u8 *entry)
@@ -7476,8 +7478,10 @@ static int v9x_d3d_ddi7_texblt(V9X_D3D_CONTEXT *context,
     const DWORD *words = (const DWORD *)entry;
     V9X_D3D_SURFACE_HANDLE *destination_entry;
     V9X_D3D_SURFACE_HANDLE *source_entry;
+    const V9X_D3D_ENGINE_OPS *engine = v9x_d3d_engine();
     const V9X_DD_SURFACE_LCL *destination;
     const V9X_DD_SURFACE_LCL *source;
+    const V9X_DD_SURFACE_LCL *dest_top;
     long dest_x = (long)words[2];
     long dest_y = (long)words[3];
     long left = (long)words[4];
@@ -7502,11 +7506,14 @@ static int v9x_d3d_ddi7_texblt(V9X_D3D_CONTEXT *context,
     }
     destination = (const V9X_DD_SURFACE_LCL *)destination_entry->surface;
     source = (const V9X_DD_SURFACE_LCL *)source_entry->surface;
+    dest_top = destination;
     (void)v9x_render_drain(1);
-    for (level = 0ul; destination != 0 && source != 0 && level < 16ul;
-         ++level) {
-        const V9X_DD_SURFACE_GBL *dg = destination->lpGbl;
+    for (level = 0ul; source != 0 && level < 16ul; ++level) {
         const V9X_DD_SURFACE_GBL *sg = source->lpGbl;
+        DWORD dest_memory;
+        LONG dest_pitch;
+        DWORD dest_width;
+        DWORD dest_height;
         DWORD edge;
         DWORD bytes;
         DWORD dest_edge;
@@ -7521,13 +7528,32 @@ static int v9x_d3d_ddi7_texblt(V9X_D3D_CONTEXT *context,
         long cells_h;
         long row;
 
-        if (dg == 0 || sg == 0) {
+        /* The destination's level: its own surface, or below the top of a
+         * DirectX 9 lightweight chain, which has none, where the engine
+         * placed it (V9X_D3D_ENGINE_OPS.texture_level). */
+        if (destination != 0 && destination->lpGbl != 0) {
+            dest_memory = destination->lpGbl->fpVidMem;
+            dest_pitch = destination->lpGbl->lPitch;
+            dest_width = (DWORD)destination->lpGbl->wWidth;
+            dest_height = (DWORD)destination->lpGbl->wHeight;
+        } else if (destination != 0 || engine == 0 ||
+                   engine->texture_level == 0 ||
+                   !engine->texture_level(dest_top, level, &dest_memory,
+                                          &dest_pitch, &dest_width,
+                                          &dest_height)) {
+            if (destination != 0) {
+                v9x_d3d_ddi7_log("texblt-refused", words[0], words[1], level,
+                                 0ul);
+            }
+            break;
+        }
+        if (sg == 0) {
             v9x_d3d_ddi7_log("texblt-refused", words[0], words[1], level, 0ul);
             break;
         }
         v9x_d3d_surface_cell(source, &edge, &bytes);
-        v9x_d3d_surface_cell(destination, &dest_edge, &dest_bytes);
-        if (dg->fpVidMem == 0ul || sg->fpVidMem == 0ul || bytes == 0ul ||
+        v9x_d3d_surface_cell(dest_top, &dest_edge, &dest_bytes);
+        if (dest_memory == 0ul || sg->fpVidMem == 0ul || bytes == 0ul ||
             bytes != dest_bytes || edge != dest_edge) {
             v9x_d3d_ddi7_log("texblt-refused", words[0], words[1], level,
                              bytes);
@@ -7555,8 +7581,8 @@ static int v9x_d3d_ddi7_texblt(V9X_D3D_CONTEXT *context,
         if (y1 > cells_h) {
             y1 = cells_h;
         }
-        cells_w = ((long)dg->wWidth + (long)edge - 1l) / (long)edge;
-        cells_h = ((long)dg->wHeight + (long)edge - 1l) / (long)edge;
+        cells_w = ((long)dest_width + (long)edge - 1l) / (long)edge;
+        cells_h = ((long)dest_height + (long)edge - 1l) / (long)edge;
         if (dx + (x1 - x0) > cells_w) {
             x1 = x0 + cells_w - dx;
         }
@@ -7566,8 +7592,8 @@ static int v9x_d3d_ddi7_texblt(V9X_D3D_CONTEXT *context,
         for (row = y0; row < y1 && x1 > x0; ++row) {
             const BYTE *from = (const BYTE *)sg->fpVidMem +
                                row * sg->lPitch + x0 * (long)bytes;
-            BYTE *to = (BYTE *)dg->fpVidMem +
-                       (dy + row - y0) * dg->lPitch + dx * (long)bytes;
+            BYTE *to = (BYTE *)dest_memory +
+                       (dy + row - y0) * dest_pitch + dx * (long)bytes;
             DWORD count = (DWORD)(x1 - x0) * bytes;
             DWORD i;
 
@@ -7575,7 +7601,7 @@ static int v9x_d3d_ddi7_texblt(V9X_D3D_CONTEXT *context,
                 to[i] = from[i];
             }
         }
-        destination = v9x_d3d_mip_next(destination);
+        destination = destination != 0 ? v9x_d3d_mip_next(destination) : 0;
         source = v9x_d3d_mip_next(source);
     }
     return 1;

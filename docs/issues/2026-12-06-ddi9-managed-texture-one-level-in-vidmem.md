@@ -128,3 +128,15 @@ OFFSCREENPLAIN added for formats 15h-19h). The texture creation path and
 its DDI 9 branch are not found yet. A web search for what a DDI 9 driver
 must do for the runtime to create video-memory mip levels found nothing
 that settles it.
+
+## 2026-12-07: resolved, DirectX 9 lightweight mip-maps
+
+`d3d9.dll` makes a texture lightweight when its levels are the whole
+chain, its pool is not system memory or scratch, its usage is not a
+target, depth or dynamic, and (by a device field, consistent with the
+DDI level) the driver is at DDI 9. The top alone is created, marked
+`DDSCAPS3_LIGHTWEIGHTMIPMAP`; the driver places the levels and TEXBLT
+fills them. Windows 98's DirectDraw passes no level count (all zero),
+so the driver takes the whole chain. The GCN engine now does both, and
+V9XD9 `Sm3LodDeriv` passes on the card under the measurement claim.
+Decision: [`2026-12-07-ddi9-lightweight-mipmaps.md`](../decisions/2026-12-07-ddi9-lightweight-mipmaps.md).

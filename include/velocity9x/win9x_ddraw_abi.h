@@ -807,6 +807,18 @@ typedef struct v9x_ddhalinfo {
 #define V9X_DDSCAPS2_CUBEMAP              0x00000200ul
 #define V9X_DDSCAPS2_CUBEMAP_ALLFACES     0x0000fc00ul
 #define V9X_DDSCAPS2_MIPMAPSUBLEVEL       0x00010000ul
+/*
+ * ddsCapsEx.dwCaps3, the DWORD after dwCaps2, and dwMipMapCount, the
+ * seventh DWORD of the structure (the list above). A DirectX 9 runtime at
+ * DDI 9 hands a full mip chain to CreateSurface as its top alone, marked
+ * DDSCAPS3_LIGHTWEIGHTMIPMAP (ddraw.h, DirectX 9): the levels below have
+ * no surfaces, and the driver places them where it chooses. d3d9.dll
+ * decides it per texture (docs\issues\2026-12-06-ddi9-managed-texture-
+ * one-level-in-vidmem.md).
+ */
+#define V9X_DD_SURFACE_MORE_MIPMAPCOUNT   0x18ul
+#define V9X_DD_SURFACE_MORE_CAPS3         0x38ul
+#define V9X_DDSCAPS3_LIGHTWEIGHTMIPMAP    0x00000400ul
 
 typedef struct v9x_ddhal_createsurfaceexdata {
     DWORD dwFlags;

@@ -872,6 +872,22 @@ typedef struct v9x_d3d_engine_ops {
     int (*draw_shader9)(const V9X_R3D_DRAW *draw,
                         const V9X_R3D_SHADER9 *shader,
                         const float *vertices, DWORD triangle_count);
+
+    /*
+     * A level below the top of a DirectX 9 lightweight mip chain, APPENDED
+     * 2026-12-07 under the same rule (docs\decisions\2026-12-07-ddi9-
+     * lightweight-mipmaps.md). At DDI 9 the runtime creates a full chain
+     * as its top alone (V9X_DDSCAPS3_LIGHTWEIGHTMIPMAP); the engine placed
+     * the levels and is the only one who knows where. For TEXBLT, which
+     * fills them: level `level` (1 up) of the chain whose top is surface,
+     * as its linear address, pitch in bytes and edges. Zero when surface
+     * is not such a top or the level is past it. Null for an engine that
+     * does not serve DDI 9, which the positional initialisers get by
+     * omission.
+     */
+    int (*texture_level)(const V9X_DD_SURFACE_LCL *surface, DWORD level,
+                         DWORD *memory, LONG *pitch, DWORD *width,
+                         DWORD *height);
 } V9X_D3D_ENGINE_OPS;
 
 /* The engine for the chip this HAL was handed, or null when it has none. */

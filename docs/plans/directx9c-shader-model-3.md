@@ -682,6 +682,16 @@ Each step names its gate. A step that touches code ends with
          buffer.
        - Still owed before the claim: texldl/texldd on the card (the
          managed-texture issue), and the rest of the caps list.
+     - Progress (2026-12-07): texldl and texldd proved on the card.
+       [`2026-12-07-ddi9-lightweight-mipmaps.md`](../decisions/2026-12-07-ddi9-lightweight-mipmaps.md).
+       - The one-level texture was DirectX 9's lightweight mip-map:
+         d3d9.dll creates a whole chain at DDI 9 as its top alone
+         (DDSCAPS3_LIGHTWEIGHTMIPMAP), with no level count on Windows
+         98. The GCN engine places the chain; TEXBLT fills the levels
+         through a new engine op.
+       - V9XD9 `Sm3LodDeriv` passes under a measurement claim, and with
+         it every SM3 row.
+       - Still owed before the claim: the rest of the caps list.
 
 5. **Hardware vertex shaders, only if step 4 shows they are needed.**
    VS 2.0/3.0 on GCN's VS stage: declarations (71-73), multiple streams,
