@@ -26,10 +26,10 @@
  * Two tables, because GCN 1 and 2 reach 1020 bytes from an SMRD's base
  * (cik_shader.h) and sixteen samplers' descriptors and 32 constants are
  * more than that together. Only the descriptors and constants a program
- * reads are loaded; when every sampler's descriptors do not fit the SGPRs
- * beside the constants, they are loaded into a window of SGPRs before the
- * lookup that needs them, and refused only when not even one sampler's
- * fits.
+ * reads are loaded. When they do not all fit the SGPRs, the samplers'
+ * descriptors, then the constants too, are loaded into reused windows of
+ * SGPRs just before the instruction that needs them; every ps_2_0
+ * program, all 32 constants and all 16 samplers at once, fits.
  *
  * It exports oC0 to MRT0, compressed (FP16 pairs, SPI_SHADER_COL_FORMAT
  * FP16_ABGR, as every Direct3D PS in vi_shader.c); just before the export
@@ -100,6 +100,7 @@ struct v9x_vi_ps20_info {
     v9x_u32 samplers;       /* bit N: sampler N is read               */
     v9x_u32 cube;           /* bit N: sampler N is a cube             */
     v9x_u32 windowed;       /* descriptors loaded at each lookup      */
+    v9x_u32 const_windowed; /* constants loaded before each use       */
 };
 
 /* The constant table's c0-c31 for program over the application's
@@ -112,8 +113,7 @@ void v9x_vi_ps20_constants(const V9X_SM_PROGRAM *program,
 /*
  * The program into words (capacity in dwords). V9X_STATUS_UNSUPPORTED for
  * a shader this does not translate (not ps_2_0, a register, modifier or
- * instruction outside 2.0, oC1-oC3, a volume sampler, or constants that
- * leave no room for a sampler's descriptors),
+ * instruction outside 2.0, oC1-oC3, a volume sampler),
  * V9X_STATUS_INSUFFICIENT_MEMORY when it does not fit capacity; it is
  * refused, not mistranslated.
  */

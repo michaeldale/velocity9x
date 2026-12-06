@@ -67,10 +67,13 @@
  *
  * SGPRs: s0:s1 the descriptor table, s2:s3 the constant table, s4
  * PRIM_MASK, s6:s7 the pixels' EXEC, then from s8 in fours (the alignment
- * s_load_dwordx4/x8 and image_sample's T# and S# need) the constants read,
- * the fog colour, and the samplers' descriptors, twelve SGPRs a sampler:
- * all of them, or as many windows as fit, each loaded before the lookup
- * that needs it unless it already holds that sampler's.
+ * s_load_dwordx4/x8 and image_sample's T# and S# need) the fog colour, the
+ * constants read, and the samplers' descriptors, twelve SGPRs a sampler.
+ * What does not fit is loaded into windows (v9x_vi_ps20_place): a
+ * sampler's before the lookup that needs it unless a window already holds
+ * it, the oldest replaced; a constant's before each instruction that reads
+ * it, the least recently needed replaced, never one the same instruction
+ * reads.
  */
 #include "velocity9x/vi_ps20.h"
 #include "velocity9x/vi_shader.h"
@@ -102,6 +105,10 @@
 /* A sampler's T# (eight) and S# (four). */
 #define V9X_VI_PS20_S_SAMPLER  12ul
 #define V9X_VI_PS20_WINDOWS    8ul
+/* Constant windows: at most the 88 SGPRs' 22, at least the five one
+ * instruction can read (m4x4's four rows and a constant src0). */
+#define V9X_VI_PS20_CONST_WINDOWS 22ul
+#define V9X_VI_PS20_CONST_LEAST   5ul
 
 /* ps_2_0's temporaries, colours and texture coordinates (um\d3dhal.h). */
 #define V9X_VI_PS20_TEMPS      12ul
@@ -166,6 +173,14 @@ typedef struct v9x_vi_ps20_gen {
     v9x_u32 window_holds[V9X_VI_PS20_WINDOWS];
     v9x_u32 window_next;
     v9x_u32 sampler_type[V9X_VI_PS20_SAMPLERS];
+    /* The constant windows, when the constants do not all fit: how many,
+     * where the first starts, which constant each holds, and when each
+     * was last needed (the instruction's stamp). */
+    v9x_u32 const_windows;
+    v9x_u32 const_first;
+    v9x_u32 const_holds[V9X_VI_PS20_CONST_WINDOWS];
+    v9x_u32 const_used[V9X_VI_PS20_CONST_WINDOWS];
+    v9x_u32 const_stamp;
 } V9X_VI_PS20_GEN;
 
 /* What a program reads and writes, found before anything is emitted. */
@@ -346,6 +361,7 @@ static v9x_u32 v9x_vi_ps20_register(V9X_VI_PS20_GEN *gen,
                                     v9x_u32 ch)
 {
     v9x_u32 index = (v9x_u32)reg->index + offset;
+    v9x_u32 ch_window;
 
     switch (reg->file) {
     case V9X_SM_FILE_TEMP:
@@ -367,6 +383,11 @@ static v9x_u32 v9x_vi_ps20_register(V9X_VI_PS20_GEN *gen,
         if (index < V9X_VI_PS20_CONSTANTS &&
             gen->s_const[index] != V9X_VI_PS20_NONE) {
             return gen->s_const[index] + ch;
+        }
+        for (ch_window = 0ul; ch_window < gen->const_windows; ++ch_window) {
+            if (gen->const_holds[ch_window] == index) {
+                return gen->const_first + 4ul * ch_window + ch;
+            }
         }
         break;
     default:
@@ -1100,60 +1121,178 @@ static void v9x_vi_ps20_interp(V9X_VI_PS20_GEN *gen, v9x_u32 vdst,
     }
 }
 
-/* Place the constants, the fog colour and the samplers' descriptors in
- * the SGPRs: every sampler's when they fit, else as many windows as do.
- * 0 when not even one sampler's fits. */
+static v9x_u32 v9x_vi_ps20_count(v9x_u32 bits)
+{
+    v9x_u32 n = 0ul;
+
+    while (bits != 0ul) {
+        bits &= bits - 1ul;
+        ++n;
+    }
+    return n;
+}
+
+/* Every sampler the program reads, loaded now. */
+static void v9x_vi_ps20_preload_samplers(V9X_VI_PS20_GEN *gen,
+                                         const V9X_VI_PS20_SCAN *scan)
+{
+    v9x_u32 n;
+
+    for (n = 0ul; n < V9X_VI_PS20_SAMPLERS; ++n) {
+        if ((scan->samplers & (1ul << n)) == 0ul) {
+            continue;
+        }
+        gen->s_sampler[n] = v9x_vi_ps20_load(
+            gen, 8ul, V9X_VI_PS20_S_DESC, V9X_VI_PS20_T_SHARP + 8ul * n);
+        (void)v9x_vi_ps20_load(gen, 4ul, V9X_VI_PS20_S_DESC,
+                               V9X_VI_PS20_S_SHARP + 4ul * n);
+    }
+}
+
+/*
+ * Place the fog colour, the constants and the samplers' descriptors in
+ * the SGPRs, in the first of these that fits:
+ *
+ *   1. everything loaded now;
+ *   2. the constants loaded now, the samplers through windows (all that
+ *      fit beside the constants, at least one);
+ *   3. the constants through windows: the samplers loaded now if that
+ *      leaves CONST_LEAST windows, else through as many sampler windows
+ *      as leave them; the constants get the rest.
+ *
+ * 88 SGPRs, less four for fog, always reach 3, so nothing ps_2_0 allows
+ * (32 constants, 16 samplers) is refused for room.
+ */
 static int v9x_vi_ps20_place(V9X_VI_PS20_GEN *gen,
                              const V9X_VI_PS20_SCAN *scan, v9x_u32 fog)
 {
-    v9x_u32 samplers = 0ul;
+    v9x_u32 constants = v9x_vi_ps20_count(scan->constants);
+    v9x_u32 samplers = v9x_vi_ps20_count(scan->samplers);
+    v9x_u32 room;
     v9x_u32 n;
+    int constants_loaded = 0;
+    int samplers_loaded = 0;
 
-    for (n = 0ul; n < V9X_VI_PS20_CONSTANTS; ++n) {
-        if ((scan->constants & (1ul << n)) != 0ul) {
-            gen->s_const[n] = v9x_vi_ps20_load(gen, 4ul, V9X_VI_PS20_S_CONST,
-                                               V9X_VI_PS20_CONST + 4ul * n);
-        }
-    }
     if (fog != 0ul) {
         gen->s_fog = v9x_vi_ps20_load(gen, 4ul, V9X_VI_PS20_S_CONST,
                                       V9X_VI_PS20_FOG);
     }
-    if (gen->unsupported != 0ul) {
-        return 0;
-    }
-    for (n = 0ul; n < V9X_VI_PS20_SAMPLERS; ++n) {
-        if ((scan->samplers & (1ul << n)) != 0ul) {
-            ++samplers;
-        }
-    }
-    if (gen->s_next + V9X_VI_PS20_S_SAMPLER * samplers <=
-        V9X_VI_PS20_S_LIMIT) {
-        for (n = 0ul; n < V9X_VI_PS20_SAMPLERS; ++n) {
-            if ((scan->samplers & (1ul << n)) == 0ul) {
-                continue;
+    room = V9X_VI_PS20_S_LIMIT - gen->s_next;
+
+    if (4ul * constants + V9X_VI_PS20_S_SAMPLER * samplers <= room ||
+        4ul * constants + V9X_VI_PS20_S_SAMPLER <= room) {
+        for (n = 0ul; n < V9X_VI_PS20_CONSTANTS; ++n) {
+            if ((scan->constants & (1ul << n)) != 0ul) {
+                gen->s_const[n] = v9x_vi_ps20_load(
+                    gen, 4ul, V9X_VI_PS20_S_CONST,
+                    V9X_VI_PS20_CONST + 4ul * n);
             }
-            gen->s_sampler[n] = v9x_vi_ps20_load(
-                gen, 8ul, V9X_VI_PS20_S_DESC, V9X_VI_PS20_T_SHARP + 8ul * n);
-            (void)v9x_vi_ps20_load(gen, 4ul, V9X_VI_PS20_S_DESC,
-                                   V9X_VI_PS20_S_SHARP + 4ul * n);
         }
-        return 1;
+        constants_loaded = 1;
+        if (gen->s_next + V9X_VI_PS20_S_SAMPLER * samplers <=
+            V9X_VI_PS20_S_LIMIT) {
+            v9x_vi_ps20_preload_samplers(gen, scan);
+            return gen->unsupported == 0ul;
+        }
+        gen->windows = (V9X_VI_PS20_S_LIMIT - gen->s_next) /
+                       V9X_VI_PS20_S_SAMPLER;
+    } else if (V9X_VI_PS20_S_SAMPLER * samplers +
+               4ul * V9X_VI_PS20_CONST_LEAST <= room) {
+        v9x_vi_ps20_preload_samplers(gen, scan);
+        samplers_loaded = 1;
+    } else {
+        gen->windows = (room - 4ul * V9X_VI_PS20_CONST_LEAST) /
+                       V9X_VI_PS20_S_SAMPLER;
     }
-    gen->windows = (V9X_VI_PS20_S_LIMIT - gen->s_next) /
-                   V9X_VI_PS20_S_SAMPLER;
-    if (gen->windows == 0ul) {
-        return 0;
-    }
+
     if (gen->windows > V9X_VI_PS20_WINDOWS) {
         gen->windows = V9X_VI_PS20_WINDOWS;
     }
+    if (gen->windows > samplers) {
+        gen->windows = samplers;
+    }
+    if (samplers != 0ul && !samplers_loaded && gen->windows == 0ul) {
+        return 0;
+    }
     gen->window_first = gen->s_next;
     gen->s_next += V9X_VI_PS20_S_SAMPLER * gen->windows;
-    for (n = 0ul; n < V9X_VI_PS20_WINDOWS; ++n) {
-        gen->window_holds[n] = V9X_VI_PS20_NONE;
+
+    /* The constants not loaded above get windows of their own. */
+    if (constants != 0ul && !constants_loaded) {
+        gen->const_windows = (V9X_VI_PS20_S_LIMIT - gen->s_next) / 4ul;
+        if (gen->const_windows > V9X_VI_PS20_CONST_WINDOWS) {
+            gen->const_windows = V9X_VI_PS20_CONST_WINDOWS;
+        }
+        if (gen->const_windows < V9X_VI_PS20_CONST_LEAST) {
+            return 0;
+        }
+        gen->const_first = gen->s_next;
+        gen->s_next += 4ul * gen->const_windows;
     }
-    return 1;
+    return gen->unsupported == 0ul;
+}
+
+/*
+ * Before an instruction, with the constants in windows: every constant it
+ * reads into a window, the least recently used window not needed by this
+ * instruction replaced, then a wait for the loads. An instruction reads at
+ * most CONST_LEAST constants (an m4x4's four rows and a constant src0),
+ * so the windows always hold all of one instruction's.
+ */
+static void v9x_vi_ps20_need_constants(V9X_VI_PS20_GEN *gen,
+                                       const V9X_SM_INST *inst)
+{
+    v9x_u32 loaded = 0ul;
+    v9x_u32 s;
+    v9x_u32 r;
+    v9x_u32 n;
+
+    ++gen->const_stamp;
+    for (s = 0ul; s < inst->sources && s < 4ul; ++s) {
+        const V9X_SM_REG *src = &inst->src[s];
+        v9x_u32 rows = s == 1ul ? v9x_vi_ps20_rows(inst->op) : 0ul;
+
+        if (src->file != V9X_SM_FILE_CONST ||
+            (inst->op == V9X_SM_OP_SINCOS && s > 0ul)) {
+            continue;
+        }
+        for (r = 0ul; r < (rows == 0ul ? 1ul : rows); ++r) {
+            v9x_u32 index = (v9x_u32)src->index + r;
+            v9x_u32 victim = V9X_VI_PS20_NONE;
+
+            for (n = 0ul; n < gen->const_windows; ++n) {
+                if (gen->const_holds[n] == index) {
+                    break;
+                }
+            }
+            if (n < gen->const_windows) {
+                gen->const_used[n] = gen->const_stamp;
+                continue;
+            }
+            for (n = 0ul; n < gen->const_windows; ++n) {
+                if (gen->const_used[n] == gen->const_stamp) {
+                    continue;   /* this instruction's */
+                }
+                if (victim == V9X_VI_PS20_NONE ||
+                    gen->const_used[n] < gen->const_used[victim]) {
+                    victim = n;
+                }
+            }
+            if (victim == V9X_VI_PS20_NONE) {
+                gen->unsupported = 1ul;
+                return;
+            }
+            gen->const_holds[victim] = index;
+            gen->const_used[victim] = gen->const_stamp;
+            v9x_vi_ps20_load_at(gen, 4ul, gen->const_first + 4ul * victim,
+                                V9X_VI_PS20_S_CONST,
+                                V9X_VI_PS20_CONST + 4ul * index);
+            loaded = 1ul;
+        }
+    }
+    if (loaded != 0ul) {
+        v9x_vi_ps20_put1(gen, v9x_vi_s_waitcnt(V9X_VI_WAITCNT_ALL));
+    }
 }
 
 v9x_status v9x_vi_ps20_build(v9x_u32 *words, v9x_u32 capacity,
@@ -1183,6 +1322,13 @@ v9x_status v9x_vi_ps20_build(v9x_u32 *words, v9x_u32 capacity,
     gen.windows = 0ul;
     gen.window_first = 0ul;
     gen.window_next = 0ul;
+    gen.const_windows = 0ul;
+    gen.const_first = 0ul;
+    gen.const_stamp = 0ul;
+    for (i = 0ul; i < V9X_VI_PS20_CONST_WINDOWS; ++i) {
+        gen.const_holds[i] = V9X_VI_PS20_NONE;
+        gen.const_used[i] = 0ul;
+    }
     for (i = 0ul; i < V9X_VI_PS20_CONSTANTS; ++i) {
         gen.s_const[i] = V9X_VI_PS20_NONE;
     }
@@ -1233,6 +1379,10 @@ v9x_status v9x_vi_ps20_build(v9x_u32 *words, v9x_u32 capacity,
     for (i = 0ul; i < program->count; ++i) {
         const V9X_SM_INST *inst = &program->inst[i];
 
+        if (gen.const_windows != 0ul && inst->op != V9X_SM_OP_DEF &&
+            inst->op != V9X_SM_OP_DCL) {
+            v9x_vi_ps20_need_constants(&gen, inst);
+        }
         switch (inst->op) {
         case V9X_SM_OP_NOP:
         case V9X_SM_OP_DCL:
@@ -1332,5 +1482,6 @@ v9x_status v9x_vi_ps20_build(v9x_u32 *words, v9x_u32 capacity,
     info->samplers = scan.samplers;
     info->cube = scan.cube;
     info->windowed = gen.windows != 0ul ? 1ul : 0ul;
+    info->const_windowed = gen.const_windows != 0ul ? 1ul : 0ul;
     return V9X_STATUS_OK;
 }

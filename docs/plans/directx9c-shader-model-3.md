@@ -372,9 +372,18 @@ Each step names its gate. A step that touches code ends with
      - New opcodes (`v_exp/log/rsq/sin/cos_f32`, `v_mul_legacy_f32`,
        `image_sample_b`) are checked against LLVM's
        `VOP1/VOP2/MIMGInstructions.td` for GCN 1-3.
+     - Constants (same day): the SGPRs preload 22 constants. Beyond
+       that, constants are loaded into reused 4-SGPR windows before
+       each instruction that reads them, the least recently needed
+       replaced, never one the same instruction reads. At least five
+       windows are always left, an m4x4's rows plus a constant src0.
+       All 32 constants with all 16 samplers and fog build and match
+       the interpreter (21 programs now, the largest 1,098 words), so
+       nothing ps_2_0 allows is refused for SGPR room. Replacing the
+       wrong window, or loading the wrong constant into it, was caught.
+       The model does not time loads, so a missing s_waitcnt after a
+       window load would not show.
      - Limits found:
-       - The SGPR budget holds 22 constants. More are refused, so the
-         32 that step 4's claim needs require constants outside SGPRs.
        - Sixteen samplers fit only by reloading descriptor windows.
        - rcp of -0 gives -infinity where the interpreter gives
          +infinity.

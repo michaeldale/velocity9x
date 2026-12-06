@@ -1072,6 +1072,59 @@ static void build_all_samplers(void)
     emit(END);
 }
 
+/* src as a token, for the builders. */
+static void emit_inst(v9x_u32 op, v9x_u32 dst, v9x_u32 a, v9x_u32 b,
+                      v9x_u32 c, v9x_u32 sources)
+{
+    emit(OP(op, 1ul + sources));
+    emit(dst);
+    emit(a);
+    if (sources > 1ul) {
+        emit(b);
+    }
+    if (sources > 2ul) {
+        emit(c);
+    }
+}
+
+static void build_everything(void)
+{
+    v9x_u32 n;
+
+    built_count = 0ul;
+    emit(PS(2, 0));
+    emit(OP(31, 2));
+    emit(DCL_REG);
+    emit(DST(T, 0, 0xf));
+    for (n = 0ul; n < V9X_VI_PS20_SAMPLERS; ++n) {
+        emit(OP(31, 2));
+        emit(n == 4ul ? DCL_CUBE : DCL_2D);
+        emit(DST(S, n, 0xf));
+    }
+    emit_inst(MOV, DST(R, 0, 0xf), SRC(C, 0, XYZW), 0ul, 0ul, 1ul);
+    for (n = 1ul; n < 32ul; ++n) {
+        emit_inst(ADD, DST(R, 0, 0xf), SRC(R, 0, XYZW),
+                  SRC(C, n, (n & 1ul) != 0ul ? WZYX : XYZW), 0ul, 2ul);
+    }
+    emit_inst(M4X4, DST(R, 1, 0xf), SRC(C, 27, YZWX), SRC(C, 28, XYZW), 0ul,
+              2ul);
+    emit_inst(MAD, DST(R, 2, 0xf), SRC(C, 0, XYZW), SRC(C, 13, YZWX),
+              SRC(C, 26, WZYX) | NEGATE, 3ul);
+    for (n = 0ul; n < V9X_VI_PS20_SAMPLERS; ++n) {
+        emit_inst(TEX, DST(R, 3, 0xf), SRC(T, 0, (n & 1ul) != 0ul ? YZWX
+                                                                   : XYZW),
+                  SRC(S, n, XYZW), 0ul, 2ul);
+        emit_inst(MAD, DST(R, 0, 0xf), SRC(R, 3, XYZW),
+                  SRC(C, (n * 7ul) % 32ul, XXXX), SRC(R, 0, XYZW), 3ul);
+    }
+    emit_inst(ADD, DST(R, 0, 0xf), SRC(R, 0, XYZW), SRC(R, 1, XYZW), 0ul,
+              2ul);
+    emit_inst(ADD, DST(R, 0, 0xf), SRC(R, 0, XYZW), SRC(R, 2, XYZW), 0ul,
+              2ul);
+    emit_inst(MOV, DST(OC, 0, 0xf), SRC(R, 0, XYZW), 0ul, 0ul, 1ul);
+    emit(END);
+}
+
 /* v9x_vi_ps20_constants: a def wins, then the application's, then 0. */
 static void test_constants(void)
 {
@@ -1158,15 +1211,28 @@ unsigned int v9x_run_vi_ps20_tests(void)
     CHECK_PS("texld cube with fog", ps_texture_cube, TOLERANCE, 0ul);
     fog_on = 0ul;
 
-    /* The SGPR budget: 88 from s8, four for each constant read. 22 fit,
-     * 23 do not, nor all 32. */
+    /* The SGPR budget: 88 from s8, four for each constant read. 22 are
+     * preloaded; from 23 the constants go through reloaded windows. */
     build_constant_sum(22ul);
     check("22 constants", built, built_count, TOLERANCE, 0ul);
-    CHECK(last_info.sgprs == 96ul);
+    CHECK(last_info.sgprs == 96ul && last_info.const_windowed == 0ul);
     build_constant_sum(23ul);
-    refused("23 constants", built, built_count, V9X_STATUS_UNSUPPORTED);
+    check("23 constants", built, built_count, TOLERANCE, 0ul);
+    CHECK(last_info.const_windowed != 0ul && last_info.sgprs <= 96ul);
     build_constant_sum(32ul);
-    refused("32 constants", built, built_count, V9X_STATUS_UNSUPPORTED);
+    check("32 constants", built, built_count, TOLERANCE, 0ul);
+    CHECK(last_info.const_windowed != 0ul);
+
+    /* Every limit at once, with fog: all 32 constants, then an m4x4 and a
+     * mad reading five and three constants each (some long evicted),
+     * then every sampler with a constant read between lookups. */
+    fog_on = 1ul;
+    build_everything();
+    check("32 constants, 16 samplers, fog", built, built_count, TOLERANCE,
+          0ul);
+    CHECK(last_info.const_windowed != 0ul && last_info.windowed != 0ul &&
+          last_info.sgprs <= 96ul && last_info.samplers == 0xfffful);
+    fog_on = 0ul;
 
     REFUSED("ps_3_0", ps_version_3, V9X_STATUS_UNSUPPORTED);
     REFUSED("ps_2_x", ps_version_2x, V9X_STATUS_UNSUPPORTED);
