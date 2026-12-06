@@ -1,0 +1,84 @@
+# NV34 register probe on M-28DFMK: chipset 34h, 128 MiB, PGRAPH off under VBE
+
+Date: 2026-12-06
+Machine: M-28DFMK (remote help), the XFX GeForce FX 5200 `10DE:0322` rev A1
+of [the first look](2026-12-06-m-28dfmk-nv34-fx5200-first-look.md), under the
+`vbe` package (build 98d7ac50) at 1280x1024x8.
+
+Tool: `V9XN34MM.EXE /dense` with `N34MM.VXD`, build `f179d768-dirty`
+(`scripts/build-nv34-mmio-probe.ps1`, `tools/diag/nv34_mmio_probe*.{asm,c}`).
+It maps BAR0 and reads a fixed list of offsets twice; nothing is written.
+The VxD refuses anything but `10DE:0322` and reads past PMC_BOOT_0 only if
+that names chipset 34h. Run from `C:\V9XN34` over the relay, exit 0,
+`Result=COMPLETE`.
+
+Evidence: [`docs/probe/m-28dfmk-nv34-fx5200-2026-12-06/V9XN34MM.INI`](../probe/m-28dfmk-nv34-fx5200-2026-12-06/V9XN34MM.INI).
+
+Register offsets are nouveau's (nvkm `engine/fifo/regsnv04.h`,
+`engine/gr/regs.h`, `nouveau_reg.h`, `engine/device/base.c`,
+`subdev/instmem/nv04.c`, `engine/fifo/nv17.c`; Linux master, read
+2026-12-06) and Linux `riva_hw.c`'s for PCRTC and PRAMDAC. nouveau binds
+chipset 34h to `nv10_fb`, `nv17_fifo`, `nv04_instmem`, `nv34_gr`,
+`nv04_disp`.
+
+## Measured
+
+| What | Value | Reading |
+|---|---|---|
+| PMC_BOOT_0 | `034200B1` | chipset `(boot0 & 1FF00000h) >> 20` = **34h**, revision B1 (PCI says A1) |
+| PMC_ENABLE | `07110111` | PFIFO (bit 8) **on**, PGRAPH (bit 12) **off** |
+| PFB FIFO_DATA (10020Ch) | `08000000` | **128 MiB** (`& FFF00000h`), the VBE's figure, now from the chip |
+| PFB_CONFIG_0 | `19D10001` | not decoded |
+| PBUS 1218h | `F0000101` | bits 9:8 = 1, DDR under nouveau's NV20 rule; NV34 uses `nv10_fb`, whose rule was not read |
+| PEXTDEV straps | `A0C0A09F` | not decoded |
+| PCRTC_START | `00000000` | the desktop starts at video memory 0 |
+| PFIFO_RAMHT | `00000100` | RAMHT at instance **10000h**, size field 0 (9 bits, 512 entries), search 0 |
+| PFIFO_RAMFC | `008A0110` | RAMFC at **11000h**; bits 23:16 = 8Ah |
+| PFIFO_RAMRO | `00000114` | RAMRO at **11400h** |
+| PFIFO_CACHES, MODE | `0`, `0` | no cache reassign, every channel in PIO mode |
+| CACHE1_PUSH1 | `0` | channel 0 |
+| CACHE1_DMA_PUSH, FETCH, CTL | `100`, `6078`, `80000000` | not decoded |
+| PRAMDAC NVPLL / MPLL / VPLL | `00012502` / `00014A03` / `0002E10E` | not decoded: the crystal is not known |
+| PTIMER | numerator 1383h, denominator 271h; TIME_0 moved between reads | the timer runs |
+
+The BIOS's instance tables are not where nouveau puts its own: nouveau
+writes RAMHT at 10000h but RAMFC at 18000h and RAMRO at 18800h
+(`instmem/nv04.c`); this BIOS left RAMFC at 11000h and RAMRO at 11400h.
+
+## PRAMIN
+
+PRAMIN (BAR0 + 700000h, 1 MiB) word 0 reads `EB78AA55`: a `55 AA` option
+ROM signature, consistent with nouveau's note that the VBIOS image occupies
+instance memory 0-10000h. The RAMHT at 10000h (dense, 2 KiB) reads as
+dense non-zero words with no visible structure; no RAMHT entry format was
+checked against it. Whether the BIOS writes a RAMHT at all, or only points
+the register at uninitialised memory, is open. `/dense` read nouveau's
+RAMFC and RAMRO placements (18000h, 18800h), not the BIOS's (11000h,
+11400h); the next run should read those.
+
+## Tier-0 boot 1: the machine did not come back
+
+After the probe, the `nvidia` package from the same tree (`f179d768-dirty`,
+with the `nv34` row) was staged as `C:\V9XN*.BIN` and renamed over the
+`vbe` install by `WININIT.INI` (five plain `dest=src` lines: V9XDISP.DRV,
+V9XMINI.VXD, V9XHAL.DLL, V9XSETP.DLL, V9XGL.DLL; staged sizes matched the
+package). Restart by `reboot`, not `reset`: CF9h is an Intel southbridge
+reset and this board is a SiS 630.
+
+The agent last checked in at 02:11:07Z and did not return within the
+reboot's 420 s wait or a further 600 s ping. Not distinguished: the new
+driver hanging at boot, or Windows hanging on the way down. The `vbe` files
+are saved in `build/driver-results/m-28dfmk-vbe-installed/` (gitignored)
+for a rollback from Safe Mode. The machine needs its owner.
+
+## What this settles and what it does not
+
+- The card is the NV34 nouveau knows, and its memory is 128 MiB from PFB,
+  not only from the VBE.
+- PGRAPH is off under VBE, as on the RIVA 128. A 2D engine bring-up has to
+  enable it, as nouveau's `nv04_gr`-style init does, and load a context.
+- BAR1's size is still not read. 128 MiB of memory and BAR0 128 MiB above
+  BAR1 fit a 128 MiB BAR1, but the tier-0 row keeps the 16 MiB mapping.
+- Not decoded: the PLLs (core and memory clocks), PFB_CONFIG_0, the straps,
+  the tile regions (every region's enable bit 0 is clear; the other bits
+  read as noise).

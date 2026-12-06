@@ -32,6 +32,7 @@ extern const V9X_HW16_DEVICE v9x_riva128_device;
 extern const V9X_HW16_DEVICE v9x_gt218_device;
 extern const V9X_HW16_DEVICE v9x_gt218_g210_device;
 extern const V9X_HW16_DEVICE v9x_g96_device;
+extern const V9X_HW16_DEVICE v9x_nv34_device;
 /* gt218_hw16.c: the GT218's heap, the whole of its BAR1 mapping. */
 extern unsigned long v9x_gt218_measure_video_memory(
     unsigned long mapped_bytes, unsigned long reported_bytes);
@@ -64,7 +65,8 @@ static const V9X_HW16_DEVICE * const v9x_nvidia_devices[] = {
     &v9x_riva128_device,
     &v9x_gt218_device,
     &v9x_gt218_g210_device,
-    &v9x_g96_device
+    &v9x_g96_device,
+    &v9x_nv34_device
 };
 
 /*

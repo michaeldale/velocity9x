@@ -12,8 +12,8 @@
 @{
     SchemaVersion = 1
     Id = 'nvidia'
-    DisplayName = 'NVIDIA RIVA 128, GeForce 210 and GeForce 9500 GT'
-    Description = 'NVIDIA RIVA 128 and 128ZX (PCI 12D2:0018): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8 and 32 bpp, Direct3D on the 3D engine at 16 bpp, CPU drawing otherwise. GeForce 210 (PCI 10DE:0A65, and the GeForce G210 at 10DE:0A60): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8, 16 and 32 bpp, Direct3D on the 3D engine at 16 and 32 bpp with Z16, CPU drawing otherwise. GeForce 9500 GT (PCI 10DE:0640): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy, page flips, Direct3D on the 3D engine at 16 and 32 bpp with the Z kept at 24 bits, CPU drawing otherwise.'
+    DisplayName = 'NVIDIA RIVA 128, GeForce 210, GeForce 9500 GT and GeForce FX 5200'
+    Description = 'NVIDIA RIVA 128 and 128ZX (PCI 12D2:0018): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8 and 32 bpp, Direct3D on the 3D engine at 16 bpp, CPU drawing otherwise. GeForce 210 (PCI 10DE:0A65, and the GeForce G210 at 10DE:0A60): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8, 16 and 32 bpp, Direct3D on the 3D engine at 16 and 32 bpp with Z16, CPU drawing otherwise. GeForce 9500 GT (PCI 10DE:0640): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy, page flips, Direct3D on the 3D engine at 16 and 32 bpp with the Z kept at 24 bits, CPU drawing otherwise. GeForce FX 5200 (PCI 10DE:0322): VBE mode set and CPU drawing only.'
 
     Chips = @(
         @{
@@ -200,6 +200,50 @@
             }
             MapSymbols = @('v9x_g96_device')
         }
+        @{
+            Id = 'nv34'
+            Name = 'NVIDIA GeForce FX 5200'
+            VendorId = '10DE'
+            DeviceId = '0322'
+            # No SubsystemId: the seen card is an XFX board (1682:203E), and
+            # the FX 5200 shipped on many boards, AGP and PCI.
+            DeviceDesc = 'Velocity9x NVIDIA GeForce FX 5200'
+            Adapter = 'NVIDIA GeForce FX 5200'
+            ClockDetector = 'nvidia-nv34-unavailable-v1'
+            ModeSwitching = 'vbe-lfb'
+            # Tier-0: no engine, the CPU draws (nv34_hw16.c; docs\decisions\
+            # 2026-12-06-m-28dfmk-nv34-fx5200-first-look.md).
+            Acceleration = 'none'
+            Direct3D = 'not-advertised'
+            EngineType = 'NONE'
+            EngineCaps = @()
+            # The 16 MiB the row maps (nv34_hw16.c), which is all the heap
+            # can use. M-28DFMK's VBE reports 128 MiB through 4F00h
+            # (2048 x 64 KiB), not checked against PFB, and more than the host
+            # matrix's 64 MiB aperture.
+            VideoMemoryBytes = 16777216
+
+            # The family's rows; every mode number is in this BIOS's list,
+            # linear, 16 bpp 5:6:5 (the vbe package's V9XBOOT.INI).
+            Modes = @(
+                @{ BitsPerPixel = 8; Width = 640; Height = 480; RefreshRate = 60; VbeMode = '0101' }
+                @{ BitsPerPixel = 8; Width = 800; Height = 600; RefreshRate = 60; VbeMode = '0103' }
+                @{ BitsPerPixel = 8; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0105' }
+                @{ BitsPerPixel = 8; Width = 640; Height = 400; RefreshRate = 60; VbeMode = '0100' }
+                @{ BitsPerPixel = 16; Width = 640; Height = 480; RefreshRate = 60; VbeMode = '0111' }
+                @{ BitsPerPixel = 16; Width = 800; Height = 600; RefreshRate = 60; VbeMode = '0114' }
+                @{ BitsPerPixel = 16; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0117' }
+            )
+
+            Objects = @('nv34_hw16')
+
+            # No register sequence at tier-0.
+            Audit = @{
+                Required = @()
+                Forbidden = @()
+            }
+            MapSymbols = @('v9x_nv34_device')
+        }
     )
 
     # The host-testable policy backend; see the s3 manifest for the shape.
@@ -249,6 +293,7 @@
             @{ Name = 'riva128_hw16'; Path = 'src\chipsets\nvidia\riva128\riva128_hw16.c' }
             @{ Name = 'gt218_hw16'; Path = 'src\chipsets\nvidia\gt218\gt218_hw16.c' }
             @{ Name = 'gt218_reserve'; Path = 'src\chipsets\nvidia\gt218\gt218_reserve.c' }
+            @{ Name = 'nv34_hw16'; Path = 'src\chipsets\nvidia\nv34\nv34_hw16.c' }
             @{ Name = 'nvidia_hw16'; Path = 'src\chipsets\nvidia\nvidia_hw16.c' }
             @{ Name = 'vbe16'; Path = 'src\display16\hw\vbe16.c' }
             @{ Name = 'enable16'; Path = 'src\display16\enable16.c' }
@@ -290,7 +335,8 @@
         RequiredMapSymbols = @()
         DispatchSymbol = 'v9x_hw16'
         BackendSymbols = @('v9x_riva128_device', 'v9x_gt218_device',
-                           'v9x_gt218_g210_device', 'v9x_g96_device')
+                           'v9x_gt218_g210_device', 'v9x_g96_device',
+                           'v9x_nv34_device')
     }
 
     Inf = @{
@@ -328,7 +374,7 @@
         Include = $true
         Folder = 'NVIDIA'
         Order = 8
-        HardwareIdHint = 'PCI 12D2:0018, 10DE:0A65, 10DE:0A60, 10DE:0640'
+        HardwareIdHint = 'PCI 12D2:0018, 10DE:0A65, 10DE:0A60, 10DE:0640, 10DE:0322'
         # Installed files that ride a third disk, as every other family's do.
         ThirdDisk = @('V9XUPD.EXE', 'V9XTRACE.EXE', 'GLIDE3X.DLL',
                       'ATI3DCIF.DLL')

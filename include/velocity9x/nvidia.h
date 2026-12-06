@@ -27,6 +27,9 @@
 /* GeForce 9500 GT, a G96, on M-Z2T02D (docs\decisions\
  * 2026-11-28-g96-register-probe.md). */
 #define V9X_PCI_DEVICE_G96_GEFORCE9500GT ((v9x_u16)0x0640u)
+/* GeForce FX 5200, an NV34, on M-28DFMK (docs\decisions\
+ * 2026-12-06-m-28dfmk-nv34-fx5200-first-look.md). */
+#define V9X_PCI_DEVICE_NV34_GEFORCEFX5200 ((v9x_u16)0x0322u)
 
 v9x_status v9x_nvidia_probe(
     struct v9x_backend_state *state,
