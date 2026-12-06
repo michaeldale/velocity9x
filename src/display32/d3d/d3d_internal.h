@@ -859,6 +859,19 @@ typedef struct v9x_d3d_engine_ops {
      * (docs\decisions\2026-12-02-hd5450-hdmi-audio-from-the-driver.md).
      */
     DWORD ddi9;
+
+    /*
+     * A list of triangles under a DirectX 9 pixel shader 2.0, APPENDED
+     * 2026-12-06 under the same rule (step 4b of docs\plans\directx9c-
+     * shader-model-3.md): the draw's state, the shader record and
+     * triangle_count * 3 wide vertices (r3d.h's V9X_R3D_SHADER9). Null
+     * for an engine that runs no PS 2.0, which the positional
+     * initialisers get by omission; draws under a 2.0 shader are then
+     * counted and not drawn. Non-zero when every triangle was submitted.
+     */
+    int (*draw_shader9)(const V9X_R3D_DRAW *draw,
+                        const V9X_R3D_SHADER9 *shader,
+                        const float *vertices, DWORD triangle_count);
 } V9X_D3D_ENGINE_OPS;
 
 /* The engine for the chip this HAL was handed, or null when it has none. */

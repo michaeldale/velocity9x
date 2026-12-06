@@ -20,6 +20,7 @@
 
 #include "velocity9x/types.h"
 #include "velocity9x/ps11.h"
+#include "velocity9x/shader9.h"
 #include "velocity9x/r3d_tnl.h"
 
 /*
@@ -407,6 +408,34 @@ typedef struct v9x_r3d_shader {
     V9X_PS11_ENV env;
     V9X_R3D_TEXTURE texture[V9X_R3D_SHADER_STAGES];
 } V9X_R3D_SHADER;
+
+/*
+ * What a draw under a DirectX 9 pixel shader 2.0 adds to V9X_R3D_DRAW
+ * (step 4b of docs\plans\directx9c-shader-model-3.md); the draw's own
+ * texture fields are unused, its target, depth, blend, alpha test, fog
+ * and scissor state apply as to any draw.
+ *
+ * program: the parsed shader (velocity9x/shader9.h), its dcl naming each
+ * sampler's type; serial names it while it lives, for an engine's kernel
+ * cache. constants: c0-c31 as the application set them, before the
+ * shader's def, which the engine applies. texture[N]: sampler N's texture
+ * as `texture` is described, object null for none.
+ *
+ * The vertices are V9X_R3D_SHADER9_FLOATS floats each, three a triangle
+ * in a list: sx sy sz rhw, v0 r g b a, v1 r g b a, t0-t7 x y z w, then
+ * the fog factor (d3d_ps9.h's wide vertex); v9x_r3d_clip_wide_floats
+ * clips them.
+ */
+#define V9X_R3D_SHADER9_SAMPLERS  16u
+#define V9X_R3D_SHADER9_CONSTANTS 32u
+#define V9X_R3D_SHADER9_FLOATS    45u
+
+typedef struct v9x_r3d_shader9 {
+    const V9X_SM_PROGRAM *program;
+    v9x_u32 serial;
+    const float (*constants)[4];
+    V9X_R3D_TEXTURE texture[V9X_R3D_SHADER9_SAMPLERS];
+} V9X_R3D_SHADER9;
 
 /*
  * What a draw the engine transforms adds to V9X_R3D_DRAW (render interface

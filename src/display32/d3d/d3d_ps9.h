@@ -79,6 +79,10 @@ typedef struct v9x_d3d_ps9_shader {
 
 #define V9X_D3D_PS9_FULL 16u    /* beside the V9X_SM_* statuses */
 
+/* The lowest version token the table takes: ps_2_0. 1.x pixel shaders
+ * keep d3d_ps.h's table. */
+#define V9X_D3D_PS9_VERSION_MIN 0xffff0200ul
+
 v9x_u32 v9x_d3d_ps9_create(V9X_D3D_PS9_SHADER *table, v9x_u32 slots,
                            v9x_u32 *serial, const void *owner,
                            v9x_u32 handle, const v9x_u32 *tokens,

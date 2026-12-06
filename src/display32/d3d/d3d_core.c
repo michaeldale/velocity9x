@@ -41,6 +41,7 @@
 #include "d3d_dp2.h"
 #include "d3d_caps8.h"
 #include "d3d_caps9.h"
+#include "d3d_ps9.h"
 
 /* d3d_caps9.h's host-built tail is V9X_D3DCAPS9's, field for field. */
 typedef char v9x_d3d_assert_caps9_tail[
@@ -158,6 +159,32 @@ static const BYTE v9x_guid_get_driver_info2[16] = {
 static V9X_D3D_PARSE_UNKNOWN_FN v9x_d3d_parse_unknown;
 
 static V9X_D3D_CONTEXT v9x_d3d_contexts[V9X_D3D_CONTEXT_COUNT];
+
+/*
+ * A DDI 9 context's pixel shader 2.0 state (step 4b of docs\plans\
+ * directx9c-shader-model-3.md, d3d_ps9.h), beside its context slot rather
+ * than in it: 1.5 KiB more in V9X_D3D_CONTEXT pushed two functions that
+ * hold one on the stack past the HAL's 2 KiB frame limit. SETPIXELSHADER-
+ * CONST's c0-c31; each of samplers 0-15 as its texture stage states set
+ * it (stage N's TEXCOORDINDEX also names the set t N reads); and the
+ * triangles drawn and draws dropped under a 2.0 shader.
+ */
+typedef struct v9x_d3d_ps9_state {
+    float constants[V9X_D3D_PS9_CONSTANTS][4];
+    V9X_D3D_PS_STAGE stage[V9X_D3D_PS9_SAMPLERS];
+    DWORD triangles;
+    DWORD dropped;
+} V9X_D3D_PS9_STATE;
+
+static V9X_D3D_PS9_STATE v9x_d3d_ps9_states[V9X_D3D_CONTEXT_COUNT];
+
+static V9X_D3D_PS9_STATE *v9x_d3d_ps9_state(const V9X_D3D_CONTEXT *context)
+{
+    DWORD index = (DWORD)(context - v9x_d3d_contexts);
+
+    return &v9x_d3d_ps9_states[index < V9X_D3D_CONTEXT_COUNT ? index : 0ul];
+}
+
 static V9X_D3D_TEXTURE v9x_d3d_textures[V9X_D3D_TEXTURE_COUNT];
 /* Where TextureCreate looks for a free slot first. */
 static DWORD v9x_d3d_texture_next;
@@ -2881,6 +2908,21 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
                 for (s = 0ul; s < 4ul; ++s) {
                     v9x_d3d_ps_stage_reset(&context->ddi8_ps_stage[s], s);
                 }
+                /* PS 2.0's 32 constants and 16 samplers (step 4b). */
+                {
+                    V9X_D3D_PS9_STATE *ps9 = v9x_d3d_ps9_state(context);
+
+                    for (s = 0ul; s < V9X_D3D_PS9_CONSTANTS; ++s) {
+                        for (i = 0ul; i < 4ul; ++i) {
+                            ps9->constants[s][i] = 0.0f;
+                        }
+                    }
+                    for (s = 0ul; s < V9X_D3D_PS9_SAMPLERS; ++s) {
+                        v9x_d3d_ps_stage_reset(&ps9->stage[s], s);
+                    }
+                    ps9->triangles = 0ul;
+                    ps9->dropped = 0ul;
+                }
             }
             /* The T&L device: DDI 7 on an engine that draws T&L. Made
              * fresh, so a slot another process left holds nothing of its
@@ -2996,6 +3038,17 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
 static V9X_D3D_PS_SHADER v9x_d3d_ps_table[V9X_D3D_PS_TABLE_SLOTS];
 static v9x_u32 v9x_d3d_ps_serial;
 
+/* DDI 9's pixel shader 2.0 programs (step 4b of docs\plans\directx9c-
+ * shader-model-3.md), apart from the 1.x table so each keeps its own
+ * parse. Each slot holds its parsed instructions, about 15 KiB, so 16
+ * slots are 250 KiB of the HAL's shared data; a create past them is
+ * logged and its draws counted as dropped. Serials come from the same
+ * counter as the 1.x table's, so an engine's kernel cache keyed by serial
+ * never confuses the two. */
+#define V9X_D3D_PS9_TABLE_SLOTS 16u
+
+static V9X_D3D_PS9_SHADER v9x_d3d_ps9_table[V9X_D3D_PS9_TABLE_SLOTS];
+
 /*
  * Everything submitted finished, and the engine left as a 2D caller would
  * find it, before a context goes. The Rage 128's CCE otherwise stays
@@ -3061,6 +3114,11 @@ DWORD __stdcall V9xD3dContextDestroy(V9X_D3DHAL_CONTEXTDESTROYDATA *data)
     }
     if (context->ddi9 != 0ul) {
         v9x_d3d_ddi9_summary(context);
+        v9x_d3d_ps_log("ps9-summary", (DWORD)context,
+                       v9x_d3d_ps9_state(context)->dropped,
+                       v9x_d3d_ps9_state(context)->triangles, 0ul);
+        v9x_d3d_ps9_forget(v9x_d3d_ps9_table, V9X_D3D_PS9_TABLE_SLOTS,
+                           context);
     }
     if (context->ddi8 != 0ul) {
         v9x_d3d_ps_log("ps-summary", (DWORD)context, context->ddi8_ps_dropped,
@@ -5708,6 +5766,12 @@ static void v9x_d3d_dp2_stage_state(void *opaque, v9x_u32 stage,
         (void)v9x_d3d_ps_stage_state(&context->ddi8_ps_stage[stage], state,
                                      value);
     }
+    /* DDI 9: the 16 samplers a 2.0 shader may read; the runtime sends a
+     * sampler's states as its stage's (step 4b). */
+    if (context->ddi9 != 0ul && stage < 16ul) {
+        (void)v9x_d3d_ps_stage_state(
+            &v9x_d3d_ps9_state(context)->stage[stage], state, value);
+    }
     if (stage > 2ul || (stage != 0ul && !user->two_stages)) {
         return;
     }
@@ -7824,6 +7888,23 @@ static void v9x_d3d_ddi8_create_shaders(V9X_D3D_CONTEXT *context,
     for (i = 0ul; i < count; ++i) {
         const DWORD *entry = (const DWORD *)(payload + at);
 
+        /* DDI 9, version 2.0 or later: the 2.0 table (step 4b). The
+         * version token is ps 0xFFFF0000 | major << 8 | minor. */
+        if (context->ddi9 != 0ul && entry[1] >= 4ul &&
+            entry[2] >= V9X_D3D_PS9_VERSION_MIN) {
+            status = v9x_d3d_ps9_create(v9x_d3d_ps9_table,
+                                        V9X_D3D_PS9_TABLE_SLOTS,
+                                        &v9x_d3d_ps_serial, context,
+                                        entry[0],
+                                        (const v9x_u32 *)(entry + 2),
+                                        entry[1] / 4ul);
+            if (status != V9X_SM_OK) {
+                v9x_d3d_ps_log("ps9-refused", entry[0], status, entry[1],
+                               entry[2]);
+            }
+            at += 8ul + entry[1];
+            continue;
+        }
         status = v9x_d3d_ps_create(v9x_d3d_ps_table, V9X_D3D_PS_TABLE_SLOTS,
                                    &v9x_d3d_ps_serial, context, entry[0],
                                    (const v9x_u32 *)(entry + 2),
@@ -8365,6 +8446,208 @@ static const V9X_D3D_PS_SHADER *v9x_d3d_ps_fixed_shader(
 }
 
 /*
+ * Step 4b of docs\plans\directx9c-shader-model-3.md: draws under a pixel
+ * shader 2.0, on an engine with draw_shader9. As the 1.1 batch above,
+ * with d3d_ps9.h's 45-float vertex: t N reads the set stage N's
+ * TEXCOORDINDEX names (its low word; the high word is texture-coordinate
+ * generation, which pre-transformed vertices do not take), and a viewport
+ * smaller than the target cuts with v9x_r3d_clip_wide_floats; the engine
+ * clips to the target, as it does a 1.1 draw. Fog after the shader is the
+ * engine's, from the vertex's fog factor; table fog puts its factor
+ * there. Points and lines under a 2.0 shader are not drawn yet: the
+ * walker counts them undrawn.
+ */
+#define V9X_D3D_PS9_TRIANGLES   96u
+#define V9X_D3D_PS9_SET_MASK    0x0000fffful
+#define V9X_D3D_PS9_REFUSED_LOGS 24ul
+
+typedef struct v9x_d3d_ps9_batch {
+    const V9X_D3D_ENGINE_OPS *ops;
+    V9X_D3D_CONTEXT *context;
+    const V9X_DP2_FVF *layout;
+    V9X_R3D_DRAW draw;
+    V9X_R3D_SHADER9 shader;
+    v9x_u32 sets[V9X_D3D_PS9_TEXCOORDS];
+    DWORD triangles;
+    int table_fog;
+} V9X_D3D_PS9_BATCH;
+
+static V9X_D3D_PS9_BATCH v9x_d3d_ps9_batch;
+static float v9x_d3d_ps9_vertices[V9X_D3D_PS9_TRIANGLES * 3u *
+                                  V9X_R3D_SHADER9_FLOATS];
+static DWORD v9x_d3d_ps9_refused_logged;
+
+static void v9x_d3d_ps9_flush(void)
+{
+    V9X_D3D_PS9_BATCH *batch = &v9x_d3d_ps9_batch;
+
+    if (batch->triangles == 0ul) {
+        return;
+    }
+    if (batch->ops->draw_shader9(&batch->draw, &batch->shader,
+                                 v9x_d3d_ps9_vertices, batch->triangles)) {
+        v9x_d3d_ps9_state(batch->context)->triangles += batch->triangles;
+    } else {
+        ++v9x_d3d_ps9_state(batch->context)->dropped;
+        if (v9x_d3d_ps9_refused_logged < V9X_D3D_PS9_REFUSED_LOGS) {
+            ++v9x_d3d_ps9_refused_logged;
+            v9x_d3d_ps_log("ps9-refused-draw", batch->shader.serial,
+                           batch->triangles, 0ul, 0ul);
+        }
+    }
+    batch->triangles = 0ul;
+}
+
+/* The triangle at out, the batch's next place, taken into the batch: cut
+ * to a viewport smaller than the target first (v9x_d3d_ps_add's rule). */
+static void v9x_d3d_ps9_add(V9X_D3D_PS9_BATCH *batch, float *out)
+{
+    static float tri[3u * V9X_R3D_SHADER9_FLOATS];
+    static float cut[V9X_R3D_CLIP_MAX_VERTICES * V9X_R3D_SHADER9_FLOATS];
+    static float scratch[2u * V9X_R3D_CLIP_MAX_VERTICES *
+                         V9X_R3D_SHADER9_FLOATS];
+    V9X_R3D_RECT viewport;
+    const V9X_R3D_RECT *rect =
+        v9x_d3d_viewport_rect(batch->context, &viewport);
+    float *vertex;
+    DWORD index;
+    int inside = 1;
+    int count;
+    int fan;
+
+    if (rect != 0) {
+        for (index = 0ul; index < 3ul && inside; ++index) {
+            vertex = out + index * V9X_R3D_SHADER9_FLOATS;
+            inside = vertex[0] >= rect->left && vertex[0] <= rect->right &&
+                     vertex[1] >= rect->top && vertex[1] <= rect->bottom;
+        }
+    }
+    if (inside) {
+        if (++batch->triangles == V9X_D3D_PS9_TRIANGLES) {
+            v9x_d3d_ps9_flush();
+        }
+        return;
+    }
+    for (index = 0ul; index < 3ul * V9X_R3D_SHADER9_FLOATS; ++index) {
+        tri[index] = out[index];
+    }
+    count = v9x_r3d_clip_wide_floats(
+        tri, V9X_R3D_SHADER9_FLOATS, batch->ops->limits->coordinate_limit,
+        rect, scratch, cut);
+    if (count < 0) {
+        ++v9x_d3d_ps9_state(batch->context)->dropped;
+        return;
+    }
+    for (fan = 1; fan + 1 < count; ++fan) {
+        out = v9x_d3d_ps9_vertices +
+              batch->triangles * 3ul * V9X_R3D_SHADER9_FLOATS;
+        for (index = 0ul; index < V9X_R3D_SHADER9_FLOATS; ++index) {
+            out[index] = cut[index];
+            out[V9X_R3D_SHADER9_FLOATS + index] =
+                cut[(DWORD)fan * V9X_R3D_SHADER9_FLOATS + index];
+            out[2ul * V9X_R3D_SHADER9_FLOATS + index] =
+                cut[(DWORD)(fan + 1) * V9X_R3D_SHADER9_FLOATS + index];
+        }
+        if (++batch->triangles == V9X_D3D_PS9_TRIANGLES) {
+            v9x_d3d_ps9_flush();
+        }
+    }
+}
+
+static void v9x_d3d_ps9_triangle(void *opaque, const v9x_u8 *a,
+                                 const v9x_u8 *b, const v9x_u8 *c)
+{
+    V9X_D3D_PS9_BATCH *batch = (V9X_D3D_PS9_BATCH *)opaque;
+    const V9X_D3D_FOG_TABLE *table = &batch->context->fog_table;
+    float *out = v9x_d3d_ps9_vertices +
+                 batch->triangles * 3ul * V9X_R3D_SHADER9_FLOATS;
+    DWORD index;
+
+    v9x_d3d_ps9_wide_vertex(batch->layout, batch->sets, a, out);
+    v9x_d3d_ps9_wide_vertex(batch->layout, batch->sets, b,
+                            out + V9X_R3D_SHADER9_FLOATS);
+    v9x_d3d_ps9_wide_vertex(batch->layout, batch->sets, c,
+                            out + 2ul * V9X_R3D_SHADER9_FLOATS);
+    for (index = 0ul; index < 3ul && batch->table_fog; ++index) {
+        float *vertex = out + index * V9X_R3D_SHADER9_FLOATS;
+
+        vertex[V9X_D3D_PS9_WIDE_FOG] =
+            (float)v9x_d3d_fog_table_factor(
+                table, v9x_d3d_fog_table_depth(table, vertex[2],
+                                               vertex[3])) / 255.0f;
+    }
+    v9x_d3d_ps9_add(batch, out);
+}
+
+static void v9x_d3d_ps9_list(void *opaque, const v9x_u8 *first,
+                             v9x_u32 triangles)
+{
+    V9X_D3D_PS9_BATCH *batch = (V9X_D3D_PS9_BATCH *)opaque;
+    DWORD stride = batch->layout->stride;
+    v9x_u32 i;
+
+    for (i = 0ul; i < triangles; ++i) {
+        v9x_d3d_ps9_triangle(opaque, first, first + stride,
+                             first + 2ul * stride);
+        first += 3ul * stride;
+    }
+}
+
+static void v9x_d3d_ps9_fan(void *opaque, const v9x_u8 *first,
+                            v9x_u32 vertices)
+{
+    V9X_D3D_PS9_BATCH *batch = (V9X_D3D_PS9_BATCH *)opaque;
+    DWORD stride = batch->layout->stride;
+    v9x_u32 i;
+
+    for (i = 1ul; i + 1ul < vertices; ++i) {
+        v9x_d3d_ps9_triangle(opaque, first, first + i * stride,
+                             first + (i + 1ul) * stride);
+    }
+}
+
+/* The shader record and draw state for a draw under a 2.0 shader, and
+ * the sink that gathers its triangles. */
+static void v9x_d3d_ps9_begin(const V9X_D3D_ENGINE_OPS *ops,
+                              V9X_D3D_CONTEXT *context,
+                              const V9X_D3D_PS9_SHADER *shader,
+                              const V9X_DP2_FVF *layout,
+                              const V9X_DP2_SINK *walk, V9X_DP2_SINK *sink)
+{
+    V9X_D3D_PS9_BATCH *batch = &v9x_d3d_ps9_batch;
+    DWORD s;
+
+    batch->ops = ops;
+    batch->context = context;
+    batch->layout = layout;
+    batch->triangles = 0ul;
+    batch->table_fog = v9x_d3d_fog_table_active(context->fog_enable,
+                                                &context->fog_table);
+    v9x_d3d_describe_draw(ops, context, &batch->draw);
+    batch->shader.program = &shader->program;
+    batch->shader.serial = shader->serial;
+    batch->shader.constants =
+        (const float (*)[4])v9x_d3d_ps9_state(context)->constants;
+    for (s = 0ul; s < V9X_D3D_PS9_TEXCOORDS; ++s) {
+        batch->sets[s] = v9x_d3d_ps9_state(context)->stage[s].texcoord &
+                         V9X_D3D_PS9_SET_MASK;
+    }
+    for (s = 0ul; s < V9X_R3D_SHADER9_SAMPLERS; ++s) {
+        v9x_d3d_ps_texture(context, &v9x_d3d_ps9_state(context)->stage[s],
+                           &batch->shader.texture[s]);
+    }
+    *sink = *walk;
+    sink->user = batch;
+    sink->list = v9x_d3d_ps9_list;
+    sink->fan = v9x_d3d_ps9_fan;
+    sink->triangle = v9x_d3d_ps9_triangle;
+    sink->point = 0;
+    sink->line = 0;
+    sink->record = 0;
+    sink->indexed_list = 0;
+}
+
+/*
  * One DDI 8 draw: stream 0 and the indices resolved to memory, the draw
  * record turned into a V9X_DP2_DRAW, and drawn by v9x_dp2_draw through
  * the walk's own sink, under SETVERTEXSHADER's vertex format. Offsets in
@@ -8391,11 +8674,29 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
     v9x_u32 status;
     const V9X_D3D_ENGINE_OPS *ops = 0;
     const V9X_D3D_PS_SHADER *shader = 0;
+    const V9X_D3D_PS9_SHADER *shader9 = 0;
     V9X_DP2_SINK shader_sink;
+
+    /* Under a 2.0 shader (DDI 9, step 4b): drawn when the engine runs
+     * them, else counted and not drawn. */
+    if (context->ddi9 != 0ul && context->ddi8_ps != 0ul) {
+        shader9 = v9x_d3d_ps9_find(v9x_d3d_ps9_table,
+                                   V9X_D3D_PS9_TABLE_SLOTS, context,
+                                   context->ddi8_ps);
+        if (shader9 != 0) {
+            ops = v9x_d3d_engine();
+            if (ops == 0 || ops->draw_shader9 == 0 || ops->limits == 0) {
+                ++v9x_d3d_ps9_state(context)->dropped;
+                return;
+            }
+        }
+    }
 
     /* Under a shader: drawn when the engine runs shaders and the table
      * holds this one, else counted and described. */
-    if (context->ddi8_ps != 0ul) {
+    if (shader9 != 0) {
+        /* Drawn below, through v9x_d3d_ps9_begin. */
+    } else if (context->ddi8_ps != 0ul) {
         ops = v9x_d3d_engine();
         if (ops != 0 && ops->draw_shader != 0) {
             shader = v9x_d3d_ps_find(v9x_d3d_ps_table,
@@ -8544,7 +8845,13 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
     result.points = 0ul;
     result.lines = 0ul;
     result.undrawn = 0ul;
-    if (shader != 0) {
+    if (shader9 != 0) {
+        v9x_d3d_dp2_draw_run();
+        v9x_d3d_ps9_begin(ops, context, shader9, &layout, user->sink,
+                          &shader_sink);
+        status = v9x_dp2_draw(&draw, &shader_sink, &result);
+        v9x_d3d_ps9_flush();
+    } else if (shader != 0) {
         /* The fixed-function runs before it first, so order holds. */
         v9x_d3d_dp2_draw_run();
         v9x_d3d_ps_begin(ops, context, shader, &layout, user->sink,
@@ -8707,6 +9014,8 @@ static int v9x_d3d_dp2_dx8(void *opaque, v9x_u32 op, v9x_u32 count,
             v9x_d3d_ps_log("ps-delete", words[i], 0ul, 0ul, 0ul);
             v9x_d3d_ps_delete(v9x_d3d_ps_table, V9X_D3D_PS_TABLE_SLOTS,
                               context, words[i]);
+            v9x_d3d_ps9_delete(v9x_d3d_ps9_table, V9X_D3D_PS9_TABLE_SLOTS,
+                               context, words[i]);
         }
         return 1;
 
@@ -8721,6 +9030,12 @@ static int v9x_d3d_dp2_dx8(void *opaque, v9x_u32 op, v9x_u32 count,
             v9x_d3d_ps_set_constants(context->ddi8_ps_const, entry[0],
                                      entry[1],
                                      (const v9x_u32 *)(entry + 2));
+            /* DDI 9: all 32 for a 2.0 shader (step 4b). */
+            if (context->ddi9 != 0ul) {
+                (void)v9x_d3d_ps9_set_constants(
+                    v9x_d3d_ps9_state(context)->constants, entry[0], entry[1],
+                    (const v9x_u32 *)(entry + 2));
+            }
             at += 8ul + entry[1] * 16ul;
         }
         return 1;

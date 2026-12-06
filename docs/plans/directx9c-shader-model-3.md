@@ -473,6 +473,25 @@ Each step names its gate. A step that touches code ends with
          vertex reads its stage's TEXCOORDINDEX set, as the PS 1.1
          path assumes. 4d's card run should settle it.
        - Nothing in the HAL uses `d3d_ps9.c` yet.
+     - Progress (2026-12-06): 4b is wired, built, and not run.
+       - On a DDI 9 context, a CREATEPIXELSHADER whose version token is
+         2.0 or later goes to a 16-slot 2.0 table; 1.x keeps its own.
+         SETPIXELSHADERCONST also fills c0-c31, and texture stage states
+         reach samplers 0-15.
+       - That state sits in a side array indexed by the context's slot.
+         In the context, its 1.5 KiB pushed two functions that hold a
+         context on the stack past the 2 KiB frame limit.
+       - A draw under a 2.0 shader gathers 45-float vertices. It cuts
+         to a viewport smaller than the target, and table fog goes into
+         the vertex. The draw goes to the new `draw_shader9` engine hook,
+         appended to the ops, with r3d.h's `V9X_R3D_SHADER9` record.
+       - No engine sets `draw_shader9` yet, so such draws are counted
+         (`ps9-summary` in V9XPS.LOG) and not drawn. Points and lines
+         under a 2.0 shader are counted undrawn.
+       - The caps still claim PS 1.1, so the runtime should send no 2.0
+         shader until 4e. The HAL builds, and its parser and `d3d_ps9.c`
+         are host-tested; the core wiring itself has no host test and
+         has not run on a card.
    - PS 3.0: flow control, `vPos`, `vFace`, `texldl`, `texldd`, 224
      constants. Extend the full constant path, including integer and
      boolean DP2 updates, and test `c223`, context isolation and depth
