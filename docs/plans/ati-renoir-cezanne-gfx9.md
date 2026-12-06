@@ -2,8 +2,11 @@
 
 Date: 2026-12-02
 
-Status: proposed. Nothing coded. Michael plans native support (2D, then
-3D) on the GitHub 27 reporter's machine; it is powered off for now. What
+Status: Phase 1 coded 2026-12-06 (branch `cezanne-native`, gates pass,
+not yet installed on the machine); DP audio understood the same day
+([AFMT memory power](../decisions/2026-12-06-cezanne-dp-audio-afmt-memory-power.md)).
+Michael plans native support (2D, then
+3D) on the GitHub 27 reporter's machine. What
 we already know about the chip comes from the display-audio work of
 2026-12-02 ([left off](../decisions/2026-12-02-cezanne-dp-audio-left-off.md),
 [enabled](../decisions/2026-12-02-cezanne-dp-audio-enabled.md)); every
@@ -58,14 +61,20 @@ What changes on Cezanne is the subject of this plan.
 ## Phases
 
 0. **Baseline (partly done).** `vbe` runs; record GDI and mode-cycle
-   results on the current build when the machine is back, and the VBE
-   mode list ReBIOS offers (8 bpp? 32 bpp? the FO48U's native mode?).
+   results on the current build when the machine is back. The VBE mode
+   list is read (the vbe package's V9XMODES.INI, boot 55, 2026-12-06):
+   VBE 3.0, 48 MiB, no 8 bpp mode, 16 and 32 bpp from 640x480 to
+   2560x1440; the FO48U's EDID prefers 3840x2160, which ReBIOS does not
+   list.
 1. **Identity.** Claim `1002:1638` exactly in the `ati` manifest as a
    tier-0 chip with no hooks (`soc15/cezanne_hw16.c`), so the INF names
    it and the driver reads BAR5. Renoir `1002:1636` and other Cezanne
    ids only when a machine with one reports in. Gate: host tests,
    `run-checks.ps1`, then an install on M-VEYK4N with no change in
-   behaviour from `vbe`.
+   behaviour from `vbe`. Coded 2026-12-06 with the vbe package's
+   behaviour on this machine (screen shadow on, no write-combining yet);
+   the tree name is the plan's `soc15/` (decision 1 below still open).
+   Host tests, check-tree and run-checks pass; the install is owed.
 2. **Read-only register probe** (`RNMM.VXD` + `V9XRNMM.EXE`, the
    `V9XRNAU` pattern): the BARs and their sizes; `MC_VM_FB_LOCATION_*`,
    `MC_VM_FB_OFFSET`, the system aperture and AGP registers in both
@@ -93,8 +102,12 @@ What changes on Cezanne is the subject of this plan.
    (Gouraud, depth, texture, HAL, V9XD32, games). OpenGL and Glide ride
    the same engine as on the other GCN chips.
 7. **Display audio** (DP, this monitor): the hook from
-   [display-audio-hdmi-dp.md](display-audio-hdmi-dp.md) Phase 6, once the
-   hum is understood.
+   [display-audio-hdmi-dp.md](display-audio-hdmi-dp.md) Phase 6. The hum
+   is understood (2026-12-06): `DIO_MEM_PWR_CTRL = 0` first, as Linux's
+   DCN init does, then Linux's DP enable; the owner heard clean sound
+   ([record](../decisions/2026-12-06-cezanne-dp-audio-afmt-memory-power.md)).
+   Needs only BAR5 and the mode set, not the engines, so it can come
+   straight after Phase 1.
 
 ## Unknowns that need a measurement
 
