@@ -152,9 +152,17 @@ static void test_fill(void)
     fill.bytes_per_pixel = 1ul;
     CHECK(v9x_nv34_build_fill(&fill, &op) == V9X_STATUS_OK);
     CHECK(op.words[1] == 1ul && op.words[6] == 3ul);
+    /* 32 bpp: format 6 writes the top byte 00, format 0Ah writes FF
+     * (measured); any other top byte goes to the CPU. */
     fill.bytes_per_pixel = 4ul;
+    fill.color = 0x00123456ul;
     CHECK(v9x_nv34_build_fill(&fill, &op) == V9X_STATUS_OK);
     CHECK(op.words[1] == 6ul && op.words[6] == 3ul);
+    fill.color = 0xff123456ul;
+    CHECK(v9x_nv34_build_fill(&fill, &op) == V9X_STATUS_OK);
+    CHECK(op.words[1] == 0x0aul && op.words[8] == 0xff123456ul);
+    fill.color = 0x80123456ul;
+    CHECK(v9x_nv34_build_fill(&fill, &op) == V9X_STATUS_UNSUPPORTED);
 }
 
 static void test_fill_refusals(void)
@@ -215,7 +223,8 @@ static void test_copy(void)
     copy.height = 7ul;
     CHECK(v9x_nv34_build_copy(&copy, &op) == V9X_STATUS_OK);
     CHECK(op.count == 9ul);
-    CHECK(op.words[0] == 0x00100300ul && op.words[1] == 6ul);
+    /* 32 bpp copies in A8R8G8B8, which keeps the top byte (measured). */
+    CHECK(op.words[0] == 0x00100300ul && op.words[1] == 0x0aul);
     CHECK(op.words[2] == 0x04000400ul);
     CHECK(op.words[5] == 0x000ca300ul);
     CHECK(op.words[6] == 0x00640004ul);   /* y << 16 | x */

@@ -311,8 +311,22 @@ v9x_status v9x_nv34_build_setup(unsigned long vram_bytes,
     return V9X_STATUS_OK;
 }
 
+/*
+ * 32 bpp: what each surface format does to the top byte, measured on
+ * M-28DFMK (docs\decisions\2026-12-06-nv34-2d-engine-writes.md). Format 6
+ * (X8R8G8B8, xf86-video-nv's) writes it as 00 in fills and copies alike,
+ * which failed V9XBLTX's copies between surfaces with a top byte; format
+ * 0Ah (A8R8G8B8) keeps it in copies and writes FF in fills. So copies use
+ * 0Ah, and a fill uses 6 for a colour whose top byte is 00, 0Ah for FF,
+ * and goes to the CPU otherwise.
+ */
+#define V9X_NV34_SURFACE_X8R8G8B8   0x06ul
+#define V9X_NV34_SURFACE_A8R8G8B8   0x0aul
+#define V9X_NV34_TOP_BYTE           0xff000000ul
+
 /* Surface, pattern, rectangle and line formats for a depth (nv_xaa.c
- * NVResetGraphics, nv_dma.h): 8 bpp Y8, 16 bpp R5G6B5, 32 bpp X8R8G8B8. */
+ * NVResetGraphics, nv_dma.h): 8 bpp Y8, 16 bpp R5G6B5, 32 bpp X8R8G8B8 -
+ * which the fill and copy builders below replace at 32 bpp. */
 static int v9x_nv34_formats(unsigned long bytes_per_pixel,
                             unsigned long *surface, unsigned long *rect)
 {
@@ -389,6 +403,15 @@ v9x_status v9x_nv34_build_fill(const struct v9x_nv34_fill *fill,
                           fill->height) == 0ul) {
         return V9X_STATUS_UNSUPPORTED;
     }
+    if (fill->bytes_per_pixel == 4ul) {
+        if ((fill->color & V9X_NV34_TOP_BYTE) == 0ul) {
+            surface = V9X_NV34_SURFACE_X8R8G8B8;
+        } else if ((fill->color & V9X_NV34_TOP_BYTE) == V9X_NV34_TOP_BYTE) {
+            surface = V9X_NV34_SURFACE_A8R8G8B8;
+        } else {
+            return V9X_STATUS_UNSUPPORTED;
+        }
+    }
     op->count = 0ul;
     v9x_nv34_put(op, v9x_nv34_header(V9X_NV34_SURFACE_FORMAT, 4ul));
     v9x_nv34_put(op, surface);
@@ -444,6 +467,9 @@ v9x_status v9x_nv34_build_copy(const struct v9x_nv34_copy *copy,
                         copy->destination_left * copy->bytes_per_pixel;
     if (source_start < destination_end && destination_start < source_end) {
         return V9X_STATUS_UNSUPPORTED;
+    }
+    if (copy->bytes_per_pixel == 4ul) {
+        surface = V9X_NV34_SURFACE_A8R8G8B8;
     }
     op->count = 0ul;
     v9x_nv34_put(op, v9x_nv34_header(V9X_NV34_SURFACE_FORMAT, 4ul));

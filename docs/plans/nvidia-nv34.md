@@ -14,7 +14,11 @@ xf86-video-nv's bring-up runs clean on the card; fills and a blit are
 exact at 8 and 16 bpp (R5G6B5) and in all 24 colour bits at 32 bpp
 (X8R8G8B8 writes the top byte 0); no interrupt, no timeout. VBE mode sets
 leave the channel, PGRAPH and instance memory untouched (only the pixel
-clock and PRAMDAC general control move). Next: Phase 3 and Phase 5. Register facts below come from the sources named under
+clock and PRAMDAC general control move). Phase 5 done
+([record](../decisions/2026-12-06-nv34-hal-engine.md)): DirectDraw fill
+and copy run on the engine, V9XBLTX byte-exact at 16 and 32 bpp (32 bpp
+copies in A8R8G8B8, which keeps the top byte). Next: Phase 6 (GDI),
+Phase 3 (the whole BAR1), Phase 7 (flips). Register facts below come from the sources named under
 Sources unless a record says the card confirmed them.
 
 Target: the GeForce FX 5200, PCI `10DE:0322` (NV34, nouveau chipset 34h),

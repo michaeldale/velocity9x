@@ -32,6 +32,8 @@
  *   (no switch)  one run at 8 bpp: the bring-up and fill A only.
  *   /all         three runs: 8, 16 (R5G6B5) and 32 bpp (X8R8G8B8), each
  *                with both fills and the blit.
+ *   /argb        one run at 32 bpp in surface format 0Ah (A8R8G8B8),
+ *                compared in all 32 bits.
  *
  * The desktop is never drawn to and no display register is written; the
  * desktop mode does not matter. A hang costs the owner a power-cycle.
@@ -164,7 +166,13 @@ static const struct v9x_depth v9x_depths[] = {
     { "16bpp", 2ul, 4ul, 1ul, 1ul, 1ul, 0x00007c1ful, 0x0000f81ful,
       0x0000fffful },
     { "32bpp", 4ul, 6ul, 3ul, 3ul, 3ul, 0x00ff00fful, 0xff123456ul,
-      0x00fffffful }
+      0x00fffffful },
+    /* /argb: surface format 0Ah, A8R8G8B8 (nouveau's NV04 surface format
+     * list, from memory, unchecked): whether it keeps the top byte that
+     * format 6 writes as 0 (V9XBLTX at 1024x768x32, boot 5). Compared in
+     * all 32 bits. */
+    { "32bppA8R8G8B8", 4ul, 0x0aul, 3ul, 3ul, 3ul, 0x80ff00fful,
+      0xff123456ul, 0xfffffffful }
 };
 
 /* The rectangles, in pixels. */
@@ -811,14 +819,20 @@ void __stdcall V9xNv34WriteEntry(void)
     v9x_text("Report", "Access", "nv34-2d-engine-writes");
     v9x_text("Report", "Mode", all ? "all" : "first");
 
+    if (v9x_switch_given("/argb")) {
+        v9x_text("Report", "Mode", "argb");
+        if (!v9x_run(&v9x_depths[3], 0)) {
+            v9x_finish("STOPPED", 2u);
+        }
+        v9x_finish("COMPLETE", 0u);
+    }
     if (!all) {
         if (!v9x_run(&v9x_depths[0], 1)) {
             v9x_finish("STOPPED", 2u);
         }
         v9x_finish("COMPLETE", 0u);
     }
-    for (index = 0ul; index < sizeof(v9x_depths) / sizeof(v9x_depths[0]);
-         ++index) {
+    for (index = 0ul; index < 3ul; ++index) {
         if (!v9x_run(&v9x_depths[index], 0)) {
             v9x_finish("STOPPED", 2u);
         }
