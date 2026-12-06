@@ -148,9 +148,11 @@ construction; any later heap growth has to reserve it.
    (`V9XRNPS gfx`, all ten status 0, on warm restarts; the PSP starts
    the RLC itself). **The CP stalls** (`V9XRNPS cp`): unhalted, it
    fetches 98h dwords and stops before its first packet, PFP/CE/RCIU
-   busy, whatever the ring holds. Next: Linux's remaining hw_init steps
-   (golden settings, constants_init, RLC restart, CSIB and clear state,
-   the KIQ), one per run. Michael left Phase 3's placement open
+   busy, whatever the ring holds; boot 65's stall registers name it:
+   PFP_RCIU_READ_PENDING, a register read of the PFP's own that never
+   returns. Golden settings, constants_init and an RLC restart (boot 66)
+   change nothing. Next: CSIB and clear state, the KIQ, GFXHUB's
+   gart_enable, one per run, each after a restart and `gfx`. Michael left Phase 3's placement open
    ("whichever", 2026-12-06).
 
 ## Unknowns that need a measurement

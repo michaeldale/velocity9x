@@ -210,3 +210,22 @@ compute VMIDs), the RLC stop/reset/start Linux does even after a PSP
 load, the clear-state buffer (RLC_CSIB_ADDR/LENGTH) and CLEAR_STATE,
 and `gfx_v9_0_kiq_resume` (the KIQ, which Linux starts before the gfx
 ring). Next session: those, one at a time.
+
+**Where it waits** (boots 65 and 66, each a warm restart, `gfx`,
+`nogfxoff`, then `cp`, which now reads the CP's stall registers before
+halting it):
+
+| Boot, switches | Result |
+| --- | --- |
+| 65, none ([INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNPS-b65-cp-stall.INI)) | CP_STALLED_STAT2 20h = PFP_RCIU_READ_PENDING; CP_BUSY_STAT 00400200h = RCIU_PFP_BUSY, CE_PARSING_PACKETS; CP_CPF_STALLED_STAT1 1 = RING_FETCHING_DATA; CP_STALLED_STAT3 400h = CE_WAITING_ON_BUFFER_DATA; CP_STALLED_STAT1 C00h = ME_HAS_ACTIVE_CE/DE_BUFFER_FLAG; CP_ROQ_RB_STAT 00180019h; CP_CE_HEADER_DUMP C0ED1000h, the ring's closing NOP |
+| 66, golden + consts + rlc ([INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNPS-b66-cp-golden-consts-rlc.INI)) | every step took (GB_ADDR_CONFIG 24000011h to 24000042h, GRBM_CNTL FFh, SH_MEM_CONFIG 18h, RLC stopped and restarted to RLC_CNTL 1); the stall identical, register for register |
+
+So the CE parses the whole ring and then waits for the PFP, and the PFP
+is held by a register read of its own through the RCIU that never
+completes, before it executes its first packet. Golden settings,
+constants_init's GRBM_CNTL/SH_MEM and an RLC stop/start are ruled out
+as the missing step. Still untried from Linux's hw_init: the CSIB and
+CLEAR_STATE, the KIQ (MEC) brought up before the gfx ring, the
+GFXHUB's own gart_enable (VM_L2 on, MX_L1_TLB as Linux sets it), and
+the GUI idle interrupt (CP_INT_CNTL_RING0). Which register the PFP
+reads is not known; the stall registers do not name it.
