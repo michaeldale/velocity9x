@@ -10,6 +10,12 @@
  *                      GFX_CMD_ID_LOAD_IP_FW SDMA0 with FILE's payload
  *                      (linux-firmware's green_sardine_sdma.bin), SDMA0's
  *                      state read, the ring destroyed
+ *   V9XRNPS run FILE   as sdma, then, if the load answered status 0,
+ *                      SDMA0 started on its gfx ring for a write, a 4 KiB
+ *                      fill, a 4 KiB copy and a fence, compared byte for
+ *                      byte through BAR0, and halted again
+ *   V9XRNPS test       that SDMA0 test alone (the image already loaded
+ *                      earlier in this boot)
  *
  * FILE is an amdgpu image: a little-endian common_firmware_header (Linux
  * amdgpu_ucode.h: size_bytes at 0, ucode_version at 10h, ucode_size_bytes
@@ -31,9 +37,11 @@
 #define V9X_RNPS_VXD         "\\\\.\\RNPS.VXD"
 #define V9X_RNPS_MAGIC       0x53504e52ul
 #define V9X_RNPS_RUN         1u
-#define V9X_RNPS_DWORDS      48u
+#define V9X_RNPS_DWORDS      64u
 #define V9X_RNPS_MODE_RING   1ul
 #define V9X_RNPS_MODE_SDMA   2ul
+#define V9X_RNPS_MODE_RUN    3ul
+#define V9X_RNPS_MODE_TEST   4ul
 #define V9X_FW_MAX           0x8000ul
 #define V9X_FILE_MAX         0x10000ul
 #define V9X_PCI_ADDRESS      ((WORD)0x0cf8u)
@@ -71,7 +79,12 @@ static const char * const v9x_rnps_keys[V9X_RNPS_DWORDS] = {
     "ImageBytes", "LoadFencePolls", "LoadStatus", "LoadFwAddrLow",
     "LoadFwAddrHigh", "Sdma0UcodeAddrBefore", "Sdma0F32CntlBefore",
     "Sdma0UcodeAddrAfter", "Sdma0StatusAfter", "Sdma0F32CntlAfter",
-    "Sdma0VersionAfter"
+    "Sdma0VersionAfter",
+    "TestStatusBefore", "TestRbCntl", "TestFencePolls", "TestWriteSlot",
+    "TestFenceSlot", "TestFillWrong", "TestFillFirstWrong", "TestCopyWrong",
+    "TestCopyFirstWrong", "TestRbRptr", "TestRbWptr", "TestStatusAfter",
+    "TestF32Running", "TestRptrWriteback", "TestContextStatus",
+    "TestF32Halted"
 };
 
 /* Status bits, as renoir_psp_ring.asm. */
@@ -79,6 +92,7 @@ static const char * const v9x_rnps_keys[V9X_RNPS_DWORDS] = {
 #define V9X_RNPS_DESTROYED   0x00000400ul
 #define V9X_RNPS_TMR_OK      0x00004000ul
 #define V9X_RNPS_LOAD_OK     0x00010000ul
+#define V9X_RNPS_SDMA_EXACT  0x00100000ul
 
 struct v9x_rnps_request {
     DWORD config;
@@ -275,13 +289,17 @@ void __stdcall V9xRenoirPspRingEntry(void)
 
     args = v9x_first_arg();
     v9x_request.mode = V9X_RNPS_MODE_RING;
-    if (v9x_word_is(args, "sdma")) {
-        v9x_request.mode = V9X_RNPS_MODE_SDMA;
+    if (v9x_word_is(args, "sdma") || v9x_word_is(args, "run")) {
+        v9x_request.mode = v9x_word_is(args, "run") ? V9X_RNPS_MODE_RUN :
+                                                      V9X_RNPS_MODE_SDMA;
         if (!v9x_load_image(args)) {
             v9x_finish(5u);
         }
+    } else if (v9x_word_is(args, "test")) {
+        v9x_request.mode = V9X_RNPS_MODE_TEST;
     } else if (*args != '\0') {
-        v9x_text("Result", "USAGE: V9XRNPS | V9XRNPS sdma FILE");
+        v9x_text("Result",
+                 "USAGE: V9XRNPS | V9XRNPS sdma FILE | V9XRNPS run FILE | V9XRNPS test");
         v9x_finish(5u);
     }
 
@@ -314,13 +332,23 @@ void __stdcall V9xRenoirPspRingEntry(void)
         v9x_key(v9x_rnps_keys[index], v9x_result[index]);
     }
     want = V9X_RNPS_CREATED | V9X_RNPS_DESTROYED;
-    if (v9x_request.mode == V9X_RNPS_MODE_SDMA) {
+    if (v9x_request.mode == V9X_RNPS_MODE_SDMA ||
+        v9x_request.mode == V9X_RNPS_MODE_RUN) {
         want |= V9X_RNPS_TMR_OK | V9X_RNPS_LOAD_OK;
     }
+    if (v9x_request.mode == V9X_RNPS_MODE_RUN) {
+        want |= V9X_RNPS_SDMA_EXACT;
+    }
+    if (v9x_request.mode == V9X_RNPS_MODE_TEST) {
+        want = V9X_RNPS_SDMA_EXACT;
+    }
     if ((v9x_result[1] & want) == want) {
-        v9x_text("Result", v9x_request.mode == V9X_RNPS_MODE_SDMA ?
-                               "SDMA0-LOADED-THROUGH-PSP" :
-                               "RING-CREATED-AND-DESTROYED");
+        v9x_text("Result",
+                 v9x_request.mode == V9X_RNPS_MODE_RING ?
+                     "RING-CREATED-AND-DESTROYED" :
+                 v9x_request.mode == V9X_RNPS_MODE_SDMA ?
+                     "SDMA0-LOADED-THROUGH-PSP" :
+                     "SDMA0-RAN-BYTE-EXACT");
         v9x_finish(0u);
     }
     v9x_text("Result", "SEE-STATUS");

@@ -24,6 +24,24 @@
 ;      then SDMA0's state is read, and the ring destroyed as in mode 1. The
 ;      TMR and the loaded microcode stay until the next restart; SDMA0
 ;      stays halted.
+;   3  Mode 2, then, if the load answered status 0, the SDMA0 test below.
+;   4  The SDMA0 test alone, for a boot whose image is already loaded.
+;
+; The SDMA0 test (Phase 2's second half): sdma_v4_0_start for one gfx ring
+; with the microcode already loaded by the PSP: SEM_WAIT_FAIL_TIMER_CNTL 0;
+; GFX_RB_CNTL RB_SIZE 10 (1024 dwords), RPTR_WRITEBACK_ENABLE; RPTR,
+; WPTR 0 (MINOR_PTR_UPDATE around it); RPTR_ADDR the writeback slot;
+; RB_BASE the ring; no doorbell, no write-pointer polling; RB_ENABLE;
+; IB_ENABLE; SDMA0_CNTL UTC_L1_ENABLE; F32_CNTL HALT 0. The ring then
+; holds a fixed program, padded with NOPs to eight dwords as amdgpu
+; pads: SDMA_OP_WRITE of DEADBEEFh (sdma_v4_0_ring_test_ring), a 4 KiB
+; SDMA_OP_CONST_FILL of 5A5A5A5Ah (byte-identical, so the fill size field
+; cannot matter), a 4 KiB SDMA_OP_COPY linear of a CPU-written pattern
+; (sdma_v4_0_emit_fill_buffer / _copy_buffer: counts are bytes - 1), and
+; SDMA_OP_FENCE of 600DF00Dh. The write pointer goes in in bytes
+; (sdma_v4_0_ring_set_wptr: wptr << 2). After the fence lands, or the
+; wait gives up, the results are compared through BAR0, and the ring is
+; disabled and SDMA0 halted again, as the probe found it.
 ;
 ; Written, and nothing else: MP0 C2PMSG_64, 67, 69, 70, 71 (BAR5
 ; 58200h-5821Ch; mp_12_0_0_offset.h indices in MP0_BASE segment 16000h,
@@ -33,7 +51,10 @@
 ; HDP_READ_CACHE_INVALIDATE (BAR5 3FC4h, hdp_4_0 index D1h in segment
 ; F20h); the carve-out through BAR0 at 72 MiB (ring, command and fence
 ; buffers, 12 KiB, zeroed first) and, in mode 2, at 73 MiB (the image,
-; at most 32 KiB). Read beside them: C2PMSG_81, MMHUB's
+; at most 32 KiB); in modes 3 and 4, SDMA0's gfx ring, IB, CNTL, F32,
+; doorbell and semaphore registers above (BAR5 4A04h-4C54h), and the
+; carve-out at 74 MiB (SDMA ring, read-pointer writeback, write and fence
+; slots) and 75 MiB (fill, source and destination). Read beside them: C2PMSG_81, MMHUB's
 ; MC_VM_FB_LOCATION_BASE and MC_VM_FB_OFFSET (BAR5 6A0B0h, 6A05Ch), and
 ; SDMA0's UCODE_ADDR, STATUS_REG, F32_CNTL and VERSION (BAR5 4980h-4A54h).
 ; Refused before any write: a device other than 1002:1638, a BAR0 that is
@@ -75,6 +96,60 @@ PS_SDMA0_UCODE_ADDR     equ 0980h
 PS_SDMA0_STATUS_REG     equ 0a14h
 PS_SDMA0_F32_CNTL       equ 0a28h
 PS_SDMA0_VERSION        equ 0a54h
+; sdma0_4_0_offset.h indices in SDMA0_BASE segment 1260h, times four,
+; minus the page (4000h).
+PS_SDMA0_CNTL           equ 09f0h
+PS_SDMA0_SEM_WAIT_FAIL  equ 0a04h
+PS_SDMA0_GFX_RB_CNTL    equ 0b80h
+PS_SDMA0_GFX_RB_BASE    equ 0b84h
+PS_SDMA0_GFX_RB_BASE_HI equ 0b88h
+PS_SDMA0_GFX_RB_RPTR    equ 0b8ch
+PS_SDMA0_GFX_RB_RPTR_HI equ 0b90h
+PS_SDMA0_GFX_RB_WPTR    equ 0b94h
+PS_SDMA0_GFX_RB_WPTR_HI equ 0b98h
+PS_SDMA0_GFX_WPTR_POLL  equ 0b9ch
+PS_SDMA0_GFX_RPTR_ADDR_HI equ 0ba0h
+PS_SDMA0_GFX_RPTR_ADDR_LO equ 0ba4h
+PS_SDMA0_GFX_IB_CNTL    equ 0ba8h
+PS_SDMA0_GFX_CTX_STATUS equ 0bc4h
+PS_SDMA0_GFX_DOORBELL   equ 0bc8h
+PS_SDMA0_GFX_MINOR_PTR  equ 0c54h
+; Fields (sdma0_4_0_sh_mask.h).
+PS_RB_ENABLE            equ 00000001h
+PS_RB_SIZE_1024         equ (10 SHL 1)
+PS_RB_SIZE_MASK         equ 0000003eh
+PS_RPTR_WRITEBACK       equ 00001000h
+PS_IB_ENABLE            equ 00000001h
+PS_UTC_L1_ENABLE        equ 00000002h
+PS_F32_HALT             equ 00000001h
+PS_DOORBELL_ENABLE      equ 10000000h
+PS_POLL_ENABLE          equ 00000001h
+
+; The SDMA0 test's carve-out: ring and slots at 74 MiB, data at 75 MiB.
+PS_SD_OFFSET            equ 04a00000h
+PS_SD_BYTES             equ 4000h
+PS_SD_RPTR_AT           equ 1000h
+PS_SD_WRITE_AT          equ 2000h
+PS_SD_FENCE_AT          equ 3000h
+PS_DATA_OFFSET          equ 04b00000h
+PS_DATA_BYTES           equ 21000h
+PS_FILL_AT              equ 0
+PS_SRC_AT               equ 10000h
+PS_DST_AT               equ 20000h
+PS_BLOCK_BYTES          equ 1000h
+PS_WRITE_VALUE          equ 0deadbeefh
+PS_FILL_VALUE           equ 5a5a5a5ah
+PS_FENCE_VALUE          equ 600df00dh
+PS_PATTERN_STEP         equ 01010101h
+; Packet headers (sdma_v4_0 vega10_sdma_pkt_open.h): op 7:0, sub-op 15:8.
+PS_OP_NOP               equ 0
+PS_OP_COPY_LINEAR       equ 1
+PS_OP_WRITE             equ 2
+PS_OP_FENCE             equ 5
+PS_OP_CONST_FILL        equ 0bh
+PS_PROGRAM_DWORDS       equ 24          ; 21, padded to a multiple of 8
+PS_SDMA_BYTES           equ 2000h       ; SDMA0's registers, two pages
+PS_GOLDEN_COUNT         equ 10
 PS_MP0_PAGE             equ 00058000h
 PS_MP0_C2PMSG_64        equ 0200h
 PS_MP0_C2PMSG_67        equ 020ch
@@ -140,6 +215,9 @@ PS_ST_TMR_OK            equ 00004000h
 PS_ST_LOAD_TIMEOUT      equ 00008000h
 PS_ST_LOAD_OK           equ 00010000h
 PS_ST_MODE_INVALID      equ 00020000h
+PS_ST_SDMA_RAN          equ 00040000h
+PS_ST_SDMA_TIMEOUT      equ 00080000h
+PS_ST_SDMA_EXACT        equ 00100000h
 
 ; Input: configuration address, mode, image bytes, image.
 PS_IN_CONFIG            equ 0
@@ -149,7 +227,7 @@ PS_IN_FW                equ 12
 PS_IN_MIN_BYTES         equ 12
 
 ; Output, in dwords. Must match renoir_psp_ring_win32.c's key table.
-PS_RESULT_DWORDS        equ 48
+PS_RESULT_DWORDS        equ 64
 
 VxD_LOCKED_DATA_SEG
 PSResult label dword
@@ -201,6 +279,22 @@ PSResult label dword
     dd 0                        ; 45 SDMA0_STATUS_REG after
     dd 0                        ; 46 SDMA0_F32_CNTL after
     dd 0                        ; 47 SDMA0_VERSION after
+    dd 0                        ; 48 SDMA0_STATUS_REG before the start
+    dd 0                        ; 49 GFX_RB_CNTL as enabled
+    dd 0                        ; 50 fence polls
+    dd 0                        ; 51 write slot after
+    dd 0                        ; 52 fence slot after
+    dd 0                        ; 53 fill dwords wrong
+    dd 0                        ; 54 first wrong fill dword
+    dd 0                        ; 55 copy dwords wrong
+    dd 0                        ; 56 first wrong copy dword
+    dd 0                        ; 57 GFX_RB_RPTR after
+    dd 0                        ; 58 GFX_RB_WPTR after
+    dd 0                        ; 59 SDMA0_STATUS_REG after
+    dd 0                        ; 60 SDMA0_F32_CNTL while running
+    dd 0                        ; 61 read-pointer writeback slot
+    dd 0                        ; 62 GFX_CONTEXT_STATUS after
+    dd 0                        ; 63 SDMA0_F32_CNTL after the re-halt
 PSConfig     dd 0
 PSMode       dd 0
 PSFwBytes    dd 0
@@ -212,6 +306,23 @@ PSSdma       dd 0
 PSBuf        dd 0
 PSFw         dd 0
 PSFence      dd 0
+PSSd         dd 0
+PSData       dd 0
+PSSdGpuLo    dd 0
+PSSdGpuHi    dd 0
+; sdma_v4_0.c golden_settings_sdma_4_3, which Linux applies to SDMA IP
+; 4.1.2 (Renoir) before the start: page offset, and-mask, or-mask.
+PSGolden label dword
+    dd 09f4h, 0fe931f07h, 02831f07h     ; SDMA0_CHICKEN_BITS
+    dd 09ech, 0ffffffffh, 3f000100h     ; SDMA0_CLK_CTRL
+    dd 09f8h, 0018773fh, 00000002h      ; SDMA0_GB_ADDR_CONFIG
+    dd 09fch, 0018773fh, 00000002h      ; SDMA0_GB_ADDR_CONFIG_READ
+    dd 0b9ch, 0fffffff7h, 00403000h     ; SDMA0_GFX_RB_WPTR_POLL_CNTL
+    dd 09e8h, 003fff07h, 40000051h      ; SDMA0_POWER_CNTL
+    dd 0e9ch, 0fffffff7h, 00403000h     ; SDMA0_RLC0_RB_WPTR_POLL_CNTL
+    dd 101ch, 0fffffff7h, 00403000h     ; SDMA0_RLC1_RB_WPTR_POLL_CNTL
+    dd 0aa0h, 000003ffh, 000003e0h      ; SDMA0_UTCL1_PAGE
+    dd 0a74h, 0fc000000h, 03fbe1feh     ; SDMA0_UTCL1_WATERMK
 VxD_LOCKED_DATA_ENDS
 
 VxD_LOCKED_CODE_SEG
@@ -473,6 +584,279 @@ PS_Load_Exit:
     ret
 EndProc PS_Load_Sdma
 
+; EAX = an offset in the carve-out. Returns EDX:EAX = its GPU address.
+BeginProc PS_Gpu
+    mov     edx, PSSdGpuHi
+    add     eax, PSSdGpuLo
+    adc     edx, 0
+    ret
+EndProc PS_Gpu
+
+; EDI = write position in the SDMA ring, EAX = carve-out offset. Stores
+; the GPU address low then high.
+BeginProc PS_Put_Address
+    push    edx
+    call    PS_Gpu
+    stosd
+    mov     eax, edx
+    stosd
+    pop     edx
+    ret
+EndProc PS_Put_Address
+
+; The SDMA0 test (header comment). Needs the BAR5 pages, the two carve-out
+; maps and PSSdGpuLo/Hi.
+BeginProc PS_Sdma_Test
+    pushad
+    mov     ebx, PSSdma
+    mov     eax, [ebx+PS_SDMA0_STATUS_REG]
+    mov     PSResult[192], eax
+
+    ; Zero the ring and slots, the fill and destination blocks; write the
+    ; source pattern (byte n = n mod 256).
+    cld
+    mov     edi, PSSd
+    mov     ecx, PS_SD_BYTES / 4
+    xor     eax, eax
+    rep     stosd
+    mov     edi, PSData
+    add     edi, PS_FILL_AT
+    mov     ecx, PS_BLOCK_BYTES / 4
+    rep     stosd
+    mov     edi, PSData
+    add     edi, PS_DST_AT
+    mov     ecx, PS_BLOCK_BYTES / 4
+    rep     stosd
+    mov     edi, PSData
+    add     edi, PS_SRC_AT
+    mov     ecx, PS_BLOCK_BYTES / 4
+    mov     eax, 03020100h
+PS_Sdma_Pattern:
+    stosd
+    add     eax, 04040404h
+    dec     ecx
+    jnz     short PS_Sdma_Pattern
+
+    ; The program.
+    mov     edi, PSSd
+    mov     eax, PS_OP_WRITE
+    stosd
+    mov     eax, PS_SD_OFFSET + PS_SD_WRITE_AT
+    call    PS_Put_Address
+    xor     eax, eax                    ; one dword (count - 1)
+    stosd
+    mov     eax, PS_WRITE_VALUE
+    stosd
+
+    mov     eax, PS_OP_CONST_FILL
+    stosd
+    mov     eax, PS_DATA_OFFSET + PS_FILL_AT
+    call    PS_Put_Address
+    mov     eax, PS_FILL_VALUE
+    stosd
+    mov     eax, PS_BLOCK_BYTES - 1
+    stosd
+
+    mov     eax, PS_OP_COPY_LINEAR
+    stosd
+    mov     eax, PS_BLOCK_BYTES - 1
+    stosd
+    xor     eax, eax                    ; no endian swap
+    stosd
+    mov     eax, PS_DATA_OFFSET + PS_SRC_AT
+    call    PS_Put_Address
+    mov     eax, PS_DATA_OFFSET + PS_DST_AT
+    call    PS_Put_Address
+
+    mov     eax, PS_OP_FENCE
+    stosd
+    mov     eax, PS_SD_OFFSET + PS_SD_FENCE_AT
+    call    PS_Put_Address
+    mov     eax, PS_FENCE_VALUE
+    stosd
+    ; Dwords 21-23 stay zero: NOPs.
+
+    ; The ring and data reach memory before the engine looks.
+    mov     edi, PSHdp
+    mov     dword ptr [edi+PS_HDP_FLUSH], 0
+    mov     eax, [edi+PS_HDP_FLUSH]
+
+    ; sdma_v4_0_init_golden_registers (soc15_program_register_sequence:
+    ; an all-ones mask writes the value, else read, clear the mask, OR in
+    ; value AND mask).
+    mov     esi, OFFSET32 PSGolden
+    mov     ecx, PS_GOLDEN_COUNT
+PS_Sdma_Golden:
+    mov     edx, [esi]
+    mov     eax, [esi+8]
+    cmp     dword ptr [esi+4], 0ffffffffh
+    je      short PS_Sdma_Golden_Write
+    mov     edi, [esi+4]
+    and     eax, edi
+    not     edi
+    and     edi, [ebx+edx]
+    or      eax, edi
+PS_Sdma_Golden_Write:
+    mov     [ebx+edx], eax
+    add     esi, 12
+    dec     ecx
+    jnz     short PS_Sdma_Golden
+
+    ; sdma_v4_0_start / gfx_resume for SDMA0's gfx ring.
+    mov     dword ptr [ebx+PS_SDMA0_SEM_WAIT_FAIL], 0
+    mov     eax, [ebx+PS_SDMA0_GFX_RB_CNTL]
+    and     eax, NOT (PS_RB_SIZE_MASK OR PS_RB_ENABLE)
+    or      eax, PS_RB_SIZE_1024 OR PS_RPTR_WRITEBACK
+    mov     [ebx+PS_SDMA0_GFX_RB_CNTL], eax
+    mov     esi, eax
+    xor     eax, eax
+    mov     [ebx+PS_SDMA0_GFX_RB_RPTR], eax
+    mov     [ebx+PS_SDMA0_GFX_RB_RPTR_HI], eax
+    mov     [ebx+PS_SDMA0_GFX_RB_WPTR], eax
+    mov     [ebx+PS_SDMA0_GFX_RB_WPTR_HI], eax
+    mov     eax, PS_SD_OFFSET + PS_SD_RPTR_AT
+    call    PS_Gpu
+    mov     [ebx+PS_SDMA0_GFX_RPTR_ADDR_HI], edx
+    and     eax, NOT 3
+    mov     [ebx+PS_SDMA0_GFX_RPTR_ADDR_LO], eax
+    mov     eax, PS_SD_OFFSET
+    call    PS_Gpu
+    shrd    eax, edx, 8                 ; ring >> 8
+    shr     edx, 8                      ; ring >> 40
+    mov     [ebx+PS_SDMA0_GFX_RB_BASE], eax
+    mov     [ebx+PS_SDMA0_GFX_RB_BASE_HI], edx
+    mov     dword ptr [ebx+PS_SDMA0_GFX_MINOR_PTR], 1
+    mov     eax, [ebx+PS_SDMA0_GFX_DOORBELL]
+    and     eax, NOT PS_DOORBELL_ENABLE
+    mov     [ebx+PS_SDMA0_GFX_DOORBELL], eax
+    xor     eax, eax
+    mov     [ebx+PS_SDMA0_GFX_RB_WPTR], eax
+    mov     [ebx+PS_SDMA0_GFX_RB_WPTR_HI], eax
+    mov     dword ptr [ebx+PS_SDMA0_GFX_MINOR_PTR], 0
+    mov     eax, [ebx+PS_SDMA0_GFX_WPTR_POLL]
+    and     eax, NOT PS_POLL_ENABLE
+    mov     [ebx+PS_SDMA0_GFX_WPTR_POLL], eax
+    mov     eax, esi
+    or      eax, PS_RB_ENABLE
+    mov     [ebx+PS_SDMA0_GFX_RB_CNTL], eax
+    mov     PSResult[196], eax
+    mov     eax, [ebx+PS_SDMA0_GFX_IB_CNTL]
+    or      eax, PS_IB_ENABLE
+    mov     [ebx+PS_SDMA0_GFX_IB_CNTL], eax
+    mov     eax, [ebx+PS_SDMA0_CNTL]
+    or      eax, PS_UTC_L1_ENABLE
+    mov     [ebx+PS_SDMA0_CNTL], eax
+    mov     eax, [ebx+PS_SDMA0_F32_CNTL]
+    and     eax, NOT PS_F32_HALT
+    mov     [ebx+PS_SDMA0_F32_CNTL], eax
+    mov     eax, [ebx+PS_SDMA0_F32_CNTL]
+    mov     PSResult[240], eax
+
+    ; Go: the write pointer in bytes.
+    mov     dword ptr [ebx+PS_SDMA0_GFX_RB_WPTR], PS_PROGRAM_DWORDS * 4
+    mov     dword ptr [ebx+PS_SDMA0_GFX_RB_WPTR_HI], 0
+
+    ; Wait for the fence.
+    mov     esi, PSSd
+    mov     edi, PSHdp
+    xor     ecx, ecx
+PS_Sdma_Wait:
+    inc     ecx
+    mov     dword ptr [edi+PS_HDP_INVALIDATE], 1
+    cmp     dword ptr [esi+PS_SD_FENCE_AT], PS_FENCE_VALUE
+    je      short PS_Sdma_Fenced
+    cmp     ecx, PS_FENCE_POLL_MAX
+    jb      short PS_Sdma_Wait
+    or      PSResult[4], PS_ST_SDMA_TIMEOUT
+PS_Sdma_Fenced:
+    mov     PSResult[200], ecx
+    mov     dword ptr [edi+PS_HDP_INVALIDATE], 1
+    mov     eax, [esi+PS_SD_WRITE_AT]
+    mov     PSResult[204], eax
+    mov     eax, [esi+PS_SD_FENCE_AT]
+    mov     PSResult[208], eax
+    mov     eax, [esi+PS_SD_RPTR_AT]
+    mov     PSResult[244], eax
+
+    ; The fill: every dword 5A5A5A5Ah.
+    mov     esi, PSData
+    add     esi, PS_FILL_AT
+    mov     ecx, PS_BLOCK_BYTES / 4
+    xor     edx, edx
+PS_Sdma_Fill_Check:
+    lodsd
+    cmp     eax, PS_FILL_VALUE
+    je      short PS_Sdma_Fill_Next
+    test    edx, edx
+    jnz     short PS_Sdma_Fill_Count
+    mov     PSResult[216], eax
+PS_Sdma_Fill_Count:
+    inc     edx
+PS_Sdma_Fill_Next:
+    dec     ecx
+    jnz     short PS_Sdma_Fill_Check
+    mov     PSResult[212], edx
+
+    ; The copy: destination equal to source.
+    mov     esi, PSData
+    add     esi, PS_SRC_AT
+    mov     edi, PSData
+    add     edi, PS_DST_AT
+    mov     ecx, PS_BLOCK_BYTES / 4
+    xor     edx, edx
+PS_Sdma_Copy_Check:
+    mov     eax, [edi]
+    cmp     eax, [esi]
+    je      short PS_Sdma_Copy_Next
+    test    edx, edx
+    jnz     short PS_Sdma_Copy_Count
+    mov     PSResult[224], eax
+PS_Sdma_Copy_Count:
+    inc     edx
+PS_Sdma_Copy_Next:
+    add     esi, 4
+    add     edi, 4
+    dec     ecx
+    jnz     short PS_Sdma_Copy_Check
+    mov     PSResult[220], edx
+
+    mov     eax, [ebx+PS_SDMA0_GFX_RB_RPTR]
+    mov     PSResult[228], eax
+    mov     eax, [ebx+PS_SDMA0_GFX_RB_WPTR]
+    mov     PSResult[232], eax
+    mov     eax, [ebx+PS_SDMA0_STATUS_REG]
+    mov     PSResult[236], eax
+    mov     eax, [ebx+PS_SDMA0_GFX_CTX_STATUS]
+    mov     PSResult[248], eax
+
+    or      PSResult[4], PS_ST_SDMA_RAN
+    cmp     PSResult[204], PS_WRITE_VALUE
+    jne     short PS_Sdma_Stop
+    cmp     PSResult[208], PS_FENCE_VALUE
+    jne     short PS_Sdma_Stop
+    cmp     PSResult[212], 0
+    jne     short PS_Sdma_Stop
+    cmp     PSResult[220], 0
+    jne     short PS_Sdma_Stop
+    or      PSResult[4], PS_ST_SDMA_EXACT
+
+PS_Sdma_Stop:
+    ; sdma_v4_0_gfx_enable(false), then halt: as the probe found it.
+    mov     eax, [ebx+PS_SDMA0_GFX_RB_CNTL]
+    and     eax, NOT PS_RB_ENABLE
+    mov     [ebx+PS_SDMA0_GFX_RB_CNTL], eax
+    mov     eax, [ebx+PS_SDMA0_GFX_IB_CNTL]
+    and     eax, NOT PS_IB_ENABLE
+    mov     [ebx+PS_SDMA0_GFX_IB_CNTL], eax
+    mov     eax, [ebx+PS_SDMA0_F32_CNTL]
+    or      eax, PS_F32_HALT
+    mov     [ebx+PS_SDMA0_F32_CNTL], eax
+    mov     eax, [ebx+PS_SDMA0_F32_CNTL]
+    mov     PSResult[252], eax
+    popad
+    ret
+EndProc PS_Sdma_Test
+
 BeginProc PS_Run
     pushad
 
@@ -480,7 +864,11 @@ BeginProc PS_Run
     mov     PSResult[112], eax
     cmp     eax, 1
     je      short PS_Run_Mode_Ok
+    cmp     eax, 4
+    je      short PS_Run_Mode_Ok
     cmp     eax, 2
+    je      short PS_Run_Check_Image
+    cmp     eax, 3
     je      short PS_Run_Check_Image
     or      PSResult[4], PS_ST_MODE_INVALID
     jmp     PS_Run_Done
@@ -557,6 +945,7 @@ PS_Run_Bars:
     jc      PS_Run_Done
     mov     PSHdp, eax
     lea     eax, [ebx+PS_SDMA_PAGE]
+    mov     ecx, PS_SDMA_BYTES
     call    PS_Map
     jc      PS_Run_Done
     mov     PSSdma, eax
@@ -573,6 +962,16 @@ PS_Run_Bars:
     call    PS_Map
     jc      PS_Run_Done
     mov     PSFw, eax
+    lea     eax, [ebx+PS_SD_OFFSET]
+    mov     ecx, PS_SD_BYTES
+    call    PS_Map
+    jc      PS_Run_Done
+    mov     PSSd, eax
+    lea     eax, [ebx+PS_DATA_OFFSET]
+    mov     ecx, PS_DATA_BYTES
+    call    PS_Map
+    jc      PS_Run_Done
+    mov     PSData, eax
     or      PSResult[4], PS_ST_MAPPED
 
     ; The carve-out's GPU address: FB_LOCATION_BASE in 16 MiB units
@@ -588,6 +987,8 @@ PS_Run_Bars:
     mov     edx, eax
     shr     edx, 8
     shl     eax, 24
+    mov     PSSdGpuLo, eax
+    mov     PSSdGpuHi, edx
     push    eax
     push    edx
     add     eax, PS_BUF_OFFSET
@@ -622,6 +1023,13 @@ PS_Run_Bars:
     mov     eax, [edi+PS_SDMA0_F32_CNTL]
     mov     PSResult[172], eax
 
+    ; Mode 4: the SDMA0 test alone, no PSP traffic.
+    cmp     PSMode, 4
+    jne     short PS_Run_Mailbox
+    call    PS_Sdma_Test
+    jmp     PS_Run_Done
+
+PS_Run_Mailbox:
     ; The mailbox before.
     mov     esi, PSMp0
     mov     eax, [esi+PS_MP0_C2PMSG_64]
@@ -682,9 +1090,9 @@ PS_Run_Read_After_Create:
     mov     eax, [esi+PS_MP0_C2PMSG_71]
     mov     PSResult[84], eax
 
-    ; Mode 2: the commands, only through a ring the PSP took.
-    cmp     PSMode, 2
-    jne     short PS_Run_Destroy
+    ; Modes 2 and 3: the commands, only through a ring the PSP took.
+    cmp     PSMode, 1
+    je      short PS_Run_Destroy
     test    PSResult[4], PS_ST_CREATED
     jz      short PS_Run_Destroy
     call    PS_Load_Sdma
@@ -712,6 +1120,13 @@ PS_Run_After:
     mov     PSResult[104], eax
     mov     eax, [edi+PS_FENCE_AT]
     mov     PSResult[108], eax
+
+    ; Mode 3: run SDMA0 on the image the PSP just accepted.
+    cmp     PSMode, 3
+    jne     short PS_Run_Done
+    test    PSResult[4], PS_ST_LOAD_OK
+    jz      short PS_Run_Done
+    call    PS_Sdma_Test
     jmp     short PS_Run_Done
 
 PS_Run_Bad_Fb:
@@ -741,6 +1156,10 @@ BeginProc PS_Reset_Result
     mov     PSBuf, eax
     mov     PSFw, eax
     mov     PSFence, eax
+    mov     PSSd, eax
+    mov     PSData, eax
+    mov     PSSdGpuLo, eax
+    mov     PSSdGpuHi, eax
     popad
     ret
 EndProc PS_Reset_Result
