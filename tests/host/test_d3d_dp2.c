@@ -448,6 +448,9 @@ unsigned int v9x_run_d3d_dp2_tests(void)
         /* Untransformed positions and normals are refused. */
         CHECK(!v9x_dp2_fvf_layout(0x152ul, &f));
         CHECK(!v9x_dp2_fvf_layout(0x014ul, &f));
+        /* So is the driver-only D3DFVF_FOG (2000h, um\d3dhal.h 2318): a
+         * separate fog value, at a place no document gives. */
+        CHECK(!v9x_dp2_fvf_layout(0x21c4ul, &f));
 
         /* XYZRHW|SPECULAR|TEX1: diffuse defaults to white. */
         CHECK(v9x_dp2_fvf_layout(0x184ul, &f) && f.stride == 28ul);

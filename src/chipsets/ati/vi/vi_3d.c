@@ -247,6 +247,12 @@
 #define VI_CB_DISABLE_DUAL_QUAD     0x00000001ul
 #define VI_CB_INFO_BLEND_CLAMP      0x00008000ul
 #define VI_DB_SHADER_KILL_ENABLE    0x00000040ul
+/* Shader depth (Mesa's sid.h): DB_SHADER_CONTROL Z_EXPORT_ENABLE bit 0;
+ * SPI_SHADER_Z_FORMAT (the context register after POS_FORMAT) values
+ * SPI_SHADER_ZERO 0, SPI_SHADER_32_R 1. */
+#define VI_DB_SHADER_Z_EXPORT_ENABLE 0x00000001ul
+#define VI_SPI_SHADER_Z_FORMAT      0xa1c4ul
+#define VI_Z_FORMAT_32_R            0x00000001ul
 
 #define VI_SHADER_ALIGN             0xfful
 
@@ -1122,6 +1128,18 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
                            draw->ps_kill != 0ul ? VI_DB_SHADER_KILL_ENABLE
                                                 : 0ul,
                            VI_COL_FORMAT_FP16_ABGR);
+    /* Shader depth (vi_ps20.h's oDepth to MRTZ): DB_SHADER_CONTROL again
+     * with Z_EXPORT_ENABLE, Z_ORDER left LATE_Z (0) as the common state
+     * leaves it, since a shader-written depth cannot be tested before
+     * the shader runs; and SPI_SHADER_Z_FORMAT 32_R, the depth alone in
+     * the export's first channel. The common state's values otherwise. */
+    if (draw->ps_z_export != 0ul) {
+        v9x_vi_context1(stream, VI_DB_SHADER_CONTROL,
+                        VI_DB_SHADER_Z_EXPORT_ENABLE |
+                        (draw->ps_kill != 0ul ? VI_DB_SHADER_KILL_ENABLE
+                                              : 0ul));
+        v9x_vi_context1(stream, VI_SPI_SHADER_Z_FORMAT, VI_Z_FORMAT_32_R);
+    }
     /* A component swap: CB_COLOR0_INFO again with it, the common state's
      * value otherwise. */
     if (draw->target_swap != 0ul) {

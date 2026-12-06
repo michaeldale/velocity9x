@@ -184,6 +184,9 @@ struct v9x_vi_tl_draw {
     v9x_u32 texture_address;    /* V9X_VI_TEX_ADDRESS_*, both axes */
     v9x_u32 blend_control;      /* CB_BLEND0_CONTROL; 0 is no blending */
     v9x_u32 ps_kill;            /* nonzero: the PS kills (KILL_ENABLE) */
+    /* Nonzero: the PS exports depth to MRTZ, channel 0 (vi_ps20.h's
+     * oDepth): Z_EXPORT_ENABLE and SPI_SHADER_32_R, late Z. */
+    v9x_u32 ps_z_export;
     v9x_u32 target_mask_none;   /* nonzero: no colour channel written */
     /* A mip chain: levels base..last of the texture (0..15, 0 and 0 for
      * one level), and the filter between them, V9X_VI_MIP_FILTER_*. */

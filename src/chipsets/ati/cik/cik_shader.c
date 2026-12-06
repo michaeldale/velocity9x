@@ -13,6 +13,10 @@
 #define CIK_SOP1_MASK       0xff800000ul
 #define CIK_SOP1_PREFIX     0xbe800000ul
 #define CIK_SOPP_PREFIX     0xbf800000ul
+#define CIK_SOPC_PREFIX     0xbf000000ul
+#define CIK_SOP2_MASK       0xc0000000ul
+#define CIK_SOP2_PREFIX     0x80000000ul
+#define CIK_SOPK_FIRST      0x60ul
 #define CIK_FORMAT6_MASK    0xfc000000ul
 #define CIK_VOP3_PREFIX     0xd0000000ul
 #define CIK_VI_EXP_PREFIX   0xc4000000ul
@@ -37,8 +41,11 @@
 #define CIK_FLAT_OP_SHIFT    18u
 #define CIK_FLAT_OP_MASK     0x7ful
 
-/* MIMG: op 24:18; only image_sample (20h) is used. */
+/* MIMG: op 24:18; image_sample (20h) and image_sample_b (25h), the same
+ * on every generation before GFX10 (MIMGInstructions.td: samplers take
+ * mimgopc's VI number on SI too). */
 #define CIK_MIMG_SAMPLE      0x20ul
+#define CIK_MIMG_SAMPLE_B    0x25ul
 
 struct cik_op_map {
     v9x_u32 vi;
@@ -61,7 +68,10 @@ static const struct cik_op_map cik_vop2[] = {
      * aco_opcodes.py, GFX6/GFX7 against GFX8 column. */
     { 0x02ul, 0x04ul },     /* v_sub_f32 */
     { 0x0aul, 0x0ful },     /* v_min_f32 */
-    { 0x0bul, 0x10ul }      /* v_max_f32 */
+    { 0x0bul, 0x10ul },     /* v_max_f32 */
+    /* Pixel shader 2.0 (docs\plans\directx9c-shader-model-3.md step 3a):
+     * VOP2_Real_e32e64_vi against VOP2_Real_gfx6_gfx7_gfx10. */
+    { 0x04ul, 0x07ul }      /* v_mul_legacy_f32 */
 };
 
 /* VOP1Instructions.td: the same numbers on both up to the conversions;
@@ -73,7 +83,14 @@ static const struct cik_op_map cik_vop1[] = {
     { 0x13ul, 0x13ul },     /* v_cvt_f32_ubyte2 */
     { 0x14ul, 0x14ul },     /* v_cvt_f32_ubyte3 */
     { 0x1bul, 0x20ul },     /* v_fract_f32 (vop3.s, D35Bh against D340h) */
-    { 0x22ul, 0x2aul }      /* v_rcp_f32 (vop1.s, 45h against 55h) */
+    { 0x22ul, 0x2aul },     /* v_rcp_f32 (vop1.s, 45h against 55h) */
+    /* Pixel shader 2.0: VOP1_Real_vi against VOP1_Real_gfx6_gfx7_...;
+     * GCN 1 and 2 have the clamp and legacy forms in between. */
+    { 0x20ul, 0x25ul },     /* v_exp_f32 */
+    { 0x21ul, 0x27ul },     /* v_log_f32 */
+    { 0x24ul, 0x2eul },     /* v_rsq_f32 */
+    { 0x29ul, 0x35ul },     /* v_sin_f32 */
+    { 0x2aul, 0x36ul }      /* v_cos_f32 */
 };
 
 /* VOP3Instructions.td / VOP2Instructions.td: VI's VOP3-only
@@ -113,14 +130,44 @@ static const struct cik_op_map cik_vop3[] = {
 static const struct cik_op_map cik_sop1[] = {
     { 0x00ul, 0x03ul },     /* s_mov_b32 */
     { 0x01ul, 0x04ul },     /* s_mov_b64 */
-    { 0x07ul, 0x0aul }      /* s_wqm_b64 */
+    { 0x07ul, 0x0aul },     /* s_wqm_b64 */
+    { 0x20ul, 0x24ul }      /* s_and_saveexec_b64 (step 3b) */
 };
 
-/* SOPP: the four the shaders use, the same numbers on both. */
+/* SOP2 (directx9c-shader-model-3.md step 3b): SOP2_Real_vi against
+ * SOP2_Real_gfx6_gfx7. GFX8 has no s_cselect pair before the logical
+ * ops, so they sit two lower there. */
+static const struct cik_op_map cik_sop2[] = {
+    { 0x00ul, 0x00ul },     /* s_add_u32 */
+    { 0x01ul, 0x01ul },     /* s_sub_u32 */
+    { 0x04ul, 0x04ul },     /* s_addc_u32 (step 4c) */
+    { 0x0dul, 0x0ful },     /* s_and_b64 */
+    { 0x0ful, 0x11ul },     /* s_or_b64 */
+    { 0x11ul, 0x13ul },     /* s_xor_b64 */
+    { 0x13ul, 0x15ul }      /* s_andn2_b64 */
+};
+
+/* SOPC: s_cmp_*_u32, the same numbers on both. */
+static const struct cik_op_map cik_sopc[] = {
+    { 0x06ul, 0x06ul },     /* s_cmp_eq_u32 */
+    { 0x07ul, 0x07ul },     /* s_cmp_lg_u32 */
+    { 0x08ul, 0x08ul },     /* s_cmp_gt_u32 */
+    { 0x09ul, 0x09ul },     /* s_cmp_ge_u32 */
+    { 0x0aul, 0x0aul },     /* s_cmp_lt_u32 */
+    { 0x0bul, 0x0bul }      /* s_cmp_le_u32 */
+};
+
+/* SOPP: the ones the shaders use, the same numbers on both. */
 static const struct cik_op_map cik_sopp[] = {
     { 0x00ul, 0x00ul },     /* s_nop */
     { 0x01ul, 0x01ul },     /* s_endpgm */
+    { 0x02ul, 0x02ul },     /* s_branch */
+    { 0x04ul, 0x04ul },     /* s_cbranch_scc0 */
+    { 0x05ul, 0x05ul },     /* s_cbranch_scc1 */
+    { 0x06ul, 0x06ul },     /* s_cbranch_vccz */
+    { 0x07ul, 0x07ul },     /* s_cbranch_vccnz */
     { 0x08ul, 0x08ul },     /* s_cbranch_execz */
+    { 0x09ul, 0x09ul },     /* s_cbranch_execnz */
     { 0x0cul, 0x0cul }      /* s_waitcnt */
 };
 
@@ -244,6 +291,29 @@ static v9x_u32 cik_one(v9x_u32 *words, v9x_u32 remaining, int gfx6)
         return (word & 0xfful) == CIK_LITERAL ? 2ul : 1ul;
     }
 
+    /* SOPC: 101111110, op 22:16, two 8-bit sources. */
+    if ((word & CIK_SOP1_MASK) == CIK_SOPC_PREFIX) {
+        op = (word >> 16) & 0x7ful;
+        if (cik_map(cik_sopc, CIK_COUNT(cik_sopc), op) == 0xfffffffful) {
+            return 0ul;
+        }
+        return ((word & 0xfful) == CIK_LITERAL ||
+                ((word >> 8) & 0xfful) == CIK_LITERAL) ? 2ul : 1ul;
+    }
+
+    /* SOP2: 10, op 29:23 (SOPK and the forms above it start at 60h). */
+    if ((word & CIK_SOP2_MASK) == CIK_SOP2_PREFIX &&
+        ((word >> 23) & 0x7ful) < CIK_SOPK_FIRST) {
+        op = (word >> 23) & 0x7ful;
+        ci = cik_map(cik_sop2, CIK_COUNT(cik_sop2), op);
+        if (ci == 0xfffffffful) {
+            return 0ul;
+        }
+        words[0] = (word & ~(0x7ful << 23)) | (ci << 23);
+        return ((word & 0xfful) == CIK_LITERAL ||
+                ((word >> 8) & 0xfful) == CIK_LITERAL) ? 2ul : 1ul;
+    }
+
     /* VINTRP: one dword, the prefix only. */
     if ((word & CIK_FORMAT6_MASK) == CIK_VI_VINTRP) {
         words[0] = (word & ~CIK_FORMAT6_MASK) | CIK_CI_VINTRP;
@@ -309,7 +379,8 @@ static v9x_u32 cik_one(v9x_u32 *words, v9x_u32 remaining, int gfx6)
     }
 
     if ((word & CIK_FORMAT6_MASK) == CIK_MIMG_PREFIX) {
-        if (((word >> 18) & 0x7ful) != CIK_MIMG_SAMPLE) {
+        if (((word >> 18) & 0x7ful) != CIK_MIMG_SAMPLE &&
+            ((word >> 18) & 0x7ful) != CIK_MIMG_SAMPLE_B) {
             return 0ul;
         }
         return 2ul;

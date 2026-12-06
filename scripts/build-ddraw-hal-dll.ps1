@@ -323,11 +323,20 @@ $sources = @(
     "src\display32\d3d\d3d_dp2.c",
     # DDI 8's cap words and format list, tests\host\test_d3d_caps8.c.
     "src\display32\d3d\d3d_caps8.c",
+    # DDI 9's D3DCAPS9 tail, tests\host\test_d3d_caps9.c.
+    "src\display32\d3d\d3d_caps9.c",
     # Pixel shaders, step 5b: the parser, the core's shader state
     # (tests\host\test_d3d_ps.c) and the Haswell translator.
     "src\display32\d3d\d3d_ps11.c",
     "src\display32\d3d\d3d_ps.c",
     "src\chipsets\intel\hsw_ps11.c",
+    # Pixel shader 2.0 (docs\plans\directx9c-shader-model-3.md step 4b):
+    # the token parser (tests\host\test_d3d_shader9.c) and the core's PS
+    # 2.0 state (tests\host\test_d3d_ps9.c).
+    "src\display32\d3d\d3d_shader9.c",
+    "src\display32\d3d\d3d_ps9.c",
+    # And its GCN lowering (tests\host\test_vi_ps20.c), step 4c.
+    "src\chipsets\ati\vi\vi_ps20.c",
     # DDI 7's CreateSurfaceEx handle table; pure and host-tested in
     # tests\host\test_d3d_handles.c.
     "src\display32\d3d\d3d_handles.c",

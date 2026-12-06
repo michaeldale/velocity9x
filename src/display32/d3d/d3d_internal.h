@@ -91,6 +91,10 @@
  */
 #define V9X_D3D_BATCH_MAX 512u
 
+/* Vertex declarations a DDI 9 context keeps: the runtime makes one per
+ * FVF in use, so a handful; a full table refuses the next. */
+#define V9X_D3D_DDI9_DECLS 16u
+
 typedef struct v9x_d3d_context {
     DWORD active;
     DWORD pid;
@@ -329,6 +333,27 @@ typedef struct v9x_d3d_context {
     float ddi8_ps_const[8][4];
     V9X_D3D_PS_STAGE ddi8_ps_stage[4];
     DWORD ddi8_ps_triangles;
+    /* DDI 9 (step 1 of docs\plans\directx9c-shader-model-3.md): set, beside
+     * ddi8, when the context was made for an object whose runtime is
+     * DirectX 9. Then SETSTREAMSOURCE2's byte offset into stream 0 (0 after
+     * SETSTREAMSOURCE), and the CreateSurfaceEx handles of the target and
+     * depth surface, which SETRENDERTARGET2 and SETDEPTHSTENCIL each
+     * replace one of (0 when unknown, and for no depth). */
+    DWORD ddi9;
+    DWORD ddi9_stream_offset;
+    DWORD ddi9_target;
+    DWORD ddi9_depth;
+    /* DDI 9's scissor test: D3DRS_SCISSORTESTENABLE, and SETSCISSORRECT's
+     * rectangle (left, top, right, bottom in pixels, right and bottom
+     * exclusive), which v9x_d3d_viewport_rect intersects with the
+     * viewport while it is on. */
+    DWORD ddi9_scissor_enable;
+    DWORD ddi9_scissor[4];
+    /* DDI 9's vertex declarations: each CREATEVERTEXSHADERDECL handle
+     * and the FVF it describes (v9x_dp2_decl_fvf; 0 for one that
+     * describes none), for SETVERTEXSHADERDECL. 0 handle: a free slot. */
+    DWORD ddi9_decl_handle[V9X_D3D_DDI9_DECLS];
+    DWORD ddi9_decl_fvf[V9X_D3D_DDI9_DECLS];
     /* D3DRENDERSTATE_TEXTUREFACTOR as set (D3DCOLOR; ContextCreate sets
      * Direct3D's opaque white): D3DTA_TFACTOR in a stage drawn through
      * v9x_d3d_ps_fixed. No fixed-function kernel reads it. */
@@ -821,6 +846,32 @@ typedef struct v9x_d3d_engine_ops {
      * surface when it changed (d3d_nv3.c).
      */
     void (*surface_written)(const V9X_DD_SURFACE_LCL *surface);
+
+    /*
+     * Whether a DirectX 9 runtime is answered at DDI 9, APPENDED
+     * 2026-12-06 under the same rule (step 1 of docs\plans\directx9c-
+     * shader-model-3.md; docs\specifications\ddi9-on-win9x.md). Zero for
+     * every engine but the ones that set it, which the positional
+     * initialisers get by omission. Read only where the engine already
+     * serves DDI 8. A field here and not an engine cap bit: every
+     * engine_caps bit is taken, and the ati image's 16-bit _TEXT had 3
+     * bytes left for the code that would stamp a second word
+     * (docs\decisions\2026-12-02-hd5450-hdmi-audio-from-the-driver.md).
+     */
+    DWORD ddi9;
+
+    /*
+     * A list of triangles under a DirectX 9 pixel shader 2.0, APPENDED
+     * 2026-12-06 under the same rule (step 4b of docs\plans\directx9c-
+     * shader-model-3.md): the draw's state, the shader record and
+     * triangle_count * 3 wide vertices (r3d.h's V9X_R3D_SHADER9). Null
+     * for an engine that runs no PS 2.0, which the positional
+     * initialisers get by omission; draws under a 2.0 shader are then
+     * counted and not drawn. Non-zero when every triangle was submitted.
+     */
+    int (*draw_shader9)(const V9X_R3D_DRAW *draw,
+                        const V9X_R3D_SHADER9 *shader,
+                        const float *vertices, DWORD triangle_count);
 } V9X_D3D_ENGINE_OPS;
 
 /* The engine for the chip this HAL was handed, or null when it has none. */

@@ -1,0 +1,21 @@
+[V9xOds]Build=ods-capture-local
+Command=C:\V9XOL\V9XD9.EXE
+[78] Direct3D9: :====> ENTER: DLLMAIN(009915d0): Process Attach: fffafdf5, tid=fffaf32d
+[82] Direct3D9: :====> EXIT: DLLMAIN(009915d0): Process Attach: fffafdf5
+[83] Direct3D9: (INFO) :Direct3D9 Debug Runtime selected.
+[86] Direct3D9: :createDC(\\.\Display1)
+[130] Direct3D9: (ERROR) :HAL Disabled: DX9 Device must support dynamic textures and support at least 1 NumSimultaneousRTs
+[132] Direct3D9: :Parsing PCI\VEN_1002&DEV_6610&SUBSYS_21201028&REV_00\000800
+[135] Direct3D9: (ERROR) :HAL Disabled: DX9 Device must support dynamic textures and support at least 1 NumSimultaneousRTs
+[136] Direct3D9: :Parsing PCI\VEN_1002&DEV_6610&SUBSYS_21201028&REV_00\000800
+[137] Direct3D9: (ERROR) :No hardware acceleration is available in the current mode
+[138] Direct3D9: (ERROR) :DDraw HAL does not support blt
+[139] Direct3D9: :Parsing PCI\VEN_1002&DEV_6610&SUBSYS_21201028&REV_00\000800
+[210] Direct3D9: :DeleteDC 0xede
+[211] D3D9 Helper: Enhanced D3DDebugging disabled; Application was not compiled with D3D_DEBUG_INFO
+[265] Direct3D9: :createDC(\\.\Display1)
+[287] Direct3D9: :DeleteDC 0xef6
+[289] Direct3D9: :====> ENTER: DLLMAIN(009915d0): Process Detach fffafdf5, tid=fffaf32d
+[290] Direct3D9: (INFO) :MemFini!
+[291] Direct3D9: :====> EXIT: DLLMAIN(009915d0): Process Detach fffafdf5
+Result=EXITED code=1 ms=301

@@ -1,0 +1,21 @@
+[V9xOds]Build=ods-capture-local
+Command=C:\V9XOL\V9XD9.EXE
+[80] Direct3D9: :====> ENTER: DLLMAIN(009915d0): Process Attach: fffa18a9, tid=fffa1a31
+[84] Direct3D9: :====> EXIT: DLLMAIN(009915d0): Process Attach: fffa18a9
+[85] Direct3D9: (INFO) :Direct3D9 Debug Runtime selected.
+[87] Direct3D9: :createDC(\\.\Display1)
+[136] Direct3D9: (ERROR) :HAL Disabled: DX9 Device has to support Scissor test
+[138] Direct3D9: :Parsing PCI\VEN_1002&DEV_6610&SUBSYS_21201028&REV_00\000800
+[141] Direct3D9: (ERROR) :HAL Disabled: DX9 Device has to support Scissor test
+[142] Direct3D9: :Parsing PCI\VEN_1002&DEV_6610&SUBSYS_21201028&REV_00\000800
+[143] Direct3D9: (ERROR) :HAL Disabled: DX9 Device must support dynamic textures and support at least 1 NumSimultaneousRTs
+[143] Direct3D9: (ERROR) :DDraw HAL does not support blt
+[144] Direct3D9: :Parsing PCI\VEN_1002&DEV_6610&SUBSYS_21201028&REV_00\000800
+[189] Direct3D9: :DeleteDC 0xee6
+[193] D3D9 Helper: Enhanced D3DDebugging disabled; Application was not compiled with D3D_DEBUG_INFO
+[246] Direct3D9: :createDC(\\.\Display1)
+[269] Direct3D9: :DeleteDC 0xef2
+[271] Direct3D9: :====> ENTER: DLLMAIN(009915d0): Process Detach fffa18a9, tid=fffa1a31
+[285] Direct3D9: (INFO) :MemFini!
+[286] Direct3D9: :====> EXIT: DLLMAIN(009915d0): Process Detach fffa18a9
+Result=EXITED code=1 ms=291

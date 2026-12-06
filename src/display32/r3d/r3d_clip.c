@@ -259,18 +259,19 @@ int v9x_r3d_clip_triangle_rect(const V9X_R3D_VERTEX *triangle,
 #define V9X_R3D_WIDE_RHW        3u
 #define V9X_R3D_WIDE_ATTRIBUTES 4u
 
-static void v9x_r3d_copy_wide(float *to, const float *from)
+static void v9x_r3d_copy_wide(float *to, const float *from, v9x_u32 floats)
 {
     v9x_u32 k;
 
-    for (k = 0ul; k < V9X_R3D_SHADER_FLOATS; ++k) {
+    for (k = 0ul; k < floats; ++k) {
         to[k] = from[k];
     }
 }
 
 /* As v9x_r3d_lerp_vertex, with every attribute treated as tu is there. */
 static void v9x_r3d_lerp_wide(float *result, const float *first,
-                              const float *second, float amount)
+                              const float *second, float amount,
+                              v9x_u32 floats)
 {
     float rhw;
     float inverse;
@@ -284,7 +285,7 @@ static void v9x_r3d_lerp_wide(float *result, const float *first,
         first[V9X_R3D_WIDE_RHW] > 0.0f && second[V9X_R3D_WIDE_RHW] > 0.0f &&
         rhw > 0.0f) {
         inverse = 1.0f / rhw;
-        for (k = V9X_R3D_WIDE_ATTRIBUTES; k < V9X_R3D_SHADER_FLOATS; ++k) {
+        for (k = V9X_R3D_WIDE_ATTRIBUTES; k < floats; ++k) {
             float a = first[k] * first[V9X_R3D_WIDE_RHW];
 
             result[k] = (a + (second[k] * second[V9X_R3D_WIDE_RHW] - a) *
@@ -292,7 +293,7 @@ static void v9x_r3d_lerp_wide(float *result, const float *first,
         }
         return;
     }
-    for (k = V9X_R3D_WIDE_ATTRIBUTES; k < V9X_R3D_SHADER_FLOATS; ++k) {
+    for (k = V9X_R3D_WIDE_ATTRIBUTES; k < floats; ++k) {
         result[k] = first[k] + (second[k] - first[k]) * amount;
     }
 }
@@ -363,16 +364,28 @@ int v9x_r3d_clip_wide_rect(const float *triangle, float guard_limit,
                            const V9X_R3D_RECT *rect, float *scratch,
                            float *result)
 {
+    return v9x_r3d_clip_wide_floats(triangle, V9X_R3D_SHADER_FLOATS,
+                                    guard_limit, rect, scratch, result);
+}
+
+int v9x_r3d_clip_wide_floats(const float *triangle, v9x_u32 floats,
+                             float guard_limit, const V9X_R3D_RECT *rect,
+                             float *scratch, float *result)
+{
     float *input = scratch;
-    float *output = scratch + V9X_R3D_CLIP_MAX_VERTICES *
-                              V9X_R3D_SHADER_FLOATS;
+    float *output = scratch + V9X_R3D_CLIP_MAX_VERTICES * floats;
     v9x_u32 count = 3ul;
     v9x_u32 edge;
     v9x_u32 index;
 
+    if (floats <= V9X_R3D_WIDE_ATTRIBUTES ||
+        floats > V9X_R3D_WIDE_MAX_FLOATS) {
+        return -1;
+    }
+
     /* The guard band and the finite test, as v9x_r3d_clip_triangle. */
     for (index = 0ul; index < 3ul; ++index) {
-        const float *vertex = triangle + index * V9X_R3D_SHADER_FLOATS;
+        const float *vertex = triangle + index * floats;
 
         if (!v9x_r3d_coordinate_finite(vertex[0]) ||
             !v9x_r3d_coordinate_finite(vertex[1])) {
@@ -382,18 +395,18 @@ int v9x_r3d_clip_wide_rect(const float *triangle, float guard_limit,
               vertex[1] >= -guard_limit && vertex[1] < guard_limit)) {
             return -1;
         }
-        v9x_r3d_copy_wide(input + index * V9X_R3D_SHADER_FLOATS, vertex);
+        v9x_r3d_copy_wide(input + index * floats, vertex, floats);
     }
     for (edge = 0ul; edge < 4ul && count != 0ul; ++edge) {
         /* The rectangle's edges, right and bottom included, as there. */
         float boundary = v9x_r3d_rect_edge(rect, edge);
         v9x_u32 axis = edge < 2ul ? 0ul : 1ul;
-        const float *previous = input + (count - 1ul) * V9X_R3D_SHADER_FLOATS;
+        const float *previous = input + (count - 1ul) * floats;
         int previous_inside = v9x_r3d_wide_inside(previous, edge, boundary);
         v9x_u32 output_count = 0ul;
 
         for (index = 0ul; index < count; ++index) {
-            const float *current = input + index * V9X_R3D_SHADER_FLOATS;
+            const float *current = input + index * floats;
             int current_inside = v9x_r3d_wide_inside(current, edge, boundary);
 
             if (current_inside != previous_inside) {
@@ -402,19 +415,19 @@ int v9x_r3d_clip_wide_rect(const float *triangle, float guard_limit,
                 if (denominator != 0.0f &&
                     output_count < V9X_R3D_CLIP_MAX_VERTICES) {
                     float *made = output +
-                                  output_count * V9X_R3D_SHADER_FLOATS;
+                                  output_count * floats;
 
                     v9x_r3d_lerp_wide(made, previous, current,
                                       (boundary - previous[axis]) /
-                                          denominator);
+                                          denominator, floats);
                     made[axis] = boundary;
                     ++output_count;
                 }
             }
             if (current_inside && output_count < V9X_R3D_CLIP_MAX_VERTICES) {
                 v9x_r3d_copy_wide(output + output_count *
-                                               V9X_R3D_SHADER_FLOATS,
-                                  current);
+                                               floats,
+                                  current, floats);
                 ++output_count;
             }
             previous = current;
@@ -428,7 +441,7 @@ int v9x_r3d_clip_wide_rect(const float *triangle, float guard_limit,
             output = swap;
         }
     }
-    for (index = 0ul; index < count * V9X_R3D_SHADER_FLOATS; ++index) {
+    for (index = 0ul; index < count * floats; ++index) {
         result[index] = input[index];
     }
     return (int)count;

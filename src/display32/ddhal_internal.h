@@ -842,7 +842,9 @@ int v9x_vi_window_address(DWORD *high, DWORD *low);
 #define V9X_VI_CP_SLOT_VS2       7ul
 /* GFX6 only: si_shader.h's wide VS, for a pixel shader draw. */
 #define V9X_VI_CP_SLOT_VS_WIDE   8ul
-#define V9X_VI_CP_SLOT_COUNT     9ul
+/* GFX6 only: si_shader.h's wide9 VS, for a pixel shader 2.0 draw. */
+#define V9X_VI_CP_SLOT_VS_WIDE9  9ul
+#define V9X_VI_CP_SLOT_COUNT     10ul
 int v9x_vi_cp_ready(void);
 int v9x_vi_cp_running(void);
 /*

@@ -1,0 +1,20 @@
+[V9xOds]Build=ods-capture-local
+Command=C:\V9XOL\V9XD9.EXE
+[82] Direct3D9: :====> ENTER: DLLMAIN(009915d0): Process Attach: fffae92d, tid=fffaeac5
+[85] Direct3D9: :====> EXIT: DLLMAIN(009915d0): Process Attach: fffae92d
+[86] Direct3D9: (INFO) :Direct3D9 Debug Runtime selected.
+[89] Direct3D9: :createDC(\\.\Display1)
+[168] Direct3D9: :DeleteDC 0xede
+[169] D3D9 Helper: Enhanced D3DDebugging disabled; Application was not compiled with D3D_DEBUG_INFO
+[230] Direct3D9: :createDC(\\.\Display1)
+[251] Direct3D9: :DeleteDC 0xefe
+[252] Direct3D9: :createDC(\\.\Display1)
+[272] Direct3D9: (INFO) :======================= Hal SWVP device selected
+[276] Direct3D9: (INFO) :HalDevice Driver Style 8
+[310] Direct3D9: (INFO) :Detected Win98
+[316] Direct3D9: (INFO) :Using P4 PSGP
+[381] Direct3D9: :DeleteDC 0xefe
+[384] Direct3D9: :====> ENTER: DLLMAIN(009915d0): Process Detach fffae92d, tid=fffaeac5
+[385] Direct3D9: (INFO) :MemFini!
+[386] Direct3D9: :====> EXIT: DLLMAIN(009915d0): Process Detach fffae92d
+Result=EXITED code=0 ms=403

@@ -1,0 +1,38 @@
+[V9xOds]Build=ods-capture-local
+Command=C:\V9XOL\V9XD9.EXE
+[31] Direct3D9: :====> ENTER: DLLMAIN(009915d0): Process Attach: fffa04f3, tid=fffaef6b
+[32] 
+[35] Direct3D9: :====> EXIT: DLLMAIN(009915d0): Process Attach: fffa04f3
+[35] 
+[36] Direct3D9: (INFO) :Direct3D9 Debug Runtime selected.
+[36] 
+[38] Direct3D9: :createDC(\\.\Display1)
+[39] 
+[60] Direct3D9: (ERROR) :HAL Disabled: Device that support at least shader 2.0 has to support separate fog in FVF
+[61] 
+[62] Direct3D9: :Parsing PCI\VEN_1002&DEV_6610&SUBSYS_21201028&REV_00\000800
+[63] 
+[65] Direct3D9: (ERROR) :HAL Disabled: Device that support at least shader 2.0 has to support separate fog in FVF
+[65] 
+[65] Direct3D9: :Parsing PCI\VEN_1002&DEV_6610&SUBSYS_21201028&REV_00\000800
+[66] 
+[66] Direct3D9: (ERROR) :HAL Disabled: Device that support at least shader 2.0 has to support separate fog in FVF
+[67] 
+[67] Direct3D9: (ERROR) :DDraw HAL does not support blt
+[67] 
+[68] Direct3D9: :Parsing PCI\VEN_1002&DEV_6610&SUBSYS_21201028&REV_00\000800
+[68] 
+[96] Direct3D9: :DeleteDC 0xa1e
+[97] 
+[97] D3D9 Helper: Enhanced D3DDebugging disabled; Application was not compiled with D3D_DEBUG_INFO
+[151] Direct3D9: :createDC(\\.\Display1)
+[152] 
+[173] Direct3D9: :DeleteDC 0xa1e
+[173] 
+[175] Direct3D9: :====> ENTER: DLLMAIN(009915d0): Process Detach fffa04f3, tid=fffaef6b
+[175] 
+[176] Direct3D9: (INFO) :MemFini!
+[176] 
+[177] Direct3D9: :====> EXIT: DLLMAIN(009915d0): Process Detach fffa04f3
+[177] 
+Result=EXITED code=1 ms=183

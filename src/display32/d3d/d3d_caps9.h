@@ -1,0 +1,86 @@
+/*
+ * DDI 9's D3DCAPS9 (step 1 of docs\plans\directx9c-shader-model-3.md;
+ * docs\specifications\ddi9-on-win9x.md section 3): D3DCAPS8's 53 fields,
+ * which d3d_core.c already builds for DDI 8, then the DirectX 9 tail built
+ * here.
+ *
+ * The tail is its own struct in this project's fixed-width types so that
+ * it compiles on the host without the Windows types the ABI header needs;
+ * win9x_ddraw_abi.h's V9X_D3DCAPS9 is the same 92 bytes after the 212 of
+ * D3DCAPS8, and d3d_core.c asserts that they agree. Pure, so the layout
+ * and the values are held to tests\host\test_d3d_caps9.c.
+ */
+#ifndef VELOCITY9X_D3D_CAPS9_H
+#define VELOCITY9X_D3D_CAPS9_H
+
+#include "velocity9x/types.h"
+
+/* D3DCAPS9's fields after PixelShader1xMaxValue, d3d9caps.h 386-404,
+ * D3DVSHADERCAPS2_0 and D3DPSHADERCAPS2_0 (299-312) written out. */
+typedef struct v9x_d3d_caps9_tail {
+    v9x_u32 DevCaps2;
+    float MaxNpatchTessellationLevel;
+    v9x_u32 Reserved5;
+    v9x_u32 MasterAdapterOrdinal;
+    v9x_u32 AdapterOrdinalInGroup;
+    v9x_u32 NumberOfAdaptersInGroup;
+    v9x_u32 DeclTypes;
+    v9x_u32 NumSimultaneousRTs;
+    v9x_u32 StretchRectFilterCaps;
+    v9x_u32 VS20Caps;
+    v9x_u32 VS20DynamicFlowControlDepth;
+    v9x_u32 VS20NumTemps;
+    v9x_u32 VS20StaticFlowControlDepth;
+    v9x_u32 PS20Caps;
+    v9x_u32 PS20DynamicFlowControlDepth;
+    v9x_u32 PS20NumTemps;
+    v9x_u32 PS20StaticFlowControlDepth;
+    v9x_u32 PS20NumInstructionSlots;
+    v9x_u32 VertexTextureFilterCaps;
+    v9x_u32 MaxVShaderInstructionsExecuted;
+    v9x_u32 MaxPShaderInstructionsExecuted;
+    v9x_u32 MaxVertexShader30InstructionSlots;
+    v9x_u32 MaxPixelShader30InstructionSlots;
+} V9X_D3D_CAPS9_TAIL;
+
+/* Where the tail starts in D3DCAPS9, and the whole struct's size. */
+#define V9X_D3D_CAPS9_TAIL_OFFSET 212u
+#define V9X_D3D_CAPS9_BYTES       304u
+
+/*
+ * The tail for an adapter: one adapter in its group, one render target,
+ * and nothing else of DirectX 9. Shaders stay as D3DCAPS8 claims them.
+ * Every later step that claims a DirectX 9 feature sets its field here.
+ */
+void v9x_d3d_caps9_tail(V9X_D3D_CAPS9_TAIL *tail, v9x_u32 adapter_ordinal);
+
+/* PS 2.0's caps for an engine that draws it (step 4d): D3DPSHADERCAPS2_0
+ * at ps_2_0's own limits (12 temporaries, 96 instruction slots, no flow
+ * control, no extended caps) and as many instructions executed. The
+ * caller sets PixelShaderVersion. */
+void v9x_d3d_caps9_ps20(V9X_D3D_CAPS9_TAIL *tail);
+
+/* PixelShader1xMaxValue with PS 2.0 claimed: 8, the least a device that
+ * runs ps_1_4 may answer (ddi9-on-win9x.md section 6's 1.4 table), and
+ * the range an engine's 1.4 lowering holds results to (vi_ps20.h's
+ * max1x). The 1.1 path on the same engine still holds to [-1, 1]. */
+#define V9X_D3D_CAPS9_PS1X_MAX 8.0f
+
+/* D3DCAPS8's PrimitiveMiscCaps with PS 2.0 claimed: with the driver-only
+ * D3DPMISCCAPS_FOGINFVF, which the DirectX 9.0c runtime requires of a PS
+ * 2.0 driver. It promises the fog factor per pixel apart from the
+ * specular alpha, and that a vertex may carry it separately (D3DFVF_FOG,
+ * also 2000h); where in the vertex is not documented, so such a vertex
+ * is refused, and logged, by v9x_dp2_fvf_layout until one is measured. */
+v9x_u32 v9x_d3d_caps9_misc_ps20(v9x_u32 misc);
+
+/* D3DCAPS8's Caps2 as DDI 9 answers it: with dynamic textures, which the
+ * DirectX 9.0c runtime requires of a DDI 9 driver. */
+v9x_u32 v9x_d3d_caps9_caps2(v9x_u32 caps2);
+
+/* D3DCAPS8's RasterCaps as DDI 9 answers it: with the scissor test, which
+ * the DirectX 9.0c runtime requires of a DDI 9 driver, and which the core
+ * honours by cutting to the scissor rectangle (v9x_d3d_viewport_rect). */
+v9x_u32 v9x_d3d_caps9_raster(v9x_u32 raster);
+
+#endif
