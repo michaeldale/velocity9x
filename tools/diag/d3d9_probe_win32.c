@@ -87,6 +87,9 @@
 #define DEV9_CREATE_VERTEX_SHADER 91
 #define DEV9_SET_VERTEX_SHADER 92
 #define DEV9_SET_VERTEX_SHADER_CONSTANT_F 94
+/* IDirect3DTexture9: IDirect3DBaseTexture9::GetLevelCount (IUnknown 3,
+ * Resource 8, SetLOD, GetLOD, then it). */
+#define TEX9_GET_LEVEL_COUNT 13
 #define TEX9_LOCK_RECT 19
 #define TEX9_UNLOCK_RECT 20
 
@@ -235,6 +238,7 @@ typedef HRESULT (WINAPI *d9_ps_const_fn)(D9_OBJECT *, UINT, const float *,
 typedef HRESULT (WINAPI *d9_ps_const_i_fn)(D9_OBJECT *, UINT, const int *,
                                            UINT);
 typedef HRESULT (WINAPI *d9_sampler_fn)(D9_OBJECT *, DWORD, DWORD, DWORD);
+typedef DWORD (WINAPI *d9_level_count_fn)(D9_OBJECT *);
 typedef HRESULT (WINAPI *d9_ps_const_b_fn)(D9_OBJECT *, UINT, const BOOL *,
                                            UINT);
 typedef HRESULT (WINAPI *d9_tex_lock_fn)(D9_OBJECT *, UINT, D9_LOCKED *,
@@ -1532,6 +1536,10 @@ static D9_OBJECT *d9_levels_texture(D9_OBJECT *device)
     if (hr != 0 || texture == 0) {
         return 0;
     }
+    /* How many levels the runtime gave it: fewer than four means it
+     * clamped the count (the mip issue, 2026-12-07). */
+    d9_hx("Sm3LodLevels",
+          ((d9_level_count_fn)texture->vtbl[TEX9_GET_LEVEL_COUNT])(texture));
     for (level = 0u; level < D9_LEVELS; ++level) {
         side = D9_LEVELS_SIDE >> level;
         d9_zero(&locked, sizeof(locked));
@@ -1627,14 +1635,17 @@ static int d9_sm3_lod_deriv(D9_OBJECT *device)
         device, 0u, size, 1u);
     ((d9_ps_const_i_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_I])(
         device, 0u, count, 1u);
-    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0ul,
-                                                        texture);
+    /* The sampler states before the texture: the runtime makes a managed
+     * texture's video-memory copy when it is bound (the mip issue's
+     * measurement, 2026-12-07). */
     ((d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE])(
         device, 0ul, D9_SAMP_MINFILTER, D9_TEXF_POINT);
     ((d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE])(
         device, 0ul, D9_SAMP_MAGFILTER, D9_TEXF_POINT);
     ((d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE])(
         device, 0ul, D9_SAMP_MIPFILTER, D9_TEXF_POINT);
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0ul,
+                                                        texture);
 
     ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
                                             D9_CYAN, 1.0f, 0ul);

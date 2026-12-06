@@ -59,3 +59,43 @@ title.
 and their GCN 1 encodings pass the conversion; on the card they are
 unproved until this is understood. The row's derivatives and `v0[aL]`
 checks pass before it reaches `texldl`.
+
+## 2026-12-07: the runtime asks for one level, whatever the pool
+
+Five more instrumented runs on the 4570, each a measurement HAL that
+logged every CreateSurface and CreateSurfaceEx (scratch builds, not in
+the tree). Evidence beside the first runs, files dated 2026-12-07.
+
+- **The texture has four levels at the API.** `GetLevelCount` returns 4
+  (`Sm3LodLevels`, now a permanent line of the row).
+- **Its system-memory copy is a full chain.** CreateSurfaceEx sees the
+  8 x 8 top (handle 0Bh, caps 401808h: MIPMAP, COMPLEX, TEXTURE,
+  SYSTEMMEMORY, with an attachment list), then its 4 x 4, 2 x 2 and 1 x 1
+  as handles 09h, 0Ah, 08h (caps 401808h, DDSCAPS2_MIPMAPSUBLEVEL).
+  System-memory surfaces never reach the driver's CreateSurface.
+- **The video-memory copy is one surface.** The driver's only
+  CreateSurface between them is `dwSCnt` 1, caps 5000h, DDSCAPS2
+  400000h (NOTUSERLOCKABLE), 8 x 8, handled; CreateSurfaceEx names it
+  0Ch. No 4 x 4, 2 x 2 or 1 x 1 video-memory surface is created at any
+  point of the run: all 28 CreateSurface calls have `dwSCnt` 1.
+- **A `D3DPOOL_DEFAULT` four-level texture is the same**: one 8 x 8
+  CreateSurface (a temporary probe change, removed).
+
+Killed:
+
+- **The caps.** `GetDeviceCaps` returns `TextureCaps` 3EC45h
+  (D3DPTEXTURECAPS_MIPMAP set, POW2 clear) and `TextureFilterCaps`
+  03030700h (MIPFPOINT, MIPFLINEAR). The engine's DirectX 7 filter caps
+  carry MIPNEAREST to LINEARMIPLINEAR. DirectDraw's surface caps include
+  MIPMAP and COMPLEX (`ddhal_core.c`); `dd16.c` narrows them only for an
+  engine without Direct3D. The minimum texture edge is 1. No D3DFORMAT_OP
+  concerns mipmaps (`ddrawint.h`).
+- **Bind-time sampler state.** The row now sets MIPFILTER before
+  SetTexture; no change.
+
+Open: what in the DirectX 9 runtime (`d3d9.dll` on Windows 98) sets the
+video-memory level count to 1. The next step is reading that decision in
+the runtime itself, which the measurements so far cannot reach. Until
+then texldl and texldd are unproved on the card, and any mipmapped
+DirectX 9 texture on this driver is likely drawn from its top level
+alone.
