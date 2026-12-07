@@ -142,7 +142,9 @@ construction; any later heap growth has to reserve it.
    sit in the 32-bit HAL. Options: the HAL at DirectDraw init (as
    Carrizo's SDMA load), or the mini-VDD at boot (ring 0, one place,
    survives a DirectDraw-less session). Decided after Phase 2 with the
-   measured cost; a design change either way, for Michael.
+   measured cost; a design change either way, for Michael. Proposed
+   2026-12-07: the HAL, in
+   [ati-cezanne-engine-integration.md](ati-cezanne-engine-integration.md).
 4. **The rest of the engines** (with the parent's Phase 6): CE, PFP, ME,
    MEC and its jump table, RLC_G and its restore lists, in Linux's order,
    then gfx_v9_0's start sequence. **Loading passed, boots 63 and 64**
