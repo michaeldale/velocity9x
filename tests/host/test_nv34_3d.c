@@ -70,6 +70,8 @@ static void test_init_32(void)
     target.colour_offset = 0x00800000ul;
     target.depth_offset = 0x00810000ul;
     target.pitch_bytes = 1024ul;
+    target.depth_pitch_bytes = 0ul;
+    target.depth_bytes_per_pixel = 0ul;
     target.bytes_per_pixel = 4ul;
     target.width = 256ul;
     target.height = 64ul;
@@ -96,7 +98,8 @@ static void test_init_32(void)
     if (at != 0ul) {
         CHECK(stream.words[at] == (256ul << 16));
         CHECK(stream.words[at + 1ul] == (64ul << 16));
-        CHECK(stream.words[at + 2ul] == 0x00000145ul);
+        /* A8R8G8B8 (8) with alpha masked, Z24S8 (40h), linear (100h). */
+        CHECK(stream.words[at + 2ul] == 0x00000148ul);
         CHECK(stream.words[at + 3ul] == ((1024ul << 16) | 1024ul));
         CHECK(stream.words[at + 4ul] == 0x00800000ul);
     }
@@ -130,6 +133,8 @@ static void test_init_16_and_refusals(void)
     target.colour_offset = 0x00800000ul;
     target.depth_offset = 0x00810000ul;
     target.pitch_bytes = 1024ul;
+    target.depth_pitch_bytes = 0ul;
+    target.depth_bytes_per_pixel = 0ul;
     target.bytes_per_pixel = 2ul;
     target.width = 256ul;
     target.height = 64ul;
@@ -144,7 +149,24 @@ static void test_init_16_and_refusals(void)
     target.pitch_bytes = 448ul;
     CHECK(v9x_nv34_3d_build_init(&target, &stream) == V9X_STATUS_UNSUPPORTED);
     target.pitch_bytes = 1024ul;
+    target.depth_pitch_bytes = 0ul;
+    target.depth_bytes_per_pixel = 0ul;
     target.bytes_per_pixel = 3ul;
+    CHECK(v9x_nv34_3d_build_init(&target, &stream) == V9X_STATUS_UNSUPPORTED);
+
+    /* 32 bpp over Z16 (V9XD32's pair): the depth pitch is held to the
+     * depth row, 256 x 2 = 512, not the colour row's 1024; RT_FORMAT
+     * A8R8G8B8 (8) with Z16 (20h), linear; RT_PITCH zeta in the high
+     * half. */
+    target.bytes_per_pixel = 4ul;
+    target.depth_bytes_per_pixel = 2ul;
+    target.depth_pitch_bytes = 512ul;
+    memset(&stream, 0, sizeof(stream));
+    CHECK(v9x_nv34_3d_build_init(&target, &stream) == V9X_STATUS_OK);
+    at = find_method(&stream, 0x0200ul, 5ul);
+    CHECK(at != 0ul && stream.words[at + 2ul] == 0x00000128ul &&
+          stream.words[at + 3ul] == ((512ul << 16) | 1024ul));
+    target.depth_pitch_bytes = 448ul;
     CHECK(v9x_nv34_3d_build_init(&target, &stream) == V9X_STATUS_UNSUPPORTED);
 }
 

@@ -74,12 +74,16 @@
 #define V_FLOAT_ONE                 0x3f800000ul
 #define V_RT_COLOR_R5G6B5           0x00000003ul
 #define V_RT_COLOR_X8R8G8B8         0x00000005ul
+#define V_RT_COLOR_A8R8G8B8         0x00000008ul
 #define V_RT_ZETA_Z16               0x00000020ul
 #define V_RT_ZETA_Z24S8             0x00000040ul
 #define V_RT_LINEAR                 0x00000100ul
 #define V_COLOR_MASK_ALL            0x01010101ul
+/* B, G and R, not A (COLOR_MASK bytes B G R A from bit 0). */
+#define V_COLOR_MASK_RGB            0x00010101ul
 #define V_BLEND_EQUATION_ADD        0x00008006ul
 #define V_LOGIC_OP_COPY             0x00001503ul
+#define V_SHADE_FLAT                0x00001d00ul
 #define V_SHADE_SMOOTH              0x00001d01ul
 #define V_POLYGON_FILL              0x00001b02ul
 #define V_MULTISAMPLE_OFF           0xffff0000ul
@@ -324,6 +328,23 @@ static int v9x_nv34_3d_target_ok(const struct v9x_nv34_3d_target *target)
         target->pitch_bytes > V9X_NV34_3D_PITCH_MAX) {
         return 0;
     }
+    if (target->depth_bytes_per_pixel != 0ul &&
+        target->depth_bytes_per_pixel != 2ul &&
+        target->depth_bytes_per_pixel != 4ul) {
+        return 0;
+    }
+    /* The depth row is the width at the depth cell's size, which under a
+     * 32 bpp target over Z16 is half the colour row's (V9XD32 on boot 35:
+     * a Z16 pitch of 1280 refused against the colour row's 2560). */
+    row_bytes = target->width * (target->depth_bytes_per_pixel != 0ul
+                                     ? target->depth_bytes_per_pixel
+                                     : target->bytes_per_pixel);
+    if (target->depth_pitch_bytes != 0ul &&
+        ((target->depth_pitch_bytes & V9X_NV34_3D_ALIGN_MASK) != 0ul ||
+         target->depth_pitch_bytes > V9X_NV34_3D_PITCH_MAX ||
+         target->depth_pitch_bytes < row_bytes)) {
+        return 0;
+    }
     row_bytes = target->width * target->bytes_per_pixel;
     return row_bytes <= target->pitch_bytes;
 }
@@ -332,6 +353,7 @@ v9x_status v9x_nv34_3d_build_init(const struct v9x_nv34_3d_target *target,
                                   struct v9x_nv34_3d_stream *stream)
 {
     unsigned long format;
+    unsigned long depth_bytes;
     unsigned long i;
 
     if (target == 0 || stream == 0) {
@@ -414,16 +436,23 @@ v9x_status v9x_nv34_3d_build_init(const struct v9x_nv34_3d_target *target,
 
     /* The render target (the X driver's order; Mesa's 1DA4h first). */
     v9x_nv34_3d_one(stream, M_UNK1DA4, 0ul);
-    if (target->bytes_per_pixel == 2ul) {
-        format = V_RT_COLOR_R5G6B5 | V_RT_ZETA_Z16 | V_RT_LINEAR;
-    } else {
-        format = V_RT_COLOR_X8R8G8B8 | V_RT_ZETA_Z24S8 | V_RT_LINEAR;
-    }
+    depth_bytes = target->depth_bytes_per_pixel != 0ul
+                      ? target->depth_bytes_per_pixel
+                      : target->bytes_per_pixel;
+    format = (target->bytes_per_pixel == 2ul ? V_RT_COLOR_R5G6B5
+                                             : V_RT_COLOR_A8R8G8B8) |
+             (depth_bytes == 2ul ? V_RT_ZETA_Z16 : V_RT_ZETA_Z24S8) |
+             V_RT_LINEAR;
+    v9x_nv34_3d_one(stream, M_COLOR_MASK,
+                    target->bytes_per_pixel == 2ul ? V_COLOR_MASK_ALL
+                                                   : V_COLOR_MASK_RGB);
     v9x_nv34_3d_method(stream, M_RT_HORIZ, 5ul);
     v9x_nv34_3d_word(stream, target->width << 16);
     v9x_nv34_3d_word(stream, target->height << 16);
     v9x_nv34_3d_word(stream, format);
-    v9x_nv34_3d_word(stream, (target->pitch_bytes << 16) |
+    v9x_nv34_3d_word(stream, ((target->depth_pitch_bytes != 0ul
+                                   ? target->depth_pitch_bytes
+                                   : target->pitch_bytes) << 16) |
                              target->pitch_bytes);
     v9x_nv34_3d_word(stream, target->colour_offset);
     v9x_nv34_3d_one(stream, M_ZETA_OFFSET, target->depth_offset);
@@ -456,6 +485,16 @@ v9x_status v9x_nv34_3d_build_init(const struct v9x_nv34_3d_target *target,
         return V9X_STATUS_INSUFFICIENT_MEMORY;
     }
     return V9X_STATUS_OK;
+}
+
+void v9x_nv34_3d_build_shade(struct v9x_nv34_3d_stream *stream,
+                             unsigned long flat)
+{
+    /* FLATSHADE_FIRST 1: the first vertex provokes (Mesa writes the
+     * rasteriser's flatshade_first there). */
+    v9x_nv34_3d_one(stream, M_FLATSHADE_FIRST, flat ? 1ul : 0ul);
+    v9x_nv34_3d_one(stream, M_SHADE_MODEL,
+                    flat ? V_SHADE_FLAT : V_SHADE_SMOOTH);
 }
 
 void v9x_nv34_3d_build_bind(struct v9x_nv34_3d_stream *stream)

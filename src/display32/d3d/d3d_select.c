@@ -150,6 +150,14 @@ v9x_u32 v9x_d3d_select_engine(int valid, v9x_u32 engine_type,
             return V9X_D3D_SELECT_NONE;
         }
         return V9X_D3D_SELECT_RV280;
+    case V9X_DD_ENGINE_TYPE_NV34:
+        /* The FX 5200: nv34_hw16.c stamps CAP_D3D beside the 2D engine,
+         * whose channel the Rankine 3D engine shares (d3d_nv34.c);
+         * without it the type selects nothing. */
+        if ((engine_caps & V9X_DD_ENGINE_CAP_D3D) == 0ul) {
+            return V9X_D3D_SELECT_NONE;
+        }
+        return V9X_D3D_SELECT_NV34;
     default:
         return V9X_D3D_SELECT_NONE;
     }

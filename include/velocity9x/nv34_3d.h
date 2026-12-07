@@ -67,8 +67,20 @@ struct v9x_nv34_3d_stream {
  * A linear render target in video memory. bytes_per_pixel 2 (R5G6B5,
  * with Z16 if depth_offset is non-zero) or 4 (X8R8G8B8, with Z24S8).
  * Offsets and pitches are multiples of 64 bytes (Mesa rounds the
- * offsets down to 64, nv30_state_validate.c); the depth buffer has the
- * colour buffer's pitch. Width and height at most 4096.
+ * offsets down to 64, nv30_state_validate.c). The depth buffer's pitch is
+ * depth_pitch_bytes, or the colour buffer's when that is 0 (RT_PITCH
+ * takes the two in its halves, rnndb nv30-40_3d.xml). Width and height at
+ * most 4096.
+ *
+ * depth_bytes_per_pixel is the depth buffer's cell, 2 (Z16) or 4 (Z24S8),
+ * or 0 for the colour buffer's: a 32 bpp target over Z16 is what
+ * Direct3D applications ask for (V9XD32 does), a pair Mesa never draws
+ * and nobody here has measured yet.
+ *
+ * At 32 bpp the colour is written as A8R8G8B8 with alpha masked out of
+ * the colour write, so the top byte keeps what it held: X8R8G8B8 wrote
+ * FFh there whatever the program's alpha (phase 3), and V9XD32 requires
+ * the cleared 00.
  */
 struct v9x_nv34_3d_target {
     unsigned long colour_offset;
@@ -77,7 +89,14 @@ struct v9x_nv34_3d_target {
     unsigned long bytes_per_pixel;
     unsigned long width;
     unsigned long height;
+    unsigned long depth_pitch_bytes;
+    unsigned long depth_bytes_per_pixel;
 };
+
+/* Flat (the first vertex's colours, Direct3D's rule) or smooth shading;
+ * the init leaves smooth. */
+void v9x_nv34_3d_build_shade(struct v9x_nv34_3d_stream *stream,
+                             unsigned long flat);
 
 /*
  * Binds the 3D object on subchannel 7, names video memory in its DMA
@@ -370,6 +389,13 @@ void v9x_nv34_3d_build_clear(struct v9x_nv34_3d_stream *stream,
 #define V9X_NV34_3D_WRAP_CLAMP_EDGE  0x00030303ul
 #define V9X_NV34_3D_WRAP_REPEAT      0x00010101ul
 #define V9X_NV34_3D_FILTER_NEAREST   0x01012000ul
+/* MIN and MAG LINEAR (nv30-40_3d.xml.h TEX_FILTER_MIN/MAG codes 2). */
+#define V9X_NV34_3D_FILTER_LINEAR    0x02022000ul
+/* TEX_WRAP's per-axis codes, in bits 0, 8 and 16 for s, t, r. */
+#define V9X_NV34_3D_WRAP_CODE_REPEAT        1ul
+#define V9X_NV34_3D_WRAP_CODE_MIRROR        2ul
+#define V9X_NV34_3D_WRAP_CODE_CLAMP_EDGE    3ul
+#define V9X_NV34_3D_WRAP_CODE_CLAMP_BORDER  4ul
 /* MIN NEAREST_MIPMAP_NEAREST, MAG NEAREST. */
 #define V9X_NV34_3D_FILTER_NEAREST_MIP_NEAREST 0x01032000ul
 /*

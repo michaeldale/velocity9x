@@ -667,6 +667,8 @@ static const V9X_D3D_ENGINE_OPS *v9x_d3d_selected_ops(v9x_u32 selection)
         return &v9x_d3d_engine_nv50;
     case V9X_D3D_SELECT_RV280:
         return &v9x_d3d_engine_rv280;
+    case V9X_D3D_SELECT_NV34:
+        return &v9x_d3d_engine_nv34;
     default:
         return 0;
     }
@@ -12370,6 +12372,11 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
         } else {
             name = "Velocity9x GeForce 210";
         }
+    } else if (ops == &v9x_d3d_engine_nv34) {
+        /* No hw_texture branch below: the render interface's draws are
+         * refused (d3d_nv34_map.c) and drawn by its CPU fallback. */
+        out->engine = V9X_R3D_ABI_ENGINE_NV34;
+        name = "Velocity9x GeForce FX 5200";
     }
     /* The desktop's layout, when an engine can write it: the S3D writes
      * 1555 into any 16-bit target, so on a 565 desktop the ViRGE offers

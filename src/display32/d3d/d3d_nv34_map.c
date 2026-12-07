@@ -1,0 +1,289 @@
+/*
+ * The neutral draw to the GeForce FX 5200's builder state; see
+ * d3d_nv34_map.h for what is accepted and why.
+ */
+#include "d3d_nv34_map.h"
+
+/* GL's comparison codes start at NEVER = 200h in V9X_R3D_CMP_*'s order
+ * (nv30-40_3d.xml.h DEPTH_FUNC; Direct3D's D3DCMP_* run NEVER 1 to
+ * ALWAYS 8 in the same order). */
+#define V9X_D3D_NV34_GL_NEVER   0x00000200ul
+
+v9x_u32 v9x_d3d_nv34_compare(v9x_u32 cmp, v9x_u32 *code)
+{
+    if (cmp < V9X_R3D_CMP_NEVER || cmp > V9X_R3D_CMP_ALWAYS) {
+        return 0ul;
+    }
+    *code = V9X_D3D_NV34_GL_NEVER + (cmp - V9X_R3D_CMP_NEVER);
+    return 1ul;
+}
+
+/* Direct3D's blend factors as GL's (nv30-40_3d.xml.h BLEND_FUNC_*): ZERO
+ * 0, ONE 1, SRC_COLOR 300h, ONE_MINUS_SRC_COLOR 301h, SRC_ALPHA 302h,
+ * ONE_MINUS_SRC_ALPHA 303h, DST_ALPHA 304h, ONE_MINUS_DST_ALPHA 305h,
+ * DST_COLOR 306h, ONE_MINUS_DST_COLOR 307h, SRC_ALPHA_SATURATE 308h.
+ * Direct3D's BOTHSRCALPHA pair has no GL factor and is refused. */
+v9x_u32 v9x_d3d_nv34_factor(v9x_u32 factor, v9x_u32 *code)
+{
+    switch (factor) {
+    case V9X_R3D_BLEND_ZERO:         *code = 0x0000ul; return 1ul;
+    case V9X_R3D_BLEND_ONE:          *code = 0x0001ul; return 1ul;
+    case V9X_R3D_BLEND_SRCCOLOR:     *code = 0x0300ul; return 1ul;
+    case V9X_R3D_BLEND_INVSRCCOLOR:  *code = 0x0301ul; return 1ul;
+    case V9X_R3D_BLEND_SRCALPHA:     *code = 0x0302ul; return 1ul;
+    case V9X_R3D_BLEND_INVSRCALPHA:  *code = 0x0303ul; return 1ul;
+    case V9X_R3D_BLEND_DESTALPHA:    *code = 0x0304ul; return 1ul;
+    case V9X_R3D_BLEND_INVDESTALPHA: *code = 0x0305ul; return 1ul;
+    case V9X_R3D_BLEND_DESTCOLOR:    *code = 0x0306ul; return 1ul;
+    case V9X_R3D_BLEND_INVDESTCOLOR: *code = 0x0307ul; return 1ul;
+    case V9X_R3D_BLEND_SRCALPHASAT:  *code = 0x0308ul; return 1ul;
+    }
+    return 0ul;
+}
+
+/* A colour byte as the float the program's constant holds. */
+static v9x_u32 v9x_d3d_nv34_unit(v9x_u32 byte)
+{
+    union {
+        float f;
+        v9x_u32 u;
+    } value;
+
+    value.f = (float)(byte & 0xfful) / 255.0f;
+    return value.u;
+}
+
+/*
+ * Direct3D's DX5 texture blends as stage 0's ops (the keyed program):
+ * DECAL and COPY take the texel's colour and alpha (a texture without
+ * alpha samples alpha 1). MODULATE multiplies the colours and takes the
+ * texel's alpha when it has one, the vertex's otherwise. MODULATEALPHA
+ * multiplies both. DECALALPHA blends the texel over the vertex colour by
+ * its alpha, and ADD adds the colours; both keep the vertex's alpha, as
+ * DirectX 5 defines them. alpha_diffuse (a DX6+ stage whose alpha selects
+ * the vertex's, r3d.h) takes the vertex's alpha everywhere.
+ */
+static int v9x_d3d_nv34_ops(v9x_u32 op, int has_alpha, v9x_u32 alpha_diffuse,
+                            struct v9x_nv34_ffp_key *key)
+{
+    switch (op) {
+    case V9X_R3D_TEXOP_DECAL:
+    case V9X_R3D_TEXOP_COPY:
+        key->colour_op = V9X_NV34_FFP_TEXTURE;
+        key->alpha_op = V9X_NV34_FFP_TEXTURE;
+        break;
+    case V9X_R3D_TEXOP_MODULATE:
+        key->colour_op = V9X_NV34_FFP_MODULATE;
+        key->alpha_op = has_alpha ? V9X_NV34_FFP_TEXTURE
+                                  : V9X_NV34_FFP_DIFFUSE;
+        break;
+    case V9X_R3D_TEXOP_MODULATEALPHA:
+        key->colour_op = V9X_NV34_FFP_MODULATE;
+        key->alpha_op = V9X_NV34_FFP_MODULATE;
+        break;
+    case V9X_R3D_TEXOP_DECALALPHA:
+        key->colour_op = V9X_NV34_FFP_BLEND_TEXTURE_ALPHA;
+        key->alpha_op = V9X_NV34_FFP_DIFFUSE;
+        break;
+    case V9X_R3D_TEXOP_ADD:
+        key->colour_op = V9X_NV34_FFP_ADD;
+        key->alpha_op = V9X_NV34_FFP_DIFFUSE;
+        break;
+    default:
+        return 0;
+    }
+    if (alpha_diffuse != 0ul) {
+        key->alpha_op = V9X_NV34_FFP_DIFFUSE;
+    }
+    return 1;
+}
+
+/* A filter as TEX_FILTER's code: nearest 1, linear 2; a mip filter is
+ * drawn as its level filter, only level 0 being placed. */
+static int v9x_d3d_nv34_filter_code(v9x_u32 filter, v9x_u32 *code)
+{
+    switch (filter) {
+    case V9X_R3D_FILTER_NEAREST:
+    case V9X_R3D_FILTER_MIPNEAREST:
+    case V9X_R3D_FILTER_MIPLINEAR:
+        *code = 1ul;
+        return 1;
+    case V9X_R3D_FILTER_LINEAR:
+    case V9X_R3D_FILTER_LINEARMIPNEAREST:
+    case V9X_R3D_FILTER_LINEARMIPLINEAR:
+        *code = 2ul;
+        return 1;
+    }
+    return 0;
+}
+
+static int v9x_d3d_nv34_address_code(v9x_u32 address, v9x_u32 *code)
+{
+    switch (address) {
+    case V9X_R3D_ADDRESS_WRAP:
+        *code = V9X_NV34_3D_WRAP_CODE_REPEAT;
+        return 1;
+    case V9X_R3D_ADDRESS_MIRROR:
+        *code = V9X_NV34_3D_WRAP_CODE_MIRROR;
+        return 1;
+    case V9X_R3D_ADDRESS_CLAMP:
+        *code = V9X_NV34_3D_WRAP_CODE_CLAMP_EDGE;
+        return 1;
+    }
+    return 0;
+}
+
+static int v9x_d3d_nv34_power_of_two(v9x_u32 edge)
+{
+    return edge != 0ul && edge <= 2048ul && (edge & (edge - 1ul)) == 0ul;
+}
+
+static v9x_u32 v9x_d3d_nv34_map_texture(const V9X_R3D_DRAW *draw,
+                                        const V9X_D3D_NV34_TEXTURE *resolved,
+                                        V9X_D3D_NV34_STATE *state)
+{
+    const V9X_R3D_TEXTURE *sampler = &draw->texture;
+    v9x_u32 min_code;
+    v9x_u32 mag_code;
+    v9x_u32 address;
+
+    if (resolved == 0 || resolved->format == V9X_D3D_NV34_TEXTURE_UNKNOWN) {
+        return V9X_D3D_NV34_REFUSE_TEXTURE_FORMAT;
+    }
+    if (!v9x_d3d_nv34_power_of_two(resolved->width) ||
+        !v9x_d3d_nv34_power_of_two(resolved->height)) {
+        return V9X_D3D_NV34_REFUSE_TEXTURE_SHAPE;
+    }
+    if (draw->color_key_enable != 0ul && resolved->has_key) {
+        return V9X_D3D_NV34_REFUSE_COLOR_KEY;
+    }
+    if (!v9x_d3d_nv34_ops(sampler->op, resolved->has_alpha,
+                          sampler->alpha_diffuse, &state->key)) {
+        return V9X_D3D_NV34_REFUSE_TEXTURE_OP;
+    }
+    if (!v9x_d3d_nv34_filter_code(sampler->min_filter, &min_code) ||
+        !v9x_d3d_nv34_filter_code(sampler->mag_filter, &mag_code)) {
+        return V9X_D3D_NV34_REFUSE_TEXTURE_FILTER;
+    }
+    /* WRAPU/WRAPV's cylindrical wrapping is not the address mode. */
+    if (sampler->wrap_either != 0ul ||
+        !v9x_d3d_nv34_address_code(sampler->address, &address)) {
+        return V9X_D3D_NV34_REFUSE_TEXTURE_ADDRESS;
+    }
+    state->textured = 1ul;
+    state->texture.offset = resolved->offset;
+    state->texture.format = resolved->format;
+    state->texture.width = resolved->width;
+    state->texture.height = resolved->height;
+    state->texture.pitch_bytes = 0ul;
+    state->texture.levels = 1ul;
+    state->texture.filter = (mag_code << 24) | (min_code << 16) | 0x2000ul;
+    state->texture.wrap = address | (address << 8) | (address << 16);
+    return V9X_D3D_NV34_REFUSE_NONE;
+}
+
+v9x_u32 v9x_d3d_nv34_map_draw(const V9X_R3D_DRAW *draw,
+                              const V9X_D3D_NV34_TEXTURE *resolved,
+                              v9x_u32 depth_bytes,
+                              V9X_D3D_NV34_STATE *state)
+{
+    v9x_u32 i;
+
+    if (draw == 0 || state == 0) {
+        return V9X_D3D_NV34_REFUSE_STATE;
+    }
+    {
+        unsigned char *bytes = (unsigned char *)state;
+
+        for (i = 0ul; i < sizeof(*state); ++i) {
+            bytes[i] = 0u;
+        }
+    }
+
+    /* The render interface's draws (OpenGL, Glide, 3DCIF) state a scissor
+     * and a write mask, which this back end does not send yet; levels in
+     * CPU memory and a second unit are not sampled. */
+    if (draw->explicit_state != 0ul || draw->texture.levels != 0 ||
+        draw->texture.level_count != 0ul || draw->texcoords1 != 0 ||
+        draw->texture1.object != 0) {
+        return V9X_D3D_NV34_REFUSE_EXPLICIT;
+    }
+    switch (draw->target.format) {
+    case V9X_R3D_FORMAT_RGB565:
+        state->target.bytes_per_pixel = 2ul;
+        break;
+    case V9X_R3D_FORMAT_XRGB8888:
+        state->target.bytes_per_pixel = 4ul;
+        break;
+    default:
+        return V9X_D3D_NV34_REFUSE_TARGET;
+    }
+    if (draw->shade_mode != V9X_R3D_SHADE_GOURAUD &&
+        draw->shade_mode != V9X_R3D_SHADE_FLAT) {
+        return V9X_D3D_NV34_REFUSE_SHADE;
+    }
+    state->flat = draw->shade_mode == V9X_R3D_SHADE_FLAT ? 1ul : 0ul;
+    if (draw->stencil.enable != 0ul) {
+        return V9X_D3D_NV34_REFUSE_STENCIL;
+    }
+    state->target.colour_offset = draw->target.offset;
+    state->target.pitch_bytes = draw->target.pitch;
+    state->target.width = draw->target.width;
+    state->target.height = draw->target.height;
+
+    /* Depth needs the state, a bound surface and a pitch: Z16 under
+     * either target, which is what Direct3D applications create (V9XD32
+     * does at 32 bpp). Mesa pairs Z16 only with R5G6B5; Z16 under
+     * X8R8G8B8 is not measured yet (d3d_nv34.c's first V9XD32 run). The
+     * 32-bit cell is not offered (d3d_nv34.c's limits). */
+    if (draw->depth_enable != 0ul && draw->depth.object != 0 &&
+        draw->depth.pitch != 0ul) {
+        if (depth_bytes != 2ul) {
+            return V9X_D3D_NV34_REFUSE_DEPTH_SURFACE;
+        }
+        state->target.depth_bytes_per_pixel = depth_bytes;
+        if (!v9x_d3d_nv34_compare(draw->depth_func, &state->depth_func)) {
+            return V9X_D3D_NV34_REFUSE_DEPTH_FUNC;
+        }
+        state->depth_test = 1ul;
+        state->depth_write = draw->depth_write != 0ul ? 1ul : 0ul;
+        state->target.depth_offset = draw->depth.offset;
+        state->target.depth_pitch_bytes = draw->depth.pitch;
+    } else {
+        state->depth_func = V9X_D3D_NV34_GL_NEVER + 7ul;
+    }
+    if (draw->alpha_test_enable != 0ul) {
+        if (!v9x_d3d_nv34_compare(draw->alpha_func, &state->alpha_func)) {
+            return V9X_D3D_NV34_REFUSE_ALPHA_FUNC;
+        }
+        state->alpha_test = 1ul;
+        state->alpha_ref = draw->alpha_ref & 0xfful;
+    }
+    if (draw->blend_enable != 0ul) {
+        if (!v9x_d3d_nv34_factor(draw->src_blend, &state->src_blend) ||
+            !v9x_d3d_nv34_factor(draw->dst_blend, &state->dst_blend)) {
+            return V9X_D3D_NV34_REFUSE_BLEND;
+        }
+        state->blend = 1ul;
+    }
+
+    /* The program: diffuse alone untextured; specular added; vertex fog
+     * (the core puts table fog's factor in the specular alpha too)
+     * towards the fog colour by the factor the back end copies into
+     * texture coordinate set 7. */
+    state->key.colour_op = V9X_NV34_FFP_DIFFUSE;
+    state->key.alpha_op = V9X_NV34_FFP_DIFFUSE;
+    state->key.specular = draw->specular_enable != 0ul ? 1ul : 0ul;
+    if (draw->fog_enable != 0ul) {
+        state->key.fog = 1ul;
+        state->key.fog_source = V9X_NV34_FFP_FOG_TEX7;
+        state->key.fog_colour[0] = v9x_d3d_nv34_unit(draw->fog_color >> 16);
+        state->key.fog_colour[1] = v9x_d3d_nv34_unit(draw->fog_color >> 8);
+        state->key.fog_colour[2] = v9x_d3d_nv34_unit(draw->fog_color);
+        state->key.fog_colour[3] = v9x_d3d_nv34_unit(0xfful);
+    }
+    if (draw->texture.object == 0) {
+        return V9X_D3D_NV34_REFUSE_NONE;
+    }
+    return v9x_d3d_nv34_map_texture(draw, resolved, state);
+}

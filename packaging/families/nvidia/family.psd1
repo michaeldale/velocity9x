@@ -216,12 +216,13 @@
             # 2026-12-06-nv34-2d-engine-writes.md) and GDI fill and copy
             # on the HAL's channel (gdi_accel.c), with no screen shadow and
             # no write-combining: with WC the machine froze (docs\
-            # decisions\2026-12-06-nv34-no-shadow-freezes.md). No Direct3D
-            # engine.
+            # decisions\2026-12-06-nv34-no-shadow-freezes.md). Direct3D on
+            # the Rankine 3D engine on the same channel (d3d_nv34.c, Phase 4
+            # of docs\plans\nvidia-nv34-3d.md).
             Acceleration = 'directdraw-fill-copy'
-            Direct3D = 'not-advertised'
+            Direct3D = 'hardware-nv34'
             EngineType = 'NV34'
-            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP')
+            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP', 'D3D')
             # For the host matrix only, whose aperture is 64 MiB: the card
             # has 128 MiB (VBE 4F00h and PFB agree) and the row maps all of
             # it (nv34_hw16.c). 16 MiB is a size the matrix can lay out.

@@ -257,6 +257,10 @@ static int v9x_kernel_mode;
 static int v9x_ctx_mode;
 static int v9x_vp_mode;
 static int v9x_texvar_mode;
+/* /p3 /zmix: the 32 bpp run over Z16 (A8R8G8B8 with ZETA_Z16), the pair
+ * Direct3D applications create and Mesa never draws (V9XD32 on boot 35:
+ * every depth-tested draw left nothing). */
+static int v9x_zmix_mode;
 static struct v9x_nv34_setup v9x_setup_2d;
 
 static void v9x_hex(char *text, DWORD value)
@@ -826,6 +830,8 @@ static int v9x_run(const char *section, DWORD bytes, int draw)
     target.colour_offset = V9X_SCRATCH_VRAM + V9X_TARGET_AT;
     target.depth_offset = V9X_SCRATCH_VRAM + V9X_DEPTH_AT;
     target.pitch_bytes = V9X_PITCH;
+    target.depth_pitch_bytes = 0ul;
+    target.depth_bytes_per_pixel = 0ul;
     target.bytes_per_pixel = bytes;
     target.width = V9X_TARGET_W;
     target.height = V9X_TARGET_H;
@@ -1434,9 +1440,14 @@ static int v9x_run_p3(const char *section, DWORD bytes)
     target.colour_offset = V9X_SCRATCH_VRAM + V9X_TARGET_AT;
     target.depth_offset = V9X_SCRATCH_VRAM + V9X_DEPTH_AT;
     target.pitch_bytes = V9X_PITCH;
+    target.depth_pitch_bytes = 0ul;
+    target.depth_bytes_per_pixel =
+        v9x_zmix_mode && bytes == 4ul ? 2ul : 0ul;
     target.bytes_per_pixel = bytes;
     target.width = V9X_TARGET_W;
     target.height = V9X_TARGET_H;
+    v9x_text(section, "ZetaBytes",
+             target.depth_bytes_per_pixel == 2ul ? "2" : "same");
 
     /* The two texture programs. */
     {
@@ -1571,7 +1582,8 @@ static int v9x_run_p3(const char *section, DWORD bytes)
     v9x_corners(corner, 176ul, 8ul, 208ul, 24ul, 0ul, 2ul, red, 0ul, 0ul);
     v9x_quad(corner);
 
-    depth_clear = bytes == 4ul ? 0xffffff00ul : 0x0000fffful;
+    depth_clear = bytes == 4ul && !v9x_zmix_mode ? 0xffffff00ul
+                                                 : 0x0000fffful;
     v9x_nv34_3d_build_clear(&v9x_stream, V9X_NV34_3D_CLEAR_DEPTH |
                             (bytes == 4ul ? V9X_NV34_3D_CLEAR_STENCIL : 0ul),
                             depth_clear, 0ul);
@@ -2007,6 +2019,8 @@ static int v9x_run_p3b(const char *section, DWORD bytes)
     target.colour_offset = V9X_SCRATCH_VRAM + V9X_TARGET_AT;
     target.depth_offset = V9X_SCRATCH_VRAM + V9X_DEPTH_AT;
     target.pitch_bytes = V9X_PITCH;
+    target.depth_pitch_bytes = 0ul;
+    target.depth_bytes_per_pixel = 0ul;
     target.bytes_per_pixel = bytes;
     target.width = V9X_TARGET_W;
     target.height = V9X_TARGET_H;
@@ -2450,6 +2464,8 @@ static int v9x_run_p3c(const char *section, DWORD bytes)
     target.colour_offset = V9X_SCRATCH_VRAM + V9X_TARGET_AT;
     target.depth_offset = V9X_SCRATCH_VRAM + V9X_DEPTH_AT;
     target.pitch_bytes = V9X_PITCH;
+    target.depth_pitch_bytes = 0ul;
+    target.depth_bytes_per_pixel = 0ul;
     target.bytes_per_pixel = bytes;
     target.width = V9X_TARGET_W;
     target.height = V9X_TARGET_H;
@@ -2841,6 +2857,8 @@ static int v9x_run_p3d(const char *section, DWORD bytes)
     target.colour_offset = V9X_SCRATCH_VRAM + V9X_TARGET_AT;
     target.depth_offset = V9X_SCRATCH_VRAM + V9X_DEPTH_AT;
     target.pitch_bytes = V9X_PITCH;
+    target.depth_pitch_bytes = 0ul;
+    target.depth_bytes_per_pixel = 0ul;
     target.bytes_per_pixel = bytes;
     target.width = V9X_TARGET_W;
     target.height = V9X_TARGET_H;
@@ -3571,6 +3589,7 @@ void __stdcall V9xNv343dEntry(void)
     if (v9x_switch_given("/p3")) {
         v9x_vp_mode = v9x_switch_given("/vp");
         v9x_texvar_mode = v9x_switch_given("/texvar");
+        v9x_zmix_mode = v9x_switch_given("/zmix");
         v9x_text("Report", "Mode", "p3");
         v9x_text("Report", "Context", "nouveau-default");
         if (!v9x_write_context_image()) {

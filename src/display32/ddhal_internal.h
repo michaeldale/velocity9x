@@ -602,6 +602,16 @@ int v9x_nv50_set_display_start(DWORD byte_offset);
  * V9X_DD_ENGINE_CAP_FLIP. */
 int v9x_nv34_scanout_active(void);
 int v9x_nv34_set_display_start(DWORD byte_offset);
+/*
+ * engines/eng_nv34.c's 3D side, for d3d_nv34.c: begin validates the
+ * channel, waits for idle and, once per bring-up, writes the 3D objects
+ * and loads the default PGRAPH context; submit writes words at PFIFO's
+ * PUT (wrapping as 2D emits do) and kicks; finish waits for idle. Each
+ * returns 1, or 0 with the engine given up for the mode.
+ */
+int v9x_nv34_3d_begin(void);
+int v9x_nv34_3d_submit(const unsigned long *words, DWORD count);
+int v9x_nv34_3d_finish(void);
 /* For the RIVA 128's D3D engine (d3d\d3d_nv3.c), in engines/eng_nv3.c:
  * the engine brought up at any depth, with the D3D object, and idle; and
  * an idle wait that is real at 16 bpp, where the 2D side's returns at

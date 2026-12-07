@@ -1,0 +1,296 @@
+/*
+ * d3d_nv34_map.c: the neutral draw to the GeForce FX 5200's builder
+ * state, and its refusals.
+ */
+#include <stdio.h>
+#include <string.h>
+
+#include "../../src/display32/d3d/d3d_nv34_map.h"
+
+static unsigned int failures;
+
+#define CHECK(e) do { if (!(e)) { \
+    printf("FAIL %s:%u: %s\n", __FILE__, (unsigned int)__LINE__, #e); \
+    ++failures; } } while (0)
+
+static int surface_object;
+static int texture_object;
+
+/* A plain 16 bpp draw: 640x480 at 1 MiB, Gouraud, nothing else. */
+static void base_draw(V9X_R3D_DRAW *draw)
+{
+    memset(draw, 0, sizeof(*draw));
+    draw->target.offset = 0x00100000ul;
+    draw->target.pitch = 1280ul;
+    draw->target.width = 640ul;
+    draw->target.height = 480ul;
+    draw->target.format = V9X_R3D_FORMAT_RGB565;
+    draw->target.object = &surface_object;
+    draw->shade_mode = V9X_R3D_SHADE_GOURAUD;
+}
+
+static void base_texture(V9X_D3D_NV34_TEXTURE *texture)
+{
+    texture->format = V9X_NV34_3D_TEXFMT_A8R8G8B8;
+    texture->has_alpha = 1;
+    texture->width = 64ul;
+    texture->height = 32ul;
+    texture->offset = 0x00400000ul;
+    texture->has_key = 0;
+}
+
+static void test_target_and_depth(void)
+{
+    V9X_R3D_DRAW draw;
+    V9X_D3D_NV34_STATE state;
+
+    base_draw(&draw);
+    CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.target.bytes_per_pixel == 2ul &&
+          state.target.colour_offset == 0x00100000ul &&
+          state.target.pitch_bytes == 1280ul &&
+          state.target.width == 640ul && state.target.height == 480ul);
+    CHECK(state.depth_test == 0ul && state.target.depth_offset == 0ul);
+    CHECK(state.depth_func == 0x207ul);  /* ALWAYS when off */
+    CHECK(state.key.colour_op == V9X_NV34_FFP_DIFFUSE &&
+          state.key.alpha_op == V9X_NV34_FFP_DIFFUSE &&
+          state.textured == 0ul && state.flat == 0ul);
+
+    draw.target.format = V9X_R3D_FORMAT_XRGB8888;
+    draw.target.pitch = 2560ul;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.target.bytes_per_pixel == 4ul);
+    draw.target.format = V9X_R3D_FORMAT_XRGB1555;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_TARGET);
+
+    /* Z16 with R5G6B5, its own pitch; LESSEQUAL is 203h. */
+    base_draw(&draw);
+    draw.depth.object = &surface_object;
+    draw.depth.offset = 0x00200000ul;
+    draw.depth.pitch = 1344ul;
+    draw.depth_enable = 1ul;
+    draw.depth_write = 1ul;
+    draw.depth_func = V9X_R3D_CMP_LESSEQUAL;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 2ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.depth_test == 1ul && state.depth_write == 1ul &&
+          state.depth_func == 0x203ul);
+    CHECK(state.target.depth_offset == 0x00200000ul &&
+          state.target.depth_pitch_bytes == 1344ul);
+
+    CHECK(state.target.depth_bytes_per_pixel == 2ul);
+
+    /* Z16 under an X8R8G8B8 target is taken; a 32-bit cell is not. */
+    draw.target.format = V9X_R3D_FORMAT_XRGB8888;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 2ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.target.bytes_per_pixel == 4ul &&
+          state.target.depth_bytes_per_pixel == 2ul);
+    CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 4ul, &state) ==
+          V9X_D3D_NV34_REFUSE_DEPTH_SURFACE);
+    draw.target.format = V9X_R3D_FORMAT_RGB565;
+    draw.depth_func = 9ul;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 2ul, &state) ==
+          V9X_D3D_NV34_REFUSE_DEPTH_FUNC);
+
+    /* Depth bound but disabled: no test, no offset. */
+    draw.depth_func = V9X_R3D_CMP_LESS;
+    draw.depth_enable = 0ul;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 2ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.depth_test == 0ul && state.target.depth_offset == 0ul);
+}
+
+static void test_refusals(void)
+{
+    V9X_R3D_DRAW draw;
+    V9X_D3D_NV34_STATE state;
+
+    base_draw(&draw);
+    draw.explicit_state = 1ul;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_EXPLICIT);
+    base_draw(&draw);
+    draw.shade_mode = 3ul;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_SHADE);
+    draw.shade_mode = V9X_R3D_SHADE_FLAT;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.flat == 1ul);
+    base_draw(&draw);
+    draw.stencil.enable = 1ul;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_STENCIL);
+    CHECK(v9x_d3d_nv34_map_draw(0, 0, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_STATE);
+}
+
+static void test_blend_alpha_fog(void)
+{
+    V9X_R3D_DRAW draw;
+    V9X_D3D_NV34_STATE state;
+    v9x_u32 code;
+    union {
+        float f;
+        v9x_u32 u;
+    } half;
+
+    base_draw(&draw);
+    draw.blend_enable = 1ul;
+    draw.src_blend = V9X_R3D_BLEND_SRCALPHA;
+    draw.dst_blend = V9X_R3D_BLEND_INVSRCALPHA;
+    draw.alpha_test_enable = 1ul;
+    draw.alpha_func = V9X_R3D_CMP_GREATER;
+    draw.alpha_ref = 0x180ul;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.blend == 1ul && state.src_blend == 0x302ul &&
+          state.dst_blend == 0x303ul);
+    CHECK(state.alpha_test == 1ul && state.alpha_func == 0x204ul &&
+          state.alpha_ref == 0x80ul);
+
+    CHECK(v9x_d3d_nv34_factor(V9X_R3D_BLEND_ZERO, &code) && code == 0ul);
+    CHECK(v9x_d3d_nv34_factor(V9X_R3D_BLEND_DESTCOLOR, &code) &&
+          code == 0x306ul);
+    CHECK(v9x_d3d_nv34_factor(V9X_R3D_BLEND_SRCALPHASAT, &code) &&
+          code == 0x308ul);
+    draw.src_blend = 12ul;          /* BOTHSRCALPHA */
+    CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_BLEND);
+    draw.src_blend = V9X_R3D_BLEND_ONE;
+    draw.alpha_func = 0ul;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_ALPHA_FUNC);
+
+    /* Fog: from set 7, the colour's channels as floats; specular. */
+    base_draw(&draw);
+    draw.fog_enable = 1ul;
+    draw.fog_color = 0x00ff8000ul;
+    draw.specular_enable = 1ul;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.key.fog == 1ul &&
+          state.key.fog_source == V9X_NV34_FFP_FOG_TEX7 &&
+          state.key.specular == 1ul);
+    CHECK(state.key.fog_colour[0] == 0x3f800000ul &&
+          state.key.fog_colour[2] == 0ul &&
+          state.key.fog_colour[3] == 0x3f800000ul);
+    half.u = state.key.fog_colour[1];
+    CHECK(half.f > 0.50f && half.f < 0.51f);
+}
+
+static void test_texture(void)
+{
+    V9X_R3D_DRAW draw;
+    V9X_D3D_NV34_STATE state;
+    V9X_D3D_NV34_TEXTURE texture;
+
+    base_draw(&draw);
+    base_texture(&texture);
+    draw.texture.object = &texture_object;
+    draw.texture.op = V9X_R3D_TEXOP_MODULATE;
+    draw.texture.min_filter = V9X_R3D_FILTER_LINEAR;
+    draw.texture.mag_filter = V9X_R3D_FILTER_NEAREST;
+    draw.texture.address = V9X_R3D_ADDRESS_WRAP;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.textured == 1ul && state.texture.offset == 0x00400000ul &&
+          state.texture.format == V9X_NV34_3D_TEXFMT_A8R8G8B8 &&
+          state.texture.width == 64ul && state.texture.height == 32ul &&
+          state.texture.levels == 1ul && state.texture.pitch_bytes == 0ul);
+    /* MAG nearest in 24, MIN linear in 16, 2000h. */
+    CHECK(state.texture.filter == 0x01022000ul);
+    CHECK(state.texture.wrap == V9X_NV34_3D_WRAP_REPEAT);
+    CHECK(state.key.colour_op == V9X_NV34_FFP_MODULATE &&
+          state.key.alpha_op == V9X_NV34_FFP_TEXTURE);
+
+    /* Without alpha MODULATE keeps the vertex's; alpha_diffuse does
+     * everywhere. */
+    texture.has_alpha = 0;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.key.alpha_op == V9X_NV34_FFP_DIFFUSE);
+    texture.has_alpha = 1;
+    draw.texture.op = V9X_R3D_TEXOP_DECAL;
+    draw.texture.alpha_diffuse = 1ul;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.key.colour_op == V9X_NV34_FFP_TEXTURE &&
+          state.key.alpha_op == V9X_NV34_FFP_DIFFUSE);
+    draw.texture.alpha_diffuse = 0ul;
+
+    draw.texture.op = V9X_R3D_TEXOP_MODULATEALPHA;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.key.alpha_op == V9X_NV34_FFP_MODULATE);
+    draw.texture.op = V9X_R3D_TEXOP_DECALALPHA;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.key.colour_op == V9X_NV34_FFP_BLEND_TEXTURE_ALPHA &&
+          state.key.alpha_op == V9X_NV34_FFP_DIFFUSE);
+    draw.texture.op = V9X_R3D_TEXOP_ADD;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.key.colour_op == V9X_NV34_FFP_ADD);
+    draw.texture.op = V9X_R3D_TEXOP_DECALMASK;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_TEXTURE_OP);
+    draw.texture.op = V9X_R3D_TEXOP_MODULATE;
+
+    /* Mip filters draw as their level filter; mirror and clamp. */
+    draw.texture.min_filter = V9X_R3D_FILTER_LINEARMIPLINEAR;
+    draw.texture.mag_filter = V9X_R3D_FILTER_LINEAR;
+    draw.texture.address = V9X_R3D_ADDRESS_MIRROR;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.texture.filter == V9X_NV34_3D_FILTER_LINEAR);
+    CHECK(state.texture.wrap == 0x00020202ul);
+    draw.texture.address = V9X_R3D_ADDRESS_CLAMP;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.texture.wrap == V9X_NV34_3D_WRAP_CLAMP_EDGE);
+
+    /* Refusals. */
+    draw.texture.address = V9X_R3D_ADDRESS_BORDER;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_TEXTURE_ADDRESS);
+    draw.texture.address = V9X_R3D_ADDRESS_WRAP;
+    draw.texture.wrap_either = 1ul;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_TEXTURE_ADDRESS);
+    draw.texture.wrap_either = 0ul;
+    draw.texture.min_filter = 9ul;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_TEXTURE_FILTER);
+    draw.texture.min_filter = V9X_R3D_FILTER_NEAREST;
+    texture.width = 48ul;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_TEXTURE_SHAPE);
+    texture.width = 64ul;
+    texture.has_key = 1;
+    draw.color_key_enable = 1ul;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_COLOR_KEY);
+    draw.color_key_enable = 0ul;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    texture.format = V9X_D3D_NV34_TEXTURE_UNKNOWN;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_TEXTURE_FORMAT);
+    CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_TEXTURE_FORMAT);
+}
+
+unsigned int v9x_run_d3d_nv34_map_tests(void)
+{
+    failures = 0u;
+    test_target_and_depth();
+    test_refusals();
+    test_blend_alpha_fog();
+    test_texture();
+    return failures;
+}
