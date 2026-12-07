@@ -16,8 +16,11 @@
  *
  *     rundll32.exe v9xsetp.dll,V9xEngineStart
  *
+ * The FX 5200's GDI arm (NV34) works the same way and is started the same
+ * way (docs\plans\nvidia-nv34.md, Phase 6).
+ *
  * It asks the display driver first (V9X_GDIGETSTATS) and does nothing unless
- * the engine is the NV50 and GDI has its copy primitive enabled, so on any
+ * the engine is the NV50 or NV34 and GDI has its copy primitive enabled, so on any
  * other chip, or with GDI acceleration off or poisoned, DirectDraw is never
  * loaded. Otherwise it creates a DirectDraw object at the normal cooperative
  * level, colour-fills one small offscreen surface in video memory - an
@@ -266,7 +269,10 @@ void CALLBACK V9xEngineStart(HWND owner, HINSTANCE instance, LPSTR command,
         v9x_eng_report("skipped-no-driver-answer", 0);
         return;
     }
-    if (stats.engine_type != V9X_DD_ENGINE_TYPE_NV50) {
+    /* The two engines whose GDI arm draws only on the HAL's channel: the
+     * GT218's and the FX 5200's (gdi_accel.c). */
+    if (stats.engine_type != V9X_DD_ENGINE_TYPE_NV50 &&
+        stats.engine_type != V9X_DD_ENGINE_TYPE_NV34) {
         v9x_eng_report("skipped-not-nv50", 0);
         return;
     }

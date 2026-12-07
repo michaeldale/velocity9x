@@ -6,6 +6,20 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.4.0 - not yet released
 
+- **`nvidia` package: the GeForce FX 5200 (PCI 10DE:0322) is supported,
+  with its 2D engine.** A third NVIDIA generation (NV34) beside the
+  RIVA 128 and the GeForce 210/9500 GT. The VBE BIOS sets modes; the
+  card's own engine does GDI's and DirectDraw's solid fills and screen
+  copies, overlapping copies included, at 8, 16 and 32 bpp, and the
+  driver maps all 128 MB of video memory, so DirectDraw has 125.7 MB
+  where it had under 15 MB. No Direct3D yet. Measured on one PCI board
+  (GitHub issue 45): byte-exact blits and a clean 23-minute soak. The
+  card's video memory is not write-combined: on that board (a SiS 630
+  chipset) write-combining froze the machine within minutes in ordinary
+  use, Notepad included
+  ([record](docs/decisions/2026-12-06-nv34-no-shadow-freezes.md),
+  [results](docs/decisions/2026-12-06-nv34-config-b-and-full-bar1.md)).
+
 - **`nvidia` package: the GeForce G210 (PCI 10DE:0A60) is claimed.** It is
   the GeForce 210's GT218 chip under the id its OEM boards carry; the
   package bound only 0A65, so on such a card it stopped at boot and

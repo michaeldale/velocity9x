@@ -1,0 +1,4 @@
+[124] Direct3D9: (ERROR) :Device supports PS3_0: MaxAnisotropy should be at least 16
+[129] Direct3D9: (ERROR) :Device supports PS3_0: MaxAnisotropy should be at least 16
+[131] Direct3D9: (ERROR) :Device supports PS3_0: MaxTextureRepeat should be at least 8192
+[132] Direct3D9: (ERROR) :DDraw HAL does not support blt

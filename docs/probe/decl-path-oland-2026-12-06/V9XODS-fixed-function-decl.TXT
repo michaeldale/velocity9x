@@ -1,0 +1,3 @@
+[328] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 14
+[406] Direct3D9: (ERROR) :DrawPrimitiveUP failed.
+[410] Direct3D9: (WARN) :SetVertexDeclaration: NULL declaration pointer

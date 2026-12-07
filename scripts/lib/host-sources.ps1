@@ -141,6 +141,8 @@ function Get-V9xHostSourceNames {
         'src\chipsets\tdfx\tdfx_3d.c',
         # RIVA 128 2D engine: bring-up, fill and copy writes, no I/O.
         'src\chipsets\nvidia\nv3_2d.c',
+        # GeForce FX 5200 2D engine: bring-up, fill and copy words, no I/O.
+        'src\chipsets\nvidia\nv34\nv34_2d.c',
         # RIVA 128 3D: the D3D object's state, vertex and texture words.
         'src\chipsets\nvidia\nv3_3d.c',
         # GT218 PGRAPH context program generator (nouveau's), no I/O.
@@ -257,6 +259,9 @@ function Get-V9xHostSourceNames {
         'src\chipsets\ati\vi\vi_shader.c',
         # GCN pixel shader 1.x programs (docs\plans\ati-gcn-ps11.md), no I/O.
         'src\chipsets\ati\vi\vi_ps11.c',
+        # GCN pixel shader 2.0 programs (directx9c-shader-model-3.md
+        # step 3a), no I/O.
+        'src\chipsets\ati\vi\vi_ps20.c',
         # Carrizo PM4 streams: CP start with the clear state, a solid draw.
         'src\chipsets\ati\vi\vi_3d.c',
         # Carrizo clear-state registers (generated from Linux), data only.
@@ -354,9 +359,24 @@ function Get-V9xHostSourceNames {
         'tests\host\test_d3d_dp2.c',
         # Its DirectX 8 records and stream draws.
         'tests\host\test_d3d_dp2_dx8.c',
+        # And its DirectX 9 records.
+        'tests\host\test_d3d_dp2_dx9.c',
         # DDI 8's D3DCAPS8 and format list from the DDI 7 description.
         'src\display32\d3d\d3d_caps8.c',
         'tests\host\test_d3d_caps8.c',
+        # DDI 9's D3DCAPS9 from D3DCAPS8.
+        'src\display32\d3d\d3d_caps9.c',
+        'tests\host\test_d3d_caps9.c',
+        # Shader tokens 1.0-3.0, vertex and pixel, into one list (the
+        # DirectX 9 shader core, docs\plans\directx9c-shader-model-3.md).
+        'src\display32\d3d\d3d_shader9.c',
+        'tests\host\test_d3d_shader9.c',
+        # Its interpreter's maths, without a C runtime.
+        'src\display32\d3d\d3d_sm_math.c',
+        'tests\host\test_d3d_sm_math.c',
+        # And the interpreter itself, the core's reference.
+        'src\display32\d3d\d3d_shader9_ref.c',
+        'tests\host\test_d3d_shader9_ref.c',
         # Pixel shader 1.0/1.1: the parser, and the host-only reference
         # interpreter the Haswell translator is held to.
         'src\display32\d3d\d3d_ps11.c',
@@ -365,6 +385,9 @@ function Get-V9xHostSourceNames {
         # The core's pixel shader state: table, constants, stages, vertex.
         'src\display32\d3d\d3d_ps.c',
         'tests\host\test_d3d_ps.c',
+        # PS 2.0's core state (directx9c-shader-model-3.md step 4a).
+        'src\display32\d3d\d3d_ps9.c',
+        'tests\host\test_d3d_ps9.c',
         # DDI 7's CreateSurfaceEx handle table.
         'src\display32\d3d\d3d_handles.c',
         'tests\host\test_d3d_handles.c',
@@ -524,6 +547,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_tdfx_hwc.c',
         'tests\host\test_tdfx_3d.c',
         'tests\host\test_nv3_2d.c',
+        'tests\host\test_nv34_2d.c',
         'tests\host\test_nv3_3d.c',
         'tests\host\test_nv50_grctx.c',
         'tests\host\test_nv50_chan.c',
@@ -557,6 +581,9 @@ function Get-V9xHostSourceNames {
         'tests\host\gcn_sim.c',
         'tests\host\test_gcn_sim.c',
         'tests\host\test_vi_ps11.c',
+        'tests\host\test_vi_ps20.c',
+        # Its PS 1.1 corpus through the DirectX 9 core, compared.
+        'tests\host\test_d3d_shader9_ps11.c',
         'tests\host\test_main.c'
     )
 

@@ -111,6 +111,36 @@
 #define V9X_DP2OP_ADDDIRTYRECT         66ul
 #define V9X_DP2OP_ADDDIRTYBOX          67ul
 
+/* The DirectX 9 records (docs\specifications\ddi9-on-win9x.md section 5,
+ * from the Windows SDK's um\d3dhal.h 952-975). Walked only for a sink with
+ * a dx9 callback - a DDI 9 driver object - and handed back otherwise. 78
+ * and 92 are unassigned; RESPONSECONTINUE 87 and RESPONSEQUERY 88 "can
+ * come only from driver" and are always handed back. */
+#define V9X_DP2OP_CREATEVERTEXSHADERDECL 71ul
+#define V9X_DP2OP_DELETEVERTEXSHADERDECL 72ul
+#define V9X_DP2OP_SETVERTEXSHADERDECL  73ul
+#define V9X_DP2OP_CREATEVERTEXSHADERFUNC 74ul
+#define V9X_DP2OP_DELETEVERTEXSHADERFUNC 75ul
+#define V9X_DP2OP_SETVERTEXSHADERFUNC  76ul
+#define V9X_DP2OP_SETVERTEXSHADERCONSTI 77ul
+#define V9X_DP2OP_SETSCISSORRECT       79ul
+#define V9X_DP2OP_SETSTREAMSOURCE2     80ul
+#define V9X_DP2OP_BLT                  81ul
+#define V9X_DP2OP_COLORFILL            82ul
+#define V9X_DP2OP_SETVERTEXSHADERCONSTB 83ul
+#define V9X_DP2OP_CREATEQUERY          84ul
+#define V9X_DP2OP_SETRENDERTARGET2     85ul
+#define V9X_DP2OP_SETDEPTHSTENCIL      86ul
+#define V9X_DP2OP_RESPONSECONTINUE     87ul
+#define V9X_DP2OP_RESPONSEQUERY        88ul
+#define V9X_DP2OP_GENERATEMIPSUBLEVELS 89ul
+#define V9X_DP2OP_DELETEQUERY          90ul
+#define V9X_DP2OP_ISSUEQUERY           91ul
+#define V9X_DP2OP_SETPIXELSHADERCONSTI 93ul
+#define V9X_DP2OP_SETPIXELSHADERCONSTB 94ul
+#define V9X_DP2OP_SETSTREAMSOURCEFREQ  95ul
+#define V9X_DP2OP_SURFACEBLT           96ul
+
 /* D3DPRIMITIVETYPE, the DirectX 8 draw records' primType. */
 #define V9X_D3DPT_POINTLIST     1ul
 #define V9X_D3DPT_LINELIST      2ul
@@ -179,6 +209,14 @@ typedef struct v9x_dp2_sink {
      * and draws through v9x_dp2_draw. Non-zero when consumed; zero, or no
      * sink, stops the walk with V9X_DP2_UNPARSED there. */
     int (*dx8)(void *user, v9x_u32 op, v9x_u32 count, const v9x_u8 *payload,
+               v9x_u32 bytes);
+    /* Optional, may be null: a DirectX 9 record (V9X_DP2OP_CREATEVERTEX-
+     * SHADERDECL to V9X_DP2OP_SURFACEBLT, but the responses) whole, its
+     * length checked inside the buffer: each entry's fixed part, and for
+     * the declaration, function and integer and boolean constant records
+     * what follows it. Non-zero when consumed; zero, or no sink, stops the
+     * walk with V9X_DP2_UNPARSED there. */
+    int (*dx9)(void *user, v9x_u32 op, v9x_u32 count, const v9x_u8 *payload,
                v9x_u32 bytes);
 } V9X_DP2_SINK;
 
@@ -260,6 +298,21 @@ int v9x_dp2_negative_base(V9X_DP2_DRAW *draw, const v9x_u8 *stream,
                           v9x_u32 stream_bytes, v9x_s32 offset);
 
 /*
+ * The FVF code a DirectX 9 vertex declaration (CREATEVERTEXSHADERDECL's
+ * count D3DVERTEXELEMENT9s at elements, 8 bytes each: WORD stream, WORD
+ * offset, BYTE type, method, usage, usage index; d3d9types.h 294-301)
+ * describes, into *fvf; 0 when it describes none. With software vertex
+ * processing the runtime turns SetFVF into such a declaration and sets it
+ * in place of the FVF (the 4570, boot 350: POSITIONT FLOAT4 at 0, COLOR
+ * D3DCOLOR at 16 for XYZRHW | DIFFUSE). Taken: stream 0 only, the
+ * elements in FVF order at the offsets an FVF packs them to - POSITIONT
+ * FLOAT4 or POSITION FLOAT3, NORMAL FLOAT3, PSIZE FLOAT1, COLOR 0 and 1
+ * D3DCOLOR, TEXCOORD 0.. FLOAT1-4 - with the default method. An element
+ * with stream FFh ends the list.
+ */
+int v9x_dp2_decl_fvf(const v9x_u8 *elements, v9x_u32 count, v9x_u32 *fvf);
+
+/*
  * Flexible vertex formats (dwVertexType), turned into the D3DTLVERTEX the
  * engines draw.
  *
@@ -286,14 +339,44 @@ typedef struct v9x_dp2_fvf {
     v9x_u32 tex0;
     v9x_u32 tex0_floats;         /* 1 to 4 when tex0 is present        */
     /* Every coordinate set, for a stage's TEXCOORDINDEX: tex[i] the byte
-     * offset of set i, tex_floats[i] its float count, tex_sets how many. */
+     * offset of set i, tex_floats[i] its float count, tex_sets how many.
+     * From a declaration a set below tex_sets may be ABSENT. */
     v9x_u32 tex_sets;
     v9x_u32 tex[8];
     v9x_u32 tex_floats[8];
+    /* What only a declaration can say (v9x_dp2_decl_layout): a colour of
+     * 1 to 4 floats rather than a D3DCOLOR (0, an FVF's), and a separate
+     * fog value. Read colours through v9x_dp2_fvf_color. */
+    v9x_u32 diffuse_floats;
+    v9x_u32 specular_floats;
+    v9x_u32 fog;
 } V9X_DP2_FVF;
 
 /* Fill layout for fvf; 0 when this driver cannot draw the format. */
 int v9x_dp2_fvf_layout(v9x_u32 fvf, V9X_DP2_FVF *layout);
+
+/*
+ * Fill layout from count D3DVERTEXELEMENT9s (an end marker stops the
+ * list), for a declaration no FVF describes; 0 when this driver cannot
+ * draw it. What software vertex processing sends for a vs_3_0 (measured,
+ * docs\decisions\2026-12-06-sm3-swvp-measurement.md): POSITIONT FLOAT4,
+ * then each output as a FLOAT4 under its semantic. Taken: stream 0,
+ * method DEFAULT, DWORD offsets; POSITIONT FLOAT4 at offset 0 (every
+ * reader takes x y z rhw from there); COLOR0-1 as D3DCOLOR or FLOAT1-4;
+ * TEXCOORD0-7 as FLOAT1-4, any of them, once; FOG FLOAT1; PSIZE FLOAT1,
+ * read by nothing. Anything else (an untransformed position, NORMAL,
+ * TANGENT, another type) is refused. The stride is the end of the last
+ * element.
+ */
+int v9x_dp2_decl_layout(const v9x_u8 *elements, v9x_u32 count,
+                        V9X_DP2_FVF *layout);
+
+/* Colour `which` (0 diffuse, 1 specular) of one vertex as r g b a: a
+ * D3DCOLOR by its bytes over 255, a float colour as read, FLOAT1-3
+ * filled out with 0 and an alpha of 1 (D3DDECLTYPE's defaults). 0 when
+ * the vertex has none, out untouched. */
+int v9x_dp2_fvf_color(const V9X_DP2_FVF *layout, v9x_u32 which,
+                      const v9x_u8 *source, float out[4]);
 
 /* One vertex of layout as a D3DTLVERTEX, its coordinates taken from set
  * `set` (a stage's TEXCOORDINDEX); a set the vertex lacks reads set 0.

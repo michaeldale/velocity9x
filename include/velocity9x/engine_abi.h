@@ -165,15 +165,28 @@
  */
 #define V9X_DD_ENGINE_TYPE_ATI_RV515    18ul
 /*
+ * NVIDIA GeForce FX 5200 (NV34, NV30 generation) 2D engine
+ * (engines\eng_nv34.c): solid fill and screen copy through one PFIFO
+ * channel in DMA mode, its push buffer in a reserve at the top of the
+ * mapped window and its objects in instance memory, after xf86-video-nv's
+ * NV30 bring-up (src\chipsets\nvidia\nv34\nv34_2d.c). Measured exact at
+ * 8, 16 and 32 bpp (32 bpp's top byte written 0) on M-28DFMK
+ * (docs\decisions\2026-12-06-nv34-2d-engine-writes.md). The NV04-style
+ * engine NV4 to NV40 share, not the RIVA 128's NV3 or the Tesla's. No
+ * Direct3D engine, so d3d_select.c gives this type none.
+ */
+#define V9X_DD_ENGINE_TYPE_NV34         19ul
+/*
  * AMD Cezanne (GC 9.3, SoC15): SDMA 4.1 for DirectDraw fill and copy
  * (engines\eng_soc15.c), its microcode and the CP's loaded through the PSP
  * once a session (soc15\psp12.c), the SMU's DisableGfxOff and PowerUpSdma
- * sent first. A type of its own, not ATI_VI: the microcode path, the SDMA
- * registers and the packets' counts all differ. Every step ran from the
- * probe V9XRNPS on M-VEYK4N (docs\decisions\2026-12-06-cezanne-psp-
- * ring.md); the backend itself has not yet run there.
+ * sent first; flips through DCN 2.1's HUBP0 (engines\soc15_scanout.c). A
+ * type of its own, not ATI_VI: the microcode path, the SDMA registers and
+ * the packets' counts all differ. Ran on M-VEYK4N at boots 90-92 as type
+ * 19, renumbered when main gave 19 to the NV34
+ * (docs\decisions\2026-12-06-cezanne-psp-ring.md).
  */
-#define V9X_DD_ENGINE_TYPE_ATI_SOC15    19ul
+#define V9X_DD_ENGINE_TYPE_ATI_SOC15    20ul
 
 #define V9X_DD_ENGINE_CAP_SOLID_FILL    0x00000001ul
 #define V9X_DD_ENGINE_CAP_SCREEN_COPY   0x00000002ul

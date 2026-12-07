@@ -210,8 +210,20 @@ unsigned int v9x_run_d3d_dp2_dx8_tests(void);
 
 /* tests\host\test_d3d_caps8.c: DDI 8's D3DCAPS8 and format list. */
 unsigned int v9x_run_d3d_caps8_tests(void);
+/* tests\host\test_d3d_caps9.c: DDI 9's D3DCAPS9 tail. */
+unsigned int v9x_run_d3d_caps9_tests(void);
+/* tests\host\test_d3d_dp2_dx9.c: the walker's DirectX 9 record lengths. */
+unsigned int v9x_run_d3d_dp2_dx9_tests(void);
+/* tests\host\test_d3d_shader9.c: shader tokens 1.0-3.0 into one list. */
+unsigned int v9x_run_d3d_shader9_tests(void);
+/* tests\host\test_d3d_sm_math.c: the interpreter's runtime-free maths. */
+unsigned int v9x_run_d3d_sm_math_tests(void);
+/* tests\host\test_d3d_shader9_ref.c: the reference interpreter. */
+unsigned int v9x_run_d3d_shader9_ref_tests(void);
 /* tests\host\test_d3d_ps.c: the core's pixel shader state. */
 unsigned int v9x_run_d3d_ps_tests(void);
+/* tests\host\test_d3d_ps9.c: PS 2.0 core state (DirectX 9 step 4a). */
+unsigned int v9x_run_d3d_ps9_tests(void);
 
 /* tests\host\test_d3d_ps11.c: the pixel shader 1.0/1.1 parser. */
 unsigned int v9x_run_d3d_ps11_tests(void);
@@ -377,6 +389,10 @@ unsigned int v9x_run_tdfx_2d_tests(void);
  * against rivafb's tables and the Phase 3 probe's measurements. */
 unsigned int v9x_run_nv3_2d_tests(void);
 
+/* tests\host\test_nv34_2d.c: GeForce FX 5200 bring-up, fill and copy
+ * words against xf86-video-nv's NV30 path and the Phase 4 probe. */
+unsigned int v9x_run_nv34_2d_tests(void);
+
 /* tests\host\test_nv3_3d.c: RIVA 128 D3D object, state, vertex and
  * swizzle words against what /d3d and /d3dstate drew. */
 unsigned int v9x_run_nv3_3d_tests(void);
@@ -504,6 +520,10 @@ unsigned int v9x_run_gcn_sim_tests(void);
 /* tests\host\test_vi_ps11.c: pixel shader 1.x programs for GCN, run in the
  * GCN model against the reference interpreter. */
 unsigned int v9x_run_vi_ps11_tests(void);
+
+/* tests\host\test_vi_ps20.c: pixel shader 2.0 programs for GCN, run in the
+ * GCN model against the DirectX 9 reference interpreter. */
+unsigned int v9x_run_vi_ps20_tests(void);
 
 /* tests\host\test_eg_shader.c: Evergreen shader words, held to Linux 3.9's
  * blit shaders bit for bit, and the Gouraud shaders' fields. */
@@ -1653,8 +1673,14 @@ int main(int argc, char **argv)
     failures += v9x_run_d3d_dp2_tests();
     failures += v9x_run_d3d_dp2_dx8_tests();
     failures += v9x_run_d3d_caps8_tests();
+    failures += v9x_run_d3d_caps9_tests();
+    failures += v9x_run_d3d_dp2_dx9_tests();
+    failures += v9x_run_d3d_shader9_tests();
+    failures += v9x_run_d3d_sm_math_tests();
+    failures += v9x_run_d3d_shader9_ref_tests();
     failures += v9x_run_d3d_ps11_tests();
     failures += v9x_run_d3d_ps_tests();
+    failures += v9x_run_d3d_ps9_tests();
     failures += v9x_run_d3d_handles_tests();
     failures += v9x_run_d3d_tnl_tests();
     failures += v9x_run_d3d_select_tests();
@@ -1717,6 +1743,7 @@ int main(int argc, char **argv)
     failures += v9x_run_tdfx_hwc_tests();
     failures += v9x_run_tdfx_3d_tests();
     failures += v9x_run_nv3_2d_tests();
+    failures += v9x_run_nv34_2d_tests();
     failures += v9x_run_nv3_3d_tests();
     failures += v9x_run_nv50_grctx_tests();
     failures += v9x_run_nv50_chan_tests();
@@ -1745,6 +1772,7 @@ int main(int argc, char **argv)
     failures += v9x_run_vi_3d_tests();
     failures += v9x_run_gcn_sim_tests();
     failures += v9x_run_vi_ps11_tests();
+    failures += v9x_run_vi_ps20_tests();
     failures += v9x_run_eg_shader_tests();
     failures += v9x_run_cm_shader_tests();
     failures += v9x_run_cm_3d_tests();

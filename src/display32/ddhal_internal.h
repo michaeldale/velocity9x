@@ -525,6 +525,7 @@ extern const V9X_ENGINE32_OPS v9x_engine32_rs690;
 extern const V9X_ENGINE32_OPS v9x_engine32_rv280;
 extern const V9X_ENGINE32_OPS v9x_engine32_r6;
 extern const V9X_ENGINE32_OPS v9x_engine32_nv50;
+extern const V9X_ENGINE32_OPS v9x_engine32_nv34;
 /* Haswell's Y-tiled Z buffers are filled by the render engine, not the
  * blitter: eng_hsw.c's fill hands a depth destination to d3d\d3d_hsw.c.
  * rect is rDest's left, top, right, bottom; value is on the surface's full
@@ -597,6 +598,11 @@ int v9x_nv3_set_display_start(DWORD byte_offset);
  * NV50 stamped with V9X_DD_ENGINE_CAP_FLIP. */
 int v9x_nv50_scanout_active(void);
 int v9x_nv50_set_display_start(DWORD byte_offset);
+/* The FX 5200's start address (PCRTC 600800h, in bytes), in
+ * engines/eng_nv34.c: active only for NV34 stamped with
+ * V9X_DD_ENGINE_CAP_FLIP. */
+int v9x_nv34_scanout_active(void);
+int v9x_nv34_set_display_start(DWORD byte_offset);
 /* For the RIVA 128's D3D engine (d3d\d3d_nv3.c), in engines/eng_nv3.c:
  * the engine brought up at any depth, with the D3D object, and idle; and
  * an idle wait that is real at 16 bpp, where the 2D side's returns at
@@ -856,7 +862,9 @@ int v9x_vi_window_address(DWORD *high, DWORD *low);
 #define V9X_VI_CP_SLOT_VS2       7ul
 /* GFX6 only: si_shader.h's wide VS, for a pixel shader draw. */
 #define V9X_VI_CP_SLOT_VS_WIDE   8ul
-#define V9X_VI_CP_SLOT_COUNT     9ul
+/* GFX6 only: si_shader.h's wide9 VS, for a pixel shader 2.0 draw. */
+#define V9X_VI_CP_SLOT_VS_WIDE9  9ul
+#define V9X_VI_CP_SLOT_COUNT     10ul
 int v9x_vi_cp_ready(void);
 int v9x_vi_cp_running(void);
 /*

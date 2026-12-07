@@ -1,0 +1,24 @@
+[V9xOds]Build=ods-capture-local
+Command=C:\V9XOL\V9XD9.EXE
+[52] Direct3D9: :====> ENTER: DLLMAIN(009915d0): Process Attach: fffafb09, tid=fffaf4a1
+[53] Direct3D9: :====> EXIT: DLLMAIN(009915d0): Process Attach: fffafb09
+[54] Direct3D9: (INFO) :Direct3D9 Debug Runtime selected.
+[55] Direct3D9: :createDC(\\.\Display1)
+[100] Direct3D9: (ERROR) :****Direct3D DRIVER DISABLING ERROR****:DX9 Driver did not set D3DDEVCAPS2_STREAMOFFSET!
+[101] Direct3D9: (ERROR) :No hardware acceleration is available in the current mode
+[101] Direct3D9: :Parsing PCI\VEN_1002&DEV_6610&SUBSYS_21201028&REV_00\000800
+[103] Direct3D9: (ERROR) :****Direct3D DRIVER DISABLING ERROR****:DX9 Driver did not set D3DDEVCAPS2_STREAMOFFSET!
+[104] Direct3D9: (ERROR) :No hardware acceleration is available in the current mode
+[105] Direct3D9: :Parsing PCI\VEN_1002&DEV_6610&SUBSYS_21201028&REV_00\000800
+[106] Direct3D9: (ERROR) :No hardware acceleration is available in the current mode
+[106] Direct3D9: (ERROR) :No ddraw acceleration is available in the current mode
+[107] Direct3D9: :Parsing PCI\VEN_1002&DEV_6610&SUBSYS_21201028&REV_00\000800
+[139] Direct3D9: :DeleteDC 0xee2
+[140] D3D9 Helper: Enhanced D3DDebugging disabled; Application was not compiled with D3D_DEBUG_INFO
+[194] Direct3D9: :createDC(\\.\Display1)
+[215] Direct3D9: (ERROR) :****Direct3D DRIVER DISABLING ERROR****:DX9 Driver did not set D3DDEVCAPS2_STREAMOFFSET!
+[217] Direct3D9: :DeleteDC 0xefa
+[219] Direct3D9: :====> ENTER: DLLMAIN(009915d0): Process Detach fffafb09, tid=fffaf4a1
+[224] Direct3D9: (INFO) :MemFini!
+[225] Direct3D9: :====> EXIT: DLLMAIN(009915d0): Process Detach fffafb09
+Result=EXITED code=1 ms=229

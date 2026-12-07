@@ -1503,10 +1503,13 @@ static DWORD v9x_accel_run(HWND window)
      * 8 and 16 bpp only; above that every operation is declined at the depth
      * gate, so no primitive can fire and no bounded wait can run. The MGA's
      * also serve 32 bpp, and leaving it out skipped all three checks there
-     * on a driver that was drawing on the engine (2026-10-09).
+     * on a driver that was drawing on the engine (2026-10-09). The FX 5200's
+     * (NV34) serve 32 bpp as well (gdi_accel.c's depth gate, 2026-12-06).
      */
     accelerated_depth = screen_bpp == 8 || screen_bpp == 16 ||
-        (screen_bpp == 32 && stats.engine_type == V9X_DD_ENGINE_TYPE_MGA);
+        (screen_bpp == 32 &&
+         (stats.engine_type == V9X_DD_ENGINE_TYPE_MGA ||
+          stats.engine_type == V9X_DD_ENGINE_TYPE_NV34));
     if (error == 0) {
         int serviceable = accelerated_depth;
 

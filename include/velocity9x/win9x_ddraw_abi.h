@@ -1086,6 +1086,22 @@ typedef struct v9x_dd_getdriverinfo2data {
 #define V9X_D3DGDI2_TYPE_GETFORMATCOUNT 0x00000002ul
 #define V9X_D3DGDI2_TYPE_GETFORMAT      0x00000003ul
 #define V9X_D3DGDI2_TYPE_DXVERSION      0x00000004ul
+/* DDI 9 (docs\specifications\ddi9-on-win9x.md section 2; the Windows
+ * SDK's um\d3dhal.h 2154-2164). The deferred-AGP types 18h-20h are
+ * declined and not named. */
+#define V9X_D3DGDI2_TYPE_GETD3DCAPS9          0x00000010ul
+#define V9X_D3DGDI2_TYPE_GETEXTENDEDMODECOUNT 0x00000011ul
+#define V9X_D3DGDI2_TYPE_GETEXTENDEDMODE      0x00000012ul
+#define V9X_D3DGDI2_TYPE_GETADAPTERGROUP      0x00000013ul
+#define V9X_D3DGDI2_TYPE_GETMULTISAMPLEQUALITYLEVELS 0x00000016ul
+#define V9X_D3DGDI2_TYPE_GETD3DQUERYCOUNT     0x00000021ul
+#define V9X_D3DGDI2_TYPE_GETD3DQUERY          0x00000022ul
+#define V9X_D3DGDI2_TYPE_GETDDIVERSION        0x00000023ul
+/* DX9_DDI_VERSION, um\d3dhal.h 2295. */
+#define V9X_DX9_DDI_VERSION             4ul
+/* DD_DXVERSION's dwDXVersion from a DirectX 9 runtime: 902h measured
+ * (docs\decisions\2026-10-29-haswell-ddi8-step2.md); DirectX 8 sent 802h. */
+#define V9X_DD_RUNTIME_VERSION_DX9      0x00000900ul
 /* The answer for a type this driver does not serve (the DDK's own). */
 #define V9X_DDERR_CURRENTLYNOTAVAIL     0x88760028ul
 
@@ -1107,6 +1123,43 @@ typedef struct v9x_dd_dxversion {
     DWORD dwDXVersion;
     DWORD dwReserved;
 } V9X_DD_DXVERSION;
+
+/* The DDI 9 payloads (um\d3dhal.h 2228-2293). Each answer is DWORDs after
+ * the header; ULONG_PTR is four bytes here. DD_GETD3DQUERYDATA's union
+ * reads an index and is overwritten by the D3DQUERYTYPE. */
+typedef struct v9x_dd_getextendedmodecountdata {
+    V9X_DD_GETDRIVERINFO2DATA gdi2;
+    DWORD dwModeCount;
+    DWORD dwReserved;
+} V9X_DD_GETEXTENDEDMODECOUNTDATA;
+
+typedef struct v9x_dd_getadaptergroupdata {
+    V9X_DD_GETDRIVERINFO2DATA gdi2;
+    DWORD ulUniqueAdapterGroupId;
+    DWORD dwReserved1;
+    DWORD dwReserved2;
+} V9X_DD_GETADAPTERGROUPDATA;
+
+typedef struct v9x_dd_getd3dquerycountdata {
+    V9X_DD_GETDRIVERINFO2DATA gdi2;
+    DWORD dwNumQueries;
+} V9X_DD_GETD3DQUERYCOUNTDATA;
+
+typedef struct v9x_dd_getd3dquerydata {
+    V9X_DD_GETDRIVERINFO2DATA gdi2;
+    DWORD dwQueryIndexOrType;
+} V9X_DD_GETD3DQUERYDATA;
+
+typedef struct v9x_dd_getddiversiondata {
+    V9X_DD_GETDRIVERINFO2DATA gdi2;
+    DWORD dwDXVersion;
+    DWORD dwDDIVersion;
+} V9X_DD_GETDDIVERSIONDATA;
+
+typedef char v9x_assert_getadaptergroupdata_size[
+    sizeof(V9X_DD_GETADAPTERGROUPDATA) == 28u ? 1 : -1];
+typedef char v9x_assert_getddiversiondata_size[
+    sizeof(V9X_DD_GETDDIVERSIONDATA) == 24u ? 1 : -1];
 
 /*
  * A DX8 format-list entry is a DDPIXELFORMAT with DDPF_D3DFORMAT, the
@@ -1176,6 +1229,57 @@ typedef struct v9x_d3dcaps8 {
 
 typedef char v9x_assert_d3dcaps8_size[
     sizeof(V9X_D3DCAPS8) == 212u ? 1 : -1];
+
+/* D3DVSHADERCAPS2_0 and D3DPSHADERCAPS2_0, d3d9caps.h 299-312. */
+typedef struct v9x_d3dvshadercaps2_0 {
+    DWORD Caps;
+    DWORD DynamicFlowControlDepth;
+    DWORD NumTemps;
+    DWORD StaticFlowControlDepth;
+} V9X_D3DVSHADERCAPS2_0;
+
+typedef struct v9x_d3dpshadercaps2_0 {
+    DWORD Caps;
+    DWORD DynamicFlowControlDepth;
+    DWORD NumTemps;
+    DWORD StaticFlowControlDepth;
+    DWORD NumInstructionSlots;
+} V9X_D3DPSHADERCAPS2_0;
+
+/*
+ * D3DCAPS9, d3d9caps.h 317-406, pack(4): D3DCAPS8's 53 fields (its last
+ * renamed PixelShader1xMaxValue), then the DirectX 9 tail at D4h. 304
+ * bytes, from the field list (docs\specifications\ddi9-on-win9x.md
+ * section 3); whether the runtime expects exactly this is step 1's
+ * dwExpectedSize.
+ */
+typedef struct v9x_d3dcaps9 {
+    V9X_D3DCAPS8 dx8;
+    DWORD DevCaps2;
+    float MaxNpatchTessellationLevel;
+    DWORD Reserved5;
+    DWORD MasterAdapterOrdinal;
+    DWORD AdapterOrdinalInGroup;
+    DWORD NumberOfAdaptersInGroup;
+    DWORD DeclTypes;
+    DWORD NumSimultaneousRTs;
+    DWORD StretchRectFilterCaps;
+    V9X_D3DVSHADERCAPS2_0 VS20Caps;
+    V9X_D3DPSHADERCAPS2_0 PS20Caps;
+    DWORD VertexTextureFilterCaps;
+    DWORD MaxVShaderInstructionsExecuted;
+    DWORD MaxPShaderInstructionsExecuted;
+    DWORD MaxVertexShader30InstructionSlots;
+    DWORD MaxPixelShader30InstructionSlots;
+} V9X_D3DCAPS9;
+
+typedef char v9x_assert_d3dcaps9_size[
+    sizeof(V9X_D3DCAPS9) == 304u ? 1 : -1];
+
+/* D3DQUERYTYPE_EVENT, d3d9types.h 308. */
+#define V9X_D3DQUERYTYPE_EVENT          8ul
+/* D3DRS_SCISSORTESTENABLE, d3d9types.h 1019. */
+#define V9X_D3DRS_SCISSORTESTENABLE     174ul
 
 #define V9X_D3DDEVTYPE_HAL              1ul
 /* D3DPTEXTURECAPS_CUBEMAP and MIPCUBEMAP, d3d8caps.h. */

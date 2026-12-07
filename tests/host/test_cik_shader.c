@@ -105,6 +105,86 @@ static void test_ps11_encodings(void)
     expect2(smem[0], smem[1], 0xc0c401fful, 0xbf800000ul);
 }
 
+/* Pixel shader 2.0's (docs\plans\directx9c-shader-model-3.md step 3a):
+ * LLVM's VOP1Instructions.td, VOP2Instructions.td and
+ * MIMGInstructions.td, the VOP1_Real_gfx6_gfx7 line against the
+ * VOP1_Real_vi one. */
+static void test_ps20_encodings(void)
+{
+    v9x_u32 w[2];
+
+    /* v_exp_f32 v1, v2: 20h / 25h. v_log_f32: 21h / 27h. v_rsq_f32:
+     * 24h / 2Eh. v_sin_f32: 29h / 35h. v_cos_f32: 2Ah / 36h. */
+    expect1(v9x_vi_vop1(V9X_VI_VOP1_EXP_F32, 1ul, V9X_VI_VGPR(2)),
+            0x7e024b02ul);
+    expect1(v9x_vi_vop1(V9X_VI_VOP1_LOG_F32, 1ul, V9X_VI_VGPR(2)),
+            0x7e024f02ul);
+    expect1(v9x_vi_vop1(V9X_VI_VOP1_RSQ_F32, 1ul, V9X_VI_VGPR(2)),
+            0x7e025d02ul);
+    expect1(v9x_vi_vop1(V9X_VI_VOP1_SIN_F32, 1ul, V9X_VI_VGPR(2)),
+            0x7e026b02ul);
+    expect1(v9x_vi_vop1(V9X_VI_VOP1_COS_F32, 1ul, V9X_VI_VGPR(2)),
+            0x7e026d02ul);
+    /* v_mul_legacy_f32 v1, v2, v3: VOP2 04h / 07h. */
+    expect1(v9x_vi_vop2(V9X_VI_VOP2_MUL_LEGACY_F32, 1ul, V9X_VI_VGPR(2), 3ul),
+            0x0e020702ul);
+    /* v_log_f32_e64 v1, |v2|: 140h + 21h against 180h + 27h. */
+    v9x_vi_vop3(V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_LOG_F32), 1ul,
+                V9X_VI_VGPR(2), 0ul, 0ul, V9X_VI_ABS(0), w);
+    expect2(w[0], w[1], 0xd34e0101ul, 0x00000102ul);
+    /* v_mul_legacy_f32_e64 v1, v2, s3: 100h + 04h against 100h + 07h. */
+    v9x_vi_vop3(V9X_VI_VOP3_FROM_VOP2(V9X_VI_VOP2_MUL_LEGACY_F32), 1ul,
+                V9X_VI_VGPR(2), 3ul, 0ul, 0ul, w);
+    expect2(w[0], w[1], 0xd20e0001ul, 0x00000702ul);
+    /* image_sample_b is 25h on both: it passes through. */
+    expect2(0xf0940f00ul, 0x00020100ul, 0xf0940f00ul, 0x00020100ul);
+}
+
+/* Structured flow control's scalar words (directx9c-shader-model-3.md
+ * step 3b): SOPInstructions.td's SOP2_Real_vi / SOP1_Real_vi against
+ * the _gfx6_gfx7 defs. The 64-bit logical ops sit two higher on GCN 1/2
+ * (GFX8 dropped the s_cselect pair before them); s_and_saveexec_b64 is
+ * 20h against 24h; s_add_u32, s_sub_u32, SOPC and SOPP are the same. */
+static void test_branch_encodings(void)
+{
+    v9x_u32 words[2];
+
+    /* s_and_b64 s[10:11], s[2:3], s[4:5]: gfx8_asm_sop2.s's
+     * [0x02,0x04,0x8a,0x86]. */
+    words[0] = V9X_VI_SOP2(V9X_VI_SOP2_AND_B64, 10ul, 2ul, 4ul);
+    CHECK(words[0] == 0x868a0402ul);
+    expect1(words[0], 0x878a0402ul);
+    expect1(V9X_VI_SOP2(V9X_VI_SOP2_OR_B64, 10ul, 2ul, 4ul), 0x888a0402ul);
+    expect1(V9X_VI_SOP2(V9X_VI_SOP2_XOR_B64, 10ul, 2ul, 4ul), 0x898a0402ul);
+    /* s_andn2_b64 exec, s[10:11], exec. */
+    expect1(V9X_VI_SOP2(V9X_VI_SOP2_ANDN2_B64, V9X_VI_EXEC, 10ul,
+                        V9X_VI_EXEC), 0x8afe7e0aul);
+    expect1(V9X_VI_SOP2(V9X_VI_SOP2_ADD_U32, 12ul, 12ul, 0x81ul),
+            0x800c810cul);
+    expect1(V9X_VI_SOP2(V9X_VI_SOP2_SUB_U32, 12ul, 12ul, 0x81ul),
+            0x808c810cul);
+    /* s_addc_u32 s5, s1, 0: SOP2 4 on both (step 4c). */
+    expect1(V9X_VI_SOP2(V9X_VI_SOP2_ADDC_U32, 5ul, 1ul, 0x80ul),
+            0x82058001ul);
+    /* s_and_saveexec_b64 s[10:11], vcc. */
+    expect1(V9X_VI_SOP1(V9X_VI_SOP1_AND_SAVEEXEC_B64, 10ul, V9X_VCC),
+            0xbe8a246aul);
+    /* s_cmp_lt_u32 s12, 3 and the branches pass through. */
+    expect1(V9X_VI_SOPC(V9X_VI_SOPC_CMP_LT_U32, 12ul, 0x83ul), 0xbf0a830cul);
+    expect1(V9X_VI_SOPP(V9X_VI_SOPP_OP_BRANCH, 0xfffcul), 0xbf82fffcul);
+    expect1(V9X_VI_SOPP(V9X_VI_SOPP_OP_CBRANCH_SCC0, 3ul), 0xbf840003ul);
+    expect1(V9X_VI_SOPP(V9X_VI_SOPP_OP_CBRANCH_SCC1, 3ul), 0xbf850003ul);
+    expect1(V9X_VI_SOPP(V9X_VI_SOPP_OP_CBRANCH_VCCZ, 3ul), 0xbf860003ul);
+    expect1(V9X_VI_SOPP(V9X_VI_SOPP_OP_CBRANCH_VCCNZ, 3ul), 0xbf870003ul);
+    expect1(V9X_VI_SOPP(V9X_VI_SOPP_OP_CBRANCH_EXECNZ, 3ul), 0xbf890003ul);
+    /* A literal in SOP2 is the instruction's second dword and survives
+     * even when it looks like an instruction. */
+    words[0] = V9X_VI_SOP2(V9X_VI_SOP2_ADD_U32, 12ul, 12ul, V9X_VI_LITERAL);
+    words[1] = 0xc4000800ul;
+    CHECK(v9x_si_shader_from_vi(words, 2ul, 0) == V9X_STATUS_OK);
+    CHECK(words[1] == 0xc4000800ul);
+}
+
 static void test_opcode_maps(void)
 {
     /* The encoder's own words, through its constants. */
@@ -140,9 +220,11 @@ static void test_refusals(void)
     v9x_u32 words[4];
     v9x_u32 at = 0ul;
 
-    /* VOP2 op 4 (VI v_mul_legacy_f32) is not mapped: refused at word 1. */
+    /* VOP2 op 6 (VI v_mul_i32_i24) is not mapped: refused at word 1.
+     * (This was op 4, v_mul_legacy_f32, until pixel shader 2.0 mapped
+     * it.) */
     words[0] = V9X_VI_S_ENDPGM;
-    words[1] = v9x_vi_vop2(4ul, 1ul, 0x102ul, 3ul);
+    words[1] = v9x_vi_vop2(6ul, 1ul, 0x102ul, 3ul);
     CHECK(v9x_cik_shader_from_vi(words, 2ul, &at) == V9X_STATUS_UNSUPPORTED);
     CHECK(at == 1ul);
     /* SMEM (C0h prefix) is not translated. */
@@ -245,6 +327,8 @@ unsigned int v9x_run_cik_shader_tests(void)
     failures = 0u;
     test_encodings();
     test_ps11_encodings();
+    test_ps20_encodings();
+    test_branch_encodings();
     test_opcode_maps();
     test_literal();
     test_refusals();

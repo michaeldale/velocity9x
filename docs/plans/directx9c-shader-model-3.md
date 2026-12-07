@@ -109,8 +109,11 @@ nothing on any of this.
   `SETDEPTHSTENCIL` 86, `RESPONSECONTINUE` 87, `RESPONSEQUERY` 88,
   `GENERATEMIPSUBLEVELS` 89, `DELETEQUERY` 90, `ISSUEQUERY` 91,
   `SETPIXELSHADERCONSTI` 93, `SETPIXELSHADERCONSTB` 94,
-  `SETSTREAMSOURCEFREQ` 95, `SURFACEBLT` 96. Payload layouts are not in
-  DDK8; MW `ddk\d3dhal.h` is read for them in step 0.
+  `SETSTREAMSOURCEFREQ` 95, `SURFACEBLT` 96. Payload layouts are in
+  neither DDK8 nor MW; the Windows 10 SDK's `um\d3dhal.h` on this machine
+  has them (step 0,
+  [`../specifications/ddi9-on-win9x.md`](../specifications/ddi9-on-win9x.md)
+  section 5).
 - **Format operations new for DX9** (header, DDK8 `ddrawi_ddk.h:397-438`):
   `PIXELSIZE`, `CONVERT_TO_ARGB`, `OFFSCREENPLAIN`, `SRGBREAD`, `BUMPMAP`,
   `DMAP`, `NOFILTER`, `MEMBEROFGROUP_ARGB`, `SRGBWRITE`, `NOALPHABLEND`,
@@ -242,6 +245,11 @@ Each step names its gate. A step that touches code ends with
    for 1.2-3.0 and each instruction's semantics (Microsoft Learn's asm
    reference; Wine's `shader_sm1.c` tables as the cross-check). Each line
    marked by source. No code.
+   Done 2026-12-06:
+   [`../specifications/ddi9-on-win9x.md`](../specifications/ddi9-on-win9x.md).
+   Its section 7 lists twelve questions for steps 1, 2, 4 and 5; the
+   largest is where a driver writes a query response (question 7), which
+   no local header shows.
 
 1. **DDI 9 handshake, shaders unchanged (Oland).** Answer `GETDDIVERSION`,
    `GETD3DCAPS9` (PS 1.1, VS 0, one render target, as DDI 8 claims),
@@ -254,6 +262,13 @@ Each step names its gate. A step that touches code ends with
      engine stamped with a new `V9X_DD_ENGINE_CAP_D3D_DDI9` (an ABI
      change to `engine_abi.h`; agreed before it goes in). DX8 programs
      keep DDI 8. No INI key (`no-gated-defaults-dev-driver`).
+     As built (2026-12-06): an appended `ddi9` field in the 32-bit
+     `V9X_D3D_ENGINE_OPS` that only the Oland's ops set, not a cap bit,
+     because every `engine_caps` bit is taken and the ati 16-bit image
+     had 3 bytes of `_TEXT` left; no shared-ABI change. Queries are
+     answered with a count of 0, not `EVENT` (the spec's section 2 says
+     why). `=8` in `[Velocity9x.Direct3DDdi]` holds a DX9 program at
+     DDI 8.
    - Host test: `test_d3d_caps9.c`, the `D3DCAPS9` builder against
      `D3DCAPS8`'s.
    - Gate: V9XD32 T17's D3D9 caps read back as written; T1-T19 pass
@@ -262,6 +277,24 @@ Each step names its gate. A step that touches code ends with
      draws.
    - Settles premise 1 and whether `EVENT` is enough for the runtime's
      own Present throttling.
+   - **Run 2026-12-06, boots 342-346**
+     ([`../decisions/2026-12-06-ddi9-step1-handshake.md`](../decisions/2026-12-06-ddi9-step1-handshake.md)).
+     The runtime asks `GETD3DCAPS9` (304 bytes) and `GETDDIVERSION`;
+     answered 4, it offers no HAL at all, with no query or with `EVENT`
+     claimed. Declined, it falls back to DDI 8, and V9XD9 and V9XD32
+     pass. The tree ships with `V9X_D3D_DDI9_VERSION_CLAIMED 0`. Premise
+     1 is half settled: the runtime asks, but what a DDI 9 driver must
+     also provide is unknown.
+   - **Then (boots 347-353)**, found with the DirectX 9 debug runtime
+     (`../decisions/2026-12-06-ddi9-step1-requirements.md`). A DDI 9
+     driver must claim stream offsets, dynamic textures and the scissor
+     test, and return an empty `[dwCommandOffset, dwErrorOffset)` span
+     when it writes no response. With them, version 4 is claimed by
+     default: V9XD9 draws and scissors right at DDI 9, V9XD32 passes, and
+     premise 1 holds. 3DMark 2001 SE (a DX8 program, so DDI 8) then
+     completed all 21 tests on the same set, boot 353: 5558, recorded not
+     compared, vsync setting as left on the machine. Step 1's gate is met;
+     no DirectX 9 title beyond V9XD9 has run.
 
 2. **The shader core, on the host only.**
    - Parser for vs/ps 1.0-3.0 tokens, length-checked from 2.0 by bits
@@ -282,6 +315,20 @@ Each step names its gate. A step that touches code ends with
      corpus of `test_d3d_ps11.c` run through the new path with identical
      results. Per the project rule, a failing test first where a rule is
      added.
+   - Progress (2026-12-06):
+     - 2a, the parser (`include\velocity9x\shader9.h`, `d3d_shader9.c`),
+       is done.
+     - 2b, the interpreter (`d3d_shader9_ref.c`, with runtime-free maths
+       in `d3d_sm_math.c`), runs 2.0/2.x/3.0 pixel shaders over a quad.
+       Its golden tests are worked from the Microsoft Learn pages
+       recorded in the spec's section 6.
+     - 2c: 1.0 and 1.1 pixel shaders run through the new core by the PS
+       1.1 rules. All 20 programs of the PS 1.1 translators' corpus
+       (`test_vi_ps11.c`) give exactly `v9x_ps11_run`'s pixels and kills
+       (`test_d3d_shader9_ps11.c`); a deliberately broken texcoord clamp
+       was caught by two of them.
+     - Not yet: 1.2-1.4, vertex shaders, and the validator against
+       claimed caps.
 
 3. **PS 2.0 on GCN, host.** Lower the IR to GCN 3 words beside
    `vi_ps11.c`: 12 temps, 32 constants, 16 samplers, 8 coordinate sets,
@@ -304,6 +351,71 @@ Each step names its gate. A step that touches code ends with
      capacity checks and cache allocation/eviction rules. Gate: valid
      shaders at the claimed limits, including expensive lowering patterns,
      compile and fit; capacity failures cannot overwrite another kernel.
+   - Progress (2026-12-06):
+     - 3a, ps_2_0 without flow control, is done on the host:
+       `vi_ps20.c` (`include\velocity9x\vi_ps20.h`). Every 2.0
+       instruction and register file, `texld/texldp/texldb` on 2D and
+       cube samplers, `texkill`, and `oDepth` as an MRTZ export
+       (`info.depth`). The documented special cases are lowered
+       explicitly: log 0, pow of 0, nrm of a zero vector, rsq of |x|,
+       and sincos in revolutions.
+     - `test_vi_ps20.c` holds 18 programs to the interpreter in
+       `gcn_sim.c`, over two quads' pixels. oC0 must agree within 2^-12
+       (2^-10 for transcendentals) and the export within FP16's
+       precision. Kills, depth, and each lookup's sampler, coordinates
+       and bias must match. Each program goes through the GCN 2 and
+       GCN 1 rewrites, and its size is held to `info.words`.
+     - Six deliberate breaks of the lowering were each caught once the
+       sixteen-sampler program also read a window that was already
+       loaded: the log clamp, legacy multiply, nrm clamp, sincos scale,
+       destination aliasing, and descriptor windows.
+     - New opcodes (`v_exp/log/rsq/sin/cos_f32`, `v_mul_legacy_f32`,
+       `image_sample_b`) are checked against LLVM's
+       `VOP1/VOP2/MIMGInstructions.td` for GCN 1-3.
+     - Constants (same day): the SGPRs preload 22 constants. Beyond
+       that, constants are loaded into reused 4-SGPR windows before
+       each instruction that reads them, the least recently needed
+       replaced, never one the same instruction reads. At least five
+       windows are always left, an m4x4's rows plus a constant src0.
+       All 32 constants with all 16 samplers and fog build and match
+       the interpreter (21 programs now, the largest 1,098 words), so
+       nothing ps_2_0 allows is refused for SGPR room. Replacing the
+       wrong window, or loading the wrong constant into it, was caught.
+       The model does not time loads, so a missing s_waitcnt after a
+       window load would not show.
+     - Limits found:
+       - Sixteen samplers fit only by reloading descriptor windows.
+       - rcp of -0 gives -infinity where the interpreter gives
+         +infinity.
+       - Hardware transcendental precision is unmeasured; the model
+         computes them in double.
+     - 3b, the model, is done: `gcn_sim.c` runs a pixel or a quad.
+       - Each VALU, VINTRP, MIMG and EXP instruction runs per lane under
+         EXEC. A compare writes one bit per lane, 0 for a lane EXEC
+         lacks. `v_cndmask` and `v_addc` read their own lane's bit.
+       - The scalar side has what structured flow control needs:
+         `s_and_saveexec_b64`, `s_and/or/xor/andn2_b64`,
+         `s_add/sub_u32`, `s_cmp_*_u32` into SCC, and `s_branch` with
+         the SCC, VCC and EXEC conditional branches.
+       - `test_gcn_sim.c` runs if/else, a uniform loop, a divergent
+         loop and a vccz skip by hand. The GCN 1/2 numbers are from
+         LLVM's `SOPInstructions.td` and pinned in
+         `test_cik_shader.c`; the logical SOP2 ops sit two higher there.
+       - `test_vi_ps20.c` now runs each quad as one program, with a
+         helper lane in the second. Each 2D lookup's implicit
+         derivatives, read from all four lanes' addresses as the
+         hardware reads them, must equal the interpreter's (320
+         lookups). Removing `s_wqm_b64` from the lowering was caught,
+         by the derivatives and by the helper's missing lookups.
+       - The model tests were written after the model code. The
+         refactor itself was held by the existing tests, which passed
+         unchanged.
+       - Not modelled: cross-lane reads (`ds_swizzle_b32`, which
+         explicit `dsx`/`dsy` will need on GCN 1, where DPP does not
+         exist) and load latency. Cube derivatives are taken after the
+         face projection, which the interpreter does not model, so
+         they are not compared.
+     - Not yet: kernel storage, oC1-oC3, and anything on a card.
 
 4. **PS 2.0 on the Oland, then PS 3.0.**
    - The wide vertex grows from 28 floats to eight four-float coordinate
@@ -328,6 +440,145 @@ Each step names its gate. A step that touches code ends with
    - Gate for PS 2.0: V9XD9 rows (step 7) pass; 3DMark03's Pixel Shader
      2.0 test and Game 4 run if a working 3DMark03 package exists (section
      4).
+   - Slices (2026-12-06):
+     - 4a, host: the core's pure PS 2.0 pieces (`d3d_ps9.c`).
+       - A shader table for ps_2_0 programs, parsed by `v9x_sm_parse`.
+       - 32 constants and 16 sampler stages.
+       - A wide vertex with v0, v1, t0-t7 and the fog factor.
+       - The wide clipper taking a float count, so PS 1.1's 28-float
+         vertex and back ends stay as they are. This departs from the
+         first bullet, which grew the shared vertex: every PS 1.1 engine
+         would change with no card run for most of them.
+     - 4b, core wiring: on a DDI 9 context, ps_2_0 creates go to the
+       new table and SETPIXELSHADERCONST reaches c31. Texture stage
+       states reach sampler 15, apart from the coordinate sets. A new
+       engine hook (`draw_shader9`, appended) gets a draw record; with
+       no hook, draws are counted and dropped.
+     - 4c, Oland: `d3d_vi.c` implements the hook with `vi_ps20.c`
+       (through the GCN 1 rewrite), uploads the descriptor and constant
+       tables, and caches kernels by serial.
+     - 4d, card: the V9XD9 rows of the bullets above (s15 with c31
+       changing between draws, alternating contexts, shader depth).
+     - 4e: PS 1.2-1.4 through the new core, then the caps claim.
+     - Progress (2026-12-06): 4a is done on the host.
+       - `d3d_ps9.c` has the ps_2_0 shader table, the 32 constants and
+         the 45-float wide vertex. Each table entry holds 160 parsed
+         instructions (about 15 KiB); how many entries the HAL keeps is
+         4b's choice.
+       - `v9x_r3d_clip_wide_floats` clips any vertex width up to 48
+         floats. The 28-float entry points call it, and the existing
+         clip tests pass unchanged. A new test holds the 45-float cut
+         to the 28-float one.
+       - Recalled, not checked: that a t register of a pre-transformed
+         vertex reads its stage's TEXCOORDINDEX set, as the PS 1.1
+         path assumes. 4d's card run should settle it.
+       - Nothing in the HAL uses `d3d_ps9.c` yet.
+     - Progress (2026-12-06): 4b is wired, built, and not run.
+       - On a DDI 9 context, a CREATEPIXELSHADER whose version token is
+         2.0 or later goes to a 16-slot 2.0 table; 1.x keeps its own.
+         SETPIXELSHADERCONST also fills c0-c31, and texture stage states
+         reach samplers 0-15.
+       - That state sits in a side array indexed by the context's slot.
+         In the context, its 1.5 KiB pushed two functions that hold a
+         context on the stack past the 2 KiB frame limit.
+       - A draw under a 2.0 shader gathers 45-float vertices. It cuts
+         to a viewport smaller than the target, and table fog goes into
+         the vertex. The draw goes to the new `draw_shader9` engine hook,
+         appended to the ops, with r3d.h's `V9X_R3D_SHADER9` record.
+       - No engine sets `draw_shader9` yet, so such draws are counted
+         (`ps9-summary` in V9XPS.LOG) and not drawn. Points and lines
+         under a 2.0 shader are counted undrawn.
+       - The caps still claim PS 1.1, so the runtime should send no 2.0
+         shader until 4e. The HAL builds, and its parser and `d3d_ps9.c`
+         are host-tested; the core wiring itself has no host test and
+         has not run on a card.
+     - Progress (2026-12-06): 4c is built and not run.
+       - The Oland's `draw_shader9` builds and caches `vi_ps20` kernels
+         by serial and draw state, rewritten for SI. It fills one table
+         (each declared sampler's T#/S#, c0-c31, fog colour, alpha
+         reference) and draws through `v9x_vi_3d_tl_draw` with
+         `si_shader.h`'s new wide9 VS. That VS reads 12 quads from a
+         192-byte vertex into 11 parameters. `vi_3d.c` is unchanged.
+       - To fit the PS 1.1 draw interface, `vi_ps20` now takes one
+         table pointer (two user SGPRs). It computes the constant
+         table's address with `s_add_u32`/`s_addc_u32`; the model and
+         the GCN 1/2 rewrite gained `s_addc_u32`. SI's number (4) is
+         from LLVM's verbatim line; GFX8's only from a summary.
+       - It also gained the alpha test and unbound samplers, which read
+         (0, 0, 0, 1). The core's vertex grew to 48 floats (three of
+         padding).
+       - Host: 24 programs match the interpreter. Breaking the alpha
+         test's reference and the unbound handling was caught.
+       - Refused, counted: shaders writing oDepth (no Z-export state
+         yet), and samplers whose dcl type differs from their texture.
+       - To run on the card the caps must claim PS 2.0. The plan puts
+         that claim at 4e, after PS 1.2-1.4; 4d needs it sooner, at
+         least on the Oland. Not decided.
+     - Progress (2026-12-06): 4d started on the card, with PS 2.0
+       claimed on the Oland now, before PS 1.2-1.4 (Michael's call).
+       Record: `docs/decisions/2026-12-06-ps20-on-the-oland.md`.
+       - The claim alone disabled the HAL. The debug runtime requires
+         the driver-only `D3DPMISCCAPS_FOGINFVF`, now claimed with PS
+         2.0. `D3DFVF_FOG` vertices are refused and logged, because
+         where the fog value sits is not documented.
+       - V9XD9 PASS on boot 355: c31 changed between draws and s15 with
+         its texture swapped draw exact through `draw_shader9` (8
+         triangles, 0 dropped). V9XD32 PASS; 3DMark 2001 SE completed
+         all 21 tests (5544).
+       - Shader depth works on the card: the draw sets Z_EXPORT_ENABLE
+         and SPI_SHADER_Z_FORMAT 32_R for an oDepth program. V9XD9's
+         depth rows (shader depth reversing visibility, writes off,
+         alternating with a no-depth shader) pass. A control HAL with
+         the export state off reads vertex depth in the same rows, so
+         the rows tell the two apart. One earlier control run is
+         unexplained (in the record).
+       - Two devices at once pass: c31 and s15 changes on one never
+         reach the other across seven alternating draws (V9XD9
+         Contexts rows).
+       - Still owed for 4d: the `D3DFVF_FOG` layout, and games and
+         3DMark03 under PS 2.0.
+     - Progress (2026-12-06): 4e's PS 1.4 goes through the new core.
+       - The interpreter runs 1.4 by the rules in ddi9-on-win9x.md
+         section 6. vi_ps20.c lowers it: source modifiers go into
+         scratch VGPRs, results are shifted then saturated or held to
+         max1x, and texld, texcrd, texdepth, bem, phase and cnd are
+         covered. A co-issued pair must write different channels.
+       - A DDI 9 `ps_1_4` create goes to the 2.0 table. The record
+         carries each stage's bump matrix; the Oland takes a stage's
+         cube type from its texture. The caps answer
+         PixelShader1xMaxValue 8, while 1.1 on vi_ps11 still holds to
+         [-1, 1] (a known mismatch).
+       - Host: 30 programs match the interpreter, six of them 1.4.
+         Breaking the hold, the shifts, bias, bem, phase, the _dz
+         divisor-0 case or pair ordering was caught.
+       - On the card, V9XD9's `Ps14` row passes (stage chosen by the
+         destination register, _x2, application constant). Everything
+         else in 1.4 has been run only against the interpreter on the
+         host. Record: the 1.4 section of
+         `docs/decisions/2026-12-06-ps20-on-the-oland.md`.
+       - Still owed for 4e: PS 1.2 and 1.3 through the new core, and a
+         1.4 game or benchmark on the card.
+     - Progress (2026-12-06): PS 1.2 and 1.3 go through the new core.
+       - The interpreter now has the rest of 1.1-1.3: texreg2ar, gb and
+         rgb, texm3x2pad, tex and depth, texm3x3, and texdp3(tex). It
+         holds every 1.x constant to [-1, 1] (registers page).
+         Semantics are in ddi9-on-win9x.md section 6.
+       - vi_ps20.c lowers 1.1-1.3 with texture registers t0-t3, using
+         1.4's modifier and shift/hold machinery. It adds two pad VGPRs
+         (122 in all), a luminance block in the table, and projected
+         stages in the descriptor. The shader9 record carries luminance
+         and projected.
+       - DDI 9 1.2 and 1.3 creates go to the 2.0 table; 1.1 stays on
+         the 1.1 table and vi_ps11, so the PixelShader1xMaxValue
+         mismatch remains for 1.1 alone.
+       - Host: 40 programs match the interpreter, ten of them 1.1-1.3.
+         Fifteen mutations, one per new path, are each caught.
+       - Card: V9XD9's `Ps13` row (tex, texreg2ar, shift, constant)
+         passes, with the other rows. The rest of 1.1-1.3 has been
+         checked only against the interpreter on the host.
+       - Still owed for 4e: 1.x games or benchmarks on the card, and
+         moving 1.1 to the new core (which would end the range
+         mismatch, but move 3DMark 2001 SE's measured shaders).
    - PS 3.0: flow control, `vPos`, `vFace`, `texldl`, `texldd`, 224
      constants. Extend the full constant path, including integer and
      boolean DP2 updates, and test `c223`, context isolation and depth
@@ -336,6 +587,54 @@ Each step names its gate. A step that touches code ends with
      and 4: what a `vs_3_0`/`ps_3_0` pair under software vertex processing
      sends the driver, and whether the
      chosen tests take an SM3 path with VS 0. The answer decides step 5.
+     - Measured (2026-12-06,
+       [`2026-12-06-sm3-swvp-measurement.md`](../decisions/2026-12-06-sm3-swvp-measurement.md)),
+       premise 3: the runtime runs vs_3_0 and sends a declaration.
+       POSITIONT FLOAT4 comes first, then each output as a FLOAT4 under
+       its semantic (TEXCOORD0-7, COLOR0-1 as FLOAT4), stream 0, 176
+       bytes. No FVF describes that, so the core drops it today. The
+       ps_3_0 arrives with its comments removed. So no hardware vertex
+       stage is needed for this path; the core needs a
+       declaration-driven vertex path that matches semantics.
+     - Claiming PS 3.0 needs Microsoft's whole PS 3.0 caps list. The
+       debug runtime named 4K textures, 8K repeat, 16x anisotropy and
+       MASKZ/COLORWRITEENABLE/BLENDOP/FOGINFVF one run at a time. The
+       list also has volume textures, two-sided stencil, depth bias,
+       the blend factor, border and mirror-once addressing, and point
+       size. Each needs drawing on the Oland before the claim; this is
+       work outside the shader core.
+     - Still open: premise 4 (no title run), and whether the
+       declaration follows output-register or semantic order.
+     - Done (2026-12-06): the declaration vertex path.
+       `v9x_dp2_decl_layout` lays out a declaration no FVF describes:
+       FLOAT colours, left-out sets, fog. Every layout reader takes
+       colours through `v9x_dp2_fvf_color`.
+       - On the card: the runtime refuses such a declaration for a
+         fixed-function draw, and a vs_2_0 takes the FVF route (V9XD9
+         `Vs20Outputs` exact).
+       - Under a measurement HAL claiming PS 3.0, the vs_3_0 draw now
+         reaches `draw_shader9`, refused there only for want of a
+         ps_3_0 lowering. Its pixels wait for that lowering.
+     - Slices of the ps_3_0 lowering (2026-12-06), each host first
+       (interpreter, vi_ps20 against it in gcn_sim), then the card under
+       a measurement claim until the caps can claim 3.0 for real:
+       - 5a: straight-line, inputs by semantic, 2.0's registers and
+         instructions.
+       - 5b: flow control and predication: if/else, loop/rep with aL,
+         break(c/p), call/label/ret, setp, integer and boolean constants
+         through DP2.
+       - 5c: vPos and vFace (SPI_PS_INPUT_ENA position and face inputs,
+         the D3D9 pixel-centre and winding conventions).
+       - 5d: texldl, texldd, dsx/dsy, v#[aL].
+       - 5e: c0-c223 (SGPR windows past GCN 1's SMRD reach), r0-r31.
+       - 5f: the PS 3.0 caps list (the measured minimums: 16x
+         anisotropy, volume textures, two-sided stencil, depth bias,
+         blend factor, border addressing, point size), then the claim.
+     - Progress (2026-12-06): 5a done.
+       [`2026-12-06-ps30-straight-line.md`](../decisions/2026-12-06-ps30-straight-line.md).
+       - On the card, under a measurement claim, V9XD9 `Sm3Outputs`
+         draws green: its ten inputs (TEXCOORD0-7, COLOR0-1, FLOAT4
+         colours via the declaration path) arrive by semantic.
 
 5. **Hardware vertex shaders, only if step 4 shows they are needed.**
    VS 2.0/3.0 on GCN's VS stage: declarations (71-73), multiple streams,
@@ -395,6 +694,7 @@ take the same IR; not in this plan.
 | 3DMark05 | SM2.0 minimum, SM2.x/3.0 paths (recalled) | not known; Windows 2000/XP listed (recalled) |
 | 3DMark06 | SM2.0 tests, SM3.0/HDR tests needing FP16 render targets, blending and filtering (recalled) | not known; XP listed (recalled) |
 | DirectX 9.0c SDK samples (HLSL, HDR, parallax occlusion) | single features, SM2 and SM3 | depends on the D3DX they link: static D3DX in older SDKs avoids the DLL question (recalled) |
+| [`tools/diag/sm3-effects`](../../tools/diag/sm3-effects/README.md), as V9XD9 rows | SM3 by hand: flow control, predication, subroutines, vPos/vFace, texldl/texldd, c0-c223, vs_3_0 outputs, v0[aL]; each self-checking | the Summer 2004 EffectEdit does not run on 98 (Unicode build, needs MFC42U.DLL; measured 2026-12-06); the effects pass in it on an RTX 4060 under Windows 11; on 98 their HLSL shaders run as fxc tokens in V9XD9 (`Sm3Outputs` first) |
 | Games | an SM2 title and an SM3 title that install on Windows 98 | none identified; finding one is part of step 4 |
 
 Scores are recorded, not compared (`no-3dmark-performance-chasing`).

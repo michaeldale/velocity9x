@@ -80,6 +80,10 @@ extern DWORD v9x_vbe_vram_bytes;
  * issues, and nv50_init.h's names for the registers both sides poll. */
 #include "velocity9x/nv50_chan.h"
 #include "velocity9x/nv50_init.h"
+/* The NV34 arm (the GeForce FX 5200) uses nv34_2d.c's fill and copy words,
+ * the ones eng_nv34.c issues, and gdi_nv34.c's channel test and
+ * submission; both in NV34CODE. */
+#include "gdi_nv34.h"
 
 /* runtime.asm, nvidia family only: BAR0 through a 16 MiB selector, and
  * video memory through the framebuffer selector, by 32-bit offset. The
@@ -369,6 +373,16 @@ static DWORD v9x_gdi_nv50_reserve;
  * (M-BXMFA8, step 5.4). */
 static DWORD (*v9x_gdi_nv50_reserve_hook)(void);
 static WORD v9x_gdi_nv50_live(void);
+
+/*
+ * The FX 5200's (NV34) engine on this side, on the GT218's pattern: only
+ * the HAL builds the channel (engines\eng_nv34.c), and this side draws on
+ * it when it is live, tested before every operation, and on the CPU
+ * otherwise. Nothing is initialised here. The push buffer's video-memory
+ * offset, from the chip's reserve hook at Enable (a constant for this
+ * row, nv34_hw16.c); 0 when it does not fit the framebuffer selector.
+ */
+static DWORD v9x_gdi_nv34_reserve;
 #endif
 
 /*
@@ -598,6 +612,17 @@ static WORD v9x_gdi_wait_idle(void)
                     return 1u;
                 }
             } while (spins-- != 0ul);
+        } else if (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_NV34) {
+            /* eng_nv34.c's idle test: the pusher's GET at PFIFO's PUT
+             * (whoever kicked last waited for PUT to show it), PGRAPH
+             * idle. MMIO reads only, so safe at interrupt time. */
+            do {
+                if (V9xNv3Read(V9X_NV34_USER_GET) ==
+                        V9xNv3Read(V9X_NV34_CACHE1_DMA_PUT) &&
+                    V9xNv3Read(V9X_NV34_PGRAPH_STATUS) == 0ul) {
+                    return 1u;
+                }
+            } while (spins-- != 0ul);
 #endif
         } else {
             do {
@@ -645,6 +670,8 @@ void v9x_gdi_accel_hold(WORD held)
 #ifdef V9X_NVIDIA_FAMILY
         && (v9x_gdi_engine_type != V9X_DD_ENGINE_TYPE_NV50 ||
             v9x_gdi_nv50_live() != 0u)
+        && (v9x_gdi_engine_type != V9X_DD_ENGINE_TYPE_NV34 ||
+            v9x_gdi_nv34_live(v9x_gdi_nv34_reserve) != 0u)
 #endif
         ) {
         V9xGdiBeginAccessSlow();
@@ -692,6 +719,8 @@ typedef struct v9x_gdi_op {
     /* The NV50 push, likewise: at most 43 words (the copy). */
     v9x_u32 nv50_words[48];
     v9x_u32 nv50_count;
+    /* The NV34 push words, likewise. */
+    struct v9x_nv34_op nv34;
 #endif
 } V9X_GDI_OP;
 
@@ -1115,6 +1144,26 @@ static WORD v9x_gdi_nv50_draw(const V9X_GDI_OP *op)
             v9x_gdi_poison();
             return 0u;
         }
+    }
+    return 1u;
+}
+
+/*
+ * One NV34 fill or copy, built at gate 8 by nv34_2d.c, the builder
+ * eng_nv34.c uses, on the channel the HAL built: idle first, then
+ * gdi_nv34.c writes the words at PFIFO's PUT as eng_nv34.c does. A failed
+ * submission is an engine not to be fed again.
+ */
+static WORD v9x_gdi_nv34_draw(const V9X_GDI_OP *op)
+{
+    if (v9x_gdi_wait_idle() == 0u) {
+        return 0u;
+    }
+    if (v9x_gdi_nv34_submit(v9x_gdi_nv34_reserve, &op->nv34) !=
+            V9X_GDI_NV34_DONE) {
+        ++v9x_gdi.idle_timeouts;
+        v9x_gdi_poison();
+        return 0u;
     }
     return 1u;
 }
@@ -1820,6 +1869,24 @@ void v9x_gdi_accel_configure(void)
              (v9x_u32)v9x_driver_pdevice->deBitsPixel / 8ul) != V9X_TRUE)) {
         enabled = 0ul;
     }
+    /* The FX 5200 draws fill and copy at 8, 16 and 32 bpp on the HAL's
+     * channel (docs\plans\nvidia-nv34.md, Phase 6); text stays on the CPU
+     * (the text gate above). Whether the channel is live is asked per
+     * operation at gate 8: the HAL builds it on its first DirectDraw use
+     * or at logon (V9xEngineStart). Only on a row without the screen
+     * shadow, since the engine draws into video memory behind it; the
+     * FX 5200's row keeps the shadow, because M-28DFMK froze without it
+     * (docs\decisions\2026-12-06-nv34-no-shadow-freezes.md), so the arm
+     * is off there until the shadow can follow the engine's work. */
+    v9x_gdi_nv34_reserve = 0ul;
+    if (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_NV34 &&
+        (device == 0 || device->screen_shadow != 0u ||
+         v9x_driver_pdevice == 0 ||
+         (v9x_driver_pdevice->deBitsPixel != 8 &&
+          v9x_driver_pdevice->deBitsPixel != 16 &&
+          v9x_driver_pdevice->deBitsPixel != 32))) {
+        enabled = 0ul;
+    }
     /* The GT218 draws fill and copy at 8 and 16 bpp (5:6:5) on the HAL's
      * channel; the family has no other depth. Text stays on the CPU (the
      * text gate above). Whether the channel is live is asked per
@@ -1932,6 +1999,25 @@ void v9x_gdi_accel_configure(void)
          * registers the HAL reads in the same state. */
         if (V9xNv3Selector(control_base) != 0u) {
             v9x_gdi_nv50_reserve_hook = device->engine_reserve_offset;
+            v9x_gdi_engine_live = 1u;
+        }
+    } else if (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_NV34 &&
+               control_base != 0ul &&
+               aperture_bytes >= V9X_NV34_USER_GET + 4ul &&
+               device->engine_reserve_offset != 0) {
+        /* All of BAR0, which the mini-VDD mapped after checking PMC_BOOT_0
+         * names chipset 34h. The reserve is a constant on this row and
+         * must lie inside the framebuffer selector, which reaches the push
+         * buffer by offset. Nothing is read here; v9x_gdi_nv34_live reads
+         * the HAL's channel per operation. */
+        DWORD map_limit = ((DWORD)v9x_map_pages_hi << 16) |
+                          (DWORD)v9x_map_pages_lo;
+        DWORD reserve = device->engine_reserve_offset();
+
+        if (reserve != 0ul &&
+            reserve + V9X_NV34_PUSH_BYTES - 1ul <= map_limit &&
+            V9xNv3Selector(control_base) != 0u) {
+            v9x_gdi_nv34_reserve = reserve;
             v9x_gdi_engine_live = 1u;
         }
 #endif
@@ -2160,6 +2246,16 @@ WORD __loadds FAR PASCAL BitBlt(V9X_DIB_ENGINE FAR *destination_device,
                v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_NV3) {
         /* The NV3's fill and copy were measured at 32 bpp by the write
          * probe (docs\decisions\2026-11-02-riva128-2d-engine-writes.md). */
+        op.bytes_per_pixel = 4u;
+        all_ones = 0xfffffffful;
+    } else if (destination_device->deBitsPixel == 32u &&
+               v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_NV34) {
+        /* The NV34's fill and copy were measured at 32 bpp by the write
+         * probe, V9XBLTX and the overlap probe; the builder picks the
+         * surface format by the colour's top byte (nv34_2d.c), and GDI's
+         * X8R8G8B8 colours carry 00 there
+         * (docs\decisions\2026-12-06-nv34-hal-engine.md). The owner found
+         * the 32 bpp desktop laggy with GDI on the uncached CPU. */
         op.bytes_per_pixel = 4u;
         all_ones = 0xfffffffful;
 #endif
@@ -2662,6 +2758,29 @@ WORD __loadds FAR PASCAL BitBlt(V9X_DIB_ENGINE FAR *destination_device,
             goto decline;
         }
         op.nv50_count = push.count;
+    } else if (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_NV34) {
+        /*
+         * The HAL's channel must be live (nothing is built here) and the
+         * builder must take the operation: it is the authority on depth,
+         * alignment, overlap and, at 32 bpp, the colour's top byte. The
+         * surface is the screen.
+         */
+        /* A solid brush carries the pixel replicated across the dword; the
+         * rectangle colour is the pixel alone. */
+        if (upload != 0u ||
+            v9x_gdi_nv34_live(v9x_gdi_nv34_reserve) == 0u ||
+            v9x_gdi_nv34_prepare(op.base, op.pitch,
+                                 op.base + op.pitch *
+                                     (v9x_u32)destination_device->deHeight,
+                                 op.bytes_per_pixel,
+                                 rop256 == V9X_ROP256_SRCCOPY ? 1u : 0u,
+                                 op.source_x, op.source_y,
+                                 op.destination_x, op.destination_y,
+                                 op.width, op.height, op.color & all_ones,
+                                 &op.nv34) == 0u) {
+            ++v9x_gdi.decline_engine;
+            goto decline;
+        }
 #endif
 #ifdef V9X_INTEL_GMA_FAMILY
     } else if (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_INTEL_GEN3) {
@@ -2737,6 +2856,8 @@ WORD __loadds FAR PASCAL BitBlt(V9X_DIB_ENGINE FAR *destination_device,
                                   (DWORD)destination_device->deHeight);
     } else if (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_NV50) {
         issued = v9x_gdi_nv50_draw(&op);
+    } else if (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_NV34) {
+        issued = v9x_gdi_nv34_draw(&op);
 #endif
 #ifdef V9X_INTEL_GMA_FAMILY
     } else if (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_INTEL_GEN3) {

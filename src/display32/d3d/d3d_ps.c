@@ -156,13 +156,21 @@ void v9x_d3d_ps_env(const float c[8][4],
     }
 }
 
-/* A D3DCOLOR (A R G B from the top byte down) as r g b a in [0, 1]. */
-static void v9x_d3d_ps_color(v9x_u32 color, float *out)
+/* Colour `which` of a vertex as r g b a in [0, 1], the range of a 1.x
+ * shader's v# (registers page): a D3DCOLOR by its bytes, a declaration's
+ * float colour clamped. 0 when the vertex has none. */
+static int v9x_d3d_ps_color(const V9X_DP2_FVF *layout, v9x_u32 which,
+                            const v9x_u8 *source, float *out)
 {
-    out[0] = (float)((color >> 16) & 0xfful) / 255.0f;
-    out[1] = (float)((color >> 8) & 0xfful) / 255.0f;
-    out[2] = (float)(color & 0xfful) / 255.0f;
-    out[3] = (float)((color >> 24) & 0xfful) / 255.0f;
+    v9x_u32 k;
+
+    if (!v9x_dp2_fvf_color(layout, which, source, out)) {
+        return 0;
+    }
+    for (k = 0ul; k < 4ul; ++k) {
+        out[k] = !(out[k] > 0.0f) ? 0.0f : (out[k] > 1.0f ? 1.0f : out[k]);
+    }
+    return 1;
 }
 
 static v9x_u32 v9x_d3d_ps_word(const v9x_u8 *at)
@@ -184,17 +192,12 @@ void v9x_d3d_ps_wide_vertex(const V9X_DP2_FVF *layout,
     for (i = 0ul; i < 4ul; ++i) {
         out[i] = v9x_d3d_ps_float(v9x_d3d_ps_word(source + 4ul * i));
     }
-    if (layout->diffuse != V9X_DP2_FVF_ABSENT) {
-        v9x_d3d_ps_color(v9x_d3d_ps_word(source + layout->diffuse), out + 4);
-    } else {
+    if (!v9x_d3d_ps_color(layout, 0ul, source, out + 4)) {
         for (i = 4ul; i < 8ul; ++i) {
             out[i] = 1.0f;
         }
     }
-    if (layout->specular != V9X_DP2_FVF_ABSENT) {
-        v9x_d3d_ps_color(v9x_d3d_ps_word(source + layout->specular),
-                         out + 8);
-    } else {
+    if (!v9x_d3d_ps_color(layout, 1ul, source, out + 8)) {
         for (i = 8ul; i < 11ul; ++i) {
             out[i] = 0.0f;
         }

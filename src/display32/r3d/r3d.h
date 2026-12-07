@@ -20,6 +20,7 @@
 
 #include "velocity9x/types.h"
 #include "velocity9x/ps11.h"
+#include "velocity9x/shader9.h"
 #include "velocity9x/r3d_tnl.h"
 
 /*
@@ -391,12 +392,59 @@ int v9x_r3d_clip_wide_rect(const float *triangle, float guard_limit,
                            const V9X_R3D_RECT *rect, float *scratch,
                            float *result);
 
+/* The same for vertices of floats floats each, 5 to
+ * V9X_R3D_WIDE_MAX_FLOATS (PS 2.0's 45-float vertex, d3d_ps9.h); scratch
+ * and result sized for that many. -1 for a width out of range. The two
+ * above are this with V9X_R3D_SHADER_FLOATS. */
+#define V9X_R3D_WIDE_MAX_FLOATS 48u
+
+int v9x_r3d_clip_wide_floats(const float *triangle, v9x_u32 floats,
+                             float guard_limit, const V9X_R3D_RECT *rect,
+                             float *scratch, float *result);
+
 typedef struct v9x_r3d_shader {
     const V9X_PS11_PROGRAM *program;
     v9x_u32 serial;
     V9X_PS11_ENV env;
     V9X_R3D_TEXTURE texture[V9X_R3D_SHADER_STAGES];
 } V9X_R3D_SHADER;
+
+/*
+ * What a draw under a DirectX 9 pixel shader 2.0 adds to V9X_R3D_DRAW
+ * (step 4b of docs\plans\directx9c-shader-model-3.md); the draw's own
+ * texture fields are unused, its target, depth, blend, alpha test, fog
+ * and scissor state apply as to any draw.
+ *
+ * program: the parsed shader (velocity9x/shader9.h), its dcl naming each
+ * sampler's type; serial names it while it lives, for an engine's kernel
+ * cache. constants: c0-c31 as the application set them, before the
+ * shader's def, which the engine applies. texture[N]: sampler N's texture
+ * as `texture` is described, object null for none.
+ *
+ * The vertices are V9X_R3D_SHADER9_FLOATS floats each, three a triangle
+ * in a list: sx sy sz rhw, v0 r g b a, v1 r g b a, t0-t7 x y z w, the
+ * fog factor and three floats of padding (d3d_ps9.h's wide vertex);
+ * v9x_r3d_clip_wide_floats clips them.
+ */
+#define V9X_R3D_SHADER9_SAMPLERS  16u
+#define V9X_R3D_SHADER9_CONSTANTS 32u
+#define V9X_R3D_SHADER9_FLOATS    48u
+#define V9X_R3D_SHADER9_BUMP      8u
+
+/* bump[N]: stage N's BUMPENVMAT00, 01, 10, 11, which a 1.x program's
+ * bem or texbem reads (step 4e); luminance[N] its BUMPENVLSCALE and
+ * LOFFSET (texbeml); projected bit N, D3DTTFF_PROJECTED on stage N (1.1-
+ * 1.3's tex and texbem). A 1.x program samples stage N as sampler N and
+ * declares nothing, so a stage is a cube when its texture is. */
+typedef struct v9x_r3d_shader9 {
+    const V9X_SM_PROGRAM *program;
+    v9x_u32 serial;
+    const float (*constants)[4];
+    V9X_R3D_TEXTURE texture[V9X_R3D_SHADER9_SAMPLERS];
+    float bump[V9X_R3D_SHADER9_BUMP][4];
+    float luminance[V9X_R3D_SHADER9_BUMP][2];
+    v9x_u32 projected;
+} V9X_R3D_SHADER9;
 
 /*
  * What a draw the engine transforms adds to V9X_R3D_DRAW (render interface

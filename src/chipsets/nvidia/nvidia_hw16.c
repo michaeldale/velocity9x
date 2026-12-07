@@ -32,6 +32,7 @@ extern const V9X_HW16_DEVICE v9x_riva128_device;
 extern const V9X_HW16_DEVICE v9x_gt218_device;
 extern const V9X_HW16_DEVICE v9x_gt218_g210_device;
 extern const V9X_HW16_DEVICE v9x_g96_device;
+extern const V9X_HW16_DEVICE v9x_nv34_device;
 /* gt218_hw16.c: the GT218's heap, the whole of its BAR1 mapping. */
 extern unsigned long v9x_gt218_measure_video_memory(
     unsigned long mapped_bytes, unsigned long reported_bytes);
@@ -64,7 +65,8 @@ static const V9X_HW16_DEVICE * const v9x_nvidia_devices[] = {
     &v9x_riva128_device,
     &v9x_gt218_device,
     &v9x_gt218_g210_device,
-    &v9x_g96_device
+    &v9x_g96_device,
+    &v9x_nv34_device
 };
 
 /*
@@ -210,8 +212,19 @@ static int v9x_nvidia_is_tesla(void)
 static unsigned long v9x_nvidia_reserve_video_memory(
     unsigned long usable_bytes, unsigned long visible_bytes)
 {
+    unsigned long reserve;
+
     if (v9x_nvidia_is_tesla()) {
         return v9x_gt218_reserve_video_memory(usable_bytes, visible_bytes);
+    }
+    /* The FX 5200: the heap ends at its push buffer's reserve, the top
+     * 64 KiB of its mapping (nv34_hw16.c), named by the row's own hook. */
+    if (v9x_hw16_active_device() == &v9x_nv34_device) {
+        reserve = v9x_nv34_device.engine_reserve_offset();
+        if (reserve > visible_bytes && reserve < usable_bytes) {
+            return reserve;
+        }
+        return usable_bytes;
     }
     if (v9x_hw16_active_device() != &v9x_riva128_device) {
         return usable_bytes;

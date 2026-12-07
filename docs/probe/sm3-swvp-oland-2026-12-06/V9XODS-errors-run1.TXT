@@ -1,0 +1,4 @@
+[124] Direct3D9: (ERROR) :Device supports PS3_0: MaxTextureHeight and MaxTextureWidth should be at least 4096
+[129] Direct3D9: (ERROR) :Device supports PS3_0: MaxTextureHeight and MaxTextureWidth should be at least 4096
+[131] Direct3D9: (ERROR) :HAL Disabled: Device that support at least shader 2.0 has to support separate fog in FVF
+[132] Direct3D9: (ERROR) :DDraw HAL does not support blt
