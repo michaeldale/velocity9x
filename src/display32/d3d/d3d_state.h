@@ -58,6 +58,28 @@ typedef struct v9x_d3d_state_raw {
     v9x_u32 stencil_pass;
     v9x_u32 stencil_mask;
     v9x_u32 stencil_write_mask;
+    /* D3DRS_BLENDOP (171), BLENDFACTOR (193) and COLORWRITEENABLE (168),
+     * as stated; the context's defaults are ADD, FFFFFFFFh and Fh. */
+    v9x_u32 blend_op;
+    v9x_u32 blend_factor;
+    v9x_u32 color_write;
+    /* D3DRS_DEPTHBIAS (195), SLOPESCALEDEPTHBIAS (175) and stage 0's
+     * D3DTSS_MIPMAPLODBIAS (19), floats as their bits; defaults 0. */
+    v9x_u32 depth_bias;
+    v9x_u32 slope_bias;
+    v9x_u32 texture_lod_bias;
+    /* Stage 0's ADDRESSU and ADDRESSV apart, and its anisotropy (the
+     * MAXANISOTROPY when the minification filter is ANISOTROPIC, else 0). */
+    v9x_u32 texture_address_u;
+    v9x_u32 texture_address_v;
+    v9x_u32 texture_anisotropy;
+    /* D3DRS_TWOSIDEDSTENCILMODE (185) and CCW_STENCILFAIL, ZFAIL, PASS
+     * and FUNC (186-189); defaults off, KEEP, ALWAYS. */
+    v9x_u32 stencil_two_sided;
+    v9x_u32 stencil_ccw_func;
+    v9x_u32 stencil_ccw_fail;
+    v9x_u32 stencil_ccw_zfail;
+    v9x_u32 stencil_ccw_pass;
 } V9X_D3D_STATE_RAW;
 
 /* Fill every state field of draw from raw; the surfaces are left alone. */
@@ -150,6 +172,18 @@ v9x_u32 v9x_d3d_state_census_key(const V9X_R3D_DRAW *draw);
  */
 v9x_u32 v9x_d3d_state_depth_fill(v9x_u32 value, v9x_u32 depth_bits,
                                  v9x_u32 shift);
+
+/*
+ * Where a 32-bit depth-stencil cell keeps its parts: depth32_bits of depth
+ * moved up by depth_shift (the engine limits' depth32_shift), the
+ * stencil_bits of stencil in the bits left - above the depth when it sits
+ * low (Gen3's D24S8: depth 00FFFFFFh, stencil FF000000h, shift 24), below
+ * it when it sits high (the FX 5200's Z24S8: depth FFFFFF00h, stencil
+ * 000000FFh, shift 0). The stencil value goes in at stencil_shift.
+ */
+void v9x_d3d_state_zs_layout(v9x_u32 depth32_bits, v9x_u32 stencil_bits,
+                             v9x_u32 depth_shift, v9x_u32 *depth_mask,
+                             v9x_u32 *stencil_mask, v9x_u32 *stencil_shift);
 
 /*
  * A depth on the from_bits full scale onto the wider to_bits one, its top

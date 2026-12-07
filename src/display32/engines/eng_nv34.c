@@ -35,6 +35,19 @@
  */
 #include "ddhal_internal.h"
 #include "velocity9x/nv34_2d.h"
+#include "velocity9x/nv34_3d.h"
+
+/* PGRAPH's interrupt and FIFO-access registers (nouveau nv10_gr_intr,
+ * nv20_gr_chan_fini). A trap holds the engine with GET at PUT and STATUS
+ * 0, so the idle test reads the interrupt as well
+ * (docs\decisions\2026-12-06-nv34-3d-setup-traps.md). */
+#define V9X_NV34_PGRAPH_INTR   0x400100ul
+#define V9X_NV34_PGRAPH_FIFO   0x400720ul
+
+/* Where the HAL keeps nouveau's default PGRAPH context image for the 3D
+ * engine: instance 13000h, above the bring-up's tables and objects (the
+ * 3D probe's place, V9XN343D). */
+#define V9X_NV34_CTX_INSTANCE  0x013000ul
 
 /* Bounded busy-wait. The probe measured 5-16 status reads per small
  * operation; a full-screen fill is far longer, and this bound only has to
@@ -124,12 +137,14 @@ static int v9x_nv34_kick(DWORD put)
     return 1;
 }
 
-/* The pusher has caught up with PUT and PGRAPH is idle. */
+/* The pusher has caught up with PUT, PGRAPH is idle, and no PGRAPH
+ * interrupt (a trap) is pending. */
 static int v9x_nv34_idle_now(void)
 {
     return v9x_nv34_read32(V9X_NV34_USER_GET) ==
                v9x_nv34_read32(V9X_NV34_CACHE1_DMA_PUT) &&
-           v9x_nv34_read32(V9X_NV34_PGRAPH_STATUS) == 0ul;
+           v9x_nv34_read32(V9X_NV34_PGRAPH_STATUS) == 0ul &&
+           v9x_nv34_read32(V9X_NV34_PGRAPH_INTR) == 0ul;
 }
 
 static int v9x_nv34_spin_idle(void)
@@ -267,7 +282,7 @@ static int v9x_nv34_wait_idle(int wait)
  * runs the jump and the zero words before this operation's: wait for that
  * too, so the buffer is again wholly free.
  */
-static int v9x_nv34_emit(const struct v9x_nv34_op *op)
+static int v9x_nv34_emit_words(const unsigned long *words, DWORD count)
 {
     volatile DWORD *push = v9x_nv34_push();
     DWORD put = v9x_nv34_put_now();
@@ -282,7 +297,7 @@ static int v9x_nv34_emit(const struct v9x_nv34_op *op)
         v9x_hal->engine.flags &= ~V9X_DD_ENGINE_STATUS_VALIDATED;
         return 0;
     }
-    if (put + op->count + 1ul >= V9X_NV34_PUSH_DWORDS) {
+    if (put + count + 1ul >= V9X_NV34_PUSH_DWORDS) {
         push[put] = V9X_NV34_PUSH_JUMP_0;
         if (!v9x_nv34_kick(V9X_NV34_PUSH_SKIPS) || !v9x_nv34_spin_idle()) {
             if (v9x_hal->engine.idle_timeouts++ == 0ul) {
@@ -293,10 +308,10 @@ static int v9x_nv34_emit(const struct v9x_nv34_op *op)
         }
         put = V9X_NV34_PUSH_SKIPS;
     }
-    for (index = 0ul; index < op->count; ++index) {
-        push[put + index] = op->words[index];
+    for (index = 0ul; index < count; ++index) {
+        push[put + index] = words[index];
     }
-    if (!v9x_nv34_kick(put + op->count)) {
+    if (!v9x_nv34_kick(put + count)) {
         if (v9x_hal->engine.idle_timeouts++ == 0ul) {
             v9x_trace_flush_fault(0x4e333450ul, V9X_NV34_CACHE1_DMA_PUT);
         }
@@ -305,6 +320,119 @@ static int v9x_nv34_emit(const struct v9x_nv34_op *op)
     }
     v9x_present_note_submission();
     return 1;
+}
+
+static int v9x_nv34_emit(const struct v9x_nv34_op *op)
+{
+    return v9x_nv34_emit_words(op->words, op->count);
+}
+
+/*
+ * The 3D side (docs\plans\nvidia-nv34-3d.md, Phase 4), what V9XN343D did
+ * before its draws on M-28DFMK (docs\decisions\2026-12-06-nv34-3d-setup-
+ * traps.md, -phase3.md): the 3D object (class 0697h) and a class-3Dh DMA
+ * object over all of video memory in instance memory, RAMHT slots 8 and 9
+ * for them, nouveau's default PGRAPH context image loaded (without it
+ * every 3D setup method trapped), then the 2D opening again, which the
+ * load replaced. Once per bring-up (engine.reset_count), on the first 3D
+ * batch, with the engine idle; the 2D path is unchanged until then.
+ */
+static DWORD v9x_nv34_3d_generation;
+
+static int v9x_nv34_3d_prepare(void)
+{
+    static struct v9x_nv34_setup setup;
+    DWORD offset;
+    DWORD fifo;
+    DWORD spins;
+    DWORD slot;
+
+    if (v9x_nv34_build_setup(v9x_nv34_vram, v9x_hal->engine.reserve_offset,
+                             &setup) != V9X_STATUS_OK) {
+        return 0;
+    }
+    v9x_nv34_write32(V9X_NV34_PRAMIN + V9X_NV34_3D_INSTANCE,
+                     V9X_NV34_3D_CLASS);
+    for (offset = 4ul; offset < 16ul; offset += 4ul) {
+        v9x_nv34_write32(V9X_NV34_PRAMIN + V9X_NV34_3D_INSTANCE + offset,
+                         0ul);
+    }
+    v9x_nv34_write32(V9X_NV34_PRAMIN + V9X_NV34_3D_DMA_INSTANCE,
+                     V9X_NV34_3D_DMA_WORD0);
+    v9x_nv34_write32(V9X_NV34_PRAMIN + V9X_NV34_3D_DMA_INSTANCE + 4ul,
+                     v9x_nv34_vram - 1ul);
+    v9x_nv34_write32(V9X_NV34_PRAMIN + V9X_NV34_3D_DMA_INSTANCE + 8ul,
+                     V9X_NV34_3D_DMA_WORD2);
+    v9x_nv34_write32(V9X_NV34_PRAMIN + V9X_NV34_3D_DMA_INSTANCE + 12ul,
+                     V9X_NV34_3D_DMA_WORD2);
+    slot = V9X_NV34_PRAMIN + V9X_NV34_RAMHT_INSTANCE +
+           V9X_NV34_3D_RAMHT_SLOT * 8ul;
+    v9x_nv34_write32(slot, V9X_NV34_3D_HANDLE);
+    v9x_nv34_write32(slot + 4ul, V9X_NV34_3D_CONTEXT);
+    v9x_nv34_write32(slot + 8ul, V9X_NV34_3D_VRAM_HANDLE);
+    v9x_nv34_write32(slot + 12ul, V9X_NV34_3D_VRAM_CONTEXT);
+    for (offset = 0ul; offset < V9X_NV34_3D_CONTEXT_BYTES; offset += 4ul) {
+        v9x_nv34_write32(V9X_NV34_PRAMIN + V9X_NV34_CTX_INSTANCE + offset,
+                         v9x_nv34_3d_context_value(offset));
+    }
+
+    /* The load, as nouveau's nv20_gr_chan_fini transfers a context:
+     * PGRAPH's FIFO access off, the pointer, the transfer, STATUS 0,
+     * access back. */
+    if (!v9x_nv34_spin_idle()) {
+        return 0;
+    }
+    fifo = v9x_nv34_read32(V9X_NV34_PGRAPH_FIFO);
+    v9x_nv34_write32(V9X_NV34_PGRAPH_FIFO, fifo & ~1ul);
+    v9x_nv34_write32(V9X_NV34_3D_CTX_POINTER, V9X_NV34_CTX_INSTANCE >> 4);
+    v9x_nv34_write32(V9X_NV34_3D_CTX_XFER, V9X_NV34_3D_CTX_XFER_LOAD);
+    spins = V9X_NV34_WAIT_SPINS;
+    while (v9x_nv34_read32(V9X_NV34_PGRAPH_STATUS) != 0ul) {
+        if (spins-- == 0ul) {
+            v9x_nv34_write32(V9X_NV34_PGRAPH_FIFO, fifo);
+            return 0;
+        }
+    }
+    v9x_nv34_write32(V9X_NV34_PGRAPH_FIFO, fifo);
+
+    /* The opening's binds and 2D defaults, past its skips. */
+    if (!v9x_nv34_emit_words(setup.opening + V9X_NV34_PUSH_SKIPS,
+                             setup.opening_count - V9X_NV34_PUSH_SKIPS)) {
+        return 0;
+    }
+    return v9x_nv34_spin_idle();
+}
+
+int v9x_nv34_3d_begin(void)
+{
+    if (!v9x_nv34_wait_idle(1)) {
+        return 0;
+    }
+    if (v9x_nv34_3d_generation != v9x_hal->engine.reset_count + 1ul) {
+        if (!v9x_nv34_3d_prepare()) {
+            if (v9x_hal->engine.idle_timeouts++ == 0ul) {
+                v9x_trace_flush_fault(0x4e333443ul, V9X_NV34_PGRAPH_INTR);
+            }
+            v9x_hal->engine.flags &= ~V9X_DD_ENGINE_VALID;
+            return 0;
+        }
+        v9x_nv34_3d_generation = v9x_hal->engine.reset_count + 1ul;
+    }
+    return 1;
+}
+
+int v9x_nv34_3d_submit(const unsigned long *words, DWORD count)
+{
+    if (words == 0 || count == 0ul ||
+        count + 1ul >= V9X_NV34_PUSH_DWORDS - V9X_NV34_PUSH_SKIPS) {
+        return 0;
+    }
+    return v9x_nv34_emit_words(words, count);
+}
+
+int v9x_nv34_3d_finish(void)
+{
+    return v9x_nv34_wait_idle(1);
 }
 
 static int v9x_nv34_fill(V9X_DDHAL_BLTDATA *data, DWORD offset,

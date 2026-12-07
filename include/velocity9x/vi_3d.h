@@ -256,6 +256,75 @@ struct v9x_vi_tl_draw {
      * Z16 (v9x_vi_z32_detile_band), its pitch and height still in
      * pixels. */
     v9x_u32 depth_32;
+    /* APPENDED for pixel shader 3.0's vPos and vFace (slice 5c of
+     * docs\plans\directx9c-shader-model-3.md); zero keeps the meaning
+     * above. Nonzero ps_position: the PS takes POS_X_FLOAT and
+     * POS_Y_FLOAT after PERSP_CENTER. Nonzero ps_face: then FRONT_FACE,
+     * all bits, nonzero for Direct3D's front face (vi_ps20.h's info). */
+    v9x_u32 ps_position;
+    v9x_u32 ps_face;
+    /* APPENDED for slice 5f1's blend factor; zero keeps the meaning
+     * above. Nonzero blend_constant: CB_BLEND_RED..ALPHA take the four
+     * float bits, the channels as the PS exports them. */
+    v9x_u32 blend_constant;
+    v9x_u32 blend_red;
+    v9x_u32 blend_green;
+    v9x_u32 blend_blue;
+    v9x_u32 blend_alpha;
+    /* APPENDED for slice 5f2; zero keeps the meaning above. Nonzero
+     * poly_offset: PA_SU_POLY_OFFSET_DB_FMT_CNTL takes poly_db_bits (the
+     * depth format's bit count, negated, in a byte), FRONT and BACK
+     * _SCALE poly_scale and _OFFSET poly_units (float bits, radeonsi's
+     * units), and PA_SU_SC_MODE_CNTL both enables. texture_lod_bias: the
+     * S#'s LOD_BIAS, signed 5.8 in 14 bits. */
+    v9x_u32 poly_offset;
+    v9x_u32 poly_db_bits;
+    v9x_u32 poly_scale;
+    v9x_u32 poly_units;
+    v9x_u32 texture_lod_bias;
+    /* APPENDED for slice 5f3; zero keeps the meaning above.
+     * texture_address_v_set nonzero: CLAMP_Y takes texture_address_v,
+     * CLAMP_X and Z texture_address. texture_aniso: MAX_ANISO_RATIO, 0
+     * for 1x to 4 for 16x. texture_border_type and _ptr: the S#'s border
+     * (V9X_VI_BORDER_*); texture_border_color the D3DCOLOR a REGISTER
+     * entry is to hold, which the caller writes into its table - the
+     * builder does not read it. border_low: the table's GPU low half
+     * (high is shader_high), 256-aligned, for TA_BC_BASE_ADDR; 0 for
+     * none. */
+    v9x_u32 texture_address_v_set;
+    v9x_u32 texture_address_v;
+    v9x_u32 texture_aniso;
+    v9x_u32 texture_border_type;
+    v9x_u32 texture_border_ptr;
+    v9x_u32 texture_border_color;
+    v9x_u32 border_low;
+    /* APPENDED for slice 5f4; zero keeps the meaning above. stencil_low:
+     * the 8-bit stencil plane's GPU low half (high is depth_high),
+     * 256-aligned, in the depth's tile mode and size, for a depth buffer
+     * that has one; 0 for none. With it, stencil_enable turns the test
+     * on: functions V9X_VI_ZFUNC_* (reference against the buffer), ops
+     * V9X_VI_STENCIL_*, the reference and masks bytes. stencil_two_sided
+     * nonzero: the bf_ fields for back faces (counter-clockwise), the
+     * front clockwise. */
+    v9x_u32 stencil_low;
+    v9x_u32 stencil_enable;
+    v9x_u32 stencil_func;
+    v9x_u32 stencil_fail;
+    v9x_u32 stencil_zfail;
+    v9x_u32 stencil_pass;
+    v9x_u32 stencil_ref;
+    v9x_u32 stencil_mask;
+    v9x_u32 stencil_write_mask;
+    v9x_u32 stencil_two_sided;
+    v9x_u32 stencil_bf_func;
+    v9x_u32 stencil_bf_fail;
+    v9x_u32 stencil_bf_zfail;
+    v9x_u32 stencil_bf_pass;
+    /* APPENDED for slice 5f5; zero keeps the meaning above. Nonzero
+     * texture_volume: a volume of texture_depth slices at level 0, laid
+     * out as v9x_vi_3d_volume_layout puts it (T# TYPE 3D, DEPTH). */
+    v9x_u32 texture_volume;
+    v9x_u32 texture_depth;
 };
 
 /*
@@ -295,7 +364,8 @@ void v9x_vi_3d_texture_sharps(const struct v9x_vi_tl_draw *draw,
  * sides only: POW2_PAD's padding of other sizes was not measured. Per
  * level, offsets[] in bytes and pitches[] in texels; nonzero on success.
  */
-#define V9X_VI_MIP_LEVELS_MAX       12ul
+/* 13: a 4096 side's chain to 1 x 1 (slice 5f3b; it was 12, 2048's). */
+#define V9X_VI_MIP_LEVELS_MAX       13ul
 int v9x_vi_3d_mip_layout(v9x_u32 bytes_per_texel, v9x_u32 width,
                          v9x_u32 height, v9x_u32 levels, v9x_u32 *offsets,
                          v9x_u32 *pitches, v9x_u32 *total_bytes);
@@ -349,6 +419,21 @@ int v9x_vi_3d_bc_layout(v9x_u32 block_bytes, v9x_u32 width, v9x_u32 height,
 #define V9X_VI_IMG_FORMAT_BC3       0x25ul
 #define V9X_VI_IMG_FORMAT_IS_BC(f) \
     ((f) >= V9X_VI_IMG_FORMAT_BC1 && (f) <= V9X_VI_IMG_FORMAT_BC3)
+/*
+ * A linear-aligned volume of width x height x depth and `levels` levels
+ * (slice 5f5): each level's rows as v9x_vi_3d_mip_layout lays them
+ * (whole 64 bytes, widened until a slice is whole 256-byte blocks), its
+ * depth halved down the chain to 1, every slice of a level before the
+ * next level, slice s of level n at offsets[n] + s * slices[n]. The
+ * cube's order with the depth for the six faces; on the Oland as V9XD9's
+ * Volume9 measured it. Power-of-two sides only, levels as many as the
+ * largest side allows. Per level: offsets[] and slices[] in bytes,
+ * pitches[] in texels; nonzero on success.
+ */
+int v9x_vi_3d_volume_layout(v9x_u32 bytes_per_texel, v9x_u32 width,
+                            v9x_u32 height, v9x_u32 depth, v9x_u32 levels,
+                            v9x_u32 *offsets, v9x_u32 *slices,
+                            v9x_u32 *pitches, v9x_u32 *total_bytes);
 int v9x_vi_3d_cube_layout(v9x_u32 bytes_per_texel, v9x_u32 side,
                           v9x_u32 levels, v9x_u32 *offsets, v9x_u32 *slices,
                           v9x_u32 *pitches, v9x_u32 *total_bytes);
@@ -389,16 +474,41 @@ void v9x_vi_z32_retile_band(const v9x_u32 *linear, v9x_u32 *tiled,
 #define V9X_VI_BLEND_ONE_MINUS_SRC_COLOR  0x03ul
 #define V9X_VI_BLEND_SRC_ALPHA            0x04ul
 #define V9X_VI_BLEND_ONE_MINUS_SRC_ALPHA  0x05ul
+#define V9X_VI_BLEND_DST_ALPHA            0x06ul
+#define V9X_VI_BLEND_ONE_MINUS_DST_ALPHA  0x07ul
 #define V9X_VI_BLEND_DST_COLOR            0x08ul
 #define V9X_VI_BLEND_ONE_MINUS_DST_COLOR  0x09ul
 #define V9X_VI_BLEND_SRC_ALPHA_SATURATE   0x0aul
+#define V9X_VI_BLEND_CONSTANT_COLOR       0x0dul
+#define V9X_VI_BLEND_ONE_MINUS_CONSTANT_COLOR 0x0eul
 v9x_u32 v9x_vi_3d_blend(v9x_u32 source, v9x_u32 destination);
+/* COLOR_COMB_FCN (7:5) and ALPHA_COMB_FCN (23:21) alike, ORed into
+ * v9x_vi_3d_blend's word, whose functions are DST_PLUS_SRC (0) (Mesa's
+ * sid.h V_028780_COMB_*). */
+#define V9X_VI_BLEND_FCN_SRC_MINUS_DST    1ul
+#define V9X_VI_BLEND_FCN_MIN              2ul
+#define V9X_VI_BLEND_FCN_MAX              3ul
+#define V9X_VI_BLEND_FCN_DST_MINUS_SRC    4ul
+#define V9X_VI_BLEND_COMB(fcn) \
+    ((((fcn) & 7ul) << 5) | (((fcn) & 7ul) << 21))
 
 /* The S#'s CLAMP_X/Y/Z: clamp to the last texel (the default), wrap or
  * mirror (SQ_TEX_CLAMP_LAST_TEXEL 2, SQ_TEX_WRAP 0, SQ_TEX_MIRROR 1). */
 #define V9X_VI_TEX_ADDRESS_CLAMP    0ul
 #define V9X_VI_TEX_ADDRESS_WRAP     1ul
 #define V9X_VI_TEX_ADDRESS_MIRROR   2ul
+/* Slice 5f3: SQ_TEX_MIRROR_ONCE_LAST_TEXEL (3) and SQ_TEX_CLAMP_BORDER
+ * (6), the border's colour by the S#'s BORDER_COLOR_TYPE. */
+#define V9X_VI_TEX_ADDRESS_MIRROR_ONCE 3ul
+#define V9X_VI_TEX_ADDRESS_BORDER   4ul
+/* SQ_IMG_SAMP_WORD3 BORDER_COLOR_TYPE (Mesa's sid.h): the three presets,
+ * or REGISTER, entry BORDER_COLOR_PTR of the table at TA_BC_BASE_ADDR
+ * (16 bytes, four floats, an entry). */
+#define V9X_VI_BORDER_TRANS_BLACK   0ul
+#define V9X_VI_BORDER_OPAQUE_BLACK  1ul
+#define V9X_VI_BORDER_OPAQUE_WHITE  2ul
+#define V9X_VI_BORDER_REGISTER      3ul
+#define V9X_VI_BORDER_ENTRY_BYTES   16ul
 
 /* The T# data formats the builder describes (Mesa's sid.h
  * IMG_DATA_FORMAT_*), each sampled with its components in memory order:
@@ -411,6 +521,9 @@ v9x_u32 v9x_vi_3d_blend(v9x_u32 source, v9x_u32 destination);
 #define V9X_VI_IMG_FORMAT_4_4_4_4   0x13ul
 /* Two bytes, for V8U8 (signed only, texture_signed): X the low byte. */
 #define V9X_VI_IMG_FORMAT_8_8       0x03ul
+/* One 16-bit channel, for L16 (unsigned): sampled as luminance, X in X,
+ * Y and Z and W one (Mesa's sid.h IMG_DATA_FORMAT_16). */
+#define V9X_VI_IMG_FORMAT_16        0x02ul
 
 /* DB_DEPTH_CONTROL ZFUNC, gfx_8_0_enum.h's FRAG_*: Direct3D's D3DCMPFUNC
  * less one. */
@@ -422,6 +535,17 @@ v9x_u32 v9x_vi_3d_blend(v9x_u32 source, v9x_u32 destination);
 #define V9X_VI_ZFUNC_NOTEQUAL   5ul
 #define V9X_VI_ZFUNC_GEQUAL     6ul
 #define V9X_VI_ZFUNC_ALWAYS     7ul
+/* DB_STENCIL_CONTROL's ops (Mesa's sid.h V_02842C_STENCIL_*), those
+ * Direct3D's eight map to: REPLACE_TEST writes the reference, ADD/SUB
+ * add or take STENCILOPVAL (1) clamped or wrapped. */
+#define V9X_VI_STENCIL_KEEP         0ul
+#define V9X_VI_STENCIL_ZERO         1ul
+#define V9X_VI_STENCIL_REPLACE_TEST 3ul
+#define V9X_VI_STENCIL_ADD_CLAMP    5ul
+#define V9X_VI_STENCIL_SUB_CLAMP    6ul
+#define V9X_VI_STENCIL_INVERT       7ul
+#define V9X_VI_STENCIL_ADD_WRAP     8ul
+#define V9X_VI_STENCIL_SUB_WRAP     9ul
 /* Carrizo's GB_TILE_MODE5 (Linux's table): ARRAY_1D_TILED_THIN1, P2,
  * depth micro-tiling, tile split 5. Each 8x8 tile is contiguous, the
  * tiles in rows. */

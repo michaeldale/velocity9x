@@ -36,7 +36,10 @@ int v9x_r3d_clear(const V9X_R3D_CLEAR *clear)
     if (clear->format == V9X_R3D_FORMAT_XRGB8888) {
         /* D3DCOLOR's own layout. All three channels written clears the X
          * byte too, as the rasterizer's full store does; a mask keeps it. */
-        packed = clear->color_value & 0x00fffffful;
+        /* An A8R8G8B8 target (alpha) takes the colour's alpha there
+         * instead of zero. */
+        packed = clear->alpha != 0ul ? clear->color_value
+                                     : clear->color_value & 0x00fffffful;
         if (clear->write_red) mask |= 0x00ff0000ul;
         if (clear->write_green) mask |= 0x0000ff00ul;
         if (clear->write_blue) mask |= 0x000000fful;

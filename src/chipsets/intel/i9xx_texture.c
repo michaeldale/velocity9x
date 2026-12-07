@@ -85,7 +85,10 @@ v9x_u16 v9x_i9xx_map_format_known(v9x_u32 format)
         format == V9X_I9XX_MAPSURF_32BIT_QWVU8888 ||
         format == V9X_I9XX_MAPSURF_16BIT_88DVDU ||
         format == V9X_I9XX_MAPSURF_16BIT_655LDVDU ||
-        format == V9X_I9XX_MAPSURF_32BIT_XLVU8888) {
+        format == V9X_I9XX_MAPSURF_32BIT_XLVU8888 ||
+        format == V9X_I9XX_MAPSURF_DXT1 ||
+        format == V9X_I9XX_MAPSURF_DXT2_3 ||
+        format == V9X_I9XX_MAPSURF_DXT4_5) {
         return V9X_TRUE;
     }
 #endif
@@ -149,9 +152,10 @@ v9x_status v9x_i9xx_build_map_state(
         }
         /* A row must hold its own texels: two bytes each for every
          * MAPSURF_16BIT format, four for the 32-bit side's MAPSURF_32BIT
-         * ones. The 16-bit build keeps its constant two. */
+         * ones, whole 4 x 4 blocks for DXT. The 16-bit build keeps its
+         * constant two. */
 #if V9X_I9XX_TWO_UNITS
-        if (pitch < width * v9x_i9xx_map_texel_bytes(maps[index].format)) {
+        if (pitch < v9x_i9xx_map_row_bytes(maps[index].format, width)) {
             return V9X_STATUS_INVALID_ARGUMENT;
         }
 #else
@@ -493,5 +497,21 @@ v9x_u32 v9x_i9xx_map_texel_bytes(v9x_u32 format)
 {
     return (format & V9X_I9XX_MAPSURF_SIZE_MASK) == V9X_I9XX_MAPSURF_32BIT
                ? 4ul : 2ul;
+}
+
+v9x_u16 v9x_i9xx_map_compressed(v9x_u32 format)
+{
+    return (format & V9X_I9XX_MAPSURF_SIZE_MASK) ==
+                   V9X_I9XX_MAPSURF_COMPRESSED
+               ? V9X_TRUE : V9X_FALSE;
+}
+
+v9x_u32 v9x_i9xx_map_row_bytes(v9x_u32 format, v9x_u32 width)
+{
+    if (v9x_i9xx_map_compressed(format) != V9X_FALSE) {
+        return (width + 3ul) / 4ul *
+               (format == V9X_I9XX_MAPSURF_DXT1 ? 8ul : 16ul);
+    }
+    return width * v9x_i9xx_map_texel_bytes(format);
 }
 #endif

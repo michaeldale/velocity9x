@@ -21,6 +21,9 @@
 #include "d3d_internal.h"
 #include "velocity9x/i9xx_depth.h"
 #include "velocity9x/i9xx_ps11.h"
+#include "velocity9x/i9xx_fs.h"
+#include "velocity9x/i9xx_ps20.h"
+#include "d3d_caps9.h"
 #include "velocity9x/intel_g4_3d.h"
 #include "velocity9x/intel_gma.h"
 #include "velocity9x/intel_gen3_3d.h"
@@ -194,7 +197,9 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_i9xx_limits = {
      * cuts past 1,024 pixels as the core cut past the target.
      */
     1ul,                        /* guard_band_ddi6        */
-    0ul,                        /* dxt_textures           */
+    /* DXT1, DXT3 and DXT5 as MAPSURF_COMPRESSED, placed by
+     * v9x_d3d_i9xx_create_dxt and sampled at level 0. */
+    1ul,                        /* dxt_textures           */
     /*
      * MODULATE2X in the two-unit program (V9X_I9XX_COMBINE_MODULATE2X).
      * Not on one stage yet: the one-unit programs need doubled forms, which
@@ -213,7 +218,11 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_i9xx_limits = {
     0ul,                        /* indexed_two_units      */
     /* D24S8: S5's stencil test on the top byte of the D24X8 cell
      * (docs\plans\stencil-buffers.md). */
-    8ul                         /* stencil_bits           */
+    8ul,                        /* stencil_bits           */
+    0ul,                        /* dx9_features           */
+    /* COLR_BUF_ARGB8888 keeps the alpha drawn; DST_ALPHA reads it where
+     * the target is A8R8G8B8 (v9x_d3d_i9xx_target_alpha). */
+    1ul                         /* alpha_targets          */
 };
 
 /*
@@ -1538,15 +1547,122 @@ static DWORD v9x_d3d_i9xx_create_depth(V9X_DDHAL_CREATESURFACEDATA *data)
         return V9X_DDHAL_DRIVER_NOTHANDLED;
     }
     offsets[0] = 0ul;
+    /*
+     * Stolen memory first, where Z has always been and is measured; the
+     * texture pool when stolen memory has no room. 8 MiB stolen does not
+     * hold a 1024 x 576 front, back and D24S8 Z at 32 bpp, and 3DMark03
+     * stopped there with "Out of video memory" (docs\decisions\
+     * 2026-12-07-gen3-framebuffer-alpha.md). The pool is graphics memory
+     * through the GTT as stolen memory is; the depth bind bounds a Z there
+     * by the pool's end (v9x_d3d_i9xx_range_end).
+     */
     if (v9x_d3d_i9xx_place_block(data, pitch,
                                  (DWORD)surface->lpGbl->wHeight,
                                  offsets, &base) != 0ul) {
-        return V9X_DDHAL_DRIVER_NOTHANDLED;
+        if (v9x_d3d_place_block_pool(data, V9X_I9XX_SANDBOX_PAGE_BYTES,
+                                     pitch, (DWORD)surface->lpGbl->wHeight,
+                                     offsets, &base) != 0ul) {
+            return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
     }
     ++v9x_hal->d3d_diagnostics.z_placed;
     v9x_hal->d3d_diagnostics.z_placed_pitch = pitch;
     data->ddRVal = V9X_DD_OK;
     return V9X_DDHAL_DRIVER_HANDLED;
+}
+
+/*
+ * DirectX 9 lightweight mip chains (V9X_DDSCAPS3_LIGHTWEIGHTMIPMAP), step
+ * G1 of docs\plans\gen3-ps20-pixel-shaders.md, as the GCN engine keeps
+ * them (d3d_vi.c, docs\decisions\2026-12-07-ddi9-lightweight-mipmaps.md):
+ * at DDI 9 the runtime creates a whole chain as its top alone, with no
+ * level count on Windows 98. create_texture places the whole tree for
+ * such a top, and it is remembered here by the top's offset with its
+ * level count, since no level has a surface the attachment walk could
+ * find. The sampler (v9x_d3d_i9xx_mip_levels) reads the levels from this
+ * record and the core's TEXBLT fills them through
+ * v9x_d3d_i9xx_texture_level. Hashed by offset (page-aligned) into a
+ * window of slots; a chain with no free slot samples its top alone.
+ * Shared by every process, as video memory is.
+ */
+#define V9X_D3D_I9XX_CHAINS       512ul
+#define V9X_D3D_I9XX_CHAIN_WINDOW 8ul
+
+typedef struct v9x_d3d_i9xx_chain {
+    DWORD base;                 /* the top's offset; 0 for a free slot */
+    DWORD levels;
+} V9X_D3D_I9XX_CHAIN;
+
+static V9X_D3D_I9XX_CHAIN v9x_d3d_i9xx_chains[V9X_D3D_I9XX_CHAINS];
+
+static V9X_D3D_I9XX_CHAIN *v9x_d3d_i9xx_chain_slot(DWORD offset,
+                                                   DWORD probe)
+{
+    return &v9x_d3d_i9xx_chains[((offset >> 12) + probe) &
+                                (V9X_D3D_I9XX_CHAINS - 1ul)];
+}
+
+/* The lightweight chain whose top is at offset, or null. */
+static V9X_D3D_I9XX_CHAIN *v9x_d3d_i9xx_chain_at(DWORD offset)
+{
+    DWORD probe;
+
+    for (probe = 0ul; offset != 0ul && probe < V9X_D3D_I9XX_CHAIN_WINDOW;
+         ++probe) {
+        V9X_D3D_I9XX_CHAIN *chain = v9x_d3d_i9xx_chain_slot(offset, probe);
+
+        if (chain->base == offset) {
+            return chain;
+        }
+    }
+    return 0;
+}
+
+/* A free slot in offset's window, or null. */
+static V9X_D3D_I9XX_CHAIN *v9x_d3d_i9xx_chain_free(DWORD offset)
+{
+    DWORD probe;
+
+    for (probe = 0ul; probe < V9X_D3D_I9XX_CHAIN_WINDOW; ++probe) {
+        V9X_D3D_I9XX_CHAIN *chain = v9x_d3d_i9xx_chain_slot(offset, probe);
+
+        if (chain->base == 0ul) {
+            return chain;
+        }
+    }
+    return 0;
+}
+
+/*
+ * The levels of a lightweight chain whose top is surface: every level its
+ * edges allow (d3d9.dll makes a texture lightweight only when its levels
+ * are the whole chain), or a smaller nonzero dwMipMapCount where a runtime
+ * sends one; 0 for any other surface. d3d_vi.c's
+ * v9x_d3d_vi_lightweight_levels, at this engine's tree limit.
+ */
+static DWORD v9x_d3d_i9xx_lightweight_levels(
+    const V9X_DD_SURFACE_LCL *surface, DWORD width, DWORD height)
+{
+    const BYTE *more;
+    DWORD longest = width > height ? width : height;
+    DWORD possible = 1ul;
+    DWORD count;
+
+    if (surface->lpSurfMore == 0ul) {
+        return 0ul;
+    }
+    more = (const BYTE *)surface->lpSurfMore;
+    if (IsBadReadPtr(more, V9X_DD_SURFACE_MORE_CAPS3 + 4ul) ||
+        (*(const DWORD *)(more + V9X_DD_SURFACE_MORE_CAPS3) &
+         V9X_DDSCAPS3_LIGHTWEIGHTMIPMAP) == 0ul) {
+        return 0ul;
+    }
+    while (longest > 1ul && possible < V9X_D3D_I9XX_MIP_LEVELS_MAX) {
+        longest >>= 1;
+        ++possible;
+    }
+    count = *(const DWORD *)(more + V9X_DD_SURFACE_MORE_MIPMAPCOUNT);
+    return count != 0ul && count < possible ? count : possible;
 }
 
 /*
@@ -1571,14 +1687,17 @@ static DWORD v9x_d3d_i9xx_create_texture(V9X_DDHAL_CREATESURFACEDATA *data)
     struct v9x_d3d_i9xx_miptree tree;
     DWORD width = (DWORD)surface->lpGbl->wWidth;
     DWORD height = (DWORD)surface->lpGbl->wHeight;
+    DWORD levels;
     DWORD format;
     DWORD bytes;
     DWORD base;
     DWORD reason;
 
-    if (v9x_d3d_i9xx_texture_shape(width, height,
-                                   V9X_D3D_I9XX_SAMPLER_SIZE_MIN,
-                                   v9x_d3d_i9xx_limits.texture_size_max) ==
+    /* Any edges for one level (NONPOW2CONDITIONAL); the layout below
+     * refuses a chain of them. */
+    if (v9x_d3d_i9xx_texture_shape_flat(width, height,
+                                        V9X_D3D_I9XX_SAMPLER_SIZE_MIN,
+                                        v9x_d3d_i9xx_limits.texture_size_max) ==
             V9X_FALSE) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
     }
@@ -1586,7 +1705,13 @@ static DWORD v9x_d3d_i9xx_create_texture(V9X_DDHAL_CREATESURFACEDATA *data)
     if (!v9x_d3d_i9xx_surface_map_format(surface, &format, &bytes)) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
     }
-    if (v9x_d3d_i9xx_layout_miptree_at(width, height, 1ul,
+    /* A lightweight chain's top takes the whole tree (the note above
+     * v9x_d3d_i9xx_chains); any other texture one level. */
+    levels = v9x_d3d_i9xx_lightweight_levels(surface, width, height);
+    if (levels < 1ul) {
+        levels = 1ul;
+    }
+    if (v9x_d3d_i9xx_layout_miptree_at(width, height, levels,
                                        v9x_d3d_i9xx_mip_stacked(), bytes,
                                        &tree) == V9X_FALSE) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
@@ -1596,8 +1721,99 @@ static DWORD v9x_d3d_i9xx_create_texture(V9X_DDHAL_CREATESURFACEDATA *data)
     if (reason != 0ul) {
         return v9x_d3d_i9xx_unplaced(data, surface, reason);
     }
+    {
+        /* A record left at this offset is stale: this texture replaces
+         * whatever was there. */
+        DWORD offset = v9x_surface_sample_offset(surface);
+        V9X_D3D_I9XX_CHAIN *slot = v9x_d3d_i9xx_chain_at(offset);
+
+        if (slot != 0) {
+            slot->base = 0ul;
+        }
+        if (levels > 1ul) {
+            slot = v9x_d3d_i9xx_chain_free(offset);
+            if (slot != 0) {
+                slot->base = offset;
+                slot->levels = levels;
+            }
+        }
+    }
     ++v9x_hal->d3d_diagnostics.texture_placed;
     v9x_hal->d3d_diagnostics.texture_placed_bytes += tree.pitch * tree.rows;
+    data->ddRVal = V9X_DD_OK;
+    return V9X_DDHAL_DRIVER_HANDLED;
+}
+
+/*
+ * DXT surfaces, every one in the list - a texture, a chain's levels, a
+ * cube's faces and levels, a DirectX 9 lightweight top - placed in one
+ * block as rows of 4 x 4 blocks back to back (v9x_d3d_i9xx_layout_dxt),
+ * each lPitch its block row.
+ *
+ * Why not DirectDraw's own placement: DirectDraw keeps a DXT surface's
+ * lPitch as its whole size, and the core's TEXBLT steps a level's rows by
+ * lPitch, so it would write rows of blocks that far apart. With a block
+ * row as the pitch, Lock, TEXBLT and the sampler agree on every byte.
+ *
+ * Only level 0 is sampled (bind_texture): Gen3 reads a chain at one pitch
+ * in its tree, which a level written so is not in. A chain of levels in
+ * that tree is a later step. Refused for want of room as out of video
+ * memory (v9x_d3d_i9xx_unplaced), never handed back to DirectDraw.
+ */
+#define V9X_D3D_I9XX_DXT_SURFACES_MAX \
+    (V9X_D3D_I9XX_CUBE_FACES * V9X_D3D_I9XX_MIP_LEVELS_MAX)
+
+static DWORD v9x_d3d_i9xx_create_dxt(V9X_DDHAL_CREATESURFACEDATA *data,
+                                     DWORD block_bytes)
+{
+    V9X_DD_SURFACE_LCL **list = (V9X_DD_SURFACE_LCL **)data->lplpSList;
+    v9x_u32 widths[V9X_D3D_I9XX_DXT_SURFACES_MAX];
+    v9x_u32 heights[V9X_D3D_I9XX_DXT_SURFACES_MAX];
+    v9x_u32 offsets[V9X_D3D_I9XX_DXT_SURFACES_MAX];
+    v9x_u32 pitches[V9X_D3D_I9XX_DXT_SURFACES_MAX];
+    v9x_u32 total = 0ul;
+    DWORD base;
+    DWORD reason;
+    DWORD n;
+
+    if (data->dwSCnt > V9X_D3D_I9XX_DXT_SURFACES_MAX) {
+        data->ddRVal = V9X_DDERR_OUTOFVIDEOMEMORY;
+        return V9X_DDHAL_DRIVER_HANDLED;
+    }
+    for (n = 0ul; n < data->dwSCnt; ++n) {
+        if (list[n] == 0 || list[n]->lpGbl == 0) {
+            return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
+        widths[n] = (v9x_u32)list[n]->lpGbl->wWidth;
+        heights[n] = (v9x_u32)list[n]->lpGbl->wHeight;
+    }
+    if (v9x_d3d_i9xx_layout_dxt(widths, heights, data->dwSCnt, block_bytes,
+                                offsets, pitches, &total) == V9X_FALSE) {
+        data->ddRVal = V9X_DDERR_OUTOFVIDEOMEMORY;
+        return V9X_DDHAL_DRIVER_HANDLED;
+    }
+    reason = v9x_d3d_place_chain(data, V9X_I9XX_SANDBOX_PAGE_BYTES, total,
+                                 offsets, pitches, &base);
+    if (reason != 0ul) {
+        return v9x_d3d_i9xx_unplaced(data, list[0], reason);
+    }
+    {
+        /* Records left at this offset are stale: these surfaces replace
+         * whatever was there, and none of them is a tree or a cube. */
+        DWORD offset = v9x_surface_sample_offset(list[0]);
+        V9X_D3D_I9XX_CHAIN *slot = v9x_d3d_i9xx_chain_at(offset);
+
+        if (slot != 0) {
+            slot->base = 0ul;
+        }
+        for (n = 0ul; offset != 0ul && n < V9X_D3D_I9XX_CUBES; ++n) {
+            if (v9x_d3d_i9xx_cubes[n].base == offset) {
+                v9x_d3d_i9xx_cubes[n].base = 0ul;
+            }
+        }
+    }
+    ++v9x_hal->d3d_diagnostics.texture_placed;
+    v9x_hal->d3d_diagnostics.texture_placed_bytes += total;
     data->ddRVal = V9X_DD_OK;
     return V9X_DDHAL_DRIVER_HANDLED;
 }
@@ -1624,6 +1840,17 @@ static DWORD v9x_d3d_i9xx_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
         (list[0]->ddsCaps & V9X_DDSCAPS_ZBUFFER) != 0ul &&
         (list[0]->ddsCaps & V9X_DDSCAPS_SYSTEMMEMORY) == 0ul) {
         return v9x_d3d_i9xx_create_depth(data);
+    }
+    /* Video-memory DXT, whatever the list holds. */
+    if ((list[0]->ddsCaps & V9X_DDSCAPS_TEXTURE) != 0ul &&
+        (list[0]->ddsCaps & V9X_DDSCAPS_SYSTEMMEMORY) == 0ul) {
+        DWORD format;
+        DWORD bytes;
+
+        if (v9x_d3d_i9xx_surface_map_format(list[0], &format, &bytes) &&
+            v9x_i9xx_map_compressed(format) != V9X_FALSE) {
+            return v9x_d3d_i9xx_create_dxt(data, bytes);
+        }
     }
     /* A video-memory cube, six faces and their levels in one call. */
     if ((list[0]->ddsCaps & V9X_DDSCAPS_TEXTURE) != 0ul &&
@@ -1725,10 +1952,18 @@ static void v9x_d3d_i9xx_destroy_surface(V9X_DDHAL_DESTROYSURFACEDATA *data)
 
     if (v9x_d3d_place_release(data, V9X_I9XX_SANDBOX_PAGE_BYTES)) {
         ++v9x_hal->d3d_diagnostics.mip_tree_frees;
-        /* A cube that started at the freed block is gone too. */
+        /* A cube or lightweight chain that started at the freed block is
+         * gone too. */
         for (n = 0ul; n < V9X_D3D_I9XX_CUBES; ++n) {
             if (v9x_d3d_i9xx_cubes[n].base == offset) {
                 v9x_d3d_i9xx_cubes[n].base = 0ul;
+            }
+        }
+        {
+            V9X_D3D_I9XX_CHAIN *chain = v9x_d3d_i9xx_chain_at(offset);
+
+            if (chain != 0) {
+                chain->base = 0ul;
             }
         }
     }
@@ -1759,6 +1994,21 @@ static DWORD v9x_d3d_i9xx_mip_levels(const V9X_DD_SURFACE_LCL *top,
     DWORD count = 1ul;
     DWORD verified;
 
+    /* A lightweight chain create_texture placed: its levels are where the
+     * layout puts them by construction, and have no surfaces to walk. */
+    {
+        const V9X_D3D_I9XX_CHAIN *lightweight =
+            v9x_d3d_i9xx_chain_at(v9x_surface_sample_offset(top));
+
+        if (lightweight != 0 &&
+            v9x_d3d_i9xx_layout_miptree_at(width, height,
+                                           lightweight->levels,
+                                           v9x_d3d_i9xx_mip_stacked(), bytes,
+                                           tree) != V9X_FALSE &&
+            (DWORD)top->lpGbl->lPitch == tree->pitch) {
+            return lightweight->levels;
+        }
+    }
     if ((top->ddsCaps & V9X_DDSCAPS_MIPMAP) == 0ul) {
         return 1ul;
     }
@@ -1906,13 +2156,14 @@ static int v9x_d3d_i9xx_bind_texture(const V9X_R3D_TEXTURE *texture,
      * separately. Until 2026-09-26 this refused non-square maps as the
      * sampler's rule; the Direct3D caps said SQUAREONLY until 2026-10-07,
      * when the leftover bit was found refusing 3DMark 2001 SE's
-     * non-square textures under Direct3D 8.
+     * non-square textures under Direct3D 8. Any edges since G4b
+     * (NONPOW2CONDITIONAL, which the DirectX 9 runtime requires of PS 2.0):
+     * such a map is sampled at one level and clamped, below.
      */
-    if (v9x_d3d_i9xx_texture_shape((DWORD)surface->lpGbl->wWidth,
-                                   (DWORD)surface->lpGbl->wHeight,
-                                   V9X_D3D_I9XX_SAMPLER_SIZE_MIN,
-                                   v9x_d3d_i9xx_limits.texture_size_max) ==
-            V9X_FALSE) {
+    if (v9x_d3d_i9xx_texture_shape_flat(
+            (DWORD)surface->lpGbl->wWidth, (DWORD)surface->lpGbl->wHeight,
+            V9X_D3D_I9XX_SAMPLER_SIZE_MIN,
+            v9x_d3d_i9xx_limits.texture_size_max) == V9X_FALSE) {
         ++v9x_hal->d3d_diagnostics.texture_refused_shape;
         v9x_hal->d3d_diagnostics.texture_refused_last =
             ((DWORD)surface->lpGbl->wWidth << 16) |
@@ -1934,12 +2185,35 @@ static int v9x_d3d_i9xx_bind_texture(const V9X_R3D_TEXTURE *texture,
      * across, since level 2's column can reach past level 0's width - rather
      * than the top level alone.
      */
-    levels = v9x_d3d_i9xx_mip_levels(surface, bytes, &tree);
-    map_rows = (DWORD)surface->lpGbl->wHeight;
-    footprint_width = (DWORD)surface->lpGbl->wWidth;
-    if (levels > 1ul) {
-        map_rows = tree.rows;
-        footprint_width = tree.pitch / bytes;
+    if (v9x_i9xx_map_compressed(format) != V9X_FALSE) {
+        /*
+         * DXT, level 0 alone, in blocks: rows of 4 x 4 blocks at a pitch
+         * of one block row, which only a surface this engine placed has
+         * (v9x_d3d_i9xx_create_dxt). DirectDraw keeps its own DXT
+         * surface's lPitch as the whole size, so such a surface is
+         * refused, not guessed at.
+         */
+        if ((DWORD)surface->lpGbl->lPitch !=
+            v9x_i9xx_map_row_bytes(format,
+                                   (DWORD)surface->lpGbl->wWidth)) {
+            ++v9x_hal->d3d_diagnostics.texture_refused_other;
+            ++v9x_hal->d3d_diagnostics.texture_refused_bounds;
+            v9x_hal->d3d_diagnostics.texture_refused_caps = surface->ddsCaps;
+            v9x_hal->d3d_diagnostics.texture_refused_vidmem =
+                surface->lpGbl->fpVidMem;
+            return 0;
+        }
+        levels = 1ul;
+        map_rows = ((DWORD)surface->lpGbl->wHeight + 3ul) / 4ul;
+        footprint_width = ((DWORD)surface->lpGbl->wWidth + 3ul) / 4ul;
+    } else {
+        levels = v9x_d3d_i9xx_mip_levels(surface, bytes, &tree);
+        map_rows = (DWORD)surface->lpGbl->wHeight;
+        footprint_width = (DWORD)surface->lpGbl->wWidth;
+        if (levels > 1ul) {
+            map_rows = tree.rows;
+            footprint_width = tree.pitch / bytes;
+        }
     }
     /*
      * The footprint, against the aperture. THIS is the memory-safety check
@@ -1979,6 +2253,17 @@ static int v9x_d3d_i9xx_bind_texture(const V9X_R3D_TEXTURE *texture,
     } else if (texture->address == V9X_R3D_ADDRESS_MIRROR) {
         map->wrap = V9X_I9XX_ADDRESS_MIRROR;
     } else {
+        map->wrap = V9X_I9XX_ADDRESS_CLAMP;
+    }
+    /* A map that is not a power of two each way clamps whatever was asked:
+     * NONPOW2CONDITIONAL leaves WRAP and MIRROR on one undefined, and the
+     * repeat arithmetic is the part of the sampler that assumes powers of
+     * two (d3d_i9xx_target.h, texture_shape_flat). */
+    if (v9x_d3d_i9xx_texture_shape((DWORD)surface->lpGbl->wWidth,
+                                   (DWORD)surface->lpGbl->wHeight,
+                                   V9X_D3D_I9XX_SAMPLER_SIZE_MIN,
+                                   v9x_d3d_i9xx_limits.texture_size_max) ==
+            V9X_FALSE) {
         map->wrap = V9X_I9XX_ADDRESS_CLAMP;
     }
     v9x_d3d_i9xx_filter(texture->mag_filter, &map->mag_linear, &mag_mip);
@@ -2033,7 +2318,44 @@ static DWORD v9x_d3d_i9xx_blend_factor(DWORD d3d)
     if (d3d == V9X_R3D_BLEND_INVDESTCOLOR) {
         return V9X_I9XX_BLENDFACT_INV_DST_COLR;
     }
+    /* Destination alpha, for an A8R8G8B8 target; rewritten for any other
+     * (v9x_i9xx_blend_factor_for_target). */
+    if (d3d == V9X_R3D_BLEND_DESTALPHA) {
+        return V9X_I9XX_BLENDFACT_DST_ALPHA;
+    }
+    if (d3d == V9X_R3D_BLEND_INVDESTALPHA) {
+        return V9X_I9XX_BLENDFACT_INV_DST_ALPHA;
+    }
     return 0ul;
+}
+
+/*
+ * Whether the draw's target keeps an alpha: an XRGB8888-layout surface with
+ * its own A8R8G8B8 format (the core classifies it with X8R8G8B8). Gen3
+ * writes the alpha either way (COLR_BUF_ARGB8888); only here is it read.
+ */
+static int v9x_d3d_i9xx_target_alpha(const V9X_R3D_DRAW *draw)
+{
+    const V9X_DD_SURFACE_LCL *target =
+        (const V9X_DD_SURFACE_LCL *)draw->target.object;
+    const V9X_DDPIXELFORMAT *format;
+
+    if (draw->target.format != V9X_R3D_FORMAT_XRGB8888 || target == 0 ||
+        target->lpGbl == 0 ||
+        (target->dwFlags & V9X_DDRAWISURF_HASPIXELFORMAT) == 0ul) {
+        return 0;
+    }
+    format = &target->lpGbl->ddpfSurface;
+    return (format->dwFlags & V9X_DDPF_ALPHAPIXELS) != 0ul &&
+           format->dwRGBBitCount == 32ul &&
+           format->dwRGBAlphaBitMask == 0xff000000ul;
+}
+
+/* The same as the retarget and the licence take it: S5's alpha writes stay
+ * on only for such a target (v9x_i9xx_retarget_state_alpha). */
+static v9x_u16 v9x_d3d_i9xx_keep_alpha(const V9X_R3D_DRAW *draw)
+{
+    return v9x_d3d_i9xx_target_alpha(draw) ? V9X_TRUE : V9X_FALSE;
 }
 
 /*
@@ -2080,6 +2402,18 @@ static void v9x_d3d_i9xx_bind_blend(const V9X_R3D_DRAW *draw,
         ++v9x_hal->d3d_diagnostics.blend_skipped;
         v9x_hal->d3d_diagnostics.blend_last_pair =
             (draw->src_blend << 16) | (draw->dst_blend & 0xfffful);
+        return;
+    }
+    /* Destination alpha is one on a target that keeps none; a pair that
+     * becomes ONE/ZERO so is opaque, and off as above. */
+    {
+        v9x_u16 alpha = v9x_d3d_i9xx_target_alpha(draw) ? V9X_TRUE
+                                                        : V9X_FALSE;
+
+        src = v9x_i9xx_blend_factor_for_target(src, alpha);
+        dst = v9x_i9xx_blend_factor_for_target(dst, alpha);
+    }
+    if (src == V9X_I9XX_BLENDFACT_ONE && dst == V9X_I9XX_BLENDFACT_ZERO) {
         return;
     }
     *src_out = src;
@@ -2163,11 +2497,17 @@ static int v9x_d3d_i9xx_bind_depth_surface(const V9X_R3D_DRAW *draw,
         v9x_hal->d3d_diagnostics.i9xx_depth_last_func = draw->depth_func;
         return 0;
     }
+    /* Bounded by the range it lies in: stolen memory, or the pool where
+     * create_depth fell back to it (v9x_d3d_i9xx_create_depth). */
     if (v9x_d3d_i9xx_bind_depth_at(draw->depth.offset, draw->depth.pitch,
                                    draw->target.width, draw->target.height,
                                    draw->depth.format == V9X_R3D_DEPTH_Z24X8
                                        ? 4ul : 2ul,
-                                   v9x_hal->fb.vram_bytes,
+                                   v9x_d3d_i9xx_range_end(
+                                       draw->depth.offset,
+                                       v9x_hal->fb.vram_bytes,
+                                       v9x_hal->engine.pool_offset,
+                                       v9x_hal->engine.pool_bytes),
                                    &address) == V9X_FALSE) {
         ++v9x_hal->d3d_diagnostics.i9xx_depth_skipped;
         return 0;
@@ -2394,19 +2734,29 @@ static void v9x_d3d_i9xx_describe_caps(V9X_DD_SHARED *shared)
      * destination - the one measured pair and the one that means "off" -
      * while bind_blend already honoured every pairing of the four codes. So
      * ONE/ONE was buildable and never offered, and 3D WinBench 98 reported
-     * Add Pixel Blending unsupported. The colour factors join them; the
-     * destination-alpha factors stay out, because a 565 target has no alpha.
+     * Add Pixel Blending unsupported. The colour factors join them. The
+     * destination-alpha factors since framebuffer alpha (an A8R8G8B8
+     * target): read there, and one on a target without alpha, 565 or
+     * X8R8G8B8, by rewriting (v9x_i9xx_blend_factor_for_target), which is
+     * Direct3D's meaning for such a target.
      */
     shared->d3d_global.hwCaps.dpcTriCaps.dwSrcBlendCaps =
         V9X_D3DPBLENDCAPS_ZERO | V9X_D3DPBLENDCAPS_ONE |
         V9X_D3DPBLENDCAPS_SRCCOLOR | V9X_D3DPBLENDCAPS_INVSRCCOLOR |
         V9X_D3DPBLENDCAPS_SRCALPHA | V9X_D3DPBLENDCAPS_INVSRCALPHA |
-        V9X_D3DPBLENDCAPS_DESTCOLOR | V9X_D3DPBLENDCAPS_INVDESTCOLOR;
+        V9X_D3DPBLENDCAPS_DESTCOLOR | V9X_D3DPBLENDCAPS_INVDESTCOLOR |
+        V9X_D3DPBLENDCAPS_DESTALPHA | V9X_D3DPBLENDCAPS_INVDESTALPHA;
     shared->d3d_global.hwCaps.dpcTriCaps.dwDestBlendCaps =
         shared->d3d_global.hwCaps.dpcTriCaps.dwSrcBlendCaps;
+    /*
+     * NONPOW2CONDITIONAL beside POW2 (G4b): one level of any edges, clamped
+     * (bind_texture). The DirectX 9 runtime disables a PS 2.0 HAL without
+     * it - "PS2.0+ hardware must not be restricted to only power of 2
+     * texture sizes", its debug build said on the netbook, boot 395.
+     */
     shared->d3d_global.hwCaps.dpcTriCaps.dwTextureCaps =
         V9X_D3DPTEXTURECAPS_PERSPECTIVE | V9X_D3DPTEXTURECAPS_POW2 |
-        V9X_D3DPTEXTURECAPS_ALPHA;
+        V9X_D3DPTEXTURECAPS_NONPOW2CONDITIONAL | V9X_D3DPTEXTURECAPS_ALPHA;
     /*
      * NEAREST and LINEAR, WRAP and CLAMP: the two filter values and the two
      * address modes the sampler state now carries from the render states.
@@ -3372,8 +3722,9 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
                 alpha_test, fog, stream + at, V9X_I9XX_SUBMIT_DWORDS - at,
                 &produced) != V9X_STATUS_OK ||
             (target_format != 0ul &&
-             v9x_i9xx_retarget_state(stream + at, produced,
-                                     target_format) != V9X_STATUS_OK) ||
+             v9x_i9xx_retarget_state_alpha(
+                 stream + at, produced, target_format,
+                 v9x_d3d_i9xx_keep_alpha(draw)) != V9X_STATUS_OK) ||
             (stencil_s5 != 0ul &&
              v9x_i9xx_stencil_state(stream + at, produced, stencil_s5) !=
                  V9X_STATUS_OK)) {
@@ -3418,8 +3769,9 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
                                          V9X_I9XX_SUBMIT_DWORDS - at,
                                          &produced) != V9X_STATUS_OK ||
         (target_format != 0ul &&
-         v9x_i9xx_retarget_state(stream + at, produced,
-                                 target_format) != V9X_STATUS_OK) ||
+         v9x_i9xx_retarget_state_alpha(
+             stream + at, produced, target_format,
+             v9x_d3d_i9xx_keep_alpha(draw)) != V9X_STATUS_OK) ||
         (stencil_s5 != 0ul &&
          v9x_i9xx_stencil_state(stream + at, produced, stencil_s5) !=
              V9X_STATUS_OK)) {
@@ -3618,6 +3970,7 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
     limits.draw_inset = two_units ? 0ul : draw_inset;
     limits.stencil_s5 = stencil_s5;
     limits.stencil_modes4 = stencil_modes4;
+    limits.target_alpha = v9x_d3d_i9xx_keep_alpha(draw) ? 1ul : 0ul;
     limits.kind = V9X_I9XX_SCENE_RUNTIME;
     limits.texture_cylinder = cylinder;
     limits.texture_mip_filter = textured != 0 ? map.mip_filter : 0ul;
@@ -3735,8 +4088,9 @@ static int v9x_d3d_i9xx_ready(void)
  * mip layout; this rejects state the command builder would approximate. */
 /*
  * Whether bind_texture would take this surface: a video-memory texture,
- * sixteen bits a texel, powers of two inside the limits. The same
- * tests as the bind, without its counters - the caller only asks.
+ * sixteen bits a texel, one level of any edges or a power-of-two chain
+ * inside the limits. The same tests as the bind, without its counters -
+ * the caller only asks.
  */
 static int v9x_d3d_i9xx_texture_bindable(const V9X_DD_SURFACE_LCL *surface)
 {
@@ -3745,20 +4099,26 @@ static int v9x_d3d_i9xx_texture_bindable(const V9X_DD_SURFACE_LCL *surface)
         (surface->ddsCaps & V9X_DDSCAPS_SYSTEMMEMORY) != 0ul) {
         return 0;
     }
-    if (v9x_d3d_i9xx_texture_shape((DWORD)surface->lpGbl->wWidth,
-                                   (DWORD)surface->lpGbl->wHeight,
-                                   V9X_D3D_I9XX_SAMPLER_SIZE_MIN,
-                                   v9x_d3d_i9xx_limits.texture_size_max) ==
-            V9X_FALSE) {
+    if (v9x_d3d_i9xx_texture_shape_flat(
+            (DWORD)surface->lpGbl->wWidth, (DWORD)surface->lpGbl->wHeight,
+            V9X_D3D_I9XX_SAMPLER_SIZE_MIN,
+            v9x_d3d_i9xx_limits.texture_size_max) == V9X_FALSE) {
         return 0;
     }
     /* A format the bind classifies; the display's 565 or XRGB8888 for a
-     * surface with none of its own. */
+     * surface with none of its own. DXT only where this engine placed it,
+     * at a block row's pitch. */
     {
         DWORD format;
         DWORD bytes;
 
-        return v9x_d3d_i9xx_surface_map_format(surface, &format, &bytes);
+        if (!v9x_d3d_i9xx_surface_map_format(surface, &format, &bytes)) {
+            return 0;
+        }
+        return v9x_i9xx_map_compressed(format) == V9X_FALSE ||
+               (DWORD)surface->lpGbl->lPitch ==
+                   v9x_i9xx_map_row_bytes(format,
+                                          (DWORD)surface->lpGbl->wWidth);
     }
 }
 
@@ -3904,13 +4264,15 @@ static V9X_D3D_I9XX_PS_ENTRY v9x_d3d_i9xx_ps_cache[V9X_D3D_I9XX_PS_CACHE];
 static DWORD v9x_d3d_i9xx_ps_next;
 /* A run's wide vertices, and the clipper's buffers: statics, because HAL
  * callbacks run under the Win16 lock, one at a time, on small stacks. */
+/* Sized for the PS 2.0 core's 48-float vertex (Gen3 PS 2.0 step G4b), the
+ * larger of the two this engine draws; the 1.1 path's 28 fit inside. */
 static float v9x_d3d_i9xx_ps_wide[V9X_I9XX_RUNTIME_MAX_TRIANGLES * 3ul *
-                                  V9X_R3D_SHADER_FLOATS];
+                                  V9X_R3D_SHADER9_FLOATS];
 static float v9x_d3d_i9xx_ps_scratch[2u * V9X_R3D_CLIP_MAX_VERTICES *
-                                     V9X_R3D_SHADER_FLOATS];
+                                     V9X_R3D_SHADER9_FLOATS];
 static float v9x_d3d_i9xx_ps_clipped[V9X_R3D_CLIP_MAX_VERTICES *
-                                     V9X_R3D_SHADER_FLOATS];
-static float v9x_d3d_i9xx_ps_moved[3u * V9X_R3D_SHADER_FLOATS];
+                                     V9X_R3D_SHADER9_FLOATS];
+static float v9x_d3d_i9xx_ps_moved[3u * V9X_R3D_SHADER9_FLOATS];
 /* The half pixel this engine's vertices move by (limits.pixel_centre_half,
  * d3d_core.c's V9X_D3D_PIXEL_CENTRE). */
 #define V9X_D3D_I9XX_PS_CENTRE 0.5f
@@ -4060,7 +4422,7 @@ static const V9X_D3D_I9XX_PS_ENTRY *v9x_d3d_i9xx_ps_program(
 /* A wide vertex made what the run builder takes, or 0 to drop its
  * triangle: x and y a positive zero rather than a negative one, depth a
  * step outside [0, 1] at the edge, coordinates not finite at 0. */
-static int v9x_d3d_i9xx_ps_vertex(float *v)
+static int v9x_d3d_i9xx_ps_vertex(float *v, DWORD floats)
 {
     DWORD *bits = (DWORD *)v;
     DWORD k;
@@ -4076,7 +4438,7 @@ static int v9x_d3d_i9xx_ps_vertex(float *v)
         v9x_i9xx_float_positive_finite(bits[3]) == V9X_FALSE) {
         return 0;
     }
-    for (k = 12ul; k < V9X_R3D_SHADER_FLOATS; ++k) {
+    for (k = 12ul; k < floats; ++k) {
         if (v9x_i9xx_float_finite(bits[k]) == V9X_FALSE) {
             bits[k] = 0ul;
             ++v9x_hal->d3d_diagnostics.i9xx_uv_zeroed;
@@ -4087,10 +4449,11 @@ static int v9x_d3d_i9xx_ps_vertex(float *v)
 
 /* Append triangle to the run at wide[count], whole or as its clipped fan.
  * The triangles appended, at most V9X_R3D_MAX_FAN_TRIANGLES. */
-static DWORD v9x_d3d_i9xx_ps_append(const float *source, DWORD count,
+static DWORD v9x_d3d_i9xx_ps_append(const float *source, DWORD floats,
+                                    DWORD count,
                                     float width, float height)
 {
-    float *out = &v9x_d3d_i9xx_ps_wide[count * 3ul * V9X_R3D_SHADER_FLOATS];
+    float *out = &v9x_d3d_i9xx_ps_wide[count * 3ul * floats];
     const float *triangle = v9x_d3d_i9xx_ps_moved;
     DWORD appended = 0ul;
     DWORD vertex;
@@ -4109,34 +4472,41 @@ static DWORD v9x_d3d_i9xx_ps_append(const float *source, DWORD count,
      * V9XD32 T19 program drew 37 pixels outside its triangle (netbook
      * boot 303).
      */
-    for (k = 0ul; k < 3ul * V9X_R3D_SHADER_FLOATS; ++k) {
+    for (k = 0ul; k < 3ul * floats; ++k) {
         v9x_d3d_i9xx_ps_moved[k] = source[k];
     }
     for (vertex = 0ul; vertex < 3ul; ++vertex) {
-        v9x_d3d_i9xx_ps_moved[vertex * V9X_R3D_SHADER_FLOATS] +=
+        v9x_d3d_i9xx_ps_moved[vertex * floats] +=
             V9X_D3D_I9XX_PS_CENTRE;
-        v9x_d3d_i9xx_ps_moved[vertex * V9X_R3D_SHADER_FLOATS + 1ul] +=
+        v9x_d3d_i9xx_ps_moved[vertex * floats + 1ul] +=
             V9X_D3D_I9XX_PS_CENTRE;
     }
 
     for (vertex = 0ul; vertex < 3ul; ++vertex) {
-        float x = triangle[vertex * V9X_R3D_SHADER_FLOATS];
-        float y = triangle[vertex * V9X_R3D_SHADER_FLOATS + 1ul];
+        float x = triangle[vertex * floats];
+        float y = triangle[vertex * floats + 1ul];
 
         if (!(x >= 0.0f && x <= width && y >= 0.0f && y <= height)) {
             inside = 0;
         }
     }
     if (inside) {
-        for (k = 0ul; k < 3ul * V9X_R3D_SHADER_FLOATS; ++k) {
+        for (k = 0ul; k < 3ul * floats; ++k) {
             out[k] = triangle[k];
         }
         appended = 1ul;
     } else {
-        corners = v9x_r3d_clip_wide(triangle, v9x_d3d_i9xx_limits.
-                                        coordinate_limit,
-                                    width, height, v9x_d3d_i9xx_ps_scratch,
-                                    v9x_d3d_i9xx_ps_clipped);
+        V9X_R3D_RECT target;
+
+        target.left = 0.0f;
+        target.top = 0.0f;
+        target.right = width;
+        target.bottom = height;
+        corners = v9x_r3d_clip_wide_floats(triangle, floats,
+                                           v9x_d3d_i9xx_limits.
+                                               coordinate_limit,
+                                           &target, v9x_d3d_i9xx_ps_scratch,
+                                           v9x_d3d_i9xx_ps_clipped);
         if (corners < 0) {
             ++v9x_hal->d3d_diagnostics.ps11_triangles_dropped;
             return 0ul;
@@ -4146,12 +4516,12 @@ static DWORD v9x_d3d_i9xx_ps_append(const float *source, DWORD count,
 
             pick[0] = v9x_d3d_i9xx_ps_clipped;
             pick[1] = v9x_d3d_i9xx_ps_clipped +
-                      (DWORD)fan * V9X_R3D_SHADER_FLOATS;
+                      (DWORD)fan * floats;
             pick[2] = v9x_d3d_i9xx_ps_clipped +
-                      (DWORD)(fan + 1) * V9X_R3D_SHADER_FLOATS;
+                      (DWORD)(fan + 1) * floats;
             for (vertex = 0ul; vertex < 3ul; ++vertex) {
-                for (k = 0ul; k < V9X_R3D_SHADER_FLOATS; ++k) {
-                    out[(appended * 3ul + vertex) * V9X_R3D_SHADER_FLOATS +
+                for (k = 0ul; k < floats; ++k) {
+                    out[(appended * 3ul + vertex) * floats +
                         k] = pick[vertex][k];
                 }
             }
@@ -4165,18 +4535,17 @@ static DWORD v9x_d3d_i9xx_ps_append(const float *source, DWORD count,
         DWORD t;
 
         for (t = 0ul; t < appended; ++t) {
-            float *tri = &out[t * 3ul * V9X_R3D_SHADER_FLOATS];
+            float *tri = &out[t * 3ul * floats];
 
-            if (!v9x_d3d_i9xx_ps_vertex(tri) ||
-                !v9x_d3d_i9xx_ps_vertex(tri + V9X_R3D_SHADER_FLOATS) ||
-                !v9x_d3d_i9xx_ps_vertex(tri +
-                                        2ul * V9X_R3D_SHADER_FLOATS)) {
+            if (!v9x_d3d_i9xx_ps_vertex(tri, floats) ||
+                !v9x_d3d_i9xx_ps_vertex(tri + floats, floats) ||
+                !v9x_d3d_i9xx_ps_vertex(tri + 2ul * floats, floats)) {
                 ++v9x_hal->d3d_diagnostics.ps11_triangles_dropped;
                 continue;
             }
             if (kept != t) {
-                for (k = 0ul; k < 3ul * V9X_R3D_SHADER_FLOATS; ++k) {
-                    out[kept * 3ul * V9X_R3D_SHADER_FLOATS + k] = tri[k];
+                for (k = 0ul; k < 3ul * floats; ++k) {
+                    out[kept * 3ul * floats + k] = tri[k];
                 }
             }
             ++kept;
@@ -4186,11 +4555,13 @@ static DWORD v9x_d3d_i9xx_ps_append(const float *source, DWORD count,
 }
 
 /*
- * One run of `count` triangles from v9x_d3d_i9xx_ps_wide behind the stream
- * head already at stream[0 .. head): the run, MI_FLUSH, the breadcrumb, the
- * licence, the ring. 1 when submitted.
+ * One run of `count` triangles from wide (floats floats a vertex: the 1.1
+ * path's 28 or the 2.0 path's 48) behind the stream head already at
+ * stream[0 .. head): the run, MI_FLUSH, the breadcrumb, the licence, the
+ * ring. 1 when submitted.
  */
-static int v9x_d3d_i9xx_ps_submit(DWORD head, DWORD count, DWORD sets,
+static int v9x_d3d_i9xx_ps_submit(const float *wide, DWORD floats,
+                                  DWORD head, DWORD count, DWORD sets,
                                   const V9X_R3D_DRAW *draw,
                                   struct v9x_i9xx_decode_limits *limits,
                                   const struct v9x_i9xx_decode_shader *decl,
@@ -4201,11 +4572,12 @@ static int v9x_d3d_i9xx_ps_submit(DWORD head, DWORD count, DWORD sets,
     DWORD produced = 0ul;
     DWORD rejected = 0ul;
 
-    if (v9x_i9xx_build_shader_run(v9x_d3d_i9xx_ps_wide, count, sets,
-                                  draw->target.width, draw->target.height,
-                                  stream + at, V9X_I9XX_SUBMIT_DWORDS - at -
-                                      V9X_D3D_I9XX_PS_TAIL_DWORDS,
-                                  &produced) != V9X_STATUS_OK) {
+    if (v9x_i9xx_build_shader_run_wide(wide, floats, count, sets,
+                                       draw->target.width,
+                                       draw->target.height, stream + at,
+                                       V9X_I9XX_SUBMIT_DWORDS - at -
+                                           V9X_D3D_I9XX_PS_TAIL_DWORDS,
+                                       &produced) != V9X_STATUS_OK) {
         return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_VERTICES);
     }
     at += produced;
@@ -4249,6 +4621,14 @@ static int v9x_d3d_i9xx_ps_submit(DWORD head, DWORD count, DWORD sets,
     return 1;
 }
 
+static int v9x_d3d_i9xx_shader_draw(const V9X_R3D_DRAW *draw,
+                                    const struct v9x_i9xx_texture *maps,
+                                    const struct v9x_i9xx_decode_shader *decl,
+                                    const v9x_u32 *constants,
+                                    const DWORD *words, DWORD dwords,
+                                    const float *vertices,
+                                    DWORD triangle_count, DWORD floats);
+
 static int v9x_d3d_i9xx_draw_shader(const V9X_R3D_DRAW *draw,
                                     const V9X_R3D_SHADER *shader,
                                     const float *vertices,
@@ -4256,36 +4636,13 @@ static int v9x_d3d_i9xx_draw_shader(const V9X_R3D_DRAW *draw,
 {
     struct v9x_i9xx_texture maps[V9X_I9XX_SHADER_STAGES];
     struct v9x_i9xx_decode_shader decl;
-    struct v9x_i9xx_decode_limits limits;
     struct v9x_i9xx_ps11_desc desc;
     const V9X_D3D_I9XX_PS_ENTRY *entry;
-    DWORD *stream = v9x_d3d_i9xx_stream;
     DWORD fog_rgb[3];
     DWORD bound = 0ul;
     DWORD cubes = 0ul;
     DWORD sampled;
     DWORD stage;
-    DWORD identity = 0ul;
-    DWORD address = 0ul;
-    DWORD depth_offset = 0ul;
-    DWORD depth_pitch = 0ul;
-    DWORD depth_writes = 0ul;
-    DWORD depth_compare = V9X_I9XX_COMPAREFUNC_LESS;
-    DWORD blend_src;
-    DWORD blend_dst;
-    DWORD alpha_test = 0ul;
-    DWORD stencil_s5 = 0ul;
-    DWORD stencil_modes4 = 0ul;
-    DWORD target_format;
-    DWORD produced = 0ul;
-    DWORD at = 0ul;
-    DWORD head;
-    DWORD per_triangle;
-    DWORD batch;
-    DWORD done = 0ul;
-    DWORD count = 0ul;
-    int depthed;
-    int flip_waited;
 
     if (draw == 0 || shader == 0 || shader->program == 0 || vertices == 0 ||
         triangle_count == 0ul) {
@@ -4332,6 +4689,55 @@ static int v9x_d3d_i9xx_draw_shader(const V9X_R3D_DRAW *draw,
     fog_rgb[2] = v9x_d3d_i9xx_unit_bits(draw->fog_color & 0xfful);
     v9x_i9xx_ps11_constants(shader->program, &shader->env, fog_rgb,
                             v9x_d3d_i9xx_ps_constants);
+    decl.units = entry->units;
+    decl.cubes = cubes & entry->units;
+    decl.sets = entry->sets;
+    decl.constants = V9X_I9XX_PS11_CONST_REGS;
+    return v9x_d3d_i9xx_shader_draw(draw, maps, &decl,
+                                    v9x_d3d_i9xx_ps_constants, entry->words,
+                                    entry->dwords, vertices, triangle_count,
+                                    V9X_R3D_SHADER_FLOATS);
+}
+
+/*
+ * What a draw under a shader shares, the 1.1 path's and the 2.0 path's
+ * (Gen3 PS 2.0 step G4b): the target, depth, stencil, blend and alpha
+ * test as the fixed-function draw binds them; the state block for decl's
+ * units, cubes and sets on maps; the constants packet (decl->constants
+ * registers); the program; then the triangles, `floats` floats a wide
+ * vertex, in runs.
+ */
+static int v9x_d3d_i9xx_shader_draw(const V9X_R3D_DRAW *draw,
+                                    const struct v9x_i9xx_texture *maps,
+                                    const struct v9x_i9xx_decode_shader *decl,
+                                    const v9x_u32 *constants,
+                                    const DWORD *words, DWORD dwords,
+                                    const float *vertices,
+                                    DWORD triangle_count, DWORD floats)
+{
+    struct v9x_i9xx_decode_limits limits;
+    DWORD *stream = v9x_d3d_i9xx_stream;
+    DWORD identity = 0ul;
+    DWORD address = 0ul;
+    DWORD depth_offset = 0ul;
+    DWORD depth_pitch = 0ul;
+    DWORD depth_writes = 0ul;
+    DWORD depth_compare = V9X_I9XX_COMPAREFUNC_LESS;
+    DWORD blend_src;
+    DWORD blend_dst;
+    DWORD alpha_test = 0ul;
+    DWORD stencil_s5 = 0ul;
+    DWORD stencil_modes4 = 0ul;
+    DWORD target_format;
+    DWORD produced = 0ul;
+    DWORD at = 0ul;
+    DWORD head;
+    DWORD per_triangle;
+    DWORD batch;
+    DWORD done = 0ul;
+    DWORD count = 0ul;
+    int depthed;
+    int flip_waited;
 
     /* The target, depth, blend and alpha test as the fixed-function draw
      * binds them. */
@@ -4392,30 +4798,31 @@ static int v9x_d3d_i9xx_draw_shader(const V9X_R3D_DRAW *draw,
     }
     if (v9x_i9xx_build_shader_state(
             draw->target.offset, draw->target.pitch, draw->target.width,
-            draw->target.height, maps, entry->units, cubes & entry->units,
-            entry->sets, depth_offset, depth_pitch, depth_writes,
+            draw->target.height, maps, decl->units, decl->cubes,
+            decl->sets, depth_offset, depth_pitch, depth_writes,
             depth_compare, blend_src, blend_dst, alpha_test, stream + at,
             V9X_I9XX_SUBMIT_DWORDS - at, &produced) != V9X_STATUS_OK ||
         (target_format != 0ul &&
-         v9x_i9xx_retarget_state(stream + at, produced, target_format) !=
-             V9X_STATUS_OK) ||
+         v9x_i9xx_retarget_state_alpha(
+             stream + at, produced, target_format,
+             v9x_d3d_i9xx_keep_alpha(draw)) != V9X_STATUS_OK) ||
         (stencil_s5 != 0ul &&
          v9x_i9xx_stencil_state(stream + at, produced, stencil_s5) !=
              V9X_STATUS_OK)) {
         return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_STATE);
     }
     at += produced;
-    if (v9x_i9xx_build_shader_constants(v9x_d3d_i9xx_ps_constants,
-                                        V9X_I9XX_PS11_CONST_REGS,
+    if (v9x_i9xx_build_shader_constants(constants,
+                                        decl->constants,
                                         stream + at,
                                         V9X_I9XX_SUBMIT_DWORDS - at,
                                         &produced) != V9X_STATUS_OK ||
-        V9X_I9XX_SUBMIT_DWORDS - at - produced < entry->dwords) {
+        V9X_I9XX_SUBMIT_DWORDS - at - produced < dwords) {
         return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_CAPACITY);
     }
     at += produced;
-    for (produced = 0ul; produced < entry->dwords; ++produced) {
-        stream[at++] = entry->words[produced];
+    for (produced = 0ul; produced < dwords; ++produced) {
+        stream[at++] = words[produced];
     }
     head = at;
 
@@ -4461,16 +4868,13 @@ static int v9x_d3d_i9xx_draw_shader(const V9X_R3D_DRAW *draw,
     limits.draw_inset = 0ul;
     limits.stencil_s5 = stencil_s5;
     limits.stencil_modes4 = stencil_modes4;
+    limits.target_alpha = v9x_d3d_i9xx_keep_alpha(draw) ? 1ul : 0ul;
     limits.kind = V9X_I9XX_SCENE_RUNTIME;
     limits.breadcrumb_offset = 0ul;
-    decl.units = entry->units;
-    decl.cubes = cubes & entry->units;
-    decl.sets = entry->sets;
-    decl.constants = V9X_I9XX_PS11_CONST_REGS;
 
     /* As many triangles a run as the room after the head holds, at most
      * the run builder's; room for a whole clipped fan kept in hand. */
-    per_triangle = 3ul * (6ul + 4ul * entry->sets);
+    per_triangle = 3ul * (6ul + 4ul * decl->sets);
     batch = (V9X_I9XX_SUBMIT_DWORDS - head - V9X_D3D_I9XX_PS_TAIL_DWORDS -
              1ul) / per_triangle;
     if (batch > V9X_I9XX_RUNTIME_MAX_TRIANGLES) {
@@ -4482,19 +4886,252 @@ static int v9x_d3d_i9xx_draw_shader(const V9X_R3D_DRAW *draw,
 
     while (done < triangle_count) {
         count += v9x_d3d_i9xx_ps_append(
-            vertices + done * 3ul * V9X_R3D_SHADER_FLOATS, count,
+            vertices + done * 3ul * floats, floats, count,
             (float)draw->target.width, (float)draw->target.height);
         ++done;
         if (count != 0ul &&
             (count + V9X_R3D_MAX_FAN_TRIANGLES > batch ||
              done == triangle_count)) {
-            if (!v9x_d3d_i9xx_ps_submit(head, count, entry->sets, draw,
-                                        &limits, &decl, depthed)) {
+            if (!v9x_d3d_i9xx_ps_submit(v9x_d3d_i9xx_ps_wide, floats, head,
+                                        count, decl->sets, draw, &limits,
+                                        decl, depthed)) {
                 return 0;
             }
             count = 0ul;
         }
     }
+    return 1;
+}
+
+/*
+ * PIXEL SHADERS 2.0 AND 1.2-1.4, step G4b of docs\plans\gen3-ps20-pixel-
+ * shaders.md: a list of triangles under a shader from the core's 2.0
+ * table (d3d_internal.h, draw_shader9), the program v9x_i9xx_ps20_build's,
+ * the stream the 1.1 path's builders at eight units and the 48-float
+ * vertex, under the same licence.
+ *
+ * The program's units come from its declarations, each reading the D3D
+ * sampler v9x_i9xx_ps20_info names. A 1.x program's stage N is unit N,
+ * and its cube stages are the bound textures' (decided before the
+ * program is built, as the 1.1 path does).
+ *
+ * Refused, counted, and not drawn: a fogged draw (fog after a 2.0 shader
+ * is not built here yet); a declared unit with no texture (the 1.1 path
+ * reads (0, 0, 0, 1) through the program; this one has no such program);
+ * a texture whose cube-ness is not what the program declared; a VOLUME
+ * sampler (Gen3 publishes no volume textures).
+ */
+#define V9X_D3D_I9XX_PS9_CACHE 8u
+
+typedef struct v9x_d3d_i9xx_ps9_entry {
+    const V9X_SM_PROGRAM *program;
+    DWORD serial;
+    DWORD cube;             /* a 1.x program's cube stages */
+    DWORD projected;
+    DWORD dwords;           /* 0: an empty entry */
+    DWORD units;            /* the units it declares */
+    DWORD cubes;            /* those declared CUBE */
+    DWORD volumes;          /* those declared VOLUME */
+    DWORD sets;             /* coordinate sets it reads, 0 to 8 */
+    struct v9x_i9xx_ps20_info info;
+    DWORD words[V9X_D3D_I9XX_PS_PROGRAM_MAX];
+} V9X_D3D_I9XX_PS9_ENTRY;
+
+static V9X_D3D_I9XX_PS9_ENTRY v9x_d3d_i9xx_ps9_cache[V9X_D3D_I9XX_PS9_CACHE];
+static DWORD v9x_d3d_i9xx_ps9_next;
+static v9x_u32 v9x_d3d_i9xx_ps9_constants[V9X_I9XX_PS20_CONSTANTS * 4u];
+
+/* The program for this shader and these stage bits, lowered once. */
+static const V9X_D3D_I9XX_PS9_ENTRY *v9x_d3d_i9xx_ps9_program(
+    const V9X_R3D_SHADER9 *shader, const struct v9x_i9xx_ps20_desc *desc)
+{
+    V9X_D3D_I9XX_PS9_ENTRY *entry;
+    DWORD n;
+    DWORD at;
+
+    for (n = 0ul; n < V9X_D3D_I9XX_PS9_CACHE; ++n) {
+        entry = &v9x_d3d_i9xx_ps9_cache[n];
+        if (entry->dwords != 0ul && entry->program == shader->program &&
+            entry->serial == shader->serial && entry->cube == desc->cube &&
+            entry->projected == desc->projected) {
+            return entry;
+        }
+    }
+    entry = &v9x_d3d_i9xx_ps9_cache[v9x_d3d_i9xx_ps9_next];
+    v9x_d3d_i9xx_ps9_next = (v9x_d3d_i9xx_ps9_next + 1ul) %
+                            V9X_D3D_I9XX_PS9_CACHE;
+    entry->dwords = 0ul;
+    if (v9x_i9xx_ps20_build(entry->words, V9X_D3D_I9XX_PS_PROGRAM_MAX,
+                            shader->program, desc, &entry->dwords,
+                            &entry->info) != V9X_STATUS_OK) {
+        entry->dwords = 0ul;
+        ++v9x_hal->d3d_diagnostics.ps11_kernels_refused;
+        return 0;
+    }
+    entry->program = shader->program;
+    entry->serial = shader->serial;
+    entry->cube = desc->cube;
+    entry->projected = desc->projected;
+    entry->units = 0ul;
+    entry->cubes = 0ul;
+    entry->volumes = 0ul;
+    entry->sets = 0ul;
+    for (at = 1ul; at + 2ul < entry->dwords; at += 3ul) {
+        DWORD d0 = entry->words[at];
+        DWORD type = (d0 >> V9X_I9XX_FS_TYPE_SHIFT) & 7ul;
+        DWORD nr = (d0 >> V9X_I9XX_FS_NR_SHIFT) & 0x1ful;
+
+        if ((d0 & 0x1f000000ul) != V9X_I9XX_FS_D0_DCL) {
+            continue;
+        }
+        if (type == V9X_I9XX_FS_REG_TYPE_S && nr < V9X_I9XX_SHADER_STAGES) {
+            entry->units |= 1ul << nr;
+            if ((d0 & V9X_I9XX_FS_D0_SAMPLE_VOLUME) != 0ul) {
+                entry->volumes |= 1ul << nr;
+            } else if ((d0 & V9X_I9XX_FS_D0_SAMPLE_CUBE) != 0ul) {
+                entry->cubes |= 1ul << nr;
+            }
+        } else if (type == V9X_I9XX_FS_REG_TYPE_T &&
+                   nr < V9X_I9XX_SHADER_STAGES && nr + 1ul > entry->sets) {
+            entry->sets = nr + 1ul;
+        }
+    }
+    ++v9x_hal->d3d_diagnostics.ps11_kernels_built;
+    return entry;
+}
+
+static int v9x_d3d_i9xx_draw_shader9(const V9X_R3D_DRAW *draw,
+                                     const V9X_R3D_SHADER9 *shader,
+                                     const float *vertices,
+                                     DWORD triangle_count)
+{
+    struct v9x_i9xx_texture maps[V9X_I9XX_SHADER_STAGES];
+    struct v9x_i9xx_decode_shader decl;
+    struct v9x_i9xx_ps20_desc desc;
+    V9X_SM_STAGES stages;
+    const V9X_D3D_I9XX_PS9_ENTRY *entry;
+    DWORD unit;
+    DWORD k;
+
+    if (draw == 0 || shader == 0 || shader->program == 0 ||
+        shader->constants == 0 || vertices == 0 || triangle_count == 0ul) {
+        return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_ARGUMENTS);
+    }
+    if (!v9x_d3d_i9xx_ready()) {
+        return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_SUBMIT);
+    }
+    if (draw->fog_enable != 0ul) {
+        ++v9x_hal->d3d_diagnostics.ps11_fogged;
+        return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_STATE);
+    }
+
+    /* A 1.x program's cube stages, from the bound textures. */
+    desc.cube = 0ul;
+    desc.projected = shader->projected;
+    desc.max1x = V9X_D3D_CAPS9_PS1X_MAX;
+    if (shader->program->major == 1ul) {
+        for (k = 0ul; k < V9X_I9XX_SHADER_STAGES; ++k) {
+            const V9X_DD_SURFACE_LCL *surface =
+                (const V9X_DD_SURFACE_LCL *)shader->texture[k].object;
+
+            if (surface != 0 && surface->lpGbl != 0 &&
+                v9x_d3d_i9xx_cube_at(v9x_surface_sample_offset(surface)) !=
+                    0) {
+                desc.cube |= 1ul << k;
+            }
+        }
+    }
+    entry = v9x_d3d_i9xx_ps9_program(shader, &desc);
+    if (entry == 0 || entry->volumes != 0ul) {
+        return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_PROGRAM);
+    }
+
+    /* Each declared unit's texture: the sampler the lowering gave it. */
+    for (k = 0ul; k < V9X_I9XX_SHADER_STAGES; ++k) {
+        decl.maps[k].bytes = 0ul;
+    }
+    for (unit = 0ul; unit < V9X_I9XX_SHADER_STAGES; ++unit) {
+        DWORD sampler;
+        DWORD is_cube = 0ul;
+
+        if ((entry->units & (1ul << unit)) == 0ul) {
+            continue;
+        }
+        sampler = unit < entry->info.units ? entry->info.unit_sampler[unit]
+                                           : V9X_R3D_SHADER9_SAMPLERS;
+        if (sampler >= V9X_R3D_SHADER9_SAMPLERS ||
+            shader->texture[sampler].object == 0 ||
+            !v9x_d3d_i9xx_shader_unit(&shader->texture[sampler],
+                                      &maps[unit], &decl.maps[unit],
+                                      &is_cube) ||
+            is_cube != ((entry->cubes >> unit) & 1ul)) {
+            return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_STATE);
+        }
+    }
+
+    /* The constants: c0-c31, and for 1.x the stages' terms. */
+    for (k = 0ul; k < 8ul; ++k) {
+        DWORD c;
+
+        for (c = 0ul; c < 4ul; ++c) {
+            stages.bump[k][c] = shader->bump[k][c];
+        }
+        stages.luminance[k][0] = shader->luminance[k][0];
+        stages.luminance[k][1] = shader->luminance[k][1];
+    }
+    stages.projected = shader->projected;
+    stages.cube = desc.cube;
+    v9x_i9xx_ps20_constants(shader->program, shader->constants, &stages,
+                            desc.max1x, v9x_d3d_i9xx_ps9_constants);
+
+    decl.units = entry->units;
+    decl.cubes = entry->cubes;
+    decl.sets = entry->sets;
+    decl.constants = V9X_I9XX_PS20_CONSTANTS;
+    return v9x_d3d_i9xx_shader_draw(draw, maps, &decl,
+                                    v9x_d3d_i9xx_ps9_constants, entry->words,
+                                    entry->dwords, vertices, triangle_count,
+                                    V9X_R3D_SHADER9_FLOATS);
+}
+
+/*
+ * Level `level` of a lightweight chain create_texture placed with surface
+ * as its top (the note above v9x_d3d_i9xx_chains), for the core's TEXBLT:
+ * its address, the tree's pitch and its edges. Zero for any other
+ * surface, level 0, or a level past the chain.
+ */
+static int v9x_d3d_i9xx_texture_level(const V9X_DD_SURFACE_LCL *surface,
+                                      DWORD level, DWORD *memory,
+                                      LONG *pitch, DWORD *width,
+                                      DWORD *height)
+{
+    struct v9x_d3d_i9xx_miptree tree;
+    const V9X_D3D_I9XX_CHAIN *chain;
+    DWORD format;
+    DWORD bytes;
+    DWORD w;
+    DWORD h;
+
+    if (surface == 0 || surface->lpGbl == 0 || level == 0ul ||
+        surface->lpGbl->fpVidMem == 0ul) {
+        return 0;
+    }
+    chain = v9x_d3d_i9xx_chain_at(v9x_surface_sample_offset(surface));
+    if (chain == 0 || level >= chain->levels ||
+        !v9x_d3d_i9xx_surface_map_format(surface, &format, &bytes)) {
+        return 0;
+    }
+    w = (DWORD)surface->lpGbl->wWidth;
+    h = (DWORD)surface->lpGbl->wHeight;
+    if (v9x_d3d_i9xx_layout_miptree_at(w, h, chain->levels,
+                                       v9x_d3d_i9xx_mip_stacked(), bytes,
+                                       &tree) == V9X_FALSE) {
+        return 0;
+    }
+    *memory = surface->lpGbl->fpVidMem + tree.level_offset[level];
+    *pitch = (LONG)tree.pitch;
+    *width = v9x_d3d_i9xx_level_edge(w, level);
+    *height = v9x_d3d_i9xx_level_edge(h, level);
     return 1;
 }
 
@@ -4519,5 +5156,11 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_i9xx = {
     0,                                  /* tnl_available */
     0,                                  /* lock_surface */
     0,                                  /* unlock_surface */
-    v9x_d3d_i9xx_draw_shader            /* step 5e: pixel shaders */
+    v9x_d3d_i9xx_draw_shader,           /* step 5e: pixel shaders */
+    0,                                  /* surface_written */
+    /* DDI 9 for a DirectX 9 runtime, with PS 1.1 as at DDI 8 (step G1 of
+     * docs\plans\gen3-ps20-pixel-shaders.md). */
+    1ul,                                /* ddi9 */
+    v9x_d3d_i9xx_draw_shader9,          /* draw_shader9: step G4b */
+    v9x_d3d_i9xx_texture_level          /* texture_level: DDI 9's chains */
 };

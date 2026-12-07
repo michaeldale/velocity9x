@@ -6,19 +6,86 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.4.0 - not yet released
 
+- **`ati` package, Radeon R7 250 and other GCN 1 cards: DirectX 9.0c
+  with pixel shader 3.0.** On Windows 98 with the DirectX 9.0c runtime
+  the driver now offers DirectX 9's own driver interface (DDI 9), where
+  it offered DirectX 8's. Programs see pixel shader 3.0: flow control,
+  32 temporaries, 512-instruction shaders, `vPos` and `vFace`, gradients
+  and `texldl`/`texldd`, and depth output. Vertex shaders are run by
+  DirectX's software vertex processing, as before (vertex shader version
+  0). With it come the fixed-function parts of DirectX 9 that pixel
+  shader 3.0 requires: two-sided stencil on a D24S8 depth buffer, blend
+  operations, the blend factor and colour write masks, depth and
+  slope-scale bias, anisotropic filtering, border colour and mirror-once,
+  volume textures, sized points and point sprites, 4096-texel textures,
+  render targets with alpha (A8R8G8B8), and the L16 format. 3DMark03
+  runs all four game tests to its score on an R7 250 (1101 3DMarks; it
+  could not run before). Measured on the Oland XT (1002:6610) only; the
+  Oland 6611 and the recognised Cape Verde, Pitcairn and Tahiti cards
+  take the same path, not run. The R3E (Mullins) and R7E (Carrizo) keep
+  DirectX 8 and pixel shader 1.1. Without the DirectX 9 runtime nothing
+  changes
+  ([handshake](docs/decisions/2026-12-06-ddi9-step1-handshake.md),
+  [pixel shader 2.0](docs/decisions/2026-12-06-ps20-on-the-oland.md),
+  [pixel shader 3.0](docs/decisions/2026-12-07-ps30-claim.md),
+  [3DMark03](docs/decisions/2026-12-07-r7-250-3dmark03.md)).
+
+- **`intel-gma` package, GMA 900, 950, 3100 and 3150: DirectX 9.0c with
+  pixel shader 2.0, DXT and render targets with alpha.** With the
+  DirectX 9.0c runtime these chips now offer DDI 9 and pixel shader 2.0,
+  lowered to the chip's own fragment program (which is shader model 2.0's
+  size), and pixel shaders 1.2 to 1.4 run through the same path. DXT1,
+  DXT3 and DXT5 textures are published for the first time; A8R8G8B8
+  render targets, alpha clears and destination-alpha blending work. When
+  stolen memory has no room for a depth buffer, it now goes in the
+  32 MiB texture memory in system RAM. 3DMark03's first three game tests
+  draw on the GMA 950 (the first does not look right), then it stops
+  with "Could not create render target depth-stencil surface", so no
+  score. Measured on the GMA 950 netbook;
+  the other three chips share the engine, not run
+  ([DDI 9](docs/decisions/2026-12-07-gen3-ddi9.md),
+  [pixel shader 2.0](docs/decisions/2026-12-07-gen3-ps20-draw.md),
+  [DXT](docs/decisions/2026-12-07-gen3-dxt.md),
+  [alpha](docs/decisions/2026-12-07-gen3-framebuffer-alpha.md),
+  [depth in system RAM](docs/decisions/2026-12-07-gen3-depth-in-pool.md)).
+
 - **`nvidia` package: the GeForce FX 5200 (PCI 10DE:0322) is supported,
-  with its 2D engine.** A third NVIDIA generation (NV34) beside the
-  RIVA 128 and the GeForce 210/9500 GT. The VBE BIOS sets modes; the
-  card's own engine does GDI's and DirectDraw's solid fills and screen
-  copies, overlapping copies included, at 8, 16 and 32 bpp, and the
-  driver maps all 128 MB of video memory, so DirectDraw has 125.7 MB
-  where it had under 15 MB. No Direct3D yet. Measured on one PCI board
-  (GitHub issue 45): byte-exact blits and a clean 23-minute soak. The
-  card's video memory is not write-combined: on that board (a SiS 630
-  chipset) write-combining froze the machine within minutes in ordinary
-  use, Notepad included
+  with its 2D engine and Direct3D.** A third NVIDIA generation (NV34)
+  beside the RIVA 128 and the GeForce 210/9500 GT. The VBE BIOS sets
+  modes; the card's own engine does GDI's and DirectDraw's solid fills
+  and screen copies, overlapping copies included, at 8, 16 and 32 bpp,
+  and from this release every GDI raster operation, pattern brushes and
+  text, and page flips paced at 60 Hz. The driver maps all 128 MB of
+  video memory, so DirectDraw has 125.7 MB where it had under 15 MB.
+  Direct3D draws on the card's 3D engine with mipmaps, colour keys, DXT1,
+  DXT3 and DXT5, two texture stages, 16 and 24-bit Z and an 8-bit
+  stencil, through the DirectX 8 interface without pixel shaders:
+  V9XD32 passes (it draws at 32 bpp). Half-Life runs at 9.5 fps, half of
+  each frame spent sending data over PCI; OpenGL and Glide are drawn by
+  the CPU. Measured on one PCI board (GitHub issue 45): byte-exact blits
+  and a clean 23-minute soak. The card's video memory is not
+  write-combined: on that board (a SiS 630 chipset) write-combining
+  froze the machine within minutes in ordinary use, Notepad included
   ([record](docs/decisions/2026-12-06-nv34-no-shadow-freezes.md),
-  [results](docs/decisions/2026-12-06-nv34-config-b-and-full-bar1.md)).
+  [results](docs/decisions/2026-12-06-nv34-config-b-and-full-bar1.md),
+  [flips](docs/decisions/2026-12-06-nv34-page-flips.md),
+  [GDI](docs/decisions/2026-12-07-nv34-rops-and-pattern-brushes.md),
+  [Direct3D](docs/decisions/2026-12-07-nv34-direct3d-hal.md)).
+
+- **`ati` package: the Ryzen 5000 series' Radeon graphics (Cezanne, PCI
+  1002:1638) is claimed.** Modes come from the VBE BIOS, as with the
+  `vbe` package. The driver loads the chip's firmware through its
+  security processor at the first DirectDraw start, then does
+  DirectDraw's fills and copies on its SDMA engine and page flips
+  through the display hardware; it also turns on DisplayPort audio
+  after every mode set, which the BIOS leaves off. No Direct3D on the
+  engine yet. Measured on one owner's Ryzen 9 5900HX through remote
+  help. **Known issue:** at 800x600 in 16-bit colour the picture was
+  reported as horizontal stripes; 1024x768 is fine. That mode may not
+  have worked under `vbe` either; not settled
+  ([DP audio](docs/decisions/2026-12-06-cezanne-dp-audio-afmt-memory-power.md),
+  [engines](docs/decisions/2026-12-06-cezanne-psp-ring.md),
+  [issue](docs/issues/2026-12-06-cezanne-tier0-against-vbe.md)).
 
 - **`nvidia` package: the GeForce G210 (PCI 10DE:0A60) is claimed.** It is
   the GeForce 210's GT218 chip under the id its OEM boards carry; the

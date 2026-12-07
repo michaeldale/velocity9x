@@ -30,6 +30,7 @@
 #include "velocity9x/vi_ps11.h"
 #include "velocity9x/vi_ps20.h"
 #include "d3d_caps9.h"
+#include "velocity9x/blt_mask.h"
 
 /* Triangles a batch takes from one call: the arena holds 2 MiB, this is
  * 48 KiB of vertices. */
@@ -133,7 +134,22 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_oland_limits = {
     0ul,            /* bump_luminance */
     V9X_D3D_VI_CHUNK_TRIANGLES, /* batch_triangles: the CP's chunk */
     8192ul,         /* indexed_pool_vertices: v9x_d3d_vi_draw_indexed's */
-    1ul             /* indexed_two_units */
+    1ul,            /* indexed_two_units */
+    /* stencil_bits: D24S8's stencil plane beside the Z24 (slice 5f4,
+     * V9X_D3D_VI_STENCIL_OFFSET) */
+    8ul,
+    /* dx9_features: slices 5f1, 5f2, 5f3, 5f3b, 5f4, 5f5, 5f6, and the
+     * ps_3_0 lowering (5a-5e), so PS 3.0 (5f7) */
+    V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER |
+        V9X_D3D_DX9_SIZE | V9X_D3D_DX9_STENCIL | V9X_D3D_DX9_VOLUME |
+        V9X_D3D_DX9_POINT | V9X_D3D_DX9_PS30,
+    /* alpha_targets: an A8R8G8B8 target's alpha written (CB_TARGET_MASK
+     * bit 3) and read by DESTALPHA (d3d_vi_map.c), framebuffer alpha for
+     * 3DMark03 */
+    1ul,
+    /* luminance16: L16 as IMG_DATA_FORMAT_16 with an X, X, X, 1 swizzle
+     * (v9x_d3d_vi_luminance_format), 3DMark03's volume format */
+    1ul
 };
 
 /* The T# data format of a texture format the sampler reads, or UNKNOWN. */
@@ -167,6 +183,15 @@ static DWORD v9x_d3d_vi_format_of(const V9X_DD_SURFACE_LCL *surface,
                    ? V9X_VI_IMG_FORMAT_BC1
                    : format->dwFourCC == V9X_D3D_VI_FOURCC_DXT3
                          ? V9X_VI_IMG_FORMAT_BC2 : V9X_VI_IMG_FORMAT_BC3;
+    }
+    /* L16, unsigned, alpha one (limits.luminance16). */
+    if (v9x_d3d_vi_luminance_format(format->dwFlags, format->dwFourCC,
+                                    format->dwRGBBitCount,
+                                    format->dwRBitMask, &signed_format,
+                                    &signed_bytes)) {
+        *bytes_out = signed_bytes;
+        *has_alpha = 0ul;
+        return signed_format;
     }
     /* Q8W8V8U8 and V8U8, which the core publishes where pixel shaders run
      * and only a shader stage reads (step 6). */
@@ -565,6 +590,35 @@ static const V9X_D3D_VI_CUBE *v9x_d3d_vi_cube_at(DWORD offset)
     return 0;
 }
 
+/*
+ * Volumes (slice 5f5), remembered as cubes are: level 0's offset, its
+ * depth and the chain's levels, so a texture there samples as a volume.
+ * MaxVolumeExtent's side, 256: the claim, well inside the T#'s 8192.
+ */
+#define V9X_D3D_VI_VOLUMES       64ul
+#define V9X_D3D_VI_VOLUME_EXTENT 256ul
+
+typedef struct v9x_d3d_vi_volume {
+    DWORD base;                 /* level 0's offset; 0 for a free slot */
+    DWORD depth;
+    DWORD levels;
+} V9X_D3D_VI_VOLUME;
+
+static V9X_D3D_VI_VOLUME v9x_d3d_vi_volumes[V9X_D3D_VI_VOLUMES];
+
+/* The placed volume whose level 0 is at offset, or null. */
+static V9X_D3D_VI_VOLUME *v9x_d3d_vi_volume_at(DWORD offset)
+{
+    DWORD n;
+
+    for (n = 0ul; offset != 0ul && n < V9X_D3D_VI_VOLUMES; ++n) {
+        if (v9x_d3d_vi_volumes[n].base == offset) {
+            return &v9x_d3d_vi_volumes[n];
+        }
+    }
+    return 0;
+}
+
 /* A surface's DDSCAPS2, from its DDRAWI_DDRAWSURFACE_MORE; the runtime's
  * own halves are live while CreateSurface runs. */
 static DWORD v9x_d3d_vi_caps2(const V9X_DD_SURFACE_LCL *surface)
@@ -579,6 +633,101 @@ static DWORD v9x_d3d_vi_caps2(const V9X_DD_SURFACE_LCL *surface)
         return 0ul;
     }
     return *(const DWORD *)(more + V9X_DD_SURFACE_MORE_CAPS2);
+}
+
+/*
+ * DirectX 9 lightweight mip chains (V9X_DDSCAPS3_LIGHTWEIGHTMIPMAP): a top
+ * that create_surface placed with room for dwMipMapCount levels, in
+ * v9x_d3d_vi_chain_layout's order, remembered by the top's offset with its
+ * level count. The levels have no surfaces, so neither the attachment walk
+ * nor DirectDraw can find them; the sampler finds them from this record,
+ * and the core's TEXBLT fills them through v9x_d3d_vi_texture_level.
+ * Hashed by offset (256-aligned) into a window of slots, so a draw's
+ * lookup is a fixed few compares however many textures there are. A
+ * chain with no free slot in its window is placed as its top alone, as
+ * before this record. Shared by every process, as video memory is.
+ */
+#define V9X_D3D_VI_CHAINS        1024ul
+#define V9X_D3D_VI_CHAIN_WINDOW  8ul
+
+typedef struct v9x_d3d_vi_chain {
+    DWORD base;                 /* the top's offset; 0 for a free slot */
+    DWORD levels;
+} V9X_D3D_VI_CHAIN;
+
+static V9X_D3D_VI_CHAIN v9x_d3d_vi_chains[V9X_D3D_VI_CHAINS];
+
+static DWORD v9x_d3d_vi_chain_slot(DWORD offset, DWORD probe)
+{
+    return ((offset >> 8) + probe) & (V9X_D3D_VI_CHAINS - 1ul);
+}
+
+/* The lightweight chain whose top is at offset, or null. */
+static V9X_D3D_VI_CHAIN *v9x_d3d_vi_chain_at(DWORD offset)
+{
+    DWORD probe;
+
+    for (probe = 0ul; offset != 0ul && probe < V9X_D3D_VI_CHAIN_WINDOW;
+         ++probe) {
+        V9X_D3D_VI_CHAIN *chain =
+            &v9x_d3d_vi_chains[v9x_d3d_vi_chain_slot(offset, probe)];
+
+        if (chain->base == offset) {
+            return chain;
+        }
+    }
+    return 0;
+}
+
+/* A free slot in offset's window, or null. */
+static V9X_D3D_VI_CHAIN *v9x_d3d_vi_chain_free(DWORD offset)
+{
+    DWORD probe;
+
+    for (probe = 0ul; probe < V9X_D3D_VI_CHAIN_WINDOW; ++probe) {
+        V9X_D3D_VI_CHAIN *chain =
+            &v9x_d3d_vi_chains[v9x_d3d_vi_chain_slot(offset, probe)];
+
+        if (chain->base == 0ul) {
+            return chain;
+        }
+    }
+    return 0;
+}
+
+/*
+ * The levels of a lightweight chain whose top is surface: every level its
+ * edges allow, down to 1 x 1, when its DDRAWI_DDRAWSURFACE_MORE's DDSCAPS3
+ * marks it lightweight; 0 for any other surface. Windows 98's DirectDraw
+ * passes no count: dwMipMapCount there and in the surface description are
+ * 0, DDSD_MIPMAPCOUNT clear (the 4570). It needs none, because d3d9.dll
+ * makes a texture lightweight only when its levels are the whole chain
+ * (004A0270, Levels equal to the edges' count). A nonzero dwMipMapCount
+ * is taken when it is smaller, as a runtime that sends one means it.
+ */
+static DWORD v9x_d3d_vi_lightweight_levels(const V9X_DD_SURFACE_LCL *surface,
+                                           DWORD width, DWORD height)
+{
+    const BYTE *more;
+    DWORD longest = width > height ? width : height;
+    DWORD possible = 1ul;
+    DWORD count;
+
+    if (surface->lpSurfMore == 0ul) {
+        return 0ul;
+    }
+    more = (const BYTE *)surface->lpSurfMore;
+    if (IsBadReadPtr(more, V9X_DD_SURFACE_MORE_CAPS3 + 4ul) ||
+        (*(const DWORD *)(more + V9X_DD_SURFACE_MORE_CAPS3) &
+         V9X_DDSCAPS3_LIGHTWEIGHTMIPMAP) == 0ul) {
+        return 0ul;
+    }
+    while (longest > 1ul && possible < V9X_VI_MIP_LEVELS_MAX) {
+        longest >>= 1;
+        ++possible;
+    }
+    count = *(const DWORD *)(more + V9X_DD_SURFACE_MORE_MIPMAPCOUNT);
+    return count != 0ul && count < possible ? count : possible;
 }
 
 /* The face a surface's DDSCAPS2 names, 0-5 from +X, or 6 for none or
@@ -603,6 +752,8 @@ static void v9x_d3d_vi_resolve_texture(const V9X_R3D_TEXTURE *sampler,
     const V9X_DD_SURFACE_LCL *surface =
         (const V9X_DD_SURFACE_LCL *)sampler->object;
     const V9X_D3D_VI_CUBE *cube;
+    const V9X_D3D_VI_CHAIN *chain;
+    const V9X_D3D_VI_VOLUME *volume;
     DWORD bytes = 0ul;
     DWORD has_alpha = 0ul;
     DWORD snorm = 0ul;
@@ -613,6 +764,8 @@ static void v9x_d3d_vi_resolve_texture(const V9X_R3D_TEXTURE *sampler,
     texture->key = 0ul;
     texture->cube = 0ul;
     texture->snorm = 0ul;
+    texture->volume = 0ul;
+    texture->depth = 0ul;
     if (surface == 0 || surface->lpGbl == 0 ||
         (surface->ddsCaps & V9X_DDSCAPS_TEXTURE) == 0ul ||
         (surface->ddsCaps & V9X_DDSCAPS_SYSTEMMEMORY) != 0ul ||
@@ -654,6 +807,19 @@ static void v9x_d3d_vi_resolve_texture(const V9X_R3D_TEXTURE *sampler,
     if (cube != 0) {
         texture->cube = 1ul;
         texture->levels = cube->levels;
+        return;
+    }
+    /* A volume (slice 5f5): its depth and levels from the placement. */
+    volume = v9x_d3d_vi_volume_at(offset);
+    if (volume != 0) {
+        texture->volume = 1ul;
+        texture->depth = volume->depth;
+        texture->levels = volume->levels;
+        return;
+    }
+    chain = v9x_d3d_vi_chain_at(offset);
+    if (chain != 0) {
+        texture->levels = chain->levels;
         return;
     }
     if ((surface->ddsCaps & V9X_DDSCAPS_MIPMAP) != 0ul) {
@@ -832,6 +998,8 @@ static int v9x_d3d_vi_prepare(const V9X_R3D_DRAW *draw,
      * batch; the TL2 VS, and unit 1's pairs as a second stream. */
     if (ps == V9X_D3D_VI_PS_BUILT && built.two_units != 0ul) {
         p->two_units = 1;
+        /* Unit 1's border is entry 1 (v9x_d3d_vi_put_program). */
+        p->unit1.texture_border_ptr = 1ul;
         v9x_vi_3d_texture_sharps(&p->state, p->table + V9X_VI_TWO_UNIT_T0);
         v9x_vi_3d_texture_sharps(&p->unit1, p->table + V9X_VI_TWO_UNIT_T1);
         p->state.texture_low = 0ul;
@@ -867,11 +1035,100 @@ static DWORD v9x_d3d_vi_arena_copy(const v9x_u32 *words, DWORD count,
     return gpu_low;
 }
 
+/*
+ * Slice 5f3's border colour table: one 16-byte entry (four floats) for
+ * each unit, entry n for unit or sampler n, whose S# names it with
+ * BORDER_COLOR_PTR n and BORDER_COLOR_TYPE REGISTER; the draw's
+ * TA_BC_BASE_ADDR points at the table, which goes into the arena with
+ * the batch (256-aligned, as every arena block is). The sampler returns
+ * an entry as it is, past the T#'s swizzle, so an entry holds the
+ * D3DCOLOR's channels in the order the unit's lookups give them: R G B A
+ * for a shader's (texture_rgba), B G R A in memory order for the
+ * fixed-function PS's. Measured on the 4570 (V9XD9 Sampler9, 2026-12-07):
+ * memory order in both drew a shader's border with red and blue
+ * exchanged. Static, as HAL stacks are small; built and copied within
+ * one draw.
+ */
+#define V9X_D3D_VI_BORDER_ENTRIES 16ul
+
+/* An 8-bit channel as the float on [0, 1] an entry holds, as its bits. */
+static v9x_u32 v9x_d3d_vi_channel(DWORD value)
+{
+    union {
+        float value;
+        v9x_u32 bits;
+    } converted;
+
+    converted.value = (float)(long)value / 255.0f;
+    return converted.bits;
+}
+
+static v9x_u32 v9x_d3d_vi_border_table[V9X_D3D_VI_BORDER_ENTRIES * 4ul];
+static DWORD v9x_d3d_vi_border_entries;
+
+static void v9x_d3d_vi_border_reset(void)
+{
+    v9x_d3d_vi_border_entries = 0ul;
+}
+
+/* Unit index's border: its pointer, and for a REGISTER colour its entry. */
+static void v9x_d3d_vi_border_note(struct v9x_vi_tl_draw *unit,
+                                   DWORD index)
+{
+    v9x_u32 *entry;
+    DWORD colour;
+
+    if (index >= V9X_D3D_VI_BORDER_ENTRIES) {
+        return;
+    }
+    unit->texture_border_ptr = index;
+    if (unit->texture_border_type != V9X_VI_BORDER_REGISTER) {
+        return;
+    }
+    while (v9x_d3d_vi_border_entries <= index) {
+        entry = v9x_d3d_vi_border_table + 4ul * v9x_d3d_vi_border_entries;
+        entry[0] = entry[1] = entry[2] = entry[3] = 0ul;
+        ++v9x_d3d_vi_border_entries;
+    }
+    colour = unit->texture_border_color;
+    entry = v9x_d3d_vi_border_table + 4ul * index;
+    entry[0] = v9x_d3d_vi_channel(unit->texture_rgba != 0ul
+                                      ? (colour >> 16) & 0xfful
+                                      : colour & 0xfful);
+    entry[1] = v9x_d3d_vi_channel((colour >> 8) & 0xfful);
+    entry[2] = v9x_d3d_vi_channel(unit->texture_rgba != 0ul
+                                      ? colour & 0xfful
+                                      : (colour >> 16) & 0xfful);
+    entry[3] = v9x_d3d_vi_channel((colour >> 24) & 0xfful);
+}
+
+/* The noted entries into the arena and state's border_low; 1 when there
+ * were none, or when they went. */
+static int v9x_d3d_vi_border_put(struct v9x_vi_tl_draw *state)
+{
+    state->border_low = 0ul;
+    if (v9x_d3d_vi_border_entries == 0ul) {
+        return 1;
+    }
+    state->border_low = v9x_d3d_vi_arena_copy(
+        v9x_d3d_vi_border_table, 4ul * v9x_d3d_vi_border_entries, 0ul);
+    return state->border_low != 0ul;
+}
+
 /* A batch's built PS and two-unit table into the arena, ahead of its
  * vertices. A built PS is followed by the pad (V9X_VI_CP_SHADER_PAD), so
- * the batch may skip the shader-cache sync. */
+ * the batch may skip the shader-cache sync. The border table with them
+ * (slice 5f3), from the colours the units kept. */
 static int v9x_d3d_vi_put_program(V9X_D3D_VI_PREPARED *p)
 {
+    v9x_d3d_vi_border_reset();
+    v9x_d3d_vi_border_note(&p->state, 0ul);
+    if (p->two_units) {
+        v9x_d3d_vi_border_note(&p->unit1, 1ul);
+    }
+    if (!v9x_d3d_vi_border_put(&p->state)) {
+        return 0;
+    }
     if (p->ps_dwords != 0ul) {
         p->state.ps_low = v9x_d3d_vi_arena_copy(v9x_d3d_vi_built_ps,
                                                 p->ps_dwords,
@@ -1156,6 +1413,24 @@ static v9x_u32 v9x_d3d_vi_ps_table[V9X_VI_PS11_TABLE_DWORDS];
  * static, as HAL stacks are small. */
 static V9X_R3D_DRAW v9x_d3d_vi_ps_plain;
 
+/*
+ * A shader draw exports R G B A through a component swap (ALT, or STD_REV
+ * for RGB565), where the map's state is for the fixed-function PS's
+ * memory-order export, B G R A. CB_TARGET_MASK and CB_BLEND_RED..ALPHA
+ * name export channels (radeonsi writes GL's RGBA mask and colour to them
+ * whatever the format's swap), so red and blue are exchanged in both.
+ */
+static void v9x_d3d_vi_export_rgba(struct v9x_vi_tl_draw *state)
+{
+    v9x_u32 mask = state->target_mask;
+    v9x_u32 red = state->blend_red;
+
+    state->target_mask = (mask & ~5ul) | ((mask & 1ul) << 2) |
+                         ((mask >> 2) & 1ul);
+    state->blend_red = state->blend_blue;
+    state->blend_blue = red;
+}
+
 /* The entry for this shader and draw: found, or the next one taken and
  * its program translated for SI. Null when it does not translate. */
 static V9X_D3D_VI_PS_ENTRY *v9x_d3d_vi_ps_entry(const V9X_R3D_SHADER *shader,
@@ -1261,6 +1536,8 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
     none.levels = 1ul;
     none.cube = 0ul;
     none.snorm = 0ul;
+    none.volume = 0ul;
+    none.depth = 0ul;
     reason = v9x_d3d_vi_map_draw(&v9x_d3d_vi_ps_plain, &none, 0, high,
                                  heap_low, v9x_d3d_vi_depth_bytes(draw),
                                  &state, 0, &ps, &built);
@@ -1275,6 +1552,7 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
         v9x_d3d_vi_ps_table[index] = 0ul;
     }
     sampled = shader->program->samples;
+    v9x_d3d_vi_border_reset();
     for (stage = 0ul; stage < V9X_R3D_SHADER_STAGES; ++stage) {
         if ((sampled & (1ul << stage)) == 0ul ||
             shader->texture[stage].object == 0) {
@@ -1285,6 +1563,10 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
         v9x_d3d_vi_resolve_texture(&shader->texture[stage], &resolved);
         reason = v9x_d3d_vi_map_shader_unit(&shader->texture[stage],
                                             &resolved, high, heap_low, &unit);
+        /* 1.1's lookups take two coordinates: no volume (slice 5f5). */
+        if (reason == V9X_D3D_VI_REFUSE_NONE && resolved.volume != 0ul) {
+            reason = V9X_D3D_VI_REFUSE_TEXTURE_SHAPE;
+        }
         if (reason != V9X_D3D_VI_REFUSE_NONE) {
             v9x_d3d_vi_count_refusal(draw, reason);
             V9X_TIME_END(V9X_TIME_DECODE, started);
@@ -1296,6 +1578,7 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
             V9X_TIME_END(V9X_TIME_DECODE, started);
             return 0;
         }
+        v9x_d3d_vi_border_note(&unit, stage);
         v9x_vi_3d_texture_sharps(&unit, sharps);
         for (index = 0ul; index < 8ul; ++index) {
             v9x_d3d_vi_ps_table[V9X_VI_PS11_T_SHARP + 8ul * stage + index] =
@@ -1335,6 +1618,7 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
     state.texture_low = 0ul;
     state.target_swap = draw->target.format == V9X_R3D_FORMAT_RGB565
                             ? V9X_VI_CB_SWAP_STD_REV : V9X_VI_CB_SWAP_ALT;
+    v9x_d3d_vi_export_rgba(&state);
     state.vs_low = v9x_vi_cp_shader_low(V9X_VI_CP_SLOT_VS_WIDE);
     state.vs_vgprs = V9X_SI_WIDE_VS_VGPRS;
     state.vertex_stride = V9X_SI_WIDE_VERTEX_BYTES;
@@ -1362,6 +1646,11 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
                             chunk * 3ul * V9X_D3D_VI_WIDE_DWORDS, 0ul)
                       : 0ul;
         if (gpu_low == 0ul) {
+            V9X_TIME_END(V9X_TIME_DECODE, started);
+            return 0;
+        }
+        /* The border table with the chunk (slice 5f3). */
+        if (!v9x_d3d_vi_border_put(&state)) {
             V9X_TIME_END(V9X_TIME_DECODE, started);
             return 0;
         }
@@ -1427,6 +1716,7 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
 #define V9X_D3D_VI_PS9_ENTRIES   8ul
 #define V9X_D3D_VI_PS9_CHUNK     128ul
 #define V9X_D3D_VI_PS9_DCL_CUBE  3ul
+#define V9X_D3D_VI_PS9_DCL_VOLUME 4ul
 
 typedef struct v9x_d3d_vi_ps9_entry {
     const V9X_SM_PROGRAM *program;      /* null: an empty entry */
@@ -1442,12 +1732,23 @@ typedef struct v9x_d3d_vi_ps9_entry {
     DWORD vgprs;
     DWORD kills;
     DWORD depth;            /* it exports oDepth to MRTZ */
+    DWORD position;         /* it reads vPos: POS_X/Y_FLOAT */
+    DWORD face;             /* it reads vFace: FRONT_FACE */
+    DWORD table_dwords;     /* the table it reads (c32 up: longer) */
+    /* The kernel: code, or the one long buffer when it did not fit. */
+    const v9x_u32 *at;
     v9x_u32 code[V9X_D3D_VI_PS9_CODE_MAX];
 } V9X_D3D_VI_PS9_ENTRY;
 
 static V9X_D3D_VI_PS9_ENTRY v9x_d3d_vi_ps9_cache[V9X_D3D_VI_PS9_ENTRIES];
 static DWORD v9x_d3d_vi_ps9_next = 0ul;
-static v9x_u32 v9x_d3d_vi_ps9_table[V9X_VI_PS20_TABLE_DWORDS];
+/* One kernel too long for an entry's code (a ps_3_0 up to 512 slots,
+ * vi_ps20.h's WORDS_MAX) lives here, for the entry long_owner names;
+ * another long one takes it and that entry is emptied. */
+#define V9X_D3D_VI_PS9_NO_OWNER  0xfffffffful
+static v9x_u32 v9x_d3d_vi_ps9_long[V9X_VI_PS20_WORDS_MAX];
+static DWORD v9x_d3d_vi_ps9_long_owner = V9X_D3D_VI_PS9_NO_OWNER;
+static v9x_u32 v9x_d3d_vi_ps9_table[V9X_VI_PS20_TABLE30_DWORDS];
 
 /* The entry for this shader and draw: found, or the next one taken and
  * its program translated for SI. Null when it does not translate. */
@@ -1463,6 +1764,7 @@ static V9X_D3D_VI_PS9_ENTRY *v9x_d3d_vi_ps9_entry(
     struct v9x_vi_ps20_info info;
     V9X_D3D_VI_PS9_ENTRY *entry;
     DWORD n;
+    v9x_status status;
 
     for (n = 0ul; n < V9X_D3D_VI_PS9_ENTRIES; ++n) {
         entry = &v9x_d3d_vi_ps9_cache[n];
@@ -1486,9 +1788,22 @@ static V9X_D3D_VI_PS9_ENTRY *v9x_d3d_vi_ps9_entry(
     desc.projected = projected;
     max1x.f = V9X_D3D_CAPS9_PS1X_MAX;
     desc.max1x = max1x.bits;
-    if (v9x_vi_ps20_build(entry->code, V9X_D3D_VI_PS9_CODE_MAX,
-                          shader->program, &desc, &info) != V9X_STATUS_OK ||
-        v9x_si_shader_from_vi(entry->code, info.words, 0) != V9X_STATUS_OK) {
+    entry->at = entry->code;
+    status = v9x_vi_ps20_build(entry->code, V9X_D3D_VI_PS9_CODE_MAX,
+                               shader->program, &desc, &info);
+    if (status == V9X_STATUS_INSUFFICIENT_MEMORY) {
+        if (v9x_d3d_vi_ps9_long_owner != V9X_D3D_VI_PS9_NO_OWNER) {
+            v9x_d3d_vi_ps9_cache[v9x_d3d_vi_ps9_long_owner].program = 0;
+        }
+        v9x_d3d_vi_ps9_long_owner = n;
+        entry->at = v9x_d3d_vi_ps9_long;
+        status = v9x_vi_ps20_build(v9x_d3d_vi_ps9_long,
+                                   V9X_VI_PS20_WORDS_MAX, shader->program,
+                                   &desc, &info);
+    }
+    if (status != V9X_STATUS_OK ||
+        v9x_si_shader_from_vi((v9x_u32 *)entry->at, info.words, 0) !=
+            V9X_STATUS_OK) {
         return 0;
     }
     entry->program = shader->program;
@@ -1504,6 +1819,9 @@ static V9X_D3D_VI_PS9_ENTRY *v9x_d3d_vi_ps9_entry(
     entry->vgprs = info.vgprs;
     entry->kills = info.kills;
     entry->depth = info.depth;
+    entry->position = info.position;
+    entry->face = info.face;
+    entry->table_dwords = info.table_dwords;
     return entry;
 }
 
@@ -1528,16 +1846,18 @@ static int v9x_d3d_vi_ps9_lookup1x(v9x_u32 op)
     }
 }
 
-/* The samplers the program declares, and which of them as cubes; for a
- * 1.x program, the stages its lookups sample (their destinations'
- * numbers), their type left to the textures. */
+/* The samplers the program declares, and which of them as cubes and as
+ * volumes (slice 5f5); for a 1.x program, the stages its lookups sample
+ * (their destinations' numbers), their type left to the textures. */
 static void v9x_d3d_vi_ps9_declared(const V9X_SM_PROGRAM *program,
-                                    DWORD *declared, DWORD *cubes)
+                                    DWORD *declared, DWORD *cubes,
+                                    DWORD *volumes)
 {
     DWORD i;
 
     *declared = 0ul;
     *cubes = 0ul;
+    *volumes = 0ul;
     for (i = 0ul; i < program->count; ++i) {
         const V9X_SM_INST *inst = &program->inst[i];
 
@@ -1556,6 +1876,9 @@ static void v9x_d3d_vi_ps9_declared(const V9X_SM_PROGRAM *program,
         *declared |= 1ul << inst->dst.index;
         if (inst->imm[2] == V9X_D3D_VI_PS9_DCL_CUBE) {
             *cubes |= 1ul << inst->dst.index;
+        }
+        if (inst->imm[2] == V9X_D3D_VI_PS9_DCL_VOLUME) {
+            *volumes |= 1ul << inst->dst.index;
         }
     }
 }
@@ -1579,6 +1902,7 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     DWORD heap_low;
     DWORD declared;
     DWORD cubes;
+    DWORD volumes;
     DWORD unbound = 0ul;
     DWORD sampler;
     DWORD index;
@@ -1615,6 +1939,8 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     none.levels = 1ul;
     none.cube = 0ul;
     none.snorm = 0ul;
+    none.volume = 0ul;
+    none.depth = 0ul;
     reason = v9x_d3d_vi_map_draw(&v9x_d3d_vi_ps_plain, &none, 0, high,
                                  heap_low, v9x_d3d_vi_depth_bytes(draw),
                                  &state, 0, &ps, &built);
@@ -1629,7 +1955,8 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     for (index = 0ul; index < V9X_VI_PS20_TABLE_DWORDS; ++index) {
         v9x_d3d_vi_ps9_table[index] = 0ul;
     }
-    v9x_d3d_vi_ps9_declared(shader->program, &declared, &cubes);
+    v9x_d3d_vi_ps9_declared(shader->program, &declared, &cubes, &volumes);
+    v9x_d3d_vi_border_reset();
     for (sampler = 0ul; sampler < V9X_R3D_SHADER9_SAMPLERS; ++sampler) {
         if ((declared & (1ul << sampler)) == 0ul) {
             continue;
@@ -1645,7 +1972,11 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
         if (ps1x && resolved.cube != 0ul) {
             cubes |= 1ul << sampler;    /* 1.x: the texture decides */
         }
-        if ((resolved.cube != 0ul) != ((cubes & (1ul << sampler)) != 0ul)) {
+        /* A volume where the program declares one, and only there
+         * (slice 5f5): a 1.x program declares none. */
+        if ((resolved.cube != 0ul) != ((cubes & (1ul << sampler)) != 0ul) ||
+            (resolved.volume != 0ul) !=
+                ((volumes & (1ul << sampler)) != 0ul)) {
             v9x_d3d_vi_count_refusal(draw, V9X_D3D_VI_REFUSE_STATE);
             V9X_TIME_END(V9X_TIME_DECODE, started);
             return 0;
@@ -1662,6 +1993,7 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
             V9X_TIME_END(V9X_TIME_DECODE, started);
             return 0;
         }
+        v9x_d3d_vi_border_note(&unit, sampler);
         v9x_vi_3d_texture_sharps(&unit, sharps);
         for (index = 0ul; index < 8ul; ++index) {
             v9x_d3d_vi_ps9_table[V9X_VI_PS20_T_SHARP + 8ul * sampler +
@@ -1675,6 +2007,10 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     v9x_vi_ps20_constants(shader->program, shader->constants,
                           V9X_R3D_SHADER9_CONSTANTS,
                           v9x_d3d_vi_ps9_table + V9X_VI_PS20_CONST_TABLE);
+    v9x_vi_ps20_ints(shader->program, shader->ints,
+                     v9x_d3d_vi_ps9_table + V9X_VI_PS20_CONST_TABLE);
+    v9x_vi_ps20_bools(shader->program, shader->bools,
+                      v9x_d3d_vi_ps9_table + V9X_VI_PS20_CONST_TABLE);
     if (ps1x) {
         v9x_vi_ps20_bump((const float (*)[4])shader->bump,
                          v9x_d3d_vi_ps9_table + V9X_VI_PS20_CONST_TABLE);
@@ -1707,6 +2043,7 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     state.texture_low = 0ul;
     state.target_swap = draw->target.format == V9X_R3D_FORMAT_RGB565
                             ? V9X_VI_CB_SWAP_STD_REV : V9X_VI_CB_SWAP_ALT;
+    v9x_d3d_vi_export_rgba(&state);
     state.vs_low = v9x_vi_cp_shader_low(V9X_VI_CP_SLOT_VS_WIDE9);
     state.vs_vgprs = V9X_SI_WIDE9_VS_VGPRS;
     state.vertex_stride = V9X_SI_WIDE9_VERTEX_BYTES;
@@ -1715,6 +2052,8 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     state.ps_sgprs = entry->sgprs;
     state.ps_kill = entry->kills;
     state.ps_z_export = entry->depth;
+    state.ps_position = entry->position;
+    state.ps_face = entry->face;
     state.shader_high = state.target_high;
     state.vertex_high = state.target_high;
     state.fence_high = state.target_high;
@@ -1723,11 +2062,11 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     while (triangle_count != 0ul) {
         chunk = triangle_count > V9X_D3D_VI_PS9_CHUNK ? V9X_D3D_VI_PS9_CHUNK
                                                       : triangle_count;
-        ps_low = v9x_d3d_vi_arena_copy(entry->code, entry->words,
+        ps_low = v9x_d3d_vi_arena_copy(entry->at, entry->words,
                                        V9X_VI_CP_SHADER_PAD);
         table_low = ps_low != 0ul
                         ? v9x_d3d_vi_arena_copy(v9x_d3d_vi_ps9_table,
-                                                V9X_VI_PS20_TABLE_DWORDS, 0ul)
+                                                entry->table_dwords, 0ul)
                         : 0ul;
         gpu_low = table_low != 0ul
                       ? v9x_d3d_vi_arena_copy(
@@ -1735,6 +2074,11 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
                             chunk * 3ul * V9X_R3D_SHADER9_FLOATS, 0ul)
                       : 0ul;
         if (gpu_low == 0ul) {
+            V9X_TIME_END(V9X_TIME_DECODE, started);
+            return 0;
+        }
+        /* The border table with the chunk (slice 5f3). */
+        if (!v9x_d3d_vi_border_put(&state)) {
             V9X_TIME_END(V9X_TIME_DECODE, started);
             return 0;
         }
@@ -1845,7 +2189,7 @@ static int v9x_d3d_vi_rect_draw(struct v9x_vi_tl_draw *state,
  * (vi_cp.c).
  */
 int v9x_d3d_vi_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
-                          DWORD value, int wait)
+                          DWORD value, DWORD mask, int wait)
 {
     struct v9x_vi_tl_draw state;
     DWORD high;
@@ -1854,10 +2198,19 @@ int v9x_d3d_vi_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
     DWORD rows;
     DWORD index;
     DWORD bytes;
+    int stencil;
     float z;
 
     (void)wait;
     bytes = v9x_d3d_depth_bytes_per_pixel(surface);
+    stencil = v9x_d3d_depth_has_stencil(surface);
+    /* Masked fills are a D24S8's: its depth (00FFFFFFh) or stencil
+     * (FF000000h) alone (slice 5f4). */
+    if (mask != 0ul && (!stencil ||
+                        (mask != V9X_BLT_MASK_DEPTH24 &&
+                         mask != V9X_BLT_MASK_STENCIL8))) {
+        return V9X_BLT_DECLINED;
+    }
     if (surface == 0 || rect == 0 || surface->lpGbl == 0 ||
         surface->lpGbl->lPitch <= 0l || !v9x_d3d_vi_ready() ||
         (bytes != 2ul && bytes != 4ul) ||
@@ -1891,9 +2244,26 @@ int v9x_d3d_vi_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
     state.depth_low = state.target_low;
     state.depth_high = high;
     state.depth_func = V9X_VI_ZFUNC_ALWAYS;
-    state.depth_write = 1ul;
+    state.depth_write = mask != V9X_BLT_MASK_STENCIL8 ? 1ul : 0ul;
     state.depth_pitch = state.pitch_pixels;
     state.depth_height = rows;
+    /* A D24S8's stencil plane takes the value's top byte by REPLACE under
+     * ALWAYS, unless the fill is its depth's alone. */
+    if (stencil) {
+        state.stencil_low = state.depth_low +
+                            V9X_D3D_VI_STENCIL_OFFSET(
+                                (DWORD)surface->lpGbl->lPitch, rows);
+        if (mask != V9X_BLT_MASK_DEPTH24) {
+            state.stencil_enable = 1ul;
+            state.stencil_func = V9X_VI_ZFUNC_ALWAYS;
+            state.stencil_fail = V9X_VI_STENCIL_REPLACE_TEST;
+            state.stencil_zfail = V9X_VI_STENCIL_REPLACE_TEST;
+            state.stencil_pass = V9X_VI_STENCIL_REPLACE_TEST;
+            state.stencil_ref = (value >> 24) & 0xfful;
+            state.stencil_mask = 0xfful;
+            state.stencil_write_mask = 0xfful;
+        }
+    }
     state.vs_low = v9x_vi_cp_shader_low(V9X_VI_CP_SLOT_VS);
     state.ps_low = v9x_vi_cp_shader_low(V9X_VI_CP_SLOT_PS_FIRST +
                                         V9X_VI_PS_COLOUR);
@@ -2021,6 +2391,97 @@ int v9x_d3d_vi_color_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
         return V9X_BLT_DECLINED;
     }
     return V9X_BLT_DONE;
+}
+
+/* A surface's volume depth, ddsCapsEx.dwCaps4 in its
+ * DDRAWI_DDRAWSURFACE_MORE (slice 5f5); 0 when unreadable. */
+static DWORD v9x_d3d_vi_volume_depth(const V9X_DD_SURFACE_LCL *surface)
+{
+    const BYTE *more;
+
+    if (surface->lpSurfMore == 0ul) {
+        return 0ul;
+    }
+    more = (const BYTE *)surface->lpSurfMore;
+    if (IsBadReadPtr(more, V9X_DD_SURFACE_MORE_CAPS4 + 4ul)) {
+        return 0ul;
+    }
+    return *(const DWORD *)(more + V9X_DD_SURFACE_MORE_CAPS4);
+}
+
+/*
+ * A video-memory volume (slice 5f5), placed whole in
+ * v9x_vi_3d_volume_layout's order: the runtime hands the chain as one
+ * list, level 0 first, each level its width and height with its depth in
+ * dwCaps4 (the 4570, 2026-12-07). Each level's lSlicePitch (dwBlockSizeY)
+ * is set to its slice's bytes, which the core's VOLUMEBLT copies by.
+ * Remembered by level 0's offset. Declined, for DirectDraw to place, when
+ * the format is DXT, a side is not a power of two, the levels do not
+ * halve, or no slot is free; such a volume is not sampled as one.
+ */
+static DWORD v9x_d3d_vi_create_volume(V9X_DDHAL_CREATESURFACEDATA *data,
+                                      DWORD format, DWORD bytes)
+{
+    V9X_DD_SURFACE_LCL **list = (V9X_DD_SURFACE_LCL **)data->lplpSList;
+    v9x_u32 offsets[V9X_VI_MIP_LEVELS_MAX];
+    v9x_u32 slices[V9X_VI_MIP_LEVELS_MAX];
+    v9x_u32 pitches[V9X_VI_MIP_LEVELS_MAX];
+    v9x_u32 total;
+    V9X_D3D_VI_VOLUME *slot = 0;
+    DWORD width = (DWORD)list[0]->lpGbl->wWidth;
+    DWORD height = (DWORD)list[0]->lpGbl->wHeight;
+    DWORD depth = v9x_d3d_vi_volume_depth(list[0]);
+    DWORD levels = data->dwSCnt;
+    DWORD w = width;
+    DWORD h = height;
+    DWORD d = depth;
+    DWORD level;
+    DWORD base;
+
+    if (V9X_VI_IMG_FORMAT_IS_BC(format) || depth == 0ul ||
+        depth > V9X_D3D_VI_VOLUME_EXTENT ||
+        width > V9X_D3D_VI_VOLUME_EXTENT ||
+        height > V9X_D3D_VI_VOLUME_EXTENT ||
+        !v9x_vi_3d_volume_layout(bytes, width, height, depth, levels,
+                                 offsets, slices, pitches, &total)) {
+        return V9X_DDHAL_DRIVER_NOTHANDLED;
+    }
+    for (level = 0ul; level < levels; ++level) {
+        const V9X_DD_SURFACE_LCL *member = list[level];
+
+        if (member == 0 || member->lpGbl == 0 ||
+            (member->ddsCaps & V9X_DDSCAPS_SYSTEMMEMORY) != 0ul ||
+            (DWORD)member->lpGbl->wWidth != w ||
+            (DWORD)member->lpGbl->wHeight != h ||
+            v9x_d3d_vi_volume_depth(member) != d) {
+            return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
+        pitches[level] *= bytes;
+        w = w > 1ul ? w >> 1 : 1ul;
+        h = h > 1ul ? h >> 1 : 1ul;
+        d = d > 1ul ? d >> 1 : 1ul;
+    }
+    for (level = 0ul; level < V9X_D3D_VI_VOLUMES; ++level) {
+        if (v9x_d3d_vi_volumes[level].base == 0ul) {
+            slot = &v9x_d3d_vi_volumes[level];
+            break;
+        }
+    }
+    if (slot == 0 ||
+        v9x_d3d_place_chain(data, V9X_D3D_VI_SURFACE_ALIGN, total, offsets,
+                            pitches, &base) != 0ul) {
+        return V9X_DDHAL_DRIVER_NOTHANDLED;
+    }
+    for (level = 0ul; level < levels; ++level) {
+        list[level]->lpGbl->dwBlockSizeY = slices[level];
+    }
+    slot->base = base;
+    slot->depth = depth;
+    slot->levels = levels;
+    ++v9x_hal->d3d_diagnostics.texture_placed;
+    v9x_hal->d3d_diagnostics.texture_placed_bytes += total;
+    data->ddRVal = V9X_DD_OK;
+    return V9X_DDHAL_DRIVER_HANDLED;
 }
 
 /*
@@ -2204,6 +2665,22 @@ static DWORD v9x_d3d_vi_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
                      ~(V9X_D3D_VI_ROW_ALIGN - 1ul);
         rows[0] = (height + V9X_D3D_VI_DEPTH_TILE_ROWS - 1ul) &
                   ~(V9X_D3D_VI_DEPTH_TILE_ROWS - 1ul);
+        /* A D24S8 (slice 5f4): the DB keeps stencil in a plane of its
+         * own, a byte a pixel in the depth's tile mode and size, which
+         * goes in the same block after the depth (the map finds it with
+         * V9X_D3D_VI_STENCIL_OFFSET). */
+        if (v9x_d3d_depth_has_stencil(surface)) {
+            offsets[0] = 0ul;
+            total = V9X_D3D_VI_STENCIL_OFFSET(pitches[0], rows[0]) +
+                    (pitches[0] / bytes) * rows[0];
+            if (v9x_d3d_place_chain(data, V9X_D3D_VI_SURFACE_ALIGN, total,
+                                    offsets, pitches, &base) != 0ul) {
+                return V9X_DDHAL_DRIVER_NOTHANDLED;
+            }
+            ++v9x_hal->d3d_diagnostics.texture_placed;
+            data->ddRVal = V9X_DD_OK;
+            return V9X_DDHAL_DRIVER_HANDLED;
+        }
     } else {
         if ((surface->ddsCaps & V9X_DDSCAPS_TEXTURE) == 0ul ||
             width > v9x_d3d_vi_limits.texture_size_max ||
@@ -2213,6 +2690,9 @@ static DWORD v9x_d3d_vi_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
         format = v9x_d3d_vi_format_of(surface, &bytes, &has_alpha, &snorm);
         if (format == V9X_D3D_VI_TEXTURE_UNKNOWN) {
             return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
+        if ((v9x_d3d_vi_caps2(surface) & V9X_DDSCAPS2_VOLUME) != 0ul) {
+            return v9x_d3d_vi_create_volume(data, format, bytes);
         }
         if ((v9x_d3d_vi_caps2(surface) & V9X_DDSCAPS2_CUBEMAP) != 0ul) {
             return v9x_d3d_vi_create_cube(data, format, bytes);
@@ -2256,6 +2736,28 @@ static DWORD v9x_d3d_vi_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
             if (v9x_d3d_place_chain(data, V9X_D3D_VI_SURFACE_ALIGN, total,
                                     offsets, pitches, &base) != 0ul) {
                 return V9X_DDHAL_DRIVER_NOTHANDLED;
+            }
+            ++v9x_hal->d3d_diagnostics.texture_placed;
+            v9x_hal->d3d_diagnostics.texture_placed_bytes += total;
+            data->ddRVal = V9X_DD_OK;
+            return V9X_DDHAL_DRIVER_HANDLED;
+        }
+        /* A DirectX 9 lightweight chain: its top alone, with room after it
+         * for the levels the layout puts there (the note above
+         * v9x_d3d_vi_chains). A chain that does not fit is placed as its
+         * top alone; one with no slot to be remembered in keeps its room
+         * and samples its top alone. */
+        level = v9x_d3d_vi_lightweight_levels(surface, width, height);
+        if (level > 1ul &&
+            v9x_d3d_vi_chain_layout(format, bytes, width, height, level,
+                                    offsets, pitches, &total) &&
+            v9x_d3d_place_chain(data, V9X_D3D_VI_SURFACE_ALIGN, total,
+                                offsets, pitches, &base) == 0ul) {
+            V9X_D3D_VI_CHAIN *slot = v9x_d3d_vi_chain_free(base);
+
+            if (slot != 0) {
+                slot->base = base;
+                slot->levels = level;
             }
             ++v9x_hal->d3d_diagnostics.texture_placed;
             v9x_hal->d3d_diagnostics.texture_placed_bytes += total;
@@ -2612,12 +3114,67 @@ static void v9x_d3d_vi_destroy_surface(V9X_DDHAL_DESTROYSURFACEDATA *data)
     offset = surface != 0 && surface->lpGbl != 0 ? v9x_surface_offset(surface)
                                                  : 0xfffffffful;
     if (v9x_d3d_place_release(data, V9X_D3D_VI_SURFACE_ALIGN)) {
+        V9X_D3D_VI_CHAIN *chain = v9x_d3d_vi_chain_at(offset);
+        V9X_D3D_VI_VOLUME *volume = v9x_d3d_vi_volume_at(offset);
+
         for (n = 0ul; n < V9X_D3D_VI_CUBES; ++n) {
             if (v9x_d3d_vi_cubes[n].base == offset) {
                 v9x_d3d_vi_cubes[n].base = 0ul;
             }
         }
+        if (chain != 0) {
+            chain->base = 0ul;
+        }
+        if (volume != 0) {
+            volume->base = 0ul;
+        }
     }
+}
+
+/*
+ * Level `level` of a lightweight chain this engine placed with surface as
+ * its top (the note above v9x_d3d_vi_chains), for the core's TEXBLT: its
+ * address, its pitch in bytes and its edges. Zero for any other surface,
+ * level 0, or a level past the chain. DXT chains are never recorded (their
+ * levels are tiled), so a linear copy is right for every level answered.
+ */
+static int v9x_d3d_vi_texture_level(const V9X_DD_SURFACE_LCL *surface,
+                                    DWORD level, DWORD *memory, LONG *pitch,
+                                    DWORD *width, DWORD *height)
+{
+    v9x_u32 offsets[V9X_VI_MIP_LEVELS_MAX];
+    v9x_u32 pitches[V9X_VI_MIP_LEVELS_MAX];
+    v9x_u32 total;
+    const V9X_D3D_VI_CHAIN *chain;
+    DWORD bytes = 0ul;
+    DWORD has_alpha = 0ul;
+    DWORD snorm = 0ul;
+    DWORD format;
+    DWORD w;
+    DWORD h;
+
+    if (surface == 0 || surface->lpGbl == 0 || level == 0ul ||
+        surface->lpGbl->fpVidMem == 0ul) {
+        return 0;
+    }
+    chain = v9x_d3d_vi_chain_at(v9x_surface_offset(surface));
+    if (chain == 0 || level >= chain->levels) {
+        return 0;
+    }
+    format = v9x_d3d_vi_format_of(surface, &bytes, &has_alpha, &snorm);
+    w = (DWORD)surface->lpGbl->wWidth;
+    h = (DWORD)surface->lpGbl->wHeight;
+    if (format == V9X_D3D_VI_TEXTURE_UNKNOWN ||
+        V9X_VI_IMG_FORMAT_IS_BC(format) ||
+        !v9x_d3d_vi_chain_layout(format, bytes, w, h, chain->levels, offsets,
+                                 pitches, &total)) {
+        return 0;
+    }
+    *memory = surface->lpGbl->fpVidMem + offsets[level];
+    *pitch = (LONG)pitches[level];
+    *width = (w >> level) != 0ul ? w >> level : 1ul;
+    *height = (h >> level) != 0ul ? h >> level : 1ul;
+    return 1;
 }
 
 /* Positional: V9X_D3D_ENGINE_OPS is append-only (d3d_internal.h). */
@@ -2660,5 +3217,6 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_oland = {
     /* DDI 9 for a DirectX 9 runtime: the handshake, with PS 1.1 as at
      * DDI 8 (step 1 of docs\plans\directx9c-shader-model-3.md). */
     1ul,                                /* ddi9 */
-    v9x_d3d_vi_draw_shader9             /* draw_shader9: DX9 step 4c */
+    v9x_d3d_vi_draw_shader9,            /* draw_shader9: DX9 step 4c */
+    v9x_d3d_vi_texture_level            /* texture_level: DDI 9's chains */
 };

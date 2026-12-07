@@ -21,6 +21,13 @@
 #define V9X_GCN_SIM_ATTRS   32ul
 #define V9X_GCN_SIM_MEMORY  256ul
 #define V9X_GCN_SIM_LANES   4ul
+#define V9X_GCN_SIM_ADDRESS 8ul
+/* Words run before a program counts as runaway: a ps_3_0 of 512 slots
+ * lowers to some 10,000 words, and loops run them again. The PS 3.0
+ * claim allows 65535 instructions executed, each some words with its
+ * flow control: V9XD9's Sm3Limits loops 28561 times and ran past the
+ * former 262,144. */
+#define V9X_GCN_SIM_STEPS   4194304ul
 
 /* An image_sample for one lane (sim->lane): the T# and S# (eight and
  * four dwords as the SGPRs hold them), that lane's four VGPRs from vaddr
@@ -49,12 +56,12 @@ struct v9x_gcn_sim {
     v9x_u32 memory_dwords;
     v9x_gcn_sim_sample_fn sample;
     /* While sample runs: the image_sample's first word (its op and DA,
-     * bit 14), the lane sampled, and the four address VGPRs in every lane
-     * of the quad whether EXEC has it or not, which is what the
-     * hardware's implicit derivatives read. */
+     * bit 14), the lane sampled, and the address VGPRs (image_sample_d's
+     * six the most) in every lane of the quad whether EXEC has it or
+     * not, which is what the hardware's implicit derivatives read. */
     v9x_u32 mimg_word;
     v9x_u32 lane;
-    float address[V9X_GCN_SIM_LANES][4];
+    float address[V9X_GCN_SIM_LANES][V9X_GCN_SIM_ADDRESS];
     /* Results, bit n or entry n for lane n. */
     float mrt0[V9X_GCN_SIM_LANES][4];
     v9x_u32 exported;       /* MRT0 was exported                      */

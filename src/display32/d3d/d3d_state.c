@@ -51,6 +51,14 @@ typedef char v9x_d3d_state_assert_stencilop[
      V9X_R3D_STENCILOP_INCR == 7ul && V9X_R3D_STENCILOP_DECR == 8ul)
         ? 1 : -1];
 
+/* One axis's address for a texture's address_u or address_v: WRAP to
+ * MIRRORONCE as stated, anything else 0, the combined address. */
+static v9x_u32 v9x_d3d_state_axis(v9x_u32 address)
+{
+    return address >= V9X_R3D_ADDRESS_WRAP &&
+           address <= V9X_R3D_ADDRESS_MIRRORONCE ? address : 0ul;
+}
+
 void v9x_d3d_state_fill(const V9X_D3D_STATE_RAW *raw, V9X_R3D_DRAW *draw)
 {
     draw->depth_enable = raw->z_enable;
@@ -77,6 +85,15 @@ void v9x_d3d_state_fill(const V9X_D3D_STATE_RAW *raw, V9X_R3D_DRAW *draw)
     draw->blend_enable = raw->alpha_blend_enable;
     draw->src_blend = raw->src_blend;
     draw->dst_blend = raw->dest_blend;
+    draw->blend_op = raw->blend_op;
+    draw->blend_factor = raw->blend_factor;
+    draw->color_write_off = ~raw->color_write & 0xful;
+    draw->depth_bias = raw->depth_bias;
+    draw->slope_bias = raw->slope_bias;
+    draw->texture.lod_bias = raw->texture_lod_bias;
+    draw->texture.address_u = v9x_d3d_state_axis(raw->texture_address_u);
+    draw->texture.address_v = v9x_d3d_state_axis(raw->texture_address_v);
+    draw->texture.anisotropy = raw->texture_anisotropy;
     draw->alpha_test_enable = raw->alpha_test_enable;
     draw->alpha_func = raw->alpha_func;
     draw->alpha_ref = raw->alpha_ref;
@@ -103,8 +120,18 @@ void v9x_d3d_state_fill(const V9X_D3D_STATE_RAW *raw, V9X_R3D_DRAW *draw)
         draw->stencil.pass = 0ul;
         draw->stencil.mask = 0ul;
         draw->stencil.write_mask = 0ul;
+        draw->stencil.two_sided = 0ul;
+        draw->stencil.ccw_func = 0ul;
+        draw->stencil.ccw_fail = 0ul;
+        draw->stencil.ccw_zfail = 0ul;
+        draw->stencil.ccw_pass = 0ul;
         return;
     }
+    draw->stencil.two_sided = raw->stencil_two_sided != 0ul ? 1ul : 0ul;
+    draw->stencil.ccw_func = raw->stencil_ccw_func;
+    draw->stencil.ccw_fail = raw->stencil_ccw_fail;
+    draw->stencil.ccw_zfail = raw->stencil_ccw_zfail;
+    draw->stencil.ccw_pass = raw->stencil_ccw_pass;
     draw->stencil.enable = raw->stencil_enable != 0ul ? 1ul : 0ul;
     draw->stencil.func = raw->stencil_func;
     draw->stencil.ref = raw->stencil_ref;
@@ -122,6 +149,21 @@ v9x_u32 v9x_d3d_state_depth_fill(v9x_u32 value, v9x_u32 depth_bits,
         value &= (1ul << depth_bits) - 1ul;
     }
     return value >> shift;
+}
+
+void v9x_d3d_state_zs_layout(v9x_u32 depth32_bits, v9x_u32 stencil_bits,
+                             v9x_u32 depth_shift, v9x_u32 *depth_mask,
+                             v9x_u32 *stencil_mask, v9x_u32 *stencil_shift)
+{
+    v9x_u32 depth = depth32_bits >= 32ul ? 0xfffffffful
+                                         : (1ul << depth32_bits) - 1ul;
+    v9x_u32 stencil = stencil_bits >= 32ul ? 0xfffffffful
+                                           : (1ul << stencil_bits) - 1ul;
+    v9x_u32 at = depth_shift == 0ul ? depth32_bits : 0ul;
+
+    *depth_mask = depth << depth_shift;
+    *stencil_shift = at;
+    *stencil_mask = at >= 32ul ? 0ul : stencil << at;
 }
 
 v9x_u32 v9x_d3d_state_depth_widen(v9x_u32 value, v9x_u32 from_bits,

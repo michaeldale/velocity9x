@@ -117,6 +117,16 @@ v9x_status v9x_i9xx_build_shader_run(
     v9x_u32 width, v9x_u32 height,
     v9x_u32 *stream, v9x_u32 capacity, v9x_u32 *written)
 {
+    return v9x_i9xx_build_shader_run_wide(wide, V9X_I9XX_WIDE_FLOATS,
+                                          triangles, sets, width, height,
+                                          stream, capacity, written);
+}
+
+v9x_status v9x_i9xx_build_shader_run_wide(
+    const float *wide, v9x_u32 floats, v9x_u32 triangles, v9x_u32 sets,
+    v9x_u32 width, v9x_u32 height,
+    v9x_u32 *stream, v9x_u32 capacity, v9x_u32 *written)
+{
     v9x_u32 run_dwords = v9x_i9xx_shader_run_dwords(triangles, sets);
     v9x_u32 band = v9x_i9xx_vertex_get_band();
     v9x_u32 band_bits = 0ul;
@@ -128,8 +138,11 @@ v9x_status v9x_i9xx_build_shader_run(
     v9x_u32 k;
 
     if (written != 0) { *written = 0ul; }
+    /* The vertex must hold every set asked for: a 28-float one four, the
+     * 48-float one eight (its fog factor after them). */
     if (stream == 0 || written == 0 || wide == 0 || width == 0ul ||
-        height == 0ul || run_dwords == 0ul) {
+        height == 0ul || run_dwords == 0ul ||
+        floats < V9X_I9XX_WIDE_SETS + 4ul * sets) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
     if (capacity < run_dwords) {
@@ -148,7 +161,7 @@ v9x_status v9x_i9xx_build_shader_run(
     stream[at++] = V9X_I9XX_3DPRIMITIVE_INLINE | V9X_I9XX_PRIM3D_TRILIST |
                    (run_dwords - 2ul);
     for (vertex = 0ul; vertex < triangles * V9X_I9XX_VERTEX_COUNT; ++vertex) {
-        const float *v = &wide[vertex * V9X_I9XX_WIDE_FLOATS];
+        const float *v = &wide[vertex * floats];
         v9x_u32 x = v9x_i9xx_shader_bits(v[0]);
         v9x_u32 y = v9x_i9xx_shader_bits(v[1]);
         v9x_u32 z = v9x_i9xx_shader_bits(v[2]);

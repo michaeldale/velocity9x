@@ -309,8 +309,10 @@ static v9x_u16 v9x_i9xx_decode_shader_source(v9x_u32 type, v9x_u32 nr,
     return V9X_FALSE;
 }
 
-/* A destination a shader may write: a temporary, or oC. Never oD: a
- * translated shader writes no depth. */
+/* A destination a shader may write: a temporary, oC, or oD. The 1.1
+ * translator writes no depth; the PS 2.0 lowering does (oDepth, texdepth,
+ * texm3x2depth; Gen3 PS 2.0 step G4a), and the depth it writes lands only
+ * in the depth buffer these limits already declare. */
 static v9x_u16 v9x_i9xx_decode_shader_dest(v9x_u32 type, v9x_u32 nr)
 {
     if (type == V9X_I9XX_FS_REG_TYPE_R) {
@@ -318,6 +320,10 @@ static v9x_u16 v9x_i9xx_decode_shader_dest(v9x_u32 type, v9x_u32 nr)
     }
     if (type == 6ul) {
         return nr < 4ul ? V9X_TRUE : V9X_FALSE;
+    }
+    /* 5: OD (i9xx_fs.h's V9X_I9XX_FS_REG_TYPE_OD), as 6 above is U. */
+    if (type == 5ul) {
+        return nr == 0ul ? V9X_TRUE : V9X_FALSE;
     }
     return type == V9X_I9XX_FS_REG_TYPE_OC && nr == 0ul ? V9X_TRUE
                                                         : V9X_FALSE;
@@ -1536,12 +1542,14 @@ v9x_u16 v9x_i9xx_decode_phase5_stream(
             }
 #if V9X_I9XX_TWO_UNITS
             /* S5 in the flat decoder: zero, or for an ARGB8888 target the
-             * alpha writes disabled, so the X byte is never written; with
-             * exactly the declared stencil fields beside either. The
-             * 16-bit decoder has never checked S5. */
+             * alpha writes disabled, so the X byte is never written -
+             * unless the target keeps its alpha (A8R8G8B8, target_alpha),
+             * where they stay on; with exactly the declared stencil fields
+             * beside either. The 16-bit decoder has never checked S5. */
             if (stream[index + 4ul] !=
                     (((limits->target_format & V9X_I9XX_COLR_BUF_MASK) ==
-                              V9X_I9XX_COLR_BUF_ARGB8888
+                              V9X_I9XX_COLR_BUF_ARGB8888 &&
+                      limits->target_alpha == 0ul
                           ? V9X_I9XX_S5_WRITEDISABLE_ALPHA
                           : V9X_I9XX_S5_PHASE5) |
                      limits->stencil_s5)) {

@@ -1,0 +1,13 @@
+[+0:04] agent 0.20.1, boot 11, desktop True
+[+0:25] display card present: 121A:0009
+[+3:09] staged 6 files; resetting (reset)
+[+4:25] reset: boot 11 -> 12
+[+4:29] logon dialog cancelled
+[+4:55] installed: 6 of 6
+[+5:49] probes in place: sent 7 of 7
+[+6:26] V9XD32 bpp16 exit=1
+[+6:37] V9XGLP.EXE exit=0
+[+6:44] V9XGLIDP.EXE exit=1
+[+6:51] V9XR3DP.EXE exit=0
+[+6:59] V9XWPRS.EXE exit=0
+[+7:06] V9XFBCMP.EXE exit=0

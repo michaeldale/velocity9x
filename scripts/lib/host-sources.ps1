@@ -143,6 +143,8 @@ function Get-V9xHostSourceNames {
         'src\chipsets\nvidia\nv3_2d.c',
         # GeForce FX 5200 2D engine: bring-up, fill and copy words, no I/O.
         'src\chipsets\nvidia\nv34\nv34_2d.c',
+        # GeForce FX 5200 3D engine: object, setup and draw words, no I/O.
+        'src\chipsets\nvidia\nv34\nv34_3d.c',
         # RIVA 128 3D: the D3D object's state, vertex and texture words.
         'src\chipsets\nvidia\nv3_3d.c',
         # GT218 PGRAPH context program generator (nouveau's), no I/O.
@@ -300,6 +302,8 @@ function Get-V9xHostSourceNames {
         'src\chipsets\intel\i9xx_fs.c',
         # Pixel shader 1.x to the fragment program: step 3.
         'src\chipsets\intel\i9xx_ps11.c',
+        # Pixel shader 2.0 to the fragment program: Gen3 PS 2.0 step G2.
+        'src\chipsets\intel\i9xx_ps20.c',
         # The shader stream's constants and vertex run: step 5c.
         'src\chipsets\intel\i9xx_shader.c',
         'src\chipsets\intel\i9xx_fog.c',
@@ -425,6 +429,9 @@ function Get-V9xHostSourceNames {
         # The neutral draw to RV280 (Radeon 9250, R200) 3D builder state.
         'src\display32\d3d\d3d_rv280_map.c',
         'tests\host\test_d3d_rv280_map.c',
+        # The neutral draw to NV34 (GeForce FX 5200) 3D builder state.
+        'src\display32\d3d\d3d_nv34_map.c',
+        'tests\host\test_d3d_nv34_map.c',
         'src\display32\d3d\d3d_hsw_map.c',
         'tests\host\test_d3d_hsw_map.c',
         'src\display32\d3d\d3d_mga_map.c',
@@ -523,6 +530,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_i9xx_fs.c',
         'tests\host\i9xx_fs_sim.c',
         'tests\host\test_i9xx_ps11.c',
+        'tests\host\test_i9xx_ps20.c',
         'tests\host\test_i9xx_shader.c',
         'tests\host\test_mach64_engine.c',
         'tests\host\test_mach64_policy.c',
@@ -548,6 +556,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_tdfx_3d.c',
         'tests\host\test_nv3_2d.c',
         'tests\host\test_nv34_2d.c',
+        'tests\host\test_nv34_3d.c',
         'tests\host\test_nv3_3d.c',
         'tests\host\test_nv50_grctx.c',
         'tests\host\test_nv50_chan.c',

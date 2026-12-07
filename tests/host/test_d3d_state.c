@@ -35,6 +35,14 @@ static const unsigned long state_pairs[][2] = {
     { 7ul, V9X_R3D_BLEND_DESTALPHA }, { 8ul, V9X_R3D_BLEND_INVDESTALPHA },
     { 9ul, V9X_R3D_BLEND_DESTCOLOR }, { 10ul, V9X_R3D_BLEND_INVDESTCOLOR },
     { 11ul, V9X_R3D_BLEND_SRCALPHASAT },
+    /* d3d9types.h's additions: D3DBLEND 12-15, D3DBLENDOP 1-5. */
+    { 12ul, V9X_R3D_BLEND_BOTHSRCALPHA },
+    { 13ul, V9X_R3D_BLEND_BOTHINVSRCALPHA },
+    { 14ul, V9X_R3D_BLEND_BLENDFACTOR },
+    { 15ul, V9X_R3D_BLEND_INVBLENDFACTOR },
+    { 1ul, V9X_R3D_BLENDOP_ADD }, { 2ul, V9X_R3D_BLENDOP_SUBTRACT },
+    { 3ul, V9X_R3D_BLENDOP_REVSUBTRACT }, { 4ul, V9X_R3D_BLENDOP_MIN },
+    { 5ul, V9X_R3D_BLENDOP_MAX },
     { 1ul, V9X_R3D_FILTER_NEAREST }, { 2ul, V9X_R3D_FILTER_LINEAR },
     { 3ul, V9X_R3D_FILTER_MIPNEAREST }, { 4ul, V9X_R3D_FILTER_MIPLINEAR },
     { 5ul, V9X_R3D_FILTER_LINEARMIPNEAREST },
@@ -84,7 +92,36 @@ static void test_every_field_routes(void)
     raw.stencil_fail = 128ul; raw.stencil_zfail = 129ul;
     raw.stencil_pass = 130ul; raw.stencil_mask = 131ul;
     raw.stencil_write_mask = 132ul;
+    raw.blend_op = 133ul; raw.blend_factor = 134ul;
+    raw.color_write = 0x5ul;
+    raw.depth_bias = 135ul; raw.slope_bias = 136ul;
+    raw.texture_lod_bias = 137ul;
+    raw.texture_address_u = V9X_R3D_ADDRESS_MIRRORONCE;
+    raw.texture_address_v = V9X_R3D_ADDRESS_BORDER;
+    raw.texture_anisotropy = 138ul;
+    raw.stencil_two_sided = 139ul; raw.stencil_ccw_func = 140ul;
+    raw.stencil_ccw_fail = 141ul; raw.stencil_ccw_zfail = 142ul;
+    raw.stencil_ccw_pass = 143ul;
     v9x_d3d_state_fill(&raw, &draw);
+    /* 5f4: two-sided as a boolean, the CCW states as stated. */
+    SCHECK(draw.stencil.two_sided == 1ul);
+    SCHECK(draw.stencil.ccw_func == 140ul);
+    SCHECK(draw.stencil.ccw_fail == 141ul);
+    SCHECK(draw.stencil.ccw_zfail == 142ul);
+    SCHECK(draw.stencil.ccw_pass == 143ul);
+    /* 5f3: U and V apart, MIRRORONCE kept; the anisotropy as stated. */
+    SCHECK(draw.texture.address_u == V9X_R3D_ADDRESS_MIRRORONCE);
+    SCHECK(draw.texture.address_v == V9X_R3D_ADDRESS_BORDER);
+    SCHECK(draw.texture.anisotropy == 138ul);
+    /* 5f2: the biases as the float bits stated. */
+    SCHECK(draw.depth_bias == 135ul);
+    SCHECK(draw.slope_bias == 136ul);
+    SCHECK(draw.texture.lod_bias == 137ul);
+    /* 5f1: the op and the factor as stated; COLORWRITEENABLE as the
+     * channels it leaves off, so a zero means every channel. */
+    SCHECK(draw.blend_op == 133ul);
+    SCHECK(draw.blend_factor == 134ul);
+    SCHECK(draw.color_write_off == 0xaul);
     /* The enable as a boolean (test_stencil_needs_a_buffer). */
     SCHECK(draw.stencil.enable == 1ul);
     SCHECK(draw.stencil.func == 126ul);
@@ -146,8 +183,11 @@ static void test_stencil_needs_a_buffer(void)
     raw.stencil_pass = 3ul;
     raw.stencil_mask = 0xfffffffful;
     raw.stencil_write_mask = 0xfffffffful;
+    raw.stencil_two_sided = 1ul;
+    raw.stencil_ccw_func = 3ul;
     v9x_d3d_state_fill(&raw, &draw);
     SCHECK(draw.stencil.enable == 0ul);
+    SCHECK(draw.stencil.two_sided == 0ul && draw.stencil.ccw_func == 0ul);
     SCHECK(draw.stencil.func == 0ul && draw.stencil.ref == 0ul);
     SCHECK(draw.stencil.fail == 0ul && draw.stencil.zfail == 0ul &&
            draw.stencil.pass == 0ul);
@@ -193,6 +233,15 @@ static void test_undefined_address_is_clamp(void)
         v9x_d3d_state_fill(&raw, &draw);
         SCHECK(draw.texture.address == value);
     }
+    /* 5f3: the per-axis fields take WRAP to MIRRORONCE; anything else is
+     * 0, which an engine reads as the combined address. */
+    raw.texture_address_u = 6ul;
+    raw.texture_address_v = 0ul;
+    v9x_d3d_state_fill(&raw, &draw);
+    SCHECK(draw.texture.address_u == 0ul && draw.texture.address_v == 0ul);
+    raw.texture_address_u = V9X_R3D_ADDRESS_WRAP;
+    v9x_d3d_state_fill(&raw, &draw);
+    SCHECK(draw.texture.address_u == V9X_R3D_ADDRESS_WRAP);
 }
 
 static void test_depth_active_needs_all_three(void)
@@ -210,8 +259,28 @@ static void test_depth_active_needs_all_three(void)
  * SiS 6326's Z16 holds z x 2^15 and compares the low 15 bits (A8U4I5,
  * 2026-10-05): a shift of 1 keeps the meaning, FFFFh far, ABCDh 0.67.
  */
+/* The two D24S8 layouts: Gen3's (depth low, stencil the top byte) and
+ * the FX 5200's Z24S8 (depth high, stencil the low byte). */
+static void test_zs_layout(void)
+{
+    v9x_u32 depth;
+    v9x_u32 stencil;
+    v9x_u32 shift;
+
+    v9x_d3d_state_zs_layout(24ul, 8ul, 0ul, &depth, &stencil, &shift);
+    SCHECK(depth == 0x00ffffffu && stencil == 0xff000000u && shift == 24ul);
+    v9x_d3d_state_zs_layout(24ul, 8ul, 8ul, &depth, &stencil, &shift);
+    SCHECK(depth == 0xffffff00u && stencil == 0x000000ffu && shift == 0ul);
+    /* No stencil: no stencil bits, whichever end. */
+    v9x_d3d_state_zs_layout(24ul, 0ul, 8ul, &depth, &stencil, &shift);
+    SCHECK(depth == 0xffffff00u && stencil == 0ul);
+    v9x_d3d_state_zs_layout(32ul, 0ul, 0ul, &depth, &stencil, &shift);
+    SCHECK(depth == 0xffffffffu && stencil == 0ul);
+}
+
 static void test_depth_fill_value(void)
 {
+    test_zs_layout();
     SCHECK(v9x_d3d_state_depth_fill(0x0000ffffu, 16ul, 0ul) == 0xffffu);
     SCHECK(v9x_d3d_state_depth_fill(0x0000abcdu, 16ul, 0ul) == 0xabcdu);
     SCHECK(v9x_d3d_state_depth_fill(0x0000ffffu, 16ul, 1ul) == 0x7fffu);

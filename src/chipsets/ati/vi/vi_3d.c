@@ -36,6 +36,9 @@
 #define VI_SPI_BARYC_CNTL           0xa1b8ul
 #define VI_SPI_SHADER_POS_FORMAT    0xa1c3ul
 #define VI_CB_BLEND0_CONTROL        0xa1e0ul
+/* CB_BLEND_RED..ALPHA, 28414h-28420h (Mesa's sid.h), the constant colour
+ * BLEND_CONSTANT_COLOR reads, as floats. */
+#define VI_CB_BLEND_RED             0xa105ul
 #define VI_DB_DEPTH_CONTROL         0xa200ul
 #define VI_CB_COLOR_CONTROL         0xa202ul
 #define VI_DB_SHADER_CONTROL        0xa203ul
@@ -90,6 +93,24 @@
 #define VI_COL_FORMAT_FP16_ABGR     0x00000004ul
 /* SPI_PS_INPUT_ENA/ADDR PERSP_CENTER_ENA: one barycentric must be on. */
 #define VI_PS_INPUT_PERSP_CENTER    0x00000002ul
+/* SPI_PS_INPUT_ENA/ADDR POS_X_FLOAT_ENA (8), POS_Y_FLOAT_ENA (9) and
+ * FRONT_FACE_ENA (12); the inputs follow PERSP_CENTER's two VGPRs in bit
+ * order (radeonsi's si_get_ps_input_vgpr layout). */
+#define VI_PS_INPUT_POS_XY          0x00000300ul
+#define VI_PS_INPUT_FRONT_FACE      0x00001000ul
+/* SPI_BARYC_CNTL FRONT_FACE_ALL_BITS (24): the face input is zero or
+ * nonzero as a whole word (RADV and ACO's choice), not a sign bit. */
+#define VI_BARYC_FRONT_FACE_ALL_BITS 0x01000000ul
+/* PA_SU_SC_MODE_CNTL FACE (2): set, a clockwise triangle is the front
+ * one. Direct3D's front face is clockwise on the screen (y down, the
+ * frame these vertices arrive in, VI_VTE_SCREEN_SPACE). Culling stays
+ * off: the core culls. */
+#define VI_SC_MODE_FACE_CW          0x00000004ul
+/* PA_SU_SC_MODE_CNTL POLY_OFFSET_FRONT_ENABLE (11) and BACK_ENABLE (12);
+ * PA_SU_POLY_OFFSET_DB_FMT_CNTL, 28B78h, then CLAMP, FRONT_SCALE,
+ * FRONT_OFFSET, BACK_SCALE and BACK_OFFSET (Mesa's sid.h). */
+#define VI_SC_MODE_POLY_OFFSET      0x00001800ul
+#define VI_PA_SU_POLY_OFFSET_DB_FMT_CNTL 0xa2deul
 /* SPI_VS_OUT_CONFIG VS_EXPORT_COUNT at 5:1, parameters less one;
  * SPI_PS_IN_CONTROL NUM_INTERP at 5:0; SPI_PS_INPUT_CNTL_n OFFSET at 5:0,
  * the VS parameter PS input n reads. */
@@ -191,6 +212,20 @@
 #define VI_DEPTH_CONTROL_Z_ENABLE   0x00000002ul
 #define VI_DEPTH_CONTROL_Z_WRITE    0x00000004ul
 #define VI_DEPTH_CONTROL_ZFUNC(f)   (((v9x_u32)(f) & 7ul) << 4)
+/* Stencil (slice 5f4; Mesa's sid.h): DB_DEPTH_CONTROL STENCIL_ENABLE bit
+ * 0, BACKFACE_ENABLE bit 7, STENCILFUNC 10:8, STENCILFUNC_BF 22:20;
+ * DB_Z_INFO's TILE_MODE_INDEX 22:20, which DB_STENCIL_INFO takes too, its
+ * FORMAT STENCIL_8 (1) at bit 0; DB_STENCIL_CONTROL then
+ * DB_STENCILREFMASK and _BF, 2842Ch-28434h; STENCILOPVAL 1, the step of
+ * the ADD and SUB ops, as radeonsi sets it. */
+#define VI_DEPTH_CONTROL_STENCIL_ENABLE   0x00000001ul
+#define VI_DEPTH_CONTROL_BACKFACE_ENABLE  0x00000080ul
+#define VI_DEPTH_CONTROL_STENCILFUNC_SHIFT    8u
+#define VI_DEPTH_CONTROL_STENCILFUNC_BF_SHIFT 20u
+#define VI_Z_INFO_TILE_INDEX_MASK   0x00700000ul
+#define VI_STENCIL_INFO_STENCIL_8   0x00000001ul
+#define VI_DB_STENCIL_CONTROL       0xa10bul
+#define VI_STENCIL_OPVAL            1ul
 
 /* Textures (Mesa's sid.h). T# word 1: IMG_DATA_FORMAT at 25:20,
  * IMG_NUM_FORMAT_UNORM (0) at 29:26. Word 3: DST_SEL_X..W at 2:0, 5:3,
@@ -221,6 +256,10 @@
  * LAST_ARRAY 25:13), DEPTH 0 for one cube (radeonsi's
  * si_make_texture_descriptor). */
 #define VI_IMG_TYPE_CUBE            11ul
+/* A volume (slice 5f5): SQ_RSRC_IMG_3D, its slices less one in word 4's
+ * DEPTH, 12:0 (Mesa's sid.h). */
+#define VI_IMG_TYPE_3D              10ul
+#define VI_IMG_DEPTH_MASK           0x00001ffful
 #define VI_IMG_LAST_ARRAY_SHIFT     13u
 #define VI_IMG_NUM_FORMAT_SNORM     1ul
 /* A signed texture in memory order: U V W Q as X Y Z W, or U V as X Y
@@ -228,11 +267,25 @@
  * its missing channels (docs\decisions\2026-10-30-haswell-ps11-step5d-
  * bump-formats.md; Direct3D's own choice not checked). */
 #define VI_IMG_SWIZZLE_8_8          (4ul | (5ul << 3) | (0ul << 6) | (1ul << 9))
+/* X, X, X, 1: a luminance format (V9X_VI_IMG_FORMAT_16, L16). */
+#define VI_IMG_SWIZZLE_LUMINANCE    (4ul | (4ul << 3) | (4ul << 6) | (1ul << 9))
 #define VI_IMG_MAX_SIZE             16384ul
 #define VI_SQ_TEX_WRAP              0ul
 #define VI_SQ_TEX_MIRROR            1ul
 #define VI_SQ_TEX_CLAMP_LAST_TEXEL  2ul
+#define VI_SQ_TEX_MIRROR_ONCE_LAST_TEXEL 3ul
+#define VI_SQ_TEX_CLAMP_BORDER      6ul
 #define VI_SAMP_XY_BILINEAR         ((1ul << 20) | (1ul << 22))
+/* SQ_TEX_XY_FILTER_ANISO_POINT (2) and _ANISO_BILINEAR (3), magnification
+ * and minification alike, as radeonsi's si_tex_filter gives both. */
+#define VI_SAMP_XY_ANISO_POINT      ((2ul << 20) | (2ul << 22))
+#define VI_SAMP_XY_ANISO_BILINEAR   ((3ul << 20) | (3ul << 22))
+/* SQ_IMG_SAMP_WORD3 BORDER_COLOR_TYPE at 31:30, PTR at 11:0. */
+#define VI_SAMP_BORDER_TYPE_SHIFT   30u
+#define VI_SAMP_BORDER_PTR_MASK     0x00000ffful
+/* TA_BC_BASE_ADDR, 28080h: the border colour table, 256-byte units
+ * (GFX6's; Mesa's sid.h). */
+#define VI_TA_BC_BASE_ADDR          0xa020ul
 
 /* Blending (Mesa's sid.h): CB_BLEND0_CONTROL COLOR_SRCBLEND 4:0,
  * COLOR_COMB_FCN 7:5 (DST_PLUS_SRC 0), COLOR_DESTBLEND 12:8, the alpha's
@@ -520,12 +573,16 @@ static void v9x_vi_3d_common_state(struct v9x_vi_pm4 *stream, v9x_u32 low,
 
 /* A Z16 depth buffer, or a Z24 one with z24, of pitch x height in the 1D
  * depth tile mode. It follows the shared state's no-depth writes, so these
- * are the ones that hold. Stencil stays invalid; its bases name the depth
- * buffer, as radeonsi's do. */
+ * are the ones that hold. Without stencil_low the stencil stays invalid
+ * and its bases name the depth buffer, as radeonsi's do; with it (slice
+ * 5f4) DB_STENCIL_INFO is STENCIL_8 in the depth's tile index and its
+ * bases name the plane, and stencil_control's bits (STENCIL_ENABLE,
+ * BACKFACE_ENABLE and the functions) join DB_DEPTH_CONTROL. */
 static void v9x_vi_3d_depth(struct v9x_vi_pm4 *stream, v9x_u32 low,
                             v9x_u32 high, v9x_u32 pitch, v9x_u32 height,
                             v9x_u32 func, v9x_u32 write, v9x_u32 linear,
-                            v9x_u32 z24)
+                            v9x_u32 z24, v9x_u32 stencil_low,
+                            v9x_u32 stencil_control)
 {
     v9x_u32 values[9];
     v9x_u32 base = v9x_vi_address_256(low, high);
@@ -548,6 +605,12 @@ static void v9x_vi_3d_depth(struct v9x_vi_pm4 *stream, v9x_u32 low,
     values[4] = base;
     values[5] = base;
     values[6] = base;
+    if (stencil_low != 0ul) {
+        values[2] = VI_STENCIL_INFO_STENCIL_8 |
+                    (values[1] & VI_Z_INFO_TILE_INDEX_MASK);
+        values[4] = v9x_vi_address_256(stencil_low, high);
+        values[6] = values[4];
+    }
     /* PITCH_TILE_MAX 10:0, HEIGHT_TILE_MAX 21:11, in 8-pixel tiles less
      * one; SLICE_TILE_MAX in 64-pixel tiles less one. */
     values[7] = (pitch / 8ul - 1ul) | ((height / 8ul - 1ul) << 11);
@@ -561,7 +624,50 @@ static void v9x_vi_3d_depth(struct v9x_vi_pm4 *stream, v9x_u32 low,
     v9x_vi_context1(stream, VI_DB_DEPTH_CONTROL,
                     VI_DEPTH_CONTROL_Z_ENABLE |
                     (write != 0ul ? VI_DEPTH_CONTROL_Z_WRITE : 0ul) |
-                    VI_DEPTH_CONTROL_ZFUNC(func));
+                    VI_DEPTH_CONTROL_ZFUNC(func) | stencil_control);
+}
+
+/* The stencil's DB_DEPTH_CONTROL bits for v9x_vi_3d_depth, and its ops and
+ * reference registers, for a draw with stencil_low and stencil_enable
+ * (slice 5f4; Mesa's sid.h). Two-sided gives the back its own function
+ * and ops with the front's reference and masks; one-sided leaves the
+ * back's ops KEEP, which BACKFACE_ENABLE off makes the DB ignore. */
+static v9x_u32 v9x_vi_3d_stencil_control(const struct v9x_vi_tl_draw *draw)
+{
+    if (draw->stencil_low == 0ul || draw->stencil_enable == 0ul) {
+        return 0ul;
+    }
+    return VI_DEPTH_CONTROL_STENCIL_ENABLE |
+           ((draw->stencil_func & 7ul) << VI_DEPTH_CONTROL_STENCILFUNC_SHIFT) |
+           (draw->stencil_two_sided != 0ul
+                ? VI_DEPTH_CONTROL_BACKFACE_ENABLE |
+                      ((draw->stencil_bf_func & 7ul)
+                       << VI_DEPTH_CONTROL_STENCILFUNC_BF_SHIFT)
+                : 0ul);
+}
+
+static void v9x_vi_3d_stencil(struct v9x_vi_pm4 *stream,
+                              const struct v9x_vi_tl_draw *draw)
+{
+    v9x_u32 values[3];
+    v9x_u32 front;
+    v9x_u32 back;
+
+    front = (draw->stencil_fail & 0xful) |
+            ((draw->stencil_pass & 0xful) << 4) |
+            ((draw->stencil_zfail & 0xful) << 8);
+    back = draw->stencil_two_sided != 0ul
+               ? (draw->stencil_bf_fail & 0xful) |
+                     ((draw->stencil_bf_pass & 0xful) << 4) |
+                     ((draw->stencil_bf_zfail & 0xful) << 8)
+               : 0ul;
+    values[0] = front | (back << 12);
+    values[1] = (draw->stencil_ref & 0xfful) |
+                ((draw->stencil_mask & 0xfful) << 8) |
+                ((draw->stencil_write_mask & 0xfful) << 16) |
+                (VI_STENCIL_OPVAL << 24);
+    values[2] = values[1];
+    v9x_vi_pm4_set_context(stream, VI_DB_STENCIL_CONTROL, values, 3ul);
 }
 
 /* A stage's program registers from RSRC3 on: PGM_LO is the address >> 8,
@@ -862,6 +968,55 @@ int v9x_vi_3d_bc_layout(v9x_u32 block_bytes, v9x_u32 width, v9x_u32 height,
     return 1;
 }
 
+int v9x_vi_3d_volume_layout(v9x_u32 bytes_per_texel, v9x_u32 width,
+                            v9x_u32 height, v9x_u32 depth, v9x_u32 levels,
+                            v9x_u32 *offsets, v9x_u32 *slices,
+                            v9x_u32 *pitches, v9x_u32 *total_bytes)
+{
+    v9x_u32 longest = width;
+    v9x_u32 possible = 1ul;
+    v9x_u32 offset = 0ul;
+    v9x_u32 level;
+    v9x_u32 row;
+    v9x_u32 w = width;
+    v9x_u32 h = height;
+    v9x_u32 d = depth;
+
+    if (height > longest) {
+        longest = height;
+    }
+    if (depth > longest) {
+        longest = depth;
+    }
+    while (longest > 1ul) {
+        longest >>= 1;
+        ++possible;
+    }
+    if ((bytes_per_texel != 2ul && bytes_per_texel != 4ul) ||
+        !v9x_vi_3d_power_of_two(width) || !v9x_vi_3d_power_of_two(height) ||
+        !v9x_vi_3d_power_of_two(depth) || levels == 0ul ||
+        levels > V9X_VI_MIP_LEVELS_MAX || levels > possible) {
+        return 0;
+    }
+    /* Each level's rows as v9x_vi_3d_mip_layout lays a 2D level's. */
+    for (level = 0ul; level < levels; ++level) {
+        row = (w * bytes_per_texel + VI_MIP_ROW_ALIGN - 1ul) &
+              ~(VI_MIP_ROW_ALIGN - 1ul);
+        while (((row * h) & (VI_MIP_LEVEL_ALIGN - 1ul)) != 0ul) {
+            row += VI_MIP_ROW_ALIGN;
+        }
+        offsets[level] = offset;
+        pitches[level] = row / bytes_per_texel;
+        slices[level] = row * h;
+        offset += slices[level] * d;
+        w = w > 1ul ? w >> 1 : 1ul;
+        h = h > 1ul ? h >> 1 : 1ul;
+        d = d > 1ul ? d >> 1 : 1ul;
+    }
+    *total_bytes = offset;
+    return 1;
+}
+
 int v9x_vi_3d_cube_layout(v9x_u32 bytes_per_texel, v9x_u32 side,
                           v9x_u32 levels, v9x_u32 *offsets, v9x_u32 *slices,
                           v9x_u32 *pitches, v9x_u32 *total_bytes)
@@ -956,16 +1111,36 @@ void v9x_vi_z32_retile_band(const v9x_u32 *linear, v9x_u32 *tiled,
 }
 
 /* CLAMP_X, _Y and _Z alike. */
-static v9x_u32 v9x_vi_3d_sampler_clamp(v9x_u32 address)
+/* One axis's SQ_TEX_CLAMP from a V9X_VI_TEX_ADDRESS_*. */
+static v9x_u32 v9x_vi_3d_clamp_mode(v9x_u32 address)
 {
-    v9x_u32 clamp = VI_SQ_TEX_CLAMP_LAST_TEXEL;
-
-    if (address == V9X_VI_TEX_ADDRESS_WRAP) {
-        clamp = VI_SQ_TEX_WRAP;
-    } else if (address == V9X_VI_TEX_ADDRESS_MIRROR) {
-        clamp = VI_SQ_TEX_MIRROR;
+    switch (address) {
+    case V9X_VI_TEX_ADDRESS_WRAP:
+        return VI_SQ_TEX_WRAP;
+    case V9X_VI_TEX_ADDRESS_MIRROR:
+        return VI_SQ_TEX_MIRROR;
+    case V9X_VI_TEX_ADDRESS_MIRROR_ONCE:
+        return VI_SQ_TEX_MIRROR_ONCE_LAST_TEXEL;
+    case V9X_VI_TEX_ADDRESS_BORDER:
+        return VI_SQ_TEX_CLAMP_BORDER;
+    default:
+        return VI_SQ_TEX_CLAMP_LAST_TEXEL;
     }
-    return clamp | (clamp << 3) | (clamp << 6);
+}
+
+/* SQ_IMG_SAMP_WORD0: CLAMP_X 2:0, CLAMP_Y 5:3, CLAMP_Z 8:6 (Z as X), and
+ * for anisotropy MAX_ANISO_RATIO 11:9, ANISO_THRESHOLD 18:16 at half the
+ * ratio code and ANISO_BIAS 26:21 at it, as radeonsi's si_create_sampler
+ * _state sets them. */
+static v9x_u32 v9x_vi_3d_sampler_word0(const struct v9x_vi_tl_draw *draw)
+{
+    v9x_u32 x = v9x_vi_3d_clamp_mode(draw->texture_address);
+    v9x_u32 y = draw->texture_address_v_set != 0ul
+                    ? v9x_vi_3d_clamp_mode(draw->texture_address_v) : x;
+    v9x_u32 aniso = draw->texture_aniso & 7ul;
+
+    return x | (y << 3) | (x << 6) | (aniso << 9) | ((aniso >> 1) << 16) |
+           (aniso << 21);
 }
 
 static v9x_u32 v9x_vi_3d_texture_format(const struct v9x_vi_tl_draw *draw)
@@ -996,6 +1171,10 @@ static void v9x_vi_3d_texture_descriptors(const struct v9x_vi_tl_draw *draw,
     if (V9X_VI_IMG_FORMAT_IS_BC(v9x_vi_3d_texture_format(draw))) {
         swizzle = draw->texture_rgba != 0ul ? VI_IMG_SWIZZLE_IDENTITY
                                             : VI_IMG_SWIZZLE_RGBA;
+    } else if (v9x_vi_3d_texture_format(draw) == V9X_VI_IMG_FORMAT_16) {
+        /* L16: luminance in all three colour channels, alpha one, which
+         * reads the same in either channel order. */
+        swizzle = VI_IMG_SWIZZLE_LUMINANCE;
     } else if (draw->texture_signed != 0ul) {
         swizzle = v9x_vi_3d_texture_format(draw) == V9X_VI_IMG_FORMAT_8_8
                       ? VI_IMG_SWIZZLE_8_8 : VI_IMG_SWIZZLE_IDENTITY;
@@ -1020,17 +1199,31 @@ static void v9x_vi_3d_texture_descriptors(const struct v9x_vi_tl_draw *draw,
              ((draw->texture_last_level & 0xful) << 16) |
              ((draw->texture_tile_mode_index & 0x1ful) << 20) |
              (draw->texture_last_level != 0ul ? VI_IMG_POW2_PAD : 0ul) |
-             ((draw->texture_cube != 0ul ? VI_IMG_TYPE_CUBE
-                                         : VI_IMG_TYPE_2D) << 28);
+             ((draw->texture_cube != 0ul
+                   ? VI_IMG_TYPE_CUBE
+                   : (draw->texture_volume != 0ul ? VI_IMG_TYPE_3D
+                                                  : VI_IMG_TYPE_2D)) << 28);
     out[4] = (draw->texture_pitch - 1ul) << 13;
+    if (draw->texture_volume != 0ul && draw->texture_depth != 0ul) {
+        out[4] |= (draw->texture_depth - 1ul) & VI_IMG_DEPTH_MASK;
+    }
     if (draw->texture_cube != 0ul) {
         out[5] = (V9X_VI_CUBE_FACES - 1ul) << VI_IMG_LAST_ARRAY_SHIFT;
     }
-    out[8] = v9x_vi_3d_sampler_clamp(draw->texture_address);
+    out[8] = v9x_vi_3d_sampler_word0(draw);
     /* MAX_LOD in u4.8 at 23:12: the last level; MIN_LOD 0. */
     out[9] = (draw->texture_last_level & 0xful) << 20;
-    out[10] = (draw->texture_bilinear != 0ul ? VI_SAMP_XY_BILINEAR : 0ul) |
-              ((draw->texture_mip_filter & 3ul) << 26);
+    /* LOD_BIAS at 13:0, signed 5.8 (Mesa's sid.h SQ_IMG_SAMP_WORD2). */
+    if (draw->texture_aniso != 0ul) {
+        out[10] = draw->texture_bilinear != 0ul ? VI_SAMP_XY_ANISO_BILINEAR
+                                                : VI_SAMP_XY_ANISO_POINT;
+    } else {
+        out[10] = draw->texture_bilinear != 0ul ? VI_SAMP_XY_BILINEAR : 0ul;
+    }
+    out[10] |= ((draw->texture_mip_filter & 3ul) << 26) |
+               (draw->texture_lod_bias & 0x3ffful);
+    out[11] = (draw->texture_border_ptr & VI_SAMP_BORDER_PTR_MASK) |
+              ((draw->texture_border_type & 3ul) << VI_SAMP_BORDER_TYPE_SHIFT);
 }
 
 void v9x_vi_3d_texture_sharps(const struct v9x_vi_tl_draw *draw,
@@ -1049,6 +1242,7 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
     v9x_u32 depth_pitch;
     v9x_u32 depth_height;
     v9x_u32 format;
+    int two_sided;
 
     if (draw == 0) {
         return V9X_STATUS_INVALID_ARGUMENT;
@@ -1082,7 +1276,9 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
           format != V9X_VI_IMG_FORMAT_4_4_4_4 &&
           !V9X_VI_IMG_FORMAT_IS_BC(format) &&
           (format != V9X_VI_IMG_FORMAT_8_8 ||
-           draw->texture_signed == 0ul))) ||
+           draw->texture_signed == 0ul) &&
+          (format != V9X_VI_IMG_FORMAT_16 ||
+           draw->texture_signed != 0ul))) ||
         (draw->texture_low != 0ul &&
          (draw->texture_width == 0ul ||
           draw->texture_width > VI_IMG_MAX_SIZE ||
@@ -1090,7 +1286,9 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
           draw->texture_height > VI_IMG_MAX_SIZE ||
           draw->texture_pitch < draw->texture_width ||
           draw->texture_pitch > VI_IMG_MAX_SIZE ||
-          draw->texture_address > V9X_VI_TEX_ADDRESS_MIRROR ||
+          draw->texture_address > V9X_VI_TEX_ADDRESS_BORDER ||
+          draw->texture_address_v > V9X_VI_TEX_ADDRESS_BORDER ||
+          draw->texture_aniso > 4ul ||
           draw->texture_last_level > 15ul ||
           draw->texture_base_level > draw->texture_last_level ||
           draw->texture_mip_filter > V9X_VI_MIP_FILTER_LINEAR)) ||
@@ -1140,6 +1338,60 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
                                               : 0ul));
         v9x_vi_context1(stream, VI_SPI_SHADER_Z_FORMAT, VI_Z_FORMAT_32_R);
     }
+    /* Pixel shader 3.0's vPos and vFace (vi_ps20.h): the SPI's position
+     * and face inputs after PERSP_CENTER, the face as a whole word, and
+     * the PA's front as Direct3D's. The common state's values otherwise. */
+    if (draw->ps_position != 0ul || draw->ps_face != 0ul) {
+        values[0] = VI_PS_INPUT_PERSP_CENTER |
+                    (draw->ps_position != 0ul ? VI_PS_INPUT_POS_XY : 0ul) |
+                    (draw->ps_face != 0ul ? VI_PS_INPUT_FRONT_FACE : 0ul);
+        values[1] = values[0];
+        v9x_vi_pm4_set_context(stream, VI_SPI_PS_INPUT_ENA, values, 2ul);
+        if (draw->ps_face != 0ul) {
+            v9x_vi_context1(stream, VI_SPI_BARYC_CNTL,
+                            VI_BARYC_FRONT_FACE_ALL_BITS);
+        }
+    }
+    /* The polygon offset (Direct3D's depth bias), front and back alike;
+     * CLAMP 0, no clamp. PA_SU_SC_MODE_CNTL again with its enables and
+     * vFace's front, the common state's 0 otherwise. */
+    if (draw->poly_offset != 0ul) {
+        values[0] = draw->poly_db_bits & 0xfful;
+        values[1] = 0ul;
+        values[2] = draw->poly_scale;
+        values[3] = draw->poly_units;
+        values[4] = draw->poly_scale;
+        values[5] = draw->poly_units;
+        v9x_vi_pm4_set_context(stream, VI_PA_SU_POLY_OFFSET_DB_FMT_CNTL,
+                               values, 6ul);
+    }
+    /* Two-sided stencil needs the PA to tell front from back as Direct3D
+     * does, clockwise front (slice 5f4), as vFace does. */
+    two_sided = draw->stencil_low != 0ul && draw->stencil_enable != 0ul &&
+                draw->stencil_two_sided != 0ul;
+    if (draw->ps_face != 0ul || draw->poly_offset != 0ul || two_sided) {
+        v9x_vi_context1(stream, VI_PA_SU_SC_MODE_CNTL,
+                        (draw->ps_face != 0ul || two_sided
+                             ? VI_SC_MODE_FACE_CW : 0ul) |
+                        (draw->poly_offset != 0ul ? VI_SC_MODE_POLY_OFFSET
+                                                  : 0ul));
+    }
+    /* The border colour table, only for a draw with a REGISTER border;
+     * every other draw leaves it as it was, unread. */
+    if (draw->border_low != 0ul) {
+        v9x_vi_context1(stream, VI_TA_BC_BASE_ADDR,
+                        v9x_vi_address_256(draw->border_low,
+                                           draw->shader_high));
+    }
+    /* The blend factor's constant colour, only when the draw states one;
+     * every other draw leaves the registers as they were, unread. */
+    if (draw->blend_constant != 0ul) {
+        values[0] = draw->blend_red;
+        values[1] = draw->blend_green;
+        values[2] = draw->blend_blue;
+        values[3] = draw->blend_alpha;
+        v9x_vi_pm4_set_context(stream, VI_CB_BLEND_RED, values, 4ul);
+    }
     /* A component swap: CB_COLOR0_INFO again with it, the common state's
      * value otherwise. */
     if (draw->target_swap != 0ul) {
@@ -1159,7 +1411,11 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
         v9x_vi_3d_depth(stream, draw->depth_low, draw->depth_high,
                         depth_pitch, depth_height, draw->depth_func,
                         draw->depth_write, draw->depth_linear,
-                        draw->depth_32);
+                        draw->depth_32, draw->stencil_low,
+                        v9x_vi_3d_stencil_control(draw));
+        if (draw->stencil_low != 0ul && draw->stencil_enable != 0ul) {
+            v9x_vi_3d_stencil(stream, draw);
+        }
     }
 
     /* The VS's two user SGPRs are the vertex buffer's address; the PS has

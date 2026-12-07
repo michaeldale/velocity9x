@@ -107,10 +107,13 @@ v9x_u16 v9x_d3d_i9xx_bind_map_at(
     }
     *address_out = 0ul;
 
+    /* A cell is a texel of 2 or 4 bytes, or a DXT block of 8 or 16, with
+     * width and height then counted in blocks. */
     if (width == 0ul || height == 0ul ||
         width > V9X_I9XX_MAP_DIMENSION_MAX ||
         height > V9X_I9XX_MAP_DIMENSION_MAX ||
-        (texel_bytes != 2ul && texel_bytes != 4ul)) {
+        (texel_bytes != 2ul && texel_bytes != 4ul && texel_bytes != 8ul &&
+         texel_bytes != 16ul)) {
         return V9X_FALSE;
     }
     if (pitch == 0ul || (pitch & 3ul) != 0ul ||
@@ -193,6 +196,10 @@ v9x_u16 v9x_d3d_i9xx_bind_depth_at(
 #define V9X_I9XX_MIP_ALIGN_TEXELS    4ul
 #define V9X_I9XX_MIP_ALIGN_ROWS      2ul
 #define V9X_I9XX_MIP_PITCH_ALIGN     64ul
+/* Where each DXT surface of a list starts after the last: a block's
+ * largest size, so every level's first block is whole. Only level 0 is
+ * sampled, and the block's start is page aligned by the placement. */
+#define V9X_D3D_I9XX_DXT_LEVEL_ALIGN 16ul
 
 /* A level's edge, never below one texel: the u_minify / minify rule. */
 static v9x_u32 v9x_d3d_i9xx_minify(v9x_u32 edge, v9x_u32 times)
@@ -315,10 +322,15 @@ v9x_u16 v9x_d3d_i9xx_layout_miptree_at(v9x_u32 width, v9x_u32 height,
     }
 
     if (width == 0ul || width > V9X_I9XX_MAP_DIMENSION_MAX ||
-        (width & (width - 1ul)) != 0ul ||
         height == 0ul || height > V9X_I9XX_MAP_DIMENSION_MAX ||
-        (height & (height - 1ul)) != 0ul ||
         (texel_bytes != 2ul && texel_bytes != 4ul)) {
+        return V9X_FALSE;
+    }
+    /* Powers of two for a chain, whose walk below halves each edge; one
+     * level of any edges is NONPOW2CONDITIONAL's, laid out as level 0. */
+    if (levels != 1ul &&
+        ((width & (width - 1ul)) != 0ul ||
+         (height & (height - 1ul)) != 0ul)) {
         return V9X_FALSE;
     }
     /* The chain runs until both edges are one, so its length is the larger
@@ -454,6 +466,59 @@ v9x_u16 v9x_d3d_i9xx_texture_shape(v9x_u32 width, v9x_u32 height,
                                                     : V9X_FALSE;
 }
 
+v9x_u16 v9x_d3d_i9xx_texture_shape_flat(v9x_u32 width, v9x_u32 height,
+                                        v9x_u32 size_min, v9x_u32 size_max)
+{
+    v9x_u32 larger = width > height ? width : height;
+
+    if (width == 0ul || height == 0ul) {
+        return V9X_FALSE;
+    }
+    return larger >= size_min && larger <= size_max ? V9X_TRUE
+                                                    : V9X_FALSE;
+}
+
+v9x_u16 v9x_d3d_i9xx_layout_dxt(const v9x_u32 *widths,
+                                const v9x_u32 *heights, v9x_u32 count,
+                                v9x_u32 block_bytes, v9x_u32 *offsets,
+                                v9x_u32 *pitches, v9x_u32 *total)
+{
+    v9x_u32 at = 0ul;
+    v9x_u32 n;
+
+    if (widths == 0 || heights == 0 || offsets == 0 || pitches == 0 ||
+        total == 0 || count == 0ul ||
+        (block_bytes != 8ul && block_bytes != 16ul)) {
+        return V9X_FALSE;
+    }
+    for (n = 0ul; n < count; ++n) {
+        if (widths[n] == 0ul || heights[n] == 0ul ||
+            widths[n] > V9X_I9XX_MAP_DIMENSION_MAX ||
+            heights[n] > V9X_I9XX_MAP_DIMENSION_MAX) {
+            return V9X_FALSE;
+        }
+        at = v9x_d3d_i9xx_align(at, V9X_D3D_I9XX_DXT_LEVEL_ALIGN);
+        offsets[n] = at;
+        pitches[n] = (widths[n] + 3ul) / 4ul * block_bytes;
+        at += pitches[n] * ((heights[n] + 3ul) / 4ul);
+    }
+    *total = at;
+    return V9X_TRUE;
+}
+
+v9x_u32 v9x_d3d_i9xx_range_end(v9x_u32 offset, v9x_u32 stolen_bytes,
+                               v9x_u32 pool_offset, v9x_u32 pool_bytes)
+{
+    if (offset < stolen_bytes) {
+        return stolen_bytes;
+    }
+    if (pool_bytes != 0ul && offset >= pool_offset &&
+        offset - pool_offset < pool_bytes) {
+        return pool_offset + pool_bytes;
+    }
+    return 0ul;
+}
+
 v9x_u32 v9x_d3d_i9xx_level_edge(v9x_u32 edge, v9x_u32 level)
 {
     return v9x_d3d_i9xx_minify(edge, level);
@@ -506,6 +571,17 @@ v9x_u16 v9x_d3d_i9xx_map_format(v9x_u32 flags, v9x_u32 fourcc,
         format = V9X_I9XX_MAPSURF_16BIT_655LDVDU;
     } else if (code == V9X_D3D_I9XX_D3DFMT_X8L8V8U8) {
         format = V9X_I9XX_MAPSURF_32BIT_XLVU8888;
+    } else if (code == V9X_D3D_I9XX_FOURCC_DXT1 ||
+               code == V9X_D3D_I9XX_FOURCC_DXT3 ||
+               code == V9X_D3D_I9XX_FOURCC_DXT5) {
+        /* DXT, whose bytes are a 4 x 4 block's, not a texel's. */
+        *format_out = code == V9X_D3D_I9XX_FOURCC_DXT1
+                          ? V9X_I9XX_MAPSURF_DXT1
+                          : code == V9X_D3D_I9XX_FOURCC_DXT3
+                                ? V9X_I9XX_MAPSURF_DXT2_3
+                                : V9X_I9XX_MAPSURF_DXT4_5;
+        *texel_bytes = code == V9X_D3D_I9XX_FOURCC_DXT1 ? 8ul : 16ul;
+        return V9X_TRUE;
     } else if ((flags & V9X_D3D_I9XX_DDPF_RGB) == 0ul) {
         return V9X_FALSE;
     } else if (bits == 16ul) {

@@ -1,0 +1,38 @@
+[V9xOds]Build=ods-capture-local
+Command=C:\V9XOL\V9XD9.EXE
+[39] Direct3D9: :====> ENTER: DLLMAIN(009a15d0): Process Attach: fffcfc63, tid=fffc822b
+[40] 
+[41] Direct3D9: :====> EXIT: DLLMAIN(009a15d0): Process Attach: fffcfc63
+[42] 
+[42] Direct3D9: (INFO) :Direct3D9 Debug Runtime selected.
+[43] 
+[45] Direct3D9: :createDC(\\.\Display1)
+[46] 
+[94] Direct3D9: (ERROR) :HAL Disabled: PS2.0+ hardware must not be restricted to only power of 2 texture sizes
+[95] 
+[96] Direct3D9: :Parsing PCI\VEN_8086&DEV_27AE&SUBSYS_308F103C&REV_03\BUS_00&DEV_02&FUNC_00
+[97] 
+[102] Direct3D9: (ERROR) :HAL Disabled: PS2.0+ hardware must not be restricted to only power of 2 texture sizes
+[104] 
+[105] Direct3D9: :Parsing PCI\VEN_8086&DEV_27AE&SUBSYS_308F103C&REV_03\BUS_00&DEV_02&FUNC_00
+[106] 
+[106] Direct3D9: (ERROR) :HAL Disabled: PS2.0+ hardware must not be restricted to only power of 2 texture sizes
+[107] 
+[108] Direct3D9: (ERROR) :DDraw HAL does not support blt
+[109] 
+[109] Direct3D9: :Parsing PCI\VEN_8086&DEV_27AE&SUBSYS_308F103C&REV_03\BUS_00&DEV_02&FUNC_00
+[110] 
+[125] Direct3D9: :DeleteDC 0xdaa
+[126] 
+[127] D3D9 Helper: Enhanced D3DDebugging disabled; Application was not compiled with D3D_DEBUG_INFO
+[227] Direct3D9: :createDC(\\.\Display1)
+[228] 
+[281] Direct3D9: :DeleteDC 0xdaa
+[282] 
+[285] Direct3D9: :====> ENTER: DLLMAIN(009a15d0): Process Detach fffcfc63, tid=fffc822b
+[286] 
+[286] Direct3D9: (INFO) :MemFini!
+[287] 
+[288] Direct3D9: :====> EXIT: DLLMAIN(009a15d0): Process Detach fffcfc63
+[288] 
+Result=EXITED code=1 ms=291

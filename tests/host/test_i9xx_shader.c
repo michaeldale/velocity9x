@@ -155,7 +155,7 @@ static void test_state_block_edges(void)
 
     set_map(&maps[1], 0x00300000ul, 64ul, 128ul,
             V9X_I9XX_MAPSURF_16BIT_RGB565);
-    /* A cube that is not a sampled stage; five sets; a stage past 3. */
+    /* A cube that is not a sampled stage; nine sets; a unit past 7. */
     CHECK(v9x_i9xx_build_shader_state(0x00200000ul, 2048ul, 640ul, 480ul,
                                       maps, 0x2ul, 0x4ul, 2ul, 0ul, 0ul,
                                       0ul, 0ul, 0ul, 0ul, 0ul, stream,
@@ -163,11 +163,11 @@ static void test_state_block_edges(void)
           V9X_STATUS_OK);
     CHECK(written == 0ul);
     CHECK(v9x_i9xx_build_shader_state(0x00200000ul, 2048ul, 640ul, 480ul,
-                                      maps, 0x2ul, 0ul, 5ul, 0ul, 0ul, 0ul,
+                                      maps, 0x2ul, 0ul, 9ul, 0ul, 0ul, 0ul,
                                       0ul, 0ul, 0ul, 0ul, stream, CAPACITY,
                                       &written) != V9X_STATUS_OK);
     CHECK(v9x_i9xx_build_shader_state(0x00200000ul, 2048ul, 640ul, 480ul,
-                                      maps, 0x12ul, 0ul, 2ul, 0ul, 0ul,
+                                      maps, 0x102ul, 0ul, 2ul, 0ul, 0ul,
                                       0ul, 0ul, 0ul, 0ul, 0ul, stream,
                                       CAPACITY, &written) != V9X_STATUS_OK);
     /* A map the plain builder would refuse is refused here too. */
@@ -627,6 +627,113 @@ v9x_u16 v9x_test_shader_licence(const v9x_u32 *program, v9x_u32 dwords,
     return decode(&c, where);
 }
 
+/*
+ * Gen3 PS 2.0 step G4a: the PS 2.0 core's 48-float wide vertex (r3d.h's
+ * V9X_R3D_SHADER9_FLOATS: x y z rhw, two colours, sets 0-7 from float
+ * 12, the fog factor at 44) with eight sets; a state block of eight
+ * units; a licensed program that writes depth.
+ */
+#define WIDE9_FLOATS 48ul
+
+static void test_wide9(void)
+{
+    static struct shader_case c;
+    struct v9x_i9xx_texture maps[V9X_I9XX_SHADER_STAGES];
+    float wide[3ul * WIDE9_FLOATS];
+    v9x_u32 stream[CAPACITY];
+    v9x_u32 written = 0ul;
+    v9x_u32 program[256];
+    v9x_u32 length = 0ul;
+    v9x_u32 where = 0ul;
+    v9x_u32 vertex;
+    v9x_u32 k;
+    struct v9x_i9xx_fs fs;
+
+    memset(wide, 0, sizeof(wide));
+    for (vertex = 0ul; vertex < 3ul; ++vertex) {
+        float *v = &wide[vertex * WIDE9_FLOATS];
+
+        v[0] = vertex == 1ul ? 100.0f : 10.0f;
+        v[1] = vertex == 2ul ? 100.0f : 10.0f;
+        v[2] = 0.5f;
+        v[3] = 1.0f;
+        for (k = 0ul; k < 32ul; ++k) {
+            v[12ul + k] = (float)k + 0.5f;
+        }
+    }
+    /* Eight sets: 6 + 32 dwords a vertex, set 7's w the last. */
+    CHECK(v9x_i9xx_build_shader_run_wide(wide, WIDE9_FLOATS, 1ul, 8ul,
+                                         640ul, 480ul, stream, CAPACITY,
+                                         &written) == V9X_STATUS_OK);
+    CHECK(written == 1ul + 3ul * 38ul);
+    CHECK(stream[7] == bits_of(0.5f) && stream[38] == bits_of(31.5f));
+    CHECK(stream[39] == bits_of(100.0f));
+    /* Nine sets refused. And a 28-float vertex asked for five: every
+     * vertex valid at a 28-float stride and the floats past it finite, so
+     * only the stride's bound can refuse it. */
+    CHECK(v9x_i9xx_build_shader_run_wide(wide, WIDE9_FLOATS, 1ul, 9ul,
+                                         640ul, 480ul, stream, CAPACITY,
+                                         &written) != V9X_STATUS_OK);
+    {
+        float narrow[3ul * V9X_I9XX_WIDE_FLOATS + 8ul];
+
+        for (k = 0ul; k < 3ul * V9X_I9XX_WIDE_FLOATS + 8ul; ++k) {
+            narrow[k] = 0.25f;
+        }
+        for (vertex = 0ul; vertex < 3ul; ++vertex) {
+            float *v = &narrow[vertex * V9X_I9XX_WIDE_FLOATS];
+
+            v[0] = vertex == 1ul ? 100.0f : 10.0f;
+            v[1] = vertex == 2ul ? 100.0f : 10.0f;
+            v[3] = 1.0f;
+        }
+        CHECK(v9x_i9xx_build_shader_run_wide(narrow, V9X_I9XX_WIDE_FLOATS,
+                                             1ul, 4ul, 640ul, 480ul, stream,
+                                             CAPACITY, &written) ==
+              V9X_STATUS_OK);
+        CHECK(v9x_i9xx_build_shader_run_wide(narrow, V9X_I9XX_WIDE_FLOATS,
+                                             1ul, 5ul, 640ul, 480ul, stream,
+                                             CAPACITY, &written) !=
+              V9X_STATUS_OK);
+    }
+
+    /* Eight units, eight sets. */
+    memset(maps, 0, sizeof(maps));
+    for (k = 0ul; k < V9X_I9XX_SHADER_STAGES; ++k) {
+        set_map(&maps[k], 0x00300000ul + 0x10000ul * k, 64ul, 128ul,
+                V9X_I9XX_MAPSURF_16BIT_RGB565);
+    }
+    CHECK(v9x_i9xx_build_shader_state(0x00200000ul, 2048ul, 640ul, 480ul,
+                                      maps, 0xfful, 0ul, 8ul, 0ul, 0ul, 0ul,
+                                      0ul, 0ul, 0ul, 0ul, stream, CAPACITY,
+                                      &written) == V9X_STATUS_OK);
+    CHECK(written == v9x_i9xx_shader_state_extent(0xfful, 0ul, 0ul));
+
+    /* The licence case, its program also writing depth. */
+    v9x_i9xx_fs_begin(&fs, program, 256ul);
+    v9x_i9xx_fs_dcl_t(&fs, 0ul, V9X_I9XX_FS_MASK_XYZW);
+    v9x_i9xx_fs_dcl_t(&fs, 3ul, V9X_I9XX_FS_MASK_XYZW);
+    v9x_i9xx_fs_dcl_t(&fs, V9X_I9XX_FS_T_DIFFUSE, V9X_I9XX_FS_MASK_XYZW);
+    v9x_i9xx_fs_dcl_s(&fs, 0ul, V9X_I9XX_FS_D0_SAMPLE_2D);
+    v9x_i9xx_fs_dcl_s(&fs, 3ul, V9X_I9XX_FS_D0_SAMPLE_CUBE);
+    v9x_i9xx_fs_tex(&fs, V9X_I9XX_T0_TEXLD, V9X_I9XX_FS_REG_TYPE_R, 2ul,
+                    0ul, V9X_I9XX_FS_REG_TYPE_T, 0ul);
+    v9x_i9xx_fs_alu(&fs, V9X_I9XX_FS_A0_MOV, V9X_I9XX_FS_REG_TYPE_OD, 0ul,
+                    V9X_I9XX_FS_MASK_XYZW, V9X_TRUE,
+                    V9X_I9XX_FS_SRC(V9X_I9XX_FS_REG_TYPE_T,
+                                    V9X_I9XX_FS_T_DIFFUSE), 0ul, 0ul);
+    v9x_i9xx_fs_alu(&fs, V9X_I9XX_FS_A0_MOV, V9X_I9XX_FS_REG_TYPE_OC, 0ul,
+                    V9X_I9XX_FS_MASK_XYZW, V9X_FALSE,
+                    V9X_I9XX_FS_SRC(V9X_I9XX_FS_REG_TYPE_R, 2ul), 0ul, 0ul);
+    CHECK(v9x_i9xx_fs_end(&fs, &length) == V9X_STATUS_OK);
+    build_case(&c, program, length);
+    CHECK(decode(&c, &where) == V9X_I9XX_P5_OK);
+    if (decode(&c, &where) != V9X_I9XX_P5_OK) {
+        printf("  depth-writing program refused at dword %lu\n",
+               (unsigned long)where);
+    }
+}
+
 unsigned int v9x_run_i9xx_shader_tests(void)
 {
     failures = 0u;
@@ -635,5 +742,6 @@ unsigned int v9x_run_i9xx_shader_tests(void)
     test_constants();
     test_run();
     test_licence();
+    test_wide9();
     return failures;
 }

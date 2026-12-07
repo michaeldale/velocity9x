@@ -626,7 +626,7 @@ int v9x_gcn_sim_run(struct v9x_gcn_sim *sim, const v9x_u32 *code,
         v9x_u32 lane;
         const char *why;
 
-        if (++steps > 4096ul) {
+        if (++steps > V9X_GCN_SIM_STEPS) {
             return sim_fail(sim, pc, "runaway");
         }
         ++sim->executed;
@@ -650,6 +650,27 @@ int v9x_gcn_sim_run(struct v9x_gcn_sim *sim, const v9x_u32 *code,
         if ((word & 0xfe000000ul) == 0x7e000000ul) {
             op = (word >> 9) & 0xfful;
             fields[0] = word & 0x1fful;
+            /* v_movrels_b32 (37h): vdst = the VGPR M0 past src0, in each
+             * lane EXEC has (GCN 3 ISA, VOP1). */
+            if (op == 0x37ul) {
+                v9x_u32 from;
+
+                if (fields[0] < SIM_SRC_VGPR) {
+                    return sim_fail(sim, pc, "v_movrels source");
+                }
+                from = fields[0] - SIM_SRC_VGPR + sim->m0;
+                if (from >= V9X_GCN_SIM_VGPRS) {
+                    return sim_fail(sim, pc, "v_movrels past the VGPRs");
+                }
+                for (lane = 0ul; lane < lanes; ++lane) {
+                    if (sim_lane_on(sim, lane)) {
+                        sim->v[lane][(word >> 17) & 0xfful] =
+                            sim->v[lane][from];
+                    }
+                }
+                pc += 1ul;
+                continue;
+            }
             fields[1] = SIM_SRC_INT_FIRST;
             fields[2] = SIM_SRC_INT_FIRST;
             why = sim_valu_lanes(sim, 0x140ul + op, (word >> 17) & 0xfful,
@@ -978,24 +999,62 @@ int v9x_gcn_sim_run(struct v9x_gcn_sim *sim, const v9x_u32 *code,
             pc += 2ul;
             continue;
         }
-        case 0xf0000000ul: {    /* MIMG image_sample(_b) */
+        case 0xd8000000ul: {    /* DS ds_swizzle_b32 */
+            /* GCN 3 DS: offset 15:0, op 24:17; ADDR 7:0, VDST 31:24 of
+             * the second word. ds_swizzle_b32 (3Dh) with offset bit 15,
+             * the quad mode: lane i of a quad takes lane sel_i of the
+             * same quad, sel_i offset bits 2i+1:2i, or 0 when EXEC does
+             * not have that lane (GCN 3 ISA, DS_SWIZZLE_B32; Mesa's
+             * ac_build_ds_swizzle). The other modes are not modelled. */
+            v9x_u32 offset = word & 0xfffful;
+            v9x_u32 addr = next & 0xfful;
+            v9x_u32 vdst = (next >> 24) & 0xfful;
+            v9x_u32 got[V9X_GCN_SIM_LANES];
+
+            if (((word >> 17) & 0xfful) != 0x3dul ||
+                (offset & 0x8000ul) == 0ul || (word & 0x10000ul) != 0ul) {
+                return sim_fail(sim, pc, "DS opcode");
+            }
+            for (lane = 0ul; lane < lanes; ++lane) {
+                v9x_u32 from = (lane & ~3ul) |
+                               ((offset >> (2ul * (lane & 3ul))) & 3ul);
+
+                got[lane] = from < lanes && sim_lane_on(sim, from)
+                                ? sim->v[from][addr] : 0ul;
+            }
+            for (lane = 0ul; lane < lanes; ++lane) {
+                if (sim_lane_on(sim, lane)) {
+                    sim->v[lane][vdst] = got[lane];
+                }
+            }
+            pc += 2ul;
+            continue;
+        }
+        case 0xf0000000ul: {    /* MIMG image_sample(_b, _l, _d) */
             v9x_u32 dmask = (word >> 8) & 0xful;
             v9x_u32 vaddr = next & 0xfful;
             v9x_u32 vdata = (next >> 8) & 0xfful;
             v9x_u32 srsrc = ((next >> 16) & 0x1ful) * 4ul;
             v9x_u32 ssamp = ((next >> 21) & 0x1ful) * 4ul;
+            v9x_u32 mimg_op = (word >> 18) & 0x7ful;
             float rgba[4];
             v9x_u32 chan;
 
-            /* image_sample (20h) or image_sample_b (25h), whose bias is
-             * the first address VGPR; the callback tells them apart by
-             * mimg_word. */
-            if ((((word >> 18) & 0x7ful) != 0x20ul &&
-                 ((word >> 18) & 0x7ful) != 0x25ul) || sim->sample == 0) {
+            /* image_sample (20h), _d (22h: the derivatives, then the
+             * coordinates), _l (24h: the level after them) or _b (25h:
+             * the bias first); the callback tells them apart by
+             * mimg_word. The address is read before vdata is written,
+             * so they may overlap (vi_shader.c's fixed PSs do). */
+            if ((mimg_op != 0x20ul && mimg_op != 0x22ul &&
+                 mimg_op != 0x24ul && mimg_op != 0x25ul) ||
+                sim->sample == 0) {
                 return sim_fail(sim, pc, "MIMG opcode");
             }
+            if (vaddr + V9X_GCN_SIM_ADDRESS > V9X_GCN_SIM_VGPRS) {
+                return sim_fail(sim, pc, "MIMG registers");
+            }
             for (lane = 0ul; lane < lanes; ++lane) {
-                for (chan = 0ul; chan < 4ul; ++chan) {
+                for (chan = 0ul; chan < V9X_GCN_SIM_ADDRESS; ++chan) {
                     sim->address[lane][chan] =
                         sim_f(sim->v[lane][vaddr + chan]);
                 }

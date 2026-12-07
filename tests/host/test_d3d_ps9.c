@@ -158,12 +158,15 @@ static void constant_tests(void)
     for (i = 0ul; i < 16ul; ++i) {
         values[i] = bits((float)i + 0.25f);
     }
-    /* c30 to c33: only c30 and c31 exist. */
-    CHECK(v9x_d3d_ps9_set_constants(c, 30ul, 4ul, values) == 2ul);
-    CHECK(four(c[30], 0.25f, 1.25f, 2.25f, 3.25f));
-    CHECK(four(c[31], 4.25f, 5.25f, 6.25f, 7.25f));
-    CHECK(c[29][0] == 0.0f);
-    CHECK(v9x_d3d_ps9_set_constants(c, 32ul, 1ul, values) == 0ul);
+    /* c222 to c225: only c222 and c223 exist (3.0's 224, slice 5e); c32
+     * is kept, which 2.0's 32 dropped. */
+    CHECK(v9x_d3d_ps9_set_constants(c, 222ul, 4ul, values) == 2ul);
+    CHECK(four(c[222], 0.25f, 1.25f, 2.25f, 3.25f));
+    CHECK(four(c[223], 4.25f, 5.25f, 6.25f, 7.25f));
+    CHECK(c[221][0] == 0.0f);
+    CHECK(v9x_d3d_ps9_set_constants(c, 224ul, 1ul, values) == 0ul);
+    CHECK(v9x_d3d_ps9_set_constants(c, 32ul, 1ul, values) == 1ul);
+    CHECK(four(c[32], 0.25f, 1.25f, 2.25f, 3.25f));
     CHECK(v9x_d3d_ps9_set_constants(c, 0ul, 1ul, values + 12) == 1ul);
     CHECK(four(c[0], 12.25f, 13.25f, 14.25f, 15.25f));
 }
@@ -183,7 +186,8 @@ static const v9x_u32 broken[] = {
     0x02000001ul, 0x800f0800ul, 0xa0e40000ul
 };
 
-static V9X_D3D_PS9_SHADER table[2];
+static V9X_D3D_PS9_SHADER table[4];
+static V9X_SM_INST pool[V9X_D3D_PS9_PROGRAM_MAX + 8u];
 
 static void table_tests(void)
 {
@@ -195,8 +199,8 @@ static void table_tests(void)
     v9x_u32 first;
 
     memset(table, 0, sizeof(table));
-    CHECK(v9x_d3d_ps9_create(table, 2ul, &serial, &owner_a, 7ul, ps20,
-                             count) == V9X_SM_OK);
+    CHECK(v9x_d3d_ps9_create(table, 2ul, pool, 64ul, &serial, &owner_a, 7ul,
+                             ps20, count) == V9X_SM_OK);
     found = v9x_d3d_ps9_find(table, 2ul, &owner_a, 7ul);
     CHECK(found != 0);
     if (found == 0) {
@@ -205,26 +209,27 @@ static void table_tests(void)
     first = found->serial;
     CHECK(first != 0ul && found->program.major == 2ul &&
           found->program.pixel == 1ul && found->program.count == 2ul);
-    CHECK(found->program.inst == found->inst &&
-          found->inst[1].op == V9X_SM_OP_MOV);
+    CHECK(found->program.inst >= pool && found->program.inst < pool + 64 &&
+          found->program.room == 2ul &&
+          found->program.inst[1].op == V9X_SM_OP_MOV);
     CHECK(v9x_d3d_ps9_find(table, 2ul, &owner_b, 7ul) == 0);
 
     /* The same handle again replaces it, with a new serial. */
-    CHECK(v9x_d3d_ps9_create(table, 2ul, &serial, &owner_a, 7ul, ps20,
-                             count) == V9X_SM_OK);
+    CHECK(v9x_d3d_ps9_create(table, 2ul, pool, 64ul, &serial, &owner_a, 7ul,
+                             ps20, count) == V9X_SM_OK);
     found = v9x_d3d_ps9_find(table, 2ul, &owner_a, 7ul);
     CHECK(found != 0 && found->serial != first &&
           v9x_d3d_ps9_find(table, 2ul, &owner_b, 7ul) == 0);
 
     /* A malformed program creates nothing; a second owner's handle 7 is
      * its own; then the table is full. */
-    CHECK(v9x_d3d_ps9_create(table, 2ul, &serial, &owner_b, 9ul, broken,
-                             4ul) != V9X_SM_OK);
+    CHECK(v9x_d3d_ps9_create(table, 2ul, pool, 64ul, &serial, &owner_b, 9ul,
+                             broken, 4ul) != V9X_SM_OK);
     CHECK(v9x_d3d_ps9_find(table, 2ul, &owner_b, 9ul) == 0);
-    CHECK(v9x_d3d_ps9_create(table, 2ul, &serial, &owner_b, 7ul, ps20,
-                             count) == V9X_SM_OK);
-    CHECK(v9x_d3d_ps9_create(table, 2ul, &serial, &owner_b, 8ul, ps20,
-                             count) == V9X_D3D_PS9_FULL);
+    CHECK(v9x_d3d_ps9_create(table, 2ul, pool, 64ul, &serial, &owner_b, 7ul,
+                             ps20, count) == V9X_SM_OK);
+    CHECK(v9x_d3d_ps9_create(table, 2ul, pool, 64ul, &serial, &owner_b, 8ul,
+                             ps20, count) == V9X_D3D_PS9_FULL);
 
     /* Delete one; forget an owner's. */
     v9x_d3d_ps9_delete(table, 2ul, &owner_a, 7ul);
@@ -234,11 +239,102 @@ static void table_tests(void)
     CHECK(v9x_d3d_ps9_find(table, 2ul, &owner_b, 7ul) == 0);
 }
 
+/* A ps_3_0 of n entries: n - 1 times mov oC0, c0, after def c0. */
+static v9x_u32 movs_tokens[4u + 6u + 3u * (V9X_D3D_PS9_PROGRAM_MAX + 2u)];
+
+static v9x_u32 movs(v9x_u32 n)
+{
+    v9x_u32 at = 0ul;
+    v9x_u32 i;
+
+    movs_tokens[at++] = 0xffff0300ul;
+    movs_tokens[at++] = 0x05000051ul;
+    movs_tokens[at++] = 0xa00f0000ul;
+    for (i = 0ul; i < 4ul; ++i) {
+        movs_tokens[at++] = 0x3f000000ul;
+    }
+    for (i = 1ul; i < n; ++i) {
+        movs_tokens[at++] = 0x02000001ul;
+        movs_tokens[at++] = 0x800f0800ul;
+        movs_tokens[at++] = 0xa0e40000ul;
+    }
+    movs_tokens[at++] = 0x0000fffful;
+    return at;
+}
+
+/*
+ * The instruction pool (the 512-slot step before the PS 3.0 claim): each
+ * shader takes from one pool only the entries it parsed, a freed run is
+ * taken again, a program finds the largest free run or none, and one
+ * program takes at most V9X_D3D_PS9_PROGRAM_MAX, ps_3_0's 512 slots with
+ * its dcls and defs.
+ */
+static void pool_tests(void)
+{
+    static const int owner = 3;
+    v9x_u32 serial = 0ul;
+    const V9X_D3D_PS9_SHADER *a;
+    const V9X_D3D_PS9_SHADER *b;
+    const V9X_D3D_PS9_SHADER *c;
+    v9x_u32 n;
+
+    /* Three of 10 in a pool of 30, packed; a fourth finds no room. */
+    memset(table, 0, sizeof(table));
+    for (n = 1ul; n <= 3ul; ++n) {
+        CHECK(v9x_d3d_ps9_create(table, 4ul, pool, 30ul, &serial, &owner, n,
+                                 movs_tokens, movs(10ul)) == V9X_SM_OK);
+    }
+    a = v9x_d3d_ps9_find(table, 4ul, &owner, 1ul);
+    b = v9x_d3d_ps9_find(table, 4ul, &owner, 2ul);
+    c = v9x_d3d_ps9_find(table, 4ul, &owner, 3ul);
+    CHECK(a != 0 && b != 0 && c != 0);
+    if (a == 0 || b == 0 || c == 0) {
+        return;
+    }
+    CHECK(a->program.count == 10ul && a->program.room == 10ul);
+    CHECK(b->program.inst == a->program.inst + 10 &&
+          c->program.inst == b->program.inst + 10);
+    CHECK(v9x_d3d_ps9_create(table, 4ul, pool, 30ul, &serial, &owner, 4ul,
+                             movs_tokens, movs(1ul)) == V9X_D3D_PS9_FULL);
+
+    /* The middle freed: 10 fit there, 11 do not; the others stay put. */
+    v9x_d3d_ps9_delete(table, 4ul, &owner, 2ul);
+    CHECK(v9x_d3d_ps9_create(table, 4ul, pool, 30ul, &serial, &owner, 5ul,
+                             movs_tokens, movs(11ul)) == V9X_D3D_PS9_FULL);
+    CHECK(v9x_d3d_ps9_create(table, 4ul, pool, 30ul, &serial, &owner, 5ul,
+                             movs_tokens, movs(10ul)) == V9X_SM_OK);
+    b = v9x_d3d_ps9_find(table, 4ul, &owner, 5ul);
+    CHECK(b != 0 && b->program.inst == a->program.inst + 10 &&
+          c->program.inst[9].op == V9X_SM_OP_MOV);
+
+    /* Replacing a handle frees its run before it parses again: 30, the
+     * whole pool, fit over the 10 it had. */
+    v9x_d3d_ps9_forget(table, 4ul, &owner);
+    CHECK(v9x_d3d_ps9_create(table, 4ul, pool, 30ul, &serial, &owner, 1ul,
+                             movs_tokens, movs(10ul)) == V9X_SM_OK);
+    CHECK(v9x_d3d_ps9_create(table, 4ul, pool, 30ul, &serial, &owner, 1ul,
+                             movs_tokens, movs(30ul)) == V9X_SM_OK);
+
+    /* PROGRAM_MAX entries fit a pool that has them; one more does not,
+     * however large the pool. */
+    memset(table, 0, sizeof(table));
+    CHECK(v9x_d3d_ps9_create(table, 4ul, pool, V9X_D3D_PS9_PROGRAM_MAX + 8ul,
+                             &serial, &owner, 1ul, movs_tokens,
+                             movs(V9X_D3D_PS9_PROGRAM_MAX)) == V9X_SM_OK);
+    memset(table, 0, sizeof(table));
+    CHECK(v9x_d3d_ps9_create(table, 4ul, pool, V9X_D3D_PS9_PROGRAM_MAX + 8ul,
+                             &serial, &owner, 1ul, movs_tokens,
+                             movs(V9X_D3D_PS9_PROGRAM_MAX + 1ul)) !=
+          V9X_SM_OK);
+    memset(table, 0, sizeof(table));
+}
+
 unsigned int v9x_run_d3d_ps9_tests(void)
 {
     failures = 0u;
     wide_vertex_tests();
     constant_tests();
     table_tests();
+    pool_tests();
     return failures;
 }

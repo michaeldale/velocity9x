@@ -1,0 +1,2 @@
+[V9xD3d9]Build=d3d9-probe-local
+Stage=direct3dcreate9

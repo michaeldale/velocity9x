@@ -101,9 +101,10 @@ struct v9x_pat_plan {
  * X99 W9000 of GitHub issue 15: def=c06, frame buffer inside a UC pair).
  * Every other refusal (no MTRRs, MTRRs off, a bad aperture) is left alone.
  */
-v9x_u16 v9x_pat_plan_wc(v9x_u16 mtrr_reason, v9x_u16 cpu_flags,
-                        v9x_u32 pat_high, v9x_u32 linear, v9x_u32 bytes,
-                        struct v9x_pat_plan *plan);
+v9x_u16 V9X_LEAF_FAR v9x_pat_plan_wc(v9x_u16 mtrr_reason, v9x_u16 cpu_flags,
+                                     v9x_u32 pat_high, v9x_u32 linear,
+                                     v9x_u32 bytes,
+                                     struct v9x_pat_plan *plan);
 
 /* The PTE that selects entry 4 for the page pte maps: PAT set, PCD and PWT
  * clear, every other bit kept. The mini-VDD's edit (V9xMini_Pat_Cover),

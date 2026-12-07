@@ -302,6 +302,9 @@ typedef struct v9x_r3d_abi_state {
  * terms; it described as 0 until then, and OpenGL drew black on it
  * (Quake 3 and Quake II on M-BXMFA8). */
 #define V9X_R3D_ABI_ENGINE_NV50     18ul
+/* The GeForce FX 5200's Rankine engine (d3d_nv34.c), 2026-12-07, on the
+ * same terms. */
+#define V9X_R3D_ABI_ENGINE_NV34     19ul
 
 typedef struct v9x_r3d_abi_describe {
     v9x_u32 struct_bytes;

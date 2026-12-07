@@ -60,11 +60,33 @@ void v9x_d3d_caps9_tail(V9X_D3D_CAPS9_TAIL *tail, v9x_u32 adapter_ordinal);
  * caller sets PixelShaderVersion. */
 void v9x_d3d_caps9_ps20(V9X_D3D_CAPS9_TAIL *tail);
 
+/* PS 3.0's caps (slice 5f7 of docs\plans\directx9c-shader-model-3.md):
+ * D3DPSHADERCAPS2_0 and the 3.0 slot count at ps_3_0's own limits, the
+ * least the PS 3.0 list allows. The caller sets PixelShaderVersion. */
+void v9x_d3d_caps9_ps30(V9X_D3D_CAPS9_TAIL *tail);
+
 /* PixelShader1xMaxValue with PS 2.0 claimed: 8, the least a device that
  * runs ps_1_4 may answer (ddi9-on-win9x.md section 6's 1.4 table), and
  * the range an engine's 1.4 lowering holds results to (vi_ps20.h's
  * max1x). The 1.1 path on the same engine still holds to [-1, 1]. */
 #define V9X_D3D_CAPS9_PS1X_MAX 8.0f
+
+/* MaxAnisotropy with V9X_D3D_DX9_SAMPLER: 16, the PS 3.0 list's and the
+ * S#'s largest MAX_ANISO_RATIO. */
+#define V9X_D3D_CAPS9_MAX_ANISOTROPY 16ul
+
+/* MaxTextureRepeat with V9X_D3D_DX9_SIZE: 8192, the PS 3.0 list's. */
+#define V9X_D3D_CAPS9_MAX_TEXTURE_REPEAT 8192ul
+
+/* MaxVolumeExtent with V9X_D3D_DX9_VOLUME: 256, what d3d_vi.c places
+ * (V9X_D3D_VI_VOLUME_EXTENT). */
+#define V9X_D3D_CAPS9_MAX_VOLUME_EXTENT 256ul
+
+/* MaxPointSize with V9X_D3D_DX9_POINT: 64 pixels, the PS 3.0 list's
+ * least. A point is two triangles whatever its side, so the bound is a
+ * choice, not the engine's. Its bits as POINTSIZE_MAX's default. */
+#define V9X_D3D_CAPS9_MAX_POINT_SIZE      64.0f
+#define V9X_D3D_CAPS9_MAX_POINT_SIZE_BITS 0x42800000ul
 
 /* D3DCAPS8's PrimitiveMiscCaps with PS 2.0 claimed: with the driver-only
  * D3DPMISCCAPS_FOGINFVF, which the DirectX 9.0c runtime requires of a PS

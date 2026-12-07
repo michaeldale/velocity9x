@@ -405,6 +405,18 @@ static void decl_layout_tests(void)
     CHECK(f.stride == 28ul && f.fog == 24ul && f.specular == 20ul &&
           f.specular_floats == 0ul && f.diffuse == V9X_DP2_FVF_ABSENT &&
           f.tex_sets == 0ul);
+    /* Slice 5f6: the point size is placed (PSIZE FLOAT1 at 16), and a
+     * declaration without one has none. */
+    CHECK(f.psize == 16ul);
+    element(e, 0, 0, 3, 9, 0);
+    element(e + 8, 0, 16, 4, 10, 0);
+    CHECK(v9x_dp2_decl_layout(e, 2ul, &f) && f.psize == V9X_DP2_FVF_ABSENT);
+    /* PSIZE as anything but FLOAT1, or twice, is refused. */
+    element(e + 8, 0, 16, 1, 4, 0);
+    CHECK(!v9x_dp2_decl_layout(e, 2ul, &f));
+    element(e + 8, 0, 16, 0, 4, 0);
+    element(e + 16, 0, 20, 0, 4, 0);
+    CHECK(!v9x_dp2_decl_layout(e, 3ul, &f));
 
     /* An FVF's layout has packed colours and no fog. */
     CHECK(v9x_dp2_fvf_layout(0x1c4ul, &f) && f.diffuse_floats == 0ul &&

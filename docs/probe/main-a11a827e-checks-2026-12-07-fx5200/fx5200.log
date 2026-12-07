@@ -1,0 +1,5 @@
+[+0:02] agent 0.20.1, boot 48, desktop True
+[+0:15] display card present: 10DE:0322, 1039:6300
+[+0:54] staged 8 files; resetting (reset)
+[+7:59] reset: boot  -> 
+[+9:08] ERROR: Desktop not ready: dialog 'Find: Files named *chaos*' is up (Name && Location | &Named: | *chaos* | *chaos* | &Containing text: | &Look in: | Removable Disk (E:) | ÑG | Removable Disk (E:) | &Browse... | Include &subfolders | F&ind Now | Sto&p | Ne&w Search | #151 | 6 file(s) found | Date | &All files | Fi&nd all files | Modified | &between | during the previou&s | &during the previous | 9/8/26 | and | 12/7/26 | month(s) | 1 | day(s) | 1 | Advanced | Of &type: | All Files and Folders | &Size is: |   | KB); look at the machine.

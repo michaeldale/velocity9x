@@ -1,0 +1,19 @@
+{
+    "Name":  "fx5200",
+    "Family":  "nvidia",
+    "Baseline":  false,
+    "BootBefore":  null,
+    "BootAfter":  null,
+    "Installed":  null,
+    "Error":  "Desktop not ready: dialog \u0027Find: Files named *chaos*\u0027 is up (Name \u0026\u0026 Location | \u0026Named: | *chaos* | *chaos* | \u0026Containing text: | \u0026Look in: | Removable Disk (E:) | ?\u0001G | Removable Disk (E:) | \u0026Browse... | Include \u0026subfolders | F\u0026ind Now | Sto\u0026p | Ne\u0026w Search | #151 | 6 file(s) found | Date | \u0026All files | Fi\u0026nd all files | Modified | \u0026between | during the previou\u0026s | \u0026during the previous | 9/8/26 | and | 12/7/26 | month(s) | 1 | day(s) | 1 | Advanced | Of \u0026type: | All Files and Folders | \u0026Size is: |   | KB); look at the machine.",
+    "Offline":  false,
+    "Agent":  "0.20.1",
+    "Boot":  48,
+    "Desktop":  true,
+    "AnswerSeconds":  2,
+    "ThreeDMark":  null,
+    "Counters":  null,
+    "CounterFlags":  null,
+    "Adapter":  "10DE:0322, 1039:6300",
+    "AdapterMismatch":  false
+}

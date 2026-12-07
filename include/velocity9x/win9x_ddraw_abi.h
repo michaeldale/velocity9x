@@ -807,6 +807,28 @@ typedef struct v9x_ddhalinfo {
 #define V9X_DDSCAPS2_CUBEMAP              0x00000200ul
 #define V9X_DDSCAPS2_CUBEMAP_ALLFACES     0x0000fc00ul
 #define V9X_DDSCAPS2_MIPMAPSUBLEVEL       0x00010000ul
+/*
+ * ddsCapsEx.dwCaps3, the DWORD after dwCaps2, and dwMipMapCount, the
+ * seventh DWORD of the structure (the list above). A DirectX 9 runtime at
+ * DDI 9 hands a full mip chain to CreateSurface as its top alone, marked
+ * DDSCAPS3_LIGHTWEIGHTMIPMAP (ddraw.h, DirectX 9): the levels below have
+ * no surfaces, and the driver places them where it chooses. d3d9.dll
+ * decides it per texture (docs\issues\2026-12-06-ddi9-managed-texture-
+ * one-level-in-vidmem.md).
+ */
+/*
+ * A volume (slice 5f5 of docs\plans\directx9c-shader-model-3.md, measured
+ * on the 4570): one CreateSurface for the whole chain, each level a
+ * surface of its width and height with DDSCAPS2_VOLUME, its depth in
+ * ddsCapsEx.dwCaps4 (dwVolumeDepth, the DWORD after dwCaps3). The global
+ * structure's dwBlockSizeY is lSlicePitch, a slice's bytes, as DirectX 8's
+ * DDK names it.
+ */
+#define V9X_DDSCAPS2_VOLUME               0x00200000ul
+#define V9X_DD_SURFACE_MORE_CAPS4         0x3cul
+#define V9X_DD_SURFACE_MORE_MIPMAPCOUNT   0x18ul
+#define V9X_DD_SURFACE_MORE_CAPS3         0x38ul
+#define V9X_DDSCAPS3_LIGHTWEIGHTMIPMAP    0x00000400ul
 
 typedef struct v9x_ddhal_createsurfaceexdata {
     DWORD dwFlags;
@@ -872,6 +894,29 @@ typedef char v9x_assert_misc2_size[
 #define V9X_D3DTSS_MAGFILTER              16ul
 #define V9X_D3DTSS_MINFILTER              17ul
 #define V9X_D3DTSS_MIPFILTER              18ul
+#define V9X_D3DTSS_MIPMAPLODBIAS          19ul
+#define V9X_D3DTSS_MAXANISOTROPY          21ul
+/* D3DTFN_ANISOTROPIC (d3dtypes.h), D3DTEXF_ANISOTROPIC's value too. */
+#define V9X_D3DTFN_ANISOTROPIC             3ul
+/* Slice 5f3's caps (d3d9caps.h): D3DPRASTERCAPS_ANISOTROPY,
+ * D3DPTFILTERCAPS_MINFANISOTROPIC, D3DPTADDRESSCAPS_BORDER,
+ * INDEPENDENTUV and MIRRORONCE. */
+#define V9X_D3DPRASTERCAPS_ANISOTROPY      0x00020000ul
+#define V9X_D3DPTFILTERCAPS_MINFANISOTROPIC 0x00000400ul
+#define V9X_D3DPTADDRESSCAPS_BORDER        0x00000008ul
+#define V9X_D3DPTADDRESSCAPS_INDEPENDENTUV 0x00000010ul
+#define V9X_D3DPTADDRESSCAPS_MIRRORONCE    0x00000020ul
+/* Slice 5f3b's (d3d9caps.h). */
+#define V9X_D3DPTEXTURECAPS_TEXREPEATNOTSCALEDBYSIZE 0x00000040ul
+#define V9X_D3DPTEXTURECAPS_PROJECTED      0x00000400ul
+/* d3d9caps.h (DX6's d3dcaps.h has it too). G4b's: the DirectX 9 runtime
+ * disables a PS 2.0 HAL whose POW2 has no NONPOW2CONDITIONAL beside it. */
+#define V9X_D3DPTEXTURECAPS_NONPOW2CONDITIONAL 0x00000100ul
+/* Slice 5f5's (d3d9caps.h), and D3DFORMAT_OP_VOLUMETEXTURE. */
+#define V9X_D3DPTEXTURECAPS_VOLUMEMAP      0x00002000ul
+#define V9X_D3DPTEXTURECAPS_MIPVOLUMEMAP   0x00008000ul
+#define V9X_D3DPTEXTURECAPS_VOLUMEMAP_POW2 0x00040000ul
+#define V9X_D3DFORMAT_OP_VOLUMETEXTURE     0x00000002ul
 #define V9X_D3DTSS_TEXTURETRANSFORMFLAGS  24ul
 /* d3dtypes.h: D3DTEXTUREOP. */
 #define V9X_D3DTOP_DISABLE                 1ul
@@ -1280,6 +1325,50 @@ typedef char v9x_assert_d3dcaps9_size[
 #define V9X_D3DQUERYTYPE_EVENT          8ul
 /* D3DRS_SCISSORTESTENABLE, d3d9types.h 1019. */
 #define V9X_D3DRS_SCISSORTESTENABLE     174ul
+/* D3DRS_COLORWRITEENABLE 168 and BLENDOP 171 (DirectX 8's numbers too),
+ * BLENDFACTOR 193 (d3d9types.h). */
+#define V9X_D3DRS_COLORWRITEENABLE      168ul
+#define V9X_D3DRS_BLENDOP               171ul
+#define V9X_D3DRS_BLENDFACTOR           193ul
+/* D3DRS_SLOPESCALEDEPTHBIAS 175 and DEPTHBIAS 195 (d3d9types.h), floats;
+ * D3DPRASTERCAPS_MIPMAPLODBIAS, COLORPERSPECTIVE, SLOPESCALEDEPTHBIAS
+ * and DEPTHBIAS (d3d9caps.h). */
+#define V9X_D3DRS_SLOPESCALEDEPTHBIAS   175ul
+/* D3DRS_TWOSIDEDSTENCILMODE 185, CCW_STENCILFAIL 186, CCW_STENCILZFAIL
+ * 187, CCW_STENCILPASS 188, CCW_STENCILFUNC 189 (d3d9types.h);
+ * D3DSTENCILCAPS_TWOSIDED (d3d9caps.h). */
+#define V9X_D3DRS_TWOSIDEDSTENCILMODE   185ul
+#define V9X_D3DRS_CCW_STENCILFAIL       186ul
+#define V9X_D3DRS_CCW_STENCILZFAIL      187ul
+#define V9X_D3DRS_CCW_STENCILPASS       188ul
+#define V9X_D3DRS_CCW_STENCILFUNC       189ul
+#define V9X_D3DSTENCILCAPS_TWOSIDED     0x00000100ul
+#define V9X_D3DRS_DEPTHBIAS             195ul
+/* Slice 5f6: D3DRS_CLIPPING 136, POINTSIZE 154, POINTSIZE_MIN 155,
+ * POINTSPRITEENABLE 156, POINTSIZE_MAX 166 (d3d9types.h);
+ * D3DFVFCAPS_PSIZE and D3DPMISCCAPS_CLIPTLVERTS (d3d9caps.h). */
+#define V9X_D3DRS_CLIPPING              136ul
+#define V9X_D3DRS_POINTSIZE             154ul
+#define V9X_D3DRS_POINTSIZE_MIN         155ul
+#define V9X_D3DRS_POINTSPRITEENABLE     156ul
+#define V9X_D3DRS_POINTSIZE_MAX         166ul
+#define V9X_D3DFVFCAPS_PSIZE            0x00100000ul
+#define V9X_D3DPMISCCAPS_CLIPTLVERTS    0x00000200ul
+#define V9X_D3DPRASTERCAPS_MIPMAPLODBIAS       0x00002000ul
+#define V9X_D3DPRASTERCAPS_COLORPERSPECTIVE    0x00400000ul
+#define V9X_D3DPRASTERCAPS_SLOPESCALEDEPTHBIAS 0x02000000ul
+#define V9X_D3DPRASTERCAPS_DEPTHBIAS           0x04000000ul
+/* D3DPMISCCAPS_COLORWRITEENABLE and BLENDOP (d3d9caps.h). */
+#define V9X_D3DPMISCCAPS_COLORWRITEENABLE 0x00000080ul
+#define V9X_D3DPMISCCAPS_BLENDOP          0x00000800ul
+/* D3DPBLENDCAPS (d3d9caps.h): the DX7 eleven ZERO-SRCALPHASAT are
+ * 1-400h; these follow. */
+#define V9X_D3DPBLENDCAPS_DESTALPHA       0x00000040ul
+#define V9X_D3DPBLENDCAPS_INVDESTALPHA    0x00000080ul
+#define V9X_D3DPBLENDCAPS_SRCALPHASAT     0x00000400ul
+#define V9X_D3DPBLENDCAPS_BOTHSRCALPHA    0x00000800ul
+#define V9X_D3DPBLENDCAPS_BOTHINVSRCALPHA 0x00001000ul
+#define V9X_D3DPBLENDCAPS_BLENDFACTOR     0x00002000ul
 
 #define V9X_D3DDEVTYPE_HAL              1ul
 /* D3DPTEXTURECAPS_CUBEMAP and MIPCUBEMAP, d3d8caps.h. */

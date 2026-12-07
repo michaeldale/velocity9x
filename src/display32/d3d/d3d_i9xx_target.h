@@ -83,6 +83,10 @@ v9x_u16 v9x_d3d_i9xx_bind_map_at(
 #define V9X_D3D_I9XX_D3DFMT_L6V5U5    61ul
 #define V9X_D3D_I9XX_D3DFMT_X8L8V8U8  62ul
 #define V9X_D3D_I9XX_D3DFMT_Q8W8V8U8  63ul
+/* 'DXT1', 'DXT3', 'DXT5': MAPSURF_COMPRESSED, the bytes a block's. */
+#define V9X_D3D_I9XX_FOURCC_DXT1      0x31545844ul
+#define V9X_D3D_I9XX_FOURCC_DXT3      0x33545844ul
+#define V9X_D3D_I9XX_FOURCC_DXT5      0x35545844ul
 
 v9x_u16 v9x_d3d_i9xx_map_format(v9x_u32 flags, v9x_u32 fourcc,
                                 v9x_u32 bits, v9x_u32 red, v9x_u32 green,
@@ -95,6 +99,16 @@ v9x_u16 v9x_d3d_i9xx_bind_depth(
 v9x_u16 v9x_d3d_i9xx_bind_depth_at(
     v9x_u32 offset, v9x_u32 pitch, v9x_u32 width, v9x_u32 height,
     v9x_u32 bytes_per_pixel, v9x_u32 aperture_bytes, v9x_u32 *address_out);
+
+/*
+ * Where a surface at `offset` must end: `stolen_bytes` for one in stolen
+ * memory, the pool's end for one in the pool (pool_bytes zero: none), 0
+ * for one in neither. A footprint may not run from one range into the
+ * other, nor into the scratch-mapped addresses between them
+ * (docs\plans\intel-gen3-system-memory-textures.md).
+ */
+v9x_u32 v9x_d3d_i9xx_range_end(v9x_u32 offset, v9x_u32 stolen_bytes,
+                               v9x_u32 pool_offset, v9x_u32 pool_bytes);
 
 /*
  * Where Gen3's sampler reads each level of a square 16-bit mip chain.
@@ -181,6 +195,27 @@ v9x_u16 v9x_d3d_i9xx_layout_cube(v9x_u32 edge, v9x_u32 levels,
  */
 v9x_u16 v9x_d3d_i9xx_texture_shape(v9x_u32 width, v9x_u32 height,
                                    v9x_u32 size_min, v9x_u32 size_max);
+/*
+ * The shape of a texture of one level, D3DPTEXTURECAPS_NONPOW2CONDITIONAL's:
+ * any edges, the larger within [size_min, size_max], the smaller at least
+ * one texel. MAP_STATE holds each edge less one. Never a chain: the mip
+ * walk, the layout and WRAP still need texture_shape's powers of two.
+ */
+v9x_u16 v9x_d3d_i9xx_texture_shape_flat(v9x_u32 width, v9x_u32 height,
+                                        v9x_u32 size_min, v9x_u32 size_max);
+/*
+ * DXT surfaces as this engine places them: surface n of a list at
+ * widths[n] x heights[n] as rows of 4 x 4 blocks of `block_bytes` (8 or
+ * 16) back to back, its pitch a block row, each after the last at 16
+ * bytes. So a level's lPitch is its block row, and Lock, TEXBLT and the
+ * sampler's level 0 read the same bytes. offsets[n], pitches[n] and the
+ * total. False for a block size that is not DXT's, no surfaces, or an
+ * edge of zero or past MAP_STATE's.
+ */
+v9x_u16 v9x_d3d_i9xx_layout_dxt(const v9x_u32 *widths,
+                                const v9x_u32 *heights, v9x_u32 count,
+                                v9x_u32 block_bytes, v9x_u32 *offsets,
+                                v9x_u32 *pitches, v9x_u32 *total);
 /* Level `level`'s edge of a chain whose level 0 edge is `edge`: halved per
  * level, never below one texel. */
 v9x_u32 v9x_d3d_i9xx_level_edge(v9x_u32 edge, v9x_u32 level);

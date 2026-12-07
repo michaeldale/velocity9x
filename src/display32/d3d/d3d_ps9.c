@@ -95,7 +95,68 @@ v9x_u32 v9x_d3d_ps9_set_constants(float c[V9X_D3D_PS9_CONSTANTS][4],
     return written;
 }
 
+/* entry's run in the pool, as [start, end), when it is live. */
+static int v9x_d3d_ps9_run(const V9X_D3D_PS9_SHADER *entry,
+                           const V9X_SM_INST *pool, v9x_u32 *start,
+                           v9x_u32 *end)
+{
+    if (entry->serial == 0ul || entry->program.inst == 0) {
+        return 0;
+    }
+    *start = (v9x_u32)(entry->program.inst - pool);
+    *end = *start + entry->program.room;
+    return 1;
+}
+
+/*
+ * The largest free run of the pool into *start and *length (0 when the
+ * pool is full). A run starts at 0 or where a live one ends, and goes to
+ * the next live start or the pool's end; slots is small, so every pair
+ * is tried.
+ */
+static void v9x_d3d_ps9_largest_run(const V9X_D3D_PS9_SHADER *table,
+                                    v9x_u32 slots, const V9X_SM_INST *pool,
+                                    v9x_u32 pool_size, v9x_u32 *start,
+                                    v9x_u32 *length)
+{
+    v9x_u32 candidate;
+    v9x_u32 run_start;
+    v9x_u32 run_end;
+    v9x_u32 end;
+    v9x_u32 i;
+    v9x_u32 j;
+    int inside;
+
+    *start = 0ul;
+    *length = 0ul;
+    for (i = 0ul; i <= slots; ++i) {
+        if (i == slots) {
+            candidate = 0ul;
+        } else if (!v9x_d3d_ps9_run(&table[i], pool, &run_start,
+                                    &candidate)) {
+            continue;
+        }
+        end = pool_size;
+        inside = candidate >= pool_size;
+        for (j = 0ul; j < slots && !inside; ++j) {
+            if (!v9x_d3d_ps9_run(&table[j], pool, &run_start, &run_end)) {
+                continue;
+            }
+            if (candidate >= run_start && candidate < run_end) {
+                inside = 1;
+            } else if (run_start >= candidate && run_start < end) {
+                end = run_start;
+            }
+        }
+        if (!inside && end - candidate > *length) {
+            *start = candidate;
+            *length = end - candidate;
+        }
+    }
+}
+
 v9x_u32 v9x_d3d_ps9_create(V9X_D3D_PS9_SHADER *table, v9x_u32 slots,
+                           V9X_SM_INST *pool, v9x_u32 pool_size,
                            v9x_u32 *serial, const void *owner,
                            v9x_u32 handle, const v9x_u32 *tokens,
                            v9x_u32 dwords)
@@ -103,6 +164,8 @@ v9x_u32 v9x_d3d_ps9_create(V9X_D3D_PS9_SHADER *table, v9x_u32 slots,
     V9X_D3D_PS9_SHADER *slot = 0;
     v9x_u32 where;
     v9x_u32 status;
+    v9x_u32 start;
+    v9x_u32 length;
     v9x_u32 i;
 
     /* A live handle is replaced; otherwise the first free slot. */
@@ -121,14 +184,25 @@ v9x_u32 v9x_d3d_ps9_create(V9X_D3D_PS9_SHADER *table, v9x_u32 slots,
     if (slot == 0) {
         return V9X_D3D_PS9_FULL;
     }
+    /* Free the slot's own run first, then parse into the largest free
+     * run, at most one program's worth; keep what it took. */
     slot->serial = 0ul;
-    slot->program.inst = slot->inst;
-    slot->program.room = V9X_D3D_PS9_INSTS;
+    v9x_d3d_ps9_largest_run(table, slots, pool, pool_size, &start, &length);
+    if (length == 0ul) {
+        return V9X_D3D_PS9_FULL;
+    }
+    slot->program.inst = pool + start;
+    slot->program.room = length < V9X_D3D_PS9_PROGRAM_MAX
+                             ? length : V9X_D3D_PS9_PROGRAM_MAX;
     slot->program.count = 0ul;
     status = v9x_sm_parse(tokens, dwords, &slot->program, &where);
+    if (status == V9X_SM_FULL && length < V9X_D3D_PS9_PROGRAM_MAX) {
+        return V9X_D3D_PS9_FULL;    /* the pool, not the program */
+    }
     if (status != V9X_SM_OK) {
         return status;
     }
+    slot->program.room = slot->program.count;
     slot->owner = owner;
     slot->handle = handle;
     if (++*serial == 0ul) {

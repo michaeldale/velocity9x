@@ -2093,6 +2093,7 @@ static int v9x_fill_rect_valid(const V9X_DDHAL_BLTDATA *data,
 {
     const V9X_DD_SURFACE_GBL *surface;
     DWORD offset;
+    DWORD end;
     DWORD right_bytes;
     DWORD last_row;
 
@@ -2110,15 +2111,30 @@ static int v9x_fill_rect_valid(const V9X_DDHAL_BLTDATA *data,
         surface->lPitch <= 0l || ((DWORD)surface->lPitch & 7ul) != 0ul) {
         return 0;
     }
-    offset = v9x_surface_offset(data->lpDDDestSurface);
+    /*
+     * In stolen memory; or, for a Z buffer alone, in the texture pool where
+     * Gen3 put one stolen memory had no room for (d3d_i9xx.c,
+     * v9x_d3d_i9xx_create_depth). That was refused here, so a D24S8 clear,
+     * which has no CPU fallback, failed whole and left the pool Z
+     * uncleared: every depth-tested draw then failed its test (V9XD9 PoolZ9
+     * stage 4 on the netbook, docs\issues\2026-12-07-gen3-depth-in-pool-
+     * hang.md). Bounded by the end of the range the surface is in.
+     */
+    if ((data->lpDDDestSurface->ddsCaps & V9X_DDSCAPS_ZBUFFER) != 0ul) {
+        offset = v9x_surface_sample_offset(data->lpDDDestSurface);
+    } else {
+        offset = v9x_surface_offset(data->lpDDDestSurface);
+    }
     if (offset == 0xfffffffful || (offset & 7ul) != 0ul) {
         return 0;
     }
+    end = offset < v9x_hal->fb.vram_bytes
+              ? v9x_hal->fb.vram_bytes
+              : v9x_hal->engine.pool_offset + v9x_hal->engine.pool_bytes;
     right_bytes = (DWORD)data->rDest[2] * bytes_per_pixel;
     last_row = (DWORD)(data->rDest[3] - 1l) * (DWORD)surface->lPitch;
-    if (right_bytes > v9x_hal->fb.vram_bytes ||
-        last_row > v9x_hal->fb.vram_bytes - right_bytes ||
-        offset > v9x_hal->fb.vram_bytes - right_bytes - last_row) {
+    if (right_bytes > end || last_row > end - right_bytes ||
+        offset > end - right_bytes - last_row) {
         return 0;
     }
     *offset_out = offset;
@@ -2768,22 +2784,29 @@ static DWORD v9x_depthfill_cells(V9X_DDHAL_BLTDATA *data, int *engine_used,
     data->bltFX.dwFillColor =
         v9x_d3d_depth_fill_value(data->bltFX.dwFillColor, bytes_per_pixel);
 
-    /* A D24S8 cell: the parts asked for, the stencil in the top byte. Both
-     * is the plain fill of the composed value; neither is nothing to do. */
+    /* A D24S8 cell: the parts asked for, depth and stencil where the
+     * engine keeps them (v9x_d3d_zs_layout: stencil the top byte on
+     * Gen3, the low byte on the FX 5200). Both is the plain fill of the
+     * composed value; neither is nothing to do. */
     if (v9x_d3d_depth_has_stencil(data->lpDDDestSurface)) {
+        DWORD depth_bits;
+        DWORD stencil_bits;
+        DWORD stencil_at;
+
+        v9x_d3d_zs_layout(&depth_bits, &stencil_bits, &stencil_at);
         if ((write & V9X_HAL_FILL_DEPTH) != 0ul) {
-            mask |= V9X_BLT_MASK_DEPTH24;
+            mask |= depth_bits;
         }
         if ((write & V9X_HAL_FILL_STENCIL) != 0ul) {
-            mask |= V9X_BLT_MASK_STENCIL8;
+            mask |= stencil_bits;
         }
         if (mask == 0ul) {
             return V9X_DDHAL_DRIVER_HANDLED;
         }
         data->bltFX.dwFillColor =
-            (data->bltFX.dwFillColor & V9X_BLT_MASK_DEPTH24) |
-            ((stencil << 24) & V9X_BLT_MASK_STENCIL8);
-        if (mask == (V9X_BLT_MASK_DEPTH24 | V9X_BLT_MASK_STENCIL8)) {
+            (data->bltFX.dwFillColor & depth_bits) |
+            ((stencil << stencil_at) & stencil_bits);
+        if (mask == (depth_bits | stencil_bits)) {
             mask = 0ul;
         }
     }

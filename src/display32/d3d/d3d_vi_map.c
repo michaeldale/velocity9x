@@ -5,9 +5,10 @@
 #include "velocity9x/r3d_abi.h"
 #include "velocity9x/vi_shader.h"
 
-/* The target's bytes per pixel and CB format; 0 for a format not drawn. */
-static v9x_u32 v9x_d3d_vi_target(v9x_u32 format, v9x_u32 *cb_format,
-                                 v9x_u32 *mask)
+/* The target's bytes per pixel and CB format; 0 for a format not drawn.
+ * alpha: an A8R8G8B8 target (V9X_R3D_DRAW.target_alpha). */
+static v9x_u32 v9x_d3d_vi_target(v9x_u32 format, v9x_u32 alpha,
+                                 v9x_u32 *cb_format, v9x_u32 *mask)
 {
     if (format == V9X_R3D_FORMAT_RGB565) {
         *cb_format = V9X_VI_CB_FORMAT_5_6_5;
@@ -16,9 +17,10 @@ static v9x_u32 v9x_d3d_vi_target(v9x_u32 format, v9x_u32 *cb_format,
     }
     if (format == V9X_R3D_FORMAT_XRGB8888) {
         /* The X byte is not the application's to have drawn: alpha
-         * writes off, as Cedar's and Gen3's. */
+         * writes off, as Cedar's and Gen3's - unless the target is
+         * A8R8G8B8, whose alpha is (framebuffer alpha). */
         *cb_format = V9X_VI_CB_FORMAT_8_8_8_8;
-        *mask = 0x7ul;
+        *mask = alpha != 0ul ? 0xful : 0x7ul;
         return 4ul;
     }
     return 0ul;
@@ -45,6 +47,130 @@ static v9x_u32 v9x_d3d_vi_float_bits(float value)
     return converted.bits;
 }
 
+/*
+ * The polygon offset's units. The slope scale times 16, radeonsi's
+ * (si_create_rs_state). The constant in the format's own steps, 2^bits a
+ * depth unit, with DB_FMT_CNTL's POLY_OFFSET_NEG_NUM_DB_BITS -16 or -24
+ * as a byte: measured on the Oland (V9XD9 Bias9's sweep, docs\decisions\
+ * 2026-12-07-ps30-caps-5f2-bias.md). radeonsi's further x4 for Z16 and x2
+ * for Z24 scale GL's units, and put Direct3D's bias four and two times
+ * too far there.
+ */
+#define V9X_D3D_VI_POLY_SCALE     16.0f
+#define V9X_D3D_VI_Z16_STEPS      65536.0f
+#define V9X_D3D_VI_Z16_NEG_BITS   0xf0ul
+#define V9X_D3D_VI_Z24_STEPS      16777216.0f
+#define V9X_D3D_VI_Z24_NEG_BITS   0xe8ul
+
+static int v9x_d3d_vi_compare(v9x_u32 func, v9x_u32 *code);
+
+/* Direct3D's D3DSTENCILOP (KEEP 1 .. DECR 8) as the DB's op. */
+static int v9x_d3d_vi_stencil_op(v9x_u32 op, v9x_u32 *code)
+{
+    static const v9x_u32 ops[8] = {
+        V9X_VI_STENCIL_KEEP, V9X_VI_STENCIL_ZERO,
+        V9X_VI_STENCIL_REPLACE_TEST, V9X_VI_STENCIL_ADD_CLAMP,
+        V9X_VI_STENCIL_SUB_CLAMP, V9X_VI_STENCIL_INVERT,
+        V9X_VI_STENCIL_ADD_WRAP, V9X_VI_STENCIL_SUB_WRAP
+    };
+
+    if (op < V9X_R3D_STENCILOP_KEEP || op > V9X_R3D_STENCILOP_DECR) {
+        return 0;
+    }
+    *code = ops[op - V9X_R3D_STENCILOP_KEEP];
+    return 1;
+}
+
+/*
+ * The stencil test onto a draw whose depth buffer out already binds
+ * (slice 5f4): the plane at V9X_D3D_VI_STENCIL_OFFSET from the depth, the
+ * function and ops, the low bytes of reference and masks, and the back
+ * face's from the CCW states when two-sided. Only a 32-bit cell has a
+ * stencil plane here.
+ */
+static v9x_u32 v9x_d3d_vi_map_stencil(const V9X_R3D_DRAW *draw,
+                                      v9x_u32 depth_bytes,
+                                      struct v9x_vi_tl_draw *out)
+{
+    const V9X_R3D_STENCIL *s = &draw->stencil;
+
+    if (depth_bytes != 4ul ||
+        !v9x_d3d_vi_compare(s->func, &out->stencil_func) ||
+        !v9x_d3d_vi_stencil_op(s->fail, &out->stencil_fail) ||
+        !v9x_d3d_vi_stencil_op(s->zfail, &out->stencil_zfail) ||
+        !v9x_d3d_vi_stencil_op(s->pass, &out->stencil_pass)) {
+        return V9X_D3D_VI_REFUSE_STENCIL;
+    }
+    if (s->two_sided != 0ul &&
+        (!v9x_d3d_vi_compare(s->ccw_func, &out->stencil_bf_func) ||
+         !v9x_d3d_vi_stencil_op(s->ccw_fail, &out->stencil_bf_fail) ||
+         !v9x_d3d_vi_stencil_op(s->ccw_zfail, &out->stencil_bf_zfail) ||
+         !v9x_d3d_vi_stencil_op(s->ccw_pass, &out->stencil_bf_pass))) {
+        return V9X_D3D_VI_REFUSE_STENCIL;
+    }
+    out->stencil_low = out->depth_low +
+                       V9X_D3D_VI_STENCIL_OFFSET(draw->depth.pitch,
+                                                 out->depth_height);
+    out->stencil_enable = 1ul;
+    out->stencil_two_sided = s->two_sided != 0ul ? 1ul : 0ul;
+    out->stencil_ref = s->ref & 0xfful;
+    out->stencil_mask = s->mask & 0xfful;
+    out->stencil_write_mask = s->write_mask & 0xfful;
+    return V9X_D3D_VI_REFUSE_NONE;
+}
+
+/* A float from its bits, as Direct3D states a float render state. */
+static float v9x_d3d_vi_bits_float(v9x_u32 bits)
+{
+    union {
+        float value;
+        v9x_u32 bits;
+    } converted;
+
+    converted.bits = bits;
+    return converted.value;
+}
+
+/*
+ * D3DTSS_MIPMAPLODBIAS's float as the S#'s LOD_BIAS: clamped to [-16, 16]
+ * as radeonsi clamps GL's, then signed 5.8 fixed point in 14 bits. A NaN
+ * fails both comparisons and is no bias.
+ */
+#define V9X_D3D_VI_LOD_BIAS_LIMIT 16.0f
+#define V9X_D3D_VI_LOD_BIAS_ONE   256.0f
+
+/* Float to the nearest whole number by the FPU's own store: the HAL links
+ * with no runtime, and a cast would pull in Watcom's __CHP helper (as
+ * d3d_sis6326_map.c's). */
+#ifdef __WATCOMC__
+static long v9x_d3d_vi_to_long(float value);
+#pragma aux v9x_d3d_vi_to_long = \
+    "sub esp,4" \
+    "fistp dword ptr [esp]" \
+    "pop eax" \
+    parm [8087] value [eax] modify exact [eax];
+#else
+static long v9x_d3d_vi_to_long(float value)
+{
+    return (long)value;
+}
+#endif
+
+static v9x_u32 v9x_d3d_vi_lod_bias(v9x_u32 bits)
+{
+    float bias = v9x_d3d_vi_bits_float(bits);
+    long fixed;
+
+    if (!(bias >= -V9X_D3D_VI_LOD_BIAS_LIMIT)) {
+        bias = bias < 0.0f ? -V9X_D3D_VI_LOD_BIAS_LIMIT : 0.0f;
+    }
+    if (bias > V9X_D3D_VI_LOD_BIAS_LIMIT) {
+        bias = V9X_D3D_VI_LOD_BIAS_LIMIT;
+    }
+    fixed = v9x_d3d_vi_to_long(bias * V9X_D3D_VI_LOD_BIAS_ONE);
+    return (v9x_u32)fixed & 0x3ffful;
+}
+
 /* field / max as a float's bits: a channel as the sampler or the CB has
  * it. */
 static v9x_u32 v9x_d3d_vi_unorm(v9x_u32 field, v9x_u32 max)
@@ -52,12 +178,29 @@ static v9x_u32 v9x_d3d_vi_unorm(v9x_u32 field, v9x_u32 max)
     return v9x_d3d_vi_float_bits((float)(long)field / (float)(long)max);
 }
 
-/* Direct3D's blend factors to CB_BLEND0_CONTROL's, as Cedar's are mapped:
- * the destination-alpha factors are not offered (an XRGB target has no
- * alpha to read), SRCALPHASAT is a source factor only. */
-static int v9x_d3d_vi_factor(v9x_u32 factor, int source, v9x_u32 *code)
+/* Direct3D's blend factors to CB_BLEND0_CONTROL's. A target without
+ * alpha (XRGB8888, whose alpha writes are off, or RGB565) has the 1
+ * Direct3D gives it: DESTALPHA is ONE and INVDESTALPHA ZERO (slice 5f1).
+ * An A8R8G8B8 target (alpha) keeps its alpha and the factors read it.
+ * SRCALPHASAT is a source factor only; BOTH* are handled by the caller;
+ * BLENDFACTOR is the constant colour. */
+static int v9x_d3d_vi_factor(v9x_u32 factor, int source, v9x_u32 alpha,
+                             v9x_u32 *code)
 {
     switch (factor) {
+    case V9X_R3D_BLEND_DESTALPHA:
+        *code = alpha != 0ul ? V9X_VI_BLEND_DST_ALPHA : V9X_VI_BLEND_ONE;
+        return 1;
+    case V9X_R3D_BLEND_INVDESTALPHA:
+        *code = alpha != 0ul ? V9X_VI_BLEND_ONE_MINUS_DST_ALPHA
+                             : V9X_VI_BLEND_ZERO;
+        return 1;
+    case V9X_R3D_BLEND_BLENDFACTOR:
+        *code = V9X_VI_BLEND_CONSTANT_COLOR;
+        return 1;
+    case V9X_R3D_BLEND_INVBLENDFACTOR:
+        *code = V9X_VI_BLEND_ONE_MINUS_CONSTANT_COLOR;
+        return 1;
     case V9X_R3D_BLEND_ZERO:
         *code = V9X_VI_BLEND_ZERO;
         return 1;
@@ -211,9 +354,32 @@ static int v9x_d3d_vi_address_mode(v9x_u32 address, v9x_u32 *mode)
     case V9X_R3D_ADDRESS_CLAMP:
         *mode = V9X_VI_TEX_ADDRESS_CLAMP;
         return 1;
+    case V9X_R3D_ADDRESS_BORDER:
+        *mode = V9X_VI_TEX_ADDRESS_BORDER;
+        return 1;
+    case V9X_R3D_ADDRESS_MIRRORONCE:
+        *mode = V9X_VI_TEX_ADDRESS_MIRROR_ONCE;
+        return 1;
     }
     return 0;
 }
+
+/* D3DTSS_MAXANISOTROPY's ratio as MAX_ANISO_RATIO: 0 for none or 1x,
+ * then the largest power of two at or below it, 2x 1 to 16x 4. */
+static v9x_u32 v9x_d3d_vi_aniso(v9x_u32 ratio)
+{
+    v9x_u32 code = 0ul;
+
+    while (code < 4ul && ratio >= (2ul << code)) {
+        ++code;
+    }
+    return code;
+}
+
+/* The border colours the S# has presets for, as D3DCOLORs. */
+#define V9X_D3D_VI_BORDER_TRANS_BLACK  0x00000000ul
+#define V9X_D3D_VI_BORDER_OPAQUE_BLACK 0xff000000ul
+#define V9X_D3D_VI_BORDER_OPAQUE_WHITE 0xfffffffful
 
 /*
  * Direct3D's DX5 texture blends to a pixel shader, as Cedar's map does.
@@ -316,13 +482,14 @@ static v9x_u32 v9x_d3d_vi_map_unit(const V9X_R3D_TEXTURE *sampler,
     v9x_u32 mag;
     v9x_u32 min;
     v9x_u32 mode;
+    v9x_u32 mode_v;
     v9x_u32 mag_mip;
     v9x_u32 mip;
 
     if (texture == 0 || (texture->snorm != 0ul && !shader)) {
         return V9X_D3D_VI_REFUSE_TEXTURE_FORMAT;
     }
-    if (texture->cube != 0ul && !shader) {
+    if ((texture->cube != 0ul || texture->volume != 0ul) && !shader) {
         return V9X_D3D_VI_REFUSE_TEXTURE_SHAPE;
     }
     if (texture->format == V9X_VI_IMG_FORMAT_8_8_8_8) {
@@ -331,7 +498,9 @@ static v9x_u32 v9x_d3d_vi_map_unit(const V9X_R3D_TEXTURE *sampler,
                texture->format == V9X_VI_IMG_FORMAT_1_5_5_5 ||
                texture->format == V9X_VI_IMG_FORMAT_4_4_4_4 ||
                (texture->format == V9X_VI_IMG_FORMAT_8_8 &&
-                texture->snorm != 0ul)) {
+                texture->snorm != 0ul) ||
+               (texture->format == V9X_VI_IMG_FORMAT_16 &&
+                texture->snorm == 0ul)) {
         bytes = 2ul;
     } else if (V9X_VI_IMG_FORMAT_IS_BC(texture->format)) {
         /* In 1D-thin tiles of 8 x 8 blocks, so its pitch (in texels) is
@@ -354,9 +523,15 @@ static v9x_u32 v9x_d3d_vi_map_unit(const V9X_R3D_TEXTURE *sampler,
     if (ps != 0 && !v9x_d3d_vi_op(sampler->op, ps)) {
         return V9X_D3D_VI_REFUSE_TEXTURE_OP;
     }
-    /* The cylindrical WRAPU/WRAPV states have no sampler function. */
+    /* The cylindrical WRAPU/WRAPV states have no sampler function. Each
+     * axis its own address where the stage states one (slice 5f3). */
     if (sampler->wrap_u != 0ul || sampler->wrap_v != 0ul ||
-        !v9x_d3d_vi_address_mode(sampler->address, &mode)) {
+        !v9x_d3d_vi_address_mode(sampler->address_u != 0ul
+                                     ? sampler->address_u : sampler->address,
+                                 &mode) ||
+        !v9x_d3d_vi_address_mode(sampler->address_v != 0ul
+                                     ? sampler->address_v : sampler->address,
+                                 &mode_v)) {
         return V9X_D3D_VI_REFUSE_TEXTURE_ADDRESS;
     }
     /* The S# takes one within-level filter for both here: the
@@ -386,13 +561,44 @@ static v9x_u32 v9x_d3d_vi_map_unit(const V9X_R3D_TEXTURE *sampler,
     out->texture_tile_mode_index = bytes == 0ul ? V9X_VI_TILE_BC
                                                 : V9X_VI_TILE_LINEAR_ALIGNED;
     out->texture_bilinear = mag;
+    out->texture_lod_bias = v9x_d3d_vi_lod_bias(sampler->lod_bias);
     out->texture_address = mode;
+    if (mode_v != mode) {
+        out->texture_address_v_set = 1ul;
+        out->texture_address_v = mode_v;
+    }
+    out->texture_aniso = v9x_d3d_vi_aniso(sampler->anisotropy);
+    /* A border's colour: a preset where the D3DCOLOR is one, else a
+     * REGISTER entry the engine writes into the draw's table and points
+     * texture_border_ptr at. Read only when an axis borders. */
+    if (mode == V9X_VI_TEX_ADDRESS_BORDER ||
+        mode_v == V9X_VI_TEX_ADDRESS_BORDER) {
+        if (sampler->border == V9X_D3D_VI_BORDER_TRANS_BLACK) {
+            out->texture_border_type = V9X_VI_BORDER_TRANS_BLACK;
+        } else if (sampler->border == V9X_D3D_VI_BORDER_OPAQUE_BLACK) {
+            out->texture_border_type = V9X_VI_BORDER_OPAQUE_BLACK;
+        } else if (sampler->border == V9X_D3D_VI_BORDER_OPAQUE_WHITE) {
+            out->texture_border_type = V9X_VI_BORDER_OPAQUE_WHITE;
+        } else {
+            out->texture_border_type = V9X_VI_BORDER_REGISTER;
+            out->texture_border_color = sampler->border;
+        }
+    }
     out->texture_signed = texture->snorm != 0ul ? 1ul : 0ul;
     /* A cube's face coordinates are on [0, 1] (v_cube* in vi_ps11.c):
      * clamped, so a texel at a face edge does not wrap to the other. */
+    /* A volume (slice 5f5): the 3D T# and its slices. */
+    if (texture->volume != 0ul) {
+        out->texture_volume = 1ul;
+        out->texture_depth = texture->depth;
+    }
     if (texture->cube != 0ul) {
         out->texture_cube = 1ul;
         out->texture_address = V9X_VI_TEX_ADDRESS_CLAMP;
+        out->texture_address_v_set = 0ul;
+        out->texture_address_v = 0ul;
+        out->texture_border_type = 0ul;
+        out->texture_border_color = 0ul;
     }
     if (ps != 0) {
         out->ps_vgprs = *ps == V9X_D3D_VI_PS_TEXTURE
@@ -428,6 +634,29 @@ int v9x_d3d_vi_signed_format(v9x_u32 flags, v9x_u32 fourcc, v9x_u32 bits,
         return 1;
     }
     return 0;
+}
+
+int v9x_d3d_vi_luminance_format(v9x_u32 flags, v9x_u32 fourcc,
+                                v9x_u32 bits, v9x_u32 mask,
+                                v9x_u32 *format, v9x_u32 *bytes)
+{
+    v9x_u32 d3d = 0ul;
+
+    if ((flags & (V9X_D3D_VI_DDPF_D3DFORMAT | V9X_D3D_VI_DDPF_FOURCC)) !=
+        0ul) {
+        d3d = fourcc;
+    } else if ((flags & V9X_D3D_VI_DDPF_LUMINANCE) != 0ul &&
+               (flags & 0x00000001ul) == 0ul && bits == 16ul &&
+               mask == 0x0000fffful) {
+        /* DDPF_ALPHAPIXELS (1) clear: L16 has no alpha. */
+        d3d = V9X_D3D_VI_D3DFMT_L16;
+    }
+    if (d3d != V9X_D3D_VI_D3DFMT_L16) {
+        return 0;
+    }
+    *format = V9X_VI_IMG_FORMAT_16;
+    *bytes = 2ul;
+    return 1;
 }
 
 v9x_u32 v9x_d3d_vi_map_shader_unit(const V9X_R3D_TEXTURE *sampler,
@@ -488,7 +717,8 @@ v9x_u32 v9x_d3d_vi_map_draw(const V9X_R3D_DRAW *draw,
 
     /* The target: linear aligned, rows of whole 64 bytes and whole 8-pixel
      * tiles, its base on 256 bytes, its slice whole 64-pixel tiles. */
-    bytes_per_pixel = v9x_d3d_vi_target(draw->target.format, &out->format,
+    bytes_per_pixel = v9x_d3d_vi_target(draw->target.format,
+                                        draw->target_alpha, &out->format,
                                         &out->target_mask);
     if (bytes_per_pixel == 0ul || draw->target.width == 0ul ||
         draw->target.height == 0ul ||
@@ -541,8 +771,10 @@ v9x_u32 v9x_d3d_vi_map_draw(const V9X_R3D_DRAW *draw,
      * d3d_vi.c places it, its rows padded to the tile and its pitch whole
      * 8-pixel tiles at the cell's size. Disabled, the DB has no buffer and
      * neither tests nor writes, which is Direct3D's ZENABLE FALSE. */
-    if (draw->depth_enable != 0ul && draw->depth.object != 0 &&
-        draw->depth.pitch != 0ul) {
+    /* Stencil on with depth off keeps the buffer bound, its depth test
+     * ALWAYS and no depth written (slice 5f4), as Gen3's does. */
+    if ((draw->depth_enable != 0ul || draw->stencil.enable != 0ul) &&
+        draw->depth.object != 0 && draw->depth.pitch != 0ul) {
         if ((depth_bytes != 2ul && depth_bytes != 4ul) ||
             (draw->depth.pitch %
              (V9X_D3D_VI_DEPTH_PITCH_UNIT / 2ul * depth_bytes)) != 0ul ||
@@ -558,23 +790,134 @@ v9x_u32 v9x_d3d_vi_map_draw(const V9X_R3D_DRAW *draw,
         out->depth_high = heap_high;
         out->depth_func = code;
         out->depth_write = draw->depth_write != 0ul ? 1ul : 0ul;
+        if (draw->depth_enable == 0ul) {
+            out->depth_func = V9X_VI_ZFUNC_ALWAYS;
+            out->depth_write = 0ul;
+        }
         out->depth_pitch = draw->depth.pitch / depth_bytes;
         out->depth_32 = depth_bytes == 4ul ? 1ul : 0ul;
         out->depth_height =
             (draw->depth.height + V9X_D3D_VI_DEPTH_TILE_ROWS - 1ul) &
             ~(V9X_D3D_VI_DEPTH_TILE_ROWS - 1ul);
+        if (draw->stencil.enable != 0ul) {
+            v9x_u32 reason = v9x_d3d_vi_map_stencil(draw, depth_bytes, out);
+
+            if (reason != V9X_D3D_VI_REFUSE_NONE) {
+                return reason;
+            }
+        }
+        /* Direct3D's depth bias (slice 5f2) as the PA's polygon offset:
+         * the slope scale times 16; the constant, which Direct3D states
+         * in depth units, in the format's steps, with the bit count
+         * negated in DB_FMT_CNTL (the units above). */
+        if (draw->depth_bias != 0ul || draw->slope_bias != 0ul) {
+            float units = v9x_d3d_vi_bits_float(draw->depth_bias);
+
+            out->poly_offset = 1ul;
+            out->poly_scale = v9x_d3d_vi_float_bits(
+                v9x_d3d_vi_bits_float(draw->slope_bias) *
+                V9X_D3D_VI_POLY_SCALE);
+            if (depth_bytes == 4ul) {
+                out->poly_units = v9x_d3d_vi_float_bits(
+                    units * V9X_D3D_VI_Z24_STEPS);
+                out->poly_db_bits = V9X_D3D_VI_Z24_NEG_BITS;
+            } else {
+                out->poly_units = v9x_d3d_vi_float_bits(
+                    units * V9X_D3D_VI_Z16_STEPS);
+                out->poly_db_bits = V9X_D3D_VI_Z16_NEG_BITS;
+            }
+        }
     }
 
-    /* Blending: the colour's and the alpha's factors alike, added. */
+    /* COLORWRITEENABLE: the channels left alone come off the B, G, R bits
+     * (memory order, as an explicit draw's); all three off is no write.
+     * Alpha is written only to an A8R8G8B8 target, and there ALPHA off
+     * takes it away and it alone is still a write. */
+    if ((draw->color_write_off & V9X_D3D_VI_WRITE_RED) != 0ul) {
+        out->target_mask &= ~V9X_D3D_VI_CB_MASK_R;
+    }
+    if ((draw->color_write_off & V9X_D3D_VI_WRITE_GREEN) != 0ul) {
+        out->target_mask &= ~V9X_D3D_VI_CB_MASK_G;
+    }
+    if ((draw->color_write_off & V9X_D3D_VI_WRITE_BLUE) != 0ul) {
+        out->target_mask &= ~V9X_D3D_VI_CB_MASK_B;
+    }
+    if (draw->target_alpha != 0ul &&
+        draw->target.format == V9X_R3D_FORMAT_XRGB8888 &&
+        (draw->color_write_off & V9X_D3D_VI_WRITE_ALPHA) != 0ul) {
+        out->target_mask &= ~V9X_D3D_VI_CB_MASK_A;
+    }
+    if ((out->target_mask & 0x7ul) == 0ul &&
+        (draw->target_alpha == 0ul ||
+         (out->target_mask & V9X_D3D_VI_CB_MASK_A) == 0ul)) {
+        out->target_mask_none = 1ul;
+    }
+
+    /* Blending: the colour's and the alpha's factors alike. BOTHSRCALPHA
+     * and BOTHINVSRCALPHA as the source set both and the destination is
+     * not read (d3d9types.h); MIN and MAX take the colours unscaled, so
+     * the factors are ONE, as radeonsi sets them for GL's. A BLENDFACTOR
+     * factor puts the D3DCOLOR in the constant, B G R A as the
+     * fixed-function PS exports; a shader draw exports R G B A and
+     * exchanges red and blue (d3d_vi.c). */
     if (draw->blend_enable != 0ul) {
+        v9x_u32 alpha = draw->target_alpha != 0ul &&
+                                draw->target.format == V9X_R3D_FORMAT_XRGB8888
+                            ? 1ul : 0ul;
         v9x_u32 src;
         v9x_u32 dst;
+        v9x_u32 fcn;
 
-        if (!v9x_d3d_vi_factor(draw->src_blend, 1, &src) ||
-            !v9x_d3d_vi_factor(draw->dst_blend, 0, &dst)) {
+        if (draw->src_blend == V9X_R3D_BLEND_BOTHSRCALPHA) {
+            src = V9X_VI_BLEND_SRC_ALPHA;
+            dst = V9X_VI_BLEND_ONE_MINUS_SRC_ALPHA;
+        } else if (draw->src_blend == V9X_R3D_BLEND_BOTHINVSRCALPHA) {
+            src = V9X_VI_BLEND_ONE_MINUS_SRC_ALPHA;
+            dst = V9X_VI_BLEND_SRC_ALPHA;
+        } else if (!v9x_d3d_vi_factor(draw->src_blend, 1, alpha, &src) ||
+                   !v9x_d3d_vi_factor(draw->dst_blend, 0, alpha, &dst)) {
             return V9X_D3D_VI_REFUSE_BLEND;
         }
-        out->blend_control = v9x_vi_3d_blend(src, dst);
+        switch (draw->blend_op) {
+        case 0ul:
+        case V9X_R3D_BLENDOP_ADD:
+            fcn = 0ul;
+            break;
+        case V9X_R3D_BLENDOP_SUBTRACT:
+            fcn = V9X_VI_BLEND_FCN_SRC_MINUS_DST;
+            break;
+        case V9X_R3D_BLENDOP_REVSUBTRACT:
+            fcn = V9X_VI_BLEND_FCN_DST_MINUS_SRC;
+            break;
+        case V9X_R3D_BLENDOP_MIN:
+            fcn = V9X_VI_BLEND_FCN_MIN;
+            src = V9X_VI_BLEND_ONE;
+            dst = V9X_VI_BLEND_ONE;
+            break;
+        case V9X_R3D_BLENDOP_MAX:
+            fcn = V9X_VI_BLEND_FCN_MAX;
+            src = V9X_VI_BLEND_ONE;
+            dst = V9X_VI_BLEND_ONE;
+            break;
+        default:
+            return V9X_D3D_VI_REFUSE_BLEND;
+        }
+        out->blend_control = v9x_vi_3d_blend(src, dst) |
+                             V9X_VI_BLEND_COMB(fcn);
+        if (src == V9X_VI_BLEND_CONSTANT_COLOR ||
+            src == V9X_VI_BLEND_ONE_MINUS_CONSTANT_COLOR ||
+            dst == V9X_VI_BLEND_CONSTANT_COLOR ||
+            dst == V9X_VI_BLEND_ONE_MINUS_CONSTANT_COLOR) {
+            out->blend_constant = 1ul;
+            out->blend_red = v9x_d3d_vi_unorm(draw->blend_factor & 0xfful,
+                                              255ul);
+            out->blend_green =
+                v9x_d3d_vi_unorm((draw->blend_factor >> 8) & 0xfful, 255ul);
+            out->blend_blue =
+                v9x_d3d_vi_unorm((draw->blend_factor >> 16) & 0xfful, 255ul);
+            out->blend_alpha =
+                v9x_d3d_vi_unorm((draw->blend_factor >> 24) & 0xfful, 255ul);
+        }
     }
 
     /* The built PS's options: nothing yet, then whatever below needs. */

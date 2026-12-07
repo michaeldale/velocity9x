@@ -164,6 +164,13 @@ v9x_u32 v9x_d3d_caps8_formats(const v9x_u32 *textures, v9x_u32 texture_count,
     }
     if ((renders & V9X_D3D_RENDERS_32) != 0ul) {
         count = v9x_d3d_caps8_add(all, count, V9X_D3DFMT_X8R8G8B8, display);
+        /* Framebuffer alpha: an A8R8G8B8 target on the X8R8G8B8 desktop,
+         * where the engine keeps the alpha it draws. */
+        if ((renders & V9X_D3D_RENDERS_32_ALPHA) != 0ul) {
+            count = v9x_d3d_caps8_add(
+                all, count, V9X_D3DFMT_A8R8G8B8,
+                V9X_D3DFORMAT_OP_SAME_FORMAT_UP_TO_ALPHA_RENDERTARGET);
+        }
     }
     if (depth16_bits == 16ul) {
         count = v9x_d3d_caps8_add(all, count, V9X_D3DFMT_D16, depth);

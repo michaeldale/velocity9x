@@ -238,6 +238,42 @@ typedef struct v9x_d3d_context {
     DWORD stencil_pass;
     DWORD stencil_mask;
     DWORD stencil_write_mask;
+    /* Slice 5f4: D3DRS_TWOSIDEDSTENCILMODE and the CCW_STENCIL states
+     * (185-189); defaults off, KEEP, ALWAYS. */
+    DWORD stencil_two_sided;
+    DWORD stencil_ccw_func;
+    DWORD stencil_ccw_fail;
+    DWORD stencil_ccw_zfail;
+    DWORD stencil_ccw_pass;
+    /* DirectX 9's blending, slice 5f1 (D3DRS_BLENDOP, BLENDFACTOR,
+     * COLORWRITEENABLE as stated; defaults ADD, FFFFFFFFh, Fh). */
+    DWORD blend_op;
+    DWORD blend_factor;
+    DWORD color_write;
+    /* Slice 5f2: D3DRS_DEPTHBIAS and SLOPESCALEDEPTHBIAS, and stages 0
+     * and 1's D3DTSS_MIPMAPLODBIAS, floats as their bits; defaults 0. */
+    DWORD depth_bias;
+    DWORD slope_bias;
+    DWORD stage_lod_bias;
+    DWORD stage1_lod_bias;
+    /* Slice 5f3: stage 0's ADDRESSU and ADDRESSV apart (0 until stated:
+     * the combined texture_address), stages 0 and 1's MAXANISOTROPY
+     * (default 1), and stage 1's own BORDERCOLOR (stage 0's is
+     * texture_border). */
+    DWORD texture_address_u;
+    DWORD texture_address_v;
+    DWORD stage_max_aniso;
+    DWORD stage1_max_aniso;
+    DWORD stage1_border;
+    /* Slice 5f6: D3DRS_CLIPPING (136; default on), POINTSIZE (154),
+     * POINTSIZE_MIN (155) and POINTSIZE_MAX (166), floats as their bits
+     * (defaults 1, 1 and V9X_D3D_CAPS9_MAX_POINT_SIZE), and
+     * POINTSPRITEENABLE (156; default off). */
+    DWORD clipping;
+    DWORD point_size;
+    DWORD point_size_min;
+    DWORD point_size_max;
+    DWORD point_sprite;
     /*
      * Texture stage 0 as DrawPrimitives2 states it (D3DTSS_*), kept so the
      * stage can be re-expressed as the DX5 fields above whenever one of its
@@ -570,12 +606,16 @@ typedef struct v9x_d3d_engine_limits {
      * Direct3D texture blend stages the engine draws in one pass: 2 for an
      * engine whose draw takes texture1 and texcoords1 from a Direct3D draw,
      * zero or 1 for one stage, which every engine reported until
-     * 2026-10-24. A two-unit Direct3D run is neither clipped nor staged in
-     * the core (a clip or a pixel-centre move would part a vertex from its
-     * texcoords1 pair), so 2 is only for an engine with clip_in_core zero
-     * and centre_in_engine set: the Rage 128
-     * (docs\plans\d3d-two-stage-multitexture.md). Appended 2026-10-24; an
-     * initialiser that stops short leaves it zero.
+     * 2026-10-24. A two-unit Direct3D run goes through
+     * v9x_d3d_draw_two_units, not the list builder: it moves pixel centres,
+     * cuts to the viewport, and since 2026-12-07 cuts to the target for an
+     * engine with clip_in_core, both units' pairs with each vertex
+     * (v9x_r3d_clip_triangle_rect run twice, as v9x_r3d_clip_triangle_uv1
+     * does). So 2 is for any engine whose draw takes texture1 and
+     * texcoords1: the Rage 128 first
+     * (docs\plans\d3d-two-stage-multitexture.md), the FX 5200 the first
+     * clipped by the core. Appended 2026-10-24; an initialiser that stops
+     * short leaves it zero.
      */
     DWORD texture_stages;
     /*
@@ -648,6 +688,38 @@ typedef struct v9x_d3d_engine_limits {
      */
     DWORD stencil_bits;
     /*
+     * The DirectX 9 states the engine draws as V9X_R3D_DRAW states them,
+     * V9X_D3D_DX9_* bits, each claimed in DDI 9's caps where set (step
+     * 5f of docs\plans\directx9c-shader-model-3.md). Appended 2026-12-07;
+     * an initialiser that stops short leaves it zero.
+     */
+    DWORD dx9_features;
+    /*
+     * Nonzero when the engine keeps the alpha it draws into a 32-bit
+     * target and blends with it, so DDI 8 and 9 offer A8R8G8B8 as a
+     * render target on the X8R8G8B8 desktop (framebuffer alpha), and a
+     * clear writes the colour's alpha there. Appended 2026-12-07; an
+     * initialiser that stops short leaves it zero.
+     */
+    DWORD alpha_targets;
+    /*
+     * Nonzero when the engine samples D3DFMT_L16 (one 16-bit luminance
+     * channel, read into red, green and blue with alpha one), so DDI 8 and
+     * 9 publish it as a texture and volume format: 3DMark03 creates 128^3
+     * L16 volumes and stops without them. Appended 2026-12-07; an
+     * initialiser that stops short leaves it zero.
+     */
+    DWORD luminance16;
+    /*
+     * Where a 32-bit depth cell's depth32_bits of depth sit: 0 for depth in
+     * the low bits (Gen3's D24S8, its stencil the top byte), 8 for the FX
+     * 5200's Z24S8, depth in bits 31..8 and the stencil the low byte
+     * (nv30-40_3d.xml.h ZETA_FORMAT Z24S8; M-28DFMK phase 3). A depth fill
+     * or clear value and the published 32-bit Z mask are moved up by it.
+     * Appended 2026-12-07; an initialiser that stops short leaves it zero.
+     */
+    DWORD depth32_shift;
+    /*
      * APPEND ONLY, and the reason is not style. The initialisers below are
      * positional - C89 has no designated form - and every member is an
      * arithmetic type, so inserting a field in the middle silently reassigns
@@ -660,6 +732,53 @@ typedef struct v9x_d3d_engine_limits {
      * went black with every HRESULT still reporting success.
      */
 } V9X_D3D_ENGINE_LIMITS;
+
+/*
+ * V9X_D3D_ENGINE_LIMITS.dx9_features. BLEND (5f1): blend_op,
+ * blend_factor and its factors, color_write_off, the destination-alpha and
+ * BOTH* factors; claims D3DPMISCCAPS_BLENDOP and COLORWRITEENABLE and the
+ * PS 3.0 list's blend caps. BIAS (5f2): depth_bias, slope_bias and each
+ * texture's lod_bias; claims D3DPRASTERCAPS_DEPTHBIAS,
+ * SLOPESCALEDEPTHBIAS, MIPMAPLODBIAS and COLORPERSPECTIVE.
+ */
+#define V9X_D3D_DX9_BLEND 0x00000001ul
+#define V9X_D3D_DX9_BIAS  0x00000002ul
+/* SAMPLER (5f3): each texture's address_u, address_v (MIRRORONCE and
+ * BORDER among them), anisotropy and own border colour; claims
+ * D3DPRASTERCAPS_ANISOTROPY, MINFANISOTROPIC, MaxAnisotropy 16 and the
+ * BORDER, INDEPENDENTUV and MIRRORONCE address caps. */
+#define V9X_D3D_DX9_SAMPLER 0x00000004ul
+/* SIZE (5f3b): texture coordinates to 8192 repeats, not scaled by the
+ * texture's size, and projected coordinates (the core's divide for fixed
+ * function, texldp for shaders); claims MaxTextureRepeat 8192 and
+ * D3DPTEXTURECAPS_TEXREPEATNOTSCALEDBYSIZE and PROJECTED. 4096-texel
+ * sides come from the limits' texture_size_max, as every size does. */
+#define V9X_D3D_DX9_SIZE    0x00000008ul
+/* STENCIL (5f4): the stencil's two_sided and ccw_ fields beside the
+ * one-sided test that stencil_bits already publishes; claims
+ * D3DSTENCILCAPS_TWOSIDED. */
+#define V9X_D3D_DX9_STENCIL 0x00000010ul
+/* VOLUME (5f5): volumes placed by create_surface with each level's
+ * lSlicePitch set, sampled by a pixel shader; claims VOLUMEMAP,
+ * MIPVOLUMEMAP and VOLUMEMAP_POW2, MaxVolumeExtent, the volume filter and
+ * address caps, D3DFORMAT_OP_VOLUMETEXTURE on every uncompressed texture
+ * format, and DDSCAPS2_VOLUME in video memory. */
+#define V9X_D3D_DX9_VOLUME  0x00000020ul
+/* POINT (5f6): points of a size and point sprites, drawn by the core as
+ * quads on every path the engine draws (fixed function, PS 1.x, PS
+ * 2.0-3.0), and pre-transformed triangles cut to 0 <= z <= 1 by the core
+ * while D3DRS_CLIPPING is on; claims D3DFVFCAPS_PSIZE, MaxPointSize
+ * V9X_D3D_CAPS9_MAX_POINT_SIZE and D3DPMISCCAPS_CLIPTLVERTS. */
+#define V9X_D3D_DX9_POINT   0x00000040ul
+/* PS30 (5f7): the engine's draw_shader9 lowers ps_3_0 (slices 5a-5e:
+ * flow control, vPos and vFace, texldl and texldd, 224 constants, 32
+ * temporaries, 512 slots). PixelShaderVersion 3.0 is claimed only with
+ * every bit of V9X_D3D_DX9_PS30_LIST, the PS 3.0 list drawn. */
+#define V9X_D3D_DX9_PS30    0x00000080ul
+#define V9X_D3D_DX9_PS30_LIST \
+    (V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER | \
+     V9X_D3D_DX9_SIZE | V9X_D3D_DX9_STENCIL | V9X_D3D_DX9_VOLUME | \
+     V9X_D3D_DX9_POINT | V9X_D3D_DX9_PS30)
 
 /*
  * One engine's implementation.
@@ -872,6 +991,22 @@ typedef struct v9x_d3d_engine_ops {
     int (*draw_shader9)(const V9X_R3D_DRAW *draw,
                         const V9X_R3D_SHADER9 *shader,
                         const float *vertices, DWORD triangle_count);
+
+    /*
+     * A level below the top of a DirectX 9 lightweight mip chain, APPENDED
+     * 2026-12-07 under the same rule (docs\decisions\2026-12-07-ddi9-
+     * lightweight-mipmaps.md). At DDI 9 the runtime creates a full chain
+     * as its top alone (V9X_DDSCAPS3_LIGHTWEIGHTMIPMAP); the engine placed
+     * the levels and is the only one who knows where. For TEXBLT, which
+     * fills them: level `level` (1 up) of the chain whose top is surface,
+     * as its linear address, pitch in bytes and edges. Zero when surface
+     * is not such a top or the level is past it. Null for an engine that
+     * does not serve DDI 9, which the positional initialisers get by
+     * omission.
+     */
+    int (*texture_level)(const V9X_DD_SURFACE_LCL *surface, DWORD level,
+                         DWORD *memory, LONG *pitch, DWORD *width,
+                         DWORD *height);
 } V9X_D3D_ENGINE_OPS;
 
 /* The engine for the chip this HAL was handed, or null when it has none. */
@@ -910,6 +1045,11 @@ DWORD v9x_d3d_depth_format_bytes(const V9X_DDPIXELFORMAT *format);
 DWORD v9x_d3d_place_block(V9X_DDHAL_CREATESURFACEDATA *data, DWORD align,
                           DWORD pitch, DWORD rows, const v9x_u32 *offsets,
                           DWORD *base_out);
+/* As v9x_d3d_place_block, in the texture pool whatever the surface (Gen3's
+ * Z buffer when stolen memory is full); V9X_D3D_PLACE_ALLOC with none. */
+DWORD v9x_d3d_place_block_pool(V9X_DDHAL_CREATESURFACEDATA *data,
+                               DWORD align, DWORD pitch, DWORD rows,
+                               const v9x_u32 *offsets, DWORD *base_out);
 /* As v9x_d3d_place_block, for surfaces of different pitches in one block of
  * `bytes`: surface n at offsets[n] with pitch pitches[n]. */
 DWORD v9x_d3d_place_chain(V9X_DDHAL_CREATESURFACEDATA *data, DWORD align,
@@ -992,6 +1132,8 @@ extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_r6;
 extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_nv50;
 /* d3d/d3d_rv280.c: the Radeon 9250's R200 3D engine, by register writes. */
 extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_rv280;
+/* d3d/d3d_nv34.c: the FX 5200's Rankine 3D engine on its 2D channel. */
+extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_nv34;
 
 
 /*

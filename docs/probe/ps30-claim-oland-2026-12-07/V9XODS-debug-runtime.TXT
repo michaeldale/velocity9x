@@ -1,0 +1,666 @@
+[V9xOds]Build=ods-capture-local
+Command=C:\V9XOL\V9XD9.EXE
+[31] Direct3D9: :====> ENTER: DLLMAIN(009a15d0): Process Attach: fffa0251, tid=fffad551
+[32] 
+[35] Direct3D9: :====> EXIT: DLLMAIN(009a15d0): Process Attach: fffa0251
+[36] 
+[36] Direct3D9: (INFO) :Direct3D9 Debug Runtime selected.
+[36] 
+[39] Direct3D9: :createDC(\\.\Display1)
+[39] 
+[88] Direct3D9: :DeleteDC 0xede
+[89] 
+[90] D3D9 Helper: Enhanced D3DDebugging disabled; Application was not compiled with D3D_DEBUG_INFO
+[142] Direct3D9: :createDC(\\.\Display1)
+[143] 
+[165] Direct3D9: :DeleteDC 0xede
+[165] 
+[166] Direct3D9: :createDC(\\.\Display1)
+[166] 
+[188] Direct3D9: (INFO) :======================= Hal SWVP device selected
+[189] 
+[192] Direct3D9: (INFO) :HalDevice Driver Style 8
+[192] 
+[222] Direct3D9: (INFO) :Detected Win98
+[222] 
+[227] Direct3D9: (INFO) :Using P4 PSGP
+[227] 
+[329] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 19
+[329] 
+[329] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 193
+[330] 
+[330] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 168
+[330] 
+[334] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 27
+[334] 
+[334] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 19
+[334] 
+[335] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 20
+[335] 
+[335] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 193
+[336] 
+[336] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 168
+[336] 
+[340] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 27
+[340] 
+[340] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 19
+[341] 
+[341] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 20
+[341] 
+[341] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 193
+[342] 
+[342] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 168
+[342] 
+[346] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 27
+[346] 
+[346] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 19
+[346] 
+[347] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 20
+[347] 
+[347] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 193
+[348] 
+[348] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 168
+[348] 
+[352] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 27
+[352] 
+[352] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 168
+[352] 
+[356] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 27
+[356] 
+[356] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 171
+[357] 
+[357] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 168
+[357] 
+[361] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 27
+[361] 
+[361] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 171
+[362] 
+[362] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 193
+[362] 
+[362] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 168
+[363] 
+[366] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 171
+[366] 
+[367] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 193
+[367] 
+[370] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 19
+[370] 
+[371] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 193
+[371] 
+[374] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 27
+[375] 
+[375] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 19
+[375] 
+[376] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 20
+[376] 
+[376] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 193
+[376] 
+[377] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 168
+[377] 
+[380] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 27
+[381] 
+[381] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 19
+[381] 
+[381] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 20
+[382] 
+[382] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 193
+[382] 
+[383] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 168
+[383] 
+[386] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 27
+[387] 
+[387] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 19
+[387] 
+[387] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 20
+[388] 
+[388] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 193
+[388] 
+[389] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 168
+[389] 
+[392] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 27
+[393] 
+[393] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 168
+[393] 
+[397] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 27
+[397] 
+[397] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 171
+[397] 
+[398] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 168
+[398] 
+[401] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 27
+[402] 
+[402] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 171
+[402] 
+[403] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 193
+[403] 
+[403] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 168
+[403] 
+[407] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 171
+[407] 
+[407] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 193
+[408] 
+[411] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 27
+[411] 
+[412] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 19
+[412] 
+[412] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 20
+[413] 
+[413] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 171
+[413] 
+[414] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 193
+[414] 
+[417] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 14
+[418] 
+[451] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 14
+[452] 
+[452] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 195
+[452] 
+[453] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 175
+[453] 
+[453] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 195
+[454] 
+[454] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 175
+[454] 
+[457] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 175
+[458] 
+[458] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 175
+[458] 
+[462] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 175
+[462] 
+[462] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 175
+[463] 
+[466] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 195
+[466] 
+[466] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 175
+[467] 
+[467] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 195
+[467] 
+[468] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 175
+[468] 
+[471] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 195
+[471] 
+[472] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 195
+[472] 
+[476] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 195
+[476] 
+[476] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 195
+[476] 
+[480] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 14
+[481] 
+[481] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 195
+[481] 
+[481] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 175
+[482] 
+[482] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 195
+[482] 
+[483] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 175
+[483] 
+[486] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 175
+[487] 
+[487] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 175
+[487] 
+[490] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 175
+[491] 
+[491] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 175
+[491] 
+[495] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 195
+[495] 
+[495] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 175
+[496] 
+[496] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 195
+[496] 
+[496] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 175
+[497] 
+[500] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 195
+[500] 
+[501] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 195
+[501] 
+[504] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 195
+[504] 
+[505] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 195
+[505] 
+[508] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 6
+[509] 
+[509] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 5
+[509] 
+[510] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 8
+[510] 
+[510] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 8
+[511] 
+[524] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 6
+[524] 
+[524] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 5
+[525] 
+[525] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 8
+[525] 
+[525] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 8
+[526] 
+[541] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 6
+[541] 
+[542] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 5
+[542] 
+[542] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 7
+[542] 
+[543] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 10
+[543] 
+[548] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 1
+[548] 
+[549] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 2
+[549] 
+[549] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 6
+[550] 
+[550] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 5
+[550] 
+[551] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 7
+[551] 
+[551] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 10
+[551] 
+[555] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 6
+[556] 
+[556] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 5
+[556] 
+[556] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 7
+[557] 
+[557] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 10
+[557] 
+[562] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 4
+[562] 
+[562] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 6
+[563] 
+[563] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 5
+[563] 
+[564] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 7
+[564] 
+[564] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 10
+[564] 
+[569] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 1
+[569] 
+[570] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 6
+[570] 
+[570] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 5
+[570] 
+[571] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 7
+[571] 
+[571] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 10
+[572] 
+[576] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 5
+[576] 
+[577] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 7
+[577] 
+[580] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 4
+[581] 
+[581] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 5
+[581] 
+[581] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 7
+[582] 
+[582] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 6
+[582] 
+[583] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 5
+[583] 
+[583] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 7
+[584] 
+[584] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 10
+[584] 
+[589] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 1
+[589] 
+[590] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 2
+[590] 
+[590] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 6
+[591] 
+[591] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 5
+[591] 
+[592] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 7
+[592] 
+[592] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 10
+[592] 
+[596] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 6
+[597] 
+[597] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 5
+[597] 
+[598] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 7
+[598] 
+[598] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 10
+[599] 
+[603] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 4
+[603] 
+[604] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 6
+[604] 
+[604] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 5
+[605] 
+[605] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 7
+[605] 
+[605] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 10
+[606] 
+[610] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 1
+[611] 
+[611] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 6
+[611] 
+[612] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 5
+[612] 
+[612] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 7
+[613] 
+[613] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 10
+[613] 
+[618] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 5
+[618] 
+[618] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 7
+[619] 
+[622] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 4
+[622] 
+[622] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 5
+[623] 
+[623] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 7
+[623] 
+[628] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 1
+[628] 
+[629] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 2
+[629] 
+[629] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 6
+[629] 
+[630] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 5
+[630] 
+[630] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 8
+[631] 
+[653] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 1
+[653] 
+[654] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 2
+[654] 
+[654] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 6
+[654] 
+[655] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 5
+[655] 
+[655] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 8
+[656] 
+[680] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 22
+[680] 
+[680] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 7
+[681] 
+[681] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 56
+[681] 
+[681] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 52
+[682] 
+[682] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 57
+[682] 
+[683] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 58
+[683] 
+[683] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 59
+[684] 
+[687] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 52
+[687] 
+[687] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 58
+[688] 
+[688] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 59
+[688] 
+[689] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 52
+[689] 
+[689] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 58
+[690] 
+[690] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 59
+[690] 
+[693] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 52
+[694] 
+[694] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 58
+[694] 
+[695] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 59
+[695] 
+[695] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 52
+[696] 
+[696] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 58
+[696] 
+[696] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 59
+[697] 
+[700] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 52
+[700] 
+[701] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 58
+[701] 
+[701] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 59
+[701] 
+[702] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 52
+[702] 
+[703] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 58
+[703] 
+[703] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 59
+[703] 
+[707] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 52
+[707] 
+[707] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 58
+[708] 
+[708] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 59
+[708] 
+[708] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 52
+[709] 
+[709] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 58
+[709] 
+[710] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 59
+[710] 
+[714] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 52
+[714] 
+[714] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 58
+[715] 
+[715] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 59
+[715] 
+[716] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 52
+[716] 
+[716] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 57
+[716] 
+[717] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 58
+[717] 
+[717] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 59
+[718] 
+[721] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 52
+[721] 
+[721] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 57
+[722] 
+[722] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 58
+[722] 
+[723] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 59
+[723] 
+[723] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 52
+[724] 
+[724] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 58
+[724] 
+[724] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 59
+[725] 
+[728] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 52
+[728] 
+[729] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 58
+[729] 
+[729] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 59
+[730] 
+[730] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 52
+[730] 
+[731] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 58
+[731] 
+[731] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 59
+[732] 
+[735] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 52
+[735] 
+[736] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 58
+[736] 
+[736] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 59
+[736] 
+[737] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 52
+[737] 
+[737] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 57
+[738] 
+[738] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 58
+[738] 
+[739] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 59
+[739] 
+[742] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 52
+[742] 
+[743] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 57
+[743] 
+[743] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 58
+[744] 
+[744] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 59
+[744] 
+[744] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 52
+[745] 
+[745] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 57
+[745] 
+[746] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 58
+[746] 
+[746] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 59
+[746] 
+[750] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 52
+[750] 
+[750] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 56
+[751] 
+[751] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 53
+[751] 
+[752] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 54
+[752] 
+[752] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 55
+[752] 
+[753] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 58
+[753] 
+[753] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 59
+[754] 
+[757] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 52
+[757] 
+[758] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 58
+[758] 
+[758] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 59
+[759] 
+[759] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 52
+[759] 
+[759] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 56
+[760] 
+[760] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 57
+[760] 
+[761] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 58
+[761] 
+[761] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 59
+[762] 
+[762] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 189
+[762] 
+[762] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 186
+[763] 
+[763] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 187
+[763] 
+[764] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 52
+[764] 
+[764] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 53
+[765] 
+[765] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 54
+[765] 
+[765] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 58
+[766] 
+[766] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 59
+[766] 
+[770] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 52
+[770] 
+[770] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 56
+[770] 
+[771] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 53
+[771] 
+[771] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 54
+[772] 
+[772] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 55
+[772] 
+[773] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 58
+[773] 
+[774] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 59
+[774] 
+[778] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 14
+[778] 
+[782] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 56
+[782] 
+[782] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 53
+[782] 
+[783] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 54
+[783] 
+[783] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 55
+[784] 
+[784] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 58
+[784] 
+[784] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 59
+[785] 
+[794] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 7
+[794] 
+[799] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 1
+[799] 
+[799] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 3
+[800] 
+[800] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 6
+[800] 
+[801] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 5
+[801] 
+[814] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 137
+[814] 
+[815] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 22
+[815] 
+[834] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 6
+[834] 
+[834] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 5
+[835] 
+[841] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 6
+[841] 
+[842] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 5
+[842] 
+[857] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 7
+[857] 
+[858] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 136
+[858] 
+[862] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 136
+[863] 
+[869] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 7
+[869] 
+[869] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 136
+[869] 
+[870] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 136
+[870] 
+[875] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 7
+[875] 
+[882] Direct3D9: :createDC(\\.\Display1)
+[883] 
+[884] Direct3D9: :DeleteDC 0xefe
+[884] 
+[885] Direct3D9: :createDC(\\.\Display1)
+[885] 
+[887] Direct3D9: (INFO) :======================= Hal SWVP device selected
+[887] 
+[887] Direct3D9: (INFO) :HalDevice Driver Style 8
+[888] 
+[888] Direct3D9: (INFO) :Detected Win98
+[889] 
+[889] Direct3D9: (INFO) :Using P4 PSGP
+[889] 
+[921] Direct3D9: :DeleteDC 0xefe
+[921] 
+[947] Direct3D9: (WARN) :SetVertexDeclaration: NULL declaration pointer
+[947] 
+[960] Direct3D9: (WARN) :SetVertexDeclaration: NULL declaration pointer
+[961] 
+[979] Direct3D9: (WARN) :SetVertexDeclaration: NULL declaration pointer
+[979] 
+[983] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 22
+[984] 
+[991] Direct3D9: (WARN) :SetVertexDeclaration: NULL declaration pointer
+[991] 
+[998] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 6
+[998] 
+[998] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 5
+[999] 
+[1004] Direct3D9: (WARN) :SetVertexDeclaration: NULL declaration pointer
+[1004] 
+[1012] Direct3D9: (WARN) :SetVertexDeclaration: NULL declaration pointer
+[1026] 
+[1032] Direct3D9: (WARN) :SetVertexDeclaration: NULL declaration pointer
+[1032] 
+[1040] Direct3D9: (WARN) :SetVertexDeclaration: NULL declaration pointer
+[1041] 
+[1051] Direct3D9: (WARN) :SetVertexDeclaration: NULL declaration pointer
+[1052] 
+[1068] Direct3D9: (WARN) :SetVertexDeclaration: NULL declaration pointer
+[1068] 
+[1076] Direct3D9: :DeleteDC 0xede
+[1076] 
+[1080] Direct3D9: :====> ENTER: DLLMAIN(009a15d0): Process Detach fffa0251, tid=fffad551
+[1080] 
+[1080] Direct3D9: (INFO) :MemFini!
+[1081] 
+[1081] Direct3D9: :====> EXIT: DLLMAIN(009a15d0): Process Detach fffa0251
+[1082] 
+Result=EXITED code=0 ms=1084

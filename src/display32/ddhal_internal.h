@@ -545,9 +545,11 @@ int v9x_d3d_eg_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
                           DWORD value, int wait);
 /* GCN's go to the CP whole or in part: eng_vi.c's fill hands every Z16
  * fill to d3d\d3d_vi.c, which draws it, and the SDMA fill takes one only
- * when the CP declines. */
+ * when the CP declines. mask (slice 5f4) is fill_masked's, 0 for the
+ * whole cell; on a D24S8 the stencil is the value's top byte, written to
+ * its own plane, and a D24S8 fill the CP declines is not the SDMA's. */
 int v9x_d3d_vi_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
-                          DWORD value, int wait);
+                          DWORD value, DWORD mask, int wait);
 /* And a 3D device's colour fills the same way, value in the surface's
  * own format; V9X_BLT_DONE or V9X_BLT_DECLINED for the SDMA fill. */
 int v9x_d3d_vi_color_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
@@ -603,6 +605,16 @@ int v9x_nv50_set_display_start(DWORD byte_offset);
  * V9X_DD_ENGINE_CAP_FLIP. */
 int v9x_nv34_scanout_active(void);
 int v9x_nv34_set_display_start(DWORD byte_offset);
+/*
+ * engines/eng_nv34.c's 3D side, for d3d_nv34.c: begin validates the
+ * channel, waits for idle and, once per bring-up, writes the 3D objects
+ * and loads the default PGRAPH context; submit writes words at PFIFO's
+ * PUT (wrapping as 2D emits do) and kicks; finish waits for idle. Each
+ * returns 1, or 0 with the engine given up for the mode.
+ */
+int v9x_nv34_3d_begin(void);
+int v9x_nv34_3d_submit(const unsigned long *words, DWORD count);
+int v9x_nv34_3d_finish(void);
 /* For the RIVA 128's D3D engine (d3d\d3d_nv3.c), in engines/eng_nv3.c:
  * the engine brought up at any depth, with the D3D object, and idle; and
  * an idle wait that is real at 16 bpp, where the 2D side's returns at
@@ -1172,9 +1184,14 @@ DWORD v9x_d3d_depth_bytes_per_pixel(const V9X_DD_SURFACE_LCL *surface);
 /* The same for a pixel format CanCreateSurface was given: 0 when the
  * engine would refuse a depth surface made at it. */
 DWORD v9x_d3d_depth_format_bytes(const V9X_DDPIXELFORMAT *format);
-/* Non-zero when this depth surface is the engine's D24S8 cell: depth in
- * the low 24 bits, an 8-bit stencil in the top byte. */
+/* Non-zero when this depth surface is the engine's D24S8 cell: 24 bits of
+ * depth and an 8-bit stencil, placed as v9x_d3d_zs_layout says. */
 int v9x_d3d_depth_has_stencil(const V9X_DD_SURFACE_LCL *surface);
+/* The fitted engine's D24S8 cell: the depth bits, the stencil bits, and
+ * where a stencil value goes in (v9x_d3d_state_zs_layout). Gen3's when no
+ * engine is fitted. */
+void v9x_d3d_zs_layout(DWORD *depth_mask, DWORD *stencil_mask,
+                       DWORD *stencil_shift);
 /* A DDBLT_DEPTHFILL value in the fitted engine's depth scale, for a cell
  * of that many bytes. */
 DWORD v9x_d3d_depth_fill_value(DWORD value, DWORD bytes_per_pixel);

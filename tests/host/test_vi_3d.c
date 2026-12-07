@@ -1289,7 +1289,8 @@ static void test_tl_texture(void)
     CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
     at = find_sh(buffer, stream.count, 0x2c0cul);
     CHECK(at < stream.count && buffer[at + 10ul] == 0x49ul);
-    draw.texture_address = 3ul;
+    /* Past BORDER (slice 5f3 took 3 and 4). */
+    draw.texture_address = V9X_VI_TEX_ADDRESS_BORDER + 1ul;
     CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_INVALID_ARGUMENT);
     draw.texture_address = V9X_VI_TEX_ADDRESS_CLAMP;
 
@@ -1408,6 +1409,71 @@ static void test_mip_layout(void)
                                 &total));
     CHECK(!v9x_vi_3d_mip_layout(4ul, 64ul, 16ul, 8ul, offsets, pitches,
                                 &total));
+
+    /* Slice 5f3b: a 4096-wide chain has 13 levels, 4096 x 4 down to
+     * 1 x 1, each level rows of whole 64 bytes widened to whole 256-byte
+     * blocks; from level 7 every level is one 256-byte block. */
+    CHECK(v9x_vi_3d_mip_layout(4ul, 4096ul, 4ul, 13ul, offsets, pitches,
+                               &total));
+    CHECK(offsets[1] == 65536ul && offsets[2] == 81920ul &&
+          offsets[6] == 89600ul && offsets[7] == 89856ul);
+    CHECK(offsets[12] == 91136ul && pitches[12] == 64ul &&
+          total == 91392ul);
+    CHECK(!v9x_vi_3d_mip_layout(4ul, 4096ul, 4ul, 14ul, offsets, pitches,
+                                &total));
+}
+
+/* Slice 5f5: a volume level by level, each level's slices (its depth,
+ * halved down the chain) whole 256-byte blocks of its rows as
+ * v9x_vi_3d_mip_layout widens them, every slice of a level before the
+ * next level. A 4x4x4 A8R8G8B8 of two levels: level 0's slices 256 bytes
+ * (rows of 64), level 1's 2x2x2 at 1024 with rows widened to 128 (pitch
+ * 32). Deeper than wide, the levels follow the depth. */
+static void test_volume_layout(void)
+{
+    v9x_u32 offsets[V9X_VI_MIP_LEVELS_MAX];
+    v9x_u32 slices[V9X_VI_MIP_LEVELS_MAX];
+    v9x_u32 pitches[V9X_VI_MIP_LEVELS_MAX];
+    v9x_u32 total;
+
+    CHECK(v9x_vi_3d_volume_layout(4ul, 4ul, 4ul, 4ul, 2ul, offsets, slices,
+                                  pitches, &total));
+    CHECK(offsets[0] == 0ul && slices[0] == 256ul && pitches[0] == 16ul);
+    CHECK(offsets[1] == 1024ul && slices[1] == 256ul && pitches[1] == 32ul);
+    CHECK(total == 1536ul);
+    /* 4x4x16, five levels: depth 16, 8, 4, 2, 1. */
+    CHECK(v9x_vi_3d_volume_layout(4ul, 4ul, 4ul, 16ul, 5ul, offsets, slices,
+                                  pitches, &total));
+    CHECK(offsets[1] == 16ul * 256ul && offsets[2] == offsets[1] + 8ul * 256ul);
+    CHECK(total == offsets[4] + slices[4]);
+    /* Refused: a side not a power of two, more levels than any side
+     * allows. */
+    CHECK(!v9x_vi_3d_volume_layout(4ul, 4ul, 4ul, 3ul, 1ul, offsets, slices,
+                                   pitches, &total));
+    CHECK(!v9x_vi_3d_volume_layout(4ul, 4ul, 4ul, 16ul, 6ul, offsets, slices,
+                                   pitches, &total));
+}
+
+/* Slice 5f5's T#: TYPE 3D (10) at 31:28 and DEPTH, the slices less one,
+ * at word 4's 12:0 beside its PITCH. */
+static void test_volume_sharp(void)
+{
+    struct v9x_vi_tl_draw draw;
+    v9x_u32 sharps[V9X_VI_TEXTURE_SHARP_DWORDS];
+
+    base_tl(&draw);
+    draw.texture_low = 0x0f80e000ul;
+    draw.texture_high = 0xf4ul;
+    draw.texture_width = 4ul;
+    draw.texture_height = 4ul;
+    draw.texture_pitch = 16ul;
+    draw.texture_tile_mode_index = V9X_VI_TILE_LINEAR_ALIGNED;
+    draw.texture_volume = 1ul;
+    draw.texture_depth = 4ul;
+    v9x_vi_3d_texture_sharps(&draw, sharps);
+    CHECK((sharps[3] >> 28) == 10ul);
+    CHECK(sharps[4] == ((15ul << 13) | 3ul));
+    CHECK(sharps[5] == 0ul);
 }
 
 /* A cube as an array of six slices, level by level: T19's 8x8 A8R8G8B8
@@ -1626,6 +1692,296 @@ static void test_tl_blend_kill(void)
     CHECK(at < stream.count && buffer[at + 3ul] == 0x01300000ul);
 }
 
+/* 5f1's blending: COLOR_COMB_FCN (7:5) and ALPHA_COMB_FCN (23:21) from
+ * V9X_VI_BLEND_COMB, and the constant colour in CB_BLEND_RED..ALPHA
+ * (A105h-A108h) only when the draw states one. */
+static v9x_u32 blend_comb(v9x_u32 fcn)
+{
+    return V9X_VI_BLEND_COMB(fcn);
+}
+
+static void test_tl_blend_constant(void)
+{
+    struct v9x_vi_pm4 stream;
+    struct v9x_vi_tl_draw draw;
+    v9x_u32 at;
+
+    CHECK(blend_comb(V9X_VI_BLEND_FCN_SRC_MINUS_DST) == 0x00200020ul);
+    CHECK(blend_comb(V9X_VI_BLEND_FCN_DST_MINUS_SRC) == 0x00800080ul);
+    CHECK((v9x_vi_3d_blend(V9X_VI_BLEND_CONSTANT_COLOR,
+                           V9X_VI_BLEND_ONE_MINUS_CONSTANT_COLOR) |
+           blend_comb(V9X_VI_BLEND_FCN_MAX)) == 0x4e6d0e6dul);
+
+    base_tl(&draw);
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    CHECK(find_context(buffer, stream.count, 0xa105ul) == 0ul);
+
+    draw.blend_control = v9x_vi_3d_blend(V9X_VI_BLEND_CONSTANT_COLOR,
+                                         V9X_VI_BLEND_ZERO);
+    draw.blend_constant = 1ul;
+    draw.blend_red = 0x3f800000ul;
+    draw.blend_green = 0x3f000000ul;
+    draw.blend_blue = 0x3e800000ul;
+    draw.blend_alpha = 0ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    at = find_context(buffer, stream.count, 0xa105ul);
+    CHECK(at != 0ul && buffer[at] == 0x3f800000ul &&
+          buffer[at + 1ul] == 0x3f000000ul &&
+          buffer[at + 2ul] == 0x3e800000ul && buffer[at + 3ul] == 0ul);
+}
+
+static v9x_u32 find_last_context(const v9x_u32 *dwords, v9x_u32 count,
+                                 v9x_u32 reg);
+
+/*
+ * 5f3's sampler (Mesa's sid.h SQ_IMG_SAMP_WORD0-3): CLAMP_X and CLAMP_Y
+ * apart when the draw splits them, MIRROR_ONCE_LAST_TEXEL (3) and
+ * CLAMP_BORDER (6); MAX_ANISO_RATIO (11:9), ANISO_THRESHOLD (18:16) at
+ * half of it and ANISO_BIAS (26:21) at it, as radeonsi sets them, with
+ * the XY filters ANISO_BILINEAR (3) or ANISO_POINT (2); BORDER_COLOR_PTR
+ * (11:0) and BORDER_COLOR_TYPE (31:30); TA_BC_BASE_ADDR (A020h) from
+ * border_low when set.
+ */
+static void test_tl_sampler9(void)
+{
+    struct v9x_vi_pm4 stream;
+    struct v9x_vi_tl_draw draw;
+    v9x_u32 sharps[V9X_VI_TEXTURE_SHARP_DWORDS];
+    v9x_u32 at;
+
+    base_tl(&draw);
+    draw.texture_low = 0x0f80e000ul;
+    draw.texture_high = 0xf4ul;
+    draw.texture_width = 32ul;
+    draw.texture_height = 16ul;
+    draw.texture_pitch = 64ul;
+    draw.texture_tile_mode_index = V9X_VI_TILE_LINEAR_ALIGNED;
+    draw.texture_address = V9X_VI_TEX_ADDRESS_MIRROR_ONCE;
+    v9x_vi_3d_texture_sharps(&draw, sharps);
+    CHECK((sharps[8] & 0x1fful) == (3ul | (3ul << 3) | (3ul << 6)));
+    draw.texture_address = V9X_VI_TEX_ADDRESS_BORDER;
+    draw.texture_address_v_set = 1ul;
+    draw.texture_address_v = V9X_VI_TEX_ADDRESS_WRAP;
+    v9x_vi_3d_texture_sharps(&draw, sharps);
+    CHECK((sharps[8] & 0x1fful) == (6ul | (0ul << 3) | (6ul << 6)));
+    CHECK(sharps[11] == 0ul);
+    draw.texture_border_type = V9X_VI_BORDER_REGISTER;
+    draw.texture_border_ptr = 5ul;
+    v9x_vi_3d_texture_sharps(&draw, sharps);
+    CHECK(sharps[11] == (5ul | (3ul << 30)));
+    draw.texture_border_type = V9X_VI_BORDER_OPAQUE_WHITE;
+    draw.texture_border_ptr = 0ul;
+    v9x_vi_3d_texture_sharps(&draw, sharps);
+    CHECK(sharps[11] == (2ul << 30));
+
+    /* 16x (ratio code 4) over bilinear, then 2x (1) over point. */
+    draw.texture_aniso = 4ul;
+    draw.texture_bilinear = 1ul;
+    v9x_vi_3d_texture_sharps(&draw, sharps);
+    CHECK((sharps[8] & 0x07ff0e00ul) ==
+          ((4ul << 9) | (2ul << 16) | (4ul << 21)));
+    CHECK((sharps[10] & 0x00f00000ul) == ((3ul << 20) | (3ul << 22)));
+    draw.texture_aniso = 1ul;
+    draw.texture_bilinear = 0ul;
+    v9x_vi_3d_texture_sharps(&draw, sharps);
+    CHECK((sharps[8] & 0x07ff0e00ul) ==
+          ((1ul << 9) | (0ul << 16) | (1ul << 21)));
+    CHECK((sharps[10] & 0x00f00000ul) == ((2ul << 20) | (2ul << 22)));
+
+    /* The border table's base, 256-byte units, only when set. */
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    CHECK(find_context(buffer, stream.count, 0xa020ul) == 0ul);
+    draw.border_low = 0x0f80f000ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    at = find_context(buffer, stream.count, 0xa020ul);
+    CHECK(at != 0ul && buffer[at] == 0xf40f80f0ul);
+}
+
+/*
+ * 5f4's stencil (Mesa's sid.h): with stencil_low, DB_STENCIL_INFO (A011h)
+ * FORMAT STENCIL_8 (1) and the depth's tile index (22:20), the stencil
+ * read and write bases (A013h, A015h); DB_DEPTH_CONTROL STENCIL_ENABLE
+ * (0), BACKFACE_ENABLE (7), STENCILFUNC (10:8) and STENCILFUNC_BF
+ * (22:20); DB_STENCIL_CONTROL (A10Bh) the front ops at 3:0, 7:4 (z
+ * pass), 11:8 (z fail) and the back ones 12 above; DB_STENCILREFMASK and
+ * _BF (A10Ch, A10Dh) TESTVAL, MASK, WRITEMASK, OPVAL; two-sided puts
+ * PA_SU_SC_MODE_CNTL's FACE (clockwise front). None of it without.
+ */
+static void test_tl_stencil(void)
+{
+    struct v9x_vi_pm4 stream;
+    struct v9x_vi_tl_draw draw;
+    v9x_u32 at;
+
+    base_tl(&draw);
+    draw.depth_low = 0x0f810000ul;
+    draw.depth_high = 0xf4ul;
+    draw.depth_func = V9X_VI_ZFUNC_LESS;
+    draw.depth_write = 1ul;
+    draw.depth_32 = 1ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx6 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    at = find_last_context(buffer, stream.count, 0xa00ful);
+    CHECK(at != 0ul && buffer[at + 2ul] == 0ul);
+    CHECK(find_context(buffer, stream.count, 0xa10bul) == 0ul);
+
+    draw.stencil_low = 0x0f812000ul;
+    draw.stencil_enable = 1ul;
+    draw.stencil_func = V9X_VI_ZFUNC_EQUAL;
+    draw.stencil_fail = V9X_VI_STENCIL_KEEP;
+    draw.stencil_zfail = V9X_VI_STENCIL_ADD_CLAMP;
+    draw.stencil_pass = V9X_VI_STENCIL_REPLACE_TEST;
+    draw.stencil_ref = 0x12ul;
+    draw.stencil_mask = 0x34ul;
+    draw.stencil_write_mask = 0x56ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx6 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    at = find_last_context(buffer, stream.count, 0xa00ful);
+    CHECK(at != 0ul && buffer[at + 2ul] == (1ul | (4ul << 20)));
+    CHECK(buffer[at + 4ul] == 0xf40f8120ul && buffer[at + 6ul] == 0xf40f8120ul);
+    CHECK(buffer[at + 3ul] == 0xf40f8100ul);
+    at = find_last_context(buffer, stream.count, 0xa200ul);
+    CHECK(at != 0ul &&
+          buffer[at] == (1ul | 2ul | 4ul | (1ul << 4) | (2ul << 8)));
+    at = find_context(buffer, stream.count, 0xa10bul);
+    CHECK(at != 0ul && buffer[at] == (0ul | (3ul << 4) | (5ul << 8)));
+    CHECK(buffer[at + 1ul] == (0x12ul | (0x34ul << 8) | (0x56ul << 16) |
+                               (1ul << 24)));
+    at = find_last_context(buffer, stream.count, 0xa205ul);
+    CHECK(at != 0ul && buffer[at] == 0ul);
+
+    /* Two-sided: the back's function, ops and masks beside the front's. */
+    draw.stencil_two_sided = 1ul;
+    draw.stencil_bf_func = V9X_VI_ZFUNC_ALWAYS;
+    draw.stencil_bf_fail = V9X_VI_STENCIL_ZERO;
+    draw.stencil_bf_zfail = V9X_VI_STENCIL_SUB_WRAP;
+    draw.stencil_bf_pass = V9X_VI_STENCIL_INVERT;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx6 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    at = find_last_context(buffer, stream.count, 0xa200ul);
+    CHECK(at != 0ul &&
+          buffer[at] == (1ul | 2ul | 4ul | (1ul << 4) | 0x80ul | (2ul << 8) |
+                         (7ul << 20)));
+    at = find_context(buffer, stream.count, 0xa10bul);
+    CHECK(at != 0ul &&
+          buffer[at] == ((3ul << 4) | (5ul << 8) | (1ul << 12) |
+                         (7ul << 16) | (9ul << 20)));
+    CHECK(buffer[at + 2ul] == buffer[at + 1ul]);
+    at = find_last_context(buffer, stream.count, 0xa205ul);
+    CHECK(at != 0ul && buffer[at] == 4ul);
+}
+
+/* 5f2's polygon offset: PA_SU_POLY_OFFSET_DB_FMT_CNTL, CLAMP (0, none),
+ * FRONT_SCALE, FRONT_OFFSET, BACK_SCALE, BACK_OFFSET (A2DEh-A2E3h), and
+ * PA_SU_SC_MODE_CNTL's POLY_OFFSET_FRONT_ENABLE and BACK_ENABLE (bits 11,
+ * 12) beside vFace's FACE bit; none of it without an offset. */
+static void test_tl_poly_offset(void)
+{
+    struct v9x_vi_pm4 stream;
+    struct v9x_vi_tl_draw draw;
+    v9x_u32 at;
+
+    base_tl(&draw);
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    CHECK(find_context(buffer, stream.count, 0xa2deul) == 0ul);
+    at = find_last_context(buffer, stream.count, 0xa205ul);
+    CHECK(at != 0ul && buffer[at] == 0ul);
+
+    draw.poly_offset = 1ul;
+    draw.poly_db_bits = 0xf0ul;
+    draw.poly_scale = 0x42000000ul;
+    draw.poly_units = 0x40000000ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    at = find_context(buffer, stream.count, 0xa2deul);
+    CHECK(at != 0ul && buffer[at] == 0xf0ul && buffer[at + 1ul] == 0ul &&
+          buffer[at + 2ul] == 0x42000000ul &&
+          buffer[at + 3ul] == 0x40000000ul &&
+          buffer[at + 4ul] == 0x42000000ul &&
+          buffer[at + 5ul] == 0x40000000ul);
+    at = find_last_context(buffer, stream.count, 0xa205ul);
+    CHECK(at != 0ul && buffer[at] == 0x1800ul);
+    draw.ps_face = 1ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    at = find_last_context(buffer, stream.count, 0xa205ul);
+    CHECK(at != 0ul && buffer[at] == 0x1804ul);
+}
+
+/* The last write of a context register, which is the one that holds. */
+static v9x_u32 find_last_context(const v9x_u32 *dwords, v9x_u32 count,
+                                 v9x_u32 reg)
+{
+    v9x_u32 last = 0ul;
+    v9x_u32 at = 0ul;
+    v9x_u32 found;
+
+    while (at < count) {
+        found = find_context(dwords + at, count - at, reg);
+        if (found == 0ul) {
+            break;
+        }
+        last = at + found;
+        at = last;
+    }
+    return last;
+}
+
+/* Pixel shader 3.0's vPos and vFace (slice 5c): SPI_PS_INPUT_ENA and
+ * _ADDR (A1B3h, A1B4h) gain POS_X/Y_FLOAT (300h) and FRONT_FACE (1000h)
+ * after PERSP_CENTER (2); with the face, SPI_BARYC_CNTL (A1B8h)
+ * FRONT_FACE_ALL_BITS (1000000h) and PA_SU_SC_MODE_CNTL (A205h) FACE
+ * (4), clockwise front. Neither: PERSP_CENTER alone, both registers 0. */
+static void test_tl_position_face(void)
+{
+    struct v9x_vi_pm4 stream;
+    struct v9x_vi_tl_draw draw;
+    v9x_u32 at;
+
+    base_tl(&draw);
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    at = find_last_context(buffer, stream.count, 0xa1b3ul);
+    CHECK(at != 0ul && buffer[at] == 2ul && buffer[at + 1ul] == 2ul);
+    at = find_last_context(buffer, stream.count, 0xa1b8ul);
+    CHECK(at != 0ul && buffer[at] == 0ul);
+    at = find_last_context(buffer, stream.count, 0xa205ul);
+    CHECK(at != 0ul && buffer[at] == 0ul);
+
+    draw.ps_position = 1ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    at = find_last_context(buffer, stream.count, 0xa1b3ul);
+    CHECK(at != 0ul && buffer[at] == 0x302ul && buffer[at + 1ul] == 0x302ul);
+    at = find_last_context(buffer, stream.count, 0xa205ul);
+    CHECK(at != 0ul && buffer[at] == 0ul);
+
+    draw.ps_face = 1ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    at = find_last_context(buffer, stream.count, 0xa1b3ul);
+    CHECK(at != 0ul && buffer[at] == 0x1302ul &&
+          buffer[at + 1ul] == 0x1302ul);
+    at = find_last_context(buffer, stream.count, 0xa1b8ul);
+    CHECK(at != 0ul && buffer[at] == 0x01000000ul);
+    at = find_last_context(buffer, stream.count, 0xa205ul);
+    CHECK(at != 0ul && buffer[at] == 4ul);
+
+    draw.ps_position = 0ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    at = find_last_context(buffer, stream.count, 0xa1b3ul);
+    CHECK(at != 0ul && buffer[at] == 0x1002ul);
+}
+
 /* With probe addresses, each stage takes six user SGPRs: the four it had,
  * then its probe address low and high. */
 static void test_probe_rect(void)
@@ -1798,9 +2154,16 @@ unsigned int v9x_run_vi_3d_tests(void)
     test_tl_texture();
     test_tl_d3d_options();
     test_tl_blend_kill();
+    test_tl_blend_constant();
+    test_tl_poly_offset();
+    test_tl_sampler9();
+    test_tl_stencil();
+    test_tl_position_face();
     test_tl_mips();
     test_mip_layout();
     test_cube_layout();
+    test_volume_layout();
+    test_volume_sharp();
     test_bc_block_offset();
     test_bc_layout();
     test_z16_tiles();

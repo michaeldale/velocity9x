@@ -933,6 +933,130 @@ static void test_wide_clip_floats(void)
     }
 }
 
+/*
+ * Slice 5f6 (D3DPMISCCAPS_CLIPTLVERTS): a pre-transformed triangle cut to
+ * 0 <= sz <= 1. Screen position, sz and rhw are linear in screen space,
+ * so the cut is where sz crosses the plane along the edge; the
+ * coordinates are perspective-correct there, as at a screen edge.
+ */
+static void test_depth_clip(void)
+{
+    V9X_R3D_VERTEX triangle[3];
+    V9X_R3D_VERTEX result[V9X_R3D_CLIP_MAX_VERTICES];
+    int count;
+    int k;
+
+    triangle[0] = clip_vertex(0.0f, 0.0f, 1.0f, 0xff000000ul, 0.0f, 0.0f);
+    triangle[1] = clip_vertex(64.0f, 0.0f, 1.0f, 0xff000000ul, 1.0f, 0.0f);
+    triangle[2] = clip_vertex(0.0f, 64.0f, 1.0f, 0xff000000ul, 0.0f, 1.0f);
+
+    /* Inside, edges included: untouched, and said so. */
+    triangle[0].sz = 0.0f;
+    triangle[1].sz = 1.0f;
+    triangle[2].sz = 0.5f;
+    CLCHECK(v9x_r3d_depth_inside(triangle, 3ul));
+    count = v9x_r3d_clip_depth(triangle, result);
+    CLCHECK(count == 3);
+    CLCHECK(count == 3 && result[1].sx == 64.0f && result[1].sz == 1.0f);
+
+    /* -0 is inside; a NaN or 1.5 is not. */
+    triangle[0].sz = -0.0f;
+    CLCHECK(v9x_r3d_depth_inside(triangle, 3ul));
+    triangle[0].sz = clip_nan();
+    CLCHECK(!v9x_r3d_depth_inside(triangle, 3ul));
+    CLCHECK(v9x_r3d_clip_depth(triangle, result) < 0);
+
+    /* z -0.5 at the left, 1.5 at the right: the cut keeps x 16 to 48 of
+     * the top edge, four corners, each sz on its plane. */
+    triangle[0].sz = -0.5f;
+    triangle[1].sz = 1.5f;
+    triangle[2].sz = -0.5f;
+    CLCHECK(!v9x_r3d_depth_inside(triangle, 3ul));
+    count = v9x_r3d_clip_depth(triangle, result);
+    CLCHECK(count == 4);
+    for (k = 0; k < count; ++k) {
+        CLCHECK(result[k].sz >= 0.0f && result[k].sz <= 1.0f);
+        CLCHECK(result[k].sx >= 16.0f - 0.001f &&
+                result[k].sx <= 48.0f + 0.001f);
+    }
+
+    /* Wholly behind the near plane, or past the far one: nothing. */
+    triangle[0].sz = -0.1f;
+    triangle[1].sz = -0.2f;
+    triangle[2].sz = -0.3f;
+    CLCHECK(v9x_r3d_clip_depth(triangle, result) == 0);
+    triangle[0].sz = 1.1f;
+    triangle[1].sz = 1.2f;
+    triangle[2].sz = 1.3f;
+    CLCHECK(v9x_r3d_clip_depth(triangle, result) == 0);
+
+    /* The coordinate at a cut is perspective-correct: rhw 1 at the left
+     * and 0.25 at the right, u 0 to 1, the near plane half way along
+     * (sz -1 to 1): rhw there is 0.625 and u (0 + 0.25 * 0.5) / 0.625. */
+    triangle[0] = clip_vertex(0.0f, 0.0f, 1.0f, 0xff000000ul, 0.0f, 0.0f);
+    triangle[1] = clip_vertex(64.0f, 0.0f, 0.25f, 0xff000000ul, 1.0f, 0.0f);
+    triangle[2] = clip_vertex(0.0f, 64.0f, 1.0f, 0xff000000ul, 0.0f, 1.0f);
+    triangle[0].sz = -1.0f;
+    triangle[1].sz = 1.0f;
+    triangle[2].sz = 1.0f;
+    count = v9x_r3d_clip_depth(triangle, result);
+    CLCHECK(count == 4);
+    for (k = 0; k < count; ++k) {
+        if (result[k].sy == 0.0f && result[k].sz == 0.0f) {
+            CLCHECK(clip_near(result[k].sx, 32.0f));
+            CLCHECK(clip_near(result[k].rhw, 0.625f));
+            CLCHECK(clip_near(result[k].tu, 0.125f / 0.625f));
+        }
+    }
+}
+
+/* The same cut on wide vertices (sx sy sz rhw, then attributes), every
+ * attribute perspective-correct. */
+static void test_depth_clip_wide(void)
+{
+    float triangle[3 * 6];
+    float scratch[2 * V9X_R3D_CLIP_MAX_VERTICES * 6];
+    float result[V9X_R3D_CLIP_MAX_VERTICES * 6];
+    int count;
+    int k;
+    int seen = 0;
+
+    for (k = 0; k < 3 * 6; ++k) {
+        triangle[k] = 0.0f;
+    }
+    /* (0,0) z -1 rhw 1 a 0; (64,0) z 1 rhw 0.25 a 1; (0,64) z 1 rhw 1. */
+    triangle[2] = -1.0f;
+    triangle[3] = 1.0f;
+    triangle[6] = 64.0f;
+    triangle[8] = 1.0f;
+    triangle[9] = 0.25f;
+    triangle[10] = 1.0f;
+    triangle[13] = 64.0f;
+    triangle[14] = 1.0f;
+    triangle[15] = 1.0f;
+    CLCHECK(!v9x_r3d_depth_inside_wide(triangle, 3ul, 6ul));
+    count = v9x_r3d_clip_depth_wide(triangle, 6ul, scratch, result);
+    CLCHECK(count == 4);
+    for (k = 0; k < count; ++k) {
+        const float *w = result + k * 6;
+
+        CLCHECK(w[2] >= 0.0f && w[2] <= 1.0f);
+        if (w[1] == 0.0f && w[2] == 0.0f) {
+            ++seen;
+            CLCHECK(clip_near(w[0], 32.0f));
+            CLCHECK(clip_near(w[3], 0.625f));
+            CLCHECK(clip_near(w[4], 0.125f / 0.625f));
+        }
+    }
+    CLCHECK(seen == 1);
+    triangle[2] = 0.0f;
+    CLCHECK(v9x_r3d_depth_inside_wide(triangle, 3ul, 6ul));
+    /* Too few or too many floats are refused. */
+    CLCHECK(v9x_r3d_clip_depth_wide(triangle, 4ul, scratch, result) < 0);
+    CLCHECK(v9x_r3d_clip_depth_wide(triangle, V9X_R3D_WIDE_MAX_FLOATS + 1u,
+                                    scratch, result) < 0);
+}
+
 unsigned int v9x_run_r3d_clip_tests(void)
 {
     test_rect_clip();
@@ -958,6 +1082,8 @@ unsigned int v9x_run_r3d_clip_tests(void)
     test_list_merge_unbroken_is_window();
     test_wide_clip();
     test_wide_clip_floats();
+    test_depth_clip();
+    test_depth_clip_wide();
     if (clip_failures == 0u) {
         puts("PASS: neutral core clipper and list builder");
     }

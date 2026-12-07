@@ -138,6 +138,40 @@ static void test_ps20_encodings(void)
     expect2(w[0], w[1], 0xd20e0001ul, 0x00000702ul);
     /* image_sample_b is 25h on both: it passes through. */
     expect2(0xf0940f00ul, 0x00020100ul, 0xf0940f00ul, 0x00020100ul);
+
+    /* Pixel shader 3.0 (slice 5d). image_sample_l (24h) and _d (22h)
+     * pass through. v_movrels_b32 v1, v2: VOP1 37h against 43h.
+     * ds_swizzle_b32 v1, v2 offset:0x80f5 (quad 1 1 3 3): DS op 3Dh at
+     * 24:17 against 35h at 25:18, the second word kept. The numbers are
+     * DSInstructions.td's and VOP1Instructions.td's; no LLVM bytes were
+     * taken for these, and the card run is their check. */
+    expect2(V9X_VI_MIMG_SAMPLE_L | 0xf0000f00ul, 0x00020100ul,
+            0xf0900f00ul, 0x00020100ul);
+    expect2(V9X_VI_MIMG_SAMPLE_D | 0xf0000f00ul, 0x00020100ul,
+            0xf0880f00ul, 0x00020100ul);
+    expect1(v9x_vi_vop1(V9X_VI_VOP1_MOVRELS_B32, 1ul, V9X_VI_VGPR(2)),
+            0x7e028702ul);
+    CHECK(v9x_vi_vop1(V9X_VI_VOP1_MOVRELS_B32, 1ul, V9X_VI_VGPR(2)) ==
+          0x7e026f02ul);
+    /* The macros' words, then the same words written out. */
+    expect2(V9X_VI_DS_WORD0(V9X_VI_DS_SWIZZLE_B32, V9X_VI_DS_QUAD(1, 1, 3, 3)),
+            V9X_VI_DS_WORD1(1ul, 2ul), 0xd8d480f5ul, 0x01000002ul);
+    expect2(0xd87a80f5ul, 0x01000002ul, 0xd8d480f5ul, 0x01000002ul);
+    {
+        v9x_u32 words[2];
+
+        /* GCN 1 the same, and a GDS swizzle or another DS op refused. */
+        words[0] = 0xd87a80f5ul;
+        words[1] = 0x01000002ul;
+        CHECK(v9x_si_shader_from_vi(words, 2ul, 0) == V9X_STATUS_OK &&
+              words[0] == 0xd8d480f5ul && words[1] == 0x01000002ul);
+        words[0] = 0xd87b80f5ul;
+        CHECK(v9x_si_shader_from_vi(words, 2ul, 0) ==
+              V9X_STATUS_UNSUPPORTED);
+        words[0] = 0xd87c0000ul;
+        CHECK(v9x_si_shader_from_vi(words, 2ul, 0) ==
+              V9X_STATUS_UNSUPPORTED);
+    }
 }
 
 /* Structured flow control's scalar words (directx9c-shader-model-3.md

@@ -635,6 +635,146 @@ Each step names its gate. A step that touches code ends with
        - On the card, under a measurement claim, V9XD9 `Sm3Outputs`
          draws green: its ten inputs (TEXCOORD0-7, COLOR0-1, FLOAT4
          colours via the declaration path) arrive by semantic.
+     - Progress (2026-12-06): 5b done.
+       [`2026-12-06-ps30-flow-control.md`](../decisions/2026-12-06-ps30-flow-control.md).
+       - Flow control, predication and calls on the exec mask; i# and b#
+         through DP2 93/94 into the constant table.
+       - On the card, under a measurement claim, V9XD9 `Sm3Flow` (fxc's
+         rep/break/if/else/if b0) draws green at all sixteen points.
+       - Left for 5d: aL read (`v#[aL]`); a predicated texld.
+     - Progress (2026-12-06): 5c done.
+       [`2026-12-06-ps30-vpos-vface.md`](../decisions/2026-12-06-ps30-vpos-vface.md).
+       - vPos from POS_X/Y_FLOAT less 0.5; vFace from FRONT_FACE (all
+         bits) with PA_SU_SC_MODE_CNTL FACE set, clockwise front.
+       - On the card, under a measurement claim, V9XD9 `Sm3VposVface`:
+         vPos exact at eight points, vFace's sign by winding. Both
+         hypotheses (the half-pixel offset, the FACE bit's meaning)
+         survived.
+       - Open: whether vFace follows D3DRS_CULLMODE.
+     - Progress (2026-12-06): 5d lowered, partly proved on the card.
+       [`2026-12-06-ps30-lod-deriv-rel.md`](../decisions/2026-12-06-ps30-lod-deriv-rel.md).
+       - dsx/dsy (ds_swizzle quad mode) and v#[aL] (aL per loop,
+         v_movrels) pass in V9XD9 `Sm3LodDeriv` under a measurement
+         claim.
+       - texldl and texldd pass on the host only: the row's managed
+         mip texture reaches video memory as one level
+         ([issue](../issues/2026-12-06-ddi9-managed-texture-one-level-in-vidmem.md)),
+         so texldl reads level 0. That is owed before the claim (5f).
+       - Refused: texldd on a cube.
+     - Progress (2026-12-06): 5e done.
+       [`2026-12-06-ps30-high-registers.md`](../decisions/2026-12-06-ps30-high-registers.md).
+       - c32-c223 in a HIGH table block, windowed with computed
+         addresses (past GCN 1's SMRD reach); r12-r31 above the fixed
+         VGPRs, allocated only as far as used; the core keeps 224
+         constants.
+       - V9XD9 `Sm3Constants` and `Sm3Temps` pass on the card under a
+         measurement claim.
+       - Owed before the claim (5f): the core holds a program of 160
+         parsed instructions; ps_3_0's 512 slots need more (the
+         measurement caps already claim 512).
+     - Progress (2026-12-07): 512-slot storage done.
+       [`2026-12-07-ps30-512-slot-storage.md`](../decisions/2026-12-07-ps30-512-slot-storage.md).
+       - One 2560-entry instruction pool for the table (the same 240
+         KiB), 32 slots, 800 entries a program; the GCN engine keeps one
+         16384-word long kernel.
+       - V9XD9 `Sm3Long` passes on the card under a measurement claim:
+         234 slots from the pool, 512 slots (6886 words) from the long
+         buffer.
+       - Still owed before the claim: texldl/texldd on the card (the
+         managed-texture issue), and the rest of the caps list.
+     - Progress (2026-12-07): texldl and texldd proved on the card.
+       [`2026-12-07-ddi9-lightweight-mipmaps.md`](../decisions/2026-12-07-ddi9-lightweight-mipmaps.md).
+       - The one-level texture was DirectX 9's lightweight mip-map:
+         d3d9.dll creates a whole chain at DDI 9 as its top alone
+         (DDSCAPS3_LIGHTWEIGHTMIPMAP), with no level count on Windows
+         98. The GCN engine places the chain; TEXBLT fills the levels
+         through a new engine op.
+       - V9XD9 `Sm3LodDeriv` passes under a measurement claim, and with
+         it every SM3 row.
+       - Still owed before the claim: the rest of the caps list.
+     - 5f, cut into slices (2026-12-07). Microsoft's "Reporting
+       Capabilities for Shader 3 Support" (PS 3.0 part) against what the
+       clean HAL publishes (V9XD9's caps dump) leaves the gaps below.
+       Each slice: core state through `d3d_state.c`, the GCN map and
+       registers, host tests, a V9XD9 row, the card at PS 2.0 (the
+       states are DirectX 9's whatever the shader version), and its caps
+       claimed at DDI 9 for an engine that draws it.
+       - 5f1: blending. D3DRS_BLENDOP (all five), BLENDFACTOR and the
+         BLENDFACTOR/INVBLENDFACTOR factors, DESTALPHA/INVDESTALPHA,
+         BOTHSRCALPHA/BOTHINVSRCALPHA, COLORWRITEENABLE.
+       - 5f2: depth bias and slope-scale depth bias, mip LOD bias;
+         COLORPERSPECTIVE (the GCN interpolates perspective-correct).
+       - 5f3: sampling. 16x anisotropy, border colour, MIRRORONCE,
+         INDEPENDENTUV.
+       - 5f3b: 4K textures, 8K repeat, TEXREPEATNOTSCALEDBYSIZE,
+         PROJECTED, conditional non-power-of-2.
+       - 5f4: stencil, all eight ops and two-sided, on a D24S8 format.
+       - 5f5: volume textures with mips and their filter and address
+         caps.
+       - 5f6: point size (D3DFVFCAPS_PSIZE), CLIPPLANESCALEDPOINTS,
+         CLIPTLVERTS.
+       - 5f7: the claim, with the measurement block's PS 2.0 caps
+         fields, and every V9XD9 row at PS 3.0 on the clean HAL.
+     - Progress (2026-12-07): 5f1 done.
+       [`2026-12-07-ps30-caps-5f1-blending.md`](../decisions/2026-12-07-ps30-caps-5f1-blending.md).
+       - The blend states through the core to CB_BLEND0_CONTROL,
+         CB_BLEND_RED..ALPHA and CB_TARGET_MASK; claimed at DDI 9 by the
+         engine's `blend9` limit.
+       - V9XD9 `Blend9` exact in eight cases, shader and fixed function,
+         on the clean HAL at PS 2.0.
+     - Progress (2026-12-07): 5f2 done.
+       [`2026-12-07-ps30-caps-5f2-bias.md`](../decisions/2026-12-07-ps30-caps-5f2-bias.md).
+       - Depth bias and slope scale through the PA's polygon offset, the
+         constant in the format's own steps (radeonsi's GL multipliers
+         measured four and two times too deep); mip LOD bias in the S#.
+       - The engine limit is now `dx9_features`, one bit a 5f slice.
+       - V9XD9 `Bias9` passes on D16 and D24X8, LOD bias under a shader
+         and in fixed function.
+     - Progress (2026-12-07): 5f3 done, cut in two.
+       [`2026-12-07-ps30-caps-5f3-sampler.md`](../decisions/2026-12-07-ps30-caps-5f3-sampler.md).
+       - Anisotropy, border colour (presets and a per-draw table),
+         MIRRORONCE and U/V apart; V9XD9 `Sampler9` passes, shader and
+         fixed function.
+     - Progress (2026-12-07): 5f3b done.
+       [`2026-12-07-ps30-caps-5f3b-sizes.md`](../decisions/2026-12-07-ps30-caps-5f3b-sizes.md).
+       - Textures to 4096 a side, chains of 13 levels; MaxTextureRepeat
+         8192, TEXREPEATNOTSCALEDBYSIZE and PROJECTED at DDI 9.
+       - V9XD9 `Size9` passes, shader and fixed function.
+     - Progress (2026-12-07): 5f4 done.
+       [`2026-12-07-ps30-caps-5f4-stencil.md`](../decisions/2026-12-07-ps30-caps-5f4-stencil.md).
+       - D24S8 on the Oland as Z24 plus the DB's own stencil plane; all
+         eight ops, two-sided, masked CP clears; StencilCaps 1FFh.
+       - V9XD9 `Stencil9` and V9XD32 T24 pass.
+     - Progress (2026-12-07): 5f5 done.
+       [`2026-12-07-ps30-caps-5f5-volumes.md`](../decisions/2026-12-07-ps30-caps-5f5-volumes.md).
+       - Volumes for pixel shaders: dcl_volume lowered, the 3D layout and
+         T#, placement with lSlicePitch, VOLUMEBLT; caps at DDI 9.
+       - V9XD9 `Volume9` passes (slices and level 1). Fixed-function
+         volumes and ADDRESSW not done.
+     - Progress (2026-12-07): 5f6 done, less one cap.
+       [`2026-12-07-ps30-caps-5f6-points.md`](../decisions/2026-12-07-ps30-caps-5f6-points.md).
+       - Sized points and sprites drawn as squares on all three paths
+         (PS 2.0-3.0 points were undrawn); TL triangles cut to
+         0 <= z <= 1 while CLIPPING is on; PSIZE, MaxPointSize 64 and
+         CLIPTLVERTS claimed at DDI 9.
+       - CLIPPLANESCALEDPOINTS not claimed: under software vertex
+         processing the runtime drops a point by its centre before the
+         driver sees it (measured). 5f7 claims without it.
+       - V9XD9 `Point9` passes. Lines under a 2.0 shader still undrawn.
+     - Progress (2026-12-07): 5f7 done: PS 3.0 claimed.
+       [`2026-12-07-ps30-claim.md`](../decisions/2026-12-07-ps30-claim.md).
+       - PixelShaderVersion 3.0 and the 3.0 shader caps on an engine
+         with every 5f bit and `V9X_D3D_DX9_PS30` (the Oland); VS 0.
+       - Clean HAL: every V9XD9 row passes at PS 3.0, the SM3 rows
+         without a measurement claim; V9XD32 passes; the debug runtime
+         takes the claim with no error.
+       - V9XD9 `Sm3Limits` (2026-12-07): 24 nested dynamic ifs and
+         four nested loops (28561 iterations) draw right on the card.
+       - Lines under a 2.0-3.0 shader drawn (2026-12-07,
+         [`2026-12-07-ps30-lines-under-shaders.md`](../decisions/2026-12-07-ps30-lines-under-shaders.md));
+         V9XD9 `Line9` passes.
+       - Open: premise 4 (an SM3 title with VS 0). Far Cry 1.3 chosen;
+         Michael is getting the game (2026-12-07).
 
 5. **Hardware vertex shaders, only if step 4 shows they are needed.**
    VS 2.0/3.0 on GCN's VS stage: declarations (71-73), multiple streams,
@@ -676,7 +816,8 @@ Each step names its gate. A step that touches code ends with
 
 8. **Gen3: PS 2.0, SM2 only.** The netbook (GMA 950, LAN), then the
    GMA 900, G31 and GMA 3150 owners. No vertex shaders. Gate as step 4's
-   PS 2.0 gate.
+   PS 2.0 gate. Its own plan since 2026-12-07:
+   [`gen3-ps20-pixel-shaders.md`](gen3-ps20-pixel-shaders.md).
 
 Later, each its own plan: R5xx (X1300), Evergreen/Cayman (the VLIW
 compiler), NV50 when a card is fitted, Gen4 after its parked hangs,

@@ -1,0 +1,3 @@
+[+0:55] agent 0.20.1, boot 48, desktop True
+[+1:09] display card present: 10DE:0322, 1039:6300
+[+1:09] ERROR: Display card 10DE:0322, 1039:6300 present; the list expects 10DE:0322. Not installing.

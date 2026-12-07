@@ -102,6 +102,18 @@
 #define V9X_VI_PS20_R_MOD      116ul    /* four, used in turn */
 #define V9X_VI_PS20_MOD_SLOTS  4ul
 #define V9X_VI_PS20_R_PAD      120ul    /* 1.1-1.3: two texm3x pad rows */
+#define V9X_VI_PS20_R_PRED     122ul    /* 3.0: p0 x y z w, 1.0 or 0.0 */
+/* 3.0: vPos x y in 1.x's pad rows, which 3.0 has no use for, and vFace
+ * past p0 (V9X_VI_PS20_VGPRS). */
+#define V9X_VI_PS20_R_POS      V9X_VI_PS20_R_PAD
+#define V9X_VI_PS20_R_FACE     126ul
+/* 3.0: r12-r31 from the first VGPR past the fixed ones (vi_ps20.h). */
+#define V9X_VI_PS20_R_TEMP_HIGH V9X_VI_PS20_VGPRS
+/* The misc file's registers (ps_3_0 registers page): vPos 0, vFace 1. */
+#define V9X_VI_PS20_MISC_POSITION 0u
+#define V9X_VI_PS20_MISC_FACE     1u
+/* The SPI's first input VGPR after PERSP_CENTER's i and j. */
+#define V9X_VI_PS20_SPI_EXTRA  2ul
 
 #define V9X_VI_PS20_S_DESC     0ul
 #define V9X_VI_PS20_S_PRIM     2ul
@@ -137,6 +149,18 @@
 #define V9X_VI_PS20_INPUTS30   10ul
 #define V9X_VI_PS20_USAGE_TEXCOORD 5ul
 #define V9X_VI_PS20_USAGE_COLOR    10ul
+/* 3.0 flow control (slice 5b): the deepest nesting the flow-control page
+ * allows (24 dynamic, 4 loops, 4 calls), the SGPRs an if (its saved
+ * EXEC) and a loop (saved EXEC, broken lanes, counter, kept even) take,
+ * and the most the table's SGPRs give up for them. */
+#define V9X_VI_PS20_NEST       32ul
+#define V9X_VI_PS20_CALLS      4ul
+#define V9X_VI_PS20_IF_SGPRS   2ul
+#define V9X_VI_PS20_LOOP_SGPRS 6ul
+#define V9X_VI_PS20_AL_SGPR    5ul      /* a loop's aL, after count */
+#define V9X_VI_PS20_FLOW_SGPRS 48ul
+#define V9X_VI_PS20_KIND_IF    1ul
+#define V9X_VI_PS20_KIND_LOOP  2ul
 
 /* The float inline constants. */
 #define V9X_VI_PS20_ZERO       0x80ul
@@ -177,6 +201,8 @@
 /* dcl's sampler types (imm[2]) and texld's image TYPEs. */
 #define V9X_VI_PS20_DCL_2D     2ul
 #define V9X_VI_PS20_DCL_CUBE   3ul
+/* A volume (slice 5f5): three coordinates as they stand, the T# 3D. */
+#define V9X_VI_PS20_DCL_VOLUME 4ul
 #define V9X_VI_PS20_DMASK_RGBA 0xful
 #define V9X_VI_PS20_IDENTITY   0xe4ul   /* the swizzle .xyzw */
 #define V9X_VI_PS20_NONE       0xfffffffful
@@ -229,6 +255,26 @@ typedef struct v9x_vi_ps20_gen {
     /* ps_3_0: each input register's parameter (the scan's). */
     v9x_u32 sm3;
     v9x_u32 input_param[V9X_VI_PS20_INPUTS30];
+    /* SGPRs the table may use (S_LIMIT less the flow block); 3.0 flow:
+     * the open ifs and loops, each one's kind and SGPRs, a loop's top
+     * word and its two exit branches to patch; the next free flow SGPR;
+     * each loaded i#'s and b# group's SGPRs (NONE if not loaded). */
+    v9x_u32 s_limit;
+    v9x_u32 flow_depth;
+    v9x_u32 flow_kind[V9X_VI_PS20_NEST];
+    v9x_u32 flow_sgpr[V9X_VI_PS20_NEST];
+    v9x_u32 flow_top[V9X_VI_PS20_NEST];
+    v9x_u32 flow_exit[V9X_VI_PS20_NEST][2];
+    v9x_u32 flow_next;
+    v9x_u32 s_int[16];
+    v9x_u32 s_bool[4];
+    /* aL (slice 5d): each loop frame's i#, NONE for a rep, and the
+     * innermost loop's aL SGPR (its sixth flow SGPR), NONE outside. */
+    v9x_u32 flow_int[V9X_VI_PS20_NEST];
+    v9x_u32 flow_al[V9X_VI_PS20_NEST];
+    v9x_u32 s_al;
+    /* 3.0's c32 up: the SGPR pair a window load's address goes in. */
+    v9x_u32 s_high;
 } V9X_VI_PS20_GEN;
 
 /* What a program reads and writes, found before anything is emitted. */
@@ -237,6 +283,7 @@ typedef struct v9x_vi_ps20_scan {
     v9x_u32 params;         /* bit p: parameter p read                 */
     v9x_u32 samplers;       /* bit N: sampler N looked up              */
     v9x_u32 cube;           /* bit N: sampler N declared a cube        */
+    v9x_u32 volume;         /* bit N: sampler N declared a volume      */
     v9x_u32 kills;
     v9x_u32 depth;
     v9x_u32 ps14;           /* a ps_1_4 program                        */
@@ -247,6 +294,19 @@ typedef struct v9x_vi_ps20_scan {
      * semantic (COLORk k, TEXCOORDk 2 + k), or NONE. */
     v9x_u32 sm3;
     v9x_u32 input_param[V9X_VI_PS20_INPUTS30];
+    /* 3.0 flow: bit n, i n or b n read; the SGPRs the deepest flow
+     * takes. */
+    v9x_u32 ints;
+    v9x_u32 bools;
+    v9x_u32 flow_sgprs;
+    /* 3.0: vPos and vFace read (slice 5c). */
+    v9x_u32 position;
+    v9x_u32 face;
+    /* 3.0: c32 or above read; one past the highest temporary named. */
+    v9x_u32 high;
+    v9x_u32 temps_top;
+    /* 3.0: loop (not rep) nesting as the scan walks, for v#[aL]. */
+    v9x_u32 loops;
 } V9X_VI_PS20_SCAN;
 
 typedef union v9x_vi_ps20_float {
@@ -254,11 +314,48 @@ typedef union v9x_vi_ps20_float {
     v9x_u32 bits;
 } V9X_VI_PS20_FLOAT;
 
+/* Where c_k lives in the constant table: CONST, or 3.0's HIGH block. */
+static v9x_u32 v9x_vi_ps20_const_at(v9x_u32 k)
+{
+    return k < V9X_VI_PS20_CONSTANTS
+               ? V9X_VI_PS20_CONST + 4ul * k
+               : V9X_VI_PS20_HIGH + 4ul * (k - V9X_VI_PS20_CONSTANTS);
+}
+
+/* Whether program is a 3.0 one reading or defining c32 or above, whose
+ * table carries the HIGH block (slice 5e). */
+static int v9x_vi_ps20_reads_high(const V9X_SM_PROGRAM *program)
+{
+    v9x_u32 i;
+    v9x_u32 s;
+
+    if (program == 0 || program->major != 3ul) {
+        return 0;
+    }
+    for (i = 0ul; i < program->count; ++i) {
+        const V9X_SM_INST *inst = &program->inst[i];
+
+        if (inst->op == V9X_SM_OP_DEF &&
+            inst->dst.index >= V9X_VI_PS20_CONSTANTS) {
+            return 1;
+        }
+        for (s = 0ul; s < inst->sources && s < 4ul; ++s) {
+            if (inst->src[s].file == V9X_SM_FILE_CONST &&
+                (v9x_u32)inst->src[s].index + 3ul >=
+                    V9X_VI_PS20_CONSTANTS) {
+                return 1;   /* a matrix form's rows may reach it */
+            }
+        }
+    }
+    return 0;
+}
+
 void v9x_vi_ps20_constants(const V9X_SM_PROGRAM *program,
                            const float (*c)[4], v9x_u32 c_count,
                            v9x_u32 table[V9X_VI_PS20_CONST_DWORDS])
 {
     V9X_VI_PS20_FLOAT u;
+    v9x_u32 count = V9X_VI_PS20_CONSTANTS;
     v9x_u32 k;
     v9x_u32 ch;
     v9x_u32 i;
@@ -266,13 +363,16 @@ void v9x_vi_ps20_constants(const V9X_SM_PROGRAM *program,
     if (table == 0) {
         return;
     }
-    for (k = 0ul; k < V9X_VI_PS20_CONSTANTS; ++k) {
+    if (v9x_vi_ps20_reads_high(program)) {
+        count = V9X_VI_PS20_CONSTANTS30;
+    }
+    for (k = 0ul; k < count; ++k) {
         for (ch = 0ul; ch < 4ul; ++ch) {
             u.bits = 0ul;
             if (c != 0 && k < c_count) {
                 u.f = c[k][ch];
             }
-            table[V9X_VI_PS20_CONST + 4ul * k + ch] = u.bits;
+            table[v9x_vi_ps20_const_at(k) + ch] = u.bits;
         }
     }
     if (program == 0) {
@@ -284,12 +384,11 @@ void v9x_vi_ps20_constants(const V9X_SM_PROGRAM *program,
     for (i = 0ul; i < program->count; ++i) {
         const V9X_SM_INST *inst = &program->inst[i];
 
-        if (inst->op != V9X_SM_OP_DEF ||
-            inst->dst.index >= V9X_VI_PS20_CONSTANTS) {
+        if (inst->op != V9X_SM_OP_DEF || inst->dst.index >= count) {
             continue;
         }
         for (ch = 0ul; ch < 4ul; ++ch) {
-            table[V9X_VI_PS20_CONST + 4ul * inst->dst.index + ch] =
+            table[v9x_vi_ps20_const_at(inst->dst.index) + ch] =
                 inst->imm[ch];
         }
     }
@@ -344,6 +443,73 @@ void v9x_vi_ps20_luminance(const float (*luminance)[2],
         table[V9X_VI_PS20_LUMINANCE + 4ul * n + 1ul] = u.bits;
         table[V9X_VI_PS20_LUMINANCE + 4ul * n + 2ul] = 0ul;
         table[V9X_VI_PS20_LUMINANCE + 4ul * n + 3ul] = 0ul;
+    }
+}
+
+/* The flow-control page's largest loop count. */
+#define V9X_VI_PS20_MAX_COUNT 255
+
+void v9x_vi_ps20_ints(const V9X_SM_PROGRAM *program,
+                      const v9x_s32 (*ints)[4],
+                      v9x_u32 table[V9X_VI_PS20_CONST_DWORDS])
+{
+    v9x_s32 v[16][4];
+    v9x_u32 n;
+    v9x_u32 k;
+    v9x_u32 i;
+
+    if (program == 0 || table == 0) {
+        return;
+    }
+    for (n = 0ul; n < 16ul; ++n) {
+        for (k = 0ul; k < 4ul; ++k) {
+            v[n][k] = ints != 0 ? ints[n][k] : 0;
+        }
+    }
+    for (i = 0ul; i < program->count; ++i) {
+        const V9X_SM_INST *inst = &program->inst[i];
+
+        if (inst->op == V9X_SM_OP_DEFI && inst->dst.index < 16u) {
+            for (k = 0ul; k < 4ul; ++k) {
+                v[inst->dst.index][k] = (v9x_s32)inst->imm[k];
+            }
+        }
+    }
+    for (n = 0ul; n < 16ul; ++n) {
+        v9x_s32 count = v[n][0];
+
+        count = count < 0 ? 0 : (count > V9X_VI_PS20_MAX_COUNT
+                                     ? V9X_VI_PS20_MAX_COUNT : count);
+        table[V9X_VI_PS20_INTS + 4ul * n] = (v9x_u32)count;
+        for (k = 1ul; k < 4ul; ++k) {
+            table[V9X_VI_PS20_INTS + 4ul * n + k] = (v9x_u32)v[n][k];
+        }
+    }
+}
+
+void v9x_vi_ps20_bools(const V9X_SM_PROGRAM *program, const v9x_u32 *bools,
+                       v9x_u32 table[V9X_VI_PS20_CONST_DWORDS])
+{
+    v9x_u32 b[16];
+    v9x_u32 n;
+    v9x_u32 i;
+
+    if (program == 0 || table == 0) {
+        return;
+    }
+    for (n = 0ul; n < 16ul; ++n) {
+        b[n] = bools != 0 && bools[n] != 0ul ? 1ul : 0ul;
+    }
+    for (i = 0ul; i < program->count; ++i) {
+        const V9X_SM_INST *inst = &program->inst[i];
+
+        if (inst->op == V9X_SM_OP_DEFB && inst->dst.index < 16u) {
+            b[inst->dst.index] = inst->imm[0] != 0ul ? 1ul : 0ul;
+        }
+    }
+    for (n = 0ul; n < 16ul; ++n) {
+        table[V9X_VI_PS20_BOOLS + n] = b[n] != 0ul ? V9X_VI_PS20_FLOAT_ONE
+                                                    : 0ul;
     }
 }
 
@@ -464,6 +630,15 @@ static v9x_u32 v9x_vi_ps20_abs(v9x_u32 operand)
 
 static v9x_u32 v9x_vi_ps20_param_vgpr(v9x_u32 p);
 
+/* Temporary n's first VGPR: r0-r11 in the fixed block, 3.0's r12-r31
+ * above every fixed VGPR, so a program without them allocates none. */
+static v9x_u32 v9x_vi_ps20_temp_vgpr(v9x_u32 n)
+{
+    return n < V9X_VI_PS20_TEMPS
+               ? V9X_VI_PS20_R_TEMP + 4ul * n
+               : V9X_VI_PS20_R_TEMP_HIGH + 4ul * (n - V9X_VI_PS20_TEMPS);
+}
+
 /* Raw component ch of reg, index + offset (a matrix form's row), as an
  * operand: a VGPR, or an SGPR for a constant. */
 static v9x_u32 v9x_vi_ps20_register(V9X_VI_PS20_GEN *gen,
@@ -475,11 +650,38 @@ static v9x_u32 v9x_vi_ps20_register(V9X_VI_PS20_GEN *gen,
 
     switch (reg->file) {
     case V9X_SM_FILE_TEMP:
-        if (index < V9X_VI_PS20_TEMPS) {
-            return V9X_VI_VGPR(V9X_VI_PS20_R_TEMP + 4ul * index + ch);
+        if (index < (gen->sm3 != 0ul ? V9X_VI_PS20_TEMPS30
+                                     : V9X_VI_PS20_TEMPS)) {
+            return V9X_VI_VGPR(v9x_vi_ps20_temp_vgpr(index) + ch);
         }
         break;
     case V9X_SM_FILE_INPUT:
+        /* 3.0's v#[aL]: M0 = 4 aL (two adds; s_lshl's number differs on
+         * GCN 1 and 2, s_add's does not), one wait state for the VALU's
+         * read of M0 as before a v_interp, then v_movrels_b32 reads the
+         * VGPR M0 past v#'s channel (the scan checked the run) into the
+         * next of the four scratch VGPRs, so one instruction's sources
+         * do not meet. */
+        if (gen->sm3 != 0ul && reg->rel != 0u) {
+            v9x_u32 scratch = V9X_VI_PS20_R_MOD + gen->mod_next;
+
+            if (gen->s_al == V9X_VI_PS20_NONE ||
+                index >= V9X_VI_PS20_INPUTS30 ||
+                gen->input_param[index] == V9X_VI_PS20_NONE) {
+                break;
+            }
+            gen->mod_next = (gen->mod_next + 1ul) % V9X_VI_PS20_MOD_SLOTS;
+            v9x_vi_ps20_put1(gen, V9X_VI_SOP2(V9X_VI_SOP2_ADD_U32, V9X_VI_M0,
+                                              gen->s_al, gen->s_al));
+            v9x_vi_ps20_put1(gen, V9X_VI_SOP2(V9X_VI_SOP2_ADD_U32, V9X_VI_M0,
+                                              V9X_VI_M0, V9X_VI_M0));
+            v9x_vi_ps20_put1(gen, v9x_vi_s_nop(0ul));
+            v9x_vi_ps20_put1(gen, v9x_vi_vop1(
+                V9X_VI_VOP1_MOVRELS_B32, scratch,
+                V9X_VI_VGPR(v9x_vi_ps20_param_vgpr(gen->input_param[index]) +
+                            ch)));
+            return V9X_VI_VGPR(scratch);
+        }
         /* 3.0: the VGPRs of the parameter its semantic names. */
         if (gen->sm3 != 0ul) {
             if (index < V9X_VI_PS20_INPUTS30 &&
@@ -491,6 +693,18 @@ static v9x_u32 v9x_vi_ps20_register(V9X_VI_PS20_GEN *gen,
         }
         if (index < V9X_VI_PS20_COLORS) {
             return V9X_VI_VGPR(V9X_VI_PS20_R_COLOR + 4ul * index + ch);
+        }
+        break;
+    case V9X_SM_FILE_MISCTYPE:
+        /* 3.0: vPos x y, its z w zero (the interpreter's choice: the
+         * registers page leaves them undefined); vFace's ±1 in every
+         * channel. The prologue (v9x_vi_ps20_misc_inputs) put them. */
+        if (gen->sm3 != 0ul && index == V9X_VI_PS20_MISC_POSITION) {
+            return ch < 2ul ? V9X_VI_VGPR(V9X_VI_PS20_R_POS + ch)
+                            : V9X_VI_PS20_ZERO;
+        }
+        if (gen->sm3 != 0ul && index == V9X_VI_PS20_MISC_FACE) {
+            return V9X_VI_VGPR(V9X_VI_PS20_R_FACE);
         }
         break;
     case V9X_SM_FILE_TEXTURE:
@@ -646,7 +860,7 @@ static v9x_u32 v9x_vi_ps20_dst(const V9X_VI_PS20_GEN *gen,
         return V9X_VI_PS20_R_TEMP +
                4ul * (V9X_VI_PS20_TREG_SLOT + inst->dst.index) + k;
     default:
-        return V9X_VI_PS20_R_TEMP + 4ul * inst->dst.index + k;
+        return v9x_vi_ps20_temp_vgpr(inst->dst.index) + k;
     }
 }
 
@@ -1071,7 +1285,7 @@ static v9x_u32 v9x_vi_ps20_load(V9X_VI_PS20_GEN *gen, v9x_u32 dwords,
     v9x_u32 sdst = gen->s_next;
 
     gen->s_next += dwords < 4ul ? 4ul : dwords;
-    if (gen->s_next > V9X_VI_PS20_S_LIMIT) {
+    if (gen->s_next > gen->s_limit) {
         gen->unsupported = 1ul;
         return V9X_VI_PS20_S_FIRST;
     }
@@ -1172,9 +1386,10 @@ static void v9x_vi_ps20_unbound(V9X_VI_PS20_GEN *gen,
 
 /* The sample at the address VGPRs (a cube's already folded) through
  * sampler, into inst's destination, channel k the texel's swizzled
- * channel, clamped with clamp. */
+ * channel, clamped with clamp. op is image_sample's variant
+ * (V9X_VI_MIMG_SAMPLE_B, _L, _D), or 0 for image_sample itself. */
 static void v9x_vi_ps20_sample(V9X_VI_PS20_GEN *gen, const V9X_SM_INST *inst,
-                               v9x_u32 sampler, int cube, int biased,
+                               v9x_u32 sampler, int cube, v9x_u32 op,
                                v9x_u32 swizzle, v9x_u32 clamp)
 {
     v9x_u32 t_sharp = v9x_vi_ps20_descriptors(gen, sampler);
@@ -1186,8 +1401,8 @@ static void v9x_vi_ps20_sample(V9X_VI_PS20_GEN *gen, const V9X_SM_INST *inst,
     if (cube) {
         w[0] |= V9X_VI_MIMG_DA;
     }
-    if (biased) {
-        w[0] = (w[0] & ~V9X_VI_MIMG_OP_MASK) | V9X_VI_MIMG_SAMPLE_B;
+    if (op != 0ul) {
+        w[0] = (w[0] & ~V9X_VI_MIMG_OP_MASK) | op;
     }
     v9x_vi_ps20_put(gen, w, 2ul);
     v9x_vi_ps20_put1(gen, v9x_vi_s_waitcnt(V9X_VI_WAITCNT_ALL));
@@ -1208,15 +1423,55 @@ static void v9x_vi_ps20_texture(V9X_VI_PS20_GEN *gen,
     const V9X_SM_REG *coord = &inst->src[0];
     v9x_u32 sampler = inst->src[1].index;
     int cube = gen->sampler_type[sampler] == V9X_VI_PS20_DCL_CUBE;
-    int biased = (inst->control & V9X_SM_TEX_BIAS) != 0u;
+    int volume = gen->sampler_type[sampler] == V9X_VI_PS20_DCL_VOLUME;
+    int biased = inst->op == V9X_SM_OP_TEX &&
+                 (inst->control & V9X_SM_TEX_BIAS) != 0u;
     v9x_u32 base = biased ? V9X_VI_PS20_R_ADDR + 1ul : V9X_VI_PS20_R_ADDR;
-    v9x_u32 n = cube ? 3ul : 2ul;
+    v9x_u32 n = cube || volume ? 3ul : 2ul;
     v9x_u32 clamp = (inst->dst.mod & V9X_SM_DST_SAT) != 0u ? V9X_VI_CLAMP
                                                            : 0ul;
     v9x_u32 k;
 
     if ((gen->unbound & (1ul << sampler)) != 0ul) {
         v9x_vi_ps20_unbound(gen, inst, inst->src[1].swizzle);
+        return;
+    }
+
+    /*
+     * 3.0's texldl (texldl page: the level is src0.w) and texldd (texldd
+     * page: src2 and src3 the x and y gradients). image_sample_l takes
+     * the level after the coordinates, a cube's after its face;
+     * image_sample_d takes ds/dx dt/dx ds/dy dt/dy before them, 2D only
+     * here (the scan refuses a cube). Every source is read before the
+     * destination is written.
+     */
+    if (inst->op == V9X_SM_OP_TEXLDL) {
+        for (k = 0ul; k < n; ++k) {
+            v9x_vi_ps20_copy(gen, V9X_VI_PS20_R_ADDR + k,
+                             v9x_vi_ps20_source(gen, coord, 0ul, k), 0ul);
+        }
+        v9x_vi_ps20_copy(gen, V9X_VI_PS20_R_ADDR + n,
+                         v9x_vi_ps20_source(gen, coord, 0ul, 3ul), 0ul);
+        if (cube) {
+            v9x_vi_ps20_cube(gen, V9X_VI_PS20_R_ADDR);
+        }
+        v9x_vi_ps20_sample(gen, inst, sampler, cube, V9X_VI_MIMG_SAMPLE_L,
+                           inst->src[1].swizzle, clamp);
+        return;
+    }
+    if (inst->op == V9X_SM_OP_TEXLDD) {
+        for (k = 0ul; k < 2ul; ++k) {
+            v9x_vi_ps20_copy(gen, V9X_VI_PS20_R_ADDR + k,
+                             v9x_vi_ps20_source(gen, &inst->src[2], 0ul, k),
+                             0ul);
+            v9x_vi_ps20_copy(gen, V9X_VI_PS20_R_ADDR + 2ul + k,
+                             v9x_vi_ps20_source(gen, &inst->src[3], 0ul, k),
+                             0ul);
+            v9x_vi_ps20_copy(gen, V9X_VI_PS20_R_ADDR + 4ul + k,
+                             v9x_vi_ps20_source(gen, coord, 0ul, k), 0ul);
+        }
+        v9x_vi_ps20_sample(gen, inst, sampler, 0, V9X_VI_MIMG_SAMPLE_D,
+                           inst->src[1].swizzle, clamp);
         return;
     }
 
@@ -1243,8 +1498,70 @@ static void v9x_vi_ps20_texture(V9X_VI_PS20_GEN *gen,
     if (cube) {
         v9x_vi_ps20_cube(gen, base);
     }
-    v9x_vi_ps20_sample(gen, inst, sampler, cube, biased,
+    v9x_vi_ps20_sample(gen, inst, sampler, cube,
+                       biased ? V9X_VI_MIMG_SAMPLE_B : 0ul,
                        inst->src[1].swizzle, clamp);
+}
+
+/*
+ * dsx and dsy (dsx/dsy pages): the source's rate of change across the
+ * quad, its right column less its left (dsx) or its bottom row less its
+ * top (dsy), the same in each lane of a row or column, as the
+ * interpreter takes it. GCN has no derivative instruction: each channel
+ * goes to R_WORK (modifiers applied), ds_swizzle_b32 in quad mode puts
+ * the neighbour's and the lane's own row or column start in two address
+ * VGPRs, and v_sub_f32 takes the difference (Mesa does the same on GFX6
+ * and 7, which have no DPP). The swizzle reads 0 from a lane EXEC lacks;
+ * whole-quad mode keeps every lane of the quad, outside dynamic flow.
+ * M0 is set to -1 first, as LLVM does for every DS instruction on GFX6
+ * and 7; the program's v_interps, the only M0 readers, are behind it.
+ * Results go to the texel VGPRs first, so the destination may be the
+ * source.
+ */
+#define V9X_VI_PS20_QUAD_RIGHT  V9X_VI_DS_QUAD(1, 1, 3, 3)
+#define V9X_VI_PS20_QUAD_LEFT   V9X_VI_DS_QUAD(0, 0, 2, 2)
+#define V9X_VI_PS20_QUAD_BOTTOM V9X_VI_DS_QUAD(2, 3, 2, 3)
+#define V9X_VI_PS20_QUAD_TOP    V9X_VI_DS_QUAD(0, 1, 0, 1)
+#define V9X_VI_PS20_M0_ALL      0xc1ul      /* inline -1 */
+
+static void v9x_vi_ps20_derivative(V9X_VI_PS20_GEN *gen,
+                                   const V9X_SM_INST *inst)
+{
+    int dsx = inst->op == V9X_SM_OP_DSX;
+    v9x_u32 clamp = (inst->dst.mod & V9X_SM_DST_SAT) != 0u ? V9X_VI_CLAMP
+                                                           : 0ul;
+    v9x_u32 mask = v9x_vi_ps20_mask(inst);
+    v9x_u32 k;
+
+    v9x_vi_ps20_put1(gen, v9x_vi_s_mov_m0(V9X_VI_PS20_M0_ALL));
+    for (k = 0ul; k < 4ul; ++k) {
+        if ((mask & (1ul << k)) == 0ul) {
+            continue;
+        }
+        v9x_vi_ps20_copy(gen, V9X_VI_PS20_R_WORK,
+                         v9x_vi_ps20_source(gen, &inst->src[0], 0ul, k), 0ul);
+        v9x_vi_ps20_put1(gen, V9X_VI_DS_WORD0(V9X_VI_DS_SWIZZLE_B32,
+                                              dsx ? V9X_VI_PS20_QUAD_RIGHT
+                                                  : V9X_VI_PS20_QUAD_BOTTOM));
+        v9x_vi_ps20_put1(gen, V9X_VI_DS_WORD1(V9X_VI_PS20_R_ADDR,
+                                              V9X_VI_PS20_R_WORK));
+        v9x_vi_ps20_put1(gen, V9X_VI_DS_WORD0(V9X_VI_DS_SWIZZLE_B32,
+                                              dsx ? V9X_VI_PS20_QUAD_LEFT
+                                                  : V9X_VI_PS20_QUAD_TOP));
+        v9x_vi_ps20_put1(gen, V9X_VI_DS_WORD1(V9X_VI_PS20_R_ADDR + 1ul,
+                                              V9X_VI_PS20_R_WORK));
+        v9x_vi_ps20_put1(gen, v9x_vi_s_waitcnt(V9X_VI_WAITCNT_ALL));
+        v9x_vi_ps20_alu(gen, V9X_VI_PS20_SUB, V9X_VI_PS20_R_TEXEL + k,
+                        V9X_VI_VGPR(V9X_VI_PS20_R_ADDR),
+                        V9X_VI_VGPR(V9X_VI_PS20_R_ADDR + 1ul),
+                        V9X_VI_PS20_ZERO, 0ul);
+    }
+    for (k = 0ul; k < 4ul; ++k) {
+        if ((mask & (1ul << k)) != 0ul) {
+            v9x_vi_ps20_copy(gen, v9x_vi_ps20_dst(gen, inst, k),
+                             V9X_VI_VGPR(V9X_VI_PS20_R_TEXEL + k), clamp);
+        }
+    }
 }
 
 /*
@@ -1616,6 +1933,38 @@ static v9x_u32 v9x_vi_ps20_param(v9x_u32 file, v9x_u32 index)
     return V9X_VI_PS20_NONE;
 }
 
+/*
+ * v#[aL]'s reach from input base: the run of declared inputs base,
+ * base + 1, ... whose parameters' VGPRs follow one another four apart,
+ * all interpolated, since v_movrels steps through VGPRs (v9x_vi_ps20_
+ * register). TEXCOORD0-7 then COLOR0-1 in register order is one run.
+ * aL past the run reads whatever VGPRs follow it: the ps_3_0 registers
+ * page leaves an index past the declared inputs undefined, and nothing
+ * here can bound aL, which the application sets. 0 when base itself is
+ * not declared.
+ */
+static int v9x_vi_ps20_relative(V9X_VI_PS20_SCAN *scan, v9x_u32 base)
+{
+    v9x_u32 first;
+    v9x_u32 j;
+
+    if (base >= V9X_VI_PS20_INPUTS30 ||
+        scan->input_param[base] == V9X_VI_PS20_NONE) {
+        return 0;
+    }
+    first = v9x_vi_ps20_param_vgpr(scan->input_param[base]);
+    for (j = 0ul; base + j < V9X_VI_PS20_INPUTS30; ++j) {
+        v9x_u32 p = scan->input_param[base + j];
+
+        if (p == V9X_VI_PS20_NONE ||
+            v9x_vi_ps20_param_vgpr(p) != first + 4ul * j) {
+            break;
+        }
+        scan->params |= 1ul << p;
+    }
+    return 1;
+}
+
 /* A register read: in range for the version (1.4's t registers only
  * through texld, texcrd and texkill), and what it loads. */
 static int v9x_vi_ps20_read(V9X_VI_PS20_SCAN *scan, const V9X_SM_REG *reg,
@@ -1631,8 +1980,12 @@ static int v9x_vi_ps20_read(V9X_VI_PS20_SCAN *scan, const V9X_SM_REG *reg,
     if (scan->legacy != 0ul) {
         temps = V9X_VI_PS20_TEMPS11;
     }
+    /* 3.0's one relative address, v#[aL], inside a loop (not in a
+     * matrix form's rows). */
     if (reg->rel != 0u) {
-        return 0;
+        return scan->sm3 != 0ul && reg->file == V9X_SM_FILE_INPUT &&
+               reg->rel_file == V9X_SM_FILE_LOOP && scan->loops != 0ul &&
+               rows == 0ul && v9x_vi_ps20_relative(scan, reg->index);
     }
     for (r = 0ul; r < (rows == 0ul ? 1ul : rows); ++r) {
         v9x_u32 index = (v9x_u32)reg->index + r;
@@ -1647,6 +2000,17 @@ static int v9x_vi_ps20_read(V9X_VI_PS20_SCAN *scan, const V9X_SM_REG *reg,
                 return 0;
             }
             scan->params |= 1ul << scan->input_param[index];
+            continue;
+        }
+        /* 3.0: vPos and vFace, from the SPI's own inputs. */
+        if (scan->sm3 != 0ul && reg->file == V9X_SM_FILE_MISCTYPE) {
+            if (index == V9X_VI_PS20_MISC_POSITION) {
+                scan->position = 1ul;
+            } else if (index == V9X_VI_PS20_MISC_FACE) {
+                scan->face = 1ul;
+            } else {
+                return 0;
+            }
             continue;
         }
         /* 1.1-1.3: t# is a texture register, loaded by nothing. */
@@ -1665,7 +2029,16 @@ static int v9x_vi_ps20_read(V9X_VI_PS20_SCAN *scan, const V9X_SM_REG *reg,
             scan->params |= 1ul << param;
         } else if (reg->file == V9X_SM_FILE_CONST && index < constants) {
             scan->constants |= 1ul << index;
-        } else if (reg->file != V9X_SM_FILE_TEMP || index >= temps) {
+        } else if (reg->file == V9X_SM_FILE_CONST && scan->sm3 != 0ul &&
+                   index < V9X_VI_PS20_CONSTANTS30) {
+            scan->high = 1ul;   /* c32-c223: windows, from HIGH */
+        } else if (reg->file == V9X_SM_FILE_TEMP &&
+                   index < (scan->sm3 != 0ul ? V9X_VI_PS20_TEMPS30
+                                             : temps)) {
+            if (index >= scan->temps_top) {
+                scan->temps_top = index + 1ul;
+            }
+        } else {
             return 0;
         }
     }
@@ -1863,6 +2236,21 @@ static int v9x_vi_ps20_known(v9x_u32 op)
     default:
         return 0;
     }
+}
+
+/* 3.0's lookups with their own level of detail, and the derivatives
+ * (slice 5d); the scan takes them for a 3.0 program only. */
+static int v9x_vi_ps20_known30(v9x_u32 op)
+{
+    return op == V9X_SM_OP_TEXLDL || op == V9X_SM_OP_TEXLDD ||
+           op == V9X_SM_OP_DSX || op == V9X_SM_OP_DSY;
+}
+
+/* A lookup: its sampler is src1. */
+static int v9x_vi_ps20_lookup(v9x_u32 op)
+{
+    return op == V9X_SM_OP_TEX || op == V9X_SM_OP_TEXLDL ||
+           op == V9X_SM_OP_TEXLDD;
 }
 
 /* Read the program: what it loads, and whether everything in it is
@@ -2101,23 +2489,222 @@ static int v9x_vi_ps20_scan11(const V9X_SM_PROGRAM *program,
     return pads == 0ul;
 }
 
+/* The instruction index of label n, or NONE. */
+static v9x_u32 v9x_vi_ps20_label(const V9X_SM_PROGRAM *program, v9x_u32 n)
+{
+    v9x_u32 i;
+
+    for (i = 0ul; i < program->count; ++i) {
+        if (program->inst[i].op == V9X_SM_OP_LABEL &&
+            program->inst[i].src[0].index == n) {
+            return i;
+        }
+    }
+    return V9X_VI_PS20_NONE;
+}
+
+/* A flow condition's operand: b n or p0 (one channel by its swizzle). */
+static int v9x_vi_ps20_flag30(V9X_VI_PS20_SCAN *scan, const V9X_SM_REG *reg)
+{
+    if (reg->rel != 0u) {
+        return 0;
+    }
+    if (reg->file == V9X_SM_FILE_CONSTBOOL && reg->index < 16u) {
+        scan->bools |= 1ul << reg->index;
+        return reg->mod == V9X_SM_SRC_NONE;
+    }
+    return reg->file == V9X_SM_FILE_PREDICATE && reg->index == 0u &&
+           (reg->mod == V9X_SM_SRC_NONE || reg->mod == V9X_SM_SRC_NOT);
+}
+
+/*
+ * One 3.0 flow-control instruction's operands (slice 5b): 1 when it is
+ * one and they are taken, 0 when it is one and they are not, -1 when it
+ * is not a flow instruction. The structure is the walk's.
+ */
+static int v9x_vi_ps20_flow30(V9X_VI_PS20_SCAN *scan, const V9X_SM_INST *inst)
+{
+    switch (inst->op) {
+    case V9X_SM_OP_DEFI:
+    case V9X_SM_OP_DEFB:
+        return inst->dst.index < 16u;
+    case V9X_SM_OP_IF:
+        return v9x_vi_ps20_flag30(scan, &inst->src[0]);
+    case V9X_SM_OP_IFC:
+    case V9X_SM_OP_BREAKC:
+        return inst->control >= V9X_SM_CMP_GT &&
+               inst->control <= V9X_SM_CMP_LE &&
+               v9x_vi_ps20_read(scan, &inst->src[0], 0ul) &&
+               v9x_vi_ps20_read(scan, &inst->src[1], 0ul);
+    case V9X_SM_OP_ENDLOOP:
+        if (scan->loops != 0ul) {
+            --scan->loops;
+        }
+        return 1;
+    case V9X_SM_OP_ELSE:
+    case V9X_SM_OP_ENDIF:
+    case V9X_SM_OP_ENDREP:
+    case V9X_SM_OP_BREAK:
+    case V9X_SM_OP_RET:
+    case V9X_SM_OP_LABEL:
+    case V9X_SM_OP_CALL:
+        return 1;
+    case V9X_SM_OP_REP:
+        if (inst->src[0].file != V9X_SM_FILE_CONSTINT ||
+            inst->src[0].index >= 16u) {
+            return 0;
+        }
+        scan->ints |= 1ul << inst->src[0].index;
+        return 1;
+    case V9X_SM_OP_LOOP:
+        /* aL is read through v#[aL] only (v9x_vi_ps20_relative). */
+        if (inst->src[1].file != V9X_SM_FILE_CONSTINT ||
+            inst->src[1].index >= 16u) {
+            return 0;
+        }
+        scan->ints |= 1ul << inst->src[1].index;
+        ++scan->loops;
+        return 1;
+    case V9X_SM_OP_BREAKP:
+        return v9x_vi_ps20_flag30(scan, &inst->src[0]) &&
+               inst->src[0].file == V9X_SM_FILE_PREDICATE;
+    case V9X_SM_OP_CALLNZ:
+        return v9x_vi_ps20_flag30(scan, &inst->src[1]);
+    case V9X_SM_OP_SETP:
+        return inst->dst.file == V9X_SM_FILE_PREDICATE &&
+               inst->dst.index == 0u &&
+               inst->control >= V9X_SM_CMP_GT &&
+               inst->control <= V9X_SM_CMP_LE &&
+               (inst->flags & V9X_SM_INST_PREDICATED) == 0u &&
+               v9x_vi_ps20_read(scan, &inst->src[0], 0ul) &&
+               v9x_vi_ps20_read(scan, &inst->src[1], 0ul);
+    default:
+        return -1;
+    }
+}
+
+/*
+ * Walk a 3.0 program's flow from start: the main program (to its ret,
+ * a label or the end) or, in_label, a subroutine body (to its ret). Each
+ * if must close, each loop end its own kind, each break sit inside a loop
+ * of the same body, each call find its label within four calls. *most
+ * gets the highest flow SGPR count reached from base (an if 2, a loop 6,
+ * a callnz 2 around its body). 0 when the structure is not taken.
+ */
+static int v9x_vi_ps20_walk30(const V9X_SM_PROGRAM *program, v9x_u32 start,
+                              int in_label, v9x_u32 base, v9x_u32 calls,
+                              v9x_u32 *most)
+{
+    v9x_u32 kind[V9X_VI_PS20_NEST];
+    v9x_u32 depth = 0ul;
+    v9x_u32 loops = 0ul;
+    v9x_u32 now = base;
+    v9x_u32 i;
+
+    for (i = start; i < program->count; ++i) {
+        const V9X_SM_INST *inst = &program->inst[i];
+        v9x_u32 target;
+
+        switch (inst->op) {
+        case V9X_SM_OP_IF:
+        case V9X_SM_OP_IFC:
+            if (depth >= V9X_VI_PS20_NEST) {
+                return 0;
+            }
+            kind[depth++] = V9X_SM_OP_IF;
+            now += V9X_VI_PS20_IF_SGPRS;
+            break;
+        case V9X_SM_OP_ELSE:
+            if (depth == 0ul || kind[depth - 1ul] != V9X_SM_OP_IF) {
+                return 0;
+            }
+            break;
+        case V9X_SM_OP_ENDIF:
+            if (depth == 0ul || kind[depth - 1ul] != V9X_SM_OP_IF) {
+                return 0;
+            }
+            --depth;
+            now -= V9X_VI_PS20_IF_SGPRS;
+            break;
+        case V9X_SM_OP_REP:
+        case V9X_SM_OP_LOOP:
+            if (depth >= V9X_VI_PS20_NEST) {
+                return 0;
+            }
+            kind[depth++] = inst->op;
+            ++loops;
+            now += V9X_VI_PS20_LOOP_SGPRS;
+            break;
+        case V9X_SM_OP_ENDREP:
+        case V9X_SM_OP_ENDLOOP:
+            if (depth == 0ul ||
+                kind[depth - 1ul] != (inst->op == V9X_SM_OP_ENDREP
+                                          ? V9X_SM_OP_REP : V9X_SM_OP_LOOP)) {
+                return 0;
+            }
+            --depth;
+            --loops;
+            now -= V9X_VI_PS20_LOOP_SGPRS;
+            break;
+        case V9X_SM_OP_BREAK:
+        case V9X_SM_OP_BREAKC:
+        case V9X_SM_OP_BREAKP:
+            if (loops == 0ul) {
+                return 0;
+            }
+            break;
+        case V9X_SM_OP_CALL:
+        case V9X_SM_OP_CALLNZ:
+            target = v9x_vi_ps20_label(program, inst->src[0].index);
+            if (calls >= V9X_VI_PS20_CALLS || target == V9X_VI_PS20_NONE ||
+                !v9x_vi_ps20_walk30(program, target + 1ul, 1,
+                                    now + (inst->op == V9X_SM_OP_CALLNZ
+                                               ? V9X_VI_PS20_IF_SGPRS : 0ul),
+                                    calls + 1ul, most)) {
+                return 0;
+            }
+            break;
+        case V9X_SM_OP_RET:
+            return depth == 0ul;
+        case V9X_SM_OP_LABEL:
+            return !in_label && depth == 0ul;
+        default:
+            break;
+        }
+        if (now > *most) {
+            *most = now;
+        }
+    }
+    return !in_label && depth == 0ul;
+}
+
 static int v9x_vi_ps20_scan(const V9X_SM_PROGRAM *program,
                             const struct v9x_vi_ps20_desc *desc,
                             V9X_VI_PS20_GEN *gen, V9X_VI_PS20_SCAN *scan)
 {
     v9x_u32 i;
     v9x_u32 s;
+    v9x_u32 graded = 0ul;   /* bit N: texldd looks up sampler N */
 
     scan->constants = 0ul;
     scan->params = 0ul;
     scan->samplers = 0ul;
     scan->cube = 0ul;
+    scan->volume = 0ul;
     scan->kills = 0ul;
     scan->depth = 0ul;
     scan->ps14 = 0ul;
     scan->bump = 0ul;
     scan->legacy = 0ul;
     scan->lum = 0ul;
+    scan->ints = 0ul;
+    scan->bools = 0ul;
+    scan->flow_sgprs = 0ul;
+    scan->position = 0ul;
+    scan->face = 0ul;
+    scan->loops = 0ul;
+    scan->high = 0ul;
+    scan->temps_top = 0ul;
     scan->sm3 = 0ul;
     for (i = 0ul; i < V9X_VI_PS20_INPUTS30; ++i) {
         scan->input_param[i] = V9X_VI_PS20_NONE;
@@ -2150,8 +2737,14 @@ static int v9x_vi_ps20_scan(const V9X_SM_PROGRAM *program,
         }
         if (inst->op == V9X_SM_OP_DCL) {
             /* 3.0: an input's semantic is its parameter: COLORk k,
-             * TEXCOORDk 2 + k. vPos and vFace (the misc file) are not
-             * taken yet. */
+             * TEXCOORDk 2 + k. vPos and vFace (the misc file, no
+             * usage) are what their reads ask of the SPI. */
+            if (scan->sm3 != 0ul && dst->file == V9X_SM_FILE_MISCTYPE) {
+                if (dst->index > V9X_VI_PS20_MISC_FACE) {
+                    return 0;
+                }
+                continue;
+            }
             if (scan->sm3 != 0ul && dst->file == V9X_SM_FILE_INPUT) {
                 if (dst->index >= V9X_VI_PS20_INPUTS30) {
                     return 0;
@@ -2177,17 +2770,46 @@ static int v9x_vi_ps20_scan(const V9X_SM_PROGRAM *program,
             }
             if (dst->index >= V9X_VI_PS20_SAMPLERS ||
                 (inst->imm[2] != V9X_VI_PS20_DCL_2D &&
-                 inst->imm[2] != V9X_VI_PS20_DCL_CUBE)) {
-                return 0;   /* a volume sampler */
+                 inst->imm[2] != V9X_VI_PS20_DCL_CUBE &&
+                 inst->imm[2] != V9X_VI_PS20_DCL_VOLUME)) {
+                return 0;
             }
             gen->sampler_type[dst->index] = inst->imm[2];
             if (inst->imm[2] == V9X_VI_PS20_DCL_CUBE) {
                 scan->cube |= 1ul << dst->index;
             }
+            if (inst->imm[2] == V9X_VI_PS20_DCL_VOLUME) {
+                scan->volume |= 1ul << dst->index;
+            }
             continue;
         }
-        if (!v9x_vi_ps20_known(inst->op) ||
-            (inst->flags & V9X_SM_INST_PREDICATED) != 0u) {
+        /* 3.0: flow control's own operands; the walk below checks the
+         * structure. */
+        if (scan->sm3 != 0ul) {
+            int flow = v9x_vi_ps20_flow30(scan, inst);
+
+            if (flow == 0) {
+                return 0;
+            }
+            if (flow == 1) {
+                continue;
+            }
+        }
+        if (!v9x_vi_ps20_known(inst->op) &&
+            !(scan->sm3 != 0ul && v9x_vi_ps20_known30(inst->op))) {
+            return 0;
+        }
+        if (inst->op == V9X_SM_OP_TEXLDD) {
+            graded |= 1ul << (inst->src[1].index & 15u);
+        }
+        /* A predicated instruction: 3.0 arithmetic under p0, plain or
+         * negated; not a lookup, a derivative or a kill. */
+        if ((inst->flags & V9X_SM_INST_PREDICATED) != 0u &&
+            (scan->sm3 == 0ul || v9x_vi_ps20_lookup(inst->op) ||
+             v9x_vi_ps20_known30(inst->op) ||
+             inst->op == V9X_SM_OP_TEXKILL ||
+             !v9x_vi_ps20_flag30(scan, &inst->pred) ||
+             inst->pred.file != V9X_SM_FILE_PREDICATE)) {
             return 0;
         }
 
@@ -2206,7 +2828,7 @@ static int v9x_vi_ps20_scan(const V9X_SM_PROGRAM *program,
         for (s = 0ul; s < inst->sources && s < 4ul; ++s) {
             const V9X_SM_REG *src = &inst->src[s];
 
-            if (inst->op == V9X_SM_OP_TEX && s == 1ul) {
+            if (v9x_vi_ps20_lookup(inst->op) && s == 1ul) {
                 if (src->file != V9X_SM_FILE_SAMPLER ||
                     src->index >= V9X_VI_PS20_SAMPLERS) {
                     return 0;
@@ -2231,19 +2853,36 @@ static int v9x_vi_ps20_scan(const V9X_SM_PROGRAM *program,
         }
         if (dst->file == V9X_SM_FILE_DEPTHOUT && dst->index == 0u) {
             scan->depth = 1ul;
-        } else if (!(dst->file == V9X_SM_FILE_TEMP &&
-                     dst->index < V9X_VI_PS20_TEMPS) &&
-                   !(dst->file == V9X_SM_FILE_COLOROUT && dst->index == 0u)) {
+        } else if (dst->file == V9X_SM_FILE_TEMP &&
+                   dst->index < (scan->sm3 != 0ul ? V9X_VI_PS20_TEMPS30
+                                                  : V9X_VI_PS20_TEMPS)) {
+            if ((v9x_u32)dst->index >= scan->temps_top) {
+                scan->temps_top = (v9x_u32)dst->index + 1ul;
+            }
+        } else if (!(dst->file == V9X_SM_FILE_COLOROUT &&
+                     dst->index == 0u)) {
             return 0;       /* oC1-oC3 among them */
         }
     }
 
-    /* Every sampler looked up must be declared. */
+    /* Every sampler looked up must be declared; texldd's 2D (a cube's
+     * gradients would need its face transform, not done here). */
     for (s = 0ul; s < V9X_VI_PS20_SAMPLERS; ++s) {
         if ((scan->samplers & (1ul << s)) != 0ul &&
             gen->sampler_type[s] == 0ul) {
             return 0;
         }
+        if ((graded & (1ul << s)) != 0ul &&
+            gen->sampler_type[s] != V9X_VI_PS20_DCL_2D) {
+            return 0;
+        }
+    }
+    /* 3.0: the flow's structure, and the SGPRs its deepest point needs,
+     * within what the table can give up. */
+    if (scan->sm3 != 0ul &&
+        (!v9x_vi_ps20_walk30(program, 0ul, 0, 0ul, 0ul, &scan->flow_sgprs) ||
+         scan->flow_sgprs > V9X_VI_PS20_FLOW_SGPRS)) {
+        return 0;
     }
     return 1;
 }
@@ -2345,10 +2984,36 @@ static int v9x_vi_ps20_place(V9X_VI_PS20_GEN *gen,
                                              V9X_VI_PS20_LUMINANCE + 4ul * n);
         }
     }
-    room = V9X_VI_PS20_S_LIMIT - gen->s_next;
+    /* And 3.0's loop counts (each i# read, its four dwords) and booleans
+     * (four to a block), before the constants: flow reads them all. */
+    for (n = 0ul; n < 16ul; ++n) {
+        if ((scan->ints & (1ul << n)) != 0ul) {
+            gen->s_int[n] = v9x_vi_ps20_load(gen, 4ul, V9X_VI_PS20_S_CONST,
+                                             V9X_VI_PS20_INTS + 4ul * n);
+        }
+    }
+    for (n = 0ul; n < 4ul; ++n) {
+        if ((scan->bools & (0xful << (4ul * n))) != 0ul) {
+            gen->s_bool[n] = v9x_vi_ps20_load(gen, 4ul, V9X_VI_PS20_S_CONST,
+                                              V9X_VI_PS20_BOOLS + 4ul * n);
+        }
+    }
+    /* 3.0's c32 up: the SGPR pair each window load's computed address
+     * goes in (v9x_vi_ps20_need_constants), from the pool like any
+     * block, four taken so the windows stay four-aligned for
+     * s_load_dwordx4. Not the top of the 96: the first card run put it
+     * at s94-s95 and the draw wrote no pixel. */
+    if (scan->high != 0ul) {
+        gen->s_high = gen->s_next;
+        gen->s_next += 4ul;
+    }
+    room = gen->s_limit - gen->s_next;
 
-    if (4ul * constants + V9X_VI_PS20_S_SAMPLER * samplers <= room ||
-        4ul * constants + V9X_VI_PS20_S_SAMPLER <= room) {
+    /* 3.0's c32 up are never preloaded (192 of them would not fit), so a
+     * program reading any windows all its constants. */
+    if (scan->high == 0ul &&
+        (4ul * constants + V9X_VI_PS20_S_SAMPLER * samplers <= room ||
+         4ul * constants + V9X_VI_PS20_S_SAMPLER <= room)) {
         for (n = 0ul; n < V9X_VI_PS20_CONSTANTS; ++n) {
             if ((scan->constants & (1ul << n)) != 0ul) {
                 gen->s_const[n] = v9x_vi_ps20_load(
@@ -2358,11 +3023,11 @@ static int v9x_vi_ps20_place(V9X_VI_PS20_GEN *gen,
         }
         constants_loaded = 1;
         if (gen->s_next + V9X_VI_PS20_S_SAMPLER * samplers <=
-            V9X_VI_PS20_S_LIMIT) {
+            gen->s_limit) {
             v9x_vi_ps20_preload_samplers(gen, scan);
             return gen->unsupported == 0ul;
         }
-        gen->windows = (V9X_VI_PS20_S_LIMIT - gen->s_next) /
+        gen->windows = (gen->s_limit - gen->s_next) /
                        V9X_VI_PS20_S_SAMPLER;
     } else if (V9X_VI_PS20_S_SAMPLER * samplers +
                4ul * V9X_VI_PS20_CONST_LEAST <= room) {
@@ -2386,8 +3051,8 @@ static int v9x_vi_ps20_place(V9X_VI_PS20_GEN *gen,
     gen->s_next += V9X_VI_PS20_S_SAMPLER * gen->windows;
 
     /* The constants not loaded above get windows of their own. */
-    if (constants != 0ul && !constants_loaded) {
-        gen->const_windows = (V9X_VI_PS20_S_LIMIT - gen->s_next) / 4ul;
+    if ((constants != 0ul || scan->high != 0ul) && !constants_loaded) {
+        gen->const_windows = (gen->s_limit - gen->s_next) / 4ul;
         if (gen->const_windows > V9X_VI_PS20_CONST_WINDOWS) {
             gen->const_windows = V9X_VI_PS20_CONST_WINDOWS;
         }
@@ -2452,14 +3117,453 @@ static void v9x_vi_ps20_need_constants(V9X_VI_PS20_GEN *gen,
             }
             gen->const_holds[victim] = index;
             gen->const_used[victim] = gen->const_stamp;
-            v9x_vi_ps20_load_at(gen, 4ul, gen->const_first + 4ul * victim,
-                                V9X_VI_PS20_S_CONST,
-                                V9X_VI_PS20_CONST + 4ul * index);
+            /* c32 up: the table's HIGH block is past an SMRD's reach
+             * from s0:s1 and s4:s5 on GCN 1 (1020 bytes, cik_shader.h),
+             * so its address goes in s_high first: s_add_u32 with the
+             * byte offset, s_addc_u32 for the carry. SCC is not live
+             * here: flow's compare and branch are emitted together. */
+            if (index >= V9X_VI_PS20_CONSTANTS) {
+                v9x_vi_ps20_put1(gen, V9X_VI_SOP2(V9X_VI_SOP2_ADD_U32,
+                                                  gen->s_high,
+                                                  V9X_VI_PS20_S_DESC,
+                                                  V9X_VI_LITERAL));
+                v9x_vi_ps20_put1(gen, 4ul * (V9X_VI_PS20_CONST_TABLE +
+                                             v9x_vi_ps20_const_at(index)));
+                v9x_vi_ps20_put1(gen, V9X_VI_SOP2(V9X_VI_SOP2_ADDC_U32,
+                                                  gen->s_high + 1ul,
+                                                  V9X_VI_PS20_S_DESC + 1ul,
+                                                  V9X_VI_PS20_ZERO));
+                v9x_vi_ps20_load_at(gen, 4ul,
+                                    gen->const_first + 4ul * victim,
+                                    gen->s_high, 0ul);
+            } else {
+                v9x_vi_ps20_load_at(gen, 4ul,
+                                    gen->const_first + 4ul * victim,
+                                    V9X_VI_PS20_S_CONST,
+                                    V9X_VI_PS20_CONST + 4ul * index);
+            }
             loaded = 1ul;
         }
     }
     if (loaded != 0ul) {
         v9x_vi_ps20_put1(gen, v9x_vi_s_waitcnt(V9X_VI_WAITCNT_ALL));
+    }
+}
+
+/* ---- 3.0 flow control (slice 5b) ----------------------------------- */
+
+/* VOPC v_cmp_*_f32 for a D3DSPC compare (vi_shader.h's 40h-4Fh run):
+ * ordered, except NE, which holds for NaN as the interpreter's != does
+ * (v_cmp_neq_f32). */
+#define V9X_VI_PS20_CMP_EQ_F32  0x42ul
+#define V9X_VI_PS20_CMP_LE_F32  0x43ul
+#define V9X_VI_PS20_CMP_NEQ_F32 0x4dul
+
+static v9x_u32 v9x_vi_ps20_compare(v9x_u32 control)
+{
+    switch (control) {
+    case V9X_SM_CMP_GT: return V9X_VI_VOPC_CMP_GT_F32;
+    case V9X_SM_CMP_EQ: return V9X_VI_PS20_CMP_EQ_F32;
+    case V9X_SM_CMP_GE: return V9X_VI_VOPC_CMP_GE_F32;
+    case V9X_SM_CMP_LT: return V9X_VI_VOPC_CMP_LT_F32;
+    case V9X_SM_CMP_NE: return V9X_VI_PS20_CMP_NEQ_F32;
+    default:            return V9X_VI_PS20_CMP_LE_F32;
+    }
+}
+
+/* VCC = the condition, per active lane (a VOPC leaves the others 0):
+ * src0.x CMP src1.x for ifc and breakc; b n (a float 1.0 or 0.0 in an
+ * SGPR) or p0's swizzled channel (negated by NOT) for the rest. */
+static void v9x_vi_ps20_condition(V9X_VI_PS20_GEN *gen,
+                                  const V9X_SM_INST *inst, v9x_u32 flag)
+{
+    const V9X_SM_REG *reg = &inst->src[flag];
+    v9x_u32 operand;
+
+    if (inst->op == V9X_SM_OP_IFC || inst->op == V9X_SM_OP_BREAKC) {
+        v9x_vi_ps20_alu(gen, v9x_vi_ps20_compare(inst->control), V9X_VCC,
+                        v9x_vi_ps20_source(gen, &inst->src[0], 0ul, 0ul),
+                        v9x_vi_ps20_source(gen, &inst->src[1], 0ul, 0ul),
+                        V9X_VI_PS20_ZERO, 0ul);
+        return;
+    }
+    if (reg->file == V9X_SM_FILE_CONSTBOOL) {
+        operand = gen->s_bool[reg->index / 4u] + (reg->index & 3u);
+    } else {
+        operand = V9X_VI_VGPR(V9X_VI_PS20_R_PRED +
+                              ((v9x_u32)reg->swizzle & 3ul));
+    }
+    v9x_vi_ps20_alu(gen, reg->mod == V9X_SM_SRC_NOT ? V9X_VI_PS20_CMP_EQ_F32
+                                                    : V9X_VI_PS20_CMP_NEQ_F32,
+                    V9X_VCC, operand, V9X_VI_PS20_ZERO, V9X_VI_PS20_ZERO, 0ul);
+}
+
+/* The innermost open loop's broken-lanes pair, or NONE. */
+static v9x_u32 v9x_vi_ps20_broken(const V9X_VI_PS20_GEN *gen)
+{
+    v9x_u32 d = gen->flow_depth;
+
+    while (d > 0ul) {
+        --d;
+        if (gen->flow_kind[d] == V9X_VI_PS20_KIND_LOOP) {
+            return gen->flow_sgpr[d] + 2ul;
+        }
+    }
+    return V9X_VI_PS20_NONE;
+}
+
+static void v9x_vi_ps20_andn2_broken(V9X_VI_PS20_GEN *gen)
+{
+    v9x_u32 broken = v9x_vi_ps20_broken(gen);
+
+    if (broken != V9X_VI_PS20_NONE) {
+        v9x_vi_ps20_put1(gen, V9X_VI_SOP2(V9X_VI_SOP2_ANDN2_B64, V9X_VI_EXEC,
+                                          V9X_VI_EXEC, broken));
+    }
+}
+
+/* Open an if (or a callnz) on the condition in VCC: its saved EXEC in two
+ * flow SGPRs, EXEC narrowed to the lanes the condition holds in. */
+static void v9x_vi_ps20_open_if(V9X_VI_PS20_GEN *gen)
+{
+    v9x_u32 saved = gen->flow_next;
+
+    gen->flow_kind[gen->flow_depth] = V9X_VI_PS20_KIND_IF;
+    gen->flow_sgpr[gen->flow_depth] = saved;
+    ++gen->flow_depth;
+    gen->flow_next += V9X_VI_PS20_IF_SGPRS;
+    v9x_vi_ps20_put1(gen, V9X_VI_SOP1(V9X_VI_SOP1_AND_SAVEEXEC_B64, saved,
+                                      V9X_VCC));
+}
+
+/* Close an if: the saved EXEC back, less the innermost loop's broken
+ * lanes (the interpreter's ENDIF). */
+static void v9x_vi_ps20_close_if(V9X_VI_PS20_GEN *gen)
+{
+    --gen->flow_depth;
+    gen->flow_next -= V9X_VI_PS20_IF_SGPRS;
+    v9x_vi_ps20_put1(gen, v9x_vi_s_mov_b64(V9X_VI_EXEC,
+                                           gen->flow_sgpr[gen->flow_depth]));
+    v9x_vi_ps20_andn2_broken(gen);
+}
+
+/* The constant windows forgotten: a loop's back edge reaches code whose
+ * windows were placed for its first pass. */
+static void v9x_vi_ps20_forget_windows(V9X_VI_PS20_GEN *gen)
+{
+    v9x_u32 n;
+
+    for (n = 0ul; n < V9X_VI_PS20_WINDOWS; ++n) {
+        gen->window_holds[n] = V9X_VI_PS20_NONE;
+    }
+    for (n = 0ul; n < V9X_VI_PS20_CONST_WINDOWS; ++n) {
+        gen->const_holds[n] = V9X_VI_PS20_NONE;
+    }
+}
+
+/* A SOPP branch at word `at` to word `to`, as its signed dword offset. */
+static void v9x_vi_ps20_patch(V9X_VI_PS20_GEN *gen, v9x_u32 at, v9x_u32 op,
+                              v9x_u32 to)
+{
+    if (at < gen->capacity) {
+        gen->words[at] = V9X_VI_SOPP(op, (to - at - 1ul) & 0xfffful);
+    }
+}
+
+/*
+ * rep or loop over i n's count (rep and loop pages: x, here held to 0-255
+ * in the table): the entry EXEC and an empty broken mask in flow SGPRs,
+ * the count copied into a third. The top leaves when the count is spent
+ * or no lane is left; each pass ends by counting down, taking EXEC back
+ * to the entry lanes not broken, and branching to the top.
+ */
+/* A rep (al 0) or loop (al 1) on i n. A loop also keeps aL in its sixth
+ * SGPR: i n's y to start, z added each turn (loop page), the innermost
+ * loop's the one v#[aL] reads; a rep leaves aL as it was, the
+ * interpreter's rule. */
+static void v9x_vi_ps20_open_loop(V9X_VI_PS20_GEN *gen, v9x_u32 n,
+                                  int al)
+{
+    v9x_u32 base = gen->flow_next;
+    v9x_u32 d = gen->flow_depth;
+
+    gen->flow_kind[d] = V9X_VI_PS20_KIND_LOOP;
+    gen->flow_sgpr[d] = base;
+    gen->flow_int[d] = al ? n : V9X_VI_PS20_NONE;
+    gen->flow_al[d] = gen->s_al;
+    ++gen->flow_depth;
+    gen->flow_next += V9X_VI_PS20_LOOP_SGPRS;
+    v9x_vi_ps20_put1(gen, v9x_vi_s_mov_b64(base, V9X_VI_EXEC));
+    v9x_vi_ps20_put1(gen, v9x_vi_s_mov_b64(base + 2ul, V9X_VI_PS20_ZERO));
+    v9x_vi_ps20_put1(gen, V9X_VI_SOP2(V9X_VI_SOP2_ADD_U32, base + 4ul,
+                                      gen->s_int[n], V9X_VI_PS20_ZERO));
+    if (al) {
+        v9x_vi_ps20_put1(gen, V9X_VI_SOP2(V9X_VI_SOP2_ADD_U32,
+                                          base + V9X_VI_PS20_AL_SGPR,
+                                          gen->s_int[n] + 1ul,
+                                          V9X_VI_PS20_ZERO));
+        gen->s_al = base + V9X_VI_PS20_AL_SGPR;
+    }
+    v9x_vi_ps20_forget_windows(gen);
+    gen->flow_top[d] = gen->count;
+    v9x_vi_ps20_put1(gen, V9X_VI_SOPC(V9X_VI_SOPC_CMP_EQ_U32, base + 4ul,
+                                      V9X_VI_PS20_ZERO));
+    gen->flow_exit[d][0] = gen->count;
+    v9x_vi_ps20_put1(gen, V9X_VI_SOPP(V9X_VI_SOPP_OP_CBRANCH_SCC1, 0ul));
+    gen->flow_exit[d][1] = gen->count;
+    v9x_vi_ps20_put1(gen, V9X_VI_SOPP(V9X_VI_SOPP_OP_CBRANCH_EXECZ, 0ul));
+}
+
+#define V9X_VI_PS20_INLINE_ONE 0x81ul    /* the integer inline constant 1 */
+
+static void v9x_vi_ps20_close_loop(V9X_VI_PS20_GEN *gen)
+{
+    v9x_u32 d = gen->flow_depth - 1ul;
+    v9x_u32 base = gen->flow_sgpr[d];
+    v9x_u32 at;
+
+    v9x_vi_ps20_put1(gen, V9X_VI_SOP2(V9X_VI_SOP2_SUB_U32, base + 4ul,
+                                      base + 4ul, V9X_VI_PS20_INLINE_ONE));
+    if (gen->flow_int[d] != V9X_VI_PS20_NONE) {
+        v9x_vi_ps20_put1(gen, V9X_VI_SOP2(V9X_VI_SOP2_ADD_U32,
+                                          base + V9X_VI_PS20_AL_SGPR,
+                                          base + V9X_VI_PS20_AL_SGPR,
+                                          gen->s_int[gen->flow_int[d]] + 2ul));
+    }
+    v9x_vi_ps20_put1(gen, V9X_VI_SOP2(V9X_VI_SOP2_ANDN2_B64, V9X_VI_EXEC,
+                                      base, base + 2ul));
+    at = gen->count;
+    v9x_vi_ps20_put1(gen, 0ul);
+    v9x_vi_ps20_patch(gen, at, V9X_VI_SOPP_OP_BRANCH, gen->flow_top[d]);
+    v9x_vi_ps20_patch(gen, gen->flow_exit[d][0], V9X_VI_SOPP_OP_CBRANCH_SCC1,
+                      gen->count);
+    v9x_vi_ps20_patch(gen, gen->flow_exit[d][1],
+                      V9X_VI_SOPP_OP_CBRANCH_EXECZ, gen->count);
+    /* After the loop every lane that entered goes on. */
+    v9x_vi_ps20_put1(gen, v9x_vi_s_mov_b64(V9X_VI_EXEC, base));
+    v9x_vi_ps20_forget_windows(gen);
+    gen->flow_depth = d;
+    gen->flow_next -= V9X_VI_PS20_LOOP_SGPRS;
+    gen->s_al = gen->flow_al[d];
+}
+
+/* setp_comp page: per channel of the mask, p0 = src0 CMP src1, as 1.0
+ * or 0.0, in the active lanes. */
+static void v9x_vi_ps20_setp(V9X_VI_PS20_GEN *gen, const V9X_SM_INST *inst)
+{
+    v9x_u32 k;
+
+    for (k = 0ul; k < 4ul; ++k) {
+        if (((v9x_u32)inst->dst.mask & (1ul << k)) == 0ul) {
+            continue;
+        }
+        v9x_vi_ps20_alu(gen, v9x_vi_ps20_compare(inst->control), V9X_VCC,
+                        v9x_vi_ps20_source(gen, &inst->src[0], 0ul, k),
+                        v9x_vi_ps20_source(gen, &inst->src[1], 0ul, k),
+                        V9X_VI_PS20_ZERO, 0ul);
+        v9x_vi_ps20_alu(gen, V9X_VI_PS20_CNDMASK, V9X_VI_PS20_R_PRED + k,
+                        V9X_VI_PS20_ZERO, V9X_VI_PS20_ONE, V9X_VCC, 0ul);
+    }
+}
+
+/* A predicated arithmetic instruction: computed into the result VGPRs,
+ * then each channel it writes takes the result where p0's channel (by
+ * the predicate's swizzle, NOT negating) holds, else keeps its value. */
+static void v9x_vi_ps20_predicated(V9X_VI_PS20_GEN *gen,
+                                   const V9X_SM_INST *inst)
+{
+    v9x_u32 mask = v9x_vi_ps20_mask(inst);
+    v9x_u32 k;
+
+    gen->redirect = 1ul;
+    v9x_vi_ps20_arithmetic(gen, inst);
+    gen->redirect = 0ul;
+    for (k = 0ul; k < 4ul; ++k) {
+        v9x_u32 ch = ((v9x_u32)inst->pred.swizzle >> (2u * (unsigned)k)) &
+                     3ul;
+        v9x_u32 dst;
+
+        if ((mask & (1ul << k)) == 0ul) {
+            continue;
+        }
+        dst = v9x_vi_ps20_dst(gen, inst, k);
+        v9x_vi_ps20_alu(gen, inst->pred.mod == V9X_SM_SRC_NOT
+                                 ? V9X_VI_PS20_CMP_EQ_F32
+                                 : V9X_VI_PS20_CMP_NEQ_F32,
+                        V9X_VCC, V9X_VI_VGPR(V9X_VI_PS20_R_PRED + ch),
+                        V9X_VI_PS20_ZERO, V9X_VI_PS20_ZERO, 0ul);
+        v9x_vi_ps20_alu(gen, V9X_VI_PS20_CNDMASK, dst, V9X_VI_VGPR(dst),
+                        V9X_VI_VGPR(V9X_VI_PS20_R_RESULT + k), V9X_VCC, 0ul);
+    }
+}
+
+static void v9x_vi_ps20_kill(V9X_VI_PS20_GEN *gen, const V9X_SM_INST *inst);
+
+/*
+ * A 3.0 program's instructions from start: the main program (to its ret,
+ * a label or the end) or, in_label, a subroutine body (to its ret). A
+ * call is the label's body inlined (the walk bounded the depth); callnz
+ * wraps it in an if.
+ */
+static void v9x_vi_ps20_emit30(V9X_VI_PS20_GEN *gen,
+                               const V9X_SM_PROGRAM *program, v9x_u32 start,
+                               int in_label)
+{
+    v9x_u32 i;
+
+    for (i = start; i < program->count; ++i) {
+        const V9X_SM_INST *inst = &program->inst[i];
+        v9x_u32 target;
+
+        switch (inst->op) {
+        case V9X_SM_OP_NOP:
+        case V9X_SM_OP_DCL:
+        case V9X_SM_OP_DEF:
+        case V9X_SM_OP_DEFI:
+        case V9X_SM_OP_DEFB:
+            continue;
+        case V9X_SM_OP_RET:
+        case V9X_SM_OP_LABEL:
+            return;
+        default:
+            break;
+        }
+        if (gen->const_windows != 0ul) {
+            v9x_vi_ps20_need_constants(gen, inst);
+        }
+        switch (inst->op) {
+        case V9X_SM_OP_IF:
+        case V9X_SM_OP_IFC:
+            v9x_vi_ps20_condition(gen, inst, 0ul);
+            v9x_vi_ps20_open_if(gen);
+            break;
+        case V9X_SM_OP_ELSE:
+            v9x_vi_ps20_put1(gen, V9X_VI_SOP2(
+                V9X_VI_SOP2_ANDN2_B64, V9X_VI_EXEC,
+                gen->flow_sgpr[gen->flow_depth - 1ul], V9X_VI_EXEC));
+            v9x_vi_ps20_andn2_broken(gen);
+            break;
+        case V9X_SM_OP_ENDIF:
+            v9x_vi_ps20_close_if(gen);
+            break;
+        case V9X_SM_OP_REP:
+            v9x_vi_ps20_open_loop(gen, inst->src[0].index, 0);
+            break;
+        case V9X_SM_OP_LOOP:
+            v9x_vi_ps20_open_loop(gen, inst->src[1].index, 1);
+            break;
+        case V9X_SM_OP_ENDREP:
+        case V9X_SM_OP_ENDLOOP:
+            v9x_vi_ps20_close_loop(gen);
+            break;
+        case V9X_SM_OP_BREAK:
+            v9x_vi_ps20_put1(gen, V9X_VI_SOP2(V9X_VI_SOP2_OR_B64,
+                                              v9x_vi_ps20_broken(gen),
+                                              v9x_vi_ps20_broken(gen),
+                                              V9X_VI_EXEC));
+            v9x_vi_ps20_put1(gen, v9x_vi_s_mov_b64(V9X_VI_EXEC,
+                                                   V9X_VI_PS20_ZERO));
+            break;
+        case V9X_SM_OP_BREAKC:
+        case V9X_SM_OP_BREAKP:
+            v9x_vi_ps20_condition(gen, inst, 0ul);
+            v9x_vi_ps20_put1(gen, V9X_VI_SOP2(V9X_VI_SOP2_OR_B64,
+                                              v9x_vi_ps20_broken(gen),
+                                              v9x_vi_ps20_broken(gen),
+                                              V9X_VCC));
+            v9x_vi_ps20_put1(gen, V9X_VI_SOP2(V9X_VI_SOP2_ANDN2_B64,
+                                              V9X_VI_EXEC, V9X_VI_EXEC,
+                                              V9X_VCC));
+            break;
+        case V9X_SM_OP_CALL:
+        case V9X_SM_OP_CALLNZ:
+            target = v9x_vi_ps20_label(program, inst->src[0].index);
+            if (inst->op == V9X_SM_OP_CALLNZ) {
+                v9x_vi_ps20_condition(gen, inst, 1ul);
+                v9x_vi_ps20_open_if(gen);
+            }
+            v9x_vi_ps20_emit30(gen, program, target + 1ul, 1);
+            if (inst->op == V9X_SM_OP_CALLNZ) {
+                v9x_vi_ps20_close_if(gen);
+            }
+            break;
+        case V9X_SM_OP_SETP:
+            v9x_vi_ps20_setp(gen, inst);
+            break;
+        case V9X_SM_OP_TEX:
+        case V9X_SM_OP_TEXLDL:
+        case V9X_SM_OP_TEXLDD:
+            v9x_vi_ps20_texture(gen, inst);
+            break;
+        case V9X_SM_OP_DSX:
+        case V9X_SM_OP_DSY:
+            v9x_vi_ps20_derivative(gen, inst);
+            break;
+        case V9X_SM_OP_TEXKILL:
+            v9x_vi_ps20_kill(gen, inst);
+            break;
+        default:
+            if ((inst->flags & V9X_SM_INST_PREDICATED) != 0u) {
+                v9x_vi_ps20_predicated(gen, inst);
+            } else {
+                v9x_vi_ps20_arithmetic(gen, inst);
+            }
+            break;
+        }
+    }
+    (void)in_label;
+}
+
+/* texkill page: the pixel goes when any of x, y, z is below 0 (1.1-1.3:
+ * of the set, not the register), folded into the running minimum. */
+static void v9x_vi_ps20_kill(V9X_VI_PS20_GEN *gen, const V9X_SM_INST *inst)
+{
+    v9x_u32 c;
+
+    for (c = 0ul; c < 3ul; ++c) {
+        v9x_vi_ps20_put1(gen, v9x_vi_vop2(
+            V9X_VI_VOP2_MIN_F32, V9X_VI_PS20_R_KILL,
+            gen->legacy != 0ul
+                ? V9X_VI_VGPR(V9X_VI_PS20_R_TEX + 4ul * inst->dst.index + c)
+                : v9x_vi_ps20_register(gen, &inst->dst, 0ul, c),
+            V9X_VI_PS20_R_KILL));
+    }
+}
+
+/*
+ * 3.0's vPos and vFace from the SPI inputs after v0:v1 (SPI_PS_INPUT_ENA
+ * bit order: POS_X_FLOAT, POS_Y_FLOAT, FRONT_FACE), copied out before
+ * anything writes v2 up (oC0 lives there).
+ *
+ * vPos: the hardware's position is the pixel's centre in its own frame,
+ * x + 0.5; D3D9 puts the centre on the whole number (the PA is told so,
+ * PIX_CENTER clear, d3d_vi.c), and vPos is that number. So 0.5 off.
+ *
+ * vFace: with FRONT_FACE_ALL_BITS the input is zero for a back face and
+ * nonzero for a front one (vi_3d.c's SPI_BARYC_CNTL); ACO tests it the
+ * same way. vFace's sign is all D3D9 defines, so -1 or 1. Which winding
+ * is front is PA_SU_SC_MODE_CNTL FACE's business (vi_3d.c).
+ */
+static void v9x_vi_ps20_misc_inputs(V9X_VI_PS20_GEN *gen,
+                                    const V9X_VI_PS20_SCAN *scan)
+{
+    v9x_u32 at = V9X_VI_PS20_SPI_EXTRA;
+    v9x_u32 c;
+
+    if (scan->position != 0ul) {
+        for (c = 0ul; c < 2ul; ++c) {
+            v9x_vi_ps20_alu(gen, V9X_VI_PS20_ADD, V9X_VI_PS20_R_POS + c,
+                            V9X_VI_VGPR(at + c), V9X_VI_PS20_NEG_HALF,
+                            V9X_VI_PS20_ZERO, 0ul);
+        }
+        at += 2ul;
+    }
+    if (scan->face != 0ul) {
+        v9x_vi_ps20_alu(gen, V9X_VI_VOPC_CMP_EQ_U32, V9X_VCC,
+                        V9X_VI_VGPR(at), V9X_VI_PS20_ZERO, V9X_VI_PS20_ZERO,
+                        0ul);
+        v9x_vi_ps20_alu(gen, V9X_VI_PS20_CNDMASK, V9X_VI_PS20_R_FACE,
+                        V9X_VI_PS20_ONE, V9X_VI_PS20_NEG_ONE, V9X_VCC, 0ul);
     }
 }
 
@@ -2518,6 +3622,17 @@ v9x_status v9x_vi_ps20_build(v9x_u32 *words, v9x_u32 capacity,
     gen.legacy = 0ul;
     gen.pads = 0ul;
     gen.sm3 = 0ul;
+    gen.s_limit = V9X_VI_PS20_S_LIMIT;
+    gen.flow_depth = 0ul;
+    gen.flow_next = V9X_VI_PS20_S_LIMIT;
+    gen.s_al = V9X_VI_PS20_NONE;
+    gen.s_high = V9X_VI_PS20_NONE;
+    for (i = 0ul; i < 16ul; ++i) {
+        gen.s_int[i] = V9X_VI_PS20_NONE;
+    }
+    for (i = 0ul; i < 4ul; ++i) {
+        gen.s_bool[i] = V9X_VI_PS20_NONE;
+    }
     gen.projected = desc->projected;
     gen.redirect = 0ul;
     gen.mod_next = 0ul;
@@ -2533,6 +3648,9 @@ v9x_status v9x_vi_ps20_build(v9x_u32 *words, v9x_u32 capacity,
         gen.input_param[i] = scan.input_param[i];
     }
     gen.ps1x = scan.ps14 != 0ul || scan.legacy != 0ul ? 1ul : 0ul;
+    /* 3.0 flow's SGPRs come off the top of the table's. */
+    gen.s_limit = V9X_VI_PS20_S_LIMIT - scan.flow_sgprs;
+    gen.flow_next = gen.s_limit;
     looked_up = scan.samplers;
     gen.unbound = desc->unbound & looked_up;
     scan.samplers &= ~gen.unbound;      /* no descriptors to load */
@@ -2571,6 +3689,7 @@ v9x_status v9x_vi_ps20_build(v9x_u32 *words, v9x_u32 capacity,
         }
     }
     v9x_vi_ps20_put1(&gen, v9x_vi_s_waitcnt(V9X_VI_WAITCNT_ALL));
+    v9x_vi_ps20_misc_inputs(&gen, &scan);
 
     /* oC0's channels the program leaves unwritten export 0; the kill
      * minimum starts at 0, so only a negative channel lowers it. */
@@ -2589,8 +3708,18 @@ v9x_status v9x_vi_ps20_build(v9x_u32 *words, v9x_u32 capacity,
                              0ul);
         }
     }
+    /* 3.0: p0 starts false, as the interpreter's; the program then
+     * goes by its flow (v9x_vi_ps20_emit30), not in order. */
+    if (gen.sm3 != 0ul) {
+        for (c = 0ul; c < 4ul; ++c) {
+            v9x_vi_ps20_copy(&gen, V9X_VI_PS20_R_PRED + c, V9X_VI_PS20_ZERO,
+                             0ul);
+        }
+        v9x_vi_ps20_emit30(&gen, program, 0ul, 0);
+    }
 
-    for (i = 0ul; i < program->count; ++i) {
+    for (i = gen.sm3 != 0ul ? program->count : 0ul; i < program->count;
+         ++i) {
         const V9X_SM_INST *inst = &program->inst[i];
         const V9X_SM_INST *pair = 0;
 
@@ -2638,15 +3767,7 @@ v9x_status v9x_vi_ps20_build(v9x_u32 *words, v9x_u32 capacity,
         /* texkill page: the pixel goes when any of x, y, z is below 0;
          * at 1.1-1.3 of the set, not the register. */
         case V9X_SM_OP_TEXKILL:
-            for (c = 0ul; c < 3ul; ++c) {
-                v9x_vi_ps20_put1(&gen, v9x_vi_vop2(
-                    V9X_VI_VOP2_MIN_F32, V9X_VI_PS20_R_KILL,
-                    gen.legacy != 0ul
-                        ? V9X_VI_VGPR(V9X_VI_PS20_R_TEX +
-                                      4ul * inst->dst.index + c)
-                        : v9x_vi_ps20_register(&gen, &inst->dst, 0ul, c),
-                    V9X_VI_PS20_R_KILL));
-            }
+            v9x_vi_ps20_kill(&gen, inst);
             break;
         default:
             if (gen.legacy != 0ul &&
@@ -2769,14 +3890,22 @@ v9x_status v9x_vi_ps20_build(v9x_u32 *words, v9x_u32 capacity,
         return V9X_STATUS_INSUFFICIENT_MEMORY;
     }
     info->words = gen.count;
-    info->vgprs = V9X_VI_PS20_VGPRS;
-    info->sgprs = gen.s_next;
+    info->vgprs = V9X_VI_PS20_VGPRS +
+                  (scan.temps_top > V9X_VI_PS20_TEMPS
+                       ? 4ul * (scan.temps_top - V9X_VI_PS20_TEMPS) : 0ul);
+    info->table_dwords = v9x_vi_ps20_reads_high(program)
+                             ? V9X_VI_PS20_TABLE30_DWORDS
+                             : V9X_VI_PS20_TABLE_DWORDS;
+    info->sgprs = scan.flow_sgprs != 0ul ? V9X_VI_PS20_S_LIMIT : gen.s_next;
     info->kills = scan.kills != 0ul || desc->alpha_test != 0ul ? 1ul : 0ul;
     info->depth = scan.depth;
     info->params = params;
     info->samplers = looked_up;
     info->cube = scan.cube;
+    info->volume = scan.volume;
     info->windowed = gen.windows != 0ul ? 1ul : 0ul;
     info->const_windowed = gen.const_windows != 0ul ? 1ul : 0ul;
+    info->position = scan.position;
+    info->face = scan.face;
     return V9X_STATUS_OK;
 }

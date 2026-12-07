@@ -756,9 +756,13 @@ static int v9x_vi_fill(V9X_DDHAL_BLTDATA *data, DWORD offset,
     if ((data->lpDDDestSurface->ddsCaps & V9X_DDSCAPS_ZBUFFER) != 0ul) {
         int drawn = v9x_d3d_vi_depth_fill(data->lpDDDestSurface,
                                           data->rDest,
-                                          data->bltFX.dwFillColor, wait);
+                                          data->bltFX.dwFillColor, 0ul,
+                                          wait);
 
+        /* A D24S8's stencil is a plane of its own (slice 5f4), which a
+         * fill of the depth's bytes would miss. */
         if (drawn != V9X_BLT_DECLINED ||
+            v9x_d3d_depth_has_stencil(data->lpDDDestSurface) ||
             fill.left != 0ul || fill.top != 0ul ||
             fill.width != (DWORD)data->lpDDDestSurface->lpGbl->wWidth ||
             fill.height != (DWORD)data->lpDDDestSurface->lpGbl->wHeight) {
@@ -824,6 +828,20 @@ static int v9x_vi_can_blt(void)
     return v9x_vi_wait_idle(0);
 }
 
+/* A D24S8's depth or stencil alone (slice 5f4), drawn on the CP as every
+ * GCN depth fill is; the CPU cannot serve it, the buffer being tiled. */
+static int v9x_vi_fill_masked(V9X_DDHAL_BLTDATA *data, DWORD offset,
+                              DWORD mask, int wait)
+{
+    (void)offset;
+    if (!v9x_vi_validate() || data == 0 || data->lpDDDestSurface == 0 ||
+        (data->lpDDDestSurface->ddsCaps & V9X_DDSCAPS_ZBUFFER) == 0ul) {
+        return V9X_BLT_DECLINED;
+    }
+    return v9x_d3d_vi_depth_fill(data->lpDDDestSurface, data->rDest,
+                                 data->bltFX.dwFillColor, mask, wait);
+}
+
 const V9X_ENGINE32_OPS v9x_engine32_vi = {
     v9x_vi_ready,
     v9x_vi_validate,
@@ -831,5 +849,7 @@ const V9X_ENGINE32_OPS v9x_engine32_vi = {
     v9x_vi_can_blt,
     v9x_vi_wait_idle,
     v9x_vi_fill,
-    v9x_vi_copy
+    v9x_vi_copy,
+    0ul,                    /* surface_align */
+    v9x_vi_fill_masked      /* fill_masked: slice 5f4's D24S8 */
 };

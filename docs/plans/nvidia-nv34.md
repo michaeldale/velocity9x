@@ -177,6 +177,8 @@ agree.
 
 ## After this plan
 
-Direct3D on NV34 is its own plan: class 0362h (NV34TCL), whose pixel
-pipeline is fragment programs only, so fixed-function texture stages need
-generated programs (Mesa's nv30 driver). Not started.
+Direct3D on NV34 is its own plan,
+[nvidia-nv34-3d.md](nvidia-nv34-3d.md): class 0697h (NV34_3D; 0362h,
+named here before, is NV30's surf2d), whose pixel pipeline is fragment
+programs only, so fixed-function texture stages need generated programs
+(Mesa's nv30 driver).

@@ -75,6 +75,21 @@ static void stage_tests(void)
           stage.mip_filter == 1ul && stage.transform == 0x102ul);
     /* COLOROP and the like are the fixed-function path's, not read here. */
     CHECK(!v9x_d3d_ps_stage_state(&stage, 1ul, 4ul));
+    /* 5f2: MIPMAPLODBIAS (19), a float's bits kept as sent; 0 after a
+     * reset. */
+    CHECK(v9x_d3d_ps_stage_state(&stage, V9X_D3D_PS_TSS_MIPMAPLODBIAS,
+                                 bits(-1.5f)));
+    CHECK(stage.lod_bias == bits(-1.5f));
+    /* 5f3: BORDERCOLOR (15) and MAXANISOTROPY (21) per stage; a reset
+     * gives transparent black and 1. */
+    CHECK(v9x_d3d_ps_stage_state(&stage, V9X_D3D_PS_TSS_BORDERCOLOR,
+                                 0xff2060a0ul));
+    CHECK(v9x_d3d_ps_stage_state(&stage, V9X_D3D_PS_TSS_MAXANISOTROPY,
+                                 16ul));
+    CHECK(stage.border == 0xff2060a0ul && stage.max_aniso == 16ul);
+    v9x_d3d_ps_stage_reset(&stage, 0u);
+    CHECK(stage.lod_bias == 0ul && stage.border == 0ul &&
+          stage.max_aniso == 1ul);
 }
 
 static void constant_tests(void)

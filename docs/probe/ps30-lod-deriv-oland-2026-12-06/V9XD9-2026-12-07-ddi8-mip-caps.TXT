@@ -1,0 +1,4 @@
+PixelShaderVersion=0xFFFF0101
+Caps15=0x00034805
+Caps16=0x03030300
+Sm3LodLevels=0x00000004

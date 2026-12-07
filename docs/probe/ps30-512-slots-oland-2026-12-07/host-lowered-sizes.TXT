@@ -1,0 +1,4 @@
+INFO vi_ps20: 512 slots lower to 6971 words
+INFO vi_ps20: Sm3Long lowers to 1985 words
+INFO vi_ps20: Sm3Long's 512 slots lower to 6886 words
+INFO vi_ps20: 69 programs held to the interpreter, the largest 6971 words, at most 96 SGPRs, 544 lookups' derivatives

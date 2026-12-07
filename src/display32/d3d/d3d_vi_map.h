@@ -32,6 +32,9 @@
 #define V9X_D3D_VI_WRITE_RED   1ul
 #define V9X_D3D_VI_WRITE_GREEN 2ul
 #define V9X_D3D_VI_WRITE_BLUE  4ul
+#define V9X_D3D_VI_WRITE_ALPHA 8ul
+/* CB_TARGET_MASK's alpha bit, written only to an A8R8G8B8 target. */
+#define V9X_D3D_VI_CB_MASK_A   8ul
 #define V9X_D3D_VI_CB_MASK_B   1ul
 #define V9X_D3D_VI_CB_MASK_G   2ul
 #define V9X_D3D_VI_CB_MASK_R   4ul
@@ -61,6 +64,11 @@ typedef struct v9x_d3d_vi_texture {
      * either; the fixed-function map refuses both. */
     v9x_u32 cube;
     v9x_u32 snorm;
+    /* Slice 5f5: a volume the engine placed, depth slices at level 0,
+     * laid out by v9x_vi_3d_volume_layout. Only a pixel shader samples
+     * one. */
+    v9x_u32 volume;
+    v9x_u32 depth;
 } V9X_D3D_VI_TEXTURE;
 
 /*
@@ -81,6 +89,18 @@ int v9x_d3d_vi_signed_format(v9x_u32 flags, v9x_u32 fourcc, v9x_u32 bits,
                              v9x_u32 du_mask, v9x_u32 dv_mask,
                              v9x_u32 third_mask, v9x_u32 *format,
                              v9x_u32 *bytes);
+/*
+ * A luminance texture by its pixel format: Direct3D's L16 (81) as
+ * IMG_DATA_FORMAT_16, UNORM, two bytes, by D3DFORMAT under DDPF_D3DFORMAT
+ * or DDPF_FOURCC, or by DDPF_LUMINANCE with 16 bits and a mask of FFFFh
+ * and no alpha. 3DMark03 makes 128-cubed L16 volumes (3DMark03.exe
+ * 0x4d3207, 0x4d3dc1). Fills *format and *bytes; nonzero for one.
+ */
+#define V9X_D3D_VI_DDPF_LUMINANCE  0x00020000ul
+#define V9X_D3D_VI_D3DFMT_L16      81ul
+int v9x_d3d_vi_luminance_format(v9x_u32 flags, v9x_u32 fourcc,
+                                v9x_u32 bits, v9x_u32 mask,
+                                v9x_u32 *format, v9x_u32 *bytes);
 
 #define V9X_D3D_VI_REFUSE_NONE            0ul
 #define V9X_D3D_VI_REFUSE_TARGET          1ul  /* format, pitch or alignment */
@@ -99,6 +119,17 @@ int v9x_d3d_vi_signed_format(v9x_u32 flags, v9x_u32 fourcc, v9x_u32 bits,
 #define V9X_D3D_VI_REFUSE_STATE           15ul /* the builder refused */
 #define V9X_D3D_VI_REFUSE_ADDRESS         16ul /* the heap not located */
 #define V9X_D3D_VI_REFUSE_OVERFLOW        17ul /* the stream outgrew its buffer */
+#define V9X_D3D_VI_REFUSE_STENCIL         18ul /* a stencil state not drawn */
+
+/*
+ * Where a D24S8's stencil plane starts in the block d3d_vi.c places for
+ * it (slice 5f4): after the depth's 1D tiles, pitch_bytes a row (of 32-bit
+ * cells) and rows padded to the 8-row tile, on 256 bytes. The plane is a
+ * byte a pixel in the same tile mode, pitch_bytes / 4 x rows.
+ */
+#define V9X_D3D_VI_STENCIL_OFFSET(pitch_bytes, rows) \
+    (((pitch_bytes) * (rows) + V9X_D3D_VI_SURFACE_ALIGN - 1ul) & \
+     ~(V9X_D3D_VI_SURFACE_ALIGN - 1ul))
 
 /* The pixel shader a draw takes (vi_shader.h, v9x_vi_shader_d3d_ps): each
  * op, then each op with Direct3D's specular added. */
@@ -164,6 +195,9 @@ v9x_u32 v9x_d3d_vi_map_shader_unit(const V9X_R3D_TEXTURE *sampler,
 #define V9X_D3D_VI_ROW_ALIGN        64ul
 #define V9X_D3D_VI_DEPTH_TILE_ROWS  8ul
 #define V9X_D3D_VI_DEPTH_PITCH_UNIT 16ul /* 8 pixels of Z16 */
-#define V9X_D3D_VI_TEXTURE_SIDE_MAX 2048ul
+/* Textures to 4096 a side, the PS 3.0 list's minimum (slice 5f3b of
+ * docs\plans\directx9c-shader-model-3.md); it was 2048, which the first
+ * Carrizo bring-up chose and recorded no reason for. The T# takes 16384. */
+#define V9X_D3D_VI_TEXTURE_SIDE_MAX 4096ul
 
 #endif

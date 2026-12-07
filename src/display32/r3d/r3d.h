@@ -154,6 +154,15 @@ typedef struct v9x_r3d_stencil {
     v9x_u32 pass;
     v9x_u32 mask;
     v9x_u32 write_mask;
+    /* DirectX 9's two-sided stencil (slice 5f4 of docs\plans\
+     * directx9c-shader-model-3.md): with two_sided, a counter-clockwise
+     * triangle takes ccw_func and the ccw ops, the reference and masks
+     * shared. Zero from every caller but Direct3D's. */
+    v9x_u32 two_sided;
+    v9x_u32 ccw_func;
+    v9x_u32 ccw_fail;
+    v9x_u32 ccw_zfail;
+    v9x_u32 ccw_pass;
 } V9X_R3D_STENCIL;
 
 #define V9X_R3D_BLEND_ZERO         1ul
@@ -167,6 +176,24 @@ typedef struct v9x_r3d_stencil {
 #define V9X_R3D_BLEND_DESTCOLOR    9ul
 #define V9X_R3D_BLEND_INVDESTCOLOR 10ul
 #define V9X_R3D_BLEND_SRCALPHASAT  11ul
+/* DirectX 9's (d3d9types.h D3DBLEND 12-15), which only the Direct3D
+ * front end states: BOTH* as a source sets both factors; BLENDFACTOR
+ * takes the draw's blend_factor. An engine that does not know them
+ * refuses the draw. */
+#define V9X_R3D_BLEND_BOTHSRCALPHA    12ul
+#define V9X_R3D_BLEND_BOTHINVSRCALPHA 13ul
+#define V9X_R3D_BLEND_BLENDFACTOR     14ul
+#define V9X_R3D_BLEND_INVBLENDFACTOR  15ul
+
+/* D3DBLENDOP 1-5 (d3d9types.h): the source term less the destination
+ * term, the reverse, and the per-channel minimum and maximum, which
+ * Direct3D takes of the colours unscaled. A draw's blend_op of 0 adds,
+ * as ADD does. */
+#define V9X_R3D_BLENDOP_ADD         1ul
+#define V9X_R3D_BLENDOP_SUBTRACT    2ul
+#define V9X_R3D_BLENDOP_REVSUBTRACT 3ul
+#define V9X_R3D_BLENDOP_MIN         4ul
+#define V9X_R3D_BLENDOP_MAX         5ul
 
 #define V9X_R3D_FILTER_NEAREST          1ul
 #define V9X_R3D_FILTER_LINEAR           2ul
@@ -179,6 +206,9 @@ typedef struct v9x_r3d_stencil {
 #define V9X_R3D_ADDRESS_MIRROR 2ul
 #define V9X_R3D_ADDRESS_CLAMP  3ul
 #define V9X_R3D_ADDRESS_BORDER 4ul
+/* D3DTADDRESS_MIRRORONCE (d3d8types.h), only in a texture's address_u
+ * and address_v: the combined `address` never carries it. */
+#define V9X_R3D_ADDRESS_MIRRORONCE 5ul
 
 /* How the texel combines with the fragment colour: D3DTBLEND_*'s numbers.
  * The split into a colour op and an alpha op that the plan describes comes
@@ -263,6 +293,23 @@ typedef struct v9x_r3d_texture {
      * that does not read it draws the DX5 blend as before.
      */
     v9x_u32 alpha_diffuse;
+    /*
+     * Direct3D only: D3DTSS_MIPMAPLODBIAS's float, as its bits, added to
+     * the sampler's level of detail (slice 5f2 of docs\plans\
+     * directx9c-shader-model-3.md); 0 from every other caller, which is
+     * no bias.
+     */
+    v9x_u32 lod_bias;
+    /*
+     * Direct3D only, slice 5f3: each axis's address apart (WRAP to
+     * MIRRORONCE), 0 to take `address`; the anisotropic filter's ratio
+     * (D3DTSS_MAXANISOTROPY) when the minification filter is
+     * ANISOTROPIC, 0 otherwise. `border` is the stage's own colour. 0
+     * from every other caller.
+     */
+    v9x_u32 address_u;
+    v9x_u32 address_v;
+    v9x_u32 anisotropy;
 } V9X_R3D_TEXTURE;
 
 /* A colour combine past the render interface's, which only the Direct3D
@@ -305,6 +352,23 @@ typedef struct v9x_r3d_draw {
     v9x_u32 blend_enable;
     v9x_u32 src_blend;
     v9x_u32 dst_blend;
+    /*
+     * DirectX 9's blending (slice 5f1 of docs\plans\directx9c-shader-
+     * model-3.md), from the Direct3D front end; every other caller leaves
+     * them 0, which means what it meant before. blend_op: a
+     * V9X_R3D_BLENDOP_*, 0 for ADD. blend_factor: D3DRS_BLENDFACTOR's
+     * D3DCOLOR, read only under a BLENDFACTOR factor. color_write_off:
+     * the channels D3DRS_COLORWRITEENABLE leaves alone (RED 1, GREEN 2,
+     * BLUE 4, ALPHA 8), 0 when every channel is written.
+     */
+    v9x_u32 blend_op;
+    v9x_u32 blend_factor;
+    v9x_u32 color_write_off;
+    /* Slice 5f2: D3DRS_DEPTHBIAS and SLOPESCALEDEPTHBIAS, floats as their
+     * bits, Direct3D's offset = slope_bias x the triangle's largest depth
+     * slope + depth_bias, in depth units; 0 from every other caller. */
+    v9x_u32 depth_bias;
+    v9x_u32 slope_bias;
     v9x_u32 alpha_test_enable;
     v9x_u32 alpha_func;
     v9x_u32 alpha_ref;
@@ -355,6 +419,11 @@ typedef struct v9x_r3d_draw {
     /* The stencil test (docs\plans\stencil-buffers.md); enable zero, and
      * every field with it, unless the depth surface has a stencil. */
     V9X_R3D_STENCIL stencil;
+    /* Nonzero when the XRGB8888-layout target keeps an alpha (A8R8G8B8,
+     * framebuffer alpha) on an engine with limits.alpha_targets: its alpha
+     * is written and DESTALPHA reads it. Zero - every other target and
+     * every caller that clears the draw - is Direct3D's alpha of one. */
+    v9x_u32 target_alpha;
 } V9X_R3D_DRAW;
 
 /*
@@ -402,6 +471,35 @@ int v9x_r3d_clip_wide_floats(const float *triangle, v9x_u32 floats,
                              float guard_limit, const V9X_R3D_RECT *rect,
                              float *scratch, float *result);
 
+/*
+ * Slice 5f6 of docs\plans\directx9c-shader-model-3.md: pre-transformed
+ * vertices cut to Direct3D's depth range, 0 <= sz <= 1, for a device
+ * that claims D3DPMISCCAPS_CLIPTLVERTS (the runtime then leaves the cut
+ * to it; measured, docs\decisions\2026-12-07-ps30-caps-5f6-points.md).
+ *
+ * v9x_r3d_depth_inside: whether every sz of count vertices is in the
+ * range, ends included, -0 too; decided from the bits, so a NaN is
+ * outside (r3d_clip.c says why no float comparison can be trusted with
+ * one). v9x_r3d_clip_depth: the triangle cut to the two planes, its
+ * polygon into result (V9X_R3D_CLIP_MAX_VERTICES); the count, 0 when
+ * nothing is left, -1 for a sz that is not finite. sz, rhw and the
+ * position are linear in screen space, so the cut is where sz crosses
+ * the plane along an edge; coordinates are perspective-correct there,
+ * as at a screen edge (v9x_r3d_clip_triangle).
+ */
+int v9x_r3d_depth_inside(const V9X_R3D_VERTEX *vertices, v9x_u32 count);
+int v9x_r3d_clip_depth(const V9X_R3D_VERTEX *triangle,
+                       V9X_R3D_VERTEX *result);
+
+/* The same for wide vertices of floats floats each (5 to
+ * V9X_R3D_WIDE_MAX_FLOATS), every attribute after rhw perspective-
+ * correct; scratch and result as for v9x_r3d_clip_wide_floats. -1 also
+ * for a width out of range. */
+int v9x_r3d_depth_inside_wide(const float *vertices, v9x_u32 count,
+                              v9x_u32 floats);
+int v9x_r3d_clip_depth_wide(const float *triangle, v9x_u32 floats,
+                            float *scratch, float *result);
+
 typedef struct v9x_r3d_shader {
     const V9X_PS11_PROGRAM *program;
     v9x_u32 serial;
@@ -417,7 +515,7 @@ typedef struct v9x_r3d_shader {
  *
  * program: the parsed shader (velocity9x/shader9.h), its dcl naming each
  * sampler's type; serial names it while it lives, for an engine's kernel
- * cache. constants: c0-c31 as the application set them, before the
+ * cache. constants: c0-c223 as the application set them, before the
  * shader's def, which the engine applies. texture[N]: sampler N's texture
  * as `texture` is described, object null for none.
  *
@@ -427,7 +525,7 @@ typedef struct v9x_r3d_shader {
  * v9x_r3d_clip_wide_floats clips them.
  */
 #define V9X_R3D_SHADER9_SAMPLERS  16u
-#define V9X_R3D_SHADER9_CONSTANTS 32u
+#define V9X_R3D_SHADER9_CONSTANTS 224u  /* ps_3_0's; 2.0 reads 32 */
 #define V9X_R3D_SHADER9_FLOATS    48u
 #define V9X_R3D_SHADER9_BUMP      8u
 
@@ -440,6 +538,10 @@ typedef struct v9x_r3d_shader9 {
     const V9X_SM_PROGRAM *program;
     v9x_u32 serial;
     const float (*constants)[4];
+    /* i0-i15 and b0-b15 as the application set them, before the
+     * shader's defi and defb (pixel shader 3.0). */
+    const v9x_s32 (*ints)[4];
+    const v9x_u32 *bools;
     V9X_R3D_TEXTURE texture[V9X_R3D_SHADER9_SAMPLERS];
     float bump[V9X_R3D_SHADER9_BUMP][4];
     float luminance[V9X_R3D_SHADER9_BUMP][2];
@@ -591,6 +693,9 @@ typedef struct v9x_r3d_clear {
     v9x_u32 rect_count;
     /* 4 for a 32-bit depth cell, written whole; 0 or 2 for 16-bit. */
     v9x_u32 depth_bytes;
+    /* Nonzero for an XRGB8888-layout target that keeps an alpha
+     * (A8R8G8B8): color_value's top byte is written there, not zero. */
+    v9x_u32 alpha;
 } V9X_R3D_CLEAR;
 
 int v9x_r3d_clear(const V9X_R3D_CLEAR *clear);

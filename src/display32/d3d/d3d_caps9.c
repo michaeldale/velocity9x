@@ -70,6 +70,37 @@ void v9x_d3d_caps9_ps20(V9X_D3D_CAPS9_TAIL *tail)
     tail->MaxPShaderInstructionsExecuted = V9X_D3D_CAPS9_PS20_SLOTS;
 }
 
+/*
+ * ps_3_0's limits (um\d3dhal.h 2424-2494; Microsoft Learn's ps_3_0 page),
+ * which are the PS 3.0 list's least:
+ * - D3DPS20CAPS ARBITRARYSWIZZLE, GRADIENTINSTRUCTIONS, PREDICATION,
+ *   NODEPENDENTREADLIMIT and NOTEXINSTRUCTIONLIMIT (1, 2, 4, 8, 10h),
+ *   which ps_3_0 implies;
+ * - if/else nested 24 deep and loops 4 (the lowering's own stack holds
+ *   V9X_VI_PS20_NEST, 32, of either);
+ * - 32 temporaries (r0-r31, slice 5e) and 512 slots (the 512-slot
+ *   storage);
+ * - 65535 instructions executed: the GCN kernel has no count, so the
+ *   bound is the shader's own loops.
+ */
+#define V9X_D3D_CAPS9_PS30_CAPS          0x0000001ful
+#define V9X_D3D_CAPS9_PS30_DYNAMIC_DEPTH 24ul
+#define V9X_D3D_CAPS9_PS30_STATIC_DEPTH  4ul
+#define V9X_D3D_CAPS9_PS30_TEMPS         32ul
+#define V9X_D3D_CAPS9_PS30_SLOTS         512ul
+#define V9X_D3D_CAPS9_PS30_EXECUTED      65535ul
+
+void v9x_d3d_caps9_ps30(V9X_D3D_CAPS9_TAIL *tail)
+{
+    tail->PS20Caps = V9X_D3D_CAPS9_PS30_CAPS;
+    tail->PS20DynamicFlowControlDepth = V9X_D3D_CAPS9_PS30_DYNAMIC_DEPTH;
+    tail->PS20NumTemps = V9X_D3D_CAPS9_PS30_TEMPS;
+    tail->PS20StaticFlowControlDepth = V9X_D3D_CAPS9_PS30_STATIC_DEPTH;
+    tail->PS20NumInstructionSlots = V9X_D3D_CAPS9_PS30_SLOTS;
+    tail->MaxPShaderInstructionsExecuted = V9X_D3D_CAPS9_PS30_EXECUTED;
+    tail->MaxPixelShader30InstructionSlots = V9X_D3D_CAPS9_PS30_SLOTS;
+}
+
 /* Dynamic textures: the debug runtime disables a DDI 9 HAL without them,
  * "DX9 Device must support dynamic textures and support at least 1
  * NumSimultaneousRTs" (the 4570, boot 348). Every texture here is
