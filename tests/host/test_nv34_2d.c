@@ -252,6 +252,197 @@ static void test_copy(void)
     CHECK(op.words[3] == 0x00400000ul && op.words[4] == 0x00800000ul);
 }
 
+/* A raster operation's request on a 1024-byte pitch at 8 MiB. */
+static void rop_request(struct v9x_nv34_rop *rop, unsigned long bpp,
+                        unsigned long code)
+{
+    memset(rop, 0, sizeof(*rop));
+    rop->limit_bytes = PUSH_AT;
+    rop->offset = 0x00800000ul;
+    rop->pitch_bytes = 1024ul;
+    rop->bytes_per_pixel = bpp;
+    rop->rop = code;
+    rop->left = 16ul;
+    rop->top = 3ul;
+    rop->width = 40ul;
+    rop->height = 9ul;
+}
+
+/*
+ * Fills that read no pattern, and solid brushes: no pattern words. DSTINVERT
+ * goes as it is; a solid PATINVERT becomes SRCINVERT with the brush as the
+ * rectangle colour, the pixel alone. ROP CCh is restored last.
+ */
+static void test_rop_fill_solid(void)
+{
+    struct v9x_nv34_rop rop;
+    struct v9x_nv34_op op;
+
+    rop_request(&rop, 2ul, 0x55ul);
+    CHECK(v9x_nv34_build_rop(&rop, &op) == V9X_STATUS_OK);
+    CHECK(op.count == 16ul);
+    CHECK(op.words[0] == 0x00100300ul && op.words[1] == 4ul);
+    CHECK(op.words[5] == 0x00042300ul && op.words[6] == 0x55ul);
+    CHECK(op.words[7] == 0x0004c300ul && op.words[8] == 1ul);
+    CHECK(op.words[11] == 0x0008c400ul);
+    CHECK(op.words[12] == 0x00100003ul && op.words[13] == 0x00280009ul);
+    CHECK(op.words[14] == 0x00042300ul && op.words[15] == 0xccul);
+
+    rop_request(&rop, 2ul, 0x5aul);
+    rop.pattern_kind = V9X_NV34_PATTERN_SOLID;
+    rop.pattern_one = 0x1234abcdul;
+    CHECK(v9x_nv34_build_rop(&rop, &op) == V9X_STATUS_OK);
+    CHECK(op.count == 16ul);
+    CHECK(op.words[6] == 0x66ul);
+    CHECK(op.words[10] == 0xabcdul);
+
+    /* PATCOPY to SRCCOPY; at 32 bpp the colour's top byte goes. */
+    rop_request(&rop, 4ul, 0xf0ul);
+    rop.pattern_kind = V9X_NV34_PATTERN_SOLID;
+    rop.pattern_one = 0xff102030ul;
+    CHECK(v9x_nv34_build_rop(&rop, &op) == V9X_STATUS_OK);
+    CHECK(op.words[1] == 6ul && op.words[6] == 0xccul);
+    CHECK(op.words[8] == 3ul && op.words[10] == 0x00102030ul);
+
+    /* Every ROP that reads the pattern rewrites to one that reads the
+     * source and not the pattern, and keeps the destination's role. */
+    {
+        unsigned long code;
+
+        for (code = 0ul; code < 0x100ul; ++code) {
+            if (((code >> 2) ^ code) & 0x33ul) {
+                continue;   /* reads the source: not a fill */
+            }
+            rop_request(&rop, 1ul, code);
+            rop.pattern_kind = V9X_NV34_PATTERN_SOLID;
+            CHECK(v9x_nv34_build_rop(&rop, &op) == V9X_STATUS_OK);
+            if ((((code >> 4) ^ code) & 0x0ful) != 0ul) {
+                unsigned long out = op.words[6];
+                unsigned long index;
+
+                CHECK((((out >> 4) ^ out) & 0x0ful) == 0ul);
+                for (index = 0ul; index < 8ul; ++index) {
+                    unsigned long s = (index >> 1) & 1ul;
+                    unsigned long d = index & 1ul;
+
+                    CHECK(((out >> index) & 1ul) ==
+                          ((code >> ((s << 2) | d)) & 1ul));
+                }
+            } else {
+                CHECK(op.words[6] == code);
+            }
+        }
+    }
+}
+
+/* Colour and mono patterns, at each depth's method and packing. */
+static void test_rop_patterns(void)
+{
+    static unsigned char bits[256];
+    static unsigned char mono[32];
+    struct v9x_nv34_rop rop;
+    struct v9x_nv34_op op;
+    unsigned long i;
+
+    for (i = 0ul; i < sizeof(bits); ++i) {
+        bits[i] = (unsigned char)i;
+    }
+    memset(mono, 0, sizeof(mono));
+    mono[0] = 0x80u;        /* row 0: leftmost pixel */
+    mono[4] = 0x01u;        /* row 1: rightmost pixel */
+    mono[28] = 0xa5u;       /* row 7 */
+
+    /* 32 bpp colour, halftone brush: TYPE 2, 64 X8R8G8B8 cells, top byte
+     * dropped, then the rectangle. */
+    rop_request(&rop, 4ul, 0x5aul);
+    rop.pattern_kind = V9X_NV34_PATTERN_COLOR;
+    rop.pattern = bits;
+    CHECK(v9x_nv34_build_rop(&rop, &op) == V9X_STATUS_OK);
+    CHECK(op.count == 83ul);
+    CHECK(op.words[5] == 0x0004430cul && op.words[6] == 2ul);
+    CHECK(op.words[7] == 0x01004700ul);
+    CHECK(op.words[8] == 0x00020100ul);
+    CHECK(op.words[71] == 0x00fefdfcul);
+    CHECK(op.words[72] == 0x00042300ul && op.words[73] == 0x5aul);
+    CHECK(op.words[81] == 0x00042300ul && op.words[82] == 0xccul);
+
+    /* 16 bpp colour: 32 R5G6B5 words, as packed. */
+    rop_request(&rop, 2ul, 0xf0ul);
+    rop.pattern_kind = V9X_NV34_PATTERN_COLOR;
+    rop.pattern = bits;
+    CHECK(v9x_nv34_build_rop(&rop, &op) == V9X_STATUS_OK);
+    CHECK(op.count == 51ul);
+    CHECK(op.words[7] == 0x00804500ul && op.words[8] == 0x03020100ul);
+    CHECK(op.words[39] == 0x7f7e7d7cul);
+
+    /* 8 bpp mono: 16 Y8 words, bit 7 leftmost, 0 bits zero colour. */
+    rop_request(&rop, 1ul, 0xf0ul);
+    rop.pattern_kind = V9X_NV34_PATTERN_MONO;
+    rop.pattern = mono;
+    rop.pattern_zero = 0x11111111ul;
+    rop.pattern_one = 0x22222222ul;
+    CHECK(v9x_nv34_build_rop(&rop, &op) == V9X_STATUS_OK);
+    CHECK(op.count == 35ul);
+    CHECK(op.words[7] == 0x00404400ul);
+    CHECK(op.words[8] == 0x11111122ul && op.words[9] == 0x11111111ul);
+    CHECK(op.words[10] == 0x11111111ul && op.words[11] == 0x22111111ul);
+    /* Row 7, A5h: 1 0 1 0 0 1 0 1. */
+    CHECK(op.words[22] == 0x11221122ul && op.words[23] == 0x22112211ul);
+
+    /* 16 bpp mono. */
+    rop_request(&rop, 2ul, 0x5aul);
+    rop.pattern_kind = V9X_NV34_PATTERN_MONO;
+    rop.pattern = mono;
+    rop.pattern_zero = 0x00001111ul;
+    rop.pattern_one = 0x00002222ul;
+    CHECK(v9x_nv34_build_rop(&rop, &op) == V9X_STATUS_OK);
+    CHECK(op.words[8] == 0x11112222ul && op.words[12] == 0x11111111ul);
+    CHECK(op.words[15] == 0x22221111ul);
+
+    /* A ROP that reads the pattern needs one. */
+    rop_request(&rop, 2ul, 0x5aul);
+    CHECK(v9x_nv34_build_rop(&rop, &op) == V9X_STATUS_UNSUPPORTED);
+    rop.pattern_kind = V9X_NV34_PATTERN_MONO;
+    CHECK(v9x_nv34_build_rop(&rop, &op) == V9X_STATUS_UNSUPPORTED);
+}
+
+/* Copies with a ROP: through the blit object, source checked. */
+static void test_rop_copy(void)
+{
+    struct v9x_nv34_rop rop;
+    struct v9x_nv34_op op;
+
+    rop_request(&rop, 4ul, 0x66ul);
+    rop.copy = 1ul;
+    rop.source_left = 100ul;
+    rop.source_top = 50ul;
+    CHECK(v9x_nv34_build_rop(&rop, &op) == V9X_STATUS_OK);
+    CHECK(op.count == 13ul);
+    CHECK(op.words[1] == 6ul && op.words[6] == 0x66ul);
+    CHECK(op.words[7] == 0x000ca300ul && op.words[8] == 0x00320064ul);
+    CHECK(op.words[9] == 0x00030010ul && op.words[10] == 0x00090028ul);
+    CHECK(op.words[12] == 0xccul);
+
+    /* A solid brush on a copy goes as a pattern: MERGECOPY. */
+    rop.rop = 0xc0ul;
+    rop.pattern_kind = V9X_NV34_PATTERN_SOLID;
+    rop.pattern_one = 0x00abcdeful;
+    CHECK(v9x_nv34_build_rop(&rop, &op) == V9X_STATUS_OK);
+    CHECK(op.count == 80ul);
+    CHECK(op.words[8] == 0x00abcdeful && op.words[71] == 0x00abcdeful);
+
+    /* A copy whose ROP reads no source, a fill that reads one, and a
+     * source past the limit: refused. */
+    rop.rop = 0x55ul;
+    CHECK(v9x_nv34_build_rop(&rop, &op) == V9X_STATUS_UNSUPPORTED);
+    rop.rop = 0x66ul;
+    rop.copy = 0ul;
+    CHECK(v9x_nv34_build_rop(&rop, &op) == V9X_STATUS_UNSUPPORTED);
+    rop.copy = 1ul;
+    rop.source_top = 0x7ff0ul;
+    CHECK(v9x_nv34_build_rop(&rop, &op) == V9X_STATUS_UNSUPPORTED);
+}
+
 unsigned int v9x_run_nv34_2d_tests(void)
 {
     failures = 0u;
@@ -260,5 +451,8 @@ unsigned int v9x_run_nv34_2d_tests(void)
     test_fill();
     test_fill_refusals();
     test_copy();
+    test_rop_fill_solid();
+    test_rop_patterns();
+    test_rop_copy();
     return failures;
 }

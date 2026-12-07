@@ -17,17 +17,35 @@
 #define V9X_GDI_NV34_DONE       1u
 
 /*
- * Gate 8: build a fill (copy 0, colour the pixel alone) or a screen copy
- * (copy 1) on the screen surface at base, pitch and surface_bytes, into
- * op. 1 when nv34_2d.c's builder takes it; 0 and nothing built otherwise.
+ * What gate 5 makes of a ROP (v9x_gdi_nv34_classify): 0 for the plain fill
+ * of BLACKNESS, WHITENESS or a solid PATCOPY (the colour from gdi_accel.c);
+ * PLAIN_COPY for SRCCOPY; any other ROP is ROP_FILL or, when it reads the
+ * source, ROP_COPY, with the ROP in the low byte.
+ */
+#define V9X_GDI_NV34_PLAIN_COPY 0x0001u
+#define V9X_GDI_NV34_ROP_FILL   0x0100u
+#define V9X_GDI_NV34_ROP_COPY   0x0200u
+
+WORD V9X_NV34_FAR v9x_gdi_nv34_classify(WORD rop256,
+                                        const V9X_DIB_BRUSH FAR *brush);
+
+/*
+ * Gate 8: build the class's operation on the screen surface at base,
+ * pitch and surface_bytes, into op: the plain fill (colour the pixel
+ * alone) or copy, or any other ROP through nv34_2d.c's v9x_nv34_build_rop
+ * with the brush and the DC's DRAWMODE as its pattern. A copy reads the
+ * screen at source_x, source_y. 1 when the builder takes it; 0 and nothing
+ * built otherwise.
  */
 WORD V9X_NV34_FAR v9x_gdi_nv34_prepare(DWORD base, DWORD pitch,
                                        DWORD surface_bytes,
-                                       WORD bytes_per_pixel, WORD copy,
+                                       WORD bytes_per_pixel, WORD rop_class,
                                        WORD source_x, WORD source_y,
                                        WORD destination_x,
                                        WORD destination_y, WORD width,
                                        WORD height, DWORD color,
+                                       const V9X_DIB_BRUSH FAR *brush,
+                                       LPVOID draw_mode,
                                        struct v9x_nv34_op *op);
 
 /*

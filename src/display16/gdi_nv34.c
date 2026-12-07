@@ -27,16 +27,118 @@ extern void FAR PASCAL V9xWcDrain(void);
 #define V9X_GDI_NV34_PUT_SPINS  0x00010000ul
 #define V9X_GDI_NV34_IDLE_SPINS 0x00100000ul
 
+/* The four ROPs gdi_accel.c's gate 5 names (BLACKNESS, SRCCOPY, PATCOPY,
+ * WHITENESS), which keep the fill and copy they had. */
+#define V9X_GDI_NV34_BLACKNESS  0x00u
+#define V9X_GDI_NV34_SRCCOPY    0xccu
+#define V9X_GDI_NV34_PATCOPY    0xf0u
+#define V9X_GDI_NV34_WHITENESS  0xffu
+
+WORD V9X_NV34_FAR v9x_gdi_nv34_classify(WORD rop256,
+                                        const V9X_DIB_BRUSH FAR *brush)
+{
+    if (rop256 == V9X_GDI_NV34_SRCCOPY) {
+        return V9X_GDI_NV34_PLAIN_COPY;
+    }
+    if (rop256 == V9X_GDI_NV34_BLACKNESS ||
+        rop256 == V9X_GDI_NV34_WHITENESS ||
+        (rop256 == V9X_GDI_NV34_PATCOPY && brush != 0 &&
+         brush->BrushStyle == V9X_BRUSH_STYLE_SOLID &&
+         (brush->BrushFlags & V9X_BRUSH_COLORSOLID) != 0u)) {
+        return 0u;
+    }
+    /* The ternary index is 4P + 2S + D: bits 2, 3, 6, 7 are S set. */
+    return (((rop256 >> 2) ^ rop256) & 0x33u) != 0u
+               ? (WORD)(V9X_GDI_NV34_ROP_COPY | rop256)
+               : (WORD)(V9X_GDI_NV34_ROP_FILL | rop256);
+}
+
+/* Any other ROP: nv34_2d.c's v9x_nv34_build_rop, the brush as its
+ * pattern. */
+static WORD v9x_gdi_nv34_prepare_rop(DWORD base, DWORD pitch,
+                                     DWORD surface_bytes,
+                                     WORD bytes_per_pixel, WORD rop_class,
+                                     WORD source_x, WORD source_y,
+                                     WORD destination_x, WORD destination_y,
+                                     WORD width, WORD height,
+                                     const V9X_DIB_BRUSH FAR *brush,
+                                     LPVOID draw_mode,
+                                     struct v9x_nv34_op *op)
+{
+    struct v9x_nv34_rop request;
+    const V9X_DIB_BRUSH8 FAR *brush8 = (const V9X_DIB_BRUSH8 FAR *)brush;
+
+    request.limit_bytes = surface_bytes;
+    request.offset = base;
+    request.pitch_bytes = pitch;
+    request.bytes_per_pixel = bytes_per_pixel;
+    request.rop = (unsigned long)(rop_class & 0x00ffu);
+    request.copy = (rop_class & V9X_GDI_NV34_ROP_COPY) != 0u ? 1ul : 0ul;
+    request.source_left = source_x;
+    request.source_top = source_y;
+    request.left = destination_x;
+    request.top = destination_y;
+    request.width = width;
+    request.height = height;
+    request.pattern = 0;
+    request.pattern_zero = 0ul;
+    request.pattern_one = 0ul;
+
+    /*
+     * The brush as the reference driver reads it (98DDK s3v S3BLT.ASM
+     * PatternBlt): a COLORSOLID brush is the first dword of its rendered
+     * pattern; any other BS_SOLID (dithered) and a colour BS_PATTERN are
+     * the rendered 8x8 pattern at the screen's depth; a PATTERNMONO
+     * BS_PATTERN is the mono bits, a byte every 4, coloured at draw time
+     * by the DC's physical colours, a set bit the background. Hollow and
+     * hatched brushes carry no pattern here: a ROP that reads one goes to
+     * the DIB Engine (s3v draws hatches from FgColor, which this driver
+     * found holds a logical colour).
+     */
+    request.pattern_kind = V9X_NV34_PATTERN_NONE;
+    if (brush == 0) {
+        /* No brush: only ROPs that read none are built. */
+    } else if (brush->BrushStyle == V9X_BRUSH_STYLE_SOLID &&
+               (brush->BrushFlags & V9X_BRUSH_COLORSOLID) != 0u) {
+        request.pattern_kind = V9X_NV34_PATTERN_SOLID;
+        request.pattern_one =
+            ((const V9X_DIB_BRUSH_SOLID FAR *)brush)->Bits;
+    } else if (brush->BrushStyle == V9X_BRUSH_STYLE_SOLID ||
+               (brush->BrushStyle == V9X_BRUSH_STYLE_PATTERN &&
+                (brush->BrushFlags & V9X_BRUSH_PATTERNMONO) == 0u)) {
+        request.pattern_kind = V9X_NV34_PATTERN_COLOR;
+        request.pattern = brush8->Bits;
+    } else if (brush->BrushStyle == V9X_BRUSH_STYLE_PATTERN &&
+               draw_mode != 0) {
+        const V9X_DRAWMODE FAR *mode = (const V9X_DRAWMODE FAR *)draw_mode;
+
+        request.pattern_kind = V9X_NV34_PATTERN_MONO;
+        request.pattern = brush8->Mono;
+        request.pattern_zero = mode->TextColor;
+        request.pattern_one = mode->bkColor;
+    }
+    return v9x_nv34_build_rop(&request, op) == V9X_STATUS_OK ? 1u : 0u;
+}
+
 WORD V9X_NV34_FAR v9x_gdi_nv34_prepare(DWORD base, DWORD pitch,
                                        DWORD surface_bytes,
-                                       WORD bytes_per_pixel, WORD copy,
+                                       WORD bytes_per_pixel, WORD rop_class,
                                        WORD source_x, WORD source_y,
                                        WORD destination_x,
                                        WORD destination_y, WORD width,
                                        WORD height, DWORD color,
+                                       const V9X_DIB_BRUSH FAR *brush,
+                                       LPVOID draw_mode,
                                        struct v9x_nv34_op *op)
 {
-    if (copy != 0u) {
+    if (rop_class >= V9X_GDI_NV34_ROP_FILL) {
+        return v9x_gdi_nv34_prepare_rop(base, pitch, surface_bytes,
+                                        bytes_per_pixel, rop_class, source_x,
+                                        source_y, destination_x,
+                                        destination_y, width, height, brush,
+                                        draw_mode, op);
+    }
+    if (rop_class == V9X_GDI_NV34_PLAIN_COPY) {
         struct v9x_nv34_copy request;
 
         request.limit_bytes = surface_bytes;
