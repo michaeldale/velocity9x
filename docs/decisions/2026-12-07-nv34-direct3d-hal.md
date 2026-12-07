@@ -323,6 +323,53 @@ draws, 2 TEXTURE_FORMAT refusals (unchanged).
 Not measured: stencil through a game (shadow volumes); back-face (two-
 sided) stencil, which DDI 9 can ask for and this does not state.
 
+## First game: Half-Life, and where its time goes (boot 47)
+
+Evidence: [`hl1/`](../probe/m-28dfmk-nv34-fx5200-2026-12-06/hl1/). Same
+boot and HAL as the stencil run (2E047598…).
+
+Half-Life 1.1.1.0 (the owner's install, C:\Games\Half-Life), Direct3D
+(EngineType 3 for the run, put back to the owner's 2, OpenGL, after),
+1024x768x16, `mwd5` timedemo (tests/benchmarks/hl1), started from the
+menu's Console as the recipe says:
+
+| Run | Frames | Seconds | fps |
+|---|---:|---:|---:|
+| 1 (cold) | 394 | 49.544 | 7.953 |
+| 2 | 393 | 48.367 | 8.125 |
+| 3 | 393 | 41.309 | **9.514** |
+| profiled (cold) | 394 | 47.274 | 8.334 |
+
+It drew: the HAL snapshot after run 1 shows 76,019 draws and 2,445,419
+triangles on this boot, with the same 2 refusals as before. The console
+over the game's background was right on screen. It is slow.
+
+V9XPROF over the profiled run (86,702 samples) puts 70.8 % in
+V9XHAL.DLL. The report's names are the previous public symbol for
+statics. Bucketed against `wdis` listings of the same build's objects:
+- 34.6 % in eng_nv34's `v9x_nv34_emit_words`: the CPU writing the push
+  buffer, which is in video memory and written uncached (no
+  write-combining on this machine: it froze it,
+  `2026-12-06-nv34-no-shadow-freezes.md`). A textured, fogged vertex is
+  five 4F attributes, 25 words.
+- 12.8 % in `v9x_nv34_read32`: register reads, chiefly the idle polls,
+  since every batch waits for the engine to be idle before writing (the
+  shared-channel rule with GDI's 16-bit arm).
+- 11.1 % in d3d_nv34.c's own code (attributed to map_draw2), 3.7 % in
+  the builder, the core's clip and DrawPrimitives2 path a few percent.
+
+So the engine is not the limit: half the frame is the CPU feeding it
+over uncached PCI and waiting on it. Three ways in, cheapest first:
+1. Fewer words a vertex: colour and specular as one packed word each,
+   texture coordinates as 2F. That is about half the writes; the packed
+   and 2F attribute methods need a probe first.
+2. The push buffer in system memory, fetched by the engine over PCI
+   (already on the owed list): CPU writes become cached.
+3. No idle wait per batch: write while the engine runs, tracking GET.
+   That changes the shared-channel protocol with the 16-bit GDI arm.
+
+No 3DMark is installed on M-28DFMK.
+
 ## Not done
 
 - PS 1.x; two-sided stencil.
