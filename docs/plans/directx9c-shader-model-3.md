@@ -768,8 +768,9 @@ Each step names its gate. A step that touches code ends with
        - Clean HAL: every V9XD9 row passes at PS 3.0, the SM3 rows
          without a measurement claim; V9XD32 passes; the debug runtime
          takes the claim with no error.
-       - Open: premise 4 (an SM3 title with VS 0), shaders at the
-         nesting and instruction bounds.
+       - V9XD9 `Sm3Limits` (2026-12-07): 24 nested dynamic ifs and
+         four nested loops (28561 iterations) draw right on the card.
+       - Open: premise 4 (an SM3 title with VS 0).
 
 5. **Hardware vertex shaders, only if step 4 shows they are needed.**
    VS 2.0/3.0 on GCN's VS stage: declarations (71-73), multiple streams,

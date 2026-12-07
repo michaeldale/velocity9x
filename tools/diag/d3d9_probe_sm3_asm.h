@@ -151,4 +151,114 @@ static const DWORD d9_sm3_c40_ps[] = {
     0x0000fffful
 };
 
+/*
+ * Sm3Limits (after the PS 3.0 claim): the claimed flow-control depths
+ * held to. Both draw green when right.
+ *
+ * d9_sm3_nest24_ps: 24 nested if_gt r1.x, c2.y (1 > 0), the
+ * PS20DynamicFlowControlDepth claimed, green written only inside the
+ * innermost, over red.
+ *
+ *   def c0, 0, 1, 0, 1     green
+ *   def c1, 1, 0, 0, 1     red
+ *   def c2, 1, 0, 0, 0
+ *   mov r0, c1
+ *   mov r1, c2
+ *   if_gt r1.x, c2.y  (x24)
+ *     mov r0, c0
+ *   endif             (x24)
+ *   mov oC0, r0
+ *
+ * d9_sm3_nest24_false_ps: the same over green, its 24th if_lt (1 < 0)
+ * false, red written inside it: green unless the false branch runs.
+ */
+#define D9_SM3_IF_GT_R1X_C2Y 0x02010029ul, 0x80000001ul, 0xa0550002ul
+#define D9_SM3_IF_LT_R1X_C2Y 0x02040029ul, 0x80000001ul, 0xa0550002ul
+#define D9_SM3_ENDIF         0x0000002bul
+#define D9_SM3_IF_GT_X4 \
+    D9_SM3_IF_GT_R1X_C2Y, D9_SM3_IF_GT_R1X_C2Y, \
+    D9_SM3_IF_GT_R1X_C2Y, D9_SM3_IF_GT_R1X_C2Y
+#define D9_SM3_ENDIF_X4 D9_SM3_ENDIF, D9_SM3_ENDIF, D9_SM3_ENDIF, D9_SM3_ENDIF
+#define D9_SM3_NEST_HEAD \
+    0xffff0300ul, \
+    0x05000051ul, 0xa00f0000ul, \
+        0x00000000ul, 0x3f800000ul, 0x00000000ul, 0x3f800000ul, \
+    0x05000051ul, 0xa00f0001ul, \
+        0x3f800000ul, 0x00000000ul, 0x00000000ul, 0x3f800000ul, \
+    0x05000051ul, 0xa00f0002ul, \
+        0x3f800000ul, 0x00000000ul, 0x00000000ul, 0x00000000ul
+
+static const DWORD d9_sm3_nest24_ps[] = {
+    D9_SM3_NEST_HEAD,
+    0x02000001ul, 0x800f0000ul, 0xa0e40001ul,
+    0x02000001ul, 0x800f0001ul, 0xa0e40002ul,
+    D9_SM3_IF_GT_X4, D9_SM3_IF_GT_X4, D9_SM3_IF_GT_X4,
+    D9_SM3_IF_GT_X4, D9_SM3_IF_GT_X4, D9_SM3_IF_GT_X4,
+    0x02000001ul, 0x800f0000ul, 0xa0e40000ul,
+    D9_SM3_ENDIF_X4, D9_SM3_ENDIF_X4, D9_SM3_ENDIF_X4,
+    D9_SM3_ENDIF_X4, D9_SM3_ENDIF_X4, D9_SM3_ENDIF_X4,
+    0x02000001ul, 0x800f0800ul, 0x80e40000ul,
+    0x0000fffful
+};
+
+static const DWORD d9_sm3_nest24_false_ps[] = {
+    D9_SM3_NEST_HEAD,
+    0x02000001ul, 0x800f0000ul, 0xa0e40000ul,
+    0x02000001ul, 0x800f0001ul, 0xa0e40002ul,
+    D9_SM3_IF_GT_X4, D9_SM3_IF_GT_X4, D9_SM3_IF_GT_X4,
+    D9_SM3_IF_GT_X4, D9_SM3_IF_GT_X4,
+    D9_SM3_IF_GT_R1X_C2Y, D9_SM3_IF_GT_R1X_C2Y, D9_SM3_IF_GT_R1X_C2Y,
+    D9_SM3_IF_LT_R1X_C2Y,
+    0x02000001ul, 0x800f0000ul, 0xa0e40001ul,
+    D9_SM3_ENDIF_X4, D9_SM3_ENDIF_X4, D9_SM3_ENDIF_X4,
+    D9_SM3_ENDIF_X4, D9_SM3_ENDIF_X4, D9_SM3_ENDIF_X4,
+    0x02000001ul, 0x800f0800ul, 0x80e40000ul,
+    0x0000fffful
+};
+
+/*
+ * d9_sm3_loop4_ps: four loops nested, the PS20StaticFlowControlDepth
+ * claimed, each 13 times (defi i0, 13, 0, 1), counting the innermost
+ * body: 13^4 = 28561 adds and as many endloops, under the 65535
+ * instructions executed claimed. Green if the count is exact, else red.
+ *
+ *   def c0, 0, 1, 0, 1
+ *   def c1, 1, 0, 0, 1
+ *   def c3, 1, 28561, 0, 0
+ *   defi i0, 13, 0, 1, 0
+ *   mov r0, c1
+ *   mov r2, c3.z
+ *   loop aL, i0  (x4)
+ *     add r2.x, r2.x, c3.x
+ *   endloop      (x4)
+ *   if_eq r2.x, c3.y
+ *     mov r0, c0
+ *   endif
+ *   mov oC0, r0
+ */
+#define D9_SM3_LOOP_I0  0x0200001bul, 0xf0e40800ul, 0xf0e40000ul
+#define D9_SM3_ENDLOOP  0x0000001dul
+#define D9_SM3_LOOP4_COUNT 28561ul
+
+static const DWORD d9_sm3_loop4_ps[] = {
+    0xffff0300ul,
+    0x05000051ul, 0xa00f0000ul,
+        0x00000000ul, 0x3f800000ul, 0x00000000ul, 0x3f800000ul,
+    0x05000051ul, 0xa00f0001ul,
+        0x3f800000ul, 0x00000000ul, 0x00000000ul, 0x3f800000ul,
+    0x05000051ul, 0xa00f0003ul,
+        0x3f800000ul, 0x46df2200ul, 0x00000000ul, 0x00000000ul,
+    0x05000030ul, 0xf00f0000ul, 13ul, 0ul, 1ul, 0ul,
+    0x02000001ul, 0x800f0000ul, 0xa0e40001ul,
+    0x02000001ul, 0x800f0002ul, 0xa0aa0003ul,
+    D9_SM3_LOOP_I0, D9_SM3_LOOP_I0, D9_SM3_LOOP_I0, D9_SM3_LOOP_I0,
+    0x03000002ul, 0x80010002ul, 0x80000002ul, 0xa0000003ul,
+    D9_SM3_ENDLOOP, D9_SM3_ENDLOOP, D9_SM3_ENDLOOP, D9_SM3_ENDLOOP,
+    0x02020029ul, 0x80000002ul, 0xa0550003ul,
+    0x02000001ul, 0x800f0000ul, 0xa0e40000ul,
+    D9_SM3_ENDIF,
+    0x02000001ul, 0x800f0800ul, 0x80e40000ul,
+    0x0000fffful
+};
+
 #endif

@@ -2460,6 +2460,14 @@ unsigned int v9x_run_vi_ps20_tests(void)
     CHECK_PS("V9XD9's hand ps_3_0 Sm3Constants smallest: mov oC0, c40",
              d9_sm3_c40_ps, TOLERANCE, 0ul);
     CHECK(last_info.table_dwords == V9X_VI_PS20_TABLE30_DWORDS);
+    /* Sm3Limits: the claimed depths, 24 dynamic ifs and 4 loops of 13
+     * (28561 iterations). */
+    CHECK_PS("V9XD9's hand ps_3_0 Sm3Limits: 24 nested ifs, true",
+             d9_sm3_nest24_ps, TOLERANCE, 0ul);
+    CHECK_PS("V9XD9's hand ps_3_0 Sm3Limits: 24 nested ifs, last false",
+             d9_sm3_nest24_false_ps, TOLERANCE, 0ul);
+    CHECK_PS("V9XD9's hand ps_3_0 Sm3Limits: 4 nested loops of 13",
+             d9_sm3_loop4_ps, TOLERANCE, 0ul);
     REFUSED("ps_3_0 v0[aL] outside a loop", ps30_rel_outside,
             V9X_STATUS_UNSUPPORTED);
     REFUSED("ps_3_0 predicated texld", ps30_pred_tex, V9X_STATUS_UNSUPPORTED);

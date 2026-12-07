@@ -1658,6 +1658,72 @@ static int d9_sm3_temps(D9_OBJECT *device)
     return pass;
 }
 
+/*
+ * Sm3Limits (after the PS 3.0 claim): the claimed flow-control limits on
+ * the card. d9_sm3_nest24_ps and d9_sm3_nest24_false_ps nest 24 dynamic
+ * ifs (PS20DynamicFlowControlDepth), d9_sm3_loop4_ps four loops of 13
+ * (PS20StaticFlowControlDepth; 28561 iterations, under the 65535
+ * instructions executed). Each draws green when right
+ * (d9_sm3_quad's first point). 1 when all three do, or skipped.
+ */
+static int d9_sm3_limits_case(D9_OBJECT *device, D9_OBJECT *vs,
+                              const DWORD *tokens, const char *key)
+{
+    D9_OBJECT *ps = 0;
+    DWORD argb[1];
+    char line[48];
+    HRESULT hr;
+    int pass = 0;
+
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, tokens, &ps);
+    wsprintfA(line, "%sPsCreateHr", key);
+    d9_hx(line, (DWORD)hr);
+    if (ps == 0) {
+        d9_line(key, "NO-SHADER");
+        return 0;
+    }
+    if (d9_sm3_quad(device, vs, ps, key, 1ul, argb)) {
+        wsprintfA(line, "%sPixel", key);
+        d9_hx(line, argb[0]);
+        pass = d9_matches(argb[0], D9_GREEN);
+    } else {
+        d9_line(key, "FORMAT");
+    }
+    d9_release(ps);
+    d9_line(key, pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+static int d9_sm3_limits(D9_OBJECT *device)
+{
+    D9_OBJECT *vs = 0;
+    HRESULT hr;
+    int pass;
+
+    if (d9_ps_version < D9_PS_3_0) {
+        d9_line("Sm3Limits", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+    d9_line("Stage", "sm3-limits");
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_SHADER])(
+        device, d9_sm3_outputs_vs, &vs);
+    d9_hx("Sm3LimitsVsCreateHr", (DWORD)hr);
+    if (vs == 0) {
+        d9_line("Sm3Limits", "NO-SHADER");
+        return 0;
+    }
+    pass = d9_sm3_limits_case(device, vs, d9_sm3_nest24_ps,
+                              "Sm3LimitsNest24");
+    pass = d9_sm3_limits_case(device, vs, d9_sm3_nest24_false_ps,
+                              "Sm3LimitsNest24False") && pass;
+    pass = d9_sm3_limits_case(device, vs, d9_sm3_loop4_ps,
+                              "Sm3LimitsLoop4") && pass;
+    d9_release(vs);
+    d9_line("Sm3Limits", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
 /* An 8 x 8 managed A8R8G8B8 texture of four levels, level k red k x 40h
  * (k / 4 near enough), for texldl and texldd to tell the levels apart;
  * 0 when it cannot be made. */
@@ -4219,6 +4285,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_sm3_constants(device) && pass;
     pass = d9_sm3_temps(device) && pass;
     pass = d9_sm3_long(device) && pass;
+    pass = d9_sm3_limits(device) && pass;
 
     d9_line("Stage", "present");
     hr = ((d9_present_fn)device->vtbl[DEV9_PRESENT])(device, 0, 0, 0, 0);

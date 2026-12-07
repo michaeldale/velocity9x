@@ -23,8 +23,11 @@
 #define V9X_GCN_SIM_LANES   4ul
 #define V9X_GCN_SIM_ADDRESS 8ul
 /* Words run before a program counts as runaway: a ps_3_0 of 512 slots
- * lowers to some 10,000 words, and loops run them again. */
-#define V9X_GCN_SIM_STEPS   262144ul
+ * lowers to some 10,000 words, and loops run them again. The PS 3.0
+ * claim allows 65535 instructions executed, each some words with its
+ * flow control: V9XD9's Sm3Limits loops 28561 times and ran past the
+ * former 262,144. */
+#define V9X_GCN_SIM_STEPS   4194304ul
 
 /* An image_sample for one lane (sim->lane): the T# and S# (eight and
  * four dwords as the SGPRs hold them), that lane's four VGPRs from vaddr
