@@ -123,6 +123,12 @@ step, and a commit on main.
   - G3a: lrp, pow, nrm, crs, sincos (a half-angle series from
     D3DSINCOSCONST1/2, about 1e-3), the m#x# macros, oDepth, and the
     shader's samplers on Gen3's eight units in declaration order.
+- 2026-12-07: G3b done on the host.
+  [`2026-12-07-gen3-ps1x-on-the-2-0-path.md`](../decisions/2026-12-07-gen3-ps1x-on-the-2-0-path.md).
+  - ps_1_2-1_4 through the same lowering: modifiers, shifts and the
+    ±max1x hold, co-issue, the phase, every 1.2-1.3 texture instruction,
+    1.4's texld, texcrd and texdepth; C8-C25 the lowering's own.
+  - test_vi_ps20's 1.x set passes; eight mutations caught.
 
 ## Not in this plan
 

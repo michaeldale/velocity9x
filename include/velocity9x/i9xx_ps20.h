@@ -30,8 +30,14 @@
  * All of ps_2_0 (steps G2 and G3a): mov, add, sub, mad, mul, rcp, rsq,
  * dp3, dp4, min, max, slt, sge, exp, log, frc, cmp, dp2add, abs; lrp,
  * pow, nrm, crs, sincos (a series, about 1e-3) and the m#x# macros;
- * texld, texldp, texldb, texkill; oDepth. ps_1_2-1_4 are refused,
- * V9X_STATUS_UNSUPPORTED, until G3b.
+ * texld, texldp, texldb, texkill; oDepth.
+ *
+ * And ps_1_2-1_4 (G3b), which DDI 9 sends to this path; 1.0 and 1.1
+ * stay on i9xx_ps11.c. For those the map differs: R0-R5 r0-r5; at 1.2
+ * and 1.3 R6-R9 the texture registers t0-t3 and T N stage N's set; at
+ * 1.4 T0-T5 the sets; R10 texm3x2/3x3's rows; R11 a co-issued pair's
+ * first result; stage N on unit N; C0-C25 the 1.x block (below). The
+ * result is r0, into oC.
  */
 #ifndef VELOCITY9X_I9XX_PS20_H
 #define VELOCITY9X_I9XX_PS20_H
@@ -42,8 +48,14 @@
 
 #define V9X_I9XX_PS20_CONSTANTS 32u
 
+/* What a ps_1_2-1_4 program takes from the texture stages (G3b): bit N
+ * of cube says stage N holds a cube map, of projected that its tex and
+ * texbem divide u and v by w; max1x is PixelShader1xMaxValue, the range
+ * 1.x results are held to. 2.0 programs read none of it. */
 struct v9x_i9xx_ps20_desc {
-    v9x_u32 reserved;       /* fog comes with G4 */
+    v9x_u32 cube;
+    v9x_u32 projected;
+    float max1x;
 };
 
 /* Gen3 has eight texture units (i9xx_texture.c); ps_2_0 names sixteen
@@ -57,11 +69,29 @@ struct v9x_i9xx_ps20_info {
     v9x_u32 unit_sampler[V9X_I9XX_PS20_UNITS];
 };
 
-/* The constant block: c0-c31 as float bits, four a register, each the
- * shader's def where it has one, else the application's (app, at least
- * V9X_I9XX_PS20_CONSTANTS registers). */
+/*
+ * The constant block as float bits, four a register.
+ *
+ * 2.0: c0-c31, each the shader's def where it has one, else the
+ * application's (app, at least V9X_I9XX_PS20_CONSTANTS registers).
+ *
+ * 1.2-1.4 (G3b), which read c0-c7 only, so the rest is the lowering's:
+ *   C0-C7    c0-c7, def over the application's, held to [-1, 1] (the
+ *            1.x registers page)
+ *   C8 + N   stage N's bump matrix m00 m01 m10 m11 (texbem, bem)
+ *   C16      (0.5, 2, 4, 8): bias, _bx2, _x2 and the result shifts
+ *   C17      (0.25, 0.125, max1x, -max1x)
+ *   C18 + N  stage N's luminance scale and offset, 0, 0 (texbeml)
+ * stages may be null for a 2.0 program.
+ */
+#define V9X_I9XX_PS20_C1X_BUMP      8u
+#define V9X_I9XX_PS20_C1X_FIXED     16u
+#define V9X_I9XX_PS20_C1X_FIXED2    17u
+#define V9X_I9XX_PS20_C1X_LUMINANCE 18u
+
 void v9x_i9xx_ps20_constants(const V9X_SM_PROGRAM *program,
                              const float (*app)[4],
+                             const V9X_SM_STAGES *stages, float max1x,
                              v9x_u32 out[V9X_I9XX_PS20_CONSTANTS * 4u]);
 
 /* The program, header included, into out (capacity in dwords); *used its
