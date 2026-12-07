@@ -165,9 +165,15 @@ static void test_every_engine_type(void)
           V9X_D3D_SELECT_NONE },
         { 1, V9X_DD_ENGINE_TYPE_NV3, V9X_DD_ENGINE_CAP_D3D_SOFTWARE,
           V9X_D3D_SELECT_SOFTWARE },
-        /* The FX 5200: a 2D engine only, so nothing; software still wins. */
+        /* The FX 5200: the 2D engine alone selects nothing; CAP_D3D
+         * selects the Rankine 3D engine (d3d_nv34.c); software still
+         * wins. */
         { 1, V9X_DD_ENGINE_TYPE_NV34,
           V9X_DD_ENGINE_CAP_SOLID_FILL | V9X_DD_ENGINE_CAP_SCREEN_COPY,
+          V9X_D3D_SELECT_NONE },
+        { 1, V9X_DD_ENGINE_TYPE_NV34, V9X_DD_ENGINE_CAP_D3D,
+          V9X_D3D_SELECT_NV34 },
+        { 0, V9X_DD_ENGINE_TYPE_NV34, V9X_DD_ENGINE_CAP_D3D,
           V9X_D3D_SELECT_NONE },
         { 1, V9X_DD_ENGINE_TYPE_NV34, V9X_DD_ENGINE_CAP_D3D_SOFTWARE,
           V9X_D3D_SELECT_SOFTWARE },
@@ -228,8 +234,9 @@ static void test_every_engine_type(void)
           V9X_D3D_SELECT_NONE },
         { 1, V9X_DD_ENGINE_TYPE_ATI_RV515, V9X_DD_ENGINE_CAP_D3D_SOFTWARE,
           V9X_D3D_SELECT_SOFTWARE },
-        /* A type past every engine (18 became the X1300's). */
-        { 1, 19ul, V9X_DD_ENGINE_CAP_D3D, V9X_D3D_SELECT_NONE },
+        /* A type past every engine (18 became the X1300's, 19 the
+         * FX 5200's, 20 the Cezanne's SOC15). */
+        { 1, 21ul, V9X_DD_ENGINE_CAP_D3D, V9X_D3D_SELECT_NONE },
         { 1, 0xfffffffful, 0ul, V9X_D3D_SELECT_NONE },
 
         /* The publish-time case the old default got wrong: an unstamped

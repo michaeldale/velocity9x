@@ -1,0 +1,82 @@
+Samples 86702 of 86702 in [0, 2147483647) ms
+
+By module:
+  70.8%     61359  V9XHAL.DLL
+  13.9%     12078  KERNEL32.DLL
+   8.1%      7040  HL.EXE
+   2.8%      2411  D3DIM.DLL
+   1.4%      1171  WINMM.DLL
+   0.8%       660  CLIENT.DLL
+   0.7%       589  DDRAW.DLL
+   0.3%       258  STEAMVALIDATEUSERIDTICKETS.DLL
+   0.3%       254  16-bit cs=03AF base=80C11000
+   0.2%       188  MSSIP32.DLL
+   0.1%        93  DSOUND.DLL
+   0.1%        87  VGUI.DLL
+   0.1%        66  16-bit cs=03F7 base=81FEAA40
+   0.1%        59  16-bit cs=043F base=80C275C0
+   0.1%        57  16-bit cs=17C7 base=80C3D000
+   0.1%        50  VGUI2.DLL
+   0.0%        35  16-bit cs=0167 base=000097A0
+   0.0%        28  GAMEUI.DLL
+   0.0%        26  16-bit cs=038F base=80C08000
+   0.0%        23  USER32.DLL
+   0.0%        23  16-bit cs=0347 base=80BF0000
+   0.0%        22  CORE.DLL
+   0.0%        16  16-bit cs=1737 base=80D03840
+   0.0%        15  ADVAPI32.DLL
+   0.0%        15  16-bit cs=0457 base=80C2D000
+
+V9XHAL.DLL by object (share of all samples):
+  47.9%     41497  nv3_2d
+  11.2%      9732  d3d_nv34_map
+   3.7%      3165  nv34_3d
+   2.3%      1983  d3d_core
+   2.1%      1822  nv34_2d
+   1.3%      1130  r3d_clip
+   1.1%       921  d3d_dp2
+   0.7%       576  r3d_records
+   0.2%       158  d3d_fog
+   0.1%       105  r3d_cull
+   0.1%        67  ddhal_core
+   0.0%        40  d3d_select
+   0.0%        35  g4_eu
+   0.0%        33  d3d_state
+   0.0%        22  d3d_dp2_ring
+   0.0%        19  eng_nv34
+   0.0%        10  vga_scanout
+   0.0%        10  eg_scanout
+   0.0%         6  texfmt
+   0.0%         5  m64_scanout
+   0.0%         5  drawnote
+   0.0%         4  trace_fold
+   0.0%         3  rs690_scanout
+   0.0%         3  rv280_scanout
+   0.0%         3  win16lock
+
+V9XHAL.DLL by nearest public symbol:
+  47.9%     41497  nv3_2d!v9x_nv3_build_copy_
+  11.1%      9658  d3d_nv34_map!v9x_d3d_nv34_map_draw2_
+   2.4%      2119  nv34_3d!v9x_nv34_3d_build_clear_
+   2.1%      1815  nv34_2d!v9x_nv34_build_rop_
+   0.7%       566  d3d_dp2!v9x_dp2_fvf_convert_set_
+   0.6%       546  d3d_core!_V9xD3dDrawOneIndexedPrimitive@4
+   0.4%       386  r3d_clip!v9x_r3d_draw_list_
+   0.4%       384  r3d_clip!v9x_r3d_triangle_on_rect_
+   0.4%       355  r3d_clip!v9x_r3d_clip_triangle_rect_
+   0.4%       322  nv34_3d!v9x_nv34_3d_build_end_
+   0.3%       286  r3d_records!v9x_r3d_records_flush_
+   0.3%       263  r3d_records!v9x_r3d_records_append_list_uv1_
+   0.3%       251  d3d_core!_V9xD3dDrawPrimitives2@4
+   0.3%       237  d3d_core!_V9xD3dTextureGetSurf@4
+   0.3%       231  d3d_core!_V9xRenderInterface@8
+   0.3%       224  d3d_core!_V9xD3dDrawOnePrimitive@4
+   0.2%       214  d3d_dp2!v9x_dp2_walk_
+   0.2%       177  nv34_3d!v9x_nv34_3d_swizzle_index_
+   0.2%       157  d3d_fog!v9x_d3d_fog_table_apply_
+   0.2%       154  nv34_3d!v9x_nv34_3d_build_vertex_
+   0.2%       139  d3d_core!v9x_d3d_dp2_forget_probes_
+   0.1%       108  d3d_core!v9x_d3d_depth_fill_value_
+   0.1%       102  r3d_cull!v9x_r3d_cull_triangle_
+   0.1%        86  d3d_core!v9x_d3d_context_texture_surface_
+   0.1%        79  nv34_3d!v9x_nv34_3d_build_alpha_test_

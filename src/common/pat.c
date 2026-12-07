@@ -4,9 +4,10 @@
  */
 #include "velocity9x/pat.h"
 
-v9x_u16 v9x_pat_plan_wc(v9x_u16 mtrr_reason, v9x_u16 cpu_flags,
-                        v9x_u32 pat_high, v9x_u32 linear, v9x_u32 bytes,
-                        struct v9x_pat_plan *plan)
+v9x_u16 V9X_LEAF_FAR v9x_pat_plan_wc(v9x_u16 mtrr_reason, v9x_u16 cpu_flags,
+                                     v9x_u32 pat_high, v9x_u32 linear,
+                                     v9x_u32 bytes,
+                                     struct v9x_pat_plan *plan)
 {
     v9x_u32 entry;
 

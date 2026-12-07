@@ -150,6 +150,9 @@ $sources = @(
     # channel, fill and copy through the host-tested builder.
     "src\display32\engines\eng_nv34.c",
     "src\chipsets\nvidia\nv34\nv34_2d.c",
+    # Its 3D builders (Phase 4 of docs\plans\nvidia-nv34-3d.md): the
+    # context image eng_nv34.c loads, and the methods d3d_nv34.c sends.
+    "src\chipsets\nvidia\nv34\nv34_3d.c",
     # The GT218 2D engine: one PFIFO channel and class 502D, its
     # structures, context program and bring-up from the host-tested
     # builders.
@@ -399,6 +402,10 @@ $sources = @(
     "src\chipsets\ati\rv280\rv280_3d.c",
     "src\display32\d3d\d3d_rv280_map.c",
     "src\display32\d3d\d3d_rv280.c",
+    # The GeForce FX 5200's Rankine 3D engine: the neutral draw to the
+    # builder state (nv34_3d.c, above), and the engine that sends it.
+    "src\display32\d3d\d3d_nv34_map.c",
+    "src\display32\d3d\d3d_nv34.c",
     # The RIVA 128 D3D object: swizzled texture copies and PIO methods.
     "src\display32\d3d\d3d_nv3.c",
     "src\display32\d3d\d3d_hsw.c",

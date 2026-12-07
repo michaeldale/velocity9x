@@ -216,12 +216,13 @@
             # 2026-12-06-nv34-2d-engine-writes.md) and GDI fill and copy
             # on the HAL's channel (gdi_accel.c), with no screen shadow and
             # no write-combining: with WC the machine froze (docs\
-            # decisions\2026-12-06-nv34-no-shadow-freezes.md). No Direct3D
-            # engine.
+            # decisions\2026-12-06-nv34-no-shadow-freezes.md). Direct3D on
+            # the Rankine 3D engine on the same channel (d3d_nv34.c, Phase 4
+            # of docs\plans\nvidia-nv34-3d.md).
             Acceleration = 'directdraw-fill-copy'
-            Direct3D = 'not-advertised'
+            Direct3D = 'hardware-nv34'
             EngineType = 'NV34'
-            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP')
+            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP', 'D3D')
             # For the host matrix only, whose aperture is 64 MiB: the card
             # has 128 MiB (VBE 4F00h and PFB agree) and the row maps all of
             # it (nv34_hw16.c). 16 MiB is a size the matrix can lay out.
@@ -281,8 +282,10 @@
             # bytes past its budget (leaf16.h).
             @{ Name = 'edid'; Path = 'src\common\edid.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'mtrr'; Path = 'src\common\mtrr.c'; CodeSegment = 'LEAFCODE' }
-            # The PAT plan, for gt218_hw16.c's write-combining fallback.
-            @{ Name = 'pat'; Path = 'src\common\pat.c' }
+            # The PAT plan, for gt218_hw16.c's write-combining fallback. In
+            # LEAFCODE, as on ati, since the FX 5200's text on the engine had
+            # no room in _TEXT (v9x_pat_plan_wc is V9X_LEAF_FAR).
+            @{ Name = 'pat'; Path = 'src\common\pat.c'; CodeSegment = 'LEAFCODE' }
             # In LEAFCODE, as on intel-gma, since pat.c took _TEXT 287 bytes
             # past its budget.
             @{ Name = 'd3dmode'; Path = 'src\common\d3dmode.c'; CodeSegment = 'LEAFCODE' }
@@ -302,7 +305,10 @@
             @{ Name = 'gt218_reserve'; Path = 'src\chipsets\nvidia\gt218\gt218_reserve.c' }
             @{ Name = 'nv34_hw16'; Path = 'src\chipsets\nvidia\nv34\nv34_hw16.c' }
             @{ Name = 'nvidia_hw16'; Path = 'src\chipsets\nvidia\nvidia_hw16.c' }
-            @{ Name = 'vbe16'; Path = 'src\display16\hw\vbe16.c' }
+            # In LEAFCODE, as on ati, since the FX 5200's text on the engine
+            # took _TEXT 151 bytes past its budget (2026-12-07): INT 10h
+            # wrappers, called far (velocity9x\vbe16.h).
+            @{ Name = 'vbe16'; Path = 'src\display16\hw\vbe16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'enable16'; Path = 'src\display16\enable16.c' }
             @{ Name = 'display_component'; Path = 'src\display16\display_component.c' }
             @{ Name = 'loader'; Path = 'src\display16\loader.c' }
@@ -332,8 +338,10 @@
         # (hw16.h aperture_from_bar). V9X_SCREEN_SHADOW: the screen shadow in
         # ddi.c, dd16.c, runtime.asm and the cursor thunks, used only by a
         # chip that sets screen_shadow (the RIVA 128, at 16 bpp).
+        # V9X_VBE16_LEAF: vbe16.c's entries far, since it is compiled in
+        # LEAFCODE here (vbe16.h).
         Defines = @('V9X_NVIDIA_FAMILY', 'V9X_HW16_APERTURE_FROM_BAR',
-                    'V9X_SCREEN_SHADOW')
+                    'V9X_SCREEN_SHADOW', 'V9X_VBE16_LEAF')
         # runtime.asm's BAR0 read and mini-VDD map for the 2D engine;
         # V9X_PAT_ROUTE, its PAT verbs, for gt218_hw16.c's write-combining
         # fallback (the 9500 GT's BIOS leaves no MTRR free).

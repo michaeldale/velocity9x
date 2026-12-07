@@ -719,10 +719,15 @@ typedef struct v9x_gdi_op {
     /* The NV50 push, likewise: at most 43 words (the copy). */
     v9x_u32 nv50_words[48];
     v9x_u32 nv50_count;
-    /* The NV34 push words, likewise. */
-    struct v9x_nv34_op nv34;
 #endif
 } V9X_GDI_OP;
+
+#ifdef V9X_NVIDIA_FAMILY
+/* The NV34 push words, built at gate 8 likewise. Static, as the NV3's
+ * setup is: up to 96 dwords, and BitBlt runs on the caller's stack. One
+ * BitBlt at a time (the Win16 mutex). */
+static struct v9x_nv34_op v9x_gdi_nv34_op;
+#endif
 
 static WORD v9x_gdi_virge_fill(const V9X_GDI_OP *op)
 {
@@ -1149,17 +1154,17 @@ static WORD v9x_gdi_nv50_draw(const V9X_GDI_OP *op)
 }
 
 /*
- * One NV34 fill or copy, built at gate 8 by nv34_2d.c, the builder
+ * One NV34 operation, built at gate 8 by nv34_2d.c, the builder
  * eng_nv34.c uses, on the channel the HAL built: idle first, then
  * gdi_nv34.c writes the words at PFIFO's PUT as eng_nv34.c does. A failed
  * submission is an engine not to be fed again.
  */
-static WORD v9x_gdi_nv34_draw(const V9X_GDI_OP *op)
+static WORD v9x_gdi_nv34_draw(void)
 {
     if (v9x_gdi_wait_idle() == 0u) {
         return 0u;
     }
-    if (v9x_gdi_nv34_submit(v9x_gdi_nv34_reserve, &op->nv34) !=
+    if (v9x_gdi_nv34_submit(v9x_gdi_nv34_reserve, &v9x_gdi_nv34_op) !=
             V9X_GDI_NV34_DONE) {
         ++v9x_gdi.idle_timeouts;
         v9x_gdi_poison();
@@ -1305,34 +1310,34 @@ static WORD v9x_gdi_trio_copy(const V9X_GDI_OP *op)
     return 1u;
 }
 
+#ifdef V9X_NVIDIA_FAMILY
 /*
- * One realized string bitmap, as DIB_ExtTextOutExt hands it to the driver and
- * as the Trio64 primitive wants it: rows of width_bytes, contiguous, leftmost
- * pixel in the top bit of each byte, inside one selector. The clip is
- * inclusive and already in engine coordinates - the surface's base rows are
- * folded into y and into the two vertical clip edges alike.
+ * The FX 5200's text: the bitmap expanded by the GDI rectangle
+ * (gdi_nv34.c), idle before and after, as the other primitives here. A
+ * submission that did not complete poisons the arm; one the builder
+ * refused leaves the string to the DIB Engine.
  */
-typedef struct v9x_gdi_text_op {
-    WORD source_selector;
-    WORD source_offset;
-    WORD width_bytes;
-    WORD height;
-    WORD x;
-    WORD y;
-    WORD clip_left;
-    WORD clip_top;
-    WORD clip_right;
-    WORD clip_bottom;
-    DWORD foreground;
-    DWORD background;
-    WORD transparent;
-    /* The ViRGE addresses a surface by base and stride rather than folding
-     * rows into y, so it carries these; the Trio64 ignores them and reads its
-     * fold from y and the clip. */
-    DWORD base;
-    DWORD pitch;
-    WORD bytes_per_pixel;
-} V9X_GDI_TEXT_OP;
+static WORD v9x_gdi_nv34_text_draw(const V9X_GDI_TEXT_OP *op,
+                                   const BYTE FAR *bits, WORD rows)
+{
+    WORD result;
+
+    if (v9x_gdi_wait_idle() == 0u) {
+        return 0u;
+    }
+    result = v9x_gdi_nv34_text(v9x_gdi_nv34_reserve, &v9x_gdi_nv34_op, op,
+                               bits, rows);
+    if (result == V9X_GDI_NV34_FAILED) {
+        ++v9x_gdi.idle_timeouts;
+        v9x_gdi_poison();
+        return 0u;
+    }
+    if (result != V9X_GDI_NV34_DONE) {
+        return 0u;
+    }
+    return v9x_gdi_wait_idle();
+}
+#endif
 
 /*
  * Wait for the Trio64 command FIFO to report every slot free.
@@ -1805,10 +1810,13 @@ void v9x_gdi_accel_configure(void)
         }
         /* The MGA's text ships on: it was measured before it shipped
          * (docs\decisions\2026-10-09-mga2064w-text-on-the-engine.md), and
-         * the S3 default is that family's own unfinished question. */
+         * the S3 default is that family's own unfinished question. The
+         * FX 5200's is on too (2026-12-07). */
         if (GetPrivateProfileInt(V9X_INI_SECTION, "GdiAccelText",
-                                 v9x_gdi_engine_type ==
-                                         V9X_DD_ENGINE_TYPE_MGA
+                                 (v9x_gdi_engine_type ==
+                                      V9X_DD_ENGINE_TYPE_MGA ||
+                                  v9x_gdi_engine_type ==
+                                      V9X_DD_ENGINE_TYPE_NV34)
                                      ? 1 : V9X_GDI_DEFAULT_TEXT,
                                  V9X_SYSTEM_INI) != 0) {
             enabled |= V9X_GDI_PRIM_TEXT;
@@ -1844,12 +1852,16 @@ void v9x_gdi_accel_configure(void)
         enabled &= ~V9X_GDI_PRIM_UPLOAD;
     }
     /* Text has a primitive on both S3 chips - the Trio64's CPU-data fill and
-     * the ViRGE's monochrome-source BitBLT - and, in the matrox build, the
-     * MGA's ILOAD expansion. Anything else declines. */
+     * the ViRGE's monochrome-source BitBLT - in the matrox build the MGA's
+     * ILOAD expansion, and in the nvidia build the FX 5200's GDI-rectangle
+     * expansion. Anything else declines. */
     if (v9x_gdi_engine_type != V9X_DD_ENGINE_TYPE_S3_TRIO64 &&
         v9x_gdi_engine_type != V9X_DD_ENGINE_TYPE_S3_VIRGE_DX
 #ifdef V9X_MGA_FAMILY
         && v9x_gdi_engine_type != V9X_DD_ENGINE_TYPE_MGA
+#endif
+#ifdef V9X_NVIDIA_FAMILY
+        && v9x_gdi_engine_type != V9X_DD_ENGINE_TYPE_NV34
 #endif
         ) {
         enabled &= ~V9X_GDI_PRIM_TEXT;
@@ -2144,6 +2156,11 @@ WORD __loadds FAR PASCAL BitBlt(V9X_DIB_ENGINE FAR *destination_device,
     WORD rop256;
     WORD screen_to_screen;
     WORD upload = 0u;
+    /* The NV34's other ROPs, and those of them that read the screen. */
+#ifdef V9X_NVIDIA_FAMILY
+    WORD nv34_rop = 0u;
+#endif
+    WORD nv34_copy = 0u;
     WORD issued;
 
     ++v9x_gdi.calls;
@@ -2287,6 +2304,29 @@ WORD __loadds FAR PASCAL BitBlt(V9X_DIB_ENGINE FAR *destination_device,
      */
     rop256 = (WORD)((rop >> 16) & 0x00fful);
     op.color = 0ul;
+#ifdef V9X_NVIDIA_FAMILY
+    /*
+     * The NV34 takes every other ROP and brush (gdi_nv34.c's classify and
+     * nv34_2d.c's v9x_nv34_build_rop): its 2D objects run the ROP and
+     * pattern objects. The four below keep the paths they had. A ROP that
+     * reads the source reads the screen; a memory source stays the DIB
+     * Engine's. The FX 5200's CPU path is uncached PCI (config B), where a
+     * drag frame cost 5.8 ms and DSTINVERT of 256x256 84 ms at 32 bpp
+     * (docs\decisions\2026-12-07-nv34-32bpp-gdi-costs.md).
+     */
+    if (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_NV34) {
+        nv34_rop = v9x_gdi_nv34_classify(rop256, brush);
+    }
+    if (nv34_rop >= V9X_GDI_NV34_ROP_FILL) {
+        if (nv34_rop >= V9X_GDI_NV34_ROP_COPY) {
+            if (screen_to_screen == 0u) {
+                ++v9x_gdi.decline_rop;
+                goto decline;
+            }
+            nv34_copy = 1u;
+        }
+    } else
+#endif
     if (rop256 == V9X_ROP256_BLACKNESS) {
         op.color = 0ul;
     } else if (rop256 == V9X_ROP256_WHITENESS) {
@@ -2490,7 +2530,7 @@ WORD __loadds FAR PASCAL BitBlt(V9X_DIB_ENGINE FAR *destination_device,
         }
         v9x_gdi.upload_reject_mask |= 1ul;
         v9x_gdi.upload_reject_detail = start;
-    } else if (rop256 == V9X_ROP256_SRCCOPY) {
+    } else if (rop256 == V9X_ROP256_SRCCOPY || nv34_copy != 0u) {
         if ((DWORD)source_x + (DWORD)op.width >
                 (DWORD)destination_device->deWidth ||
             (DWORD)source_y + (DWORD)op.height >
@@ -2766,18 +2806,18 @@ WORD __loadds FAR PASCAL BitBlt(V9X_DIB_ENGINE FAR *destination_device,
          * surface is the screen.
          */
         /* A solid brush carries the pixel replicated across the dword; the
-         * rectangle colour is the pixel alone. */
+         * rectangle colour is the pixel alone (gdi_nv34.c masks it). */
+        DWORD surface_bytes = op.base + op.pitch *
+                              (v9x_u32)destination_device->deHeight;
+
         if (upload != 0u ||
             v9x_gdi_nv34_live(v9x_gdi_nv34_reserve) == 0u ||
-            v9x_gdi_nv34_prepare(op.base, op.pitch,
-                                 op.base + op.pitch *
-                                     (v9x_u32)destination_device->deHeight,
-                                 op.bytes_per_pixel,
-                                 rop256 == V9X_ROP256_SRCCOPY ? 1u : 0u,
-                                 op.source_x, op.source_y,
-                                 op.destination_x, op.destination_y,
-                                 op.width, op.height, op.color & all_ones,
-                                 &op.nv34) == 0u) {
+            v9x_gdi_nv34_prepare(op.base, op.pitch, surface_bytes,
+                                 op.bytes_per_pixel, nv34_rop, op.source_x,
+                                 op.source_y, op.destination_x,
+                                 op.destination_y, op.width, op.height,
+                                 op.color, brush, draw_mode,
+                                 &v9x_gdi_nv34_op) == 0u) {
             ++v9x_gdi.decline_engine;
             goto decline;
         }
@@ -2831,7 +2871,8 @@ WORD __loadds FAR PASCAL BitBlt(V9X_DIB_ENGINE FAR *destination_device,
      * screen-to-screen concern.
      */
     v9x_gdi_exclude_cursor(destination_device, &op,
-                           (rop256 == V9X_ROP256_SRCCOPY && upload == 0u)
+                           (upload == 0u &&
+                            (rop256 == V9X_ROP256_SRCCOPY || nv34_copy != 0u))
                                ? 1u : 0u);
     destination_device->deFlags |= V9X_DE_BUSY;
     if (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_S3_VIRGE_DX) {
@@ -2857,7 +2898,7 @@ WORD __loadds FAR PASCAL BitBlt(V9X_DIB_ENGINE FAR *destination_device,
     } else if (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_NV50) {
         issued = v9x_gdi_nv50_draw(&op);
     } else if (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_NV34) {
-        issued = v9x_gdi_nv34_draw(&op);
+        issued = v9x_gdi_nv34_draw();
 #endif
 #ifdef V9X_INTEL_GMA_FAMILY
     } else if (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_INTEL_GEN3) {
@@ -3105,7 +3146,14 @@ WORD __loadds FAR PASCAL V9xGdiDrawTextBitmap(V9X_DIB_ENGINE FAR *device,
         v9x_gdi_text_fail(10u);
         return 1u;
     }
-    if ((short)x < 0 || (short)y < 0) {
+    /* The FX 5200 takes a negative x and clips it (nv34_2d.h): GDI's
+     * bitmap for a string at x 0 starts left of the surface, and every
+     * string V9XGDIT drew there fell back (M-28DFMK boot 31). */
+    if (((short)x < 0
+#ifdef V9X_NVIDIA_FAMILY
+         && v9x_gdi_engine_type != V9X_DD_ENGINE_TYPE_NV34
+#endif
+         ) || (short)y < 0) {
         v9x_gdi_text_fail(12u);
         return 1u;
     }
@@ -3122,9 +3170,9 @@ WORD __loadds FAR PASCAL V9xGdiDrawTextBitmap(V9X_DIB_ENGINE FAR *device,
      * at width_bytes * 8, which is what keeps the primitive's word rounding
      * off the screen.
      */
-    left = (long)x;
+    left = (long)(short)x;
     top = (long)y;
-    right = (long)x + (long)width_bytes * 8l;
+    right = (long)(short)x + (long)width_bytes * 8l;
     bottom = (long)y + (long)height;
     if (clip != 0) {
         if ((long)clip->left > left) { left = clip->left; }
@@ -3147,7 +3195,8 @@ WORD __loadds FAR PASCAL V9xGdiDrawTextBitmap(V9X_DIB_ENGINE FAR *device,
             v9x_gdi_text_fail(12u);
             return 1u;
         }
-    } else if ((DWORD)x + (DWORD)width_bytes * 8ul > V9X_VIRGE_COORD_MAX ||
+    } else if ((long)(short)x + (long)width_bytes * 8l >
+                   (long)V9X_VIRGE_COORD_MAX ||
                (DWORD)bottom > V9X_VIRGE_COORD_MAX) {
         v9x_gdi_text_fail(12u);
         return 1u;
@@ -3179,6 +3228,11 @@ WORD __loadds FAR PASCAL V9xGdiDrawTextBitmap(V9X_DIB_ENGINE FAR *device,
 #ifdef V9X_MGA_FAMILY
     if (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_MGA) {
         issued = v9x_gdi_mga_text(&op);
+    } else
+#endif
+#ifdef V9X_NVIDIA_FAMILY
+    if (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_NV34) {
+        issued = v9x_gdi_nv34_text_draw(&op, mono_buffer, device->deHeight);
     } else
 #endif
     issued = v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_S3_TRIO64
@@ -3258,6 +3312,18 @@ WORD __loadds FAR PASCAL V9xGdiDrawOpaqueRect(V9X_DIB_ENGINE FAR *device,
         fill.color = op.color;
         issued = v9x_mga_build_fill(&fill, &op.mga) == V9X_STATUS_OK
                      ? v9x_gdi_mga_draw(&op) : 0u;
+    } else
+#endif
+#ifdef V9X_NVIDIA_FAMILY
+    if (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_NV34) {
+        /* The plain fill (gdi_nv34.c keeps the pixel alone). */
+        issued = v9x_gdi_nv34_prepare(
+                     op.base, op.pitch,
+                     op.base + op.pitch * (DWORD)device->deHeight,
+                     op.bytes_per_pixel, 0u, 0u, 0u, x, y, op.width,
+                     op.height, op.color,
+                     0, 0, &v9x_gdi_nv34_op) != 0u
+                     ? v9x_gdi_nv34_draw() : 0u;
     } else
 #endif
     issued = v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_S3_TRIO64
@@ -3356,6 +3422,10 @@ DWORD __loadds FAR PASCAL ExtTextOut(V9X_DIB_ENGINE FAR *device,
         && !(device->deBitsPixel == 32u &&
              v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_MGA)
 #endif
+#ifdef V9X_NVIDIA_FAMILY
+        && !(device->deBitsPixel == 32u &&
+             v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_NV34)
+#endif
         ) {
         V9X_GDI_TEXT_REJECT(6u);
         goto decline;
@@ -3388,6 +3458,21 @@ DWORD __loadds FAR PASCAL ExtTextOut(V9X_DIB_ENGINE FAR *device,
         if (!v9x_mga_surface_ok((v9x_u32)device->deWidthBytes,
                                 device->deBitsOffset,
                                 (v9x_u32)device->deBitsPixel / 8ul)) {
+            V9X_GDI_TEXT_REJECT(7u);
+            goto decline;
+        }
+#endif
+#ifdef V9X_NVIDIA_FAMILY
+    } else if (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_NV34) {
+        /* The builders' surface rule: offset and pitch multiples of 64.
+         * And the HAL's channel live, as BitBlt's gate 8 tests it: Windows
+         * draws text at boot before the HAL has built the channel, and the
+         * first build without this test fed a dead channel its first
+         * string (M-28DFMK boot 29: the engine never idle, the arm
+         * poisoned; the boot before froze the machine). */
+        if (((DWORD)device->deWidthBytes & 0x3ful) != 0ul ||
+            (device->deBitsOffset & 0x3ful) != 0ul ||
+            v9x_gdi_nv34_live(v9x_gdi_nv34_reserve) == 0u) {
             V9X_GDI_TEXT_REJECT(7u);
             goto decline;
         }
