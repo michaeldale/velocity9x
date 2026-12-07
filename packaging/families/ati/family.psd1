@@ -1042,11 +1042,12 @@
             # microcode (Phase 3 of
             # docs\plans\ati-cezanne-engine-integration.md, eng_soc15.c);
             # every step ran from the probe V9XRNPS, the backend itself
-            # not yet. No flips, no 3D.
+            # not yet. Flips through DCN 2.1's HUBP0 (soc15_scanout.c),
+            # also unrun. No 3D.
             Acceleration = 'directdraw-fill-copy'
             Direct3D = 'not-advertised'
             EngineType = 'ATI_SOC15'
-            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY')
+            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP')
             # M-VEYK4N's VBE 4F00h reports 48 MiB; the heap is clamped to the
             # family's 16 MiB mapping, and this is that mapping.
             VideoMemoryBytes = 16777216

@@ -111,8 +111,11 @@ void V9X_LEAF_FAR v9x_cezanne_fill_engine_leaf(
     *control_linear_base = mmio;
     *mapped_aperture_bytes = V9X_CEZANNE_MMIO_BYTES;
     *engine_type = V9X_DD_ENGINE_TYPE_ATI_SOC15;
+    /* Flips through HUBP0 (soc15_scanout.c), which declines them unless
+     * HUBP0 scans the heap where the HAL expects it. */
     *engine_caps = V9X_DD_ENGINE_CAP_SOLID_FILL |
-                   V9X_DD_ENGINE_CAP_SCREEN_COPY;
+                   V9X_DD_ENGINE_CAP_SCREEN_COPY |
+                   V9X_DD_ENGINE_CAP_FLIP;
     *ring_linear_base = ring;
     *ring_bytes = bytes;
 }

@@ -1147,6 +1147,23 @@ static int v9x_s15_copy(V9X_DDHAL_BLTDATA *data, DWORD source_offset,
     return v9x_s15_emit_or_give_up(&plan);
 }
 
+/* For dcn21_scanout.c: the heap's GPU address and size once the engine is
+ * validated and idle, so the frame a flip shows is the frame drawn.
+ * Nonzero on success. */
+int v9x_soc15_flip_heap(struct v9x_soc15_addr *heap, DWORD *bytes)
+{
+    if (!v9x_s15_validate()) {
+        return 0;
+    }
+    if (v9x_s15_dirty && !v9x_s15_wait_idle(1)) {
+        return 0;
+    }
+    heap->lo = v9x_s15_heap_low;
+    heap->hi = v9x_s15_gpu_high;
+    *bytes = v9x_hal->fb.vram_bytes;
+    return 1;
+}
+
 /* CANBLT is the non-blocking idle poll. */
 static int v9x_s15_can_blt(void)
 {

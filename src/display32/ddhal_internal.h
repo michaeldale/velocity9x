@@ -659,6 +659,20 @@ int v9x_eg_set_display_start_now(DWORD byte_offset);
 void v9x_eg_flip_advance(void);
 void v9x_eg_note_flip_done(void);
 void v9x_eg_scanout_reset(void);
+/* The Cezanne's DCN 2.1 HUBP0 and OTG0, in engines/soc15_scanout.c:
+ * active only for ATI_SOC15 stamped with V9X_DD_ENGINE_CAP_FLIP. The
+ * address is taken at the vertical update; pending until HUBP0 uses it. */
+int v9x_dcn21_scanout_active(void);
+int v9x_dcn21_scanout_live(void);
+int v9x_dcn21_in_vblank(void);
+int v9x_dcn21_set_display_start(DWORD byte_offset);
+int v9x_dcn21_flip_pending(void);
+void v9x_dcn21_note_flip_done(void);
+void v9x_dcn21_scanout_reset(void);
+/* engines/eng_soc15.c, for soc15_scanout.c: the heap's GPU address and
+ * size once SDMA0 is validated and idle; zero when it cannot be given. */
+struct v9x_soc15_addr;
+int v9x_soc15_flip_heap(struct v9x_soc15_addr *heap, DWORD *bytes);
 /* The Radeon X1200 IGP's (RS690) AVIVO controller D1, in
  * engines/rs690_scanout.c: active only for ATI_RS690 (or ATI_RV515, R600)
  * stamped with V9X_DD_ENGINE_CAP_FLIP. Written under D1GRPH_UPDATE_LOCK, taken at the

@@ -174,6 +174,9 @@ $sources = @(
     # flips on its AVIVO controller D1.
     "src\display32\engines\eng_rs690.c",
     "src\display32\engines\rs690_scanout.c",
+    # The Cezanne's DCN 2.1 flips, and their host-tested arithmetic.
+    "src\display32\engines\soc15_scanout.c",
+    "src\chipsets\ati\soc15\dcn21_scanout.c",
     "src\chipsets\ati\rs690\rs690_2d.c",
     # The RV280's 2D engine: the same builder, the pre-R300 flush; flips
     # on its legacy CRTC.

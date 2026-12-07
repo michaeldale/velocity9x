@@ -129,8 +129,30 @@ What changes on Cezanne is the subject of this plan.
    does not take, stop and write the PSP sub-plan before anything else.
 4. **DirectDraw on SDMA**: packet builders host-tested first, under the
    engine type Carrizo's SDMA uses if the packets match, a new one if not.
+   The packets differ (SDMA 4 counts minus one), so it is a new type,
+   ATI_SOC15. Built 2026-12-07 as Phase 3 of
+   [ati-cezanne-engine-integration.md](ati-cezanne-engine-integration.md);
+   not yet run.
 5. **Flips and vblank** on DCN 2.1's HUBP0 (or whichever HUBP the probe
    finds scanning out), taken at the OTG's blank; a new `dcn21_scanout.c`.
+   **Built 2026-12-07, not yet run.** Boot 58 found HUBP0 the only
+   unblanked pipe and OTG0 the only running timing generator, with
+   HUBP0's address low half 0, the carve-out's start as an MC address.
+   - `soc15/dcn21_scanout.c` (pure, host-tested) does the address
+     arithmetic, the "does HUBP0 scan the heap" check, and the
+     pending test.
+   - `engines/soc15_scanout.c` does the writes, following Linux's
+     hubp2_program_surface_flip_and_addr: FLIP_TYPE cleared, the high
+     half, then the low half. Pending is hubp2_is_flip_pending's test.
+     The vertical blank comes from OTG0_STATUS.
+   - The hook claims FLIP.
+   - Flips are declined unless HUBP0 holds an address inside the heap
+     as the HAL computes it. Its high half was never read, so the
+     first boot shows whether the MC-address model is right; if it is
+     wrong, flips fall back rather than land elsewhere.
+   - The scanout lives in `engines\soc15_scanout.c`, not the name above:
+     `dcn21_scanout.c` is the pure module, and two objects of one name
+     cannot link into the HAL.
 6. **CP and 3D**, in its own plan when Phase 5 is done: RLC + PFP/ME/CE,
    ring test, clear state, `gfx_v9_0_gpu_init` and golden registers, a
    solid rectangle with GFX9 shaders, then the Carrizo 3D sequence
