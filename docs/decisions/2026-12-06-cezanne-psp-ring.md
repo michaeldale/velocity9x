@@ -379,6 +379,68 @@ CountBltEngine, which says how many blits the engine executed. That is
 why "which fills went to SDMA" stays open. Boot 92's V9XDD.INI and
 V9XSNA3.INI are still whole on the machine, to fetch with `get`.
 
+**Boot 92's whole files** (fetched with `get` 2026-12-07,
+[V9XSNAP](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XSNAP-b92-p5-full.INI)):
+CountBlt 21, **CountBltEngine 19**: V9XDDP's fills and copies ran on
+SDMA0, two on the CPU.
+
+## Blit exactness and the SDMA 4 write pointer: boots 100-101 (2026-12-07)
+
+**Boot 100, the f4c0ea12 build, V9XBLTX** (353 fills and copies, every
+byte of the destination compared, padding included;
+[INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XBLTX-b100-bltx-1024.INI)):
+`Result=FAIL`, one bad case. Case 39, a 511x256 copy one pixel left, was
+right for rows 0-35 and wrong from row 36 (223,987 bytes inside, none
+outside). 36 rows is what one 256-dword submission holds at 7 dwords a
+row.
+[V9XS15DM](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XS15DM-b100-bltx-1024.TXT):
+- SDMA0's RPTR, WPTR and read-pointer writeback were all 7E80h, the end
+  of the 32 KiB ring's last whole submission;
+- the driver's own position was back at 1880h, after the wrap;
+- the fence was 33h against sequence 3Ah;
+- engine idle timeout 1, after which the engine was given up: CountBlt
+  353, CountBltEngine 23.
+
+The same at 800x600 after V9XMSW: the engine was claimed again for the
+new mode, ran 23 more blits, and stopped at the same point. Restarting
+SDMA per mode works.
+
+Cause: eng_soc15.c took eng_vi.c's ring, which pads to the end and
+writes the write pointer back to 0. SDMA 4's pointer is a 64-bit byte
+count that only grows. Linux sets support_64bit_ptrs on the ring, so
+its ptr_mask never wraps the pointer, and the engine wraps its fetch
+address itself. Written back to 0, the pointer reads as behind the
+engine, which waits.
+
+**Boot 101, fix a3ba02df** (laps counted; WPTR and WPTR_HI from
+`v9x_sdma41_wptr`, host-tested), on the merged build (99e5e74d, engine
+type 20):
+- 1024x768x16
+  ([INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XBLTX-b101-wptrfix-1024.INI)):
+  **PASS, 0 bad cases**, CountBltEngine 194 of 353, no idle timeout,
+  engine flags 9.
+- 800x600x16 after V9XMSW
+  ([INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XBLTX-b101-wptrfix-800.INI)):
+  PASS, 0 bad, 194 more on the engine.
+
+The other 159 per run are not engine failures: the engine count rose by
+the same 194 in both modes and no timeout was recorded. Which cases the
+HAL hands to the CPU (for example sizes the plan checks refuse) was not
+broken down.
+
+V9XBLTX fills with colours whose bytes differ (A5C3E1h-based, 5A3C1Eh-
+based and random). So every fill the engine ran with the dword fill
+size kept from Carrizo came out exact. How many of the 194 were fills
+rather than copies was not counted, so this is strong evidence for
+SDMA 4.1's fill, not a per-case proof.
+
+The owner will update ReBIOS soon (they reported the driverless-device
+resource bugs to its project). Everything above ran on the current
+ReBIOS. A new one may move the carve-out, the system aperture, the VBE
+desktop's address or the PSP's state: V9XS15FW.TXT's FbLocationBase,
+FbOffset and C2PMSG_64Before, and V9XHW.INI's Cezanne keys, are the
+first things to compare after it.
+
 The owner's account of the screen: a black screen with an hourglass at
 the start of each fullscreen test, then blue tiles and the others, and
 changing colours in fullscreen during the flip test; "everything seems
