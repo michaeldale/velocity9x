@@ -4602,6 +4602,46 @@ static void test_map_state(void)
  * and Lock, TEXBLT and the sampler's level 0 read the same bytes. Each
  * after the last at 16 bytes.
  */
+/*
+ * Where a surface's footprint must end: stolen memory's end for one in
+ * stolen memory, the pool's for one in the pool, nothing (0) for one in
+ * neither, as between them, past the pool, or anywhere with no pool when
+ * it is past stolen memory. A depth buffer the pool took is bounded so.
+ */
+static void test_i9xx_range_end(void)
+{
+    const v9x_u32 stolen = 0x007b0000ul;
+    const v9x_u32 pool = 0x00800000ul;
+    const v9x_u32 pool_bytes = 0x02000000ul;
+
+    CHECK(v9x_d3d_i9xx_range_end(0ul, stolen, pool, pool_bytes) == stolen);
+    CHECK(v9x_d3d_i9xx_range_end(stolen - 1ul, stolen, pool, pool_bytes) ==
+          stolen);
+    CHECK(v9x_d3d_i9xx_range_end(stolen, stolen, pool, pool_bytes) == 0ul);
+    CHECK(v9x_d3d_i9xx_range_end(pool, stolen, pool, pool_bytes) ==
+          pool + pool_bytes);
+    CHECK(v9x_d3d_i9xx_range_end(pool + pool_bytes - 1ul, stolen, pool,
+                                 pool_bytes) == pool + pool_bytes);
+    CHECK(v9x_d3d_i9xx_range_end(pool + pool_bytes, stolen, pool,
+                                 pool_bytes) == 0ul);
+    CHECK(v9x_d3d_i9xx_range_end(pool, stolen, pool, 0ul) == 0ul);
+    CHECK(v9x_d3d_i9xx_range_end(0x100ul, stolen, pool, 0ul) == stolen);
+
+    /* A pool-backed D24S8 at 1024 x 576 binds as depth at the pool's end,
+     * and not past it. */
+    {
+        v9x_u32 address = 99ul;
+        v9x_u32 end = v9x_d3d_i9xx_range_end(pool, stolen, pool, pool_bytes);
+
+        CHECK(v9x_d3d_i9xx_bind_depth_at(pool, 4096ul, 1024ul, 576ul, 4ul,
+                                         end, &address) == V9X_TRUE);
+        CHECK(address == pool);
+        CHECK(v9x_d3d_i9xx_bind_depth_at(pool + pool_bytes - 4096ul * 575ul,
+                                         4096ul, 1024ul, 576ul, 4ul, end,
+                                         &address) == V9X_FALSE);
+    }
+}
+
 static void test_i9xx_dxt_layout(void)
 {
     static const v9x_u32 widths[7] = { 64ul, 32ul, 16ul, 8ul, 4ul, 2ul, 1ul };
@@ -7607,6 +7647,7 @@ unsigned int v9x_run_i9xx_3d_tests(void)
     test_runtime_texture_32bit();
     test_i9xx_miptree_layout_32bit();
     test_i9xx_dxt_layout();
+    test_i9xx_range_end();
     test_i9xx_cube_layout();
     test_runtime_cylindrical_wrap();
     test_runtime_decal_program();

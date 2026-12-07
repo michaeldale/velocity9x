@@ -4586,6 +4586,131 @@ static int d9_alpha9(D9_OBJECT *d3d, HWND window, UINT width, UINT height)
     return pass;
 }
 
+/*
+ * PoolZ9: a full-screen HAL device at the desktop's size, X8R8G8B8 with
+ * one back buffer and a D24S8 depth buffer - 3DMark03's arrangement. On
+ * the netbook's 8 MiB, 1024 x 576, the two colour buffers leave no room
+ * for the depth in stolen memory, so Gen3 places it in the texture pool
+ * (the driver logs depth-in-pool to V9XD7.LOG when it accepts one there;
+ * two back buffers were out of video memory before any depth). Cleared to
+ * blue at depth 1, with LESS:
+ *
+ *   Front    red at z 0.5: red.
+ *   Behind   then green at z 0.8: still red (the depth test held).
+ *   Nearer   then green at z 0.2: green (the depth write had landed).
+ *
+ * Skipped when the device cannot be made. 1 when right, or skipped.
+ */
+static void d9_poolz9_quad(D9_OBJECT *device, float z, DWORD colour)
+{
+    D9_VERTEX v[6];
+    int i;
+
+    d9_vertex(&v[0], 0.0f, 0.0f, colour);
+    d9_vertex(&v[1], (float)D9_SIDE, 0.0f, colour);
+    d9_vertex(&v[2], 0.0f, (float)D9_SIDE, colour);
+    d9_vertex(&v[3], (float)D9_SIDE, 0.0f, colour);
+    d9_vertex(&v[4], (float)D9_SIDE, (float)D9_SIDE, colour);
+    d9_vertex(&v[5], 0.0f, (float)D9_SIDE, colour);
+    for (i = 0; i < 6; ++i) {
+        v[i].z = z;
+    }
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | D9_FVF_DIFFUSE);
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 2u, v, sizeof(D9_VERTEX));
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+}
+
+/*
+ * `stage` 0 runs the whole row. 1-4 (V9XD9 /poolz:N, alone) stop early,
+ * one more use of the pool Z each, to find which one the netbook could
+ * not survive (docs\issues\2026-12-07-gen3-depth-in-pool-hang.md):
+ * 1 made and released; 2 and the clear; 3 and a quad with the test off;
+ * 4 and a quad tested against it, nothing written. 5 is the whole row.
+ */
+static int d9_poolz9(D9_OBJECT *d3d, HWND window, UINT width, UINT height,
+                     int stage)
+{
+    static const UINT x[1] = { 32u };
+    static const UINT y[1] = { 32u };
+    static const DWORD red[1] = { D9_RED };
+    static const DWORD green[1] = { D9_GREEN };
+    static const DWORD blue[1] = { D9_BLUE };
+    d9_state_fn set;
+    D9_OBJECT *device = 0;
+    D9_PRESENT present;
+    HRESULT hr;
+    int pass;
+
+    d9_line("Stage", "poolz9");
+    d9_zero(&present, sizeof(present));
+    present.width = width;
+    present.height = height;
+    present.format = D9_FMT_X8R8G8B8;
+    present.back_buffers = 1u;
+    present.swap_effect = D9_SWAPEFFECT_COPY;
+    present.window = window;
+    present.windowed = FALSE;
+    present.auto_depth = TRUE;
+    present.auto_depth_format = D9_FMT_D24S8;
+    present.flags = D9_PRESENTFLAG_LOCKABLE_BACKBUFFER;
+    present.interval = D9_PRESENT_INTERVAL_IMMEDIATE;
+    hr = ((d9_create_device_fn)d3d->vtbl[D3D9_CREATE_DEVICE])(
+        d3d, 0u, D9_DEVTYPE_HAL, window, D9_CREATE_SOFTWARE_VERTEXPROCESSING,
+        &present, &device);
+    d9_hx("PoolZ9CreateDeviceHr", (DWORD)hr);
+    if (hr != 0 || device == 0) {
+        d9_line("PoolZ9", "SKIP-NO-DEVICE");
+        return 1;
+    }
+    d9_hx("PoolZ9Stage", (DWORD)stage);
+    pass = 1;
+    if (stage == 1) {
+        /* The device and its Z made and released, nothing else. */
+        d9_release(device);
+        d9_line("PoolZ9", "STAGE-DONE");
+        return 1;
+    }
+    set = (d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE];
+    set(device, D9_RS_LIGHTING, 0ul);
+    set(device, D9_RS_CULLMODE, 1ul);
+    hr = ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(
+        device, 0ul, 0, D9_CLEAR_TARGET | D9_CLEAR_ZBUFFER, D9_BLUE, 1.0f,
+        0ul);
+    d9_hx("PoolZ9ClearHr", (DWORD)hr);
+    if (stage == 2) {
+        pass = d9_points_are(device, "PoolZ9Cleared", 1ul, x, y, blue);
+    } else if (stage == 3) {
+        /* A quad with the Z buffer bound but its test off. */
+        set(device, D9_RS_ZENABLE, 0ul);
+        d9_poolz9_quad(device, 0.5f, D9_RED);
+        pass = d9_points_are(device, "PoolZ9ZOff", 1ul, x, y, red);
+    } else if (stage == 4) {
+        /* The test reads the cleared Z; nothing is written to it. */
+        set(device, D9_RS_ZENABLE, 1ul);
+        set(device, D9_RS_ZWRITEENABLE, 0ul);
+        set(device, D9_RS_ZFUNC, D9_CMP_LESS);
+        d9_poolz9_quad(device, 0.5f, D9_RED);
+        pass = d9_points_are(device, "PoolZ9ReadOnly", 1ul, x, y, red);
+    } else {
+        set(device, D9_RS_ZENABLE, 1ul);
+        set(device, D9_RS_ZWRITEENABLE, 1ul);
+        set(device, D9_RS_ZFUNC, D9_CMP_LESS);
+        d9_poolz9_quad(device, 0.5f, D9_RED);
+        pass = d9_points_are(device, "PoolZ9Front", 1ul, x, y, red);
+        d9_poolz9_quad(device, 0.8f, D9_GREEN);
+        pass = d9_points_are(device, "PoolZ9Behind", 1ul, x, y, red) && pass;
+        d9_poolz9_quad(device, 0.2f, D9_GREEN);
+        pass = d9_points_are(device, "PoolZ9Nearer", 1ul, x, y, green) &&
+               pass;
+    }
+    d9_release(device);
+    d9_line("PoolZ9", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
 void __stdcall V9xD3d9ProbeEntry(void)
 {
     HMODULE module;
@@ -4645,6 +4770,24 @@ void __stdcall V9xD3d9ProbeEntry(void)
     }
     ShowWindow(window, SW_SHOWNORMAL);
 
+    /* "/poolz:N": PoolZ9's stage N alone, no other row. */
+    {
+        const char *line = GetCommandLineA();
+
+        while (line != 0 && *line != '\0') {
+            if (line[0] == '/' && line[1] == 'p' && line[2] == 'o' &&
+                line[3] == 'o' && line[4] == 'l' && line[5] == 'z' &&
+                line[6] == ':' && line[7] >= '1' && line[7] <= '5') {
+                pass = d9_poolz9(d3d, window, mode.width, mode.height,
+                                 line[7] - '0');
+                d9_release(d3d);
+                DestroyWindow(window);
+                d9_finish(pass ? "PASS" : "FAIL", pass ? 0u : 1u);
+            }
+            ++line;
+        }
+    }
+
     d9_line("Stage", "createdevice");
     d9_zero(&present, sizeof(present));
     present.width = D9_SIDE;
@@ -4699,6 +4842,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     d9_line("Stage", "release");
     d9_release(device);
     pass = d9_alpha9(d3d, window, mode.width, mode.height) && pass;
+    pass = d9_poolz9(d3d, window, mode.width, mode.height, 0) && pass;
     d9_release(d3d);
     DestroyWindow(window);
     d9_finish(pass ? "PASS" : "FAIL", pass ? 0u : 1u);

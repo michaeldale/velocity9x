@@ -1024,6 +1024,11 @@ DWORD v9x_d3d_depth_format_bytes(const V9X_DDPIXELFORMAT *format);
 DWORD v9x_d3d_place_block(V9X_DDHAL_CREATESURFACEDATA *data, DWORD align,
                           DWORD pitch, DWORD rows, const v9x_u32 *offsets,
                           DWORD *base_out);
+/* As v9x_d3d_place_block, in the texture pool whatever the surface (Gen3's
+ * Z buffer when stolen memory is full); V9X_D3D_PLACE_ALLOC with none. */
+DWORD v9x_d3d_place_block_pool(V9X_DDHAL_CREATESURFACEDATA *data,
+                               DWORD align, DWORD pitch, DWORD rows,
+                               const v9x_u32 *offsets, DWORD *base_out);
 /* As v9x_d3d_place_block, for surfaces of different pitches in one block of
  * `bytes`: surface n at offsets[n] with pitch pitches[n]. */
 DWORD v9x_d3d_place_chain(V9X_DDHAL_CREATESURFACEDATA *data, DWORD align,

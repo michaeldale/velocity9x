@@ -2696,7 +2696,10 @@ static int v9x_d3d_set_target_lcl(V9X_D3D_CONTEXT *context,
         if (depth->lpGbl->wWidth < width || depth->lpGbl->wHeight < height) {
             return v9x_d3d_depth_reject(V9X_D3D_ZREJECT_DIMENSIONS);
         }
-        depth_offset = v9x_surface_offset(depth);
+        /* In stolen memory, or in the texture pool where Gen3 put a Z
+         * buffer stolen memory had no room for (v9x_d3d_i9xx_create_depth);
+         * bounded below by the range it is in. */
+        depth_offset = v9x_surface_sample_offset(depth);
         depth_pitch = (DWORD)depth->lpGbl->lPitch;
         if (v9x_hal != 0) {
             v9x_hal->d3d_diagnostics.depth_offset = depth_offset;
@@ -2761,10 +2764,24 @@ static int v9x_d3d_set_target_lcl(V9X_D3D_CONTEXT *context,
                                : limits->target_pitch_max)) {
             return v9x_d3d_depth_reject(V9X_D3D_ZREJECT_PITCH);
         }
-        if (depth_offset == 0xfffffffful ||
-            depth_last_byte > v9x_hal->fb.vram_bytes ||
-            depth_offset > v9x_hal->fb.vram_bytes - depth_last_byte) {
-            return v9x_d3d_depth_reject(V9X_D3D_ZREJECT_BOUNDS);
+        {
+            /* The end of the range the surface lies in: a pool Z may not
+             * run past the pool, a stolen one past stolen memory. */
+            DWORD range_end = depth_offset < v9x_hal->fb.vram_bytes
+                                  ? v9x_hal->fb.vram_bytes
+                                  : v9x_hal->engine.pool_offset +
+                                        v9x_hal->engine.pool_bytes;
+
+            if (depth_offset == 0xfffffffful ||
+                depth_last_byte > range_end ||
+                depth_offset > range_end - depth_last_byte) {
+                return v9x_d3d_depth_reject(V9X_D3D_ZREJECT_BOUNDS);
+            }
+            if (depth_offset >= v9x_hal->fb.vram_bytes) {
+                v9x_d3d_ddi7_log("depth-in-pool", depth_offset, depth_pitch,
+                                 (DWORD)depth->lpGbl->wWidth,
+                                 (DWORD)depth->lpGbl->wHeight);
+            }
         }
         if (v9x_hal != 0) {
             ++v9x_hal->d3d_diagnostics.depth_accepted;

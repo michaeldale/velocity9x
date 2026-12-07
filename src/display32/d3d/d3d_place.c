@@ -225,9 +225,41 @@ void v9x_d3d_place_raw_free(DWORD lpDD, DWORD block)
  * v9x_d3d_place_release frees by. Returns zero and the block's graphics
  * offset, or a V9X_D3D_PLACE_* reason having placed nothing.
  */
+static DWORD v9x_d3d_place_block_from(V9X_DDHAL_CREATESURFACEDATA *data,
+                                      DWORD align, DWORD pitch, DWORD rows,
+                                      const v9x_u32 *offsets,
+                                      DWORD *base_out, int pool_wanted);
+
 DWORD v9x_d3d_place_block(V9X_DDHAL_CREATESURFACEDATA *data, DWORD align,
                           DWORD pitch, DWORD rows, const v9x_u32 *offsets,
                           DWORD *base_out)
+{
+    return v9x_d3d_place_block_from(data, align, pitch, rows, offsets,
+                                    base_out,
+                                    v9x_d3d_place_pool_wanted(data));
+}
+
+/*
+ * The same in the texture pool, for a surface the pool does not take by
+ * itself: Gen3's Z buffer once stolen memory has no room for it
+ * (v9x_d3d_i9xx_create_depth). V9X_D3D_PLACE_ALLOC with no pool.
+ */
+DWORD v9x_d3d_place_block_pool(V9X_DDHAL_CREATESURFACEDATA *data,
+                               DWORD align, DWORD pitch, DWORD rows,
+                               const v9x_u32 *offsets, DWORD *base_out)
+{
+    *base_out = 0ul;
+    if (v9x_hal == 0 || v9x_hal->engine.pool_bytes == 0ul) {
+        return V9X_D3D_PLACE_ALLOC;
+    }
+    return v9x_d3d_place_block_from(data, align, pitch, rows, offsets,
+                                    base_out, 1);
+}
+
+static DWORD v9x_d3d_place_block_from(V9X_DDHAL_CREATESURFACEDATA *data,
+                                      DWORD align, DWORD pitch, DWORD rows,
+                                      const v9x_u32 *offsets,
+                                      DWORD *base_out, int pool_wanted)
 {
     V9X_DD_SURFACE_LCL **list = (V9X_DD_SURFACE_LCL **)data->lplpSList;
     DWORD index;
@@ -256,8 +288,7 @@ DWORD v9x_d3d_place_block(V9X_DDHAL_CREATESURFACEDATA *data, DWORD align,
     footprint = pitch * rows;
     reason = v9x_d3d_place_take(data, align, pitch,
                                 rows + (align + pitch - 1ul) / pitch,
-                                footprint, v9x_d3d_place_pool_wanted(data),
-                                &block, &base);
+                                footprint, pool_wanted, &block, &base);
     if (reason != 0ul) {
         return reason;
     }

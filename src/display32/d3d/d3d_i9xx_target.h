@@ -101,6 +101,16 @@ v9x_u16 v9x_d3d_i9xx_bind_depth_at(
     v9x_u32 bytes_per_pixel, v9x_u32 aperture_bytes, v9x_u32 *address_out);
 
 /*
+ * Where a surface at `offset` must end: `stolen_bytes` for one in stolen
+ * memory, the pool's end for one in the pool (pool_bytes zero: none), 0
+ * for one in neither. A footprint may not run from one range into the
+ * other, nor into the scratch-mapped addresses between them
+ * (docs\plans\intel-gen3-system-memory-textures.md).
+ */
+v9x_u32 v9x_d3d_i9xx_range_end(v9x_u32 offset, v9x_u32 stolen_bytes,
+                               v9x_u32 pool_offset, v9x_u32 pool_bytes);
+
+/*
  * Where Gen3's sampler reads each level of a square 16-bit mip chain.
  *
  * MAP_STATE carries one address and one pitch for the whole chain, and the

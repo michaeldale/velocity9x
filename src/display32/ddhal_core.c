@@ -2093,6 +2093,7 @@ static int v9x_fill_rect_valid(const V9X_DDHAL_BLTDATA *data,
 {
     const V9X_DD_SURFACE_GBL *surface;
     DWORD offset;
+    DWORD end;
     DWORD right_bytes;
     DWORD last_row;
 
@@ -2110,15 +2111,30 @@ static int v9x_fill_rect_valid(const V9X_DDHAL_BLTDATA *data,
         surface->lPitch <= 0l || ((DWORD)surface->lPitch & 7ul) != 0ul) {
         return 0;
     }
-    offset = v9x_surface_offset(data->lpDDDestSurface);
+    /*
+     * In stolen memory; or, for a Z buffer alone, in the texture pool where
+     * Gen3 put one stolen memory had no room for (d3d_i9xx.c,
+     * v9x_d3d_i9xx_create_depth). That was refused here, so a D24S8 clear,
+     * which has no CPU fallback, failed whole and left the pool Z
+     * uncleared: every depth-tested draw then failed its test (V9XD9 PoolZ9
+     * stage 4 on the netbook, docs\issues\2026-12-07-gen3-depth-in-pool-
+     * hang.md). Bounded by the end of the range the surface is in.
+     */
+    if ((data->lpDDDestSurface->ddsCaps & V9X_DDSCAPS_ZBUFFER) != 0ul) {
+        offset = v9x_surface_sample_offset(data->lpDDDestSurface);
+    } else {
+        offset = v9x_surface_offset(data->lpDDDestSurface);
+    }
     if (offset == 0xfffffffful || (offset & 7ul) != 0ul) {
         return 0;
     }
+    end = offset < v9x_hal->fb.vram_bytes
+              ? v9x_hal->fb.vram_bytes
+              : v9x_hal->engine.pool_offset + v9x_hal->engine.pool_bytes;
     right_bytes = (DWORD)data->rDest[2] * bytes_per_pixel;
     last_row = (DWORD)(data->rDest[3] - 1l) * (DWORD)surface->lPitch;
-    if (right_bytes > v9x_hal->fb.vram_bytes ||
-        last_row > v9x_hal->fb.vram_bytes - right_bytes ||
-        offset > v9x_hal->fb.vram_bytes - right_bytes - last_row) {
+    if (right_bytes > end || last_row > end - right_bytes ||
+        offset > end - right_bytes - last_row) {
         return 0;
     }
     *offset_out = offset;

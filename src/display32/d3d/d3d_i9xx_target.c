@@ -506,6 +506,19 @@ v9x_u16 v9x_d3d_i9xx_layout_dxt(const v9x_u32 *widths,
     return V9X_TRUE;
 }
 
+v9x_u32 v9x_d3d_i9xx_range_end(v9x_u32 offset, v9x_u32 stolen_bytes,
+                               v9x_u32 pool_offset, v9x_u32 pool_bytes)
+{
+    if (offset < stolen_bytes) {
+        return stolen_bytes;
+    }
+    if (pool_bytes != 0ul && offset >= pool_offset &&
+        offset - pool_offset < pool_bytes) {
+        return pool_offset + pool_bytes;
+    }
+    return 0ul;
+}
+
 v9x_u32 v9x_d3d_i9xx_level_edge(v9x_u32 edge, v9x_u32 level)
 {
     return v9x_d3d_i9xx_minify(edge, level);

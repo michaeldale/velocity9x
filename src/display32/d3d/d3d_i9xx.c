@@ -1547,10 +1547,23 @@ static DWORD v9x_d3d_i9xx_create_depth(V9X_DDHAL_CREATESURFACEDATA *data)
         return V9X_DDHAL_DRIVER_NOTHANDLED;
     }
     offsets[0] = 0ul;
+    /*
+     * Stolen memory first, where Z has always been and is measured; the
+     * texture pool when stolen memory has no room. 8 MiB stolen does not
+     * hold a 1024 x 576 front, back and D24S8 Z at 32 bpp, and 3DMark03
+     * stopped there with "Out of video memory" (docs\decisions\
+     * 2026-12-07-gen3-framebuffer-alpha.md). The pool is graphics memory
+     * through the GTT as stolen memory is; the depth bind bounds a Z there
+     * by the pool's end (v9x_d3d_i9xx_range_end).
+     */
     if (v9x_d3d_i9xx_place_block(data, pitch,
                                  (DWORD)surface->lpGbl->wHeight,
                                  offsets, &base) != 0ul) {
-        return V9X_DDHAL_DRIVER_NOTHANDLED;
+        if (v9x_d3d_place_block_pool(data, V9X_I9XX_SANDBOX_PAGE_BYTES,
+                                     pitch, (DWORD)surface->lpGbl->wHeight,
+                                     offsets, &base) != 0ul) {
+            return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
     }
     ++v9x_hal->d3d_diagnostics.z_placed;
     v9x_hal->d3d_diagnostics.z_placed_pitch = pitch;
@@ -2484,11 +2497,17 @@ static int v9x_d3d_i9xx_bind_depth_surface(const V9X_R3D_DRAW *draw,
         v9x_hal->d3d_diagnostics.i9xx_depth_last_func = draw->depth_func;
         return 0;
     }
+    /* Bounded by the range it lies in: stolen memory, or the pool where
+     * create_depth fell back to it (v9x_d3d_i9xx_create_depth). */
     if (v9x_d3d_i9xx_bind_depth_at(draw->depth.offset, draw->depth.pitch,
                                    draw->target.width, draw->target.height,
                                    draw->depth.format == V9X_R3D_DEPTH_Z24X8
                                        ? 4ul : 2ul,
-                                   v9x_hal->fb.vram_bytes,
+                                   v9x_d3d_i9xx_range_end(
+                                       draw->depth.offset,
+                                       v9x_hal->fb.vram_bytes,
+                                       v9x_hal->engine.pool_offset,
+                                       v9x_hal->engine.pool_bytes),
                                    &address) == V9X_FALSE) {
         ++v9x_hal->d3d_diagnostics.i9xx_depth_skipped;
         return 0;
