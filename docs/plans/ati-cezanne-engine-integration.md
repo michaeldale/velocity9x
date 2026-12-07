@@ -269,8 +269,8 @@ running, the CP's ring test, 23 of 23 flips taken. Left, in order:
    - Whether CE, PFP, ME and the MEC can stay running.
    - The CP's read-pointer reset on a second setup, which the
      per-mode CP needs.
-3. **3D** (the parent's Phase 6), in its own plan: the CP left running,
-   GFX9 shaders, the Carrizo 3D sequence.
+3. **3D** (the parent's Phase 6), in its own plan:
+   [ati-cezanne-gfx9-3d.md](ati-cezanne-gfx9-3d.md), proposed.
 4. **Merge to main**: Michael's call. "Not yet" as of 2026-12-06.
 
 ## Risks
