@@ -369,6 +369,19 @@ right. Each flip was taken by the hardware by the time the state
 machine called it done.
 
 FlipStillDrawing 93,586 is V9XDDP polling a flip that waits for
-the vertical update, not a failure. Whether the picture was right
+the vertical update, not a failure.
+
+**The saved V9XDD, V9XSNAP and V9XRNAU files of boots 90-92 are
+truncated at about 16 KiB.** The agent's `cat` stops there, and the
+files on the machine are 30-33 KiB. Every value quoted above is in the
+saved part. The missing tail holds the trace counters, among them
+CountBltEngine, which says how many blits the engine executed. That is
+why "which fills went to SDMA" stays open. Boot 92's V9XDD.INI and
+V9XSNA3.INI are still whole on the machine, to fetch with `get`.
+
+The owner's account of the screen: a black screen with an hourglass at
+the start of each fullscreen test, then blue tiles and the others, and
+changing colours in fullscreen during the flip test; "everything seems
+worked well". Whether the picture was right
 during the flips rests on the owner's eyes; this V9XDDP has no flip
 pixel check.

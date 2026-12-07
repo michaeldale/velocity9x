@@ -248,6 +248,31 @@ fallback is the measured 72 MiB, which needs a second window.
 Flips and vblank (the parent's Phase 5) need no engine and can run
 alongside any phase here.
 
+## Where it stands (2026-12-07)
+
+Phases 1-4 and the parent's flips ran on M-VEYK4N at boots 90-92
+([record](../decisions/2026-12-06-cezanne-psp-ring.md)): the load, SDMA0
+running, the CP's ring test, 23 of 23 flips taken. Left, in order:
+
+1. **Phase 3's gates not yet met.** Each needs the owner:
+   - V9XBLTX (byte-exact fills and copies, padding included) with
+     V9XTRACE before and after, to count CountBltEngine. This also
+     settles the SDMA 4.1 fill size for colours that are not
+     byte-uniform.
+   - A mode switch (V9XMSW to 800x600x16 and back), then V9XBLTX
+     again: SDMA is restarted per mode, the firmware is not.
+   - A DOS box return, with the owner watching.
+   - Boot 92's whole V9XDD.INI and V9XSNA3.INI, fetched with `get`.
+2. **Phase 0's open questions:**
+   - A second load in one boot: does the PSP refuse it, accept it, or
+     wedge?
+   - Whether CE, PFP, ME and the MEC can stay running.
+   - The CP's read-pointer reset on a second setup, which the
+     per-mode CP needs.
+3. **3D** (the parent's Phase 6), in its own plan: the CP left running,
+   GFX9 shaders, the Carrizo 3D sequence.
+4. **Merge to main**: Michael's call. "Not yet" as of 2026-12-06.
+
 ## Risks
 
 - **The PSP inside a normal boot.** Until now every PSP command ran from
