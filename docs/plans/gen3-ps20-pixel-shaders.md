@@ -129,6 +129,17 @@ step, and a commit on main.
     ±max1x hold, co-issue, the phase, every 1.2-1.3 texture instruction,
     1.4's texld, texcrd and texdepth; C8-C25 the lowering's own.
   - test_vi_ps20's 1.x set passes; eight mutations caught.
+- 2026-12-07: G4 done (G4a on the host, G4b on the netbook).
+  [`2026-12-07-gen3-ps20-draw.md`](../decisions/2026-12-07-gen3-ps20-draw.md).
+  - Gen3 claims PS 2.0 at DDI 9. V9XD9's Ps20, Ps14, Ps13, Contexts
+    and Vs20Outputs rows pass, and V9XD32 passes.
+  - The runtime first disabled the HAL: a PS 2.0 part may not publish
+    POW2 alone. Gen3 now samples one level of any edges, clamped
+    (NONPOW2CONDITIONAL). A new V9XD9 row, Npot9, passes on Gen3 and
+    on the Oland.
+  - The debug runtime takes the claim. 3DMark 2001 SE (DDI 8) runs to
+    its score.
+  - Next: G5.
 
 ## Not in this plan
 

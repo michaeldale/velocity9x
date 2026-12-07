@@ -181,6 +181,14 @@ v9x_u16 v9x_d3d_i9xx_layout_cube(v9x_u32 edge, v9x_u32 levels,
  */
 v9x_u16 v9x_d3d_i9xx_texture_shape(v9x_u32 width, v9x_u32 height,
                                    v9x_u32 size_min, v9x_u32 size_max);
+/*
+ * The shape of a texture of one level, D3DPTEXTURECAPS_NONPOW2CONDITIONAL's:
+ * any edges, the larger within [size_min, size_max], the smaller at least
+ * one texel. MAP_STATE holds each edge less one. Never a chain: the mip
+ * walk, the layout and WRAP still need texture_shape's powers of two.
+ */
+v9x_u16 v9x_d3d_i9xx_texture_shape_flat(v9x_u32 width, v9x_u32 height,
+                                        v9x_u32 size_min, v9x_u32 size_max);
 /* Level `level`'s edge of a chain whose level 0 edge is `edge`: halved per
  * level, never below one texel. */
 v9x_u32 v9x_d3d_i9xx_level_edge(v9x_u32 edge, v9x_u32 level);

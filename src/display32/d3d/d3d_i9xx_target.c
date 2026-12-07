@@ -315,10 +315,15 @@ v9x_u16 v9x_d3d_i9xx_layout_miptree_at(v9x_u32 width, v9x_u32 height,
     }
 
     if (width == 0ul || width > V9X_I9XX_MAP_DIMENSION_MAX ||
-        (width & (width - 1ul)) != 0ul ||
         height == 0ul || height > V9X_I9XX_MAP_DIMENSION_MAX ||
-        (height & (height - 1ul)) != 0ul ||
         (texel_bytes != 2ul && texel_bytes != 4ul)) {
+        return V9X_FALSE;
+    }
+    /* Powers of two for a chain, whose walk below halves each edge; one
+     * level of any edges is NONPOW2CONDITIONAL's, laid out as level 0. */
+    if (levels != 1ul &&
+        ((width & (width - 1ul)) != 0ul ||
+         (height & (height - 1ul)) != 0ul)) {
         return V9X_FALSE;
     }
     /* The chain runs until both edges are one, so its length is the larger
@@ -448,6 +453,18 @@ v9x_u16 v9x_d3d_i9xx_texture_shape(v9x_u32 width, v9x_u32 height,
     if (width == 0ul || height == 0ul ||
         (width & (width - 1ul)) != 0ul ||
         (height & (height - 1ul)) != 0ul) {
+        return V9X_FALSE;
+    }
+    return larger >= size_min && larger <= size_max ? V9X_TRUE
+                                                    : V9X_FALSE;
+}
+
+v9x_u16 v9x_d3d_i9xx_texture_shape_flat(v9x_u32 width, v9x_u32 height,
+                                        v9x_u32 size_min, v9x_u32 size_max)
+{
+    v9x_u32 larger = width > height ? width : height;
+
+    if (width == 0ul || height == 0ul) {
         return V9X_FALSE;
     }
     return larger >= size_min && larger <= size_max ? V9X_TRUE

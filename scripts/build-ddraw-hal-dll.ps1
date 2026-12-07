@@ -421,6 +421,9 @@ $sources = @(
     # constants and vertex run. HAL only, likewise.
     "src\chipsets\intel\i9xx_fs.c"
     "src\chipsets\intel\i9xx_ps11.c"
+    # Pixel shader 2.0 and 1.2-1.4 (docs\plans\gen3-ps20-pixel-shaders.md,
+    # tests\host\test_i9xx_ps20.c). HAL only, likewise.
+    "src\chipsets\intel\i9xx_ps20.c"
     "src\chipsets\intel\i9xx_shader.c"
     "src\chipsets\intel\i9xx_vertex.c"
     "src\chipsets\intel\i9xx_texture.c"

@@ -909,6 +909,9 @@ typedef char v9x_assert_misc2_size[
 /* Slice 5f3b's (d3d9caps.h). */
 #define V9X_D3DPTEXTURECAPS_TEXREPEATNOTSCALEDBYSIZE 0x00000040ul
 #define V9X_D3DPTEXTURECAPS_PROJECTED      0x00000400ul
+/* d3d9caps.h (DX6's d3dcaps.h has it too). G4b's: the DirectX 9 runtime
+ * disables a PS 2.0 HAL whose POW2 has no NONPOW2CONDITIONAL beside it. */
+#define V9X_D3DPTEXTURECAPS_NONPOW2CONDITIONAL 0x00000100ul
 /* Slice 5f5's (d3d9caps.h), and D3DFORMAT_OP_VOLUMETEXTURE. */
 #define V9X_D3DPTEXTURECAPS_VOLUMEMAP      0x00002000ul
 #define V9X_D3DPTEXTURECAPS_MIPVOLUMEMAP   0x00008000ul

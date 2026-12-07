@@ -4602,6 +4602,23 @@ static void test_i9xx_texture_shape(void)
     CHECK(v9x_d3d_i9xx_texture_shape(64ul, 0ul, 8ul, 256ul) == V9X_FALSE);
     CHECK(v9x_d3d_i9xx_texture_shape(0ul, 0ul, 8ul, 256ul) == V9X_FALSE);
 
+    /* One level, any edges (NONPOW2CONDITIONAL): the larger bounded as
+     * above, the smaller down to one, neither a power of two. */
+    CHECK(v9x_d3d_i9xx_texture_shape_flat(96ul, 64ul, 8ul, 256ul) ==
+          V9X_TRUE);
+    CHECK(v9x_d3d_i9xx_texture_shape_flat(640ul, 480ul, 8ul, 2048ul) ==
+          V9X_TRUE);
+    CHECK(v9x_d3d_i9xx_texture_shape_flat(7ul, 300ul, 8ul, 2048ul) ==
+          V9X_TRUE);
+    CHECK(v9x_d3d_i9xx_texture_shape_flat(64ul, 64ul, 8ul, 256ul) ==
+          V9X_TRUE);
+    CHECK(v9x_d3d_i9xx_texture_shape_flat(5ul, 3ul, 8ul, 256ul) ==
+          V9X_FALSE);
+    CHECK(v9x_d3d_i9xx_texture_shape_flat(2049ul, 8ul, 8ul, 2048ul) ==
+          V9X_FALSE);
+    CHECK(v9x_d3d_i9xx_texture_shape_flat(300ul, 0ul, 8ul, 2048ul) ==
+          V9X_FALSE);
+
     /* Level edges: halve, stop at one. */
     CHECK(v9x_d3d_i9xx_level_edge(64ul, 0ul) == 64ul);
     CHECK(v9x_d3d_i9xx_level_edge(64ul, 2ul) == 16ul);
@@ -4713,7 +4730,7 @@ static void test_i9xx_miptree_layout(void)
     /* The chain is as long as the larger edge allows, and each edge is
      * checked on its own. */
     CHECK(v9x_d3d_i9xx_layout_miptree(64ul, 16ul, 8ul, V9X_FALSE, &tree) == V9X_FALSE);
-    CHECK(v9x_d3d_i9xx_layout_miptree(64ul, 24ul, 1ul, V9X_FALSE, &tree) == V9X_FALSE);
+    CHECK(v9x_d3d_i9xx_layout_miptree(64ul, 24ul, 2ul, V9X_FALSE, &tree) == V9X_FALSE);
     CHECK(v9x_d3d_i9xx_layout_miptree(64ul, 0ul, 1ul, V9X_FALSE, &tree) == V9X_FALSE);
     CHECK(v9x_d3d_i9xx_layout_miptree(64ul, 4096ul, 1ul, V9X_FALSE, &tree) == V9X_FALSE);
     CHECK(v9x_d3d_i9xx_layout_miptree(1ul, 2048ul, 12ul, V9X_FALSE, &tree) == V9X_TRUE);
@@ -5205,6 +5222,23 @@ static void test_i9xx_miptree_layout_32bit(void)
     /* Only 2 and 4. */
     CHECK(v9x_d3d_i9xx_layout_miptree_at(256ul, 256ul, 1ul, V9X_FALSE, 3ul,
                                          &four) == V9X_FALSE);
+
+    /* One level of any edges: level 0's row aligned to 64 bytes, its rows
+     * to two. A chain of them is still refused: the minify walk and the
+     * mip addressing assume powers of two. */
+    CHECK(v9x_d3d_i9xx_layout_miptree_at(96ul, 60ul, 1ul, V9X_FALSE, 2ul,
+                                         &two) == V9X_TRUE);
+    CHECK(two.pitch == 192ul && two.rows == 60ul && two.levels == 1ul &&
+          two.level_offset[0] == 0ul);
+    CHECK(v9x_d3d_i9xx_layout_miptree_at(100ul, 75ul, 1ul, V9X_TRUE, 4ul,
+                                         &four) == V9X_TRUE);
+    CHECK(four.pitch == 448ul && four.rows == 76ul);
+    CHECK(v9x_d3d_i9xx_layout_miptree_at(96ul, 64ul, 2ul, V9X_FALSE, 2ul,
+                                         &two) == V9X_FALSE);
+    CHECK(v9x_d3d_i9xx_layout_miptree_at(64ul, 60ul, 2ul, V9X_TRUE, 2ul,
+                                         &two) == V9X_FALSE);
+    CHECK(v9x_d3d_i9xx_layout_miptree_at(2049ul, 8ul, 1ul, V9X_FALSE, 2ul,
+                                         &two) == V9X_FALSE);
 
     /* A map's footprint at four bytes: a 64-texel row needs 256 bytes of
      * pitch, and the last row must end inside the aperture. */

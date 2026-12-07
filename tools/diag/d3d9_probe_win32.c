@@ -3893,6 +3893,146 @@ static int d9_mip9(D9_OBJECT *device)
 }
 
 /*
+ * Npot9 (G4b of docs\plans\gen3-ps20-pixel-shaders.md): a managed
+ * A8R8G8B8 texture of one level, 100 x 60, neither edge a power of two,
+ * texel (s, t) red where s < 30 and t < 45, green where s >= 30, blue
+ * where s < 30 and t >= 45; on a 64 x 64 quad, u and v 0 to 1, CLAMP,
+ * point filtering, through the texture shader (sampler 15, c31 white)
+ * and fixed function (stage 0). Pixel (x, y) reads texel
+ * (x.5 / 64 x 100, y.5 / 64 x 60):
+ *
+ *   (16, 16) texel (25, 15)  red; at a width of 128, texel 33: green
+ *   (24, 16) texel (38, 15)  green
+ *   (16, 46) texel (25, 43)  red; at a height of 64, row 46: blue
+ *   (16, 56) texel (25, 53)  blue
+ *
+ * So a sampler that took either edge as the next power of two fails a
+ * point. Run where the caps allow the shape: POW2 clear, or
+ * NONPOW2CONDITIONAL beside it.
+ */
+#define D9_PTEXTURECAPS_POW2 0x00000002ul
+#define D9_PTEXTURECAPS_NONPOW2CONDITIONAL 0x00000100ul
+#define D9_NPOT9_WIDTH 100u
+#define D9_NPOT9_HEIGHT 60u
+
+static D9_OBJECT *d9_npot9_texture(D9_OBJECT *device)
+{
+    D9_OBJECT *texture = 0;
+    D9_LOCKED locked;
+    HRESULT hr;
+    UINT x;
+    UINT y;
+
+    hr = ((d9_create_texture_fn)device->vtbl[DEV9_CREATE_TEXTURE])(
+        device, D9_NPOT9_WIDTH, D9_NPOT9_HEIGHT, 1u, 0ul, D9_FMT_A8R8G8B8,
+        D9_POOL_MANAGED, &texture, 0);
+    d9_hx("Npot9TextureHr", (DWORD)hr);
+    if (hr != 0 || texture == 0) {
+        return 0;
+    }
+    d9_zero(&locked, sizeof(locked));
+    hr = ((d9_tex_lock_fn)texture->vtbl[TEX9_LOCK_RECT])(texture, 0u,
+                                                         &locked, 0, 0ul);
+    if (hr != 0 || locked.bits == 0) {
+        d9_hx("Npot9LockHr", (DWORD)hr);
+        d9_release(texture);
+        return 0;
+    }
+    for (y = 0u; y < D9_NPOT9_HEIGHT; ++y) {
+        DWORD *row = (DWORD *)((BYTE *)locked.bits + (INT)y * locked.pitch);
+
+        for (x = 0u; x < D9_NPOT9_WIDTH; ++x) {
+            row[x] = x >= 30u ? D9_GREEN : (y >= 45u ? D9_BLUE : D9_RED);
+        }
+    }
+    ((d9_tex_unlock_fn)texture->vtbl[TEX9_UNLOCK_RECT])(texture, 0u);
+    return texture;
+}
+
+static int d9_npot9(D9_OBJECT *device)
+{
+    static const UINT x[4] = { 16u, 24u, 16u, 16u };
+    static const UINT y[4] = { 16u, 16u, 46u, 56u };
+    static const DWORD want[4] = { D9_RED, D9_GREEN, D9_RED, D9_BLUE };
+    static const float white[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+    d9_sampler_fn set = (d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE];
+    d9_set_texture_fn set_texture =
+        (d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE];
+    D9_OBJECT *shader = 0;
+    D9_OBJECT *texture;
+    D9_TEX_VERTEX v[6];
+    HRESULT hr;
+    int pass = 1;
+    int pathway;
+    int i;
+
+    if ((d9_texture_caps & D9_PTEXTURECAPS_POW2) != 0ul &&
+        (d9_texture_caps & D9_PTEXTURECAPS_NONPOW2CONDITIONAL) == 0ul) {
+        d9_line("Npot9", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+    d9_line("Stage", "npot9");
+    texture = d9_npot9_texture(device);
+    if (texture == 0) {
+        d9_line("Npot9", "NO-TEXTURE");
+        return 0;
+    }
+    hr = d9_ps_version >= D9_PS_2_0
+             ? ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+                   device, d9_ps_texture, &shader)
+             : 0;
+    d9_hx("Npot9PsCreateHr", (DWORD)hr);
+    for (i = 0; i < 6; ++i) {
+        v[i].z = 0.5f;
+        v[i].rhw = 1.0f;
+    }
+    v[0].x = 0.0f;  v[0].y = 0.0f;  v[0].u = 0.0f; v[0].v = 0.0f;
+    v[1].x = 64.0f; v[1].y = 0.0f;  v[1].u = 1.0f; v[1].v = 0.0f;
+    v[2].x = 0.0f;  v[2].y = 64.0f; v[2].u = 0.0f; v[2].v = 1.0f;
+    v[3] = v[1];
+    v[4].x = 64.0f; v[4].y = 64.0f; v[4].u = 1.0f; v[4].v = 1.0f;
+    v[5] = v[2];
+    for (pathway = 0; pathway < 2; ++pathway) {
+        DWORD sampler = pathway == 0 ? 15ul : 0ul;
+
+        if (pathway == 0 && shader == 0) {
+            continue;
+        }
+        set(device, sampler, D9_SAMP_ADDRESSU, D9_TADDRESS_CLAMP);
+        set(device, sampler, D9_SAMP_ADDRESSV, D9_TADDRESS_CLAMP);
+        set(device, sampler, D9_SAMP_MINFILTER, D9_TEXF_POINT);
+        set(device, sampler, D9_SAMP_MAGFILTER, D9_TEXF_POINT);
+        set(device, sampler, D9_SAMP_MIPFILTER, D9_TEXF_NONE);
+        set_texture(device, sampler, texture);
+        ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0,
+                                                D9_CLEAR_TARGET, 0ul, 1.0f,
+                                                0ul);
+        ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+        ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(
+            device, pathway == 0 ? shader : 0);
+        if (pathway == 0) {
+            ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+                device, 31u, white, 1u);
+        }
+        ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                                D9_FVF_XYZRHW | D9_FVF_TEX1);
+        ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+            device, D9_PT_TRIANGLELIST, 2u, v, sizeof(D9_TEX_VERTEX));
+        ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+        ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+        pass = d9_points_are(device, pathway == 0 ? "Npot9Ps" : "Npot9Ff",
+                             4ul, x, y, want) && pass;
+        set_texture(device, sampler, 0);
+        set(device, sampler, D9_SAMP_ADDRESSU, D9_TADDRESS_WRAP);
+        set(device, sampler, D9_SAMP_ADDRESSV, D9_TADDRESS_WRAP);
+    }
+    d9_release(shader);
+    d9_release(texture);
+    d9_line("Npot9", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/*
  * Line9: a red line list on blue, (8, 32) to (56, 32) and (32, 8) to
  * (32, 56), through fixed function and under a ps_2_0 (mov oC0, c31, c31
  * red). Lines under a 2.0-3.0 shader were counted undrawn until
@@ -4404,6 +4544,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_point9(device, d3d) && pass;
     pass = d9_line9(device) && pass;
     pass = d9_mip9(device) && pass;
+    pass = d9_npot9(device) && pass;
     pass = d9_contexts(d3d, device) && pass;
     pass = d9_vs20_outputs(device) && pass;
     pass = d9_sm3_outputs(device) && pass;
