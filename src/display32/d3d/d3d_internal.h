@@ -265,6 +265,15 @@ typedef struct v9x_d3d_context {
     DWORD stage_max_aniso;
     DWORD stage1_max_aniso;
     DWORD stage1_border;
+    /* Slice 5f6: D3DRS_CLIPPING (136; default on), POINTSIZE (154),
+     * POINTSIZE_MIN (155) and POINTSIZE_MAX (166), floats as their bits
+     * (defaults 1, 1 and V9X_D3D_CAPS9_MAX_POINT_SIZE), and
+     * POINTSPRITEENABLE (156; default off). */
+    DWORD clipping;
+    DWORD point_size;
+    DWORD point_size_min;
+    DWORD point_size_max;
+    DWORD point_sprite;
     /*
      * Texture stage 0 as DrawPrimitives2 states it (D3DTSS_*), kept so the
      * stage can be re-expressed as the DX5 fields above whenever one of its
@@ -726,6 +735,12 @@ typedef struct v9x_d3d_engine_limits {
  * address caps, D3DFORMAT_OP_VOLUMETEXTURE on every uncompressed texture
  * format, and DDSCAPS2_VOLUME in video memory. */
 #define V9X_D3D_DX9_VOLUME  0x00000020ul
+/* POINT (5f6): points of a size and point sprites, drawn by the core as
+ * quads on every path the engine draws (fixed function, PS 1.x, PS
+ * 2.0-3.0), and pre-transformed triangles cut to 0 <= z <= 1 by the core
+ * while D3DRS_CLIPPING is on; claims D3DFVFCAPS_PSIZE, MaxPointSize
+ * V9X_D3D_CAPS9_MAX_POINT_SIZE and D3DPMISCCAPS_CLIPTLVERTS. */
+#define V9X_D3D_DX9_POINT   0x00000040ul
 
 /*
  * One engine's implementation.

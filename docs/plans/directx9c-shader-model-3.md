@@ -751,6 +751,16 @@ Each step names its gate. A step that touches code ends with
          T#, placement with lSlicePitch, VOLUMEBLT; caps at DDI 9.
        - V9XD9 `Volume9` passes (slices and level 1). Fixed-function
          volumes and ADDRESSW not done.
+     - Progress (2026-12-07): 5f6 done, less one cap.
+       [`2026-12-07-ps30-caps-5f6-points.md`](../decisions/2026-12-07-ps30-caps-5f6-points.md).
+       - Sized points and sprites drawn as squares on all three paths
+         (PS 2.0-3.0 points were undrawn); TL triangles cut to
+         0 <= z <= 1 while CLIPPING is on; PSIZE, MaxPointSize 64 and
+         CLIPTLVERTS claimed at DDI 9.
+       - CLIPPLANESCALEDPOINTS not claimed: under software vertex
+         processing the runtime drops a point by its centre before the
+         driver sees it (measured). 5f7 claims without it.
+       - V9XD9 `Point9` passes. Lines under a 2.0 shader still undrawn.
 
 5. **Hardware vertex shaders, only if step 4 shows they are needed.**
    VS 2.0/3.0 on GCN's VS stage: declarations (71-73), multiple streams,

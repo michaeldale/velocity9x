@@ -466,6 +466,35 @@ int v9x_r3d_clip_wide_floats(const float *triangle, v9x_u32 floats,
                              float guard_limit, const V9X_R3D_RECT *rect,
                              float *scratch, float *result);
 
+/*
+ * Slice 5f6 of docs\plans\directx9c-shader-model-3.md: pre-transformed
+ * vertices cut to Direct3D's depth range, 0 <= sz <= 1, for a device
+ * that claims D3DPMISCCAPS_CLIPTLVERTS (the runtime then leaves the cut
+ * to it; measured, docs\decisions\2026-12-07-ps30-caps-5f6-points.md).
+ *
+ * v9x_r3d_depth_inside: whether every sz of count vertices is in the
+ * range, ends included, -0 too; decided from the bits, so a NaN is
+ * outside (r3d_clip.c says why no float comparison can be trusted with
+ * one). v9x_r3d_clip_depth: the triangle cut to the two planes, its
+ * polygon into result (V9X_R3D_CLIP_MAX_VERTICES); the count, 0 when
+ * nothing is left, -1 for a sz that is not finite. sz, rhw and the
+ * position are linear in screen space, so the cut is where sz crosses
+ * the plane along an edge; coordinates are perspective-correct there,
+ * as at a screen edge (v9x_r3d_clip_triangle).
+ */
+int v9x_r3d_depth_inside(const V9X_R3D_VERTEX *vertices, v9x_u32 count);
+int v9x_r3d_clip_depth(const V9X_R3D_VERTEX *triangle,
+                       V9X_R3D_VERTEX *result);
+
+/* The same for wide vertices of floats floats each (5 to
+ * V9X_R3D_WIDE_MAX_FLOATS), every attribute after rhw perspective-
+ * correct; scratch and result as for v9x_r3d_clip_wide_floats. -1 also
+ * for a width out of range. */
+int v9x_r3d_depth_inside_wide(const float *vertices, v9x_u32 count,
+                              v9x_u32 floats);
+int v9x_r3d_clip_depth_wide(const float *triangle, v9x_u32 floats,
+                            float *scratch, float *result);
+
 typedef struct v9x_r3d_shader {
     const V9X_PS11_PROGRAM *program;
     v9x_u32 serial;

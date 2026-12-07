@@ -447,6 +447,178 @@ int v9x_r3d_clip_wide_floats(const float *triangle, v9x_u32 floats,
     return (int)count;
 }
 
+/* 1.0f's bits: a non-negative float is at most 1 exactly when its bits
+ * are at most these. */
+#define V9X_R3D_FLOAT_ONE_BITS 0x3f800000ul
+#define V9X_R3D_FLOAT_SIGN     0x80000000ul
+
+/* Whether sz is in [0, 1], -0 included, from its bits: a NaN is not. */
+static int v9x_r3d_depth_in_range(float sz)
+{
+    union {
+        float value;
+        v9x_u32 bits;
+    } stored;
+
+    stored.value = sz;
+    if ((stored.bits & ~V9X_R3D_FLOAT_SIGN) == 0ul) {
+        return 1;
+    }
+    return (stored.bits & V9X_R3D_FLOAT_SIGN) == 0ul &&
+           stored.bits <= V9X_R3D_FLOAT_ONE_BITS;
+}
+
+/* Inside plane 0 (sz >= 0) or plane 1 (sz <= 1); sz finite. */
+static int v9x_r3d_depth_side(float sz, v9x_u32 plane)
+{
+    return plane == 0ul ? sz >= 0.0f : sz <= 1.0f;
+}
+
+int v9x_r3d_depth_inside(const V9X_R3D_VERTEX *vertices, v9x_u32 count)
+{
+    v9x_u32 index;
+
+    for (index = 0ul; index < count; ++index) {
+        if (!v9x_r3d_depth_in_range(vertices[index].sz)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int v9x_r3d_clip_depth(const V9X_R3D_VERTEX *triangle,
+                       V9X_R3D_VERTEX *result)
+{
+    V9X_R3D_VERTEX buffers[2][V9X_R3D_CLIP_MAX_VERTICES];
+    V9X_R3D_VERTEX *input = buffers[0];
+    V9X_R3D_VERTEX *output = buffers[1];
+    v9x_u32 count = 3ul;
+    v9x_u32 plane;
+    v9x_u32 index;
+
+    for (index = 0ul; index < 3ul; ++index) {
+        if (!v9x_r3d_coordinate_finite(triangle[index].sz)) {
+            return -1;
+        }
+        input[index] = triangle[index];
+    }
+    for (plane = 0ul; plane < 2ul && count != 0ul; ++plane) {
+        float boundary = plane == 0ul ? 0.0f : 1.0f;
+        V9X_R3D_VERTEX previous = input[count - 1ul];
+        int previous_inside = v9x_r3d_depth_side(previous.sz, plane);
+        v9x_u32 output_count = 0ul;
+
+        for (index = 0ul; index < count; ++index) {
+            V9X_R3D_VERTEX current = input[index];
+            int current_inside = v9x_r3d_depth_side(current.sz, plane);
+
+            if (current_inside != previous_inside &&
+                current.sz != previous.sz &&
+                output_count < V9X_R3D_CLIP_MAX_VERTICES) {
+                v9x_r3d_lerp_vertex(&output[output_count], &previous,
+                                    &current,
+                                    (boundary - previous.sz) /
+                                        (current.sz - previous.sz));
+                output[output_count].sz = boundary;
+                ++output_count;
+            }
+            if (current_inside && output_count < V9X_R3D_CLIP_MAX_VERTICES) {
+                output[output_count++] = current;
+            }
+            previous = current;
+            previous_inside = current_inside;
+        }
+        count = output_count;
+        {
+            V9X_R3D_VERTEX *swap = input;
+
+            input = output;
+            output = swap;
+        }
+    }
+    for (index = 0ul; index < count; ++index) {
+        result[index] = input[index];
+    }
+    return (int)count;
+}
+
+int v9x_r3d_depth_inside_wide(const float *vertices, v9x_u32 count,
+                              v9x_u32 floats)
+{
+    v9x_u32 index;
+
+    for (index = 0ul; index < count; ++index) {
+        if (!v9x_r3d_depth_in_range(vertices[index * floats + 2ul])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int v9x_r3d_clip_depth_wide(const float *triangle, v9x_u32 floats,
+                            float *scratch, float *result)
+{
+    float *input = scratch;
+    float *output = scratch + V9X_R3D_CLIP_MAX_VERTICES * floats;
+    v9x_u32 count = 3ul;
+    v9x_u32 plane;
+    v9x_u32 index;
+
+    if (floats <= V9X_R3D_WIDE_ATTRIBUTES ||
+        floats > V9X_R3D_WIDE_MAX_FLOATS) {
+        return -1;
+    }
+    for (index = 0ul; index < 3ul; ++index) {
+        if (!v9x_r3d_coordinate_finite(triangle[index * floats + 2ul])) {
+            return -1;
+        }
+        v9x_r3d_copy_wide(input + index * floats, triangle + index * floats,
+                          floats);
+    }
+    for (plane = 0ul; plane < 2ul && count != 0ul; ++plane) {
+        float boundary = plane == 0ul ? 0.0f : 1.0f;
+        const float *previous = input + (count - 1ul) * floats;
+        int previous_inside = v9x_r3d_depth_side(previous[2], plane);
+        v9x_u32 output_count = 0ul;
+
+        for (index = 0ul; index < count; ++index) {
+            const float *current = input + index * floats;
+            int current_inside = v9x_r3d_depth_side(current[2], plane);
+
+            if (current_inside != previous_inside &&
+                current[2] != previous[2] &&
+                output_count < V9X_R3D_CLIP_MAX_VERTICES) {
+                float *made = output + output_count * floats;
+
+                v9x_r3d_lerp_wide(made, previous, current,
+                                  (boundary - previous[2]) /
+                                      (current[2] - previous[2]),
+                                  floats);
+                made[2] = boundary;
+                ++output_count;
+            }
+            if (current_inside && output_count < V9X_R3D_CLIP_MAX_VERTICES) {
+                v9x_r3d_copy_wide(output + output_count * floats, current,
+                                  floats);
+                ++output_count;
+            }
+            previous = current;
+            previous_inside = current_inside;
+        }
+        count = output_count;
+        {
+            float *swap = input;
+
+            input = output;
+            output = swap;
+        }
+    }
+    for (index = 0ul; index < count * floats; ++index) {
+        result[index] = input[index];
+    }
+    return (int)count;
+}
+
 /*
  * Whether all three vertices lie on the render target, edges included.
  *

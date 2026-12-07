@@ -442,9 +442,12 @@ unsigned int v9x_run_d3d_dp2_tests(void)
         /* XYZRHW|TEX2 with set 0 one float and set 1 three floats. */
         CHECK(v9x_dp2_fvf_layout(0x204ul | (3ul << 16) | (1ul << 18), &f) &&
               f.tex0 == 16ul && f.tex0_floats == 1ul && f.stride == 32ul);
-        /* RESERVED1 pads a DWORD before diffuse. */
+        /* RESERVED1 pads a DWORD before diffuse: DirectX 8's D3DFVF_PSIZE,
+         * the point size, placed there (slice 5f6). */
         CHECK(v9x_dp2_fvf_layout(0x064ul, &f) && f.diffuse == 20ul &&
-              f.stride == 24ul);
+              f.stride == 24ul && f.psize == 16ul);
+        CHECK(v9x_dp2_fvf_layout(0x144ul, &f) &&
+              f.psize == V9X_DP2_FVF_ABSENT);
         /* Untransformed positions and normals are refused. */
         CHECK(!v9x_dp2_fvf_layout(0x152ul, &f));
         CHECK(!v9x_dp2_fvf_layout(0x014ul, &f));
@@ -675,6 +678,74 @@ unsigned int v9x_run_d3d_dp2_tests(void)
         CHECK(v9x_dp2_point_quad(va, quad) == 2ul);
         CHECK(float_at(quad) == 10.0f && float_at(quad + 4) == 20.0f &&
               float_at(quad + 64) == 11.0f && float_at(quad + 68) == 21.0f);
+
+        /* Slice 5f6: a point of side 8 is the square centred on it,
+         * corners in the unit quad's order; as a sprite its tu tv run 0
+         * to 1 across it. Side 1 and no sprite is the unit quad. */
+        va[24] = 0x77u;
+        CHECK(v9x_dp2_sized_point_quad(va, 8.0f, 0, quad) == 2ul);
+        CHECK(float_at(quad) == 6.0f && float_at(quad + 4) == 16.0f &&
+              float_at(quad + 32) == 14.0f && float_at(quad + 36) == 16.0f &&
+              float_at(quad + 64) == 14.0f && float_at(quad + 68) == 24.0f &&
+              float_at(quad + 96) == 6.0f && float_at(quad + 100) == 16.0f &&
+              float_at(quad + 128) == 14.0f && float_at(quad + 132) == 24.0f &&
+              float_at(quad + 160) == 6.0f && float_at(quad + 164) == 24.0f);
+        CHECK(quad[16] == 0x11u && quad[160 + 16] == 0x11u &&
+              quad[24] == 0x77u);
+        CHECK(v9x_dp2_sized_point_quad(va, 8.0f, 1, quad) == 2ul);
+        CHECK(float_at(quad + 24) == 0.0f && float_at(quad + 28) == 0.0f &&
+              float_at(quad + 32 + 24) == 1.0f &&
+              float_at(quad + 32 + 28) == 0.0f &&
+              float_at(quad + 64 + 24) == 1.0f &&
+              float_at(quad + 64 + 28) == 1.0f &&
+              float_at(quad + 160 + 24) == 0.0f &&
+              float_at(quad + 160 + 28) == 1.0f);
+        CHECK(v9x_dp2_sized_point_quad(va, 1.0f, 0, quad) == 2ul);
+        CHECK(float_at(quad) == 10.0f && float_at(quad + 64) == 11.0f &&
+              float_at(quad + 68) == 21.0f);
+        {
+            float u;
+            float v;
+
+            v9x_dp2_point_corner(2ul, &u, &v);
+            CHECK(u == 1.0f && v == 1.0f);
+            v9x_dp2_point_corner(5ul, &u, &v);
+            CHECK(u == 0.0f && v == 1.0f);
+        }
+    }
+
+    /*
+     * Slice 5f6: a point's side. The vertex's PSIZE where its layout has
+     * one, else the state's, clamped to POINTSIZE_MIN and _MAX and to
+     * the claimed MaxPointSize; not finite or not above 0 gives 1.
+     */
+    {
+        V9X_DP2_FVF f;
+        v9x_u8 v[24];
+        float size;
+
+        memset(v, 0, sizeof(v));
+        CHECK(v9x_dp2_fvf_layout(0x064ul, &f));
+        size = 6.0f;
+        memcpy(v + 16, &size, 4);
+        CHECK(v9x_dp2_point_size(&f, v, 3.0f, 1.0f, 64.0f, 64.0f) == 6.0f);
+        CHECK(v9x_dp2_point_size(&f, v, 3.0f, 1.0f, 4.0f, 64.0f) == 4.0f);
+        CHECK(v9x_dp2_point_size(&f, v, 3.0f, 8.0f, 64.0f, 64.0f) == 8.0f);
+        CHECK(v9x_dp2_point_size(&f, v, 3.0f, 1.0f, 64.0f, 5.0f) == 5.0f);
+        CHECK(v9x_dp2_fvf_layout(0x044ul, &f));
+        CHECK(v9x_dp2_point_size(&f, v, 3.0f, 1.0f, 64.0f, 64.0f) == 3.0f);
+        CHECK(v9x_dp2_point_size(&f, v, 0.0f, 0.0f, 64.0f, 64.0f) == 1.0f);
+        CHECK(v9x_dp2_point_size(&f, v, -2.0f, 0.0f, 64.0f, 64.0f) == 1.0f);
+        {
+            union {
+                v9x_u32 bits;
+                float value;
+            } nan;
+
+            nan.bits = 0x7fc00000ul;
+            CHECK(v9x_dp2_point_size(&f, v, nan.value, 1.0f, 64.0f,
+                                     64.0f) == 1.0f);
+        }
     }
 
     /*

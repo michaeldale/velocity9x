@@ -3352,6 +3352,416 @@ static int d9_volume9(D9_OBJECT *device)
     return pass;
 }
 
+/* Slice 5f6: D3DCAPS9 FVFCaps (35) and MaxPointSize (44);
+ * D3DFVFCAPS_PSIZE 100000h; D3DPMISCCAPS_CLIPPLANESCALEDPOINTS 100h and
+ * CLIPTLVERTS 200h; D3DRS_CLIPPING 136, POINTSIZE 154, POINTSIZE_MIN
+ * 155, POINTSPRITEENABLE 156, POINTSIZE_MAX 166; D3DFVF_PSIZE 20h;
+ * D3DPT_POINTLIST 1. */
+#define D9_CAPS_FVF 35ul
+#define D9_CAPS_MAX_POINT_SIZE 44ul
+#define D9_FVFCAPS_PSIZE 0x00100000ul
+#define D9_PMISCCAPS_CLIPTLVERTS 0x00000200ul
+#define D9_RS_CLIPPING 136ul
+#define D9_RS_POINTSIZE 154ul
+#define D9_RS_POINTSIZE_MIN 155ul
+#define D9_RS_POINTSPRITEENABLE 156ul
+#define D9_RS_POINTSIZE_MAX 166ul
+#define D9_FVF_PSIZE 0x020ul
+#define D9_PT_POINTLIST 1ul
+/* User clip planes: SetClipPlane (55), D3DRS_CLIPPLANEENABLE 152,
+ * D3DFVF_XYZ 2. */
+#define D9_PMISCCAPS_CLIPPLANESCALEDPOINTS 0x00000100ul
+#define DEV9_SET_CLIP_PLANE 55
+#define D9_RS_CLIPPLANEENABLE 152ul
+#define D9_FVF_XYZ 0x002ul
+
+typedef HRESULT (WINAPI *d9_clip_plane_fn)(D9_OBJECT *, DWORD,
+                                           const float *);
+
+typedef struct d9_psize_vertex {
+    float x;
+    float y;
+    float z;
+    float rhw;
+    float size;
+    DWORD colour;
+} D9_PSIZE_VERTEX;
+
+typedef struct d9_sprite_vertex {
+    float x;
+    float y;
+    float z;
+    float rhw;
+    DWORD colour;
+    float u;
+    float v;
+} D9_SPRITE_VERTEX;
+
+/* A 4 x 4 managed A8R8G8B8 texture in quadrants: red top left, green
+ * top right, yellow bottom left, white bottom right; or 0. */
+static D9_OBJECT *d9_quadrant_texture(D9_OBJECT *device)
+{
+    D9_OBJECT *texture = 0;
+    D9_LOCKED locked;
+    HRESULT hr;
+    UINT x;
+    UINT y;
+
+    hr = ((d9_create_texture_fn)device->vtbl[DEV9_CREATE_TEXTURE])(
+        device, 4u, 4u, 1u, 0ul, D9_FMT_A8R8G8B8, D9_POOL_MANAGED,
+        &texture, 0);
+    d9_hx("Point9TextureHr", (DWORD)hr);
+    if (hr != 0 || texture == 0) {
+        return 0;
+    }
+    d9_zero(&locked, sizeof(locked));
+    hr = ((d9_tex_lock_fn)texture->vtbl[TEX9_LOCK_RECT])(texture, 0u,
+                                                         &locked, 0, 0ul);
+    if (hr != 0 || locked.bits == 0) {
+        d9_release(texture);
+        return 0;
+    }
+    for (y = 0u; y < 4u; ++y) {
+        DWORD *row = (DWORD *)((BYTE *)locked.bits + (INT)y * locked.pitch);
+
+        for (x = 0u; x < 4u; ++x) {
+            row[x] = y < 2u ? (x < 2u ? D9_RED : D9_GREEN)
+                            : (x < 2u ? D9_YELLOW : 0xfffffffful);
+        }
+    }
+    ((d9_tex_unlock_fn)texture->vtbl[TEX9_UNLOCK_RECT])(texture, 0u);
+    return texture;
+}
+
+/* Read count points of the back buffer against want[], each logged as
+ * <key>Pixel<i>; 1 when all match. */
+static int d9_points_are(D9_OBJECT *device, const char *key, DWORD count,
+                         const UINT *x, const UINT *y, const DWORD *want)
+{
+    DWORD argb[8];
+    char line[64];
+    int pass = 1;
+    DWORD i;
+
+    if (!d9_read(device, key, count, x, y, argb)) {
+        d9_line(key, "FORMAT");
+        return 0;
+    }
+    for (i = 0ul; i < count; ++i) {
+        wsprintfA(line, "%sPixel%lu", key, i);
+        d9_hx(line, argb[i]);
+        pass = d9_matches(argb[i], want[i]) && pass;
+    }
+    d9_line(key, pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/*
+ * One sprite case: POINTSPRITEENABLE, POINTSIZE 16, the quadrant texture
+ * on stage 0 (fixed function, white diffuse) or sampler 15 (the texture
+ * shader, c31 white), one point at (32, 32): its square is pixels 24-39,
+ * and the generated coordinates run 0 to 1 across it, so each quadrant
+ * of the square is the texture's.
+ */
+static int d9_sprite_case(D9_OBJECT *device, D9_OBJECT *shader,
+                          D9_OBJECT *texture, const char *key)
+{
+    static const float white[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+    static const UINT x[5] = { 27u, 36u, 27u, 36u, 21u };
+    static const UINT y[5] = { 27u, 27u, 36u, 36u, 32u };
+    static const DWORD want[5] = {
+        D9_RED, D9_GREEN, D9_YELLOW, 0xfffffffful, D9_BLUE
+    };
+    d9_state_fn state = (d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE];
+    DWORD stage = shader != 0 ? 15ul : 0ul;
+    D9_SPRITE_VERTEX v;
+    HRESULT hr;
+    int pass;
+
+    v.x = 32.0f;
+    v.y = 32.0f;
+    v.z = 0.5f;
+    v.rhw = 1.0f;
+    v.colour = 0xfffffffful;
+    v.u = 0.0f;
+    v.v = 0.0f;
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, stage,
+                                                         texture);
+    ((d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE])(
+        device, stage, D9_SAMP_MINFILTER, D9_TEXF_POINT);
+    ((d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE])(
+        device, stage, D9_SAMP_MAGFILTER, D9_TEXF_POINT);
+    if (shader != 0) {
+        ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+            device, 31u, white, 1u);
+    }
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, shader);
+    state(device, D9_RS_POINTSPRITEENABLE, 1ul);
+    state(device, D9_RS_POINTSIZE, d9_float_bits(16.0f));
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(
+        device, D9_FVF_XYZRHW | D9_FVF_DIFFUSE | D9_FVF_TEX1);
+    hr = ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_POINTLIST, 1u, &v, sizeof(v));
+    state(device, D9_RS_POINTSIZE, d9_float_bits(1.0f));
+    state(device, D9_RS_POINTSPRITEENABLE, 0ul);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, stage, 0);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    {
+        char line[64];
+
+        wsprintfA(line, "%sDrawHr", key);
+        d9_hx(line, (DWORD)hr);
+    }
+    pass = d9_points_are(device, key, 5ul, x, y, want);
+    return pass;
+}
+
+/*
+ * One TL clip case: a 64 x 64 red quad whose z runs from -0.5 at the
+ * left to 1.5 at the right (0 at x 16, 1 at x 48), rhw 1, depth test
+ * off, D3DRS_CLIPPING clipping. Clipped, the columns before 16 and past
+ * 48 stay blue; not clipped, all four points are red.
+ */
+static int d9_tl_clip_case(D9_OBJECT *device, D9_OBJECT *shader,
+                           DWORD clipping, const char *key)
+{
+    static const float red[4] = { 1.0f, 0.0f, 0.0f, 1.0f };
+    static const UINT x[4] = { 8u, 20u, 44u, 56u };
+    static const UINT y[4] = { 32u, 32u, 32u, 32u };
+    static const DWORD clipped[4] = { D9_BLUE, D9_RED, D9_RED, D9_BLUE };
+    static const DWORD whole[4] = { D9_RED, D9_RED, D9_RED, D9_RED };
+    d9_state_fn state = (d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE];
+    D9_VERTEX v[6];
+
+    d9_vertex(&v[0], 0.0f, 0.0f, D9_RED);
+    d9_vertex(&v[1], 64.0f, 0.0f, D9_RED);
+    d9_vertex(&v[2], 0.0f, 64.0f, D9_RED);
+    d9_vertex(&v[4], 64.0f, 64.0f, D9_RED);
+    v[0].z = -0.5f;
+    v[1].z = 1.5f;
+    v[2].z = -0.5f;
+    v[4].z = 1.5f;
+    v[3] = v[1];
+    v[5] = v[2];
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    if (shader != 0) {
+        ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+            device, 31u, red, 1u);
+    }
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, shader);
+    state(device, D9_RS_ZENABLE, 0ul);
+    state(device, D9_RS_CLIPPING, clipping);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | D9_FVF_DIFFUSE);
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 2u, v, sizeof(D9_VERTEX));
+    state(device, D9_RS_CLIPPING, 1ul);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    return d9_points_are(device, key, 4ul, x, y,
+                         clipping != 0ul ? clipped : whole);
+}
+
+/*
+ * Slice 5f6: point size and TL clipping, red on blue.
+ *
+ *   Point9Size: POINTSIZE 8, a point at (32, 32): pixels 28-35 red.
+ *   Point9Psize: a PSIZE vertex of 4 under POINTSIZE 1: pixels 30-33.
+ *   Point9Clamp: PSIZE 4 under POINTSIZE_MAX 2: pixels 31-32.
+ *   Point9SpriteFf / Point9SpritePs: d9_sprite_case.
+ *   Clip9TlZ(Ps|Ff), Clip9TlZOff: d9_tl_clip_case.
+ *
+ * The point cases count where the HAL claims PSIZE and a MaxPointSize of
+ * 16 or more; the clip cases where it claims CLIPTLVERTS. Every case runs
+ * either way, so a HAL that claims neither shows what the runtime does in
+ * their place. 1 when right.
+ */
+static int d9_point9(D9_OBJECT *device, D9_OBJECT *d3d)
+{
+    static const UINT size_x[6] = { 27u, 28u, 32u, 35u, 36u, 32u };
+    static const UINT size_y[6] = { 32u, 32u, 32u, 32u, 32u, 28u };
+    static const DWORD size_want[6] = {
+        D9_BLUE, D9_RED, D9_RED, D9_RED, D9_BLUE, D9_RED
+    };
+    static const UINT psize_x[4] = { 29u, 30u, 33u, 34u };
+    static const UINT psize_y[4] = { 32u, 32u, 32u, 32u };
+    static const DWORD psize_want[4] = { D9_BLUE, D9_RED, D9_RED, D9_BLUE };
+    static const UINT clamp_x[4] = { 30u, 31u, 32u, 33u };
+    static const DWORD clamp_want[4] = { D9_BLUE, D9_RED, D9_RED, D9_BLUE };
+    static DWORD caps[128];
+    d9_state_fn state = (d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE];
+    D9_OBJECT *shader = 0;
+    D9_OBJECT *texture;
+    D9_VERTEX point;
+    D9_PSIZE_VERTEX sized;
+    float max_size;
+    int points;
+    int clips;
+    int scaled;
+    int ok;
+    int pass = 1;
+
+    d9_line("Stage", "point9");
+    d9_zero(caps, sizeof(caps));
+    ((d9_caps_fn)d3d->vtbl[D3D9_GET_DEVICE_CAPS])(d3d, 0u, D9_DEVTYPE_HAL,
+                                                  caps);
+    max_size = *(const float *)&caps[D9_CAPS_MAX_POINT_SIZE];
+    points = (caps[D9_CAPS_FVF] & D9_FVFCAPS_PSIZE) != 0ul &&
+             max_size >= 16.0f;
+    clips = (caps[D9_CAPS_MISC] & D9_PMISCCAPS_CLIPTLVERTS) != 0ul;
+    scaled = points && (caps[D9_CAPS_MISC] &
+                        D9_PMISCCAPS_CLIPPLANESCALEDPOINTS) != 0ul;
+    d9_hx("Point9Claimed", (DWORD)points);
+    d9_hx("Point9ScaledClaimed", (DWORD)scaled);
+    d9_hx("Clip9Claimed", (DWORD)clips);
+    state(device, D9_RS_LIGHTING, 0ul);
+    state(device, D9_RS_CULLMODE, D9_CULL_NONE);
+
+    d9_vertex(&point, 32.0f, 32.0f, D9_RED);
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    state(device, D9_RS_POINTSIZE, d9_float_bits(8.0f));
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | D9_FVF_DIFFUSE);
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_POINTLIST, 1u, &point, sizeof(point));
+    state(device, D9_RS_POINTSIZE, d9_float_bits(1.0f));
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    ok = d9_points_are(device, "Point9Size", 6ul, size_x, size_y,
+                       size_want);
+    pass = (!points || ok) && pass;
+
+    sized.x = 32.0f;
+    sized.y = 32.0f;
+    sized.z = 0.5f;
+    sized.rhw = 1.0f;
+    sized.size = 4.0f;
+    sized.colour = D9_RED;
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(
+        device, D9_FVF_XYZRHW | D9_FVF_PSIZE | D9_FVF_DIFFUSE);
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_POINTLIST, 1u, &sized, sizeof(sized));
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    ok = d9_points_are(device, "Point9Psize", 4ul, psize_x, psize_y,
+                       psize_want);
+    pass = (!points || ok) && pass;
+
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    state(device, D9_RS_POINTSIZE_MAX, d9_float_bits(2.0f));
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(
+        device, D9_FVF_XYZRHW | D9_FVF_PSIZE | D9_FVF_DIFFUSE);
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_POINTLIST, 1u, &sized, sizeof(sized));
+    state(device, D9_RS_POINTSIZE_MAX, d9_float_bits(max_size >= 1.0f
+                                                     ? max_size : 1.0f));
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    ok = d9_points_are(device, "Point9Clamp", 4ul, clamp_x, psize_y,
+                       clamp_want);
+    pass = (!points || ok) && pass;
+
+    texture = d9_quadrant_texture(device);
+    if (d9_ps_version >= D9_PS_2_0) {
+        HRESULT hr = ((d9_create_ps_fn)
+                          device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+            device, d9_ps_texture, &shader);
+
+        d9_hx("Point9PsCreateHr", (DWORD)hr);
+    }
+    if (texture != 0) {
+        ok = d9_sprite_case(device, 0, texture, "Point9SpriteFf");
+        pass = (!points || ok) && pass;
+        if (shader != 0) {
+            ok = d9_sprite_case(device, shader, texture, "Point9SpritePs");
+            pass = (!points || ok) && pass;
+        }
+    } else {
+        pass = !points && pass;
+    }
+    d9_release(texture);
+
+    /* An untransformed point (identity transforms: screen x 30.4) of
+     * size 16 across user clip plane 0, x >= 0 (screen 32). Clipped as a
+     * square, its right half stays: x 26 and 30 blue, 34 and 37 red.
+     * Clipped by its centre it goes whole (all blue): what the runtime
+     * does under software vertex processing, claimed or not (measured
+     * 2026-12-07, which is why the HAL does not claim the cap). Without
+     * the claim that is what is checked. */
+    {
+        static const UINT plane_x[4] = { 26u, 30u, 34u, 37u };
+        static const DWORD square_want[4] = {
+            D9_BLUE, D9_BLUE, D9_RED, D9_RED
+        };
+        static const DWORD centre_want[4] = {
+            D9_BLUE, D9_BLUE, D9_BLUE, D9_BLUE
+        };
+        const DWORD *plane_want = scaled ? square_want : centre_want;
+        static const float plane[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
+        struct {
+            float x;
+            float y;
+            float z;
+            DWORD colour;
+        } world;
+
+        world.x = -0.05f;
+        world.y = 0.0f;
+        world.z = 0.5f;
+        world.colour = D9_RED;
+        ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0,
+                                                D9_CLEAR_TARGET, D9_BLUE,
+                                                1.0f, 0ul);
+        ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+        ((d9_clip_plane_fn)device->vtbl[DEV9_SET_CLIP_PLANE])(device, 0ul,
+                                                              plane);
+        state(device, D9_RS_CLIPPLANEENABLE, 1ul);
+        state(device, D9_RS_POINTSIZE, d9_float_bits(16.0f));
+        ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(
+            device, D9_FVF_XYZ | D9_FVF_DIFFUSE);
+        ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+            device, D9_PT_POINTLIST, 1u, &world, sizeof(world));
+        state(device, D9_RS_POINTSIZE, d9_float_bits(1.0f));
+        state(device, D9_RS_CLIPPLANEENABLE, 0ul);
+        ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+        ok = d9_points_are(device, "Point9ClipPlane", 4ul, plane_x, psize_y,
+                           plane_want);
+        pass = (!points || ok) && pass;
+    }
+
+    ok = d9_tl_clip_case(device, 0, 1ul, "Clip9TlZFf");
+    pass = (!clips || ok) && pass;
+    if (shader != 0) {
+        HRESULT hr;
+        D9_OBJECT *constant = 0;
+
+        hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+            device, d9_ps_constant, &constant);
+        if (hr == 0 && constant != 0) {
+            ok = d9_tl_clip_case(device, constant, 1ul, "Clip9TlZPs");
+            pass = (!clips || ok) && pass;
+        }
+        d9_release(constant);
+    }
+    ok = d9_tl_clip_case(device, 0, 0ul, "Clip9TlZOff");
+    pass = (!clips || ok) && pass;
+    d9_release(shader);
+    d9_line("Point9", pass ? (points && clips ? "PASS" : "PASS-PARTLY-"
+                                                         "NOT-CLAIMED")
+                           : "FAIL");
+    return pass;
+}
+
 /* A second windowed HAL device beside the first, its own window at x;
  * 0 when it cannot be made. */
 static D9_OBJECT *d9_second_device(D9_OBJECT *d3d, HWND *window)
@@ -3799,6 +4209,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_size9(device) && pass;
     pass = d9_stencil9(device) && pass;
     pass = d9_volume9(device) && pass;
+    pass = d9_point9(device, d3d) && pass;
     pass = d9_contexts(d3d, device) && pass;
     pass = d9_vs20_outputs(device) && pass;
     pass = d9_sm3_outputs(device) && pass;

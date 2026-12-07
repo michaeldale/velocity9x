@@ -350,6 +350,10 @@ typedef struct v9x_dp2_fvf {
     v9x_u32 diffuse_floats;
     v9x_u32 specular_floats;
     v9x_u32 fog;
+    /* The point size, PSIZE FLOAT1: DirectX 8's D3DFVF_PSIZE (20h, the
+     * bit DX6 called RESERVED1, after the position) or a declaration's
+     * element; ABSENT without one (slice 5f6). */
+    v9x_u32 psize;
 } V9X_DP2_FVF;
 
 /* Fill layout for fvf; 0 when this driver cannot draw the format. */
@@ -439,5 +443,31 @@ void v9x_dp2_fvf_convert(const V9X_DP2_FVF *layout, const v9x_u8 *source,
  */
 v9x_u32 v9x_dp2_line_quad(const v9x_u8 *a, const v9x_u8 *b, v9x_u8 *out);
 v9x_u32 v9x_dp2_point_quad(const v9x_u8 *v, v9x_u8 *out);
+
+/*
+ * Slice 5f6 of docs\plans\directx9c-shader-model-3.md: points of a size.
+ *
+ * v9x_dp2_point_size: a point's side in pixels. The vertex's PSIZE where
+ * layout places one (layout->psize), else size, D3DRS_POINTSIZE; then at
+ * least minimum and at most maximum (POINTSIZE_MIN and _MAX) and limit
+ * (the MaxPointSize claimed). One for a side that is not finite or not
+ * above 0.
+ *
+ * v9x_dp2_sized_point_quad: the square of side size centred on the
+ * 32-byte vertex v, as two triangles into out (6 vertices), corners in
+ * v9x_dp2_point_quad's order. With sprite (D3DRS_POINTSPRITEENABLE) the
+ * corners' tu tv run 0 to 1 across it, left to right and top to bottom;
+ * without, they keep v's. A side of 1 or less and no sprite is
+ * v9x_dp2_point_quad's unit square, unchanged. Returns 2.
+ *
+ * v9x_dp2_point_corner: corner (0-5) of that square as u and v, 0 or 1:
+ * its sprite coordinates, and its place (centre + (u - 0.5) x size).
+ */
+float v9x_dp2_point_size(const V9X_DP2_FVF *layout, const v9x_u8 *vertex,
+                         float size, float minimum, float maximum,
+                         float limit);
+v9x_u32 v9x_dp2_sized_point_quad(const v9x_u8 *v, float size, int sprite,
+                                 v9x_u8 *out);
+void v9x_dp2_point_corner(v9x_u32 corner, float *u, float *v);
 
 #endif

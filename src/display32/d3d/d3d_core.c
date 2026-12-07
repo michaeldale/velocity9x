@@ -2134,6 +2134,70 @@ static int v9x_d3d_triangle_culled(const V9X_D3D_CONTEXT *context,
                                  triangle[2].sx, triangle[2].sy);
 }
 
+/*
+ * Slice 5f6 of docs\plans\directx9c-shader-model-3.md. Whether this
+ * context's points take their size and sprites: a DirectX 9 context on
+ * an engine with V9X_D3D_DX9_POINT, the one the caps tell so. Told
+ * MaxPointSize 1, as every other context is, the runtime draws sized
+ * points as triangles itself (measured, docs\decisions\
+ * 2026-12-07-ps30-caps-5f6-points.md).
+ */
+static int v9x_d3d_points_sized(const V9X_D3D_CONTEXT *context)
+{
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
+
+    return context->ddi9 != 0ul && ops != 0 && ops->limits != 0 &&
+           (ops->limits->dx9_features & V9X_D3D_DX9_POINT) != 0ul;
+}
+
+/* Whether its pre-transformed triangles are cut to 0 <= z <= 1: claimed
+ * CLIPTLVERTS, the runtime leaves that to the driver while D3DRS_CLIPPING
+ * is on, and draws z outside the range otherwise (measured, as above). */
+static int v9x_d3d_depth_clipped(const V9X_D3D_CONTEXT *context)
+{
+    return context->clipping != 0ul && v9x_d3d_points_sized(context);
+}
+
+static float v9x_d3d_bits_float(DWORD bits)
+{
+    union {
+        DWORD bits;
+        float value;
+    } stored;
+
+    stored.bits = bits;
+    return stored.value;
+}
+
+/* A point's side under the context's states (v9x_dp2_point_size). */
+static float v9x_d3d_point_side(const V9X_D3D_CONTEXT *context,
+                                const V9X_DP2_FVF *layout,
+                                const v9x_u8 *vertex)
+{
+    return v9x_dp2_point_size(layout, vertex,
+                              v9x_d3d_bits_float(context->point_size),
+                              v9x_d3d_bits_float(context->point_size_min),
+                              v9x_d3d_bits_float(context->point_size_max),
+                              V9X_D3D_CAPS9_MAX_POINT_SIZE);
+}
+
+/* A sprite corner's coordinates into the first sets of a wide vertex
+ * (sets floats of four from V9X_D3D_PS9_WIDE_T, the 1.x vertex's place
+ * for them too): every set's x and y, as POINTSPRITEENABLE replaces
+ * them all. */
+static void v9x_d3d_sprite_sets(float *wide, v9x_u32 sets, v9x_u32 corner)
+{
+    float u;
+    float v;
+    v9x_u32 s;
+
+    v9x_dp2_point_corner(corner, &u, &v);
+    for (s = 0ul; s < sets; ++s) {
+        wide[V9X_D3D_PS9_WIDE_T + s * 4ul] = u;
+        wide[V9X_D3D_PS9_WIDE_T + s * 4ul + 1ul] = v;
+    }
+}
+
 /* What the list builder is given back: the engine and the context a batch
  * is drawn on, behind the void pointer the neutral core carries. */
 typedef struct v9x_d3d_list_sink {
@@ -3821,6 +3885,21 @@ static void v9x_d3d_apply_state(V9X_D3D_CONTEXT *context, DWORD type,
     case V9X_D3DRS_SLOPESCALEDEPTHBIAS:
         context->slope_bias = argument;
         break;
+    case V9X_D3DRS_CLIPPING:
+        context->clipping = argument != 0ul;
+        break;
+    case V9X_D3DRS_POINTSIZE:
+        context->point_size = argument;
+        break;
+    case V9X_D3DRS_POINTSIZE_MIN:
+        context->point_size_min = argument;
+        break;
+    case V9X_D3DRS_POINTSIZE_MAX:
+        context->point_size_max = argument;
+        break;
+    case V9X_D3DRS_POINTSPRITEENABLE:
+        context->point_sprite = argument != 0ul;
+        break;
     default:
         break;
     }
@@ -3862,6 +3941,13 @@ static void v9x_d3d_context_stencil_defaults(V9X_D3D_CONTEXT *context)
     context->stage_max_aniso = 1ul;
     context->stage1_max_aniso = 1ul;
     context->stage1_border = 0ul;
+    /* And slice 5f6's (d3d9types.h): clipping on, points of side 1 from
+     * 1 to the claimed most, no sprites. */
+    context->clipping = 1ul;
+    context->point_size = V9X_D3D_FLOAT_ONE;
+    context->point_size_min = V9X_D3D_FLOAT_ONE;
+    context->point_size_max = V9X_D3D_CAPS9_MAX_POINT_SIZE_BITS;
+    context->point_sprite = 0ul;
 }
 
 DWORD __stdcall V9xD3dRenderState(V9X_D3DHAL_RENDERSTATEDATA *data)
@@ -4691,24 +4777,18 @@ static int v9x_d3d_draw_two_units(const V9X_D3D_ENGINE_OPS *ops,
     return ok;
 }
 
-/* Count refusal once per submitted record run and keep parsing records. */
-static int v9x_d3d_records_batch(void *user,
-                                 const V9X_R3D_VERTEX *vertices,
-                                 v9x_u32 triangles)
+/* Count refusal once per submitted record run and keep parsing records.
+ * uv1: the run's second-unit pairs for these triangles, or null. */
+static int v9x_d3d_records_draw(V9X_D3D_LIST_SINK *sink,
+                                const V9X_R3D_VERTEX *vertices,
+                                const float *uv1, v9x_u32 triangles)
 {
-    V9X_D3D_LIST_SINK *sink = (V9X_D3D_LIST_SINK *)user;
     DWORD submitted_before = v9x_hal != 0 ?
         v9x_hal->d3d_diagnostics.i9xx_draws_submitted : 0ul;
     DWORD refused_before = v9x_hal != 0 ?
         v9x_hal->d3d_diagnostics.i9xx_draws_refused : 0ul;
-    /* The run carries pairs exactly while its context's stages are two
-     * (v9x_d3d_dp2_two), and it is drawn under the context it was
-     * recorded with. */
-    int accepted = sink->uv1 != 0 &&
-                   sink->context->stage_two == V9X_D3D_STAGES_TWO
-        ? v9x_d3d_draw_two_units(sink->ops, sink->context, vertices,
-                                 sink->uv1 + (vertices - sink->uv1_base) *
-                                                 2ul,
+    int accepted = uv1 != 0
+        ? v9x_d3d_draw_two_units(sink->ops, sink->context, vertices, uv1,
                                  triangles)
         : v9x_d3d_draw_list(sink->ops, sink->context,
                             (const V9X_D3DTLVERTEX *)vertices, triangles);
@@ -4726,6 +4806,102 @@ static int v9x_d3d_records_batch(void *user,
         }
     }
     return accepted;
+}
+
+/*
+ * Slice 5f6: a run's triangles cut to 0 <= z <= 1 (v9x_d3d_depth_clipped)
+ * before they are drawn, in pieces of V9X_D3D_DEPTH_STAGING triangles.
+ * The pairs take the same cuts: the same positions cut the same way
+ * (v9x_r3d_clip_triangle_uv1's rule). A sz that is not finite drops its
+ * triangle.
+ */
+#define V9X_D3D_DEPTH_STAGING V9X_D3D_INDEXED_BATCH
+
+static V9X_R3D_VERTEX v9x_d3d_depth_staging[V9X_D3D_DEPTH_STAGING * 3u];
+static float v9x_d3d_depth_uv1[V9X_D3D_DEPTH_STAGING * 3u * 2u];
+
+static int v9x_d3d_records_depth(V9X_D3D_LIST_SINK *sink,
+                                 const V9X_R3D_VERTEX *vertices,
+                                 const float *uv1, v9x_u32 triangles)
+{
+    V9X_R3D_VERTEX cut[V9X_R3D_CLIP_MAX_VERTICES];
+    V9X_R3D_VERTEX cut1[V9X_R3D_CLIP_MAX_VERTICES];
+    V9X_R3D_VERTEX second[3];
+    DWORD kept = 0ul;
+    DWORD index;
+    DWORD k;
+    int corner[3];
+    int count;
+    int fan;
+    int ok = 1;
+
+    for (index = 0ul; index < triangles; ++index) {
+        const V9X_R3D_VERTEX *triangle = vertices + index * 3ul;
+
+        count = v9x_r3d_clip_depth(triangle, cut);
+        if (count > 0 && uv1 != 0) {
+            for (k = 0ul; k < 3ul; ++k) {
+                second[k] = triangle[k];
+                second[k].tu = uv1[index * 6ul + k * 2ul];
+                second[k].tv = uv1[index * 6ul + k * 2ul + 1ul];
+            }
+            if (v9x_r3d_clip_depth(second, cut1) != count) {
+                count = -1;
+            }
+        }
+        if (count < 0) {
+            ok = 0;
+            continue;
+        }
+        for (fan = 1; fan + 1 < count; ++fan) {
+            corner[0] = 0;
+            corner[1] = fan;
+            corner[2] = fan + 1;
+            if (kept == V9X_D3D_DEPTH_STAGING) {
+                if (v9x_d3d_records_draw(sink, v9x_d3d_depth_staging,
+                                         uv1 != 0 ? v9x_d3d_depth_uv1 : 0,
+                                         kept) <= 0) {
+                    ok = 0;
+                }
+                kept = 0ul;
+            }
+            for (k = 0ul; k < 3ul; ++k) {
+                v9x_d3d_depth_staging[kept * 3ul + k] = cut[corner[k]];
+                if (uv1 != 0) {
+                    v9x_d3d_depth_uv1[kept * 6ul + k * 2ul] =
+                        cut1[corner[k]].tu;
+                    v9x_d3d_depth_uv1[kept * 6ul + k * 2ul + 1ul] =
+                        cut1[corner[k]].tv;
+                }
+            }
+            ++kept;
+        }
+    }
+    if (kept != 0ul &&
+        v9x_d3d_records_draw(sink, v9x_d3d_depth_staging,
+                             uv1 != 0 ? v9x_d3d_depth_uv1 : 0, kept) <= 0) {
+        ok = 0;
+    }
+    return ok;
+}
+
+static int v9x_d3d_records_batch(void *user,
+                                 const V9X_R3D_VERTEX *vertices,
+                                 v9x_u32 triangles)
+{
+    V9X_D3D_LIST_SINK *sink = (V9X_D3D_LIST_SINK *)user;
+    /* The run carries pairs exactly while its context's stages are two
+     * (v9x_d3d_dp2_two), and it is drawn under the context it was
+     * recorded with. */
+    const float *uv1 = sink->uv1 != 0 &&
+                       sink->context->stage_two == V9X_D3D_STAGES_TWO
+        ? sink->uv1 + (vertices - sink->uv1_base) * 2ul : 0;
+
+    if (v9x_d3d_depth_clipped(sink->context) &&
+        !v9x_r3d_depth_inside(vertices, triangles * 3ul)) {
+        return v9x_d3d_records_depth(sink, vertices, uv1, triangles);
+    }
+    return v9x_d3d_records_draw(sink, vertices, uv1, triangles);
 }
 
 static DWORD v9x_d3d_draw_primitives_body(
@@ -6510,6 +6686,12 @@ static int v9x_d3d_dp2_indexed_list(void *opaque, const v9x_u8 *first,
                 V9X_D3D_INDEXED_DECLINE_RANGE];
             return 0;
         }
+        /* A vertex outside 0 <= z <= 1 under the depth cut (slice 5f6):
+         * the walker's triangles, which the run cuts. */
+        if (v9x_d3d_depth_clipped(context) &&
+            !v9x_r3d_depth_inside(v9x_d3d_dp2_pool, used)) {
+            return 0;
+        }
         if (user->run->pending != 0ul) {
             v9x_d3d_dp2_draw_run();
         }
@@ -6632,6 +6814,8 @@ static void v9x_d3d_dp2_point(void *opaque, const v9x_u8 *v)
     V9X_R3D_VERTEX quad[6];
     float pairs[12];
     DWORD corner;
+    float side = 1.0f;
+    int sprite = 0;
     int two;
 
     /* Object-space points, as lines are: not drawn, counted. */
@@ -6642,16 +6826,32 @@ static void v9x_d3d_dp2_point(void *opaque, const v9x_u8 *v)
     v9x_d3d_dp2_settle(user);
     two = v9x_d3d_dp2_two(user);
     v9x_d3d_dp2_vertex(user, v, &centre);
+    /* Slice 5f6: its size and sprite, and under the depth cut a point
+     * outside 0 <= z <= 1 goes whole, as a point is clipped by its
+     * centre. */
+    if (v9x_d3d_points_sized(user->context)) {
+        if (v9x_d3d_depth_clipped(user->context) &&
+            !v9x_r3d_depth_inside(&centre, 1ul)) {
+            return;
+        }
+        side = v9x_d3d_point_side(user->context, user->layout, v);
+        sprite = user->context->point_sprite != 0ul;
+    }
     if (two) {
         v9x_d3d_dp2_pair(user, v, &pairs[0]);
-        for (corner = 1ul; corner < 6ul; ++corner) {
-            pairs[corner * 2ul] = pairs[0];
-            pairs[corner * 2ul + 1ul] = pairs[1];
+        for (corner = 0ul; corner < 6ul; ++corner) {
+            if (sprite) {
+                v9x_dp2_point_corner(corner, &pairs[corner * 2ul],
+                                     &pairs[corner * 2ul + 1ul]);
+            } else {
+                pairs[corner * 2ul] = pairs[0];
+                pairs[corner * 2ul + 1ul] = pairs[1];
+            }
         }
     }
     v9x_d3d_dp2_quad(user, quad, two ? pairs : 0,
-                     v9x_dp2_point_quad((const v9x_u8 *)&centre,
-                                        (v9x_u8 *)quad));
+                     v9x_dp2_sized_point_quad((const v9x_u8 *)&centre, side,
+                                              sprite, (v9x_u8 *)quad));
 }
 
 /*
@@ -8402,7 +8602,7 @@ static void v9x_d3d_ps_fog(const V9X_D3D_PS_BATCH *batch, float *vertex)
  * fixed-function draw (v9x_d3d_viewport_rect), the fan's triangles taking
  * the batch's next places.
  */
-static void v9x_d3d_ps_add(V9X_D3D_PS_BATCH *batch, float *out)
+static void v9x_d3d_ps_take(V9X_D3D_PS_BATCH *batch, float *out)
 {
     static float tri[3u * V9X_R3D_SHADER_FLOATS];
     static float cut[V9X_R3D_CLIP_MAX_VERTICES * V9X_R3D_SHADER_FLOATS];
@@ -8452,6 +8652,46 @@ static void v9x_d3d_ps_add(V9X_D3D_PS_BATCH *batch, float *out)
     }
     if (++batch->triangles == V9X_D3D_PS_TRIANGLES) {
         v9x_d3d_ps_flush();
+    }
+}
+
+/* The same, cut to 0 <= z <= 1 first under the depth cut (slice 5f6),
+ * each of the cut's triangles then taken at the batch's next place. */
+static void v9x_d3d_ps_add(V9X_D3D_PS_BATCH *batch, float *out)
+{
+    static float tri[3u * V9X_R3D_SHADER_FLOATS];
+    static float cut[V9X_R3D_CLIP_MAX_VERTICES * V9X_R3D_SHADER_FLOATS];
+    static float scratch[2u * V9X_R3D_CLIP_MAX_VERTICES *
+                         V9X_R3D_SHADER_FLOATS];
+    DWORD index;
+    int count;
+    int fan;
+
+    if (!v9x_d3d_depth_clipped(batch->context) ||
+        v9x_r3d_depth_inside_wide(out, 3ul, V9X_R3D_SHADER_FLOATS)) {
+        v9x_d3d_ps_take(batch, out);
+        return;
+    }
+    for (index = 0ul; index < 3ul * V9X_R3D_SHADER_FLOATS; ++index) {
+        tri[index] = out[index];
+    }
+    count = v9x_r3d_clip_depth_wide(tri, V9X_R3D_SHADER_FLOATS, scratch,
+                                    cut);
+    if (count < 0) {
+        ++batch->context->ddi8_ps_dropped;
+        return;
+    }
+    for (fan = 1; fan + 1 < count; ++fan) {
+        out = v9x_d3d_ps_vertices +
+              batch->triangles * 3ul * V9X_R3D_SHADER_FLOATS;
+        for (index = 0ul; index < V9X_R3D_SHADER_FLOATS; ++index) {
+            out[index] = cut[index];
+            out[V9X_R3D_SHADER_FLOATS + index] =
+                cut[(DWORD)fan * V9X_R3D_SHADER_FLOATS + index];
+            out[2ul * V9X_R3D_SHADER_FLOATS + index] =
+                cut[(DWORD)(fan + 1) * V9X_R3D_SHADER_FLOATS + index];
+        }
+        v9x_d3d_ps_take(batch, out);
     }
 }
 
@@ -8558,17 +8798,44 @@ static void v9x_d3d_ps_line(void *opaque, const v9x_u8 *a, const v9x_u8 *b)
 static void v9x_d3d_ps_point(void *opaque, const v9x_u8 *v)
 {
     static const v9x_u8 one[6] = { 0u, 0u, 0u, 0u, 0u, 0u };
+    static const v9x_u8 each[6] = { 0u, 1u, 2u, 3u, 4u, 5u };
     static float centre[V9X_R3D_SHADER_FLOATS];
+    static float corners[6u * V9X_R3D_SHADER_FLOATS];
     V9X_D3D_PS_BATCH *batch = (V9X_D3D_PS_BATCH *)opaque;
     V9X_R3D_VERTEX tl;
     V9X_R3D_VERTEX quad[6];
+    float side = 1.0f;
+    DWORD corner;
+    DWORD index;
 
     v9x_d3d_ps_wide_vertex(batch->layout, batch->context->ddi8_ps_stage, v,
                            centre);
     v9x_d3d_ps_fog(batch, centre);
     v9x_d3d_ps_position(centre, &tl);
+    /* Slice 5f6: its size, and a sprite's coordinates in every stage's
+     * set, each corner its own end. */
+    if (v9x_d3d_points_sized(batch->context)) {
+        side = v9x_d3d_point_side(batch->context, batch->layout, v);
+        if (batch->context->point_sprite != 0ul) {
+            for (corner = 0ul; corner < 6ul; ++corner) {
+                float *end = corners + corner * V9X_R3D_SHADER_FLOATS;
+
+                for (index = 0ul; index < V9X_R3D_SHADER_FLOATS; ++index) {
+                    end[index] = centre[index];
+                }
+                v9x_d3d_sprite_sets(end, V9X_R3D_SHADER_STAGES, corner);
+            }
+            v9x_d3d_ps_quad(batch, corners, quad,
+                            v9x_dp2_sized_point_quad((const v9x_u8 *)&tl,
+                                                     side, 1,
+                                                     (v9x_u8 *)quad),
+                            each);
+            return;
+        }
+    }
     v9x_d3d_ps_quad(batch, centre, quad,
-                    v9x_dp2_point_quad((const v9x_u8 *)&tl, (v9x_u8 *)quad),
+                    v9x_dp2_sized_point_quad((const v9x_u8 *)&tl, side, 0,
+                                             (v9x_u8 *)quad),
                     one);
 }
 
@@ -8820,8 +9087,9 @@ static const V9X_D3D_PS_SHADER *v9x_d3d_ps_fixed_shader(
  * smaller than the target cuts with v9x_r3d_clip_wide_floats; the engine
  * clips to the target, as it does a 1.1 draw. Fog after the shader is the
  * engine's, from the vertex's fog factor; table fog puts its factor
- * there. Points and lines under a 2.0 shader are not drawn yet: the
- * walker counts them undrawn.
+ * there. Points are drawn as squares (v9x_d3d_ps9_point, slice 5f6);
+ * lines under a 2.0 shader are not drawn yet: the walker counts them
+ * undrawn.
  */
 #define V9X_D3D_PS9_TRIANGLES   96u
 #define V9X_D3D_PS9_SET_MASK    0x0000fffful
@@ -8865,8 +9133,8 @@ static void v9x_d3d_ps9_flush(void)
 }
 
 /* The triangle at out, the batch's next place, taken into the batch: cut
- * to a viewport smaller than the target first (v9x_d3d_ps_add's rule). */
-static void v9x_d3d_ps9_add(V9X_D3D_PS9_BATCH *batch, float *out)
+ * to a viewport smaller than the target first (v9x_d3d_ps_take's rule). */
+static void v9x_d3d_ps9_take(V9X_D3D_PS9_BATCH *batch, float *out)
 {
     static float tri[3u * V9X_R3D_SHADER9_FLOATS];
     static float cut[V9X_R3D_CLIP_MAX_VERTICES * V9X_R3D_SHADER9_FLOATS];
@@ -8920,6 +9188,46 @@ static void v9x_d3d_ps9_add(V9X_D3D_PS9_BATCH *batch, float *out)
     }
 }
 
+/* The same, cut to 0 <= z <= 1 first under the depth cut (slice 5f6;
+ * v9x_d3d_ps_add). */
+static void v9x_d3d_ps9_add(V9X_D3D_PS9_BATCH *batch, float *out)
+{
+    static float tri[3u * V9X_R3D_SHADER9_FLOATS];
+    static float cut[V9X_R3D_CLIP_MAX_VERTICES * V9X_R3D_SHADER9_FLOATS];
+    static float scratch[2u * V9X_R3D_CLIP_MAX_VERTICES *
+                         V9X_R3D_SHADER9_FLOATS];
+    DWORD index;
+    int count;
+    int fan;
+
+    if (!v9x_d3d_depth_clipped(batch->context) ||
+        v9x_r3d_depth_inside_wide(out, 3ul, V9X_R3D_SHADER9_FLOATS)) {
+        v9x_d3d_ps9_take(batch, out);
+        return;
+    }
+    for (index = 0ul; index < 3ul * V9X_R3D_SHADER9_FLOATS; ++index) {
+        tri[index] = out[index];
+    }
+    count = v9x_r3d_clip_depth_wide(tri, V9X_R3D_SHADER9_FLOATS, scratch,
+                                    cut);
+    if (count < 0) {
+        ++v9x_d3d_ps9_state(batch->context)->dropped;
+        return;
+    }
+    for (fan = 1; fan + 1 < count; ++fan) {
+        out = v9x_d3d_ps9_vertices +
+              batch->triangles * 3ul * V9X_R3D_SHADER9_FLOATS;
+        for (index = 0ul; index < V9X_R3D_SHADER9_FLOATS; ++index) {
+            out[index] = cut[index];
+            out[V9X_R3D_SHADER9_FLOATS + index] =
+                cut[(DWORD)fan * V9X_R3D_SHADER9_FLOATS + index];
+            out[2ul * V9X_R3D_SHADER9_FLOATS + index] =
+                cut[(DWORD)(fan + 1) * V9X_R3D_SHADER9_FLOATS + index];
+        }
+        v9x_d3d_ps9_take(batch, out);
+    }
+}
+
 static void v9x_d3d_ps9_triangle(void *opaque, const v9x_u8 *a,
                                  const v9x_u8 *b, const v9x_u8 *c)
 {
@@ -8943,6 +9251,64 @@ static void v9x_d3d_ps9_triangle(void *opaque, const v9x_u8 *a,
                                                vertex[3])) / 255.0f;
     }
     v9x_d3d_ps9_add(batch, out);
+}
+
+/*
+ * Slice 5f6: a point under a 2.0-3.0 shader, which was counted undrawn:
+ * the square of its side (one pixel unless the context sizes points) as
+ * two triangles of its wide vertex, a triangle the cull mode would remove
+ * turned round as v9x_d3d_ps_quad turns one, and as a sprite each
+ * corner's coordinates in every set.
+ */
+static void v9x_d3d_ps9_point(void *opaque, const v9x_u8 *v)
+{
+    static float centre[V9X_R3D_SHADER9_FLOATS];
+    V9X_D3D_PS9_BATCH *batch = (V9X_D3D_PS9_BATCH *)opaque;
+    const V9X_D3D_FOG_TABLE *table = &batch->context->fog_table;
+    V9X_R3D_VERTEX tl;
+    V9X_R3D_VERTEX quad[6];
+    float side = 1.0f;
+    int sprite = 0;
+    DWORD t;
+    DWORD c;
+    DWORD index;
+
+    v9x_d3d_ps9_wide_vertex(batch->layout, batch->sets, v, centre);
+    if (batch->table_fog) {
+        centre[V9X_D3D_PS9_WIDE_FOG] =
+            (float)v9x_d3d_fog_table_factor(
+                table, v9x_d3d_fog_table_depth(table, centre[2],
+                                               centre[3])) / 255.0f;
+    }
+    if (v9x_d3d_points_sized(batch->context)) {
+        side = v9x_d3d_point_side(batch->context, batch->layout, v);
+        sprite = batch->context->point_sprite != 0ul;
+    }
+    v9x_d3d_ps_position(centre, &tl);
+    (void)v9x_dp2_sized_point_quad((const v9x_u8 *)&tl, side, 0,
+                                   (v9x_u8 *)quad);
+    for (t = 0ul; t < 2ul; ++t) {
+        float *out = v9x_d3d_ps9_vertices +
+                     batch->triangles * 3ul * V9X_R3D_SHADER9_FLOATS;
+        int turned = v9x_d3d_triangle_culled(
+            batch->context, (const V9X_D3DTLVERTEX *)(quad + t * 3ul));
+
+        for (c = 0ul; c < 3ul; ++c) {
+            /* Corners 1 and 2 swap for a turned triangle. */
+            DWORD corner = t * 3ul + (turned && c != 0ul ? 3ul - c : c);
+            float *vertex = out + c * V9X_R3D_SHADER9_FLOATS;
+
+            for (index = 0ul; index < V9X_R3D_SHADER9_FLOATS; ++index) {
+                vertex[index] = centre[index];
+            }
+            vertex[0] = quad[corner].sx;
+            vertex[1] = quad[corner].sy;
+            if (sprite) {
+                v9x_d3d_sprite_sets(vertex, V9X_D3D_PS9_TEXCOORDS, corner);
+            }
+        }
+        v9x_d3d_ps9_add(batch, out);
+    }
 }
 
 static void v9x_d3d_ps9_list(void *opaque, const v9x_u8 *first,
@@ -9030,7 +9396,7 @@ static void v9x_d3d_ps9_begin(const V9X_D3D_ENGINE_OPS *ops,
     sink->list = v9x_d3d_ps9_list;
     sink->fan = v9x_d3d_ps9_fan;
     sink->triangle = v9x_d3d_ps9_triangle;
-    sink->point = 0;
+    sink->point = v9x_d3d_ps9_point;
     sink->line = 0;
     sink->record = 0;
     sink->indexed_list = 0;
@@ -9882,6 +10248,7 @@ static DWORD v9x_d3d_draw_primitives2_body(
         fvf.tex0 = V9X_DP2_FVF_ABSENT;
         fvf.tex0_floats = 0ul;
         fvf.tex_sets = 0ul;
+        fvf.psize = V9X_DP2_FVF_ABSENT;
     }
 
     /*
@@ -10732,6 +11099,16 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
             if ((features & V9X_D3D_DX9_STENCIL) != 0ul &&
                 caps.dx8.StencilCaps != 0ul) {
                 caps.dx8.StencilCaps |= V9X_D3DSTENCILCAPS_TWOSIDED;
+            }
+            /* Slice 5f6. Not D3DPMISCCAPS_CLIPPLANESCALEDPOINTS: under
+             * software vertex processing the runtime drops a point whose
+             * centre a user plane clips before the driver sees it,
+             * claimed or not (measured), so a sprite across a plane is
+             * never cut as a square. */
+            if ((features & V9X_D3D_DX9_POINT) != 0ul) {
+                caps.dx8.FVFCaps |= V9X_D3DFVFCAPS_PSIZE;
+                caps.dx8.MaxPointSize = V9X_D3D_CAPS9_MAX_POINT_SIZE;
+                caps.dx8.PrimitiveMiscCaps |= V9X_D3DPMISCCAPS_CLIPTLVERTS;
             }
             if ((features & V9X_D3D_DX9_VOLUME) != 0ul) {
                 caps.dx8.TextureCaps |=

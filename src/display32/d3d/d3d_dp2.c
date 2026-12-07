@@ -1040,6 +1040,9 @@ int v9x_dp2_fvf_layout(v9x_u32 fvf, V9X_DP2_FVF *layout)
     layout->diffuse_floats = 0ul;
     layout->specular_floats = 0ul;
     layout->fog = V9X_DP2_FVF_ABSENT;
+    /* That DWORD is DirectX 8's D3DFVF_PSIZE, after the 16-byte position. */
+    layout->psize = (fvf & V9X_DP2_FVF_RESERVED1) != 0ul
+                        ? 16ul : V9X_DP2_FVF_ABSENT;
     layout->tex0 = V9X_DP2_FVF_ABSENT;
     layout->tex0_floats = 0ul;
     layout->tex_sets = sets;
@@ -1078,6 +1081,7 @@ int v9x_dp2_decl_layout(const v9x_u8 *elements, v9x_u32 count,
     layout->diffuse_floats = 0ul;
     layout->specular_floats = 0ul;
     layout->fog = V9X_DP2_FVF_ABSENT;
+    layout->psize = V9X_DP2_FVF_ABSENT;
     layout->tex_sets = 0ul;
     for (i = 0ul; i < V9X_DECL_MAX_TEXCOORDS; ++i) {
         layout->tex[i] = V9X_DP2_FVF_ABSENT;
@@ -1140,8 +1144,10 @@ int v9x_dp2_decl_layout(const v9x_u8 *elements, v9x_u32 count,
                    layout->fog == V9X_DP2_FVF_ABSENT) {
             layout->fog = offset;
         } else if (usage == V9X_DECL_PSIZE && index == 0ul &&
-                   type == V9X_DECL_FLOAT1) {
-            /* Points are drawn one pixel (v9x_dp2_point_quad). */
+                   type == V9X_DECL_FLOAT1 &&
+                   layout->psize == V9X_DP2_FVF_ABSENT) {
+            /* The point's side (v9x_dp2_point_size). */
+            layout->psize = offset;
         } else {
             return 0;
         }
@@ -1442,6 +1448,74 @@ v9x_u32 v9x_dp2_point_quad(const v9x_u8 *v, v9x_u8 *out)
     v9x_dp2_moved(v, 0.0f, 0.0f, out + 96);
     v9x_dp2_moved(v, 1.0f, 1.0f, out + 128);
     v9x_dp2_moved(v, 0.0f, 1.0f, out + 160);
+    return 2ul;
+}
+
+/* A float's exponent all ones: NaN or infinity. */
+#define V9X_DP2_FLOAT_EXPONENT 0x7f800000ul
+
+float v9x_dp2_point_size(const V9X_DP2_FVF *layout, const v9x_u8 *vertex,
+                         float size, float minimum, float maximum,
+                         float limit)
+{
+    V9X_DP2_FLOAT_BITS bits;
+
+    if (layout->psize != V9X_DP2_FVF_ABSENT) {
+        size = v9x_dp2_get_float(vertex + layout->psize);
+    }
+    if (size < minimum) {
+        size = minimum;
+    }
+    if (size > maximum) {
+        size = maximum;
+    }
+    if (size > limit) {
+        size = limit;
+    }
+    /* From the bits: Open Watcom's comparisons let a NaN through either
+     * way round (r3d_clip.c's v9x_r3d_coordinate_finite). */
+    bits.f = size;
+    if ((bits.u & V9X_DP2_FLOAT_EXPONENT) == V9X_DP2_FLOAT_EXPONENT ||
+        (bits.u & 0x80000000ul) != 0ul || bits.u == 0ul) {
+        return 1.0f;
+    }
+    return size;
+}
+
+/* v9x_dp2_point_quad's corners as the unit square's u and v: A B C, A C
+ * D for A the top left and C the bottom right. */
+static const v9x_u8 v9x_dp2_corner_u[6] = { 0u, 1u, 1u, 0u, 1u, 0u };
+static const v9x_u8 v9x_dp2_corner_v[6] = { 0u, 0u, 1u, 0u, 1u, 1u };
+
+void v9x_dp2_point_corner(v9x_u32 corner, float *u, float *v)
+{
+    *u = (float)v9x_dp2_corner_u[corner % 6ul];
+    *v = (float)v9x_dp2_corner_v[corner % 6ul];
+}
+
+v9x_u32 v9x_dp2_sized_point_quad(const v9x_u8 *v, float size, int sprite,
+                                 v9x_u8 *out)
+{
+    V9X_DP2_FLOAT_BITS bits;
+    v9x_u32 corner;
+    float u;
+    float w;
+
+    if (size <= 1.0f && !sprite) {
+        return v9x_dp2_point_quad(v, out);
+    }
+    for (corner = 0ul; corner < 6ul; ++corner) {
+        v9x_u8 *made = out + corner * 32ul;
+
+        v9x_dp2_point_corner(corner, &u, &w);
+        v9x_dp2_moved(v, (u - 0.5f) * size, (w - 0.5f) * size, made);
+        if (sprite) {
+            bits.f = u;
+            v9x_dp2_put(made + 24, bits.u);
+            bits.f = w;
+            v9x_dp2_put(made + 28, bits.u);
+        }
+    }
     return 2ul;
 }
 
