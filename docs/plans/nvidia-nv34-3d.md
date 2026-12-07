@@ -150,6 +150,37 @@ goes through V9XBLTX and V9XGDI again before it ships.
 
 Each live phase is announced on GitHub 45 first, as the 2D work was.
 
+## Later: shadow buffers (Splinter Cell)
+
+Asked for on GitHub 45 (Stupend0usMan, 2026-12-07); not answered there
+yet, by Michael's choice, until this work starts. Splinter Cell's best
+shadows need what NVIDIA's GeForce 3/4/FX drivers did in Direct3D 8: a
+D24S8 or D16 surface bound as a texture is sampled as a depth comparison
+(0 or 1, filtered between neighbours: "shadow buffers"), not as colour.
+What the sources say, none of it measured here:
+
+- **The hardware has it.** NV30's texture formats include Z16 and Z24,
+  and TEX_WRAP carries an R-compare function (Mesa `nv30_texture.c`
+  `compare_mode`, `NV30_3D_TEX_WRAP_RCOMP_*`; `nv30_fragtex.c`). The
+  texture coordinate's r is compared with the stored depth.
+- **What the game expects** (dxvk, which emulates it): the reference
+  depth is in integer depth units, not 0..1 (dxvk's `d3d8.scaleDref` 24
+  for `splintercell.exe`). It also expects the coordinates divided by q
+  on stages 0 and 1 while a depth texture is on stage 0, without ever
+  setting D3DTTFF_PROJECTED. dxvk PR 4660 (merged 2025-02-17) forces the
+  divide, and its author found no signal from the game and supposes a
+  driver hack. On NV2x/NV3x the fixed-function fetch probably divided by
+  q anyway. That is a guess, and the card would settle it.
+- **What it needs from us:**
+  - our Direct3D 8 format list offering D24S8 and D16 with
+    D3DFORMAT_OP_TEXTURE (d3d_caps8.c offers depth formats only as
+    depth buffers today);
+  - a depth surface usable as both a depth buffer and a texture;
+  - the R-compare set from the sampler;
+  - the q divide on those stages.
+
+  It belongs after Phase 4 (the HAL), with the game as the test.
+
 ## Decisions (accepted by Michael, 2026-12-06)
 
 1. **Combiners or programs.** Fragment programs for everything (Mesa's
