@@ -254,15 +254,17 @@ Phases 1-4 and the parent's flips ran on M-VEYK4N at boots 90-92
 ([record](../decisions/2026-12-06-cezanne-psp-ring.md)): the load, SDMA0
 running, the CP's ring test, 23 of 23 flips taken. Left, in order:
 
-1. **Phase 3's gates not yet met.** Each needs the owner:
-   - V9XBLTX (byte-exact fills and copies, padding included) with
-     V9XTRACE before and after, to count CountBltEngine. This also
-     settles the SDMA 4.1 fill size for colours that are not
-     byte-uniform.
-   - A mode switch (V9XMSW to 800x600x16 and back), then V9XBLTX
-     again: SDMA is restarted per mode, the firmware is not.
-   - A DOS box return, with the owner watching.
-   - Boot 92's whole V9XDD.INI and V9XSNA3.INI, fetched with `get`.
+1. **Phase 3's gates.** Met at boots 100-101 (2026-12-07), except the
+   DOS box:
+   - V9XBLTX found SDMA 4's write pointer must not wrap (fixed,
+     a3ba02df). After the fix it passes byte-exact at 1024x768x16 and
+     800x600x16, after a V9XMSW mode switch, with 194 of 353 blits per
+     run on the engine and no timeout.
+   - Boot 92's whole snapshot: 19 of 21 V9XDDP blits on the engine.
+   - The DOS box return is not yet recorded.
+   - The owner's 800x600 glitch (ReBIOS's scaler) is still open.
+   - The owner will update ReBIOS soon. The record lists what to
+     compare after it.
 2. **Phase 0's open questions:**
    - A second load in one boot: does the PSP refuse it, accept it, or
      wedge?
