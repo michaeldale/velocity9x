@@ -670,6 +670,45 @@ static void test_sampler9(void)
     CHECK(unit.texture_aniso == 4ul);
 }
 
+/* 5f3b: textures up to 4096 a side, a 4096-wide chain's 13 levels;
+ * past that refused. */
+static void test_texture_4k(void)
+{
+    V9X_R3D_DRAW draw;
+    V9X_D3D_VI_TEXTURE texture;
+    struct v9x_vi_tl_draw unit;
+
+    base_draw(&draw);
+    base_texture(&draw, &texture);
+    draw.texture.op = 0ul;
+    draw.texture.min_filter = V9X_R3D_FILTER_MIPNEAREST;
+    texture.width = 4096ul;
+    texture.height = 4ul;
+    texture.pitch_texels = 4096ul;
+    texture.levels = 13ul;
+    CHECK(v9x_d3d_vi_map_shader_unit(&draw.texture, &texture, HEAP_HIGH,
+                                     HEAP_LOW, &unit) ==
+          V9X_D3D_VI_REFUSE_NONE);
+    CHECK(unit.texture_width == 4096ul && unit.texture_last_level == 12ul);
+    texture.width = 4ul;
+    texture.height = 4096ul;
+    texture.pitch_texels = 64ul;
+    CHECK(v9x_d3d_vi_map_shader_unit(&draw.texture, &texture, HEAP_HIGH,
+                                     HEAP_LOW, &unit) ==
+          V9X_D3D_VI_REFUSE_NONE);
+    texture.levels = 14ul;
+    CHECK(v9x_d3d_vi_map_shader_unit(&draw.texture, &texture, HEAP_HIGH,
+                                     HEAP_LOW, &unit) ==
+          V9X_D3D_VI_REFUSE_TEXTURE_SHAPE);
+    texture.levels = 1ul;
+    texture.width = 8192ul;
+    texture.height = 4ul;
+    texture.pitch_texels = 8192ul;
+    CHECK(v9x_d3d_vi_map_shader_unit(&draw.texture, &texture, HEAP_HIGH,
+                                     HEAP_LOW, &unit) ==
+          V9X_D3D_VI_REFUSE_TEXTURE_SHAPE);
+}
+
 /* 5f1's COLORWRITEENABLE: color_write_off names the channels Direct3D
  * leaves alone (D3DCOLORWRITEENABLE_RED 1, GREEN 2, BLUE 4, ALPHA 8),
  * taken off CB_TARGET_MASK's B, G, R bits; all three off is no write. */
@@ -1150,6 +1189,7 @@ unsigned int v9x_run_d3d_vi_map_tests(void)
     test_depth_bias();
     test_lod_bias();
     test_sampler9();
+    test_texture_4k();
     test_built();
     test_decal_alpha_and_opaque();
     test_modulate_texel_alpha();

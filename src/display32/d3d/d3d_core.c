@@ -10548,6 +10548,12 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
                     V9X_D3DPTADDRESSCAPS_INDEPENDENTUV |
                     V9X_D3DPTADDRESSCAPS_MIRRORONCE;
             }
+            if ((features & V9X_D3D_DX9_SIZE) != 0ul) {
+                caps.dx8.MaxTextureRepeat = V9X_D3D_CAPS9_MAX_TEXTURE_REPEAT;
+                caps.dx8.TextureCaps |=
+                    V9X_D3DPTEXTURECAPS_TEXREPEATNOTSCALEDBYSIZE |
+                    V9X_D3DPTEXTURECAPS_PROJECTED;
+            }
             if ((features & V9X_D3D_DX9_BLEND) != 0ul) {
                 caps.dx8.PrimitiveMiscCaps |=
                     V9X_D3DPMISCCAPS_COLORWRITEENABLE |

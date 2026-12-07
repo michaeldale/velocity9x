@@ -70,6 +70,9 @@ void v9x_d3d_caps9_ps20(V9X_D3D_CAPS9_TAIL *tail);
  * S#'s largest MAX_ANISO_RATIO. */
 #define V9X_D3D_CAPS9_MAX_ANISOTROPY 16ul
 
+/* MaxTextureRepeat with V9X_D3D_DX9_SIZE: 8192, the PS 3.0 list's. */
+#define V9X_D3D_CAPS9_MAX_TEXTURE_REPEAT 8192ul
+
 /* D3DCAPS8's PrimitiveMiscCaps with PS 2.0 claimed: with the driver-only
  * D3DPMISCCAPS_FOGINFVF, which the DirectX 9.0c runtime requires of a PS
  * 2.0 driver. It promises the fog factor per pixel apart from the

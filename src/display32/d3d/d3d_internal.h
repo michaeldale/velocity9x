@@ -703,6 +703,12 @@ typedef struct v9x_d3d_engine_limits {
  * D3DPRASTERCAPS_ANISOTROPY, MINFANISOTROPIC, MaxAnisotropy 16 and the
  * BORDER, INDEPENDENTUV and MIRRORONCE address caps. */
 #define V9X_D3D_DX9_SAMPLER 0x00000004ul
+/* SIZE (5f3b): texture coordinates to 8192 repeats, not scaled by the
+ * texture's size, and projected coordinates (the core's divide for fixed
+ * function, texldp for shaders); claims MaxTextureRepeat 8192 and
+ * D3DPTEXTURECAPS_TEXREPEATNOTSCALEDBYSIZE and PROJECTED. 4096-texel
+ * sides come from the limits' texture_size_max, as every size does. */
+#define V9X_D3D_DX9_SIZE    0x00000008ul
 
 /*
  * One engine's implementation.

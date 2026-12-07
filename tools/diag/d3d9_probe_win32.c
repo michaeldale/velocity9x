@@ -164,6 +164,18 @@
 #define D9_TADDRESS_MIRRORONCE 5ul
 #define D9_TEXF_LINEAR 2ul
 #define D9_TEXF_ANISOTROPIC 3ul
+/* Slice 5f3b: D3DCAPS9 TextureCaps (15), TEXREPEATNOTSCALEDBYSIZE |
+ * PROJECTED 440h; MaxTextureWidth (22) and MaxTextureRepeat (25);
+ * SetTextureStageState (67), D3DTSS_TEXTURETRANSFORMFLAGS 24, COUNT4 4,
+ * PROJECTED 100h; D3DFVF_TEXCOORDSIZE4(0) 20000h. */
+#define D9_CAPS_TEXTURE 15ul
+#define D9_CAPS_MAX_TEXTURE_WIDTH 22ul
+#define D9_CAPS_MAX_TEXTURE_REPEAT 25ul
+#define D9_PTEXTURECAPS_SIZE9 0x00000440ul
+#define DEV9_SET_TEXTURE_STAGE_STATE 67
+#define D9_TSS_TEXTURETRANSFORMFLAGS 24ul
+#define D9_TTFF_COUNT4_PROJECTED 0x00000104ul
+#define D9_FVF_TEXCOORDSIZE4_0 0x00020000ul
 #define D9_PRASTERCAPS_SCISSORTEST 0x01000000ul
 #define D9_FVF_XYZRHW 0x004ul
 #define D9_FVF_DIFFUSE 0x040ul
@@ -307,6 +319,9 @@ static DWORD d9_ps_version;
 static DWORD d9_misc_caps;
 static DWORD d9_src_blend_caps;
 static DWORD d9_address_caps;
+static DWORD d9_texture_caps;
+static DWORD d9_max_texture_width;
+static DWORD d9_max_texture_repeat;
 
 /* A pre-transformed vertex with one coordinate set (XYZRHW | TEX1). */
 typedef struct d9_tex_vertex {
@@ -339,6 +354,17 @@ static const DWORD d9_ps_depth_x[] = {
     0xffff0200ul,
     0x02000001ul, 0x90010800ul, 0xa000001eul,
     0x02000001ul, 0x800f0800ul, 0xa0e4001ful,
+    0x0000fffful
+};
+
+/* Slice 5f3b (the texld token's bit 16 is D3DSI_TEXLD_PROJECT):
+ *   dcl t0; dcl_2d s15; texldp r0, t0, s15; mov oC0, r0 */
+static const DWORD d9_ps_texldp[] = {
+    0xffff0200ul,
+    0x0200001ful, 0x80000000ul, 0xb00f0000ul,
+    0x0200001ful, 0x90000000ul, 0xa00f080ful,
+    0x03010042ul, 0x800f0000ul, 0xb0e40000ul, 0xa0e4080ful,
+    0x02000001ul, 0x800f0800ul, 0x80e40000ul,
     0x0000fffful
 };
 
@@ -464,6 +490,9 @@ static void d9_caps(D9_OBJECT *d3d)
     d9_misc_caps = caps[D9_CAPS_MISC];
     d9_src_blend_caps = caps[D9_CAPS_SRC_BLEND];
     d9_address_caps = caps[D9_CAPS_TEXTURE_ADDRESS];
+    d9_texture_caps = caps[D9_CAPS_TEXTURE];
+    d9_max_texture_width = caps[D9_CAPS_MAX_TEXTURE_WIDTH];
+    d9_max_texture_repeat = caps[D9_CAPS_MAX_TEXTURE_REPEAT];
     d9_hx("PixelShaderVersion", caps[D9_CAPS_PIXEL_SHADER_VERSION]);
     d9_hx("VertexShaderVersion", caps[D9_CAPS_VERTEX_SHADER_VERSION]);
     d9_hx("NumSimultaneousRTs", caps[D9_CAPS_NUM_SIMULTANEOUS_RTS]);
@@ -2563,6 +2592,254 @@ static int d9_sampler9(D9_OBJECT *device)
     return pass;
 }
 
+typedef HRESULT (WINAPI *d9_tss_fn)(D9_OBJECT *, DWORD, DWORD, DWORD);
+
+/* A vertex with one four-coordinate set (XYZRHW | TEX1 | TEXCOORDSIZE4). */
+typedef struct d9_tex4_vertex {
+    float x;
+    float y;
+    float z;
+    float rhw;
+    float s;
+    float t;
+    float r;
+    float q;
+} D9_TEX4_VERTEX;
+
+/*
+ * A managed A8R8G8B8 texture of width x height and levels levels: with
+ * row_last nonzero one level, every row red but the last green; else
+ * level k red k x 10h. 0 when it cannot be made.
+ */
+static D9_OBJECT *d9_size_texture(D9_OBJECT *device, UINT width,
+                                  UINT height, UINT levels, int row_last)
+{
+    D9_OBJECT *texture = 0;
+    D9_LOCKED locked;
+    HRESULT hr;
+    UINT level;
+    UINT x;
+    UINT y;
+    UINT w;
+    UINT h;
+
+    hr = ((d9_create_texture_fn)device->vtbl[DEV9_CREATE_TEXTURE])(
+        device, width, height, levels, 0ul, D9_FMT_A8R8G8B8, D9_POOL_MANAGED,
+        &texture, 0);
+    d9_hx(row_last ? "Size9TallHr" : "Size9WideHr", (DWORD)hr);
+    if (hr != 0 || texture == 0) {
+        return 0;
+    }
+    for (level = 0u; level < levels; ++level) {
+        w = width >> level;
+        h = height >> level;
+        w = w != 0u ? w : 1u;
+        h = h != 0u ? h : 1u;
+        d9_zero(&locked, sizeof(locked));
+        hr = ((d9_tex_lock_fn)texture->vtbl[TEX9_LOCK_RECT])(
+            texture, level, &locked, 0, 0ul);
+        if (hr != 0 || locked.bits == 0) {
+            d9_hx("Size9LockHr", (DWORD)hr);
+            d9_release(texture);
+            return 0;
+        }
+        for (y = 0u; y < h; ++y) {
+            DWORD *row = (DWORD *)((BYTE *)locked.bits +
+                                   (INT)y * locked.pitch);
+            DWORD colour = row_last
+                               ? (y + 1u == h ? D9_GREEN : D9_RED)
+                               : 0xff000000ul |
+                                     ((DWORD)(level * 0x10u) << 16);
+
+            for (x = 0u; x < w; ++x) {
+                row[x] = colour;
+            }
+        }
+        ((d9_tex_unlock_fn)texture->vtbl[TEX9_UNLOCK_RECT])(texture, level);
+    }
+    return texture;
+}
+
+/* One Size9 case: a 64 x 64 quad whose coordinates run from (u0, v0) to
+ * (u1, v1), each pair times q with q its fourth, through shader (sampler
+ * 15) or fixed function (stage 0); the points (16, 32) and (48, 32) or,
+ * with tall, (32, 0) and (32, 63), against want0 and want1. */
+static int d9_size_case(D9_OBJECT *device, D9_OBJECT *shader,
+                        const char *key, float u0, float v0, float u1,
+                        float v1, float q, int tall, DWORD want0,
+                        DWORD want1)
+{
+    static const float white[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+    UINT x[2];
+    UINT y[2];
+    D9_TEX4_VERTEX v[6];
+    DWORD argb[2];
+    char line[40];
+    int pass;
+    int i;
+
+    x[0] = tall ? 32u : 16u;
+    y[0] = tall ? 0u : 32u;
+    x[1] = tall ? 32u : 48u;
+    y[1] = tall ? 63u : 32u;
+    for (i = 0; i < 6; ++i) {
+        v[i].z = 0.5f;
+        v[i].rhw = 1.0f;
+        v[i].r = 0.0f;
+        v[i].q = q;
+    }
+    v[0].x = 0.0f;  v[0].y = 0.0f;  v[0].s = u0 * q; v[0].t = v0 * q;
+    v[1].x = 64.0f; v[1].y = 0.0f;  v[1].s = u1 * q; v[1].t = v0 * q;
+    v[2].x = 0.0f;  v[2].y = 64.0f; v[2].s = u0 * q; v[2].t = v1 * q;
+    v[3] = v[1];
+    v[4].x = 64.0f; v[4].y = 64.0f; v[4].s = u1 * q; v[4].t = v1 * q;
+    v[5] = v[2];
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, shader);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+        device, 31u, white, 1u);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(
+        device, D9_FVF_XYZRHW | D9_FVF_TEX1 | D9_FVF_TEXCOORDSIZE4_0);
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 2u, v, sizeof(D9_TEX4_VERTEX));
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    if (!d9_read(device, key, 2ul, x, y, argb)) {
+        d9_line(key, "FORMAT");
+        return 0;
+    }
+    wsprintfA(line, "%sPixel0", key);
+    d9_hx(line, argb[0]);
+    wsprintfA(line, "%sPixel1", key);
+    d9_hx(line, argb[1]);
+    pass = d9_matches(argb[0], want0) && d9_matches(argb[1], want1);
+    d9_line(key, pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/*
+ * Slice 5f3b, each case through a shader (texld, or texldp for the
+ * projected one) and fixed function, point filtering, WRAP:
+ *
+ *   Wide13    4096 x 4, 13 levels, level k red k x 10h; one texel a pixel
+ *             across (LOD 0), biased 0, 7 and 12: red 00, 70, C0.
+ *   Tall      4 x 4096, one level, its last row green: v from 4032.5/4096
+ *             a texel a pixel (texel centres), so row 0 of the target
+ *             red and row 63, texel 4095, green.
+ *   Repeat    the halves texture at u 8000 to 8001: (16, 32) red, (48,
+ *             32) green.
+ *   Projected the halves texture with (3u, 3v, 0, 3), projection on
+ *             (COUNT4 | PROJECTED, texldp): red, green; undivided they
+ *             would read u 0.75 and 2.25, green and red.
+ *
+ * 1 when right, or skipped (not claimed, or no PS 2.0).
+ */
+static int d9_size9(D9_OBJECT *device)
+{
+    static const float biases[3] = { 0.0f, 7.0f, 12.0f };
+    static const DWORD reds[3] = { 0xff000000ul, 0xff700000ul,
+                                   0xffc00000ul };
+    static const char *const ps_keys[3] = {
+        "Size9PsWide13Lod0", "Size9PsWide13Lod7", "Size9PsWide13Lod12"
+    };
+    static const char *const ff_keys[3] = {
+        "Size9FfWide13Lod0", "Size9FfWide13Lod7", "Size9FfWide13Lod12"
+    };
+    D9_OBJECT *textured = 0;
+    D9_OBJECT *projector = 0;
+    D9_OBJECT *wide;
+    D9_OBJECT *tall;
+    D9_OBJECT *halves;
+    HRESULT hr;
+    int pass = 1;
+    int pathway;
+    int b;
+
+    if ((d9_texture_caps & D9_PTEXTURECAPS_SIZE9) != D9_PTEXTURECAPS_SIZE9 ||
+        d9_max_texture_width < 4096ul || d9_max_texture_repeat < 8192ul ||
+        d9_ps_version < D9_PS_2_0) {
+        d9_line("Size9", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+    d9_line("Stage", "size9");
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_ps_texture, &textured);
+    if (hr == 0) {
+        hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+            device, d9_ps_texldp, &projector);
+    }
+    d9_hx("Size9PsCreateHr", (DWORD)hr);
+    wide = d9_size_texture(device, 4096u, 4u, 13u, 0);
+    tall = d9_size_texture(device, 4u, 4096u, 1u, 1);
+    halves = d9_halves_texture(device);
+    if (hr != 0 || textured == 0 || projector == 0 || wide == 0 ||
+        tall == 0 || halves == 0) {
+        d9_line("Size9", "NO-SHADER-OR-TEXTURE");
+        d9_release(textured);
+        d9_release(projector);
+        d9_release(wide);
+        d9_release(tall);
+        d9_release(halves);
+        return 0;
+    }
+    for (pathway = 0; pathway < 2; ++pathway) {
+        DWORD sampler = pathway == 0 ? 15ul : 0ul;
+        D9_OBJECT *ps = pathway == 0 ? textured : 0;
+        int s = pathway == 0;
+        d9_set_texture_fn set_texture =
+            (d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE];
+        d9_sampler_fn set = (d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE];
+
+        set(device, sampler, D9_SAMP_ADDRESSU, D9_TADDRESS_WRAP);
+        set(device, sampler, D9_SAMP_ADDRESSV, D9_TADDRESS_WRAP);
+        set(device, sampler, D9_SAMP_MINFILTER, D9_TEXF_POINT);
+        set(device, sampler, D9_SAMP_MAGFILTER, D9_TEXF_POINT);
+        set(device, sampler, D9_SAMP_MIPFILTER, D9_TEXF_POINT);
+        set_texture(device, sampler, wide);
+        for (b = 0; b < 3; ++b) {
+            set(device, sampler, D9_SAMP_MIPMAPLODBIAS,
+                d9_float_bits(biases[b]));
+            pass = d9_size_case(device, ps, s ? ps_keys[b] : ff_keys[b],
+                                0.0f, 0.0f, 64.0f / 4096.0f, 1.0f, 1.0f, 0,
+                                reds[b], reds[b]) && pass;
+        }
+        set(device, sampler, D9_SAMP_MIPMAPLODBIAS, 0ul);
+        set(device, sampler, D9_SAMP_MIPFILTER, D9_TEXF_NONE);
+        set_texture(device, sampler, tall);
+        pass = d9_size_case(device, ps, s ? "Size9PsTall" : "Size9FfTall",
+                            0.0f, 4032.5f / 4096.0f, 1.0f, 4096.5f / 4096.0f,
+                            1.0f, 1, D9_RED, D9_GREEN) && pass;
+        set_texture(device, sampler, halves);
+        pass = d9_size_case(device, ps,
+                            s ? "Size9PsRepeat" : "Size9FfRepeat",
+                            8000.0f, 0.0f, 8001.0f, 1.0f, 1.0f, 0, D9_RED,
+                            D9_GREEN) && pass;
+        if (pathway == 1) {
+            ((d9_tss_fn)device->vtbl[DEV9_SET_TEXTURE_STAGE_STATE])(
+                device, 0ul, D9_TSS_TEXTURETRANSFORMFLAGS,
+                D9_TTFF_COUNT4_PROJECTED);
+        }
+        pass = d9_size_case(device, s ? projector : 0,
+                            s ? "Size9PsProjected" : "Size9FfProjected",
+                            0.0f, 0.0f, 1.0f, 1.0f, 3.0f, 0, D9_RED,
+                            D9_GREEN) && pass;
+        if (pathway == 1) {
+            ((d9_tss_fn)device->vtbl[DEV9_SET_TEXTURE_STAGE_STATE])(
+                device, 0ul, D9_TSS_TEXTURETRANSFORMFLAGS, 0ul);
+        }
+        set_texture(device, sampler, 0);
+    }
+    d9_release(textured);
+    d9_release(projector);
+    d9_release(wide);
+    d9_release(tall);
+    d9_release(halves);
+    d9_line("Size9", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
 /* A second windowed HAL device beside the first, its own window at x;
  * 0 when it cannot be made. */
 static D9_OBJECT *d9_second_device(D9_OBJECT *d3d, HWND *window)
@@ -3007,6 +3284,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_depth(device) && pass;
     pass = d9_bias9(device) && pass;
     pass = d9_sampler9(device) && pass;
+    pass = d9_size9(device) && pass;
     pass = d9_contexts(d3d, device) && pass;
     pass = d9_vs20_outputs(device) && pass;
     pass = d9_sm3_outputs(device) && pass;

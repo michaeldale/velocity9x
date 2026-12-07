@@ -735,8 +735,11 @@ Each step names its gate. A step that touches code ends with
        - Anisotropy, border colour (presets and a per-draw table),
          MIRRORONCE and U/V apart; V9XD9 `Sampler9` passes, shader and
          fixed function.
-       - 5f3b, still owed: 4K textures (13 mip levels; the layout stops
-         at 12), 8K repeat, TEXREPEATNOTSCALEDBYSIZE, PROJECTED.
+     - Progress (2026-12-07): 5f3b done.
+       [`2026-12-07-ps30-caps-5f3b-sizes.md`](../decisions/2026-12-07-ps30-caps-5f3b-sizes.md).
+       - Textures to 4096 a side, chains of 13 levels; MaxTextureRepeat
+         8192, TEXREPEATNOTSCALEDBYSIZE and PROJECTED at DDI 9.
+       - V9XD9 `Size9` passes, shader and fixed function.
 
 5. **Hardware vertex shaders, only if step 4 shows they are needed.**
    VS 2.0/3.0 on GCN's VS stage: declarations (71-73), multiple streams,

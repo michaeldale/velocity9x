@@ -164,6 +164,9 @@ v9x_u32 v9x_d3d_vi_map_shader_unit(const V9X_R3D_TEXTURE *sampler,
 #define V9X_D3D_VI_ROW_ALIGN        64ul
 #define V9X_D3D_VI_DEPTH_TILE_ROWS  8ul
 #define V9X_D3D_VI_DEPTH_PITCH_UNIT 16ul /* 8 pixels of Z16 */
-#define V9X_D3D_VI_TEXTURE_SIDE_MAX 2048ul
+/* Textures to 4096 a side, the PS 3.0 list's minimum (slice 5f3b of
+ * docs\plans\directx9c-shader-model-3.md); it was 2048, which the first
+ * Carrizo bring-up chose and recorded no reason for. The T# takes 16384. */
+#define V9X_D3D_VI_TEXTURE_SIDE_MAX 4096ul
 
 #endif

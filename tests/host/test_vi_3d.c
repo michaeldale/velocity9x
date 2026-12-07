@@ -1409,6 +1409,18 @@ static void test_mip_layout(void)
                                 &total));
     CHECK(!v9x_vi_3d_mip_layout(4ul, 64ul, 16ul, 8ul, offsets, pitches,
                                 &total));
+
+    /* Slice 5f3b: a 4096-wide chain has 13 levels, 4096 x 4 down to
+     * 1 x 1, each level rows of whole 64 bytes widened to whole 256-byte
+     * blocks; from level 7 every level is one 256-byte block. */
+    CHECK(v9x_vi_3d_mip_layout(4ul, 4096ul, 4ul, 13ul, offsets, pitches,
+                               &total));
+    CHECK(offsets[1] == 65536ul && offsets[2] == 81920ul &&
+          offsets[6] == 89600ul && offsets[7] == 89856ul);
+    CHECK(offsets[12] == 91136ul && pitches[12] == 64ul &&
+          total == 91392ul);
+    CHECK(!v9x_vi_3d_mip_layout(4ul, 4096ul, 4ul, 14ul, offsets, pitches,
+                                &total));
 }
 
 /* A cube as an array of six slices, level by level: T19's 8x8 A8R8G8B8

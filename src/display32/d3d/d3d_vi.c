@@ -135,8 +135,9 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_oland_limits = {
     8192ul,         /* indexed_pool_vertices: v9x_d3d_vi_draw_indexed's */
     1ul,            /* indexed_two_units */
     0ul,            /* stencil_bits */
-    /* dx9_features: slices 5f1, 5f2, 5f3 */
-    V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER
+    /* dx9_features: slices 5f1, 5f2, 5f3, 5f3b */
+    V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER |
+        V9X_D3D_DX9_SIZE
 };
 
 /* The T# data format of a texture format the sampler reads, or UNKNOWN. */

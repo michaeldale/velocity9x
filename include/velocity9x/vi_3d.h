@@ -337,7 +337,8 @@ void v9x_vi_3d_texture_sharps(const struct v9x_vi_tl_draw *draw,
  * sides only: POW2_PAD's padding of other sizes was not measured. Per
  * level, offsets[] in bytes and pitches[] in texels; nonzero on success.
  */
-#define V9X_VI_MIP_LEVELS_MAX       12ul
+/* 13: a 4096 side's chain to 1 x 1 (slice 5f3b; it was 12, 2048's). */
+#define V9X_VI_MIP_LEVELS_MAX       13ul
 int v9x_vi_3d_mip_layout(v9x_u32 bytes_per_texel, v9x_u32 width,
                          v9x_u32 height, v9x_u32 levels, v9x_u32 *offsets,
                          v9x_u32 *pitches, v9x_u32 *total_bytes);
