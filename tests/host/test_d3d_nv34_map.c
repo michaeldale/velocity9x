@@ -292,9 +292,19 @@ static void test_texture(void)
     CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
           V9X_D3D_NV34_REFUSE_TEXTURE_ADDRESS);
     draw.texture.address = V9X_R3D_ADDRESS_WRAP;
-    draw.texture.wrap_either = 1ul;
+    draw.texture.wrap_u = 1ul;
     CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
           V9X_D3D_NV34_REFUSE_TEXTURE_ADDRESS);
+    draw.texture.wrap_u = 0ul;
+    draw.texture.wrap_v = 1ul;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_TEXTURE_ADDRESS);
+    draw.texture.wrap_v = 0ul;
+    /* wrap_either, the ViRGE's tiling flag a DDI 8 context sets, is not
+     * cylindrical wrapping (boot 43). */
+    draw.texture.wrap_either = 1ul;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
     draw.texture.wrap_either = 0ul;
     draw.texture.min_filter = 9ul;
     CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
@@ -409,6 +419,19 @@ static void test_key_draw(void)
           V9X_D3D_NV34_REFUSE_NONE);
     CHECK(state.texture.format == V9X_NV34_3D_TEXFMT_A8R8G8B8 &&
           state.key_draw == 1ul);
+
+    /* DXT has no copy to key: refused keyed, drawn unkeyed in its own
+     * format. */
+    texture.format = V9X_NV34_3D_TEXFMT_DXT5;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_COLOR_KEY);
+    draw.color_key_enable = 0ul;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.texture.format == V9X_NV34_3D_TEXFMT_DXT5 &&
+          state.key_draw == 0ul);
+    draw.color_key_enable = 1ul;
+    texture.format = V9X_NV34_3D_TEXFMT_A8R8G8B8;
 
     /* Key enabled, no key on the texture: an ordinary draw. */
     texture.has_key = 0;

@@ -39,6 +39,7 @@
  * only then is anything written, so a refused draw writes nothing.
  */
 #include "d3d_internal.h"
+#include "d3d_caps8.h"
 #include "d3d_nv34_map.h"
 #include "velocity9x/nv34_2d.h"
 #include "velocity9x/nv34_3d.h"
@@ -78,13 +79,20 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_nv34_limits = {
     0ul,            /* depth32_bits: Z24S8 keeps depth in the top 24 bits,
                        which the core's 32-bit fill does not (not yet) */
     0ul,            /* centre_in_engine: the core moves, as it clips */
-    1ul             /* texture_stages */
+    1ul,            /* texture_stages */
+    0ul,            /* guard_band_ddi6 */
+    /* DXT1/3/5 in DDI 8's list: linear 4x4 blocks, sampled where the
+     * application wrote them (phase 3's C6, D3, D5). */
+    1ul             /* dxt_textures */
 };
 
 /* The formats this engine samples, in the order describe_caps publishes
  * them, each measured on the card (V9XN343D /p3, /p3c). */
-#define V9X_D3D_NV34_FORMATS 5ul
+#define V9X_D3D_NV34_FORMATS 8ul
+#define V9X_D3D_NV34_RGB_FORMATS 5ul
 
+/* The RGB formats by bit count and masks; DXT by FourCC, with bits 0 and
+ * block the bytes of one 4x4 block. */
 typedef struct v9x_d3d_nv34_format {
     DWORD bits;
     DWORD alpha_mask;           /* 0: no DDPF_ALPHAPIXELS */
@@ -92,6 +100,8 @@ typedef struct v9x_d3d_nv34_format {
     DWORD green_mask;
     DWORD blue_mask;
     DWORD format;               /* V9X_NV34_3D_TEXFMT_* */
+    DWORD fourcc;
+    DWORD block;
 } V9X_D3D_NV34_FORMAT;
 
 static const V9X_D3D_NV34_FORMAT
@@ -105,7 +115,15 @@ static const V9X_D3D_NV34_FORMAT
     { 32ul, 0xff000000ul, 0x00ff0000ul, 0x0000ff00ul, 0x000000fful,
       V9X_NV34_3D_TEXFMT_A8R8G8B8 },
     { 32ul, 0x00000000ul, 0x00ff0000ul, 0x0000ff00ul, 0x000000fful,
-      V9X_NV34_3D_TEXFMT_X8R8G8B8 }
+      V9X_NV34_3D_TEXFMT_X8R8G8B8 },
+    /* DXT1, 3 and 5: V9XN343D /p3c C6, /p3d D3 and D5 (phase 3). The
+     * premultiplied DXT2 and DXT4 are not published (the core's list). */
+    { 0ul, 0ul, 0ul, 0ul, 0ul, V9X_NV34_3D_TEXFMT_DXT1, V9X_D3DFMT_DXT1,
+      8ul },
+    { 0ul, 0ul, 0ul, 0ul, 0ul, V9X_NV34_3D_TEXFMT_DXT3, V9X_D3DFMT_DXT3,
+      16ul },
+    { 0ul, 0ul, 0ul, 0ul, 0ul, V9X_NV34_3D_TEXFMT_DXT5, V9X_D3DFMT_DXT5,
+      16ul }
 };
 
 /* One placed texture: its levels linear, where the application writes
@@ -150,9 +168,20 @@ static const V9X_D3D_NV34_FORMAT *v9x_d3d_nv34_format_of(
         format = &v9x_hal->info.vmiData.ddpfDisplay;
     }
     if ((format->dwFlags & V9X_DDPF_RGB) == 0ul) {
+        /* DXT, named by FourCC under DDPF_FOURCC or DDPF_D3DFORMAT. */
+        if ((format->dwFlags & (V9X_DDPF_FOURCC | V9X_DDPF_D3DFORMAT)) ==
+            0ul) {
+            return 0;
+        }
+        for (index = V9X_D3D_NV34_RGB_FORMATS; index < V9X_D3D_NV34_FORMATS;
+             ++index) {
+            if (format->dwFourCC == v9x_d3d_nv34_formats[index].fourcc) {
+                return &v9x_d3d_nv34_formats[index];
+            }
+        }
         return 0;
     }
-    for (index = 0ul; index < V9X_D3D_NV34_FORMATS; ++index) {
+    for (index = 0ul; index < V9X_D3D_NV34_RGB_FORMATS; ++index) {
         const V9X_D3D_NV34_FORMAT *entry = &v9x_d3d_nv34_formats[index];
         int alpha = (format->dwFlags & V9X_DDPF_ALPHAPIXELS) != 0ul;
 
@@ -286,7 +315,8 @@ static void v9x_d3d_nv34_describe_caps(V9X_DD_SHARED *shared)
         V9X_DDBD_16 | V9X_DDBD_32;
     shared->d3d_global.hwCaps.dwDeviceZBufferBitDepth = V9X_DDBD_16;
 
-    for (index = 0ul; index < V9X_D3D_NV34_FORMATS; ++index) {
+    /* The RGB formats; DXT goes in DDI 8's list (dxt_textures). */
+    for (index = 0ul; index < V9X_D3D_NV34_RGB_FORMATS; ++index) {
         const V9X_D3D_NV34_FORMAT *entry = &v9x_d3d_nv34_formats[index];
         V9X_DDPIXELFORMAT *pf = &shared->texture_formats[index].ddpfPixelFormat;
 
@@ -304,7 +334,7 @@ static void v9x_d3d_nv34_describe_caps(V9X_DD_SHARED *shared)
         pf->dwRGBAlphaBitMask = entry->alpha_mask;
     }
     shared->d3d_global.lpTextureFormats = &shared->texture_formats[0];
-    shared->d3d_global.dwNumTextureFormats = V9X_D3D_NV34_FORMATS;
+    shared->d3d_global.dwNumTextureFormats = V9X_D3D_NV34_RGB_FORMATS;
     shared->d3d_global.dwNumVertices = 0ul;
     shared->d3d_global.dwNumClipVertices = 0ul;
 }
@@ -367,7 +397,9 @@ static void v9x_d3d_nv34_resolve_texture(const V9X_R3D_TEXTURE *sampler,
         return;
     }
     texture->format = record->format->format;
-    texture->has_alpha = record->format->alpha_mask != 0ul;
+    /* DXT carries alpha: DXT1's punch-through, DXT3's and DXT5's. */
+    texture->has_alpha = record->format->alpha_mask != 0ul ||
+                         record->format->block != 0ul;
     texture->width = record->width;
     texture->height = record->height;
     texture->offset = record->swizzled;
@@ -674,8 +706,9 @@ static int v9x_d3d_nv34_draw(const V9X_R3D_DRAW *draw,
         return 0;
     }
     /* The copy this draw samples: rebuilt after a write, and whenever the
-     * draw wants it keyed differently (keyed or not, or another key). */
-    if (record != 0 &&
+     * draw wants it keyed differently (keyed or not, or another key). DXT
+     * has none: the engine samples the levels themselves. */
+    if (record != 0 && record->format->block == 0ul &&
         (record->dirty ||
          record->copy_keyed != (state.key_draw != 0ul) ||
          (state.key_draw != 0ul && record->copy_key != state.colour_key))) {
@@ -863,17 +896,36 @@ static DWORD v9x_d3d_nv34_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
             (DWORD)member->lpGbl->wHeight != lines) {
             return V9X_DDHAL_DRIVER_NOTHANDLED;
         }
+        if (entry->block != 0ul) {
+            /* DXT: the levels where the engine samples them, packed at
+             * v9x_nv34_3d_level_offset, each in rows of 4x4 blocks, a part
+             * block whole, with no pitch padding - the rows a CPU writes
+             * back to back from Lock's address whatever lPitch says (the
+             * 4570, d3d_nv50.c). */
+            offsets[level] = v9x_nv34_3d_level_offset(entry->format, width,
+                                                      height, level);
+            pitches[level] = (edge + 3ul) / 4ul * entry->block;
+            continue;
+        }
         offsets[level] = v9x_d3d_nv34_align(bytes,
                                             V9X_D3D_NV34_SURFACE_ALIGN);
         pitches[level] = v9x_d3d_nv34_align(edge * per,
                                             V9X_D3D_NV34_SURFACE_ALIGN);
         bytes = offsets[level] + pitches[level] * lines;
     }
-    /* The copy holds every level, packed: its size is where a level past
-     * the last would start. */
-    copy = v9x_d3d_nv34_align(bytes, V9X_D3D_NV34_SURFACE_ALIGN);
-    bytes = copy + v9x_nv34_3d_level_offset(entry->format, width, height,
-                                            data->dwSCnt);
+    if (entry->block != 0ul) {
+        /* DXT is linear on this engine (phase 3's C6, D3, D5): no copy;
+         * the engine samples the application's levels. */
+        copy = 0ul;
+        bytes = v9x_nv34_3d_level_offset(entry->format, width, height,
+                                         data->dwSCnt);
+    } else {
+        /* The copy holds every level, packed: its size is where a level
+         * past the last would start. */
+        copy = v9x_d3d_nv34_align(bytes, V9X_D3D_NV34_SURFACE_ALIGN);
+        bytes = copy + v9x_nv34_3d_level_offset(entry->format, width,
+                                                height, data->dwSCnt);
+    }
     place = v9x_d3d_place_chain(data, V9X_D3D_NV34_SURFACE_ALIGN, bytes,
                                 offsets, pitches, &base);
     if (place == V9X_D3D_PLACE_ALLOC) {
@@ -895,7 +947,7 @@ static DWORD v9x_d3d_nv34_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
     record->height = height;
     record->bytes_per_pixel = per;
     record->format = entry;
-    record->dirty = 1;
+    record->dirty = entry->block == 0ul ? 1 : 0;
     record->copy_keyed = 0;
     record->copy_key = 0ul;
     ++v9x_hal->d3d_diagnostics.texture_placed;

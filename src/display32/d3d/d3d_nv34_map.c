@@ -230,6 +230,12 @@ static v9x_u32 v9x_d3d_nv34_map_key(const V9X_R3D_DRAW *draw,
                                     const V9X_D3D_NV34_TEXTURE *resolved,
                                     V9X_D3D_NV34_STATE *state)
 {
+    /* DXT has no copy to key: the engine samples the levels themselves. */
+    if (resolved->format == V9X_NV34_3D_TEXFMT_DXT1 ||
+        resolved->format == V9X_NV34_3D_TEXFMT_DXT3 ||
+        resolved->format == V9X_NV34_3D_TEXFMT_DXT5) {
+        return V9X_D3D_NV34_REFUSE_COLOR_KEY;
+    }
     if (state->key.alpha_op == V9X_NV34_FFP_DIFFUSE) {
         if (resolved->has_alpha) {
             return V9X_D3D_NV34_REFUSE_COLOR_KEY;
@@ -288,8 +294,11 @@ static v9x_u32 v9x_d3d_nv34_map_texture(const V9X_R3D_DRAW *draw,
         !v9x_d3d_nv34_filter_code(sampler->mag_filter, 1ul, &mag_code)) {
         return V9X_D3D_NV34_REFUSE_TEXTURE_FILTER;
     }
-    /* WRAPU/WRAPV's cylindrical wrapping is not the address mode. */
-    if (sampler->wrap_either != 0ul ||
+    /* WRAPU/WRAPV's cylindrical wrapping is not the address mode. Their
+     * own fields, as the RV280 map reads them: wrap_either is the ViRGE's
+     * "tiles" flag, 1 by default on a DDI 8 context (d3d_core.c), and
+     * testing it refused every DDI 8 textured draw (M-28DFMK, boot 43). */
+    if (sampler->wrap_u != 0ul || sampler->wrap_v != 0ul ||
         !v9x_d3d_nv34_address_code(sampler->address, &address)) {
         return V9X_D3D_NV34_REFUSE_TEXTURE_ADDRESS;
     }

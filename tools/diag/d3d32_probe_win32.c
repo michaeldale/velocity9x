@@ -4028,7 +4028,7 @@ static void d32_d3d89(void)
 #define D32_T19_SIDE 64ul
 #define D32_T19_TEXELS 8l
 #define D32_T19_STAGES 4ul
-#define D32_T19_PROGRAMS 22ul
+#define D32_T19_PROGRAMS 25ul
 #define D32_T19_GUARD 0xa5a5a5a5ul
 /* Judging margins, step 5a's: a pixel centre within 1/16 pixel of an
  * edge, a lookup within 1/64 texel of a texel boundary and a texkill
@@ -4265,7 +4265,7 @@ typedef struct d32_t19_fixed {
     DWORD untextured;   /* stage 0 has no texture while the row draws  */
 } D32_T19_FIXED;
 
-#define D32_T19_FIXED_ROWS 11ul
+#define D32_T19_FIXED_ROWS 12ul
 /* BUMPENVMAPLUMINANCE's terms for the luminance rows. */
 #define D32_T19_LSCALE 0.75f
 #define D32_T19_LOFFSET 0.125f
@@ -4371,6 +4371,15 @@ static const D32_T19_FIXED d32_t19_fixed[D32_T19_FIXED_ROWS] = {
       { D32_TA_TEXTURE, D32_TA_TEXTURE }, { D32_TA_DIFFUSE, D32_TA_CURRENT },
       0ul,
       { 0ul, 0ul, 0ul, 0ul, 0ul, 0ul },
+      0ul, 0ul, 0ul },
+    /* FfDxt: stage 0's texel, colour and alpha, nothing else. */
+    { 0ul,
+      { D32_TOP_SELECTARG1, D32_TOP_DISABLE },
+      { D32_TA_TEXTURE, D32_TA_TEXTURE }, { D32_TA_DIFFUSE, D32_TA_CURRENT },
+      { D32_TOP_SELECTARG1, D32_TOP_DISABLE },
+      { D32_TA_TEXTURE, D32_TA_TEXTURE }, { D32_TA_DIFFUSE, D32_TA_CURRENT },
+      0ul,
+      { 0ul, 0ul, 0ul, 0ul, 0ul, 0ul },
       0ul, 0ul, 0ul }
 };
 
@@ -4428,6 +4437,8 @@ static D32_OBJECT *d32_t19_dxt3;
 static D32_OBJECT *d32_t19_dxt5;
 /* The DXT kind (1, 3 or 5) stage 0 holds while a program is judged, or 0. */
 static DWORD d32_t19_dxt_kind;
+/* The HAL claims PS 1.1; without it only the FfDxt rows run. */
+static DWORD d32_t19_has_ps;
 
 /* The texture of DXT kind 1, 3 or 5, or null. */
 static D32_OBJECT *d32_t19_dxt_object(DWORD kind)
@@ -4614,7 +4625,25 @@ static const D32_T19_PROGRAM d32_t19_programs[D32_T19_PROGRAMS] = {
         D32_PT_MUL, D32_PT_TO_R_RGB_SAT(0), D32_PT_T(0), D32_PT_V(0),
         D32_PT_MOV | D32_PT_COISSUE, D32_PT_TO_R_A(0), D32_PT_T(0),
         D32_PT_MUL, D32_PT_TO_R_RGB_SAT(0), D32_PT_R(0), D32_PT_T(1),
-        D32_PT_END }, 0ul, 11ul }
+        D32_PT_END }, 0ul, 11ul },
+    /* FfDxt1/3/5: each DXT texture drawn as it is, its colour judged
+     * (mov r0, t0), by stage states alone. The rows a HAL without pixel
+     * shaders runs (the FX 5200, 2026-12-07). */
+    { "FfDxt1", 0ul, D32_T19_FOG_NONE, 0ul, 0ul, {
+        D32_PT_VER11,
+        D32_PT_TEX, D32_PT_TO_T(0),
+        D32_PT_MOV, D32_PT_TO_R(0), D32_PT_T(0),
+        D32_PT_END }, 1ul, 12ul },
+    { "FfDxt3", 0ul, D32_T19_FOG_NONE, 0ul, 0ul, {
+        D32_PT_VER11,
+        D32_PT_TEX, D32_PT_TO_T(0),
+        D32_PT_MOV, D32_PT_TO_R(0), D32_PT_T(0),
+        D32_PT_END }, 3ul, 12ul },
+    { "FfDxt5", 0ul, D32_T19_FOG_NONE, 0ul, 0ul, {
+        D32_PT_VER11,
+        D32_PT_TEX, D32_PT_TO_T(0),
+        D32_PT_MOV, D32_PT_TO_R(0), D32_PT_T(0),
+        D32_PT_END }, 5ul, 12ul }
 };
 
 /* The Cube program's set 1 per vertex: directions whose plane passes near
@@ -5985,6 +6014,10 @@ static DWORD d32_t19_program(D32_OBJECT *device, DWORD program,
     /* Each program's name first, flushed, so a hang names it. */
     d32_line("T19Program", p->name);
     wsprintfA(key, "T19%sVerdict", p->name);
+    if (!d32_t19_has_ps && (fixed == 0 || p->dxt == 0ul)) {
+        d32_line(key, "skip-no-ps");
+        return 1ul;
+    }
     if (p->cube != 0ul && d32_t19_cube == 0) {
         d32_line(key, "skip-no-cube");
         return 1ul;
@@ -6266,18 +6299,20 @@ static DWORD d32_ps11(void)
         return 0ul;
     }
 
-    /* Whether the HAL device claims PS 1.1, before making one: a driver
-     * that does not is skipped, not failed. */
+    /* Whether the HAL device claims PS 1.1, before making one. A driver
+     * that does not runs only the fixed-function DXT rows (FfDxt1/3/5);
+     * with no DXT format either it is skipped, not failed. */
     d32_zero(caps, sizeof(caps));
     hr = ((d32_device_caps_fn)d3d->vtbl[D3D8_GET_DEVICE_CAPS])(
         d3d, 0u, D32_D3DDEVTYPE_HAL, caps);
     d32_hx("T19CapsHr", (DWORD)hr);
     d32_hx("T19PixelShaderVersion", caps[D32_D3DCAPS8_PIXEL_SHADER_VERSION]);
-    if (hr != 0 || (caps[D32_D3DCAPS8_PIXEL_SHADER_VERSION] & 0xfffful) <
-                       D32_D3DPS_VERSION_11) {
+    if (hr != 0) {
         d32_line("T19Result", "SKIP-NO-PS");
         goto release;
     }
+    d32_t19_has_ps = (caps[D32_D3DCAPS8_PIXEL_SHADER_VERSION] & 0xfffful) >=
+                     D32_D3DPS_VERSION_11 ? 1ul : 0ul;
 
     /* A windowed device's back buffer is in the desktop's format. */
     d32_zero(&mode, sizeof(mode));
@@ -6460,7 +6495,8 @@ static DWORD d32_ps11(void)
             reason = d32_t19_programs[program].name;
         }
     }
-    if (d32_t19_lines(device, mode.Format) == 0ul && reason == 0) {
+    if (d32_t19_has_ps && d32_t19_lines(device, mode.Format) == 0ul &&
+        reason == 0) {
         reason = "Lines";
     }
     /* Again once every texture has been drawn, so is resident. */
@@ -6473,6 +6509,9 @@ release:
         d32_line("T19Result", "FAIL");
         d32_line("T19Reason", reason);
         failures = 1ul;
+    } else if (device != 0 && !d32_t19_has_ps && d32_t19_dxt1 == 0) {
+        /* No pixel shaders and no DXT: nothing was drawn. */
+        d32_line("T19Result", "SKIP-NO-PS");
     } else if (device != 0) {
         d32_line("T19Result", "PASS");
     }

@@ -154,11 +154,51 @@ Not measured: the cost of a rebuild when a game toggles the key on one
 texture every frame. Each toggle rebuilds the whole copy over uncached
 PCI.
 
+## DXT, DDI 8 and the wrap flag (boots 41 to 44)
+
+Evidence: [`dxt/`](../probe/m-28dfmk-nv34-fx5200-2026-12-06/dxt/) (boot 41),
+[`dxt2/`](../probe/m-28dfmk-nv34-fx5200-2026-12-06/dxt2/) (boot 42),
+[`dxt3/`](../probe/m-28dfmk-nv34-fx5200-2026-12-06/dxt3/) (boot 43, with a
+HAL snapshot), [`dxt4/`](../probe/m-28dfmk-nv34-fx5200-2026-12-06/dxt4/)
+(boot 44, with a HAL snapshot).
+
+What was built:
+- DXT1, 3 and 5 are placed where the engine samples them: the levels
+  packed at `v9x_nv34_3d_level_offset`, each in rows of 4x4 blocks with
+  no pitch padding. These are the rows a CPU writes back to back from
+  Lock's address. On this engine DXT is linear in blocks (phase 3's C6,
+  D3 and D5), so there is no copy and no CPU rebuild. A keyed DXT draw is
+  refused. `dxt_textures` puts the three formats in DDI 8's list.
+- V9XD32 gains FfDxt1, FfDxt3 and FfDxt5: each DXT texture drawn by
+  SELECTARG1 TEXTURE with no shader, its colour judged. A HAL without
+  pixel shaders now runs those rows of T19 and skips the rest; before,
+  it skipped all of T19.
+
+| Boot | Installed | Result | Cause |
+|---|---|---|---|
+| 41 | new DRV, old HAL | T19 skipped | the machine was offline for about 15 minutes during staging. The HAL and V9XD32 uploads failed, and an unexplained boot 40 happened (no word from the owner, nothing in the trail). Staging now checks hashes before any restart |
+| 42 | new HAL | CheckDeviceFormat DXT: D3DERR_NOTAVAILABLE | the core granted DDI 8 only with T&L or pixel shaders, and Direct3D 8 lists DXT only from DDI 8's format list |
+| 43 | DDI 8 granted (core rule plus CAP_D3D_DDI8 on the row) | DXT created and drawn without errors, but every pixel stayed the clear colour | 9 refusals for TEXTURE_ADDRESS, exactly 3 runs x 3 rows: the map tested `wrap_either`, which is the ViRGE's tiling flag (1 by default on a DDI 8 context), not WRAPU/WRAPV |
+| 44 | map tests `wrap_u`/`wrap_v`, as the RV280's does | V9XD32 PASS at both depths, FfDxt1/3/5 pass (max channel error 8 at 16 bpp, 1 at 32) | - |
+
+Boot 44 also: V9XDDP 95 at both depths, V9XGDI PASS (`Poisoned=0`).
+The snapshot shows 4,432 draws and 2 refusals, both TEXTURE_FORMAT;
+boot 43 had the same 2. They are not traced yet.
+
+The core change grants DDI 8 to an engine whose limits say it samples
+DXT. It changes only the FX 5200, since every other DXT engine had DDI 8
+already. So Direct3D 8 programs on the FX 5200 now run at DDI 8 instead
+of DDI 6. The V9XD32 runs cover that path; no game has run on it yet.
+
+Not measured: DXT1's 1-bit alpha (phase 3 and FfDxt1 judge colour only),
+and DXT3's and DXT5's alpha through the HAL (judged on the engine in
+phase 3's D3 and D5, not through FfDxt).
+
 ## Not done
 
 - 32-bit Z: the Z24S8 cell keeps depth in its top 24 bits, the core's
   32-bit fill and format assume the low 24.
-- DXT, a second stage, stencil (writes still
+- A second stage, stencil (writes still
   open), PS 1.x.
 - OpenGL and Glide through the engine (explicit draws are refused).
 - SIFM: a texture's copy is rebuilt by the CPU reading video memory over

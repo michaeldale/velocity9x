@@ -5280,9 +5280,15 @@ static int v9x_d3d_dp2_for_process(void)
      * no HWTRANSFORMANDLIGHT), so a DDI 8 object takes from DDI 7 only
      * DRAWPRIMITIVES2EX and the Misc2 callbacks, which every DrawPrimitives2
      * engine here serves; the T&L device is not offered
-     * (V9X_D3D_TNL_DEVICE_OFFERED). */
+     * (V9X_D3D_TNL_DEVICE_OFFERED). Also over DDI 6 on an engine that
+     * samples DXT and has neither (the FX 5200, docs\decisions\2026-12-07-
+     * nv34-direct3d-hal.md): Direct3D 8 lists DXT only from DDI 8's
+     * format list (v9x_d3d_formats8), and answered NOTAVAILABLE at DDI 6
+     * (M-28DFMK, boot 42). */
     ddi8 = (dp2 == V9X_D3D_DDI7 ||
-            (engine != 0 && engine->draw_shader != 0)) &&
+            (engine != 0 && engine->draw_shader != 0) ||
+            (engine != 0 && engine->limits != 0 &&
+             engine->limits->dxt_textures != 0ul)) &&
                    (v9x_hal->engine.engine_caps &
                     V9X_DD_ENGINE_CAP_D3D_DDI8) != 0ul
                ? V9X_D3D_DDI8 : dp2;
