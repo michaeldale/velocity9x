@@ -691,6 +691,14 @@ typedef struct v9x_d3d_engine_limits {
      */
     DWORD dx9_features;
     /*
+     * Nonzero when the engine keeps the alpha it draws into a 32-bit
+     * target and blends with it, so DDI 8 and 9 offer A8R8G8B8 as a
+     * render target on the X8R8G8B8 desktop (framebuffer alpha), and a
+     * clear writes the colour's alpha there. Appended 2026-12-07; an
+     * initialiser that stops short leaves it zero.
+     */
+    DWORD alpha_targets;
+    /*
      * APPEND ONLY, and the reason is not style. The initialisers below are
      * positional - C89 has no designated form - and every member is an
      * arithmetic type, so inserting a field in the middle silently reassigns

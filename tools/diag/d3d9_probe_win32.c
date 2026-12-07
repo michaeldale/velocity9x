@@ -4450,6 +4450,142 @@ static int d9_blend9(D9_OBJECT *device)
     return pass;
 }
 
+/*
+ * Alpha9, framebuffer alpha: a full-screen HAL device at the desktop's
+ * size with an A8R8G8B8 back buffer, made after the windowed one is gone
+ * (the desktop may be 16 bpp, where no windowed device can have one).
+ *
+ *   Clear    cleared to 40FF0000h (red, alpha 40h): the alpha byte 40h.
+ *   Draw     an unblended quad of diffuse 80FFFFFFh: the alpha byte 80h.
+ *   Blend    over a clear to 40FF0000h, a green quad blended DESTALPHA x
+ *            source + INVDESTALPHA x destination: a quarter green and
+ *            three quarters red, (BFh, 40h, 0).
+ *
+ * The bytes are read raw, alpha included, from the locked back buffer.
+ * Skipped where A8R8G8B8 cannot be a back buffer (CreateDevice refuses
+ * it): framebuffer alpha not offered. 1 when right, or skipped.
+ */
+static int d9_alpha9_read(D9_OBJECT *device, const char *key, UINT x,
+                          UINT y, DWORD *raw)
+{
+    D9_OBJECT *surface = 0;
+    D9_LOCKED locked;
+    HRESULT hr;
+    char line[64];
+
+    *raw = 0ul;
+    hr = ((d9_back_buffer_fn)device->vtbl[DEV9_GET_BACK_BUFFER])(
+        device, 0u, 0u, D9_BACKBUFFER_TYPE_MONO, &surface);
+    if (hr != 0 || surface == 0) {
+        wsprintfA(line, "%sBackBufferHr", key);
+        d9_hx(line, (DWORD)hr);
+        return 0;
+    }
+    d9_zero(&locked, sizeof(locked));
+    hr = ((d9_lock_fn)surface->vtbl[SURF9_LOCK_RECT])(surface, &locked, 0,
+                                                      D9_LOCK_READONLY);
+    if (hr != 0 || locked.bits == 0) {
+        wsprintfA(line, "%sLockHr", key);
+        d9_hx(line, (DWORD)hr);
+        d9_release(surface);
+        return 0;
+    }
+    *raw = ((const DWORD *)((const BYTE *)locked.bits +
+                            (INT)y * locked.pitch))[x];
+    ((d9_plain_fn)surface->vtbl[SURF9_UNLOCK_RECT])(surface);
+    d9_release(surface);
+    wsprintfA(line, "%sPixel", key);
+    d9_hx(line, *raw);
+    return 1;
+}
+
+static int d9_alpha9_quad(D9_OBJECT *device, DWORD colour, DWORD blend)
+{
+    d9_state_fn set = (d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE];
+    D9_VERTEX v[6];
+
+    d9_vertex(&v[0], 0.0f, 0.0f, colour);
+    d9_vertex(&v[1], (float)D9_SIDE, 0.0f, colour);
+    d9_vertex(&v[2], 0.0f, (float)D9_SIDE, colour);
+    d9_vertex(&v[3], (float)D9_SIDE, 0.0f, colour);
+    d9_vertex(&v[4], (float)D9_SIDE, (float)D9_SIDE, colour);
+    d9_vertex(&v[5], 0.0f, (float)D9_SIDE, colour);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    set(device, D9_RS_LIGHTING, 0ul);
+    set(device, D9_RS_CULLMODE, 1ul);
+    set(device, D9_RS_ALPHABLENDENABLE, blend);
+    set(device, D9_RS_SRCBLEND, D9_BLEND_DESTALPHA);
+    set(device, D9_RS_DESTBLEND, D9_BLEND_INVDESTALPHA);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | D9_FVF_DIFFUSE);
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 2u, v, sizeof(D9_VERTEX));
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    set(device, D9_RS_ALPHABLENDENABLE, 0ul);
+    return 1;
+}
+
+static int d9_alpha9(D9_OBJECT *d3d, HWND window, UINT width, UINT height)
+{
+    D9_OBJECT *device = 0;
+    D9_PRESENT present;
+    HRESULT hr;
+    DWORD raw;
+    int pass = 1;
+
+    d9_line("Stage", "alpha9");
+    d9_zero(&present, sizeof(present));
+    present.width = width;
+    present.height = height;
+    present.format = D9_FMT_A8R8G8B8;
+    present.back_buffers = 1u;
+    present.swap_effect = D9_SWAPEFFECT_COPY;
+    present.window = window;
+    present.windowed = FALSE;
+    present.flags = D9_PRESENTFLAG_LOCKABLE_BACKBUFFER;
+    present.interval = D9_PRESENT_INTERVAL_IMMEDIATE;
+    hr = ((d9_create_device_fn)d3d->vtbl[D3D9_CREATE_DEVICE])(
+        d3d, 0u, D9_DEVTYPE_HAL, window, D9_CREATE_SOFTWARE_VERTEXPROCESSING,
+        &present, &device);
+    d9_hx("Alpha9CreateDeviceHr", (DWORD)hr);
+    if (hr != 0 || device == 0) {
+        d9_line("Alpha9", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            0x40ff0000ul, 1.0f, 0ul);
+    if (!d9_alpha9_read(device, "Alpha9Clear", 8u, 8u, &raw) ||
+        (raw >> 24) != 0x40ul) {
+        pass = 0;
+    }
+    d9_line("Alpha9Clear", pass ? "PASS" : "FAIL");
+
+    d9_alpha9_quad(device, 0x80fffffful, 0ul);
+    if (!d9_alpha9_read(device, "Alpha9Draw", 32u, 32u, &raw) ||
+        (raw >> 24) < 0x7cul || (raw >> 24) > 0x84ul) {
+        d9_line("Alpha9Draw", "FAIL");
+        pass = 0;
+    } else {
+        d9_line("Alpha9Draw", "PASS");
+    }
+
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            0x40ff0000ul, 1.0f, 0ul);
+    d9_alpha9_quad(device, 0xff00ff00ul, 1ul);
+    if (!d9_alpha9_read(device, "Alpha9Blend", 32u, 32u, &raw) ||
+        !d9_matches(raw, 0x00bf4000ul)) {
+        d9_line("Alpha9Blend", "FAIL");
+        pass = 0;
+    } else {
+        d9_line("Alpha9Blend", "PASS");
+    }
+
+    d9_release(device);
+    d9_line("Alpha9", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
 void __stdcall V9xD3d9ProbeEntry(void)
 {
     HMODULE module;
@@ -4562,6 +4698,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
 
     d9_line("Stage", "release");
     d9_release(device);
+    pass = d9_alpha9(d3d, window, mode.width, mode.height) && pass;
     d9_release(d3d);
     DestroyWindow(window);
     d9_finish(pass ? "PASS" : "FAIL", pass ? 0u : 1u);

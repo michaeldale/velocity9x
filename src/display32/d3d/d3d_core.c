@@ -2432,6 +2432,29 @@ static int v9x_d3d_target_format_of(const V9X_DDPIXELFORMAT *format,
     return 0;
 }
 
+/*
+ * Whether a context's target keeps an alpha: a 32-bit surface with its own
+ * format whose alpha is the top byte (A8R8G8B8), on an engine that keeps
+ * what it draws there (limits.alpha_targets). Classified as XRGB8888 like
+ * X8R8G8B8 (v9x_d3d_target_format_of); this is what tells them apart for
+ * the clear's top byte.
+ */
+static int v9x_d3d_target_alpha(const V9X_DD_SURFACE_LCL *target)
+{
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
+    const V9X_DDPIXELFORMAT *format;
+
+    if (target == 0 || target->lpGbl == 0 || ops == 0 || ops->limits == 0 ||
+        ops->limits->alpha_targets == 0ul ||
+        (target->dwFlags & V9X_DDRAWISURF_HASPIXELFORMAT) == 0ul) {
+        return 0;
+    }
+    format = &target->lpGbl->ddpfSurface;
+    return (format->dwFlags & V9X_DDPF_ALPHAPIXELS) != 0ul &&
+           format->dwRGBBitCount == 32ul &&
+           format->dwRGBAlphaBitMask == 0xff000000ul;
+}
+
 /* Bytes a pixel of a classified target layout occupies. */
 static DWORD v9x_d3d_target_bytes(DWORD format)
 {
@@ -11036,6 +11059,11 @@ static DWORD v9x_d3d_formats8(V9X_D3D_FORMAT8 *list)
     if ((depths & V9X_DDBD_32) != 0ul) {
         renders |= V9X_D3D_RENDERS_32;
     }
+    /* Framebuffer alpha where the engine keeps it (limits.alpha_targets):
+     * 3DMark03 refuses every test without it. */
+    if (ops != 0 && ops->limits != 0 && ops->limits->alpha_targets != 0ul) {
+        renders |= V9X_D3D_RENDERS_32_ALPHA;
+    }
     return v9x_d3d_caps8_formats(
         textures, count, renders,
         ops != 0 && ops->limits != 0 ? ops->limits->depth_bits_per_pixel
@@ -12783,6 +12811,7 @@ static DWORD v9x_r3d_clear_body(const V9X_R3D_ABI_CLEAR *request)
      * holds it: halved on the SiS, whose Z test compares 15 bits
      * (v9x_d3d_depth_fill_value). */
     clear.depth_bytes = v9x_r3d_context.depth_bytes;
+    clear.alpha = 0ul;
     full_scale = v9x_d3d_state_depth_rescale(
         request->depth_value, 24ul,
         clear.depth_bytes == 4ul ? v9x_d3d_depth32_bits() : 16ul);
@@ -12903,7 +12932,11 @@ DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
     clear.clear_color = (data->dwFlags & V9X_D3DCLEAR_TARGET) != 0ul;
     clear.clear_depth = (data->dwFlags & V9X_D3DCLEAR_ZBUFFER) != 0ul &&
                         context->zbuffer != 0;
-    clear.color_value = data->dwFillColor & 0x00fffffful;
+    /* An A8R8G8B8 target keeps the colour's alpha (framebuffer alpha). */
+    clear.alpha = v9x_d3d_target_alpha(context->target) ? 1ul : 0ul;
+    clear.color_value = clear.alpha != 0ul
+                            ? data->dwFillColor
+                            : data->dwFillColor & 0x00fffffful;
     {
         float depth = data->dvFillDepth;
         DWORD value;
@@ -13019,8 +13052,9 @@ DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
             packed = ((rgb >> 9) & 0x7c00ul) | ((rgb >> 6) & 0x03e0ul) |
                      ((rgb >> 3) & 0x001ful);
         } else {
-            /* X8R8G8B8 is D3DCOLOR's own layout; the X byte is cleared. */
-            packed = rgb & 0x00fffffful;
+            /* X8R8G8B8 is D3DCOLOR's own layout; the X byte is cleared,
+             * an A8R8G8B8 target's alpha written. */
+            packed = clear.alpha != 0ul ? rgb : rgb & 0x00fffffful;
         }
 
         for (r = 0ul; r < data->dwNumRects && filled; ++r) {

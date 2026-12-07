@@ -21,7 +21,7 @@ static void reset(V9X_R3D_CLEAR *c, V9X_R3D_CLEAR_RECT *r)
     c->clear_color=1ul;c->clear_depth=1ul;c->color_value=0x00ff8000ul;
     c->depth_value=0x1234ul;c->write_red=1ul;c->write_green=1ul;
     c->write_blue=1ul;c->write_depth=1ul;c->rects=r;c->rect_count=1ul;
-    c->depth_bytes=0ul;
+    c->depth_bytes=0ul;c->alpha=0ul;
 }
 
 static void test_partial_color_and_depth(void)
@@ -94,6 +94,16 @@ static void test_xrgb8888(void)
     /* A pitch that holds the row at two bytes a pixel but not at four. */
     reset32(&c,&r); c.color_pitch=CW*2ul;
     QC(v9x_r3d_clear(&c)==0); QC(colors32[1u+CP]==0x89abcdeful);
+
+    /* An A8R8G8B8 target: the colour's alpha is written to the top byte
+     * with all three channels; a mask keeps it, as it keeps X. */
+    reset32(&c,&r); c.alpha=1ul; c.color_value=0x7f123456ul;
+    QC(v9x_r3d_clear(&c)!=0);
+    QC(colors32[1u+CP]==0x7f123456ul && colors32[2u+2u*CP]==0x7f123456ul);
+    reset32(&c,&r); c.alpha=1ul; c.color_value=0x7f123456ul;
+    c.write_green=0ul;
+    QC(v9x_r3d_clear(&c)!=0);
+    QC(colors32[1u+CP]==0x8912cd56ul);
 }
 
 /* A 32-bit depth buffer (24 bits of depth, Gen3's D24X8): the whole cell

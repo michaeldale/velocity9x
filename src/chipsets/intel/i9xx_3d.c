@@ -348,8 +348,32 @@ v9x_u16 v9x_i9xx_blend_factor_known(v9x_u32 factor)
         factor == V9X_I9XX_BLENDFACT_INV_DST_COLR) {
         return V9X_TRUE;
     }
+#if V9X_I9XX_TWO_UNITS
+    /* Destination alpha, the 32-bit side's (an A8R8G8B8 target). */
+    if (factor == V9X_I9XX_BLENDFACT_DST_ALPHA ||
+        factor == V9X_I9XX_BLENDFACT_INV_DST_ALPHA) {
+        return V9X_TRUE;
+    }
+#endif
     return V9X_FALSE;
 }
+
+#if V9X_I9XX_TWO_UNITS
+v9x_u32 v9x_i9xx_blend_factor_for_target(v9x_u32 factor,
+                                         v9x_u16 target_alpha)
+{
+    if (target_alpha != V9X_FALSE) {
+        return factor;
+    }
+    if (factor == V9X_I9XX_BLENDFACT_DST_ALPHA) {
+        return V9X_I9XX_BLENDFACT_ONE;
+    }
+    if (factor == V9X_I9XX_BLENDFACT_INV_DST_ALPHA) {
+        return V9X_I9XX_BLENDFACT_ZERO;
+    }
+    return factor;
+}
+#endif
 
 v9x_u32 v9x_i9xx_runtime_state_extent(v9x_u32 textured, v9x_u32 depthed,
                                       v9x_u32 blend)
@@ -994,6 +1018,29 @@ v9x_status v9x_i9xx_retarget_state(v9x_u32 *stream, v9x_u32 written,
     }
     return V9X_STATUS_OK;
 }
+
+#if V9X_I9XX_TWO_UNITS
+v9x_status v9x_i9xx_retarget_state_alpha(v9x_u32 *stream, v9x_u32 written,
+                                         v9x_u32 format, v9x_u16 keep_alpha)
+{
+    v9x_status status;
+
+    /* Only an ARGB8888 target has an alpha to keep; refused before the
+     * block is touched. */
+    if (keep_alpha != V9X_FALSE &&
+        (format & V9X_I9XX_COLR_BUF_MASK) != V9X_I9XX_COLR_BUF_ARGB8888) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    status = v9x_i9xx_retarget_state(stream, written, format);
+    if (status != V9X_STATUS_OK || keep_alpha == V9X_FALSE) {
+        return status;
+    }
+    /* The retarget left the S2..S6 load last with S5 the alpha disable;
+     * the alpha writes go back on. */
+    stream[written - 2ul] &= ~V9X_I9XX_S5_WRITEDISABLE_ALPHA;
+    return V9X_STATUS_OK;
+}
+#endif
 
 v9x_status v9x_i9xx_stencil_state(v9x_u32 *stream, v9x_u32 written,
                                   v9x_u32 s5_stencil)

@@ -305,6 +305,19 @@
 #define V9X_I9XX_BLENDFACT_INV_SRC_COLR  ((v9x_u32)4ul)
 #define V9X_I9XX_BLENDFACT_DST_COLR      ((v9x_u32)9ul)
 #define V9X_I9XX_BLENDFACT_INV_DST_COLR  ((v9x_u32)10ul)
+/*
+ * The destination-alpha factors (Mesa gallium i915_reg.h BLENDFACT_DST_ALPHA
+ * 7, BLENDFACT_INV_DST_ALPHA 8), the 32-bit side's for an A8R8G8B8 target.
+ * Where the target has no alpha - 565, or X8R8G8B8 whose top byte is not
+ * Direct3D's - they are rewritten to ONE and ZERO, as Mesa's i915 rewrites
+ * DST_ALPHA for a format without alpha, so what the cell's top byte holds,
+ * or whether a 565 read gives one, never matters.
+ */
+#define V9X_I9XX_BLENDFACT_DST_ALPHA     ((v9x_u32)7ul)
+#define V9X_I9XX_BLENDFACT_INV_DST_ALPHA ((v9x_u32)8ul)
+/* A factor as drawn into a target with (V9X_TRUE) or without alpha. */
+v9x_u32 v9x_i9xx_blend_factor_for_target(v9x_u32 factor,
+                                         v9x_u16 target_alpha);
 
 /*
  * _3DSTATE_INDEPENDENT_ALPHA_BLEND, emitted ONLY to disable it.
@@ -1928,6 +1941,13 @@ v9x_status v9x_i9xx_build_two_unit_state(
 #define V9X_I9XX_DST_BUF_VARS_AT          18ul
 v9x_status v9x_i9xx_retarget_state(v9x_u32 *stream, v9x_u32 written,
                                    v9x_u32 format);
+#if V9X_I9XX_TWO_UNITS
+/* The same for a target that keeps its alpha (keep_alpha V9X_TRUE, an
+ * A8R8G8B8 one): an ARGB8888 format with S5's alpha writes left on.
+ * keep_alpha with 565 is refused. retarget_state is this at V9X_FALSE. */
+v9x_status v9x_i9xx_retarget_state_alpha(v9x_u32 *stream, v9x_u32 written,
+                                         v9x_u32 format, v9x_u16 keep_alpha);
+#endif
 
 /*
  * Stencil (docs\plans\stencil-buffers.md, step 2), the 32-bit HAL alone.
@@ -2231,6 +2251,13 @@ struct v9x_i9xx_decode_limits {
      */
     v9x_u32 stencil_s5;
     v9x_u32 stencil_modes4;
+    /*
+     * Nonzero when an ARGB8888 target keeps its alpha (A8R8G8B8, framebuffer
+     * alpha): S5 then leaves alpha writes on, and the block with them off is
+     * refused. Zero, every other caller, keeps the X byte rule.
+     * Append-only, as above.
+     */
+    v9x_u32 target_alpha;
 #endif
 };
 /* The largest guard_band the decoder accepts: the engine's coordinate

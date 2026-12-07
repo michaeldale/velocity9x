@@ -218,7 +218,11 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_i9xx_limits = {
     0ul,                        /* indexed_two_units      */
     /* D24S8: S5's stencil test on the top byte of the D24X8 cell
      * (docs\plans\stencil-buffers.md). */
-    8ul                         /* stencil_bits           */
+    8ul,                        /* stencil_bits           */
+    0ul,                        /* dx9_features           */
+    /* COLR_BUF_ARGB8888 keeps the alpha drawn; DST_ALPHA reads it where
+     * the target is A8R8G8B8 (v9x_d3d_i9xx_target_alpha). */
+    1ul                         /* alpha_targets          */
 };
 
 /*
@@ -2301,7 +2305,44 @@ static DWORD v9x_d3d_i9xx_blend_factor(DWORD d3d)
     if (d3d == V9X_R3D_BLEND_INVDESTCOLOR) {
         return V9X_I9XX_BLENDFACT_INV_DST_COLR;
     }
+    /* Destination alpha, for an A8R8G8B8 target; rewritten for any other
+     * (v9x_i9xx_blend_factor_for_target). */
+    if (d3d == V9X_R3D_BLEND_DESTALPHA) {
+        return V9X_I9XX_BLENDFACT_DST_ALPHA;
+    }
+    if (d3d == V9X_R3D_BLEND_INVDESTALPHA) {
+        return V9X_I9XX_BLENDFACT_INV_DST_ALPHA;
+    }
     return 0ul;
+}
+
+/*
+ * Whether the draw's target keeps an alpha: an XRGB8888-layout surface with
+ * its own A8R8G8B8 format (the core classifies it with X8R8G8B8). Gen3
+ * writes the alpha either way (COLR_BUF_ARGB8888); only here is it read.
+ */
+static int v9x_d3d_i9xx_target_alpha(const V9X_R3D_DRAW *draw)
+{
+    const V9X_DD_SURFACE_LCL *target =
+        (const V9X_DD_SURFACE_LCL *)draw->target.object;
+    const V9X_DDPIXELFORMAT *format;
+
+    if (draw->target.format != V9X_R3D_FORMAT_XRGB8888 || target == 0 ||
+        target->lpGbl == 0 ||
+        (target->dwFlags & V9X_DDRAWISURF_HASPIXELFORMAT) == 0ul) {
+        return 0;
+    }
+    format = &target->lpGbl->ddpfSurface;
+    return (format->dwFlags & V9X_DDPF_ALPHAPIXELS) != 0ul &&
+           format->dwRGBBitCount == 32ul &&
+           format->dwRGBAlphaBitMask == 0xff000000ul;
+}
+
+/* The same as the retarget and the licence take it: S5's alpha writes stay
+ * on only for such a target (v9x_i9xx_retarget_state_alpha). */
+static v9x_u16 v9x_d3d_i9xx_keep_alpha(const V9X_R3D_DRAW *draw)
+{
+    return v9x_d3d_i9xx_target_alpha(draw) ? V9X_TRUE : V9X_FALSE;
 }
 
 /*
@@ -2348,6 +2389,18 @@ static void v9x_d3d_i9xx_bind_blend(const V9X_R3D_DRAW *draw,
         ++v9x_hal->d3d_diagnostics.blend_skipped;
         v9x_hal->d3d_diagnostics.blend_last_pair =
             (draw->src_blend << 16) | (draw->dst_blend & 0xfffful);
+        return;
+    }
+    /* Destination alpha is one on a target that keeps none; a pair that
+     * becomes ONE/ZERO so is opaque, and off as above. */
+    {
+        v9x_u16 alpha = v9x_d3d_i9xx_target_alpha(draw) ? V9X_TRUE
+                                                        : V9X_FALSE;
+
+        src = v9x_i9xx_blend_factor_for_target(src, alpha);
+        dst = v9x_i9xx_blend_factor_for_target(dst, alpha);
+    }
+    if (src == V9X_I9XX_BLENDFACT_ONE && dst == V9X_I9XX_BLENDFACT_ZERO) {
         return;
     }
     *src_out = src;
@@ -2662,14 +2715,18 @@ static void v9x_d3d_i9xx_describe_caps(V9X_DD_SHARED *shared)
      * destination - the one measured pair and the one that means "off" -
      * while bind_blend already honoured every pairing of the four codes. So
      * ONE/ONE was buildable and never offered, and 3D WinBench 98 reported
-     * Add Pixel Blending unsupported. The colour factors join them; the
-     * destination-alpha factors stay out, because a 565 target has no alpha.
+     * Add Pixel Blending unsupported. The colour factors join them. The
+     * destination-alpha factors since framebuffer alpha (an A8R8G8B8
+     * target): read there, and one on a target without alpha, 565 or
+     * X8R8G8B8, by rewriting (v9x_i9xx_blend_factor_for_target), which is
+     * Direct3D's meaning for such a target.
      */
     shared->d3d_global.hwCaps.dpcTriCaps.dwSrcBlendCaps =
         V9X_D3DPBLENDCAPS_ZERO | V9X_D3DPBLENDCAPS_ONE |
         V9X_D3DPBLENDCAPS_SRCCOLOR | V9X_D3DPBLENDCAPS_INVSRCCOLOR |
         V9X_D3DPBLENDCAPS_SRCALPHA | V9X_D3DPBLENDCAPS_INVSRCALPHA |
-        V9X_D3DPBLENDCAPS_DESTCOLOR | V9X_D3DPBLENDCAPS_INVDESTCOLOR;
+        V9X_D3DPBLENDCAPS_DESTCOLOR | V9X_D3DPBLENDCAPS_INVDESTCOLOR |
+        V9X_D3DPBLENDCAPS_DESTALPHA | V9X_D3DPBLENDCAPS_INVDESTALPHA;
     shared->d3d_global.hwCaps.dpcTriCaps.dwDestBlendCaps =
         shared->d3d_global.hwCaps.dpcTriCaps.dwSrcBlendCaps;
     /*
@@ -3646,8 +3703,9 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
                 alpha_test, fog, stream + at, V9X_I9XX_SUBMIT_DWORDS - at,
                 &produced) != V9X_STATUS_OK ||
             (target_format != 0ul &&
-             v9x_i9xx_retarget_state(stream + at, produced,
-                                     target_format) != V9X_STATUS_OK) ||
+             v9x_i9xx_retarget_state_alpha(
+                 stream + at, produced, target_format,
+                 v9x_d3d_i9xx_keep_alpha(draw)) != V9X_STATUS_OK) ||
             (stencil_s5 != 0ul &&
              v9x_i9xx_stencil_state(stream + at, produced, stencil_s5) !=
                  V9X_STATUS_OK)) {
@@ -3692,8 +3750,9 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
                                          V9X_I9XX_SUBMIT_DWORDS - at,
                                          &produced) != V9X_STATUS_OK ||
         (target_format != 0ul &&
-         v9x_i9xx_retarget_state(stream + at, produced,
-                                 target_format) != V9X_STATUS_OK) ||
+         v9x_i9xx_retarget_state_alpha(
+             stream + at, produced, target_format,
+             v9x_d3d_i9xx_keep_alpha(draw)) != V9X_STATUS_OK) ||
         (stencil_s5 != 0ul &&
          v9x_i9xx_stencil_state(stream + at, produced, stencil_s5) !=
              V9X_STATUS_OK)) {
@@ -3892,6 +3951,7 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
     limits.draw_inset = two_units ? 0ul : draw_inset;
     limits.stencil_s5 = stencil_s5;
     limits.stencil_modes4 = stencil_modes4;
+    limits.target_alpha = v9x_d3d_i9xx_keep_alpha(draw) ? 1ul : 0ul;
     limits.kind = V9X_I9XX_SCENE_RUNTIME;
     limits.texture_cylinder = cylinder;
     limits.texture_mip_filter = textured != 0 ? map.mip_filter : 0ul;
@@ -4724,8 +4784,9 @@ static int v9x_d3d_i9xx_shader_draw(const V9X_R3D_DRAW *draw,
             depth_compare, blend_src, blend_dst, alpha_test, stream + at,
             V9X_I9XX_SUBMIT_DWORDS - at, &produced) != V9X_STATUS_OK ||
         (target_format != 0ul &&
-         v9x_i9xx_retarget_state(stream + at, produced, target_format) !=
-             V9X_STATUS_OK) ||
+         v9x_i9xx_retarget_state_alpha(
+             stream + at, produced, target_format,
+             v9x_d3d_i9xx_keep_alpha(draw)) != V9X_STATUS_OK) ||
         (stencil_s5 != 0ul &&
          v9x_i9xx_stencil_state(stream + at, produced, stencil_s5) !=
              V9X_STATUS_OK)) {
@@ -4788,6 +4849,7 @@ static int v9x_d3d_i9xx_shader_draw(const V9X_R3D_DRAW *draw,
     limits.draw_inset = 0ul;
     limits.stencil_s5 = stencil_s5;
     limits.stencil_modes4 = stencil_modes4;
+    limits.target_alpha = v9x_d3d_i9xx_keep_alpha(draw) ? 1ul : 0ul;
     limits.kind = V9X_I9XX_SCENE_RUNTIME;
     limits.breadcrumb_offset = 0ul;
 

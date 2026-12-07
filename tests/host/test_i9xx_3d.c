@@ -508,6 +508,7 @@ static void v9x_test_limits(struct v9x_i9xx_decode_limits *limits,
     limits->draw_inset = 0ul;
     limits->stencil_s5 = 0ul;
     limits->stencil_modes4 = 0ul;
+    limits->target_alpha = 0ul;
 }
 
 static void test_decoder_accepts_golden(void)
@@ -5986,13 +5987,39 @@ static void test_runtime_blend_pairs(void)
     for (s = 0ul; s < 8ul; ++s) {
         CHECK(v9x_i9xx_blend_factor_known(codes[s]) != V9X_FALSE);
     }
-    /* DST_ALPHA (7) and INV_DST_ALPHA (8) exist on the part and stay
-     * excluded, as does anything past INV_DST_COLR; 0 is "off" and never a
-     * factor. */
+    /* DST_ALPHA (7) and INV_DST_ALPHA (8), the 32-bit side's since
+     * framebuffer alpha (an A8R8G8B8 target). Anything past INV_DST_COLR
+     * stays excluded; 0 is "off" and never a factor. */
     CHECK(v9x_i9xx_blend_factor_known(0ul) == V9X_FALSE);
-    CHECK(v9x_i9xx_blend_factor_known(7ul) == V9X_FALSE);
-    CHECK(v9x_i9xx_blend_factor_known(8ul) == V9X_FALSE);
+    CHECK(v9x_i9xx_blend_factor_known(V9X_I9XX_BLENDFACT_DST_ALPHA) !=
+          V9X_FALSE);
+    CHECK(v9x_i9xx_blend_factor_known(V9X_I9XX_BLENDFACT_INV_DST_ALPHA) !=
+          V9X_FALSE);
+    CHECK(v9x_i9xx_blend_factor_known(7ul) != V9X_FALSE &&
+          v9x_i9xx_blend_factor_known(8ul) != V9X_FALSE);
     CHECK(v9x_i9xx_blend_factor_known(11ul) == V9X_FALSE);
+    /* On a target with no alpha (565, X8R8G8B8) the destination's alpha
+     * is one, as Mesa's i915 rewrites it: DST_ALPHA becomes ONE and
+     * INV_DST_ALPHA ZERO. With alpha, and for every other factor,
+     * unchanged. */
+    CHECK(v9x_i9xx_blend_factor_for_target(V9X_I9XX_BLENDFACT_DST_ALPHA,
+                                           V9X_FALSE) ==
+          V9X_I9XX_BLENDFACT_ONE);
+    CHECK(v9x_i9xx_blend_factor_for_target(V9X_I9XX_BLENDFACT_INV_DST_ALPHA,
+                                           V9X_FALSE) ==
+          V9X_I9XX_BLENDFACT_ZERO);
+    CHECK(v9x_i9xx_blend_factor_for_target(V9X_I9XX_BLENDFACT_DST_ALPHA,
+                                           V9X_TRUE) ==
+          V9X_I9XX_BLENDFACT_DST_ALPHA);
+    CHECK(v9x_i9xx_blend_factor_for_target(V9X_I9XX_BLENDFACT_INV_DST_ALPHA,
+                                           V9X_TRUE) ==
+          V9X_I9XX_BLENDFACT_INV_DST_ALPHA);
+    CHECK(v9x_i9xx_blend_factor_for_target(V9X_I9XX_BLENDFACT_SRC_ALPHA,
+                                           V9X_FALSE) ==
+          V9X_I9XX_BLENDFACT_SRC_ALPHA);
+    CHECK(v9x_i9xx_blend_factor_for_target(V9X_I9XX_BLENDFACT_DST_COLR,
+                                           V9X_FALSE) ==
+          V9X_I9XX_BLENDFACT_DST_COLR);
 
     for (s = 0ul; s < 8ul; ++s) {
         for (d = 0ul; d < 8ul; ++d) {
@@ -6027,7 +6054,7 @@ static void test_runtime_blend_pairs(void)
           V9X_STATUS_OK);
     CHECK(v9x_i9xx_build_runtime_state(0x00200000ul, 1024ul, 512ul, 384ul,
                                        0, 0ul, 0ul, 0ul, V9X_I9XX_COMPAREFUNC_LESS,
-                                       V9X_I9XX_BLENDFACT_SRC_ALPHA, 7ul,
+                                       V9X_I9XX_BLENDFACT_SRC_ALPHA, 11ul,
                                        0ul, 0ul, stream, 64ul, &produced) !=
           V9X_STATUS_OK);
 }
@@ -7213,6 +7240,56 @@ static void test_runtime_xrgb8888_target(void)
     limits.target_format = wide;
     CHECK(v9x_i9xx_decode_phase5_stream(stream, at, &limits, &vertex) ==
           V9X_I9XX_P5_FORMAT);
+
+    /* An A8R8G8B8 target keeps its alpha: the same block with S5's alpha
+     * writes left on, which the decoder takes only when the limits say
+     * the target keeps alpha, and refuses the X byte's block there. */
+    for (index = 0ul; index < at; ++index) {
+        stream[index] = pristine[index];
+    }
+    CHECK(v9x_i9xx_retarget_state_alpha(stream, state,
+                                        V9X_I9XX_COLR_BUF_ARGB8888 |
+                                        V9X_I9XX_DEPTH_FRMT_24_FIXED_8_OTHER,
+                                        V9X_TRUE) == V9X_STATUS_OK);
+    CHECK(stream[V9X_I9XX_DST_BUF_VARS_AT + 1ul] ==
+          (V9X_I9XX_COLR_BUF_ARGB8888 | V9X_I9XX_DEPTH_FRMT_24_FIXED_8_OTHER |
+           V9X_I9XX_DSTORG_HORT_BIAS_HALF | V9X_I9XX_DSTORG_VERT_BIAS_HALF));
+    {
+        v9x_u32 s5_at;
+
+        for (s5_at = 0ul; s5_at < state; ++s5_at) {
+            if (stream[s5_at] == (V9X_I9XX_3DSTATE_LOAD_STATE_IMM1 |
+                                  V9X_I9XX_I1_LOAD_S2 | V9X_I9XX_I1_LOAD_S3 |
+                                  V9X_I9XX_I1_LOAD_S4 | V9X_I9XX_I1_LOAD_S5 |
+                                  V9X_I9XX_I1_LOAD_S6 | 4ul)) {
+                break;
+            }
+        }
+        CHECK(s5_at < state && stream[s5_at + 4ul] == V9X_I9XX_S5_PHASE5);
+        limits.target_format = V9X_I9XX_COLR_BUF_ARGB8888 |
+                               V9X_I9XX_DEPTH_FRMT_24_FIXED_8_OTHER;
+        CHECK(v9x_i9xx_decode_phase5_stream(stream, at, &limits, &vertex) ==
+              V9X_I9XX_P5_FORMAT);
+        limits.target_alpha = 1ul;
+        CHECK(v9x_i9xx_decode_phase5_stream(stream, at, &limits, &vertex) ==
+              V9X_I9XX_P5_OK);
+        stream[s5_at + 4ul] = V9X_I9XX_S5_WRITEDISABLE_ALPHA;
+        CHECK(v9x_i9xx_decode_phase5_stream(stream, at, &limits, &vertex) ==
+              V9X_I9XX_P5_FORMAT);
+        limits.target_alpha = 0ul;
+    }
+    /* Keeping alpha means nothing for 565: refused, block untouched. */
+    for (index = 0ul; index < at; ++index) {
+        stream[index] = pristine[index];
+    }
+    CHECK(v9x_i9xx_retarget_state_alpha(stream, state,
+                                        V9X_I9XX_COLR_BUF_RGB565 |
+                                        V9X_I9XX_DEPTH_FRMT_24_FIXED_8_OTHER,
+                                        V9X_TRUE) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(stream[V9X_I9XX_DST_BUF_VARS_AT + 1ul] ==
+          pristine[V9X_I9XX_DST_BUF_VARS_AT + 1ul]);
+    limits.target_format = wide;
 
     for (index = 0ul; index < at; ++index) {
         stream[index] = pristine[index];

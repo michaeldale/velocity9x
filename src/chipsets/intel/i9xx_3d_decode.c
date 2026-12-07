@@ -1542,12 +1542,14 @@ v9x_u16 v9x_i9xx_decode_phase5_stream(
             }
 #if V9X_I9XX_TWO_UNITS
             /* S5 in the flat decoder: zero, or for an ARGB8888 target the
-             * alpha writes disabled, so the X byte is never written; with
-             * exactly the declared stencil fields beside either. The
-             * 16-bit decoder has never checked S5. */
+             * alpha writes disabled, so the X byte is never written -
+             * unless the target keeps its alpha (A8R8G8B8, target_alpha),
+             * where they stay on; with exactly the declared stencil fields
+             * beside either. The 16-bit decoder has never checked S5. */
             if (stream[index + 4ul] !=
                     (((limits->target_format & V9X_I9XX_COLR_BUF_MASK) ==
-                              V9X_I9XX_COLR_BUF_ARGB8888
+                              V9X_I9XX_COLR_BUF_ARGB8888 &&
+                      limits->target_alpha == 0ul
                           ? V9X_I9XX_S5_WRITEDISABLE_ALPHA
                           : V9X_I9XX_S5_PHASE5) |
                      limits->stencil_s5)) {

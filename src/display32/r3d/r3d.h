@@ -688,6 +688,9 @@ typedef struct v9x_r3d_clear {
     v9x_u32 rect_count;
     /* 4 for a 32-bit depth cell, written whole; 0 or 2 for 16-bit. */
     v9x_u32 depth_bytes;
+    /* Nonzero for an XRGB8888-layout target that keeps an alpha
+     * (A8R8G8B8): color_value's top byte is written there, not zero. */
+    v9x_u32 alpha;
 } V9X_R3D_CLEAR;
 
 int v9x_r3d_clear(const V9X_R3D_CLEAR *clear);

@@ -37,6 +37,11 @@
 #define V9X_D3DFORMAT_OP_SAME_FORMAT_RENDERTARGET 0x00000010ul
 #define V9X_D3DFORMAT_OP_ZSTENCIL                 0x00000040ul
 #define V9X_D3DFORMAT_OP_ZSTENCIL_WITH_ARBITRARY_COLOR_DEPTH 0x00000080ul
+/* A render target where the display mode is this format less its alpha:
+ * A8R8G8B8 on an X8R8G8B8 desktop. The DirectX 8 DDK's ddrawint.h value;
+ * that the 9x runtime reads it so is shown by its taking an A8R8G8B8
+ * back buffer (docs\decisions\2026-12-07-gen3-framebuffer-alpha.md). */
+#define V9X_D3DFORMAT_OP_SAME_FORMAT_UP_TO_ALPHA_RENDERTARGET 0x00000100ul
 #define V9X_D3DFORMAT_OP_DISPLAYMODE              0x00000400ul
 #define V9X_D3DFORMAT_OP_3DACCELERATION           0x00000800ul
 
@@ -73,6 +78,8 @@ typedef struct v9x_d3d_format8 {
 
 #define V9X_D3D_RENDERS_16 0x1ul
 #define V9X_D3D_RENDERS_32 0x2ul
+/* With RENDERS_32: A8R8G8B8 as well, its alpha kept (framebuffer alpha). */
+#define V9X_D3D_RENDERS_32_ALPHA 0x4ul
 
 /*
  * The format list: every texture format (D3DFORMATs, zeros skipped), the
