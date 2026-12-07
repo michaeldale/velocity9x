@@ -211,6 +211,55 @@ struct v9x_nv34_rop {
 v9x_status V9X_NV34_FAR v9x_nv34_build_rop(const struct v9x_nv34_rop *rop,
                                            struct v9x_nv34_op *op);
 
+/*
+ * A monochrome bitmap expanded onto the surface through the GDI rectangle
+ * (xf86-video-nv's NVSubsequentScanlineCPUToScreenColorExpandFill): GDI's
+ * text. The bitmap's top-left is at left, top; each row is row_dwords
+ * dwords, bit 7 of its first byte the leftmost pixel (CGA6, sent with the
+ * operation; the object's own format is LE). Set bits are foreground;
+ * clear bits background, or left alone when transparent. Only the clip
+ * rectangle (right and bottom exclusive, inside the bitmap) is drawn.
+ *
+ * The builder writes the opening; the caller then sends height *
+ * row_dwords data dwords, in methods of at most V9X_NV34_EXPAND_CHUNK
+ * dwords each headed by v9x_nv34_expand_data, then the two tail words
+ * (xf86-video-nv's "hardware bug workaround", a write to the blit's
+ * source point).
+ *
+ * left may be negative (GDI's bitmap for a string at x 0 starts left of
+ * the surface): the point takes it as a 16-bit two's complement and the
+ * clip, never negative, cuts it (xf86-video-nv's
+ * LEFT_EDGE_CLIPPING_NEGATIVE_X).
+ */
+struct v9x_nv34_expand {
+    unsigned long limit_bytes;
+    unsigned long offset;
+    unsigned long pitch_bytes;
+    unsigned long bytes_per_pixel;
+    long left;
+    unsigned long top;
+    unsigned long row_dwords;
+    unsigned long height;
+    unsigned long clip_left;
+    unsigned long clip_top;
+    unsigned long clip_right;
+    unsigned long clip_bottom;
+    unsigned long transparent;
+    unsigned long foreground;
+    unsigned long background;
+};
+
+#define V9X_NV34_EXPAND_CHUNK       128ul
+#define V9X_NV34_EXPAND_TAIL_0      0x0004a300ul
+#define V9X_NV34_EXPAND_TAIL_1      0x00000000ul
+
+v9x_status V9X_NV34_FAR v9x_nv34_build_expand(
+    const struct v9x_nv34_expand *expand, struct v9x_nv34_op *op);
+
+/* The header for count (1 to V9X_NV34_EXPAND_CHUNK) data dwords. */
+unsigned long V9X_NV34_FAR v9x_nv34_expand_data(unsigned long transparent,
+                                                unsigned long count);
+
 /* The method header: count << 18 | subchannel << 13 | method
  * (nv_local.h NVDmaStart; nv_dma.h's offsets carry the subchannel). */
 unsigned long V9X_NV34_FAR v9x_nv34_header(unsigned long tag,

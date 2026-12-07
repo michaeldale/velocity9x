@@ -11,10 +11,12 @@
 /* The display ABI header first: it brings in <windows.h>. */
 #include "win9x_display_abi.h"
 #include "velocity9x/nv34_2d.h"
+#include "gdi_accel.h"
 
 /* What v9x_gdi_nv34_submit did. */
 #define V9X_GDI_NV34_FAILED     0u  /* nothing submitted; poison the arm */
 #define V9X_GDI_NV34_DONE       1u
+#define V9X_GDI_NV34_REFUSED    2u  /* not built; the DIB Engine draws it */
 
 /*
  * What gate 5 makes of a ROP (v9x_gdi_nv34_classify): 0 for the plain fill
@@ -61,5 +63,18 @@ WORD V9X_NV34_FAR v9x_gdi_nv34_live(DWORD reserve);
  */
 WORD V9X_NV34_FAR v9x_gdi_nv34_submit(DWORD reserve,
                                       const struct v9x_nv34_op *op);
+
+/*
+ * The DIB Engine's string bitmap, as gdi_accel.c's text callback describes
+ * it in text (rows of width_bytes at bits, bit 7 leftmost, set bits
+ * foreground, the clip inclusive), on a surface of rows scan lines, through
+ * nv34_2d.c's v9x_nv34_build_expand: the opening built into op, then the
+ * rows streamed into the push buffer at reserve. The engine must be idle
+ * (the caller waited). REFUSED when the builder refuses it or it would not
+ * fit in the buffer; FAILED when the submission did not complete.
+ */
+WORD V9X_NV34_FAR v9x_gdi_nv34_text(DWORD reserve, struct v9x_nv34_op *op,
+                                    const V9X_GDI_TEXT_OP *text,
+                                    const BYTE FAR *bits, WORD rows);
 
 #endif

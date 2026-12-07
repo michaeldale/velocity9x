@@ -443,6 +443,74 @@ static void test_rop_copy(void)
     CHECK(v9x_nv34_build_rop(&rop, &op) == V9X_STATUS_UNSUPPORTED);
 }
 
+/* Text: the GDI rectangle's expansion, opaque and transparent, clipped. */
+static void test_expand(void)
+{
+    struct v9x_nv34_expand expand;
+    struct v9x_nv34_op op;
+
+    memset(&expand, 0, sizeof(expand));
+    expand.limit_bytes = PUSH_AT;
+    expand.offset = 0ul;
+    expand.pitch_bytes = 3200ul;  /* 800 x 4 */
+    expand.bytes_per_pixel = 4ul;
+    expand.left = 100ul;
+    expand.top = 20ul;
+    expand.row_dwords = 3ul;      /* 96 pixels */
+    expand.height = 16ul;
+    expand.clip_left = 104ul;
+    expand.clip_top = 20ul;
+    expand.clip_right = 190ul;
+    expand.clip_bottom = 36ul;
+    expand.foreground = 0xff112233ul;
+    expand.background = 0x00445566ul;
+    CHECK(v9x_nv34_build_expand(&expand, &op) == V9X_STATUS_OK);
+    CHECK(op.count == 17ul);
+    CHECK(op.words[0] == 0x00100300ul && op.words[1] == 6ul);
+    CHECK(op.words[2] == (3200ul | (3200ul << 16)));
+    CHECK(op.words[5] == 0x0004c300ul && op.words[6] == 3ul);
+    CHECK(op.words[7] == 0x0004c304ul && op.words[8] == 1ul);
+    CHECK(op.words[9] == 0x001ccbe4ul);
+    CHECK(op.words[10] == 0x00140068ul && op.words[11] == 0x002400beul);
+    CHECK(op.words[12] == 0x00445566ul && op.words[13] == 0x00112233ul);
+    CHECK(op.words[14] == 0x00100060ul && op.words[15] == 0x00100060ul);
+    CHECK(op.words[16] == 0x00140064ul);
+    CHECK(v9x_nv34_expand_data(0ul, 48ul) == 0x00c0cc00ul);
+
+    expand.transparent = 1ul;
+    expand.bytes_per_pixel = 2ul;
+    expand.pitch_bytes = 1600ul;
+    CHECK(v9x_nv34_build_expand(&expand, &op) == V9X_STATUS_OK);
+    CHECK(op.count == 15ul);
+    CHECK(op.words[1] == 4ul && op.words[6] == 1ul);
+    CHECK(op.words[9] == 0x0014c7ecul && op.words[12] == 0x00002233ul);
+    CHECK(op.words[14] == 0x00140064ul);
+    CHECK(v9x_nv34_expand_data(1ul, 128ul) == 0x0200c800ul);
+
+    /* A string starting left of the surface: the point carries -3 as a
+     * 16-bit two's complement, the clip starts at 0. */
+    expand.left = -3l;
+    expand.clip_left = 0ul;
+    expand.clip_right = 93ul;
+    CHECK(v9x_nv34_build_expand(&expand, &op) == V9X_STATUS_OK);
+    CHECK(op.words[10] == 0x00140000ul && op.words[14] == 0x0014fffdul);
+    expand.clip_right = 94ul;     /* past left + 96 */
+    CHECK(v9x_nv34_build_expand(&expand, &op) == V9X_STATUS_UNSUPPORTED);
+    expand.left = 100l;
+    expand.clip_left = 104ul;
+    expand.clip_right = 190ul;
+
+    /* A clip outside the bitmap, an empty clip, a clip past the pitch. */
+    expand.clip_right = 197ul;
+    CHECK(v9x_nv34_build_expand(&expand, &op) == V9X_STATUS_UNSUPPORTED);
+    expand.clip_right = 104ul;
+    CHECK(v9x_nv34_build_expand(&expand, &op) == V9X_STATUS_UNSUPPORTED);
+    expand.left = 790ul;
+    expand.clip_left = 790ul;
+    expand.clip_right = 801ul;
+    CHECK(v9x_nv34_build_expand(&expand, &op) == V9X_STATUS_UNSUPPORTED);
+}
+
 unsigned int v9x_run_nv34_2d_tests(void)
 {
     failures = 0u;
@@ -454,5 +522,6 @@ unsigned int v9x_run_nv34_2d_tests(void)
     test_rop_fill_solid();
     test_rop_patterns();
     test_rop_copy();
+    test_expand();
     return failures;
 }

@@ -410,6 +410,9 @@ static DWORD v9x_read_traps(void)
 #define V9X_DRAIN_OPS       8ul
 #define V9X_DRAIN_PAUSE     2000ul
 #define V9X_OP_DELAY        12ul
+/* Rounds per drain; /expand drains after each of its five batches and
+ * uses fewer to stay inside the op list. */
+static DWORD v9x_drain_rounds = V9X_DRAIN_ROUNDS;
 
 static DWORD v9x_value(DWORD index);
 static void v9x_record_op(const char *section, const char *key, DWORD index);
@@ -419,7 +422,7 @@ static DWORD v9x_drain(void)
     DWORD first = v9x_request.count;
     unsigned long i;
 
-    for (i = 0ul; i < V9X_DRAIN_ROUNDS; ++i) {
+    for (i = 0ul; i < v9x_drain_rounds; ++i) {
         v9x_read(V9X_PGRAPH_INTR);
         v9x_read(V9X_PGRAPH_NSOURCE);
         v9x_read(V9X_PGRAPH_NSTATUS);
@@ -447,7 +450,7 @@ static DWORD v9x_record_drain(const char *section, const char *prefix,
     unsigned long j;
     int at;
 
-    for (i = 0ul; i < V9X_DRAIN_ROUNDS; ++i) {
+    for (i = 0ul; i < v9x_drain_rounds; ++i) {
         DWORD round = first + i * V9X_DRAIN_OPS;
 
         if (round >= v9x_result.executed || v9x_value(round) == 0ul) {
@@ -2722,6 +2725,230 @@ static int v9x_run_p3c(const char *section, DWORD bytes)
     return pass;
 }
 
+/*
+ * /expand: GDI text's monochrome expansion through the GDI rectangle
+ * (nv34_2d.c v9x_nv34_build_expand), 2026-12-07. The driver's first text
+ * call with it stalled the engine at boot (M-28DFMK boot 29: one idle
+ * timeout, the arm poisoned). Each variant is its own batch, its traps
+ * read and drained before the next:
+ *
+ *   X1  xf86-video-nv's sequence exactly: no MONOCHROME_FORMAT, opaque
+ *   X2  with MONOCHROME_FORMAT 1 (CGA6), opaque - the driver's
+ *   X3  CGA6, transparent
+ *   X4  CGA6, opaque, clipped 3 pixels in from the left and one row down
+ *   X5  the driver's failing shape: one dword a row, 13 rows, CGA6
+ *
+ * Then MONOCHROME_FORMAT goes back to 2 (LE), the object's own value.
+ * Each region is compared against both bit orders (bit 7 leftmost, bit 0
+ * leftmost), so the result also says which one the engine read.
+ */
+#define V9X_EXPAND_VARIANTS 5ul
+#define V9X_EXPAND_ROWS     8ul
+
+static DWORD v9x_expand_row(DWORD variant, DWORD row)
+{
+    if (variant == 4ul) {
+        return 0x000000c1ul ^ (row << 3);
+    }
+    return (0x80ul >> row) | ((row & 1ul) != 0ul ? 0ul : 0x0000ff00ul) |
+           0x000f0000ul | 0x33000000ul;
+}
+
+/* The expected value at (x, y) of a region, or 0xffffffff where the
+ * pattern must remain. msb: bit 7 of each byte leftmost. */
+static DWORD v9x_expand_model(DWORD variant, DWORD x, DWORD y, int msb,
+                              DWORD fg, DWORD bg)
+{
+    DWORD word = v9x_expand_row(variant, y);
+    DWORD byte = (word >> ((x >> 3) * 8ul)) & 0xfful;
+    DWORD bit = msb ? (byte >> (7ul - (x & 7ul))) & 1ul
+                    : (byte >> (x & 7ul)) & 1ul;
+
+    if (bit != 0ul) {
+        return fg;
+    }
+    return variant == 2ul ? 0xfffffffful : bg;
+}
+
+static DWORD v9x_pixel_any(const DWORD *dwords, DWORD bytes, DWORD x,
+                           DWORD y)
+{
+    DWORD byte = y * V9X_PITCH + x * bytes;
+
+    if (bytes == 1ul) {
+        return (dwords[byte / 4ul] >> ((byte & 3ul) * 8ul)) & 0xfful;
+    }
+    return v9x_pixel(dwords, bytes, x, y);
+}
+
+static int v9x_run_expand(const char *section, DWORD bytes)
+{
+    static const char *const names[V9X_EXPAND_VARIANTS] = {
+        "X1", "X2", "X3", "X4", "X5"
+    };
+    struct v9x_nv34_expand expand;
+    struct v9x_nv34_op op;
+    unsigned long words[64];
+    DWORD fg = bytes == 1ul ? 0xc3ul : bytes == 2ul ? 0xf800ul
+                                                     : 0x00ff0000ul;
+    DWORD bg = bytes == 1ul ? 0x3cul : bytes == 2ul ? 0x001ful
+                                                     : 0x000000fful;
+    DWORD kick[V9X_EXPAND_VARIANTS];
+    DWORD drain[V9X_EXPAND_VARIANTS];
+    DWORD restore_kick;
+    DWORD begin;
+    DWORD v;
+    DWORD i;
+    DWORD x;
+    DWORD y;
+    char key[32];
+    int pass = 1;
+
+    v9x_text(section, "Bpp", bytes == 4ul ? "32" : bytes == 2ul ? "16" : "8");
+    v9x_reset_request();
+    v9x_op(V9X_OP_SAVE, 0ul, 0ul, 0ul);
+    v9x_op(V9X_OP_VRAM_PATTERN, 0ul, V9X_SCRATCH_DWORDS, V9X_PATTERN_SEED);
+
+    for (v = 0ul; v < V9X_EXPAND_VARIANTS; ++v) {
+        DWORD rows = v == 4ul ? 13ul : V9X_EXPAND_ROWS;
+        unsigned long count = 0ul;
+
+        expand.limit_bytes = V9X_SCRATCH_VRAM + V9X_PITCH * V9X_TARGET_H;
+        expand.offset = V9X_SCRATCH_VRAM + V9X_TARGET_AT;
+        expand.pitch_bytes = V9X_PITCH;
+        expand.bytes_per_pixel = bytes;
+        expand.left = 8ul + 48ul * v;
+        expand.top = 4ul;
+        expand.row_dwords = 1ul;
+        expand.height = rows;
+        expand.clip_left = expand.left + (v == 3ul ? 3ul : 0ul);
+        expand.clip_top = expand.top + (v == 3ul ? 1ul : 0ul);
+        expand.clip_right = expand.left + 32ul;
+        expand.clip_bottom = expand.top + rows;
+        expand.transparent = v == 2ul ? 1ul : 0ul;
+        expand.foreground = fg;
+        expand.background = bg;
+        if (v9x_nv34_build_expand(&expand, &op) != V9X_STATUS_OK) {
+            v9x_text(section, "Result", "EXPAND-BUILD-FAILED");
+            return 0;
+        }
+        /* Words 7 and 8 are MONOCHROME_FORMAT; X1 leaves them out. */
+        for (i = 0ul; i < op.count; ++i) {
+            if (v == 0ul && (i == 7ul || i == 8ul)) {
+                continue;
+            }
+            words[count++] = op.words[i];
+        }
+        words[count++] = v9x_nv34_expand_data(expand.transparent, rows);
+        for (y = 0ul; y < rows; ++y) {
+            words[count++] = v9x_expand_row(v, y);
+        }
+        words[count++] = V9X_NV34_EXPAND_TAIL_0;
+        words[count++] = V9X_NV34_EXPAND_TAIL_1;
+        kick[v] = v9x_batch(words, count, &begin);
+        v9x_read_traps();
+        drain[v] = v9x_drain();
+    }
+    words[0] = v9x_nv34_header(0x0000c304ul, 1ul);
+    words[1] = 2ul;
+    restore_kick = v9x_batch(words, 2ul, &begin);
+    v9x_op(V9X_OP_VRAM_BLOCK, V9X_TARGET_AT, V9X_TARGET_DWORDS, 0ul);
+    v9x_read_traps();
+    v9x_op(V9X_OP_RESTORE, 0ul, 0ul, 0ul);
+
+    if (v9x_request_full()) {
+        v9x_text(section, "Result", "OP-LIST-FULL");
+        return 0;
+    }
+    if (!v9x_call(section)) {
+        return 0;
+    }
+    for (v = 0ul; v < V9X_EXPAND_VARIANTS; ++v) {
+        lstrcpyA(key, names[v]);
+        lstrcatA(key, "Kick");
+        v9x_record_op(section, key, kick[v]);
+        if (v9x_record_drain(section, names[v], drain[v]) != 0ul ||
+            v9x_value(kick[v]) == V9X_TIMEOUT) {
+            pass = 0;
+        }
+    }
+    v9x_record_op(section, "RestoreKick", restore_kick);
+    if ((v9x_result.status & V9X_ST_COMPLETE) == 0ul) {
+        v9x_text(section, "Result", "INCOMPLETE");
+        return 0;
+    }
+
+    /* Per region: bad pixels under each bit order; outside every region
+     * the pattern must remain. */
+    {
+        DWORD bad_msb[V9X_EXPAND_VARIANTS];
+        DWORD bad_lsb[V9X_EXPAND_VARIANTS];
+        DWORD outside = 0ul;
+
+        for (v = 0ul; v < V9X_EXPAND_VARIANTS; ++v) {
+            bad_msb[v] = 0ul;
+            bad_lsb[v] = 0ul;
+        }
+        for (y = 0ul; y < V9X_TARGET_H; ++y) {
+            for (x = 0ul; x < V9X_PITCH / bytes; ++x) {
+                DWORD got = v9x_pixel_any(v9x_result.block, bytes, x, y);
+                DWORD was = v9x_pixel_any(v9x_pattern, bytes, x, y);
+                DWORD region = V9X_EXPAND_VARIANTS;
+
+                for (v = 0ul; v < V9X_EXPAND_VARIANTS; ++v) {
+                    DWORD l = 8ul + 48ul * v + (v == 3ul ? 3ul : 0ul);
+                    DWORD t = 4ul + (v == 3ul ? 1ul : 0ul);
+                    DWORD r = 8ul + 48ul * v + 32ul;
+                    DWORD b = 4ul + (v == 4ul ? 13ul : V9X_EXPAND_ROWS);
+
+                    if (x >= l && x < r && y >= t && y < b) {
+                        region = v;
+                    }
+                }
+                if (region == V9X_EXPAND_VARIANTS) {
+                    if (got != was) {
+                        ++outside;
+                    }
+                    continue;
+                }
+                {
+                    DWORD bx = x - (8ul + 48ul * region);
+                    DWORD by = y - 4ul;
+                    DWORD m = v9x_expand_model(region, bx, by, 1, fg, bg);
+                    DWORD l = v9x_expand_model(region, bx, by, 0, fg, bg);
+
+                    if (got != (m == 0xfffffffful ? was : m)) {
+                        ++bad_msb[region];
+                    }
+                    if (got != (l == 0xfffffffful ? was : l)) {
+                        ++bad_lsb[region];
+                    }
+                }
+            }
+        }
+        for (v = 0ul; v < V9X_EXPAND_VARIANTS; ++v) {
+            lstrcpyA(key, names[v]);
+            lstrcatA(key, "BadMsbFirst");
+            v9x_number(section, key, bad_msb[v]);
+            lstrcpyA(key, names[v]);
+            lstrcatA(key, "BadLsbFirst");
+            v9x_number(section, key, bad_lsb[v]);
+            lstrcpyA(key, names[v]);
+            lstrcatA(key, "Sample");
+            v9x_key(section, key,
+                    v9x_pixel_any(v9x_result.block, bytes,
+                                  8ul + 48ul * v + 3ul, 5ul));
+        }
+        v9x_number(section, "OutsideBad", outside);
+        if (outside != 0ul || bad_msb[1] != 0ul || bad_msb[2] != 0ul ||
+            bad_msb[3] != 0ul || bad_msb[4] != 0ul) {
+            pass = 0;
+        }
+    }
+    v9x_text(section, "Result", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
 static void v9x_finish(const char *result, UINT code)
 {
     v9x_text("Report", "Result", result);
@@ -2752,6 +2979,20 @@ void __stdcall V9xNv343dEntry(void)
     }
     if (!v9x_preflight()) {
         v9x_finish("REFUSED", 3u);
+    }
+    if (v9x_switch_given("/expand")) {
+        v9x_text("Report", "Mode", "expand");
+        v9x_drain_rounds = 4ul;
+        pass = v9x_run_expand("ExpandRun8", 1ul);
+        if (!v9x_preflight()) {
+            v9x_finish("REFUSED", 3u);
+        }
+        pass = v9x_run_expand("ExpandRun16", 2ul) && pass;
+        if (!v9x_preflight()) {
+            v9x_finish("REFUSED", 3u);
+        }
+        pass = v9x_run_expand("ExpandRun32", 4ul) && pass;
+        v9x_finish(pass ? "PASS" : "FAIL", pass ? 0u : 2u);
     }
     if (v9x_switch_given("/ctxsave")) {
         v9x_text("Report", "Mode", "ctxsave");

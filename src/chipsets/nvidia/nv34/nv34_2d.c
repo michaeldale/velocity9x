@@ -526,6 +526,100 @@ v9x_status V9X_NV34_FAR v9x_nv34_build_copy(const struct v9x_nv34_copy *copy,
 }
 
 /*
+ * The GDI rectangle's expansion methods (xf86-video-nv nv_dma.h), and its
+ * MONOCHROME_FORMAT: 1 CGA6, 2 LE (envytools rnndb NV4_GROBJ_1, which the
+ * object's instance word 81Dh sets to 2).
+ */
+#define V9X_NV34_RECT_MONO_FORMAT   0x0000c304ul
+#define V9X_NV34_MONO_CGA6          1ul
+#define V9X_NV34_EXPAND_ONE_CLIP    0x0000c7ecul
+#define V9X_NV34_EXPAND_ONE_DATA    0x0000c800ul
+#define V9X_NV34_EXPAND_TWO_CLIP    0x0000cbe4ul
+#define V9X_NV34_EXPAND_TWO_DATA    0x0000cc00ul
+
+unsigned long V9X_NV34_FAR v9x_nv34_expand_data(unsigned long transparent,
+                                                unsigned long count)
+{
+    return v9x_nv34_header(transparent != 0ul ? V9X_NV34_EXPAND_ONE_DATA
+                                              : V9X_NV34_EXPAND_TWO_DATA,
+                           count);
+}
+
+v9x_status V9X_NV34_FAR v9x_nv34_build_expand(
+    const struct v9x_nv34_expand *expand, struct v9x_nv34_op *op)
+{
+    unsigned long surface;
+    unsigned long rect;
+    unsigned long width;
+    unsigned long mask;
+    unsigned long clip_0;
+    unsigned long clip_1;
+
+    if (expand == 0 || op == 0 ||
+        !v9x_nv34_formats(expand->bytes_per_pixel, &surface, &rect) ||
+        expand->row_dwords == 0ul || expand->height == 0ul ||
+        expand->row_dwords > (V9X_NV34_COORD_MAX >> 5)) {
+        return V9X_STATUS_UNSUPPORTED;
+    }
+    width = expand->row_dwords << 5;
+    /* left is signed; the clip is not, and rect_end keeps it below 8000h,
+     * so the comparisons below are in long. */
+    if (expand->left < -(long)V9X_NV34_COORD_MAX ||
+        expand->left + (long)width > (long)V9X_NV34_COORD_MAX + 1l ||
+        expand->height > V9X_NV34_COORD_MAX ||
+        expand->top + expand->height > V9X_NV34_COORD_MAX + 1ul ||
+        expand->clip_left > V9X_NV34_COORD_MAX ||
+        expand->clip_right > V9X_NV34_COORD_MAX + 1ul ||
+        (long)expand->clip_left < expand->left ||
+        expand->clip_top < expand->top ||
+        (long)expand->clip_right > expand->left + (long)width ||
+        expand->clip_bottom > expand->top + expand->height ||
+        expand->clip_left >= expand->clip_right ||
+        expand->clip_top >= expand->clip_bottom ||
+        v9x_nv34_rect_end(expand->limit_bytes, expand->offset,
+                          expand->pitch_bytes, expand->bytes_per_pixel,
+                          expand->clip_left, expand->clip_top,
+                          expand->clip_right - expand->clip_left,
+                          expand->clip_bottom - expand->clip_top) == 0ul) {
+        return V9X_STATUS_UNSUPPORTED;
+    }
+    /* The pixel alone; at 32 bpp X8R8G8B8, as the ROP builder. */
+    mask = expand->bytes_per_pixel == 1ul ? 0x000000fful
+         : expand->bytes_per_pixel == 2ul ? 0x0000fffful : 0x00fffffful;
+    clip_0 = (expand->clip_top << 16) | expand->clip_left;
+    clip_1 = (expand->clip_bottom << 16) | expand->clip_right;
+
+    op->count = 0ul;
+    v9x_nv34_put(op, v9x_nv34_header(V9X_NV34_SURFACE_FORMAT, 4ul));
+    v9x_nv34_put(op, surface);
+    v9x_nv34_put(op, expand->pitch_bytes | (expand->pitch_bytes << 16));
+    v9x_nv34_put(op, expand->offset);
+    v9x_nv34_put(op, expand->offset);
+    v9x_nv34_put(op, v9x_nv34_header(V9X_NV34_RECT_FORMAT, 1ul));
+    v9x_nv34_put(op, rect);
+    v9x_nv34_put(op, v9x_nv34_header(V9X_NV34_RECT_MONO_FORMAT, 1ul));
+    v9x_nv34_put(op, V9X_NV34_MONO_CGA6);
+    if (expand->transparent != 0ul) {
+        v9x_nv34_put(op, v9x_nv34_header(V9X_NV34_EXPAND_ONE_CLIP, 5ul));
+        v9x_nv34_put(op, clip_0);
+        v9x_nv34_put(op, clip_1);
+        v9x_nv34_put(op, expand->foreground & mask);
+        v9x_nv34_put(op, (expand->height << 16) | width);
+    } else {
+        v9x_nv34_put(op, v9x_nv34_header(V9X_NV34_EXPAND_TWO_CLIP, 7ul));
+        v9x_nv34_put(op, clip_0);
+        v9x_nv34_put(op, clip_1);
+        v9x_nv34_put(op, expand->background & mask);
+        v9x_nv34_put(op, expand->foreground & mask);
+        v9x_nv34_put(op, (expand->height << 16) | width);
+        v9x_nv34_put(op, (expand->height << 16) | width);
+    }
+    v9x_nv34_put(op, (expand->top << 16) |
+                     ((unsigned long)expand->left & 0x0000fffful));
+    return V9X_STATUS_OK;
+}
+
+/*
  * The pattern object's methods (envytools graph/2d/pattern.rst, NV4_PATTERN
  * on subchannel 2): TYPE 2 selects the colour pattern, 64 cells in raster
  * order, loaded through the method array for the depth's format.
