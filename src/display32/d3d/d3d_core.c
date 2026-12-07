@@ -964,6 +964,8 @@ static int v9x_d3d_context_stage0_modulate2x(const V9X_D3D_ENGINE_OPS *ops,
  * draws_no_handle and draws_handle_unresolved counters count batches from
  * here on (docs\plans\opengl-1.1-icd.md, Phase 1b).
  */
+static int v9x_d3d_target_alpha(const V9X_DD_SURFACE_LCL *target);
+
 static void v9x_d3d_describe_draw(const V9X_D3D_ENGINE_OPS *ops,
                                   V9X_D3D_CONTEXT *context,
                                   V9X_R3D_DRAW *draw)
@@ -976,6 +978,8 @@ static void v9x_d3d_describe_draw(const V9X_D3D_ENGINE_OPS *ops,
     draw->target.height = context->height;
     draw->target.format = context->target_format;
     draw->target.object = context->target;
+    /* An A8R8G8B8 target on an engine that keeps its alpha. */
+    draw->target_alpha = v9x_d3d_target_alpha(context->target) ? 1ul : 0ul;
     draw->depth.offset = context->depth_offset;
     draw->depth.pitch = context->depth_pitch;
     draw->depth.width = context->width;
@@ -8162,13 +8166,23 @@ static void v9x_d3d_ddi7_set_target(V9X_D3D_CONTEXT *context,
                   (V9X_DD_SURFACE_LCL *)target->surface, target_handle),
               depth != 0 ? (V9X_DD_SURFACE_LCL *)depth->surface : 0,
               depth_handle != 0ul);
+    /*
+     * The handles are what the application asked for, kept whether or not
+     * this pair binds. At DDI 9 SETDEPTHSTENCIL and SETRENDERTARGET2 each
+     * change one: an application that switches to a smaller texture target
+     * sets its smaller depth first, which with the back buffer still the
+     * target is a pair that cannot bind. Dropped, the new depth was lost
+     * and the texture target was then paired with the old one (3DMark03
+     * on the R7 250: 268 setrt-refused, every one the back buffer with a
+     * new depth). The context keeps drawing to the last pair that bound
+     * until one does.
+     */
+    context->ddi9_target = target_handle;
+    context->ddi9_depth = depth_handle;
     if (!set) {
         v9x_d3d_ddi7_log("setrt-refused", target_handle, depth_handle, 0ul,
                          0ul);
-        return;
     }
-    context->ddi9_target = target_handle;
-    context->ddi9_depth = depth_handle;
 }
 
 static int v9x_d3d_dp2_dx7(void *opaque, v9x_u32 op, v9x_u32 count,

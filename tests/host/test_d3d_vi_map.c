@@ -425,6 +425,16 @@ static void test_blend(void)
     CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
     CHECK(out.blend_control == v9x_vi_3d_blend(V9X_VI_BLEND_ONE,
                                                V9X_VI_BLEND_ZERO));
+    /* An A8R8G8B8 target keeps its alpha (target_alpha): the factors read
+     * it, CB_BLEND's DST_ALPHA (6) and ONE_MINUS_DST_ALPHA (7), Mesa's
+     * sid.h V_028780_BLEND_*. */
+    draw.target_alpha = 1ul;
+    CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.blend_control == v9x_vi_3d_blend(0x06ul, 0x07ul));
+    CHECK(out.blend_control == v9x_vi_3d_blend(
+                                   V9X_VI_BLEND_DST_ALPHA,
+                                   V9X_VI_BLEND_ONE_MINUS_DST_ALPHA));
+    draw.target_alpha = 0ul;
     /* BOTHSRCALPHA as the source sets both, the destination ignored;
      * BOTHINVSRCALPHA the inverse pair; neither is a destination. */
     draw.src_blend = V9X_R3D_BLEND_BOTHSRCALPHA;
@@ -861,6 +871,18 @@ static void test_color_write(void)
     draw.color_write_off = 7ul;
     CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
     CHECK(out.target_mask_none == 1ul);
+    /* An A8R8G8B8 target writes its alpha too (bit 3), and alpha alone
+     * off then takes it away; RGB off leaves alpha written. */
+    base_draw(&draw);
+    draw.target_alpha = 1ul;
+    CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.target_mask == 0xful && out.target_mask_none == 0ul);
+    draw.color_write_off = 8ul;
+    CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.target_mask == 0x7ul);
+    draw.color_write_off = 7ul;
+    CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.target_mask == 0x8ul && out.target_mask_none == 0ul);
     /* RGB565 keeps its fourth bit, as an explicit draw's mask does. */
     base_draw(&draw);
     draw.target.format = V9X_R3D_FORMAT_RGB565;

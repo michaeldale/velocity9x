@@ -419,6 +419,11 @@ typedef struct v9x_r3d_draw {
     /* The stencil test (docs\plans\stencil-buffers.md); enable zero, and
      * every field with it, unless the depth surface has a stencil. */
     V9X_R3D_STENCIL stencil;
+    /* Nonzero when the XRGB8888-layout target keeps an alpha (A8R8G8B8,
+     * framebuffer alpha) on an engine with limits.alpha_targets: its alpha
+     * is written and DESTALPHA reads it. Zero - every other target and
+     * every caller that clears the draw - is Direct3D's alpha of one. */
+    v9x_u32 target_alpha;
 } V9X_R3D_DRAW;
 
 /*

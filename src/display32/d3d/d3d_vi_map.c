@@ -5,9 +5,10 @@
 #include "velocity9x/r3d_abi.h"
 #include "velocity9x/vi_shader.h"
 
-/* The target's bytes per pixel and CB format; 0 for a format not drawn. */
-static v9x_u32 v9x_d3d_vi_target(v9x_u32 format, v9x_u32 *cb_format,
-                                 v9x_u32 *mask)
+/* The target's bytes per pixel and CB format; 0 for a format not drawn.
+ * alpha: an A8R8G8B8 target (V9X_R3D_DRAW.target_alpha). */
+static v9x_u32 v9x_d3d_vi_target(v9x_u32 format, v9x_u32 alpha,
+                                 v9x_u32 *cb_format, v9x_u32 *mask)
 {
     if (format == V9X_R3D_FORMAT_RGB565) {
         *cb_format = V9X_VI_CB_FORMAT_5_6_5;
@@ -16,9 +17,10 @@ static v9x_u32 v9x_d3d_vi_target(v9x_u32 format, v9x_u32 *cb_format,
     }
     if (format == V9X_R3D_FORMAT_XRGB8888) {
         /* The X byte is not the application's to have drawn: alpha
-         * writes off, as Cedar's and Gen3's. */
+         * writes off, as Cedar's and Gen3's - unless the target is
+         * A8R8G8B8, whose alpha is (framebuffer alpha). */
         *cb_format = V9X_VI_CB_FORMAT_8_8_8_8;
-        *mask = 0x7ul;
+        *mask = alpha != 0ul ? 0xful : 0x7ul;
         return 4ul;
     }
     return 0ul;
@@ -176,20 +178,22 @@ static v9x_u32 v9x_d3d_vi_unorm(v9x_u32 field, v9x_u32 max)
     return v9x_d3d_vi_float_bits((float)(long)field / (float)(long)max);
 }
 
-/* Direct3D's blend factors to CB_BLEND0_CONTROL's. No target here keeps
- * alpha (v9x_d3d_vi_target writes XRGB8888's off; RGB565 has none), so a
- * destination alpha is the 1 Direct3D gives such a target: DESTALPHA is
- * ONE and INVDESTALPHA ZERO (slice 5f1). SRCALPHASAT is a source factor
- * only; BOTH* are handled by the caller; BLENDFACTOR is the constant
- * colour. */
-static int v9x_d3d_vi_factor(v9x_u32 factor, int source, v9x_u32 *code)
+/* Direct3D's blend factors to CB_BLEND0_CONTROL's. A target without
+ * alpha (XRGB8888, whose alpha writes are off, or RGB565) has the 1
+ * Direct3D gives it: DESTALPHA is ONE and INVDESTALPHA ZERO (slice 5f1).
+ * An A8R8G8B8 target (alpha) keeps its alpha and the factors read it.
+ * SRCALPHASAT is a source factor only; BOTH* are handled by the caller;
+ * BLENDFACTOR is the constant colour. */
+static int v9x_d3d_vi_factor(v9x_u32 factor, int source, v9x_u32 alpha,
+                             v9x_u32 *code)
 {
     switch (factor) {
     case V9X_R3D_BLEND_DESTALPHA:
-        *code = V9X_VI_BLEND_ONE;
+        *code = alpha != 0ul ? V9X_VI_BLEND_DST_ALPHA : V9X_VI_BLEND_ONE;
         return 1;
     case V9X_R3D_BLEND_INVDESTALPHA:
-        *code = V9X_VI_BLEND_ZERO;
+        *code = alpha != 0ul ? V9X_VI_BLEND_ONE_MINUS_DST_ALPHA
+                             : V9X_VI_BLEND_ZERO;
         return 1;
     case V9X_R3D_BLEND_BLENDFACTOR:
         *code = V9X_VI_BLEND_CONSTANT_COLOR;
@@ -688,7 +692,8 @@ v9x_u32 v9x_d3d_vi_map_draw(const V9X_R3D_DRAW *draw,
 
     /* The target: linear aligned, rows of whole 64 bytes and whole 8-pixel
      * tiles, its base on 256 bytes, its slice whole 64-pixel tiles. */
-    bytes_per_pixel = v9x_d3d_vi_target(draw->target.format, &out->format,
+    bytes_per_pixel = v9x_d3d_vi_target(draw->target.format,
+                                        draw->target_alpha, &out->format,
                                         &out->target_mask);
     if (bytes_per_pixel == 0ul || draw->target.width == 0ul ||
         draw->target.height == 0ul ||
@@ -801,7 +806,8 @@ v9x_u32 v9x_d3d_vi_map_draw(const V9X_R3D_DRAW *draw,
 
     /* COLORWRITEENABLE: the channels left alone come off the B, G, R bits
      * (memory order, as an explicit draw's); all three off is no write.
-     * Alpha is not written here whatever it says. */
+     * Alpha is written only to an A8R8G8B8 target, and there ALPHA off
+     * takes it away and it alone is still a write. */
     if ((draw->color_write_off & V9X_D3D_VI_WRITE_RED) != 0ul) {
         out->target_mask &= ~V9X_D3D_VI_CB_MASK_R;
     }
@@ -811,7 +817,14 @@ v9x_u32 v9x_d3d_vi_map_draw(const V9X_R3D_DRAW *draw,
     if ((draw->color_write_off & V9X_D3D_VI_WRITE_BLUE) != 0ul) {
         out->target_mask &= ~V9X_D3D_VI_CB_MASK_B;
     }
-    if ((out->target_mask & 0x7ul) == 0ul) {
+    if (draw->target_alpha != 0ul &&
+        draw->target.format == V9X_R3D_FORMAT_XRGB8888 &&
+        (draw->color_write_off & V9X_D3D_VI_WRITE_ALPHA) != 0ul) {
+        out->target_mask &= ~V9X_D3D_VI_CB_MASK_A;
+    }
+    if ((out->target_mask & 0x7ul) == 0ul &&
+        (draw->target_alpha == 0ul ||
+         (out->target_mask & V9X_D3D_VI_CB_MASK_A) == 0ul)) {
         out->target_mask_none = 1ul;
     }
 
@@ -823,6 +836,9 @@ v9x_u32 v9x_d3d_vi_map_draw(const V9X_R3D_DRAW *draw,
      * fixed-function PS exports; a shader draw exports R G B A and
      * exchanges red and blue (d3d_vi.c). */
     if (draw->blend_enable != 0ul) {
+        v9x_u32 alpha = draw->target_alpha != 0ul &&
+                                draw->target.format == V9X_R3D_FORMAT_XRGB8888
+                            ? 1ul : 0ul;
         v9x_u32 src;
         v9x_u32 dst;
         v9x_u32 fcn;
@@ -833,8 +849,8 @@ v9x_u32 v9x_d3d_vi_map_draw(const V9X_R3D_DRAW *draw,
         } else if (draw->src_blend == V9X_R3D_BLEND_BOTHINVSRCALPHA) {
             src = V9X_VI_BLEND_ONE_MINUS_SRC_ALPHA;
             dst = V9X_VI_BLEND_SRC_ALPHA;
-        } else if (!v9x_d3d_vi_factor(draw->src_blend, 1, &src) ||
-                   !v9x_d3d_vi_factor(draw->dst_blend, 0, &dst)) {
+        } else if (!v9x_d3d_vi_factor(draw->src_blend, 1, alpha, &src) ||
+                   !v9x_d3d_vi_factor(draw->dst_blend, 0, alpha, &dst)) {
             return V9X_D3D_VI_REFUSE_BLEND;
         }
         switch (draw->blend_op) {

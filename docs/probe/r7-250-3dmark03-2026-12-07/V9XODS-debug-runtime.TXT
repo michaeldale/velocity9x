@@ -1,0 +1,1040 @@
+[V9xOds]Build=ods-capture-local
+Command="C:\Program Files\Futuremark\3DMark03\3DMark03.exe"
+[342] Direct3D9: :====> ENTER: DLLMAIN(01d415d0): Process Attach: fffaf0c5, tid=fffaf699
+[343] 
+[346] Direct3D9: :====> EXIT: DLLMAIN(01d415d0): Process Attach: fffaf0c5
+[346] 
+[347] Direct3D9: (INFO) :Direct3D9 Debug Runtime selected.
+[347] 
+[349] Direct3D9: :createDC(\\.\Display1)
+[350] 
+[433] Direct3D9: :DeleteDC 0xee6
+[434] 
+[435] D3D9 Helper: Enhanced D3DDebugging disabled; Application was not compiled with D3D_DEBUG_INFO
+[435] Direct3D9: :createDC(\\.\Display1)
+[435] 
+[454] Direct3D9: :DeleteDC 0xee6
+[455] 
+[456] Direct3D9: (WARN) :The reference driver cannot be found. GetAdapterCaps fails.
+[456] 
+[66426] Direct3D9: (INFO) :Direct3D9 Debug Runtime selected.
+[66427] 
+[66427] Direct3D9: :createDC(\\.\Display1)
+[66428] 
+[66475] Direct3D9: :DeleteDC 0x10b6
+[66476] 
+[66476] D3D9 Helper: Enhanced D3DDebugging disabled; Application was not compiled with D3D_DEBUG_INFO
+[66478] Direct3D9: :createDC(\\.\Display1)
+[66479] 
+[66499] Direct3D9: :DeleteDC 0x10b6
+[66500] 
+[66500] Direct3D9: :createDC(\\.\Display1)
+[66501] 
+[66523] Direct3D9: (INFO) :======================= Hal SWVP device selected
+[66523] 
+[66528] Direct3D9: (INFO) :HalDevice Driver Style 8
+[66528] 
+[66559] Direct3D9: (INFO) :Detected Win98
+[66559] 
+[66564] Direct3D9: (INFO) :Using P4 PSGP
+[66565] 
+[66574] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 23
+[66575] 
+[67202] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 15
+[67203] 
+[67203] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 27
+[67203] 
+[67204] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 19
+[67204] 
+[67205] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 20
+[67205] 
+[67205] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 22
+[67206] 
+[67207] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 1
+[67207] 
+[67208] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 1
+[67208] 
+[67208] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 2
+[67209] 
+[67209] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 11
+[67209] 
+[67209] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 24
+[67210] 
+[67210] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 1, State: 1
+[67210] 
+[67211] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 1, State: 4
+[67211] 
+[67211] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 1, State: 11
+[67212] 
+[67212] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 2
+[67212] 
+[67212] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 5
+[67213] 
+[67224] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 24
+[67224] 
+[81242] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 168
+[81242] 
+[81246] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 1, State: 24
+[81247] 
+[81247] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 2, State: 1
+[81248] 
+[81248] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 2, State: 4
+[81248] 
+[81249] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 2, State: 11
+[81249] 
+[81301] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 136
+[81301] 
+[82273] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 8
+[82274] 
+[82288] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 28
+[82288] 
+[82289] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 29
+[82289] 
+[82289] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 28
+[82290] 
+[124855] Direct3D9: :DeleteDC 0x10b6
+[124856] 
+[124866] Direct3D9: (INFO) :Direct3D9 Debug Runtime selected.
+[124867] 
+[124867] Direct3D9: :createDC(\\.\Display1)
+[124868] 
+[124913] Direct3D9: :DeleteDC 0x10c2
+[124914] 
+[124914] D3D9 Helper: Enhanced D3DDebugging disabled; Application was not compiled with D3D_DEBUG_INFO
+[124915] Direct3D9: :createDC(\\.\Display1)
+[124916] 
+[124937] Direct3D9: :DeleteDC 0x10c2
+[124937] 
+[124938] Direct3D9: :createDC(\\.\Display1)
+[124938] 
+[124958] Direct3D9: (INFO) :======================= Hal SWVP device selected
+[124958] 
+[124959] Direct3D9: (INFO) :HalDevice Driver Style 8
+[124959] 
+[124960] Direct3D9: (INFO) :Detected Win98
+[124960] 
+[124961] Direct3D9: (INFO) :Using P4 PSGP
+[124961] 
+[124962] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 23
+[124962] 
+[125355] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 15
+[125355] 
+[125355] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 27
+[125356] 
+[125356] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 19
+[125357] 
+[125357] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 20
+[125357] 
+[125358] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 22
+[125358] 
+[125358] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 1
+[125358] 
+[125359] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 1
+[125359] 
+[125359] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 2
+[125360] 
+[125360] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 11
+[125360] 
+[125361] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 24
+[125361] 
+[125361] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 1, State: 1
+[125361] 
+[125362] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 1, State: 4
+[125362] 
+[125362] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 1, State: 11
+[125363] 
+[125363] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 2
+[125363] 
+[125364] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 5
+[125364] 
+[125369] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 24
+[125370] 
+[138475] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 168
+[138476] 
+[138476] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 1, State: 1
+[138477] 
+[138477] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 1, State: 2
+[138477] 
+[138478] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 1, State: 24
+[138478] 
+[138478] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 2, State: 1
+[138479] 
+[138479] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 2, State: 4
+[138479] 
+[138480] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 2, State: 11
+[138480] 
+[138494] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 186
+[138496] 
+[138496] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 188
+[138496] 
+[138497] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 189
+[138497] 
+[138497] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 53
+[138498] 
+[138498] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 55
+[138498] 
+[138499] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 56
+[138499] 
+[138539] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 2, State: 1
+[138539] 
+[138539] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 2, State: 2
+[138540] 
+[138540] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 2, State: 24
+[138540] 
+[138549] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 3, State: 11
+[138550] 
+[138550] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 3, State: 24
+[138551] 
+[138551] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 4, State: 11
+[138551] 
+[138552] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 4, State: 24
+[138552] 
+[138552] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 5, State: 11
+[138553] 
+[138553] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 5, State: 24
+[138554] 
+[138554] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 6, State: 1
+[138554] 
+[138555] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 6, State: 4
+[138555] 
+[138556] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 6, State: 11
+[138556] 
+[138557] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 152
+[138557] 
+[138677] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 136
+[138678] 
+[139283] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 1, State: 5
+[139284] 
+[141143] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 8
+[141144] 
+[141222] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 28
+[141223] 
+[141223] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 29
+[141224] 
+[141224] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 28
+[141225] 
+[215358] Direct3D9: :DeleteDC 0x10c2
+[215359] 
+[215368] Direct3D9: (INFO) :Direct3D9 Debug Runtime selected.
+[215369] 
+[215369] Direct3D9: :createDC(\\.\Display1)
+[215369] 
+[215418] Direct3D9: :DeleteDC 0x10b6
+[215419] 
+[215419] D3D9 Helper: Enhanced D3DDebugging disabled; Application was not compiled with D3D_DEBUG_INFO
+[215429] Direct3D9: :createDC(\\.\Display1)
+[215435] 
+[215456] Direct3D9: :DeleteDC 0x10b6
+[215456] 
+[215457] Direct3D9: :createDC(\\.\Display1)
+[215457] 
+[215476] Direct3D9: (INFO) :======================= Hal SWVP device selected
+[215477] 
+[215477] Direct3D9: (INFO) :HalDevice Driver Style 8
+[215477] 
+[215478] Direct3D9: (INFO) :Detected Win98
+[215479] 
+[215479] Direct3D9: (INFO) :Using P4 PSGP
+[215479] 
+[215480] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 23
+[215480] 
+[215862] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 15
+[215862] 
+[215862] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 27
+[215863] 
+[215863] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 19
+[215863] 
+[215863] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 20
+[215864] 
+[215864] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 22
+[215864] 
+[215865] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 1
+[215865] 
+[215865] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 1
+[215866] 
+[215866] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 2
+[215866] 
+[215867] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 11
+[215867] 
+[215867] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 24
+[215867] 
+[215868] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 1, State: 1
+[215868] 
+[215868] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 1, State: 4
+[215869] 
+[215869] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 1, State: 11
+[215869] 
+[215870] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 2
+[215870] 
+[215870] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 5
+[215871] 
+[215876] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 24
+[215877] 
+[231470] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 168
+[231471] 
+[231471] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 1, State: 1
+[231472] 
+[231472] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 1, State: 2
+[231472] 
+[231473] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 1, State: 24
+[231473] 
+[231473] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 2, State: 1
+[231474] 
+[231474] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 2, State: 4
+[231474] 
+[231475] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 2, State: 11
+[231475] 
+[231483] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 2, State: 24
+[231484] 
+[231484] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 3, State: 1
+[231484] 
+[231485] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 3, State: 4
+[231485] 
+[231485] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 3, State: 11
+[231486] 
+[231504] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 186
+[231504] 
+[231504] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 188
+[231505] 
+[231505] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 189
+[231505] 
+[231506] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 53
+[231506] 
+[231506] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 55
+[231507] 
+[231507] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 56
+[231507] 
+[231538] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 3, State: 24
+[231539] 
+[231539] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 4, State: 11
+[231539] 
+[231540] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 4, State: 24
+[231540] 
+[231540] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 5, State: 11
+[231541] 
+[231541] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 5, State: 24
+[231542] 
+[231542] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 6, State: 1
+[231542] 
+[231543] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 6, State: 4
+[231543] 
+[231543] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 6, State: 11
+[231544] 
+[231555] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 152
+[231556] 
+[231684] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 136
+[231684] 
+[236530] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[236531] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[236898] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 8
+[236899] 
+[236966] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 28
+[236966] 
+[236967] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 29
+[236967] 
+[236968] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 28
+[236968] 
+[245896] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[245897] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[245984] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[245985] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[246084] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[246084] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[246192] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[246193] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[246284] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[246285] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[246383] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[246383] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[246484] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[246484] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[246584] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[246584] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[246683] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[246684] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[246786] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[246787] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[246884] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[246885] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[246984] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[246984] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[247083] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[247084] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[247186] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[247186] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[247298] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[247298] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[247383] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[247384] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[247484] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[247484] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[247584] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[247585] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[247684] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[247684] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[247784] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[247784] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[247890] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[247891] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[247984] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[247985] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[248084] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[248084] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[248184] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[248185] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[248286] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[248287] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[248399] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[248399] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[248500] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[248501] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[248600] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[248601] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[248701] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[248701] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[248800] Direct3D9: VS->PS Linker: X1029: (Warning) Based on pixel shader texture addressing instruction operating on sampler [2], and dimensions of texture currently set at that sampler, the vertex shader is expected to output texcoord2.xy.  However the current vertex shader only outputs texcoord2.x. 
+[248801] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[309186] Direct3D9: :DeleteDC 0x10b6
+[309188] 
+[309198] Direct3D9: (INFO) :Direct3D9 Debug Runtime selected.
+[309198] 
+[309198] Direct3D9: :createDC(\\.\Display1)
+[309199] 
+[309245] Direct3D9: :DeleteDC 0xf06
+[309246] 
+[309246] D3D9 Helper: Enhanced D3DDebugging disabled; Application was not compiled with D3D_DEBUG_INFO
+[309247] Direct3D9: :createDC(\\.\Display1)
+[309248] 
+[309269] Direct3D9: :DeleteDC 0xf06
+[309270] 
+[309270] Direct3D9: :createDC(\\.\Display1)
+[309270] 
+[309289] Direct3D9: (INFO) :======================= Hal SWVP device selected
+[309290] 
+[309290] Direct3D9: (INFO) :HalDevice Driver Style 8
+[309290] 
+[309291] Direct3D9: (INFO) :Detected Win98
+[309291] 
+[309292] Direct3D9: (INFO) :Using P4 PSGP
+[309292] 
+[309293] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 23
+[309293] 
+[309680] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 15
+[309681] 
+[309681] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 27
+[309681] 
+[309681] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 19
+[309682] 
+[309682] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 20
+[309682] 
+[309683] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 22
+[309683] 
+[309683] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 1
+[309684] 
+[309684] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 1
+[309684] 
+[309685] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 2
+[309685] 
+[309685] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 11
+[309685] 
+[309686] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 24
+[309686] 
+[309686] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 1, State: 1
+[309687] 
+[309687] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 1, State: 4
+[309687] 
+[309688] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 1, State: 11
+[309688] 
+[309688] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 2
+[309688] 
+[309689] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 5
+[309689] 
+[309694] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 24
+[309695] 
+[331554] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 1, State: 1
+[331554] 
+[331555] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 1, State: 2
+[331555] 
+[331555] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 1, State: 24
+[331556] 
+[331556] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 2, State: 1
+[331556] 
+[331557] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 2, State: 2
+[331557] 
+[331557] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 2, State: 11
+[331558] 
+[331558] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 2, State: 24
+[331558] 
+[331559] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 3, State: 1
+[331559] 
+[331559] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 3, State: 4
+[331559] 
+[331560] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 3, State: 11
+[331560] 
+[331570] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 3, State: 1
+[331571] 
+[331571] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 3, State: 2
+[331571] 
+[331572] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 3, State: 24
+[331572] 
+[331572] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 4, State: 1
+[331573] 
+[331573] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 4, State: 2
+[331573] 
+[331574] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 4, State: 11
+[331574] 
+[331574] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 4, State: 24
+[331575] 
+[331575] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 5, State: 1
+[331575] 
+[331576] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 5, State: 2
+[331576] 
+[331576] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 5, State: 11
+[331577] 
+[331577] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 5, State: 24
+[331577] 
+[331578] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 6, State: 1
+[331578] 
+[331579] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 6, State: 4
+[331579] 
+[331579] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 6, State: 11
+[331580] 
+[331642] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 168
+[331642] 
+[332186] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[332187] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[332188] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 136
+[332189] 
+[332291] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[332949] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[333934] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[334743] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[335807] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[335979] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[335980] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[335980] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[336081] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[336082] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[336151] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 8
+[336151] 
+[336198] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[336198] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[336199] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 28
+[336199] 
+[336200] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 29
+[336200] 
+[336200] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 28
+[336201] 
+[336313] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[336314] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[336439] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[336440] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[336562] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[336563] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[336678] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[336679] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[336795] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[336796] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[336921] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[336922] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[337051] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[337052] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[337163] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[337164] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[337278] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[337278] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[337395] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[337396] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[337522] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[337523] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[337649] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[337650] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[337762] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[337763] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[337878] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[337878] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[337994] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[337995] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[338123] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[338124] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[338249] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[338249] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[338361] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[338362] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[338478] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[338479] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[338604] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[338609] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[338728] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[338729] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[338844] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[338845] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[338960] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[338960] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[339077] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[339078] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[339208] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[339210] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[339331] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[339331] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[339445] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[339446] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[339561] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[339562] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[339683] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[339687] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[339815] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[339815] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[339928] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[339929] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[340045] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[340045] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[340161] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[340163] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[340291] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[340291] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[340394] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[340395] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[340475] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[340476] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[340559] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[340560] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[340642] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[340643] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[340727] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[340728] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[340825] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[340826] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[340909] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[340910] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[340993] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[340994] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[341077] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[341078] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[341160] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[341161] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[341246] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[341247] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[341329] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[341339] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[341427] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[341428] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[341514] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[341515] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[341593] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[341594] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[341678] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[341679] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[341762] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[341763] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[341845] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[341846] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[341944] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[341945] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[342053] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[342054] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[342166] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[342167] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[342285] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[342287] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[342404] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[342413] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[342541] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[342541] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[342672] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[342673] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[342806] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[342807] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[342964] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[342979] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[343146] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[343147] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[343394] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[343395] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[343730] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[343730] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[344263] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[344264] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[345092] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[345092] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[346173] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[346174] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[347276] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[347277] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[348393] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[348393] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[348578] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[348581] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[348581] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[348755] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[348756] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[348756] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[348921] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[348922] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[348922] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[349092] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[349093] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[349093] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[349284] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[349284] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[349285] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[350351] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[351416] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[352461] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[353529] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[354320] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[355069] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[355749] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[356416] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[357061] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[357654] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[358207] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[358754] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[359287] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[359797] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[360280] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[360722] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[361166] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[361595] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[362040] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[362461] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[362880] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[363284] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[363675] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[364033] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[364382] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[364698] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[364994] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[365309] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[365600] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[365867] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[366132] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[366341] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[366536] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[366765] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[366953] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[367116] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[367326] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[367496] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[367691] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[367861] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[368007] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[368154] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[368259] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[368377] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[368478] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[368578] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[369566] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[370539] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[371489] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[372470] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[373444] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[374429] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[375413] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[376089] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[376719] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[377356] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[377989] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[378621] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[379256] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[379897] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[380517] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[381160] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[381789] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[382424] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[383086] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[383183] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[383284] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[383379] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[383478] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[383578] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[383685] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[383778] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[383883] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[384117] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[384253] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[384373] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[384466] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[384573] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[384720] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[384843] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[384969] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[385083] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[385182] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[385282] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[385397] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[385497] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[385599] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[385698] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[385798] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[385913] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[386015] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[386114] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[386214] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[386316] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[386417] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[386531] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[386632] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[386731] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[386834] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[386934] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[387050] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[387153] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[387251] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[387351] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[387451] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[387554] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[387668] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[387768] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[387868] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[387967] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[388074] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[388185] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[388287] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[388390] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[388492] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[388616] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[388731] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[388840] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[388941] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[389058] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[389190] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[389294] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[389408] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[389525] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[389642] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[389767] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[389882] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[389992] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[390109] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[390226] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[390359] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[390476] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[390594] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[391199] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[391199] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[391802] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[391803] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[392412] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[392415] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[393025] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[393026] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[393640] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[393641] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[394250] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[394250] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[394901] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[394902] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[395523] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[395524] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[396147] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[396148] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[396787] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[396788] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[397459] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[397460] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[398129] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[398129] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[398782] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[398783] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[399451] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[399452] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[400124] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[400125] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[400827] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[400827] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[401519] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[401520] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[402204] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[402205] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[402929] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[402929] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[403640] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[403641] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[404336] Direct3D9: VS->PS Linker: X1034: (Warning) Current pixel shader declares input color v0.xyzw. However the current vertex shader only outputs oD0.xyz.
+[404337] Direct3D9: VS->PS Linker: X1032: (Warning) Current pixel shader declares input texture coordinate t2.xyzw. However the current vertex shader only outputs texcoord2.xyz.
+[404466] Direct3D9: :DeleteDC 0xf06
+[404467] 
+[404475] Direct3D9: (INFO) :Direct3D9 Debug Runtime selected.
+[404476] 
+[404476] Direct3D9: :createDC(\\.\Display1)
+[404477] 
+[404522] Direct3D9: :DeleteDC 0x10c6
+[404523] 
+[404523] D3D9 Helper: Enhanced D3DDebugging disabled; Application was not compiled with D3D_DEBUG_INFO
+[404524] Direct3D9: :createDC(\\.\Display1)
+[404525] 
+[404545] Direct3D9: :DeleteDC 0x10c6
+[404545] 
+[404546] Direct3D9: :createDC(\\.\Display1)
+[404547] 
+[404572] Direct3D9: (INFO) :======================= Hal SWVP device selected
+[404573] 
+[404573] Direct3D9: (INFO) :HalDevice Driver Style 8
+[404573] 
+[404954] Direct3D9: (INFO) :Detected Win98
+[404955] 
+[404955] Direct3D9: (INFO) :Using P4 PSGP
+[404955] 
+[404956] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 23
+[404956] 
+[405337] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 15
+[405345] 
+[405345] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 27
+[405346] 
+[405346] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 19
+[405346] 
+[405347] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 20
+[405347] 
+[405347] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 22
+[405348] 
+[405348] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 1
+[405348] 
+[405349] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 1
+[405349] 
+[405349] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 2
+[405349] 
+[405350] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 11
+[405350] 
+[405350] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 24
+[405351] 
+[405351] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 1, State: 1
+[405351] 
+[405352] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 1, State: 4
+[405352] 
+[405352] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 1, State: 11
+[405353] 
+[405353] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 2
+[405353] 
+[405353] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 5
+[405354] 
+[405358] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 24
+[405358] 
+[417678] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 168
+[417679] 
+[417681] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 1, State: 24
+[417681] 
+[417682] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 2, State: 1
+[417682] 
+[417682] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 2, State: 4
+[417683] 
+[417683] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 2, State: 11
+[417683] 
+[417714] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 136
+[417716] 
+[418613] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 8
+[418614] 
+[418627] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 28
+[418627] 
+[418628] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 29
+[418628] 
+[418628] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 28
+[418629] 
+[461541] Direct3D9: :DeleteDC 0x10c6
+[461543] 
+[461549] Direct3D9: (INFO) :Direct3D9 Debug Runtime selected.
+[461550] 
+[461550] Direct3D9: :createDC(\\.\Display1)
+[461550] 
+[461597] Direct3D9: :DeleteDC 0xf06
+[461598] 
+[461598] D3D9 Helper: Enhanced D3DDebugging disabled; Application was not compiled with D3D_DEBUG_INFO
+[461599] Direct3D9: :createDC(\\.\Display1)
+[461599] 
+[461619] Direct3D9: :DeleteDC 0xf06
+[461619] 
+[461620] Direct3D9: :createDC(\\.\Display1)
+[461620] 
+[461639] Direct3D9: (INFO) :======================= Hal SWVP device selected
+[461639] 
+[461640] Direct3D9: (INFO) :HalDevice Driver Style 8
+[461640] 
+[462000] Direct3D9: (INFO) :Detected Win98
+[462001] 
+[462001] Direct3D9: (INFO) :Using P4 PSGP
+[462001] 
+[462002] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 23
+[462002] 
+[462380] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 15
+[462382] 
+[462382] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 27
+[462382] 
+[462383] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 19
+[462383] 
+[462383] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 20
+[462384] 
+[462384] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 22
+[462384] 
+[462385] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 1
+[462385] 
+[462385] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 1
+[462386] 
+[462386] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 2
+[462386] 
+[462387] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 11
+[462387] 
+[462387] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 24
+[462388] 
+[462388] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 1, State: 1
+[462388] 
+[462388] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 1, State: 4
+[462389] 
+[462389] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 1, State: 11
+[462389] 
+[462390] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 2
+[462390] 
+[462390] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 0, State: 5
+[462391] 
+[462395] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 24
+[462395] 
+[471063] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 168
+[471064] 
+[471066] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 1, State: 1
+[471066] 
+[471066] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 1, State: 2
+[471067] 
+[471067] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 1, State: 24
+[471067] 
+[471068] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 2, State: 1
+[471068] 
+[471069] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 2, State: 4
+[471069] 
+[471069] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 2, State: 11
+[471070] 
+[471077] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 2, State: 1
+[471078] 
+[471078] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 2, State: 2
+[471078] 
+[471079] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 2, State: 24
+[471079] 
+[471080] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 3, State: 1
+[471080] 
+[471080] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 3, State: 2
+[471081] 
+[471081] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 3, State: 11
+[471081] 
+[471082] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 3, State: 24
+[471082] 
+[471082] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 4, State: 1
+[471083] 
+[471083] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 4, State: 4
+[471083] 
+[471084] Direct3D9: (WARN) :Ignoring redundant SetTextureStageState. Stage: 4, State: 11
+[471084] 
+[471109] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 52
+[471110] 
+[471110] Direct3D9: (ERROR) :Stage 1 - Count in D3DTSS_TEXTURETRANSFORMFLAGS must be 0 when programmable pipeline is used
+[471110] 
+[471112] Direct3D9: (ERROR) :DrawIndexedPrimitive failed.
+[471112] 
+[471231] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 7
+[471232] 
+[471472] Direct3D9: :DeleteDC 0xf06
+[471477] 
+[522176] Direct3D9: :====> ENTER: DLLMAIN(01d415d0): Process Detach fffaf0c5, tid=fffaf699
+[522176] 
+[522176] Direct3D9: (INFO) :MemFini!
+[522177] 
+[522177] Direct3D9: :====> EXIT: DLLMAIN(01d415d0): Process Detach fffaf0c5
+[522178] 
+Result=EXITED code=0 ms=522181

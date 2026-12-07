@@ -32,6 +32,9 @@
 #define V9X_D3D_VI_WRITE_RED   1ul
 #define V9X_D3D_VI_WRITE_GREEN 2ul
 #define V9X_D3D_VI_WRITE_BLUE  4ul
+#define V9X_D3D_VI_WRITE_ALPHA 8ul
+/* CB_TARGET_MASK's alpha bit, written only to an A8R8G8B8 target. */
+#define V9X_D3D_VI_CB_MASK_A   8ul
 #define V9X_D3D_VI_CB_MASK_B   1ul
 #define V9X_D3D_VI_CB_MASK_G   2ul
 #define V9X_D3D_VI_CB_MASK_R   4ul

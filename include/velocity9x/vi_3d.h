@@ -474,6 +474,8 @@ void v9x_vi_z32_retile_band(const v9x_u32 *linear, v9x_u32 *tiled,
 #define V9X_VI_BLEND_ONE_MINUS_SRC_COLOR  0x03ul
 #define V9X_VI_BLEND_SRC_ALPHA            0x04ul
 #define V9X_VI_BLEND_ONE_MINUS_SRC_ALPHA  0x05ul
+#define V9X_VI_BLEND_DST_ALPHA            0x06ul
+#define V9X_VI_BLEND_ONE_MINUS_DST_ALPHA  0x07ul
 #define V9X_VI_BLEND_DST_COLOR            0x08ul
 #define V9X_VI_BLEND_ONE_MINUS_DST_COLOR  0x09ul
 #define V9X_VI_BLEND_SRC_ALPHA_SATURATE   0x0aul
