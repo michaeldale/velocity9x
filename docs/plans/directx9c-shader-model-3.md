@@ -816,7 +816,8 @@ Each step names its gate. A step that touches code ends with
 
 8. **Gen3: PS 2.0, SM2 only.** The netbook (GMA 950, LAN), then the
    GMA 900, G31 and GMA 3150 owners. No vertex shaders. Gate as step 4's
-   PS 2.0 gate.
+   PS 2.0 gate. Its own plan since 2026-12-07:
+   [`gen3-ps20-pixel-shaders.md`](gen3-ps20-pixel-shaders.md).
 
 Later, each its own plan: R5xx (X1300), Evergreen/Cayman (the VLIW
 compiler), NV50 when a card is fitted, Gen4 after its parked hangs,
