@@ -747,6 +747,20 @@ void v9x_nv34_3d_build_depth(struct v9x_nv34_3d_stream *stream,
     v9x_nv34_3d_word(stream, test ? 1ul : 0ul);
 }
 
+void v9x_nv34_3d_build_stencil(struct v9x_nv34_3d_stream *stream,
+                               const struct v9x_nv34_3d_stencil *stencil)
+{
+    v9x_nv34_3d_method(stream, M_STENCIL_ENABLE(0ul), 8ul);
+    v9x_nv34_3d_word(stream, stencil->enable ? 1ul : 0ul);
+    v9x_nv34_3d_word(stream, stencil->write_mask & 0xfful);
+    v9x_nv34_3d_word(stream, stencil->func);
+    v9x_nv34_3d_word(stream, stencil->ref & 0xfful);
+    v9x_nv34_3d_word(stream, stencil->read_mask & 0xfful);
+    v9x_nv34_3d_word(stream, stencil->fail);
+    v9x_nv34_3d_word(stream, stencil->zfail);
+    v9x_nv34_3d_word(stream, stencil->zpass);
+}
+
 void v9x_nv34_3d_build_clear(struct v9x_nv34_3d_stream *stream,
                              unsigned long buffers,
                              unsigned long depth_value,
@@ -951,6 +965,8 @@ void v9x_nv34_3d_build_alpha_test(struct v9x_nv34_3d_stream *stream,
 #define FFP_R_TEXEL             0ul
 #define FFP_R_RESULT            1ul
 #define FFP_R_SPECULAR          2ul
+#define FFP_R_TEXEL1            3ul     /* stage 1's texel */
+#define FFP_TEXCOORDS_TEX1      0x02ul
 #define FFP_MASK_RGB            0x07ul  /* x y z */
 #define FFP_MASK_A              0x08ul  /* w     */
 #define FFP_SWZ_XXXX            0x00ul
@@ -985,9 +1001,15 @@ static void v9x_nv34_ffp_clear(struct v9x_nv34_fp_insn *insn)
     }
 }
 
-/* One stage op into R1 under mask: arg texel R0, diffuse f[COL0]. */
+/*
+ * One stage op into R1 under mask: arg texel in register texel, the other
+ * argument (other_kind, other_index): diffuse f[COL0] for stage 0, R1
+ * (CURRENT) for stage 1.
+ */
 static v9x_status v9x_nv34_ffp_op(struct v9x_nv34_fp *fp, unsigned long op,
-                                  unsigned long mask)
+                                  unsigned long mask, unsigned long texel,
+                                  unsigned long other_kind,
+                                  unsigned long other_index)
 {
     struct v9x_nv34_fp_insn insn;
 
@@ -996,22 +1018,26 @@ static v9x_status v9x_nv34_ffp_op(struct v9x_nv34_fp *fp, unsigned long op,
     insn.mask = mask;
     switch (op) {
     case V9X_NV34_FFP_DIFFUSE:
+        if (other_kind == V9X_NV34_FP_SRC_TEMP &&
+            other_index == FFP_R_RESULT) {
+            return V9X_STATUS_OK;   /* CURRENT unchanged */
+        }
         insn.opcode = V9X_NV34_FP_OP_MOV;
-        v9x_nv34_ffp_src(&insn.src[0], V9X_NV34_FP_SRC_INPUT,
-                         V9X_NV34_FP_IN_COL0, V9X_NV34_FP_SWZ_XYZW);
+        v9x_nv34_ffp_src(&insn.src[0], other_kind, other_index,
+                         V9X_NV34_FP_SWZ_XYZW);
         break;
     case V9X_NV34_FFP_TEXTURE:
         insn.opcode = V9X_NV34_FP_OP_MOV;
-        v9x_nv34_ffp_src(&insn.src[0], V9X_NV34_FP_SRC_TEMP, FFP_R_TEXEL,
+        v9x_nv34_ffp_src(&insn.src[0], V9X_NV34_FP_SRC_TEMP, texel,
                          V9X_NV34_FP_SWZ_XYZW);
         break;
     case V9X_NV34_FFP_MODULATE:
     case V9X_NV34_FFP_MODULATE2X:
         insn.opcode = V9X_NV34_FP_OP_MUL;
-        v9x_nv34_ffp_src(&insn.src[0], V9X_NV34_FP_SRC_TEMP, FFP_R_TEXEL,
+        v9x_nv34_ffp_src(&insn.src[0], V9X_NV34_FP_SRC_TEMP, texel,
                          V9X_NV34_FP_SWZ_XYZW);
-        v9x_nv34_ffp_src(&insn.src[1], V9X_NV34_FP_SRC_INPUT,
-                         V9X_NV34_FP_IN_COL0, V9X_NV34_FP_SWZ_XYZW);
+        v9x_nv34_ffp_src(&insn.src[1], other_kind, other_index,
+                         V9X_NV34_FP_SWZ_XYZW);
         if (op == V9X_NV34_FFP_MODULATE2X) {
             v9x_status status = v9x_nv34_fp_emit(fp, &insn);
 
@@ -1034,20 +1060,20 @@ static v9x_status v9x_nv34_ffp_op(struct v9x_nv34_fp *fp, unsigned long op,
     case V9X_NV34_FFP_ADD:
         insn.opcode = V9X_NV34_FP_OP_ADD;
         insn.saturate = 1ul;
-        v9x_nv34_ffp_src(&insn.src[0], V9X_NV34_FP_SRC_TEMP, FFP_R_TEXEL,
+        v9x_nv34_ffp_src(&insn.src[0], V9X_NV34_FP_SRC_TEMP, texel,
                          V9X_NV34_FP_SWZ_XYZW);
-        v9x_nv34_ffp_src(&insn.src[1], V9X_NV34_FP_SRC_INPUT,
-                         V9X_NV34_FP_IN_COL0, V9X_NV34_FP_SWZ_XYZW);
+        v9x_nv34_ffp_src(&insn.src[1], other_kind, other_index,
+                         V9X_NV34_FP_SWZ_XYZW);
         break;
     case V9X_NV34_FFP_BLEND_TEXTURE_ALPHA:
-        /* LRP: texel.a * texel + (1 - texel.a) * diffuse. */
+        /* LRP: texel.a * texel + (1 - texel.a) * other. */
         insn.opcode = V9X_NV34_FP_OP_LRP;
-        v9x_nv34_ffp_src(&insn.src[0], V9X_NV34_FP_SRC_TEMP, FFP_R_TEXEL,
+        v9x_nv34_ffp_src(&insn.src[0], V9X_NV34_FP_SRC_TEMP, texel,
                          V9X_NV34_FP_SWZ_WWWW);
-        v9x_nv34_ffp_src(&insn.src[1], V9X_NV34_FP_SRC_TEMP, FFP_R_TEXEL,
+        v9x_nv34_ffp_src(&insn.src[1], V9X_NV34_FP_SRC_TEMP, texel,
                          V9X_NV34_FP_SWZ_XYZW);
-        v9x_nv34_ffp_src(&insn.src[2], V9X_NV34_FP_SRC_INPUT,
-                         V9X_NV34_FP_IN_COL0, V9X_NV34_FP_SWZ_XYZW);
+        v9x_nv34_ffp_src(&insn.src[2], other_kind, other_index,
+                         V9X_NV34_FP_SWZ_XYZW);
         break;
     default:
         return V9X_STATUS_UNSUPPORTED;
@@ -1079,6 +1105,13 @@ v9x_status v9x_nv34_ffp_build(const struct v9x_nv34_ffp_key *key,
          key->alpha_op != V9X_NV34_FFP_MODULATE)) {
         return V9X_STATUS_UNSUPPORTED;
     }
+    if (key->stage1 &&
+        (key->stage1_colour_op > V9X_NV34_FFP_BLEND_TEXTURE_ALPHA ||
+         (key->stage1_alpha_op != V9X_NV34_FFP_DIFFUSE &&
+          key->stage1_alpha_op != V9X_NV34_FFP_TEXTURE &&
+          key->stage1_alpha_op != V9X_NV34_FFP_MODULATE))) {
+        return V9X_STATUS_UNSUPPORTED;
+    }
 
     if (key->fog && key->fog_source > V9X_NV34_FFP_FOG_TEX7) {
         return V9X_STATUS_UNSUPPORTED;
@@ -1105,12 +1138,43 @@ v9x_status v9x_nv34_ffp_build(const struct v9x_nv34_ffp_key *key,
             return status;
         }
     }
-    status = v9x_nv34_ffp_op(fp, key->colour_op, FFP_MASK_RGB);
+    status = v9x_nv34_ffp_op(fp, key->colour_op, FFP_MASK_RGB, FFP_R_TEXEL,
+                             V9X_NV34_FP_SRC_INPUT, V9X_NV34_FP_IN_COL0);
     if (status == V9X_STATUS_OK) {
-        status = v9x_nv34_ffp_op(fp, key->alpha_op, FFP_MASK_A);
+        status = v9x_nv34_ffp_op(fp, key->alpha_op, FFP_MASK_A, FFP_R_TEXEL,
+                                 V9X_NV34_FP_SRC_INPUT, V9X_NV34_FP_IN_COL0);
     }
     if (status != V9X_STATUS_OK) {
         return status;
+    }
+
+    /* Stage 1: unit 1's texel, then its ops on CURRENT (R1). */
+    if (key->stage1) {
+        if (v9x_nv34_ffp_reads_texture(key->stage1_colour_op) ||
+            v9x_nv34_ffp_reads_texture(key->stage1_alpha_op)) {
+            *texcoords |= FFP_TEXCOORDS_TEX1;
+            v9x_nv34_ffp_clear(&insn);
+            insn.opcode = V9X_NV34_FP_OP_TEX;
+            insn.dst = FFP_R_TEXEL1;
+            insn.mask = V9X_NV34_FP_MASK_XYZW;
+            insn.unit = 1ul;
+            v9x_nv34_ffp_src(&insn.src[0], V9X_NV34_FP_SRC_INPUT,
+                             V9X_NV34_FP_IN_TEX(1ul), V9X_NV34_FP_SWZ_XYZW);
+            status = v9x_nv34_fp_emit(fp, &insn);
+        }
+        if (status == V9X_STATUS_OK) {
+            status = v9x_nv34_ffp_op(fp, key->stage1_colour_op, FFP_MASK_RGB,
+                                     FFP_R_TEXEL1, V9X_NV34_FP_SRC_TEMP,
+                                     FFP_R_RESULT);
+        }
+        if (status == V9X_STATUS_OK) {
+            status = v9x_nv34_ffp_op(fp, key->stage1_alpha_op, FFP_MASK_A,
+                                     FFP_R_TEXEL1, V9X_NV34_FP_SRC_TEMP,
+                                     FFP_R_RESULT);
+        }
+        if (status != V9X_STATUS_OK) {
+            return status;
+        }
     }
 
     /* The secondary colour to a temporary: one input an instruction. */

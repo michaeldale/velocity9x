@@ -253,6 +253,14 @@ void v9x_nv34_3d_build_alpha_test(struct v9x_nv34_3d_stream *stream,
 #define V9X_NV34_FFP_FOG_ATTR           5ul
 #define V9X_NV34_FFP_TEX7_ATTR          15ul
 
+/*
+ * A second stage, D3D's stage 1, when stage1 is non-zero: the same ops on
+ * texture unit 1 (texture coordinate set 1, attribute 9), with stage 0's
+ * result (D3D's CURRENT) where stage 0 has diffuse. DIFFUSE there means
+ * CURRENT unchanged. It runs before specular and fog, as D3D's stages do.
+ */
+#define V9X_NV34_FFP_TEX1_ATTR          9ul
+
 struct v9x_nv34_ffp_key {
     unsigned long colour_op;
     unsigned long alpha_op;    /* DIFFUSE, TEXTURE or MODULATE */
@@ -260,6 +268,9 @@ struct v9x_nv34_ffp_key {
     unsigned long fog;
     unsigned long fog_source;
     unsigned long fog_colour[4];
+    unsigned long stage1;           /* 0: one stage */
+    unsigned long stage1_colour_op;
+    unsigned long stage1_alpha_op;  /* DIFFUSE, TEXTURE or MODULATE */
 };
 
 v9x_status v9x_nv34_ffp_build(const struct v9x_nv34_ffp_key *key,
@@ -294,6 +305,39 @@ void v9x_nv34_3d_build_end(struct v9x_nv34_3d_stream *stream);
 void v9x_nv34_3d_build_depth(struct v9x_nv34_3d_stream *stream,
                              unsigned long test, unsigned long write,
                              unsigned long func);
+
+/*
+ * Front-face stencil (nv30-40_3d.xml.h STENCIL(0), Mesa nv30_state.c):
+ * enable, write mask, func (the depth codes), ref, read mask, then the
+ * fail, depth-fail and pass ops as GL enums. Sent all eight in one method
+ * even when disabled: Mesa writes the write mask as FFh then, and a clear
+ * that names stencil left the stencil byte alone (boot 23) while the
+ * mask was the init's.
+ */
+#define V9X_NV34_3D_STENCIL_KEEP      0x00001e00ul
+#define V9X_NV34_3D_STENCIL_ZERO      0x00000000ul
+#define V9X_NV34_3D_STENCIL_REPLACE   0x00001e01ul
+#define V9X_NV34_3D_STENCIL_INCR      0x00001e02ul
+#define V9X_NV34_3D_STENCIL_DECR      0x00001e03ul
+#define V9X_NV34_3D_STENCIL_INVERT    0x0000150aul
+#define V9X_NV34_3D_STENCIL_INCR_WRAP 0x00008507ul
+#define V9X_NV34_3D_STENCIL_DECR_WRAP 0x00008508ul
+#define V9X_NV34_3D_FUNC_EQUAL        0x00000202ul
+#define V9X_NV34_3D_FUNC_NOTEQUAL     0x00000205ul
+
+struct v9x_nv34_3d_stencil {
+    unsigned long enable;
+    unsigned long write_mask;
+    unsigned long func;
+    unsigned long ref;
+    unsigned long read_mask;
+    unsigned long fail;
+    unsigned long zfail;
+    unsigned long zpass;
+};
+
+void v9x_nv34_3d_build_stencil(struct v9x_nv34_3d_stream *stream,
+                               const struct v9x_nv34_3d_stencil *stencil);
 
 /* Clears the buffers named (1 depth, 2 stencil, F0h colour) inside the
  * scissor, to depth_value (Z24 << 8 | stencil, or Z16) and colour. Sent

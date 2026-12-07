@@ -2022,6 +2022,7 @@ static int v9x_run_p3b(const char *section, DWORD bytes)
         key.specular = keys[k][2];
         key.fog = keys[k][3];
         key.fog_source = keys[k][4];
+        key.stage1 = 0ul;
         key.fog_colour[0] = 0ul;
         key.fog_colour[1] = 0ul;
         key.fog_colour[2] = V9X_FLOAT_ONE;
@@ -2458,6 +2459,7 @@ static int v9x_run_p3c(const char *section, DWORD bytes)
     key.specular = 0ul;
     key.fog = 0ul;
     key.fog_source = 0ul;
+    key.stage1 = 0ul;
     if (v9x_nv34_ffp_build(&key, &v9x_fp, &fog_word, &texcoords) !=
         V9X_STATUS_OK) {
         v9x_text(section, "Result", "PROGRAM-BUILD-FAILED");
@@ -2719,6 +2721,537 @@ static int v9x_run_p3c(const char *section, DWORD bytes)
         for (i = 0ul; i < 6ul; ++i) {
             v9x_key(section, sn[i],
                     v9x_pixel(v9x_result.block, bytes, sx[i], 9ul));
+        }
+    }
+    v9x_text(section, "Result", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/*
+ * /p3d: the rest of Phase 3 (docs\plans\nvidia-nv34-3d.md), 2026-12-07.
+ *
+ *   D3  8x8 DXT3, four blocks, explicit alpha F, 8, 4, 0 per block
+ *   D5  8x8 DXT5, four blocks, interpolated alpha (index 0) FF, 88, 44, 0
+ *       Both drawn with BLEND_TEXTURE_ALPHA over black diffuse, so the
+ *       colour is alpha times the texel: the alpha shows in the pixel.
+ *   ST  two stages: stage 0 the Phase 3 texels, stage 1 MODULATE by an
+ *       8x8 texture on unit 1, texture coordinate set 1 (attribute 9)
+ *   S   32 bpp only (Z24S8; Z16 has no stencil): clear depth to 1 and
+ *       stencil to 0; green (64,8)-(96,24) with stencil ALWAYS, ref 1,
+ *       REPLACE; red (80,8)-(112,24) with stencil EQUAL 1, KEEP. Expected:
+ *       64-80 green, 80-96 red, 96-112 untouched; depth row 16 holds
+ *       stencil 1 at x 64-96 and 0 elsewhere.
+ */
+#define V9X_P3D_DXT3_AT     0x00031400ul
+#define V9X_P3D_DXT5_AT     0x00031500ul
+#define V9X_P3D_T0_AT       0x00031600ul
+#define V9X_P3D_T1_AT       0x00031700ul
+#define V9X_P3D_PROGRAMS    3ul
+#define V9X_P3D_REGIONS     7ul
+
+static DWORD v9x_t1_texel(DWORD x, DWORD y)
+{
+    return 0xff000000ul | ((255ul - x * 32ul) << 16) | ((y * 32ul + 31ul)
+           << 8) | 0x80ul;
+}
+
+/* a times each colour channel of argb, divided by 255, rounded. */
+static DWORD v9x_scale_argb(DWORD argb, DWORD a)
+{
+    DWORD out = 0xff000000ul;
+    DWORD c;
+
+    for (c = 0ul; c < 3ul; ++c) {
+        DWORD v = (argb >> (c * 8ul)) & 0xfful;
+
+        out |= ((v * a + 127ul) / 255ul) << (c * 8ul);
+    }
+    return out;
+}
+
+static DWORD v9x_mul_argb(DWORD p, DWORD q)
+{
+    DWORD out = 0xff000000ul;
+    DWORD c;
+
+    for (c = 0ul; c < 3ul; ++c) {
+        DWORD a = (p >> (c * 8ul)) & 0xfful;
+        DWORD b = (q >> (c * 8ul)) & 0xfful;
+
+        out |= ((a * b + 127ul) / 255ul) << (c * 8ul);
+    }
+    return out;
+}
+
+/* Raw 3D methods on subchannel 7, for sending state as Mesa does. */
+static void v9x_p3d_word(unsigned long word)
+{
+    if (v9x_stream.count >= V9X_NV34_3D_STREAM_MAX) {
+        v9x_stream.overflow = 1ul;
+        return;
+    }
+    v9x_stream.words[v9x_stream.count++] = word;
+}
+
+static void v9x_p3d_method(unsigned long method, unsigned long count)
+{
+    v9x_p3d_word((count << 18) | 0x0000e000ul | method);
+}
+
+static int v9x_run_p3d(const char *section, DWORD bytes)
+{
+    static const DWORD black[4] = { 0ul, 0ul, 0ul, V9X_FLOAT_ONE };
+    static const DWORD green[4] = { 0ul, V9X_FLOAT_ONE, 0ul, V9X_FLOAT_ONE };
+    static const DWORD red[4] = { V9X_FLOAT_ONE, 0ul, 0ul, V9X_FLOAT_ONE };
+    static const DWORD dxt_colour[4] = { 0xf800ul, 0x07e0ul, 0x001ful,
+                                         0xfffful };
+    static const DWORD dxt_argb[4] = { 0xffff0000ul, 0xff00ff00ul,
+                                       0xff0000fful, 0xfffffffful };
+    static const DWORD dxt3_nibble[4] = { 0xful, 0x8ul, 0x4ul, 0x0ul };
+    static const DWORD dxt5_alpha[4] = { 0xfful, 0x88ul, 0x44ul, 0x00ul };
+    static const char *const names[V9X_P3D_REGIONS] = {
+        "D3", "D5", "ST", "S", "S2", "S3", "Outside"
+    };
+    struct v9x_nv34_3d_target target;
+    struct v9x_nv34_3d_texture texture;
+    struct v9x_nv34_3d_vertex corner[4];
+    struct v9x_nv34_3d_stencil stencil;
+    struct v9x_nv34_ffp_key key;
+    DWORD control[V9X_P3D_PROGRAMS];
+    DWORD texcoords[V9X_P3D_PROGRAMS];
+    DWORD fog_word;
+    DWORD bad[V9X_P3D_REGIONS];
+    DWORD first_bad[V9X_P3D_REGIONS];
+    DWORD first_value[V9X_P3D_REGIONS];
+    DWORD setup_begin;
+    DWORD setup_kick;
+    DWORD draw_begin;
+    DWORD draw_kick;
+    DWORD draw_drain;
+    DWORD idle_begin;
+    DWORD x;
+    DWORD y;
+    DWORD i;
+    DWORD k;
+    int stencil_run = bytes == 4ul;
+    char name[32];
+    int pass = 1;
+
+    v9x_text(section, "Bpp", bytes == 4ul ? "32" : "16");
+    target.colour_offset = V9X_SCRATCH_VRAM + V9X_TARGET_AT;
+    target.depth_offset = V9X_SCRATCH_VRAM + V9X_DEPTH_AT;
+    target.pitch_bytes = V9X_PITCH;
+    target.bytes_per_pixel = bytes;
+    target.width = V9X_TARGET_W;
+    target.height = V9X_TARGET_H;
+
+    v9x_reset_request();
+    v9x_op(V9X_OP_SAVE, 0ul, 0ul, 0ul);
+    v9x_op(V9X_OP_VRAM_PATTERN, 0ul, V9X_SCRATCH_DWORDS, V9X_PATTERN_SEED);
+
+    /* Programs: 0 alpha times texel (DXT), 1 two stages, 2 diffuse. */
+    for (k = 0ul; k < V9X_P3D_PROGRAMS; ++k) {
+        for (i = 0ul; i < sizeof(key) / sizeof(unsigned long); ++i) {
+            ((unsigned long *)&key)[i] = 0ul;
+        }
+        if (k == 0ul) {
+            key.colour_op = V9X_NV34_FFP_BLEND_TEXTURE_ALPHA;
+            key.alpha_op = V9X_NV34_FFP_TEXTURE;
+        } else if (k == 1ul) {
+            key.colour_op = V9X_NV34_FFP_TEXTURE;
+            key.alpha_op = V9X_NV34_FFP_TEXTURE;
+            key.stage1 = 1ul;
+            key.stage1_colour_op = V9X_NV34_FFP_MODULATE;
+            key.stage1_alpha_op = V9X_NV34_FFP_DIFFUSE;
+        }
+        if (v9x_nv34_ffp_build(&key, &v9x_fp, &fog_word, &texcoords[k]) !=
+                V9X_STATUS_OK ||
+            v9x_fp.count * 4ul > V9X_P3B_PROGRAM_STEP) {
+            v9x_text(section, "Result", "PROGRAM-BUILD-FAILED");
+            return 0;
+        }
+        control[k] = v9x_fp.control;
+        for (i = 0ul; i < v9x_fp.count; ++i) {
+            v9x_op(V9X_OP_VRAM_WRITE,
+                   V9X_PROGRAM_AT + k * V9X_P3B_PROGRAM_STEP + i * 4ul,
+                   v9x_fp.words[i], 0ul);
+        }
+    }
+    v9x_key(section, "TwoStageTexcoords", texcoords[1]);
+
+    /* Textures: DXT3 and DXT5 blocks in raster order, 16 bytes each;
+     * the two stage textures, swizzled. */
+    for (i = 0ul; i < 4ul; ++i) {
+        DWORD n = dxt3_nibble[i] * 0x11111111ul;
+
+        v9x_op(V9X_OP_VRAM_WRITE, V9X_P3D_DXT3_AT + i * 16ul, n, 0ul);
+        v9x_op(V9X_OP_VRAM_WRITE, V9X_P3D_DXT3_AT + i * 16ul + 4ul, n, 0ul);
+        v9x_op(V9X_OP_VRAM_WRITE, V9X_P3D_DXT3_AT + i * 16ul + 8ul,
+               dxt_colour[i], 0ul);
+        v9x_op(V9X_OP_VRAM_WRITE, V9X_P3D_DXT3_AT + i * 16ul + 12ul, 0ul,
+               0ul);
+        v9x_op(V9X_OP_VRAM_WRITE, V9X_P3D_DXT5_AT + i * 16ul, dxt5_alpha[i],
+               0ul);
+        v9x_op(V9X_OP_VRAM_WRITE, V9X_P3D_DXT5_AT + i * 16ul + 4ul, 0ul,
+               0ul);
+        v9x_op(V9X_OP_VRAM_WRITE, V9X_P3D_DXT5_AT + i * 16ul + 8ul,
+               dxt_colour[i], 0ul);
+        v9x_op(V9X_OP_VRAM_WRITE, V9X_P3D_DXT5_AT + i * 16ul + 12ul, 0ul,
+               0ul);
+    }
+    for (y = 0ul; y < 8ul; ++y) {
+        for (x = 0ul; x < 8ul; ++x) {
+            DWORD at = 4ul * v9x_nv34_3d_swizzle_index(x, y, 8ul, 8ul);
+
+            v9x_op(V9X_OP_VRAM_WRITE, V9X_P3D_T0_AT + at, v9x_texel(x, y),
+                   0ul);
+            v9x_op(V9X_OP_VRAM_WRITE, V9X_P3D_T1_AT + at,
+                   v9x_t1_texel(x, y), 0ul);
+        }
+    }
+
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_OBJECT, V9X_NV34_3D_CLASS, 0ul);
+    for (i = 1ul; i < 4ul; ++i) {
+        v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_OBJECT + i * 4ul, 0ul, 0ul);
+    }
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_DMA, V9X_NV34_3D_DMA_WORD0, 0ul);
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_DMA + 4ul, V9X_VRAM_LIMIT, 0ul);
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_DMA + 8ul, V9X_NV34_3D_DMA_WORD2,
+           0ul);
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_DMA + 12ul,
+           V9X_NV34_3D_DMA_WORD2, 0ul);
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_SLOT8, V9X_NV34_3D_HANDLE, 0ul);
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_SLOT8 + 4ul,
+           V9X_NV34_3D_CONTEXT, 0ul);
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_SLOT8 + 8ul,
+           V9X_NV34_3D_VRAM_HANDLE, 0ul);
+    v9x_op(V9X_OP_PRAMIN_WRITE, V9X_PRAMIN_SLOT8 + 12ul,
+           V9X_NV34_3D_VRAM_CONTEXT, 0ul);
+
+    v9x_batch(0, 0ul, &idle_begin);
+    v9x_ctx_xfer(V9X_NV34_3D_CTX_XFER_LOAD);
+    /* /kernel: nv30_gr_init's PGRAPH values for this run, after the
+     * context load (which may carry some of them), put back at the end
+     * (p3d-4: no stencil op wrote with xf86-video-nv's). */
+    if (v9x_kernel_mode) {
+        for (i = 0ul; i < V9X_KERNEL_REG_COUNT; ++i) {
+            v9x_write(v9x_kernel_regs[i].offset, v9x_kernel_regs[i].kernel);
+        }
+        for (i = 0ul; i < V9X_KERNEL_RDI_COUNT; ++i) {
+            v9x_rdi_write(v9x_kernel_rdi[i].offset, v9x_kernel_rdi[i].kernel);
+        }
+    }
+    v9x_stream.count = 0ul;
+    v9x_stream.overflow = 0ul;
+    if (!v9x_append_opening(&v9x_stream) ||
+        v9x_nv34_3d_build_init(&target, &v9x_stream) != V9X_STATUS_OK) {
+        v9x_text(section, "Result", "SETUP-BUILD-FAILED");
+        return 0;
+    }
+    v9x_nv34_3d_build_unbind(&v9x_stream);
+    setup_kick = v9x_batch(v9x_stream.words, v9x_stream.count, &setup_begin);
+
+    v9x_stream.count = 0ul;
+    v9x_nv34_3d_build_bind(&v9x_stream);
+    v9x_nv34_3d_build_depth(&v9x_stream, 0ul, 0ul,
+                            V9X_NV34_3D_DEPTH_ALWAYS);
+    texture.width = 8ul;
+    texture.height = 8ul;
+    texture.pitch_bytes = 0ul;
+    texture.filter = V9X_NV34_3D_FILTER_NEAREST;
+    texture.levels = 1ul;
+    texture.wrap = V9X_NV34_3D_WRAP_CLAMP_EDGE;
+
+    /* D3 and D5. */
+    v9x_nv34_3d_build_program(V9X_SCRATCH_VRAM + V9X_PROGRAM_AT, control[0],
+                              texcoords[0], &v9x_stream);
+    texture.format = V9X_NV34_3D_TEXFMT_DXT3;
+    texture.offset = V9X_SCRATCH_VRAM + V9X_P3D_DXT3_AT;
+    v9x_nv34_3d_build_texture(&v9x_stream, 0ul, &texture);
+    v9x_corners(corner, 16ul, 8ul, 24ul, 16ul, 0ul, 1ul, black, 1ul, 1ul);
+    v9x_quad(corner);
+    texture.format = V9X_NV34_3D_TEXFMT_DXT5;
+    texture.offset = V9X_SCRATCH_VRAM + V9X_P3D_DXT5_AT;
+    v9x_nv34_3d_build_texture(&v9x_stream, 0ul, &texture);
+    v9x_corners(corner, 32ul, 8ul, 40ul, 16ul, 0ul, 1ul, black, 1ul, 1ul);
+    v9x_quad(corner);
+
+    /* ST: unit 0 and unit 1, coordinates for both sets. */
+    v9x_nv34_3d_build_program(V9X_SCRATCH_VRAM + V9X_PROGRAM_AT +
+                              V9X_P3B_PROGRAM_STEP, control[1],
+                              texcoords[1], &v9x_stream);
+    texture.format = V9X_NV34_3D_TEXFMT_A8R8G8B8;
+    texture.offset = V9X_SCRATCH_VRAM + V9X_P3D_T0_AT;
+    v9x_nv34_3d_build_texture(&v9x_stream, 0ul, &texture);
+    texture.offset = V9X_SCRATCH_VRAM + V9X_P3D_T1_AT;
+    v9x_nv34_3d_build_texture(&v9x_stream, 1ul, &texture);
+    v9x_corners(corner, 48ul, 8ul, 56ul, 16ul, 0ul, 1ul, black, 1ul, 1ul);
+    for (i = 0ul; i < 4ul; ++i) {
+        corner[i].has_extra = 1ul;
+        corner[i].extra_attr = V9X_NV34_FFP_TEX1_ATTR;
+        for (k = 0ul; k < 4ul; ++k) {
+            corner[i].extra[k] = corner[i].tex[k];
+        }
+    }
+    v9x_quad(corner);
+    v9x_nv34_3d_build_texture_off(&v9x_stream, 1ul);
+    v9x_nv34_3d_build_texture_off(&v9x_stream, 0ul);
+
+    /* S. */
+    if (stencil_run) {
+        v9x_nv34_3d_build_program(V9X_SCRATCH_VRAM + V9X_PROGRAM_AT +
+                                  2ul * V9X_P3B_PROGRAM_STEP, control[2],
+                                  texcoords[2], &v9x_stream);
+        stencil.enable = 0ul;
+        stencil.write_mask = 0xfful;
+        stencil.func = V9X_NV34_3D_DEPTH_ALWAYS;
+        stencil.ref = 0ul;
+        stencil.read_mask = 0xfful;
+        stencil.fail = V9X_NV34_3D_STENCIL_KEEP;
+        stencil.zfail = V9X_NV34_3D_STENCIL_KEEP;
+        stencil.zpass = V9X_NV34_3D_STENCIL_KEEP;
+        v9x_nv34_3d_build_stencil(&v9x_stream, &stencil);
+        v9x_nv34_3d_build_clear(&v9x_stream, V9X_NV34_3D_CLEAR_DEPTH |
+                                V9X_NV34_3D_CLEAR_STENCIL, 0xffffff00ul,
+                                0ul);
+        /*
+         * Three times, depth test and write on (func ALWAYS, z 0), so
+         * every draw writes the zeta word, after a clear to stencil 55h
+         * (p3d-3 found REPLACE ref 1, REPLACE ref FFh and INCR all
+         * leaving 0 after a clear to 0):
+         *   S   x 64: KEEP - does a depth write keep the stencil byte?
+         *   S2  x 128: REPLACE ref 1, sent as Mesa sends it (ENABLE,
+         *       MASK, FUNC; REF alone; FUNC_MASK and the three ops)
+         *   S3  x 192: REPLACE ref 1, as the builder sends it (one
+         *       method of eight words)
+         * The second draw of each tests EQUAL 1.
+         */
+        v9x_nv34_3d_build_clear(&v9x_stream, V9X_NV34_3D_CLEAR_DEPTH |
+                                V9X_NV34_3D_CLEAR_STENCIL, 0xffffff55ul,
+                                0ul);
+        for (k = 0ul; k < 3ul; ++k) {
+            DWORD l = 64ul + 64ul * k;
+
+            v9x_nv34_3d_build_depth(&v9x_stream, 1ul, 1ul,
+                                    V9X_NV34_3D_DEPTH_ALWAYS);
+            stencil.enable = 1ul;
+            stencil.ref = 1ul;
+            stencil.func = V9X_NV34_3D_DEPTH_ALWAYS;
+            stencil.zpass = k == 0ul ? V9X_NV34_3D_STENCIL_KEEP
+                                     : V9X_NV34_3D_STENCIL_REPLACE;
+            if (k == 1ul) {
+                /* Mesa nv30_state.c and nv30_state_validate.c. */
+                v9x_p3d_method(0x0328ul, 3ul);
+                v9x_p3d_word(1ul);
+                v9x_p3d_word(0xfful);
+                v9x_p3d_word(V9X_NV34_3D_DEPTH_ALWAYS);
+                v9x_p3d_method(0x0334ul, 1ul);
+                v9x_p3d_word(1ul);
+                v9x_p3d_method(0x0338ul, 4ul);
+                v9x_p3d_word(0xfful);
+                v9x_p3d_word(V9X_NV34_3D_STENCIL_KEEP);
+                v9x_p3d_word(V9X_NV34_3D_STENCIL_KEEP);
+                v9x_p3d_word(V9X_NV34_3D_STENCIL_REPLACE);
+            } else {
+                v9x_nv34_3d_build_stencil(&v9x_stream, &stencil);
+            }
+            v9x_corners(corner, l, 8ul, l + 32ul, 24ul, 0ul, 1ul, green,
+                        0ul, 0ul);
+            v9x_quad(corner);
+            stencil.func = V9X_NV34_3D_FUNC_EQUAL;
+            stencil.ref = 1ul;
+            stencil.zpass = V9X_NV34_3D_STENCIL_KEEP;
+            v9x_nv34_3d_build_stencil(&v9x_stream, &stencil);
+            v9x_corners(corner, l + 16ul, 8ul, l + 48ul, 24ul, 0ul, 1ul,
+                        red, 0ul, 0ul);
+            v9x_quad(corner);
+            stencil.enable = 0ul;
+            v9x_nv34_3d_build_stencil(&v9x_stream, &stencil);
+        }
+        v9x_nv34_3d_build_depth(&v9x_stream, 0ul, 0ul,
+                                V9X_NV34_3D_DEPTH_ALWAYS);
+    }
+    v9x_nv34_3d_build_unbind(&v9x_stream);
+    v9x_number(section, "DrawWords", v9x_stream.count);
+    if (v9x_stream.overflow) {
+        v9x_text(section, "Result", "DRAW-BUILD-FAILED");
+        return 0;
+    }
+    draw_kick = v9x_batch(v9x_stream.words, v9x_stream.count, &draw_begin);
+    v9x_read_traps();
+    draw_drain = v9x_drain();
+    v9x_op(V9X_OP_VRAM_BLOCK, V9X_TARGET_AT, V9X_TARGET_DWORDS, 0ul);
+    v9x_op(V9X_OP_VRAM_BLOCK, V9X_DEPTH_AT + V9X_DEPTH_ROW * V9X_PITCH,
+           V9X_PITCH / 4ul, 0ul);
+    v9x_read_traps();
+    if (v9x_kernel_mode) {
+        v9x_op(V9X_OP_WAIT_MMIO, V9X_PGRAPH_STATUS, 0xfffffffful, 0ul);
+        for (i = 0ul; i < V9X_KERNEL_REG_COUNT; ++i) {
+            v9x_write(v9x_kernel_regs[i].offset, v9x_saved_regs[i]);
+        }
+        for (i = 0ul; i < V9X_KERNEL_RDI_COUNT; ++i) {
+            v9x_rdi_write(v9x_kernel_rdi[i].offset, v9x_saved_rdi[i]);
+        }
+    }
+    v9x_op(V9X_OP_RESTORE, 0ul, 0ul, 0ul);
+
+    if (v9x_request_full()) {
+        v9x_text(section, "Result", "OP-LIST-FULL");
+        return 0;
+    }
+    if (!v9x_call(section)) {
+        return 0;
+    }
+    v9x_text(section, "PgraphValues", v9x_kernel_mode ? "kernel" :
+                                      "xf86-video-nv");
+    v9x_record_op(section, "SetupKick", setup_kick);
+    v9x_record_op(section, "DrawKick", draw_kick);
+    if (v9x_record_drain(section, "Draw", draw_drain) != 0ul ||
+        v9x_value(setup_kick) == V9X_TIMEOUT ||
+        v9x_value(draw_kick) == V9X_TIMEOUT) {
+        pass = 0;
+    }
+    if ((v9x_result.status & V9X_ST_COMPLETE) == 0ul) {
+        v9x_text(section, "Result", "INCOMPLETE");
+        return 0;
+    }
+
+    /* The model: care 0 pattern, else tolerance + 1. */
+    for (i = 0ul; i < V9X_TARGET_W * V9X_TARGET_H; ++i) {
+        v9x_care[i] = 0;
+    }
+    for (y = 0ul; y < 8ul; ++y) {
+        for (x = 0ul; x < 8ul; ++x) {
+            DWORD block = (y / 4ul) * 2ul + x / 4ul;
+            DWORD row = (8ul + y) * V9X_TARGET_W;
+
+            v9x_model[row + 16ul + x] =
+                v9x_scale_argb(dxt_argb[block], dxt3_nibble[block] * 17ul);
+            v9x_model[row + 32ul + x] =
+                v9x_scale_argb(dxt_argb[block], dxt5_alpha[block]);
+            v9x_model[row + 48ul + x] =
+                v9x_mul_argb(v9x_texel(x, y), v9x_t1_texel(x, y));
+            v9x_care[row + 16ul + x] = 5;
+            v9x_care[row + 32ul + x] = 5;
+            v9x_care[row + 48ul + x] = 4;
+        }
+    }
+    if (stencil_run) {
+        /* S keeps 55h, so its red draw fails EQUAL 1 everywhere. */
+        v9x_model_rect(64ul, 8ul, 96ul, 24ul, 0xff00ff00ul, 1);
+        v9x_model_rect(128ul, 8ul, 144ul, 24ul, 0xff00ff00ul, 1);
+        v9x_model_rect(144ul, 8ul, 160ul, 24ul, 0xffff0000ul, 1);
+        v9x_model_rect(192ul, 8ul, 208ul, 24ul, 0xff00ff00ul, 1);
+        v9x_model_rect(208ul, 8ul, 224ul, 24ul, 0xffff0000ul, 1);
+    }
+
+    for (i = 0ul; i < V9X_P3D_REGIONS; ++i) {
+        bad[i] = 0ul;
+        first_bad[i] = 0ul;
+        first_value[i] = 0ul;
+    }
+    for (y = 0ul; y < V9X_TARGET_H; ++y) {
+        for (x = 0ul; x < V9X_TARGET_W; ++x) {
+            DWORD got = v9x_pixel(v9x_result.block, bytes, x, y);
+            DWORD at = y * V9X_TARGET_W + x;
+            DWORD region = 6ul;
+            int wrong;
+
+            if (x >= 16ul && x < 24ul) {
+                region = 0ul;
+            } else if (x >= 32ul && x < 40ul) {
+                region = 1ul;
+            } else if (x >= 48ul && x < 56ul) {
+                region = 2ul;
+            } else if (x >= 64ul && x < 112ul) {
+                region = 3ul;
+            } else if (x >= 128ul && x < 176ul) {
+                region = 4ul;
+            } else if (x >= 192ul && x < 240ul) {
+                region = 5ul;
+            }
+            if (v9x_care[at] == 0) {
+                wrong = got != v9x_pixel(v9x_pattern, bytes, x, y);
+            } else {
+                wrong = !v9x_near_tol(got, v9x_model[at], bytes,
+                                      (long)v9x_care[at] - 1l);
+            }
+            if (wrong) {
+                if (bad[region] == 0ul) {
+                    first_bad[region] = (y << 16) | x;
+                    first_value[region] = got;
+                }
+                ++bad[region];
+            }
+        }
+    }
+    for (i = 0ul; i < V9X_P3D_REGIONS; ++i) {
+        lstrcpyA(name, names[i]);
+        lstrcatA(name, "Bad");
+        v9x_number(section, name, bad[i]);
+        if (bad[i] != 0ul) {
+            lstrcpyA(name, names[i]);
+            lstrcatA(name, "FirstBadYX");
+            v9x_key(section, name, first_bad[i]);
+            lstrcpyA(name, names[i]);
+            lstrcatA(name, "FirstBadValue");
+            v9x_key(section, name, first_value[i]);
+            pass = 0;
+        }
+    }
+    {
+        static const DWORD sx[5] = { 17ul, 33ul, 21ul, 37ul, 52ul };
+        static const DWORD sy[5] = { 9ul, 9ul, 13ul, 13ul, 11ul };
+        static const char *const sn[5] = {
+            "SampleD3B0", "SampleD5B0", "SampleD3B3", "SampleD5B3",
+            "SampleST"
+        };
+
+        for (i = 0ul; i < 5ul; ++i) {
+            v9x_key(section, sn[i],
+                    v9x_pixel(v9x_result.block, bytes, sx[i], sy[i]));
+        }
+    }
+
+    /* The depth row: Z in the top 24 bits, stencil in the low byte. */
+    if (stencil_run) {
+        const DWORD *row = &v9x_result.block[V9X_TARGET_DWORDS];
+        DWORD stencil_bad[3] = { 0ul, 0ul, 0ul };
+        DWORD depth_bad = 0ul;
+        static const DWORD at[6] = { 70ul, 90ul, 130ul, 150ul, 200ul,
+                                     215ul };
+        static const char *const at_name[6] = {
+            "DepthRowAt70", "DepthRowAt90", "DepthRowAt130",
+            "DepthRowAt150", "DepthRowAt200", "DepthRowAt215"
+        };
+
+        /* Stencil 55h kept at 64-96 (S), 1 at 128-160 (S2) and 192-224
+         * (S3), 55h from the clear elsewhere; Z 0 wherever something
+         * drew (z 0), FFFFFFh elsewhere. */
+        for (x = 0ul; x < V9X_TARGET_W; ++x) {
+            DWORD v = x < 128ul ? 0ul : x < 192ul ? 1ul : 2ul;
+            DWORD drawn = (x >= 64ul && x < 96ul) ||
+                          (x >= 128ul && x < 160ul) ||
+                          (x >= 192ul && x < 224ul);
+            DWORD want = !drawn || v == 0ul ? 0x55ul : 1ul;
+
+            if ((row[x] & 0xfful) != want) {
+                ++stencil_bad[v];
+            }
+            if ((row[x] >> 8) != (drawn ? 0ul : 0x00fffffful)) {
+                ++depth_bad;
+            }
+        }
+        for (i = 0ul; i < 6ul; ++i) {
+            v9x_key(section, at_name[i], row[at[i]]);
+        }
+        v9x_number(section, "StencilBadS", stencil_bad[0]);
+        v9x_number(section, "StencilBadS2", stencil_bad[1]);
+        v9x_number(section, "StencilBadS3", stencil_bad[2]);
+        v9x_number(section, "DepthBad", depth_bad);
+        if (stencil_bad[0] != 0ul || stencil_bad[1] != 0ul ||
+            stencil_bad[2] != 0ul || depth_bad != 0ul) {
+            pass = 0;
         }
     }
     v9x_text(section, "Result", pass ? "PASS" : "FAIL");
@@ -2997,6 +3530,18 @@ void __stdcall V9xNv343dEntry(void)
     if (v9x_switch_given("/ctxsave")) {
         v9x_text("Report", "Mode", "ctxsave");
         pass = v9x_ctx_roundtrip();
+        v9x_finish(pass ? "PASS" : "FAIL", pass ? 0u : 2u);
+    }
+    if (v9x_switch_given("/p3d")) {
+        v9x_text("Report", "Mode", "p3d");
+        if (!v9x_write_context_image()) {
+            v9x_finish("STOPPED", 2u);
+        }
+        pass = v9x_run_p3d("P3dRun32", 4ul);
+        if (!v9x_preflight()) {
+            v9x_finish("REFUSED", 3u);
+        }
+        pass = v9x_run_p3d("P3dRun16", 2ul) && pass;
         v9x_finish(pass ? "PASS" : "FAIL", pass ? 0u : 2u);
     }
     if (v9x_switch_given("/p3c")) {

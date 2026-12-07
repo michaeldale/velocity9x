@@ -463,11 +463,65 @@ static void test_ffp(void)
     key.alpha_op = V9X_NV34_FFP_ADD;
     CHECK(v9x_nv34_ffp_build(&key, &fp, &fog_word, &texcoords) ==
           V9X_STATUS_UNSUPPORTED);
+
+    /* Two stages, a lightmap: stage 0 MODULATE, stage 1 MODULATE on rgb
+     * and CURRENT alpha. TEX R0; MUL R1.xyz; MUL R1.w; TEX R3, unit 1;
+     * MUL R1.xyz, R3, R1; MOV H0, R1 END; NOP END. */
+    memset(&key, 0, sizeof(key));
+    key.colour_op = V9X_NV34_FFP_MODULATE;
+    key.alpha_op = V9X_NV34_FFP_MODULATE;
+    key.stage1 = 1ul;
+    key.stage1_colour_op = V9X_NV34_FFP_MODULATE;
+    key.stage1_alpha_op = V9X_NV34_FFP_DIFFUSE;
+    CHECK(v9x_nv34_ffp_build(&key, &fp, &fog_word, &texcoords) ==
+          V9X_STATUS_OK);
+    CHECK(texcoords == 3ul);
+    CHECK(fp.count == 28ul);
+    CHECK(fp.regs == 4ul);
+    /* The second TEX differs from the first in its destination, its
+     * unit and its input. */
+    CHECK((fp.words[12] >> 24) == (fp.words[0] >> 24));
+    CHECK(fp.words[12] != fp.words[0]);
+
+    /* Stage 1 with no texture read: no TEX, texcoords 1. */
+    key.stage1_colour_op = V9X_NV34_FFP_DIFFUSE;
+    CHECK(v9x_nv34_ffp_build(&key, &fp, &fog_word, &texcoords) ==
+          V9X_STATUS_OK);
+    CHECK(texcoords == 1ul && fp.count == 20ul);
+
+    key.stage1_alpha_op = V9X_NV34_FFP_ADD;
+    CHECK(v9x_nv34_ffp_build(&key, &fp, &fog_word, &texcoords) ==
+          V9X_STATUS_UNSUPPORTED);
+}
+
+/* Stencil: one method of eight words at 328h on the 3D subchannel. */
+static void test_stencil(void)
+{
+    static struct v9x_nv34_3d_stream stream;
+    struct v9x_nv34_3d_stencil stencil;
+
+    memset(&stream, 0, sizeof(stream));
+    stencil.enable = 1ul;
+    stencil.write_mask = 0x1fful;
+    stencil.func = V9X_NV34_3D_FUNC_EQUAL;
+    stencil.ref = 0x42ul;
+    stencil.read_mask = 0xfful;
+    stencil.fail = V9X_NV34_3D_STENCIL_KEEP;
+    stencil.zfail = V9X_NV34_3D_STENCIL_KEEP;
+    stencil.zpass = V9X_NV34_3D_STENCIL_REPLACE;
+    v9x_nv34_3d_build_stencil(&stream, &stencil);
+    CHECK(stream.count == 9ul && stream.overflow == 0ul);
+    CHECK((stream.words[0] & 0x1ffful) == 0x0328ul);
+    CHECK((stream.words[0] >> 18) == 8ul);
+    CHECK(stream.words[1] == 1ul && stream.words[2] == 0xfful);
+    CHECK(stream.words[3] == 0x202ul && stream.words[4] == 0x42ul);
+    CHECK(stream.words[8] == 0x1e01ul);
 }
 
 unsigned int v9x_run_nv34_3d_tests(void)
 {
     test_ffp();
+    test_stencil();
     test_float();
     test_context();
     test_encoder();
