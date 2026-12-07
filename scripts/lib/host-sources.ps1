@@ -190,6 +190,9 @@ function Get-V9xHostSourceNames {
         'src\chipsets\ati\soc15\gfxhub9.c',
         # Cezanne SDMA 4.1: Evergreen's DMA plans as SDMA packets, no I/O.
         'src\chipsets\ati\soc15\sdma41.c',
+        # Cezanne CP: the bring-up register list and first ring, no I/O.
+        'src\chipsets\ati\soc15\gfx9_cp.c',
+        'src\chipsets\ati\soc15\gfx9_clear_state.c',
         # Cezanne microcode (generated from linux-firmware), data only.
         'src\chipsets\ati\soc15\cezanne_microcode.c',
         # Evergreen async DMA: fill and copy packets, no I/O.
@@ -416,6 +419,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_psp12.c',
         'tests\host\test_gfxhub9.c',
         'tests\host\test_sdma41.c',
+        'tests\host\test_gfx9_cp.c',
         'tests\host\test_atom_ddc.c',
         'tests\host\test_vbios_panel.c',
         'tests\host\test_mtrr.c',

@@ -58,6 +58,7 @@ unsigned int v9x_run_dcn21_audio_tests(void);
 unsigned int v9x_run_psp12_tests(void);
 unsigned int v9x_run_gfxhub9_tests(void);
 unsigned int v9x_run_sdma41_tests(void);
+unsigned int v9x_run_gfx9_cp_tests(void);
 
 /* tests\host\test_atom_ddc.c: EDID over GPIO DDC against a simulated bus
  * and EEPROM, same convention. */
@@ -1593,6 +1594,7 @@ int main(int argc, char **argv)
     failures += v9x_run_psp12_tests();
     failures += v9x_run_gfxhub9_tests();
     failures += v9x_run_sdma41_tests();
+    failures += v9x_run_gfx9_cp_tests();
     failures += v9x_run_atom_ddc_tests();
     failures += v9x_run_vbios_panel_tests();
     failures += v9x_run_mtrr_tests();

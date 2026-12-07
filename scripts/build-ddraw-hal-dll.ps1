@@ -227,6 +227,11 @@ $sources = @(
     "src\chipsets\ati\soc15\sdma41.c",
     "src\chipsets\ati\soc15\psp12.c",
     "src\chipsets\ati\soc15\cezanne_microcode.c",
+    # Its graphics CP's once-a-session ring test: the GFXHUB list, the
+    # bring-up list and the clear-state stream boot 88 ran.
+    "src\chipsets\ati\soc15\gfxhub9.c",
+    "src\chipsets\ati\soc15\gfx9_cp.c",
+    "src\chipsets\ati\soc15\gfx9_clear_state.c",
     # Mullins (GCN 2) runs the same engine with its own SDMA microcode.
     "src\chipsets\ati\cik\cik_sdma_microcode.c",
     # Oland (GCN 1) runs the same engine type on SI's DMA engine: the plans

@@ -49,6 +49,8 @@
 #include "velocity9x/sdma41.h"
 #include "velocity9x/psp12.h"
 #include "velocity9x/cezanne_microcode.h"
+#include "velocity9x/gfx9_cp.h"
+#include "velocity9x/gfxhub9.h"
 
 /* The register window the mini-VDD maps (V9XMINI_FN_SOC15_MAP). */
 #define V9X_S15_MMIO_BYTES          0x00080000ul
@@ -121,6 +123,17 @@
 #define V9X_S15_STAGE_AT            0x00100000ul
 #define V9X_S15_STAGE_BYTES         0x00100000ul
 
+/* The CP's ring test (Phase 4): the GFXHUB's zeroed page (page table,
+ * default and fault page, as the probe used one page for all three), the
+ * 8 KiB ring with its read-pointer writeback and write-pointer poll slots
+ * after it, and the copy of the clear-state stream the RLC's CSIB names. */
+#define V9X_S15_HUB_PAGE_AT         0x00004000ul
+#define V9X_S15_CP_RING_AT          0x00020000ul
+#define V9X_S15_CP_RPTR_AT          (V9X_S15_CP_RING_AT + 0x2000ul)
+#define V9X_S15_CP_WPTR_AT          (V9X_S15_CP_RING_AT + 0x2008ul)
+#define V9X_S15_CP_AREA_BYTES       0x00003000ul
+#define V9X_S15_CP_CSB_AT           0x00030000ul
+
 /* The TMR in the carve-out, outside the heap and the window. */
 #define V9X_S15_TMR_OFFSET          0x04000000ul
 
@@ -147,6 +160,7 @@
 
 #define V9X_S15_FW_LOG_PATH         V9X_DIAG_PATH("V9XS15FW.TXT")
 #define V9X_S15_DMA_LOG_PATH        V9X_DIAG_PATH("V9XS15DM.TXT")
+#define V9X_S15_CP_LOG_PATH         V9X_DIAG_PATH("V9XS15CP.TXT")
 
 /* sdma_v4_0's golden_settings_sdma_rv2 and _4 list as the probe applied
  * it (soc15_program_register_sequence: an all-ones mask writes the value,
@@ -185,7 +199,7 @@ static int v9x_s15_ready(void)
         v9x_hal->engine.mapped_aperture_bytes >= V9X_S15_MMIO_BYTES &&
         v9x_hal->engine.ring_linear_base != 0ul &&
         v9x_hal->engine.ring_bytes >= V9X_S15_WINDOW_BYTES &&
-        v9x_hal->engine_firmware != V9X_DD_FIRMWARE_FAILED;
+        (v9x_hal->engine_firmware & V9X_DD_FIRMWARE_FAILED) == 0ul;
 }
 
 static DWORD v9x_s15_read32(DWORD offset)
@@ -517,10 +531,10 @@ static int v9x_s15_firmware(DWORD fb_base, DWORD fb_offset)
     HANDLE log;
     int loaded;
 
-    if (v9x_hal->engine_firmware == V9X_DD_FIRMWARE_LOADED) {
+    if ((v9x_hal->engine_firmware & V9X_DD_FIRMWARE_LOADED) != 0ul) {
         return 1;
     }
-    if (v9x_hal->engine_firmware != 0ul) {
+    if ((v9x_hal->engine_firmware & V9X_DD_FIRMWARE_FAILED) != 0ul) {
         return 0;
     }
 
@@ -539,13 +553,204 @@ static int v9x_s15_firmware(DWORD fb_base, DWORD fb_offset)
                          V9X_S15_SMU_DISABLE_GFXOFF) &&
              v9x_s15_smu(log, "PowerUpSdma=", V9X_S15_SMU_POWER_UP_SDMA);
 
-    v9x_hal->engine_firmware = loaded ? V9X_DD_FIRMWARE_LOADED :
-                                        V9X_DD_FIRMWARE_FAILED;
+    v9x_hal->engine_firmware |= loaded ? V9X_DD_FIRMWARE_LOADED :
+                                         V9X_DD_FIRMWARE_FAILED;
     v9x_s15_log_text(log, loaded ? "Result=LOADED\r\n" : "Result=FAILED\r\n");
     if (log != INVALID_HANDLE_VALUE) {
         CloseHandle(log);
     }
     return loaded;
+}
+
+/* ---- The graphics CP's ring test, once a session -------------------- */
+
+/*
+ * Phase 4 of docs\plans\ati-cezanne-engine-integration.md: boot 88's
+ * sequence (V9XRNPS `cp bcast hub golden consts csb rlc mec`), the only
+ * one under which the CP has run a ring here, in its order, then
+ * gfx_v9_0_ring_test_ring's scratch write. The CP claims nothing yet: the
+ * result goes in V9XS15CP.TXT and the shared block's firmware word, and
+ * CE, PFP, ME and the MEC are halted again afterwards, as the probe left
+ * them; whether leaving them running is safe is not measured.
+ *
+ * Once a session, not once a mode: the probe found the CP's read pointer
+ * not reset by a second setup in one boot (boots 63-66), and Linux's way
+ * of resetting it has not been tried here.
+ */
+static void v9x_s15_apply_ops(const struct v9x_soc15_reg_op *ops,
+                              unsigned int first, unsigned int count)
+{
+    unsigned int index;
+
+    for (index = first; index < count; ++index) {
+        if (ops[index].keep == 0ul) {
+            v9x_s15_write32(ops[index].offset, ops[index].set);
+        } else {
+            v9x_s15_write32(ops[index].offset,
+                            (v9x_s15_read32(ops[index].offset) &
+                             ops[index].keep) | ops[index].set);
+        }
+    }
+}
+
+/* gfxhub_v1_0_gart_enable for VMID 0 with the zeroed page as page table,
+ * then gmc_v9_0_flush_gpu_tlb's invalidation on engine 17. Returns the
+ * ACK polls, 0 on a timeout. */
+static DWORD v9x_s15_cp_hub(DWORD fb_offset)
+{
+    struct v9x_soc15_reg_op ops[V9X_GFXHUB9_OP_MAX];
+    struct v9x_soc15_addr page;
+    unsigned int count;
+    DWORD polls;
+
+    v9x_soc15_vram_pa(fb_offset, V9X_S15_WINDOW_OFFSET + V9X_S15_HUB_PAGE_AT,
+                      &page);
+    count = v9x_gfxhub9_gart_enable(&page, ops);
+    v9x_s15_apply_ops(ops, 0u, count);
+
+    v9x_s15_write32(V9X_GFXHUB9_INV_ENG17_REQ, V9X_GFXHUB9_INV_REQ_VMID0);
+    for (polls = 1ul; polls <= V9X_S15_PSP_POLLS; ++polls) {
+        if ((v9x_s15_read32(V9X_GFXHUB9_INV_ENG17_ACK) &
+             V9X_GFXHUB9_INV_ACK_VMID0) != 0ul) {
+            return polls;
+        }
+    }
+    return 0ul;
+}
+
+static void v9x_s15_cp_test(DWORD fb_offset)
+{
+    static v9x_u32 program[V9X_GFX9_CP_PROGRAM_DWORDS];
+    struct v9x_soc15_reg_op ops[V9X_GFX9_CP_INIT_OP_MAX];
+    struct v9x_soc15_addr address;
+    HANDLE log;
+    DWORD offset;
+    DWORD index;
+    DWORD polls;
+    DWORD mec_before;
+    unsigned int count;
+
+    if ((v9x_hal->engine_firmware & V9X_DD_FIRMWARE_CP_TRIED) != 0ul) {
+        return;
+    }
+    v9x_hal->engine_firmware |= V9X_DD_FIRMWARE_CP_TRIED;
+    log = CreateFileA(V9X_S15_CP_LOG_PATH, GENERIC_WRITE, FILE_SHARE_READ,
+                      0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    v9x_s15_log_text(log, "[CezanneCp]\r\n");
+    v9x_s15_log_hex(log, "GrbmGfxIndexBefore=",
+                    v9x_s15_read32(V9X_GFX9_GRBM_GFX_INDEX));
+    v9x_s15_log_hex(log, "FaultStatusBefore=",
+                    v9x_s15_read32(V9X_GFXHUB9_FAULT_STATUS));
+    v9x_s15_log_hex(log, "CpMeCntlBefore=",
+                    v9x_s15_read32(V9X_GFX9_CP_ME_CNTL));
+
+    /* The hub page, the ring and its slots, and the clear-state copy
+     * zeroed; then the copy written. */
+    for (offset = 0ul; offset < V9X_GFXHUB9_PAGE_TABLE_BYTES; offset += 4ul) {
+        *v9x_s15_window(V9X_S15_HUB_PAGE_AT + offset) = 0ul;
+    }
+    for (offset = 0ul; offset < V9X_S15_CP_AREA_BYTES; offset += 4ul) {
+        *v9x_s15_window(V9X_S15_CP_RING_AT + offset) = 0ul;
+    }
+    for (index = 0ul; index < V9X_GFX9_CLEAR_STATE_DWORDS; ++index) {
+        *v9x_s15_window(V9X_S15_CP_CSB_AT + index * 4ul) =
+            v9x_gfx9_clear_state[index];
+    }
+    v9x_s15_hdp_flush();
+
+    /* bcast, hub, golden, constants, csb, as the probe's PS_Cp_Steps. */
+    address.lo = v9x_s15_window_low + V9X_S15_CP_CSB_AT;
+    address.hi = v9x_s15_gpu_high;
+    count = v9x_gfx9_cp_init_ops(&address, ops);
+    v9x_s15_apply_ops(ops, 0u, 1u);
+    v9x_s15_log_hex(log, "HubAckPolls=", v9x_s15_cp_hub(fb_offset));
+    v9x_s15_apply_ops(ops, 1u, count);
+
+    /* rlc: RLC stopped, CGCG/CGLS off, started, each with a settle. */
+    v9x_s15_modify32(V9X_GFX9_RLC_CNTL, V9X_GFX9_RLC_ENABLE_F32, 0ul);
+    v9x_s15_settle();
+    v9x_s15_write32(V9X_GFX9_RLC_CGCG_CGLS, 0ul);
+    v9x_s15_modify32(V9X_GFX9_RLC_CNTL, 0ul, V9X_GFX9_RLC_ENABLE_F32);
+    v9x_s15_settle();
+
+    /* The program into the ring. */
+    (void)v9x_gfx9_cp_ring_program(program);
+    for (index = 0ul; index < V9X_GFX9_CP_PROGRAM_DWORDS; ++index) {
+        *v9x_s15_window(V9X_S15_CP_RING_AT + index * 4ul) = program[index];
+    }
+
+    /* gfx_v9_0_cp_gfx_resume. */
+    v9x_s15_write32(V9X_GFX9_CP_RB_WPTR_DELAY, 0ul);
+    v9x_s15_write32(V9X_GFX9_CP_RB_VMID, 0ul);
+    v9x_s15_write32(V9X_GFX9_CP_RB0_CNTL, V9X_GFX9_RB0_CNTL_VALUE);
+    v9x_s15_write32(V9X_GFX9_CP_RB0_WPTR, 0ul);
+    v9x_s15_write32(V9X_GFX9_CP_RB0_WPTR_HI, 0ul);
+    v9x_s15_write32(V9X_GFX9_CP_RB0_RPTR_ADDR,
+                    v9x_s15_window_low + V9X_S15_CP_RPTR_AT);
+    v9x_s15_write32(V9X_GFX9_CP_RB0_RPTR_ADDR_HI,
+                    v9x_s15_gpu_high & V9X_GFX9_RPTR_ADDR_HI_MASK);
+    v9x_s15_write32(V9X_GFX9_CP_RB_WPTR_POLL_LO,
+                    v9x_s15_window_low + V9X_S15_CP_WPTR_AT);
+    v9x_s15_write32(V9X_GFX9_CP_RB_WPTR_POLL_HI, v9x_s15_gpu_high);
+    v9x_s15_settle();
+    v9x_s15_write32(V9X_GFX9_CP_RB0_CNTL, V9X_GFX9_RB0_CNTL_VALUE);
+    v9x_s15_write32(V9X_GFX9_CP_RB0_BASE,
+                    ((v9x_s15_window_low + V9X_S15_CP_RING_AT) >> 8) |
+                    (v9x_s15_gpu_high << 24));
+    v9x_s15_write32(V9X_GFX9_CP_RB0_BASE_HI, v9x_s15_gpu_high >> 8);
+    v9x_s15_modify32(V9X_GFX9_CP_RB_DOORBELL, V9X_GFX9_DOORBELL_EN, 0ul);
+
+    /* gfx_v9_0_cp_gfx_start up to the ring's contents, then the MEC
+     * unhalted: the PFP did not fetch while it was halted (boot 86). */
+    v9x_s15_write32(V9X_GFX9_CP_MAX_CONTEXT, V9X_GFX9_MAX_CONTEXT_VALUE);
+    v9x_s15_write32(V9X_GFX9_CP_DEVICE_ID, 1ul);
+    v9x_s15_modify32(V9X_GFX9_CP_ME_CNTL, V9X_GFX9_CP_HALTS, 0ul);
+    v9x_s15_settle();
+    mec_before = v9x_s15_read32(V9X_GFX9_CP_MEC_CNTL);
+    v9x_s15_write32(V9X_GFX9_CP_MEC_CNTL, 0ul);
+    v9x_s15_settle();
+
+    /* gfx_v9_0_ring_test_ring. */
+    v9x_s15_write32(V9X_GFX9_SCRATCH_REG0, V9X_GFX9_SCRATCH_BEFORE);
+    v9x_s15_hdp_flush();
+    v9x_s15_write32(V9X_GFX9_CP_RB0_WPTR, V9X_GFX9_CP_PROGRAM_DWORDS);
+    v9x_s15_write32(V9X_GFX9_CP_RB0_WPTR_HI, 0ul);
+    for (polls = 1ul; polls <= V9X_S15_FENCE_POLLS; ++polls) {
+        if (v9x_s15_read32(V9X_GFX9_SCRATCH_REG0) ==
+            V9X_GFX9_SCRATCH_VALUE) {
+            break;
+        }
+    }
+
+    v9x_s15_hdp_invalidate();
+    v9x_s15_log_hex(log, "Polls=", polls);
+    v9x_s15_log_hex(log, "ScratchAfter=",
+                    v9x_s15_read32(V9X_GFX9_SCRATCH_REG0));
+    v9x_s15_log_hex(log, "Rb0Rptr=", v9x_s15_read32(V9X_GFX9_CP_RB0_RPTR));
+    v9x_s15_log_hex(log, "RptrWriteback=",
+                    *v9x_s15_window(V9X_S15_CP_RPTR_AT));
+    v9x_s15_log_hex(log, "GrbmStatus=",
+                    v9x_s15_read32(V9X_GFX9_GRBM_STATUS));
+    v9x_s15_log_hex(log, "CpStat=", v9x_s15_read32(V9X_GFX9_CP_STAT));
+    v9x_s15_log_hex(log, "MecCntlBefore=", mec_before);
+    v9x_s15_log_hex(log, "FaultStatus=",
+                    v9x_s15_read32(V9X_GFXHUB9_FAULT_STATUS));
+    v9x_s15_log_hex(log, "VmL2Status=",
+                    v9x_s15_read32(V9X_GFXHUB9_VM_L2_STATUS));
+
+    /* CE, PFP and ME halted again; the MEC as found. */
+    v9x_s15_modify32(V9X_GFX9_CP_ME_CNTL, 0ul, V9X_GFX9_CP_HALTS);
+    v9x_s15_write32(V9X_GFX9_CP_MEC_CNTL, mec_before);
+
+    if (polls <= V9X_S15_FENCE_POLLS) {
+        v9x_hal->engine_firmware |= V9X_DD_FIRMWARE_CP_RAN;
+        v9x_s15_log_text(log, "Result=CP-RAN\r\n");
+    } else {
+        v9x_s15_log_text(log, "Result=CP-TIMEOUT\r\n");
+    }
+    if (log != INVALID_HANDLE_VALUE) {
+        CloseHandle(log);
+    }
 }
 
 /* ---- SDMA0 ---------------------------------------------------------- */
@@ -755,6 +960,10 @@ static int v9x_s15_validate(void)
     }
     v9x_s15_dirty = 0;
     v9x_hal->engine.flags |= V9X_DD_ENGINE_STATUS_VALIDATED;
+
+    /* The CP's ring test, once a session, with SDMA0 idle; its outcome
+     * changes nothing the engine claims. */
+    v9x_s15_cp_test(fb_offset);
     return 1;
 }
 
