@@ -3829,6 +3829,70 @@ static int d9_point9(D9_OBJECT *device, D9_OBJECT *d3d)
 }
 
 /*
+ * Mip9: d9_levels_texture's managed 8 x 8 chain of four levels (level k
+ * red k x 40h), which DDI 9 creates as a lightweight chain, drawn in
+ * fixed function on a 64 x 64 quad whose u runs 0 to `repeats` (WRAP),
+ * point filtering between levels: 16 repeats are two texels a pixel, LOD
+ * 1, red 40h; 32 are four, LOD 2, red 80h. Read at the centre. Every
+ * engine draws it; it holds the lightweight chain to its levels.
+ */
+static int d9_mip9_case(D9_OBJECT *device, float repeats, const char *key,
+                        DWORD want)
+{
+    static const UINT x[1] = { 32u };
+    static const UINT y[1] = { 32u };
+    D9_TEX_VERTEX v[6];
+    int i;
+
+    for (i = 0; i < 6; ++i) {
+        v[i].z = 0.5f;
+        v[i].rhw = 1.0f;
+        v[i].v = 0.5f;
+    }
+    v[0].x = 0.0f;  v[0].y = 0.0f;  v[0].u = 0.0f;
+    v[1].x = 64.0f; v[1].y = 0.0f;  v[1].u = repeats;
+    v[2].x = 0.0f;  v[2].y = 64.0f; v[2].u = 0.0f;
+    v[3] = v[1];
+    v[4].x = 64.0f; v[4].y = 64.0f; v[4].u = repeats;
+    v[5] = v[2];
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | D9_FVF_TEX1);
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 2u, v, sizeof(D9_TEX_VERTEX));
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    return d9_points_are(device, key, 1ul, x, y, &want);
+}
+
+static int d9_mip9(D9_OBJECT *device)
+{
+    d9_sampler_fn set = (d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE];
+    D9_OBJECT *texture;
+    int pass;
+
+    d9_line("Stage", "mip9");
+    texture = d9_levels_texture(device);
+    if (texture == 0) {
+        d9_line("Mip9", "NO-TEXTURE");
+        return 0;
+    }
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0ul,
+                                                         texture);
+    set(device, 0ul, D9_SAMP_MINFILTER, D9_TEXF_POINT);
+    set(device, 0ul, D9_SAMP_MAGFILTER, D9_TEXF_POINT);
+    set(device, 0ul, D9_SAMP_MIPFILTER, D9_TEXF_POINT);
+    pass = d9_mip9_case(device, 16.0f, "Mip9Lod1", 0xff400000ul);
+    pass = d9_mip9_case(device, 32.0f, "Mip9Lod2", 0xff800000ul) && pass;
+    set(device, 0ul, D9_SAMP_MIPFILTER, D9_TEXF_NONE);
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0ul, 0);
+    d9_release(texture);
+    d9_line("Mip9", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/*
  * Line9: a red line list on blue, (8, 32) to (56, 32) and (32, 8) to
  * (32, 56), through fixed function and under a ps_2_0 (mov oC0, c31, c31
  * red). Lines under a 2.0-3.0 shader were counted undrawn until
@@ -4339,6 +4403,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_volume9(device) && pass;
     pass = d9_point9(device, d3d) && pass;
     pass = d9_line9(device) && pass;
+    pass = d9_mip9(device) && pass;
     pass = d9_contexts(d3d, device) && pass;
     pass = d9_vs20_outputs(device) && pass;
     pass = d9_sm3_outputs(device) && pass;

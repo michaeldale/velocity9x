@@ -100,6 +100,16 @@ step, and a commit on main.
 - **G5. The other Gen3 machines.** The GMA 900 (M-8Z30ST), the G31
   (M-XE3N3X) and the GMA 3150 (TOMMO33), by their owners' remote help.
 
+## Progress
+
+- 2026-12-07: G1 done.
+  [`2026-12-07-gen3-ddi9.md`](../decisions/2026-12-07-gen3-ddi9.md).
+  - The DX9 runtime gets DDI 9 on the netbook.
+  - Lightweight mip chains are placed as Gen3 trees; before that fix
+    they sampled level 0 (V9XD9 `Mip9`, which passes on the Oland too).
+  - V9XD9 and V9XD32 pass.
+  - Not run: 3DMark 2001 SE at DDI 8, the debug runtime.
+
 ## Not in this plan
 
 - PS 2.0a/2.b, PS 3.0, vertex shaders, Gen4.

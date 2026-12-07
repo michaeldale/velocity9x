@@ -1550,6 +1550,100 @@ static DWORD v9x_d3d_i9xx_create_depth(V9X_DDHAL_CREATESURFACEDATA *data)
 }
 
 /*
+ * DirectX 9 lightweight mip chains (V9X_DDSCAPS3_LIGHTWEIGHTMIPMAP), step
+ * G1 of docs\plans\gen3-ps20-pixel-shaders.md, as the GCN engine keeps
+ * them (d3d_vi.c, docs\decisions\2026-12-07-ddi9-lightweight-mipmaps.md):
+ * at DDI 9 the runtime creates a whole chain as its top alone, with no
+ * level count on Windows 98. create_texture places the whole tree for
+ * such a top, and it is remembered here by the top's offset with its
+ * level count, since no level has a surface the attachment walk could
+ * find. The sampler (v9x_d3d_i9xx_mip_levels) reads the levels from this
+ * record and the core's TEXBLT fills them through
+ * v9x_d3d_i9xx_texture_level. Hashed by offset (page-aligned) into a
+ * window of slots; a chain with no free slot samples its top alone.
+ * Shared by every process, as video memory is.
+ */
+#define V9X_D3D_I9XX_CHAINS       512ul
+#define V9X_D3D_I9XX_CHAIN_WINDOW 8ul
+
+typedef struct v9x_d3d_i9xx_chain {
+    DWORD base;                 /* the top's offset; 0 for a free slot */
+    DWORD levels;
+} V9X_D3D_I9XX_CHAIN;
+
+static V9X_D3D_I9XX_CHAIN v9x_d3d_i9xx_chains[V9X_D3D_I9XX_CHAINS];
+
+static V9X_D3D_I9XX_CHAIN *v9x_d3d_i9xx_chain_slot(DWORD offset,
+                                                   DWORD probe)
+{
+    return &v9x_d3d_i9xx_chains[((offset >> 12) + probe) &
+                                (V9X_D3D_I9XX_CHAINS - 1ul)];
+}
+
+/* The lightweight chain whose top is at offset, or null. */
+static V9X_D3D_I9XX_CHAIN *v9x_d3d_i9xx_chain_at(DWORD offset)
+{
+    DWORD probe;
+
+    for (probe = 0ul; offset != 0ul && probe < V9X_D3D_I9XX_CHAIN_WINDOW;
+         ++probe) {
+        V9X_D3D_I9XX_CHAIN *chain = v9x_d3d_i9xx_chain_slot(offset, probe);
+
+        if (chain->base == offset) {
+            return chain;
+        }
+    }
+    return 0;
+}
+
+/* A free slot in offset's window, or null. */
+static V9X_D3D_I9XX_CHAIN *v9x_d3d_i9xx_chain_free(DWORD offset)
+{
+    DWORD probe;
+
+    for (probe = 0ul; probe < V9X_D3D_I9XX_CHAIN_WINDOW; ++probe) {
+        V9X_D3D_I9XX_CHAIN *chain = v9x_d3d_i9xx_chain_slot(offset, probe);
+
+        if (chain->base == 0ul) {
+            return chain;
+        }
+    }
+    return 0;
+}
+
+/*
+ * The levels of a lightweight chain whose top is surface: every level its
+ * edges allow (d3d9.dll makes a texture lightweight only when its levels
+ * are the whole chain), or a smaller nonzero dwMipMapCount where a runtime
+ * sends one; 0 for any other surface. d3d_vi.c's
+ * v9x_d3d_vi_lightweight_levels, at this engine's tree limit.
+ */
+static DWORD v9x_d3d_i9xx_lightweight_levels(
+    const V9X_DD_SURFACE_LCL *surface, DWORD width, DWORD height)
+{
+    const BYTE *more;
+    DWORD longest = width > height ? width : height;
+    DWORD possible = 1ul;
+    DWORD count;
+
+    if (surface->lpSurfMore == 0ul) {
+        return 0ul;
+    }
+    more = (const BYTE *)surface->lpSurfMore;
+    if (IsBadReadPtr(more, V9X_DD_SURFACE_MORE_CAPS3 + 4ul) ||
+        (*(const DWORD *)(more + V9X_DD_SURFACE_MORE_CAPS3) &
+         V9X_DDSCAPS3_LIGHTWEIGHTMIPMAP) == 0ul) {
+        return 0ul;
+    }
+    while (longest > 1ul && possible < V9X_D3D_I9XX_MIP_LEVELS_MAX) {
+        longest >>= 1;
+        ++possible;
+    }
+    count = *(const DWORD *)(more + V9X_DD_SURFACE_MORE_MIPMAPCOUNT);
+    return count != 0ul && count < possible ? count : possible;
+}
+
+/*
  * A plain texture at the pitch its row needs.
  *
  * DirectDraw's heap gives every texture surface a pitch aligned to the 4 KiB
@@ -1571,6 +1665,7 @@ static DWORD v9x_d3d_i9xx_create_texture(V9X_DDHAL_CREATESURFACEDATA *data)
     struct v9x_d3d_i9xx_miptree tree;
     DWORD width = (DWORD)surface->lpGbl->wWidth;
     DWORD height = (DWORD)surface->lpGbl->wHeight;
+    DWORD levels;
     DWORD format;
     DWORD bytes;
     DWORD base;
@@ -1586,7 +1681,13 @@ static DWORD v9x_d3d_i9xx_create_texture(V9X_DDHAL_CREATESURFACEDATA *data)
     if (!v9x_d3d_i9xx_surface_map_format(surface, &format, &bytes)) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
     }
-    if (v9x_d3d_i9xx_layout_miptree_at(width, height, 1ul,
+    /* A lightweight chain's top takes the whole tree (the note above
+     * v9x_d3d_i9xx_chains); any other texture one level. */
+    levels = v9x_d3d_i9xx_lightweight_levels(surface, width, height);
+    if (levels < 1ul) {
+        levels = 1ul;
+    }
+    if (v9x_d3d_i9xx_layout_miptree_at(width, height, levels,
                                        v9x_d3d_i9xx_mip_stacked(), bytes,
                                        &tree) == V9X_FALSE) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
@@ -1595,6 +1696,23 @@ static DWORD v9x_d3d_i9xx_create_texture(V9X_DDHAL_CREATESURFACEDATA *data)
                                       tree.level_offset, &base);
     if (reason != 0ul) {
         return v9x_d3d_i9xx_unplaced(data, surface, reason);
+    }
+    {
+        /* A record left at this offset is stale: this texture replaces
+         * whatever was there. */
+        DWORD offset = v9x_surface_sample_offset(surface);
+        V9X_D3D_I9XX_CHAIN *slot = v9x_d3d_i9xx_chain_at(offset);
+
+        if (slot != 0) {
+            slot->base = 0ul;
+        }
+        if (levels > 1ul) {
+            slot = v9x_d3d_i9xx_chain_free(offset);
+            if (slot != 0) {
+                slot->base = offset;
+                slot->levels = levels;
+            }
+        }
     }
     ++v9x_hal->d3d_diagnostics.texture_placed;
     v9x_hal->d3d_diagnostics.texture_placed_bytes += tree.pitch * tree.rows;
@@ -1725,10 +1843,18 @@ static void v9x_d3d_i9xx_destroy_surface(V9X_DDHAL_DESTROYSURFACEDATA *data)
 
     if (v9x_d3d_place_release(data, V9X_I9XX_SANDBOX_PAGE_BYTES)) {
         ++v9x_hal->d3d_diagnostics.mip_tree_frees;
-        /* A cube that started at the freed block is gone too. */
+        /* A cube or lightweight chain that started at the freed block is
+         * gone too. */
         for (n = 0ul; n < V9X_D3D_I9XX_CUBES; ++n) {
             if (v9x_d3d_i9xx_cubes[n].base == offset) {
                 v9x_d3d_i9xx_cubes[n].base = 0ul;
+            }
+        }
+        {
+            V9X_D3D_I9XX_CHAIN *chain = v9x_d3d_i9xx_chain_at(offset);
+
+            if (chain != 0) {
+                chain->base = 0ul;
             }
         }
     }
@@ -1759,6 +1885,21 @@ static DWORD v9x_d3d_i9xx_mip_levels(const V9X_DD_SURFACE_LCL *top,
     DWORD count = 1ul;
     DWORD verified;
 
+    /* A lightweight chain create_texture placed: its levels are where the
+     * layout puts them by construction, and have no surfaces to walk. */
+    {
+        const V9X_D3D_I9XX_CHAIN *lightweight =
+            v9x_d3d_i9xx_chain_at(v9x_surface_sample_offset(top));
+
+        if (lightweight != 0 &&
+            v9x_d3d_i9xx_layout_miptree_at(width, height,
+                                           lightweight->levels,
+                                           v9x_d3d_i9xx_mip_stacked(), bytes,
+                                           tree) != V9X_FALSE &&
+            (DWORD)top->lpGbl->lPitch == tree->pitch) {
+            return lightweight->levels;
+        }
+    }
     if ((top->ddsCaps & V9X_DDSCAPS_MIPMAP) == 0ul) {
         return 1ul;
     }
@@ -4499,6 +4640,47 @@ static int v9x_d3d_i9xx_draw_shader(const V9X_R3D_DRAW *draw,
 }
 
 /*
+ * Level `level` of a lightweight chain create_texture placed with surface
+ * as its top (the note above v9x_d3d_i9xx_chains), for the core's TEXBLT:
+ * its address, the tree's pitch and its edges. Zero for any other
+ * surface, level 0, or a level past the chain.
+ */
+static int v9x_d3d_i9xx_texture_level(const V9X_DD_SURFACE_LCL *surface,
+                                      DWORD level, DWORD *memory,
+                                      LONG *pitch, DWORD *width,
+                                      DWORD *height)
+{
+    struct v9x_d3d_i9xx_miptree tree;
+    const V9X_D3D_I9XX_CHAIN *chain;
+    DWORD format;
+    DWORD bytes;
+    DWORD w;
+    DWORD h;
+
+    if (surface == 0 || surface->lpGbl == 0 || level == 0ul ||
+        surface->lpGbl->fpVidMem == 0ul) {
+        return 0;
+    }
+    chain = v9x_d3d_i9xx_chain_at(v9x_surface_sample_offset(surface));
+    if (chain == 0 || level >= chain->levels ||
+        !v9x_d3d_i9xx_surface_map_format(surface, &format, &bytes)) {
+        return 0;
+    }
+    w = (DWORD)surface->lpGbl->wWidth;
+    h = (DWORD)surface->lpGbl->wHeight;
+    if (v9x_d3d_i9xx_layout_miptree_at(w, h, chain->levels,
+                                       v9x_d3d_i9xx_mip_stacked(), bytes,
+                                       &tree) == V9X_FALSE) {
+        return 0;
+    }
+    *memory = surface->lpGbl->fpVidMem + tree.level_offset[level];
+    *pitch = (LONG)tree.pitch;
+    *width = v9x_d3d_i9xx_level_edge(w, level);
+    *height = v9x_d3d_i9xx_level_edge(h, level);
+    return 1;
+}
+
+/*
  * Positional; draw_triangles is null and the neutral draw entry is set
  * (Phase 1d of the OpenGL plan, 2026-09-26): this engine reads nothing
  * from V9X_D3D_CONTEXT. The texture is the object the core resolved once
@@ -4519,5 +4701,11 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_i9xx = {
     0,                                  /* tnl_available */
     0,                                  /* lock_surface */
     0,                                  /* unlock_surface */
-    v9x_d3d_i9xx_draw_shader            /* step 5e: pixel shaders */
+    v9x_d3d_i9xx_draw_shader,           /* step 5e: pixel shaders */
+    0,                                  /* surface_written */
+    /* DDI 9 for a DirectX 9 runtime, with PS 1.1 as at DDI 8 (step G1 of
+     * docs\plans\gen3-ps20-pixel-shaders.md). */
+    1ul,                                /* ddi9 */
+    0,                                  /* draw_shader9: step G4 */
+    v9x_d3d_i9xx_texture_level          /* texture_level: DDI 9's chains */
 };
