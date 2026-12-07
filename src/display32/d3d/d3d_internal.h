@@ -249,6 +249,15 @@ typedef struct v9x_d3d_context {
     DWORD slope_bias;
     DWORD stage_lod_bias;
     DWORD stage1_lod_bias;
+    /* Slice 5f3: stage 0's ADDRESSU and ADDRESSV apart (0 until stated:
+     * the combined texture_address), stages 0 and 1's MAXANISOTROPY
+     * (default 1), and stage 1's own BORDERCOLOR (stage 0's is
+     * texture_border). */
+    DWORD texture_address_u;
+    DWORD texture_address_v;
+    DWORD stage_max_aniso;
+    DWORD stage1_max_aniso;
+    DWORD stage1_border;
     /*
      * Texture stage 0 as DrawPrimitives2 states it (D3DTSS_*), kept so the
      * stage can be re-expressed as the DX5 fields above whenever one of its
@@ -689,6 +698,11 @@ typedef struct v9x_d3d_engine_limits {
  */
 #define V9X_D3D_DX9_BLEND 0x00000001ul
 #define V9X_D3D_DX9_BIAS  0x00000002ul
+/* SAMPLER (5f3): each texture's address_u, address_v (MIRRORONCE and
+ * BORDER among them), anisotropy and own border colour; claims
+ * D3DPRASTERCAPS_ANISOTROPY, MINFANISOTROPIC, MaxAnisotropy 16 and the
+ * BORDER, INDEPENDENTUV and MIRRORONCE address caps. */
+#define V9X_D3D_DX9_SAMPLER 0x00000004ul
 
 /*
  * One engine's implementation.

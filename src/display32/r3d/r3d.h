@@ -197,6 +197,9 @@ typedef struct v9x_r3d_stencil {
 #define V9X_R3D_ADDRESS_MIRROR 2ul
 #define V9X_R3D_ADDRESS_CLAMP  3ul
 #define V9X_R3D_ADDRESS_BORDER 4ul
+/* D3DTADDRESS_MIRRORONCE (d3d8types.h), only in a texture's address_u
+ * and address_v: the combined `address` never carries it. */
+#define V9X_R3D_ADDRESS_MIRRORONCE 5ul
 
 /* How the texel combines with the fragment colour: D3DTBLEND_*'s numbers.
  * The split into a colour op and an alpha op that the plan describes comes
@@ -288,6 +291,16 @@ typedef struct v9x_r3d_texture {
      * no bias.
      */
     v9x_u32 lod_bias;
+    /*
+     * Direct3D only, slice 5f3: each axis's address apart (WRAP to
+     * MIRRORONCE), 0 to take `address`; the anisotropic filter's ratio
+     * (D3DTSS_MAXANISOTROPY) when the minification filter is
+     * ANISOTROPIC, 0 otherwise. `border` is the stage's own colour. 0
+     * from every other caller.
+     */
+    v9x_u32 address_u;
+    v9x_u32 address_v;
+    v9x_u32 anisotropy;
 } V9X_R3D_TEXTURE;
 
 /* A colour combine past the render interface's, which only the Direct3D

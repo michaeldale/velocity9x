@@ -314,8 +314,10 @@ static void test_texture(void)
     draw.texture.op = V9X_R3D_TEXOP_ADD;
     CHECK(map(&draw, &texture, 0ul, &out, &ps) ==
           V9X_D3D_VI_REFUSE_TEXTURE_OP);
+    /* BORDER is drawn since slice 5f3 (test_sampler9); an undefined
+     * address is still refused. */
     base_texture(&draw, &texture);
-    draw.texture.address = V9X_R3D_ADDRESS_BORDER;
+    draw.texture.address = 0ul;
     CHECK(map(&draw, &texture, 0ul, &out, &ps) ==
           V9X_D3D_VI_REFUSE_TEXTURE_ADDRESS);
     base_texture(&draw, &texture);
@@ -578,6 +580,94 @@ static void test_lod_bias(void)
                                      HEAP_LOW, &unit) ==
           V9X_D3D_VI_REFUSE_NONE);
     CHECK(unit.texture_lod_bias == 0x3000ul);
+}
+
+/*
+ * 5f3's sampler state: U and V apart (address_u, address_v, 0 for the
+ * combined address), MIRRORONCE and BORDER; the anisotropy as the S#'s
+ * ratio code (2x 1 .. 16x 4, a ratio between powers rounded down); a
+ * border colour of transparent black, opaque black or opaque white as
+ * its preset type, any other as REGISTER with the colour kept for the
+ * engine's table, and none at all unless an axis borders.
+ */
+static void test_sampler9(void)
+{
+    V9X_R3D_DRAW draw;
+    V9X_D3D_VI_TEXTURE texture;
+    struct v9x_vi_tl_draw unit;
+
+    base_draw(&draw);
+    base_texture(&draw, &texture);
+    draw.texture.op = 0ul;
+    CHECK(v9x_d3d_vi_map_shader_unit(&draw.texture, &texture, HEAP_HIGH,
+                                     HEAP_LOW, &unit) ==
+          V9X_D3D_VI_REFUSE_NONE);
+    CHECK(unit.texture_address == V9X_VI_TEX_ADDRESS_WRAP &&
+          unit.texture_address_v_set == 0ul && unit.texture_aniso == 0ul &&
+          unit.texture_border_type == 0ul);
+
+    draw.texture.address_u = V9X_R3D_ADDRESS_MIRRORONCE;
+    draw.texture.address_v = V9X_R3D_ADDRESS_BORDER;
+    draw.texture.border = 0xffffffff;
+    CHECK(v9x_d3d_vi_map_shader_unit(&draw.texture, &texture, HEAP_HIGH,
+                                     HEAP_LOW, &unit) ==
+          V9X_D3D_VI_REFUSE_NONE);
+    CHECK(unit.texture_address == V9X_VI_TEX_ADDRESS_MIRROR_ONCE);
+    CHECK(unit.texture_address_v_set == 1ul &&
+          unit.texture_address_v == V9X_VI_TEX_ADDRESS_BORDER);
+    CHECK(unit.texture_border_type == V9X_VI_BORDER_OPAQUE_WHITE);
+    draw.texture.border = 0xff000000ul;
+    CHECK(v9x_d3d_vi_map_shader_unit(&draw.texture, &texture, HEAP_HIGH,
+                                     HEAP_LOW, &unit) ==
+          V9X_D3D_VI_REFUSE_NONE);
+    CHECK(unit.texture_border_type == V9X_VI_BORDER_OPAQUE_BLACK);
+    draw.texture.border = 0ul;
+    CHECK(v9x_d3d_vi_map_shader_unit(&draw.texture, &texture, HEAP_HIGH,
+                                     HEAP_LOW, &unit) ==
+          V9X_D3D_VI_REFUSE_NONE);
+    CHECK(unit.texture_border_type == V9X_VI_BORDER_TRANS_BLACK);
+    draw.texture.border = 0xff2060a0ul;
+    CHECK(v9x_d3d_vi_map_shader_unit(&draw.texture, &texture, HEAP_HIGH,
+                                     HEAP_LOW, &unit) ==
+          V9X_D3D_VI_REFUSE_NONE);
+    CHECK(unit.texture_border_type == V9X_VI_BORDER_REGISTER &&
+          unit.texture_border_color == 0xff2060a0ul);
+    /* The same address on both axes: no split. */
+    draw.texture.address_v = V9X_R3D_ADDRESS_MIRRORONCE;
+    CHECK(v9x_d3d_vi_map_shader_unit(&draw.texture, &texture, HEAP_HIGH,
+                                     HEAP_LOW, &unit) ==
+          V9X_D3D_VI_REFUSE_NONE);
+    CHECK(unit.texture_address_v_set == 0ul &&
+          unit.texture_border_type == 0ul &&
+          unit.texture_border_color == 0ul);
+    /* An address past MIRRORONCE is refused. */
+    draw.texture.address_v = V9X_R3D_ADDRESS_MIRRORONCE + 1ul;
+    CHECK(v9x_d3d_vi_map_shader_unit(&draw.texture, &texture, HEAP_HIGH,
+                                     HEAP_LOW, &unit) ==
+          V9X_D3D_VI_REFUSE_TEXTURE_ADDRESS);
+    draw.texture.address_v = 0ul;
+
+    draw.texture.anisotropy = 16ul;
+    CHECK(v9x_d3d_vi_map_shader_unit(&draw.texture, &texture, HEAP_HIGH,
+                                     HEAP_LOW, &unit) ==
+          V9X_D3D_VI_REFUSE_NONE);
+    CHECK(unit.texture_aniso == 4ul);
+    draw.texture.anisotropy = 8ul;
+    (void)v9x_d3d_vi_map_shader_unit(&draw.texture, &texture, HEAP_HIGH,
+                                     HEAP_LOW, &unit);
+    CHECK(unit.texture_aniso == 3ul);
+    draw.texture.anisotropy = 3ul;
+    (void)v9x_d3d_vi_map_shader_unit(&draw.texture, &texture, HEAP_HIGH,
+                                     HEAP_LOW, &unit);
+    CHECK(unit.texture_aniso == 1ul);
+    draw.texture.anisotropy = 1ul;
+    (void)v9x_d3d_vi_map_shader_unit(&draw.texture, &texture, HEAP_HIGH,
+                                     HEAP_LOW, &unit);
+    CHECK(unit.texture_aniso == 0ul);
+    draw.texture.anisotropy = 64ul;
+    (void)v9x_d3d_vi_map_shader_unit(&draw.texture, &texture, HEAP_HIGH,
+                                     HEAP_LOW, &unit);
+    CHECK(unit.texture_aniso == 4ul);
 }
 
 /* 5f1's COLORWRITEENABLE: color_write_off names the channels Direct3D
@@ -1059,6 +1149,7 @@ unsigned int v9x_run_d3d_vi_map_tests(void)
     test_color_write();
     test_depth_bias();
     test_lod_bias();
+    test_sampler9();
     test_built();
     test_decal_alpha_and_opaque();
     test_modulate_texel_alpha();

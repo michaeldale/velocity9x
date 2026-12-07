@@ -1034,6 +1034,11 @@ static void v9x_d3d_describe_draw(const V9X_D3D_ENGINE_OPS *ops,
     raw.depth_bias = context->depth_bias;
     raw.slope_bias = context->slope_bias;
     raw.texture_lod_bias = context->stage_lod_bias;
+    raw.texture_address_u = context->texture_address_u;
+    raw.texture_address_v = context->texture_address_v;
+    raw.texture_anisotropy =
+        context->stage_min == V9X_D3DTFN_ANISOTROPIC ? context->stage_max_aniso
+                                                     : 0ul;
     v9x_d3d_state_fill(&raw, draw);
 
     /* A doubled stage 0 stated beside its DX5 blend, for an engine that
@@ -1146,6 +1151,15 @@ static DWORD v9x_d3d_stage_pair(const V9X_D3D_CONTEXT *context,
                                 v9x_d3d_engine_modulate2x());
 }
 
+/* One axis's D3DTEXTUREADDRESS for a texture's address_u or address_v
+ * (slice 5f3): WRAP to MIRRORONCE as stated, anything else 0, which an
+ * engine reads as the combined address. */
+static DWORD v9x_d3d_axis_address(DWORD address)
+{
+    return address >= V9X_R3D_ADDRESS_WRAP &&
+           address <= V9X_R3D_ADDRESS_MIRRORONCE ? address : 0ul;
+}
+
 /*
  * Stage 1 as the draw's second unit, over a draw describe_draw filled:
  * both units' combines, unit 1's texture, filters and address. 0 - with
@@ -1195,6 +1209,11 @@ static int v9x_d3d_describe_unit1(const V9X_D3D_ENGINE_OPS *ops,
     unit1->mip = 0ul;
     unit1->env_color = 0ul;
     unit1->lod_bias = context->stage1_lod_bias;
+    unit1->border = context->stage1_border;
+    unit1->address_u = v9x_d3d_axis_address(context->stage1_address_u);
+    unit1->address_v = v9x_d3d_axis_address(context->stage1_address_v);
+    unit1->anisotropy = context->stage1_min == V9X_D3DTFN_ANISOTROPIC
+                            ? context->stage1_max_aniso : 0ul;
     return 1;
 }
 
@@ -3635,7 +3654,15 @@ static void v9x_d3d_apply_state(V9X_D3D_CONTEXT *context, DWORD type,
     case V9X_D3DRENDERSTATE_TEXTUREADDRESS:
     case V9X_D3DRENDERSTATE_TEXTUREADDRESSU:
     case V9X_D3DRENDERSTATE_TEXTUREADDRESSV:
+        /* The combined value as before, for every engine; each axis
+         * apart as well (slice 5f3), for one that reads them. */
         context->texture_address = argument;
+        if (type != V9X_D3DRENDERSTATE_TEXTUREADDRESSV) {
+            context->texture_address_u = argument;
+        }
+        if (type != V9X_D3DRENDERSTATE_TEXTUREADDRESSU) {
+            context->texture_address_v = argument;
+        }
         if (v9x_hal != 0) {
             v9x_hal->d3d_diagnostics.address_seen[
                 type == V9X_D3DRENDERSTATE_TEXTUREADDRESS ? 0 :
@@ -3802,6 +3829,13 @@ static void v9x_d3d_context_stencil_defaults(V9X_D3D_CONTEXT *context)
     context->slope_bias = 0ul;
     context->stage_lod_bias = 0ul;
     context->stage1_lod_bias = 0ul;
+    /* And slice 5f3's: no per-axis address yet, 1x, stage 1's border
+     * transparent black. */
+    context->texture_address_u = 0ul;
+    context->texture_address_v = 0ul;
+    context->stage_max_aniso = 1ul;
+    context->stage1_max_aniso = 1ul;
+    context->stage1_border = 0ul;
 }
 
 DWORD __stdcall V9xD3dRenderState(V9X_D3DHAL_RENDERSTATEDATA *data)
@@ -5755,6 +5789,12 @@ static void v9x_d3d_dp2_stage1_state(V9X_D3D_CONTEXT *context,
     case V9X_D3DTSS_ADDRESSV:
         context->stage1_address_v = (DWORD)value;
         break;
+    case V9X_D3DTSS_BORDERCOLOR:
+        context->stage1_border = (DWORD)value;
+        break;
+    case V9X_D3DTSS_MAXANISOTROPY:
+        context->stage1_max_aniso = (DWORD)value;
+        break;
     case V9X_D3DTSS_MAGFILTER:
         context->stage1_mag = value >= V9X_D3DTFG_LINEAR
                                   ? V9X_D3DFILTER_LINEAR
@@ -5962,6 +6002,10 @@ static void v9x_d3d_dp2_stage_state(void *opaque, v9x_u32 stage,
     case V9X_D3DTSS_MIPMAPLODBIAS:
         /* Slice 5f2: a float's bits, for the sampler. */
         context->stage_lod_bias = (DWORD)value;
+        break;
+    case V9X_D3DTSS_MAXANISOTROPY:
+        /* Slice 5f3. */
+        context->stage_max_aniso = (DWORD)value;
         break;
     default:
         /* The bump-map states: no fixed-function engine here has a use
@@ -8078,7 +8122,10 @@ static void v9x_d3d_ps_texture(V9X_D3D_CONTEXT *context,
     out->address = address >= V9X_R3D_ADDRESS_WRAP &&
                    address <= V9X_R3D_ADDRESS_BORDER
                        ? address : V9X_R3D_ADDRESS_CLAMP;
-    out->border = context->texture_border;
+    /* The stage's own border colour (slice 5f3; it was the context's
+     * shared one before), each axis's address, and the anisotropy when
+     * the minification filter asks for it. */
+    out->border = stage->border;
     out->wrap_u = 0ul;
     out->wrap_v = 0ul;
     out->wrap_either = 0ul;
@@ -8090,6 +8137,10 @@ static void v9x_d3d_ps_texture(V9X_D3D_CONTEXT *context,
     out->alpha_op = 0ul;
     out->env_color = 0ul;
     out->lod_bias = stage->lod_bias;
+    out->address_u = v9x_d3d_axis_address(stage->address_u);
+    out->address_v = v9x_d3d_axis_address(stage->address_v);
+    out->anisotropy = stage->min_filter == V9X_D3DTFN_ANISOTROPIC
+                          ? stage->max_aniso : 0ul;
 }
 
 /* The first refused shader batches (V9XPS.LOG): the shader, the stages it
@@ -10487,6 +10538,16 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
                     V9X_D3DPRASTERCAPS_MIPMAPLODBIAS |
                     V9X_D3DPRASTERCAPS_COLORPERSPECTIVE;
             }
+            if ((features & V9X_D3D_DX9_SAMPLER) != 0ul) {
+                caps.dx8.RasterCaps |= V9X_D3DPRASTERCAPS_ANISOTROPY;
+                caps.dx8.TextureFilterCaps |=
+                    V9X_D3DPTFILTERCAPS_MINFANISOTROPIC;
+                caps.dx8.MaxAnisotropy = V9X_D3D_CAPS9_MAX_ANISOTROPY;
+                caps.dx8.TextureAddressCaps |=
+                    V9X_D3DPTADDRESSCAPS_BORDER |
+                    V9X_D3DPTADDRESSCAPS_INDEPENDENTUV |
+                    V9X_D3DPTADDRESSCAPS_MIRRORONCE;
+            }
             if ((features & V9X_D3D_DX9_BLEND) != 0ul) {
                 caps.dx8.PrimitiveMiscCaps |=
                     V9X_D3DPMISCCAPS_COLORWRITEENABLE |
@@ -11251,8 +11312,12 @@ static DWORD v9x_r3d_describe_texture(const V9X_R3D_ABI_TEXTURE *source,
                                       V9X_R3D_LEVEL *levels,
                                       V9X_R3D_TEXTURE *texture)
 {
-    /* Direct3D's LOD bias is the Direct3D front end's alone. */
+    /* Direct3D's LOD bias, per-axis address and anisotropy are the
+     * Direct3D front end's alone. */
     texture->lod_bias = 0ul;
+    texture->address_u = 0ul;
+    texture->address_v = 0ul;
+    texture->anisotropy = 0ul;
     if (source->storage == V9X_R3D_ABI_TEXTURE_CPU) {
         DWORD level;
 

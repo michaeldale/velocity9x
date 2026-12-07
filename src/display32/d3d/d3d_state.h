@@ -68,6 +68,11 @@ typedef struct v9x_d3d_state_raw {
     v9x_u32 depth_bias;
     v9x_u32 slope_bias;
     v9x_u32 texture_lod_bias;
+    /* Stage 0's ADDRESSU and ADDRESSV apart, and its anisotropy (the
+     * MAXANISOTROPY when the minification filter is ANISOTROPIC, else 0). */
+    v9x_u32 texture_address_u;
+    v9x_u32 texture_address_v;
+    v9x_u32 texture_anisotropy;
 } V9X_D3D_STATE_RAW;
 
 /* Fill every state field of draw from raw; the surfaces are left alone. */

@@ -38,10 +38,12 @@
 #define V9X_D3D_PS_TSS_ADDRESS         12u
 #define V9X_D3D_PS_TSS_ADDRESSU        13u
 #define V9X_D3D_PS_TSS_ADDRESSV        14u
+#define V9X_D3D_PS_TSS_BORDERCOLOR     15u
 #define V9X_D3D_PS_TSS_MAGFILTER       16u
 #define V9X_D3D_PS_TSS_MINFILTER       17u
 #define V9X_D3D_PS_TSS_MIPFILTER       18u
 #define V9X_D3D_PS_TSS_MIPMAPLODBIAS   19u
+#define V9X_D3D_PS_TSS_MAXANISOTROPY   21u
 #define V9X_D3D_PS_TSS_BUMPENVLSCALE   22u
 #define V9X_D3D_PS_TSS_BUMPENVLOFFSET  23u
 #define V9X_D3D_PS_TSS_TRANSFORMFLAGS  24u
@@ -62,6 +64,8 @@ typedef struct v9x_d3d_ps_stage {
     v9x_u32 texcoord;       /* TEXCOORDINDEX as written               */
     v9x_u32 transform;      /* TEXTURETRANSFORMFLAGS as written       */
     v9x_u32 lod_bias;       /* MIPMAPLODBIAS, a float's bits          */
+    v9x_u32 border;         /* BORDERCOLOR, a D3DCOLOR                */
+    v9x_u32 max_aniso;      /* MAXANISOTROPY                          */
 } V9X_D3D_PS_STAGE;
 
 /* A stage as Direct3D defaults it: stage N reads set N, wrap, point. */

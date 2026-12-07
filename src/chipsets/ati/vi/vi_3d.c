@@ -253,7 +253,19 @@
 #define VI_SQ_TEX_WRAP              0ul
 #define VI_SQ_TEX_MIRROR            1ul
 #define VI_SQ_TEX_CLAMP_LAST_TEXEL  2ul
+#define VI_SQ_TEX_MIRROR_ONCE_LAST_TEXEL 3ul
+#define VI_SQ_TEX_CLAMP_BORDER      6ul
 #define VI_SAMP_XY_BILINEAR         ((1ul << 20) | (1ul << 22))
+/* SQ_TEX_XY_FILTER_ANISO_POINT (2) and _ANISO_BILINEAR (3), magnification
+ * and minification alike, as radeonsi's si_tex_filter gives both. */
+#define VI_SAMP_XY_ANISO_POINT      ((2ul << 20) | (2ul << 22))
+#define VI_SAMP_XY_ANISO_BILINEAR   ((3ul << 20) | (3ul << 22))
+/* SQ_IMG_SAMP_WORD3 BORDER_COLOR_TYPE at 31:30, PTR at 11:0. */
+#define VI_SAMP_BORDER_TYPE_SHIFT   30u
+#define VI_SAMP_BORDER_PTR_MASK     0x00000ffful
+/* TA_BC_BASE_ADDR, 28080h: the border colour table, 256-byte units
+ * (GFX6's; Mesa's sid.h). */
+#define VI_TA_BC_BASE_ADDR          0xa020ul
 
 /* Blending (Mesa's sid.h): CB_BLEND0_CONTROL COLOR_SRCBLEND 4:0,
  * COLOR_COMB_FCN 7:5 (DST_PLUS_SRC 0), COLOR_DESTBLEND 12:8, the alpha's
@@ -977,16 +989,36 @@ void v9x_vi_z32_retile_band(const v9x_u32 *linear, v9x_u32 *tiled,
 }
 
 /* CLAMP_X, _Y and _Z alike. */
-static v9x_u32 v9x_vi_3d_sampler_clamp(v9x_u32 address)
+/* One axis's SQ_TEX_CLAMP from a V9X_VI_TEX_ADDRESS_*. */
+static v9x_u32 v9x_vi_3d_clamp_mode(v9x_u32 address)
 {
-    v9x_u32 clamp = VI_SQ_TEX_CLAMP_LAST_TEXEL;
-
-    if (address == V9X_VI_TEX_ADDRESS_WRAP) {
-        clamp = VI_SQ_TEX_WRAP;
-    } else if (address == V9X_VI_TEX_ADDRESS_MIRROR) {
-        clamp = VI_SQ_TEX_MIRROR;
+    switch (address) {
+    case V9X_VI_TEX_ADDRESS_WRAP:
+        return VI_SQ_TEX_WRAP;
+    case V9X_VI_TEX_ADDRESS_MIRROR:
+        return VI_SQ_TEX_MIRROR;
+    case V9X_VI_TEX_ADDRESS_MIRROR_ONCE:
+        return VI_SQ_TEX_MIRROR_ONCE_LAST_TEXEL;
+    case V9X_VI_TEX_ADDRESS_BORDER:
+        return VI_SQ_TEX_CLAMP_BORDER;
+    default:
+        return VI_SQ_TEX_CLAMP_LAST_TEXEL;
     }
-    return clamp | (clamp << 3) | (clamp << 6);
+}
+
+/* SQ_IMG_SAMP_WORD0: CLAMP_X 2:0, CLAMP_Y 5:3, CLAMP_Z 8:6 (Z as X), and
+ * for anisotropy MAX_ANISO_RATIO 11:9, ANISO_THRESHOLD 18:16 at half the
+ * ratio code and ANISO_BIAS 26:21 at it, as radeonsi's si_create_sampler
+ * _state sets them. */
+static v9x_u32 v9x_vi_3d_sampler_word0(const struct v9x_vi_tl_draw *draw)
+{
+    v9x_u32 x = v9x_vi_3d_clamp_mode(draw->texture_address);
+    v9x_u32 y = draw->texture_address_v_set != 0ul
+                    ? v9x_vi_3d_clamp_mode(draw->texture_address_v) : x;
+    v9x_u32 aniso = draw->texture_aniso & 7ul;
+
+    return x | (y << 3) | (x << 6) | (aniso << 9) | ((aniso >> 1) << 16) |
+           (aniso << 21);
 }
 
 static v9x_u32 v9x_vi_3d_texture_format(const struct v9x_vi_tl_draw *draw)
@@ -1047,13 +1079,20 @@ static void v9x_vi_3d_texture_descriptors(const struct v9x_vi_tl_draw *draw,
     if (draw->texture_cube != 0ul) {
         out[5] = (V9X_VI_CUBE_FACES - 1ul) << VI_IMG_LAST_ARRAY_SHIFT;
     }
-    out[8] = v9x_vi_3d_sampler_clamp(draw->texture_address);
+    out[8] = v9x_vi_3d_sampler_word0(draw);
     /* MAX_LOD in u4.8 at 23:12: the last level; MIN_LOD 0. */
     out[9] = (draw->texture_last_level & 0xful) << 20;
     /* LOD_BIAS at 13:0, signed 5.8 (Mesa's sid.h SQ_IMG_SAMP_WORD2). */
-    out[10] = (draw->texture_bilinear != 0ul ? VI_SAMP_XY_BILINEAR : 0ul) |
-              ((draw->texture_mip_filter & 3ul) << 26) |
-              (draw->texture_lod_bias & 0x3ffful);
+    if (draw->texture_aniso != 0ul) {
+        out[10] = draw->texture_bilinear != 0ul ? VI_SAMP_XY_ANISO_BILINEAR
+                                                : VI_SAMP_XY_ANISO_POINT;
+    } else {
+        out[10] = draw->texture_bilinear != 0ul ? VI_SAMP_XY_BILINEAR : 0ul;
+    }
+    out[10] |= ((draw->texture_mip_filter & 3ul) << 26) |
+               (draw->texture_lod_bias & 0x3ffful);
+    out[11] = (draw->texture_border_ptr & VI_SAMP_BORDER_PTR_MASK) |
+              ((draw->texture_border_type & 3ul) << VI_SAMP_BORDER_TYPE_SHIFT);
 }
 
 void v9x_vi_3d_texture_sharps(const struct v9x_vi_tl_draw *draw,
@@ -1113,7 +1152,9 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
           draw->texture_height > VI_IMG_MAX_SIZE ||
           draw->texture_pitch < draw->texture_width ||
           draw->texture_pitch > VI_IMG_MAX_SIZE ||
-          draw->texture_address > V9X_VI_TEX_ADDRESS_MIRROR ||
+          draw->texture_address > V9X_VI_TEX_ADDRESS_BORDER ||
+          draw->texture_address_v > V9X_VI_TEX_ADDRESS_BORDER ||
+          draw->texture_aniso > 4ul ||
           draw->texture_last_level > 15ul ||
           draw->texture_base_level > draw->texture_last_level ||
           draw->texture_mip_filter > V9X_VI_MIP_FILTER_LINEAR)) ||
@@ -1195,6 +1236,13 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
                         (draw->ps_face != 0ul ? VI_SC_MODE_FACE_CW : 0ul) |
                         (draw->poly_offset != 0ul ? VI_SC_MODE_POLY_OFFSET
                                                   : 0ul));
+    }
+    /* The border colour table, only for a draw with a REGISTER border;
+     * every other draw leaves it as it was, unread. */
+    if (draw->border_low != 0ul) {
+        v9x_vi_context1(stream, VI_TA_BC_BASE_ADDR,
+                        v9x_vi_address_256(draw->border_low,
+                                           draw->shader_high));
     }
     /* The blend factor's constant colour, only when the draw states one;
      * every other draw leaves the registers as they were, unread. */

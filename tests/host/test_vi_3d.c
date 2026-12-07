@@ -1289,7 +1289,8 @@ static void test_tl_texture(void)
     CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
     at = find_sh(buffer, stream.count, 0x2c0cul);
     CHECK(at < stream.count && buffer[at + 10ul] == 0x49ul);
-    draw.texture_address = 3ul;
+    /* Past BORDER (slice 5f3 took 3 and 4). */
+    draw.texture_address = V9X_VI_TEX_ADDRESS_BORDER + 1ul;
     CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_INVALID_ARGUMENT);
     draw.texture_address = V9X_VI_TEX_ADDRESS_CLAMP;
 
@@ -1669,6 +1670,72 @@ static void test_tl_blend_constant(void)
 static v9x_u32 find_last_context(const v9x_u32 *dwords, v9x_u32 count,
                                  v9x_u32 reg);
 
+/*
+ * 5f3's sampler (Mesa's sid.h SQ_IMG_SAMP_WORD0-3): CLAMP_X and CLAMP_Y
+ * apart when the draw splits them, MIRROR_ONCE_LAST_TEXEL (3) and
+ * CLAMP_BORDER (6); MAX_ANISO_RATIO (11:9), ANISO_THRESHOLD (18:16) at
+ * half of it and ANISO_BIAS (26:21) at it, as radeonsi sets them, with
+ * the XY filters ANISO_BILINEAR (3) or ANISO_POINT (2); BORDER_COLOR_PTR
+ * (11:0) and BORDER_COLOR_TYPE (31:30); TA_BC_BASE_ADDR (A020h) from
+ * border_low when set.
+ */
+static void test_tl_sampler9(void)
+{
+    struct v9x_vi_pm4 stream;
+    struct v9x_vi_tl_draw draw;
+    v9x_u32 sharps[V9X_VI_TEXTURE_SHARP_DWORDS];
+    v9x_u32 at;
+
+    base_tl(&draw);
+    draw.texture_low = 0x0f80e000ul;
+    draw.texture_high = 0xf4ul;
+    draw.texture_width = 32ul;
+    draw.texture_height = 16ul;
+    draw.texture_pitch = 64ul;
+    draw.texture_tile_mode_index = V9X_VI_TILE_LINEAR_ALIGNED;
+    draw.texture_address = V9X_VI_TEX_ADDRESS_MIRROR_ONCE;
+    v9x_vi_3d_texture_sharps(&draw, sharps);
+    CHECK((sharps[8] & 0x1fful) == (3ul | (3ul << 3) | (3ul << 6)));
+    draw.texture_address = V9X_VI_TEX_ADDRESS_BORDER;
+    draw.texture_address_v_set = 1ul;
+    draw.texture_address_v = V9X_VI_TEX_ADDRESS_WRAP;
+    v9x_vi_3d_texture_sharps(&draw, sharps);
+    CHECK((sharps[8] & 0x1fful) == (6ul | (0ul << 3) | (6ul << 6)));
+    CHECK(sharps[11] == 0ul);
+    draw.texture_border_type = V9X_VI_BORDER_REGISTER;
+    draw.texture_border_ptr = 5ul;
+    v9x_vi_3d_texture_sharps(&draw, sharps);
+    CHECK(sharps[11] == (5ul | (3ul << 30)));
+    draw.texture_border_type = V9X_VI_BORDER_OPAQUE_WHITE;
+    draw.texture_border_ptr = 0ul;
+    v9x_vi_3d_texture_sharps(&draw, sharps);
+    CHECK(sharps[11] == (2ul << 30));
+
+    /* 16x (ratio code 4) over bilinear, then 2x (1) over point. */
+    draw.texture_aniso = 4ul;
+    draw.texture_bilinear = 1ul;
+    v9x_vi_3d_texture_sharps(&draw, sharps);
+    CHECK((sharps[8] & 0x07ff0e00ul) ==
+          ((4ul << 9) | (2ul << 16) | (4ul << 21)));
+    CHECK((sharps[10] & 0x00f00000ul) == ((3ul << 20) | (3ul << 22)));
+    draw.texture_aniso = 1ul;
+    draw.texture_bilinear = 0ul;
+    v9x_vi_3d_texture_sharps(&draw, sharps);
+    CHECK((sharps[8] & 0x07ff0e00ul) ==
+          ((1ul << 9) | (0ul << 16) | (1ul << 21)));
+    CHECK((sharps[10] & 0x00f00000ul) == ((2ul << 20) | (2ul << 22)));
+
+    /* The border table's base, 256-byte units, only when set. */
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    CHECK(find_context(buffer, stream.count, 0xa020ul) == 0ul);
+    draw.border_low = 0x0f80f000ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    at = find_context(buffer, stream.count, 0xa020ul);
+    CHECK(at != 0ul && buffer[at] == 0xf40f80f0ul);
+}
+
 /* 5f2's polygon offset: PA_SU_POLY_OFFSET_DB_FMT_CNTL, CLAMP (0, none),
  * FRONT_SCALE, FRONT_OFFSET, BACK_SCALE, BACK_OFFSET (A2DEh-A2E3h), and
  * PA_SU_SC_MODE_CNTL's POLY_OFFSET_FRONT_ENABLE and BACK_ENABLE (bits 11,
@@ -1947,6 +2014,7 @@ unsigned int v9x_run_vi_3d_tests(void)
     test_tl_blend_kill();
     test_tl_blend_constant();
     test_tl_poly_offset();
+    test_tl_sampler9();
     test_tl_position_face();
     test_tl_mips();
     test_mip_layout();

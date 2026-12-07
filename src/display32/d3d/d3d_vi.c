@@ -135,8 +135,8 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_oland_limits = {
     8192ul,         /* indexed_pool_vertices: v9x_d3d_vi_draw_indexed's */
     1ul,            /* indexed_two_units */
     0ul,            /* stencil_bits */
-    /* dx9_features: slices 5f1, 5f2 */
-    V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS
+    /* dx9_features: slices 5f1, 5f2, 5f3 */
+    V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER
 };
 
 /* The T# data format of a texture format the sampler reads, or UNKNOWN. */
@@ -936,6 +936,8 @@ static int v9x_d3d_vi_prepare(const V9X_R3D_DRAW *draw,
      * batch; the TL2 VS, and unit 1's pairs as a second stream. */
     if (ps == V9X_D3D_VI_PS_BUILT && built.two_units != 0ul) {
         p->two_units = 1;
+        /* Unit 1's border is entry 1 (v9x_d3d_vi_put_program). */
+        p->unit1.texture_border_ptr = 1ul;
         v9x_vi_3d_texture_sharps(&p->state, p->table + V9X_VI_TWO_UNIT_T0);
         v9x_vi_3d_texture_sharps(&p->unit1, p->table + V9X_VI_TWO_UNIT_T1);
         p->state.texture_low = 0ul;
@@ -971,11 +973,100 @@ static DWORD v9x_d3d_vi_arena_copy(const v9x_u32 *words, DWORD count,
     return gpu_low;
 }
 
+/*
+ * Slice 5f3's border colour table: one 16-byte entry (four floats) for
+ * each unit, entry n for unit or sampler n, whose S# names it with
+ * BORDER_COLOR_PTR n and BORDER_COLOR_TYPE REGISTER; the draw's
+ * TA_BC_BASE_ADDR points at the table, which goes into the arena with
+ * the batch (256-aligned, as every arena block is). The sampler returns
+ * an entry as it is, past the T#'s swizzle, so an entry holds the
+ * D3DCOLOR's channels in the order the unit's lookups give them: R G B A
+ * for a shader's (texture_rgba), B G R A in memory order for the
+ * fixed-function PS's. Measured on the 4570 (V9XD9 Sampler9, 2026-12-07):
+ * memory order in both drew a shader's border with red and blue
+ * exchanged. Static, as HAL stacks are small; built and copied within
+ * one draw.
+ */
+#define V9X_D3D_VI_BORDER_ENTRIES 16ul
+
+/* An 8-bit channel as the float on [0, 1] an entry holds, as its bits. */
+static v9x_u32 v9x_d3d_vi_channel(DWORD value)
+{
+    union {
+        float value;
+        v9x_u32 bits;
+    } converted;
+
+    converted.value = (float)(long)value / 255.0f;
+    return converted.bits;
+}
+
+static v9x_u32 v9x_d3d_vi_border_table[V9X_D3D_VI_BORDER_ENTRIES * 4ul];
+static DWORD v9x_d3d_vi_border_entries;
+
+static void v9x_d3d_vi_border_reset(void)
+{
+    v9x_d3d_vi_border_entries = 0ul;
+}
+
+/* Unit index's border: its pointer, and for a REGISTER colour its entry. */
+static void v9x_d3d_vi_border_note(struct v9x_vi_tl_draw *unit,
+                                   DWORD index)
+{
+    v9x_u32 *entry;
+    DWORD colour;
+
+    if (index >= V9X_D3D_VI_BORDER_ENTRIES) {
+        return;
+    }
+    unit->texture_border_ptr = index;
+    if (unit->texture_border_type != V9X_VI_BORDER_REGISTER) {
+        return;
+    }
+    while (v9x_d3d_vi_border_entries <= index) {
+        entry = v9x_d3d_vi_border_table + 4ul * v9x_d3d_vi_border_entries;
+        entry[0] = entry[1] = entry[2] = entry[3] = 0ul;
+        ++v9x_d3d_vi_border_entries;
+    }
+    colour = unit->texture_border_color;
+    entry = v9x_d3d_vi_border_table + 4ul * index;
+    entry[0] = v9x_d3d_vi_channel(unit->texture_rgba != 0ul
+                                      ? (colour >> 16) & 0xfful
+                                      : colour & 0xfful);
+    entry[1] = v9x_d3d_vi_channel((colour >> 8) & 0xfful);
+    entry[2] = v9x_d3d_vi_channel(unit->texture_rgba != 0ul
+                                      ? colour & 0xfful
+                                      : (colour >> 16) & 0xfful);
+    entry[3] = v9x_d3d_vi_channel((colour >> 24) & 0xfful);
+}
+
+/* The noted entries into the arena and state's border_low; 1 when there
+ * were none, or when they went. */
+static int v9x_d3d_vi_border_put(struct v9x_vi_tl_draw *state)
+{
+    state->border_low = 0ul;
+    if (v9x_d3d_vi_border_entries == 0ul) {
+        return 1;
+    }
+    state->border_low = v9x_d3d_vi_arena_copy(
+        v9x_d3d_vi_border_table, 4ul * v9x_d3d_vi_border_entries, 0ul);
+    return state->border_low != 0ul;
+}
+
 /* A batch's built PS and two-unit table into the arena, ahead of its
  * vertices. A built PS is followed by the pad (V9X_VI_CP_SHADER_PAD), so
- * the batch may skip the shader-cache sync. */
+ * the batch may skip the shader-cache sync. The border table with them
+ * (slice 5f3), from the colours the units kept. */
 static int v9x_d3d_vi_put_program(V9X_D3D_VI_PREPARED *p)
 {
+    v9x_d3d_vi_border_reset();
+    v9x_d3d_vi_border_note(&p->state, 0ul);
+    if (p->two_units) {
+        v9x_d3d_vi_border_note(&p->unit1, 1ul);
+    }
+    if (!v9x_d3d_vi_border_put(&p->state)) {
+        return 0;
+    }
     if (p->ps_dwords != 0ul) {
         p->state.ps_low = v9x_d3d_vi_arena_copy(v9x_d3d_vi_built_ps,
                                                 p->ps_dwords,
@@ -1397,6 +1488,7 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
         v9x_d3d_vi_ps_table[index] = 0ul;
     }
     sampled = shader->program->samples;
+    v9x_d3d_vi_border_reset();
     for (stage = 0ul; stage < V9X_R3D_SHADER_STAGES; ++stage) {
         if ((sampled & (1ul << stage)) == 0ul ||
             shader->texture[stage].object == 0) {
@@ -1418,6 +1510,7 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
             V9X_TIME_END(V9X_TIME_DECODE, started);
             return 0;
         }
+        v9x_d3d_vi_border_note(&unit, stage);
         v9x_vi_3d_texture_sharps(&unit, sharps);
         for (index = 0ul; index < 8ul; ++index) {
             v9x_d3d_vi_ps_table[V9X_VI_PS11_T_SHARP + 8ul * stage + index] =
@@ -1485,6 +1578,11 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
                             chunk * 3ul * V9X_D3D_VI_WIDE_DWORDS, 0ul)
                       : 0ul;
         if (gpu_low == 0ul) {
+            V9X_TIME_END(V9X_TIME_DECODE, started);
+            return 0;
+        }
+        /* The border table with the chunk (slice 5f3). */
+        if (!v9x_d3d_vi_border_put(&state)) {
             V9X_TIME_END(V9X_TIME_DECODE, started);
             return 0;
         }
@@ -1781,6 +1879,7 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
         v9x_d3d_vi_ps9_table[index] = 0ul;
     }
     v9x_d3d_vi_ps9_declared(shader->program, &declared, &cubes);
+    v9x_d3d_vi_border_reset();
     for (sampler = 0ul; sampler < V9X_R3D_SHADER9_SAMPLERS; ++sampler) {
         if ((declared & (1ul << sampler)) == 0ul) {
             continue;
@@ -1813,6 +1912,7 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
             V9X_TIME_END(V9X_TIME_DECODE, started);
             return 0;
         }
+        v9x_d3d_vi_border_note(&unit, sampler);
         v9x_vi_3d_texture_sharps(&unit, sharps);
         for (index = 0ul; index < 8ul; ++index) {
             v9x_d3d_vi_ps9_table[V9X_VI_PS20_T_SHARP + 8ul * sampler +
@@ -1893,6 +1993,11 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
                             chunk * 3ul * V9X_R3D_SHADER9_FLOATS, 0ul)
                       : 0ul;
         if (gpu_low == 0ul) {
+            V9X_TIME_END(V9X_TIME_DECODE, started);
+            return 0;
+        }
+        /* The border table with the chunk (slice 5f3). */
+        if (!v9x_d3d_vi_border_put(&state)) {
             V9X_TIME_END(V9X_TIME_DECODE, started);
             return 0;
         }

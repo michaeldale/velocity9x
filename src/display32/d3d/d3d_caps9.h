@@ -66,6 +66,10 @@ void v9x_d3d_caps9_ps20(V9X_D3D_CAPS9_TAIL *tail);
  * max1x). The 1.1 path on the same engine still holds to [-1, 1]. */
 #define V9X_D3D_CAPS9_PS1X_MAX 8.0f
 
+/* MaxAnisotropy with V9X_D3D_DX9_SAMPLER: 16, the PS 3.0 list's and the
+ * S#'s largest MAX_ANISO_RATIO. */
+#define V9X_D3D_CAPS9_MAX_ANISOTROPY 16ul
+
 /* D3DCAPS8's PrimitiveMiscCaps with PS 2.0 claimed: with the driver-only
  * D3DPMISCCAPS_FOGINFVF, which the DirectX 9.0c runtime requires of a PS
  * 2.0 driver. It promises the fog factor per pixel apart from the

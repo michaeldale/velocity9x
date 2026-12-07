@@ -51,6 +51,14 @@ typedef char v9x_d3d_state_assert_stencilop[
      V9X_R3D_STENCILOP_INCR == 7ul && V9X_R3D_STENCILOP_DECR == 8ul)
         ? 1 : -1];
 
+/* One axis's address for a texture's address_u or address_v: WRAP to
+ * MIRRORONCE as stated, anything else 0, the combined address. */
+static v9x_u32 v9x_d3d_state_axis(v9x_u32 address)
+{
+    return address >= V9X_R3D_ADDRESS_WRAP &&
+           address <= V9X_R3D_ADDRESS_MIRRORONCE ? address : 0ul;
+}
+
 void v9x_d3d_state_fill(const V9X_D3D_STATE_RAW *raw, V9X_R3D_DRAW *draw)
 {
     draw->depth_enable = raw->z_enable;
@@ -83,6 +91,9 @@ void v9x_d3d_state_fill(const V9X_D3D_STATE_RAW *raw, V9X_R3D_DRAW *draw)
     draw->depth_bias = raw->depth_bias;
     draw->slope_bias = raw->slope_bias;
     draw->texture.lod_bias = raw->texture_lod_bias;
+    draw->texture.address_u = v9x_d3d_state_axis(raw->texture_address_u);
+    draw->texture.address_v = v9x_d3d_state_axis(raw->texture_address_v);
+    draw->texture.anisotropy = raw->texture_anisotropy;
     draw->alpha_test_enable = raw->alpha_test_enable;
     draw->alpha_func = raw->alpha_func;
     draw->alpha_ref = raw->alpha_ref;

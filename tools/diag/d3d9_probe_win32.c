@@ -147,6 +147,23 @@
 #define D9_RS_DEPTHBIAS 195ul
 #define D9_SAMP_MIPMAPLODBIAS 8ul
 #define D9_PRASTERCAPS_BIAS9 0x06002000ul
+/* Slice 5f3: D3DCAPS9 TextureAddressCaps (19), BORDER | INDEPENDENTUV |
+ * MIRRORONCE 38h, D3DPRASTERCAPS_ANISOTROPY 20000h; D3DSAMP_ADDRESSU 1,
+ * ADDRESSV 2, BORDERCOLOR 4, MAXANISOTROPY 10; D3DTADDRESS values;
+ * D3DTEXF_LINEAR 2, ANISOTROPIC 3. */
+#define D9_CAPS_TEXTURE_ADDRESS 19ul
+#define D9_PTADDRESSCAPS_SAMPLER9 0x00000038ul
+#define D9_PRASTERCAPS_ANISOTROPY 0x00020000ul
+#define D9_SAMP_ADDRESSU 1ul
+#define D9_SAMP_ADDRESSV 2ul
+#define D9_SAMP_BORDERCOLOR 4ul
+#define D9_SAMP_MAXANISOTROPY 10ul
+#define D9_TADDRESS_WRAP 1ul
+#define D9_TADDRESS_CLAMP 3ul
+#define D9_TADDRESS_BORDER 4ul
+#define D9_TADDRESS_MIRRORONCE 5ul
+#define D9_TEXF_LINEAR 2ul
+#define D9_TEXF_ANISOTROPIC 3ul
 #define D9_PRASTERCAPS_SCISSORTEST 0x01000000ul
 #define D9_FVF_XYZRHW 0x004ul
 #define D9_FVF_DIFFUSE 0x040ul
@@ -289,6 +306,7 @@ static DWORD d9_raster_caps;
 static DWORD d9_ps_version;
 static DWORD d9_misc_caps;
 static DWORD d9_src_blend_caps;
+static DWORD d9_address_caps;
 
 /* A pre-transformed vertex with one coordinate set (XYZRHW | TEX1). */
 typedef struct d9_tex_vertex {
@@ -445,6 +463,7 @@ static void d9_caps(D9_OBJECT *d3d)
     d9_ps_version = caps[D9_CAPS_PIXEL_SHADER_VERSION];
     d9_misc_caps = caps[D9_CAPS_MISC];
     d9_src_blend_caps = caps[D9_CAPS_SRC_BLEND];
+    d9_address_caps = caps[D9_CAPS_TEXTURE_ADDRESS];
     d9_hx("PixelShaderVersion", caps[D9_CAPS_PIXEL_SHADER_VERSION]);
     d9_hx("VertexShaderVersion", caps[D9_CAPS_VERTEX_SHADER_VERSION]);
     d9_hx("NumSimultaneousRTs", caps[D9_CAPS_NUM_SIMULTANEOUS_RTS]);
@@ -2314,6 +2333,236 @@ static int d9_bias9(D9_OBJECT *device)
     return pass;
 }
 
+/* A 4 x 4 managed A8R8G8B8 texture of one level, its left two columns
+ * red and its right two green, for slice 5f3's address rows; 0 when it
+ * cannot be made. */
+static D9_OBJECT *d9_halves_texture(D9_OBJECT *device)
+{
+    D9_OBJECT *texture = 0;
+    D9_LOCKED locked;
+    HRESULT hr;
+    UINT x;
+    UINT y;
+
+    hr = ((d9_create_texture_fn)device->vtbl[DEV9_CREATE_TEXTURE])(
+        device, 4u, 4u, 1u, 0ul, D9_FMT_A8R8G8B8, D9_POOL_MANAGED,
+        &texture, 0);
+    d9_hx("Sampler9TextureHr", (DWORD)hr);
+    if (hr != 0 || texture == 0) {
+        return 0;
+    }
+    d9_zero(&locked, sizeof(locked));
+    hr = ((d9_tex_lock_fn)texture->vtbl[TEX9_LOCK_RECT])(texture, 0u,
+                                                         &locked, 0, 0ul);
+    if (hr != 0 || locked.bits == 0) {
+        d9_release(texture);
+        return 0;
+    }
+    for (y = 0u; y < 4u; ++y) {
+        DWORD *row = (DWORD *)((BYTE *)locked.bits + (INT)y * locked.pitch);
+
+        for (x = 0u; x < 4u; ++x) {
+            row[x] = x < 2u ? D9_RED : D9_GREEN;
+        }
+    }
+    ((d9_tex_unlock_fn)texture->vtbl[TEX9_UNLOCK_RECT])(texture, 0u);
+    return texture;
+}
+
+/* The four points a Sampler9 case reads, on a quad whose coordinates run
+ * from -1 to 2 (u = -1 + 3x / 64): inside (u, v 0.27), U before 0 (u
+ * -0.25), V before 0 (v -0.25), and the corner (u, v -0.77). */
+#define D9_SAMPLER9_POINTS 4ul
+
+static const UINT d9_sampler9_x[D9_SAMPLER9_POINTS] = { 27u, 16u, 27u, 5u };
+static const UINT d9_sampler9_y[D9_SAMPLER9_POINTS] = { 27u, 27u, 16u, 5u };
+
+/* One Sampler9 case under the sampler's states already set: the quad
+ * through the texture shader (sampler 15) or fixed function (stage 0),
+ * each point against expected[], a 0 entry not read. */
+static int d9_sampler9_case(D9_OBJECT *device, D9_OBJECT *shader,
+                            const char *key, const DWORD *expected)
+{
+    static const float white[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+    D9_TEX_VERTEX v[6];
+    DWORD argb[D9_SAMPLER9_POINTS];
+    char line[48];
+    DWORD p;
+    int pass = 1;
+    int i;
+
+    for (i = 0; i < 6; ++i) {
+        v[i].z = 0.5f;
+        v[i].rhw = 1.0f;
+    }
+    v[0].x = 0.0f;  v[0].y = 0.0f;  v[0].u = -1.0f; v[0].v = -1.0f;
+    v[1].x = 64.0f; v[1].y = 0.0f;  v[1].u = 2.0f;  v[1].v = -1.0f;
+    v[2].x = 0.0f;  v[2].y = 64.0f; v[2].u = -1.0f; v[2].v = 2.0f;
+    v[3] = v[1];
+    v[4].x = 64.0f; v[4].y = 64.0f; v[4].u = 2.0f;  v[4].v = 2.0f;
+    v[5] = v[2];
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, shader);
+    if (shader != 0) {
+        ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+            device, 31u, white, 1u);
+    }
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | D9_FVF_TEX1);
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 2u, v, sizeof(D9_TEX_VERTEX));
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    if (!d9_read(device, key, D9_SAMPLER9_POINTS, d9_sampler9_x,
+                 d9_sampler9_y, argb)) {
+        d9_line(key, "FORMAT");
+        return 0;
+    }
+    for (p = 0ul; p < D9_SAMPLER9_POINTS; ++p) {
+        if (expected[p] == 0ul) {
+            continue;
+        }
+        wsprintfA(line, "%sPixel%lu", key, p);
+        d9_hx(line, argb[p]);
+        pass = d9_matches(argb[p], expected[p]) && pass;
+    }
+    d9_line(key, pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+static void d9_sampler9_states(D9_OBJECT *device, DWORD sampler,
+                               DWORD address_u, DWORD address_v,
+                               DWORD border, DWORD min_filter,
+                               DWORD anisotropy)
+{
+    d9_sampler_fn set = (d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE];
+
+    set(device, sampler, D9_SAMP_ADDRESSU, address_u);
+    set(device, sampler, D9_SAMP_ADDRESSV, address_v);
+    set(device, sampler, D9_SAMP_BORDERCOLOR, border);
+    set(device, sampler, D9_SAMP_MINFILTER, min_filter);
+    set(device, sampler, D9_SAMP_MAGFILTER, D9_TEXF_POINT);
+    set(device, sampler, D9_SAMP_MIPFILTER, D9_TEXF_NONE);
+    set(device, sampler, D9_SAMP_MAXANISOTROPY, anisotropy);
+}
+
+/*
+ * Slice 5f3: the sampler's addressing, border and anisotropy, on the
+ * red-left, green-right texture (d9_halves_texture), points as
+ * d9_sampler9_x/y, through the texture shader and in fixed function:
+ *
+ *   Border     U and V BORDER in FF2060A0, asymmetric so a channel order
+ *              shows: inside red, U before 0 and the corner the colour.
+ *   White      the same in FFFFFFFF, the preset: the corner white.
+ *   MirrorOnce U and V: U before 0 reads u 0.25, red, and the corner u
+ *              0.77, green; WRAP, the control, reads green and red.
+ *   Wrap       the control.
+ *   SplitUV    U WRAP, V BORDER: U before 0 green (wrapped), V before 0
+ *              the border colour.
+ *   Aniso      16x anisotropic minification over CLAMP: inside red, as
+ *              point; the quad is not oblique, so this shows only that
+ *              the setting draws.
+ *
+ * 1 when right, or skipped (not claimed, or no PS 2.0).
+ */
+static int d9_sampler9(D9_OBJECT *device)
+{
+    static const DWORD border[D9_SAMPLER9_POINTS] = {
+        D9_RED, 0xff2060a0ul, 0xff2060a0ul, 0xff2060a0ul
+    };
+    static const DWORD white[D9_SAMPLER9_POINTS] = {
+        D9_RED, 0ul, 0ul, 0xfffffffful
+    };
+    static const DWORD mirror_once[D9_SAMPLER9_POINTS] = {
+        D9_RED, D9_RED, 0ul, D9_GREEN
+    };
+    static const DWORD wrap[D9_SAMPLER9_POINTS] = {
+        D9_RED, D9_GREEN, 0ul, D9_RED
+    };
+    static const DWORD split[D9_SAMPLER9_POINTS] = {
+        D9_RED, D9_GREEN, 0xff2060a0ul, 0ul
+    };
+    static const DWORD aniso[D9_SAMPLER9_POINTS] = {
+        D9_RED, 0ul, 0ul, 0ul
+    };
+    D9_OBJECT *shader = 0;
+    D9_OBJECT *texture;
+    HRESULT hr;
+    int pass = 1;
+    int pathway;
+
+    if ((d9_address_caps & D9_PTADDRESSCAPS_SAMPLER9) !=
+            D9_PTADDRESSCAPS_SAMPLER9 ||
+        (d9_raster_caps & D9_PRASTERCAPS_ANISOTROPY) == 0ul ||
+        d9_ps_version < D9_PS_2_0) {
+        d9_line("Sampler9", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+    d9_line("Stage", "sampler9");
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_ps_texture, &shader);
+    d9_hx("Sampler9PsCreateHr", (DWORD)hr);
+    texture = d9_halves_texture(device);
+    if (hr != 0 || shader == 0 || texture == 0) {
+        d9_line("Sampler9", "NO-SHADER-OR-TEXTURE");
+        d9_release(shader);
+        d9_release(texture);
+        return 0;
+    }
+    for (pathway = 0; pathway < 2; ++pathway) {
+        DWORD sampler = pathway == 0 ? 15ul : 0ul;
+        D9_OBJECT *ps = pathway == 0 ? shader : 0;
+        int s = pathway == 0;
+
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, sampler,
+                                                             texture);
+        d9_sampler9_states(device, sampler, D9_TADDRESS_BORDER,
+                           D9_TADDRESS_BORDER, 0xff2060a0ul, D9_TEXF_POINT,
+                           1ul);
+        pass = d9_sampler9_case(device, ps,
+                                s ? "Sampler9PsBorder" : "Sampler9FfBorder",
+                                border) && pass;
+        d9_sampler9_states(device, sampler, D9_TADDRESS_BORDER,
+                           D9_TADDRESS_BORDER, 0xfffffffful, D9_TEXF_POINT,
+                           1ul);
+        pass = d9_sampler9_case(device, ps,
+                                s ? "Sampler9PsWhite" : "Sampler9FfWhite",
+                                white) && pass;
+        d9_sampler9_states(device, sampler, D9_TADDRESS_MIRRORONCE,
+                           D9_TADDRESS_MIRRORONCE, 0ul, D9_TEXF_POINT, 1ul);
+        pass = d9_sampler9_case(device, ps,
+                                s ? "Sampler9PsMirrorOnce"
+                                  : "Sampler9FfMirrorOnce",
+                                mirror_once) && pass;
+        d9_sampler9_states(device, sampler, D9_TADDRESS_WRAP,
+                           D9_TADDRESS_WRAP, 0ul, D9_TEXF_POINT, 1ul);
+        pass = d9_sampler9_case(device, ps,
+                                s ? "Sampler9PsWrap" : "Sampler9FfWrap",
+                                wrap) && pass;
+        d9_sampler9_states(device, sampler, D9_TADDRESS_WRAP,
+                           D9_TADDRESS_BORDER, 0xff2060a0ul, D9_TEXF_POINT,
+                           1ul);
+        pass = d9_sampler9_case(device, ps,
+                                s ? "Sampler9PsSplitUV" : "Sampler9FfSplitUV",
+                                split) && pass;
+        d9_sampler9_states(device, sampler, D9_TADDRESS_CLAMP,
+                           D9_TADDRESS_CLAMP, 0ul, D9_TEXF_ANISOTROPIC, 16ul);
+        pass = d9_sampler9_case(device, ps,
+                                s ? "Sampler9PsAniso" : "Sampler9FfAniso",
+                                aniso) && pass;
+        d9_sampler9_states(device, sampler, D9_TADDRESS_WRAP,
+                           D9_TADDRESS_WRAP, 0ul, D9_TEXF_POINT, 1ul);
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, sampler,
+                                                             0);
+    }
+    d9_release(shader);
+    d9_release(texture);
+    d9_line("Sampler9", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
 /* A second windowed HAL device beside the first, its own window at x;
  * 0 when it cannot be made. */
 static D9_OBJECT *d9_second_device(D9_OBJECT *d3d, HWND *window)
@@ -2757,6 +3006,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_blend9(device) && pass;
     pass = d9_depth(device) && pass;
     pass = d9_bias9(device) && pass;
+    pass = d9_sampler9(device) && pass;
     pass = d9_contexts(d3d, device) && pass;
     pass = d9_vs20_outputs(device) && pass;
     pass = d9_sm3_outputs(device) && pass;

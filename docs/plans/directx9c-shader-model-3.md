@@ -705,8 +705,9 @@ Each step names its gate. A step that touches code ends with
        - 5f2: depth bias and slope-scale depth bias, mip LOD bias;
          COLORPERSPECTIVE (the GCN interpolates perspective-correct).
        - 5f3: sampling. 16x anisotropy, border colour, MIRRORONCE,
-         INDEPENDENTUV; 4K textures, 8K repeat,
-         TEXREPEATNOTSCALEDBYSIZE, PROJECTED, conditional non-power-of-2.
+         INDEPENDENTUV.
+       - 5f3b: 4K textures, 8K repeat, TEXREPEATNOTSCALEDBYSIZE,
+         PROJECTED, conditional non-power-of-2.
        - 5f4: stencil, all eight ops and two-sided, on a D24S8 format.
        - 5f5: volume textures with mips and their filter and address
          caps.
@@ -729,6 +730,13 @@ Each step names its gate. A step that touches code ends with
        - The engine limit is now `dx9_features`, one bit a 5f slice.
        - V9XD9 `Bias9` passes on D16 and D24X8, LOD bias under a shader
          and in fixed function.
+     - Progress (2026-12-07): 5f3 done, cut in two.
+       [`2026-12-07-ps30-caps-5f3-sampler.md`](../decisions/2026-12-07-ps30-caps-5f3-sampler.md).
+       - Anisotropy, border colour (presets and a per-draw table),
+         MIRRORONCE and U/V apart; V9XD9 `Sampler9` passes, shader and
+         fixed function.
+       - 5f3b, still owed: 4K textures (13 mip levels; the layout stops
+         at 12), 8K repeat, TEXREPEATNOTSCALEDBYSIZE, PROJECTED.
 
 5. **Hardware vertex shaders, only if step 4 shows they are needed.**
    VS 2.0/3.0 on GCN's VS stage: declarations (71-73), multiple streams,

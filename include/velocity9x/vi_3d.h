@@ -282,6 +282,22 @@ struct v9x_vi_tl_draw {
     v9x_u32 poly_scale;
     v9x_u32 poly_units;
     v9x_u32 texture_lod_bias;
+    /* APPENDED for slice 5f3; zero keeps the meaning above.
+     * texture_address_v_set nonzero: CLAMP_Y takes texture_address_v,
+     * CLAMP_X and Z texture_address. texture_aniso: MAX_ANISO_RATIO, 0
+     * for 1x to 4 for 16x. texture_border_type and _ptr: the S#'s border
+     * (V9X_VI_BORDER_*); texture_border_color the D3DCOLOR a REGISTER
+     * entry is to hold, which the caller writes into its table - the
+     * builder does not read it. border_low: the table's GPU low half
+     * (high is shader_high), 256-aligned, for TA_BC_BASE_ADDR; 0 for
+     * none. */
+    v9x_u32 texture_address_v_set;
+    v9x_u32 texture_address_v;
+    v9x_u32 texture_aniso;
+    v9x_u32 texture_border_type;
+    v9x_u32 texture_border_ptr;
+    v9x_u32 texture_border_color;
+    v9x_u32 border_low;
 };
 
 /*
@@ -436,6 +452,18 @@ v9x_u32 v9x_vi_3d_blend(v9x_u32 source, v9x_u32 destination);
 #define V9X_VI_TEX_ADDRESS_CLAMP    0ul
 #define V9X_VI_TEX_ADDRESS_WRAP     1ul
 #define V9X_VI_TEX_ADDRESS_MIRROR   2ul
+/* Slice 5f3: SQ_TEX_MIRROR_ONCE_LAST_TEXEL (3) and SQ_TEX_CLAMP_BORDER
+ * (6), the border's colour by the S#'s BORDER_COLOR_TYPE. */
+#define V9X_VI_TEX_ADDRESS_MIRROR_ONCE 3ul
+#define V9X_VI_TEX_ADDRESS_BORDER   4ul
+/* SQ_IMG_SAMP_WORD3 BORDER_COLOR_TYPE (Mesa's sid.h): the three presets,
+ * or REGISTER, entry BORDER_COLOR_PTR of the table at TA_BC_BASE_ADDR
+ * (16 bytes, four floats, an entry). */
+#define V9X_VI_BORDER_TRANS_BLACK   0ul
+#define V9X_VI_BORDER_OPAQUE_BLACK  1ul
+#define V9X_VI_BORDER_OPAQUE_WHITE  2ul
+#define V9X_VI_BORDER_REGISTER      3ul
+#define V9X_VI_BORDER_ENTRY_BYTES   16ul
 
 /* The T# data formats the builder describes (Mesa's sid.h
  * IMG_DATA_FORMAT_*), each sampled with its components in memory order:

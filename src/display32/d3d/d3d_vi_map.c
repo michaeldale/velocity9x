@@ -293,9 +293,32 @@ static int v9x_d3d_vi_address_mode(v9x_u32 address, v9x_u32 *mode)
     case V9X_R3D_ADDRESS_CLAMP:
         *mode = V9X_VI_TEX_ADDRESS_CLAMP;
         return 1;
+    case V9X_R3D_ADDRESS_BORDER:
+        *mode = V9X_VI_TEX_ADDRESS_BORDER;
+        return 1;
+    case V9X_R3D_ADDRESS_MIRRORONCE:
+        *mode = V9X_VI_TEX_ADDRESS_MIRROR_ONCE;
+        return 1;
     }
     return 0;
 }
+
+/* D3DTSS_MAXANISOTROPY's ratio as MAX_ANISO_RATIO: 0 for none or 1x,
+ * then the largest power of two at or below it, 2x 1 to 16x 4. */
+static v9x_u32 v9x_d3d_vi_aniso(v9x_u32 ratio)
+{
+    v9x_u32 code = 0ul;
+
+    while (code < 4ul && ratio >= (2ul << code)) {
+        ++code;
+    }
+    return code;
+}
+
+/* The border colours the S# has presets for, as D3DCOLORs. */
+#define V9X_D3D_VI_BORDER_TRANS_BLACK  0x00000000ul
+#define V9X_D3D_VI_BORDER_OPAQUE_BLACK 0xff000000ul
+#define V9X_D3D_VI_BORDER_OPAQUE_WHITE 0xfffffffful
 
 /*
  * Direct3D's DX5 texture blends to a pixel shader, as Cedar's map does.
@@ -398,6 +421,7 @@ static v9x_u32 v9x_d3d_vi_map_unit(const V9X_R3D_TEXTURE *sampler,
     v9x_u32 mag;
     v9x_u32 min;
     v9x_u32 mode;
+    v9x_u32 mode_v;
     v9x_u32 mag_mip;
     v9x_u32 mip;
 
@@ -436,9 +460,15 @@ static v9x_u32 v9x_d3d_vi_map_unit(const V9X_R3D_TEXTURE *sampler,
     if (ps != 0 && !v9x_d3d_vi_op(sampler->op, ps)) {
         return V9X_D3D_VI_REFUSE_TEXTURE_OP;
     }
-    /* The cylindrical WRAPU/WRAPV states have no sampler function. */
+    /* The cylindrical WRAPU/WRAPV states have no sampler function. Each
+     * axis its own address where the stage states one (slice 5f3). */
     if (sampler->wrap_u != 0ul || sampler->wrap_v != 0ul ||
-        !v9x_d3d_vi_address_mode(sampler->address, &mode)) {
+        !v9x_d3d_vi_address_mode(sampler->address_u != 0ul
+                                     ? sampler->address_u : sampler->address,
+                                 &mode) ||
+        !v9x_d3d_vi_address_mode(sampler->address_v != 0ul
+                                     ? sampler->address_v : sampler->address,
+                                 &mode_v)) {
         return V9X_D3D_VI_REFUSE_TEXTURE_ADDRESS;
     }
     /* The S# takes one within-level filter for both here: the
@@ -470,12 +500,37 @@ static v9x_u32 v9x_d3d_vi_map_unit(const V9X_R3D_TEXTURE *sampler,
     out->texture_bilinear = mag;
     out->texture_lod_bias = v9x_d3d_vi_lod_bias(sampler->lod_bias);
     out->texture_address = mode;
+    if (mode_v != mode) {
+        out->texture_address_v_set = 1ul;
+        out->texture_address_v = mode_v;
+    }
+    out->texture_aniso = v9x_d3d_vi_aniso(sampler->anisotropy);
+    /* A border's colour: a preset where the D3DCOLOR is one, else a
+     * REGISTER entry the engine writes into the draw's table and points
+     * texture_border_ptr at. Read only when an axis borders. */
+    if (mode == V9X_VI_TEX_ADDRESS_BORDER ||
+        mode_v == V9X_VI_TEX_ADDRESS_BORDER) {
+        if (sampler->border == V9X_D3D_VI_BORDER_TRANS_BLACK) {
+            out->texture_border_type = V9X_VI_BORDER_TRANS_BLACK;
+        } else if (sampler->border == V9X_D3D_VI_BORDER_OPAQUE_BLACK) {
+            out->texture_border_type = V9X_VI_BORDER_OPAQUE_BLACK;
+        } else if (sampler->border == V9X_D3D_VI_BORDER_OPAQUE_WHITE) {
+            out->texture_border_type = V9X_VI_BORDER_OPAQUE_WHITE;
+        } else {
+            out->texture_border_type = V9X_VI_BORDER_REGISTER;
+            out->texture_border_color = sampler->border;
+        }
+    }
     out->texture_signed = texture->snorm != 0ul ? 1ul : 0ul;
     /* A cube's face coordinates are on [0, 1] (v_cube* in vi_ps11.c):
      * clamped, so a texel at a face edge does not wrap to the other. */
     if (texture->cube != 0ul) {
         out->texture_cube = 1ul;
         out->texture_address = V9X_VI_TEX_ADDRESS_CLAMP;
+        out->texture_address_v_set = 0ul;
+        out->texture_address_v = 0ul;
+        out->texture_border_type = 0ul;
+        out->texture_border_color = 0ul;
     }
     if (ps != 0) {
         out->ps_vgprs = *ps == V9X_D3D_VI_PS_TEXTURE

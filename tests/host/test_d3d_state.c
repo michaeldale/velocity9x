@@ -96,7 +96,14 @@ static void test_every_field_routes(void)
     raw.color_write = 0x5ul;
     raw.depth_bias = 135ul; raw.slope_bias = 136ul;
     raw.texture_lod_bias = 137ul;
+    raw.texture_address_u = V9X_R3D_ADDRESS_MIRRORONCE;
+    raw.texture_address_v = V9X_R3D_ADDRESS_BORDER;
+    raw.texture_anisotropy = 138ul;
     v9x_d3d_state_fill(&raw, &draw);
+    /* 5f3: U and V apart, MIRRORONCE kept; the anisotropy as stated. */
+    SCHECK(draw.texture.address_u == V9X_R3D_ADDRESS_MIRRORONCE);
+    SCHECK(draw.texture.address_v == V9X_R3D_ADDRESS_BORDER);
+    SCHECK(draw.texture.anisotropy == 138ul);
     /* 5f2: the biases as the float bits stated. */
     SCHECK(draw.depth_bias == 135ul);
     SCHECK(draw.slope_bias == 136ul);
@@ -214,6 +221,15 @@ static void test_undefined_address_is_clamp(void)
         v9x_d3d_state_fill(&raw, &draw);
         SCHECK(draw.texture.address == value);
     }
+    /* 5f3: the per-axis fields take WRAP to MIRRORONCE; anything else is
+     * 0, which an engine reads as the combined address. */
+    raw.texture_address_u = 6ul;
+    raw.texture_address_v = 0ul;
+    v9x_d3d_state_fill(&raw, &draw);
+    SCHECK(draw.texture.address_u == 0ul && draw.texture.address_v == 0ul);
+    raw.texture_address_u = V9X_R3D_ADDRESS_WRAP;
+    v9x_d3d_state_fill(&raw, &draw);
+    SCHECK(draw.texture.address_u == V9X_R3D_ADDRESS_WRAP);
 }
 
 static void test_depth_active_needs_all_three(void)
