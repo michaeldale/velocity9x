@@ -306,3 +306,69 @@ and the Ethernet card's C0000h range. The display's own ranges
 (E0000000h-EFFFFFFFh, F0600000h-F067FFFFh) overlap nothing. Read as
 64-bit BARs Windows 98 cannot show; not on the GPU's path, and boot 88
 ran without touching them.
+
+## The driver does it: boots 90-92 (2026-12-07)
+
+Builds from branch `cezanne-native`, deployed by a WININIT rename over
+the boot-58 ati set (backed up to `C:\V9XBAK\B88` on the machine); the
+owner restarted by hand each time and watched the screen.
+
+**Boot 90, Phase 3 package (26f21565 code, build id 66d33487-dirty).**
+V9XHW.INI: `CezanneEngine=claimed`, BAR5 F0600000h mapped 512 KiB, the
+window 4 MiB, engine caps fill and copy. V9XDDP ran to `Result=COMPLETE`
+and its first DirectDraw start did the load
+([V9XS15FW](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XS15FW-b90-p3.TXT)):
+- C2PMSG_64 80000000h before; ring create 80020000h, accepted with its
+  buffers at carve-out 240 MiB (the probe's were at 72 MiB);
+- SETUP_TMR and all ten LOAD_IP_FW status 0, poll counts within a few
+  percent of boot 63's (MEC 351Ch against 35BFh);
+- ring destroy 80030000h; DisableGfxOff 1 and PowerUpSdma 1, both OK.
+
+So the order no probe run used (all ten loads, then both SMU messages,
+then SDMA) works. After V9XDDP the read-only V9XRNAU
+([INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNAU-b90-p3-after-ddp.INI))
+read SDMA0 running as the driver set it: F32_CNTL 0, GFX_RB_CNTL
+0004101Bh (enabled, 2^13 dwords, read-pointer writeback), POWER_CNTL at
+the golden 40000051h, CNTL 2 (UTC L1). V9XTRACE
+([snapshot](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XSNAP-b90-p3.INI)):
+engine type 19, no FIFO or idle timeout, no V9XS15DM.TXT (no SDMA
+timeout record). 23 flips declined, as expected: this package has no
+flip capability. The owner: "everything seems ok".
+
+Not shown by this run: which DirectDraw fills and copies went to SDMA
+rather than the CPU. V9XDDP's report is mostly Direct3D and has no
+blit-correctness keys, and the snapshot counts HAL entry calls
+(Win16BltCalls 21), not engine submissions.
+
+**Boot 91, Phase 4 package (3fe3837b).** The same load (all eleven
+statuses 0, `Result=LOADED`), then the CP's ring test from the HAL
+([V9XS15CP](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XS15CP-b91-p4.TXT)):
+- **SCRATCH_REG0 DEADBEEFh after 17 polls**, as at boot 88;
+- CP_RB0_RPTR 400h and its writeback 400h;
+- GRBM_STATUS 3028h, CP_STAT 0;
+- the engine-17 invalidate acked on the second poll;
+- no GFXHUB fault before or after.
+
+GRBM_GFX_INDEX read 0 and CP_MEC_CNTL 50000000h before, as in the probe
+runs. So boot 88's sequence works from the driver with the ring, the
+hub page and the clear-state copy at the window, not at 76 MiB. The CP
+and MEC were halted again afterwards; DirectDraw was unaffected
+(V9XDDP COMPLETE, no SDMA timeout).
+
+**Boot 92, flips (f4c0ea12).** Load and CP test as boot 91. Engine caps
+now include FLIP (V9XHW.INI `EngineCaps=00000007`). V9XTRACE
+([snapshot](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XSNAP-b92-p5.INI))
+after V9XDDP:
+- FlipHandled 23, **FlipTakenAtDone 23, FlipNotTakenAtDone 0**,
+  FlipDeclined 0 (boot 90 declined all 23);
+- no idle timeout; engine flags 9 (valid and validated).
+
+So HUBP0 was found holding an address inside the heap as the HAL
+computes it: the unread high half was F4h, the MC-address model is
+right. Each flip was taken by the hardware by the time the state
+machine called it done.
+
+FlipStillDrawing 93,586 is V9XDDP polling a flip that waits for
+the vertical update, not a failure. Whether the picture was right
+during the flips rests on the owner's eyes; this V9XDDP has no flip
+pixel check.

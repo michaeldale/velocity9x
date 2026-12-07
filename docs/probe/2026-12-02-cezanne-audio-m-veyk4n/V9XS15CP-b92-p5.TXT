@@ -1,0 +1,15 @@
+[CezanneCp]
+GrbmGfxIndexBefore=00000000
+FaultStatusBefore=00000000
+CpMeCntlBefore=15000000
+HubAckPolls=00000002
+Polls=00000011
+ScratchAfter=DEADBEEF
+Rb0Rptr=00000400
+RptrWriteback=00000400
+GrbmStatus=00003028
+CpStat=00000000
+MecCntlBefore=50000000
+FaultStatus=00000000
+VmL2Status=00000000
+Result=CP-RAN
