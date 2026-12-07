@@ -49,6 +49,13 @@
 #define SIM_SEL_ZERO 4ul
 #define SIM_SEL_ONE  5ul
 
+/* What an R or U channel holds before anything writes it. The hardware's
+ * temporaries keep whatever the last program left, so a channel read
+ * before any write must not read zero here either, or a lowering that
+ * forgets to clear one passes the model (Gen3 PS 2.0 step G2: a partial
+ * first write's other channels). */
+#define SIM_UNWRITTEN 12345.0f
+
 void v9x_i9xx_fs_sim_reset(struct v9x_i9xx_fs_sim *sim)
 {
     unsigned int reg;
@@ -56,13 +63,13 @@ void v9x_i9xx_fs_sim_reset(struct v9x_i9xx_fs_sim *sim)
 
     for (reg = 0u; reg < 16u; ++reg) {
         for (channel = 0u; channel < 4u; ++channel) {
-            sim->r[reg][channel] = 0.0f;
+            sim->r[reg][channel] = SIM_UNWRITTEN;
         }
         sim->s_type[reg] = 0ul;
     }
     for (reg = 0u; reg < 4u; ++reg) {
         for (channel = 0u; channel < 4u; ++channel) {
-            sim->u[reg][channel] = 0.0f;
+            sim->u[reg][channel] = SIM_UNWRITTEN;
         }
     }
     for (channel = 0u; channel < 4u; ++channel) {

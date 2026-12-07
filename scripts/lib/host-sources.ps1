@@ -285,6 +285,8 @@ function Get-V9xHostSourceNames {
         'src\chipsets\intel\i9xx_fs.c',
         # Pixel shader 1.x to the fragment program: step 3.
         'src\chipsets\intel\i9xx_ps11.c',
+        # Pixel shader 2.0 to the fragment program: Gen3 PS 2.0 step G2.
+        'src\chipsets\intel\i9xx_ps20.c',
         # The shader stream's constants and vertex run: step 5c.
         'src\chipsets\intel\i9xx_shader.c',
         'src\chipsets\intel\i9xx_fog.c',
@@ -502,6 +504,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_i9xx_fs.c',
         'tests\host\i9xx_fs_sim.c',
         'tests\host\test_i9xx_ps11.c',
+        'tests\host\test_i9xx_ps20.c',
         'tests\host\test_i9xx_shader.c',
         'tests\host\test_mach64_engine.c',
         'tests\host\test_mach64_policy.c',

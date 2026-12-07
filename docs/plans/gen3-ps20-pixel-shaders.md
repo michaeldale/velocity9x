@@ -109,6 +109,13 @@ step, and a commit on main.
     they sampled level 0 (V9XD9 `Mip9`, which passes on the Oland too).
   - V9XD9 and V9XD32 pass.
   - Not run: 3DMark 2001 SE at DDI 8, the debug runtime.
+- 2026-12-07: G2 done on the host.
+  [`2026-12-07-gen3-ps20-straight-line.md`](../decisions/2026-12-07-gen3-ps20-straight-line.md).
+  - `i9xx_ps20.c` lowers straight-line ps_2_0 (arithmetic, texld,
+    texldp, texldb, texkill), held to the shared interpreter in the
+    fragment-program model.
+  - The model now starts temporaries at a poison value, not zero.
+  - Expansions, oDepth and 1.x are refused until G3.
 
 ## Not in this plan
 
