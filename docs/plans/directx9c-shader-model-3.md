@@ -721,6 +721,14 @@ Each step names its gate. A step that touches code ends with
          engine's `blend9` limit.
        - V9XD9 `Blend9` exact in eight cases, shader and fixed function,
          on the clean HAL at PS 2.0.
+     - Progress (2026-12-07): 5f2 done.
+       [`2026-12-07-ps30-caps-5f2-bias.md`](../decisions/2026-12-07-ps30-caps-5f2-bias.md).
+       - Depth bias and slope scale through the PA's polygon offset, the
+         constant in the format's own steps (radeonsi's GL multipliers
+         measured four and two times too deep); mip LOD bias in the S#.
+       - The engine limit is now `dx9_features`, one bit a 5f slice.
+       - V9XD9 `Bias9` passes on D16 and D24X8, LOD bias under a shader
+         and in fixed function.
 
 5. **Hardware vertex shaders, only if step 4 shows they are needed.**
    VS 2.0/3.0 on GCN's VS stage: declarations (71-73), multiple streams,

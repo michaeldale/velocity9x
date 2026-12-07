@@ -140,6 +140,13 @@
 #define D9_BLENDOP_REVSUBTRACT 3ul
 #define D9_BLENDOP_MIN 4ul
 #define D9_BLENDOP_MAX 5ul
+/* Slice 5f2: D3DRS_SLOPESCALEDEPTHBIAS 175, DEPTHBIAS 195 (floats);
+ * D3DSAMP_MIPMAPLODBIAS 8; D3DPRASTERCAPS_MIPMAPLODBIAS 2000h,
+ * SLOPESCALEDEPTHBIAS 2000000h, DEPTHBIAS 4000000h. */
+#define D9_RS_SLOPESCALEDEPTHBIAS 175ul
+#define D9_RS_DEPTHBIAS 195ul
+#define D9_SAMP_MIPMAPLODBIAS 8ul
+#define D9_PRASTERCAPS_BIAS9 0x06002000ul
 #define D9_PRASTERCAPS_SCISSORTEST 0x01000000ul
 #define D9_FVF_XYZRHW 0x004ul
 #define D9_FVF_DIFFUSE 0x040ul
@@ -2040,6 +2047,273 @@ static int d9_depth(D9_OBJECT *device)
     return pass;
 }
 
+/* A float's bits, as a float render or sampler state takes it. */
+static DWORD d9_float_bits(float value)
+{
+    union {
+        float value;
+        DWORD bits;
+    } converted;
+
+    converted.value = value;
+    return converted.bits;
+}
+
+/* A full-target quad under the bound shader, c31 = colour, its left edge
+ * at depth z_left and its right at z_right; inside the current scene. */
+static void d9_bias_quad(D9_OBJECT *device, float z_left, float z_right,
+                         const float *colour)
+{
+    D9_TEX_VERTEX v[6];
+    int i;
+
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+        device, 31u, colour, 1u);
+    for (i = 0; i < 6; ++i) {
+        v[i].rhw = 1.0f;
+        v[i].u = 0.0f;
+        v[i].v = 0.0f;
+    }
+    v[0].x = 0.0f;  v[0].y = 0.0f;  v[0].z = z_left;
+    v[1].x = 64.0f; v[1].y = 0.0f;  v[1].z = z_right;
+    v[2].x = 0.0f;  v[2].y = 64.0f; v[2].z = z_left;
+    v[3] = v[1];
+    v[4].x = 64.0f; v[4].y = 64.0f; v[4].z = z_right;
+    v[5] = v[2];
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 2u, v, sizeof(D9_TEX_VERTEX));
+}
+
+/* One depth-bias case: cleared, red flat at red_z, then green from
+ * z_left to z_right under the two biases, the pixel at x (row 32) read. */
+static int d9_bias_case(D9_OBJECT *device, const char *key, float red_z,
+                        float z_left, float z_right, float bias,
+                        float slope, UINT x, DWORD expected)
+{
+    static const float red[4] = { 1.0f, 0.0f, 0.0f, 1.0f };
+    static const float green[4] = { 0.0f, 1.0f, 0.0f, 1.0f };
+    UINT xs[1];
+    UINT ys[1];
+    DWORD argb[1];
+    char line[40];
+    int pass;
+
+    xs[0] = x;
+    ys[0] = D9_SIDE / 2u;
+    d9_depth_begin(device);
+    d9_bias_quad(device, red_z, red_z, red);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+        device, D9_RS_DEPTHBIAS, d9_float_bits(bias));
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+        device, D9_RS_SLOPESCALEDEPTHBIAS, d9_float_bits(slope));
+    d9_bias_quad(device, z_left, z_right, green);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+        device, D9_RS_DEPTHBIAS, 0ul);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+        device, D9_RS_SLOPESCALEDEPTHBIAS, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    if (!d9_read(device, key, 1ul, xs, ys, argb)) {
+        d9_line(key, "FORMAT");
+        return 0;
+    }
+    wsprintfA(line, "%sPixel", key);
+    d9_hx(line, argb[0]);
+    pass = d9_matches(argb[0], expected);
+    d9_line(key, pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/*
+ * Slice 5f2's depth bias on a D16 and a D24X8 surface, test LESS, each
+ * case a pair a factor of two apart around its threshold, so a bias
+ * scaled twice too far or half too short fails one of them:
+ *
+ *   Control   red at 0.5, green at 0.51, no bias: red.
+ *   Near      green biased -0.0125: 0.4975 < 0.5, green.
+ *   Short     green biased -0.0075: 0.5025 > 0.5, red.
+ *   SlopeOff  red at 0.52; green 0.5 at x 0 to 0.564 at x 64 (dz/dx
+ *             0.001 a pixel), read at x 15, where green is 0.515 (pixel
+ *             centres on whole coordinates): no bias, green.
+ *   SlopeFar  slope scale 6: +0.006, past the 0.005 margin, red.
+ *   SlopeNear slope scale 3: +0.003, short of it, green.
+ */
+static int d9_bias_depth(D9_OBJECT *device, D9_OBJECT *plain, DWORD format,
+                         const char *name)
+{
+    D9_OBJECT *depth = 0;
+    HRESULT hr;
+    char key[40];
+    int pass;
+
+    hr = ((d9_create_depth_fn)device->vtbl[DEV9_CREATE_DEPTH_STENCIL_SURFACE])(
+        device, D9_SIDE, D9_SIDE, format, 0ul, 0ul, FALSE, &depth, 0);
+    wsprintfA(key, "Bias9%sHr", name);
+    d9_hx(key, (DWORD)hr);
+    if (hr != 0 || depth == 0) {
+        wsprintfA(key, "Bias9%s", name);
+        d9_line(key, "SKIP-NO-DEPTH-SURFACE");
+        return 1;
+    }
+    ((d9_set_depth_fn)device->vtbl[DEV9_SET_DEPTH_STENCIL_SURFACE])(device,
+                                                                    depth);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, plain);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | D9_FVF_TEX1);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device,
+                                                       D9_RS_ZENABLE, 1ul);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+        device, D9_RS_ZWRITEENABLE, 1ul);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_ZFUNC,
+                                                       D9_CMP_LESS);
+    wsprintfA(key, "Bias9%sControl", name);
+    pass = d9_bias_case(device, key, 0.5f, 0.51f, 0.51f, 0.0f, 0.0f, 32u,
+                        D9_RED);
+    wsprintfA(key, "Bias9%sNear", name);
+    pass = d9_bias_case(device, key, 0.5f, 0.51f, 0.51f, -0.0125f, 0.0f,
+                        32u, D9_GREEN) && pass;
+    wsprintfA(key, "Bias9%sShort", name);
+    pass = d9_bias_case(device, key, 0.5f, 0.51f, 0.51f, -0.0075f, 0.0f,
+                        32u, D9_RED) && pass;
+    wsprintfA(key, "Bias9%sSlopeOff", name);
+    pass = d9_bias_case(device, key, 0.52f, 0.5f, 0.564f, 0.0f, 0.0f, 15u,
+                        D9_GREEN) && pass;
+    wsprintfA(key, "Bias9%sSlopeFar", name);
+    pass = d9_bias_case(device, key, 0.52f, 0.5f, 0.564f, 0.0f, 6.0f, 15u,
+                        D9_RED) && pass;
+    wsprintfA(key, "Bias9%sSlopeNear", name);
+    pass = d9_bias_case(device, key, 0.52f, 0.5f, 0.564f, 0.0f, 3.0f, 15u,
+                        D9_GREEN) && pass;
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_ZFUNC,
+                                                       D9_CMP_LESSEQUAL);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device,
+                                                       D9_RS_ZENABLE, 0ul);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    ((d9_set_depth_fn)device->vtbl[DEV9_SET_DEPTH_STENCIL_SURFACE])(device,
+                                                                    0);
+    d9_release(depth);
+    return pass;
+}
+
+/* One LOD bias case: a 64 x 64 quad that repeats the levels texture
+ * eight times (a texel a pixel, LOD 0) under the bias, through the
+ * texture shader (shader nonzero, sampler 15) or fixed function (stage
+ * 0), the centre against the level's red. */
+static int d9_lod_case(D9_OBJECT *device, D9_OBJECT *shader,
+                       const char *key, float bias, DWORD expected)
+{
+    static const float white[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+    DWORD sampler = shader != 0 ? 15ul : 0ul;
+    D9_TEX_VERTEX v[6];
+    int i;
+
+    ((d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE])(
+        device, sampler, D9_SAMP_MIPMAPLODBIAS, d9_float_bits(bias));
+    for (i = 0; i < 6; ++i) {
+        v[i].z = 0.5f;
+        v[i].rhw = 1.0f;
+    }
+    v[0].x = 0.0f;  v[0].y = 0.0f;  v[0].u = 0.0f; v[0].v = 0.0f;
+    v[1].x = 64.0f; v[1].y = 0.0f;  v[1].u = 8.0f; v[1].v = 0.0f;
+    v[2].x = 0.0f;  v[2].y = 64.0f; v[2].u = 0.0f; v[2].v = 8.0f;
+    v[3] = v[1];
+    v[4].x = 64.0f; v[4].y = 64.0f; v[4].u = 8.0f; v[4].v = 8.0f;
+    v[5] = v[2];
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, shader);
+    if (shader != 0) {
+        ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+            device, 31u, white, 1u);
+    }
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | D9_FVF_TEX1);
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 2u, v, sizeof(D9_TEX_VERTEX));
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    ((d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE])(
+        device, sampler, D9_SAMP_MIPMAPLODBIAS, 0ul);
+    return d9_centre_is(device, key, expected);
+}
+
+/*
+ * Slice 5f2: depth bias and slope-scale depth bias (d9_bias_depth, D16
+ * then D24X8) under the plain constant shader, then the mip LOD bias:
+ * the four-level texture at LOD 0 with point mips, biased 1 and 2 (level
+ * 1, red 40h; level 2, red 80h) and -1 (clamped to level 0, black),
+ * through the texture shader and in fixed function. 1 when right, or
+ * skipped (not claimed, or no PS 2.0).
+ */
+static int d9_bias9(D9_OBJECT *device)
+{
+    D9_OBJECT *plain = 0;
+    D9_OBJECT *textured = 0;
+    D9_OBJECT *levels;
+    HRESULT hr;
+    int pass;
+    int pathway;
+
+    if ((d9_raster_caps & D9_PRASTERCAPS_BIAS9) != D9_PRASTERCAPS_BIAS9 ||
+        d9_ps_version < D9_PS_2_0) {
+        d9_line("Bias9", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+    d9_line("Stage", "bias9");
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_ps_constant, &plain);
+    if (hr == 0 && plain != 0) {
+        hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+            device, d9_ps_texture, &textured);
+    }
+    d9_hx("Bias9PsCreateHr", (DWORD)hr);
+    levels = d9_levels_texture(device);
+    if (hr != 0 || plain == 0 || textured == 0 || levels == 0) {
+        d9_line("Bias9", "NO-SHADER-OR-TEXTURE");
+        d9_release(plain);
+        d9_release(textured);
+        d9_release(levels);
+        return 0;
+    }
+    pass = d9_bias_depth(device, plain, D9_FMT_D16, "D16");
+    pass = d9_bias_depth(device, plain, D9_FMT_D24X8, "D24") && pass;
+
+    for (pathway = 0; pathway < 2; ++pathway) {
+        DWORD sampler = pathway == 0 ? 15ul : 0ul;
+        D9_OBJECT *ps = pathway == 0 ? textured : 0;
+
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, sampler,
+                                                             levels);
+        ((d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE])(
+            device, sampler, D9_SAMP_MINFILTER, D9_TEXF_POINT);
+        ((d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE])(
+            device, sampler, D9_SAMP_MAGFILTER, D9_TEXF_POINT);
+        ((d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE])(
+            device, sampler, D9_SAMP_MIPFILTER, D9_TEXF_POINT);
+        pass = d9_lod_case(device, ps,
+                           pathway == 0 ? "Bias9PsLod0" : "Bias9FfLod0",
+                           0.0f, 0xff000000ul) && pass;
+        pass = d9_lod_case(device, ps,
+                           pathway == 0 ? "Bias9PsLod1" : "Bias9FfLod1",
+                           1.0f, 0xff400000ul) && pass;
+        pass = d9_lod_case(device, ps,
+                           pathway == 0 ? "Bias9PsLod2" : "Bias9FfLod2",
+                           2.0f, 0xff800000ul) && pass;
+        pass = d9_lod_case(device, ps,
+                           pathway == 0 ? "Bias9PsLodNeg" : "Bias9FfLodNeg",
+                           -1.0f, 0xff000000ul) && pass;
+        ((d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE])(
+            device, sampler, D9_SAMP_MIPFILTER, D9_TEXF_NONE);
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, sampler,
+                                                             0);
+    }
+    d9_release(plain);
+    d9_release(textured);
+    d9_release(levels);
+    d9_line("Bias9", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
 /* A second windowed HAL device beside the first, its own window at x;
  * 0 when it cannot be made. */
 static D9_OBJECT *d9_second_device(D9_OBJECT *d3d, HWND *window)
@@ -2482,6 +2756,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_ps13(device) && pass;
     pass = d9_blend9(device) && pass;
     pass = d9_depth(device) && pass;
+    pass = d9_bias9(device) && pass;
     pass = d9_contexts(d3d, device) && pass;
     pass = d9_vs20_outputs(device) && pass;
     pass = d9_sm3_outputs(device) && pass;

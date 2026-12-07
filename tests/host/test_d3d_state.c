@@ -94,7 +94,13 @@ static void test_every_field_routes(void)
     raw.stencil_write_mask = 132ul;
     raw.blend_op = 133ul; raw.blend_factor = 134ul;
     raw.color_write = 0x5ul;
+    raw.depth_bias = 135ul; raw.slope_bias = 136ul;
+    raw.texture_lod_bias = 137ul;
     v9x_d3d_state_fill(&raw, &draw);
+    /* 5f2: the biases as the float bits stated. */
+    SCHECK(draw.depth_bias == 135ul);
+    SCHECK(draw.slope_bias == 136ul);
+    SCHECK(draw.texture.lod_bias == 137ul);
     /* 5f1: the op and the factor as stated; COLORWRITEENABLE as the
      * channels it leaves off, so a zero means every channel. */
     SCHECK(draw.blend_op == 133ul);

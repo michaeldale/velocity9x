@@ -1666,6 +1666,47 @@ static void test_tl_blend_constant(void)
           buffer[at + 2ul] == 0x3e800000ul && buffer[at + 3ul] == 0ul);
 }
 
+static v9x_u32 find_last_context(const v9x_u32 *dwords, v9x_u32 count,
+                                 v9x_u32 reg);
+
+/* 5f2's polygon offset: PA_SU_POLY_OFFSET_DB_FMT_CNTL, CLAMP (0, none),
+ * FRONT_SCALE, FRONT_OFFSET, BACK_SCALE, BACK_OFFSET (A2DEh-A2E3h), and
+ * PA_SU_SC_MODE_CNTL's POLY_OFFSET_FRONT_ENABLE and BACK_ENABLE (bits 11,
+ * 12) beside vFace's FACE bit; none of it without an offset. */
+static void test_tl_poly_offset(void)
+{
+    struct v9x_vi_pm4 stream;
+    struct v9x_vi_tl_draw draw;
+    v9x_u32 at;
+
+    base_tl(&draw);
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    CHECK(find_context(buffer, stream.count, 0xa2deul) == 0ul);
+    at = find_last_context(buffer, stream.count, 0xa205ul);
+    CHECK(at != 0ul && buffer[at] == 0ul);
+
+    draw.poly_offset = 1ul;
+    draw.poly_db_bits = 0xf0ul;
+    draw.poly_scale = 0x42000000ul;
+    draw.poly_units = 0x40000000ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    at = find_context(buffer, stream.count, 0xa2deul);
+    CHECK(at != 0ul && buffer[at] == 0xf0ul && buffer[at + 1ul] == 0ul &&
+          buffer[at + 2ul] == 0x42000000ul &&
+          buffer[at + 3ul] == 0x40000000ul &&
+          buffer[at + 4ul] == 0x42000000ul &&
+          buffer[at + 5ul] == 0x40000000ul);
+    at = find_last_context(buffer, stream.count, 0xa205ul);
+    CHECK(at != 0ul && buffer[at] == 0x1800ul);
+    draw.ps_face = 1ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    at = find_last_context(buffer, stream.count, 0xa205ul);
+    CHECK(at != 0ul && buffer[at] == 0x1804ul);
+}
+
 /* The last write of a context register, which is the one that holds. */
 static v9x_u32 find_last_context(const v9x_u32 *dwords, v9x_u32 count,
                                  v9x_u32 reg)
@@ -1905,6 +1946,7 @@ unsigned int v9x_run_vi_3d_tests(void)
     test_tl_d3d_options();
     test_tl_blend_kill();
     test_tl_blend_constant();
+    test_tl_poly_offset();
     test_tl_position_face();
     test_tl_mips();
     test_mip_layout();

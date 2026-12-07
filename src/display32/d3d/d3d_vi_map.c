@@ -45,6 +45,73 @@ static v9x_u32 v9x_d3d_vi_float_bits(float value)
     return converted.bits;
 }
 
+/*
+ * The polygon offset's units. The slope scale times 16, radeonsi's
+ * (si_create_rs_state). The constant in the format's own steps, 2^bits a
+ * depth unit, with DB_FMT_CNTL's POLY_OFFSET_NEG_NUM_DB_BITS -16 or -24
+ * as a byte: measured on the Oland (V9XD9 Bias9's sweep, docs\decisions\
+ * 2026-12-07-ps30-caps-5f2-bias.md). radeonsi's further x4 for Z16 and x2
+ * for Z24 scale GL's units, and put Direct3D's bias four and two times
+ * too far there.
+ */
+#define V9X_D3D_VI_POLY_SCALE     16.0f
+#define V9X_D3D_VI_Z16_STEPS      65536.0f
+#define V9X_D3D_VI_Z16_NEG_BITS   0xf0ul
+#define V9X_D3D_VI_Z24_STEPS      16777216.0f
+#define V9X_D3D_VI_Z24_NEG_BITS   0xe8ul
+
+/* A float from its bits, as Direct3D states a float render state. */
+static float v9x_d3d_vi_bits_float(v9x_u32 bits)
+{
+    union {
+        float value;
+        v9x_u32 bits;
+    } converted;
+
+    converted.bits = bits;
+    return converted.value;
+}
+
+/*
+ * D3DTSS_MIPMAPLODBIAS's float as the S#'s LOD_BIAS: clamped to [-16, 16]
+ * as radeonsi clamps GL's, then signed 5.8 fixed point in 14 bits. A NaN
+ * fails both comparisons and is no bias.
+ */
+#define V9X_D3D_VI_LOD_BIAS_LIMIT 16.0f
+#define V9X_D3D_VI_LOD_BIAS_ONE   256.0f
+
+/* Float to the nearest whole number by the FPU's own store: the HAL links
+ * with no runtime, and a cast would pull in Watcom's __CHP helper (as
+ * d3d_sis6326_map.c's). */
+#ifdef __WATCOMC__
+static long v9x_d3d_vi_to_long(float value);
+#pragma aux v9x_d3d_vi_to_long = \
+    "sub esp,4" \
+    "fistp dword ptr [esp]" \
+    "pop eax" \
+    parm [8087] value [eax] modify exact [eax];
+#else
+static long v9x_d3d_vi_to_long(float value)
+{
+    return (long)value;
+}
+#endif
+
+static v9x_u32 v9x_d3d_vi_lod_bias(v9x_u32 bits)
+{
+    float bias = v9x_d3d_vi_bits_float(bits);
+    long fixed;
+
+    if (!(bias >= -V9X_D3D_VI_LOD_BIAS_LIMIT)) {
+        bias = bias < 0.0f ? -V9X_D3D_VI_LOD_BIAS_LIMIT : 0.0f;
+    }
+    if (bias > V9X_D3D_VI_LOD_BIAS_LIMIT) {
+        bias = V9X_D3D_VI_LOD_BIAS_LIMIT;
+    }
+    fixed = v9x_d3d_vi_to_long(bias * V9X_D3D_VI_LOD_BIAS_ONE);
+    return (v9x_u32)fixed & 0x3ffful;
+}
+
 /* field / max as a float's bits: a channel as the sampler or the CB has
  * it. */
 static v9x_u32 v9x_d3d_vi_unorm(v9x_u32 field, v9x_u32 max)
@@ -401,6 +468,7 @@ static v9x_u32 v9x_d3d_vi_map_unit(const V9X_R3D_TEXTURE *sampler,
     out->texture_tile_mode_index = bytes == 0ul ? V9X_VI_TILE_BC
                                                 : V9X_VI_TILE_LINEAR_ALIGNED;
     out->texture_bilinear = mag;
+    out->texture_lod_bias = v9x_d3d_vi_lod_bias(sampler->lod_bias);
     out->texture_address = mode;
     out->texture_signed = texture->snorm != 0ul ? 1ul : 0ul;
     /* A cube's face coordinates are on [0, 1] (v_cube* in vi_ps11.c):
@@ -578,6 +646,27 @@ v9x_u32 v9x_d3d_vi_map_draw(const V9X_R3D_DRAW *draw,
         out->depth_height =
             (draw->depth.height + V9X_D3D_VI_DEPTH_TILE_ROWS - 1ul) &
             ~(V9X_D3D_VI_DEPTH_TILE_ROWS - 1ul);
+        /* Direct3D's depth bias (slice 5f2) as the PA's polygon offset:
+         * the slope scale times 16; the constant, which Direct3D states
+         * in depth units, in the format's steps, with the bit count
+         * negated in DB_FMT_CNTL (the units above). */
+        if (draw->depth_bias != 0ul || draw->slope_bias != 0ul) {
+            float units = v9x_d3d_vi_bits_float(draw->depth_bias);
+
+            out->poly_offset = 1ul;
+            out->poly_scale = v9x_d3d_vi_float_bits(
+                v9x_d3d_vi_bits_float(draw->slope_bias) *
+                V9X_D3D_VI_POLY_SCALE);
+            if (depth_bytes == 4ul) {
+                out->poly_units = v9x_d3d_vi_float_bits(
+                    units * V9X_D3D_VI_Z24_STEPS);
+                out->poly_db_bits = V9X_D3D_VI_Z24_NEG_BITS;
+            } else {
+                out->poly_units = v9x_d3d_vi_float_bits(
+                    units * V9X_D3D_VI_Z16_STEPS);
+                out->poly_db_bits = V9X_D3D_VI_Z16_NEG_BITS;
+            }
+        }
     }
 
     /* COLORWRITEENABLE: the channels left alone come off the B, G, R bits

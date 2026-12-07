@@ -80,6 +80,9 @@ void v9x_d3d_state_fill(const V9X_D3D_STATE_RAW *raw, V9X_R3D_DRAW *draw)
     draw->blend_op = raw->blend_op;
     draw->blend_factor = raw->blend_factor;
     draw->color_write_off = ~raw->color_write & 0xful;
+    draw->depth_bias = raw->depth_bias;
+    draw->slope_bias = raw->slope_bias;
+    draw->texture.lod_bias = raw->texture_lod_bias;
     draw->alpha_test_enable = raw->alpha_test_enable;
     draw->alpha_func = raw->alpha_func;
     draw->alpha_ref = raw->alpha_ref;

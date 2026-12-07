@@ -243,6 +243,12 @@ typedef struct v9x_d3d_context {
     DWORD blend_op;
     DWORD blend_factor;
     DWORD color_write;
+    /* Slice 5f2: D3DRS_DEPTHBIAS and SLOPESCALEDEPTHBIAS, and stages 0
+     * and 1's D3DTSS_MIPMAPLODBIAS, floats as their bits; defaults 0. */
+    DWORD depth_bias;
+    DWORD slope_bias;
+    DWORD stage_lod_bias;
+    DWORD stage1_lod_bias;
     /*
      * Texture stage 0 as DrawPrimitives2 states it (D3DTSS_*), kept so the
      * stage can be re-expressed as the DX5 fields above whenever one of its
@@ -653,15 +659,12 @@ typedef struct v9x_d3d_engine_limits {
      */
     DWORD stencil_bits;
     /*
-     * Nonzero when the engine draws DirectX 9's blending as V9X_R3D_DRAW
-     * states it - blend_op, blend_factor and the BLENDFACTOR factors,
-     * color_write_off, the destination-alpha and BOTH* factors - so DDI 9
-     * claims D3DPMISCCAPS_BLENDOP and COLORWRITEENABLE and those blend
-     * caps (slice 5f1 of docs\plans\directx9c-shader-model-3.md).
-     * Appended 2026-12-07; an initialiser that stops short leaves it
-     * zero.
+     * The DirectX 9 states the engine draws as V9X_R3D_DRAW states them,
+     * V9X_D3D_DX9_* bits, each claimed in DDI 9's caps where set (step
+     * 5f of docs\plans\directx9c-shader-model-3.md). Appended 2026-12-07;
+     * an initialiser that stops short leaves it zero.
      */
-    DWORD blend9;
+    DWORD dx9_features;
     /*
      * APPEND ONLY, and the reason is not style. The initialisers below are
      * positional - C89 has no designated form - and every member is an
@@ -675,6 +678,17 @@ typedef struct v9x_d3d_engine_limits {
      * went black with every HRESULT still reporting success.
      */
 } V9X_D3D_ENGINE_LIMITS;
+
+/*
+ * V9X_D3D_ENGINE_LIMITS.dx9_features. BLEND (5f1): blend_op,
+ * blend_factor and its factors, color_write_off, the destination-alpha and
+ * BOTH* factors; claims D3DPMISCCAPS_BLENDOP and COLORWRITEENABLE and the
+ * PS 3.0 list's blend caps. BIAS (5f2): depth_bias, slope_bias and each
+ * texture's lod_bias; claims D3DPRASTERCAPS_DEPTHBIAS,
+ * SLOPESCALEDEPTHBIAS, MIPMAPLODBIAS and COLORPERSPECTIVE.
+ */
+#define V9X_D3D_DX9_BLEND 0x00000001ul
+#define V9X_D3D_DX9_BIAS  0x00000002ul
 
 /*
  * One engine's implementation.

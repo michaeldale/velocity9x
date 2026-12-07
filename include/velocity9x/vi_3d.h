@@ -271,6 +271,17 @@ struct v9x_vi_tl_draw {
     v9x_u32 blend_green;
     v9x_u32 blend_blue;
     v9x_u32 blend_alpha;
+    /* APPENDED for slice 5f2; zero keeps the meaning above. Nonzero
+     * poly_offset: PA_SU_POLY_OFFSET_DB_FMT_CNTL takes poly_db_bits (the
+     * depth format's bit count, negated, in a byte), FRONT and BACK
+     * _SCALE poly_scale and _OFFSET poly_units (float bits, radeonsi's
+     * units), and PA_SU_SC_MODE_CNTL both enables. texture_lod_bias: the
+     * S#'s LOD_BIAS, signed 5.8 in 14 bits. */
+    v9x_u32 poly_offset;
+    v9x_u32 poly_db_bits;
+    v9x_u32 poly_scale;
+    v9x_u32 poly_units;
+    v9x_u32 texture_lod_bias;
 };
 
 /*

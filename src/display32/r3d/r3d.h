@@ -281,6 +281,13 @@ typedef struct v9x_r3d_texture {
      * that does not read it draws the DX5 blend as before.
      */
     v9x_u32 alpha_diffuse;
+    /*
+     * Direct3D only: D3DTSS_MIPMAPLODBIAS's float, as its bits, added to
+     * the sampler's level of detail (slice 5f2 of docs\plans\
+     * directx9c-shader-model-3.md); 0 from every other caller, which is
+     * no bias.
+     */
+    v9x_u32 lod_bias;
 } V9X_R3D_TEXTURE;
 
 /* A colour combine past the render interface's, which only the Direct3D
@@ -335,6 +342,11 @@ typedef struct v9x_r3d_draw {
     v9x_u32 blend_op;
     v9x_u32 blend_factor;
     v9x_u32 color_write_off;
+    /* Slice 5f2: D3DRS_DEPTHBIAS and SLOPESCALEDEPTHBIAS, floats as their
+     * bits, Direct3D's offset = slope_bias x the triangle's largest depth
+     * slope + depth_bias, in depth units; 0 from every other caller. */
+    v9x_u32 depth_bias;
+    v9x_u32 slope_bias;
     v9x_u32 alpha_test_enable;
     v9x_u32 alpha_func;
     v9x_u32 alpha_ref;

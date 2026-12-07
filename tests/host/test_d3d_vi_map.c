@@ -493,6 +493,93 @@ static void test_blend(void)
     CHECK(out.blend_control == 0ul);
 }
 
+/*
+ * 5f2's depth bias: with a depth buffer bound and either bias nonzero,
+ * the PA's polygon offset - the slope scale times 16 (radeonsi's), the
+ * constant bias (Direct3D's, in depth units) times 2^bits, as measured
+ * on the Oland - and the DB format's negated bit count.
+ * Neither bias, or no buffer: no offset.
+ */
+static void test_depth_bias(void)
+{
+    V9X_R3D_DRAW draw;
+    struct v9x_vi_tl_draw out;
+    v9x_u32 ps;
+
+    base_draw(&draw);
+    draw.depth_enable = 1ul;
+    draw.depth_write = 1ul;
+    draw.depth_func = V9X_R3D_CMP_LESS;
+    draw.depth.object = &depth_object;
+    draw.depth.offset = 0x00400000ul;
+    draw.depth.pitch = 1280ul;
+    draw.depth.height = 480ul;
+    CHECK(map(&draw, 0, 2ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.poly_offset == 0ul);
+    draw.depth_bias = float_bits(0.0078125f);
+    draw.slope_bias = float_bits(2.0f);
+    CHECK(map(&draw, 0, 2ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.poly_offset == 1ul);
+    CHECK(out.poly_scale == float_bits(32.0f));
+    CHECK(out.poly_units == float_bits(0.0078125f * 65536.0f));
+    CHECK(out.poly_db_bits == 0xf0ul);
+    draw.depth.pitch = 2560ul;
+    CHECK(map(&draw, 0, 4ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.poly_units == float_bits(0.0078125f * 16777216.0f));
+    CHECK(out.poly_db_bits == 0xe8ul);
+    /* The slope alone is enough; a negative bias pulls nearer. */
+    draw.depth_bias = float_bits(-0.0078125f);
+    draw.slope_bias = 0ul;
+    CHECK(map(&draw, 0, 4ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.poly_offset == 1ul && out.poly_scale == float_bits(0.0f));
+    CHECK(out.poly_units == float_bits(-0.0078125f * 16777216.0f));
+    /* No buffer bound: nothing to offset. */
+    draw.depth_enable = 0ul;
+    CHECK(map(&draw, 0, 4ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.poly_offset == 0ul);
+}
+
+/* 5f2's mip LOD bias: the sampler's float as the S#'s LOD_BIAS, signed
+ * 5.8 fixed point in bits 13:0 of its third word, clamped to [-16, 16]
+ * as radeonsi clamps it. */
+static void test_lod_bias(void)
+{
+    V9X_R3D_DRAW draw;
+    V9X_D3D_VI_TEXTURE texture;
+    struct v9x_vi_tl_draw unit;
+    v9x_u32 sharps[V9X_VI_TEXTURE_SHARP_DWORDS];
+
+    base_draw(&draw);
+    base_texture(&draw, &texture);
+    draw.texture.op = 0ul;
+    CHECK(v9x_d3d_vi_map_shader_unit(&draw.texture, &texture, HEAP_HIGH,
+                                     HEAP_LOW, &unit) ==
+          V9X_D3D_VI_REFUSE_NONE);
+    CHECK(unit.texture_lod_bias == 0ul);
+    draw.texture.lod_bias = float_bits(-1.5f);
+    CHECK(v9x_d3d_vi_map_shader_unit(&draw.texture, &texture, HEAP_HIGH,
+                                     HEAP_LOW, &unit) ==
+          V9X_D3D_VI_REFUSE_NONE);
+    CHECK(unit.texture_lod_bias == 0x3e80ul);
+    v9x_vi_3d_texture_sharps(&unit, sharps);
+    CHECK((sharps[10] & 0x3ffful) == 0x3e80ul);
+    draw.texture.lod_bias = float_bits(2.25f);
+    CHECK(v9x_d3d_vi_map_shader_unit(&draw.texture, &texture, HEAP_HIGH,
+                                     HEAP_LOW, &unit) ==
+          V9X_D3D_VI_REFUSE_NONE);
+    CHECK(unit.texture_lod_bias == 0x0240ul);
+    draw.texture.lod_bias = float_bits(40.0f);
+    CHECK(v9x_d3d_vi_map_shader_unit(&draw.texture, &texture, HEAP_HIGH,
+                                     HEAP_LOW, &unit) ==
+          V9X_D3D_VI_REFUSE_NONE);
+    CHECK(unit.texture_lod_bias == 0x1000ul);
+    draw.texture.lod_bias = float_bits(-40.0f);
+    CHECK(v9x_d3d_vi_map_shader_unit(&draw.texture, &texture, HEAP_HIGH,
+                                     HEAP_LOW, &unit) ==
+          V9X_D3D_VI_REFUSE_NONE);
+    CHECK(unit.texture_lod_bias == 0x3000ul);
+}
+
 /* 5f1's COLORWRITEENABLE: color_write_off names the channels Direct3D
  * leaves alone (D3DCOLORWRITEENABLE_RED 1, GREEN 2, BLUE 4, ALPHA 8),
  * taken off CB_TARGET_MASK's B, G, R bits; all three off is no write. */
@@ -970,6 +1057,8 @@ unsigned int v9x_run_d3d_vi_map_tests(void)
     test_specular();
     test_blend();
     test_color_write();
+    test_depth_bias();
+    test_lod_bias();
     test_built();
     test_decal_alpha_and_opaque();
     test_modulate_texel_alpha();

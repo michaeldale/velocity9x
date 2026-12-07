@@ -63,6 +63,11 @@ typedef struct v9x_d3d_state_raw {
     v9x_u32 blend_op;
     v9x_u32 blend_factor;
     v9x_u32 color_write;
+    /* D3DRS_DEPTHBIAS (195), SLOPESCALEDEPTHBIAS (175) and stage 0's
+     * D3DTSS_MIPMAPLODBIAS (19), floats as their bits; defaults 0. */
+    v9x_u32 depth_bias;
+    v9x_u32 slope_bias;
+    v9x_u32 texture_lod_bias;
 } V9X_D3D_STATE_RAW;
 
 /* Fill every state field of draw from raw; the surfaces are left alone. */

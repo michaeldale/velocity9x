@@ -1031,6 +1031,9 @@ static void v9x_d3d_describe_draw(const V9X_D3D_ENGINE_OPS *ops,
     raw.blend_op = context->blend_op;
     raw.blend_factor = context->blend_factor;
     raw.color_write = context->color_write;
+    raw.depth_bias = context->depth_bias;
+    raw.slope_bias = context->slope_bias;
+    raw.texture_lod_bias = context->stage_lod_bias;
     v9x_d3d_state_fill(&raw, draw);
 
     /* A doubled stage 0 stated beside its DX5 blend, for an engine that
@@ -1191,6 +1194,7 @@ static int v9x_d3d_describe_unit1(const V9X_D3D_ENGINE_OPS *ops,
     unit1->format = 0ul;
     unit1->mip = 0ul;
     unit1->env_color = 0ul;
+    unit1->lod_bias = context->stage1_lod_bias;
     return 1;
 }
 
@@ -3764,6 +3768,12 @@ static void v9x_d3d_apply_state(V9X_D3D_CONTEXT *context, DWORD type,
     case V9X_D3DRS_COLORWRITEENABLE:
         context->color_write = argument;
         break;
+    case V9X_D3DRS_DEPTHBIAS:
+        context->depth_bias = argument;
+        break;
+    case V9X_D3DRS_SLOPESCALEDEPTHBIAS:
+        context->slope_bias = argument;
+        break;
     default:
         break;
     }
@@ -3787,6 +3797,11 @@ static void v9x_d3d_context_stencil_defaults(V9X_D3D_CONTEXT *context)
     context->blend_op = V9X_R3D_BLENDOP_ADD;
     context->blend_factor = 0xfffffffful;
     context->color_write = 0xful;
+    /* And slice 5f2's biases, all 0. */
+    context->depth_bias = 0ul;
+    context->slope_bias = 0ul;
+    context->stage_lod_bias = 0ul;
+    context->stage1_lod_bias = 0ul;
 }
 
 DWORD __stdcall V9xD3dRenderState(V9X_D3DHAL_RENDERSTATEDATA *data)
@@ -5761,6 +5776,9 @@ static void v9x_d3d_dp2_stage1_state(V9X_D3D_CONTEXT *context,
     case V9X_D3DTSS_TEXTURETRANSFORMFLAGS:
         context->stage1_ttff = (DWORD)value;
         break;
+    case V9X_D3DTSS_MIPMAPLODBIAS:
+        context->stage1_lod_bias = (DWORD)value;
+        break;
     default:
         break;
     }
@@ -5941,9 +5959,13 @@ static void v9x_d3d_dp2_stage_state(void *opaque, v9x_u32 stage,
         context->stage_alpha_arg2 = (DWORD)value;
         v9x_d3d_dp2_express_stage(context);
         break;
+    case V9X_D3DTSS_MIPMAPLODBIAS:
+        /* Slice 5f2: a float's bits, for the sampler. */
+        context->stage_lod_bias = (DWORD)value;
+        break;
     default:
-        /* LOD bias and the bump-map states: no engine here has a use for
-         * them. */
+        /* The bump-map states: no fixed-function engine here has a use
+         * for them. */
         break;
     }
     if (user->two_stages) {
@@ -8067,6 +8089,7 @@ static void v9x_d3d_ps_texture(V9X_D3D_CONTEXT *context,
     out->color_op = 0ul;
     out->alpha_op = 0ul;
     out->env_color = 0ul;
+    out->lod_bias = stage->lod_bias;
 }
 
 /* The first refused shader batches (V9XPS.LOG): the shader, the stages it
@@ -10448,14 +10471,23 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
         caps.dx8.RasterCaps = v9x_d3d_caps9_raster(caps.dx8.RasterCaps);
         v9x_d3d_caps9_tail((V9X_D3D_CAPS9_TAIL *)&caps.DevCaps2,
                            caps.dx8.AdapterOrdinal);
-        /* DirectX 9's blending where the engine draws it (slice 5f1 of
-         * docs\plans\directx9c-shader-model-3.md). The destination
+        /* DirectX 9's states where the engine draws them (step 5f of
+         * docs\plans\directx9c-shader-model-3.md). Blending's destination
          * factors stop short of SRCALPHASAT and BOTH*, as the PS 3.0
          * list does. */
         {
             const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_publish_engine();
+            DWORD features = ops != 0 && ops->limits != 0
+                                 ? ops->limits->dx9_features : 0ul;
 
-            if (ops != 0 && ops->limits != 0 && ops->limits->blend9 != 0ul) {
+            if ((features & V9X_D3D_DX9_BIAS) != 0ul) {
+                caps.dx8.RasterCaps |=
+                    V9X_D3DPRASTERCAPS_DEPTHBIAS |
+                    V9X_D3DPRASTERCAPS_SLOPESCALEDEPTHBIAS |
+                    V9X_D3DPRASTERCAPS_MIPMAPLODBIAS |
+                    V9X_D3DPRASTERCAPS_COLORPERSPECTIVE;
+            }
+            if ((features & V9X_D3D_DX9_BLEND) != 0ul) {
                 caps.dx8.PrimitiveMiscCaps |=
                     V9X_D3DPMISCCAPS_COLORWRITEENABLE |
                     V9X_D3DPMISCCAPS_BLENDOP;
@@ -11219,6 +11251,8 @@ static DWORD v9x_r3d_describe_texture(const V9X_R3D_ABI_TEXTURE *source,
                                       V9X_R3D_LEVEL *levels,
                                       V9X_R3D_TEXTURE *texture)
 {
+    /* Direct3D's LOD bias is the Direct3D front end's alone. */
+    texture->lod_bias = 0ul;
     if (source->storage == V9X_R3D_ABI_TEXTURE_CPU) {
         DWORD level;
 
@@ -11336,10 +11370,13 @@ static DWORD v9x_r3d_describe(const V9X_R3D_ABI_DRAW *request,
                                                 : V9X_R3D_BLEND_ONE;
     draw->dst_blend = draw->blend_enable != 0ul ? state->dst_blend
                                                 : V9X_R3D_BLEND_ZERO;
-    /* DirectX 9's blending is the Direct3D front end's alone. */
+    /* DirectX 9's blending and depth bias are the Direct3D front end's
+     * alone. */
     draw->blend_op = 0ul;
     draw->blend_factor = 0ul;
     draw->color_write_off = 0ul;
+    draw->depth_bias = 0ul;
+    draw->slope_bias = 0ul;
     draw->alpha_test_enable = state->alpha_test_enable != 0ul ? 1ul : 0ul;
     draw->alpha_func = draw->alpha_test_enable != 0ul ? state->alpha_func
                                                       : V9X_R3D_CMP_ALWAYS;

@@ -106,6 +106,11 @@
  * frame these vertices arrive in, VI_VTE_SCREEN_SPACE). Culling stays
  * off: the core culls. */
 #define VI_SC_MODE_FACE_CW          0x00000004ul
+/* PA_SU_SC_MODE_CNTL POLY_OFFSET_FRONT_ENABLE (11) and BACK_ENABLE (12);
+ * PA_SU_POLY_OFFSET_DB_FMT_CNTL, 28B78h, then CLAMP, FRONT_SCALE,
+ * FRONT_OFFSET, BACK_SCALE and BACK_OFFSET (Mesa's sid.h). */
+#define VI_SC_MODE_POLY_OFFSET      0x00001800ul
+#define VI_PA_SU_POLY_OFFSET_DB_FMT_CNTL 0xa2deul
 /* SPI_VS_OUT_CONFIG VS_EXPORT_COUNT at 5:1, parameters less one;
  * SPI_PS_IN_CONTROL NUM_INTERP at 5:0; SPI_PS_INPUT_CNTL_n OFFSET at 5:0,
  * the VS parameter PS input n reads. */
@@ -1045,8 +1050,10 @@ static void v9x_vi_3d_texture_descriptors(const struct v9x_vi_tl_draw *draw,
     out[8] = v9x_vi_3d_sampler_clamp(draw->texture_address);
     /* MAX_LOD in u4.8 at 23:12: the last level; MIN_LOD 0. */
     out[9] = (draw->texture_last_level & 0xful) << 20;
+    /* LOD_BIAS at 13:0, signed 5.8 (Mesa's sid.h SQ_IMG_SAMP_WORD2). */
     out[10] = (draw->texture_bilinear != 0ul ? VI_SAMP_XY_BILINEAR : 0ul) |
-              ((draw->texture_mip_filter & 3ul) << 26);
+              ((draw->texture_mip_filter & 3ul) << 26) |
+              (draw->texture_lod_bias & 0x3ffful);
 }
 
 void v9x_vi_3d_texture_sharps(const struct v9x_vi_tl_draw *draw,
@@ -1168,9 +1175,26 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
         if (draw->ps_face != 0ul) {
             v9x_vi_context1(stream, VI_SPI_BARYC_CNTL,
                             VI_BARYC_FRONT_FACE_ALL_BITS);
-            v9x_vi_context1(stream, VI_PA_SU_SC_MODE_CNTL,
-                            VI_SC_MODE_FACE_CW);
         }
+    }
+    /* The polygon offset (Direct3D's depth bias), front and back alike;
+     * CLAMP 0, no clamp. PA_SU_SC_MODE_CNTL again with its enables and
+     * vFace's front, the common state's 0 otherwise. */
+    if (draw->poly_offset != 0ul) {
+        values[0] = draw->poly_db_bits & 0xfful;
+        values[1] = 0ul;
+        values[2] = draw->poly_scale;
+        values[3] = draw->poly_units;
+        values[4] = draw->poly_scale;
+        values[5] = draw->poly_units;
+        v9x_vi_pm4_set_context(stream, VI_PA_SU_POLY_OFFSET_DB_FMT_CNTL,
+                               values, 6ul);
+    }
+    if (draw->ps_face != 0ul || draw->poly_offset != 0ul) {
+        v9x_vi_context1(stream, VI_PA_SU_SC_MODE_CNTL,
+                        (draw->ps_face != 0ul ? VI_SC_MODE_FACE_CW : 0ul) |
+                        (draw->poly_offset != 0ul ? VI_SC_MODE_POLY_OFFSET
+                                                  : 0ul));
     }
     /* The blend factor's constant colour, only when the draw states one;
      * every other draw leaves the registers as they were, unread. */

@@ -41,6 +41,7 @@
 #define V9X_D3D_PS_TSS_MAGFILTER       16u
 #define V9X_D3D_PS_TSS_MINFILTER       17u
 #define V9X_D3D_PS_TSS_MIPFILTER       18u
+#define V9X_D3D_PS_TSS_MIPMAPLODBIAS   19u
 #define V9X_D3D_PS_TSS_BUMPENVLSCALE   22u
 #define V9X_D3D_PS_TSS_BUMPENVLOFFSET  23u
 #define V9X_D3D_PS_TSS_TRANSFORMFLAGS  24u
@@ -60,6 +61,7 @@ typedef struct v9x_d3d_ps_stage {
     float loffset;
     v9x_u32 texcoord;       /* TEXCOORDINDEX as written               */
     v9x_u32 transform;      /* TEXTURETRANSFORMFLAGS as written       */
+    v9x_u32 lod_bias;       /* MIPMAPLODBIAS, a float's bits          */
 } V9X_D3D_PS_STAGE;
 
 /* A stage as Direct3D defaults it: stage N reads set N, wrap, point. */
