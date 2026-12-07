@@ -9087,9 +9087,8 @@ static const V9X_D3D_PS_SHADER *v9x_d3d_ps_fixed_shader(
  * smaller than the target cuts with v9x_r3d_clip_wide_floats; the engine
  * clips to the target, as it does a 1.1 draw. Fog after the shader is the
  * engine's, from the vertex's fog factor; table fog puts its factor
- * there. Points are drawn as squares (v9x_d3d_ps9_point, slice 5f6);
- * lines under a 2.0 shader are not drawn yet: the walker counts them
- * undrawn.
+ * there. Points are drawn as squares (v9x_d3d_ps9_point, slice 5f6) and
+ * lines as one-pixel quads (v9x_d3d_ps9_line), as under a 1.x shader.
  */
 #define V9X_D3D_PS9_TRIANGLES   96u
 #define V9X_D3D_PS9_SET_MASK    0x0000fffful
@@ -9311,6 +9310,65 @@ static void v9x_d3d_ps9_point(void *opaque, const v9x_u8 *v)
     }
 }
 
+/*
+ * A line under a 2.0-3.0 shader, which was counted undrawn until
+ * 2026-12-07 (V9XD9 Line9): v9x_dp2_line_quad's one-pixel-wide quad,
+ * each corner the wide vertex of the end it was copied from (A A B A B
+ * B, v9x_d3d_dp2_line_corner) with the quad's position, a triangle the
+ * cull mode would remove turned round, as v9x_d3d_ps_line draws one.
+ */
+static void v9x_d3d_ps9_line(void *opaque, const v9x_u8 *a, const v9x_u8 *b)
+{
+    static float ends[2u * V9X_R3D_SHADER9_FLOATS];
+    V9X_D3D_PS9_BATCH *batch = (V9X_D3D_PS9_BATCH *)opaque;
+    const V9X_D3D_FOG_TABLE *table = &batch->context->fog_table;
+    V9X_R3D_VERTEX tl[2];
+    V9X_R3D_VERTEX quad[6];
+    v9x_u32 triangles;
+    DWORD t;
+    DWORD c;
+    DWORD e;
+    DWORD index;
+
+    v9x_d3d_ps9_wide_vertex(batch->layout, batch->sets, a, ends);
+    v9x_d3d_ps9_wide_vertex(batch->layout, batch->sets, b,
+                            ends + V9X_R3D_SHADER9_FLOATS);
+    for (e = 0ul; e < 2ul; ++e) {
+        float *end = ends + e * V9X_R3D_SHADER9_FLOATS;
+
+        if (batch->table_fog) {
+            end[V9X_D3D_PS9_WIDE_FOG] =
+                (float)v9x_d3d_fog_table_factor(
+                    table, v9x_d3d_fog_table_depth(table, end[2],
+                                                   end[3])) / 255.0f;
+        }
+        v9x_d3d_ps_position(end, &tl[e]);
+    }
+    triangles = v9x_dp2_line_quad((const v9x_u8 *)&tl[0],
+                                  (const v9x_u8 *)&tl[1], (v9x_u8 *)quad);
+    for (t = 0ul; t < triangles; ++t) {
+        float *out = v9x_d3d_ps9_vertices +
+                     batch->triangles * 3ul * V9X_R3D_SHADER9_FLOATS;
+        int turned = v9x_d3d_triangle_culled(
+            batch->context, (const V9X_D3DTLVERTEX *)(quad + t * 3ul));
+
+        for (c = 0ul; c < 3ul; ++c) {
+            /* Corners 1 and 2 swap for a turned triangle. */
+            DWORD corner = t * 3ul + (turned && c != 0ul ? 3ul - c : c);
+            const float *end = ends + (DWORD)v9x_d3d_dp2_line_corner[corner] *
+                                          V9X_R3D_SHADER9_FLOATS;
+            float *vertex = out + c * V9X_R3D_SHADER9_FLOATS;
+
+            for (index = 0ul; index < V9X_R3D_SHADER9_FLOATS; ++index) {
+                vertex[index] = end[index];
+            }
+            vertex[0] = quad[corner].sx;
+            vertex[1] = quad[corner].sy;
+        }
+        v9x_d3d_ps9_add(batch, out);
+    }
+}
+
 static void v9x_d3d_ps9_list(void *opaque, const v9x_u8 *first,
                              v9x_u32 triangles)
 {
@@ -9397,7 +9455,7 @@ static void v9x_d3d_ps9_begin(const V9X_D3D_ENGINE_OPS *ops,
     sink->fan = v9x_d3d_ps9_fan;
     sink->triangle = v9x_d3d_ps9_triangle;
     sink->point = v9x_d3d_ps9_point;
-    sink->line = 0;
+    sink->line = v9x_d3d_ps9_line;
     sink->record = 0;
     sink->indexed_list = 0;
 }

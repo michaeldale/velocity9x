@@ -770,7 +770,11 @@ Each step names its gate. A step that touches code ends with
          takes the claim with no error.
        - V9XD9 `Sm3Limits` (2026-12-07): 24 nested dynamic ifs and
          four nested loops (28561 iterations) draw right on the card.
-       - Open: premise 4 (an SM3 title with VS 0).
+       - Lines under a 2.0-3.0 shader drawn (2026-12-07,
+         [`2026-12-07-ps30-lines-under-shaders.md`](../decisions/2026-12-07-ps30-lines-under-shaders.md));
+         V9XD9 `Line9` passes.
+       - Open: premise 4 (an SM3 title with VS 0). Far Cry 1.3 chosen;
+         Michael is getting the game (2026-12-07).
 
 5. **Hardware vertex shaders, only if step 4 shows they are needed.**
    VS 2.0/3.0 on GCN's VS stage: declarations (71-73), multiple streams,

@@ -3828,6 +3828,68 @@ static int d9_point9(D9_OBJECT *device, D9_OBJECT *d3d)
     return pass;
 }
 
+/*
+ * Line9: a red line list on blue, (8, 32) to (56, 32) and (32, 8) to
+ * (32, 56), through fixed function and under a ps_2_0 (mov oC0, c31, c31
+ * red). Lines under a 2.0-3.0 shader were counted undrawn until
+ * 2026-12-07. Along each line red, beside and past it blue. 1 when right
+ * (the shader case only with PS 2.0 claimed).
+ */
+#define D9_PT_LINELIST 2ul
+
+static int d9_line9_case(D9_OBJECT *device, D9_OBJECT *shader,
+                         const char *key)
+{
+    static const float red[4] = { 1.0f, 0.0f, 0.0f, 1.0f };
+    static const UINT x[6] = { 10u, 54u, 32u, 32u, 60u, 34u };
+    static const UINT y[6] = { 32u, 32u, 10u, 54u, 32u, 20u };
+    static const DWORD want[6] = {
+        D9_RED, D9_RED, D9_RED, D9_RED, D9_BLUE, D9_BLUE
+    };
+    D9_VERTEX v[4];
+
+    d9_vertex(&v[0], 8.0f, 32.0f, D9_RED);
+    d9_vertex(&v[1], 56.0f, 32.0f, D9_RED);
+    d9_vertex(&v[2], 32.0f, 8.0f, D9_RED);
+    d9_vertex(&v[3], 32.0f, 56.0f, D9_RED);
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    if (shader != 0) {
+        ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+            device, 31u, red, 1u);
+    }
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, shader);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | D9_FVF_DIFFUSE);
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_LINELIST, 2u, v, sizeof(D9_VERTEX));
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    return d9_points_are(device, key, 6ul, x, y, want);
+}
+
+static int d9_line9(D9_OBJECT *device)
+{
+    D9_OBJECT *shader = 0;
+    int pass;
+
+    d9_line("Stage", "line9");
+    pass = d9_line9_case(device, 0, "Line9Ff");
+    if (d9_ps_version >= D9_PS_2_0) {
+        HRESULT hr = ((d9_create_ps_fn)
+                          device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+            device, d9_ps_constant, &shader);
+
+        d9_hx("Line9PsCreateHr", (DWORD)hr);
+        pass = shader != 0 && d9_line9_case(device, shader, "Line9Ps") &&
+               pass;
+        d9_release(shader);
+    }
+    d9_line("Line9", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
 /* A second windowed HAL device beside the first, its own window at x;
  * 0 when it cannot be made. */
 static D9_OBJECT *d9_second_device(D9_OBJECT *d3d, HWND *window)
@@ -4276,6 +4338,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_stencil9(device) && pass;
     pass = d9_volume9(device) && pass;
     pass = d9_point9(device, d3d) && pass;
+    pass = d9_line9(device) && pass;
     pass = d9_contexts(d3d, device) && pass;
     pass = d9_vs20_outputs(device) && pass;
     pass = d9_sm3_outputs(device) && pass;
