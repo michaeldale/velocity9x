@@ -152,6 +152,18 @@ v9x_u32 v9x_d3d_state_depth_fill(v9x_u32 value, v9x_u32 depth_bits,
                                  v9x_u32 shift);
 
 /*
+ * Where a 32-bit depth-stencil cell keeps its parts: depth32_bits of depth
+ * moved up by depth_shift (the engine limits' depth32_shift), the
+ * stencil_bits of stencil in the bits left - above the depth when it sits
+ * low (Gen3's D24S8: depth 00FFFFFFh, stencil FF000000h, shift 24), below
+ * it when it sits high (the FX 5200's Z24S8: depth FFFFFF00h, stencil
+ * 000000FFh, shift 0). The stencil value goes in at stencil_shift.
+ */
+void v9x_d3d_state_zs_layout(v9x_u32 depth32_bits, v9x_u32 stencil_bits,
+                             v9x_u32 depth_shift, v9x_u32 *depth_mask,
+                             v9x_u32 *stencil_mask, v9x_u32 *stencil_shift);
+
+/*
  * A depth on the from_bits full scale onto the wider to_bits one, its top
  * bits replicated into the new low ones, so the far plane stays the far
  * plane: FFFFh in 16 bits is FFFFFFh in 24 and FFFFFFFFh in 32. to_bits is

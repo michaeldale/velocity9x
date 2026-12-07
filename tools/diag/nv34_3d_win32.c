@@ -261,6 +261,16 @@ static int v9x_texvar_mode;
  * Direct3D applications create and Mesa never draws (V9XD32 on boot 35:
  * every depth-tested draw left nothing). */
 static int v9x_zmix_mode;
+/* /p3d stencil hypotheses (phase 3 left stencil ops not writing):
+ *   /s3b0  method 03B0h = 00100000h after the init, which Mesa's
+ *          nv30_screen.c sends on pre-NV40 classes and nothing here did;
+ *   /sback the stencil state mirrored into the back-face registers
+ *          (0348h), in case the quads count as back faces;
+ *   /sall  REPLACE in fail, zfail and zpass alike, so a misordered op
+ *          word or a depth-fail path still writes. */
+static int v9x_s3b0_mode;
+static int v9x_sback_mode;
+static int v9x_sall_mode;
 static struct v9x_nv34_setup v9x_setup_2d;
 
 static void v9x_hex(char *text, DWORD value)
@@ -2815,6 +2825,32 @@ static void v9x_p3d_method(unsigned long method, unsigned long count)
     v9x_p3d_word((count << 18) | 0x0000e000ul | method);
 }
 
+/* The builder's front-face stencil state; under /sback the same eight
+ * words to the back face's registers (STENCIL_ENABLE(1), 0348h); under
+ * /sall a REPLACE zpass is REPLACE on fail and zfail too. */
+static void v9x_p3d_stencil(struct v9x_nv34_3d_stencil *stencil)
+{
+    if (v9x_sall_mode && stencil->zpass == V9X_NV34_3D_STENCIL_REPLACE) {
+        stencil->fail = V9X_NV34_3D_STENCIL_REPLACE;
+        stencil->zfail = V9X_NV34_3D_STENCIL_REPLACE;
+    } else {
+        stencil->fail = V9X_NV34_3D_STENCIL_KEEP;
+        stencil->zfail = V9X_NV34_3D_STENCIL_KEEP;
+    }
+    v9x_nv34_3d_build_stencil(&v9x_stream, stencil);
+    if (v9x_sback_mode) {
+        v9x_p3d_method(0x0348ul, 8ul);
+        v9x_p3d_word(stencil->enable ? 1ul : 0ul);
+        v9x_p3d_word(stencil->write_mask & 0xfful);
+        v9x_p3d_word(stencil->func);
+        v9x_p3d_word(stencil->ref & 0xfful);
+        v9x_p3d_word(stencil->read_mask & 0xfful);
+        v9x_p3d_word(stencil->fail);
+        v9x_p3d_word(stencil->zfail);
+        v9x_p3d_word(stencil->zpass);
+    }
+}
+
 static int v9x_run_p3d(const char *section, DWORD bytes)
 {
     static const DWORD black[4] = { 0ul, 0ul, 0ul, V9X_FLOAT_ONE };
@@ -3018,6 +3054,11 @@ static int v9x_run_p3d(const char *section, DWORD bytes)
 
     /* S. */
     if (stencil_run) {
+        if (v9x_s3b0_mode) {
+            /* Mesa nv30_screen.c, pre-NV40 classes: SUBC_3D(0x03b0). */
+            v9x_p3d_method(0x03b0ul, 1ul);
+            v9x_p3d_word(0x00100000ul);
+        }
         v9x_nv34_3d_build_program(V9X_SCRATCH_VRAM + V9X_PROGRAM_AT +
                                   2ul * V9X_P3B_PROGRAM_STEP, control[2],
                                   texcoords[2], &v9x_stream);
@@ -3029,7 +3070,7 @@ static int v9x_run_p3d(const char *section, DWORD bytes)
         stencil.fail = V9X_NV34_3D_STENCIL_KEEP;
         stencil.zfail = V9X_NV34_3D_STENCIL_KEEP;
         stencil.zpass = V9X_NV34_3D_STENCIL_KEEP;
-        v9x_nv34_3d_build_stencil(&v9x_stream, &stencil);
+        v9x_p3d_stencil(&stencil);
         v9x_nv34_3d_build_clear(&v9x_stream, V9X_NV34_3D_CLEAR_DEPTH |
                                 V9X_NV34_3D_CLEAR_STENCIL, 0xffffff00ul,
                                 0ul);
@@ -3072,7 +3113,7 @@ static int v9x_run_p3d(const char *section, DWORD bytes)
                 v9x_p3d_word(V9X_NV34_3D_STENCIL_KEEP);
                 v9x_p3d_word(V9X_NV34_3D_STENCIL_REPLACE);
             } else {
-                v9x_nv34_3d_build_stencil(&v9x_stream, &stencil);
+                v9x_p3d_stencil(&stencil);
             }
             v9x_corners(corner, l, 8ul, l + 32ul, 24ul, 0ul, 1ul, green,
                         0ul, 0ul);
@@ -3080,12 +3121,12 @@ static int v9x_run_p3d(const char *section, DWORD bytes)
             stencil.func = V9X_NV34_3D_FUNC_EQUAL;
             stencil.ref = 1ul;
             stencil.zpass = V9X_NV34_3D_STENCIL_KEEP;
-            v9x_nv34_3d_build_stencil(&v9x_stream, &stencil);
+            v9x_p3d_stencil(&stencil);
             v9x_corners(corner, l + 16ul, 8ul, l + 48ul, 24ul, 0ul, 1ul,
                         red, 0ul, 0ul);
             v9x_quad(corner);
             stencil.enable = 0ul;
-            v9x_nv34_3d_build_stencil(&v9x_stream, &stencil);
+            v9x_p3d_stencil(&stencil);
         }
         v9x_nv34_3d_build_depth(&v9x_stream, 0ul, 0ul,
                                 V9X_NV34_3D_DEPTH_ALWAYS);
@@ -3520,6 +3561,12 @@ void __stdcall V9xNv343dEntry(void)
     v9x_text("Report", "Access", "nv34-3d-engine-on-the-live-channel");
     v9x_text("Report", "Mode", draw ? "tri" : "setup");
     v9x_kernel_mode = v9x_switch_given("/kernel");
+    v9x_s3b0_mode = v9x_switch_given("/s3b0");
+    v9x_sback_mode = v9x_switch_given("/sback");
+    v9x_sall_mode = v9x_switch_given("/sall");
+    v9x_number("Report", "StencilS3b0", (DWORD)v9x_s3b0_mode);
+    v9x_number("Report", "StencilSback", (DWORD)v9x_sback_mode);
+    v9x_number("Report", "StencilSall", (DWORD)v9x_sall_mode);
     v9x_text("Report", "PgraphValues", v9x_kernel_mode ? "kernel" :
                                        "xf86-video-nv");
     v9x_build_pattern();

@@ -1167,9 +1167,14 @@ DWORD v9x_d3d_depth_bytes_per_pixel(const V9X_DD_SURFACE_LCL *surface);
 /* The same for a pixel format CanCreateSurface was given: 0 when the
  * engine would refuse a depth surface made at it. */
 DWORD v9x_d3d_depth_format_bytes(const V9X_DDPIXELFORMAT *format);
-/* Non-zero when this depth surface is the engine's D24S8 cell: depth in
- * the low 24 bits, an 8-bit stencil in the top byte. */
+/* Non-zero when this depth surface is the engine's D24S8 cell: 24 bits of
+ * depth and an 8-bit stencil, placed as v9x_d3d_zs_layout says. */
 int v9x_d3d_depth_has_stencil(const V9X_DD_SURFACE_LCL *surface);
+/* The fitted engine's D24S8 cell: the depth bits, the stencil bits, and
+ * where a stencil value goes in (v9x_d3d_state_zs_layout). Gen3's when no
+ * engine is fitted. */
+void v9x_d3d_zs_layout(DWORD *depth_mask, DWORD *stencil_mask,
+                       DWORD *stencil_shift);
 /* A DDBLT_DEPTHFILL value in the fitted engine's depth scale, for a cell
  * of that many bytes. */
 DWORD v9x_d3d_depth_fill_value(DWORD value, DWORD bytes_per_pixel);

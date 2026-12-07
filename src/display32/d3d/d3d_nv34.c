@@ -93,7 +93,8 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_nv34_limits = {
     0ul,            /* batch_triangles */
     0ul,            /* indexed_pool_vertices */
     0ul,            /* indexed_two_units */
-    0ul,            /* stencil_bits: stencil ops do not write yet (phase 3) */
+    8ul,            /* stencil_bits: Z24S8's low byte; ops write since the
+                       init sends 03B0h (boot 46) */
     8ul             /* depth32_shift: Z24S8, depth in bits 31..8 */
 };
 
@@ -324,8 +325,8 @@ static void v9x_d3d_nv34_describe_caps(V9X_DD_SHARED *shared)
     shared->d3d_extended_caps.dwMaxStippleHeight = 0ul;
     shared->d3d_global.hwCaps.dwDeviceRenderBitDepth =
         V9X_DDBD_16 | V9X_DDBD_32;
-    /* Z16, and Z24S8 as a 32-bit cell of 24 bits of depth (no stencil
-     * published: stencil ops do not write yet). */
+    /* Z16, and Z24S8 as a 32-bit cell of 24 bits of depth, which the
+     * core also publishes as D24S8 (stencil_bits). */
     shared->d3d_global.hwCaps.dwDeviceZBufferBitDepth =
         V9X_DDBD_16 | V9X_DDBD_32;
 
@@ -746,6 +747,10 @@ static int v9x_d3d_nv34_draw(const V9X_R3D_DRAW *draw,
                             state.dst_blend);
     v9x_nv34_3d_build_alpha_test(stream, state.alpha_test, state.alpha_func,
                                  state.alpha_ref);
+    /* The init turned stencil off; a stencilled draw turns it on. */
+    if (state.stencil.enable != 0ul) {
+        v9x_nv34_3d_build_stencil(stream, &state.stencil);
+    }
 
     /* Nothing is written before this point. */
     if (!v9x_nv34_3d_begin()) {

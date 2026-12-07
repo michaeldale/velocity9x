@@ -536,6 +536,75 @@ static void test_two_units(void)
     CHECK(state.textured1 == 0ul && state.key.stage1 == 0ul);
 }
 
+static void test_stencil(void)
+{
+    V9X_R3D_DRAW draw;
+    V9X_D3D_NV34_STATE state;
+    v9x_u32 equal;
+
+    (void)v9x_d3d_nv34_compare(V9X_R3D_CMP_EQUAL, &equal);
+    base_draw(&draw);
+    draw.depth.object = &surface_object;
+    draw.depth.offset = 0x00200000ul;
+    draw.depth.pitch = 2560ul;
+    draw.stencil.enable = 1ul;
+    draw.stencil.func = V9X_R3D_CMP_EQUAL;
+    draw.stencil.ref = 0x101ul;
+    draw.stencil.mask = 0xf0ul;
+    draw.stencil.write_mask = 0x10fful;
+    draw.stencil.fail = V9X_R3D_STENCILOP_KEEP;
+    draw.stencil.zfail = V9X_R3D_STENCILOP_INCRSAT;
+    draw.stencil.pass = V9X_R3D_STENCILOP_REPLACE;
+
+    /* With the depth test off, the Z24S8 cell still bound. */
+    CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 4ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.stencil.enable == 1ul && state.stencil.func == equal &&
+          state.stencil.ref == 0x01ul && state.stencil.read_mask == 0xf0ul &&
+          state.stencil.write_mask == 0xfful);
+    CHECK(state.stencil.fail == V9X_NV34_3D_STENCIL_KEEP &&
+          state.stencil.zfail == V9X_NV34_3D_STENCIL_INCR &&
+          state.stencil.zpass == V9X_NV34_3D_STENCIL_REPLACE);
+    CHECK(state.depth_test == 0ul &&
+          state.target.depth_bytes_per_pixel == 4ul &&
+          state.target.depth_offset == 0x00200000ul &&
+          state.target.depth_pitch_bytes == 2560ul);
+
+    /* The wrapping pair and INVERT, DECRSAT, ZERO. */
+    draw.stencil.fail = V9X_R3D_STENCILOP_INCR;
+    draw.stencil.zfail = V9X_R3D_STENCILOP_DECR;
+    draw.stencil.pass = V9X_R3D_STENCILOP_INVERT;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 4ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.stencil.fail == V9X_NV34_3D_STENCIL_INCR_WRAP &&
+          state.stencil.zfail == V9X_NV34_3D_STENCIL_DECR_WRAP &&
+          state.stencil.zpass == V9X_NV34_3D_STENCIL_INVERT);
+    draw.stencil.fail = V9X_R3D_STENCILOP_DECRSAT;
+    draw.stencil.pass = V9X_R3D_STENCILOP_ZERO;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 4ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.stencil.fail == V9X_NV34_3D_STENCIL_DECR &&
+          state.stencil.zpass == V9X_NV34_3D_STENCIL_ZERO);
+
+    /* Refused on a Z16 cell, with no depth surface, or an unknown op. */
+    CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 2ul, &state) ==
+          V9X_D3D_NV34_REFUSE_STENCIL);
+    draw.stencil.pass = 9ul;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 4ul, &state) ==
+          V9X_D3D_NV34_REFUSE_STENCIL);
+    draw.stencil.pass = V9X_R3D_STENCILOP_KEEP;
+    draw.depth.object = 0;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 4ul, &state) ==
+          V9X_D3D_NV34_REFUSE_STENCIL);
+
+    /* Off: nothing stated. */
+    draw.depth.object = &surface_object;
+    draw.stencil.enable = 0ul;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 4ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.stencil.enable == 0ul);
+}
+
 unsigned int v9x_run_d3d_nv34_map_tests(void)
 {
     failures = 0u;
@@ -546,5 +615,6 @@ unsigned int v9x_run_d3d_nv34_map_tests(void)
     test_key_texels();
     test_key_draw();
     test_two_units();
+    test_stencil();
     return failures;
 }

@@ -106,6 +106,11 @@ static void test_init_32(void)
     at = find_method(&stream, 0x0214ul, 1ul);
     CHECK(at != 0ul && stream.words[at] == 0x00810000ul);
 
+    /* 03B0h, Mesa's pre-NV40 value: without it no stencil op writes
+     * (boot 46, /p3d /s3b0). */
+    at = find_method(&stream, 0x03b0ul, 1ul);
+    CHECK(at != 0ul && stream.words[at] == 0x00100000ul);
+
     /* Register combiners off, dither off. */
     at = find_method(&stream, 0x08fcul, 1ul);
     CHECK(at != 0ul && stream.words[at] == 0ul);

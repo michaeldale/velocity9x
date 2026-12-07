@@ -428,6 +428,79 @@ static v9x_u32 v9x_d3d_nv34_map_two(const V9X_R3D_DRAW *draw,
     return V9X_D3D_NV34_REFUSE_NONE;
 }
 
+/* A Direct3D stencil op (V9X_R3D_STENCILOP_*, D3DSTENCILOP's numbers) as
+ * the GL code the builder sends: INCRSAT and DECRSAT are GL's INCR and
+ * DECR, INCR and DECR its wrapping pair. 0 when there is none. */
+static int v9x_d3d_nv34_stencil_op(v9x_u32 op, unsigned long *code)
+{
+    switch (op) {
+    case V9X_R3D_STENCILOP_KEEP:
+        *code = V9X_NV34_3D_STENCIL_KEEP;
+        return 1;
+    case V9X_R3D_STENCILOP_ZERO:
+        *code = V9X_NV34_3D_STENCIL_ZERO;
+        return 1;
+    case V9X_R3D_STENCILOP_REPLACE:
+        *code = V9X_NV34_3D_STENCIL_REPLACE;
+        return 1;
+    case V9X_R3D_STENCILOP_INCRSAT:
+        *code = V9X_NV34_3D_STENCIL_INCR;
+        return 1;
+    case V9X_R3D_STENCILOP_DECRSAT:
+        *code = V9X_NV34_3D_STENCIL_DECR;
+        return 1;
+    case V9X_R3D_STENCILOP_INVERT:
+        *code = V9X_NV34_3D_STENCIL_INVERT;
+        return 1;
+    case V9X_R3D_STENCILOP_INCR:
+        *code = V9X_NV34_3D_STENCIL_INCR_WRAP;
+        return 1;
+    case V9X_R3D_STENCILOP_DECR:
+        *code = V9X_NV34_3D_STENCIL_DECR_WRAP;
+        return 1;
+    }
+    return 0;
+}
+
+/*
+ * The stencil test and ops (the core states them only where the depth
+ * surface has a stencil, d3d_state.c), front faces only, as D3D's DX6-8
+ * stencil is one-sided. They write once the init sends 03B0h (M-28DFMK
+ * boot 46, V9XN343D /p3d /s3b0). The Z24S8 cell must be bound even with
+ * the depth test off, so the target names it either way.
+ */
+static v9x_u32 v9x_d3d_nv34_map_stencil(const V9X_R3D_DRAW *draw,
+                                        v9x_u32 depth_bytes,
+                                        V9X_D3D_NV34_STATE *state)
+{
+    v9x_u32 func;
+
+    if (draw->stencil.enable == 0ul) {
+        return V9X_D3D_NV34_REFUSE_NONE;
+    }
+    if (draw->depth.object == 0 || draw->depth.pitch == 0ul ||
+        depth_bytes != 4ul) {
+        return V9X_D3D_NV34_REFUSE_STENCIL;
+    }
+    if (!v9x_d3d_nv34_compare(draw->stencil.func, &func) ||
+        !v9x_d3d_nv34_stencil_op(draw->stencil.fail, &state->stencil.fail) ||
+        !v9x_d3d_nv34_stencil_op(draw->stencil.zfail,
+                                 &state->stencil.zfail) ||
+        !v9x_d3d_nv34_stencil_op(draw->stencil.pass,
+                                 &state->stencil.zpass)) {
+        return V9X_D3D_NV34_REFUSE_STENCIL;
+    }
+    state->target.depth_bytes_per_pixel = depth_bytes;
+    state->target.depth_offset = draw->depth.offset;
+    state->target.depth_pitch_bytes = draw->depth.pitch;
+    state->stencil.enable = 1ul;
+    state->stencil.func = func;
+    state->stencil.ref = draw->stencil.ref & 0xfful;
+    state->stencil.read_mask = draw->stencil.mask & 0xfful;
+    state->stencil.write_mask = draw->stencil.write_mask & 0xfful;
+    return V9X_D3D_NV34_REFUSE_NONE;
+}
+
 v9x_u32 v9x_d3d_nv34_map_draw(const V9X_R3D_DRAW *draw,
                               const V9X_D3D_NV34_TEXTURE *resolved,
                               v9x_u32 depth_bytes,
@@ -443,6 +516,7 @@ v9x_u32 v9x_d3d_nv34_map_draw2(const V9X_R3D_DRAW *draw,
                                V9X_D3D_NV34_STATE *state)
 {
     int two_units;
+    v9x_u32 reason;
     v9x_u32 i;
 
     if (draw == 0 || state == 0) {
@@ -484,9 +558,6 @@ v9x_u32 v9x_d3d_nv34_map_draw2(const V9X_R3D_DRAW *draw,
         return V9X_D3D_NV34_REFUSE_SHADE;
     }
     state->flat = draw->shade_mode == V9X_R3D_SHADE_FLAT ? 1ul : 0ul;
-    if (draw->stencil.enable != 0ul) {
-        return V9X_D3D_NV34_REFUSE_STENCIL;
-    }
     state->target.colour_offset = draw->target.offset;
     state->target.pitch_bytes = draw->target.pitch;
     state->target.width = draw->target.width;
@@ -512,6 +583,10 @@ v9x_u32 v9x_d3d_nv34_map_draw2(const V9X_R3D_DRAW *draw,
         state->target.depth_pitch_bytes = draw->depth.pitch;
     } else {
         state->depth_func = V9X_D3D_NV34_GL_NEVER + 7ul;
+    }
+    reason = v9x_d3d_nv34_map_stencil(draw, depth_bytes, state);
+    if (reason != V9X_D3D_NV34_REFUSE_NONE) {
+        return reason;
     }
     if (draw->alpha_test_enable != 0ul) {
         if (!v9x_d3d_nv34_compare(draw->alpha_func, &state->alpha_func)) {

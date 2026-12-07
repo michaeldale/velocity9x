@@ -266,9 +266,66 @@ Not shown: a two-stage triangle crossing the target's edge. The new cut
 is the arithmetic the viewport cut already ran, but this run does not
 show that T12 draws off the target.
 
+## Stencil: method 03B0h (boots 46 and 47)
+
+Evidence: `3d/V9XN343D-p3d-s-base.INI`, `-p3d-s3b0`, `-p3d-sback`,
+`-p3d-sall`, `-p3d-sall3` (boot 46, no driver change), and
+[`stencil/`](../probe/m-28dfmk-nv34-fx5200-2026-12-06/stencil/) (boot 47,
+HAL 2E047598…, hash matching).
+
+Phase 3 left stencil ops not writing, with the encoding, ref, op
+values, write mask, method grouping and kernel PGRAPH values ruled out.
+Mesa's nv30 sources (the clone named in the plan) were read against
+what the builder sends. The depth/stencil state, clear, fragment-program
+control and framebuffer setup all matched. One write did not:
+`nv30_screen.c` sends method 03B0h = 00100000h on pre-NV40 classes.
+03B0h has no NV30 name (MIPMAP_ROUNDING on NV40). V9XN343D gained three
+switches for the S region, one hypothesis each:
+
+| Run | What it adds | S2 / S3 stencil cells wrong | Result |
+|---|---|---:|---|
+| base | - | 32 / 32 | FAIL |
+| `/s3b0` | 03B0h = 00100000h | 0 / 0 | PASS |
+| `/sback` | the state mirrored into the back face (0348h) | 32 / 32 | FAIL |
+| `/sall` | REPLACE in fail, zfail and zpass | 32 / 32 | FAIL |
+| all three | | 0 / 0 | PASS |
+
+03B0h alone is what makes stencil ops write; back-face state and op
+order are ruled out. The builder's init now sends it. On boot 47 a
+plain `/p3d`, with no switch, passes S, S2 and S3.
+
+The core's stencil fills had Gen3's cell built in: depth low (00FFFFFFh)
+and stencil the top byte. On the FX 5200 depth is high (FFFFFF00h) and
+stencil the low byte. `v9x_d3d_state_zs_layout` (host-tested) gives
+both layouts from `depth32_shift`. The DDBLT_DEPTHFILL masked fill, the
+render interface's stencil clear and the published D24S8 Z format's
+stencil mask use it; Gen3's values are unchanged. The tiled NV50 path is
+left as it was.
+
+The NV34 map takes Direct3D's stencil state, front faces only (DX6-8
+stencil is one-sided):
+- all eight ops: INCRSAT and DECRSAT are GL's INCR and DECR, INCR and
+  DECR its wrapping pair;
+- the Z24S8 cell is bound even with the depth test off;
+- a Z16 cell is refused.
+
+`stencil_bits` is 8, so D24S8 and the stencil caps are published.
+
+Boot 47, V9XD32 at 1024x768x16 and x32, with Z16 and `/z24`:
+- T24 (D24S8 stencil, skipped before) PASS in all four runs, A to D.
+  `T24CellA=FFFFFF01` (far depth above stencil 1) and
+  `T24CellB=7FFFFF02` read back in the card's layout.
+- T12 PASS; whole runs PASS, no idle timeouts.
+
+V9XDDP 95 at both depths. V9XGDI PASS (`Poisoned=0`). Snapshot: 8,512
+draws, 2 TEXTURE_FORMAT refusals (unchanged).
+
+Not measured: stencil through a game (shadow volumes); back-face (two-
+sided) stencil, which DDI 9 can ask for and this does not state.
+
 ## Not done
 
-- Stencil (writes still open), PS 1.x.
+- PS 1.x; two-sided stencil.
 - OpenGL and Glide through the engine (explicit draws are refused).
 - SIFM: a texture's copy is rebuilt by the CPU reading video memory over
   uncached PCI. That costs tens of milliseconds per texture; not timed.

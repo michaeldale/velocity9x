@@ -2766,22 +2766,29 @@ static DWORD v9x_depthfill_cells(V9X_DDHAL_BLTDATA *data, int *engine_used,
     data->bltFX.dwFillColor =
         v9x_d3d_depth_fill_value(data->bltFX.dwFillColor, bytes_per_pixel);
 
-    /* A D24S8 cell: the parts asked for, the stencil in the top byte. Both
-     * is the plain fill of the composed value; neither is nothing to do. */
+    /* A D24S8 cell: the parts asked for, depth and stencil where the
+     * engine keeps them (v9x_d3d_zs_layout: stencil the top byte on
+     * Gen3, the low byte on the FX 5200). Both is the plain fill of the
+     * composed value; neither is nothing to do. */
     if (v9x_d3d_depth_has_stencil(data->lpDDDestSurface)) {
+        DWORD depth_bits;
+        DWORD stencil_bits;
+        DWORD stencil_at;
+
+        v9x_d3d_zs_layout(&depth_bits, &stencil_bits, &stencil_at);
         if ((write & V9X_HAL_FILL_DEPTH) != 0ul) {
-            mask |= V9X_BLT_MASK_DEPTH24;
+            mask |= depth_bits;
         }
         if ((write & V9X_HAL_FILL_STENCIL) != 0ul) {
-            mask |= V9X_BLT_MASK_STENCIL8;
+            mask |= stencil_bits;
         }
         if (mask == 0ul) {
             return V9X_DDHAL_DRIVER_HANDLED;
         }
         data->bltFX.dwFillColor =
-            (data->bltFX.dwFillColor & V9X_BLT_MASK_DEPTH24) |
-            ((stencil << 24) & V9X_BLT_MASK_STENCIL8);
-        if (mask == (V9X_BLT_MASK_DEPTH24 | V9X_BLT_MASK_STENCIL8)) {
+            (data->bltFX.dwFillColor & depth_bits) |
+            ((stencil << stencil_at) & stencil_bits);
+        if (mask == (depth_bits | stencil_bits)) {
             mask = 0ul;
         }
     }

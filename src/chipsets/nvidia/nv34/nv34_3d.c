@@ -61,6 +61,11 @@
 #define M_FP_CONTROL                0x1d60ul
 #define M_MULTISAMPLE_CONTROL       0x1d7cul
 #define M_UNK1D80                   0x1d80ul
+/* Unnamed on NV30 (NV40's MIPMAP_ROUNDING). Mesa's nv30_screen.c writes
+ * 00100000h on pre-NV40 classes; without it no stencil op writes the
+ * zeta buffer (M-28DFMK boot 46, V9XN343D /p3d /s3b0). */
+#define M_UNK03B0                   0x03b0ul
+#define V_UNK03B0                   0x00100000ul
 #define M_COORD_CONVENTIONS         0x1d88ul
 #define M_UNK1DA4                   0x1da4ul
 #define M_UNK1E98                   0x1e98ul
@@ -390,6 +395,7 @@ v9x_status v9x_nv34_3d_build_init(const struct v9x_nv34_3d_target *target,
      * NV40 method, not in the NV30 list. So are its FLIP_SET_READ
      * writes, which arm the flip semaphores nothing here uses. */
     v9x_nv34_3d_one(stream, M_FLATSHADE_FIRST, 0ul);
+    v9x_nv34_3d_one(stream, M_UNK03B0, V_UNK03B0);
     v9x_nv34_3d_one(stream, M_UNK1D80, 3ul);
     v9x_nv34_3d_one(stream, M_FP_REG_CONTROL, V_FP_REG_CONTROL);
     v9x_nv34_3d_one(stream, M_UNK1E98, 0ul);

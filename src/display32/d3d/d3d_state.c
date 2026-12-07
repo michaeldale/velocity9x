@@ -124,6 +124,21 @@ v9x_u32 v9x_d3d_state_depth_fill(v9x_u32 value, v9x_u32 depth_bits,
     return value >> shift;
 }
 
+void v9x_d3d_state_zs_layout(v9x_u32 depth32_bits, v9x_u32 stencil_bits,
+                             v9x_u32 depth_shift, v9x_u32 *depth_mask,
+                             v9x_u32 *stencil_mask, v9x_u32 *stencil_shift)
+{
+    v9x_u32 depth = depth32_bits >= 32ul ? 0xfffffffful
+                                         : (1ul << depth32_bits) - 1ul;
+    v9x_u32 stencil = stencil_bits >= 32ul ? 0xfffffffful
+                                           : (1ul << stencil_bits) - 1ul;
+    v9x_u32 at = depth_shift == 0ul ? depth32_bits : 0ul;
+
+    *depth_mask = depth << depth_shift;
+    *stencil_shift = at;
+    *stencil_mask = at >= 32ul ? 0ul : stencil << at;
+}
+
 v9x_u32 v9x_d3d_state_depth_widen(v9x_u32 value, v9x_u32 from_bits,
                                   v9x_u32 to_bits)
 {

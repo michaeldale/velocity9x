@@ -771,8 +771,26 @@ static DWORD v9x_d3d_depth_cell_stencil(const V9X_D3D_ENGINE_LIMITS *limits,
     return limits->stencil_bits;
 }
 
-/* Only the D24S8 layout: 24 bits of depth and an 8-bit stencil above it,
- * the one masked fills (blt_mask.h) and Gen3's blitter channels cut. */
+void v9x_d3d_zs_layout(DWORD *depth_mask, DWORD *stencil_mask,
+                       DWORD *stencil_shift)
+{
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
+    v9x_u32 depth;
+    v9x_u32 stencil;
+    v9x_u32 shift;
+
+    v9x_d3d_state_zs_layout(24ul, 8ul,
+                            ops != 0 && ops->limits != 0
+                                ? ops->limits->depth32_shift : 0ul,
+                            &depth, &stencil, &shift);
+    *depth_mask = depth;
+    *stencil_mask = stencil;
+    *stencil_shift = shift;
+}
+
+/* Only the D24S8 layout: 24 bits of depth and an 8-bit stencil beside it
+ * (above it on Gen3, below it on the FX 5200: v9x_d3d_zs_layout), the one
+ * masked fills (blt_mask.h) and Gen3's blitter channels cut. */
 int v9x_d3d_depth_has_stencil(const V9X_DD_SURFACE_LCL *surface)
 {
     const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
@@ -10035,8 +10053,13 @@ static DWORD v9x_d3d_z_pixel_formats(BYTE *out, DWORD room)
     format[2] = format[1];
     format[2].dwFlags = V9X_DDPF_ZBUFFER | V9X_DDPF_STENCILBUFFER;
     format[2].dwRBitMask = stencil;
-    format[2].dwBBitMask = stencil != 0ul
-                               ? ((1ul << stencil) - 1ul) << bits32 : 0ul;
+    /* Above the depth where it sits low (Gen3), below it where it sits
+     * high (the FX 5200's Z24S8, depth32_shift). */
+    format[2].dwBBitMask =
+        stencil != 0ul
+            ? ((1ul << stencil) - 1ul)
+                  << (ops->limits->depth32_shift == 0ul ? bits32 : 0ul)
+            : 0ul;
     bytes = sizeof(DWORD) +
             answer[0] * (DWORD)sizeof(V9X_DDPIXELFORMAT);
     for (index = 0ul; out != 0 && index < bytes && index < room; ++index) {
@@ -11917,19 +11940,24 @@ static DWORD v9x_r3d_clear_body(const V9X_R3D_ABI_CLEAR *request)
      * does the colour alone. */
     if (v9x_r3d_context.stencil_bits != 0ul && clear.depth != 0) {
         DWORD mask = 0ul;
+        DWORD depth_bits;
+        DWORD stencil_bits;
+        DWORD stencil_at;
 
+        /* The parts where the engine keeps them (v9x_d3d_zs_layout). */
+        v9x_d3d_zs_layout(&depth_bits, &stencil_bits, &stencil_at);
         if (clear.clear_depth != 0ul && clear.write_depth != 0ul) {
-            mask |= V9X_BLT_MASK_DEPTH24;
+            mask |= depth_bits;
         }
         if (request->clear_stencil != 0ul) {
-            mask |= (request->stencil_write_mask << 24) &
-                    V9X_BLT_MASK_STENCIL8;
+            mask |= (request->stencil_write_mask << stencil_at) &
+                    stencil_bits;
         }
         if (mask != 0ul) {
             result = v9x_r3d_clear_stencil_cells(
                 request, &clear,
-                (clear.depth_value & V9X_BLT_MASK_DEPTH24) |
-                    (request->stencil_value << 24),
+                (clear.depth_value & depth_bits) |
+                    ((request->stencil_value << stencil_at) & stencil_bits),
                 mask);
             if (result != V9X_R3D_RESULT_OK) {
                 return result;
