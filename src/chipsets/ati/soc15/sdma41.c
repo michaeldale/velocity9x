@@ -8,6 +8,11 @@
  */
 #include "velocity9x/sdma41.h"
 
+/* One ring in bytes is 2^(log2 dwords + 2): the shift that turns laps into
+ * the byte count's low half, and the one that leaves its high half. */
+#define V9X_SDMA41_LAP_SHIFT     (V9X_VI_SDMA_RING_LOG2_DWORDS + 2ul)
+#define V9X_SDMA41_LAP_HIGH_SHIFT (32ul - V9X_SDMA41_LAP_SHIFT)
+
 /* The byte count's dword within each packet. */
 #define V9X_SDMA41_FILL_COUNT_AT 4ul
 #define V9X_SDMA41_COPY_COUNT_AT 1ul
@@ -39,4 +44,14 @@ v9x_u32 v9x_sdma41_plan_row(const struct v9x_eg_dma_plan *plan,
     }
 
     return count;
+}
+
+void v9x_sdma41_wptr(v9x_u32 laps, v9x_u32 position, v9x_u32 *low,
+                     v9x_u32 *high)
+{
+    v9x_u32 base;
+
+    base = laps << V9X_SDMA41_LAP_SHIFT;
+    *low = base + position * 4ul;
+    *high = (laps >> V9X_SDMA41_LAP_HIGH_SHIFT) + (*low < base ? 1ul : 0ul);
 }

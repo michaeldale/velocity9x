@@ -24,4 +24,17 @@ v9x_u32 v9x_sdma41_plan_row(const struct v9x_eg_dma_plan *plan,
                             v9x_u32 index, v9x_u32 address_high,
                             v9x_u32 *out);
 
+/*
+ * SDMA 4's write pointer is a 64-bit byte count that only grows: Linux
+ * gives the ring support_64bit_ptrs, so its pointer is never masked, and
+ * the engine wraps its fetch address itself. SDMA 3's is a byte offset
+ * that wraps to 0 with the ring. Written back to 0 at the end of the
+ * ring, SDMA 4 stopped there (M-VEYK4N boot 100: RPTR and WPTR both
+ * 7E80h, the fence never landed). The register value after LAPS whole
+ * rings of V9X_VI_SDMA_RING_DWORDS and POSITION dwords into the next:
+ * the low half for SDMA0_GFX_RB_WPTR, the high for _WPTR_HI.
+ */
+void v9x_sdma41_wptr(v9x_u32 laps, v9x_u32 position, v9x_u32 *low,
+                     v9x_u32 *high);
+
 #endif

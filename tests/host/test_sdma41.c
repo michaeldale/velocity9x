@@ -88,10 +88,34 @@ static void test_sdma41_split_fill(void)
     SD41CHECK(v9x_sdma41_plan_row(&plan, 1ul, 0ul, out) == 0ul);
 }
 
+/* The write pointer keeps growing past the ring's end (boot 100: written
+ * back to 0, SDMA 4 stopped at 7E80h). */
+static void test_sdma41_wptr(void)
+{
+    v9x_u32 low;
+    v9x_u32 high;
+
+    v9x_sdma41_wptr(0ul, 0x1fa0ul, &low, &high);
+    SD41CHECK(low == 0x00007e80ul && high == 0ul);
+
+    /* The first lap's end is 8000h bytes, not 0. */
+    v9x_sdma41_wptr(1ul, 0ul, &low, &high);
+    SD41CHECK(low == 0x00008000ul && high == 0ul);
+    v9x_sdma41_wptr(1ul, 0x10ul, &low, &high);
+    SD41CHECK(low == 0x00008040ul && high == 0ul);
+
+    /* 2^17 laps of 32 KiB carry into the high half. */
+    v9x_sdma41_wptr(0x20000ul, 0ul, &low, &high);
+    SD41CHECK(low == 0ul && high == 1ul);
+    v9x_sdma41_wptr(0x1fffful, 0x1ffcul, &low, &high);
+    SD41CHECK(low == 0xfffffff0ul && high == 0ul);
+}
+
 unsigned int v9x_run_sdma41_tests(void)
 {
     test_sdma41_probe_program();
     test_sdma41_split_fill();
+    test_sdma41_wptr();
     if (sdma41_failures == 0u) {
         printf("sdma41: ok\n");
     }
