@@ -1,0 +1,19 @@
+{
+    "Name":  "hd4000p2",
+    "Family":  "intel-gma",
+    "Baseline":  false,
+    "BootBefore":  38,
+    "BootAfter":  39,
+    "Installed":  8,
+    "Error":  null,
+    "Offline":  false,
+    "Agent":  "0.20.1",
+    "Boot":  38,
+    "Desktop":  true,
+    "AnswerSeconds":  4,
+    "ThreeDMark":  null,
+    "Counters":  null,
+    "CounterFlags":  null,
+    "Adapter":  "8086:0162",
+    "AdapterMismatch":  false
+}

@@ -1,0 +1,13 @@
+[+0:00] agent 0.20.1, boot 407, desktop True
+[+0:03] display card present: 8086:27AE, 8086:27A6
+[+0:25] staged 8 files; resetting (reset)
+[+2:30] reset: boot 407 -> 408
+[+2:33] installed: 8 of 8
+[+2:38] probes in place: sent 7 of 7
+[+2:52] V9XD32 ddi6 exit=0
+[+3:03] V9XD32 ddi5 exit=0
+[+3:08] V9XGLP.EXE exit=0
+[+3:11] V9XGLIDP.EXE exit=0
+[+3:12] V9XR3DP.EXE exit=0
+[+3:12] V9XWPRS.EXE exit=0
+[+3:13] V9XFBCMP.EXE exit=0
