@@ -138,10 +138,11 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_oland_limits = {
     /* stencil_bits: D24S8's stencil plane beside the Z24 (slice 5f4,
      * V9X_D3D_VI_STENCIL_OFFSET) */
     8ul,
-    /* dx9_features: slices 5f1, 5f2, 5f3, 5f3b, 5f4, 5f5, 5f6 */
+    /* dx9_features: slices 5f1, 5f2, 5f3, 5f3b, 5f4, 5f5, 5f6, and the
+     * ps_3_0 lowering (5a-5e), so PS 3.0 (5f7) */
     V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER |
         V9X_D3D_DX9_SIZE | V9X_D3D_DX9_STENCIL | V9X_D3D_DX9_VOLUME |
-        V9X_D3D_DX9_POINT
+        V9X_D3D_DX9_POINT | V9X_D3D_DX9_PS30
 };
 
 /* The T# data format of a texture format the sampler reads, or UNKNOWN. */

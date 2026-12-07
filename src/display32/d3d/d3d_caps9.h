@@ -60,6 +60,11 @@ void v9x_d3d_caps9_tail(V9X_D3D_CAPS9_TAIL *tail, v9x_u32 adapter_ordinal);
  * caller sets PixelShaderVersion. */
 void v9x_d3d_caps9_ps20(V9X_D3D_CAPS9_TAIL *tail);
 
+/* PS 3.0's caps (slice 5f7 of docs\plans\directx9c-shader-model-3.md):
+ * D3DPSHADERCAPS2_0 and the 3.0 slot count at ps_3_0's own limits, the
+ * least the PS 3.0 list allows. The caller sets PixelShaderVersion. */
+void v9x_d3d_caps9_ps30(V9X_D3D_CAPS9_TAIL *tail);
+
 /* PixelShader1xMaxValue with PS 2.0 claimed: 8, the least a device that
  * runs ps_1_4 may answer (ddi9-on-win9x.md section 6's 1.4 table), and
  * the range an engine's 1.4 lowering holds results to (vi_ps20.h's

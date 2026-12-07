@@ -761,6 +761,15 @@ Each step names its gate. A step that touches code ends with
          processing the runtime drops a point by its centre before the
          driver sees it (measured). 5f7 claims without it.
        - V9XD9 `Point9` passes. Lines under a 2.0 shader still undrawn.
+     - Progress (2026-12-07): 5f7 done: PS 3.0 claimed.
+       [`2026-12-07-ps30-claim.md`](../decisions/2026-12-07-ps30-claim.md).
+       - PixelShaderVersion 3.0 and the 3.0 shader caps on an engine
+         with every 5f bit and `V9X_D3D_DX9_PS30` (the Oland); VS 0.
+       - Clean HAL: every V9XD9 row passes at PS 3.0, the SM3 rows
+         without a measurement claim; V9XD32 passes; the debug runtime
+         takes the claim with no error.
+       - Open: premise 4 (an SM3 title with VS 0), shaders at the
+         nesting and instruction bounds.
 
 5. **Hardware vertex shaders, only if step 4 shows they are needed.**
    VS 2.0/3.0 on GCN's VS stage: declarations (71-73), multiple streams,

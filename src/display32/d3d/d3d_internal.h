@@ -741,6 +741,15 @@ typedef struct v9x_d3d_engine_limits {
  * while D3DRS_CLIPPING is on; claims D3DFVFCAPS_PSIZE, MaxPointSize
  * V9X_D3D_CAPS9_MAX_POINT_SIZE and D3DPMISCCAPS_CLIPTLVERTS. */
 #define V9X_D3D_DX9_POINT   0x00000040ul
+/* PS30 (5f7): the engine's draw_shader9 lowers ps_3_0 (slices 5a-5e:
+ * flow control, vPos and vFace, texldl and texldd, 224 constants, 32
+ * temporaries, 512 slots). PixelShaderVersion 3.0 is claimed only with
+ * every bit of V9X_D3D_DX9_PS30_LIST, the PS 3.0 list drawn. */
+#define V9X_D3D_DX9_PS30    0x00000080ul
+#define V9X_D3D_DX9_PS30_LIST \
+    (V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER | \
+     V9X_D3D_DX9_SIZE | V9X_D3D_DX9_STENCIL | V9X_D3D_DX9_VOLUME | \
+     V9X_D3D_DX9_POINT | V9X_D3D_DX9_PS30)
 
 /*
  * One engine's implementation.

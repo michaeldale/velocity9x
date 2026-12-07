@@ -11166,6 +11166,18 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
                     (caps.dx8.FVFCaps & ~V9X_D3DFVFCAPS_TEXCOORDCOUNTMASK) |
                     V9X_D3D_PS9_TEXCOORDS;
                 v9x_d3d_caps9_ps20((V9X_D3D_CAPS9_TAIL *)&caps.DevCaps2);
+                /* PS 3.0 (slice 5f7) where the engine lowers ps_3_0 and
+                 * draws the whole PS 3.0 list. VertexShaderVersion stays
+                 * 0: vs_3_0 runs on the runtime's software vertex
+                 * processing, which hands over its outputs by semantic
+                 * (docs\decisions\2026-12-06-sm3-swvp-measurement.md). */
+                if (ops->limits != 0 &&
+                    (ops->limits->dx9_features & V9X_D3D_DX9_PS30_LIST) ==
+                        V9X_D3D_DX9_PS30_LIST) {
+                    caps.dx8.PixelShaderVersion = V9X_D3DPS_VERSION(3, 0);
+                    v9x_d3d_caps9_ps30(
+                        (V9X_D3D_CAPS9_TAIL *)&caps.DevCaps2);
+                }
             }
         }
         for (at = 0ul; at < copy; ++at) {

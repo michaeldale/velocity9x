@@ -97,6 +97,28 @@ static void value_tests(void)
     CHECK(tail.MaxPixelShader30InstructionSlots == 0ul);
     CHECK(tail.DevCaps2 == 0x1ul && tail.NumSimultaneousRTs == 1ul);
 
+    /* PS 3.0 (slice 5f7): ps_3_0's own limits, the PS 3.0 list's
+     * (d3d9caps.h 299-312; Microsoft's "Reporting Capabilities for
+     * Shader 3 Support"): every D3DPS20CAPS bit (1Fh), dynamic flow
+     * control 24 deep, static 4, 32 temporaries, 512 slots, 65535
+     * instructions executed, and 512 3.0 slots. The vertex side stays
+     * zero. */
+    memset(&tail, 0xee, sizeof(tail));
+    v9x_d3d_caps9_tail(&tail, 0ul);
+    v9x_d3d_caps9_ps30(&tail);
+    CHECK(tail.PS20Caps == 0x1ful);
+    CHECK(tail.PS20DynamicFlowControlDepth == 24ul);
+    CHECK(tail.PS20NumTemps == 32ul);
+    CHECK(tail.PS20StaticFlowControlDepth == 4ul);
+    CHECK(tail.PS20NumInstructionSlots == 512ul);
+    CHECK(tail.MaxPShaderInstructionsExecuted == 65535ul);
+    CHECK(tail.MaxPixelShader30InstructionSlots == 512ul);
+    CHECK(tail.VS20Caps == 0ul && tail.VS20NumTemps == 0ul &&
+          tail.MaxVShaderInstructionsExecuted == 0ul &&
+          tail.MaxVertexShader30InstructionSlots == 0ul &&
+          tail.VertexTextureFilterCaps == 0ul);
+    CHECK(tail.DevCaps2 == 0x1ul && tail.NumSimultaneousRTs == 1ul);
+
     /* PrimitiveMiscCaps gains the driver-only D3DPMISCCAPS_FOGINFVF
      * (2000h, um\d3dhal.h 2315): "Device that support at least shader
      * 2.0 has to support separate fog in FVF" (the 4570, boot 354). */
