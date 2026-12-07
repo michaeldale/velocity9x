@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "velocity9x/r3d_abi.h"
 #include "../../src/display32/d3d/d3d_nv34_map.h"
 
 static unsigned int failures;
@@ -447,6 +448,94 @@ static void test_key_draw(void)
     CHECK(state.key_draw == 0ul && state.alpha_test == 0ul);
 }
 
+static void test_two_units(void)
+{
+    static const float pairs[6] = { 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f };
+    static int texture1_object;
+    V9X_R3D_DRAW draw;
+    V9X_D3D_NV34_STATE state;
+    V9X_D3D_NV34_TEXTURE texture;
+    V9X_D3D_NV34_TEXTURE texture1;
+
+    base_draw(&draw);
+    base_texture(&texture);
+    base_texture(&texture1);
+    texture1.format = V9X_NV34_3D_TEXFMT_R5G6B5;
+    texture1.has_alpha = 0;
+    texture1.width = 16ul;
+    texture1.height = 16ul;
+    texture1.offset = 0x00500000ul;
+    draw.texture.object = &texture_object;
+    draw.texture.min_filter = V9X_R3D_FILTER_LINEAR;
+    draw.texture.mag_filter = V9X_R3D_FILTER_LINEAR;
+    draw.texture.address = V9X_R3D_ADDRESS_WRAP;
+    draw.texture.color_op = V9X_R3D_ABI_COLOROP_MODULATE;
+    draw.texture.alpha_op = V9X_R3D_ABI_ALPHAOP_FRAGMENT;
+    draw.texture1 = draw.texture;
+    draw.texture1.object = &texture1_object;
+    draw.texture1.address = V9X_R3D_ADDRESS_CLAMP;
+    draw.texture1.min_filter = V9X_R3D_FILTER_NEAREST;
+    draw.texture1.color_op = V9X_R3D_COLOROP_ADD;
+    draw.texture1.alpha_op = V9X_R3D_ABI_ALPHAOP_MODULATE;
+    draw.texcoords1 = pairs;
+
+    /* Stage 0 MODULATE with the vertex's alpha, stage 1 ADD and alpha
+     * MODULATE, each unit its own texture, filter and address. */
+    CHECK(v9x_d3d_nv34_map_draw2(&draw, &texture, &texture1, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.textured == 1ul && state.textured1 == 1ul &&
+          state.key.stage1 == 1ul);
+    CHECK(state.key.colour_op == V9X_NV34_FFP_MODULATE &&
+          state.key.alpha_op == V9X_NV34_FFP_DIFFUSE &&
+          state.key.stage1_colour_op == V9X_NV34_FFP_ADD &&
+          state.key.stage1_alpha_op == V9X_NV34_FFP_MODULATE);
+    CHECK(state.texture.offset == 0x00400000ul &&
+          state.texture.filter == V9X_NV34_3D_FILTER_LINEAR &&
+          state.texture.wrap == V9X_NV34_3D_WRAP_REPEAT);
+    CHECK(state.texture1.offset == 0x00500000ul &&
+          state.texture1.format == V9X_NV34_3D_TEXFMT_R5G6B5 &&
+          state.texture1.width == 16ul &&
+          state.texture1.filter == 0x02012000ul &&
+          state.texture1.wrap == V9X_NV34_3D_WRAP_CLAMP_EDGE);
+
+    /* REPLACE and DECALALPHA; GL's BLEND has no op. */
+    draw.texture.color_op = V9X_R3D_ABI_COLOROP_REPLACE;
+    draw.texture.alpha_op = V9X_R3D_ABI_ALPHAOP_REPLACE;
+    draw.texture1.color_op = V9X_R3D_ABI_COLOROP_DECALALPHA;
+    CHECK(v9x_d3d_nv34_map_draw2(&draw, &texture, &texture1, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.key.colour_op == V9X_NV34_FFP_TEXTURE &&
+          state.key.alpha_op == V9X_NV34_FFP_TEXTURE &&
+          state.key.stage1_colour_op == V9X_NV34_FFP_BLEND_TEXTURE_ALPHA);
+    draw.texture1.color_op = V9X_R3D_ABI_COLOROP_BLEND;
+    CHECK(v9x_d3d_nv34_map_draw2(&draw, &texture, &texture1, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_TEXTURE_OP);
+    draw.texture1.color_op = V9X_R3D_ABI_COLOROP_MODULATE;
+
+    /* Unit 1's own refusals, a key on either unit, and pairs without a
+     * resolved second texture or a second texture without pairs. */
+    texture1.width = 12ul;
+    CHECK(v9x_d3d_nv34_map_draw2(&draw, &texture, &texture1, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_TEXTURE_SHAPE);
+    texture1.width = 16ul;
+    texture1.has_key = 1;
+    draw.color_key_enable = 1ul;
+    CHECK(v9x_d3d_nv34_map_draw2(&draw, &texture, &texture1, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_COLOR_KEY);
+    draw.color_key_enable = 0ul;
+    texture1.has_key = 0;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_EXPLICIT);
+    draw.texcoords1 = 0;
+    CHECK(v9x_d3d_nv34_map_draw2(&draw, &texture, &texture1, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_EXPLICIT);
+    draw.texture1.object = 0;
+    draw.texture.op = V9X_R3D_TEXOP_MODULATE;
+    CHECK(v9x_d3d_nv34_map_draw2(&draw, &texture, 0, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.textured1 == 0ul && state.key.stage1 == 0ul);
+}
+
 unsigned int v9x_run_d3d_nv34_map_tests(void)
 {
     failures = 0u;
@@ -456,5 +545,6 @@ unsigned int v9x_run_d3d_nv34_map_tests(void)
     test_texture();
     test_key_texels();
     test_key_draw();
+    test_two_units();
     return failures;
 }

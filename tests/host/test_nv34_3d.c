@@ -540,8 +540,44 @@ static void test_stencil(void)
     CHECK(stream.words[8] == 0x1e01ul);
 }
 
+/* A vertex with both units' coordinates: set 0 (attribute 8, 1C80h), then
+ * set 1 (attribute 9, 1C90h), then the position (1C00h), which emits it;
+ * without has_tex1 no 1C90h. */
+static void test_vertex_tex1(void)
+{
+    struct v9x_nv34_3d_stream stream;
+    struct v9x_nv34_3d_vertex vertex;
+    unsigned long at0;
+    unsigned long at1;
+    unsigned long atp;
+
+    memset(&vertex, 0, sizeof(vertex));
+    vertex.has_tex = 1ul;
+    vertex.tex[0] = 0x3f000000ul;
+    vertex.has_tex1 = 1ul;
+    vertex.tex1[0] = 0x3e800000ul;
+    vertex.tex1[1] = 0x3f400000ul;
+    stream.count = 0ul;
+    stream.overflow = 0ul;
+    v9x_nv34_3d_build_vertex(&stream, &vertex);
+    at0 = find_method(&stream, 0x1c80ul, 4ul);
+    at1 = find_method(&stream, 0x1c90ul, 4ul);
+    atp = find_method(&stream, 0x1c00ul, 4ul);
+    CHECK(at0 != 0ul && at1 != 0ul && atp != 0ul);
+    CHECK(at0 < at1 && at1 < atp);
+    CHECK(stream.words[at1] == 0x3e800000ul &&
+          stream.words[at1 + 1ul] == 0x3f400000ul);
+    CHECK(stream_walks(&stream));
+
+    vertex.has_tex1 = 0ul;
+    stream.count = 0ul;
+    v9x_nv34_3d_build_vertex(&stream, &vertex);
+    CHECK(find_method(&stream, 0x1c90ul, 4ul) == 0ul);
+}
+
 unsigned int v9x_run_nv34_3d_tests(void)
 {
+    test_vertex_tex1();
     test_ffp();
     test_stencil();
     test_float();

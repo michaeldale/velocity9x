@@ -4456,8 +4456,9 @@ static DWORD v9x_d3d_draw_one_primitive_body(
  * A DrawPrimitives2 batch with its second-unit pairs, uv1 two floats a
  * vertex: back faces removed with their pairs, then drawn with the pairs
  * beside the vertices. Not the list builder, which would clip and stage
- * and part a vertex from its pair; an engine with two stages needs
- * neither (d3d_internal.h, texture_stages). At most the engine's batch
+ * and part a vertex from its pair; this path cuts both units' pairs with
+ * each vertex instead (d3d_internal.h, texture_stages). At most the
+ * engine's batch
  * bound (v9x_d3d_batch_triangles): the run's capacity. The kept triangles
  * go to the list builder's staging, which this path does not otherwise
  * use.
@@ -4497,6 +4498,17 @@ static int v9x_d3d_draw_two_units(const V9X_D3D_ENGINE_OPS *ops,
 
     if (triangles > (v9x_u32)capacity) {
         return 0;
+    }
+    /* An engine the core clips for (clip_in_core) has no guard band, so
+     * the run is cut to the target where no viewport rect cuts it, as the
+     * list builder cuts a one-stage run: the FX 5200, which draws two
+     * stages behind the core's clip (2026-12-07). */
+    if (rect == 0 && ops->limits->clip_in_core != 0ul) {
+        viewport.left = 0.0f;
+        viewport.top = 0.0f;
+        viewport.right = (float)context->width;
+        viewport.bottom = (float)context->height;
+        rect = &viewport;
     }
     if (mode == V9X_R3D_CULL_NONE && offset == 0.0f && rect == 0) {
         v9x_d3d_batch_uv1 = uv1;

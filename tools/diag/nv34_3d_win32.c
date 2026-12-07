@@ -1347,6 +1347,7 @@ static void v9x_corners(struct v9x_nv34_3d_vertex corner[4], DWORD l,
         corner[i].has_tex = tw != 0ul;
         corner[i].has_specular = 0ul;
         corner[i].has_extra = 0ul;
+        corner[i].has_tex1 = 0ul;
         corner[i].tex[0] = v9x_nv34_3d_float((long)((i & 1ul) ? tw : 0ul));
         corner[i].tex[1] = v9x_nv34_3d_float((long)((i & 2ul) ? th : 0ul));
         corner[i].tex[2] = 0ul;

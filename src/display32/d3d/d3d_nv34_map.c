@@ -3,6 +3,7 @@
  * d3d_nv34_map.h for what is accepted and why.
  */
 #include "d3d_nv34_map.h"
+#include "velocity9x/r3d_abi.h"
 
 /* GL's comparison codes start at NEVER = 200h in V9X_R3D_CMP_*'s order
  * (nv30-40_3d.xml.h DEPTH_FUNC; Direct3D's D3DCMP_* run NEVER 1 to
@@ -263,11 +264,15 @@ static int v9x_d3d_nv34_power_of_two(v9x_u32 edge)
     return edge != 0ul && edge <= 2048ul && (edge & (edge - 1ul)) == 0ul;
 }
 
-static v9x_u32 v9x_d3d_nv34_map_texture(const V9X_R3D_DRAW *draw,
-                                        const V9X_D3D_NV34_TEXTURE *resolved,
-                                        V9X_D3D_NV34_STATE *state)
+/*
+ * One unit's sampling - the resolved texture's format and shape, the
+ * sampler's filters and address - into the builder's texture. The
+ * combines are the caller's.
+ */
+static v9x_u32 v9x_d3d_nv34_map_unit(const V9X_R3D_TEXTURE *sampler,
+                                     const V9X_D3D_NV34_TEXTURE *resolved,
+                                     struct v9x_nv34_3d_texture *texture)
 {
-    const V9X_R3D_TEXTURE *sampler = &draw->texture;
     v9x_u32 min_code;
     v9x_u32 mag_code;
     v9x_u32 address;
@@ -279,10 +284,6 @@ static v9x_u32 v9x_d3d_nv34_map_texture(const V9X_R3D_DRAW *draw,
     if (!v9x_d3d_nv34_power_of_two(resolved->width) ||
         !v9x_d3d_nv34_power_of_two(resolved->height)) {
         return V9X_D3D_NV34_REFUSE_TEXTURE_SHAPE;
-    }
-    if (!v9x_d3d_nv34_ops(sampler->op, resolved->has_alpha,
-                          sampler->alpha_diffuse, &state->key)) {
-        return V9X_D3D_NV34_REFUSE_TEXTURE_OP;
     }
     /* The chain is sampled only under a mip min filter: under a plain one
      * the engine reads level 0, the chain's first. */
@@ -302,19 +303,128 @@ static v9x_u32 v9x_d3d_nv34_map_texture(const V9X_R3D_DRAW *draw,
         !v9x_d3d_nv34_address_code(sampler->address, &address)) {
         return V9X_D3D_NV34_REFUSE_TEXTURE_ADDRESS;
     }
+    texture->offset = resolved->offset;
+    texture->format = resolved->format;
+    texture->width = resolved->width;
+    texture->height = resolved->height;
+    texture->pitch_bytes = 0ul;
+    texture->levels = levels;
+    texture->filter = (mag_code << 24) | (min_code << 16) | 0x2000ul;
+    texture->wrap = address | (address << 8) | (address << 16);
+    return V9X_D3D_NV34_REFUSE_NONE;
+}
+
+static v9x_u32 v9x_d3d_nv34_map_texture(const V9X_R3D_DRAW *draw,
+                                        const V9X_D3D_NV34_TEXTURE *resolved,
+                                        V9X_D3D_NV34_STATE *state)
+{
+    v9x_u32 reason;
+
+    if (resolved == 0 || resolved->format == V9X_D3D_NV34_TEXTURE_UNKNOWN) {
+        return V9X_D3D_NV34_REFUSE_TEXTURE_FORMAT;
+    }
+    if (!v9x_d3d_nv34_power_of_two(resolved->width) ||
+        !v9x_d3d_nv34_power_of_two(resolved->height)) {
+        return V9X_D3D_NV34_REFUSE_TEXTURE_SHAPE;
+    }
+    if (!v9x_d3d_nv34_ops(draw->texture.op, resolved->has_alpha,
+                          draw->texture.alpha_diffuse, &state->key)) {
+        return V9X_D3D_NV34_REFUSE_TEXTURE_OP;
+    }
+    reason = v9x_d3d_nv34_map_unit(&draw->texture, resolved,
+                                   &state->texture);
+    if (reason != V9X_D3D_NV34_REFUSE_NONE) {
+        return reason;
+    }
     state->textured = 1ul;
-    state->texture.offset = resolved->offset;
-    state->texture.format = resolved->format;
-    state->texture.width = resolved->width;
-    state->texture.height = resolved->height;
-    state->texture.pitch_bytes = 0ul;
-    state->texture.levels = levels;
-    state->texture.filter = (mag_code << 24) | (min_code << 16) | 0x2000ul;
-    state->texture.wrap = address | (address << 8) | (address << 16);
     /* A colour key enabled with no key on the texture means nothing. */
     if (draw->color_key_enable != 0ul && resolved->has_key) {
         return v9x_d3d_nv34_map_key(draw, resolved, state);
     }
+    return V9X_D3D_NV34_REFUSE_NONE;
+}
+
+/*
+ * A unit's combines in the render interface's vocabulary (r3d.h), which
+ * the core states for a two-unit draw, as the builder's ops: C = Ct
+ * (REPLACE), Cin Ct (MODULATE), Cin (1 - At) + Ct At (DECALALPHA), Cin +
+ * Ct (ADD); A = Ain (FRAGMENT), At (REPLACE), Ain At (MODULATE). Cin and
+ * Ain are the vertex's on unit 0 and unit 0's result on unit 1, which is
+ * what the builder's DIFFUSE means on each (nv34_3d.h). BLEND, GL's
+ * environment colour, has no op here.
+ */
+static int v9x_d3d_nv34_interface_ops(const V9X_R3D_TEXTURE *sampler,
+                                      unsigned long *colour,
+                                      unsigned long *alpha)
+{
+    switch (sampler->color_op) {
+    case V9X_R3D_ABI_COLOROP_REPLACE:
+        *colour = V9X_NV34_FFP_TEXTURE;
+        break;
+    case V9X_R3D_ABI_COLOROP_MODULATE:
+        *colour = V9X_NV34_FFP_MODULATE;
+        break;
+    case V9X_R3D_ABI_COLOROP_DECALALPHA:
+        *colour = V9X_NV34_FFP_BLEND_TEXTURE_ALPHA;
+        break;
+    case V9X_R3D_COLOROP_ADD:
+        *colour = V9X_NV34_FFP_ADD;
+        break;
+    default:
+        return 0;
+    }
+    switch (sampler->alpha_op) {
+    case V9X_R3D_ABI_ALPHAOP_FRAGMENT:
+        *alpha = V9X_NV34_FFP_DIFFUSE;
+        break;
+    case V9X_R3D_ABI_ALPHAOP_REPLACE:
+        *alpha = V9X_NV34_FFP_TEXTURE;
+        break;
+    case V9X_R3D_ABI_ALPHAOP_MODULATE:
+        *alpha = V9X_NV34_FFP_MODULATE;
+        break;
+    default:
+        return 0;
+    }
+    return 1;
+}
+
+/*
+ * Two units: D3D's stages 0 and 1 in one pass, the builder's stage1
+ * (phase 3's ST probe drew it on M-28DFMK). A colour key with either
+ * texture keyed is refused: the keyed copy's alpha would have to survive
+ * both stages' alpha ops.
+ */
+static v9x_u32 v9x_d3d_nv34_map_two(const V9X_R3D_DRAW *draw,
+                                    const V9X_D3D_NV34_TEXTURE *resolved,
+                                    const V9X_D3D_NV34_TEXTURE *resolved1,
+                                    V9X_D3D_NV34_STATE *state)
+{
+    v9x_u32 reason;
+
+    reason = v9x_d3d_nv34_map_unit(&draw->texture, resolved,
+                                   &state->texture);
+    if (reason == V9X_D3D_NV34_REFUSE_NONE) {
+        reason = v9x_d3d_nv34_map_unit(&draw->texture1, resolved1,
+                                       &state->texture1);
+    }
+    if (reason != V9X_D3D_NV34_REFUSE_NONE) {
+        return reason;
+    }
+    if (draw->color_key_enable != 0ul &&
+        (resolved->has_key || resolved1->has_key)) {
+        return V9X_D3D_NV34_REFUSE_COLOR_KEY;
+    }
+    if (!v9x_d3d_nv34_interface_ops(&draw->texture, &state->key.colour_op,
+                                    &state->key.alpha_op) ||
+        !v9x_d3d_nv34_interface_ops(&draw->texture1,
+                                    &state->key.stage1_colour_op,
+                                    &state->key.stage1_alpha_op)) {
+        return V9X_D3D_NV34_REFUSE_TEXTURE_OP;
+    }
+    state->key.stage1 = 1ul;
+    state->textured = 1ul;
+    state->textured1 = 1ul;
     return V9X_D3D_NV34_REFUSE_NONE;
 }
 
@@ -323,6 +433,16 @@ v9x_u32 v9x_d3d_nv34_map_draw(const V9X_R3D_DRAW *draw,
                               v9x_u32 depth_bytes,
                               V9X_D3D_NV34_STATE *state)
 {
+    return v9x_d3d_nv34_map_draw2(draw, resolved, 0, depth_bytes, state);
+}
+
+v9x_u32 v9x_d3d_nv34_map_draw2(const V9X_R3D_DRAW *draw,
+                               const V9X_D3D_NV34_TEXTURE *resolved,
+                               const V9X_D3D_NV34_TEXTURE *resolved1,
+                               v9x_u32 depth_bytes,
+                               V9X_D3D_NV34_STATE *state)
+{
+    int two_units;
     v9x_u32 i;
 
     if (draw == 0 || state == 0) {
@@ -338,10 +458,15 @@ v9x_u32 v9x_d3d_nv34_map_draw(const V9X_R3D_DRAW *draw,
 
     /* The render interface's draws (OpenGL, Glide, 3DCIF) state a scissor
      * and a write mask, which this back end does not send yet; levels in
-     * CPU memory and a second unit are not sampled. */
+     * CPU memory are not sampled. A second unit is drawn when both units'
+     * textures are surfaces and its pairs come with the draw. */
+    two_units = draw->texcoords1 != 0;
     if (draw->explicit_state != 0ul || draw->texture.levels != 0 ||
-        draw->texture.level_count != 0ul || draw->texcoords1 != 0 ||
-        draw->texture1.object != 0) {
+        draw->texture.level_count != 0ul || draw->texture1.levels != 0 ||
+        draw->texture1.level_count != 0ul ||
+        (two_units && (draw->texture.object == 0 ||
+                       draw->texture1.object == 0 || resolved1 == 0)) ||
+        (!two_units && draw->texture1.object != 0)) {
         return V9X_D3D_NV34_REFUSE_EXPLICIT;
     }
     switch (draw->target.format) {
@@ -420,6 +545,9 @@ v9x_u32 v9x_d3d_nv34_map_draw(const V9X_R3D_DRAW *draw,
     }
     if (draw->texture.object == 0) {
         return V9X_D3D_NV34_REFUSE_NONE;
+    }
+    if (two_units) {
+        return v9x_d3d_nv34_map_two(draw, resolved, resolved1, state);
     }
     return v9x_d3d_nv34_map_texture(draw, resolved, state);
 }

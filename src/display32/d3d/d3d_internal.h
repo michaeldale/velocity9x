@@ -570,12 +570,16 @@ typedef struct v9x_d3d_engine_limits {
      * Direct3D texture blend stages the engine draws in one pass: 2 for an
      * engine whose draw takes texture1 and texcoords1 from a Direct3D draw,
      * zero or 1 for one stage, which every engine reported until
-     * 2026-10-24. A two-unit Direct3D run is neither clipped nor staged in
-     * the core (a clip or a pixel-centre move would part a vertex from its
-     * texcoords1 pair), so 2 is only for an engine with clip_in_core zero
-     * and centre_in_engine set: the Rage 128
-     * (docs\plans\d3d-two-stage-multitexture.md). Appended 2026-10-24; an
-     * initialiser that stops short leaves it zero.
+     * 2026-10-24. A two-unit Direct3D run goes through
+     * v9x_d3d_draw_two_units, not the list builder: it moves pixel centres,
+     * cuts to the viewport, and since 2026-12-07 cuts to the target for an
+     * engine with clip_in_core, both units' pairs with each vertex
+     * (v9x_r3d_clip_triangle_rect run twice, as v9x_r3d_clip_triangle_uv1
+     * does). So 2 is for any engine whose draw takes texture1 and
+     * texcoords1: the Rage 128 first
+     * (docs\plans\d3d-two-stage-multitexture.md), the FX 5200 the first
+     * clipped by the core. Appended 2026-10-24; an initialiser that stops
+     * short leaves it zero.
      */
     DWORD texture_stages;
     /*

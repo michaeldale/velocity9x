@@ -225,6 +225,10 @@ struct v9x_nv34_3d_vertex {
     unsigned long extra[4];
     unsigned long extra_attr;
     unsigned long has_extra;
+    /* Texture coordinate set 1 (attribute 9, V9X_NV34_FFP_TEX1_ATTR) for
+     * a second stage, sent if has_tex1, after set 0. */
+    unsigned long tex1[4];
+    unsigned long has_tex1;
 };
 
 /* Blending: src and dst are GL factor codes (0 zero, 1 one, 302h source

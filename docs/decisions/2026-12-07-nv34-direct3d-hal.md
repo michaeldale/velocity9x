@@ -221,10 +221,54 @@ nothing. V9XDDP: 95 at both depths. V9XGDI: PASS, `Poisoned=0`.
 Snapshot: 7,656 draws, 2 refusals (TEXTURE_FORMAT, the same pair as
 boots 43 and 44).
 
+## Two texture stages, clipped by the core (boot 46)
+
+Evidence: [`two/`](../probe/m-28dfmk-nv34-fx5200-2026-12-06/two/). The
+installed HAL matched the build (03A20D60…).
+
+The core gave a second stage only to engines that clip for themselves
+(clip_in_core 0): a two-unit run skips the list builder, which would
+part a vertex from its second pair. Two routes were weighed: the FX 5200
+clipping in the engine (a guard-band measurement per chip, the pattern
+of every earlier two-stage engine), or the core clipping both pairs.
+Michael chose the core. RV280, RS690, Evergreen, R600, Gen4 and the
+Voodoo4/5 are core-clipped engines on hardware with two texture units,
+and could each use this path without their own guard-band measurement.
+
+It turned out small. `v9x_d3d_draw_two_units` already moved pixel
+centres and cut both units' pairs to a viewport rectangle, clipping
+twice over the same positions, as `v9x_r3d_clip_triangle_uv1` does. It
+now also cuts to the target for an engine with clip_in_core. The NV34
+side:
+- the builder's vertex has a texture coordinate set 1 slot (attribute
+  9, host-tested order);
+- vertex batches are 10 triangles, so a 30-word vertex fits the
+  1024-word stream;
+- the map's two-unit entry maps the render interface's combines to
+  the builder's ops (REPLACE, MODULATE, DECALALPHA, ADD; alpha
+  FRAGMENT, REPLACE, MODULATE). It refuses GL's BLEND and a colour key
+  on either texture;
+- the HAL rebuilds both textures' copies and binds unit 1;
+- `texture_stages` is 2. Like the Rage 128, the engine now gives DDI 5
+  programs DDI 6.
+
+V9XD32 at 1024x768x16 and x32, with Z16 and with `/z24`:
+- T12, two stages through a DirectX 6 device, which this engine
+  skipped before: `T12Ok=FF`, PASS in all four runs. ADD pixels
+  FF4242, 84FF84, 4242FF, FFFFFF; MODULATE pixels 420000, 008400,
+  000042, 848484.
+- T13 PASS, whole runs PASS.
+
+V9XDDP 95 at both depths. V9XGDI PASS (`Poisoned=0`). Snapshot: 8,476
+draws, 2 TEXTURE_FORMAT refusals, as before.
+
+Not shown: a two-stage triangle crossing the target's edge. The new cut
+is the arithmetic the viewport cut already ran, but this run does not
+show that T12 draws off the target.
+
 ## Not done
 
-- A second stage, stencil (writes still
-  open), PS 1.x.
+- Stencil (writes still open), PS 1.x.
 - OpenGL and Glide through the engine (explicit draws are refused).
 - SIFM: a texture's copy is rebuilt by the CPU reading video memory over
   uncached PCI. That costs tens of milliseconds per texture; not timed.

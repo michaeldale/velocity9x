@@ -767,6 +767,10 @@ void v9x_nv34_3d_build_vertex(struct v9x_nv34_3d_stream *stream,
         v9x_nv34_3d_four(stream, M_VTX_ATTR_4F(V9X_NV34_3D_TEX0_ATTR),
                          vertex->tex);
     }
+    if (vertex->has_tex1) {
+        v9x_nv34_3d_four(stream, M_VTX_ATTR_4F(V9X_NV34_FFP_TEX1_ATTR),
+                         vertex->tex1);
+    }
     if (vertex->has_extra && vertex->extra_attr != 0ul &&
         vertex->extra_attr < 16ul) {
         v9x_nv34_3d_four(stream, M_VTX_ATTR_4F(vertex->extra_attr),

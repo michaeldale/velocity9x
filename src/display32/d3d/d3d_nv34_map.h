@@ -24,8 +24,9 @@
  *
  * Mip chains are sampled under a mip min filter (the GL mip codes).
  * Source colour keys by a keyed copy and the alpha test (below).
- * Not yet: DXT, the render interface's explicit draws and
- * second unit, stencil (no stencil op writes on the card yet).
+ * DXT, and a second unit (v9x_d3d_nv34_map_draw2).
+ * Not yet: the render interface's explicit draws, stencil (no stencil op
+ * writes on the card yet).
  */
 #ifndef VELOCITY9X_D3D_NV34_MAP_H
 #define VELOCITY9X_D3D_NV34_MAP_H
@@ -112,6 +113,9 @@ typedef struct v9x_d3d_nv34_state {
     /* A keyed draw: sample the copy keyed for colour_key. */
     v9x_u32 key_draw;
     v9x_u32 colour_key;
+    /* Unit 1, D3D's stage 1, when textured1 is set (key.stage1 too). */
+    v9x_u32 textured1;
+    struct v9x_nv34_3d_texture texture1;
 } V9X_D3D_NV34_STATE;
 
 /* GL comparison codes for V9X_R3D_CMP_* (200h never .. 207h always), and
@@ -129,5 +133,12 @@ v9x_u32 v9x_d3d_nv34_map_draw(const V9X_R3D_DRAW *draw,
                               const V9X_D3D_NV34_TEXTURE *resolved,
                               v9x_u32 depth_bytes,
                               V9X_D3D_NV34_STATE *state);
+/* The same with a second unit: resolved1 is texture1's, null when the
+ * draw has none. A draw with texcoords1 is refused without it. */
+v9x_u32 v9x_d3d_nv34_map_draw2(const V9X_R3D_DRAW *draw,
+                               const V9X_D3D_NV34_TEXTURE *resolved,
+                               const V9X_D3D_NV34_TEXTURE *resolved1,
+                               v9x_u32 depth_bytes,
+                               V9X_D3D_NV34_STATE *state);
 
 #endif

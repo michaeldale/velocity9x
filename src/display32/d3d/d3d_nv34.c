@@ -54,10 +54,11 @@
  * first being the push buffer (nv34_2d.h). */
 #define V9X_D3D_NV34_PROGRAM_AT (V9X_NV34_PUSH_BYTES)
 
-/* Triangles per vertex batch: 25 words a vertex at most (colour, specular,
- * texture coordinates, the fog carrier and the position, five each), so
- * twelve triangles and the begin and end fit one stream. */
-#define V9X_D3D_NV34_BATCH_TRIANGLES 12ul
+/* Triangles per vertex batch: 30 words a vertex at most (colour, specular,
+ * both units' texture coordinates, the fog carrier and the position, five
+ * each), so ten triangles, 900 words, and the begin, end and the units'
+ * off fit the 1024-word stream. */
+#define V9X_D3D_NV34_BATCH_TRIANGLES 10ul
 
 static const V9X_D3D_ENGINE_LIMITS v9x_d3d_nv34_limits = {
     16ul,           /* target_bits_per_pixel */
@@ -79,7 +80,10 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_nv34_limits = {
     24ul,           /* depth32_bits: Z24S8's, in the top 24 bits
                        (depth32_shift below) */
     0ul,            /* centre_in_engine: the core moves, as it clips */
-    1ul,            /* texture_stages */
+    /* Two stages in one pass, the builder's stage1 (phase 3's ST). The
+     * core clips a two-unit run for this engine too (d3d_core.c,
+     * v9x_d3d_draw_two_units). */
+    2ul,            /* texture_stages */
     0ul,            /* guard_band_ddi6 */
     /* DXT1/3/5 in DDI 8's list: linear 4x4 blocks, sampled where the
      * application wrote them (phase 3's C6, D3, D5). */
@@ -515,26 +519,35 @@ static void v9x_d3d_nv34_count_refusal(const V9X_R3D_DRAW *draw,
     }
 }
 
+/* The draw's state, with each unit's texture record in record[0] and
+ * record[1] (0 where none) for the rebuild. */
 static v9x_u32 v9x_d3d_nv34_map(const V9X_R3D_DRAW *draw,
                                 V9X_D3D_NV34_STATE *state,
                                 V9X_D3D_NV34_RECORD **record)
 {
     V9X_D3D_NV34_TEXTURE resolved;
+    V9X_D3D_NV34_TEXTURE resolved1;
 
-    v9x_d3d_nv34_resolve_texture(&draw->texture, &resolved, record);
-    return v9x_d3d_nv34_map_draw(draw, &resolved,
-                                 v9x_d3d_nv34_depth_bytes(draw), state);
+    v9x_d3d_nv34_resolve_texture(&draw->texture, &resolved, &record[0]);
+    record[1] = 0;
+    if (draw->texcoords1 != 0) {
+        v9x_d3d_nv34_resolve_texture(&draw->texture1, &resolved1,
+                                     &record[1]);
+    }
+    return v9x_d3d_nv34_map_draw2(draw, &resolved,
+                                  draw->texcoords1 != 0 ? &resolved1 : 0,
+                                  v9x_d3d_nv34_depth_bytes(draw), state);
 }
 
 static int v9x_d3d_nv34_accepts(const V9X_R3D_DRAW *draw)
 {
     V9X_D3D_NV34_STATE state;
-    V9X_D3D_NV34_RECORD *record;
+    V9X_D3D_NV34_RECORD *record[2];
 
     if (draw == 0 || v9x_hal == 0) {
         return 0;
     }
-    return v9x_d3d_nv34_map(draw, &state, &record) ==
+    return v9x_d3d_nv34_map(draw, &state, record) ==
            V9X_D3D_NV34_REFUSE_NONE;
 }
 
@@ -601,7 +614,8 @@ static void v9x_d3d_nv34_colour(DWORD argb, unsigned long out[4])
  * alpha - in texture coordinate set 7 when fogged. */
 static void v9x_d3d_nv34_vertex(const V9X_D3D_NV34_STATE *state,
                                 const V9X_R3D_VERTEX *vertex,
-                                const V9X_R3D_VERTEX *shade)
+                                const V9X_R3D_VERTEX *shade,
+                                const float *uv1)
 {
     struct v9x_nv34_3d_vertex out;
     float w = 1.0f / vertex->rhw;
@@ -625,7 +639,27 @@ static void v9x_d3d_nv34_vertex(const V9X_D3D_NV34_STATE *state,
     out.extra[1] = 0ul;
     out.extra[2] = 0ul;
     out.extra[3] = v9x_d3d_nv34_float_bits(1.0f);
+    /* The second unit's pair, texture coordinate set 1. */
+    out.has_tex1 = uv1 != 0 ? 1ul : 0ul;
+    out.tex1[0] = uv1 != 0 ? v9x_d3d_nv34_float_bits(uv1[0]) : 0ul;
+    out.tex1[1] = uv1 != 0 ? v9x_d3d_nv34_float_bits(uv1[1]) : 0ul;
+    out.tex1[2] = 0ul;
+    out.tex1[3] = v9x_d3d_nv34_float_bits(1.0f);
     v9x_nv34_3d_build_vertex(&v9x_d3d_nv34_stream, &out);
+}
+
+/* A triangle's second-unit pairs, six floats, all finite. */
+static int v9x_d3d_nv34_pairs_ok(const float *uv1)
+{
+    const DWORD *words = (const DWORD *)uv1;
+    DWORD i;
+
+    for (i = 0ul; i < 6ul; ++i) {
+        if (!v9x_d3d_nv34_finite(words[i])) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 static int v9x_d3d_nv34_send(void)
@@ -657,7 +691,7 @@ static int v9x_d3d_nv34_draw(const V9X_R3D_DRAW *draw,
 {
     struct v9x_nv34_3d_stream *stream = &v9x_d3d_nv34_stream;
     V9X_D3D_NV34_STATE state;
-    V9X_D3D_NV34_RECORD *record;
+    V9X_D3D_NV34_RECORD *record[2];
     unsigned long fog_word;
     unsigned long texcoords;
     v9x_u32 reason;
@@ -676,7 +710,7 @@ static int v9x_d3d_nv34_draw(const V9X_R3D_DRAW *draw,
         }
         return 0;
     }
-    reason = v9x_d3d_nv34_map(draw, &state, &record);
+    reason = v9x_d3d_nv34_map(draw, &state, record);
     if (reason == V9X_D3D_NV34_REFUSE_NONE &&
         v9x_nv34_ffp_build(&state.key, &v9x_d3d_nv34_program, &fog_word,
                            &texcoords) != V9X_STATUS_OK) {
@@ -697,6 +731,9 @@ static int v9x_d3d_nv34_draw(const V9X_R3D_DRAW *draw,
                                   stream) != V9X_STATUS_OK ||
         (state.textured != 0ul &&
          v9x_nv34_3d_build_texture(stream, 0ul, &state.texture) !=
+             V9X_STATUS_OK) ||
+        (state.textured1 != 0ul &&
+         v9x_nv34_3d_build_texture(stream, 1ul, &state.texture1) !=
              V9X_STATUS_OK)) {
         ++v9x_hal->d3d_diagnostics.m64_refused;
         v9x_d3d_nv34_count_refusal(draw, V9X_D3D_NV34_REFUSE_STATE);
@@ -718,12 +755,19 @@ static int v9x_d3d_nv34_draw(const V9X_R3D_DRAW *draw,
     /* The copy this draw samples: rebuilt after a write, and whenever the
      * draw wants it keyed differently (keyed or not, or another key). DXT
      * has none: the engine samples the levels themselves. */
-    if (record != 0 && record->format->block == 0ul &&
-        (record->dirty ||
-         record->copy_keyed != (state.key_draw != 0ul) ||
-         (state.key_draw != 0ul && record->copy_key != state.colour_key))) {
-        v9x_d3d_nv34_swizzle(record, state.key_draw != 0ul,
+    if (record[0] != 0 && record[0]->format->block == 0ul &&
+        (record[0]->dirty ||
+         record[0]->copy_keyed != (state.key_draw != 0ul) ||
+         (state.key_draw != 0ul &&
+          record[0]->copy_key != state.colour_key))) {
+        v9x_d3d_nv34_swizzle(record[0], state.key_draw != 0ul,
                              state.colour_key);
+    }
+    /* Unit 1 is never keyed (d3d_nv34_map.c's two-unit rule). */
+    if (record[1] != 0 && record[1] != record[0] &&
+        record[1]->format->block == 0ul &&
+        (record[1]->dirty || record[1]->copy_keyed)) {
+        v9x_d3d_nv34_swizzle(record[1], 0, 0ul);
     }
     if (state.key_draw != 0ul) {
         ++v9x_hal->d3d_diagnostics.color_key_draws;
@@ -746,7 +790,11 @@ static int v9x_d3d_nv34_draw(const V9X_R3D_DRAW *draw,
     for (at = 0ul; at < triangle_count; ++at) {
         const V9X_R3D_VERTEX *triangle = vertices + at * 3ul;
 
-        if (!v9x_d3d_nv34_triangle_ok(triangle, state.textured != 0ul)) {
+        const float *uv1 = state.textured1 != 0ul
+                               ? draw->texcoords1 + at * 6ul : 0;
+
+        if (!v9x_d3d_nv34_triangle_ok(triangle, state.textured != 0ul) ||
+            (uv1 != 0 && !v9x_d3d_nv34_pairs_ok(uv1))) {
             continue;
         }
         if (in_batch == 0ul) {
@@ -755,7 +803,8 @@ static int v9x_d3d_nv34_draw(const V9X_R3D_DRAW *draw,
         for (i = 0ul; i < 3ul; ++i) {
             v9x_d3d_nv34_vertex(&state, &triangle[i],
                                 state.flat != 0ul ? &triangle[0]
-                                                  : &triangle[i]);
+                                                  : &triangle[i],
+                                uv1 != 0 ? uv1 + i * 2ul : 0);
         }
         if (++in_batch == V9X_D3D_NV34_BATCH_TRIANGLES) {
             v9x_nv34_3d_build_end(stream);
@@ -770,6 +819,9 @@ static int v9x_d3d_nv34_draw(const V9X_R3D_DRAW *draw,
     }
     if (state.textured != 0ul) {
         v9x_nv34_3d_build_texture_off(stream, 0ul);
+    }
+    if (state.textured1 != 0ul) {
+        v9x_nv34_3d_build_texture_off(stream, 1ul);
     }
     v9x_nv34_3d_build_unbind(stream);
     if (!v9x_d3d_nv34_send()) {
