@@ -670,6 +670,97 @@ static void test_sampler9(void)
     CHECK(unit.texture_aniso == 4ul);
 }
 
+/*
+ * 5f4's stencil, on a D24S8 the engine placed: its stencil plane right
+ * after the depth's 1D tiles, on 256 bytes (V9X_D3D_VI_STENCIL_OFFSET);
+ * Direct3D's functions less one, its ops as the DB's (REPLACE the test
+ * value, INCRSAT/DECRSAT clamped adds, INCR/DECR wrapped, an add of 1);
+ * the low byte of reference and masks; the back face's from the CCW
+ * states when two-sided. Stencil on with depth off keeps the buffer
+ * bound, compare ALWAYS, no writes. No stencil without a 32-bit cell.
+ */
+static void test_stencil(void)
+{
+    V9X_R3D_DRAW draw;
+    struct v9x_vi_tl_draw out;
+    v9x_u32 ps;
+
+    base_draw(&draw);
+    draw.depth_enable = 1ul;
+    draw.depth_write = 1ul;
+    draw.depth_func = V9X_R3D_CMP_LESS;
+    draw.depth.object = &depth_object;
+    draw.depth.offset = 0x00400000ul;
+    draw.depth.pitch = 2560ul;
+    draw.depth.height = 475ul;
+    draw.target.height = 475ul;
+    CHECK(map(&draw, 0, 4ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.stencil_low == 0ul && out.stencil_enable == 0ul);
+
+    draw.stencil.enable = 1ul;
+    draw.stencil.func = V9X_R3D_CMP_EQUAL;
+    draw.stencil.ref = 0x112ul;
+    draw.stencil.mask = 0xffffff34ul;
+    draw.stencil.write_mask = 0x56ul;
+    draw.stencil.fail = V9X_R3D_STENCILOP_KEEP;
+    draw.stencil.zfail = V9X_R3D_STENCILOP_INCRSAT;
+    draw.stencil.pass = V9X_R3D_STENCILOP_REPLACE;
+    CHECK(map(&draw, 0, 4ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    /* 640 x 480 rows of 32-bit cells: 1228800 bytes, on 256 already. */
+    CHECK(out.stencil_low == HEAP_LOW + 0x00400000ul + 1228800ul);
+    CHECK(out.stencil_enable == 1ul && out.stencil_two_sided == 0ul);
+    CHECK(out.stencil_func == V9X_VI_ZFUNC_EQUAL);
+    CHECK(out.stencil_fail == V9X_VI_STENCIL_KEEP &&
+          out.stencil_zfail == V9X_VI_STENCIL_ADD_CLAMP &&
+          out.stencil_pass == V9X_VI_STENCIL_REPLACE_TEST);
+    CHECK(out.stencil_ref == 0x12ul && out.stencil_mask == 0x34ul &&
+          out.stencil_write_mask == 0x56ul);
+    CHECK(out.depth_func == V9X_VI_ZFUNC_LESS && out.depth_write == 1ul);
+    draw.stencil.fail = V9X_R3D_STENCILOP_ZERO;
+    draw.stencil.zfail = V9X_R3D_STENCILOP_DECRSAT;
+    draw.stencil.pass = V9X_R3D_STENCILOP_INCR;
+    CHECK(map(&draw, 0, 4ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.stencil_fail == V9X_VI_STENCIL_ZERO &&
+          out.stencil_zfail == V9X_VI_STENCIL_SUB_CLAMP &&
+          out.stencil_pass == V9X_VI_STENCIL_ADD_WRAP);
+    draw.stencil.fail = V9X_R3D_STENCILOP_INVERT;
+    draw.stencil.pass = V9X_R3D_STENCILOP_DECR;
+    CHECK(map(&draw, 0, 4ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.stencil_fail == V9X_VI_STENCIL_INVERT &&
+          out.stencil_pass == V9X_VI_STENCIL_SUB_WRAP);
+
+    /* Two-sided: the counter-clockwise states for the back. */
+    draw.stencil.two_sided = 1ul;
+    draw.stencil.ccw_func = V9X_R3D_CMP_ALWAYS;
+    draw.stencil.ccw_fail = V9X_R3D_STENCILOP_ZERO;
+    draw.stencil.ccw_zfail = V9X_R3D_STENCILOP_KEEP;
+    draw.stencil.ccw_pass = V9X_R3D_STENCILOP_DECR;
+    CHECK(map(&draw, 0, 4ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.stencil_two_sided == 1ul &&
+          out.stencil_bf_func == V9X_VI_ZFUNC_ALWAYS &&
+          out.stencil_bf_fail == V9X_VI_STENCIL_ZERO &&
+          out.stencil_bf_zfail == V9X_VI_STENCIL_KEEP &&
+          out.stencil_bf_pass == V9X_VI_STENCIL_SUB_WRAP);
+
+    /* Depth off, stencil on: the buffer bound, ALWAYS, no writes. */
+    draw.depth_enable = 0ul;
+    CHECK(map(&draw, 0, 4ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.depth_low == HEAP_LOW + 0x00400000ul &&
+          out.depth_func == V9X_VI_ZFUNC_ALWAYS && out.depth_write == 0ul &&
+          out.stencil_enable == 1ul);
+
+    /* Refused: an op or function out of range; stencil on a Z16. */
+    draw.depth_enable = 1ul;
+    draw.stencil.pass = 9ul;
+    CHECK(map(&draw, 0, 4ul, &out, &ps) == V9X_D3D_VI_REFUSE_STENCIL);
+    draw.stencil.pass = V9X_R3D_STENCILOP_KEEP;
+    draw.stencil.func = 0ul;
+    CHECK(map(&draw, 0, 4ul, &out, &ps) == V9X_D3D_VI_REFUSE_STENCIL);
+    draw.stencil.func = V9X_R3D_CMP_EQUAL;
+    draw.depth.pitch = 1280ul;
+    CHECK(map(&draw, 0, 2ul, &out, &ps) == V9X_D3D_VI_REFUSE_STENCIL);
+}
+
 /* 5f3b: textures up to 4096 a side, a 4096-wide chain's 13 levels;
  * past that refused. */
 static void test_texture_4k(void)
@@ -1190,6 +1281,7 @@ unsigned int v9x_run_d3d_vi_map_tests(void)
     test_lod_bias();
     test_sampler9();
     test_texture_4k();
+    test_stencil();
     test_built();
     test_decal_alpha_and_opaque();
     test_modulate_texel_alpha();

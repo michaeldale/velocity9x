@@ -1039,6 +1039,11 @@ static void v9x_d3d_describe_draw(const V9X_D3D_ENGINE_OPS *ops,
     raw.texture_anisotropy =
         context->stage_min == V9X_D3DTFN_ANISOTROPIC ? context->stage_max_aniso
                                                      : 0ul;
+    raw.stencil_two_sided = context->stencil_two_sided;
+    raw.stencil_ccw_func = context->stencil_ccw_func;
+    raw.stencil_ccw_fail = context->stencil_ccw_fail;
+    raw.stencil_ccw_zfail = context->stencil_ccw_zfail;
+    raw.stencil_ccw_pass = context->stencil_ccw_pass;
     v9x_d3d_state_fill(&raw, draw);
 
     /* A doubled stage 0 stated beside its DX5 blend, for an engine that
@@ -3798,6 +3803,21 @@ static void v9x_d3d_apply_state(V9X_D3D_CONTEXT *context, DWORD type,
     case V9X_D3DRS_DEPTHBIAS:
         context->depth_bias = argument;
         break;
+    case V9X_D3DRS_TWOSIDEDSTENCILMODE:
+        context->stencil_two_sided = argument != 0ul;
+        break;
+    case V9X_D3DRS_CCW_STENCILFAIL:
+        context->stencil_ccw_fail = argument;
+        break;
+    case V9X_D3DRS_CCW_STENCILZFAIL:
+        context->stencil_ccw_zfail = argument;
+        break;
+    case V9X_D3DRS_CCW_STENCILPASS:
+        context->stencil_ccw_pass = argument;
+        break;
+    case V9X_D3DRS_CCW_STENCILFUNC:
+        context->stencil_ccw_func = argument;
+        break;
     case V9X_D3DRS_SLOPESCALEDEPTHBIAS:
         context->slope_bias = argument;
         break;
@@ -3818,6 +3838,12 @@ static void v9x_d3d_context_stencil_defaults(V9X_D3D_CONTEXT *context)
     context->stencil_pass = V9X_R3D_STENCILOP_KEEP;
     context->stencil_mask = 0xfffffffful;
     context->stencil_write_mask = 0xfffffffful;
+    /* DirectX 9's two-sided stencil (d3d9types.h): off, KEEP, ALWAYS. */
+    context->stencil_two_sided = 0ul;
+    context->stencil_ccw_func = V9X_D3DCMP_ALWAYS;
+    context->stencil_ccw_fail = V9X_R3D_STENCILOP_KEEP;
+    context->stencil_ccw_zfail = V9X_R3D_STENCILOP_KEEP;
+    context->stencil_ccw_pass = V9X_R3D_STENCILOP_KEEP;
     /* And DirectX 9's blending (d3d9types.h): ADD, a white factor, every
      * channel written. Set here because every context start and reset
      * calls this. */
@@ -10547,6 +10573,10 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
                     V9X_D3DPTADDRESSCAPS_BORDER |
                     V9X_D3DPTADDRESSCAPS_INDEPENDENTUV |
                     V9X_D3DPTADDRESSCAPS_MIRRORONCE;
+            }
+            if ((features & V9X_D3D_DX9_STENCIL) != 0ul &&
+                caps.dx8.StencilCaps != 0ul) {
+                caps.dx8.StencilCaps |= V9X_D3DSTENCILCAPS_TWOSIDED;
             }
             if ((features & V9X_D3D_DX9_SIZE) != 0ul) {
                 caps.dx8.MaxTextureRepeat = V9X_D3D_CAPS9_MAX_TEXTURE_REPEAT;

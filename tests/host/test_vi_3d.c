@@ -1748,6 +1748,83 @@ static void test_tl_sampler9(void)
     CHECK(at != 0ul && buffer[at] == 0xf40f80f0ul);
 }
 
+/*
+ * 5f4's stencil (Mesa's sid.h): with stencil_low, DB_STENCIL_INFO (A011h)
+ * FORMAT STENCIL_8 (1) and the depth's tile index (22:20), the stencil
+ * read and write bases (A013h, A015h); DB_DEPTH_CONTROL STENCIL_ENABLE
+ * (0), BACKFACE_ENABLE (7), STENCILFUNC (10:8) and STENCILFUNC_BF
+ * (22:20); DB_STENCIL_CONTROL (A10Bh) the front ops at 3:0, 7:4 (z
+ * pass), 11:8 (z fail) and the back ones 12 above; DB_STENCILREFMASK and
+ * _BF (A10Ch, A10Dh) TESTVAL, MASK, WRITEMASK, OPVAL; two-sided puts
+ * PA_SU_SC_MODE_CNTL's FACE (clockwise front). None of it without.
+ */
+static void test_tl_stencil(void)
+{
+    struct v9x_vi_pm4 stream;
+    struct v9x_vi_tl_draw draw;
+    v9x_u32 at;
+
+    base_tl(&draw);
+    draw.depth_low = 0x0f810000ul;
+    draw.depth_high = 0xf4ul;
+    draw.depth_func = V9X_VI_ZFUNC_LESS;
+    draw.depth_write = 1ul;
+    draw.depth_32 = 1ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx6 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    at = find_last_context(buffer, stream.count, 0xa00ful);
+    CHECK(at != 0ul && buffer[at + 2ul] == 0ul);
+    CHECK(find_context(buffer, stream.count, 0xa10bul) == 0ul);
+
+    draw.stencil_low = 0x0f812000ul;
+    draw.stencil_enable = 1ul;
+    draw.stencil_func = V9X_VI_ZFUNC_EQUAL;
+    draw.stencil_fail = V9X_VI_STENCIL_KEEP;
+    draw.stencil_zfail = V9X_VI_STENCIL_ADD_CLAMP;
+    draw.stencil_pass = V9X_VI_STENCIL_REPLACE_TEST;
+    draw.stencil_ref = 0x12ul;
+    draw.stencil_mask = 0x34ul;
+    draw.stencil_write_mask = 0x56ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx6 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    at = find_last_context(buffer, stream.count, 0xa00ful);
+    CHECK(at != 0ul && buffer[at + 2ul] == (1ul | (4ul << 20)));
+    CHECK(buffer[at + 4ul] == 0xf40f8120ul && buffer[at + 6ul] == 0xf40f8120ul);
+    CHECK(buffer[at + 3ul] == 0xf40f8100ul);
+    at = find_last_context(buffer, stream.count, 0xa200ul);
+    CHECK(at != 0ul &&
+          buffer[at] == (1ul | 2ul | 4ul | (1ul << 4) | (2ul << 8)));
+    at = find_context(buffer, stream.count, 0xa10bul);
+    CHECK(at != 0ul && buffer[at] == (0ul | (3ul << 4) | (5ul << 8)));
+    CHECK(buffer[at + 1ul] == (0x12ul | (0x34ul << 8) | (0x56ul << 16) |
+                               (1ul << 24)));
+    at = find_last_context(buffer, stream.count, 0xa205ul);
+    CHECK(at != 0ul && buffer[at] == 0ul);
+
+    /* Two-sided: the back's function, ops and masks beside the front's. */
+    draw.stencil_two_sided = 1ul;
+    draw.stencil_bf_func = V9X_VI_ZFUNC_ALWAYS;
+    draw.stencil_bf_fail = V9X_VI_STENCIL_ZERO;
+    draw.stencil_bf_zfail = V9X_VI_STENCIL_SUB_WRAP;
+    draw.stencil_bf_pass = V9X_VI_STENCIL_INVERT;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx6 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    at = find_last_context(buffer, stream.count, 0xa200ul);
+    CHECK(at != 0ul &&
+          buffer[at] == (1ul | 2ul | 4ul | (1ul << 4) | 0x80ul | (2ul << 8) |
+                         (7ul << 20)));
+    at = find_context(buffer, stream.count, 0xa10bul);
+    CHECK(at != 0ul &&
+          buffer[at] == ((3ul << 4) | (5ul << 8) | (1ul << 12) |
+                         (7ul << 16) | (9ul << 20)));
+    CHECK(buffer[at + 2ul] == buffer[at + 1ul]);
+    at = find_last_context(buffer, stream.count, 0xa205ul);
+    CHECK(at != 0ul && buffer[at] == 4ul);
+}
+
 /* 5f2's polygon offset: PA_SU_POLY_OFFSET_DB_FMT_CNTL, CLAMP (0, none),
  * FRONT_SCALE, FRONT_OFFSET, BACK_SCALE, BACK_OFFSET (A2DEh-A2E3h), and
  * PA_SU_SC_MODE_CNTL's POLY_OFFSET_FRONT_ENABLE and BACK_ENABLE (bits 11,
@@ -2027,6 +2104,7 @@ unsigned int v9x_run_vi_3d_tests(void)
     test_tl_blend_constant();
     test_tl_poly_offset();
     test_tl_sampler9();
+    test_tl_stencil();
     test_tl_position_face();
     test_tl_mips();
     test_mip_layout();

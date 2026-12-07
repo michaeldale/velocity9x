@@ -120,8 +120,18 @@ void v9x_d3d_state_fill(const V9X_D3D_STATE_RAW *raw, V9X_R3D_DRAW *draw)
         draw->stencil.pass = 0ul;
         draw->stencil.mask = 0ul;
         draw->stencil.write_mask = 0ul;
+        draw->stencil.two_sided = 0ul;
+        draw->stencil.ccw_func = 0ul;
+        draw->stencil.ccw_fail = 0ul;
+        draw->stencil.ccw_zfail = 0ul;
+        draw->stencil.ccw_pass = 0ul;
         return;
     }
+    draw->stencil.two_sided = raw->stencil_two_sided != 0ul ? 1ul : 0ul;
+    draw->stencil.ccw_func = raw->stencil_ccw_func;
+    draw->stencil.ccw_fail = raw->stencil_ccw_fail;
+    draw->stencil.ccw_zfail = raw->stencil_ccw_zfail;
+    draw->stencil.ccw_pass = raw->stencil_ccw_pass;
     draw->stencil.enable = raw->stencil_enable != 0ul ? 1ul : 0ul;
     draw->stencil.func = raw->stencil_func;
     draw->stencil.ref = raw->stencil_ref;

@@ -544,9 +544,11 @@ int v9x_d3d_eg_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
                           DWORD value, int wait);
 /* GCN's go to the CP whole or in part: eng_vi.c's fill hands every Z16
  * fill to d3d\d3d_vi.c, which draws it, and the SDMA fill takes one only
- * when the CP declines. */
+ * when the CP declines. mask (slice 5f4) is fill_masked's, 0 for the
+ * whole cell; on a D24S8 the stencil is the value's top byte, written to
+ * its own plane, and a D24S8 fill the CP declines is not the SDMA's. */
 int v9x_d3d_vi_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
-                          DWORD value, int wait);
+                          DWORD value, DWORD mask, int wait);
 /* And a 3D device's colour fills the same way, value in the surface's
  * own format; V9X_BLT_DONE or V9X_BLT_DECLINED for the SDMA fill. */
 int v9x_d3d_vi_color_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,

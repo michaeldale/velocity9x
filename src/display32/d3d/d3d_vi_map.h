@@ -99,6 +99,17 @@ int v9x_d3d_vi_signed_format(v9x_u32 flags, v9x_u32 fourcc, v9x_u32 bits,
 #define V9X_D3D_VI_REFUSE_STATE           15ul /* the builder refused */
 #define V9X_D3D_VI_REFUSE_ADDRESS         16ul /* the heap not located */
 #define V9X_D3D_VI_REFUSE_OVERFLOW        17ul /* the stream outgrew its buffer */
+#define V9X_D3D_VI_REFUSE_STENCIL         18ul /* a stencil state not drawn */
+
+/*
+ * Where a D24S8's stencil plane starts in the block d3d_vi.c places for
+ * it (slice 5f4): after the depth's 1D tiles, pitch_bytes a row (of 32-bit
+ * cells) and rows padded to the 8-row tile, on 256 bytes. The plane is a
+ * byte a pixel in the same tile mode, pitch_bytes / 4 x rows.
+ */
+#define V9X_D3D_VI_STENCIL_OFFSET(pitch_bytes, rows) \
+    (((pitch_bytes) * (rows) + V9X_D3D_VI_SURFACE_ALIGN - 1ul) & \
+     ~(V9X_D3D_VI_SURFACE_ALIGN - 1ul))
 
 /* The pixel shader a draw takes (vi_shader.h, v9x_vi_shader_d3d_ps): each
  * op, then each op with Direct3D's specular added. */

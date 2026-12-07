@@ -740,6 +740,11 @@ Each step names its gate. A step that touches code ends with
        - Textures to 4096 a side, chains of 13 levels; MaxTextureRepeat
          8192, TEXREPEATNOTSCALEDBYSIZE and PROJECTED at DDI 9.
        - V9XD9 `Size9` passes, shader and fixed function.
+     - Progress (2026-12-07): 5f4 done.
+       [`2026-12-07-ps30-caps-5f4-stencil.md`](../decisions/2026-12-07-ps30-caps-5f4-stencil.md).
+       - D24S8 on the Oland as Z24 plus the DB's own stencil plane; all
+         eight ops, two-sided, masked CP clears; StencilCaps 1FFh.
+       - V9XD9 `Stencil9` and V9XD32 T24 pass.
 
 5. **Hardware vertex shaders, only if step 4 shows they are needed.**
    VS 2.0/3.0 on GCN's VS stage: declarations (71-73), multiple streams,

@@ -30,6 +30,7 @@
 #include "velocity9x/vi_ps11.h"
 #include "velocity9x/vi_ps20.h"
 #include "d3d_caps9.h"
+#include "velocity9x/blt_mask.h"
 
 /* Triangles a batch takes from one call: the arena holds 2 MiB, this is
  * 48 KiB of vertices. */
@@ -134,10 +135,12 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_oland_limits = {
     V9X_D3D_VI_CHUNK_TRIANGLES, /* batch_triangles: the CP's chunk */
     8192ul,         /* indexed_pool_vertices: v9x_d3d_vi_draw_indexed's */
     1ul,            /* indexed_two_units */
-    0ul,            /* stencil_bits */
-    /* dx9_features: slices 5f1, 5f2, 5f3, 5f3b */
+    /* stencil_bits: D24S8's stencil plane beside the Z24 (slice 5f4,
+     * V9X_D3D_VI_STENCIL_OFFSET) */
+    8ul,
+    /* dx9_features: slices 5f1, 5f2, 5f3, 5f3b, 5f4 */
     V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER |
-        V9X_D3D_DX9_SIZE
+        V9X_D3D_DX9_SIZE | V9X_D3D_DX9_STENCIL
 };
 
 /* The T# data format of a texture format the sampler reads, or UNKNOWN. */
@@ -2109,7 +2112,7 @@ static int v9x_d3d_vi_rect_draw(struct v9x_vi_tl_draw *state,
  * (vi_cp.c).
  */
 int v9x_d3d_vi_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
-                          DWORD value, int wait)
+                          DWORD value, DWORD mask, int wait)
 {
     struct v9x_vi_tl_draw state;
     DWORD high;
@@ -2118,10 +2121,19 @@ int v9x_d3d_vi_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
     DWORD rows;
     DWORD index;
     DWORD bytes;
+    int stencil;
     float z;
 
     (void)wait;
     bytes = v9x_d3d_depth_bytes_per_pixel(surface);
+    stencil = v9x_d3d_depth_has_stencil(surface);
+    /* Masked fills are a D24S8's: its depth (00FFFFFFh) or stencil
+     * (FF000000h) alone (slice 5f4). */
+    if (mask != 0ul && (!stencil ||
+                        (mask != V9X_BLT_MASK_DEPTH24 &&
+                         mask != V9X_BLT_MASK_STENCIL8))) {
+        return V9X_BLT_DECLINED;
+    }
     if (surface == 0 || rect == 0 || surface->lpGbl == 0 ||
         surface->lpGbl->lPitch <= 0l || !v9x_d3d_vi_ready() ||
         (bytes != 2ul && bytes != 4ul) ||
@@ -2155,9 +2167,26 @@ int v9x_d3d_vi_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
     state.depth_low = state.target_low;
     state.depth_high = high;
     state.depth_func = V9X_VI_ZFUNC_ALWAYS;
-    state.depth_write = 1ul;
+    state.depth_write = mask != V9X_BLT_MASK_STENCIL8 ? 1ul : 0ul;
     state.depth_pitch = state.pitch_pixels;
     state.depth_height = rows;
+    /* A D24S8's stencil plane takes the value's top byte by REPLACE under
+     * ALWAYS, unless the fill is its depth's alone. */
+    if (stencil) {
+        state.stencil_low = state.depth_low +
+                            V9X_D3D_VI_STENCIL_OFFSET(
+                                (DWORD)surface->lpGbl->lPitch, rows);
+        if (mask != V9X_BLT_MASK_DEPTH24) {
+            state.stencil_enable = 1ul;
+            state.stencil_func = V9X_VI_ZFUNC_ALWAYS;
+            state.stencil_fail = V9X_VI_STENCIL_REPLACE_TEST;
+            state.stencil_zfail = V9X_VI_STENCIL_REPLACE_TEST;
+            state.stencil_pass = V9X_VI_STENCIL_REPLACE_TEST;
+            state.stencil_ref = (value >> 24) & 0xfful;
+            state.stencil_mask = 0xfful;
+            state.stencil_write_mask = 0xfful;
+        }
+    }
     state.vs_low = v9x_vi_cp_shader_low(V9X_VI_CP_SLOT_VS);
     state.ps_low = v9x_vi_cp_shader_low(V9X_VI_CP_SLOT_PS_FIRST +
                                         V9X_VI_PS_COLOUR);
@@ -2468,6 +2497,22 @@ static DWORD v9x_d3d_vi_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
                      ~(V9X_D3D_VI_ROW_ALIGN - 1ul);
         rows[0] = (height + V9X_D3D_VI_DEPTH_TILE_ROWS - 1ul) &
                   ~(V9X_D3D_VI_DEPTH_TILE_ROWS - 1ul);
+        /* A D24S8 (slice 5f4): the DB keeps stencil in a plane of its
+         * own, a byte a pixel in the depth's tile mode and size, which
+         * goes in the same block after the depth (the map finds it with
+         * V9X_D3D_VI_STENCIL_OFFSET). */
+        if (v9x_d3d_depth_has_stencil(surface)) {
+            offsets[0] = 0ul;
+            total = V9X_D3D_VI_STENCIL_OFFSET(pitches[0], rows[0]) +
+                    (pitches[0] / bytes) * rows[0];
+            if (v9x_d3d_place_chain(data, V9X_D3D_VI_SURFACE_ALIGN, total,
+                                    offsets, pitches, &base) != 0ul) {
+                return V9X_DDHAL_DRIVER_NOTHANDLED;
+            }
+            ++v9x_hal->d3d_diagnostics.texture_placed;
+            data->ddRVal = V9X_DD_OK;
+            return V9X_DDHAL_DRIVER_HANDLED;
+        }
     } else {
         if ((surface->ddsCaps & V9X_DDSCAPS_TEXTURE) == 0ul ||
             width > v9x_d3d_vi_limits.texture_size_max ||

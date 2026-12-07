@@ -238,6 +238,13 @@ typedef struct v9x_d3d_context {
     DWORD stencil_pass;
     DWORD stencil_mask;
     DWORD stencil_write_mask;
+    /* Slice 5f4: D3DRS_TWOSIDEDSTENCILMODE and the CCW_STENCIL states
+     * (185-189); defaults off, KEEP, ALWAYS. */
+    DWORD stencil_two_sided;
+    DWORD stencil_ccw_func;
+    DWORD stencil_ccw_fail;
+    DWORD stencil_ccw_zfail;
+    DWORD stencil_ccw_pass;
     /* DirectX 9's blending, slice 5f1 (D3DRS_BLENDOP, BLENDFACTOR,
      * COLORWRITEENABLE as stated; defaults ADD, FFFFFFFFh, Fh). */
     DWORD blend_op;
@@ -709,6 +716,10 @@ typedef struct v9x_d3d_engine_limits {
  * D3DPTEXTURECAPS_TEXREPEATNOTSCALEDBYSIZE and PROJECTED. 4096-texel
  * sides come from the limits' texture_size_max, as every size does. */
 #define V9X_D3D_DX9_SIZE    0x00000008ul
+/* STENCIL (5f4): the stencil's two_sided and ccw_ fields beside the
+ * one-sided test that stencil_bits already publishes; claims
+ * D3DSTENCILCAPS_TWOSIDED. */
+#define V9X_D3D_DX9_STENCIL 0x00000010ul
 
 /*
  * One engine's implementation.

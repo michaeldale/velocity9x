@@ -176,6 +176,37 @@
 #define D9_TSS_TEXTURETRANSFORMFLAGS 24ul
 #define D9_TTFF_COUNT4_PROJECTED 0x00000104ul
 #define D9_FVF_TEXCOORDSIZE4_0 0x00020000ul
+/* Slice 5f4: D3DCAPS9 StencilCaps (34), the eight ops and TWOSIDED 1FFh;
+ * D3DFMT_D24S8 75; D3DCLEAR_STENCIL 4; D3DRS_STENCILENABLE 52 to
+ * STENCILWRITEMASK 59, TWOSIDEDSTENCILMODE 185, CCW_STENCILFAIL 186 to
+ * CCW_STENCILFUNC 189; D3DSTENCILOP and D3DCMP values. */
+#define D9_CAPS_STENCIL 34ul
+#define D9_STENCILCAPS_STENCIL9 0x000001fful
+#define D9_FMT_D24S8 75ul
+#define D9_CLEAR_STENCIL 0x00000004ul
+#define D9_RS_STENCILENABLE 52ul
+#define D9_RS_STENCILFAIL 53ul
+#define D9_RS_STENCILZFAIL 54ul
+#define D9_RS_STENCILPASS 55ul
+#define D9_RS_STENCILFUNC 56ul
+#define D9_RS_STENCILREF 57ul
+#define D9_RS_STENCILMASK 58ul
+#define D9_RS_STENCILWRITEMASK 59ul
+#define D9_RS_TWOSIDEDSTENCILMODE 185ul
+#define D9_RS_CCW_STENCILFAIL 186ul
+#define D9_RS_CCW_STENCILZFAIL 187ul
+#define D9_RS_CCW_STENCILPASS 188ul
+#define D9_RS_CCW_STENCILFUNC 189ul
+#define D9_STENCILOP_KEEP 1ul
+#define D9_STENCILOP_ZERO 2ul
+#define D9_STENCILOP_REPLACE 3ul
+#define D9_STENCILOP_INCRSAT 4ul
+#define D9_STENCILOP_DECRSAT 5ul
+#define D9_STENCILOP_INVERT 6ul
+#define D9_STENCILOP_INCR 7ul
+#define D9_STENCILOP_DECR 8ul
+#define D9_CMP_EQUAL 3ul
+#define D9_CMP_ALWAYS 8ul
 #define D9_PRASTERCAPS_SCISSORTEST 0x01000000ul
 #define D9_FVF_XYZRHW 0x004ul
 #define D9_FVF_DIFFUSE 0x040ul
@@ -322,6 +353,7 @@ static DWORD d9_address_caps;
 static DWORD d9_texture_caps;
 static DWORD d9_max_texture_width;
 static DWORD d9_max_texture_repeat;
+static DWORD d9_stencil_caps;
 
 /* A pre-transformed vertex with one coordinate set (XYZRHW | TEX1). */
 typedef struct d9_tex_vertex {
@@ -493,6 +525,7 @@ static void d9_caps(D9_OBJECT *d3d)
     d9_texture_caps = caps[D9_CAPS_TEXTURE];
     d9_max_texture_width = caps[D9_CAPS_MAX_TEXTURE_WIDTH];
     d9_max_texture_repeat = caps[D9_CAPS_MAX_TEXTURE_REPEAT];
+    d9_stencil_caps = caps[D9_CAPS_STENCIL];
     d9_hx("PixelShaderVersion", caps[D9_CAPS_PIXEL_SHADER_VERSION]);
     d9_hx("VertexShaderVersion", caps[D9_CAPS_VERTEX_SHADER_VERSION]);
     d9_hx("NumSimultaneousRTs", caps[D9_CAPS_NUM_SIMULTANEOUS_RTS]);
@@ -567,7 +600,10 @@ static int d9_read(D9_OBJECT *device, const char *prefix, DWORD count,
     D9_SURFACE_DESC desc;
     D9_LOCKED locked;
     HRESULT hr;
-    char key[32];
+    /* A prefix and "BackBufferFormat": 32 bytes overran with a 30-letter
+     * prefix and took the stack's surface pointer with it (V9XD9 faulted
+     * at Stencil9StencilClearKeepsDepth, 2026-12-07). */
+    char key[80];
     DWORD i;
     int known = 1;
 
@@ -2840,6 +2876,274 @@ static int d9_size9(D9_OBJECT *device)
     return pass;
 }
 
+/* A fixed-function quad from x0 to x1, full height, at depth z in
+ * colour, clockwise or (ccw) counter-clockwise on the screen, inside the
+ * current scene. */
+static void d9_stencil_quad(D9_OBJECT *device, float x0, float x1, float z,
+                            int ccw, DWORD colour)
+{
+    D9_VERTEX v[6];
+    int i;
+
+    d9_vertex(&v[0], x0, 0.0f, colour);
+    d9_vertex(&v[1], x1, 0.0f, colour);
+    d9_vertex(&v[2], x0, (float)D9_SIDE, colour);
+    d9_vertex(&v[3], x1, 0.0f, colour);
+    d9_vertex(&v[4], x1, (float)D9_SIDE, colour);
+    d9_vertex(&v[5], x0, (float)D9_SIDE, colour);
+    for (i = 0; i < 6; ++i) {
+        v[i].z = z;
+    }
+    if (ccw) {
+        D9_VERTEX t;
+
+        t = v[1];
+        v[1] = v[2];
+        v[2] = t;
+        t = v[4];
+        v[4] = v[5];
+        v[5] = t;
+    }
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(
+        device, D9_FVF_XYZRHW | D9_FVF_DIFFUSE);
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 2u, v, sizeof(D9_VERTEX));
+}
+
+/* The stencil state of one draw: test on, func, ops, reference, read and
+ * write masks all FFh. */
+static void d9_stencil_states(D9_OBJECT *device, DWORD func, DWORD fail,
+                              DWORD zfail, DWORD pass, DWORD ref)
+{
+    d9_state_fn set = (d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE];
+
+    set(device, D9_RS_STENCILENABLE, 1ul);
+    set(device, D9_RS_STENCILFUNC, func);
+    set(device, D9_RS_STENCILFAIL, fail);
+    set(device, D9_RS_STENCILZFAIL, zfail);
+    set(device, D9_RS_STENCILPASS, pass);
+    set(device, D9_RS_STENCILREF, ref);
+    set(device, D9_RS_STENCILMASK, 0xfful);
+    set(device, D9_RS_STENCILWRITEMASK, 0xfful);
+}
+
+/* An op over the whole target under ALWAYS (ref the REPLACE value), then
+ * the target cleared blue and a green quad under EQUAL expected: the
+ * centre green when the buffer holds expected. */
+static int d9_stencil_step(D9_OBJECT *device, const char *key, DWORD op,
+                           DWORD ref, DWORD expected)
+{
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    d9_stencil_states(device, D9_CMP_ALWAYS, op, op, op, ref);
+    d9_stencil_quad(device, 0.0f, 64.0f, 0.5f, 0, D9_RED);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    d9_stencil_states(device, D9_CMP_EQUAL, D9_STENCILOP_KEEP,
+                      D9_STENCILOP_KEEP, D9_STENCILOP_KEEP, expected);
+    d9_stencil_quad(device, 0.0f, 64.0f, 0.5f, 0, D9_GREEN);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    return d9_centre_is(device, key, D9_GREEN);
+}
+
+/*
+ * Slice 5f4 on a D24S8, cleared to depth 1 and stencil 0, depth test off
+ * unless said, fixed function:
+ *
+ *   Ops        each op over the whole target under ALWAYS, the value
+ *              checked by an EQUAL draw: REPLACE 5, INCRSAT 6, INVERT F9,
+ *              DECR F8, INCR F9, ZERO 0, DECR (wraps) FF, INCRSAT (holds)
+ *              FF, INCR (wraps) 0, DECRSAT (holds) 0.
+ *   Negative   EQUAL 1 over the 0 left: blue.
+ *   TwoSided   REPLACE 5, then two-sided: front (clockwise) INCR, back
+ *              (counter-clockwise) DECR, a clockwise quad on the left
+ *              half and a counter-clockwise one on the right: EQUAL 6
+ *              green on the left only, EQUAL 4 on the right only.
+ *   StencilClear depth 0.3 drawn red, a stencil-only clear to 7: EQUAL 7
+ *              green (the stencil cleared), and a green quad at depth
+ *              0.5, test LESS, leaves the red (depth kept).
+ *   ZClear     a depth-only clear: EQUAL 7 still green.
+ *   Shader     EQUAL 7 under the c31 shader: green.
+ *
+ * 1 when right, or skipped (not claimed, no D24S8, or no PS 2.0).
+ */
+static int d9_stencil9(D9_OBJECT *device)
+{
+    static const UINT x[2] = { 16u, 48u };
+    static const UINT y[2] = { 32u, 32u };
+    static const float green[4] = { 0.0f, 1.0f, 0.0f, 1.0f };
+    d9_state_fn set = (d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE];
+    D9_OBJECT *depth = 0;
+    D9_OBJECT *plain = 0;
+    DWORD argb[2];
+    HRESULT hr;
+    int pass = 1;
+    int ok;
+
+    if ((d9_stencil_caps & D9_STENCILCAPS_STENCIL9) !=
+            D9_STENCILCAPS_STENCIL9 ||
+        d9_ps_version < D9_PS_2_0) {
+        d9_line("Stencil9", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+    d9_line("Stage", "stencil9");
+    hr = ((d9_create_depth_fn)device->vtbl[DEV9_CREATE_DEPTH_STENCIL_SURFACE])(
+        device, D9_SIDE, D9_SIDE, D9_FMT_D24S8, 0ul, 0ul, FALSE, &depth, 0);
+    d9_hx("Stencil9D24S8Hr", (DWORD)hr);
+    if (hr != 0 || depth == 0) {
+        d9_line("Stencil9", "SKIP-NO-D24S8");
+        return 1;
+    }
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_ps_constant, &plain);
+    if (hr != 0 || plain == 0) {
+        d9_line("Stencil9", "NO-SHADER");
+        d9_release(depth);
+        return 0;
+    }
+    ((d9_set_depth_fn)device->vtbl[DEV9_SET_DEPTH_STENCIL_SURFACE])(device,
+                                                                    depth);
+    set(device, D9_RS_CULLMODE, D9_CULL_NONE);
+    set(device, D9_RS_ZENABLE, 0ul);
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(
+        device, 0ul, 0, D9_CLEAR_TARGET | D9_CLEAR_ZBUFFER | D9_CLEAR_STENCIL,
+        D9_BLUE, 1.0f, 0ul);
+
+    pass = d9_stencil_step(device, "Stencil9Replace", D9_STENCILOP_REPLACE,
+                           5ul, 5ul) && pass;
+    pass = d9_stencil_step(device, "Stencil9IncrSat", D9_STENCILOP_INCRSAT,
+                           0ul, 6ul) && pass;
+    pass = d9_stencil_step(device, "Stencil9Invert", D9_STENCILOP_INVERT,
+                           0ul, 0xf9ul) && pass;
+    pass = d9_stencil_step(device, "Stencil9Decr", D9_STENCILOP_DECR, 0ul,
+                           0xf8ul) && pass;
+    pass = d9_stencil_step(device, "Stencil9Incr", D9_STENCILOP_INCR, 0ul,
+                           0xf9ul) && pass;
+    pass = d9_stencil_step(device, "Stencil9Zero", D9_STENCILOP_ZERO, 0ul,
+                           0ul) && pass;
+    pass = d9_stencil_step(device, "Stencil9DecrWrap", D9_STENCILOP_DECR,
+                           0ul, 0xfful) && pass;
+    pass = d9_stencil_step(device, "Stencil9IncrSatHold",
+                           D9_STENCILOP_INCRSAT, 0ul, 0xfful) && pass;
+    pass = d9_stencil_step(device, "Stencil9IncrWrap", D9_STENCILOP_INCR,
+                           0ul, 0ul) && pass;
+    pass = d9_stencil_step(device, "Stencil9DecrSatHold",
+                           D9_STENCILOP_DECRSAT, 0ul, 0ul) && pass;
+
+    /* Negative: EQUAL 1 over the 0 the last step left. */
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    d9_stencil_states(device, D9_CMP_EQUAL, D9_STENCILOP_KEEP,
+                      D9_STENCILOP_KEEP, D9_STENCILOP_KEEP, 1ul);
+    d9_stencil_quad(device, 0.0f, 64.0f, 0.5f, 0, D9_GREEN);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    pass = d9_centre_is(device, "Stencil9Negative", D9_BLUE) && pass;
+
+    /* Two-sided. */
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    d9_stencil_states(device, D9_CMP_ALWAYS, D9_STENCILOP_REPLACE,
+                      D9_STENCILOP_REPLACE, D9_STENCILOP_REPLACE, 5ul);
+    d9_stencil_quad(device, 0.0f, 64.0f, 0.5f, 0, D9_RED);
+    d9_stencil_states(device, D9_CMP_ALWAYS, D9_STENCILOP_KEEP,
+                      D9_STENCILOP_KEEP, D9_STENCILOP_INCR, 5ul);
+    set(device, D9_RS_TWOSIDEDSTENCILMODE, 1ul);
+    set(device, D9_RS_CCW_STENCILFUNC, D9_CMP_ALWAYS);
+    set(device, D9_RS_CCW_STENCILFAIL, D9_STENCILOP_KEEP);
+    set(device, D9_RS_CCW_STENCILZFAIL, D9_STENCILOP_KEEP);
+    set(device, D9_RS_CCW_STENCILPASS, D9_STENCILOP_DECR);
+    d9_stencil_quad(device, 0.0f, 32.0f, 0.5f, 0, D9_RED);
+    d9_stencil_quad(device, 32.0f, 64.0f, 0.5f, 1, D9_RED);
+    set(device, D9_RS_TWOSIDEDSTENCILMODE, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    d9_stencil_states(device, D9_CMP_EQUAL, D9_STENCILOP_KEEP,
+                      D9_STENCILOP_KEEP, D9_STENCILOP_KEEP, 6ul);
+    d9_stencil_quad(device, 0.0f, 64.0f, 0.5f, 0, D9_GREEN);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    ok = d9_read(device, "Stencil9TwoSided6", 2ul, x, y, argb);
+    d9_hx("Stencil9TwoSided6Left", argb[0]);
+    d9_hx("Stencil9TwoSided6Right", argb[1]);
+    ok = ok && d9_matches(argb[0], D9_GREEN) && d9_matches(argb[1], D9_BLUE);
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    d9_stencil_states(device, D9_CMP_EQUAL, D9_STENCILOP_KEEP,
+                      D9_STENCILOP_KEEP, D9_STENCILOP_KEEP, 4ul);
+    d9_stencil_quad(device, 0.0f, 64.0f, 0.5f, 0, D9_GREEN);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    ok = d9_read(device, "Stencil9TwoSided4", 2ul, x, y, argb) && ok;
+    d9_hx("Stencil9TwoSided4Left", argb[0]);
+    d9_hx("Stencil9TwoSided4Right", argb[1]);
+    ok = ok && d9_matches(argb[0], D9_BLUE) && d9_matches(argb[1], D9_GREEN);
+    d9_line("Stencil9TwoSided", ok ? "PASS" : "FAIL");
+    pass = ok && pass;
+
+    /* StencilClear: depth 0.3 written, then the stencil alone cleared. */
+    set(device, D9_RS_STENCILENABLE, 0ul);
+    set(device, D9_RS_ZENABLE, 1ul);
+    set(device, D9_RS_ZWRITEENABLE, 1ul);
+    set(device, D9_RS_ZFUNC, D9_CMP_LESS);
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(
+        device, 0ul, 0, D9_CLEAR_TARGET | D9_CLEAR_ZBUFFER, D9_BLUE, 1.0f,
+        0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    d9_stencil_quad(device, 0.0f, 64.0f, 0.3f, 0, D9_RED);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_STENCIL,
+                                            0ul, 1.0f, 7ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    d9_stencil_quad(device, 0.0f, 64.0f, 0.5f, 0, D9_GREEN);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    pass = d9_centre_is(device, "Stencil9StencilClearKeepsDepth", D9_RED) &&
+           pass;
+    set(device, D9_RS_ZENABLE, 0ul);
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    d9_stencil_states(device, D9_CMP_EQUAL, D9_STENCILOP_KEEP,
+                      D9_STENCILOP_KEEP, D9_STENCILOP_KEEP, 7ul);
+    d9_stencil_quad(device, 0.0f, 64.0f, 0.5f, 0, D9_GREEN);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    pass = d9_centre_is(device, "Stencil9StencilClear", D9_GREEN) && pass;
+
+    /* ZClear: the depth alone cleared, the 7 kept. */
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(
+        device, 0ul, 0, D9_CLEAR_TARGET | D9_CLEAR_ZBUFFER, D9_BLUE, 1.0f,
+        0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    d9_stencil_quad(device, 0.0f, 64.0f, 0.5f, 0, D9_GREEN);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    pass = d9_centre_is(device, "Stencil9ZClear", D9_GREEN) && pass;
+
+    /* Shader: EQUAL 7 under the c31 shader. */
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, plain);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+        device, 31u, green, 1u);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | D9_FVF_TEX1);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    d9_depth_quad(device, 0.5f, 0.0f, green);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    pass = d9_centre_is(device, "Stencil9Shader", D9_GREEN) && pass;
+
+    set(device, D9_RS_STENCILENABLE, 0ul);
+    set(device, D9_RS_ZFUNC, D9_CMP_LESSEQUAL);
+    set(device, D9_RS_ZENABLE, 0ul);
+    ((d9_set_depth_fn)device->vtbl[DEV9_SET_DEPTH_STENCIL_SURFACE])(device,
+                                                                    0);
+    d9_release(plain);
+    d9_release(depth);
+    d9_line("Stencil9", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
 /* A second windowed HAL device beside the first, its own window at x;
  * 0 when it cannot be made. */
 static D9_OBJECT *d9_second_device(D9_OBJECT *d3d, HWND *window)
@@ -3285,6 +3589,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_bias9(device) && pass;
     pass = d9_sampler9(device) && pass;
     pass = d9_size9(device) && pass;
+    pass = d9_stencil9(device) && pass;
     pass = d9_contexts(d3d, device) && pass;
     pass = d9_vs20_outputs(device) && pass;
     pass = d9_sm3_outputs(device) && pass;

@@ -73,6 +73,13 @@ typedef struct v9x_d3d_state_raw {
     v9x_u32 texture_address_u;
     v9x_u32 texture_address_v;
     v9x_u32 texture_anisotropy;
+    /* D3DRS_TWOSIDEDSTENCILMODE (185) and CCW_STENCILFAIL, ZFAIL, PASS
+     * and FUNC (186-189); defaults off, KEEP, ALWAYS. */
+    v9x_u32 stencil_two_sided;
+    v9x_u32 stencil_ccw_func;
+    v9x_u32 stencil_ccw_fail;
+    v9x_u32 stencil_ccw_zfail;
+    v9x_u32 stencil_ccw_pass;
 } V9X_D3D_STATE_RAW;
 
 /* Fill every state field of draw from raw; the surfaces are left alone. */

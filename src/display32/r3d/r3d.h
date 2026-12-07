@@ -154,6 +154,15 @@ typedef struct v9x_r3d_stencil {
     v9x_u32 pass;
     v9x_u32 mask;
     v9x_u32 write_mask;
+    /* DirectX 9's two-sided stencil (slice 5f4 of docs\plans\
+     * directx9c-shader-model-3.md): with two_sided, a counter-clockwise
+     * triangle takes ccw_func and the ccw ops, the reference and masks
+     * shared. Zero from every caller but Direct3D's. */
+    v9x_u32 two_sided;
+    v9x_u32 ccw_func;
+    v9x_u32 ccw_fail;
+    v9x_u32 ccw_zfail;
+    v9x_u32 ccw_pass;
 } V9X_R3D_STENCIL;
 
 #define V9X_R3D_BLEND_ZERO         1ul

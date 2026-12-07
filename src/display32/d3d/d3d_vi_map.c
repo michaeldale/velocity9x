@@ -60,6 +60,63 @@ static v9x_u32 v9x_d3d_vi_float_bits(float value)
 #define V9X_D3D_VI_Z24_STEPS      16777216.0f
 #define V9X_D3D_VI_Z24_NEG_BITS   0xe8ul
 
+static int v9x_d3d_vi_compare(v9x_u32 func, v9x_u32 *code);
+
+/* Direct3D's D3DSTENCILOP (KEEP 1 .. DECR 8) as the DB's op. */
+static int v9x_d3d_vi_stencil_op(v9x_u32 op, v9x_u32 *code)
+{
+    static const v9x_u32 ops[8] = {
+        V9X_VI_STENCIL_KEEP, V9X_VI_STENCIL_ZERO,
+        V9X_VI_STENCIL_REPLACE_TEST, V9X_VI_STENCIL_ADD_CLAMP,
+        V9X_VI_STENCIL_SUB_CLAMP, V9X_VI_STENCIL_INVERT,
+        V9X_VI_STENCIL_ADD_WRAP, V9X_VI_STENCIL_SUB_WRAP
+    };
+
+    if (op < V9X_R3D_STENCILOP_KEEP || op > V9X_R3D_STENCILOP_DECR) {
+        return 0;
+    }
+    *code = ops[op - V9X_R3D_STENCILOP_KEEP];
+    return 1;
+}
+
+/*
+ * The stencil test onto a draw whose depth buffer out already binds
+ * (slice 5f4): the plane at V9X_D3D_VI_STENCIL_OFFSET from the depth, the
+ * function and ops, the low bytes of reference and masks, and the back
+ * face's from the CCW states when two-sided. Only a 32-bit cell has a
+ * stencil plane here.
+ */
+static v9x_u32 v9x_d3d_vi_map_stencil(const V9X_R3D_DRAW *draw,
+                                      v9x_u32 depth_bytes,
+                                      struct v9x_vi_tl_draw *out)
+{
+    const V9X_R3D_STENCIL *s = &draw->stencil;
+
+    if (depth_bytes != 4ul ||
+        !v9x_d3d_vi_compare(s->func, &out->stencil_func) ||
+        !v9x_d3d_vi_stencil_op(s->fail, &out->stencil_fail) ||
+        !v9x_d3d_vi_stencil_op(s->zfail, &out->stencil_zfail) ||
+        !v9x_d3d_vi_stencil_op(s->pass, &out->stencil_pass)) {
+        return V9X_D3D_VI_REFUSE_STENCIL;
+    }
+    if (s->two_sided != 0ul &&
+        (!v9x_d3d_vi_compare(s->ccw_func, &out->stencil_bf_func) ||
+         !v9x_d3d_vi_stencil_op(s->ccw_fail, &out->stencil_bf_fail) ||
+         !v9x_d3d_vi_stencil_op(s->ccw_zfail, &out->stencil_bf_zfail) ||
+         !v9x_d3d_vi_stencil_op(s->ccw_pass, &out->stencil_bf_pass))) {
+        return V9X_D3D_VI_REFUSE_STENCIL;
+    }
+    out->stencil_low = out->depth_low +
+                       V9X_D3D_VI_STENCIL_OFFSET(draw->depth.pitch,
+                                                 out->depth_height);
+    out->stencil_enable = 1ul;
+    out->stencil_two_sided = s->two_sided != 0ul ? 1ul : 0ul;
+    out->stencil_ref = s->ref & 0xfful;
+    out->stencil_mask = s->mask & 0xfful;
+    out->stencil_write_mask = s->write_mask & 0xfful;
+    return V9X_D3D_VI_REFUSE_NONE;
+}
+
 /* A float from its bits, as Direct3D states a float render state. */
 static float v9x_d3d_vi_bits_float(v9x_u32 bits)
 {
@@ -679,8 +736,10 @@ v9x_u32 v9x_d3d_vi_map_draw(const V9X_R3D_DRAW *draw,
      * d3d_vi.c places it, its rows padded to the tile and its pitch whole
      * 8-pixel tiles at the cell's size. Disabled, the DB has no buffer and
      * neither tests nor writes, which is Direct3D's ZENABLE FALSE. */
-    if (draw->depth_enable != 0ul && draw->depth.object != 0 &&
-        draw->depth.pitch != 0ul) {
+    /* Stencil on with depth off keeps the buffer bound, its depth test
+     * ALWAYS and no depth written (slice 5f4), as Gen3's does. */
+    if ((draw->depth_enable != 0ul || draw->stencil.enable != 0ul) &&
+        draw->depth.object != 0 && draw->depth.pitch != 0ul) {
         if ((depth_bytes != 2ul && depth_bytes != 4ul) ||
             (draw->depth.pitch %
              (V9X_D3D_VI_DEPTH_PITCH_UNIT / 2ul * depth_bytes)) != 0ul ||
@@ -696,11 +755,22 @@ v9x_u32 v9x_d3d_vi_map_draw(const V9X_R3D_DRAW *draw,
         out->depth_high = heap_high;
         out->depth_func = code;
         out->depth_write = draw->depth_write != 0ul ? 1ul : 0ul;
+        if (draw->depth_enable == 0ul) {
+            out->depth_func = V9X_VI_ZFUNC_ALWAYS;
+            out->depth_write = 0ul;
+        }
         out->depth_pitch = draw->depth.pitch / depth_bytes;
         out->depth_32 = depth_bytes == 4ul ? 1ul : 0ul;
         out->depth_height =
             (draw->depth.height + V9X_D3D_VI_DEPTH_TILE_ROWS - 1ul) &
             ~(V9X_D3D_VI_DEPTH_TILE_ROWS - 1ul);
+        if (draw->stencil.enable != 0ul) {
+            v9x_u32 reason = v9x_d3d_vi_map_stencil(draw, depth_bytes, out);
+
+            if (reason != V9X_D3D_VI_REFUSE_NONE) {
+                return reason;
+            }
+        }
         /* Direct3D's depth bias (slice 5f2) as the PA's polygon offset:
          * the slope scale times 16; the constant, which Direct3D states
          * in depth units, in the format's steps, with the bit count

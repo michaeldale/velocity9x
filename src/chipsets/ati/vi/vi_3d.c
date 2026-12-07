@@ -212,6 +212,20 @@
 #define VI_DEPTH_CONTROL_Z_ENABLE   0x00000002ul
 #define VI_DEPTH_CONTROL_Z_WRITE    0x00000004ul
 #define VI_DEPTH_CONTROL_ZFUNC(f)   (((v9x_u32)(f) & 7ul) << 4)
+/* Stencil (slice 5f4; Mesa's sid.h): DB_DEPTH_CONTROL STENCIL_ENABLE bit
+ * 0, BACKFACE_ENABLE bit 7, STENCILFUNC 10:8, STENCILFUNC_BF 22:20;
+ * DB_Z_INFO's TILE_MODE_INDEX 22:20, which DB_STENCIL_INFO takes too, its
+ * FORMAT STENCIL_8 (1) at bit 0; DB_STENCIL_CONTROL then
+ * DB_STENCILREFMASK and _BF, 2842Ch-28434h; STENCILOPVAL 1, the step of
+ * the ADD and SUB ops, as radeonsi sets it. */
+#define VI_DEPTH_CONTROL_STENCIL_ENABLE   0x00000001ul
+#define VI_DEPTH_CONTROL_BACKFACE_ENABLE  0x00000080ul
+#define VI_DEPTH_CONTROL_STENCILFUNC_SHIFT    8u
+#define VI_DEPTH_CONTROL_STENCILFUNC_BF_SHIFT 20u
+#define VI_Z_INFO_TILE_INDEX_MASK   0x00700000ul
+#define VI_STENCIL_INFO_STENCIL_8   0x00000001ul
+#define VI_DB_STENCIL_CONTROL       0xa10bul
+#define VI_STENCIL_OPVAL            1ul
 
 /* Textures (Mesa's sid.h). T# word 1: IMG_DATA_FORMAT at 25:20,
  * IMG_NUM_FORMAT_UNORM (0) at 29:26. Word 3: DST_SEL_X..W at 2:0, 5:3,
@@ -553,12 +567,16 @@ static void v9x_vi_3d_common_state(struct v9x_vi_pm4 *stream, v9x_u32 low,
 
 /* A Z16 depth buffer, or a Z24 one with z24, of pitch x height in the 1D
  * depth tile mode. It follows the shared state's no-depth writes, so these
- * are the ones that hold. Stencil stays invalid; its bases name the depth
- * buffer, as radeonsi's do. */
+ * are the ones that hold. Without stencil_low the stencil stays invalid
+ * and its bases name the depth buffer, as radeonsi's do; with it (slice
+ * 5f4) DB_STENCIL_INFO is STENCIL_8 in the depth's tile index and its
+ * bases name the plane, and stencil_control's bits (STENCIL_ENABLE,
+ * BACKFACE_ENABLE and the functions) join DB_DEPTH_CONTROL. */
 static void v9x_vi_3d_depth(struct v9x_vi_pm4 *stream, v9x_u32 low,
                             v9x_u32 high, v9x_u32 pitch, v9x_u32 height,
                             v9x_u32 func, v9x_u32 write, v9x_u32 linear,
-                            v9x_u32 z24)
+                            v9x_u32 z24, v9x_u32 stencil_low,
+                            v9x_u32 stencil_control)
 {
     v9x_u32 values[9];
     v9x_u32 base = v9x_vi_address_256(low, high);
@@ -581,6 +599,12 @@ static void v9x_vi_3d_depth(struct v9x_vi_pm4 *stream, v9x_u32 low,
     values[4] = base;
     values[5] = base;
     values[6] = base;
+    if (stencil_low != 0ul) {
+        values[2] = VI_STENCIL_INFO_STENCIL_8 |
+                    (values[1] & VI_Z_INFO_TILE_INDEX_MASK);
+        values[4] = v9x_vi_address_256(stencil_low, high);
+        values[6] = values[4];
+    }
     /* PITCH_TILE_MAX 10:0, HEIGHT_TILE_MAX 21:11, in 8-pixel tiles less
      * one; SLICE_TILE_MAX in 64-pixel tiles less one. */
     values[7] = (pitch / 8ul - 1ul) | ((height / 8ul - 1ul) << 11);
@@ -594,7 +618,50 @@ static void v9x_vi_3d_depth(struct v9x_vi_pm4 *stream, v9x_u32 low,
     v9x_vi_context1(stream, VI_DB_DEPTH_CONTROL,
                     VI_DEPTH_CONTROL_Z_ENABLE |
                     (write != 0ul ? VI_DEPTH_CONTROL_Z_WRITE : 0ul) |
-                    VI_DEPTH_CONTROL_ZFUNC(func));
+                    VI_DEPTH_CONTROL_ZFUNC(func) | stencil_control);
+}
+
+/* The stencil's DB_DEPTH_CONTROL bits for v9x_vi_3d_depth, and its ops and
+ * reference registers, for a draw with stencil_low and stencil_enable
+ * (slice 5f4; Mesa's sid.h). Two-sided gives the back its own function
+ * and ops with the front's reference and masks; one-sided leaves the
+ * back's ops KEEP, which BACKFACE_ENABLE off makes the DB ignore. */
+static v9x_u32 v9x_vi_3d_stencil_control(const struct v9x_vi_tl_draw *draw)
+{
+    if (draw->stencil_low == 0ul || draw->stencil_enable == 0ul) {
+        return 0ul;
+    }
+    return VI_DEPTH_CONTROL_STENCIL_ENABLE |
+           ((draw->stencil_func & 7ul) << VI_DEPTH_CONTROL_STENCILFUNC_SHIFT) |
+           (draw->stencil_two_sided != 0ul
+                ? VI_DEPTH_CONTROL_BACKFACE_ENABLE |
+                      ((draw->stencil_bf_func & 7ul)
+                       << VI_DEPTH_CONTROL_STENCILFUNC_BF_SHIFT)
+                : 0ul);
+}
+
+static void v9x_vi_3d_stencil(struct v9x_vi_pm4 *stream,
+                              const struct v9x_vi_tl_draw *draw)
+{
+    v9x_u32 values[3];
+    v9x_u32 front;
+    v9x_u32 back;
+
+    front = (draw->stencil_fail & 0xful) |
+            ((draw->stencil_pass & 0xful) << 4) |
+            ((draw->stencil_zfail & 0xful) << 8);
+    back = draw->stencil_two_sided != 0ul
+               ? (draw->stencil_bf_fail & 0xful) |
+                     ((draw->stencil_bf_pass & 0xful) << 4) |
+                     ((draw->stencil_bf_zfail & 0xful) << 8)
+               : 0ul;
+    values[0] = front | (back << 12);
+    values[1] = (draw->stencil_ref & 0xfful) |
+                ((draw->stencil_mask & 0xfful) << 8) |
+                ((draw->stencil_write_mask & 0xfful) << 16) |
+                (VI_STENCIL_OPVAL << 24);
+    values[2] = values[1];
+    v9x_vi_pm4_set_context(stream, VI_DB_STENCIL_CONTROL, values, 3ul);
 }
 
 /* A stage's program registers from RSRC3 on: PGM_LO is the address >> 8,
@@ -1111,6 +1178,7 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
     v9x_u32 depth_pitch;
     v9x_u32 depth_height;
     v9x_u32 format;
+    int two_sided;
 
     if (draw == 0) {
         return V9X_STATUS_INVALID_ARGUMENT;
@@ -1231,9 +1299,14 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
         v9x_vi_pm4_set_context(stream, VI_PA_SU_POLY_OFFSET_DB_FMT_CNTL,
                                values, 6ul);
     }
-    if (draw->ps_face != 0ul || draw->poly_offset != 0ul) {
+    /* Two-sided stencil needs the PA to tell front from back as Direct3D
+     * does, clockwise front (slice 5f4), as vFace does. */
+    two_sided = draw->stencil_low != 0ul && draw->stencil_enable != 0ul &&
+                draw->stencil_two_sided != 0ul;
+    if (draw->ps_face != 0ul || draw->poly_offset != 0ul || two_sided) {
         v9x_vi_context1(stream, VI_PA_SU_SC_MODE_CNTL,
-                        (draw->ps_face != 0ul ? VI_SC_MODE_FACE_CW : 0ul) |
+                        (draw->ps_face != 0ul || two_sided
+                             ? VI_SC_MODE_FACE_CW : 0ul) |
                         (draw->poly_offset != 0ul ? VI_SC_MODE_POLY_OFFSET
                                                   : 0ul));
     }
@@ -1272,7 +1345,11 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
         v9x_vi_3d_depth(stream, draw->depth_low, draw->depth_high,
                         depth_pitch, depth_height, draw->depth_func,
                         draw->depth_write, draw->depth_linear,
-                        draw->depth_32);
+                        draw->depth_32, draw->stencil_low,
+                        v9x_vi_3d_stencil_control(draw));
+        if (draw->stencil_low != 0ul && draw->stencil_enable != 0ul) {
+            v9x_vi_3d_stencil(stream, draw);
+        }
     }
 
     /* The VS's two user SGPRs are the vertex buffer's address; the PS has

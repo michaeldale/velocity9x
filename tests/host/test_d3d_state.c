@@ -99,7 +99,16 @@ static void test_every_field_routes(void)
     raw.texture_address_u = V9X_R3D_ADDRESS_MIRRORONCE;
     raw.texture_address_v = V9X_R3D_ADDRESS_BORDER;
     raw.texture_anisotropy = 138ul;
+    raw.stencil_two_sided = 139ul; raw.stencil_ccw_func = 140ul;
+    raw.stencil_ccw_fail = 141ul; raw.stencil_ccw_zfail = 142ul;
+    raw.stencil_ccw_pass = 143ul;
     v9x_d3d_state_fill(&raw, &draw);
+    /* 5f4: two-sided as a boolean, the CCW states as stated. */
+    SCHECK(draw.stencil.two_sided == 1ul);
+    SCHECK(draw.stencil.ccw_func == 140ul);
+    SCHECK(draw.stencil.ccw_fail == 141ul);
+    SCHECK(draw.stencil.ccw_zfail == 142ul);
+    SCHECK(draw.stencil.ccw_pass == 143ul);
     /* 5f3: U and V apart, MIRRORONCE kept; the anisotropy as stated. */
     SCHECK(draw.texture.address_u == V9X_R3D_ADDRESS_MIRRORONCE);
     SCHECK(draw.texture.address_v == V9X_R3D_ADDRESS_BORDER);
@@ -174,8 +183,11 @@ static void test_stencil_needs_a_buffer(void)
     raw.stencil_pass = 3ul;
     raw.stencil_mask = 0xfffffffful;
     raw.stencil_write_mask = 0xfffffffful;
+    raw.stencil_two_sided = 1ul;
+    raw.stencil_ccw_func = 3ul;
     v9x_d3d_state_fill(&raw, &draw);
     SCHECK(draw.stencil.enable == 0ul);
+    SCHECK(draw.stencil.two_sided == 0ul && draw.stencil.ccw_func == 0ul);
     SCHECK(draw.stencil.func == 0ul && draw.stencil.ref == 0ul);
     SCHECK(draw.stencil.fail == 0ul && draw.stencil.zfail == 0ul &&
            draw.stencil.pass == 0ul);

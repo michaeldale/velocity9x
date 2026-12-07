@@ -298,6 +298,28 @@ struct v9x_vi_tl_draw {
     v9x_u32 texture_border_ptr;
     v9x_u32 texture_border_color;
     v9x_u32 border_low;
+    /* APPENDED for slice 5f4; zero keeps the meaning above. stencil_low:
+     * the 8-bit stencil plane's GPU low half (high is depth_high),
+     * 256-aligned, in the depth's tile mode and size, for a depth buffer
+     * that has one; 0 for none. With it, stencil_enable turns the test
+     * on: functions V9X_VI_ZFUNC_* (reference against the buffer), ops
+     * V9X_VI_STENCIL_*, the reference and masks bytes. stencil_two_sided
+     * nonzero: the bf_ fields for back faces (counter-clockwise), the
+     * front clockwise. */
+    v9x_u32 stencil_low;
+    v9x_u32 stencil_enable;
+    v9x_u32 stencil_func;
+    v9x_u32 stencil_fail;
+    v9x_u32 stencil_zfail;
+    v9x_u32 stencil_pass;
+    v9x_u32 stencil_ref;
+    v9x_u32 stencil_mask;
+    v9x_u32 stencil_write_mask;
+    v9x_u32 stencil_two_sided;
+    v9x_u32 stencil_bf_func;
+    v9x_u32 stencil_bf_fail;
+    v9x_u32 stencil_bf_zfail;
+    v9x_u32 stencil_bf_pass;
 };
 
 /*
@@ -488,6 +510,17 @@ v9x_u32 v9x_vi_3d_blend(v9x_u32 source, v9x_u32 destination);
 #define V9X_VI_ZFUNC_NOTEQUAL   5ul
 #define V9X_VI_ZFUNC_GEQUAL     6ul
 #define V9X_VI_ZFUNC_ALWAYS     7ul
+/* DB_STENCIL_CONTROL's ops (Mesa's sid.h V_02842C_STENCIL_*), those
+ * Direct3D's eight map to: REPLACE_TEST writes the reference, ADD/SUB
+ * add or take STENCILOPVAL (1) clamped or wrapped. */
+#define V9X_VI_STENCIL_KEEP         0ul
+#define V9X_VI_STENCIL_ZERO         1ul
+#define V9X_VI_STENCIL_REPLACE_TEST 3ul
+#define V9X_VI_STENCIL_ADD_CLAMP    5ul
+#define V9X_VI_STENCIL_SUB_CLAMP    6ul
+#define V9X_VI_STENCIL_INVERT       7ul
+#define V9X_VI_STENCIL_ADD_WRAP     8ul
+#define V9X_VI_STENCIL_SUB_WRAP     9ul
 /* Carrizo's GB_TILE_MODE5 (Linux's table): ARRAY_1D_TILED_THIN1, P2,
  * depth micro-tiling, tile split 5. Each 8x8 tile is contiguous, the
  * tiles in rows. */
