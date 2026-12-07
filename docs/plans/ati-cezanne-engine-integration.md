@@ -1,6 +1,7 @@
 # Cezanne engines in the driver: PSP load, SDMA 2D, then the CP
 
-Date: 2026-12-07. Status: proposed, nothing built.
+Date: 2026-12-07. Status: Michael approved the HAL placement and the
+compiled-in microcode (2026-12-07). Phase 1 done the same day, host only.
 
 Phase 3 of [ati-cezanne-psp-loading.md](ati-cezanne-psp-loading.md)
 (where the loading lives) and Phase 4 of the parent
@@ -97,6 +98,27 @@ fallback is the measured 72 MiB, which needs a second window.
      2026-12-06: the same licence.
    - Gate: `build-host.ps1`, `check-tree.ps1`.
 
+   **Done 2026-12-07**, with the names changed from those above:
+   - `psp12.c` holds the payload cutting too; there is no `gfx9_fw.c`.
+     `test_psp12.c` holds the ten cuts to boot 63's types and sizes and
+     the record's offsets. It also checks that a header which lies is
+     refused, and the TMR addresses and write pointer against boot 63.
+   - `gfxhub9.c` (GC 9.3's hub is gfxhub_v1_0). `test_gfxhub9.c` applies
+     its read-modify-writes to boot 86's before-values and gets its
+     after-values, and gets the page-table base boot 86 read back.
+   - `sdma41.c`: the packets differ. SDMA 4 writes every byte count
+     minus one (Linux `sdma_v4_0_emit_fill_buffer`/`_copy_buffer`).
+     So it builds SDMA 3's rows and lowers each count. `test_sdma41.c`
+     matches the probe's boot-62 program word for word, except the fill
+     header: the probe's had no fill size and a byte-uniform value.
+     The builder keeps the dword fill size Carrizo measured. The first
+     non-uniform fill in Phase 3 settles it.
+   - `cezanne_microcode.c` from `scripts\gen-cezanne-microcode.ps1`:
+     whole files, headers kept, SHA-256 checked. The PSP payloads are
+     cut at run time, so the tested parser is what decides them. It is
+     in the host build only; the HAL links it in Phase 3, when
+     something uses it.
+
 2. **Mini-VDD mapping.** Cezanne's BAR5 is 512 KiB: the PSP mailboxes
    (C2PMSG_64-81, 58200h-58244h) and the SMU driver mailbox (58A08h-58A68h) lie above
    `VI_MAP`'s 256 KiB. Either `V9XMINI_FN_VI_MAP` takes a size, or a
@@ -149,9 +171,9 @@ alongside any phase here.
 ## Decisions for Michael
 
 1. Placement in the HAL, as above. This is a design change: a new engine
-   backend and a new shared-block field.
+   backend and a new shared-block field. **Approved 2026-12-07.**
 2. The green_sardine microcode compiled into V9XHAL.DLL (about 517 KiB),
    as Carrizo's is. The alternative is files in the system directory,
-   read at load time.
+   read at load time. **Approved 2026-12-07.**
 3. Whether Phase 0's trim is worth an owner session, or the driver just
    does every step Linux does and the trim is skipped.

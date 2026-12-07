@@ -184,6 +184,14 @@ function Get-V9xHostSourceNames {
         'src\chipsets\ati\evergreen\eg_audio.c',
         # DCN 2.1 DP audio (Cezanne): the register list, no I/O.
         'src\chipsets\ati\soc15\dcn21_audio.c',
+        # Cezanne PSP: ring frames, commands, firmware cuts, no I/O.
+        'src\chipsets\ati\soc15\psp12.c',
+        # Cezanne GFXHUB: gart_enable's register list, no I/O.
+        'src\chipsets\ati\soc15\gfxhub9.c',
+        # Cezanne SDMA 4.1: Evergreen's DMA plans as SDMA packets, no I/O.
+        'src\chipsets\ati\soc15\sdma41.c',
+        # Cezanne microcode (generated from linux-firmware), data only.
+        'src\chipsets\ati\soc15\cezanne_microcode.c',
         # Evergreen async DMA: fill and copy packets, no I/O.
         'src\chipsets\ati\evergreen\eg_dma.c',
         # R6xx async DMA: fill and copy plans, no I/O.
@@ -405,6 +413,9 @@ function Get-V9xHostSourceNames {
         'tests\host\test_edid.c',
         'tests\host\test_display_audio.c',
         'tests\host\test_dcn21_audio.c',
+        'tests\host\test_psp12.c',
+        'tests\host\test_gfxhub9.c',
+        'tests\host\test_sdma41.c',
         'tests\host\test_atom_ddc.c',
         'tests\host\test_vbios_panel.c',
         'tests\host\test_mtrr.c',
