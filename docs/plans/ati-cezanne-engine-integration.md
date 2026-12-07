@@ -169,6 +169,44 @@ fallback is the measured 72 MiB, which needs a second window.
      switches, a DOS box return. The tier-0 DxDiag flicker (CPU drawing)
      is expected to change here. That expectation is untested.
 
+   **Built 2026-12-07, run-checks passes, not yet run on M-VEYK4N.**
+   - `engines\eng_soc15.c`, a new engine type `ATI_SOC15` (19). The
+     Cezanne hook claims it with SOLID_FILL and SCREEN_COPY when the
+     Phase 2 map is whole.
+   - The first validation of a session does the load:
+     - checks that the heap ends below the TMR (64 MiB) and that the
+       carve-out's GPU high half covers both the heap and the window;
+     - runs the PSP ring, SETUP_TMR, the ten LOAD_IP_FW and the ring
+       destroy, then DisableGfxOff and PowerUpSdma;
+     - records each step's status and poll count in
+       `C:\V9XDIAG\V9XS15FW.TXT`.
+   - The order differs from any one probe run: all ten images, then both
+     SMU messages, then SDMA. Boot 62 loaded SDMA0 alone before
+     PowerUpSdma; boots 63-88 loaded all ten and sent only DisableGfxOff.
+     Each half is measured; the combination is not.
+   - The outcome goes in a new shared-block word, `engine_firmware`,
+     appended after `flip_cursor`. The 16-bit side zeroes it once a
+     session; it is LOADED or FAILED, and a failure is not retried. So
+     the shared block grew by 4 bytes. The HAL and V9XDISP.DRV must come
+     from the same build, as before (the HAL checks dwSize).
+   - Every mode: SDMA0 halted, the probe's ten golden settings, its ring
+     sequence (32 KiB ring at window + 64 KiB, the read-pointer writeback
+     and fence after it), one fence, and the engine is claimed only if it
+     lands. Fences are read with HDP's read cache invalidated first, as
+     the probe did. A timeout writes `V9XS15DM.TXT` and gives the engine
+     up for the mode.
+   - The PSP's ring, command and fence buffers are now at window offsets
+     0-12 KiB, and the staging area at window + 1 MiB. They are no longer
+     at the probe's 72-73 MiB. Whether the PSP takes them there is the
+     first thing the boot shows.
+   - The microcode added 524 KiB to V9XHAL.DLL (3,472,896 bytes).
+     NOTICES.TXT names the green_sardine files. The row moved to
+     `cezanne_engine16.c` (LEAFCODE), because the longer acceleration
+     string took `_TEXT` 13 bytes over. `_TEXT` is now 57,197 bytes.
+   - The risk section's warning applies from here: once installed, the
+     PSP load runs the first time any program starts DirectDraw. The
+     owner has to be told before this build goes on the machine.
+
 4. **CP start in the HAL**: boot 88's sequence, MEC left running (the
    probe re-halted it; whether that is safe is a Phase 0 answer), and a
    SCRATCH_REG0 ring test. The engine claims nothing yet; the result goes

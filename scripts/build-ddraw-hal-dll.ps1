@@ -220,6 +220,13 @@ $sources = @(
     "src\display32\engines\eng_vi.c",
     "src\chipsets\ati\vi\vi_sdma.c",
     "src\chipsets\ati\vi\vi_sdma_microcode.c",
+    # The Cezanne SDMA engine: the same plans as SDMA 4.1 packets, after
+    # the PSP loads the green sardine microcode (licence in NOTICES.TXT)
+    # once a session.
+    "src\display32\engines\eng_soc15.c",
+    "src\chipsets\ati\soc15\sdma41.c",
+    "src\chipsets\ati\soc15\psp12.c",
+    "src\chipsets\ati\soc15\cezanne_microcode.c",
     # Mullins (GCN 2) runs the same engine with its own SDMA microcode.
     "src\chipsets\ati\cik\cik_sdma_microcode.c",
     # Oland (GCN 1) runs the same engine type on SI's DMA engine: the plans

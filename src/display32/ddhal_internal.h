@@ -519,6 +519,7 @@ extern const V9X_ENGINE32_OPS v9x_engine32_hsw;
 extern const V9X_ENGINE32_OPS v9x_engine32_r128;
 extern const V9X_ENGINE32_OPS v9x_engine32_eg;
 extern const V9X_ENGINE32_OPS v9x_engine32_vi;
+extern const V9X_ENGINE32_OPS v9x_engine32_soc15;
 extern const V9X_ENGINE32_OPS v9x_engine32_nv3;
 extern const V9X_ENGINE32_OPS v9x_engine32_rs690;
 extern const V9X_ENGINE32_OPS v9x_engine32_rv280;

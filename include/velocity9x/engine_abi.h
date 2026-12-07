@@ -164,6 +164,16 @@
  * (docs\decisions\2026-11-21-rv515-2d-write-probe.md, -tl-state.md).
  */
 #define V9X_DD_ENGINE_TYPE_ATI_RV515    18ul
+/*
+ * AMD Cezanne (GC 9.3, SoC15): SDMA 4.1 for DirectDraw fill and copy
+ * (engines\eng_soc15.c), its microcode and the CP's loaded through the PSP
+ * once a session (soc15\psp12.c), the SMU's DisableGfxOff and PowerUpSdma
+ * sent first. A type of its own, not ATI_VI: the microcode path, the SDMA
+ * registers and the packets' counts all differ. Every step ran from the
+ * probe V9XRNPS on M-VEYK4N (docs\decisions\2026-12-06-cezanne-psp-
+ * ring.md); the backend itself has not yet run there.
+ */
+#define V9X_DD_ENGINE_TYPE_ATI_SOC15    19ul
 
 #define V9X_DD_ENGINE_CAP_SOLID_FILL    0x00000001ul
 #define V9X_DD_ENGINE_CAP_SCREEN_COPY   0x00000002ul
