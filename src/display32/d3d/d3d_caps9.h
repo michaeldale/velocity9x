@@ -73,6 +73,10 @@ void v9x_d3d_caps9_ps20(V9X_D3D_CAPS9_TAIL *tail);
 /* MaxTextureRepeat with V9X_D3D_DX9_SIZE: 8192, the PS 3.0 list's. */
 #define V9X_D3D_CAPS9_MAX_TEXTURE_REPEAT 8192ul
 
+/* MaxVolumeExtent with V9X_D3D_DX9_VOLUME: 256, what d3d_vi.c places
+ * (V9X_D3D_VI_VOLUME_EXTENT). */
+#define V9X_D3D_CAPS9_MAX_VOLUME_EXTENT 256ul
+
 /* D3DCAPS8's PrimitiveMiscCaps with PS 2.0 claimed: with the driver-only
  * D3DPMISCCAPS_FOGINFVF, which the DirectX 9.0c runtime requires of a PS
  * 2.0 driver. It promises the fog factor per pixel apart from the

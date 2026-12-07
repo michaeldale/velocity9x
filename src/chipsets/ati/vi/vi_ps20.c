@@ -201,6 +201,8 @@
 /* dcl's sampler types (imm[2]) and texld's image TYPEs. */
 #define V9X_VI_PS20_DCL_2D     2ul
 #define V9X_VI_PS20_DCL_CUBE   3ul
+/* A volume (slice 5f5): three coordinates as they stand, the T# 3D. */
+#define V9X_VI_PS20_DCL_VOLUME 4ul
 #define V9X_VI_PS20_DMASK_RGBA 0xful
 #define V9X_VI_PS20_IDENTITY   0xe4ul   /* the swizzle .xyzw */
 #define V9X_VI_PS20_NONE       0xfffffffful
@@ -281,6 +283,7 @@ typedef struct v9x_vi_ps20_scan {
     v9x_u32 params;         /* bit p: parameter p read                 */
     v9x_u32 samplers;       /* bit N: sampler N looked up              */
     v9x_u32 cube;           /* bit N: sampler N declared a cube        */
+    v9x_u32 volume;         /* bit N: sampler N declared a volume      */
     v9x_u32 kills;
     v9x_u32 depth;
     v9x_u32 ps14;           /* a ps_1_4 program                        */
@@ -1420,10 +1423,11 @@ static void v9x_vi_ps20_texture(V9X_VI_PS20_GEN *gen,
     const V9X_SM_REG *coord = &inst->src[0];
     v9x_u32 sampler = inst->src[1].index;
     int cube = gen->sampler_type[sampler] == V9X_VI_PS20_DCL_CUBE;
+    int volume = gen->sampler_type[sampler] == V9X_VI_PS20_DCL_VOLUME;
     int biased = inst->op == V9X_SM_OP_TEX &&
                  (inst->control & V9X_SM_TEX_BIAS) != 0u;
     v9x_u32 base = biased ? V9X_VI_PS20_R_ADDR + 1ul : V9X_VI_PS20_R_ADDR;
-    v9x_u32 n = cube ? 3ul : 2ul;
+    v9x_u32 n = cube || volume ? 3ul : 2ul;
     v9x_u32 clamp = (inst->dst.mod & V9X_SM_DST_SAT) != 0u ? V9X_VI_CLAMP
                                                            : 0ul;
     v9x_u32 k;
@@ -1446,7 +1450,7 @@ static void v9x_vi_ps20_texture(V9X_VI_PS20_GEN *gen,
             v9x_vi_ps20_copy(gen, V9X_VI_PS20_R_ADDR + k,
                              v9x_vi_ps20_source(gen, coord, 0ul, k), 0ul);
         }
-        v9x_vi_ps20_copy(gen, V9X_VI_PS20_R_ADDR + (cube ? 3ul : 2ul),
+        v9x_vi_ps20_copy(gen, V9X_VI_PS20_R_ADDR + n,
                          v9x_vi_ps20_source(gen, coord, 0ul, 3ul), 0ul);
         if (cube) {
             v9x_vi_ps20_cube(gen, V9X_VI_PS20_R_ADDR);
@@ -2686,6 +2690,7 @@ static int v9x_vi_ps20_scan(const V9X_SM_PROGRAM *program,
     scan->params = 0ul;
     scan->samplers = 0ul;
     scan->cube = 0ul;
+    scan->volume = 0ul;
     scan->kills = 0ul;
     scan->depth = 0ul;
     scan->ps14 = 0ul;
@@ -2765,12 +2770,16 @@ static int v9x_vi_ps20_scan(const V9X_SM_PROGRAM *program,
             }
             if (dst->index >= V9X_VI_PS20_SAMPLERS ||
                 (inst->imm[2] != V9X_VI_PS20_DCL_2D &&
-                 inst->imm[2] != V9X_VI_PS20_DCL_CUBE)) {
-                return 0;   /* a volume sampler */
+                 inst->imm[2] != V9X_VI_PS20_DCL_CUBE &&
+                 inst->imm[2] != V9X_VI_PS20_DCL_VOLUME)) {
+                return 0;
             }
             gen->sampler_type[dst->index] = inst->imm[2];
             if (inst->imm[2] == V9X_VI_PS20_DCL_CUBE) {
                 scan->cube |= 1ul << dst->index;
+            }
+            if (inst->imm[2] == V9X_VI_PS20_DCL_VOLUME) {
+                scan->volume |= 1ul << dst->index;
             }
             continue;
         }
@@ -3893,6 +3902,7 @@ v9x_status v9x_vi_ps20_build(v9x_u32 *words, v9x_u32 capacity,
     info->params = params;
     info->samplers = looked_up;
     info->cube = scan.cube;
+    info->volume = scan.volume;
     info->windowed = gen.windows != 0ul ? 1ul : 0ul;
     info->const_windowed = gen.const_windows != 0ul ? 1ul : 0ul;
     info->position = scan.position;

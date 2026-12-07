@@ -66,6 +66,9 @@ static unsigned int failures;
 #define DCL_VOLUME 0xa0000000ul
 #define DCL(f, n) OP(31, 2), ((f) == S ? DCL_2D : DCL_REG), DST(f, n, 0xf)
 #define DCL_C(n)  OP(31, 2), DCL_CUBE, DST(S, n, 0xf)
+/* dcl_volume, slice 5f5; a type past it (5, unknown) stays refused. */
+#define DCL_V(n)  OP(31, 2), DCL_VOLUME, DST(S, n, 0xf)
+#define DCL_UNKNOWN 0xa8000000ul
 /* ps_3_0 inputs: v n declared with a D3DDECLUSAGE and its index. */
 #define DCL_IN(usage, index, n) \
     OP(31, 2), (DCL_REG | (usage) | ((v9x_u32)(index) << 16)), \
@@ -165,6 +168,7 @@ static unsigned int failures;
  * follows the descriptors, CONST_TABLE dwords in (vi_ps20.h). */
 #define TYPE_2D        9ul
 #define TYPE_CUBE      11ul
+#define TYPE_3D        10ul
 #define TABLE_LOW      0x00800000ul
 #define TABLE_HIGH     0x00000001ul
 #define CONST_AT       V9X_VI_PS20_CONST_TABLE
@@ -315,7 +319,9 @@ static void interpreter_sample(void *user, const V9X_SM_TEXREQ *req,
         texel(req->sampler, 3ul, point, bias, rgba);
         return;
     }
-    texel(req->sampler, 2ul, req->coord, bias, rgba);
+    /* A volume reads three coordinates as they stand. */
+    texel(req->sampler, req->type == 4ul ? 3ul : 2ul, req->coord, bias,
+          rgba);
 }
 
 /*
@@ -376,7 +382,12 @@ static void sim_sample(const v9x_u32 *t_sharp, const v9x_u32 *s_sharp,
     /* _l's level follows the coordinates (s t, or a cube's s t face);
      * _d's derivatives come first. */
     if (levelled) {
-        bias = a[type == TYPE_CUBE ? 3 : 2];
+        bias = a[type == TYPE_CUBE || type == TYPE_3D ? 3 : 2];
+    }
+    /* A volume's third coordinate is r as it stands. */
+    if (type == TYPE_3D) {
+        count = 3ul;
+        coords[2] = a[2];
     }
     if (graded) {
         bias = gradient_term(address[0], address[1], address[2], address[3]);
@@ -439,6 +450,7 @@ static void sim_sample(const v9x_u32 *t_sharp, const v9x_u32 *s_sharp,
         } else {
             point[0] = want->coord[0];
             point[1] = want->coord[1];
+            point[2] = want->coord[2];
         }
         for (k = 0ul; k < count; ++k) {
             if (!close_enough(coords[k], point[k], TOLERANCE)) {
@@ -504,6 +516,10 @@ static void fill_memory(void)
             if (inst->op == 31u && inst->dst.file == S &&
                 inst->dst.index == n && inst->imm[2] == 3ul) {
                 type = TYPE_CUBE;
+            }
+            if (inst->op == 31u && inst->dst.file == S &&
+                inst->dst.index == n && inst->imm[2] == 4ul) {
+                type = TYPE_3D;
             }
         }
         /* 1.4 declares no samplers: the stage's own type. */
@@ -1577,6 +1593,44 @@ static const v9x_u32 ps30_texldd[] = {
 };
 /* texldd on a cube: its gradients would need the cube's own
  * transform (refused in this slice). */
+/* Slice 5f5: a volume sampler beside a 2D one, texld plain, biased and
+ * projected (w kept positive); then ps_3_0's texldl on it, the level
+ * after the three coordinates; texldd on a volume refused, its
+ * gradients being three a direction. */
+static const v9x_u32 ps_texture_volume[] = {
+    PS(2, 0),
+    DEF(0, FHALF, F2, FM3, F1H),
+    DCL(T, 0), DCL(T, 1),
+    DCL_V(2), DCL(S, 3),
+    OP(TEX, 3), DST(R, 0, 0xf), SRC(T, 0, XYZW), SRC(S, 2, XYZW),
+    OPC(TEX, 3, 2), DST(R, 1, 0xf), SRC(T, 1, XYZW), SRC(S, 2, XYZW),
+    OP(MAD, 4), DST(R, 5, 0xf), SRC(T, 1, XYZW), SRC(C, 0, XXXX), SRC(C, 0, YYYY),
+    OPC(TEX, 3, 1), DST(R, 2, 0xf), SRC(R, 5, XYZW), SRC(S, 2, XYZW),
+    OP(TEX, 3), DST(R, 3, 0xf), SRC(R, 0, XYZW), SRC(S, 3, XYZW),
+    OP(ADD, 3), DST(R, 4, 0xf), SRC(R, 0, XYZW), SRC(R, 1, XYZW),
+    OP(MAD, 4), DST(R, 4, 0xf), SRC(R, 2, XYZW), SRC(C, 0, XXXX), SRC(R, 4, XYZW),
+    OP(SUB, 3), DST(R, 4, 0xf), SRC(R, 4, XYZW), SRC(R, 3, XYZW),
+    OP(MOV, 2), DST(OC, 0, 0xf), SRC(R, 4, XYZW),
+    END
+};
+static const v9x_u32 ps30_texldl_volume[] = {
+    PS(3, 0),
+    DCL_IN(U_TEXCOORD, 0, 0),
+    DCL_V(0),
+    OP(TEXLDL, 3), DST(R, 0, 0xf), SRC(V, 0, XYZW), SRC(S, 0, XYZW),
+    OP(MOV, 2), DST(OC, 0, 0xf), SRC(R, 0, XYZW),
+    END
+};
+static const v9x_u32 ps30_texldd_volume[] = {
+    PS(3, 0),
+    DCL_IN(U_TEXCOORD, 0, 0),
+    DCL_V(0),
+    DEF(0, FQ, FMQ, F0, F0),
+    OP(TEXLDD, 5), DST(R, 0, 0xf), SRC(V, 0, XYZW), SRC(S, 0, XYZW),
+        SRC(C, 0, XYZW), SRC(C, 0, YXZW),
+    OP(MOV, 2), DST(OC, 0, 0xf), SRC(R, 0, XYZW),
+    END
+};
 static const v9x_u32 ps30_texldd_cube[] = {
     PS(3, 0),
     DCL_IN(U_TEXCOORD, 0, 0),
@@ -1885,10 +1939,10 @@ static const v9x_u32 ps_second_target[] = {
     OP(MOV, 2), DST(OC, 1, 0xf), SRC(C, 0, XYZW),
     END
 };
-static const v9x_u32 ps_volume[] = {
+static const v9x_u32 ps_unknown_sampler[] = {
     PS(2, 0),
     DCL(T, 0),
-    OP(31, 2), DCL_VOLUME, DST(S, 0, 0xf),
+    OP(31, 2), DCL_UNKNOWN, DST(S, 0, 0xf),
     OP(TEX, 3), DST(R, 0, 0xf), SRC(T, 0, XYZW), SRC(S, 0, XYZW),
     OP(MOV, 2), DST(OC, 0, 0xf), SRC(R, 0, XYZW),
     END
@@ -2248,6 +2302,14 @@ unsigned int v9x_run_vi_ps20_tests(void)
              TOLERANCE, 0ul);
     REFUSED("ps_3_0 texldd on a cube", ps30_texldd_cube,
             V9X_STATUS_UNSUPPORTED);
+    CHECK_PS("texld volume: plain, projected, biased, beside a 2D",
+             ps_texture_volume, TOLERANCE, 0ul);
+    CHECK(last_info.volume == 0x4ul && last_info.cube == 0ul);
+    CHECK_PS("ps_3_0 texldl on a volume", ps30_texldl_volume, TOLERANCE,
+             0ul);
+    CHECK(last_info.volume == 0x1ul);
+    REFUSED("ps_3_0 texldd on a volume", ps30_texldd_volume,
+            V9X_STATUS_UNSUPPORTED);
     CHECK_PS("ps_3_0 v0[aL]: loop, rep inside, inner loop, outer again",
              ps30_rel, TOLERANCE, 0ul);
     CHECK(last_info.params == ((1ul << 2) | (1ul << 3) | (1ul << 4)));
@@ -2410,7 +2472,9 @@ unsigned int v9x_run_vi_ps20_tests(void)
             V9X_STATUS_UNSUPPORTED);
     stages14.cube = 0ul;
     REFUSED("oC1", ps_second_target, V9X_STATUS_UNSUPPORTED);
-    REFUSED("a volume sampler", ps_volume, V9X_STATUS_UNSUPPORTED);
+    /* A volume sampler is drawn since slice 5f5 (ps_texture_volume). */
+    REFUSED("an unknown sampler type", ps_unknown_sampler,
+            V9X_STATUS_UNSUPPORTED);
     test_constants();
 
     CHECK(derivatives_checked != 0ul);

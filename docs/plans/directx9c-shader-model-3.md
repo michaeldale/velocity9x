@@ -745,6 +745,12 @@ Each step names its gate. A step that touches code ends with
        - D24S8 on the Oland as Z24 plus the DB's own stencil plane; all
          eight ops, two-sided, masked CP clears; StencilCaps 1FFh.
        - V9XD9 `Stencil9` and V9XD32 T24 pass.
+     - Progress (2026-12-07): 5f5 done.
+       [`2026-12-07-ps30-caps-5f5-volumes.md`](../decisions/2026-12-07-ps30-caps-5f5-volumes.md).
+       - Volumes for pixel shaders: dcl_volume lowered, the 3D layout and
+         T#, placement with lSlicePitch, VOLUMEBLT; caps at DDI 9.
+       - V9XD9 `Volume9` passes (slices and level 1). Fixed-function
+         volumes and ADDRESSW not done.
 
 5. **Hardware vertex shaders, only if step 4 shows they are needed.**
    VS 2.0/3.0 on GCN's VS stage: declarations (71-73), multiple streams,

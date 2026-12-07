@@ -720,6 +720,12 @@ typedef struct v9x_d3d_engine_limits {
  * one-sided test that stencil_bits already publishes; claims
  * D3DSTENCILCAPS_TWOSIDED. */
 #define V9X_D3D_DX9_STENCIL 0x00000010ul
+/* VOLUME (5f5): volumes placed by create_surface with each level's
+ * lSlicePitch set, sampled by a pixel shader; claims VOLUMEMAP,
+ * MIPVOLUMEMAP and VOLUMEMAP_POW2, MaxVolumeExtent, the volume filter and
+ * address caps, D3DFORMAT_OP_VOLUMETEXTURE on every uncompressed texture
+ * format, and DDSCAPS2_VOLUME in video memory. */
+#define V9X_D3D_DX9_VOLUME  0x00000020ul
 
 /*
  * One engine's implementation.

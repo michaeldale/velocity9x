@@ -1423,6 +1423,59 @@ static void test_mip_layout(void)
                                 &total));
 }
 
+/* Slice 5f5: a volume level by level, each level's slices (its depth,
+ * halved down the chain) whole 256-byte blocks of its rows as
+ * v9x_vi_3d_mip_layout widens them, every slice of a level before the
+ * next level. A 4x4x4 A8R8G8B8 of two levels: level 0's slices 256 bytes
+ * (rows of 64), level 1's 2x2x2 at 1024 with rows widened to 128 (pitch
+ * 32). Deeper than wide, the levels follow the depth. */
+static void test_volume_layout(void)
+{
+    v9x_u32 offsets[V9X_VI_MIP_LEVELS_MAX];
+    v9x_u32 slices[V9X_VI_MIP_LEVELS_MAX];
+    v9x_u32 pitches[V9X_VI_MIP_LEVELS_MAX];
+    v9x_u32 total;
+
+    CHECK(v9x_vi_3d_volume_layout(4ul, 4ul, 4ul, 4ul, 2ul, offsets, slices,
+                                  pitches, &total));
+    CHECK(offsets[0] == 0ul && slices[0] == 256ul && pitches[0] == 16ul);
+    CHECK(offsets[1] == 1024ul && slices[1] == 256ul && pitches[1] == 32ul);
+    CHECK(total == 1536ul);
+    /* 4x4x16, five levels: depth 16, 8, 4, 2, 1. */
+    CHECK(v9x_vi_3d_volume_layout(4ul, 4ul, 4ul, 16ul, 5ul, offsets, slices,
+                                  pitches, &total));
+    CHECK(offsets[1] == 16ul * 256ul && offsets[2] == offsets[1] + 8ul * 256ul);
+    CHECK(total == offsets[4] + slices[4]);
+    /* Refused: a side not a power of two, more levels than any side
+     * allows. */
+    CHECK(!v9x_vi_3d_volume_layout(4ul, 4ul, 4ul, 3ul, 1ul, offsets, slices,
+                                   pitches, &total));
+    CHECK(!v9x_vi_3d_volume_layout(4ul, 4ul, 4ul, 16ul, 6ul, offsets, slices,
+                                   pitches, &total));
+}
+
+/* Slice 5f5's T#: TYPE 3D (10) at 31:28 and DEPTH, the slices less one,
+ * at word 4's 12:0 beside its PITCH. */
+static void test_volume_sharp(void)
+{
+    struct v9x_vi_tl_draw draw;
+    v9x_u32 sharps[V9X_VI_TEXTURE_SHARP_DWORDS];
+
+    base_tl(&draw);
+    draw.texture_low = 0x0f80e000ul;
+    draw.texture_high = 0xf4ul;
+    draw.texture_width = 4ul;
+    draw.texture_height = 4ul;
+    draw.texture_pitch = 16ul;
+    draw.texture_tile_mode_index = V9X_VI_TILE_LINEAR_ALIGNED;
+    draw.texture_volume = 1ul;
+    draw.texture_depth = 4ul;
+    v9x_vi_3d_texture_sharps(&draw, sharps);
+    CHECK((sharps[3] >> 28) == 10ul);
+    CHECK(sharps[4] == ((15ul << 13) | 3ul));
+    CHECK(sharps[5] == 0ul);
+}
+
 /* A cube as an array of six slices, level by level: T19's 8x8 A8R8G8B8
  * cube of two levels, each level's slices whole 256-byte blocks. */
 static void test_cube_layout(void)
@@ -2109,6 +2162,8 @@ unsigned int v9x_run_vi_3d_tests(void)
     test_tl_mips();
     test_mip_layout();
     test_cube_layout();
+    test_volume_layout();
+    test_volume_sharp();
     test_bc_block_offset();
     test_bc_layout();
     test_z16_tiles();

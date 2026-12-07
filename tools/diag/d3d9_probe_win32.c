@@ -207,6 +207,16 @@
 #define D9_STENCILOP_DECR 8ul
 #define D9_CMP_EQUAL 3ul
 #define D9_CMP_ALWAYS 8ul
+/* Slice 5f5: D3DPTEXTURECAPS_VOLUMEMAP 2000h, MaxVolumeExtent (24);
+ * CreateVolumeTexture (24); the volume texture's LockBox (19), UnlockBox
+ * (20) and PreLoad (9); D3DFVF_TEXCOORDSIZE3(0) 10000h. */
+#define D9_PTEXTURECAPS_VOLUMEMAP 0x00002000ul
+#define D9_CAPS_MAX_VOLUME_EXTENT 24ul
+#define DEV9_CREATE_VOLUME_TEXTURE 24
+#define VTEX9_PRELOAD 9
+#define VTEX9_LOCK_BOX 19
+#define VTEX9_UNLOCK_BOX 20
+#define D9_FVF_TEXCOORDSIZE3_0 0x00010000ul
 #define D9_PRASTERCAPS_SCISSORTEST 0x01000000ul
 #define D9_FVF_XYZRHW 0x004ul
 #define D9_FVF_DIFFUSE 0x040ul
@@ -354,6 +364,7 @@ static DWORD d9_texture_caps;
 static DWORD d9_max_texture_width;
 static DWORD d9_max_texture_repeat;
 static DWORD d9_stencil_caps;
+static DWORD d9_max_volume_extent;
 
 /* A pre-transformed vertex with one coordinate set (XYZRHW | TEX1). */
 typedef struct d9_tex_vertex {
@@ -386,6 +397,17 @@ static const DWORD d9_ps_depth_x[] = {
     0xffff0200ul,
     0x02000001ul, 0x90010800ul, 0xa000001eul,
     0x02000001ul, 0x800f0800ul, 0xa0e4001ful,
+    0x0000fffful
+};
+
+/* Slice 5f5 (dcl_volume's sampler type D3DSTT_VOLUME, 4, at 30:27):
+ *   dcl t0.xyz; dcl_volume s15; texld r0, t0, s15; mov oC0, r0 */
+static const DWORD d9_ps_volume[] = {
+    0xffff0200ul,
+    0x0200001ful, 0x80000000ul, 0xb0070000ul,
+    0x0200001ful, 0xa0000000ul, 0xa00f080ful,
+    0x03000042ul, 0x800f0000ul, 0xb0e40000ul, 0xa0e4080ful,
+    0x02000001ul, 0x800f0800ul, 0x80e40000ul,
     0x0000fffful
 };
 
@@ -526,6 +548,7 @@ static void d9_caps(D9_OBJECT *d3d)
     d9_max_texture_width = caps[D9_CAPS_MAX_TEXTURE_WIDTH];
     d9_max_texture_repeat = caps[D9_CAPS_MAX_TEXTURE_REPEAT];
     d9_stencil_caps = caps[D9_CAPS_STENCIL];
+    d9_max_volume_extent = caps[D9_CAPS_MAX_VOLUME_EXTENT];
     d9_hx("PixelShaderVersion", caps[D9_CAPS_PIXEL_SHADER_VERSION]);
     d9_hx("VertexShaderVersion", caps[D9_CAPS_VERTEX_SHADER_VERSION]);
     d9_hx("NumSimultaneousRTs", caps[D9_CAPS_NUM_SIMULTANEOUS_RTS]);
@@ -3144,6 +3167,191 @@ static int d9_stencil9(D9_OBJECT *device)
     return pass;
 }
 
+/* D3DLOCKED_BOX (d3d9types.h). */
+typedef struct d9_locked_box {
+    INT row_pitch;
+    INT slice_pitch;
+    void *bits;
+} D9_LOCKED_BOX;
+
+typedef HRESULT (WINAPI *d9_create_volume_fn)(D9_OBJECT *, UINT, UINT, UINT,
+                                              UINT, DWORD, DWORD, DWORD,
+                                              D9_OBJECT **, void *);
+typedef HRESULT (WINAPI *d9_lock_box_fn)(D9_OBJECT *, UINT, D9_LOCKED_BOX *,
+                                         const void *, DWORD);
+typedef HRESULT (WINAPI *d9_unlock_box_fn)(D9_OBJECT *, UINT);
+typedef void (WINAPI *d9_preload_fn)(D9_OBJECT *);
+
+/*
+ * A managed A8R8G8B8 volume of side x side x side and levels levels,
+ * level n's slice k red k x 40h plus green n x 40h; 0 when it cannot be
+ * made or filled.
+ */
+static D9_OBJECT *d9_volume_texture(D9_OBJECT *device, UINT side,
+                                    UINT levels)
+{
+    D9_OBJECT *volume = 0;
+    D9_LOCKED_BOX box;
+    HRESULT hr;
+    UINT level;
+    UINT x;
+    UINT y;
+    UINT z;
+    UINT s;
+
+    hr = ((d9_create_volume_fn)device->vtbl[DEV9_CREATE_VOLUME_TEXTURE])(
+        device, side, side, side, levels, 0ul, D9_FMT_A8R8G8B8,
+        D9_POOL_MANAGED, &volume, 0);
+    d9_hx("Volume9CreateHr", (DWORD)hr);
+    if (hr != 0 || volume == 0) {
+        return 0;
+    }
+    for (level = 0u; level < levels; ++level) {
+        s = side >> level;
+        s = s != 0u ? s : 1u;
+        d9_zero(&box, sizeof(box));
+        hr = ((d9_lock_box_fn)volume->vtbl[VTEX9_LOCK_BOX])(volume, level,
+                                                            &box, 0, 0ul);
+        if (hr != 0 || box.bits == 0) {
+            d9_hx("Volume9LockHr", (DWORD)hr);
+            d9_release(volume);
+            return 0;
+        }
+        for (z = 0u; z < s; ++z) {
+            for (y = 0u; y < s; ++y) {
+                DWORD *row = (DWORD *)((BYTE *)box.bits +
+                                       (INT)z * box.slice_pitch +
+                                       (INT)y * box.row_pitch);
+
+                for (x = 0u; x < s; ++x) {
+                    row[x] = 0xff000000ul | ((DWORD)(z * 0x40u) << 16) |
+                             ((DWORD)(level * 0x40u) << 8);
+                }
+            }
+        }
+        ((d9_unlock_box_fn)volume->vtbl[VTEX9_UNLOCK_BOX])(volume, level);
+    }
+    ((d9_preload_fn)volume->vtbl[VTEX9_PRELOAD])(volume);
+    return volume;
+}
+
+/* A 64 x 64 quad whose third coordinate runs from 0 at the left to 1 at
+ * the right, u from 0 to 16 (a texel a pixel of a 4-wide level 0,
+ * wrapped, so the LOD is 0 and a bias picks the level; with u still the
+ * LOD was w's alone, -4, and a bias of 1 read level 0), v 0.5, through
+ * the shader (sampler 15); the slice centres x 8, 24, 40, 56 against
+ * want[]. */
+static int d9_volume_case(D9_OBJECT *device, D9_OBJECT *shader,
+                          const char *key, const DWORD *want)
+{
+    static const UINT x[4] = { 8u, 24u, 40u, 56u };
+    static const UINT y[4] = { 32u, 32u, 32u, 32u };
+    D9_TEX4_VERTEX v[6];
+    DWORD argb[4];
+    char line[48];
+    int pass = 1;
+    int i;
+
+    for (i = 0; i < 6; ++i) {
+        v[i].z = 0.5f;
+        v[i].rhw = 1.0f;
+        v[i].s = 0.5f;
+        v[i].t = 0.5f;
+        v[i].q = 1.0f;
+    }
+    v[0].x = 0.0f;  v[0].y = 0.0f;  v[0].r = 0.0f; v[0].s = 0.0f;
+    v[1].x = 64.0f; v[1].y = 0.0f;  v[1].r = 1.0f; v[1].s = 16.0f;
+    v[2].x = 0.0f;  v[2].y = 64.0f; v[2].r = 0.0f; v[2].s = 0.0f;
+    v[3] = v[1];
+    v[4].x = 64.0f; v[4].y = 64.0f; v[4].r = 1.0f; v[4].s = 16.0f;
+    v[5] = v[2];
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, shader);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(
+        device, D9_FVF_XYZRHW | D9_FVF_TEX1 | D9_FVF_TEXCOORDSIZE4_0);
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 2u, v, sizeof(D9_TEX4_VERTEX));
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    if (!d9_read(device, key, 4ul, x, y, argb)) {
+        d9_line(key, "FORMAT");
+        return 0;
+    }
+    for (i = 0; i < 4; ++i) {
+        wsprintfA(line, "%sPixel%d", key, i);
+        d9_hx(line, argb[i]);
+        pass = d9_matches(argb[i], want[i]) && pass;
+    }
+    d9_line(key, pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/*
+ * Slice 5f5: a 4 x 4 x 4 A8R8G8B8 volume, slice k red k x 40h, read
+ * point-filtered across its depth under a dcl_volume ps_2_0 shader: the
+ * four slices in order. Then a two-level 4 x 4 x 4 (level 1's green 40h)
+ * biased 1: level 1's two slices, green 40h each. 1 when right, or
+ * skipped (not claimed, or no PS 2.0).
+ */
+static int d9_volume9(D9_OBJECT *device)
+{
+    static const DWORD slices[4] = {
+        0xff000000ul, 0xff400000ul, 0xff800000ul, 0xffc00000ul
+    };
+    static const DWORD level1[4] = {
+        0xff004000ul, 0xff004000ul, 0xff404000ul, 0xff404000ul
+    };
+    d9_sampler_fn set = (d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE];
+    D9_OBJECT *shader = 0;
+    D9_OBJECT *volume;
+    D9_OBJECT *chain;
+    HRESULT hr;
+    int pass = 1;
+
+    if ((d9_texture_caps & D9_PTEXTURECAPS_VOLUMEMAP) == 0ul ||
+        d9_max_volume_extent < 4ul || d9_ps_version < D9_PS_2_0) {
+        d9_line("Volume9", "SKIP-NOT-CLAIMED");
+        return 1;
+    }
+    d9_line("Stage", "volume9");
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, d9_ps_volume, &shader);
+    d9_hx("Volume9PsCreateHr", (DWORD)hr);
+    volume = d9_volume_texture(device, 4u, 1u);
+    chain = d9_volume_texture(device, 4u, 2u);
+    if (hr != 0 || shader == 0 || volume == 0 || chain == 0) {
+        d9_line("Volume9", "NO-SHADER-OR-TEXTURE");
+        d9_release(shader);
+        d9_release(volume);
+        d9_release(chain);
+        return 0;
+    }
+    /* W follows U here (VolumeTextureAddressCaps without INDEPENDENTUV):
+     * WRAP on both, w kept inside [0, 1). */
+    set(device, 15ul, D9_SAMP_ADDRESSU, D9_TADDRESS_WRAP);
+    set(device, 15ul, D9_SAMP_ADDRESSV, D9_TADDRESS_CLAMP);
+    set(device, 15ul, 3ul /* D3DSAMP_ADDRESSW */, D9_TADDRESS_WRAP);
+    set(device, 15ul, D9_SAMP_MINFILTER, D9_TEXF_POINT);
+    set(device, 15ul, D9_SAMP_MAGFILTER, D9_TEXF_POINT);
+    set(device, 15ul, D9_SAMP_MIPFILTER, D9_TEXF_POINT);
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul,
+                                                         volume);
+    pass = d9_volume_case(device, shader, "Volume9PsSlices", slices) && pass;
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul, chain);
+    set(device, 15ul, D9_SAMP_MIPMAPLODBIAS, d9_float_bits(1.0f));
+    pass = d9_volume_case(device, shader, "Volume9PsLevel1", level1) && pass;
+    set(device, 15ul, D9_SAMP_MIPMAPLODBIAS, 0ul);
+    set(device, 15ul, D9_SAMP_MIPFILTER, D9_TEXF_NONE);
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul, 0);
+    d9_release(shader);
+    d9_release(volume);
+    d9_release(chain);
+    d9_line("Volume9", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
 /* A second windowed HAL device beside the first, its own window at x;
  * 0 when it cannot be made. */
 static D9_OBJECT *d9_second_device(D9_OBJECT *d3d, HWND *window)
@@ -3590,6 +3798,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_sampler9(device) && pass;
     pass = d9_size9(device) && pass;
     pass = d9_stencil9(device) && pass;
+    pass = d9_volume9(device) && pass;
     pass = d9_contexts(d3d, device) && pass;
     pass = d9_vs20_outputs(device) && pass;
     pass = d9_sm3_outputs(device) && pass;

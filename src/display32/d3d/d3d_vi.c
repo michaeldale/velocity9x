@@ -138,9 +138,9 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_oland_limits = {
     /* stencil_bits: D24S8's stencil plane beside the Z24 (slice 5f4,
      * V9X_D3D_VI_STENCIL_OFFSET) */
     8ul,
-    /* dx9_features: slices 5f1, 5f2, 5f3, 5f3b, 5f4 */
+    /* dx9_features: slices 5f1, 5f2, 5f3, 5f3b, 5f4, 5f5 */
     V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER |
-        V9X_D3D_DX9_SIZE | V9X_D3D_DX9_STENCIL
+        V9X_D3D_DX9_SIZE | V9X_D3D_DX9_STENCIL | V9X_D3D_DX9_VOLUME
 };
 
 /* The T# data format of a texture format the sampler reads, or UNKNOWN. */
@@ -572,6 +572,35 @@ static const V9X_D3D_VI_CUBE *v9x_d3d_vi_cube_at(DWORD offset)
     return 0;
 }
 
+/*
+ * Volumes (slice 5f5), remembered as cubes are: level 0's offset, its
+ * depth and the chain's levels, so a texture there samples as a volume.
+ * MaxVolumeExtent's side, 256: the claim, well inside the T#'s 8192.
+ */
+#define V9X_D3D_VI_VOLUMES       64ul
+#define V9X_D3D_VI_VOLUME_EXTENT 256ul
+
+typedef struct v9x_d3d_vi_volume {
+    DWORD base;                 /* level 0's offset; 0 for a free slot */
+    DWORD depth;
+    DWORD levels;
+} V9X_D3D_VI_VOLUME;
+
+static V9X_D3D_VI_VOLUME v9x_d3d_vi_volumes[V9X_D3D_VI_VOLUMES];
+
+/* The placed volume whose level 0 is at offset, or null. */
+static V9X_D3D_VI_VOLUME *v9x_d3d_vi_volume_at(DWORD offset)
+{
+    DWORD n;
+
+    for (n = 0ul; offset != 0ul && n < V9X_D3D_VI_VOLUMES; ++n) {
+        if (v9x_d3d_vi_volumes[n].base == offset) {
+            return &v9x_d3d_vi_volumes[n];
+        }
+    }
+    return 0;
+}
+
 /* A surface's DDSCAPS2, from its DDRAWI_DDRAWSURFACE_MORE; the runtime's
  * own halves are live while CreateSurface runs. */
 static DWORD v9x_d3d_vi_caps2(const V9X_DD_SURFACE_LCL *surface)
@@ -706,6 +735,7 @@ static void v9x_d3d_vi_resolve_texture(const V9X_R3D_TEXTURE *sampler,
         (const V9X_DD_SURFACE_LCL *)sampler->object;
     const V9X_D3D_VI_CUBE *cube;
     const V9X_D3D_VI_CHAIN *chain;
+    const V9X_D3D_VI_VOLUME *volume;
     DWORD bytes = 0ul;
     DWORD has_alpha = 0ul;
     DWORD snorm = 0ul;
@@ -716,6 +746,8 @@ static void v9x_d3d_vi_resolve_texture(const V9X_R3D_TEXTURE *sampler,
     texture->key = 0ul;
     texture->cube = 0ul;
     texture->snorm = 0ul;
+    texture->volume = 0ul;
+    texture->depth = 0ul;
     if (surface == 0 || surface->lpGbl == 0 ||
         (surface->ddsCaps & V9X_DDSCAPS_TEXTURE) == 0ul ||
         (surface->ddsCaps & V9X_DDSCAPS_SYSTEMMEMORY) != 0ul ||
@@ -757,6 +789,14 @@ static void v9x_d3d_vi_resolve_texture(const V9X_R3D_TEXTURE *sampler,
     if (cube != 0) {
         texture->cube = 1ul;
         texture->levels = cube->levels;
+        return;
+    }
+    /* A volume (slice 5f5): its depth and levels from the placement. */
+    volume = v9x_d3d_vi_volume_at(offset);
+    if (volume != 0) {
+        texture->volume = 1ul;
+        texture->depth = volume->depth;
+        texture->levels = volume->levels;
         return;
     }
     chain = v9x_d3d_vi_chain_at(offset);
@@ -1478,6 +1518,8 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
     none.levels = 1ul;
     none.cube = 0ul;
     none.snorm = 0ul;
+    none.volume = 0ul;
+    none.depth = 0ul;
     reason = v9x_d3d_vi_map_draw(&v9x_d3d_vi_ps_plain, &none, 0, high,
                                  heap_low, v9x_d3d_vi_depth_bytes(draw),
                                  &state, 0, &ps, &built);
@@ -1503,6 +1545,10 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
         v9x_d3d_vi_resolve_texture(&shader->texture[stage], &resolved);
         reason = v9x_d3d_vi_map_shader_unit(&shader->texture[stage],
                                             &resolved, high, heap_low, &unit);
+        /* 1.1's lookups take two coordinates: no volume (slice 5f5). */
+        if (reason == V9X_D3D_VI_REFUSE_NONE && resolved.volume != 0ul) {
+            reason = V9X_D3D_VI_REFUSE_TEXTURE_SHAPE;
+        }
         if (reason != V9X_D3D_VI_REFUSE_NONE) {
             v9x_d3d_vi_count_refusal(draw, reason);
             V9X_TIME_END(V9X_TIME_DECODE, started);
@@ -1652,6 +1698,7 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
 #define V9X_D3D_VI_PS9_ENTRIES   8ul
 #define V9X_D3D_VI_PS9_CHUNK     128ul
 #define V9X_D3D_VI_PS9_DCL_CUBE  3ul
+#define V9X_D3D_VI_PS9_DCL_VOLUME 4ul
 
 typedef struct v9x_d3d_vi_ps9_entry {
     const V9X_SM_PROGRAM *program;      /* null: an empty entry */
@@ -1781,16 +1828,18 @@ static int v9x_d3d_vi_ps9_lookup1x(v9x_u32 op)
     }
 }
 
-/* The samplers the program declares, and which of them as cubes; for a
- * 1.x program, the stages its lookups sample (their destinations'
- * numbers), their type left to the textures. */
+/* The samplers the program declares, and which of them as cubes and as
+ * volumes (slice 5f5); for a 1.x program, the stages its lookups sample
+ * (their destinations' numbers), their type left to the textures. */
 static void v9x_d3d_vi_ps9_declared(const V9X_SM_PROGRAM *program,
-                                    DWORD *declared, DWORD *cubes)
+                                    DWORD *declared, DWORD *cubes,
+                                    DWORD *volumes)
 {
     DWORD i;
 
     *declared = 0ul;
     *cubes = 0ul;
+    *volumes = 0ul;
     for (i = 0ul; i < program->count; ++i) {
         const V9X_SM_INST *inst = &program->inst[i];
 
@@ -1809,6 +1858,9 @@ static void v9x_d3d_vi_ps9_declared(const V9X_SM_PROGRAM *program,
         *declared |= 1ul << inst->dst.index;
         if (inst->imm[2] == V9X_D3D_VI_PS9_DCL_CUBE) {
             *cubes |= 1ul << inst->dst.index;
+        }
+        if (inst->imm[2] == V9X_D3D_VI_PS9_DCL_VOLUME) {
+            *volumes |= 1ul << inst->dst.index;
         }
     }
 }
@@ -1832,6 +1884,7 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     DWORD heap_low;
     DWORD declared;
     DWORD cubes;
+    DWORD volumes;
     DWORD unbound = 0ul;
     DWORD sampler;
     DWORD index;
@@ -1868,6 +1921,8 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     none.levels = 1ul;
     none.cube = 0ul;
     none.snorm = 0ul;
+    none.volume = 0ul;
+    none.depth = 0ul;
     reason = v9x_d3d_vi_map_draw(&v9x_d3d_vi_ps_plain, &none, 0, high,
                                  heap_low, v9x_d3d_vi_depth_bytes(draw),
                                  &state, 0, &ps, &built);
@@ -1882,7 +1937,7 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     for (index = 0ul; index < V9X_VI_PS20_TABLE_DWORDS; ++index) {
         v9x_d3d_vi_ps9_table[index] = 0ul;
     }
-    v9x_d3d_vi_ps9_declared(shader->program, &declared, &cubes);
+    v9x_d3d_vi_ps9_declared(shader->program, &declared, &cubes, &volumes);
     v9x_d3d_vi_border_reset();
     for (sampler = 0ul; sampler < V9X_R3D_SHADER9_SAMPLERS; ++sampler) {
         if ((declared & (1ul << sampler)) == 0ul) {
@@ -1899,7 +1954,11 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
         if (ps1x && resolved.cube != 0ul) {
             cubes |= 1ul << sampler;    /* 1.x: the texture decides */
         }
-        if ((resolved.cube != 0ul) != ((cubes & (1ul << sampler)) != 0ul)) {
+        /* A volume where the program declares one, and only there
+         * (slice 5f5): a 1.x program declares none. */
+        if ((resolved.cube != 0ul) != ((cubes & (1ul << sampler)) != 0ul) ||
+            (resolved.volume != 0ul) !=
+                ((volumes & (1ul << sampler)) != 0ul)) {
             v9x_d3d_vi_count_refusal(draw, V9X_D3D_VI_REFUSE_STATE);
             V9X_TIME_END(V9X_TIME_DECODE, started);
             return 0;
@@ -2316,6 +2375,97 @@ int v9x_d3d_vi_color_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
     return V9X_BLT_DONE;
 }
 
+/* A surface's volume depth, ddsCapsEx.dwCaps4 in its
+ * DDRAWI_DDRAWSURFACE_MORE (slice 5f5); 0 when unreadable. */
+static DWORD v9x_d3d_vi_volume_depth(const V9X_DD_SURFACE_LCL *surface)
+{
+    const BYTE *more;
+
+    if (surface->lpSurfMore == 0ul) {
+        return 0ul;
+    }
+    more = (const BYTE *)surface->lpSurfMore;
+    if (IsBadReadPtr(more, V9X_DD_SURFACE_MORE_CAPS4 + 4ul)) {
+        return 0ul;
+    }
+    return *(const DWORD *)(more + V9X_DD_SURFACE_MORE_CAPS4);
+}
+
+/*
+ * A video-memory volume (slice 5f5), placed whole in
+ * v9x_vi_3d_volume_layout's order: the runtime hands the chain as one
+ * list, level 0 first, each level its width and height with its depth in
+ * dwCaps4 (the 4570, 2026-12-07). Each level's lSlicePitch (dwBlockSizeY)
+ * is set to its slice's bytes, which the core's VOLUMEBLT copies by.
+ * Remembered by level 0's offset. Declined, for DirectDraw to place, when
+ * the format is DXT, a side is not a power of two, the levels do not
+ * halve, or no slot is free; such a volume is not sampled as one.
+ */
+static DWORD v9x_d3d_vi_create_volume(V9X_DDHAL_CREATESURFACEDATA *data,
+                                      DWORD format, DWORD bytes)
+{
+    V9X_DD_SURFACE_LCL **list = (V9X_DD_SURFACE_LCL **)data->lplpSList;
+    v9x_u32 offsets[V9X_VI_MIP_LEVELS_MAX];
+    v9x_u32 slices[V9X_VI_MIP_LEVELS_MAX];
+    v9x_u32 pitches[V9X_VI_MIP_LEVELS_MAX];
+    v9x_u32 total;
+    V9X_D3D_VI_VOLUME *slot = 0;
+    DWORD width = (DWORD)list[0]->lpGbl->wWidth;
+    DWORD height = (DWORD)list[0]->lpGbl->wHeight;
+    DWORD depth = v9x_d3d_vi_volume_depth(list[0]);
+    DWORD levels = data->dwSCnt;
+    DWORD w = width;
+    DWORD h = height;
+    DWORD d = depth;
+    DWORD level;
+    DWORD base;
+
+    if (V9X_VI_IMG_FORMAT_IS_BC(format) || depth == 0ul ||
+        depth > V9X_D3D_VI_VOLUME_EXTENT ||
+        width > V9X_D3D_VI_VOLUME_EXTENT ||
+        height > V9X_D3D_VI_VOLUME_EXTENT ||
+        !v9x_vi_3d_volume_layout(bytes, width, height, depth, levels,
+                                 offsets, slices, pitches, &total)) {
+        return V9X_DDHAL_DRIVER_NOTHANDLED;
+    }
+    for (level = 0ul; level < levels; ++level) {
+        const V9X_DD_SURFACE_LCL *member = list[level];
+
+        if (member == 0 || member->lpGbl == 0 ||
+            (member->ddsCaps & V9X_DDSCAPS_SYSTEMMEMORY) != 0ul ||
+            (DWORD)member->lpGbl->wWidth != w ||
+            (DWORD)member->lpGbl->wHeight != h ||
+            v9x_d3d_vi_volume_depth(member) != d) {
+            return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
+        pitches[level] *= bytes;
+        w = w > 1ul ? w >> 1 : 1ul;
+        h = h > 1ul ? h >> 1 : 1ul;
+        d = d > 1ul ? d >> 1 : 1ul;
+    }
+    for (level = 0ul; level < V9X_D3D_VI_VOLUMES; ++level) {
+        if (v9x_d3d_vi_volumes[level].base == 0ul) {
+            slot = &v9x_d3d_vi_volumes[level];
+            break;
+        }
+    }
+    if (slot == 0 ||
+        v9x_d3d_place_chain(data, V9X_D3D_VI_SURFACE_ALIGN, total, offsets,
+                            pitches, &base) != 0ul) {
+        return V9X_DDHAL_DRIVER_NOTHANDLED;
+    }
+    for (level = 0ul; level < levels; ++level) {
+        list[level]->lpGbl->dwBlockSizeY = slices[level];
+    }
+    slot->base = base;
+    slot->depth = depth;
+    slot->levels = levels;
+    ++v9x_hal->d3d_diagnostics.texture_placed;
+    v9x_hal->d3d_diagnostics.texture_placed_bytes += total;
+    data->ddRVal = V9X_DD_OK;
+    return V9X_DDHAL_DRIVER_HANDLED;
+}
+
 /*
  * A video-memory cube, placed whole in v9x_vi_3d_cube_layout's order (the
  * note above v9x_d3d_vi_cubes): six square faces of equal levels, +X's top
@@ -2522,6 +2672,9 @@ static DWORD v9x_d3d_vi_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
         format = v9x_d3d_vi_format_of(surface, &bytes, &has_alpha, &snorm);
         if (format == V9X_D3D_VI_TEXTURE_UNKNOWN) {
             return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
+        if ((v9x_d3d_vi_caps2(surface) & V9X_DDSCAPS2_VOLUME) != 0ul) {
+            return v9x_d3d_vi_create_volume(data, format, bytes);
         }
         if ((v9x_d3d_vi_caps2(surface) & V9X_DDSCAPS2_CUBEMAP) != 0ul) {
             return v9x_d3d_vi_create_cube(data, format, bytes);
@@ -2944,6 +3097,7 @@ static void v9x_d3d_vi_destroy_surface(V9X_DDHAL_DESTROYSURFACEDATA *data)
                                                  : 0xfffffffful;
     if (v9x_d3d_place_release(data, V9X_D3D_VI_SURFACE_ALIGN)) {
         V9X_D3D_VI_CHAIN *chain = v9x_d3d_vi_chain_at(offset);
+        V9X_D3D_VI_VOLUME *volume = v9x_d3d_vi_volume_at(offset);
 
         for (n = 0ul; n < V9X_D3D_VI_CUBES; ++n) {
             if (v9x_d3d_vi_cubes[n].base == offset) {
@@ -2952,6 +3106,9 @@ static void v9x_d3d_vi_destroy_surface(V9X_DDHAL_DESTROYSURFACEDATA *data)
         }
         if (chain != 0) {
             chain->base = 0ul;
+        }
+        if (volume != 0) {
+            volume->base = 0ul;
         }
     }
 }

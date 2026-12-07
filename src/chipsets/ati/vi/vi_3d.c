@@ -256,6 +256,10 @@
  * LAST_ARRAY 25:13), DEPTH 0 for one cube (radeonsi's
  * si_make_texture_descriptor). */
 #define VI_IMG_TYPE_CUBE            11ul
+/* A volume (slice 5f5): SQ_RSRC_IMG_3D, its slices less one in word 4's
+ * DEPTH, 12:0 (Mesa's sid.h). */
+#define VI_IMG_TYPE_3D              10ul
+#define VI_IMG_DEPTH_MASK           0x00001ffful
 #define VI_IMG_LAST_ARRAY_SHIFT     13u
 #define VI_IMG_NUM_FORMAT_SNORM     1ul
 /* A signed texture in memory order: U V W Q as X Y Z W, or U V as X Y
@@ -962,6 +966,55 @@ int v9x_vi_3d_bc_layout(v9x_u32 block_bytes, v9x_u32 width, v9x_u32 height,
     return 1;
 }
 
+int v9x_vi_3d_volume_layout(v9x_u32 bytes_per_texel, v9x_u32 width,
+                            v9x_u32 height, v9x_u32 depth, v9x_u32 levels,
+                            v9x_u32 *offsets, v9x_u32 *slices,
+                            v9x_u32 *pitches, v9x_u32 *total_bytes)
+{
+    v9x_u32 longest = width;
+    v9x_u32 possible = 1ul;
+    v9x_u32 offset = 0ul;
+    v9x_u32 level;
+    v9x_u32 row;
+    v9x_u32 w = width;
+    v9x_u32 h = height;
+    v9x_u32 d = depth;
+
+    if (height > longest) {
+        longest = height;
+    }
+    if (depth > longest) {
+        longest = depth;
+    }
+    while (longest > 1ul) {
+        longest >>= 1;
+        ++possible;
+    }
+    if ((bytes_per_texel != 2ul && bytes_per_texel != 4ul) ||
+        !v9x_vi_3d_power_of_two(width) || !v9x_vi_3d_power_of_two(height) ||
+        !v9x_vi_3d_power_of_two(depth) || levels == 0ul ||
+        levels > V9X_VI_MIP_LEVELS_MAX || levels > possible) {
+        return 0;
+    }
+    /* Each level's rows as v9x_vi_3d_mip_layout lays a 2D level's. */
+    for (level = 0ul; level < levels; ++level) {
+        row = (w * bytes_per_texel + VI_MIP_ROW_ALIGN - 1ul) &
+              ~(VI_MIP_ROW_ALIGN - 1ul);
+        while (((row * h) & (VI_MIP_LEVEL_ALIGN - 1ul)) != 0ul) {
+            row += VI_MIP_ROW_ALIGN;
+        }
+        offsets[level] = offset;
+        pitches[level] = row / bytes_per_texel;
+        slices[level] = row * h;
+        offset += slices[level] * d;
+        w = w > 1ul ? w >> 1 : 1ul;
+        h = h > 1ul ? h >> 1 : 1ul;
+        d = d > 1ul ? d >> 1 : 1ul;
+    }
+    *total_bytes = offset;
+    return 1;
+}
+
 int v9x_vi_3d_cube_layout(v9x_u32 bytes_per_texel, v9x_u32 side,
                           v9x_u32 levels, v9x_u32 *offsets, v9x_u32 *slices,
                           v9x_u32 *pitches, v9x_u32 *total_bytes)
@@ -1140,9 +1193,14 @@ static void v9x_vi_3d_texture_descriptors(const struct v9x_vi_tl_draw *draw,
              ((draw->texture_last_level & 0xful) << 16) |
              ((draw->texture_tile_mode_index & 0x1ful) << 20) |
              (draw->texture_last_level != 0ul ? VI_IMG_POW2_PAD : 0ul) |
-             ((draw->texture_cube != 0ul ? VI_IMG_TYPE_CUBE
-                                         : VI_IMG_TYPE_2D) << 28);
+             ((draw->texture_cube != 0ul
+                   ? VI_IMG_TYPE_CUBE
+                   : (draw->texture_volume != 0ul ? VI_IMG_TYPE_3D
+                                                  : VI_IMG_TYPE_2D)) << 28);
     out[4] = (draw->texture_pitch - 1ul) << 13;
+    if (draw->texture_volume != 0ul && draw->texture_depth != 0ul) {
+        out[4] |= (draw->texture_depth - 1ul) & VI_IMG_DEPTH_MASK;
+    }
     if (draw->texture_cube != 0ul) {
         out[5] = (V9X_VI_CUBE_FACES - 1ul) << VI_IMG_LAST_ARRAY_SHIFT;
     }

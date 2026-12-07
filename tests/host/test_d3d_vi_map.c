@@ -57,6 +57,8 @@ static void base_texture(V9X_R3D_DRAW *draw, V9X_D3D_VI_TEXTURE *texture)
     texture->levels = 1ul;
     texture->cube = 0ul;
     texture->snorm = 0ul;
+    texture->volume = 0ul;
+    texture->depth = 0ul;
 }
 
 static struct v9x_vi_d3d_ps built;
@@ -761,6 +763,40 @@ static void test_stencil(void)
     CHECK(map(&draw, 0, 2ul, &out, &ps) == V9X_D3D_VI_REFUSE_STENCIL);
 }
 
+/* 5f5: a volume a shader samples gets the 3D T# with its depth; a
+ * fixed-function unit refuses one, as it refuses a cube. */
+static void test_volume_unit(void)
+{
+    V9X_R3D_DRAW draw;
+    V9X_D3D_VI_TEXTURE texture;
+    struct v9x_vi_tl_draw unit;
+    struct v9x_vi_tl_draw out;
+    v9x_u32 ps;
+
+    base_draw(&draw);
+    base_texture(&draw, &texture);
+    draw.texture.op = 0ul;
+    texture.width = 4ul;
+    texture.height = 4ul;
+    texture.pitch_texels = 16ul;
+    texture.volume = 1ul;
+    texture.depth = 4ul;
+    CHECK(v9x_d3d_vi_map_shader_unit(&draw.texture, &texture, HEAP_HIGH,
+                                     HEAP_LOW, &unit) ==
+          V9X_D3D_VI_REFUSE_NONE);
+    CHECK(unit.texture_volume == 1ul && unit.texture_depth == 4ul &&
+          unit.texture_cube == 0ul);
+    draw.texture.op = V9X_R3D_TEXOP_MODULATE;
+    CHECK(map(&draw, &texture, 0ul, &out, &ps) ==
+          V9X_D3D_VI_REFUSE_TEXTURE_SHAPE);
+    texture.volume = 0ul;
+    texture.depth = 0ul;
+    CHECK(v9x_d3d_vi_map_shader_unit(&draw.texture, &texture, HEAP_HIGH,
+                                     HEAP_LOW, &unit) ==
+          V9X_D3D_VI_REFUSE_NONE);
+    CHECK(unit.texture_volume == 0ul);
+}
+
 /* 5f3b: textures up to 4096 a side, a 4096-wide chain's 13 levels;
  * past that refused. */
 static void test_texture_4k(void)
@@ -1282,6 +1318,7 @@ unsigned int v9x_run_d3d_vi_map_tests(void)
     test_sampler9();
     test_texture_4k();
     test_stencil();
+    test_volume_unit();
     test_built();
     test_decal_alpha_and_opaque();
     test_modulate_texel_alpha();

@@ -320,6 +320,11 @@ struct v9x_vi_tl_draw {
     v9x_u32 stencil_bf_fail;
     v9x_u32 stencil_bf_zfail;
     v9x_u32 stencil_bf_pass;
+    /* APPENDED for slice 5f5; zero keeps the meaning above. Nonzero
+     * texture_volume: a volume of texture_depth slices at level 0, laid
+     * out as v9x_vi_3d_volume_layout puts it (T# TYPE 3D, DEPTH). */
+    v9x_u32 texture_volume;
+    v9x_u32 texture_depth;
 };
 
 /*
@@ -414,6 +419,21 @@ int v9x_vi_3d_bc_layout(v9x_u32 block_bytes, v9x_u32 width, v9x_u32 height,
 #define V9X_VI_IMG_FORMAT_BC3       0x25ul
 #define V9X_VI_IMG_FORMAT_IS_BC(f) \
     ((f) >= V9X_VI_IMG_FORMAT_BC1 && (f) <= V9X_VI_IMG_FORMAT_BC3)
+/*
+ * A linear-aligned volume of width x height x depth and `levels` levels
+ * (slice 5f5): each level's rows as v9x_vi_3d_mip_layout lays them
+ * (whole 64 bytes, widened until a slice is whole 256-byte blocks), its
+ * depth halved down the chain to 1, every slice of a level before the
+ * next level, slice s of level n at offsets[n] + s * slices[n]. The
+ * cube's order with the depth for the six faces; on the Oland as V9XD9's
+ * Volume9 measured it. Power-of-two sides only, levels as many as the
+ * largest side allows. Per level: offsets[] and slices[] in bytes,
+ * pitches[] in texels; nonzero on success.
+ */
+int v9x_vi_3d_volume_layout(v9x_u32 bytes_per_texel, v9x_u32 width,
+                            v9x_u32 height, v9x_u32 depth, v9x_u32 levels,
+                            v9x_u32 *offsets, v9x_u32 *slices,
+                            v9x_u32 *pitches, v9x_u32 *total_bytes);
 int v9x_vi_3d_cube_layout(v9x_u32 bytes_per_texel, v9x_u32 side,
                           v9x_u32 levels, v9x_u32 *offsets, v9x_u32 *slices,
                           v9x_u32 *pitches, v9x_u32 *total_bytes);

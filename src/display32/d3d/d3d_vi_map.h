@@ -61,6 +61,11 @@ typedef struct v9x_d3d_vi_texture {
      * either; the fixed-function map refuses both. */
     v9x_u32 cube;
     v9x_u32 snorm;
+    /* Slice 5f5: a volume the engine placed, depth slices at level 0,
+     * laid out by v9x_vi_3d_volume_layout. Only a pixel shader samples
+     * one. */
+    v9x_u32 volume;
+    v9x_u32 depth;
 } V9X_D3D_VI_TEXTURE;
 
 /*

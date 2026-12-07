@@ -202,6 +202,9 @@ struct v9x_vi_ps20_info {
     /* The table's dwords from s0:s1 the program reads: TABLE_DWORDS, or
      * TABLE30_DWORDS for a 3.0 program that reads c32 or above. */
     v9x_u32 table_dwords;
+    /* Slice 5f5: bit N, sampler N is declared a volume (three
+     * coordinates, a 3D T#); texldd refuses one. */
+    v9x_u32 volume;
 };
 
 /* The constant table's c0-c31 for program over the application's

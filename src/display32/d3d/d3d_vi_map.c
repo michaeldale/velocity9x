@@ -485,7 +485,7 @@ static v9x_u32 v9x_d3d_vi_map_unit(const V9X_R3D_TEXTURE *sampler,
     if (texture == 0 || (texture->snorm != 0ul && !shader)) {
         return V9X_D3D_VI_REFUSE_TEXTURE_FORMAT;
     }
-    if (texture->cube != 0ul && !shader) {
+    if ((texture->cube != 0ul || texture->volume != 0ul) && !shader) {
         return V9X_D3D_VI_REFUSE_TEXTURE_SHAPE;
     }
     if (texture->format == V9X_VI_IMG_FORMAT_8_8_8_8) {
@@ -581,6 +581,11 @@ static v9x_u32 v9x_d3d_vi_map_unit(const V9X_R3D_TEXTURE *sampler,
     out->texture_signed = texture->snorm != 0ul ? 1ul : 0ul;
     /* A cube's face coordinates are on [0, 1] (v_cube* in vi_ps11.c):
      * clamped, so a texel at a face edge does not wrap to the other. */
+    /* A volume (slice 5f5): the 3D T# and its slices. */
+    if (texture->volume != 0ul) {
+        out->texture_volume = 1ul;
+        out->texture_depth = texture->depth;
+    }
     if (texture->cube != 0ul) {
         out->texture_cube = 1ul;
         out->texture_address = V9X_VI_TEX_ADDRESS_CLAMP;

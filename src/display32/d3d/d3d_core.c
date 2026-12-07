@@ -5301,6 +5301,21 @@ static int v9x_d3d_cubes_claimed(void)
     return ops != 0 && ops->draw_shader != 0;
 }
 
+/* The least D3DFORMAT that is a FourCC (DXT1 and the like): the numbered
+ * formats all sit below it. */
+#define V9X_D3D_FOURCC_FIRST 0x00000100ul
+
+/* Whether volumes are offered (slice 5f5): to a DDI 9 object, on an
+ * engine whose dx9_features say it places and samples them. */
+static int v9x_d3d_volumes_claimed(void)
+{
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_publish_engine();
+
+    return ops != 0 && ops->limits != 0 &&
+           (ops->limits->dx9_features & V9X_D3D_DX9_VOLUME) != 0ul &&
+           v9x_d3d_ddi9_for_object();
+}
+
 /* Whether DDI 6 may be offered at all: the 16-bit side's policy bit, a
  * Direct3D engine, and one to publish. Cheap; read on hot paths. */
 static int v9x_d3d_dp2_available(void)
@@ -7717,6 +7732,140 @@ static int v9x_d3d_ddi7_texblt(V9X_D3D_CONTEXT *context,
     return 1;
 }
 
+/*
+ * A surface's slice bytes: its lSlicePitch (dwBlockSizeY), which an
+ * engine that places volumes sets (d3d_vi.c), else its rows end to end,
+ * a system-memory volume's packing.
+ */
+static DWORD v9x_d3d_slice_pitch(const V9X_DD_SURFACE_GBL *g)
+{
+    if (g->dwBlockSizeY != 0ul) {
+        return g->dwBlockSizeY;
+    }
+    return (DWORD)g->lPitch * (DWORD)g->wHeight;
+}
+
+/* The first VOLUMEBLTs as they arrive, with each surface's pitches. */
+#define V9X_D3D_VOLUME_BLT_LOGS 4ul
+
+static DWORD v9x_d3d_volume_blts_logged;
+
+/*
+ * VOLUMEBLT (D3DHAL_DP2VOLUMEBLT: destination and source handles, the
+ * point in the destination, the source box (left, top, right, bottom,
+ * front, back), flags), slice 5f5 of docs\plans\directx9c-shader-model-
+ * 3.md: the texture manager's upload of a volume, the whole chain level
+ * by level as TEXBLT copies a texture's, the box and point halved each
+ * level, each slice's rows at its surface's slice pitch. Done by the CPU
+ * after the engine has finished. Measured on the 4570: one per texture,
+ * the box its level 0 whole, the source the system-memory copy.
+ */
+static int v9x_d3d_ddi9_volume_blt(V9X_D3D_CONTEXT *context,
+                                   const DWORD *words)
+{
+    V9X_D3D_SURFACE_HANDLE *destination_entry;
+    V9X_D3D_SURFACE_HANDLE *source_entry;
+    const V9X_DD_SURFACE_LCL *destination;
+    const V9X_DD_SURFACE_LCL *source;
+    DWORD level;
+
+    if (words[0] == 0ul) {
+        return 1;
+    }
+    destination_entry = v9x_d3d_ddi7_surface(context, words[0]);
+    source_entry = v9x_d3d_ddi7_surface(context, words[1]);
+    if (destination_entry == 0 || source_entry == 0) {
+        return 1;
+    }
+    destination = (const V9X_DD_SURFACE_LCL *)destination_entry->surface;
+    source = (const V9X_DD_SURFACE_LCL *)source_entry->surface;
+    if (destination != 0 && source != 0 && destination->lpGbl != 0 &&
+        source->lpGbl != 0 &&
+        v9x_d3d_volume_blts_logged < V9X_D3D_VOLUME_BLT_LOGS) {
+        ++v9x_d3d_volume_blts_logged;
+        v9x_d3d_ddi7_log("volume-blt", words[0], words[1],
+                         (DWORD)destination->lpGbl->lPitch |
+                             (destination->lpGbl->dwBlockSizeY << 16),
+                         (DWORD)source->lpGbl->lPitch |
+                             (source->lpGbl->dwBlockSizeY << 16));
+    }
+    (void)v9x_render_drain(1);
+    for (level = 0ul; destination != 0 && source != 0 && level < 16ul;
+         ++level) {
+        const V9X_DD_SURFACE_GBL *dg = destination->lpGbl;
+        const V9X_DD_SURFACE_GBL *sg = source->lpGbl;
+        DWORD edge;
+        DWORD bytes;
+        DWORD dest_edge;
+        DWORD dest_bytes;
+        long x0 = (long)words[5] >> level;
+        long y0 = (long)words[6] >> level;
+        long x1 = (long)words[7] >> level;
+        long y1 = (long)words[8] >> level;
+        long z0 = (long)words[9] >> level;
+        long z1 = (long)words[10] >> level;
+        long dx = (long)words[2] >> level;
+        long dy = (long)words[3] >> level;
+        long dz = (long)words[4] >> level;
+        long z;
+        long row;
+
+        if (dg == 0 || sg == 0 || dg->fpVidMem == 0ul || sg->fpVidMem == 0ul) {
+            break;
+        }
+        v9x_d3d_surface_cell(source, &edge, &bytes);
+        v9x_d3d_surface_cell(destination, &dest_edge, &dest_bytes);
+        if (edge != 1ul || dest_edge != 1ul || bytes == 0ul ||
+            bytes != dest_bytes) {
+            v9x_d3d_ddi7_log("volume-blt-refused", words[0], words[1], level,
+                             bytes);
+            break;
+        }
+        if (x1 <= x0) {
+            x1 = x0 + 1l;
+        }
+        if (y1 <= y0) {
+            y1 = y0 + 1l;
+        }
+        if (z1 <= z0) {
+            z1 = z0 + 1l;
+        }
+        /* Rows and columns clipped to both surfaces; slices are trusted to
+         * the box, as the runtime validated it against the volume. */
+        if (x1 > (long)sg->wWidth) {
+            x1 = (long)sg->wWidth;
+        }
+        if (y1 > (long)sg->wHeight) {
+            y1 = (long)sg->wHeight;
+        }
+        if (dx + (x1 - x0) > (long)dg->wWidth) {
+            x1 = x0 + (long)dg->wWidth - dx;
+        }
+        if (dy + (y1 - y0) > (long)dg->wHeight) {
+            y1 = y0 + (long)dg->wHeight - dy;
+        }
+        for (z = z0; z < z1; ++z) {
+            for (row = y0; row < y1 && x1 > x0; ++row) {
+                const BYTE *from = (const BYTE *)sg->fpVidMem +
+                                   z * (long)v9x_d3d_slice_pitch(sg) +
+                                   row * sg->lPitch + x0 * (long)bytes;
+                BYTE *to = (BYTE *)dg->fpVidMem +
+                           (dz + z - z0) * (long)v9x_d3d_slice_pitch(dg) +
+                           (dy + row - y0) * dg->lPitch + dx * (long)bytes;
+                DWORD count = (DWORD)(x1 - x0) * bytes;
+                DWORD i;
+
+                for (i = 0ul; i < count; ++i) {
+                    to[i] = from[i];
+                }
+            }
+        }
+        destination = v9x_d3d_mip_next(destination);
+        source = v9x_d3d_mip_next(source);
+    }
+    return 1;
+}
+
 static void v9x_d3d_ps_flush(void);
 
 /*
@@ -9296,8 +9445,14 @@ static int v9x_d3d_dp2_dx8(void *opaque, v9x_u32 op, v9x_u32 count,
         return 1;
 
     case V9X_DP2OP_VOLUMEBLT:
-        /* No volume format is offered; the runtime's parser has it. */
-        return 0;
+        /* Slice 5f5: the volume format an engine with V9X_D3D_DX9_VOLUME
+         * offers; anything else names no surface it placed and copies
+         * nothing. */
+        v9x_d3d_dp2_draw_run();
+        for (i = 0ul; i < count; ++i) {
+            (void)v9x_d3d_ddi9_volume_blt(context, words + i * 12ul);
+        }
+        return 1;
 
     default:
         /* The other shader records, MULTIPLYTRANSFORM and the dirty
@@ -10578,6 +10733,21 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
                 caps.dx8.StencilCaps != 0ul) {
                 caps.dx8.StencilCaps |= V9X_D3DSTENCILCAPS_TWOSIDED;
             }
+            if ((features & V9X_D3D_DX9_VOLUME) != 0ul) {
+                caps.dx8.TextureCaps |=
+                    V9X_D3DPTEXTURECAPS_VOLUMEMAP |
+                    V9X_D3DPTEXTURECAPS_MIPVOLUMEMAP |
+                    V9X_D3DPTEXTURECAPS_VOLUMEMAP_POW2;
+                caps.dx8.MaxVolumeExtent = V9X_D3D_CAPS9_MAX_VOLUME_EXTENT;
+                /* The 2D filters less anisotropy; W addressed as U, so
+                 * not INDEPENDENTUV. */
+                caps.dx8.VolumeTextureFilterCaps =
+                    caps.dx8.TextureFilterCaps &
+                    ~V9X_D3DPTFILTERCAPS_MINFANISOTROPIC;
+                caps.dx8.VolumeTextureAddressCaps =
+                    caps.dx8.TextureAddressCaps &
+                    ~V9X_D3DPTADDRESSCAPS_INDEPENDENTUV;
+            }
             if ((features & V9X_D3D_DX9_SIZE) != 0ul) {
                 caps.dx8.MaxTextureRepeat = V9X_D3D_CAPS9_MAX_TEXTURE_REPEAT;
                 caps.dx8.TextureCaps |=
@@ -10748,6 +10918,15 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
             (format->dwRBitMask & V9X_D3DFORMAT_OP_TEXTURE) != 0ul) {
             format->dwRBitMask |= V9X_D3DFORMAT_OP_CUBETEXTURE;
         }
+        /* A volume of every uncompressed texture format where volumes
+         * are drawn (slice 5f5); a D3DFORMAT below 100h is no FourCC.
+         * The DDK names this op as how a driver says which formats a
+         * volume may take; the caps without it were not tried. */
+        if (v9x_d3d_volumes_claimed() &&
+            (format->dwRBitMask & V9X_D3DFORMAT_OP_TEXTURE) != 0ul &&
+            format->dwFourCC < V9X_D3D_FOURCC_FIRST) {
+            format->dwRBitMask |= V9X_D3DFORMAT_OP_VOLUMETEXTURE;
+        }
         format->dwGBitMask = 0ul;
         format->dwBBitMask = 0ul;
         format->dwRGBAlphaBitMask = 0ul;
@@ -10908,7 +11087,9 @@ DWORD __stdcall V9xHalGetDriverInfo(V9X_DDHAL_GETDRIVERINFODATA *data)
                 answer[at] = 0ul;
             }
             answer[0] = size;
-            answer[1] = V9X_DDSCAPS2_CUBEMAP;
+            answer[1] = V9X_DDSCAPS2_CUBEMAP |
+                        (v9x_d3d_volumes_claimed() ? V9X_DDSCAPS2_VOLUME
+                                                   : 0ul);
             if (data->dwExpectedSize < copy) {
                 copy = data->dwExpectedSize;
             }

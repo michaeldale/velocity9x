@@ -816,6 +816,16 @@ typedef struct v9x_ddhalinfo {
  * decides it per texture (docs\issues\2026-12-06-ddi9-managed-texture-
  * one-level-in-vidmem.md).
  */
+/*
+ * A volume (slice 5f5 of docs\plans\directx9c-shader-model-3.md, measured
+ * on the 4570): one CreateSurface for the whole chain, each level a
+ * surface of its width and height with DDSCAPS2_VOLUME, its depth in
+ * ddsCapsEx.dwCaps4 (dwVolumeDepth, the DWORD after dwCaps3). The global
+ * structure's dwBlockSizeY is lSlicePitch, a slice's bytes, as DirectX 8's
+ * DDK names it.
+ */
+#define V9X_DDSCAPS2_VOLUME               0x00200000ul
+#define V9X_DD_SURFACE_MORE_CAPS4         0x3cul
 #define V9X_DD_SURFACE_MORE_MIPMAPCOUNT   0x18ul
 #define V9X_DD_SURFACE_MORE_CAPS3         0x38ul
 #define V9X_DDSCAPS3_LIGHTWEIGHTMIPMAP    0x00000400ul
@@ -899,6 +909,11 @@ typedef char v9x_assert_misc2_size[
 /* Slice 5f3b's (d3d9caps.h). */
 #define V9X_D3DPTEXTURECAPS_TEXREPEATNOTSCALEDBYSIZE 0x00000040ul
 #define V9X_D3DPTEXTURECAPS_PROJECTED      0x00000400ul
+/* Slice 5f5's (d3d9caps.h), and D3DFORMAT_OP_VOLUMETEXTURE. */
+#define V9X_D3DPTEXTURECAPS_VOLUMEMAP      0x00002000ul
+#define V9X_D3DPTEXTURECAPS_MIPVOLUMEMAP   0x00008000ul
+#define V9X_D3DPTEXTURECAPS_VOLUMEMAP_POW2 0x00040000ul
+#define V9X_D3DFORMAT_OP_VOLUMETEXTURE     0x00000002ul
 #define V9X_D3DTSS_TEXTURETRANSFORMFLAGS  24ul
 /* d3dtypes.h: D3DTEXTUREOP. */
 #define V9X_D3DTOP_DISABLE                 1ul
