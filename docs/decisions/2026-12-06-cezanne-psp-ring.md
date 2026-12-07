@@ -434,6 +434,21 @@ size kept from Carrizo came out exact. How many of the 194 were fills
 rather than copies was not counted, so this is strong evidence for
 SDMA 4.1's fill, not a per-case proof.
 
+**The DOS box, boot 101.** The owner opened the MS-DOS Prompt
+fullscreen and returned with `exit`: "Its look normal". V9XBLTX
+afterwards
+([INI](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XBLTX-b101-after-dosbox2.INI)):
+PASS, 0 bad, 194 more on the engine (776 in the boot), no timeout. The
+engine survives a DOS box return. (The `after-dosbox` run before it
+ran before the owner's test, not after; it passed too.)
+
+**The 800x600 glitch is ours.** The owner saw it again on V9XMSW's
+switch to 800x600x16. Asked whether vbe did the same: "No I was able to
+change the screen size on vbe". That answers the question open since
+2026-12-06 (docs\issues\2026-12-06-cezanne-tier0-against-vbe.md): the
+ati row, not ReBIOS's scaler alone, glitches at 800x600x16, although
+HUBP0's pitch (1664) matched the driver's at boot 58.
+
 The owner will update ReBIOS soon (they reported the driverless-device
 resource bugs to its project). Everything above ran on the current
 ReBIOS. A new one may move the carve-out, the system aperture, the VBE

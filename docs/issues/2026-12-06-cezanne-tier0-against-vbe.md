@@ -81,5 +81,10 @@ None of these explains a flickering DirectDraw square by reading alone.
 - Ask for the error window's program name next time it appears
   (HyperSnap is installed at C:\HySnapDX).
 - 800x600: settle whether vbe's 800x600 ever showed a good picture.
+  **Settled 2026-12-07:** the owner could change to 800x600 on vbe
+  without the glitch; on the ati row it is glitched again (boot 101,
+  V9XMSW `/set:800x600x16`). The fault is ours. DirectDraw at 800x600
+  still passes byte-exact (V9XBLTX), so the drawing in memory is right
+  and the fault is in what is scanned out.
 
 Status: open.
