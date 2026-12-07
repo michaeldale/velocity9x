@@ -140,6 +140,19 @@ step, and a commit on main.
   - The debug runtime takes the claim. 3DMark 2001 SE (DDI 8) runs to
     its score.
   - Next: G5.
+- 2026-12-07: 3DMark03 on the netbook, in three steps outside this plan:
+  - DXT
+    ([`2026-12-07-gen3-dxt.md`](../decisions/2026-12-07-gen3-dxt.md));
+  - framebuffer alpha
+    ([`2026-12-07-gen3-framebuffer-alpha.md`](../decisions/2026-12-07-gen3-framebuffer-alpha.md));
+  - depth in the DVMT pool
+    ([`2026-12-07-gen3-depth-in-pool.md`](../decisions/2026-12-07-gen3-depth-in-pool.md)).
+
+  It draws Game Tests 1-3, then cannot get a depth-stencil surface. Game
+  Test 1 looks wrong.
+
+  **Paused for the next release** (Michael, 2026-12-07); G5 is paused with
+  it.
 
 ## Not in this plan
 
