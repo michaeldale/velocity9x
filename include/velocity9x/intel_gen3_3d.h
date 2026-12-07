@@ -1960,8 +1960,11 @@ v9x_u32 v9x_i9xx_map_texel_bytes(v9x_u32 format);
 /* S2's per-set nibble for four floats a set (both trees' TEXCOORDFMT_4D),
  * the form the wide vertex carries every set in. */
 #define V9X_I9XX_TEXCOORDFMT_4D          ((v9x_u32)0x2ul)
-/* Up to four stages, sampler and coordinate set N for stage N. */
-#define V9X_I9XX_SHADER_STAGES           4ul
+/* Up to eight units, sampler and coordinate set N for unit N: Gen3's eight
+ * texture units (i9xx_texture.c) and S2's eight sets. DirectX 8's 1.1
+ * path uses four; PS 2.0 (docs\plans\gen3-ps20-pixel-shaders.md, G4)
+ * eight. */
+#define V9X_I9XX_SHADER_STAGES           8ul
 /* The fragment program's constant registers. */
 #define V9X_I9XX_SHADER_CONSTANTS_MAX    32ul
 
@@ -2006,6 +2009,14 @@ v9x_status v9x_i9xx_build_shader_constants(
 v9x_u32 v9x_i9xx_shader_run_dwords(v9x_u32 triangles, v9x_u32 sets);
 v9x_status v9x_i9xx_build_shader_run(
     const float *wide, v9x_u32 triangles, v9x_u32 sets,
+    v9x_u32 width, v9x_u32 height,
+    v9x_u32 *stream, v9x_u32 capacity, v9x_u32 *written);
+/* The same for wide vertices of `floats` floats each, the same fields
+ * from x to the sets: V9X_I9XX_WIDE_FLOATS, or the PS 2.0 core's 48 (r3d.h
+ * V9X_R3D_SHADER9_FLOATS, eight sets; Gen3 PS 2.0 step G4a). A set past
+ * what the vertex holds is refused. */
+v9x_status v9x_i9xx_build_shader_run_wide(
+    const float *wide, v9x_u32 floats, v9x_u32 triangles, v9x_u32 sets,
     v9x_u32 width, v9x_u32 height,
     v9x_u32 *stream, v9x_u32 capacity, v9x_u32 *written);
 #endif
