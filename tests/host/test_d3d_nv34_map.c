@@ -84,15 +84,22 @@ static void test_target_and_depth(void)
 
     CHECK(state.target.depth_bytes_per_pixel == 2ul);
 
-    /* Z16 under an X8R8G8B8 target is taken; a 32-bit cell is not. */
+    /* Z16 and the 32-bit Z24S8 cell under either target; no other. */
     draw.target.format = V9X_R3D_FORMAT_XRGB8888;
     CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 2ul, &state) ==
           V9X_D3D_NV34_REFUSE_NONE);
     CHECK(state.target.bytes_per_pixel == 4ul &&
           state.target.depth_bytes_per_pixel == 2ul);
     CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 4ul, &state) ==
-          V9X_D3D_NV34_REFUSE_DEPTH_SURFACE);
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.target.depth_bytes_per_pixel == 4ul);
     draw.target.format = V9X_R3D_FORMAT_RGB565;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 4ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.target.bytes_per_pixel == 2ul &&
+          state.target.depth_bytes_per_pixel == 4ul);
+    CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 3ul, &state) ==
+          V9X_D3D_NV34_REFUSE_DEPTH_SURFACE);
     draw.depth_func = 9ul;
     CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 2ul, &state) ==
           V9X_D3D_NV34_REFUSE_DEPTH_FUNC);

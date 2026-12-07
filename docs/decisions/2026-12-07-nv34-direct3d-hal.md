@@ -194,10 +194,35 @@ Not measured: DXT1's 1-bit alpha (phase 3 and FfDxt1 judge colour only),
 and DXT3's and DXT5's alpha through the HAL (judged on the engine in
 phase 3's D3 and D5, not through FfDxt).
 
+## 32-bit Z (boot 45)
+
+Evidence: [`z24/`](../probe/m-28dfmk-nv34-fx5200-2026-12-06/z24/). The
+installed HAL matched the build (D10113D0…).
+
+The core stored a 32-bit cell's depth in its low 24 bits (Gen3's D24S8,
+stencil above). The FX 5200's Z24S8 keeps depth in bits 31..8 with the
+stencil in the low byte; phase 3 cleared it to FFFFFF00 for the far
+plane. A new appended engine limit, `depth32_shift` (8 here, 0
+elsewhere), moves a depth fill or clear value and the published 32-bit
+Z mask up by that many bits. The NV34 publishes DDBD_32 with
+depth32_bits 24 and no stencil, because stencil ops still do not write.
+Its map takes the 4-byte cell under either target. Z24S8 under R5G6B5 is
+a pairing Mesa never draws; V9XD32 `/z24` at 16 bpp draws it.
+
+V9XD32 at 1024x768x16 and x32, plain (Z16) and `/z24`:
+- all four runs: `Result=PASS`, no failures, no idle timeouts;
+- `/z24`: Z pitch A00h (a 4-byte cell); the clear left every cell at
+  FFFFFF00; T3, T5 and T8 (depth) pass; T5 reads red, the 32-bit
+  expectation.
+
+V9XD32's Z statistics count FFFFFF00 as "other": they only know the
+00FFFFFF and FFFFFFFF far forms. The count is informational and fails
+nothing. V9XDDP: 95 at both depths. V9XGDI: PASS, `Poisoned=0`.
+Snapshot: 7,656 draws, 2 refusals (TEXTURE_FORMAT, the same pair as
+boots 43 and 44).
+
 ## Not done
 
-- 32-bit Z: the Z24S8 cell keeps depth in its top 24 bits, the core's
-  32-bit fill and format assume the low 24.
 - A second stage, stencil (writes still
   open), PS 1.x.
 - OpenGL and Glide through the engine (explicit draws are refused).

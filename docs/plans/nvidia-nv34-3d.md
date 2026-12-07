@@ -28,7 +28,8 @@ failures, on boot 36 ([record](../decisions/2026-12-07-nv34-direct3d-hal.md)).
 Mip chains followed on boot 38 and colour keys on boot 39. Every V9XDDP 3D
 check that runs passes (the depth and mixed checks do not run on any engine).
 DXT1/3/5 at DDI 8 followed on boot 44, the engine now granted DDI 8 for it.
-Left in Phase 4: 32-bit Z, a second stage, games. Michael accepted
+32-bit Z (Z24S8, no stencil) followed on boot 45.
+Left in Phase 4: a second stage, stencil, games. Michael accepted
 the four decisions below on 2026-12-06 (programs, SIFM, no software
 Direct3D meanwhile, a 1 MiB reserve). He asked for it on 2026-12-06
 after the 2D work in [nvidia-nv34.md](nvidia-nv34.md) finished: GDI and

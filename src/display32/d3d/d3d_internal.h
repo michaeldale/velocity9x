@@ -648,6 +648,15 @@ typedef struct v9x_d3d_engine_limits {
      */
     DWORD stencil_bits;
     /*
+     * Where a 32-bit depth cell's depth32_bits of depth sit: 0 for depth in
+     * the low bits (Gen3's D24S8, its stencil the top byte), 8 for the FX
+     * 5200's Z24S8, depth in bits 31..8 and the stencil the low byte
+     * (nv30-40_3d.xml.h ZETA_FORMAT Z24S8; M-28DFMK phase 3). A depth fill
+     * or clear value and the published 32-bit Z mask are moved up by it.
+     * Appended 2026-12-07; an initialiser that stops short leaves it zero.
+     */
+    DWORD depth32_shift;
+    /*
      * APPEND ONLY, and the reason is not style. The initialisers below are
      * positional - C89 has no designated form - and every member is an
      * arithmetic type, so inserting a field in the middle silently reassigns

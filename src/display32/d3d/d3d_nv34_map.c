@@ -367,14 +367,14 @@ v9x_u32 v9x_d3d_nv34_map_draw(const V9X_R3D_DRAW *draw,
     state->target.width = draw->target.width;
     state->target.height = draw->target.height;
 
-    /* Depth needs the state, a bound surface and a pitch: Z16 under
-     * either target, which is what Direct3D applications create (V9XD32
-     * does at 32 bpp). Mesa pairs Z16 only with R5G6B5; Z16 under
-     * X8R8G8B8 is not measured yet (d3d_nv34.c's first V9XD32 run). The
-     * 32-bit cell is not offered (d3d_nv34.c's limits). */
+    /* Depth needs the state, a bound surface and a pitch: Z16 or the
+     * 32-bit Z24S8 cell under either target. Mesa pairs Z16 with R5G6B5
+     * and Z24S8 with X8R8G8B8; Z16 under X8R8G8B8 was measured (V9XN343D
+     * /p3 /zmix, boot 36), Z24S8 under R5G6B5 is what V9XD32 /z24 at 16
+     * bpp draws. */
     if (draw->depth_enable != 0ul && draw->depth.object != 0 &&
         draw->depth.pitch != 0ul) {
-        if (depth_bytes != 2ul) {
+        if (depth_bytes != 2ul && depth_bytes != 4ul) {
             return V9X_D3D_NV34_REFUSE_DEPTH_SURFACE;
         }
         state->target.depth_bytes_per_pixel = depth_bytes;

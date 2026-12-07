@@ -76,14 +76,21 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_nv34_limits = {
     1ul,            /* pixel_centre_half: COORD_CONVENTIONS half-integer */
     0ul,            /* depth_tiled: linear */
     65472ul,        /* target_pitch_max_xrgb8888 */
-    0ul,            /* depth32_bits: Z24S8 keeps depth in the top 24 bits,
-                       which the core's 32-bit fill does not (not yet) */
+    24ul,           /* depth32_bits: Z24S8's, in the top 24 bits
+                       (depth32_shift below) */
     0ul,            /* centre_in_engine: the core moves, as it clips */
     1ul,            /* texture_stages */
     0ul,            /* guard_band_ddi6 */
     /* DXT1/3/5 in DDI 8's list: linear 4x4 blocks, sampled where the
      * application wrote them (phase 3's C6, D3, D5). */
-    1ul             /* dxt_textures */
+    1ul,            /* dxt_textures */
+    0ul,            /* modulate2x */
+    0ul,            /* bump_luminance */
+    0ul,            /* batch_triangles */
+    0ul,            /* indexed_pool_vertices */
+    0ul,            /* indexed_two_units */
+    0ul,            /* stencil_bits: stencil ops do not write yet (phase 3) */
+    8ul             /* depth32_shift: Z24S8, depth in bits 31..8 */
 };
 
 /* The formats this engine samples, in the order describe_caps publishes
@@ -313,7 +320,10 @@ static void v9x_d3d_nv34_describe_caps(V9X_DD_SHARED *shared)
     shared->d3d_extended_caps.dwMaxStippleHeight = 0ul;
     shared->d3d_global.hwCaps.dwDeviceRenderBitDepth =
         V9X_DDBD_16 | V9X_DDBD_32;
-    shared->d3d_global.hwCaps.dwDeviceZBufferBitDepth = V9X_DDBD_16;
+    /* Z16, and Z24S8 as a 32-bit cell of 24 bits of depth (no stencil
+     * published: stencil ops do not write yet). */
+    shared->d3d_global.hwCaps.dwDeviceZBufferBitDepth =
+        V9X_DDBD_16 | V9X_DDBD_32;
 
     /* The RGB formats; DXT goes in DDI 8's list (dxt_textures). */
     for (index = 0ul; index < V9X_D3D_NV34_RGB_FORMATS; ++index) {

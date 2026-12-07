@@ -844,7 +844,7 @@ DWORD v9x_d3d_depth_fill_value(DWORD value, DWORD bytes_per_pixel)
      * Z buffer is the far plane. */
     if (bytes_per_pixel == 4ul && ops->limits->depth32_bits != 0ul) {
         return v9x_d3d_state_depth_fill(value, ops->limits->depth32_bits,
-                                        0ul);
+                                        0ul) << ops->limits->depth32_shift;
     }
     return v9x_d3d_state_depth_fill(value,
                                     ops->limits->depth_bits_per_pixel,
@@ -10018,7 +10018,8 @@ static DWORD v9x_d3d_z_pixel_formats(BYTE *out, DWORD room)
     format[1] = format[0];
     format[1].dwRGBBitCount = 32ul;
     format[1].dwGBitMask = bits32 >= 32ul ? 0xfffffffful
-                                          : (1ul << bits32) - 1ul;
+                                          : ((1ul << bits32) - 1ul)
+                                                << ops->limits->depth32_shift;
     format[2] = format[1];
     format[2].dwFlags = V9X_DDPF_ZBUFFER | V9X_DDPF_STENCILBUFFER;
     format[2].dwRBitMask = stencil;
