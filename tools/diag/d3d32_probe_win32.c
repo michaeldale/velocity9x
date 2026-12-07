@@ -6505,7 +6505,15 @@ static DWORD d32_ps11(void)
                    device->vtbl[D3DDEV8_GET_AVAILABLE_TEXTURE_MEM])(device));
 
 release:
-    if (reason != 0) {
+    if (reason != 0 && !d32_t19_has_ps && d32_t19_dxt1 == 0) {
+        /* No pixel shaders, and stopped before any DXT row could draw:
+         * what T19 skipped before the FfDxt rows. The DirectX 8 runtime
+         * gives no HAL device to a DDI 5 driver (E_OUTOFMEMORY, every
+         * /ddi5 run, 2026-12-08), and a fixed-function HAL may lack the
+         * shader rows' base texture format (the Voodoo5 at 16 bpp). */
+        d32_line("T19Result", "SKIP-NO-PS");
+        d32_line("T19SkipReason", reason);
+    } else if (reason != 0) {
         d32_line("T19Result", "FAIL");
         d32_line("T19Reason", reason);
         failures = 1ul;

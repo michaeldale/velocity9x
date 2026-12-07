@@ -1,0 +1,4 @@
+[V9xD3d9]Build=d3d9-probe-local
+Stage=direct3dcreate9
+Created=0x00000000
+Result=NO-D3D9

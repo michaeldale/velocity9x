@@ -1,0 +1,19 @@
+{
+    "Name":  "fx5200",
+    "Family":  "nvidia",
+    "Baseline":  false,
+    "BootBefore":  null,
+    "BootAfter":  null,
+    "Installed":  null,
+    "Error":  "Display card 10DE:0322, 1039:6300 present; the list expects 10DE:0322. Not installing.",
+    "Offline":  false,
+    "Agent":  "0.20.1",
+    "Boot":  48,
+    "Desktop":  true,
+    "AnswerSeconds":  56,
+    "ThreeDMark":  null,
+    "Counters":  null,
+    "CounterFlags":  null,
+    "Adapter":  "10DE:0322, 1039:6300",
+    "AdapterMismatch":  true
+}
