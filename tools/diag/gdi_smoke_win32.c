@@ -629,6 +629,7 @@ static DWORD v9x_accel_kind_mask = 0xfffful;
 static DWORD v9x_accel_op_limit = V9X_ACCEL_OPERATIONS;
 static int v9x_accel_no_compare;
 static int v9x_accel_no_escape;
+static int v9x_accel_no_inject;
 
 static DWORD v9x_accel_parse_number(const char *command_line,
                                     const char *option, DWORD fallback)
@@ -852,24 +853,125 @@ static void v9x_accel_operation(V9X_ACCEL_STATE *state, int index,
         return;
     }
     /*
-     * Decline noise. PATINVERT is not among the ROPs any build accepts, so it
-     * must go to the DIB Engine - and must still land the same pixels on both
-     * sides.
+     * Decline noise, and the other ROPs and brushes. Most engines take only
+     * the four ROPs above with a solid brush, so these go to the DIB Engine
+     * there - and must still land the same pixels on both sides. The FX 5200
+     * (NV34) takes them all on the engine (2026-12-07): a pattern brush is
+     * its pattern object, so mono, colour and dithered brushes, and ROPs
+     * that read the screen as their source, are compared here. The test
+     * area starts at (8, 8) on a full-screen window, so a pattern aligned
+     * to the screen and one aligned to the reference bitmap agree.
      */
-    width = 32 + (int)v9x_accel_random(96ul);
-    height = 32 + (int)v9x_accel_random(80ul);
-    x = (int)v9x_accel_random((DWORD)(V9X_ACCEL_WIDTH - width));
-    y = (int)v9x_accel_random((DWORD)(V9X_ACCEL_HEIGHT - height));
-    brush = CreateSolidBrush(color);
-    previous_screen = (HBRUSH)SelectObject(state->screen, brush);
-    previous_reference = (HBRUSH)SelectObject(state->reference, brush);
-    PatBlt(state->screen, state->origin_x + x, state->origin_y + y,
-           width, height, PATINVERT);
-    PatBlt(state->reference, x, y, width, height, PATINVERT);
-    SelectObject(state->screen, previous_screen);
-    SelectObject(state->reference, previous_reference);
-    DeleteObject(brush);
-    ++*noise;
+    {
+        static const BYTE mono_rows[16] = {
+            0x80u, 0, 0x41u, 0, 0x22u, 0, 0x13u, 0,
+            0x0fu, 0, 0xf1u, 0, 0xc3u, 0, 0x7eu, 0
+        };
+        int variant = (int)v9x_accel_random(10ul);
+        DWORD code = PATINVERT;
+        int source = 0;
+        int source_x = 0;
+        int source_y = 0;
+        HBITMAP pattern = 0;
+
+        width = 32 + (int)v9x_accel_random(96ul);
+        height = 32 + (int)v9x_accel_random(80ul);
+        x = (int)v9x_accel_random((DWORD)(V9X_ACCEL_WIDTH - width));
+        y = (int)v9x_accel_random((DWORD)(V9X_ACCEL_HEIGHT - height));
+        if (variant == 2 || variant == 3 || variant == 8) {
+            /* A PATTERNMONO brush, coloured by the DC at draw time. */
+            pattern = CreateBitmap(8, 8, 1, 1, mono_rows);
+            brush = pattern != 0 ? CreatePatternBrush(pattern) : 0;
+            SetTextColor(state->screen, v9x_accel_colors[3]);
+            SetTextColor(state->reference, v9x_accel_colors[3]);
+            SetBkColor(state->screen, color);
+            SetBkColor(state->reference, color);
+        } else if (variant == 4) {
+            /* A colour pattern brush. */
+            HDC memory = CreateCompatibleDC(state->screen);
+            int cell;
+
+            pattern = CreateCompatibleBitmap(state->screen, 8, 8);
+            if (memory != 0 && pattern != 0) {
+                HBITMAP previous = (HBITMAP)SelectObject(memory, pattern);
+
+                for (cell = 0; cell < 64; ++cell) {
+                    SetPixel(memory, cell & 7, cell >> 3,
+                             v9x_accel_colors[(cell * 5 + (cell >> 3)) & 15]);
+                }
+                SelectObject(memory, previous);
+            }
+            if (memory != 0) {
+                DeleteDC(memory);
+            }
+            brush = pattern != 0 ? CreatePatternBrush(pattern) : 0;
+        } else if (variant == 5) {
+            /* Not exact at 8 or 16 bpp: a dithered brush there. */
+            brush = CreateSolidBrush(RGB(37, 91, 163));
+        } else if (variant == 6) {
+            brush = CreateHatchBrush(HS_DIAGCROSS, color);
+        } else {
+            brush = CreateSolidBrush(color);
+        }
+        if (brush == 0) {
+            if (pattern != 0) {
+                DeleteObject(pattern);
+            }
+            return;
+        }
+        if (variant == 1) {
+            code = DSTINVERT;
+        } else if (variant == 2 || variant == 4 || variant == 5 ||
+                   variant == 6) {
+            code = PATCOPY;
+        } else if (variant == 7 || variant == 8 || variant == 9) {
+            /* The screen as the source: SRCINVERT disjoint, PSDPxax
+             * (B8h, pattern, source and destination) disjoint, SRCPAINT
+             * overlapping by a few pixels down and right. */
+            int half = V9X_ACCEL_WIDTH / 2;
+
+            source = 1;
+            width = 32 + (int)v9x_accel_random(64ul);
+            height = 32 + (int)v9x_accel_random(48ul);
+            if (variant == 9) {
+                source_x = (int)v9x_accel_random(
+                    (DWORD)(V9X_ACCEL_WIDTH - width - 16));
+                source_y = (int)v9x_accel_random(
+                    (DWORD)(V9X_ACCEL_HEIGHT - height - 16));
+                x = source_x + 3 + (int)v9x_accel_random(12ul);
+                y = source_y + 3 + (int)v9x_accel_random(12ul);
+                code = SRCPAINT;
+            } else {
+                source_x = (int)v9x_accel_random((DWORD)(half - width));
+                source_y = (int)v9x_accel_random(
+                    (DWORD)(V9X_ACCEL_HEIGHT - height));
+                x = half + (int)v9x_accel_random((DWORD)(half - width));
+                y = (int)v9x_accel_random((DWORD)(V9X_ACCEL_HEIGHT - height));
+                code = variant == 7 ? SRCINVERT : 0x00b8074aul;
+            }
+        }
+        previous_screen = (HBRUSH)SelectObject(state->screen, brush);
+        previous_reference = (HBRUSH)SelectObject(state->reference, brush);
+        if (source) {
+            BitBlt(state->screen, state->origin_x + x, state->origin_y + y,
+                   width, height, state->screen,
+                   state->origin_x + source_x, state->origin_y + source_y,
+                   code);
+            BitBlt(state->reference, x, y, width, height, state->reference,
+                   source_x, source_y, code);
+        } else {
+            PatBlt(state->screen, state->origin_x + x, state->origin_y + y,
+                   width, height, code);
+            PatBlt(state->reference, x, y, width, height, code);
+        }
+        SelectObject(state->screen, previous_screen);
+        SelectObject(state->reference, previous_reference);
+        DeleteObject(brush);
+        if (pattern != 0) {
+            DeleteObject(pattern);
+        }
+        ++*noise;
+    }
 }
 
 
@@ -1443,6 +1545,8 @@ static DWORD v9x_accel_run(HWND window)
         v9x_accel_write_uint("CallsDelta", stats.calls - before.calls);
         v9x_accel_write_uint("FillsDelta", stats.fills - before.fills);
         v9x_accel_write_uint("CopiesDelta", stats.copies - before.copies);
+        v9x_accel_write_uint("DeclineRopDelta",
+                             stats.decline_rop - before.decline_rop);
         v9x_accel_write_uint("DeclinesDelta",
                              stats.declines - before.declines);
         v9x_accel_write_uint("DrainsDelta", stats.drains - before.drains);
@@ -1503,10 +1607,13 @@ static DWORD v9x_accel_run(HWND window)
      * 8 and 16 bpp only; above that every operation is declined at the depth
      * gate, so no primitive can fire and no bounded wait can run. The MGA's
      * also serve 32 bpp, and leaving it out skipped all three checks there
-     * on a driver that was drawing on the engine (2026-10-09).
+     * on a driver that was drawing on the engine (2026-10-09). The FX 5200's
+     * (NV34) serve 32 bpp as well (gdi_accel.c's depth gate, 2026-12-06).
      */
     accelerated_depth = screen_bpp == 8 || screen_bpp == 16 ||
-        (screen_bpp == 32 && stats.engine_type == V9X_DD_ENGINE_TYPE_MGA);
+        (screen_bpp == 32 &&
+         (stats.engine_type == V9X_DD_ENGINE_TYPE_MGA ||
+          stats.engine_type == V9X_DD_ENGINE_TYPE_NV34));
     if (error == 0) {
         int serviceable = accelerated_depth;
 
@@ -1764,6 +1871,10 @@ static DWORD v9x_accel_run(HWND window)
                                                                      : 0ul);
     if (error == 0 && stats.enabled == 0ul) {
         v9x_accel_write_text("InjectionSkipped", "no-primitive-enabled");
+    } else if (error == 0 && v9x_accel_no_inject) {
+        /* /noinject: the injection poisons the arm for the rest of the
+         * boot, so a run that goes on to other depths leaves it out. */
+        v9x_accel_write_text("InjectionSkipped", "noinject");
     } else if (error == 0 && !accelerated_depth) {
         v9x_accel_write_text("InjectionSkipped", "depth-not-accelerated");
     } else if (error == 0) {
@@ -2305,6 +2416,7 @@ static DWORD v9x_accel_phase(HINSTANCE instance)
     }
     v9x_accel_no_compare = v9x_has_switch(command_line, "/nocompare");
     v9x_accel_no_escape = v9x_has_switch(command_line, "/noescape");
+    v9x_accel_no_inject = v9x_has_switch(command_line, "/noinject");
 
     WritePrivateProfileStringA(V9X_ACCEL_SECTION, 0, 0, V9X_ACCEL_PATH);
     v9x_accel_write_text("Build", V9X_BUILD_ID);

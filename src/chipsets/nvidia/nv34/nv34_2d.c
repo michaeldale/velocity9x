@@ -524,3 +524,293 @@ v9x_status V9X_NV34_FAR v9x_nv34_build_copy(const struct v9x_nv34_copy *copy,
     v9x_nv34_put(op, (copy->height << 16) | copy->width);
     return V9X_STATUS_OK;
 }
+
+/*
+ * The GDI rectangle's expansion methods (xf86-video-nv nv_dma.h), and its
+ * MONOCHROME_FORMAT: 1 CGA6, 2 LE (envytools rnndb NV4_GROBJ_1, which the
+ * object's instance word 81Dh sets to 2).
+ */
+#define V9X_NV34_RECT_MONO_FORMAT   0x0000c304ul
+#define V9X_NV34_MONO_CGA6          1ul
+#define V9X_NV34_EXPAND_ONE_CLIP    0x0000c7ecul
+#define V9X_NV34_EXPAND_ONE_DATA    0x0000c800ul
+#define V9X_NV34_EXPAND_TWO_CLIP    0x0000cbe4ul
+#define V9X_NV34_EXPAND_TWO_DATA    0x0000cc00ul
+
+unsigned long V9X_NV34_FAR v9x_nv34_expand_data(unsigned long transparent,
+                                                unsigned long count)
+{
+    return v9x_nv34_header(transparent != 0ul ? V9X_NV34_EXPAND_ONE_DATA
+                                              : V9X_NV34_EXPAND_TWO_DATA,
+                           count);
+}
+
+v9x_status V9X_NV34_FAR v9x_nv34_build_expand(
+    const struct v9x_nv34_expand *expand, struct v9x_nv34_op *op)
+{
+    unsigned long surface;
+    unsigned long rect;
+    unsigned long width;
+    unsigned long mask;
+    unsigned long clip_0;
+    unsigned long clip_1;
+
+    if (expand == 0 || op == 0 ||
+        !v9x_nv34_formats(expand->bytes_per_pixel, &surface, &rect) ||
+        expand->row_dwords == 0ul || expand->height == 0ul ||
+        expand->row_dwords > (V9X_NV34_COORD_MAX >> 5)) {
+        return V9X_STATUS_UNSUPPORTED;
+    }
+    width = expand->row_dwords << 5;
+    /* left is signed; the clip is not, and rect_end keeps it below 8000h,
+     * so the comparisons below are in long. */
+    if (expand->left < -(long)V9X_NV34_COORD_MAX ||
+        expand->left + (long)width > (long)V9X_NV34_COORD_MAX + 1l ||
+        expand->height > V9X_NV34_COORD_MAX ||
+        expand->top + expand->height > V9X_NV34_COORD_MAX + 1ul ||
+        expand->clip_left > V9X_NV34_COORD_MAX ||
+        expand->clip_right > V9X_NV34_COORD_MAX + 1ul ||
+        (long)expand->clip_left < expand->left ||
+        expand->clip_top < expand->top ||
+        (long)expand->clip_right > expand->left + (long)width ||
+        expand->clip_bottom > expand->top + expand->height ||
+        expand->clip_left >= expand->clip_right ||
+        expand->clip_top >= expand->clip_bottom ||
+        v9x_nv34_rect_end(expand->limit_bytes, expand->offset,
+                          expand->pitch_bytes, expand->bytes_per_pixel,
+                          expand->clip_left, expand->clip_top,
+                          expand->clip_right - expand->clip_left,
+                          expand->clip_bottom - expand->clip_top) == 0ul) {
+        return V9X_STATUS_UNSUPPORTED;
+    }
+    /* The pixel alone; at 32 bpp X8R8G8B8, as the ROP builder. */
+    mask = expand->bytes_per_pixel == 1ul ? 0x000000fful
+         : expand->bytes_per_pixel == 2ul ? 0x0000fffful : 0x00fffffful;
+    clip_0 = (expand->clip_top << 16) | expand->clip_left;
+    clip_1 = (expand->clip_bottom << 16) | expand->clip_right;
+
+    op->count = 0ul;
+    v9x_nv34_put(op, v9x_nv34_header(V9X_NV34_SURFACE_FORMAT, 4ul));
+    v9x_nv34_put(op, surface);
+    v9x_nv34_put(op, expand->pitch_bytes | (expand->pitch_bytes << 16));
+    v9x_nv34_put(op, expand->offset);
+    v9x_nv34_put(op, expand->offset);
+    v9x_nv34_put(op, v9x_nv34_header(V9X_NV34_RECT_FORMAT, 1ul));
+    v9x_nv34_put(op, rect);
+    v9x_nv34_put(op, v9x_nv34_header(V9X_NV34_RECT_MONO_FORMAT, 1ul));
+    v9x_nv34_put(op, V9X_NV34_MONO_CGA6);
+    if (expand->transparent != 0ul) {
+        v9x_nv34_put(op, v9x_nv34_header(V9X_NV34_EXPAND_ONE_CLIP, 5ul));
+        v9x_nv34_put(op, clip_0);
+        v9x_nv34_put(op, clip_1);
+        v9x_nv34_put(op, expand->foreground & mask);
+        v9x_nv34_put(op, (expand->height << 16) | width);
+    } else {
+        v9x_nv34_put(op, v9x_nv34_header(V9X_NV34_EXPAND_TWO_CLIP, 7ul));
+        v9x_nv34_put(op, clip_0);
+        v9x_nv34_put(op, clip_1);
+        v9x_nv34_put(op, expand->background & mask);
+        v9x_nv34_put(op, expand->foreground & mask);
+        v9x_nv34_put(op, (expand->height << 16) | width);
+        v9x_nv34_put(op, (expand->height << 16) | width);
+    }
+    v9x_nv34_put(op, (expand->top << 16) |
+                     ((unsigned long)expand->left & 0x0000fffful));
+    return V9X_STATUS_OK;
+}
+
+/*
+ * The pattern object's methods (envytools graph/2d/pattern.rst, NV4_PATTERN
+ * on subchannel 2): TYPE 2 selects the colour pattern, 64 cells in raster
+ * order, loaded through the method array for the depth's format.
+ */
+#define V9X_NV34_PATTERN_TYPE       0x0000430cul
+#define V9X_NV34_PATTERN_TYPE_COLOR 2ul
+#define V9X_NV34_PATTERN_Y8         0x00004400ul
+#define V9X_NV34_PATTERN_R5G6B5     0x00004500ul
+#define V9X_NV34_PATTERN_X8R8G8B8   0x00004700ul
+#define V9X_NV34_PATTERN_CELLS      64ul
+#define V9X_NV34_RGB_MASK           0x00fffffful
+
+/* The ternary ROP index is 4P + 2S + D, so the high nibble is P set and
+ * bits 2, 3, 6 and 7 are S set. */
+static int v9x_nv34_rop_reads_pattern(unsigned long rop)
+{
+    return (((rop >> 4) ^ rop) & 0x0ful) != 0ul;
+}
+
+static int v9x_nv34_rop_reads_source(unsigned long rop)
+{
+    return (((rop >> 2) ^ rop) & 0x33ul) != 0ul;
+}
+
+/*
+ * A ROP that reads no source, rewritten so the source takes the pattern's
+ * place: bit 4p + 2s + d of the result is bit 4s + d of rop. PATCOPY
+ * becomes SRCCOPY, PATINVERT SRCINVERT. Shifts by a variable amount are
+ * on 16-bit values here and below: on a 32-bit one the 16-bit compiler may
+ * call a helper in _TEXT, which NV34CODE cannot reach (as for the multiply
+ * above).
+ */
+static unsigned long v9x_nv34_rop_pattern_as_source(unsigned long rop)
+{
+    unsigned int code = (unsigned int)rop;
+    unsigned int result = 0u;
+    unsigned int index;
+
+    for (index = 0u; index < 8u; ++index) {
+        if (((code >> ((((index >> 1) & 1u) << 2) | (index & 1u))) & 1u) !=
+                0u) {
+            result |= 1u << index;
+        }
+    }
+    return (unsigned long)result;
+}
+
+/* One pattern cell's pixel, for the solid and mono kinds. */
+static unsigned long v9x_nv34_pattern_cell(const struct v9x_nv34_rop *rop,
+                                           unsigned int cell)
+{
+    unsigned int row;
+
+    if (rop->pattern_kind == V9X_NV34_PATTERN_SOLID) {
+        return rop->pattern_one;
+    }
+    row = (unsigned int)rop->pattern[(cell >> 3) << 2];
+    return ((row >> (7u - (cell & 7u))) & 1u) != 0u ? rop->pattern_one
+                                                    : rop->pattern_zero;
+}
+
+/* The 8x8 colour pattern: TYPE, then 16, 32 or 64 words of cells packed
+ * as the depth packs pixels, low cell in the low bits. */
+static void v9x_nv34_put_pattern(const struct v9x_nv34_rop *rop,
+                                 unsigned int bpp_shift,
+                                 struct v9x_nv34_op *op)
+{
+    unsigned int cells_per_word = 4u >> bpp_shift;
+    unsigned int words = (unsigned int)V9X_NV34_PATTERN_CELLS >>
+                         (2u - bpp_shift);
+    unsigned long method = bpp_shift == 0u ? V9X_NV34_PATTERN_Y8
+                         : bpp_shift == 1u ? V9X_NV34_PATTERN_R5G6B5
+                                           : V9X_NV34_PATTERN_X8R8G8B8;
+    unsigned long mask = bpp_shift == 0u ? 0x000000fful
+                       : bpp_shift == 1u ? 0x0000fffful
+                                         : V9X_NV34_RGB_MASK;
+    unsigned int word;
+    unsigned int index;
+
+    v9x_nv34_put(op, v9x_nv34_header(V9X_NV34_PATTERN_TYPE, 1ul));
+    v9x_nv34_put(op, V9X_NV34_PATTERN_TYPE_COLOR);
+    v9x_nv34_put(op, v9x_nv34_header(method, (unsigned long)words));
+    for (word = 0u; word < words; ++word) {
+        unsigned long value = 0ul;
+
+        if (rop->pattern_kind == V9X_NV34_PATTERN_COLOR) {
+            const unsigned char *bytes = rop->pattern + (word << 2);
+
+            value = (unsigned long)bytes[0] |
+                    ((unsigned long)bytes[1] << 8) |
+                    ((unsigned long)bytes[2] << 16) |
+                    ((unsigned long)bytes[3] << 24);
+            if (bpp_shift == 2u) {
+                value &= V9X_NV34_RGB_MASK;
+            }
+        } else {
+            /* Highest cell first, so each shift is by a constant. */
+            for (index = cells_per_word; index-- > 0u;) {
+                if (bpp_shift == 0u) {
+                    value <<= 8;
+                } else if (bpp_shift == 1u) {
+                    value <<= 16;
+                }
+                value |= v9x_nv34_pattern_cell(
+                             rop, (word << (2u - bpp_shift)) + index) &
+                         mask;
+            }
+        }
+        v9x_nv34_put(op, value);
+    }
+}
+
+v9x_status V9X_NV34_FAR v9x_nv34_build_rop(const struct v9x_nv34_rop *rop,
+                                           struct v9x_nv34_op *op)
+{
+    unsigned long surface;
+    unsigned long rect;
+    unsigned int bpp_shift;
+    unsigned long code;
+    unsigned long color = 0ul;
+    int pattern = 0;
+
+    if (rop == 0 || op == 0 || rop->rop > 0xfful ||
+        !v9x_nv34_formats(rop->bytes_per_pixel, &surface, &rect) ||
+        v9x_nv34_rect_end(rop->limit_bytes, rop->offset, rop->pitch_bytes,
+                          rop->bytes_per_pixel, rop->left, rop->top,
+                          rop->width, rop->height) == 0ul) {
+        return V9X_STATUS_UNSUPPORTED;
+    }
+    bpp_shift = rop->bytes_per_pixel == 1ul ? 0u
+              : rop->bytes_per_pixel == 2ul ? 1u : 2u;
+    code = rop->rop;
+    if (rop->copy != 0ul) {
+        /* The source is the same surface, where overlap is the engine's
+         * (V9XN34WR /overlap, for SRCCOPY). */
+        if (!v9x_nv34_rop_reads_source(code) ||
+            v9x_nv34_rect_end(rop->limit_bytes, rop->offset,
+                              rop->pitch_bytes, rop->bytes_per_pixel,
+                              rop->source_left, rop->source_top,
+                              rop->width, rop->height) == 0ul) {
+            return V9X_STATUS_UNSUPPORTED;
+        }
+    } else if (v9x_nv34_rop_reads_source(code)) {
+        return V9X_STATUS_UNSUPPORTED;
+    }
+    if (v9x_nv34_rop_reads_pattern(code)) {
+        if (rop->pattern_kind == V9X_NV34_PATTERN_SOLID &&
+            rop->copy == 0ul) {
+            code = v9x_nv34_rop_pattern_as_source(code);
+            color = rop->pattern_one;
+        } else if (rop->pattern_kind == V9X_NV34_PATTERN_SOLID ||
+                   ((rop->pattern_kind == V9X_NV34_PATTERN_COLOR ||
+                     rop->pattern_kind == V9X_NV34_PATTERN_MONO) &&
+                    rop->pattern != 0)) {
+            pattern = 1;
+        } else {
+            return V9X_STATUS_UNSUPPORTED;
+        }
+    }
+    /* The pixel alone (a brush replicates it across the dword). 32 bpp:
+     * X8R8G8B8, whose top byte the engine writes as 00 (measured for fills
+     * and copies); GDI's screen never shows it. */
+    color &= bpp_shift == 0u ? 0x000000fful
+           : bpp_shift == 1u ? 0x0000fffful : V9X_NV34_RGB_MASK;
+
+    op->count = 0ul;
+    v9x_nv34_put(op, v9x_nv34_header(V9X_NV34_SURFACE_FORMAT, 4ul));
+    v9x_nv34_put(op, surface);
+    v9x_nv34_put(op, rop->pitch_bytes | (rop->pitch_bytes << 16));
+    v9x_nv34_put(op, rop->offset);
+    v9x_nv34_put(op, rop->offset);
+    if (pattern) {
+        v9x_nv34_put_pattern(rop, bpp_shift, op);
+    }
+    v9x_nv34_put(op, v9x_nv34_header(V9X_NV34_ROP_SET, 1ul));
+    v9x_nv34_put(op, code);
+    if (rop->copy != 0ul) {
+        v9x_nv34_put(op, v9x_nv34_header(V9X_NV34_BLIT_POINT_SRC, 3ul));
+        v9x_nv34_put(op, (rop->source_top << 16) | rop->source_left);
+        v9x_nv34_put(op, (rop->top << 16) | rop->left);
+        v9x_nv34_put(op, (rop->height << 16) | rop->width);
+    } else {
+        v9x_nv34_put(op, v9x_nv34_header(V9X_NV34_RECT_FORMAT, 1ul));
+        v9x_nv34_put(op, rect);
+        v9x_nv34_put(op, v9x_nv34_header(V9X_NV34_RECT_COLOR, 1ul));
+        v9x_nv34_put(op, color);
+        v9x_nv34_put(op, v9x_nv34_header(V9X_NV34_RECT_RECTS, 2ul));
+        v9x_nv34_put(op, (rop->left << 16) | rop->top);
+        v9x_nv34_put(op, (rop->width << 16) | rop->height);
+    }
+    v9x_nv34_put(op, v9x_nv34_header(V9X_NV34_ROP_SET, 1ul));
+    v9x_nv34_put(op, V9X_NV34_ROP_COPY);
+    return V9X_STATUS_OK;
+}

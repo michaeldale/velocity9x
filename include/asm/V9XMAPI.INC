@@ -665,6 +665,24 @@ V9XMINI_FN_EG_MAP           EQU 0026h
 ; and ECX the value refused. Only the ati family image implements it.
 V9XMINI_FN_VI_MAP           EQU 0029h
 
+; AMD Cezanne (GC 9.3, SoC15): VI_MAP's contract over a 512 KiB register
+; BAR. The PSP's mailboxes (MP0 C2PMSG_64-81, 58200h-58244h) and the SMU's
+; driver mailbox (58A08h-58A68h) lie above the 256 KiB VI_MAP maps
+; (docs\plans\ati-cezanne-engine-integration.md, Phase 2). BAR5 is 32-bit
+; and 512 KiB aligned (F0600000h on M-VEYK4N); the window behind BAR0 is
+; VI_MAP's, 4 MiB at BAR0 + 240 MiB. The identity check reads NBIO's
+; RCC_CONFIG_MEMSIZE at 378Ch, in MiB (200h on M-VEYK4N,
+; docs\decisions\2026-12-06-cezanne-register-probe.md), not 5428h.
+;
+; In: EBX = BAR5's physical base, ECX = BAR0's. Out: AX=1, EBX = linear
+; address of the register window, ECX = linear address of the ring window,
+; EDX = its bytes; AX=0 leaves EBX zero, EDX the reason (1 BAR5's range or
+; alignment, 2 BAR0's, 3 a BAR moved since the first map, 4 the register
+; map failed, 5 RCC_CONFIG_MEMSIZE out of 256..16384, 6 the window map
+; failed) and ECX the value refused. Only the ati family image implements
+; it. 0034h: the next number no other call uses.
+V9XMINI_FN_SOC15_MAP        EQU 0034h
+
 ; NVIDIA RIVA 128 (NV3): map BAR0, the 16 MiB register window, for the 2D
 ; engine (Phase 4 of docs\plans\nvidia-riva128.md).
 ;

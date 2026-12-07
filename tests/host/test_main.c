@@ -49,6 +49,17 @@ unsigned int v9x_run_edid_tests(void);
 /* tests\host\test_display_audio.c: HDMI audio sink, timings, DTO, AVI
  * and the DCE4 register list, same convention. */
 unsigned int v9x_run_display_audio_tests(void);
+/* tests\host\test_dcn21_audio.c: the DCN 2.1 DP audio register list
+ * against the run measured on M-VEYK4N, same convention. */
+unsigned int v9x_run_dcn21_audio_tests(void);
+/* tests\host\test_psp12.c, test_gfxhub9.c, test_sdma41.c: the Cezanne's
+ * PSP load list, GFXHUB setup and SDMA 4.1 packets against what V9XRNPS
+ * ran on M-VEYK4N, same convention. */
+unsigned int v9x_run_psp12_tests(void);
+unsigned int v9x_run_gfxhub9_tests(void);
+unsigned int v9x_run_sdma41_tests(void);
+unsigned int v9x_run_gfx9_cp_tests(void);
+unsigned int v9x_run_dcn21_scanout_tests(void);
 
 /* tests\host\test_atom_ddc.c: EDID over GPIO DDC against a simulated bus
  * and EEPROM, same convention. */
@@ -387,6 +398,10 @@ unsigned int v9x_run_nv3_2d_tests(void);
  * words against xf86-video-nv's NV30 path and the Phase 4 probe. */
 unsigned int v9x_run_nv34_2d_tests(void);
 
+/* tests\host\test_nv34_3d.c: GeForce FX 5200 3D object, setup and
+ * first-draw words against nouveau's NV30 path. */
+unsigned int v9x_run_nv34_3d_tests(void);
+
 /* tests\host\test_nv3_3d.c: RIVA 128 D3D object, state, vertex and
  * swizzle words against what /d3d and /d3dstate drew. */
 unsigned int v9x_run_nv3_3d_tests(void);
@@ -562,6 +577,10 @@ unsigned int v9x_run_d3d_rs690_map_tests(void);
 /* tests\host\test_d3d_rv280_map.c: V9X_R3D_DRAW to Radeon 9250 (R200)
  * 3D builder state, and the refusals. */
 unsigned int v9x_run_d3d_rv280_map_tests(void);
+
+/* tests\host\test_d3d_nv34_map.c: V9X_R3D_DRAW to GeForce FX 5200 (NV34)
+ * 3D builder state, and the refusals. */
+unsigned int v9x_run_d3d_nv34_map_tests(void);
 
 /* tests\host\test_mga_3d.c: MGA-2164W trapezoid register values against
  * the MGA-2164W specification's edge terms, and the engine model. */
@@ -1605,6 +1624,12 @@ int main(int argc, char **argv)
     failures += v9x_run_vbe_cache_tests();
     failures += v9x_run_edid_tests();
     failures += v9x_run_display_audio_tests();
+    failures += v9x_run_dcn21_audio_tests();
+    failures += v9x_run_psp12_tests();
+    failures += v9x_run_gfxhub9_tests();
+    failures += v9x_run_sdma41_tests();
+    failures += v9x_run_gfx9_cp_tests();
+    failures += v9x_run_dcn21_scanout_tests();
     failures += v9x_run_atom_ddc_tests();
     failures += v9x_run_vbios_panel_tests();
     failures += v9x_run_mtrr_tests();
@@ -1733,6 +1758,7 @@ int main(int argc, char **argv)
     failures += v9x_run_tdfx_3d_tests();
     failures += v9x_run_nv3_2d_tests();
     failures += v9x_run_nv34_2d_tests();
+    failures += v9x_run_nv34_3d_tests();
     failures += v9x_run_nv3_3d_tests();
     failures += v9x_run_nv50_grctx_tests();
     failures += v9x_run_nv50_chan_tests();
@@ -1772,6 +1798,7 @@ int main(int argc, char **argv)
     failures += v9x_run_d3d_r128_map_tests();
     failures += v9x_run_d3d_rs690_map_tests();
     failures += v9x_run_d3d_rv280_map_tests();
+    failures += v9x_run_d3d_nv34_map_tests();
     failures += v9x_run_vram_probe_tests();
 
     if (failures != 0u) {

@@ -121,6 +121,11 @@ verde_pfp.bin, verde_me.bin, pitcairn_rlc.bin, pitcairn_pfp.bin and
 tahiti_rlc.bin, the same way; their other images (verde_ce.bin,
 pitcairn_ce.bin, pitcairn_me.bin, tahiti_pfp.bin, tahiti_ce.bin and
 tahiti_me.bin) are byte for byte ones named above and are carried once.
+For the AMD Radeon Vega in the Ryzen 5000 (Cezanne) it is
+linux-firmware's amdgpu/green_sardine_sdma.bin, green_sardine_ce.bin,
+green_sardine_pfp.bin, green_sardine_me.bin, green_sardine_mec.bin and
+green_sardine_rlc.bin, each whole, headers included, carried unchanged
+as data and handed to the chip's security processor, which loads them.
 linux-firmware's WHENCE: "Licence:
 Redistributable. See LICENSE.amdgpu for details." LICENSE.amdgpu follows.
 

@@ -180,3 +180,13 @@ ELD says. Still owed from the reporter: the FO48U's EDID file.
 after `V9XRNHV linux` already matches its codec state. Sample width is
 ruled out ([record](../decisions/2026-12-02-cezanne-dp-audio-enabled.md)).
 Still open.
+
+Later on 2026-12-06: **DP audio plays on the Cezanne under Windows 98.**
+ReBIOS leaves the DIO's AFMT memories powered down (DIO_MEM_PWR_CTRL
+6DB6D800h, where Linux's DCN init writes 0). With that write plus Linux's
+enable, the owner hears the test tone and beeps clearly through WDMHDA,
+stream unchanged. The stream-tag difference (WDMHDA 5, Linux 1) was tested
+first and ruled out
+([record](../decisions/2026-12-06-cezanne-dp-audio-afmt-memory-power.md)).
+Status: open until the ati driver applies it after each mode set (the
+Cezanne row is claimed in the family since this date, tier 0, no hook).

@@ -1,0 +1,133 @@
+# Direct3D on AMD Cezanne (GC 9.3, GFX9)
+
+Date: 2026-12-07. Status: proposed, nothing built.
+
+Phase 6 of [ati-renoir-cezanne-gfx9.md](ati-renoir-cezanne-gfx9.md): the
+graphics CP and Direct3D on M-VEYK4N's Cezanne (`1002:1638`). What is
+already in place, all run on the machine at boots 90-92
+([record](../decisions/2026-12-06-cezanne-psp-ring.md)):
+
+- the PSP load of every engine's microcode from the HAL, once a session;
+- DirectDraw on SDMA0;
+- flips through DCN 2.1's HUBP0;
+- the CP's ring test from the HAL, using boot 88's sequence: broadcast,
+  GFXHUB VMID 0, golden settings, constants_init, CSIB plus the clear
+  state, RLC restart, MEC unhalted.
+
+The route is Carrizo's and Oland's ([ati-carrizo-gfx8-3d.md](ati-carrizo-gfx8-3d.md),
+[ati-oland-gfx6-3d.md](ati-oland-gfx6-3d.md)): a standalone probe draws
+and reads back each feature, then the HAL takes it over behind the
+existing `d3d_vi.c` / `vi_cp.c` structure, then programs.
+
+## What differs from Carrizo (GFX8), per Linux and Mesa
+
+Unmeasured here unless a record is cited.
+
+1. **The CP must stay running.** The ring test halts CE, PFP, ME and
+   the MEC again afterwards, as the probe left them. 3D needs them
+   running for the whole session. Two things are not known yet: whether
+   that is safe with GFXOFF disabled, and how the CP's read pointer is
+   reset on a second setup in one boot. The probe found it was not
+   reset (boots 63-66), so the per-mode restart Carrizo does is not yet
+   possible here.
+2. **Registers.** SoC15 offsets (GC segments 2000h and A000h), not VI's.
+   The context and SH register indices that `SET_CONTEXT_REG` and
+   `SET_SH_REG` carry are offsets within their spaces. Many match VI;
+   the GFX9 names and fields must be checked against `gc_9_0_offset.h`
+   and `gc_9_0_sh_mask.h` one by one. Examples: CB_COLOR*_BASE_EXT, and
+   DB_Z_INFO's SW_MODE in place of a tile index.
+3. **Surface layout.** GFX9 has swizzle modes, not GB_TILE_MODE tables.
+   A colour target and textures may be linear (SW_LINEAR), and the
+   desktop and DirectDraw heap already are. The depth buffer is the open
+   question: Linux and Mesa never give the DB a linear surface on GFX9,
+   and whether the DB accepts one is unmeasured. If it does not, a Z
+   buffer needs a Z swizzle mode, and CPU locks of it need Mesa
+   addrlib's address equations, ported and host-tested. This takes the
+   place of `d3d_vi_map.c`'s 1D-tiled map.
+4. **Shader stages and ISA.** Without tessellation or GS, GFX9 still
+   runs the vertex shader on the hardware VS stage (SPI_SHADER_PGM_*_VS)
+   and the pixel shader on PS. The merged LS-HS and ES-GS stages are not
+   used. The ISA is Vega's; it is close to GCN 3, whose words
+   `vi_shader.c` emits, but every instruction the bring-up programs use
+   is checked against AMD's *Vega Instruction Set Architecture*
+   reference before a host test pins its word.
+5. **Memory.** VMID 0 now has GFXHUB set up: a 2 MiB GART at GPU
+   address 0, and the system aperture over the carve-out at
+   F4_0000_0000. Shader code, vertices, textures and targets are
+   carve-out MC addresses, as SDMA's are. Whether the shader engines'
+   fetches (UTCL1/L2) translate them as the CP's did is part of the
+   first draw.
+6. **Fences and caches.** The end-of-pipe fence and cache actions are
+   GFX9's RELEASE_MEM and ACQUIRE_MEM (`gfx_v9_0_ring_emit_fence`), not
+   VI's EVENT_WRITE_EOP and SURFACE_SYNC. HDP is flushed between CPU
+   writes and a kick, as SDMA's path does.
+7. **Render backends.** `gfx_v9_0_setup_rb` reads the enabled RBs and
+   writes PA_SC_RASTER_CONFIG for this part's SE/RB count. These are
+   read first, not assumed.
+
+## Phases
+
+0. **Read-only facts** (V9XRNAU additions, no writes):
+   - CC_RB_BACKEND_DISABLE, GC_USER_RB_BACKEND_DISABLE,
+     CC_GC_SHADER_ARRAY_CONFIG and the CU masks;
+   - GB_ADDR_CONFIG after the golden settings;
+   - SPI and SQ status, with the CP running and halted.
+   - Gate: host tests, recorded values.
+1. **The CP left running.** The ring test, then the CP and MEC left
+   running. A second scratch test after a minute, after a mode switch,
+   and after a DOS box. The read-pointer reset Linux uses on resume
+   (CP_RB0_CNTL RB_RPTR_WR_ENA and CP_RB0_RPTR_WR, or a full
+   cp_gfx_resume), tried in a probe first.
+   - Gate: every scratch test passes; DirectDraw and flips unaffected.
+2. **gpu_init and the first draw.** `gfx_v9_0_constants_init` and
+   `setup_rb` for GC 9.3 as a generated, host-tested list (as
+   `cik_gpu_init_tables.c`). Then a `V9XRN3D` probe on `V9XCK3D`'s
+   pattern: a solid rectangle into a linear 32 bpp target in the
+   window, read back exactly.
+3. **Gouraud, texture, depth.** A Gouraud triangle; a linear 16 and
+   32 bpp texture, modulate and bilinear; then Z16 and Z24: first a
+   linear depth surface (the measurement), and if the DB refuses it,
+   the Z swizzle and the addrlib port.
+   - Each step is read back exactly, the Oland way.
+4. **The GFX9 shader words.** `vi_shader.c`'s programs checked
+   instruction by instruction against the Vega ISA, with a GFX9 mode
+   only where an encoding differs.
+   - Gate: a host test pins every word.
+5. **Direct3D HAL.** `vi_cp.c` and `d3d_vi.c` in a GFX9 mode (or
+   `d3d_gfx9.c` if the differences outgrow a mode). The CP's ring shares
+   the window with SDMA's, with the window grown if needed.
+   `V9X_DD_ENGINE_CAP_D3D` is stamped once V9XD32 passes at 16 and
+   32 bpp. The owner's DxDiag then shows the DDI it reports.
+6. **Programs.** 3DMark 2000 and 2001 SE, Quake 2 and 3 through the ICD,
+   a Glide game, with scores recorded, not chased.
+
+## Unknowns that need a measurement
+
+- Whether the CP and MEC can run for a whole session (GFXOFF disabled
+  once, at load), and whether ReBIOS's VBE mode sets disturb them.
+- The CP read-pointer reset on a second ring setup in one boot.
+- Whether GFX9's DB takes a linear depth surface.
+- Whether VMID 0's shader-engine fetches of carve-out MC addresses work
+  with the GFXHUB setup the probe used. The hub page is the zeroed
+  window page, and the system aperture is as ReBIOS left it.
+- The RB/SE/CU configuration ReBIOS leaves.
+
+## Risks
+
+- **One remote machine, an owner with limited time.** Every draw probe
+  needs a session, and a GPU hang needs a power cycle. Read-back probes
+  stay small and stop at their first wrong pixel.
+- **Depth.** If the DB needs a Z swizzle mode, CPU locks of depth
+  surfaces need the address equations, a larger piece than every other
+  phase here.
+- **_TEXT.** The ati image's 16-bit segment has 147 bytes left. The 3D
+  code lives in the HAL, and the 16-bit side only stamps a capability
+  bit, but any 16-bit addition has to move something out.
+
+## Decisions for Michael
+
+1. Whether 3D on the Cezanne is wanted now, or the branch merges with
+   DirectDraw, flips and audio first.
+2. If the DB refuses linear depth: port Mesa addrlib's GFX9 Z equations
+   (MIT), or ship without a CPU-lockable Z buffer (Z locks emulated or
+   refused).

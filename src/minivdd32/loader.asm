@@ -283,6 +283,16 @@ V9xViMmioBase   dd 0
 V9xViMmioLinear dd 0
 V9xViBar0       dd 0
 V9xViRingLinear dd 0
+
+; AMD Cezanne: the 512 KiB register BAR (BAR5) and the same window as
+; Carrizo's (V9XMINI_FN_SOC15_MAP in V9XMAPI.INC). RCC_CONFIG_MEMSIZE, in
+; MiB, is NBIO 7's, at 378Ch; 512 on M-VEYK4N.
+V9X_SOC15_MMIO_BYTES    equ 00080000h
+V9X_SOC15_CONFIG_MEMSIZE equ 0000378ch
+V9xSoc15MmioBase   dd 0
+V9xSoc15MmioLinear dd 0
+V9xSoc15Bar0       dd 0
+V9xSoc15RingLinear dd 0
 ENDIF
 
 IFDEF V9X_SIS_MMIO
@@ -3287,6 +3297,8 @@ BeginProc MiniVDD_PM_API
     je      V9xMini_Api_EgMap
     cmp     ax, V9XMINI_FN_VI_MAP
     je      V9xMini_Api_ViMap
+    cmp     ax, V9XMINI_FN_SOC15_MAP
+    je      V9xMini_Api_Soc15Map
     cmp     ax, V9XMINI_FN_PAT_INFO
     je      V9xMini_Api_PatInfo
     cmp     ax, V9XMINI_FN_PAT_COVER
@@ -4868,6 +4880,88 @@ V9xMini_Api_ViMap_Failed:
 V9xMini_Api_ViMap_Refused_Bar5:
     mov     ecx, eax
 V9xMini_Api_ViMap_Refused:
+    mov     [ebp.Client_EBX], 0
+    mov     [ebp.Client_ECX], ecx
+    mov     [ebp.Client_EDX], edx
+ENDIF
+    mov     [ebp.Client_AX], 0
+    ret
+
+; EBX = BAR5 physical, ECX = BAR0 physical. See V9XMINI_FN_SOC15_MAP in
+; V9XMAPI.INC. V9xMini_Api_ViMap's checks and order, over a 512 KiB BAR5
+; and with NBIO 7's CONFIG_MEMSIZE.
+V9xMini_Api_Soc15Map:
+IFDEF V9X_R128_MMIO
+    mov     eax, [ebp.Client_EBX]
+    mov     ecx, [ebp.Client_ECX]
+    mov     edx, 1
+    cmp     eax, 01000000h
+    jb      V9xMini_Api_Soc15Map_Refused_Bar5
+    cmp     eax, 0fff80000h
+    ja      V9xMini_Api_Soc15Map_Refused_Bar5
+    test    eax, V9X_SOC15_MMIO_BYTES - 1
+    jnz     V9xMini_Api_Soc15Map_Refused_Bar5
+    mov     edx, 2
+    test    ecx, ecx
+    jz      V9xMini_Api_Soc15Map_Refused
+    test    ecx, V9X_EG_BAR0_ALIGN
+    jnz     V9xMini_Api_Soc15Map_Refused
+
+    cmp     V9xSoc15MmioLinear, 0
+    je      short V9xMini_Api_Soc15Map_Map
+    mov     edx, 3
+    cmp     eax, V9xSoc15MmioBase
+    jne     V9xMini_Api_Soc15Map_Refused_Bar5
+    cmp     ecx, V9xSoc15Bar0
+    jne     V9xMini_Api_Soc15Map_Refused
+    jmp     V9xMini_Api_Soc15Map_Done
+
+V9xMini_Api_Soc15Map_Map:
+    mov     V9xSoc15MmioBase, eax
+    mov     V9xSoc15Bar0, ecx
+    VMMcall _MapPhysToLinear,<eax,V9X_SOC15_MMIO_BYTES,0>
+    mov     edx, 4
+    mov     ecx, eax
+    cmp     eax, 0ffffffffh
+    je      V9xMini_Api_Soc15Map_Failed
+
+    ; A window that decodes nothing reads all ones; the carve-out window
+    ; behind BAR0 is not mapped on its word.
+    mov     ecx, [eax+V9X_SOC15_CONFIG_MEMSIZE]
+    mov     edx, 5
+    cmp     ecx, V9X_EG_MEMSIZE_MIN_MIB
+    jb      V9xMini_Api_Soc15Map_Failed
+    cmp     ecx, V9X_VI_MEMSIZE_MAX_MIB
+    ja      V9xMini_Api_Soc15Map_Failed
+    push    eax
+    mov     edx, V9xSoc15Bar0
+    add     edx, V9X_VI_RING_OFFSET
+    VMMcall _MapPhysToLinear,<edx,V9X_VI_RING_BYTES,0>
+    pop     edx
+    mov     ecx, eax
+    cmp     eax, 0ffffffffh
+    jne     short V9xMini_Api_Soc15Map_Ring_Ok
+    mov     edx, 6
+    jmp     V9xMini_Api_Soc15Map_Failed
+V9xMini_Api_Soc15Map_Ring_Ok:
+    mov     V9xSoc15RingLinear, eax
+    mov     V9xSoc15MmioLinear, edx
+
+V9xMini_Api_Soc15Map_Done:
+    mov     eax, V9xSoc15MmioLinear
+    mov     [ebp.Client_EBX], eax
+    mov     eax, V9xSoc15RingLinear
+    mov     [ebp.Client_ECX], eax
+    mov     [ebp.Client_EDX], V9X_VI_RING_BYTES
+    mov     [ebp.Client_AX], 1
+    ret
+V9xMini_Api_Soc15Map_Failed:
+    mov     V9xSoc15MmioBase, 0
+    mov     V9xSoc15Bar0, 0
+    jmp     short V9xMini_Api_Soc15Map_Refused
+V9xMini_Api_Soc15Map_Refused_Bar5:
+    mov     ecx, eax
+V9xMini_Api_Soc15Map_Refused:
     mov     [ebp.Client_EBX], 0
     mov     [ebp.Client_ECX], ecx
     mov     [ebp.Client_EDX], edx

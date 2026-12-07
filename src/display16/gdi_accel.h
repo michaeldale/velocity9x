@@ -73,4 +73,34 @@ WORD v9x_gdi_accel_text_dump(void FAR *output);
  * GdiAccelText off. */
 WORD v9x_gdi_accel_text_probe(DWORD count);
 
+/*
+ * One realized string bitmap, as DIB_ExtTextOutExt hands it to the driver and
+ * as the Trio64 primitive wants it: rows of width_bytes, contiguous, leftmost
+ * pixel in the top bit of each byte, inside one selector. The clip is
+ * inclusive and already in engine coordinates - the surface's base rows are
+ * folded into y and into the two vertical clip edges alike. Here rather than
+ * in gdi_accel.c since the FX 5200's text, in gdi_nv34.c, reads it too.
+ */
+typedef struct v9x_gdi_text_op {
+    WORD source_selector;
+    WORD source_offset;
+    WORD width_bytes;
+    WORD height;
+    WORD x;
+    WORD y;
+    WORD clip_left;
+    WORD clip_top;
+    WORD clip_right;
+    WORD clip_bottom;
+    DWORD foreground;
+    DWORD background;
+    WORD transparent;
+    /* The ViRGE addresses a surface by base and stride rather than folding
+     * rows into y, so it carries these; the Trio64 ignores them and reads its
+     * fold from y and the clip. */
+    DWORD base;
+    DWORD pitch;
+    WORD bytes_per_pixel;
+} V9X_GDI_TEXT_OP;
+
 #endif /* VELOCITY9X_GDI_ACCEL_H */

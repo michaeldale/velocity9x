@@ -677,6 +677,8 @@ static const V9X_D3D_ENGINE_OPS *v9x_d3d_selected_ops(v9x_u32 selection)
         return &v9x_d3d_engine_nv50;
     case V9X_D3D_SELECT_RV280:
         return &v9x_d3d_engine_rv280;
+    case V9X_D3D_SELECT_NV34:
+        return &v9x_d3d_engine_nv34;
     default:
         return 0;
     }
@@ -779,8 +781,26 @@ static DWORD v9x_d3d_depth_cell_stencil(const V9X_D3D_ENGINE_LIMITS *limits,
     return limits->stencil_bits;
 }
 
-/* Only the D24S8 layout: 24 bits of depth and an 8-bit stencil above it,
- * the one masked fills (blt_mask.h) and Gen3's blitter channels cut. */
+void v9x_d3d_zs_layout(DWORD *depth_mask, DWORD *stencil_mask,
+                       DWORD *stencil_shift)
+{
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
+    v9x_u32 depth;
+    v9x_u32 stencil;
+    v9x_u32 shift;
+
+    v9x_d3d_state_zs_layout(24ul, 8ul,
+                            ops != 0 && ops->limits != 0
+                                ? ops->limits->depth32_shift : 0ul,
+                            &depth, &stencil, &shift);
+    *depth_mask = depth;
+    *stencil_mask = stencil;
+    *stencil_shift = shift;
+}
+
+/* Only the D24S8 layout: 24 bits of depth and an 8-bit stencil beside it
+ * (above it on Gen3, below it on the FX 5200: v9x_d3d_zs_layout), the one
+ * masked fills (blt_mask.h) and Gen3's blitter channels cut. */
 int v9x_d3d_depth_has_stencil(const V9X_DD_SURFACE_LCL *surface)
 {
     const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
@@ -852,7 +872,7 @@ DWORD v9x_d3d_depth_fill_value(DWORD value, DWORD bytes_per_pixel)
      * Z buffer is the far plane. */
     if (bytes_per_pixel == 4ul && ops->limits->depth32_bits != 0ul) {
         return v9x_d3d_state_depth_fill(value, ops->limits->depth32_bits,
-                                        0ul);
+                                        0ul) << ops->limits->depth32_shift;
     }
     return v9x_d3d_state_depth_fill(value,
                                     ops->limits->depth_bits_per_pixel,
@@ -4726,8 +4746,9 @@ static DWORD v9x_d3d_draw_one_primitive_body(
  * A DrawPrimitives2 batch with its second-unit pairs, uv1 two floats a
  * vertex: back faces removed with their pairs, then drawn with the pairs
  * beside the vertices. Not the list builder, which would clip and stage
- * and part a vertex from its pair; an engine with two stages needs
- * neither (d3d_internal.h, texture_stages). At most the engine's batch
+ * and part a vertex from its pair; this path cuts both units' pairs with
+ * each vertex instead (d3d_internal.h, texture_stages). At most the
+ * engine's batch
  * bound (v9x_d3d_batch_triangles): the run's capacity. The kept triangles
  * go to the list builder's staging, which this path does not otherwise
  * use.
@@ -4767,6 +4788,17 @@ static int v9x_d3d_draw_two_units(const V9X_D3D_ENGINE_OPS *ops,
 
     if (triangles > (v9x_u32)capacity) {
         return 0;
+    }
+    /* An engine the core clips for (clip_in_core) has no guard band, so
+     * the run is cut to the target where no viewport rect cuts it, as the
+     * list builder cuts a one-stage run: the FX 5200, which draws two
+     * stages behind the core's clip (2026-12-07). */
+    if (rect == 0 && ops->limits->clip_in_core != 0ul) {
+        viewport.left = 0.0f;
+        viewport.top = 0.0f;
+        viewport.right = (float)context->width;
+        viewport.bottom = (float)context->height;
+        rect = &viewport;
     }
     if (mode == V9X_R3D_CULL_NONE && offset == 0.0f && rect == 0) {
         v9x_d3d_batch_uv1 = uv1;
@@ -5655,9 +5687,15 @@ static int v9x_d3d_dp2_for_process(void)
      * no HWTRANSFORMANDLIGHT), so a DDI 8 object takes from DDI 7 only
      * DRAWPRIMITIVES2EX and the Misc2 callbacks, which every DrawPrimitives2
      * engine here serves; the T&L device is not offered
-     * (V9X_D3D_TNL_DEVICE_OFFERED). */
+     * (V9X_D3D_TNL_DEVICE_OFFERED). Also over DDI 6 on an engine that
+     * samples DXT and has neither (the FX 5200, docs\decisions\2026-12-07-
+     * nv34-direct3d-hal.md): Direct3D 8 lists DXT only from DDI 8's
+     * format list (v9x_d3d_formats8), and answered NOTAVAILABLE at DDI 6
+     * (M-28DFMK, boot 42). */
     ddi8 = (dp2 == V9X_D3D_DDI7 ||
-            (engine != 0 && engine->draw_shader != 0)) &&
+            (engine != 0 && engine->draw_shader != 0) ||
+            (engine != 0 && engine->limits != 0 &&
+             engine->limits->dxt_textures != 0ul)) &&
                    (v9x_hal->engine.engine_caps &
                     V9X_DD_ENGINE_CAP_D3D_DDI8) != 0ul
                ? V9X_D3D_DDI8 : dp2;
@@ -10902,12 +10940,18 @@ static DWORD v9x_d3d_z_pixel_formats(BYTE *out, DWORD room)
     format[1] = format[0];
     format[1].dwRGBBitCount = 32ul;
     format[1].dwGBitMask = bits32 >= 32ul ? 0xfffffffful
-                                          : (1ul << bits32) - 1ul;
+                                          : ((1ul << bits32) - 1ul)
+                                                << ops->limits->depth32_shift;
     format[2] = format[1];
     format[2].dwFlags = V9X_DDPF_ZBUFFER | V9X_DDPF_STENCILBUFFER;
     format[2].dwRBitMask = stencil;
-    format[2].dwBBitMask = stencil != 0ul
-                               ? ((1ul << stencil) - 1ul) << bits32 : 0ul;
+    /* Above the depth where it sits low (Gen3), below it where it sits
+     * high (the FX 5200's Z24S8, depth32_shift). */
+    format[2].dwBBitMask =
+        stencil != 0ul
+            ? ((1ul << stencil) - 1ul)
+                  << (ops->limits->depth32_shift == 0ul ? bits32 : 0ul)
+            : 0ul;
     bytes = sizeof(DWORD) +
             answer[0] * (DWORD)sizeof(V9X_DDPIXELFORMAT);
     for (index = 0ul; out != 0 && index < bytes && index < room; ++index) {
@@ -12913,19 +12957,24 @@ static DWORD v9x_r3d_clear_body(const V9X_R3D_ABI_CLEAR *request)
      * does the colour alone. */
     if (v9x_r3d_context.stencil_bits != 0ul && clear.depth != 0) {
         DWORD mask = 0ul;
+        DWORD depth_bits;
+        DWORD stencil_bits;
+        DWORD stencil_at;
 
+        /* The parts where the engine keeps them (v9x_d3d_zs_layout). */
+        v9x_d3d_zs_layout(&depth_bits, &stencil_bits, &stencil_at);
         if (clear.clear_depth != 0ul && clear.write_depth != 0ul) {
-            mask |= V9X_BLT_MASK_DEPTH24;
+            mask |= depth_bits;
         }
         if (request->clear_stencil != 0ul) {
-            mask |= (request->stencil_write_mask << 24) &
-                    V9X_BLT_MASK_STENCIL8;
+            mask |= (request->stencil_write_mask << stencil_at) &
+                    stencil_bits;
         }
         if (mask != 0ul) {
             result = v9x_r3d_clear_stencil_cells(
                 request, &clear,
-                (clear.depth_value & V9X_BLT_MASK_DEPTH24) |
-                    (request->stencil_value << 24),
+                (clear.depth_value & depth_bits) |
+                    ((request->stencil_value << stencil_at) & stencil_bits),
                 mask);
             if (result != V9X_R3D_RESULT_OK) {
                 return result;
@@ -13392,6 +13441,11 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
         } else {
             name = "Velocity9x GeForce 210";
         }
+    } else if (ops == &v9x_d3d_engine_nv34) {
+        /* No hw_texture branch below: the render interface's draws are
+         * refused (d3d_nv34_map.c) and drawn by its CPU fallback. */
+        out->engine = V9X_R3D_ABI_ENGINE_NV34;
+        name = "Velocity9x GeForce FX 5200";
     }
     /* The desktop's layout, when an engine can write it: the S3D writes
      * 1555 into any 16-bit target, so on a 565 desktop the ViRGE offers

@@ -112,8 +112,9 @@ v9x_status v9x_nv34_build_setup(unsigned long vram_bytes,
                                 unsigned long push_offset,
                                 struct v9x_nv34_setup *setup);
 
-/* One operation's push dwords. */
-#define V9X_NV34_OP_MAX             16u
+/* One operation's push dwords: at most 83, a raster operation with a
+ * 32 bpp colour pattern (v9x_nv34_build_rop). */
+#define V9X_NV34_OP_MAX             96u
 
 struct v9x_nv34_op {
     unsigned long words[V9X_NV34_OP_MAX];
@@ -167,6 +168,97 @@ struct v9x_nv34_copy {
 
 v9x_status V9X_NV34_FAR v9x_nv34_build_copy(const struct v9x_nv34_copy *copy,
                                             struct v9x_nv34_op *op);
+
+/* What a raster operation's brush is, for its pattern. */
+#define V9X_NV34_PATTERN_NONE       0ul /* the ROP must not read one        */
+#define V9X_NV34_PATTERN_SOLID      1ul /* every pixel pattern_one          */
+#define V9X_NV34_PATTERN_COLOR      2ul /* 8x8 pixels at the depth, packed  */
+#define V9X_NV34_PATTERN_MONO       3ul /* 8 rows, a byte every 4, bit 7
+                                         * leftmost; 0 bits pattern_zero,
+                                         * 1 bits pattern_one               */
+
+/*
+ * Any GDI ternary raster operation (P F0h, S CCh, D AAh, the code the ROP
+ * object takes) on one surface: through the GDI rectangle when the ROP
+ * reads no source (copy 0), through the blit object from the same surface
+ * when it does (copy 1). The 2D objects run in ROP_AND (their instance
+ * words), so the ROP and pattern objects apply to both. A pattern is sent
+ * as the pattern object's 8x8 colour pattern; a solid brush on a fill
+ * becomes the rectangle colour instead, its ROP rewritten to read the
+ * source where it read the pattern. ROP CCh is restored after, the state
+ * every other builder and the HAL assume. Not measured yet: the pattern
+ * object's colour type, its alignment, and ROPs through the blit object.
+ */
+struct v9x_nv34_rop {
+    unsigned long limit_bytes;
+    unsigned long offset;
+    unsigned long pitch_bytes;
+    unsigned long bytes_per_pixel;
+    unsigned long rop;
+    unsigned long copy;
+    unsigned long source_left;
+    unsigned long source_top;
+    unsigned long left;
+    unsigned long top;
+    unsigned long width;
+    unsigned long height;
+    unsigned long pattern_kind;
+    const unsigned char *pattern;
+    unsigned long pattern_zero;
+    unsigned long pattern_one;
+};
+
+v9x_status V9X_NV34_FAR v9x_nv34_build_rop(const struct v9x_nv34_rop *rop,
+                                           struct v9x_nv34_op *op);
+
+/*
+ * A monochrome bitmap expanded onto the surface through the GDI rectangle
+ * (xf86-video-nv's NVSubsequentScanlineCPUToScreenColorExpandFill): GDI's
+ * text. The bitmap's top-left is at left, top; each row is row_dwords
+ * dwords, bit 7 of its first byte the leftmost pixel (CGA6, sent with the
+ * operation; the object's own format is LE). Set bits are foreground;
+ * clear bits background, or left alone when transparent. Only the clip
+ * rectangle (right and bottom exclusive, inside the bitmap) is drawn.
+ *
+ * The builder writes the opening; the caller then sends height *
+ * row_dwords data dwords, in methods of at most V9X_NV34_EXPAND_CHUNK
+ * dwords each headed by v9x_nv34_expand_data, then the two tail words
+ * (xf86-video-nv's "hardware bug workaround", a write to the blit's
+ * source point).
+ *
+ * left may be negative (GDI's bitmap for a string at x 0 starts left of
+ * the surface): the point takes it as a 16-bit two's complement and the
+ * clip, never negative, cuts it (xf86-video-nv's
+ * LEFT_EDGE_CLIPPING_NEGATIVE_X).
+ */
+struct v9x_nv34_expand {
+    unsigned long limit_bytes;
+    unsigned long offset;
+    unsigned long pitch_bytes;
+    unsigned long bytes_per_pixel;
+    long left;
+    unsigned long top;
+    unsigned long row_dwords;
+    unsigned long height;
+    unsigned long clip_left;
+    unsigned long clip_top;
+    unsigned long clip_right;
+    unsigned long clip_bottom;
+    unsigned long transparent;
+    unsigned long foreground;
+    unsigned long background;
+};
+
+#define V9X_NV34_EXPAND_CHUNK       128ul
+#define V9X_NV34_EXPAND_TAIL_0      0x0004a300ul
+#define V9X_NV34_EXPAND_TAIL_1      0x00000000ul
+
+v9x_status V9X_NV34_FAR v9x_nv34_build_expand(
+    const struct v9x_nv34_expand *expand, struct v9x_nv34_op *op);
+
+/* The header for count (1 to V9X_NV34_EXPAND_CHUNK) data dwords. */
+unsigned long V9X_NV34_FAR v9x_nv34_expand_data(unsigned long transparent,
+                                                unsigned long count);
 
 /* The method header: count << 18 | subchannel << 13 | method
  * (nv_local.h NVDmaStart; nv_dma.h's offsets carry the subchannel). */

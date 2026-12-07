@@ -1380,6 +1380,10 @@ void v9x_scanout_note_flip_done(void)
         v9x_rs690_note_flip_done();
         return;
     }
+    if (v9x_dcn21_scanout_active()) {
+        v9x_dcn21_note_flip_done();
+        return;
+    }
     if (v9x_rv280_scanout_active()) {
         v9x_rv280_note_flip_done();
         return;
@@ -1523,6 +1527,7 @@ void v9x_scanout_reset(void)
     v9x_r128_scanout_reset();
     v9x_eg_scanout_reset();
     v9x_rs690_scanout_reset();
+    v9x_dcn21_scanout_reset();
     v9x_rv280_scanout_reset();
     v9x_i9xx_pipestat_baselined = 0;
     v9x_i9xx_scanout_entry_line = 0ul;
@@ -1592,6 +1597,9 @@ int v9x_in_vblank(void)
     if (v9x_rs690_scanout_active()) {
         return v9x_rs690_in_vblank();
     }
+    if (v9x_dcn21_scanout_active()) {
+        return v9x_dcn21_in_vblank();
+    }
     if (v9x_rv280_scanout_active()) {
         return v9x_rv280_in_vblank();
     }
@@ -1632,6 +1640,9 @@ int v9x_set_display_start(DWORD byte_offset)
     }
     if (v9x_rs690_scanout_active()) {
         return v9x_rs690_set_display_start(byte_offset);
+    }
+    if (v9x_dcn21_scanout_active()) {
+        return v9x_dcn21_set_display_start(byte_offset);
     }
     if (v9x_rv280_scanout_active()) {
         return v9x_rv280_set_display_start(byte_offset);
@@ -1769,7 +1780,7 @@ int v9x_scanout_flip_window_open(void)
      * whenever it is written; so does the RV280's CRTC, unlocked. */
     if (v9x_hsw_scanout_active() || v9x_r128_scanout_active() ||
         v9x_eg_scanout_active() || v9x_rs690_scanout_active() ||
-        v9x_rv280_scanout_active()) {
+        v9x_rv280_scanout_active() || v9x_dcn21_scanout_active()) {
         return 1;
     }
     /* The Rage IIC applies a start written mid-frame at once (ATIRX
@@ -1868,7 +1879,8 @@ int v9x_scanout_hw_flip(void)
 {
     return v9x_hsw_scanout_active() || v9x_r128_scanout_active() ||
            v9x_eg_scanout_active() || v9x_rs690_scanout_active() ||
-           v9x_rv280_scanout_active() || v9x_i9xx_scanout_active();
+           v9x_rv280_scanout_active() || v9x_dcn21_scanout_active() ||
+           v9x_i9xx_scanout_active();
 }
 
 /*
@@ -1936,6 +1948,9 @@ int v9x_scanout_hw_flip_pending(void)
     }
     if (v9x_rs690_scanout_active()) {
         return v9x_rs690_flip_pending();
+    }
+    if (v9x_dcn21_scanout_active()) {
+        return v9x_dcn21_flip_pending();
     }
     if (v9x_rv280_scanout_active()) {
         return v9x_rv280_flip_pending();
@@ -2012,6 +2027,9 @@ int v9x_scanout_vblank_available(void)
     }
     if (v9x_rs690_scanout_active()) {
         return v9x_rs690_scanout_live();
+    }
+    if (v9x_dcn21_scanout_active()) {
+        return v9x_dcn21_scanout_live();
     }
     if (v9x_rv280_scanout_active()) {
         return v9x_rv280_scanout_live();

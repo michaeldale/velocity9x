@@ -86,10 +86,15 @@ static void v9x_nv34_fill_engine(unsigned long framebuffer_linear_base,
     *mapped_aperture_bytes = V9X_NV34_MMIO_BYTES;
     *engine_type = V9X_DD_ENGINE_TYPE_NV34;
     /* FLIP: the HAL writes PCRTC's start (eng_nv34.c); it rides with the
-     * engine's claim, as on the RIVA 128. */
+     * engine's claim, as on the RIVA 128. D3D: the Rankine 3D engine on
+     * the same channel (d3d_nv34.c, Phase 4 of docs\plans\nvidia-nv34-
+     * 3d.md). DDI8: Direct3D 8 lists DXT only from DDI 8's format list,
+     * and this engine samples DXT (d3d_core.c's DDI 8 rule). */
     *engine_caps = V9X_DD_ENGINE_CAP_SOLID_FILL |
                    V9X_DD_ENGINE_CAP_SCREEN_COPY |
-                   V9X_DD_ENGINE_CAP_FLIP;
+                   V9X_DD_ENGINE_CAP_FLIP |
+                   V9X_DD_ENGINE_CAP_D3D |
+                   V9X_DD_ENGINE_CAP_D3D_DDI8;
 }
 
 /* Where the push buffer's reserve starts, for the HAL; nvidia_hw16.c ends
@@ -107,7 +112,7 @@ const V9X_HW16_DEVICE v9x_nv34_device = {
     "nvidia-nv34-unavailable-v1",
     "vbe-lfb",
     "directdraw-fill-copy",
-    "not-advertised",
+    "hardware-nv34",
     0,
     v9x_nv34_fill_engine,
     /* framebuffer_bar: BAR1. A record only: with no read_aperture hook and

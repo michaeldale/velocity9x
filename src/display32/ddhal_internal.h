@@ -519,6 +519,7 @@ extern const V9X_ENGINE32_OPS v9x_engine32_hsw;
 extern const V9X_ENGINE32_OPS v9x_engine32_r128;
 extern const V9X_ENGINE32_OPS v9x_engine32_eg;
 extern const V9X_ENGINE32_OPS v9x_engine32_vi;
+extern const V9X_ENGINE32_OPS v9x_engine32_soc15;
 extern const V9X_ENGINE32_OPS v9x_engine32_nv3;
 extern const V9X_ENGINE32_OPS v9x_engine32_rs690;
 extern const V9X_ENGINE32_OPS v9x_engine32_rv280;
@@ -604,6 +605,16 @@ int v9x_nv50_set_display_start(DWORD byte_offset);
  * V9X_DD_ENGINE_CAP_FLIP. */
 int v9x_nv34_scanout_active(void);
 int v9x_nv34_set_display_start(DWORD byte_offset);
+/*
+ * engines/eng_nv34.c's 3D side, for d3d_nv34.c: begin validates the
+ * channel, waits for idle and, once per bring-up, writes the 3D objects
+ * and loads the default PGRAPH context; submit writes words at PFIFO's
+ * PUT (wrapping as 2D emits do) and kicks; finish waits for idle. Each
+ * returns 1, or 0 with the engine given up for the mode.
+ */
+int v9x_nv34_3d_begin(void);
+int v9x_nv34_3d_submit(const unsigned long *words, DWORD count);
+int v9x_nv34_3d_finish(void);
 /* For the RIVA 128's D3D engine (d3d\d3d_nv3.c), in engines/eng_nv3.c:
  * the engine brought up at any depth, with the D3D object, and idle; and
  * an idle wait that is real at 16 bpp, where the 2D side's returns at
@@ -666,6 +677,20 @@ int v9x_eg_set_display_start_now(DWORD byte_offset);
 void v9x_eg_flip_advance(void);
 void v9x_eg_note_flip_done(void);
 void v9x_eg_scanout_reset(void);
+/* The Cezanne's DCN 2.1 HUBP0 and OTG0, in engines/soc15_scanout.c:
+ * active only for ATI_SOC15 stamped with V9X_DD_ENGINE_CAP_FLIP. The
+ * address is taken at the vertical update; pending until HUBP0 uses it. */
+int v9x_dcn21_scanout_active(void);
+int v9x_dcn21_scanout_live(void);
+int v9x_dcn21_in_vblank(void);
+int v9x_dcn21_set_display_start(DWORD byte_offset);
+int v9x_dcn21_flip_pending(void);
+void v9x_dcn21_note_flip_done(void);
+void v9x_dcn21_scanout_reset(void);
+/* engines/eng_soc15.c, for soc15_scanout.c: the heap's GPU address and
+ * size once SDMA0 is validated and idle; zero when it cannot be given. */
+struct v9x_soc15_addr;
+int v9x_soc15_flip_heap(struct v9x_soc15_addr *heap, DWORD *bytes);
 /* The Radeon X1200 IGP's (RS690) AVIVO controller D1, in
  * engines/rs690_scanout.c: active only for ATI_RS690 (or ATI_RV515, R600)
  * stamped with V9X_DD_ENGINE_CAP_FLIP. Written under D1GRPH_UPDATE_LOCK, taken at the
@@ -1159,9 +1184,14 @@ DWORD v9x_d3d_depth_bytes_per_pixel(const V9X_DD_SURFACE_LCL *surface);
 /* The same for a pixel format CanCreateSurface was given: 0 when the
  * engine would refuse a depth surface made at it. */
 DWORD v9x_d3d_depth_format_bytes(const V9X_DDPIXELFORMAT *format);
-/* Non-zero when this depth surface is the engine's D24S8 cell: depth in
- * the low 24 bits, an 8-bit stencil in the top byte. */
+/* Non-zero when this depth surface is the engine's D24S8 cell: 24 bits of
+ * depth and an 8-bit stencil, placed as v9x_d3d_zs_layout says. */
 int v9x_d3d_depth_has_stencil(const V9X_DD_SURFACE_LCL *surface);
+/* The fitted engine's D24S8 cell: the depth bits, the stencil bits, and
+ * where a stencil value goes in (v9x_d3d_state_zs_layout). Gen3's when no
+ * engine is fitted. */
+void v9x_d3d_zs_layout(DWORD *depth_mask, DWORD *stencil_mask,
+                       DWORD *stencil_shift);
 /* A DDBLT_DEPTHFILL value in the fitted engine's depth scale, for a cell
  * of that many bytes. */
 DWORD v9x_d3d_depth_fill_value(DWORD value, DWORD bytes_per_pixel);

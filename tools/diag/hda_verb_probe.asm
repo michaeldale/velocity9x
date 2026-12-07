@@ -25,6 +25,16 @@
 ; Format (A00h, payload 0); and
 ; exactly two reads of the root node (node 0): Get Parameter (F00h)
 ; Vendor ID (00h) and Revision ID (02h), specification section 7.3.4.1-2.
+; One controller write besides the verbs (2026-12-06): the pseudo-verb
+; E000000th (codec address 0Eh, which no real verb here uses) sets the
+; stream number of the first output stream descriptor to t (1-15). WDMHDA
+; runs its stream as tag 5 where Linux uses 1; HD Audio 1.0a 3.3.35 lets
+; any tag reach any converter, but AMD's codec sits inside the display
+; block and the spec's promise is unmeasured there. The stream number may
+; only change while RUN is clear (3.3.35), so the descriptor's RUN bit is
+; cleared, polled clear, the tag written, and RUN restored, with
+; interrupts off; byte accesses only, since the status byte at +3 is
+; write-1-to-clear. The response is the control/status dword afterwards.
 ; Anything else refuses the whole list. Nothing else is written: BAR0 is
 ; mapped as in hda_dma_probe.asm (1002:1637, or 1002:AA68, the HD 5450's
 ; HDMI audio function, since 2026-12-02).
@@ -78,6 +88,20 @@ HV_SET_DIGITAL_1        equ 70dh        ; 7.3.3.9
 HV_SET_DIGITAL_2        equ 70eh
 HV_GET_DIGITAL          equ 0f0dh
 HV_GET_FORMAT           equ 0a00h       ; 7.3.3.8, 4-bit verb A, payload 0
+
+; Stream retag pseudo-verb and the registers it touches (HD Audio 1.0a
+; 3.3.2 GCAP, 3.3.35 SDnCTL).
+HV_RETAG_MARK           equ 0e0000000h
+HV_RETAG_MASK           equ 0fffffff0h
+HV_RETAG_TAG            equ 0000000fh
+HV_GCAP                 equ 00h
+HV_GCAP_ISS_SHIFT       equ 8
+HV_GCAP_ISS_MASK        equ 0fh
+HV_SD_FIRST             equ 80h
+HV_SD_STRIDE_SHIFT      equ 5           ; 20h bytes per descriptor
+HV_SD_CTL0_RUN          equ 02h
+HV_SD_CTL2              equ 2           ; byte 2: stream number in 7:4
+HV_SD_CTL2_KEEP         equ 0fh
 
 ; Status bits returned to the publisher.
 HV_ST_ATI               equ 00000001h
@@ -159,6 +183,14 @@ BeginProc HV_Verb_Allowed
     je      HV_Verb_Yes
     cmp     eax, HV_ROOT_REVISION
     je      HV_Verb_Yes
+    mov     edx, eax
+    and     edx, HV_RETAG_MASK
+    cmp     edx, HV_RETAG_MARK
+    jne     short HV_Verb_Codec
+    test    eax, HV_RETAG_TAG
+    jnz     HV_Verb_Yes
+    jmp     HV_Verb_No
+HV_Verb_Codec:
     test    eax, HV_CAD_MASK
     jnz     HV_Verb_No
     mov     edx, eax
@@ -260,6 +292,17 @@ HV_Run_Next:
     cmp     ebx, HVCount
     jae     HV_Run_Done
 
+    mov     eax, HVVerbs[ebx*4]
+    and     eax, HV_RETAG_MASK
+    cmp     eax, HV_RETAG_MARK
+    jne     short HV_Run_Codec
+    mov     eax, HVVerbs[ebx*4]
+    call    HV_Retag
+    jc      HV_Run_Done
+    inc     ebx
+    jmp     HV_Run_Next
+
+HV_Run_Codec:
     ; Wait for the interface to be free.
     mov     ecx, HV_POLL_MAX
 HV_Run_Wait_Free:
@@ -302,6 +345,58 @@ HV_Run_Done:
     popad
     ret
 EndProc HV_Run_Verbs
+
+; EAX = retag pseudo-verb, EBX = its index, ESI = mapped BAR0. Sets the
+; first output descriptor's stream number; CF set if RUN never read back
+; clear (the descriptor is then left as it was, RUN included).
+BeginProc HV_Retag
+    pushad
+    and     eax, HV_RETAG_TAG
+    shl     eax, 4
+    mov     ebp, eax
+
+    movzx   edi, word ptr [esi+HV_GCAP]
+    shr     edi, HV_GCAP_ISS_SHIFT
+    and     edi, HV_GCAP_ISS_MASK
+    shl     edi, HV_SD_STRIDE_SHIFT
+    add     edi, HV_SD_FIRST
+    add     edi, esi
+
+    pushfd
+    cli
+    mov     dl, [edi]
+    mov     al, dl
+    and     al, NOT HV_SD_CTL0_RUN
+    mov     [edi], al
+    mov     ecx, HV_POLL_MAX
+HV_Retag_Wait_Stop:
+    test    byte ptr [edi], HV_SD_CTL0_RUN
+    jz      short HV_Retag_Stopped
+    dec     ecx
+    jnz     short HV_Retag_Wait_Stop
+    mov     [edi], dl
+    popfd
+    mov     HVFlags[ebx*4], HV_VF_SENT OR HV_VF_RESULT_TIMEOUT
+    or      HVResult[4], HV_ST_TIMEOUT
+    popad
+    stc
+    ret
+
+HV_Retag_Stopped:
+    mov     al, [edi+HV_SD_CTL2]
+    and     al, HV_SD_CTL2_KEEP
+    mov     ecx, ebp
+    or      al, cl
+    mov     [edi+HV_SD_CTL2], al
+    mov     [edi], dl
+    popfd
+    mov     eax, [edi]
+    mov     HVResponses[ebx*4], eax
+    mov     HVFlags[ebx*4], HV_VF_SENT OR HV_VF_RESPONSE
+    popad
+    clc
+    ret
+EndProc HV_Retag
 
 BeginProc HV_Capture
     pushad

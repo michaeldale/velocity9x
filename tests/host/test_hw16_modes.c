@@ -292,6 +292,13 @@ const V9X_HW16_DEVICE v9x_rv280_9200_5962_device = {
 const V9X_HW16_DEVICE v9x_rv515_x1300_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
 };
+const V9X_HW16_DEVICE v9x_soc15_cezanne_device = {
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
+};
+void v9x_cezanne_publish_diagnostics(v9x_hw16_write_fn write)
+{
+    (void)write;
+}
 const V9X_HW16_DEVICE v9x_si_oland_6611_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
 };
@@ -545,11 +552,17 @@ void V9xEngineWrite(unsigned short offset, unsigned long value)
     ++v9x_test_engine_count;
 }
 
-/* eg_audio16.c's hook, which ati_hw16.c's table names; its logic is
- * tested in test_display_audio.c, and nothing here sets a mode. */
-void v9x_eg_audio_after_mode_set(const V9X_HW16_DEVICE *device)
+/* cezanne_audio16.c's dispatch, which ati_hw16.c's table names, and the
+ * Cezanne hook's outcome; the register lists are tested in
+ * test_display_audio.c and test_dcn21_audio.c, and nothing here sets a
+ * mode. */
+void v9x_ati_audio_after_mode_set(const V9X_HW16_DEVICE *device)
 {
     (void)device;
+}
+const char *v9x_dcn21_audio_state(void)
+{
+    return "not-run";
 }
 
 #define v9x_hw16 v9x_hw16_ati
@@ -815,6 +828,7 @@ static void test_gamma_only_where_the_hook_writes_the_dac(void)
     HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_rs690_device) != 0u);
     HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_rv515_x1300_device) != 0u);
     HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_rv280_9250_device) == 0u);
+    HCHECK("ati", v9x_hw16_ati.gamma_device(&v9x_soc15_cezanne_device) == 0u);
 
     /* Every row that claims it names a register window to write through. */
     for (index = 0u; index < v9x_hw16_ati.device_count; ++index) {

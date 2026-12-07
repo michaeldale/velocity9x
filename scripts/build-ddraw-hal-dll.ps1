@@ -150,6 +150,9 @@ $sources = @(
     # channel, fill and copy through the host-tested builder.
     "src\display32\engines\eng_nv34.c",
     "src\chipsets\nvidia\nv34\nv34_2d.c",
+    # Its 3D builders (Phase 4 of docs\plans\nvidia-nv34-3d.md): the
+    # context image eng_nv34.c loads, and the methods d3d_nv34.c sends.
+    "src\chipsets\nvidia\nv34\nv34_3d.c",
     # The GT218 2D engine: one PFIFO channel and class 502D, its
     # structures, context program and bring-up from the host-tested
     # builders.
@@ -178,6 +181,9 @@ $sources = @(
     # flips on its AVIVO controller D1.
     "src\display32\engines\eng_rs690.c",
     "src\display32\engines\rs690_scanout.c",
+    # The Cezanne's DCN 2.1 flips, and their host-tested arithmetic.
+    "src\display32\engines\soc15_scanout.c",
+    "src\chipsets\ati\soc15\dcn21_scanout.c",
     "src\chipsets\ati\rs690\rs690_2d.c",
     # The RV280's 2D engine: the same builder, the pre-R300 flush; flips
     # on its legacy CRTC.
@@ -224,6 +230,18 @@ $sources = @(
     "src\display32\engines\eng_vi.c",
     "src\chipsets\ati\vi\vi_sdma.c",
     "src\chipsets\ati\vi\vi_sdma_microcode.c",
+    # The Cezanne SDMA engine: the same plans as SDMA 4.1 packets, after
+    # the PSP loads the green sardine microcode (licence in NOTICES.TXT)
+    # once a session.
+    "src\display32\engines\eng_soc15.c",
+    "src\chipsets\ati\soc15\sdma41.c",
+    "src\chipsets\ati\soc15\psp12.c",
+    "src\chipsets\ati\soc15\cezanne_microcode.c",
+    # Its graphics CP's once-a-session ring test: the GFXHUB list, the
+    # bring-up list and the clear-state stream boot 88 ran.
+    "src\chipsets\ati\soc15\gfxhub9.c",
+    "src\chipsets\ati\soc15\gfx9_cp.c",
+    "src\chipsets\ati\soc15\gfx9_clear_state.c",
     # Mullins (GCN 2) runs the same engine with its own SDMA microcode.
     "src\chipsets\ati\cik\cik_sdma_microcode.c",
     # Oland (GCN 1) runs the same engine type on SI's DMA engine: the plans
@@ -384,6 +402,10 @@ $sources = @(
     "src\chipsets\ati\rv280\rv280_3d.c",
     "src\display32\d3d\d3d_rv280_map.c",
     "src\display32\d3d\d3d_rv280.c",
+    # The GeForce FX 5200's Rankine 3D engine: the neutral draw to the
+    # builder state (nv34_3d.c, above), and the engine that sends it.
+    "src\display32\d3d\d3d_nv34_map.c",
+    "src\display32\d3d\d3d_nv34.c",
     # The RIVA 128 D3D object: swizzled texture copies and PIO methods.
     "src\display32\d3d\d3d_nv3.c",
     "src\display32\d3d\d3d_hsw.c",

@@ -11,7 +11,17 @@
  *   V9XRNSM test      TestMessage (1)
  *   V9XRNSM pme       UpdatePmeRestore (0Eh), parameter 0 as Linux
  *
- * RNSM.VXD accepts only those three (renoir_smu_message.asm). Results:
+ * and, on the driver's mailbox (C2PMSG_66/82/90, renoir_ppt.c), for the
+ * Cezanne PSP plan's SDMA0 start:
+ *
+ *   V9XRNSM drvversion  GetSmuVersion (2)
+ *   V9XRNSM drvtest     TestMessage (1)
+ *   V9XRNSM sdmaup      PowerUpSdma (0Eh, smu_v12_0_ppsmc.h), as
+ *                       sdma_v4_0_hw_init on an APU
+ *   V9XRNSM nogfxoff    DisableGfxOff (8), as Linux holds GFXOFF off
+ *                       through init
+ *
+ * RNSM.VXD accepts only those (renoir_smu_message.asm). Results:
  * C:\V9XDIAG\V9XRNSM.INI. A response of 1 is OK; FEh unknown command;
  * FDh/FCh rejected; FFh failed (rn_clk_mgr_vbios_smu.c VBIOSSMC_Result_*).
  */
@@ -40,6 +50,10 @@
 #define V9X_MSG_TEST         0x1ul
 #define V9X_MSG_VERSION      0x2ul
 #define V9X_MSG_PME_RESTORE  0xeul
+#define V9X_MSG_POWER_UP_SDMA 0xeul
+#define V9X_MSG_DISABLE_GFXOFF 0x8ul
+#define V9X_MAILBOX_VBIOS    0ul
+#define V9X_MAILBOX_DRIVER   1ul
 
 static DWORD v9x_inpd(WORD port);
 #pragma aux v9x_inpd = "in eax,dx" parm [dx] value [eax] modify exact [eax]
@@ -49,6 +63,7 @@ static void v9x_outpd(WORD port, DWORD value);
 struct v9x_rnsm_request {
     DWORD config;
     DWORD message;
+    DWORD mailbox;
 };
 
 struct v9x_rnsm_result {
@@ -169,6 +184,7 @@ void __stdcall V9xRenoirSmuEntry(void)
     HANDLE device;
     DWORD config;
     DWORD message;
+    DWORD mailbox;
     DWORD returned;
     BOOL ok;
 
@@ -178,17 +194,33 @@ void __stdcall V9xRenoirSmuEntry(void)
     v9x_text("Report", "Build", V9X_BUILD_ID);
 
     mode = v9x_first_arg();
+    mailbox = V9X_MAILBOX_VBIOS;
     if (v9x_word_is(mode, "version")) {
         message = V9X_MSG_VERSION;
     } else if (v9x_word_is(mode, "test")) {
         message = V9X_MSG_TEST;
     } else if (v9x_word_is(mode, "pme")) {
         message = V9X_MSG_PME_RESTORE;
+    } else if (v9x_word_is(mode, "drvversion")) {
+        message = V9X_MSG_VERSION;
+        mailbox = V9X_MAILBOX_DRIVER;
+    } else if (v9x_word_is(mode, "drvtest")) {
+        message = V9X_MSG_TEST;
+        mailbox = V9X_MAILBOX_DRIVER;
+    } else if (v9x_word_is(mode, "sdmaup")) {
+        message = V9X_MSG_POWER_UP_SDMA;
+        mailbox = V9X_MAILBOX_DRIVER;
+    } else if (v9x_word_is(mode, "nogfxoff")) {
+        message = V9X_MSG_DISABLE_GFXOFF;
+        mailbox = V9X_MAILBOX_DRIVER;
     } else {
-        v9x_text("Report", "Result", "USAGE: V9XRNSM version | test | pme");
+        v9x_text("Report", "Result",
+                 "USAGE: V9XRNSM version | test | pme | drvversion | "
+                 "drvtest | sdmaup | nogfxoff");
         v9x_finish(3u);
     }
     v9x_key("Report", "Message", message);
+    v9x_key("Report", "Mailbox", mailbox);
 
     config = v9x_find_cezanne();
     if (config == 0ul) {
@@ -198,6 +230,7 @@ void __stdcall V9xRenoirSmuEntry(void)
     v9x_key("Report", "Config", config);
     v9x_request.config = config;
     v9x_request.message = message;
+    v9x_request.mailbox = mailbox;
 
     device = CreateFileA(V9X_RNSM_VXD, 0, 0, 0, CREATE_NEW,
                          FILE_FLAG_DELETE_ON_CLOSE, 0);

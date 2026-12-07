@@ -259,8 +259,28 @@ static void test_depth_active_needs_all_three(void)
  * SiS 6326's Z16 holds z x 2^15 and compares the low 15 bits (A8U4I5,
  * 2026-10-05): a shift of 1 keeps the meaning, FFFFh far, ABCDh 0.67.
  */
+/* The two D24S8 layouts: Gen3's (depth low, stencil the top byte) and
+ * the FX 5200's Z24S8 (depth high, stencil the low byte). */
+static void test_zs_layout(void)
+{
+    v9x_u32 depth;
+    v9x_u32 stencil;
+    v9x_u32 shift;
+
+    v9x_d3d_state_zs_layout(24ul, 8ul, 0ul, &depth, &stencil, &shift);
+    SCHECK(depth == 0x00ffffffu && stencil == 0xff000000u && shift == 24ul);
+    v9x_d3d_state_zs_layout(24ul, 8ul, 8ul, &depth, &stencil, &shift);
+    SCHECK(depth == 0xffffff00u && stencil == 0x000000ffu && shift == 0ul);
+    /* No stencil: no stencil bits, whichever end. */
+    v9x_d3d_state_zs_layout(24ul, 0ul, 8ul, &depth, &stencil, &shift);
+    SCHECK(depth == 0xffffff00u && stencil == 0ul);
+    v9x_d3d_state_zs_layout(32ul, 0ul, 0ul, &depth, &stencil, &shift);
+    SCHECK(depth == 0xffffffffu && stencil == 0ul);
+}
+
 static void test_depth_fill_value(void)
 {
+    test_zs_layout();
     SCHECK(v9x_d3d_state_depth_fill(0x0000ffffu, 16ul, 0ul) == 0xffffu);
     SCHECK(v9x_d3d_state_depth_fill(0x0000abcdu, 16ul, 0ul) == 0xabcdu);
     SCHECK(v9x_d3d_state_depth_fill(0x0000ffffu, 16ul, 1ul) == 0x7fffu);

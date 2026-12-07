@@ -2,8 +2,12 @@
 
 Date: 2026-12-02
 
-Status: proposed. Nothing coded. Michael plans native support (2D, then
-3D) on the GitHub 27 reporter's machine; it is powered off for now. What
+Status: Phase 1 coded and installed on M-VEYK4N 2026-12-06 (branch
+`cezanne-native`, boot 57: the driver reports the Cezanne row, the owner
+sees a normal desktop); DP audio understood and hooked the same day
+([AFMT memory power](../decisions/2026-12-06-cezanne-dp-audio-afmt-memory-power.md)).
+Michael plans native support (2D, then
+3D) on the GitHub 27 reporter's machine. What
 we already know about the chip comes from the display-audio work of
 2026-12-02 ([left off](../decisions/2026-12-02-cezanne-dp-audio-left-off.md),
 [enabled](../decisions/2026-12-02-cezanne-dp-audio-enabled.md)); every
@@ -58,15 +62,55 @@ What changes on Cezanne is the subject of this plan.
 ## Phases
 
 0. **Baseline (partly done).** `vbe` runs; record GDI and mode-cycle
-   results on the current build when the machine is back, and the VBE
-   mode list ReBIOS offers (8 bpp? 32 bpp? the FO48U's native mode?).
+   results on the current build when the machine is back. The VBE mode
+   list is read (the vbe package's V9XMODES.INI, boot 55, 2026-12-06):
+   VBE 3.0, 48 MiB, no 8 bpp mode, 16 and 32 bpp from 640x480 to
+   2560x1440; the FO48U's EDID prefers 3840x2160, which ReBIOS does not
+   list.
 1. **Identity.** Claim `1002:1638` exactly in the `ati` manifest as a
    tier-0 chip with no hooks (`soc15/cezanne_hw16.c`), so the INF names
    it and the driver reads BAR5. Renoir `1002:1636` and other Cezanne
    ids only when a machine with one reports in. Gate: host tests,
    `run-checks.ps1`, then an install on M-VEYK4N with no change in
-   behaviour from `vbe`.
-2. **Read-only register probe** (`RNMM.VXD` + `V9XRNMM.EXE`, the
+   behaviour from `vbe`. Coded 2026-12-06 with the vbe package's
+   behaviour on this machine (screen shadow on, no write-combining yet);
+   the tree name is the plan's `soc15/` (decision 1 below still open).
+   Host tests, check-tree and run-checks pass. Installed by WININIT
+   rename over the vbe devnode (boot 57): all six files hash-match,
+   V9XHW.INI `Adapter=AMD Radeon Vega (Cezanne)`, desktop normal per the
+   owner. Device Manager still shows the vbe INF's name until the ati
+   package is installed properly. GDI and mode-cycle runs not done.
+   **Gate not met at 800x600x16:** a live switch there (boot 58) gave a
+   "totally glitched" screen, where the owner says the vbe package's
+   800x600 worked. ReBIOS gives that mode a 1664-byte pitch, the only
+   16 bpp baseline row whose pitch is not width x 2; 1024x768x16 (pitch
+   2048) is fine. Measured (boot 58, V9XRNAU now reads HUBP0-3 and
+   OTG0-3; [1024](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNAU-b58-scanout-1024.INI),
+   [800](../probe/2026-12-02-cezanne-audio-m-veyk4n/V9XRNAU-b58-scanout-800.INI)):
+   at 800x600 HUBP0 scans an 800x600 RGB565 viewport at pitch 340h = 832
+   pixels = 1664 bytes from offset 0, and the driver draws at 1664
+   (V9XBOOT.INI Surface); GDI's own view (screenshot) is clean. So the
+   stride the driver uses and the one the hardware scans agree, and the
+   shadow copies with that one pitch. OTG0's totals are A6Dh x 5BEh in
+   both modes: ReBIOS keeps one output timing and scales each mode to it,
+   so a scaler fault in ReBIOS's 800x600 would show under any driver. The
+   owner's later remarks ("So I am blind there", "it was not selectable")
+   leave open whether vbe's 800x600 was ever seen working. The owner's
+   description (03:12 UTC): horizontal stripes, repeating and shifted
+   sideways, the picture stretched at 800x600 and not at 1024x768. That
+   points at ReBIOS's scaling of 800x600 to its fixed output timing, not
+   at the driver's stride. Not fixed.
+2. **Done 2026-12-06** through `V9XRNAU` widened to 512 KiB, not a new
+   tool ([record](../decisions/2026-12-06-cezanne-register-probe.md)):
+   512 MiB carve-out at GPU F4_0000_0000 (system 7_F000_0000), GFX on,
+   every engine halted, every microcode ADDR port reads FFFFFFFFh, the
+   PSP apparently running. The one-register write test then ran (boot
+   59): SDMA0_UCODE_ADDR read FFFFFFFFh before and after writes of 0, 10h
+   and 0. **Phase 3 as written is blocked: direct loading is not
+   available. Decision 2 taken (Michael, 2026-12-06): the PSP path,
+   planned in [ati-cezanne-psp-loading.md](ati-cezanne-psp-loading.md),
+   which replaces Phase 3. Firmware names are green_sardine_*, not
+   renoir_* (Linux's 1638h mapping).** As planned: **Read-only register probe** (`RNMM.VXD` + `V9XRNMM.EXE`, the
    `V9XRNAU` pattern): the BARs and their sizes; `MC_VM_FB_LOCATION_*`,
    `MC_VM_FB_OFFSET`, the system aperture and AGP registers in both
    GFXHUB and MMHUB; `GRBM_STATUS*`, `SRBM`/`GRBM_SOFT_RESET`; CP, RLC
@@ -85,16 +129,45 @@ What changes on Cezanne is the subject of this plan.
    does not take, stop and write the PSP sub-plan before anything else.
 4. **DirectDraw on SDMA**: packet builders host-tested first, under the
    engine type Carrizo's SDMA uses if the packets match, a new one if not.
+   The packets differ (SDMA 4 counts minus one), so it is a new type,
+   ATI_SOC15. Built 2026-12-07 as Phase 3 of
+   [ati-cezanne-engine-integration.md](ati-cezanne-engine-integration.md);
+   not yet run.
 5. **Flips and vblank** on DCN 2.1's HUBP0 (or whichever HUBP the probe
    finds scanning out), taken at the OTG's blank; a new `dcn21_scanout.c`.
+   **Built 2026-12-07, not yet run.** Boot 58 found HUBP0 the only
+   unblanked pipe and OTG0 the only running timing generator, with
+   HUBP0's address low half 0, the carve-out's start as an MC address.
+   - `soc15/dcn21_scanout.c` (pure, host-tested) does the address
+     arithmetic, the "does HUBP0 scan the heap" check, and the
+     pending test.
+   - `engines/soc15_scanout.c` does the writes, following Linux's
+     hubp2_program_surface_flip_and_addr: FLIP_TYPE cleared, the high
+     half, then the low half. Pending is hubp2_is_flip_pending's test.
+     The vertical blank comes from OTG0_STATUS.
+   - The hook claims FLIP.
+   - Flips are declined unless HUBP0 holds an address inside the heap
+     as the HAL computes it. Its high half was never read, so the
+     first boot shows whether the MC-address model is right; if it is
+     wrong, flips fall back rather than land elsewhere.
+   - The scanout lives in `engines\soc15_scanout.c`, not the name above:
+     `dcn21_scanout.c` is the pure module, and two objects of one name
+     cannot link into the HAL.
 6. **CP and 3D**, in its own plan when Phase 5 is done: RLC + PFP/ME/CE,
    ring test, clear state, `gfx_v9_0_gpu_init` and golden registers, a
    solid rectangle with GFX9 shaders, then the Carrizo 3D sequence
    (Gouraud, depth, texture, HAL, V9XD32, games). OpenGL and Glide ride
    the same engine as on the other GCN chips.
 7. **Display audio** (DP, this monitor): the hook from
-   [display-audio-hdmi-dp.md](display-audio-hdmi-dp.md) Phase 6, once the
-   hum is understood.
+   [display-audio-hdmi-dp.md](display-audio-hdmi-dp.md) Phase 6. The hum
+   is understood (2026-12-06): `DIO_MEM_PWR_CTRL = 0` first, as Linux's
+   DCN init does, then Linux's DP enable; the owner heard clean sound
+   ([record](../decisions/2026-12-06-cezanne-dp-audio-afmt-memory-power.md)).
+   Needs only BAR5 and the mode set, not the engines, so it can come
+   straight after Phase 1. Coded 2026-12-06: `soc15/dcn21_audio.c` (the
+   list, host-tested against the boot-57 run) and `cezanne_audio16.c`
+   (BAR5 mapped through DPMI by `V9xDcnAudioMap`, applied after every
+   mode set, outcome in V9XHW.INI `DisplayAudio=`).
 
 ## Unknowns that need a measurement
 

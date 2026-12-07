@@ -57,6 +57,9 @@
  * builders, named by its identity bit (docs\plans\intel-sandybridge-
  * direct3d.md). */
 #define V9X_D3D_SELECT_GEN6      22ul
+/* The GeForce FX 5200's Rankine 3D engine, by push buffer (d3d_nv34.c,
+ * Phase 4 of docs\plans\nvidia-nv34-3d.md). */
+#define V9X_D3D_SELECT_NV34      23ul
 
 /*
  * valid is non-zero when the descriptor carries V9X_DD_ENGINE_VALID. The

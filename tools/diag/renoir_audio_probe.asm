@@ -2,7 +2,9 @@
 ;
 ; GitHub 38 / WDMHDA#104, docs\plans\display-audio-hdmi-dp.md Phase 6: what
 ; the system BIOS (ReBIOS over UEFI GOP on M-VEYK4N) left in the display
-; side of HDMI/DP audio. Maps the first 128 KiB of the register BAR (BAR5,
+; side of HDMI/DP audio; since 2026-12-06 also the scanout (HUBP/OTG) and,
+; for docs\plans\ati-renoir-cezanne-gfx9.md Phase 2, the engines' and the
+; memory controllers' state. Maps the 512 KiB register BAR (BAR5,
 ; configuration 24h, Linux amdgpu_device.c) and reads a caller's list of
 ; offsets, each twice; then, for each of the six audio endpoints Linux
 ; drives on DCN 2.1 (dcn21_resource.c audio_regs 0-5), the endpoint's
@@ -21,7 +23,7 @@
 ;
 ; The caller names the device by its configuration address; the VxD reads
 ; the id and BAR5 itself and refuses anything that is not 1002:1638 with a
-; 128 KiB-aligned 32-bit memory BAR5 below 4 GiB.
+; 512 KiB-aligned 32-bit memory BAR5 below 4 GiB (M-VEYK4N: F0600000h).
 ;
 ; Identity check after mapping: the codec's root vendor and device id
 ; (AZALIA_F0_CODEC_ROOT_PARAMETER_VENDOR_AND_DEVICE_ID, E318h) must read
@@ -55,12 +57,12 @@ RA_DIOC_CAPTURE         equ 1
 RA_VENDOR_ATI           equ 1002h
 RA_DEVICE_CEZANNE       equ 1638h
 RA_CFG_BAR5             equ 24h
-RA_MMIO_BYTES           equ 00020000h
-RA_BASE_ALIGN           equ 0001ffffh
+RA_MMIO_BYTES           equ 00080000h
+RA_BASE_ALIGN           equ 0007ffffh
 RA_BAR_IO               equ 00000001h
 RA_BAR_TYPE_MASK        equ 00000006h
 RA_CODEC_VENDOR         equ 0e318h
-RA_OFFSET_MAX           equ 256
+RA_OFFSET_MAX           equ 384
 
 ; The endpoints: AZF0ENDPOINT0_AZALIA_F0_CODEC_ENDPOINT_INDEX at E118h, the
 ; next endpoint 18h on, _DATA 4 bytes after its _INDEX.
@@ -98,6 +100,104 @@ RAWindows label dword
     dd 00E2B8h, 00E2C0h ; AZALIA_MEM_PWR_CTRL .. AZALIA_MEM_PWR_STATUS
     dd 00E318h, 00E324h ; AZALIA_F0_CODEC_ROOT_PARAMETER_VENDOR_AND_DEVICE_ID .. AZALIA_F0_CODEC_CHANNEL_COUNT_CONTROL
     dd 00E32Ch, 00E33Ch ; AZALIA_F0_CODEC_FUNCTION_PARAMETER_SUPPORTED_SIZE_RATES .. AZALIA_F0_CODEC_FUNCTION_CONTROL_POWER_STATE
+    ; The DIO's memory power (2026-12-06): Linux's dcn10_init_hw writes
+    ; DIO_MEM_PWR_CTRL = 0 to "power AFMT HDMI memory", the encoders'
+    ; audio memories; STATUS1 holds each AFMT's power state.
+    dd 014E74h, 014E88h ; DIO_MEM_PWR_STATUS .. DIO_MEM_PWR_CTRL3
+    dd 014EC0h, 014EC4h ; DIO_MEM_PWR_STATUS1
+    dd 014EC8h, 014ECCh ; DIO_CLK_CNTL2
+    ; The scanout (2026-12-06, the 800x600x16 picture): each HUBP's surface
+    ; format, tiling, viewport, enable, pitch and address, and each OTG's
+    ; totals and control. Named by dcn_2_1_0_offset.h index in the comment.
+    dd 00EA94h, 00EA98h ; HUBP0 5e5 DCSURF_SURFACE_CONFIG
+    dd 00EA9Ch, 00EAA0h ; HUBP0 5e7 DCSURF_TILING_CONFIG
+    dd 00EAA4h, 00EAACh ; HUBP0 5e9 DCSURF_PRI_VIEWPORT_START, _DIMENSION
+    dd 00EACCh, 00EAD0h ; HUBP0 5f3 DCHUBP_CNTL
+    dd 00EB1Ch, 00EB20h ; HUBPREQ0 607 DCSURF_SURFACE_PITCH
+    dd 00EB28h, 00EB2Ch ; HUBPREQ0 60a DCSURF_PRIMARY_SURFACE_ADDRESS
+    dd 00EE04h, 00EE08h ; HUBP1 5e5
+    dd 00EE0Ch, 00EE10h ; HUBP1 5e7
+    dd 00EE14h, 00EE1Ch ; HUBP1 5e9
+    dd 00EE3Ch, 00EE40h ; HUBP1 5f3
+    dd 00EE8Ch, 00EE90h ; HUBPREQ1 607
+    dd 00EE98h, 00EE9Ch ; HUBPREQ1 60a
+    dd 00F174h, 00F178h ; HUBP2 5e5
+    dd 00F17Ch, 00F180h ; HUBP2 5e7
+    dd 00F184h, 00F18Ch ; HUBP2 5e9
+    dd 00F1ACh, 00F1B0h ; HUBP2 5f3
+    dd 00F1FCh, 00F200h ; HUBPREQ2 607
+    dd 00F208h, 00F20Ch ; HUBPREQ2 60a
+    dd 00F4E4h, 00F4E8h ; HUBP3 5e5
+    dd 00F4ECh, 00F4F0h ; HUBP3 5e7
+    dd 00F4F4h, 00F4FCh ; HUBP3 5e9
+    dd 00F51Ch, 00F520h ; HUBP3 5f3
+    dd 00F56Ch, 00F570h ; HUBPREQ3 607
+    dd 00F578h, 00F57Ch ; HUBPREQ3 60a
+    dd 013FA8h, 013FACh ; OTG0 1b2a OTG_H_TOTAL
+    dd 013FBCh, 013FC0h ; OTG0 1b2f OTG_V_TOTAL
+    dd 014004h, 014008h ; OTG0 1b41 OTG_CONTROL
+    dd 0141A8h, 0141ACh ; OTG1 1b2a
+    dd 0141BCh, 0141C0h ; OTG1 1b2f
+    dd 014204h, 014208h ; OTG1 1b41
+    dd 0143A8h, 0143ACh ; OTG2 1b2a
+    dd 0143BCh, 0143C0h ; OTG2 1b2f
+    dd 014404h, 014408h ; OTG2 1b41
+    dd 0145A8h, 0145ACh ; OTG3 1b2a
+    dd 0145BCh, 0145C0h ; OTG3 1b2f
+    dd 014604h, 014608h ; OTG3 1b41
+    ; Engine and memory state, Phase 2 of docs\plans\ati-renoir-cezanne-
+    ; gfx9.md (2026-12-06): NBIO's memory size, SDMA0, GRBM/CP/RLC and the
+    ; GC hub's MC view, the PSP mailbox, MMHUB's MC view. Linux v6.12
+    ; gc_9_0, mmhub_1_0, sdma0_4_0, mp_12_0_0 and nbio_7_0 indices plus
+    ; renoir_ip_offset.h segments (GC 2000h/A000h, SDMA0 1260h, MP0
+    ; 16000h, MMHUB 1A000h, NBIF 0D20h), times four. Each a single read.
+    dd 00378Ch, 003790h ; RCC_CONFIG_MEMSIZE
+    dd 004980h, 004984h ; SDMA0_UCODE_ADDR
+    dd 0049E8h, 0049ECh ; SDMA0_POWER_CNTL
+    dd 0049F0h, 0049F4h ; SDMA0_CNTL
+    dd 004A14h, 004A18h ; SDMA0_STATUS_REG
+    dd 004A18h, 004A1Ch ; SDMA0_STATUS1_REG
+    dd 004A28h, 004A2Ch ; SDMA0_F32_CNTL
+    dd 004A54h, 004A58h ; SDMA0_VERSION
+    dd 004B80h, 004B84h ; SDMA0_GFX_RB_CNTL
+    dd 008008h, 00800Ch ; GRBM_STATUS2
+    dd 008010h, 008014h ; GRBM_STATUS
+    dd 008014h, 008018h ; GRBM_STATUS_SE0
+    dd 008020h, 008024h ; GRBM_SOFT_RESET
+    dd 008234h, 008238h ; CP_MEC_CNTL
+    dd 008680h, 008684h ; CP_STAT
+    dd 0086D8h, 0086DCh ; CP_ME_CNTL
+    dd 0089BCh, 0089C0h ; CC_GC_SHADER_ARRAY_CONFIG
+    dd 0098F8h, 0098FCh ; GB_ADDR_CONFIG
+    dd 009908h, 00990Ch ; GB_ADDR_CONFIG_READ
+    dd 00A100h, 00A104h ; GC_VM_L2_CNTL
+    dd 00A200h, 00A204h ; GC_VM_CONTEXT0_CNTL
+    dd 00A5ACh, 00A5B0h ; GC_MC_VM_FB_OFFSET
+    dd 00A600h, 00A61Ch ; GC_MC_VM_FB_LOCATION_BASE .. SYSTEM_APERTURE_HIGH_ADDR
+    dd 00C100h, 00C108h ; CP_RB0_BASE, CP_RB0_CNTL
+    dd 030100h, 030104h ; SCRATCH_REG0
+    dd 03B000h, 03B004h ; RLC_CNTL
+    dd 03B010h, 03B018h ; RLC_STAT, RLC_SAFE_MODE
+    dd 03B100h, 03B104h ; RLC_GPM_STAT
+    dd 03B10Ch, 03B110h ; RLC_PG_CNTL
+    dd 03B114h, 03B118h ; RLC_GPM_THREAD_ENABLE
+    dd 03B120h, 03B128h ; RLC_CGTT_MGCG_OVERRIDE, RLC_CGCG_CGLS_CTRL
+    dd 03E050h, 03E054h ; CP_PFP_UCODE_ADDR
+    dd 03E058h, 03E05Ch ; CP_ME_RAM_WADDR
+    dd 03E060h, 03E064h ; CP_CE_UCODE_ADDR
+    dd 03E068h, 03E06Ch ; CP_MEC_ME1_UCODE_ADDR
+    dd 03E0F0h, 03E0F4h ; RLC_GPM_UCODE_ADDR
+    dd 058184h, 058188h ; MP0_C2PMSG_33
+    dd 05818Ch, 058194h ; MP0_C2PMSG_35, _36
+    dd 0581E8h, 0581F0h ; MP0_C2PMSG_58, _59
+    dd 058200h, 058210h ; MP0_C2PMSG_64 .. _67 (67: the KM ring's write pointer)
+    dd 058214h, 058220h ; MP0_C2PMSG_69 .. _71
+    dd 058244h, 058248h ; MP0_C2PMSG_81
+    dd 058294h, 0582A0h ; MP0_C2PMSG_101 .. _103
+    dd 069A00h, 069A04h ; MM_VM_L2_CNTL
+    dd 069B00h, 069B04h ; MM_VM_CONTEXT0_CNTL
+    dd 06A05Ch, 06A060h ; MM_MC_VM_FB_OFFSET
+    dd 06A0B0h, 06A0D0h ; MM_MC_VM_FB_LOCATION_BASE .. MX_L1_TLB_CNTL
     dd 0154A0h, 0154A4h ; DIG0_DIG_FE_CNTL
     dd 0154C4h, 0154D4h ; DIG0_HDMI_CONTROL .. DIG0_HDMI_ACR_PACKET_CONTROL
     dd 0154D8h, 0154DCh ; DIG0_HDMI_INFOFRAME_CONTROL0
@@ -183,7 +283,7 @@ RAWindows label dword
     dd 0167C0h, 0167DCh ; DP4_DP_SEC_FRAMING4 .. DP4_DP_SEC_PACKET_CNTL
     dd 01684Ch, 016850h ; DP4_DP_SEC_CNTL2
     dd 016858h, 01685Ch ; DP4_DP_SEC_CNTL5
-RA_WINDOW_COUNT         equ 92
+RA_WINDOW_COUNT         equ 178
 
 ; The indexed endpoint registers read, in this order, for every endpoint
 ; (dcn_2_1_0_offset.h ixAZF0ENDPOINT0_*).

@@ -176,6 +176,17 @@
  * Direct3D engine, so d3d_select.c gives this type none.
  */
 #define V9X_DD_ENGINE_TYPE_NV34         19ul
+/*
+ * AMD Cezanne (GC 9.3, SoC15): SDMA 4.1 for DirectDraw fill and copy
+ * (engines\eng_soc15.c), its microcode and the CP's loaded through the PSP
+ * once a session (soc15\psp12.c), the SMU's DisableGfxOff and PowerUpSdma
+ * sent first; flips through DCN 2.1's HUBP0 (engines\soc15_scanout.c). A
+ * type of its own, not ATI_VI: the microcode path, the SDMA registers and
+ * the packets' counts all differ. Ran on M-VEYK4N at boots 90-92 as type
+ * 19, renumbered when main gave 19 to the NV34
+ * (docs\decisions\2026-12-06-cezanne-psp-ring.md).
+ */
+#define V9X_DD_ENGINE_TYPE_ATI_SOC15    20ul
 
 #define V9X_DD_ENGINE_CAP_SOLID_FILL    0x00000001ul
 #define V9X_DD_ENGINE_CAP_SCREEN_COPY   0x00000002ul

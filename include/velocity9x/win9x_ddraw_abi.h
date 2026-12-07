@@ -5005,7 +5005,25 @@ typedef struct v9x_dd_shared {
      * the HAL at Flip. Appended 2026-12-01 within ABI 2026112001.
      */
     struct v9x_flip_cursor flip_cursor;
+    /*
+     * Engine firmware loaded once a Windows session, V9X_DD_FIRMWARE_*:
+     * written by the HAL, never by the 16-bit side, which zeroes the block
+     * once when it allocates it. The HAL's own statics are not enough: the
+     * DLL may be unloaded and loaded again within a session, and a second
+     * PSP load in one boot is unmeasured
+     * (docs\plans\ati-cezanne-engine-integration.md). Appended 2026-12-07
+     * within ABI 2026112001.
+     */
+    DWORD engine_firmware;
 } V9X_DD_SHARED;
+
+/* engine_firmware: 0 not tried this session. */
+#define V9X_DD_FIRMWARE_LOADED       0x00000001ul  /* every image status 0 */
+#define V9X_DD_FIRMWARE_FAILED       0x00000002ul  /* tried; not again     */
+/* The graphics CP's ring test, once a session after the load: tried, and
+ * whether the scratch write landed (Cezanne, eng_soc15.c). */
+#define V9X_DD_FIRMWARE_CP_TRIED     0x00000004ul
+#define V9X_DD_FIRMWARE_CP_RAN       0x00000008ul
 
 #pragma pack(pop)
 

@@ -1025,6 +1025,54 @@
             }
             MapSymbols = @('v9x_rv515_x1300_device')
         }
+        @{
+            Id = 'cezanne'
+            Name = 'AMD Radeon Vega (Cezanne)'
+            VendorId = '1002'
+            DeviceId = '1638'
+            # No SubsystemId: the bare id binds every board built on the APU.
+            # Renoir 1636 and the other Cezanne ids wait for a machine.
+            DeviceDesc = 'Velocity9x AMD Radeon Vega (Cezanne)'
+            Adapter = 'AMD Radeon Vega (Cezanne)'
+            ClockDetector = 'ati-soc15-unavailable-v1'
+            ModeSwitching = 'vbe-lfb'
+            # VBE (ReBIOS) sets modes and GDI draws on the CPU into the
+            # screen shadow, as the vbe package runs M-VEYK4N. DirectDraw
+            # fill and copy go to SDMA0 once the PSP has loaded the
+            # microcode (Phase 3 of
+            # docs\plans\ati-cezanne-engine-integration.md, eng_soc15.c);
+            # every step ran from the probe V9XRNPS, the backend itself
+            # not yet. Flips through DCN 2.1's HUBP0 (soc15_scanout.c),
+            # also unrun. No 3D.
+            Acceleration = 'directdraw-fill-copy'
+            Direct3D = 'not-advertised'
+            EngineType = 'ATI_SOC15'
+            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP')
+            # M-VEYK4N's VBE 4F00h reports 48 MiB; the heap is clamped to the
+            # family's 16 MiB mapping, and this is that mapping.
+            VideoMemoryBytes = 16777216
+
+            # The family's baseline table, which every chip must carry row for
+            # row (test_hw16_modes.c). ReBIOS lists no 8 bpp mode, so the
+            # runtime scan hides those rows there (the vbe package's
+            # V9XMODES.INI on M-VEYK4N, boot 55).
+            Modes = @(
+                @{ BitsPerPixel = 8; Width = 640; Height = 480; RefreshRate = 60; VbeMode = '0101' }
+                @{ BitsPerPixel = 8; Width = 800; Height = 600; RefreshRate = 60; VbeMode = '0103' }
+                @{ BitsPerPixel = 8; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0105' }
+                @{ BitsPerPixel = 8; Width = 640; Height = 400; RefreshRate = 60; VbeMode = '0100' }
+                @{ BitsPerPixel = 16; Width = 640; Height = 480; RefreshRate = 60; VbeMode = '0111' }
+                @{ BitsPerPixel = 16; Width = 800; Height = 600; RefreshRate = 60; VbeMode = '0114' }
+                @{ BitsPerPixel = 16; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0117' }
+            )
+
+            Objects = @('cezanne_hw16', 'cezanne_engine16')
+            Audit = @{
+                Required = @()
+                Forbidden = @()
+            }
+            MapSymbols = @('v9x_soc15_cezanne_device')
+        }
     )
 
     # The host-testable policy backend; see the s3 manifest for the shape.
@@ -1115,6 +1163,10 @@
             @{ Name = 'atom_ddc'; Path = 'src\common\atom_ddc.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'eg_audio'; Path = 'src\chipsets\ati\evergreen\eg_audio.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'eg_audio16'; Path = 'src\chipsets\ati\evergreen\eg_audio16.c'; CodeSegment = 'LEAFCODE' }
+            # The Cezanne's DP audio: the list (pure) and the hook, which
+            # also dispatches the family's after_mode_set.
+            @{ Name = 'dcn21_audio'; Path = 'src\chipsets\ati\soc15\dcn21_audio.c'; CodeSegment = 'LEAFCODE' }
+            @{ Name = 'cezanne_audio16'; Path = 'src\chipsets\ati\soc15\cezanne_audio16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'carrizo_hw16'; Path = 'src\chipsets\ati\vi\carrizo_hw16.c' }
             @{ Name = 'mullins_hw16'; Path = 'src\chipsets\ati\cik\mullins_hw16.c' }
             @{ Name = 'oland_hw16'; Path = 'src\chipsets\ati\si\oland_hw16.c' }
@@ -1126,6 +1178,9 @@
             @{ Name = 'rv515_hw16'; Path = 'src\chipsets\ati\rv515\rv515_hw16.c' }
             # The RV515 row's hook body: _TEXT has no room (rv515_engine16.c).
             @{ Name = 'rv515_engine16'; Path = 'src\chipsets\ati\rv515\rv515_engine16.c'; CodeSegment = 'LEAFCODE' }
+            @{ Name = 'cezanne_hw16'; Path = 'src\chipsets\ati\soc15\cezanne_hw16.c' }
+            # The Cezanne row's hook body: _TEXT has no room (cezanne_engine16.c).
+            @{ Name = 'cezanne_engine16'; Path = 'src\chipsets\ati\soc15\cezanne_engine16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'ati_hw16';Path = 'src\chipsets\ati\ati_hw16.c' }
             # The gamma hook's body: _TEXT has no room (ati_gamma16.c).
             @{ Name = 'ati_gamma16'; Path = 'src\chipsets\ati\ati_gamma16.c'; CodeSegment = 'LEAFCODE' }
@@ -1218,7 +1273,7 @@
         Include = $true
         Folder = 'ATI'
         Order = 3
-        HardwareIdHint = 'PCI 1002:5654, 1002:4C4D, 1002:4757, 1002:5046, 1002:68F9, 1002:6778, 1002:68B8, 1002:68D9, 1002:675D, 1002:9901, 1002:9874, 1002:9854, 1002:6610, 1002:6611, 1002:682C, 1002:6808, 1002:6780, 1002:7146, and the Rage II, Rage Pro and VT3/VT4 aliases'
+        HardwareIdHint = 'PCI 1002:5654, 1002:4C4D, 1002:4757, 1002:5046, 1002:68F9, 1002:6778, 1002:68B8, 1002:68D9, 1002:675D, 1002:9901, 1002:9874, 1002:9854, 1002:6610, 1002:6611, 1002:682C, 1002:6808, 1002:6780, 1002:7146, 1002:1638, and the Rage II, Rage Pro and VT3/VT4 aliases'
         # Installed files that ride a third disk, which the floppy INF names
         # as a second source disk: disk 1 went 408 bytes over with the
         # Rage 128's indexed primitives (Michael, 2026-10-24: "third disk is
@@ -1326,6 +1381,10 @@
             }
             @{
                 ChipId = 'rv515'
+                Emulator = 'none'
+            }
+            @{
+                ChipId = 'cezanne'
                 Emulator = 'none'
             }
         )

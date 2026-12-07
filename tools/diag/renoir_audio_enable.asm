@@ -108,7 +108,16 @@ VxD_LOCKED_DATA_SEG
 ; Plain windows: start, limit (exclusive), writable.
 REPlain label dword
     dd 0005ach, 0005c0h, 1  ; DCCG_AUDIO_DTO_SOURCE .. DCCG_AUDIO_DTO1_MODULE
-RE_PLAIN_COUNT          equ 1
+    ; Linux's dcn10_init_hw writes 0 here to "power AFMT HDMI memory"
+    ; (2026-12-06); ReBIOS leaves 6DB6D800h.
+    dd 014e78h, 014e7ch, 1  ; DIO_MEM_PWR_CTRL
+    ; SDMA0's microcode address port (sdma0_4_0 index 0 in SDMA0_BASE
+    ; segment 1260h, times four), for one question (2026-12-06): does a
+    ; write take, or has the PSP blocked direct loading? SDMA0 is halted
+    ; (F32_CNTL 1); the address alone loads nothing (the DATA port beside
+    ; it is not in this list).
+    dd 004980h, 004984h, 1  ; SDMA0_UCODE_ADDR
+RE_PLAIN_COUNT          equ 3
 
 ; Per-encoder windows at encoder 0's offsets: start, limit, writable.
 REEncoder label dword
