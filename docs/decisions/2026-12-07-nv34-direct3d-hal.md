@@ -125,11 +125,40 @@ accepts either result.
 The remaining zeros are D3DZ*, Mixed* (the probe's depth branch, as above)
 and ColorKeyHalves. V9XGDI afterwards: PASS, `Poisoned=0`.
 
+## Source colour keys (boot 39)
+
+Evidence: [`key/`](../probe/m-28dfmk-nv34-fx5200-2026-12-06/key/). Installed
+hashes matched the build (DRV 60279D6A…, HAL C95B759F…).
+
+The engine samples a swizzled copy the HAL builds, so a keyed draw asks
+for a keyed copy. Texels whose colour bits equal the key get alpha 0; the
+rest keep their alpha, or get alpha 1. An alpha test rejects alpha 0: GREATER
+0, or the application's own test when that already rejects 0. Copies of
+textures without alpha change format: R5G6B5 becomes A1R5G5B5 (green
+loses its low bit) and X8R8G8B8 becomes A8R8G8B8. The sizes stay the same,
+so the layout does not change. An unkeyed draw, or a different key, rebuilds
+the copy. The application's texels are never touched, unlike the RV280,
+which rewrites them in place. A stage taking the vertex's alpha is turned
+into MODULATE on a texture without alpha, where it draws the same. On a
+texture with alpha it is refused, as is an application alpha test that
+passes 0. TRANSPARENCY is not claimed (the RV280's reason).
+
+Results at both depths:
+- V9XDDP: 95 checks read 1; ColorKeyOk and ColorKeyHalvesOk are 1
+  (565 and 1555 halves: blue kept left, green right). The only zeros left
+  are the probe-gated D3DZ*/Mixed* and MipTriDegraded (MipTri passes).
+- V9XD32: PASS, and its T20 key row reads red, grey (gone), blue and white.
+- V9XGDI afterwards: PASS, `Poisoned=0`.
+
+Not measured: the cost of a rebuild when a game toggles the key on one
+texture every frame. Each toggle rebuilds the whole copy over uncached
+PCI.
+
 ## Not done
 
 - 32-bit Z: the Z24S8 cell keeps depth in its top 24 bits, the core's
   32-bit fill and format assume the low 24.
-- DXT, colour keys, a second stage, stencil (writes still
+- DXT, a second stage, stencil (writes still
   open), PS 1.x.
 - OpenGL and Glide through the engine (explicit draws are refused).
 - SIFM: a texture's copy is rebuilt by the CPU reading video memory over

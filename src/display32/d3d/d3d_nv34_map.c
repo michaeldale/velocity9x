@@ -162,6 +162,96 @@ static int v9x_d3d_nv34_address_code(v9x_u32 address, v9x_u32 *code)
     return 0;
 }
 
+v9x_u32 v9x_d3d_nv34_key_format(v9x_u32 format)
+{
+    if (format == V9X_NV34_3D_TEXFMT_R5G6B5) {
+        return V9X_NV34_3D_TEXFMT_A1R5G5B5;
+    }
+    if (format == V9X_NV34_3D_TEXFMT_X8R8G8B8) {
+        return V9X_NV34_3D_TEXFMT_A8R8G8B8;
+    }
+    return format;
+}
+
+v9x_u32 v9x_d3d_nv34_key_texel(v9x_u32 format, v9x_u32 key, v9x_u32 texel)
+{
+    v9x_u32 colour;
+
+    switch (format) {
+    case V9X_NV34_3D_TEXFMT_R5G6B5:
+        texel &= 0xfffful;
+        colour = ((texel >> 1) & 0x7c00ul) | ((texel >> 1) & 0x03e0ul) |
+                 (texel & 0x001ful);
+        return texel == (key & 0xfffful) ? colour : colour | 0x8000ul;
+    case V9X_NV34_3D_TEXFMT_A1R5G5B5:
+        colour = texel & 0x7ffful;
+        return colour == (key & 0x7ffful) ? colour : texel & 0xfffful;
+    case V9X_NV34_3D_TEXFMT_A4R4G4B4:
+        colour = texel & 0x0ffful;
+        return colour == (key & 0x0ffful) ? colour : texel & 0xfffful;
+    case V9X_NV34_3D_TEXFMT_X8R8G8B8:
+        colour = texel & 0x00fffffful;
+        return colour == (key & 0x00fffffful) ? colour
+                                                : colour | 0xff000000ul;
+    case V9X_NV34_3D_TEXFMT_A8R8G8B8:
+        colour = texel & 0x00fffffful;
+        return colour == (key & 0x00fffffful) ? colour : texel;
+    }
+    return texel;
+}
+
+/* Whether the application's alpha test already fails alpha 0, so the
+ * key's alpha 0 fails it too (d3d_rv280_map.c's rule). */
+static int v9x_d3d_nv34_test_fails_zero(v9x_u32 func, v9x_u32 ref)
+{
+    switch (func) {
+    case V9X_R3D_CMP_NEVER:
+    case V9X_R3D_CMP_GREATER:
+        return 1;
+    case V9X_R3D_CMP_GREATEREQUAL:
+    case V9X_R3D_CMP_EQUAL:
+        return ref != 0ul;
+    case V9X_R3D_CMP_NOTEQUAL:
+    case V9X_R3D_CMP_LESS:
+        return ref == 0ul;
+    }
+    return 0;
+}
+
+/*
+ * A keyed draw: the keyed copy's format, and a texel alpha that reaches
+ * the alpha test. A stage whose alpha is the vertex's hides the texel's:
+ * on a texture without alpha its texels' alpha is 1 outside the key, so
+ * multiplying gives the vertex's alpha there and 0 on the key - the same
+ * draw, keyed. On a texture with alpha that would change unkeyed texels,
+ * so it is refused, as is an application alpha test that passes 0.
+ */
+static v9x_u32 v9x_d3d_nv34_map_key(const V9X_R3D_DRAW *draw,
+                                    const V9X_D3D_NV34_TEXTURE *resolved,
+                                    V9X_D3D_NV34_STATE *state)
+{
+    if (state->key.alpha_op == V9X_NV34_FFP_DIFFUSE) {
+        if (resolved->has_alpha) {
+            return V9X_D3D_NV34_REFUSE_COLOR_KEY;
+        }
+        state->key.alpha_op = V9X_NV34_FFP_MODULATE;
+    }
+    if (state->alpha_test != 0ul) {
+        if (!v9x_d3d_nv34_test_fails_zero(draw->alpha_func,
+                                          draw->alpha_ref & 0xfful)) {
+            return V9X_D3D_NV34_REFUSE_COLOR_KEY;
+        }
+    } else {
+        (void)v9x_d3d_nv34_compare(V9X_R3D_CMP_GREATER, &state->alpha_func);
+        state->alpha_test = 1ul;
+        state->alpha_ref = 0ul;
+    }
+    state->key_draw = 1ul;
+    state->colour_key = resolved->key;
+    state->texture.format = v9x_d3d_nv34_key_format(resolved->format);
+    return V9X_D3D_NV34_REFUSE_NONE;
+}
+
 static int v9x_d3d_nv34_power_of_two(v9x_u32 edge)
 {
     return edge != 0ul && edge <= 2048ul && (edge & (edge - 1ul)) == 0ul;
@@ -183,9 +273,6 @@ static v9x_u32 v9x_d3d_nv34_map_texture(const V9X_R3D_DRAW *draw,
     if (!v9x_d3d_nv34_power_of_two(resolved->width) ||
         !v9x_d3d_nv34_power_of_two(resolved->height)) {
         return V9X_D3D_NV34_REFUSE_TEXTURE_SHAPE;
-    }
-    if (draw->color_key_enable != 0ul && resolved->has_key) {
-        return V9X_D3D_NV34_REFUSE_COLOR_KEY;
     }
     if (!v9x_d3d_nv34_ops(sampler->op, resolved->has_alpha,
                           sampler->alpha_diffuse, &state->key)) {
@@ -215,6 +302,10 @@ static v9x_u32 v9x_d3d_nv34_map_texture(const V9X_R3D_DRAW *draw,
     state->texture.levels = levels;
     state->texture.filter = (mag_code << 24) | (min_code << 16) | 0x2000ul;
     state->texture.wrap = address | (address << 8) | (address << 16);
+    /* A colour key enabled with no key on the texture means nothing. */
+    if (draw->color_key_enable != 0ul && resolved->has_key) {
+        return v9x_d3d_nv34_map_key(draw, resolved, state);
+    }
     return V9X_D3D_NV34_REFUSE_NONE;
 }
 

@@ -25,9 +25,9 @@ op writes, unexplained after five runs. That is all that is left in
 Phase 3; the swizzle stays on the CPU for now. Phase 4's first cut runs:
 the Direct3D HAL (d3d_nv34.c) passes V9XD32 at 32 bpp over Z16, with no
 failures, on boot 36 ([record](../decisions/2026-12-07-nv34-direct3d-hal.md)).
-Mip chains followed on boot 38. V9XDDP's 3D checks pass except colour keys
-(depth and mixed checks do not run on any engine).
-Left in Phase 4: 32-bit Z, DXT, colour keys, a second stage. Michael accepted
+Mip chains followed on boot 38 and colour keys on boot 39. Every V9XDDP 3D
+check that runs passes (the depth and mixed checks do not run on any engine).
+Left in Phase 4: 32-bit Z, DXT, a second stage, games. Michael accepted
 the four decisions below on 2026-12-06 (programs, SIFM, no software
 Direct3D meanwhile, a 1 MiB reserve). He asked for it on 2026-12-06
 after the 2D work in [nvidia-nv34.md](nvidia-nv34.md) finished: GDI and

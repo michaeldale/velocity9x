@@ -124,6 +124,10 @@ typedef struct v9x_d3d_nv34_record {
     DWORD bytes_per_pixel;
     const V9X_D3D_NV34_FORMAT *format;
     int dirty;
+    /* What the copy holds: keyed for copy_key (d3d_nv34_map.h), or the
+     * plain texels when copy_keyed is 0. */
+    int copy_keyed;
+    DWORD copy_key;
 } V9X_D3D_NV34_RECORD;
 
 static V9X_D3D_NV34_RECORD v9x_d3d_nv34_records[V9X_D3D_NV34_TEXTURES];
@@ -187,7 +191,9 @@ static int v9x_d3d_nv34_texture_format(const V9X_DD_SURFACE_LCL *surface,
  * per vertex by the core, d3d_fog.h), power-of-two textures to 2048 in
  * five formats, nearest and bilinear, wrap, mirror and clamp,
  * perspective-correct, the DX5 blends but the mask ones, and the four mip
- * filters over the swizzled chain. No colour keys yet.
+ * filters over the swizzled chain. Source colour keys by a keyed copy and
+ * the alpha test (d3d_nv34_map.h); TRANSPARENCY is not claimed, as on the
+ * RV280 (d3d_rv280.c), until a game has run keyed.
  */
 static void v9x_d3d_nv34_describe_caps(V9X_DD_SHARED *shared)
 {
@@ -368,15 +374,20 @@ static void v9x_d3d_nv34_resolve_texture(const V9X_R3D_TEXTURE *sampler,
     texture->levels = record->levels;
     texture->has_key =
         (surface->dwFlags & V9X_DDRAWISURF_HASCKEYSRCBLT) != 0ul;
+    texture->key = surface->ddckCKSrcBltLow;
     *record_out = record;
 }
 
 /* The copy, rebuilt from every level in the engine's swizzled order
  * (v9x_nv34_3d_swizzle_index: Morton, x first, the order V9XN343D /p3c
  * measured), each level at v9x_nv34_3d_level_offset (phase 3's C2).
- * Engine idle: the caller has begun the batch. */
-static void v9x_d3d_nv34_swizzle(V9X_D3D_NV34_RECORD *record)
+ * Keyed, each texel goes through v9x_d3d_nv34_key_texel; the keyed
+ * formats have the plain ones' sizes, so the layout is the same. Engine
+ * idle: the caller has begun the batch. */
+static void v9x_d3d_nv34_swizzle(V9X_D3D_NV34_RECORD *record, int keyed,
+                                 DWORD key)
 {
+    v9x_u32 format = record->format->format;
     const volatile BYTE *source;
     volatile BYTE *copy;
     DWORD level;
@@ -406,18 +417,31 @@ static void v9x_d3d_nv34_swizzle(V9X_D3D_NV34_RECORD *record)
                 DWORD at = v9x_nv34_3d_swizzle_index(x, y, width, height) *
                            record->bytes_per_pixel;
 
+                DWORD texel;
+
                 if (record->bytes_per_pixel == 2ul) {
-                    *(volatile WORD *)(copy + at) =
-                        *((const volatile WORD *)source + x);
+                    texel = *((const volatile WORD *)source + x);
+                    if (keyed) {
+                        texel = v9x_d3d_nv34_key_texel(format, key, texel);
+                    }
+                    *(volatile WORD *)(copy + at) = (WORD)texel;
                 } else {
-                    *(volatile DWORD *)(copy + at) =
-                        *((const volatile DWORD *)source + x);
+                    texel = *((const volatile DWORD *)source + x);
+                    if (keyed) {
+                        texel = v9x_d3d_nv34_key_texel(format, key, texel);
+                    }
+                    *(volatile DWORD *)(copy + at) = texel;
                 }
             }
         }
     }
     v9x_wc_drain();
     record->dirty = 0;
+    record->copy_keyed = keyed;
+    record->copy_key = key;
+    if (keyed) {
+        ++v9x_hal->d3d_diagnostics.color_key_rewrites;
+    }
 }
 
 static DWORD v9x_d3d_nv34_depth_bytes(const V9X_R3D_DRAW *draw)
@@ -649,8 +673,17 @@ static int v9x_d3d_nv34_draw(const V9X_R3D_DRAW *draw,
         ++v9x_hal->d3d_diagnostics.m64_unrenderable;
         return 0;
     }
-    if (record != 0 && record->dirty) {
-        v9x_d3d_nv34_swizzle(record);
+    /* The copy this draw samples: rebuilt after a write, and whenever the
+     * draw wants it keyed differently (keyed or not, or another key). */
+    if (record != 0 &&
+        (record->dirty ||
+         record->copy_keyed != (state.key_draw != 0ul) ||
+         (state.key_draw != 0ul && record->copy_key != state.colour_key))) {
+        v9x_d3d_nv34_swizzle(record, state.key_draw != 0ul,
+                             state.colour_key);
+    }
+    if (state.key_draw != 0ul) {
+        ++v9x_hal->d3d_diagnostics.color_key_draws;
     }
     program = (volatile DWORD *)(v9x_hal->fb.linear_base + program_offset);
     for (i = 0ul; i < v9x_d3d_nv34_program.count; ++i) {
@@ -863,6 +896,8 @@ static DWORD v9x_d3d_nv34_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
     record->bytes_per_pixel = per;
     record->format = entry;
     record->dirty = 1;
+    record->copy_keyed = 0;
+    record->copy_key = 0ul;
     ++v9x_hal->d3d_diagnostics.texture_placed;
     v9x_hal->d3d_diagnostics.texture_placed_bytes += bytes;
     data->ddRVal = V9X_DD_OK;

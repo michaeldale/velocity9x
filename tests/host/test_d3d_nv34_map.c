@@ -305,17 +305,116 @@ static void test_texture(void)
           V9X_D3D_NV34_REFUSE_TEXTURE_SHAPE);
     texture.width = 64ul;
     texture.has_key = 1;
-    draw.color_key_enable = 1ul;
-    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
-          V9X_D3D_NV34_REFUSE_COLOR_KEY);
     draw.color_key_enable = 0ul;
     CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
           V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.key_draw == 0ul && state.alpha_test == 0ul);
     texture.format = V9X_D3D_NV34_TEXTURE_UNKNOWN;
     CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
           V9X_D3D_NV34_REFUSE_TEXTURE_FORMAT);
     CHECK(v9x_d3d_nv34_map_draw(&draw, 0, 0ul, &state) ==
           V9X_D3D_NV34_REFUSE_TEXTURE_FORMAT);
+}
+
+static void test_key_texels(void)
+{
+    /* R5G6B5 to A1R5G5B5: green's low bit goes, alpha 0 on the key. */
+    CHECK(v9x_d3d_nv34_key_format(V9X_NV34_3D_TEXFMT_R5G6B5) ==
+          V9X_NV34_3D_TEXFMT_A1R5G5B5);
+    CHECK(v9x_d3d_nv34_key_format(V9X_NV34_3D_TEXFMT_X8R8G8B8) ==
+          V9X_NV34_3D_TEXFMT_A8R8G8B8);
+    CHECK(v9x_d3d_nv34_key_format(V9X_NV34_3D_TEXFMT_A4R4G4B4) ==
+          V9X_NV34_3D_TEXFMT_A4R4G4B4);
+    CHECK(v9x_d3d_nv34_key_texel(V9X_NV34_3D_TEXFMT_R5G6B5, 0xf81ful,
+                                 0xf81ful) == 0x7c1ful);
+    CHECK(v9x_d3d_nv34_key_texel(V9X_NV34_3D_TEXFMT_R5G6B5, 0xf81ful,
+                                 0x07e0ul) == 0x83e0ul);
+    CHECK(v9x_d3d_nv34_key_texel(V9X_NV34_3D_TEXFMT_R5G6B5, 0xf81ful,
+                                 0xfffful) == 0xfffful);
+    /* A1R5G5B5 compares the colour bits only (V9XDDP's ColorKeyHalves:
+     * alpha set on the texel, not on the key). */
+    CHECK(v9x_d3d_nv34_key_texel(V9X_NV34_3D_TEXFMT_A1R5G5B5, 0x7c1ful,
+                                 0xfc1ful) == 0x7c1ful);
+    CHECK(v9x_d3d_nv34_key_texel(V9X_NV34_3D_TEXFMT_A1R5G5B5, 0x7c1ful,
+                                 0x83e0ul) == 0x83e0ul);
+    CHECK(v9x_d3d_nv34_key_texel(V9X_NV34_3D_TEXFMT_A4R4G4B4, 0x0f0ful,
+                                 0x8f0ful) == 0x0f0ful);
+    CHECK(v9x_d3d_nv34_key_texel(V9X_NV34_3D_TEXFMT_X8R8G8B8, 0x00ff00fful,
+                                 0x12ff00fful) == 0x00ff00fful);
+    CHECK(v9x_d3d_nv34_key_texel(V9X_NV34_3D_TEXFMT_X8R8G8B8, 0x00ff00fful,
+                                 0x0000ff00ul) == 0xff00ff00ul);
+    CHECK(v9x_d3d_nv34_key_texel(V9X_NV34_3D_TEXFMT_A8R8G8B8, 0x00ff00fful,
+                                 0x8000ff00ul) == 0x8000ff00ul);
+}
+
+static void test_key_draw(void)
+{
+    V9X_R3D_DRAW draw;
+    V9X_D3D_NV34_STATE state;
+    V9X_D3D_NV34_TEXTURE texture;
+    v9x_u32 greater;
+
+    (void)v9x_d3d_nv34_compare(V9X_R3D_CMP_GREATER, &greater);
+    base_draw(&draw);
+    base_texture(&texture);
+    texture.format = V9X_NV34_3D_TEXFMT_R5G6B5;
+    texture.has_alpha = 0;
+    texture.has_key = 1;
+    texture.key = 0xf81ful;
+    draw.texture.object = &texture_object;
+    draw.texture.op = V9X_R3D_TEXOP_COPY;
+    draw.texture.min_filter = V9X_R3D_FILTER_NEAREST;
+    draw.texture.mag_filter = V9X_R3D_FILTER_NEAREST;
+    draw.texture.address = V9X_R3D_ADDRESS_WRAP;
+    draw.color_key_enable = 1ul;
+
+    /* COPY on R5G6B5: the keyed copy as A1R5G5B5, alpha test GREATER 0. */
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.key_draw == 1ul && state.colour_key == 0xf81ful &&
+          state.texture.format == V9X_NV34_3D_TEXFMT_A1R5G5B5 &&
+          state.alpha_test == 1ul && state.alpha_func == greater &&
+          state.alpha_ref == 0ul &&
+          state.key.alpha_op == V9X_NV34_FFP_TEXTURE);
+
+    /* MODULATE on a texture without alpha takes the vertex's alpha; keyed
+     * it multiplies by the texel's, 1 outside the key. */
+    draw.texture.op = V9X_R3D_TEXOP_MODULATE;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.key.alpha_op == V9X_NV34_FFP_MODULATE);
+
+    /* An application test that fails 0 is kept; one that passes 0 is
+     * refused. */
+    draw.alpha_test_enable = 1ul;
+    draw.alpha_func = V9X_R3D_CMP_GREATEREQUAL;
+    draw.alpha_ref = 0x80ul;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.alpha_ref == 0x80ul && state.alpha_func != greater);
+    draw.alpha_func = V9X_R3D_CMP_LESSEQUAL;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_COLOR_KEY);
+    draw.alpha_test_enable = 0ul;
+
+    /* On a texture with alpha a stage taking the vertex's alpha would
+     * change unkeyed texels: refused. */
+    texture.format = V9X_NV34_3D_TEXFMT_A8R8G8B8;
+    texture.has_alpha = 1;
+    draw.texture.op = V9X_R3D_TEXOP_DECALALPHA;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_COLOR_KEY);
+    draw.texture.op = V9X_R3D_TEXOP_MODULATE;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.texture.format == V9X_NV34_3D_TEXFMT_A8R8G8B8 &&
+          state.key_draw == 1ul);
+
+    /* Key enabled, no key on the texture: an ordinary draw. */
+    texture.has_key = 0;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.key_draw == 0ul && state.alpha_test == 0ul);
 }
 
 unsigned int v9x_run_d3d_nv34_map_tests(void)
@@ -325,5 +424,7 @@ unsigned int v9x_run_d3d_nv34_map_tests(void)
     test_refusals();
     test_blend_alpha_fog();
     test_texture();
+    test_key_texels();
+    test_key_draw();
     return failures;
 }

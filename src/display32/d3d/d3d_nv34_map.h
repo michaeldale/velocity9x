@@ -23,7 +23,8 @@
  * first one's colours. Everything else is a refusal with a reason.
  *
  * Mip chains are sampled under a mip min filter (the GL mip codes).
- * Not yet: colour keys, DXT, the render interface's explicit draws and
+ * Source colour keys by a keyed copy and the alpha test (below).
+ * Not yet: DXT, the render interface's explicit draws and
  * second unit, stencil (no stencil op writes on the card yet).
  */
 #ifndef VELOCITY9X_D3D_NV34_MAP_H
@@ -51,7 +52,24 @@ typedef struct v9x_d3d_nv34_texture {
     /* Levels in the copy, packed at v9x_nv34_3d_level_offset; 0 or 1 for
      * level 0 alone. */
     v9x_u32 levels;
+    /* The source key's low value, in the texture's own format. */
+    v9x_u32 key;
 } V9X_D3D_NV34_TEXTURE;
+
+/*
+ * Source colour keys, by the alpha test. The engine samples a swizzled
+ * copy the HAL builds, never the application's texels, so a keyed draw
+ * asks for a keyed copy: the texels whose colour bits equal the key get
+ * alpha 0, the rest keep their alpha or get alpha 1. A copy of a format
+ * without alpha is built in the nearest one with it: R5G6B5 as A1R5G5B5
+ * (green loses its low bit), X8R8G8B8 as A8R8G8B8. An unkeyed draw asks
+ * for the plain copy again. The RV280 keys the same way, in place
+ * (d3d_rv280_map.h); a copy leaves what the application wrote alone.
+ */
+v9x_u32 v9x_d3d_nv34_key_format(v9x_u32 format);
+/* One texel of `format` in the keyed copy, in v9x_d3d_nv34_key_format's
+ * format; 16-bit texels in the low half. */
+v9x_u32 v9x_d3d_nv34_key_texel(v9x_u32 format, v9x_u32 key, v9x_u32 texel);
 
 #define V9X_D3D_NV34_REFUSE_NONE            0ul
 #define V9X_D3D_NV34_REFUSE_TARGET          1ul  /* not RGB565/XRGB8888 */
@@ -91,6 +109,9 @@ typedef struct v9x_d3d_nv34_state {
     v9x_u32 textured;
     struct v9x_nv34_3d_texture texture;
     v9x_u32 flat;
+    /* A keyed draw: sample the copy keyed for colour_key. */
+    v9x_u32 key_draw;
+    v9x_u32 colour_key;
 } V9X_D3D_NV34_STATE;
 
 /* GL comparison codes for V9X_R3D_CMP_* (200h never .. 207h always), and
