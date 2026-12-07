@@ -79,11 +79,57 @@ V9XGDI `/accel /noinject` at 1024x768x16 after each V9XD32 run passed
 (boots 34 to 36, `Poisoned=0`). So the 2D path and the GDI arm still draw
 exactly after the 3D context load on the shared channel.
 
+## V9XDDP on the same HAL (boot 36)
+
+Evidence: [`ddp/`](../probe/m-28dfmk-nv34-fx5200-2026-12-06/ddp/). The
+installed HAL was boot 36's (562C3A7D…); no restart. At 1024x768x16 and
+x32, 83 checks read 1 at each depth. The ones that read 0:
+
+| Group | Why |
+|---|---|
+| D3DZ*, D3DZP*, Mixed* | the probe's depth branch never ran (HRESULTs are its DDERR_UNSUPPORTED seeds); RV280 (rv280-flips) and Gen3 (tommo33) records read the same |
+| D3DMipmapLevelSelect, D3DTrilinearBlend, Chain A-E and Rows, MipLadder, MipTri, MipTriDegraded | no mip filters published |
+| ColorKeyHalves | no colour keys |
+
+V9XGDI `/accel /noinject` afterwards: `Result=PASS`, `Poisoned=0`.
+
+## Mip chains (boots 37 and 38)
+
+Evidence: [`mip/`](../probe/m-28dfmk-nv34-fx5200-2026-12-06/mip/) (boot 37),
+[`mip2/`](../probe/m-28dfmk-nv34-fx5200-2026-12-06/mip2/) (boot 38). Installed
+DRV and HAL hashes matched the local builds both times.
+
+What changed:
+- The swizzled copy holds every level, packed at
+  `v9x_nv34_3d_level_offset` (phase 3's C2 layout).
+- The CPU rebuilds every level, and an Unlock or a Blt into any level
+  marks the copy stale.
+- A mip min filter samples the chain with TEX_FILTER's GL mip codes and
+  MAX_LOD at the last level. A plain min filter samples level 0 alone.
+- The four mip filter caps are published.
+
+| Boot | V9XD32 | V9XDDP ones (each depth) | What failed |
+|---|---|---:|---|
+| 37 | PASS, T21 runs | 93 | ChainLin |
+| 38 | PASS | 94 | - |
+
+Boot 37 mapped MIPLINEAR to NEAREST_MIPMAP_LINEAR and LINEARMIPNEAREST to
+LINEAR_MIPMAP_NEAREST. The DDK reads D3D's names the other way round:
+MIPLINEAR is bilinear within the nearest level. V9XDDP's ChainLin check
+and the RV280 map read them the same way. On boot 38, the D3D values 3 to 6
+are the GL codes one for one. ChainLin then read the MIPNEAREST sweep's
+levels at every rate (F800h, 07E0h, 07E0h, 001Fh, 001Fh). MipTriOk is 1, so
+trilinear blends. MipTriDegradedOk is 0 for the same reason: the probe
+accepts either result.
+
+The remaining zeros are D3DZ*, Mixed* (the probe's depth branch, as above)
+and ColorKeyHalves. V9XGDI afterwards: PASS, `Poisoned=0`.
+
 ## Not done
 
 - 32-bit Z: the Z24S8 cell keeps depth in its top 24 bits, the core's
   32-bit fill and format assume the low 24.
-- Mip levels, DXT, colour keys, a second stage, stencil (writes still
+- DXT, colour keys, a second stage, stencil (writes still
   open), PS 1.x.
 - OpenGL and Glide through the engine (explicit draws are refused).
 - SIFM: a texture's copy is rebuilt by the CPU reading video memory over

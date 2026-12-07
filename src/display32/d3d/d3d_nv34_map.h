@@ -22,8 +22,8 @@
  * Flat shading is the back end's: it sends every vertex of a triangle the
  * first one's colours. Everything else is a refusal with a reason.
  *
- * Not yet: colour keys, mip levels (level 0 only, mip filters drawn as
- * their level filter), DXT, the render interface's explicit draws and
+ * Mip chains are sampled under a mip min filter (the GL mip codes).
+ * Not yet: colour keys, DXT, the render interface's explicit draws and
  * second unit, stencil (no stencil op writes on the card yet).
  */
 #ifndef VELOCITY9X_D3D_NV34_MAP_H
@@ -39,7 +39,7 @@
 /* The bound texture as the engine resolved it: its V9X_NV34_3D_TEXFMT_*
  * (or UNKNOWN), whether it has alpha, its power-of-two size, and the
  * video-memory offset of the swizzled copy the engine samples (from the
- * start of video memory, as every offset in a draw is). Level 0 only. */
+ * start of video memory, as every offset in a draw is). */
 typedef struct v9x_d3d_nv34_texture {
     v9x_u32 format;
     int has_alpha;
@@ -48,6 +48,9 @@ typedef struct v9x_d3d_nv34_texture {
     v9x_u32 offset;
     /* The surface has a source colour key (DDRAWISURF_HASCKEYSRCBLT). */
     int has_key;
+    /* Levels in the copy, packed at v9x_nv34_3d_level_offset; 0 or 1 for
+     * level 0 alone. */
+    v9x_u32 levels;
 } V9X_D3D_NV34_TEXTURE;
 
 #define V9X_D3D_NV34_REFUSE_NONE            0ul

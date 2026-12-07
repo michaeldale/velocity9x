@@ -37,6 +37,7 @@ static void base_texture(V9X_D3D_NV34_TEXTURE *texture)
     texture->height = 32ul;
     texture->offset = 0x00400000ul;
     texture->has_key = 0;
+    texture->levels = 1ul;
 }
 
 static void test_target_and_depth(void)
@@ -241,14 +242,46 @@ static void test_texture(void)
           V9X_D3D_NV34_REFUSE_TEXTURE_OP);
     draw.texture.op = V9X_R3D_TEXOP_MODULATE;
 
-    /* Mip filters draw as their level filter; mirror and clamp. */
+    /* On one level mip filters draw as their texel filter; mirror and
+     * clamp. */
     draw.texture.min_filter = V9X_R3D_FILTER_LINEARMIPLINEAR;
     draw.texture.mag_filter = V9X_R3D_FILTER_LINEAR;
     draw.texture.address = V9X_R3D_ADDRESS_MIRROR;
     CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
           V9X_D3D_NV34_REFUSE_NONE);
-    CHECK(state.texture.filter == V9X_NV34_3D_FILTER_LINEAR);
+    CHECK(state.texture.filter == V9X_NV34_3D_FILTER_LINEAR &&
+          state.texture.levels == 1ul);
     CHECK(state.texture.wrap == 0x00020202ul);
+
+    /* On a chain they read it with the GL mip codes; a plain min filter
+     * reads level 0 alone, and the mag filter has no mip code. */
+    texture.levels = 7ul;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.texture.filter == 0x02062000ul &&
+          state.texture.levels == 7ul);
+    draw.texture.min_filter = V9X_R3D_FILTER_MIPNEAREST;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.texture.filter == 0x02032000ul);
+    /* MIPLINEAR is bilinear within the nearest level (LINEAR_MIPMAP_
+     * NEAREST), LINEARMIPNEAREST point between two (boot 37's ChainLin). */
+    draw.texture.min_filter = V9X_R3D_FILTER_MIPLINEAR;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.texture.filter == 0x02042000ul);
+    draw.texture.min_filter = V9X_R3D_FILTER_LINEARMIPNEAREST;
+    draw.texture.mag_filter = V9X_R3D_FILTER_LINEARMIPNEAREST;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.texture.filter == 0x01052000ul);
+    draw.texture.min_filter = V9X_R3D_FILTER_LINEAR;
+    draw.texture.mag_filter = V9X_R3D_FILTER_LINEAR;
+    CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
+          V9X_D3D_NV34_REFUSE_NONE);
+    CHECK(state.texture.filter == V9X_NV34_3D_FILTER_LINEAR &&
+          state.texture.levels == 1ul);
+    texture.levels = 1ul;
     draw.texture.address = V9X_R3D_ADDRESS_CLAMP;
     CHECK(v9x_d3d_nv34_map_draw(&draw, &texture, 0ul, &state) ==
           V9X_D3D_NV34_REFUSE_NONE);

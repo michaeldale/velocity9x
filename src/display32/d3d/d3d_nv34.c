@@ -28,8 +28,8 @@
  * flat shading sends the first vertex's colours with all three.
  *
  * Textures: each video-memory texture is placed with its levels linear,
- * where the application writes them, and a swizzled copy of level 0 after
- * them, which the engine samples. An Unlock or a Blt into it marks the
+ * where the application writes them, and a swizzled copy of every level
+ * after them, packed, which the engine samples. An Unlock or a Blt into it marks the
  * copy stale (surface_written) and the next draw rebuilds it with the CPU,
  * engine idle. That reads video memory over uncached PCI on M-28DFMK
  * (4.4 MB/s), so a texture upload costs tens of milliseconds; the engine's
@@ -108,12 +108,16 @@ static const V9X_D3D_NV34_FORMAT
       V9X_NV34_3D_TEXFMT_X8R8G8B8 }
 };
 
-/* One placed texture: level 0 linear, where the application writes it,
- * and its swizzled copy, both video-memory offsets. A table, since HAL
+/* One placed texture: its levels linear, where the application writes
+ * them, and its swizzled copy of every level, all video-memory offsets.
+ * linear is level 0's, by which the record is found. A table, since HAL
  * statics are shared by every process. */
 typedef struct v9x_d3d_nv34_record {
     DWORD linear;
     DWORD pitch;
+    DWORD levels;
+    DWORD level_linear[V9X_D3D_NV34_TEXTURE_LEVELS];
+    DWORD level_pitch[V9X_D3D_NV34_TEXTURE_LEVELS];
     DWORD swizzled;
     DWORD width;
     DWORD height;
@@ -182,8 +186,8 @@ static int v9x_d3d_nv34_texture_format(const V9X_DD_SURFACE_LCL *surface,
  * blend factors, flat and Gouraud, specular, vertex fog (FOGTABLE drawn
  * per vertex by the core, d3d_fog.h), power-of-two textures to 2048 in
  * five formats, nearest and bilinear, wrap, mirror and clamp,
- * perspective-correct, the DX5 blends but the mask ones. No mip filters:
- * only level 0 is sampled. No colour keys yet.
+ * perspective-correct, the DX5 blends but the mask ones, and the four mip
+ * filters over the swizzled chain. No colour keys yet.
  */
 static void v9x_d3d_nv34_describe_caps(V9X_DD_SHARED *shared)
 {
@@ -244,7 +248,11 @@ static void v9x_d3d_nv34_describe_caps(V9X_DD_SHARED *shared)
                          V9X_D3DPTEXTURECAPS_POW2 |
                          V9X_D3DPTEXTURECAPS_ALPHA;
     tri->dwTextureFilterCaps = V9X_D3DPTFILTERCAPS_NEAREST |
-                               V9X_D3DPTFILTERCAPS_LINEAR;
+                               V9X_D3DPTFILTERCAPS_LINEAR |
+                               V9X_D3DPTFILTERCAPS_MIPNEAREST |
+                               V9X_D3DPTFILTERCAPS_MIPLINEAR |
+                               V9X_D3DPTFILTERCAPS_LINEARMIPNEAREST |
+                               V9X_D3DPTFILTERCAPS_LINEARMIPLINEAR;
     tri->dwTextureBlendCaps = V9X_D3DPTBLENDCAPS_DECAL |
                               V9X_D3DPTBLENDCAPS_MODULATE |
                               V9X_D3DPTBLENDCAPS_DECALALPHA |
@@ -338,6 +346,7 @@ static void v9x_d3d_nv34_resolve_texture(const V9X_R3D_TEXTURE *sampler,
     texture->height = 0ul;
     texture->offset = 0ul;
     texture->has_key = 0;
+    texture->levels = 0ul;
     *record_out = 0;
 
     surface = (const V9X_DD_SURFACE_LCL *)sampler->object;
@@ -356,37 +365,54 @@ static void v9x_d3d_nv34_resolve_texture(const V9X_R3D_TEXTURE *sampler,
     texture->width = record->width;
     texture->height = record->height;
     texture->offset = record->swizzled;
+    texture->levels = record->levels;
     texture->has_key =
         (surface->dwFlags & V9X_DDRAWISURF_HASCKEYSRCBLT) != 0ul;
     *record_out = record;
 }
 
-/* The copy, rebuilt from level 0 in the engine's swizzled order
+/* The copy, rebuilt from every level in the engine's swizzled order
  * (v9x_nv34_3d_swizzle_index: Morton, x first, the order V9XN343D /p3c
- * measured). Engine idle: the caller has begun the batch. */
+ * measured), each level at v9x_nv34_3d_level_offset (phase 3's C2).
+ * Engine idle: the caller has begun the batch. */
 static void v9x_d3d_nv34_swizzle(V9X_D3D_NV34_RECORD *record)
 {
     const volatile BYTE *source;
     volatile BYTE *copy;
+    DWORD level;
+    DWORD width;
+    DWORD height;
     DWORD x;
     DWORD y;
 
-    copy = (volatile BYTE *)(v9x_hal->fb.linear_base + record->swizzled);
-    for (y = 0ul; y < record->height; ++y) {
-        source = (const volatile BYTE *)(v9x_hal->fb.linear_base +
-                                         record->linear +
-                                         y * record->pitch);
-        for (x = 0ul; x < record->width; ++x) {
-            DWORD at = v9x_nv34_3d_swizzle_index(x, y, record->width,
-                                                 record->height) *
-                       record->bytes_per_pixel;
+    for (level = 0ul; level < record->levels; ++level) {
+        width = record->width >> level;
+        height = record->height >> level;
+        if (width == 0ul) {
+            width = 1ul;
+        }
+        if (height == 0ul) {
+            height = 1ul;
+        }
+        copy = (volatile BYTE *)(v9x_hal->fb.linear_base + record->swizzled +
+                                 v9x_nv34_3d_level_offset(
+                                     record->format->format, record->width,
+                                     record->height, level));
+        for (y = 0ul; y < height; ++y) {
+            source = (const volatile BYTE *)(v9x_hal->fb.linear_base +
+                                             record->level_linear[level] +
+                                             y * record->level_pitch[level]);
+            for (x = 0ul; x < width; ++x) {
+                DWORD at = v9x_nv34_3d_swizzle_index(x, y, width, height) *
+                           record->bytes_per_pixel;
 
-            if (record->bytes_per_pixel == 2ul) {
-                *(volatile WORD *)(copy + at) =
-                    *((const volatile WORD *)source + x);
-            } else {
-                *(volatile DWORD *)(copy + at) =
-                    *((const volatile DWORD *)source + x);
+                if (record->bytes_per_pixel == 2ul) {
+                    *(volatile WORD *)(copy + at) =
+                        *((const volatile WORD *)source + x);
+                } else {
+                    *(volatile DWORD *)(copy + at) =
+                        *((const volatile DWORD *)source + x);
+                }
             }
         }
     }
@@ -692,8 +718,8 @@ static int v9x_d3d_nv34_texture_edge(DWORD edge)
 /*
  * Placement. A video-memory texture of a format and size this engine
  * samples: its levels linear, each on 64 bytes, pitch whole 64 bytes,
- * where the application writes them, then the swizzled copy of level 0,
- * in one block (DirectDraw's heap, d3d_place.c). An offscreen render
+ * where the application writes them, then the swizzled copy of every
+ * level, packed, in one block (DirectDraw's heap, d3d_place.c). An offscreen render
  * target and a Z buffer alone, on 64 bytes with a pitch of whole 64
  * bytes, which DirectDraw's own placement does not promise.
  */
@@ -810,8 +836,11 @@ static DWORD v9x_d3d_nv34_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
                                             V9X_D3D_NV34_SURFACE_ALIGN);
         bytes = offsets[level] + pitches[level] * lines;
     }
+    /* The copy holds every level, packed: its size is where a level past
+     * the last would start. */
     copy = v9x_d3d_nv34_align(bytes, V9X_D3D_NV34_SURFACE_ALIGN);
-    bytes = copy + width * height * per;
+    bytes = copy + v9x_nv34_3d_level_offset(entry->format, width, height,
+                                            data->dwSCnt);
     place = v9x_d3d_place_chain(data, V9X_D3D_NV34_SURFACE_ALIGN, bytes,
                                 offsets, pitches, &base);
     if (place == V9X_D3D_PLACE_ALLOC) {
@@ -823,6 +852,11 @@ static DWORD v9x_d3d_nv34_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
     }
     record->linear = base + offsets[0];
     record->pitch = pitches[0];
+    record->levels = data->dwSCnt;
+    for (level = 0ul; level < data->dwSCnt; ++level) {
+        record->level_linear[level] = base + offsets[level];
+        record->level_pitch[level] = pitches[level];
+    }
     record->swizzled = base + copy;
     record->width = width;
     record->height = height;
@@ -856,21 +890,34 @@ static void v9x_d3d_nv34_destroy_surface(V9X_DDHAL_DESTROYSURFACEDATA *data)
     }
 }
 
-/* An Unlock or a Blt into a placed texture: its copy is stale. Any level
- * but 0 is not sampled and changes nothing. */
+/* An Unlock or a Blt into any level of a placed texture: its copy is
+ * stale. */
 static void v9x_d3d_nv34_surface_written(const V9X_DD_SURFACE_LCL *surface)
 {
-    V9X_D3D_NV34_RECORD *record;
     DWORD offset;
+    DWORD index;
+    DWORD level;
 
     if (v9x_hal == 0 || surface == 0 || surface->lpGbl == 0 ||
         (surface->ddsCaps & V9X_DDSCAPS_TEXTURE) == 0ul) {
         return;
     }
     offset = v9x_surface_offset(surface);
-    record = offset != 0xfffffffful ? v9x_d3d_nv34_find(offset) : 0;
-    if (record != 0) {
-        record->dirty = 1;
+    if (offset == 0xfffffffful || offset == 0ul) {
+        return;
+    }
+    for (index = 0ul; index < V9X_D3D_NV34_TEXTURES; ++index) {
+        V9X_D3D_NV34_RECORD *record = &v9x_d3d_nv34_records[index];
+
+        if (record->linear == 0ul) {
+            continue;
+        }
+        for (level = 0ul; level < record->levels; ++level) {
+            if (record->level_linear[level] == offset) {
+                record->dirty = 1;
+                return;
+            }
+        }
     }
 }
 

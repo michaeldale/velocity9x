@@ -98,23 +98,52 @@ static int v9x_d3d_nv34_ops(v9x_u32 op, int has_alpha, v9x_u32 alpha_diffuse,
     return 1;
 }
 
-/* A filter as TEX_FILTER's code: nearest 1, linear 2; a mip filter is
- * drawn as its level filter, only level 0 being placed. */
-static int v9x_d3d_nv34_filter_code(v9x_u32 filter, v9x_u32 *code)
+/*
+ * A filter as TEX_FILTER's code (nv30-40_3d.xml.h): nearest 1, linear 2,
+ * and with more than one level the GL mip codes. D3D's names give the
+ * filter between levels first, then the texel filter (the DDK's reading,
+ * V9XDDP's ChainLin check): MIPNEAREST 3 (NEAREST_MIPMAP_NEAREST, phase
+ * 3's C2 measured it), MIPLINEAR 4 (LINEAR_MIPMAP_NEAREST),
+ * LINEARMIPNEAREST 5 (NEAREST_MIPMAP_LINEAR), LINEARMIPLINEAR 6 - the
+ * same numbers as V9X_R3D_FILTER_*. Boot 37 had 4 and 5 swapped and
+ * failed ChainLin. A texture of one level draws a mip filter as its
+ * texel filter. The mag filter has no mip codes.
+ */
+static int v9x_d3d_nv34_filter_code(v9x_u32 filter, v9x_u32 levels,
+                                    v9x_u32 *code)
 {
+    int mip = levels > 1ul;
+
     switch (filter) {
     case V9X_R3D_FILTER_NEAREST:
-    case V9X_R3D_FILTER_MIPNEAREST:
-    case V9X_R3D_FILTER_MIPLINEAR:
         *code = 1ul;
         return 1;
     case V9X_R3D_FILTER_LINEAR:
-    case V9X_R3D_FILTER_LINEARMIPNEAREST:
-    case V9X_R3D_FILTER_LINEARMIPLINEAR:
         *code = 2ul;
+        return 1;
+    case V9X_R3D_FILTER_MIPNEAREST:
+        *code = mip ? 3ul : 1ul;
+        return 1;
+    case V9X_R3D_FILTER_MIPLINEAR:
+        *code = mip ? 4ul : 2ul;
+        return 1;
+    case V9X_R3D_FILTER_LINEARMIPNEAREST:
+        *code = mip ? 5ul : 1ul;
+        return 1;
+    case V9X_R3D_FILTER_LINEARMIPLINEAR:
+        *code = mip ? 6ul : 2ul;
         return 1;
     }
     return 0;
+}
+
+/* Whether the min filter reads between levels. */
+static int v9x_d3d_nv34_filter_is_mip(v9x_u32 filter)
+{
+    return filter == V9X_R3D_FILTER_MIPNEAREST ||
+           filter == V9X_R3D_FILTER_LINEARMIPNEAREST ||
+           filter == V9X_R3D_FILTER_MIPLINEAR ||
+           filter == V9X_R3D_FILTER_LINEARMIPLINEAR;
 }
 
 static int v9x_d3d_nv34_address_code(v9x_u32 address, v9x_u32 *code)
@@ -146,6 +175,7 @@ static v9x_u32 v9x_d3d_nv34_map_texture(const V9X_R3D_DRAW *draw,
     v9x_u32 min_code;
     v9x_u32 mag_code;
     v9x_u32 address;
+    v9x_u32 levels;
 
     if (resolved == 0 || resolved->format == V9X_D3D_NV34_TEXTURE_UNKNOWN) {
         return V9X_D3D_NV34_REFUSE_TEXTURE_FORMAT;
@@ -161,8 +191,14 @@ static v9x_u32 v9x_d3d_nv34_map_texture(const V9X_R3D_DRAW *draw,
                           sampler->alpha_diffuse, &state->key)) {
         return V9X_D3D_NV34_REFUSE_TEXTURE_OP;
     }
-    if (!v9x_d3d_nv34_filter_code(sampler->min_filter, &min_code) ||
-        !v9x_d3d_nv34_filter_code(sampler->mag_filter, &mag_code)) {
+    /* The chain is sampled only under a mip min filter: under a plain one
+     * the engine reads level 0, the chain's first. */
+    levels = resolved->levels == 0ul ? 1ul : resolved->levels;
+    if (!v9x_d3d_nv34_filter_is_mip(sampler->min_filter)) {
+        levels = 1ul;
+    }
+    if (!v9x_d3d_nv34_filter_code(sampler->min_filter, levels, &min_code) ||
+        !v9x_d3d_nv34_filter_code(sampler->mag_filter, 1ul, &mag_code)) {
         return V9X_D3D_NV34_REFUSE_TEXTURE_FILTER;
     }
     /* WRAPU/WRAPV's cylindrical wrapping is not the address mode. */
@@ -176,7 +212,7 @@ static v9x_u32 v9x_d3d_nv34_map_texture(const V9X_R3D_DRAW *draw,
     state->texture.width = resolved->width;
     state->texture.height = resolved->height;
     state->texture.pitch_bytes = 0ul;
-    state->texture.levels = 1ul;
+    state->texture.levels = levels;
     state->texture.filter = (mag_code << 24) | (min_code << 16) | 0x2000ul;
     state->texture.wrap = address | (address << 8) | (address << 16);
     return V9X_D3D_NV34_REFUSE_NONE;
