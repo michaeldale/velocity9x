@@ -4569,6 +4569,105 @@ static void test_map_state(void)
     CHECK(v9x_i9xx_build_map_state(&map, 1ul, stream, 16ul, &written) !=
           V9X_STATUS_OK);
     map.max_lod = 0ul;
+
+    /* A DXT1 map: width and height in texels, the pitch a row of 4 x 4
+     * blocks (Mesa i915_resource_texture.c: util_format_get_stride,
+     * aligned to 4). 64 texels are 16 blocks of 8 bytes. */
+    map.width = 64ul;
+    map.height = 32ul;
+    map.pitch = 128ul;
+    map.format = V9X_I9XX_MAPSURF_DXT1;
+    CHECK(v9x_i9xx_build_map_state(&map, 1ul, stream, 16ul, &written) ==
+          V9X_STATUS_OK);
+    CHECK(stream[3] == (0x00000300ul | (31ul << 21) | (63ul << 10)));
+    CHECK(stream[4] == (31ul << 21));
+    map.pitch = 124ul;
+    CHECK(v9x_i9xx_build_map_state(&map, 1ul, stream, 16ul, &written) !=
+          V9X_STATUS_OK);
+    /* DXT5's blocks are 16 bytes: 128 holds 8 of them, not 16. */
+    map.pitch = 128ul;
+    map.format = V9X_I9XX_MAPSURF_DXT4_5;
+    CHECK(v9x_i9xx_build_map_state(&map, 1ul, stream, 16ul, &written) !=
+          V9X_STATUS_OK);
+    map.pitch = 256ul;
+    CHECK(v9x_i9xx_build_map_state(&map, 1ul, stream, 16ul, &written) ==
+          V9X_STATUS_OK);
+    map.format = V9X_I9XX_MAPSURF_16BIT_RGB565;
+}
+
+/*
+ * DXT surfaces as Gen3 places them: each surface of the list, at its own
+ * edges, as rows of 4 x 4 blocks back to back, so lPitch is its block row
+ * and Lock, TEXBLT and the sampler's level 0 read the same bytes. Each
+ * after the last at 16 bytes.
+ */
+static void test_i9xx_dxt_layout(void)
+{
+    static const v9x_u32 widths[7] = { 64ul, 32ul, 16ul, 8ul, 4ul, 2ul, 1ul };
+    static const v9x_u32 heights[7] = { 64ul, 32ul, 16ul, 8ul, 4ul, 2ul,
+                                        1ul };
+    v9x_u32 offsets[7];
+    v9x_u32 pitches[7];
+    v9x_u32 total = 99ul;
+
+    /* A 64 x 64 DXT1 chain: rows 128, 64, 32, 16, 8, 8, 8 bytes; 16, 8,
+     * 4, 2, 1, 1, 1 of them. */
+    CHECK(v9x_d3d_i9xx_layout_dxt(widths, heights, 7ul, 8ul, offsets,
+                                  pitches, &total) == V9X_TRUE);
+    CHECK(pitches[0] == 128ul && pitches[1] == 64ul && pitches[2] == 32ul &&
+          pitches[3] == 16ul && pitches[4] == 8ul && pitches[5] == 8ul &&
+          pitches[6] == 8ul);
+    CHECK(offsets[0] == 0ul && offsets[1] == 2048ul &&
+          offsets[2] == 2560ul && offsets[3] == 2688ul &&
+          offsets[4] == 2720ul && offsets[5] == 2736ul &&
+          offsets[6] == 2752ul);
+    CHECK(total == 2760ul);
+    /* DXT5, one 100 x 60 level: 25 blocks of 16 a row, 15 rows. */
+    CHECK(v9x_d3d_i9xx_layout_dxt(&widths[0], &heights[0], 1ul, 16ul,
+                                  offsets, pitches, &total) == V9X_TRUE);
+    CHECK(pitches[0] == 256ul && total == 4096ul);
+    {
+        static const v9x_u32 w[1] = { 100ul };
+        static const v9x_u32 h[1] = { 60ul };
+
+        CHECK(v9x_d3d_i9xx_layout_dxt(w, h, 1ul, 16ul, offsets, pitches,
+                                      &total) == V9X_TRUE);
+        CHECK(pitches[0] == 400ul && total == 6000ul);
+    }
+    /* Refused: a block size that is not DXT's, no surfaces, an edge of
+     * zero or past MAP_STATE's 2048. */
+    CHECK(v9x_d3d_i9xx_layout_dxt(widths, heights, 7ul, 4ul, offsets,
+                                  pitches, &total) == V9X_FALSE);
+    CHECK(v9x_d3d_i9xx_layout_dxt(widths, heights, 0ul, 8ul, offsets,
+                                  pitches, &total) == V9X_FALSE);
+    {
+        static const v9x_u32 w[2] = { 64ul, 0ul };
+        static const v9x_u32 h[2] = { 64ul, 4096ul };
+
+        CHECK(v9x_d3d_i9xx_layout_dxt(w, h, 2ul, 8ul, offsets, pitches,
+                                      &total) == V9X_FALSE);
+        CHECK(v9x_d3d_i9xx_layout_dxt(&w[0], &h[1], 1ul, 8ul, offsets,
+                                      pitches, &total) == V9X_FALSE);
+    }
+
+    /* Its footprint, in blocks of 8 or 16 bytes: 16 blocks of a 128-byte
+     * row are its whole width. */
+    {
+        v9x_u32 address = 99ul;
+
+        CHECK(v9x_d3d_i9xx_bind_map_at(0x00100000ul, 128ul, 16ul, 16ul, 8ul,
+                                       0x01000000ul, &address) == V9X_TRUE);
+        CHECK(address == 0x00100000ul);
+        CHECK(v9x_d3d_i9xx_bind_map_at(0x00100000ul, 128ul, 16ul, 16ul,
+                                       16ul, 0x01000000ul, &address) ==
+              V9X_FALSE);
+        CHECK(v9x_d3d_i9xx_bind_map_at(0x00100000ul, 256ul, 16ul, 16ul,
+                                       16ul, 0x01000000ul, &address) ==
+              V9X_TRUE);
+        CHECK(v9x_d3d_i9xx_bind_map_at(0x00100000ul, 128ul, 16ul, 16ul,
+                                       12ul, 0x01000000ul, &address) ==
+              V9X_FALSE);
+    }
 }
 
 /*
@@ -5083,6 +5182,38 @@ static void test_i9xx_surface_map_formats(void)
           V9X_FALSE);
     CHECK(v9x_i9xx_map_texel_bytes(V9X_I9XX_MAPSURF_16BIT_655LDVDU) == 2ul);
     CHECK(v9x_i9xx_map_texel_bytes(V9X_I9XX_MAPSURF_32BIT_XLVU8888) == 4ul);
+
+    /* DXT1, DXT3 and DXT5 by FourCC: MAPSURF_COMPRESSED (6 << 7) with
+     * Mesa's MT_COMPRESS_DXT1 0, DXT2_3 1 and DXT4_5 2, each << 3; the
+     * bytes are a 4 x 4 block's. DXT2 and DXT4 are not published. */
+    CHECK(v9x_d3d_i9xx_map_format(fourcc, 0x31545844ul, 0ul, 0ul, 0ul, 0ul,
+                                  0ul, &format, &bytes) == V9X_TRUE);
+    CHECK(format == 0x00000300ul && bytes == 8ul);
+    CHECK(v9x_d3d_i9xx_map_format(fourcc, 0x33545844ul, 0ul, 0ul, 0ul, 0ul,
+                                  0ul, &format, &bytes) == V9X_TRUE);
+    CHECK(format == 0x00000308ul && bytes == 16ul);
+    CHECK(v9x_d3d_i9xx_map_format(d3dformat, 0x35545844ul, 0ul, 0ul, 0ul,
+                                  0ul, 0ul, &format, &bytes) == V9X_TRUE);
+    CHECK(format == 0x00000310ul && bytes == 16ul);
+    CHECK(v9x_i9xx_map_format_known(V9X_I9XX_MAPSURF_DXT1) != V9X_FALSE);
+    CHECK(v9x_i9xx_map_format_known(V9X_I9XX_MAPSURF_DXT2_3) != V9X_FALSE);
+    CHECK(v9x_i9xx_map_format_known(V9X_I9XX_MAPSURF_DXT4_5) != V9X_FALSE);
+    CHECK(v9x_i9xx_map_compressed(V9X_I9XX_MAPSURF_DXT1) != V9X_FALSE);
+    CHECK(v9x_i9xx_map_compressed(V9X_I9XX_MAPSURF_32BIT_ARGB8888) ==
+          V9X_FALSE);
+    /* A row's bytes: texels times their size, or whole blocks across. */
+    CHECK(v9x_i9xx_map_row_bytes(V9X_I9XX_MAPSURF_16BIT_RGB565, 10ul) ==
+          20ul);
+    CHECK(v9x_i9xx_map_row_bytes(V9X_I9XX_MAPSURF_32BIT_XRGB8888, 10ul) ==
+          40ul);
+    CHECK(v9x_i9xx_map_row_bytes(V9X_I9XX_MAPSURF_DXT1, 64ul) == 128ul);
+    CHECK(v9x_i9xx_map_row_bytes(V9X_I9XX_MAPSURF_DXT1, 6ul) == 16ul);
+    CHECK(v9x_i9xx_map_row_bytes(V9X_I9XX_MAPSURF_DXT4_5, 1ul) == 16ul);
+    CHECK(v9x_i9xx_map_row_bytes(V9X_I9XX_MAPSURF_DXT2_3, 64ul) == 256ul);
+    format = 99ul;
+    CHECK(v9x_d3d_i9xx_map_format(fourcc, 0x32545844ul, 0ul, 0ul, 0ul, 0ul,
+                                  0ul, &format, &bytes) == V9X_FALSE);
+    CHECK(format == 99ul);
 
     /* Refused, nothing written: 555 with no alpha bit, ABGR order, 24-bit,
      * DirectX 7's bump description with a luminance mask, a code with no
@@ -7398,6 +7529,7 @@ unsigned int v9x_run_i9xx_3d_tests(void)
     test_i9xx_surface_map_formats();
     test_runtime_texture_32bit();
     test_i9xx_miptree_layout_32bit();
+    test_i9xx_dxt_layout();
     test_i9xx_cube_layout();
     test_runtime_cylindrical_wrap();
     test_runtime_decal_program();

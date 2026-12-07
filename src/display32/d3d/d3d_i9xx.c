@@ -197,7 +197,9 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_i9xx_limits = {
      * cuts past 1,024 pixels as the core cut past the target.
      */
     1ul,                        /* guard_band_ddi6        */
-    0ul,                        /* dxt_textures           */
+    /* DXT1, DXT3 and DXT5 as MAPSURF_COMPRESSED, placed by
+     * v9x_d3d_i9xx_create_dxt and sampled at level 0. */
+    1ul,                        /* dxt_textures           */
     /*
      * MODULATE2X in the two-unit program (V9X_I9XX_COMBINE_MODULATE2X).
      * Not on one stage yet: the one-unit programs need doubled forms, which
@@ -1725,6 +1727,80 @@ static DWORD v9x_d3d_i9xx_create_texture(V9X_DDHAL_CREATESURFACEDATA *data)
     return V9X_DDHAL_DRIVER_HANDLED;
 }
 
+/*
+ * DXT surfaces, every one in the list - a texture, a chain's levels, a
+ * cube's faces and levels, a DirectX 9 lightweight top - placed in one
+ * block as rows of 4 x 4 blocks back to back (v9x_d3d_i9xx_layout_dxt),
+ * each lPitch its block row.
+ *
+ * Why not DirectDraw's own placement: DirectDraw keeps a DXT surface's
+ * lPitch as its whole size, and the core's TEXBLT steps a level's rows by
+ * lPitch, so it would write rows of blocks that far apart. With a block
+ * row as the pitch, Lock, TEXBLT and the sampler agree on every byte.
+ *
+ * Only level 0 is sampled (bind_texture): Gen3 reads a chain at one pitch
+ * in its tree, which a level written so is not in. A chain of levels in
+ * that tree is a later step. Refused for want of room as out of video
+ * memory (v9x_d3d_i9xx_unplaced), never handed back to DirectDraw.
+ */
+#define V9X_D3D_I9XX_DXT_SURFACES_MAX \
+    (V9X_D3D_I9XX_CUBE_FACES * V9X_D3D_I9XX_MIP_LEVELS_MAX)
+
+static DWORD v9x_d3d_i9xx_create_dxt(V9X_DDHAL_CREATESURFACEDATA *data,
+                                     DWORD block_bytes)
+{
+    V9X_DD_SURFACE_LCL **list = (V9X_DD_SURFACE_LCL **)data->lplpSList;
+    v9x_u32 widths[V9X_D3D_I9XX_DXT_SURFACES_MAX];
+    v9x_u32 heights[V9X_D3D_I9XX_DXT_SURFACES_MAX];
+    v9x_u32 offsets[V9X_D3D_I9XX_DXT_SURFACES_MAX];
+    v9x_u32 pitches[V9X_D3D_I9XX_DXT_SURFACES_MAX];
+    v9x_u32 total = 0ul;
+    DWORD base;
+    DWORD reason;
+    DWORD n;
+
+    if (data->dwSCnt > V9X_D3D_I9XX_DXT_SURFACES_MAX) {
+        data->ddRVal = V9X_DDERR_OUTOFVIDEOMEMORY;
+        return V9X_DDHAL_DRIVER_HANDLED;
+    }
+    for (n = 0ul; n < data->dwSCnt; ++n) {
+        if (list[n] == 0 || list[n]->lpGbl == 0) {
+            return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
+        widths[n] = (v9x_u32)list[n]->lpGbl->wWidth;
+        heights[n] = (v9x_u32)list[n]->lpGbl->wHeight;
+    }
+    if (v9x_d3d_i9xx_layout_dxt(widths, heights, data->dwSCnt, block_bytes,
+                                offsets, pitches, &total) == V9X_FALSE) {
+        data->ddRVal = V9X_DDERR_OUTOFVIDEOMEMORY;
+        return V9X_DDHAL_DRIVER_HANDLED;
+    }
+    reason = v9x_d3d_place_chain(data, V9X_I9XX_SANDBOX_PAGE_BYTES, total,
+                                 offsets, pitches, &base);
+    if (reason != 0ul) {
+        return v9x_d3d_i9xx_unplaced(data, list[0], reason);
+    }
+    {
+        /* Records left at this offset are stale: these surfaces replace
+         * whatever was there, and none of them is a tree or a cube. */
+        DWORD offset = v9x_surface_sample_offset(list[0]);
+        V9X_D3D_I9XX_CHAIN *slot = v9x_d3d_i9xx_chain_at(offset);
+
+        if (slot != 0) {
+            slot->base = 0ul;
+        }
+        for (n = 0ul; offset != 0ul && n < V9X_D3D_I9XX_CUBES; ++n) {
+            if (v9x_d3d_i9xx_cubes[n].base == offset) {
+                v9x_d3d_i9xx_cubes[n].base = 0ul;
+            }
+        }
+    }
+    ++v9x_hal->d3d_diagnostics.texture_placed;
+    v9x_hal->d3d_diagnostics.texture_placed_bytes += total;
+    data->ddRVal = V9X_DD_OK;
+    return V9X_DDHAL_DRIVER_HANDLED;
+}
+
 static DWORD v9x_d3d_i9xx_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
 {
     V9X_DD_SURFACE_LCL **list = (V9X_DD_SURFACE_LCL **)data->lplpSList;
@@ -1747,6 +1823,17 @@ static DWORD v9x_d3d_i9xx_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
         (list[0]->ddsCaps & V9X_DDSCAPS_ZBUFFER) != 0ul &&
         (list[0]->ddsCaps & V9X_DDSCAPS_SYSTEMMEMORY) == 0ul) {
         return v9x_d3d_i9xx_create_depth(data);
+    }
+    /* Video-memory DXT, whatever the list holds. */
+    if ((list[0]->ddsCaps & V9X_DDSCAPS_TEXTURE) != 0ul &&
+        (list[0]->ddsCaps & V9X_DDSCAPS_SYSTEMMEMORY) == 0ul) {
+        DWORD format;
+        DWORD bytes;
+
+        if (v9x_d3d_i9xx_surface_map_format(list[0], &format, &bytes) &&
+            v9x_i9xx_map_compressed(format) != V9X_FALSE) {
+            return v9x_d3d_i9xx_create_dxt(data, bytes);
+        }
     }
     /* A video-memory cube, six faces and their levels in one call. */
     if ((list[0]->ddsCaps & V9X_DDSCAPS_TEXTURE) != 0ul &&
@@ -2081,12 +2168,35 @@ static int v9x_d3d_i9xx_bind_texture(const V9X_R3D_TEXTURE *texture,
      * across, since level 2's column can reach past level 0's width - rather
      * than the top level alone.
      */
-    levels = v9x_d3d_i9xx_mip_levels(surface, bytes, &tree);
-    map_rows = (DWORD)surface->lpGbl->wHeight;
-    footprint_width = (DWORD)surface->lpGbl->wWidth;
-    if (levels > 1ul) {
-        map_rows = tree.rows;
-        footprint_width = tree.pitch / bytes;
+    if (v9x_i9xx_map_compressed(format) != V9X_FALSE) {
+        /*
+         * DXT, level 0 alone, in blocks: rows of 4 x 4 blocks at a pitch
+         * of one block row, which only a surface this engine placed has
+         * (v9x_d3d_i9xx_create_dxt). DirectDraw keeps its own DXT
+         * surface's lPitch as the whole size, so such a surface is
+         * refused, not guessed at.
+         */
+        if ((DWORD)surface->lpGbl->lPitch !=
+            v9x_i9xx_map_row_bytes(format,
+                                   (DWORD)surface->lpGbl->wWidth)) {
+            ++v9x_hal->d3d_diagnostics.texture_refused_other;
+            ++v9x_hal->d3d_diagnostics.texture_refused_bounds;
+            v9x_hal->d3d_diagnostics.texture_refused_caps = surface->ddsCaps;
+            v9x_hal->d3d_diagnostics.texture_refused_vidmem =
+                surface->lpGbl->fpVidMem;
+            return 0;
+        }
+        levels = 1ul;
+        map_rows = ((DWORD)surface->lpGbl->wHeight + 3ul) / 4ul;
+        footprint_width = ((DWORD)surface->lpGbl->wWidth + 3ul) / 4ul;
+    } else {
+        levels = v9x_d3d_i9xx_mip_levels(surface, bytes, &tree);
+        map_rows = (DWORD)surface->lpGbl->wHeight;
+        footprint_width = (DWORD)surface->lpGbl->wWidth;
+        if (levels > 1ul) {
+            map_rows = tree.rows;
+            footprint_width = tree.pitch / bytes;
+        }
     }
     /*
      * The footprint, against the aperture. THIS is the memory-safety check
@@ -3917,12 +4027,19 @@ static int v9x_d3d_i9xx_texture_bindable(const V9X_DD_SURFACE_LCL *surface)
         return 0;
     }
     /* A format the bind classifies; the display's 565 or XRGB8888 for a
-     * surface with none of its own. */
+     * surface with none of its own. DXT only where this engine placed it,
+     * at a block row's pitch. */
     {
         DWORD format;
         DWORD bytes;
 
-        return v9x_d3d_i9xx_surface_map_format(surface, &format, &bytes);
+        if (!v9x_d3d_i9xx_surface_map_format(surface, &format, &bytes)) {
+            return 0;
+        }
+        return v9x_i9xx_map_compressed(format) == V9X_FALSE ||
+               (DWORD)surface->lpGbl->lPitch ==
+                   v9x_i9xx_map_row_bytes(format,
+                                          (DWORD)surface->lpGbl->wWidth);
     }
 }
 

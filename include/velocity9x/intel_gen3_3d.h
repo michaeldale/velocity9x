@@ -821,9 +821,21 @@ v9x_status v9x_i9xx_build_vertex_run(
  */
 #define V9X_I9XX_MAPSURF_16BIT_655LDVDU  ((v9x_u32)0x00000130ul)
 #define V9X_I9XX_MAPSURF_32BIT_XLVU8888  ((v9x_u32)0x000001b8ul)
-/* MS3's surface-size field, MAPSURF_32BIT in it. */
+/*
+ * DXT1, DXT3 and DXT5: MAPSURF_COMPRESSED (6 << 7) with MT_COMPRESS_DXT1
+ * (0), MT_COMPRESS_DXT2_3 (1) and MT_COMPRESS_DXT4_5 (2), each << 3 (Mesa
+ * gallium i915_reg.h; i915_state_sampler.c selects them for DXT1_RGBA,
+ * DXT3_RGBA and DXT5_RGBA). MS3 keeps the size in texels; MS4's pitch is
+ * a row of 4 x 4 blocks in bytes (i915_resource_texture.c's stride).
+ * 32-bit side only.
+ */
+#define V9X_I9XX_MAPSURF_DXT1            ((v9x_u32)0x00000300ul)
+#define V9X_I9XX_MAPSURF_DXT2_3          ((v9x_u32)0x00000308ul)
+#define V9X_I9XX_MAPSURF_DXT4_5          ((v9x_u32)0x00000310ul)
+/* MS3's surface-size field, MAPSURF_32BIT and MAPSURF_COMPRESSED in it. */
 #define V9X_I9XX_MAPSURF_SIZE_MASK       ((v9x_u32)0x00000380ul)
 #define V9X_I9XX_MAPSURF_32BIT           ((v9x_u32)0x00000180ul)
+#define V9X_I9XX_MAPSURF_COMPRESSED      ((v9x_u32)0x00000300ul)
 /* Is this one of the MS3 formats this driver emits: the three 16-bit
  * colour formats everywhere, and the four above on the 32-bit side? Also
  * in i9xx_texture.c, where the builder refuses anything else. */
@@ -1942,6 +1954,12 @@ v9x_u32 v9x_i9xx_emit_stencil_masks(v9x_u32 *stream, v9x_u32 capacity,
 /* A map format's bytes a texel: 4 for MAPSURF_32BIT, else 2. 32-bit side
  * only, so the 16-bit build keeps its two and its I9XXCODE bytes. */
 v9x_u32 v9x_i9xx_map_texel_bytes(v9x_u32 format);
+/* Whether a map format is MAPSURF_COMPRESSED (DXT). 32-bit side only. */
+v9x_u16 v9x_i9xx_map_compressed(v9x_u32 format);
+/* The bytes a row of `width` texels takes: texels times their size, or
+ * for DXT whole 4 x 4 blocks across, 8 bytes each for DXT1 and 16 for
+ * DXT3 and DXT5. 32-bit side only. */
+v9x_u32 v9x_i9xx_map_row_bytes(v9x_u32 format, v9x_u32 width);
 
 /*
  * THE SHADER STREAM (step 5c of docs\plans\gen3-ps11-pixel-shaders.md),
