@@ -267,6 +267,8 @@
  * its missing channels (docs\decisions\2026-10-30-haswell-ps11-step5d-
  * bump-formats.md; Direct3D's own choice not checked). */
 #define VI_IMG_SWIZZLE_8_8          (4ul | (5ul << 3) | (0ul << 6) | (1ul << 9))
+/* X, X, X, 1: a luminance format (V9X_VI_IMG_FORMAT_16, L16). */
+#define VI_IMG_SWIZZLE_LUMINANCE    (4ul | (4ul << 3) | (4ul << 6) | (1ul << 9))
 #define VI_IMG_MAX_SIZE             16384ul
 #define VI_SQ_TEX_WRAP              0ul
 #define VI_SQ_TEX_MIRROR            1ul
@@ -1169,6 +1171,10 @@ static void v9x_vi_3d_texture_descriptors(const struct v9x_vi_tl_draw *draw,
     if (V9X_VI_IMG_FORMAT_IS_BC(v9x_vi_3d_texture_format(draw))) {
         swizzle = draw->texture_rgba != 0ul ? VI_IMG_SWIZZLE_IDENTITY
                                             : VI_IMG_SWIZZLE_RGBA;
+    } else if (v9x_vi_3d_texture_format(draw) == V9X_VI_IMG_FORMAT_16) {
+        /* L16: luminance in all three colour channels, alpha one, which
+         * reads the same in either channel order. */
+        swizzle = VI_IMG_SWIZZLE_LUMINANCE;
     } else if (draw->texture_signed != 0ul) {
         swizzle = v9x_vi_3d_texture_format(draw) == V9X_VI_IMG_FORMAT_8_8
                       ? VI_IMG_SWIZZLE_8_8 : VI_IMG_SWIZZLE_IDENTITY;
@@ -1270,7 +1276,9 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
           format != V9X_VI_IMG_FORMAT_4_4_4_4 &&
           !V9X_VI_IMG_FORMAT_IS_BC(format) &&
           (format != V9X_VI_IMG_FORMAT_8_8 ||
-           draw->texture_signed == 0ul))) ||
+           draw->texture_signed == 0ul) &&
+          (format != V9X_VI_IMG_FORMAT_16 ||
+           draw->texture_signed != 0ul))) ||
         (draw->texture_low != 0ul &&
          (draw->texture_width == 0ul ||
           draw->texture_width > VI_IMG_MAX_SIZE ||

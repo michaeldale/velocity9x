@@ -498,7 +498,9 @@ static v9x_u32 v9x_d3d_vi_map_unit(const V9X_R3D_TEXTURE *sampler,
                texture->format == V9X_VI_IMG_FORMAT_1_5_5_5 ||
                texture->format == V9X_VI_IMG_FORMAT_4_4_4_4 ||
                (texture->format == V9X_VI_IMG_FORMAT_8_8 &&
-                texture->snorm != 0ul)) {
+                texture->snorm != 0ul) ||
+               (texture->format == V9X_VI_IMG_FORMAT_16 &&
+                texture->snorm == 0ul)) {
         bytes = 2ul;
     } else if (V9X_VI_IMG_FORMAT_IS_BC(texture->format)) {
         /* In 1D-thin tiles of 8 x 8 blocks, so its pitch (in texels) is
@@ -632,6 +634,29 @@ int v9x_d3d_vi_signed_format(v9x_u32 flags, v9x_u32 fourcc, v9x_u32 bits,
         return 1;
     }
     return 0;
+}
+
+int v9x_d3d_vi_luminance_format(v9x_u32 flags, v9x_u32 fourcc,
+                                v9x_u32 bits, v9x_u32 mask,
+                                v9x_u32 *format, v9x_u32 *bytes)
+{
+    v9x_u32 d3d = 0ul;
+
+    if ((flags & (V9X_D3D_VI_DDPF_D3DFORMAT | V9X_D3D_VI_DDPF_FOURCC)) !=
+        0ul) {
+        d3d = fourcc;
+    } else if ((flags & V9X_D3D_VI_DDPF_LUMINANCE) != 0ul &&
+               (flags & 0x00000001ul) == 0ul && bits == 16ul &&
+               mask == 0x0000fffful) {
+        /* DDPF_ALPHAPIXELS (1) clear: L16 has no alpha. */
+        d3d = V9X_D3D_VI_D3DFMT_L16;
+    }
+    if (d3d != V9X_D3D_VI_D3DFMT_L16) {
+        return 0;
+    }
+    *format = V9X_VI_IMG_FORMAT_16;
+    *bytes = 2ul;
+    return 1;
 }
 
 v9x_u32 v9x_d3d_vi_map_shader_unit(const V9X_R3D_TEXTURE *sampler,

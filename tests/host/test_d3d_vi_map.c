@@ -1269,6 +1269,43 @@ static void test_shader_unit_cube_signed(void)
     CHECK(!v9x_d3d_vi_signed_format(0x40ul, 0ul, 32ul, 0x00ff0000ul,
                                     0x0000ff00ul, 0x000000fful, &format,
                                     &bytes));
+
+    /* L16 (D3DFORMAT 81): IMG_DATA_FORMAT_16 (2), two bytes, by its code
+     * or by DDPF_LUMINANCE with a 16-bit mask. 3DMark03 makes a 128-cubed
+     * L16 volume (3DMark03.exe 0x4d3207). Not L8 (50), nor 16 bits of
+     * luminance with alpha. */
+    CHECK(v9x_d3d_vi_luminance_format(V9X_D3D_VI_DDPF_D3DFORMAT, 81ul, 0ul,
+                                      0ul, &format, &bytes) &&
+          format == 0x02ul && bytes == 2ul);
+    CHECK(v9x_d3d_vi_luminance_format(V9X_D3D_VI_DDPF_LUMINANCE, 0ul, 16ul,
+                                      0xfffful, &format, &bytes) &&
+          format == V9X_VI_IMG_FORMAT_16 && bytes == 2ul);
+    CHECK(!v9x_d3d_vi_luminance_format(V9X_D3D_VI_DDPF_D3DFORMAT, 50ul, 0ul,
+                                       0ul, &format, &bytes));
+    CHECK(!v9x_d3d_vi_luminance_format(V9X_D3D_VI_DDPF_LUMINANCE |
+                                           0x00000001ul,
+                                       0ul, 16ul, 0xfffful, &format,
+                                       &bytes));
+    CHECK(!v9x_d3d_vi_luminance_format(V9X_D3D_VI_DDPF_LUMINANCE, 0ul, 8ul,
+                                       0xfful, &format, &bytes));
+
+    /* Sampled as luminance: L in x, y and z, W one, unsigned, whichever
+     * path reads it. */
+    texture.format = V9X_VI_IMG_FORMAT_16;
+    texture.snorm = 0ul;
+    texture.pitch_texels = 64ul;
+    CHECK(v9x_d3d_vi_map_shader_unit(&draw.texture, &texture, HEAP_HIGH,
+                                     HEAP_LOW, &unit) ==
+          V9X_D3D_VI_REFUSE_NONE);
+    v9x_vi_3d_texture_sharps(&unit, sharps);
+    CHECK(((sharps[1] >> 20) & 0x3ful) == 0x02ul);
+    CHECK(((sharps[1] >> 26) & 0xful) == 0ul);
+    CHECK((sharps[3] & 0xffful) ==
+          (4ul | (4ul << 3) | (4ul << 6) | (1ul << 9)));
+    unit.texture_rgba = 0ul;
+    v9x_vi_3d_texture_sharps(&unit, sharps);
+    CHECK((sharps[3] & 0xffful) ==
+          (4ul | (4ul << 3) | (4ul << 6) | (1ul << 9)));
 }
 
 /*

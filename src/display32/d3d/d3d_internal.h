@@ -699,6 +699,14 @@ typedef struct v9x_d3d_engine_limits {
      */
     DWORD alpha_targets;
     /*
+     * Nonzero when the engine samples D3DFMT_L16 (one 16-bit luminance
+     * channel, read into red, green and blue with alpha one), so DDI 8 and
+     * 9 publish it as a texture and volume format: 3DMark03 creates 128^3
+     * L16 volumes and stops without them. Appended 2026-12-07; an
+     * initialiser that stops short leaves it zero.
+     */
+    DWORD luminance16;
+    /*
      * APPEND ONLY, and the reason is not style. The initialisers below are
      * positional - C89 has no designated form - and every member is an
      * arithmetic type, so inserting a field in the middle silently reassigns

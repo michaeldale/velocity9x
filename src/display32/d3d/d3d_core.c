@@ -361,6 +361,8 @@ static void v9x_d3d_ps_log(const char *tag, DWORD a, DWORD b, DWORD c,
 static void v9x_d3d_ps_log(const char *tag, DWORD a, DWORD b, DWORD c,
                            DWORD d);
 static int v9x_d3d_ddi_for_object(void);
+static void v9x_d3d_vol_log(const char *tag, DWORD a, DWORD b, DWORD c,
+                            DWORD d);
 static int v9x_d3d_ddi9_for_object(void);
 static void v9x_d3d_ddi9_summary(const V9X_D3D_CONTEXT *context);
 static DWORD v9x_d3d_surface_handle_of(const V9X_DD_SURFACE_LCL *lcl);
@@ -1830,6 +1832,29 @@ DWORD v9x_d3d_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
     if (data->dwSCnt != 0ul && list != 0) {
         caps2 = v9x_d3d_surface_caps2_of(list[0]);
     }
+    /* A volume, as for a cube: 3DMark03 on the R7 250 stopped at "Unable
+     * to create volume texture" and nothing in the logs said which. The
+     * depth is in DDSCAPS4 (the more-surface's caps4, as d3d_vi.c reads
+     * it); the pixel format's flags, FourCC or bit count, and masks. */
+    if ((caps2 & V9X_DDSCAPS2_VOLUME) != 0ul && list[0]->lpGbl != 0) {
+        const V9X_DDPIXELFORMAT *pf = &list[0]->lpGbl->ddpfSurface;
+        int has_pf =
+            (list[0]->dwFlags & V9X_DDRAWISURF_HASPIXELFORMAT) != 0ul;
+        DWORD depth = 0ul;
+
+        if (list[0]->lpSurfMore != 0ul &&
+            !IsBadReadPtr((const BYTE *)list[0]->lpSurfMore,
+                          V9X_DD_SURFACE_MORE_CAPS4 + 4ul)) {
+            depth = *(const DWORD *)((const BYTE *)list[0]->lpSurfMore +
+                                     V9X_DD_SURFACE_MORE_CAPS4);
+        }
+        v9x_d3d_vol_log("vol-create", data->dwSCnt, list[0]->ddsCaps, depth,
+                       v9x_d3d_surface_size_of(list[0]));
+        v9x_d3d_vol_log("vol-pf", has_pf ? pf->dwFlags : 0xfffffffful,
+                       has_pf ? pf->dwFourCC : 0ul,
+                       has_pf ? pf->dwRGBBitCount : 0ul,
+                       has_pf ? pf->dwRBitMask : 0ul);
+    }
     if ((caps2 & V9X_DDSCAPS2_CUBEMAP) != 0ul) {
         v9x_d3d_ps_log("cube-create", data->dwSCnt, list[0]->ddsCaps, caps2,
                        v9x_d3d_surface_size_of(list[0]));
@@ -1881,6 +1906,12 @@ DWORD v9x_d3d_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
         v9x_d3d_ps_log("surf-pf-placed", result, data->dwSCnt,
                        list[0]->lpGbl->fpVidMem,
                        (DWORD)list[0]->lpGbl->lPitch);
+    }
+    if ((caps2 & V9X_DDSCAPS2_VOLUME) != 0ul) {
+        v9x_d3d_vol_log("vol-created", result, data->ddRVal,
+                       list[0]->lpGbl != 0 ? list[0]->lpGbl->fpVidMem : 0ul,
+                       list[0]->lpGbl != 0 ? (DWORD)list[0]->lpGbl->lPitch
+                                           : 0ul);
     }
     if ((caps2 & V9X_DDSCAPS2_CUBEMAP) != 0ul) {
         v9x_d3d_ps_log("cube-created", result, data->ddRVal,
@@ -7225,6 +7256,24 @@ static void v9x_d3d_ps_log(const char *tag, DWORD a, DWORD b, DWORD c,
     v9x_d3d_log_line(V9X_D3D_PS_LOG, tag, a, b, c, d);
 }
 
+/*
+ * Volume CreateSurface lines, to the DDI log under an allowance of their
+ * own: the shared 1,000 lines a boot are gone by the time a benchmark
+ * creates its later volumes (3DMark03 on the R7 250, about 8 minutes in).
+ */
+#define V9X_D3D_VOL_LOG_LINES 300ul
+static DWORD v9x_d3d_vol_log_lines;
+
+static void v9x_d3d_vol_log(const char *tag, DWORD a, DWORD b, DWORD c,
+                            DWORD d)
+{
+    if (v9x_d3d_vol_log_lines >= V9X_D3D_VOL_LOG_LINES) {
+        return;
+    }
+    ++v9x_d3d_vol_log_lines;
+    v9x_d3d_log_line(V9X_D3D_DDI7_LOG, tag, a, b, c, d);
+}
+
 /* count DWORDs at words, four to a line under tag; a short last line is
  * padded with zeros. */
 static void v9x_d3d_ps_log_words(const char *tag, const DWORD *words,
@@ -11040,7 +11089,7 @@ static void v9x_d3d_caps8(V9X_D3DCAPS8 *caps)
 static DWORD v9x_d3d_formats8(V9X_D3D_FORMAT8 *list)
 {
     const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_publish_engine();
-    DWORD textures[12];
+    DWORD textures[13];
     DWORD count = v9x_hal->d3d_global.dwNumTextureFormats;
     DWORD depths = v9x_hal->d3d_global.hwCaps.dwDeviceRenderBitDepth;
     DWORD renders = 0ul;
@@ -11083,6 +11132,11 @@ static DWORD v9x_d3d_formats8(V9X_D3D_FORMAT8 *list)
         textures[count++] = V9X_D3DFMT_DXT1;
         textures[count++] = V9X_D3DFMT_DXT3;
         textures[count++] = V9X_D3DFMT_DXT5;
+    }
+    /* L16 where the engine samples it: 3DMark03's 128^3 volumes are L16,
+     * and it stops at "Unable to create volume texture" without it. */
+    if (ops != 0 && ops->limits != 0 && ops->limits->luminance16 != 0ul) {
+        textures[count++] = V9X_D3DFMT_L16;
     }
     if ((depths & V9X_DDBD_16) != 0ul) {
         renders |= V9X_D3D_RENDERS_16;

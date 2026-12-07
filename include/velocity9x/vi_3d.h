@@ -521,6 +521,9 @@ v9x_u32 v9x_vi_3d_blend(v9x_u32 source, v9x_u32 destination);
 #define V9X_VI_IMG_FORMAT_4_4_4_4   0x13ul
 /* Two bytes, for V8U8 (signed only, texture_signed): X the low byte. */
 #define V9X_VI_IMG_FORMAT_8_8       0x03ul
+/* One 16-bit channel, for L16 (unsigned): sampled as luminance, X in X,
+ * Y and Z and W one (Mesa's sid.h IMG_DATA_FORMAT_16). */
+#define V9X_VI_IMG_FORMAT_16        0x02ul
 
 /* DB_DEPTH_CONTROL ZFUNC, gfx_8_0_enum.h's FRAG_*: Direct3D's D3DCMPFUNC
  * less one. */

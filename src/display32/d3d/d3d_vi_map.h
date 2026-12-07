@@ -89,6 +89,18 @@ int v9x_d3d_vi_signed_format(v9x_u32 flags, v9x_u32 fourcc, v9x_u32 bits,
                              v9x_u32 du_mask, v9x_u32 dv_mask,
                              v9x_u32 third_mask, v9x_u32 *format,
                              v9x_u32 *bytes);
+/*
+ * A luminance texture by its pixel format: Direct3D's L16 (81) as
+ * IMG_DATA_FORMAT_16, UNORM, two bytes, by D3DFORMAT under DDPF_D3DFORMAT
+ * or DDPF_FOURCC, or by DDPF_LUMINANCE with 16 bits and a mask of FFFFh
+ * and no alpha. 3DMark03 makes 128-cubed L16 volumes (3DMark03.exe
+ * 0x4d3207, 0x4d3dc1). Fills *format and *bytes; nonzero for one.
+ */
+#define V9X_D3D_VI_DDPF_LUMINANCE  0x00020000ul
+#define V9X_D3D_VI_D3DFMT_L16      81ul
+int v9x_d3d_vi_luminance_format(v9x_u32 flags, v9x_u32 fourcc,
+                                v9x_u32 bits, v9x_u32 mask,
+                                v9x_u32 *format, v9x_u32 *bytes);
 
 #define V9X_D3D_VI_REFUSE_NONE            0ul
 #define V9X_D3D_VI_REFUSE_TARGET          1ul  /* format, pitch or alignment */

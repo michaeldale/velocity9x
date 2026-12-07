@@ -146,6 +146,9 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_oland_limits = {
     /* alpha_targets: an A8R8G8B8 target's alpha written (CB_TARGET_MASK
      * bit 3) and read by DESTALPHA (d3d_vi_map.c), framebuffer alpha for
      * 3DMark03 */
+    1ul,
+    /* luminance16: L16 as IMG_DATA_FORMAT_16 with an X, X, X, 1 swizzle
+     * (v9x_d3d_vi_luminance_format), 3DMark03's volume format */
     1ul
 };
 
@@ -180,6 +183,15 @@ static DWORD v9x_d3d_vi_format_of(const V9X_DD_SURFACE_LCL *surface,
                    ? V9X_VI_IMG_FORMAT_BC1
                    : format->dwFourCC == V9X_D3D_VI_FOURCC_DXT3
                          ? V9X_VI_IMG_FORMAT_BC2 : V9X_VI_IMG_FORMAT_BC3;
+    }
+    /* L16, unsigned, alpha one (limits.luminance16). */
+    if (v9x_d3d_vi_luminance_format(format->dwFlags, format->dwFourCC,
+                                    format->dwRGBBitCount,
+                                    format->dwRBitMask, &signed_format,
+                                    &signed_bytes)) {
+        *bytes_out = signed_bytes;
+        *has_alpha = 0ul;
+        return signed_format;
     }
     /* Q8W8V8U8 and V8U8, which the core publishes where pixel shaders run
      * and only a shader stage reads (step 6). */
