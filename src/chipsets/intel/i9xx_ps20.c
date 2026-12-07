@@ -42,10 +42,23 @@
 #define V9X_I9XX_PS20_TYPE_CUBE   3ul
 #define V9X_I9XX_PS20_TYPE_VOLUME 4ul
 
+/* The expansions' own temporaries (G3): U0-U2 for the working values,
+ * U3 an oDepth result before it is replicated. A U register "does not
+ * retain its value between phases"; no expansion has a texture
+ * instruction inside it. */
+#define V9X_I9XX_PS20_U0        0ul
+#define V9X_I9XX_PS20_U1        1ul
+#define V9X_I9XX_PS20_U2        2ul
+#define V9X_I9XX_PS20_U_DEPTH   3ul
+#define V9X_I9XX_PS20_NO_UNIT   0xfffffffful
+
 typedef struct v9x_i9xx_ps20_gen {
     struct v9x_i9xx_fs fs;
     const V9X_SM_PROGRAM *program;
     v9x_u32 defined;        /* bit n: Rn (n < 12) holds a whole value */
+    v9x_u32 units;          /* texture units given out so far          */
+    v9x_u32 unit_of[V9X_I9XX_PS20_SAMPLERS];
+    v9x_u32 unit_sampler[V9X_I9XX_PS20_UNITS];
     v9x_status failed;
 } V9X_I9XX_PS20_GEN;
 
@@ -89,6 +102,18 @@ void v9x_i9xx_ps20_constants(const V9X_SM_PROGRAM *program,
 static v9x_u32 v9x_i9xx_ps20_r(v9x_u32 nr)
 {
     return V9X_I9XX_FS_SRC(V9X_I9XX_FS_REG_TYPE_R, nr);
+}
+
+static v9x_u32 v9x_i9xx_ps20_u(v9x_u32 nr)
+{
+    return V9X_I9XX_FS_SRC(V9X_I9XX_FS_REG_TYPE_U, nr);
+}
+
+/* src's channels reselected: each argument one of src's own (X to W). */
+static v9x_u32 v9x_i9xx_ps20_sw(v9x_u32 src, v9x_u32 x, v9x_u32 y,
+                                v9x_u32 z, v9x_u32 w)
+{
+    return v9x_i9xx_fs_swizzle(src, x, y, z, w);
 }
 
 /* Zero in every channel, read through C0 (always readable, unlike an R
@@ -317,6 +342,40 @@ static v9x_u32 v9x_i9xx_ps20_abs_x(V9X_I9XX_PS20_GEN *g, v9x_u32 src)
     return v9x_i9xx_ps20_rep_x(v9x_i9xx_ps20_r(V9X_I9XX_PS20_R_WORK));
 }
 
+/*
+ * The last instruction of a lowering, into the shader's destination under
+ * its mask and _sat. oDepth (G3) takes the result's x (the interpreter's
+ * rule): the instruction goes to U3, and U3.x to every channel of OD,
+ * since which channel the hardware takes the depth from is not settled
+ * here.
+ */
+static void v9x_i9xx_ps20_final(V9X_I9XX_PS20_GEN *g,
+                                const V9X_SM_INST *inst, v9x_u32 opcode,
+                                v9x_u32 saturate, v9x_u32 src0,
+                                v9x_u32 src1, v9x_u32 src2)
+{
+    v9x_u32 type;
+    v9x_u32 nr;
+
+    if (inst->dst.file == V9X_SM_FILE_DEPTHOUT && inst->dst.index == 0u) {
+        v9x_i9xx_ps20_emit(g, opcode, V9X_I9XX_FS_REG_TYPE_U,
+                           V9X_I9XX_PS20_U_DEPTH, V9X_I9XX_FS_MASK_XYZW,
+                           V9X_FALSE, src0, src1, src2);
+        v9x_i9xx_ps20_emit(g, V9X_I9XX_FS_A0_MOV, V9X_I9XX_FS_REG_TYPE_OD,
+                           0ul, V9X_I9XX_FS_MASK_XYZW, saturate,
+                           v9x_i9xx_ps20_rep_x(
+                               v9x_i9xx_ps20_u(V9X_I9XX_PS20_U_DEPTH)),
+                           0ul, 0ul);
+        return;
+    }
+    if (!v9x_i9xx_ps20_dest(g, &inst->dst, &type, &nr)) {
+        v9x_i9xx_ps20_fail(g, V9X_STATUS_UNSUPPORTED);
+        return;
+    }
+    v9x_i9xx_ps20_emit(g, opcode, type, nr, inst->dst.mask, saturate, src0,
+                       src1, src2);
+}
+
 static void v9x_i9xx_ps20_arith(V9X_I9XX_PS20_GEN *g,
                                 const V9X_SM_INST *inst)
 {
@@ -325,8 +384,6 @@ static void v9x_i9xx_ps20_arith(V9X_I9XX_PS20_GEN *g,
     v9x_u32 srcs[3];
     v9x_u32 saturate = (inst->dst.mod & V9X_SM_DST_SAT) != 0u
                            ? V9X_TRUE : V9X_FALSE;
-    v9x_u32 type;
-    v9x_u32 nr;
     v9x_u32 k;
 
     srcs[0] = 0ul;
@@ -360,12 +417,237 @@ static void v9x_i9xx_ps20_arith(V9X_I9XX_PS20_GEN *g,
     default:
         break;
     }
-    if (!v9x_i9xx_ps20_dest(g, &inst->dst, &type, &nr)) {
+    v9x_i9xx_ps20_final(g, inst, opcode, saturate, srcs[0], srcs[1],
+                        srcs[2]);
+}
+
+/* ------------------------------------------------------------------ */
+/* Expansions (G3)                                                     */
+/* ------------------------------------------------------------------ */
+
+static v9x_u32 v9x_i9xx_ps20_sat(const V9X_SM_INST *inst)
+{
+    return (inst->dst.mod & V9X_SM_DST_SAT) != 0u ? V9X_TRUE : V9X_FALSE;
+}
+
+/* An instruction's sources as encoder sources, for an expansion. */
+static void v9x_i9xx_ps20_sources(V9X_I9XX_PS20_GEN *g,
+                                  const V9X_SM_INST *inst, v9x_u32 *srcs)
+{
+    v9x_u32 k;
+
+    for (k = 0ul; k < 3ul; ++k) {
+        srcs[k] = k < inst->sources ? v9x_i9xx_ps20_source(g, &inst->src[k])
+                                    : 0ul;
+    }
+}
+
+static void v9x_i9xx_ps20_u_op(V9X_I9XX_PS20_GEN *g, v9x_u32 opcode,
+                               v9x_u32 u, v9x_u32 mask, v9x_u32 src0,
+                               v9x_u32 src1, v9x_u32 src2)
+{
+    v9x_i9xx_ps20_emit(g, opcode, V9X_I9XX_FS_REG_TYPE_U, u, mask,
+                       V9X_FALSE, src0, src1, src2);
+}
+
+/* lrp page: src0 src1 + (1 - src0) src2 = src0 (src1 - src2) + src2. */
+static void v9x_i9xx_ps20_lrp(V9X_I9XX_PS20_GEN *g, const V9X_SM_INST *inst,
+                              v9x_u32 saturate)
+{
+    v9x_u32 s[3];
+
+    v9x_i9xx_ps20_sources(g, inst, s);
+    v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_ADD, V9X_I9XX_PS20_U0,
+                       V9X_I9XX_FS_MASK_XYZW, s[1],
+                       v9x_i9xx_fs_negate(s[2], V9X_I9XX_FS_MASK_XYZW), 0ul);
+    v9x_i9xx_ps20_final(g, inst, V9X_I9XX_FS_A0_MAD, saturate, s[0],
+                        v9x_i9xx_ps20_u(V9X_I9XX_PS20_U0), s[2]);
+}
+
+/* pow page: |src0|^src1, as 2^(src1 log2 |src0|). */
+static void v9x_i9xx_ps20_pow(V9X_I9XX_PS20_GEN *g, const V9X_SM_INST *inst,
+                              v9x_u32 saturate)
+{
+    v9x_u32 s[3];
+    v9x_u32 x;
+    v9x_u32 u0 = v9x_i9xx_ps20_rep_x(v9x_i9xx_ps20_u(V9X_I9XX_PS20_U0));
+
+    v9x_i9xx_ps20_sources(g, inst, s);
+    x = v9x_i9xx_ps20_rep_x(s[0]);
+    v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_MAX, V9X_I9XX_PS20_U0,
+                       V9X_I9XX_FS_MASK_XYZW, x,
+                       v9x_i9xx_fs_negate(x, V9X_I9XX_FS_MASK_XYZW), 0ul);
+    v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_LOG, V9X_I9XX_PS20_U0,
+                       V9X_I9XX_FS_MASK_XYZW, u0, 0ul, 0ul);
+    v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_MUL, V9X_I9XX_PS20_U0,
+                       V9X_I9XX_FS_MASK_XYZW, u0,
+                       v9x_i9xx_ps20_rep_x(s[1]), 0ul);
+    v9x_i9xx_ps20_final(g, inst, V9X_I9XX_FS_A0_EXP, saturate, u0, 0ul,
+                        0ul);
+}
+
+/* nrm page: all four channels by 1 / sqrt(x^2 + y^2 + z^2). */
+static void v9x_i9xx_ps20_nrm(V9X_I9XX_PS20_GEN *g, const V9X_SM_INST *inst,
+                              v9x_u32 saturate)
+{
+    v9x_u32 s[3];
+    v9x_u32 u0 = v9x_i9xx_ps20_rep_x(v9x_i9xx_ps20_u(V9X_I9XX_PS20_U0));
+
+    v9x_i9xx_ps20_sources(g, inst, s);
+    v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_DP3, V9X_I9XX_PS20_U0,
+                       V9X_I9XX_FS_MASK_XYZW, s[0], s[0], 0ul);
+    v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_RSQ, V9X_I9XX_PS20_U0,
+                       V9X_I9XX_FS_MASK_XYZW, u0, 0ul, 0ul);
+    v9x_i9xx_ps20_final(g, inst, V9X_I9XX_FS_A0_MUL, saturate, s[0], u0,
+                        0ul);
+}
+
+/* crs page: the right-handed cross of x, y and z, a.yzx b.zxy -
+ * a.zxy b.yzx; w is not written, so a mask with w is refused. */
+static void v9x_i9xx_ps20_crs(V9X_I9XX_PS20_GEN *g, const V9X_SM_INST *inst,
+                              v9x_u32 saturate)
+{
+    v9x_u32 s[3];
+
+    if ((inst->dst.mask & V9X_I9XX_FS_MASK_W) != 0u) {
         v9x_i9xx_ps20_fail(g, V9X_STATUS_UNSUPPORTED);
         return;
     }
-    v9x_i9xx_ps20_emit(g, opcode, type, nr, inst->dst.mask, saturate,
-                       srcs[0], srcs[1], srcs[2]);
+    v9x_i9xx_ps20_sources(g, inst, s);
+    v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_MUL, V9X_I9XX_PS20_U0,
+                       V9X_I9XX_FS_MASK_XYZW,
+                       v9x_i9xx_ps20_sw(s[0], V9X_I9XX_FS_SEL_Z,
+                                        V9X_I9XX_FS_SEL_X, V9X_I9XX_FS_SEL_Y,
+                                        V9X_I9XX_FS_SEL_W),
+                       v9x_i9xx_ps20_sw(s[1], V9X_I9XX_FS_SEL_Y,
+                                        V9X_I9XX_FS_SEL_Z, V9X_I9XX_FS_SEL_X,
+                                        V9X_I9XX_FS_SEL_W), 0ul);
+    v9x_i9xx_ps20_final(g, inst, V9X_I9XX_FS_A0_MAD, saturate,
+                        v9x_i9xx_ps20_sw(s[0], V9X_I9XX_FS_SEL_Y,
+                                         V9X_I9XX_FS_SEL_Z,
+                                         V9X_I9XX_FS_SEL_X,
+                                         V9X_I9XX_FS_SEL_W),
+                        v9x_i9xx_ps20_sw(s[1], V9X_I9XX_FS_SEL_Z,
+                                         V9X_I9XX_FS_SEL_X,
+                                         V9X_I9XX_FS_SEL_Y,
+                                         V9X_I9XX_FS_SEL_W),
+                        v9x_i9xx_fs_negate(
+                            v9x_i9xx_ps20_u(V9X_I9XX_PS20_U0),
+                            V9X_I9XX_FS_MASK_XYZW));
+}
+
+/*
+ * sincos page (ps_2_0): x the cosine and y the sine of src0's replicate,
+ * in [-pi, pi], with Direct3D's D3DSINCOSCONST1 and 2 in src1 and src2.
+ * Those are the half angle's Taylor coefficients: with h = x / 2,
+ * src1 = (-1/645120, -1/46080, 1/384, 1/3840) and src2 = (-1/48, -1/8,
+ * 1, 1/2), so
+ *
+ *   S = x (1/2 + x^2 (-1/48 + x^2 (1/3840 + x^2 (-1/645120)))) = sin h
+ *   C = 1 + x^2 (-1/8 + x^2 (1/384 + x^2 (-1/46080)))         = cos h
+ *
+ * evaluated together in U1's x and y, then sin x = 2 S C and cos x =
+ * C^2 - S^2. The series stops at h^7 and h^6: about 1e-3 at the ends of
+ * the range, where the interpreter's is exact. A mask past x and y is
+ * refused (the page writes those two only).
+ */
+static void v9x_i9xx_ps20_sincos(V9X_I9XX_PS20_GEN *g,
+                                 const V9X_SM_INST *inst, v9x_u32 saturate)
+{
+    v9x_u32 s[3];
+    v9x_u32 x;
+    v9x_u32 u0 = v9x_i9xx_ps20_u(V9X_I9XX_PS20_U0);
+    v9x_u32 u1 = v9x_i9xx_ps20_u(V9X_I9XX_PS20_U1);
+    v9x_u32 u2 = v9x_i9xx_ps20_u(V9X_I9XX_PS20_U2);
+    v9x_u32 xy = V9X_I9XX_FS_MASK_X | V9X_I9XX_FS_MASK_Y;
+
+    if ((inst->dst.mask & ~xy) != 0u || inst->sources < 3u) {
+        v9x_i9xx_ps20_fail(g, V9X_STATUS_UNSUPPORTED);
+        return;
+    }
+    v9x_i9xx_ps20_sources(g, inst, s);
+    x = v9x_i9xx_ps20_rep_x(s[0]);
+    v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_MUL, V9X_I9XX_PS20_U0,
+                       V9X_I9XX_FS_MASK_XYZW, x, x, 0ul);
+    v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_MAD, V9X_I9XX_PS20_U1, xy,
+                       v9x_i9xx_ps20_rep_x(u0),
+                       v9x_i9xx_ps20_sw(s[1], V9X_I9XX_FS_SEL_X,
+                                        V9X_I9XX_FS_SEL_Y, V9X_I9XX_FS_SEL_X,
+                                        V9X_I9XX_FS_SEL_Y),
+                       v9x_i9xx_ps20_sw(s[1], V9X_I9XX_FS_SEL_W,
+                                        V9X_I9XX_FS_SEL_Z, V9X_I9XX_FS_SEL_W,
+                                        V9X_I9XX_FS_SEL_Z));
+    v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_MAD, V9X_I9XX_PS20_U1, xy,
+                       v9x_i9xx_ps20_rep_x(u0), u1,
+                       v9x_i9xx_ps20_sw(s[2], V9X_I9XX_FS_SEL_X,
+                                        V9X_I9XX_FS_SEL_Y, V9X_I9XX_FS_SEL_X,
+                                        V9X_I9XX_FS_SEL_Y));
+    v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_MAD, V9X_I9XX_PS20_U1, xy,
+                       v9x_i9xx_ps20_rep_x(u0), u1,
+                       v9x_i9xx_ps20_sw(s[2], V9X_I9XX_FS_SEL_W,
+                                        V9X_I9XX_FS_SEL_Z, V9X_I9XX_FS_SEL_W,
+                                        V9X_I9XX_FS_SEL_Z));
+    v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_MUL, V9X_I9XX_PS20_U1,
+                       V9X_I9XX_FS_MASK_X, u1, x, 0ul);
+    /* U2.y = 2 S C; U2.x = C^2 - S^2 (U0 now S^2). */
+    v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_MUL, V9X_I9XX_PS20_U2,
+                       V9X_I9XX_FS_MASK_XYZW, v9x_i9xx_ps20_rep_x(u1),
+                       v9x_i9xx_ps20_sw(u1, V9X_I9XX_FS_SEL_Y,
+                                        V9X_I9XX_FS_SEL_Y, V9X_I9XX_FS_SEL_Y,
+                                        V9X_I9XX_FS_SEL_Y), 0ul);
+    v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_ADD, V9X_I9XX_PS20_U2,
+                       V9X_I9XX_FS_MASK_Y, u2, u2, 0ul);
+    v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_MUL, V9X_I9XX_PS20_U0,
+                       V9X_I9XX_FS_MASK_XYZW, v9x_i9xx_ps20_rep_x(u1),
+                       v9x_i9xx_ps20_rep_x(u1), 0ul);
+    v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_MAD, V9X_I9XX_PS20_U2,
+                       V9X_I9XX_FS_MASK_X,
+                       v9x_i9xx_ps20_sw(u1, V9X_I9XX_FS_SEL_Y,
+                                        V9X_I9XX_FS_SEL_Y, V9X_I9XX_FS_SEL_Y,
+                                        V9X_I9XX_FS_SEL_Y),
+                       v9x_i9xx_ps20_sw(u1, V9X_I9XX_FS_SEL_Y,
+                                        V9X_I9XX_FS_SEL_Y, V9X_I9XX_FS_SEL_Y,
+                                        V9X_I9XX_FS_SEL_Y),
+                       v9x_i9xx_fs_negate(v9x_i9xx_ps20_rep_x(u0),
+                                          V9X_I9XX_FS_MASK_XYZW));
+    v9x_i9xx_ps20_final(g, inst, V9X_I9XX_FS_A0_MOV, saturate, u2, 0ul,
+                        0ul);
+}
+
+/*
+ * The matrix macros: a row a constant register from src1's on, dp4 for
+ * m4x4 and m4x3, dp3 for m3x4, m3x3 and m3x2, row k into channel k. Into
+ * U0 first and moved, so a destination that is also src0 is read whole
+ * before it is written. A mask past the rows is refused.
+ */
+static void v9x_i9xx_ps20_matrix(V9X_I9XX_PS20_GEN *g,
+                                 const V9X_SM_INST *inst, v9x_u32 saturate)
+{
+    v9x_u32 rows = inst->op == V9X_SM_OP_M4X4 ||
+                   inst->op == V9X_SM_OP_M3X4 ? 4ul :
+                   inst->op == V9X_SM_OP_M3X2 ? 2ul : 3ul;
+    v9x_u32 opcode = inst->op == V9X_SM_OP_M4X4 ||
+                     inst->op == V9X_SM_OP_M4X3 ? V9X_I9XX_FS_A0_DP4
+                                                : V9X_I9XX_FS_A0_DP3;
+    v9x_u32 a;
+    v9x_u32 row;
+
+    if ((inst->dst.mask & ~((1u << rows) - 1u)) != 0u ||
+        inst->sources < 2u || inst->src[1].file != V9X_SM_FILE_CONST ||
+        inst->src[1].index + rows > V9X_I9XX_PS20_CONSTANTS) {
+        v9x_i9xx_ps20_fail(g, V9X_STATUS_UNSUPPORTED);
+        return;
+    }
+    a = v9x_i9xx_ps20_source(g, &inst->src[0]);
+    for (row = 0ul; row < rows; ++row) {
+        V9X_SM_REG line = inst->src[1];
+
+        line.index = (v9x_u16)(line.index + row);
+        v9x_i9xx_ps20_u_op(g, opcode, V9X_I9XX_PS20_U0, 1ul << row, a,
+                           v9x_i9xx_ps20_source(g, &line), 0ul);
+    }
+    v9x_i9xx_ps20_final(g, inst, V9X_I9XX_FS_A0_MOV, saturate,
+                        v9x_i9xx_ps20_u(V9X_I9XX_PS20_U0), 0ul, 0ul);
 }
 
 /* A texture address the fragment program can take: a T or R register,
@@ -405,22 +687,24 @@ static void v9x_i9xx_ps20_texld(V9X_I9XX_PS20_GEN *g,
     v9x_u32 type;
     v9x_u32 nr;
 
+    v9x_u32 unit;
+
     if (inst->sources < 2u || inst->src[1].file != V9X_SM_FILE_SAMPLER ||
-        inst->src[1].index >= V9X_I9XX_PS20_SAMPLERS) {
+        inst->src[1].index >= V9X_I9XX_PS20_SAMPLERS ||
+        g->unit_of[inst->src[1].index] == V9X_I9XX_PS20_NO_UNIT) {
         v9x_i9xx_ps20_fail(g, V9X_STATUS_UNSUPPORTED);
         return;
     }
+    unit = g->unit_of[inst->src[1].index];
     v9x_i9xx_ps20_address(g, &inst->src[0], &addr_type, &addr_nr);
     if (inst->dst.mask == V9X_I9XX_FS_MASK_XYZW &&
         (inst->dst.mod & V9X_SM_DST_SAT) == 0u &&
         v9x_i9xx_ps20_dest(g, &inst->dst, &type, &nr)) {
-        v9x_i9xx_fs_tex(&g->fs, opcode, type, nr, inst->src[1].index,
-                        addr_type, addr_nr);
+        v9x_i9xx_fs_tex(&g->fs, opcode, type, nr, unit, addr_type, addr_nr);
         return;
     }
     v9x_i9xx_fs_tex(&g->fs, opcode, V9X_I9XX_FS_REG_TYPE_R,
-                    V9X_I9XX_PS20_R_WORK, inst->src[1].index, addr_type,
-                    addr_nr);
+                    V9X_I9XX_PS20_R_WORK, unit, addr_type, addr_nr);
     if (!v9x_i9xx_ps20_dest(g, &inst->dst, &type, &nr)) {
         v9x_i9xx_ps20_fail(g, V9X_STATUS_UNSUPPORTED);
         return;
@@ -482,21 +766,33 @@ static void v9x_i9xx_ps20_declare(V9X_I9XX_PS20_GEN *g)
             break;
         }
         case V9X_SM_FILE_SAMPLER:
-            if (inst->dst.index >= V9X_I9XX_PS20_SAMPLERS) {
-                v9x_i9xx_ps20_fail(g, V9X_STATUS_UNSUPPORTED);
-            } else if (inst->imm[2] == V9X_I9XX_PS20_TYPE_2D) {
-                v9x_i9xx_fs_dcl_s(&g->fs, inst->dst.index,
-                                  V9X_I9XX_FS_D0_SAMPLE_2D);
+        {
+            /* The next of the eight units (V9X_I9XX_PS20_UNITS). */
+            v9x_u32 unit = g->units;
+            v9x_u32 type;
+
+            if (inst->imm[2] == V9X_I9XX_PS20_TYPE_2D) {
+                type = V9X_I9XX_FS_D0_SAMPLE_2D;
             } else if (inst->imm[2] == V9X_I9XX_PS20_TYPE_CUBE) {
-                v9x_i9xx_fs_dcl_s(&g->fs, inst->dst.index,
-                                  V9X_I9XX_FS_D0_SAMPLE_CUBE);
+                type = V9X_I9XX_FS_D0_SAMPLE_CUBE;
             } else if (inst->imm[2] == V9X_I9XX_PS20_TYPE_VOLUME) {
-                v9x_i9xx_fs_dcl_s(&g->fs, inst->dst.index,
-                                  V9X_I9XX_FS_D0_SAMPLE_VOLUME);
+                type = V9X_I9XX_FS_D0_SAMPLE_VOLUME;
             } else {
                 v9x_i9xx_ps20_fail(g, V9X_STATUS_UNSUPPORTED);
+                break;
             }
+            if (inst->dst.index >= V9X_I9XX_PS20_SAMPLERS ||
+                unit >= V9X_I9XX_PS20_UNITS ||
+                g->unit_of[inst->dst.index] != V9X_I9XX_PS20_NO_UNIT) {
+                v9x_i9xx_ps20_fail(g, V9X_STATUS_UNSUPPORTED);
+                break;
+            }
+            g->unit_of[inst->dst.index] = unit;
+            g->unit_sampler[unit] = inst->dst.index;
+            ++g->units;
+            v9x_i9xx_fs_dcl_s(&g->fs, unit, type);
             break;
+        }
         default:
             v9x_i9xx_ps20_fail(g, V9X_STATUS_UNSUPPORTED);
             break;
@@ -507,7 +803,8 @@ static void v9x_i9xx_ps20_declare(V9X_I9XX_PS20_GEN *g)
 v9x_status v9x_i9xx_ps20_build(v9x_u32 *out, v9x_u32 capacity,
                                const V9X_SM_PROGRAM *program,
                                const struct v9x_i9xx_ps20_desc *desc,
-                               v9x_u32 *used)
+                               v9x_u32 *used,
+                               struct v9x_i9xx_ps20_info *info)
 {
     V9X_I9XX_PS20_GEN g;
     v9x_status status;
@@ -515,12 +812,17 @@ v9x_status v9x_i9xx_ps20_build(v9x_u32 *out, v9x_u32 capacity,
 
     (void)desc;
     *used = 0ul;
+    info->units = 0ul;
     if (program == 0 || program->pixel == 0ul || program->major != 2ul ||
         program->minor != 0ul) {
         return V9X_STATUS_UNSUPPORTED;
     }
     g.program = program;
     g.defined = 0ul;
+    g.units = 0ul;
+    for (i = 0ul; i < V9X_I9XX_PS20_SAMPLERS; ++i) {
+        g.unit_of[i] = V9X_I9XX_PS20_NO_UNIT;
+    }
     g.failed = V9X_STATUS_OK;
     v9x_i9xx_fs_begin(&g.fs, out, capacity);
     v9x_i9xx_ps20_declare(&g);
@@ -545,6 +847,28 @@ v9x_status v9x_i9xx_ps20_build(v9x_u32 *out, v9x_u32 capacity,
         case V9X_SM_OP_TEXKILL:
             v9x_i9xx_ps20_texkill(&g, inst);
             break;
+        case V9X_SM_OP_LRP:
+            v9x_i9xx_ps20_lrp(&g, inst, v9x_i9xx_ps20_sat(inst));
+            break;
+        case V9X_SM_OP_POW:
+            v9x_i9xx_ps20_pow(&g, inst, v9x_i9xx_ps20_sat(inst));
+            break;
+        case V9X_SM_OP_NRM:
+            v9x_i9xx_ps20_nrm(&g, inst, v9x_i9xx_ps20_sat(inst));
+            break;
+        case V9X_SM_OP_CRS:
+            v9x_i9xx_ps20_crs(&g, inst, v9x_i9xx_ps20_sat(inst));
+            break;
+        case V9X_SM_OP_SINCOS:
+            v9x_i9xx_ps20_sincos(&g, inst, v9x_i9xx_ps20_sat(inst));
+            break;
+        case V9X_SM_OP_M4X4:
+        case V9X_SM_OP_M4X3:
+        case V9X_SM_OP_M3X4:
+        case V9X_SM_OP_M3X3:
+        case V9X_SM_OP_M3X2:
+            v9x_i9xx_ps20_matrix(&g, inst, v9x_i9xx_ps20_sat(inst));
+            break;
         default:
             if (v9x_i9xx_ps20_alu_opcode(inst->op) == 0ul) {
                 v9x_i9xx_ps20_fail(&g, V9X_STATUS_UNSUPPORTED);
@@ -559,5 +883,13 @@ v9x_status v9x_i9xx_ps20_build(v9x_u32 *out, v9x_u32 capacity,
         *used = 0ul;
         return g.failed;
     }
-    return status;
+    if (status != V9X_STATUS_OK) {
+        *used = 0ul;
+        return status;
+    }
+    info->units = g.units;
+    for (i = 0ul; i < V9X_I9XX_PS20_UNITS; ++i) {
+        info->unit_sampler[i] = i < g.units ? g.unit_sampler[i] : 0ul;
+    }
+    return V9X_STATUS_OK;
 }

@@ -116,6 +116,13 @@ step, and a commit on main.
     fragment-program model.
   - The model now starts temporaries at a poison value, not zero.
   - Expansions, oDepth and 1.x are refused until G3.
+- 2026-12-07: G3 cut in two; G3a done on the host.
+  [`2026-12-07-gen3-ps20-rest-of-2-0.md`](../decisions/2026-12-07-gen3-ps20-rest-of-2-0.md).
+  - At DDI 9 ps_1_2-1_4 go to the 2.0 table, so Gen3 must lower them
+    too (G3b, next).
+  - G3a: lrp, pow, nrm, crs, sincos (a half-angle series from
+    D3DSINCOSCONST1/2, about 1e-3), the m#x# macros, oDepth, and the
+    shader's samplers on Gen3's eight units in declaration order.
 
 ## Not in this plan
 

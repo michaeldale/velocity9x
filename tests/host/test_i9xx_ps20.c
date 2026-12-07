@@ -85,31 +85,38 @@ static float attribute(v9x_u32 p, v9x_u32 a, v9x_u32 c)
     return -0.6f + 0.17f * x + 0.23f * (float)c - 0.11f * (float)(a - 2ul);
 }
 
-static void texel(const float coord[4], float rgba[4])
+/* Sampler s's texel: each sampler its own, so a unit that reads the wrong
+ * sampler shows (G3's remap). */
+static void texel(v9x_u32 s, const float coord[4], float rgba[4])
 {
-    rgba[0] = 0.5f + 0.25f * coord[0];
+    rgba[0] = 0.5f + 0.25f * coord[0] + 0.03f * (float)s;
     rgba[1] = 0.25f + 0.5f * coord[1] - 0.125f * coord[0];
     rgba[2] = 0.75f - 0.25f * coord[0] * coord[1];
     rgba[3] = 0.6f + 0.1f * coord[2];
 }
 
+/* The lowering's unit for each D3D sampler, from the last build. */
+static struct v9x_i9xx_ps20_info last_info;
+
 static void interpreter_sample(void *user, const V9X_SM_TEXREQ *req,
                                float rgba[4])
 {
     (void)user;
-    texel(req->coord, rgba);
+    texel(req->sampler, req->coord, rgba);
 }
 
-static void model_sample(void *user, v9x_u32 sampler, v9x_u32 type,
+static void model_sample(void *user, v9x_u32 unit, v9x_u32 type,
                          v9x_u32 opcode, const float coord[4],
                          float rgba[4])
 {
     (void)user;
-    (void)sampler;
     (void)type;
     (void)opcode;
-    texel(coord, rgba);
+    texel(unit < V9X_I9XX_PS20_UNITS ? last_info.unit_sampler[unit] : 99ul,
+          coord, rgba);
 }
+
+static float tolerance = TOLERANCE;
 
 static int parse(const char *name, const v9x_u32 *tokens, v9x_u32 count,
                  V9X_SM_PROGRAM *program)
@@ -134,7 +141,7 @@ static int near_value(float a, float b)
     float size = b < 0.0f ? -b : b;
     float m = size > 1.0f ? size : 1.0f;
 
-    return d < TOLERANCE * m && d > -TOLERANCE * m;
+    return d < tolerance * m && d > -tolerance * m;
 }
 
 /* Lower, run on PIXELS pixels in the model and the interpreter, compare. */
@@ -154,7 +161,7 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count)
     }
     memset(&desc, 0, sizeof(desc));
     status = v9x_i9xx_ps20_build(words, PROGRAM_DWORDS, &program, &desc,
-                                 &used);
+                                 &used, &last_info);
     if (status != V9X_STATUS_OK || used == 0ul) {
         printf("FAIL %s: does not lower (status %u)\n", name,
                (unsigned int)status);
@@ -230,6 +237,19 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count)
             if (killed) {
                 continue;
             }
+            /* oDepth: every OD channel the depth, which channel the
+             * hardware reads being unknown. */
+            for (c = 0ul; c < 4ul &&
+                          (out.depth_written & (1ul << lane)) != 0ul; ++c) {
+                if (!near_value(sim.od[c], out.depth[lane])) {
+                    printf("FAIL %s: pixel %lu depth channel %lu %g, "
+                           "interpreter %g\n", name,
+                           (unsigned long)(quad * 4ul + lane),
+                           (unsigned long)c, (double)sim.od[c],
+                           (double)out.depth[lane]);
+                    bad = 1;
+                }
+            }
             for (c = 0ul; c < 4ul; ++c) {
                 if (!near_value(sim.oc[c], out.oc[lane][0][c])) {
                     printf("FAIL %s: pixel %lu channel %lu %g, "
@@ -254,6 +274,7 @@ static void refused(const char *name, const v9x_u32 *tokens, v9x_u32 count)
 {
     static v9x_u32 words[PROGRAM_DWORDS];
     struct v9x_i9xx_ps20_desc desc;
+    struct v9x_i9xx_ps20_info info;
     V9X_SM_PROGRAM program;
     v9x_u32 used = 1ul;
 
@@ -262,7 +283,8 @@ static void refused(const char *name, const v9x_u32 *tokens, v9x_u32 count)
     }
     memset(&desc, 0, sizeof(desc));
     if (v9x_i9xx_ps20_build(words, PROGRAM_DWORDS, &program, &desc,
-                            &used) != V9X_STATUS_UNSUPPORTED || used != 0ul) {
+                            &used, &info) != V9X_STATUS_UNSUPPORTED ||
+        used != 0ul) {
         printf("FAIL %s: not refused\n", name);
         ++failures;
     }
@@ -383,21 +405,107 @@ static const v9x_u32 ps_partial[] = {
     END
 };
 
-/* Not lowered in G2. */
+/* G3: the expansions. lrp, pow (|x|^y), nrm, crs (into .xyz). */
 static const v9x_u32 ps_lrp[] = {
     VER20,
-    DCL_T(0), DCL_V(0), DCL_V(1),
+    DCL_T(0), DCL_T(1), DCL_V(0), DCL_V(1),
     INS(18, 4), DST(R, 0, 15, 0), SRC(T, 0, XXXX, 0), SRC(V, 0, XYZW, 0),
         SRC(V, 1, XYZW, 0),
+    INS(32, 3), DST(R, 1, 1, 0), SRC(T, 1, YYYY, 0), SRC(T, 0, ZZZZ, 0),
+    INS(32, 3), DST(R, 1, 2, 0), SRC(V, 0, XXXX, 0), SRC(T, 1, WWWW, NEG),
+    INS(36, 2), DST(R, 2, 15, 0), SRC(T, 1, XYZW, 0),
+    INS(33, 3), DST(R, 3, 7, 0), SRC(T, 0, XYZW, 0), SRC(T, 1, YXWZ, 0),
+    INS(1, 2), DST(R, 3, 8, 0), SRC(V, 1, WWWW, 0),
+    INS(4, 4), DST(R, 4, 15, 0), SRC(R, 0, XYZW, 0), SRC(R, 1, XXXX, 0),
+        SRC(R, 2, XYZW, 0),
+    INS(4, 4), DST(R, 4, 15, 0), SRC(R, 3, XYZW, 0), SRC(R, 1, YYYY, 0),
+        SRC(R, 4, XYZW, 0),
+    INS(1, 2), DST(OC, 0, 15, 0), SRC(R, 4, XYZW, 0),
+    END
+};
+
+/* sincos with Direct3D's D3DSINCOSCONST1 and 2 in c10 and c11, on x and
+ * y apart and together: a series, so held to 2e-3, not 2e-4. */
+static const v9x_u32 ps_sincos[] = {
+    VER20,
+    DCL_T(0), DCL_T(1),
+    DEF(10, 0xb5d00d01ul, 0xb7b60b61ul, 0x3b2aaaabul, 0x39888889ul),
+    DEF(11, 0xbcaaaaabul, 0xbe000000ul, 0x3f800000ul, 0x3f000000ul),
+    DEF(12, 0x40400000ul, 0x3f400000ul, 0xbe800000ul, 0x3fc00000ul),
+    INS(5, 3), DST(R, 0, 15, 0), SRC(T, 0, XYZW, 0), SRC(C, 12, XXXX, 0),
+    INS(37, 4), DST(R, 1, 3, 0), SRC(R, 0, XXXX, 0), SRC(C, 10, XYZW, 0),
+        SRC(C, 11, XYZW, 0),
+    INS(37, 4), DST(R, 2, 1, 0), SRC(R, 0, YYYY, 0), SRC(C, 10, XYZW, 0),
+        SRC(C, 11, XYZW, 0),
+    INS(37, 4), DST(R, 2, 2, 0), SRC(T, 1, ZZZZ, NEG), SRC(C, 10, XYZW, 0),
+        SRC(C, 11, XYZW, 0),
+    INS(1, 2), DST(R, 1, 12, 0), SRC(R, 2, XYZW, 0),
+    INS(1, 2), DST(OC, 0, 15, 0), SRC(R, 1, XYZW, 0),
+    END
+};
+
+/* The matrix macros, rows from c20 on (the application's). */
+static const v9x_u32 ps_matrix[] = {
+    VER20,
+    DCL_T(0), DCL_T(1),
+    INS(20, 3), DST(R, 0, 15, 0), SRC(T, 0, XYZW, 0), SRC(C, 20, XYZW, 0),
+    INS(21, 3), DST(R, 1, 7, 0), SRC(T, 1, XYZW, 0), SRC(C, 21, XYZW, 0),
+    INS(22, 3), DST(R, 2, 15, 0), SRC(T, 1, YXWZ, 0), SRC(C, 22, XYZW, 0),
+    INS(23, 3), DST(R, 3, 7, 0), SRC(R, 0, XYZW, 0), SRC(C, 24, XYZW, 0),
+    INS(24, 3), DST(R, 4, 3, 0), SRC(R, 2, XYZW, 0), SRC(C, 26, XYZW, 0),
+    INS(1, 2), DST(R, 1, 8, 0), SRC(R, 4, XXXX, 0),
+    INS(1, 2), DST(R, 3, 8, 0), SRC(R, 4, YYYY, 0),
+    INS(2, 3), DST(R, 5, 15, 0), SRC(R, 0, XYZW, 0), SRC(R, 1, XYZW, 0),
+    INS(4, 4), DST(R, 5, 15, 0), SRC(R, 2, XYZW, 0), SRC(R, 3, XYZW, 0),
+        SRC(R, 5, XYZW, 0),
+    INS(1, 2), DST(OC, 0, 15, 0), SRC(R, 5, XYZW, 0),
+    END
+};
+
+/* oDepth from a computed value, saturated. */
+static const v9x_u32 ps_depth[] = {
+    VER20,
+    DCL_T(0), DCL_V(0),
+    INS(2, 3), DST(OD, 0, 15, SAT), SRC(T, 0, ZZZZ, 0), SRC(V, 0, YYYY, 0),
+    INS(1, 2), DST(OC, 0, 15, 0), SRC(V, 0, XYZW, 0),
+    END
+};
+
+/* Samplers s3, s9 and s15, onto three of Gen3's eight units. */
+static const v9x_u32 ps_samplers[] = {
+    VER20,
+    DCL_T(0), DCL_2D(3), DCL_2D(9), DCL_2D(15),
+    INS(66, 3), DST(R, 0, 15, 0), SRC(T, 0, XYZW, 0), SRC(S, 15, XYZW, 0),
+    INS(66, 3), DST(R, 1, 15, 0), SRC(T, 0, YXWZ, 0), SRC(S, 3, XYZW, 0),
+    INS(66, 3), DST(R, 2, 15, 0), SRC(T, 0, XYZW, 0), SRC(S, 9, XYZW, 0),
+    INS(2, 3), DST(R, 0, 15, 0), SRC(R, 0, XYZW, 0), SRC(R, 1, XYZW, 0),
+    INS(4, 4), DST(R, 0, 15, 0), SRC(R, 2, XYZW, 0), SRC(C, 1, XYZW, 0),
+        SRC(R, 0, XYZW, 0),
     INS(1, 2), DST(OC, 0, 15, 0), SRC(R, 0, XYZW, 0),
     END
 };
 
-static const v9x_u32 ps_depth[] = {
+/* Nine samplers: more than Gen3's eight units. */
+static const v9x_u32 ps_nine_samplers[] = {
     VER20,
-    DCL_V(0),
-    INS(1, 2), DST(OD, 0, 15, 0), SRC(V, 0, XXXX, 0),
-    INS(1, 2), DST(OC, 0, 15, 0), SRC(V, 0, XYZW, 0),
+    DCL_T(0), DCL_2D(0), DCL_2D(1), DCL_2D(2), DCL_2D(3), DCL_2D(4),
+    DCL_2D(5), DCL_2D(6), DCL_2D(7), DCL_2D(8),
+    INS(66, 3), DST(R, 0, 15, 0), SRC(T, 0, XYZW, 0), SRC(S, 8, XYZW, 0),
+    INS(1, 2), DST(OC, 0, 15, 0), SRC(R, 0, XYZW, 0),
+    END
+};
+
+/* 32 lrps: 64 of ps_2_0's slots, but 2 each here too, and the mov: 65
+ * of the fragment program's 64. */
+#define LRP_R0 INS(18, 4), DST(R, 0, 15, 0), SRC(T, 0, XXXX, 0), \
+    SRC(R, 0, XYZW, 0), SRC(V, 0, XYZW, 0)
+#define LRP_X4 LRP_R0, LRP_R0, LRP_R0, LRP_R0
+static const v9x_u32 ps_too_long[] = {
+    VER20,
+    DCL_T(0), DCL_V(0),
+    INS(1, 2), DST(R, 0, 15, 0), SRC(V, 0, XYZW, 0),
+    LRP_X4, LRP_X4, LRP_X4, LRP_X4, LRP_X4, LRP_X4, LRP_X4, LRP_X4,
+    INS(1, 2), DST(OC, 0, 15, 0), SRC(R, 0, XYZW, 0),
     END
 };
 
@@ -425,9 +533,17 @@ unsigned int v9x_run_i9xx_ps20_tests(void)
     CHECK_PS("ps_2_0 texkill", ps_texkill);
     CHECK_PS("ps_2_0 texkill does not test w", ps_texkill_w);
     CHECK_PS("ps_2_0 a partial first write", ps_partial);
-    REFUSED("ps_2_0 lrp (G3)", ps_lrp);
-    REFUSED("ps_2_0 oDepth (G3)", ps_depth);
-    REFUSED("ps_1_4 (G3)", ps_14);
+    CHECK_PS("ps_2_0 lrp, pow, nrm, crs", ps_lrp);
+    tolerance = 2.0e-3f;
+    CHECK_PS("ps_2_0 sincos (a series: 2e-3)", ps_sincos);
+    tolerance = TOLERANCE;
+    CHECK_PS("ps_2_0 m4x4, m4x3, m3x4, m3x3, m3x2", ps_matrix);
+    CHECK_PS("ps_2_0 oDepth", ps_depth);
+    CHECK_PS("ps_2_0 s3, s9, s15 on three units", ps_samplers);
+    CHECK(last_info.units == 3ul);
+    REFUSED("ps_2_0 nine samplers on eight units", ps_nine_samplers);
+    REFUSED("ps_2_0 past 64 arithmetic instructions", ps_too_long);
+    REFUSED("ps_1_4 (G3b)", ps_14);
     if (failures == 0u) {
         puts("PASS: Gen3 pixel shader 2.0 lowering");
     }
