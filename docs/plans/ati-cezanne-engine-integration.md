@@ -129,6 +129,31 @@ fallback is the measured 72 MiB, which needs a second window.
    - Gate: `run-checks.ps1`. On M-VEYK4N, the desktop is unchanged
      (tier 0 behaviour), with V9XHW.INI showing the map.
 
+   **Built 2026-12-07, run-checks passes, not yet run on M-VEYK4N.**
+   - A new call, `V9XMINI_FN_SOC15_MAP` (0034h), not a size argument
+     on `VI_MAP`, so Carrizo's, Mullins' and Oland's call is unchanged.
+     It has VI_MAP's checks over a 512 KiB, 512 KiB-aligned BAR5. The
+     identity read is NBIO's RCC_CONFIG_MEMSIZE at 378Ch (200h measured),
+     not 5428h.
+   - The 16-bit wrapper `V9xMiniSoc15Map` is a second entry into
+     `V9xMiniViMap`'s body. A copy did not fit `_TEXT`.
+   - The hook body and its diagnostics are in `cezanne_engine16.c`
+     (LEAFCODE), as Oland's are. `cezanne_hw16.c` keeps two near
+     thunks. With them in `_TEXT` the ati image was 753 bytes over
+     its 57,344-byte budget. It is now 57,341 bytes, 3 bytes under. The
+     next `_TEXT` addition in this family has to move something out.
+   - The hook claims no engine (type NONE, no caps), so the HAL's
+     selector sees what it saw before. V9XHW.INI gains CezanneEngine
+     (`mapped-no-engine`, `map-refused` or `bars-refused`), CezanneBar0,
+     CezanneBar5, CezanneMmio, CezanneWindow and CezanneWindowBytes. On a
+     refusal, CezanneWindow holds the refused value and CezanneWindowBytes
+     the mini-VDD's reason.
+   - What changes on the machine: with a hook present, the descriptor is
+     marked VALID with engine type NONE, rather than left all zero. dd16.c
+     treats this as "a family with a hook but no engine". Whether another
+     row already runs that way was not checked. The owed boot checks that
+     the desktop and DxDiag behave as before.
+
 3. **The load and SDMA 2D in the HAL** (`eng_soc15.c`, or an SDMA 4
    path in `eng_vi.c` if the packet test in Phase 1 matches). At engine
    validation, unless the flag is set:

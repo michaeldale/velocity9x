@@ -49,6 +49,8 @@ extern const V9X_HW16_DEVICE v9x_rv280_9200_5961_device;
 extern const V9X_HW16_DEVICE v9x_rv280_9200_5962_device;
 extern const V9X_HW16_DEVICE v9x_rv515_x1300_device;
 extern const V9X_HW16_DEVICE v9x_soc15_cezanne_device;
+/* cezanne_hw16.c: the register and window map's outcome. */
+void v9x_cezanne_publish_diagnostics(v9x_hw16_write_fn write);
 /* carrizo_hw16.c: the SDMA engine hook's outcome. */
 void v9x_carrizo_publish_diagnostics(v9x_hw16_write_fn write);
 extern const V9X_HW16_DEVICE v9x_cik_mullins_device;
@@ -338,6 +340,7 @@ static void v9x_ati_publish_diagnostics(const V9X_HW16_DEVICE *device,
     }
     if (device == &v9x_soc15_cezanne_device) {
         write("DisplayAudio", v9x_dcn21_audio_state());
+        v9x_cezanne_publish_diagnostics(write);
     }
     if (v9x_ati_si_row(device)) {
         v9x_oland_publish_diagnostics(write);

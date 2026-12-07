@@ -293,8 +293,12 @@ const V9X_HW16_DEVICE v9x_rv515_x1300_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
 };
 const V9X_HW16_DEVICE v9x_soc15_cezanne_device = {
-    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
 };
+void v9x_cezanne_publish_diagnostics(v9x_hw16_write_fn write)
+{
+    (void)write;
+}
 const V9X_HW16_DEVICE v9x_si_oland_6611_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
 };

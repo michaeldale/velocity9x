@@ -1039,7 +1039,10 @@
             # Phase 1 of docs\plans\ati-renoir-cezanne-gfx9.md: identity
             # only. VBE (ReBIOS) sets modes and GDI draws on the CPU into the
             # screen shadow, as the vbe package runs M-VEYK4N. Every engine
-            # needs AMD microcode first; nothing is driven yet.
+            # needs AMD microcode first; nothing is driven yet. Since
+            # Phase 2 of docs\plans\ati-cezanne-engine-integration.md the
+            # hook maps the 512 KiB registers and a window and still
+            # claims no engine (cezanne_engine16.c).
             Acceleration = 'none'
             Direct3D = 'not-advertised'
             EngineType = 'NONE'
@@ -1062,7 +1065,7 @@
                 @{ BitsPerPixel = 16; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0117' }
             )
 
-            Objects = @('cezanne_hw16')
+            Objects = @('cezanne_hw16', 'cezanne_engine16')
             Audit = @{
                 Required = @()
                 Forbidden = @()
@@ -1175,6 +1178,8 @@
             # The RV515 row's hook body: _TEXT has no room (rv515_engine16.c).
             @{ Name = 'rv515_engine16'; Path = 'src\chipsets\ati\rv515\rv515_engine16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'cezanne_hw16'; Path = 'src\chipsets\ati\soc15\cezanne_hw16.c' }
+            # The Cezanne row's hook body: _TEXT has no room (cezanne_engine16.c).
+            @{ Name = 'cezanne_engine16'; Path = 'src\chipsets\ati\soc15\cezanne_engine16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'ati_hw16';Path = 'src\chipsets\ati\ati_hw16.c' }
             # The gamma hook's body: _TEXT has no room (ati_gamma16.c).
             @{ Name = 'ati_gamma16'; Path = 'src\chipsets\ati\ati_gamma16.c'; CodeSegment = 'LEAFCODE' }

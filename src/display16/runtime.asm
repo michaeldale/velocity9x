@@ -4389,8 +4389,19 @@ V9XPCIREADSIBARS ENDP
 ; SDMA ring window behind BAR0. V9xMiniEgMap's contract: on a refusal *mmio
 ; is 0, *ring_bytes holds the mini-VDD's reason (FFFFFFFFh when the API
 ; itself was unreachable) and *ring the value it refused.
+;
+; WORD FAR PASCAL V9xMiniSoc15Map, the same arguments: V9XMINI_FN_SOC15_MAP,
+; the Cezanne's 512 KiB register window and the same ring window. A second
+; entry into this body, not a copy: the ati image's _TEXT had no room for
+; one (111 bytes over its budget, 2026-12-07).
 PUBLIC V9XMINIVIMAP
+PUBLIC V9XMINISOC15MAP
 V9XMINIVIMAP PROC FAR
+    mov     ax, V9XMINI_FN_VI_MAP
+    jmp     short V9xMiniViMapEntry
+V9XMINISOC15MAP LABEL FAR
+    mov     ax, V9XMINI_FN_SOC15_MAP
+V9xMiniViMapEntry:
     push    bp
     mov     bp, sp
     push    bx
@@ -4398,16 +4409,19 @@ V9XMINIVIMAP PROC FAR
     push    edx
     push    esi
     push    es
+    ; The function number, across the API lookup; the mini-VDD reads only
+    ; AX (movzx from Client_AX). POP leaves the flags.
+    push    ax
     xor     ecx, ecx
     mov     edx, 0ffffffffh
     call    V9xMiniApiInitialize
     or      ax, ax
+    pop     ax
     jz      short V9xMiniViMapFailed
     ; PASCAL pushes left to right: bar5 [bp+22], bar0 [bp+18], mmio
     ; [bp+14], ring [bp+10], ring_bytes [bp+6].
     mov     ebx, dword ptr [bp+22]
     mov     ecx, dword ptr [bp+18]
-    mov     eax, V9XMINI_FN_VI_MAP
     call    dword ptr V9xMiniApiEntry
     or      ax, ax
     jz      short V9xMiniViMapFailed
