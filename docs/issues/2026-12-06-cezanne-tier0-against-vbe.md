@@ -86,5 +86,18 @@ None of these explains a flickering DirectDraw square by reading alone.
   V9XMSW `/set:800x600x16`). The fault is ours. DirectDraw at 800x600
   still passes byte-exact (V9XBLTX), so the drawing in memory is right
   and the fault is in what is scanned out.
+- Not a simple fix from the desk (2026-12-07). Boot 58 found these
+  consistent: ReBIOS's mode 0114h is 800x600 RGB565 at 1664 bytes,
+  HUBP0 scans 832 pixels, and the driver's Surface line says 1664
+  everywhere. But GDI's screenshot reads the screen shadow, not the
+  frame buffer, so "clean" says nothing about what HUBP0 fetches.
+  - Next measurement: V9XFBCMP at 800x600x16, comparing the shadow with
+    the frame buffer. A row-stride mismatch in the shadow's copy out
+    would show as exactly the owner's stripes.
+  - Also worth checking: the vbe package's V9XBOOT.INI at 800x600, for
+    which mode it set (0113h or 0114h) and its Surface line.
+  - The DP audio hook runs after every mode set. Not suspected, since
+    OTG0's timing is the same in every mode, but untested at 800x600
+    without it.
 
 Status: open.
