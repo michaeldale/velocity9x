@@ -2,7 +2,7 @@
 
 Date: 2026-12-08
 
-Status: **claimed from one read-only survey; not run.** Gates: check-tree and run-checks pass on this tree. Requested in
+Status: **claimed from one read-only survey; not run on a 7149.** Gates: check-tree and run-checks pass on this tree; the `vbe_modes.c` move ran on an Oland (boot 435, below). Requested in
 GitHub issue 47 (report code V9X-7248VS) by the owner of a ThinkPad T60
 with the Mobility Radeon X1300, who attached a V9XSURV `/rom` report taken
 from DOS 8.00 (Windows not loaded). The report is
@@ -73,6 +73,31 @@ Watcom; no guest has run this build.
 The family now declares 56 ids,
 which is `V9X_PCI_ID_LIMIT` in `ddi.c`: the next ati id needs the limit
 raised.
+
+## Boot 435 on the i5-4570: the move, on an Oland
+
+No 7149 card is here, so this checks only the `vbe_modes.c` move, which
+every ati card runs at Enable. The ati package of this tree (built
+`e47bceaf-dirty`, the code of the commit that carries this record) went
+onto the i5-4570 W9QI5A83 with its Radeon R7 250 (Oland XT `1002:6610`)
+by `run-release-checks.ps1 -Machine oland`: eight files by WININIT, all
+eight hash-matched after the `reset`, boot 434 to 435. Evidence:
+[`../probe/r7-250-vbe-modes-leafcode-2026-12-08/`](../probe/r7-250-vbe-modes-leafcode-2026-12-08/).
+
+- `Stage=enable-ok`, `EngineCaps=40800017`, `Direct3DMode=hardware`.
+- V9XD32 (default and `/bpp16`), V9XGLP, V9XGLIDP, V9XWPRS and V9XFBCMP
+  PASS; V9XR3DP COMPLETE. The V9XSNA row wrote no report, as that row
+  has done on this machine before.
+- V9XMODES.INI: `Complete=1`, 29 VBE modes scanned, 25 rows published,
+  0 dropped. Its rows, scan line and reason counts match the vbe
+  package's capture of this card in W9QI0DAD on 2026-11-16
+  ([`../probe/oland-w9qi0dad-2026-11-16/vbe-boot48/V9XMODES.INI`](../probe/oland-w9qi0dad-2026-11-16/vbe-boot48/V9XMODES.INI))
+  line for line; only `Family` and the usable VRAM (16 MiB there,
+  128 MiB under the ati driver) differ.
+
+Not shown: `v9x_mode_english`'s result (the new DIV) reaches GDI's
+physical screen size, which no report here prints; that it ran without a
+divide fault is all this boot shows of it.
 
 ## What would show this wrong
 
