@@ -40,12 +40,38 @@ first map's start](docs/images/quake2-gma950-opengl-2026-09-26.png)
 *Quake 2 through Velocity9x's OpenGL driver on an Intel GMA 950 (HP Mini
 110 netbook, Atom N280), 28 fps at the first map's start.*
 
-## Current version: 1.3.0
+## Current version: 1.4.0
 
-[Download](releases/1.3.0/README.md) ·
+[Download](releases/1.4.0/README.md) ·
 [Changelog](CHANGELOG.md) ·
 [What is verified and what is open](docs/STATUS.md). Installed copies from
 0.15.0 on update through **Check for updates** on the Velocity9x tab.
+
+New in 1.4.0:
+- **DirectX 9.0c with pixel shader 3.0 on GCN 1 Radeons:** with the
+  DirectX 9.0c runtime, the R7 250 offers DirectX 9's own interface,
+  pixel shader 3.0, stencil, volume textures and point sprites; 3DMark03
+  completes (1104) ([record](docs/decisions/2026-12-07-ps30-claim.md)).
+  Vertex shaders run in DirectX's software vertex processing.
+- **DirectX 9.0c with pixel shader 2.0 on the GMA 900 to 3150**, with
+  DXT textures and A8R8G8B8 targets; measured on the GMA 950
+  ([record](docs/decisions/2026-12-07-gen3-ps20-draw.md)).
+- **NVIDIA GeForce FX 5200 (NV34), `nvidia` package:** 2D, page flips
+  and Direct3D (DirectX 8 interface, no pixel shaders) on one owner's
+  PCI card (GitHub issue 45)
+  ([record](docs/decisions/2026-12-07-nv34-direct3d-hal.md)).
+- **Ryzen 5000 series Radeon graphics (Cezanne), `ati` package:**
+  DirectDraw on the SDMA engine, page flips and DisplayPort audio; no
+  Direct3D yet.
+- **HD 2500 and HD 4000: pixel shader 1.1** through DirectX 8's
+  interface; 3DMark 2001 SE's shader tests run on the HD 2500.
+- **Radeon HD 7570 at its full clocks** (3DMark 2000 2313 to 10010 on
+  the reporter's card); **HD 4000/4600: the 3DMark 99 freeze fixed**;
+  **Flight Simulator 98's sky** on Intel HD Graphics.
+- **OpenGL fixes for Minecraft** (BGRA textures, `GL_RESCALE_NORMAL`,
+  colour blend factors, the texture matrix) and **Glide 2 for the 3dfx
+  MiniGL and Descent 3**, in every package.
+- **GeForce G210 (`10DE:0A60`)** claimed, not run.
 
 New in 1.3.0:
 - **Direct3D draws kept inside the viewport**, in every package: 3DMark
@@ -133,6 +159,23 @@ New in 1.0.0:
   the cards it was checked on.
 
 ### Known issues
+
+- **Cezanne (Ryzen 5000 Radeon graphics):** at 800x600 in 16-bit colour
+  its owner sees horizontal stripes; 1024x768 is fine. Whether that mode
+  worked under `vbe` is not settled
+  ([issue](docs/issues/2026-12-06-cezanne-tier0-against-vbe.md)).
+- **GMA 950, 3DMark03:** the first three game tests draw (the first not
+  right), then it stops with "Could not create render target
+  depth-stencil surface"
+  ([record](docs/decisions/2026-12-07-gen3-depth-in-pool.md)).
+- **GeForce FX 5200:** OpenGL and Glide are drawn by the CPU, and the
+  card's memory is not write-combined (on the one SiS 630 board it froze
+  the machine); Half-Life runs at 9.5 fps. Its Direct3D has not been run
+  from the 1.4.0 archives: the machine was offline for the release
+  checks.
+- **DirectX 9 programs on the HD 5000-7000, X1300 and older:** these
+  engines offer DirectX 7's interface, which the DirectX 9 runtime gives
+  no hardware device; unchanged from earlier releases.
 
 - **`vbe` package, software OpenGL in a window:** each frame's present
   reads a back buffer kept in video memory, so it is slow where the
