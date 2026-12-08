@@ -4,7 +4,7 @@ All notable Velocity9x changes are recorded here. The project uses semantic
 version numbers for product milestones; diagnostic builds retain a separate
 build identifier so exact guest-tested binaries remain traceable.
 
-## 1.4.1 - not yet released
+## 1.4.1 - 2026-12-08
 
 - **Every package: Check for updates can install it.** 1.4.0's
   `V9XHAL.DLL` was 4,283,392 bytes, and every installed updater (0.60.0

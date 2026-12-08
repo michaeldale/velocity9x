@@ -40,12 +40,17 @@ first map's start](docs/images/quake2-gma950-opengl-2026-09-26.png)
 *Quake 2 through Velocity9x's OpenGL driver on an Intel GMA 950 (HP Mini
 110 netbook, Atom N280), 28 fps at the first map's start.*
 
-## Current version: 1.4.0
+## Current version: 1.4.1
 
-[Download](releases/1.4.0/README.md) ·
+[Download](releases/1.4.1/README.md) ·
 [Changelog](CHANGELOG.md) ·
 [What is verified and what is open](docs/STATUS.md). Installed copies from
 0.15.0 on update through **Check for updates** on the Velocity9x tab.
+
+New in 1.4.1: **Check for updates installs it.** Updating to 1.4.0 stopped
+at "Could not unpack v9xhal.dll" (nothing was changed); 1.4.1 is 1.4.0's
+driver with a HAL file small enough for the installed updaters
+([issue](docs/issues/2026-12-08-update-to-1.4.0-could-not-unpack-hal.md)).
 
 New in 1.4.0:
 - **DirectX 9.0c with pixel shader 3.0 on GCN 1 Radeons:** with the
