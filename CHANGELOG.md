@@ -15,6 +15,12 @@ build identifier so exact guest-tested binaries remain traceable.
   ground now draw right. The same copy now fills all six faces of a cube
   map, where only the first was filled. The aircraft still draw in the
   wrong colours, which is not yet fixed.
+- **`ati` package: the Mobility Radeon X1300 (`1002:7149`) recognised.**
+  The laptop X1300, as in some ThinkPad T60s, is the same RV515 chip as
+  the desktop X1300 and now takes its path. A survey from one T60 shows
+  the same register and memory layout and the same VESA modes; the
+  driver has not been run on one
+  ([record](docs/decisions/2026-12-08-rv515-mobility-7149-survey.md)).
 
 ## 1.4.1 - 2026-12-08
 

@@ -80,7 +80,7 @@ struct v9x_mode_masks {
  * Trio64 with Direct3D=0 resolves to NONE and lands on 5:6:5 without this
  * file knowing what a Trio64 is.
  */
-v9x_u16 v9x_highcolor_resolve(v9x_u16 setting, v9x_u16 d3d_state,
+v9x_u16 V9X_LEAF_FAR v9x_highcolor_resolve(v9x_u16 setting, v9x_u16 d3d_state,
                               v9x_u16 engine_wants_555);
 
 /*
@@ -97,7 +97,7 @@ v9x_u16 v9x_highcolor_resolve(v9x_u16 setting, v9x_u16 d3d_state,
  * at 16 bpp, or anything a BIOS numbers itself above 0x11B - has no 15 bpp
  * sibling to offer and returns zero.
  */
-v9x_u16 v9x_vbe_mode_555(v9x_u16 vbe_mode);
+v9x_u16 V9X_LEAF_FAR v9x_vbe_mode_555(v9x_u16 vbe_mode);
 
 /* One entry of the mini-VDD's scanned-mode cache: the BIOS mode number, and
  * what 4F01h said about it. */
@@ -116,12 +116,12 @@ struct v9x_vbe_scan_entry {
  * stride, is 5:5:5 in two bytes a pixel, and has a linear framebuffer. The
  * same both-or-neither rule as v9x_vbe_mode_555 applies to its answer.
  */
-v9x_u16 v9x_vbe_sibling_555(v9x_u16 vbe_mode,
+v9x_u16 V9X_LEAF_FAR v9x_vbe_sibling_555(v9x_u16 vbe_mode,
                             const struct v9x_vbe_scan_entry *entries,
                             v9x_u16 count);
 
 /* The 5:5:5 masks, for a row whose mode number has a sibling. */
-void v9x_mode_masks_555(struct v9x_mode_masks *out);
+void V9X_LEAF_FAR v9x_mode_masks_555(struct v9x_mode_masks *out);
 
 /*
  * Why a scanned record was refused admission - or that it was not.
@@ -181,7 +181,7 @@ void v9x_mode_masks_555(struct v9x_mode_masks *out);
  * keeps refusing 1.x, as it always has. Below 1.2 the record is not
  * required to be complete, so it is refused for everyone.
  */
-v9x_u16 v9x_vbe_controller_scan_usable(v9x_u16 version, v9x_u16 admit_flags);
+v9x_u16 V9X_LEAF_FAR v9x_vbe_controller_scan_usable(v9x_u16 version, v9x_u16 admit_flags);
 
 /*
  * Whether rows a controller of this version lists, and the family table
@@ -193,7 +193,7 @@ v9x_u16 v9x_vbe_controller_scan_usable(v9x_u16 version, v9x_u16 admit_flags);
  * chip can drive non-interlaced is not yet measured
  * (docs\decisions\2026-11-01-trio64-vbe12-mode-query.md).
  */
-v9x_u16 v9x_vbe_scan_may_append(v9x_u16 version);
+v9x_u16 V9X_LEAF_FAR v9x_vbe_scan_may_append(v9x_u16 version);
 
 /*
  * A family's distrust predicate: V9X_TRUE refuses a record the generic rules
@@ -202,6 +202,11 @@ v9x_u16 v9x_vbe_scan_may_append(v9x_u16 version);
  * widen policy. It exists for BIOS defect classes a family knows about (the
  * S3 360-wide FIFO fetch defect is the motivating case); it is not a place
  * for geometry rules in general. Null means no predicate.
+ *
+ * A 16-bit family that compiles vbe_modes.c into LEAFCODE (the ati family
+ * since 2026-12-08) must pass null: a predicate in _TEXT is a near pointer,
+ * and calling it from LEAFCODE jumps into the wrong segment (leaf16.h).
+ * modes16.c, the only 16-bit caller, passes null.
  */
 typedef v9x_u16 (*v9x_vbe_distrust_fn)(const struct v9x_vbe_scan_entry *entry);
 
@@ -222,7 +227,7 @@ typedef v9x_u16 (*v9x_vbe_distrust_fn)(const struct v9x_vbe_scan_entry *entry);
  * rather than to nearest, which is the only thing that produces 407 rather
  * than 406 at 1024.
  */
-void v9x_mode_english(v9x_u16 width, short *low, short *high);
+void V9X_LEAF_FAR v9x_mode_english(v9x_u16 width, short *low, short *high);
 
 /*
  * The scan-out stride for a mode whose packed pitch is a power of two: that
@@ -236,7 +241,7 @@ void v9x_mode_english(v9x_u16 width, short *low, short *high);
  * the one depth and range measured; 64 is Mesa's linear-surface granule and
  * the multiple Gen3's plane stride register holds.
  */
-v9x_u16 v9x_mode_pitch_unaliased(v9x_u16 bits_per_pixel, v9x_u16 pitch);
+v9x_u16 V9X_LEAF_FAR v9x_mode_pitch_unaliased(v9x_u16 bits_per_pixel, v9x_u16 pitch);
 
 /*
  * The smallest framebuffer mapping that every row of a mode table fits in:
@@ -247,7 +252,7 @@ v9x_u16 v9x_mode_pitch_unaliased(v9x_u16 bits_per_pixel, v9x_u16 pitch);
  * (enable16.c keeps and reuses it), so a mapping sized for 640x480x8 would be
  * reused unchanged for 1024x768x32 and fault.
  */
-v9x_u32 v9x_vbe_map_floor_bytes(const V9X_HW16_MODE *table, v9x_u16 count);
+v9x_u32 V9X_LEAF_FAR v9x_vbe_map_floor_bytes(const V9X_HW16_MODE *table, v9x_u16 count);
 
 /*
  * The next, smaller framebuffer mapping to ask the DPMI host for after it
@@ -259,7 +264,7 @@ v9x_u32 v9x_vbe_map_floor_bytes(const V9X_HW16_MODE *table, v9x_u16 count);
  * (HD 3000 laptop, 2026-10-22): the host refused the tier-0 family's 16 MiB
  * mapping, and no mode on that machine needs more than about 4 MiB.
  */
-v9x_u32 v9x_vbe_map_retry_bytes(v9x_u32 tried_bytes, v9x_u32 floor_bytes);
+v9x_u32 V9X_LEAF_FAR v9x_vbe_map_retry_bytes(v9x_u32 tried_bytes, v9x_u32 floor_bytes);
 
 /*
  * Is this scanned mode one the driver can put in its table?
@@ -280,7 +285,7 @@ v9x_u32 v9x_vbe_map_retry_bytes(v9x_u32 tried_bytes, v9x_u32 floor_bytes);
  *   - geometry within V9X_MODE_MAX_DIMENSION.
  *   - the channel layout must be expressible (v9x_vbe_masks_to_bits).
  */
-v9x_u16 v9x_vbe_scan_accept(const struct v9x_vbe_scan_entry *entry,
+v9x_u16 V9X_LEAF_FAR v9x_vbe_scan_accept(const struct v9x_vbe_scan_entry *entry,
                             v9x_u32 vram_bytes);
 
 /*
@@ -289,7 +294,7 @@ v9x_u16 v9x_vbe_scan_accept(const struct v9x_vbe_scan_entry *entry,
  * apply one rule set - accept is admit == OK by definition - and the host
  * suite pins that equivalence.
  */
-v9x_u16 v9x_vbe_scan_admit(const struct v9x_vbe_scan_entry *entry,
+v9x_u16 V9X_LEAF_FAR v9x_vbe_scan_admit(const struct v9x_vbe_scan_entry *entry,
                            v9x_u32 vram_bytes);
 
 /*
@@ -297,7 +302,7 @@ v9x_u16 v9x_vbe_scan_admit(const struct v9x_vbe_scan_entry *entry,
  * is v9x_vbe_scan_admit exactly; the flags can only waive rules, never add
  * one, so a flagged answer is OK wherever the unflagged one is.
  */
-v9x_u16 v9x_vbe_scan_admit_flags(const struct v9x_vbe_scan_entry *entry,
+v9x_u16 V9X_LEAF_FAR v9x_vbe_scan_admit_flags(const struct v9x_vbe_scan_entry *entry,
                                  v9x_u32 vram_bytes, v9x_u16 admit_flags);
 
 /*
@@ -320,7 +325,7 @@ v9x_u16 v9x_vbe_scan_admit_flags(const struct v9x_vbe_scan_entry *entry,
  * height. Passing scanned_count = 0 is the non-scanning family case and yields
  * the baseline table exactly.
  */
-v9x_u16 v9x_vbe_build_mode_table(
+v9x_u16 V9X_LEAF_FAR v9x_vbe_build_mode_table(
     const V9X_HW16_MODE *baseline, v9x_u16 baseline_count,
     const struct v9x_vbe_scan_entry *scanned, v9x_u16 scanned_count,
     v9x_u32 vram_bytes,
@@ -337,7 +342,7 @@ v9x_u16 v9x_vbe_build_mode_table(
  * v9x_vbe_scan_admit_flags for every record. The base function is exactly
  * this one with all three extras absent.
  */
-v9x_u16 v9x_vbe_build_mode_table_ex(
+v9x_u16 V9X_LEAF_FAR v9x_vbe_build_mode_table_ex(
     const V9X_HW16_MODE *baseline, v9x_u16 baseline_count,
     const struct v9x_vbe_scan_entry *scanned, v9x_u16 scanned_count,
     v9x_u32 vram_bytes, v9x_u16 admit_flags, v9x_vbe_distrust_fn distrust,
@@ -368,7 +373,7 @@ v9x_u16 v9x_vbe_build_mode_table_ex(
  * was built with: a record the build admitted cannot then fail to vouch for
  * the row it merged into.
  */
-v9x_u16 v9x_vbe_publish_rows(
+v9x_u16 V9X_LEAF_FAR v9x_vbe_publish_rows(
     const V9X_HW16_MODE *table, v9x_u16 count, v9x_u16 baseline_rows,
     const struct v9x_vbe_scan_entry *scanned, v9x_u16 scanned_count,
     v9x_u32 vram_bytes, v9x_u16 admit_flags, v9x_u16 scan_trustworthy,
@@ -389,7 +394,7 @@ v9x_u16 v9x_vbe_publish_rows(
  * list can never advertise a geometry GDI would refuse to validate. Null means
  * every row is published, which is the pre-publication behaviour.
  */
-v9x_u16 v9x_vbe_dd_subset(const V9X_HW16_MODE *table, v9x_u16 count,
+v9x_u16 V9X_LEAF_FAR v9x_vbe_dd_subset(const V9X_HW16_MODE *table, v9x_u16 count,
                           const v9x_u8 *publication,
                           v9x_u16 *indices, v9x_u16 capacity);
 

@@ -26,6 +26,9 @@
  * screen shadow for the RIVA 128 (2026-11-30) and moved mtrr.c, edid.c and
  * palette16.c with it, when _TEXT went 1,065 bytes past its budget; then
  * pat.c and vbe16.c, as on ati, for the FX 5200's text (2026-12-07).
+ * src\common\vbe_modes.c went there in the ati family when the Mobility
+ * X1300's row took _TEXT 27 bytes past its budget (2026-12-08); its 32-bit
+ * multiplies became V9X_LEAF_MUL16 and its one divide V9X_LEAF_DIV32BY16.
  *
  * Open Watcom's compact model compiles every C call near, and a near call
  * cannot cross a segment (velocity9x\intel16.h says why that is a wild
@@ -68,6 +71,29 @@ unsigned long v9x_leaf_mul16(unsigned short a, unsigned short b);
 #else
 #define V9X_LEAF_MUL16(a, b) \
     ((unsigned long)(unsigned short)(a) * (unsigned long)(unsigned short)(b))
+#endif
+
+/*
+ * A 32 by 16 to 16-bit unsigned divide, for code in LEAFCODE, for the same
+ * reason: a 32-bit divide is a near call to __U4D in _TEXT.
+ *
+ * On 16-bit Watcom it is the one DIV instruction, which raises a divide
+ * fault (INT 0) when the quotient does not fit 16 bits or the divisor is
+ * 0. The caller must prove both cannot happen; the plain C form elsewhere
+ * would only truncate, so a host test cannot catch a broken bound.
+ */
+#if defined(__WATCOMC__) && defined(_M_I86)
+unsigned short v9x_leaf_div32by16(unsigned long n, unsigned short d);
+#pragma aux v9x_leaf_div32by16 = \
+    "div bx" \
+    parm [dx ax] [bx] \
+    value [ax] \
+    modify exact [ax dx] nomemory;
+#define V9X_LEAF_DIV32BY16(n, d) \
+    v9x_leaf_div32by16((unsigned long)(n), (unsigned short)(d))
+#else
+#define V9X_LEAF_DIV32BY16(n, d) \
+    ((unsigned short)((unsigned long)(n) / (unsigned long)(unsigned short)(d)))
 #endif
 
 #endif

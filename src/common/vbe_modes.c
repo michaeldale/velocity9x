@@ -44,7 +44,7 @@ static const v9x_u16 v9x_vbe_555_pairs[][2] = {
     { 0x0119u, 0x011au }    /* 1280x1024 */
 };
 
-v9x_u16 v9x_vbe_mode_555(v9x_u16 vbe_mode)
+v9x_u16 V9X_LEAF_FAR v9x_vbe_mode_555(v9x_u16 vbe_mode)
 {
     v9x_u16 index;
     v9x_u16 count = (v9x_u16)(sizeof(v9x_vbe_555_pairs) /
@@ -82,7 +82,7 @@ static int v9x_vbe_summary_is_16bit(const struct v9x_vbe_mode_summary *summary,
            summary->blue_field_position == 0u;
 }
 
-v9x_u16 v9x_vbe_sibling_555(v9x_u16 vbe_mode,
+v9x_u16 V9X_LEAF_FAR v9x_vbe_sibling_555(v9x_u16 vbe_mode,
                             const struct v9x_vbe_scan_entry *entries,
                             v9x_u16 count)
 {
@@ -131,7 +131,7 @@ v9x_u16 v9x_vbe_sibling_555(v9x_u16 vbe_mode,
     return 0u;
 }
 
-v9x_u16 v9x_highcolor_resolve(v9x_u16 setting, v9x_u16 d3d_state,
+v9x_u16 V9X_LEAF_FAR v9x_highcolor_resolve(v9x_u16 setting, v9x_u16 d3d_state,
                               v9x_u16 engine_wants_555)
 {
     if (setting == V9X_HIGHCOLOR_555 || setting == V9X_HIGHCOLOR_565) {
@@ -160,7 +160,7 @@ v9x_u16 v9x_highcolor_resolve(v9x_u16 setting, v9x_u16 d3d_state,
                                          : V9X_HIGHCOLOR_565;
 }
 
-void v9x_mode_masks_555(struct v9x_mode_masks *out)
+void V9X_LEAF_FAR v9x_mode_masks_555(struct v9x_mode_masks *out)
 {
     if (out == 0) {
         return;
@@ -170,25 +170,28 @@ void v9x_mode_masks_555(struct v9x_mode_masks *out)
     out->blue = 0x0000001ful;
 }
 
-void v9x_mode_english(v9x_u16 width, short *low, short *high)
+void V9X_LEAF_FAR v9x_mode_english(v9x_u16 width, short *low, short *high)
 {
-    v9x_u32 value;
+    v9x_u16 value;
 
     if (low == 0 || high == 0) {
         return;
     }
     /* Rounded up, not to nearest: at 1024 the two differ (406.4) and the
-     * shipped tables say 407, so the ceiling is what reproduces them. */
-    value = ((v9x_u32)width * 254ul + 639ul) / 640ul;
+     * shipped tables say 407, so the ceiling is what reproduces them.
+     * The leaf helpers keep it off clibc's _TEXT routines (leaf16.h); the
+     * quotient is at most (65535 * 254 + 639) / 640 = 26010, inside the
+     * 16 bits the divide requires. */
+    value = V9X_LEAF_DIV32BY16(V9X_LEAF_MUL16(width, 254u) + 639ul, 640u);
     *low = (short)value;
-    *high = (short)(value / 2ul);
+    *high = (short)(value / 2u);
 }
 
 /* The padding and the smallest pitch it applies to; see vbe_modes.h. */
 #define V9X_MODE_UNALIAS_PAD_BYTES  64u
 #define V9X_MODE_UNALIAS_MIN_PITCH  1024u
 
-v9x_u16 v9x_mode_pitch_unaliased(v9x_u16 bits_per_pixel, v9x_u16 pitch)
+v9x_u16 V9X_LEAF_FAR v9x_mode_pitch_unaliased(v9x_u16 bits_per_pixel, v9x_u16 pitch)
 {
     if (bits_per_pixel != 16u || pitch < V9X_MODE_UNALIAS_MIN_PITCH ||
         (pitch & (pitch - 1u)) != 0u) {
@@ -201,14 +204,14 @@ v9x_u16 v9x_mode_pitch_unaliased(v9x_u16 bits_per_pixel, v9x_u16 pitch)
  * 64 KiB multiples; the retry ladder stays on the same granule. */
 #define V9X_VBE_MAP_GRANULE 0x00010000ul
 
-v9x_u32 v9x_vbe_map_floor_bytes(const V9X_HW16_MODE *table, v9x_u16 count)
+v9x_u32 V9X_LEAF_FAR v9x_vbe_map_floor_bytes(const V9X_HW16_MODE *table, v9x_u16 count)
 {
     v9x_u32 largest = 0ul;
     v9x_u16 index;
 
     for (index = 0u; index < count; ++index) {
-        v9x_u32 bytes = (v9x_u32)table[index].pitch *
-                        (v9x_u32)table[index].height;
+        v9x_u32 bytes = V9X_LEAF_MUL16(table[index].pitch,
+                                       table[index].height);
 
         if (bytes > largest) {
             largest = bytes;
@@ -218,9 +221,9 @@ v9x_u32 v9x_vbe_map_floor_bytes(const V9X_HW16_MODE *table, v9x_u16 count)
            ~(V9X_VBE_MAP_GRANULE - 1ul);
 }
 
-v9x_u32 v9x_vbe_map_retry_bytes(v9x_u32 tried_bytes, v9x_u32 floor_bytes)
+v9x_u32 V9X_LEAF_FAR v9x_vbe_map_retry_bytes(v9x_u32 tried_bytes, v9x_u32 floor_bytes)
 {
-    v9x_u32 half = (tried_bytes / 2ul) & ~(V9X_VBE_MAP_GRANULE - 1ul);
+    v9x_u32 half = (tried_bytes >> 1) & ~(V9X_VBE_MAP_GRANULE - 1ul);
 
     /* No floor means no table to size from, and a guess could leave the
      * active mode outside its own mapping. */
@@ -241,13 +244,13 @@ static v9x_u16 v9x_effective_stride(const struct v9x_vbe_mode_summary *summary)
                : summary->bytes_per_scan_line;
 }
 
-v9x_u16 v9x_vbe_scan_admit(const struct v9x_vbe_scan_entry *entry,
+v9x_u16 V9X_LEAF_FAR v9x_vbe_scan_admit(const struct v9x_vbe_scan_entry *entry,
                            v9x_u32 vram_bytes)
 {
     return v9x_vbe_scan_admit_flags(entry, vram_bytes, 0u);
 }
 
-v9x_u16 v9x_vbe_scan_admit_flags(const struct v9x_vbe_scan_entry *entry,
+v9x_u16 V9X_LEAF_FAR v9x_vbe_scan_admit_flags(const struct v9x_vbe_scan_entry *entry,
                                  v9x_u32 vram_bytes, v9x_u16 admit_flags)
 {
     const struct v9x_vbe_mode_summary *summary;
@@ -318,12 +321,12 @@ v9x_u16 v9x_vbe_scan_admit_flags(const struct v9x_vbe_scan_entry *entry,
      * draw off the end of every scan line.
      */
     if ((v9x_u32)stride <
-        (v9x_u32)summary->width * (v9x_u32)(summary->bits_per_pixel / 8u)) {
+        V9X_LEAF_MUL16(summary->width, summary->bits_per_pixel / 8u)) {
         return V9X_VBE_ADMIT_STRIDE;
     }
 
     /* stride is already 16-bit, so only the product can overflow. */
-    visible = (v9x_u32)stride * (v9x_u32)summary->height;
+    visible = V9X_LEAF_MUL16(stride, summary->height);
     if (vram_bytes != 0ul && visible > vram_bytes) {
         return V9X_VBE_ADMIT_VRAM;
     }
@@ -337,7 +340,7 @@ v9x_u16 v9x_vbe_scan_admit_flags(const struct v9x_vbe_scan_entry *entry,
     return V9X_VBE_ADMIT_OK;
 }
 
-v9x_u16 v9x_vbe_scan_accept(const struct v9x_vbe_scan_entry *entry,
+v9x_u16 V9X_LEAF_FAR v9x_vbe_scan_accept(const struct v9x_vbe_scan_entry *entry,
                             v9x_u32 vram_bytes)
 {
     return v9x_vbe_scan_admit(entry, vram_bytes) == V9X_VBE_ADMIT_OK
@@ -402,7 +405,7 @@ static void v9x_count_reason(v9x_u16 *reason_counts, v9x_u16 reason)
     }
 }
 
-v9x_u16 v9x_vbe_build_mode_table(
+v9x_u16 V9X_LEAF_FAR v9x_vbe_build_mode_table(
     const V9X_HW16_MODE *baseline, v9x_u16 baseline_count,
     const struct v9x_vbe_scan_entry *scanned, v9x_u16 scanned_count,
     v9x_u32 vram_bytes,
@@ -414,7 +417,7 @@ v9x_u16 v9x_vbe_build_mode_table(
                                        0, table, masks, capacity, dropped, 0);
 }
 
-v9x_u16 v9x_vbe_build_mode_table_ex(
+v9x_u16 V9X_LEAF_FAR v9x_vbe_build_mode_table_ex(
     const V9X_HW16_MODE *baseline, v9x_u16 baseline_count,
     const struct v9x_vbe_scan_entry *scanned, v9x_u16 scanned_count,
     v9x_u32 vram_bytes, v9x_u16 admit_flags, v9x_vbe_distrust_fn distrust,
@@ -526,7 +529,7 @@ v9x_u16 v9x_vbe_build_mode_table_ex(
     return count;
 }
 
-v9x_u16 v9x_vbe_controller_scan_usable(v9x_u16 version, v9x_u16 admit_flags)
+v9x_u16 V9X_LEAF_FAR v9x_vbe_controller_scan_usable(v9x_u16 version, v9x_u16 admit_flags)
 {
     if (version >= V9X_VBE_VERSION_2_0) {
         return V9X_TRUE;
@@ -538,12 +541,12 @@ v9x_u16 v9x_vbe_controller_scan_usable(v9x_u16 version, v9x_u16 admit_flags)
     return V9X_FALSE;
 }
 
-v9x_u16 v9x_vbe_scan_may_append(v9x_u16 version)
+v9x_u16 V9X_LEAF_FAR v9x_vbe_scan_may_append(v9x_u16 version)
 {
     return version >= V9X_VBE_VERSION_2_0 ? V9X_TRUE : V9X_FALSE;
 }
 
-v9x_u16 v9x_vbe_publish_rows(
+v9x_u16 V9X_LEAF_FAR v9x_vbe_publish_rows(
     const V9X_HW16_MODE *table, v9x_u16 count, v9x_u16 baseline_rows,
     const struct v9x_vbe_scan_entry *scanned, v9x_u16 scanned_count,
     v9x_u32 vram_bytes, v9x_u16 admit_flags, v9x_u16 scan_trustworthy,
@@ -655,10 +658,10 @@ static v9x_u32 v9x_vbe_dd_key(const V9X_HW16_MODE *row,
     if (bpp <= 16u) {
         return 0x01000000ul | index;
     }
-    return 0x02000000ul | ((v9x_u32)row->width * row->height);
+    return 0x02000000ul | V9X_LEAF_MUL16(row->width, row->height);
 }
 
-v9x_u16 v9x_vbe_dd_subset(const V9X_HW16_MODE *table, v9x_u16 count,
+v9x_u16 V9X_LEAF_FAR v9x_vbe_dd_subset(const V9X_HW16_MODE *table, v9x_u16 count,
                           const v9x_u8 *publication,
                           v9x_u16 *indices, v9x_u16 capacity)
 {

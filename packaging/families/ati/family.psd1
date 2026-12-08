@@ -1024,6 +1024,17 @@
                 Forbidden = @()
             }
             MapSymbols = @('v9x_rv515_x1300_device')
+
+            # The Mobility X1300 (7149, M52): the same RV515, which Linux
+            # binds with the 7146's flags plus IS_MOBILITY. Surveyed from DOS
+            # on a ThinkPad T60, whose VBE lists the seven rows above under
+            # the same mode numbers; not run under this row
+            # (docs\decisions\2026-12-08-rv515-mobility-7149-survey.md).
+            Aliases = @(
+                @{ DeviceId = '7149'
+                   Name = 'ATI Mobility Radeon X1300 (RV515)'
+                   DeviceDesc = 'Velocity9x ATI Mobility Radeon X1300 (RV515)' }
+            )
         }
         @{
             Id = 'cezanne'
@@ -1118,7 +1129,10 @@
             # In LEAFCODE since the one-display guard in ddi.c took _TEXT
             # 459 bytes past its budget (leaf16.h).
             @{ Name = 'vbe_parse'; Path = 'src\common\vbe_parse.c'; CodeSegment = 'LEAFCODE' }
-            @{ Name = 'vbe_modes'; Path = 'src\common\vbe_modes.c' }
+            # In LEAFCODE since the Mobility X1300's row took _TEXT 27 bytes
+            # past its budget (leaf16.h). modes16.c passes it no distrust
+            # predicate, which would be a near pointer into _TEXT.
+            @{ Name = 'vbe_modes'; Path = 'src\common\vbe_modes.c'; CodeSegment = 'LEAFCODE' }
             # LEAFCODE (velocity9x\leaf16.h): _TEXT passed its budget when
             # the screen shadow went in, so four leaf modules, called from a
             # few places through far entries, have a segment of their own.
@@ -1273,7 +1287,7 @@
         Include = $true
         Folder = 'ATI'
         Order = 3
-        HardwareIdHint = 'PCI 1002:5654, 1002:4C4D, 1002:4757, 1002:5046, 1002:68F9, 1002:6778, 1002:68B8, 1002:68D9, 1002:675D, 1002:9901, 1002:9874, 1002:9854, 1002:6610, 1002:6611, 1002:682C, 1002:6808, 1002:6780, 1002:7146, 1002:1638, and the Rage II, Rage Pro and VT3/VT4 aliases'
+        HardwareIdHint = 'PCI 1002:5654, 1002:4C4D, 1002:4757, 1002:5046, 1002:68F9, 1002:6778, 1002:68B8, 1002:68D9, 1002:675D, 1002:9901, 1002:9874, 1002:9854, 1002:6610, 1002:6611, 1002:682C, 1002:6808, 1002:6780, 1002:7146, 1002:7149, 1002:1638, and the Rage II, Rage Pro and VT3/VT4 aliases'
         # Installed files that ride a third disk, which the floppy INF names
         # as a second source disk: disk 1 went 408 bytes over with the
         # Rage 128's indexed primitives (Michael, 2026-10-24: "third disk is

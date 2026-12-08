@@ -48,6 +48,7 @@ extern const V9X_HW16_DEVICE v9x_rv280_9200se_device;
 extern const V9X_HW16_DEVICE v9x_rv280_9200_5961_device;
 extern const V9X_HW16_DEVICE v9x_rv280_9200_5962_device;
 extern const V9X_HW16_DEVICE v9x_rv515_x1300_device;
+extern const V9X_HW16_DEVICE v9x_rv515_m52_device;
 extern const V9X_HW16_DEVICE v9x_soc15_cezanne_device;
 /* cezanne_hw16.c: the register and window map's outcome. */
 void v9x_cezanne_publish_diagnostics(v9x_hw16_write_fn write);
@@ -224,6 +225,7 @@ static const V9X_HW16_DEVICE * const v9x_ati_devices[] = {
     &v9x_rv280_9200se_device,
     &v9x_rv280_9200_5961_device,
     &v9x_rv280_9200_5962_device,
+    &v9x_rv515_m52_device,
     &v9x_si_oland_6611_device,
     &v9x_si_verde_w4100_device,
     &v9x_si_pitcairn_w7000_device,

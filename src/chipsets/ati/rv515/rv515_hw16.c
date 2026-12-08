@@ -1,5 +1,6 @@
 /*
- * ATI Radeon X1300, PCI 1002:7146 (RV515, R500 class).
+ * ATI Radeon X1300, PCI 1002:7146 (RV515, R500 class), and the Mobility
+ * X1300's 7149, claimed from a survey and unrun.
  *
  * The physical target is the remote-help machine M-5CAPM3 since
  * 2026-11-21: an ATI-built board (subsystem 1002:0322), BAR0 (frame
@@ -84,5 +85,35 @@ const V9X_HW16_DEVICE v9x_rv515_x1300_device = {
     V9X_HW16_WC_MAPPING,
     v9x_ati_write_combine,  /* write_combine_fallback: PAT (ati_hw16.c) */
     /* GDI stays on the CPU, in the shadow, as the vbe package ran it. */
+    V9X_HW16_SCREEN_SHADOW
+};
+
+/*
+ * The Mobility Radeon X1300, 1002:7149 (M52): the RV515 die in a laptop,
+ * which Linux's drm_pciids.h binds as CHIP_RV515 with the 7146's
+ * NEW_MEMMAP flag plus IS_MOBILITY. Surveyed from DOS on a ThinkPad T60
+ * (GitHub issue 47, docs\decisions\2026-12-08-rv515-mobility-7149-survey.md):
+ * BAR0 the frame buffer, BAR2 64 KiB of registers on a 64 KiB boundary,
+ * and a VBE that lists the family's seven rows under the 7146's mode
+ * numbers. Not run. The panel is the BIOS's: the VBE sets every mode, and
+ * a flip is declined if D1 is not the pipe scanning out
+ * (rs690_scanout.c), so a panel on D2 costs flips, not the picture.
+ */
+const V9X_HW16_DEVICE v9x_rv515_m52_device = {
+    0x1002u, 0x7149u,
+    "ATI Mobility Radeon X1300 (RV515)",
+    "1002", "7149",
+    "ati-rv515-unavailable-v1",
+    "vbe-lfb",
+    "directdraw-fill-copy",
+    "hardware-rv515-pio",
+    0,                      /* enable_aperture */
+    v9x_rv515_fill_engine,
+    0u,                     /* framebuffer_bar: BAR0 */
+    0u,                     /* packed_pitch */
+    0ul,                    /* map_bytes: the VBE's size */
+    0,                      /* engine_reserve_offset */
+    V9X_HW16_WC_MAPPING,
+    v9x_ati_write_combine,  /* write_combine_fallback: PAT (ati_hw16.c) */
     V9X_HW16_SCREEN_SHADOW
 };

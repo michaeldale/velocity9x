@@ -93,6 +93,9 @@ static void test_english_values(void)
     MODECHECK(low == 508 && high == 254);
     v9x_mode_english(1152u, &low, &high);
     MODECHECK(low == 458 && high == 229);
+    /* The widest width: the 16-bit divide's quotient bound (leaf16.h). */
+    v9x_mode_english(65535u, &low, &high);
+    MODECHECK(low == 26010 && high == 13005);
 }
 
 /*
