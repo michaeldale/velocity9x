@@ -643,6 +643,13 @@ static v9x_u32 v9x_d3d_rs690_map(const V9X_R3D_DRAW *draw)
     if (reason == V9X_D3D_RS690_REFUSE_NONE) {
         v9x_status built;
 
+        /* The rows the texture was placed at: the builder checks the pitch
+         * against them and steps mip levels by them. rv515_3d.c sets the
+         * X1300's itself; the X600 builds through the RS690's own path,
+         * which without this checked its 32-byte rows against 64 and
+         * refused 25,029 of 3DMark 2000's draws on M-NZHWBR (boot 89). */
+        state.texture.row_align = v9x_d3d_rs690_row_align();
+
         /* The X1300 takes the same state through the R500 fixup with R500
          * rasterizer setup and programs (rv515_3d.c); its list is the one
          * v9x_d3d_rs690_draw writes for that type. */
