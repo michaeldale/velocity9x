@@ -257,6 +257,111 @@ static void v9x_csq_peek(void)
                      (DWORD)GetDeviceCaps(dc, BITSPIXEL));
         ReleaseDC(0, dc);
     }
+
+    /* Whether the HAL holds the shadow for an exclusive-mode process, and
+     * what the shadow did lately: a program in front that writes the
+     * primary without flipping meets the DIB Engine's own cursor here. */
+    v9x_csq_uint("FlipCursor", "ShadowHold", shared->shadow_hold);
+    v9x_csq_log("PeekLog");
+}
+
+/* /watch: the shadow's events for six seconds while another program runs
+ * in front, polled every 5 ms so the 128-entry ring is not lapped. Events
+ * wholly below V9X_CSQ_WATCH_SKIP_TOP (a taskbar redrawn every frame on the
+ * owner's machine) are counted, not written. */
+#define V9X_CSQ_WATCH_MS 6000ul
+#define V9X_CSQ_WATCH_LINES 900ul
+#define V9X_CSQ_WATCH_SKIP_TOP 930
+#define V9X_CSQ_WATCH_RECENT 8ul
+
+static void v9x_csq_watch(void)
+{
+    static const char *const names[] = {
+        "?", "begin", "end", "take", "overlap", "copy", "output", "cursor",
+        "flush-all", "stale"
+    };
+    const V9X_DD_SHARED *shared;
+    DWORD start;
+    DWORD seen;
+    DWORD now;
+    DWORD written = 0ul;
+    DWORD skipped = 0ul;
+    DWORD lost = 0ul;
+    DWORD repeats = 0ul;
+    DWORD recent_next = 0ul;
+    struct v9x_shadow_event recent[V9X_CSQ_WATCH_RECENT];
+    char key[16];
+    char value[64];
+
+    v9x_csq_zero(recent, sizeof(recent));
+    WritePrivateProfileStringA("Watch", 0, 0, V9X_CSQ_PATH);
+    shared = v9x_csq_shared();
+    if (shared == 0) {
+        v9x_csq_text("Watch", "Taken", "no");
+        return;
+    }
+    v9x_csq_uint("Watch", "ShadowHold", shared->shadow_hold);
+    start = GetTickCount();
+    seen = shared->shadow_log_count;
+    while (GetTickCount() - start < V9X_CSQ_WATCH_MS &&
+           written < V9X_CSQ_WATCH_LINES) {
+        now = shared->shadow_log_count;
+        if (now - seen > V9X_SHADOW_LOG_EVENTS) {
+            lost += now - seen - V9X_SHADOW_LOG_EVENTS;
+            seen = now - V9X_SHADOW_LOG_EVENTS;
+        }
+        for (; seen != now && written < V9X_CSQ_WATCH_LINES; ++seen) {
+            const struct v9x_shadow_event *event =
+                &shared->shadow_log[seen & (V9X_SHADOW_LOG_EVENTS - 1u)];
+            const char *name = event->kind < sizeof(names) / sizeof(names[0]) ?
+                               names[event->kind] : "?";
+
+            if (event->kind != 7u && event->rect.top >= V9X_CSQ_WATCH_SKIP_TOP) {
+                ++skipped;
+                continue;
+            }
+            /* A program presenting every frame repeats the same few events;
+             * one already among the last eight written is counted only. */
+            {
+                DWORD back;
+                int repeat = 0;
+
+                for (back = 0ul; back < V9X_CSQ_WATCH_RECENT; ++back) {
+                    const struct v9x_shadow_event *old = &recent[back];
+
+                    if (old->kind == event->kind &&
+                        old->detail == event->detail &&
+                        old->rect.left == event->rect.left &&
+                        old->rect.top == event->rect.top &&
+                        old->rect.right == event->rect.right &&
+                        old->rect.bottom == event->rect.bottom) {
+                        repeat = 1;
+                        break;
+                    }
+                }
+                if (repeat) {
+                    ++repeats;
+                    continue;
+                }
+                recent[recent_next % V9X_CSQ_WATCH_RECENT] = *event;
+                ++recent_next;
+            }
+            wsprintfA(key, "W%lu", written);
+            wsprintfA(value, "%lu %s %04X %d,%d,%d,%d",
+                      GetTickCount() - start, name,
+                      (unsigned int)event->detail, (int)event->rect.left,
+                      (int)event->rect.top, (int)event->rect.right,
+                      (int)event->rect.bottom);
+            v9x_csq_text("Watch", key, value);
+            ++written;
+        }
+        Sleep(5u);
+    }
+    v9x_csq_uint("Watch", "Written", written);
+    v9x_csq_uint("Watch", "Skipped", skipped);
+    v9x_csq_uint("Watch", "Lost", lost);
+    v9x_csq_uint("Watch", "Repeats", repeats);
+    v9x_csq_uint("Watch", "ShadowHoldAfter", shared->shadow_hold);
 }
 
 /* Whether the command line holds word (lower case), in any case. No C
@@ -741,6 +846,10 @@ void __stdcall V9xCursorSquareProbeEntry(void)
     CreateDirectoryA("C:\\V9XDIAG", 0);
     if (v9x_csq_has_switch("/peek")) {
         v9x_csq_peek();
+        ExitProcess(0u);
+    }
+    if (v9x_csq_has_switch("/watch")) {
+        v9x_csq_watch();
         ExitProcess(0u);
     }
     WritePrivateProfileStringA("CursorSquare", 0, 0, V9X_CSQ_PATH);

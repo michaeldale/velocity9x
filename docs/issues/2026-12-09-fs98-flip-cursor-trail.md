@@ -142,6 +142,41 @@ Engine's own copy while the HAL draws the cursor, was never done. Not yet
 measured: this is the next suspect, not a finding. V9XCURSQ's still
 cases did not catch it; it reads GDI's page clean.
 
+## FS98 measured on the owner's card (boots 54 and 55)
+
+FS98 was started by the agent (full screen as configured, 1280x960 on a
+32 bpp desktop) and the pointer moved with `v9xctl input`.
+
+- **Reproduced.** A slow sweep over the dash on boot 54 left stale
+  arrows on it, and an arrow with an hourglass where the pointer sat
+  while FS98 loaded (`fs98-boot54/agent-shot-after-sweep.png`).
+- **FS98 does not flip.** V9XTRACE on boot 55, FS98 the only process:
+  `CountSetExclusiveMode=1`, `FlipHandled=0`, `LockKindPrimary=0`,
+  21,271 blits, D3D target at 0x258000 (the page after the primary).
+  It renders off screen and blits to the primary. The HAL's flipped-page
+  cursor, which the fix above changed, never runs in FS98. The fix was
+  measured against a case FS98 does not produce.
+- **Exclusive mode is held** (`ShadowHold=1`, V9XCURSQ `/watch`, a new
+  mode that polls the shadow's event log for six seconds). DirectDraw
+  brackets each blit of the 3D view with a cursor exclusion
+  (`begin 0008 0,0,1280,527`), and FS98 draws parts of the panel with GDI
+  while it holds exclusive mode (`begin 0009 199,512..541`).
+- **The pointer's moves did not reach the shadow's MoveCursor hook**
+  while FS98 ran: no `cursor` event in six seconds of moves, and the
+  cursor rectangle the shadow copies stayed at 680,240. On the plain
+  desktop the same moves log one `cursor` event each. Unexplained.
+- The agent's screenshot is GDI's view (the shadow) while exclusive mode
+  is held: black sky, a stale 640-wide copy of the scene top left, and
+  stale arrows on the panel (`fs98-boot55/agent-shot-gdi-view.png`),
+  matching the owner's Print Screen.
+
+What this leaves: the trail is in the DIB Engine's software cursor while
+exclusive mode is held and the shadow is not kept in step, not in the
+HAL's flip path. Which write puts the stale cell on the monitor, and why
+the moves bypass the hook, are not measured yet. During the `/watch`
+runs FS98 presented about once a second (it may pause when another
+program starts), so those logs are of a slowed FS98.
+
 Evidence: [`../probe/fs98-flip-cursor-trail-turks-2026-12-09/`](../probe/fs98-flip-cursor-trail-turks-2026-12-09/)
 (`before-1.4.1`, `after-fix` the first build, `after-fix-2` the second,
 `release` and `release-2` the release-check runs with their generated
