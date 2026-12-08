@@ -3048,6 +3048,43 @@ static int v9x_d3d_vi_bc_unlock(const V9X_DD_SURFACE_LCL *surface,
     return 1;
 }
 
+/*
+ * The core's TEXBLT into an engine-placed DXT level: DirectX 9 at DDI 9
+ * uploads a managed texture that way, its blocks as rows, never through
+ * Lock (3DMark03 on the R7 250; docs\issues\2026-12-08-r7-250-3dmark03-
+ * gt1-garbled-textures.md). Each block goes to its tile. A level locked
+ * at the time points at its linear copy, where rows are right, so it is
+ * left to the core.
+ */
+static int v9x_d3d_vi_texture_write_cells(const V9X_DD_SURFACE_LCL *surface,
+                                          DWORD x, DWORD y, const BYTE *from,
+                                          LONG from_pitch, DWORD cell_bytes,
+                                          DWORD across, DWORD down)
+{
+    DWORD level_across;
+    DWORD level_down;
+    DWORD block;
+    DWORD pitch_blocks;
+    DWORD n;
+
+    if (from == 0 || from_pitch <= 0l ||
+        !v9x_d3d_vi_bc_level(surface, &level_across, &level_down, &block,
+                             &pitch_blocks) ||
+        block != cell_bytes || x + across > level_across ||
+        y + down > level_down) {
+        return 0;
+    }
+    for (n = 0ul; n < V9X_D3D_VI_BC_LOCKS; ++n) {
+        if (v9x_d3d_vi_bc_locks[n].surface == surface) {
+            return 0;
+        }
+    }
+    v9x_vi_3d_bc_write_blocks((v9x_u8 *)surface->lpGbl->fpVidMem, block,
+                              pitch_blocks, x, y, (const v9x_u8 *)from,
+                              (v9x_u32)from_pitch, across, down);
+    return 1;
+}
+
 static void v9x_d3d_vi_lock_surface(const V9X_DD_SURFACE_LCL *surface)
 {
     DWORD slot;
@@ -3218,5 +3255,6 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_oland = {
      * DDI 8 (step 1 of docs\plans\directx9c-shader-model-3.md). */
     1ul,                                /* ddi9 */
     v9x_d3d_vi_draw_shader9,            /* draw_shader9: DX9 step 4c */
-    v9x_d3d_vi_texture_level            /* texture_level: DDI 9's chains */
+    v9x_d3d_vi_texture_level,           /* texture_level: DDI 9's chains */
+    v9x_d3d_vi_texture_write_cells      /* texture_write_cells: DXT tiles */
 };

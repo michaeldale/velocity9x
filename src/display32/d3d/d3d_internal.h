@@ -1007,6 +1007,23 @@ typedef struct v9x_d3d_engine_ops {
     int (*texture_level)(const V9X_DD_SURFACE_LCL *surface, DWORD level,
                          DWORD *memory, LONG *pitch, DWORD *width,
                          DWORD *height);
+
+    /*
+     * TEXBLT's copy into a level the engine does not keep in rows,
+     * APPENDED 2026-12-08 under the same rule (docs\issues\2026-12-08-r7-
+     * 250-3dmark03-gt1-garbled-textures.md): across x down cells of
+     * cell_bytes (texels, or DXT blocks), handed over as rows from `from`
+     * a row every from_pitch bytes, written with their top-left at cell
+     * (x, y) of destination, already clipped to it. Nonzero when the
+     * engine wrote them; zero leaves the core's row copy. The Oland keeps
+     * DXT in 1D-thin tiles, which a row copy scrambles. Null for an engine
+     * whose textures are rows, which the positional initialisers get by
+     * omission.
+     */
+    int (*texture_write_cells)(const V9X_DD_SURFACE_LCL *destination,
+                               DWORD x, DWORD y, const BYTE *from,
+                               LONG from_pitch, DWORD cell_bytes,
+                               DWORD across, DWORD down);
 } V9X_D3D_ENGINE_OPS;
 
 /* The engine for the chip this HAL was handed, or null when it has none. */

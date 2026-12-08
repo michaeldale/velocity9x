@@ -399,6 +399,19 @@ v9x_u32 v9x_vi_3d_bc_block_offset(v9x_u32 block_bytes, v9x_u32 pitch_blocks,
                                   v9x_u32 bx, v9x_u32 by);
 
 /*
+ * A rectangle of across x down BC blocks handed over as rows (from, a row
+ * of blocks every from_pitch bytes) written into a level held in those
+ * tiles at tiled, its top-left block at (bx, by), each block where
+ * v9x_vi_3d_bc_block_offset puts it. For DirectX 9's TEXBLT, which hands a
+ * managed texture's blocks over as rows (3DMark03 on the R7 250). The
+ * caller clips the rectangle to the level.
+ */
+void v9x_vi_3d_bc_write_blocks(v9x_u8 *tiled, v9x_u32 block_bytes,
+                               v9x_u32 pitch_blocks, v9x_u32 bx, v9x_u32 by,
+                               const v9x_u8 *from, v9x_u32 from_pitch,
+                               v9x_u32 across, v9x_u32 down);
+
+/*
  * A BC chain's levels in those tiles, as the sampler reads them (V9XSICP
  * BcMap /bclN on a 64x64 BC1: levels at 0, 2048, 2560, 3072, 3584, 4096,
  * 4608): each level's pitch and rows of blocks rounded up to whole tiles,

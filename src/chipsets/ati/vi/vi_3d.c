@@ -928,6 +928,31 @@ v9x_u32 v9x_vi_3d_bc_block_offset(v9x_u32 block_bytes, v9x_u32 pitch_blocks,
            block_bytes;
 }
 
+void v9x_vi_3d_bc_write_blocks(v9x_u8 *tiled, v9x_u32 block_bytes,
+                               v9x_u32 pitch_blocks, v9x_u32 bx, v9x_u32 by,
+                               const v9x_u8 *from, v9x_u32 from_pitch,
+                               v9x_u32 across, v9x_u32 down)
+{
+    v9x_u32 x;
+    v9x_u32 y;
+    v9x_u32 i;
+
+    for (y = 0ul; y < down; ++y) {
+        const v9x_u8 *row = from + y * from_pitch;
+
+        for (x = 0ul; x < across; ++x) {
+            v9x_u8 *to = tiled + v9x_vi_3d_bc_block_offset(block_bytes,
+                                                           pitch_blocks,
+                                                           bx + x, by + y);
+            const v9x_u8 *block = row + x * block_bytes;
+
+            for (i = 0ul; i < block_bytes; ++i) {
+                to[i] = block[i];
+            }
+        }
+    }
+}
+
 int v9x_vi_3d_bc_layout(v9x_u32 block_bytes, v9x_u32 width, v9x_u32 height,
                         v9x_u32 levels, v9x_u32 *offsets, v9x_u32 *sizes,
                         v9x_u32 *pitches, v9x_u32 *total_bytes)

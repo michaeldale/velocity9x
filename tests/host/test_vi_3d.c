@@ -1532,6 +1532,62 @@ static void test_bc_block_offset(void)
     CHECK(v9x_vi_3d_bc_block_offset(16ul, 16ul, 8ul, 8ul) == 3072ul);
 }
 
+/* A TEXBLT's rectangle of BC blocks, handed over in rows, lands at each
+ * block's tile offset and nowhere else: a 4 x 3 rectangle of BC1 blocks
+ * at block (6, 7) of a level 16 blocks across, which straddles four tiles,
+ * from rows 40 bytes apart; then a BC3 rectangle at (0, 0). The 3DMark03
+ * GT1 garbage on the R7 250 was these blocks written as rows
+ * (docs\issues\2026-12-08-r7-250-3dmark03-gt1-garbled-textures.md). */
+static void test_bc_write_blocks(void)
+{
+    static v9x_u8 tiled[16ul * 16ul * 16ul];
+    static v9x_u8 rows[3ul * 40ul];
+    static v9x_u8 rows16[2ul * 32ul];
+    v9x_u32 bx;
+    v9x_u32 by;
+    v9x_u32 i;
+    v9x_u32 written = 0ul;
+    v9x_u32 at;
+
+    memset(tiled, 0xEE, sizeof(tiled));
+    for (by = 0ul; by < 3ul; ++by) {
+        for (bx = 0ul; bx < 4ul; ++bx) {
+            for (i = 0ul; i < 8ul; ++i) {
+                rows[by * 40ul + bx * 8ul + i] =
+                    (v9x_u8)(0x10ul * (by + 1ul) + bx);
+            }
+        }
+    }
+    v9x_vi_3d_bc_write_blocks(tiled, 8ul, 16ul, 6ul, 7ul, rows, 40ul, 4ul,
+                              3ul);
+    for (by = 0ul; by < 3ul; ++by) {
+        for (bx = 0ul; bx < 4ul; ++bx) {
+            at = v9x_vi_3d_bc_block_offset(8ul, 16ul, 6ul + bx, 7ul + by);
+            for (i = 0ul; i < 8ul; ++i) {
+                CHECK(tiled[at + i] == (v9x_u8)(0x10ul * (by + 1ul) + bx));
+            }
+        }
+    }
+    for (i = 0ul; i < 16ul * 16ul * 8ul; ++i) {
+        if (tiled[i] != 0xEE) {
+            ++written;
+        }
+    }
+    CHECK(written == 4ul * 3ul * 8ul);
+
+    memset(tiled, 0xEE, sizeof(tiled));
+    for (i = 0ul; i < sizeof(rows16); ++i) {
+        rows16[i] = (v9x_u8)(i / 16ul + 1ul);
+    }
+    v9x_vi_3d_bc_write_blocks(tiled, 16ul, 8ul, 0ul, 0ul, rows16, 32ul, 2ul,
+                              2ul);
+    CHECK(tiled[0] == 1 && tiled[15] == 1);     /* (0,0) at 0 */
+    CHECK(tiled[16] == 2 && tiled[31] == 2);    /* (1,0) at 16 */
+    CHECK(tiled[32] == 3 && tiled[47] == 3);    /* (0,1) at 32 */
+    CHECK(tiled[48] == 4 && tiled[63] == 4);    /* (1,1) at 48 */
+    CHECK(tiled[64] == 0xEE);
+}
+
 /* A BC chain against BcMap /bcl1-6 on W9QI0DAD: a 64x64 BC1's levels at
  * 0, 2048, 2560, 3072, 3584, (4096), 4608, each past level 0 one tile. */
 static void test_bc_layout(void)
@@ -2165,6 +2221,7 @@ unsigned int v9x_run_vi_3d_tests(void)
     test_volume_layout();
     test_volume_sharp();
     test_bc_block_offset();
+    test_bc_write_blocks();
     test_bc_layout();
     test_z16_tiles();
     test_z32_tiles();

@@ -7375,10 +7375,22 @@ static DWORD v9x_d3d_surface_handle_of(const V9X_DD_SURFACE_LCL *lcl)
  */
 #define V9X_D3D_HELD_LEVELS 16u
 
+/* The DDSCAPS2 cube face bits: +X first, each next face the next bit. */
+#define V9X_D3D_CUBE_FACE_FIRST 0x00000400ul
+#define V9X_D3D_CUBE_FACES      6u
+
+/*
+ * A copy has no attachments but its own levels, so a cube's +X top also
+ * keeps, as CreateSurfaceEx saw them, the handles of the six face tops
+ * (+X's own first): TEXBLT names the +X top alone and copies every face
+ * (3DMark03 GT1's reflection cubes, docs\issues\2026-12-08-r7-250-
+ * 3dmark03-gt1-garbled-textures.md). Zero for any other surface.
+ */
 typedef struct v9x_d3d_held {
     V9X_DD_SURFACE_LCL lcl[V9X_D3D_HELD_LEVELS];
     V9X_DD_SURFACE_GBL gbl[V9X_D3D_HELD_LEVELS];
     V9X_DD_ATTACH_NODE node[V9X_D3D_HELD_LEVELS];
+    DWORD face_handles[V9X_D3D_CUBE_FACES];
 } V9X_D3D_HELD;
 
 /* Whether a DDI 8 surface's halves are copied: anything but a flip
@@ -7431,6 +7443,45 @@ static const V9X_DD_SURFACE_LCL *v9x_d3d_held_next_level(
     return 0;
 }
 
+/* For a cube's +X top, each face top's handle into held->face_handles:
+ * the attached surfaces whose DDSCAPS2 name one face and are not a level
+ * below their face's top. */
+static void v9x_d3d_held_cube_faces(V9X_D3D_HELD *held,
+                                    const V9X_DD_SURFACE_LCL *top)
+{
+    const V9X_DD_ATTACH_NODE *node;
+    DWORD caps2 = v9x_d3d_surface_caps2_of(top);
+    DWORD links;
+    DWORD face;
+
+    if ((caps2 & V9X_DDSCAPS2_CUBEMAP_ALLFACES) != V9X_D3D_CUBE_FACE_FIRST ||
+        (caps2 & V9X_DDSCAPS2_MIPMAPSUBLEVEL) != 0ul) {
+        return;
+    }
+    held->face_handles[0] = v9x_d3d_surface_handle_of(top);
+    node = (const V9X_DD_ATTACH_NODE *)top->lpAttachList;
+    for (links = 0ul; node != 0 && links < V9X_D3D_HELD_LEVELS;
+         node = node->next, ++links) {
+        if (IsBadReadPtr(node, sizeof(*node))) {
+            return;
+        }
+        if (node->object == 0 || node->object == top) {
+            continue;
+        }
+        caps2 = v9x_d3d_surface_caps2_of(node->object);
+        if ((caps2 & V9X_DDSCAPS2_MIPMAPSUBLEVEL) != 0ul) {
+            continue;
+        }
+        for (face = 1ul; face < V9X_D3D_CUBE_FACES; ++face) {
+            if ((caps2 & V9X_DDSCAPS2_CUBEMAP_ALLFACES) ==
+                (V9X_D3D_CUBE_FACE_FIRST << face)) {
+                held->face_handles[face] =
+                    v9x_d3d_surface_handle_of(node->object);
+            }
+        }
+    }
+}
+
 /* Copy top and its mip levels into held, in place. */
 static void v9x_d3d_held_fill(V9X_D3D_HELD *held,
                               const V9X_DD_SURFACE_LCL *top)
@@ -7459,6 +7510,7 @@ static void v9x_d3d_held_fill(V9X_D3D_HELD *held,
         }
         level = v9x_d3d_held_next_level(level);
     }
+    v9x_d3d_held_cube_faces(held, top);
 }
 
 /*
@@ -7917,6 +7969,18 @@ static const V9X_DD_SURFACE_LCL *v9x_d3d_mip_next(
     return 0;
 }
 
+/* The first TEXBLTs an engine wrote cell by cell, with both pitches, so a
+ * run shows what the source's lPitch is (texblt-cells in V9XD7.LOG). */
+#define V9X_D3D_TEXBLT_CELLS_LOGS 8ul
+
+static DWORD v9x_d3d_texblt_cells_logged;
+
+/* The first cube faces TEXBLT copied, or found missing (cube-texblt-face
+ * in V9XPS.LOG): whether the faces are attached where looked for. */
+#define V9X_D3D_CUBE_TEXBLT_LOGS 24ul
+
+static DWORD v9x_d3d_cube_texblt_faces_logged;
+
 /*
  * TEXBLT (D3DHAL_DP2TEXBLT: destination and source handles, the point in
  * the destination, the source rectangle, flags): the DX7 texture manager's
@@ -7926,18 +7990,22 @@ static const V9X_DD_SURFACE_LCL *v9x_d3d_mip_next(
  * made resident, which a texture already in video memory is. Done by the
  * CPU after the engine has finished with every surface. A DirectX 9
  * lightweight destination has a surface for its top only; its lower
- * levels are where the engine placed them (texture_level).
+ * levels are where the engine placed them (texture_level). A level the
+ * engine keeps in another order than rows it writes itself
+ * (texture_write_cells). A cube names its +X top and is copied whole,
+ * every face's chain (the DDK's TexBlt), the other faces by the handles
+ * their held copy kept (V9X_D3D_HELD.face_handles); before, only +X's
+ * chain was copied (3DMark03 GT1's cubes on the R7 250, docs\issues\
+ * 2026-12-08-r7-250-3dmark03-gt1-garbled-textures.md).
+ *
+ * v9x_d3d_texblt_chain copies one chain: destination and source tops.
  */
-static int v9x_d3d_ddi7_texblt(V9X_D3D_CONTEXT *context,
-                               const v9x_u8 *entry)
+static void v9x_d3d_texblt_chain(const DWORD *words,
+                                 const V9X_DD_SURFACE_LCL *destination,
+                                 const V9X_DD_SURFACE_LCL *source)
 {
-    const DWORD *words = (const DWORD *)entry;
-    V9X_D3D_SURFACE_HANDLE *destination_entry;
-    V9X_D3D_SURFACE_HANDLE *source_entry;
     const V9X_D3D_ENGINE_OPS *engine = v9x_d3d_engine();
-    const V9X_DD_SURFACE_LCL *destination;
-    const V9X_DD_SURFACE_LCL *source;
-    const V9X_DD_SURFACE_LCL *dest_top;
+    const V9X_DD_SURFACE_LCL *dest_top = destination;
     long dest_x = (long)words[2];
     long dest_y = (long)words[3];
     long left = (long)words[4];
@@ -7946,24 +8014,6 @@ static int v9x_d3d_ddi7_texblt(V9X_D3D_CONTEXT *context,
     long bottom = (long)words[7];
     DWORD level;
 
-    /* Step 5c: a TEXBLT that names a cube, as it arrives. */
-    if (v9x_d3d_cube_handle_seen(words[0]) ||
-        v9x_d3d_cube_handle_seen(words[1])) {
-        v9x_d3d_ps_log("cube-texblt", words[0], words[1],
-                       (words[6] << 16) | (words[7] & 0xfffful), words[8]);
-    }
-    if (words[0] == 0ul) {
-        return 1;
-    }
-    destination_entry = v9x_d3d_ddi7_surface(context, words[0]);
-    source_entry = v9x_d3d_ddi7_surface(context, words[1]);
-    if (destination_entry == 0 || source_entry == 0) {
-        return 1;
-    }
-    destination = (const V9X_DD_SURFACE_LCL *)destination_entry->surface;
-    source = (const V9X_DD_SURFACE_LCL *)source_entry->surface;
-    dest_top = destination;
-    (void)v9x_render_drain(1);
     for (level = 0ul; source != 0 && level < 16ul; ++level) {
         const V9X_DD_SURFACE_GBL *sg = source->lpGbl;
         DWORD dest_memory;
@@ -7983,6 +8033,7 @@ static int v9x_d3d_ddi7_texblt(V9X_D3D_CONTEXT *context,
         long cells_w;
         long cells_h;
         long row;
+        int written = 0;
 
         /* The destination's level: its own surface, or below the top of a
          * DirectX 9 lightweight chain, which has none, where the engine
@@ -8045,7 +8096,30 @@ static int v9x_d3d_ddi7_texblt(V9X_D3D_CONTEXT *context,
         if (dy + (y1 - y0) > cells_h) {
             y1 = y0 + cells_h - dy;
         }
-        for (row = y0; row < y1 && x1 > x0; ++row) {
+        /* A level the engine keeps in another order (the Oland's DXT
+         * tiles) is written by the engine, cell by cell. */
+        if (destination != 0 && engine != 0 &&
+            engine->texture_write_cells != 0 && x1 > x0 && y1 > y0 &&
+            dx >= 0l && dy >= 0l &&
+            engine->texture_write_cells(destination, (DWORD)dx, (DWORD)dy,
+                                        (const BYTE *)sg->fpVidMem +
+                                            y0 * sg->lPitch +
+                                            x0 * (long)bytes,
+                                        sg->lPitch, bytes,
+                                        (DWORD)(x1 - x0),
+                                        (DWORD)(y1 - y0))) {
+            if (v9x_d3d_texblt_cells_logged < V9X_D3D_TEXBLT_CELLS_LOGS) {
+                ++v9x_d3d_texblt_cells_logged;
+                v9x_d3d_ddi7_log("texblt-cells",
+                                 ((DWORD)sg->wWidth << 16) |
+                                     (DWORD)sg->wHeight,
+                                 (DWORD)sg->lPitch,
+                                 (DWORD)destination->lpGbl->lPitch,
+                                 (level << 16) | bytes);
+            }
+            written = 1;
+        }
+        for (row = y0; !written && row < y1 && x1 > x0; ++row) {
             const BYTE *from = (const BYTE *)sg->fpVidMem +
                                row * sg->lPitch + x0 * (long)bytes;
             BYTE *to = (BYTE *)dest_memory +
@@ -8059,6 +8133,80 @@ static int v9x_d3d_ddi7_texblt(V9X_D3D_CONTEXT *context,
         }
         destination = destination != 0 ? v9x_d3d_mip_next(destination) : 0;
         source = v9x_d3d_mip_next(source);
+    }
+}
+
+/* A held cube's face handles (V9X_D3D_HELD.face_handles), or null for an
+ * entry that is not a held cube's +X top. */
+static const DWORD *v9x_d3d_held_faces(const V9X_D3D_SURFACE_HANDLE *entry)
+{
+    const V9X_D3D_HELD *held;
+
+    if (entry == 0 || entry->held == 0ul || entry->surface == 0) {
+        return 0;
+    }
+    held = (const V9X_D3D_HELD *)entry->surface;
+    return held->face_handles[0] != 0ul ? held->face_handles : 0;
+}
+
+static int v9x_d3d_ddi7_texblt(V9X_D3D_CONTEXT *context,
+                               const v9x_u8 *entry)
+{
+    const DWORD *words = (const DWORD *)entry;
+    V9X_D3D_SURFACE_HANDLE *destination_entry;
+    V9X_D3D_SURFACE_HANDLE *source_entry;
+    const V9X_DD_SURFACE_LCL *destination;
+    const V9X_DD_SURFACE_LCL *source;
+    const DWORD *dest_faces;
+    const DWORD *source_faces;
+    DWORD face;
+
+    /* Step 5c: a TEXBLT that names a cube, as it arrives. */
+    if (v9x_d3d_cube_handle_seen(words[0]) ||
+        v9x_d3d_cube_handle_seen(words[1])) {
+        v9x_d3d_ps_log("cube-texblt", words[0], words[1],
+                       (words[6] << 16) | (words[7] & 0xfffful), words[8]);
+    }
+    if (words[0] == 0ul) {
+        return 1;
+    }
+    destination_entry = v9x_d3d_ddi7_surface(context, words[0]);
+    source_entry = v9x_d3d_ddi7_surface(context, words[1]);
+    if (destination_entry == 0 || source_entry == 0) {
+        return 1;
+    }
+    destination = (const V9X_DD_SURFACE_LCL *)destination_entry->surface;
+    source = (const V9X_DD_SURFACE_LCL *)source_entry->surface;
+    (void)v9x_render_drain(1);
+    v9x_d3d_texblt_chain(words, destination, source);
+    dest_faces = v9x_d3d_held_faces(destination_entry);
+    source_faces = v9x_d3d_held_faces(source_entry);
+    if (dest_faces == 0 || source_faces == 0) {
+        return 1;
+    }
+    /* A cube: +X above, the other five faces by their own handles. */
+    for (face = 1ul; face < V9X_D3D_CUBE_FACES; ++face) {
+        V9X_D3D_SURFACE_HANDLE *d =
+            dest_faces[face] != 0ul
+                ? v9x_d3d_ddi7_surface(context, dest_faces[face]) : 0;
+        V9X_D3D_SURFACE_HANDLE *s =
+            source_faces[face] != 0ul
+                ? v9x_d3d_ddi7_surface(context, source_faces[face]) : 0;
+        DWORD copied = 0ul;
+
+        if (d != 0 && s != 0) {
+            v9x_d3d_texblt_chain(words,
+                                 (const V9X_DD_SURFACE_LCL *)d->surface,
+                                 (const V9X_DD_SURFACE_LCL *)s->surface);
+            copied = 1ul;
+        }
+        if (v9x_d3d_cube_texblt_faces_logged < V9X_D3D_CUBE_TEXBLT_LOGS) {
+            ++v9x_d3d_cube_texblt_faces_logged;
+            v9x_d3d_ps_log("cube-texblt-face", words[0], face,
+                           (dest_faces[face] << 16) |
+                               (source_faces[face] & 0xfffful),
+                           copied);
+        }
     }
     return 1;
 }

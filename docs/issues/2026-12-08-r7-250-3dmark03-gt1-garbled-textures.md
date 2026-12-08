@@ -53,14 +53,81 @@ Smoke, fire, clouds, sky, tracers and the 3DMark overlay look right.
   black) rather than the same fault.
 - Item 5 is a single frame and could be unrelated.
 
+## Investigation, same evening (boots 432-434)
+
+**Cause of items 1-3: DirectX 9's TEXBLT wrote DXT blocks as rows into
+tiles.** At DDI 9 the runtime uploads a managed texture with the DP2
+TEXBLT op (0x26 in this run's V9XD7.LOG), never through Lock. The
+Oland places every DXT level in 1D-thin tiles and converts only in its
+Lock/Unlock hook (`d3d_vi.c`). The core's TEXBLT (`d3d_core.c`)
+copied rows at `fpVidMem` + row × `lPitch`, so each row of blocks landed
+across the tile order. 3DMark03 made about 2,000 DXT1/DXT3/DXT5
+textures this way, almost all as one surface (`surf-pf-placed` dwSCnt
+1). V9XD32's T19 DXT rows pass because they run on DirectX 8, which
+uploads through Lock. No probe covered DXT through TEXBLT.
+
+Fix: `v9x_vi_3d_bc_write_blocks` (`vi_3d.c`, host test
+`test_bc_write_blocks` written first and failing against a stub) writes
+a rectangle of rows into the measured tile order. A new engine op,
+`texture_write_cells` (appended to `V9X_D3D_ENGINE_OPS`, set for the
+Oland only), lets TEXBLT hand an engine the cells of a level it does
+not keep in rows. Gen3 also answers DDI 9 but keeps DXT linear. The
+HD 4600 tiles DXT but answers DirectX 9 at DDI 8, where uploads go
+through Lock.
+
+Measured (boot 432, HAL built from this tree): the first eight
+`texblt-cells` lines (`dxt-fix-texblt-cells.txt`) show the source's
+`lPitch` is its row pitch of blocks (512-wide DXT1: 0x400, 128 blocks of
+8 bytes), as the core assumed. A mip chain of real surfaces (32 down to
+2) goes the same way. V9XTRACE grabs (`dxt-fix-grab-flip600.jpg`):
+- the propeller discs draw as a translucent blur with a yellow tip ring;
+- the block grain is gone from the aircraft.
+
+Boot 433's grabs show the ground as continuous terrain, no checkerboard
+(`cube-fix-grab-flip900.jpg`).
+
+**Cubes: TEXBLT copied only the +X face.** A TEXBLT names a cube's +X
+top, and the DDK has the driver copy every face. DDI 8 and 9 handle
+entries hold copies of the surface with no attachments (the "held"
+surfaces), so the other faces could not be found at TEXBLT time.
+- Each held cube's +X top now also records its five other faces'
+  handles as CreateSurfaceEx saw them.
+- TEXBLT copies each face's chain through them.
+- `cube-texblt-face` (`cube-fix-texblt-faces.txt`): the first TEXBLT of
+  a cube found handles not yet in the table (copied 0); later ones copied
+  every face (copied 1).
+
+**No visible change came of it.** Boot 434's grabs
+(`cube-fix-grabs-sheet.jpg`, `cube-fix-grab-flip1200.jpg`) still show
+every aircraft in smooth rainbow colours, its markings showing through.
+
+**Item 4 not seen again.** No black aircraft in the boot 433 and 434
+grabs. Item 5's spike was a single frame and was not looked for.
+
+Scores, recorded only: 1020 (boot 433) and 1017 (boot 434), full runs,
+no errors (`cube-fix-score.png`).
+
+## What is left: the rainbow aircraft
+
+The white paper's Game Test 1 aircraft are a quad-textured
+fixed-function material: colour map, gloss map and two cube maps
+(reflection and lighting), with MODULATE2X required. The Oland claims
+two texture stages and no MODULATE2X (`v9x_d3d_vi_oland_limits`:
+`texture_stages` 2, `modulate2x` 0). A lighting cube holds vectors, and
+drawn unmodulated it looks like this. The suspicion, unmeasured, is that
+the material's passes are combined wrongly on a two-stage engine without
+MODULATE2X, so the cube's output reaches the screen raw.
+
 ## Next
 
-- Grab frames with V9XTRACE during GT1 and read V9XPS.LOG's surface
-  creations for the formats and sizes of the aircraft and ground textures
-  (FourCC, width, height, levels).
-- Extend V9XD9 (or V9XD32 T19) with a non-square DXT1 chain, a DXT5 draw
-  and a DXT texture filled by UpdateTexture, and judge them on this card.
-- Compare with the HD 5450 (Evergreen, same family) and the HD 4600 on
-  the same test, by eye in OBS.
+- Log the aircraft draws' texture-stage states (ops, args, bound
+  formats) for one frame of GT1, and see which stages the Oland draw
+  drops or substitutes.
+- Then either claim MODULATE2X and more stages on the Oland's shader
+  path, or fix the substitution.
 
-Status: open.
+The 4570 is left on this tree's HAL (`3A9021D6...`, built after commit
+f755b8fe), not 1.4.1.
+
+Status: open. Blocky DXT textures and checkered propellers fixed and
+measured; rainbow aircraft remain.
