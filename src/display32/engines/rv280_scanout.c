@@ -81,7 +81,13 @@ int v9x_rv280_set_display_start(DWORD byte_offset)
     if (!v9x_rv280_scanout_live()) {
         return 0;
     }
-    if (!v9x_rv280_flip_address(byte_offset, &value)) {
+    /* The X600 runs the RS690's engine (eng_rs690.c), which knows its frame
+     * buffer and idles it before answering. */
+    if (v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_RV380) {
+        if (!v9x_rs690_flip_address(byte_offset, &value)) {
+            return 0;
+        }
+    } else if (!v9x_rv280_flip_address(byte_offset, &value)) {
         return 0;
     }
     *v9x_rv280_scanout_reg(V9X_RV280_CRTC_OFFSET) =

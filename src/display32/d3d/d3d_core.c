@@ -13559,6 +13559,9 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
          * rv515_3d.c), named by its engine type. */
         if (v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_RV515) {
             name = "Velocity9x Radeon X1300";
+        } else if (v9x_hal->engine.engine_type ==
+                   V9X_DD_ENGINE_TYPE_ATI_RV380) {
+            name = "Velocity9x Radeon X600";
         } else {
             name = "Velocity9x Radeon X1200";
         }

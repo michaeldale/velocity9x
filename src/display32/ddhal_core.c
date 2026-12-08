@@ -2496,17 +2496,16 @@ const V9X_ENGINE32_OPS *v9x_engine32(void)
         return &v9x_engine32_nv3;
     case V9X_DD_ENGINE_TYPE_ATI_RS690:
     case V9X_DD_ENGINE_TYPE_ATI_RV515:
-        /* The X1300 runs the X1200's engine; eng_rs690.c builds its 3D
-         * init through rv515_3d.c (engine_abi.h). */
+    case V9X_DD_ENGINE_TYPE_ATI_RV380:
+        /* The X1300 and X600 run the X1200's engine; eng_rs690.c builds
+         * the X1300's 3D init through rv515_3d.c, and gives the X600 the
+         * X1200's with one pipe (engine_abi.h). */
         return &v9x_engine32_rs690;
     case V9X_DD_ENGINE_TYPE_ATI_R600:
         return &v9x_engine32_r6;
     case V9X_DD_ENGINE_TYPE_NV50:
         return &v9x_engine32_nv50;
     case V9X_DD_ENGINE_TYPE_ATI_RV280:
-    case V9X_DD_ENGINE_TYPE_ATI_RV380:
-        /* The X600 runs the 9250's 2D engine with the R300 flush
-         * (eng_rv280.c). */
         return &v9x_engine32_rv280;
     case V9X_DD_ENGINE_TYPE_NV34:
         return &v9x_engine32_nv34;

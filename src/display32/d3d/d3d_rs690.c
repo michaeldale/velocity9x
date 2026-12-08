@@ -372,18 +372,23 @@ static int v9x_d3d_rs690_ready(void)
         (v9x_hal->fb.flags & V9X_DD_FB_VALID) != 0ul &&
         (v9x_hal->engine.flags & V9X_DD_ENGINE_VALID) != 0ul &&
         (v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_RS690 ||
-         v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_RV515) &&
+         v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_RV515 ||
+         v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_RV380) &&
         (v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_D3D) != 0ul &&
         v9x_hal->engine.control_linear_base != 0ul &&
         v9x_hal->engine.mapped_aperture_bytes >= V9X_D3D_RS690_MMIO_BYTES;
 }
 
 /* The texture row alignment the sampler assumes: the X1300 steps rows and
- * mip levels 32 bytes apart, the RS690 64 (V9X_RV515_TEX_ROW_ALIGN). 0 is
- * the RS690's, as v9x_rs690_mip_pitch_aligned takes it. */
+ * mip levels 32 bytes apart, the RS690 64 (V9X_RV515_TEX_ROW_ALIGN). The
+ * X600 steps them as the X1300 does: V9XRS3D's MipLayout read the same
+ * offsets at 16 and 32 bpp on M-NZHWBR (docs\decisions\2026-12-08-rv380-
+ * x600-3d-probe.md). 0 is the RS690's, as v9x_rs690_mip_pitch_aligned
+ * takes it. */
 static v9x_u32 v9x_d3d_rs690_row_align(void)
 {
-    if (v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_RV515) {
+    if (v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_RV515 ||
+        v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_RV380) {
         return V9X_RV515_TEX_ROW_ALIGN;
     }
     return 0ul;

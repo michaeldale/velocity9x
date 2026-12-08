@@ -13,13 +13,14 @@
  *
  * docs\plans\ati-rv380-x600.md. The VBE sets modes and reports the frame
  * buffer, and GDI draws into the screen shadow, as the vbe package ran
- * this card. The engine hook claims the legacy Radeon 2D engine for
- * DirectDraw fill and copy under engine type ATI_RV380, which eng_rv280.c
- * serves with the R300 destination-cache flush: the RS690 builder's init
- * list, fills and copies in every overlap direction were measured
- * byte-exact on this card at 8, 16 and 32 bpp with the CP's queues off, as
- * VBE leaves them (same record). FLIP through the legacy CRTC, as the
- * RV280's (rv280_scanout.c). No D3D yet.
+ * this card. The engine hook claims the card for DirectDraw fill and copy
+ * and Direct3D under engine type ATI_RV380, which the RS690's engine
+ * (eng_rs690.c, d3d_rs690.c) serves: its 2D builder was byte-exact at 8,
+ * 16 and 32 bpp with the CP's queues off, as VBE leaves them (same
+ * record), and its R300-class 3D state passed all 36 of V9XRS3D's judged
+ * tests at 16 and 32 bpp (docs\decisions\2026-12-08-rv380-x600-3d-
+ * probe.md). FLIP through the legacy CRTC, as the RV280's
+ * (rv280_scanout.c).
  *
  * BAR2 is read by V9xPciReadAtiMmioBar, as the RV280's and RV515's are. It
  * is a 64-bit BAR whose upper dword read 0; the read takes the low dword.
@@ -77,10 +78,12 @@ static void v9x_rv380_fill_engine(unsigned long framebuffer_linear_base,
     *mapped_aperture_bytes = V9X_RV380_MMIO_BYTES;
     *engine_type = V9X_DD_ENGINE_TYPE_ATI_RV380;
     /* FLIP: the legacy CRTC's CRTC_OFFSET, where the survey read the VBE
-     * desktop (rv280_scanout.c). */
+     * desktop (rv280_scanout.c). D3D: the RS690's 3D state by register
+     * writes, with one pipe and 32-byte mip rows. */
     *engine_caps = V9X_DD_ENGINE_CAP_SOLID_FILL |
                    V9X_DD_ENGINE_CAP_SCREEN_COPY |
-                   V9X_DD_ENGINE_CAP_FLIP;
+                   V9X_DD_ENGINE_CAP_FLIP |
+                   V9X_DD_ENGINE_CAP_D3D;
 }
 
 /*
@@ -94,7 +97,7 @@ const V9X_HW16_DEVICE v9x_rv380_x600_device = {
     "ati-rv380-unavailable-v1",
     "vbe-lfb",
     "directdraw-fill-copy",
-    "not-advertised",
+    "hardware-rv380-pio",
     0,                      /* enable_aperture */
     v9x_rv380_fill_engine,
     0u,                     /* framebuffer_bar: BAR0 */

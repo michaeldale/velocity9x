@@ -22,6 +22,15 @@
  * RADEONEngineFlush). The flush is needed only once the engine has drawn,
  * so it is skipped until then.
  *
+ * The X600 (RV380, engine type ATI_RV380) runs this module too: the same
+ * 2D builder and flush, measured byte-exact at 8, 16 and 32 bpp on
+ * M-NZHWBR (docs\decisions\2026-12-08-rv380-x600-survey.md), and the same
+ * R300-class 3D init and state, all 36 of V9XRS3D's judged tests passing
+ * there at 16 and 32 bpp (docs\decisions\2026-12-08-rv380-x600-3d-
+ * probe.md). It differs in where the frame buffer is (MC_FB_LOCATION),
+ * its pipe count (one, as Linux r300_gpu_init) and its scanout, the
+ * legacy CRTC that rv280_scanout.c drives.
+ *
  * There is no recovery path yet. A timeout raises idle_timeouts, gives the
  * engine up for the rest of the mode and declines the operation to the CPU.
  */
@@ -29,6 +38,11 @@
 #include "velocity9x/rs690_2d.h"
 #include "velocity9x/rs690_3d.h"
 #include "velocity9x/rv515_3d.h"
+#include "velocity9x/rv280_crtc.h"
+
+/* radeon_reg.h RADEON_MC_FB_LOCATION, the X600's (RV380) frame-buffer
+ * location: 15:0 the GPU start >> 16, as HDP_FB_LOCATION's on the IGP. */
+#define V9X_RS690_MC_FB_LOCATION 0x0148ul
 
 /* Bounded busy-wait. The write probe measured 5-11 status reads per small
  * operation; this bound only has to tell slow from stuck. */
@@ -73,9 +87,17 @@ static int v9x_rs690_ready(void)
         (v9x_hal->fb.flags & V9X_DD_FB_VALID) != 0ul &&
         (v9x_hal->engine.flags & V9X_DD_ENGINE_VALID) != 0ul &&
         (v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_RS690 ||
-         v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_RV515) &&
+         v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_RV515 ||
+         v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_RV380) &&
         v9x_hal->engine.control_linear_base != 0ul &&
         v9x_hal->engine.mapped_aperture_bytes >= V9X_RS690_MMIO_BYTES;
+}
+
+/* The X600 (RV380): the RS690's 2D and R300-class 3D, behind the legacy
+ * Radeon memory controller and CRTC. */
+static int v9x_rs690_is_rv380(void)
+{
+    return v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_RV380;
 }
 
 static DWORD v9x_rs690_read32(DWORD offset)
@@ -173,10 +195,19 @@ static int v9x_rs690_validate(void)
     if (v9x_rs690_cp_off(v9x_rs690_read32(V9X_RS690_CP_CSQ_CNTL)) == 0ul) {
         return 0;
     }
-    v9x_rs690_fb_base =
-        v9x_rs690_fb_gpu_base(v9x_rs690_read32(V9X_RS690_HDP_FB_LOCATION));
-    if (v9x_rs690_fb_base == 0ul) {
-        return 0;
+    /* The X600 keeps the frame buffer's location in MC_FB_LOCATION, laid
+     * out as HDP_FB_LOCATION is; M-NZHWBR reads 1FFF0000h, so GPU address
+     * 0 is valid there (docs\decisions\2026-12-08-rv380-x600-survey.md).
+     * On the IGP 0 means the register did not answer. */
+    if (v9x_rs690_is_rv380()) {
+        v9x_rs690_fb_base = v9x_rs690_fb_gpu_base(
+            v9x_rs690_read32(V9X_RS690_MC_FB_LOCATION));
+    } else {
+        v9x_rs690_fb_base = v9x_rs690_fb_gpu_base(
+            v9x_rs690_read32(V9X_RS690_HDP_FB_LOCATION));
+        if (v9x_rs690_fb_base == 0ul) {
+            return 0;
+        }
     }
     if (v9x_rs690_build_init(v9x_rs690_read32(V9X_RS690_DP_DATATYPE),
                              &init) != V9X_STATUS_OK) {
@@ -222,8 +253,14 @@ static int v9x_rs690_validate(void)
             return 0;
         }
     } else {
+        /* GB_PIPE_SELECT is an R420 register that reads garbage on the
+         * X600; Linux r300_gpu_init gives the RV380 one pipe, which a pipe
+         * field of 0 asks of the builder. V9XRS3D wrote this list so before
+         * all 36 of its passing tests on M-NZHWBR
+         * (docs\decisions\2026-12-08-rv380-x600-3d-probe.md). */
         if (v9x_rs690_build_3d_init(
-                v9x_rs690_read32(V9X_RS690_GB_PIPE_SELECT),
+                v9x_rs690_is_rv380() ? 0ul :
+                    v9x_rs690_read32(V9X_RS690_GB_PIPE_SELECT),
                 v9x_rs690_read32(V9X_RS690_RB2D_DSTCACHE_MODE),
                 &init3d) != V9X_STATUS_OK ||
             !v9x_rs690_write_halves(init3d.offsets, init3d.values,
@@ -383,22 +420,39 @@ static int v9x_rs690_copy(V9X_DDHAL_BLTDATA *data, DWORD source_offset,
  * For rs690_scanout.c: D1GRPH's address for the surface at byte_offset
  * into the mapped frame buffer, once the engine has finished everything
  * drawn so far, so a flip never shows a frame the engine is still
- * writing. Zero when the engine is not validated, does not go idle, or
- * the offset is not one the controller can scan.
+ * writing. For the X600, rv280_scanout.c's CRTC_OFFSET value instead: it
+ * scans out through the legacy CRTC, which takes any 8-byte-aligned
+ * address (rv280_crtc.c). Zero when the engine is not validated, does not
+ * go idle, or the offset is not one the controller can scan.
  */
 int v9x_rs690_flip_address(DWORD byte_offset, DWORD *address)
 {
     v9x_u32 gpu;
+    v9x_status status;
 
     if (address == 0 || !v9x_rs690_wait_idle(1)) {
         return 0;
     }
-    if (byte_offset > 0xfffffffful - v9x_rs690_desktop_offset() ||
-        v9x_rs690_scanout_address(v9x_rs690_fb_base,
-                                  v9x_rs690_desktop_offset() +
-                                      v9x_hal->fb.vram_bytes,
-                                  v9x_rs690_desktop_offset() + byte_offset,
-                                  &gpu) != V9X_STATUS_OK) {
+    if (byte_offset > 0xfffffffful - v9x_rs690_desktop_offset()) {
+        return 0;
+    }
+    if (v9x_rs690_is_rv380()) {
+        status = v9x_rv280_crtc_start(v9x_rs690_fb_base,
+                                      v9x_rs690_desktop_offset() +
+                                          v9x_hal->fb.vram_bytes,
+                                      v9x_rs690_desktop_offset() +
+                                          byte_offset,
+                                      v9x_hal->fb.bits_per_pixel / 8ul,
+                                      &gpu);
+    } else {
+        status = v9x_rs690_scanout_address(v9x_rs690_fb_base,
+                                           v9x_rs690_desktop_offset() +
+                                               v9x_hal->fb.vram_bytes,
+                                           v9x_rs690_desktop_offset() +
+                                               byte_offset,
+                                           &gpu);
+    }
+    if (status != V9X_STATUS_OK) {
         return 0;
     }
     *address = gpu;

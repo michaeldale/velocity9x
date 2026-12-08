@@ -1096,20 +1096,23 @@
             ClockDetector = 'ati-rv380-unavailable-v1'
             ModeSwitching = 'vbe-lfb'
             # VBE modes and GDI in the screen shadow, as the vbe package ran
-            # this card on M-NZHWBR. DirectDraw fill and copy on the legacy
-            # Radeon 2D engine through the RV280's module with the R300
-            # flush: the RS690 builder's values measured byte-exact at 8, 16
-            # and 32 bpp on this card
+            # this card on M-NZHWBR. DirectDraw fill and copy on the RS690's
+            # engine (eng_rs690.c): its builder values measured byte-exact
+            # at 8, 16 and 32 bpp on this card
             # (docs\decisions\2026-12-08-rv380-x600-survey.md); the rest is
             # drawn by the CPU (docs\plans\ati-rv380-x600.md).
             Acceleration = 'directdraw-fill-copy'
-            # The R300 3D core waits for phase 5 of the plan.
-            Direct3D = 'not-advertised'
+            # The R300-class 3D core by register writes, no CP: the RS690
+            # builder's state with one pipe and 32-byte mip rows, all 36 of
+            # V9XRS3D's judged tests passing at 16 and 32 bpp on this card
+            # (docs\decisions\2026-12-08-rv380-x600-3d-probe.md).
+            Direct3D = 'hardware-rv380-pio'
+            # The RS690's engine under its own type (engine_abi.h).
             EngineType = 'ATI_RV380'
             # FLIP: CRTC_OFFSET under OFFSET_LOCK, the RV280's path
             # (rv280_scanout.c); Linux gives the PCIe RV380 the same
             # r100_page_flip.
-            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP')
+            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP', 'D3D')
             # What M-NZHWBR's VBE 4F00h reports. The card holds 128 MiB
             # (CONFIG_MEMSIZE); the heap stays at the family's 16 MiB
             # mapping.

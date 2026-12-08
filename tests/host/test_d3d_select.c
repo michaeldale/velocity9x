@@ -234,13 +234,15 @@ static void test_every_engine_type(void)
           V9X_D3D_SELECT_NONE },
         { 1, V9X_DD_ENGINE_TYPE_ATI_RV515, V9X_DD_ENGINE_CAP_D3D_SOFTWARE,
           V9X_D3D_SELECT_SOFTWARE },
-        /* The X600: the RV280's 2D engine under its own type, no 3D
-         * engine yet, so even CAP_D3D selects nothing; software still
+        /* The X600: the X1200's register-write engine under its own
+         * type; the 2D engine alone selects nothing; software still
          * wins. */
         { 1, V9X_DD_ENGINE_TYPE_ATI_RV380,
           V9X_DD_ENGINE_CAP_SOLID_FILL | V9X_DD_ENGINE_CAP_SCREEN_COPY,
           V9X_D3D_SELECT_NONE },
         { 1, V9X_DD_ENGINE_TYPE_ATI_RV380, V9X_DD_ENGINE_CAP_D3D,
+          V9X_D3D_SELECT_RS690 },
+        { 0, V9X_DD_ENGINE_TYPE_ATI_RV380, V9X_DD_ENGINE_CAP_D3D,
           V9X_D3D_SELECT_NONE },
         { 1, V9X_DD_ENGINE_TYPE_ATI_RV380, V9X_DD_ENGINE_CAP_D3D_SOFTWARE,
           V9X_D3D_SELECT_SOFTWARE },
