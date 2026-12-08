@@ -6,6 +6,16 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.5.0 - not yet released
 
+- **`ati` package, Radeon R7 250 and other GCN 1 cards: compressed
+  textures in DirectX 9 programs.** DirectX 9 copies a program's managed
+  textures to the card in a way the driver laid out wrongly for DXT
+  textures, so they drew as blocks of coloured noise. In 3DMark03's
+  first game test the aircraft were garbled, the ground was a
+  checkerboard and propellers were grey squares. The propellers and
+  ground now draw right. The same copy now fills all six faces of a cube
+  map, where only the first was filled. The aircraft still draw in the
+  wrong colours, which is not yet fixed.
+
 ## 1.4.1 - 2026-12-08
 
 - **Every package: Check for updates can install it.** 1.4.0's
