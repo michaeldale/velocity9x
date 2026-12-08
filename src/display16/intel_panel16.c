@@ -37,7 +37,7 @@ extern DWORD v9x_minivdd_edid3;
 
 static const char *const v9x_panel_codes[] = {
     "?", "planned", "already", "no-edid", "not-rom", "no-table", "tables",
-    "no-slot", "slots", "split"
+    "no-slot", "slots", "split", "planned-blank"
 };
 
 /* The EDID base block the mini-VDD collected, 16 bytes a call. */
@@ -70,7 +70,9 @@ void V9X_LEAF_FAR v9x_intel_plan_panel(unsigned short device_id)
     static v9x_u8 edid[V9X_EDID_BLOCK_BYTES];
     static struct v9x_vbios_patch patch;
     static char record[V9X_VBIOS_PATCH_TEXT_BYTES];
-    static char note[V9X_VBIOS_PATCH_TEXT_BYTES + 16];
+    static char header[V9X_VBIOS_HEADER_TEXT_BYTES];
+    static char note[V9X_VBIOS_PATCH_TEXT_BYTES +
+                     V9X_VBIOS_HEADER_TEXT_BYTES + 16];
     WORD selector;
     v9x_u16 code;
     WORD at = 0u;
@@ -99,7 +101,8 @@ void V9X_LEAF_FAR v9x_intel_plan_panel(unsigned short device_id)
     while (*name != '\0') {
         note[at++] = *name++;
     }
-    if (code == V9X_VBIOS_PANEL_PLANNED || code == V9X_VBIOS_PANEL_ALREADY) {
+    if (code == V9X_VBIOS_PANEL_PLANNED || code == V9X_VBIOS_PANEL_ALREADY ||
+        code == V9X_VBIOS_PANEL_BLANK) {
         WORD index = 0u;
 
         v9x_vbios_panel_format(&patch, record);
@@ -108,15 +111,30 @@ void V9X_LEAF_FAR v9x_intel_plan_panel(unsigned short device_id)
             note[at++] = record[index++];
         }
     }
+    if (code == V9X_VBIOS_PANEL_BLANK) {
+        WORD index = 0u;
+
+        v9x_vbios_panel_format_header(&patch, header);
+        note[at++] = ' ';
+        while (header[index] != '\0') {
+            note[at++] = header[index++];
+        }
+    }
     note[at] = '\0';
     v9x_panel_note(note);
 
-    /* Only a new plan is stored. "Already" leaves the record that produced
+    /* Only a new plan is stored. "Already" leaves the records that produced
      * it in place, and a refusal leaves any earlier record to the mini-VDD's
-     * own check of the bytes it would replace. */
-    if (code == V9X_VBIOS_PANEL_PLANNED) {
+     * own check of the bytes it would replace. A blank slot takes both
+     * records; the mini-VDD writes the header only after the descriptor. */
+    if (code == V9X_VBIOS_PANEL_PLANNED || code == V9X_VBIOS_PANEL_BLANK) {
         WritePrivateProfileString(V9X_VBIOS_PATCH_SECTION,
                                   V9X_VBIOS_PATCH_KEY, record,
+                                  V9X_PANEL_SYSTEM_INI);
+    }
+    if (code == V9X_VBIOS_PANEL_BLANK) {
+        WritePrivateProfileString(V9X_VBIOS_PATCH_SECTION,
+                                  V9X_VBIOS_HEADER_KEY, header,
                                   V9X_PANEL_SYSTEM_INI);
     }
 }

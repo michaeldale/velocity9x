@@ -45,6 +45,17 @@
     ((v9x_u16)(V9X_VBIOS_PANEL_HEADER_BYTES + V9X_VBIOS_DTD_BYTES))
 
 /*
+ * A blank slot: an Acer Aspire 4720Z's GM965 BIOS (GitHub issue 46) has the
+ * same table and slots, one byte lower, but every slot zero bar header bytes
+ * 6-7, and its VBE marks every panel mode unsupported. Filling one needs the
+ * header too. Bytes 0-1 are what TOMMOHP's two filled slots carry and its
+ * blank ones lack; what they mean is not known, so they are copied, not
+ * derived (docs\decisions\2026-12-08-gm965-blank-panel-slot.md).
+ */
+#define V9X_VBIOS_SLOT_MARK_0 ((v9x_u8)0x03u)
+#define V9X_VBIOS_SLOT_MARK_1 ((v9x_u8)0xFFu)
+
+/*
  * Shadow RAM for C0000h-CFFFFh is unlocked through the host bridge's PAM
  * registers, device 0:0.0: PAM1 (91h) covers C0000h-C7FFFh and PAM2 (92h)
  * C8000h-CFFFFh, each byte two 16 KiB halves, bits 1:0 the low and 5:4 the
@@ -67,6 +78,7 @@
 #define V9X_VBIOS_PANEL_NO_SLOT  ((v9x_u16)7u)  /* no slot headed that size */
 #define V9X_VBIOS_PANEL_SLOTS    ((v9x_u16)8u)  /* two blocks headed that size */
 #define V9X_VBIOS_PANEL_SPLIT    ((v9x_u16)9u)  /* crosses a 16 KiB PAM half */
+#define V9X_VBIOS_PANEL_BLANK    ((v9x_u16)10u) /* a blank slot to fill */
 
 struct v9x_vbios_patch {
     v9x_u16 rom_offset;     /* of the descriptor, from C0000h */
@@ -76,12 +88,19 @@ struct v9x_vbios_patch {
     v9x_u16 height;
     v9x_u8 old_bytes[18];   /* what the slot holds now */
     v9x_u8 new_bytes[18];   /* the panel's descriptor */
+    /* BLANK only: the slot's header, in the same PAM half. */
+    v9x_u16 header_offset;
+    v9x_u8 header_old[8];
+    v9x_u8 header_new[8];
 };
 
 /*
  * Plan the patch from the shadowed ROM (rom_bytes readable from rom[0]) and
  * a 128-byte EDID base block. Returns a V9X_VBIOS_PANEL_ code; the patch is
- * filled for PLANNED and ALREADY, zeroed otherwise.
+ * filled for PLANNED, ALREADY and BLANK, zeroed otherwise. A slot headed with
+ * the panel's size is preferred; only when none is, the first blank slot is
+ * planned whole, header and descriptor (BLANK). Once both are written the
+ * slot is headed with the panel's size, so the next plan reads ALREADY.
  */
 v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan(const v9x_u8 *rom,
                                           v9x_u16 rom_bytes,
@@ -99,5 +118,16 @@ v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan(const v9x_u8 *rom,
 
 void V9X_LEAF_FAR v9x_vbios_panel_format(const struct v9x_vbios_patch *patch,
                                          char *text);
+
+/*
+ * BLANK's second record, the header, in the same layout with 8 bytes:
+ * "OOOO PP MM " then the old and the new header as 16 hex digits each. The
+ * mini-VDD writes it only after the descriptor record went in.
+ */
+#define V9X_VBIOS_HEADER_TEXT_BYTES ((v9x_u16)45u)
+#define V9X_VBIOS_HEADER_KEY "VbiosPanelHeader"
+
+void V9X_LEAF_FAR v9x_vbios_panel_format_header(
+    const struct v9x_vbios_patch *patch, char *text);
 
 #endif

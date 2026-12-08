@@ -111,6 +111,52 @@ static v9x_u16 v9x_vbios_find_slot(const v9x_u8 *rom, v9x_u16 rom_bytes,
     return *count == 1u ? found : 0u;
 }
 
+/*
+ * The first panel slot in table order that is blank: header bytes 0-5 and
+ * the descriptor all zero (bytes 6-7 are left as the BIOS has them, 073Ch
+ * on both GM965 images read). 0 if there is none. Unlike a slot headed with
+ * the panel's size, more than one is expected - the Acer's BIOS has six - and
+ * any is free to take, so the first is.
+ */
+static v9x_u16 v9x_vbios_find_blank(const v9x_u8 *rom, v9x_u16 rom_bytes,
+                                    v9x_u16 table)
+{
+    v9x_u16 entry;
+
+    for (entry = 0u; entry < V9X_VBIOS_MODE_TABLE_MAX; ++entry) {
+        v9x_u16 at = (v9x_u16)(table + entry * V9X_VBIOS_MODE_ENTRY_BYTES);
+        v9x_u16 block;
+        v9x_u16 index;
+        v9x_u16 blank = 1u;
+
+        if ((v9x_u32)at + V9X_VBIOS_MODE_ENTRY_BYTES > (v9x_u32)rom_bytes ||
+            rom[at] == V9X_VBIOS_MODE_END) {
+            break;
+        }
+        if (rom[at] < V9X_VBIOS_PANEL_MODE_FIRST) {
+            continue;
+        }
+        block = v9x_vbios_word(&rom[at + 2u]);
+        if (block == 0u ||
+            (v9x_u32)block + V9X_VBIOS_PANEL_BLOCK_BYTES > (v9x_u32)rom_bytes) {
+            continue;
+        }
+        for (index = 0u; index < V9X_VBIOS_PANEL_BLOCK_BYTES; ++index) {
+            if (index == 6u || index == 7u) {
+                continue;
+            }
+            if (rom[block + index] != 0u) {
+                blank = 0u;
+                break;
+            }
+        }
+        if (blank) {
+            return block;
+        }
+    }
+    return 0u;
+}
+
 v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan(const v9x_u8 *rom,
                                           v9x_u16 rom_bytes,
                                           const v9x_u8 *edid,
@@ -122,9 +168,11 @@ v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan(const v9x_u8 *rom,
     v9x_u16 count;
     v9x_u16 length;
     v9x_u16 offset;
+    v9x_u16 first;
     v9x_u16 last;
     v9x_u16 index;
     v9x_u16 same = 1u;
+    v9x_u16 blank = 0u;
 
     v9x_vbios_zero(patch);
     if (v9x_edid_parse(edid, &summary) != V9X_TRUE) {
@@ -156,18 +204,24 @@ v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan(const v9x_u8 *rom,
     slot = v9x_vbios_find_slot(rom, rom_bytes, table,
                                summary.preferred_width,
                                summary.preferred_height, &count);
-    if (count == 0u) {
-        return V9X_VBIOS_PANEL_NO_SLOT;
-    }
-    if (count != 1u) {
+    if (count != 0u && count != 1u) {
         return V9X_VBIOS_PANEL_SLOTS;
+    }
+    if (count == 0u) {
+        slot = v9x_vbios_find_blank(rom, rom_bytes, table);
+        if (slot == 0u) {
+            return V9X_VBIOS_PANEL_NO_SLOT;
+        }
+        blank = 1u;
     }
 
     /* The write must stay inside one 16 KiB half of one PAM register: the
-     * mini-VDD opens exactly one. */
+     * mini-VDD opens exactly one. A blank slot's header is written too, so
+     * the whole block must fit. */
     offset = (v9x_u16)(slot + V9X_VBIOS_PANEL_HEADER_BYTES);
+    first = blank ? slot : offset;
     last = (v9x_u16)(offset + V9X_VBIOS_DTD_BYTES - 1u);
-    if ((offset / V9X_VBIOS_PAM_HALF_BYTES) !=
+    if ((first / V9X_VBIOS_PAM_HALF_BYTES) !=
         (last / V9X_VBIOS_PAM_HALF_BYTES)) {
         return V9X_VBIOS_PANEL_SPLIT;
     }
@@ -186,7 +240,28 @@ v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan(const v9x_u8 *rom,
             same = 0u;
         }
     }
-    return same ? V9X_VBIOS_PANEL_ALREADY : V9X_VBIOS_PANEL_PLANNED;
+    if (!blank) {
+        return same ? V9X_VBIOS_PANEL_ALREADY : V9X_VBIOS_PANEL_PLANNED;
+    }
+
+    /* The header TOMMOHP's filled slots carry: the two mark bytes, the
+     * panel's size, and bytes 6-7 kept as this BIOS has them. */
+    patch->header_offset = slot;
+    for (index = 0u; index < V9X_VBIOS_PANEL_HEADER_BYTES; ++index) {
+        patch->header_old[index] = rom[slot + index];
+        patch->header_new[index] = rom[slot + index];
+    }
+    patch->header_new[0] = V9X_VBIOS_SLOT_MARK_0;
+    patch->header_new[1] = V9X_VBIOS_SLOT_MARK_1;
+    patch->header_new[V9X_VBIOS_SLOT_WIDTH] =
+        (v9x_u8)(summary.preferred_width & 0xFFu);
+    patch->header_new[V9X_VBIOS_SLOT_WIDTH + 1u] =
+        (v9x_u8)(summary.preferred_width >> 8);
+    patch->header_new[V9X_VBIOS_SLOT_HEIGHT] =
+        (v9x_u8)(summary.preferred_height & 0xFFu);
+    patch->header_new[V9X_VBIOS_SLOT_HEIGHT + 1u] =
+        (v9x_u8)(summary.preferred_height >> 8);
+    return V9X_VBIOS_PANEL_BLANK;
 }
 
 static char v9x_vbios_hex_digit(v9x_u16 value)
@@ -205,24 +280,42 @@ static v9x_u16 v9x_vbios_hex(char *text, v9x_u16 at, v9x_u16 value,
     return at;
 }
 
-void V9X_LEAF_FAR v9x_vbios_panel_format(const struct v9x_vbios_patch *patch,
-                                         char *text)
+/* "OOOO PP MM " then the old and the new bytes, count each, in hex: the one
+ * layout both records share, so the mini-VDD parses them alike. */
+static void v9x_vbios_record(const struct v9x_vbios_patch *patch,
+                             v9x_u16 offset, const v9x_u8 *old_bytes,
+                             const v9x_u8 *new_bytes, v9x_u16 count,
+                             char *text)
 {
     v9x_u16 at = 0u;
     v9x_u16 index;
 
-    at = v9x_vbios_hex(text, at, patch->rom_offset, 4u);
+    at = v9x_vbios_hex(text, at, offset, 4u);
     text[at++] = ' ';
     at = v9x_vbios_hex(text, at, patch->pam_register, 2u);
     text[at++] = ' ';
     at = v9x_vbios_hex(text, at, patch->pam_rw, 2u);
     text[at++] = ' ';
-    for (index = 0u; index < V9X_VBIOS_DTD_BYTES; ++index) {
-        at = v9x_vbios_hex(text, at, patch->old_bytes[index], 2u);
+    for (index = 0u; index < count; ++index) {
+        at = v9x_vbios_hex(text, at, old_bytes[index], 2u);
     }
     text[at++] = ' ';
-    for (index = 0u; index < V9X_VBIOS_DTD_BYTES; ++index) {
-        at = v9x_vbios_hex(text, at, patch->new_bytes[index], 2u);
+    for (index = 0u; index < count; ++index) {
+        at = v9x_vbios_hex(text, at, new_bytes[index], 2u);
     }
     text[at] = '\0';
+}
+
+void V9X_LEAF_FAR v9x_vbios_panel_format(const struct v9x_vbios_patch *patch,
+                                         char *text)
+{
+    v9x_vbios_record(patch, patch->rom_offset, patch->old_bytes,
+                     patch->new_bytes, V9X_VBIOS_DTD_BYTES, text);
+}
+
+void V9X_LEAF_FAR v9x_vbios_panel_format_header(
+    const struct v9x_vbios_patch *patch, char *text)
+{
+    v9x_vbios_record(patch, patch->header_offset, patch->header_old,
+                     patch->header_new, V9X_VBIOS_PANEL_HEADER_BYTES, text);
 }

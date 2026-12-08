@@ -701,11 +701,17 @@ IFDEF V9X_ADVFUNC_SHIELD
 V9xAdvFuncShieldCount dd 0
 ENDIF
 
-; The Intel panel-mode patch (V9xMini_Vbios_Patch): the SYSTEM.INI record the
+; The Intel panel-mode patch (V9xMini_Vbios_Patch): the SYSTEM.INI records the
 ; 16-bit driver planned (include\velocity9x\vbios_panel.h), as parsed, and the
-; serial line for each outcome.
+; serial line for each outcome. VbiosPanelPatch carries the 18-byte
+; descriptor; VbiosPanelHeader, written for a blank slot only, the slot's
+; 8-byte header in the same layout. V9xVbiosLen is the byte count of the one
+; being applied; V9xVbiosApplied says whether it went in (or was there).
 V9xVbiosSection  db 'Velocity9x', 0
 V9xVbiosKey      db 'VbiosPanelPatch', 0
+V9xVbiosHeaderKey db 'VbiosPanelHeader', 0
+V9xVbiosLen      dd 0
+V9xVbiosApplied  dd 0
 V9xVbiosOffset   dd 0
 V9xVbiosPam      dd 0
 V9xVbiosRw       dd 0
@@ -7543,7 +7549,10 @@ ENDIF
 ; planned in host-tested C (src\common\vbios_panel.c) from the ROM and the
 ; EDID at an earlier Enable and stored in SYSTEM.INI [Velocity9x]
 ; VbiosPanelPatch as "OOOO PP MM " + 18 old bytes + " " + 18 new bytes, in
-; hex. This applies it only while the ROM still holds the old bytes, so a
+; hex. A blank slot (GitHub issue 46's Acer) also gets VbiosPanelHeader, the
+; same with 8 bytes, applied only after the descriptor went in, so a header
+; never names a size over a timing that was refused. Each record is applied
+; only while the ROM still holds its old bytes, so a
 ; different BIOS, a different panel or a record from another machine changes
 ; nothing. Shadow RAM is unlocked through the one PAM half the record names
 ; (0:0.0 config 91h or 92h, bits 03h or 30h), written, flushed, read back,
@@ -7554,7 +7563,8 @@ ENDIF
 V9X_VBIOS_ROM_PHYS     equ 0C0000h
 V9X_VBIOS_ROM_BYTES    equ 10000h
 V9X_VBIOS_DTD_BYTES    equ 18
-V9X_VBIOS_RECORD_BYTES equ 84
+V9X_VBIOS_HEADER_BYTES equ 8
+V9X_VBIOS_RECORD_BYTES equ 84           ; the longest: 12 + 4 x 18
 V9X_VBIOS_PAM_LOW      equ 91h
 V9X_VBIOS_PAM_HIGH     equ 92h
 V9X_VBIOS_RW_LOW       equ 03h
@@ -7635,10 +7645,11 @@ V9xMini_Hex_Space_Bad:
     ret
 EndProc V9xMini_Hex_Space
 
-; ESI = 36 hex digits, EDI = 18 bytes to fill. CF on a bad digit.
+; ESI = V9xVbiosLen x 2 hex digits, EDI = that many bytes to fill. CF on a
+; bad digit.
 BeginProc V9xMini_Hex_Dtd
     push    ecx
-    mov     ecx, V9X_VBIOS_DTD_BYTES
+    mov     ecx, V9xVbiosLen
 V9xMini_Hex_Dtd_Next:
     call    V9xMini_Hex_Byte
     jc      short V9xMini_Hex_Dtd_Done
@@ -7652,17 +7663,40 @@ V9xMini_Hex_Dtd_Done:
     ret
 EndProc V9xMini_Hex_Dtd
 
+; The descriptor record, then the header record only if the descriptor went
+; in or was there already.
 BeginProc V9xMini_Vbios_Patch
+    push    ebx
+    push    edi
+    mov     edi, OFFSET32 V9xVbiosKey
+    mov     ebx, V9X_VBIOS_DTD_BYTES
+    call    V9xMini_Vbios_Apply
+    cmp     V9xVbiosApplied, 0
+    je      short V9xMini_Vbios_Patch_Done
+    mov     edi, OFFSET32 V9xVbiosHeaderKey
+    mov     ebx, V9X_VBIOS_HEADER_BYTES
+    call    V9xMini_Vbios_Apply
+V9xMini_Vbios_Patch_Done:
+    pop     edi
+    pop     ebx
+    ret
+EndProc V9xMini_Vbios_Patch
+
+; EDI = the record's key, EBX = its byte count (18 or 8). Sets
+; V9xVbiosApplied to 1 when the bytes were written or were there already.
+BeginProc V9xMini_Vbios_Apply
     pushad
 
+    mov     V9xVbiosApplied, 0
+    mov     V9xVbiosLen, ebx
     xor     edx, edx
     mov     esi, OFFSET32 V9xVbiosSection
-    mov     edi, OFFSET32 V9xVbiosKey
     VMMcall Get_Profile_String
     jc      V9xMini_Vbios_Done          ; nothing planned
     mov     esi, edx
 
-    ; The record is fixed width; anything else is not one of ours.
+    ; The record is fixed width for its key, 12 + 4 characters a byte;
+    ; anything else is not one of ours.
     xor     ecx, ecx
 V9xMini_Vbios_Length:
     cmp     byte ptr [esi+ecx], 0
@@ -7671,7 +7705,9 @@ V9xMini_Vbios_Length:
     cmp     ecx, V9X_VBIOS_RECORD_BYTES
     jbe     short V9xMini_Vbios_Length
 V9xMini_Vbios_Measured:
-    cmp     ecx, V9X_VBIOS_RECORD_BYTES
+    mov     eax, V9xVbiosLen
+    lea     eax, [eax*4+12]
+    cmp     ecx, eax
     jne     V9xMini_Vbios_Bad
 
     call    V9xMini_Hex_Byte
@@ -7717,7 +7753,7 @@ V9xMini_Vbios_Rw_Ok:
 
     ; Inside the 64 KiB window.
     mov     eax, V9xVbiosOffset
-    add     eax, V9X_VBIOS_DTD_BYTES
+    add     eax, V9xVbiosLen
     cmp     eax, V9X_VBIOS_ROM_BYTES
     ja      V9xMini_Vbios_Bad
 
@@ -7736,15 +7772,16 @@ V9xMini_Vbios_Rw_Ok:
     ; The old bytes, or the new ones already, or neither.
     mov     esi, ebp
     mov     edi, OFFSET32 V9xVbiosOld
-    mov     ecx, V9X_VBIOS_DTD_BYTES
+    mov     ecx, V9xVbiosLen
     cld
     repe    cmpsb
     je      short V9xMini_Vbios_Write
     mov     esi, ebp
     mov     edi, OFFSET32 V9xVbiosNew
-    mov     ecx, V9X_VBIOS_DTD_BYTES
+    mov     ecx, V9xVbiosLen
     repe    cmpsb
     jne     V9xMini_Vbios_Mismatch
+    mov     V9xVbiosApplied, 1
     mov     esi, OFFSET32 V9xVbiosAlreadyLine
     mov     ecx, V9xVbiosAlreadyLineLength
     jmp     V9xMini_Vbios_Report
@@ -7770,7 +7807,7 @@ V9xMini_Vbios_Write:
 
     mov     esi, OFFSET32 V9xVbiosNew
     mov     edi, ebp
-    mov     ecx, V9X_VBIOS_DTD_BYTES
+    mov     ecx, V9xVbiosLen
     rep     movsb
     ; Out of the caches before the half is locked again: a line written back
     ; after the lock would go nowhere.
@@ -7778,7 +7815,7 @@ V9xMini_Vbios_Write:
 
     mov     esi, ebp
     mov     edi, OFFSET32 V9xVbiosNew
-    mov     ecx, V9X_VBIOS_DTD_BYTES
+    mov     ecx, V9xVbiosLen
     repe    cmpsb
     pushfd
     mov     eax, ebx
@@ -7787,6 +7824,7 @@ V9xMini_Vbios_Write:
     popfd
     jne     short V9xMini_Vbios_Readback
 
+    mov     V9xVbiosApplied, 1
     mov     esi, OFFSET32 V9xVbiosAppliedLine
     mov     ecx, V9xVbiosAppliedLineLength
     jmp     short V9xMini_Vbios_Report
@@ -7807,7 +7845,7 @@ V9xMini_Vbios_Report:
 V9xMini_Vbios_Done:
     popad
     ret
-EndProc V9xMini_Vbios_Patch
+EndProc V9xMini_Vbios_Apply
 
 BeginProc MiniVDD_Dynamic_Init
     mov     esi, OFFSET32 V9xMiniInitLine

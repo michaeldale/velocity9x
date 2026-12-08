@@ -232,6 +232,105 @@ static void test_vbios_refuses_what_it_cannot_recognise(void)
                V9X_VBIOS_PANEL_NO_SLOT);
 }
 
+/* A blank slot as the Acer 4720Z's BIOS has every one: zero but header bytes
+ * 6-7 (GitHub issue 46's ROM survey). */
+static void put_blank_slot(v9x_u16 block)
+{
+    memset(&rom[block], 0, 26);
+    rom[block + 6u] = 0x07u;
+    rom[block + 7u] = 0x3cu;
+}
+
+static void test_vbios_fills_a_blank_slot(void)
+{
+    static const v9x_u8 blank_header[8] = {
+        0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x07u, 0x3cu
+    };
+    static const v9x_u8 filled_header[8] = {
+        0x03u, 0xffu, 0x00u, 0x05u, 0x20u, 0x03u, 0x07u, 0x3cu
+    };
+    static const v9x_u8 zero[18] = { 0u };
+    v9x_u8 edid[128];
+    struct v9x_vbios_patch patch;
+
+    /* The Acer's layout: both slots blank, one byte lower than TOMMOHP's. */
+    make_rom(SLOT_768 - 1u, SLOT_800 - 1u);
+    put_blank_slot(SLOT_768 - 1u);
+    put_blank_slot(SLOT_800 - 1u);
+    make_edid(edid, 1280u, 800u);
+    VBIOSCHECK(v9x_vbios_panel_plan(rom, ROM_BYTES, edid, &patch) ==
+               V9X_VBIOS_PANEL_BLANK);
+    /* The first blank slot in table order, modes 60h-62h. */
+    VBIOSCHECK(patch.header_offset == SLOT_768 - 1u);
+    VBIOSCHECK(patch.rom_offset == SLOT_768 - 1u + 8u);
+    VBIOSCHECK(patch.pam_register == 0x91u && patch.pam_rw == 0x03u);
+    VBIOSCHECK(patch.width == 1280u && patch.height == 800u);
+    VBIOSCHECK(memcmp(patch.header_old, blank_header, 8) == 0);
+    VBIOSCHECK(memcmp(patch.header_new, filled_header, 8) == 0);
+    VBIOSCHECK(memcmp(patch.old_bytes, zero, 18) == 0);
+    VBIOSCHECK(memcmp(patch.new_bytes, edid + 54, 18) == 0);
+
+    /* Written as the mini-VDD writes it, the slot is headed 1280x800 and
+     * holds the panel's descriptor: the ordinary path finds it. */
+    memcpy(&rom[patch.header_offset], patch.header_new, 8);
+    memcpy(&rom[patch.rom_offset], patch.new_bytes, 18);
+    VBIOSCHECK(v9x_vbios_panel_plan(rom, ROM_BYTES, edid, &patch) ==
+               V9X_VBIOS_PANEL_ALREADY);
+    VBIOSCHECK(patch.rom_offset == SLOT_768 - 1u + 8u);
+
+    /* A slot headed with the panel's size wins over a blank one. */
+    make_rom(SLOT_768, SLOT_800);
+    put_blank_slot(SLOT_768);
+    VBIOSCHECK(v9x_vbios_panel_plan(rom, ROM_BYTES, edid, &patch) ==
+               V9X_VBIOS_PANEL_PLANNED);
+    VBIOSCHECK(patch.rom_offset == SLOT_800 + 8u);
+
+    /* Zero size but a descriptor present is not blank: left alone. */
+    make_rom(SLOT_768, SLOT_800);
+    put_slot(SLOT_768, 0u, 0u);
+    put_slot(SLOT_800, 0u, 0u);
+    VBIOSCHECK(v9x_vbios_panel_plan(rom, ROM_BYTES, edid, &patch) ==
+               V9X_VBIOS_PANEL_NO_SLOT);
+
+    /* Header bytes 0-1 set but no size: not blank either. */
+    make_rom(SLOT_768, SLOT_800);
+    put_blank_slot(SLOT_768);
+    put_blank_slot(SLOT_800);
+    rom[SLOT_768] = 0x03u;
+    rom[SLOT_800 + 1u] = 0xffu;
+    VBIOSCHECK(v9x_vbios_panel_plan(rom, ROM_BYTES, edid, &patch) ==
+               V9X_VBIOS_PANEL_NO_SLOT);
+
+    /* The whole block must sit in one PAM half: header in one, descriptor
+     * in the next is refused. */
+    make_rom(0x3FF6u, SLOT_800);
+    put_blank_slot(0x3FF6u);
+    put_blank_slot(SLOT_800);
+    rom[SLOT_800 + 2u] = 0x01u;      /* not blank, not 1280x800 */
+    VBIOSCHECK(v9x_vbios_panel_plan(rom, ROM_BYTES, edid, &patch) ==
+               V9X_VBIOS_PANEL_SPLIT);
+}
+
+static void test_vbios_formats_the_header_record(void)
+{
+    struct v9x_vbios_patch patch;
+    char text[V9X_VBIOS_HEADER_TEXT_BYTES];
+    unsigned int index;
+
+    memset(&patch, 0, sizeof(patch));
+    patch.header_offset = 0x1299u;
+    patch.pam_register = 0x91u;
+    patch.pam_rw = 0x03u;
+    for (index = 0u; index < 8u; ++index) {
+        patch.header_old[index] = (v9x_u8)index;
+        patch.header_new[index] = (v9x_u8)(0xA0u + index);
+    }
+    v9x_vbios_panel_format_header(&patch, text);
+    VBIOSCHECK(strlen(text) == V9X_VBIOS_HEADER_TEXT_BYTES - 1u);
+    VBIOSCHECK(strcmp(text,
+                      "1299 91 03 0001020304050607 A0A1A2A3A4A5A6A7") == 0);
+}
+
 static void test_vbios_formats_the_record(void)
 {
     struct v9x_vbios_patch patch;
@@ -260,5 +359,7 @@ unsigned int v9x_run_vbios_panel_tests(void)
     test_vbios_picks_the_pam_half();
     test_vbios_refuses_what_it_cannot_recognise();
     test_vbios_formats_the_record();
+    test_vbios_fills_a_blank_slot();
+    test_vbios_formats_the_header_record();
     return vbios_failures;
 }
