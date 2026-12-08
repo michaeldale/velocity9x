@@ -48,6 +48,9 @@
  * the RS690's D1 is the same AVIVO block and is given the same rule. */
 #define V9X_D3D_RS690_FLIP_ALIGN    0x1000ul
 #define V9X_D3D_RS690_PITCH_ALIGN   V9X_RS690_TEX_PITCH_ALIGN
+/* A Z24S8 surface's pitch: the builder's 32-pixel depth alignment at four
+ * bytes a cell. */
+#define V9X_D3D_RS690_Z24_PITCH_ALIGN (V9X_RS690_DEPTH_PITCH_ALIGN * 4ul)
 
 /* Levels a placed chain may have: 2048 halves to 1 in eleven. Only level
  * 0 is sampled. */
@@ -93,6 +96,45 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_rs690_limits = {
     0ul,            /* depth32_bits: Z16 only */
     0ul,            /* centre_in_engine: the core moves, as it clips */
     1ul             /* texture_stages */
+};
+
+/* The X600's: the same, plus Z24S8 - 24 bits of depth in bits 31..8 and
+ * the stencil in 7..0, as V9XRS3D's Z24Test and StencilTest read the
+ * cells on M-NZHWBR (docs\decisions\2026-12-09-rv380-x600-z24-stencil.md).
+ * The X1200 and X1300 keep Z16 until measured. */
+static const V9X_D3D_ENGINE_LIMITS v9x_d3d_rs690_x600_limits = {
+    16ul,           /* target_bits_per_pixel */
+    16368ul,        /* target_pitch_max: COLORPITCH's 8-pixel units */
+    16ul,           /* target_pitch_align: 8 pixels at 16 bpp */
+    2048ul,         /* target_dimension_max */
+    1ul,            /* texture_size_min */
+    2048ul,         /* texture_size_max */
+    2048.0f,        /* coordinate_limit */
+    16ul,           /* depth_bits_per_pixel */
+    V9X_D3D_RS690_SURFACE_ALIGN, /* texture_align */
+    1ul,            /* clip_in_core: no guard band measured */
+    1ul,            /* depth_pitch_own: ZB_DEPTHPITCH takes the pitch */
+    0ul,            /* depth_fill_shift: Z16 FFFFh is far */
+    1ul,            /* texture_units */
+    1ul,            /* pixel_centre_half */
+    0ul,            /* depth_tiled: linear */
+    32752ul,        /* target_pitch_max_xrgb8888 */
+    24ul,           /* depth32_bits: Z24S8's, in the top 24 bits
+                       (depth32_shift below) */
+    0ul,            /* centre_in_engine: the core moves, as it clips */
+    1ul,            /* texture_stages */
+    0ul,            /* guard_band_ddi6 */
+    0ul,            /* dxt_textures */
+    0ul,            /* modulate2x */
+    0ul,            /* bump_luminance */
+    0ul,            /* batch_triangles */
+    0ul,            /* indexed_pool_vertices */
+    0ul,            /* indexed_two_units */
+    8ul,            /* stencil_bits: Z24S8's low byte */
+    0ul,            /* dx9_features */
+    0ul,            /* alpha_targets */
+    0ul,            /* luminance16 */
+    8ul             /* depth32_shift: Z24S8, depth in bits 31..8 */
 };
 
 static DWORD v9x_d3d_rs690_read(DWORD offset)
@@ -319,7 +361,12 @@ static void v9x_d3d_rs690_describe_caps(V9X_DD_SHARED *shared)
     shared->d3d_extended_caps.dwMaxStippleHeight = 0ul;
     shared->d3d_global.hwCaps.dwDeviceRenderBitDepth =
         V9X_DDBD_16 | V9X_DDBD_32;
-    shared->d3d_global.hwCaps.dwDeviceZBufferBitDepth = V9X_DDBD_16;
+    /* Z16; on the X600 Z24S8 too, as a 32-bit cell of 24 bits of depth,
+     * which the core also publishes as D24S8 (its limits' stencil_bits). */
+    shared->d3d_global.hwCaps.dwDeviceZBufferBitDepth =
+        v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_RV380
+            ? V9X_DDBD_16 | V9X_DDBD_32
+            : V9X_DDBD_16;
 
     /* RGB565, ARGB1555, ARGB4444, ARGB8888, then XRGB8888 below. */
     for (index = 0ul; index < 4ul; ++index) {
@@ -1053,12 +1100,22 @@ static DWORD v9x_d3d_rs690_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
     }
 
     if ((surface->ddsCaps & V9X_DDSCAPS_ZBUFFER) != 0ul) {
-        if (data->dwSCnt != 1ul ||
-            v9x_d3d_depth_bytes_per_pixel(surface) != 2ul || width == 0ul ||
-            height == 0ul) {
+        DWORD cell = v9x_d3d_depth_bytes_per_pixel(surface);
+
+        /* Z16 everywhere; Z24S8 on the X600 alone, its rows a whole 32
+         * pixels as ZB_DEPTHPITCH takes them (128 bytes). */
+        if (data->dwSCnt != 1ul || width == 0ul || height == 0ul ||
+            (cell != 2ul &&
+             (cell != 4ul || v9x_hal->engine.engine_type !=
+                                 V9X_DD_ENGINE_TYPE_ATI_RV380))) {
             return V9X_DDHAL_DRIVER_NOTHANDLED;
         }
-        pitches[0] = v9x_d3d_rs690_align(width * 2ul);
+        if (cell == 4ul) {
+            pitches[0] = (width * 4ul + V9X_D3D_RS690_Z24_PITCH_ALIGN - 1ul) &
+                         ~(V9X_D3D_RS690_Z24_PITCH_ALIGN - 1ul);
+        } else {
+            pitches[0] = v9x_d3d_rs690_align(width * 2ul);
+        }
         rows[0] = height;
     } else {
         DWORD base_width = width;
@@ -1139,6 +1196,19 @@ static void v9x_d3d_rs690_destroy_surface(V9X_DDHAL_DESTROYSURFACEDATA *data)
 /* Positional: V9X_D3D_ENGINE_OPS is append-only (d3d_internal.h). */
 const V9X_D3D_ENGINE_OPS v9x_d3d_engine_rs690 = {
     &v9x_d3d_rs690_limits,
+    v9x_d3d_rs690_texture_format,
+    v9x_d3d_rs690_describe_caps,
+    0,                                  /* draw_triangles: draw serves */
+    v9x_d3d_rs690_ready,
+    v9x_d3d_rs690_create_surface,
+    v9x_d3d_rs690_destroy_surface,
+    v9x_d3d_rs690_draw,
+    v9x_d3d_rs690_accepts
+};
+
+/* The X600's: the same functions under its Z24S8 limits. */
+const V9X_D3D_ENGINE_OPS v9x_d3d_engine_rs690_x600 = {
+    &v9x_d3d_rs690_x600_limits,
     v9x_d3d_rs690_texture_format,
     v9x_d3d_rs690_describe_caps,
     0,                                  /* draw_triangles: draw serves */

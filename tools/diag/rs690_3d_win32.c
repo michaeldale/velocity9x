@@ -46,6 +46,10 @@
  *               packed colours), as the HAL will draw.
  *   ZTest     - three overlapping quads at three depths, Z16 LESS with
  *               writes: byte-exact, and the Z values in order.
+ *   Z24Test   - the same on Z24S8, two of the depths 2^-20 apart: the
+ *               24-bit compare, and where the depth sits in a cell.
+ *   StencilTest - REPLACE under one quad, then EQUAL masks a second:
+ *               byte-exact, and which byte of a cell is the stencil.
  *   Blend     - SRCALPHA / INVSRCALPHA over the prefill, within a step.
  *   AlphaTest - GREATER 128 keeps the alpha-200 quad, drops the alpha-100.
  *   Cull      - which winding CULL_FRONT and CULL_BACK each remove.
@@ -1245,6 +1249,9 @@ static void rs_tl(DWORD *vertex, DWORD x, DWORD y, DWORD z, DWORD rhw,
     vertex[7] = tv;
 }
 
+/* Nonzero: rs_draw_tl leaves the surface and the Z buffer as they are. */
+static DWORD rs_keep_buffers;
+
 /* A rectangle as four TL vertices, corners in RadeonCompositeTile's order,
  * one depth and colour, rhw 1, texture coordinates 0. */
 static void rs_tl_quad(DWORD *vertices, DWORD left, DWORD top, DWORD right,
@@ -1308,7 +1315,8 @@ static int rs_draw_tl(const char *name, struct v9x_rs690_3d_state *state,
     state->target.width = TEST_WIDTH;
     state->target.height = rs_height;
     state->depth_offset = DEPTH_OFFSET;
-    state->depth_pitch_bytes = DEPTH_PITCH;
+    state->depth_pitch_bytes = state->depth_bytes == 4ul ? TEST_WIDTH * 4ul
+                                                         : DEPTH_PITCH;
     if (state->textured != 0ul) {
         DWORD texel_bytes = rs_bpp;
 
@@ -1328,10 +1336,14 @@ static int rs_draw_tl(const char *name, struct v9x_rs690_3d_state *state,
     }
 
     rs_begin();
-    rs_add(RS_OP_LFB_FILL32, TEST_BASE, prefill, TEST_DWORDS);
-    if (state->depth_enable != 0ul) {
-        rs_add(RS_OP_LFB_FILL32, DEPTH_OFFSET, 0xfffffffful,
-               DEPTH_PITCH * rs_height / 4u);
+    /* A later draw of a multi-draw test keeps the surface and the Z
+     * buffer the earlier one left (rs_keep_buffers). */
+    if (rs_keep_buffers == 0u) {
+        rs_add(RS_OP_LFB_FILL32, TEST_BASE, prefill, TEST_DWORDS);
+        if (state->depth_enable != 0ul || state->stencil_enable != 0ul) {
+            rs_add(RS_OP_LFB_FILL32, DEPTH_OFFSET, 0xfffffffful,
+                   state->depth_pitch_bytes * rs_height / 4u);
+        }
     }
     if (state->textured != 0ul && rs_texture_rows != 0u) {
         DWORD row;
@@ -1467,6 +1479,168 @@ static void rs_z_test(void)
     rs_write_hex(rs_key(key, name, "DepthCleared"), z_clear);
     rs_result(name, mismatches == 0u && z_green < z_red && z_red < z_blue &&
                     z_blue < z_clear);
+}
+
+/* Z24S8's cells: 64 a row, 16 rows in one read block. */
+#define RS_Z24_ROWS (TEST_BYTES / (TEST_WIDTH * 4ul))
+
+/* Read the first RS_Z24_ROWS rows of the Z24S8 buffer into the result
+ * block; 0 when the read did not run. */
+static const DWORD *rs_read_z24(const char *name)
+{
+    char key[64];
+
+    rs_begin();
+    rs_add(RS_OP_LFB_READ_BLOCK, DEPTH_OFFSET, 0u, TEST_DWORDS);
+    if (!rs_run()) {
+        rs_write(rs_key(key, name, "DepthRead"), "NOT-RUN");
+        rs_failed = 1u;
+        return 0;
+    }
+    return (const DWORD *)rs_result_buffer.block;
+}
+
+/*
+ * Z24Test: ZTest's three quads on a Z24S8 buffer (ZB_FORMAT 2) cleared to
+ * all ones, with red pushed 2^-20 farther than green's 0.5 and drawn
+ * first. Z16 holds 0.5 and 0.5 + 2^-20 as one value, so LESS would keep
+ * red where they overlap; the 24-bit buffer must let green win there.
+ * The cells under each quad are published raw, and which part of a cell
+ * holds the depth decided: Mesa's S8_UINT_Z24_UNORM puts it in bits
+ * 31..8 with the stencil byte - left all ones, nothing writes it - in
+ * 7..0 (DepthLayout HIGH); LOW is the other way. PASS needs the surface
+ * exact and the three depths rising in one of the two layouts.
+ */
+#define RS_FLOAT_HALF 0x3f000000ul
+/* 0.5 + 2^-20: sixteen units in the last place at 0.5. */
+#define RS_FLOAT_HALF_PLUS 0x3f000010ul
+
+static void rs_z24_test(void)
+{
+    static const char name[] = "Z24Test";
+    struct v9x_rs690_3d_state state;
+    DWORD vertices[12 * 8];
+    char key[64];
+    const DWORD *cells;
+    DWORD c_green;
+    DWORD c_red;
+    DWORD c_blue;
+    DWORD mismatches;
+    int high;
+    int low;
+
+    rs_zero(&state, sizeof(state));
+    state.depth_enable = 1u;
+    state.depth_bytes = 4u;
+    state.depth_func = V9X_RS690_ZFUNC_LESS;
+    state.depth_write = 1u;
+    rs_tl_quad(vertices, 4u, 2u, 36u, 12u, RS_FLOAT_HALF_PLUS, 0xffff0000ul);
+    rs_tl_quad(vertices + 32, 20u, 6u, 52u, 14u, RS_FLOAT_HALF, 0xff00ff00ul);
+    rs_tl_quad(vertices + 64, 0u, 0u, TEST_WIDTH, TEX_HEIGHT,
+               v9x_rs690_float_ratio(3u, 4u), 0xff0000fful);
+    if (!rs_draw_tl(name, &state, V9X_RS690_PRIM_QUADS, vertices, 12u,
+                    TEST_PREFILL)) {
+        return;
+    }
+    rs_save_block('@');
+
+    rs_model_prefill();
+    rs_model_rect(0u, 0u, TEST_WIDTH, TEX_HEIGHT,
+                  rs_encode_argb(0xff0000fful));
+    rs_model_rect(4u, 2u, 36u, 12u, rs_encode_argb(0xffff0000ul));
+    rs_model_rect(20u, 6u, 52u, 14u, rs_encode_argb(0xff00ff00ul));
+    mismatches = rs_compare_model(name);
+
+    cells = rs_read_z24(name);
+    if (cells == 0) {
+        return;
+    }
+    c_green = cells[10u * TEST_WIDTH + 30u];
+    c_red = cells[4u * TEST_WIDTH + 8u];
+    c_blue = cells[15u * TEST_WIDTH + 60u];
+    rs_write_hex(rs_key(key, name, "CellGreen"), c_green);
+    rs_write_hex(rs_key(key, name, "CellRed"), c_red);
+    rs_write_hex(rs_key(key, name, "CellBlue"), c_blue);
+    high = (c_green & 0xfful) == 0xfful && (c_red & 0xfful) == 0xfful &&
+           (c_blue & 0xfful) == 0xfful &&
+           (c_green >> 8) < (c_red >> 8) && (c_red >> 8) < (c_blue >> 8);
+    low = (c_green >> 24) == 0xfful && (c_red >> 24) == 0xfful &&
+          (c_blue >> 24) == 0xfful &&
+          (c_green & 0x00fffffful) < (c_red & 0x00fffffful) &&
+          (c_red & 0x00fffffful) < (c_blue & 0x00fffffful);
+    rs_write(rs_key(key, name, "DepthLayout"),
+             high ? "HIGH" : low ? "LOW" : "UNKNOWN");
+    rs_result(name, mismatches == 0u && (high || low));
+}
+
+/*
+ * StencilTest: a Z24S8 buffer cleared to all ones; draw 1 writes 5Ah
+ * into the stencil under a red quad (ALWAYS, Z-pass REPLACE, Z off); draw
+ * 2, keeping the buffers, a green quad over rows 0-15 drawn only where
+ * the stencil EQUALs 5Ah. Green exactly where red was, the prefill
+ * elsewhere, byte-exact. The cell inside and one outside are published:
+ * which byte the 5Ah landed in is StencilByte (LOW for bits 7..0).
+ */
+#define RS_STENCIL_REF 0x5aul
+
+static void rs_stencil_test(void)
+{
+    static const char name[] = "StencilTest";
+    struct v9x_rs690_3d_state state;
+    DWORD vertices[4 * 8];
+    char key[64];
+    const DWORD *cells;
+    DWORD inside;
+    DWORD outside;
+    DWORD mismatches;
+
+    rs_zero(&state, sizeof(state));
+    state.depth_bytes = 4u;
+    state.stencil_enable = 1u;
+    state.stencil_func = V9X_RS690_ZFUNC_ALWAYS;
+    state.stencil_pass = V9X_RS690_STENCILOP_REPLACE;
+    state.stencil_ref = RS_STENCIL_REF;
+    state.stencil_mask = 0xffu;
+    state.stencil_write_mask = 0xffu;
+    rs_tl_quad(vertices, 8u, 2u, 40u, 10u, RS_FLOAT_HALF, 0xffff0000ul);
+    if (!rs_draw_tl(name, &state, V9X_RS690_PRIM_QUADS, vertices, 4u,
+                    TEST_PREFILL)) {
+        return;
+    }
+
+    state.stencil_func = V9X_RS690_ZFUNC_EQUAL;
+    state.stencil_pass = V9X_RS690_STENCILOP_KEEP;
+    state.stencil_write_mask = 0u;
+    rs_tl_quad(vertices, 0u, 0u, TEST_WIDTH, TEX_HEIGHT, RS_FLOAT_HALF,
+               0xff00ff00ul);
+    rs_keep_buffers = 1u;
+    if (!rs_draw_tl(name, &state, V9X_RS690_PRIM_QUADS, vertices, 4u,
+                    TEST_PREFILL)) {
+        rs_keep_buffers = 0u;
+        return;
+    }
+    rs_keep_buffers = 0u;
+    rs_save_block('^');
+
+    rs_model_prefill();
+    rs_model_rect(8u, 2u, 40u, 10u, rs_encode_argb(0xff00ff00ul));
+    mismatches = rs_compare_model(name);
+
+    cells = rs_read_z24(name);
+    if (cells == 0) {
+        return;
+    }
+    inside = cells[5u * TEST_WIDTH + 20u];
+    outside = cells[12u * TEST_WIDTH + 50u];
+    rs_write_hex(rs_key(key, name, "CellInside"), inside);
+    rs_write_hex(rs_key(key, name, "CellOutside"), outside);
+    rs_write(rs_key(key, name, "StencilByte"),
+             inside == (0xffffff00ul | RS_STENCIL_REF) ? "LOW" :
+             inside == (0x00fffffful | (RS_STENCIL_REF << 24)) ? "HIGH" :
+             "UNKNOWN");
+    rs_result(name, mismatches == 0u && outside == 0xfffffffful &&
+                    (inside == (0xffffff00ul | RS_STENCIL_REF) ||
+                     inside == (0x00fffffful | (RS_STENCIL_REF << 24))));
 }
 
 /*
@@ -3506,6 +3680,8 @@ void WINAPI V9xRs6903dProbeEntry(void)
     /* The TL-vertex state, as the HAL will use it. */
     rs_triangle_test("TlGouraud", 1, 'H', 1);
     rs_z_test();
+    rs_z24_test();
+    rs_stencil_test();
     rs_blend_test();
     rs_alpha_test();
     rs_scissor_test();

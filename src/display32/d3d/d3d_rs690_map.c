@@ -8,6 +8,8 @@
 
 #define V9X_D3D_RS690_ALPHA_REF_MASK 0xfful
 #define V9X_D3D_RS690_FOG_COLOR_MASK 0x00fffffful
+/* An 8-bit stencil uses the low byte of Direct3D's reference and masks. */
+#define V9X_D3D_RS690_STENCIL_BYTE   0xfful
 #define V9X_D3D_RS690_KEY16_MASK     0x0000fffful
 /* The colour bits of each keyed format, as Direct3D compares them. */
 #define V9X_D3D_RS690_KEY1555_COLOUR 0x00007ffful
@@ -37,6 +39,21 @@ static int v9x_d3d_rs690_depth_func(v9x_u32 func, v9x_u32 *code)
         return 0;
     }
     *code = codes[func - V9X_R3D_CMP_NEVER];
+    return 1;
+}
+
+/* Direct3D's stencil ops (V9X_R3D_STENCILOP_*, KEEP 1 to DECR 8) less one
+ * are ZB_ZSTENCILCNTL's R300_ZS_*: INCRSAT and DECRSAT its saturating
+ * INCR and DECR, INCR and DECR its wrapping pair (Mesa r300_reg.h and
+ * r300_translate_stencil_op). V9XRS3D measured KEEP and REPLACE on
+ * M-NZHWBR (docs\decisions\2026-12-09-rv380-x600-z24-stencil.md); the
+ * others are the header's until V9XD32 draws them. */
+static int v9x_d3d_rs690_stencil_op(v9x_u32 op, v9x_u32 *code)
+{
+    if (op < V9X_R3D_STENCILOP_KEEP || op > V9X_R3D_STENCILOP_DECR) {
+        return 0;
+    }
+    *code = op - V9X_R3D_STENCILOP_KEEP;
     return 1;
 }
 
@@ -387,10 +404,12 @@ v9x_u32 v9x_d3d_rs690_map_draw(const V9X_R3D_DRAW *draw,
     /* The core culls before the engine sees a triangle. */
     state->cull = V9X_RS690_CULL_NONE;
 
-    /* Depth needs the state, a bound Z16 surface and a pitch. */
+    /* Depth needs the state, a bound Z16 or Z24S8 surface and a pitch.
+     * Only the X600's HAL places a 4-byte Z surface (d3d_rs690.c), so the
+     * other chips never pass 4 here. */
     if (draw->depth_enable != 0ul && draw->depth.object != 0 &&
         draw->depth.pitch != 0ul) {
-        if (depth_bytes != 2ul) {
+        if (depth_bytes != 2ul && depth_bytes != 4ul) {
             return V9X_D3D_RS690_REFUSE_DEPTH_SURFACE;
         }
         if (!v9x_d3d_rs690_depth_func(draw->depth_func, &code)) {
@@ -399,6 +418,33 @@ v9x_u32 v9x_d3d_rs690_map_draw(const V9X_R3D_DRAW *draw,
         state->depth_enable = 1ul;
         state->depth_write = draw->depth_write != 0ul ? 1ul : 0ul;
         state->depth_func = code;
+        state->depth_bytes = depth_bytes;
+        state->depth_offset = vram_base + draw->depth.offset;
+        state->depth_pitch_bytes = draw->depth.pitch;
+    }
+
+    /* The stencil, which the core states only where the depth surface has
+     * one (d3d_state.c): Z24S8 bound, the test whether or not Z is. DX6-8
+     * stencil is one-sided; DirectX 9's two-sided is not offered here. */
+    if (draw->stencil.enable != 0ul) {
+        if (draw->depth.object == 0 || draw->depth.pitch == 0ul ||
+            depth_bytes != 4ul || draw->stencil.two_sided != 0ul ||
+            !v9x_d3d_rs690_depth_func(draw->stencil.func,
+                                      &state->stencil_func) ||
+            !v9x_d3d_rs690_stencil_op(draw->stencil.fail,
+                                      &state->stencil_fail) ||
+            !v9x_d3d_rs690_stencil_op(draw->stencil.zfail,
+                                      &state->stencil_zfail) ||
+            !v9x_d3d_rs690_stencil_op(draw->stencil.pass,
+                                      &state->stencil_pass)) {
+            return V9X_D3D_RS690_REFUSE_STENCIL;
+        }
+        state->stencil_enable = 1ul;
+        state->stencil_ref = draw->stencil.ref & V9X_D3D_RS690_STENCIL_BYTE;
+        state->stencil_mask = draw->stencil.mask & V9X_D3D_RS690_STENCIL_BYTE;
+        state->stencil_write_mask =
+            draw->stencil.write_mask & V9X_D3D_RS690_STENCIL_BYTE;
+        state->depth_bytes = depth_bytes;
         state->depth_offset = vram_base + draw->depth.offset;
         state->depth_pitch_bytes = draw->depth.pitch;
     }

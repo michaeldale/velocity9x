@@ -165,6 +165,7 @@
 #define V9X_RS690_RB3D_AARESOLVE_CTL    0x4e88ul
 #define V9X_RS690_ZB_CNTL               0x4f00ul
 #define V9X_RS690_ZB_ZSTENCILCNTL       0x4f04ul
+#define V9X_RS690_ZB_STENCILREFMASK     0x4f08ul
 #define V9X_RS690_ZB_FORMAT             0x4f10ul
 #define V9X_RS690_ZB_ZTOP               0x4f14ul
 #define V9X_RS690_RB3D_BW_CNTL          0x4f1cul
@@ -475,7 +476,7 @@ v9x_u32 v9x_rs690_mip_offset_aligned(v9x_u32 width, v9x_u32 height,
  * in the constant's range (|x| between 2^-63 and 2^64). */
 v9x_u32 v9x_rs690_float24(v9x_u32 ieee);
 
-/* Z16 only: the pitch in pixels a multiple of 32 (DEPTHPITCH's field is in
+/* Z16 and Z24S8 alike: the pitch in pixels a multiple of 32 (DEPTHPITCH's field is in
  * 13:2; 32 is Mesa's RS690 linear alignment for 16 bits, the 64 bytes the
  * texture unit measured to need), the offset 32-byte aligned. */
 #define V9X_RS690_DEPTH_PITCH_ALIGN     32ul
@@ -536,18 +537,48 @@ struct v9x_rs690_3d_state {
      * temp. */
     v9x_u32 fog;
     v9x_u32 fog_color;
+    /* The Z buffer's cell: 0 or 2 for Z16, 4 for Z24S8 (ZB_FORMAT's
+     * 24-bit integer Z with an 8-bit stencil, Mesa r300_reg.h). Where the
+     * stencil byte sits in the cell is a measurement, not a header's word
+     * (V9XRS3D Z24Test). */
+    v9x_u32 depth_bytes;
+    /* The stencil test, Z24S8 only, one-sided as Direct3D's DX6-8 stencil
+     * is (STENCIL_FRONT_BACK clear, Mesa's arrangement when two-sided is
+     * off). Function V9X_RS690_ZFUNC_*, ops V9X_RS690_STENCILOP_*, ref and
+     * masks 0-255. Usable with depth_enable clear: the buffer is bound for
+     * either. */
+    v9x_u32 stencil_enable;
+    v9x_u32 stencil_func;
+    v9x_u32 stencil_ref;
+    v9x_u32 stencil_mask;
+    v9x_u32 stencil_write_mask;
+    v9x_u32 stencil_fail;
+    v9x_u32 stencil_zfail;
+    v9x_u32 stencil_pass;
 };
+
+/* Stencil ops, ZB_ZSTENCILCNTL's R300_ZS_* encoding: Direct3D's
+ * D3DSTENCILOP less one (KEEP 1 ... DECR 8). */
+#define V9X_RS690_STENCILOP_KEEP        0ul
+#define V9X_RS690_STENCILOP_ZERO        1ul
+#define V9X_RS690_STENCILOP_REPLACE     2ul
+#define V9X_RS690_STENCILOP_INCRSAT     3ul
+#define V9X_RS690_STENCILOP_DECRSAT     4ul
+#define V9X_RS690_STENCILOP_INVERT      5ul
+#define V9X_RS690_STENCILOP_INCR        6ul
+#define V9X_RS690_STENCILOP_DECR        7ul
 
 /*
  * The whole state for TL-vertex drawing, after the init: the vertex
- * stream, the colour buffer and scissor, texturing on or off, Z16, blend,
- * alpha test and cull. The texture's offset is into the same frame buffer
+ * stream, the colour buffer and scissor, texturing on or off, Z16 or
+ * Z24S8 and its stencil, blend, alpha test and cull. The texture's offset is into the same frame buffer
  * as the target's (target.fb_gpu_base, target.fb_bytes), and so is the Z
  * buffer, whose rows are the target's height. Refused as the target and
- * texture builders refuse, and for an unknown Z or alpha function, blend
- * factor, cull, or texture alpha; a misaligned Z offset or pitch
- * (UNSUPPORTED); a Z pitch short of the target's row at two bytes a pixel,
- * a Z buffer past the frame buffer, or an alpha reference over 255
+ * texture builders refuse, and for an unknown Z, stencil or alpha function,
+ * stencil op, blend factor, cull, texture alpha or depth_bytes; a stencil
+ * on Z16; a misaligned Z offset or pitch (UNSUPPORTED); a Z pitch short of
+ * the target's row at the cell's bytes a pixel, a Z buffer past the frame
+ * buffer, or an alpha or stencil reference or mask over 255
  * (INVALID_ARGUMENT).
  */
 v9x_status v9x_rs690_build_3d_state(const struct v9x_rs690_3d_state *state,

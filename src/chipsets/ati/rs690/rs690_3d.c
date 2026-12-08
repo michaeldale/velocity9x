@@ -207,6 +207,21 @@
 #define V9X_RS690_Z_WRITE_ENABLE        0x00000004ul
 #define V9X_RS690_DEPTHPITCH_MASK       0x00003ffcul
 
+/* Z24S8 and the stencil (Mesa r300_reg.h): ZB_FORMAT
+ * DEPTHFORMAT_24BIT_INT_Z_8BIT_STENCIL (2); ZB_CNTL STENCIL_ENABLE (bit 0);
+ * ZB_ZSTENCILCNTL's front stencil function at 5:3, fail op 8:6, Z-pass op
+ * 11:9, Z-fail op 14:12; ZB_STENCILREFMASK's reference 7:0, compare mask
+ * 15:8, write mask 23:16. */
+#define V9X_RS690_DEPTHFORMAT_24BIT_S8  0x00000002ul
+#define V9X_RS690_STENCIL_ENABLE        0x00000001ul
+#define V9X_RS690_STENCIL_FUNC_SHIFT    3
+#define V9X_RS690_STENCIL_FAIL_SHIFT    6
+#define V9X_RS690_STENCIL_ZPASS_SHIFT   9
+#define V9X_RS690_STENCIL_ZFAIL_SHIFT   12
+#define V9X_RS690_STENCIL_MASK_SHIFT    8
+#define V9X_RS690_STENCIL_WMASK_SHIFT   16
+#define V9X_RS690_STENCIL_BYTE          0xfful
+
 /* RB3D_CBLEND/ABLEND: ALPHA_BLEND_ENABLE (bit 0) and READ_ENABLE (bit 2),
  * COMB_FCN_ADD_CLAMP (0 in 14:12), source factor at 21:16, destination at
  * 29:24. */
@@ -1003,14 +1018,31 @@ v9x_status v9x_rs690_build_3d_draw_textured(
     return V9X_STATUS_OK;
 }
 
-/* The checks of the state's own fields - Z, blend, alpha test, cull and
- * texture alpha - before anything is built. */
+/* The Z buffer's bytes a cell: 2 for Z16 (0 is Z16, as every state before
+ * Z24S8 left the field), 4 for Z24S8, 0 for anything else. */
+static v9x_u32 v9x_rs690_depth_cell(const struct v9x_rs690_3d_state *state)
+{
+    if (state->depth_bytes == 0ul || state->depth_bytes == 2ul) {
+        return 2ul;
+    }
+    if (state->depth_bytes == 4ul) {
+        return 4ul;
+    }
+    return 0ul;
+}
+
+/* The checks of the state's own fields - Z, stencil, blend, alpha test,
+ * cull and texture alpha - before anything is built. */
 static v9x_status v9x_rs690_check_state(const struct v9x_rs690_3d_state *state)
 {
     const struct v9x_rs690_3d_target *target = &state->target;
+    v9x_u32 cell = v9x_rs690_depth_cell(state);
     v9x_u32 depth_pixels;
     v9x_u32 depth_bytes;
 
+    if (cell == 0ul) {
+        return V9X_STATUS_UNSUPPORTED;
+    }
     if (state->textured != 0ul &&
         state->texture_alpha > V9X_RS690_TEXALPHA_MODULATE) {
         return V9X_STATUS_UNSUPPORTED;
@@ -1043,18 +1075,35 @@ static v9x_status v9x_rs690_check_state(const struct v9x_rs690_3d_state *state)
          state->scissor_bottom > target->height)) {
         return V9X_STATUS_UNSUPPORTED;
     }
-    if (state->depth_enable == 0ul) {
+
+    /* The stencil: Z24S8's alone, a known function and ops, byte-wide
+     * reference and masks. */
+    if (state->stencil_enable != 0ul) {
+        if (cell != 4ul || state->stencil_func > V9X_RS690_ZFUNC_ALWAYS ||
+            state->stencil_fail > V9X_RS690_STENCILOP_DECR ||
+            state->stencil_zfail > V9X_RS690_STENCILOP_DECR ||
+            state->stencil_pass > V9X_RS690_STENCILOP_DECR) {
+            return V9X_STATUS_UNSUPPORTED;
+        }
+        if (state->stencil_ref > V9X_RS690_STENCIL_BYTE ||
+            state->stencil_mask > V9X_RS690_STENCIL_BYTE ||
+            state->stencil_write_mask > V9X_RS690_STENCIL_BYTE) {
+            return V9X_STATUS_INVALID_ARGUMENT;
+        }
+    }
+    if (state->depth_enable == 0ul && state->stencil_enable == 0ul) {
         return V9X_STATUS_OK;
     }
 
-    /* Z16 under the target: aligned, a row at least as wide, every row in
-     * the frame buffer. */
-    if (state->depth_func > V9X_RS690_ZFUNC_ALWAYS ||
+    /* The Z buffer under the target: aligned, a row at least as wide,
+     * every row in the frame buffer. */
+    if ((state->depth_enable != 0ul &&
+         state->depth_func > V9X_RS690_ZFUNC_ALWAYS) ||
         state->depth_offset % V9X_RS690_DEPTH_OFFSET_ALIGN != 0ul ||
-        state->depth_pitch_bytes % 2ul != 0ul) {
+        state->depth_pitch_bytes % cell != 0ul) {
         return V9X_STATUS_UNSUPPORTED;
     }
-    depth_pixels = state->depth_pitch_bytes / 2ul;
+    depth_pixels = state->depth_pitch_bytes / cell;
     if (depth_pixels % V9X_RS690_DEPTH_PITCH_ALIGN != 0ul ||
         (depth_pixels & ~V9X_RS690_DEPTHPITCH_MASK) != 0ul) {
         return V9X_STATUS_UNSUPPORTED;
@@ -1128,19 +1177,43 @@ v9x_status v9x_rs690_build_3d_state(const struct v9x_rs690_3d_state *state,
     v9x_rs690_3d_add(list, V9X_RS690_VAP_VTE_CNTL,
                      V9X_RS690_VTE_WINDOW_COORDS);
 
-    /* Z16, linear, at the GPU address; the compare, and writes or not. */
-    if (state->depth_enable != 0ul) {
+    /* Z16 or Z24S8, linear, at the GPU address; the compare, writes or
+     * not, and the stencil test where asked. A Z16 state writes what it
+     * always wrote. */
+    if (state->depth_enable != 0ul || state->stencil_enable != 0ul) {
+        v9x_u32 cell = v9x_rs690_depth_cell(state);
+        v9x_u32 zstencil = state->depth_enable != 0ul ? state->depth_func
+                                                      : V9X_RS690_ZFUNC_ALWAYS;
+        v9x_u32 control = 0ul;
+
+        if (state->depth_enable != 0ul) {
+            control = V9X_RS690_Z_ENABLE |
+                      (state->depth_write != 0ul ? V9X_RS690_Z_WRITE_ENABLE
+                                                 : 0ul);
+        }
         v9x_rs690_3d_add(list, V9X_RS690_ZB_FORMAT,
-                         V9X_RS690_DEPTHFORMAT_16BIT);
+                         cell == 4ul ? V9X_RS690_DEPTHFORMAT_24BIT_S8
+                                     : V9X_RS690_DEPTHFORMAT_16BIT);
         v9x_rs690_3d_add(list, V9X_RS690_ZB_DEPTHOFFSET,
                          state->target.fb_gpu_base + state->depth_offset);
         v9x_rs690_3d_add(list, V9X_RS690_ZB_DEPTHPITCH,
-                         state->depth_pitch_bytes / 2ul);
-        v9x_rs690_3d_add(list, V9X_RS690_ZB_ZSTENCILCNTL, state->depth_func);
-        v9x_rs690_3d_add(list, V9X_RS690_ZB_CNTL,
-                         V9X_RS690_Z_ENABLE |
-                         (state->depth_write != 0ul ?
-                          V9X_RS690_Z_WRITE_ENABLE : 0ul));
+                         state->depth_pitch_bytes / cell);
+        if (state->stencil_enable != 0ul) {
+            zstencil |=
+                (state->stencil_func << V9X_RS690_STENCIL_FUNC_SHIFT) |
+                (state->stencil_fail << V9X_RS690_STENCIL_FAIL_SHIFT) |
+                (state->stencil_pass << V9X_RS690_STENCIL_ZPASS_SHIFT) |
+                (state->stencil_zfail << V9X_RS690_STENCIL_ZFAIL_SHIFT);
+            control |= V9X_RS690_STENCIL_ENABLE;
+            v9x_rs690_3d_add(list, V9X_RS690_ZB_STENCILREFMASK,
+                             state->stencil_ref |
+                             (state->stencil_mask <<
+                              V9X_RS690_STENCIL_MASK_SHIFT) |
+                             (state->stencil_write_mask <<
+                              V9X_RS690_STENCIL_WMASK_SHIFT));
+        }
+        v9x_rs690_3d_add(list, V9X_RS690_ZB_ZSTENCILCNTL, zstencil);
+        v9x_rs690_3d_add(list, V9X_RS690_ZB_CNTL, control);
     } else {
         v9x_rs690_3d_add(list, V9X_RS690_ZB_ZSTENCILCNTL, 0ul);
         v9x_rs690_3d_add(list, V9X_RS690_ZB_CNTL, 0ul);

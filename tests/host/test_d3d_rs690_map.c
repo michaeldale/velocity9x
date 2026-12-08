@@ -217,7 +217,15 @@ static void test_depth(void)
     draw.depth_write = 0ul;
     CHECK(map(&draw, 0, 2ul, &state) == V9X_D3D_RS690_REFUSE_NONE);
     CHECK(state.depth_write == 0ul);
-    CHECK(map(&draw, 0, 4ul, &state) == V9X_D3D_RS690_REFUSE_DEPTH_SURFACE);
+    CHECK(state.depth_bytes == 2ul);
+    /* Z24S8 (only the X600's HAL places one) maps with its cell size;
+     * a 3-byte cell is nothing this engine draws. */
+    draw.depth.pitch = 3200ul;
+    CHECK(map(&draw, 0, 4ul, &state) == V9X_D3D_RS690_REFUSE_NONE);
+    CHECK(state.depth_bytes == 4ul);
+    CHECK(state.depth_pitch_bytes == 3200ul);
+    CHECK(v9x_rs690_build_3d_state(&state, &list) == V9X_STATUS_OK);
+    CHECK(map(&draw, 0, 3ul, &state) == V9X_D3D_RS690_REFUSE_DEPTH_SURFACE);
 
     /* Enabled with nothing bound, or bound and disabled: no depth. */
     draw.depth.object = 0;
@@ -228,6 +236,70 @@ static void test_depth(void)
     draw.depth_enable = 0ul;
     CHECK(map(&draw, 0, 2ul, &state) == V9X_D3D_RS690_REFUSE_NONE);
     CHECK(state.depth_enable == 0ul);
+}
+
+/* The stencil: Direct3D's ops less one, its functions as Z's, the low
+ * byte of the reference and masks, on a bound Z24S8 with or without the
+ * depth test; refused on Z16, unbound, two-sided or with an unknown op. */
+static void test_stencil(void)
+{
+    V9X_R3D_DRAW draw;
+    struct v9x_rs690_3d_state state;
+    struct v9x_rs690_3d_list list;
+    v9x_u32 op;
+
+    base_draw(&draw);
+    base_depth(&draw);
+    draw.depth.pitch = 3200ul;
+    draw.stencil.enable = 1ul;
+    draw.stencil.func = V9X_R3D_CMP_EQUAL;
+    draw.stencil.ref = 0x1234ul;
+    draw.stencil.mask = 0xfffffff0ul;
+    draw.stencil.write_mask = 0x0000010ful;
+    draw.stencil.fail = V9X_R3D_STENCILOP_ZERO;
+    draw.stencil.zfail = V9X_R3D_STENCILOP_INCRSAT;
+    draw.stencil.pass = V9X_R3D_STENCILOP_DECR;
+    CHECK(map(&draw, 0, 4ul, &state) == V9X_D3D_RS690_REFUSE_NONE);
+    CHECK(state.stencil_enable == 1ul);
+    CHECK(state.stencil_func == V9X_RS690_ZFUNC_EQUAL);
+    CHECK(state.stencil_ref == 0x34ul);
+    CHECK(state.stencil_mask == 0xf0ul);
+    CHECK(state.stencil_write_mask == 0x0ful);
+    CHECK(state.stencil_fail == V9X_RS690_STENCILOP_ZERO);
+    CHECK(state.stencil_zfail == V9X_RS690_STENCILOP_INCRSAT);
+    CHECK(state.stencil_pass == V9X_RS690_STENCILOP_DECR);
+    CHECK(state.depth_bytes == 4ul);
+    CHECK(v9x_rs690_build_3d_state(&state, &list) == V9X_STATUS_OK);
+
+    for (op = V9X_R3D_STENCILOP_KEEP; op <= V9X_R3D_STENCILOP_DECR; ++op) {
+        draw.stencil.pass = op;
+        CHECK(map(&draw, 0, 4ul, &state) == V9X_D3D_RS690_REFUSE_NONE);
+        CHECK(state.stencil_pass == op - 1ul);
+    }
+
+    /* The depth test off: the buffer is still bound for the stencil. */
+    draw.depth_enable = 0ul;
+    CHECK(map(&draw, 0, 4ul, &state) == V9X_D3D_RS690_REFUSE_NONE);
+    CHECK(state.depth_enable == 0ul && state.stencil_enable == 1ul);
+    CHECK(state.depth_offset == BASE + 0x00300000ul);
+    CHECK(state.depth_pitch_bytes == 3200ul);
+    CHECK(v9x_rs690_build_3d_state(&state, &list) == V9X_STATUS_OK);
+    draw.depth_enable = 1ul;
+
+    CHECK(map(&draw, 0, 2ul, &state) == V9X_D3D_RS690_REFUSE_STENCIL);
+    draw.stencil.pass = 9ul;
+    CHECK(map(&draw, 0, 4ul, &state) == V9X_D3D_RS690_REFUSE_STENCIL);
+    draw.stencil.pass = 0ul;
+    CHECK(map(&draw, 0, 4ul, &state) == V9X_D3D_RS690_REFUSE_STENCIL);
+    draw.stencil.pass = V9X_R3D_STENCILOP_KEEP;
+    draw.stencil.func = 9ul;
+    CHECK(map(&draw, 0, 4ul, &state) == V9X_D3D_RS690_REFUSE_STENCIL);
+    draw.stencil.func = V9X_R3D_CMP_ALWAYS;
+    draw.stencil.two_sided = 1ul;
+    CHECK(map(&draw, 0, 4ul, &state) == V9X_D3D_RS690_REFUSE_STENCIL);
+    draw.stencil.two_sided = 0ul;
+    draw.depth.object = 0;
+    CHECK(map(&draw, 0, 4ul, &state) == V9X_D3D_RS690_REFUSE_STENCIL);
 }
 
 static void test_alpha_and_blend(void)
@@ -580,6 +652,7 @@ unsigned int v9x_run_d3d_rs690_map_tests(void)
     failures = 0u;
     test_target();
     test_depth();
+    test_stencil();
     test_alpha_and_blend();
     test_texture();
     test_full();

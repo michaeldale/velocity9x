@@ -57,7 +57,8 @@ typedef struct v9x_d3d_rs690_texture {
 #define V9X_D3D_RS690_REFUSE_DEPTH_FUNC      3ul
 #define V9X_D3D_RS690_REFUSE_BLEND           4ul
 #define V9X_D3D_RS690_REFUSE_ALPHA_FUNC      5ul
-#define V9X_D3D_RS690_REFUSE_DEPTH_SURFACE   6ul  /* not Z16 */
+#define V9X_D3D_RS690_REFUSE_DEPTH_SURFACE   6ul  /* neither Z16 nor
+                                                     Z24S8 */
 #define V9X_D3D_RS690_REFUSE_SHADE           7ul  /* neither flat nor
                                                      Gouraud */
 #define V9X_D3D_RS690_REFUSE_COLOR_KEY       8ul
@@ -78,6 +79,9 @@ typedef struct v9x_d3d_rs690_texture {
 #define V9X_D3D_RS690_REFUSE_OMITTED         17ul /* a class V9XTRACE
                                                    * -omit: asked to drop,
                                                    * measurement only */
+#define V9X_D3D_RS690_REFUSE_STENCIL         18ul /* no Z24S8 bound, an
+                                                     unknown function or
+                                                     op, or two-sided */
 
 /*
  * One draw's builder state. fb_gpu_base is the frame buffer's MC address

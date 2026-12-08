@@ -1171,6 +1171,94 @@ static void test_state(void)
     CHECK(v9x_rs690_build_3d_state(&state, 0) == V9X_STATUS_INVALID_ARGUMENT);
 }
 
+/* Z24S8 and the stencil: the format, the pitch in 4-byte pixels, the
+ * stencil fields of ZSTENCILCNTL and REFMASK, and the refusals. */
+static void test_state_z24(void)
+{
+    struct v9x_rs690_3d_state state;
+    struct v9x_rs690_3d_list list;
+
+    /* Z24S8 without a stencil: format 2, pitch 256 bytes = 64 pixels,
+     * no REFMASK write, ZB_CNTL Z and write only. */
+    base_state(&state);
+    state.depth_enable = 1ul;
+    state.depth_bytes = 4ul;
+    state.depth_pitch_bytes = 256ul;
+    CHECK(v9x_rs690_build_3d_state(&state, &list) == V9X_STATUS_OK);
+    CHECK(list_in_windows(&list));
+    CHECK(list_value(&list, V9X_RS690_ZB_FORMAT) == 0x00000002ul);
+    CHECK(list_value(&list, V9X_RS690_ZB_DEPTHPITCH) == 64ul);
+    CHECK(list_value(&list, V9X_RS690_ZB_ZSTENCILCNTL) == 0x00000001ul);
+    CHECK(list_value(&list, V9X_RS690_ZB_CNTL) == 0x00000006ul);
+    CHECK(list_value(&list, V9X_RS690_ZB_STENCILREFMASK) == 0xdeadbeeful);
+
+    /* Z16 with depth_bytes 2 is Z16 as before. */
+    state.depth_bytes = 2ul;
+    state.depth_pitch_bytes = 128ul;
+    CHECK(v9x_rs690_build_3d_state(&state, &list) == V9X_STATUS_OK);
+    CHECK(list_value(&list, V9X_RS690_ZB_FORMAT) == 0ul);
+    CHECK(list_value(&list, V9X_RS690_ZB_DEPTHPITCH) == 64ul);
+    state.depth_pitch_bytes = 256ul;
+
+    /* The stencil: EQUAL (3) at 5:3, fail ZERO (1) at 8:6, Z-pass INCR
+     * (6) at 11:9, Z-fail REPLACE (2) at 14:12, on LESS Z; ref 5, mask
+     * F0h, write mask 0Fh. */
+    state.depth_bytes = 4ul;
+    state.stencil_enable = 1ul;
+    state.stencil_func = V9X_RS690_ZFUNC_EQUAL;
+    state.stencil_fail = V9X_RS690_STENCILOP_ZERO;
+    state.stencil_pass = V9X_RS690_STENCILOP_INCR;
+    state.stencil_zfail = V9X_RS690_STENCILOP_REPLACE;
+    state.stencil_ref = 5ul;
+    state.stencil_mask = 0xf0ul;
+    state.stencil_write_mask = 0x0ful;
+    CHECK(v9x_rs690_build_3d_state(&state, &list) == V9X_STATUS_OK);
+    CHECK(list.count <= V9X_RS690_3D_WRITES);
+    CHECK(list_value(&list, V9X_RS690_ZB_ZSTENCILCNTL) ==
+          (1ul | (3ul << 3) | (1ul << 6) | (6ul << 9) | (2ul << 12)));
+    CHECK(list_value(&list, V9X_RS690_ZB_CNTL) == 0x00000007ul);
+    CHECK(list_value(&list, V9X_RS690_ZB_STENCILREFMASK) == 0x000ff005ul);
+
+    /* Stencil without Z: the buffer bound, Z's compare ALWAYS, ZB_CNTL
+     * the stencil bit alone. */
+    state.depth_enable = 0ul;
+    CHECK(v9x_rs690_build_3d_state(&state, &list) == V9X_STATUS_OK);
+    CHECK(list_value(&list, V9X_RS690_ZB_FORMAT) == 0x00000002ul);
+    CHECK(list_value(&list, V9X_RS690_ZB_DEPTHOFFSET) ==
+          RS690_FB_BASE + 0x01020000ul);
+    CHECK((list_value(&list, V9X_RS690_ZB_ZSTENCILCNTL) & 7ul) == 7ul);
+    CHECK(list_value(&list, V9X_RS690_ZB_CNTL) == 0x00000001ul);
+
+    /* Refusals: a stencil on Z16, an unknown op or function, a reference
+     * or mask past a byte, a cell size neither 2 nor 4, a Z24 pitch short
+     * of the target's row (64 pixels at 4 bytes is 256). */
+    state.depth_enable = 1ul;
+    state.depth_bytes = 2ul;
+    CHECK(v9x_rs690_build_3d_state(&state, &list) == V9X_STATUS_UNSUPPORTED);
+    state.depth_bytes = 4ul;
+    state.stencil_pass = 8ul;
+    CHECK(v9x_rs690_build_3d_state(&state, &list) == V9X_STATUS_UNSUPPORTED);
+    state.stencil_pass = V9X_RS690_STENCILOP_KEEP;
+    state.stencil_func = 8ul;
+    CHECK(v9x_rs690_build_3d_state(&state, &list) == V9X_STATUS_UNSUPPORTED);
+    state.stencil_func = V9X_RS690_ZFUNC_ALWAYS;
+    state.stencil_ref = 256ul;
+    CHECK(v9x_rs690_build_3d_state(&state, &list) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    state.stencil_ref = 0ul;
+    state.stencil_write_mask = 0x100ul;
+    CHECK(v9x_rs690_build_3d_state(&state, &list) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    state.stencil_write_mask = 0xfful;
+    state.depth_bytes = 3ul;
+    CHECK(v9x_rs690_build_3d_state(&state, &list) == V9X_STATUS_UNSUPPORTED);
+    state.depth_bytes = 4ul;
+    state.depth_pitch_bytes = 128ul;
+    state.target.width = 64ul;
+    CHECK(v9x_rs690_build_3d_state(&state, &list) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+}
+
 static void test_draw_tl(void)
 {
     v9x_u32 vertices[(V9X_RS690_3D_VERTICES_MAX + 1u) * 8u];
@@ -1244,6 +1332,7 @@ unsigned int v9x_run_rs690_3d_tests(void)
     test_texture();
     test_draw_textured();
     test_state();
+    test_state_z24();
     test_draw_tl();
     test_finish();
     return failures;

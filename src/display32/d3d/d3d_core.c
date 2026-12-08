@@ -671,6 +671,8 @@ static const V9X_D3D_ENGINE_OPS *v9x_d3d_selected_ops(v9x_u32 selection)
         return &v9x_d3d_engine_nv3;
     case V9X_D3D_SELECT_RS690:
         return &v9x_d3d_engine_rs690;
+    case V9X_D3D_SELECT_RS690_X600:
+        return &v9x_d3d_engine_rs690_x600;
     case V9X_D3D_SELECT_R600:
         return &v9x_d3d_engine_r6;
     case V9X_D3D_SELECT_NV50:
@@ -13553,7 +13555,8 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
         } else {
             name = "Velocity9x Radeon R7E";
         }
-    } else if (ops == &v9x_d3d_engine_rs690) {
+    } else if (ops == &v9x_d3d_engine_rs690 ||
+               ops == &v9x_d3d_engine_rs690_x600) {
         out->engine = V9X_R3D_ABI_ENGINE_RS690;
         /* The same engine on the X1300 (ATI_RV515, its state built by
          * rv515_3d.c), named by its engine type. */
@@ -13727,7 +13730,8 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
         out->hw_texture_size_max = ops->limits->texture_size_max;
         out->hw_texture_size_min = ops->limits->texture_size_min;
         out->hw_texture_shape = V9X_R3D_ABI_HWTEX_POW2;
-    } else if (ops == &v9x_d3d_engine_rs690) {
+    } else if (ops == &v9x_d3d_engine_rs690 ||
+               ops == &v9x_d3d_engine_rs690_x600) {
         /* The X1200's: power-of-two edges, 1 to 2048, all three formats,
          * placed by v9x_d3d_rs690_create_surface with 64-byte rows (the
          * V9XRS3D texture probes, docs\decisions\2026-11-05-rs690-texture-
