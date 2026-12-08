@@ -302,6 +302,98 @@ static void test_stencil(void)
     CHECK(map(&draw, 0, 4ul, &state) == V9X_D3D_RS690_REFUSE_STENCIL);
 }
 
+/* Two units: both samplers, both stages' render-interface ops, refused
+ * without resolved1, with a keyed texture under a colour key, or an op
+ * the builder has no program for. */
+static void test_two_units(void)
+{
+    static const float uv1[6] = { 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f };
+    V9X_R3D_DRAW draw;
+    V9X_D3D_RS690_TEXTURE resolved;
+    V9X_D3D_RS690_TEXTURE resolved1;
+    struct v9x_rs690_3d_state state;
+    struct v9x_rs690_3d_list list;
+    static int texture1_object;
+
+    base_draw(&draw);
+    base_texture(&draw, &resolved);
+    resolved1 = resolved;
+    resolved1.offset = 0x00400000ul;
+    resolved1.format = V9X_RS690_TEXFMT_ARGB8888;
+    resolved1.has_alpha = 1;
+    resolved1.pitch_bytes = 256ul;
+    draw.texture1 = draw.texture;
+    draw.texture1.object = &texture1_object;
+    draw.texture1.address = V9X_R3D_ADDRESS_CLAMP;
+    draw.texture1.min_filter = V9X_R3D_FILTER_LINEAR;
+    draw.texture1.mag_filter = V9X_R3D_FILTER_LINEAR;
+    draw.texcoords1 = uv1;
+    draw.texture.color_op = V9X_R3D_ABI_COLOROP_MODULATE;
+    draw.texture.alpha_op = V9X_R3D_ABI_ALPHAOP_FRAGMENT;
+    draw.texture1.color_op = V9X_R3D_COLOROP_ADD;
+    draw.texture1.alpha_op = V9X_R3D_ABI_ALPHAOP_MODULATE;
+
+    CHECK(v9x_d3d_rs690_map_draw2(&draw, &resolved, &resolved1, FB_BASE,
+                                  BASE, VRAM, 0ul, &state) ==
+          V9X_D3D_RS690_REFUSE_NONE);
+    CHECK(state.textured == 1ul && state.textured1 == 1ul);
+    CHECK(state.texture.combine == V9X_RS690_TEXCOMBINE_MODULATE);
+    CHECK(state.texture_alpha == V9X_RS690_TEXALPHA_DIFFUSE);
+    CHECK(state.texture1.combine == V9X_RS690_TEXCOMBINE_ADD);
+    CHECK(state.texture1_alpha == V9X_RS690_TEXALPHA_MODULATE);
+    CHECK(state.texture1.offset == BASE + 0x00400000ul);
+    CHECK(state.texture1.format == V9X_RS690_TEXFMT_ARGB8888);
+    CHECK(state.texture1.filter == V9X_RS690_TEXFILTER_LINEAR);
+    CHECK(state.texture1.address == V9X_RS690_TEXADDR_CLAMP);
+    CHECK(state.texture.offset == BASE + 0x00200000ul);
+    CHECK(v9x_rs690_build_3d_state(&state, &list) == V9X_STATUS_OK);
+
+    /* REPLACE and DECALALPHA, and the alpha passed on. */
+    draw.texture.color_op = V9X_R3D_ABI_COLOROP_REPLACE;
+    draw.texture1.color_op = V9X_R3D_ABI_COLOROP_DECALALPHA;
+    draw.texture1.alpha_op = V9X_R3D_ABI_ALPHAOP_FRAGMENT;
+    CHECK(v9x_d3d_rs690_map_draw2(&draw, &resolved, &resolved1, FB_BASE,
+                                  BASE, VRAM, 0ul, &state) ==
+          V9X_D3D_RS690_REFUSE_NONE);
+    CHECK(state.texture.combine == V9X_RS690_TEXCOMBINE_REPLACE);
+    CHECK(state.texture1.combine == V9X_RS690_TEXCOMBINE_DECALALPHA);
+    CHECK(state.texture1_alpha == V9X_RS690_TEXALPHA_DIFFUSE);
+
+    /* Without resolved1 (the X1200, X1300) and through the one-unit
+     * entry: refused as before. */
+    CHECK(v9x_d3d_rs690_map_draw2(&draw, &resolved, 0, FB_BASE, BASE, VRAM,
+                                  0ul, &state) ==
+          V9X_D3D_RS690_REFUSE_EXPLICIT);
+    CHECK(map(&draw, &resolved, 0ul, &state) ==
+          V9X_D3D_RS690_REFUSE_EXPLICIT);
+
+    /* An op with no program (MODULATE2X), an unknown alpha op. */
+    draw.texture1.color_op = V9X_R3D_COLOROP_MODULATE2X;
+    CHECK(v9x_d3d_rs690_map_draw2(&draw, &resolved, &resolved1, FB_BASE,
+                                  BASE, VRAM, 0ul, &state) ==
+          V9X_D3D_RS690_REFUSE_TEXTURE_OP);
+    draw.texture1.color_op = V9X_R3D_ABI_COLOROP_MODULATE;
+    draw.texture1.alpha_op = 99ul;
+    CHECK(v9x_d3d_rs690_map_draw2(&draw, &resolved, &resolved1, FB_BASE,
+                                  BASE, VRAM, 0ul, &state) ==
+          V9X_D3D_RS690_REFUSE_TEXTURE_OP);
+    draw.texture1.alpha_op = V9X_R3D_ABI_ALPHAOP_REPLACE;
+
+    /* A keyed second texture under a colour key. */
+    draw.color_key_enable = 1ul;
+    resolved1.has_key = 1;
+    CHECK(v9x_d3d_rs690_map_draw2(&draw, &resolved, &resolved1, FB_BASE,
+                                  BASE, VRAM, 0ul, &state) ==
+          V9X_D3D_RS690_REFUSE_COLOR_KEY);
+    resolved1.has_key = 0;
+
+    /* A second texture the builder cannot sample. */
+    resolved1.format = V9X_D3D_RS690_TEXTURE_UNKNOWN;
+    CHECK(v9x_d3d_rs690_map_draw2(&draw, &resolved, &resolved1, FB_BASE,
+                                  BASE, VRAM, 0ul, &state) ==
+          V9X_D3D_RS690_REFUSE_TEXTURE_FORMAT);
+}
+
 static void test_alpha_and_blend(void)
 {
     V9X_R3D_DRAW draw;
@@ -653,6 +745,7 @@ unsigned int v9x_run_d3d_rs690_map_tests(void)
     test_target();
     test_depth();
     test_stencil();
+    test_two_units();
     test_alpha_and_blend();
     test_texture();
     test_full();

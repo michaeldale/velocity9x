@@ -758,18 +758,24 @@ v9x_status v9x_rs690_build_3d_draw(v9x_u32 primitive,
 /* with_program: the TL state builder follows with its own shader, so the
  * combines only it can build (ADD, DECALALPHA) are taken; their words here
  * are MODULATE's and are overwritten. */
-static v9x_status v9x_rs690_add_texture(v9x_u32 fb_gpu_base, v9x_u32 fb_bytes,
-                                        const struct v9x_rs690_3d_texture *texture,
-                                        int with_program,
-                                        struct v9x_rs690_3d_list *list)
+/* What the checks of one texture unit work out for its writes. */
+struct v9x_rs690_unit {
+    v9x_u32 bytes_per_texel;
+    v9x_u32 card_format;
+    v9x_u32 filter;
+    v9x_u32 max_level;
+};
+
+/* One unit's texture, checked: a known format, filter and addressing, a
+ * mip chain that fits, rows on the chip's alignment, and all of it in the
+ * frame buffer. Nothing is written. */
+static v9x_status v9x_rs690_check_unit(v9x_u32 fb_gpu_base, v9x_u32 fb_bytes,
+                                       const struct v9x_rs690_3d_texture *texture,
+                                       struct v9x_rs690_unit *unit)
 {
     v9x_u32 bytes_per_texel;
     v9x_u32 card_format;
     v9x_u32 filter;
-    v9x_u32 rgb_addr;
-    v9x_u32 rgb_inst;
-    v9x_u32 alpha_addr;
-    v9x_u32 alpha_inst;
     v9x_u32 texture_bytes;
     v9x_u32 row_align;
     v9x_u32 max_level = 0ul;
@@ -826,22 +832,6 @@ static v9x_status v9x_rs690_add_texture(v9x_u32 fb_gpu_base, v9x_u32 fb_bytes,
             max_level = texture->levels - 1ul;
         }
     }
-    if (texture->combine == V9X_RS690_TEXCOMBINE_REPLACE) {
-        rgb_addr = V9X_RS690_ALU_RGB_ADDR_OUT;
-        rgb_inst = V9X_RS690_ALU_RGB_MOV;
-        alpha_addr = V9X_RS690_ALU_ALPHA_ADDR_OUT;
-        alpha_inst = V9X_RS690_ALU_ALPHA_MOV;
-    } else if (texture->combine == V9X_RS690_TEXCOMBINE_MODULATE ||
-               (with_program &&
-                (texture->combine == V9X_RS690_TEXCOMBINE_ADD ||
-                 texture->combine == V9X_RS690_TEXCOMBINE_DECALALPHA))) {
-        rgb_addr = V9X_RS690_ALU_RGB_ADDR_OUT | V9X_RS690_ALU_ADDR1_TEMP1;
-        rgb_inst = V9X_RS690_ALU_RGB_MUL;
-        alpha_addr = V9X_RS690_ALU_ALPHA_ADDR_OUT | V9X_RS690_ALU_ADDR1_TEMP1;
-        alpha_inst = V9X_RS690_ALU_ALPHA_MUL;
-    } else {
-        return V9X_STATUS_UNSUPPORTED;
-    }
     /* Rows step by the chip's alignment: the RS690's 64 bytes unless the
      * caller (rv515_3d.c) names another power of two. */
     row_align = texture->row_align == 0ul ? V9X_RS690_TEX_PITCH_ALIGN :
@@ -884,6 +874,79 @@ static v9x_status v9x_rs690_add_texture(v9x_u32 fb_gpu_base, v9x_u32 fb_bytes,
         fb_bytes - 1ul > 0xfffffffful - fb_gpu_base) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
+    unit->bytes_per_texel = bytes_per_texel;
+    unit->card_format = card_format;
+    unit->filter = filter;
+    unit->max_level = max_level;
+    return V9X_STATUS_OK;
+}
+
+/* TX_FILTER0's unit field (31:28), as R300TextureSetup sets it. */
+#define V9X_RS690_TX_ID_SHIFT           28
+
+/* Unit n's registers, in R300TextureSetup's order: no tiling, border
+ * colour 0, the chroma key where asked. */
+static void v9x_rs690_add_unit(v9x_u32 fb_gpu_base,
+                               const struct v9x_rs690_3d_texture *texture,
+                               const struct v9x_rs690_unit *unit,
+                               v9x_u32 index, struct v9x_rs690_3d_list *list)
+{
+    v9x_u32 step = index * V9X_RS690_TX_UNIT_STRIDE;
+
+    v9x_rs690_3d_add(list, V9X_RS690_TX_FILTER0_0 + step,
+                     unit->filter | (index << V9X_RS690_TX_ID_SHIFT));
+    v9x_rs690_3d_add(list, V9X_RS690_TX_FILTER1_0 + step, 0ul);
+    v9x_rs690_3d_add(list, V9X_RS690_TX_FORMAT0_0 + step,
+                     (texture->width - 1ul) |
+                     ((texture->height - 1ul) << V9X_RS690_TXHEIGHT_SHIFT) |
+                     (unit->max_level << V9X_RS690_TX_MAX_LEVEL_SHIFT) |
+                     (unit->max_level == 0ul ? V9X_RS690_TXPITCH_EN : 0ul));
+    v9x_rs690_3d_add(list, V9X_RS690_TX_FORMAT1_0 + step, unit->card_format);
+    v9x_rs690_3d_add(list, V9X_RS690_TX_FORMAT2_0 + step,
+                     texture->pitch_bytes / unit->bytes_per_texel - 1ul);
+    v9x_rs690_3d_add(list, V9X_RS690_TX_OFFSET_0 + step,
+                     fb_gpu_base + texture->offset);
+    v9x_rs690_3d_add(list, V9X_RS690_TX_BORDER_COLOR_0 + step, 0ul);
+    if (texture->chroma_mode != V9X_RS690_CHROMA_DISABLE) {
+        v9x_rs690_3d_add(list, V9X_RS690_TX_FILTER1_0 + step,
+                         texture->chroma_mode);
+        v9x_rs690_3d_add(list, V9X_RS690_TX_CHROMA_KEY_0 + step,
+                         texture->chroma_key);
+    }
+}
+
+static v9x_status v9x_rs690_add_texture(v9x_u32 fb_gpu_base, v9x_u32 fb_bytes,
+                                        const struct v9x_rs690_3d_texture *texture,
+                                        int with_program,
+                                        struct v9x_rs690_3d_list *list)
+{
+    struct v9x_rs690_unit unit;
+    v9x_status status;
+    v9x_u32 rgb_addr;
+    v9x_u32 rgb_inst;
+    v9x_u32 alpha_addr;
+    v9x_u32 alpha_inst;
+
+    if (texture->combine == V9X_RS690_TEXCOMBINE_REPLACE) {
+        rgb_addr = V9X_RS690_ALU_RGB_ADDR_OUT;
+        rgb_inst = V9X_RS690_ALU_RGB_MOV;
+        alpha_addr = V9X_RS690_ALU_ALPHA_ADDR_OUT;
+        alpha_inst = V9X_RS690_ALU_ALPHA_MOV;
+    } else if (texture->combine == V9X_RS690_TEXCOMBINE_MODULATE ||
+               (with_program &&
+                (texture->combine == V9X_RS690_TEXCOMBINE_ADD ||
+                 texture->combine == V9X_RS690_TEXCOMBINE_DECALALPHA))) {
+        rgb_addr = V9X_RS690_ALU_RGB_ADDR_OUT | V9X_RS690_ALU_ADDR1_TEMP1;
+        rgb_inst = V9X_RS690_ALU_RGB_MUL;
+        alpha_addr = V9X_RS690_ALU_ALPHA_ADDR_OUT | V9X_RS690_ALU_ADDR1_TEMP1;
+        alpha_inst = V9X_RS690_ALU_ALPHA_MUL;
+    } else {
+        return V9X_STATUS_UNSUPPORTED;
+    }
+    status = v9x_rs690_check_unit(fb_gpu_base, fb_bytes, texture, &unit);
+    if (status != V9X_STATUS_OK) {
+        return status;
+    }
 
     /* The vertex gains texture 0 after the colour; the colour stream is no
      * longer the last. */
@@ -907,27 +970,9 @@ static v9x_status v9x_rs690_add_texture(v9x_u32 fb_gpu_base, v9x_u32 fb_bytes,
     v9x_rs690_3d_add(list, V9X_RS690_RS_INST_0,
                      V9X_RS690_RS_INST_TEX0 | V9X_RS690_RS_INST_COLOR0_TEMP1);
 
-    /* Unit 0, in R300TextureSetup's order, then the cache invalidate and
-     * the enable as R300PrepareComposite writes them. No mipmaps, no
-     * tiling, border colour 0. */
-    v9x_rs690_3d_add(list, V9X_RS690_TX_FILTER0_0, filter);
-    v9x_rs690_3d_add(list, V9X_RS690_TX_FILTER1_0, 0ul);
-    v9x_rs690_3d_add(list, V9X_RS690_TX_FORMAT0_0,
-                     (texture->width - 1ul) |
-                     ((texture->height - 1ul) << V9X_RS690_TXHEIGHT_SHIFT) |
-                     (max_level << V9X_RS690_TX_MAX_LEVEL_SHIFT) |
-                     (max_level == 0ul ? V9X_RS690_TXPITCH_EN : 0ul));
-    v9x_rs690_3d_add(list, V9X_RS690_TX_FORMAT1_0, card_format);
-    v9x_rs690_3d_add(list, V9X_RS690_TX_FORMAT2_0,
-                     texture->pitch_bytes / bytes_per_texel - 1ul);
-    v9x_rs690_3d_add(list, V9X_RS690_TX_OFFSET_0,
-                     fb_gpu_base + texture->offset);
-    v9x_rs690_3d_add(list, V9X_RS690_TX_BORDER_COLOR_0, 0ul);
-    if (texture->chroma_mode != V9X_RS690_CHROMA_DISABLE) {
-        v9x_rs690_3d_add(list, V9X_RS690_TX_FILTER1_0, texture->chroma_mode);
-        v9x_rs690_3d_add(list, V9X_RS690_TX_CHROMA_KEY_0,
-                         texture->chroma_key);
-    }
+    /* Unit 0, then the cache invalidate and the enable as
+     * R300PrepareComposite writes them. */
+    v9x_rs690_add_unit(fb_gpu_base, texture, &unit, 0ul, list);
     v9x_rs690_3d_add(list, V9X_RS690_TX_INVALTAGS, 0ul);
     v9x_rs690_3d_add(list, V9X_RS690_TX_ENABLE, V9X_RS690_TEX_0_ENABLE);
 
@@ -1043,6 +1088,16 @@ static v9x_status v9x_rs690_check_state(const struct v9x_rs690_3d_state *state)
     if (cell == 0ul) {
         return V9X_STATUS_UNSUPPORTED;
     }
+    /* A second stage: after a first, a known combine and alpha, and no
+     * chroma key on either unit. */
+    if (state->textured1 != 0ul &&
+        (state->textured == 0ul ||
+         state->texture1.combine > V9X_RS690_TEXCOMBINE_DECALALPHA ||
+         state->texture1_alpha > V9X_RS690_TEXALPHA_MODULATE ||
+         state->texture.chroma_mode != V9X_RS690_CHROMA_DISABLE ||
+         state->texture1.chroma_mode != V9X_RS690_CHROMA_DISABLE)) {
+        return V9X_STATUS_UNSUPPORTED;
+    }
     if (state->textured != 0ul &&
         state->texture_alpha > V9X_RS690_TEXALPHA_MODULATE) {
         return V9X_STATUS_UNSUPPORTED;
@@ -1121,6 +1176,10 @@ static v9x_status v9x_rs690_check_state(const struct v9x_rs690_3d_state *state)
 
 static void v9x_rs690_add_shader(const struct v9x_rs690_3d_state *state,
                                  struct v9x_rs690_3d_list *list);
+static void v9x_rs690_add_fog_colour(const struct v9x_rs690_3d_state *state,
+                                     struct v9x_rs690_3d_list *list);
+static v9x_status v9x_rs690_add_stage1(const struct v9x_rs690_3d_state *state,
+                                       struct v9x_rs690_3d_list *list);
 
 v9x_status v9x_rs690_build_3d_state(const struct v9x_rs690_3d_state *state,
                                     struct v9x_rs690_3d_list *list)
@@ -1274,6 +1333,15 @@ v9x_status v9x_rs690_build_3d_state(const struct v9x_rs690_3d_state *state,
                          (state->textured != 0ul ?
                           V9X_RS690_RS_COUNT_ST : 0ul));
         v9x_rs690_3d_add(list, V9X_RS690_RS_INST_COUNT, 1ul);
+    }
+    if (state->textured1 != 0ul) {
+        status = v9x_rs690_add_stage1(state, list);
+        if (status != V9X_STATUS_OK) {
+            return status;
+        }
+        v9x_rs690_3d_add(list, V9X_RS690_VAP_VTX_SIZE,
+                         V9X_RS690_TL2_VERTEX_DWORDS);
+        return V9X_STATUS_OK;
     }
     v9x_rs690_add_shader(state, list);
 
@@ -1595,7 +1663,13 @@ static void v9x_rs690_add_shader(const struct v9x_rs690_3d_state *state,
     if (state->fog == 0ul) {
         return;
     }
+    v9x_rs690_add_fog_colour(state, list);
+}
 
+/* The fog colour into shader constant 0, float24 per channel. */
+static void v9x_rs690_add_fog_colour(const struct v9x_rs690_3d_state *state,
+                                     struct v9x_rs690_3d_list *list)
+{
     v9x_rs690_3d_add(list, V9X_RS690_US_ALU_CONST_R_0,
                      v9x_rs690_float24(v9x_rs690_float_ratio(
                          (state->fog_color >> 16) & 0xfful,
@@ -1608,6 +1682,330 @@ static void v9x_rs690_add_shader(const struct v9x_rs690_3d_state *state,
                      v9x_rs690_float24(v9x_rs690_float_ratio(
                          state->fog_color & 0xfful, V9X_RS690_CHANNEL_MAX)));
     v9x_rs690_3d_add(list, V9X_RS690_US_ALU_CONST_A_0, 0ul);
+}
+
+/*
+ * Two texture stages (V9X_RS690_TL2_VERTEX_DWORDS vertices). The stream
+ * gains texture 1, FLOAT_2 into slot 7, signed and last; texture 0's
+ * stream is no longer last. VSM_VTX_ASSM's TC1 (Mesa R300_INPUT_CNTL_TC1)
+ * and two components for texture 1 in OUTPUT_VTX_FMT_1 (3 bits a
+ * texture). The rasterizer: interpolator 1 takes texture coordinates from
+ * component 2 (R300PrepareComposite's mask, RS_IP_TEX_PTR_2) and colour 1
+ * when it is used; instruction 0 writes texture 0 to temp 0 and the
+ * diffuse to temp 2, instruction 1 texture 1 to temp 1 (RS_INST_TEX1, the
+ * init's value) and the specular to temp 3. Four texture components.
+ * The shader's second load is LD temp 1 from temp 1 with unit 1 (TEX_ID
+ * 14:11, DST_ADDR 10:6, SRC_ADDR 5:0); its texture code size is counted
+ * in US_CODE_OFFSET and counted less one in US_CODE_ADDR_3 (TEX_SIZE
+ * 21:17), as the ALU sizes are.
+ */
+#define V9X_RS690_STREAMS_TL_SPECULAR_TEX0_MORE 0x46018304ul
+#define V9X_RS690_STREAM_TL_TEX1_LAST   0x00006701ul
+#define V9X_RS690_VSM_TC1               0x00000800ul
+#define V9X_RS690_OUT_VTX_TEX01_ST      0x00000012ul
+#define V9X_RS690_RS_IP_TEX1            (V9X_RS690_RS_IP_TEX_ST01 | \
+                                         V9X_RS690_RS_IP_TEX_PTR_2)
+#define V9X_RS690_RS_COUNT_ST2          0x00000004ul
+#define V9X_RS690_RS_COUNT_ONE_COLOR_HIRES 0x00040080ul
+#define V9X_RS690_TEX_1_ENABLE          0x00000002ul
+#define V9X_RS690_TEX_LD_1_FROM_1       0x00008841ul
+#define V9X_RS690_US_TEX_CODE_SIZE_SHIFT 18
+#define V9X_RS690_US_TEX_SIZE_SHIFT     17
+/* The two-stage program's temps: the texels, the diffuse, the specular;
+ * the result after them; a scratch temp after that. */
+#define V9X_RS690_T2_TEXEL0             0ul
+#define V9X_RS690_T2_TEXEL1             1ul
+#define V9X_RS690_T2_DIFFUSE            2ul
+#define V9X_RS690_T2_SPECULAR           3ul
+#define V9X_RS690_T2_ALU_MAX            8u
+
+struct v9x_rs690_program2 {
+    struct v9x_rs690_alu alu[V9X_RS690_T2_ALU_MAX];
+    v9x_u32 count;
+};
+
+/* One instruction: RGB from rgb_sources into the RGB of temp rgb_dest,
+ * the alpha unit's from alpha_sources into the alpha of alpha_dest, or
+ * idle (no mask) when alpha_dest is V9X_RS690_T2_NO_ALPHA. */
+#define V9X_RS690_T2_NO_ALPHA           0xfffffffful
+
+static void v9x_rs690_t2_step(struct v9x_rs690_program2 *program,
+                              v9x_u32 rgb_sources, v9x_u32 rgb_dest,
+                              v9x_u32 rgb_inst, v9x_u32 alpha_sources,
+                              v9x_u32 alpha_dest, v9x_u32 alpha_inst)
+{
+    struct v9x_rs690_alu *alu;
+
+    if (program->count >= V9X_RS690_T2_ALU_MAX) {
+        return;
+    }
+    alu = &program->alu[program->count++];
+    alu->rgb_addr = rgb_sources | V9X_RS690_ALU_RGB_WMASK_XYZ |
+                    (rgb_dest << V9X_RS690_ALU_ADDRD_SHIFT);
+    alu->rgb_inst = rgb_inst;
+    if (alpha_dest == V9X_RS690_T2_NO_ALPHA) {
+        alu->alpha_addr = alpha_sources;
+        alu->alpha_inst = V9X_RS690_ALU_ALPHA_NOP;
+    } else {
+        alu->alpha_addr = alpha_sources | V9X_RS690_ALU_ALPHA_WMASK_A |
+                          (alpha_dest << V9X_RS690_ALU_ADDRD_SHIFT);
+        alu->alpha_inst = alpha_inst;
+    }
+}
+
+/* A stage's alpha into result: the texel's, the input's (the diffuse for
+ * stage 0, stage 0's result for stage 1), or their product; SAME follows
+ * the colour combine as on one stage. Returns the alpha unit's sources
+ * and instruction. */
+static void v9x_rs690_t2_alpha(v9x_u32 alpha, v9x_u32 combine, v9x_u32 texel,
+                               v9x_u32 input, v9x_u32 *sources,
+                               v9x_u32 *inst)
+{
+    if (alpha == V9X_RS690_TEXALPHA_SAME) {
+        alpha = combine == V9X_RS690_TEXCOMBINE_REPLACE ?
+                V9X_RS690_TEXALPHA_TEXEL :
+                combine == V9X_RS690_TEXCOMBINE_MODULATE ?
+                V9X_RS690_TEXALPHA_MODULATE : V9X_RS690_TEXALPHA_DIFFUSE;
+    }
+    if (alpha == V9X_RS690_TEXALPHA_TEXEL) {
+        *sources = v9x_rs690_sources(texel, 0ul, 0ul);
+        *inst = V9X_RS690_ALU_ALPHA_MOV;
+    } else if (alpha == V9X_RS690_TEXALPHA_MODULATE) {
+        *sources = v9x_rs690_sources(texel, input, 0ul);
+        *inst = V9X_RS690_ALU_ALPHA_MUL;
+    } else {
+        *sources = v9x_rs690_sources(input, 0ul, 0ul);
+        *inst = V9X_RS690_ALU_ALPHA_MOV;
+    }
+}
+
+/* One stage's colour combine of texel with input into result, and its
+ * alpha, in one instruction or (DECALALPHA) two: (texel - input)
+ * unclamped into scratch, then scratch * texel.a + input. texel.a reaches
+ * the RGB unit as SRC1_AAA, the alpha unit's source 1, as the one-stage
+ * DECALALPHA reads it. */
+static void v9x_rs690_t2_stage(struct v9x_rs690_program2 *program,
+                               v9x_u32 combine, v9x_u32 alpha,
+                               v9x_u32 texel, v9x_u32 input, v9x_u32 result,
+                               v9x_u32 scratch)
+{
+    v9x_u32 alpha_sources;
+    v9x_u32 alpha_inst;
+
+    v9x_rs690_t2_alpha(alpha, combine, texel, input, &alpha_sources,
+                       &alpha_inst);
+    if (combine == V9X_RS690_TEXCOMBINE_REPLACE) {
+        v9x_rs690_t2_step(program, v9x_rs690_sources(texel, 0ul, 0ul), result,
+                          V9X_RS690_ALU_RGB_MOV, alpha_sources, result,
+                          alpha_inst);
+    } else if (combine == V9X_RS690_TEXCOMBINE_MODULATE) {
+        v9x_rs690_t2_step(program, v9x_rs690_sources(texel, input, 0ul),
+                          result,
+                          v9x_rs690_mad(V9X_RS690_SEL_SRC0_RGB,
+                                        V9X_RS690_SEL_SRC1_RGB,
+                                        V9X_RS690_SEL_ZERO,
+                                        V9X_RS690_ALU_CLAMP),
+                          alpha_sources, result, alpha_inst);
+    } else if (combine == V9X_RS690_TEXCOMBINE_ADD) {
+        v9x_rs690_t2_step(program, v9x_rs690_sources(texel, input, 0ul),
+                          result,
+                          v9x_rs690_mad(V9X_RS690_SEL_SRC0_RGB,
+                                        V9X_RS690_SEL_ONE,
+                                        V9X_RS690_SEL_SRC1_RGB,
+                                        V9X_RS690_ALU_CLAMP),
+                          alpha_sources, result, alpha_inst);
+    } else {
+        v9x_rs690_t2_step(program, v9x_rs690_sources(texel, input, 0ul),
+                          scratch,
+                          v9x_rs690_mad(V9X_RS690_SEL_SRC0_RGB,
+                                        V9X_RS690_SEL_ONE,
+                                        V9X_RS690_SEL_SRC1_RGB,
+                                        V9X_RS690_ALU_NEG_C),
+                          alpha_sources, result, alpha_inst);
+        v9x_rs690_t2_step(program, v9x_rs690_sources(scratch, input, 0ul),
+                          result,
+                          v9x_rs690_mad(V9X_RS690_SEL_SRC0_RGB,
+                                        V9X_RS690_SEL_SRC1_AAA,
+                                        V9X_RS690_SEL_SRC1_RGB,
+                                        V9X_RS690_ALU_CLAMP),
+                          v9x_rs690_sources(scratch, texel, 0ul),
+                          V9X_RS690_T2_NO_ALPHA, 0ul);
+    }
+}
+
+/*
+ * The two-stage state over the one-stage state build_3d_state wrote:
+ * unit 1, the stream, the rasterizer and the program. Stage 0 combines
+ * texel 0 with the diffuse into the result temp, stage 1 texel 1 with
+ * that; then the specular add and fog as on one stage; a last MOV writes
+ * the result out. The stage combines are the one-stage program's MADs;
+ * the operand arrangement is new and measured by V9XRS3D's TwoStage tests.
+ */
+static v9x_status v9x_rs690_add_stage1(const struct v9x_rs690_3d_state *state,
+                                       struct v9x_rs690_3d_list *list)
+{
+    struct v9x_rs690_unit unit;
+    struct v9x_rs690_program2 program;
+    v9x_status status;
+    v9x_u32 side_used = state->specular != 0ul || state->fog != 0ul;
+    v9x_u32 result = side_used ? V9X_RS690_T2_SPECULAR + 1ul
+                               : V9X_RS690_T2_DIFFUSE + 1ul;
+    v9x_u32 scratch = result + 1ul;
+    v9x_u32 highest = result;
+    v9x_u32 index;
+
+    status = v9x_rs690_check_unit(state->target.fb_gpu_base,
+                                  state->target.fb_bytes, &state->texture1,
+                                  &unit);
+    if (status != V9X_STATUS_OK) {
+        return status;
+    }
+    v9x_rs690_add_unit(state->target.fb_gpu_base, &state->texture1, &unit,
+                       1ul, list);
+    v9x_rs690_3d_add(list, V9X_RS690_TX_INVALTAGS, 0ul);
+    v9x_rs690_3d_add(list, V9X_RS690_TX_ENABLE,
+                     V9X_RS690_TEX_0_ENABLE | V9X_RS690_TEX_1_ENABLE);
+
+    /* The stream: texture 1 after texture 0. */
+    v9x_rs690_3d_add(list, V9X_RS690_VAP_PROG_STREAM_CNTL_1,
+                     V9X_RS690_STREAMS_TL_SPECULAR_TEX0_MORE);
+    v9x_rs690_3d_add(list, V9X_RS690_VAP_PROG_STREAM_CNTL_2,
+                     V9X_RS690_STREAM_TL_TEX1_LAST);
+    v9x_rs690_3d_add(list, V9X_RS690_VAP_PROG_STREAM_CNTL_EXT_2,
+                     V9X_RS690_STREAM_SWIZZLE_XYZW);
+    v9x_rs690_3d_add(list, V9X_RS690_VAP_VSM_VTX_ASSM,
+                     V9X_RS690_VSM_POS_COLOR | V9X_RS690_VSM_TC0 |
+                     V9X_RS690_VSM_TC1);
+    v9x_rs690_3d_add(list, V9X_RS690_VAP_OUTPUT_VTX_FMT_1,
+                     V9X_RS690_OUT_VTX_TEX01_ST);
+
+    /* The rasterizer. */
+    v9x_rs690_3d_add(list, V9X_RS690_RS_IP_0, V9X_RS690_RS_IP_TEX_ST01);
+    v9x_rs690_3d_add(list, V9X_RS690_RS_IP_1,
+                     V9X_RS690_RS_IP_TEX1 |
+                     (side_used ? V9X_RS690_RS_IP_COLOR1 : 0ul));
+    v9x_rs690_3d_add(list, V9X_RS690_RS_COUNT,
+                     V9X_RS690_RS_COUNT_ST2 |
+                     (side_used ? V9X_RS690_RS_COUNT_TWO_COLORS
+                                : V9X_RS690_RS_COUNT_ONE_COLOR_HIRES));
+    v9x_rs690_3d_add(list, V9X_RS690_RS_INST_COUNT, 1ul);
+    v9x_rs690_3d_add(list, V9X_RS690_RS_INST_0,
+                     V9X_RS690_RS_INST_TEX0 | V9X_RS690_RS_INST_COLOR0_TEMP0 |
+                     (V9X_RS690_T2_DIFFUSE <<
+                      V9X_RS690_RS_INST_COL_ADDR_SHIFT));
+    v9x_rs690_3d_add(list, V9X_RS690_RS_INST_1,
+                     V9X_RS690_RS_INST_TEX1 |
+                     (side_used ? V9X_RS690_RS_INST_COLOR1 |
+                                  (V9X_RS690_T2_SPECULAR <<
+                                   V9X_RS690_RS_INST_COL_ADDR_SHIFT)
+                                : 0ul));
+
+    /* The program. */
+    program.count = 0ul;
+    v9x_rs690_t2_stage(&program, state->texture.combine, state->texture_alpha,
+                       V9X_RS690_T2_TEXEL0, V9X_RS690_T2_DIFFUSE, result,
+                       result);
+    v9x_rs690_t2_stage(&program, state->texture1.combine,
+                       state->texture1_alpha, V9X_RS690_T2_TEXEL1, result,
+                       result, scratch);
+    if (state->texture1.combine == V9X_RS690_TEXCOMBINE_DECALALPHA) {
+        highest = scratch;
+    }
+    if (state->specular != 0ul) {
+        v9x_rs690_t2_step(&program,
+                          v9x_rs690_sources(result, 0ul,
+                                            V9X_RS690_T2_SPECULAR),
+                          result,
+                          v9x_rs690_mad(V9X_RS690_SEL_SRC0_RGB,
+                                        V9X_RS690_SEL_ONE,
+                                        V9X_RS690_SEL_SRC2_RGB,
+                                        V9X_RS690_ALU_CLAMP),
+                          0ul, V9X_RS690_T2_NO_ALPHA, 0ul);
+    }
+    if (state->fog != 0ul) {
+        v9x_rs690_t2_step(&program,
+                          v9x_rs690_sources(V9X_RS690_ALU_ADDR0_CONST0,
+                                            result, 0ul),
+                          result,
+                          v9x_rs690_mad(V9X_RS690_SEL_SRC1_RGB,
+                                        V9X_RS690_SEL_ONE,
+                                        V9X_RS690_SEL_SRC0_RGB,
+                                        V9X_RS690_ALU_NEG_C),
+                          0ul, V9X_RS690_T2_NO_ALPHA, 0ul);
+        v9x_rs690_t2_step(&program,
+                          v9x_rs690_sources(V9X_RS690_ALU_ADDR0_CONST0,
+                                            result, V9X_RS690_T2_SPECULAR),
+                          result,
+                          v9x_rs690_mad(V9X_RS690_SEL_SRC1_RGB,
+                                        V9X_RS690_SEL_SRC2_AAA,
+                                        V9X_RS690_SEL_SRC0_RGB,
+                                        V9X_RS690_ALU_CLAMP),
+                          v9x_rs690_sources(result, 0ul,
+                                            V9X_RS690_T2_SPECULAR),
+                          V9X_RS690_T2_NO_ALPHA, 0ul);
+    }
+    /* Out: the result's RGB and alpha. */
+    if (program.count < V9X_RS690_T2_ALU_MAX) {
+        struct v9x_rs690_alu *out = &program.alu[program.count++];
+
+        out->rgb_addr = v9x_rs690_sources(result, 0ul, 0ul) |
+                        V9X_RS690_ALU_RGB_OMASK_XYZ;
+        out->rgb_inst = V9X_RS690_ALU_RGB_MOV;
+        out->alpha_addr = v9x_rs690_sources(result, 0ul, 0ul) |
+                          V9X_RS690_ALU_ALPHA_OMASK_A;
+        out->alpha_inst = V9X_RS690_ALU_ALPHA_MOV;
+    }
+
+    v9x_rs690_3d_add(list, V9X_RS690_US_CONFIG, V9X_RS690_US_FIRST_TEX);
+    v9x_rs690_3d_add(list, V9X_RS690_US_PIXSIZE, highest);
+    v9x_rs690_3d_add(list, V9X_RS690_US_CODE_OFFSET,
+                     (program.count << V9X_RS690_US_ALU_CODE_SIZE_SHIFT) |
+                     (2ul << V9X_RS690_US_TEX_CODE_SIZE_SHIFT));
+    v9x_rs690_3d_add(list, V9X_RS690_US_CODE_ADDR_3,
+                     V9X_RS690_US_LAST_NODE_RGBA_OUT |
+                     ((program.count - 1ul) << V9X_RS690_US_ALU_SIZE_SHIFT) |
+                     (1ul << V9X_RS690_US_TEX_SIZE_SHIFT));
+    v9x_rs690_3d_add(list, V9X_RS690_US_TEX_INST_0, V9X_RS690_TEX_LD_0_FROM_0);
+    v9x_rs690_3d_add(list, V9X_RS690_US_TEX_INST_1, V9X_RS690_TEX_LD_1_FROM_1);
+    for (index = 0ul; index < program.count; ++index) {
+        v9x_u32 step = index * 4ul;
+
+        v9x_rs690_3d_add(list, V9X_RS690_US_ALU_RGB_ADDR_0 + step,
+                         program.alu[index].rgb_addr);
+        v9x_rs690_3d_add(list, V9X_RS690_US_ALU_RGB_INST_0 + step,
+                         program.alu[index].rgb_inst);
+        v9x_rs690_3d_add(list, V9X_RS690_US_ALU_ALPHA_ADDR_0 + step,
+                         program.alu[index].alpha_addr);
+        v9x_rs690_3d_add(list, V9X_RS690_US_ALU_ALPHA_INST_0 + step,
+                         program.alu[index].alpha_inst);
+    }
+    if (state->fog != 0ul) {
+        v9x_rs690_add_fog_colour(state, list);
+    }
+    return V9X_STATUS_OK;
+}
+
+v9x_status v9x_rs690_build_3d_draw_tl2(v9x_u32 primitive,
+                                       const v9x_u32 *vertices,
+                                       v9x_u32 count,
+                                       struct v9x_rs690_3d_list *list)
+{
+    v9x_status status = V9X_STATUS_OK;
+    v9x_u32 index;
+
+    if (vertices == 0 || list == 0) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    if (v9x_rs690_check_primitive(primitive, count, &status) == 0ul) {
+        return status;
+    }
+    v9x_rs690_3d_begin(list);
+    v9x_rs690_3d_add(list, V9X_RS690_VAP_VF_CNTL,
+                     v9x_rs690_3d_vf_cntl(primitive, count));
+    for (index = 0ul; index < count * V9X_RS690_TL2_VERTEX_DWORDS; ++index) {
+        v9x_rs690_3d_add(list, V9X_RS690_SE_PORT_DATA0, vertices[index]);
+    }
+    return V9X_STATUS_OK;
 }
 
 v9x_u32 v9x_rs690_3d_vf_cntl(v9x_u32 primitive, v9x_u32 count)

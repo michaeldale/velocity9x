@@ -1252,6 +1252,13 @@ static void rs_tl(DWORD *vertex, DWORD x, DWORD y, DWORD z, DWORD rhw,
 /* Nonzero: rs_draw_tl leaves the surface and the Z buffer as they are. */
 static DWORD rs_keep_buffers;
 
+/* A second stage's texture, 32 KiB past the first: each row's left half
+ * filled with rs_tex1_left, its right half with rs_tex1_right (surface
+ * values, a dword's worth). */
+#define TEX1_OFFSET (TEX_OFFSET + 0x8000ul)
+static DWORD rs_tex1_left;
+static DWORD rs_tex1_right;
+
 /* A rectangle as four TL vertices, corners in RadeonCompositeTile's order,
  * one depth and colour, rhw 1, texture coordinates 0. */
 static void rs_tl_quad(DWORD *vertices, DWORD left, DWORD top, DWORD right,
@@ -1334,6 +1341,16 @@ static int rs_draw_tl(const char *name, struct v9x_rs690_3d_state *state,
         state->texture.width = TEX_WIDTH;
         state->texture.height = TEX_HEIGHT;
     }
+    /* A second stage's texture: the surface's format and texture 0's
+     * size, at TEX1_OFFSET, filled below with rs_tex1_left and
+     * rs_tex1_right. */
+    if (state->textured1 != 0ul) {
+        state->texture1.format = state->texture.format;
+        state->texture1.offset = TEX1_OFFSET;
+        state->texture1.pitch_bytes = state->texture.pitch_bytes;
+        state->texture1.width = TEX_WIDTH;
+        state->texture1.height = TEX_HEIGHT;
+    }
 
     rs_begin();
     /* A later draw of a multi-draw test keeps the surface and the Z
@@ -1357,6 +1374,17 @@ static int rs_draw_tl(const char *name, struct v9x_rs690_3d_state *state,
         rs_add(RS_OP_LFB_GRADIENT, TEX_OFFSET, 0u,
                state->texture.pitch_bytes * TEX_HEIGHT / 4u);
     }
+    if (state->textured1 != 0ul) {
+        DWORD row;
+        DWORD half = state->texture1.pitch_bytes / 8u;
+
+        for (row = 0u; row < TEX_HEIGHT; ++row) {
+            DWORD at = TEX1_OFFSET + row * state->texture1.pitch_bytes;
+
+            rs_add(RS_OP_LFB_FILL32, at, rs_tex1_left, half);
+            rs_add(RS_OP_LFB_FILL32, at + half * 4u, rs_tex1_right, half);
+        }
+    }
     before_index = rs_add(RS_OP_WAIT_IDLE, 0u, 0u, 0u);
     if (v9x_rs690_build_3d_state(state, &list) != V9X_STATUS_OK) {
         rs_write(rs_key(key, name, "Result"), "STATE-REFUSED");
@@ -1364,8 +1392,10 @@ static int rs_draw_tl(const char *name, struct v9x_rs690_3d_state *state,
         return 0;
     }
     rs_add_list(&list);
-    if (v9x_rs690_build_3d_draw_tl(primitive, vertices, count, &list) !=
-        V9X_STATUS_OK) {
+    if ((state->textured1 != 0ul
+             ? v9x_rs690_build_3d_draw_tl2(primitive, vertices, count, &list)
+             : v9x_rs690_build_3d_draw_tl(primitive, vertices, count,
+                                          &list)) != V9X_STATUS_OK) {
         rs_write(rs_key(key, name, "Result"), "DRAW-REFUSED");
         rs_failed = 1u;
         return 0;
@@ -1641,6 +1671,108 @@ static void rs_stencil_test(void)
     rs_result(name, mismatches == 0u && outside == 0xfffffffful &&
                     (inside == (0xffffff00ul | RS_STENCIL_REF) ||
                      inside == (0x00fffffful | (RS_STENCIL_REF << 24))));
+}
+
+/*
+ * Two texture stages. The quad covers texture 0 at 1:1 from RS_MOD_LEFT,
+ * as TexDecal does, stage 0 REPLACE; texture 1 is magenta on its left
+ * half and green on its right, full or empty channels so the expected
+ * values are exact at 16 bpp too.
+ *   TwoStageModulate - texture 1's coordinates span it as texture 0's do,
+ *     stage 1 MODULATE: the quad's left half keeps texel 0's red and blue
+ *     (green 0), its right half texel 0's green alone. This also shows
+ *     that the second pair reaches unit 1 and the shader's second load.
+ *   TwoStageAdd - texture 1's coordinates fixed at (0.75, 0.5), its green
+ *     half, stage 1 ADD with the alpha passed on: green saturates, red,
+ *     blue and alpha are texel 0's.
+ * Each channel within one step, as TexModulate.
+ */
+#define RS_TL2_DWORDS 10u
+#define RS_MAGENTA 0xffff00fful
+#define RS_GREEN 0xff00ff00ul
+
+static DWORD rs_two_add;
+
+/* A dword of the surface's value for one colour: two texels at 16 bpp. */
+static DWORD rs_fill_value(DWORD argb)
+{
+    DWORD value = rs_encode_argb(argb);
+
+    return rs_bpp == 2u ? (value & 0xfffful) | (value << 16) : value;
+}
+
+static void rs_tl2(DWORD *vertex, DWORD x, DWORD y, DWORD tu, DWORD tv,
+                   DWORD tu1, DWORD tv1)
+{
+    rs_tl(vertex, x, y, 0u, RS_FLOAT_ONE, 0xfffffffful, tu, tv);
+    vertex[8] = tu1;
+    vertex[9] = tv1;
+}
+
+static void rs_two_model(DWORD x, DWORD y, long expected[4], long allowed[4])
+{
+    DWORD values[4];
+    DWORD maxima[4];
+    int channels = rs_channels(rs_texel(x - RS_MOD_LEFT, y), values, maxima);
+    int green_half = rs_two_add || x - RS_MOD_LEFT >= TEX_WIDTH / 2u;
+    int channel;
+
+    for (channel = 0; channel < channels; ++channel) {
+        long texel = (long)values[channel];
+        long full = (long)maxima[channel];
+        /* The mask's channel: green (1) or magenta (0, 2), and alpha (3)
+         * full in both. */
+        int set = channel == 3 ? 1 : (green_half ? channel == 1
+                                                 : channel != 1);
+
+        if (rs_two_add) {
+            expected[channel] = (channel == 1 ? full : texel) * 255l;
+        } else {
+            expected[channel] = set ? texel * 255l : 0l;
+        }
+        allowed[channel] = RS_TEX_TOLERANCE * 255l;
+    }
+}
+
+static void rs_two_stage_test(const char *name, char letter, DWORD add)
+{
+    struct v9x_rs690_3d_state state;
+    DWORD vertices[4 * RS_TL2_DWORDS];
+    DWORD zero = 0u;
+    DWORD one = RS_FLOAT_ONE;
+    DWORD u1_left = add ? v9x_rs690_float_ratio(3u, 4u) : zero;
+    DWORD u1_right = add ? v9x_rs690_float_ratio(3u, 4u) : one;
+    DWORD v1_top = add ? v9x_rs690_float_ratio(1u, 2u) : zero;
+    DWORD v1_bottom = add ? v9x_rs690_float_ratio(1u, 2u) : one;
+
+    rs_zero(&state, sizeof(state));
+    state.textured = 1u;
+    state.texture.filter = V9X_RS690_TEXFILTER_NEAREST;
+    state.texture.address = V9X_RS690_TEXADDR_CLAMP;
+    state.texture.combine = V9X_RS690_TEXCOMBINE_REPLACE;
+    state.textured1 = 1u;
+    state.texture1.filter = V9X_RS690_TEXFILTER_NEAREST;
+    state.texture1.address = V9X_RS690_TEXADDR_CLAMP;
+    state.texture1.combine = add ? V9X_RS690_TEXCOMBINE_ADD
+                                 : V9X_RS690_TEXCOMBINE_MODULATE;
+    rs_tex1_left = rs_fill_value(RS_MAGENTA);
+    rs_tex1_right = rs_fill_value(RS_GREEN);
+    rs_tl2(vertices, RS_MOD_LEFT, 0u, zero, zero, u1_left, v1_top);
+    rs_tl2(vertices + RS_TL2_DWORDS, RS_MOD_LEFT, TEX_HEIGHT, zero, one,
+           u1_left, v1_bottom);
+    rs_tl2(vertices + 2u * RS_TL2_DWORDS, RS_MOD_LEFT + TEX_WIDTH, TEX_HEIGHT,
+           one, one, u1_right, v1_bottom);
+    rs_tl2(vertices + 3u * RS_TL2_DWORDS, RS_MOD_LEFT + TEX_WIDTH, 0u, one,
+           zero, u1_right, v1_top);
+    if (!rs_draw_tl(name, &state, V9X_RS690_PRIM_QUADS, vertices, 4u,
+                    TEST_PREFILL)) {
+        return;
+    }
+    rs_save_block(letter);
+    rs_two_add = add;
+    rs_tex_judge(name, RS_MOD_LEFT, RS_MOD_LEFT + TEX_WIDTH, 255l,
+                 rs_two_model);
+    rs_two_add = 0u;
 }
 
 /*
@@ -3691,6 +3823,8 @@ void WINAPI V9xRs6903dProbeEntry(void)
     rs_tex_format_test("TexFormat1555", 'R', V9X_RS690_TEXFMT_ARGB1555);
     rs_tex_format_test("TexFormat4444", 'S', V9X_RS690_TEXFMT_ARGB4444);
     rs_tex_specular_test();
+    rs_two_stage_test("TwoStageModulate", '(', 0u);
+    rs_two_stage_test("TwoStageAdd", ')', 1u);
     rs_tex_quadrants_test("TexQuadrants", 'X', TEX_OFFSET);
     rs_tex_quadrants_test("TexQuadrants500", 'Y', TEX_OFFSET + 0x500u);
     rs_flat_colour_test("TlSpecularOnly", 'E', 0u, 1u, 0u, 0x0000ff00ul,

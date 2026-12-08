@@ -5,6 +5,7 @@
  * Direct3D's DX5 texture blends.
  */
 #include "d3d_rs690_map.h"
+#include "velocity9x/r3d_abi.h"      /* V9X_R3D_ABI_COLOROP_*, _ALPHAOP_* */
 
 #define V9X_D3D_RS690_ALPHA_REF_MASK 0xfful
 #define V9X_D3D_RS690_FOG_COLOR_MASK 0x00fffffful
@@ -172,15 +173,68 @@ static int v9x_d3d_rs690_combine(v9x_u32 op, int has_alpha,
     return 0;
 }
 
-static v9x_u32 v9x_d3d_rs690_map_texture(const V9X_R3D_DRAW *draw,
+/* A unit's texture and sampling: format, shape, addressing, one filter
+ * both ways and the mip chain, into out. The combine and the key are the
+ * caller's. */
+static v9x_u32 v9x_d3d_rs690_map_sampler(const V9X_R3D_TEXTURE *sampler,
                                          const V9X_D3D_RS690_TEXTURE *resolved,
                                          v9x_u32 vram_base,
-                                         struct v9x_rs690_3d_state *state)
+                                         struct v9x_rs690_3d_texture *out)
 {
-    const V9X_R3D_TEXTURE *sampler = &draw->texture;
     v9x_u32 min_filter;
     v9x_u32 mag_filter;
 
+    /* The cylindrical WRAPU/WRAPV states have no chip function. */
+    if (sampler->wrap_u != 0ul || sampler->wrap_v != 0ul) {
+        return V9X_D3D_RS690_REFUSE_TEXTURE_ADDRESS;
+    }
+    switch (sampler->address) {
+    case V9X_R3D_ADDRESS_WRAP:
+        out->address = V9X_RS690_TEXADDR_WRAP;
+        break;
+    case V9X_R3D_ADDRESS_CLAMP:
+        out->address = V9X_RS690_TEXADDR_CLAMP;
+        break;
+    default:
+        return V9X_D3D_RS690_REFUSE_TEXTURE_ADDRESS;
+    }
+    /* One filter both ways in the builder. */
+    if (!v9x_d3d_rs690_filter(sampler->min_filter, &min_filter) ||
+        !v9x_d3d_rs690_filter(sampler->mag_filter, &mag_filter) ||
+        min_filter != mag_filter) {
+        return V9X_D3D_RS690_REFUSE_TEXTURE_FILTER;
+    }
+    out->offset = vram_base + resolved->offset;
+    out->pitch_bytes = resolved->pitch_bytes;
+    out->format = resolved->format;
+    out->width = resolved->width;
+    out->height = resolved->height;
+    out->filter = min_filter;
+
+    /* Mipmapping: a mip form of the minification filter on a chain placed
+     * in the chip's layout. The filter between levels is the DX5 name's:
+     * MIPNEAREST and MIPLINEAR nearest, the LINEARMIP forms linear. */
+    if (resolved->levels > 1ul) {
+        switch (sampler->min_filter) {
+        case V9X_R3D_FILTER_MIPNEAREST:
+        case V9X_R3D_FILTER_MIPLINEAR:
+            out->mip_filter = V9X_RS690_MIPFILTER_NEAREST;
+            out->levels = resolved->levels;
+            break;
+        case V9X_R3D_FILTER_LINEARMIPNEAREST:
+        case V9X_R3D_FILTER_LINEARMIPLINEAR:
+            out->mip_filter = V9X_RS690_MIPFILTER_LINEAR;
+            out->levels = resolved->levels;
+            break;
+        }
+    }
+    return V9X_D3D_RS690_REFUSE_NONE;
+}
+
+/* A resolved texture the builder can sample at all. */
+static v9x_u32 v9x_d3d_rs690_check_resolved(
+    const V9X_D3D_RS690_TEXTURE *resolved)
+{
     if (resolved == 0 || resolved->format == V9X_D3D_RS690_TEXTURE_UNKNOWN) {
         return V9X_D3D_RS690_REFUSE_TEXTURE_FORMAT;
     }
@@ -188,6 +242,21 @@ static v9x_u32 v9x_d3d_rs690_map_texture(const V9X_R3D_DRAW *draw,
         resolved->width > V9X_D3D_RS690_TEXTURE_SIDE_MAX ||
         resolved->height > V9X_D3D_RS690_TEXTURE_SIDE_MAX) {
         return V9X_D3D_RS690_REFUSE_TEXTURE_SHAPE;
+    }
+    return V9X_D3D_RS690_REFUSE_NONE;
+}
+
+static v9x_u32 v9x_d3d_rs690_map_texture(const V9X_R3D_DRAW *draw,
+                                         const V9X_D3D_RS690_TEXTURE *resolved,
+                                         v9x_u32 vram_base,
+                                         struct v9x_rs690_3d_state *state)
+{
+    const V9X_R3D_TEXTURE *sampler = &draw->texture;
+    v9x_u32 reason;
+
+    reason = v9x_d3d_rs690_check_resolved(resolved);
+    if (reason != V9X_D3D_RS690_REFUSE_NONE) {
+        return reason;
     }
     /* A source colour key: the texture unit's chroma key in FORCE mode
      * kills a fragment whose texel matches (under bilinear, any texel of
@@ -203,25 +272,10 @@ static v9x_u32 v9x_d3d_rs690_map_texture(const V9X_R3D_DRAW *draw,
             v9x_d3d_rs690_key_texel(resolved->format, resolved->key,
                                     resolved->key);
     }
-    /* The cylindrical WRAPU/WRAPV states have no chip function. */
-    if (sampler->wrap_u != 0ul || sampler->wrap_v != 0ul) {
-        return V9X_D3D_RS690_REFUSE_TEXTURE_ADDRESS;
-    }
-    switch (sampler->address) {
-    case V9X_R3D_ADDRESS_WRAP:
-        state->texture.address = V9X_RS690_TEXADDR_WRAP;
-        break;
-    case V9X_R3D_ADDRESS_CLAMP:
-        state->texture.address = V9X_RS690_TEXADDR_CLAMP;
-        break;
-    default:
-        return V9X_D3D_RS690_REFUSE_TEXTURE_ADDRESS;
-    }
-    /* One filter both ways in the builder. */
-    if (!v9x_d3d_rs690_filter(sampler->min_filter, &min_filter) ||
-        !v9x_d3d_rs690_filter(sampler->mag_filter, &mag_filter) ||
-        min_filter != mag_filter) {
-        return V9X_D3D_RS690_REFUSE_TEXTURE_FILTER;
+    reason = v9x_d3d_rs690_map_sampler(sampler, resolved, vram_base,
+                                       &state->texture);
+    if (reason != V9X_D3D_RS690_REFUSE_NONE) {
+        return reason;
     }
     if (!v9x_d3d_rs690_combine(sampler->op, resolved->has_alpha, state)) {
         return V9X_D3D_RS690_REFUSE_TEXTURE_OP;
@@ -236,30 +290,89 @@ static v9x_u32 v9x_d3d_rs690_map_texture(const V9X_R3D_DRAW *draw,
         state->texture_alpha = V9X_RS690_TEXALPHA_DIFFUSE;
     }
     state->textured = 1ul;
-    state->texture.offset = vram_base + resolved->offset;
-    state->texture.pitch_bytes = resolved->pitch_bytes;
-    state->texture.format = resolved->format;
-    state->texture.width = resolved->width;
-    state->texture.height = resolved->height;
-    state->texture.filter = min_filter;
+    return V9X_D3D_RS690_REFUSE_NONE;
+}
 
-    /* Mipmapping: a mip form of the minification filter on a chain placed
-     * in the chip's layout. The filter between levels is the DX5 name's:
-     * MIPNEAREST and MIPLINEAR nearest, the LINEARMIP forms linear. */
-    if (resolved->levels > 1ul) {
-        switch (sampler->min_filter) {
-        case V9X_R3D_FILTER_MIPNEAREST:
-        case V9X_R3D_FILTER_MIPLINEAR:
-            state->texture.mip_filter = V9X_RS690_MIPFILTER_NEAREST;
-            state->texture.levels = resolved->levels;
-            break;
-        case V9X_R3D_FILTER_LINEARMIPNEAREST:
-        case V9X_R3D_FILTER_LINEARMIPLINEAR:
-            state->texture.mip_filter = V9X_RS690_MIPFILTER_LINEAR;
-            state->texture.levels = resolved->levels;
-            break;
-        }
+/* A two-unit draw's combine for one stage, from the render interface's
+ * colour and alpha ops (both units carry them, r3d.h): the colour
+ * REPLACE, MODULATE, DECALALPHA or ADD; the alpha the stage's input
+ * (FRAGMENT), the texel's, or their product. */
+static int v9x_d3d_rs690_unit_ops(const V9X_R3D_TEXTURE *sampler,
+                                  v9x_u32 *combine, v9x_u32 *alpha)
+{
+    switch (sampler->color_op) {
+    case V9X_R3D_ABI_COLOROP_REPLACE:
+        *combine = V9X_RS690_TEXCOMBINE_REPLACE;
+        break;
+    case V9X_R3D_ABI_COLOROP_MODULATE:
+        *combine = V9X_RS690_TEXCOMBINE_MODULATE;
+        break;
+    case V9X_R3D_ABI_COLOROP_DECALALPHA:
+        *combine = V9X_RS690_TEXCOMBINE_DECALALPHA;
+        break;
+    case V9X_R3D_COLOROP_ADD:
+        *combine = V9X_RS690_TEXCOMBINE_ADD;
+        break;
+    default:
+        return 0;
     }
+    switch (sampler->alpha_op) {
+    case V9X_R3D_ABI_ALPHAOP_FRAGMENT:
+        *alpha = V9X_RS690_TEXALPHA_DIFFUSE;
+        break;
+    case V9X_R3D_ABI_ALPHAOP_REPLACE:
+        *alpha = V9X_RS690_TEXALPHA_TEXEL;
+        break;
+    case V9X_R3D_ABI_ALPHAOP_MODULATE:
+        *alpha = V9X_RS690_TEXALPHA_MODULATE;
+        break;
+    default:
+        return 0;
+    }
+    return 1;
+}
+
+/*
+ * Two units, Direct3D's stages 0 and 1 in one pass (V9XRS3D TwoStage on
+ * M-NZHWBR, docs\decisions\2026-12-09-rv380-x600-two-stage.md): both
+ * samplers, both stages' ops, and no colour key on either keyed texture,
+ * which the builder refuses with two stages.
+ */
+static v9x_u32 v9x_d3d_rs690_map_two(const V9X_R3D_DRAW *draw,
+                                     const V9X_D3D_RS690_TEXTURE *resolved,
+                                     const V9X_D3D_RS690_TEXTURE *resolved1,
+                                     v9x_u32 vram_base,
+                                     struct v9x_rs690_3d_state *state)
+{
+    v9x_u32 reason;
+
+    reason = v9x_d3d_rs690_check_resolved(resolved);
+    if (reason == V9X_D3D_RS690_REFUSE_NONE) {
+        reason = v9x_d3d_rs690_check_resolved(resolved1);
+    }
+    if (reason == V9X_D3D_RS690_REFUSE_NONE) {
+        reason = v9x_d3d_rs690_map_sampler(&draw->texture, resolved,
+                                           vram_base, &state->texture);
+    }
+    if (reason == V9X_D3D_RS690_REFUSE_NONE) {
+        reason = v9x_d3d_rs690_map_sampler(&draw->texture1, resolved1,
+                                           vram_base, &state->texture1);
+    }
+    if (reason != V9X_D3D_RS690_REFUSE_NONE) {
+        return reason;
+    }
+    if (draw->color_key_enable != 0ul &&
+        (resolved->has_key || resolved1->has_key)) {
+        return V9X_D3D_RS690_REFUSE_COLOR_KEY;
+    }
+    if (!v9x_d3d_rs690_unit_ops(&draw->texture, &state->texture.combine,
+                                &state->texture_alpha) ||
+        !v9x_d3d_rs690_unit_ops(&draw->texture1, &state->texture1.combine,
+                                &state->texture1_alpha)) {
+        return V9X_D3D_RS690_REFUSE_TEXTURE_OP;
+    }
+    state->textured = 1ul;
+    state->textured1 = 1ul;
     return V9X_D3D_RS690_REFUSE_NONE;
 }
 
@@ -345,7 +458,21 @@ v9x_u32 v9x_d3d_rs690_map_draw(const V9X_R3D_DRAW *draw,
                                v9x_u32 depth_bytes,
                                struct v9x_rs690_3d_state *state)
 {
+    return v9x_d3d_rs690_map_draw2(draw, resolved, 0, fb_gpu_base, vram_base,
+                                   vram_bytes, depth_bytes, state);
+}
+
+v9x_u32 v9x_d3d_rs690_map_draw2(const V9X_R3D_DRAW *draw,
+                                const V9X_D3D_RS690_TEXTURE *resolved,
+                                const V9X_D3D_RS690_TEXTURE *resolved1,
+                                v9x_u32 fb_gpu_base,
+                                v9x_u32 vram_base,
+                                v9x_u32 vram_bytes,
+                                v9x_u32 depth_bytes,
+                                struct v9x_rs690_3d_state *state)
+{
     unsigned char *bytes = (unsigned char *)state;
+    int two_units = draw->texcoords1 != 0;
     v9x_u32 index;
     v9x_u32 code;
 
@@ -358,10 +485,14 @@ v9x_u32 v9x_d3d_rs690_map_draw(const V9X_R3D_DRAW *draw,
      * ChannelMaskTest, byte-exact on M-GB8KRE, 2026-11-06). Until then
      * every one was refused, and with no fallback for this chip they drew
      * nothing (docs\decisions\2026-11-06-rs690-opengl-draws-nothing.md).
-     * Levels in CPU memory are not sampled and there is one unit: those
-     * stay refused. */
+     * Levels in CPU memory are not sampled: those stay refused. A second
+     * unit is drawn where the caller resolved one (the X600's two
+     * stages); without resolved1 it is refused as before. */
     if (draw->texture.levels != 0 || draw->texture.level_count != 0ul ||
-        draw->texcoords1 != 0 || draw->texture1.object != 0) {
+        draw->texture1.levels != 0 || draw->texture1.level_count != 0ul ||
+        (two_units && (resolved1 == 0 || draw->texture.object == 0 ||
+                       draw->texture1.object == 0)) ||
+        (!two_units && draw->texture1.object != 0)) {
         return V9X_D3D_RS690_REFUSE_EXPLICIT;
     }
     if (draw->explicit_state != 0ul &&
@@ -465,6 +596,10 @@ v9x_u32 v9x_d3d_rs690_map_draw(const V9X_R3D_DRAW *draw,
     }
     if (draw->texture.object == 0) {
         return V9X_D3D_RS690_REFUSE_NONE;
+    }
+    if (two_units) {
+        return v9x_d3d_rs690_map_two(draw, resolved, resolved1, vram_base,
+                                     state);
     }
     return v9x_d3d_rs690_map_texture(draw, resolved, vram_base, state);
 }

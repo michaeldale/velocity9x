@@ -68,11 +68,13 @@
 #define V9X_RS690_VAP_CNTL_STATUS       0x2140ul
 #define V9X_RS690_VAP_PROG_STREAM_CNTL_0 0x2150ul
 #define V9X_RS690_VAP_PROG_STREAM_CNTL_1 0x2154ul
+#define V9X_RS690_VAP_PROG_STREAM_CNTL_2 0x2158ul
 #define V9X_RS690_VAP_VTX_STATE_CNTL    0x2180ul
 #define V9X_RS690_VAP_VSM_VTX_ASSM      0x2184ul
 #define V9X_RS690_VAP_PSC_SGN_NORM_CNTL 0x21dcul
 #define V9X_RS690_VAP_PROG_STREAM_CNTL_EXT_0 0x21e0ul
 #define V9X_RS690_VAP_PROG_STREAM_CNTL_EXT_1 0x21e4ul
+#define V9X_RS690_VAP_PROG_STREAM_CNTL_EXT_2 0x21e8ul
 #define V9X_RS690_VAP_PVS_STATE_FLUSH_REG 0x2284ul
 
 /* Graphics block, setup unit, rasterizer, scan converter. */
@@ -117,6 +119,8 @@
 #define V9X_RS690_TX_OFFSET_0           0x4540ul
 #define V9X_RS690_TX_BORDER_COLOR_0     0x45c0ul
 #define V9X_RS690_TX_CHROMA_KEY_0       0x4580ul
+/* Unit n's registers are unit 0's plus 4n. */
+#define V9X_RS690_TX_UNIT_STRIDE        4ul
 
 /* The fragment shader (US). */
 #define V9X_RS690_US_CONFIG             0x4600ul
@@ -127,6 +131,7 @@
 #define V9X_RS690_US_CODE_ADDR_2        0x4618ul
 #define V9X_RS690_US_CODE_ADDR_3        0x461cul
 #define V9X_RS690_US_TEX_INST_0         0x4620ul
+#define V9X_RS690_US_TEX_INST_1         0x4624ul
 #define V9X_RS690_US_OUT_FMT_0          0x46a4ul
 #define V9X_RS690_US_OUT_FMT_1          0x46a8ul
 #define V9X_RS690_US_OUT_FMT_2          0x46acul
@@ -246,10 +251,11 @@
 
 /* Capacity of one register list: the init writes 66 registers, the
  * colour-buffer state 33, the texture state 31, the TL state more than
- * 100 when textured with specular and fog (the host test holds it under
- * this), a draw 1 + 6 or 8 per vertex up to 12 vertices. */
+ * 100 when textured with specular and fog and more again with a second
+ * stage (the host test holds the longest under this), a draw 1 + 6, 8 or
+ * 10 per vertex up to 12 vertices. */
 #define V9X_RS690_3D_VERTICES_MAX       12u
-#define V9X_RS690_3D_WRITES             128u
+#define V9X_RS690_3D_WRITES             192u
 
 struct v9x_rs690_3d_list {
     v9x_u32 offsets[V9X_RS690_3D_WRITES];
@@ -555,7 +561,24 @@ struct v9x_rs690_3d_state {
     v9x_u32 stencil_fail;
     v9x_u32 stencil_zfail;
     v9x_u32 stencil_pass;
+    /* A second texture stage, with textured set: texture unit 1, sampled
+     * at the vertex's second coordinate pair (the TL vertex grows to
+     * V9X_RS690_TL2_VERTEX_DWORDS), combined with stage 0's result.
+     * texture1.combine is stage 1's colour op (REPLACE, MODULATE, ADD,
+     * DECALALPHA), with stage 0's result in place of the diffuse colour;
+     * texture1_alpha is its alpha: TEXEL, MODULATE, or DIFFUSE, which here
+     * means stage 0's alpha passed on. Stage 0 is texture/texture_alpha as
+     * on one stage, except that SAME is taken as the combine's default.
+     * Chroma keys are refused on either unit with two stages. */
+    v9x_u32 textured1;
+    struct v9x_rs690_3d_texture texture1;
+    v9x_u32 texture1_alpha;
 };
+
+/* The TL vertex with a second coordinate pair: the eight dwords, then
+ * tu1, tv1 (FLOAT_2 into vector slot 7, texture 1 in PVS bypass, where
+ * xf86-video-ati's R300PrepareComposite puts its mask coordinates). */
+#define V9X_RS690_TL2_VERTEX_DWORDS     10ul
 
 /* Stencil ops, ZB_ZSTENCILCNTL's R300_ZS_* encoding: Direct3D's
  * D3DSTENCILOP less one (KEEP 1 ... DECR 8). */
@@ -595,6 +618,11 @@ v9x_status v9x_rs690_build_3d_draw_tl(v9x_u32 primitive,
                                       const v9x_u32 *vertices,
                                       v9x_u32 count,
                                       struct v9x_rs690_3d_list *list);
+/* The same for a two-stage state's vertices, ten dwords each. */
+v9x_status v9x_rs690_build_3d_draw_tl2(v9x_u32 primitive,
+                                       const v9x_u32 *vertices,
+                                       v9x_u32 count,
+                                       struct v9x_rs690_3d_list *list);
 
 /* Flush the 3D destination and Z caches and hold the FIFO until the 3D
  * engine is idle and clean (RadeonFinishComposite, plus the Z cache). */

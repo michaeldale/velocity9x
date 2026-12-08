@@ -1259,6 +1259,122 @@ static void test_state_z24(void)
           V9X_STATUS_INVALID_ARGUMENT);
 }
 
+/* Two stages: unit 1 at unit 0's registers + 4 with its ID, both units
+ * enabled, the 10-dword vertex with texture 1 in slot 7, the rasterizer's
+ * second interpolator, two texture loads, and the program's words. */
+static void test_state_two_stage(void)
+{
+    struct v9x_rs690_3d_state state;
+    struct v9x_rs690_3d_list list;
+    v9x_u32 vertices[(V9X_RS690_3D_VERTICES_MAX + 1u) * 10u];
+    v9x_u32 index;
+
+    base_state(&state);
+    state.textured = 1ul;
+    state.texture.combine = V9X_RS690_TEXCOMBINE_MODULATE;
+    state.textured1 = 1ul;
+    base_texture(&state.texture1);
+    state.texture1.offset = 0x01030000ul;
+    state.texture1.combine = V9X_RS690_TEXCOMBINE_MODULATE;
+    CHECK(v9x_rs690_build_3d_state(&state, &list) == V9X_STATUS_OK);
+    CHECK(list_in_windows(&list));
+    CHECK(list_value(&list, V9X_RS690_TX_ENABLE) == 3ul);
+    CHECK(list_value(&list, V9X_RS690_TX_OFFSET_0 + 4ul) ==
+          RS690_FB_BASE + 0x01030000ul);
+    CHECK((list_value(&list, V9X_RS690_TX_FILTER0_0 + 4ul) >> 28) == 1ul);
+    CHECK((list_value(&list, V9X_RS690_TX_FILTER0_0) >> 28) == 0ul);
+    CHECK(list_value(&list, V9X_RS690_TX_FORMAT1_0 + 4ul) ==
+          list_value(&list, V9X_RS690_TX_FORMAT1_0));
+    CHECK(list_value(&list, V9X_RS690_VAP_PROG_STREAM_CNTL_1) ==
+          0x46018304ul);
+    CHECK(list_value(&list, V9X_RS690_VAP_PROG_STREAM_CNTL_2) ==
+          0x00006701ul);
+    CHECK(list_value(&list, V9X_RS690_VAP_VSM_VTX_ASSM) == 0x00000c05ul);
+    CHECK(list_value(&list, V9X_RS690_VAP_OUTPUT_VTX_FMT_1) == 0x12ul);
+    CHECK(list_value(&list, V9X_RS690_VAP_VTX_SIZE) ==
+          V9X_RS690_TL2_VERTEX_DWORDS);
+    CHECK(list_value(&list, V9X_RS690_RS_IP_1) == 0x01610002ul);
+    CHECK(list_value(&list, V9X_RS690_RS_COUNT) == 0x00040084ul);
+    CHECK(list_value(&list, V9X_RS690_RS_INST_COUNT) == 1ul);
+    CHECK(list_value(&list, V9X_RS690_RS_INST_0) == 0x00044008ul);
+    CHECK(list_value(&list, V9X_RS690_RS_INST_1) == 0x00000049ul);
+    CHECK(list_value(&list, V9X_RS690_US_TEX_INST_1) == 0x00008841ul);
+    /* Stage 0 MODULATE into temp 3, stage 1 MODULATE of texel 1 with it,
+     * then the MOV out: three ALU instructions, two texture loads. */
+    CHECK(list_value(&list, V9X_RS690_US_CODE_OFFSET) ==
+          ((3ul << 6) | (2ul << 18)));
+    CHECK(list_value(&list, V9X_RS690_US_CODE_ADDR_3) ==
+          (0x00400000ul | (2ul << 6) | (1ul << 17)));
+    CHECK(list_value(&list, V9X_RS690_US_PIXSIZE) == 3ul);
+    CHECK(list_value(&list, V9X_RS690_US_ALU_RGB_ADDR_0) ==
+          (0ul | (2ul << 6) | 0x03800000ul | (3ul << 18)));
+    CHECK(list_value(&list, V9X_RS690_US_ALU_RGB_INST_0) == 0x40050200ul);
+    CHECK(list_value(&list, V9X_RS690_US_ALU_RGB_ADDR_1) ==
+          (1ul | (3ul << 6) | 0x03800000ul | (3ul << 18)));
+    CHECK(list_value(&list, V9X_RS690_US_ALU_RGB_ADDR_2) ==
+          (3ul | 0x1c000000ul));
+    CHECK(list_value(&list, V9X_RS690_US_ALU_ALPHA_ADDR_2) ==
+          (3ul | 0x01000000ul));
+
+    /* Everything at once fits in a list: DECALALPHA on both stages,
+     * specular, fog, Z24S8 and the stencil. */
+    state.texture.combine = V9X_RS690_TEXCOMBINE_DECALALPHA;
+    state.texture1.combine = V9X_RS690_TEXCOMBINE_DECALALPHA;
+    state.specular = 1ul;
+    state.fog = 1ul;
+    state.depth_enable = 1ul;
+    state.depth_bytes = 4ul;
+    state.depth_pitch_bytes = 256ul;
+    state.stencil_enable = 1ul;
+    state.blend_enable = 1ul;
+    state.alpha_test_enable = 1ul;
+    CHECK(v9x_rs690_build_3d_state(&state, &list) == V9X_STATUS_OK);
+    CHECK(list.count < V9X_RS690_3D_WRITES);
+    CHECK(list_in_windows(&list));
+    /* 2 + 2 + specular + 2 fog + out = 8 instructions. */
+    CHECK(((list_value(&list, V9X_RS690_US_CODE_OFFSET) >> 6) & 0x7ful) ==
+          8ul);
+    CHECK(list_value(&list, V9X_RS690_RS_INST_1) ==
+          (0x49ul | 0x4800ul | (3ul << 17)));
+    CHECK(list_value(&list, V9X_RS690_US_PIXSIZE) == 5ul);
+
+    /* Refusals: a second stage without a first, a chroma key with two
+     * stages, an unknown stage-1 combine or alpha. */
+    base_state(&state);
+    state.textured1 = 1ul;
+    base_texture(&state.texture1);
+    CHECK(v9x_rs690_build_3d_state(&state, &list) == V9X_STATUS_UNSUPPORTED);
+    state.textured = 1ul;
+    state.texture.chroma_mode = V9X_RS690_CHROMA_FORCE;
+    CHECK(v9x_rs690_build_3d_state(&state, &list) == V9X_STATUS_UNSUPPORTED);
+    state.texture.chroma_mode = V9X_RS690_CHROMA_DISABLE;
+    state.texture1.combine = 4ul;
+    CHECK(v9x_rs690_build_3d_state(&state, &list) == V9X_STATUS_UNSUPPORTED);
+    state.texture1.combine = V9X_RS690_TEXCOMBINE_ADD;
+    state.texture1_alpha = 4ul;
+    CHECK(v9x_rs690_build_3d_state(&state, &list) == V9X_STATUS_UNSUPPORTED);
+    state.texture1_alpha = V9X_RS690_TEXALPHA_SAME;
+    CHECK(v9x_rs690_build_3d_state(&state, &list) == V9X_STATUS_OK);
+    state.texture1.format = 9ul;
+    CHECK(v9x_rs690_build_3d_state(&state, &list) == V9X_STATUS_UNSUPPORTED);
+
+    /* The ten-dword draw. */
+    for (index = 0u; index < (V9X_RS690_3D_VERTICES_MAX + 1u) * 10u; ++index) {
+        vertices[index] = 0x2000ul + index;
+    }
+    CHECK(v9x_rs690_build_3d_draw_tl2(V9X_RS690_PRIM_QUADS, vertices, 4ul,
+                                      &list) == V9X_STATUS_OK);
+    CHECK(list.count == 1u + 4u * 10u);
+    CHECK(list.values[0] == v9x_rs690_3d_vf_cntl(V9X_RS690_PRIM_QUADS, 4ul));
+    CHECK(list.values[40] == 0x2000ul + 39ul);
+    CHECK(v9x_rs690_build_3d_draw_tl2(V9X_RS690_PRIM_TRIANGLES, vertices,
+                                      V9X_RS690_3D_VERTICES_MAX, &list) ==
+          V9X_STATUS_OK);
+    CHECK(v9x_rs690_build_3d_draw_tl2(V9X_RS690_PRIM_TRIANGLES, vertices,
+                                      V9X_RS690_3D_VERTICES_MAX + 3u,
+                                      &list) == V9X_STATUS_INVALID_ARGUMENT);
+}
+
 static void test_draw_tl(void)
 {
     v9x_u32 vertices[(V9X_RS690_3D_VERTICES_MAX + 1u) * 8u];
@@ -1333,6 +1449,7 @@ unsigned int v9x_run_rs690_3d_tests(void)
     test_draw_textured();
     test_state();
     test_state_z24();
+    test_state_two_stage();
     test_draw_tl();
     test_finish();
     return failures;

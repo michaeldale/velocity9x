@@ -113,4 +113,19 @@ v9x_u32 v9x_d3d_rs690_map_draw(const V9X_R3D_DRAW *draw,
                                v9x_u32 depth_bytes,
                                struct v9x_rs690_3d_state *state);
 
+/* The same with a second unit: resolved1 is texture1 resolved, for a draw
+ * with texcoords1 (Direct3D's stages 0 and 1 on an engine whose limits
+ * say two stages); null refuses such a draw (REFUSE_EXPLICIT), as
+ * v9x_d3d_rs690_map_draw does. Both stages take the render interface's
+ * colour and alpha ops; the vertices then carry tu1, tv1 after the eight
+ * TL dwords (V9X_RS690_TL2_VERTEX_DWORDS). */
+v9x_u32 v9x_d3d_rs690_map_draw2(const V9X_R3D_DRAW *draw,
+                                const V9X_D3D_RS690_TEXTURE *resolved,
+                                const V9X_D3D_RS690_TEXTURE *resolved1,
+                                v9x_u32 fb_gpu_base,
+                                v9x_u32 vram_base,
+                                v9x_u32 vram_bytes,
+                                v9x_u32 depth_bytes,
+                                struct v9x_rs690_3d_state *state);
+
 #endif

@@ -100,8 +100,9 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_rs690_limits = {
 
 /* The X600's: the same, plus Z24S8 - 24 bits of depth in bits 31..8 and
  * the stencil in 7..0, as V9XRS3D's Z24Test and StencilTest read the
- * cells on M-NZHWBR (docs\decisions\2026-12-09-rv380-x600-z24-stencil.md).
- * The X1200 and X1300 keep Z16 until measured. */
+ * cells on M-NZHWBR (docs\decisions\2026-12-09-rv380-x600-z24-stencil.md)
+ * - and two texture stages. The X1200 and X1300 keep Z16 and one stage
+ * until measured. */
 static const V9X_D3D_ENGINE_LIMITS v9x_d3d_rs690_x600_limits = {
     16ul,           /* target_bits_per_pixel */
     16368ul,        /* target_pitch_max: COLORPITCH's 8-pixel units */
@@ -122,7 +123,12 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_rs690_x600_limits = {
     24ul,           /* depth32_bits: Z24S8's, in the top 24 bits
                        (depth32_shift below) */
     0ul,            /* centre_in_engine: the core moves, as it clips */
-    1ul,            /* texture_stages */
+    /* Two stages in one pass: unit 1 and the ten-dword vertex (V9XRS3D
+     * TwoStage, docs\decisions\2026-12-09-rv380-x600-two-stage.md). The
+     * core clips a two-unit run for this engine too. It also gives every
+     * program DDI 6 (v9x_d3d_dp2_for_process), so DX7 programs get the
+     * stencil Z surface DDI 5 has none of. */
+    2ul,            /* texture_stages */
     0ul,            /* guard_band_ddi6 */
     0ul,            /* dxt_textures */
     0ul,            /* modulate2x */
@@ -676,6 +682,8 @@ static int v9x_d3d_rs690_omitted(const V9X_R3D_DRAW *draw,
 static v9x_u32 v9x_d3d_rs690_map(const V9X_R3D_DRAW *draw)
 {
     V9X_D3D_RS690_TEXTURE resolved;
+    V9X_D3D_RS690_TEXTURE resolved1;
+    const V9X_D3D_RS690_TEXTURE *second = 0;
     struct v9x_rs690_3d_state state;
     v9x_u32 reason;
 
@@ -683,10 +691,18 @@ static v9x_u32 v9x_d3d_rs690_map(const V9X_R3D_DRAW *draw)
     if (v9x_d3d_rs690_omitted(draw, &resolved)) {
         return V9X_D3D_RS690_REFUSE_OMITTED;
     }
-    reason = v9x_d3d_rs690_map_draw(draw, &resolved, v9x_d3d_rs690_fb_base,
-                                    v9x_d3d_rs690_desktop,
-                                    v9x_hal->fb.vram_bytes,
-                                    v9x_d3d_rs690_depth_bytes(draw), &state);
+    /* A second unit on the X600, whose limits give two stages; the other
+     * chips leave it unresolved, which the map refuses. */
+    if (draw->texcoords1 != 0 &&
+        v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_RV380) {
+        v9x_d3d_rs690_resolve_texture(&draw->texture1, &resolved1);
+        second = &resolved1;
+    }
+    reason = v9x_d3d_rs690_map_draw2(draw, &resolved, second,
+                                     v9x_d3d_rs690_fb_base,
+                                     v9x_d3d_rs690_desktop,
+                                     v9x_hal->fb.vram_bytes,
+                                     v9x_d3d_rs690_depth_bytes(draw), &state);
     if (reason == V9X_D3D_RS690_REFUSE_NONE) {
         v9x_status built;
 
@@ -696,6 +712,7 @@ static v9x_u32 v9x_d3d_rs690_map(const V9X_R3D_DRAW *draw)
          * which without this checked its 32-byte rows against 64 and
          * refused 25,029 of 3DMark 2000's draws on M-NZHWBR (boot 89). */
         state.texture.row_align = v9x_d3d_rs690_row_align();
+        state.texture1.row_align = v9x_d3d_rs690_row_align();
 
         /* The X1300 takes the same state through the R500 fixup with R500
          * rasterizer setup and programs (rv515_3d.c); its list is the one
@@ -850,7 +867,7 @@ static int v9x_d3d_rs690_finite(DWORD bits)
 /* A triangle the engine takes as it is: every coordinate finite, and rhw
  * positive with finite texture coordinates when textured. */
 static int v9x_d3d_rs690_triangle_ok(const V9X_R3D_VERTEX *triangle,
-                                     int textured)
+                                     const DWORD *uv1, int textured)
 {
     DWORD corner;
 
@@ -869,6 +886,10 @@ static int v9x_d3d_rs690_triangle_ok(const V9X_R3D_VERTEX *triangle,
              !v9x_d3d_rs690_finite(words[7]))) {
             return 0;
         }
+        if (uv1 != 0 && (!v9x_d3d_rs690_finite(uv1[corner * 2ul]) ||
+                         !v9x_d3d_rs690_finite(uv1[corner * 2ul + 1ul]))) {
+            return 0;
+        }
     }
     return 1;
 }
@@ -876,7 +897,7 @@ static int v9x_d3d_rs690_triangle_ok(const V9X_R3D_VERTEX *triangle,
 /* A run of good triangles: VF_CNTL, then each vertex's eight dwords, each
  * 16 behind a wait for room. */
 static int v9x_d3d_rs690_write_run(const V9X_R3D_VERTEX *vertices,
-                                   DWORD triangles)
+                                   const DWORD *uv1, DWORD triangles)
 {
     const DWORD *words = (const DWORD *)vertices;
     DWORD dwords = triangles * 3ul * V9X_RS690_TL_VERTEX_DWORDS;
@@ -888,12 +909,30 @@ static int v9x_d3d_rs690_write_run(const V9X_R3D_VERTEX *vertices,
     v9x_d3d_rs690_write(V9X_RS690_VAP_VF_CNTL,
                         v9x_rs690_3d_vf_cntl(V9X_RS690_PRIM_TRIANGLES,
                                              triangles * 3ul));
-    for (index = 0ul; index < dwords; ++index) {
-        if (index % V9X_D3D_RS690_FIFO_BATCH == 0ul &&
-            !v9x_d3d_rs690_room(V9X_D3D_RS690_FIFO_BATCH)) {
+    if (uv1 == 0) {
+        for (index = 0ul; index < dwords; ++index) {
+            if (index % V9X_D3D_RS690_FIFO_BATCH == 0ul &&
+                !v9x_d3d_rs690_room(V9X_D3D_RS690_FIFO_BATCH)) {
+                return 0;
+            }
+            v9x_d3d_rs690_write(V9X_RS690_SE_PORT_DATA0, words[index]);
+        }
+        return 1;
+    }
+
+    /* Two stages: each vertex's eight dwords, then its tu1, tv1. */
+    for (index = 0ul; index < triangles * 3ul; ++index) {
+        const DWORD *vertex = words + index * V9X_RS690_TL_VERTEX_DWORDS;
+        DWORD word;
+
+        if (!v9x_d3d_rs690_room(V9X_RS690_TL2_VERTEX_DWORDS)) {
             return 0;
         }
-        v9x_d3d_rs690_write(V9X_RS690_SE_PORT_DATA0, words[index]);
+        for (word = 0ul; word < V9X_RS690_TL_VERTEX_DWORDS; ++word) {
+            v9x_d3d_rs690_write(V9X_RS690_SE_PORT_DATA0, vertex[word]);
+        }
+        v9x_d3d_rs690_write(V9X_RS690_SE_PORT_DATA0, uv1[index * 2ul]);
+        v9x_d3d_rs690_write(V9X_RS690_SE_PORT_DATA0, uv1[index * 2ul + 1ul]);
     }
     return 1;
 }
@@ -926,6 +965,7 @@ static int v9x_d3d_rs690_draw(const V9X_R3D_DRAW *draw,
     DWORD at = 0ul;
     DWORD started;
     DWORD waited;
+    const DWORD *uv1;
     int textured;
 
     if (draw == 0 || vertices == 0 || triangle_count == 0ul) {
@@ -995,20 +1035,25 @@ static int v9x_d3d_rs690_draw(const V9X_R3D_DRAW *draw,
     } else if (!v9x_d3d_rs690_write_list(&v9x_d3d_rs690_list)) {
         return 0;
     }
+    /* A two-unit draw's second pairs, two floats a vertex in the
+     * vertices' order (r3d.h texcoords1); null on one stage. */
+    uv1 = (const DWORD *)draw->texcoords1;
     while (at < triangle_count) {
         DWORD run = 0ul;
 
         while (at + run < triangle_count &&
                run < V9X_D3D_RS690_RUN_TRIANGLES &&
-               v9x_d3d_rs690_triangle_ok(vertices + (at + run) * 3ul,
-                                         textured)) {
+               v9x_d3d_rs690_triangle_ok(
+                   vertices + (at + run) * 3ul,
+                   uv1 != 0 ? uv1 + (at + run) * 6ul : 0, textured)) {
             ++run;
         }
         if (run == 0ul) {
             ++at;
             continue;
         }
-        if (!v9x_d3d_rs690_write_run(vertices + at * 3ul, run)) {
+        if (!v9x_d3d_rs690_write_run(vertices + at * 3ul,
+                                     uv1 != 0 ? uv1 + at * 6ul : 0, run)) {
             return 0;
         }
         at += run;
