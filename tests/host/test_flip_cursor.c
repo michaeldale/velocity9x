@@ -261,11 +261,131 @@ static void test_draw(void)
                                PAGE_W * 2u, 2u, PAGE_W, PAGE_H) == 0u);
 }
 
+/*
+ * Drawing with the pixels underneath kept, and putting them back. FS98's
+ * cockpit on M-P2BQPT's HD 7570 is not redrawn every frame, and kept every
+ * arrow the HAL drew into it (2026-12-08); a page has to be as the program
+ * drew it when it leaves the screen.
+ */
+static struct v9x_flip_cursor_under under;
+static v9x_u16 before16[PAGE_H][PAGE_W];
+
+static void fill_pattern16(void)
+{
+    v9x_u32 x;
+    v9x_u32 y;
+
+    for (y = 0u; y < PAGE_H; ++y) {
+        for (x = 0u; x < PAGE_W; ++x) {
+            page16[y][x] = (v9x_u16)(0x1000u + y * PAGE_W + x);
+        }
+    }
+    memcpy(before16, page16, sizeof(page16));
+}
+
+static void test_draw_saving(void)
+{
+    v9x_u32 x;
+    v9x_u32 y;
+    int same;
+
+    make_masks();
+    CHECK(v9x_flip_cursor_take(&cursor, 1, 2, 4, 3, 4, 1u, 1u, mono) ==
+          V9X_STATUS_OK);
+
+    /* Drawn as v9x_flip_cursor_draw draws, then put back exactly. */
+    fill_pattern16();
+    cursor.x = 3;
+    cursor.y = 2;
+    memset(&under, 0xcc, sizeof(under));
+    CHECK(v9x_flip_cursor_draw_saving(&cursor, &under, (v9x_u8 *)page16,
+                                      PAGE_W * 2u, 2u, PAGE_W,
+                                      PAGE_H) == 5u);
+    CHECK(under.saved != 0u);
+    CHECK(page16[0][2] == 0x0000u && page16[0][3] == 0xffffu);
+    /* The mouse moves before the page leaves the screen: what is put back
+     * is where the cursor was drawn, not where it is now. */
+    cursor.x = 6;
+    cursor.y = 5;
+    CHECK(v9x_flip_cursor_restore(&under, (v9x_u8 *)page16, PAGE_W * 2u,
+                                  2u, PAGE_W, PAGE_H) != 0u);
+    CHECK(memcmp(page16, before16, sizeof(page16)) == 0);
+    CHECK(under.saved == 0u);
+    /* Once only. */
+    CHECK(v9x_flip_cursor_restore(&under, (v9x_u8 *)page16, PAGE_W * 2u,
+                                  2u, PAGE_W, PAGE_H) == 0u);
+
+    /* Clipped at the right and bottom, and at the left and top. */
+    cursor.x = 8;
+    cursor.y = 7;
+    CHECK(v9x_flip_cursor_draw_saving(&cursor, &under, (v9x_u8 *)page16,
+                                      PAGE_W * 2u, 2u, PAGE_W,
+                                      PAGE_H) == 1u);
+    CHECK(v9x_flip_cursor_restore(&under, (v9x_u8 *)page16, PAGE_W * 2u,
+                                  2u, PAGE_W, PAGE_H) != 0u);
+    CHECK(memcmp(page16, before16, sizeof(page16)) == 0);
+    cursor.x = 1;
+    cursor.y = 1;
+    CHECK(v9x_flip_cursor_draw_saving(&cursor, &under, (v9x_u8 *)page16,
+                                      PAGE_W * 2u, 2u, PAGE_W,
+                                      PAGE_H) == 2u);
+    CHECK(v9x_flip_cursor_restore(&under, (v9x_u8 *)page16, PAGE_W * 2u,
+                                  2u, PAGE_W, PAGE_H) != 0u);
+    CHECK(memcmp(page16, before16, sizeof(page16)) == 0);
+
+    /* A page of another shape (a mode change between): nothing written,
+     * and nothing held after. */
+    cursor.x = 3;
+    cursor.y = 2;
+    CHECK(v9x_flip_cursor_draw_saving(&cursor, &under, (v9x_u8 *)page16,
+                                      PAGE_W * 2u, 2u, PAGE_W,
+                                      PAGE_H) == 5u);
+    CHECK(v9x_flip_cursor_restore(&under, (v9x_u8 *)page16, PAGE_W * 4u,
+                                  2u, PAGE_W, PAGE_H) == 0u);
+    CHECK(under.saved == 0u);
+    CHECK(page16[0][2] == 0x0000u);
+
+    /* Not drawn, nothing held: hidden, or another pixel size. */
+    fill_pattern16();
+    cursor.shown = 0u;
+    CHECK(v9x_flip_cursor_draw_saving(&cursor, &under, (v9x_u8 *)page16,
+                                      PAGE_W * 2u, 2u, PAGE_W,
+                                      PAGE_H) == 0u);
+    CHECK(under.saved == 0u);
+    cursor.shown = 1u;
+    CHECK(v9x_flip_cursor_draw_saving(&cursor, &under, (v9x_u8 *)page16,
+                                      PAGE_W, 1u, PAGE_W, PAGE_H) == 0u);
+    CHECK(under.saved == 0u);
+    CHECK(memcmp(page16, before16, sizeof(page16)) == 0);
+
+    /* 32 bpp round trip. */
+    for (y = 0u; y < PAGE_H; ++y) {
+        for (x = 0u; x < PAGE_W; ++x) {
+            page32[y][x] = 0x00100000ul + y * PAGE_W + x;
+        }
+    }
+    CHECK(v9x_flip_cursor_draw_saving(&cursor, &under, (v9x_u8 *)page32,
+                                      PAGE_W * 4u, 4u, PAGE_W,
+                                      PAGE_H) == 5u);
+    CHECK(v9x_flip_cursor_restore(&under, (v9x_u8 *)page32, PAGE_W * 4u,
+                                  4u, PAGE_W, PAGE_H) != 0u);
+    same = 1;
+    for (y = 0u; y < PAGE_H; ++y) {
+        for (x = 0u; x < PAGE_W; ++x) {
+            if (page32[y][x] != 0x00100000ul + y * PAGE_W + x) {
+                same = 0;
+            }
+        }
+    }
+    CHECK(same);
+}
+
 unsigned int v9x_run_flip_cursor_tests(void)
 {
     failures = 0u;
     test_take();
     test_draw();
     test_draw_color();
+    test_draw_saving();
     return failures;
 }

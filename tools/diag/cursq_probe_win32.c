@@ -28,10 +28,20 @@
  * otherwise; CLEAN when none differ; FAR when pixels away from the cursor
  * differ (not this issue, but recorded).
  *
+ * Two more cases at 640x480, after those four, are a game whose picture
+ * does not change where the cursor is: FS98's cockpit on Roman's HD 7570
+ * (M-P2BQPT, 2026-12-08) kept every arrow the pointer passed over. Each
+ * fills for V9X_CSQ_STILL_SETTLE frames and then stops: still is a lone
+ * primary locked each frame and a row written; still flip is a flip
+ * chain flipped each frame, which is where the HAL draws GDI's cursor into
+ * the pages (flip_cursor.h). Their verdict is TRAIL when white pixels lie
+ * outside the cursor's last rectangle (V9X_CSQ_TRAIL_MARGIN around the
+ * arrow's 32x32 cell, hot spot at its top left).
+ *
  * Writes C:\V9XDIAG\V9XCURSQ.INI (one section a case, the shadow's event
  * log before and after) and, for each case with differing pixels, the box
  * eight times enlarged as C:\V9XDIAG\V9XCSQ<n>.PPM. 16 bpp only. Result is
- * PASS when no case reads SQUARE, FAIL when one does.
+ * PASS when no case reads SQUARE or TRAIL, FAIL when one does.
  */
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
@@ -53,12 +63,27 @@
 #define V9X_CSQ_FILL_565 0x07e0ul
 #define V9X_CSQ_FILL_555 0x03e0ul
 #define V9X_CSQ_MAX_WIDTH 640ul
+/* The case styles: still is a Lock of a primary not repainted, still flip
+ * a flip chain whose pages are not repainted. */
+#define V9X_CSQ_STYLE_BLIT 0
+#define V9X_CSQ_STYLE_FLIP 1
+#define V9X_CSQ_STYLE_STILL 2
+#define V9X_CSQ_STYLE_STILL_FLIP 3
+/* The arrow's white. */
+#define V9X_CSQ_WHITE_565 0xfffful
+#define V9X_CSQ_WHITE_555 0x7ffful
+/* The arrow's cell, and the slack around it a still case allows. */
+#define V9X_CSQ_CURSOR_CELL 32l
+#define V9X_CSQ_TRAIL_MARGIN 2l
+/* Frames the still case fills before it holds the picture. */
+#define V9X_CSQ_STILL_SETTLE 16ul
 
 typedef HRESULT (WINAPI *V9X_CSQ_CREATE)(GUID *, LPDIRECTDRAW *, IUnknown *);
 
 static HWND v9x_csq_window;
 static DWORD v9x_csq_ppm_number;
 static int v9x_csq_square_seen;
+static int v9x_csq_trail_seen;
 static WORD v9x_csq_copy[V9X_CSQ_MAX_WIDTH * 480ul];
 
 static void v9x_csq_zero(void *block, DWORD bytes)
@@ -477,10 +502,107 @@ static void v9x_csq_judge(const char *section, const char *prefix,
     v9x_csq_text(section, key, verdict);
 }
 
-/* One mode, one style. */
-static void v9x_csq_case(LPDIRECTDRAW dd, const char *section, DWORD width,
-                         DWORD height, int flip)
+/*
+ * After v9x_csq_judge, on the copy it made: the white pixels outside the
+ * cursor's last rectangle. In the still cases nothing repaints them, so
+ * each is an arrow the cursor left behind. White only: the DIB Engine's
+ * software cursor in GDI's buffer also leaves black blocks where it puts
+ * back a background saved before the program drew (seen since 2026-11-25,
+ * docs\decisions\2026-11-25-1.0-b6-oland-cursor-square.md), and those are
+ * not this. Writes <prefix>Trail, <prefix>TrailBox and <prefix>TrailVerdict,
+ * TRAIL or NO-TRAIL.
+ */
+static void v9x_csq_trail(const char *section, const char *prefix,
+                          DWORD width, DWORD height, int is555,
+                          LONG cursor_x, LONG cursor_y)
 {
+    DWORD x;
+    DWORD y;
+    DWORD count = 0ul;
+    DWORD white = is555 ? V9X_CSQ_WHITE_555 : V9X_CSQ_WHITE_565;
+    LONG left = 0x7fffffffl;
+    LONG top = 0x7fffffffl;
+    LONG right = -1l;
+    LONG bottom = -1l;
+    char key[32];
+    char text[64];
+
+    for (y = 0ul; y < height; ++y) {
+        for (x = 0ul; x < width; ++x) {
+            LONG dx = (LONG)x - cursor_x;
+            LONG dy = (LONG)y - cursor_y;
+
+            if (v9x_csq_copy[width * y + x] != white) {
+                continue;
+            }
+            if (dx >= -V9X_CSQ_TRAIL_MARGIN &&
+                dx < V9X_CSQ_CURSOR_CELL + V9X_CSQ_TRAIL_MARGIN &&
+                dy >= -V9X_CSQ_TRAIL_MARGIN &&
+                dy < V9X_CSQ_CURSOR_CELL + V9X_CSQ_TRAIL_MARGIN) {
+                continue;
+            }
+            ++count;
+            if ((LONG)x < left) {
+                left = (LONG)x;
+            }
+            if ((LONG)y < top) {
+                top = (LONG)y;
+            }
+            if ((LONG)x > right) {
+                right = (LONG)x;
+            }
+            if ((LONG)y > bottom) {
+                bottom = (LONG)y;
+            }
+        }
+    }
+    wsprintfA(key, "%sTrail", prefix);
+    v9x_csq_uint(section, key, count);
+    if (count != 0ul) {
+        wsprintfA(key, "%sTrailBox", prefix);
+        wsprintfA(text, "%ld,%ld,%ld,%ld", left, top, right + 1l,
+                  bottom + 1l);
+        v9x_csq_text(section, key, text);
+        v9x_csq_trail_seen = 1;
+    }
+    wsprintfA(key, "%sTrailVerdict", prefix);
+    v9x_csq_text(section, key, count != 0ul ? "TRAIL" : "NO-TRAIL");
+}
+
+/* A row at the bottom written by the CPU through a Lock of the whole
+ * primary, as a game that draws into the primary does; same colour, so
+ * nothing to see. The Lock is the cursor exclusion. */
+static HRESULT v9x_csq_lock_row(LPDIRECTDRAWSURFACE primary, DWORD width,
+                                DWORD height, DWORD fill)
+{
+    DDSURFACEDESC desc;
+    HRESULT hr;
+    DWORD column;
+    WORD *row;
+
+    v9x_csq_zero(&desc, sizeof(desc));
+    desc.dwSize = sizeof(desc);
+    hr = IDirectDrawSurface_Lock(primary, 0, &desc, DDLOCK_WAIT, 0);
+    if (hr != DD_OK) {
+        return hr;
+    }
+    row = (WORD *)((BYTE *)desc.lpSurface +
+                   (DWORD)desc.lPitch * (height - 1ul));
+    for (column = 0ul; column < width; ++column) {
+        row[column] = (WORD)fill;
+    }
+    IDirectDrawSurface_Unlock(primary, 0);
+    return DD_OK;
+}
+
+/* One mode, one style (V9X_CSQ_STYLE_*). */
+static void v9x_csq_case(LPDIRECTDRAW dd, const char *section, DWORD width,
+                         DWORD height, int style)
+{
+    int flip = style == V9X_CSQ_STYLE_FLIP ||
+               style == V9X_CSQ_STYLE_STILL_FLIP;
+    int still = style == V9X_CSQ_STYLE_STILL ||
+                style == V9X_CSQ_STYLE_STILL_FLIP;
     LPDIRECTDRAWSURFACE primary = 0;
     LPDIRECTDRAWSURFACE back = 0;
     DDSURFACEDESC desc;
@@ -537,42 +659,62 @@ static void v9x_csq_case(LPDIRECTDRAW dd, const char *section, DWORD width,
         v9x_csq_pump();
         v9x_csq_cursor_at(width, height, frame, &x, &y);
         SetCursorPos((int)x, (int)y);
+        /* The still cases stop filling once the window's repaint after the
+         * mode change is over: filled once, at once, on M-P2BQPT the
+         * repaint covered 97 % of the screen (2026-12-09). */
         if (flip) {
-            v9x_csq_fill(back, fill);
+            if (!still || frame < V9X_CSQ_STILL_SETTLE) {
+                v9x_csq_fill(back, fill);
+            }
             do {
                 hr = IDirectDrawSurface_Flip(primary, 0, DDFLIP_WAIT);
             } while (hr == DDERR_WASSTILLDRAWING);
         } else {
-            v9x_csq_fill(primary, fill);
-            v9x_csq_zero(&desc, sizeof(desc));
-            desc.dwSize = sizeof(desc);
-            /* A row at the bottom written by the CPU, as a game that draws
-             * into the primary does; same colour, so nothing to see. */
-            hr = IDirectDrawSurface_Lock(primary, 0, &desc, DDLOCK_WAIT, 0);
-            if (hr == DD_OK) {
-                WORD *row = (WORD *)((BYTE *)desc.lpSurface +
-                                     (DWORD)desc.lPitch * (height - 1ul));
-                DWORD column;
-
-                for (column = 0ul; column < width; ++column) {
-                    row[column] = (WORD)fill;
-                }
-                IDirectDrawSurface_Unlock(primary, 0);
+            if (!still || frame < V9X_CSQ_STILL_SETTLE) {
+                v9x_csq_fill(primary, fill);
             }
+            hr = v9x_csq_lock_row(primary, width, height, fill);
         }
         Sleep(16ul);
     }
     v9x_csq_hr(section, "LastHr", hr);
+
+    /* The still case's last frames as the shadow saw them, and whether the
+     * HAL held it: overlap 0001 is a read-back of the cursor's rectangle
+     * from the frame buffer (shadow16.c). */
+    if (style == V9X_CSQ_STYLE_STILL) {
+        const V9X_DD_SHARED *shared = v9x_csq_shared();
+
+        v9x_csq_uint(section, "ShadowHold",
+                     shared != 0 ? shared->shadow_hold : 0xfffffffful);
+        v9x_csq_log("Case640StillLog");
+    }
 
     /* Hold the cursor still a moment, then read every buffer. */
     v9x_csq_cursor_at(width, height, 0ul, &x, &y);
     SetCursorPos((int)x, (int)y);
     v9x_csq_pump();
     Sleep(250ul);
+    /* The HAL draws the cursor into a page only as it is flipped on
+     * screen: in the still flip case each page is flipped once more, so
+     * both hold the cursor at its last place and not where it was at the
+     * loop's last flip (eleven pixels of that arrow read as a trail on
+     * M-P2BQPT, 2026-12-09). */
+    if (style == V9X_CSQ_STYLE_STILL_FLIP) {
+        for (frame = 0ul; frame < 2ul; ++frame) {
+            do {
+                hr = IDirectDrawSurface_Flip(primary, 0, DDFLIP_WAIT);
+            } while (hr == DDERR_WASSTILLDRAWING);
+            Sleep(16ul);
+        }
+    }
     v9x_csq_uint(section, "CursorX", (DWORD)x);
     v9x_csq_uint(section, "CursorY", (DWORD)y);
     v9x_csq_judge(section, "Front", primary, width, height, fill, is555, x,
                   y);
+    if (still) {
+        v9x_csq_trail(section, "Front", width, height, is555, x, y);
+    }
     if (flip) {
         do {
             hr = IDirectDrawSurface_Flip(primary, 0, DDFLIP_WAIT);
@@ -581,6 +723,9 @@ static void v9x_csq_case(LPDIRECTDRAW dd, const char *section, DWORD width,
         Sleep(250ul);
         v9x_csq_judge(section, "Other", primary, width, height, fill, is555,
                       x, y);
+        if (still) {
+            v9x_csq_trail(section, "Other", width, height, is555, x, y);
+        }
         IDirectDrawSurface_Release(back);
     }
     IDirectDrawSurface_Release(primary);
@@ -637,10 +782,13 @@ void __stdcall V9xCursorSquareProbeEntry(void)
         ExitProcess(1u);
     }
 
-    v9x_csq_case(dd, "Case320Flip", 320ul, 240ul, 1);
-    v9x_csq_case(dd, "Case320Blit", 320ul, 240ul, 0);
-    v9x_csq_case(dd, "Case640Flip", 640ul, 480ul, 1);
-    v9x_csq_case(dd, "Case640Blit", 640ul, 480ul, 0);
+    v9x_csq_case(dd, "Case320Flip", 320ul, 240ul, V9X_CSQ_STYLE_FLIP);
+    v9x_csq_case(dd, "Case320Blit", 320ul, 240ul, V9X_CSQ_STYLE_BLIT);
+    v9x_csq_case(dd, "Case640Flip", 640ul, 480ul, V9X_CSQ_STYLE_FLIP);
+    v9x_csq_case(dd, "Case640Blit", 640ul, 480ul, V9X_CSQ_STYLE_BLIT);
+    v9x_csq_case(dd, "Case640Still", 640ul, 480ul, V9X_CSQ_STYLE_STILL);
+    v9x_csq_case(dd, "Case640StillFlip", 640ul, 480ul,
+                 V9X_CSQ_STYLE_STILL_FLIP);
 
     IDirectDraw_RestoreDisplayMode(dd);
     IDirectDraw_SetCooperativeLevel(dd, v9x_csq_window, DDSCL_NORMAL);
@@ -648,6 +796,9 @@ void __stdcall V9xCursorSquareProbeEntry(void)
     DestroyWindow(v9x_csq_window);
     v9x_csq_log("ShadowLogAfter");
     v9x_csq_text("CursorSquare", "Result",
-                 v9x_csq_square_seen ? "FAIL" : "PASS");
-    ExitProcess(v9x_csq_square_seen ? 2u : 0u);
+                 v9x_csq_square_seen || v9x_csq_trail_seen ? "FAIL" : "PASS");
+    if (v9x_csq_square_seen) {
+        ExitProcess(2u);
+    }
+    ExitProcess(v9x_csq_trail_seen ? 3u : 0u);
 }

@@ -1256,10 +1256,18 @@ static DWORD v9x_frame_grab_write(const struct v9x_frame_grab_plan *plan,
  * none of six grabbed frames (docs\issues\2026-12-01-g96-aom-pointer-
  * missing.md). Only while a process holds exclusive mode and has not
  * flipped back to GDI's surface, and only once the page is drawn: the
- * caller has drained the engine. Nothing is put back afterwards. A
- * program that flips redraws its whole page, and a restore at the moment
- * the flip is taken could land on the next frame on engines whose draws do
- * not wait for it.
+ * caller has drained the engine.
+ *
+ * The pixels under it are kept (v9x_flip_cursor_kept) and put back when the
+ * page leaves the screen: at the next flip, before the next page is drawn
+ * into, and at FlipToGDISurface. Until 2026-12-09 nothing was put back, on
+ * the reasoning that a program that flips redraws its whole page. FS98
+ * does not redraw its cockpit under the pointer, and on M-P2BQPT's HD 7570
+ * every arrow drawn into it stayed, a trail wherever the pointer went
+ * (docs\issues\2026-12-09-fs98-flip-cursor-trail.md). The restore is a CPU
+ * write into the page going off screen, before Flip returns, so it lands
+ * before any draw the program makes into that page afterwards; engines
+ * that queue their flips draw no cursor and keep nothing.
  *
  * Drawn from the shared block itself, not a copy: the structure is 4,372
  * bytes, over this DLL's stack-frame limit, and a static copy would be as
@@ -1267,10 +1275,42 @@ static DWORD v9x_frame_grab_write(const struct v9x_frame_grab_plan *plan,
  * serial). A mouse move that lands during the draw can leave this one
  * frame's cursor part at the old position; the next flip draws it whole.
  */
+/* What the cursor last drawn into a flipped page covered; held while that
+ * page is on screen. Shared by every process, as all HAL statics are; only
+ * the process holding exclusive mode flips. */
+static struct v9x_flip_cursor_under v9x_flip_cursor_kept;
+
+/* Put back what the last drawn cursor covered. A mode change since leaves
+ * the geometry different, and nothing is written. */
+static void v9x_flip_cursor_put_back(void)
+{
+    if (v9x_flip_cursor_kept.saved == 0ul) {
+        return;
+    }
+    if (v9x_hal == 0 || v9x_hal->fb.linear_base == 0ul) {
+        v9x_flip_cursor_kept.saved = 0ul;
+        return;
+    }
+    (void)v9x_flip_cursor_restore(
+        &v9x_flip_cursor_kept,
+        (v9x_u8 *)(v9x_hal->fb.linear_base + v9x_flip_cursor_kept.offset),
+        v9x_hal->fb.pitch, v9x_hal->fb.bits_per_pixel / 8ul,
+        v9x_hal->fb.width, v9x_hal->fb.height);
+}
+
+/* Forget it without writing: the page is gone or no longer the program's. */
+static void v9x_flip_cursor_drop(void)
+{
+    v9x_flip_cursor_kept.saved = 0ul;
+}
+
 static void v9x_flip_cursor_into(DWORD offset)
 {
     const struct v9x_flip_cursor *cursor;
 
+    /* The page going off screen first, whether or not this one gets a
+     * cursor. */
+    v9x_flip_cursor_put_back();
     if (v9x_hal == 0 || !v9x_present_exclusive || v9x_present_gdi_flipped ||
         v9x_hal->fb.linear_base == 0ul) {
         return;
@@ -1280,11 +1320,30 @@ static void v9x_flip_cursor_into(DWORD offset)
         cursor->shown == 0u) {
         return;
     }
-    (void)v9x_flip_cursor_draw(cursor,
-                               (v9x_u8 *)(v9x_hal->fb.linear_base + offset),
-                               v9x_hal->fb.pitch,
-                               v9x_hal->fb.bits_per_pixel / 8ul,
-                               v9x_hal->fb.width, v9x_hal->fb.height);
+    /*
+     * GDI's page, at offset 0, is drawn without keeping anything: the DIB
+     * Engine saves and puts back the cursor's rectangle there itself,
+     * through the screen shadow, on every mouse move, and while a process
+     * holds exclusive mode it reads that rectangle back from the frame
+     * buffer first (shadow16.c). A restore of ours there put back pixels
+     * from under the DIB Engine's own save: V9XCURSQ's still flip case
+     * found three arrows in that page with it and none without
+     * (M-P2BQPT, 2026-12-09).
+     */
+    if (offset == 0ul) {
+        (void)v9x_flip_cursor_draw(cursor,
+                                   (v9x_u8 *)v9x_hal->fb.linear_base,
+                                   v9x_hal->fb.pitch,
+                                   v9x_hal->fb.bits_per_pixel / 8ul,
+                                   v9x_hal->fb.width, v9x_hal->fb.height);
+        return;
+    }
+    v9x_flip_cursor_kept.offset = offset;
+    (void)v9x_flip_cursor_draw_saving(
+        cursor, &v9x_flip_cursor_kept,
+        (v9x_u8 *)(v9x_hal->fb.linear_base + offset), v9x_hal->fb.pitch,
+        v9x_hal->fb.bits_per_pixel / 8ul, v9x_hal->fb.width,
+        v9x_hal->fb.height);
 }
 
 /*
@@ -1703,6 +1762,14 @@ DWORD __stdcall V9xHalDestroySurface(V9X_DDHAL_DESTROYSURFACEDATA *data)
     v9x_d3d_dp2_flush_pending();
     v9x_d3d_dp2_forget_probes();
     if (data != 0) {
+        /* The page holding the cursor goes: a later surface there is not
+         * the one whose pixels are kept. */
+        if (v9x_flip_cursor_kept.saved != 0ul &&
+            v9x_surface_offset((const V9X_DD_SURFACE_LCL *)
+                                   data->lpDDSurface) ==
+                v9x_flip_cursor_kept.offset) {
+            v9x_flip_cursor_drop();
+        }
         v9x_d3d_color_key_forget(
             (const V9X_DD_SURFACE_LCL *)data->lpDDSurface);
         v9x_d3d_alpha_mask_forget(
@@ -1848,6 +1915,10 @@ DWORD __stdcall V9xHalFlipToGDISurface(V9X_DDHAL_FLIPTOGDIDATA *data)
         if (v9x_can_set_display_start()) {
             v9x_set_display_start(0ul);
         }
+        /* The page leaving the screen loses the cursor drawn into it: a
+         * program that shows GDI's menu over its own pages (FS98's Alt)
+         * flips back to that page afterwards. */
+        v9x_flip_cursor_put_back();
         /* GDI may draw now, until the next accepted flip. */
         v9x_present_gdi_flipped = 1;
         v9x_present_publish_hold();
@@ -1890,6 +1961,9 @@ DWORD __stdcall V9xHalSetExclusiveMode(
     v9x_present_exclusive = data->dwEnterExcl != 0ul ? 1 : 0;
     v9x_present_gdi_flipped = 0;
     v9x_present_publish_hold();
+    /* Either way the pages are about to be another owner's: GDI's, or a
+     * program's that will draw them whole. */
+    v9x_flip_cursor_drop();
     data->ddRVal = V9X_DD_OK;
     v9x_trace_exit(V9X_TRACE_SETEXCLUSIVE, data->ddRVal);
     return V9X_DDHAL_DRIVER_HANDLED;

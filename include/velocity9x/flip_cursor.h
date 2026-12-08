@@ -111,6 +111,53 @@ v9x_u32 v9x_flip_cursor_draw(const struct v9x_flip_cursor *cursor,
                              v9x_u8 *page, v9x_u32 pitch,
                              v9x_u32 bytes_per_pixel, v9x_u32 width,
                              v9x_u32 height);
+
+/*
+ * The pixels a drawn cursor covered, to put back when its page leaves the
+ * screen. A program need not redraw a whole page each frame: FS98's
+ * cockpit is not redrawn under the pointer, and kept every arrow drawn into
+ * it until there was a trail (M-P2BQPT's HD 7570, 2026-12-08). The whole
+ * 32x32 cell at the drawn position, clipped to the page, so a shape GDI
+ * changes during the draw is still covered. The page's geometry is kept to
+ * refuse a restore after a mode change. offset is the HAL's, for finding
+ * the page again; nothing here reads it. The HAL's alone; 4,136 bytes.
+ */
+struct v9x_flip_cursor_under {
+    v9x_u32 saved;
+    v9x_u32 offset;
+    v9x_u32 pitch;
+    v9x_u32 bytes_per_pixel;
+    v9x_u32 width;
+    v9x_u32 height;
+    v9x_s32 left;
+    v9x_s32 top;
+    v9x_u32 columns;
+    v9x_u32 rows;
+    v9x_u8 pixels[V9X_FLIP_CURSOR_SIDE * V9X_FLIP_CURSOR_SIDE * 4u];
+};
+
+/*
+ * v9x_flip_cursor_draw, with the covered cell copied into under first and
+ * the position read once for both. Returns what the draw returns; under is
+ * held (saved nonzero) only when that is not 0. Whatever under held before
+ * is dropped, not put back: restore it first.
+ */
+v9x_u32 v9x_flip_cursor_draw_saving(const struct v9x_flip_cursor *cursor,
+                                    struct v9x_flip_cursor_under *under,
+                                    v9x_u8 *page, v9x_u32 pitch,
+                                    v9x_u32 bytes_per_pixel, v9x_u32 width,
+                                    v9x_u32 height);
+
+/*
+ * Put back what under holds into page, which must be the page it was taken
+ * from, with the same geometry; another geometry is a mode change since,
+ * and nothing is written. Either way under no longer holds anything.
+ * Returns the pixels written.
+ */
+v9x_u32 v9x_flip_cursor_restore(struct v9x_flip_cursor_under *under,
+                                v9x_u8 *page, v9x_u32 pitch,
+                                v9x_u32 bytes_per_pixel, v9x_u32 width,
+                                v9x_u32 height);
 #endif
 
 #endif

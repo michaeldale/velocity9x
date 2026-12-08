@@ -93,13 +93,33 @@ v9x_status V9X_LEAF_FAR v9x_flip_cursor_take(struct v9x_flip_cursor *cursor,
 }
 
 #if !(defined(__WATCOMC__) && defined(_M_I86))
-v9x_u32 v9x_flip_cursor_draw(const struct v9x_flip_cursor *cursor,
-                             v9x_u8 *page, v9x_u32 pitch,
-                             v9x_u32 bytes_per_pixel, v9x_u32 width,
-                             v9x_u32 height)
+/* Whether v9x_flip_cursor_draw would draw this cursor on a page of this
+ * pixel size at all. A colour image is in the screen's format at the time
+ * GDI set it: drawn only on a page of the same pixel size. */
+static int v9x_flip_cursor_drawable(const struct v9x_flip_cursor *cursor,
+                                    const v9x_u8 *page,
+                                    v9x_u32 bytes_per_pixel)
 {
-    v9x_s32 left;
-    v9x_s32 top;
+    if (cursor == 0 || page == 0 || cursor->shown == 0u ||
+        (bytes_per_pixel != 2ul && bytes_per_pixel != 4ul) ||
+        cursor->width > V9X_FLIP_CURSOR_SIDE ||
+        cursor->height > V9X_FLIP_CURSOR_SIDE) {
+        return 0;
+    }
+    if (cursor->bits_pixel != 1u &&
+        (v9x_u32)cursor->bits_pixel != bytes_per_pixel * 8ul) {
+        return 0;
+    }
+    return 1;
+}
+
+/* The draw itself, with the shape's top-left at (left, top). */
+static v9x_u32 v9x_flip_cursor_draw_at(const struct v9x_flip_cursor *cursor,
+                                       v9x_s32 left, v9x_s32 top,
+                                       v9x_u8 *page, v9x_u32 pitch,
+                                       v9x_u32 bytes_per_pixel,
+                                       v9x_u32 width, v9x_u32 height)
+{
     v9x_s32 px;
     v9x_s32 py;
     v9x_u32 row;
@@ -111,24 +131,7 @@ v9x_u32 v9x_flip_cursor_draw(const struct v9x_flip_cursor *cursor,
                                            : V9X_FLIP_CURSOR_WHITE32;
     const v9x_u8 *image;
     v9x_u8 *line;
-    int mono;
-
-    if (cursor == 0 || page == 0 || cursor->shown == 0u ||
-        (bytes_per_pixel != 2ul && bytes_per_pixel != 4ul) ||
-        cursor->width > V9X_FLIP_CURSOR_SIDE ||
-        cursor->height > V9X_FLIP_CURSOR_SIDE) {
-        return 0ul;
-    }
-    /* A colour image is in the screen's format at the time GDI set it:
-     * drawn only on a page of the same pixel size. */
-    mono = cursor->bits_pixel == 1u;
-    if (!mono && (v9x_u32)cursor->bits_pixel != bytes_per_pixel * 8ul) {
-        return 0ul;
-    }
-    /* The shape's top-left is the position less the hot spot, as the
-     * DIB Engine and the DDK's XGA sample place it. */
-    left = (v9x_s32)cursor->x - (v9x_s32)cursor->hot_x;
-    top = (v9x_s32)cursor->y - (v9x_s32)cursor->hot_y;
+    int mono = cursor->bits_pixel == 1u;
 
     for (row = 0ul; row < (v9x_u32)cursor->height; ++row) {
         py = top + (v9x_s32)row;
@@ -175,5 +178,120 @@ v9x_u32 v9x_flip_cursor_draw(const struct v9x_flip_cursor *cursor,
         }
     }
     return written;
+}
+
+/* The shape's top-left is the position less the hot spot, as the DIB
+ * Engine and the DDK's XGA sample place it. */
+static void v9x_flip_cursor_origin(const struct v9x_flip_cursor *cursor,
+                                   v9x_s32 *left, v9x_s32 *top)
+{
+    *left = (v9x_s32)cursor->x - (v9x_s32)cursor->hot_x;
+    *top = (v9x_s32)cursor->y - (v9x_s32)cursor->hot_y;
+}
+
+v9x_u32 v9x_flip_cursor_draw(const struct v9x_flip_cursor *cursor,
+                             v9x_u8 *page, v9x_u32 pitch,
+                             v9x_u32 bytes_per_pixel, v9x_u32 width,
+                             v9x_u32 height)
+{
+    v9x_s32 left;
+    v9x_s32 top;
+
+    if (!v9x_flip_cursor_drawable(cursor, page, bytes_per_pixel)) {
+        return 0ul;
+    }
+    v9x_flip_cursor_origin(cursor, &left, &top);
+    return v9x_flip_cursor_draw_at(cursor, left, top, page, pitch,
+                                   bytes_per_pixel, width, height);
+}
+
+/* Copy the cell's rows between the page and under, either way. */
+static void v9x_flip_cursor_cell(struct v9x_flip_cursor_under *under,
+                                 v9x_u8 *page, int to_page)
+{
+    v9x_u32 row;
+    v9x_u32 byte;
+    v9x_u32 row_bytes = under->columns * under->bytes_per_pixel;
+    v9x_u8 *line;
+    v9x_u8 *kept;
+
+    for (row = 0ul; row < under->rows; ++row) {
+        line = page + ((v9x_u32)under->top + row) * under->pitch +
+               (v9x_u32)under->left * under->bytes_per_pixel;
+        kept = under->pixels + row * row_bytes;
+        for (byte = 0ul; byte < row_bytes; ++byte) {
+            if (to_page) {
+                line[byte] = kept[byte];
+            } else {
+                kept[byte] = line[byte];
+            }
+        }
+    }
+}
+
+v9x_u32 v9x_flip_cursor_draw_saving(const struct v9x_flip_cursor *cursor,
+                                    struct v9x_flip_cursor_under *under,
+                                    v9x_u8 *page, v9x_u32 pitch,
+                                    v9x_u32 bytes_per_pixel, v9x_u32 width,
+                                    v9x_u32 height)
+{
+    v9x_s32 left;
+    v9x_s32 top;
+    v9x_s32 right;
+    v9x_s32 bottom;
+    v9x_u32 written;
+
+    under->saved = 0ul;
+    if (!v9x_flip_cursor_drawable(cursor, page, bytes_per_pixel)) {
+        return 0ul;
+    }
+    /* Read once: the mouse interrupt may move it during the draw, and the
+     * cell kept must be the cell drawn. */
+    v9x_flip_cursor_origin(cursor, &left, &top);
+
+    /* The whole cell, clipped to the page. */
+    right = left + (v9x_s32)V9X_FLIP_CURSOR_SIDE;
+    bottom = top + (v9x_s32)V9X_FLIP_CURSOR_SIDE;
+    under->left = left < 0 ? 0 : left;
+    under->top = top < 0 ? 0 : top;
+    if (right > (v9x_s32)width) {
+        right = (v9x_s32)width;
+    }
+    if (bottom > (v9x_s32)height) {
+        bottom = (v9x_s32)height;
+    }
+    if (right <= under->left || bottom <= under->top) {
+        return 0ul;
+    }
+    under->columns = (v9x_u32)(right - under->left);
+    under->rows = (v9x_u32)(bottom - under->top);
+    under->pitch = pitch;
+    under->bytes_per_pixel = bytes_per_pixel;
+    under->width = width;
+    under->height = height;
+    v9x_flip_cursor_cell(under, page, 0);
+
+    written = v9x_flip_cursor_draw_at(cursor, left, top, page, pitch,
+                                      bytes_per_pixel, width, height);
+    under->saved = written != 0ul ? 1ul : 0ul;
+    return written;
+}
+
+v9x_u32 v9x_flip_cursor_restore(struct v9x_flip_cursor_under *under,
+                                v9x_u8 *page, v9x_u32 pitch,
+                                v9x_u32 bytes_per_pixel, v9x_u32 width,
+                                v9x_u32 height)
+{
+    if (under->saved == 0ul) {
+        return 0ul;
+    }
+    under->saved = 0ul;
+    if (page == 0 || under->pitch != pitch ||
+        under->bytes_per_pixel != bytes_per_pixel ||
+        under->width != width || under->height != height) {
+        return 0ul;
+    }
+    v9x_flip_cursor_cell(under, page, 1);
+    return under->columns * under->rows;
 }
 #endif
