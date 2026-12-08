@@ -72,6 +72,10 @@
 #endif
 
 #define RS_PATH V9X_DIAG_PATH("V9XRS3D.TXT")
+/* The X600 (RV380) and its frame-buffer location register, radeon_reg.h
+ * RADEON_MC_FB_LOCATION: 15:0 the start >> 16. */
+#define RS_DEVICE_X600 0x5b62ul
+#define RS_MC_FB_LOCATION 0x0148ul
 #define RS_MAGIC 0x44335352ul
 #define RS_OP_MAX 512u
 #define RS_BLOCK_DWORDS 1024u
@@ -160,6 +164,18 @@ static DWORD rs_bpp;
 static DWORD rs_pitch;
 static DWORD rs_height;
 static DWORD rs_fb_gpu_base;
+/* Set when the chip found is the X600 (RV380) rather than the RS690. */
+static int rs_x600;
+
+/* Mip rows: the RS690 aligns each level's rows to 64 bytes (the builder's
+ * default, 0). The X600's MipLayout on M-NZHWBR read the X1300's layout,
+ * rows aligned to 32 (docs\decisions\2026-12-08-rv380-x600-3d-probe.md). */
+#define RS_X600_TEX_ROW_ALIGN 32ul
+
+static DWORD rs_row_align(void)
+{
+    return rs_x600 ? RS_X600_TEX_ROW_ALIGN : 0ul;
+}
 
 static void rs_hex(char *text, DWORD value, int digits)
 {
@@ -2341,7 +2357,9 @@ static int rs_mip_draw(const char *name, DWORD mip_filter,
     state.texture.format = rs_bpp == 2u ? V9X_RS690_TEXFMT_RGB565 :
                            V9X_RS690_TEXFMT_ARGB8888;
     state.texture.offset = TEX_OFFSET;
-    state.texture.pitch_bytes = v9x_rs690_mip_pitch(TEX_WIDTH, rs_bpp, 0u);
+    state.texture.row_align = rs_row_align();
+    state.texture.pitch_bytes =
+        v9x_rs690_mip_pitch_aligned(TEX_WIDTH, rs_bpp, 0u, rs_row_align());
     state.texture.width = TEX_WIDTH;
     state.texture.height = TEX_HEIGHT;
     state.texture.filter = V9X_RS690_TEXFILTER_NEAREST;
@@ -2360,10 +2378,12 @@ static int rs_mip_draw(const char *name, DWORD mip_filter,
     rs_add(RS_OP_LFB_FILL32, TEST_BASE, TEST_PREFILL, TEST_DWORDS);
     rs_add(RS_OP_LFB_GRADIENT, TEX_OFFSET, 0u, RS_MIP_GRADIENT_DWORDS);
     for (level = 0u; level < RS_MIP_LEVELS; ++level) {
-        DWORD start = v9x_rs690_mip_offset(TEX_WIDTH, TEX_HEIGHT, rs_bpp,
-                                           level);
-        DWORD end = v9x_rs690_mip_offset(TEX_WIDTH, TEX_HEIGHT, rs_bpp,
-                                         level + 1u);
+        DWORD start = v9x_rs690_mip_offset_aligned(TEX_WIDTH, TEX_HEIGHT,
+                                                   rs_bpp, level,
+                                                   rs_row_align());
+        DWORD end = v9x_rs690_mip_offset_aligned(TEX_WIDTH, TEX_HEIGHT,
+                                                 rs_bpp, level + 1u,
+                                                 rs_row_align());
 
         rs_add(RS_OP_LFB_FILL32, TEX_OFFSET + start,
                rs_mip_fill_value(rs_mip_colours[level]), (end - start) / 4u);
@@ -3398,8 +3418,23 @@ void WINAPI V9xRs6903dProbeEntry(void)
         rs_write("Result", "REFUSED-CP-OWNS-ENGINE");
         rs_close(3u);
     }
-    rs_fb_gpu_base =
-        v9x_rs690_fb_gpu_base(rs_read_register(V9X_RS690_HDP_FB_LOCATION));
+    /* The X600 (RV380, docs\plans\ati-rv380-x600.md): an R300-class 3D
+     * core behind the RV280's memory controller. Its frame buffer's GPU
+     * base is MC_FB_LOCATION's, laid out as HDP_FB_LOCATION is and 0 on
+     * M-NZHWBR, so 0 is valid there. GB_PIPE_SELECT is an R420 register
+     * that reads garbage on it (docs\decisions\2026-12-08-rv380-x600-
+     * survey.md); Linux r300_gpu_init gives RV350, RV370 and RV380 one
+     * pipe, which a pipe field of 0 asks of the builder. */
+    rs_x600 = (rs_result_buffer.config_id >> 16) == RS_DEVICE_X600;
+    rs_write("Chip", rs_x600 ? "RV380" : "RS690");
+    if (rs_x600) {
+        rs_fb_gpu_base =
+            v9x_rs690_fb_gpu_base(rs_read_register(RS_MC_FB_LOCATION));
+        pipe_select = 0ul;
+    } else {
+        rs_fb_gpu_base = v9x_rs690_fb_gpu_base(
+            rs_read_register(V9X_RS690_HDP_FB_LOCATION));
+    }
     rs_write_hex("FbGpuBase", rs_fb_gpu_base);
     if (rs_has_switch("/mc")) {
         rs_mc_report();
@@ -3433,7 +3468,8 @@ void WINAPI V9xRs6903dProbeEntry(void)
         rs_write("Result", "STRAY-ONLY");
         rs_close(0u);
     }
-    if (rs_fb_gpu_base == 0ul || pipe_select == 0xfffffffful) {
+    if ((!rs_x600 && rs_fb_gpu_base == 0ul) ||
+        pipe_select == 0xfffffffful) {
         rs_write("Result", "REFUSED-FB-BASE");
         rs_close(3u);
     }

@@ -4,7 +4,8 @@
 ; by V9XRS3D.EXE, which decides every access; this VxD only executes an op
 ; list against the chip and refuses anything outside it. The 2D write probe
 ; (rs690_2d.asm) is the model, with the write windows moved to the 3D
-; engine and two waits added. It finds 1002:791F with configuration
+; engine and two waits added. It finds 1002:791F (or the X600's 1002:5B62,
+; whose R300-class 3D core this probe also drives) with configuration
 ; mechanism 1, maps BAR2 (64 KiB of registers) and the first 32 MiB of
 ; BAR0 (the frame buffer) once, refusing either BAR if it is 64-bit with a
 ; non-zero high half, checks that CONFIG_MEMSIZE answers through the
@@ -66,6 +67,7 @@ RS_MAGIC                equ 44335352h ; "RS3D"
 RS_DIOC_RUN             equ 1
 RS_VENDOR_ATI           equ 1002h
 RS_DEVICE_RS690         equ 791fh
+RS_DEVICE_X600          equ 5b62h ; the X600 (RV380): docs\plans\ati-rv380-x600.md
 RS_OP_MAX               equ 512
 RS_BLOCK_DWORDS         equ 1024
 RS_WAIT_LIMIT           equ 1000000
@@ -122,6 +124,7 @@ RSReadWindows label dword
     dd 0078h, 0080h     ; MC_INDEX, MC_DATA (MC registers, read only)
     dd 00f8h, 00fch     ; CONFIG_MEMSIZE
     dd 0134h, 0138h     ; HDP_FB_LOCATION
+    dd 0148h, 014ch     ; MC_FB_LOCATION (the X600's frame buffer base)
     dd 0740h, 0744h     ; CP_CSQ_CNTL
     dd 0e40h, 0e44h     ; RBBM_STATUS
     dd 1400h, 1720h     ; the 2D block below WAIT_UNTIL
@@ -133,7 +136,7 @@ RSReadWindows label dword
     dd 402ch, 4030h     ; GB_PIPE_SELECT
     dd 4e4ch, 4e50h     ; RB3D_DSTCACHE_CTLSTAT
     dd 4f18h, 4f1ch     ; ZB_ZCACHE_CTLSTAT
-RS_READ_WINDOW_COUNT    equ 14
+RS_READ_WINDOW_COUNT    equ 15
 
 ; Writable windows: start, limit (exclusive). MC_INDEX takes an index
 ; only: a value with MC_IND_WR_EN (bit 9) is refused, so the memory
@@ -197,10 +200,14 @@ BeginProc RS_Pci_Read
     ret
 EndProc RS_Pci_Read
 
-; EAX = configuration id dword. Returns CF clear for 1002:791F.
+; EAX = configuration id dword. Returns CF clear for 1002:791F or the
+; X600's 1002:5B62.
 BeginProc RS_Device_Known
     cmp     eax, (RS_DEVICE_RS690 shl 16) or RS_VENDOR_ATI
+    je      short RS_Device_Is_Known
+    cmp     eax, (RS_DEVICE_X600 shl 16) or RS_VENDOR_ATI
     jne     short RS_Device_Unknown
+RS_Device_Is_Known:
     clc
     ret
 RS_Device_Unknown:
