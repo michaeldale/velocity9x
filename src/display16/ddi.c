@@ -214,9 +214,9 @@ DWORD v9x_vdd_info_result;
  * Rage Pro classes (32 ids, 2026-10-03); the scan is one INT 1Ah B102h a
  * slot, at load. 48 since Mullins made the ati family's 41st id
  * (2026-11-08). 56 since the RV280 9200 ids and Oland 6611 made its 49th
- * (2026-11-20).
+ * (2026-11-20). 64 since the Radeon X600 made its 57th (2026-12-08).
  */
-#define V9X_PCI_ID_LIMIT 56u
+#define V9X_PCI_ID_LIMIT 64u
 WORD v9x_pci_vendor[V9X_PCI_ID_LIMIT];
 WORD v9x_pci_device[V9X_PCI_ID_LIMIT];
 WORD v9x_pci_count = 0u;

@@ -187,6 +187,17 @@
  * (docs\decisions\2026-12-06-cezanne-psp-ring.md).
  */
 #define V9X_DD_ENGINE_TYPE_ATI_SOC15    20ul
+/*
+ * ATI Radeon X600 (RV380, R300 class) 2D engine: the RV280's module
+ * (engines\eng_rv280.c), the same legacy Radeon 2D register file, CRTC and
+ * MC_FB_LOCATION, with the R300 destination-cache flush
+ * (R300_DSTCACHE_CTLSTAT 1714h) and without the R200 3D init. A type of its
+ * own because the HAL must know the chip before it flushes or writes 3D
+ * state. Measured byte-exact at 8, 16 and 32 bpp on M-NZHWBR
+ * (docs\decisions\2026-12-08-rv380-x600-survey.md). No Direct3D engine
+ * yet, so d3d_select.c gives this type none.
+ */
+#define V9X_DD_ENGINE_TYPE_ATI_RV380    21ul
 
 #define V9X_DD_ENGINE_CAP_SOLID_FILL    0x00000001ul
 #define V9X_DD_ENGINE_CAP_SCREEN_COPY   0x00000002ul

@@ -11,8 +11,9 @@
 ; _MapPhysToLinear changes no device state.
 ;
 ; The caller names the device by its configuration address; the VxD reads
-; the id and BAR2 itself and refuses anything that is not 1002:5960 or
-; 1002:5964 with a 64 KiB-aligned memory BAR2 below 4 GiB.
+; the id and BAR2 itself and refuses anything that is not 1002:5960,
+; 1002:5964 or the X600's 1002:5B62 (RV380, docs\plans\ati-rv380-x600.md)
+; with a 64 KiB-aligned memory BAR2 below 4 GiB.
 ;
 ; Identity check after mapping: CONFIG_MEMSIZE (00F8h, in bytes) must be
 ; non-zero and at most 512 MiB. The dword at 0F00h, the register file's
@@ -48,6 +49,7 @@ RS_DIOC_CAPTURE         equ 1
 RS_VENDOR_ATI           equ 1002h
 RS_DEVICE_9250          equ 5960h
 RS_DEVICE_9200SE        equ 5964h
+RS_DEVICE_X600          equ 5b62h
 RS_CFG_BAR2             equ 18h
 RS_CFG_BAR2_HIGH        equ 1ch
 RS_MMIO_BYTES           equ 00010000h
@@ -105,7 +107,13 @@ RSWindows label dword
     dd 1724h, 17c0h     ; DSTCACHE_*, the rest of the 2D block below HOST_DATA0
     dd 325ch, 3260h     ; RB3D_DSTCACHE_CTLSTAT
     dd 3428h, 3430h     ; RB2D_DSTCACHE_MODE, RB2D_DSTCACHE_CTLSTAT
-RS_WINDOW_COUNT         equ 18
+    ; The X600 (RV380, R300 class) only, read as the RS690 and RV515 probes
+    ; read them; the caller asks for them on that chip alone.
+    dd 2080h, 2088h     ; VAP_CNTL, VAP_VF_CNTL
+    dd 2140h, 2144h     ; VAP_CNTL_STATUS
+    dd 4000h, 4030h     ; GB_VAP_RASTER_VTX_FMT .. R400_GB_PIPE_SELECT
+    dd 4e4ch, 4e50h     ; R300 RB3D_DSTCACHE_CTLSTAT
+RS_WINDOW_COUNT         equ 22
 
 RSResult label dword
     dd RS_MAGIC                 ; 00 magic
@@ -266,6 +274,8 @@ BeginProc RS_Capture
     cmp     ax, RS_DEVICE_9250
     je      short RS_Capture_Check_Base
     cmp     ax, RS_DEVICE_9200SE
+    je      short RS_Capture_Check_Base
+    cmp     ax, RS_DEVICE_X600
     je      short RS_Capture_Check_Base
     or      RSResult[4], RS_ST_NOT_ACCEPTED
     jmp     RS_Capture_Done

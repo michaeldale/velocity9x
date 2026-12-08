@@ -26,6 +26,12 @@
  * CTLSTAT at 1714h is the R300 one. The flush is needed only once the engine
  * has drawn, so it is skipped until then.
  *
+ * The X600 (RV380, engine type ATI_RV380) runs this module too: the same
+ * 2D register file, MC_FB_LOCATION and CONFIG_APER_SIZE, measured
+ * byte-exact at 8, 16 and 32 bpp on M-NZHWBR with the R300 flush (1714h,
+ * the RS690's) and no 3D init (docs\decisions\2026-12-08-rv380-x600-
+ * survey.md). Flips and Direct3D are not offered for it yet.
+ *
  * There is no recovery path yet. A timeout raises idle_timeouts, gives the
  * engine up for the rest of the mode and declines the operation to the CPU.
  */
@@ -75,9 +81,17 @@ static int v9x_rv280_ready(void)
     return v9x_hal != 0 &&
         (v9x_hal->fb.flags & V9X_DD_FB_VALID) != 0ul &&
         (v9x_hal->engine.flags & V9X_DD_ENGINE_VALID) != 0ul &&
-        v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_RV280 &&
+        (v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_RV280 ||
+         v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_RV380) &&
         v9x_hal->engine.control_linear_base != 0ul &&
         v9x_hal->engine.mapped_aperture_bytes >= V9X_RV280_MMIO_BYTES;
+}
+
+/* The X600 (RV380) rather than the 9250: an R300-class chip whose 2D
+ * engine is the same but whose cache flush and 3D core are not. */
+static int v9x_rv280_is_rv380(void)
+{
+    return v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_RV380;
 }
 
 static DWORD v9x_rv280_read32(DWORD offset)
@@ -114,12 +128,18 @@ static int v9x_rv280_poll_idle(DWORD reads)
  * say so. */
 static int v9x_rv280_flush(DWORD reads)
 {
-    v9x_rv280_write32(V9X_RV280_RB3D_DSTCACHE,
-                      v9x_rv280_read32(V9X_RV280_RB3D_DSTCACHE) |
-                      V9X_RV280_RB3D_DC_FLUSH_ALL);
+    DWORD offset = V9X_RV280_RB3D_DSTCACHE;
+    DWORD bits = V9X_RV280_RB3D_DC_FLUSH_ALL;
+
+    /* The X600 is R300 class: RADEONEngineFlush's other branch, the RS690's
+     * register and bits. 325Ch is not this chip's flush. */
+    if (v9x_rv280_is_rv380()) {
+        offset = V9X_RS690_DSTCACHE_CTLSTAT;
+        bits = V9X_RS690_DC_FLUSH_ALL;
+    }
+    v9x_rv280_write32(offset, v9x_rv280_read32(offset) | bits);
     while (reads-- != 0ul) {
-        if ((v9x_rv280_read32(V9X_RV280_RB3D_DSTCACHE) &
-             V9X_RV280_RB3D_DC_BUSY) == 0ul) {
+        if ((v9x_rv280_read32(offset) & V9X_RV280_RB3D_DC_BUSY) == 0ul) {
             return 1;
         }
     }
@@ -181,6 +201,15 @@ static int v9x_rv280_validate(void)
     }
     if (!v9x_rv280_poll_idle(V9X_RV280_WAIT_SPINS)) {
         return 0;
+    }
+    /* The X600's 3D core is the R300's, which these R200 writes do not
+     * address; its 2D engine was exact without them
+     * (docs\decisions\2026-12-08-rv380-x600-survey.md). */
+    if (v9x_rv280_is_rv380()) {
+        v9x_rv280_dirty = 0;
+        v9x_rv280_2d_pending = 0;
+        v9x_hal->engine.flags |= V9X_DD_ENGINE_STATUS_VALIDATED;
+        return 1;
     }
     /* The R200 3D engine's once-per-mode setup, RADEONInit3DEngine's R200
      * branch, for d3d_rv280.c: VBE leaves SE_CNTL and RB3D_CNTL holding

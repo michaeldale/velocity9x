@@ -1,0 +1,107 @@
+/*
+ * ATI Radeon X600, PCI 1002:5B62 (RV380 by Linux's drm_pciids.h, which
+ * binds it as CHIP_RV380; xf86-video-ati names it "RV370 5B62"), R300
+ * class, PCIe.
+ *
+ * The physical target is the remote-help machine M-NZHWBR since
+ * 2026-12-08: an ATI-built board (subsystem 1002:0602), BAR0 (frame
+ * buffer, 64-bit prefetchable) at E8000000 and BAR2 (registers, 64-bit,
+ * 64 KiB) at F7E30000. 128 MiB of VRAM, a 64 MiB BAR0 window
+ * (CONFIG_APER_SIZE), the frame buffer at GPU address 0 (MC_FB_LOCATION
+ * 1FFF0000h), the VBE desktop on the legacy CRTC at offset 0
+ * (docs\decisions\2026-12-08-rv380-x600-survey.md).
+ *
+ * docs\plans\ati-rv380-x600.md. The VBE sets modes and reports the frame
+ * buffer, and GDI draws into the screen shadow, as the vbe package ran
+ * this card. The engine hook claims the legacy Radeon 2D engine for
+ * DirectDraw fill and copy under engine type ATI_RV380, which eng_rv280.c
+ * serves with the R300 destination-cache flush: the RS690 builder's init
+ * list, fills and copies in every overlap direction were measured
+ * byte-exact on this card at 8, 16 and 32 bpp with the CP's queues off, as
+ * VBE leaves them (same record). No FLIP and no D3D yet.
+ *
+ * BAR2 is read by V9xPciReadAtiMmioBar, as the RV280's and RV515's are. It
+ * is a 64-bit BAR whose upper dword read 0; the read takes the low dword.
+ * The RS690's map in the mini-VDD then requires 64 KiB alignment and a
+ * CONFIG_MEMSIZE of at most 512 MiB through the window (128 MiB here).
+ *
+ * The board's second PCI function (the second head), if present, is not
+ * claimed.
+ */
+#include "velocity9x/hw16.h"
+#include "velocity9x/engine_abi.h"
+
+/* ati_hw16.c: the PAT write-combining fallback the WC rows name. */
+void v9x_ati_write_combine(unsigned long linear, unsigned long bytes,
+                           unsigned short mtrr_reason,
+                           void (*write)(const char *key, const char *value));
+
+/* runtime.asm, ati family only. */
+extern unsigned short __far __pascal V9xPciReadAtiMmioBar(
+    unsigned long __far *base);
+extern unsigned short __far __pascal V9xMiniRs690MmioMap(
+    unsigned long bar2, unsigned long __far *linear);
+
+/* V9X_RS690_MMIO_BYTES in the mini-VDD: the register BAR. */
+#define V9X_RV380_MMIO_BYTES 0x00010000ul
+
+static void v9x_rv380_fill_engine(unsigned long framebuffer_linear_base,
+                                  unsigned long *control_linear_base,
+                                  unsigned long *mapped_aperture_bytes,
+                                  unsigned long *engine_type,
+                                  unsigned long *engine_caps,
+                                  unsigned long *gtt_linear_base,
+                                  unsigned long *ring_linear_base,
+                                  unsigned long *ring_bytes)
+{
+    unsigned long bar2 = 0ul;
+    unsigned long linear = 0ul;
+
+    (void)framebuffer_linear_base;
+    *control_linear_base = 0ul;
+    *mapped_aperture_bytes = 0ul;
+    *engine_type = V9X_DD_ENGINE_TYPE_NONE;
+    *engine_caps = 0ul;
+    *gtt_linear_base = 0ul;
+    *ring_linear_base = 0ul;
+    *ring_bytes = 0ul;
+
+    if (V9xPciReadAtiMmioBar(&bar2) == 0u) {
+        return;
+    }
+    if (V9xMiniRs690MmioMap(bar2, &linear) == 0u || linear == 0ul) {
+        return;
+    }
+    *control_linear_base = linear;
+    *mapped_aperture_bytes = V9X_RV380_MMIO_BYTES;
+    *engine_type = V9X_DD_ENGINE_TYPE_ATI_RV380;
+    *engine_caps = V9X_DD_ENGINE_CAP_SOLID_FILL |
+                   V9X_DD_ENGINE_CAP_SCREEN_COPY;
+}
+
+/*
+ * Not static: the per-object audit resolves this symbol by name out of the
+ * link map to prove this chip's module is actually in the family image.
+ */
+const V9X_HW16_DEVICE v9x_rv380_x600_device = {
+    0x1002u, 0x5B62u,
+    "ATI Radeon X600 (RV380)",
+    "1002", "5B62",
+    "ati-rv380-unavailable-v1",
+    "vbe-lfb",
+    "directdraw-fill-copy",
+    "not-advertised",
+    0,                      /* enable_aperture */
+    v9x_rv380_fill_engine,
+    0u,                     /* framebuffer_bar: BAR0 */
+    0u,                     /* packed_pitch */
+    0ul,                    /* map_bytes: the VBE's size */
+    0,                      /* engine_reserve_offset */
+    /* The vbe package's MTRR write was refused on this machine and PAT
+     * took the mapping (V9XBOOT.INI MtrrWrite=refused PatWrite=ok, boot
+     * 86); the fallback does the same here. */
+    V9X_HW16_WC_MAPPING,
+    v9x_ati_write_combine,  /* write_combine_fallback: PAT (ati_hw16.c) */
+    /* GDI stays on the CPU, in the shadow, as the vbe package ran it. */
+    V9X_HW16_SCREEN_SHADOW
+};

@@ -1084,6 +1084,54 @@
             }
             MapSymbols = @('v9x_soc15_cezanne_device')
         }
+        @{
+            Id = 'rv380'
+            Name = 'ATI Radeon X600 (RV380)'
+            VendorId = '1002'
+            DeviceId = '5B62'
+            # No SubsystemId: M-NZHWBR's reads 0602:1002, and the bare id
+            # binds every board.
+            DeviceDesc = 'Velocity9x ATI Radeon X600 (RV380)'
+            Adapter = 'ATI Radeon X600 (RV380)'
+            ClockDetector = 'ati-rv380-unavailable-v1'
+            ModeSwitching = 'vbe-lfb'
+            # VBE modes and GDI in the screen shadow, as the vbe package ran
+            # this card on M-NZHWBR. DirectDraw fill and copy on the legacy
+            # Radeon 2D engine through the RV280's module with the R300
+            # flush: the RS690 builder's values measured byte-exact at 8, 16
+            # and 32 bpp on this card
+            # (docs\decisions\2026-12-08-rv380-x600-survey.md); the rest is
+            # drawn by the CPU (docs\plans\ati-rv380-x600.md).
+            Acceleration = 'directdraw-fill-copy'
+            # The R300 3D core waits for phase 5 of the plan.
+            Direct3D = 'not-advertised'
+            EngineType = 'ATI_RV380'
+            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY')
+            # What M-NZHWBR's VBE 4F00h reports. The card holds 128 MiB
+            # (CONFIG_MEMSIZE); the heap stays at the family's 16 MiB
+            # mapping.
+            VideoMemoryBytes = 16777216
+
+            # The family's baseline table, which every chip must carry row for
+            # row (test_hw16_modes.c); M-NZHWBR's BIOS lists all seven
+            # (V9XMODES.INI, boot 86, 2026-12-08).
+            Modes = @(
+                @{ BitsPerPixel = 8; Width = 640; Height = 480; RefreshRate = 60; VbeMode = '0101' }
+                @{ BitsPerPixel = 8; Width = 800; Height = 600; RefreshRate = 60; VbeMode = '0103' }
+                @{ BitsPerPixel = 8; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0105' }
+                @{ BitsPerPixel = 8; Width = 640; Height = 400; RefreshRate = 60; VbeMode = '0100' }
+                @{ BitsPerPixel = 16; Width = 640; Height = 480; RefreshRate = 60; VbeMode = '0111' }
+                @{ BitsPerPixel = 16; Width = 800; Height = 600; RefreshRate = 60; VbeMode = '0114' }
+                @{ BitsPerPixel = 16; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0117' }
+            )
+
+            Objects = @('rv380_hw16')
+            Audit = @{
+                Required = @()
+                Forbidden = @()
+            }
+            MapSymbols = @('v9x_rv380_x600_device')
+        }
     )
 
     # The host-testable policy backend; see the s3 manifest for the shape.
@@ -1195,6 +1243,7 @@
             @{ Name = 'cezanne_hw16'; Path = 'src\chipsets\ati\soc15\cezanne_hw16.c' }
             # The Cezanne row's hook body: _TEXT has no room (cezanne_engine16.c).
             @{ Name = 'cezanne_engine16'; Path = 'src\chipsets\ati\soc15\cezanne_engine16.c'; CodeSegment = 'LEAFCODE' }
+            @{ Name = 'rv380_hw16'; Path = 'src\chipsets\ati\rv380\rv380_hw16.c' }
             @{ Name = 'ati_hw16';Path = 'src\chipsets\ati\ati_hw16.c' }
             # The gamma hook's body: _TEXT has no room (ati_gamma16.c).
             @{ Name = 'ati_gamma16'; Path = 'src\chipsets\ati\ati_gamma16.c'; CodeSegment = 'LEAFCODE' }
@@ -1287,7 +1336,7 @@
         Include = $true
         Folder = 'ATI'
         Order = 3
-        HardwareIdHint = 'PCI 1002:5654, 1002:4C4D, 1002:4757, 1002:5046, 1002:68F9, 1002:6778, 1002:68B8, 1002:68D9, 1002:675D, 1002:9901, 1002:9874, 1002:9854, 1002:6610, 1002:6611, 1002:682C, 1002:6808, 1002:6780, 1002:7146, 1002:7149, 1002:1638, and the Rage II, Rage Pro and VT3/VT4 aliases'
+        HardwareIdHint = 'PCI 1002:5654, 1002:4C4D, 1002:4757, 1002:5046, 1002:68F9, 1002:6778, 1002:68B8, 1002:68D9, 1002:675D, 1002:9901, 1002:9874, 1002:9854, 1002:6610, 1002:6611, 1002:682C, 1002:6808, 1002:6780, 1002:7146, 1002:7149, 1002:1638, 1002:5B62, and the Rage II, Rage Pro and VT3/VT4 aliases'
         # Installed files that ride a third disk, which the floppy INF names
         # as a second source disk: disk 1 went 408 bytes over with the
         # Rage 128's indexed primitives (Michael, 2026-10-24: "third disk is
@@ -1399,6 +1448,10 @@
             }
             @{
                 ChipId = 'cezanne'
+                Emulator = 'none'
+            }
+            @{
+                ChipId = 'rv380'
                 Emulator = 'none'
             }
         )

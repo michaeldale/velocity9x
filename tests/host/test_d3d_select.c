@@ -234,9 +234,19 @@ static void test_every_engine_type(void)
           V9X_D3D_SELECT_NONE },
         { 1, V9X_DD_ENGINE_TYPE_ATI_RV515, V9X_DD_ENGINE_CAP_D3D_SOFTWARE,
           V9X_D3D_SELECT_SOFTWARE },
+        /* The X600: the RV280's 2D engine under its own type, no 3D
+         * engine yet, so even CAP_D3D selects nothing; software still
+         * wins. */
+        { 1, V9X_DD_ENGINE_TYPE_ATI_RV380,
+          V9X_DD_ENGINE_CAP_SOLID_FILL | V9X_DD_ENGINE_CAP_SCREEN_COPY,
+          V9X_D3D_SELECT_NONE },
+        { 1, V9X_DD_ENGINE_TYPE_ATI_RV380, V9X_DD_ENGINE_CAP_D3D,
+          V9X_D3D_SELECT_NONE },
+        { 1, V9X_DD_ENGINE_TYPE_ATI_RV380, V9X_DD_ENGINE_CAP_D3D_SOFTWARE,
+          V9X_D3D_SELECT_SOFTWARE },
         /* A type past every engine (18 became the X1300's, 19 the
-         * FX 5200's, 20 the Cezanne's SOC15). */
-        { 1, 21ul, V9X_DD_ENGINE_CAP_D3D, V9X_D3D_SELECT_NONE },
+         * FX 5200's, 20 the Cezanne's SOC15, 21 the X600's). */
+        { 1, 22ul, V9X_DD_ENGINE_CAP_D3D, V9X_D3D_SELECT_NONE },
         { 1, 0xfffffffful, 0ul, V9X_D3D_SELECT_NONE },
 
         /* The publish-time case the old default got wrong: an unstamped

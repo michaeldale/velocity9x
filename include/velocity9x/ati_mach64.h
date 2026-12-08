@@ -91,6 +91,9 @@
 /* AMD Cezanne (Vega iGPU, GFX9 + DCN 2.1), the Ryzen 9 5900HX's GPU:
  * tier-0 with no hook; see cezanne_hw16.c. */
 #define V9X_PCI_DEVICE_CEZANNE_1638     ((v9x_u16)0x1638u)
+/* The Radeon X600 (RV380, R300 class): VBE modes and the screen shadow,
+ * DirectDraw fill and copy on the RV280's 2D engine; see rv380_hw16.c. */
+#define V9X_PCI_DEVICE_RV380_5B62       ((v9x_u16)0x5B62u)
 
 v9x_status v9x_ati_mach64_probe(
     struct v9x_backend_state *state,

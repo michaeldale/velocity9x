@@ -4,8 +4,9 @@
 ; RS690's (rs690_2d.asm) with the RV280's ids, its legacy registers, and
 ; the pre-R300 destination-cache flush. Loaded dynamically by V9XR22D.EXE,
 ; which decides every access; this VxD only executes an op list against
-; the chip and refuses anything outside it. It finds 1002:5960 or
-; 1002:5964 with configuration mechanism 1, maps BAR2 (64 KiB of
+; the chip and refuses anything outside it. It finds 1002:5960,
+; 1002:5964 or the X600's 1002:5B62 (RV380, whose R300-class flush is
+; R300_DSTCACHE_CTLSTAT 1714h) with configuration mechanism 1, maps BAR2 (64 KiB of
 ; registers) and the first 32 MiB of BAR0 (the frame buffer) once, checks
 ; that CONFIG_MEMSIZE answers through the mapping, and runs:
 ;
@@ -46,6 +47,7 @@ RS_DIOC_RUN             equ 1
 RS_VENDOR_ATI           equ 1002h
 RS_DEVICE_9250          equ 5960h
 RS_DEVICE_9200SE        equ 5964h
+RS_DEVICE_X600          equ 5b62h
 RS_OP_MAX               equ 512
 RS_BLOCK_DWORDS         equ 1024
 RS_WAIT_LIMIT           equ 1000000
@@ -67,6 +69,11 @@ RS_RBBM_ACTIVE          equ 80000000h
 RS_DSTCACHE_CTLSTAT     equ 325ch ; RB3D_DSTCACHE_CTLSTAT
 RS_DC_FLUSH_ALL         equ 0000000fh ; RB3D_DC_FLUSH_ALL
 RS_DC_BUSY              equ 80000000h ; RB3D_DC_BUSY
+; The X600 (RV380) is R300 class: RADEONEngineFlush's other branch flushes
+; R300_DSTCACHE_CTLSTAT with R300_RB2D_DC_FLUSH_ALL (DC_FLUSH_2D |
+; DC_FREE_2D), busy in the same bit 31 (radeon_reg.h 5073-5077).
+RS_R300_DSTCACHE        equ 1714h
+RS_R300_DC_FLUSH_ALL    equ 00000005h
 
 ; Op codes. Must match rv280_2d_win32.c.
 RS_OP_MMIO_WRITE32      equ 1
@@ -121,6 +128,9 @@ RSMmioLinear dd 0
 RSLfbPhys    dd 0
 RSMmioPhys   dd 0
 RSCount      dd 0
+; The destination-cache flush, chosen by RS_Map from the chip found.
+RSFlushReg   dd RS_DSTCACHE_CTLSTAT
+RSFlushBits  dd RS_DC_FLUSH_ALL
 VxD_LOCKED_DATA_ENDS
 
 VxD_LOCKED_CODE_SEG
@@ -153,6 +163,8 @@ BeginProc RS_Device_Known
     cmp     eax, (RS_DEVICE_9250 shl 16) or RS_VENDOR_ATI
     je      short RS_Device_Is_Known
     cmp     eax, (RS_DEVICE_9200SE shl 16) or RS_VENDOR_ATI
+    je      short RS_Device_Is_Known
+    cmp     eax, (RS_DEVICE_X600 shl 16) or RS_VENDOR_ATI
     jne     short RS_Device_Unknown
 RS_Device_Is_Known:
     clc
@@ -213,6 +225,11 @@ RS_Map_Next:
 
 RS_Map_Found:
     or      RSResult[4], RS_PCI_FOUND
+    cmp     eax, (RS_DEVICE_X600 shl 16) or RS_VENDOR_ATI
+    jne     short RS_Map_Flush_Chosen
+    mov     RSFlushReg, RS_R300_DSTCACHE
+    mov     RSFlushBits, RS_R300_DC_FLUSH_ALL
+RS_Map_Flush_Chosen:
     lea     eax, [ebx+10h]
     call    RS_Bar_Base
     jc      RS_Map_Done
@@ -482,13 +499,14 @@ RS_Do_Wait_Idle_Gui_Again:
     jb      short RS_Do_Wait_Idle_Gui
     jmp     short RS_Do_Wait_Idle_Timeout
 RS_Do_Wait_Idle_Flush:
-    mov     eax, [edi+RS_DSTCACHE_CTLSTAT]
-    or      eax, RS_DC_FLUSH_ALL
-    mov     [edi+RS_DSTCACHE_CTLSTAT], eax
+    mov     ebx, RSFlushReg
+    mov     eax, [edi+ebx]
+    or      eax, RSFlushBits
+    mov     [edi+ebx], eax
     xor     ecx, ecx
 RS_Do_Wait_Idle_Cache:
     inc     ecx
-    mov     eax, [edi+RS_DSTCACHE_CTLSTAT]
+    mov     eax, [edi+ebx]
     test    eax, RS_DC_BUSY
     jz      short RS_Do_Wait_Idle_Done
     cmp     ecx, RS_WAIT_LIMIT

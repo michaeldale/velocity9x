@@ -74,6 +74,7 @@ static const struct v9x_backend_registry_row v9x_backend_registry_rows[] = {
     { 0x1002u, 0x7146u, v9x_ati_mach64_backend }, /* ati / rv515 */
     { 0x1002u, 0x7149u, v9x_ati_mach64_backend }, /* ati / rv515 alias */
     { 0x1002u, 0x1638u, v9x_ati_mach64_backend }, /* ati / cezanne */
+    { 0x1002u, 0x5B62u, v9x_ati_mach64_backend }, /* ati / rv380 */
     { 0x8086u, 0x27AEu, v9x_intel_gma_backend }, /* intel-gma / gma950-945gse */
     { 0x8086u, 0x2592u, v9x_intel_gma_backend }, /* intel-gma / gma900-915gm */
     { 0x8086u, 0xA011u, v9x_intel_gma_backend }, /* intel-gma / gma3150-pineview */

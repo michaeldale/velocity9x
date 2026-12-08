@@ -44,6 +44,7 @@
 #define V9X_VENDOR_ATI       0x1002ul
 #define V9X_DEVICE_9250      0x5960ul
 #define V9X_DEVICE_9200SE    0x5964ul
+#define V9X_DEVICE_X600      0x5b62ul
 
 #define V9X_ST_SNAPSHOT_TAKEN  0x00000020ul
 
@@ -172,16 +173,48 @@ static const struct v9x_r2mm_register v9x_registers[] = {
     { 0x16e0ul, "DEFAULT_OFFSET" },
     { 0x16e4ul, "DEFAULT_PITCH" },
     { 0x16e8ul, "DEFAULT_SC_BOTTOM_RIGHT" },
-    { 0x1714ul, "DSTCACHE_CTLSTAT" },
+    { 0x1714ul, "DSTCACHE_CTLSTAT" }
+};
+
+/* The R100/R200 destination-cache registers, read on the RV280 only. */
+static const struct v9x_r2mm_register v9x_registers_rv280[] = {
     { 0x325cul, "RB3D_DSTCACHE_CTLSTAT" },
     { 0x3428ul, "RB2D_DSTCACHE_MODE" },
     { 0x342cul, "RB2D_DSTCACHE_CTLSTAT" }
 };
 
+/*
+ * The X600 (RV380, R300 class) instead: the R300 register set the RS690
+ * and RV515 probes read, which xf86-video-ati 6.14.6's radeon_reg.h names
+ * (R300_DST_PIPE_CONFIG, R300_GB_*, R400_GB_PIPE_SELECT, R300_RB3D_
+ * DSTCACHE_CTLSTAT, VAP_*). 325Ch and 3428h are left out: RADEONEngine
+ * Flush uses them only up to the RV280, and the R300-class probes never
+ * read them.
+ */
+static const struct v9x_r2mm_register v9x_registers_rv380[] = {
+    { 0x170cul, "DST_PIPE_CONFIG" },
+    { 0x2080ul, "VAP_CNTL" },
+    { 0x2084ul, "VAP_VF_CNTL" },
+    { 0x2140ul, "VAP_CNTL_STATUS" },
+    { 0x342cul, "RB2D_DSTCACHE_CTLSTAT" },
+    { 0x4008ul, "GB_ENABLE" },
+    { 0x4018ul, "GB_TILE_CONFIG" },
+    { 0x401cul, "GB_SELECT" },
+    { 0x4020ul, "GB_AA_CONFIG" },
+    { 0x4024ul, "GB_FIFO_SIZE" },
+    { 0x402cul, "GB_PIPE_SELECT" },
+    { 0x4e4cul, "RB3D_DSTCACHE_CTLSTAT_R300" }
+};
+
 #define V9X_REGISTER_COUNT (sizeof(v9x_registers) / sizeof(v9x_registers[0]))
+#define V9X_RV280_EXTRA_COUNT \
+    (sizeof(v9x_registers_rv280) / sizeof(v9x_registers_rv280[0]))
+#define V9X_RV380_EXTRA_COUNT \
+    (sizeof(v9x_registers_rv380) / sizeof(v9x_registers_rv380[0]))
 
 typedef char v9x_r2mm_list_fits[
-    V9X_REGISTER_COUNT <= V9X_R2MM_OFFSET_MAX ? 1 : -1];
+    V9X_REGISTER_COUNT + V9X_RV380_EXTRA_COUNT <= V9X_R2MM_OFFSET_MAX ?
+    1 : -1];
 
 /* CRTC_GEN_CNTL's pixel width code, as bits per pixel; 0 = not one this
  * driver uses. */
@@ -297,17 +330,27 @@ static void v9x_offset_key(char *key, const char *prefix, DWORD offset)
     v9x_hex(key + lstrlenA(prefix), offset, 4);
 }
 
-static void v9x_request_build(void)
+static void v9x_request_add(const struct v9x_r2mm_register *list,
+                            DWORD count)
 {
     char key[24];
     DWORD index;
 
+    for (index = 0ul; index < count; ++index) {
+        v9x_request.offsets[v9x_request.count++] = list[index].offset;
+        v9x_offset_key(key, "Name.", list[index].offset);
+        v9x_text("Mmio", key, list[index].name);
+    }
+}
+
+static void v9x_request_build(int r300)
+{
     v9x_request.count = 0ul;
-    for (index = 0ul; index < V9X_REGISTER_COUNT; ++index) {
-        v9x_request.offsets[v9x_request.count++] =
-            v9x_registers[index].offset;
-        v9x_offset_key(key, "Name.", v9x_registers[index].offset);
-        v9x_text("Mmio", key, v9x_registers[index].name);
+    v9x_request_add(v9x_registers, V9X_REGISTER_COUNT);
+    if (r300) {
+        v9x_request_add(v9x_registers_rv380, V9X_RV380_EXTRA_COUNT);
+    } else {
+        v9x_request_add(v9x_registers_rv280, V9X_RV280_EXTRA_COUNT);
     }
 }
 
@@ -364,8 +407,8 @@ static DWORD v9x_value(DWORD offset)
     return v9x_values[offset >> 2];
 }
 
-/* The first RV280 on buses 0-15, function 0; 0 if none. An AGP card sits
- * behind the north bridge's AGP bridge, so not on bus 0. */
+/* The first RV280 or X600 on buses 0-15, function 0; 0 if none. An AGP or
+ * PCIe card sits behind a bridge, so not on bus 0. */
 static DWORD v9x_find_device(void)
 {
     DWORD bus;
@@ -379,7 +422,8 @@ static DWORD v9x_find_device(void)
             id = v9x_config_read(config, 0ul);
             if ((id & 0xfffful) == V9X_VENDOR_ATI &&
                 ((id >> 16) == V9X_DEVICE_9250 ||
-                 (id >> 16) == V9X_DEVICE_9200SE)) {
+                 (id >> 16) == V9X_DEVICE_9200SE ||
+                 (id >> 16) == V9X_DEVICE_X600)) {
                 return config;
             }
         }
@@ -485,7 +529,8 @@ void __stdcall V9xRv280MmioEntry(void)
     v9x_key("Report", "RomBase", v9x_config_read(config, 0x30ul));
 
     v9x_request.config = config;
-    v9x_request_build();
+    v9x_request_build((v9x_config_read(config, 0x00ul) >> 16) ==
+                      V9X_DEVICE_X600);
     if (!v9x_capture()) {
         v9x_key("Report", "Status", v9x_result.status);
         v9x_key("Report", "MemSize", v9x_result.memsize);

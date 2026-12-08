@@ -50,6 +50,7 @@ extern const V9X_HW16_DEVICE v9x_rv280_9200_5962_device;
 extern const V9X_HW16_DEVICE v9x_rv515_x1300_device;
 extern const V9X_HW16_DEVICE v9x_rv515_m52_device;
 extern const V9X_HW16_DEVICE v9x_soc15_cezanne_device;
+extern const V9X_HW16_DEVICE v9x_rv380_x600_device;
 /* cezanne_hw16.c: the register and window map's outcome. */
 void v9x_cezanne_publish_diagnostics(v9x_hw16_write_fn write);
 /* carrizo_hw16.c: the SDMA engine hook's outcome. */
@@ -189,6 +190,9 @@ static const V9X_HW16_DEVICE * const v9x_ati_devices[] = {
     /* GFX9 + DCN 2.1 (Cezanne): VBE modes and the screen shadow, no
      * engine yet (cezanne_hw16.c). */
     &v9x_soc15_cezanne_device,
+    /* RV380 (Radeon X600): VBE modes, the screen shadow and the RV280's
+     * 2D engine (rv380_hw16.c). */
+    &v9x_rv380_x600_device,
     /* The aliases, each declared in its chip's module: the VT2's, the
      * Rage IIC's (the Rage II class) and the Mobility-M's (the Rage Pro
      * class). A machine has one card, so order among them carries no
