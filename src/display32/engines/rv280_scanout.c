@@ -20,7 +20,12 @@
  * Flips are taken only while CRTC_OFFSET_CNTL describes that model
  * (rv280_crtc.c); otherwise the scanout reports not live and the core
  * declines them. Nothing here runs unless the 16-bit side stamped
- * ATI_RV280 with V9X_DD_ENGINE_CAP_FLIP.
+ * ATI_RV280 or ATI_RV380 with V9X_DD_ENGINE_CAP_FLIP. The X600 (RV380)
+ * scans out through the same legacy CRTC: the survey read the VBE desktop
+ * at CRTC_OFFSET 0, GUI_TRIG_OFFSET_LEFT_EN set, the frame buffer at GPU 0
+ * (docs\decisions\2026-12-08-rv380-x600-survey.md), and Linux gives the
+ * PCIe RV380 r300_asic_pcie, whose flip is the same r100_page_flip
+ * (radeon_asic.c:429-492, 2348-2353).
  */
 #include "ddhal_internal.h"
 #include "velocity9x/rv280_crtc.h"
@@ -40,7 +45,8 @@ int v9x_rv280_scanout_active(void)
 {
     if (v9x_hal == 0 ||
         (v9x_hal->engine.flags & V9X_DD_ENGINE_VALID) == 0ul ||
-        v9x_hal->engine.engine_type != V9X_DD_ENGINE_TYPE_ATI_RV280 ||
+        (v9x_hal->engine.engine_type != V9X_DD_ENGINE_TYPE_ATI_RV280 &&
+         v9x_hal->engine.engine_type != V9X_DD_ENGINE_TYPE_ATI_RV380) ||
         v9x_hal->engine.control_linear_base == 0ul ||
         v9x_hal->engine.mapped_aperture_bytes <
             V9X_RV280_CRTC_OFFSET_CNTL + 4ul) {

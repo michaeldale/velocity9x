@@ -18,7 +18,8 @@
  * serves with the R300 destination-cache flush: the RS690 builder's init
  * list, fills and copies in every overlap direction were measured
  * byte-exact on this card at 8, 16 and 32 bpp with the CP's queues off, as
- * VBE leaves them (same record). No FLIP and no D3D yet.
+ * VBE leaves them (same record). FLIP through the legacy CRTC, as the
+ * RV280's (rv280_scanout.c). No D3D yet.
  *
  * BAR2 is read by V9xPciReadAtiMmioBar, as the RV280's and RV515's are. It
  * is a 64-bit BAR whose upper dword read 0; the read takes the low dword.
@@ -75,8 +76,11 @@ static void v9x_rv380_fill_engine(unsigned long framebuffer_linear_base,
     *control_linear_base = linear;
     *mapped_aperture_bytes = V9X_RV380_MMIO_BYTES;
     *engine_type = V9X_DD_ENGINE_TYPE_ATI_RV380;
+    /* FLIP: the legacy CRTC's CRTC_OFFSET, where the survey read the VBE
+     * desktop (rv280_scanout.c). */
     *engine_caps = V9X_DD_ENGINE_CAP_SOLID_FILL |
-                   V9X_DD_ENGINE_CAP_SCREEN_COPY;
+                   V9X_DD_ENGINE_CAP_SCREEN_COPY |
+                   V9X_DD_ENGINE_CAP_FLIP;
 }
 
 /*

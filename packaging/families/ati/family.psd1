@@ -1106,7 +1106,10 @@
             # The R300 3D core waits for phase 5 of the plan.
             Direct3D = 'not-advertised'
             EngineType = 'ATI_RV380'
-            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY')
+            # FLIP: CRTC_OFFSET under OFFSET_LOCK, the RV280's path
+            # (rv280_scanout.c); Linux gives the PCIe RV380 the same
+            # r100_page_flip.
+            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP')
             # What M-NZHWBR's VBE 4F00h reports. The card holds 128 MiB
             # (CONFIG_MEMSIZE); the heap stays at the family's 16 MiB
             # mapping.

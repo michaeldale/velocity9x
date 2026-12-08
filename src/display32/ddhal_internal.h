@@ -713,7 +713,8 @@ int v9x_rs690_flip_address(DWORD byte_offset, DWORD *address);
  * flushes. */
 int v9x_rs690_3d_begin(DWORD *fb_gpu_base, DWORD *desktop_offset);
 /* The Radeon 9250's (RV280) legacy CRTC, in engines/rv280_scanout.c:
- * active only for ATI_RV280 stamped with V9X_DD_ENGINE_CAP_FLIP. Written
+ * active only for ATI_RV280 or ATI_RV380 stamped with
+ * V9X_DD_ENGINE_CAP_FLIP. Written
  * under OFFSET_LOCK as r100_page_flip does, taken at the vertical blank;
  * pending until GUI_TRIG_OFFSET clears. */
 int v9x_rv280_scanout_active(void);

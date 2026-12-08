@@ -30,7 +30,8 @@
  * 2D register file, MC_FB_LOCATION and CONFIG_APER_SIZE, measured
  * byte-exact at 8, 16 and 32 bpp on M-NZHWBR with the R300 flush (1714h,
  * the RS690's) and no 3D init (docs\decisions\2026-12-08-rv380-x600-
- * survey.md). Flips and Direct3D are not offered for it yet.
+ * survey.md). Flips go through rv280_scanout.c as the 9250's; Direct3D
+ * is not offered for it yet.
  *
  * There is no recovery path yet. A timeout raises idle_timeouts, gives the
  * engine up for the rest of the mode and declines the operation to the CPU.
