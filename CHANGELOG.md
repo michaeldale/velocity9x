@@ -4,6 +4,8 @@ All notable Velocity9x changes are recorded here. The project uses semantic
 version numbers for product milestones; diagnostic builds retain a separate
 build identifier so exact guest-tested binaries remain traceable.
 
+## 1.5.0 - not yet released
+
 ## 1.4.0 - 2026-12-08
 
 - **`ati` package, Radeon R7 250 and other GCN 1 cards: DirectX 9.0c
