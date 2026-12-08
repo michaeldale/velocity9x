@@ -63,6 +63,19 @@ foreach ($manifest in $families) {
                 Sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash
             }
         })
+
+    # Every installed V9XUPD.EXE unpacks each package file into a buffer of
+    # V9X_PACKAGE_FILE_MAX (4 MiB, tools\diag\update_install_win32.c). 1.4.0's
+    # 4,283,392-byte V9XHAL.DLL made every copy of 0.60.0 to 1.3.0 refuse the
+    # update with "Could not unpack v9xhal.dll". Raising the constant cannot
+    # help the copies already installed, so the package must fit them.
+    $installedUpdaterFileMax = 4 * 1024 * 1024
+    $oversized = @($files | Where-Object { $_.Bytes -gt $installedUpdaterFileMax })
+    if ($oversized.Count -ne 0) {
+        throw ("Family $($manifest.Id): installed updaters cannot unpack files over " +
+            "$installedUpdaterFileMax bytes: " +
+            (($oversized | ForEach-Object { "$($_.Name) $($_.Bytes)" }) -join ', '))
+    }
     $entries += [pscustomobject]@{
         Family = $manifest.Id
         DisplayName = $manifest.DisplayName

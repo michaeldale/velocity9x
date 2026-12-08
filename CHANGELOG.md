@@ -4,7 +4,18 @@ All notable Velocity9x changes are recorded here. The project uses semantic
 version numbers for product milestones; diagnostic builds retain a separate
 build identifier so exact guest-tested binaries remain traceable.
 
-## 1.5.0 - not yet released
+## 1.4.1 - not yet released
+
+- **Every package: Check for updates can install it.** 1.4.0's
+  `V9XHAL.DLL` was 4,283,392 bytes, and every installed updater (0.60.0
+  to 1.3.0) unpacks each file into a 4 MiB buffer, so updating to 1.4.0
+  stopped with "Could not unpack v9xhal.dll" (reported on a Radeon R7E;
+  reproduced from 0.60.0 on an 86Box guest). Nothing was installed or
+  changed when it stopped. 2.6 MB of that file was zero-initialised data
+  that the linker wrote out as zeros; the build now leaves it for Windows
+  to fill in at load, and the HAL is 1,666,048 bytes with the same image
+  in memory. The package build now refuses any file the installed
+  updaters cannot unpack. The driver is otherwise 1.4.0's.
 
 ## 1.4.0 - 2026-12-08
 

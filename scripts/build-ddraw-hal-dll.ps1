@@ -607,6 +607,54 @@ for ($index = 0; $index -lt $sectionCount; $index++) {
     [Array]::Copy([System.BitConverter]::GetBytes($flags), 0, $bytes, $section + 36, 4)
     $sharedNames += $name
 }
+
+# wlink writes DGROUP's _BSS into the file as zeros: 2.6 MB of 1.4.0's
+# 4.28 MB, which put V9XHAL.DLL over the 4 MiB every installed V9XUPD.EXE
+# can unpack. A PE loader zero-fills a section past SizeOfRawData up to
+# VirtualSize, so a writable data section's trailing zeros are cut from the
+# file and the sections after it move down. Only where VirtualSize covers
+# the whole raw size: wlink leaves VirtualSize 0 on .edata, .reloc and
+# .rsrc, whose mapped size is then the raw size itself.
+$fileAlignment = [System.BitConverter]::ToUInt32($bytes, $optionalHeader + 36)
+$trimmed = 0
+for ($index = 0; $index -lt $sectionCount; $index++) {
+    $section = $sectionTable + $index * 40
+    $virtualSize = [System.BitConverter]::ToUInt32($bytes, $section + 8)
+    $rawSize = [System.BitConverter]::ToUInt32($bytes, $section + 16)
+    $rawPointer = [System.BitConverter]::ToUInt32($bytes, $section + 20)
+    $flags = [System.BitConverter]::ToUInt32($bytes, $section + 36)
+    # IMAGE_SCN_MEM_WRITE | IMAGE_SCN_CNT_INITIALIZED_DATA, as a uint32:
+    # PowerShell reads the literal 0x80000040 as a negative int32.
+    $writableDataFlags = [uint32]2147483712
+    $writableData = ([uint32]$flags -band $writableDataFlags) -eq $writableDataFlags
+    if (-not $writableData -or $rawSize -eq 0 -or $virtualSize -eq 0) {
+        continue
+    }
+    $used = $rawSize
+    while ($used -gt 0 -and $bytes[$rawPointer + $used - 1] -eq 0) {
+        $used--
+    }
+    $keep = [uint32]([Math]::Ceiling($used / $fileAlignment) * $fileAlignment)
+    if ($keep -ge $rawSize) {
+        continue
+    }
+    $cut = $rawSize - $keep
+    $after = $rawPointer + $rawSize
+    $shrunk = New-Object byte[] ($bytes.Length - $cut)
+    [Array]::Copy($bytes, 0, $shrunk, 0, $rawPointer + $keep)
+    [Array]::Copy($bytes, $after, $shrunk, $rawPointer + $keep, $bytes.Length - $after)
+    $bytes = $shrunk
+    [Array]::Copy([System.BitConverter]::GetBytes([uint32]$keep), 0, $bytes, $section + 16, 4)
+    for ($other = 0; $other -lt $sectionCount; $other++) {
+        $otherSection = $sectionTable + $other * 40
+        $otherPointer = [System.BitConverter]::ToUInt32($bytes, $otherSection + 20)
+        if ($otherPointer -ge $after) {
+            [Array]::Copy([System.BitConverter]::GetBytes([uint32]($otherPointer - $cut)),
+                0, $bytes, $otherSection + 20, 4)
+        }
+    }
+    $trimmed += $cut
+}
 [System.IO.File]::WriteAllBytes($dll, $bytes)
 
 $dumpText = (@(& $dumper -e $dll 2>&1)) -join "`n"
@@ -639,6 +687,8 @@ if (-not $imageText.Contains($BuildId)) {
 }
 
 Write-Output "Built DirectDraw HAL DLL: $dll"
+Write-Output ("Trailing zero data cut from the file: {0} bytes; {1} bytes left" `
+    -f $trimmed, $bytes.Length)
 Write-Output ("Image base 0x{0:X8}; shared sections: {1}" `
     -f [uint32]$imageBase, ($sharedNames -join ', '))
 Write-Output "Verified imports: $(if ($dllNames) { $dllNames -join ', ' } else { 'none' })"
