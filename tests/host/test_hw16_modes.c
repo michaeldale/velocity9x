@@ -107,6 +107,24 @@ static void v9x_stub_other_engine(unsigned long framebuffer_linear_base,
     *engine_type = 3ul;
 }
 
+/* The GCN 1 rows' hook. ati_hw16.c tells those rows apart by their engine
+ * hook (v9x_ati_si_row), so their stubs share one of their own, as the
+ * real rows share oland_hw16.c's; with the common stub every chip looked
+ * like a GCN 1 row to the heap test. */
+static void v9x_stub_si_engine(unsigned long framebuffer_linear_base,
+                               unsigned long *control_linear_base,
+                               unsigned long *mapped_aperture_bytes,
+                               unsigned long *engine_type,
+                               unsigned long *engine_caps,
+                               unsigned long *gtt_linear_base,
+                               unsigned long *ring_linear_base,
+                               unsigned long *ring_bytes)
+{
+    v9x_stub_other_engine(framebuffer_linear_base, control_linear_base,
+                          mapped_aperture_bytes, engine_type, engine_caps,
+                          gtt_linear_base, ring_linear_base, ring_bytes);
+}
+
 const V9X_HW16_DEVICE v9x_virge_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
 };
@@ -266,7 +284,7 @@ const V9X_HW16_DEVICE v9x_cik_mullins_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
 };
 const V9X_HW16_DEVICE v9x_si_oland_device = {
-    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_si_engine
 };
 const V9X_HW16_DEVICE v9x_rs690_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
@@ -306,16 +324,16 @@ void v9x_cezanne_publish_diagnostics(v9x_hw16_write_fn write)
     (void)write;
 }
 const V9X_HW16_DEVICE v9x_si_oland_6611_device = {
-    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_si_engine
 };
 const V9X_HW16_DEVICE v9x_si_verde_w4100_device = {
-    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_si_engine
 };
 const V9X_HW16_DEVICE v9x_si_pitcairn_w7000_device = {
-    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_si_engine
 };
 const V9X_HW16_DEVICE v9x_si_tahiti_w9000_device = {
-    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_si_engine
 };
 void v9x_carrizo_publish_diagnostics(v9x_hw16_write_fn write)
 {
@@ -339,10 +357,12 @@ unsigned long v9x_cedar_measure_video_memory(unsigned long mapped_bytes,
     (void)reported_bytes;
     return mapped_bytes;
 }
-/* The active chip, as enable16.c's PCI scan names it; none here. */
+/* The active chip, as enable16.c's PCI scan names it; none unless a test
+ * sets it. */
+static const V9X_HW16_DEVICE *v9x_test_active_device;
 const V9X_HW16_DEVICE *v9x_hw16_active_device(void)
 {
-    return 0;
+    return v9x_test_active_device;
 }
 const V9X_HW16_DEVICE v9x_sis6326_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
@@ -797,6 +817,27 @@ static void test_pci_miss_strategies_are_exclusive(void)
 }
 
 /*
+ * The ati family's heap size: the X600 takes the whole 64 MiB its row maps
+ * (its BAR0 window, rv380_hw16.c), as the Evergreen rows take theirs; the
+ * 9250 answers 0, which keeps the VBE's 16 MiB (enable16.c).
+ */
+static void test_ati_heap_follows_the_mapping(void)
+{
+    const unsigned long mapped = 0x04000000ul;
+    const unsigned long reported = 0x01000000ul;
+
+    v9x_test_active_device = &v9x_rv380_x600_device;
+    HCHECK("ati",
+           v9x_hw16_ati.measure_video_memory(mapped, reported) == mapped);
+    v9x_test_active_device = &v9x_rv280_9250_device;
+    HCHECK("ati", v9x_hw16_ati.measure_video_memory(mapped, reported) == 0ul);
+    v9x_test_active_device = &v9x_si_oland_device;
+    HCHECK("ati",
+           v9x_hw16_ati.measure_video_memory(mapped, reported) == mapped);
+    v9x_test_active_device = 0;
+}
+
+/*
  * Gamma is claimed only where the family's hook writes the table the device
  * scans out through. A family with load_gamma must say which devices those
  * are, and in the ati family only the Mach64-class rows (the Rage IIC and
@@ -904,6 +945,7 @@ unsigned int v9x_run_hw16_mode_tests(void)
 {
     hw16_failures = 0u;
     test_gamma_only_where_the_hook_writes_the_dac();
+    test_ati_heap_follows_the_mapping();
     test_avivo_gamma_writes_lut_a();
     test_mode_tables_match_manifests();
     test_device_lists_cover_every_manifest_id();

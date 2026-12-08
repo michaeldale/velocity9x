@@ -47,6 +47,20 @@ extern unsigned short __far __pascal V9xMiniRs690MmioMap(
 /* V9X_RS690_MMIO_BYTES in the mini-VDD: the register BAR. */
 #define V9X_RV380_MMIO_BYTES 0x00010000ul
 
+/*
+ * The DirectDraw heap's mapping: the whole 64 MiB window BAR0 shows, not
+ * the 16 MiB the VBE reports and the ati family maps for its older chips.
+ * M-NZHWBR reads CONFIG_APER_SIZE 04000000h with CONFIG_APER_0_BASE at the
+ * BAR (E8000000h), and CONFIG_MEMSIZE 128 MiB, so the window is all VRAM,
+ * from frame-buffer offset 0, which is GPU address 0 (MC_FB_LOCATION
+ * 1FFF0000h; docs\decisions\2026-12-08-rv380-x600-survey.md). The upper
+ * 64 MiB is not reachable through BAR0 and is left alone. The family's
+ * measure hook gives the heap this size (ati_hw16.c), as the Evergreen
+ * rows' 128 MiB; a host that refuses the mapping is asked again for less
+ * (enable16.c, v9x_vbe_map_smaller).
+ */
+#define V9X_RV380_MAP_BYTES 0x04000000ul
+
 static void v9x_rv380_fill_engine(unsigned long framebuffer_linear_base,
                                   unsigned long *control_linear_base,
                                   unsigned long *mapped_aperture_bytes,
@@ -102,11 +116,12 @@ const V9X_HW16_DEVICE v9x_rv380_x600_device = {
     v9x_rv380_fill_engine,
     0u,                     /* framebuffer_bar: BAR0 */
     0u,                     /* packed_pitch */
-    0ul,                    /* map_bytes: the VBE's size */
+    V9X_RV380_MAP_BYTES,
     0,                      /* engine_reserve_offset */
     /* The vbe package's MTRR write was refused on this machine and PAT
      * took the mapping (V9XBOOT.INI MtrrWrite=refused PatWrite=ok, boot
-     * 86); the fallback does the same here. */
+     * 86); the fallback does the same here, over the whole 64 MiB, which
+     * lies inside BAR0's window. */
     V9X_HW16_WC_MAPPING,
     v9x_ati_write_combine,  /* write_combine_fallback: PAT (ati_hw16.c) */
     /* GDI stays on the CPU, in the shadow, as the vbe package ran it. */
