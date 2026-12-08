@@ -6,7 +6,9 @@
 ; register windows. Maps the 64 KiB register BAR (BAR2) and reads a
 ; caller's list of offsets, each twice.
 ;
-; Writes: none, to the device or to memory. 0CF8h is saved and restored
+; Writes: none to memory, and to the device only CLOCK_CNTL_INDEX's low
+; byte, a read select, when the caller asks for a PLL register
+; (RS_Read_Pll; the byte found is put back). 0CF8h is saved and restored
 ; around each configuration read. Mapping a physical range with
 ; _MapPhysToLinear changes no device state.
 ;
@@ -23,7 +25,8 @@
 ; Offsets are accepted only inside RSWindows below. Left out on purpose,
 ; because a read has a side effect or reads through an index:
 ;   0000h-0007h  MM_INDEX / MM_DATA;
-;   0008h-000Fh  CLOCK_CNTL_INDEX / CLOCK_CNTL_DATA, the PLL index pair;
+;   0008h-000Fh  CLOCK_CNTL_INDEX / CLOCK_CNTL_DATA, the PLL index pair,
+;                reached only through RS_Read_Pll;
 ;   1720h        WAIT_UNTIL, a command register;
 ;   17C0h-17E3h  HOST_DATA0-7 and HOST_DATA_LAST, the 2D engine's host
 ;                data ports;
@@ -61,6 +64,11 @@ RS_CONFIG_MEMSIZE       equ 00f8h
 RS_PCI_COPY             equ 0f00h
 RS_MEMSIZE_MAX          equ 20000000h
 RS_OFFSET_MAX           equ 256
+; PLL reads (RS_Read_Pll): the caller asks for RS_PLL_FLAG + index.
+RS_PLL_FLAG             equ 00010000h
+RS_PLL_INDEX_MASK       equ 0000003fh
+RS_CLOCK_CNTL_INDEX     equ 0008h
+RS_CLOCK_CNTL_DATA      equ 000ch
 
 ; Status bits returned to the publisher.
 RS_ST_ATI               equ 00000001h
@@ -170,6 +178,12 @@ EndProc RS_Pci_Read
 BeginProc RS_Offset_Allowed
     push    ecx
     push    esi
+    ; A PLL register by index (RS_PLL_FLAG + 00h..3Fh): read through the
+    ; index/data pair, never written (RS_Read_Pll).
+    mov     ecx, edx
+    and     ecx, NOT RS_PLL_INDEX_MASK
+    cmp     ecx, RS_PLL_FLAG
+    je      short RS_Offset_Accepted
     test    edx, 3
     jnz     short RS_Offset_Refused
     mov     esi, OFFSET32 RSWindows
@@ -233,6 +247,24 @@ RS_Accept_Refused:
     ret
 EndProc RS_Accept_Offsets
 
+; EAX = RS_PLL_FLAG + PLL index, ESI = the register mapping. Returns EAX =
+; the PLL register. xf86-video-ati 6.14.6 RADEONINPLL: the index byte with
+; PLL_WR_EN clear into CLOCK_CNTL_INDEX, then CLOCK_CNTL_DATA. The index
+; byte found is put back after, so the chip is left as it was. Nothing is
+; written to CLOCK_CNTL_DATA, and without PLL_WR_EN a data write would not
+; reach the PLL anyway. RV380 has none of RADEONPllErrata's chips' errata
+; (R300 A11, RV100/RV200, RS100/RS200).
+BeginProc RS_Read_Pll
+    push    edx
+    mov     dl, [esi+RS_CLOCK_CNTL_INDEX]
+    and     eax, RS_PLL_INDEX_MASK
+    mov     [esi+RS_CLOCK_CNTL_INDEX], al
+    mov     eax, [esi+RS_CLOCK_CNTL_DATA]
+    mov     [esi+RS_CLOCK_CNTL_INDEX], dl
+    pop     edx
+    ret
+EndProc RS_Read_Pll
+
 ; EDI = destination. Reads every accepted offset through the mapping.
 BeginProc RS_Read_Snapshot
     pushad
@@ -242,7 +274,13 @@ BeginProc RS_Read_Snapshot
     jecxz   short RS_Read_Snapshot_Done
 RS_Read_Snapshot_Next:
     mov     eax, [ebx]
+    test    eax, RS_PLL_FLAG
+    jz      short RS_Read_Snapshot_Mmio
+    call    RS_Read_Pll
+    jmp     short RS_Read_Snapshot_Store
+RS_Read_Snapshot_Mmio:
     mov     eax, [esi+eax]
+RS_Read_Snapshot_Store:
     mov     [edi], eax
     add     ebx, 4
     add     edi, 4

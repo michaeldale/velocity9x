@@ -213,7 +213,7 @@ static const struct v9x_r2mm_register v9x_registers_rv380[] = {
     (sizeof(v9x_registers_rv380) / sizeof(v9x_registers_rv380[0]))
 
 typedef char v9x_r2mm_list_fits[
-    V9X_REGISTER_COUNT + V9X_RV380_EXTRA_COUNT <= V9X_R2MM_OFFSET_MAX ?
+    V9X_REGISTER_COUNT + V9X_RV380_EXTRA_COUNT + 6u <= V9X_R2MM_OFFSET_MAX ?
     1 : -1];
 
 /* CRTC_GEN_CNTL's pixel width code, as bits per pixel; 0 = not one this
@@ -255,6 +255,52 @@ typedef char v9x_r2mm_header_matches[
 static struct v9x_r2mm_request v9x_request;
 static struct v9x_r2mm_result v9x_result;
 static DWORD v9x_values[V9X_R2MM_MMIO_BYTES / 4u];
+
+/*
+ * /pll: PLL registers by index, read by the VxD through CLOCK_CNTL_INDEX /
+ * CLOCK_CNTL_DATA with PLL_WR_EN clear (radeon_reg.h, xf86-video-ati
+ * 6.14.6 RADEONINPLL). Asked for as V9X_R2MM_PLL_FLAG + index.
+ */
+#define V9X_R2MM_PLL_FLAG          0x00010000ul
+#define V9X_R2MM_PLL_MASK          0x0000003ful
+#define V9X_PLL_CLK_PIN_CNTL       0x01ul
+#define V9X_PLL_M_SPLL_REF_FB_DIV  0x0aul
+#define V9X_PLL_SPLL_CNTL          0x0cul
+#define V9X_PLL_SCLK_CNTL          0x0dul
+#define V9X_PLL_MPLL_CNTL          0x0eul
+#define V9X_PLL_MCLK_CNTL          0x12ul
+
+static const struct v9x_r2mm_register v9x_pll_registers[] = {
+    { V9X_PLL_CLK_PIN_CNTL, "CLK_PIN_CNTL" },
+    { V9X_PLL_M_SPLL_REF_FB_DIV, "M_SPLL_REF_FB_DIV" },
+    { V9X_PLL_SPLL_CNTL, "SPLL_CNTL" },
+    { V9X_PLL_SCLK_CNTL, "SCLK_CNTL" },
+    { V9X_PLL_MPLL_CNTL, "MPLL_CNTL" },
+    { V9X_PLL_MCLK_CNTL, "MCLK_CNTL" }
+};
+
+#define V9X_PLL_COUNT \
+    (sizeof(v9x_pll_registers) / sizeof(v9x_pll_registers[0]))
+
+static DWORD v9x_pll_values[V9X_R2MM_PLL_MASK + 1ul];
+
+/* Non-zero when the command line holds the word. */
+static int v9x_has_switch(const char *word)
+{
+    const char *line = GetCommandLineA();
+    int length = lstrlenA(word);
+
+    for (; *line != '\0'; ++line) {
+        if (CompareStringA(LOCALE_SYSTEM_DEFAULT, NORM_IGNORECASE, line,
+                           length, word, length) == CSTR_EQUAL) {
+            return 1;
+        }
+        if (line[1] == '\0') {
+            break;
+        }
+    }
+    return 0;
+}
 
 static DWORD v9x_config_read(DWORD device, DWORD offset)
 {
@@ -343,14 +389,22 @@ static void v9x_request_add(const struct v9x_r2mm_register *list,
     }
 }
 
-static void v9x_request_build(int r300)
+static void v9x_request_build(int r300, int pll)
 {
+    DWORD index;
+
     v9x_request.count = 0ul;
     v9x_request_add(v9x_registers, V9X_REGISTER_COUNT);
     if (r300) {
         v9x_request_add(v9x_registers_rv380, V9X_RV380_EXTRA_COUNT);
     } else {
         v9x_request_add(v9x_registers_rv280, V9X_RV280_EXTRA_COUNT);
+    }
+    if (pll) {
+        for (index = 0ul; index < V9X_PLL_COUNT; ++index) {
+            v9x_request.offsets[v9x_request.count++] =
+                V9X_R2MM_PLL_FLAG | v9x_pll_registers[index].offset;
+        }
     }
 }
 
@@ -391,15 +445,148 @@ static void v9x_publish_mmio(void)
 
     for (index = 0ul; index < v9x_result.accepted; ++index) {
         offset = v9x_result.offsets[index];
-        v9x_offset_key(key, "R", offset);
         v9x_hex(text, v9x_result.first[index], 8);
         if (v9x_result.second[index] != v9x_result.first[index]) {
             text[8] = ',';
             v9x_hex(text + 9, v9x_result.second[index], 8);
         }
+        if ((offset & V9X_R2MM_PLL_FLAG) != 0ul) {
+            offset &= V9X_R2MM_PLL_MASK;
+            lstrcpyA(key, "Pll");
+            v9x_hex(key + 3, offset, 2);
+            v9x_text("Pll", key, text);
+            v9x_pll_values[offset] = v9x_result.first[index];
+            continue;
+        }
+        v9x_offset_key(key, "R", offset);
         v9x_text("Mmio", key, text);
         v9x_values[offset >> 2] = v9x_result.first[index];
     }
+}
+
+/*
+ * The video BIOS shadow at C0000h, as a Win32 process on Windows 9x sees
+ * the first megabyte, and the legacy (COMBIOS) PLL information block
+ * xf86-video-ati 6.14.6 RADEONGetClockInfoFromBIOS reads
+ * (radeon_bios.c:983-1021): the ROM header at the word at 48h, the PLL
+ * block at the header's word 30h; in it, in units of 10 kHz, the memory
+ * clock at 08h, the engine clock at 0Ah, the reference frequency at 0Eh,
+ * the reference divider at 10h. An ATOM BIOS ("ATOM" at header + 4) keeps
+ * these elsewhere and is only named. Writes C:\V9XDIAG\V9XROM.BIN.
+ */
+#define V9X_ROM_LINEAR      0x000c0000ul
+#define V9X_ROM_BYTES       0x00010000ul
+#define V9X_ROM_HEADER_PTR  0x48u
+#define V9X_ROM_PLL_PTR     0x30u
+#define V9X_ROM_PATH        V9X_DIAG_PATH("V9XROM.BIN")
+
+static DWORD v9x_rom_reference;
+static DWORD v9x_rom_reference_div;
+
+static DWORD v9x_rom16(const BYTE *rom, DWORD at)
+{
+    if (at + 1ul >= V9X_ROM_BYTES) {
+        return 0ul;
+    }
+    return (DWORD)rom[at] | ((DWORD)rom[at + 1ul] << 8);
+}
+
+static void v9x_rom_report(void)
+{
+    const BYTE *rom = (const BYTE *)V9X_ROM_LINEAR;
+    HANDLE file;
+    DWORD written;
+    DWORD header;
+    DWORD pll;
+
+    if (IsBadReadPtr(rom, V9X_ROM_BYTES)) {
+        v9x_text("Rom", "Result", "NOT-READABLE");
+        return;
+    }
+    file = CreateFileA(V9X_ROM_PATH, GENERIC_WRITE, 0, 0, CREATE_ALWAYS,
+                       FILE_ATTRIBUTE_NORMAL, 0);
+    if (file != INVALID_HANDLE_VALUE) {
+        WriteFile(file, rom, V9X_ROM_BYTES, &written, 0);
+        CloseHandle(file);
+    }
+    v9x_key("Rom", "Signature", v9x_rom16(rom, 0ul));
+    header = v9x_rom16(rom, V9X_ROM_HEADER_PTR);
+    v9x_key("Rom", "HeaderStart", header);
+    if (header + 8ul < V9X_ROM_BYTES && rom[header + 4ul] == 'A' &&
+        rom[header + 5ul] == 'T' && rom[header + 6ul] == 'O' &&
+        rom[header + 7ul] == 'M') {
+        v9x_text("Rom", "Result", "ATOMBIOS");
+        return;
+    }
+    pll = v9x_rom16(rom, header + V9X_ROM_PLL_PTR);
+    v9x_key("Rom", "PllBlock", pll);
+    if (pll == 0ul || pll + 0x12ul >= V9X_ROM_BYTES) {
+        v9x_text("Rom", "Result", "NO-PLL-BLOCK");
+        return;
+    }
+    v9x_number("Rom", "PllBlockRevision", rom[pll]);
+    v9x_number("Rom", "MemoryClock10kHz", v9x_rom16(rom, pll + 0x08ul));
+    v9x_number("Rom", "EngineClock10kHz", v9x_rom16(rom, pll + 0x0aul));
+    v9x_rom_reference = v9x_rom16(rom, pll + 0x0eul);
+    v9x_rom_reference_div = v9x_rom16(rom, pll + 0x10ul);
+    v9x_number("Rom", "ReferenceFreq10kHz", v9x_rom_reference);
+    v9x_number("Rom", "ReferenceDiv", v9x_rom_reference_div);
+    v9x_text("Rom", "Result", "COMBIOS");
+}
+
+/*
+ * The engine and memory clocks from the PLL, as xf86-video-ati 6.14.6's
+ * calc_eng_mem_clock inverts them (radeon_pm.c:43-76): clock =
+ * 2 x feedback divider x reference / reference divider / post divider.
+ * M_SPLL_REF_FB_DIV (PLL 0Ah): 7:0 the reference divider, 15:8 the memory
+ * PLL's feedback divider, 23:16 the engine PLL's. SCLK_CNTL (0Dh) and
+ * MCLK_CNTL (12h) 2:0 the source select, 1/2/3/4 for a post divider of
+ * 1/2/4/8 (RADEONSetEngineClock's switch). The reference comes from the
+ * BIOS (/rom); without it only the dividers are published.
+ */
+static DWORD v9x_post_divider(DWORD select)
+{
+    switch (select & 7ul) {
+    case 1ul:
+        return 1ul;
+    case 2ul:
+        return 2ul;
+    case 3ul:
+        return 4ul;
+    case 4ul:
+        return 8ul;
+    default:
+        return 0ul;
+    }
+}
+
+static void v9x_pll_decode(void)
+{
+    DWORD divs = v9x_pll_values[V9X_PLL_M_SPLL_REF_FB_DIV];
+    DWORD ref_div = divs & 0xfful;
+    DWORD mfb = (divs >> 8) & 0xfful;
+    DWORD sfb = (divs >> 16) & 0xfful;
+    DWORD spost = v9x_post_divider(v9x_pll_values[V9X_PLL_SCLK_CNTL]);
+    DWORD mpost = v9x_post_divider(v9x_pll_values[V9X_PLL_MCLK_CNTL]);
+
+    v9x_number("Clocks", "RefDiv", ref_div);
+    v9x_number("Clocks", "EngineFbDiv", sfb);
+    v9x_number("Clocks", "MemoryFbDiv", mfb);
+    v9x_number("Clocks", "EnginePostDiv", spost);
+    v9x_number("Clocks", "MemoryPostDiv", mpost);
+    if (v9x_rom_reference == 0ul || ref_div == 0ul) {
+        v9x_text("Clocks", "Result", "NO-REFERENCE");
+        return;
+    }
+    if (spost != 0ul) {
+        v9x_number("Clocks", "Engine10kHz",
+                   2ul * sfb * v9x_rom_reference / ref_div / spost);
+    }
+    if (mpost != 0ul) {
+        v9x_number("Clocks", "Memory10kHz",
+                   2ul * mfb * v9x_rom_reference / ref_div / mpost);
+    }
+    v9x_text("Clocks", "Result", "COMPLETE");
 }
 
 static DWORD v9x_value(DWORD offset)
@@ -527,10 +714,32 @@ void __stdcall V9xRv280MmioEntry(void)
     v9x_key("Report", "Bar2", v9x_config_read(config, 0x18ul));
     v9x_key("Report", "Subsystem", v9x_config_read(config, 0x2cul));
     v9x_key("Report", "RomBase", v9x_config_read(config, 0x30ul));
+    /* The card's other functions: a second head (class 0380) or an
+     * audio controller (class 0403) would show here. Read only. */
+    {
+        DWORD function;
+        char key[16];
+
+        for (function = 1ul; function < 8ul; ++function) {
+            DWORD at = config | (function << 8);
+
+            lstrcpyA(key, "Function");
+            key[8] = (char)('0' + (int)function);
+            key[9] = '\0';
+            v9x_key("Report", key, v9x_config_read(at, 0x00ul));
+            if ((v9x_config_read(at, 0x00ul) & 0xfffful) != 0xfffful) {
+                lstrcatA(key, "Class");
+                v9x_key("Report", key, v9x_config_read(at, 0x08ul));
+            }
+        }
+    }
+    if (v9x_has_switch("/rom")) {
+        v9x_rom_report();
+    }
 
     v9x_request.config = config;
     v9x_request_build((v9x_config_read(config, 0x00ul) >> 16) ==
-                      V9X_DEVICE_X600);
+                      V9X_DEVICE_X600, v9x_has_switch("/pll"));
     if (!v9x_capture()) {
         v9x_key("Report", "Status", v9x_result.status);
         v9x_key("Report", "MemSize", v9x_result.memsize);
@@ -545,6 +754,9 @@ void __stdcall V9xRv280MmioEntry(void)
     v9x_number("Report", "Accepted", v9x_result.accepted);
     v9x_publish_mmio();
     v9x_decode();
+    if (v9x_has_switch("/pll")) {
+        v9x_pll_decode();
+    }
     v9x_text("Report", "Result", "COMPLETE");
     WritePrivateProfileStringA(0, 0, 0, V9X_R2MM_PATH);
     ExitProcess(0u);
