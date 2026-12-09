@@ -5,7 +5,8 @@ Opened 2026-12-05. Reporter: alectrona6400 (GitHub issue 21, comment
 Juniper `1002:68B8`, Windows Me 4.90.3000, 1.3.0 (`98d7ac50`), desktop
 1600x1200x32.
 
-Status: fix in source, measured on no clone setup; with the reporter.
+Status: closed 2026-12-09. The owner reports the flicker fixed on 1.4.0
+(report V9X-9Y87XT, 2026-12-07); the fix was measured on no clone setup here.
 
 ## Report
 
