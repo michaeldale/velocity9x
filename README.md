@@ -12,7 +12,7 @@ All of them draw through one shared render core. It runs these with
 hardware 3D:
 - **Intel:** GMA 900, GMA 950, GMA 3150, GMA X3100, HD Graphics
   (Ironlake), HD 2500, HD 3000, HD 4000 and HD 4600;
-- **AMD and ATI:** Radeon 9250, HD 2400 Pro, HD 2600 XT, HD 5450, HD 5770, HD 7470, HD 7660D,
+- **AMD and ATI:** Radeon 9250, X600, HD 2400 Pro, HD 2600 XT, Mobility HD 4200, HD 5450, HD 5770, HD 7470, HD 7570, HD 7660D,
   Oland XT, R3E (Mullins), R7E (Carrizo), X1200 and X1300; Rage 128 Pro, Rage Pro, Rage XL, Rage Mobility and
   Rage IIC;
 - **others:** S3 ViRGE and Trio3D, Matrox Millennium II and Mystique, SiS
@@ -41,12 +41,28 @@ first map's start](docs/images/quake2-gma950-opengl-2026-09-26.png)
 *Quake 2 through Velocity9x's OpenGL driver on an Intel GMA 950 (HP Mini
 110 netbook, Atom N280), 28 fps at the first map's start.*
 
-## Current version: 1.4.1
+## Current version: 1.5.0
 
-[Download](releases/1.4.1/README.md) ·
+[Download](releases/1.5.0/README.md) ·
 [Changelog](CHANGELOG.md) ·
 [What is verified and what is open](docs/STATUS.md). Installed copies from
 0.15.0 on update through **Check for updates** on the Velocity9x tab.
+
+New in 1.5.0:
+- **ATI Radeon X600 (RV380), `ati` package:** DirectDraw, page flips and
+  Direct3D at 16 and 32 bpp with 24-bit depth, stencil and two texture
+  stages; 3DMark 2000 2153 and the Quake 3 demo at 34.4 fps on one card
+  ([plan](docs/plans/ati-rv380-x600.md)).
+- **ATI Mobility Radeon HD 4200 (RS880M), `ati` package:** DirectDraw,
+  Direct3D, OpenGL and Glide on one Toshiba laptop, at its panel's own
+  1366x768; 3DMark 2000 1267
+  ([panel](docs/decisions/2026-12-09-rs880-panel-native.md),
+  [release checks](docs/decisions/2026-12-10-1.5.0-release-checks-hd4200.md)).
+- **GCN 1 Radeons:** 3DMark03's first game test draws right: compressed
+  textures and every face of a cube map.
+- **Every package:** OpenGL textures up to 1024 x 1024, so VLC's OpenGL
+  video output plays video over 512 pixels; and a 3dfx card's own
+  `GLIDE2X.DLL` is no longer replaced on install.
 
 New in 1.4.1: **Check for updates installs it.** Updating to 1.4.0 stopped
 at "Could not unpack v9xhal.dll" (nothing was changed); 1.4.1 is 1.4.0's
@@ -568,18 +584,20 @@ a card by its PCI id, search the page for it (for example `8086:2592`).
 | ATI Rage 128 Pro (`1002:5046`) | `ati` | Supported (run 2026-11-27) | Rage 128 (CCE) | Direct3D at 16 and 32 bpp with 16-bit Z, OpenGL, Glide 2 and 3; DirectDraw and page flips on the engine; GDI by the CPU. 3DMark 2000, Half-Life (Direct3D and OpenGL) and Diablo II (Glide). One Rage Fury Pro, 32 MiB AGP, of which 16 MiB is used. On the 0.61.0 tree (2026-11-27) every release probe passes but one V9XD32 texture check, and 3DMark 2000 runs ([record](docs/decisions/2026-11-27-1.0-rage128pro-a8u4i5.md)) |
 | ATI Radeon 9250 (RV280, `1002:5960`), from 0.53.0 | `ati` | Supported; last run 2026-11-16 | R200, by register writes, command processor off | Direct3D at 16 and 32 bpp with 16-bit Z; OpenGL; the Glide 2 probe; DirectDraw fills and copies on the 2D engine and page flips; GDI by the CPU into a copy of the desktop. 3DMark 2000 and Quake 2. One tester's card through remote help; modes from the VBE; the second head is not claimed. 3DCIF not run |
 | ATI Radeon 9200 (RV280, `1002:5961`, `1002:5962`), from 0.60.0 | `ati` | Recognised | R200, by register writes, command processor off | The Radeon 9250 path unchanged. Claimed from the Linux tables without a survey; not run on one ([record](docs/decisions/2026-11-20-bus-siblings-claimed-unrun.md)) |
+| ATI Radeon X600 (RV380, `1002:5B62`), from 1.5.0 | `ati` | Supported (last run 2026-12-09) | R300-class, by register writes | Direct3D at 16 and 32 bpp with 16 and 24-bit Z, stencil, two texture stages in one pass, fog and colour keys; DirectDraw fills, copies and page flips on the engine; the whole 64 MiB in use. 3DMark 2000 2153 and the Quake 3 demo 34.4 fps; the 1.5.0 release checks pass. One tester's card through remote help ([plan](docs/plans/ati-rv380-x600.md), [3DMark and Quake 3](docs/decisions/2026-12-08-rv380-x600-3dmark2000-quake3.md), [release checks](docs/decisions/2026-12-10-1.5.0-release-checks.md)) |
 | ATI Radeon X1200 IGP (RS690, `1002:791F`), from 0.37.0 | `ati` | Supported; last run on 0.51.0 (2026-11-14), machine offline | R300-class, by register writes | Direct3D at 16 and 32 bpp with 16-bit Z, one texture stage, specular, fog, colour keys and mipmaps; DirectDraw on the 2D engine and page flips. Rollcage and 3DMark 2000. From 0.38.0 OpenGL and Glide draw on the 3D engine: the OpenGL and Glide 2 probes pass; 3DCIF not run. One tester's Sempron machine through remote help; 16 MiB of the 128 MiB carve-out used; modes from the VBE |
 | ATI Radeon X1300 (RV515, `1002:7146`), from 0.60.0 | `ati` | Supported (last run 2026-11-21) | R500, by register writes: the X1200's state through an R500 fixup, R500 fragment programs | Direct3D at 16 and 32 bpp with 16-bit Z, one texture stage, specular, fog, colour keys (alpha formats too) and mipmaps; DirectDraw on the 2D engine and page flips. V9XD32 passes at both depths; 3DMark 2000 completes. The owner reports Forsaken, GTA2, Half-Life, Quake 3, Incoming and 3dfx's Glide 3 demo running. One tester's card through remote help; modes from the VBE. 3DCIF not run ([record](docs/decisions/2026-11-21-rv515-d3d-hal.md)) |
 | ATI Mobility Radeon X1300 (RV515, `1002:7149`), from 1.5.0 | `ati` | Recognised | R500, by register writes | The X1300 (`7146`) path unchanged. Surveyed from DOS on a ThinkPad T60: the same BAR layout, and a VBE listing the family's modes; not run. The panel is driven by the BIOS through VBE modes ([record](docs/decisions/2026-12-08-rv515-mobility-7149-survey.md)) |
 | AMD Radeon HD 2600 XT (RV630, `1002:9588`), from 0.49.0 | `ati` | Supported; last run 2026-11-14, card gone | R600, through AMD's RV630 CP microcode | Direct3D at 16 and 32 bpp with 16-bit Z, fog and colour keys; OpenGL; DirectDraw on the DMA engine and page flips; GDI by the CPU into a copy of the desktop. 3DMark 2000, 3DMark 2001 SE and Quake 3. One tester's Gigabyte card through remote help; 128 MiB of its 256 MiB used; modes from the VBE. Glide and 3DCIF not run; the screen is not write-combined |
 | ATI Radeon HD 2400 Pro (RV610, `1002:94C3`), from 0.52.0 | `ati` | Supported; last run on 0.54.0, card gone | R600, through AMD's RV610 CP microcode | As the HD 2600 XT: Direct3D, OpenGL, DirectDraw on the DMA engine and page flips. Every release probe passes and 3DMark 2000 completes. The same tester's Sapphire card through remote help; modes from the VBE; the screen is not write-combined |
+| ATI Mobility Radeon HD 4200 (RS880M, `1002:9712`), from 1.5.0 | `ati` | Supported (last run 2026-12-10) | R600, through AMD's RS780 CP microcode | Direct3D, OpenGL and the Glide probes on the chip; DirectDraw on the engine. The panel's own 1366x768, where the video BIOS offers only 1024x768 stretched. 3DMark 2000 1267 at 1024x768x16; every 1.5.0 release check passes except a DirectDraw fill on a surface wider than about 2048 pixels, which fails as on the HD 2400 and HD 2600 ([issue](docs/issues/2026-12-09-r6-fill-fails-2080-wide-surface.md)). One tester's Toshiba laptop through remote help (GitHub issue 37) ([survey](docs/decisions/2026-12-09-rs880-hd4200-survey.md), [panel](docs/decisions/2026-12-09-rs880-panel-native.md), [release checks](docs/decisions/2026-12-10-1.5.0-release-checks-hd4200.md)) |
 | AMD Radeon HD 5770 (Juniper, `1002:68B8`), from 0.34.0 | `ati` | Supported (last run 2026-11-26) | Evergreen, through AMD's Juniper CP microcode | Direct3D at 16 and 32 bpp with 16-bit Z, one texture stage; OpenGL; DirectDraw on the DMA engine and page flips. 3DMark 2000 and Quake 3 up to 1600x1200. One tester's machine through remote help; modes from the VBE. The Glide 2 probe passes. On the 0.61.0 tree (2026-11-26) every release probe passes, 3DMark 2000 completes and DirectDraw has 128 MiB, where the card's VBE BIOS reports 16 ([record](docs/decisions/2026-11-26-1.0-trio3d2x-hd5770.md)) |
 | AMD Radeon HD 5570 (Redwood, `1002:68D9`), from 0.40.0 | `ati` | Recognised | Evergreen, through AMD's Redwood CP microcode | Recognised, untested: the HD 5770's path with Redwood's numbers, from one reporter's survey. Nothing has run on one yet |
 | AMD Radeon HD 5450 (Evergreen "Cedar", `1002:68F9`) | `ati` | Supported (last run 2026-11-26) | Evergreen, through AMD's CP microcode | Direct3D at 16 and 32 bpp with 16-bit Z, one texture stage, specular, fog and colour keys; OpenGL; the Glide 2 probe; DirectDraw on the DMA engine and page flips. 3DMark 2000 and Quake 3. One tester's card through remote help up to 0.33.0; on the 0.61.0 tree (2026-11-26, a Gigabyte card in an FX-6300) every release probe passes and 3DMark 2000 and Quake 3 run; the cursor square below remains at 320x240 ([record](docs/decisions/2026-11-26-1.0-hd5450-evergreen-check.md)); modes from the VBE |
 | AMD Radeon HD 7470 (Caicos, `1002:6778`), from 0.34.0 | `ati` | Supported (last run 2026-11-23) | Evergreen (BTC), through AMD's Caicos CP microcode | Direct3D at 16 and 32 bpp with 16-bit Z, one texture stage; OpenGL; DirectDraw on the DMA engine and page flips. Quake 3. One tester's machine through remote help; 2 GiB of video memory above 4 GiB in the GPU's address space; modes from the VBE, up to 1400x1050. The Glide 2 probe passes; 3DMark not run |
-| AMD Radeon HD 7570 (Turks, `1002:675D`), from 1.1.0 | `ati` | Recognised | Evergreen (BTC), through AMD's Turks PFP and Caicos ME microcode | The HD 5570's path with Linux's Turks numbers, from one owner's DOS survey of a Dell OEM card (GitHub issue 36). On 1.1.0 by the owner's report: Direct3D on the chip, Descent 3 in Direct3D drew correctly, 3DMark 2000 2316. Its BIOS boots it at 100 MHz engine and 150 MHz memory; from 1.4.0 the driver sets its PowerPlay performance level, 650/800 MHz at 1000 mV, measured on the owner's card (3DMark 2000 2316 to 10010) ([record](docs/decisions/2026-11-28-turks-hd7570-from-a-survey.md), [clocks](docs/decisions/2026-12-04-turks-clocks-from-the-vbios.md)) |
+| AMD Radeon HD 7570 (Turks, `1002:675D`), from 1.1.0 | `ati` | Supported (last run 2026-12-09) | Evergreen (BTC), through AMD's Turks PFP and Caicos ME microcode | The HD 5570's path with Linux's Turks numbers, from one owner's DOS survey of a Dell OEM card (GitHub issue 36). A second owner's card runs the 1.5.0 release checks through remote help, all passing ([record](docs/decisions/2026-12-10-1.5.0-release-checks.md)). On 1.1.0 by the owner's report: Direct3D on the chip, Descent 3 in Direct3D drew correctly, 3DMark 2000 2316. Its BIOS boots it at 100 MHz engine and 150 MHz memory; from 1.4.0 the driver sets its PowerPlay performance level, 650/800 MHz at 1000 mV, measured on the owner's card (3DMark 2000 2316 to 10010) ([record](docs/decisions/2026-11-28-turks-hd7570-from-a-survey.md), [clocks](docs/decisions/2026-12-04-turks-clocks-from-the-vbios.md)) |
 | AMD Radeon HD 7660D (Trinity, `1002:9901`), from 0.35.0 | `ati` | Supported (last run 2026-11-23) | Cayman (VLIW4), through AMD's Aruba CP microcode | Direct3D at 16 and 32 bpp with 16-bit Z, one texture stage; OpenGL; DirectDraw on the DMA engine and page flips. 3DMark 2000 and Quake 3 at 1280x1024x32. One tester's A10-5700 machine through remote help; modes from the VBE. The Glide 2 probe passes (0.41.0). Every release probe passes from 0.56.1, which also takes XRGB8888 textures and sets the engine clock to 304 MHz from the BIOS's 200; 3DMark 2001 SE 2628 |
-| AMD Radeon Oland XT (GCN 1, `1002:6610`), from 0.54.0 | `ati` | Supported (last run 2026-11-23) | GCN 1 (SI), through AMD's CP microcode | Direct3D at 16 and 32 bpp with 16-bit Z, two texture stages, specular, fog and colour keys, and through the DirectX 8 interface pixel shader 1.1, cube maps, Q8W8V8U8 and V8U8, and DXT1-3; OpenGL and the Glide probes on the engine; DirectDraw fills, copies and page flips on the DMA engine. 3DMark 2000 and 2001 SE (with compressed textures; 2001 SE 4234 with vsync from 0.55.0, 4797 from 0.56.0, which sets the clocks its VBIOS allows: 400 MHz engine and 1000 MHz memory; from 1.3.0, 5299 with vsync off in an i5-4570, whose BIOS leaves video memory uncached ([record](docs/decisions/2026-12-04-r7-250-cp-window-uncached.md))), Quake 2 and Quake 3. From 1.4.0, with the DirectX 9.0c runtime, DirectX 9's interface with pixel shader 3.0 (vertex shaders in software), stencil, volume textures, point sprites and A8R8G8B8 targets: 3DMark03 completes (1101 on an R7 250 in an i5-4570, [record](docs/decisions/2026-12-07-r7-250-3dmark03.md)); the 6611 and the recognised Cape Verde, Pitcairn and Tahiti take the same path, not run. One Dell 2 GiB card; the driver maps 128 MiB of it (the VESA BIOS reports 16 MiB); modes from the VBE. 3DCIF not run |
+| AMD Radeon Oland XT (GCN 1, `1002:6610`), from 0.54.0 | `ati` | Supported (last run 2026-12-09) | GCN 1 (SI), through AMD's CP microcode | Direct3D at 16 and 32 bpp with 16-bit Z, two texture stages, specular, fog and colour keys, and through the DirectX 8 interface pixel shader 1.1, cube maps, Q8W8V8U8 and V8U8, and DXT1-3; OpenGL and the Glide probes on the engine; DirectDraw fills, copies and page flips on the DMA engine. 3DMark 2000 and 2001 SE (with compressed textures; 2001 SE 4234 with vsync from 0.55.0, 4797 from 0.56.0, which sets the clocks its VBIOS allows: 400 MHz engine and 1000 MHz memory; from 1.3.0, 5299 with vsync off in an i5-4570, whose BIOS leaves video memory uncached ([record](docs/decisions/2026-12-04-r7-250-cp-window-uncached.md))), Quake 2 and Quake 3. From 1.4.0, with the DirectX 9.0c runtime, DirectX 9's interface with pixel shader 3.0 (vertex shaders in software), stencil, volume textures, point sprites and A8R8G8B8 targets: 3DMark03 completes (1101 on an R7 250 in an i5-4570, [record](docs/decisions/2026-12-07-r7-250-3dmark03.md)); the 6611 and the recognised Cape Verde, Pitcairn and Tahiti take the same path, not run. One Dell 2 GiB card; the driver maps 128 MiB of it (the VESA BIOS reports 16 MiB); modes from the VBE. 3DCIF not run |
 | AMD Radeon Oland 6611 (HD 8570 / R7 240, `1002:6611`), from 0.60.0 | `ati` | Supported, on our probes (no game; last run 2026-11-23) | GCN 1 (SI), through AMD's CP microcode | The Oland XT path. One tester's Dell 2 GiB GDDR5 card, surveyed read-only: the same six compute units, two render backends, row size and BARs as the Oland XT. On this build its DirectDraw and Direct3D probes match the Oland XT's, the known specular-with-fog check included; no game run ([record](docs/decisions/2026-11-20-oland-6611-survey.md)). A card with fewer compute units under the same id is not covered |
 | AMD FirePro W4100 (Cape Verde, `1002:682C`), from 1.1.0 | `ati` | Recognised | GCN 1 (SI), through AMD's CP microcode | The Oland XT path with Cape Verde's own microcode and Linux's setup for its two shader arrays, from one owner's DOS survey (GitHub issue 15). On 1.1.0 by the owner's report: the driver takes the engine and Direct3D tests run; GDI drawing is slower than the vbe package's ([record](docs/decisions/2026-11-28-si-cape-verde-pitcairn-tahiti-from-surveys.md)) |
 | AMD FirePro W7000 (Pitcairn, `1002:6808`), from 1.1.0 | `ati` | Recognised | GCN 1 (SI), through AMD's CP microcode | The Oland XT path with Pitcairn's own microcode and Linux's setup for its two shader engines, from one owner's DOS survey (GitHub issue 15). On 1.1.0 by the owner's report: the driver takes the engine and Direct3D tests run; GDI drawing is slower than the vbe package's ([record](docs/decisions/2026-11-28-si-cape-verde-pitcairn-tahiti-from-surveys.md)) |
@@ -678,14 +696,17 @@ from the records the [changelog](CHANGELOG.md) links.
 | ATI Rage Mobility-M | No | Yes | Not run | Yes | Not run | Not run | Not run |
 | ATI Rage 128 Pro | DirectDraw, flips | Yes | Not run | Yes | No | Yes | Not run |
 | ATI Radeon 9250 (0.53.0) | DirectDraw, flips | Yes | Not run | Yes | No | Glide 2 probe only | Not run |
+| ATI Radeon X600 (1.5.0) | DirectDraw, flips | Yes | Not run | Yes (Quake 3) | Yes | Glide 2 probe only | Not run |
 | ATI Radeon X1200 (0.37.0) | DirectDraw, flips | Yes | Not run | Probe (0.38.0) | No | Glide 2 probe only (0.38.0) | Not run |
 | ATI Radeon X1300 (0.60.0) | DirectDraw, flips | Yes | No | Reported (Quake 3) | No | Glide 3 (3dfx demo, reported) | Not run |
 | AMD Radeon HD 2600 XT (0.49.0) | DirectDraw, flips | Yes | Not run | Yes | No | Not run | Not run |
 | ATI Radeon HD 2400 Pro (0.52.0) | DirectDraw, flips | Yes | Not run | Probe | No | Glide 2 probe only | Not run |
+| ATI Mobility Radeon HD 4200 (1.5.0) | DirectDraw | Yes | Not run | Probe | No | Glide 2 probe only | Not run |
 | AMD Radeon HD 5770 (0.34.0) | DirectDraw, flips | Yes | Not run | Yes | No | Glide 2 probe only | Not run |
 | AMD Radeon HD 5570 (0.40.0, recognised, untested) | Not run | Not run | Not run | Not run | No | Not run | Not run |
 | AMD Radeon HD 5450 | DirectDraw, flips | Yes | Not run | Yes | No | Glide 2 probe only | Not run |
 | AMD Radeon HD 7470 (0.34.0) | DirectDraw, flips | Yes | Not run | Yes | No | Glide 2 probe only | Not run |
+| AMD Radeon HD 7570 (1.1.0) | DirectDraw, flips | Yes | Not run | Probe | No | Glide 2 probe only | Not run |
 | AMD Radeon HD 7660D (0.35.0) | DirectDraw, flips | Yes | Not run | Yes | No | Glide 2 probe only | Not run |
 | AMD Radeon Oland XT (0.54.0) | DirectDraw, flips | Yes | Yes, with pixel shader 1.1; Direct3D 9 with pixel shader 3.0 (1.4.0, 3DMark03) | Yes | Yes | Probes only, no game | Not run |
 | AMD Ryzen 5000 Radeon (Cezanne, 1.4.0) | DirectDraw, flips | No | No | No | No | No | No |
@@ -708,7 +729,7 @@ from the records the [changelog](CHANGELOG.md) links.
 Limits found in testing:
 - **Colour depth:** Direct3D renders at 32 bpp, with a 24- or 32-bit
   depth buffer as well as the 16-bit one, on the GMA 950/900/3150, the HD
-  Graphics 4600, the Millennium II and, from 0.59.0, the Oland XT (the Mystique, the HD 2600 XT, the HD 5450, HD 7470,
+  Graphics 4600, the Millennium II, from 0.59.0 the Oland XT and, from 1.5.0, the Radeon X600 (the Mystique, the HD 2600 XT, the HD 5450, HD 7470,
   HD 5770, HD 7660D, the R3E, the R7E, the X1200, the X1300, the Radeon 9250 and the GeForce 210: 32 bpp, 16-bit depth only). OpenGL follows Direct3D's colour depths, with a 24-bit depth
   format (32-bit on the Millennium II) beside the 16-bit one. Every other
   card's 3D, and Glide and 3DCIF everywhere, is 16-bit colour with a
@@ -882,7 +903,9 @@ buffer on a High Color desktop the card can draw into, 565 or 555, and on
 a 32 bpp desktop wherever Direct3D draws 32 bpp. It draws through
 the same engines as Direct3D, and on the GMA 950 the CPU draws what the
 GPU cannot. Quake 2, Half-Life, Serious Sam: The First Encounter and UT99
-run on one card or another.
+run on one card or another. Textures go up to 1024 x 1024 from 1.5.0
+(512 x 512 before); where OpenGL draws on the CPU a larger texture is
+drawn at half size.
 
 Implemented: the matrix stacks, immediate mode, vertex arrays, clipping
 (the scissor included), texture objects and images with the OpenGL 1.1

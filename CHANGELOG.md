@@ -4,7 +4,7 @@ All notable Velocity9x changes are recorded here. The project uses semantic
 version numbers for product milestones; diagnostic builds retain a separate
 build identifier so exact guest-tested binaries remain traceable.
 
-## 1.5.0 - not yet released
+## 1.5.0 - 2026-12-10
 
 - **`ati` package, Radeon R7 250 and other GCN 1 cards: compressed
   textures in DirectX 9 programs.** DirectX 9 copies a program's managed
@@ -35,7 +35,9 @@ build identifier so exact guest-tested binaries remain traceable.
   ([plan](docs/plans/ati-rv380-x600.md)).
 - **`ati` package: the Mobility Radeon HD 4200 (`1002:9712`).**
   DirectDraw, and Direct3D, OpenGL and Glide on the chip, using AMD's
-  RS780 microcode; every release test passes on one Toshiba laptop. Its
+  RS780 microcode, on one Toshiba laptop: every release test passes but
+  the wide fill below, and 3DMark 2000 scored 1267
+  ([record](docs/decisions/2026-12-10-1.5.0-release-checks-hd4200.md)). Its
   1366x768 panel is now offered at its own size, where the video BIOS
   stretched 1024x768 across it
   ([record](docs/decisions/2026-12-09-rs880-panel-native.md)).
