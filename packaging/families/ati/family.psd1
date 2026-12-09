@@ -919,12 +919,15 @@
             # register window, 256 MiB of system RAM at GPU C0000000
             # (docs\decisions\2026-12-09-rs880-hd4200-survey.md).
             Acceleration = 'directdraw-fill-copy'
-            # Not yet: the CP takes the RS780's microcode, not carried
-            # (docs\plans\ati-rs880-hd4200.md).
-            Direct3D = 'not-advertised'
+            # The RV610's R6xx path through the CP on the RS780's own PFP and
+            # ME (r6_cp.c picks them by PCI id): V9XR63D's solid, Gouraud,
+            # textured and Z16 draws exact on this chip
+            # (docs\decisions\2026-12-09-rs880-hd4200-survey.md).
+            Direct3D = 'hardware-r600-cp'
             EngineType = 'ATI_R600'
-            # FLIP: D1GRPH, as on the RV610.
-            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP')
+            # FLIP: D1GRPH, as on the RV610. The row also stamps the
+            # V9X_DD_ENGINE_CAP_R6_RV610 identity bit.
+            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP', 'D3D')
             # Not measured: the VBE's 4F00h figure is read at boot.
             VideoMemoryBytes = 16777216
 

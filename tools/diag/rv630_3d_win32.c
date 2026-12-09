@@ -101,6 +101,9 @@
  * R600_PM4_UCODE_SIZE * 3) and VRAM start (r600d.h). */
 #define V9X_R6_DEVICE_RV630         0x9588ul
 #define V9X_R6_DEVICE_RV610         0x94c3ul /* HD 2400 Pro, 2026-11-15 */
+/* Mobility HD 4200, 2026-12-09: the RV610's r600_gpu_init case in Linux,
+ * with the RS780's PFP.BIN and ME.BIN. */
+#define V9X_R6_DEVICE_RS880M        0x9712ul
 #define V9X_R6_PFP_DWORDS           576ul
 #define V9X_R6_ME_DWORDS            5376ul
 #define V9X_R6_MC_VM_FB_LOCATION    0x2180ul
@@ -2051,7 +2054,8 @@ void __stdcall V9xRv630DrawEntry(void)
     v9x_key("Report", "Id", v9x_result.id);
     v9x_key("Report", "Bar0", v9x_result.bar0);
     v9x_key("Report", "Bar2", v9x_result.bar2);
-    if ((v9x_result.id >> 16) == V9X_R6_DEVICE_RV610) {
+    if ((v9x_result.id >> 16) == V9X_R6_DEVICE_RV610 ||
+        (v9x_result.id >> 16) == V9X_R6_DEVICE_RS880M) {
         v9x_chip = V9X_R6_CHIP_RV610;
     } else if ((v9x_result.id >> 16) != V9X_R6_DEVICE_RV630) {
         CloseHandle(device);

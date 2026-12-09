@@ -35,6 +35,7 @@
  */
 #include "ddhal_internal.h"
 #include "velocity9x/diagpaths.h"
+#include "velocity9x/ati_mach64.h"
 #include "velocity9x/r6_dma.h"
 #include "velocity9x/r6_3d.h"
 #include "velocity9x/r6_cp_microcode.h"
@@ -373,16 +374,28 @@ v9x_u32 v9x_r6_cp_chip(void)
 }
 
 /* r600_cp_stop, r600_cp_load_microcode and r600_cp_resume, in V9XR63D's
- * order. The PFP image is the same on both chips; the ME is the chip's. */
+ * order. The RV630 and RV610 share a PFP image and each has its own ME.
+ * The Mobility HD 4200 (RS880) stamps the RV610's identity bit, because
+ * Linux gives it the RV610's r600_gpu_init values, but loads the RS780's
+ * PFP and ME. No engine cap bit is free, so its PCI id names it, as
+ * Turks's does (V9XR63D's draws exact on M-08VNTK,
+ * docs\decisions\2026-12-09-rs880-hd4200-survey.md). */
 static void v9x_r6_cp_load(void)
 {
     DWORD ring_gpu = v9x_r6_cp_window_gpu + R6CP_WINDOW_RING;
     DWORD writeback = v9x_r6_cp_window_gpu + R6CP_WINDOW_WRITEBACK;
+    const v9x_u32 *pfp;
     const v9x_u32 *me;
     DWORD index;
 
+    pfp = v9x_r6_rv630_pfp_microcode;
     me = v9x_r6_cp_chip() == V9X_R6_CHIP_RV610 ? v9x_r6_rv610_me_microcode :
                                                  v9x_r6_rv630_me_microcode;
+    if (v9x_hal != 0 &&
+        v9x_hal->engine.pci_device == (DWORD)V9X_PCI_DEVICE_RS880M_9712) {
+        pfp = v9x_r6_rs780_pfp_microcode;
+        me = v9x_r6_rs780_me_microcode;
+    }
     v9x_r6_cp_halt();
     v9x_r6_cp_write32(R6CP_SCRATCH_UMSK, 0ul);
 
@@ -394,8 +407,7 @@ static void v9x_r6_cp_load(void)
     }
     v9x_r6_cp_write32(R6CP_PFP_UCODE_ADDR, 0ul);
     for (index = 0ul; index < V9X_R6_PFP_MICROCODE_DWORDS; ++index) {
-        v9x_r6_cp_write32(R6CP_PFP_UCODE_DATA,
-                          v9x_r6_rv630_pfp_microcode[index]);
+        v9x_r6_cp_write32(R6CP_PFP_UCODE_DATA, pfp[index]);
     }
     v9x_r6_cp_write32(R6CP_PFP_UCODE_ADDR, 0ul);
     v9x_r6_cp_write32(R6CP_ME_RAM_WADDR, 0ul);

@@ -4,7 +4,11 @@ param(
     # The RV610's (HD 2400 Pro) files, fetched 2026-11-15 from the same
     # linux-firmware tree: its PFP is byte-identical to the RV630's (the
     # same SHA-256), its ME is its own.
-    [string]$Rv610FirmwareDirectory
+    [string]$Rv610FirmwareDirectory,
+    # The RS780's, which the Mobility HD 4200 (RS880) loads (Linux
+    # r600_init_microcode), fetched 2026-12-09 from the same tree: a PFP
+    # and an ME of their own.
+    [string]$Rs780FirmwareDirectory
 )
 
 # Generates src\chipsets\ati\r600\r6_cp_microcode.c, the R6xx command
@@ -62,6 +66,24 @@ foreach ($name in $expectedRv610.Keys) {
     }
 }
 
+if (-not $Rs780FirmwareDirectory) {
+    $Rs780FirmwareDirectory = Join-Path $repoRoot 'build\external\rs780\firmware'
+}
+$expectedRs780 = @{
+    'RS780_pfp.bin' = 'f917ac9a3371e7315c295a2d29dfcc421be6f5aba1320b8b714df23105de9d69'
+    'RS780_me.bin'  = 'f366be108b207332d52551693541ee3062467ff495bbe09245b4d084a340609e'
+}
+foreach ($name in $expectedRs780.Keys) {
+    $path = Join-Path $Rs780FirmwareDirectory $name
+    if (-not (Test-Path -LiteralPath $path)) {
+        throw "Missing $path."
+    }
+    $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($hash -ne $expectedRs780[$name]) {
+        throw "$name has SHA-256 $hash, expected $($expectedRs780[$name])."
+    }
+}
+
 function Format-V9xMicrocode {
     param([string]$Path, [int]$Dwords, [string]$Symbol)
     $bytes = [IO.File]::ReadAllBytes($Path)
@@ -103,6 +125,14 @@ $output = @(
     ' * The HD 2400 Pro (RV610) takes the same PFP (radeon/RV610_pfp.bin has',
     ' * the RV630''s SHA-256) and its own ME, radeon/RV610_me.bin (SHA-256',
     " * $($expectedRv610['RV610_me.bin'])).",
+    ' *',
+    ' * The Mobility HD 4200 (RS880) takes the RS780''s PFP and ME,',
+    ' * radeon/RS780_pfp.bin (SHA-256',
+    " * $($expectedRs780['RS780_pfp.bin']))",
+    ' * and radeon/RS780_me.bin (SHA-256',
+    " * $($expectedRs780['RS780_me.bin'])),",
+    ' * measured drawing on M-08VNTK',
+    ' * (docs\decisions\2026-12-09-rs880-hd4200-survey.md).',
     ' * Do not edit: regenerate from the .bin files.',
     ' *',
     ' * linux-firmware WHENCE: "Licence: Redistributable. See LICENSE.radeon',
@@ -123,6 +153,10 @@ $output += ''
 $output += Format-V9xMicrocode -Path (Join-Path $FirmwareDirectory 'RV630_me.bin') -Dwords 5376 -Symbol 'v9x_r6_rv630_me_microcode'
 $output += ''
 $output += Format-V9xMicrocode -Path (Join-Path $Rv610FirmwareDirectory 'RV610_me.bin') -Dwords 5376 -Symbol 'v9x_r6_rv610_me_microcode'
+$output += ''
+$output += Format-V9xMicrocode -Path (Join-Path $Rs780FirmwareDirectory 'RS780_pfp.bin') -Dwords 576 -Symbol 'v9x_r6_rs780_pfp_microcode'
+$output += ''
+$output += Format-V9xMicrocode -Path (Join-Path $Rs780FirmwareDirectory 'RS780_me.bin') -Dwords 5376 -Symbol 'v9x_r6_rs780_me_microcode'
 
 $target = Join-Path $repoRoot 'src\chipsets\ati\r600\r6_cp_microcode.c'
 [IO.File]::WriteAllText($target, (($output -join "`r`n") + "`r`n"), [Text.Encoding]::ASCII)
