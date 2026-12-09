@@ -65,7 +65,8 @@ Set-Content -LiteralPath $linkFile -Value $lines -Encoding Ascii
 & $linker "@$linkFile"
 if ($LASTEXITCODE -ne 0) { throw 'Glide 3 DLL link failed.' }
 Add-V9xVersionResource -RepoRoot $repoRoot -WatcomRoot $watcomRoot -Image $dll `
-    -BuildId $BuildId -FileDescription 'Velocity9x Glide 3.x over the render interface' -Kind dll
+    -BuildId $BuildId -FileDescription 'Velocity9x Glide 3.x over the render interface' -Kind dll `
+    -BelowVendorGlide
 
 $dump = (@(& $dumper -e $dll 2>&1)) -join "`n"
 if ($LASTEXITCODE -ne 0) { throw 'Glide 3 DLL import audit failed.' }

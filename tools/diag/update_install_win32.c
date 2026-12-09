@@ -421,9 +421,11 @@ static BOOL v9x_install_extract(struct v9x_update_job *job,
 }
 
 /* The file version of an image, as major << 16 | minor in high and
- * build << 16 | private in low; FALSE without a version resource. */
-static BOOL v9x_install_file_version(const char *path, DWORD *high,
-                                     DWORD *low)
+ * build << 16 | private in low; FALSE without a version resource. *ours,
+ * when given, says whether its ProductName is Velocity9x, as every binary
+ * this project builds carries (scripts\common.ps1). */
+static BOOL v9x_install_file_version_of(const char *path, DWORD *high,
+                                        DWORD *low, BOOL *ours)
 {
     static HMODULE version_dll;
     static v9x_version_size_fn size_fn;
@@ -466,21 +468,48 @@ static BOOL v9x_install_file_version(const char *path, DWORD *high,
         *low = fixed->dwFileVersionLS;
         ok = TRUE;
     }
+    if (ours != 0) {
+        char *product = 0;
+        UINT product_size = 0u;
+
+        *ours = ok &&
+                query_fn(buffer,
+                         "\\StringFileInfo\\040904E4\\ProductName",
+                         (LPVOID *)&product, &product_size) &&
+                product != 0 && product_size != 0u &&
+                lstrcmpiA(product, "Velocity9x") == 0;
+    }
     VirtualFree(buffer, 0ul, MEM_RELEASE);
     return ok;
 }
 
-/* COPYFLG_NO_VERSION_DIALOG: keep the installed file when it is newer. A
- * 3dfx card's own GLIDE2X.DLL is versioned 1.00 or 2.61, ours carries the
- * Velocity9x version (scripts\lib\inf.ps1). */
+static BOOL v9x_install_file_version(const char *path, DWORD *high,
+                                     DWORD *low)
+{
+    return v9x_install_file_version_of(path, high, low, 0);
+}
+
+/*
+ * COPYFLG_NO_VERSION_DIALOG: keep the installed file when it is newer, so
+ * a 3dfx card's own GLIDE2X.DLL or GLIDE3X.DLL (1.0.1.106 and up) stays.
+ * One of ours is replaced whatever its number: until 1.5.0 ours carried
+ * the product version (1.1.0 to 1.4.1 are "newer" than 1.5.0's 1.0.0.N,
+ * scripts\common.ps1 BelowVendorGlide), and an update must not keep it.
+ */
 static BOOL v9x_install_keep_newer(const char *installed, const char *staged)
 {
     DWORD installed_high;
     DWORD installed_low;
     DWORD staged_high;
     DWORD staged_low;
+    BOOL installed_ours = FALSE;
 
     if (GetFileAttributesA(installed) == 0xFFFFFFFFul) {
+        return FALSE;
+    }
+    if (v9x_install_file_version_of(installed, &installed_high,
+                                    &installed_low, &installed_ours) &&
+        installed_ours) {
         return FALSE;
     }
     if (!v9x_install_file_version(installed, &installed_high,

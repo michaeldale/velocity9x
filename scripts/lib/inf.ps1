@@ -312,11 +312,14 @@ function New-V9xInfText {
         # sits beside the 2D card this INF installs for. 40 is
         # COPYFLG_NO_VERSION_DIALOG (0x20, do not copy if the target is
         # newer) plus the in-use flag the other files carry, and drops the
-        # NOVERSIONCHECK they use. The 3dfx ones on hand are versioned 1.00
-        # and 2.61 (docs\plans\glide-2x-wrapper.md, Phase 5) and ours
-        # carry the Velocity9x version, so theirs is kept and an older one
-        # of ours is replaced; at Velocity9x 1.0 that comparison has to be
-        # revisited. NO_OVERWRITE (0x10) would never update ours.
+        # NOVERSIONCHECK they use. The 3dfx ones on record are 1.00.01.0106,
+        # 2.56, 2.61, and 3.03 and 3.10 for GLIDE3X
+        # (docs\decisions\2026-10-09-glide-packaging-copy-flag.md). Ours
+        # carried the product version until 1.5.0, so from 1.1.0 it
+        # replaced the Voodoo 1's 1.00.01.0106; since 1.5.0 ours is
+        # 1.0.0.N (scripts\common.ps1, BelowVendorGlide), below every
+        # 3dfx one and rising with each release. NO_OVERWRITE (0x10)
+        # would never update ours.
         'glide2x.dll,,,40'
         # GLIDE3X.DLL (src\glide3), the Glide 3 name Diablo II and Rollcage
         # load, under the same rule: a Voodoo3's own is kept while newer.

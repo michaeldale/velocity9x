@@ -71,7 +71,7 @@ Set-Content -LiteralPath $linkFile -Value $lines -Encoding Ascii
 & $linker "@$linkFile"
 if ($LASTEXITCODE -ne 0) { throw 'Glide DLL link failed.' }
 Add-V9xVersionResource -RepoRoot $repoRoot -WatcomRoot $watcomRoot -Image $dll `
-    -BuildId $BuildId -FileDescription 'Velocity9x Glide 2.x over the render interface' `
+    -BuildId $BuildId -FileDescription 'Velocity9x Glide 2.x over the render interface' -BelowVendorGlide `
     -Kind dll
 
 $dump = (@(& $dumper -e $dll 2>&1)) -join "`n"

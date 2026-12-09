@@ -23,10 +23,45 @@ build identifier so exact guest-tested binaries remain traceable.
   on the R7 250 only.
 - **`ati` package: the Mobility Radeon X1300 (`1002:7149`) recognised.**
   The laptop X1300, as in some ThinkPad T60s, is the same RV515 chip as
-  the desktop X1300 and now takes its path. A survey from one T60 shows
-  the same register and memory layout and the same VESA modes; the
-  driver has not been run on one
+  the desktop X1300 and now takes its path. Its owner reports a test
+  build working on a T60 at 1600x1200, 32-bit colour (report
+  V9X-498VHM); not run here
   ([record](docs/decisions/2026-12-08-rv515-mobility-7149-survey.md)).
+- **`ati` package: the Radeon X600 (`1002:5B62`).** DirectDraw fills,
+  copies and page flips on the card, and Direct3D in hardware at 16 and
+  32 bpp with 24-bit depth, stencil and two texture stages in one pass.
+  The whole 64 MiB is used. 3DMark 2000 scored 2153 and the Quake 3 demo
+  ran at 34.4 fps on one card
+  ([plan](docs/plans/ati-rv380-x600.md)).
+- **`ati` package: the Mobility Radeon HD 4200 (`1002:9712`).**
+  DirectDraw, and Direct3D, OpenGL and Glide on the chip, using AMD's
+  RS780 microcode; every release test passes on one Toshiba laptop. Its
+  1366x768 panel is now offered at its own size, where the video BIOS
+  stretched 1024x768 across it
+  ([record](docs/decisions/2026-12-09-rs880-panel-native.md)).
+  A DirectDraw fill on a surface wider than about 2048 pixels fails on
+  this chip and on the HD 2400 and HD 2600 it shares code with
+  ([issue](docs/issues/2026-12-09-r6-fill-fails-2080-wide-surface.md)).
+- **`ati` package, Radeon HD 7570: mouse pointers left behind in Flight
+  Simulator 98.** In full screen, every pointer position left a copy of
+  the pointer over the cockpit. The driver saved the pointer itself as
+  the background it covered; it no longer does
+  ([issue](docs/issues/2026-12-09-fs98-flip-cursor-trail.md)). Not yet
+  confirmed by the owner.
+- **`intel-gma` package, GM965 laptops whose BIOS has empty panel
+  slots: the panel's own size.** An Acer Aspire 4720Z now runs at its
+  1280x800, confirmed by its owner on a clean install (GitHub issue 46).
+- **Every package: OpenGL textures up to 1024 x 1024 (was 512).** VLC's
+  OpenGL video output showed a white picture for any video over 512
+  pixels wide or tall; it now plays. Cards that draw OpenGL in software
+  get the texture at half size
+  ([issue](docs/issues/2026-12-09-gl-icd-512-texture-cap-vlc.md)).
+- **Every package with Glide: a 3dfx card's own `GLIDE2X.DLL` is no
+  longer replaced.** Since 1.1.0 our Glide carried a version number above
+  the Voodoo 1's 1.00, so installing Velocity9x on a machine with one
+  replaced it. Our Glide files now carry a version below every 3dfx one
+  and still rise with each release, and the updater replaces only a Glide
+  file that is ours.
 
 ## 1.4.1 - 2026-12-08
 

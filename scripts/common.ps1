@@ -38,6 +38,13 @@ function Get-V9xBuildId {
 # binary with its own resource script (the settings page) can append it.
 #   Kind: 'dll', 'app', or 'display' (a Win16 display driver, VFT_DRV /
 #   VFT2_DRV_DISPLAY). Win16 selects FILEOS VOS_DOS_WINDOWS16.
+#   BelowVendorGlide: GLIDE2X.DLL and GLIDE3X.DLL. Their FILEVERSION is
+#   1.0.0.N, N = major * 10000 + minor * 100 + patch (Get-V9xGlideFileNumber),
+#   not the product's: the INF copies them with "keep the newer"
+#   (scripts\lib\inf.ps1), and every 3dfx Glide on record is 1.0.1.106 or
+#   above, so a 3dfx card's own Glide is never replaced while each of our
+#   releases still replaces the one before. The product version stays in
+#   the strings and PRODUCTVERSION.
 function Get-V9xVersionResourceText {
     param(
         [Parameter(Mandatory = $true)][string]$RepoRoot,
@@ -46,7 +53,8 @@ function Get-V9xVersionResourceText {
         [Parameter(Mandatory = $true)][string]$OriginalFilename,
         [Parameter(Mandatory = $true)][ValidateSet('dll', 'app', 'display')]
         [string]$Kind,
-        [switch]$Win16
+        [switch]$Win16,
+        [switch]$BelowVendorGlide
     )
 
     $headerPath = Join-Path $RepoRoot "include\velocity9x\build.h"
@@ -70,6 +78,13 @@ function Get-V9xVersionResourceText {
     $fileSubtype = if ($Kind -eq 'display') { 4 } else { 0 }
     $fileOs = if ($Win16) { '0x00010001L' } else { '0x00000004L' }
     $binary = '{0},{1},{2},0' -f $numbers[0], $numbers[1], $numbers[2]
+    $fileBinary = $binary
+    if ($BelowVendorGlide) {
+        if ($Win16) {
+            throw 'BelowVendorGlide is for the 32-bit Glide DLLs only.'
+        }
+        $fileBinary = '1,0,0,{0}' -f (Get-V9xGlideFileNumber -Numbers $numbers)
+    }
     $strings = [ordered]@{
         FileDescription  = $FileDescription
         FileVersion      = "$version ($BuildId)"
@@ -105,7 +120,7 @@ function Get-V9xVersionResourceText {
 
     return @(
         "1 VERSIONINFO",
-        "FILEVERSION $binary",
+        "FILEVERSION $fileBinary",
         "PRODUCTVERSION $binary",
         "FILEFLAGSMASK 0x3FL",
         "FILEFLAGS 0x0L",
@@ -191,6 +206,19 @@ function New-V9xVersionBlock16 {
 # checks that RT_VERSION (16) is there afterwards. wrc replaces an image's
 # resources wholesale, so a binary that has other resources must append the
 # text above to its own script instead of calling this.
+# The Glide DLLs' fourth FILEVERSION word (Get-V9xVersionResourceText's
+# BelowVendorGlide): major * 10000 + minor * 100 + patch, which orders our
+# releases and fits the word while minor and patch stay below 100.
+function Get-V9xGlideFileNumber {
+    param([Parameter(Mandatory = $true)][int[]]$Numbers)
+
+    if ($Numbers[1] -gt 99 -or $Numbers[2] -gt 99 -or $Numbers[0] -gt 6) {
+        throw ("The Glide FILEVERSION scheme cannot hold {0}.{1}.{2}." -f
+               $Numbers[0], $Numbers[1], $Numbers[2])
+    }
+    return $Numbers[0] * 10000 + $Numbers[1] * 100 + $Numbers[2]
+}
+
 function Add-V9xVersionResource {
     param(
         [Parameter(Mandatory = $true)][string]$RepoRoot,
@@ -200,7 +228,8 @@ function Add-V9xVersionResource {
         [Parameter(Mandatory = $true)][string]$FileDescription,
         [Parameter(Mandatory = $true)][ValidateSet('dll', 'app', 'display')]
         [string]$Kind,
-        [switch]$Win16
+        [switch]$Win16,
+        [switch]$BelowVendorGlide
     )
 
     $resourceCompiler = Join-Path $WatcomRoot "binnt64\wrc.exe"
@@ -208,7 +237,7 @@ function Add-V9xVersionResource {
     $text = Get-V9xVersionResourceText -RepoRoot $RepoRoot -BuildId $BuildId `
         -FileDescription $FileDescription `
         -OriginalFilename ([IO.Path]::GetFileName($Image).ToUpperInvariant()) `
-        -Kind $Kind -Win16:$Win16
+        -Kind $Kind -Win16:$Win16 -BelowVendorGlide:$BelowVendorGlide
     Set-Content -LiteralPath $resourceFile -Encoding Ascii -Value $text
     $target = if ($Win16) { "-bt=windows" } else { "-bt=nt" }
     & $resourceCompiler "-q" $target $resourceFile $Image
@@ -216,6 +245,16 @@ function Add-V9xVersionResource {
         throw "Open Watcom failed to embed the version resource in $Image."
     }
     Assert-V9xVersionResource -WatcomRoot $WatcomRoot -Image $Image
+    if ($BelowVendorGlide) {
+        $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Image)
+        if ($info.FileMajorPart -ne 1 -or $info.FileMinorPart -ne 0 -or
+            $info.FileBuildPart -ne 0) {
+            throw (("$Image's FILEVERSION is {0}.{1}.{2}.{3}, not below " +
+                    "every 3dfx Glide (1.0.1.106).") -f $info.FileMajorPart,
+                   $info.FileMinorPart, $info.FileBuildPart,
+                   $info.FilePrivatePart)
+        }
+    }
 }
 
 function Assert-V9xVersionResource {

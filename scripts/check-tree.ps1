@@ -381,6 +381,17 @@ foreach ($script in @(Get-ChildItem -LiteralPath (Join-Path $repoRoot "scripts")
     }
 }
 
+# Our GLIDE2X.DLL and GLIDE3X.DLL are copied with "keep the newer"
+# (scripts\lib\inf.ps1), so their FILEVERSION must stay below every 3dfx
+# Glide (scripts\common.ps1, BelowVendorGlide): stamped with the product
+# version, 1.1.0 to 1.4.1 replaced a Voodoo 1's 1.00.01.0106.
+foreach ($glideBuild in @("build-glide.ps1", "build-glide3.ps1")) {
+    $glideText = Get-Content -Raw -LiteralPath (Join-Path $repoRoot "scripts\$glideBuild")
+    if ($glideText -notmatch 'Add-V9xVersionResource[^\r\n]*(\r?\n[^\r\n]*){0,3}-BelowVendorGlide') {
+        throw "scripts\$glideBuild no longer stamps its DLL -BelowVendorGlide."
+    }
+}
+
 $sourceFiles = Get-ChildItem -LiteralPath (Join-Path $repoRoot "src") -Recurse -File
 $sourceFiles += Get-ChildItem -LiteralPath (Join-Path $repoRoot "include") -Recurse -File
 $allowedOsBoundaries = @(

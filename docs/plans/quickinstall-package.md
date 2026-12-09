@@ -104,6 +104,20 @@ the same time. Only decision 1 (b) depends on the ranking result.
 
 ### Phase 1: fix the Glide version guard in every package
 
+Done 2026-12-09 for 1.5.0, the second option: our GLIDE2X.DLL and
+GLIDE3X.DLL carry FILEVERSION 1.0.0.N (N = major * 10000 + minor * 100 +
+patch, 10500 for 1.5.0; `scripts\common.ps1`, `-BelowVendorGlide`), below
+every 3dfx build on record (lowest 1.0.1.106), and still rising with each
+release. The updater replaces a Glide file that is ours by its
+ProductName whatever its number, so the 1.1.0-1.4.1 copies (product
+version, "newer" than 1.0.0.N) are replaced on the update after 1.5.0's
+updater is installed; a Have Disk reinstall over them keeps them, which
+costs nothing at 1.5.0 because Glide is unchanged since 1.4.1. check-tree
+asserts both Glide builds pass the switch, and the build checks the
+stamped version. Not run: the Have Disk case below; the agent refuses to
+start `RUNDLL.EXE` (it can start a DOS VM), and no 86Box guest was up.
+The original text of this phase follows.
+
 This ships in the normal packages, whatever happens with QuickInstall.
 Make sure a 3dfx GLIDE2X or GLIDE3X of any version is never replaced,
 while our own older build still is. Options, to settle in the phase:
