@@ -1,0 +1,14 @@
+[+0:00] agent 0.20.1, boot 441, desktop True
+[+0:01] display card present: 1002:6610
+[+0:12] staged 8 files; resetting (reset)
+[+1:09] reset: boot 441 -> 442
+[+1:11] installed: 8 of 8
+[+1:14] push-tree C:\V9XREL attempt 1 failed, exit 20
+[+1:18] probes in place: sent 7 of 7
+[+1:26] V9XD32 default exit=0
+[+1:33] V9XD32 bpp16 exit=0
+[+1:37] V9XGLP.EXE exit=0
+[+1:40] V9XGLIDP.EXE exit=0
+[+1:40] V9XR3DP.EXE exit=0
+[+1:41] V9XWPRS.EXE exit=0
+[+1:42] V9XFBCMP.EXE exit=0
