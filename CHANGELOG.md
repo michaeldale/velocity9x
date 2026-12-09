@@ -15,9 +15,12 @@ build identifier so exact guest-tested binaries remain traceable.
   ground now draw right. The same copy now fills all six faces of a cube
   map, where only the first was filled: the driver never recorded a
   mip-mapped cube's other five faces, so they kept whatever video memory
-  held and the aircraft drew in rainbow colours. They now draw in polished
-  metal with their markings. Small and distant reflective parts still
-  shimmer green and purple, which is not yet fixed.
+  held and the aircraft drew in rainbow colours. A cube map's smaller
+  mip levels were also placed where the card does not read them, so
+  small and distant reflective parts shimmered green and purple. Game
+  Test 1's aircraft now draw in clean polished metal with their markings.
+  The cube fix applies to every GCN card in the package; it was measured
+  on the R7 250 only.
 - **`ati` package: the Mobility Radeon X1300 (`1002:7149`) recognised.**
   The laptop X1300, as in some ThinkPad T60s, is the same RV515 chip as
   the desktop X1300 and now takes its path. A survey from one T60 shows

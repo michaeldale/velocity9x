@@ -375,9 +375,10 @@ int v9x_vi_3d_mip_layout(v9x_u32 bytes_per_texel, v9x_u32 width,
  * six slices: each level as v9x_vi_3d_mip_layout lays it (its pitch, and
  * its rows widened to whole 256-byte blocks), and level by level, all six
  * faces of a level before the next level, face f of level n at
- * offsets[n] + f * slices[n]. That is the order radeon's linear surface
- * code gives an array (each level holds every slice); on the Oland only
- * level 0's faces have been read (T19 Cube), not a smaller level. Per
+ * offsets[n] + f * slices[n], each level taking v9x_vi_3d_cube_slots
+ * slots. That is the order radeon's linear surface code gives an array
+ * (each level holds every slice); on the Oland every face of every level
+ * of an 8x8 four-level cube was read back (V9XSICP CubeMap, 2026-12-09). Per
  * level: offsets[] and slices[] in bytes, pitches[] in texels; nonzero
  * on success.
  */
@@ -450,6 +451,19 @@ int v9x_vi_3d_volume_layout(v9x_u32 bytes_per_texel, v9x_u32 width,
 int v9x_vi_3d_cube_layout(v9x_u32 bytes_per_texel, v9x_u32 side,
                           v9x_u32 levels, v9x_u32 *offsets, v9x_u32 *slices,
                           v9x_u32 *pitches, v9x_u32 *total_bytes);
+
+/*
+ * How many face slots each level of a cube of `levels` levels takes: 8
+ * when it has more than one, 6 for one. The T# sets POW2_PAD once a
+ * texture has levels (v9x_vi_3d_texture_descriptors), and that pads the
+ * array of six faces to eight: V9XSICP CubeMap on the R7 250 read an 8x8
+ * four-level cube's levels 1-3 at 4096, 6144 and 8192 bytes, not the 3072,
+ * 4608 and 6144 six slots give (docs\issues\2026-12-08-r7-250-3dmark03-
+ * gt1-garbled-textures.md). Faces within a level stay one slice apart.
+ * Measured for A8R8G8B8; a DXT cube's 1D-thin levels are given the same
+ * rule, unmeasured.
+ */
+v9x_u32 v9x_vi_3d_cube_slots(v9x_u32 levels);
 
 /*
  * The Z16 buffer in tile mode V9X_VI_TILE_DEPTH_1D, as the DB writes it,

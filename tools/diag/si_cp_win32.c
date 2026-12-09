@@ -1012,12 +1012,28 @@ static DWORD v9x_shader_data(DWORD (*build)(DWORD *), DWORD *count)
  * unjudged; a killed pixel must still be the guard; outside the rectangle,
  * the guard.
  */
-#define V9X_PS11_VARIANTS     10ul
+#define V9X_PS11_VARIANTS     11ul
 /* Program 9, BcMap: Bc1's draw over 10 KB whose halfwords each name their
  * own offset (below), so each drawn texel says which bytes the sampler
  * decoded its colours from. */
 #define V9X_PS11_BC_MAP       9ul
 #define V9X_PS11_BC_MAP_BYTES 0x2800ul
+/*
+ * Program 10, CubeMap (/ps11:10, 2026-12-09): where the sampler reads a
+ * linear-aligned 8x8 A8R8G8B8 cube's face /cfN (0 +X .. 5 -Z) at level
+ * /clN, which only level 0 had been read at
+ * (docs\issues\2026-12-08-r7-250-3dmark03-gt1-garbled-textures.md). The
+ * 10 KB at the texture places hold each dword's own index (FF000000h |
+ * index), so each drawn pixel names the dword it was sampled from. The T#
+ * is TYPE CUBE, arrays 0-5, BASE_LEVEL = LAST_LEVEL = N, its pitch level
+ * 0's as v9x_vi_3d_cube_layout gives it; t0 points into the face. The
+ * report gives every pixel (CubeMap Ryy) and how many land where that
+ * layout puts the face and level (CubeExpected*).
+ */
+#define V9X_PS11_CUBE_MAP     10ul
+#define V9X_PS11_CUBE_SIDE    8ul
+#define V9X_PS11_CUBE_LEVELS  4ul
+#define V9X_PS11_INDEX_TAG    0xff000000ul
 /* Programs 6-8 (step 7 of docs\plans\ati-gcn-ps11.md): stage 0 holds an
  * 8x8 BC1, BC2 or BC3 texture, 2x2 blocks, at a pitch of 8 blocks (32
  * texels), laid out by v9x_vi_3d_bc_block_offset under tile index 13 (1D
@@ -1196,6 +1212,12 @@ static const struct v9x_ps11_probe_variant
         V9X_PT_SRC_PLAIN(V9X_PT_T, 0ul),
         V9X_PT_END } },
     { "BcMap", {
+        V9X_PT_VER(1ul),
+        V9X_PT_OP_TEX, V9X_PT_TO_T(0ul),
+        V9X_PT_OP_MOV, V9X_PT_TO_R(0ul, 0xful),
+        V9X_PT_SRC_PLAIN(V9X_PT_T, 0ul),
+        V9X_PT_END } },
+    { "CubeMap", {
         V9X_PT_VER(1ul),
         V9X_PT_OP_TEX, V9X_PT_TO_T(0ul),
         V9X_PT_OP_MOV, V9X_PT_TO_R(0ul, 0xful),
@@ -1443,6 +1465,19 @@ static float v9x_ps11_plane(DWORD a, DWORD c, float fx, float fy)
     float q;
     float r;
 
+    /* CubeMap's t0: a direction into face /cfN (Direct3D's order, +X
+     * -X +Y -Y +Z -Z), its major axis +-1, the other two across the
+     * face from -0.9 to 0.9, so every texel of the face is drawn. */
+    if (v9x_ps11_variant == V9X_PS11_CUBE_MAP && a == 2ul && c < 3ul) {
+        DWORD face = v9x_switch_number("/cf", 0ul) % 6ul;
+        DWORD axis = face / 2ul;
+
+        if (c == axis) {
+            return (face & 1ul) != 0ul ? -1.0f : 1.0f;
+        }
+        return c == (axis + 1ul) % 3ul ? -0.9f + 1.8f * fx
+                                       : -0.9f + 1.8f * fy;
+    }
     if (a < 2ul) {
         p = 0.05f + 0.1f * (float)(long)c + 0.05f * (float)(long)a;
         q = 0.4f - 0.05f * (float)(long)c;
@@ -1517,7 +1552,7 @@ static void v9x_ps11_prepare(DWORD lo, DWORD hi)
         return;
     }
     v9x_ps11_make_env(v9x_ps11_variant, &v9x_ps11_env);
-    desc.cube = 0ul;
+    desc.cube = v9x_ps11_variant == V9X_PS11_CUBE_MAP ? 1ul : 0ul;
     desc.projected = 0ul;
     desc.unbound = 0ul;
     desc.fog = v9x_ps11_variant == V9X_PS11_FOG_PROGRAM ? 1ul : 0ul;
@@ -1597,6 +1632,28 @@ static void v9x_ps11_prepare(DWORD lo, DWORD hi)
                 t[4] = (v9x_switch_number("/bcp", (t[4] >> 13) + 1ul) - 1ul)
                        << 13;
             }
+        }
+        /* CubeMap: stage 0 a linear-aligned cube over the index map, at
+         * the textures' start, level /clN alone; its pitch level 0's. */
+        if (stage == 0ul && v9x_ps11_variant == V9X_PS11_CUBE_MAP) {
+            DWORD level = v9x_switch_number("/cl", 0ul) & 0xful;
+            DWORD offsets[V9X_VI_MIP_LEVELS_MAX];
+            DWORD slices[V9X_VI_MIP_LEVELS_MAX];
+            DWORD pitches[V9X_VI_MIP_LEVELS_MAX];
+            DWORD total = 0ul;
+
+            if (!v9x_vi_3d_cube_layout(4ul, V9X_PS11_CUBE_SIDE,
+                                       V9X_PS11_CUBE_LEVELS, offsets, slices,
+                                       pitches, &total)) {
+                pitches[0] = V9X_PS11_CUBE_SIDE;
+            }
+            t[2] = (V9X_PS11_CUBE_SIDE - 1ul) |
+                   ((V9X_PS11_CUBE_SIDE - 1ul) << 14);
+            t[3] = (V9X_PS11_T3_BGRA & ~(0xful << 28)) |
+                   (level << 12) | (level << 16) | 0x02000000ul |
+                   (11ul << 28);
+            t[4] = (pitches[0] - 1ul) << 13;
+            t[5] = 5ul << 13;
         }
         v9x_ps11_table[V9X_VI_PS11_S_SHARP + 4ul * stage] =
             V9X_PS11_S0_CLAMP;
@@ -1713,6 +1770,21 @@ static void v9x_ps11_data_ops(DWORD *vs_first, DWORD *vs_count,
            V9X_PS11_VERTEX_COUNT * V9X_PS11_VERTEX_FLOATS);
     first = v9x_put_data(v9x_ps11_table, V9X_VI_PS11_TABLE_DWORDS);
     v9x_op(V9X_OP_VRAM_DATA, V9X_PS11_TABLE, first, V9X_VI_PS11_TABLE_DWORDS);
+    if (v9x_ps11_variant == V9X_PS11_CUBE_MAP) {
+        static DWORD index_map[V9X_PS11_BC_MAP_BYTES / 4ul];
+        DWORD n;
+
+        /* Each dword its own index, alpha one: a drawn pixel names it. */
+        for (n = 0ul; n < V9X_PS11_BC_MAP_BYTES / 4ul; ++n) {
+            index_map[n] = V9X_PS11_INDEX_TAG | n;
+        }
+        first = v9x_put_data(index_map, V9X_PS11_BC_MAP_BYTES / 4ul);
+        v9x_op(V9X_OP_VRAM_DATA, V9X_PS11_TEXTURES, first,
+               V9X_PS11_BC_MAP_BYTES / 4ul);
+        v9x_op(V9X_OP_VRAM_FILL, V9X_PS11_TARGET, v9x_ps11_target_dwords(),
+               V9X_GUARD_VALUE);
+        return;
+    }
     if (v9x_ps11_variant == V9X_PS11_BC_MAP) {
         static DWORD map[V9X_PS11_BC_MAP_BYTES / 4ul];
         DWORD n;
@@ -2567,6 +2639,90 @@ static void v9x_verify_ps11(const DWORD *target)
         v9x_key("Ps11", "FirstBadPixel", first_bad_pixel);
         v9x_key("Ps11", "FirstBadExpected", first_bad_expected);
     }
+    /*
+     * CubeMap: every pixel (Ryy, hex), then the dword indices the face and
+     * level take in v9x_vi_3d_cube_layout's placement and how many drawn
+     * pixels name one of them, as stored (FF000000h | index) and with red
+     * and blue swapped, in case the swizzle reorders them.
+     */
+    if (v9x_ps11_variant == V9X_PS11_CUBE_MAP && !v9x_ps11_bpp16) {
+        static char cube_line[(V9X_PS11_X1 - V9X_PS11_X0) * 8ul + 1ul];
+        DWORD offsets[V9X_VI_MIP_LEVELS_MAX];
+        DWORD slices[V9X_VI_MIP_LEVELS_MAX];
+        DWORD pitches[V9X_VI_MIP_LEVELS_MAX];
+        DWORD total = 0ul;
+        DWORD level = v9x_switch_number("/cl", 0ul) & 0xful;
+        DWORD face = v9x_switch_number("/cf", 0ul) % 6ul;
+        DWORD edge = V9X_PS11_CUBE_SIDE >> level;
+        DWORD base;
+        DWORD row_dwords;
+        DWORD in_plain = 0ul;
+        DWORD in_swapped = 0ul;
+        DWORD low = 0xfffffffful;
+        DWORD high = 0ul;
+        char key[8];
+
+        if (edge == 0ul) {
+            edge = 1ul;
+        }
+        if (v9x_vi_3d_cube_layout(4ul, V9X_PS11_CUBE_SIDE,
+                                  V9X_PS11_CUBE_LEVELS, offsets, slices,
+                                  pitches, &total) &&
+            level < V9X_PS11_CUBE_LEVELS) {
+            base = (offsets[level] + face * slices[level]) / 4ul;
+            row_dwords = pitches[level];
+            v9x_number("CubeMap", "Face", face);
+            v9x_number("CubeMap", "Level", level);
+            v9x_number("CubeMap", "ExpectedFirst", base);
+            v9x_number("CubeMap", "ExpectedRowDwords", row_dwords);
+            v9x_number("CubeMap", "ExpectedEdge", edge);
+            v9x_number("CubeMap", "LayoutTotalBytes", total);
+            for (y = V9X_PS11_Y0; y < V9X_PS11_Y1; ++y) {
+                for (x = V9X_PS11_X0; x < V9X_PS11_X1; ++x) {
+                    DWORD pixel = target[y * V9X_PS11_PITCH + x];
+                    DWORD plain = pixel & 0x00fffffful;
+                    DWORD swapped = ((pixel & 0xfful) << 16) |
+                                    (pixel & 0xff00ul) |
+                                    ((pixel >> 16) & 0xfful);
+
+                    if (plain < low) {
+                        low = plain;
+                    }
+                    if (plain > high) {
+                        high = plain;
+                    }
+                    if (plain >= base && (plain - base) / row_dwords < edge &&
+                        (plain - base) % row_dwords < edge) {
+                        ++in_plain;
+                    }
+                    if (swapped >= base &&
+                        (swapped - base) / row_dwords < edge &&
+                        (swapped - base) % row_dwords < edge) {
+                        ++in_swapped;
+                    }
+                }
+            }
+            v9x_number("CubeMap", "Pixels",
+                       (V9X_PS11_X1 - V9X_PS11_X0) *
+                           (V9X_PS11_Y1 - V9X_PS11_Y0));
+            v9x_number("CubeMap", "InExpected", in_plain);
+            v9x_number("CubeMap", "InExpectedSwapped", in_swapped);
+            v9x_key("CubeMap", "Low", low);
+            v9x_key("CubeMap", "High", high);
+        }
+        for (y = V9X_PS11_Y0; y < V9X_PS11_Y1; ++y) {
+            for (x = V9X_PS11_X0; x < V9X_PS11_X1; ++x) {
+                v9x_hex(cube_line + (x - V9X_PS11_X0) * 8ul,
+                        target[y * V9X_PS11_PITCH + x], 8);
+            }
+            cube_line[(V9X_PS11_X1 - V9X_PS11_X0) * 8ul] = '\0';
+            key[0] = 'R';
+            key[1] = (char)('0' + y / 10ul);
+            key[2] = (char)('0' + y % 10ul);
+            key[3] = '\0';
+            v9x_text("CubeMap", key, cube_line);
+        }
+    }
     /* BcMap: every pixel of the rectangle, a row a key (Ryy, hex). */
     if (v9x_ps11_variant == V9X_PS11_BC_MAP && !v9x_ps11_bpp16) {
         static char line[(V9X_PS11_X1 - V9X_PS11_X0) * 8ul + 1ul];
@@ -2611,12 +2767,18 @@ static DWORD v9x_ps11_switch(void)
     while (*line != '\0') {
         if (CompareStringA(LOCALE_SYSTEM_DEFAULT, NORM_IGNORECASE, line,
                            length, key, length) == CSTR_EQUAL) {
-            char digit = line[length];
+            DWORD number = 0ul;
+            int digits = 0;
 
-            if (digit >= '0' && digit < (char)('0' + V9X_PS11_VARIANTS)) {
-                return (DWORD)(digit - '0');
+            /* One or two decimal digits (CubeMap is 10). */
+            while (digits < 2 && line[length + digits] >= '0' &&
+                   line[length + digits] <= '9') {
+                number = number * 10ul +
+                         (DWORD)(line[length + digits] - '0');
+                ++digits;
             }
-            return 0xfffffffful;
+            return digits != 0 && number < V9X_PS11_VARIANTS
+                       ? number : 0xfffffffful;
         }
         ++line;
     }

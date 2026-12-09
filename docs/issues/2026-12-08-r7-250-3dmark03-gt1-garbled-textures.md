@@ -165,12 +165,46 @@ levels. `vi_3d.h` says of the cube layout that on the Oland only level
 unmeasured, is that the sampler addresses a cube's lower levels
 somewhere other than where `v9x_vi_3d_cube_layout` places them.
 
-Next: a V9XD9 row that fills every face and level of a cube with its own
-colour and reads back what the sampler returns at each forced level, for
-A8R8G8B8 and DXT1, then make the layout agree.
+## 2026-12-09, later: the cube's lower levels measured (boots 440-441)
 
-The 4570 is left on the boot 439 measurement HAL (`777ACD8E...`); the
-measurement code is not in the tree.
+V9XSICP gained `/ps11:10` (CubeMap): an 8x8 A8R8G8B8 cube of four levels
+over memory whose dwords each hold their own index, sampled as TYPE CUBE
+at one face (`/cfN`) and one forced level (`/clN`), every drawn pixel
+naming the dword it read. Run outside the HAL on a fresh boot, before
+anything used Direct3D: a CP the HAL has started is refused
+(`ENGINE-NOT-AS-READ`), as it should be.
 
-Status: open. Blocky DXT textures, checkered propellers and the rainbow
-aircraft fixed and measured; speckle on minified reflections remains.
+Boot 440, 24 runs (`cubemap-sicp\cubemap\`):
+
+| Level | Sampler reads from (bytes) | Layout placed it at | Face stride, rows |
+|---|---|---|---|
+| 0 | 0 | 0 | 512, 16 dwords: match |
+| 1 | 4096 | 3072 | 256, 16: match |
+| 2 | 6144 | 4608 | 256, 32: match |
+| 3 | 8192 | 6144 | 256, 64: match |
+
+Each level takes eight face slots, not six: the T#'s POW2_PAD, set once a
+texture has levels, pads the array of six faces to a power of two. Faces
+and rows within a level were right; every level below 0 was read two
+slices early, which is the speckle on minified reflections.
+
+Fix: `v9x_vi_3d_cube_slots` (`vi_3d.c`, host test first, failing): 8
+slots a level for a cube with levels, 6 for one level.
+`v9x_vi_3d_cube_layout` and `v9x_d3d_vi_create_cube`'s DXT path both
+step by it. The DXT cube follows the same rule without a measurement of
+its own. The rule is in the shared GCN code (`d3d_vi.c`), so Carrizo and
+Mullins take it too; not run on them.
+
+Measured:
+- Boot 440, the probe rebuilt against the fixed layout: all 24 faces and
+  levels land where it says, 1920 of 1920 pixels each
+  (`cubemap-sicp\cubemap2\`).
+- Boot 441, HAL `A89859E8...` from this tree: Game Test 1's frames 743 and
+  893 show the B-17s in clean aluminium, no shimmer on cowlings, nose
+  glass or distant aircraft (`slots-fix-grab0.jpg`, `grab1.jpg`).
+
+The 4570 is left on that HAL.
+
+Status: fixed. Blocky DXT textures, checkered propellers, rainbow aircraft
+and the speckle on minified reflections all measured gone on the R7 250.
+Item 5's one-frame spike was not looked for.

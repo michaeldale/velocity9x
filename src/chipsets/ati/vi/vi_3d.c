@@ -1061,11 +1061,19 @@ int v9x_vi_3d_cube_layout(v9x_u32 bytes_per_texel, v9x_u32 side,
     for (level = 0ul; level < levels; ++level) {
         slices[level] = pitches[level] * bytes_per_texel * edge;
         offsets[level] = offset;
-        offset += slices[level] * V9X_VI_CUBE_FACES;
+        offset += slices[level] * v9x_vi_3d_cube_slots(levels);
         edge = edge > 1ul ? edge >> 1 : 1ul;
     }
     *total_bytes = offset;
     return 1;
+}
+
+/* POW2_PAD's array padding (vi_3d.h): six faces to eight. */
+#define V9X_VI_CUBE_PADDED_SLOTS 8ul
+
+v9x_u32 v9x_vi_3d_cube_slots(v9x_u32 levels)
+{
+    return levels > 1ul ? V9X_VI_CUBE_PADDED_SLOTS : V9X_VI_CUBE_FACES;
 }
 
 /* Where (x, y) of a band, y below 8, sits in the band's tiled samples: its

@@ -1488,10 +1488,30 @@ static void test_cube_layout(void)
     CHECK(v9x_vi_3d_cube_layout(4ul, 8ul, 2ul, offsets, slices, pitches,
                                 &total));
     CHECK(offsets[0] == 0ul && slices[0] == 512ul && pitches[0] == 16ul);
-    /* Level 1 after all six level-0 faces; face 5 of it at 4352. */
-    CHECK(offsets[1] == 3072ul && slices[1] == 256ul && pitches[1] == 16ul);
-    CHECK(offsets[1] + 5ul * slices[1] == 4352ul);
-    CHECK(total == 4608ul);
+    /* Level 1 after eight level-0 slots, not six: POW2_PAD pads the
+     * array to a power of two once the cube has levels. Face 5 of it at
+     * 5376. */
+    CHECK(offsets[1] == 4096ul && slices[1] == 256ul && pitches[1] == 16ul);
+    CHECK(offsets[1] + 5ul * slices[1] == 5376ul);
+    CHECK(total == 6144ul);
+
+    /* V9XSICP CubeMap on the R7 250 (the 4570, 2026-12-09): an 8x8
+     * A8R8G8B8 cube of four levels, every face of every level read back,
+     * levels at 0, 4096, 6144 and 8192 bytes, faces 512, 256, 256, 256
+     * apart, rows of 16, 16, 32 and 64 dwords. */
+    CHECK(v9x_vi_3d_cube_layout(4ul, 8ul, 4ul, offsets, slices, pitches,
+                                &total));
+    CHECK(offsets[0] == 0ul && offsets[1] == 4096ul &&
+          offsets[2] == 6144ul && offsets[3] == 8192ul);
+    CHECK(slices[0] == 512ul && slices[1] == 256ul && slices[2] == 256ul &&
+          slices[3] == 256ul);
+    CHECK(pitches[0] == 16ul && pitches[1] == 16ul && pitches[2] == 32ul &&
+          pitches[3] == 64ul);
+    CHECK(total == 10240ul);
+    /* The slots a level takes: six for a cube of one level, which the T#
+     * does not pad, eight once it has more. */
+    CHECK(v9x_vi_3d_cube_slots(1ul) == 6ul);
+    CHECK(v9x_vi_3d_cube_slots(2ul) == 8ul);
 
     /* A 1x1 V8U8 face: rows widened to one 256-byte block. */
     CHECK(v9x_vi_3d_cube_layout(2ul, 1ul, 1ul, offsets, slices, pitches,

@@ -2526,10 +2526,12 @@ static DWORD v9x_d3d_vi_create_cube(V9X_DDHAL_CREATESURFACEDATA *data,
                                  slices, level_pitches, &total)) {
             return V9X_DDHAL_DRIVER_NOTHANDLED;
         }
+        /* Each level's face slots as a linear cube's: eight once there
+         * are levels (v9x_vi_3d_cube_slots). */
         total = 0ul;
         for (level = 0ul; level < levels; ++level) {
             level_offsets[level] = total;
-            total += slices[level] * V9X_VI_CUBE_FACES;
+            total += slices[level] * v9x_vi_3d_cube_slots(levels);
         }
     } else if (!v9x_vi_3d_cube_layout(bytes, side, levels, level_offsets,
                                       slices, level_pitches, &total)) {
