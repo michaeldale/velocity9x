@@ -51,10 +51,23 @@
 #define V9X_GL_INTENSITY           0x8049u
 #define V9X_GL_UNPACK_ALIGNMENT    0x0CF5u
 
-/* The largest level 0 edge this implementation accepts: the rasterizer's
- * 512, and the ten levels to 1x1 a 512 chain has. */
-#define V9X_GL_TEXTURE_SIZE_MAX 512u
-#define V9X_GL_TEXTURE_LEVELS   10u
+/*
+ * The largest level 0 edge this implementation accepts, and the eleven
+ * levels to 1x1 a 1024 chain has. 1024 since 2026-12-09: VLC 0.8.6 asks
+ * for 1024x512 for any video over 512 wide and never reads
+ * GL_MAX_TEXTURE_SIZE, so at 512 its OpenGL output was blank
+ * (docs\issues\2026-12-09-gl-icd-512-texture-cap-vlc.md). The hardware
+ * texture path takes the image as it is, up to the engine's own limit;
+ * the CPU path takes at most V9X_GL_TEXTURE_CPU_MAX (v9x_gl_tex_fit_cpu).
+ */
+#define V9X_GL_TEXTURE_SIZE_MAX 1024u
+#define V9X_GL_TEXTURE_LEVELS   11u
+
+/* What a CPU-described texture may be: the software rasterizer's 512
+ * (d3d_soft.c's texture_size_max), whose chain is the render interface's
+ * V9X_R3D_ABI_LEVELS_MAX levels. An engine that samples surfaces refuses
+ * CPU levels, so the software fallback is what draws them. */
+#define V9X_GL_TEXTURE_CPU_MAX  512u
 
 typedef void *(*V9X_GL_ALLOC_FN)(v9x_u32 bytes);
 typedef void (*V9X_GL_FREE_FN)(void *memory);
@@ -319,6 +332,18 @@ void v9x_gl_tex_describe(const V9X_GL_STATE *state,
 void v9x_gl_tex_fit(V9X_GL_TEXTURES *textures, v9x_u32 unit,
                     V9X_R3D_ABI_TEXTURE *texture,
                     V9X_R3D_ABI_LEVEL *levels, v9x_u32 size_max);
+
+/*
+ * A described texture of object `name`, about to be drawn from the CPU,
+ * made to fit V9X_GL_TEXTURE_CPU_MAX, as v9x_gl_tex_fit does. When it is
+ * past that, its levels are copied into `scratch` (room for
+ * V9X_GL_TEXTURE_LEVELS) and fitted there, and `texture` names `scratch`:
+ * the described array is left whole, since the same description may still
+ * go to the hardware path. Inside the limit nothing changes.
+ */
+void v9x_gl_tex_fit_cpu(V9X_GL_TEXTURES *textures, GLuint name,
+                        V9X_R3D_ABI_TEXTURE *texture,
+                        V9X_R3D_ABI_LEVEL *scratch);
 
 /*
  * For a copy of `object` made at revision `copy_revision`: 1 with `rect`

@@ -1470,9 +1470,12 @@ static void v9x_gl_tex_box(const v9x_u16 *source, v9x_u32 width,
     }
 }
 
-void v9x_gl_tex_fit(V9X_GL_TEXTURES *textures, v9x_u32 unit,
-                    V9X_R3D_ABI_TEXTURE *texture,
-                    V9X_R3D_ABI_LEVEL *levels, v9x_u32 size_max)
+/* v9x_gl_tex_fit for the texture named `name`, whose object keeps the
+ * reduced copy. */
+static void v9x_gl_tex_fit_named(V9X_GL_TEXTURES *textures, GLuint name,
+                                 V9X_R3D_ABI_TEXTURE *texture,
+                                 V9X_R3D_ABI_LEVEL *levels,
+                                 v9x_u32 size_max)
 {
     V9X_GL_TEXOBJ *object;
     const v9x_u32 *fields;
@@ -1484,7 +1487,6 @@ void v9x_gl_tex_fit(V9X_GL_TEXTURES *textures, v9x_u32 unit,
     v9x_u32 out_height;
 
     if (texture == 0 || levels == 0 || size_max == 0ul ||
-        unit >= V9X_GL_TEXTURE_UNITS ||
         texture->storage != V9X_R3D_ABI_TEXTURE_CPU ||
         texture->level_count == 0ul ||
         (levels[0].width <= size_max && levels[0].height <= size_max)) {
@@ -1508,7 +1510,7 @@ void v9x_gl_tex_fit(V9X_GL_TEXTURES *textures, v9x_u32 unit,
 
     /* One level still past it: halve both edges together until it fits,
      * from the copy on the object when that is current. */
-    object = v9x_gl_texobj_find(textures, textures->units[unit].bound);
+    object = v9x_gl_texobj_find(textures, name);
     if (object == 0 || texture->level_count != 1ul) {
         return;
     }
@@ -1552,6 +1554,39 @@ void v9x_gl_tex_fit(V9X_GL_TEXTURES *textures, v9x_u32 unit,
     levels[0].height = object->reduced_height;
     levels[0].pitch = object->reduced_width * 2ul;
     levels[0].bytes = object->reduced_width * object->reduced_height * 2ul;
+}
+
+void v9x_gl_tex_fit(V9X_GL_TEXTURES *textures, v9x_u32 unit,
+                    V9X_R3D_ABI_TEXTURE *texture,
+                    V9X_R3D_ABI_LEVEL *levels, v9x_u32 size_max)
+{
+    if (unit >= V9X_GL_TEXTURE_UNITS) {
+        return;
+    }
+    v9x_gl_tex_fit_named(textures, textures->units[unit].bound, texture,
+                         levels, size_max);
+}
+
+void v9x_gl_tex_fit_cpu(V9X_GL_TEXTURES *textures, GLuint name,
+                        V9X_R3D_ABI_TEXTURE *texture,
+                        V9X_R3D_ABI_LEVEL *scratch)
+{
+    v9x_u32 level;
+
+    if (texture == 0 || scratch == 0 ||
+        texture->storage != V9X_R3D_ABI_TEXTURE_CPU ||
+        texture->level_count == 0ul ||
+        texture->level_count > V9X_GL_TEXTURE_LEVELS ||
+        (texture->levels[0].width <= V9X_GL_TEXTURE_CPU_MAX &&
+         texture->levels[0].height <= V9X_GL_TEXTURE_CPU_MAX)) {
+        return;
+    }
+    for (level = 0ul; level < texture->level_count; ++level) {
+        scratch[level] = texture->levels[level];
+    }
+    texture->levels = scratch;
+    v9x_gl_tex_fit_named(textures, name, texture, scratch,
+                         V9X_GL_TEXTURE_CPU_MAX);
 }
 
 V9X_GL_TEXOBJ *v9x_gl_tex_bound_object(V9X_GL_TEXTURES *textures)

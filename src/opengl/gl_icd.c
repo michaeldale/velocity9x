@@ -2557,6 +2557,8 @@ static v9x_u32 v9x_gl_draw_into(V9X_GL_CONTEXT *context,
     float scale_s1 = 1.0f;
     float scale_t1 = 1.0f;
     DWORD draw_start;
+    V9X_R3D_ABI_LEVEL cpu_levels[V9X_GL_TEXTURE_LEVELS];
+    V9X_R3D_ABI_LEVEL cpu_levels1[V9X_GL_TEXTURE_LEVELS];
 
     draw_start = v9x_gl_tsc_begin();
     drawable = v9x_gl_bind_window(context, v9x_gl_context_window(context));
@@ -2616,6 +2618,17 @@ static v9x_u32 v9x_gl_draw_into(V9X_GL_CONTEXT *context,
         }
     }
     v9x_gl_tsc_end(V9X_GL_TSC_HWTEX, draw_start);
+    /* Drawn from the CPU: what the software rasterizer takes, from a copy
+     * of the levels, so a texture past 512 (accepted since 2026-12-09)
+     * is drawn reduced rather than refused (gl_texture.h). */
+    if (!hardware) {
+        v9x_gl_tex_fit_cpu(&context->textures, pending->texture_name,
+                           &draw.texture, cpu_levels);
+        if (two_units) {
+            v9x_gl_tex_fit_cpu(&context->textures, pending->texture1_name,
+                               &draw.texture1, cpu_levels1);
+        }
+    }
     if (hardware) {
         path = V9X_GL_PATH_HW_TEXTURE;
         if (scale_s != 1.0f || scale_t != 1.0f) {

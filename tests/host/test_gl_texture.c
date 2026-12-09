@@ -179,10 +179,10 @@ static void test_uploads(void)
     v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 3, 3, 2, 0,
                         V9X_GL_RGB, V9X_GL_UNSIGNED_BYTE, rgb);
     TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_VALUE);
-    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 3, 1024, 1, 0,
+    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 3, 2048, 1, 0,
                         V9X_GL_RGB, V9X_GL_UNSIGNED_BYTE, rgb);
     TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_VALUE);
-    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 10, 3, 1, 1, 0,
+    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 11, 3, 1, 1, 0,
                         V9X_GL_RGB, V9X_GL_UNSIGNED_BYTE, rgb);
     TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_VALUE);
     v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 5, 2, 2, 0,
@@ -572,7 +572,7 @@ static void test_proxy_texture(void)
     o = bound_object(&t);
     TCHECK(o->levels[0].texels == 0 && outstanding == 0l);
     /* Too big again: the proxy's state back to zero. */
-    v9x_gl_tex_image_2d(&s, &t, 0x8064u, 0, V9X_GL_RGBA, 1024, 1024, 0,
+    v9x_gl_tex_image_2d(&s, &t, 0x8064u, 0, V9X_GL_RGBA, 2048, 2048, 0,
                         V9X_GL_RGBA, V9X_GL_UNSIGNED_BYTE, 0);
     TCHECK(v9x_gl_tex_get_level_parameter(&s, &t, 0x8064u, 0, 0x1000u, v) ==
                1u && v[0] == 0.0f);
@@ -819,6 +819,85 @@ static void test_fit_to_size_max(void)
     v9x_gl_tex_fit(&t, 0ul, &d, levels, 2ul);
     TCHECK(levels[0].width == 2ul && levels[0].bytes == 8ul &&
            ((const v9x_u16 *)levels[0].pixels)[3] == 0xff00u);
+    v9x_gl_textures_release(&t);
+    TCHECK(outstanding == 0l);
+}
+
+/*
+ * 1024 textures (VLC 0.8.6's video texture is 1024x512 for 640x360 video,
+ * docs\issues\2026-12-09-gl-icd-512-texture-cap-vlc.md): accepted, 2048
+ * not; the CPU path's copy fits the software rasterizer's 512 and the
+ * render interface's ten levels, a single level by a box-filtered copy,
+ * a chain by dropping its top; a texture already inside is untouched.
+ */
+static void test_1024_and_cpu_fit(void)
+{
+    static GLubyte image[4 * 1024 * 512];
+    V9X_GL_STATE s;
+    V9X_GL_TEXTURES t;
+    V9X_R3D_ABI_TEXTURE d;
+    V9X_R3D_ABI_LEVEL levels[V9X_GL_TEXTURE_LEVELS];
+    V9X_R3D_ABI_LEVEL scratch[V9X_GL_TEXTURE_LEVELS];
+    GLsizei edge;
+    GLint level;
+    unsigned int i;
+
+    for (i = 0u; i < sizeof(image); ++i) {
+        image[i] = 255u;
+    }
+    fresh(&s, &t);
+    v9x_gl_state_enable(&s, V9X_GL_TEXTURE_2D, 1);
+    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 4, 2048, 4, 0,
+                        V9X_GL_RGBA, V9X_GL_UNSIGNED_BYTE, image);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_VALUE);
+    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 4, 1024, 512, 0,
+                        V9X_GL_RGBA, V9X_GL_UNSIGNED_BYTE, image);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    v9x_gl_tex_parameter(&s, &t, V9X_GL_TEXTURE_2D, V9X_GL_TEXTURE_MIN_FILTER,
+                         (GLint)V9X_GL_LINEAR);
+    v9x_gl_tex_describe(&s, &t, &d, levels);
+    TCHECK(d.storage == V9X_R3D_ABI_TEXTURE_CPU && d.level_count == 1ul &&
+           levels[0].width == 1024ul && levels[0].height == 512ul);
+    v9x_gl_tex_fit_cpu(&t, 0u, &d, scratch);
+    TCHECK(d.levels == scratch && d.level_count == 1ul &&
+           scratch[0].width == 512ul && scratch[0].height == 256ul &&
+           scratch[0].pitch == 1024ul &&
+           ((const v9x_u16 *)scratch[0].pixels)[0] == 0xffffu);
+    /* The described levels are left as they were, for the next draw. */
+    TCHECK(levels[0].width == 1024ul);
+    v9x_gl_textures_release(&t);
+    TCHECK(outstanding == 0l);
+
+    /* A complete 1024 chain: eleven levels, the CPU copy the lower ten. */
+    fresh(&s, &t);
+    v9x_gl_state_enable(&s, V9X_GL_TEXTURE_2D, 1);
+    edge = 1024;
+    for (level = 0; level < 11; ++level) {
+        v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, level, 4, edge, edge,
+                            0, V9X_GL_RGBA, V9X_GL_UNSIGNED_BYTE, image);
+        edge = edge > 1 ? edge / 2 : 1;
+    }
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    v9x_gl_tex_parameter(&s, &t, V9X_GL_TEXTURE_2D, V9X_GL_TEXTURE_MIN_FILTER,
+                         (GLint)V9X_GL_LINEAR_MIPMAP_NEAREST);
+    v9x_gl_tex_describe(&s, &t, &d, levels);
+    TCHECK(d.level_count == 11ul && levels[0].width == 1024ul);
+    v9x_gl_tex_fit_cpu(&t, 0u, &d, scratch);
+    TCHECK(d.levels == scratch && d.level_count == 10ul &&
+           scratch[0].width == 512ul && scratch[9].width == 1ul);
+    v9x_gl_textures_release(&t);
+    TCHECK(outstanding == 0l);
+
+    /* Inside the CPU limit: untouched, the described array kept. */
+    fresh(&s, &t);
+    v9x_gl_state_enable(&s, V9X_GL_TEXTURE_2D, 1);
+    v9x_gl_tex_image_2d(&s, &t, V9X_GL_TEXTURE_2D, 0, 4, 512, 512, 0,
+                        V9X_GL_RGBA, V9X_GL_UNSIGNED_BYTE, image);
+    v9x_gl_tex_parameter(&s, &t, V9X_GL_TEXTURE_2D, V9X_GL_TEXTURE_MIN_FILTER,
+                         (GLint)V9X_GL_LINEAR);
+    v9x_gl_tex_describe(&s, &t, &d, levels);
+    v9x_gl_tex_fit_cpu(&t, 0u, &d, scratch);
+    TCHECK(d.levels == levels && levels[0].width == 512ul);
     v9x_gl_textures_release(&t);
     TCHECK(outstanding == 0l);
 }
@@ -1546,6 +1625,7 @@ unsigned int v9x_run_gl_texture_tests(void)
     test_proxy_texture();
     test_completeness_and_describe();
     test_fit_to_size_max();
+    test_1024_and_cpu_fit();
     test_lookup_after_reuse_and_growth();
     test_environment_table();
     test_sgis_units();
