@@ -1139,6 +1139,16 @@ static DWORD v9x_vbe_default_aperture(void)
         v9x_vbe_trace("4f01-mode-rejected");
         return 0ul;
     }
+#ifdef V9X_HW16_PANEL_ROWS
+    /* A panel row (hw16.h panel_rows) is wider than the carrier mode 4F01h
+     * describes, by design: the family widens the scanout afterwards. The
+     * carrier's width is what the BIOS's answer must match, at the stride
+     * 4F06h confirmed. Every other row's width is the mode's. Measured:
+     * without this, 1366x768x32 over mode 0123h refused here on M-08VNTK. */
+    if (width > mode.width) {
+        width = mode.width;
+    }
+#endif
     /* A widened stride matches only as the one 4F06h just confirmed; a
      * packed one exactly as before. */
     if (v9x_vbe_mode_matches_widened(&mode, width, height, bpp, pitch,

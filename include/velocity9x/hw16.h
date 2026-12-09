@@ -292,6 +292,8 @@ typedef void (*v9x_hw16_write_fn)(const char *key, const char *value);
 #define V9X_HW16_EVENT_MODE_RESTORE 5u
 #define V9X_HW16_EVENT_DPMS         6u
 
+struct v9x_mode_masks;
+
 typedef struct v9x_hw16_ops {
     /* Family id, matching packaging\families\<id>. Diagnostic only. */
     const char *family_id;
@@ -570,6 +572,26 @@ typedef struct v9x_hw16_ops {
      */
 #ifdef V9X_HW16_AFTER_MODE_SET
     void (V9X_LEAF_FAR *after_mode_set)(const V9X_HW16_DEVICE *device);
+#endif
+
+    /*
+     * Rows the VBE does not list, appended to the committed mode table at
+     * load: for a chip that scans a built-in panel's own size out over a
+     * smaller VBE mode (the Mobility HD 4200's 1366x768 over 1024x768,
+     * src\chipsets\ati\r600\rs880_panel16.c). Given the matched device and
+     * the table, returns the new count; the hook picks its own chips and
+     * leaves every other device's table alone. The chip's row widens the
+     * scanout after the carrier's mode set (its enable_aperture hook).
+     * Far and given the device, as after_mode_set is, for the same reason.
+     * Present only in a family whose manifest defines V9X_HW16_PANEL_ROWS,
+     * because modes16.c runs the PCI scan at load to find the device.
+     */
+#ifdef V9X_HW16_PANEL_ROWS
+    /* struct v9x_mode_masks is vbe_modes.h's, which includes this file. */
+    unsigned short (V9X_LEAF_FAR *panel_rows)(
+        const V9X_HW16_DEVICE *device, V9X_HW16_MODE *table,
+        struct v9x_mode_masks *masks, unsigned char *publication,
+        unsigned short count, unsigned short capacity);
 #endif
 } V9X_HW16_OPS;
 

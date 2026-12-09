@@ -37,6 +37,13 @@ void v9x_cedar_publish_diagnostics(v9x_hw16_write_fn write);
  * the Cezanne hook's outcome. */
 void V9X_LEAF_FAR v9x_ati_audio_after_mode_set(const V9X_HW16_DEVICE *device);
 const char * V9X_LEAF_FAR v9x_dcn21_audio_state(void);
+#ifdef V9X_HW16_PANEL_ROWS
+/* rs880_panel16.c (LEAFCODE): the HD 4200's panel rows. */
+unsigned short V9X_LEAF_FAR v9x_ati_panel_rows(
+    const V9X_HW16_DEVICE *device, V9X_HW16_MODE *table,
+    struct v9x_mode_masks *masks, unsigned char *publication,
+    unsigned short count, unsigned short capacity);
+#endif
 unsigned long v9x_cedar_measure_video_memory(unsigned long mapped_bytes,
                                              unsigned long reported_bytes);
 extern const V9X_HW16_DEVICE v9x_vi_carrizo_device;
@@ -440,5 +447,9 @@ const V9X_HW16_OPS v9x_hw16 = {
      * off; the functions pick their rows themselves
      * (docs\plans\display-audio-hdmi-dp.md). */
     , v9x_ati_audio_after_mode_set
+#endif
+#ifdef V9X_HW16_PANEL_ROWS
+    /* The Mobility HD 4200's 1366x768 panel (rs880_panel16.c). */
+    , v9x_ati_panel_rows
 #endif
 };

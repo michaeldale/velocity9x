@@ -352,10 +352,55 @@ static void test_read(void)
     DDCCHECK(v9x_ddc_read_edid(&lines[0], 0x80u, block, 16u) == V9X_FALSE);
 }
 
+/* LCD_Info at 380h in the same image: entry 6 of the master list, a
+ * 1366x768 panel's DTD (the Mobility HD 4200's CRTC showed those sizes,
+ * docs\probe\rs880-hd4200-2026-12-09\V9XRVMM-panel-1024x768x32.INI). */
+static void put_lcd(v9x_u8 *rom, v9x_u16 width, v9x_u16 height,
+                    v9x_u8 format)
+{
+    rom[0x204 + 12] = 0x80u;
+    rom[0x204 + 13] = 0x03u;
+    rom[0x380] = 0x40u;                  /* usStructureSize */
+    rom[0x382] = format;
+    rom[0x383] = 2u;
+    rom[0x384] = 0x40u;                  /* usPixClk 76.80 MHz, unused */
+    rom[0x385] = 0x1eu;
+    rom[0x386] = (v9x_u8)(width & 0xffu);
+    rom[0x387] = (v9x_u8)(width >> 8);
+    rom[0x38a] = (v9x_u8)(height & 0xffu);
+    rom[0x38b] = (v9x_u8)(height >> 8);
+}
+
+static void test_panel_size(void)
+{
+    static v9x_u8 rom[0x400];
+
+    make_rom(rom, sizeof(rom));
+    /* No LCD_Info entry: a desktop board. */
+    DDCCHECK(v9x_atom_panel_size(rom, sizeof(rom)) == 0ul);
+
+    put_lcd(rom, 1366u, 768u, 1u);
+    DDCCHECK(v9x_atom_panel_size(rom, sizeof(rom)) == 0x05560300ul);
+
+    /* The table must lie inside the image. */
+    DDCCHECK(v9x_atom_panel_size(rom, 0x388u) == 0ul);
+    /* A format this does not know. */
+    put_lcd(rom, 1366u, 768u, 2u);
+    DDCCHECK(v9x_atom_panel_size(rom, sizeof(rom)) == 0ul);
+    /* Sizes outside 640x480 .. 4096x4096. */
+    put_lcd(rom, 320u, 240u, 1u);
+    DDCCHECK(v9x_atom_panel_size(rom, sizeof(rom)) == 0ul);
+    put_lcd(rom, 8192u, 768u, 1u);
+    DDCCHECK(v9x_atom_panel_size(rom, sizeof(rom)) == 0ul);
+    /* No AtomBIOS header. */
+    DDCCHECK(v9x_atom_panel_size(rom, 0x40u) == 0ul);
+}
+
 unsigned int v9x_run_atom_ddc_tests(void)
 {
     ddc_failures = 0u;
     test_parse();
     test_read();
+    test_panel_size();
     return ddc_failures;
 }

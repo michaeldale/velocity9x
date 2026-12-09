@@ -223,8 +223,13 @@ static const struct v9x_rvmm_register v9x_display[] = {
 /* One display controller's block, at the first controller's offsets. */
 static const struct v9x_rvmm_register v9x_crtc[] = {
     { 0x6000ul, "CRTC_H_TOTAL" },
+    { 0x6004ul, "CRTC_H_BLANK_START_END" },
+    { 0x6008ul, "CRTC_H_SYNC_A" },
+    { 0x600cul, "CRTC_H_SYNC_A_CNTL" },
     { 0x6020ul, "CRTC_V_TOTAL" },
     { 0x6024ul, "CRTC_V_BLANK_START_END" },
+    { 0x6028ul, "CRTC_V_SYNC_A" },
+    { 0x602cul, "CRTC_V_SYNC_A_CNTL" },
     { 0x6080ul, "CRTC_CONTROL" },
     { 0x6084ul, "CRTC_BLANK_CONTROL" },
     { 0x609cul, "CRTC_STATUS" },
@@ -256,7 +261,31 @@ static const struct v9x_rvmm_register v9x_crtc[] = {
     { 0x652cul, "MODE_DESKTOP_HEIGHT" },
     { 0x6534ul, "MODE_VBLANK_STATUS" },
     { 0x6580ul, "MODE_VIEWPORT_START" },
-    { 0x6584ul, "MODE_VIEWPORT_SIZE" }
+    { 0x6584ul, "MODE_VIEWPORT_SIZE" },
+    /* The scaler, for the Mobility HD 4200's panel (r500_reg.h names where
+     * it has one; the rest by offset). */
+    { 0x6588ul, "MODE_EXT_OVERSCAN_LEFT_RIGHT" },
+    { 0x658cul, "MODE_EXT_OVERSCAN_TOP_BOTTOM" },
+    { 0x6590ul, "SCL_SCALER_ENABLE" },
+    { 0x6594ul, "SCL_SCALER_TAP_CONTROL" },
+    { 0x6598ul, "SCL_6598" },
+    { 0x659cul, "MODE_CENTER" },
+    { 0x65a0ul, "SCL_65A0" },
+    { 0x65a4ul, "SCL_65A4" },
+    { 0x65a8ul, "SCL_65A8" },
+    { 0x65acul, "SCL_65AC" },
+    { 0x65b0ul, "SCL_65B0" },
+    { 0x65b4ul, "SCL_65B4" },
+    { 0x65b8ul, "SCL_65B8" },
+    { 0x65bcul, "SCL_65BC" },
+    { 0x65c0ul, "SCL_65C0" },
+    { 0x65c4ul, "SCL_65C4" },
+    { 0x65c8ul, "SCL_65C8" },
+    { 0x65ccul, "SCL_UPDATE" },
+    { 0x65d0ul, "SCL_65D0" },
+    { 0x65d4ul, "SCL_65D4" },
+    { 0x65d8ul, "SCL_65D8" },
+    { 0x65dcul, "SCL_65DC" }
 };
 
 #define V9X_GLOBAL_COUNT (sizeof(v9x_global) / sizeof(v9x_global[0]))

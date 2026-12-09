@@ -661,6 +661,78 @@ static v9x_u32 v9x_vbe_dd_key(const V9X_HW16_MODE *row,
     return 0x02000000ul | V9X_LEAF_MUL16(row->width, row->height);
 }
 
+/* Only in a 16-bit family with the panel_rows hook (hw16.h): in the
+ * others vbe_modes.c is in _TEXT, and this took the 3dfx image 403 bytes
+ * past its budget. Every 32-bit build and the host tests keep it. */
+#if !defined(_M_I86) || defined(V9X_HW16_PANEL_ROWS)
+
+/* The depths a panel row is made at, in the order they are appended. */
+static const v9x_u16 v9x_panel_depths[] = { 8u, 16u, 32u };
+
+v9x_u16 V9X_LEAF_FAR v9x_vbe_panel_rows(V9X_HW16_MODE *table,
+                                        struct v9x_mode_masks *masks,
+                                        v9x_u8 *publication, v9x_u16 count,
+                                        v9x_u16 capacity,
+                                        v9x_u16 panel_width,
+                                        v9x_u16 panel_height,
+                                        v9x_u16 pitch_align)
+{
+    v9x_u16 depth;
+    v9x_u16 index;
+    v9x_u16 carrier;
+    v9x_u16 bpp;
+    v9x_u16 bytes;
+    v9x_u16 existing = count;
+    V9X_HW16_MODE *row;
+
+    if (pitch_align == 0u || (pitch_align & (pitch_align - 1u)) != 0u ||
+        panel_width == 0u || panel_height == 0u) {
+        return count;
+    }
+
+    for (depth = 0u;
+         depth < (v9x_u16)(sizeof(v9x_panel_depths) /
+                           sizeof(v9x_panel_depths[0]));
+         ++depth) {
+        bpp = v9x_panel_depths[depth];
+        carrier = existing;
+        for (index = 0u; index < existing; ++index) {
+            if (table[index].bits_per_pixel != bpp ||
+                table[index].height != panel_height) {
+                continue;
+            }
+            if (table[index].width == panel_width) {
+                /* The VBE has this size at this depth already. */
+                carrier = existing;
+                break;
+            }
+            if ((publication[index] & V9X_MODE_PUB_PUBLISHED) != 0u &&
+                table[index].width < panel_width &&
+                (carrier == existing ||
+                 table[index].width > table[carrier].width)) {
+                carrier = index;
+            }
+        }
+        if (carrier == existing || count >= capacity) {
+            continue;
+        }
+
+        /* At most 4096 * 4 bytes, inside 16 bits before the rounding. */
+        bytes = (v9x_u16)(panel_width * (bpp / 8u));
+        row = &table[count];
+        *row = table[carrier];
+        row->width = panel_width;
+        row->pitch = (v9x_u16)((bytes + pitch_align - 1u) &
+                               (v9x_u16)~(pitch_align - 1u));
+        v9x_mode_english(panel_width, &row->english_low, &row->english_high);
+        masks[count] = masks[carrier];
+        publication[count] = V9X_MODE_PUB_PUBLISHED;
+        ++count;
+    }
+    return count;
+}
+#endif /* panel rows */
+
 v9x_u16 V9X_LEAF_FAR v9x_vbe_dd_subset(const V9X_HW16_MODE *table, v9x_u16 count,
                           const v9x_u8 *publication,
                           v9x_u16 *indices, v9x_u16 capacity)

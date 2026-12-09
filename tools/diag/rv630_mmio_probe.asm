@@ -120,13 +120,13 @@ RVWindows label dword
     dd 6480h, 648ch     ; DC_LUT_RW_SELECT, DC_LUT_RW_MODE, DC_LUT_RW_INDEX
     dd 6498h, 64a4h     ; DC_LUT_READ_PIPE_SELECT .. DC_LUT_AUTOFILL
     dd 64c0h, 64dch     ; DC_LUTA_*
-    dd 6520h, 6590h     ; DC_LB_MEMORY_SPLIT, D1MODE_*
+    dd 6520h, 65e0h     ; DC_LB_MEMORY_SPLIT, D1MODE_*, D1SCL_*
     ; D2 (+0800h)
     dd 6800h, 68f0h
     dd 6900h, 694ch
     dd 6c00h, 6c28h
     dd 6cc0h, 6cdch     ; DC_LUTB_*
-    dd 6d20h, 6d90h
+    dd 6d20h, 6de0h
 RV_WINDOW_COUNT         equ 34
 
 RVResult label dword

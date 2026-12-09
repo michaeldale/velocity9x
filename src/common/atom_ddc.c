@@ -121,6 +121,56 @@ v9x_u16 V9X_LEAF_FAR v9x_atom_ddc_lines(const v9x_u8 *rom, v9x_u32 rom_bytes,
     return count;
 }
 
+/* LCD_Info: its master-list entry, the format revision this reads, where
+ * the DTD's active sizes sit, and the sizes believed (atom_ddc.h). */
+#define V9X_ATOM_LCD_INFO_INDEX     6u
+#define V9X_ATOM_TABLE_FORMAT_AT    2u
+#define V9X_ATOM_LCD_FORMAT         1u
+#define V9X_ATOM_LCD_H_ACTIVE_AT    6u
+#define V9X_ATOM_LCD_V_ACTIVE_AT    10u
+#define V9X_ATOM_LCD_MIN_WIDTH      640u
+#define V9X_ATOM_LCD_MIN_HEIGHT     480u
+#define V9X_ATOM_LCD_MAX_SIZE       4096u
+
+v9x_u32 V9X_LEAF_FAR v9x_atom_panel_size(const v9x_u8 *rom,
+                                         v9x_u32 rom_bytes)
+{
+    v9x_u32 header;
+    v9x_u32 master;
+    v9x_u32 table;
+    v9x_u16 width;
+    v9x_u16 height;
+
+    if (rom_bytes < V9X_ATOM_ROM_HEADER_PTR + 2u) {
+        return 0ul;
+    }
+    header = v9x_rom16(rom, V9X_ATOM_ROM_HEADER_PTR);
+    if (header + V9X_ATOM_DATA_MASTER_OFF + 2u > rom_bytes) {
+        return 0ul;
+    }
+    master = v9x_rom16(rom, header + V9X_ATOM_DATA_MASTER_OFF);
+    if (master == 0ul ||
+        master + V9X_ATOM_TABLE_HEADER + 2u * V9X_ATOM_LCD_INFO_INDEX + 2u >
+        rom_bytes) {
+        return 0ul;
+    }
+    table = v9x_rom16(rom, master + V9X_ATOM_TABLE_HEADER +
+                      2u * V9X_ATOM_LCD_INFO_INDEX);
+    if (table == 0ul || table + V9X_ATOM_LCD_V_ACTIVE_AT + 2u > rom_bytes ||
+        v9x_rom16(rom, table) < V9X_ATOM_LCD_V_ACTIVE_AT + 2u ||
+        rom[table + V9X_ATOM_TABLE_FORMAT_AT] != V9X_ATOM_LCD_FORMAT) {
+        return 0ul;
+    }
+
+    width = v9x_rom16(rom, table + V9X_ATOM_LCD_H_ACTIVE_AT);
+    height = v9x_rom16(rom, table + V9X_ATOM_LCD_V_ACTIVE_AT);
+    if (width < V9X_ATOM_LCD_MIN_WIDTH || height < V9X_ATOM_LCD_MIN_HEIGHT ||
+        width > V9X_ATOM_LCD_MAX_SIZE || height > V9X_ATOM_LCD_MAX_SIZE) {
+        return 0ul;
+    }
+    return ((v9x_u32)width << 16) | height;
+}
+
 /* The bus, through the line's enables: set = pull low, clear = release. */
 static void v9x_ddc_pin(v9x_u32 reg, v9x_u32 bit, v9x_u16 high)
 {

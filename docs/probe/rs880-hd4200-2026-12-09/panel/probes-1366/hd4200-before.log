@@ -1,0 +1,9 @@
+[+0:04] agent 0.20.1, boot 13, desktop True
+[+0:37] display card present: 1002:9712
+[+0:48] probes in place: sent 0 of 7
+[+1:45] V9XD32 bpp16 exit=0
+[+2:03] V9XGLP.EXE exit=0
+[+2:19] V9XGLIDP.EXE exit=0
+[+2:31] V9XR3DP.EXE exit=0
+[+2:43] V9XWPRS.EXE exit=0
+[+2:55] V9XFBCMP.EXE exit=3

@@ -1276,6 +1276,9 @@
             @{ Name = 'atom_ddc'; Path = 'src\common\atom_ddc.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'eg_audio'; Path = 'src\chipsets\ati\evergreen\eg_audio.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'eg_audio16'; Path = 'src\chipsets\ati\evergreen\eg_audio16.c'; CodeSegment = 'LEAFCODE' }
+            # The Mobility HD 4200's panel at its own 1366x768: the
+            # panel_rows hook and the scanout (rs880_panel16.c).
+            @{ Name = 'rs880_panel16'; Path = 'src\chipsets\ati\r600\rs880_panel16.c'; CodeSegment = 'LEAFCODE' }
             # The Cezanne's DP audio: the list (pure) and the hook, which
             # also dispatches the family's after_mode_set.
             @{ Name = 'dcn21_audio'; Path = 'src\chipsets\ati\soc15\dcn21_audio.c'; CodeSegment = 'LEAFCODE' }
@@ -1330,8 +1333,11 @@
         # V9X_HW16_AFTER_MODE_SET: the after_mode_set hook (hw16.h), for HDMI
         # audio on the DCE4 rows (eg_audio16.c). V9X_VBE16_LEAF: vbe16.c's
         # entries far, since it is compiled in LEAFCODE here (vbe16.h).
+        # V9X_HW16_PANEL_ROWS: the panel_rows hook (hw16.h), for the
+        # Mobility HD 4200's 1366x768 panel (rs880_panel16.c).
         Defines = @('V9X_DURABLE_TRAIL', 'V9X_SCREEN_SHADOW',
-                    'V9X_HW16_AFTER_MODE_SET', 'V9X_VBE16_LEAF')
+                    'V9X_HW16_AFTER_MODE_SET', 'V9X_VBE16_LEAF',
+                    'V9X_HW16_PANEL_ROWS')
         # runtime.asm's BAR2 read and mini-VDD map for the Mobility engine;
         # V9X_PAT_ROUTE_LEAF, its PAT verbs in LEAFCODE, for ati_wc16.c.
         RuntimeDefines = @('V9X_ATI_FAMILY', 'V9X_DURABLE_TRAIL',

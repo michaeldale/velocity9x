@@ -126,6 +126,69 @@ static void test_pitch_unaliased(void)
  * laptop's 1366x768 rows from its boot record: 1366x768x32 at a 5504-byte
  * pitch is 4227072 bytes, which rounds up to 0x410000.
  */
+/*
+ * The Mobility HD 4200's panel rows: 1366x768 over the 1024x768 carriers,
+ * pitches rounded to 256 bytes (Linux radeon_align_pitch on AVIVO: 256, 128
+ * and 64 pixels at 1, 2 and 4 bytes a pixel), a depth with no carrier
+ * skipped, a hidden carrier not used, and the capacity honoured.
+ */
+static void test_panel_rows(void)
+{
+    V9X_HW16_MODE table[12];
+    struct v9x_mode_masks masks[12];
+    v9x_u8 publication[12];
+    v9x_u16 count;
+    v9x_u16 index;
+
+    memset(masks, 0, sizeof(masks));
+    for (index = 0u; index < BASELINE_SEVEN_COUNT; ++index) {
+        table[index] = baseline_seven[index];
+        publication[index] = V9X_MODE_PUB_PUBLISHED;
+    }
+    table[7] = baseline_seven[2];
+    table[7].bits_per_pixel = 32u;
+    table[7].pitch = 4096u;
+    table[7].vbe_mode = 0x0118u;
+    masks[7].red = 0x00ff0000ul;
+    publication[7] = V9X_MODE_PUB_PUBLISHED;
+    /* An 800x768 row would be a narrower carrier: the widest wins. */
+    table[8] = baseline_seven[6];
+    table[8].width = 800u;
+    table[8].vbe_mode = 0x0199u;
+    publication[8] = V9X_MODE_PUB_PUBLISHED;
+
+    count = v9x_vbe_panel_rows(table, masks, publication, 9u, 12u,
+                               1366u, 768u, 256u);
+    MODECHECK(count == 12u);
+    MODECHECK(table[9].width == 1366u && table[9].height == 768u &&
+              table[9].bits_per_pixel == 8u && table[9].pitch == 1536u &&
+              table[9].vbe_mode == 0x0105u);
+    MODECHECK(table[10].bits_per_pixel == 16u && table[10].pitch == 2816u &&
+              table[10].vbe_mode == 0x0117u);
+    MODECHECK(table[11].bits_per_pixel == 32u && table[11].pitch == 5632u &&
+              table[11].vbe_mode == 0x0118u &&
+              masks[11].red == 0x00ff0000ul);
+    MODECHECK(table[11].english_low == 543 && table[11].english_high == 271);
+    MODECHECK(publication[9] == V9X_MODE_PUB_PUBLISHED &&
+              publication[11] == V9X_MODE_PUB_PUBLISHED);
+
+    /* Run again: every depth has its panel row, nothing is added. */
+    MODECHECK(v9x_vbe_panel_rows(table, masks, publication, 12u, 12u,
+                                 1366u, 768u, 256u) == 12u);
+
+    /* A hidden carrier is not one; capacity stops the rest. */
+    publication[2] = V9X_MODE_PUB_HIDE_SCAN;
+    MODECHECK(v9x_vbe_panel_rows(table, masks, publication, 9u, 10u,
+                                 1366u, 768u, 256u) == 10u);
+    MODECHECK(table[9].bits_per_pixel == 16u);
+
+    /* No row at the panel's height, and a bad alignment: nothing. */
+    MODECHECK(v9x_vbe_panel_rows(table, masks, publication, 9u, 12u,
+                                 1280u, 800u, 256u) == 9u);
+    MODECHECK(v9x_vbe_panel_rows(table, masks, publication, 9u, 12u,
+                                 1366u, 768u, 200u) == 9u);
+}
+
 static void test_map_retry(void)
 {
     static const V9X_HW16_MODE hd3000_rows[] = {
@@ -1577,5 +1640,6 @@ unsigned int v9x_run_vbe_modes_tests(void)
     test_highcolor_resolve();
     test_pitch_unaliased();
     test_map_retry();
+    test_panel_rows();
     return modes_failures;
 }

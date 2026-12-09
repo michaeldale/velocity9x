@@ -380,6 +380,29 @@ v9x_u16 V9X_LEAF_FAR v9x_vbe_publish_rows(
     v9x_u8 *publication, v9x_u16 *first_published);
 
 /*
+ * Rows at a built-in panel's own size, for a chip whose VBE has no mode
+ * for it but which can scan a wider surface 1:1 over the timing the BIOS
+ * already drives the panel with (the Mobility HD 4200: a 1366x768 panel,
+ * a VBE that stops at 4:3, its scaler stretching 1024x768;
+ * docs\decisions\2026-12-09-rs880-panel-native.md).
+ *
+ * For each published row at the panel's height and a smaller width - the
+ * widest one, per depth - appends a published row of panel_width x
+ * panel_height at that depth, carrying that row's VBE mode (the carrier
+ * the family sets before it widens the scanout) and masks, with the pitch
+ * rounded up to pitch_align bytes (a power of two) and the English sizes
+ * recomputed. A depth that already has a row of the panel's size, or no
+ * carrier, gets none. Stops at capacity. Returns the new count.
+ */
+v9x_u16 V9X_LEAF_FAR v9x_vbe_panel_rows(V9X_HW16_MODE *table,
+                                        struct v9x_mode_masks *masks,
+                                        v9x_u8 *publication, v9x_u16 count,
+                                        v9x_u16 capacity,
+                                        v9x_u16 panel_width,
+                                        v9x_u16 panel_height,
+                                        v9x_u16 pitch_align);
+
+/*
  * Choose which rows to publish to DirectDraw, whose shared block holds fewer
  * than the table can.
  *

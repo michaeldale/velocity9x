@@ -62,6 +62,25 @@ v9x_u16 V9X_LEAF_FAR v9x_atom_ddc_lines(const v9x_u8 *rom, v9x_u32 rom_bytes,
                                         v9x_u16 max);
 
 /*
+ * The built-in panel's size from the same image's LCD_Info data table
+ * (atombios.h ATOM_LVDS_INFO, entry 6 of ATOM_MASTER_LIST_OF_DATA_TABLES):
+ * after the 4-byte common header, an ATOM_DTD_FORMAT whose usHActive is at
+ * +2 and usVActive at +6, the timing Linux radeon_atombios.c
+ * radeon_atombios_get_lvds_info takes as the panel's native mode. Format
+ * revision 1 only, which covers the LVDS_Info 1.1 and 1.2 and LCD_Info
+ * 1.3 layouts, all of which start that way. Here because it is the other
+ * AtomBIOS data-table read in the ati family's LEAFCODE, not because it is
+ * DDC: an LVDS panel often has no EDID, and this table is what the VBIOS
+ * itself drives the panel from.
+ *
+ * Returns width << 16 | height, or 0 for no table (a desktop board), a
+ * different format revision, a table that runs past the image, or a size
+ * outside 640x480 .. 4096x4096.
+ */
+v9x_u32 V9X_LEAF_FAR v9x_atom_panel_size(const v9x_u8 *rom,
+                                         v9x_u32 rom_bytes);
+
+/*
  * Read bytes bytes of EDID from word offset offset (0 for block 0, 128 for
  * block 1) of the EEPROM at the DDC address 50h on line, by bit-banging.
  * The pins' registers are restored afterwards to what they held. V9X_TRUE

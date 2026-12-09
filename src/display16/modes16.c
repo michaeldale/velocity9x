@@ -49,6 +49,11 @@ extern WORD FAR PASCAL V9xMiniVbeStatus(void);
 extern WORD FAR PASCAL V9xMiniVbeModeAt(WORD index);
 extern WORD FAR PASCAL V9xMiniVbeModeMasks(WORD index);
 extern WORD FAR PASCAL V9xMiniVbeEdidChunk(WORD index);
+#ifdef V9X_HW16_PANEL_ROWS
+/* runtime.asm: the PCI scan; ddi.c: the chip it matched. */
+extern WORD FAR PASCAL V9xHardwarePresent(void);
+extern const V9X_HW16_DEVICE *v9x_hw16_active_device(void);
+#endif
 extern DWORD v9x_minivdd_edid0;
 extern DWORD v9x_minivdd_edid1;
 extern DWORD v9x_minivdd_edid2;
@@ -521,6 +526,20 @@ void v9x_modes16_init(void)
     v9x_runtime_count = count;
     v9x_runtime_published = published;
     v9x_runtime_first = first;
+#ifdef V9X_HW16_PANEL_ROWS
+    /* Step 8: a built-in panel's own size, which the VBE may not list
+     * (hw16.h panel_rows). The PCI scan runs here, at load, to say which
+     * chip; it is read-only and Enable repeats it. */
+    if (v9x_hw16.panel_rows != 0 && V9xHardwarePresent() != 0u) {
+        count = v9x_hw16.panel_rows(v9x_hw16_active_device(),
+                                    v9x_runtime_modes, v9x_runtime_masks,
+                                    v9x_runtime_publication,
+                                    v9x_runtime_count, V9X_MODE_TABLE_MAX);
+        v9x_runtime_published =
+            (WORD)(v9x_runtime_published + (count - v9x_runtime_count));
+        v9x_runtime_count = count;
+    }
+#endif
     v9x_modes16_unalias();
     v9x_runtime_scan_state = trusted == V9X_TRUE ? 1u : 2u;
 }
