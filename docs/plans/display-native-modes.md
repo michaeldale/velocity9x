@@ -174,6 +174,12 @@ repaired. Then they are checked on a remote machine.
 1. ~~Should a first boot that finds a new display size switch the desktop
    to it, or only offer it?~~ Decided 2026-12-09 by Michael: switch
    automatically (step 6).
-2. Route M: is it wanted, and for which family first?
+2. Route M: is it wanted, and for which family first? For NVIDIA, NVPatch
+   (<https://github.com/wbcbz7/nvpatch-dos>, VOGONS t=94492 p1167917,
+   p1460844) suggests one NV04-style mode-set path (CR1F unlock,
+   single-stage pixel PLL, crystal from the straps) covers TNT to GeForce
+   FX, but not GeForce 6/7, whose PLL layout changed; Tesla is different
+   again. It is also the only route to 400x300 or 512x384 on NVIDIA, which
+   its BIOSes do not list. Not measured by us.
 3. Is the BIOS slot patch kept where route P works on the same Intel chip,
    or retired?

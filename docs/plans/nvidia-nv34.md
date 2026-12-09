@@ -160,7 +160,10 @@ agree.
 - What `008A0000` in the BIOS's RAMFC register means (bits 23:16); xf86
   writes 0 there.
 - Clocks: NVPLL `00012502`, MPLL `00014A03` with a 13.5 or 27 MHz crystal;
-  not decoded.
+  not decoded. Desk decode 2026-12-09: the straps say 27 MHz, giving a
+  249.75 MHz core and 333 MHz memory
+  ([the probe record](../decisions/2026-12-06-nv34-register-probe.md),
+  "Clocks, decoded at the desk"). Not yet confirmed on the card.
 
 ## Decisions for Michael
 

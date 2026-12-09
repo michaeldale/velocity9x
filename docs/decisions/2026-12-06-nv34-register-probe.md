@@ -136,3 +136,26 @@ the owner at hand.
 - Not decoded: the PLLs (core and memory clocks), PFB_CONFIG_0, the straps,
   the tile regions (every region's enable bit 0 is clear; the other bits
   read as noise).
+
+## Clocks, decoded at the desk (2026-12-09)
+
+Added from a review of NVPatch (<https://github.com/wbcbz7/nvpatch-dos>,
+`getXtalFreq`; VOGONS thread <https://www.vogons.org/viewtopic.php?t=94492>).
+No new measurement: this applies a published rule to the values above.
+
+- Crystal rule (NV04 to NV3x): PEXTDEV straps (101000h) bit 22 set means
+  27 MHz; otherwise bit 6 set means 14.318 MHz; otherwise 13.5 MHz.
+  `A0C0A09F` has bit 22 set, so **27 MHz**.
+- PLL layout taken as nouveau's single-stage NV3x form: M in bits 7:0, N in
+  15:8, log2 P in 18:16; f = crystal x N / M / 2^P.
+
+| PLL | Raw | M, N, P | At 27 MHz |
+|---|---|---|---|
+| NVPLL (core) | `00012502` | 2, 37, 1 | 249.75 MHz, the FX 5200's stock 250 |
+| MPLL (memory) | `00014A03` | 3, 74, 1 | 333 MHz |
+| VPLL (pixel) | `0002E10E` | 14, 225, 2 | 108.48 MHz, VESA 1280x1024 at 60 Hz is 108.0 |
+
+At 13.5 MHz every figure halves (a 125 MHz core), which fits nothing the
+card is sold as, so the 27 MHz reading is the likely one. Status of this
+section: inferred. Confirmed when VPLL is read back at two known modes and
+moves with their pixel clocks.

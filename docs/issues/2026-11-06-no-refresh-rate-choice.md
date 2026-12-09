@@ -41,3 +41,14 @@ video BIOS's timing stays. Recorded in the 1.0 plan's decisions.
 
 Moved after 1.0: listed in the 1.0 plan's "Not in 1.0". Decision 1 of
 the 1.0 plan parks it until after 1.1.
+
+## NVIDIA BIOSes may not apply the timing they accept, 2026-12-09
+
+Not measured by us. The VOGONS NVPatch thread
+(<https://www.vogons.org/viewtopic.php?t=94492>) reports VBE 3.0 custom
+timing broken on a GeForce FX 5500 BIOS (p1167917), claimed but not applied
+on GeForce 6/7 (p1455947), and a VESA bug on Kepler to Pascal linked from
+p1455947 (relevant to the Maxwell work, GitHub issue 33). So for NVIDIA,
+acceptance cannot rest on 4F02h returning success: the test has to read the
+pixel PLL or CRTC timing back, or use the monitor's own display as the
+Acceptance section already asks.

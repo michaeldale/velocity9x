@@ -84,6 +84,19 @@ Proposed, to agree with Michael before Phase 0:
   - Assault Rigs and Wipeout, 3D Rage Editions (glrage).
   - Formula 1 in the ATI Xpert@Play bundle (`f1atipro.zip` is a texture
     corruption fix for it).
+  - Added 2026-12-09 from the VOGONS "ATi RagePro drivers and software"
+    thread (<https://www.vogons.org/viewtopic.php?t=106052>), none run:
+    - G-Police, which has a 3DCIF path (p1384808).
+    - Turok, whose 3DCIF path is reached with `-alldrivers` (p1378469).
+    - EA's 1998-99 titles through their own `ragea.dll`: NFS III, NFS
+      High Stakes, NHL 99, FIFA 99, NBA Live 99, Tiger Woods 99 (p1382438,
+      p1382672). NFS III shows a line in the sky at 565 only (p1453116),
+      so run it at both 555 and 565.
+    - Croc 1.0's 3DCIF setting is reported to crash or corrupt textures
+      under ATI's own drivers (p1350587, p1400086); a known-bad baseline,
+      not a target.
+    - Ultimate Race Pro, which detects the Rage Pro better than the XL
+      (p1455827).
   - Out of scope: Actua Soccer, the one DOS 3DCIF title; DOS CIF is
     linked into the executable and drives the chip itself.
 
