@@ -1,0 +1,19 @@
+{
+    "Name":  "hd4200",
+    "Family":  "ati",
+    "Baseline":  false,
+    "BootBefore":  15,
+    "BootAfter":  16,
+    "Installed":  8,
+    "Error":  null,
+    "Offline":  false,
+    "Agent":  "0.20.1",
+    "Boot":  15,
+    "Desktop":  true,
+    "AnswerSeconds":  6,
+    "ThreeDMark":  "finished in 6.5 min, last FlipHandled 5154",
+    "Counters":  "draws +301544, into presented +0, refused batches +0, engine stalls +0, FilterMagSeen 0x6",
+    "CounterFlags":  "",
+    "Adapter":  "1002:9712",
+    "AdapterMismatch":  false
+}
