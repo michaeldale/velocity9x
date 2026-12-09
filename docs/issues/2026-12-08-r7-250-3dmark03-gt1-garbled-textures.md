@@ -118,16 +118,59 @@ drawn unmodulated it looks like this. The suspicion, unmeasured, is that
 the material's passes are combined wrongly on a two-stage engine without
 MODULATE2X, so the cube's output reaches the screen raw.
 
-## Next
+## 2026-12-09: the stages, then the cube faces (boots 437-439)
 
-- Log the aircraft draws' texture-stage states (ops, args, bound
-  formats) for one frame of GT1, and see which stages the Oland draw
-  drops or substitutes.
-- Then either claim MODULATE2X and more stages on the Oland's shader
-  path, or fix the substitution.
+**The stage suspicion was wrong.** A measurement HAL logged one record per
+new stage combination at fixed-function DDI 8/9 draws using more than
+stage 0, stage 3 included (`face-fix-stages-and-attach.txt`, `ff-`
+lines). The aircraft are two two-stage passes, with stages 2 and 3
+disabled:
+- colour texture SELECTARG1, then MODULATE by a cube on stage 1 (3-float
+  coordinates), blending off;
+- a cube alone on stage 0, blended SRCALPHA/INVSRCALPHA.
 
-The 4570 is left on this tree's HAL (`3A9021D6...`, built after commit
-f755b8fe), not 1.4.1.
+**Cause: five of six cube faces were never uploaded.** CreateSurfaceEx
+enters a surface's attachments in the handle table but skipped every
+mip-mapped surface attached to a mip-mapped one, to leave out lower
+levels. A mip-mapped cube's other face tops are exactly that: `cube-attach`
+shows +X (`00401808`) carrying -X..-Z with the same caps and caps2
+8200h..0A00h, no MIPMAPSUBLEVEL. Their handles were never entered, so the
+face copy added on 2026-12-08 found nothing on a cube's first TEXBLT
+(`copied 0`, `cube-fix-texblt-faces.txt`). A cube uploaded once kept five
+faces of stale video memory: the rainbow. The one cube seen copied whole
+then was a later, unrelated texture reusing handle 18h.
 
-Status: open. Blocky DXT textures and checkered propellers fixed and
-measured; rainbow aircraft remain.
+Fix (`d3d_core.c`, `v9x_d3d_cube_face_top`): the walk skips only
+surfaces that are lower levels, so a cube's face tops are entered.
+
+Measured, boot 438 (HAL `B94E6608...`, the fix with the stage log):
+- every face of the first TEXBLTs is copied (`copied 1`,
+  `face-fix-texblt-faces.txt`);
+- the grabs show the B-17s in polished metal reflecting sky and ground,
+  olive wings, yellow nose and markings, no rainbow
+  (`face-fix-grab0.jpg` to `grab2.jpg`).
+
+Boot 439 (HAL `777ACD8E...`, a further log) shows each face's chain
+copied whole: 6 levels a face, for a 32x32 A8R8G8B8 cube and a 32x32
+DXT1 cube, the levels in level-major order as `v9x_vi_3d_cube_layout`
+places them (`face-fix-levels.txt`).
+
+## What is left: speckle on minified reflections
+
+Edges, engine cowlings, the nose glass and distant aircraft still
+shimmer green and purple (`face-fix-grab0.jpg`, `grab1.jpg`); the large
+flat surfaces are right. Those are the samples that take a cube's lower
+levels. `vi_3d.h` says of the cube layout that on the Oland only level
+0's faces have been read back, never a smaller level. The suspicion,
+unmeasured, is that the sampler addresses a cube's lower levels
+somewhere other than where `v9x_vi_3d_cube_layout` places them.
+
+Next: a V9XD9 row that fills every face and level of a cube with its own
+colour and reads back what the sampler returns at each forced level, for
+A8R8G8B8 and DXT1, then make the layout agree.
+
+The 4570 is left on the boot 439 measurement HAL (`777ACD8E...`); the
+measurement code is not in the tree.
+
+Status: open. Blocky DXT textures, checkered propellers and the rainbow
+aircraft fixed and measured; speckle on minified reflections remains.

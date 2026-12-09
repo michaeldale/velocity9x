@@ -7614,6 +7614,16 @@ static int v9x_d3d_cube_handle_seen(DWORD handle)
     return 0;
 }
 
+/* A cube face's top: a surface whose DDSCAPS2 names a cube face and is
+ * not a level below its face's top (MIPMAPSUBLEVEL). */
+static int v9x_d3d_cube_face_top(const V9X_DD_SURFACE_LCL *lcl)
+{
+    DWORD caps2 = v9x_d3d_surface_caps2_of(lcl);
+
+    return (caps2 & V9X_DDSCAPS2_CUBEMAP_ALLFACES) != 0ul &&
+           (caps2 & V9X_DDSCAPS2_MIPMAPSUBLEVEL) == 0ul;
+}
+
 static DWORD __stdcall V9xDdCreateSurfaceEx(
     V9X_DDHAL_CREATESURFACEEXDATA *data)
 {
@@ -7722,9 +7732,21 @@ static DWORD __stdcall V9xDdCreateSurfaceEx(
                                next->ddsCaps, v9x_d3d_surface_caps2_of(next),
                                v9x_d3d_surface_size_of(next));
             }
+            /*
+             * A mip chain's lower levels are left out; a cube's other face
+             * tops are not, though they are mip-mapped surfaces attached
+             * to a mip-mapped one, because TEXBLT finds them by handle.
+             * Left out until 2026-12-09, so a mip-mapped cube's TEXBLT
+             * filled +X alone and five faces kept whatever video memory
+             * held: 3DMark03 GT1's rainbow aircraft on the R7 250
+             * (V9XPS.LOG cube-attach: faces caps2 8200h..0A00h, no
+             * MIPMAPSUBLEVEL; docs\issues\2026-12-08-r7-250-3dmark03-
+             * gt1-garbled-textures.md).
+             */
             if (next == 0 || IsBadReadPtr(next, sizeof(*next)) ||
                 ((next->ddsCaps & V9X_DDSCAPS_MIPMAP) != 0ul &&
-                 (lcl->ddsCaps & V9X_DDSCAPS_MIPMAP) != 0ul)) {
+                 (lcl->ddsCaps & V9X_DDSCAPS_MIPMAP) != 0ul &&
+                 !v9x_d3d_cube_face_top(next))) {
                 continue;
             }
             for (seen = 0u; seen < queued; ++seen) {
