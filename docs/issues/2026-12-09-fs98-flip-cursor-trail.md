@@ -1,9 +1,12 @@
 # FS98 full screen: the pointer leaves a trail of arrows over the cockpit (HD 7570, 1.4.1)
 
-Date: 2026-12-09. Status: **open**. The flipped-page cursor now puts
-back what it covers, and V9XCURSQ reads clean on the owner's card, but
-the owner ran FS98 on that build and the trail is still there (see the
-end). The fix below removed one cause, not the one FS98 shows.
+Date: 2026-12-09. Status: **fixed in the working tree, measured by the
+agent in FS98 on the owner's card (boot 59); the owner's own FS98 check
+is owed.** The first fix (the flipped-page cursor's restore, below) was
+real but not FS98's cause: FS98 never flips. The cause is the screen
+shadow's read-back of the cursor's rectangle while exclusive mode is
+held; see "The cause FS98 shows" at the end. V9XCURSQ's 320x240 SQUARE,
+open since B6, reads CURSOR on the same build.
 
 Machine: M-P2BQPT, Roman's W9QI69A1, Radeon HD 7570 (Turks) fitted on
 2026-12-08 in place of the Ivy Bridge HD 4000, released 1.4.1 `ati`
@@ -161,10 +164,10 @@ FS98 was started by the agent (full screen as configured, 1280x960 on a
   brackets each blit of the 3D view with a cursor exclusion
   (`begin 0008 0,0,1280,527`), and FS98 draws parts of the panel with GDI
   while it holds exclusive mode (`begin 0009 199,512..541`).
-- **The pointer's moves did not reach the shadow's MoveCursor hook**
-  while FS98 ran: no `cursor` event in six seconds of moves, and the
-  cursor rectangle the shadow copies stayed at 680,240. On the plain
-  desktop the same moves log one `cursor` event each. Unexplained.
+- ~~The pointer's moves did not reach the shadow's MoveCursor hook.~~
+  Wrong: `v9xctl exec` returns before the program runs, so those moves
+  landed before `/watch` began. With `/watch` writing a start marker and
+  the moves waiting for it, each move logs its `cursor` event.
 - The agent's screenshot is GDI's view (the shadow) while exclusive mode
   is held: black sky, a stale 640-wide copy of the scene top left, and
   stale arrows on the panel (`fs98-boot55/agent-shot-gdi-view.png`),
@@ -177,7 +180,102 @@ the moves bypass the hook, are not measured yet. During the `/watch`
 runs FS98 presented about once a second (it may pause when another
 program starts), so those logs are of a slowed FS98.
 
+## The cause FS98 shows (boots 56 to 59)
+
+### Tools
+
+V9XCURSQ, run beside FS98 by the agent:
+
+- `/dump` reads the frame buffer and the shadow through the shared
+  block's flat addresses, counts panel pixels that differ, and writes a
+  720x420 box of each as PPM (`/dumpsky` takes the box from the top). It
+  is what the monitor shows; the agent's screenshot is GDI's view.
+- `/watch` polls the shadow's event log for 15 s at time-critical
+  priority and keeps the events around each SetCursor and MoveCursor in
+  memory, written to `V9XCSQW.LOG` at the end. It also checksums the
+  32x32 cell at 420,700 (the turn coordinator, which shows a tooltip) in
+  the frame buffer and the shadow on every poll. An earlier version wrote
+  its 900 lines into `V9XCURSQ.INI`; the file passed 52 KB and the next
+  profile write faulted in KRNL386 (Win9x profile files stop at 64 KB),
+  leaving a fault dialog and an unkillable process until a `reset`.
+
+### What happens
+
+FS98 holds exclusive mode (`ShadowHold=1`), renders off screen and blits
+to the primary, about 450 cursor exclusions a second, each over rows
+0-527; it draws its gauges and tooltips through GDI. While exclusive mode
+is held the HAL does not keep the shadow in step, so shadow16.c reads the
+cursor's rectangle back from the frame buffer before the DIB Engine saves
+what is under the cursor (B6). The DIB Engine lifts the cursor in the
+shadow only; the copy out comes at the end of the bracket, or at
+CheckCursor. Any read-back in between takes the cursor still on the
+frame buffer for background, the DIB Engine saves that, and the next move
+puts the pointer back for good. Three paths did it, each found and
+measured in turn:
+
+1. **Exclusions** (`begin 0008`). The lift reached the frame buffer only
+   at the end; the end's read-back came first. Fix: copy the lifted
+   rectangle out right after the DIB Engine's deBeginAccess
+   (`v9x_shadow_copy_lift_if`). Boot 57: the pointer left at 640,480 (in
+   the exclusion's rows) went, the three panel spots stayed.
+2. **Drawing brackets** (`begin 0009`, FS98's tooltips and gauges under
+   the pointer): the same, the DIB Engine redrawing at CheckCursor. Fix:
+   the outermost drawing bracket reads the cursor's rectangle back and
+   copies the lift out the same way. Boot 58: one spot of three, then two
+   of three, still left a pointer; three rests on bare panel (no tooltip)
+   left none.
+3. **A flag that outlived its nest.** The cell checksum pinned it: on
+   boot 58 the cell went frame buffer != shadow at 6989 ms, in a drawing
+   bracket that skipped the read-back, and the next bracket baked the
+   pointer (`V9XCSQW-cell-bake.LOG`). The DIB Engine brackets an empty
+   rectangle (0,0,0,0) around its own SetCursor; `v9x_shadow_drew` was set
+   at its begin and cleared only at an end with something pending, so it
+   stayed set into the next bracket, which then skipped both. Fix: the
+   outermost end clears it whatever is pending.
+
+### Measured
+
+Each fix installed by `run-release-checks.ps1 -Machine turks7570p2`
+(8 of 8 files hashed; V9XD32 default and `/bpp16`, V9XGLP, V9XGLIDP,
+V9XWPRS and V9XFBCMP pass, V9XR3DP complete, every time). The pointer
+rested 2-2.5 s at panel spots with tooltips, then left:
+
+| Boot | Build | Pointers left behind |
+|---|---|---|
+| 56 | ba498be1 (no shadow change) | 4 of 4, and the start position |
+| 57 | fix 1 | 3 of 3 panel spots; start position clean |
+| 58 | fixes 1-2 | 1 of 3, then 2 of 3 |
+| 59 | fixes 1-3 | 0 of 2 visits to 420,700, 0 of 7 tooltip rests (1.8 s each) |
+
+Boot 59 cell checksum: `55F43982` before the first visit, the same after
+both. With the menu up (Alt), seven rests over the sky left nothing
+(`dump-sky-menu-up-after-sweep.png`). V9XCURSQ on boot 59, FS98 closed:
+Result=PASS, the first on this card; Case320Flip reads CURSOR (684 near)
+where every earlier run read SQUARE (1376 on boot 54); every other case
+unchanged.
+
+### Not settled
+
+- Once on boot 59, with the menu up after the probe had started, the
+  frame buffer above the panel held the shadow's stale picture (black,
+  and FS98's 640-wide startup window), with the cursor cells along the
+  pointer's path showing the real sky
+  (`dump-sky-menu-up-black-once.png`). That matches the owner's menu-up
+  screenshot. The next try with the menu up, logged with nothing lost,
+  showed no large copy over the sky and FS98 kept drawing it. Not
+  reproduced, cause unknown.
+- Each move injected by the agent is followed by a one-pixel GDI bracket
+  at (423, x) that copies one stale shadow pixel out: dark dots in the
+  sky. Probably the agent's input path; not seen from a real mouse, not
+  measured.
+- Cost: two 32x32 transfers per bracket while exclusive mode is held
+  (about 450 a second in FS98). Not timed.
+- Other families with the shadow (vbe, the ati Evergreen, VI and CIK
+  rows) run the same code; measured on Turks only.
+- The owner's own check in FS98.
+
 Evidence: [`../probe/fs98-flip-cursor-trail-turks-2026-12-09/`](../probe/fs98-flip-cursor-trail-turks-2026-12-09/)
 (`before-1.4.1`, `after-fix` the first build, `after-fix-2` the second,
 `release` and `release-2` the release-check runs with their generated
-summaries).
+summaries; `fs98-boot54` to `fs98-boot59-fix3` the FS98 runs,
+`release-3` to `release-5` the installs of the shadow fixes).

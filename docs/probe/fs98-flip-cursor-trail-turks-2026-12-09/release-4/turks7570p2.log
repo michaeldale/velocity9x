@@ -1,0 +1,14 @@
+[+0:04] agent 0.20.1, boot 57, desktop True
+[+0:29] display card present: 1002:675D
+[+0:29] the list gives no PciId for turks7570p2; card not compared
+[+2:11] staged 8 files; resetting (reset)
+[+2:58] reset: boot 57 -> 58
+[+3:28] installed: 8 of 8
+[+4:23] probes in place: sent 7 of 7
+[+4:57] V9XD32 default exit=0
+[+5:13] V9XD32 bpp16 exit=0
+[+5:25] V9XGLP.EXE exit=0
+[+5:36] V9XGLIDP.EXE exit=0
+[+5:43] V9XR3DP.EXE exit=0
+[+5:50] V9XWPRS.EXE exit=0
+[+5:57] V9XFBCMP.EXE exit=0

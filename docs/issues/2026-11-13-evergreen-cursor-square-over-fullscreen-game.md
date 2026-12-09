@@ -90,3 +90,10 @@ Status: open. Left for 1.1 (Michael, 2026-11-26): B6 is closed for
 1.0 with 640x480 fixed, and the README names the 320x240 square as a
 known issue. First step for 1.1: run V9XCURSQ with 640x480 first, to
 separate the mode from the probe's case order.
+
+2026-12-09: V9XCURSQ reads CURSOR at 320x240 for the first time
+(Case320Flip, 684 near; 1376 SQUARE on boot 54), on the HD 7570 with
+the shadow fix for FS98's pointer trail
+([issue](2026-12-09-fs98-flip-cursor-trail.md)): the shadow no longer
+reads a cursor the DIB Engine has lifted back as background while
+exclusive mode is held. One run on Turks; not run on an Evergreen card.

@@ -265,14 +265,58 @@ static void v9x_csq_peek(void)
     v9x_csq_log("PeekLog");
 }
 
-/* /watch: the shadow's events for six seconds while another program runs
- * in front, polled every 5 ms so the 128-entry ring is not lapped. Events
- * wholly below V9X_CSQ_WATCH_SKIP_TOP (a taskbar redrawn every frame on the
- * owner's machine) are counted, not written. */
-#define V9X_CSQ_WATCH_MS 6000ul
-#define V9X_CSQ_WATCH_LINES 900ul
+/* /watch: the shadow's events for fifteen seconds while another program
+ * runs in front, polled every 5 ms so the 128-entry ring is not lapped, and
+ * kept in memory until the end: writing each one as it came lost events
+ * while a tooltip slid in. Events wholly below V9X_CSQ_WATCH_SKIP_TOP (a
+ * taskbar redrawn every frame on the owner's machine) are counted, not
+ * kept. Written to V9XCSQW.LOG, one line each. */
+#define V9X_CSQ_WATCH_MS 15000ul
+#define V9X_CSQ_WATCH_LOG "C:\\V9XDIAG\\V9XCSQW.LOG"
+/* Written once the watch has begun, so a caller can wait for it before
+ * moving the pointer: v9xctl's exec returns before the program runs. */
+#define V9X_CSQ_WATCH_STARTED "C:\\V9XDIAG\\V9XCSQW.TXT"
+#define V9X_CSQ_WATCH_LINES 20000ul
+
+static struct v9x_shadow_event v9x_csq_watch_events[V9X_CSQ_WATCH_LINES];
+static DWORD v9x_csq_watch_ticks[V9X_CSQ_WATCH_LINES];
+static DWORD v9x_csq_watch_gaps[V9X_CSQ_WATCH_LINES];
 #define V9X_CSQ_WATCH_SKIP_TOP 930
-#define V9X_CSQ_WATCH_RECENT 8ul
+#define V9X_CSQ_WATCH_BEFORE 1500ul
+#define V9X_CSQ_WATCH_AFTER 1500ul
+
+/* The cell /watch samples: the 32x32 at 420,700 (FS98's turn coordinator,
+ * which shows a tooltip), in the frame buffer (which 0) or the shadow
+ * (1), as a checksum. Not an event kind the driver logs. */
+#define V9X_CSQ_WATCH_CELL 20u
+#define V9X_CSQ_CELL_X 420ul
+#define V9X_CSQ_CELL_Y 700ul
+#define V9X_CSQ_CELL_SIDE 32ul
+
+static DWORD v9x_csq_cell_sum(const V9X_DD_SHARED *shared, DWORD which)
+{
+    const BYTE *base = which == 0ul ? (const BYTE *)shared->fb.linear_base
+                                    : (const BYTE *)shared->shadow_linear;
+    DWORD bytes = shared->fb.bits_per_pixel / 8ul;
+    DWORD sum = 0ul;
+    DWORD x;
+    DWORD y;
+
+    if (base == 0 || bytes == 0ul ||
+        shared->fb.width < V9X_CSQ_CELL_X + V9X_CSQ_CELL_SIDE ||
+        shared->fb.height < V9X_CSQ_CELL_Y + V9X_CSQ_CELL_SIDE) {
+        return 0ul;
+    }
+    for (y = 0ul; y < V9X_CSQ_CELL_SIDE; ++y) {
+        const BYTE *row = base + (V9X_CSQ_CELL_Y + y) * shared->fb.pitch +
+                          V9X_CSQ_CELL_X * bytes;
+
+        for (x = 0ul; x < V9X_CSQ_CELL_SIDE * bytes; ++x) {
+            sum = (sum << 5 | sum >> 27) ^ row[x];
+        }
+    }
+    return sum;
+}
 
 static void v9x_csq_watch(void)
 {
@@ -289,79 +333,298 @@ static void v9x_csq_watch(void)
     DWORD lost = 0ul;
     DWORD repeats = 0ul;
     DWORD recent_next = 0ul;
-    struct v9x_shadow_event recent[V9X_CSQ_WATCH_RECENT];
-    char key[16];
-    char value[64];
+    DWORD gap = 0ul;
+    DWORD hold_before;
+    DWORD index;
+    struct v9x_shadow_event recent[V9X_CSQ_WATCH_BEFORE];
+    DWORD keep = 0ul;
+    DWORD sums[2];
+    DWORD which;
+    HANDLE log;
+    DWORD wrote;
+    char value[80];
 
+    /* Nothing of this goes to V9XCURSQ.INI: an earlier /watch wrote 900
+     * keys there, the file passed 52 KB, and the next profile write faulted
+     * in KRNL386 (Windows 9x profile files stop at 64 KB). */
     v9x_csq_zero(recent, sizeof(recent));
-    WritePrivateProfileStringA("Watch", 0, 0, V9X_CSQ_PATH);
     shared = v9x_csq_shared();
     if (shared == 0) {
-        v9x_csq_text("Watch", "Taken", "no");
         return;
     }
-    v9x_csq_uint("Watch", "ShadowHold", shared->shadow_hold);
+    hold_before = shared->shadow_hold;
+    sums[0] = 0ul;
+    sums[1] = 0ul;
+    /* Above the program in front, so a burst of its GDI calls (a menu
+     * opening) does not lap the ring between two polls. */
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
     start = GetTickCount();
     seen = shared->shadow_log_count;
+    {
+        HANDLE file = CreateFileA(V9X_CSQ_WATCH_STARTED, GENERIC_WRITE, 0, 0,
+                                  CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+        DWORD wrote;
+
+        if (file != INVALID_HANDLE_VALUE) {
+            WriteFile(file, "started\r\n", 9u, &wrote, 0);
+            CloseHandle(file);
+        }
+    }
     while (GetTickCount() - start < V9X_CSQ_WATCH_MS &&
            written < V9X_CSQ_WATCH_LINES) {
         now = shared->shadow_log_count;
         if (now - seen > V9X_SHADOW_LOG_EVENTS) {
             lost += now - seen - V9X_SHADOW_LOG_EVENTS;
+            gap += now - seen - V9X_SHADOW_LOG_EVENTS;
             seen = now - V9X_SHADOW_LOG_EVENTS;
         }
         for (; seen != now && written < V9X_CSQ_WATCH_LINES; ++seen) {
             const struct v9x_shadow_event *event =
                 &shared->shadow_log[seen & (V9X_SHADOW_LOG_EVENTS - 1u)];
-            const char *name = event->kind < sizeof(names) / sizeof(names[0]) ?
-                               names[event->kind] : "?";
 
             if (event->kind != 7u && event->rect.top >= V9X_CSQ_WATCH_SKIP_TOP) {
                 ++skipped;
                 continue;
             }
-            /* A program presenting every frame repeats the same few events;
-             * one already among the last eight written is counted only. */
-            {
-                DWORD back;
-                int repeat = 0;
+            /* A program presenting every frame repeats the same few events
+             * hundreds of times a second (FS98: an exclusion each blit).
+             * Kept: the V9X_CSQ_WATCH_BEFORE events before each cursor call
+             * (SetCursor, MoveCursor) and V9X_CSQ_WATCH_AFTER after it;
+             * everything else is counted only. */
+            if (event->kind == 7u) {
+                DWORD back = recent_next > V9X_CSQ_WATCH_BEFORE ?
+                             recent_next - V9X_CSQ_WATCH_BEFORE : 0ul;
 
-                for (back = 0ul; back < V9X_CSQ_WATCH_RECENT; ++back) {
-                    const struct v9x_shadow_event *old = &recent[back];
-
-                    if (old->kind == event->kind &&
-                        old->detail == event->detail &&
-                        old->rect.left == event->rect.left &&
-                        old->rect.top == event->rect.top &&
-                        old->rect.right == event->rect.right &&
-                        old->rect.bottom == event->rect.bottom) {
-                        repeat = 1;
-                        break;
-                    }
+                if (written != 0ul) {
+                    gap += 1ul;
                 }
-                if (repeat) {
-                    ++repeats;
-                    continue;
+                for (; back < recent_next &&
+                       written < V9X_CSQ_WATCH_LINES; ++back) {
+                    v9x_csq_watch_events[written] =
+                        recent[back % V9X_CSQ_WATCH_BEFORE];
+                    v9x_csq_watch_ticks[written] = GetTickCount() - start;
+                    v9x_csq_watch_gaps[written] = gap;
+                    gap = 0ul;
+                    ++written;
                 }
-                recent[recent_next % V9X_CSQ_WATCH_RECENT] = *event;
-                ++recent_next;
+                recent_next = 0ul;
+                keep = V9X_CSQ_WATCH_AFTER;
             }
-            wsprintfA(key, "W%lu", written);
-            wsprintfA(value, "%lu %s %04X %d,%d,%d,%d",
-                      GetTickCount() - start, name,
-                      (unsigned int)event->detail, (int)event->rect.left,
-                      (int)event->rect.top, (int)event->rect.right,
-                      (int)event->rect.bottom);
-            v9x_csq_text("Watch", key, value);
+            if (keep == 0ul) {
+                recent[recent_next % V9X_CSQ_WATCH_BEFORE] = *event;
+                ++recent_next;
+                ++repeats;
+                continue;
+            }
+            --keep;
+            v9x_csq_watch_events[written] = *event;
+            v9x_csq_watch_ticks[written] = GetTickCount() - start;
+            v9x_csq_watch_gaps[written] = gap;
+            gap = 0ul;
             ++written;
         }
-        Sleep(5u);
+
+        /* The sampled cell, frame buffer then shadow: a line whenever
+         * either changes, so its state can be set against the events. */
+        for (which = 0ul; which < 2ul && written < V9X_CSQ_WATCH_LINES;
+             ++which) {
+            DWORD sum = v9x_csq_cell_sum(shared, which);
+
+            if (sum == sums[which]) {
+                continue;
+            }
+            sums[which] = sum;
+            v9x_csq_zero(&v9x_csq_watch_events[written],
+                         sizeof(v9x_csq_watch_events[written]));
+            v9x_csq_watch_events[written].kind = V9X_CSQ_WATCH_CELL;
+            v9x_csq_watch_events[written].detail = (WORD)which;
+            v9x_csq_watch_events[written].rect.left = (v9x_s16)(sum >> 16);
+            v9x_csq_watch_events[written].rect.top = (v9x_s16)sum;
+            v9x_csq_watch_ticks[written] = GetTickCount() - start;
+            v9x_csq_watch_gaps[written] = 0ul;
+            ++written;
+        }
+        Sleep(1u);
     }
-    v9x_csq_uint("Watch", "Written", written);
-    v9x_csq_uint("Watch", "Skipped", skipped);
-    v9x_csq_uint("Watch", "Lost", lost);
-    v9x_csq_uint("Watch", "Repeats", repeats);
-    v9x_csq_uint("Watch", "ShadowHoldAfter", shared->shadow_hold);
+
+    log = CreateFileA(V9X_CSQ_WATCH_LOG, GENERIC_WRITE, 0, 0, CREATE_ALWAYS,
+                      FILE_ATTRIBUTE_NORMAL, 0);
+    if (log != INVALID_HANDLE_VALUE) {
+        wsprintfA(value,
+                  "build %s hold %lu..%lu kept %lu skipped %lu lost %lu "
+                  "repeats %lu\r\n",
+                  V9X_BUILD_ID, hold_before, shared->shadow_hold, written,
+                  skipped, lost, repeats);
+        WriteFile(log, value, (DWORD)lstrlenA(value), &wrote, 0);
+    }
+    for (index = 0ul; index < written && log != INVALID_HANDLE_VALUE;
+         ++index) {
+        const struct v9x_shadow_event *event = &v9x_csq_watch_events[index];
+        const char *name = event->kind < sizeof(names) / sizeof(names[0]) ?
+                           names[event->kind] : "?";
+
+        if (v9x_csq_watch_gaps[index] != 0ul) {
+            wsprintfA(value, "-- lost %lu\r\n", v9x_csq_watch_gaps[index]);
+            WriteFile(log, value, (DWORD)lstrlenA(value), &wrote, 0);
+        }
+        if (event->kind == V9X_CSQ_WATCH_CELL) {
+            wsprintfA(value, "%lu CELL %s %04X%04X\r\n",
+                      v9x_csq_watch_ticks[index],
+                      event->detail == 0u ? "fb" : "shadow",
+                      (unsigned int)(WORD)event->rect.left,
+                      (unsigned int)(WORD)event->rect.top);
+            WriteFile(log, value, (DWORD)lstrlenA(value), &wrote, 0);
+            continue;
+        }
+        wsprintfA(value, "%lu %s %04X %d,%d,%d,%d\r\n",
+                  v9x_csq_watch_ticks[index], name,
+                  (unsigned int)event->detail, (int)event->rect.left,
+                  (int)event->rect.top, (int)event->rect.right,
+                  (int)event->rect.bottom);
+        WriteFile(log, value, (DWORD)lstrlenA(value), &wrote, 0);
+    }
+    if (log != INVALID_HANDLE_VALUE) {
+        CloseHandle(log);
+    }
+}
+
+/*
+ * /dump: the frame buffer and the screen shadow side by side while another
+ * program holds the screen. Both are read through the flat addresses in
+ * the shared block (the frame buffer's mapping and the shadow's are in the
+ * shared arena, valid in every process). Counts the pixels that differ
+ * below V9X_CSQ_DUMP_SPLIT (the panel under FS98's 3D view) and writes one
+ * box of both, full size, as V9XCSQF.PPM (frame buffer) and V9XCSQS.PPM
+ * (shadow). 32 and 16 bpp (5:6:5).
+ */
+#define V9X_CSQ_DUMP_LEFT 0ul
+#define V9X_CSQ_DUMP_PANEL_TOP 480ul
+/* /dumpsky: the same box from the top, the sky under FS98's menu. */
+static DWORD v9x_csq_dump_top = V9X_CSQ_DUMP_PANEL_TOP;
+#define V9X_CSQ_DUMP_WIDTH 720ul
+#define V9X_CSQ_DUMP_HEIGHT 420ul
+#define V9X_CSQ_DUMP_SPLIT 528ul
+
+static DWORD v9x_csq_dump_pixel(const BYTE *base, DWORD pitch, DWORD bpp,
+                                DWORD x, DWORD y)
+{
+    const BYTE *at = base + y * pitch + x * (bpp / 8ul);
+
+    if (bpp == 32ul) {
+        return *(const DWORD *)at & 0x00ffffffUL;
+    }
+    {
+        DWORD v = *(const WORD *)at;
+
+        return ((v >> 11) & 31ul) << 19 | ((v >> 5) & 63ul) << 10 |
+               (v & 31ul) << 3;
+    }
+}
+
+static void v9x_csq_dump_ppm(const char *path, const BYTE *base, DWORD pitch,
+                             DWORD bpp)
+{
+    static BYTE row[V9X_CSQ_DUMP_WIDTH * 3ul];
+    HANDLE file;
+    DWORD wrote;
+    DWORD x;
+    DWORD y;
+    char header[32];
+
+    file = CreateFileA(path, GENERIC_WRITE, 0, 0, CREATE_ALWAYS,
+                       FILE_ATTRIBUTE_NORMAL, 0);
+    if (file == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    wsprintfA(header, "P6\n%lu %lu\n255\n", V9X_CSQ_DUMP_WIDTH,
+              V9X_CSQ_DUMP_HEIGHT);
+    WriteFile(file, header, (DWORD)lstrlenA(header), &wrote, 0);
+    for (y = 0ul; y < V9X_CSQ_DUMP_HEIGHT; ++y) {
+        for (x = 0ul; x < V9X_CSQ_DUMP_WIDTH; ++x) {
+            DWORD rgb = v9x_csq_dump_pixel(base, pitch, bpp,
+                                           V9X_CSQ_DUMP_LEFT + x,
+                                           v9x_csq_dump_top + y);
+
+            row[x * 3ul] = (BYTE)(rgb >> 16);
+            row[x * 3ul + 1ul] = (BYTE)(rgb >> 8);
+            row[x * 3ul + 2ul] = (BYTE)rgb;
+        }
+        WriteFile(file, row, sizeof(row), &wrote, 0);
+    }
+    CloseHandle(file);
+}
+
+static void v9x_csq_dump(void)
+{
+    const V9X_DD_SHARED *shared;
+    const BYTE *fb;
+    const BYTE *shadow;
+    DWORD pitch;
+    DWORD bpp;
+    DWORD width;
+    DWORD height;
+    DWORD x;
+    DWORD y;
+    DWORD differ = 0ul;
+    DWORD left = 0xffffffffUL;
+    DWORD top = 0xffffffffUL;
+    DWORD right = 0ul;
+    DWORD bottom = 0ul;
+    char text[48];
+
+    WritePrivateProfileStringA("Dump", 0, 0, V9X_CSQ_PATH);
+    shared = v9x_csq_shared();
+    if (shared == 0) {
+        v9x_csq_text("Dump", "Taken", "no");
+        return;
+    }
+    fb = (const BYTE *)shared->fb.linear_base;
+    shadow = (const BYTE *)shared->shadow_linear;
+    pitch = shared->fb.pitch;
+    bpp = shared->fb.bits_per_pixel;
+    width = shared->fb.width;
+    height = shared->fb.height;
+    v9x_csq_uint("Dump", "ShadowHold", shared->shadow_hold);
+    v9x_csq_uint("Dump", "Bpp", bpp);
+    v9x_csq_uint("Dump", "Width", width);
+    v9x_csq_uint("Dump", "Height", height);
+    if (fb == 0 || shadow == 0 || (bpp != 32ul && bpp != 16ul) ||
+        width < V9X_CSQ_DUMP_LEFT + V9X_CSQ_DUMP_WIDTH ||
+        height < v9x_csq_dump_top + V9X_CSQ_DUMP_HEIGHT ||
+        IsBadReadPtr(fb, pitch * height) ||
+        IsBadReadPtr(shadow, pitch * height)) {
+        v9x_csq_text("Dump", "Result", "FAIL-ADDRESS");
+        return;
+    }
+
+    for (y = V9X_CSQ_DUMP_SPLIT; y < height; ++y) {
+        for (x = 0ul; x < width; ++x) {
+            if (v9x_csq_dump_pixel(fb, pitch, bpp, x, y) ==
+                v9x_csq_dump_pixel(shadow, pitch, bpp, x, y)) {
+                continue;
+            }
+            ++differ;
+            if (x < left) {
+                left = x;
+            }
+            if (x > right) {
+                right = x;
+            }
+            if (y < top) {
+                top = y;
+            }
+            bottom = y;
+        }
+    }
+    v9x_csq_uint("Dump", "PanelDiffer", differ);
+    if (differ != 0ul) {
+        wsprintfA(text, "%lu,%lu,%lu,%lu", left, top, right + 1ul,
+                  bottom + 1ul);
+        v9x_csq_text("Dump", "PanelDifferBox", text);
+    }
+    v9x_csq_dump_ppm("C:\\V9XDIAG\\V9XCSQF.PPM", fb, pitch, bpp);
+    v9x_csq_dump_ppm("C:\\V9XDIAG\\V9XCSQS.PPM", shadow, pitch, bpp);
+    v9x_csq_text("Dump", "Result", "DONE");
 }
 
 /* Whether the command line holds word (lower case), in any case. No C
@@ -846,6 +1109,13 @@ void __stdcall V9xCursorSquareProbeEntry(void)
     CreateDirectoryA("C:\\V9XDIAG", 0);
     if (v9x_csq_has_switch("/peek")) {
         v9x_csq_peek();
+        ExitProcess(0u);
+    }
+    if (v9x_csq_has_switch("/dump")) {
+        if (v9x_csq_has_switch("/dumpsky")) {
+            v9x_csq_dump_top = 0ul;
+        }
+        v9x_csq_dump();
         ExitProcess(0u);
     }
     if (v9x_csq_has_switch("/watch")) {

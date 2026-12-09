@@ -246,25 +246,27 @@ static void v9x_shadow_overlap_stale(const struct v9x_shadow_rect *rect)
  * cursor instead would take the pointer from games that use Windows' own.
  *
  * Not while a drawing bracket is open: its drawing is in the shadow only,
- * and a read-back would undo it. Interrupt time; reads the bus.
+ * and a read-back would undo it. Interrupt time; reads the bus. Returns
+ * whether it read anything back.
  */
-static void v9x_shadow_fetch_cursor_if_held(const struct v9x_shadow_rect *rect)
+static WORD v9x_shadow_fetch_cursor_if_held(const struct v9x_shadow_rect *rect)
 {
     struct v9x_shadow_dirty one;
 
     if (v9x_shadow_hold == 0 || *v9x_shadow_hold == 0ul ||
         v9x_shadow_drew != V9X_FALSE) {
-        return;
+        return V9X_FALSE;
     }
     /* Clipped to the screen, as a copy of the cursor is. */
     v9x_shadow_dirty_clear(&one);
     v9x_shadow_dirty_add_rect(&one, rect, v9x_shadow_width,
                               v9x_shadow_height);
     if (one.pending == V9X_FALSE) {
-        return;
+        return V9X_FALSE;
     }
     v9x_shadow_note(V9X_SHADOW_EVENT_OVERLAP, 1u, &one.rect);
     v9x_shadow_fetch(&one.rect);
+    return V9X_TRUE;
 }
 
 static void v9x_shadow_copy(const struct v9x_shadow_rect *rect)
@@ -457,6 +459,50 @@ static void v9x_flip_cursor_note_position(WORD x, WORD y)
     v9x_flip_cursor_bump();
 }
 
+/* v9x_shadow_fetch_cursor_if_held for the cursor where it is now. */
+static WORD v9x_shadow_fetch_cursor_if_held_now(void)
+{
+    struct v9x_shadow_rect cursor;
+
+    v9x_shadow_cursor_rect(v9x_cursor_x, v9x_cursor_y, v9x_cursor_hot_x,
+                           v9x_cursor_hot_y, v9x_cursor_width,
+                           v9x_cursor_height, &cursor);
+    return v9x_shadow_fetch_cursor_if_held(&cursor);
+}
+
+/*
+ * Just after the DIB Engine's deBeginAccess, when the cursor's rectangle
+ * was read back for it (held): copy that rectangle out, so the cursor the
+ * DIB Engine has just lifted leaves the frame buffer too.
+ *
+ * While exclusive mode is held, every later read-back of the cursor's
+ * rectangle (at the end of an exclusion, at CheckCursor, at a move) takes
+ * the frame buffer for the truth, and the DIB Engine saves what is under
+ * the cursor from it. Its lift is in the shadow only until a copy out, so
+ * wherever the program's own drawing misses that rectangle the frame
+ * buffer still shows the cursor, the read-back takes it for background,
+ * and the next move puts it back for good. On the HD 7570 that left a
+ * pointer wherever it rested in FS98
+ * (docs\issues\2026-12-09-fs98-flip-cursor-trail.md). With the lift copied
+ * out now, the frame buffer is without the cursor until the DIB Engine
+ * draws it again, as a software cursor on the screen would be. A cursor
+ * the DIB Engine did not lift is copied out as it was read back: no
+ * change.
+ */
+static void v9x_shadow_copy_lift_if(WORD held)
+{
+    struct v9x_shadow_rect cursor;
+
+    if (held == V9X_FALSE) {
+        return;
+    }
+    v9x_shadow_cursor_rect(v9x_cursor_x, v9x_cursor_y, v9x_cursor_hot_x,
+                           v9x_cursor_hot_y, v9x_cursor_width,
+                           v9x_cursor_height, &cursor);
+    v9x_shadow_note(V9X_SHADOW_EVENT_COPY, 3u, &cursor);
+    v9x_shadow_copy_alone(&cursor);
+}
+
 static WORD v9x_shadow_begin_access(void FAR *device,
                                      WORD left, WORD top,
                                      WORD right, WORD bottom,
@@ -464,6 +510,8 @@ static WORD v9x_shadow_begin_access(void FAR *device,
 {
     struct v9x_shadow_dirty access;
     struct v9x_shadow_rect cursor;
+    WORD held;
+    WORD result;
 
     if (v9x_shadow_on != V9X_FALSE) {
         v9x_shadow_note_sides(V9X_SHADOW_EVENT_BEGIN, flags, (v9x_s16)left,
@@ -482,13 +530,25 @@ static WORD v9x_shadow_begin_access(void FAR *device,
                                v9x_cursor_hot_y, v9x_cursor_width,
                                v9x_cursor_height, &cursor);
         v9x_shadow_overlap_stale(&cursor);
-        v9x_shadow_fetch_cursor_if_held(&cursor);
+        held = v9x_shadow_fetch_cursor_if_held(&cursor);
         v9x_shadow_dirty_add_rect(&v9x_shadow_pending, &cursor,
                                   v9x_shadow_width, v9x_shadow_height);
         ++v9x_shadow_pending.depth;
-        return V9xDibBeginAccessRect(device, left, top, right, bottom, flags);
+        result = V9xDibBeginAccessRect(device, left, top, right, bottom,
+                                       flags);
+        v9x_shadow_copy_lift_if(held);
+        return result;
     }
     if (v9x_shadow_on != V9X_FALSE) {
+        /* The outermost drawing bracket while exclusive mode is held: the
+         * same rule as the exclusion above, for the same reason. The DIB
+         * Engine lifts the cursor here in the shadow only and draws it
+         * again later, at CheckCursor, whose read-back would otherwise take
+         * the cursor still on the frame buffer for background. On the HD
+         * 7570 FS98's tooltips and gauges, drawn through GDI under the
+         * pointer, left a whole pointer at every place it rested. Read
+         * before v9x_shadow_drew is set, which stops any read-back. */
+        held = v9x_shadow_fetch_cursor_if_held_now();
         /* Before the DIB Engine lifts the cursor or reads anything: what an
          * engine left stale under this access comes back first. */
         v9x_shadow_drew = V9X_TRUE;
@@ -508,6 +568,10 @@ static WORD v9x_shadow_begin_access(void FAR *device,
                                         &v9x_shadow_bound : 0,
                                     v9x_shadow_width, v9x_shadow_height);
         ++v9x_shadow_pending.depth;
+        result = V9xDibBeginAccessRect(device, left, top, right, bottom,
+                                       flags);
+        v9x_shadow_copy_lift_if(held);
+        return result;
     }
     return V9xDibBeginAccessRect(device, left, top, right, bottom, flags);
 }
@@ -567,6 +631,15 @@ static WORD v9x_shadow_end_access(void FAR *device, WORD flags)
             v9x_shadow_dirty_clear(&v9x_shadow_pending);
             v9x_shadow_drew = V9X_FALSE;
         }
+    } else if (v9x_shadow_pending.depth == 0u) {
+        /* The outermost end of a nest that drew nothing on screen: the
+         * DIB Engine brackets an empty rectangle (0,0,0,0) around its own
+         * SetCursor. Left set, the flag outlived the nest, and the next
+         * bracket skipped the read-back and the lift's copy out
+         * (v9x_shadow_copy_lift_if): FS98's tooltips on the HD 7570 still
+         * left a pointer about every other time
+         * (docs\issues\2026-12-09-fs98-flip-cursor-trail.md). */
+        v9x_shadow_drew = V9X_FALSE;
     }
     return result;
 }
