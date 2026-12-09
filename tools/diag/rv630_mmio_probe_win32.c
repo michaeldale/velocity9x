@@ -157,6 +157,16 @@ static const struct v9x_rvmm_register v9x_global[] = {
     { 0x0338ul, "D2VGA_CONTROL" },
     { 0x0e50ul, "SRBM_STATUS" },
     { 0x0e60ul, "SRBM_SOFT_RESET" },
+    /* The RS880's engine clock, as Linux rs780_dpm_get_current_sclk
+     * reads it: reference * FVTHROT_STATUS_REG0[11:0] / ((REF_DIV + 1) *
+     * (HILEN + 1 + LOLEN + 1)) (rs780d.h). */
+    { 0x0600ul, "CG_SPLL_FUNC_CNTL" },
+    { 0x3040ul, "FVTHROT_FBDIV_REG0" },
+    { 0x3044ul, "FVTHROT_FBDIV_REG1" },
+    { 0x3048ul, "FVTHROT_FBDIV_REG2" },
+    { 0x3074ul, "FVTHROT_STATUS_REG0" },
+    { 0x3078ul, "FVTHROT_STATUS_REG1" },
+    { 0x307cul, "FVTHROT_STATUS_REG2" },
     { 0x1400ul, "VM_L2_CNTL" },
     { 0x1404ul, "VM_L2_CNTL2" },
     { 0x1408ul, "VM_L2_CNTL3" },

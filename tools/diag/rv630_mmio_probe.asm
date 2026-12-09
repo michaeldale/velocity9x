@@ -94,6 +94,8 @@ RVWindows label dword
     dd 0300h, 0340h     ; VGA_RENDER_CONTROL, VGA memory base, D1/D2 VGA control
     dd 0e50h, 0e54h     ; SRBM_STATUS
     dd 0e60h, 0e64h     ; SRBM_SOFT_RESET
+    dd 0600h, 0604h     ; CG_SPLL_FUNC_CNTL (rs780d.h, the RS880 engine clock)
+    dd 3040h, 3080h     ; FVTHROT_* (rs780d.h): the RS880's current SPLL feedback divider
     dd 1400h, 1414h     ; VM_L2_CNTL .. VM_CONTEXT0_CNTL
     dd 2004h, 2008h     ; CHMAP
     dd 2180h, 21a0h     ; MC_VM_FB_LOCATION, MC_VM_AGP_*, system aperture, L1 TLB
@@ -127,7 +129,7 @@ RVWindows label dword
     dd 6c00h, 6c28h
     dd 6cc0h, 6cdch     ; DC_LUTB_*
     dd 6d20h, 6de0h
-RV_WINDOW_COUNT         equ 34
+RV_WINDOW_COUNT         equ 36
 
 RVResult label dword
     dd RV_MAGIC                 ; 00 magic
