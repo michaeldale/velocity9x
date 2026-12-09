@@ -171,6 +171,12 @@ static unsigned long v9x_cedar_map_value;
                                 V9X_DD_ENGINE_CAP_FLIP | \
                                 V9X_DD_ENGINE_CAP_D3D | \
                                 V9X_DD_ENGINE_CAP_R6_RV610)
+/* The Mobility HD 4200 (RS880M): the RV610's DMA engine and D1 flips. No
+ * Direct3D yet: its CP takes the RS780's microcode, which the tree does
+ * not carry (docs\plans\ati-rs880-hd4200.md). */
+#define V9X_RS880_CLAIMED_CAPS (V9X_DD_ENGINE_CAP_SOLID_FILL | \
+                                V9X_DD_ENGINE_CAP_SCREEN_COPY | \
+                                V9X_DD_ENGINE_CAP_FLIP)
 
 static void v9x_evergreen_fill_engine(unsigned long claimed_type,
                                       unsigned long claimed_caps,
@@ -316,6 +322,7 @@ static void v9x_trinity_fill_engine(unsigned long framebuffer_linear_base,
  * (eng_r6.c). One hook for both chips, picking the caps by the active row:
  * a second hook of its own put the family's _TEXT 13 bytes over budget. */
 extern const V9X_HW16_DEVICE v9x_r600_rv610_device;
+extern const V9X_HW16_DEVICE v9x_r600_rs880_device;
 
 static void v9x_rv630_fill_engine(unsigned long framebuffer_linear_base,
                                   unsigned long *control_linear_base,
@@ -326,11 +333,14 @@ static void v9x_rv630_fill_engine(unsigned long framebuffer_linear_base,
                                   unsigned long *ring_linear_base,
                                   unsigned long *ring_bytes)
 {
+    const V9X_HW16_DEVICE *device = v9x_hw16_active_device();
+
     (void)framebuffer_linear_base;
     v9x_evergreen_fill_engine(V9X_DD_ENGINE_TYPE_ATI_R600,
-                              v9x_hw16_active_device() ==
-                                      &v9x_r600_rv610_device ?
+                              device == &v9x_r600_rv610_device ?
                                   V9X_RV610_CLAIMED_CAPS :
+                              device == &v9x_r600_rs880_device ?
+                                  V9X_RS880_CLAIMED_CAPS :
                                   V9X_RV630_CLAIMED_CAPS,
                               control_linear_base,
                               mapped_aperture_bytes, engine_type,
@@ -575,6 +585,31 @@ const V9X_HW16_DEVICE v9x_r600_rv610_device = {
     "vbe-lfb",
     "directdraw-fill-copy",
     "hardware-r600-cp",
+    0,
+    v9x_rv630_fill_engine,  /* the R6xx hook: caps by row */
+    0u,                     /* framebuffer_bar: BAR0 */
+    0u,                     /* packed_pitch */
+    V9X_CEDAR_MAP_BYTES,
+    0,                      /* engine_reserve_offset */
+    0u,                     /* write_combine: Stage A */
+    0,                      /* write_combine_fallback */
+    V9X_HW16_SCREEN_SHADOW
+};
+
+/* Not static, for the same audit. The RV610's row with the RS880M's id: a
+ * 256 MiB carve-out of system RAM (CONFIG_MEMSIZE 10000000h) at GPU
+ * C0000000, seen through a 32-bit BAR0 at E0000000, and a 32-bit register
+ * BAR2, on M-08VNTK's Toshiba board, subsystem 1179:FDE4
+ * (docs\decisions\2026-12-09-rs880-hd4200-survey.md). The 128 MiB heap
+ * and the window at BAR0 + 240 MiB both lie inside the carve-out. */
+const V9X_HW16_DEVICE v9x_r600_rs880_device = {
+    0x1002u, 0x9712u,
+    "ATI Mobility Radeon HD 4200 (RS880M)",
+    "1002", "9712",
+    "ati-r600-unavailable-v1",
+    "vbe-lfb",
+    "directdraw-fill-copy",
+    "not-advertised",
     0,
     v9x_rv630_fill_engine,  /* the R6xx hook: caps by row */
     0u,                     /* framebuffer_bar: BAR0 */

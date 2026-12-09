@@ -48,7 +48,11 @@ RV_DEVICE_RV630         equ 9588h
 ; The Radeon HD 2400 Pro (RV610), 2026-11-15: the same R6xx register file
 ; and AVIVO display block, read for its own survey.
 RV_DEVICE_RV610         equ 94c3h
-RV_CFG_BAR2             equ 18h
+; The Mobility Radeon HD 4200 (RS880M), 2026-12-09: an R6xx-class IGP
+; whose register BAR is BAR2 as on the cards (radeon_device.c), read for
+; its survey.
+RV_DEVICE_RS880M        equ 9712h
+RV_CFG_BAR2            equ 18h
 RV_CFG_BAR2_HIGH        equ 1ch
 RV_MMIO_BYTES           equ 00010000h
 RV_BASE_ALIGN           equ 0000ffffh
@@ -285,7 +289,9 @@ BeginProc RV_Capture
     je      short RV_Capture_Check_Base
     cmp     ax, RV_DEVICE_RV610
     je      short RV_Capture_Check_Base
-    or      RVResult[4], RV_ST_NOT_ACCEPTED
+    cmp     ax, RV_DEVICE_RS880M
+    je      short RV_Capture_Check_Base
+    or     RVResult[4], RV_ST_NOT_ACCEPTED
     jmp     RV_Capture_Done
 
 RV_Capture_Check_Base:

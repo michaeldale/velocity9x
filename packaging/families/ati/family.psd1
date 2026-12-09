@@ -905,6 +905,48 @@
             MapSymbols = @('v9x_r600_rv610_device')
         }
         @{
+            Id = 'rs880'
+            Name = 'ATI Mobility Radeon HD 4200 (RS880M)'
+            VendorId = '1002'
+            DeviceId = '9712'
+            # No SubsystemId: M-08VNTK's Toshiba board reads FDE4:1179.
+            DeviceDesc = 'Velocity9x ATI Mobility Radeon HD 4200 (RS880M)'
+            Adapter = 'ATI Mobility Radeon HD 4200 (RS880M)'
+            ClockDetector = 'ati-r600-unavailable-v1'
+            ModeSwitching = 'vbe-lfb'
+            # The RV610's DMA engine and its rules; the register survey found
+            # an R6xx register file with one pipe and two SIMDs, BAR2 the
+            # register window, 256 MiB of system RAM at GPU C0000000
+            # (docs\decisions\2026-12-09-rs880-hd4200-survey.md).
+            Acceleration = 'directdraw-fill-copy'
+            # Not yet: the CP takes the RS780's microcode, not carried
+            # (docs\plans\ati-rs880-hd4200.md).
+            Direct3D = 'not-advertised'
+            EngineType = 'ATI_R600'
+            # FLIP: D1GRPH, as on the RV610.
+            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP')
+            # Not measured: the VBE's 4F00h figure is read at boot.
+            VideoMemoryBytes = 16777216
+
+            # The family's baseline table; this BIOS's list is not yet read.
+            Modes = @(
+                @{ BitsPerPixel = 8; Width = 640; Height = 480; RefreshRate = 60; VbeMode = '0101' }
+                @{ BitsPerPixel = 8; Width = 800; Height = 600; RefreshRate = 60; VbeMode = '0103' }
+                @{ BitsPerPixel = 8; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0105' }
+                @{ BitsPerPixel = 8; Width = 640; Height = 400; RefreshRate = 60; VbeMode = '0100' }
+                @{ BitsPerPixel = 16; Width = 640; Height = 480; RefreshRate = 60; VbeMode = '0111' }
+                @{ BitsPerPixel = 16; Width = 800; Height = 600; RefreshRate = 60; VbeMode = '0114' }
+                @{ BitsPerPixel = 16; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0117' }
+            )
+
+            Objects = @('cedar_hw16')
+            Audit = @{
+                Required = @()
+                Forbidden = @()
+            }
+            MapSymbols = @('v9x_r600_rs880_device')
+        }
+        @{
             Id = 'rv280'
             Name = 'ATI Radeon 9250 (RV280)'
             VendorId = '1002'
@@ -1442,6 +1484,10 @@
             }
             @{
                 ChipId = 'rv610'
+                Emulator = 'none'
+            }
+            @{
+                ChipId = 'rs880'
                 Emulator = 'none'
             }
             @{

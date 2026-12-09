@@ -82,6 +82,8 @@
  * see cedar_hw16.c's R6xx row. */
 #define V9X_PCI_DEVICE_RV630_9588       ((v9x_u16)0x9588u)
 #define V9X_PCI_DEVICE_RV610_94C3       ((v9x_u16)0x94C3u)
+/* The Mobility Radeon HD 4200 (RS880M IGP): the same R6xx row. */
+#define V9X_PCI_DEVICE_RS880M_9712      ((v9x_u16)0x9712u)
 /* The Radeon 9250 (RV280, R200 class): VBE modes and the screen shadow;
  * see rv280_hw16.c. The 9200SE (5964) is its alias. */
 #define V9X_PCI_DEVICE_RV280_5960       ((v9x_u16)0x5960u)

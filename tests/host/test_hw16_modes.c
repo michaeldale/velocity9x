@@ -295,6 +295,9 @@ const V9X_HW16_DEVICE v9x_r600_rv630_device = {
 const V9X_HW16_DEVICE v9x_r600_rv610_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
 };
+const V9X_HW16_DEVICE v9x_r600_rs880_device = {
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
+};
 const V9X_HW16_DEVICE v9x_rv280_9250_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
 };
