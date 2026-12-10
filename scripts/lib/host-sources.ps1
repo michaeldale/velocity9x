@@ -54,6 +54,8 @@ function Get-V9xHostSourceNames {
         'src\common\update_inf.c',
         'src\common\d3dmode.c',
         'src\common\vsync.c',
+        # The 16-colour trap repair's decision (V9xSyncModes).
+        'src\common\mode_trap.c',
         # Unpublished 32-bit texture layouts, for CanCreateSurface.
         'src\common\texfmt.c',
         'src\common\vbe_crtc.c',
@@ -467,6 +469,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_update_inf.c',
         'tests\host\test_d3dmode.c',
         'tests\host\test_vsync.c',
+        'tests\host\test_mode_trap.c',
         'tests\host\test_texfmt.c',
         'tests\host\test_avivo_lut.c',
         'tests\host\test_vbe_crtc.c',

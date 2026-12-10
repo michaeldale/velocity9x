@@ -10,6 +10,11 @@ V9XHW.INI and the clipboard report. The VBT input is not wired (no
 `unpublished`, not `needs-route-p`. Measured 2026-12-10: the HD 4200 reads
 `route-p`, the X600 `unpublished`
 ([record](../decisions/2026-12-10-display-size-line-checks.md)).
+Step 5a built 2026-12-10 as the boot-time repair only: Enable cannot fall
+back, because GDIINFO fixes the size first. Measured end to end on the
+86Box clone with a simulated failure
+([record](../decisions/2026-12-10-16-colour-trap-repair.md)); a real refused
+Enable is still owed.
 
 ## The problem, and why it keeps coming back
 

@@ -724,7 +724,7 @@ void v9x_modes16_display_text(char *text)
     text[at] = '\0';
 }
 
-void v9x_modes16_write_inventory(void)
+void v9x_modes16_write_inventory(const V9X_HW16_MODE *active)
 {
     static char text[128];
     static char key[12];
@@ -849,6 +849,20 @@ void v9x_modes16_write_inventory(void)
     at = v9x_inv_decimal(text, at, v9x_runtime_dropped);
     text[at] = '\0';
     v9x_inv_write("Table", text);
+
+    /* The mode this Enable set, which the 16-colour trap repair puts back
+     * after a later Enable fails (velocity9x\mode_trap.h). "g=WxHxB", as
+     * the RowNN lines spell a geometry, so one parser reads both. */
+    if (active != 0) {
+        at = v9x_inv_literal(text, 0u, "g=");
+        at = v9x_inv_decimal(text, at, active->width);
+        text[at++] = 'x';
+        at = v9x_inv_decimal(text, at, active->height);
+        text[at++] = 'x';
+        at = v9x_inv_decimal(text, at, active->bits_per_pixel);
+        text[at] = '\0';
+        v9x_inv_write("Active", text);
+    }
 
     /* One rejection tally per admission reason, in reason order. */
     at = 0u;

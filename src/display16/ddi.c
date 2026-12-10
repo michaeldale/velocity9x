@@ -155,7 +155,7 @@ extern V9X_HW16_MODE v9x_runtime_modes[];
 extern struct v9x_mode_masks v9x_runtime_masks[];
 extern WORD v9x_runtime_count;
 extern WORD v9x_modes16_is_published(WORD index);
-extern void v9x_modes16_write_inventory(void);
+extern void v9x_modes16_write_inventory(const V9X_HW16_MODE *active);
 extern void v9x_modes16_display_text(char *text);
 extern const V9X_HW16_MODE *v9x_modes16_edid_mode(WORD bits_per_pixel);
 #define v9x_modes      (v9x_runtime_modes)
@@ -1870,7 +1870,7 @@ static WORD v9x_build_pdevice(LPVOID device_info,
     /* The validated inventory is written only after a successful enable: a
      * boot that never reached the desktop must not leave a Complete=1 file
      * describing modes nothing verified. */
-    v9x_modes16_write_inventory();
+    v9x_modes16_write_inventory(v9x_active_mode);
     return 1u;
 }
 

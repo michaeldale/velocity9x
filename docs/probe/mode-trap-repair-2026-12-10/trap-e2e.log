@@ -1,0 +1,210 @@
+VERBOSE: updating agent 0.18.0 -> 0.20.1
+VERBOSE: agent now 0.20.1
+1 installed: boot 97, screen 800x600
+1 settings: BitsPerPixel='16' Resolution='800,600'
+[Velocity9x]
+Stage=enable-ok
+DriverInitCall=1
+DriverInitResult=ok
+ApertureStage=post
+Aperture=m=0 bar=0 pci=1 b=e0000000
+VbeCache=s=1829 l=25 q=25 c=20 p=0 f=0107
+DpmiMap=04000000:ok
+Mtrr=cpu=0003 cap=00000000 def=00000000 n=0 r=3 s=0 b=00000000 z=00000000
+Surface=pitch=1600 bpp=16 dwb=1600 dds=1600 w=800 h=600 debpp=16
+Colour=hc=15 ini=0 row=276 set=275 is555=1 mask=31744
+VddReserve=vdd=960000 visible=960000 vram=4194304 info=131
+Palette=route=0 vbe=0
+VbeController=v=0102 mem=64 caps=00000000 rev=0000
+VbeMode00=m=0100 a=001b g=640x400x8 s=640/0 b=00000000 mm=4 sig=0 rgb=0000,0000,0000,0000 f=0009
+VbeMode01=m=0101 a=001b g=640x480x8 s=640/0 b=00000000 mm=4 sig=0 rgb=0000,0000,0000,0000 f=0009
+VbeMode02=m=0103 a=001b g=800x600x8 s=800/0 b=00000000 mm=4 sig=0 rgb=0000,0000,0000,0000 f=0009
+VbeMode03=m=0105 a=001b g=1024x768x8 s=1024/0 b=00000000 mm=4 sig=0 rgb=0000,0000,0000,0000 f=0009
+VbeMode04=m=0107 a=001b g=1280x1024x8 s=1280/0 b=00000000 mm=4 sig=0 rgb=0000,0000,0000,0000 f=0009
+VbeMode05=m=010d a=001b g=320x200x15 s=640/0 b=00000000 mm=6 sig=0 rgb=0a05,0505,0005,0f01 f=0009
+VbeMode06=m=010e a=001b g=320x200x16 s=640/0 b=00000000 mm=6 sig=0 rgb=0b05,0506,0005,0000 f=0009
+VbeMode07=m=010f a=001b g=320x200x32 s=1280/0 b=00000000 mm=6 sig=0 rgb=1008,0808,0008,1808 f=0009
+VbeMode08=m=0110 a=001b g=640x480x15 s=1280/0 b=00000000 mm=6 sig=0 rgb=0a05,0505,0005,0f01 f=0009
+VbeMode09=m=0111 a=001b g=640x480x16 s=1280/0 b=00000000 mm=6 sig=0 rgb=0b05,0506,0005,0000 f=0009
+VbeMode0a=m=0112 a=001b g=640x480x32 s=2560/0 b=00000000 mm=6 sig=0 rgb=1008,0808,0008,1808 f=0009
+VbeMode0b=m=0113 a=001b g=800x600x15 s=1600/0 b=00000000 mm=6 sig=0 rgb=0a05,0505,0005,0f01 f=0009
+VbeMode0c=m=0114 a=001b g=800x600x16 s=1600/0 b=00000000 mm=6 sig=0 rgb=0b05,0506,0005,0000 f=0009
+VbeMode0d=m=0115 a=001b g=800x600x32 s=3200/0 b=00000000 mm=6 sig=0 rgb=1008,0808,0008,1808 f=0009
+VbeMode0e=m=0116 a=001b g=1024x768x15 s=2048/0 b=00000000 mm=6 sig=0 rgb=0a05,0505,0005,0f01 f=0009
+VbeMode0f=m=0117 a=001b g=1024x768x16 s=2048/0 b=00000000 mm=6 sig=0 rgb=0b05,0506,0005,0000 f=0009
+VbeMode10=m=0118 a=001b g=1024x768x32 s=4096/0 b=00000000 mm=6 sig=0 rgb=1008,0808,0008,1808 f=0009
+VbeMode11=m=0119 a=001b g=1280x1024x15 s=2560/0 b=00000000 mm=6 sig=0 rgb=0a05,0505,0005,0f01 f=0009
+VbeMode12=m=011a a=001b g=1280x1024x16 s=2560/0 b=00000000 mm=6 sig=0 rgb=0b05,0506,0005,0000 f=0009
+VbeMode13=m=0120 a=001b g=1600x1200x8 s=1600/0 b=00000000 mm=4 sig=0 rgb=0000,0000,0000,0000 f=0009
+1 V9XBOOT : 
+[Velocity9xModes]
+Complete=1
+Schema=1
+Build=965aa493-dirty
+Family=s3
+Bios=v=0102 caps=00000000 rev=0000
+Vram=reported=4194304 usable=4194304
+RefreshRate=convention-60
+Edid=v=0104 preferred=800x600 ext=1
+Recommendation=800x600 reason=edid-preferred
+Scan=state=1 listed=25 queried=25 cached=20 flags=0107
+Table=rows=12 published=12 first=0 dropped=0
+Reasons=3,0,0,0,0,5,0,0,0,0,12,0,0
+Generation=10
+Display=800x600 source=edid outcome=listed
+Active=g=800x600x16
+Row00=m=0101 g=640x480x8 p=640 rgb=00000000,00000000,00000000 src=baseline
+Row01=m=0103 g=800x600x8 p=800 rgb=00000000,00000000,00000000 src=baseline
+Row02=m=0105 g=1024x768x8 p=1024 rgb=00000000,00000000,00000000 src=baseline
+Row03=m=0107 g=1280x1024x8 p=1280 rgb=00000000,00000000,00000000 src=baseline
+Row04=m=0100 g=640x400x8 p=640 rgb=00000000,00000000,00000000 src=baseline
+Row05=m=0111 g=640x480x16 p=1280 rgb=00007c00,000003e0,0000001f src=baseline
+Row06=m=0114 g=800x600x16 p=1600 rgb=00007c00,000003e0,0000001f src=baseline
+Row07=m=0117 g=1024x768x16 p=2048 rgb=00007c00,000003e0,0000001f src=baseline
+Row08=m=011a g=1280x1024x16 p=2560 rgb=00007c00,000003e0,0000001f src=baseline
+Row09=m=0112 g=640x480x32 p=2560 rgb=00ff0000,0000ff00,000000ff src=baseline
+Row0a=m=0115 g=800x600x32 p=3200 rgb=00ff0000,0000ff00,000000ff src=baseline
+Row0b=m=0118 g=1024x768x32 p=4096 rgb=00ff0000,0000ff00,000000ff src=baseline
+1 V9XMODES : 
+[Velocity9xSync]
+Build=965aa493-dirty
+DryRun=0
+Instance=0001
+Op00=keep 640x480x8
+Op01=keep 800x600x8
+Op02=keep 1024x768x8
+Op03=keep 1280x1024x8
+Op04=keep 640x400x8
+Op05=keep 640x480x16
+Op06=keep 800x600x16
+Op07=keep 1024x768x16
+Op08=keep 1280x1024x16
+Op09=keep 640x480x32
+Op10=keep 800x600x32
+Op11=keep 1024x768x32
+TrapState=depth=16 repairs=0
+TrapStage=enable-ok
+Trap=none
+Generation=10
+Status=ok
+1 V9XSYNC : 
+2 trapped settings: BitsPerPixel='4' Resolution='640,480'
+reset : boot 97 -> 98, screen 640x480
+3 after logon under vga.drv settings: BitsPerPixel='16' Resolution='800,600'
+[Velocity9x]
+Stage=fail-mode-map
+DriverInitCall=1
+DriverInitResult=ok
+ApertureStage=post
+Aperture=m=0 bar=0 pci=1 b=e0000000
+VbeCache=s=1829 l=25 q=25 c=20 p=0 f=0107
+DpmiMap=04000000:ok
+Mtrr=cpu=0003 cap=00000000 def=00000000 n=0 r=3 s=0 b=00000000 z=00000000
+Surface=pitch=1600 bpp=16 dwb=1600 dds=1600 w=800 h=600 debpp=16
+Colour=hc=15 ini=0 row=276 set=275 is555=1 mask=31744
+VddReserve=vdd=960000 visible=960000 vram=4194304 info=131
+Palette=route=0 vbe=0
+VbeController=v=0102 mem=64 caps=00000000 rev=0000
+VbeMode00=m=0100 a=001b g=640x400x8 s=640/0 b=00000000 mm=4 sig=0 rgb=0000,0000,0000,0000 f=0009
+VbeMode01=m=0101 a=001b g=640x480x8 s=640/0 b=00000000 mm=4 sig=0 rgb=0000,0000,0000,0000 f=0009
+VbeMode02=m=0103 a=001b g=800x600x8 s=800/0 b=00000000 mm=4 sig=0 rgb=0000,0000,0000,0000 f=0009
+VbeMode03=m=0105 a=001b g=1024x768x8 s=1024/0 b=00000000 mm=4 sig=0 rgb=0000,0000,0000,0000 f=0009
+VbeMode04=m=0107 a=001b g=1280x1024x8 s=1280/0 b=00000000 mm=4 sig=0 rgb=0000,0000,0000,0000 f=0009
+VbeMode05=m=010d a=001b g=320x200x15 s=640/0 b=00000000 mm=6 sig=0 rgb=0a05,0505,0005,0f01 f=0009
+VbeMode06=m=010e a=001b g=320x200x16 s=640/0 b=00000000 mm=6 sig=0 rgb=0b05,0506,0005,0000 f=0009
+VbeMode07=m=010f a=001b g=320x200x32 s=1280/0 b=00000000 mm=6 sig=0 rgb=1008,0808,0008,1808 f=0009
+VbeMode08=m=0110 a=001b g=640x480x15 s=1280/0 b=00000000 mm=6 sig=0 rgb=0a05,0505,0005,0f01 f=0009
+VbeMode09=m=0111 a=001b g=640x480x16 s=1280/0 b=00000000 mm=6 sig=0 rgb=0b05,0506,0005,0000 f=0009
+VbeMode0a=m=0112 a=001b g=640x480x32 s=2560/0 b=00000000 mm=6 sig=0 rgb=1008,0808,0008,1808 f=0009
+VbeMode0b=m=0113 a=001b g=800x600x15 s=1600/0 b=00000000 mm=6 sig=0 rgb=0a05,0505,0005,0f01 f=0009
+VbeMode0c=m=0114 a=001b g=800x600x16 s=1600/0 b=00000000 mm=6 sig=0 rgb=0b05,0506,0005,0000 f=0009
+VbeMode0d=m=0115 a=001b g=800x600x32 s=3200/0 b=00000000 mm=6 sig=0 rgb=1008,0808,0008,1808 f=0009
+VbeMode0e=m=0116 a=001b g=1024x768x15 s=2048/0 b=00000000 mm=6 sig=0 rgb=0a05,0505,0005,0f01 f=0009
+VbeMode0f=m=0117 a=001b g=1024x768x16 s=2048/0 b=00000000 mm=6 sig=0 rgb=0b05,0506,0005,0000 f=0009
+VbeMode10=m=0118 a=001b g=1024x768x32 s=4096/0 b=00000000 mm=6 sig=0 rgb=1008,0808,0008,1808 f=0009
+VbeMode11=m=0119 a=001b g=1280x1024x15 s=2560/0 b=00000000 mm=6 sig=0 rgb=0a05,0505,0005,0f01 f=0009
+VbeMode12=m=011a a=001b g=1280x1024x16 s=2560/0 b=00000000 mm=6 sig=0 rgb=0b05,0506,0005,0000 f=0009
+VbeMode13=m=0120 a=001b g=1600x1200x8 s=1600/0 b=00000000 mm=4 sig=0 rgb=0000,0000,0000,0000 f=0009
+3 V9XBOOT : 
+[Velocity9xSync]
+Build=965aa493-dirty
+DryRun=0
+Instance=0001
+Op00=keep 640x480x8
+Op01=keep 800x600x8
+Op02=keep 1024x768x8
+Op03=keep 1280x1024x8
+Op04=keep 640x400x8
+Op05=keep 640x480x16
+Op06=keep 800x600x16
+Op07=keep 1024x768x16
+Op08=keep 1280x1024x16
+Op09=keep 640x480x32
+Op10=keep 800x600x32
+Op11=keep 1024x768x32
+TrapState=depth=4 repairs=0
+TrapStage=fail-mode-map
+Op12=trap-repair 16,800,600
+Trap=repaired
+Generation=10
+Status=ok
+3 V9XSYNC : 
+reboot : boot 98 -> 99, screen 800x600
+4 after normal restart settings: BitsPerPixel='16' Resolution='800,600'
+[Velocity9x]
+Stage=enable-ok
+DriverInitCall=1
+DriverInitResult=ok
+ApertureStage=post
+Aperture=m=0 bar=0 pci=1 b=e0000000
+VbeCache=s=1829 l=25 q=25 c=20 p=0 f=0107
+DpmiMap=04000000:ok
+Mtrr=cpu=0003 cap=00000000 def=00000000 n=0 r=3 s=0 b=00000000 z=00000000
+Surface=pitch=1600 bpp=16 dwb=1600 dds=1600 w=800 h=600 debpp=16
+Colour=hc=15 ini=0 row=276 set=275 is555=1 mask=31744
+VddReserve=vdd=960000 visible=960000 vram=4194304 info=131
+Palette=route=0 vbe=0
+VbeController=v=0102 mem=64 caps=00000000 rev=0000
+VbeMode00=m=0100 a=001b g=640x400x8 s=640/0 b=00000000 mm=4 sig=0 rgb=0000,0000,0000,0000 f=0009
+VbeMode01=m=0101 a=001b g=640x480x8 s=640/0 b=00000000 mm=4 sig=0 rgb=0000,0000,0000,0000 f=0009
+VbeMode02=m=0103 a=001b g=800x600x8 s=800/0 b=00000000 mm=4 sig=0 rgb=0000,0000,0000,0000 f=0009
+VbeMode03=m=0105 a=001b g=1024x768x8 s=1024/0 b=00000000 mm=4 sig=0 rgb=0000,0000,0000,0000 f=0009
+VbeMode04=m=0107 a=001b g=1280x1024x8 s=1280/0 b=00000000 mm=4 sig=0 rgb=0000,0000,0000,0000 f=0009
+VbeMode05=m=010d a=001b g=320x200x15 s=640/0 b=00000000 mm=6 sig=0 rgb=0a05,0505,0005,0f01 f=0009
+VbeMode06=m=010e a=001b g=320x200x16 s=640/0 b=00000000 mm=6 sig=0 rgb=0b05,0506,0005,0000 f=0009
+VbeMode07=m=010f a=001b g=320x200x32 s=1280/0 b=00000000 mm=6 sig=0 rgb=1008,0808,0008,1808 f=0009
+VbeMode08=m=0110 a=001b g=640x480x15 s=1280/0 b=00000000 mm=6 sig=0 rgb=0a05,0505,0005,0f01 f=0009
+VbeMode09=m=0111 a=001b g=640x480x16 s=1280/0 b=00000000 mm=6 sig=0 rgb=0b05,0506,0005,0000 f=0009
+VbeMode0a=m=0112 a=001b g=640x480x32 s=2560/0 b=00000000 mm=6 sig=0 rgb=1008,0808,0008,1808 f=0009
+VbeMode0b=m=0113 a=001b g=800x600x15 s=1600/0 b=00000000 mm=6 sig=0 rgb=0a05,0505,0005,0f01 f=0009
+VbeMode0c=m=0114 a=001b g=800x600x16 s=1600/0 b=00000000 mm=6 sig=0 rgb=0b05,0506,0005,0000 f=0009
+VbeMode0d=m=0115 a=001b g=800x600x32 s=3200/0 b=00000000 mm=6 sig=0 rgb=1008,0808,0008,1808 f=0009
+VbeMode0e=m=0116 a=001b g=1024x768x15 s=2048/0 b=00000000 mm=6 sig=0 rgb=0a05,0505,0005,0f01 f=0009
+VbeMode0f=m=0117 a=001b g=1024x768x16 s=2048/0 b=00000000 mm=6 sig=0 rgb=0b05,0506,0005,0000 f=0009
+VbeMode10=m=0118 a=001b g=1024x768x32 s=4096/0 b=00000000 mm=6 sig=0 rgb=1008,0808,0008,1808 f=0009
+VbeMode11=m=0119 a=001b g=1280x1024x15 s=2560/0 b=00000000 mm=6 sig=0 rgb=0a05,0505,0005,0f01 f=0009
+VbeMode12=m=011a a=001b g=1280x1024x16 s=2560/0 b=00000000 mm=6 sig=0 rgb=0b05,0506,0005,0000 f=0009
+VbeMode13=m=0120 a=001b g=1600x1200x8 s=1600/0 b=00000000 mm=4 sig=0 rgb=0000,0000,0000,0000 f=0009
+4 V9XBOOT : 
+[Velocity9xSync]
+Build=965aa493-dirty
+DryRun=0
+Instance=0001
+Op00=keep 640x480x8
+Op01=keep 800x600x8
+Op02=keep 1024x768x8
+Op03=keep 1280x1024x8
+Op04=keep 640x400x8
+Op05=keep 640x480x16
+Op06=keep 800x600x16
+Op07=keep 1024x768x16
+Op08=keep 1280x1024x16
+Op09=keep 640x480x32
+Op10=keep 800x600x32
+Op11=keep 1024x768x32
+TrapState=depth=16 repairs=1
+TrapStage=enable-ok
+Trap=cleared
+Generation=11
+Status=ok
+4 V9XSYNC : 

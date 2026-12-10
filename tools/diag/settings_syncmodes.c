@@ -43,6 +43,7 @@
 #include <windows.h>
 
 #include "velocity9x/diagpaths.h"
+#include "velocity9x/mode_trap.h"
 
 /* settings_propsheet.c: the Display Properties tab's shell registration,
  * an export of this DLL. */
@@ -827,6 +828,109 @@ static void v9x_sync_default_mode(HKEY class_key)
     RegCloseKey(default_key);
 }
 
+/*
+ * The 16-colour trap (velocity9x\mode_trap.h): after the driver's Enable
+ * failed, Windows stored BitsPerPixel=4 and every boot since runs vga.drv.
+ * Put back the mode the driver last enabled (V9XMODES.INI Active=, written
+ * after each successful Enable) when the inventory still publishes it, at
+ * most V9X_MODE_TRAP_REPAIR_LIMIT times before the driver enables again.
+ * The count lives on the class instance, V9xTrapRepairs. Takes effect at
+ * the next boot: the 86Box clone kept a repair written under vga.drv
+ * across a normal restart (docs\decisions\2026-12-10-16-colour-trap-
+ * repair.md).
+ */
+#define V9X_CURRENT_SETTINGS_KEY "Display\\Settings"
+#define V9X_TRAP_COUNT_VALUE     "V9xTrapRepairs"
+
+static WORD v9x_reg_read_u16(HKEY key, const char *name)
+{
+    char text[16];
+    DWORD size = sizeof(text);
+    DWORD type;
+    const char *cursor = text;
+    WORD value = 0u;
+
+    text[0] = '\0';
+    if (RegQueryValueExA(key, name, 0, &type, (BYTE *)text, &size) !=
+            ERROR_SUCCESS || type != REG_SZ) {
+        return 0u;
+    }
+    if (!v9x_parse_u16(&cursor, &value)) {
+        return 0u;
+    }
+    return value;
+}
+
+static void v9x_reg_write_text(HKEY key, const char *name, const char *text)
+{
+    RegSetValueExA(key, name, 0, REG_SZ, (const BYTE *)text,
+                   (DWORD)lstrlenA(text) + 1ul);
+}
+
+static void v9x_sync_mode_trap(HKEY class_key)
+{
+    HKEY settings;
+    char stage[32];
+    char active_line[48];
+    char text[32];
+    struct v9x_sync_row active;
+    WORD depth;
+    WORD repairs;
+    WORD driver_enabled;
+    WORD has_target;
+    WORD decision;
+    REGSAM access = v9x_dry_run != 0u ? KEY_READ : (KEY_READ | KEY_WRITE);
+
+    if (RegOpenKeyExA(HKEY_CURRENT_CONFIG, V9X_CURRENT_SETTINGS_KEY, 0,
+                      access, &settings) != ERROR_SUCCESS) {
+        v9x_sync_write("Trap", "settings-open-failed");
+        return;
+    }
+    depth = v9x_reg_read_u16(settings, "BitsPerPixel");
+    repairs = v9x_reg_read_u16(class_key, V9X_TRAP_COUNT_VALUE);
+    GetPrivateProfileStringA("Velocity9x", "Stage", "", stage, sizeof(stage),
+                             V9X_DIAG_BOOT_INI);
+    driver_enabled = lstrcmpiA(stage, "enable-ok") == 0 ? 1u : 0u;
+    GetPrivateProfileStringA(V9X_INVENTORY_SECTION, "Active", "",
+                             active_line, sizeof(active_line),
+                             V9X_INVENTORY_PATH);
+    has_target = v9x_parse_row(active_line, &active) &&
+                 v9x_row_known(active.width, active.height, active.depth)
+                     ? 1u : 0u;
+    decision = v9x_mode_trap_decide(depth, driver_enabled, repairs,
+                                    has_target);
+
+    wsprintfA(text, "depth=%u repairs=%u", (unsigned int)depth,
+              (unsigned int)repairs);
+    v9x_sync_write("TrapState", text);
+    v9x_sync_write("TrapStage", stage);
+    if (decision == V9X_MODE_TRAP_REPAIR) {
+        if (v9x_dry_run == 0u) {
+            wsprintfA(text, "%u", (unsigned int)active.depth);
+            v9x_reg_write_text(settings, "BitsPerPixel", text);
+            wsprintfA(text, "%u,%u", (unsigned int)active.width,
+                      (unsigned int)active.height);
+            v9x_reg_write_text(settings, "Resolution", text);
+            wsprintfA(text, "%u", (unsigned int)(repairs + 1u));
+            v9x_reg_write_text(class_key, V9X_TRAP_COUNT_VALUE, text);
+        }
+        wsprintfA(text, "%u,%u,%u", (unsigned int)active.depth,
+                  (unsigned int)active.width, (unsigned int)active.height);
+        v9x_sync_op("trap-repair", text);
+        v9x_sync_write("Trap", "repaired");
+    } else if (decision == V9X_MODE_TRAP_GIVE_UP) {
+        v9x_sync_write("Trap", "gave-up");
+    } else if (decision == V9X_MODE_TRAP_CLEAR) {
+        if (v9x_dry_run == 0u) {
+            v9x_reg_write_text(class_key, V9X_TRAP_COUNT_VALUE, "0");
+        }
+        v9x_sync_write("Trap", "cleared");
+    } else {
+        v9x_sync_write("Trap", "none");
+    }
+    RegCloseKey(settings);
+}
+
 void CALLBACK V9xSyncModes(HWND owner, HINSTANCE instance, LPSTR command,
                            int show)
 {
@@ -896,6 +1000,7 @@ void CALLBACK V9xSyncModes(HWND owner, HINSTANCE instance, LPSTR command,
     }
     v9x_sync_prune(class_key);
     v9x_sync_default_mode(class_key);
+    v9x_sync_mode_trap(class_key);
 
     wsprintfA(generation, "%lu", v9x_generation);
     if (v9x_dry_run == 0u) {

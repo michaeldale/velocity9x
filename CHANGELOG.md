@@ -25,6 +25,13 @@ build identifier so exact guest-tested binaries remain traceable.
   for a panel size the driver adds, `unpublished` when nothing does), so a
   machine stuck below its screen's size shows in reports without anyone
   having to ask.
+- **A failed start no longer leaves Windows in 16 colours for good.** When
+  the driver could not set its mode, Windows fell back to its VGA driver
+  and stayed there at every boot until someone changed the colour depth
+  by hand. The driver now records the last mode it set, and at the next
+  logon puts it back, so the following boot is in colour again. It stops
+  after three tries if the driver keeps failing, and never changes a 16
+  colour setting chosen while the driver was working.
 
 ## 1.5.0 - 2026-12-10
 

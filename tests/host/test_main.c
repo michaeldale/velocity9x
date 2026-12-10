@@ -104,6 +104,10 @@ unsigned int v9x_run_d3dmode_tests(void);
  * decision the HAL asks of it, same convention. */
 unsigned int v9x_run_vsync_tests(void);
 
+/* tests\host\test_mode_trap.c: when the boot-time repair puts a mode back
+ * after Windows fell back to 16 colours, same convention. */
+unsigned int v9x_run_mode_trap_tests(void);
+
 /* tests\host\test_texfmt.c: which 32-bit texture layouts CanCreateSurface
  * refuses, against the published lists T22 measured. */
 unsigned int v9x_run_texfmt_tests(void);
@@ -1644,6 +1648,7 @@ int main(int argc, char **argv)
     failures += v9x_run_gl_dispatch_tests();
     failures += v9x_run_d3dmode_tests();
     failures += v9x_run_vsync_tests();
+    failures += v9x_run_mode_trap_tests();
     failures += v9x_run_texfmt_tests();
     failures += v9x_run_avivo_lut_tests();
     failures += v9x_run_flip_cursor_tests();

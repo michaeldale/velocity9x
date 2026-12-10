@@ -61,7 +61,9 @@ $sources = @(
     (Join-Path $diagDir "settings_propsheet.c"),
     (Join-Path $diagDir "settings_status.c"),
     (Join-Path $diagDir "settings_syncmodes.c"),
-    (Join-Path $diagDir "settings_engine.c")
+    (Join-Path $diagDir "settings_engine.c"),
+    # The 16-colour trap repair's decision, for settings_syncmodes.c.
+    (Join-Path $repoRoot "src\common\mode_trap.c")
 )
 $objects = @()
 $library = Join-Path $outputDir "v9xsetp.dll"
