@@ -793,6 +793,11 @@ Each step names its gate. A step that touches code ends with
    HD 4600 (card out of the i5-4570, Michael's call), HD 4000, HD 2500,
    HD 3000, including high sampler/constant indices, shader depth output,
    maximum-size kernels and cache replacement.
+   - Starting point (2026-12-10): the Oland is out and the HD 4600 is the
+     i5-4570's display again. Main a0d9f43f passes every release probe
+     there; V9XD9 passes at DDI 8 fallback (PS 1.1, every 9.0 row
+     skipped, sized points undrawn and unclaimed).
+     [`../probe/hd4600-main-a0d9f43f-2026-12-10/`](../probe/hd4600-main-a0d9f43f-2026-12-10/README.md).
 
 7. **The test program: V9XD9.** A new `tools\diag\` program, not more
    rows in V9XD32, because it creates a DX9 device by COM from C and has
