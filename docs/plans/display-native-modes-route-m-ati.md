@@ -1,6 +1,10 @@
 # Route M on ATI: an external monitor's own size when the VBE has no mode for it
 
-Status: proposed 2026-12-10, nothing built. Step 5 of
+Status: proposed 2026-12-10. Phase 0 done the same day on M-5CAPM3
+([record](../decisions/2026-12-10-route-m-x1300-phase0.md)): the BIOS's
+4F02h takes its timing from table 3 in shadow RAM, the chipset's PAM1
+can write it, and entry 34 (1856x1392, listed, unusable on the monitor)
+is the slot to try. Decision 1 still owed. Step 5 of
 [the native-modes plan](display-native-modes.md). Two decisions owed
 (below), the first after Phase 0.
 

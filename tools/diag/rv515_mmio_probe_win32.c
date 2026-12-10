@@ -26,6 +26,9 @@
  * left them, the pipe count, where the frame buffer sits in the GPU's
  * address space, and whether a VBE mode scans out through D1GRPH.
  *
+ * /rom also writes C:\V9XDIAG\V9XROM.BIN, the shadowed video BIOS, and a
+ * [HostBridge] section, bus 0 device 0's configuration space; both reads.
+ *
  * /scan:<seconds> writes only [Report] and [Scan]: where in the frame D1's
  * flips are taken, sampled for that long (v9x_scan).
  *
@@ -270,14 +273,31 @@ static const struct v9x_rvmm_register v9x_3d[] = {
     { 0x649cul, "DC_LUT_WRITE_EN_MASK" },
     { 0x64c0ul, "DC_LUTA_CONTROL" },
     { 0x6cc0ul, "DC_LUTB_CONTROL" },
-    { 0x6520ul, "DC_LB_MEMORY_SPLIT" }
+    { 0x6520ul, "DC_LB_MEMORY_SPLIT" },
+    /* PLL1's dividers and the pixel clock's source, for route M's Phase 0
+     * (docs\plans\display-native-modes-route-m-ati.md): what a VBE mode
+     * set leaves in them, to set beside the BIOS's own timing table.
+     * Offsets from Linux radeon's r500_reg.h AVIVO_EXT1_PPLL_* and
+     * AVIVO_PCLK_CRTC1_CNTL. */
+    { 0x0400ul, "EXT1_PPLL_REF_DIV_SRC" },
+    { 0x0404ul, "EXT1_PPLL_REF_DIV" },
+    { 0x0430ul, "EXT1_PPLL_FB_DIV" },
+    { 0x0438ul, "EXT1_PPLL_POST_DIV_SRC" },
+    { 0x043cul, "EXT1_PPLL_POST_DIV" },
+    { 0x0448ul, "EXT1_PPLL_CNTL" },
+    { 0x0480ul, "PCLK_CRTC1_CNTL" }
 };
 
 /* One display controller's block, at the first controller's offsets. */
 static const struct v9x_rvmm_register v9x_crtc[] = {
     { 0x6000ul, "CRTC_H_TOTAL" },
+    { 0x6004ul, "CRTC_H_BLANK_START_END" },
+    { 0x6008ul, "CRTC_H_SYNC_A" },
+    { 0x600cul, "CRTC_H_SYNC_A_CNTL" },
     { 0x6020ul, "CRTC_V_TOTAL" },
     { 0x6024ul, "CRTC_V_BLANK_START_END" },
+    { 0x6028ul, "CRTC_V_SYNC_A" },
+    { 0x602cul, "CRTC_V_SYNC_A_CNTL" },
     { 0x6080ul, "CRTC_CONTROL" },
     { 0x6084ul, "CRTC_BLANK_CONTROL" },
     { 0x609cul, "CRTC_STATUS" },
@@ -1109,6 +1129,66 @@ static void v9x_decode_crtc(DWORD crtc)
                 V9X_RV_IN_VBLANK) != 0ul);
 }
 
+/*
+ * /rom: the video BIOS image the system BIOS shadowed at C0000h, copied to
+ * V9XROM.BIN, as V9XEGMM's /rom does (evergreen_mmio_probe_win32.c). Win98
+ * maps the system VM's first megabyte at linear 0 in every Win32 process,
+ * so this reads memory and touches nothing on the card. The length is the
+ * option ROM header's (55h AAh, then the size in 512-byte blocks).
+ */
+#define V9X_ROM_SHADOW   0x000c0000ul
+#define V9X_ROM_BLOCK    512ul
+#define V9X_ROM_PATH     V9X_DIAG_PATH("V9XROM.BIN")
+
+static void v9x_dump_rom(void)
+{
+    const BYTE *rom = (const BYTE *)V9X_ROM_SHADOW;
+    DWORD bytes;
+    DWORD written = 0ul;
+    HANDLE file;
+
+    if (rom[0] != 0x55u || rom[1] != 0xaau) {
+        v9x_text("Rom", "Result", "NO-SIGNATURE");
+        return;
+    }
+    bytes = (DWORD)rom[2] * V9X_ROM_BLOCK;
+    v9x_number("Rom", "Bytes", bytes);
+    file = CreateFileA(V9X_ROM_PATH, GENERIC_WRITE, 0, 0, CREATE_ALWAYS,
+                       FILE_ATTRIBUTE_NORMAL, 0);
+    if (file == INVALID_HANDLE_VALUE) {
+        v9x_text("Rom", "Result", "CREATE-FAILED");
+        return;
+    }
+    WriteFile(file, rom, bytes, &written, 0);
+    CloseHandle(file);
+    v9x_number("Rom", "Written", written);
+    v9x_text("Rom", "Result", written == bytes ? "WRITTEN" : "SHORT");
+}
+
+/*
+ * The host bridge (bus 0, device 0, function 0): its whole configuration
+ * space, read only, for route M's Phase 0. Its id says which chipset
+ * decides whether the shadowed video BIOS at C0000h can be written, and
+ * where its shadow controls live (Intel's PAM registers at 59h-5Fh or
+ * 90h-96h, depending on the generation).
+ */
+#define V9X_HOST_BRIDGE_CONFIG 0x80000000ul
+#define V9X_CONFIG_BYTES       0x100ul
+
+static void v9x_dump_host_bridge(void)
+{
+    char key[8];
+    DWORD offset;
+
+    for (offset = 0ul; offset < V9X_CONFIG_BYTES; offset += 4ul) {
+        key[0] = 'C';
+        v9x_hex(key + 1, offset, 2);
+        key[3] = '\0';
+        v9x_key("HostBridge", key,
+                v9x_config_read(V9X_HOST_BRIDGE_CONFIG, offset));
+    }
+}
+
 void __stdcall V9xRv515MmioEntry(void)
 {
     DWORD config;
@@ -1123,6 +1203,10 @@ void __stdcall V9xRv515MmioEntry(void)
     v9x_text("Report", "Build", V9X_BUILD_ID);
     v9x_text("Report", "Access",
              with_mc ? "mmio-read-plus-mc-index" : "mmio-read-only");
+    if (v9x_switch("/rom")) {
+        v9x_dump_rom();
+        v9x_dump_host_bridge();
+    }
 
     config = v9x_find_device();
     if (config == 0ul) {

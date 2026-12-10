@@ -106,6 +106,8 @@ RVWindows label dword
     dd 0100h, 010ch     ; CONFIG_APER_0_BASE, CONFIG_APER_1_BASE, CONFIG_APER_SIZE
     dd 0130h, 0138h     ; HOST_PATH_CNTL, HDP_FB_LOCATION
     dd 0300h, 0340h     ; VGA_RENDER_CONTROL .. D2VGA_CONTROL
+    dd 0400h, 0450h     ; EXT1_PPLL_* (r500_reg.h), read-only for route M
+    dd 0480h, 0484h     ; PCLK_CRTC1_CNTL
     dd 0700h, 0718h     ; CP_RB_BASE, CP_RB_CNTL, CP_RB_RPTR_ADDR, RPTR, WPTR
     dd 0740h, 0744h     ; CP_CSQ_CNTL
     dd 0b00h, 0b04h     ; SURFACE_CNTL
@@ -133,7 +135,7 @@ RVWindows label dword
     dd 6c00h, 6c28h
     dd 6cc0h, 6cdch     ; DC_LUTB_*
     dd 6d20h, 6d90h
-RV_WINDOW_COUNT         equ 31
+RV_WINDOW_COUNT         equ 33
 
 RVResult label dword
     dd RV_MAGIC                 ; 00 magic
