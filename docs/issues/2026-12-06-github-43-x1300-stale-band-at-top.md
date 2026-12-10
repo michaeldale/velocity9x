@@ -236,3 +236,36 @@ the presented page is a question about the diagnostic only.
 Where this leaves issue 43: flips are taken in the blank, the drawing is
 whole in memory, and the one counter that moved belongs to the grab. The
 next measurement still needs the owner's eyes on a run.
+
+## 2026-12-10: software rendering, and the flip's wait for drawing
+
+An owner note from 2026-12-06 (remote chat, M-5CAPM3) missed until
+now: with software rendering chosen in the driver's settings the screen
+is fine, only very slow. So the band needs the X1300's 3D engine.
+
+The obvious reading is a flip that shows a frame before the engine has
+finished it. The code does not allow that on this chip (read, not
+measured):
+
+- `v9x_flip_body` (`ddhal_core.c`) calls `v9x_wait_idle` and
+  `v9x_render_drain` before it writes the new base, unless the flip
+  is queued, and `v9x_scanout_flip_queued` answers 0 for the AVIVO
+  scanout (only the Rage 128 and Evergreen queue).
+- `v9x_render_drain` reaches `v9x_rs690_wait_idle` (`eng_rs690.c`):
+  RBBM_STATUS idle, then the 2D destination cache flushed and polled.
+- Each 3D draw ends with `v9x_rs690_build_3d_finish`: RB3D and Z
+  cache FLUSH_ALL and WAIT_UNTIL 3D idle-clean, written to the FIFO.
+  Nothing polls the RB3D cache for completion; idle is RBBM_STATUS
+  alone. That is the one gap, and it is unmeasured.
+
+The gap is a poor fit. An unflushed colour cache holds a few lines
+from wherever the last triangles fell, not a band at the top, and the
+frame grabs, taken after the same drain, were whole every time.
+Software rendering also changes more than the 3D engine (no HAL
+draws, so no DP2 batches and a different frame pace), so the note does
+not single out the drain.
+
+Still owed: the owner watching a run (asked 2026-12-10, no reply
+yet). A trial build that waits on the RB3D cache after the drain (its
+busy bit is not checked yet) would close the gap, but only the owner
+can see whether it changes the band.
