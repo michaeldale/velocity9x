@@ -184,7 +184,19 @@ with `reset`). A decision record a step, and a commit on main.
   - H5e2: constants pulled from a per-draw buffer, for programs reading
     more than 32 (V9XD9's Sm3Constants and Sm3Long).
   - Spilling temporaries (thirteen or more live) is not planned yet.
-  - Next: H5e2.
+- 2026-12-10: H5e2 done, and the PS 3.0 measurement run.
+  [`2026-12-10-haswell-ps30-pulled-constants-and-card.md`](../decisions/2026-12-10-haswell-ps30-pulled-constants-and-card.md).
+  - Constants past the 32 slots pulled by ld from a per-slot 256 x 1
+    float surface at binding table entry 17.
+  - On the 4570 under a measurement HAL claiming PS 3.0: Sm3Outputs,
+    Sm3Flow, Sm3VposVface, Sm3Constants and Sm3Limits pass. Sm3LodDeriv
+    (derivatives) and Sm3Temps (3-4 steps off) fail, unexplained; the
+    512-slot Sm3Long kernel (46,484 dwords) is past the 16,352-dword
+    kernel area.
+  - Claiming PS 3.0 also needs MASKZ in Haswell's misc caps (H5f).
+  - Next: H5e3, the three failing rows: a probe for Sm3LodDeriv's
+    derivatives and for Sm3Temps' temporaries, then kernel size
+    (inputs kept, results in place, Align16 mad, or a larger area).
 
 ## Not in this plan
 

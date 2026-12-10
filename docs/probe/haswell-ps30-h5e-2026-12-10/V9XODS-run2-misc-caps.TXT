@@ -1,0 +1,38 @@
+[V9xOds]Build=ods-capture-local
+Command=C:\V9XOL\V9XD9.EXE
+[31] Direct3D9: :====> ENTER: DLLMAIN(009a15d0): Process Attach: fffc3f23, tid=fffc39bb
+[32] 
+[35] Direct3D9: :====> EXIT: DLLMAIN(009a15d0): Process Attach: fffc3f23
+[35] 
+[36] Direct3D9: (INFO) :Direct3D9 Debug Runtime selected.
+[36] 
+[38] Direct3D9: :createDC(\\.\Display1)
+[39] 
+[61] Direct3D9: (ERROR) :Device supports PS3_0: PrimitiveMiscCaps should have D3DPMISCCAPS_MASKZ | D3DPMISCCAPS_COLORWRITEENABLE | D3DPMISCCAPS_BLENDOP | D3DPMISCCAPS_FOGINFVF
+[62] 
+[63] Direct3D9: :Parsing PCI\VEN_8086&DEV_0412&SUBSYS_05A41028&REV_06\BUS_00&DEV_02&FUNC_00
+[64] 
+[66] Direct3D9: (ERROR) :Device supports PS3_0: PrimitiveMiscCaps should have D3DPMISCCAPS_MASKZ | D3DPMISCCAPS_COLORWRITEENABLE | D3DPMISCCAPS_BLENDOP | D3DPMISCCAPS_FOGINFVF
+[66] 
+[67] Direct3D9: :Parsing PCI\VEN_8086&DEV_0412&SUBSYS_05A41028&REV_06\BUS_00&DEV_02&FUNC_00
+[67] 
+[68] Direct3D9: (ERROR) :Device supports PS3_0: PrimitiveMiscCaps should have D3DPMISCCAPS_MASKZ | D3DPMISCCAPS_COLORWRITEENABLE | D3DPMISCCAPS_BLENDOP | D3DPMISCCAPS_FOGINFVF
+[68] 
+[69] Direct3D9: (ERROR) :DDraw HAL does not support blt
+[69] 
+[69] Direct3D9: :Parsing PCI\VEN_8086&DEV_0412&SUBSYS_05A41028&REV_06\BUS_00&DEV_02&FUNC_00
+[70] 
+[85] Direct3D9: :DeleteDC 0xee6
+[86] 
+[86] D3D9 Helper: Enhanced D3DDebugging disabled; Application was not compiled with D3D_DEBUG_INFO
+[139] Direct3D9: :createDC(\\.\Display1)
+[139] 
+[160] Direct3D9: :DeleteDC 0xed6
+[161] 
+[163] Direct3D9: :====> ENTER: DLLMAIN(009a15d0): Process Detach fffc3f23, tid=fffc39bb
+[163] 
+[164] Direct3D9: (INFO) :MemFini!
+[164] 
+[165] Direct3D9: :====> EXIT: DLLMAIN(009a15d0): Process Detach fffc3f23
+[165] 
+Result=EXITED code=1 ms=168

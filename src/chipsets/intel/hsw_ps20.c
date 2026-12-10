@@ -159,11 +159,15 @@ typedef struct v9x_hsw_ps20_gen {
     int ps30;               /* ps_3_0 (H5): v0-v9 by semantic, no t#     */
     /* H5e: each temporary's first register (r0-r11 fixed below 3.0, by
      * live range at 3.0), each constant's push slot (c_k in slot k below
-     * 3.0, those read packed at 3.0; NO_SLOT when unread), and the 3.0
-     * temporaries cleared at the start. */
+     * 3.0, those read packed at 3.0; NO_SLOT when unread or pulled), and
+     * the 3.0 temporaries cleared at the start. */
     v9x_u8 temp_reg[V9X_HSW_PS30_TEMPS];
     v9x_u8 const_slot[V9X_HSW_PS30_CONSTANTS];
     v9x_u32 temp_zero;
+    /* H5e2: the pulled constant the answer registers hold, or NONE: an
+     * ld (NoMask) fills them for every channel, and a send, a flow
+     * instruction or a loop's top forgets it. */
+    v9x_u32 pulled_k;
     v9x_u8 v_attr[V9X_HSW_PS30_INPUTS]; /* v# to setup attribute, or */
                             /* V9X_HSW_PS30_NO_ATTR                      */
     /* H5b: the i# and b# the kernel is built for (the application's, the
@@ -465,6 +469,53 @@ static void v9x_hsw_ps20_pln(V9X_HSW_PS20_GEN *g, v9x_u8 dst, v9x_u32 a,
 }
 
 /*
+ * A pulled constant c_k (H5e2) into the answer registers, x y z w each
+ * the same in every channel: ld(8) from the pull entry with u = k, lod 0
+ * and v 0 as integers in the payload's first three registers, NoMask so
+ * a load in a branch serves every channel afterwards. Kept while
+ * pulled_k says so.
+ */
+static void v9x_hsw_ps20_pull(V9X_HSW_PS20_GEN *g, v9x_u32 k)
+{
+    struct v9x_hsw_eu_inst inst;
+    v9x_u32 function;
+    v9x_u32 desc;
+    v9x_u32 n;
+
+    if (g->pulled_k == k) {
+        return;
+    }
+    for (n = 0ul; n < 3ul; ++n) {
+        v9x_hsw_ps20_inst(&inst, V9X_HSW_EU_OP_MOV,
+                          (v9x_u8)(V9X_HSW_PS20_G_PAYLOAD + n));
+        inst.mask_disable = 1u;
+        inst.dst.type = V9X_HSW_EU_TYPE_D;
+        inst.src0.file = V9X_HSW_EU_FILE_IMM;
+        inst.src0.type = V9X_HSW_EU_TYPE_D;
+        inst.src0.imm = n == 0ul ? k : 0ul;
+        v9x_hsw_ps20_emit(g, &inst);
+    }
+    if (v9x_intel_hsw_eu_sampler_fc(V9X_HSW_SAMPLER_SIMD8, V9X_HSW_SAMPLE_LD,
+                                    0u, (v9x_u8)V9X_HSW_PS20_PULL_ENTRY,
+                                    &function) != V9X_STATUS_OK ||
+        v9x_intel_hsw_eu_send_desc(3u, 4u, 0u, function, &desc) !=
+            V9X_STATUS_OK) {
+        g->failed = 1;
+        return;
+    }
+    v9x_hsw_ps20_inst(&inst, V9X_HSW_EU_OP_SEND, V9X_HSW_PS20_G_ANSWER);
+    inst.mask_disable = 1u;
+    inst.sfid = V9X_HSW_SFID_SAMPLER;
+    inst.desc = desc;
+    inst.dst.type = V9X_HSW_EU_TYPE_UW;
+    inst.src0 = v9x_hsw_ps20_reg(V9X_HSW_PS20_G_PAYLOAD);
+    inst.src0.type = V9X_HSW_EU_TYPE_UD;
+    v9x_hsw_ps20_emit(g, &inst);
+    g->pulled_k = k;
+    g->info.pulled = 1ul;
+}
+
+/*
  * v#[aL] (H5d): input src->index + aL's component `lane`, into dst. aL is
  * the innermost loop's (a rep leaves it alone), uniform, so each declared
  * input k is a candidate when aL is k - index: cmp.z on aL into f0.1,
@@ -575,12 +626,22 @@ static V9X_HSW_PS20_OP v9x_hsw_ps20_source(V9X_HSW_PS20_GEN *g,
         }
         break;
     /* A constant from its push slot (c_k in k below 3.0; packed at 3.0,
-     * H5e). */
+     * H5e), or one past the slots pulled into the answer registers and
+     * made a register in the source slot, as an input is (H5e2). */
     default:
     {
-        v9x_u32 at = g->const_slot[src->index < V9X_HSW_PS30_CONSTANTS
-                                       ? src->index : 0u];
+        v9x_u32 k = src->index < V9X_HSW_PS30_CONSTANTS ? src->index : 0u;
+        v9x_u32 at = g->const_slot[k];
 
+        if (at == V9X_HSW_PS30_NO_SLOT) {
+            v9x_hsw_ps20_pull(g, k);
+            v9x_hsw_ps20_mov(g, temp,
+                             v9x_hsw_ps20_reg(
+                                 (v9x_u8)(V9X_HSW_PS20_G_ANSWER + lane)),
+                             0u);
+            base = v9x_hsw_ps20_reg(temp);
+            break;
+        }
         base = v9x_hsw_ps20_scalar((v9x_u8)(g->desc->const_grf + at / 2ul),
                                    4ul * (at % 2ul) + lane);
         break;
@@ -1132,6 +1193,7 @@ static void v9x_hsw_ps20_send(V9X_HSW_PS20_GEN *g, v9x_u32 sampler,
     v9x_u32 desc;
     v9x_u32 c;
 
+    g->pulled_k = V9X_HSW_PS30_NONE;   /* the answer becomes the lookup's */
     g->info.samplers |= 1ul << sampler;
     if ((g->desc->unbound & (1ul << sampler)) != 0ul) {
         for (c = 0ul; c < 4ul; ++c) {
@@ -2453,6 +2515,7 @@ static v9x_u32 v9x_hsw_ps20_flow(V9X_HSW_PS20_GEN *g, v9x_u8 opcode,
     inst.src1.file = V9X_HSW_EU_FILE_IMM;
     inst.src1.type = V9X_HSW_EU_TYPE_W;
     inst.src1.imm = v9x_intel_hsw_eu_jumps(1, 1);
+    g->pulled_k = V9X_HSW_PS30_NONE;   /* a join or a jump */
     v9x_hsw_ps20_emit(g, &inst);
     return at;
 }
@@ -2784,6 +2847,7 @@ static void v9x_hsw_ps20_body(V9X_HSW_PS20_GEN *g, v9x_u32 first, int sub,
                                    v9x_hsw_ps20_null());
             }
             g->block[g->blocks - 1ul].at_if = v9x_hsw_ps20_here(g);
+            g->pulled_k = V9X_HSW_PS30_NONE;   /* the top is a join */
             continue;
         }
 
@@ -2957,7 +3021,7 @@ v9x_u32 v9x_intel_hsw_ps20_samplers(const V9X_SM_PROGRAM *program)
  * constants the program reads (a matrix its src1's rows too) take slots
  * 0 on in ascending order, so c32-c223 are read where c0-c31 were; the
  * build and the block agree by both calling this. The count read, which
- * may pass the 32 slots (then nothing past them is mapped).
+ * may pass the 32 slots: those past them are pulled (H5e2).
  */
 static v9x_u32 v9x_hsw_ps20_const_map(const V9X_SM_PROGRAM *program,
                                       v9x_u8 slot[V9X_HSW_PS30_CONSTANTS])
@@ -3156,6 +3220,32 @@ static int v9x_hsw_ps20_allocate(V9X_HSW_PS20_GEN *g)
     }
 }
 
+void v9x_intel_hsw_ps20_pulled(const V9X_SM_PROGRAM *program,
+                               const float (*app)[4],
+                               v9x_u32 out[V9X_HSW_PS20_PULL_DWORDS])
+{
+    v9x_u32 k;
+    v9x_u32 c;
+    v9x_u32 i;
+
+    for (k = 0ul; k < V9X_HSW_PS30_CONSTANTS; ++k) {
+        for (c = 0ul; c < 4ul; ++c) {
+            out[4ul * k + c] = v9x_hsw_ps20_bits(app[k][c]);
+        }
+    }
+    for (i = 0ul; i < program->count; ++i) {
+        const V9X_SM_INST *inst = &program->inst[i];
+
+        if (inst->op != V9X_SM_OP_DEF ||
+            inst->dst.index >= V9X_HSW_PS30_CONSTANTS) {
+            continue;
+        }
+        for (c = 0ul; c < 4ul; ++c) {
+            out[4ul * inst->dst.index + c] = inst->imm[c];
+        }
+    }
+}
+
 void v9x_intel_hsw_ps20_constants(const V9X_SM_PROGRAM *program,
                                   const float (*app)[4],
                                   const V9X_SM_STAGES *stages,
@@ -3249,17 +3339,15 @@ v9x_status v9x_intel_hsw_ps20_build(v9x_u32 *out, v9x_u32 capacity,
     g.capacity = capacity;
     g.program = program;
     g.desc = desc;
+    g.pulled_k = V9X_HSW_PS30_NONE;
     if (!v9x_hsw_ps20_supported(&g)) {
         return V9X_STATUS_UNSUPPORTED;
     }
 
     /* H5e: the constants' push slots, and the temporaries' registers (by
-     * live range at 3.0). More constants read than slots, or more
-     * temporaries live at once than blocks, is refused. */
-    if (v9x_hsw_ps20_const_map(program, g.const_slot) >
-        V9X_HSW_PS20_CONSTANTS) {
-        return V9X_STATUS_UNSUPPORTED;
-    }
+     * live range at 3.0). Constants read past the slots are pulled
+     * (H5e2); more temporaries live at once than blocks is refused. */
+    (void)v9x_hsw_ps20_const_map(program, g.const_slot);
     if (g.ps30) {
         if (!v9x_hsw_ps20_allocate(&g)) {
             return V9X_STATUS_UNSUPPORTED;

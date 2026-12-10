@@ -87,13 +87,15 @@ static unsigned int failures;
 #define FM0_5 0xbf000000ul
 #define F0    0x00000000ul
 
-#define PROGRAM_DWORDS 4096ul
+/* The HAL's kernel area: sixteen 4 KB slots less 128 bytes (d3d_hsw.c's
+ * V9X_D3D_HSW_PS20_MAX_DWORDS), for 3.0's 512-slot programs (H5e2). */
+#define PROGRAM_DWORDS 16352ul
 #define TOLERANCE      2.0e-4f
 #define PIXELS         8ul
 #define CONST_GRF      4u
 #define SETUP_GRF      20u
 
-static V9X_SM_INST parsed[256];
+static V9X_SM_INST parsed[800];     /* d3d_ps9.h's PROGRAM_MAX (H5e2) */
 /* The application's constants: 224, ps_3_0's (H5e). */
 static float app_c[224][4];
 
@@ -219,6 +221,10 @@ static void interpreter_sample(void *user, const V9X_SM_TEXREQ *req,
  * cube or a volume; sample_b's bias first. */
 static int bad_send;
 
+/* The pulled constants' block the draw binds at the pull entry (H5e2):
+ * c_k at texel k, as v9x_intel_hsw_ps20_pulled makes it. */
+static v9x_u32 pull_block[V9X_HSW_PS20_PULL_DWORDS];
+
 static void model_sample(void *user, v9x_u32 sampler, v9x_u32 bti,
                          v9x_u32 count, const float *coords, float rgba[4])
 {
@@ -234,6 +240,24 @@ static void model_sample(void *user, v9x_u32 sampler, v9x_u32 bti,
     float c[4];
     v9x_u32 k;
 
+    /* ld from the pull entry (H5e2): u the constant, lod and v 0, all
+     * integers; the texel is the pulled block's. */
+    if (sim->sample_type == V9X_HSW_SAMPLE_LD) {
+        v9x_u32 u = v9x_hsw_sim_bits(coords[0]);
+
+        if (bti != V9X_HSW_PS20_PULL_ENTRY || count != 3u ||
+            u >= V9X_HSW_PS20_PULL_DWORDS / 4u ||
+            v9x_hsw_sim_bits(coords[1]) != 0u ||
+            v9x_hsw_sim_bits(coords[2]) != 0u) {
+            bad_send = 1;
+            rgba[0] = rgba[1] = rgba[2] = rgba[3] = 0.0f;
+            return;
+        }
+        for (k = 0ul; k < 4ul; ++k) {
+            rgba[k] = v9x_hsw_sim_float(pull_block[4ul * u + k]);
+        }
+        return;
+    }
     if (sim->sample_type == V9X_HSW_SAMPLE_D) {
         if (bti != sampler + 1u || count != 6u || type != TYPE_2D) {
             bad_send = 1;
@@ -349,10 +373,15 @@ static void describe(struct v9x_hsw_ps20_desc *desc)
     }
 }
 
+/* The room check() builds into: the HAL's, or (for a kernel too large for
+ * it, whose lowering is still held to the interpreter) LARGE_DWORDS. */
+#define LARGE_DWORDS 65536ul
+static v9x_u32 capacity = PROGRAM_DWORDS;
+
 /* Lower, run the eight pixels in the model and the interpreter, compare. */
 static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count)
 {
-    static v9x_u32 words[PROGRAM_DWORDS];
+    static v9x_u32 words[LARGE_DWORDS];
     static v9x_u32 block[V9X_HSW_PS20_CONST_DWORDS];
     static struct v9x_hsw_sim sim;
     struct v9x_hsw_ps20_desc desc;
@@ -370,7 +399,7 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count)
         return;
     }
     describe(&desc);
-    status = v9x_intel_hsw_ps20_build(words, PROGRAM_DWORDS, &program, &desc,
+    status = v9x_intel_hsw_ps20_build(words, capacity, &program, &desc,
                                       &used, &info);
     if (status != V9X_STATUS_OK || used == 0ul) {
         printf("FAIL %s: does not lower (status %u)\n", name,
@@ -392,6 +421,7 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count)
     }
     v9x_intel_hsw_ps20_constants(&program, (const float (*)[4])app_c, &stages,
                                  block);
+    v9x_intel_hsw_ps20_pulled(&program, (const float (*)[4])app_c, pull_block);
 
     /* The model: barycentrics (p, 0), the push block, the planes. */
     memset(&sim, 0, sizeof(sim));
@@ -1671,6 +1701,51 @@ static const v9x_u32 ps30_alloc_call[] = {
     END
 };
 
+/* Pulled constants (H5e2): c0-c35 read, so c32-c35 past the slots;
+ * pulled ones as texld coordinates, in both branches of a dynamic if,
+ * and in a rep after a texld that takes the answer registers (one read
+ * just before it); c35 defined. */
+#define TEX3 66u
+static const v9x_u32 ps30_pull_flow[] = {
+    VER30,
+    DCL_IN(U_TEXCOORD, 0, 0),
+    DCL_2D(0),
+    DEFI(0, 3ul, 0ul, 0ul, 0ul),
+    DEF(35, F0_25, FM0_5, F1, F0_5),            /* pulled, defined */
+    INS(MOV, 2), G3DST(R, 0, 0xf), G3SRC(V, 0, XYZW),
+    ADDC(0), ADDC(1), ADDC(2), ADDC(3), ADDC(4), ADDC(5), ADDC(6),
+    ADDC(7), ADDC(8), ADDC(9), ADDC(10), ADDC(11), ADDC(12), ADDC(13),
+    ADDC(14), ADDC(15), ADDC(16), ADDC(17), ADDC(18), ADDC(19), ADDC(20),
+    ADDC(21), ADDC(22), ADDC(23), ADDC(24), ADDC(25), ADDC(26), ADDC(27),
+    ADDC(28), ADDC(29), ADDC(30), ADDC(31), ADDC(32), ADDC(33), ADDC(34),
+    ADDC(35),
+    INS(TEX3, 3), G3DST(R, 1, 0xf), G3SRC(C, 34, XYZW), G3SRC(S, 0, XYZW),
+    IFC(1), G3SRC(V, 0, XXXX), G3SRC(C, 1, XXXX),
+        INS(MAD, 4), G3DST(R, 0, 0xf), G3SRC(R, 0, XYZW), G3SRC(C, 33, XYZW),
+            G3SRC(C, 35, XYZW),
+    ELSE3,
+        INS(ADD, 3), G3DST(R, 0, 0xf), G3SRC(R, 0, XYZW), G3SRC(C, 33, WZYX),
+    ENDIF3,
+    /* No pixel takes this if (c2.x is below c3.x): its load never runs,
+     * so the read after its endif must load again. */
+    IFC(1), G3SRC(C, 2, XXXX), G3SRC(C, 3, XXXX),
+        ADDC(34),
+    ENDIF3,
+    ADDC(34),
+    ADDC(32),                       /* pulled just before the loop */
+    REP3(0),
+        INS(ADD, 3), G3DST(R, 0, 0xf), G3SRC(R, 0, XYZW), G3SRC(C, 32, XYZW),
+        INS(TEX3, 3), G3DST(R, 2, 0xf), G3SRC(R, 0, XYZW), G3SRC(S, 0, XYZW),
+        INS(MAD, 4), G3DST(R, 0, 0xf), G3SRC(R, 2, XYZW), G3SRC(C, 32, YYYY),
+            G3SRC(R, 0, XYZW),
+        /* The turn ends on a send: the next turn's c32 loads again. */
+        INS(TEX3, 3), G3DST(R, 3, 0xf), G3SRC(R, 0, XYZW), G3SRC(S, 0, XYZW),
+        INS(ADD, 3), G3DST(R, 0, 0xf), G3SRC(R, 0, XYZW), G3SRC(R, 3, XYZW),
+    ENDREP3,
+    INS(ADD, 3), G3DST(OC, 0, 0xf), G3SRC(R, 0, XYZW), G3SRC(R, 1, XYZW),
+    END
+};
+
 static const v9x_u32 ps11_mov[] = {
     0xffff0101ul,
     1ul, DST(R, 0, 15, 0), SRC(V, 0, XYZW, 0),
@@ -2081,10 +2156,62 @@ unsigned int v9x_run_intel_hsw_ps20_tests(void)
              d9_sm3_nest24_false_ps);
     CHECK_PS("V9XD9's hand ps_3_0 Sm3Limits: 4 nested loops of 13",
              d9_sm3_loop4_ps);
-    /* Sm3Constants (every fifth of c0-c220, c223) and Sm3Long (c0-c223)
-     * read more constants than the push block holds: pulled in H5e2. */
-    REFUSED("hsw fxc ps_3_0 Sm3Constants (H5e2)", d9_sm3_constants_ps);
-    REFUSED("hsw fxc ps_3_0 Sm3Long (H5e2)", d9_sm3_long_ps);
+    /* Constants past the push block's slots, pulled (H5e2). */
+    CHECK_PS("hsw ps_3_0 pulled constants across a send, an if, a rep",
+             ps30_pull_flow);
+    /* fxc's Sm3Constants: every fifth of c0-c220, and c223. */
+    CHECK_PS("hsw fxc ps_3_0 Sm3Constants", d9_sm3_constants_ps);
+    {
+        /* fxc's Sm3Long (about 234 slots, every one of c0-c223) and
+         * V9XD9's generated 512-slot program, its c1-c223 as the row sets
+         * them; looser, as the Oland's test holds them. */
+        static v9x_u32 long512[D9_SM3_LONG512_DWORDS];
+        static float kept[224][4];
+        v9x_u32 count = d9_sm3_long512(long512);
+        v9x_u32 n;
+
+        tolerance = 1.0e-3f;
+        check("hsw fxc ps_3_0 Sm3Long: c0-c223, 234 slots", d9_sm3_long_ps,
+              (v9x_u32)(sizeof(d9_sm3_long_ps) / sizeof(d9_sm3_long_ps[0])));
+        memcpy(kept, app_c, sizeof(kept));
+        for (n = 1ul; n < 224ul; ++n) {
+            d9_sm3_long512_constant(n, app_c[n]);
+        }
+        printf("INFO hsw_ps20: fxc's Sm3Long lowers to %lu dwords\n",
+               (unsigned long)largest);
+        {
+            /* Past the HAL's kernel area (H5e2): refused there, so the
+             * draw is not made; its lowering held to the interpreter in
+             * a larger room. */
+            static v9x_u32 words[PROGRAM_DWORDS];
+            struct v9x_hsw_ps20_desc desc;
+            struct v9x_hsw_ps20_info info;
+            V9X_SM_PROGRAM program;
+            v9x_u32 used = 0ul;
+
+            if (parse("hsw V9XD9's generated Sm3Long", long512, count,
+                      &program)) {
+                describe(&desc);
+                if (v9x_intel_hsw_ps20_build(words, PROGRAM_DWORDS, &program,
+                                             &desc, &used, &info) ==
+                    V9X_STATUS_OK) {
+                    printf("FAIL hsw V9XD9's generated Sm3Long fits the "
+                           "kernel area (%lu dwords)\n",
+                           (unsigned long)used);
+                    ++failures;
+                }
+            }
+        }
+        capacity = LARGE_DWORDS;
+        check("hsw V9XD9's generated ps_3_0 Sm3Long: 512 slots", long512,
+              count);
+        capacity = PROGRAM_DWORDS;
+        printf("INFO hsw_ps20: Sm3Long's 512 slots lower to %lu dwords "
+               "(the kernel area holds %lu)\n", (unsigned long)largest,
+               (unsigned long)PROGRAM_DWORDS);
+        memcpy(app_c, kept, sizeof(kept));
+        tolerance = TOLERANCE;
+    }
 
     /* The vertex shaders are the card rows'; nothing here runs them. */
     (void)d9_sm3_outputs_vs;
@@ -2093,8 +2220,6 @@ unsigned int v9x_run_intel_hsw_ps20_tests(void)
     (void)d9_sm3_lod_vs;
     (void)d9_sm3_constants_vs;
     (void)d9_sm3_long_vs;
-    (void)d9_sm3_long512;
-    (void)d9_sm3_long512_constant;
     (void)d9_sm3_long512_want;
 
     /* H3b: pixel shaders 1.2-1.4, held to +-8, with Gen3's stage setups.

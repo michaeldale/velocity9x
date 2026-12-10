@@ -43,7 +43,7 @@
  * result shifted, then saturated or held to [-max1x, max1x]; the result
  * is r0. texm3x2depth and texdepth write the depth as oDepth does.
  *
- * oC1-oC3, ps_1_0, ps_1_1 and ps_3_0 are refused with
+ * oC1-oC3, ps_1_0 and ps_1_1 are refused with
  * V9X_STATUS_UNSUPPORTED, never mistranslated.
  */
 #ifndef VELOCITY9X_INTEL_HSW_PS20_H
@@ -60,6 +60,17 @@
 #define V9X_HSW_PS20_ATTR_TEXCOORD ((v9x_u8)2u)
 #define V9X_HSW_PS20_ATTR_FOG    ((v9x_u8)10u)
 #define V9X_HSW_PS20_SAMPLERS    16u
+
+/*
+ * ps_3_0 constants past the push block's 32 slots (H5e2) are pulled: the
+ * kernel reads c_k with an ld (SIMD8, u k, lod 0, v 0) from binding
+ * table entry V9X_HSW_PS20_PULL_ENTRY, which the draw binds to a
+ * V9X_HSW_PS20_PULL_WIDTH x 1 R32G32B32A32_FLOAT 2D surface holding
+ * v9x_intel_hsw_ps20_pulled's block: c_k at texel k.
+ */
+#define V9X_HSW_PS20_PULL_ENTRY  17u
+#define V9X_HSW_PS20_PULL_WIDTH  256u
+#define V9X_HSW_PS20_PULL_DWORDS (4u * 224u)
 
 struct v9x_hsw_ps20_desc {
     v9x_u8 const_grf;       /* first push constant register         */
@@ -100,6 +111,8 @@ struct v9x_hsw_ps20_info {
                             /* depth                                    */
     v9x_u32 kill;           /* 1: a texkill: the write is predicated,   */
                             /* and the WM must know the kernel discards */
+    v9x_u32 pulled;         /* 1: an ld from the pull entry: the draw   */
+                            /* binds v9x_intel_hsw_ps20_pulled's block  */
 };
 
 /* The push block as float bits, c_k at dwords 4k to 4k + 3: the shader's
@@ -120,6 +133,14 @@ void v9x_intel_hsw_ps20_constants(const V9X_SM_PROGRAM *program,
  * each texld's sampler; 1.2-1.3: each sampling texture instruction's
  * stage; 1.4: each texld's stage. */
 v9x_u32 v9x_intel_hsw_ps20_samplers(const V9X_SM_PROGRAM *program);
+
+/* The pulled constants' block (H5e2) as float bits, c_k at dwords 4k to
+ * 4k + 3 for k 0-223: the shader's def where it has one, else the
+ * application's (app, 224 registers). A ps_3_0 kernel whose info says
+ * pulled reads it at V9X_HSW_PS20_PULL_ENTRY. */
+void v9x_intel_hsw_ps20_pulled(const V9X_SM_PROGRAM *program,
+                               const float (*app)[4],
+                               v9x_u32 out[V9X_HSW_PS20_PULL_DWORDS]);
 
 /* The kernel for program into out (capacity in dwords); *used its
  * dwords and info what it reads. V9X_STATUS_UNSUPPORTED (and *used 0)

@@ -175,6 +175,10 @@
  * Gen7 TXL/TXD lowering, recalled for H5d, not read in the PRM. */
 #define V9X_HSW_SAMPLE_L        ((v9x_u8)2u)
 #define V9X_HSW_SAMPLE_D        ((v9x_u8)4u)
+/* ld 7: integer texel u, the level, then v and r (Mesa's Gen7 TXF lowering:
+ * "the parameters for LD are intermixed: u, lod, v, r"); the sampler
+ * state is not read. Recalled for H5e2's pulled constants. */
+#define V9X_HSW_SAMPLE_LD       ((v9x_u8)7u)
 
 /*
  * One operand. For a GRF operand, nr is the register (0-127) and subnr the

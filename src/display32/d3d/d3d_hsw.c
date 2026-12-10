@@ -4435,6 +4435,7 @@ typedef struct v9x_d3d_hsw_ps11_entry {
     v9x_u8 span;
     v9x_u8 kill;
     v9x_u8 depth;
+    v9x_u8 pulled;          /* PS 3.0 (H5e2): it reads the pull entry */
 } V9X_D3D_HSW_PS11_ENTRY;
 
 static V9X_D3D_HSW_PS11_ENTRY
@@ -4916,17 +4917,34 @@ static int v9x_d3d_hsw_draw_shader(const V9X_R3D_DRAW *draw,
  */
 #define V9X_D3D_HSW_PS20_TRIANGLES \
     (V9X_HSW_PIPE_VERTEX_BYTES / (3ul * V9X_HSW_WIDE9_VERTEX_BYTES))
+/* A PS 3.0 kernel's pulled constants (H5e2): the last 4 KB of the slot's
+ * vertex area, a V9X_HSW_PS20_PULL_WIDTH x 1 R32G32B32A32_FLOAT surface
+ * of c0-c223 (a texel a constant), written each submission as its
+ * vertices are; the batch invalidates the texture cache. A draw that
+ * pulls takes fewer triangles. */
+#define V9X_D3D_HSW_PS20_PULL_BYTES \
+    ((v9x_u32)V9X_HSW_PS20_PULL_WIDTH * 16ul)
+#define V9X_D3D_HSW_PS20_PULL_OFF \
+    (V9X_HSW_PIPE_VERTEX_BYTES - V9X_D3D_HSW_PS20_PULL_BYTES)
+#define V9X_D3D_HSW_PS20_PULL_TRIANGLES \
+    (V9X_D3D_HSW_PS20_PULL_OFF / (3ul * V9X_HSW_WIDE9_VERTEX_BYTES))
 #define V9X_D3D_HSW_PS20_MAX_DWORDS \
     ((V9X_INTEL_HSW_PS11_KERNEL_SLOTS * V9X_INTEL_HSW_PS11_KERNEL_SLOT - \
       128ul) / 4ul)
 
 typedef char v9x_d3d_hsw_assert_ps20_state[
     V9X_HSW_SHADE_PS20_END <= V9X_HSW_SHADE_VS_END &&
-    V9X_HSW_PS20_CONST_DWORDS * 4ul <=
-        V9X_HSW_SHADE_PS20_END - V9X_HSW_SHADE_PS20_CONSTANTS &&
+    V9X_HSW_SHADE_PS20_CONSTANTS + V9X_HSW_PS20_CONST_DWORDS * 4ul <=
+        V9X_HSW_SHADE_PS20_PULL_SURFACE &&
+    V9X_HSW_SHADE_PS20_PULL_SURFACE + 32ul <= V9X_HSW_SHADE_PS20_END &&
     V9X_HSW_SHADE_PS20_SAMPLER + 16ul * V9X_HSW_SAMPLER_BYTES <=
         V9X_HSW_SHADE_PS20_CONSTANTS &&
-    V9X_D3D_HSW_PS20_TRIANGLES >= V9X_R3D_MAX_FAN_TRIANGLES ? 1 : -1];
+    V9X_D3D_HSW_PS20_TRIANGLES >= V9X_R3D_MAX_FAN_TRIANGLES &&
+    V9X_D3D_HSW_PS20_PULL_TRIANGLES >= V9X_R3D_MAX_FAN_TRIANGLES &&
+    V9X_HSW_SHADE_PS20_BINDING_TABLE +
+            4ul * (V9X_HSW_PS20_PULL_ENTRY + 1ul) <=
+        V9X_HSW_SHADE_PS20_TEX_SURFACE(0) &&
+    V9X_HSW_PS20_PULL_DWORDS * 4ul <= V9X_D3D_HSW_PS20_PULL_BYTES ? 1 : -1];
 
 static v9x_u32 v9x_d3d_hsw_ps20_words[V9X_D3D_HSW_PS20_MAX_DWORDS];
 
@@ -4974,12 +4992,13 @@ static int v9x_d3d_hsw_ps20_matches(const V9X_D3D_HSW_PS11_ENTRY *entry,
 
 /* The kernel for the shader under desc, built on a miss; its offset from
  * the draw slot's state base in *kernel, and whether it kills and writes
- * depth. 0 when it cannot be built or is larger than the cache. */
+ * depth, and whether it pulls constants (H5e2). 0 when it cannot be
+ * built or is larger than the cache. */
 static int v9x_d3d_hsw_ps20_kernel(const V9X_R3D_SHADER9 *shader,
                                    const struct v9x_hsw_ps20_desc *desc,
                                    const struct v9x_hsw_pipe_slot *slot,
                                    DWORD *kernel, v9x_u8 *kill,
-                                   v9x_u8 *depth)
+                                   v9x_u8 *depth, v9x_u8 *pulled)
 {
     volatile DWORD *status = v9x_d3d_hsw_status();
     V9X_D3D_HSW_PS11_ENTRY *entry;
@@ -5002,6 +5021,7 @@ static int v9x_d3d_hsw_ps20_kernel(const V9X_R3D_SHADER9 *shader,
                       slot->state_off;
             *kill = entry->kill;
             *depth = entry->depth;
+            *pulled = entry->pulled;
             V9X_TIME_END(V9X_TIME_DECODE, started);
             return 1;
         }
@@ -5055,6 +5075,7 @@ static int v9x_d3d_hsw_ps20_kernel(const V9X_R3D_SHADER9 *shader,
     entry->span = (v9x_u8)span;
     entry->kill = info.kill != 0ul ? 1u : 0u;
     entry->depth = info.depth != 0ul ? 1u : 0u;
+    entry->pulled = info.pulled != 0ul ? 1u : 0u;
     v9x_d3d_hsw_ps20_bools[index] = desc->bools;
     for (k = 0ul; k < 16ul; ++k) {
         DWORD c;
@@ -5069,6 +5090,7 @@ static int v9x_d3d_hsw_ps20_kernel(const V9X_R3D_SHADER9 *shader,
               index * V9X_INTEL_HSW_PS11_KERNEL_SLOT - slot->state_off;
     *kill = entry->kill;
     *depth = entry->depth;
+    *pulled = entry->pulled;
     V9X_TIME_END(V9X_TIME_DECODE, started);
     return 1;
 }
@@ -5145,7 +5167,32 @@ static DWORD v9x_d3d_hsw_ps20_state(const V9X_R3D_DRAW *draw,
     }
     v9x_intel_hsw_ps20_constants(shader->program, shader->constants, stages,
                                  image + V9X_HSW_SHADE_PS20_CONSTANTS / 4ul);
+    /* The pull entry reads nothing until a kernel that pulls binds it. */
+    table[V9X_HSW_PS20_PULL_ENTRY] = V9X_HSW_DRAW_RT_SURFACE(0);
     return V9X_D3D_HSW_REFUSE_NONE;
+}
+
+/* A kernel that pulls constants (H5e2): c0-c223 into the slot's pull
+ * area and the pull entry bound to it. 0 when the surface is refused. */
+static int v9x_d3d_hsw_ps20_pull(const V9X_R3D_SHADER9 *shader,
+                                 const struct v9x_hsw_pipe_slot *slot)
+{
+    v9x_u32 *image = v9x_d3d_hsw_reserve(slot->state_off);
+
+    if (v9x_d3d_hsw_surface(image + V9X_HSW_SHADE_PS20_PULL_SURFACE / 4ul,
+                            V9X_HSW_FMT_R32G32B32A32_FLOAT,
+                            V9X_D3D_HSW_GFX(slot->vertex_off +
+                                            V9X_D3D_HSW_PS20_PULL_OFF),
+                            (v9x_u16)V9X_HSW_PS20_PULL_WIDTH, 1u,
+                            V9X_D3D_HSW_PS20_PULL_BYTES) != V9X_STATUS_OK) {
+        return 0;
+    }
+    v9x_intel_hsw_ps20_pulled(shader->program, shader->constants,
+                              v9x_d3d_hsw_reserve(slot->vertex_off +
+                                                  V9X_D3D_HSW_PS20_PULL_OFF));
+    image[V9X_HSW_SHADE_PS20_BINDING_TABLE / 4ul + V9X_HSW_PS20_PULL_ENTRY] =
+        V9X_HSW_SHADE_PS20_PULL_SURFACE;
+    return 1;
 }
 
 /* As v9x_d3d_hsw_ps11_clip, for the 48-float vertex. */
@@ -5242,6 +5289,8 @@ static int v9x_d3d_hsw_draw_shader9(const V9X_R3D_DRAW *draw,
     v9x_u8 kill = 0u;
     v9x_u8 depth = 0u;
     const v9x_u32 *source;
+    v9x_u8 pulled = 0u;
+    DWORD limit = V9X_D3D_HSW_PS20_TRIANGLES;
     v9x_u32 *target;
 
     if (draw == 0 || shader == 0 || shader->program == 0 ||
@@ -5393,10 +5442,13 @@ static int v9x_d3d_hsw_draw_shader9(const V9X_R3D_DRAW *draw,
             return 0;
         }
         if (!v9x_d3d_hsw_ps20_kernel(shader, &desc, &slot, &kernel, &kill,
-                                     &depth)) {
+                                     &depth, &pulled) ||
+            (pulled && !v9x_d3d_hsw_ps20_pull(shader, &slot))) {
             v9x_d3d_hsw_count_refusal(V9X_D3D_HSW_REFUSE_STATE);
             return 0;
         }
+        limit = pulled ? V9X_D3D_HSW_PS20_PULL_TRIANGLES
+                       : V9X_D3D_HSW_PS20_TRIANGLES;
         ps.kill = kill;
         ps.depth = depth;
         d.kernel = kernel;
@@ -5407,8 +5459,7 @@ static int v9x_d3d_hsw_draw_shader9(const V9X_R3D_DRAW *draw,
         target = v9x_d3d_hsw_reserve(slot.vertex_off);
         count = 0ul;
         while (done < triangle_count &&
-               count + V9X_R3D_MAX_FAN_TRIANGLES <=
-                   V9X_D3D_HSW_PS20_TRIANGLES) {
+               count + V9X_R3D_MAX_FAN_TRIANGLES <= limit) {
             const float *triangle =
                 vertices + done * 3ul * V9X_R3D_SHADER9_FLOATS;
             int kind;
