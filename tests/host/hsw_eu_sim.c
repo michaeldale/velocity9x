@@ -280,13 +280,15 @@ static void v9x_hsw_sim_sampler(struct v9x_hsw_sim *sim,
     v9x_u32 c;
     v9x_u32 k;
 
-    if (sim->sample == 0 || rlen != 4u || mlen > 4u ||
+    /* Up to nine parameters: sample_d's u dudx dudy v dvdx dvdy r drdx
+     * drdy (H5d). */
+    if (sim->sample == 0 || rlen != 4u || mlen > 9u ||
         (v9x_u32)inst->dst.nr + 4u > V9X_HSW_SIM_GRFS) {
         sim->error = 1;
         return;
     }
     for (c = 0u; c < 8u; ++c) {
-        float coords[4];
+        float coords[9];
         float rgba[4];
 
         if (!inst->mask_disable && ((sim->mask >> c) & 1u) == 0u) {

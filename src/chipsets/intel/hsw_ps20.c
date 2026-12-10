@@ -14,13 +14,17 @@
  *   g90-g93   an instruction's results before they are written
  *   g94-g97   sources: an input interpolated, or a value made a register
  *   g98-g100  work                 g101      a value made a register
- *   g102-g105 sampler payload: u v r, or texldb's bias then u v r
+ *   g102-g105 sampler payload: u v r, or texldb's bias / texldl's level
+ *             then u v r (texldd's six, u du/dx du/dy v dv/dx dv/dy, go in
+ *             g94-g99, free at its send)
  *   g106      the fog factor       g107      the smallest texkill
  *                                            coordinate so far
  *   g108-g111 a sampler's answer
  *   g112-g115 oC0, the colour written (an EOT send's payload must be in
  *             g112-g127)
  *   g116      oDepth, after the colour in the same write
+ *   g117-g124 ps_3_0: p0, loop counts, vPos, vFace (below)
+ *   g125      ps_3_0: each open loop's aL, a dword a nesting level
  *
  * Inputs are interpolated where they are read, not up front: ten
  * attributes of four components would take forty registers the
@@ -76,6 +80,16 @@
  * when the program reads them (H5c, v9x_hsw_ps20_position_face). */
 #define V9X_HSW_PS20_G_VPOS  ((v9x_u8)122u)
 #define V9X_HSW_PS20_G_VFACE ((v9x_u8)124u)
+/* Each open loop's aL (H5d), a float in g125's dword of the loop's nesting
+ * level, beside its count: uniform like the count, i#.y at the loop and
+ * i#.z added at its end. */
+#define V9X_HSW_PS20_G_AL    ((v9x_u8)125u)
+/* texldd's sample_d payload (H5d): six registers from g94, the source
+ * slots and the first two work registers, which nothing holds across a
+ * send; param j is built through source slot j, so a slot's pln lands
+ * where its parameter goes. */
+#define V9X_HSW_PS20_G_GRADS ((v9x_u8)94u)
+#define V9X_HSW_PS20_GRADS   6ul
 #define V9X_HSW_PS30_BLOCKS  32u
 #define V9X_HSW_PS30_LOOPS   4u
 #define V9X_HSW_PS30_BREAKS  64u
@@ -94,7 +108,9 @@ typedef struct v9x_hsw_ps30_block {
     v9x_u32 kind;
     v9x_u32 at_if;          /* DIF: its IF; LOOP: its first instruction */
     v9x_u32 at_else;        /* DIF: its ELSE, or NONE                    */
-    v9x_u32 level;          /* LOOP: its dword of G_LOOP                 */
+    v9x_u32 level;          /* LOOP: its dword of G_LOOP (and G_AL)      */
+    v9x_u32 al;             /* LOOP: a loop (sets aL), not a rep         */
+    v9x_s32 step;           /* LOOP: aL's step, i#.z                    */
 } V9X_HSW_PS30_BLOCK;
 
 typedef struct v9x_hsw_ps30_break {
@@ -434,6 +450,59 @@ static void v9x_hsw_ps20_pln(V9X_HSW_PS20_GEN *g, v9x_u8 dst, v9x_u32 a,
 }
 
 /*
+ * v#[aL] (H5d): input src->index + aL's component `lane`, into dst. aL is
+ * the innermost loop's (a rep leaves it alone), uniform, so each declared
+ * input k is a candidate when aL is k - index: cmp.z on aL into f0.1,
+ * then a pln under it. An index outside the declared inputs reads 0, as
+ * the interpreter's outside its file. Outside a loop it is refused.
+ */
+static void v9x_hsw_ps20_indexed(V9X_HSW_PS20_GEN *g, v9x_u8 dst,
+                                 const V9X_SM_REG *src, v9x_u32 lane)
+{
+    struct v9x_hsw_eu_inst inst;
+    v9x_u32 b = V9X_HSW_PS30_NONE;
+    v9x_u32 n;
+    v9x_u32 k;
+
+    for (n = g->blocks; n > 0ul; --n) {
+        if (g->block[n - 1ul].kind == V9X_HSW_PS30_LOOP &&
+            g->block[n - 1ul].al != 0ul) {
+            b = n - 1ul;
+            break;
+        }
+    }
+    if (b == V9X_HSW_PS30_NONE) {
+        g->refused = 1;
+        return;
+    }
+    v9x_hsw_ps20_mov(g, dst, v9x_hsw_ps20_imm(0.0f), 0u);
+    for (k = 0ul; k < V9X_HSW_PS30_INPUTS; ++k) {
+        v9x_u32 a = g->v_attr[k];
+
+        if (a == V9X_HSW_PS30_NO_ATTR) {
+            continue;
+        }
+        v9x_hsw_ps20_cmp(g, V9X_HSW_EU_COND_Z, V9X_HSW_PS20_FLAG_CMP,
+                         v9x_hsw_ps20_scalar(V9X_HSW_PS20_G_AL,
+                                             g->block[b].level),
+                         v9x_hsw_ps20_imm((float)((v9x_s32)k -
+                                                  (v9x_s32)src->index)));
+        v9x_hsw_ps20_inst(&inst, V9X_HSW_EU_OP_PLN, dst);
+        inst.pred_ctrl = 1u;
+        inst.flag_subreg = V9X_HSW_PS20_FLAG_CMP;
+        inst.src0 = v9x_hsw_ps20_reg(
+            (v9x_u8)(g->desc->setup_grf + 2ul * a + lane / 2ul));
+        inst.src0.subnr = (v9x_u8)((lane % 2ul) * 16ul);
+        inst.src0.vstride = V9X_HSW_EU_VSTRIDE_0;
+        inst.src0.width = V9X_HSW_EU_WIDTH_1;
+        inst.src0.hstride = V9X_HSW_EU_HSTRIDE_0;
+        inst.src1 = v9x_hsw_ps20_reg(V9X_HSW_PS20_G_BARY);
+        v9x_hsw_ps20_emit(g, &inst);
+        g->info.attributes |= 1ul << a;
+    }
+}
+
+/*
  * A shader source's channel c as an operand, its modifier applied. A
  * temporary or a constant is read where it is; an input (v0, v1, t0-t7)
  * is interpolated into source slot `slot` first. At 1.2 and 1.3 a t# is
@@ -457,6 +526,11 @@ static V9X_HSW_PS20_OP v9x_hsw_ps20_source(V9X_HSW_PS20_GEN *g,
             (v9x_u8)(V9X_HSW_PS20_G_R + 4ul * src->index + lane));
         break;
     case V9X_SM_FILE_INPUT:
+        if (src->rel != 0u) {
+            v9x_hsw_ps20_indexed(g, temp, src, lane);
+            base = v9x_hsw_ps20_reg(temp);
+            break;
+        }
         /* ps_3_0 (H5a): v# is the attribute its dcl's semantic names. */
         v9x_hsw_ps20_pln(g, temp,
                          g->ps30 ? (v9x_u32)g->v_attr[src->index]
@@ -1015,17 +1089,23 @@ static void v9x_hsw_ps20_commit(V9X_HSW_PS20_GEN *g, const V9X_SM_INST *inst,
  * (V9X_HSW_SAMPLE_B: recalled, measured at H4).
  */
 /*
- * The lookup whose coordinates are already in the payload (from g100, or
- * g101 under a bias in g100): count of them, a cube's divided by their
- * largest magnitude first; send(8) to sampler s, binding table entry
- * 1 + s, into the answer registers. A sampler with no texture answers
- * (0, 0, 0, 1), unsent.
+ * The lookup whose parameters are already in the payload: count
+ * coordinates from g102, or from g103 under sample_b's bias or sample_l's
+ * level in g102, or sample_d's six from g94 (H5d); a cube's divided by
+ * their largest magnitude first; send(8) of message type `type` to
+ * sampler s, binding table entry 1 + s, into the answer registers. A
+ * sampler with no texture answers (0, 0, 0, 1), unsent.
  */
 static void v9x_hsw_ps20_send(V9X_HSW_PS20_GEN *g, v9x_u32 sampler,
-                              v9x_u32 count, int cube, int biased)
+                              v9x_u32 count, int cube, v9x_u8 type)
 {
     struct v9x_hsw_eu_inst send;
-    v9x_u8 at = (v9x_u8)(V9X_HSW_PS20_G_PAYLOAD + (biased ? 1u : 0u));
+    v9x_u32 lead = type == V9X_HSW_SAMPLE_B || type == V9X_HSW_SAMPLE_L
+                       ? 1ul : 0ul;
+    v9x_u8 payload = type == V9X_HSW_SAMPLE_D ? V9X_HSW_PS20_G_GRADS
+                                              : V9X_HSW_PS20_G_PAYLOAD;
+    v9x_u32 length = type == V9X_HSW_SAMPLE_D ? 3ul * count : count + lead;
+    v9x_u8 at = (v9x_u8)(payload + lead);
     v9x_u32 function;
     v9x_u32 desc;
     v9x_u32 c;
@@ -1054,11 +1134,11 @@ static void v9x_hsw_ps20_send(V9X_HSW_PS20_GEN *g, v9x_u32 sampler,
         }
     }
     if (v9x_intel_hsw_eu_sampler_fc(V9X_HSW_SAMPLER_SIMD8,
-                                    biased ? V9X_HSW_SAMPLE_B : V9X_HSW_SAMPLE,
-                                    (v9x_u8)sampler, (v9x_u8)(1ul + sampler),
+                                    type, (v9x_u8)sampler,
+                                    (v9x_u8)(1ul + sampler),
                                     &function) != V9X_STATUS_OK ||
-        v9x_intel_hsw_eu_send_desc((v9x_u8)(count + (biased ? 1ul : 0ul)),
-                                   4u, 0u, function, &desc) !=
+        v9x_intel_hsw_eu_send_desc((v9x_u8)length, 4u, 0u, function,
+                                   &desc) !=
             V9X_STATUS_OK) {
         g->failed = 1;
         return;
@@ -1067,7 +1147,7 @@ static void v9x_hsw_ps20_send(V9X_HSW_PS20_GEN *g, v9x_u32 sampler,
     send.sfid = V9X_HSW_SFID_SAMPLER;
     send.desc = desc;
     send.dst.type = V9X_HSW_EU_TYPE_UW;
-    send.src0 = v9x_hsw_ps20_reg(V9X_HSW_PS20_G_PAYLOAD);
+    send.src0 = v9x_hsw_ps20_reg(payload);
     send.src0.type = V9X_HSW_EU_TYPE_UD;
     v9x_hsw_ps20_emit(g, &send);
 }
@@ -1077,11 +1157,27 @@ static void v9x_hsw_ps20_texld(V9X_HSW_PS20_GEN *g, const V9X_SM_INST *inst)
     v9x_u32 sampler = inst->src[1].index;
     v9x_u32 type = g->sampler_type[sampler];
     v9x_u32 count = type == V9X_HSW_PS20_TYPE_2D ? 2ul : 3ul;
-    int biased = (inst->control & V9X_SM_TEX_BIAS) != 0u;
+    /* texldl (H5d) leads with its level, src0.w, as texldb with its
+     * bias: sample_l. */
+    int levelled = inst->op == V9X_SM_OP_TEXLDL;
+    int biased = (inst->control & V9X_SM_TEX_BIAS) != 0u || levelled;
     v9x_u8 at = (v9x_u8)(V9X_HSW_PS20_G_PAYLOAD + (biased ? 1u : 0u));
     v9x_u32 c;
 
-    {
+    /* texldd (H5d), 2D only: sample_d's u du/dx du/dy v dv/dx dv/dy,
+     * from src0 and the gradients src2 and src3. Parameter j goes through
+     * source slot j, whose register is where it goes (G_GRADS). */
+    if (inst->op == V9X_SM_OP_TEXLDD) {
+        for (c = 0ul; c < V9X_HSW_PS20_GRADS; ++c) {
+            const V9X_SM_REG *from = c % 3ul == 0ul ? &inst->src[0]
+                                     : c % 3ul == 1ul ? &inst->src[2]
+                                                      : &inst->src[3];
+
+            v9x_hsw_ps20_mov(g, (v9x_u8)(V9X_HSW_PS20_G_GRADS + c),
+                             v9x_hsw_ps20_source(g, from, c / 3ul, c), 0u);
+        }
+        v9x_hsw_ps20_send(g, sampler, 2ul, 0, V9X_HSW_SAMPLE_D);
+    } else {
         if ((inst->control & V9X_SM_TEX_PROJECT) != 0u) {
             v9x_hsw_ps20_math(g, V9X_HSW_EU_MATH_INV, V9X_HSW_PS20_G_WORK,
                               v9x_hsw_ps20_source(g, &inst->src[0], 3ul,
@@ -1106,7 +1202,9 @@ static void v9x_hsw_ps20_texld(V9X_HSW_PS20_GEN *g, const V9X_SM_INST *inst)
                              0u);
         }
         v9x_hsw_ps20_send(g, sampler, count,
-                          type == V9X_HSW_PS20_TYPE_CUBE, biased);
+                          type == V9X_HSW_PS20_TYPE_CUBE,
+                          levelled ? V9X_HSW_SAMPLE_L
+                          : biased ? V9X_HSW_SAMPLE_B : V9X_HSW_SAMPLE);
     }
     for (c = 0ul; c < 4ul; ++c) {
         if ((inst->dst.mask & (1u << c)) != 0u) {
@@ -1568,6 +1666,15 @@ static void v9x_hsw_ps20_write(V9X_HSW_PS20_GEN *g, int kill, int depth)
 static int v9x_hsw_ps20_source_ok(const V9X_HSW_PS20_GEN *g,
                                   const V9X_SM_REG *src)
 {
+    /* v#[aL] (H5d): any of v0-v9 as the base; where the index lands is
+     * found at run time, and outside a loop the walk refuses it. */
+    if (g->ps30 && src->file == V9X_SM_FILE_INPUT && src->rel != 0u) {
+        return src->rel_file == V9X_SM_FILE_LOOP &&
+               src->index < V9X_HSW_PS30_INPUTS &&
+               (src->mod == V9X_SM_SRC_NONE || src->mod == V9X_SM_SRC_NEG ||
+                src->mod == V9X_SM_SRC_ABS ||
+                src->mod == V9X_SM_SRC_ABSNEG);
+    }
     if (g->ps30 && src->file == V9X_SM_FILE_INPUT) {
         return src->rel == 0u &&
                (src->mod == V9X_SM_SRC_NONE || src->mod == V9X_SM_SRC_NEG ||
@@ -1998,6 +2105,41 @@ static int v9x_hsw_ps20_supported(V9X_HSW_PS20_GEN *g)
             }
             sources = 1u;
             break;
+        /* H5d, ps_3_0 only: texldl as texld (sample_l); texldd on 2D
+         * alone (sample_d; a cube's gradients would need its own
+         * transform, a volume's three a direction: the Oland's refusals
+         * too); dsx and dsy. */
+        case V9X_SM_OP_TEXLDL:
+        case V9X_SM_OP_TEXLDD:
+            if (!g->ps30 || inst->src[1].file != V9X_SM_FILE_SAMPLER ||
+                inst->src[1].index >= V9X_HSW_PS20_SAMPLERS ||
+                inst->dst.file == V9X_SM_FILE_DEPTHOUT) {
+                return 0;
+            }
+            if (inst->op == V9X_SM_OP_TEXLDL &&
+                g->sampler_type[inst->src[1].index] !=
+                    V9X_HSW_PS20_TYPE_2D &&
+                g->sampler_type[inst->src[1].index] !=
+                    V9X_HSW_PS20_TYPE_CUBE &&
+                g->sampler_type[inst->src[1].index] !=
+                    V9X_HSW_PS20_TYPE_VOLUME) {
+                return 0;
+            }
+            if (inst->op == V9X_SM_OP_TEXLDD &&
+                (g->sampler_type[inst->src[1].index] !=
+                     V9X_HSW_PS20_TYPE_2D ||
+                 !v9x_hsw_ps20_source_ok(g, &inst->src[2]) ||
+                 !v9x_hsw_ps20_source_ok(g, &inst->src[3]))) {
+                return 0;
+            }
+            sources = 1u;
+            break;
+        case V9X_SM_OP_DSX:
+        case V9X_SM_OP_DSY:
+            if (!g->ps30) {
+                return 0;
+            }
+            break;
         case V9X_SM_OP_M4X4:
         case V9X_SM_OP_M4X3:
         case V9X_SM_OP_M3X4:
@@ -2163,6 +2305,62 @@ static void v9x_hsw_ps20_position_face(V9X_HSW_PS20_GEN *g)
                       v9x_hsw_ps20_imm(-1.0f), v9x_hsw_ps20_imm(1.0f));
 }
 
+/* ---- ps_3_0 derivatives (H5d) ------------------------------------- */
+
+/* Align16 swizzles, two bits a component from x: x y x y and z w z w. */
+#define V9X_HSW_PS20_SWIZZLE_XYXY ((v9x_u8)0x44u)
+#define V9X_HSW_PS20_SWIZZLE_ZWZW ((v9x_u8)0xeeu)
+
+/*
+ * dsx and dsy, the interpreter's: within each 2x2 subspan (channels
+ * 0-3 and 4-7: (x, y) (x+1, y) (x, y+1) (x+1, y+1)), the right pixel less
+ * the left of each row for dsx, the lower less the upper of each column
+ * for dsy. Each component is made a register in WORK, then, as Mesa's
+ * Gen7 "fine" derivatives (recalled):
+ *
+ *   dsx: add(8) dst WORK.1<2;2,0> -WORK.0<2;2,0>, Align1: channels 0
+ *        and 1 read elements 1 and 0, channels 2 and 3 elements 3 and 2.
+ *   dsy: add(8) dst WORK<4>.zwzw -WORK<4>.xyxy, Align16: each subspan's
+ *        lower pair less its upper pair.
+ *
+ * Under divergent flow D3D leaves them undefined, as here.
+ */
+static void v9x_hsw_ps20_derivative(V9X_HSW_PS20_GEN *g,
+                                    const V9X_SM_INST *inst)
+{
+    struct v9x_hsw_eu_inst op;
+    v9x_u32 c;
+
+    for (c = 0ul; c < 4ul; ++c) {
+        if ((inst->dst.mask & (1u << c)) == 0u) {
+            continue;
+        }
+        v9x_hsw_ps20_mov(g, V9X_HSW_PS20_G_WORK,
+                         v9x_hsw_ps20_source(g, &inst->src[0], c, 0ul), 0u);
+        v9x_hsw_ps20_inst(&op, V9X_HSW_EU_OP_ADD,
+                          (v9x_u8)(V9X_HSW_PS20_G_RESULT + c));
+        op.src0 = v9x_hsw_ps20_reg(V9X_HSW_PS20_G_WORK);
+        op.src1 = v9x_hsw_ps20_neg(v9x_hsw_ps20_reg(V9X_HSW_PS20_G_WORK));
+        if (inst->op == V9X_SM_OP_DSX) {
+            op.src0.subnr = 4u;
+            op.src0.vstride = V9X_HSW_EU_VSTRIDE_2;
+            op.src0.width = V9X_HSW_EU_WIDTH_2;
+            op.src0.hstride = V9X_HSW_EU_HSTRIDE_0;
+            op.src1.vstride = V9X_HSW_EU_VSTRIDE_2;
+            op.src1.width = V9X_HSW_EU_WIDTH_2;
+            op.src1.hstride = V9X_HSW_EU_HSTRIDE_0;
+        } else {
+            op.align16 = 1u;
+            op.dst.chan = 0xfu;
+            op.src0.vstride = V9X_HSW_EU_VSTRIDE_4;
+            op.src0.chan = V9X_HSW_PS20_SWIZZLE_ZWZW;
+            op.src1.vstride = V9X_HSW_EU_VSTRIDE_4;
+            op.src1.chan = V9X_HSW_PS20_SWIZZLE_XYXY;
+        }
+        v9x_hsw_ps20_emit(g, &op);
+    }
+}
+
 /* ---- ps_3_0 flow control (H5b) ------------------------------------ */
 
 /* One 2.0-style instruction: texkill, a lookup, or arithmetic, written
@@ -2175,7 +2373,13 @@ static void v9x_hsw_ps20_one(V9X_HSW_PS20_GEN *g, const V9X_SM_INST *inst,
         v9x_hsw_ps20_texkill(g, inst, kills);
         return;
     case V9X_SM_OP_TEX:
+    case V9X_SM_OP_TEXLDL:
+    case V9X_SM_OP_TEXLDD:
         v9x_hsw_ps20_texld(g, inst);
+        break;
+    case V9X_SM_OP_DSX:
+    case V9X_SM_OP_DSY:
+        v9x_hsw_ps20_derivative(g, inst);
         break;
     default:
         v9x_hsw_ps20_arithmetic(g, inst);
@@ -2239,15 +2443,16 @@ static void v9x_hsw_ps20_patch(V9X_HSW_PS20_GEN *g, v9x_u32 at,
     g->out[4ul * at + 3ul] = v9x_intel_hsw_eu_jumps(jip, uip);
 }
 
-/* A scalar op on loop count `level` (exec size 1, NoMask): the counts
- * are uniform and must move whatever the channel enables. */
+/* A scalar op on dword `level` of reg, a loop count (G_LOOP) or an aL
+ * (G_AL) (exec size 1, NoMask): both are uniform and must move whatever
+ * the channel enables. */
 static void v9x_hsw_ps20_count(V9X_HSW_PS20_GEN *g, v9x_u8 opcode,
-                               v9x_u32 level, V9X_HSW_PS20_OP a,
+                               v9x_u8 reg, v9x_u32 level, V9X_HSW_PS20_OP a,
                                V9X_HSW_PS20_OP b)
 {
     struct v9x_hsw_eu_inst inst;
 
-    v9x_hsw_ps20_inst(&inst, opcode, V9X_HSW_PS20_G_LOOP);
+    v9x_hsw_ps20_inst(&inst, opcode, reg);
     inst.exec_size = V9X_HSW_EU_EXEC_1;
     inst.mask_disable = 1u;
     inst.dst.subnr = (v9x_u8)(4ul * level);
@@ -2306,6 +2511,8 @@ static int v9x_hsw_ps20_push(V9X_HSW_PS20_GEN *g, v9x_u32 kind)
     g->block[g->blocks].at_if = V9X_HSW_PS30_NONE;
     g->block[g->blocks].at_else = V9X_HSW_PS30_NONE;
     g->block[g->blocks].level = 0ul;
+    g->block[g->blocks].al = 0ul;
+    g->block[g->blocks].step = 0l;
     ++g->blocks;
     return 1;
 }
@@ -2536,10 +2743,21 @@ static void v9x_hsw_ps20_body(V9X_HSW_PS20_GEN *g, v9x_u32 first, int sub,
                 return;
             }
             g->block[g->blocks - 1ul].level = g->loops++;
-            v9x_hsw_ps20_count(g, V9X_HSW_EU_OP_MOV,
+            v9x_hsw_ps20_count(g, V9X_HSW_EU_OP_MOV, V9X_HSW_PS20_G_LOOP,
                                g->block[g->blocks - 1ul].level,
                                v9x_hsw_ps20_imm((float)count),
                                v9x_hsw_ps20_null());
+            /* loop's aL (H5d): i#.y now, i#.z added at each end. */
+            if (inst->op == V9X_SM_OP_LOOP) {
+                const v9x_s32 *i = g->ints[counter->index & 15u];
+
+                g->block[g->blocks - 1ul].al = 1ul;
+                g->block[g->blocks - 1ul].step = i[2];
+                v9x_hsw_ps20_count(g, V9X_HSW_EU_OP_MOV, V9X_HSW_PS20_G_AL,
+                                   g->block[g->blocks - 1ul].level,
+                                   v9x_hsw_ps20_imm((float)i[1]),
+                                   v9x_hsw_ps20_null());
+            }
             g->block[g->blocks - 1ul].at_if = v9x_hsw_ps20_here(g);
             continue;
         }
@@ -2556,7 +2774,15 @@ static void v9x_hsw_ps20_body(V9X_HSW_PS20_GEN *g, v9x_u32 first, int sub,
                 return;
             }
             b = &g->block[g->blocks - 1ul];
-            v9x_hsw_ps20_count(g, V9X_HSW_EU_OP_ADD, b->level,
+            if (b->al != 0ul) {
+                v9x_hsw_ps20_count(g, V9X_HSW_EU_OP_ADD, V9X_HSW_PS20_G_AL,
+                                   b->level,
+                                   v9x_hsw_ps20_scalar(V9X_HSW_PS20_G_AL,
+                                                       b->level),
+                                   v9x_hsw_ps20_imm((float)b->step));
+            }
+            v9x_hsw_ps20_count(g, V9X_HSW_EU_OP_ADD, V9X_HSW_PS20_G_LOOP,
+                               b->level,
                                v9x_hsw_ps20_scalar(V9X_HSW_PS20_G_LOOP,
                                                    b->level),
                                v9x_hsw_ps20_imm(-1.0f));
@@ -2664,7 +2890,9 @@ v9x_u32 v9x_intel_hsw_ps20_samplers(const V9X_SM_PROGRAM *program)
         const V9X_SM_INST *inst = &program->inst[i];
 
         if (program->major != 1ul) {
-            if (inst->op == V9X_SM_OP_TEX &&
+            if ((inst->op == V9X_SM_OP_TEX ||
+                 inst->op == V9X_SM_OP_TEXLDL ||
+                 inst->op == V9X_SM_OP_TEXLDD) &&
                 inst->src[1].index < V9X_HSW_PS20_SAMPLERS) {
                 mask |= 1ul << inst->src[1].index;
             }

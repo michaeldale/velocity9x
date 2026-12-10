@@ -170,7 +170,14 @@ with `reset`). A decision record a step, and a commit on main.
     typed regions, V immediates and integer add/and.
   - The Oland's 5c set and fxc's Sm3VposVface match the interpreter,
     front and back; six planted bugs caught.
-  - Next: H5d.
+- 2026-12-10: H5d done on the host.
+  [`2026-12-10-haswell-ps30-lod-derivatives.md`](../decisions/2026-12-10-haswell-ps30-lod-derivatives.md).
+  - Fine dsx (Align1 <2;2,0>) and dsy (Align16 zwzw - xyxy); texldl as
+    sample_l; texldd as sample_d on 2D only; aL per loop level in g125;
+    v#[aL] by compare and predicated pln over the declared inputs.
+  - The Oland's 5d set and fxc's Sm3LodDeriv match the interpreter;
+    twelve planted bugs caught.
+  - Next: H5e.
 
 ## Not in this plan
 

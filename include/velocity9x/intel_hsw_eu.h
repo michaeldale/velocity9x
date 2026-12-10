@@ -169,6 +169,12 @@
  * until H4 of docs\plans\haswell-ps20-ps30-pixel-shaders.md. */
 #define V9X_HSW_SAMPLE          ((v9x_u8)0u)
 #define V9X_HSW_SAMPLE_B        ((v9x_u8)1u)
+/* sample_l 2 (the level first, then u v r) and sample_d 4 (each
+ * coordinate followed by its d/dx and d/dy: u dudx dudy v dvdx dvdy, then
+ * r's for 3D): GFX5_SAMPLER_MESSAGE_SAMPLE_LOD and _DERIVS and Mesa's
+ * Gen7 TXL/TXD lowering, recalled for H5d, not read in the PRM. */
+#define V9X_HSW_SAMPLE_L        ((v9x_u8)2u)
+#define V9X_HSW_SAMPLE_D        ((v9x_u8)4u)
 
 /*
  * One operand. For a GRF operand, nr is the register (0-127) and subnr the
