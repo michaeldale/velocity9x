@@ -1,12 +1,13 @@
 # Route M on ATI: an external monitor's own size when the VBE has no mode for it
 
-Status: proposed 2026-12-10. Phase 0 done the same day on M-5CAPM3
+Status: route A chosen 2026-12-10; the first patch is designed, not
+built. Phase 0 done the same day on M-5CAPM3
 ([record](../decisions/2026-12-10-route-m-x1300-phase0.md)): the BIOS's
-4F02h takes its timing from table 3 in shadow RAM, the chipset's PAM1
-can write it, and entry 34 (1856x1392, listed, unusable on the monitor)
-is the slot to try. Decision 1 still owed. Step 5 of
-[the native-modes plan](display-native-modes.md). Two decisions owed
-(below), the first after Phase 0.
+4F02h takes its timing from table 3 in shadow RAM, the chipset's PAM
+registers can make it writable (entry 34 sits under PAM 92h), and entry
+34 (1856x1392, listed, unusable on the monitor) is the slot to try. Step 5
+of [the native-modes plan](display-native-modes.md). One decision owed
+(below).
 
 ## The gap
 
@@ -124,9 +125,58 @@ which the 16-colour repair cannot see. So:
 4. **Step 6 for monitors**: the first-logon switch, with the same
    confirmation, once a monitor size has been set on that machine before.
 
+## The first patch, on the X1300 (Phase 2 under route A)
+
+Decided 2026-12-10: route A
+([record](../decisions/2026-12-10-route-m-choose-timing-table-patch.md)).
+
+**What is written.** Bytes 0-19 of one 32-byte `ATOM_MODE_TIMING` entry:
+H and V total, display, sync start and width, the pixel clock in 10 kHz,
+and the mode-misc word that carries the sync polarities (Linux atombios.h
+`ATOM_HSYNC_POLARITY` 2, `ATOM_VSYNC_POLARITY` 4). Overscan, the
+internal number (byte 30) and the refresh byte (31) stay. On M-5CAPM3:
+entry 34 (1856x1392 at 60 Hz, internal EEh), ROM offset AE1Eh, shadow
+address CAE1Eh, PAM 92h low half (`03h`).
+
+**Which entry.** The 60 Hz entry of the largest internal mode the VBE
+lists whose width or height exceeds the monitor's, so the patch takes a
+mode the monitor cannot show and leaves every mode it can. None: no plan.
+The whole 20 bytes in one PAM half, as the Intel planner requires.
+
+**Pieces.**
+
+1. `src\common\atom_vesa.c`, pure and host-tested: find tables 3 and 13
+   (rev 1.1 only; refuse 1.2 until decoded), pick the entry, build the 20
+   bytes from `v9x_edid_parse_timing`, and format the record. Tests
+   against `docs\probe\route-m-x1300-phase0-2026-12-10\V9XROM.BIN` and the
+   HD 2600 XT's ROM, with synthetic EDIDs, and a refusal for every rule.
+2. The mini-VDD: a third record, `VbiosTimingPatch`, 20 bytes, through
+   `V9xMini_Vbios_Apply` (its length check generalised); applied after the
+   panel records, with the same old-bytes check, read-back and PAM restore.
+3. The ati driver: at Enable on the X1300 (`7146`), run the planner over
+   the shadow (`V9xRomSelector`) and the EDID the mini-VDD collected, and
+   store the record; report it in `V9XHW.INI` as `VbiosTiming=`.
+4. The 1856x1392 rows disappear from the published table only once 4F01h
+   reports the new size; until then nothing in the driver offers the
+   patched mode.
+
+**Checks, in order, each before the next.**
+
+1. Host tests and the gate.
+2. One boot with the record: the mini-VDD's serial line and `VbiosTiming=`
+   say applied; `V9XBOOT.INI`'s VBE list shows what 4F01h now reports for
+   1D3h-1D6h. Nothing sets the mode. If it still says 1856x1392, 4F01h
+   does not follow the table and route A needs the LUT or more: stop.
+3. With the owner watching: `V9XMSW` sets 1920x1080 live through the
+   driver, a helper reverts after 15 seconds unless the owner confirms in
+   chat. Read D1 and PLL1 at the new mode with `V9XRVMM` against the
+   planned timing.
+4. Then the 16-colour repair, `Display=` and the first-logon switch apply
+   as they do for any listed size.
+
 ## Decisions owed
 
-1. Route A or B, after Phase 0.
+1. ~~Route A or B, after Phase 0.~~ Route A, 2026-12-10.
 2. A TV whose preferred mode the card cannot drive (M-P2BQPT's
    3840x2160): offer the largest EDID timing the VBE's clock limit allows
    (1920x1080 from the CEA block), or nothing. Needs the CEA extension
