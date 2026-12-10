@@ -227,8 +227,13 @@ with `reset`). A decision record a step, and a commit on main.
     passes with PS 2.0 claimed (boots 464, 467), and the boot 459
     measurement HAL, which claimed the list before H5f, ran V9XD9 to
     its end. Evidence `docs/probe/haswell-ps30-h5f-2026-12-11/*-run7-*`.
-    - Next: what the core does for a point sprite on a PS 3.0 device that
-      it does not on a 2.0 one, then the claim again.
+    - Investigated the same day: four later runs (boots 470-471), three
+      of them the same HAL file, pass every row with the claim, and
+      V9XD32 passes. The stop does not reproduce; the run's first exec
+      had dropped on the transport, which may have overlapped the two
+      programs. Claim committed.
+      [`2026-12-11-haswell-ps30-claimed-h5f7.md`](../decisions/2026-12-11-haswell-ps30-claimed-h5f7.md).
+  - H5 done. Next: H6.
   - Left:
     - H5f4, stencil. A separate W-tiled stencil buffer beside a Z24X8
       depth.

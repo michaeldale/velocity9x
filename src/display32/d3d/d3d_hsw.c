@@ -218,10 +218,9 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_hsw_limits = {
      * depth and LOD bias (H5f2), addressing, border and anisotropy
      * (H5f3), 4096 sides, 8192 repeats and projection (H5f3b), sized
      * points, sprites and the TL depth cut, which the core draws (H5f6),
-     * volumes (H5f5), two-sided stencil (H5f4). */
-    V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER |
-        V9X_D3D_DX9_SIZE | V9X_D3D_DX9_POINT | V9X_D3D_DX9_VOLUME |
-        V9X_D3D_DX9_STENCIL     /* dx9_features */
+     * volumes (H5f5), two-sided stencil (H5f4); with every one drawn,
+     * ps_3_0 (H5a-H5e3) and so PixelShaderVersion 3.0 (H5f7). */
+    V9X_D3D_DX9_PS30_LIST       /* dx9_features */
 };
 
 /*
