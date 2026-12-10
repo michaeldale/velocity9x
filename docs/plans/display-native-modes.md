@@ -1,7 +1,9 @@
 # The display's own size, when the BIOS has no mode for it
 
-Status: proposed 2026-12-09. Step 0 (the Mobility HD 4200) built and being
-measured on M-08VNTK; nothing else started.
+Status: proposed 2026-12-09. Step 0 (the Mobility HD 4200) built and in
+1.5.0; the owner confirmed the picture at 1366x768. Step 1 done 2026-12-10
+([audit](../decisions/2026-12-10-native-size-audit.md)): route P next on
+Intel Gen4, route M first on ATI.
 
 ## The problem, and why it keeps coming back
 
