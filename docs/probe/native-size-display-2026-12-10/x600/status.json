@@ -1,0 +1,19 @@
+{
+    "Name":  "x600",
+    "Family":  "ati",
+    "Baseline":  false,
+    "BootBefore":  97,
+    "BootAfter":  98,
+    "Installed":  8,
+    "Error":  null,
+    "Offline":  false,
+    "Agent":  "0.20.1",
+    "Boot":  97,
+    "Desktop":  true,
+    "AnswerSeconds":  16,
+    "ThreeDMark":  null,
+    "Counters":  null,
+    "CounterFlags":  null,
+    "Adapter":  "1002:5B62, 1002:5B72",
+    "AdapterMismatch":  false
+}

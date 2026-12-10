@@ -7,7 +7,9 @@ Intel Gen4, route M first on ATI. Step 2 built 2026-12-10: `Display=` from
 `v9x_vbe_display_pick`/`_outcome` (host-tested) in V9XMODES.INI,
 V9XHW.INI and the clipboard report. The VBT input is not wired (no
 16-bit VBT read yet), so an Intel panel the VBE does not list reads
-`unpublished`, not `needs-route-p`. Not yet run on a machine.
+`unpublished`, not `needs-route-p`. Measured 2026-12-10: the HD 4200 reads
+`route-p`, the X600 `unpublished`
+([record](../decisions/2026-12-10-display-size-line-checks.md)).
 
 ## The problem, and why it keeps coming back
 
