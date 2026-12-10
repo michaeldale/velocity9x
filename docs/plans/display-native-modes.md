@@ -22,6 +22,10 @@ Have Disk on a B10 clone. Step 3 done 2026-12-10: `panel_scanout` in
 `hw16.h`, called from `enable16.c` on both paths; the HD 4200 reads the
 same at 1366x768 and 1024x768
 ([record](../decisions/2026-12-10-panel-hook-hd4200-checks.md)).
+Step 4 deferred 2026-12-10: the Acer of GitHub 46 was fixed by the
+blank-slot patch on 2026-12-09 (the audit missed it), and no other panel
+below its size has a reachable machine; the GM965 keeps the slot patch
+([record](../decisions/2026-12-10-native-size-step-4-deferred.md)).
 
 ## The problem, and why it keeps coming back
 
