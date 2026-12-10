@@ -34,6 +34,14 @@ static v9x_u8 v9x_hsw_eu_sources(v9x_u8 opcode)
     case V9X_HSW_EU_OP_DP3:
     case V9X_HSW_EU_OP_LINE:
     case V9X_HSW_EU_OP_PLN:
+    /* Flow control: null destination and src0, the jumps in src1's
+     * immediate (intel_hsw_eu.h). */
+    case V9X_HSW_EU_OP_IF:
+    case V9X_HSW_EU_OP_ELSE:
+    case V9X_HSW_EU_OP_ENDIF:
+    case V9X_HSW_EU_OP_WHILE:
+    case V9X_HSW_EU_OP_BREAK:
+    case V9X_HSW_EU_OP_CONT:
         return 2u;
     case V9X_HSW_EU_OP_MAD:
     case V9X_HSW_EU_OP_LRP:
@@ -453,6 +461,14 @@ v9x_status v9x_intel_hsw_eu_decode(const v9x_u32 in[4],
         v9x_hsw_eu_src_decode(in[3], inst->align16, &inst->src1);
     }
     return V9X_STATUS_OK;
+}
+
+v9x_u32 v9x_intel_hsw_eu_jumps(v9x_s32 jip, v9x_s32 uip)
+{
+    v9x_u32 j = (v9x_u32)(jip * V9X_HSW_EU_JUMP_UNIT) & 0xfffful;
+    v9x_u32 u = (v9x_u32)(uip * V9X_HSW_EU_JUMP_UNIT) & 0xfffful;
+
+    return (u << 16) | j;
 }
 
 v9x_status v9x_intel_hsw_eu_send_desc(v9x_u8 mlen, v9x_u8 rlen,

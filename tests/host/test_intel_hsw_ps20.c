@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include "hsw_eu_sim.h"
+#include "velocity9x/intel_hsw_eu.h"
 #include "velocity9x/intel_hsw_ps20.h"
 #include "velocity9x/shader9.h"
 
@@ -1109,6 +1110,239 @@ static const v9x_u32 ps11_mov[] = {
     END
 };
 
+/* ---- H5b1: the EU model's flow control, on hand-built kernels ------ */
+
+static v9x_u32 flow_words[256];
+static v9x_u32 flow_used;
+
+static struct v9x_hsw_eu_operand flow_reg(v9x_u8 nr)
+{
+    struct v9x_hsw_eu_operand op;
+
+    memset(&op, 0, sizeof(op));
+    op.file = V9X_HSW_EU_FILE_GRF;
+    op.type = V9X_HSW_EU_TYPE_F;
+    op.nr = nr;
+    op.vstride = V9X_HSW_EU_VSTRIDE_8;
+    op.width = V9X_HSW_EU_WIDTH_8;
+    op.hstride = V9X_HSW_EU_HSTRIDE_1;
+    return op;
+}
+
+static struct v9x_hsw_eu_operand flow_imm(float x)
+{
+    struct v9x_hsw_eu_operand op;
+
+    memset(&op, 0, sizeof(op));
+    op.file = V9X_HSW_EU_FILE_IMM;
+    op.type = V9X_HSW_EU_TYPE_F;
+    op.imm = v9x_hsw_sim_bits(x);
+    return op;
+}
+
+static void flow_emit(const struct v9x_hsw_eu_inst *inst)
+{
+    CHECK(v9x_intel_hsw_eu_encode(inst, flow_words + flow_used) ==
+          V9X_STATUS_OK);
+    flow_used += 4ul;
+}
+
+/* add/mov/cmp dst a b (float, SIMD8), predicated on f0.0 when pred. */
+static void flow_alu(v9x_u8 opcode, v9x_u8 cond, v9x_u8 dst,
+                     struct v9x_hsw_eu_operand a,
+                     struct v9x_hsw_eu_operand b)
+{
+    struct v9x_hsw_eu_inst inst;
+
+    memset(&inst, 0, sizeof(inst));
+    inst.opcode = opcode;
+    inst.exec_size = V9X_HSW_EU_EXEC_8;
+    inst.cond_mod = cond;
+    inst.dst = flow_reg(dst);
+    if (opcode == V9X_HSW_EU_OP_CMP) {
+        inst.dst.file = V9X_HSW_EU_FILE_ARF;
+        inst.dst.nr = 0u;
+    }
+    inst.src0 = a;
+    inst.src1 = b;
+    flow_emit(&inst);
+}
+
+/* A flow instruction: null destination and src0, the jumps in src1;
+ * predicated on f0.0 (inverted when inv) when pred. */
+static void flow_jump(v9x_u8 opcode, v9x_s32 jip, v9x_s32 uip, int pred,
+                      int inv)
+{
+    struct v9x_hsw_eu_inst inst;
+
+    memset(&inst, 0, sizeof(inst));
+    inst.opcode = opcode;
+    inst.exec_size = V9X_HSW_EU_EXEC_8;
+    inst.pred_ctrl = pred ? 1u : 0u;
+    inst.pred_inv = inv ? 1u : 0u;
+    inst.dst.file = V9X_HSW_EU_FILE_ARF;
+    inst.dst.type = V9X_HSW_EU_TYPE_D;
+    inst.dst.hstride = V9X_HSW_EU_HSTRIDE_1;
+    inst.src0.file = V9X_HSW_EU_FILE_ARF;
+    inst.src0.type = V9X_HSW_EU_TYPE_D;
+    inst.src1.file = V9X_HSW_EU_FILE_IMM;
+    inst.src1.type = V9X_HSW_EU_TYPE_W;
+    inst.src1.imm = v9x_intel_hsw_eu_jumps(jip, uip);
+    flow_emit(&inst);
+}
+
+/* The render target write that ends a kernel, from g112. */
+static void flow_end(void)
+{
+    struct v9x_hsw_eu_inst inst;
+    v9x_u32 function = 0ul;
+    v9x_u32 desc = 0ul;
+
+    CHECK(v9x_intel_hsw_eu_rt_write_fc(1u, 0u, V9X_HSW_RT_SIMD8_LO, 0u,
+                                       &function) == V9X_STATUS_OK);
+    CHECK(v9x_intel_hsw_eu_send_desc(4u, 0u, 0u, function, &desc) ==
+          V9X_STATUS_OK);
+    memset(&inst, 0, sizeof(inst));
+    inst.opcode = V9X_HSW_EU_OP_SEND;
+    inst.exec_size = V9X_HSW_EU_EXEC_8;
+    inst.sfid = V9X_HSW_SFID_DP_RC;
+    inst.eot = 1u;
+    inst.desc = desc;
+    inst.dst.file = V9X_HSW_EU_FILE_ARF;
+    inst.dst.type = V9X_HSW_EU_TYPE_UD;
+    inst.dst.hstride = V9X_HSW_EU_HSTRIDE_1;
+    inst.src0 = flow_reg(112u);
+    inst.src0.type = V9X_HSW_EU_TYPE_UD;
+    flow_emit(&inst);
+}
+
+#define G_LANE  10u     /* the channel's number, 0-7  */
+#define G_A     20u
+#define G_COUNT 21u
+#define G_SUM   23u
+#define G_IN    24u
+
+static int flow_run(struct v9x_hsw_sim *sim)
+{
+    v9x_u32 c;
+
+    memset(sim, 0, sizeof(*sim));
+    for (c = 0ul; c < 8ul; ++c) {
+        sim->grf[G_LANE][c] = v9x_hsw_sim_bits((float)c);
+    }
+    return v9x_hsw_sim_run(sim, flow_words, flow_used);
+}
+
+static float flow_at(const struct v9x_hsw_sim *sim, v9x_u32 nr, v9x_u32 c)
+{
+    return v9x_hsw_sim_float(sim->grf[nr][c]);
+}
+
+static void flow_model_tests(void)
+{
+    static struct v9x_hsw_sim sim;
+    v9x_u32 c;
+
+    /* if (lane < 3.5) a = 1 else a = 2; then for k = 1, 2, ...:
+     * break when !(k < lane); sum += a; and inside, if (k > 2) in += 1.
+     * Lane c: a 1 or 2, sum a (c - 1) for c > 1, in max(0, c - 3). The
+     * IF inside the loop closes after some lanes broke: its ENDIF must
+     * not turn them back on. */
+    flow_used = 0ul;
+    flow_alu(V9X_HSW_EU_OP_CMP, V9X_HSW_EU_COND_L, 0u, flow_reg(G_LANE),
+             flow_imm(3.5f));                                     /* 0  */
+    flow_jump(V9X_HSW_EU_OP_IF, 3, 4, 1, 0);                      /* 1  */
+    flow_alu(V9X_HSW_EU_OP_MOV, 0u, G_A, flow_imm(1.0f),
+             flow_imm(0.0f));                                     /* 2  */
+    flow_jump(V9X_HSW_EU_OP_ELSE, 2, 2, 0, 0);                    /* 3  */
+    flow_alu(V9X_HSW_EU_OP_MOV, 0u, G_A, flow_imm(2.0f),
+             flow_imm(0.0f));                                     /* 4  */
+    flow_jump(V9X_HSW_EU_OP_ENDIF, 1, 1, 0, 0);                   /* 5  */
+    flow_alu(V9X_HSW_EU_OP_MOV, 0u, G_COUNT, flow_imm(0.0f),
+             flow_imm(0.0f));                                     /* 6  */
+    flow_alu(V9X_HSW_EU_OP_MOV, 0u, G_SUM, flow_imm(0.0f),
+             flow_imm(0.0f));                                     /* 7  */
+    flow_alu(V9X_HSW_EU_OP_MOV, 0u, G_IN, flow_imm(0.0f),
+             flow_imm(0.0f));                                     /* 8  */
+    /* loop: */
+    flow_alu(V9X_HSW_EU_OP_ADD, 0u, G_COUNT, flow_reg(G_COUNT),
+             flow_imm(1.0f));                                     /* 9  */
+    flow_alu(V9X_HSW_EU_OP_CMP, V9X_HSW_EU_COND_L, 0u, flow_reg(G_COUNT),
+             flow_reg(G_LANE));                                   /* 10 */
+    flow_jump(V9X_HSW_EU_OP_BREAK, 6, 6, 1, 1);                   /* 11 */
+    flow_alu(V9X_HSW_EU_OP_ADD, 0u, G_SUM, flow_reg(G_SUM),
+             flow_reg(G_A));                                      /* 12 */
+    flow_alu(V9X_HSW_EU_OP_CMP, V9X_HSW_EU_COND_G, 0u, flow_reg(G_COUNT),
+             flow_imm(2.0f));                                     /* 13 */
+    flow_jump(V9X_HSW_EU_OP_IF, 2, 2, 1, 0);                      /* 14 */
+    flow_alu(V9X_HSW_EU_OP_ADD, 0u, G_IN, flow_reg(G_IN),
+             flow_imm(1.0f));                                     /* 15 */
+    flow_jump(V9X_HSW_EU_OP_ENDIF, 1, 1, 0, 0);                   /* 16 */
+    flow_jump(V9X_HSW_EU_OP_WHILE, -8, -8, 0, 0);                 /* 17 */
+    flow_alu(V9X_HSW_EU_OP_MOV, 0u, 112u, flow_reg(G_SUM),
+             flow_imm(0.0f));                                     /* 18 */
+    flow_end();                                                   /* 19 */
+    CHECK(flow_run(&sim));
+    for (c = 0ul; c < 8ul && sim.error == 0; ++c) {
+        float a = c < 4ul ? 1.0f : 2.0f;
+        float sum = c > 1ul ? a * (float)(c - 1ul) : 0.0f;
+        float in = c > 3ul ? (float)(c - 3ul) : 0.0f;
+
+        if (flow_at(&sim, G_A, c) != a || flow_at(&sim, G_SUM, c) != sum ||
+            flow_at(&sim, G_IN, c) != in) {
+            printf("FAIL flow model: lane %lu a %g sum %g in %g, want %g "
+                   "%g %g\n", (unsigned long)c,
+                   (double)flow_at(&sim, G_A, c),
+                   (double)flow_at(&sim, G_SUM, c),
+                   (double)flow_at(&sim, G_IN, c), (double)a, (double)sum,
+                   (double)in);
+            ++failures;
+        }
+    }
+    CHECK(sim.rt_mask == 0xffu && sim.depth == 0u);
+
+    /* An IF no lane takes jumps to the ELSE + 1, every lane into the
+     * else branch; one every lane takes runs the then branch and the
+     * ELSE, finding no lane left, jumps to the ENDIF. */
+    flow_used = 0ul;
+    flow_alu(V9X_HSW_EU_OP_CMP, V9X_HSW_EU_COND_G, 0u, flow_reg(G_LANE),
+             flow_imm(100.0f));                                   /* 0  */
+    flow_jump(V9X_HSW_EU_OP_IF, 3, 4, 1, 0);                      /* 1  */
+    flow_alu(V9X_HSW_EU_OP_MOV, 0u, G_A, flow_imm(1.0f),
+             flow_imm(0.0f));                                     /* 2  */
+    flow_jump(V9X_HSW_EU_OP_ELSE, 2, 2, 0, 0);                    /* 3  */
+    flow_alu(V9X_HSW_EU_OP_MOV, 0u, G_A, flow_imm(2.0f),
+             flow_imm(0.0f));                                     /* 4  */
+    flow_jump(V9X_HSW_EU_OP_ENDIF, 1, 1, 0, 0);                   /* 5  */
+    flow_alu(V9X_HSW_EU_OP_CMP, V9X_HSW_EU_COND_L, 0u, flow_reg(G_LANE),
+             flow_imm(100.0f));                                   /* 6  */
+    flow_jump(V9X_HSW_EU_OP_IF, 3, 4, 1, 0);                      /* 7  */
+    flow_alu(V9X_HSW_EU_OP_MOV, 0u, G_SUM, flow_imm(3.0f),
+             flow_imm(0.0f));                                     /* 8  */
+    flow_jump(V9X_HSW_EU_OP_ELSE, 2, 2, 0, 0);                    /* 9  */
+    flow_alu(V9X_HSW_EU_OP_MOV, 0u, G_SUM, flow_imm(4.0f),
+             flow_imm(0.0f));                                     /* 10 */
+    flow_jump(V9X_HSW_EU_OP_ENDIF, 1, 1, 0, 0);                   /* 11 */
+    flow_end();                                                   /* 12 */
+    CHECK(flow_run(&sim));
+    for (c = 0ul; c < 8ul; ++c) {
+        CHECK(flow_at(&sim, G_A, c) == 2.0f && flow_at(&sim, G_SUM, c) == 3.0f);
+    }
+    /* Two jumps: the first IF's and the second ELSE's. */
+    if (sim.jumps != 2ul) {
+        printf("FAIL flow model: %lu jumps, error %d\n",
+               (unsigned long)sim.jumps, sim.error);
+        ++failures;
+    }
+
+    /* A JIP one instruction long (to the ENDIF, not the ELSE + 1) skips
+     * the else branch: no lane writes a, which the pixels show. (One
+     * short, onto the ELSE itself, is the same program: the ELSE turns
+     * the lanes on as the jump past it would.) */
+    flow_words[4ul * 1ul + 3ul] = v9x_intel_hsw_eu_jumps(4, 4);
+    CHECK(flow_run(&sim) && flow_at(&sim, G_A, 0ul) == 0.0f);
+}
+
 unsigned int v9x_run_intel_hsw_ps20_tests(void)
 {
     v9x_u32 k;
@@ -1151,6 +1385,9 @@ unsigned int v9x_run_intel_hsw_ps20_tests(void)
 
     REFUSED("hsw ps_2_0 oC1", ps_oc1);
     REFUSED("hsw ps_1_1 (hsw_ps11.c's)", ps11_mov);
+
+    /* H5b1: the EU model's flow control. */
+    flow_model_tests();
 
     /* H5a: ps_3_0 straight-line, inputs by semantic. */
     CHECK_PS("hsw ps_3_0 inputs by semantic", ps30_inputs);

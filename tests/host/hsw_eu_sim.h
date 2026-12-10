@@ -48,6 +48,18 @@ struct v9x_hsw_sim {
     v9x_u32 samples;            /* sampler sends run                     */
     v9x_u32 sample_type;        /* the send's message type (16:12), set  */
                                 /* before each sample callback           */
+    /* Flow control (H5b of docs\plans\haswell-ps20-ps30-pixel-shaders.md):
+     * the enabled channels, and the IF and loop frames open. */
+    v9x_u32 mask;
+    v9x_u32 depth;
+    struct v9x_hsw_sim_frame {
+        v9x_u32 loop;           /* 1 a loop, 0 an IF                     */
+        v9x_u32 parent;         /* the channels enabled at entry         */
+        v9x_u32 taken;          /* IF: the channels that took it         */
+        v9x_u32 broken;         /* loop: the channels that broke         */
+        v9x_u32 cont;           /* loop: the channels that continued     */
+    } frame[32];
+    v9x_u32 jumps;              /* jumps taken, for the tests            */
 };
 
 /* Run from the first word until EOT, an error, or `dwords` run out.

@@ -221,6 +221,9 @@ static void v9x_hsw_sim_sampler(struct v9x_hsw_sim *sim,
         float coords[4];
         float rgba[4];
 
+        if (!inst->mask_disable && ((sim->mask >> c) & 1u) == 0u) {
+            continue;   /* a disabled channel sends nothing */
+        }
         for (k = 0u; k < mlen; ++k) {
             coords[k] = v9x_hsw_sim_float(sim->grf[inst->src0.nr + k][c]);
         }
@@ -257,6 +260,7 @@ static void v9x_hsw_sim_send(struct v9x_hsw_sim *sim,
                 sim->rt_mask |= 1u << c;
             }
         }
+        sim->rt_mask &= sim->mask;
     } else if (inst->sfid != V9X_HSW_SFID_URB) {
         sim->error = 1;
         return;
@@ -300,8 +304,9 @@ static void v9x_hsw_sim_step(struct v9x_hsw_sim *sim,
         v9x_u32 bits = 0u;
         int keep = 1;
 
-        writes[c] = 1;
-        if (inst->pred_ctrl != 0u && inst->opcode != V9X_HSW_EU_OP_SEL) {
+        writes[c] = inst->mask_disable || ((sim->mask >> c) & 1u) != 0u;
+        if (writes[c] && inst->pred_ctrl != 0u &&
+            inst->opcode != V9X_HSW_EU_OP_SEL) {
             writes[c] = v9x_hsw_sim_flag(sim, inst, c) ^ inst->pred_inv;
         }
         switch (inst->opcode) {
@@ -359,8 +364,11 @@ static void v9x_hsw_sim_step(struct v9x_hsw_sim *sim,
         case V9X_HSW_EU_OP_CMP:
             a = v9x_hsw_sim_fsource(sim, inst, &inst->src0, c);
             b = v9x_hsw_sim_fsource(sim, inst, &inst->src1, c);
-            v9x_hsw_sim_set_flag(sim, inst, c,
-                                 v9x_hsw_sim_compare(inst->cond_mod, a, b));
+            if (writes[c]) {
+                v9x_hsw_sim_set_flag(sim, inst, c,
+                                     v9x_hsw_sim_compare(inst->cond_mod, a,
+                                                         b));
+            }
             writes[c] = 0;
             break;
         case V9X_HSW_EU_OP_PLN: {
@@ -417,11 +425,210 @@ static void v9x_hsw_sim_step(struct v9x_hsw_sim *sim,
     }
 }
 
+/*
+ * Flow control (H5b of docs\plans\haswell-ps20-ps30-pixel-shaders.md), as
+ * this tree reads Gen7's structured instructions (intel_hsw_eu.h): the
+ * enabled channels in sim->mask, an IF or loop frame for each open block.
+ * A jump is taken only when no channel stays enabled, which is when the
+ * hardware takes it, so a wrong JIP lands on the wrong instruction and
+ * shows in the pixels. Gen7 has no DO: a loop's start is the target of a
+ * WHILE's negative JIP, found before the run, and a frame opens when the
+ * run reaches that start other than by the WHILE's own jump.
+ */
+#define V9X_HSW_SIM_LOOPS 64u
+
+static v9x_s32 v9x_hsw_sim_jip(const struct v9x_hsw_eu_inst *inst)
+{
+    v9x_s32 j = (v9x_s32)(inst->src1.imm & 0xfffful);
+
+    if (j >= 0x8000) {
+        j -= 0x10000;
+    }
+    return j / V9X_HSW_EU_JUMP_UNIT;
+}
+
+/* The channels a flow instruction's predicate selects among `mask`. */
+static v9x_u32 v9x_hsw_sim_cond(struct v9x_hsw_sim *sim,
+                                const struct v9x_hsw_eu_inst *inst,
+                                v9x_u32 mask)
+{
+    v9x_u32 c;
+    v9x_u32 out = 0u;
+
+    if (inst->pred_ctrl == 0u) {
+        return mask;
+    }
+    for (c = 0u; c < 16u; ++c) {
+        if ((v9x_hsw_sim_flag(sim, inst, c) ^ inst->pred_inv) != 0) {
+            out |= 1u << c;
+        }
+    }
+    return mask & out;
+}
+
+/* The channels broken out of the innermost loop below frame `at` in the
+ * stack: an ELSE or ENDIF inside a loop must not turn them back on. */
+static v9x_u32 v9x_hsw_sim_broken_below(const struct v9x_hsw_sim *sim,
+                                        v9x_u32 at)
+{
+    while (at > 0u) {
+        --at;
+        if (sim->frame[at].loop) {
+            return sim->frame[at].broken;
+        }
+    }
+    return 0u;
+}
+
+/* The innermost open loop's frame, or null. */
+static struct v9x_hsw_sim_frame *v9x_hsw_sim_loop(struct v9x_hsw_sim *sim)
+{
+    v9x_u32 at = sim->depth;
+
+    while (at > 0u) {
+        --at;
+        if (sim->frame[at].loop) {
+            return &sim->frame[at];
+        }
+    }
+    return 0;
+}
+
+static int v9x_hsw_sim_is_flow(v9x_u8 opcode)
+{
+    return opcode == V9X_HSW_EU_OP_IF || opcode == V9X_HSW_EU_OP_ELSE ||
+           opcode == V9X_HSW_EU_OP_ENDIF || opcode == V9X_HSW_EU_OP_WHILE ||
+           opcode == V9X_HSW_EU_OP_BREAK || opcode == V9X_HSW_EU_OP_CONT;
+}
+
+/* One flow instruction at index pc of count; the next index. */
+static v9x_s32 v9x_hsw_sim_flow(struct v9x_hsw_sim *sim,
+                                const struct v9x_hsw_eu_inst *inst,
+                                const v9x_u32 *words, v9x_s32 pc,
+                                v9x_s32 count, int *back)
+{
+    struct v9x_hsw_sim_frame *f;
+    v9x_s32 target = pc + v9x_hsw_sim_jip(inst);
+    v9x_u32 bits;
+
+    *back = 0;
+    switch (inst->opcode) {
+    case V9X_HSW_EU_OP_IF:
+        if (sim->depth >= 32u) {
+            sim->error = 1;
+            return pc + 1;
+        }
+        f = &sim->frame[sim->depth++];
+        f->loop = 0u;
+        f->parent = sim->mask;
+        f->taken = v9x_hsw_sim_cond(sim, inst, sim->mask);
+        f->broken = 0u;
+        f->cont = 0u;
+        sim->mask = f->taken;
+        if (sim->mask != 0u) {
+            return pc + 1;
+        }
+        /* No channel took it: to the ELSE + 1, every channel into the
+         * else branch, or to the ENDIF, which closes it. */
+        ++sim->jumps;
+        if (target <= pc || target > count) {
+            sim->error = 1;
+            return pc + 1;
+        }
+        if (target - 1 > pc && (words[4u * (v9x_u32)(target - 1)] & 0x7ful) ==
+                                   V9X_HSW_EU_OP_ELSE) {
+            sim->mask = f->parent & ~f->taken &
+                        ~v9x_hsw_sim_broken_below(sim, sim->depth - 1u);
+        }
+        return target;
+
+    case V9X_HSW_EU_OP_ELSE:
+        if (sim->depth == 0u || sim->frame[sim->depth - 1u].loop) {
+            sim->error = 1;
+            return pc + 1;
+        }
+        f = &sim->frame[sim->depth - 1u];
+        sim->mask = f->parent & ~f->taken &
+                    ~v9x_hsw_sim_broken_below(sim, sim->depth - 1u);
+        if (sim->mask != 0u) {
+            return pc + 1;
+        }
+        ++sim->jumps;
+        return target;
+
+    case V9X_HSW_EU_OP_ENDIF:
+        if (sim->depth == 0u || sim->frame[sim->depth - 1u].loop) {
+            sim->error = 1;
+            return pc + 1;
+        }
+        --sim->depth;
+        sim->mask = sim->frame[sim->depth].parent &
+                    ~v9x_hsw_sim_broken_below(sim, sim->depth);
+        return pc + 1;
+
+    case V9X_HSW_EU_OP_BREAK:
+    case V9X_HSW_EU_OP_CONT:
+        f = v9x_hsw_sim_loop(sim);
+        if (f == 0) {
+            sim->error = 1;
+            return pc + 1;
+        }
+        bits = v9x_hsw_sim_cond(sim, inst, sim->mask);
+        if (inst->opcode == V9X_HSW_EU_OP_BREAK) {
+            f->broken |= bits;
+        } else {
+            f->cont |= bits;
+        }
+        sim->mask &= ~bits;
+        if (sim->mask != 0u) {
+            return pc + 1;
+        }
+        ++sim->jumps;
+        if (target <= pc || target >= count) {
+            sim->error = 1;
+            return pc + 1;
+        }
+        return target;
+
+    case V9X_HSW_EU_OP_WHILE:
+        if (sim->depth == 0u || !sim->frame[sim->depth - 1u].loop ||
+            target > pc) {
+            sim->error = 1;
+            return pc + 1;
+        }
+        f = &sim->frame[sim->depth - 1u];
+        /* The channels that continued come back for the next pass. */
+        bits = v9x_hsw_sim_cond(sim, inst, sim->mask | f->cont);
+        f->cont = 0u;
+        if (bits != 0u) {
+            sim->mask = bits;
+            ++sim->jumps;
+            *back = 1;
+            return target;
+        }
+        --sim->depth;
+        sim->mask = f->parent & ~v9x_hsw_sim_broken_below(sim, sim->depth);
+        return pc + 1;
+
+    default:
+        sim->error = 1;
+        return pc + 1;
+    }
+}
+
 int v9x_hsw_sim_run(struct v9x_hsw_sim *sim, const v9x_u32 *words,
                     v9x_u32 dwords)
 {
     struct v9x_hsw_eu_inst inst;
-    v9x_u32 at;
+    v9x_s32 start[V9X_HSW_SIM_LOOPS];
+    v9x_s32 end[V9X_HSW_SIM_LOOPS];
+    v9x_u32 loops = 0u;
+    v9x_s32 count = (v9x_s32)(dwords / 4u);
+    v9x_s32 pc = 0;
+    v9x_u32 budget = 0u;
+    int back = 0;
+    v9x_s32 back_from = -1;     /* the WHILE that jumped here, or -1 */
+    v9x_u32 n;
 
     sim->ended = 0;
     sim->error = 0;
@@ -429,14 +636,98 @@ int v9x_hsw_sim_run(struct v9x_hsw_sim *sim, const v9x_u32 *words,
     sim->message_length = 0u;
     sim->rt_mask = 0u;
     sim->samples = 0u;
-    for (at = 0u; at + 4u <= dwords && !sim->ended && !sim->error;
-         at += 4u) {
-        if (v9x_intel_hsw_eu_decode(words + at, &inst) != V9X_STATUS_OK) {
+    /* SIMD8: eight channels (every kernel this models dispatches so). */
+    sim->mask = 0xffu;
+    sim->depth = 0u;
+    sim->jumps = 0u;
+
+    /* Every loop: a WHILE and the start its JIP names. */
+    for (pc = 0; pc < count; ++pc) {
+        if (v9x_intel_hsw_eu_decode(words + 4u * (v9x_u32)pc, &inst) !=
+                V9X_STATUS_OK) {
+            continue;
+        }
+        if (inst.opcode == V9X_HSW_EU_OP_WHILE) {
+            if (loops == V9X_HSW_SIM_LOOPS) {
+                sim->error = 1;
+                return 0;
+            }
+            start[loops] = pc + v9x_hsw_sim_jip(&inst);
+            end[loops] = pc;
+            ++loops;
+        }
+    }
+
+    pc = 0;
+    while (pc >= 0 && pc < count && !sim->ended && !sim->error) {
+        v9x_u32 opened;
+
+        if (++budget > 1000000u) {
             sim->error = 1;
             break;
         }
-        v9x_hsw_sim_step(sim, &inst);
+        /* Loops starting here open, outermost (last WHILE) first, unless
+         * this is the WHILE's own jump back to its loop. */
+        for (opened = 0u; opened < loops; ++opened) {
+            v9x_u32 pick = loops;
+
+            for (n = 0u; n < loops; ++n) {
+                if (start[n] == pc && end[n] != back_from &&
+                    (pick == loops || end[n] > end[pick])) {
+                    pick = n;
+                }
+            }
+            if (pick == loops) {
+                break;
+            }
+            if (sim->depth >= 32u) {
+                sim->error = 1;
+                break;
+            }
+            sim->frame[sim->depth].loop = 1u;
+            sim->frame[sim->depth].parent = sim->mask;
+            sim->frame[sim->depth].taken = 0u;
+            sim->frame[sim->depth].broken = 0u;
+            sim->frame[sim->depth].cont = 0u;
+            ++sim->depth;
+            /* Mark it opened by moving its start out of the way for this
+             * pass; restored when its WHILE falls through. */
+            start[pick] = -1 - start[pick];
+        }
+        back = 0;
+        back_from = -1;
+        if (v9x_intel_hsw_eu_decode(words + 4u * (v9x_u32)pc, &inst) !=
+                V9X_STATUS_OK) {
+            sim->error = 1;
+            break;
+        }
         ++sim->executed;
+        if (v9x_hsw_sim_is_flow(inst.opcode)) {
+            v9x_u32 before = sim->depth;
+            v9x_s32 next = v9x_hsw_sim_flow(sim, &inst, words, pc, count,
+                                            &back);
+
+            /* A WHILE that fell through closed its loop: its start opens
+             * a frame again if the run comes back to it from outside. */
+            if (inst.opcode == V9X_HSW_EU_OP_WHILE && !back &&
+                sim->depth < before) {
+                for (n = 0u; n < loops; ++n) {
+                    if (end[n] == pc && start[n] < 0) {
+                        start[n] = -1 - start[n];
+                    }
+                }
+            }
+            if (back) {
+                back_from = pc;
+            }
+            pc = next;
+            continue;
+        }
+        v9x_hsw_sim_step(sim, &inst);
+        ++pc;
+    }
+    if (sim->depth != 0u && sim->ended) {
+        sim->error = 1;     /* a block still open at the end */
     }
     return sim->ended && !sim->error;
 }

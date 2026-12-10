@@ -47,6 +47,32 @@
 #define V9X_HSW_EU_OP_LRP  ((v9x_u8)0x5cu)
 #define V9X_HSW_EU_OP_NOP  ((v9x_u8)0x7eu)
 
+/*
+ * Structured flow control, for the PS 3.0 kernels (H5b of docs\plans\
+ * haswell-ps20-ps30-pixel-shaders.md). Gen7 encodes each as a two-source
+ * instruction, destination and src0 null, src1 an immediate whose bits
+ * are the jumps: JIP in DW3 15:0, UIP in DW3 31:16, each signed and
+ * counted in 8-byte units, so one instruction is 2, relative to the
+ * instruction itself. v9x_intel_hsw_eu_jumps packs them. Opcodes and
+ * field places recalled from Mesa's brw_eu_defines.h and Gen7 brw_inst
+ * (jip 111:96, uip 127:112, brw_jump_scale 2), not read in the PRM here
+ * and not run on the HD 4600 when added. What each jumps to:
+ *   IF      JIP: the ELSE + 1 (with an ELSE) or the ENDIF; UIP: the ENDIF.
+ *   ELSE    JIP = UIP: the ENDIF.
+ *   ENDIF   JIP: the next instruction (2).
+ *   WHILE   JIP: the loop's first instruction (negative); Gen7 has no DO.
+ *   BREAK   JIP: the end of the innermost block holding it (its ENDIF,
+ *           ELSE or WHILE); UIP: the loop's WHILE.
+ *   CONT    as BREAK, UIP the WHILE.
+ */
+#define V9X_HSW_EU_OP_IF    ((v9x_u8)0x22u)
+#define V9X_HSW_EU_OP_ELSE  ((v9x_u8)0x24u)
+#define V9X_HSW_EU_OP_ENDIF ((v9x_u8)0x25u)
+#define V9X_HSW_EU_OP_WHILE ((v9x_u8)0x27u)
+#define V9X_HSW_EU_OP_BREAK ((v9x_u8)0x28u)
+#define V9X_HSW_EU_OP_CONT  ((v9x_u8)0x29u)
+#define V9X_HSW_EU_JUMP_UNIT 2
+
 /* ExecSize, DW0 23:21: log2 of the channel count. */
 #define V9X_HSW_EU_EXEC_1  ((v9x_u8)0u)
 #define V9X_HSW_EU_EXEC_2  ((v9x_u8)1u)
@@ -188,6 +214,10 @@ v9x_status v9x_intel_hsw_eu_encode(const struct v9x_hsw_eu_inst *inst,
 
 v9x_status v9x_intel_hsw_eu_decode(const v9x_u32 in[4],
                                    struct v9x_hsw_eu_inst *inst);
+
+/* A flow-control instruction's src1 immediate (above): jip and uip in
+ * instructions, relative to the instruction, scaled to 8-byte units. */
+v9x_u32 v9x_intel_hsw_eu_jumps(v9x_s32 jip, v9x_s32 uip);
 
 /* MsgDescpt31: message length 28:25 (1-15), response length 24:20 (0-16),
  * header present 19, function control 18:0 (Vol 2d). */
