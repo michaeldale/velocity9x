@@ -1,0 +1,26 @@
+﻿[
+    {
+        "Handler":  "PlusPack CPL Extension",
+        "Clsid":  "{41E300E0-78B6-11ce-849B-444553540000}",
+        "Tag":  1322693066,
+        "TagType":  "REG_DWORD"
+    },
+    {
+        "Handler":  "DeskHtmlExt",
+        "Clsid":  "{3FC0B520-68A9-11D0-8D77-00C04FD70822}",
+        "Tag":  972079815,
+        "TagType":  "REG_DWORD"
+    },
+    {
+        "Handler":  "Voodoo2",
+        "Clsid":  "{00BD7141-4A41-11d1-89EA-0020AFC43773}",
+        "Tag":  987149531,
+        "TagType":  "REG_DWORD"
+    },
+    {
+        "Handler":  "Velocity9x",
+        "Clsid":  "{91925DA2-2EF0-4E20-B4E9-A53ED37E14B1}",
+        "Tag":  1055570889,
+        "TagType":  "REG_DWORD"
+    }
+]

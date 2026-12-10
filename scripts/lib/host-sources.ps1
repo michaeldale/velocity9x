@@ -56,6 +56,8 @@ function Get-V9xHostSourceNames {
         'src\common\vsync.c',
         # The 16-colour trap repair's decision (V9xSyncModes).
         'src\common\mode_trap.c',
+        # The first-logon switch to the display's own size (V9xSyncModes).
+        'src\common\native_size.c',
         # Unpublished 32-bit texture layouts, for CanCreateSurface.
         'src\common\texfmt.c',
         'src\common\vbe_crtc.c',
@@ -470,6 +472,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_d3dmode.c',
         'tests\host\test_vsync.c',
         'tests\host\test_mode_trap.c',
+        'tests\host\test_native_size.c',
         'tests\host\test_texfmt.c',
         'tests\host\test_avivo_lut.c',
         'tests\host\test_vbe_crtc.c',

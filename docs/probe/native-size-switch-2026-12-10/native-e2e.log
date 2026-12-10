@@ -1,0 +1,47 @@
+1 existing install : boot 100, screen 800x600, Settings 16/800,600, V9xNativeSize='existing', V9xSyncGeneration='12'
+Build=07f55113-dirty
+DryRun=0
+Instance=0001
+TrapState=depth=16 repairs=0
+TrapStage=enable-ok
+Trap=none
+NativeSize=existing
+Generation=12
+Status=ok
+1 existing install V9XSYNC : 
+Protocol error: Guest error 8 (Win32 5): refused: protected registry key/value
+Protocol error: Guest error 8 (Win32 5): refused: protected registry key/value
+2 fresh install at 640x480 : boot 101, screen 640x480, Settings 16/640,480, V9xNativeSize='existing', V9xSyncGeneration='13'
+Build=07f55113-dirty
+DryRun=0
+Instance=0001
+TrapState=depth=16 repairs=0
+TrapStage=enable-ok
+Trap=none
+NativeSize=existing
+Generation=13
+Status=ok
+2 fresh install at 640x480 V9XSYNC : 
+3a user switched to 640x480 : boot 101, screen 640x480, Settings 16/640,480, V9xNativeSize='existing', V9xSyncGeneration='13'
+Build=07f55113-dirty
+DryRun=0
+Instance=0001
+TrapState=depth=16 repairs=0
+TrapStage=enable-ok
+Trap=none
+NativeSize=existing
+Generation=13
+Status=ok
+3a user switched to 640x480 V9XSYNC : 
+3b after restart (expect 640x480 kept) : boot 102, screen 640x480, Settings 16/640,480, V9xNativeSize='existing', V9xSyncGeneration='14'
+Build=07f55113-dirty
+DryRun=0
+Instance=0001
+TrapState=depth=16 repairs=0
+TrapStage=enable-ok
+Trap=none
+NativeSize=existing
+Generation=14
+Status=ok
+3b after restart (expect 640x480 kept) V9XSYNC : 
+Protocol error: Guest did not reconnect with a new boot counter and resume token 'm4-20261210-181518-382d' within 120 seconds. Last error: Exception calling "Read" with "3" argument(s): "Unable to read data from the transport connection: An existing connection was forcibly closed by the remote host."

@@ -108,6 +108,10 @@ unsigned int v9x_run_vsync_tests(void);
  * after Windows fell back to 16 colours, same convention. */
 unsigned int v9x_run_mode_trap_tests(void);
 
+/* tests\host\test_native_size.c: the first-logon switch to the display's
+ * own size, same convention. */
+unsigned int v9x_run_native_size_tests(void);
+
 /* tests\host\test_texfmt.c: which 32-bit texture layouts CanCreateSurface
  * refuses, against the published lists T22 measured. */
 unsigned int v9x_run_texfmt_tests(void);
@@ -1649,6 +1653,7 @@ int main(int argc, char **argv)
     failures += v9x_run_d3dmode_tests();
     failures += v9x_run_vsync_tests();
     failures += v9x_run_mode_trap_tests();
+    failures += v9x_run_native_size_tests();
     failures += v9x_run_texfmt_tests();
     failures += v9x_run_avivo_lut_tests();
     failures += v9x_run_flip_cursor_tests();

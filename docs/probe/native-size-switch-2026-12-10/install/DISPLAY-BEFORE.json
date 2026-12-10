@@ -1,0 +1,12 @@
+﻿[
+    {
+        "Index":  "0000",
+        "DriverDesc":  "Matrox MGA Millennium",
+        "Drv":  "mgapdx64.drv"
+    },
+    {
+        "Index":  "0001",
+        "DriverDesc":  "Velocity9x S3 ViRGE/DX 86C375",
+        "Drv":  "v9xdisp.drv"
+    }
+]

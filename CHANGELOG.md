@@ -32,6 +32,11 @@ build identifier so exact guest-tested binaries remain traceable.
   logon puts it back, so the following boot is in colour again. It stops
   after three tries if the driver keeps failing, and never changes a 16
   colour setting chosen while the driver was working.
+- **A fresh install starts at the screen's own size.** At the first logon
+  after installing, the desktop switches to the monitor's or panel's own
+  size when one of the driver's modes offers it, with no dialog. It
+  happens once: a size chosen later in Display Properties is kept, and a
+  machine that already had Velocity9x keeps its mode.
 
 ## 1.5.0 - 2026-12-10
 

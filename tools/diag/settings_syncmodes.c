@@ -44,6 +44,7 @@
 
 #include "velocity9x/diagpaths.h"
 #include "velocity9x/mode_trap.h"
+#include "velocity9x/native_size.h"
 
 /* settings_propsheet.c: the Display Properties tab's shell registration,
  * an export of this DLL. */
@@ -138,6 +139,34 @@ static BOOL v9x_line_field(const char *line, const char *name, WORD *value)
                 const char *cursor = at + length + 1;
 
                 return v9x_parse_u16(&cursor, value);
+            }
+        }
+        ++at;
+    }
+    return FALSE;
+}
+
+/* Whether a "name=value name=value" line holds the whole word given, such
+ * as "outcome=listed", starting at a field boundary and ending at a space
+ * or the end. */
+static BOOL v9x_line_text(const char *line, const char *word)
+{
+    const char *at = line;
+    int length = lstrlenA(word);
+
+    while (*at != '\0') {
+        if (at == line || at[-1] == ' ') {
+            int index;
+            BOOL match = TRUE;
+
+            for (index = 0; index < length; ++index) {
+                if (at[index] != word[index]) {
+                    match = FALSE;
+                    break;
+                }
+            }
+            if (match && (at[length] == ' ' || at[length] == '\0')) {
+                return TRUE;
             }
         }
         ++at;
@@ -931,6 +960,108 @@ static void v9x_sync_mode_trap(HKEY class_key)
     RegCloseKey(settings);
 }
 
+/*
+ * The first logon after a fresh install: switch the desktop to the
+ * display's own size (velocity9x\native_size.h). fresh is whether the
+ * class instance had no V9xSyncGeneration before this run. The answer is
+ * stored as V9xNativeSize on the instance and never revisited.
+ */
+#define V9X_NATIVE_VALUE "V9xNativeSize"
+
+static void v9x_sync_native_size(HKEY class_key, WORD fresh)
+{
+    char display_line[64];
+    char record[48];
+    DWORD size = sizeof(record);
+    DWORD type;
+    const char *cursor = display_line;
+    WORD width = 0u;
+    WORD height = 0u;
+    WORD offered = 0u;
+    WORD depth = 0u;
+    WORD current_width;
+    WORD current_height;
+    WORD current_depth;
+    WORD decision;
+    HDC screen;
+
+    record[0] = '\0';
+    if (RegQueryValueExA(class_key, V9X_NATIVE_VALUE, 0, &type,
+                         (BYTE *)record, &size) == ERROR_SUCCESS) {
+        v9x_sync_write("NativeSize", record);
+        return;
+    }
+
+    /* The live desktop. Under vga.drv (4 bpp) this is not the driver's
+     * mode at all, and the trap repair owns the next boot: decide later. */
+    screen = GetDC(0);
+    current_depth = (WORD)GetDeviceCaps(screen, BITSPIXEL);
+    ReleaseDC(0, screen);
+    current_width = (WORD)GetSystemMetrics(SM_CXSCREEN);
+    current_height = (WORD)GetSystemMetrics(SM_CYSCREEN);
+    if (current_depth < 8u) {
+        v9x_sync_write("NativeSize", "deferred-vga");
+        return;
+    }
+
+    /* "WxH source=... outcome=listed|route-p|...": only a size a
+     * published row offers. */
+    GetPrivateProfileStringA(V9X_INVENTORY_SECTION, "Display", "",
+                             display_line, sizeof(display_line),
+                             V9X_INVENTORY_PATH);
+    if (v9x_parse_u16(&cursor, &width) && *cursor == 'x') {
+        ++cursor;
+        if (v9x_parse_u16(&cursor, &height) &&
+            (v9x_line_text(display_line, "outcome=listed") ||
+             v9x_line_text(display_line, "outcome=route-p"))) {
+            depth = v9x_native_size_depth(
+                current_depth,
+                v9x_row_known(width, height, 8u) ? 1u : 0u,
+                v9x_row_known(width, height, 16u) ? 1u : 0u,
+                v9x_row_known(width, height, 32u) ? 1u : 0u);
+            offered = depth != 0u ? 1u : 0u;
+        }
+    }
+    decision = v9x_native_size_decide(
+        0u, fresh, offered,
+        (current_width == width && current_height == height) ? 1u : 0u);
+
+    if (decision == V9X_NATIVE_MARK_EXISTING) {
+        lstrcpyA(record, "existing");
+    } else if (decision == V9X_NATIVE_MARK_UNOFFERED) {
+        lstrcpyA(record, "unoffered");
+    } else if (decision == V9X_NATIVE_MARK_ALREADY) {
+        lstrcpyA(record, "already");
+    } else {
+        DEVMODEA mode;
+        LONG result = 0;
+        BYTE *bytes = (BYTE *)&mode;
+        DWORD index;
+
+        for (index = 0ul; index < sizeof(mode); ++index) {
+            bytes[index] = 0u;
+        }
+        mode.dmSize = sizeof(mode);
+        mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+        mode.dmPelsWidth = width;
+        mode.dmPelsHeight = height;
+        mode.dmBitsPerPel = depth;
+        /* Live, so a size the driver refuses leaves the desktop where it
+         * was; CDS_UPDATEREGISTRY makes it the saved mode when it holds. */
+        if (v9x_dry_run == 0u) {
+            result = ChangeDisplaySettingsA(&mode, CDS_UPDATEREGISTRY);
+        }
+        wsprintfA(record, "switched %ux%ux%u result=%ld",
+                  (unsigned int)width, (unsigned int)height,
+                  (unsigned int)depth, (long)result);
+        v9x_sync_op("native-size", record);
+    }
+    if (v9x_dry_run == 0u) {
+        v9x_reg_write_text(class_key, V9X_NATIVE_VALUE, record);
+    }
+    v9x_sync_write("NativeSize", record);
+}
+
 void CALLBACK V9xSyncModes(HWND owner, HINSTANCE instance, LPSTR command,
                            int show)
 {
@@ -939,6 +1070,7 @@ void CALLBACK V9xSyncModes(HWND owner, HINSTANCE instance, LPSTR command,
     char generation[16];
     HKEY class_key;
     REGSAM access;
+    WORD fresh;
 
     (void)owner;
     (void)instance;
@@ -992,6 +1124,11 @@ void CALLBACK V9xSyncModes(HWND owner, HINSTANCE instance, LPSTR command,
         v9x_sync_fail("class-instance-open-failed");
         return;
     }
+    /* Read before this run writes it: no generation yet means no run has
+     * completed on this instance, which is a fresh install. */
+    fresh = RegQueryValueExA(class_key, "V9xSyncGeneration", 0, 0, 0, 0) !=
+                    ERROR_SUCCESS
+                ? 1u : 0u;
 
     if (!v9x_sync_add_rows(class_key)) {
         RegCloseKey(class_key);
@@ -1001,6 +1138,7 @@ void CALLBACK V9xSyncModes(HWND owner, HINSTANCE instance, LPSTR command,
     v9x_sync_prune(class_key);
     v9x_sync_default_mode(class_key);
     v9x_sync_mode_trap(class_key);
+    v9x_sync_native_size(class_key, fresh);
 
     wsprintfA(generation, "%lu", v9x_generation);
     if (v9x_dry_run == 0u) {

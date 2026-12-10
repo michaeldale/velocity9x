@@ -14,7 +14,11 @@ Step 5a built 2026-12-10 as the boot-time repair only: Enable cannot fall
 back, because GDIINFO fixes the size first. Measured end to end on the
 86Box clone with a simulated failure
 ([record](../decisions/2026-12-10-16-colour-trap-repair.md)); a real refused
-Enable is still owed.
+Enable is still owed. Step 6 built 2026-12-10 in V9xSyncModes: once per
+instance, fresh installs only, live ChangeDisplaySettings
+([record](../decisions/2026-12-10-native-size-first-logon-switch.md)).
+Only the existing-install path was measured; the switch needs a fresh
+Have Disk on a B10 clone.
 
 ## The problem, and why it keeps coming back
 
