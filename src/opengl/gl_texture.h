@@ -154,6 +154,56 @@ typedef struct v9x_gl_texobj {
 #define V9X_GL_CLIENT_ACTIVE_TEXTURE_ARB    0x84E1u
 #define V9X_GL_MAX_TEXTURE_UNITS_ARB        0x84E2u
 
+/*
+ * GL_ARB_texture_env_combine and GL_ARB_texture_env_dot3 (the ARB's 2001
+ * specifications; docs\plans\opengl-doom3-arb-path.md step 1). COMBINE is
+ * a fifth TEXTURE_ENV_MODE; the rest are glTexEnv names whose state is the
+ * unit's. ADD is GL 1.1's GL_ADD; TEXTURE and the operands are GL 1.1's
+ * tokens too (the same values gl_matrix.h and gl_prim.h give them).
+ */
+#define V9X_GL_COMBINE_ARB          0x8570u
+#define V9X_GL_COMBINE_RGB_ARB      0x8571u
+#define V9X_GL_COMBINE_ALPHA_ARB    0x8572u
+#define V9X_GL_RGB_SCALE_ARB        0x8573u
+#define V9X_GL_ALPHA_SCALE          0x0D1Cu
+#define V9X_GL_SOURCE0_RGB_ARB      0x8580u
+#define V9X_GL_SOURCE0_ALPHA_ARB    0x8588u
+#define V9X_GL_OPERAND0_RGB_ARB     0x8590u
+#define V9X_GL_OPERAND0_ALPHA_ARB   0x8598u
+
+#define V9X_GL_ADD                  0x0104u
+#define V9X_GL_ADD_SIGNED_ARB       0x8574u
+#define V9X_GL_INTERPOLATE_ARB      0x8575u
+#define V9X_GL_SUBTRACT_ARB         0x84E7u
+#define V9X_GL_DOT3_RGB_ARB         0x86AEu
+#define V9X_GL_DOT3_RGBA_ARB        0x86AFu
+
+#define V9X_GL_TEXTURE              0x1702u
+#define V9X_GL_CONSTANT_ARB         0x8576u
+#define V9X_GL_PRIMARY_COLOR_ARB    0x8577u
+#define V9X_GL_PREVIOUS_ARB         0x8578u
+
+#define V9X_GL_SRC_COLOR            0x0300u
+#define V9X_GL_ONE_MINUS_SRC_COLOR  0x0301u
+#define V9X_GL_SRC_ALPHA            0x0302u
+#define V9X_GL_ONE_MINUS_SRC_ALPHA  0x0303u
+
+/* The combiner's arguments: three sources and operands per part. */
+#define V9X_GL_COMBINE_ARGS 3u
+
+/* A unit's combiner, read only while its env_mode is COMBINE. The scales
+ * are kept as given: 1, 2 or 4, nothing else is accepted. */
+typedef struct v9x_gl_combine {
+    GLenum rgb;
+    GLenum alpha;
+    GLenum source_rgb[V9X_GL_COMBINE_ARGS];
+    GLenum source_alpha[V9X_GL_COMBINE_ARGS];
+    GLenum operand_rgb[V9X_GL_COMBINE_ARGS];
+    GLenum operand_alpha[V9X_GL_COMBINE_ARGS];
+    GLfloat rgb_scale;
+    GLfloat alpha_scale;
+} V9X_GL_COMBINE;
+
 /* What each unit has of its own: a binding and an environment, and unit
  * 1's enable. Unit 0's enable is the state's TEXTURE_2D capability, which
  * glIsEnabled and glPushAttrib already keep. */
@@ -165,6 +215,8 @@ typedef struct v9x_gl_texunit {
      * rather than at every describe (2026-10-01). */
     v9x_u32 env_color_packed;
     int enabled;
+    /* Part of the unit, so TEXTURE_BIT's save of the unit keeps it. */
+    V9X_GL_COMBINE combine;
 } V9X_GL_TEXUNIT;
 
 typedef struct v9x_gl_textures {

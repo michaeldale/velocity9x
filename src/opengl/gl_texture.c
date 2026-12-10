@@ -31,6 +31,28 @@ static void v9x_gl_tex_zero(void *memory, v9x_u32 bytes)
 
 static v9x_u32 v9x_gl_tex_byte(GLfloat value);
 
+/* The combiner's initial state (ARB_texture_env_combine's state table):
+ * MODULATE of the texture and the previous unit, the third argument the
+ * constant, colour operands but the third's alpha, scales of one. */
+static void v9x_gl_combine_defaults(V9X_GL_COMBINE *combine)
+{
+    unsigned int arg;
+
+    combine->rgb = V9X_GL_MODULATE;
+    combine->alpha = V9X_GL_MODULATE;
+    combine->source_rgb[0] = V9X_GL_TEXTURE;
+    combine->source_rgb[1] = V9X_GL_PREVIOUS_ARB;
+    combine->source_rgb[2] = V9X_GL_CONSTANT_ARB;
+    for (arg = 0u; arg < V9X_GL_COMBINE_ARGS; ++arg) {
+        combine->source_alpha[arg] = combine->source_rgb[arg];
+        combine->operand_rgb[arg] = V9X_GL_SRC_COLOR;
+        combine->operand_alpha[arg] = V9X_GL_SRC_ALPHA;
+    }
+    combine->operand_rgb[2] = V9X_GL_SRC_ALPHA;
+    combine->rgb_scale = 1.0f;
+    combine->alpha_scale = 1.0f;
+}
+
 static void v9x_gl_texobj_defaults(V9X_GL_TEXOBJ *object, GLuint name)
 {
     v9x_gl_tex_zero(object, sizeof(*object));
@@ -66,6 +88,7 @@ void v9x_gl_textures_init(V9X_GL_TEXTURES *textures, V9X_GL_ALLOC_FN alloc,
         }
         textures->units[unit].env_color_packed = 0ul;
         textures->units[unit].enabled = 0;
+        v9x_gl_combine_defaults(&textures->units[unit].combine);
     }
     textures->active = 0ul;
     textures->unpack_alignment = 4;
@@ -348,6 +371,98 @@ void v9x_gl_tex_parameter(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
     }
 }
 
+/* The enum among `allowed` that `value` names, or 0. The value arrives as
+ * a float; it is compared against each enum rather than cast, since a
+ * float-to-integer cast is a C runtime call the ICD does not link. Every
+ * enum here is exact in a float. */
+static GLenum v9x_gl_tex_env_enum(GLfloat value, const GLenum *allowed,
+                                  unsigned int count)
+{
+    unsigned int i;
+
+    for (i = 0u; i < count; ++i) {
+        if (value == (GLfloat)allowed[i]) {
+            return allowed[i];
+        }
+    }
+    return 0u;
+}
+
+/*
+ * One of ARB_texture_env_combine's names into the unit's combiner: 1 when
+ * `pname` is one (set, or an error recorded), 0 when it is not. A rejected
+ * value leaves the state as it was.
+ */
+static int v9x_gl_tex_env_combine(V9X_GL_STATE *state,
+                                  V9X_GL_COMBINE *combine, GLenum pname,
+                                  GLfloat value)
+{
+    /* COMBINE_RGB takes the first eight, the DOT3 pair being
+     * ARB_texture_env_dot3's; COMBINE_ALPHA the first six. */
+    static const GLenum functions[8] = {
+        V9X_GL_REPLACE, V9X_GL_MODULATE, V9X_GL_ADD, V9X_GL_ADD_SIGNED_ARB,
+        V9X_GL_INTERPOLATE_ARB, V9X_GL_SUBTRACT_ARB, V9X_GL_DOT3_RGB_ARB,
+        V9X_GL_DOT3_RGBA_ARB
+    };
+    static const GLenum sources[4] = {
+        V9X_GL_TEXTURE, V9X_GL_CONSTANT_ARB, V9X_GL_PRIMARY_COLOR_ARB,
+        V9X_GL_PREVIOUS_ARB
+    };
+    /* The RGB operands take all four, the alpha ones the last two. */
+    static const GLenum operands[4] = {
+        V9X_GL_SRC_COLOR, V9X_GL_ONE_MINUS_SRC_COLOR, V9X_GL_SRC_ALPHA,
+        V9X_GL_ONE_MINUS_SRC_ALPHA
+    };
+    GLenum *field = 0;
+    GLenum chosen;
+
+    if (pname == V9X_GL_RGB_SCALE_ARB || pname == V9X_GL_ALPHA_SCALE) {
+        if (value != 1.0f && value != 2.0f && value != 4.0f) {
+            v9x_gl_state_error(state, V9X_GL_INVALID_VALUE);
+            return 1;
+        }
+        if (pname == V9X_GL_RGB_SCALE_ARB) {
+            combine->rgb_scale = value;
+        } else {
+            combine->alpha_scale = value;
+        }
+        return 1;
+    }
+
+    if (pname == V9X_GL_COMBINE_RGB_ARB) {
+        chosen = v9x_gl_tex_env_enum(value, functions, 8u);
+        field = &combine->rgb;
+    } else if (pname == V9X_GL_COMBINE_ALPHA_ARB) {
+        chosen = v9x_gl_tex_env_enum(value, functions, 6u);
+        field = &combine->alpha;
+    } else if (pname >= V9X_GL_SOURCE0_RGB_ARB &&
+               pname < V9X_GL_SOURCE0_RGB_ARB + V9X_GL_COMBINE_ARGS) {
+        chosen = v9x_gl_tex_env_enum(value, sources, 4u);
+        field = &combine->source_rgb[pname - V9X_GL_SOURCE0_RGB_ARB];
+    } else if (pname >= V9X_GL_SOURCE0_ALPHA_ARB &&
+               pname < V9X_GL_SOURCE0_ALPHA_ARB + V9X_GL_COMBINE_ARGS) {
+        chosen = v9x_gl_tex_env_enum(value, sources, 4u);
+        field = &combine->source_alpha[pname - V9X_GL_SOURCE0_ALPHA_ARB];
+    } else if (pname >= V9X_GL_OPERAND0_RGB_ARB &&
+               pname < V9X_GL_OPERAND0_RGB_ARB + V9X_GL_COMBINE_ARGS) {
+        chosen = v9x_gl_tex_env_enum(value, operands, 4u);
+        field = &combine->operand_rgb[pname - V9X_GL_OPERAND0_RGB_ARB];
+    } else if (pname >= V9X_GL_OPERAND0_ALPHA_ARB &&
+               pname < V9X_GL_OPERAND0_ALPHA_ARB + V9X_GL_COMBINE_ARGS) {
+        chosen = v9x_gl_tex_env_enum(value, &operands[2], 2u);
+        field = &combine->operand_alpha[pname - V9X_GL_OPERAND0_ALPHA_ARB];
+    } else {
+        return 0;
+    }
+
+    if (chosen == 0u) {
+        v9x_gl_state_error(state, V9X_GL_INVALID_ENUM);
+        return 1;
+    }
+    *field = chosen;
+    return 1;
+}
+
 void v9x_gl_tex_env(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
                     GLenum target, GLenum pname, const GLfloat *values)
 {
@@ -362,20 +477,21 @@ void v9x_gl_tex_env(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
         return;
     }
     if (pname == V9X_GL_TEXTURE_ENV_MODE) {
-        /* The mode arrives as a float; compared against each enum rather
-         * than cast, since a float-to-integer cast is a C runtime call the
-         * ICD does not link. The four values are exact in a float. */
-        static const GLenum modes[4] = {
-            V9X_GL_MODULATE, V9X_GL_DECAL, V9X_GL_REPLACE, V9X_GL_BLEND_ENV
+        /* GL 1.1's four, and ARB_texture_env_combine's COMBINE. */
+        static const GLenum modes[5] = {
+            V9X_GL_MODULATE, V9X_GL_DECAL, V9X_GL_REPLACE, V9X_GL_BLEND_ENV,
+            V9X_GL_COMBINE_ARB
         };
+        GLenum mode = v9x_gl_tex_env_enum(values[0], modes, 5u);
 
-        for (i = 0u; i < 4u; ++i) {
-            if (values[0] == (GLfloat)modes[i]) {
-                unit->env_mode = modes[i];
-                return;
-            }
+        if (mode == 0u) {
+            v9x_gl_state_error(state, V9X_GL_INVALID_ENUM);
+            return;
         }
-        v9x_gl_state_error(state, V9X_GL_INVALID_ENUM);
+        unit->env_mode = mode;
+        return;
+    }
+    if (v9x_gl_tex_env_combine(state, &unit->combine, pname, values[0])) {
         return;
     }
     if (pname == V9X_GL_TEXTURE_ENV_COLOR) {
@@ -620,6 +736,40 @@ unsigned int v9x_gl_tex_get_env(V9X_GL_STATE *state,
     if (pname == V9X_GL_TEXTURE_ENV_MODE) {
         out[0] = (GLfloat)unit->env_mode;
         return 1u;
+    }
+    if (pname == V9X_GL_COMBINE_RGB_ARB) {
+        out[0] = (GLfloat)unit->combine.rgb;
+        return 1u;
+    }
+    if (pname == V9X_GL_COMBINE_ALPHA_ARB) {
+        out[0] = (GLfloat)unit->combine.alpha;
+        return 1u;
+    }
+    if (pname == V9X_GL_RGB_SCALE_ARB) {
+        out[0] = unit->combine.rgb_scale;
+        return 1u;
+    }
+    if (pname == V9X_GL_ALPHA_SCALE) {
+        out[0] = unit->combine.alpha_scale;
+        return 1u;
+    }
+    for (i = 0u; i < V9X_GL_COMBINE_ARGS; ++i) {
+        if (pname == V9X_GL_SOURCE0_RGB_ARB + i) {
+            out[0] = (GLfloat)unit->combine.source_rgb[i];
+            return 1u;
+        }
+        if (pname == V9X_GL_SOURCE0_ALPHA_ARB + i) {
+            out[0] = (GLfloat)unit->combine.source_alpha[i];
+            return 1u;
+        }
+        if (pname == V9X_GL_OPERAND0_RGB_ARB + i) {
+            out[0] = (GLfloat)unit->combine.operand_rgb[i];
+            return 1u;
+        }
+        if (pname == V9X_GL_OPERAND0_ALPHA_ARB + i) {
+            out[0] = (GLfloat)unit->combine.operand_alpha[i];
+            return 1u;
+        }
     }
     if (pname == V9X_GL_TEXTURE_ENV_COLOR) {
         for (i = 0u; i < 4u; ++i) {

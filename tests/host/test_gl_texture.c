@@ -1612,11 +1612,203 @@ static void test_texture_queries(void)
     v9x_gl_textures_release(&t);
 }
 
+
+/* glTexEnvf of one value, then glGetTexEnv's answer for the same name:
+ * the value, or -1 when the query answered nothing. */
+static GLfloat env_set_get(V9X_GL_STATE *s, V9X_GL_TEXTURES *t, GLenum pname,
+                           GLfloat value)
+{
+    GLfloat out[4];
+    int is_colour = -1;
+
+    v9x_gl_tex_env(s, t, V9X_GL_TEXTURE_ENV, pname, &value);
+    if (v9x_gl_tex_get_env(s, t, V9X_GL_TEXTURE_ENV, pname, out,
+                           &is_colour) != 1u) {
+        return -1.0f;
+    }
+    return out[0];
+}
+
+static GLfloat env_get(V9X_GL_STATE *s, V9X_GL_TEXTURES *t, GLenum pname)
+{
+    GLfloat out[4];
+    int is_colour = -1;
+
+    if (v9x_gl_tex_get_env(s, t, V9X_GL_TEXTURE_ENV, pname, out,
+                           &is_colour) != 1u || is_colour) {
+        return -1.0f;
+    }
+    return out[0];
+}
+
+/*
+ * GL_ARB_texture_env_combine and _dot3's state (step 1 of
+ * docs\plans\opengl-doom3-arb-path.md): the defaults of the extension's
+ * state table, every value each name takes, INVALID_ENUM or INVALID_VALUE
+ * for the rest with the state left as it was, one unit's state apart from
+ * the other's, and the unit's save and restore keeping it.
+ */
+static void test_combine_state(void)
+{
+    static const GLenum rgb_functions[8] = {
+        V9X_GL_REPLACE, V9X_GL_MODULATE, V9X_GL_ADD, V9X_GL_ADD_SIGNED_ARB,
+        V9X_GL_INTERPOLATE_ARB, V9X_GL_SUBTRACT_ARB, V9X_GL_DOT3_RGB_ARB,
+        V9X_GL_DOT3_RGBA_ARB
+    };
+    static const GLenum sources[4] = {
+        V9X_GL_TEXTURE, V9X_GL_CONSTANT_ARB, V9X_GL_PRIMARY_COLOR_ARB,
+        V9X_GL_PREVIOUS_ARB
+    };
+    static const GLenum rgb_operands[4] = {
+        V9X_GL_SRC_COLOR, V9X_GL_ONE_MINUS_SRC_COLOR, V9X_GL_SRC_ALPHA,
+        V9X_GL_ONE_MINUS_SRC_ALPHA
+    };
+    V9X_GL_STATE s;
+    V9X_GL_TEXTURES t;
+    V9X_GL_TEXUNIT_SAVED saved[V9X_GL_TEXTURE_UNITS];
+    v9x_u32 saved_active;
+    GLfloat value;
+    unsigned int i;
+    unsigned int arg;
+
+    fresh(&s, &t);
+
+    /* The state table's initial values. */
+    TCHECK(env_get(&s, &t, V9X_GL_COMBINE_RGB_ARB) ==
+           (GLfloat)V9X_GL_MODULATE);
+    TCHECK(env_get(&s, &t, V9X_GL_COMBINE_ALPHA_ARB) ==
+           (GLfloat)V9X_GL_MODULATE);
+    TCHECK(env_get(&s, &t, V9X_GL_SOURCE0_RGB_ARB) == (GLfloat)V9X_GL_TEXTURE);
+    TCHECK(env_get(&s, &t, V9X_GL_SOURCE0_RGB_ARB + 1u) ==
+           (GLfloat)V9X_GL_PREVIOUS_ARB);
+    TCHECK(env_get(&s, &t, V9X_GL_SOURCE0_RGB_ARB + 2u) ==
+           (GLfloat)V9X_GL_CONSTANT_ARB);
+    TCHECK(env_get(&s, &t, V9X_GL_SOURCE0_ALPHA_ARB) ==
+           (GLfloat)V9X_GL_TEXTURE);
+    TCHECK(env_get(&s, &t, V9X_GL_SOURCE0_ALPHA_ARB + 1u) ==
+           (GLfloat)V9X_GL_PREVIOUS_ARB);
+    TCHECK(env_get(&s, &t, V9X_GL_SOURCE0_ALPHA_ARB + 2u) ==
+           (GLfloat)V9X_GL_CONSTANT_ARB);
+    TCHECK(env_get(&s, &t, V9X_GL_OPERAND0_RGB_ARB) ==
+           (GLfloat)V9X_GL_SRC_COLOR);
+    TCHECK(env_get(&s, &t, V9X_GL_OPERAND0_RGB_ARB + 1u) ==
+           (GLfloat)V9X_GL_SRC_COLOR);
+    TCHECK(env_get(&s, &t, V9X_GL_OPERAND0_RGB_ARB + 2u) ==
+           (GLfloat)V9X_GL_SRC_ALPHA);
+    for (arg = 0u; arg < V9X_GL_COMBINE_ARGS; ++arg) {
+        TCHECK(env_get(&s, &t, V9X_GL_OPERAND0_ALPHA_ARB + arg) ==
+               (GLfloat)V9X_GL_SRC_ALPHA);
+    }
+    TCHECK(env_get(&s, &t, V9X_GL_RGB_SCALE_ARB) == 1.0f);
+    TCHECK(env_get(&s, &t, V9X_GL_ALPHA_SCALE) == 1.0f);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+
+    /* COMBINE is an environment mode. */
+    TCHECK(env_set_get(&s, &t, V9X_GL_TEXTURE_ENV_MODE,
+                       (GLfloat)V9X_GL_COMBINE_ARB) ==
+           (GLfloat)V9X_GL_COMBINE_ARB);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+
+    /* Every function COMBINE_RGB takes, the two DOT3 ones included; the
+     * alpha takes all but those two. */
+    for (i = 0u; i < 8u; ++i) {
+        TCHECK(env_set_get(&s, &t, V9X_GL_COMBINE_RGB_ARB,
+                           (GLfloat)rgb_functions[i]) ==
+               (GLfloat)rgb_functions[i]);
+        TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    }
+    for (i = 0u; i < 6u; ++i) {
+        TCHECK(env_set_get(&s, &t, V9X_GL_COMBINE_ALPHA_ARB,
+                           (GLfloat)rgb_functions[i]) ==
+               (GLfloat)rgb_functions[i]);
+        TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    }
+    TCHECK(env_set_get(&s, &t, V9X_GL_COMBINE_ALPHA_ARB,
+                       (GLfloat)V9X_GL_DOT3_RGB_ARB) ==
+           (GLfloat)V9X_GL_SUBTRACT_ARB);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_ENUM);
+    TCHECK(env_set_get(&s, &t, V9X_GL_COMBINE_RGB_ARB,
+                       (GLfloat)V9X_GL_DECAL) ==
+           (GLfloat)V9X_GL_DOT3_RGBA_ARB);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_ENUM);
+
+    /* Sources: four for each of the six names. */
+    for (arg = 0u; arg < V9X_GL_COMBINE_ARGS; ++arg) {
+        for (i = 0u; i < 4u; ++i) {
+            TCHECK(env_set_get(&s, &t, V9X_GL_SOURCE0_RGB_ARB + arg,
+                               (GLfloat)sources[i]) == (GLfloat)sources[i]);
+            TCHECK(env_set_get(&s, &t, V9X_GL_SOURCE0_ALPHA_ARB + arg,
+                               (GLfloat)sources[i]) == (GLfloat)sources[i]);
+        }
+        TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+        TCHECK(env_set_get(&s, &t, V9X_GL_SOURCE0_RGB_ARB + arg,
+                           (GLfloat)V9X_GL_TEXTURE0_ARB) ==
+               (GLfloat)V9X_GL_PREVIOUS_ARB);
+        TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_ENUM);
+    }
+
+    /* Operands: the four for RGB, the two alpha ones for alpha. */
+    for (arg = 0u; arg < V9X_GL_COMBINE_ARGS; ++arg) {
+        for (i = 0u; i < 4u; ++i) {
+            TCHECK(env_set_get(&s, &t, V9X_GL_OPERAND0_RGB_ARB + arg,
+                               (GLfloat)rgb_operands[i]) ==
+                   (GLfloat)rgb_operands[i]);
+        }
+        for (i = 2u; i < 4u; ++i) {
+            TCHECK(env_set_get(&s, &t, V9X_GL_OPERAND0_ALPHA_ARB + arg,
+                               (GLfloat)rgb_operands[i]) ==
+                   (GLfloat)rgb_operands[i]);
+        }
+        TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+        TCHECK(env_set_get(&s, &t, V9X_GL_OPERAND0_ALPHA_ARB + arg,
+                           (GLfloat)V9X_GL_SRC_COLOR) ==
+               (GLfloat)V9X_GL_ONE_MINUS_SRC_ALPHA);
+        TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_ENUM);
+    }
+
+    /* Scales: 1, 2 and 4, and INVALID_VALUE for any other number. */
+    TCHECK(env_set_get(&s, &t, V9X_GL_RGB_SCALE_ARB, 2.0f) == 2.0f);
+    TCHECK(env_set_get(&s, &t, V9X_GL_ALPHA_SCALE, 4.0f) == 4.0f);
+    TCHECK(env_set_get(&s, &t, V9X_GL_RGB_SCALE_ARB, 1.0f) == 1.0f);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    TCHECK(env_set_get(&s, &t, V9X_GL_RGB_SCALE_ARB, 3.0f) == 1.0f);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_VALUE);
+    TCHECK(env_set_get(&s, &t, V9X_GL_ALPHA_SCALE, 0.5f) == 4.0f);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_VALUE);
+
+    /* Unit 1's combiner is its own, at the defaults still. */
+    v9x_gl_tex_active(&s, &t, V9X_GL_TEXTURE1_ARB);
+    TCHECK(env_get(&s, &t, V9X_GL_RGB_SCALE_ARB) == 1.0f);
+    TCHECK(env_get(&s, &t, V9X_GL_ALPHA_SCALE) == 1.0f);
+    TCHECK(env_get(&s, &t, V9X_GL_COMBINE_RGB_ARB) ==
+           (GLfloat)V9X_GL_MODULATE);
+    TCHECK(env_set_get(&s, &t, V9X_GL_COMBINE_RGB_ARB,
+                       (GLfloat)V9X_GL_DOT3_RGB_ARB) ==
+           (GLfloat)V9X_GL_DOT3_RGB_ARB);
+    v9x_gl_tex_active(&s, &t, V9X_GL_TEXTURE0_ARB);
+    TCHECK(env_get(&s, &t, V9X_GL_COMBINE_RGB_ARB) ==
+           (GLfloat)V9X_GL_DOT3_RGBA_ARB);
+
+    /* The unit's save keeps the combiner; a restore brings it back. */
+    v9x_gl_tex_save_units(&t, saved, &saved_active);
+    value = (GLfloat)V9X_GL_REPLACE;
+    v9x_gl_tex_env(&s, &t, V9X_GL_TEXTURE_ENV, V9X_GL_COMBINE_RGB_ARB, &value);
+    value = 2.0f;
+    v9x_gl_tex_env(&s, &t, V9X_GL_TEXTURE_ENV, V9X_GL_ALPHA_SCALE, &value);
+    TCHECK(v9x_gl_tex_restore_units(&t, saved, saved_active) == 1);
+    TCHECK(env_get(&s, &t, V9X_GL_COMBINE_RGB_ARB) ==
+           (GLfloat)V9X_GL_DOT3_RGBA_ARB);
+    TCHECK(env_get(&s, &t, V9X_GL_ALPHA_SCALE) == 4.0f);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    v9x_gl_textures_release(&t);
+}
+
 unsigned int v9x_run_gl_texture_tests(void)
 {
     gl_texture_failures = 0u;
     outstanding = 0l;
     test_texture_queries();
+    test_combine_state();
     test_names_and_binding();
     test_uploads();
     test_unsigned_short_uploads();
