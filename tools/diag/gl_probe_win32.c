@@ -1354,6 +1354,117 @@ static void v9x_glp_stencil(GLint width, GLint height)
     v9x_glp_text("StencilResult", failures == 0ul ? "PASS" : "FAIL");
 }
 
+/* One pixel's alpha through glReadPixels(GL_ALPHA). */
+static DWORD v9x_glp_read_alpha(GLint x, GLint y)
+{
+    GLubyte alpha[4];
+
+    alpha[0] = alpha[1] = alpha[2] = alpha[3] = 0xAAu;
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(x, y, 1, 1, GL_ALPHA, GL_UNSIGNED_BYTE, alpha);
+    return (DWORD)alpha[0];
+}
+
+static int v9x_glp_near_alpha(DWORD alpha, DWORD expected)
+{
+    LONG d = (LONG)alpha - (LONG)expected;
+
+    return d <= 2l && d >= -2l;
+}
+
+/*
+ * Destination alpha (render ABI 10, docs\plans\opengl-doom3-arb-path.md
+ * step 3), when the context's format has alpha bits (ALPHA_BITS non-zero;
+ * format 4 on the HD 4600, so run with /format:4);
+ * AlphaResult=SKIPPED-NO-ALPHA otherwise. Doom 3's ARB path in miniature:
+ *   Clear: blue, alpha 0.25 (AlphaClear about 64);
+ *   Only: glColorMask(0, 0, 0, 1), a quad of alpha 0.75 over the left half:
+ *     the left's alpha about 191, its colour still blue (AlphaOnlyRgb),
+ *     the right's alpha still 64;
+ *   Blend: every channel written, GL_DST_ALPHA / GL_ZERO, a white quad of
+ *     alpha 1 over everything: grey 191 on the left, 64 on the right
+ *     (AlphaBlendLeft / Right);
+ *   Masked clear: glColorMask(0, 0, 0, 1), clear alpha 1: the right's
+ *     colour kept, its alpha 255 (AlphaMaskedClear*).
+ * AlphaResult sums the checks.
+ */
+static void v9x_glp_alpha(GLint width, GLint height)
+{
+    GLint bits = 0;
+    DWORD rgb;
+    DWORD alpha;
+    DWORD failures = 0ul;
+
+    glGetIntegerv(GL_ALPHA_BITS, &bits);
+    v9x_glp_uint("AlphaBits", (DWORD)bits);
+    if (bits == 0) {
+        v9x_glp_text("AlphaResult", "SKIPPED-NO-ALPHA");
+        return;
+    }
+    glViewport(0, 0, width, height);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0.0, (GLdouble)width, 0.0, (GLdouble)height, -1.0, 1.0);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_BLEND);
+    glDisable(GL_ALPHA_TEST);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_STENCIL_TEST);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glClearColor(0.0f, 0.0f, 1.0f, 0.25f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glFinish();
+    alpha = v9x_glp_read_alpha(width / 4, height / 2);
+    v9x_glp_hex("AlphaClear", alpha);
+    failures += v9x_glp_near_alpha(alpha, 64ul) ? 0ul : 1ul;
+
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+    glColor4f(1.0f, 0.0f, 0.0f, 0.75f);
+    v9x_glp_rect(0.0f, 0.0f, (GLfloat)(width / 2), (GLfloat)height);
+    glFinish();
+    alpha = v9x_glp_read_alpha(width / 4, height / 2);
+    v9x_glp_hex("AlphaOnlyLeft", alpha);
+    failures += v9x_glp_near_alpha(alpha, 191ul) ? 0ul : 1ul;
+    rgb = v9x_glp_read(width / 4, height / 2);
+    v9x_glp_hex("AlphaOnlyRgb", rgb);
+    failures += v9x_glp_near(rgb, 0ul, 0ul, 255ul) ? 0ul : 1ul;
+    alpha = v9x_glp_read_alpha(width * 3 / 4, height / 2);
+    v9x_glp_hex("AlphaOnlyRight", alpha);
+    failures += v9x_glp_near_alpha(alpha, 64ul) ? 0ul : 1ul;
+
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_DST_ALPHA, GL_ZERO);
+    glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+    v9x_glp_rect(0.0f, 0.0f, (GLfloat)width, (GLfloat)height);
+    glDisable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ZERO);
+    glFinish();
+    rgb = v9x_glp_read(width / 4, height / 2);
+    v9x_glp_hex("AlphaBlendLeft", rgb);
+    failures += v9x_glp_near(rgb, 191ul, 191ul, 191ul) ? 0ul : 1ul;
+    rgb = v9x_glp_read(width * 3 / 4, height / 2);
+    v9x_glp_hex("AlphaBlendRight", rgb);
+    failures += v9x_glp_near(rgb, 64ul, 64ul, 64ul) ? 0ul : 1ul;
+
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glFinish();
+    rgb = v9x_glp_read(width * 3 / 4, height / 2);
+    v9x_glp_hex("AlphaMaskedClearRgb", rgb);
+    failures += v9x_glp_near(rgb, 64ul, 64ul, 64ul) ? 0ul : 1ul;
+    alpha = v9x_glp_read_alpha(width * 3 / 4, height / 2);
+    v9x_glp_hex("AlphaMaskedClear", alpha);
+    failures += v9x_glp_near_alpha(alpha, 255ul) ? 0ul : 1ul;
+
+    v9x_glp_hex("ErrorAfterAlpha", (DWORD)glGetError());
+    v9x_glp_text("AlphaResult", failures == 0ul ? "PASS" : "FAIL");
+}
+
 /*
  * GL_EXT_compiled_vertex_array, offered on every engine: advertised, both
  * entry points, the extension's errors, ARRAY_ELEMENT_LOCK_FIRST/COUNT_EXT,
@@ -4426,6 +4537,8 @@ void __stdcall V9xGlProbeEntry(void)
                                    client.bottom - client.top);
             v9x_glp_stencil(client.right - client.left,
                             client.bottom - client.top);
+            v9x_glp_alpha(client.right - client.left,
+                          client.bottom - client.top);
             v9x_glp_cva(client.right - client.left,
                         client.bottom - client.top);
             v9x_glp_fog(client.right - client.left,

@@ -47,8 +47,10 @@
  * 8: a T&L draw's normals, for lit keys (2026-10-27, step 4).
  * 9: stencil - the state's eight stencil fields, the clear's stencil and
  *    describe's stencil_bits (2026-11-29, docs\plans\stencil-buffers.md,
- *    step 8). */
-#define V9X_R3D_ABI_VERSION 9ul
+ *    step 8).
+ * 10: destination alpha - describe's alpha_targets and write_mask's
+ *    alpha bit (2026-12-11, docs\plans\opengl-doom3-arb-path.md, step 3). */
+#define V9X_R3D_ABI_VERSION 10ul
 
 #if defined(__WATCOMC__) || defined(_MSC_VER)
 #define V9X_R3D_CALL __stdcall
@@ -212,12 +214,15 @@ typedef struct v9x_r3d_abi_texture {
  * Fragment state. Compare functions and blend factors take r3d.h's (D3D's)
  * numbers; the alpha reference is a byte; the scissor is half-open and
  * inside the target, with 0,0,width,height meaning none; write_mask's low
- * three bits are red, green and blue.
+ * three bits are red, green and blue. ABI 10: the fourth is alpha, read
+ * only on a target that keeps it (describe's alpha_targets, a surface made
+ * A8R8G8B8); every other target's alpha is not kept whatever it says.
  */
 #define V9X_R3D_ABI_WRITE_RED   1ul
 #define V9X_R3D_ABI_WRITE_GREEN 2ul
 #define V9X_R3D_ABI_WRITE_BLUE  4ul
 #define V9X_R3D_ABI_WRITE_RGB   7ul
+#define V9X_R3D_ABI_WRITE_ALPHA 8ul
 
 typedef struct v9x_r3d_abi_state {
     v9x_u32 depth_enable;
@@ -342,6 +347,12 @@ typedef struct v9x_r3d_abi_describe {
      * Gen3 (D24S8); zero where the engine draws no stencil, and the ICD
      * then offers no pixel format with one. */
     v9x_u32 stencil_bits;
+    /* ABI 10: non-zero when a target surface made A8R8G8B8 on the 32 bpp
+     * desktop keeps the alpha drawn and cleared into it, DESTALPHA and
+     * INVDESTALPHA read it, and write_mask's alpha bit is honoured; the
+     * ICD then offers a pixel format with eight alpha bits. Zero
+     * elsewhere. */
+    v9x_u32 alpha_targets;
 } V9X_R3D_ABI_DESCRIBE;
 
 #define V9X_R3D_ABI_HWTEX_SQUARE     1ul    /* width equal to height */
@@ -486,7 +497,9 @@ typedef struct v9x_r3d_abi_clear {
     V9X_R3D_ABI_SURFACE depth;
     v9x_u32 clear_color;
     v9x_u32 clear_depth;
-    v9x_u32 color_value;        /* 0x00RRGGBB */
+    /* 0xAARRGGBB since ABI 10; the alpha byte reaches only a target that
+     * keeps alpha (describe's alpha_targets), under write_mask's alpha. */
+    v9x_u32 color_value;
     /* 0..0xFFFFFF, the 24-bit full scale whatever the buffer holds: the HAL
      * narrows it for a 16-bit buffer and widens it for 32 bits of depth, as
      * Direct3D's Clear2 does with its float. */
@@ -544,7 +557,7 @@ typedef char v9x_r3d_abi_assert_vertex[sizeof(V9X_R3D_ABI_VERTEX) == 32 ? 1 : -1
 typedef char v9x_r3d_abi_assert_level[sizeof(V9X_R3D_ABI_LEVEL) == 20 ? 1 : -1];
 typedef char v9x_r3d_abi_assert_texture[sizeof(V9X_R3D_ABI_TEXTURE) == 48 ? 1 : -1];
 typedef char v9x_r3d_abi_assert_state[sizeof(V9X_R3D_ABI_STATE) == 96 ? 1 : -1];
-typedef char v9x_r3d_abi_assert_describe[sizeof(V9X_R3D_ABI_DESCRIBE) == 92 ? 1 : -1];
+typedef char v9x_r3d_abi_assert_describe[sizeof(V9X_R3D_ABI_DESCRIBE) == 96 ? 1 : -1];
 typedef char v9x_r3d_abi_assert_tnl_draw[sizeof(V9X_R3D_ABI_TNL_DRAW) == 72 ? 1 : -1];
 typedef char v9x_r3d_abi_assert_tnl_segment[sizeof(V9X_R3D_ABI_TNL_SEGMENT) == 16 ? 1 : -1];
 typedef char v9x_r3d_abi_assert_raw[sizeof(V9X_R3D_ABI_RAW) == 20 ? 1 : -1];

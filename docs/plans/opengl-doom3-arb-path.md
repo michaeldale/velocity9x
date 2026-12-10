@@ -2,6 +2,25 @@
 
 Date: 2026-11-15. Status: step 0 done
 ([census](../decisions/2026-11-15-doom3-demo-census-hd4600.md)).
+
+**Re-read 2026-12-11.** Two of the gates below closed elsewhere since:
+stencil reaches the ICD through render ABI 9 (pixel format 3, D24S8,
+`docs/plans/stencil-buffers.md`), and Haswell stencils since
+`e734e416`; Haswell's engine keeps A8R8G8B8 alpha and draws DST_ALPHA
+since `0460c108` (Direct3D only). What still keeps OPENGL32 on its
+generic format is the ICD's lack of an alpha format, which step 3 now
+covers: render ABI 10 (describe's `alpha_targets`, a write-mask alpha
+bit), an A8R8G8B8 back buffer, format 4 (8 alpha beside D24S8), the
+destination-alpha factors and clear kept, read-back of alpha. Step 3
+runs next, ahead of step 1. **Step 3 done 2026-12-11**
+([record](../decisions/2026-12-11-doom3-step3-opengl-alpha-format.md)):
+V9XGLP's alpha scene passes on the 4570 and Doom 3 selects format 4,
+then stops on combine, cube map and dot3. Next: steps 1, 2 and 4.
+
+Step 1 has a first cut on the unmerged branch
+`worktree-doom3-pixel-format` (`b93dde50`, 2026-11-16: combine, texgen
+and cube state on the host). Main has had its own texgen since 1.1.0
+(Tux Racer), so that branch is to be reconciled, not merged as it is.
 Startup needed two exe patches: the guide's GlobalMemoryStatusEx rename
 (demo offset 0x324D0E), and NOPs over the demo's `idMatX::Test()`
 call, which faults on 98. The renderer then gets OPENGL32's generic

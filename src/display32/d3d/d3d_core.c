@@ -12440,6 +12440,15 @@ static DWORD v9x_r3d_describe(const V9X_R3D_ABI_DRAW *request,
     draw->blend_op = 0ul;
     draw->blend_factor = 0ul;
     draw->color_write_off = 0ul;
+    /* ABI 10: a back buffer made A8R8G8B8 keeps its alpha, and DESTALPHA
+     * reads it, on an engine that describes alpha_targets; the mask's
+     * alpha bit goes through DirectX 9's colour-write disables, which
+     * that engine honours (V9X_D3D_DX9_BLEND). */
+    draw->target_alpha = v9x_d3d_target_alpha(context->target) ? 1ul : 0ul;
+    if (draw->target_alpha != 0ul &&
+        (state->write_mask & V9X_R3D_ABI_WRITE_ALPHA) == 0ul) {
+        draw->color_write_off = V9X_R3D_COLOR_WRITE_OFF_ALPHA;
+    }
     draw->depth_bias = 0ul;
     draw->slope_bias = 0ul;
     draw->alpha_test_enable = state->alpha_test_enable != 0ul ? 1ul : 0ul;
@@ -13023,6 +13032,14 @@ static int v9x_r3d_clear_color_engine(const V9X_R3D_ABI_CLEAR *request,
         !clear->write_green || !clear->write_blue) {
         return 0;
     }
+    /* An A8R8G8B8 target's fill writes all four bytes: only when alpha is
+     * written too; a kept alpha is the CPU clear's masked form. */
+    if (clear->alpha != 0ul) {
+        if (!clear->write_alpha) {
+            return 0;
+        }
+        rgb = clear->color_value;
+    }
     if (clear->format == V9X_R3D_FORMAT_RGB565) {
         packed = ((rgb >> 8) & 0xf800ul) | ((rgb >> 5) & 0x07e0ul) |
                  ((rgb >> 3) & 0x001ful);
@@ -13030,7 +13047,7 @@ static int v9x_r3d_clear_color_engine(const V9X_R3D_ABI_CLEAR *request,
         packed = ((rgb >> 9) & 0x7c00ul) | ((rgb >> 6) & 0x03e0ul) |
                  ((rgb >> 3) & 0x001ful);
     } else if (clear->format == V9X_R3D_FORMAT_XRGB8888) {
-        packed = rgb & 0x00fffffful;
+        packed = clear->alpha != 0ul ? rgb : rgb & 0x00fffffful;
     } else {
         return 0;
     }
@@ -13119,7 +13136,11 @@ static DWORD v9x_r3d_clear_body(const V9X_R3D_ABI_CLEAR *request)
      * holds it: halved on the SiS, whose Z test compares 15 bits
      * (v9x_d3d_depth_fill_value). */
     clear.depth_bytes = v9x_r3d_context.depth_bytes;
-    clear.alpha = 0ul;
+    /* ABI 10: a back buffer made A8R8G8B8 keeps the colour's alpha, as
+     * its own channel under GL's mask. */
+    clear.alpha = v9x_d3d_target_alpha(v9x_r3d_context.target) ? 1ul : 0ul;
+    clear.write_alpha =
+        (request->write_mask & V9X_R3D_ABI_WRITE_ALPHA) != 0ul ? 1ul : 0ul;
     full_scale = v9x_d3d_state_depth_rescale(
         request->depth_value, 24ul,
         clear.depth_bytes == 4ul ? v9x_d3d_depth32_bits() : 16ul);
@@ -13247,6 +13268,7 @@ DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
                         context->zbuffer != 0;
     /* An A8R8G8B8 target keeps the colour's alpha (framebuffer alpha). */
     clear.alpha = v9x_d3d_target_alpha(context->target) ? 1ul : 0ul;
+    clear.write_alpha = 1ul;
     clear.color_value = clear.alpha != 0ul
                             ? data->dwFillColor
                             : data->dwFillColor & 0x00fffffful;
@@ -13838,6 +13860,13 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
     /* ABI 9: the stencil in that 32-bit cell, where there is one. */
     out->stencil_bits = out->depth32_bits != 0ul
                             ? ops->limits->stencil_bits : 0ul;
+    /* ABI 10: destination alpha on the 32 bpp desktop, where the engine
+     * keeps an A8R8G8B8 target's alpha and honours a masked alpha channel
+     * (DirectX 9's colour-write disables, V9X_D3D_DX9_BLEND). */
+    out->alpha_targets =
+        (out->target_formats & (1ul << V9X_R3D_ABI_FORMAT_XRGB8888)) != 0ul &&
+        ops->limits->alpha_targets != 0ul &&
+        (ops->limits->dx9_features & V9X_D3D_DX9_BLEND) != 0ul ? 1ul : 0ul;
     return V9X_R3D_RESULT_OK;
 }
 

@@ -43,6 +43,12 @@ struct v9x_gl_drawable {
      * D24X8 and no stencil, as format 2. */
     DWORD stencil;
     DWORD stencil_made;
+    /* Non-zero when the format asked for alpha bits (format 4: an
+     * A8R8G8B8 back buffer, render ABI 10), and `alpha_made` when the back
+     * buffer was made with them; DirectDraw may refuse it, and the
+     * drawable then has X8R8G8B8 and no alpha, logged. */
+    DWORD alpha;
+    DWORD alpha_made;
 };
 
 static HMODULE v9x_gl_ddraw_module;
@@ -299,6 +305,41 @@ static LPDIRECTDRAWSURFACE v9x_gl_make_stencil_depth(DWORD width,
     return surface;
 }
 
+/*
+ * An A8R8G8B8 back buffer on the 32 bpp desktop, for format 4: the HAL
+ * reads alpha from the surface's own pixel format (DDPF_ALPHAPIXELS, mask
+ * FF000000h), as it does for a Direct3D A8R8G8B8 render target, and the
+ * swap's copy to the X8R8G8B8 primary moves the same bytes.
+ */
+static LPDIRECTDRAWSURFACE v9x_gl_make_alpha_back(DWORD width, DWORD height)
+{
+    DDSURFACEDESC desc;
+    LPDIRECTDRAWSURFACE surface = 0;
+    HRESULT hr;
+
+    v9x_gl_surface_zero(&desc, sizeof(desc));
+    desc.dwSize = sizeof(desc);
+    desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+    desc.dwWidth = width;
+    desc.dwHeight = height;
+    desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY |
+                          DDSCAPS_3DDEVICE;
+    desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+    desc.ddpfPixelFormat.dwFlags = DDPF_RGB | DDPF_ALPHAPIXELS;
+    desc.ddpfPixelFormat.dwRGBBitCount = 32ul;
+    desc.ddpfPixelFormat.dwRBitMask = 0x00ff0000ul;
+    desc.ddpfPixelFormat.dwGBitMask = 0x0000ff00ul;
+    desc.ddpfPixelFormat.dwBBitMask = 0x000000fful;
+    desc.ddpfPixelFormat.dwRGBAlphaBitMask = 0xff000000ul;
+    hr = IDirectDraw_CreateSurface(v9x_gl_ddraw, &desc, &surface, 0);
+    if (hr != DD_OK) {
+        v9x_gl_log3("alpha back %lux%lu failed hr=%08lX", width, height,
+                    (DWORD)hr);
+        return 0;
+    }
+    return surface;
+}
+
 static LPDIRECTDRAWSURFACE v9x_gl_make_surface(DWORD caps, DWORD width,
                                                DWORD height, DWORD depth_bits,
                                                DWORD stencil_bits)
@@ -374,7 +415,7 @@ static struct v9x_gl_drawable *v9x_gl_drawable_claim(HWND window)
 }
 
 int v9x_gl_drawable_set_depth(void *window, v9x_u32 depth_cell,
-                              v9x_u32 stencil)
+                              v9x_u32 stencil, v9x_u32 alpha)
 {
     struct v9x_gl_drawable *drawable;
 
@@ -385,10 +426,12 @@ int v9x_gl_drawable_set_depth(void *window, v9x_u32 depth_cell,
     if (drawable == 0) {
         return 0;
     }
-    if (drawable->depth_cell != depth_cell || drawable->stencil != stencil) {
+    if (drawable->depth_cell != depth_cell || drawable->stencil != stencil ||
+        drawable->alpha != alpha) {
         v9x_gl_drawable_release_surfaces(drawable);
         drawable->depth_cell = depth_cell;
         drawable->stencil = stencil;
+        drawable->alpha = alpha;
     }
     return 1;
 }
@@ -397,6 +440,11 @@ v9x_u32 v9x_gl_drawable_stencil_bits(const V9X_GL_DRAWABLE *drawable)
 {
     return drawable->stencil_made != 0ul ? v9x_gl_description.stencil_bits
                                          : 0ul;
+}
+
+v9x_u32 v9x_gl_drawable_alpha_bits(const V9X_GL_DRAWABLE *drawable)
+{
+    return drawable->alpha_made != 0ul ? 8ul : 0ul;
 }
 
 /* The cell a drawable's depth surface is made at: 32 only while the
@@ -428,10 +476,23 @@ static int v9x_gl_drawable_make(struct v9x_gl_drawable *drawable,
                                 DWORD surface_width)
 {
     v9x_gl_drawable_release_surfaces(drawable);
-    drawable->back = v9x_gl_make_surface(DDSCAPS_OFFSCREENPLAIN |
-                                         DDSCAPS_VIDEOMEMORY |
-                                         DDSCAPS_3DDEVICE,
-                                         surface_width, height, 0ul, 0ul);
+    /* Format 4's alpha first, where the engine still keeps it, and the
+     * desktop's layout when DirectDraw refuses it: no alpha then, logged. */
+    drawable->back = 0;
+    drawable->alpha_made = 0ul;
+    if (drawable->alpha != 0ul && v9x_gl_description.alpha_targets != 0ul) {
+        drawable->back = v9x_gl_make_alpha_back(surface_width, height);
+        drawable->alpha_made = drawable->back != 0 ? 1ul : 0ul;
+        if (drawable->back == 0) {
+            v9x_gl_log("drawable: alpha back buffer refused, made without");
+        }
+    }
+    if (drawable->back == 0) {
+        drawable->back = v9x_gl_make_surface(DDSCAPS_OFFSCREENPLAIN |
+                                             DDSCAPS_VIDEOMEMORY |
+                                             DDSCAPS_3DDEVICE,
+                                             surface_width, height, 0ul, 0ul);
+    }
     /* dwZBufferBitDepth 32 is how V9XD32 made the Z24 and 32-bit Z
      * surfaces the HAL measured (2026-10-18); the HAL reads the cell from
      * the surface's own pixel format. Format 3's stencil first, and the

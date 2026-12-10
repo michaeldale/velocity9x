@@ -24,7 +24,9 @@
  * format 1 with 16-bit depth, format 2 with the deeper depth buffer where
  * the engine takes a 32-bit cell (24 bits on Intel, 32 on the MGA-2164W),
  * and format 3 that cell with an 8-bit stencil where the engine has one
- * (Gen3, D24S8). When the engine offers no layout - the ViRGE on a 565
+ * (Gen3, D24S8), and format 4 format 3 with 8 alpha bits where the engine
+ * keeps a back buffer's alpha (render ABI 10's alpha_targets: the HD
+ * 4600). When the engine offers no layout - the ViRGE on a 565
  * desktop - the ICD lists no formats and OPENGL32 serves its generic ones.
  *
  * Every Drv* call and every first call of a stub is appended to
@@ -1030,6 +1032,8 @@ static V9X_GL_DRAWABLE *v9x_gl_bind_window(V9X_GL_CONTEXT *context,
                             v9x_gl_drawable_depth_bits(drawable));
     v9x_gl_state_stencil_bits(&context->state,
                               v9x_gl_drawable_stencil_bits(drawable));
+    v9x_gl_state_alpha_bits(&context->state,
+                            v9x_gl_drawable_alpha_bits(drawable));
     context->bound_once = 1;
     context->drawable = drawable;
     return drawable;
@@ -5887,21 +5891,33 @@ static int v9x_gl_format_count(void)
         count = description->depth32_bits == 0ul
                     ? 1
                     : (description->stencil_bits != 0ul ? 3 : 2);
+        /* Format 4, alpha beside format 3's stencil, which is what Doom 3
+         * asks for (8 alpha, 24 depth, 8 stencil; docs\plans\
+         * opengl-doom3-arb-path.md step 3). */
+        if (count == 3 && description->alpha_targets != 0ul) {
+            count = 4;
+        }
     }
     LeaveCriticalSection(&v9x_gl_lock);
     return count;
 }
 
-/* The depth cell of a format index: 32 for formats 2 and 3, 16 for 1. */
+/* The depth cell of a format index: 32 for formats 2 to 4, 16 for 1. */
 static v9x_u32 v9x_gl_format_cell(LONG index)
 {
-    return index == 2 || index == 3 ? 32ul : 16ul;
+    return index >= 2 && index <= 4 ? 32ul : 16ul;
 }
 
-/* Whether a format index carries a stencil: format 3 alone. */
+/* Whether a format index carries a stencil: formats 3 and 4. */
 static v9x_u32 v9x_gl_format_stencil(LONG index)
 {
-    return index == 3 ? 1ul : 0ul;
+    return index == 3 || index == 4 ? 1ul : 0ul;
+}
+
+/* Whether a format index carries alpha bits: format 4 alone. */
+static v9x_u32 v9x_gl_format_alpha(LONG index)
+{
+    return index == 4 ? 1ul : 0ul;
 }
 
 static void v9x_gl_describe(PIXELFORMATDESCRIPTOR *pfd, LONG index)
@@ -5930,7 +5946,8 @@ static void v9x_gl_describe(PIXELFORMATDESCRIPTOR *pfd, LONG index)
     pfd->iLayerType = PFD_MAIN_PLANE;
     /* X8R8G8B8: colour bits are the desktop's 32, as the generic formats
      * on the same desktop count them; no alpha bits, since the pad byte is
-     * not written as alpha. */
+     * not written as alpha - except in format 4, whose back buffer is made
+     * A8R8G8B8 and keeps it (render ABI 10). */
     if (format == V9X_R3D_ABI_FORMAT_XRGB8888) {
         pfd->cColorBits = 32;
         pfd->cRedBits = 8;
@@ -5939,6 +5956,10 @@ static void v9x_gl_describe(PIXELFORMATDESCRIPTOR *pfd, LONG index)
         pfd->cGreenShift = 8;
         pfd->cBlueBits = 8;
         pfd->cBlueShift = 0;
+        if (v9x_gl_format_alpha(index) != 0ul) {
+            pfd->cAlphaBits = 8;
+            pfd->cAlphaShift = 24;
+        }
         return;
     }
     pfd->cColorBits = 16;
@@ -6053,7 +6074,8 @@ BOOL __stdcall DrvSetPixelFormat(HDC hdc, LONG index)
     EnterCriticalSection(&v9x_gl_lock);
     recorded = v9x_gl_drawable_set_depth(WindowFromDC(hdc),
                                          v9x_gl_format_cell(index),
-                                         v9x_gl_format_stencil(index));
+                                         v9x_gl_format_stencil(index),
+                                         v9x_gl_format_alpha(index));
     LeaveCriticalSection(&v9x_gl_lock);
     v9x_gl_log3("DrvSetPixelFormat hdc=%08lX index=%ld recorded=%ld",
                 (DWORD)hdc, (DWORD)index, (DWORD)recorded);

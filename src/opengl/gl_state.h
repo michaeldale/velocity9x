@@ -134,6 +134,10 @@ typedef struct v9x_gl_state {
     GLenum stencil_zpass;
     GLuint stencil_write_mask;
     v9x_u32 stencil_bits;
+    /* The colour buffer's alpha bits: 8 for the A8R8G8B8 pixel format
+     * (render ABI 10, docs\plans\opengl-doom3-arb-path.md step 3), 0 for
+     * every other, whose alpha reads as one and is never written. */
+    v9x_u32 alpha_bits;
     /* The attribute stacks' depths (gl_attrib.c), here for the queries. */
     v9x_u32 attrib_depth;
     v9x_u32 client_attrib_depth;
@@ -160,11 +164,13 @@ typedef struct v9x_gl_state {
 #define V9X_GL_CLEAR_RED   1ul
 #define V9X_GL_CLEAR_GREEN 2ul
 #define V9X_GL_CLEAR_BLUE  4ul
+/* With alpha bits only; the interface's V9X_R3D_ABI_WRITE_ALPHA. */
+#define V9X_GL_CLEAR_ALPHA 8ul
 
 typedef struct v9x_gl_clear_plan {
     v9x_u32 clear_color;
     v9x_u32 clear_depth;
-    v9x_u32 color_value;        /* 0x00RRGGBB */
+    v9x_u32 color_value;        /* 0xAARRGGBB, alpha 0 without alpha bits */
     v9x_u32 depth_value;        /* 0..0xFFFFFF */
     v9x_u32 write_mask;         /* V9X_GL_CLEAR_* */
     v9x_u32 rect_left;
@@ -289,6 +295,7 @@ void v9x_gl_state_stencil_op(V9X_GL_STATE *state, GLenum fail, GLenum zfail,
 void v9x_gl_state_stencil_mask(V9X_GL_STATE *state, GLuint mask);
 /* The drawable's stencil bits, from its pixel format: 8 or 0. */
 void v9x_gl_state_stencil_bits(V9X_GL_STATE *state, v9x_u32 bits);
+void v9x_gl_state_alpha_bits(V9X_GL_STATE *state, v9x_u32 bits);
 
 /*
  * For glPopAttrib: every capability in an attribute group `mask` names

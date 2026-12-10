@@ -21,7 +21,7 @@ static void reset(V9X_R3D_CLEAR *c, V9X_R3D_CLEAR_RECT *r)
     c->clear_color=1ul;c->clear_depth=1ul;c->color_value=0x00ff8000ul;
     c->depth_value=0x1234ul;c->write_red=1ul;c->write_green=1ul;
     c->write_blue=1ul;c->write_depth=1ul;c->rects=r;c->rect_count=1ul;
-    c->depth_bytes=0ul;c->alpha=0ul;
+    c->depth_bytes=0ul;c->alpha=0ul;c->write_alpha=0ul;
 }
 
 static void test_partial_color_and_depth(void)
@@ -96,14 +96,25 @@ static void test_xrgb8888(void)
     QC(v9x_r3d_clear(&c)==0); QC(colors32[1u+CP]==0x89abcdeful);
 
     /* An A8R8G8B8 target: the colour's alpha is written to the top byte
-     * with all three channels; a mask keeps it, as it keeps X. */
-    reset32(&c,&r); c.alpha=1ul; c.color_value=0x7f123456ul;
+     * when write_alpha says so (Direct3D's clear, GL's alpha mask on). */
+    reset32(&c,&r); c.alpha=1ul; c.write_alpha=1ul; c.color_value=0x7f123456ul;
     QC(v9x_r3d_clear(&c)!=0);
     QC(colors32[1u+CP]==0x7f123456ul && colors32[2u+2u*CP]==0x7f123456ul);
+
+    /* Render ABI 10: alpha is its own channel there. Off, the top byte is
+     * kept under a full RGB write; on, it is written under a partial one
+     * or none (GL's glColorMask(0,0,0,1), Doom 3's alpha-only pass). */
     reset32(&c,&r); c.alpha=1ul; c.color_value=0x7f123456ul;
+    QC(v9x_r3d_clear(&c)!=0);
+    QC(colors32[1u+CP]==0x89123456ul);
+    reset32(&c,&r); c.alpha=1ul; c.write_alpha=1ul; c.color_value=0x7f123456ul;
     c.write_green=0ul;
     QC(v9x_r3d_clear(&c)!=0);
-    QC(colors32[1u+CP]==0x8912cd56ul);
+    QC(colors32[1u+CP]==0x7f12cd56ul);
+    reset32(&c,&r); c.alpha=1ul; c.write_alpha=1ul; c.color_value=0x7f123456ul;
+    c.write_red=0ul;c.write_green=0ul;c.write_blue=0ul;
+    QC(v9x_r3d_clear(&c)!=0);
+    QC(colors32[1u+CP]==0x7fabcdeful);
 }
 
 /* A 32-bit depth buffer (24 bits of depth, Gen3's D24X8): the whole cell

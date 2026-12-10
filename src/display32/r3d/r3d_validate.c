@@ -288,7 +288,8 @@ v9x_u32 v9x_r3d_validate_state(const V9X_R3D_ABI_STATE *state,
         return V9X_R3D_RESULT_INVALID;
     }
     if (state->alpha_ref > 255ul || state->fog_color > 0x00fffffful ||
-        state->write_mask > V9X_R3D_ABI_WRITE_RGB) {
+        state->write_mask >
+            (V9X_R3D_ABI_WRITE_RGB | V9X_R3D_ABI_WRITE_ALPHA)) {
         return V9X_R3D_RESULT_INVALID;
     }
     if (state->scissor_left > state->scissor_right ||
@@ -377,8 +378,9 @@ v9x_u32 v9x_r3d_validate_clear(const V9X_R3D_ABI_CLEAR *clear,
         (clear->rect_count != 0ul && clear->rects == 0)) {
         return V9X_R3D_RESULT_INVALID;
     }
-    if (clear->color_value > 0x00fffffful || clear->depth_value > 0x00fffffful ||
-        clear->write_mask > V9X_R3D_ABI_WRITE_RGB ||
+    /* ABI 10: color_value's top byte is alpha, so any value is well formed. */
+    if (clear->depth_value > 0x00fffffful ||
+        clear->write_mask > (V9X_R3D_ABI_WRITE_RGB | V9X_R3D_ABI_WRITE_ALPHA) ||
         clear->stencil_value > V9X_R3D_STENCIL_BYTE_MAX ||
         clear->stencil_write_mask > V9X_R3D_STENCIL_BYTE_MAX) {
         return V9X_R3D_RESULT_INVALID;

@@ -24,6 +24,9 @@ typedef struct v9x_gl_read_plan {
     v9x_u32 row_bytes;          /* the destination stride, aligned */
     v9x_u32 skip_rows;
     v9x_u32 skip_pixels;
+    /* The pixel format's alpha bits: 8 when an X8R8G8B8-layout buffer's
+     * top byte is its alpha (format 4), 0 when alpha reads as one. */
+    v9x_u32 alpha_bits;
 } V9X_GL_READ_PLAN;
 
 /* Non-zero when there is something to read; zero for an error (recorded)

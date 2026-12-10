@@ -484,6 +484,49 @@ static void test_abi_stencil(void)
     PCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
 }
 
+/*
+ * Destination alpha (render ABI 10, docs\plans\opengl-doom3-arb-path.md
+ * step 3): with eight alpha bits in the pixel format the destination's
+ * alpha is stored, so DST_ALPHA, ONE_MINUS_DST_ALPHA and SRC_ALPHA_SATURATE
+ * go to the engine as they are, and the colour mask's alpha is the write
+ * mask's fourth bit. Doom 3's ARB path writes its bump term with
+ * glColorMask(0, 0, 0, 1) and blends the diffuse pass with DST_ALPHA.
+ */
+static void test_abi_dest_alpha(void)
+{
+    V9X_GL_STATE s;
+    V9X_GL_PIPELINE p;
+    V9X_R3D_ABI_STATE a;
+
+    scene(&s, &p);
+    v9x_gl_state_enable(&s, V9X_GL_BLEND, 1);
+
+    /* No alpha bits: the factors read alpha as one, no alpha written. */
+    v9x_gl_prim_blend_func(&s, &p, 0x0304u /* DST_ALPHA */,
+                           0x0305u /* ONE_MINUS_DST_ALPHA */);
+    v9x_gl_prim_abi_state(&s, &p, &a);
+    PCHECK(a.src_blend == 2ul && a.dst_blend == 1ul);
+    PCHECK(a.write_mask == V9X_R3D_ABI_WRITE_RGB);
+
+    v9x_gl_state_alpha_bits(&s, 8ul);
+    v9x_gl_prim_abi_state(&s, &p, &a);
+    PCHECK(a.src_blend == 7ul && a.dst_blend == 8ul);
+    PCHECK(a.write_mask ==
+           (V9X_R3D_ABI_WRITE_RGB | V9X_R3D_ABI_WRITE_ALPHA));
+    v9x_gl_prim_blend_func(&s, &p, V9X_GL_SRC_ALPHA_SATURATE, V9X_GL_ONE);
+    v9x_gl_prim_abi_state(&s, &p, &a);
+    PCHECK(a.src_blend == 11ul && a.dst_blend == 2ul);
+
+    /* The alpha-only pass, and alpha masked under RGB. */
+    v9x_gl_state_color_mask(&s, 0, 0, 0, 1);
+    v9x_gl_prim_abi_state(&s, &p, &a);
+    PCHECK(a.write_mask == V9X_R3D_ABI_WRITE_ALPHA);
+    v9x_gl_state_color_mask(&s, 1, 1, 1, 0);
+    v9x_gl_prim_abi_state(&s, &p, &a);
+    PCHECK(a.write_mask == V9X_R3D_ABI_WRITE_RGB);
+    PCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+}
+
 /* A float's sign bit, read through its bytes (-0.0 compares equal to 0). */
 static int sign_set(float value)
 {
@@ -2452,6 +2495,7 @@ unsigned int v9x_run_gl_prim_tests(void)
     test_depth_range_and_batches();
     test_errors_and_abi_state();
     test_abi_stencil();
+    test_abi_dest_alpha();
     test_fragment_alpha_used();
     test_clipped_vertices_stay_inside();
     test_same_draw();

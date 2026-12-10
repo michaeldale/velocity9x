@@ -211,6 +211,21 @@ static void test_xrgb8888(void)
     /* Window row 1, the surface's top: rows are 12 bytes, already a
      * multiple of the default pack alignment of 4. */
     XCHECK(out[16] == 0x01u && out[17] == 0x02u && out[18] == 0x03u);
+
+    /* With eight alpha bits (format 4, render ABI 10) the top byte is the
+     * alpha, read as RGBA's fourth byte and as ALPHA. */
+    v9x_gl_state_alpha_bits(&s, 8ul);
+    XCHECK(v9x_gl_read_plan(&s, &t, 0, 0, 3, 1, V9X_GL_RGBA,
+                            V9X_GL_UNSIGNED_BYTE, &plan) != 0);
+    v9x_gl_read_convert(&plan, wide, 16ul, 3ul, 2ul, V9X_GL_TARGET_XRGB8888,
+                        out);
+    XCHECK(out[0] == 0x12u && out[3] == 0xAAu);
+    XCHECK(out[11] == 0x00u);
+    XCHECK(v9x_gl_read_plan(&s, &t, 0, 0, 1, 1, V9X_GL_ALPHA,
+                            V9X_GL_UNSIGNED_BYTE, &plan) != 0);
+    v9x_gl_read_convert(&plan, wide, 16ul, 3ul, 2ul, V9X_GL_TARGET_XRGB8888,
+                        out);
+    XCHECK(out[0] == 0xAAu);
     v9x_gl_textures_release(&t);
 }
 

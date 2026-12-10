@@ -391,8 +391,14 @@ static void test_state_ranges(void)
     s.fog_color = 0x01000000ul;
     VCHECK(v9x_r3d_validate_state(&s, 640ul, 480ul) == V9X_R3D_RESULT_INVALID);
     state_reset(&s);
-    s.write_mask = 8ul;
+    s.write_mask = 16ul;
     VCHECK(v9x_r3d_validate_state(&s, 640ul, 480ul) == V9X_R3D_RESULT_INVALID);
+    state_reset(&s);
+    /* ABI 10: alpha is the fourth channel, alone or with the others. */
+    s.write_mask = V9X_R3D_ABI_WRITE_ALPHA;
+    VCHECK(v9x_r3d_validate_state(&s, 640ul, 480ul) == V9X_R3D_RESULT_OK);
+    s.write_mask = V9X_R3D_ABI_WRITE_RGB | V9X_R3D_ABI_WRITE_ALPHA;
+    VCHECK(v9x_r3d_validate_state(&s, 640ul, 480ul) == V9X_R3D_RESULT_OK);
     state_reset(&s);
     s.write_mask = 0ul;         /* every channel masked is legal */
     VCHECK(v9x_r3d_validate_state(&s, 640ul, 480ul) == V9X_R3D_RESULT_OK);
@@ -711,8 +717,14 @@ static void test_clear_header_and_rects(void)
     VCHECK(v9x_r3d_validate_clear(&c, 3ul) == V9X_R3D_RESULT_OK);
     c.rect_count = 2ul;
     c.rects = rects;
-    c.color_value = 0x01000000ul;
+    /* ABI 10: the top byte is the clear's alpha, kept by a target that has
+     * one; and the mask's alpha bit, but no wider. */
+    c.color_value = 0x80102030ul;
+    c.write_mask = V9X_R3D_ABI_WRITE_RGB | V9X_R3D_ABI_WRITE_ALPHA;
+    VCHECK(v9x_r3d_validate_clear(&c, 3ul) == V9X_R3D_RESULT_OK);
+    c.write_mask = 16ul;
     VCHECK(v9x_r3d_validate_clear(&c, 3ul) == V9X_R3D_RESULT_INVALID);
+    c.write_mask = V9X_R3D_ABI_WRITE_RGB;
     /* Depth on the 24-bit full scale (ABI 6): FFFFFFh is the far plane,
      * anything wider is malformed. */
     c.color_value = 0x00102030ul;

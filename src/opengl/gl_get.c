@@ -318,8 +318,10 @@ static int v9x_gl_query(const V9X_GL_STATE *state,
     case 0x0D57u: v9x_gl_one(out, V9X_GL_CLASS_INTEGER,
                              (double)state->stencil_bits);
         return 1;
+    case 0x0D55u: v9x_gl_one(out, V9X_GL_CLASS_INTEGER,
+                             (double)state->alpha_bits);
+        return 1;
     case 0x0D51u:
-    case 0x0D55u:
     case 0x0D58u:
     case 0x0D59u:
     case 0x0D5Au:

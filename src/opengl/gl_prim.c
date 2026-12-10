@@ -308,9 +308,9 @@ static v9x_u32 v9x_gl_prim_factor(GLenum factor, int source)
 }
 
 /*
- * A D3D blend factor with the destination's alpha taken as 1. No pixel
- * format the ICD offers has alpha bits, and GL reads the alpha of such a
- * framebuffer as 1.0 (GL 1.1 4.3.2): DESTALPHA is then ONE, INVDESTALPHA
+ * A D3D blend factor with the destination's alpha taken as 1, for a pixel
+ * format without alpha bits (all but format 4), whose alpha GL reads as
+ * 1.0 (GL 1.1 4.3.2): DESTALPHA is then ONE, INVDESTALPHA
  * ZERO, and SRC_ALPHA_SATURATE's min(As, 1 - Ad) is 0, which is ZERO for
  * the colour this target holds. Handing an engine the alpha factors asks
  * it for alpha the target does not store: the HD 4600 refused Quake 3's
@@ -1819,10 +1819,14 @@ void v9x_gl_prim_abi_state(V9X_GL_STATE *state,
     out->depth_func = (v9x_u32)(pipeline->depth_func - V9X_GL_NEVER) + 1ul;
     out->blend_enable = v9x_gl_state_cap(state, V9X_GL_BLEND) ? 1ul
                                                                      : 0ul;
-    out->src_blend = v9x_gl_prim_no_dest_alpha(
-        v9x_gl_prim_factor(pipeline->blend_src, 1));
-    out->dst_blend = v9x_gl_prim_no_dest_alpha(
-        v9x_gl_prim_factor(pipeline->blend_dst, 0));
+    out->src_blend = v9x_gl_prim_factor(pipeline->blend_src, 1);
+    out->dst_blend = v9x_gl_prim_factor(pipeline->blend_dst, 0);
+    /* The destination's alpha is stored only with alpha bits (format 4,
+     * render ABI 10); otherwise it is one. */
+    if (state->alpha_bits == 0ul) {
+        out->src_blend = v9x_gl_prim_no_dest_alpha(out->src_blend);
+        out->dst_blend = v9x_gl_prim_no_dest_alpha(out->dst_blend);
+    }
     out->alpha_test_enable =
         v9x_gl_state_cap(state, V9X_GL_ALPHA_TEST) ? 1ul : 0ul;
     out->alpha_func = (v9x_u32)(pipeline->alpha_func - V9X_GL_NEVER) + 1ul;
@@ -1837,6 +1841,9 @@ void v9x_gl_prim_abi_state(V9X_GL_STATE *state,
     out->write_mask = (state->color_mask[0] ? V9X_R3D_ABI_WRITE_RED : 0ul) |
                       (state->color_mask[1] ? V9X_R3D_ABI_WRITE_GREEN : 0ul) |
                       (state->color_mask[2] ? V9X_R3D_ABI_WRITE_BLUE : 0ul);
+    if (state->color_mask[3] && state->alpha_bits != 0ul) {
+        out->write_mask |= V9X_R3D_ABI_WRITE_ALPHA;
+    }
     /* The whole drawable: the scissor box has already cut the geometry
      * (v9x_gl_prim_draw_rect), so the engine is not asked to test it. */
     out->scissor_left = 0ul;

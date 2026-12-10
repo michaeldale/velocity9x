@@ -333,6 +333,10 @@ static void test_stack_depth_and_stencil_queries(void)
     GGCHECK(geti(0x0D57u) == 0);
     v9x_gl_state_stencil_bits(&s, 8ul);
     GGCHECK(geti(0x0D57u) == 8);
+    /* ALPHA_BITS likewise (render ABI 10). */
+    GGCHECK(geti(0x0D55u) == 0);
+    v9x_gl_state_alpha_bits(&s, 8ul);
+    GGCHECK(geti(0x0D55u) == 8);
     v9x_gl_textures_release(&t);
 }
 

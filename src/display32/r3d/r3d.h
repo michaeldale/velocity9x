@@ -195,6 +195,10 @@ typedef struct v9x_r3d_stencil {
 #define V9X_R3D_BLENDOP_MIN         4ul
 #define V9X_R3D_BLENDOP_MAX         5ul
 
+/* V9X_R3D_DRAW.color_write_off's channels, D3DRS_COLORWRITEENABLE's bits:
+ * the alpha one is also the render interface's masked alpha (ABI 10). */
+#define V9X_R3D_COLOR_WRITE_OFF_ALPHA 8ul
+
 #define V9X_R3D_FILTER_NEAREST          1ul
 #define V9X_R3D_FILTER_LINEAR           2ul
 #define V9X_R3D_FILTER_MIPNEAREST       3ul
@@ -363,7 +367,7 @@ typedef struct v9x_r3d_draw {
      */
     v9x_u32 blend_op;
     v9x_u32 blend_factor;
-    v9x_u32 color_write_off;
+    v9x_u32 color_write_off;    /* V9X_R3D_COLOR_WRITE_OFF_* */
     /* Slice 5f2: D3DRS_DEPTHBIAS and SLOPESCALEDEPTHBIAS, floats as their
      * bits, Direct3D's offset = slope_bias x the triangle's largest depth
      * slope + depth_bias, in depth units; 0 from every other caller. */
@@ -696,6 +700,11 @@ typedef struct v9x_r3d_clear {
     /* Nonzero for an XRGB8888-layout target that keeps an alpha
      * (A8R8G8B8): color_value's top byte is written there, not zero. */
     v9x_u32 alpha;
+    /* On such a target, whether that top byte is written at all: its own
+     * channel, apart from red, green and blue, as GL's colour mask has it
+     * (render ABI 10). Direct3D's clear writes all four, so sets it. Read
+     * only with `alpha`. */
+    v9x_u32 write_alpha;
 } V9X_R3D_CLEAR;
 
 int v9x_r3d_clear(const V9X_R3D_CLEAR *clear);

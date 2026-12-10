@@ -200,6 +200,7 @@ void v9x_gl_state_init(V9X_GL_STATE *state)
     state->stencil_zpass = V9X_GL_KEEP;
     state->stencil_write_mask = 0xFFFFFFFFul;
     state->stencil_bits = 0ul;
+    state->alpha_bits = 0ul;
     state->attrib_depth = 0ul;
     state->client_attrib_depth = 0ul;
 }
@@ -388,6 +389,11 @@ void v9x_gl_state_stencil_mask(V9X_GL_STATE *state, GLuint mask)
 void v9x_gl_state_stencil_bits(V9X_GL_STATE *state, v9x_u32 bits)
 {
     state->stencil_bits = bits;
+}
+
+void v9x_gl_state_alpha_bits(V9X_GL_STATE *state, v9x_u32 bits)
+{
+    state->alpha_bits = bits;
 }
 
 void v9x_gl_state_restore_caps(V9X_GL_STATE *state, const GLboolean *saved,
@@ -625,9 +631,12 @@ int v9x_gl_state_clear(V9X_GL_STATE *state, GLbitfield mask,
     if (state->color_mask[2]) {
         plan->write_mask |= V9X_GL_CLEAR_BLUE;
     }
-    /* No pixel format this ICD offers has alpha or accumulation planes:
-     * those bits, and colour with every RGB channel masked, write nothing.
-     * The stencil is below. */
+    /* Alpha only where the pixel format has alpha bits (format 4, render
+     * ABI 10); no format has accumulation planes. Colour with every
+     * channel it has masked writes nothing. The stencil is below. */
+    if (state->color_mask[3] && state->alpha_bits != 0ul) {
+        plan->write_mask |= V9X_GL_CLEAR_ALPHA;
+    }
     plan->clear_color = (mask & V9X_GL_COLOR_BUFFER_BIT) != 0u &&
                         plan->write_mask != 0ul ? 1ul : 0ul;
     plan->clear_depth = (mask & V9X_GL_DEPTH_BUFFER_BIT) != 0u &&
@@ -658,6 +667,11 @@ int v9x_gl_state_clear(V9X_GL_STATE *state, GLbitfield mask,
         (v9x_gl_channel(state->clear_color[0], red_blue_bits) << 16) |
         (v9x_gl_channel(state->clear_color[1], green_bits) << 8) |
         v9x_gl_channel(state->clear_color[2], red_blue_bits);
+    if (state->alpha_bits != 0ul) {
+        plan->color_value |=
+            v9x_gl_channel(state->clear_color[3],
+                           (unsigned int)state->alpha_bits) << 24;
+    }
     plan->depth_value = v9x_gl_round(state->clear_depth * 16777215.0);
 
     /* The scissor box, clipped to the drawable, then flipped to surface

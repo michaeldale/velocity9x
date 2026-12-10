@@ -87,13 +87,14 @@ int v9x_gl_read_plan(V9X_GL_STATE *state, const V9X_GL_TEXTURES *textures,
     plan->row_bytes = row_bytes;
     plan->skip_rows = (v9x_u32)textures->pack[GL_PIXELS_PACK_SKIP_ROWS];
     plan->skip_pixels = (v9x_u32)textures->pack[GL_PIXELS_PACK_SKIP_PIXELS];
+    plan->alpha_bits = state->alpha_bits;
     return 1;
 }
 
 /* Surface pixel to 8-bit channels. Bit replication maps full scale to
- * 255 and zero to zero, which a shift alone would not. There is no alpha
- * plane in any Velocity9x pixel format, so alpha reads as one (255); the
- * pad byte of X8R8G8B8 is ignored. */
+ * 255 and zero to zero, which a shift alone would not. Without alpha bits
+ * alpha reads as one (255) and the pad byte of X8R8G8B8 is ignored; with
+ * them (format 4) that byte is the alpha (v9x_gl_read_convert). */
 static void gl_pixels_expand(v9x_u32 pixel, v9x_u32 target_format,
                              unsigned int *red, unsigned int *green,
                              unsigned int *blue)
@@ -142,6 +143,7 @@ void v9x_gl_read_convert(const V9X_GL_READ_PLAN *plan, const void *surface,
     unsigned int red;
     unsigned int green;
     unsigned int blue;
+    unsigned int alpha;
     unsigned int luminance;
 
     rows = (const v9x_u8 *)surface;
@@ -170,13 +172,17 @@ void v9x_gl_read_convert(const V9X_GL_READ_PLAN *plan, const void *surface,
                 pixel = ((const v9x_u16 *)source)[window_x];
             }
             gl_pixels_expand(pixel, target_format, &red, &green, &blue);
+            alpha = plan->alpha_bits != 0ul &&
+                            target_format == V9X_GL_TARGET_XRGB8888
+                        ? (unsigned int)((pixel >> 24) & 0xFFul)
+                        : 255u;
             dest = dest_row + (v9x_u32)column * plan->components;
 
             if (plan->format == V9X_GL_RGBA) {
                 dest[0] = (v9x_u8)red;
                 dest[1] = (v9x_u8)green;
                 dest[2] = (v9x_u8)blue;
-                dest[3] = 255u;
+                dest[3] = (v9x_u8)alpha;
             } else if (plan->format == V9X_GL_RGB) {
                 dest[0] = (v9x_u8)red;
                 dest[1] = (v9x_u8)green;
@@ -188,7 +194,7 @@ void v9x_gl_read_convert(const V9X_GL_READ_PLAN *plan, const void *surface,
             } else if (plan->format == GL_PIXELS_BLUE) {
                 dest[0] = (v9x_u8)blue;
             } else if (plan->format == V9X_GL_ALPHA) {
-                dest[0] = 255u;
+                dest[0] = (v9x_u8)alpha;
             } else {
                 /* 4.3.2: luminance is R + G + B, clamped to one. */
                 luminance = red + green + blue;
@@ -197,7 +203,7 @@ void v9x_gl_read_convert(const V9X_GL_READ_PLAN *plan, const void *surface,
                 }
                 dest[0] = (v9x_u8)luminance;
                 if (plan->format == GL_PIXELS_LUMINANCE_ALPHA) {
-                    dest[1] = 255u;
+                    dest[1] = (v9x_u8)alpha;
                 }
             }
         }

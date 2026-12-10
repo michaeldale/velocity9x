@@ -299,6 +299,37 @@ static void test_stencil_state(void)
     GCHECK(v9x_gl_state_clear(&s, V9X_GL_STENCIL_BUFFER_BIT, 1, &p) == 0);
 }
 
+/*
+ * glClear's alpha (render ABI 10): with eight alpha bits the clear colour's
+ * alpha is the value's top byte and the colour mask's alpha the write
+ * mask's fourth bit, so glColorMask(0, 0, 0, 1) still clears; with none,
+ * the top byte is zero and an alpha-only mask clears nothing (4.2.3).
+ */
+static void test_alpha_clear(void)
+{
+    V9X_GL_STATE s;
+    V9X_GL_CLEAR_PLAN p;
+
+    v9x_gl_state_init(&s);
+    v9x_gl_state_drawable(&s, 320ul, 200ul, V9X_GL_TARGET_XRGB8888, 1);
+    GCHECK(s.alpha_bits == 0u);
+    v9x_gl_state_clear_color(&s, 1.0f, 0.0f, 0.0f, 0.5f);
+    GCHECK(v9x_gl_state_clear(&s, V9X_GL_COLOR_BUFFER_BIT, 1, &p) != 0);
+    GCHECK(p.color_value == 0x00ff0000ul);
+    GCHECK(p.write_mask == 7ul);
+    v9x_gl_state_color_mask(&s, 0, 0, 0, 1);
+    GCHECK(v9x_gl_state_clear(&s, V9X_GL_COLOR_BUFFER_BIT, 1, &p) == 0);
+
+    v9x_gl_state_alpha_bits(&s, 8u);
+    GCHECK(v9x_gl_state_clear(&s, V9X_GL_COLOR_BUFFER_BIT, 1, &p) != 0);
+    GCHECK(p.clear_color == 1ul && p.write_mask == V9X_GL_CLEAR_ALPHA);
+    GCHECK(p.color_value == 0x80ff0000ul);
+    v9x_gl_state_color_mask(&s, 1, 1, 1, 1);
+    GCHECK(v9x_gl_state_clear(&s, V9X_GL_COLOR_BUFFER_BIT, 1, &p) != 0);
+    GCHECK(p.write_mask == (7ul | V9X_GL_CLEAR_ALPHA));
+    GCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+}
+
 /* Which colour buffers a draw writes and a read reads, per buffer name. */
 static void test_buffer_targets(void)
 {
@@ -340,6 +371,7 @@ unsigned int v9x_run_gl_state_tests(void)
     test_state_commands();
     test_clear_plan();
     test_stencil_state();
+    test_alpha_clear();
     test_buffer_targets();
     if (gl_state_failures == 0u) {
         printf("PASS: OpenGL context state and clear plan\n");

@@ -43,6 +43,13 @@ build identifier so exact guest-tested binaries remain traceable.
   and the BIOS then offers the monitor's size itself. On a 1920x1080
   monitor the BIOS now lists 1920x1080; setting it is not yet checked on
   the monitor.
+- **OpenGL on the HD 4600: a pixel format with destination alpha.** At 32
+  bpp the OpenGL driver offers a fourth format with 8 alpha bits beside
+  24-bit depth and an 8-bit stencil. Alpha is drawn, masked, cleared,
+  blended with (`GL_DST_ALPHA`) and read back. The Doom 3 demo now picks
+  this format instead of Windows' software one; it still stops for
+  extensions not yet offered. The OpenGL, Glide and 3DCIF files must match
+  the display driver's (render interface version 10).
 
 ## 1.5.0 - 2026-12-10
 
