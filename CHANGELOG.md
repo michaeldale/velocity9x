@@ -6,6 +6,19 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.6.0 - not yet released
 
+- **Direct3D cards with one texture stage (Intel HD Graphics Ironlake,
+  Radeon X1300 and X1200, HD 2400 and 2600, HD 5000 to 7000 series):
+  DirectX 8 hardware in dxdiag and 3DMark 2001 SE.** dxdiag showed "DDI
+  Version: 5" and said hardware Direct3D 8 was not available, and 3DMark
+  2001 SE offered no hardware renderer (GitHub issue 28). These programs
+  open DirectDraw before they load DirectX 8, and the driver gave them
+  the DirectX 5 interface, which DirectX 8 cannot use. Every program now
+  gets the DirectX 6 interface; dxdiag on an X1300 reports DDI 6
+  ([issue](docs/issues/2026-12-10-dx8-unavailable-when-ddraw-precedes-d3d8.md)).
+  Older Direct3D games on these cards now also go through it; one that
+  runs worse can be given the old interface by listing it `=5` under
+  `[Velocity9x.Direct3DDdi]` in `SYSTEM.INI`.
+
 ## 1.5.0 - 2026-12-10
 
 - **`ati` package, Radeon R7 250 and other GCN 1 cards: compressed

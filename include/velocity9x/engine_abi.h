@@ -313,17 +313,22 @@
  * places that build this word:
  *
  *   D3D_DP2      DDI 6 may be offered. Set unless Direct3DDdi=5.
- *   D3D_DP2_ALL  offer it to every process (Direct3DDdi=6).
+ *   D3D_DP2_ALL  offer it to every process (Direct3DDdi=6). Since
+ *                2026-12-10 the 32-bit side does that with D3D_DP2 alone,
+ *                so this bit no longer changes the answer.
  *
- * With D3D_DP2 alone the 32-bit side decides per process, when the runtime
- * negotiates (v9x_d3d_dp2_for_process in d3d_core.c): DDI 6 for a program
- * that has loaded D3D8.DLL, or that [Velocity9x.Direct3DDdi] lists with 6;
- * DDI 5 for the rest, or for one listed with 5. Per process because DDI 6
- * is not a feature beside the DX5 path but a replacement for it: a runtime
- * that finds DrawPrimitives2 sends a DX5 game through it as well, which
- * cost Half-Life 30 % before the Clear2 fix
- * (docs\decisions\2026-10-06-ddi6-runtime-call-rate.md), while a Direct3D 8
- * program gets no hardware device at all without it.
+ * With D3D_DP2 the 32-bit side answers per process, when the runtime
+ * negotiates (v9x_d3d_dp2_for_process in d3d_core.c): DDI 5 for a program
+ * [Velocity9x.Direct3DDdi] lists with 5, DrawPrimitives2 for every other.
+ * Until 2026-12-10 an engine with one texture stage gave DDI 6 only to a
+ * program that had loaded D3D8.DLL, because DDI 6 is not a feature beside
+ * the DX5 path but a replacement for it: a runtime that finds
+ * DrawPrimitives2 sends a DX5 game through it as well, which cost
+ * Half-Life 30 % before the Clear2 fix
+ * (docs\decisions\2026-10-06-ddi6-runtime-call-rate.md). But dxdiag and
+ * 3DMark 2001 SE open DirectDraw before loading D3D8.DLL and then had no
+ * Direct3D 8 hardware device at all
+ * (docs\issues\2026-12-10-dx8-unavailable-when-ddraw-precedes-d3d8.md).
  */
 #define V9X_DD_ENGINE_CAP_D3D_DP2       0x00002000ul
 #define V9X_DD_ENGINE_CAP_D3D_DP2_ALL   0x00004000ul

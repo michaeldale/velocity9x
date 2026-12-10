@@ -2,7 +2,8 @@
 
 Date: 2026-12-10
 
-Status: open. Reproduced on the X1300; cause confirmed by one switch.
+Status: fixed in source 2026-12-10 (every program gets DrawPrimitives2),
+measured on the X1300; not yet run on an Ironlake or in 3DMark 2001 SE.
 GitHub issue 28 (Ironlake mobile, 1.3.0).
 
 ## Report
@@ -49,9 +50,24 @@ policy bit, one texture stage and no DDI 8 (`V9X_DD_ENGINE_CAP_D3D_DDI8`)
 Evergreen and Cayman Radeons, whose README rows say "Direct3D 8: Not run".
 Engines with two stages already give every program DDI 6.
 
-## Not decided
+## Fix
 
-Which programs should get DDI 6. Every program (as two-stage engines
-already do) costs DX5-era programs the DrawPrimitives2 path's
-per-triangle work; detecting a DirectX 8 program more reliably than "has
-loaded D3D8.DLL" is the narrower route.
+Michael, 2026-12-10: DDI 6 for every program. `v9x_d3d_dp2_for_process`
+now answers DrawPrimitives2 (DDI 6, or 7 on a T&L engine) for every
+program not listed `=5` in `[Velocity9x.Direct3DDdi]`, on every engine
+that serves it; the two-stage and `Direct3DDdi=6` cases it replaces gave
+the same answer. The cost is the DrawPrimitives2 path's per-triangle work
+for DX5-era programs on single-stage engines (Half-Life lost 30 % on it
+before the Clear2 fix, `2026-10-06-ddi6-runtime-call-rate.md`); a program
+that suffers can be listed `=5`.
+
+Measured on M-5CAPM3 with the uncommitted build's V9XHAL.DLL installed by
+WININIT rename (boot 82, hash-checked), no SYSTEM.INI entry:
+
+- `dxdiag-fixed.txt`: DDI Version 6, no Direct3D 8 note.
+- `v9xd32-default.TXT`: Result PASS (T12 skipped, one stage; T24 skipped,
+  no D24S8; T18 no T&L device; T19 no pixel shaders);
+  `T17D3D8HalCapsHr=0`.
+
+Not run: 3DMark 2001 SE (not installed there), any DX5-era game, and
+any Ironlake.

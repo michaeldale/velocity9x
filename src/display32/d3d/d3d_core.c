@@ -5620,9 +5620,9 @@ static int v9x_d3d_dp2_available(void)
  * (docs\issues\2026-10-06-hal-statics-shared-across-processes.md).
  *
  * In order: [Velocity9x.Direct3DDdi] <program>.EXE=5, =6 or =7 decides for
- * that program; Direct3DDdi=6 means every program; otherwise a program
- * that has loaded D3D8.DLL gets DDI 6, because the Direct3D 8 runtime has
- * no hardware device without it, and every other program keeps DDI 5. The
+ * that program; otherwise every program gets DrawPrimitives2 (DDI 6 or
+ * 7), because the Direct3D 8 runtime has no hardware device without it
+ * and a program may open DirectDraw before it loads D3D8.DLL. The
  * program is named by its file name alone, as SYSTEM.INI keys are, with no
  * path.
  *
@@ -5721,25 +5721,19 @@ static int v9x_d3d_dp2_for_process(void)
          GetModuleHandleA("D3D9.DLL") != 0)) {
         return V9X_D3D_DDI8;
     }
-    if ((v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_D3D_DP2_ALL) !=
-        0ul) {
-        return dp2;
-    }
-    /* An engine that draws two texture stages gives every program DDI 6,
-     * the only interface that has stages: 3DMark 2000's multi-texture fill
-     * went from 131 to 189 Mtexels/s on the Rage 128 (A8U4I5 boot 577),
-     * at the price of the DDI 6 path's per-triangle cost in single-texture
-     * work (Michael, 2026-10-24: "DDI 6 for all on R128"). A program
-     * listed =5 above still gets DDI 5. */
-    {
-        const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_publish_engine();
-
-        if (ops != 0 && ops->limits != 0 &&
-            ops->limits->texture_stages >= 2ul) {
-            return dp2;
-        }
-    }
-    return GetModuleHandleA("D3D8.DLL") != 0 ? dp2 : V9X_D3D_DDI5;
+    /* Every other program gets DrawPrimitives2, on every engine that
+     * serves it. It used to go only to a program that had loaded D3D8.DLL
+     * when its object was made (and to every program on an engine with two
+     * texture stages, "DDI 6 for all on R128", Michael 2026-10-24). But
+     * dxdiag and 3DMark 2001 SE open DirectDraw before they load D3D8.DLL:
+     * their object was latched at DDI 5, and Direct3D 8 then had no
+     * hardware device ("DDI Version: 5", "Direct3D 8 is not available";
+     * the X1300 and GitHub issue 28's Ironlake,
+     * docs\issues\2026-12-10-dx8-unavailable-when-ddraw-precedes-d3d8.md).
+     * DDI 6 for every program (Michael, 2026-12-10), at the price of the
+     * DrawPrimitives2 path's per-triangle cost for DX5-era programs on
+     * single-stage engines. A program listed =5 above still gets DDI 5. */
+    return dp2;
 }
 
 /*
