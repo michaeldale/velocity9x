@@ -18,6 +18,10 @@
 #include "velocity9x/intel_hsw_ps20.h"
 #include "velocity9x/shader9.h"
 
+/* V9XD9's SM3 shaders as fxc compiled them, as test_vi_ps20.c takes them. */
+#define DWORD v9x_u32
+#include "../../tools/diag/d3d9_probe_sm3.h"
+
 static unsigned int failures;
 #define CHECK(e) do { if (!(e)) { ++failures; \
     printf("FAIL %s:%u: %s\n", __FILE__, (unsigned int)__LINE__, #e); \
@@ -129,6 +133,10 @@ static int lookup_by_count;
 /* The texture stages a 1.x program reads (H3b): cube and projected
  * stages, bump matrices and luminance; and PixelShader1xMaxValue. */
 static V9X_SM_STAGES stages;
+
+/* ps_3_0's application i# and b# (H5b): the kernel is built for them. */
+static v9x_s32 app_i[16][4];
+static v9x_u32 app_b[16];
 #define MAX1X 8.0f
 
 /*
@@ -276,6 +284,12 @@ static void describe(struct v9x_hsw_ps20_desc *desc)
     desc->cube = stages.cube;
     desc->projected = stages.projected;
     desc->max1x = MAX1X;
+    memcpy(desc->ints, app_i, sizeof(desc->ints));
+    for (c = 0ul; c < 16ul; ++c) {
+        if (app_b[c] != 0ul) {
+            desc->bools |= 1ul << c;
+        }
+    }
 }
 
 /* Lower, run the eight pixels in the model and the interpreter, compare. */
@@ -399,6 +413,8 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count)
         constants.c_count = 32ul;
         constants.stages = &stages;
         constants.ps1x_max = MAX1X;
+        memcpy(constants.i, app_i, sizeof(constants.i));
+        memcpy(constants.b, app_b, sizeof(constants.b));
         if (v9x_sm_run(&program, &constants, &in, interpreter_sample, 0,
                        &out) != V9X_SM_OK) {
             printf("FAIL %s: the interpreter does not run it\n", name);
@@ -1103,6 +1119,161 @@ static const v9x_u32 ps30_texldl[] = {
     END
 };
 
+/* ---- H5b: ps_3_0 flow control, test_vi_ps20.c's 5b set ----------- */
+
+/* test_vi_ps20.c writes its shaders with three-argument DST and SRC and
+ * named opcodes; these carry them onto this file's tokens unchanged. */
+#define G3DST(f, n, mask) DST((f), (n), (mask), 0)
+#define G3SRC(f, n, swz)  SRC((f), (n), (swz), 0)
+#define OPC(op, length, ctl) (INS(op, length) | ((v9x_u32)(ctl) << 16))
+#define NEGATE (1ul << 24)
+#define MOV 1u
+#define ADD 2u
+#define MAD 4u
+#define MUL 5u
+#define FHALF F0_5
+#define FQ    F0_25
+
+/* Pixel shader 3.0 flow control (slice 5b). Files: I 7 (i#), B 14 (b#),
+ * AL 15, LB 18 (labels), P 19 (p0). D3DSPC compares: GT 1, EQ 2, GE 3,
+ * LT 4, NE 5, LE 6. */
+#define I3  7u
+#define B3  14u
+#define AL3 15u
+#define LB3 18u
+#define P3  19u
+#define PRED3   0x10000000ul
+#define NOTP    (13ul << 24)
+#define DEFI(n, x, y, z, w) INS(48, 5), G3DST(I3, n, 0xf), x, y, z, w
+#define DEFB(n, v) INS(47, 2), G3DST(B3, n, 0x1), v
+#define IFC(cmp) OPC(41, 2, cmp)
+#define ELSE3   INS(42, 0)
+#define ENDIF3  INS(43, 0)
+#define REP3(n) INS(38, 1), G3SRC(I3, n, XYZW)
+#define ENDREP3 INS(39, 0)
+#define BREAK3  INS(44, 0)
+#define BREAKC(cmp) OPC(45, 2, cmp)
+
+/* if/else nested and divergent: v0 crosses zero inside the quads. */
+static const v9x_u32 ps30_if[] = {
+    VER30,
+    DCL_IN(U_TEXCOORD, 0, 0),
+    DCL_IN(U_TEXCOORD, 1, 1),
+    DEF(0, FHALF, F0, F1, FM1),
+    INS(MOV, 2), G3DST(R, 0, 0xf), G3SRC(C, 0, YYYY),
+    IFC(1), G3SRC(V, 0, XXXX), G3SRC(C, 0, YYYY),
+        INS(MOV, 2), G3DST(R, 0, 0xf), G3SRC(V, 1, XYZW),
+        IFC(4), G3SRC(V, 0, YYYY), G3SRC(C, 0, XXXX),
+            INS(ADD, 3), G3DST(R, 0, 0xf), G3SRC(R, 0, XYZW), G3SRC(C, 0, ZZZZ),
+        ENDIF3,
+    ELSE3,
+        INS(MOV, 2), G3DST(R, 0, 0xf), G3SRC(V, 1, XYZW) | NEGATE,
+    ENDIF3,
+    /* Each compare on equal operands: GE LE EQ hold, GT LT NE do not. */
+    INS(MOV, 2), G3DST(R, 1, 0xf), G3SRC(C, 0, YYYY),
+    IFC(1), G3SRC(V, 1, XXXX), G3SRC(V, 1, XXXX),
+        INS(ADD, 3), G3DST(R, 1, 0x1), G3SRC(R, 1, XXXX), G3SRC(C, 0, ZZZZ),
+    ENDIF3,
+    IFC(3), G3SRC(V, 1, XXXX), G3SRC(V, 1, XXXX),
+        INS(ADD, 3), G3DST(R, 1, 0x1), G3SRC(R, 1, XXXX), G3SRC(C, 0, XXXX),
+    ENDIF3,
+    IFC(4), G3SRC(V, 1, YYYY), G3SRC(V, 1, YYYY),
+        INS(ADD, 3), G3DST(R, 1, 0x2), G3SRC(R, 1, YYYY), G3SRC(C, 0, ZZZZ),
+    ENDIF3,
+    IFC(6), G3SRC(V, 1, YYYY), G3SRC(V, 1, YYYY),
+        INS(ADD, 3), G3DST(R, 1, 0x2), G3SRC(R, 1, YYYY), G3SRC(C, 0, XXXX),
+    ENDIF3,
+    IFC(2), G3SRC(V, 1, ZZZZ), G3SRC(V, 1, ZZZZ),
+        INS(ADD, 3), G3DST(R, 1, 0x4), G3SRC(R, 1, ZZZZ), G3SRC(C, 0, XXXX),
+    ENDIF3,
+    IFC(5), G3SRC(V, 1, ZZZZ), G3SRC(V, 1, ZZZZ),
+        INS(ADD, 3), G3DST(R, 1, 0x4), G3SRC(R, 1, ZZZZ), G3SRC(C, 0, ZZZZ),
+    ENDIF3,
+    INS(ADD, 3), G3DST(R, 0, 0xf), G3SRC(R, 0, XYZW), G3SRC(R, 1, XYZW),
+    INS(MOV, 2), G3DST(OC, 0, 0xf), G3SRC(R, 0, XYZW),
+    END
+};
+
+/* rep loops: a breakc, a break inside an if, an inner rep. */
+static const v9x_u32 ps30_loop[] = {
+    VER30,
+    DCL_IN(U_TEXCOORD, 0, 0),
+    DCL_IN(U_TEXCOORD, 1, 1),
+    DEFI(0, 6ul, 0ul, 1ul, 0ul),
+    DEFI(1, 3ul, 0ul, 1ul, 0ul),
+    DEF(0, F0, FQ, F1, F2),
+    INS(MOV, 2), G3DST(R, 0, 0xf), G3SRC(C, 0, XXXX),
+    REP3(0),
+        INS(ADD, 3), G3DST(R, 0, 0xf), G3SRC(R, 0, XYZW), G3SRC(V, 0, XYZW),
+        BREAKC(1), G3SRC(R, 0, XXXX), G3SRC(C, 0, YYYY),
+        INS(ADD, 3), G3DST(R, 0, 0x8), G3SRC(R, 0, WWWW), G3SRC(C, 0, ZZZZ),
+        IFC(4), G3SRC(R, 0, YYYY), G3SRC(V, 1, XXXX),
+            BREAK3,
+        ENDIF3,
+        REP3(1),
+            INS(ADD, 3), G3DST(R, 0, 0x4), G3SRC(R, 0, ZZZZ), G3SRC(C, 0, YYYY),
+        ENDREP3,
+    ENDREP3,
+    INS(MOV, 2), G3DST(OC, 0, 0xf), G3SRC(R, 0, XYZW),
+    END
+};
+
+/* setp, predicated writes (!p0 too), if p0, callnz on p0 and on b0, call. */
+static const v9x_u32 ps30_pred[] = {
+    VER30,
+    DCL_IN(U_TEXCOORD, 0, 0),
+    DCL_IN(U_TEXCOORD, 1, 1),
+    DEF(0, F0, FHALF, F1, FM1),
+    DEF(1, FQ, FQ, FQ, FQ),
+    OPC(94, 3, 1), G3DST(P3, 0, 0xf), G3SRC(V, 0, XYZW), G3SRC(C, 0, XXXX),
+    INS(MOV, 2), G3DST(R, 0, 0xf), G3SRC(V, 1, XYZW),
+    INS(ADD, 4) | PRED3, G3DST(R, 0, 0xf), G3SRC(P3, 0, XYZW),
+        G3SRC(R, 0, XYZW), G3SRC(C, 0, ZZZZ),
+    INS(MUL, 4) | PRED3, G3DST(R, 0, 0x2), G3SRC(P3, 0, XXXX) | NOTP,
+        G3SRC(R, 0, XYZW), G3SRC(C, 0, WWWW),
+    INS(40, 1), G3SRC(P3, 0, YYYY),
+        INS(ADD, 3), G3DST(R, 0, 0x8), G3SRC(R, 0, WWWW), G3SRC(C, 1, XXXX),
+    ENDIF3,
+    INS(26, 2), G3SRC(LB3, 0, XYZW), G3SRC(P3, 0, ZZZZ),
+    INS(26, 2), G3SRC(LB3, 1, XYZW), G3SRC(B3, 0, XXXX),
+    INS(25, 1), G3SRC(LB3, 1, XYZW),
+    INS(MOV, 2), G3DST(OC, 0, 0xf), G3SRC(R, 0, XYZW),
+    INS(28, 0),
+    INS(30, 1), G3SRC(LB3, 0, XYZW),
+        INS(MUL, 3), G3DST(R, 0, 0x7), G3SRC(R, 0, XYZW), G3SRC(C, 0, YYYY),
+    INS(28, 0),
+    INS(30, 1), G3SRC(LB3, 1, XYZW),
+        INS(ADD, 3), G3DST(R, 0, 0x1), G3SRC(R, 0, XXXX), G3SRC(C, 1, YYYY),
+    INS(28, 0),
+    END
+};
+
+/* The application's i# and b#: rep i2 (4 turns), rep i3 (-2, so none),
+ * if b1 (false), if b2 (defb true over the application's false). */
+static const v9x_u32 ps30_consts[] = {
+    VER30,
+    DCL_IN(U_TEXCOORD, 0, 0),
+    DEFB(2, 1ul),
+    DEF(0, F0, F1, FHALF, F0),
+    INS(MOV, 2), G3DST(R, 0, 0xf), G3SRC(C, 0, XXXX),
+    REP3(2),
+        INS(ADD, 3), G3DST(R, 0, 0x1), G3SRC(R, 0, XXXX), G3SRC(C, 0, YYYY),
+    ENDREP3,
+    REP3(3),
+        INS(ADD, 3), G3DST(R, 0, 0x2), G3SRC(R, 0, YYYY), G3SRC(C, 0, YYYY),
+    ENDREP3,
+    INS(40, 1), G3SRC(B3, 1, XXXX),
+        INS(MOV, 2), G3DST(R, 0, 0x4), G3SRC(C, 0, YYYY),
+    ELSE3,
+        INS(MOV, 2), G3DST(R, 0, 0x4), G3SRC(C, 0, ZZZZ),
+    ENDIF3,
+    INS(40, 1), G3SRC(B3, 2, XXXX),
+        INS(ADD, 3), G3DST(R, 0, 0x8), G3SRC(V, 0, XXXX), G3SRC(C, 0, YYYY),
+    ENDIF3,
+    INS(MOV, 2), G3DST(OC, 0, 0xf), G3SRC(R, 0, XYZW),
+    END
+};
+
 /* ps_1_1: hsw_ps11.c's, refused here. */
 static const v9x_u32 ps11_mov[] = {
     0xffff0101ul,
@@ -1397,6 +1568,46 @@ unsigned int v9x_run_intel_hsw_ps20_tests(void)
     REFUSED("hsw ps_3_0 r12 (H5e)", ps30_r12);
     REFUSED("hsw ps_3_0 c32 (H5e)", ps30_c32);
     REFUSED("hsw ps_3_0 texldl (H5d)", ps30_texldl);
+
+    /* H5b: flow control and predication, the Oland's 5b set. */
+    CHECK_PS("hsw ps_3_0 if, else, nested", ps30_if);
+    CHECK_PS("hsw ps_3_0 rep, breakc, break in if, inner rep", ps30_loop);
+    app_b[0] = 1ul;
+    CHECK_PS("hsw ps_3_0 setp, predicates, if p0, call, callnz", ps30_pred);
+    app_i[2][0] = 4;
+    app_i[3][0] = -2;
+    app_b[1] = 0ul;
+    app_b[2] = 0ul;
+    CHECK_PS("hsw ps_3_0 application i# and b#, defb", ps30_consts);
+    memset(app_i, 0, sizeof(app_i));
+    memset(app_b, 0, sizeof(app_b));
+    /* fxc's ps_3_0 for V9XD9's Sm3Flow row: rep i0 with a break in an
+     * if, if/else on an input, if b0 around a nested rep, as the row sets
+     * them (i0 8, b0 true), then b0 false. */
+    app_i[0][0] = 8;
+    app_i[0][2] = 1;
+    app_b[0] = 1ul;
+    check("hsw fxc ps_3_0 Sm3Flow, b0 true", d9_sm3_flow_ps,
+          (v9x_u32)(sizeof(d9_sm3_flow_ps) / sizeof(d9_sm3_flow_ps[0])));
+    app_b[0] = 0ul;
+    check("hsw fxc ps_3_0 Sm3Flow, b0 false", d9_sm3_flow_ps,
+          (v9x_u32)(sizeof(d9_sm3_flow_ps) / sizeof(d9_sm3_flow_ps[0])));
+    memset(app_i, 0, sizeof(app_i));
+    memset(app_b, 0, sizeof(app_b));
+    check("hsw fxc ps_3_0 Sm3Outputs", d9_sm3_outputs_ps,
+          (v9x_u32)(sizeof(d9_sm3_outputs_ps) /
+                    sizeof(d9_sm3_outputs_ps[0])));
+    /* The rest of the header's shaders are H5c-H5e's. */
+    (void)d9_sm3_outputs_vs;
+    (void)d9_sm3_flow_vs;
+    (void)d9_sm3_vpos_vs;
+    (void)d9_sm3_vpos_ps;
+    (void)d9_sm3_lod_vs;
+    (void)d9_sm3_lod_ps;
+    (void)d9_sm3_constants_vs;
+    (void)d9_sm3_constants_ps;
+    (void)d9_sm3_long_vs;
+    (void)d9_sm3_long_ps;
 
     /* H3b: pixel shaders 1.2-1.4, held to +-8, with Gen3's stage setups.
      * A stage not a cube is a volume for a three-coordinate lookup. */

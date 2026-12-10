@@ -66,6 +66,41 @@
 #define V9X_HSW_PS30_USAGE_TEXCOORD 5ul
 #define V9X_HSW_PS30_USAGE_COLOR    10ul
 
+/* ps_3_0 flow control (H5b): p0 in g117-g120 (one register a component,
+ * 1.0 or 0.0 a channel), and each open loop's count left in one dword of
+ * g121, a nesting level a dword: the counts are uniform, so a scalar
+ * NoMask add keeps them whatever the channel enables. */
+#define V9X_HSW_PS20_G_P     ((v9x_u8)117u)
+#define V9X_HSW_PS20_G_LOOP  ((v9x_u8)121u)
+#define V9X_HSW_PS30_BLOCKS  32u
+#define V9X_HSW_PS30_LOOPS   4u
+#define V9X_HSW_PS30_BREAKS  64u
+#define V9X_HSW_PS30_CALLS   4u
+#define V9X_HSW_PS30_COUNT_MAX 255l
+#define V9X_HSW_PS30_NONE    0xfffffffful
+
+/* A block open while the body is walked: an if b# decided now (SIF), a
+ * dynamic if (DIF), a loop (LOOP), or a loop of no turns (EMPTY). */
+#define V9X_HSW_PS30_SIF   1u
+#define V9X_HSW_PS30_DIF   2u
+#define V9X_HSW_PS30_LOOP  3u
+#define V9X_HSW_PS30_EMPTY 4u
+
+typedef struct v9x_hsw_ps30_block {
+    v9x_u32 kind;
+    v9x_u32 at_if;          /* DIF: its IF; LOOP: its first instruction */
+    v9x_u32 at_else;        /* DIF: its ELSE, or NONE                    */
+    v9x_u32 level;          /* LOOP: its dword of G_LOOP                 */
+} V9X_HSW_PS30_BLOCK;
+
+typedef struct v9x_hsw_ps30_break {
+    v9x_u32 at;
+    v9x_u32 jip_block;      /* the innermost IF or loop holding it       */
+    v9x_u32 loop_block;     /* its loop                                  */
+    v9x_u32 jip_done;
+    v9x_s32 jip;
+} V9X_HSW_PS30_BREAK;
+
 /* The flags: f0.0 for texkill, f0.1 for the comparisons. */
 #define V9X_HSW_PS20_FLAG_KILL ((v9x_u8)0u)
 #define V9X_HSW_PS20_FLAG_CMP  ((v9x_u8)1u)
@@ -96,6 +131,18 @@ typedef struct v9x_hsw_ps20_gen {
     int ps30;               /* ps_3_0 (H5): v0-v9 by semantic, no t#     */
     v9x_u8 v_attr[V9X_HSW_PS30_INPUTS]; /* v# to setup attribute, or */
                             /* V9X_HSW_PS30_NO_ATTR                      */
+    /* H5b: the i# and b# the kernel is built for (the application's, the
+     * shader's defi and defb over them), the blocks open, the breaks
+     * waiting for their jumps, the calls being inlined. */
+    v9x_s32 ints[16][4];
+    v9x_u32 bools;
+    V9X_HSW_PS30_BLOCK block[V9X_HSW_PS30_BLOCKS];
+    v9x_u32 blocks;
+    v9x_u32 loops;
+    V9X_HSW_PS30_BREAK brk[V9X_HSW_PS30_BREAKS];
+    v9x_u32 breaks;
+    v9x_u32 calls;
+    int refused;            /* a shape this does not lower, found late   */
 } V9X_HSW_PS20_GEN;
 
 typedef union v9x_hsw_ps20_float {
@@ -871,23 +918,70 @@ static void v9x_hsw_ps20_finish1x(V9X_HSW_PS20_GEN *g, const V9X_SM_INST *inst,
 /* The result registers into the destination, written channels only,
  * saturated under _sat. oDepth takes the x channel (the interpreter's
  * value[0]) into its one register. */
+/* f0.1 set where p0's component `k` of reg (swizzled) is not 0; the
+ * return says whether the predicate is inverted (its NOT modifier). */
+static int v9x_hsw_ps20_p0(V9X_HSW_PS20_GEN *g, const V9X_SM_REG *reg,
+                           v9x_u32 k)
+{
+    v9x_u32 lane = ((v9x_u32)reg->swizzle >> (2ul * k)) & 3ul;
+
+    v9x_hsw_ps20_cmp(g, V9X_HSW_EU_COND_NZ, V9X_HSW_PS20_FLAG_CMP,
+                     v9x_hsw_ps20_reg((v9x_u8)(V9X_HSW_PS20_G_P + lane)),
+                     v9x_hsw_ps20_imm(0.0f));
+    return reg->mod == V9X_SM_SRC_NOT;
+}
+
+/* mov dst src under f0.1 (inverted with inv). */
+static void v9x_hsw_ps20_pmov(V9X_HSW_PS20_GEN *g, v9x_u8 dst,
+                              V9X_HSW_PS20_OP src, v9x_u8 saturate, int inv)
+{
+    struct v9x_hsw_eu_inst inst;
+
+    v9x_hsw_ps20_inst(&inst, V9X_HSW_EU_OP_MOV, dst);
+    inst.saturate = saturate;
+    inst.pred_ctrl = 1u;
+    inst.pred_inv = inv ? 1u : 0u;
+    inst.flag_subreg = V9X_HSW_PS20_FLAG_CMP;
+    inst.src0 = src;
+    v9x_hsw_ps20_emit(g, &inst);
+}
+
+/* The result registers into the destination, written channels only,
+ * saturated under _sat. oDepth takes the x channel (the interpreter's
+ * value[0]) into its one register. A predicated instruction (ps_3_0,
+ * H5b) writes each channel where p0's swizzled component allows, as the
+ * interpreter's v9x_sm_ref_predicate. */
 static void v9x_hsw_ps20_commit(V9X_HSW_PS20_GEN *g, const V9X_SM_INST *inst,
                                 v9x_u8 from)
 {
     v9x_u8 dst = v9x_hsw_ps20_destination(inst);
     v9x_u8 sat = (inst->dst.mod & V9X_SM_DST_SAT) != 0u ? 1u : 0u;
+    int predicated = (inst->flags & V9X_SM_INST_PREDICATED) != 0u;
     v9x_u32 c;
 
     if (inst->dst.file == V9X_SM_FILE_DEPTHOUT) {
+        if (predicated) {
+            v9x_hsw_ps20_pmov(g, V9X_HSW_PS20_G_DEPTH,
+                              v9x_hsw_ps20_reg(from), sat,
+                              v9x_hsw_ps20_p0(g, &inst->pred, 0ul));
+            return;
+        }
         v9x_hsw_ps20_mov(g, V9X_HSW_PS20_G_DEPTH, v9x_hsw_ps20_reg(from),
                          sat);
         return;
     }
     for (c = 0ul; c < 4ul; ++c) {
-        if ((inst->dst.mask & (1u << c)) != 0u) {
-            v9x_hsw_ps20_mov(g, (v9x_u8)(dst + c),
-                             v9x_hsw_ps20_reg((v9x_u8)(from + c)), sat);
+        if ((inst->dst.mask & (1u << c)) == 0u) {
+            continue;
         }
+        if (predicated) {
+            v9x_hsw_ps20_pmov(g, (v9x_u8)(dst + c),
+                              v9x_hsw_ps20_reg((v9x_u8)(from + c)), sat,
+                              v9x_hsw_ps20_p0(g, &inst->pred, c));
+            continue;
+        }
+        v9x_hsw_ps20_mov(g, (v9x_u8)(dst + c),
+                         v9x_hsw_ps20_reg((v9x_u8)(from + c)), sat);
     }
 }
 
@@ -1701,6 +1795,71 @@ static int v9x_hsw_ps20_supported1x(V9X_HSW_PS20_GEN *g)
     return 1;
 }
 
+/* p0 named by a predicate operand: itself, swizzled, or with NOT. */
+static int v9x_hsw_ps20_p0_ok(const V9X_SM_REG *reg)
+{
+    return reg->file == V9X_SM_FILE_PREDICATE && reg->index == 0u &&
+           reg->rel == 0u &&
+           (reg->mod == V9X_SM_SRC_NONE || reg->mod == V9X_SM_SRC_NOT);
+}
+
+/*
+ * ps_3_0's flow instructions (H5b): 1 when inst is one this lowers, 0
+ * when it is one this does not, -1 when it is not flow control. if takes
+ * b# or p0; ifc, breakc and setp two of 2.0's sources; rep an i#, loop
+ * aL and an i#; breakp and callnz p0 or (callnz) b#; call a label.
+ */
+static int v9x_hsw_ps20_flow_ok(const V9X_HSW_PS20_GEN *g,
+                                const V9X_SM_INST *inst)
+{
+    int pred = (inst->flags & V9X_SM_INST_PREDICATED) != 0u;
+
+    switch (inst->op) {
+    case V9X_SM_OP_DEFI:
+    case V9X_SM_OP_DEFB:
+    case V9X_SM_OP_ELSE:
+    case V9X_SM_OP_ENDIF:
+    case V9X_SM_OP_ENDREP:
+    case V9X_SM_OP_ENDLOOP:
+    case V9X_SM_OP_BREAK:
+    case V9X_SM_OP_LABEL:
+    case V9X_SM_OP_RET:
+        return pred ? 0 : 1;
+    case V9X_SM_OP_IF:
+        return !pred &&
+               ((inst->src[0].file == V9X_SM_FILE_CONSTBOOL &&
+                 inst->src[0].index < 16u) ||
+                v9x_hsw_ps20_p0_ok(&inst->src[0])) ? 1 : 0;
+    case V9X_SM_OP_IFC:
+    case V9X_SM_OP_BREAKC:
+        return !pred && v9x_hsw_ps20_source_ok(g, &inst->src[0]) &&
+               v9x_hsw_ps20_source_ok(g, &inst->src[1]) ? 1 : 0;
+    case V9X_SM_OP_SETP:
+        return !pred && inst->dst.file == V9X_SM_FILE_PREDICATE &&
+               inst->dst.index == 0u &&
+               v9x_hsw_ps20_source_ok(g, &inst->src[0]) &&
+               v9x_hsw_ps20_source_ok(g, &inst->src[1]) ? 1 : 0;
+    case V9X_SM_OP_REP:
+        return !pred && inst->src[0].file == V9X_SM_FILE_CONSTINT &&
+               inst->src[0].index < 16u ? 1 : 0;
+    case V9X_SM_OP_LOOP:
+        return !pred && inst->src[0].file == V9X_SM_FILE_LOOP &&
+               inst->src[1].file == V9X_SM_FILE_CONSTINT &&
+               inst->src[1].index < 16u ? 1 : 0;
+    case V9X_SM_OP_BREAKP:
+        return !pred && v9x_hsw_ps20_p0_ok(&inst->src[0]) ? 1 : 0;
+    case V9X_SM_OP_CALL:
+        return !pred && inst->src[0].file == V9X_SM_FILE_LABEL ? 1 : 0;
+    case V9X_SM_OP_CALLNZ:
+        return !pred && inst->src[0].file == V9X_SM_FILE_LABEL &&
+               ((inst->src[1].file == V9X_SM_FILE_CONSTBOOL &&
+                 inst->src[1].index < 16u) ||
+                v9x_hsw_ps20_p0_ok(&inst->src[1])) ? 1 : 0;
+    default:
+        return -1;
+    }
+}
+
 /*
  * Whether this lowers the whole program, before any code is made:
  * ps_2_0 (2.x's extras are H5's), no predication or 1.x shift, a
@@ -1772,6 +1931,16 @@ static int v9x_hsw_ps20_supported(V9X_HSW_PS20_GEN *g)
         const V9X_SM_INST *inst = &program->inst[i];
         v9x_u32 sources = inst->sources;
 
+        if (g->ps30) {
+            int flow = v9x_hsw_ps20_flow_ok(g, inst);
+
+            if (flow == 0) {
+                return 0;
+            }
+            if (flow > 0) {
+                continue;
+            }
+        }
         switch (inst->op) {
         case V9X_SM_OP_NOP:
         case V9X_SM_OP_DCL:
@@ -1852,7 +2021,8 @@ static int v9x_hsw_ps20_supported(V9X_HSW_PS20_GEN *g)
         default:
             return 0;
         }
-        if ((inst->flags & V9X_SM_INST_PREDICATED) != 0u ||
+        if (((inst->flags & V9X_SM_INST_PREDICATED) != 0u &&
+             !(g->ps30 && v9x_hsw_ps20_p0_ok(&inst->pred))) ||
             inst->dst.shift != 0u ||
             !((inst->dst.file == V9X_SM_FILE_TEMP &&
                inst->dst.index < V9X_HSW_PS20_TEMPS) ||
@@ -1870,6 +2040,498 @@ static int v9x_hsw_ps20_supported(V9X_HSW_PS20_GEN *g)
         }
     }
     return 1;
+}
+
+/* ---- ps_3_0 flow control (H5b) ------------------------------------ */
+
+/* One 2.0-style instruction: texkill, a lookup, or arithmetic, written
+ * under its mask and predicate. */
+static void v9x_hsw_ps20_one(V9X_HSW_PS20_GEN *g, const V9X_SM_INST *inst,
+                             int *kills)
+{
+    switch (inst->op) {
+    case V9X_SM_OP_TEXKILL:
+        v9x_hsw_ps20_texkill(g, inst, kills);
+        return;
+    case V9X_SM_OP_TEX:
+        v9x_hsw_ps20_texld(g, inst);
+        break;
+    default:
+        v9x_hsw_ps20_arithmetic(g, inst);
+        break;
+    }
+    v9x_hsw_ps20_commit(g, inst, V9X_HSW_PS20_G_RESULT);
+}
+
+/* The EU's conditional modifier for a D3DSPC comparison (shader9.h). */
+static v9x_u8 v9x_hsw_ps20_cond(v9x_u32 compare)
+{
+    switch (compare) {
+    case V9X_SM_CMP_GT: return V9X_HSW_EU_COND_G;
+    case V9X_SM_CMP_EQ: return V9X_HSW_EU_COND_Z;
+    case V9X_SM_CMP_GE: return V9X_HSW_EU_COND_GE;
+    case V9X_SM_CMP_LT: return V9X_HSW_EU_COND_L;
+    case V9X_SM_CMP_NE: return V9X_HSW_EU_COND_NZ;
+    default:            return V9X_HSW_EU_COND_LE;
+    }
+}
+
+/* The instruction about to be emitted's place, in instructions. */
+static v9x_u32 v9x_hsw_ps20_here(const V9X_HSW_PS20_GEN *g)
+{
+    return g->used / 4ul;
+}
+
+/* A flow instruction (intel_hsw_eu.h), its jumps patched later; under
+ * f0.1 (inverted with inv) when pred. Its place. */
+static v9x_u32 v9x_hsw_ps20_flow(V9X_HSW_PS20_GEN *g, v9x_u8 opcode,
+                                 int pred, int inv)
+{
+    struct v9x_hsw_eu_inst inst;
+    v9x_u32 at = v9x_hsw_ps20_here(g);
+
+    v9x_hsw_ps20_clear(&inst, sizeof(inst));
+    inst.opcode = opcode;
+    inst.exec_size = V9X_HSW_EU_EXEC_8;
+    inst.pred_ctrl = pred ? 1u : 0u;
+    inst.pred_inv = inv ? 1u : 0u;
+    inst.flag_subreg = V9X_HSW_PS20_FLAG_CMP;
+    inst.dst = v9x_hsw_ps20_null();
+    inst.dst.type = V9X_HSW_EU_TYPE_D;
+    inst.src0 = v9x_hsw_ps20_null();
+    inst.src0.type = V9X_HSW_EU_TYPE_D;
+    inst.src1.file = V9X_HSW_EU_FILE_IMM;
+    inst.src1.type = V9X_HSW_EU_TYPE_W;
+    inst.src1.imm = v9x_intel_hsw_eu_jumps(1, 1);
+    v9x_hsw_ps20_emit(g, &inst);
+    return at;
+}
+
+/* The flow instruction at `at` jumps jip and uip instructions. */
+static void v9x_hsw_ps20_patch(V9X_HSW_PS20_GEN *g, v9x_u32 at,
+                               v9x_s32 jip, v9x_s32 uip)
+{
+    if (g->failed || 4ul * at + 3ul >= g->used) {
+        g->failed = 1;
+        return;
+    }
+    g->out[4ul * at + 3ul] = v9x_intel_hsw_eu_jumps(jip, uip);
+}
+
+/* A scalar op on loop count `level` (exec size 1, NoMask): the counts
+ * are uniform and must move whatever the channel enables. */
+static void v9x_hsw_ps20_count(V9X_HSW_PS20_GEN *g, v9x_u8 opcode,
+                               v9x_u32 level, V9X_HSW_PS20_OP a,
+                               V9X_HSW_PS20_OP b)
+{
+    struct v9x_hsw_eu_inst inst;
+
+    v9x_hsw_ps20_inst(&inst, opcode, V9X_HSW_PS20_G_LOOP);
+    inst.exec_size = V9X_HSW_EU_EXEC_1;
+    inst.mask_disable = 1u;
+    inst.dst.subnr = (v9x_u8)(4ul * level);
+    inst.src0 = a;
+    inst.src1 = b;
+    v9x_hsw_ps20_emit(g, &inst);
+}
+
+/* Block `b` ends at `at` (an ELSE, ENDIF or WHILE): each break whose
+ * innermost block it is has its JIP; at a loop's WHILE, each break of
+ * that loop is written, JIP and UIP (the WHILE). */
+static void v9x_hsw_ps20_breaks_to(V9X_HSW_PS20_GEN *g, v9x_u32 b,
+                                   v9x_u32 at, int loop_end)
+{
+    v9x_u32 n;
+
+    for (n = 0ul; n < g->breaks; ++n) {
+        V9X_HSW_PS30_BREAK *k = &g->brk[n];
+
+        if (!k->jip_done && k->jip_block == b) {
+            k->jip = (v9x_s32)at - (v9x_s32)k->at;
+            k->jip_done = 1ul;
+        }
+        if (loop_end && k->loop_block == b) {
+            v9x_hsw_ps20_patch(g, k->at, k->jip,
+                               (v9x_s32)at - (v9x_s32)k->at);
+            k->loop_block = V9X_HSW_PS30_NONE;
+        }
+    }
+}
+
+/* The innermost open block of the given kind (DIF or LOOP for
+ * `dynamic`), from the top; NONE when there is none. */
+static v9x_u32 v9x_hsw_ps20_innermost(const V9X_HSW_PS20_GEN *g,
+                                      int loops_only)
+{
+    v9x_u32 b = g->blocks;
+
+    while (b > 0ul) {
+        --b;
+        if (g->block[b].kind == V9X_HSW_PS30_LOOP ||
+            (!loops_only && g->block[b].kind == V9X_HSW_PS30_DIF)) {
+            return b;
+        }
+    }
+    return V9X_HSW_PS30_NONE;
+}
+
+static int v9x_hsw_ps20_push(V9X_HSW_PS20_GEN *g, v9x_u32 kind)
+{
+    if (g->blocks >= V9X_HSW_PS30_BLOCKS) {
+        g->refused = 1;
+        return 0;
+    }
+    g->block[g->blocks].kind = kind;
+    g->block[g->blocks].at_if = V9X_HSW_PS30_NONE;
+    g->block[g->blocks].at_else = V9X_HSW_PS30_NONE;
+    g->block[g->blocks].level = 0ul;
+    ++g->blocks;
+    return 1;
+}
+
+/* A label's index in the program, or count. */
+static v9x_u32 v9x_hsw_ps20_label(const V9X_SM_PROGRAM *program, v9x_u32 n)
+{
+    v9x_u32 i;
+
+    for (i = 0ul; i < program->count; ++i) {
+        if (program->inst[i].op == V9X_SM_OP_LABEL &&
+            program->inst[i].src[0].index == n) {
+            return i;
+        }
+    }
+    return program->count;
+}
+
+/* A dynamic IF on f0.1 (inverted with inv), its block opened. */
+static void v9x_hsw_ps20_dif(V9X_HSW_PS20_GEN *g, int inv)
+{
+    if (!v9x_hsw_ps20_push(g, V9X_HSW_PS30_DIF)) {
+        return;
+    }
+    g->block[g->blocks - 1ul].at_if =
+        v9x_hsw_ps20_flow(g, V9X_HSW_EU_OP_IF, 1, inv);
+}
+
+/* The dynamic IF's ELSE: the IF's JIP to just past it. */
+static void v9x_hsw_ps20_dif_else(V9X_HSW_PS20_GEN *g)
+{
+    V9X_HSW_PS30_BLOCK *b = &g->block[g->blocks - 1ul];
+    v9x_u32 at = v9x_hsw_ps20_flow(g, V9X_HSW_EU_OP_ELSE, 0, 0);
+
+    b->at_else = at;
+    v9x_hsw_ps20_patch(g, b->at_if,
+                       (v9x_s32)at - (v9x_s32)b->at_if + 1, 0);
+    v9x_hsw_ps20_breaks_to(g, g->blocks - 1ul, at, 0);
+}
+
+/* The dynamic IF's ENDIF: every jump to it set, the block closed. */
+static void v9x_hsw_ps20_dif_end(V9X_HSW_PS20_GEN *g)
+{
+    V9X_HSW_PS30_BLOCK *b = &g->block[g->blocks - 1ul];
+    v9x_u32 at = v9x_hsw_ps20_flow(g, V9X_HSW_EU_OP_ENDIF, 0, 0);
+    v9x_s32 to_end = (v9x_s32)at - (v9x_s32)b->at_if;
+
+    v9x_hsw_ps20_patch(g, at, 1, 1);
+    if (b->at_else == V9X_HSW_PS30_NONE) {
+        v9x_hsw_ps20_patch(g, b->at_if, to_end, to_end);
+    } else {
+        v9x_hsw_ps20_patch(g, b->at_if,
+                           (v9x_s32)b->at_else - (v9x_s32)b->at_if + 1,
+                           to_end);
+        v9x_hsw_ps20_patch(g, b->at_else,
+                           (v9x_s32)at - (v9x_s32)b->at_else,
+                           (v9x_s32)at - (v9x_s32)b->at_else);
+    }
+    v9x_hsw_ps20_breaks_to(g, g->blocks - 1ul, at, 0);
+    --g->blocks;
+}
+
+static void v9x_hsw_ps20_body(V9X_HSW_PS20_GEN *g, v9x_u32 first, int sub,
+                              int *kills);
+
+/* Inline label n's body (call, or a callnz whose condition holds). */
+static void v9x_hsw_ps20_call(V9X_HSW_PS20_GEN *g, v9x_u32 n, int *kills)
+{
+    v9x_u32 at = v9x_hsw_ps20_label(g->program, n);
+
+    if (at >= g->program->count || g->calls >= V9X_HSW_PS30_CALLS) {
+        g->refused = 1;
+        return;
+    }
+    ++g->calls;
+    v9x_hsw_ps20_body(g, at + 1ul, 1, kills);
+    --g->calls;
+}
+
+/*
+ * The body from instruction `first` to its end: the main program's first
+ * ret or label, or a subroutine's ret (sub), each at the nesting it
+ * started at. The interpreter's flow rules (v9x_sm_ref_flow):
+ *
+ *   - if b# and callnz b# are decided here, from the i# and b# the kernel
+ *     is built for; the branch not taken is not emitted. A rep or loop
+ *     of no turns (count clamped to 0-255) is not either.
+ *   - ifc, if p0, callnz p0: f0.1 from the compare (src0.x against
+ *     src1.x) or p0's component, then IF on it; ELSE and ENDIF patch the
+ *     jumps (intel_hsw_eu.h).
+ *   - rep and loop: the count into this nesting level's dword of G_LOOP,
+ *     then the body; at the end the count less 1 and a WHILE on it being
+ *     above 0. aL is not read (H5d).
+ *   - break, breakc, breakp: BREAK, on f0.1 for the conditional ones; its
+ *     JIP the end of the innermost IF or loop holding it, its UIP the
+ *     loop's WHILE, both set when those are emitted.
+ *   - setp: each written component of p0 1.0 where the compare holds.
+ *   - call: the label's body inlined (at most four deep).
+ */
+static void v9x_hsw_ps20_body(V9X_HSW_PS20_GEN *g, v9x_u32 first, int sub,
+                              int *kills)
+{
+    const V9X_SM_PROGRAM *program = g->program;
+    v9x_u32 base = g->blocks;
+    v9x_u32 skip = 0ul;
+    v9x_u32 i;
+
+    for (i = first; i < program->count && !g->failed && !g->refused; ++i) {
+        const V9X_SM_INST *inst = &program->inst[i];
+
+        switch (inst->op) {
+        case V9X_SM_OP_NOP:
+        case V9X_SM_OP_DCL:
+        case V9X_SM_OP_DEF:
+        case V9X_SM_OP_DEFI:
+        case V9X_SM_OP_DEFB:
+        case V9X_SM_OP_COMMENT:
+        case V9X_SM_OP_END:
+            continue;
+        default:
+            break;
+        }
+
+        /* Inside a branch not taken: only the nesting is followed. */
+        if (skip > 0ul) {
+            switch (inst->op) {
+            case V9X_SM_OP_IF:
+            case V9X_SM_OP_IFC:
+            case V9X_SM_OP_REP:
+            case V9X_SM_OP_LOOP:
+                ++skip;
+                break;
+            case V9X_SM_OP_ELSE:
+                if (skip == 1ul) {
+                    skip = 0ul;     /* the static if's else, taken */
+                }
+                break;
+            case V9X_SM_OP_ENDIF:
+            case V9X_SM_OP_ENDREP:
+            case V9X_SM_OP_ENDLOOP:
+                if (--skip == 0ul) {
+                    --g->blocks;    /* the static if or empty loop */
+                }
+                break;
+            default:
+                break;
+            }
+            continue;
+        }
+
+        switch (inst->op) {
+        case V9X_SM_OP_LABEL:
+            if (!sub && g->blocks == base) {
+                return;     /* the main program ends at the first label */
+            }
+            g->refused = 1;
+            return;
+
+        case V9X_SM_OP_RET:
+            if (g->blocks != base) {
+                g->refused = 1;     /* a ret inside a block */
+            }
+            return;
+
+        case V9X_SM_OP_IF:
+            if (inst->src[0].file == V9X_SM_FILE_CONSTBOOL) {
+                if (!v9x_hsw_ps20_push(g, V9X_HSW_PS30_SIF)) {
+                    return;
+                }
+                if ((g->bools & (1ul << inst->src[0].index)) == 0ul) {
+                    skip = 1ul;
+                }
+                continue;
+            }
+            v9x_hsw_ps20_dif(g, v9x_hsw_ps20_p0(g, &inst->src[0], 0ul));
+            continue;
+
+        case V9X_SM_OP_IFC:
+            v9x_hsw_ps20_cmp(g, v9x_hsw_ps20_cond(inst->control),
+                             V9X_HSW_PS20_FLAG_CMP,
+                             v9x_hsw_ps20_source(g, &inst->src[0], 0ul, 0ul),
+                             v9x_hsw_ps20_source(g, &inst->src[1], 0ul, 1ul));
+            v9x_hsw_ps20_dif(g, 0);
+            continue;
+
+        case V9X_SM_OP_ELSE:
+            if (g->blocks == base) {
+                g->refused = 1;
+                return;
+            }
+            if (g->block[g->blocks - 1ul].kind == V9X_HSW_PS30_SIF) {
+                skip = 1ul;     /* the static if's then was taken */
+                continue;
+            }
+            v9x_hsw_ps20_dif_else(g);
+            continue;
+
+        case V9X_SM_OP_ENDIF:
+            if (g->blocks == base) {
+                g->refused = 1;
+                return;
+            }
+            if (g->block[g->blocks - 1ul].kind == V9X_HSW_PS30_SIF) {
+                --g->blocks;
+                continue;
+            }
+            v9x_hsw_ps20_dif_end(g);
+            continue;
+
+        case V9X_SM_OP_REP:
+        case V9X_SM_OP_LOOP:
+        {
+            const V9X_SM_REG *counter = inst->op == V9X_SM_OP_REP
+                                            ? &inst->src[0] : &inst->src[1];
+            v9x_s32 count = g->ints[counter->index & 15u][0];
+
+            count = count < 0l ? 0l : (count > V9X_HSW_PS30_COUNT_MAX
+                                           ? V9X_HSW_PS30_COUNT_MAX : count);
+            if (count == 0l) {
+                if (v9x_hsw_ps20_push(g, V9X_HSW_PS30_EMPTY)) {
+                    skip = 1ul;
+                }
+                continue;
+            }
+            if (g->loops >= V9X_HSW_PS30_LOOPS ||
+                !v9x_hsw_ps20_push(g, V9X_HSW_PS30_LOOP)) {
+                g->refused = 1;
+                return;
+            }
+            g->block[g->blocks - 1ul].level = g->loops++;
+            v9x_hsw_ps20_count(g, V9X_HSW_EU_OP_MOV,
+                               g->block[g->blocks - 1ul].level,
+                               v9x_hsw_ps20_imm((float)count),
+                               v9x_hsw_ps20_null());
+            g->block[g->blocks - 1ul].at_if = v9x_hsw_ps20_here(g);
+            continue;
+        }
+
+        case V9X_SM_OP_ENDREP:
+        case V9X_SM_OP_ENDLOOP:
+        {
+            V9X_HSW_PS30_BLOCK *b;
+            v9x_u32 at;
+
+            if (g->blocks == base ||
+                g->block[g->blocks - 1ul].kind != V9X_HSW_PS30_LOOP) {
+                g->refused = 1;
+                return;
+            }
+            b = &g->block[g->blocks - 1ul];
+            v9x_hsw_ps20_count(g, V9X_HSW_EU_OP_ADD, b->level,
+                               v9x_hsw_ps20_scalar(V9X_HSW_PS20_G_LOOP,
+                                                   b->level),
+                               v9x_hsw_ps20_imm(-1.0f));
+            v9x_hsw_ps20_cmp(g, V9X_HSW_EU_COND_G, V9X_HSW_PS20_FLAG_CMP,
+                             v9x_hsw_ps20_scalar(V9X_HSW_PS20_G_LOOP,
+                                                 b->level),
+                             v9x_hsw_ps20_imm(0.0f));
+            at = v9x_hsw_ps20_flow(g, V9X_HSW_EU_OP_WHILE, 1, 0);
+            v9x_hsw_ps20_patch(g, at, (v9x_s32)b->at_if - (v9x_s32)at,
+                               (v9x_s32)b->at_if - (v9x_s32)at);
+            v9x_hsw_ps20_breaks_to(g, g->blocks - 1ul, at, 1);
+            --g->loops;
+            --g->blocks;
+            continue;
+        }
+
+        case V9X_SM_OP_BREAK:
+        case V9X_SM_OP_BREAKC:
+        case V9X_SM_OP_BREAKP:
+        {
+            v9x_u32 loop = v9x_hsw_ps20_innermost(g, 1);
+            int inv = 0;
+            V9X_HSW_PS30_BREAK *k;
+
+            if (loop == V9X_HSW_PS30_NONE || loop < base ||
+                g->breaks >= V9X_HSW_PS30_BREAKS) {
+                g->refused = 1;
+                return;
+            }
+            if (inst->op == V9X_SM_OP_BREAKC) {
+                v9x_hsw_ps20_cmp(g, v9x_hsw_ps20_cond(inst->control),
+                                 V9X_HSW_PS20_FLAG_CMP,
+                                 v9x_hsw_ps20_source(g, &inst->src[0], 0ul,
+                                                     0ul),
+                                 v9x_hsw_ps20_source(g, &inst->src[1], 0ul,
+                                                     1ul));
+            } else if (inst->op == V9X_SM_OP_BREAKP) {
+                inv = v9x_hsw_ps20_p0(g, &inst->src[0], 0ul);
+            }
+            k = &g->brk[g->breaks++];
+            k->at = v9x_hsw_ps20_flow(g, V9X_HSW_EU_OP_BREAK,
+                                      inst->op != V9X_SM_OP_BREAK, inv);
+            k->jip_block = v9x_hsw_ps20_innermost(g, 0);
+            k->loop_block = loop;
+            k->jip_done = 0ul;
+            continue;
+        }
+
+        case V9X_SM_OP_SETP:
+        {
+            v9x_u32 c;
+
+            for (c = 0ul; c < 4ul; ++c) {
+                if ((inst->dst.mask & (1u << c)) == 0u) {
+                    continue;
+                }
+                v9x_hsw_ps20_cmp(g, v9x_hsw_ps20_cond(inst->control),
+                                 V9X_HSW_PS20_FLAG_CMP,
+                                 v9x_hsw_ps20_source(g, &inst->src[0], c,
+                                                     0ul),
+                                 v9x_hsw_ps20_source(g, &inst->src[1], c,
+                                                     1ul));
+                v9x_hsw_ps20_pick(g, V9X_HSW_PS20_FLAG_CMP,
+                                  (v9x_u8)(V9X_HSW_PS20_G_P + c),
+                                  v9x_hsw_ps20_imm(1.0f),
+                                  v9x_hsw_ps20_imm(0.0f));
+            }
+            continue;
+        }
+
+        case V9X_SM_OP_CALL:
+            v9x_hsw_ps20_call(g, inst->src[0].index, kills);
+            continue;
+
+        case V9X_SM_OP_CALLNZ:
+            if (inst->src[1].file == V9X_SM_FILE_CONSTBOOL) {
+                if ((g->bools & (1ul << inst->src[1].index)) != 0ul) {
+                    v9x_hsw_ps20_call(g, inst->src[0].index, kills);
+                }
+                continue;
+            }
+            v9x_hsw_ps20_dif(g, v9x_hsw_ps20_p0(g, &inst->src[1], 0ul));
+            v9x_hsw_ps20_call(g, inst->src[0].index, kills);
+            if (!g->refused && !g->failed) {
+                v9x_hsw_ps20_dif_end(g);
+            }
+            continue;
+
+        default:
+            v9x_hsw_ps20_one(g, inst, kills);
+            continue;
+        }
+    }
+    if (sub || g->blocks != base || skip != 0ul) {
+        g->refused = 1;     /* a subroutine with no ret, or a block open */
+    }
 }
 
 v9x_u32 v9x_intel_hsw_ps20_samplers(const V9X_SM_PROGRAM *program)
@@ -1972,7 +2634,10 @@ v9x_status v9x_intel_hsw_ps20_build(v9x_u32 *out, v9x_u32 capacity,
                                     v9x_u32 *used,
                                     struct v9x_hsw_ps20_info *info)
 {
-    V9X_HSW_PS20_GEN g;
+    /* Static, not on the stack: with H5b's block, break and i# tables it
+     * is over 2 KB, past the HAL's stack-frame limit; HAL callbacks run
+     * one at a time under the Win16 lock. Cleared below. */
+    static V9X_HSW_PS20_GEN g;
     v9x_u32 touched = 0ul;
     int kills = 0;
     int depth = 0;
@@ -2055,7 +2720,56 @@ v9x_status v9x_intel_hsw_ps20_build(v9x_u32 *out, v9x_u32 capacity,
                          0u);
     }
 
+    /* A program that kills starts its smallest coordinate at 0, which
+     * keeps the pixel: a texkill inside a branch some channels skip must
+     * not leave theirs unset (H5b). Every texkill then takes the minimum. */
     for (i = 0ul; i < program->count; ++i) {
+        if (program->inst[i].op == V9X_SM_OP_TEXKILL) {
+            v9x_hsw_ps20_mov(&g, V9X_HSW_PS20_G_KILL, v9x_hsw_ps20_imm(0.0f),
+                             0u);
+            kills = 1;
+            break;
+        }
+    }
+
+    /* 2.0 and 3.0: the body walked with its flow control (H5b). p0 starts
+     * at 0, and the i# and b# are the application's under defi and defb. */
+    if (!g.ps1x) {
+        v9x_u32 k;
+
+        for (i = 0ul; i < 16ul; ++i) {
+            for (k = 0ul; k < 4ul; ++k) {
+                g.ints[i][k] = desc->ints[i][k];
+            }
+        }
+        g.bools = desc->bools & 0xfffful;
+        for (i = 0ul; i < program->count; ++i) {
+            const V9X_SM_INST *inst = &program->inst[i];
+
+            if (inst->op == V9X_SM_OP_DEFI && inst->dst.index < 16u) {
+                for (k = 0ul; k < 4ul; ++k) {
+                    g.ints[inst->dst.index][k] = (v9x_s32)inst->imm[k];
+                }
+            } else if (inst->op == V9X_SM_OP_DEFB && inst->dst.index < 16u) {
+                if (inst->imm[0] != 0ul) {
+                    g.bools |= 1ul << inst->dst.index;
+                } else {
+                    g.bools &= ~(1ul << inst->dst.index);
+                }
+            }
+        }
+        for (k = 0ul; g.ps30 && k < 4ul; ++k) {
+            v9x_hsw_ps20_mov(&g, (v9x_u8)(V9X_HSW_PS20_G_P + k),
+                             v9x_hsw_ps20_imm(0.0f), 0u);
+        }
+        v9x_hsw_ps20_body(&g, 0ul, 0, &kills);
+        if (g.refused) {
+            *used = 0ul;
+            return V9X_STATUS_UNSUPPORTED;
+        }
+    }
+
+    for (i = 0ul; g.ps1x && i < program->count; ++i) {
         const V9X_SM_INST *inst = &program->inst[i];
 
         switch (inst->op) {
@@ -2123,18 +2837,6 @@ v9x_status v9x_intel_hsw_ps20_build(v9x_u32 *out, v9x_u32 capacity,
             v9x_hsw_ps20_commit(&g, inst, V9X_HSW_PS20_G_RESULT);
             continue;
         }
-        switch (inst->op) {
-        case V9X_SM_OP_TEXKILL:
-            v9x_hsw_ps20_texkill(&g, inst, &kills);
-            continue;
-        case V9X_SM_OP_TEX:
-            v9x_hsw_ps20_texld(&g, inst);
-            break;
-        default:
-            v9x_hsw_ps20_arithmetic(&g, inst);
-            break;
-        }
-        v9x_hsw_ps20_commit(&g, inst, V9X_HSW_PS20_G_RESULT);
     }
     /* A 1.x shader's result is r0. */
     if (g.ps1x) {

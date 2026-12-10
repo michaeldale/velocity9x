@@ -4930,6 +4930,31 @@ typedef char v9x_d3d_hsw_assert_ps20_state[
 
 static v9x_u32 v9x_d3d_hsw_ps20_words[V9X_D3D_HSW_PS20_MAX_DWORDS];
 
+/* The i# and b# a ps_3_0 kernel was built for (H5b: its b# branches and
+ * loop counts are decided at build), beside the cache entry of the same
+ * index; zero for 2.0 and 1.x. */
+static v9x_s32 v9x_d3d_hsw_ps20_ints[V9X_INTEL_HSW_PS11_KERNEL_SLOTS][16][4];
+static v9x_u32 v9x_d3d_hsw_ps20_bools[V9X_INTEL_HSW_PS11_KERNEL_SLOTS];
+
+static int v9x_d3d_hsw_ps20_consts_match(DWORD index,
+                                         const struct v9x_hsw_ps20_desc *desc)
+{
+    DWORD i;
+    DWORD k;
+
+    if (v9x_d3d_hsw_ps20_bools[index] != desc->bools) {
+        return 0;
+    }
+    for (i = 0ul; i < 16ul; ++i) {
+        for (k = 0ul; k < 4ul; ++k) {
+            if (v9x_d3d_hsw_ps20_ints[index][i][k] != desc->ints[i][k]) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
 static int v9x_d3d_hsw_ps20_matches(const V9X_D3D_HSW_PS11_ENTRY *entry,
                                     const V9X_R3D_SHADER9 *shader,
                                     const struct v9x_hsw_ps20_desc *desc)
@@ -4942,7 +4967,9 @@ static int v9x_d3d_hsw_ps20_matches(const V9X_D3D_HSW_PS11_ENTRY *entry,
            entry->fog == desc->fog &&
            entry->fog_rgb[0] == desc->fog_rgb[0] &&
            entry->fog_rgb[1] == desc->fog_rgb[1] &&
-           entry->fog_rgb[2] == desc->fog_rgb[2];
+           entry->fog_rgb[2] == desc->fog_rgb[2] &&
+           v9x_d3d_hsw_ps20_consts_match(
+               (DWORD)(entry - v9x_d3d_hsw_ps11_cache), desc);
 }
 
 /* The kernel for the shader under desc, built on a miss; its offset from
@@ -5028,6 +5055,14 @@ static int v9x_d3d_hsw_ps20_kernel(const V9X_R3D_SHADER9 *shader,
     entry->span = (v9x_u8)span;
     entry->kill = info.kill != 0ul ? 1u : 0u;
     entry->depth = info.depth != 0ul ? 1u : 0u;
+    v9x_d3d_hsw_ps20_bools[index] = desc->bools;
+    for (k = 0ul; k < 16ul; ++k) {
+        DWORD c;
+
+        for (c = 0ul; c < 4ul; ++c) {
+            v9x_d3d_hsw_ps20_ints[index][k][c] = desc->ints[k][c];
+        }
+    }
     entry->tag = tag;
     status[V9X_D3D_HSW_PS11_TAG_DWORD + index] = tag;
     *kernel = V9X_INTEL_HSW_PS11_KERNEL_OFF +
@@ -5239,6 +5274,23 @@ static int v9x_d3d_hsw_draw_shader9(const V9X_R3D_DRAW *draw,
     desc.cube = 0ul;
     desc.projected = shader->program->major == 1ul ? shader->projected : 0ul;
     desc.max1x = V9X_D3D_CAPS9_PS1X_MAX;
+    /* ps_3_0's i# and b# (H5b): the kernel is built for them. The record
+     * carries the application's, before the shader's defi and defb, which
+     * the build applies; 2.0 and 1.x read none. */
+    desc.bools = 0ul;
+    for (index = 0ul; index < 16ul; ++index) {
+        DWORD c;
+
+        for (c = 0ul; c < 4ul; ++c) {
+            desc.ints[index][c] = shader->program->major == 3ul &&
+                                          shader->ints != 0
+                                      ? shader->ints[index][c] : 0l;
+        }
+        if (shader->program->major == 3ul && shader->bools != 0 &&
+            shader->bools[index] != 0ul) {
+            desc.bools |= 1ul << index;
+        }
+    }
     desc.fog = state.desc.fog;
     for (index = 0ul; index < 3ul; ++index) {
         desc.fog_rgb[index] = state.desc.fog_rgb[index];

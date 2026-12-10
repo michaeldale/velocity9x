@@ -154,7 +154,16 @@ with `reset`). A decision record a step, and a commit on main.
     from the attribute its dcl semantic names (COLORk k, TEXCOORDk
     2 + k), the slots the core fills by semantic for 3.0.
   - Not on the card yet (above).
-  - Next: H5b.
+- 2026-12-10: H5b done on the host.
+  [`2026-12-10-haswell-ps30-flow-control.md`](../decisions/2026-12-10-haswell-ps30-flow-control.md).
+  - The EU's IF/ELSE/ENDIF/WHILE/BREAK in the encoder and the model
+    (channel enables, frames, loops found from their WHILE).
+  - The lowering: b# and loop counts decided at build (i#/b# in the
+    kernel's description), dynamic ifs, breaks and predication on f0.1,
+    uniform loop counts in g121, p0 in g117-g120, calls inlined.
+  - The Oland's 5b set and fxc's Sm3Flow match the interpreter; seven
+    planted bugs caught, two equivalents explained.
+  - Next: H5c.
 
 ## Not in this plan
 

@@ -75,6 +75,13 @@ struct v9x_hsw_ps20_desc {
     v9x_u32 cube;
     v9x_u32 projected;
     float max1x;
+    /* ps_3_0's i0-i15 and b0-b15 as the application set them (bit n of
+     * bools for b n), before the shader's defi and defb (H5b). The
+     * kernel takes them as built: if b#, callnz b# and a rep or loop's
+     * count are decided when it is built, so the kernel is described by
+     * their values, and a change needs another kernel. */
+    v9x_s32 ints[16][4];
+    v9x_u32 bools;
 };
 
 /* The 1.x push block's own registers (H3b): stage N's bump matrix m00
