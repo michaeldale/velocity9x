@@ -69,5 +69,13 @@ WININIT rename (boot 82, hash-checked), no SYSTEM.INI entry:
   no D24S8; T18 no T&L device; T19 no pixel shaders);
   `T17D3D8HalCapsHr=0`.
 
-Not run: 3DMark 2001 SE (not installed there), any DX5-era game, and
-any Ironlake.
+Then the committed `6010cfbd` packages on the three online single-stage
+Radeons, by the release-check runner
+([record](../decisions/2026-12-10-ddi6-for-all-checks.md)): X1300, HD 7570
+and HD 4200, no probe verdict changed against 1.5.0; dxdiag DDI 6 on
+the X1300 and HD 7570 (the HD 4200's dxdiag wrote no report); 3DMark
+2000, now through DrawPrimitives2, completes with clean counters and
+correct grabs (HD 7570 10771, HD 4200 1216 against 1267 at DDI 5).
+
+Not run: 3DMark 2001 SE (not installed on these machines), any DX5-era
+game, and any Ironlake.
