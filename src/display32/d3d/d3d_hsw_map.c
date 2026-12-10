@@ -50,12 +50,14 @@ v9x_u8 v9x_d3d_hsw_write_disable(v9x_u32 write_mask)
 #define V9X_D3D_HSW_BF_ONE             0x01u
 #define V9X_D3D_HSW_BF_SRC_COLOR       0x02u
 #define V9X_D3D_HSW_BF_SRC_ALPHA       0x03u
+#define V9X_D3D_HSW_BF_DST_ALPHA       0x04u
 #define V9X_D3D_HSW_BF_DST_COLOR       0x05u
 #define V9X_D3D_HSW_BF_SRC_ALPHA_SAT   0x06u
 #define V9X_D3D_HSW_BF_CONST_COLOR     0x07u
 #define V9X_D3D_HSW_BF_ZERO            0x11u
 #define V9X_D3D_HSW_BF_INV_SRC_COLOR   0x12u
 #define V9X_D3D_HSW_BF_INV_SRC_ALPHA   0x13u
+#define V9X_D3D_HSW_BF_INV_DST_ALPHA   0x14u
 #define V9X_D3D_HSW_BF_INV_DST_COLOR   0x15u
 #define V9X_D3D_HSW_BF_INV_CONST_COLOR 0x17u
 
@@ -72,19 +74,25 @@ v9x_u8 v9x_d3d_hsw_write_disable(v9x_u32 write_mask)
 
 /*
  * Direct3D's blend factors (V9X_R3D_BLEND_*) as Gen's; 0 for one this
- * engine does not take. DESTALPHA is ONE and INVDESTALPHA ZERO: no target
- * here keeps alpha for Direct3D (565 has none, XRGB8888's is written off,
- * X1R5G5B5's X bit is the shader's last alpha), and 1 is what Direct3D
- * gives such a target, as on the Oland (slice 5f1).
+ * engine does not take. On an A8R8G8B8 target (target_alpha, framebuffer
+ * alpha) DESTALPHA and INVDESTALPHA read the target's alpha. Elsewhere
+ * they are ONE and ZERO: no other target keeps alpha for Direct3D (565
+ * has none, XRGB8888's is written off, X1R5G5B5's X bit is the shader's
+ * last alpha), and 1 is what Direct3D gives such a target, as on the
+ * Oland (slice 5f1).
  */
-static v9x_u8 v9x_d3d_hsw_factor(v9x_u32 factor)
+static v9x_u8 v9x_d3d_hsw_factor(v9x_u32 factor, v9x_u32 target_alpha)
 {
     switch (factor) {
-    case V9X_R3D_BLEND_ZERO:
     case V9X_R3D_BLEND_INVDESTALPHA:
+        return target_alpha != 0ul ? V9X_D3D_HSW_BF_INV_DST_ALPHA
+                                   : V9X_D3D_HSW_BF_ZERO;
+    case V9X_R3D_BLEND_DESTALPHA:
+        return target_alpha != 0ul ? V9X_D3D_HSW_BF_DST_ALPHA
+                                   : V9X_D3D_HSW_BF_ONE;
+    case V9X_R3D_BLEND_ZERO:
         return V9X_D3D_HSW_BF_ZERO;
     case V9X_R3D_BLEND_ONE:
-    case V9X_R3D_BLEND_DESTALPHA:
         return V9X_D3D_HSW_BF_ONE;
     case V9X_R3D_BLEND_SRCCOLOR:
         return V9X_D3D_HSW_BF_SRC_COLOR;
@@ -435,8 +443,8 @@ int v9x_d3d_hsw_blend(const V9X_R3D_DRAW *draw, struct v9x_hsw_blend *blend,
     if (op > V9X_R3D_BLENDOP_MAX) {
         return 0;
     }
-    blend->src_factor = v9x_d3d_hsw_factor(src);
-    blend->dst_factor = v9x_d3d_hsw_factor(dst);
+    blend->src_factor = v9x_d3d_hsw_factor(src, draw->target_alpha);
+    blend->dst_factor = v9x_d3d_hsw_factor(dst, draw->target_alpha);
     if (blend->src_factor == 0u || blend->dst_factor == 0u) {
         return 0;
     }
@@ -454,8 +462,32 @@ int v9x_d3d_hsw_blend(const V9X_R3D_DRAW *draw, struct v9x_hsw_blend *blend,
     return 1;
 }
 
-int v9x_d3d_hsw_target(v9x_u32 r3d_format, v9x_u16 *format,
-                       v9x_u8 *write_disable)
+int v9x_d3d_hsw_luminance_format(v9x_u32 flags, v9x_u32 fourcc,
+                                 v9x_u32 bits, v9x_u32 mask,
+                                 v9x_u16 *format, int *has_alpha,
+                                 v9x_u32 *bytes)
+{
+    v9x_u32 d3d = 0ul;
+
+    if ((flags & (V9X_D3D_HSW_DDPF_D3DFORMAT | V9X_D3D_HSW_DDPF_FOURCC)) !=
+        0ul) {
+        d3d = fourcc;
+    } else if ((flags & V9X_D3D_HSW_DDPF_LUMINANCE) != 0ul &&
+               (flags & V9X_D3D_HSW_DDPF_ALPHAPIXELS) == 0ul &&
+               bits == 16ul && mask == 0x0000fffful) {
+        d3d = V9X_D3D_HSW_D3DFMT_L16;
+    }
+    if (d3d != V9X_D3D_HSW_D3DFMT_L16) {
+        return 0;
+    }
+    *format = V9X_HSW_FMT_L16_UNORM;
+    *has_alpha = 0;
+    *bytes = 2ul;
+    return 1;
+}
+
+int v9x_d3d_hsw_target(v9x_u32 r3d_format, v9x_u32 target_alpha,
+                       v9x_u16 *format, v9x_u8 *write_disable)
 {
     if (r3d_format == V9X_R3D_FORMAT_RGB565) {
         *format = V9X_HSW_FMT_B5G6R5_UNORM;
@@ -465,8 +497,10 @@ int v9x_d3d_hsw_target(v9x_u32 r3d_format, v9x_u16 *format,
         *format = V9X_HSW_FMT_B5G5R5A1_UNORM;
         *write_disable = 0u;
     } else if (r3d_format == V9X_R3D_FORMAT_XRGB8888) {
+        /* An A8R8G8B8 target's alpha is Direct3D's to write and read. */
         *format = V9X_HSW_FMT_B8G8R8A8_UNORM;
-        *write_disable = V9X_D3D_HSW_DISABLE_ALPHA;
+        *write_disable =
+            target_alpha != 0ul ? 0u : V9X_D3D_HSW_DISABLE_ALPHA;
     } else {
         return 0;
     }

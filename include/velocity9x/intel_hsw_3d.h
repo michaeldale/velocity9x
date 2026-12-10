@@ -168,6 +168,7 @@ void v9x_intel_hsw_3d_set_gt1(int gt1);
 #define V9X_HSW_FMT_B5G5R5A1_UNORM     ((v9x_u16)0x102u)
 #define V9X_HSW_FMT_B4G4R4A4_UNORM     ((v9x_u16)0x104u)
 #define V9X_HSW_FMT_R16_UNORM          ((v9x_u16)0x10au)
+#define V9X_HSW_FMT_L16_UNORM          ((v9x_u16)0x112u)
 #define V9X_HSW_FMT_L8A8_UNORM         ((v9x_u16)0x114u)
 #define V9X_HSW_FMT_B5G5R5X1_UNORM     ((v9x_u16)0x11au)
 #define V9X_HSW_FMT_R8_UNORM           ((v9x_u16)0x140u)

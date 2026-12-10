@@ -112,10 +112,12 @@ void v9x_d3d_hsw_border_floats(v9x_u32 colour, v9x_u32 out[4]);
  * docs\plans\32bpp-acceleration-and-3d.md) as B8G8R8A8_UNORM - the format
  * the Phase D and E scenes rendered on this chip - with alpha writes off,
  * so the X byte keeps what the clear wrote, as the Gen3 and software
- * engines do. 0 for any other layout, nothing written.
+ * engines do. With target_alpha (V9X_R3D_DRAW's: an A8R8G8B8 target,
+ * framebuffer alpha) XRGB8888 keeps its alpha writes. 0 for any other
+ * layout, nothing written.
  */
-int v9x_d3d_hsw_target(v9x_u32 r3d_format, v9x_u16 *format,
-                       v9x_u8 *write_disable);
+int v9x_d3d_hsw_target(v9x_u32 r3d_format, v9x_u32 target_alpha,
+                       v9x_u16 *format, v9x_u8 *write_disable);
 
 /*
  * A texture's pixel layout as the sampler's SURFACE_STATE format, whether
@@ -160,6 +162,23 @@ int v9x_d3d_hsw_signed_format(v9x_u32 flags, v9x_u32 fourcc, v9x_u32 bits,
                               v9x_u32 first, v9x_u32 second, v9x_u32 third,
                               v9x_u16 *format, int *has_alpha,
                               v9x_u32 *bytes);
+
+/*
+ * A luminance texture by its pixel format: Direct3D's L16 (81) by
+ * D3DFORMAT under DDPF_D3DFORMAT or DDPF_FOURCC, or DDPF_LUMINANCE with
+ * 16 bits, a mask of FFFFh and no alpha, as L16_UNORM (112h,
+ * xf86-video-intel's brw_defines.h), two bytes, no alpha: the sampler
+ * returns L, L, L, 1, Direct3D's L16. 3DMark03 makes 128-cubed L16
+ * volumes and stops at "Unable to create volume texture" without them
+ * (the R7 250, 2026-12-07). 0 for any other format, nothing written.
+ */
+#define V9X_D3D_HSW_DDPF_ALPHAPIXELS 0x00000001ul
+#define V9X_D3D_HSW_DDPF_LUMINANCE   0x00020000ul
+#define V9X_D3D_HSW_D3DFMT_L16     81ul
+int v9x_d3d_hsw_luminance_format(v9x_u32 flags, v9x_u32 fourcc,
+                                 v9x_u32 bits, v9x_u32 mask,
+                                 v9x_u16 *format, int *has_alpha,
+                                 v9x_u32 *bytes);
 
 /*
  * A DXT texture's pixel format (flags, FourCC) as the BC format the

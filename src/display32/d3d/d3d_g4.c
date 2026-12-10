@@ -684,7 +684,8 @@ static DWORD v9x_d3d_g4_map(const V9X_R3D_DRAW *draw, V9X_D3D_G4_STATE *state)
     state->write_disable = 0u;
     state->depth_prepass = 0;
 
-    if (!v9x_d3d_hsw_target(draw->target.format, &state->target_format,
+    /* No framebuffer alpha on Gen4 (its limits leave alpha_targets 0). */
+    if (!v9x_d3d_hsw_target(draw->target.format, 0ul, &state->target_format,
                             &state->write_disable)) {
         return V9X_D3D_G4_REFUSE_TARGET;
     }
@@ -1431,7 +1432,7 @@ int v9x_d3d_g4_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
      * the value is on (v9x_d3d_hsw_fill_z). */
     cell = v9x_d3d_depth_bytes_per_pixel(surface);
     if (!v9x_d3d_g4_depth_format(cell, &state.depth_format) ||
-        !v9x_d3d_hsw_target(V9X_R3D_FORMAT_RGB565, &state.target_format,
+        !v9x_d3d_hsw_target(V9X_R3D_FORMAT_RGB565, 0ul, &state.target_format,
                             &state.write_disable)) {
         return V9X_BLT_DECLINED;
     }

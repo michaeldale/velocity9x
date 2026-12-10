@@ -220,7 +220,14 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_hsw_limits = {
      * points, sprites and the TL depth cut, which the core draws (H5f6),
      * volumes (H5f5), two-sided stencil (H5f4); with every one drawn,
      * ps_3_0 (H5a-H5e3) and so PixelShaderVersion 3.0 (H5f7). */
-    V9X_D3D_DX9_PS30_LIST       /* dx9_features */
+    V9X_D3D_DX9_PS30_LIST,      /* dx9_features */
+    /* An A8R8G8B8 target keeps its alpha writes and DESTALPHA reads them
+     * (v9x_d3d_hsw_target, v9x_d3d_hsw_blend): framebuffer alpha, without
+     * which 3DMark03 runs no game test. */
+    1ul,                        /* alpha_targets */
+    /* L16 as L16_UNORM (v9x_d3d_hsw_luminance_format), 3DMark03's volume
+     * format. */
+    1ul                         /* luminance16 */
 };
 
 /*
@@ -948,7 +955,11 @@ static int v9x_d3d_hsw_texture_format_of(const V9X_DD_SURFACE_LCL *surface,
                                           pf->dwGBitMask, pf->dwBBitMask,
                                           format, has_alpha, &texel_bytes) &&
                !v9x_d3d_hsw_bc_format(pf->dwFlags, pf->dwFourCC, format,
-                                      has_alpha, &texel_bytes)) {
+                                      has_alpha, &texel_bytes) &&
+               !v9x_d3d_hsw_luminance_format(pf->dwFlags, pf->dwFourCC,
+                                             pf->dwRGBBitCount,
+                                             pf->dwRBitMask, format,
+                                             has_alpha, &texel_bytes)) {
         return 0;
     }
     if (bytes != 0) {
@@ -1675,10 +1686,10 @@ static DWORD v9x_d3d_hsw_map(const V9X_R3D_DRAW *draw,
                               &state->stencil_ref);
     state->stencil.enable = 0u;
 
-    /* 565, 1555, or XRGB8888 with its alpha writes off (target_disable,
-     * ORed into the blend state below). */
-    if (!v9x_d3d_hsw_target(draw->target.format, &state->target_format,
-                            &target_disable)) {
+    /* 565, 1555, or XRGB8888 with its alpha writes off unless it is an
+     * A8R8G8B8 target (target_disable, ORed into the blend state below). */
+    if (!v9x_d3d_hsw_target(draw->target.format, draw->target_alpha,
+                            &state->target_format, &target_disable)) {
         return V9X_D3D_HSW_REFUSE_TARGET;
     }
     if (draw->target.pitch == 0ul || draw->target.width == 0ul ||

@@ -273,15 +273,22 @@ static void test_target(void)
     v9x_u16 format = 0u;
     v9x_u8 disable = 0xffu;
 
-    CHECK(v9x_d3d_hsw_target(V9X_R3D_FORMAT_RGB565, &format, &disable));
+    CHECK(v9x_d3d_hsw_target(V9X_R3D_FORMAT_RGB565, 0ul, &format,
+                             &disable));
     CHECK(format == V9X_HSW_FMT_B5G6R5_UNORM && disable == 0u);
-    CHECK(v9x_d3d_hsw_target(V9X_R3D_FORMAT_XRGB1555, &format, &disable));
+    CHECK(v9x_d3d_hsw_target(V9X_R3D_FORMAT_XRGB1555, 0ul, &format,
+                             &disable));
     CHECK(format == V9X_HSW_FMT_B5G5R5A1_UNORM && disable == 0u);
-    CHECK(v9x_d3d_hsw_target(V9X_R3D_FORMAT_XRGB8888, &format, &disable));
+    CHECK(v9x_d3d_hsw_target(V9X_R3D_FORMAT_XRGB8888, 0ul, &format,
+                             &disable));
     CHECK(format == V9X_HSW_FMT_B8G8R8A8_UNORM && disable == 8u);
+    /* An A8R8G8B8 target (framebuffer alpha) keeps its alpha writes. */
+    CHECK(v9x_d3d_hsw_target(V9X_R3D_FORMAT_XRGB8888, 1ul, &format,
+                             &disable));
+    CHECK(format == V9X_HSW_FMT_B8G8R8A8_UNORM && disable == 0u);
     format = 0x1234u;
-    CHECK(!v9x_d3d_hsw_target(0ul, &format, &disable));
-    CHECK(!v9x_d3d_hsw_target(3ul, &format, &disable));
+    CHECK(!v9x_d3d_hsw_target(0ul, 0ul, &format, &disable));
+    CHECK(!v9x_d3d_hsw_target(3ul, 0ul, &format, &disable));
     CHECK(format == 0x1234u);
 }
 
@@ -382,6 +389,42 @@ static void test_signed_format(void)
     CHECK(!v9x_d3d_hsw_signed_format(V9X_D3D_HSW_DDPF_BUMPDUDV, 0ul, 32ul,
                                      0x001ful, 0x03e0ul, 0xfc00ul, &format,
                                      &alpha, &bytes));
+    CHECK(format == 0x1234u && alpha == -1 && bytes == 7ul);
+}
+
+/* L16 (81) by D3DFORMAT or FourCC, or by DDPF_LUMINANCE, 16 bits, mask
+ * FFFFh and no alpha, as L16_UNORM (112h), two bytes, no alpha; nothing
+ * else. 3DMark03's 128-cubed volumes are L16. */
+static void test_luminance_format(void)
+{
+    v9x_u16 format = 0x1234u;
+    int alpha = -1;
+    v9x_u32 bytes = 7ul;
+
+    CHECK(v9x_d3d_hsw_luminance_format(V9X_D3D_HSW_DDPF_D3DFORMAT, 81ul,
+                                       0ul, 0ul, &format, &alpha, &bytes));
+    CHECK(format == 0x112u && alpha == 0 && bytes == 2ul);
+    format = 0x1234u;
+    CHECK(v9x_d3d_hsw_luminance_format(V9X_D3D_HSW_DDPF_FOURCC, 81ul, 0ul,
+                                       0ul, &format, &alpha, &bytes));
+    CHECK(format == 0x112u);
+    format = 0x1234u;
+    CHECK(v9x_d3d_hsw_luminance_format(0x00020000ul, 0ul, 16ul, 0xfffful,
+                                       &format, &alpha, &bytes));
+    CHECK(format == 0x112u);
+
+    format = 0x1234u;
+    alpha = -1;
+    bytes = 7ul;
+    /* L8, A8L8 (alpha pixels), another D3DFORMAT, a plain RGB format. */
+    CHECK(!v9x_d3d_hsw_luminance_format(0x00020000ul, 0ul, 8ul, 0xfful,
+                                        &format, &alpha, &bytes));
+    CHECK(!v9x_d3d_hsw_luminance_format(0x00020001ul, 0ul, 16ul, 0xfful,
+                                        &format, &alpha, &bytes));
+    CHECK(!v9x_d3d_hsw_luminance_format(V9X_D3D_HSW_DDPF_D3DFORMAT, 50ul,
+                                        0ul, 0ul, &format, &alpha, &bytes));
+    CHECK(!v9x_d3d_hsw_luminance_format(0x40ul, 0ul, 16ul, 0xfffful,
+                                        &format, &alpha, &bytes));
     CHECK(format == 0x1234u && alpha == -1 && bytes == 7ul);
 }
 
@@ -566,12 +609,17 @@ static void test_blend(void)
     CHECK(v9x_d3d_hsw_blend(&draw, &b, constant));
     CHECK(b.src_factor == 0x13u && b.dst_factor == 0x03u);
 
-    /* Destination alpha reads as 1 on every target here. */
+    /* Destination alpha reads as 1 on a target without alpha, and as the
+     * target's own (DST_ALPHA 04h, INV_DST_ALPHA 14h) on an A8R8G8B8 one. */
     blend_draw(&draw, V9X_R3D_BLEND_DESTALPHA, V9X_R3D_BLEND_INVDESTALPHA,
                0ul);
     blend_zero(&b);
     CHECK(v9x_d3d_hsw_blend(&draw, &b, constant));
     CHECK(b.src_factor == 0x01u && b.dst_factor == 0x11u);
+    draw.target_alpha = 1ul;
+    blend_zero(&b);
+    CHECK(v9x_d3d_hsw_blend(&draw, &b, constant));
+    CHECK(b.src_factor == 0x04u && b.dst_factor == 0x14u);
 
     /* The factor and its inverse, with the D3DCOLOR in the constant as
      * red, green, blue, alpha floats. */
@@ -766,6 +814,7 @@ unsigned int v9x_run_d3d_hsw_map_tests(void)
     test_key_refused();
     test_texel_format();
     test_signed_format();
+    test_luminance_format();
     test_bc_format();
     test_unplaced();
     test_target();
