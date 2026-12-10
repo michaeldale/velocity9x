@@ -373,15 +373,10 @@ static void describe(struct v9x_hsw_ps20_desc *desc)
     }
 }
 
-/* The room check() builds into: the HAL's, or (for a kernel too large for
- * it, whose lowering is still held to the interpreter) LARGE_DWORDS. */
-#define LARGE_DWORDS 65536ul
-static v9x_u32 capacity = PROGRAM_DWORDS;
-
 /* Lower, run the eight pixels in the model and the interpreter, compare. */
 static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count)
 {
-    static v9x_u32 words[LARGE_DWORDS];
+    static v9x_u32 words[PROGRAM_DWORDS];
     static v9x_u32 block[V9X_HSW_PS20_CONST_DWORDS];
     static struct v9x_hsw_sim sim;
     struct v9x_hsw_ps20_desc desc;
@@ -399,7 +394,7 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count)
         return;
     }
     describe(&desc);
-    status = v9x_intel_hsw_ps20_build(words, capacity, &program, &desc,
+    status = v9x_intel_hsw_ps20_build(words, PROGRAM_DWORDS, &program, &desc,
                                       &used, &info);
     if (status != V9X_STATUS_OK || used == 0ul) {
         printf("FAIL %s: does not lower (status %u)\n", name,
@@ -1746,6 +1741,36 @@ static const v9x_u32 ps30_pull_flow[] = {
     END
 };
 
+/*
+ * What the source registers hold, kept across instructions (H5e3), and
+ * results in place. mov r0, v0 leaves v0.x-w in g94-g97. add r1, c32,
+ * c33 reads two pulled constants, so it copies them out, over v0.x and
+ * v0.y: the add after it must interpolate v0 again. dp3 reads v0.yzwx in
+ * operand slot 0: v0.y is in g95, operand slot 1's register, which the
+ * pln of v1.x then takes, so it must interpolate v0.y into g94. The last
+ * add reads r0.yzwx into r0: channel w reads x after x is written, so it
+ * cannot compute in place.
+ */
+#define YZWX 0x39u
+#define DP3  8u
+static const v9x_u32 ps30_keep_inputs[] = {
+    VER30,
+    DCL_IN(U_TEXCOORD, 0, 0),
+    DCL_IN(U_TEXCOORD, 1, 1),
+    INS(MOV, 2), G3DST(R, 0, 0xf), G3SRC(V, 0, XYZW),
+    ADDC(0), ADDC(1), ADDC(2), ADDC(3), ADDC(4), ADDC(5), ADDC(6),
+    ADDC(7), ADDC(8), ADDC(9), ADDC(10), ADDC(11), ADDC(12), ADDC(13),
+    ADDC(14), ADDC(15), ADDC(16), ADDC(17), ADDC(18), ADDC(19), ADDC(20),
+    ADDC(21), ADDC(22), ADDC(23), ADDC(24), ADDC(25), ADDC(26), ADDC(27),
+    ADDC(28), ADDC(29), ADDC(30), ADDC(31),
+    INS(ADD, 3), G3DST(R, 1, 0xf), G3SRC(C, 32, XYZW), G3SRC(C, 33, XYZW),
+    INS(ADD, 3), G3DST(R, 2, 0xf), G3SRC(V, 0, XYZW), G3SRC(R, 1, XYZW),
+    INS(DP3, 3), G3DST(R, 3, 0xf), G3SRC(V, 0, YZWX), G3SRC(V, 1, XYZW),
+    INS(ADD, 3), G3DST(R, 0, 0xf), G3SRC(R, 0, YZWX), G3SRC(R, 2, XYZW),
+    INS(ADD, 3), G3DST(OC, 0, 0xf), G3SRC(R, 0, XYZW), G3SRC(R, 3, XYZW),
+    END
+};
+
 static const v9x_u32 ps11_mov[] = {
     0xffff0101ul,
     1ul, DST(R, 0, 15, 0), SRC(V, 0, XYZW, 0),
@@ -2128,6 +2153,9 @@ unsigned int v9x_run_intel_hsw_ps20_tests(void)
         app_c[0][0] = kept;
         memset(app_i, 0, sizeof(app_i));
     }
+    CHECK_PS("V9XD9's hand ps_3_0 Sm3DerivVpos probe", d9_sm3_deriv_vpos_ps);
+    CHECK_PS("V9XD9's hand ps_3_0 Sm3DerivInput probe",
+             d9_sm3_deriv_input_ps);
 
     /* c32-c223 and r12-r31 (H5e1): constants packed into the push
      * block's slots, temporaries into g42-g89 by live range. */
@@ -2159,6 +2187,8 @@ unsigned int v9x_run_intel_hsw_ps20_tests(void)
     /* Constants past the push block's slots, pulled (H5e2). */
     CHECK_PS("hsw ps_3_0 pulled constants across a send, an if, a rep",
              ps30_pull_flow);
+    CHECK_PS("hsw ps_3_0 inputs kept, copied over, read from another slot; "
+             "a swizzled read of the destination", ps30_keep_inputs);
     /* fxc's Sm3Constants: every fifth of c0-c220, and c223. */
     CHECK_PS("hsw fxc ps_3_0 Sm3Constants", d9_sm3_constants_ps);
     {
@@ -2179,33 +2209,10 @@ unsigned int v9x_run_intel_hsw_ps20_tests(void)
         }
         printf("INFO hsw_ps20: fxc's Sm3Long lowers to %lu dwords\n",
                (unsigned long)largest);
-        {
-            /* Past the HAL's kernel area (H5e2): refused there, so the
-             * draw is not made; its lowering held to the interpreter in
-             * a larger room. */
-            static v9x_u32 words[PROGRAM_DWORDS];
-            struct v9x_hsw_ps20_desc desc;
-            struct v9x_hsw_ps20_info info;
-            V9X_SM_PROGRAM program;
-            v9x_u32 used = 0ul;
-
-            if (parse("hsw V9XD9's generated Sm3Long", long512, count,
-                      &program)) {
-                describe(&desc);
-                if (v9x_intel_hsw_ps20_build(words, PROGRAM_DWORDS, &program,
-                                             &desc, &used, &info) ==
-                    V9X_STATUS_OK) {
-                    printf("FAIL hsw V9XD9's generated Sm3Long fits the "
-                           "kernel area (%lu dwords)\n",
-                           (unsigned long)used);
-                    ++failures;
-                }
-            }
-        }
-        capacity = LARGE_DWORDS;
+        /* In the HAL's kernel area since H5e3 (46,484 dwords at H5e2, past
+         * it): check() builds into PROGRAM_DWORDS. */
         check("hsw V9XD9's generated ps_3_0 Sm3Long: 512 slots", long512,
               count);
-        capacity = PROGRAM_DWORDS;
         printf("INFO hsw_ps20: Sm3Long's 512 slots lower to %lu dwords "
                "(the kernel area holds %lu)\n", (unsigned long)largest,
                (unsigned long)PROGRAM_DWORDS);

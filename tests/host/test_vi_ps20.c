@@ -2460,6 +2460,11 @@ unsigned int v9x_run_vi_ps20_tests(void)
     CHECK_PS("V9XD9's hand ps_3_0 Sm3Constants smallest: mov oC0, c40",
              d9_sm3_c40_ps, TOLERANCE, 0ul);
     CHECK(last_info.table_dwords == V9X_VI_PS20_TABLE30_DWORDS);
+    /* Sm3LodDeriv's probes (the 4570's red, 2026-12-11). */
+    CHECK_PS("V9XD9's hand ps_3_0 Sm3DerivVpos probe", d9_sm3_deriv_vpos_ps,
+             TOLERANCE, 0ul);
+    CHECK_PS("V9XD9's hand ps_3_0 Sm3DerivInput probe",
+             d9_sm3_deriv_input_ps, TOLERANCE, 0ul);
     /* Sm3Limits: the claimed depths, 24 dynamic ifs and 4 loops of 13
      * (28561 iterations). */
     CHECK_PS("V9XD9's hand ps_3_0 Sm3Limits: 24 nested ifs, true",

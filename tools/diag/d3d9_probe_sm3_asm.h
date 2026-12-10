@@ -143,6 +143,60 @@ static void d9_sm3_long512_want(const float t[4], float want[4])
     }
 }
 
+/*
+ * Sm3LodDeriv's probes (2026-12-11): the row's red says only that one of
+ * its five derivative checks failed. These write the derivatives out,
+ * each scaled into [0, 1], so the pixel says which, and where in the
+ * subspan.
+ *
+ * d9_sm3_deriv_vpos_ps, wants (0.75, 0.75, 0.5):
+ *
+ *   def c1, 0.25, 0.5, 0, 1
+ *   dcl vPos.xy
+ *   dsx r0.x, vPos.x        1
+ *   dsy r0.y, vPos.y        1
+ *   dsx r0.z, vPos.y        0
+ *   mov r0.w, c1.w
+ *   mad oC0, r0, c1.x, c1.y
+ *
+ * d9_sm3_deriv_input_ps, with Sm3LodDeriv's vertex shader (TEXCOORD4 the
+ * position, 2 / 64 a pixel, down for y), wants (0.75, 0.25, 0.5):
+ *
+ *   def c1, 8, 0.5, 0, 1
+ *   dcl_texcoord4 v4.xy
+ *   dsx r0.x, v4.x          1 / 32
+ *   dsy r0.y, v4.y          -1 / 32
+ *   dsy r0.z, v4.x          0
+ *   mov r0.w, c1.w
+ *   mad oC0, r0, c1.x, c1.y
+ */
+#define D9_SM3_DERIV_TAIL \
+    0x02000001ul, 0x80080000ul, 0xa0ff0001ul, \
+    0x04000004ul, 0x800f0800ul, 0x80e40000ul, 0xa0000001ul, 0xa0550001ul, \
+    0x0000fffful
+
+static const DWORD d9_sm3_deriv_vpos_ps[] = {
+    0xffff0300ul,
+    0x05000051ul, 0xa00f0001ul,
+        0x3e800000ul, 0x3f000000ul, 0x00000000ul, 0x3f800000ul,
+    0x0200001ful, 0x80000000ul, 0x90031000ul,
+    0x0200005bul, 0x80010000ul, 0x90001000ul,
+    0x0200005cul, 0x80020000ul, 0x90551000ul,
+    0x0200005bul, 0x80040000ul, 0x90551000ul,
+    D9_SM3_DERIV_TAIL
+};
+
+static const DWORD d9_sm3_deriv_input_ps[] = {
+    0xffff0300ul,
+    0x05000051ul, 0xa00f0001ul,
+        0x41000000ul, 0x3f000000ul, 0x00000000ul, 0x3f800000ul,
+    0x0200001ful, 0x80040005ul, 0x90030004ul,
+    0x0200005bul, 0x80010000ul, 0x90000004ul,
+    0x0200005cul, 0x80020000ul, 0x90550004ul,
+    0x0200005cul, 0x80040000ul, 0x90000004ul,
+    D9_SM3_DERIV_TAIL
+};
+
 /* Sm3Constants' smallest case: ps_3_0, mov oC0, c40 (a high constant
  * alone, which the application sets green). */
 static const DWORD d9_sm3_c40_ps[] = {

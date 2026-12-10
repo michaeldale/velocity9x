@@ -611,6 +611,10 @@ static void d9_vertex(D9_VERTEX *v, float x, float y, DWORD colour)
     v->colour = colour;
 }
 
+/* The red, green and blue widths of the format d9_read last read, for
+ * d9_channel_near. */
+static DWORD d9_read_bits[3] = { 8ul, 8ul, 8ul };
+
 /*
  * The back buffer's pixels at (x[i], y[i]) for count points, as
  * A8R8G8B8 into argb. 0 when the buffer cannot be read or its format is
@@ -649,6 +653,14 @@ static int d9_read(D9_OBJECT *device, const char *prefix, DWORD count,
     if (hr != 0 || locked.bits == 0) {
         d9_release(surface);
         return 0;
+    }
+    d9_read_bits[0] = 8ul;
+    d9_read_bits[1] = 8ul;
+    d9_read_bits[2] = 8ul;
+    if (desc.format == D9_FMT_R5G6B5 || desc.format == D9_FMT_X1R5G5B5) {
+        d9_read_bits[0] = 5ul;
+        d9_read_bits[1] = desc.format == D9_FMT_R5G6B5 ? 6ul : 5ul;
+        d9_read_bits[2] = 5ul;
     }
     for (i = 0ul; i < count; ++i) {
         int k;
@@ -1454,7 +1466,7 @@ static int d9_sm3_constants(D9_OBJECT *device)
     return pass;
 }
 
-static int d9_channel_near(DWORD x, float want);
+static int d9_channel_near(DWORD x, float want, DWORD channel);
 
 /*
  * Long ps_3_0 programs (the 512-slot storage before the PS 3.0 claim),
@@ -1557,9 +1569,9 @@ static int d9_sm3_long(D9_OBJECT *device)
         device, 0u, table, 224u);
     if (d9_sm3_quad(device, vs, ps, "Sm3Long512", 1ul, argb)) {
         d9_hx("Sm3Long512Pixel", argb[0]);
-        if (!d9_channel_near((argb[0] >> 16) & 0xfful, want[0]) ||
-            !d9_channel_near((argb[0] >> 8) & 0xfful, want[1]) ||
-            !d9_channel_near(argb[0] & 0xfful, want[2])) {
+        if (!d9_channel_near((argb[0] >> 16) & 0xfful, want[0], 0ul) ||
+            !d9_channel_near((argb[0] >> 8) & 0xfful, want[1], 1ul) ||
+            !d9_channel_near(argb[0] & 0xfful, want[2], 2ul)) {
             pass = 0;
         }
     } else {
@@ -1571,13 +1583,27 @@ static int d9_sm3_long(D9_OBJECT *device)
     return pass;
 }
 
-/* x within two steps of 8 bits of want, want on [0, 1]. */
-static int d9_channel_near(DWORD x, float want)
+/*
+ * x, d9_pixel's 8-bit form of channel (0 red, 1 green, 2 blue) of the
+ * buffer d9_read last read, within 0.01 of want on [0, 1], or within one
+ * of the channel's own steps where that is wider. At R5G6B5 a step is
+ * 1/31 or 1/63: the 4570 wrote Sm3Temps' colour rounded to the nearest
+ * level (R 25.70 to 26, B 19.50 to 20, 2026-12-11), which a fixed 0.01
+ * failed. The level is read back from x's top bits, not x / 255: d9_pixel
+ * shifts, so level 26 of 31 reads D0h, 0.816, not 0.839.
+ */
+static int d9_channel_near(DWORD x, float want, DWORD channel)
 {
-    float got = (float)x / 255.0f;
+    DWORD bits = d9_read_bits[channel];
+    float top = (float)((1ul << bits) - 1ul);
+    float got = (float)(x >> (8ul - bits)) / top;
+    float limit = 1.0f / top;
     float d = got - want;
 
-    return d < 0.01f && d > -0.01f;
+    if (limit < 0.01f) {
+        limit = 0.01f;
+    }
+    return d <= limit && d >= -limit;
 }
 
 /*
@@ -1585,7 +1611,7 @@ static int d9_channel_near(DWORD x, float want)
  * d3d9_probe_sm3_asm.h's hand-assembled chain r11-r31 from TEXCOORD0
  * (sm3_vs_outputs.fx's vs_3_0, which writes (1, -0.5, 0, 3.5) there).
  * The colour is worked out here the same way and the pixel held to it
- * within two 8-bit steps. A program past r11 allocates more VGPRs than
+ * by d9_channel_near. A program past r11 allocates more VGPRs than
  * the others (vi_ps20.h), which this checks the card takes. 1 when
  * right, or skipped.
  */
@@ -1646,9 +1672,9 @@ static int d9_sm3_temps(D9_OBJECT *device)
         d9_hx("Sm3TempsPixel", argb[0]);
         /* Red, green and blue: the back buffer is X8R8G8B8, whose
          * fourth byte reads FFh whatever w was. */
-        pass = d9_channel_near((argb[0] >> 16) & 0xfful, want[0]) &&
-               d9_channel_near((argb[0] >> 8) & 0xfful, want[1]) &&
-               d9_channel_near(argb[0] & 0xfful, want[2]);
+        pass = d9_channel_near((argb[0] >> 16) & 0xfful, want[0], 0ul) &&
+               d9_channel_near((argb[0] >> 8) & 0xfful, want[1], 1ul) &&
+               d9_channel_near(argb[0] & 0xfful, want[2], 2ul);
     } else {
         d9_line("Sm3Temps", "FORMAT");
     }
@@ -1775,6 +1801,61 @@ static D9_OBJECT *d9_levels_texture(D9_OBJECT *device)
 }
 
 /*
+ * One of Sm3LodDeriv's derivative probes (d9_sm3_deriv_*_ps), with the
+ * row's declaration and vertex shader still set: the quad drawn over
+ * cyan, then the eight pixels one SIMD8 dispatch shades (two 2x2
+ * subspans, x 16-19, y 16-17) logged and held to want. Logs key PASS or
+ * FAIL; the row's result does not depend on it.
+ */
+static void d9_sm3_deriv_probe(D9_OBJECT *device, const DWORD *tokens,
+                               const float *quad, const char *key,
+                               const float want[3])
+{
+    static const UINT x[8] = { 16u, 17u, 16u, 17u, 18u, 19u, 18u, 19u };
+    static const UINT y[8] = { 16u, 16u, 17u, 17u, 16u, 16u, 17u, 17u };
+    D9_OBJECT *ps = 0;
+    DWORD argb[8];
+    char line[40];
+    HRESULT hr;
+    DWORD i;
+    int pass = 0;
+
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, tokens, &ps);
+    wsprintfA(line, "%sPsCreateHr", key);
+    d9_hx(line, (DWORD)hr);
+    if (ps == 0) {
+        d9_line(key, "NO-SHADER");
+        return;
+    }
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, ps);
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_CYAN, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    hr = ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 2u, quad, 3u * sizeof(float));
+    wsprintfA(line, "%sDrawHr", key);
+    d9_hx(line, (DWORD)hr);
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    if (d9_read(device, key, 8ul, x, y, argb)) {
+        pass = 1;
+        for (i = 0ul; i < 8ul; ++i) {
+            wsprintfA(line, "%sPixel%lu_%lu", key, (unsigned long)x[i],
+                      (unsigned long)y[i]);
+            d9_hx(line, argb[i]);
+            if (!d9_channel_near((argb[i] >> 16) & 0xfful, want[0], 0ul) ||
+                !d9_channel_near((argb[i] >> 8) & 0xfful, want[1], 1ul) ||
+                !d9_channel_near(argb[i] & 0xfful, want[2], 2ul)) {
+                pass = 0;
+            }
+        }
+    }
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    d9_release(ps);
+    d9_line(key, pass ? "PASS" : "FAIL");
+}
+
+/*
  * Pixel shader 3.0's derivatives, explicit levels and v#[aL] (slice 5d),
  * where the HAL reports PS 3.0: tools\diag\sm3-effects\
  * sm3_lod_deriv_hlsl.fx's pair as fxc compiled it, c0 = 64 (the target),
@@ -1803,6 +1884,8 @@ static int d9_sm3_lod_deriv(D9_OBJECT *device)
     };
     static const UINT x[4] = { 16u, 48u, 16u, 48u };
     static const UINT y[4] = { 16u, 16u, 48u, 48u };
+    static const float deriv_vpos_want[3] = { 0.75f, 0.75f, 0.5f };
+    static const float deriv_input_want[3] = { 0.75f, 0.25f, 0.5f };
     D9_OBJECT *decl = 0;
     D9_OBJECT *vs = 0;
     D9_OBJECT *ps = 0;
@@ -1900,6 +1983,12 @@ static int d9_sm3_lod_deriv(D9_OBJECT *device)
         d9_line("Sm3LodDeriv", "FORMAT");
     }
 
+    /* The derivatives written out (the 4570 drew red, 2026-12-10). */
+    d9_sm3_deriv_probe(device, d9_sm3_deriv_vpos_ps, quad, "Sm3DerivVpos",
+                       deriv_vpos_want);
+    d9_sm3_deriv_probe(device, d9_sm3_deriv_input_ps, quad, "Sm3DerivInput",
+                       deriv_input_want);
+
     ((d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE])(
         device, 0ul, D9_SAMP_MIPFILTER, D9_TEXF_NONE);
     ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0ul, 0);
@@ -1947,8 +2036,11 @@ static int d9_sm3_vpos_vface(D9_OBJECT *device)
          0.0f,  1.0f, 0.5f,   0.0f, -1.0f, 0.5f,   1.0f,  1.0f, 0.5f,
          1.0f,  1.0f, 0.5f,   0.0f, -1.0f, 0.5f,   1.0f, -1.0f, 0.5f
     };
-    static const UINT x[8] = { 8u, 24u, 8u, 24u, 40u, 56u, 40u, 56u };
-    static const UINT y[8] = { 16u, 16u, 48u, 48u, 16u, 16u, 48u, 48u };
+    /* Each of a 2x2 subspan's four places on both sides: with only the
+     * upper-left read, the 4570's swapped x and y offsets passed
+     * (2026-12-11). */
+    static const UINT x[8] = { 8u, 25u, 8u, 25u, 40u, 57u, 41u, 56u };
+    static const UINT y[8] = { 16u, 16u, 49u, 49u, 16u, 17u, 49u, 48u };
     D9_OBJECT *decl = 0;
     D9_OBJECT *vs = 0;
     D9_OBJECT *ps = 0;

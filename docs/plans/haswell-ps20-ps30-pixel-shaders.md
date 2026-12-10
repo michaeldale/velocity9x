@@ -197,6 +197,17 @@ with `reset`). A decision record a step, and a commit on main.
   - Next: H5e3, the three failing rows: a probe for Sm3LodDeriv's
     derivatives and for Sm3Temps' temporaries, then kernel size
     (inputs kept, results in place, Align16 mad, or a larger area).
+- 2026-12-11: H5e3 done.
+  [`2026-12-11-haswell-ps30-probes-vpos-and-density.md`](../decisions/2026-12-11-haswell-ps30-probes-vpos-and-density.md).
+  - Sm3Temps was right all along: the row's ±0.01 was narrower than an
+    R5G6B5 step. The row now allows one step of the channel.
+  - Sm3LodDeriv: vPos's x and y offsets were swapped within each
+    subspan, from a V immediate into a D destination; into UW, as
+    Mesa's, it passes, and with it v0[aL], texldl and texldd on the card.
+  - Kernels: results in place, pulled constants read where loaded,
+    inputs kept across instructions, the three-source mad. The 512-slot
+    program fits (11,724 of 16,352 dwords).
+  - Next: H5f.
 
 ## Not in this plan
 

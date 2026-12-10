@@ -345,6 +345,75 @@ static void v9x_hsw_sim_send(struct v9x_hsw_sim *sim,
     }
 }
 
+/*
+ * A three-source operand's float for channel c (Vol 7 "3-src", Align16):
+ * the dword at subnr for every channel under RepCtrl, else channel c's
+ * vec4 half of the register (four dwords a half) through the swizzle;
+ * then its abs and negate.
+ */
+static float v9x_hsw_sim_source3(struct v9x_hsw_sim *sim,
+                                 const struct v9x_hsw_eu_operand *op,
+                                 v9x_u32 c)
+{
+    v9x_u32 element = op->subnr / 4u;
+    float value;
+
+    if (!op->rep) {
+        element += (c >> 2) * 4u + ((op->chan >> (2u * (c & 3u))) & 3u);
+    }
+    value = v9x_hsw_sim_float(*v9x_hsw_sim_element(sim, op->nr, element));
+    if ((op->mod & V9X_HSW_EU_MOD_ABS) != 0u) {
+        value = (float)fabs((double)value);
+    }
+    if ((op->mod & V9X_HSW_EU_MOD_NEG) != 0u) {
+        value = -value;
+    }
+    return value;
+}
+
+/* mad: src0 + src1 src2, the three-source form, floats only (H5e3). Every
+ * source is read before any channel is written. */
+static void v9x_hsw_sim_mad(struct v9x_hsw_sim *sim,
+                            const struct v9x_hsw_eu_inst *inst)
+{
+    v9x_u32 channels = 1u << inst->exec_size;
+    v9x_u32 results[16];
+    int writes[16];
+    v9x_u32 c;
+
+    if (!inst->align16 || channels > 16u ||
+        inst->dst.type != V9X_HSW_EU_TYPE3_F ||
+        inst->src0.type != V9X_HSW_EU_TYPE3_F) {
+        sim->error = 1;
+        return;
+    }
+    for (c = 0u; c < channels; ++c) {
+        float r = v9x_hsw_sim_source3(sim, &inst->src0, c) +
+                  v9x_hsw_sim_source3(sim, &inst->src1, c) *
+                      v9x_hsw_sim_source3(sim, &inst->src2, c);
+
+        writes[c] = inst->mask_disable || ((sim->mask >> c) & 1u) != 0u;
+        if (writes[c] && inst->pred_ctrl != 0u) {
+            writes[c] = v9x_hsw_sim_flag(sim, inst, c) ^ inst->pred_inv;
+        }
+        if (inst->saturate) {
+            r = v9x_hsw_sim_saturate(r);
+        }
+        results[c] = v9x_hsw_sim_bits(r);
+    }
+    for (c = 0u; c < channels; ++c) {
+        v9x_u32 *dst;
+
+        if (!writes[c]) {
+            continue;
+        }
+        dst = v9x_hsw_sim_dest(sim, inst, c);
+        if (dst != 0) {
+            *dst = results[c];
+        }
+    }
+}
+
 /* One instruction. */
 static void v9x_hsw_sim_step(struct v9x_hsw_sim *sim,
                              const struct v9x_hsw_eu_inst *inst)
@@ -361,7 +430,25 @@ static void v9x_hsw_sim_step(struct v9x_hsw_sim *sim,
         v9x_hsw_sim_send(sim, inst);
         return;
     }
+    if (inst->opcode == V9X_HSW_EU_OP_MAD) {
+        v9x_hsw_sim_mad(sim, inst);
+        return;
+    }
     if (channels > 16u) {
+        sim->error = 1;
+        return;
+    }
+    /*
+     * A V immediate only into a word destination, Mesa's form for the
+     * pixel X/Y. Into a D destination the 4570 gave each subspan's pixels
+     * x the offsets (0, 0, 1, 1) and y (0, 1, 0, 1) (Sm3DerivVpos, boot
+     * 457, 2026-12-11), where this model had read the nibbles in order.
+     * What the hardware does there is not known, so the model refuses it.
+     */
+    if (inst->src1.file == V9X_HSW_EU_FILE_IMM &&
+        inst->src1.type == V9X_HSW_EU_TYPE_IMM_V &&
+        inst->dst.type != V9X_HSW_EU_TYPE_UW &&
+        inst->dst.type != V9X_HSW_EU_TYPE_W) {
         sim->error = 1;
         return;
     }
@@ -499,6 +586,23 @@ static void v9x_hsw_sim_step(struct v9x_hsw_sim *sim,
         v9x_u32 *dst;
 
         if (!writes[c]) {
+            continue;
+        }
+        /* A word destination (vPos's add): the low 16 bits into its
+         * element, the rest of the dword kept. Align1 only. */
+        if (v9x_hsw_sim_size(inst->dst.type) == 2u &&
+            inst->dst.file == V9X_HSW_EU_FILE_GRF) {
+            v9x_u32 byte = inst->dst.subnr +
+                           c * v9x_hsw_sim_hstride(inst->dst.hstride) * 2u;
+            v9x_u32 shift = 8u * (byte % 4u);
+
+            if (inst->align16 || shift > 16u) {
+                sim->error = 1;
+                return;
+            }
+            dst = v9x_hsw_sim_element(sim, inst->dst.nr, byte / 4u);
+            *dst = (*dst & ~(0xfffful << shift)) |
+                   ((results[c] & 0xfffful) << shift);
             continue;
         }
         dst = v9x_hsw_sim_dest(sim, inst, c);

@@ -6,7 +6,10 @@
  * model. The emission follows hsw_ps11.c: SIMD8 Align1 float, one
  * register a channel, each instruction computed into result registers
  * and then written under its mask, so a source that names the
- * destination reads the value from before.
+ * destination reads the value from before. At 2.0 and 3.0 an instruction
+ * that reads no register of its destination computes there instead, and
+ * a mad whose operands are all registers is the EU's three-source mad
+ * (H5e3, v9x_hsw_ps20_in_place, v9x_hsw_ps20_mad).
  *
  * Register map (the push block g4-g19 and eleven attributes' setup
  * g20-g41 below it):
@@ -28,7 +31,9 @@
  *
  * Inputs are interpolated where they are read, not up front: ten
  * attributes of four components would take forty registers the
- * temporaries need (each pln is one instruction).
+ * temporaries need (each pln is one instruction). At 2.0 and 3.0 an input
+ * left in g94-g97 is read there again until a send or flow instruction
+ * (H5e3, v9x_hsw_ps20_input).
  */
 #include "velocity9x/intel_hsw_eu.h"
 #include "velocity9x/intel_hsw_ps20.h"
@@ -168,6 +173,26 @@ typedef struct v9x_hsw_ps20_gen {
      * ld (NoMask) fills them for every channel, and a send, a flow
      * instruction or a loop's top forgets it. */
     v9x_u32 pulled_k;
+    /*
+     * H5e3, denser kernels (2.0 and 3.0; 1.x keeps the plain form):
+     * - result: where the instruction being lowered computes its channels,
+     *   G_RESULT, or its destination when nothing it reads is that
+     *   register (v9x_hsw_ps20_in_place);
+     * - src_key: what each source register g94-g97 holds, an input's
+     *   attribute and lane plus one, or 0; forgotten where pulled_k is;
+     * - claims: how many of the current channel's operands hold each
+     *   source register, when rotate lets an operand take any register
+     *   no other holds (the arithmetic loop, every operand one channel's);
+     * - direct: a pulled constant read in the answer registers, not
+     *   copied out, when the instruction reads no other;
+     * - pull_zero: the ld payload's lod and v hold 0.
+     */
+    v9x_u8 result;
+    v9x_u32 src_key[4];
+    v9x_u32 claims[4];
+    int rotate;
+    int direct;
+    int pull_zero;
     v9x_u8 v_attr[V9X_HSW_PS30_INPUTS]; /* v# to setup attribute, or */
                             /* V9X_HSW_PS30_NO_ATTR                      */
     /* H5b: the i# and b# the kernel is built for (the application's, the
@@ -363,6 +388,56 @@ static void v9x_hsw_ps20_mul(V9X_HSW_PS20_GEN *g, v9x_u8 dst,
     v9x_hsw_ps20_op2(g, V9X_HSW_EU_OP_MUL, 0u, dst, a, b);
 }
 
+/*
+ * An operand as the three-source form takes it (Vol 7 "3-src", Align16,
+ * GRF only): a whole register, its eight dwords one a channel (Align16
+ * SIMD8 reads a register as two vec4s, so swizzle xyzw gives channel n
+ * dword n), or one dword replicated (RepCtrl). 0 for anything else, an
+ * immediate above all.
+ */
+static int v9x_hsw_ps20_three(V9X_HSW_PS20_OP op, V9X_HSW_PS20_OP *out)
+{
+    if (op.file != V9X_HSW_EU_FILE_GRF || op.type != V9X_HSW_EU_TYPE_F) {
+        return 0;
+    }
+    *out = op;
+    out->type = V9X_HSW_EU_TYPE3_F;
+    out->chan = V9X_HSW_EU_SWIZZLE_XYZW;
+    if (op.vstride == V9X_HSW_EU_VSTRIDE_0 && op.width == V9X_HSW_EU_WIDTH_1 &&
+        op.hstride == V9X_HSW_EU_HSTRIDE_0 && (op.subnr & 3u) == 0u) {
+        out->rep = 1u;
+        return 1;
+    }
+    out->rep = 0u;
+    return op.vstride == V9X_HSW_EU_VSTRIDE_8 && op.subnr == 0u;
+}
+
+/*
+ * dst = add + x y in one instruction, the EU's mad (H5e3), when all three
+ * operands take the three-source form; 0, nothing emitted, when one does
+ * not. The addend is src0: mad computes src0 + src1 src2 (recalled from
+ * Mesa, whose ffma passes its addend first; the 4570 checks it through
+ * every 2.0 and 3.0 row with a mad).
+ */
+static int v9x_hsw_ps20_mad(V9X_HSW_PS20_GEN *g, v9x_u8 dst,
+                            V9X_HSW_PS20_OP add, V9X_HSW_PS20_OP x,
+                            V9X_HSW_PS20_OP y)
+{
+    struct v9x_hsw_eu_inst inst;
+
+    v9x_hsw_ps20_inst(&inst, V9X_HSW_EU_OP_MAD, dst);
+    if (!v9x_hsw_ps20_three(add, &inst.src0) ||
+        !v9x_hsw_ps20_three(x, &inst.src1) ||
+        !v9x_hsw_ps20_three(y, &inst.src2)) {
+        return 0;
+    }
+    inst.align16 = 1u;
+    inst.dst.type = V9X_HSW_EU_TYPE3_F;
+    inst.dst.chan = 0xfu;
+    v9x_hsw_ps20_emit(g, &inst);
+    return 1;
+}
+
 /* sel.ge (max) or sel.l (min): src0 where the condition holds, so max
  * keeps a on a tie and min b, as the interpreter's a >= b and a < b. */
 static void v9x_hsw_ps20_sel(V9X_HSW_PS20_GEN *g, v9x_u8 cond, v9x_u8 dst,
@@ -485,7 +560,9 @@ static void v9x_hsw_ps20_pull(V9X_HSW_PS20_GEN *g, v9x_u32 k)
     if (g->pulled_k == k) {
         return;
     }
-    for (n = 0ul; n < 3ul; ++n) {
+    /* lod and v stay 0 from the last pull until something forgets them
+     * (H5e3). */
+    for (n = 0ul; n < (g->pull_zero ? 1ul : 3ul); ++n) {
         v9x_hsw_ps20_inst(&inst, V9X_HSW_EU_OP_MOV,
                           (v9x_u8)(V9X_HSW_PS20_G_PAYLOAD + n));
         inst.mask_disable = 1u;
@@ -512,7 +589,51 @@ static void v9x_hsw_ps20_pull(V9X_HSW_PS20_GEN *g, v9x_u32 k)
     inst.src0.type = V9X_HSW_EU_TYPE_UD;
     v9x_hsw_ps20_emit(g, &inst);
     g->pulled_k = k;
+    g->pull_zero = 1;
     g->info.pulled = 1ul;
+}
+
+/* What the answer and source registers hold, and the pull payload's
+ * zeros, forgotten: at a send, a flow instruction, a loop's top, a
+ * lookup's start (texldd builds its payload in g94-g99), and the build's
+ * start. */
+static void v9x_hsw_ps20_forget(V9X_HSW_PS20_GEN *g)
+{
+    v9x_u32 r;
+
+    g->pulled_k = V9X_HSW_PS30_NONE;
+    g->pull_zero = 0;
+    for (r = 0ul; r < 4ul; ++r) {
+        g->src_key[r] = 0ul;
+    }
+}
+
+/*
+ * The source register operand `slot` computes into (H5e3). Outside the
+ * arithmetic loop, g94 + slot, as before. In it (rotate), g94 + slot if
+ * no other operand of the channel holds it, else the first none does:
+ * at most three operands hold one each, so one of four is free. Its key
+ * is cleared and it is claimed; the caller records a key after a pln.
+ */
+static v9x_u8 v9x_hsw_ps20_fresh(V9X_HSW_PS20_GEN *g, v9x_u32 slot)
+{
+    v9x_u32 r = slot;
+
+    if (g->rotate) {
+        if (slot >= 4ul || g->claims[slot] != 0ul) {
+            for (r = 0ul; r < 4ul && g->claims[r] != 0ul; ++r) {
+            }
+            if (r == 4ul) {
+                g->failed = 1;
+                r = 0ul;
+            }
+        }
+        ++g->claims[r];
+    }
+    if (r < 4ul) {
+        g->src_key[r] = 0ul;
+    }
+    return (v9x_u8)(V9X_HSW_PS20_G_SOURCE + r);
 }
 
 /*
@@ -578,12 +699,49 @@ static void v9x_hsw_ps20_indexed(V9X_HSW_PS20_GEN *g, v9x_u8 dst,
  * negations). _dz and _dw belong to 1.4's texld and texcrd alone and are
  * applied there.
  */
+/*
+ * Attribute a's lane interpolated for operand `slot` (H5e3): the source
+ * register already holding it if there is one this operand may read (in
+ * the arithmetic loop any; elsewhere only g94 + slot, which the operand
+ * owns), else a pln into a fresh one, which then holds it. In the loop
+ * an input prefers the register of its lane, so v0.x-w stay in g94-g97
+ * from one instruction to the next. Not at 1.x, whose texture steps
+ * write the source registers themselves.
+ */
+static V9X_HSW_PS20_OP v9x_hsw_ps20_input(V9X_HSW_PS20_GEN *g, v9x_u32 a,
+                                          v9x_u32 lane, v9x_u32 slot,
+                                          v9x_u8 *temp)
+{
+    v9x_u32 key = ((a << 2) | lane) + 1ul;
+    v9x_u32 r;
+
+    if (!g->ps1x) {
+        for (r = 0ul; r < 4ul; ++r) {
+            if (g->src_key[r] == key && (g->rotate || r == slot)) {
+                if (g->rotate) {
+                    ++g->claims[r];
+                }
+                *temp = (v9x_u8)(V9X_HSW_PS20_G_SOURCE + r);
+                return v9x_hsw_ps20_reg(*temp);
+            }
+        }
+    }
+    *temp = v9x_hsw_ps20_fresh(g, g->rotate ? lane : slot);
+    v9x_hsw_ps20_pln(g, *temp, a, lane);
+    r = (v9x_u32)(*temp - V9X_HSW_PS20_G_SOURCE);
+    if (!g->ps1x && r < 4ul) {
+        g->src_key[r] = key;
+    }
+    return v9x_hsw_ps20_reg(*temp);
+}
+
 static V9X_HSW_PS20_OP v9x_hsw_ps20_source(V9X_HSW_PS20_GEN *g,
                                            const V9X_SM_REG *src, v9x_u32 c,
                                            v9x_u32 slot)
 {
     v9x_u32 lane = ((v9x_u32)src->swizzle >> (2ul * c)) & 3ul;
-    v9x_u8 temp = (v9x_u8)(V9X_HSW_PS20_G_SOURCE + slot);
+    v9x_u8 temp = 0u;   /* the source register base is in, if it is */
+    v9x_u8 into;
     V9X_HSW_PS20_OP base;
 
     switch (src->file) {
@@ -593,16 +751,16 @@ static V9X_HSW_PS20_OP v9x_hsw_ps20_source(V9X_HSW_PS20_GEN *g,
         break;
     case V9X_SM_FILE_INPUT:
         if (src->rel != 0u) {
+            temp = v9x_hsw_ps20_fresh(g, slot);
             v9x_hsw_ps20_indexed(g, temp, src, lane);
             base = v9x_hsw_ps20_reg(temp);
             break;
         }
         /* ps_3_0 (H5a): v# is the attribute its dcl's semantic names. */
-        v9x_hsw_ps20_pln(g, temp,
-                         g->ps30 ? (v9x_u32)g->v_attr[src->index]
-                                 : (v9x_u32)src->index,
-                         lane);
-        base = v9x_hsw_ps20_reg(temp);
+        base = v9x_hsw_ps20_input(g,
+                                  g->ps30 ? (v9x_u32)g->v_attr[src->index]
+                                          : (v9x_u32)src->index,
+                                  lane, slot, &temp);
         break;
     case V9X_SM_FILE_TEXTURE:
         if (g->ps1x && !g->ps14) {
@@ -610,9 +768,8 @@ static V9X_HSW_PS20_OP v9x_hsw_ps20_source(V9X_HSW_PS20_GEN *g,
                 (v9x_u8)(V9X_HSW_PS20_G_TR + 4ul * src->index + lane));
             break;
         }
-        v9x_hsw_ps20_pln(g, temp, V9X_HSW_PS20_ATTR_TEXCOORD + src->index,
-                         lane);
-        base = v9x_hsw_ps20_reg(temp);
+        base = v9x_hsw_ps20_input(g, V9X_HSW_PS20_ATTR_TEXCOORD + src->index,
+                                  lane, slot, &temp);
         break;
     /* ps_3_0's vPos (x, y; z and w read 0, the interpreter's) and vFace
      * (every component), made at the start (H5c). */
@@ -635,10 +792,14 @@ static V9X_HSW_PS20_OP v9x_hsw_ps20_source(V9X_HSW_PS20_GEN *g,
 
         if (at == V9X_HSW_PS30_NO_SLOT) {
             v9x_hsw_ps20_pull(g, k);
-            v9x_hsw_ps20_mov(g, temp,
-                             v9x_hsw_ps20_reg(
-                                 (v9x_u8)(V9X_HSW_PS20_G_ANSWER + lane)),
-                             0u);
+            base = v9x_hsw_ps20_reg((v9x_u8)(V9X_HSW_PS20_G_ANSWER + lane));
+            /* Read where the ld put it when the instruction pulls no other
+             * constant (H5e3); else copied out before the next pull. */
+            if (g->direct) {
+                break;
+            }
+            temp = v9x_hsw_ps20_fresh(g, slot);
+            v9x_hsw_ps20_mov(g, temp, base, 0u);
             base = v9x_hsw_ps20_reg(temp);
             break;
         }
@@ -655,36 +816,63 @@ static V9X_HSW_PS20_OP v9x_hsw_ps20_source(V9X_HSW_PS20_GEN *g,
     case V9X_SM_SRC_ABSNEG:
         return v9x_hsw_ps20_neg(v9x_hsw_ps20_abs(base));
     case V9X_SM_SRC_BIAS:
-        v9x_hsw_ps20_add(g, temp, base, v9x_hsw_ps20_imm(-0.5f));
-        break;
     case V9X_SM_SRC_BIASNEG:
-        v9x_hsw_ps20_add(g, temp, v9x_hsw_ps20_neg(base),
-                         v9x_hsw_ps20_imm(0.5f));
-        break;
     case V9X_SM_SRC_SIGN:
-        v9x_hsw_ps20_mul(g, temp, base, v9x_hsw_ps20_imm(2.0f));
-        v9x_hsw_ps20_add(g, temp, v9x_hsw_ps20_reg(temp),
-                         v9x_hsw_ps20_imm(-1.0f));
-        break;
     case V9X_SM_SRC_SIGNNEG:
-        v9x_hsw_ps20_mul(g, temp, base, v9x_hsw_ps20_imm(-2.0f));
-        v9x_hsw_ps20_add(g, temp, v9x_hsw_ps20_reg(temp),
-                         v9x_hsw_ps20_imm(1.0f));
-        break;
     case V9X_SM_SRC_COMP:
-        v9x_hsw_ps20_add(g, temp, v9x_hsw_ps20_neg(base),
-                         v9x_hsw_ps20_imm(1.0f));
-        break;
     case V9X_SM_SRC_X2:
-        v9x_hsw_ps20_mul(g, temp, base, v9x_hsw_ps20_imm(2.0f));
-        break;
     case V9X_SM_SRC_X2NEG:
-        v9x_hsw_ps20_mul(g, temp, base, v9x_hsw_ps20_imm(-2.0f));
         break;
     default:
         return base;
     }
-    return v9x_hsw_ps20_reg(temp);
+
+    /* A 1.x modifier is computed into a source register: the one base is
+     * in when this operand alone holds it (its key goes, as it no longer
+     * holds the input), else a fresh one, this operand's hold on base let
+     * go. */
+    if (temp != 0u &&
+        (!g->rotate || g->claims[temp - V9X_HSW_PS20_G_SOURCE] == 1ul)) {
+        into = temp;
+        if ((v9x_u32)(temp - V9X_HSW_PS20_G_SOURCE) < 4ul) {
+            g->src_key[temp - V9X_HSW_PS20_G_SOURCE] = 0ul;
+        }
+    } else {
+        into = v9x_hsw_ps20_fresh(g, slot);
+        if (temp != 0u && g->rotate) {
+            --g->claims[temp - V9X_HSW_PS20_G_SOURCE];
+        }
+    }
+    switch (src->mod) {
+    case V9X_SM_SRC_BIAS:
+        v9x_hsw_ps20_add(g, into, base, v9x_hsw_ps20_imm(-0.5f));
+        break;
+    case V9X_SM_SRC_BIASNEG:
+        v9x_hsw_ps20_add(g, into, v9x_hsw_ps20_neg(base),
+                         v9x_hsw_ps20_imm(0.5f));
+        break;
+    case V9X_SM_SRC_SIGN:
+        v9x_hsw_ps20_mul(g, into, base, v9x_hsw_ps20_imm(2.0f));
+        v9x_hsw_ps20_add(g, into, v9x_hsw_ps20_reg(into),
+                         v9x_hsw_ps20_imm(-1.0f));
+        break;
+    case V9X_SM_SRC_SIGNNEG:
+        v9x_hsw_ps20_mul(g, into, base, v9x_hsw_ps20_imm(-2.0f));
+        v9x_hsw_ps20_add(g, into, v9x_hsw_ps20_reg(into),
+                         v9x_hsw_ps20_imm(1.0f));
+        break;
+    case V9X_SM_SRC_COMP:
+        v9x_hsw_ps20_add(g, into, v9x_hsw_ps20_neg(base),
+                         v9x_hsw_ps20_imm(1.0f));
+        break;
+    case V9X_SM_SRC_X2:
+        v9x_hsw_ps20_mul(g, into, base, v9x_hsw_ps20_imm(2.0f));
+        break;
+    default:    /* X2NEG */
+        v9x_hsw_ps20_mul(g, into, base, v9x_hsw_ps20_imm(-2.0f));
+        break;
+    }
+    return v9x_hsw_ps20_reg(into);
 }
 
 /* a . b over terms channels into WORK. */
@@ -741,7 +929,7 @@ static void v9x_hsw_ps20_replicate(V9X_HSW_PS20_GEN *g,
 
     for (c = 0ul; c < 4ul; ++c) {
         if ((inst->dst.mask & (1u << c)) != 0u) {
-            v9x_hsw_ps20_mov(g, (v9x_u8)(V9X_HSW_PS20_G_RESULT + c),
+            v9x_hsw_ps20_mov(g, (v9x_u8)(g->result + c),
                              v9x_hsw_ps20_reg(V9X_HSW_PS20_G_WORK), 0u);
         }
     }
@@ -835,7 +1023,7 @@ static void v9x_hsw_ps20_arithmetic(V9X_HSW_PS20_GEN *g,
                          v9x_hsw_ps20_imm(V9X_HSW_PS20_FLT_MAX));
         for (c = 0ul; c < 4ul; ++c) {
             if ((inst->dst.mask & (1u << c)) != 0u) {
-                v9x_hsw_ps20_mul(g, (v9x_u8)(V9X_HSW_PS20_G_RESULT + c),
+                v9x_hsw_ps20_mul(g, (v9x_u8)(g->result + c),
                                  v9x_hsw_ps20_source(g, &inst->src[0], c,
                                                      0ul),
                                  v9x_hsw_ps20_reg(V9X_HSW_PS20_G_WORK));
@@ -847,7 +1035,7 @@ static void v9x_hsw_ps20_arithmetic(V9X_HSW_PS20_GEN *g,
         for (c = 0ul; c < 4ul; ++c) {
             v9x_u32 i = (c + 1ul) % 3ul;
             v9x_u32 j = (c + 2ul) % 3ul;
-            v9x_u8 res = (v9x_u8)(V9X_HSW_PS20_G_RESULT + c);
+            v9x_u8 res = (v9x_u8)(g->result + c);
 
             if ((inst->dst.mask & (1u << c)) == 0u) {
                 continue;
@@ -878,7 +1066,7 @@ static void v9x_hsw_ps20_arithmetic(V9X_HSW_PS20_GEN *g,
             x = v9x_hsw_ps20_reg(V9X_HSW_PS20_G_WORK2);
         }
         for (c = 0ul; c < 4ul; ++c) {
-            v9x_u8 res = (v9x_u8)(V9X_HSW_PS20_G_RESULT + c);
+            v9x_u8 res = (v9x_u8)(g->result + c);
 
             if ((inst->dst.mask & (1u << c)) == 0u) {
                 continue;
@@ -903,7 +1091,7 @@ static void v9x_hsw_ps20_arithmetic(V9X_HSW_PS20_GEN *g,
                         inst->op == V9X_SM_OP_M4X3 ? 4ul : 3ul;
 
         for (c = 0ul; c < 4ul; ++c) {
-            v9x_u8 res = (v9x_u8)(V9X_HSW_PS20_G_RESULT + c);
+            v9x_u8 res = (v9x_u8)(g->result + c);
 
             if ((inst->dst.mask & (1u << c)) == 0u) {
                 continue;
@@ -928,7 +1116,7 @@ static void v9x_hsw_ps20_arithmetic(V9X_HSW_PS20_GEN *g,
     }
 
     for (c = 0ul; c < 4ul; ++c) {
-        v9x_u8 res = (v9x_u8)(V9X_HSW_PS20_G_RESULT + c);
+        v9x_u8 res = (v9x_u8)(g->result + c);
         V9X_HSW_PS20_OP a;
         V9X_HSW_PS20_OP b;
         V9X_HSW_PS20_OP d;
@@ -936,11 +1124,19 @@ static void v9x_hsw_ps20_arithmetic(V9X_HSW_PS20_GEN *g,
         if ((inst->dst.mask & (1u << c)) == 0u) {
             continue;
         }
+        /* Every operand here is channel c's, so they may share the source
+         * registers by claim (v9x_hsw_ps20_fresh). Not at 1.x. */
+        g->claims[0] = 0ul;
+        g->claims[1] = 0ul;
+        g->claims[2] = 0ul;
+        g->claims[3] = 0ul;
+        g->rotate = !g->ps1x;
         a = v9x_hsw_ps20_source(g, &inst->src[0], c, 0ul);
         b = inst->sources > 1u ? v9x_hsw_ps20_source(g, &inst->src[1], c, 1ul)
                                : a;
         d = inst->sources > 2u ? v9x_hsw_ps20_source(g, &inst->src[2], c, 2ul)
                                : a;
+        g->rotate = 0;
         switch (inst->op) {
         case V9X_SM_OP_ADD:
             v9x_hsw_ps20_add(g, res, a, b);
@@ -952,8 +1148,11 @@ static void v9x_hsw_ps20_arithmetic(V9X_HSW_PS20_GEN *g,
             v9x_hsw_ps20_mul(g, res, a, b);
             break;
         case V9X_SM_OP_MAD:
-            v9x_hsw_ps20_mul(g, V9X_HSW_PS20_G_WORK, a, b);
-            v9x_hsw_ps20_add(g, res, v9x_hsw_ps20_reg(V9X_HSW_PS20_G_WORK), d);
+            if (g->ps1x || !v9x_hsw_ps20_mad(g, res, d, a, b)) {
+                v9x_hsw_ps20_mul(g, V9X_HSW_PS20_G_WORK, a, b);
+                v9x_hsw_ps20_add(g, res, v9x_hsw_ps20_reg(V9X_HSW_PS20_G_WORK),
+                                 d);
+            }
             break;
         case V9X_SM_OP_MIN:
             v9x_hsw_ps20_sel(g, V9X_HSW_EU_COND_L, res, a, b);
@@ -1193,7 +1392,7 @@ static void v9x_hsw_ps20_send(V9X_HSW_PS20_GEN *g, v9x_u32 sampler,
     v9x_u32 desc;
     v9x_u32 c;
 
-    g->pulled_k = V9X_HSW_PS30_NONE;   /* the answer becomes the lookup's */
+    v9x_hsw_ps20_forget(g);   /* the answer becomes the lookup's */
     g->info.samplers |= 1ul << sampler;
     if ((g->desc->unbound & (1ul << sampler)) != 0ul) {
         for (c = 0ul; c < 4ul; ++c) {
@@ -1248,6 +1447,10 @@ static void v9x_hsw_ps20_texld(V9X_HSW_PS20_GEN *g, const V9X_SM_INST *inst)
     v9x_u8 at = (v9x_u8)(V9X_HSW_PS20_G_PAYLOAD + (biased ? 1u : 0u));
     v9x_u32 c;
 
+    /* The payload is built through the source registers (texldd's in
+     * them): what they held is forgotten first (H5e3). */
+    v9x_hsw_ps20_forget(g);
+
     /* texldd (H5d), 2D only: sample_d's u du/dx du/dy v dv/dx dv/dy,
      * from src0 and the gradients src2 and src3. Parameter j goes through
      * source slot j, whose register is where it goes (G_GRADS). */
@@ -1294,7 +1497,7 @@ static void v9x_hsw_ps20_texld(V9X_HSW_PS20_GEN *g, const V9X_SM_INST *inst)
         if ((inst->dst.mask & (1u << c)) != 0u) {
             v9x_u32 from = ((v9x_u32)inst->src[1].swizzle >> (2ul * c)) & 3ul;
 
-            v9x_hsw_ps20_mov(g, (v9x_u8)(V9X_HSW_PS20_G_RESULT + c),
+            v9x_hsw_ps20_mov(g, (v9x_u8)(g->result + c),
                              v9x_hsw_ps20_reg(
                                  (v9x_u8)(V9X_HSW_PS20_G_ANSWER + from)),
                              0u);
@@ -2323,9 +2526,12 @@ static int v9x_hsw_ps20_reads_misc(const V9X_SM_PROGRAM *program,
  *
  *   - vPos: each SIMD8 thread is two 2x2 subspans; g1.4 and g1.5 (words)
  *     are the first's upper-left X and Y, g1.6 and g1.7 the second's.
- *     add(8) dst:D g1.4<2;4,0>:UW 0x10101010:V gives each channel its X
- *     (the subspan's, plus 0 1 0 1 across it), and g1.5 with 0x11001100
- *     its Y; a mov makes them float. Those are whole pixel numbers,
+ *     add(8) WORK:UW g1.4<2;4,0>:UW 0x10101010:V gives each channel its
+ *     X (the subspan's, plus 0 1 0 1 across it), and g1.5 with
+ *     0x11001100 its Y; a mov makes them float. The destination must be
+ *     a word, as Mesa's: a D one gave x and y each other's offsets on the
+ *     4570 (Sm3DerivVpos, boot 457), which Sm3VposVface, reading only
+ *     each subspan's upper-left pixel, could not see. Whole pixel numbers,
  *     which is D3D9's vPos (its pixel centres are whole, the Oland's
  *     slice 5c measured): no half-pixel offset.
  *   - vFace: g0.0's bit 15 is set for a back-facing primitive. and(8)
@@ -2347,8 +2553,10 @@ static void v9x_hsw_ps20_position_face(V9X_HSW_PS20_GEN *g)
          ++axis) {
         v9x_u8 dst = (v9x_u8)(V9X_HSW_PS20_G_VPOS + axis);
 
-        v9x_hsw_ps20_inst(&inst, V9X_HSW_EU_OP_ADD, dst);
-        inst.dst.type = V9X_HSW_EU_TYPE_D;
+        /* Into a word destination, as Mesa: into D the 4570 swapped the
+         * x and y offsets within each subspan (boot 457, 2026-12-11). */
+        v9x_hsw_ps20_inst(&inst, V9X_HSW_EU_OP_ADD, V9X_HSW_PS20_G_WORK);
+        inst.dst.type = V9X_HSW_EU_TYPE_UW;
         inst.src0 = v9x_hsw_ps20_reg(1u);
         inst.src0.type = V9X_HSW_EU_TYPE_UW;
         inst.src0.subnr = (v9x_u8)(axis == 0ul ? V9X_HSW_PS20_SUBSPAN_X_BYTE
@@ -2362,8 +2570,8 @@ static void v9x_hsw_ps20_position_face(V9X_HSW_PS20_GEN *g)
                                     : V9X_HSW_PS20_PIXEL_DY;
         v9x_hsw_ps20_emit(g, &inst);
         v9x_hsw_ps20_inst(&inst, V9X_HSW_EU_OP_MOV, dst);
-        inst.src0 = v9x_hsw_ps20_reg(dst);
-        inst.src0.type = V9X_HSW_EU_TYPE_D;
+        inst.src0 = v9x_hsw_ps20_reg(V9X_HSW_PS20_G_WORK);
+        inst.src0.type = V9X_HSW_EU_TYPE_UW;
         v9x_hsw_ps20_emit(g, &inst);
     }
     if (!g->ps30 || !v9x_hsw_ps20_reads_misc(g->program, 1ul)) {
@@ -2425,7 +2633,7 @@ static void v9x_hsw_ps20_derivative(V9X_HSW_PS20_GEN *g,
         v9x_hsw_ps20_mov(g, V9X_HSW_PS20_G_WORK,
                          v9x_hsw_ps20_source(g, &inst->src[0], c, 0ul), 0u);
         v9x_hsw_ps20_inst(&op, V9X_HSW_EU_OP_ADD,
-                          (v9x_u8)(V9X_HSW_PS20_G_RESULT + c));
+                          (v9x_u8)(g->result + c));
         op.src0 = v9x_hsw_ps20_reg(V9X_HSW_PS20_G_WORK);
         op.src1 = v9x_hsw_ps20_neg(v9x_hsw_ps20_reg(V9X_HSW_PS20_G_WORK));
         if (inst->op == V9X_SM_OP_DSX) {
@@ -2452,13 +2660,94 @@ static void v9x_hsw_ps20_derivative(V9X_HSW_PS20_GEN *g,
 
 /* One 2.0-style instruction: texkill, a lookup, or arithmetic, written
  * under its mask and predicate. */
+/*
+ * Whether the registers source k of inst reads (a matrix's src1 and the
+ * rows after it) include `reg`'s, and how many distinct pulled constants
+ * it reads into *pulled's set (H5e3).
+ */
+static int v9x_hsw_ps20_reads_reg(const V9X_HSW_PS20_GEN *g,
+                                  const V9X_SM_INST *inst, v9x_u8 reg)
+{
+    v9x_u32 k;
+    v9x_u32 n;
+
+    for (k = 0ul; k < inst->sources && k < 4ul; ++k) {
+        v9x_u32 rows = k == 1ul ? v9x_hsw_ps20_matrix_rows(inst->op) : 0ul;
+
+        for (n = 0ul; n < (rows != 0ul ? rows : 1ul); ++n) {
+            if (inst->src[k].file == V9X_SM_FILE_TEMP &&
+                g->temp_reg[(inst->src[k].index + n) & 31u] == reg) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static v9x_u32 v9x_hsw_ps20_pulls(const V9X_HSW_PS20_GEN *g,
+                                  const V9X_SM_INST *inst)
+{
+    v9x_u32 first = V9X_HSW_PS30_NONE;
+    v9x_u32 count = 0ul;
+    v9x_u32 k;
+    v9x_u32 n;
+
+    for (k = 0ul; k < inst->sources && k < 4ul; ++k) {
+        v9x_u32 rows = k == 1ul ? v9x_hsw_ps20_matrix_rows(inst->op) : 0ul;
+
+        for (n = 0ul; n < (rows != 0ul ? rows : 1ul); ++n) {
+            v9x_u32 c = inst->src[k].index + n;
+
+            if (inst->src[k].file != V9X_SM_FILE_CONST ||
+                c >= V9X_HSW_PS30_CONSTANTS ||
+                g->const_slot[c] != V9X_HSW_PS30_NO_SLOT || c == first) {
+                continue;
+            }
+            if (first == V9X_HSW_PS30_NONE) {
+                first = c;
+            }
+            ++count;
+        }
+    }
+    return count;
+}
+
+/*
+ * Whether inst may compute straight into its destination (H5e3) rather
+ * than into G_RESULT and then commit: unpredicated, unsaturated, into a
+ * temporary or oC0, and reading no register of the destination (a
+ * temporary of another number may share it by live range). Each channel
+ * reads its sources before it writes its own, so what it writes must not
+ * be what a later channel reads.
+ */
+static int v9x_hsw_ps20_in_place(const V9X_HSW_PS20_GEN *g,
+                                 const V9X_SM_INST *inst)
+{
+    if (g->ps1x || (inst->flags & V9X_SM_INST_PREDICATED) != 0u ||
+        (inst->dst.mod & V9X_SM_DST_SAT) != 0u) {
+        return 0;
+    }
+    if (inst->dst.file == V9X_SM_FILE_COLOROUT) {
+        return 1;
+    }
+    return inst->dst.file == V9X_SM_FILE_TEMP &&
+           !v9x_hsw_ps20_reads_reg(g, inst, g->temp_reg[inst->dst.index & 31u]);
+}
+
 static void v9x_hsw_ps20_one(V9X_HSW_PS20_GEN *g, const V9X_SM_INST *inst,
                              int *kills)
 {
-    switch (inst->op) {
-    case V9X_SM_OP_TEXKILL:
+    int in_place;
+
+    if (inst->op == V9X_SM_OP_TEXKILL) {
         v9x_hsw_ps20_texkill(g, inst, kills);
         return;
+    }
+    in_place = v9x_hsw_ps20_in_place(g, inst);
+    if (in_place) {
+        g->result = v9x_hsw_ps20_destination(g, inst);
+    }
+    switch (inst->op) {
     case V9X_SM_OP_TEX:
     case V9X_SM_OP_TEXLDL:
     case V9X_SM_OP_TEXLDD:
@@ -2469,10 +2758,17 @@ static void v9x_hsw_ps20_one(V9X_HSW_PS20_GEN *g, const V9X_SM_INST *inst,
         v9x_hsw_ps20_derivative(g, inst);
         break;
     default:
+        /* No send inside arithmetic, so one pulled constant stays in the
+         * answer registers for the whole instruction. */
+        g->direct = v9x_hsw_ps20_pulls(g, inst) <= 1ul;
         v9x_hsw_ps20_arithmetic(g, inst);
+        g->direct = 0;
         break;
     }
-    v9x_hsw_ps20_commit(g, inst, V9X_HSW_PS20_G_RESULT);
+    g->result = V9X_HSW_PS20_G_RESULT;
+    if (!in_place) {
+        v9x_hsw_ps20_commit(g, inst, V9X_HSW_PS20_G_RESULT);
+    }
 }
 
 /* The EU's conditional modifier for a D3DSPC comparison (shader9.h). */
@@ -2515,7 +2811,7 @@ static v9x_u32 v9x_hsw_ps20_flow(V9X_HSW_PS20_GEN *g, v9x_u8 opcode,
     inst.src1.file = V9X_HSW_EU_FILE_IMM;
     inst.src1.type = V9X_HSW_EU_TYPE_W;
     inst.src1.imm = v9x_intel_hsw_eu_jumps(1, 1);
-    g->pulled_k = V9X_HSW_PS30_NONE;   /* a join or a jump */
+    v9x_hsw_ps20_forget(g);    /* a join or a jump */
     v9x_hsw_ps20_emit(g, &inst);
     return at;
 }
@@ -2847,7 +3143,7 @@ static void v9x_hsw_ps20_body(V9X_HSW_PS20_GEN *g, v9x_u32 first, int sub,
                                    v9x_hsw_ps20_null());
             }
             g->block[g->blocks - 1ul].at_if = v9x_hsw_ps20_here(g);
-            g->pulled_k = V9X_HSW_PS30_NONE;   /* the top is a join */
+            v9x_hsw_ps20_forget(g);    /* the top is a join */
             continue;
         }
 
@@ -3339,7 +3635,8 @@ v9x_status v9x_intel_hsw_ps20_build(v9x_u32 *out, v9x_u32 capacity,
     g.capacity = capacity;
     g.program = program;
     g.desc = desc;
-    g.pulled_k = V9X_HSW_PS30_NONE;
+    v9x_hsw_ps20_forget(&g);
+    g.result = V9X_HSW_PS20_G_RESULT;
     if (!v9x_hsw_ps20_supported(&g)) {
         return V9X_STATUS_UNSUPPORTED;
     }
