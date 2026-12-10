@@ -116,7 +116,14 @@ with `reset`). A decision record a step, and a commit on main.
   - Three hardware inputs are recalled, not read or measured: sample_b's
     type and order, SIN/COS's function codes, the depth's place in the
     write. H4 meets them on the card.
-  - Next: H3b, ps_1_2-1_4.
+- 2026-12-10: H3b done on the host.
+  [`2026-12-10-haswell-ps1x-on-the-2-0-path.md`](../decisions/2026-12-10-haswell-ps1x-on-the-2-0-path.md).
+  - ps_1_2-1_4 lowered on the same path: modifiers, shifts and the
+    +-max1x hold, co-issue, the phase, every 1.2-1.3 texture instruction,
+    1.4's texld, texcrd and texdepth.
+  - Gen3's 1.x set of sixteen programs, plus two, matches the
+    interpreter; ten planted bugs caught.
+  - Next: H4, draw_shader9 on the HD 4600 and the PS 2.0 claim.
 
 ## Not in this plan
 

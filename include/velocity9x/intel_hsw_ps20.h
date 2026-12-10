@@ -33,8 +33,17 @@
  * pow, nrm, crs, sincos (the EU's sine and cosine) and the m#x# macros;
  * texld, texldp and texldb on 2D, cube and volume samplers; texkill;
  * oDepth (a fifth register in the write, info.depth set); the NEG and
- * ABS source modifiers; _sat. oC1-oC3, ps_1_x and ps_3_0 are refused
- * with V9X_STATUS_UNSUPPORTED until H3b and H5, never mistranslated.
+ * ABS source modifiers; _sat.
+ *
+ * And ps_1_2-1_4 (H3b), which DDI 9 sends to the 2.0 path; 1.0 and 1.1
+ * stay on hsw_ps11.c. For those: r0-r5 as above; at 1.2 and 1.3 the
+ * texture registers t0-t3 in r6-r9's registers, coordinate set N for
+ * stage N; at 1.4 t0-t5 the sets; stage N on sampler N; every arithmetic
+ * result shifted, then saturated or held to [-max1x, max1x]; the result
+ * is r0. texm3x2depth and texdepth write the depth as oDepth does.
+ *
+ * oC1-oC3, ps_1_0, ps_1_1 and ps_3_0 are refused with
+ * V9X_STATUS_UNSUPPORTED, never mistranslated.
  */
 #ifndef VELOCITY9X_INTEL_HSW_PS20_H
 #define VELOCITY9X_INTEL_HSW_PS20_H
@@ -57,7 +66,19 @@ struct v9x_hsw_ps20_desc {
                             /* lookups read (0, 0, 0, 1), unsent    */
     v9x_u8 fog;             /* fog after the shader                 */
     v9x_u32 fog_rgb[3];     /* its colour, float bits; read with fog */
+    /* What a ps_1_2-1_4 program takes from the texture stages (H3b);
+     * 2.0 programs read none of it. Bit N of cube: stage N holds a cube
+     * map; of projected: its tex and texbem divide u and v by w. max1x
+     * is PixelShader1xMaxValue, the range 1.x results are held to. */
+    v9x_u32 cube;
+    v9x_u32 projected;
+    float max1x;
 };
+
+/* The 1.x push block's own registers (H3b): stage N's bump matrix m00
+ * m01 m10 m11 at C8 + N, its luminance scale and offset at C16 + N. */
+#define V9X_HSW_PS20_C1X_BUMP      8u
+#define V9X_HSW_PS20_C1X_LUMINANCE 16u
 
 /* What the kernel reads, for whoever binds it: bit s of samplers for
  * sampler s, bit a of attributes for setup attribute a (v0 0, v1 1, t_k
@@ -72,9 +93,12 @@ struct v9x_hsw_ps20_info {
 
 /* The push block as float bits, c_k at dwords 4k to 4k + 3: the shader's
  * def where it has one, else the application's (app, at least
- * V9X_HSW_PS20_CONSTANTS registers). */
+ * V9X_HSW_PS20_CONSTANTS registers). For a 1.x program c0-c7 are then
+ * held to [-1, 1] and C8 on are the stages' terms (above); stages may be
+ * null for a 2.0 program. */
 void v9x_intel_hsw_ps20_constants(const V9X_SM_PROGRAM *program,
                                   const float (*app)[4],
+                                  const V9X_SM_STAGES *stages,
                                   v9x_u32 out[V9X_HSW_PS20_CONST_DWORDS]);
 
 /* The kernel for program into out (capacity in dwords); *used its
