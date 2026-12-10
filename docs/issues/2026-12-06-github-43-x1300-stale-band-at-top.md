@@ -143,3 +143,32 @@ Michael parked it here. State left behind:
 To resume: arm `V9XTRACE -grab:<n>x10` dense around that scene, have the
 owner run it and watch, and compare the grab with what they saw at the
 same moment.
+
+## 2026-12-10: the main benchmark, unwatched
+
+M-5CAPM3 on `6010cfbd`'s ati package (installed that day by the DDI 6
+checks, boot 83; screen shadow on, `NOSHADOW.OFF`), so Final Reality, a
+DX5 program, now draws through DrawPrimitives2. Evidence:
+[`../probe/m-5capm3-gh43-2026-12-10/`](../probe/m-5capm3-gh43-2026-12-10/).
+
+- Final Reality 1.01 (`C:\Software\finalreal`), "Turn off 2D tests",
+  Direct3D On-board Accelerator, the main **Run benchmark**, driven over
+  the relay. It ran to its results: 3D performance 5.61 Reality marks
+  (`fr-main-results.png`).
+- `V9XTRACE -grab:40x12` armed before the run: ten grabs (the slot
+  limit), every 40th flip, all of the opening swirl, every one whole
+  (`fr-main-swirl-grabs-sheet.png`; the black bars above and below are
+  the test's letterbox). A second arming (`-grab:60x10`) part way through
+  wrote no new files, so the starburst and ship scenes were not grabbed;
+  why is not known.
+- No one watched the monitor, so whether the band showed is not known.
+- Seen in passing: an agent screenshot during the run
+  (`fr-main-gdi-screenshot-during-run.png`) is black but for a 32x32
+  square at the pointer holding game pixels, the issue 16 square's
+  shape. That is GDI's view, not necessarily the monitor's.
+
+Unchanged conclusion: grabs read memory, and memory has been whole every
+time. What the controller sends needs either the owner's eyes, or a
+probe that samples D1CRTC_STATUS_POSITION and D1GRPH_UPDATE's pending
+bit during the run to say at which line each flip is taken. Neither was
+done.
