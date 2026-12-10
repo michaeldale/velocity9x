@@ -148,9 +148,8 @@
                                                   sampler state          */
 #define V9X_D3D_HSW_REFUSE_COLOUR_STATE  19ul  /* blend, CC or depth state  */
 
-/* SAMPLER_STATE DW3 address modes for all three axes (Vol 2a/2d). */
-#define V9X_D3D_HSW_TC_WRAP   0ul
-#define V9X_D3D_HSW_TC_MIRROR ((1ul << 6) | (1ul << 3) | 1ul)
+/* SAMPLER_STATE DW3 CLAMP for all three axes (Vol 2a/2d), a cube's; every
+ * other texture's DW3 is v9x_d3d_hsw_sampler_dw3's (d3d_hsw_map.c). */
 #define V9X_D3D_HSW_TC_CLAMP  ((2ul << 6) | (2ul << 3) | 2ul)
 
 static const V9X_D3D_ENGINE_LIMITS v9x_d3d_hsw_limits = {
@@ -159,7 +158,9 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_hsw_limits = {
     4ul,            /* target_pitch_align */
     4096ul,         /* target_dimension_max */
     1ul,            /* texture_size_min */
-    2048ul,         /* texture_size_max */
+    /* 4096 a side, 13 levels (H5f3b); Ivy Bridge and Sandy Bridge keep
+     * 2048 (v9x_d3d_hsw_texture_side_max). */
+    4096ul,         /* texture_size_max */
     8192.0f,        /* coordinate_limit */
     16ul,           /* depth_bits_per_pixel: D16_UNORM */
     16ul,           /* texture_align */
@@ -207,7 +208,15 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_hsw_limits = {
     /* DrawPrimitives2 indexed lists whole, in pieces past a slot
      * (v9x_d3d_hsw_draw_indexed), two units with their pairs. */
     8192ul,                     /* indexed_pool_vertices: V9X_D3D_HSW_POOL_MAX */
-    1ul                         /* indexed_two_units */
+    1ul,                        /* indexed_two_units */
+    0ul,                        /* stencil_bits: none yet */
+    /* H5f of docs\plans\haswell-ps20-ps30-pixel-shaders.md, as each part
+     * is drawn and its V9XD9 row passes on the 4570: blending (H5f1),
+     * depth and LOD bias (H5f2), addressing, border and anisotropy
+     * (H5f3), 4096 sides, 8192 repeats and projection (H5f3b), sized
+     * points, sprites and the TL depth cut, which the core draws (H5f6). */
+    V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER |
+        V9X_D3D_DX9_SIZE | V9X_D3D_DX9_POINT /* dx9_features */
 };
 
 /*
@@ -317,12 +326,18 @@ typedef struct v9x_d3d_hsw_texture {
     /* A cube create_surface placed (v9x_d3d_hsw_cube_at), which only a
      * pixel shader samples; width is its side. */
     v9x_u8 cube;
+    /* D3DTSS_BORDERCOLOR, a D3DCOLOR (H5f3): written where the sampler's
+     * border pointer names on Haswell and Ivy Bridge. */
+    v9x_u32 border;
 } V9X_D3D_HSW_TEXTURE;
 
 /* What the mapping makes of a draw. */
 typedef struct v9x_d3d_hsw_state {
     struct v9x_hsw_ps_desc desc;
     struct v9x_hsw_blend blend;
+    /* D3DRS_BLENDFACTOR as COLOR_CALC_STATE's constant, float bits R G B A
+     * (v9x_d3d_hsw_blend). */
+    v9x_u32 blend_constant[4];
     v9x_u16 target_format;
     V9X_D3D_HSW_TEXTURE texture[2];
     v9x_u8 alpha_ref;
@@ -337,6 +352,10 @@ typedef struct v9x_d3d_hsw_state {
     /* D16_UNORM, or D24_UNORM_X8 for a 32-bit Z buffer
      * (v9x_d3d_hsw_depth_format). */
     v9x_u8 depth_format;
+    /* D3DRS_DEPTHBIAS and SLOPESCALEDEPTHBIAS as 3DSTATE_SF's offset, float
+     * bits, 0 and 0 for none (v9x_d3d_hsw_depth_offset). */
+    v9x_u32 depth_offset_constant;
+    v9x_u32 depth_offset_scale;
     /* Render interface step 2: the drawing rectangle, inclusive, and
      * whether any pixel of the target is inside it. */
     v9x_u32 scissor[4];
@@ -354,6 +373,21 @@ static int v9x_d3d_hsw_on_gen6(void)
 {
     return v9x_hal != 0 &&
            (v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_GEN6_SNB) != 0ul;
+}
+
+/* The longest texture side this generation takes: Haswell's 4096 (H5f3b
+ * of docs\plans\haswell-ps20-ps30-pixel-shaders.md, 13 levels), Ivy
+ * Bridge's and Sandy Bridge's 2048 as before, which no machine of theirs
+ * has run past. Their limits tables hold it; the rest of the draw code
+ * reads Haswell's. */
+static DWORD v9x_d3d_hsw_texture_side_max(void)
+{
+    if (v9x_hal != 0 &&
+        (v9x_hal->engine.engine_caps &
+         (V9X_DD_ENGINE_CAP_GEN6_SNB | V9X_DD_ENGINE_CAP_GEN7_IVB)) != 0ul) {
+        return v9x_d3d_ivb_limits.texture_size_max;
+    }
+    return v9x_d3d_hsw_limits.texture_size_max;
 }
 
 /*
@@ -987,34 +1021,6 @@ static int v9x_d3d_hsw_depth_surface(const V9X_DD_SURFACE_LCL *surface,
            (*offset & (V9X_D3D_HSW_TILE_BYTES - 1ul)) == 0ul;
 }
 
-/* Direct3D's blend factors (V9X_R3D_BLEND_*) as Gen's (Vol 2a
- * 3D_Color_Buffer_Blend_Factor); 0 for one this engine does not take. */
-static v9x_u8 v9x_d3d_hsw_factor(v9x_u32 factor)
-{
-    switch (factor) {
-    case V9X_R3D_BLEND_ZERO:
-        return 0x11u;
-    case V9X_R3D_BLEND_ONE:
-        return 0x01u;
-    case V9X_R3D_BLEND_SRCCOLOR:
-        return 0x02u;
-    case V9X_R3D_BLEND_INVSRCCOLOR:
-        return 0x12u;
-    case V9X_R3D_BLEND_SRCALPHA:
-        return 0x03u;
-    case V9X_R3D_BLEND_INVSRCALPHA:
-        return 0x13u;
-    case V9X_R3D_BLEND_DESTCOLOR:
-        return 0x05u;
-    case V9X_R3D_BLEND_INVDESTCOLOR:
-        return 0x15u;
-    case V9X_R3D_BLEND_SRCALPHASAT:
-        return 0x06u;
-    default:
-        return 0u;
-    }
-}
-
 /* Direct3D's comparisons 1-8 against Gen's (Vol 2a 3D_Compare_Function):
  * NEVER..GEQUAL keep their numbers, ALWAYS is 0. */
 static v9x_u8 v9x_d3d_hsw_compare(v9x_u32 function)
@@ -1029,6 +1035,10 @@ static v9x_u8 v9x_d3d_hsw_compare(v9x_u32 function)
  * part between levels is v9x_d3d_hsw_mip_filter's. The DirectX 5 names
  * read as d3d_i9xx.c's v9x_d3d_i9xx_filter settles them: LINEAR after
  * MIP is within a level, before it between levels. */
+/* SAMPLER_STATE MAPFILTER (Vol 2d): NEAREST 0, LINEAR 1, ANISOTROPIC 2. */
+#define V9X_D3D_HSW_MAPFILTER_LINEAR      1u
+#define V9X_D3D_HSW_MAPFILTER_ANISOTROPIC 2u
+
 static v9x_u8 v9x_d3d_hsw_filter(v9x_u32 filter)
 {
     return filter == V9X_R3D_FILTER_LINEAR ||
@@ -1365,19 +1375,20 @@ static DWORD v9x_d3d_hsw_texture_unit(const V9X_R3D_TEXTURE *texture,
         unit->sampler.max_lod = (v9x_u16)((unit->levels - 1u) << 8);
     }
     unit->sampler.border_color_pointer = V9X_HSW_SHADE_BORDER_COLOR;
-    switch (texture->address) {
-    case V9X_R3D_ADDRESS_WRAP:
-        unit->sampler.dw3 = V9X_D3D_HSW_TC_WRAP;
-        break;
-    case V9X_R3D_ADDRESS_MIRROR:
-        unit->sampler.dw3 = V9X_D3D_HSW_TC_MIRROR;
-        break;
-    case V9X_R3D_ADDRESS_CLAMP:
-        unit->sampler.dw3 = V9X_D3D_HSW_TC_CLAMP;
-        break;
-    default:
+    /* D3DTSS_MIPMAPLODBIAS (H5f2); the Gen6 builder does not write it. */
+    unit->sampler.lod_bias = v9x_d3d_hsw_lod_bias(texture->lod_bias);
+    /* Each axis's address, BORDER and MIRRORONCE among them, and the
+     * anisotropy (H5f3, d3d_hsw_map.c). */
+    if (!v9x_d3d_hsw_sampler_dw3(texture, &unit->sampler.dw3)) {
         return V9X_D3D_HSW_REFUSE_ADDRESS;
     }
+    /* Anisotropic minification where linear was asked, as Mesa's i965
+     * does for GL's; the core states a ratio only for ANISOTROPIC. */
+    if (texture->anisotropy >= 2ul &&
+        unit->sampler.min_filter == V9X_D3D_HSW_MAPFILTER_LINEAR) {
+        unit->sampler.min_filter = V9X_D3D_HSW_MAPFILTER_ANISOTROPIC;
+    }
+    unit->border = texture->border;
     unit->address = v9x_d3d_hsw_vram(offset);
     unit->width = surface->lpGbl->wWidth;
     unit->height = surface->lpGbl->wHeight;
@@ -1397,8 +1408,8 @@ static DWORD v9x_d3d_hsw_texture_unit(const V9X_R3D_TEXTURE *texture,
         unit->sampler.dw3 = V9X_D3D_HSW_TC_CLAMP;
     }
     if (unit->width == 0u || unit->height == 0u ||
-        unit->width > v9x_d3d_hsw_limits.texture_size_max ||
-        unit->height > v9x_d3d_hsw_limits.texture_size_max) {
+        unit->width > v9x_d3d_hsw_texture_side_max() ||
+        unit->height > v9x_d3d_hsw_texture_side_max()) {
         return V9X_D3D_HSW_REFUSE_TEXTURE;
     }
     /* A DXT texture DirectDraw placed (its heap is named: the engine's
@@ -1586,6 +1597,8 @@ static DWORD v9x_d3d_hsw_map(const V9X_R3D_DRAW *draw,
     state->depth_pitch = 0ul;
     state->depth_function = 0u;
     state->depth_write = 0u;
+    state->depth_offset_constant = 0ul;
+    state->depth_offset_scale = 0ul;
 
     /* 565, 1555, or XRGB8888 with its alpha writes off (target_disable,
      * ORed into the blend state below). */
@@ -1620,6 +1633,11 @@ static DWORD v9x_d3d_hsw_map(const V9X_R3D_DRAW *draw,
         state->depth_pitch = (v9x_u32)surface->lpGbl->lPitch;
         state->depth_function = v9x_d3d_hsw_compare(draw->depth_func);
         state->depth_write = draw->depth_write != 0ul ? 1u : 0u;
+        /* H5f2: the bias, in steps of the bound buffer's format. */
+        (void)v9x_d3d_hsw_depth_offset(
+            draw->depth_bias, draw->slope_bias,
+            draw->depth.format == V9X_R3D_DEPTH_Z24X8 ? 4ul : 2ul,
+            &state->depth_offset_constant, &state->depth_offset_scale);
     }
 
     if (draw->texcoords1 != 0) {
@@ -1719,13 +1737,10 @@ static DWORD v9x_d3d_hsw_map(const V9X_R3D_DRAW *draw,
     }
     state->blend.write_disable |= target_disable;
     state->scissor_empty = !v9x_d3d_hsw_scissor(draw, state->scissor);
-    if (draw->blend_enable != 0ul) {
-        state->blend.src_factor = v9x_d3d_hsw_factor(draw->src_blend);
-        state->blend.dst_factor = v9x_d3d_hsw_factor(draw->dst_blend);
-        if (state->blend.src_factor == 0u || state->blend.dst_factor == 0u) {
-            return V9X_D3D_HSW_REFUSE_BLEND;
-        }
-        state->blend.enable = 1u;
+    /* The factors, DirectX 9's op, factor constant and colour-write mask
+     * (H5f1, d3d_hsw_map.c). */
+    if (!v9x_d3d_hsw_blend(draw, &state->blend, state->blend_constant)) {
+        return V9X_D3D_HSW_REFUSE_BLEND;
     }
     state->alpha_ref = 0u;
     if (draw->alpha_test_enable != 0ul) {
@@ -1901,6 +1916,34 @@ static DWORD v9x_d3d_hsw_write_state(const V9X_R3D_DRAW *draw,
                                       &v9x_d3d_hsw_layout_shade, kernel);
 }
 
+/*
+ * H5f3: sampler n's border colour, 32 bytes at base + 32 n (Gen7's four
+ * floats, red first, 32-byte aligned, as Mesa's i965 writes a non-integer
+ * format's on Ivy Bridge and Haswell), and the pointer its SAMPLER_STATE
+ * takes. Gen6's colour is 12 dwords: there every sampler keeps the one
+ * transparent black at V9X_HSW_SHADE_BORDER_COLOR, the caller having
+ * zeroed it, as before H5f3.
+ */
+#define V9X_D3D_HSW_BORDER_SLOT 32ul
+
+static v9x_u32 v9x_d3d_hsw_write_border(v9x_u32 *image, v9x_u32 base,
+                                        DWORD index, v9x_u32 colour)
+{
+    v9x_u32 at = base + index * V9X_D3D_HSW_BORDER_SLOT;
+    v9x_u32 floats[4];
+    DWORD word;
+
+    if (v9x_d3d_hsw_on_gen6()) {
+        return V9X_HSW_SHADE_BORDER_COLOR;
+    }
+    v9x_d3d_hsw_border_floats(colour, floats);
+    for (word = 0ul; word < 4ul; ++word) {
+        image[at / 4ul + word] = floats[word];
+        image[at / 4ul + 4ul + word] = 0ul;
+    }
+    return at;
+}
+
 static DWORD v9x_d3d_hsw_write_state_at(const V9X_R3D_DRAW *draw,
                                         const V9X_D3D_HSW_STATE *state,
                                         const struct v9x_hsw_pipe_slot *slot,
@@ -1910,6 +1953,7 @@ static DWORD v9x_d3d_hsw_write_state_at(const V9X_R3D_DRAW *draw,
     v9x_u32 *image = v9x_d3d_hsw_reserve(slot->state_off);
     v9x_u32 *table;
     const V9X_D3D_HSW_TEXTURE *texture;
+    struct v9x_hsw_sampler sampler;
     DWORD index;
 
     if (v9x_d3d_hsw_surface(image + V9X_HSW_DRAW_RT_SURFACE(0) / 4ul,
@@ -1924,10 +1968,17 @@ static DWORD v9x_d3d_hsw_write_state_at(const V9X_R3D_DRAW *draw,
     table[0] = V9X_HSW_DRAW_RT_SURFACE(0);
     table[1] = layout->tex_surface[0];
     table[2] = layout->tex_surface[0];
+    for (index = 0ul; index < V9X_D3D_HSW_BORDER_BYTES / 4ul; ++index) {
+        image[V9X_HSW_SHADE_BORDER_COLOR / 4ul + index] = 0ul;
+    }
     /* Unit n's surface at E's texture n, its sampler n after the first
-     * (the kernel's TEX1 reads binding 2, sampler 1: hsw_eu.c). */
+     * (the kernel's TEX1 reads binding 2, sampler 1: hsw_eu.c), its border
+     * colour the nth in the 64 bytes (H5f3). */
     for (index = 0ul; index < (DWORD)state->textured; ++index) {
         texture = &state->texture[index];
+        sampler = texture->sampler;
+        sampler.border_color_pointer = v9x_d3d_hsw_write_border(
+            image, V9X_HSW_SHADE_BORDER_COLOR, index, texture->border);
         if (v9x_d3d_hsw_surface(
                 image + layout->tex_surface[index] / 4ul,
                 texture->format, texture->address, texture->width,
@@ -1945,7 +1996,7 @@ static DWORD v9x_d3d_hsw_write_state_at(const V9X_R3D_DRAW *draw,
         if (v9x_d3d_hsw_sampler_state(
                 image + (layout->sampler +
                          index * V9X_HSW_SAMPLER_BYTES) / 4ul,
-                &texture->sampler) != V9X_STATUS_OK) {
+                &sampler) != V9X_STATUS_OK) {
             v9x_d3d_hsw_note_texture(texture, index, 3ul);
             return V9X_D3D_HSW_REFUSE_TEXTURE_STATE;
         }
@@ -1959,13 +2010,11 @@ static DWORD v9x_d3d_hsw_write_state_at(const V9X_R3D_DRAW *draw,
         table[1] = V9X_HSW_DRAW_RT_SURFACE(0);
         table[2] = V9X_HSW_DRAW_RT_SURFACE(0);
     }
-    for (index = 0ul; index < V9X_D3D_HSW_BORDER_BYTES / 4ul; ++index) {
-        image[V9X_HSW_SHADE_BORDER_COLOR / 4ul + index] = 0ul;
-    }
     if (v9x_intel_hsw_blend(image + layout->blend / 4ul,
                             &state->blend) != V9X_STATUS_OK ||
         v9x_intel_hsw_cc_state(image + layout->cc / 4ul,
-                               state->alpha_ref) != V9X_STATUS_OK) {
+                               state->alpha_ref,
+                               state->blend_constant) != V9X_STATUS_OK) {
         return V9X_D3D_HSW_REFUSE_COLOUR_STATE;
     }
     if (state->depth &&
@@ -2059,6 +2108,8 @@ static void v9x_d3d_hsw_draw_desc(const V9X_R3D_DRAW *draw,
     d->strip = 0u;
     d->cull = V9X_HSW_DRAW_CULL_NONE;
     d->alpha_test = state->blend.alpha_test;
+    d->depth_offset_constant = state->depth_offset_constant;
+    d->depth_offset_scale = state->depth_offset_scale;
 }
 
 /*
@@ -3739,7 +3790,7 @@ int v9x_d3d_hsw_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
     /* COMPAREFUNCTION_ALWAYS is 0 (Vol 2a). */
     if (v9x_intel_hsw_blend(image + V9X_HSW_SHADE_BLEND_NO_COLOUR / 4ul,
                             &blend) != V9X_STATUS_OK ||
-        v9x_intel_hsw_cc_state(image + V9X_HSW_SHADE_CC / 4ul, 0u) !=
+        v9x_intel_hsw_cc_state(image + V9X_HSW_SHADE_CC / 4ul, 0u, 0) !=
             V9X_STATUS_OK ||
         v9x_intel_hsw_depth_stencil(image + V9X_D3D_HSW_DS_OFF / 4ul, 1u,
                                     0u, 1u) != V9X_STATUS_OK ||
@@ -3787,6 +3838,8 @@ int v9x_d3d_hsw_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
     d.strip = 0u;
     d.cull = V9X_HSW_DRAW_CULL_NONE;
     d.alpha_test = 0u;
+    d.depth_offset_constant = 0ul;
+    d.depth_offset_scale = 0ul;
     v9x_intel_hsw_batch_init(&batch, v9x_d3d_hsw_reserve(slot.batch_off),
                              slot.batch_bytes / 4ul);
     if (v9x_d3d_hsw_workload(&batch, V9X_D3D_HSW_GFX(slot.state_off),
@@ -3897,8 +3950,8 @@ static DWORD v9x_d3d_hsw_create_miptree(V9X_DDHAL_CREATESURFACEDATA *data)
     /* The list is DirectDraw's, top first, each edge half the one before
      * down to 1; one in any other order is declined rather than sorted. */
     if (width == 0ul || height == 0ul ||
-        width > v9x_d3d_hsw_limits.texture_size_max ||
-        height > v9x_d3d_hsw_limits.texture_size_max ||
+        width > v9x_d3d_hsw_texture_side_max() ||
+        height > v9x_d3d_hsw_texture_side_max() ||
         data->dwSCnt > V9X_HSW_MIP_LEVELS_MAX) {
         return v9x_d3d_hsw_miptree_decline(V9X_D3D_HSW_MIPTREE_SHAPE);
     }
@@ -4040,7 +4093,7 @@ static DWORD v9x_d3d_hsw_create_cube(V9X_DDHAL_CREATESURFACEDATA *data)
     if (data->dwSCnt % V9X_HSW_CUBE_FACES != 0ul || levels == 0ul ||
         levels > V9X_HSW_MIP_LEVELS_MAX ||
         side != (DWORD)list[0]->lpGbl->wHeight ||
-        side > v9x_d3d_hsw_limits.texture_size_max ||
+        side > v9x_d3d_hsw_texture_side_max() ||
         !v9x_d3d_hsw_texture_format_of(list[0], &format, &has_alpha,
                                        &bytes) ||
         v9x_d3d_hsw_cubetree(v9x_d3d_hsw_is_bc(format), (v9x_u16)side,
@@ -4313,11 +4366,11 @@ static void v9x_d3d_hsw_describe_caps(V9X_DD_SHARED *shared)
     shared->d3d_extended_caps.dwMinTextureWidth =
         v9x_d3d_hsw_limits.texture_size_min;
     shared->d3d_extended_caps.dwMaxTextureWidth =
-        v9x_d3d_hsw_limits.texture_size_max;
+        v9x_d3d_hsw_texture_side_max();
     shared->d3d_extended_caps.dwMinTextureHeight =
         v9x_d3d_hsw_limits.texture_size_min;
     shared->d3d_extended_caps.dwMaxTextureHeight =
-        v9x_d3d_hsw_limits.texture_size_max;
+        v9x_d3d_hsw_texture_side_max();
     shared->d3d_extended_caps.dwMinStippleWidth = 0ul;
     shared->d3d_extended_caps.dwMaxStippleWidth = 0ul;
     shared->d3d_extended_caps.dwMinStippleHeight = 0ul;
@@ -4632,7 +4685,8 @@ static DWORD v9x_d3d_hsw_ps11_state(const V9X_R3D_DRAW *draw,
     if (v9x_intel_hsw_blend(image + V9X_HSW_SHADE_BLEND_ALPHA_TEST / 4ul,
                             &state->blend) != V9X_STATUS_OK ||
         v9x_intel_hsw_cc_state(image + V9X_HSW_SHADE_CC / 4ul,
-                               state->alpha_ref) != V9X_STATUS_OK ||
+                               state->alpha_ref,
+                               state->blend_constant) != V9X_STATUS_OK ||
         (state->depth &&
          v9x_intel_hsw_depth_stencil(image + V9X_D3D_HSW_DS_OFF / 4ul, 1u,
                                      state->depth_function,
@@ -4936,7 +4990,9 @@ typedef char v9x_d3d_hsw_assert_ps20_state[
     V9X_HSW_SHADE_PS20_END <= V9X_HSW_SHADE_VS_END &&
     V9X_HSW_SHADE_PS20_CONSTANTS + V9X_HSW_PS20_CONST_DWORDS * 4ul <=
         V9X_HSW_SHADE_PS20_PULL_SURFACE &&
-    V9X_HSW_SHADE_PS20_PULL_SURFACE + 32ul <= V9X_HSW_SHADE_PS20_END &&
+    V9X_HSW_SHADE_PS20_PULL_SURFACE + 32ul <= V9X_HSW_SHADE_PS20_BORDER &&
+    V9X_HSW_SHADE_PS20_BORDER + 16ul * V9X_D3D_HSW_BORDER_SLOT <=
+        V9X_HSW_SHADE_PS20_END &&
     V9X_HSW_SHADE_PS20_SAMPLER + 16ul * V9X_HSW_SAMPLER_BYTES <=
         V9X_HSW_SHADE_PS20_CONSTANTS &&
     V9X_D3D_HSW_PS20_TRIANGLES >= V9X_R3D_MAX_FAN_TRIANGLES &&
@@ -5123,15 +5179,23 @@ static DWORD v9x_d3d_hsw_ps20_state(const V9X_R3D_DRAW *draw,
         return V9X_D3D_HSW_REFUSE_TARGET_STATE;
     }
     table[0] = V9X_HSW_DRAW_RT_SURFACE(0);
+    for (index = 0ul; index < V9X_D3D_HSW_BORDER_BYTES / 4ul; ++index) {
+        image[V9X_HSW_SHADE_BORDER_COLOR / 4ul + index] = 0ul;
+    }
     for (index = 0ul; index < V9X_HSW_PS20_SAMPLERS; ++index) {
         const V9X_D3D_HSW_TEXTURE *texture = &units[index];
         v9x_u32 *surface =
             image + V9X_HSW_SHADE_PS20_TEX_SURFACE(index) / 4ul;
+        struct v9x_hsw_sampler sampler;
 
         table[1ul + index] = V9X_HSW_DRAW_RT_SURFACE(0);
         if ((sampled & (1ul << index)) == 0ul) {
             continue;
         }
+        /* Sampler s's own border colour (H5f3). */
+        sampler = texture->sampler;
+        sampler.border_color_pointer = v9x_d3d_hsw_write_border(
+            image, V9X_HSW_SHADE_PS20_BORDER, index, texture->border);
         if ((texture->cube
                  ? v9x_d3d_hsw_surface_cube(surface, texture->format,
                                             texture->address, texture->width,
@@ -5146,19 +5210,17 @@ static DWORD v9x_d3d_hsw_ps20_state(const V9X_R3D_DRAW *draw,
             v9x_d3d_hsw_sampler_state(
                 image + (V9X_HSW_SHADE_PS20_SAMPLER +
                          index * V9X_HSW_SAMPLER_BYTES) / 4ul,
-                &texture->sampler) != V9X_STATUS_OK) {
+                &sampler) != V9X_STATUS_OK) {
             v9x_d3d_hsw_note_texture(texture, index, 1ul);
             return V9X_D3D_HSW_REFUSE_TEXTURE_STATE;
         }
         table[1ul + index] = V9X_HSW_SHADE_PS20_TEX_SURFACE(index);
     }
-    for (index = 0ul; index < V9X_D3D_HSW_BORDER_BYTES / 4ul; ++index) {
-        image[V9X_HSW_SHADE_BORDER_COLOR / 4ul + index] = 0ul;
-    }
     if (v9x_intel_hsw_blend(image + V9X_HSW_SHADE_BLEND_ALPHA_TEST / 4ul,
                             &state->blend) != V9X_STATUS_OK ||
         v9x_intel_hsw_cc_state(image + V9X_HSW_SHADE_CC / 4ul,
-                               state->alpha_ref) != V9X_STATUS_OK ||
+                               state->alpha_ref,
+                               state->blend_constant) != V9X_STATUS_OK ||
         (state->depth &&
          v9x_intel_hsw_depth_stencil(image + V9X_D3D_HSW_DS_OFF / 4ul, 1u,
                                      state->depth_function,

@@ -933,20 +933,23 @@ v9x_status v9x_intel_hsw_surface_cube_mips(v9x_u32 out[8], v9x_u16 format,
     return v9x_intel_hsw_surface_mips(out, levels);
 }
 
-/* SAMPLER_STATE (Vol 2d): DW0 mip 21:20, mag 19:17, min 16:14; DW1 min
- * LOD 31:20, max LOD 19:8; DW2 border colour pointer 31:5; DW3 raw. */
+/* SAMPLER_STATE (Vol 2d): DW0 mip 21:20, mag 19:17, min 16:14, LOD bias
+ * 13:1 (S4.8; genxml gen75.xml, Mesa's GEN7 sampler); DW1 min LOD 31:20,
+ * max LOD 19:8; DW2 border colour pointer 31:5; DW3 raw. */
 v9x_status v9x_intel_hsw_sampler(v9x_u32 out[4],
                                  const struct v9x_hsw_sampler *sampler)
 {
     if (out == 0 || sampler == 0 || sampler->mip_filter > 3u ||
         sampler->mag_filter > 7u || sampler->min_filter > 7u ||
         sampler->min_lod > 0xfffu || sampler->max_lod > 0xfffu ||
+        sampler->lod_bias > 0x1fffu ||
         (sampler->border_color_pointer & 0x1ful) != 0ul) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
     out[0] = ((v9x_u32)sampler->mip_filter << 20) |
              ((v9x_u32)sampler->mag_filter << 17) |
-             ((v9x_u32)sampler->min_filter << 14);
+             ((v9x_u32)sampler->min_filter << 14) |
+             ((v9x_u32)sampler->lod_bias << 1);
     out[1] = ((v9x_u32)sampler->min_lod << 20) |
              ((v9x_u32)sampler->max_lod << 8);
     out[2] = sampler->border_color_pointer;
@@ -1000,8 +1003,10 @@ v9x_status v9x_intel_hsw_depth_stencil(v9x_u32 out[3], v9x_u8 depth_test,
 }
 
 /* COLOR_CALC_STATE (Vol 2d): DW0 Alpha Test Format bit 0 = 0 (UNORM8),
- * DW1 the reference in 7:0 of the UNORM8 form, DW2-5 blend constant. */
-v9x_status v9x_intel_hsw_cc_state(v9x_u32 out[6], v9x_u8 alpha_ref)
+ * DW1 the reference in 7:0 of the UNORM8 form, DW2-5 blend constant red,
+ * green, blue, alpha as floats. */
+v9x_status v9x_intel_hsw_cc_state(v9x_u32 out[6], v9x_u8 alpha_ref,
+                                  const v9x_u32 *constant)
 {
     v9x_u32 index;
 
@@ -1012,6 +1017,11 @@ v9x_status v9x_intel_hsw_cc_state(v9x_u32 out[6], v9x_u8 alpha_ref)
         out[index] = 0ul;
     }
     out[1] = (v9x_u32)alpha_ref;
+    if (constant != 0) {
+        for (index = 0ul; index < 4ul; ++index) {
+            out[2ul + index] = constant[index];
+        }
+    }
     return V9X_STATUS_OK;
 }
 
@@ -1357,13 +1367,31 @@ v9x_status v9x_intel_hsw_sf_screen_depth(struct v9x_hsw_batch *batch,
                                          v9x_u8 depth_format)
 {
     return v9x_intel_hsw_sf_screen_cull(batch, depth_format,
-                                        V9X_HSW_DRAW_CULL_NONE);
+                                        V9X_HSW_DRAW_CULL_NONE, 0ul, 0ul);
 }
 
 /* 3DSTATE_SF DW2 CULLMODE_BACK = 3, and DW1 Front Winding, bit 0:
  * FRONTWINDING_CW = 0, CCW = 1 (Vol 2b). */
 #define V9X_HSW_SF_CULL_BACK         ((v9x_u32)0x60000000ul)
 #define V9X_HSW_SF_FRONT_CCW         ((v9x_u32)0x00000001ul)
+
+/* 3DSTATE_SF DW1 Global Depth Offset Enable Solid 9, Wireframe 8, Point 7
+ * (Mesa's GEN6_SF_GLOBAL_DEPTH_OFFSET_*, from memory, not read in the PRM
+ * here); DW4 the constant and DW5 the scale as floats, DW6 the clamp, 0
+ * for none. H5f2. */
+#define V9X_HSW_SF_DEPTH_OFFSET_ALL  ((v9x_u32)0x00000380ul)
+
+/* Depth bias on for a nonzero constant or scale (payload[0] is DW1). */
+static void v9x_hsw_sf_offset(v9x_u32 payload[6], v9x_u32 constant,
+                              v9x_u32 scale)
+{
+    if (constant == 0ul && scale == 0ul) {
+        return;
+    }
+    payload[0] |= V9X_HSW_SF_DEPTH_OFFSET_ALL;
+    payload[3] = constant;
+    payload[4] = scale;
+}
 
 /*
  * The cull as a back-face cull: the winding Direct3D discards is made the
@@ -1373,7 +1401,9 @@ v9x_status v9x_intel_hsw_sf_screen_depth(struct v9x_hsw_batch *batch,
  * reversed (c696d43a).
  */
 v9x_status v9x_intel_hsw_sf_screen_cull(struct v9x_hsw_batch *batch,
-                                        v9x_u8 depth_format, v9x_u8 cull)
+                                        v9x_u8 depth_format, v9x_u8 cull,
+                                        v9x_u32 offset_constant,
+                                        v9x_u32 offset_scale)
 {
     v9x_u32 payload[6];
     v9x_u32 index;
@@ -1392,6 +1422,7 @@ v9x_status v9x_intel_hsw_sf_screen_cull(struct v9x_hsw_batch *batch,
     } else if (cull == V9X_HSW_DRAW_CULL_CCW) {
         payload[1] = V9X_HSW_SF_CULL_BACK;
     }
+    v9x_hsw_sf_offset(payload, offset_constant, offset_scale);
     return v9x_intel_hsw_3d_emit(batch, V9X_HSW_CMD_SF, payload, 6ul);
 }
 
@@ -1552,6 +1583,7 @@ static void v9x_hsw_shade_sampler(v9x_u32 *image, v9x_u32 offset,
     sampler.max_lod = 0u;
     sampler.border_color_pointer = V9X_HSW_SHADE_BORDER_COLOR;
     sampler.dw3 = address;
+    sampler.lod_bias = 0u;
     v9x_intel_hsw_sampler(image + offset / 4ul, &sampler);
     v9x_intel_hsw_sampler(image + (offset + V9X_HSW_SAMPLER_BYTES) / 4ul,
                           &sampler);
@@ -1637,7 +1669,8 @@ v9x_status v9x_intel_hsw_shade_state(v9x_u32 *image, v9x_u32 dwords,
     /* LEQUAL 4 (Vol 2a), Phase F2b. */
     v9x_intel_hsw_depth_stencil(image + V9X_HSW_SHADE_DS_LEQUAL / 4ul, 1u,
                                 4u, 1u);
-    return v9x_intel_hsw_cc_state(image + V9X_HSW_SHADE_CC / 4ul, alpha_ref);
+    return v9x_intel_hsw_cc_state(image + V9X_HSW_SHADE_CC / 4ul, alpha_ref,
+                                  0);
 }
 
 /*
@@ -2084,7 +2117,8 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
             v9x_intel_hsw_clip_vertex(batch, vs->provoking);
             v9x_intel_hsw_sf_vertex(
                 batch, draw->depth_buffer != 0ul ? depth_format : (v9x_u8)0u,
-                draw->cull, vs->provoking);
+                draw->cull, vs->provoking, draw->depth_offset_constant,
+                draw->depth_offset_scale);
         } else {
             if (draw->tl_vertices || ps != 0) {
                 v9x_intel_hsw_clip_screen(batch);
@@ -2093,7 +2127,8 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
             }
             v9x_intel_hsw_sf_screen_cull(
                 batch, draw->depth_buffer != 0ul ? depth_format : (v9x_u8)0u,
-                draw->cull);
+                draw->cull, draw->depth_offset_constant,
+                draw->depth_offset_scale);
         }
         if (ps != 0) {
             /* Six attributes, three 256-bit units after the header and
@@ -2471,7 +2506,9 @@ v9x_status v9x_intel_hsw_clip_vertex(struct v9x_hsw_batch *batch,
 
 v9x_status v9x_intel_hsw_sf_vertex(struct v9x_hsw_batch *batch,
                                    v9x_u8 depth_format, v9x_u8 cull,
-                                   v9x_u8 provoking)
+                                   v9x_u8 provoking,
+                                   v9x_u32 offset_constant,
+                                   v9x_u32 offset_scale)
 {
     v9x_u32 payload[6];
     v9x_u32 index;
@@ -2492,6 +2529,7 @@ v9x_status v9x_intel_hsw_sf_vertex(struct v9x_hsw_batch *batch,
         payload[1] = V9X_HSW_SF_CULL_BACK;
     }
     payload[2] = ((v9x_u32)provoking << 29) | ((v9x_u32)provoking << 25);
+    v9x_hsw_sf_offset(payload, offset_constant, offset_scale);
     return v9x_intel_hsw_3d_emit(batch, V9X_HSW_CMD_SF, payload, 6ul);
 }
 

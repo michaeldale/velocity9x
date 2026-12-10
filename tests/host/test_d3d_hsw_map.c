@@ -506,9 +506,210 @@ static void test_key_refused(void)
     CHECK(v9x_d3d_hsw_key_refused(1ul, 0, 1));
 }
 
+/* H5f1: DirectX 9's blending as BLEND_STATE and the blend constant. */
+static void blend_draw(V9X_R3D_DRAW *draw, v9x_u32 src, v9x_u32 dst,
+                       v9x_u32 op)
+{
+    memset(draw, 0, sizeof(*draw));
+    draw->blend_enable = 1ul;
+    draw->src_blend = src;
+    draw->dst_blend = dst;
+    draw->blend_op = op;
+}
+
+static void blend_zero(struct v9x_hsw_blend *blend)
+{
+    memset(blend, 0, sizeof(*blend));
+}
+
+static void test_blend(void)
+{
+    V9X_R3D_DRAW draw;
+    struct v9x_hsw_blend b;
+    v9x_u32 constant[4];
+
+    /* The DirectX 6 pair, op 0 (every other caller) as ADD. */
+    blend_draw(&draw, V9X_R3D_BLEND_SRCALPHA, V9X_R3D_BLEND_INVSRCALPHA, 0ul);
+    blend_zero(&b);
+    CHECK(v9x_d3d_hsw_blend(&draw, &b, constant));
+    CHECK(b.enable == 1u && b.color_function == 0u);
+    CHECK(b.src_factor == 0x03u && b.dst_factor == 0x13u);
+    CHECK(b.write_disable == 0u);
+
+    /* The ops: SUBTRACT 1, REVSUBTRACT 2; MIN and MAX with ONE factors. */
+    blend_draw(&draw, V9X_R3D_BLEND_ONE, V9X_R3D_BLEND_ONE,
+               V9X_R3D_BLENDOP_SUBTRACT);
+    blend_zero(&b);
+    CHECK(v9x_d3d_hsw_blend(&draw, &b, constant) && b.color_function == 1u);
+    draw.blend_op = V9X_R3D_BLENDOP_REVSUBTRACT;
+    CHECK(v9x_d3d_hsw_blend(&draw, &b, constant) && b.color_function == 2u);
+    blend_draw(&draw, V9X_R3D_BLEND_SRCALPHA, V9X_R3D_BLEND_ZERO,
+               V9X_R3D_BLENDOP_MIN);
+    blend_zero(&b);
+    CHECK(v9x_d3d_hsw_blend(&draw, &b, constant));
+    CHECK(b.color_function == 3u && b.src_factor == 0x01u &&
+          b.dst_factor == 0x01u);
+    draw.blend_op = V9X_R3D_BLENDOP_MAX;
+    CHECK(v9x_d3d_hsw_blend(&draw, &b, constant));
+    CHECK(b.color_function == 4u && b.src_factor == 0x01u &&
+          b.dst_factor == 0x01u);
+    draw.blend_op = V9X_R3D_BLENDOP_MAX + 1ul;
+    CHECK(!v9x_d3d_hsw_blend(&draw, &b, constant));
+
+    /* BOTH* as a source sets both; the stated destination is not read. */
+    blend_draw(&draw, V9X_R3D_BLEND_BOTHSRCALPHA, V9X_R3D_BLEND_ZERO, 0ul);
+    blend_zero(&b);
+    CHECK(v9x_d3d_hsw_blend(&draw, &b, constant));
+    CHECK(b.src_factor == 0x03u && b.dst_factor == 0x13u);
+    blend_draw(&draw, V9X_R3D_BLEND_BOTHINVSRCALPHA, V9X_R3D_BLEND_ONE, 0ul);
+    blend_zero(&b);
+    CHECK(v9x_d3d_hsw_blend(&draw, &b, constant));
+    CHECK(b.src_factor == 0x13u && b.dst_factor == 0x03u);
+
+    /* Destination alpha reads as 1 on every target here. */
+    blend_draw(&draw, V9X_R3D_BLEND_DESTALPHA, V9X_R3D_BLEND_INVDESTALPHA,
+               0ul);
+    blend_zero(&b);
+    CHECK(v9x_d3d_hsw_blend(&draw, &b, constant));
+    CHECK(b.src_factor == 0x01u && b.dst_factor == 0x11u);
+
+    /* The factor and its inverse, with the D3DCOLOR in the constant as
+     * red, green, blue, alpha floats. */
+    blend_draw(&draw, V9X_R3D_BLEND_BLENDFACTOR,
+               V9X_R3D_BLEND_INVBLENDFACTOR, 0ul);
+    draw.blend_factor = 0x80ff0033ul;
+    blend_zero(&b);
+    CHECK(v9x_d3d_hsw_blend(&draw, &b, constant));
+    CHECK(b.src_factor == 0x07u && b.dst_factor == 0x17u);
+    CHECK(constant[0] == 0x3f800000ul);   /* FF: 1.0 */
+    CHECK(constant[1] == 0x00000000ul);   /* 00: 0.0 */
+    CHECK(constant[2] == 0x3e4ccccdul);   /* 33: 0.2 */
+    CHECK(constant[3] == 0x3f008081ul);   /* 80: 128/255 */
+
+    /* A factor past the list is refused. */
+    blend_draw(&draw, 16ul, V9X_R3D_BLEND_ONE, 0ul);
+    blend_zero(&b);
+    CHECK(!v9x_d3d_hsw_blend(&draw, &b, constant));
+
+    /* COLORWRITEENABLE: red 1, green 2, blue 4, alpha 8 off, as the
+     * nibble's R 4, G 2, B 1, A 8, ORed into what is there; without
+     * blending too. */
+    blend_draw(&draw, V9X_R3D_BLEND_ONE, V9X_R3D_BLEND_ZERO, 0ul);
+    draw.blend_enable = 0ul;
+    draw.color_write_off = 1ul;
+    blend_zero(&b);
+    CHECK(v9x_d3d_hsw_blend(&draw, &b, constant));
+    CHECK(b.enable == 0u && b.write_disable == 4u);
+    draw.color_write_off = 4ul;
+    blend_zero(&b);
+    CHECK(v9x_d3d_hsw_blend(&draw, &b, constant) && b.write_disable == 1u);
+    draw.color_write_off = 2ul;
+    b.write_disable = 8u;
+    CHECK(v9x_d3d_hsw_blend(&draw, &b, constant) && b.write_disable == 10u);
+    draw.color_write_off = 15ul;
+    blend_zero(&b);
+    CHECK(v9x_d3d_hsw_blend(&draw, &b, constant) && b.write_disable == 15u);
+}
+
+/* H5f2: depth bias in steps of the format, the slope scale as it is, and
+ * the LOD bias as S4.8 in 13 bits. Float bits: 1/65536 37800000h, 1/2^24
+ * 33800000h, 1.0 3F800000h, 2.0 40000000h, -1.0 BF800000h. */
+static void test_bias(void)
+{
+    v9x_u32 constant = 1ul;
+    v9x_u32 scale = 1ul;
+
+    CHECK(!v9x_d3d_hsw_depth_offset(0ul, 0ul, 2ul, &constant, &scale));
+    CHECK(constant == 0ul && scale == 0ul);
+    /* One step of D16 is 1.0; one of D24 as well. */
+    CHECK(v9x_d3d_hsw_depth_offset(0x37800000ul, 0ul, 2ul, &constant, &scale));
+    CHECK(constant == 0x3f800000ul && scale == 0ul);
+    CHECK(v9x_d3d_hsw_depth_offset(0x33800000ul, 0ul, 4ul, &constant, &scale));
+    CHECK(constant == 0x3f800000ul);
+    /* A negative bias stays negative; the scale passes through. */
+    CHECK(v9x_d3d_hsw_depth_offset(0xb7800000ul, 0x40000000ul, 2ul, &constant,
+                                   &scale));
+    CHECK(constant == 0xbf800000ul && scale == 0x40000000ul);
+    CHECK(v9x_d3d_hsw_depth_offset(0ul, 0x3f800000ul, 4ul, &constant, &scale));
+    CHECK(constant == 0ul && scale == 0x3f800000ul);
+
+    CHECK(v9x_d3d_hsw_lod_bias(0ul) == 0u);
+    CHECK(v9x_d3d_hsw_lod_bias(0x3f800000ul) == 0x0100u);   /* 1.0 */
+    CHECK(v9x_d3d_hsw_lod_bias(0xbf800000ul) == 0x1f00u);   /* -1.0 */
+    CHECK(v9x_d3d_hsw_lod_bias(0x3fc00000ul) == 0x0180u);   /* 1.5 */
+    CHECK(v9x_d3d_hsw_lod_bias(0x42000000ul) == 0x0fffu);   /* 32: max */
+    CHECK(v9x_d3d_hsw_lod_bias(0xc2000000ul) == 0x1000u);   /* -32: -16 */
+    CHECK(v9x_d3d_hsw_lod_bias(0x7fc00000ul) == 0u);        /* NaN */
+}
+
+/* H5f3: each axis's mode in DW3 (X 8:6, Y 5:3, Z 2:0), the anisotropy at
+ * 21:19, and the border colour as floats. */
+static void test_sampler(void)
+{
+    V9X_R3D_TEXTURE t;
+    v9x_u32 dw3 = 0x12345678ul;
+    v9x_u32 floats[4];
+
+    memset(&t, 0, sizeof(t));
+    t.address = V9X_R3D_ADDRESS_WRAP;
+    CHECK(v9x_d3d_hsw_sampler_dw3(&t, &dw3) && dw3 == 0ul);
+    t.address = V9X_R3D_ADDRESS_MIRROR;
+    CHECK(v9x_d3d_hsw_sampler_dw3(&t, &dw3) && dw3 == 0x49ul);
+    t.address = V9X_R3D_ADDRESS_CLAMP;
+    CHECK(v9x_d3d_hsw_sampler_dw3(&t, &dw3) && dw3 == 0x92ul);
+    t.address = V9X_R3D_ADDRESS_BORDER;
+    CHECK(v9x_d3d_hsw_sampler_dw3(&t, &dw3) && dw3 == 0x124ul);
+    t.address = V9X_R3D_ADDRESS_MIRRORONCE;
+    CHECK(v9x_d3d_hsw_sampler_dw3(&t, &dw3) && dw3 == 0x16dul);
+    /* U WRAP, V BORDER, the third axis the combined CLAMP. */
+    t.address = V9X_R3D_ADDRESS_CLAMP;
+    t.address_u = V9X_R3D_ADDRESS_WRAP;
+    t.address_v = V9X_R3D_ADDRESS_BORDER;
+    CHECK(v9x_d3d_hsw_sampler_dw3(&t, &dw3) && dw3 == 0x022ul);
+    /* U MIRRORONCE alone stated. */
+    t.address_v = 0ul;
+    t.address_u = V9X_R3D_ADDRESS_MIRRORONCE;
+    CHECK(v9x_d3d_hsw_sampler_dw3(&t, &dw3) && dw3 == 0x152ul);
+    /* An unknown mode on any axis is refused, dw3 untouched. */
+    dw3 = 7ul;
+    t.address_u = 6ul;
+    CHECK(!v9x_d3d_hsw_sampler_dw3(&t, &dw3) && dw3 == 7ul);
+    t.address_u = 0ul;
+    t.address = 0ul;
+    CHECK(!v9x_d3d_hsw_sampler_dw3(&t, &dw3));
+
+    /* Anisotropy: 1 none, 2 ratio 0, 8 ratio 3, 16 ratio 7, past 16 as
+     * 16, an odd 5 as 4. */
+    t.address = V9X_R3D_ADDRESS_WRAP;
+    t.anisotropy = 1ul;
+    CHECK(v9x_d3d_hsw_sampler_dw3(&t, &dw3) && dw3 == 0ul);
+    t.anisotropy = 2ul;
+    CHECK(v9x_d3d_hsw_sampler_dw3(&t, &dw3) && dw3 == 0ul);
+    t.anisotropy = 8ul;
+    CHECK(v9x_d3d_hsw_sampler_dw3(&t, &dw3) && dw3 == (3ul << 19));
+    t.anisotropy = 16ul;
+    CHECK(v9x_d3d_hsw_sampler_dw3(&t, &dw3) && dw3 == (7ul << 19));
+    t.anisotropy = 64ul;
+    CHECK(v9x_d3d_hsw_sampler_dw3(&t, &dw3) && dw3 == (7ul << 19));
+    t.anisotropy = 5ul;
+    CHECK(v9x_d3d_hsw_sampler_dw3(&t, &dw3) && dw3 == (1ul << 19));
+
+    /* FF2060A0: alpha FF, red 20, green 60, blue A0, as R G B A. */
+    v9x_d3d_hsw_border_floats(0xff2060a0ul, floats);
+    CHECK(floats[0] == 0x3e008081ul);   /* 20h: 32/255 */
+    CHECK(floats[1] == 0x3ec0c0c1ul);   /* 60h: 96/255 */
+    CHECK(floats[2] == 0x3f20a0a1ul);   /* A0h: 160/255 */
+    CHECK(floats[3] == 0x3f800000ul);
+    v9x_d3d_hsw_border_floats(0ul, floats);
+    CHECK(floats[0] == 0ul && floats[3] == 0ul);
+}
+
 unsigned int v9x_run_d3d_hsw_map_tests(void)
 {
     failures = 0u;
+    test_sampler();
+    test_bias();
+    test_blend();
     test_key_refused();
     test_texel_format();
     test_signed_format();

@@ -312,10 +312,13 @@ v9x_status v9x_intel_hsw_clip_vertex(struct v9x_hsw_batch *batch,
 
 /* 3DSTATE_SF as v9x_intel_hsw_sf_screen_cull, with the viewport transform
  * on (DW1 bit 1; with clip-space vertices it must be) and `provoking` for
- * triangle lists and fans (DW3 30:29 and 26:25). */
+ * triangle lists and fans (DW3 30:29 and 26:25). offset_constant
+ * and offset_scale as v9x_intel_hsw_sf_screen_cull's. */
 v9x_status v9x_intel_hsw_sf_vertex(struct v9x_hsw_batch *batch,
                                    v9x_u8 depth_format, v9x_u8 cull,
-                                   v9x_u8 provoking);
+                                   v9x_u8 provoking,
+                                   v9x_u32 offset_constant,
+                                   v9x_u32 offset_scale);
 
 /*
  * SF_CLIP_VIEWPORT (Vol 2d p292-293), 16 dwords: x' = m00 x + m30 and so
@@ -388,7 +391,7 @@ v9x_status v9x_intel_hsw_surface_mips(v9x_u32 out[8], v9x_u8 levels);
  * first byte from level 0's. levels runs from 1 to one more than log2 of
  * the larger edge, and at most V9X_HSW_MIP_LEVELS_MAX.
  */
-#define V9X_HSW_MIP_LEVELS_MAX 12u   /* a 2048 edge to 1 */
+#define V9X_HSW_MIP_LEVELS_MAX 13u   /* a 4096 edge to 1 (H5f3b) */
 
 struct v9x_hsw_miptree {
     v9x_u32 pitch;
@@ -424,6 +427,9 @@ struct v9x_hsw_sampler {
     v9x_u16 max_lod;    /* DW1 19:8, U4.8 */
     v9x_u32 border_color_pointer; /* DW2 31:5, 32-byte aligned */
     v9x_u32 dw3;        /* address modes and the rest, raw */
+    /* H5f2, appended: DW0 13:1, Texture LOD Bias, S4.8 in 13 bits
+     * (Haswell; the Gen6 builder leaves its LOD bias 0). */
+    v9x_u16 lod_bias;
 };
 
 v9x_status v9x_intel_hsw_sampler(v9x_u32 out[4],
@@ -450,9 +456,11 @@ v9x_status v9x_intel_hsw_depth_stencil(v9x_u32 out[3], v9x_u8 depth_test,
                                        v9x_u8 depth_function,
                                        v9x_u8 depth_write);
 
-/* COLOR_CALC_STATE with an alpha reference as UNORM8 and no blend
- * constant. */
-v9x_status v9x_intel_hsw_cc_state(v9x_u32 out[6], v9x_u8 alpha_ref);
+/* COLOR_CALC_STATE with an alpha reference as UNORM8 and the blend
+ * constant: constant[0..3] red, green, blue, alpha as float bits, or a null
+ * constant for zero. */
+v9x_status v9x_intel_hsw_cc_state(v9x_u32 out[6], v9x_u8 alpha_ref,
+                                  const v9x_u32 *constant);
 
 /*
  * XY_COLOR_BLT (Vol 2b): client 2 (2D) 31:29, opcode 50h 28:22, 32 bpp
@@ -662,14 +670,16 @@ v9x_status v9x_intel_hsw_draw_state(v9x_u32 *image, v9x_u32 dwords,
  * surface states and sampler states, and sixteen push-constant GRFs
  * (c0-c31), each 32-byte aligned, below V9X_HSW_SHADE_VS_END; then
  * (H5e2) the surface state for a PS 3.0 kernel's pulled constants, at
- * binding table entry 17.
+ * binding table entry 17. Then (H5f3) sixteen 32-byte border colours, one a
+ * sampler.
  */
 #define V9X_HSW_SHADE_PS20_BINDING_TABLE  ((v9x_u32)0x1540ul)
 #define V9X_HSW_SHADE_PS20_TEX_SURFACE(s) ((v9x_u32)(0x15a0ul + 0x20ul * (s)))
 #define V9X_HSW_SHADE_PS20_SAMPLER        ((v9x_u32)0x17a0ul)
 #define V9X_HSW_SHADE_PS20_CONSTANTS      ((v9x_u32)0x18a0ul)
 #define V9X_HSW_SHADE_PS20_PULL_SURFACE   ((v9x_u32)0x1aa0ul)
-#define V9X_HSW_SHADE_PS20_END            ((v9x_u32)0x1ac0ul)
+#define V9X_HSW_SHADE_PS20_BORDER         ((v9x_u32)0x1ac0ul)
+#define V9X_HSW_SHADE_PS20_END            ((v9x_u32)0x1cc0ul)
 /* The depth draw: x, y, z, then RGBA, 28 bytes; 3 vertices of the clear
  * then 9 of the scene. */
 #define V9X_HSW_DEPTH_VERTEX_BYTES     ((v9x_u16)28u)
@@ -769,6 +779,11 @@ struct v9x_hsw_draw {
      * may run before the alpha test, and a discarded pixel still writes
      * depth. Every site that sets cull sets this. */
     v9x_u8 alpha_test;
+    /* Appended 2026-12-11 (H5f2): 3DSTATE_SF's global depth offset,
+     * v9x_intel_hsw_sf_screen_cull's offset_constant and offset_scale;
+     * both 0, which every site that sets alpha_test sets, leave it off. */
+    v9x_u32 depth_offset_constant;
+    v9x_u32 depth_offset_scale;
 };
 
 /*
@@ -979,9 +994,13 @@ v9x_status v9x_intel_hsw_3dprimitive_indexed_at(struct v9x_hsw_batch *batch,
                                                 v9x_u32 base_vertex);
 
 /* 3DSTATE_SF as v9x_intel_hsw_sf_screen_depth, with a cull
- * (V9X_HSW_DRAW_CULL_*). */
+ * (V9X_HSW_DRAW_CULL_*) and a global depth offset: offset_constant (in
+ * steps of the depth format) and offset_scale (times the largest depth
+ * slope), float bits; both 0 leave it off. H5f2. */
 v9x_status v9x_intel_hsw_sf_screen_cull(struct v9x_hsw_batch *batch,
-                                        v9x_u8 depth_format, v9x_u8 cull);
+                                        v9x_u8 depth_format, v9x_u8 cull,
+                                        v9x_u32 offset_constant,
+                                        v9x_u32 offset_scale);
 
 /*
  * Measurement only (docs\plans\intel-haswell-batch-cost.md, 2026-10-28):

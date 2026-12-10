@@ -82,6 +82,21 @@ static void test_state(void)
     b.src_factor = 0x20u;
     CHECK(v9x_intel_hsw_blend(blend, &b) == V9X_STATUS_INVALID_ARGUMENT);
 
+    /* COLOR_CALC_STATE: the reference in DW1, the constant in DW2-5. */
+    {
+        v9x_u32 cc[6];
+        static const v9x_u32 constant[4] = {
+            0x3f800000ul, 0ul, 0x3e4ccccdul, 0x3f008081ul
+        };
+
+        CHECK(v9x_intel_hsw_cc_state(cc, 0x40u, constant) == V9X_STATUS_OK);
+        CHECK(cc[0] == 0ul && cc[1] == 0x40ul);
+        CHECK(cc[2] == 0x3f800000ul && cc[3] == 0ul &&
+              cc[4] == 0x3e4ccccdul && cc[5] == 0x3f008081ul);
+        CHECK(v9x_intel_hsw_cc_state(cc, 0u, 0) == V9X_STATUS_OK);
+        CHECK(cc[2] == 0ul && cc[5] == 0ul);
+    }
+
     CHECK(v9x_intel_hsw_depth_stencil(depth, 1u, 1u, 1u) == V9X_STATUS_OK);
     CHECK(depth[0] == 0ul && depth[1] == 0ul && depth[2] == 0x8c000000ul);
 
@@ -92,9 +107,18 @@ static void test_state(void)
     s.max_lod = 0x100u;
     s.border_color_pointer = 0x40ul;
     s.dw3 = 0ul;
+    s.lod_bias = 0u;
     CHECK(v9x_intel_hsw_sampler(sampler_out, &s) == V9X_STATUS_OK);
     CHECK(sampler_out[0] == 0x00024000ul);
     CHECK(sampler_out[1] == 0x00010000ul);
+    /* H5f2: a bias of -1 (S4.8 1F00h) at 13:1. */
+    s.lod_bias = 0x1f00u;
+    CHECK(v9x_intel_hsw_sampler(sampler_out, &s) == V9X_STATUS_OK);
+    CHECK(sampler_out[0] == 0x00027e00ul);
+    s.lod_bias = 0x2000u;
+    CHECK(v9x_intel_hsw_sampler(sampler_out, &s) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    s.lod_bias = 0u;
     s.border_color_pointer = 0x41ul;
     CHECK(v9x_intel_hsw_sampler(sampler_out, &s) ==
           V9X_STATUS_INVALID_ARGUMENT);
@@ -150,7 +174,14 @@ static void test_miptree(void)
           V9X_STATUS_INVALID_ARGUMENT);
     CHECK(v9x_intel_hsw_miptree(0u, 8u, 1u, 2u, &tree) ==
           V9X_STATUS_INVALID_ARGUMENT);
+    /* H5f3b: a 4096 edge to 1 is 13 levels: level 1 below level 0, the
+     * rest down the right of it to row 6144; 14 levels are refused. */
     CHECK(v9x_intel_hsw_miptree(4096u, 4096u, 13u, 2u, &tree) ==
+          V9X_STATUS_OK);
+    CHECK(tree.pitch == 8192ul && tree.rows == 6144ul);
+    CHECK(tree.level_offset[1] == 4096ul * 8192ul &&
+          tree.level_offset[2] == 4096ul * 8192ul + 2048ul * 2ul);
+    CHECK(v9x_intel_hsw_miptree(4096u, 4096u, 14u, 2u, &tree) ==
           V9X_STATUS_INVALID_ARGUMENT);
 
     /* RENDER_SURFACE_STATE DW5 3:0, MIP Count: levels less one. */
@@ -688,6 +719,8 @@ static void test_phase_d_draw(void)
     draw.strip = 0u;
     draw.cull = V9X_HSW_DRAW_CULL_NONE;
     draw.alpha_test = 0u;
+    draw.depth_offset_constant = 0ul;
+    draw.depth_offset_scale = 0ul;
     v9x_intel_hsw_batch_init(&batch, dw, 512ul);
     CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01824000ul, 0x2000ul, &draw,
                                       0x01821028ul, 0xc0de0041ul) ==
@@ -897,6 +930,8 @@ static void test_phase_e_shade(void)
     draw.strip = 0u;
     draw.cull = V9X_HSW_DRAW_CULL_NONE;
     draw.alpha_test = 0u;
+    draw.depth_offset_constant = 0ul;
+    draw.depth_offset_scale = 0ul;
     v9x_intel_hsw_batch_init(&batch, dw, 512ul);
     CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01824000ul, 0x2000ul, &draw,
                                       0x01821028ul, 0xc0de0041ul) ==
@@ -983,6 +1018,8 @@ static void test_phase_f1b_depth(void)
     draw.strip = 0u;
     draw.cull = V9X_HSW_DRAW_CULL_NONE;
     draw.alpha_test = 0u;
+    draw.depth_offset_constant = 0ul;
+    draw.depth_offset_scale = 0ul;
     v9x_intel_hsw_batch_init(&batch, dw, 512ul);
     CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01824000ul, 0x2000ul, &draw,
                                       0x01821028ul, 0xc0de0041ul) ==
@@ -1080,6 +1117,8 @@ static void test_phase_f2_tl(void)
     draw.strip = 0u;
     draw.cull = V9X_HSW_DRAW_CULL_NONE;
     draw.alpha_test = 0u;
+    draw.depth_offset_constant = 0ul;
+    draw.depth_offset_scale = 0ul;
     v9x_intel_hsw_batch_init(&batch, dw, 512ul);
     CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01804000ul, 0xc000ul, &draw,
                                       0x01801020ul, 7ul) == V9X_STATUS_OK);
@@ -1200,19 +1239,32 @@ static void test_indexed_cull(void)
                                             0ul, 0ul) ==
           V9X_STATUS_INVALID_ARGUMENT);
     batch.used = 0ul;
-    CHECK(v9x_intel_hsw_sf_screen_cull(&batch, 5u, V9X_HSW_DRAW_CULL_CW) ==
-          V9X_STATUS_OK);
+    CHECK(v9x_intel_hsw_sf_screen_cull(&batch, 5u, V9X_HSW_DRAW_CULL_CW, 0ul,
+                                       0ul) == V9X_STATUS_OK);
     CHECK(batch.used == 7ul && dw[0] == 0x78130005ul &&
           dw[1] == 0x00005001ul && dw[2] == 0x60000000ul);
     batch.used = 0ul;
-    CHECK(v9x_intel_hsw_sf_screen_cull(&batch, 0u, V9X_HSW_DRAW_CULL_CCW) ==
-          V9X_STATUS_OK);
+    CHECK(v9x_intel_hsw_sf_screen_cull(&batch, 0u, V9X_HSW_DRAW_CULL_CCW, 0ul,
+                                       0ul) == V9X_STATUS_OK);
     CHECK(dw[1] == 0ul && dw[2] == 0x60000000ul);
     batch.used = 0ul;
-    CHECK(v9x_intel_hsw_sf_screen_cull(&batch, 0u, V9X_HSW_DRAW_CULL_NONE) ==
-          V9X_STATUS_OK);
+    CHECK(v9x_intel_hsw_sf_screen_cull(&batch, 0u, V9X_HSW_DRAW_CULL_NONE, 0ul,
+                                       0ul) == V9X_STATUS_OK);
     CHECK(dw[1] == 0ul && dw[2] == 0x20000000ul);
-    CHECK(v9x_intel_hsw_sf_screen_cull(&batch, 0u, 3u) ==
+    CHECK(dw[4] == 0ul && dw[5] == 0ul && dw[6] == 0ul);
+    /* H5f2: a depth offset turns on all three enables (DW1 9:7) and puts
+     * the constant and the scale in DW4 and DW5; the clamp stays 0. */
+    batch.used = 0ul;
+    CHECK(v9x_intel_hsw_sf_screen_cull(&batch, 2u, V9X_HSW_DRAW_CULL_NONE,
+                                       0x41800000ul, 0x3f800000ul) ==
+          V9X_STATUS_OK);
+    CHECK(dw[1] == 0x00002380ul && dw[4] == 0x41800000ul &&
+          dw[5] == 0x3f800000ul && dw[6] == 0ul);
+    batch.used = 0ul;
+    CHECK(v9x_intel_hsw_sf_screen_cull(&batch, 2u, V9X_HSW_DRAW_CULL_NONE,
+                                       0ul, 0x3f000000ul) == V9X_STATUS_OK);
+    CHECK(dw[1] == 0x00002380ul && dw[4] == 0ul && dw[5] == 0x3f000000ul);
+    CHECK(v9x_intel_hsw_sf_screen_cull(&batch, 0u, 3u, 0ul, 0ul) ==
           V9X_STATUS_INVALID_ARGUMENT);
 
     /* A whole draw: ten vertices, 21 indices at 01813000h, a list culling
@@ -1244,6 +1296,8 @@ static void test_indexed_cull(void)
     draw.strip = 0u;
     draw.cull = V9X_HSW_DRAW_CULL_CCW;
     draw.alpha_test = 0u;
+    draw.depth_offset_constant = 0ul;
+    draw.depth_offset_scale = 0ul;
     v9x_intel_hsw_batch_init(&batch, dw, 512ul);
     CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01804000ul, 0xc000ul, &draw,
                                       0x01801020ul, 7ul) == V9X_STATUS_OK);
@@ -1348,13 +1402,18 @@ static void test_vs_builders(void)
     /* SF: as the screen form, plus viewport transform (DW1 1) and the
      * provoking vertex in DW3 30:29 and 26:25. */
     v9x_intel_hsw_batch_init(&batch, dw, 64ul);
-    CHECK(v9x_intel_hsw_sf_vertex(&batch, 5u, V9X_HSW_DRAW_CULL_CW, 2u) ==
+    CHECK(v9x_intel_hsw_sf_vertex(&batch, 5u, V9X_HSW_DRAW_CULL_CW, 2u, 0ul, 0ul) ==
           V9X_STATUS_OK);
     CHECK(batch.used == 7ul && dw[0] == 0x78130005ul &&
           dw[1] == 0x00005003ul && dw[2] == 0x60000000ul &&
           dw[3] == 0x44000000ul);
-    CHECK(v9x_intel_hsw_sf_vertex(&batch, 0u, V9X_HSW_DRAW_CULL_NONE, 3u) ==
-          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_intel_hsw_sf_vertex(&batch, 0u, V9X_HSW_DRAW_CULL_NONE, 3u, 0ul,
+                                  0ul) == V9X_STATUS_INVALID_ARGUMENT);
+    batch.used = 0ul;
+    CHECK(v9x_intel_hsw_sf_vertex(&batch, 5u, V9X_HSW_DRAW_CULL_NONE, 0u,
+                                  0x41800000ul, 0ul) == V9X_STATUS_OK);
+    CHECK((dw[1] & 0x380ul) == 0x380ul && dw[4] == 0x41800000ul &&
+          dw[5] == 0ul);
 
     /* SF_CLIP_VIEWPORT: the six matrix words in order, two zero, the
      * guard band as -x, +x, -y, +y, four zero. */
@@ -1407,6 +1466,8 @@ static void v9x_vs_test_draw(struct v9x_hsw_draw *draw,
     draw->strip = 0u;
     draw->cull = V9X_HSW_DRAW_CULL_NONE;
     draw->alpha_test = 0u;
+    draw->depth_offset_constant = 0ul;
+    draw->depth_offset_scale = 0ul;
     vs->kernel = 0x1b40ul;
     vs->constants = 0x018055a0ul;
     vs->constant_grfs = 2u;
@@ -1833,6 +1894,8 @@ static void test_phase_f2b_depth_only(void)
     draw.strip = 0u;
     draw.cull = V9X_HSW_DRAW_CULL_NONE;
     draw.alpha_test = 0u;
+    draw.depth_offset_constant = 0ul;
+    draw.depth_offset_scale = 0ul;
     v9x_intel_hsw_batch_init(&batch, dw, 512ul);
     CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01824000ul, 0x2000ul, &draw,
                                       0x01821028ul, 9ul) == V9X_STATUS_OK);
@@ -1886,6 +1949,8 @@ static void test_phase_f2b_depth_only(void)
     CHECK(colour_at < colour_batch.used &&
           (colour[colour_at + 1ul] & 0x02000000ul) == 0ul);
     draw.alpha_test = 1u;
+    draw.depth_offset_constant = 0ul;
+    draw.depth_offset_scale = 0ul;
     v9x_intel_hsw_batch_init(&colour_batch, colour, 512ul);
     CHECK(v9x_intel_hsw_draw_workload(&colour_batch, 0x01824000ul, 0x2000ul,
                                       &draw, 0x01821028ul, 9ul) ==
@@ -2077,6 +2142,8 @@ static void test_ps11_workload(void)
     draw.strip = 0u;
     draw.cull = V9X_HSW_DRAW_CULL_NONE;
     draw.alpha_test = 0u;
+    draw.depth_offset_constant = 0ul;
+    draw.depth_offset_scale = 0ul;
     ps.constants = 0x01824d20ul;
     ps.constant_grfs = 7u;
     ps.stages = 4u;

@@ -583,6 +583,8 @@ static void test_draw_workload(void)
      * (22), as Haswell's DW1 25 does (test_phase_f2b_depth_only). */
     snb_tl_draw(&draw);
     draw.alpha_test = 1u;
+    draw.depth_offset_constant = 0ul;
+    draw.depth_offset_scale = 0ul;
     snb_work_reset();
     CHECK(v9x_intel_snb_draw_workload(&snb_work_batch, SNB_STATE_BASE,
                                       SNB_STATE_BYTES, &draw, SNB_SCRATCH,
@@ -615,6 +617,8 @@ static void test_draw_workload(void)
     draw.tl_uv1 = 1u;
     draw.cull = V9X_HSW_DRAW_CULL_CW;
     draw.alpha_test = 0u;
+    draw.depth_offset_constant = 0ul;
+    draw.depth_offset_scale = 0ul;
     draw.flat = 1u;
     draw.depth_buffer = 0x00800000ul;
     draw.depth_test = V9X_HSW_SHADE_DS_LEQUAL;
@@ -756,6 +760,8 @@ static void test_ps11_workload(void)
           (snb_work[at + 5ul] & 0x00400000ul) == 0ul);
     /* The alpha test does, kernel discard or not. */
     draw.alpha_test = 1u;
+    draw.depth_offset_constant = 0ul;
+    draw.depth_offset_scale = 0ul;
     snb_work_reset();
     CHECK(v9x_intel_snb_draw_workload_ps11(&snb_work_batch, SNB_STATE_BASE,
                                            SNB_STATE_BYTES, &draw, &ps,

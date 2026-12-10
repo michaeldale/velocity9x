@@ -158,6 +158,8 @@ static void test_largest_batch_fits(void)
     d.strip = 0u;
     d.cull = V9X_HSW_DRAW_CULL_NONE;
     d.alpha_test = 0u;
+    d.depth_offset_constant = 0ul;
+    d.depth_offset_scale = 0ul;
     v9x_intel_hsw_batch_init(&batch, dw, V9X_HSW_PIPE_BATCH_BYTES / 4ul);
     CHECK(v9x_intel_hsw_draw_workload(&batch, base, slot.state_span, &d,
                                       V9X_INTEL_HSW_FALLBACK_RESERVE_OFFSET +

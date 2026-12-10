@@ -46,6 +46,309 @@ v9x_u8 v9x_d3d_hsw_write_disable(v9x_u32 write_mask)
 
 #define V9X_D3D_HSW_DISABLE_ALPHA 8u
 
+/* Vol 2a 3D_Color_Buffer_Blend_Factor. */
+#define V9X_D3D_HSW_BF_ONE             0x01u
+#define V9X_D3D_HSW_BF_SRC_COLOR       0x02u
+#define V9X_D3D_HSW_BF_SRC_ALPHA       0x03u
+#define V9X_D3D_HSW_BF_DST_COLOR       0x05u
+#define V9X_D3D_HSW_BF_SRC_ALPHA_SAT   0x06u
+#define V9X_D3D_HSW_BF_CONST_COLOR     0x07u
+#define V9X_D3D_HSW_BF_ZERO            0x11u
+#define V9X_D3D_HSW_BF_INV_SRC_COLOR   0x12u
+#define V9X_D3D_HSW_BF_INV_SRC_ALPHA   0x13u
+#define V9X_D3D_HSW_BF_INV_DST_COLOR   0x15u
+#define V9X_D3D_HSW_BF_INV_CONST_COLOR 0x17u
+
+/* Vol 2a 3D_Color_Buffer_Blend_Function: ADD 0, SUBTRACT 1,
+ * REVERSE_SUBTRACT 2, MIN 3, MAX 4. */
+#define V9X_D3D_HSW_BLENDFN_MIN 3u
+#define V9X_D3D_HSW_BLENDFN_MAX 4u
+
+/* D3DRS_COLORWRITEENABLE's channels (d3d9types.h). */
+#define V9X_D3D_HSW_CWE_RED   1ul
+#define V9X_D3D_HSW_CWE_GREEN 2ul
+#define V9X_D3D_HSW_CWE_BLUE  4ul
+#define V9X_D3D_HSW_CWE_ALPHA 8ul
+
+/*
+ * Direct3D's blend factors (V9X_R3D_BLEND_*) as Gen's; 0 for one this
+ * engine does not take. DESTALPHA is ONE and INVDESTALPHA ZERO: no target
+ * here keeps alpha for Direct3D (565 has none, XRGB8888's is written off,
+ * X1R5G5B5's X bit is the shader's last alpha), and 1 is what Direct3D
+ * gives such a target, as on the Oland (slice 5f1).
+ */
+static v9x_u8 v9x_d3d_hsw_factor(v9x_u32 factor)
+{
+    switch (factor) {
+    case V9X_R3D_BLEND_ZERO:
+    case V9X_R3D_BLEND_INVDESTALPHA:
+        return V9X_D3D_HSW_BF_ZERO;
+    case V9X_R3D_BLEND_ONE:
+    case V9X_R3D_BLEND_DESTALPHA:
+        return V9X_D3D_HSW_BF_ONE;
+    case V9X_R3D_BLEND_SRCCOLOR:
+        return V9X_D3D_HSW_BF_SRC_COLOR;
+    case V9X_R3D_BLEND_INVSRCCOLOR:
+        return V9X_D3D_HSW_BF_INV_SRC_COLOR;
+    case V9X_R3D_BLEND_SRCALPHA:
+        return V9X_D3D_HSW_BF_SRC_ALPHA;
+    case V9X_R3D_BLEND_INVSRCALPHA:
+        return V9X_D3D_HSW_BF_INV_SRC_ALPHA;
+    case V9X_R3D_BLEND_DESTCOLOR:
+        return V9X_D3D_HSW_BF_DST_COLOR;
+    case V9X_R3D_BLEND_INVDESTCOLOR:
+        return V9X_D3D_HSW_BF_INV_DST_COLOR;
+    case V9X_R3D_BLEND_SRCALPHASAT:
+        return V9X_D3D_HSW_BF_SRC_ALPHA_SAT;
+    case V9X_R3D_BLEND_BLENDFACTOR:
+        return V9X_D3D_HSW_BF_CONST_COLOR;
+    case V9X_R3D_BLEND_INVBLENDFACTOR:
+        return V9X_D3D_HSW_BF_INV_CONST_COLOR;
+    default:
+        return 0u;
+    }
+}
+
+/* A float's bits, and a float from its bits, as Direct3D states a float
+ * render state and Gen's state takes one. */
+static v9x_u32 v9x_d3d_hsw_float_bits(float value)
+{
+    union {
+        float f;
+        v9x_u32 u;
+    } converted;
+
+    converted.f = value;
+    return converted.u;
+}
+
+static float v9x_d3d_hsw_bits_float(v9x_u32 bits)
+{
+    union {
+        float f;
+        v9x_u32 u;
+    } converted;
+
+    converted.u = bits;
+    return converted.f;
+}
+
+/* Float to a whole number by the FPU's own store: the HAL links with no
+ * runtime, and a cast would pull in Watcom's __CHP helper (as
+ * d3d_vi_map.c's). */
+#ifdef __WATCOMC__
+static long v9x_d3d_hsw_to_long(float value);
+#pragma aux v9x_d3d_hsw_to_long = \
+    "sub esp,4" \
+    "fistp dword ptr [esp]" \
+    "pop eax" \
+    parm [8087] value [eax] modify exact [eax];
+#else
+static long v9x_d3d_hsw_to_long(float value)
+{
+    return (long)value;
+}
+#endif
+
+/* A channel of D3DRS_BLENDFACTOR's D3DCOLOR as the float COLOR_CALC_STATE
+ * holds, as its bits: n / 255, exact for 0 and 255. Through long, which
+ * converts by fild; an unsigned conversion would want a helper. */
+static v9x_u32 v9x_d3d_hsw_unit_bits(v9x_u32 channel)
+{
+    return v9x_d3d_hsw_float_bits((float)(long)channel / 255.0f);
+}
+
+/* 3DSTATE_SF DW4's constant counts steps of the depth format, 2^-16 for
+ * D16_UNORM and 2^-24 for D24_UNORM_X8; Direct3D's DEPTHBIAS is in depth
+ * itself, so it is scaled by the steps, as the Oland's is (slice 5f2).
+ * Mesa's i965 writes GL's units times 2 there, GL's r being two steps. */
+#define V9X_D3D_HSW_Z16_STEPS 65536.0f
+#define V9X_D3D_HSW_Z24_STEPS 16777216.0f
+
+int v9x_d3d_hsw_depth_offset(v9x_u32 depth_bias, v9x_u32 slope_bias,
+                             v9x_u32 cell_bytes, v9x_u32 *constant,
+                             v9x_u32 *scale)
+{
+    float steps = cell_bytes == 4ul ? V9X_D3D_HSW_Z24_STEPS
+                                    : V9X_D3D_HSW_Z16_STEPS;
+
+    *constant = 0ul;
+    *scale = 0ul;
+    if (depth_bias == 0ul && slope_bias == 0ul) {
+        return 0;
+    }
+    *constant = v9x_d3d_hsw_float_bits(v9x_d3d_hsw_bits_float(depth_bias) *
+                                       steps);
+    /* The scale multiplies the largest depth slope, as Direct3D's
+     * SLOPESCALEDEPTHBIAS does; Mesa writes GL's factor unchanged. */
+    *scale = slope_bias;
+    return 1;
+}
+
+/* SAMPLER_STATE DW3 (Vol 2d): TCX Address Control Mode 8:6, TCY 5:3, TCZ
+ * 2:0, TEXCOORDMODE WRAP 0, MIRROR 1, CLAMP 2, CLAMP_BORDER 4,
+ * MIRROR_ONCE 5; Maximum Anisotropy 21:19, ANISORATIO_2 0 to ANISORATIO_16
+ * 7 in steps of 2 (genxml gen75.xml and Mesa's GEN7 sampler, from memory,
+ * not read in the PRM here). */
+#define V9X_D3D_HSW_TCX_SHIFT        6u
+#define V9X_D3D_HSW_TCY_SHIFT        3u
+#define V9X_D3D_HSW_TC_MODE_WRAP     0ul
+#define V9X_D3D_HSW_TC_MODE_MIRROR   1ul
+#define V9X_D3D_HSW_TC_MODE_CLAMP    2ul
+#define V9X_D3D_HSW_TC_MODE_BORDER   4ul
+#define V9X_D3D_HSW_TC_MODE_MIRROR1  5ul
+#define V9X_D3D_HSW_ANISO_SHIFT      19u
+#define V9X_D3D_HSW_ANISO_RATIO_MAX  16ul
+
+/* One axis's D3DTADDRESS (V9X_R3D_ADDRESS_*) as a TEXCOORDMODE; 0 for
+ * one this engine does not take, with *mode untouched. */
+static int v9x_d3d_hsw_tc_mode(v9x_u32 address, v9x_u32 *mode)
+{
+    switch (address) {
+    case V9X_R3D_ADDRESS_WRAP:
+        *mode = V9X_D3D_HSW_TC_MODE_WRAP;
+        return 1;
+    case V9X_R3D_ADDRESS_MIRROR:
+        *mode = V9X_D3D_HSW_TC_MODE_MIRROR;
+        return 1;
+    case V9X_R3D_ADDRESS_CLAMP:
+        *mode = V9X_D3D_HSW_TC_MODE_CLAMP;
+        return 1;
+    case V9X_R3D_ADDRESS_BORDER:
+        *mode = V9X_D3D_HSW_TC_MODE_BORDER;
+        return 1;
+    case V9X_R3D_ADDRESS_MIRRORONCE:
+        *mode = V9X_D3D_HSW_TC_MODE_MIRROR1;
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+int v9x_d3d_hsw_sampler_dw3(const V9X_R3D_TEXTURE *texture, v9x_u32 *dw3)
+{
+    v9x_u32 u;
+    v9x_u32 v;
+    v9x_u32 w;
+    v9x_u32 ratio = texture->anisotropy;
+
+    /* Each axis its own state where stated (slice 5f3's address_u and
+     * address_v), else the combined one; the third axis the combined. */
+    if (!v9x_d3d_hsw_tc_mode(texture->address_u != 0ul ? texture->address_u
+                                                        : texture->address,
+                             &u) ||
+        !v9x_d3d_hsw_tc_mode(texture->address_v != 0ul ? texture->address_v
+                                                        : texture->address,
+                             &v) ||
+        !v9x_d3d_hsw_tc_mode(texture->address, &w)) {
+        return 0;
+    }
+    *dw3 = (u << V9X_D3D_HSW_TCX_SHIFT) | (v << V9X_D3D_HSW_TCY_SHIFT) | w;
+    if (ratio >= 2ul) {
+        if (ratio > V9X_D3D_HSW_ANISO_RATIO_MAX) {
+            ratio = V9X_D3D_HSW_ANISO_RATIO_MAX;
+        }
+        /* 2:1 is 0, each two more one more: an odd ratio rounds down. */
+        *dw3 |= (ratio / 2ul - 1ul) << V9X_D3D_HSW_ANISO_SHIFT;
+    }
+    return 1;
+}
+
+void v9x_d3d_hsw_border_floats(v9x_u32 colour, v9x_u32 out[4])
+{
+    out[0] = v9x_d3d_hsw_unit_bits((colour >> 16) & 0xfful);
+    out[1] = v9x_d3d_hsw_unit_bits((colour >> 8) & 0xfful);
+    out[2] = v9x_d3d_hsw_unit_bits(colour & 0xfful);
+    out[3] = v9x_d3d_hsw_unit_bits((colour >> 24) & 0xfful);
+}
+
+/* SAMPLER_STATE DW0 13:1, Texture LOD Bias, S4.8 (Vol 2d): -16 to just
+ * under 16. A NaN fails both comparisons and is no bias. */
+#define V9X_D3D_HSW_LOD_BIAS_MIN (-16.0f)
+#define V9X_D3D_HSW_LOD_BIAS_MAX (4095.0f / 256.0f)
+#define V9X_D3D_HSW_LOD_BIAS_ONE 256.0f
+#define V9X_D3D_HSW_LOD_BIAS_MASK 0x1fffu
+
+v9x_u16 v9x_d3d_hsw_lod_bias(v9x_u32 bits)
+{
+    float bias = v9x_d3d_hsw_bits_float(bits);
+    long fixed;
+
+    if (!(bias >= V9X_D3D_HSW_LOD_BIAS_MIN)) {
+        bias = bias < 0.0f ? V9X_D3D_HSW_LOD_BIAS_MIN : 0.0f;
+    }
+    if (bias > V9X_D3D_HSW_LOD_BIAS_MAX) {
+        bias = V9X_D3D_HSW_LOD_BIAS_MAX;
+    }
+    fixed = v9x_d3d_hsw_to_long(bias * V9X_D3D_HSW_LOD_BIAS_ONE);
+    return (v9x_u16)((v9x_u32)fixed & V9X_D3D_HSW_LOD_BIAS_MASK);
+}
+
+int v9x_d3d_hsw_blend(const V9X_R3D_DRAW *draw, struct v9x_hsw_blend *blend,
+                      v9x_u32 constant[4])
+{
+    v9x_u32 src = draw->src_blend;
+    v9x_u32 dst = draw->dst_blend;
+    v9x_u32 op = draw->blend_op;
+    v9x_u32 off = draw->color_write_off;
+
+    constant[0] = v9x_d3d_hsw_unit_bits((draw->blend_factor >> 16) & 0xfful);
+    constant[1] = v9x_d3d_hsw_unit_bits((draw->blend_factor >> 8) & 0xfful);
+    constant[2] = v9x_d3d_hsw_unit_bits(draw->blend_factor & 0xfful);
+    constant[3] = v9x_d3d_hsw_unit_bits((draw->blend_factor >> 24) & 0xfful);
+
+    /* COLORWRITEENABLE's channels left alone, into the nibble beside what
+     * the target and an explicit draw's mask already turned off. */
+    if ((off & V9X_D3D_HSW_CWE_RED) != 0ul) {
+        blend->write_disable |= V9X_D3D_HSW_DISABLE_RED;
+    }
+    if ((off & V9X_D3D_HSW_CWE_GREEN) != 0ul) {
+        blend->write_disable |= V9X_D3D_HSW_DISABLE_GREEN;
+    }
+    if ((off & V9X_D3D_HSW_CWE_BLUE) != 0ul) {
+        blend->write_disable |= V9X_D3D_HSW_DISABLE_BLUE;
+    }
+    if ((off & V9X_D3D_HSW_CWE_ALPHA) != 0ul) {
+        blend->write_disable |= V9X_D3D_HSW_DISABLE_ALPHA;
+    }
+
+    if (draw->blend_enable == 0ul) {
+        return 1;
+    }
+
+    /* BOTH* as a source states both factors; the destination is unread. */
+    if (src == V9X_R3D_BLEND_BOTHSRCALPHA) {
+        src = V9X_R3D_BLEND_SRCALPHA;
+        dst = V9X_R3D_BLEND_INVSRCALPHA;
+    } else if (src == V9X_R3D_BLEND_BOTHINVSRCALPHA) {
+        src = V9X_R3D_BLEND_INVSRCALPHA;
+        dst = V9X_R3D_BLEND_SRCALPHA;
+    }
+    if (op == 0ul) {
+        op = V9X_R3D_BLENDOP_ADD;
+    }
+    if (op > V9X_R3D_BLENDOP_MAX) {
+        return 0;
+    }
+    blend->src_factor = v9x_d3d_hsw_factor(src);
+    blend->dst_factor = v9x_d3d_hsw_factor(dst);
+    if (blend->src_factor == 0u || blend->dst_factor == 0u) {
+        return 0;
+    }
+    /* D3DBLENDOP 1-5 are Gen's functions 0-4 in the same order. Direct3D
+     * takes MIN and MAX of the colours unscaled; the factors are set to ONE
+     * for them, as Mesa's i965 does for GL's, rather than trusting the
+     * hardware to ignore them. */
+    blend->color_function = (v9x_u8)(op - V9X_R3D_BLENDOP_ADD);
+    if (blend->color_function == V9X_D3D_HSW_BLENDFN_MIN ||
+        blend->color_function == V9X_D3D_HSW_BLENDFN_MAX) {
+        blend->src_factor = V9X_D3D_HSW_BF_ONE;
+        blend->dst_factor = V9X_D3D_HSW_BF_ONE;
+    }
+    blend->enable = 1u;
+    return 1;
+}
+
 int v9x_d3d_hsw_target(v9x_u32 r3d_format, v9x_u16 *format,
                        v9x_u8 *write_disable)
 {

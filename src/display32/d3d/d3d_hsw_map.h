@@ -52,6 +52,49 @@ v9x_u32 v9x_d3d_hsw_explicit_refusal(const V9X_R3D_DRAW *draw);
 v9x_u8 v9x_d3d_hsw_write_disable(v9x_u32 write_mask);
 
 /*
+ * A draw's blending as BLEND_STATE (H5f1 of docs\plans\haswell-ps20-ps30-
+ * pixel-shaders.md, the Oland's slice 5f1): the factors, BOTH* and the
+ * BLENDFACTOR pair among them, DESTALPHA as ONE; blend_op as the colour
+ * function, with ONE factors for MIN and MAX; and color_write_off ORed
+ * into blend->write_disable, which the caller has set first. constant[0..3]
+ * get blend_factor's red, green, blue and alpha as the float bits
+ * COLOR_CALC_STATE's blend constant takes. blend->enable is set only when
+ * the draw blends; the caller zeroes the rest. 0 for a factor or op this
+ * engine does not take, and the draw is refused.
+ */
+int v9x_d3d_hsw_blend(const V9X_R3D_DRAW *draw, struct v9x_hsw_blend *blend,
+                      v9x_u32 constant[4]);
+
+/*
+ * H5f2: D3DRS_DEPTHBIAS and SLOPESCALEDEPTHBIAS (float bits) as 3DSTATE_SF's
+ * global depth offset for a depth cell of cell_bytes (2 D16, 4 D24):
+ * *constant the bias in steps of the format, *scale the slope scale as it
+ * is, both float bits. 1 when either is nonzero and the offset is on; 0,
+ * both zeroed, when neither is.
+ */
+int v9x_d3d_hsw_depth_offset(v9x_u32 depth_bias, v9x_u32 slope_bias,
+                             v9x_u32 cell_bytes, v9x_u32 *constant,
+                             v9x_u32 *scale);
+
+/* H5f2: D3DTSS_MIPMAPLODBIAS (float bits) as SAMPLER_STATE's S4.8 LOD
+ * bias in its 13 bits, clamped to [-16, 4095/256]. */
+v9x_u16 v9x_d3d_hsw_lod_bias(v9x_u32 bits);
+
+/*
+ * H5f3: a texture's addressing as SAMPLER_STATE DW3, before the rounding
+ * enables (none are set): X from address_u, Y from address_v, each the
+ * combined address when 0, Z the combined; WRAP, MIRROR, CLAMP, BORDER as
+ * CLAMP_BORDER, MIRRORONCE as MIRROR_ONCE; and an anisotropy of 2 or more
+ * as Maximum Anisotropy, 16 the most. 0 for an address this engine does
+ * not take, *dw3 untouched.
+ */
+int v9x_d3d_hsw_sampler_dw3(const V9X_R3D_TEXTURE *texture, v9x_u32 *dw3);
+
+/* H5f3: a D3DCOLOR border as the four floats, red first, of the Gen7
+ * border colour state the sampler's pointer names (float bits). */
+void v9x_d3d_hsw_border_floats(v9x_u32 colour, v9x_u32 out[4]);
+
+/*
  * The render target's SURFACE_STATE format for a render-interface layout,
  * and the write-disable bits it needs ORed into BLEND_STATE: 565 and 1555
  * as before, and XRGB8888 (a 32 bpp desktop,

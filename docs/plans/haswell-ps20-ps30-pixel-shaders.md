@@ -208,6 +208,16 @@ with `reset`). A decision record a step, and a commit on main.
     inputs kept across instructions, the three-source mad. The 512-slot
     program fits (11,724 of 16,352 dwords).
   - Next: H5f.
+- 2026-12-11: H5f, five of seven bits.
+  [`2026-12-11-haswell-ps30-caps-h5f.md`](../decisions/2026-12-11-haswell-ps30-caps-h5f.md).
+  - Claimed, each after its V9XD9 row passed on the 4570: BLEND,
+    BIAS, SAMPLER, SIZE (4096 sides, 13 levels) and POINT.
+  - Left:
+    - H5f5, volumes. Gen7 packs level L's slices 2^L to a row, so the
+      core's VOLUMEBLT needs each slice's place from the engine.
+    - H5f4, stencil. A separate W-tiled stencil buffer beside a Z24X8
+      depth.
+    - Then MASKZ and the PS 3.0 claim (H5f7).
 
 ## Not in this plan
 
