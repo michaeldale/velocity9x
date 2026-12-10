@@ -219,6 +219,16 @@ with `reset`). A decision record a step, and a commit on main.
     plane, two-sided, clears; Stencil9 and V9XD32 T24 pass.
     [`2026-12-11-haswell-ps30-stencil-h5f4.md`](../decisions/2026-12-11-haswell-ps30-stencil-h5f4.md).
     MASKZ added beside it, for the claim.
+  - H5f7, the claim, tried the same day and not committed. With the whole
+    list claimed (boot 468), PixelShaderVersion read 3.0, then V9XD9
+    stopped in Point9's shader sprite case: the draw and GetBackBuffer
+    returned, the lock never did, and V9XD32 then stalled at
+    DirectDrawCreate (the engine hung, by the look of it). The same case
+    passes with PS 2.0 claimed (boots 464, 467), and the boot 459
+    measurement HAL, which claimed the list before H5f, ran V9XD9 to
+    its end. Evidence `docs/probe/haswell-ps30-h5f-2026-12-11/*-run7-*`.
+    - Next: what the core does for a point sprite on a PS 3.0 device that
+      it does not on a 2.0 one, then the claim again.
   - Left:
     - H5f4, stencil. A separate W-tiled stencil buffer beside a Z24X8
       depth.
