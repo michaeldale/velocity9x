@@ -710,14 +710,15 @@ ENDIF
 V9xVbiosSection  db 'Velocity9x', 0
 V9xVbiosKey      db 'VbiosPanelPatch', 0
 V9xVbiosHeaderKey db 'VbiosPanelHeader', 0
+V9xVbiosTimingKey db 'VbiosTimingPatch', 0
 V9xVbiosLen      dd 0
 V9xVbiosApplied  dd 0
 V9xVbiosOffset   dd 0
 V9xVbiosPam      dd 0
 V9xVbiosRw       dd 0
 V9xVbiosSavedPam dd 0
-V9xVbiosOld      db 18 dup (0)
-V9xVbiosNew      db 18 dup (0)
+V9xVbiosOld      db 20 dup (0)              ; the longest record's bytes
+V9xVbiosNew      db 20 dup (0)
 V9xVbiosAppliedLine db 'V9X-MINI vbios panel patch applied', 13, 10
 V9xVbiosAppliedLineLength equ $ - V9xVbiosAppliedLine
 V9xVbiosAlreadyLine db 'V9X-MINI vbios panel patch already present', 13, 10
@@ -7564,7 +7565,8 @@ V9X_VBIOS_ROM_PHYS     equ 0C0000h
 V9X_VBIOS_ROM_BYTES    equ 10000h
 V9X_VBIOS_DTD_BYTES    equ 18
 V9X_VBIOS_HEADER_BYTES equ 8
-V9X_VBIOS_RECORD_BYTES equ 84           ; the longest: 12 + 4 x 18
+V9X_VBIOS_TIMING_BYTES equ 20           ; atom_vesa.h V9X_ATOM_VESA_PATCH_BYTES
+V9X_VBIOS_RECORD_BYTES equ 92           ; the longest: 12 + 4 x 20
 V9X_VBIOS_PAM_LOW      equ 91h
 V9X_VBIOS_PAM_HIGH     equ 92h
 V9X_VBIOS_RW_LOW       equ 03h
@@ -7664,7 +7666,9 @@ V9xMini_Hex_Dtd_Done:
 EndProc V9xMini_Hex_Dtd
 
 ; The descriptor record, then the header record only if the descriptor went
-; in or was there already.
+; in or was there already. Then, on its own, the AtomBIOS timing record
+; (include\velocity9x\atom_vesa.h, route M on ATI): 20 bytes of one
+; StandardVESA_Timing entry, through the same checks and PAM handling.
 BeginProc V9xMini_Vbios_Patch
     push    ebx
     push    edi
@@ -7672,9 +7676,13 @@ BeginProc V9xMini_Vbios_Patch
     mov     ebx, V9X_VBIOS_DTD_BYTES
     call    V9xMini_Vbios_Apply
     cmp     V9xVbiosApplied, 0
-    je      short V9xMini_Vbios_Patch_Done
+    je      short V9xMini_Vbios_Panel_Done
     mov     edi, OFFSET32 V9xVbiosHeaderKey
     mov     ebx, V9X_VBIOS_HEADER_BYTES
+    call    V9xMini_Vbios_Apply
+V9xMini_Vbios_Panel_Done:
+    mov     edi, OFFSET32 V9xVbiosTimingKey
+    mov     ebx, V9X_VBIOS_TIMING_BYTES
     call    V9xMini_Vbios_Apply
 V9xMini_Vbios_Patch_Done:
     pop     edi
@@ -7682,7 +7690,7 @@ V9xMini_Vbios_Patch_Done:
     ret
 EndProc V9xMini_Vbios_Patch
 
-; EDI = the record's key, EBX = its byte count (18 or 8). Sets
+; EDI = the record's key, EBX = its byte count (18, 8 or 20). Sets
 ; V9xVbiosApplied to 1 when the bytes were written or were there already.
 BeginProc V9xMini_Vbios_Apply
     pushad

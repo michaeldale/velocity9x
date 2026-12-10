@@ -1,7 +1,10 @@
 # Route M on ATI: an external monitor's own size when the VBE has no mode for it
 
-Status: route A chosen 2026-12-10; the first patch is designed, not
-built. Phase 0 done the same day on M-5CAPM3
+Status: route A chosen 2026-12-10; the first patch built the same day,
+checks 1 and 2 passed on M-5CAPM3: the BIOS now lists 1D3h-1D5h as
+1920x1080 and `Display=` reads `listed`
+([record](../decisions/2026-12-10-route-m-x1300-patch-checks.md)).
+Check 3, the live switch with the owner watching, is owed. Phase 0 done the same day on M-5CAPM3
 ([record](../decisions/2026-12-10-route-m-x1300-phase0.md)): the BIOS's
 4F02h takes its timing from table 3 in shadow RAM, the chipset's PAM
 registers can make it writable (entry 34 sits under PAM 92h), and entry

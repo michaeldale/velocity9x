@@ -28,6 +28,8 @@ function Get-V9xHostSourceNames {
         'src\common\atom_ddc.c',
         # The panel-mode slot patch for Intel video BIOSes.
         'src\common\vbios_panel.c',
+        # The AtomBIOS VESA timing patch (route M on ATI).
+        'src\common\atom_vesa.c',
         'src\common\mtrr.c',
         # The AtomBIOS command-table interpreter (Oland clocks).
         'src\common\atombios.c',
@@ -459,6 +461,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_dcn21_scanout.c',
         'tests\host\test_atom_ddc.c',
         'tests\host\test_vbios_panel.c',
+        'tests\host\test_atom_vesa.c',
         'tests\host\test_mtrr.c',
         'tests\host\test_pat.c',
         'tests\host\test_shadow.c',

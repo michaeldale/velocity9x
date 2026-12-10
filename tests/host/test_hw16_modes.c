@@ -594,6 +594,13 @@ const char *v9x_dcn21_audio_state(void)
     return "not-run";
 }
 
+/* ati_timing16.c's plan, which ati_hw16.c's diagnostics hook calls on the
+ * X1300; it reads the ROM and writes INI files, and the plan itself is
+ * test_atom_vesa.c's. */
+void v9x_rv515_plan_timing(void)
+{
+}
+
 #define v9x_hw16 v9x_hw16_ati
 #include "../../src/chipsets/ati/ati_hw16.c"
 #undef v9x_hw16

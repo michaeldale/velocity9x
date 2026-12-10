@@ -37,6 +37,12 @@ build identifier so exact guest-tested binaries remain traceable.
   size when one of the driver's modes offers it, with no dialog. It
   happens once: a size chosen later in Display Properties is kept, and a
   machine that already had Velocity9x keeps its mode.
+- **Radeon X1300: a monitor's own size when the video BIOS has no mode for
+  it (in testing).** The driver writes the monitor's own timing over a
+  mode the monitor cannot show (1856x1392) in the BIOS's in-memory copy,
+  and the BIOS then offers the monitor's size itself. On a 1920x1080
+  monitor the BIOS now lists 1920x1080; setting it is not yet checked on
+  the monitor.
 
 ## 1.5.0 - 2026-12-10
 

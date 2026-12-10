@@ -301,6 +301,9 @@ $required = @(
     "src\common\native_size.c",
     "include\velocity9x\native_size.h",
     "tests\host\test_native_size.c",
+    "src\common\atom_vesa.c",
+    "include\velocity9x\atom_vesa.h",
+    "tests\host\test_atom_vesa.c",
     "src\display16\win9x_display_abi.h",
     "src\display32\ddhal_internal.h",
     "src\display32\ddhal_core.c",
@@ -441,6 +444,10 @@ $allowedOsBoundaries = @(
     # The texture pool's setup writes INTELGTT.TXT with the same Win16
     # profile API; its policy is OS-free in src\common\i9xx_pool.c.
     (Join-Path $repoRoot "src\display16\intel_pool16.c"),
+    # The X1300's AtomBIOS timing patch plan: as intel_panel16.c, it writes
+    # its record to SYSTEM.INI and V9XHW.INI with the Win16 profile API;
+    # the plan itself is OS-free in src\common\atom_vesa.c.
+    (Join-Path $repoRoot "src\display16\ati_timing16.c"),
     (Join-Path $repoRoot "src\display16\win9x_display_abi.h"),
     # The 32-bit HAL now has exactly one OS boundary: its private header. Every
     # translation unit of V9XHAL.DLL reaches <windows.h> through that and only

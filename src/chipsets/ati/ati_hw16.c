@@ -76,6 +76,8 @@ extern const V9X_HW16_DEVICE v9x_si_pitcairn_w7000_device;
 extern const V9X_HW16_DEVICE v9x_si_tahiti_w9000_device;
 /* oland_hw16.c: the same, for the Oland row. */
 void v9x_oland_publish_diagnostics(v9x_hw16_write_fn write);
+/* ati_timing16.c (LEAFCODE): the X1300's AtomBIOS timing patch plan. */
+void V9X_LEAF_FAR v9x_rv515_plan_timing(void);
 extern const V9X_HW16_DEVICE v9x_mach64_vt3_device;
 extern const V9X_HW16_DEVICE v9x_mach64_vt4_device;
 extern const V9X_HW16_DEVICE v9x_ati_4754_device;
@@ -363,6 +365,12 @@ static void v9x_ati_publish_diagnostics(const V9X_HW16_DEVICE *device,
     }
     if (v9x_ati_si_row(device)) {
         v9x_oland_publish_diagnostics(write);
+    }
+    /* The desktop X1300's monitor at its own size: the AtomBIOS timing
+     * patch, planned here and applied by the mini-VDD at the next boot
+     * (ati_timing16.c). */
+    if (device == &v9x_rv515_x1300_device) {
+        v9x_rv515_plan_timing();
     }
 }
 

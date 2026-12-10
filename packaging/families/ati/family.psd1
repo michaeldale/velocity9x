@@ -1294,6 +1294,11 @@
             @{ Name = 'rv515_hw16'; Path = 'src\chipsets\ati\rv515\rv515_hw16.c' }
             # The RV515 row's hook body: _TEXT has no room (rv515_engine16.c).
             @{ Name = 'rv515_engine16'; Path = 'src\chipsets\ati\rv515\rv515_engine16.c'; CodeSegment = 'LEAFCODE' }
+            # The desktop X1300's monitor at its own size: the AtomBIOS
+            # VESA timing patch's planner (pure) and its Enable-time caller,
+            # in LEAFCODE with edid.c, which the planner calls near.
+            @{ Name = 'atom_vesa'; Path = 'src\common\atom_vesa.c'; CodeSegment = 'LEAFCODE' }
+            @{ Name = 'ati_timing16'; Path = 'src\display16\ati_timing16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'cezanne_hw16'; Path = 'src\chipsets\ati\soc15\cezanne_hw16.c' }
             # The Cezanne row's hook body: _TEXT has no room (cezanne_engine16.c).
             @{ Name = 'cezanne_engine16'; Path = 'src\chipsets\ati\soc15\cezanne_engine16.c'; CodeSegment = 'LEAFCODE' }

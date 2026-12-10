@@ -69,6 +69,10 @@ unsigned int v9x_run_atom_ddc_tests(void);
  * BIOSes, same convention. */
 unsigned int v9x_run_vbios_panel_tests(void);
 
+/* tests\host\test_atom_vesa.c: the AtomBIOS VESA timing patch, route M on
+ * ATI, same convention. */
+unsigned int v9x_run_atom_vesa_tests(void);
+
 /* tests\host\test_mtrr.c: the write-combining decision, over the MSR states
  * ring 0 reports, same convention. */
 unsigned int v9x_run_mtrr_tests(void);
@@ -1640,6 +1644,7 @@ int main(int argc, char **argv)
     failures += v9x_run_dcn21_scanout_tests();
     failures += v9x_run_atom_ddc_tests();
     failures += v9x_run_vbios_panel_tests();
+    failures += v9x_run_atom_vesa_tests();
     failures += v9x_run_mtrr_tests();
     failures += v9x_run_pat_tests();
     failures += v9x_run_update_proto_tests();
