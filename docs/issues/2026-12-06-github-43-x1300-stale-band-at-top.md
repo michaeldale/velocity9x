@@ -215,3 +215,24 @@ about 520 lines between time slices.
   presented page is not known; it is the one lead left from this run.
 
 The X1300 was put back on the committed driver afterwards.
+
+### The DrawsIntoPresented lead: the grab's own doing
+
+Boot 86, `9b4f2aab`'s HAL (the same HAL code as `6010cfbd`), Final
+Reality's main benchmark, V9XTRACE snapshots around each run
+(`V9XSNA-boot86-*.INI`):
+
+| Run | Grabs armed | Flips | DrawsIntoPresented |
+|---|---|---|---|
+| 1 | none | 20,559 | 0 |
+| 2 | `-grab:40x12` | 20,505 | 192 |
+
+192 is 16 for each of the 12 grabs: a grab, which reads the whole frame
+inside the flip path, lets about 16 draws reach the page on screen. The
+384 of boot 83 came from runs with grabs armed. The owner's runs had none,
+so this is not the band. Whether the grab path should hold drawing off
+the presented page is a question about the diagnostic only.
+
+Where this leaves issue 43: flips are taken in the blank, the drawing is
+whole in memory, and the one counter that moved belongs to the grab. The
+next measurement still needs the owner's eyes on a run.
