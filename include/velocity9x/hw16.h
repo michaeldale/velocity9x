@@ -580,11 +580,11 @@ typedef struct v9x_hw16_ops {
      * smaller VBE mode (the Mobility HD 4200's 1366x768 over 1024x768,
      * src\chipsets\ati\r600\rs880_panel16.c). Given the matched device and
      * the table, returns the new count; the hook picks its own chips and
-     * leaves every other device's table alone. The chip's row widens the
-     * scanout after the carrier's mode set (its enable_aperture hook).
-     * Far and given the device, as after_mode_set is, for the same reason.
-     * Present only in a family whose manifest defines V9X_HW16_PANEL_ROWS,
-     * because modes16.c runs the PCI scan at load to find the device.
+     * leaves every other device's table alone. panel_scanout widens the
+     * scanout after the carrier's mode set. Far and given the device, as
+     * after_mode_set is, for the same reason. Present only in a family
+     * whose manifest defines V9X_HW16_PANEL_ROWS, because modes16.c runs
+     * the PCI scan at load to find the device.
      */
 #ifdef V9X_HW16_PANEL_ROWS
     /* struct v9x_mode_masks is vbe_modes.h's, which includes this file. */
@@ -592,6 +592,21 @@ typedef struct v9x_hw16_ops {
         const V9X_HW16_DEVICE *device, V9X_HW16_MODE *table,
         struct v9x_mode_masks *masks, unsigned char *publication,
         unsigned short count, unsigned short capacity);
+
+    /*
+     * The other half of panel_rows: after every mode set, on the Enable
+     * path (stage 8, after the aperture read) and on a full-screen DOS
+     * box's return, with the device and the selected row's geometry. For a
+     * row of the panel's size the family points its scanout at a surface
+     * of that size, unscaled, on the timing the BIOS drives the panel at;
+     * for any other row it returns 1 and leaves the VBE's mode alone.
+     * Returns 0 to refuse, as enable_aperture does, when the hardware is
+     * not driving a timing of the panel's size (step 3 of
+     * docs\plans\display-native-modes.md). The hook picks its own chips.
+     */
+    unsigned short (V9X_LEAF_FAR *panel_scanout)(
+        const V9X_HW16_DEVICE *device, unsigned short width,
+        unsigned short height, unsigned short bpp, unsigned short pitch);
 #endif
 } V9X_HW16_OPS;
 

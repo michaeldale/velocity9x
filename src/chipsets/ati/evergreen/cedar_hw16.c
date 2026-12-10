@@ -107,16 +107,8 @@ void v9x_ati_write_combine(unsigned long linear, unsigned long bytes,
 /* eg_audio16.c (LEAFCODE): the HDMI audio outcome, for the diagnostics. */
 const char * V9X_LEAF_FAR v9x_eg_audio_state(void);
 
-/* rs880_panel16.c (LEAFCODE): the HD 4200's panel scanout and outcome. */
-unsigned short V9X_LEAF_FAR v9x_rs880_panel_scanout(unsigned short width,
-                                                    unsigned short height,
-                                                    unsigned short bpp,
-                                                    unsigned short pitch);
+/* rs880_panel16.c (LEAFCODE): the HD 4200's panel outcome. */
 const char * V9X_LEAF_FAR v9x_rs880_panel_state(void);
-/* enable16.c: the selected row's geometry. */
-extern unsigned short v9x_selected_mode_geometry(
-    unsigned short __far *width, unsigned short __far *height,
-    unsigned short __far *bpp, unsigned short __far *pitch);
 
 /* runtime.asm, ati family only. */
 extern unsigned short __far __pascal V9xPciReadEgBars(
@@ -392,21 +384,6 @@ void v9x_cedar_publish_diagnostics(v9x_hw16_write_fn write)
     write("PanelScanout", v9x_rs880_panel_state());
 }
 
-/* The HD 4200 row's enable_aperture: the panel scanout, in LEAFCODE, given
- * the geometry it cannot ask _TEXT for. 0 is Enable's stage 8. */
-static unsigned short v9x_rs880_enable(void)
-{
-    unsigned short width;
-    unsigned short height;
-    unsigned short bpp;
-    unsigned short pitch;
-
-    if (v9x_selected_mode_geometry(&width, &height, &bpp, &pitch) == 0u) {
-        return 1u;
-    }
-    return v9x_rs880_panel_scanout(width, height, bpp, pitch);
-}
-
 /*
  * The DirectDraw heap's mapping: 128 MiB of BAR0, not the 16 MiB the ati
  * family maps for its older chips, for both rows. The VBE reports 16 MiB on
@@ -635,7 +612,8 @@ const V9X_HW16_DEVICE v9x_r600_rs880_device = {
     "vbe-lfb",
     "directdraw-fill-copy",
     "hardware-r600-cp",
-    v9x_rs880_enable,       /* the panel at its own size */
+    0,                      /* enable_aperture: the panel is the family's
+                               panel_scanout hook (rs880_panel16.c) */
     v9x_rv630_fill_engine,  /* the R6xx hook: caps by row */
     0u,                     /* framebuffer_bar: BAR0 */
     0u,                     /* packed_pitch */

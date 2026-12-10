@@ -1292,6 +1292,25 @@ static DWORD v9x_place_desktop(void)
     return v9x_hw16.place_desktop(pitch);
 }
 
+#ifdef V9X_HW16_PANEL_ROWS
+/* The family's panel scanout (hw16.h panel_scanout) for the selected row,
+ * after the mode set on both paths. 1 for a family without the hook or a
+ * mode with no geometry; 0 is the hook's refusal. */
+static WORD v9x_panel_scanout(const V9X_HW16_DEVICE *device)
+{
+    WORD width;
+    WORD height;
+    WORD bpp;
+    WORD pitch;
+
+    if (v9x_hw16.panel_scanout == 0 ||
+        v9x_selected_mode_geometry(&width, &height, &bpp, &pitch) == 0u) {
+        return 1u;
+    }
+    return v9x_hw16.panel_scanout(device, width, height, bpp, pitch);
+}
+#endif
+
 WORD FAR PASCAL V9xHardwareEnable(void)
 {
     DWORD base;
@@ -1376,6 +1395,12 @@ WORD FAR PASCAL V9xHardwareEnable(void)
             return 0u;
         }
     }
+#ifdef V9X_HW16_PANEL_ROWS
+    v9x_hardware_stage_code = 8u;
+    if (v9x_panel_scanout(device) == 0u) {
+        return 0u;
+    }
+#endif
 
     /*
      * Size the off-screen heap from the chip, for a family that can read it.
@@ -1475,10 +1500,15 @@ static WORD v9x_hardware_reset_steps(void)
      * moved the scanout back to the start of memory, and this moves it to
      * the desktop again. */
     (void)v9x_place_desktop();
-    if (device != 0 && device->enable_aperture != 0) {
-        return device->enable_aperture();
+    if (device != 0 && device->enable_aperture != 0 &&
+        device->enable_aperture() == 0u) {
+        return 0u;
     }
+#ifdef V9X_HW16_PANEL_ROWS
+    return v9x_panel_scanout(device);
+#else
     return 1u;
+#endif
 }
 
 /* The reset itself, with profile writes held for its whole length: see

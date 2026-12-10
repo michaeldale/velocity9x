@@ -121,16 +121,16 @@ v9x_u16 V9X_LEAF_FAR v9x_ati_panel_rows(const V9X_HW16_DEVICE *device,
 }
 
 /*
- * After the carrier's mode set: if the selected row is the panel's size,
- * widen D1 to it and turn the scaler off. Refuses (0, Enable's stage 8)
- * when D1 is not driving a timing of the panel's size, since GDI would
- * then draw a surface the CRTC does not show. Any other row is left as the
+ * The family's panel_scanout hook (hw16.h), after the carrier's mode set:
+ * if the selected row is the panel's size, widen D1 to it and turn the
+ * scaler off. Refuses (0, Enable's stage 8) when D1 is not driving a
+ * timing of the panel's size, since GDI would then draw a surface the
+ * CRTC does not show. Any other row, and any other chip, is left as the
  * VBE set it, scaler and all: 4F02h reprograms D1 for every mode.
  */
-unsigned short V9X_LEAF_FAR v9x_rs880_panel_scanout(unsigned short width,
-                                                    unsigned short height,
-                                                    unsigned short bpp,
-                                                    unsigned short pitch)
+unsigned short V9X_LEAF_FAR v9x_ati_panel_scanout(
+    const V9X_HW16_DEVICE *device, unsigned short width,
+    unsigned short height, unsigned short bpp, unsigned short pitch)
 {
     unsigned long bar0 = 0ul;
     unsigned long bar2 = 0ul;
@@ -138,6 +138,10 @@ unsigned short V9X_LEAF_FAR v9x_rs880_panel_scanout(unsigned short width,
     unsigned long bytes = 0ul;
     unsigned short bytes_per_pixel = (unsigned short)(bpp / 8u);
 
+    if (device == 0 || device->vendor_id != V9X_RS880_VENDOR ||
+        device->device_id != V9X_RS880_DEVICE) {
+        return 1u;
+    }
     if (v9x_rs880_panel == 0ul ||
         width != (unsigned short)(v9x_rs880_panel >> 16) ||
         height != (unsigned short)v9x_rs880_panel) {
