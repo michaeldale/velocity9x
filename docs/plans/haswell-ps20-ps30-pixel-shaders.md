@@ -123,7 +123,16 @@ with `reset`). A decision record a step, and a commit on main.
     1.4's texld, texcrd and texdepth.
   - Gen3's 1.x set of sixteen programs, plus two, matches the
     interpreter; ten planted bugs caught.
-  - Next: H4, draw_shader9 on the HD 4600 and the PS 2.0 claim.
+- 2026-12-10: H4 done on the 4570.
+  [`2026-12-10-haswell-ps20-draw.md`](../decisions/2026-12-10-haswell-ps20-draw.md).
+  - PS 2.0 claimed at DDI 9. V9XD9 passes: Ps20, Ps14, Ps13, Contexts,
+    Vs20Outputs and every Depth case. V9XD32 passes; the debug runtime
+    has no complaint.
+  - The workload's wide9 form (eleven attributes, sixteen samplers, a
+    four-row VUE); kernels spanning several 4 KB cache slots; oDepth
+    by the WM's computed depth mode.
+  - Not measured on the card: sample_b, SIN/COS, a multi-slot kernel.
+  - Next: H5, PS 3.0.
 
 ## Not in this plan
 

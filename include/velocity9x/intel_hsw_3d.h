@@ -656,6 +656,17 @@ v9x_status v9x_intel_hsw_draw_state(v9x_u32 *image, v9x_u32 dwords,
 #define V9X_HSW_SHADE_PS11_SAMPLER        ((v9x_u32)0x15e0ul)
 #define V9X_HSW_SHADE_PS11_CONSTANTS      ((v9x_u32)0x1620ul)
 #define V9X_HSW_SHADE_PS11_END            ((v9x_u32)0x1700ul)
+/*
+ * A PS 2.0 draw (H4 of docs\plans\haswell-ps20-ps30-pixel-shaders.md)
+ * in the same place: a seventeen-entry binding table, sixteen samplers'
+ * surface states and sampler states, and sixteen push-constant GRFs
+ * (c0-c31), each 32-byte aligned, below V9X_HSW_SHADE_VS_END.
+ */
+#define V9X_HSW_SHADE_PS20_BINDING_TABLE  ((v9x_u32)0x1540ul)
+#define V9X_HSW_SHADE_PS20_TEX_SURFACE(s) ((v9x_u32)(0x15a0ul + 0x20ul * (s)))
+#define V9X_HSW_SHADE_PS20_SAMPLER        ((v9x_u32)0x17a0ul)
+#define V9X_HSW_SHADE_PS20_CONSTANTS      ((v9x_u32)0x18a0ul)
+#define V9X_HSW_SHADE_PS20_END            ((v9x_u32)0x1aa0ul)
 /* The depth draw: x, y, z, then RGBA, 28 bytes; 3 vertices of the clear
  * then 9 of the scene. */
 #define V9X_HSW_DEPTH_VERTEX_BYTES     ((v9x_u16)28u)
@@ -843,11 +854,31 @@ struct v9x_hsw_vs_segment {
 #define V9X_HSW_WIDE_ATTRIBUTES   ((v9x_u8)6u)
 #define V9X_HSW_WIDE_VERTEX_BYTES ((v9x_u16)112u)
 
+/*
+ * Pixel shaders 2.0 and 1.2-1.4 (H4 of docs\plans\haswell-ps20-ps30-
+ * pixel-shaders.md) draw through the same workload with wide9 set: the
+ * kernel came from v9x_intel_hsw_ps20_build (velocity9x/intel_hsw_ps20.h)
+ * and the vertices are the core's DirectX 9 wide form,
+ * V9X_HSW_WIDE9_VERTEX_BYTES each: sx sy sz rhw, then
+ * V9X_HSW_WIDE9_ATTRIBUTES attributes of four floats - v0, v1, t0 to t7,
+ * and the fog factor with three floats of padding (r3d.h's
+ * V9X_R3D_SHADER9_FLOATS) - and draw->attributes must be
+ * V9X_HSW_WIDE9_ATTRIBUTES. stages may then be 0-16: entry 1 + s and
+ * sampler s for sampler s. The VUE is 52 dwords, four 512-bit rows, so the
+ * VS URB takes two 8 KB units. depth: the write carries oDepth, and the
+ * WM is told the pixel shader computes depth (wide9 only). Callers
+ * that build the PS 1.1 form set wide9 and depth 0.
+ */
+#define V9X_HSW_WIDE9_ATTRIBUTES   ((v9x_u8)11u)
+#define V9X_HSW_WIDE9_VERTEX_BYTES ((v9x_u16)192u)
+
 struct v9x_hsw_ps11_draw {
     v9x_u32 constants;
     v9x_u8 constant_grfs;
     v9x_u8 stages;
     v9x_u8 kill;
+    v9x_u8 wide9;
+    v9x_u8 depth;
 };
 
 v9x_status v9x_intel_hsw_draw_workload_ps11(struct v9x_hsw_batch *batch,

@@ -2501,6 +2501,8 @@ static int v9x_ps11_build(DWORD run)
         ps.constant_grfs = V9X_HSW_PS11_CONST_GRFS;
         ps.stages = (v9x_u8)V9X_PS11_STAGES;
         ps.kill = v9x_ps11_programs[n].has_kill != 0ul ? 1u : 0u;
+        ps.wide9 = 0u;
+        ps.depth = 0u;
         v9x_intel_hsw_batch_init(
             &batch,
             v9x_rcs_image_at(n == 0ul ? V9X_RCS_BATCH_D1 : V9X_RCS_BATCH_D2),

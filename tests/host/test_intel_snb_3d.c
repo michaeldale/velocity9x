@@ -699,6 +699,8 @@ static void snb_ps11_draw(struct v9x_hsw_draw *draw,
     ps->constant_grfs = 7u;
     ps->stages = 4u;
     ps->kill = 1u;
+    ps->wide9 = 0u;
+    ps->depth = 0u;
 }
 
 static void test_ps11_workload(void)

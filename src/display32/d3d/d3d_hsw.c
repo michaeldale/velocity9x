@@ -44,11 +44,13 @@
 #include "d3d_internal.h"
 #include "d3d_hsw_map.h"
 #include "d3d_state.h"
+#include "d3d_caps9.h"
 #include "velocity9x/intel_hsw.h"
 #include "velocity9x/intel_hsw_3d.h"
 #include "velocity9x/intel_hsw_eu.h"
 #include "velocity9x/intel_hsw_pipe.h"
 #include "velocity9x/intel_hsw_ps11.h"
+#include "velocity9x/intel_hsw_ps20.h"
 #include "velocity9x/intel_hsw_vs.h"
 #include "velocity9x/intel_hsw_wa.h"
 #include "velocity9x/intel_snb_3d.h"
@@ -4411,6 +4413,16 @@ typedef char v9x_d3d_hsw_assert_ps11_tags[
     V9X_HSW_PS11_CONST_DWORDS * 4ul <=
         V9X_HSW_SHADE_PS11_END - V9X_HSW_SHADE_PS11_CONSTANTS ? 1 : -1];
 
+/*
+ * PS 2.0 kernels (H4 of docs\plans\haswell-ps20-ps30-pixel-shaders.md)
+ * share the cache: ps20 marks their entries, whose serials are the 2.0
+ * table's, and a 2.0 kernel takes span consecutive slots from its own,
+ * where a PS 1.1 kernel takes one. Inputs are interpolated where they are
+ * read (hsw_ps20.c), so a ps_2_0 kernel outgrows 4 KB: the host's matrix
+ * shader is 4,176 bytes. A slot a new kernel claims ends every entry that
+ * overlapped it (v9x_d3d_hsw_ps_claim). The reserve, and with it the
+ * mini-VDD's, stays the size it was.
+ */
 typedef struct v9x_d3d_hsw_ps11_entry {
     v9x_u32 serial;
     v9x_u32 cube;
@@ -4419,11 +4431,35 @@ typedef struct v9x_d3d_hsw_ps11_entry {
     v9x_u8 fog;
     v9x_u32 fog_rgb[3];
     DWORD tag;
+    v9x_u8 ps20;
+    v9x_u8 span;
+    v9x_u8 kill;
+    v9x_u8 depth;
 } V9X_D3D_HSW_PS11_ENTRY;
 
 static V9X_D3D_HSW_PS11_ENTRY
     v9x_d3d_hsw_ps11_cache[V9X_INTEL_HSW_PS11_KERNEL_SLOTS];
 static DWORD v9x_d3d_hsw_ps11_victim;
+
+/* Slots first to first + span - 1 are about to be written: every entry
+ * whose slots overlap them is forgotten, its tag cleared in the status
+ * page too. */
+static void v9x_d3d_hsw_ps_claim(volatile DWORD *status, DWORD first,
+                                 DWORD span)
+{
+    DWORD index;
+
+    for (index = 0ul; index < V9X_INTEL_HSW_PS11_KERNEL_SLOTS; ++index) {
+        V9X_D3D_HSW_PS11_ENTRY *entry = &v9x_d3d_hsw_ps11_cache[index];
+        DWORD end = index + (entry->span != 0u ? (DWORD)entry->span : 1ul);
+
+        if (index < first + span && first < end) {
+            entry->tag = 0ul;
+            entry->span = 0u;
+            status[V9X_D3D_HSW_PS11_TAG_DWORD + index] = 0ul;
+        }
+    }
+}
 
 /* Whether a cached kernel was built for this shader, stages and fog; the
  * colour is zero without fog (v9x_d3d_hsw_map), so it compares either
@@ -4434,7 +4470,8 @@ static int v9x_d3d_hsw_ps11_matches(const V9X_D3D_HSW_PS11_ENTRY *entry,
                                     v9x_u32 cube, v9x_u32 unbound,
                                     const struct v9x_hsw_ps_desc *fixed)
 {
-    return entry->serial == shader->serial &&
+    return entry->ps20 == 0u &&
+           entry->serial == shader->serial &&
            entry->cube == cube &&
            entry->unbound == unbound &&
            entry->projected == shader->env.projected &&
@@ -4488,8 +4525,7 @@ static int v9x_d3d_hsw_ps11_kernel(const V9X_R3D_SHADER *shader,
         V9X_TIME_END(V9X_TIME_DECODE, started);
         return 0;
     }
-    entry->tag = 0ul;
-    status[V9X_D3D_HSW_PS11_TAG_DWORD + index] = 0ul;
+    v9x_d3d_hsw_ps_claim(status, index, 1ul);
     desc.const_grf = V9X_D3D_HSW_PS11_CONST_GRF;
     desc.setup_grf = (v9x_u8)(V9X_D3D_HSW_PS11_CONST_GRF +
                               V9X_HSW_PS11_CONST_GRFS);
@@ -4523,6 +4559,8 @@ static int v9x_d3d_hsw_ps11_kernel(const V9X_R3D_SHADER *shader,
     for (index2 = 0ul; index2 < 3ul; ++index2) {
         entry->fog_rgb[index2] = desc.fog_rgb[index2];
     }
+    entry->ps20 = 0u;
+    entry->span = 1u;
     entry->tag = tag;
     status[V9X_D3D_HSW_PS11_TAG_DWORD + index] = tag;
     *kernel = V9X_INTEL_HSW_PS11_KERNEL_OFF +
@@ -4773,6 +4811,8 @@ static int v9x_d3d_hsw_draw_shader(const V9X_R3D_DRAW *draw,
     ps.constant_grfs = V9X_HSW_PS11_CONST_GRFS;
     ps.stages = (v9x_u8)V9X_R3D_SHADER_STAGES;
     ps.kill = shader->program->has_kill != 0ul ? 1u : 0u;
+    ps.wide9 = 0u;
+    ps.depth = 0u;
     centre = draw->centre_offset;
 
     while (done < triangle_count) {
@@ -4862,6 +4902,518 @@ static int v9x_d3d_hsw_draw_shader(const V9X_R3D_DRAW *draw,
     return 1;
 }
 
+/*
+ * Pixel shaders 2.0 and 1.2-1.4, H4 of docs\plans\haswell-ps20-ps30-
+ * pixel-shaders.md: the kernels of hsw_ps20.c (step H2-H3), drawn as the
+ * PS 1.1 draws are, from the core's DirectX 9 wide vertex (48 floats: r3d.h's
+ * V9X_R3D_SHADER9_FLOATS, the workload's wide9 form).
+ *
+ * Kernels go in the PS 1.1 cache's slots, span of them each (the note
+ * above v9x_d3d_hsw_ps11_cache), built first into a scratch buffer so the
+ * span is known. Their description: the serial, the samplers with no
+ * texture, and for a 1.x program the cube and projected stages; fog and
+ * its colour as PS 1.1's.
+ */
+#define V9X_D3D_HSW_PS20_TRIANGLES \
+    (V9X_HSW_PIPE_VERTEX_BYTES / (3ul * V9X_HSW_WIDE9_VERTEX_BYTES))
+#define V9X_D3D_HSW_PS20_MAX_DWORDS \
+    ((V9X_INTEL_HSW_PS11_KERNEL_SLOTS * V9X_INTEL_HSW_PS11_KERNEL_SLOT - \
+      128ul) / 4ul)
+
+typedef char v9x_d3d_hsw_assert_ps20_state[
+    V9X_HSW_SHADE_PS20_END <= V9X_HSW_SHADE_VS_END &&
+    V9X_HSW_PS20_CONST_DWORDS * 4ul <=
+        V9X_HSW_SHADE_PS20_END - V9X_HSW_SHADE_PS20_CONSTANTS &&
+    V9X_HSW_SHADE_PS20_SAMPLER + 16ul * V9X_HSW_SAMPLER_BYTES <=
+        V9X_HSW_SHADE_PS20_CONSTANTS &&
+    V9X_D3D_HSW_PS20_TRIANGLES >= V9X_R3D_MAX_FAN_TRIANGLES ? 1 : -1];
+
+static v9x_u32 v9x_d3d_hsw_ps20_words[V9X_D3D_HSW_PS20_MAX_DWORDS];
+
+static int v9x_d3d_hsw_ps20_matches(const V9X_D3D_HSW_PS11_ENTRY *entry,
+                                    const V9X_R3D_SHADER9 *shader,
+                                    const struct v9x_hsw_ps20_desc *desc)
+{
+    return entry->ps20 != 0u &&
+           entry->serial == shader->serial &&
+           entry->cube == desc->cube &&
+           entry->unbound == desc->unbound &&
+           entry->projected == desc->projected &&
+           entry->fog == desc->fog &&
+           entry->fog_rgb[0] == desc->fog_rgb[0] &&
+           entry->fog_rgb[1] == desc->fog_rgb[1] &&
+           entry->fog_rgb[2] == desc->fog_rgb[2];
+}
+
+/* The kernel for the shader under desc, built on a miss; its offset from
+ * the draw slot's state base in *kernel, and whether it kills and writes
+ * depth. 0 when it cannot be built or is larger than the cache. */
+static int v9x_d3d_hsw_ps20_kernel(const V9X_R3D_SHADER9 *shader,
+                                   const struct v9x_hsw_ps20_desc *desc,
+                                   const struct v9x_hsw_pipe_slot *slot,
+                                   DWORD *kernel, v9x_u8 *kill,
+                                   v9x_u8 *depth)
+{
+    volatile DWORD *status = v9x_d3d_hsw_status();
+    V9X_D3D_HSW_PS11_ENTRY *entry;
+    struct v9x_hsw_ps20_info info;
+    DWORD started = V9X_TIME_BEGIN();
+    DWORD index;
+    DWORD span;
+    DWORD tag;
+    DWORD k;
+    v9x_u32 used = 0ul;
+    v9x_u32 *to;
+
+    for (index = 0ul; index < V9X_INTEL_HSW_PS11_KERNEL_SLOTS; ++index) {
+        entry = &v9x_d3d_hsw_ps11_cache[index];
+        if (entry->tag != 0ul && v9x_d3d_hsw_ps20_matches(entry, shader,
+                                                          desc) &&
+            status[V9X_D3D_HSW_PS11_TAG_DWORD + index] == entry->tag) {
+            *kernel = V9X_INTEL_HSW_PS11_KERNEL_OFF +
+                      index * V9X_INTEL_HSW_PS11_KERNEL_SLOT -
+                      slot->state_off;
+            *kill = entry->kill;
+            *depth = entry->depth;
+            V9X_TIME_END(V9X_TIME_DECODE, started);
+            return 1;
+        }
+    }
+
+    /* A miss: built aside, so its slots are known, then copied into them
+     * once nothing still running can be executing them. */
+    if (v9x_intel_hsw_ps20_build(v9x_d3d_hsw_ps20_words,
+                                 V9X_D3D_HSW_PS20_MAX_DWORDS, shader->program,
+                                 desc, &used, &info) != V9X_STATUS_OK) {
+        ++v9x_hal->d3d_diagnostics.ps11_kernels_refused;
+        V9X_TIME_END(V9X_TIME_DECODE, started);
+        return 0;
+    }
+    span = (4ul * used + 128ul + V9X_INTEL_HSW_PS11_KERNEL_SLOT - 1ul) /
+           V9X_INTEL_HSW_PS11_KERNEL_SLOT;
+    index = v9x_d3d_hsw_ps11_victim % V9X_INTEL_HSW_PS11_KERNEL_SLOTS;
+    if (index + span > V9X_INTEL_HSW_PS11_KERNEL_SLOTS) {
+        index = 0ul;
+    }
+    v9x_d3d_hsw_ps11_victim = index + span;
+    if (v9x_intel_hsw_pipe_idle(status[V9X_INTEL_HSW_STATUS_RCS_SENT],
+                                status[V9X_INTEL_HSW_STATUS_RCS_DONE]) !=
+            V9X_TRUE &&
+        !v9x_d3d_hsw_wait_rcs()) {
+        V9X_TIME_END(V9X_TIME_DECODE, started);
+        return 0;
+    }
+    v9x_d3d_hsw_ps_claim(status, index, span);
+    to = v9x_d3d_hsw_reserve(V9X_INTEL_HSW_PS11_KERNEL_OFF +
+                             index * V9X_INTEL_HSW_PS11_KERNEL_SLOT);
+    for (k = 0ul; k < used; ++k) {
+        to[k] = v9x_d3d_hsw_ps20_words[k];
+    }
+    ++v9x_hal->d3d_diagnostics.ps11_kernels_built;
+    tag = status[V9X_D3D_HSW_PS11_COUNTER_DWORD] + 1ul;
+    if (tag == 0ul) {
+        tag = 1ul;
+    }
+    status[V9X_D3D_HSW_PS11_COUNTER_DWORD] = tag;
+    entry = &v9x_d3d_hsw_ps11_cache[index];
+    entry->serial = shader->serial;
+    entry->cube = desc->cube;
+    entry->unbound = desc->unbound;
+    entry->projected = desc->projected;
+    entry->fog = desc->fog;
+    for (k = 0ul; k < 3ul; ++k) {
+        entry->fog_rgb[k] = desc->fog_rgb[k];
+    }
+    entry->ps20 = 1u;
+    entry->span = (v9x_u8)span;
+    entry->kill = info.kill != 0ul ? 1u : 0u;
+    entry->depth = info.depth != 0ul ? 1u : 0u;
+    entry->tag = tag;
+    status[V9X_D3D_HSW_PS11_TAG_DWORD + index] = tag;
+    *kernel = V9X_INTEL_HSW_PS11_KERNEL_OFF +
+              index * V9X_INTEL_HSW_PS11_KERNEL_SLOT - slot->state_off;
+    *kill = entry->kill;
+    *depth = entry->depth;
+    V9X_TIME_END(V9X_TIME_DECODE, started);
+    return 1;
+}
+
+/*
+ * A PS 2.0 draw's state in its slot: the target's surface, the
+ * seventeen-entry binding table (entry 1 + s sampler s's texture, the
+ * target's for one the program does not sample), the samplers' surfaces
+ * and sampler states, the zeroed border colour, blend, CC and depth state
+ * at the fixed-function draw's offsets, and the push block.
+ */
+static DWORD v9x_d3d_hsw_ps20_state(const V9X_R3D_DRAW *draw,
+                                    const V9X_D3D_HSW_STATE *state,
+                                    const V9X_D3D_HSW_TEXTURE *units,
+                                    v9x_u32 sampled,
+                                    const V9X_R3D_SHADER9 *shader,
+                                    const V9X_SM_STAGES *stages,
+                                    const struct v9x_hsw_pipe_slot *slot)
+{
+    v9x_u32 *image = v9x_d3d_hsw_reserve(slot->state_off);
+    v9x_u32 *table = image + V9X_HSW_SHADE_PS20_BINDING_TABLE / 4ul;
+    DWORD index;
+
+    if (v9x_d3d_hsw_surface(image + V9X_HSW_DRAW_RT_SURFACE(0) / 4ul,
+                            state->target_format,
+                            v9x_d3d_hsw_vram(draw->target.offset),
+                            (v9x_u16)draw->target.width,
+                            (v9x_u16)draw->target.height,
+                            draw->target.pitch) != V9X_STATUS_OK) {
+        return V9X_D3D_HSW_REFUSE_TARGET_STATE;
+    }
+    table[0] = V9X_HSW_DRAW_RT_SURFACE(0);
+    for (index = 0ul; index < V9X_HSW_PS20_SAMPLERS; ++index) {
+        const V9X_D3D_HSW_TEXTURE *texture = &units[index];
+        v9x_u32 *surface =
+            image + V9X_HSW_SHADE_PS20_TEX_SURFACE(index) / 4ul;
+
+        table[1ul + index] = V9X_HSW_DRAW_RT_SURFACE(0);
+        if ((sampled & (1ul << index)) == 0ul) {
+            continue;
+        }
+        if ((texture->cube
+                 ? v9x_d3d_hsw_surface_cube(surface, texture->format,
+                                            texture->address, texture->width,
+                                            texture->pitch, texture->levels)
+                 : v9x_d3d_hsw_surface(surface, texture->format,
+                                       texture->address, texture->width,
+                                       texture->height, texture->pitch)) !=
+                V9X_STATUS_OK ||
+            (!texture->cube && texture->levels > 1u &&
+             v9x_d3d_hsw_surface_levels(surface, texture->levels) !=
+                 V9X_STATUS_OK) ||
+            v9x_d3d_hsw_sampler_state(
+                image + (V9X_HSW_SHADE_PS20_SAMPLER +
+                         index * V9X_HSW_SAMPLER_BYTES) / 4ul,
+                &texture->sampler) != V9X_STATUS_OK) {
+            v9x_d3d_hsw_note_texture(texture, index, 1ul);
+            return V9X_D3D_HSW_REFUSE_TEXTURE_STATE;
+        }
+        table[1ul + index] = V9X_HSW_SHADE_PS20_TEX_SURFACE(index);
+    }
+    for (index = 0ul; index < V9X_D3D_HSW_BORDER_BYTES / 4ul; ++index) {
+        image[V9X_HSW_SHADE_BORDER_COLOR / 4ul + index] = 0ul;
+    }
+    if (v9x_intel_hsw_blend(image + V9X_HSW_SHADE_BLEND_ALPHA_TEST / 4ul,
+                            &state->blend) != V9X_STATUS_OK ||
+        v9x_intel_hsw_cc_state(image + V9X_HSW_SHADE_CC / 4ul,
+                               state->alpha_ref) != V9X_STATUS_OK ||
+        (state->depth &&
+         v9x_intel_hsw_depth_stencil(image + V9X_D3D_HSW_DS_OFF / 4ul, 1u,
+                                     state->depth_function,
+                                     state->depth_write) != V9X_STATUS_OK)) {
+        return V9X_D3D_HSW_REFUSE_COLOUR_STATE;
+    }
+    v9x_intel_hsw_ps20_constants(shader->program, shader->constants, stages,
+                                 image + V9X_HSW_SHADE_PS20_CONSTANTS / 4ul);
+    return V9X_D3D_HSW_REFUSE_NONE;
+}
+
+/* As v9x_d3d_hsw_ps11_clip, for the 48-float vertex. */
+static float v9x_d3d_hsw_ps20_moved[3u * V9X_R3D_SHADER9_FLOATS];
+static float v9x_d3d_hsw_ps20_scratch[2u * V9X_R3D_CLIP_MAX_VERTICES *
+                                      V9X_R3D_SHADER9_FLOATS];
+static float v9x_d3d_hsw_ps20_clipped[V9X_R3D_CLIP_MAX_VERTICES *
+                                      V9X_R3D_SHADER9_FLOATS];
+
+static DWORD v9x_d3d_hsw_ps20_clip(const float *triangle, float centre,
+                                   float width, float height,
+                                   v9x_u32 **target)
+{
+    V9X_R3D_RECT rect;
+    const v9x_u32 *source;
+    DWORD index;
+    int corners;
+    int fan;
+    int pick;
+
+    for (index = 0ul; index < 3ul * V9X_R3D_SHADER9_FLOATS; ++index) {
+        v9x_d3d_hsw_ps20_moved[index] = triangle[index];
+    }
+    for (index = 0ul; index < 3ul; ++index) {
+        v9x_d3d_hsw_ps20_moved[index * V9X_R3D_SHADER9_FLOATS] += centre;
+        v9x_d3d_hsw_ps20_moved[index * V9X_R3D_SHADER9_FLOATS + 1ul] +=
+            centre;
+    }
+    rect.left = 0.0f;
+    rect.top = 0.0f;
+    rect.right = width;
+    rect.bottom = height;
+    corners = v9x_r3d_clip_wide_floats(v9x_d3d_hsw_ps20_moved,
+                                       V9X_R3D_SHADER9_FLOATS,
+                                       v9x_d3d_hsw_limits.coordinate_limit,
+                                       &rect, v9x_d3d_hsw_ps20_scratch,
+                                       v9x_d3d_hsw_ps20_clipped);
+    if (corners < 0) {
+        ++v9x_hal->d3d_diagnostics.ps11_triangles_dropped;
+        return 0ul;
+    }
+    for (fan = 1; fan + 1 < corners; ++fan) {
+        for (pick = 0; pick < 3; ++pick) {
+            source = (const v9x_u32 *)(v9x_d3d_hsw_ps20_clipped +
+                (DWORD)(pick == 0 ? 0 : fan + pick - 1) *
+                    V9X_R3D_SHADER9_FLOATS);
+            for (index = 0ul; index < V9X_R3D_SHADER9_FLOATS; ++index) {
+                *(*target)++ = source[index];
+            }
+        }
+    }
+    return corners > 2 ? (DWORD)(corners - 2) : 0ul;
+}
+
+/* Each sampler's texture, for the 2.0 draw; static, as the clip's
+ * scratch is (HAL callbacks run on small stacks). */
+static V9X_D3D_HSW_TEXTURE v9x_d3d_hsw_ps20_units[V9X_HSW_PS20_SAMPLERS];
+
+/*
+ * The draw, as v9x_d3d_hsw_draw_shader's: the fixed-function state mapped
+ * with no texture of its own; each sampler the kernel sends to as a
+ * texture unit, a cube where its texture is one (a 2.0 program's dcl must
+ * agree; a 1.x stage is a cube by its texture), one with no texture read
+ * as (0, 0, 0, 1); then pieces of whole triangles a slot at a time. A
+ * kernel writing oDepth (texdepth, texm3x2depth too) sets the WM's computed
+ * depth mode (V9X_HSW_WM_COMPUTED_DEPTH).
+ */
+static int v9x_d3d_hsw_draw_shader9(const V9X_R3D_DRAW *draw,
+                                    const V9X_R3D_SHADER9 *shader,
+                                    const float *vertices,
+                                    DWORD triangle_count)
+{
+    V9X_R3D_DRAW plain;
+    V9X_D3D_HSW_STATE state;
+    V9X_D3D_HSW_TEXTURE *units = v9x_d3d_hsw_ps20_units;
+    struct v9x_hsw_pipe_slot slot;
+    struct v9x_hsw_batch batch;
+    struct v9x_hsw_draw d;
+    struct v9x_hsw_ps11_draw ps;
+    struct v9x_hsw_ps20_desc desc;
+    V9X_SM_STAGES stages;
+    V9X_R3D_VERTEX corners[3];
+    v9x_u32 sampled;
+    DWORD started = V9X_TIME_BEGIN();
+    DWORD reason;
+    DWORD kernel = 0ul;
+    DWORD done = 0ul;
+    DWORD count;
+    DWORD index;
+    DWORD vertex;
+    float centre;
+    int has_alpha;
+    int wait_after;
+    v9x_u8 kill = 0u;
+    v9x_u8 depth = 0u;
+    const v9x_u32 *source;
+    v9x_u32 *target;
+
+    if (draw == 0 || shader == 0 || shader->program == 0 ||
+        shader->constants == 0 || vertices == 0 || triangle_count == 0ul) {
+        return 0;
+    }
+    if (!v9x_d3d_hsw_ready()) {
+        v9x_d3d_hsw_count_refusal(V9X_D3D_HSW_REFUSE_NOT_READY);
+        return 0;
+    }
+    plain = *draw;
+    plain.texture.object = 0;
+    plain.texture1.object = 0;
+    plain.texcoords1 = 0;
+    reason = v9x_d3d_hsw_map(&plain, &state);
+    if (reason != V9X_D3D_HSW_REFUSE_NONE) {
+        v9x_d3d_hsw_count_refusal(reason);
+        return 0;
+    }
+    if (state.scissor_empty) {
+        return 1;
+    }
+
+    /* The kernel's description: the samplers it sends to that have no
+     * texture, the 1.x stages that are cubes, fog as PS 1.1's. */
+    desc.const_grf = V9X_D3D_HSW_PS11_CONST_GRF;
+    desc.setup_grf = (v9x_u8)(V9X_D3D_HSW_PS11_CONST_GRF +
+                              V9X_HSW_PS20_CONST_GRFS);
+    desc.unbound = 0ul;
+    desc.cube = 0ul;
+    desc.projected = shader->program->major == 1ul ? shader->projected : 0ul;
+    desc.max1x = V9X_D3D_CAPS9_PS1X_MAX;
+    desc.fog = state.desc.fog;
+    for (index = 0ul; index < 3ul; ++index) {
+        desc.fog_rgb[index] = state.desc.fog_rgb[index];
+    }
+    sampled = v9x_intel_hsw_ps20_samplers(shader->program);
+    for (index = 0ul; index < V9X_HSW_PS20_SAMPLERS; ++index) {
+        if ((sampled & (1ul << index)) == 0ul) {
+            continue;
+        }
+        if (shader->texture[index].object == 0) {
+            desc.unbound |= 1ul << index;
+            continue;
+        }
+        reason = v9x_d3d_hsw_texture_unit(&shader->texture[index],
+                                          &units[index], &has_alpha);
+        if (reason != V9X_D3D_HSW_REFUSE_NONE) {
+            v9x_d3d_hsw_count_refusal(reason);
+            return 0;
+        }
+        if (units[index].cube) {
+            desc.cube |= 1ul << index;
+        }
+    }
+    /* A 2.0 program's dcl names each sampler's type; the bound texture
+     * must be that type: a cube where it says cube, 2D where it says 2D.
+     * Volumes are not placed by this engine yet. */
+    if (shader->program->major != 1ul) {
+        for (index = 0ul; index < shader->program->count; ++index) {
+            const V9X_SM_INST *inst = &shader->program->inst[index];
+            DWORD s = inst->dst.index;
+
+            if (inst->op != V9X_SM_OP_DCL ||
+                inst->dst.file != V9X_SM_FILE_SAMPLER ||
+                s >= V9X_HSW_PS20_SAMPLERS ||
+                (sampled & ~desc.unbound & (1ul << s)) == 0ul) {
+                continue;
+            }
+            if (inst->imm[2] == 4ul ||
+                (inst->imm[2] == 3ul) != (units[s].cube != 0u)) {
+                v9x_d3d_hsw_count_refusal(V9X_D3D_HSW_REFUSE_TEXTURE_STATE);
+                return 0;
+            }
+        }
+        desc.cube = 0ul;
+    }
+    for (index = 0ul; index < 8ul; ++index) {
+        DWORD c;
+
+        for (c = 0ul; c < 4ul; ++c) {
+            stages.bump[index][c] = shader->bump[index][c];
+        }
+        stages.luminance[index][0] = shader->luminance[index][0];
+        stages.luminance[index][1] = shader->luminance[index][1];
+    }
+    stages.projected = desc.projected;
+    stages.cube = desc.cube;
+    if (draw->fog_enable != 0ul) {
+        ++v9x_hal->d3d_diagnostics.ps11_fogged;
+    }
+
+    if (!v9x_d3d_hsw_blitter_idle() && !v9x_engine32_hsw.wait_idle(1)) {
+        v9x_d3d_hsw_count_refusal(V9X_D3D_HSW_REFUSE_IDLE);
+        return 0;
+    }
+    {
+        int waited = v9x_flip_wait_done();
+
+        if (waited != V9X_FLIP_WAIT_NONE) {
+            ++v9x_hal->d3d_diagnostics.draws_flip_waited;
+            if (waited == V9X_FLIP_WAIT_TIMEOUT) {
+                ++v9x_hal->d3d_diagnostics.draws_flip_wait_timeouts;
+            }
+        }
+    }
+    wait_after = v9x_d3d_hsw_draw_waits(draw);
+
+    v9x_d3d_hsw_draw_desc(draw, &state, &d);
+    d.binding_table = V9X_HSW_SHADE_PS20_BINDING_TABLE;
+    d.sampler = V9X_HSW_SHADE_PS20_SAMPLER;
+    d.attributes = V9X_HSW_WIDE9_ATTRIBUTES;
+    d.tl_vertices = 0u;
+    d.tl_uv1 = 0u;
+    ps.constant_grfs = V9X_HSW_PS20_CONST_GRFS;
+    ps.stages = (v9x_u8)V9X_HSW_PS20_SAMPLERS;
+    ps.wide9 = 1u;
+    centre = draw->centre_offset;
+
+    while (done < triangle_count) {
+        if (!v9x_d3d_hsw_wait_slot(&slot)) {
+            v9x_d3d_hsw_count_refusal(done == 0ul ?
+                                      V9X_D3D_HSW_REFUSE_IDLE :
+                                      V9X_D3D_HSW_REFUSE_PIECE);
+            return 0;
+        }
+        reason = v9x_d3d_hsw_ps20_state(draw, &state, units,
+                                        sampled & ~desc.unbound, shader,
+                                        &stages, &slot);
+        if (reason != V9X_D3D_HSW_REFUSE_NONE) {
+            v9x_d3d_hsw_count_refusal(reason);
+            return 0;
+        }
+        if (!v9x_d3d_hsw_ps20_kernel(shader, &desc, &slot, &kernel, &kill,
+                                     &depth)) {
+            v9x_d3d_hsw_count_refusal(V9X_D3D_HSW_REFUSE_STATE);
+            return 0;
+        }
+        ps.kill = kill;
+        ps.depth = depth;
+        d.kernel = kernel;
+        d.vertices = V9X_D3D_HSW_GFX(slot.vertex_off);
+        ps.constants = V9X_D3D_HSW_GFX(slot.state_off +
+                                       V9X_HSW_SHADE_PS20_CONSTANTS);
+
+        target = v9x_d3d_hsw_reserve(slot.vertex_off);
+        count = 0ul;
+        while (done < triangle_count &&
+               count + V9X_R3D_MAX_FAN_TRIANGLES <=
+                   V9X_D3D_HSW_PS20_TRIANGLES) {
+            const float *triangle =
+                vertices + done * 3ul * V9X_R3D_SHADER9_FLOATS;
+            int kind;
+
+            for (vertex = 0ul; vertex < 3ul; ++vertex) {
+                corners[vertex].sx =
+                    triangle[vertex * V9X_R3D_SHADER9_FLOATS] + centre;
+                corners[vertex].sy =
+                    triangle[vertex * V9X_R3D_SHADER9_FLOATS + 1ul] + centre;
+            }
+            ++done;
+            kind = v9x_d3d_hsw_guard(corners);
+            if (kind == V9X_D3D_HSW_GUARD_CLIP) {
+                count += v9x_d3d_hsw_ps20_clip(triangle, centre,
+                                               (float)draw->target.width,
+                                               (float)draw->target.height,
+                                               &target);
+                continue;
+            }
+            if (kind != V9X_D3D_HSW_GUARD_DRAW) {
+                ++v9x_hal->d3d_diagnostics.ps11_triangles_dropped;
+                continue;
+            }
+            source = (const v9x_u32 *)triangle;
+            for (vertex = 0ul; vertex < 3ul; ++vertex) {
+                *target++ = *(const v9x_u32 *)&corners[vertex].sx;
+                *target++ = *(const v9x_u32 *)&corners[vertex].sy;
+                for (index = 2ul; index < V9X_R3D_SHADER9_FLOATS; ++index) {
+                    *target++ =
+                        source[vertex * V9X_R3D_SHADER9_FLOATS + index];
+                }
+            }
+            ++count;
+        }
+        if (count == 0ul) {
+            continue;
+        }
+        d.vertex_count = count * 3ul;
+        v9x_intel_hsw_batch_init(&batch, v9x_d3d_hsw_reserve(slot.batch_off),
+                                 slot.batch_bytes / 4ul);
+        if (v9x_d3d_hsw_workload_ps11(
+                &batch, V9X_D3D_HSW_GFX(slot.state_off),
+                V9X_D3D_HSW_TNL_STATE_BYTES(slot), &d, &ps,
+                V9X_D3D_HSW_CRUMB_GFX, done) != V9X_STATUS_OK) {
+            v9x_d3d_hsw_count_refusal(V9X_D3D_HSW_REFUSE_WORKLOAD);
+            return 0;
+        }
+        if (!v9x_d3d_hsw_submit(&slot, wait_after)) {
+            v9x_d3d_hsw_count_refusal(V9X_D3D_HSW_REFUSE_SUBMIT);
+            return 0;
+        }
+    }
+    v9x_present_note_submission();
+    V9X_TIME_END(V9X_TIME_ENGINE_DRAW, started);
+    return 1;
+}
+
 /* Positional: V9X_D3D_ENGINE_OPS is append-only (d3d_internal.h). */
 const V9X_D3D_ENGINE_OPS v9x_d3d_engine_hsw = {
     &v9x_d3d_hsw_limits,
@@ -4884,7 +5436,7 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_hsw = {
      * docs\plans\haswell-ps20-ps30-pixel-shaders.md). Haswell only: Sandy
      * Bridge and Ivy Bridge are untested at DDI 9 (H6). */
     1ul,                                /* ddi9 */
-    0,                                  /* draw_shader9: H4 */
+    v9x_d3d_hsw_draw_shader9,           /* draw_shader9: PS 2.0, H4 */
     v9x_d3d_hsw_texture_level           /* texture_level: DDI 9's chains */
 };
 

@@ -1,0 +1,106 @@
+[V9xOds]Build=ods-capture-local
+Command=C:\V9XOL\V9XD9.EXE
+[32] Direct3D9: :====> ENTER: DLLMAIN(009a15d0): Process Attach: fffc3ca1, tid=fffc3e21
+[32] 
+[35] Direct3D9: :====> EXIT: DLLMAIN(009a15d0): Process Attach: fffc3ca1
+[36] 
+[36] Direct3D9: (INFO) :Direct3D9 Debug Runtime selected.
+[37] 
+[39] Direct3D9: :createDC(\\.\Display1)
+[39] 
+[75] Direct3D9: :DeleteDC 0xed6
+[76] 
+[76] D3D9 Helper: Enhanced D3DDebugging disabled; Application was not compiled with D3D_DEBUG_INFO
+[130] Direct3D9: :createDC(\\.\Display1)
+[130] 
+[151] Direct3D9: :DeleteDC 0xed6
+[152] 
+[152] Direct3D9: :createDC(\\.\Display1)
+[152] 
+[175] Direct3D9: (INFO) :======================= Hal SWVP device selected
+[176] 
+[180] Direct3D9: (INFO) :HalDevice Driver Style 8
+[180] 
+[209] Direct3D9: (INFO) :Detected Win98
+[209] 
+[214] Direct3D9: (INFO) :Using P4 PSGP
+[214] 
+[316] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 14
+[316] 
+[339] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 137
+[340] 
+[340] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 22
+[340] 
+[362] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 6
+[363] 
+[363] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 5
+[363] 
+[370] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 6
+[370] 
+[385] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 5
+[385] 
+[402] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 7
+[402] 
+[402] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 136
+[403] 
+[403] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 136
+[403] 
+[409] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 7
+[409] 
+[409] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 136
+[410] 
+[410] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 136
+[410] 
+[415] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 7
+[415] 
+[438] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 6
+[438] 
+[438] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 5
+[439] 
+[447] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 6
+[448] 
+[448] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 5
+[448] 
+[449] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 15, State: 7
+[449] 
+[454] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 6
+[454] 
+[455] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 5
+[455] 
+[455] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 7
+[455] 
+[462] Direct3D9: :createDC(\\.\Display1)
+[463] 
+[464] Direct3D9: :DeleteDC 0xeca
+[464] 
+[465] Direct3D9: :createDC(\\.\Display1)
+[465] 
+[467] Direct3D9: (INFO) :======================= Hal SWVP device selected
+[467] 
+[467] Direct3D9: (INFO) :HalDevice Driver Style 8
+[467] 
+[468] Direct3D9: (INFO) :Detected Win98
+[468] 
+[469] Direct3D9: (INFO) :Using P4 PSGP
+[469] 
+[500] Direct3D9: :DeleteDC 0xeca
+[501] 
+[527] Direct3D9: (WARN) :SetVertexDeclaration: NULL declaration pointer
+[527] 
+[536] Direct3D9: :DeleteDC 0xed6
+[536] 
+[538] Direct3D9: :createDC(\\.\Display1)
+[538] 
+[558] Direct3D9: :DeleteDC 0x93a
+[559] 
+[561] Direct3D9: :createDC(\\.\Display1)
+[561] 
+[582] Direct3D9: :DeleteDC 0x93a
+[583] 
+[587] Direct3D9: :====> ENTER: DLLMAIN(009a15d0): Process Detach fffc3ca1, tid=fffc3e21
+[587] 
+[588] Direct3D9: (INFO) :MemFini!
+[588] 
+[588] Direct3D9: :====> EXIT: DLLMAIN(009a15d0): Process Detach fffc3ca1
+[589] 
+Result=EXITED code=0 ms=591

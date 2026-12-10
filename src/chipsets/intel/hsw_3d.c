@@ -1314,6 +1314,12 @@ static v9x_status v9x_hsw_emit_zero(struct v9x_hsw_batch *batch,
  * Barycentric Mode 16:11. */
 #define V9X_HSW_WM_DISPATCH          ((v9x_u32)0x20000000ul)
 #define V9X_HSW_WM_KILL_PIXEL        ((v9x_u32)0x02000000ul)
+/* PS Computed Depth Mode 24:23, PSCDEPTH_ON 1: the kernel writes the
+ * depth in its render target write (oDepth). Recalled from Mesa's Gen7
+ * WM upload (GEN7_WM_COMPUTED_DEPTH_MODE_SHIFT 23), not read in the PRM
+ * here; first used by H4 of docs\plans\haswell-ps20-ps30-pixel-
+ * shaders.md. */
+#define V9X_HSW_WM_COMPUTED_DEPTH    ((v9x_u32)0x00800000ul)
 /* 3DSTATE_PS DW4: Maximum Number of Threads 31:23 is the count minus 1
  * and must be odd; GT2 allows 7-203. 63 = 64 threads. */
 #define V9X_HSW_PS_MAX_THREADS_FIELD ((v9x_u32)63ul)
@@ -1732,18 +1738,22 @@ static v9x_status v9x_hsw_draw_vertices(struct v9x_hsw_batch *batch,
                                         const struct v9x_hsw_draw *draw,
                                         const struct v9x_hsw_vs_draw *vs)
 {
-    struct v9x_hsw_vertex_element elements[8];
+    struct v9x_hsw_vertex_element elements[16];
     v9x_u32 index;
     v9x_u32 count;
     v9x_u32 vertices;
     v9x_u16 stride;
     int wide;
+    int wide9;
 
-    wide = draw->attributes == V9X_HSW_WIDE_ATTRIBUTES;
-    count = wide ? 8ul :
+    wide9 = draw->attributes == V9X_HSW_WIDE9_ATTRIBUTES;
+    wide = draw->attributes == V9X_HSW_WIDE_ATTRIBUTES || wide9;
+    count = wide9 ? 2ul + (v9x_u32)V9X_HSW_WIDE9_ATTRIBUTES :
+            wide ? 8ul :
             draw->attributes == V9X_HSW_SHADE_ATTRIBUTES ? 6ul : 3ul;
     stride = draw->tl_vertices ? (draw->tl_uv1 ? V9X_HSW_TL2_VERTEX_BYTES :
                                                  V9X_HSW_TL_VERTEX_BYTES) :
+             wide9 ? V9X_HSW_WIDE9_VERTEX_BYTES :
              wide ? V9X_HSW_WIDE_VERTEX_BYTES :
              draw->attributes == V9X_HSW_SHADE_ATTRIBUTES ?
                  V9X_HSW_SHADE_VERTEX_BYTES :
@@ -1799,11 +1809,11 @@ static v9x_status v9x_hsw_draw_vertices(struct v9x_hsw_batch *batch,
         }
     } else if (wide) {
         /* sx sy sz rhw, w carrying rhw as the TL form's does, then six
-         * four-float attributes. */
+         * (eleven for the DirectX 9 form) four-float attributes. */
         elements[1].format = V9X_HSW_FMT_R32G32B32A32_FLOAT;
         elements[1].component[2] = V9X_HSW_VFCOMP_STORE_SRC;
         elements[1].component[3] = V9X_HSW_VFCOMP_STORE_SRC;
-        for (index = 2ul; index < 8ul; ++index) {
+        for (index = 2ul; index < count; ++index) {
             elements[index].offset = (v9x_u16)(16u + 16u * (index - 2ul));
         }
     } else if (count == 6ul) {
@@ -1932,12 +1942,17 @@ static void v9x_hsw_allocate(struct v9x_hsw_batch *batch, v9x_u16 vue_rows)
     }
     v9x_intel_hsw_urb(batch, V9X_HSW_CMD_URB_VS, V9X_HSW_INIT_URB_START,
                       vue_rows, V9X_HSW_INIT_VS_ENTRIES);
-    v9x_intel_hsw_urb(batch, V9X_HSW_CMD_URB_HS, V9X_HSW_INIT_URB_NEXT, 0u,
-                      0u);
-    v9x_intel_hsw_urb(batch, V9X_HSW_CMD_URB_DS, V9X_HSW_INIT_URB_NEXT, 0u,
-                      0u);
-    v9x_intel_hsw_urb(batch, V9X_HSW_CMD_URB_GS, V9X_HSW_INIT_URB_NEXT, 0u,
-                      0u);
+    /* 64 entries of up to two rows fill one 8 KB unit; the DirectX 9
+     * wide vertex's four rows (vue_rows 3) fill two, so HS, DS and GS
+     * start a unit later. */
+    {
+        v9x_u8 next = (v9x_u8)(V9X_HSW_INIT_URB_NEXT +
+                               (vue_rows > 1u ? 1u : 0u));
+
+        v9x_intel_hsw_urb(batch, V9X_HSW_CMD_URB_HS, next, 0u, 0u);
+        v9x_intel_hsw_urb(batch, V9X_HSW_CMD_URB_DS, next, 0u, 0u);
+        v9x_intel_hsw_urb(batch, V9X_HSW_CMD_URB_GS, next, 0u, 0u);
+    }
 }
 
 /*
@@ -1999,7 +2014,7 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
     sampler = draw != 0 && draw->sampler != 0ul ? draw->sampler :
                                                   V9X_HSW_INIT_SAMPLER;
     /* The wide vertex's eight slots are 32 dwords: two rows as well. */
-    vue_rows = shade || ps != 0 ? 1u : 0u;
+    vue_rows = ps != 0 && ps->wide9 ? 3u : (shade || ps != 0 ? 1u : 0u);
     depth_format = draw != 0 && draw->depth_format != 0u ?
                        draw->depth_format : V9X_HSW_DEPTH_D32_FLOAT;
 
@@ -2083,7 +2098,12 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
         if (ps != 0) {
             /* Six attributes, three 256-bit units after the header and
              * position. */
-            v9x_intel_hsw_sbe(batch, V9X_HSW_WIDE_ATTRIBUTES, 1u, 3u);
+            if (ps->wide9) {
+                /* Eleven attributes, six 256-bit units. */
+                v9x_intel_hsw_sbe(batch, V9X_HSW_WIDE9_ATTRIBUTES, 1u, 6u);
+            } else {
+                v9x_intel_hsw_sbe(batch, V9X_HSW_WIDE_ATTRIBUTES, 1u, 3u);
+            }
         } else if (shade) {
             /* Flat: diffuse and specular (attributes 0 and 1) constant. */
             v9x_intel_hsw_sbe_constant(batch, V9X_HSW_SHADE_ATTRIBUTES, 1u,
@@ -2099,11 +2119,12 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
          * alpha test alike (struct v9x_hsw_draw, alpha_test). */
         if (ps != 0) {
             v9x_hsw_wm(batch, V9X_HSW_BARY_PERSPECTIVE_PIXEL,
-                       ps->kill || draw->alpha_test ? V9X_HSW_WM_KILL_PIXEL
-                                                    : 0ul);
+                       (ps->kill || draw->alpha_test ? V9X_HSW_WM_KILL_PIXEL
+                                                    : 0ul) |
+                       (ps->depth ? V9X_HSW_WM_COMPUTED_DEPTH : 0ul));
             /* The sampler count field is in groups of four. */
             v9x_hsw_ps_simd8(batch, draw->kernel, (v9x_u8)(1u + ps->stages),
-                             ps->stages != 0u ? 1u : 0u, 1u,
+                             (v9x_u8)((ps->stages + 3u) / 4u), 1u,
                              V9X_HSW_DRAW_SETUP_GRF,
                              V9X_HSW_PS_PUSH_CONSTANTS);
         } else {
@@ -2270,7 +2291,8 @@ v9x_status v9x_intel_hsw_draw_workload(struct v9x_hsw_batch *batch,
          draw->attributes != V9X_HSW_SHADE_ATTRIBUTES) ||
         (draw->tl_uv1 && !draw->tl_vertices) ||
         draw->cull > V9X_HSW_DRAW_CULL_CCW ||
-        draw->attributes == V9X_HSW_WIDE_ATTRIBUTES) {
+        draw->attributes == V9X_HSW_WIDE_ATTRIBUTES ||
+        draw->attributes == V9X_HSW_WIDE9_ATTRIBUTES) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
     /* Indexed: TL vertices only, outside the depth-clear form, word
@@ -2309,7 +2331,7 @@ v9x_status v9x_intel_hsw_draw_workload_ps11(struct v9x_hsw_batch *batch,
 {
     if (draw == 0 || ps == 0 || (ps->constants & 0x1ful) != 0ul ||
         ps->constant_grfs == 0u || ps->constant_grfs > V9X_HSW_PS11_GRFS_MAX ||
-        ps->stages > 4u) {
+        ps->stages > (ps->wide9 ? 16u : 4u) || (ps->depth && !ps->wide9)) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
     /* Sequential wide vertices, a list of whole triangles; depth under
@@ -2318,7 +2340,9 @@ v9x_status v9x_intel_hsw_draw_workload_ps11(struct v9x_hsw_batch *batch,
         (draw->binding_table & 0x1ful) != 0ul || draw->width == 0u ||
         draw->height == 0u || (draw->vertices & 3ul) != 0ul ||
         state_bytes < V9X_HSW_DRAW_STATE_BYTES ||
-        draw->attributes != V9X_HSW_WIDE_ATTRIBUTES || draw->tl_vertices ||
+        draw->attributes != (ps->wide9 ? V9X_HSW_WIDE9_ATTRIBUTES
+                                       : V9X_HSW_WIDE_ATTRIBUTES) ||
+        draw->tl_vertices ||
         draw->tl_uv1 || draw->indices != 0ul ||
         draw->vertex_count % 3ul != 0ul ||
         (draw->depth_buffer != 0ul && draw->depth_clear != 0ul) ||

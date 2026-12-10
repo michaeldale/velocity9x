@@ -8,15 +8,16 @@
  * and then written under its mask, so a source that names the
  * destination reads the value from before.
  *
- * Register map:
- *   g40-g87   r0-r11
- *   g88-g91   an instruction's results before they are written
- *   g92-g95   sources: an input interpolated, or a value made a register
- *   g96-g98   work                 g99       a value made a register
- *   g100-g103 sampler payload: u v r, or texldb's bias then u v r
- *   g104      the fog factor       g105      the smallest texkill
+ * Register map (the push block g4-g19 and eleven attributes' setup
+ * g20-g41 below it):
+ *   g42-g89   r0-r11
+ *   g90-g93   an instruction's results before they are written
+ *   g94-g97   sources: an input interpolated, or a value made a register
+ *   g98-g100  work                 g101      a value made a register
+ *   g102-g105 sampler payload: u v r, or texldb's bias then u v r
+ *   g106      the fog factor       g107      the smallest texkill
  *                                            coordinate so far
- *   g106-g109 a sampler's answer
+ *   g108-g111 a sampler's answer
  *   g112-g115 oC0, the colour written (an EOT send's payload must be in
  *             g112-g127)
  *   g116      oDepth, after the colour in the same write
@@ -29,17 +30,17 @@
 #include "velocity9x/intel_hsw_ps20.h"
 
 #define V9X_HSW_PS20_G_BARY    ((v9x_u8)2u)
-#define V9X_HSW_PS20_G_R       ((v9x_u8)40u)
-#define V9X_HSW_PS20_G_RESULT  ((v9x_u8)88u)
-#define V9X_HSW_PS20_G_SOURCE  ((v9x_u8)92u)
-#define V9X_HSW_PS20_G_WORK    ((v9x_u8)96u)
-#define V9X_HSW_PS20_G_WORK2   ((v9x_u8)97u)
-#define V9X_HSW_PS20_G_WORK3   ((v9x_u8)98u)
-#define V9X_HSW_PS20_G_HOLD    ((v9x_u8)99u)
-#define V9X_HSW_PS20_G_PAYLOAD ((v9x_u8)100u)
-#define V9X_HSW_PS20_G_FOG     ((v9x_u8)104u)
-#define V9X_HSW_PS20_G_KILL    ((v9x_u8)105u)
-#define V9X_HSW_PS20_G_ANSWER  ((v9x_u8)106u)
+#define V9X_HSW_PS20_G_R       ((v9x_u8)42u)
+#define V9X_HSW_PS20_G_RESULT  ((v9x_u8)90u)
+#define V9X_HSW_PS20_G_SOURCE  ((v9x_u8)94u)
+#define V9X_HSW_PS20_G_WORK    ((v9x_u8)98u)
+#define V9X_HSW_PS20_G_WORK2   ((v9x_u8)99u)
+#define V9X_HSW_PS20_G_WORK3   ((v9x_u8)100u)
+#define V9X_HSW_PS20_G_HOLD    ((v9x_u8)101u)
+#define V9X_HSW_PS20_G_PAYLOAD ((v9x_u8)102u)
+#define V9X_HSW_PS20_G_FOG     ((v9x_u8)106u)
+#define V9X_HSW_PS20_G_KILL    ((v9x_u8)107u)
+#define V9X_HSW_PS20_G_ANSWER  ((v9x_u8)108u)
 #define V9X_HSW_PS20_G_OUT     ((v9x_u8)112u)
 #define V9X_HSW_PS20_G_DEPTH   ((v9x_u8)116u)
 
@@ -54,9 +55,9 @@
 #define V9X_HSW_PS20_1X_TEMPS  6u
 #define V9X_HSW_PS20_1X_STAGES 4u       /* t0-t3 at 1.2, 1.3 */
 #define V9X_HSW_PS20_14_STAGES 6u       /* t0-t5 at 1.4      */
-#define V9X_HSW_PS20_G_TR      ((v9x_u8)(40u + 4u * 6u))
-#define V9X_HSW_PS20_G_PAD     ((v9x_u8)(40u + 4u * 10u))
-#define V9X_HSW_PS20_G_PAIR    ((v9x_u8)(40u + 4u * 11u))
+#define V9X_HSW_PS20_G_TR      ((v9x_u8)(42u + 4u * 6u))
+#define V9X_HSW_PS20_G_PAD     ((v9x_u8)(42u + 4u * 10u))
+#define V9X_HSW_PS20_G_PAIR    ((v9x_u8)(42u + 4u * 11u))
 
 /* The flags: f0.0 for texkill, f0.1 for the comparisons. */
 #define V9X_HSW_PS20_FLAG_KILL ((v9x_u8)0u)
@@ -1818,6 +1819,48 @@ static int v9x_hsw_ps20_supported(V9X_HSW_PS20_GEN *g)
     return 1;
 }
 
+v9x_u32 v9x_intel_hsw_ps20_samplers(const V9X_SM_PROGRAM *program)
+{
+    v9x_u32 mask = 0ul;
+    v9x_u32 i;
+
+    for (i = 0ul; program != 0 && i < program->count; ++i) {
+        const V9X_SM_INST *inst = &program->inst[i];
+
+        if (program->major != 1ul) {
+            if (inst->op == V9X_SM_OP_TEX &&
+                inst->src[1].index < V9X_HSW_PS20_SAMPLERS) {
+                mask |= 1ul << inst->src[1].index;
+            }
+            continue;
+        }
+        switch (inst->op) {
+        case V9X_SM_OP_TEX:
+            break;
+        case V9X_SM_OP_TEXBEM:
+        case V9X_SM_OP_TEXBEML:
+        case V9X_SM_OP_TEXREG2AR:
+        case V9X_SM_OP_TEXREG2GB:
+        case V9X_SM_OP_TEXREG2RGB:
+        case V9X_SM_OP_TEXDP3TEX:
+        case V9X_SM_OP_TEXM3X2TEX:
+        case V9X_SM_OP_TEXM3X3TEX:
+        case V9X_SM_OP_TEXM3X3SPEC:
+        case V9X_SM_OP_TEXM3X3VSPEC:
+            if (program->minor == 4ul) {
+                continue;
+            }
+            break;
+        default:
+            continue;
+        }
+        if (inst->dst.index < 8u) {
+            mask |= 1ul << inst->dst.index;
+        }
+    }
+    return mask;
+}
+
 void v9x_intel_hsw_ps20_constants(const V9X_SM_PROGRAM *program,
                                   const float (*app)[4],
                                   const V9X_SM_STAGES *stages,
@@ -2058,7 +2101,7 @@ v9x_status v9x_intel_hsw_ps20_build(v9x_u32 *out, v9x_u32 capacity,
 
             v9x_hsw_ps20_mov(&g, o, v9x_hsw_ps20_reg(o), 1u);
         }
-        v9x_hsw_ps20_pln(&g, V9X_HSW_PS20_G_FOG, 1ul, 3ul);
+        v9x_hsw_ps20_pln(&g, V9X_HSW_PS20_G_FOG, V9X_HSW_PS20_ATTR_FOG, 0ul);
         for (c = 0ul; c < 3ul; ++c) {
             float fog = v9x_hsw_ps20_value(desc->fog_rgb[c]);
             v9x_u8 o = (v9x_u8)(V9X_HSW_PS20_G_OUT + c);
@@ -2082,6 +2125,7 @@ v9x_status v9x_intel_hsw_ps20_build(v9x_u32 *out, v9x_u32 capacity,
         return V9X_STATUS_INVALID_ARGUMENT;
     }
     g.info.depth = depth ? 1ul : 0ul;
+    g.info.kill = kills ? 1ul : 0ul;
     *used = g.used;
     *info = g.info;
     return V9X_STATUS_OK;

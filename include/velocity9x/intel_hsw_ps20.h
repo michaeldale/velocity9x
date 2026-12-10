@@ -17,8 +17,8 @@
  *                         to + 3 (v9x_intel_hsw_ps20_constants' block,
  *                         the shader's def values over the application's)
  *   setup_grf             the setup data, two registers an attribute:
- *                         v0, v1, then t0-t7, each four components (the
- *                         SBE's order)
+ *                         v0, v1, t0-t7, then the fog factor (x), each
+ *                         four components (the SBE's order)
  *   binding table         entry 0 the render target, 1 + s sampler s's
  *                         texture; sampler state s for sampler s
  *
@@ -26,7 +26,8 @@
  * shader with texkill writes only the pixels it keeps, by predicate, as
  * Haswell's PS 1.1 kernels do (2026-10-30-haswell-ps11-step5a-probe.md).
  * With fog, oC0 is saturated and blended towards the fog colour by the
- * specular alpha, as hsw_ps11.c does.
+ * fog factor, attribute 10 (V9X_HSW_PS20_ATTR_FOG): the DirectX 9 wide
+ * vertex keeps it apart, where the PS 1.1 one has it in specular alpha.
  *
  * All of ps_2_0 (steps H2 and H3a): mov, add, sub, mad, mul, rcp, rsq,
  * dp3, dp4, dp2add, min, max, slt, sge, exp, log, frc, cmp, abs; lrp,
@@ -55,8 +56,9 @@
 #define V9X_HSW_PS20_CONSTANTS   32u
 #define V9X_HSW_PS20_CONST_GRFS  ((v9x_u8)16u)
 #define V9X_HSW_PS20_CONST_DWORDS (8u * 16u)
-#define V9X_HSW_PS20_ATTRIBUTES  ((v9x_u8)10u)
+#define V9X_HSW_PS20_ATTRIBUTES  ((v9x_u8)11u)
 #define V9X_HSW_PS20_ATTR_TEXCOORD ((v9x_u8)2u)
+#define V9X_HSW_PS20_ATTR_FOG    ((v9x_u8)10u)
 #define V9X_HSW_PS20_SAMPLERS    16u
 
 struct v9x_hsw_ps20_desc {
@@ -89,6 +91,8 @@ struct v9x_hsw_ps20_info {
     v9x_u32 depth;          /* 1: the write carries oDepth, and the     */
                             /* pixel shader state must say it computes  */
                             /* depth                                    */
+    v9x_u32 kill;           /* 1: a texkill: the write is predicated,   */
+                            /* and the WM must know the kernel discards */
 };
 
 /* The push block as float bits, c_k at dwords 4k to 4k + 3: the shader's
@@ -100,6 +104,13 @@ void v9x_intel_hsw_ps20_constants(const V9X_SM_PROGRAM *program,
                                   const float (*app)[4],
                                   const V9X_SM_STAGES *stages,
                                   v9x_u32 out[V9X_HSW_PS20_CONST_DWORDS]);
+
+/* The samplers program's kernel sends to (bit s), as its info.samplers
+ * will say, before it is built: the draw needs them to know which have
+ * no texture, which is part of the kernel's description (unbound). 2.0:
+ * each texld's sampler; 1.2-1.3: each sampling texture instruction's
+ * stage; 1.4: each texld's stage. */
+v9x_u32 v9x_intel_hsw_ps20_samplers(const V9X_SM_PROGRAM *program);
 
 /* The kernel for program into out (capacity in dwords); *used its
  * dwords and info what it reads. V9X_STATUS_UNSUPPORTED (and *used 0)

@@ -2081,6 +2081,8 @@ static void test_ps11_workload(void)
     ps.constant_grfs = 7u;
     ps.stages = 4u;
     ps.kill = 1u;
+    ps.wide9 = 0u;
+    ps.depth = 0u;
     v9x_intel_hsw_batch_init(&batch, dw, 512ul);
     CHECK(v9x_intel_hsw_draw_workload_ps11(&batch, 0x01824000ul, 0x2000ul,
                                            &draw, &ps, 0x01821028ul,
@@ -2131,6 +2133,67 @@ static void test_ps11_workload(void)
     CHECK(at < batch.used && (dw[at + 1ul] & 0x02000000ul) == 0ul);
     at = v9x_find_command(dw, batch.used, 0x78200006ul);
     CHECK(at < batch.used && dw[at + 2ul] == 0x00040000ul);
+
+    /* The DirectX 9 wide form (H4 of docs\plans\haswell-ps20-ps30-pixel-
+     * shaders.md): sixteen samplers in four groups and seventeen binding
+     * entries; SBE eleven attributes in six units; four VUE rows (field
+     * 3), so HS starts at unit 4; a 192-byte stride and thirteen
+     * elements, the attributes 16 bytes apart from 16. */
+    draw.attributes = V9X_HSW_WIDE9_ATTRIBUTES;
+    ps.wide9 = 1u;
+    ps.stages = 16u;
+    ps.constant_grfs = 16u;
+    v9x_intel_hsw_batch_init(&batch, dw, 512ul);
+    CHECK(v9x_intel_hsw_draw_workload_ps11(&batch, 0x01824000ul, 0x2000ul,
+                                           &draw, &ps, 0x01821028ul,
+                                           0xc0de0041ul) == V9X_STATUS_OK);
+    CHECK(v9x_intel_hsw_3d_check(dw, batch.used, &check) == V9X_STATUS_OK);
+    at = v9x_find_command(dw, batch.used, 0x78200006ul);
+    CHECK(at < batch.used && dw[at + 2ul] == 0x20440000ul);
+    at = v9x_find_command(dw, batch.used, 0x781f000cul);
+    CHECK(at < batch.used && dw[at + 1ul] == 0x02c03010ul);
+    at = v9x_find_command(dw, batch.used, 0x78300000ul);
+    CHECK(at < batch.used && ((dw[at + 1ul] >> 16) & 0x1fful) == 3ul);
+    at = v9x_find_command(dw, batch.used, 0x78310000ul);
+    CHECK(at < batch.used && (dw[at + 1ul] >> 25) == 4ul);
+    at = v9x_find_command(dw, batch.used, 0x78080003ul);
+    CHECK(at < batch.used && dw[at + 1ul] == 0x000040c0ul &&
+          dw[at + 3ul] == draw.vertices + 575ul);
+    at = v9x_find_command(dw, batch.used, 0x78090019ul);
+    CHECK(at < batch.used);
+    for (n = 0ul; n < 11ul && at < batch.used; ++n) {
+        CHECK(dw[at + 5ul + 2ul * n] == 0x02000010ul + 16ul * n &&
+              dw[at + 6ul + 2ul * n] == 0x11110000ul);
+    }
+    /* No oDepth: the WM's computed depth mode stays off. With it, PSCDEPTH
+     * ON (24:23 = 1) beside kill. */
+    at = v9x_find_command(dw, batch.used, 0x78140001ul);
+    CHECK(at < batch.used && (dw[at + 1ul] & 0x01800000ul) == 0ul);
+    ps.depth = 1u;
+    v9x_intel_hsw_batch_init(&batch, dw, 512ul);
+    CHECK(v9x_intel_hsw_draw_workload_ps11(&batch, 0x01824000ul, 0x2000ul,
+                                           &draw, &ps, 0x01821028ul,
+                                           0xc0de0041ul) == V9X_STATUS_OK);
+    at = v9x_find_command(dw, batch.used, 0x78140001ul);
+    CHECK(at < batch.used && (dw[at + 1ul] & 0x01800000ul) == 0x00800000ul);
+    ps.depth = 0u;
+    /* More than sixteen samplers and the wrong attribute count are
+     * refused. */
+    ps.stages = 17u;
+    v9x_intel_hsw_batch_init(&batch, dw, 512ul);
+    CHECK(v9x_intel_hsw_draw_workload_ps11(&batch, 0x01824000ul, 0x2000ul,
+                                           &draw, &ps, 0x01821028ul,
+                                           0xc0de0041ul) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    ps.stages = 16u;
+    draw.attributes = V9X_HSW_WIDE_ATTRIBUTES;
+    CHECK(v9x_intel_hsw_draw_workload_ps11(&batch, 0x01824000ul, 0x2000ul,
+                                           &draw, &ps, 0x01821028ul,
+                                           0xc0de0041ul) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    ps.wide9 = 0u;
+    ps.stages = 0u;
+    ps.constant_grfs = 7u;
 
     /* A depth buffer under depth_test alone, and a scissor, are taken. */
     draw.depth_buffer = 0x01900000ul;

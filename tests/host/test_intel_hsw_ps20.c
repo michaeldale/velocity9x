@@ -217,6 +217,10 @@ static void model_sample(void *user, v9x_u32 sampler, v9x_u32 bti,
 
 static float tolerance = TOLERANCE;
 
+/* The largest kernel built, in dwords, against H4's 4 KB slots. */
+static v9x_u32 largest;
+static const char *largest_name = "";
+
 static int parse(const char *name, const v9x_u32 *tokens, v9x_u32 count,
                  V9X_SM_PROGRAM *program)
 {
@@ -292,6 +296,18 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count)
                (unsigned int)status);
         ++failures;
         return;
+    }
+    /* What the draw computes before the build (H4) is what the build
+     * sends to. */
+    if (v9x_intel_hsw_ps20_samplers(&program) != info.samplers) {
+        printf("FAIL %s: samplers %08lx before the build, %08lx sent\n",
+               name, (unsigned long)v9x_intel_hsw_ps20_samplers(&program),
+               (unsigned long)info.samplers);
+        ++failures;
+    }
+    if (used > largest) {
+        largest = used;
+        largest_name = name;
     }
     v9x_intel_hsw_ps20_constants(&program, (const float (*)[4])app_c, &stages,
                                  block);
@@ -400,7 +416,7 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count)
                 if (fog_on) {
                     want = saturate(want);
                     if (c < 3ul) {
-                        want = (want - fog_rgb[c]) * attribute(p, 1ul, 3ul) +
+                        want = (want - fog_rgb[c]) * attribute(p, 10ul, 0ul) +
                                fog_rgb[c];
                     }
                 }
@@ -1089,6 +1105,9 @@ unsigned int v9x_run_intel_hsw_ps20_tests(void)
 
     if (failures == 0u) {
         puts("PASS: Haswell pixel shader 2.0 kernels");
+        printf("INFO hsw_ps20: the largest kernel %lu bytes (%s), a PS kernel "
+               "slot holds 3968\n", (unsigned long)(4ul * largest),
+               largest_name);
     }
     return failures;
 }
