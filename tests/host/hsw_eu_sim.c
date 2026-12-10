@@ -147,6 +147,10 @@ static float v9x_hsw_sim_math(struct v9x_hsw_sim *sim, v9x_u8 function,
         return (float)(log(x) / 0.69314718055994530942);
     case V9X_HSW_EU_MATH_POW:
         return (float)exp((double)b * log(x));
+    case V9X_HSW_EU_MATH_SIN:
+        return (float)sin(x);
+    case V9X_HSW_EU_MATH_COS:
+        return (float)cos(x);
     default:
         sim->error = 1;
         return 0.0f;
@@ -220,6 +224,7 @@ static void v9x_hsw_sim_sampler(struct v9x_hsw_sim *sim,
         for (k = 0u; k < mlen; ++k) {
             coords[k] = v9x_hsw_sim_float(sim->grf[inst->src0.nr + k][c]);
         }
+        sim->sample_type = (inst->desc >> 12) & 0x1fu;
         sim->sample(sim->sample_user, sampler, bti, mlen, coords, rgba);
         for (k = 0u; k < 4u; ++k) {
             sim->grf[inst->dst.nr + k][c] = v9x_hsw_sim_bits(rgba[k]);

@@ -28,13 +28,13 @@
  * With fog, oC0 is saturated and blended towards the fog colour by the
  * specular alpha, as hsw_ps11.c does.
  *
- * Step H2 lowers straight-line ps_2_0: mov, add, sub, mad, mul, rcp, rsq,
- * dp3, dp4, dp2add, min, max, slt, sge, exp, log, frc, cmp, abs; texld
- * and texldp on 2D samplers; texkill; the NEG and ABS source modifiers;
- * _sat. Everything else - texldb, cube and volume samplers, the
- * expansions (lrp, pow, nrm, crs, sincos, the m#x# macros), oDepth,
- * oC1-oC3, ps_1_x, ps_3_0 - is refused with V9X_STATUS_UNSUPPORTED
- * until H3 and H5, never mistranslated.
+ * All of ps_2_0 (steps H2 and H3a): mov, add, sub, mad, mul, rcp, rsq,
+ * dp3, dp4, dp2add, min, max, slt, sge, exp, log, frc, cmp, abs; lrp,
+ * pow, nrm, crs, sincos (the EU's sine and cosine) and the m#x# macros;
+ * texld, texldp and texldb on 2D, cube and volume samplers; texkill;
+ * oDepth (a fifth register in the write, info.depth set); the NEG and
+ * ABS source modifiers; _sat. oC1-oC3, ps_1_x and ps_3_0 are refused
+ * with V9X_STATUS_UNSUPPORTED until H3b and H5, never mistranslated.
  */
 #ifndef VELOCITY9X_INTEL_HSW_PS20_H
 #define VELOCITY9X_INTEL_HSW_PS20_H
@@ -65,6 +65,9 @@ struct v9x_hsw_ps20_desc {
 struct v9x_hsw_ps20_info {
     v9x_u32 samplers;
     v9x_u32 attributes;
+    v9x_u32 depth;          /* 1: the write carries oDepth, and the     */
+                            /* pixel shader state must say it computes  */
+                            /* depth                                    */
 };
 
 /* The push block as float bits, c_k at dwords 4k to 4k + 3: the shader's

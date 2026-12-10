@@ -108,7 +108,15 @@ with `reset`). A decision record a step, and a commit on main.
     r0-r11 and 32 pushed constants.
   - texldb, cube and volume, the expansions, oDepth and 1.x are refused
     until H3.
-  - Next: H3.
+- 2026-12-10: H3 cut in two as Gen3's G3 was; H3a done on the host.
+  [`2026-12-10-haswell-ps20-rest-of-2-0.md`](../decisions/2026-12-10-haswell-ps20-rest-of-2-0.md).
+  - All of ps_2_0: texldb (sample_b, bias first), cube and volume
+    samplers, lrp, pow, nrm, crs, sincos (the EU's), the m#x# macros,
+    oDepth in a five-register write.
+  - Three hardware inputs are recalled, not read or measured: sample_b's
+    type and order, SIN/COS's function codes, the depth's place in the
+    write. H4 meets them on the card.
+  - Next: H3b, ps_1_2-1_4.
 
 ## Not in this plan
 

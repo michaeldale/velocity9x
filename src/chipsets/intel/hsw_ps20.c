@@ -12,13 +12,14 @@
  *   g40-g87   r0-r11
  *   g88-g91   an instruction's results before they are written
  *   g92-g95   sources: an input interpolated, or a value made a register
- *   g96-g98   work                 g99       an immediate made a register
- *   g100-g102 sampler payload u v r
- *   g103      the smallest texkill coordinate so far
- *   g104      the fog factor
+ *   g96-g98   work                 g99       a value made a register
+ *   g100-g103 sampler payload: u v r, or texldb's bias then u v r
+ *   g104      the fog factor       g105      the smallest texkill
+ *                                            coordinate so far
  *   g106-g109 a sampler's answer
  *   g112-g115 oC0, the colour written (an EOT send's payload must be in
  *             g112-g127)
+ *   g116      oDepth, after the colour in the same write
  *
  * Inputs are interpolated where they are read, not up front: ten
  * attributes of four components would take forty registers the
@@ -36,10 +37,11 @@
 #define V9X_HSW_PS20_G_WORK3   ((v9x_u8)98u)
 #define V9X_HSW_PS20_G_HOLD    ((v9x_u8)99u)
 #define V9X_HSW_PS20_G_PAYLOAD ((v9x_u8)100u)
-#define V9X_HSW_PS20_G_KILL    ((v9x_u8)103u)
 #define V9X_HSW_PS20_G_FOG     ((v9x_u8)104u)
+#define V9X_HSW_PS20_G_KILL    ((v9x_u8)105u)
 #define V9X_HSW_PS20_G_ANSWER  ((v9x_u8)106u)
 #define V9X_HSW_PS20_G_OUT     ((v9x_u8)112u)
+#define V9X_HSW_PS20_G_DEPTH   ((v9x_u8)116u)
 
 #define V9X_HSW_PS20_TEMPS     12u      /* r0-r11 */
 #define V9X_HSW_PS20_SETS      8u       /* t0-t7  */
@@ -49,8 +51,10 @@
 #define V9X_HSW_PS20_FLAG_KILL ((v9x_u8)0u)
 #define V9X_HSW_PS20_FLAG_CMP  ((v9x_u8)1u)
 
-/* dcl's sampler type (shader9.h). */
-#define V9X_HSW_PS20_TYPE_2D   2ul
+/* dcl's sampler types (shader9.h). */
+#define V9X_HSW_PS20_TYPE_2D     2ul
+#define V9X_HSW_PS20_TYPE_CUBE   3ul
+#define V9X_HSW_PS20_TYPE_VOLUME 4ul
 
 #define V9X_HSW_PS20_SIGN      ((v9x_u32)0x80000000ul)
 #define V9X_HSW_PS20_IDENTITY  ((v9x_u8)0xe4u)
@@ -256,21 +260,46 @@ static void v9x_hsw_ps20_sel(V9X_HSW_PS20_GEN *g, v9x_u8 cond, v9x_u8 dst,
     v9x_hsw_ps20_op2(g, V9X_HSW_EU_OP_SEL, cond, dst, a, b);
 }
 
-/* math.<function> dst src. */
-static void v9x_hsw_ps20_math(V9X_HSW_PS20_GEN *g, v9x_u8 function,
-                              v9x_u8 dst, V9X_HSW_PS20_OP src)
+/* Whether an operand is a whole register read as it is: <8;8,1>, no
+ * modifier. */
+static int v9x_hsw_ps20_plain(V9X_HSW_PS20_OP op)
+{
+    return op.file == V9X_HSW_EU_FILE_GRF && op.mod == V9X_HSW_EU_MOD_NONE &&
+           op.vstride == V9X_HSW_EU_VSTRIDE_8 && op.subnr == 0u;
+}
+
+/*
+ * math.<function> dst a (b for pow). Each source is a plain register:
+ * anything else - an immediate, a constant's scalar region, a source
+ * modifier - is moved to one first (a to HOLD, b to WORK3). The extended
+ * math unit's region and modifier rules were not read for Gen7.5 here,
+ * and the mov costs one instruction.
+ */
+static void v9x_hsw_ps20_math2(V9X_HSW_PS20_GEN *g, v9x_u8 function,
+                               v9x_u8 dst, V9X_HSW_PS20_OP a,
+                               V9X_HSW_PS20_OP b)
 {
     struct v9x_hsw_eu_inst inst;
 
-    if (src.file == V9X_HSW_EU_FILE_IMM) {
-        v9x_hsw_ps20_mov(g, V9X_HSW_PS20_G_HOLD, src, 0u);
-        src = v9x_hsw_ps20_reg(V9X_HSW_PS20_G_HOLD);
+    if (!v9x_hsw_ps20_plain(a)) {
+        v9x_hsw_ps20_mov(g, V9X_HSW_PS20_G_HOLD, a, 0u);
+        a = v9x_hsw_ps20_reg(V9X_HSW_PS20_G_HOLD);
+    }
+    if (b.file != V9X_HSW_EU_FILE_ARF && !v9x_hsw_ps20_plain(b)) {
+        v9x_hsw_ps20_mov(g, V9X_HSW_PS20_G_WORK3, b, 0u);
+        b = v9x_hsw_ps20_reg(V9X_HSW_PS20_G_WORK3);
     }
     v9x_hsw_ps20_inst(&inst, V9X_HSW_EU_OP_MATH, dst);
     inst.cond_mod = function;
-    inst.src0 = src;
-    inst.src1 = v9x_hsw_ps20_null();
+    inst.src0 = a;
+    inst.src1 = b;
     v9x_hsw_ps20_emit(g, &inst);
+}
+
+static void v9x_hsw_ps20_math(V9X_HSW_PS20_GEN *g, v9x_u8 function,
+                              v9x_u8 dst, V9X_HSW_PS20_OP src)
+{
+    v9x_hsw_ps20_math2(g, function, dst, src, v9x_hsw_ps20_null());
 }
 
 /* cmp.cond f0.<flag> null a b. */
@@ -374,15 +403,15 @@ static V9X_HSW_PS20_OP v9x_hsw_ps20_source(V9X_HSW_PS20_GEN *g,
     }
 }
 
-/* src0 . src1 over terms channels into WORK. */
-static void v9x_hsw_ps20_dot(V9X_HSW_PS20_GEN *g, const V9X_SM_INST *inst,
-                             v9x_u32 terms)
+/* a . b over terms channels into WORK. */
+static void v9x_hsw_ps20_dot_of(V9X_HSW_PS20_GEN *g, const V9X_SM_REG *ra,
+                                const V9X_SM_REG *rb, v9x_u32 terms)
 {
     v9x_u32 c;
 
     for (c = 0ul; c < terms; ++c) {
-        V9X_HSW_PS20_OP a = v9x_hsw_ps20_source(g, &inst->src[0], c, 0ul);
-        V9X_HSW_PS20_OP b = v9x_hsw_ps20_source(g, &inst->src[1], c, 1ul);
+        V9X_HSW_PS20_OP a = v9x_hsw_ps20_source(g, ra, c, 0ul);
+        V9X_HSW_PS20_OP b = v9x_hsw_ps20_source(g, rb, c, 1ul);
 
         if (c == 0ul) {
             v9x_hsw_ps20_mul(g, V9X_HSW_PS20_G_WORK, a, b);
@@ -392,6 +421,31 @@ static void v9x_hsw_ps20_dot(V9X_HSW_PS20_GEN *g, const V9X_SM_INST *inst,
                              v9x_hsw_ps20_reg(V9X_HSW_PS20_G_WORK),
                              v9x_hsw_ps20_reg(V9X_HSW_PS20_G_WORK2));
         }
+    }
+}
+
+/* src0 . src1 over terms channels into WORK. */
+static void v9x_hsw_ps20_dot(V9X_HSW_PS20_GEN *g, const V9X_SM_INST *inst,
+                             v9x_u32 terms)
+{
+    v9x_hsw_ps20_dot_of(g, &inst->src[0], &inst->src[1], terms);
+}
+
+/* The rows of m4x4, m4x3, m3x4, m3x3 and m3x2 (the interpreter's: one
+ * dot product a row, a row a register from src1 on). */
+static v9x_u32 v9x_hsw_ps20_matrix_rows(v9x_u32 op)
+{
+    switch (op) {
+    case V9X_SM_OP_M4X4:
+    case V9X_SM_OP_M3X4:
+        return 4ul;
+    case V9X_SM_OP_M4X3:
+    case V9X_SM_OP_M3X3:
+        return 3ul;
+    case V9X_SM_OP_M3X2:
+        return 2ul;
+    default:
+        return 0ul;
     }
 }
 
@@ -466,6 +520,125 @@ static void v9x_hsw_ps20_arithmetic(V9X_HSW_PS20_GEN *g,
                          v9x_hsw_ps20_imm(-V9X_HSW_PS20_FLT_MAX));
         v9x_hsw_ps20_replicate(g, inst);
         return;
+    /* pow page: |src0|^src1, by the EU's pow. Anything to the power 0 is
+     * 1, where pow(0, 0) is exp(0 * -inf) = NaN by the model's formula
+     * and unknown on the EU; the interpreter's 0 to a positive power (0)
+     * and to a negative one (infinity) are the formula's own. */
+    case V9X_SM_OP_POW:
+    {
+        V9X_HSW_PS20_OP y = v9x_hsw_ps20_source(g, &inst->src[1], 0ul, 1ul);
+
+        x = v9x_hsw_ps20_source(g, &inst->src[0], 0ul, 0ul);
+        v9x_hsw_ps20_math2(g, V9X_HSW_EU_MATH_POW, V9X_HSW_PS20_G_WORK,
+                           v9x_hsw_ps20_abs(x), y);
+        v9x_hsw_ps20_cmp(g, V9X_HSW_EU_COND_Z, V9X_HSW_PS20_FLAG_CMP,
+                         v9x_hsw_ps20_source(g, &inst->src[1], 0ul, 1ul),
+                         v9x_hsw_ps20_imm(0.0f));
+        v9x_hsw_ps20_pick(g, V9X_HSW_PS20_FLAG_CMP, V9X_HSW_PS20_G_WORK,
+                          v9x_hsw_ps20_imm(1.0f),
+                          v9x_hsw_ps20_reg(V9X_HSW_PS20_G_WORK));
+        v9x_hsw_ps20_replicate(g, inst);
+        return;
+    }
+    /* nrm page: every channel times 1/sqrt(x^2 + y^2 + z^2), FLT_MAX for
+     * 0, where the EU's rsq gives infinity. */
+    case V9X_SM_OP_NRM:
+        v9x_hsw_ps20_dot_of(g, &inst->src[0], &inst->src[0], 3ul);
+        v9x_hsw_ps20_math(g, V9X_HSW_EU_MATH_RSQ, V9X_HSW_PS20_G_WORK,
+                          v9x_hsw_ps20_reg(V9X_HSW_PS20_G_WORK));
+        v9x_hsw_ps20_sel(g, V9X_HSW_EU_COND_L, V9X_HSW_PS20_G_WORK,
+                         v9x_hsw_ps20_reg(V9X_HSW_PS20_G_WORK),
+                         v9x_hsw_ps20_imm(V9X_HSW_PS20_FLT_MAX));
+        for (c = 0ul; c < 4ul; ++c) {
+            if ((inst->dst.mask & (1u << c)) != 0u) {
+                v9x_hsw_ps20_mul(g, (v9x_u8)(V9X_HSW_PS20_G_RESULT + c),
+                                 v9x_hsw_ps20_source(g, &inst->src[0], c,
+                                                     0ul),
+                                 v9x_hsw_ps20_reg(V9X_HSW_PS20_G_WORK));
+            }
+        }
+        return;
+    /* crs page: the right-handed cross of xyz; a w channel reads 0. */
+    case V9X_SM_OP_CRS:
+        for (c = 0ul; c < 4ul; ++c) {
+            v9x_u32 i = (c + 1ul) % 3ul;
+            v9x_u32 j = (c + 2ul) % 3ul;
+            v9x_u8 res = (v9x_u8)(V9X_HSW_PS20_G_RESULT + c);
+
+            if ((inst->dst.mask & (1u << c)) == 0u) {
+                continue;
+            }
+            if (c == 3ul) {
+                v9x_hsw_ps20_mov(g, res, v9x_hsw_ps20_imm(0.0f), 0u);
+                continue;
+            }
+            /* a_i b_j - a_j b_i */
+            v9x_hsw_ps20_mul(g, V9X_HSW_PS20_G_WORK,
+                             v9x_hsw_ps20_source(g, &inst->src[0], i, 0ul),
+                             v9x_hsw_ps20_source(g, &inst->src[1], j, 1ul));
+            v9x_hsw_ps20_mul(g, V9X_HSW_PS20_G_WORK2,
+                             v9x_hsw_ps20_source(g, &inst->src[0], j, 0ul),
+                             v9x_hsw_ps20_source(g, &inst->src[1], i, 1ul));
+            v9x_hsw_ps20_add(g, res, v9x_hsw_ps20_reg(V9X_HSW_PS20_G_WORK),
+                             v9x_hsw_ps20_neg(v9x_hsw_ps20_reg(
+                                 V9X_HSW_PS20_G_WORK2)));
+        }
+        return;
+    /* sincos page: x the cosine, y the sine of src0's replicate, by the
+     * EU's own (src1 and src2, the series constants, are not read); z and
+     * w read 0. */
+    case V9X_SM_OP_SINCOS:
+        x = v9x_hsw_ps20_source(g, &inst->src[0], 0ul, 0ul);
+        if (!v9x_hsw_ps20_plain(x)) {
+            v9x_hsw_ps20_mov(g, V9X_HSW_PS20_G_WORK2, x, 0u);
+            x = v9x_hsw_ps20_reg(V9X_HSW_PS20_G_WORK2);
+        }
+        for (c = 0ul; c < 4ul; ++c) {
+            v9x_u8 res = (v9x_u8)(V9X_HSW_PS20_G_RESULT + c);
+
+            if ((inst->dst.mask & (1u << c)) == 0u) {
+                continue;
+            }
+            if (c < 2ul) {
+                v9x_hsw_ps20_math(g, c == 0ul ? V9X_HSW_EU_MATH_COS
+                                              : V9X_HSW_EU_MATH_SIN,
+                                  res, x);
+            } else {
+                v9x_hsw_ps20_mov(g, res, v9x_hsw_ps20_imm(0.0f), 0u);
+            }
+        }
+        return;
+    case V9X_SM_OP_M4X4:
+    case V9X_SM_OP_M4X3:
+    case V9X_SM_OP_M3X4:
+    case V9X_SM_OP_M3X3:
+    case V9X_SM_OP_M3X2:
+    {
+        v9x_u32 rows = v9x_hsw_ps20_matrix_rows(inst->op);
+        v9x_u32 terms = inst->op == V9X_SM_OP_M4X4 ||
+                        inst->op == V9X_SM_OP_M4X3 ? 4ul : 3ul;
+
+        for (c = 0ul; c < 4ul; ++c) {
+            v9x_u8 res = (v9x_u8)(V9X_HSW_PS20_G_RESULT + c);
+
+            if ((inst->dst.mask & (1u << c)) == 0u) {
+                continue;
+            }
+            if (c >= rows) {
+                v9x_hsw_ps20_mov(g, res, v9x_hsw_ps20_imm(0.0f), 0u);
+                continue;
+            }
+            {
+                V9X_SM_REG row = inst->src[1];
+
+                row.index = (v9x_u16)(row.index + c);
+                v9x_hsw_ps20_dot_of(g, &inst->src[0], &row, terms);
+            }
+            v9x_hsw_ps20_mov(g, res, v9x_hsw_ps20_reg(V9X_HSW_PS20_G_WORK),
+                             0u);
+        }
+        return;
+    }
     default:
         break;
     }
@@ -529,6 +702,13 @@ static void v9x_hsw_ps20_arithmetic(V9X_HSW_PS20_GEN *g,
         case V9X_SM_OP_ABS:
             v9x_hsw_ps20_mov(g, res, v9x_hsw_ps20_abs(a), 0u);
             break;
+        /* lrp page: s0 s1 + (1 - s0) s2, as (s1 - s2) s0 + s2. */
+        case V9X_SM_OP_LRP:
+            v9x_hsw_ps20_add(g, V9X_HSW_PS20_G_WORK, b, v9x_hsw_ps20_neg(d));
+            v9x_hsw_ps20_mul(g, V9X_HSW_PS20_G_WORK,
+                             v9x_hsw_ps20_reg(V9X_HSW_PS20_G_WORK), a);
+            v9x_hsw_ps20_add(g, res, v9x_hsw_ps20_reg(V9X_HSW_PS20_G_WORK), d);
+            break;
         default:
             v9x_hsw_ps20_mov(g, res, a, 0u);
             break;
@@ -546,7 +726,8 @@ static v9x_u8 v9x_hsw_ps20_destination(const V9X_SM_INST *inst)
 }
 
 /* The result registers into the destination, written channels only,
- * saturated under _sat. */
+ * saturated under _sat. oDepth takes the x channel (the interpreter's
+ * value[0]) into its one register. */
 static void v9x_hsw_ps20_commit(V9X_HSW_PS20_GEN *g, const V9X_SM_INST *inst,
                                 v9x_u8 from)
 {
@@ -554,6 +735,11 @@ static void v9x_hsw_ps20_commit(V9X_HSW_PS20_GEN *g, const V9X_SM_INST *inst,
     v9x_u8 sat = (inst->dst.mod & V9X_SM_DST_SAT) != 0u ? 1u : 0u;
     v9x_u32 c;
 
+    if (inst->dst.file == V9X_SM_FILE_DEPTHOUT) {
+        v9x_hsw_ps20_mov(g, V9X_HSW_PS20_G_DEPTH, v9x_hsw_ps20_reg(from),
+                         sat);
+        return;
+    }
     for (c = 0ul; c < 4ul; ++c) {
         if ((inst->dst.mask & (1u << c)) != 0u) {
             v9x_hsw_ps20_mov(g, (v9x_u8)(dst + c),
@@ -563,17 +749,27 @@ static void v9x_hsw_ps20_commit(V9X_HSW_PS20_GEN *g, const V9X_SM_INST *inst,
 }
 
 /*
- * texld and texldp on a 2D sampler: u and v (over w for texldp) into the
- * payload, send(8) the SIMD8 "sample" message (two coordinates, no
- * header) to sampler s and binding table entry 1 + s, then the answer
- * swizzled by the sampler operand, as the interpreter does at 3.0 (an
- * identity at 2.0). A sampler with no texture answers (0, 0, 0, 1),
- * unsent, as hsw_ps11.c's stages do.
+ * texld, texldp and texldb, on a 2D, cube or volume sampler, send(8) as
+ * SIMD8 with no header to sampler s and binding table entry 1 + s; the
+ * answer is then swizzled by the sampler operand, as the interpreter
+ * does at 3.0 (an identity at 2.0). A sampler with no texture answers
+ * (0, 0, 0, 1), unsent, as hsw_ps11.c's stages do.
+ *
+ * The coordinates: u and v for 2D, u v r for a cube or a volume, each
+ * over w for texldp. A cube's are then divided by their largest
+ * magnitude, as hsw_ps11.c's cubes are (V9XHSWMM /ps11:1 and :3 sampled
+ * cubes so on the 4570); the face and the point on it are the same
+ * either way. texldb sends "sample_b" with the bias, w, first
+ * (V9X_HSW_SAMPLE_B: recalled, measured at H4).
  */
 static void v9x_hsw_ps20_texld(V9X_HSW_PS20_GEN *g, const V9X_SM_INST *inst)
 {
     struct v9x_hsw_eu_inst send;
     v9x_u32 sampler = inst->src[1].index;
+    v9x_u32 type = g->sampler_type[sampler];
+    v9x_u32 count = type == V9X_HSW_PS20_TYPE_2D ? 2ul : 3ul;
+    int biased = (inst->control & V9X_SM_TEX_BIAS) != 0u;
+    v9x_u8 at = (v9x_u8)(V9X_HSW_PS20_G_PAYLOAD + (biased ? 1u : 0u));
     v9x_u32 function;
     v9x_u32 desc;
     v9x_u32 c;
@@ -589,25 +785,50 @@ static void v9x_hsw_ps20_texld(V9X_HSW_PS20_GEN *g, const V9X_SM_INST *inst)
             v9x_hsw_ps20_math(g, V9X_HSW_EU_MATH_INV, V9X_HSW_PS20_G_WORK,
                               v9x_hsw_ps20_source(g, &inst->src[0], 3ul,
                                                   0ul));
-            for (c = 0ul; c < 2ul; ++c) {
-                v9x_hsw_ps20_mul(g, (v9x_u8)(V9X_HSW_PS20_G_PAYLOAD + c),
+            for (c = 0ul; c < count; ++c) {
+                v9x_hsw_ps20_mul(g, (v9x_u8)(at + c),
                                  v9x_hsw_ps20_source(g, &inst->src[0], c,
                                                      1ul + c),
                                  v9x_hsw_ps20_reg(V9X_HSW_PS20_G_WORK));
             }
         } else {
-            for (c = 0ul; c < 2ul; ++c) {
-                v9x_hsw_ps20_mov(g, (v9x_u8)(V9X_HSW_PS20_G_PAYLOAD + c),
+            for (c = 0ul; c < count; ++c) {
+                v9x_hsw_ps20_mov(g, (v9x_u8)(at + c),
                                  v9x_hsw_ps20_source(g, &inst->src[0], c,
                                                      c),
                                  0u);
             }
         }
-        if (v9x_intel_hsw_eu_sampler_fc(V9X_HSW_SAMPLER_SIMD8, 0u,
+        if (biased) {
+            v9x_hsw_ps20_mov(g, V9X_HSW_PS20_G_PAYLOAD,
+                             v9x_hsw_ps20_source(g, &inst->src[0], 3ul, 3ul),
+                             0u);
+        }
+        if (type == V9X_HSW_PS20_TYPE_CUBE) {
+            v9x_hsw_ps20_sel(g, V9X_HSW_EU_COND_GE, V9X_HSW_PS20_G_WORK,
+                             v9x_hsw_ps20_abs(v9x_hsw_ps20_reg(at)),
+                             v9x_hsw_ps20_abs(
+                                 v9x_hsw_ps20_reg((v9x_u8)(at + 1u))));
+            v9x_hsw_ps20_sel(g, V9X_HSW_EU_COND_GE, V9X_HSW_PS20_G_WORK,
+                             v9x_hsw_ps20_reg(V9X_HSW_PS20_G_WORK),
+                             v9x_hsw_ps20_abs(
+                                 v9x_hsw_ps20_reg((v9x_u8)(at + 2u))));
+            v9x_hsw_ps20_math(g, V9X_HSW_EU_MATH_INV, V9X_HSW_PS20_G_WORK,
+                              v9x_hsw_ps20_reg(V9X_HSW_PS20_G_WORK));
+            for (c = 0ul; c < 3ul; ++c) {
+                v9x_hsw_ps20_mul(g, (v9x_u8)(at + c),
+                                 v9x_hsw_ps20_reg((v9x_u8)(at + c)),
+                                 v9x_hsw_ps20_reg(V9X_HSW_PS20_G_WORK));
+            }
+        }
+        if (v9x_intel_hsw_eu_sampler_fc(V9X_HSW_SAMPLER_SIMD8,
+                                        biased ? V9X_HSW_SAMPLE_B
+                                               : V9X_HSW_SAMPLE,
                                         (v9x_u8)sampler,
                                         (v9x_u8)(1ul + sampler),
                                         &function) != V9X_STATUS_OK ||
-            v9x_intel_hsw_eu_send_desc(2u, 4u, 0u, function, &desc) !=
+            v9x_intel_hsw_eu_send_desc((v9x_u8)(count + (biased ? 1ul : 0ul)),
+                                       4u, 0u, function, &desc) !=
                 V9X_STATUS_OK) {
             g->failed = 1;
             return;
@@ -657,8 +878,13 @@ static void v9x_hsw_ps20_texkill(V9X_HSW_PS20_GEN *g, const V9X_SM_INST *inst,
 }
 
 /* send(8) the render target write from g112-g115, EOT; under the kill
- * flag when the shader has texkill (hsw_ps11.c's Haswell write). */
-static void v9x_hsw_ps20_write(V9X_HSW_PS20_GEN *g, int kill)
+ * flag when the shader has texkill (hsw_ps11.c's Haswell write). With
+ * oDepth the message is a register longer, the source depth after the
+ * colour (g116): the SIMD8 render target write's payload order R, G, B,
+ * A, then source depth, with no oMask, recalled from the PRM's message
+ * layout and Mesa's; the draw must also set the pixel shader's computed
+ * depth mode (H4). Not measured. */
+static void v9x_hsw_ps20_write(V9X_HSW_PS20_GEN *g, int kill, int depth)
 {
     struct v9x_hsw_eu_inst inst;
     v9x_u32 function;
@@ -666,7 +892,8 @@ static void v9x_hsw_ps20_write(V9X_HSW_PS20_GEN *g, int kill)
 
     if (v9x_intel_hsw_eu_rt_write_fc(1u, 0u, V9X_HSW_RT_SIMD8_LO, 0u,
                                      &function) != V9X_STATUS_OK ||
-        v9x_intel_hsw_eu_send_desc(4u, 0u, 0u, function, &desc) !=
+        v9x_intel_hsw_eu_send_desc(depth ? 5u : 4u, 0u, 0u, function,
+                                   &desc) !=
             V9X_STATUS_OK) {
         g->failed = 1;
         return;
@@ -686,7 +913,7 @@ static void v9x_hsw_ps20_write(V9X_HSW_PS20_GEN *g, int kill)
     v9x_hsw_ps20_emit(g, &inst);
 }
 
-/* Whether a source operand is one H2 reads: r0-r11, v0-v1, t0-t7 or
+/* Whether a source operand is one this reads: r0-r11, v0-v1, t0-t7 or
  * c0-c31, not relative, with no modifier but negate and abs. */
 static int v9x_hsw_ps20_source_ok(const V9X_SM_REG *src)
 {
@@ -717,10 +944,12 @@ static int v9x_hsw_ps20_source_ok(const V9X_SM_REG *src)
 }
 
 /*
- * Whether H2 lowers the whole program, before any code is made: ps_2_0
- * (2.x's extras are H5's), no predication or 1.x shift, a destination of
- * r0-r11 or oC0, every source as v9x_hsw_ps20_source_ok, texld and
- * texldp only on declared 2D samplers. Fills sampler_type from the dcls.
+ * Whether this lowers the whole program, before any code is made:
+ * ps_2_0 (2.x's extras are H5's), no predication or 1.x shift, a
+ * destination of r0-r11, oC0 or oDepth's x, every source as
+ * v9x_hsw_ps20_source_ok (a matrix's every row), texld, texldp and
+ * texldb only on declared 2D, cube or volume samplers. Fills
+ * sampler_type from the dcls.
  */
 static int v9x_hsw_ps20_supported(V9X_HSW_PS20_GEN *g)
 {
@@ -770,15 +999,39 @@ static int v9x_hsw_ps20_supported(V9X_HSW_PS20_GEN *g)
             }
             continue;
         case V9X_SM_OP_TEX:
-            if ((inst->control & V9X_SM_TEX_BIAS) != 0u ||
-                inst->src[1].file != V9X_SM_FILE_SAMPLER ||
+            if (inst->src[1].file != V9X_SM_FILE_SAMPLER ||
                 inst->src[1].index >= V9X_HSW_PS20_SAMPLERS ||
-                g->sampler_type[inst->src[1].index] !=
-                    V9X_HSW_PS20_TYPE_2D) {
+                (g->sampler_type[inst->src[1].index] !=
+                     V9X_HSW_PS20_TYPE_2D &&
+                 g->sampler_type[inst->src[1].index] !=
+                     V9X_HSW_PS20_TYPE_CUBE &&
+                 g->sampler_type[inst->src[1].index] !=
+                     V9X_HSW_PS20_TYPE_VOLUME) ||
+                inst->dst.file == V9X_SM_FILE_DEPTHOUT) {
                 return 0;
             }
             sources = 1u;
             break;
+        case V9X_SM_OP_M4X4:
+        case V9X_SM_OP_M4X3:
+        case V9X_SM_OP_M3X4:
+        case V9X_SM_OP_M3X3:
+        case V9X_SM_OP_M3X2:
+        {
+            V9X_SM_REG last = inst->src[1];
+
+            last.index = (v9x_u16)(last.index +
+                                   v9x_hsw_ps20_matrix_rows(inst->op) - 1ul);
+            if (!v9x_hsw_ps20_source_ok(&last)) {
+                return 0;
+            }
+            break;
+        }
+        case V9X_SM_OP_LRP:
+        case V9X_SM_OP_POW:
+        case V9X_SM_OP_NRM:
+        case V9X_SM_OP_CRS:
+        case V9X_SM_OP_SINCOS:
         case V9X_SM_OP_MOV:
         case V9X_SM_OP_ADD:
         case V9X_SM_OP_SUB:
@@ -809,7 +1062,9 @@ static int v9x_hsw_ps20_supported(V9X_HSW_PS20_GEN *g)
             !((inst->dst.file == V9X_SM_FILE_TEMP &&
                inst->dst.index < V9X_HSW_PS20_TEMPS) ||
               (inst->dst.file == V9X_SM_FILE_COLOROUT &&
-               inst->dst.index == 0u)) ||
+               inst->dst.index == 0u) ||
+              (inst->dst.file == V9X_SM_FILE_DEPTHOUT &&
+               inst->dst.index == 0u && (inst->dst.mask & 1u) != 0u)) ||
             inst->dst.rel != 0u || sources > 3u) {
             return 0;
         }
@@ -857,6 +1112,7 @@ v9x_status v9x_intel_hsw_ps20_build(v9x_u32 *out, v9x_u32 capacity,
     V9X_HSW_PS20_GEN g;
     v9x_u32 touched = 0ul;
     int kills = 0;
+    int depth = 0;
     v9x_u32 i;
     v9x_u32 c;
 
@@ -890,10 +1146,21 @@ v9x_status v9x_intel_hsw_ps20_build(v9x_u32 *out, v9x_u32 capacity,
             touched |= 1ul << inst->dst.index;
         }
         for (k = 0ul; k < inst->sources && k < 4ul; ++k) {
-            if (inst->src[k].file == V9X_SM_FILE_TEMP &&
-                inst->src[k].index < V9X_HSW_PS20_TEMPS) {
-                touched |= 1ul << inst->src[k].index;
+            /* A matrix reads src1 and the registers after it. */
+            v9x_u32 rows = k == 1ul ? v9x_hsw_ps20_matrix_rows(inst->op)
+                                    : 0ul;
+            v9x_u32 n;
+
+            for (n = 0ul; n < (rows != 0ul ? rows : 1ul); ++n) {
+                if (inst->src[k].file == V9X_SM_FILE_TEMP &&
+                    inst->src[k].index + n < V9X_HSW_PS20_TEMPS) {
+                    touched |= 1ul << (inst->src[k].index + n);
+                }
             }
+        }
+        if (inst->dst.file == V9X_SM_FILE_DEPTHOUT &&
+            (inst->flags & V9X_SM_INST_HAS_DST) != 0u) {
+            depth = 1;
         }
     }
     for (i = 0ul; i < V9X_HSW_PS20_TEMPS; ++i) {
@@ -908,6 +1175,10 @@ v9x_status v9x_intel_hsw_ps20_build(v9x_u32 *out, v9x_u32 capacity,
     for (c = 0ul; c < 4ul; ++c) {
         v9x_hsw_ps20_mov(&g, (v9x_u8)(V9X_HSW_PS20_G_OUT + c),
                          v9x_hsw_ps20_imm(0.0f), 0u);
+    }
+    if (depth) {
+        v9x_hsw_ps20_mov(&g, V9X_HSW_PS20_G_DEPTH, v9x_hsw_ps20_imm(0.0f),
+                         0u);
     }
 
     for (i = 0ul; i < program->count; ++i) {
@@ -960,10 +1231,11 @@ v9x_status v9x_intel_hsw_ps20_build(v9x_u32 *out, v9x_u32 capacity,
                          v9x_hsw_ps20_reg(V9X_HSW_PS20_G_KILL),
                          v9x_hsw_ps20_imm(0.0f));
     }
-    v9x_hsw_ps20_write(&g, kills);
+    v9x_hsw_ps20_write(&g, kills, depth);
     if (g.failed) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
+    g.info.depth = depth ? 1ul : 0ul;
     *used = g.used;
     *info = g.info;
     return V9X_STATUS_OK;

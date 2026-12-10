@@ -131,6 +131,15 @@
 #define V9X_HSW_SAMPLER_SIMD8   ((v9x_u8)1u)
 #define V9X_HSW_SAMPLER_SIMD16  ((v9x_u8)2u)
 
+/* Sampler message types, descriptor 16:12: sample 0 (every kernel before
+ * PS 2.0) and sample_b 1, whose bias goes in the first parameter
+ * register, before u, v and r. Both recalled from Mesa's
+ * GFX5_SAMPLER_MESSAGE_SAMPLE_BIAS and its Gen7 sampler lowering, which
+ * puts the bias or LOD first; not read in the PRM here and not measured
+ * until H4 of docs\plans\haswell-ps20-ps30-pixel-shaders.md. */
+#define V9X_HSW_SAMPLE          ((v9x_u8)0u)
+#define V9X_HSW_SAMPLE_B        ((v9x_u8)1u)
+
 /*
  * One operand. For a GRF operand, nr is the register (0-127) and subnr the
  * byte offset within it (0-31; Align16 uses only bit 4). For ARF, nr and
@@ -299,6 +308,11 @@ v9x_status v9x_intel_hsw_ps_kernel_build(v9x_u32 *out, v9x_u32 capacity,
 #define V9X_HSW_EU_MATH_EXP  ((v9x_u8)0x3u)
 #define V9X_HSW_EU_MATH_SQRT ((v9x_u8)0x4u)
 #define V9X_HSW_EU_MATH_RSQ  ((v9x_u8)0x5u)
+/* SIN and COS, 6 and 7: recalled from Mesa's BRW_MATH_FUNCTION_SIN/COS,
+ * not read in the PRM here; first used by hsw_ps20.c's sincos (H3a of
+ * docs\plans\haswell-ps20-ps30-pixel-shaders.md), unmeasured. */
+#define V9X_HSW_EU_MATH_SIN  ((v9x_u8)0x6u)
+#define V9X_HSW_EU_MATH_COS  ((v9x_u8)0x7u)
 #define V9X_HSW_EU_MATH_FDIV ((v9x_u8)0x9u)
 #define V9X_HSW_EU_MATH_POW  ((v9x_u8)0xau)
 

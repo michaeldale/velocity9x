@@ -10,7 +10,7 @@
  * agreement here shows the program's logic, not the hardware's numbers.
  *
  * Supported: MOV, OR, ADD, MUL, FRC, DP3, DP4, SEL (by predicate or condition),
- * CMP into the flags, MATH INV/RSQ/SQRT/EXP/LOG/POW, and a URB SEND, which
+ * CMP into the flags, MATH INV/RSQ/SQRT/EXP/LOG/POW/SIN/COS, and a URB SEND, which
  * is captured; EOT ends the run. Anything else stops the run as an error.
  *
  * For the pixel kernels (src\chipsets\intel\hsw_ps11.c), Align1 SIMD8 as
@@ -46,6 +46,8 @@ struct v9x_hsw_sim {
     void *sample_user;
     v9x_u32 rt_mask;            /* channels the render target write took */
     v9x_u32 samples;            /* sampler sends run                     */
+    v9x_u32 sample_type;        /* the send's message type (16:12), set  */
+                                /* before each sample callback           */
 };
 
 /* Run from the first word until EOT, an error, or `dwords` run out.

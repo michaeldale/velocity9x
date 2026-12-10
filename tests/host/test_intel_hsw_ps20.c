@@ -39,6 +39,7 @@ static unsigned int failures;
 #define DCL_V(n)   INS(31, 2), 0x80000000ul, DST(1, (n), 15, 0)
 #define DCL_2D(n)  INS(31, 2), 0x90000000ul, DST(10, (n), 15, 0)
 #define DCL_CUBE(n) INS(31, 2), 0x98000000ul, DST(10, (n), 15, 0)
+#define DCL_VOL(n) INS(31, 2), 0xa0000000ul, DST(10, (n), 15, 0)
 #define DEF(n, a, b, c, d) INS(81, 5), DST(2, (n), 15, 0), (a), (b), (c), (d)
 
 #define R 0u
@@ -56,6 +57,7 @@ static unsigned int failures;
 #define YXWZ 0xb1u
 #define ZWXY 0x4eu
 #define WZYX 0x1bu
+#define XXYY_SWZ 0x50u
 #define NEG  1u
 #define ABS  11u
 #define ABSNEG 12u
@@ -105,40 +107,98 @@ static float attribute(v9x_u32 p, v9x_u32 a, v9x_u32 c)
     return slope(a) * (float)p + base(a, c);
 }
 
-/* Sampler s's texel: each sampler its own, so a send to the wrong one
- * shows. */
-static void texel(v9x_u32 s, const float coord[4], float rgba[4])
+/* dcl's sampler types (shader9.h); which samplers the shader under test
+ * declares cube (bit s) and volume. */
+#define TYPE_2D     2ul
+#define TYPE_CUBE   3ul
+#define TYPE_VOLUME 4ul
+static v9x_u32 cube_samplers;
+static v9x_u32 volume_samplers;
+
+/*
+ * Sampler s's texel: each sampler its own, so a send to the wrong one
+ * shows. A cube's direction is taken over its largest magnitude, so the
+ * kernel's own division and the interpreter's raw direction meet; a
+ * volume's and a cube's r counts; texldb's bias moves alpha, so a bias in
+ * the wrong place shows. Level of detail is otherwise ignored.
+ */
+static void texel(v9x_u32 s, v9x_u32 type, const float coord[4], float bias,
+                  float rgba[4])
 {
-    rgba[0] = 0.5f + 0.25f * coord[0] + 0.03f * (float)s;
-    rgba[1] = 0.25f + 0.5f * coord[1] - 0.125f * coord[0];
-    rgba[2] = 0.75f - 0.25f * coord[0] * coord[1];
-    rgba[3] = 0.6f + 0.1f * coord[1];
+    float c[3];
+    float m = 0.0f;
+    v9x_u32 k;
+
+    for (k = 0ul; k < 3ul; ++k) {
+        c[k] = coord[k];
+    }
+    if (type == TYPE_CUBE) {
+        for (k = 0ul; k < 3ul; ++k) {
+            float a = c[k] < 0.0f ? -c[k] : c[k];
+
+            m = a > m ? a : m;
+        }
+        for (k = 0ul; k < 3ul; ++k) {
+            c[k] = c[k] / m;
+        }
+    }
+    rgba[0] = 0.5f + 0.25f * c[0] + 0.03f * (float)s;
+    rgba[1] = 0.25f + 0.5f * c[1] - 0.125f * c[0];
+    rgba[2] = 0.75f - 0.25f * c[0] * c[1];
+    rgba[3] = 0.6f + 0.1f * c[1] + 0.01f * bias;
+    if (type != TYPE_2D) {
+        rgba[2] += 0.2f * c[2];
+    }
 }
 
 static void interpreter_sample(void *user, const V9X_SM_TEXREQ *req,
                                float rgba[4])
 {
     (void)user;
-    texel(req->sampler, req->coord, rgba);
+    texel(req->sampler, req->type, req->coord,
+          req->lod == V9X_SM_LOD_BIASED ? req->value : 0.0f, rgba);
 }
 
-/* The model's sends: two coordinates, binding table entry 1 + s. */
+/* The model's sends: binding table entry 1 + s; u v for 2D, u v r for a
+ * cube or a volume; sample_b's bias first. */
 static int bad_send;
 
 static void model_sample(void *user, v9x_u32 sampler, v9x_u32 bti,
                          v9x_u32 count, const float *coords, float rgba[4])
 {
+    const struct v9x_hsw_sim *sim = (const struct v9x_hsw_sim *)user;
+    v9x_u32 type = (cube_samplers & (1ul << sampler)) != 0ul ? TYPE_CUBE :
+                   (volume_samplers & (1ul << sampler)) != 0ul ? TYPE_VOLUME
+                                                               : TYPE_2D;
+    v9x_u32 biased = sim->sample_type == 1u ? 1u : 0u;
+    v9x_u32 want = (type == TYPE_2D ? 2u : 3u) + biased;
     float c[4];
+    v9x_u32 k;
 
-    (void)user;
-    if (bti != sampler + 1u || count != 2u) {
+    if (bti != sampler + 1u || count != want || sim->sample_type > 1u) {
         bad_send = 1;
+        rgba[0] = rgba[1] = rgba[2] = rgba[3] = 0.0f;
+        return;
     }
-    c[0] = coords[0];
-    c[1] = count > 1u ? coords[1] : 0.0f;
-    c[2] = 0.0f;
-    c[3] = 0.0f;
-    texel(sampler, c, rgba);
+    for (k = 0ul; k < 4ul; ++k) {
+        c[k] = k + biased < count ? coords[k + biased] : 0.0f;
+    }
+    /* A cube's direction arrives over its largest magnitude, as
+     * hsw_ps11.c's cubes were sampled on the 4570: one of u v r is +-1,
+     * none larger. */
+    if (type == TYPE_CUBE) {
+        float m = 0.0f;
+
+        for (k = 0ul; k < 3ul; ++k) {
+            float a = c[k] < 0.0f ? -c[k] : c[k];
+
+            m = a > m ? a : m;
+        }
+        if (m < 0.99999f || m > 1.00001f) {
+            bad_send = 1;
+        }
+    }
+    texel(sampler, type, c, biased ? coords[0] : 0.0f, rgba);
 }
 
 static float tolerance = TOLERANCE;
@@ -238,6 +298,7 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count)
         }
     }
     sim.sample = model_sample;
+    sim.sample_user = &sim;
     bad_send = 0;
     if (!v9x_hsw_sim_run(&sim, words, used)) {
         printf("FAIL %s: the model stopped (error %d, %lu run)\n", name,
@@ -292,6 +353,25 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count)
             }
             if (killed) {
                 continue;
+            }
+            /* oDepth: the register after the colour, written when the
+             * interpreter wrote it, and the kernel says so. */
+            if (((out.depth_written >> lane) & 1ul) != info.depth ||
+                (info.depth != 0ul && sim.message_length != 5u)) {
+                printf("FAIL %s: pixel %lu depth written %lu, kernel %lu "
+                       "(%lu registers)\n", name, (unsigned long)p,
+                       (unsigned long)((out.depth_written >> lane) & 1ul),
+                       (unsigned long)info.depth,
+                       (unsigned long)sim.message_length);
+                bad = 1;
+            } else if (info.depth != 0ul &&
+                       !near_value(v9x_hsw_sim_float(sim.message[4][p]),
+                                   out.depth[lane])) {
+                printf("FAIL %s: pixel %lu depth %g, interpreter %g\n", name,
+                       (unsigned long)p,
+                       (double)v9x_hsw_sim_float(sim.message[4][p]),
+                       (double)out.depth[lane]);
+                bad = 1;
             }
             for (c = 0ul; c < 4ul; ++c) {
                 float want = out.oc[lane][0][c];
@@ -497,45 +577,126 @@ static const v9x_u32 ps_inputs[] = {
     END
 };
 
-/* What H2 refuses. texldb (H3). */
+/* ---- H3a: the rest of ps_2_0 --------------------------------------- */
+
+/* texldb on a 2D sampler (bias from w, first in sample_b's payload), and
+ * a plain texld after it on the same sampler. */
 static const v9x_u32 ps_texldb[] = {
     VER20,
-    DCL_T(0), DCL_2D(0),
-    INS(66 | 0x20000ul, 3), DST(R, 0, 15, 0), SRC(T, 0, XYZW, 0),
-        SRC(S, 0, XYZW, 0),
-    INS(1, 2), DST(OC, 0, 15, 0), SRC(R, 0, XYZW, 0),
+    DCL_T(0), DCL_T(3), DCL_2D(2),
+    INS(66 | 0x20000ul, 3), DST(R, 0, 15, 0), SRC(T, 3, XYZW, 0),
+        SRC(S, 2, XYZW, 0),
+    INS(66, 3), DST(R, 1, 15, 0), SRC(T, 0, YXWZ, 0), SRC(S, 2, XYZW, 0),
+    INS(2, 3), DST(OC, 0, 15, 0), SRC(R, 0, XYZW, 0), SRC(R, 1, XYZW, NEG),
     END
 };
 
-/* A cube sampler (H3). */
-static const v9x_u32 ps_cube[] = {
+/* A cube (s1) by texld, texldp and texldb from coordinates of both signs,
+ * and a volume (s4) by texld; each with its own r. */
+static const v9x_u32 ps_cube_volume[] = {
     VER20,
-    DCL_T(0), DCL_CUBE(0),
-    INS(66, 3), DST(R, 0, 15, 0), SRC(T, 0, XYZW, 0), SRC(S, 0, XYZW, 0),
-    INS(1, 2), DST(OC, 0, 15, 0), SRC(R, 0, XYZW, 0),
+    DCL_T(0), DCL_T(1), DCL_T(4), DCL_CUBE(1), DCL_VOL(4),
+    INS(66, 3), DST(R, 0, 15, 0), SRC(T, 0, XYZW, 0), SRC(S, 1, XYZW, 0),
+    INS(66 | 0x10000ul, 3), DST(R, 1, 15, 0), SRC(T, 4, ZWXY, 0),
+        SRC(S, 1, XYZW, 0),
+    INS(66 | 0x20000ul, 3), DST(R, 2, 15, 0), SRC(T, 1, YXWZ, NEG),
+        SRC(S, 1, XYZW, 0),
+    INS(66, 3), DST(R, 3, 15, 0), SRC(T, 1, XYZW, 0), SRC(S, 4, XYZW, 0),
+    INS(2, 3), DST(R, 4, 15, 0), SRC(R, 0, XYZW, 0), SRC(R, 1, XYZW, 0),
+    INS(4, 4), DST(R, 4, 15, 0), SRC(R, 2, XYZW, 0), SRC(C, 3, XYZW, 0),
+        SRC(R, 4, XYZW, 0),
+    INS(2, 3), DST(OC, 0, 15, 0), SRC(R, 4, XYZW, 0), SRC(R, 3, XYZW, 0),
     END
 };
 
-/* An expansion, lrp (H3). */
+/* lrp, pow (|x|^y, y negative too), nrm, crs (into .xyz), from
+ * test_i9xx_ps20.c. */
 static const v9x_u32 ps_lrp[] = {
     VER20,
-    DCL_T(0), DCL_V(0), DCL_V(1),
+    DCL_T(0), DCL_T(1), DCL_V(0), DCL_V(1),
     INS(18, 4), DST(R, 0, 15, 0), SRC(T, 0, XXXX, 0), SRC(V, 0, XYZW, 0),
         SRC(V, 1, XYZW, 0),
-    INS(1, 2), DST(OC, 0, 15, 0), SRC(R, 0, XYZW, 0),
+    INS(32, 3), DST(R, 1, 1, 0), SRC(T, 1, YYYY, 0), SRC(T, 0, ZZZZ, 0),
+    INS(32, 3), DST(R, 1, 2, 0), SRC(V, 0, XXXX, 0), SRC(T, 1, WWWW, NEG),
+    INS(36, 2), DST(R, 2, 15, 0), SRC(T, 1, XYZW, 0),
+    INS(33, 3), DST(R, 3, 7, 0), SRC(T, 0, XYZW, 0), SRC(T, 1, YXWZ, 0),
+    INS(1, 2), DST(R, 3, 8, 0), SRC(V, 1, WWWW, 0),
+    INS(4, 4), DST(R, 4, 15, 0), SRC(R, 0, XYZW, 0), SRC(R, 1, XXXX, 0),
+        SRC(R, 2, XYZW, 0),
+    INS(4, 4), DST(R, 4, 15, 0), SRC(R, 3, XYZW, 0), SRC(R, 1, YYYY, 0),
+        SRC(R, 4, XYZW, 0),
+    INS(1, 2), DST(OC, 0, 15, 0), SRC(R, 4, XYZW, 0),
     END
 };
 
-/* oDepth (H3). */
+/* The edges: pow(0, 0) = 1, pow(0, 2) = 0, nrm of a zero vector (0, by
+ * FLT_MAX), crs into w (0). */
+static const v9x_u32 ps_edges[] = {
+    VER20,
+    DCL_V(0),
+    DEF(2, F0, F0, F2, F0_5),
+    INS(32, 3), DST(R, 0, 1, 0), SRC(C, 2, XXXX, 0), SRC(C, 2, YYYY, 0),
+    INS(32, 3), DST(R, 0, 2, 0), SRC(C, 2, XXXX, 0), SRC(C, 2, ZZZZ, 0),
+    INS(36, 2), DST(R, 1, 15, 0), SRC(C, 2, XXYY_SWZ, 0),
+    INS(33, 3), DST(R, 2, 15, 0), SRC(V, 0, XYZW, 0), SRC(C, 2, WZYX, 0),
+    INS(2, 3), DST(R, 0, 12, 0), SRC(R, 1, XYZW, 0), SRC(R, 2, XYZW, 0),
+    INS(2, 3), DST(OC, 0, 15, 0), SRC(R, 0, XYZW, 0), SRC(R, 2, WWWW, 0),
+    END
+};
+
+/* sincos with Direct3D's D3DSINCOSCONST1 and 2 in c10 and c11 (read by
+ * the interpreter's exact rule, not by the kernel), on x and y apart and
+ * together. */
+static const v9x_u32 ps_sincos[] = {
+    VER20,
+    DCL_T(0), DCL_T(1),
+    DEF(10, 0xb5d00d01ul, 0xb7b60b61ul, 0x3b2aaaabul, 0x39888889ul),
+    DEF(11, 0xbcaaaaabul, 0xbe000000ul, 0x3f800000ul, 0x3f000000ul),
+    DEF(12, 0x40400000ul, 0x3f400000ul, 0xbe800000ul, 0x3fc00000ul),
+    INS(5, 3), DST(R, 0, 15, 0), SRC(T, 0, XYZW, 0), SRC(C, 12, XXXX, 0),
+    INS(37, 4), DST(R, 1, 3, 0), SRC(R, 0, XXXX, 0), SRC(C, 10, XYZW, 0),
+        SRC(C, 11, XYZW, 0),
+    INS(37, 4), DST(R, 2, 1, 0), SRC(R, 0, YYYY, 0), SRC(C, 10, XYZW, 0),
+        SRC(C, 11, XYZW, 0),
+    INS(37, 4), DST(R, 2, 2, 0), SRC(T, 1, ZZZZ, NEG), SRC(C, 10, XYZW, 0),
+        SRC(C, 11, XYZW, 0),
+    INS(1, 2), DST(R, 1, 12, 0), SRC(R, 2, XYZW, 0),
+    INS(1, 2), DST(OC, 0, 15, 0), SRC(R, 1, XYZW, 0),
+    END
+};
+
+/* The matrix macros, rows from c20 on (the application's) and from
+ * temporaries. */
+static const v9x_u32 ps_matrix[] = {
+    VER20,
+    DCL_T(0), DCL_T(1),
+    INS(20, 3), DST(R, 0, 15, 0), SRC(T, 0, XYZW, 0), SRC(C, 20, XYZW, 0),
+    INS(21, 3), DST(R, 1, 7, 0), SRC(T, 1, XYZW, 0), SRC(C, 21, XYZW, 0),
+    INS(22, 3), DST(R, 2, 15, 0), SRC(T, 1, YXWZ, 0), SRC(C, 22, XYZW, 0),
+    INS(23, 3), DST(R, 3, 7, 0), SRC(R, 0, XYZW, 0), SRC(C, 24, XYZW, 0),
+    INS(24, 3), DST(R, 4, 3, 0), SRC(R, 2, XYZW, 0), SRC(C, 26, XYZW, 0),
+    INS(23, 3), DST(R, 5, 7, 0), SRC(T, 0, XYZW, 0), SRC(R, 1, XYZW, 0),
+    INS(1, 2), DST(R, 1, 8, 0), SRC(R, 4, XXXX, 0),
+    INS(1, 2), DST(R, 3, 8, 0), SRC(R, 4, YYYY, 0),
+    INS(2, 3), DST(R, 6, 15, 0), SRC(R, 0, XYZW, 0), SRC(R, 1, XYZW, 0),
+    INS(4, 4), DST(R, 6, 15, 0), SRC(R, 2, XYZW, 0), SRC(R, 3, XYZW, 0),
+        SRC(R, 6, XYZW, 0),
+    INS(2, 3), DST(OC, 0, 15, 0), SRC(R, 6, XYZW, 0), SRC(R, 5, XYZW, 0),
+    END
+};
+
+/* oDepth from a computed value, saturated, after a texkill (the write
+ * both predicated and five registers long). */
 static const v9x_u32 ps_depth[] = {
     VER20,
     DCL_T(0), DCL_V(0),
+    INS(65, 1), DST(T, 0, 15, 0),
     INS(2, 3), DST(OD, 0, 15, SAT), SRC(T, 0, ZZZZ, 0), SRC(V, 0, YYYY, 0),
     INS(1, 2), DST(OC, 0, 15, 0), SRC(V, 0, XYZW, 0),
     END
 };
 
-/* A second render target (not in this plan's H2). */
+/* A second render target (not in this plan before H5). */
 static const v9x_u32 ps_oc1[] = {
     VER20,
     DCL_V(0),
@@ -577,10 +738,20 @@ unsigned int v9x_run_intel_hsw_ps20_tests(void)
     CHECK_PS("hsw ps_2_0 fog after a texkill", ps_texkill);
     fog_on = 0;
 
-    REFUSED("hsw ps_2_0 texldb", ps_texldb);
-    REFUSED("hsw ps_2_0 cube sampler", ps_cube);
-    REFUSED("hsw ps_2_0 lrp", ps_lrp);
-    REFUSED("hsw ps_2_0 oDepth", ps_depth);
+    /* H3a. */
+    CHECK_PS("hsw ps_2_0 texldb", ps_texldb);
+    cube_samplers = 0x2ul;
+    volume_samplers = 0x10ul;
+    CHECK_PS("hsw ps_2_0 cube (texld, texldp, texldb) and volume",
+             ps_cube_volume);
+    cube_samplers = 0ul;
+    volume_samplers = 0ul;
+    CHECK_PS("hsw ps_2_0 lrp, pow, nrm, crs", ps_lrp);
+    CHECK_PS("hsw ps_2_0 pow(0, 0), nrm of 0, crs into w", ps_edges);
+    CHECK_PS("hsw ps_2_0 sincos", ps_sincos);
+    CHECK_PS("hsw ps_2_0 m4x4, m4x3, m3x4, m3x3, m3x2", ps_matrix);
+    CHECK_PS("hsw ps_2_0 oDepth after a texkill", ps_depth);
+
     REFUSED("hsw ps_2_0 oC1", ps_oc1);
     REFUSED("hsw ps_1_4", ps14_mov);
 
