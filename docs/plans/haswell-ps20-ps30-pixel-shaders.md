@@ -132,7 +132,29 @@ with `reset`). A decision record a step, and a commit on main.
     four-row VUE); kernels spanning several 4 KB cache slots; oDepth
     by the WM's computed depth mode.
   - Not measured on the card: sample_b, SIN/COS, a multi-slot kernel.
-  - Next: H5, PS 3.0.
+- 2026-12-10: H5 cut into slices, as the Oland's step 5 was (the parent
+  plan's 5a-5f):
+  - H5a: ps_3_0 straight-line, inputs by semantic, 2.0's registers.
+  - H5b: flow control and predication: if/else, loop/rep with aL,
+    break(c/p), call/label/ret, setp, i# and b#. The EU model gains IF,
+    ELSE, ENDIF, WHILE, BREAK and the channel-enable stack.
+  - H5c: vPos and vFace from the thread payload.
+  - H5d: texldl, texldd, dsx/dsy, v#[aL].
+  - H5e: c32-c223 (pulled, as 224 constants do not fit the push block)
+    and r12-r31 (allocated as used); 512 slots.
+  - H5f: the PS 3.0 caps list on Haswell (blend op and factor, depth
+    bias, sampler, sizes, stencil, volumes, points), each with its V9XD9
+    row, then the claim.
+  - The card checks the SM3 rows under a measurement HAL that claims PS
+    3.0, as the Oland's did; one such run once H5a-H5e are on the host,
+    not one a slice.
+- 2026-12-10: H5a done on the host.
+  [`2026-12-10-haswell-ps30-straight-line.md`](../decisions/2026-12-10-haswell-ps30-straight-line.md).
+  - ps_3_0 within 2.0's instructions and registers; each v0-v9 read
+    from the attribute its dcl semantic names (COLORk k, TEXCOORDk
+    2 + k), the slots the core fills by semantic for 3.0.
+  - Not on the card yet (above).
+  - Next: H5b.
 
 ## Not in this plan
 

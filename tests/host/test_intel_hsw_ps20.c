@@ -40,6 +40,15 @@ static unsigned int failures;
 #define DCL_2D(n)  INS(31, 2), 0x90000000ul, DST(10, (n), 15, 0)
 #define DCL_CUBE(n) INS(31, 2), 0x98000000ul, DST(10, (n), 15, 0)
 #define DCL_VOL(n) INS(31, 2), 0xa0000000ul, DST(10, (n), 15, 0)
+/* ps_3_0 (H5a): v n declared with a D3DDECLUSAGE and its index
+ * (test_vi_ps20.c's DCL_IN). */
+#define VER30      0xffff0300ul
+#define DCL_IN(usage, index, n) \
+    INS(31, 2), (0x80000000ul | (usage) | ((v9x_u32)(index) << 16)), \
+    DST(1, (n), 15, 0)
+#define U_TEXCOORD 5u
+#define U_COLOR    10u
+#define U_NORMAL   3u
 #define DEF(n, a, b, c, d) INS(81, 5), DST(2, (n), 15, 0), (a), (b), (c), (d)
 
 #define R 0u
@@ -362,6 +371,26 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count)
                 in.v[lane][1][c] = attribute(p, 1ul, c);
                 for (a = 0ul; a < 8ul; ++a) {
                     in.t[lane][a][c] = attribute(p, 2ul + a, c);
+                }
+            }
+            /* 3.0 reads its inputs by register, each the attribute its
+             * dcl's semantic names: COLORk attribute k, TEXCOORDk 2 + k
+             * (test_vi_ps20.c's harness; the lowering must find it). */
+            if (program.major == 3ul) {
+                v9x_u32 i;
+
+                for (i = 0ul; i < program.count; ++i) {
+                    const V9X_SM_INST *d = &program.inst[i];
+                    v9x_u32 at;
+
+                    if (d->op != 31u || d->dst.file != V ||
+                        d->dst.index >= 10u) {
+                        continue;
+                    }
+                    at = d->imm[0] == U_COLOR ? d->imm[1] : 2ul + d->imm[1];
+                    for (c = 0ul; c < 4ul; ++c) {
+                        in.v[lane][d->dst.index][c] = attribute(p, at, c);
+                    }
                 }
             }
         }
@@ -1003,6 +1032,76 @@ static const v9x_u32 ps14_zero[] = {
     END
 };
 
+/* ---- H5a: ps_3_0 straight-line, test_vi_ps20.c's 5a set ---------- */
+
+/* Inputs out of semantic order in the registers: v0 TEXCOORD3, v1 COLOR1,
+ * v2 TEXCOORD0, v5 COLOR0. */
+static const v9x_u32 ps30_inputs[] = {
+    VER30,
+    DCL_IN(U_TEXCOORD, 3, 0),
+    DCL_IN(U_COLOR, 1, 1),
+    DCL_IN(U_TEXCOORD, 0, 2),
+    DCL_IN(U_COLOR, 0, 5),
+    DEF(0, F0_5, F0_25, 0x3f400000ul, F1),
+    INS(4, 4), DST(R, 0, 15, 0), SRC(V, 0, XYZW, 0), SRC(C, 0, XYZW, 0),
+        SRC(V, 1, XYZW, 0),
+    INS(2, 3), DST(R, 0, 3, 0), SRC(R, 0, XYZW, 0), SRC(V, 2, XYZW, 0),
+    INS(5, 3), DST(R, 1, 15, 0), SRC(R, 0, XYZW, 0), SRC(V, 5, WZYX, 0),
+    INS(1, 2), DST(OC, 0, 15, 0), SRC(R, 1, XYZW, 0),
+    END
+};
+
+/* A lookup through an input that is not v0 (v3 TEXCOORD5), a cmp, and
+ * oDepth from an input. */
+static const v9x_u32 ps30_texture[] = {
+    VER30,
+    DCL_IN(U_TEXCOORD, 5, 3),
+    DCL_IN(U_TEXCOORD, 1, 0),
+    DCL_2D(2),
+    INS(66, 3), DST(R, 1, 15, 0), SRC(V, 3, XYZW, 0), SRC(S, 2, XYZW, 0),
+    INS(88, 4), DST(R, 2, 15, 0), SRC(V, 0, XYZW, 0), SRC(R, 1, XYZW, 0),
+        SRC(V, 3, 0x39u, 0),
+    INS(1, 2), DST(OD, 0, 1, 0), SRC(V, 0, ZZZZ, 0),
+    INS(1, 2), DST(OC, 0, 15, 0), SRC(R, 2, XYZW, 0),
+    END
+};
+
+/* Refused in H5a: a semantic the vertex does not carry (NORMAL), an
+ * undeclared input, r12, c32, and texldl (H5d). */
+static const v9x_u32 ps30_normal[] = {
+    VER30,
+    DCL_IN(U_NORMAL, 0, 0),
+    INS(1, 2), DST(OC, 0, 15, 0), SRC(V, 0, XYZW, 0),
+    END
+};
+static const v9x_u32 ps30_undeclared[] = {
+    VER30,
+    DCL_IN(U_COLOR, 0, 0),
+    INS(1, 2), DST(OC, 0, 15, 0), SRC(V, 1, XYZW, 0),
+    END
+};
+static const v9x_u32 ps30_r12[] = {
+    VER30,
+    DCL_IN(U_COLOR, 0, 0),
+    INS(1, 2), DST(R, 12, 15, 0), SRC(V, 0, XYZW, 0),
+    INS(1, 2), DST(OC, 0, 15, 0), SRC(R, 12, XYZW, 0),
+    END
+};
+static const v9x_u32 ps30_c32[] = {
+    VER30,
+    DCL_IN(U_COLOR, 0, 0),
+    INS(2, 3), DST(OC, 0, 15, 0), SRC(V, 0, XYZW, 0), SRC(C, 32, XYZW, 0),
+    END
+};
+static const v9x_u32 ps30_texldl[] = {
+    VER30,
+    DCL_IN(U_TEXCOORD, 0, 0),
+    DCL_2D(0),
+    INS(95, 3), DST(R, 0, 15, 0), SRC(V, 0, XYZW, 0), SRC(S, 0, XYZW, 0),
+    INS(1, 2), DST(OC, 0, 15, 0), SRC(R, 0, XYZW, 0),
+    END
+};
+
 /* ps_1_1: hsw_ps11.c's, refused here. */
 static const v9x_u32 ps11_mov[] = {
     0xffff0101ul,
@@ -1052,6 +1151,15 @@ unsigned int v9x_run_intel_hsw_ps20_tests(void)
 
     REFUSED("hsw ps_2_0 oC1", ps_oc1);
     REFUSED("hsw ps_1_1 (hsw_ps11.c's)", ps11_mov);
+
+    /* H5a: ps_3_0 straight-line, inputs by semantic. */
+    CHECK_PS("hsw ps_3_0 inputs by semantic", ps30_inputs);
+    CHECK_PS("hsw ps_3_0 lookup, cmp, oDepth from inputs", ps30_texture);
+    REFUSED("hsw ps_3_0 NORMAL input", ps30_normal);
+    REFUSED("hsw ps_3_0 undeclared input", ps30_undeclared);
+    REFUSED("hsw ps_3_0 r12 (H5e)", ps30_r12);
+    REFUSED("hsw ps_3_0 c32 (H5e)", ps30_c32);
+    REFUSED("hsw ps_3_0 texldl (H5d)", ps30_texldl);
 
     /* H3b: pixel shaders 1.2-1.4, held to +-8, with Gen3's stage setups.
      * A stage not a cube is a volume for a three-coordinate lookup. */

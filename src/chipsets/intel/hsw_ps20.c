@@ -59,6 +59,13 @@
 #define V9X_HSW_PS20_G_PAD     ((v9x_u8)(42u + 4u * 10u))
 #define V9X_HSW_PS20_G_PAIR    ((v9x_u8)(42u + 4u * 11u))
 
+/* ps_3_0 (H5a): v0-v9, by D3DDECLUSAGE (d3d9types.h): TEXCOORD 5, COLOR
+ * 10. */
+#define V9X_HSW_PS30_INPUTS         10u
+#define V9X_HSW_PS30_NO_ATTR        ((v9x_u8)0xffu)
+#define V9X_HSW_PS30_USAGE_TEXCOORD 5ul
+#define V9X_HSW_PS30_USAGE_COLOR    10ul
+
 /* The flags: f0.0 for texkill, f0.1 for the comparisons. */
 #define V9X_HSW_PS20_FLAG_KILL ((v9x_u8)0u)
 #define V9X_HSW_PS20_FLAG_CMP  ((v9x_u8)1u)
@@ -86,6 +93,9 @@ typedef struct v9x_hsw_ps20_gen {
     int ps1x;               /* a ps_1_2-1_4 program (H3b)               */
     int ps14;               /* ps_1_4: t# are coordinates, not results  */
     v9x_u32 pads;           /* texm3x2/3x3 pad rows so far              */
+    int ps30;               /* ps_3_0 (H5): v0-v9 by semantic, no t#     */
+    v9x_u8 v_attr[V9X_HSW_PS30_INPUTS]; /* v# to setup attribute, or */
+                            /* V9X_HSW_PS30_NO_ATTR                      */
 } V9X_HSW_PS20_GEN;
 
 typedef union v9x_hsw_ps20_float {
@@ -396,7 +406,11 @@ static V9X_HSW_PS20_OP v9x_hsw_ps20_source(V9X_HSW_PS20_GEN *g,
             (v9x_u8)(V9X_HSW_PS20_G_R + 4ul * src->index + lane));
         break;
     case V9X_SM_FILE_INPUT:
-        v9x_hsw_ps20_pln(g, temp, src->index, lane);
+        /* ps_3_0 (H5a): v# is the attribute its dcl's semantic names. */
+        v9x_hsw_ps20_pln(g, temp,
+                         g->ps30 ? (v9x_u32)g->v_attr[src->index]
+                                 : (v9x_u32)src->index,
+                         lane);
         base = v9x_hsw_ps20_reg(temp);
         break;
     case V9X_SM_FILE_TEXTURE:
@@ -1440,9 +1454,22 @@ static void v9x_hsw_ps20_write(V9X_HSW_PS20_GEN *g, int kill, int depth)
 }
 
 /* Whether a source operand is one this reads: r0-r11, v0-v1, t0-t7 or
- * c0-c31, not relative, with no modifier but negate and abs. */
-static int v9x_hsw_ps20_source_ok(const V9X_SM_REG *src)
+ * c0-c31, not relative, with no modifier but negate and abs. At 3.0,
+ * v0-v9 that a dcl gave a semantic the vertex carries, and no t#. */
+static int v9x_hsw_ps20_source_ok(const V9X_HSW_PS20_GEN *g,
+                                  const V9X_SM_REG *src)
 {
+    if (g->ps30 && src->file == V9X_SM_FILE_INPUT) {
+        return src->rel == 0u &&
+               (src->mod == V9X_SM_SRC_NONE || src->mod == V9X_SM_SRC_NEG ||
+                src->mod == V9X_SM_SRC_ABS ||
+                src->mod == V9X_SM_SRC_ABSNEG) &&
+               src->index < V9X_HSW_PS30_INPUTS &&
+               g->v_attr[src->index] != V9X_HSW_PS30_NO_ATTR;
+    }
+    if (g->ps30 && src->file == V9X_SM_FILE_TEXTURE) {
+        return 0;
+    }
     if (src->rel != 0u) {
         return 0;
     }
@@ -1700,8 +1727,34 @@ static int v9x_hsw_ps20_supported(V9X_HSW_PS20_GEN *g)
         g->ps14 = program->minor == 4ul;
         return v9x_hsw_ps20_supported1x(g);
     }
-    if (program->major != 2ul || program->minor != 0ul) {
+    if (!((program->major == 2ul && program->minor == 0ul) ||
+          (program->major == 3ul && program->minor == 0ul))) {
         return 0;
+    }
+    /* ps_3_0 (H5a): each input's attribute from its dcl's semantic,
+     * COLORk attribute k, TEXCOORDk 2 + k, the slots the core fills by
+     * semantic for a 3.0 program (the Oland's slice 5a); any other
+     * semantic is not carried, and the input is refused where read. */
+    g->ps30 = program->major == 3ul;
+    for (i = 0ul; i < V9X_HSW_PS30_INPUTS; ++i) {
+        g->v_attr[i] = V9X_HSW_PS30_NO_ATTR;
+    }
+    for (i = 0ul; g->ps30 && i < program->count; ++i) {
+        const V9X_SM_INST *inst = &program->inst[i];
+
+        if (inst->op != V9X_SM_OP_DCL ||
+            inst->dst.file != V9X_SM_FILE_INPUT ||
+            inst->dst.index >= V9X_HSW_PS30_INPUTS) {
+            continue;
+        }
+        if (inst->imm[0] == V9X_HSW_PS30_USAGE_COLOR &&
+            inst->imm[1] < V9X_HSW_PS20_COLOURS) {
+            g->v_attr[inst->dst.index] = (v9x_u8)inst->imm[1];
+        } else if (inst->imm[0] == V9X_HSW_PS30_USAGE_TEXCOORD &&
+                   inst->imm[1] < V9X_HSW_PS20_SETS) {
+            g->v_attr[inst->dst.index] =
+                (v9x_u8)(V9X_HSW_PS20_ATTR_TEXCOORD + inst->imm[1]);
+        }
     }
     for (i = 0ul; i < V9X_HSW_PS20_SAMPLERS; ++i) {
         g->sampler_type[i] = 0ul;
@@ -1734,7 +1787,7 @@ static int v9x_hsw_ps20_supported(V9X_HSW_PS20_GEN *g)
                 V9X_SM_REG reg = inst->dst;
 
                 reg.mod = V9X_SM_SRC_NONE;
-                if (!v9x_hsw_ps20_source_ok(&reg) ||
+                if (!v9x_hsw_ps20_source_ok(g, &reg) ||
                     reg.file == V9X_SM_FILE_CONST) {
                     return 0;
                 }
@@ -1764,7 +1817,7 @@ static int v9x_hsw_ps20_supported(V9X_HSW_PS20_GEN *g)
 
             last.index = (v9x_u16)(last.index +
                                    v9x_hsw_ps20_matrix_rows(inst->op) - 1ul);
-            if (!v9x_hsw_ps20_source_ok(&last)) {
+            if (!v9x_hsw_ps20_source_ok(g, &last)) {
                 return 0;
             }
             break;
@@ -1811,7 +1864,7 @@ static int v9x_hsw_ps20_supported(V9X_HSW_PS20_GEN *g)
             return 0;
         }
         for (k = 0ul; k < sources; ++k) {
-            if (!v9x_hsw_ps20_source_ok(&inst->src[k])) {
+            if (!v9x_hsw_ps20_source_ok(g, &inst->src[k])) {
                 return 0;
             }
         }
