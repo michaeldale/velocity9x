@@ -262,6 +262,111 @@ void v9x_d3d_hsw_border_floats(v9x_u32 colour, v9x_u32 out[4])
     out[3] = v9x_d3d_hsw_unit_bits((colour >> 24) & 0xfful);
 }
 
+/* Direct3D's comparisons 1-8 as 3D_Compare_Function: NEVER to GEQUAL
+ * keep their numbers, ALWAYS is 0; 8 for one past the list. */
+static v9x_u8 v9x_d3d_hsw_stencil_compare(v9x_u32 func)
+{
+    if (func == V9X_R3D_CMP_ALWAYS) {
+        return 0u;
+    }
+    if (func < V9X_R3D_CMP_NEVER || func > V9X_R3D_CMP_ALWAYS) {
+        return 8u;
+    }
+    return (v9x_u8)func;
+}
+
+/* D3DSTENCILOP 1-8 as 3D_Stencil_Operation: KEEP 0, ZERO 1, REPLACE 2,
+ * INCRSAT 3, DECRSAT 4 in order, then Direct3D's INVERT 6 is Gen's 7 and
+ * its wrapping INCR 7 and DECR 8 Gen's 5 and 6. 8 for one past the list. */
+static v9x_u8 v9x_d3d_hsw_stencil_op(v9x_u32 op)
+{
+    switch (op) {
+    case V9X_R3D_STENCILOP_KEEP:
+    case V9X_R3D_STENCILOP_ZERO:
+    case V9X_R3D_STENCILOP_REPLACE:
+    case V9X_R3D_STENCILOP_INCRSAT:
+    case V9X_R3D_STENCILOP_DECRSAT:
+        return (v9x_u8)(op - V9X_R3D_STENCILOP_KEEP);
+    case V9X_R3D_STENCILOP_INVERT:
+        return 7u;
+    case V9X_R3D_STENCILOP_INCR:
+        return 5u;
+    case V9X_R3D_STENCILOP_DECR:
+        return 6u;
+    default:
+        return 8u;
+    }
+}
+
+int v9x_d3d_hsw_stencil(const V9X_R3D_STENCIL *in, int front_ccw,
+                        struct v9x_hsw_stencil *out, v9x_u8 *ref)
+{
+    v9x_u8 f[4];
+    v9x_u8 b[4];
+    v9x_u32 n;
+
+    out->enable = 0u;
+    out->two_sided = 0u;
+    out->function = 0u;
+    out->fail = 0u;
+    out->depth_fail = 0u;
+    out->pass = 0u;
+    out->back_function = 0u;
+    out->back_fail = 0u;
+    out->back_depth_fail = 0u;
+    out->back_pass = 0u;
+    out->test_mask = 0u;
+    out->write_mask = 0u;
+    *ref = 0u;
+    if (in->enable == 0ul) {
+        return 1;
+    }
+    f[0] = v9x_d3d_hsw_stencil_compare(in->func);
+    f[1] = v9x_d3d_hsw_stencil_op(in->fail);
+    f[2] = v9x_d3d_hsw_stencil_op(in->zfail);
+    f[3] = v9x_d3d_hsw_stencil_op(in->pass);
+    b[0] = f[0];
+    b[1] = f[1];
+    b[2] = f[2];
+    b[3] = f[3];
+    if (in->two_sided != 0ul) {
+        b[0] = v9x_d3d_hsw_stencil_compare(in->ccw_func);
+        b[1] = v9x_d3d_hsw_stencil_op(in->ccw_fail);
+        b[2] = v9x_d3d_hsw_stencil_op(in->ccw_zfail);
+        b[3] = v9x_d3d_hsw_stencil_op(in->ccw_pass);
+    }
+    for (n = 0ul; n < 4ul; ++n) {
+        if (f[n] > 7u || b[n] > 7u) {
+            return 0;
+        }
+    }
+    /* The hardware's front face is clockwise unless SF was told CCW (a
+     * draw culling clockwise); Direct3D's clockwise ops go to whichever
+     * face that is, its CCW ones to the other. */
+    if (front_ccw && in->two_sided != 0ul) {
+        for (n = 0ul; n < 4ul; ++n) {
+            v9x_u8 t = f[n];
+
+            f[n] = b[n];
+            b[n] = t;
+        }
+    }
+    out->enable = 1u;
+    out->two_sided = in->two_sided != 0ul ? 1u : 0u;
+    out->function = f[0];
+    out->fail = f[1];
+    out->depth_fail = f[2];
+    out->pass = f[3];
+    out->back_function = b[0];
+    out->back_fail = b[1];
+    out->back_depth_fail = b[2];
+    out->back_pass = b[3];
+    out->test_mask = (v9x_u8)(in->mask & 0xfful);
+    out->write_mask = (v9x_u8)(in->write_mask & 0xfful);
+    *ref = (v9x_u8)(in->ref & 0xfful);
+    return 1;
+}
+
 /* SAMPLER_STATE DW0 13:1, Texture LOD Bias, S4.8 (Vol 2d): -16 to just
  * under 16. A NaN fails both comparisons and is no bias. */
 #define V9X_D3D_HSW_LOD_BIAS_MIN (-16.0f)

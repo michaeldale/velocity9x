@@ -452,6 +452,33 @@ struct v9x_hsw_blend {
 v9x_status v9x_intel_hsw_blend(v9x_u32 out[2],
                                const struct v9x_hsw_blend *blend);
 
+/*
+ * The stencil test as DEPTH_STENCIL_STATE takes it (H5f4): functions as
+ * 3D_Compare_Function (ALWAYS 0, NEVER 1 to GEQUAL 7), ops as
+ * 3D_Stencil_Operation (KEEP 0, ZERO 1, REPLACE 2, INCRSAT 3, DECRSAT 4,
+ * INCR 5, DECR 6, INVERT 7); the back face's used when two_sided, with
+ * the same masks. The buffer is written when write_mask is nonzero.
+ */
+struct v9x_hsw_stencil {
+    v9x_u8 enable;
+    v9x_u8 function;
+    v9x_u8 fail;
+    v9x_u8 depth_fail;
+    v9x_u8 pass;
+    v9x_u8 two_sided;
+    v9x_u8 back_function;
+    v9x_u8 back_fail;
+    v9x_u8 back_depth_fail;
+    v9x_u8 back_pass;
+    v9x_u8 test_mask;
+    v9x_u8 write_mask;
+};
+
+/* DEPTH_STENCIL_STATE DW0-1 for the stencil; DW2, the depth, is left as
+ * v9x_intel_hsw_depth_stencil wrote it. Both words 0 when not enabled. */
+v9x_status v9x_intel_hsw_depth_stencil_ops(
+    v9x_u32 out[3], const struct v9x_hsw_stencil *stencil);
+
 v9x_status v9x_intel_hsw_depth_stencil(v9x_u32 out[3], v9x_u8 depth_test,
                                        v9x_u8 depth_function,
                                        v9x_u8 depth_write);
@@ -961,6 +988,40 @@ v9x_status v9x_intel_hsw_cubetree_bc(v9x_u16 side, v9x_u8 levels,
 v9x_status v9x_intel_hsw_surface_cube_mips(v9x_u32 out[8], v9x_u16 format,
                                            v9x_u32 base, v9x_u16 side,
                                            v9x_u32 pitch, v9x_u8 levels);
+
+/*
+ * A volume's layout (H5f5 of docs\plans\haswell-ps20-ps30-pixel-
+ * shaders.md), Mesa's Gen4-8 3D rule: level L's slices in rows of 2^L,
+ * each level's rows below the last. level_row is where level L's first
+ * row of slices starts, level_width and level_height its edges aligned as
+ * a 2D level's (HALIGN 4, VALIGN 2); pitch in bytes, 64-aligned; rows the
+ * total. Levels must halve to the longest of the three edges.
+ */
+struct v9x_hsw_voltree {
+    v9x_u32 pitch;
+    v9x_u32 rows;
+    v9x_u32 level_row[V9X_HSW_MIP_LEVELS_MAX];
+    v9x_u32 level_width[V9X_HSW_MIP_LEVELS_MAX];
+    v9x_u32 level_height[V9X_HSW_MIP_LEVELS_MAX];
+};
+
+v9x_status v9x_intel_hsw_voltree(v9x_u16 width, v9x_u16 height,
+                                 v9x_u16 depth, v9x_u8 levels,
+                                 v9x_u8 bytes_per_texel,
+                                 struct v9x_hsw_voltree *tree);
+
+/* Bytes from the tree's start to slice `slice` of level `level`: x (slice
+ * mod 2^level) level_width, y level_row + (slice >> level) level_height. */
+v9x_u32 v9x_intel_hsw_voltree_slice(const struct v9x_hsw_voltree *tree,
+                                    v9x_u8 level, v9x_u32 slice,
+                                    v9x_u8 bytes_per_texel);
+
+/* RENDER_SURFACE_STATE for a volume the voltree lays out: SURFTYPE_3D, the
+ * slices less one in DW3 31:21, MIP Count for more than one level. */
+v9x_status v9x_intel_hsw_surface_3d(v9x_u32 out[8], v9x_u16 format,
+                                    v9x_u32 base, v9x_u16 width,
+                                    v9x_u16 height, v9x_u16 depth,
+                                    v9x_u32 pitch, v9x_u8 levels);
 
 /* The most further draws one batch takes: each is 39 dwords, and an
  * indexed T&L batch is built in 4 KB of its slot's vertex area

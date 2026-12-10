@@ -704,9 +704,62 @@ static void test_sampler(void)
     CHECK(floats[0] == 0ul && floats[3] == 0ul);
 }
 
+/* H5f4: Direct3D's stencil as Gen's: functions (ALWAYS 0), the op order
+ * (INVERT 7, INCR 5, DECR 6), two-sided's back face, and the faces
+ * exchanged when SF's front is counter-clockwise. */
+static void test_stencil(void)
+{
+    V9X_R3D_STENCIL s;
+    struct v9x_hsw_stencil out;
+    v9x_u8 ref = 9u;
+
+    memset(&s, 0, sizeof(s));
+    CHECK(v9x_d3d_hsw_stencil(&s, 0, &out, &ref));
+    CHECK(out.enable == 0u && ref == 0u);
+
+    s.enable = 1ul;
+    s.func = V9X_R3D_CMP_ALWAYS;
+    s.fail = V9X_R3D_STENCILOP_KEEP;
+    s.zfail = V9X_R3D_STENCILOP_INVERT;
+    s.pass = V9X_R3D_STENCILOP_REPLACE;
+    s.ref = 0x1234ul;
+    s.mask = 0xfffffff0ul;
+    s.write_mask = 0x0ful;
+    CHECK(v9x_d3d_hsw_stencil(&s, 0, &out, &ref));
+    CHECK(out.enable == 1u && out.two_sided == 0u);
+    CHECK(out.function == 0u && out.fail == 0u && out.depth_fail == 7u &&
+          out.pass == 2u);
+    CHECK(out.test_mask == 0xf0u && out.write_mask == 0x0fu && ref == 0x34u);
+
+    s.func = V9X_R3D_CMP_GREATEREQUAL;
+    s.fail = V9X_R3D_STENCILOP_INCRSAT;
+    s.zfail = V9X_R3D_STENCILOP_INCR;
+    s.pass = V9X_R3D_STENCILOP_DECR;
+    s.two_sided = 1ul;
+    s.ccw_func = V9X_R3D_CMP_NEVER;
+    s.ccw_fail = V9X_R3D_STENCILOP_ZERO;
+    s.ccw_zfail = V9X_R3D_STENCILOP_DECRSAT;
+    s.ccw_pass = V9X_R3D_STENCILOP_KEEP;
+    CHECK(v9x_d3d_hsw_stencil(&s, 0, &out, &ref));
+    CHECK(out.function == 7u && out.fail == 3u && out.depth_fail == 5u &&
+          out.pass == 6u);
+    CHECK(out.two_sided == 1u && out.back_function == 1u &&
+          out.back_fail == 1u && out.back_depth_fail == 4u &&
+          out.back_pass == 0u);
+    /* SF's front counter-clockwise: the CCW ops are the front's. */
+    CHECK(v9x_d3d_hsw_stencil(&s, 1, &out, &ref));
+    CHECK(out.function == 1u && out.back_function == 7u &&
+          out.depth_fail == 4u && out.back_depth_fail == 5u);
+
+    /* An op past the list is refused. */
+    s.ccw_pass = 9ul;
+    CHECK(!v9x_d3d_hsw_stencil(&s, 0, &out, &ref));
+}
+
 unsigned int v9x_run_d3d_hsw_map_tests(void)
 {
     failures = 0u;
+    test_stencil();
     test_sampler();
     test_bias();
     test_blend();

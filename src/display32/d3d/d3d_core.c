@@ -8260,6 +8260,7 @@ static DWORD v9x_d3d_volume_blts_logged;
 static int v9x_d3d_ddi9_volume_blt(V9X_D3D_CONTEXT *context,
                                    const DWORD *words)
 {
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
     V9X_D3D_SURFACE_HANDLE *destination_entry;
     V9X_D3D_SURFACE_HANDLE *source_entry;
     const V9X_DD_SURFACE_LCL *destination;
@@ -8342,12 +8343,24 @@ static int v9x_d3d_ddi9_volume_blt(V9X_D3D_CONTEXT *context,
             y1 = y0 + (long)dg->wHeight - dy;
         }
         for (z = z0; z < z1; ++z) {
+            /* The destination slice where the engine says, when it keeps
+             * its slices unevenly (H5f5), else at the slice pitch. */
+            DWORD slice = 0ul;
+            BYTE *slice_base;
+
+            if (ops == 0 || ops->volume_slice == 0 ||
+                !ops->volume_slice(destination, (DWORD)(dz + z - z0),
+                                   &slice)) {
+                slice = dg->fpVidMem +
+                        (DWORD)((dz + z - z0) *
+                                (long)v9x_d3d_slice_pitch(dg));
+            }
+            slice_base = (BYTE *)slice;
             for (row = y0; row < y1 && x1 > x0; ++row) {
                 const BYTE *from = (const BYTE *)sg->fpVidMem +
                                    z * (long)v9x_d3d_slice_pitch(sg) +
                                    row * sg->lPitch + x0 * (long)bytes;
-                BYTE *to = (BYTE *)dg->fpVidMem +
-                           (dz + z - z0) * (long)v9x_d3d_slice_pitch(dg) +
+                BYTE *to = slice_base +
                            (dy + row - y0) * dg->lPitch + dx * (long)bytes;
                 DWORD count = (DWORD)(x1 - x0) * bytes;
                 DWORD i;

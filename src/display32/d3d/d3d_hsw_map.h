@@ -90,6 +90,17 @@ v9x_u16 v9x_d3d_hsw_lod_bias(v9x_u32 bits);
  */
 int v9x_d3d_hsw_sampler_dw3(const V9X_R3D_TEXTURE *texture, v9x_u32 *dw3);
 
+/*
+ * H5f4: the draw's stencil test as DEPTH_STENCIL_STATE's, and the
+ * reference for COLOR_CALC_STATE. front_ccw: SF's front face is
+ * counter-clockwise (a draw culling clockwise), so two-sided's CCW ops
+ * are the hardware's front. The masks and reference are their low bytes.
+ * 1 with out set (enable 0 for a draw with no stencil); 0 for a function
+ * or op past Direct3D's lists, and the draw is refused.
+ */
+int v9x_d3d_hsw_stencil(const V9X_R3D_STENCIL *in, int front_ccw,
+                        struct v9x_hsw_stencil *out, v9x_u8 *ref);
+
 /* H5f3: a D3DCOLOR border as the four floats, red first, of the Gen7
  * border colour state the sampler's pointer names (float bits). */
 void v9x_d3d_hsw_border_floats(v9x_u32 colour, v9x_u32 out[4]);

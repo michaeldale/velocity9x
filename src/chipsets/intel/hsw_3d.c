@@ -815,6 +815,76 @@ v9x_status v9x_intel_hsw_miptree(v9x_u16 width, v9x_u16 height,
                               (v9x_u32)bytes_per_texel, tree);
 }
 
+/*
+ * The Gen4-8 3D layout as Mesa's brw_miptree_layout_texture_3d states it
+ * (recalled, not read in the PRM here): level L's slices in rows of 2^L,
+ * slice q at x (q mod 2^L) wL and y (q >> L) hL from the level's start,
+ * each level below the last row of the one before; wL and hL its edges
+ * aligned as a 2D level's. H5f5 of docs\plans\haswell-ps20-ps30-pixel-
+ * shaders.md.
+ */
+v9x_status v9x_intel_hsw_voltree(v9x_u16 width, v9x_u16 height,
+                                 v9x_u16 depth, v9x_u8 levels,
+                                 v9x_u8 bytes_per_texel,
+                                 struct v9x_hsw_voltree *tree)
+{
+    v9x_u32 w = (v9x_u32)width;
+    v9x_u32 h = (v9x_u32)height;
+    v9x_u32 d = (v9x_u32)depth;
+    v9x_u32 longest;
+    v9x_u32 reachable = 1ul;
+    v9x_u32 widest = 0ul;
+    v9x_u32 y = 0ul;
+    v9x_u32 level;
+
+    if (tree == 0 || width == 0u || height == 0u || depth == 0u ||
+        levels == 0u || levels > V9X_HSW_MIP_LEVELS_MAX ||
+        bytes_per_texel == 0u) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    longest = w > h ? w : h;
+    longest = longest > d ? longest : d;
+    while ((longest >> reachable) != 0ul) {
+        ++reachable;
+    }
+    if ((v9x_u32)levels > reachable) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    for (level = 0ul; level < (v9x_u32)levels; ++level) {
+        v9x_u32 across = 1ul << level;
+        v9x_u32 wl = v9x_hsw_mip_align(w, V9X_HSW_MIP_ALIGN_W);
+        v9x_u32 hl = v9x_hsw_mip_align(h, V9X_HSW_MIP_ALIGN_H);
+        v9x_u32 per_row = d < across ? d : across;
+
+        tree->level_row[level] = y;
+        tree->level_width[level] = wl;
+        tree->level_height[level] = hl;
+        if (per_row * wl > widest) {
+            widest = per_row * wl;
+        }
+        y += (d + across - 1ul) / across * hl;
+        w = w > 1ul ? w >> 1 : 1ul;
+        h = h > 1ul ? h >> 1 : 1ul;
+        d = d > 1ul ? d >> 1 : 1ul;
+    }
+    tree->pitch = v9x_hsw_mip_align(widest * (v9x_u32)bytes_per_texel,
+                                    V9X_HSW_MIP_PITCH_ALIGN);
+    tree->rows = y;
+    return V9X_STATUS_OK;
+}
+
+v9x_u32 v9x_intel_hsw_voltree_slice(const struct v9x_hsw_voltree *tree,
+                                    v9x_u8 level, v9x_u32 slice,
+                                    v9x_u8 bytes_per_texel)
+{
+    v9x_u32 across = 1ul << level;
+
+    return (tree->level_row[level] +
+            (slice >> level) * tree->level_height[level]) * tree->pitch +
+           (slice & (across - 1ul)) * tree->level_width[level] *
+               (v9x_u32)bytes_per_texel;
+}
+
 v9x_status v9x_intel_hsw_miptree_bc(v9x_u16 width, v9x_u16 height,
                                     v9x_u8 levels, v9x_u8 block_bytes,
                                     struct v9x_hsw_miptree *tree)
@@ -933,6 +1003,36 @@ v9x_status v9x_intel_hsw_surface_cube_mips(v9x_u32 out[8], v9x_u16 format,
     return v9x_intel_hsw_surface_mips(out, levels);
 }
 
+/* SURFTYPE_3D 2 at DW0 31:29; DW3 Depth 31:21, the slices less one
+ * (Vol 2d RENDER_SURFACE_STATE). H5f5. */
+#define V9X_HSW_SURFTYPE_3D         ((v9x_u32)2ul)
+#define V9X_HSW_SURFACE_DEPTH_SHIFT 21u
+#define V9X_HSW_SURFACE_DEPTH_MAX   2048ul
+
+v9x_status v9x_intel_hsw_surface_3d(v9x_u32 out[8], v9x_u16 format,
+                                    v9x_u32 base, v9x_u16 width,
+                                    v9x_u16 height, v9x_u16 depth,
+                                    v9x_u32 pitch, v9x_u8 levels)
+{
+    v9x_status status;
+
+    if (depth == 0u || (v9x_u32)depth > V9X_HSW_SURFACE_DEPTH_MAX ||
+        levels == 0u) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    status = v9x_intel_hsw_surface_2d(out, format, base, width, height,
+                                      pitch);
+    if (status != V9X_STATUS_OK) {
+        return status;
+    }
+    out[0] = (out[0] & ~((v9x_u32)7ul << 29)) | (V9X_HSW_SURFTYPE_3D << 29);
+    out[3] |= ((v9x_u32)depth - 1ul) << V9X_HSW_SURFACE_DEPTH_SHIFT;
+    if (levels == 1u) {
+        return V9X_STATUS_OK;
+    }
+    return v9x_intel_hsw_surface_mips(out, levels);
+}
+
 /* SAMPLER_STATE (Vol 2d): DW0 mip 21:20, mag 19:17, min 16:14, LOD bias
  * 13:1 (S4.8; genxml gen75.xml, Mesa's GEN7 sampler); DW1 min LOD 31:20,
  * max LOD 19:8; DW2 border colour pointer 31:5; DW3 raw. */
@@ -999,6 +1099,52 @@ v9x_status v9x_intel_hsw_depth_stencil(v9x_u32 out[3], v9x_u8 depth_test,
     out[2] = ((v9x_u32)(depth_test != 0u) << 31) |
              ((v9x_u32)depth_function << 27) |
              ((v9x_u32)(depth_write != 0u) << 26);
+    return V9X_STATUS_OK;
+}
+
+/*
+ * DEPTH_STENCIL_STATE's stencil words (H5f4 of docs\plans\haswell-ps20-
+ * ps30-pixel-shaders.md), recalled from Mesa's Gen6-7 depth-stencil
+ * state, not read in the PRM here: DW0 test enable 31, function 30:28,
+ * fail 27:25, depth fail 24:22, pass 21:19, buffer write enable 18,
+ * double-sided 15, the back face's function 14:12 and ops 11:9, 8:6, 5:3;
+ * DW1 test mask 31:24, write mask 23:16, the back's 15:8 and 7:0. Ops are
+ * 3D_Stencil_Operation, functions 3D_Compare_Function, 3 bits each.
+ */
+v9x_status v9x_intel_hsw_depth_stencil_ops(
+    v9x_u32 out[3], const struct v9x_hsw_stencil *stencil)
+{
+    if (out == 0 || stencil == 0 || stencil->function > 7u ||
+        stencil->fail > 7u || stencil->depth_fail > 7u ||
+        stencil->pass > 7u || stencil->back_function > 7u ||
+        stencil->back_fail > 7u || stencil->back_depth_fail > 7u ||
+        stencil->back_pass > 7u) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    out[0] = 0ul;
+    out[1] = 0ul;
+    if (stencil->enable == 0u) {
+        return V9X_STATUS_OK;
+    }
+    out[0] = ((v9x_u32)1ul << 31) |
+             ((v9x_u32)stencil->function << 28) |
+             ((v9x_u32)stencil->fail << 25) |
+             ((v9x_u32)stencil->depth_fail << 22) |
+             ((v9x_u32)stencil->pass << 19);
+    if (stencil->write_mask != 0u) {
+        out[0] |= (v9x_u32)1ul << 18;
+    }
+    out[1] = ((v9x_u32)stencil->test_mask << 24) |
+             ((v9x_u32)stencil->write_mask << 16);
+    if (stencil->two_sided != 0u) {
+        out[0] |= ((v9x_u32)1ul << 15) |
+                  ((v9x_u32)stencil->back_function << 12) |
+                  ((v9x_u32)stencil->back_fail << 9) |
+                  ((v9x_u32)stencil->back_depth_fail << 6) |
+                  ((v9x_u32)stencil->back_pass << 3);
+        out[1] |= ((v9x_u32)stencil->test_mask << 8) |
+                  (v9x_u32)stencil->write_mask;
+    }
     return V9X_STATUS_OK;
 }
 

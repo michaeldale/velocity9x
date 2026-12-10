@@ -212,11 +212,26 @@ with `reset`). A decision record a step, and a commit on main.
   [`2026-12-11-haswell-ps30-caps-h5f.md`](../decisions/2026-12-11-haswell-ps30-caps-h5f.md).
   - Claimed, each after its V9XD9 row passed on the 4570: BLEND,
     BIAS, SAMPLER, SIZE (4096 sides, 13 levels) and POINT.
+  - H5f5 done the same day: volumes, VOLUMEBLT placing each slice through
+    a new `volume_slice` engine op; Volume9 passes.
+    [`2026-12-11-haswell-ps30-volumes-h5f5.md`](../decisions/2026-12-11-haswell-ps30-volumes-h5f5.md).
+  - H5f4 begun, on the host only: the stencil words of DEPTH_STENCIL_STATE
+    (`v9x_intel_hsw_depth_stencil_ops`) and Direct3D's stencil mapped to
+    them (`v9x_d3d_hsw_stencil`).
   - Left:
-    - H5f5, volumes. Gen7 packs level L's slices 2^L to a row, so the
-      core's VOLUMEBLT needs each slice's place from the engine.
     - H5f4, stencil. A separate W-tiled stencil buffer beside a Z24X8
       depth.
+      - `stencil_bits` 8 publishes D24S8; create_depth places Z24X8 in
+        Y tiles, then an 8-bit plane, pitch whole 64 bytes, rows whole
+        64, on a 4 KB boundary (Mesa allocates its W-tiled stencil
+        untiled to the kernel).
+      - 3DSTATE_STENCIL_BUFFER (Haswell: DW1 31 enable, pitch at twice
+        the width less one, as Mesa's Gen7 code notes; DW2 the
+        address); 3DSTATE_DEPTH_BUFFER's stencil write enable.
+      - DEPTH_STENCIL_STATE DW0-1: test, functions, the ops front and
+        back, double-sided, masks; COLOR_CALC_STATE DW0 the references.
+      - Clears that name the stencil as draws writing the reference.
+      - V9XD9's Stencil9 and V9XD32 T24 on the card.
     - Then MASKZ and the PS 3.0 claim (H5f7).
 
 ## Not in this plan

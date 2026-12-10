@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <string.h>
 
 #include "velocity9x/intel_hsw_3d.h"
 
@@ -97,6 +98,41 @@ static void test_state(void)
         CHECK(cc[2] == 0ul && cc[5] == 0ul);
     }
 
+    /* H5f4: the stencil words, worked by hand. EQUAL 3, fail KEEP 0,
+     * depth fail INCRSAT 3, pass REPLACE 2, masks F0 and 0F; then two-sided
+     * with the back NOTEQUAL 6 and DECR 6, INVERT 7, ZERO 1. */
+    {
+        struct v9x_hsw_stencil st;
+        v9x_u32 ds[3];
+
+        memset(&st, 0, sizeof(st));
+        ds[2] = 0x12345678ul;
+        CHECK(v9x_intel_hsw_depth_stencil_ops(ds, &st) == V9X_STATUS_OK);
+        CHECK(ds[0] == 0ul && ds[1] == 0ul && ds[2] == 0x12345678ul);
+        st.enable = 1u;
+        st.function = 3u;
+        st.depth_fail = 3u;
+        st.pass = 2u;
+        st.test_mask = 0xf0u;
+        st.write_mask = 0x0fu;
+        CHECK(v9x_intel_hsw_depth_stencil_ops(ds, &st) == V9X_STATUS_OK);
+        CHECK(ds[0] == 0xb0d40000ul && ds[1] == 0xf00f0000ul);
+        st.two_sided = 1u;
+        st.back_function = 6u;
+        st.back_fail = 6u;
+        st.back_depth_fail = 7u;
+        st.back_pass = 1u;
+        CHECK(v9x_intel_hsw_depth_stencil_ops(ds, &st) == V9X_STATUS_OK);
+        CHECK(ds[0] == 0xb0d4edc8ul && ds[1] == 0xf00ff00ful);
+        /* No write mask, no buffer write enable. */
+        st.write_mask = 0u;
+        CHECK(v9x_intel_hsw_depth_stencil_ops(ds, &st) == V9X_STATUS_OK);
+        CHECK((ds[0] & 0x00040000ul) == 0ul);
+        st.pass = 8u;
+        CHECK(v9x_intel_hsw_depth_stencil_ops(ds, &st) ==
+              V9X_STATUS_INVALID_ARGUMENT);
+    }
+
     CHECK(v9x_intel_hsw_depth_stencil(depth, 1u, 1u, 1u) == V9X_STATUS_OK);
     CHECK(depth[0] == 0ul && depth[1] == 0ul && depth[2] == 0x8c000000ul);
 
@@ -121,6 +157,57 @@ static void test_state(void)
     s.lod_bias = 0u;
     s.border_color_pointer = 0x41ul;
     CHECK(v9x_intel_hsw_sampler(sampler_out, &s) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+}
+
+/* H5f5: the 3D layout by hand. 4 x 4 x 4 at 4 bytes: level 0 four 4-row
+ * slices down, rows 0-15; level 1 (2 x 2 aligned 4 x 2) two slices side
+ * by side at row 16; level 2 (1 x 1 aligned 4 x 2) at row 18; 20 rows,
+ * pitch 8 texels x 4 = 32, aligned to 64. Then 4 x 4 x 16 of three
+ * levels: level 1's eight slices two a row, four rows of 2 from row 64;
+ * level 2's four slices one row of four from row 72. */
+static void test_voltree(void)
+{
+    struct v9x_hsw_voltree tree;
+    v9x_u32 surface[8];
+
+    CHECK(v9x_intel_hsw_voltree(4u, 4u, 4u, 3u, 4u, &tree) ==
+          V9X_STATUS_OK);
+    CHECK(tree.pitch == 64ul && tree.rows == 20ul);
+    CHECK(tree.level_row[0] == 0ul && tree.level_row[1] == 16ul &&
+          tree.level_row[2] == 18ul);
+    CHECK(tree.level_width[1] == 4ul && tree.level_height[1] == 2ul);
+    CHECK(v9x_intel_hsw_voltree_slice(&tree, 0u, 3ul, 4u) == 12ul * 64ul);
+    CHECK(v9x_intel_hsw_voltree_slice(&tree, 1u, 1ul, 4u) ==
+          16ul * 64ul + 16ul);
+    CHECK(v9x_intel_hsw_voltree_slice(&tree, 2u, 0ul, 4u) == 18ul * 64ul);
+
+    CHECK(v9x_intel_hsw_voltree(4u, 4u, 16u, 3u, 2u, &tree) ==
+          V9X_STATUS_OK);
+    CHECK(tree.level_row[1] == 64ul && tree.level_row[2] == 72ul &&
+          tree.rows == 74ul);
+    /* Level 2's widest row is four slices of 4: 16 texels, 32 bytes. */
+    CHECK(tree.pitch == 64ul);
+    CHECK(v9x_intel_hsw_voltree_slice(&tree, 1u, 5ul, 2u) ==
+          (64ul + 2ul * 2ul) * 64ul + 4ul * 2ul);
+    CHECK(v9x_intel_hsw_voltree_slice(&tree, 2u, 3ul, 2u) ==
+          72ul * 64ul + 3ul * 4ul * 2ul);
+
+    /* More levels than the longest edge halves to; no depth. */
+    CHECK(v9x_intel_hsw_voltree(4u, 4u, 4u, 4u, 4u, &tree) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_intel_hsw_voltree(4u, 4u, 0u, 1u, 4u, &tree) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+
+    /* SURFTYPE_3D (2) at 31:29, 4 slices as 3 at DW3 31:21, MIP Count. */
+    CHECK(v9x_intel_hsw_surface_3d(surface, V9X_HSW_FMT_B8G8R8A8_UNORM,
+                                   0x00200000ul, 4u, 4u, 4u, 64ul, 3u) ==
+          V9X_STATUS_OK);
+    CHECK((surface[0] >> 29) == 2ul);
+    CHECK((surface[3] >> 21) == 3ul && (surface[3] & 0x3fffful) == 63ul);
+    CHECK((surface[5] & 0xful) == 2ul);
+    CHECK(v9x_intel_hsw_surface_3d(surface, V9X_HSW_FMT_B8G8R8A8_UNORM,
+                                   0x00200000ul, 4u, 4u, 0u, 64ul, 1u) ==
           V9X_STATUS_INVALID_ARGUMENT);
 }
 
@@ -2446,6 +2533,7 @@ unsigned int v9x_run_intel_hsw_3d_tests(void)
     test_headers();
     test_state();
     test_miptree();
+    test_voltree();
     test_miptree_bc();
     test_cubetree();
     test_cubetree_bc();

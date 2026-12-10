@@ -1024,6 +1024,20 @@ typedef struct v9x_d3d_engine_ops {
                                DWORD x, DWORD y, const BYTE *from,
                                LONG from_pitch, DWORD cell_bytes,
                                DWORD across, DWORD down);
+
+    /*
+     * VOLUMEBLT's place for a slice the engine does not keep at a slice
+     * pitch, APPENDED 2026-12-11 under the same rule (H5f5 of docs\plans\
+     * haswell-ps20-ps30-pixel-shaders.md): the linear address of slice z's
+     * first row in the volume level `level` (one of the chain's surfaces),
+     * its rows lPitch apart. Nonzero when the engine placed the volume;
+     * zero leaves the core's slice pitch. Haswell packs level L's slices
+     * 2^L to a row, which no single pitch describes. Null for an engine
+     * whose slices are evenly spaced, which the positional initialisers
+     * get by omission.
+     */
+    int (*volume_slice)(const V9X_DD_SURFACE_LCL *level, DWORD z,
+                        DWORD *memory);
 } V9X_D3D_ENGINE_OPS;
 
 /* The engine for the chip this HAL was handed, or null when it has none. */

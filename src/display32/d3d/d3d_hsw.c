@@ -214,9 +214,11 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_hsw_limits = {
      * is drawn and its V9XD9 row passes on the 4570: blending (H5f1),
      * depth and LOD bias (H5f2), addressing, border and anisotropy
      * (H5f3), 4096 sides, 8192 repeats and projection (H5f3b), sized
-     * points, sprites and the TL depth cut, which the core draws (H5f6). */
+     * points, sprites and the TL depth cut, which the core draws (H5f6),
+     * volumes (H5f5). */
     V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER |
-        V9X_D3D_DX9_SIZE | V9X_D3D_DX9_POINT /* dx9_features */
+        V9X_D3D_DX9_SIZE | V9X_D3D_DX9_POINT |
+        V9X_D3D_DX9_VOLUME      /* dx9_features */
 };
 
 /*
@@ -329,6 +331,10 @@ typedef struct v9x_d3d_hsw_texture {
     /* D3DTSS_BORDERCOLOR, a D3DCOLOR (H5f3): written where the sampler's
      * border pointer names on Haswell and Ivy Bridge. */
     v9x_u32 border;
+    /* A volume create_surface placed (v9x_d3d_hsw_volume_at), which only
+     * a 2.0-3.0 shader samples, and its slices (H5f5). */
+    v9x_u8 volume;
+    v9x_u16 depth;
 } V9X_D3D_HSW_TEXTURE;
 
 /* What the mapping makes of a draw. */
@@ -1316,6 +1322,37 @@ static const V9X_D3D_HSW_CUBE *v9x_d3d_hsw_cube_at(DWORD offset)
     return 0;
 }
 
+/* The volumes create_surface placed (v9x_d3d_hsw_create_volume, H5f5),
+ * each by the frame-buffer offset of its level 0; base 0 is a free entry.
+ * The tree is recomputed from the edges when a slice's place is wanted. */
+#define V9X_D3D_HSW_VOLUMES 64u
+/* MaxVolumeExtent, which the core publishes for VOLUME (d3d_core.c). */
+#define V9X_D3D_HSW_VOLUME_EXTENT 256ul
+
+typedef struct v9x_d3d_hsw_volume {
+    DWORD base;
+    v9x_u16 width;
+    v9x_u16 height;
+    v9x_u16 depth;
+    v9x_u8 levels;
+    v9x_u8 bytes;
+} V9X_D3D_HSW_VOLUME;
+
+static V9X_D3D_HSW_VOLUME v9x_d3d_hsw_volumes[V9X_D3D_HSW_VOLUMES];
+
+/* The placed volume whose level 0 is at offset, or null. */
+static V9X_D3D_HSW_VOLUME *v9x_d3d_hsw_volume_at(DWORD offset)
+{
+    DWORD n;
+
+    for (n = 0ul; offset != 0ul && n < V9X_D3D_HSW_VOLUMES; ++n) {
+        if (v9x_d3d_hsw_volumes[n].base == offset) {
+            return &v9x_d3d_hsw_volumes[n];
+        }
+    }
+    return 0;
+}
+
 
 /* A texture surface as this engine samples it, or the reason it cannot be.
  * has_alpha: whether its format carries alpha. A cube create_surface
@@ -1341,6 +1378,7 @@ static DWORD v9x_d3d_hsw_texture_unit(const V9X_R3D_TEXTURE *texture,
 {
     V9X_DD_SURFACE_LCL *surface = (V9X_DD_SURFACE_LCL *)texture->object;
     const V9X_D3D_HSW_CUBE *cube;
+    const V9X_D3D_HSW_VOLUME *volume;
     DWORD offset;
 
     if (surface == 0 || surface->lpGbl == 0 ||
@@ -1406,6 +1444,23 @@ static DWORD v9x_d3d_hsw_texture_unit(const V9X_R3D_TEXTURE *texture,
             unit->sampler.max_lod = (v9x_u16)((unit->levels - 1u) << 8);
         }
         unit->sampler.dw3 = V9X_D3D_HSW_TC_CLAMP;
+    }
+    /* A volume (H5f5): its slices and levels from the placement; Z's
+     * address is the combined one, as v9x_d3d_hsw_sampler_dw3 set it. */
+    unit->volume = 0u;
+    unit->depth = 1u;
+    volume = v9x_d3d_hsw_volume_at(offset);
+    if (volume != 0) {
+        unit->volume = 1u;
+        unit->depth = volume->depth;
+        unit->levels = volume->levels;
+        unit->sampler.mip_filter = V9X_D3D_HSW_MIPFILTER_NONE;
+        unit->sampler.max_lod = 0u;
+        if (unit->levels > 1u) {
+            unit->sampler.mip_filter =
+                v9x_d3d_hsw_mip_filter(texture->min_filter);
+            unit->sampler.max_lod = (v9x_u16)((unit->levels - 1u) << 8);
+        }
     }
     if (unit->width == 0u || unit->height == 0u ||
         unit->width > v9x_d3d_hsw_texture_side_max() ||
@@ -1558,7 +1613,8 @@ static void v9x_d3d_hsw_unlock_surface(const V9X_DD_SURFACE_LCL *surface)
  * not a signed format, which only a pixel shader reads. */
 static int v9x_d3d_hsw_fixed_texture(const V9X_D3D_HSW_TEXTURE *unit)
 {
-    return !unit->cube && unit->format != V9X_HSW_FMT_R8G8B8A8_SNORM &&
+    return !unit->cube && !unit->volume &&
+           unit->format != V9X_HSW_FMT_R8G8B8A8_SNORM &&
            unit->format != V9X_HSW_FMT_R8G8_SNORM &&
            unit->format != V9X_HSW_FMT_R5G5_SNORM_B6_UNORM &&
            unit->format != V9X_HSW_FMT_X8B8_UNORM_G8R8_SNORM;
@@ -4162,6 +4218,150 @@ static DWORD v9x_d3d_hsw_create_cube(V9X_DDHAL_CREATESURFACEDATA *data)
     return V9X_DDHAL_DRIVER_HANDLED;
 }
 
+/* A surface's volume depth, ddsCapsEx.dwCaps4 in its
+ * DDRAWI_DDRAWSURFACE_MORE (the Oland's slice 5f5); 0 when unreadable. */
+static DWORD v9x_d3d_hsw_volume_depth(const V9X_DD_SURFACE_LCL *surface)
+{
+    const BYTE *more;
+
+    if (surface->lpSurfMore == 0ul) {
+        return 0ul;
+    }
+    more = (const BYTE *)surface->lpSurfMore;
+    if (IsBadReadPtr(more, V9X_DD_SURFACE_MORE_CAPS4 + 4ul)) {
+        return 0ul;
+    }
+    return *(const DWORD *)(more + V9X_DD_SURFACE_MORE_CAPS4);
+}
+
+/*
+ * A video-memory volume (H5f5), placed whole as v9x_intel_hsw_voltree lays
+ * it out: the runtime hands the chain as one list, level 0 first, each
+ * level its width and height with its depth in dwCaps4 (measured on the
+ * 4570 under the Oland, 2026-12-07). Each level surface's address is its
+ * slice 0; VOLUMEBLT asks v9x_d3d_hsw_volume_slice for the others, since
+ * above level 0 they sit 2^L to a row. Remembered by level 0's offset.
+ * Declined, for DirectDraw to place, when the format is DXT, an edge is
+ * past MaxVolumeExtent, the levels do not halve, or no slot is free; such
+ * a volume is not sampled as one.
+ */
+static DWORD v9x_d3d_hsw_create_volume(V9X_DDHAL_CREATESURFACEDATA *data)
+{
+    V9X_DD_SURFACE_LCL **list = (V9X_DD_SURFACE_LCL **)data->lplpSList;
+    v9x_u32 offsets[V9X_HSW_MIP_LEVELS_MAX];
+    struct v9x_hsw_voltree tree;
+    V9X_D3D_HSW_VOLUME *slot = 0;
+    v9x_u16 format;
+    int has_alpha;
+    v9x_u32 bytes;
+    DWORD width = (DWORD)list[0]->lpGbl->wWidth;
+    DWORD height = (DWORD)list[0]->lpGbl->wHeight;
+    DWORD depth = v9x_d3d_hsw_volume_depth(list[0]);
+    DWORD levels = data->dwSCnt;
+    DWORD w = width;
+    DWORD h = height;
+    DWORD d = depth;
+    DWORD level;
+    DWORD base;
+
+    if (levels > V9X_HSW_MIP_LEVELS_MAX || depth == 0ul ||
+        width > V9X_D3D_HSW_VOLUME_EXTENT ||
+        height > V9X_D3D_HSW_VOLUME_EXTENT ||
+        depth > V9X_D3D_HSW_VOLUME_EXTENT ||
+        !v9x_d3d_hsw_texture_format_of(list[0], &format, &has_alpha,
+                                       &bytes) ||
+        v9x_d3d_hsw_is_bc(format) ||
+        v9x_intel_hsw_voltree((v9x_u16)width, (v9x_u16)height,
+                              (v9x_u16)depth, (v9x_u8)levels, (v9x_u8)bytes,
+                              &tree) != V9X_STATUS_OK) {
+        return V9X_DDHAL_DRIVER_NOTHANDLED;
+    }
+    for (level = 0ul; level < levels; ++level) {
+        const V9X_DD_SURFACE_LCL *member = list[level];
+
+        if (member == 0 || member->lpGbl == 0 ||
+            (DWORD)member->lpGbl->wWidth != w ||
+            (DWORD)member->lpGbl->wHeight != h ||
+            v9x_d3d_hsw_volume_depth(member) != d) {
+            return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
+        offsets[level] = v9x_intel_hsw_voltree_slice(&tree, (v9x_u8)level,
+                                                     0ul, (v9x_u8)bytes);
+        w = w > 1ul ? w >> 1 : 1ul;
+        h = h > 1ul ? h >> 1 : 1ul;
+        d = d > 1ul ? d >> 1 : 1ul;
+    }
+    for (level = 0ul; level < V9X_D3D_HSW_VOLUMES; ++level) {
+        if (v9x_d3d_hsw_volumes[level].base == 0ul) {
+            slot = &v9x_d3d_hsw_volumes[level];
+            break;
+        }
+    }
+    if (slot == 0 ||
+        v9x_d3d_place_block(data, V9X_D3D_HSW_TILE_BYTES, tree.pitch,
+                            tree.rows, offsets, &base) != 0ul) {
+        return V9X_DDHAL_DRIVER_NOTHANDLED;
+    }
+    slot->base = base;
+    slot->width = (v9x_u16)width;
+    slot->height = (v9x_u16)height;
+    slot->depth = (v9x_u16)depth;
+    slot->levels = (v9x_u8)levels;
+    slot->bytes = (v9x_u8)bytes;
+    data->ddRVal = V9X_DD_OK;
+    return V9X_DDHAL_DRIVER_HANDLED;
+}
+
+/*
+ * Where slice z of a placed volume's level surface starts, for the core's
+ * VOLUMEBLT (V9X_D3D_ENGINE_OPS.volume_slice): the level found by its
+ * offset among the volume's, then the tree's place for the slice, as a
+ * linear address beside the level's own. 0 for a surface that is no
+ * placed volume's level, or a slice past it.
+ */
+static int v9x_d3d_hsw_volume_slice(const V9X_DD_SURFACE_LCL *surface,
+                                    DWORD z, DWORD *memory)
+{
+    struct v9x_hsw_voltree tree;
+    DWORD offset;
+    DWORD n;
+    DWORD level;
+
+    if (surface == 0 || surface->lpGbl == 0 || memory == 0) {
+        return 0;
+    }
+    offset = v9x_surface_sample_offset(surface);
+    for (n = 0ul; offset != 0xfffffffful && n < V9X_D3D_HSW_VOLUMES; ++n) {
+        const V9X_D3D_HSW_VOLUME *volume = &v9x_d3d_hsw_volumes[n];
+        DWORD d = volume->depth;
+
+        if (volume->base == 0ul || offset < volume->base ||
+            v9x_intel_hsw_voltree(volume->width, volume->height,
+                                  volume->depth, volume->levels,
+                                  volume->bytes, &tree) != V9X_STATUS_OK ||
+            offset >= volume->base + tree.pitch * tree.rows) {
+            continue;
+        }
+        for (level = 0ul; level < (DWORD)volume->levels; ++level) {
+            DWORD first = v9x_intel_hsw_voltree_slice(&tree, (v9x_u8)level,
+                                                      0ul, volume->bytes);
+
+            if (volume->base + first == offset) {
+                if (z >= d) {
+                    return 0;
+                }
+                *memory = surface->lpGbl->fpVidMem +
+                          v9x_intel_hsw_voltree_slice(&tree, (v9x_u8)level,
+                                                      z, volume->bytes) -
+                          first;
+                return 1;
+            }
+            d = d > 1ul ? d >> 1 : 1ul;
+        }
+    }
+    return 0;
+}
+
 /* A lone video-memory Z buffer, a video-memory cube, or a video-memory mip
  * chain; every other surface is DirectDraw's. */
 static DWORD v9x_d3d_hsw_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
@@ -4186,6 +4386,10 @@ static DWORD v9x_d3d_hsw_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
     if ((surface->ddsCaps & V9X_DDSCAPS_TEXTURE) != 0ul &&
         (v9x_d3d_hsw_caps2(surface) & V9X_DDSCAPS2_CUBEMAP) != 0ul) {
         return v9x_d3d_hsw_create_cube(data);
+    }
+    if ((surface->ddsCaps & V9X_DDSCAPS_TEXTURE) != 0ul &&
+        (v9x_d3d_hsw_caps2(surface) & V9X_DDSCAPS2_VOLUME) != 0ul) {
+        return v9x_d3d_hsw_create_volume(data);
     }
     /* A signed format comes as a FourCC with no bit count, so DirectDraw
      * cannot size it: T19 Normal read every channel as U from a texture
@@ -4233,9 +4437,13 @@ static void v9x_d3d_hsw_destroy_surface(V9X_DDHAL_DESTROYSURFACEDATA *data)
         }
         {
             V9X_D3D_HSW_CHAIN *chain = v9x_d3d_hsw_chain_at(offset);
+            V9X_D3D_HSW_VOLUME *volume = v9x_d3d_hsw_volume_at(offset);
 
             if (chain != 0) {
                 chain->base = 0ul;
+            }
+            if (volume != 0) {
+                volume->base = 0ul;
             }
         }
     }
@@ -4831,6 +5039,11 @@ static int v9x_d3d_hsw_draw_shader(const V9X_R3D_DRAW *draw,
             v9x_d3d_hsw_count_refusal(reason);
             return 0;
         }
+        /* PS 1.1's lookups are a 2D or cube's: no volume (H5f5). */
+        if (units[index].volume) {
+            v9x_d3d_hsw_count_refusal(V9X_D3D_HSW_REFUSE_TEXTURE_STATE);
+            return 0;
+        }
         if (units[index].cube) {
             cube |= 1ul << index;
         }
@@ -5196,7 +5409,12 @@ static DWORD v9x_d3d_hsw_ps20_state(const V9X_R3D_DRAW *draw,
         sampler = texture->sampler;
         sampler.border_color_pointer = v9x_d3d_hsw_write_border(
             image, V9X_HSW_SHADE_PS20_BORDER, index, texture->border);
-        if ((texture->cube
+        if ((texture->volume
+                 ? v9x_intel_hsw_surface_3d(surface, texture->format,
+                                            texture->address, texture->width,
+                                            texture->height, texture->depth,
+                                            texture->pitch, texture->levels)
+                 : texture->cube
                  ? v9x_d3d_hsw_surface_cube(surface, texture->format,
                                             texture->address, texture->width,
                                             texture->pitch, texture->levels)
@@ -5204,7 +5422,7 @@ static DWORD v9x_d3d_hsw_ps20_state(const V9X_R3D_DRAW *draw,
                                        texture->address, texture->width,
                                        texture->height, texture->pitch)) !=
                 V9X_STATUS_OK ||
-            (!texture->cube && texture->levels > 1u &&
+            (!texture->cube && !texture->volume && texture->levels > 1u &&
              v9x_d3d_hsw_surface_levels(surface, texture->levels) !=
                  V9X_STATUS_OK) ||
             v9x_d3d_hsw_sampler_state(
@@ -5424,10 +5642,16 @@ static int v9x_d3d_hsw_draw_shader9(const V9X_R3D_DRAW *draw,
         if (units[index].cube) {
             desc.cube |= 1ul << index;
         }
+        /* 1.x lookups are a 2D or cube's: no volume (H5f5, as on the
+         * Oland). */
+        if (units[index].volume && shader->program->major == 1ul) {
+            v9x_d3d_hsw_count_refusal(V9X_D3D_HSW_REFUSE_TEXTURE_STATE);
+            return 0;
+        }
     }
     /* A 2.0 program's dcl names each sampler's type; the bound texture
-     * must be that type: a cube where it says cube, 2D where it says 2D.
-     * Volumes are not placed by this engine yet. */
+     * must be that type: a cube where it says cube, a volume where it says
+     * volume (H5f5), 2D where it says 2D. */
     if (shader->program->major != 1ul) {
         for (index = 0ul; index < shader->program->count; ++index) {
             const V9X_SM_INST *inst = &shader->program->inst[index];
@@ -5439,7 +5663,7 @@ static int v9x_d3d_hsw_draw_shader9(const V9X_R3D_DRAW *draw,
                 (sampled & ~desc.unbound & (1ul << s)) == 0ul) {
                 continue;
             }
-            if (inst->imm[2] == 4ul ||
+            if ((inst->imm[2] == 4ul) != (units[s].volume != 0u) ||
                 (inst->imm[2] == 3ul) != (units[s].cube != 0u)) {
                 v9x_d3d_hsw_count_refusal(V9X_D3D_HSW_REFUSE_TEXTURE_STATE);
                 return 0;
@@ -5602,7 +5826,9 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_hsw = {
      * Bridge and Ivy Bridge are untested at DDI 9 (H6). */
     1ul,                                /* ddi9 */
     v9x_d3d_hsw_draw_shader9,           /* draw_shader9: PS 2.0, H4 */
-    v9x_d3d_hsw_texture_level           /* texture_level: DDI 9's chains */
+    v9x_d3d_hsw_texture_level,          /* texture_level: DDI 9's chains */
+    0,                                  /* texture_write_cells: rows */
+    v9x_d3d_hsw_volume_slice            /* volume_slice: 2^L a row, H5f5 */
 };
 
 /* Sandy Bridge: the same entry points with its limits (two stages,
