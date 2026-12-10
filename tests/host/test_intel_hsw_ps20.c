@@ -21,6 +21,7 @@
 /* V9XD9's SM3 shaders as fxc compiled them, as test_vi_ps20.c takes them. */
 #define DWORD v9x_u32
 #include "../../tools/diag/d3d9_probe_sm3.h"
+#include "../../tools/diag/d3d9_probe_sm3_asm.h"
 
 static unsigned int failures;
 #define CHECK(e) do { if (!(e)) { ++failures; \
@@ -93,7 +94,8 @@ static unsigned int failures;
 #define SETUP_GRF      20u
 
 static V9X_SM_INST parsed[256];
-static float app_c[32][4];
+/* The application's constants: 224, ps_3_0's (H5e). */
+static float app_c[224][4];
 
 /* Fog after the shader (the desc's fog), its colour. */
 static int fog_on;
@@ -393,6 +395,15 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count)
 
     /* The model: barycentrics (p, 0), the push block, the planes. */
     memset(&sim, 0, sizeof(sim));
+    /* The card's registers hold whatever the last thread left (H5e): every
+     * GRF starts as a pattern, not 0, so a register read before the
+     * kernel writes it shows. The payload and the push block are set
+     * below. */
+    for (a = 0ul; a < V9X_HSW_SIM_GRFS; ++a) {
+        for (c = 0ul; c < 8ul; ++c) {
+            sim.grf[a][c] = v9x_hsw_sim_bits(37.0f + (float)(a * 8ul + c));
+        }
+    }
     for (p = 0ul; p < PIXELS; ++p) {
         sim.grf[2][p] = v9x_hsw_sim_bits((float)p);
         sim.grf[3][p] = v9x_hsw_sim_bits(0.0f);
@@ -471,7 +482,7 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count)
         }
         in.face = back_face ? -1.0f : 1.0f;
         constants.c = (const float (*)[4])app_c;
-        constants.c_count = 32ul;
+        constants.c_count = 224ul;
         constants.stages = &stages;
         constants.ps1x_max = MAX1X;
         memcpy(constants.i, app_i, sizeof(constants.i));
@@ -1513,6 +1524,153 @@ static const v9x_u32 ps30_rel_outside[] = {
     END
 };
 
+/* ---- H5e: test_vi_ps20.c's slice 5e set ---------------------------- */
+
+/* c32-c223 by several instructions, one defined, an m4x4's rows
+ * c200-c203, inside a rep, beside low ones; thirty distinct high
+ * constants; r11-r31 each written from the last and read back. */
+#define DP4OP  9u
+#define M4X4OP 20u
+static const v9x_u32 ps30_high_consts[] = {
+    VER30,
+    DCL_IN(U_TEXCOORD, 0, 0),
+    DEFI(0, 3ul, 0ul, 0ul, 0ul),
+    DEF(150, F2, FHALF, FM1, FQ),
+    INS(MUL, 3), G3DST(R, 0, 0xf), G3SRC(V, 0, XYZW), G3SRC(C, 32, XYZW),
+    INS(MAD, 4), G3DST(R, 0, 0xf), G3SRC(R, 0, XYZW), G3SRC(C, 223, WZYX),
+        G3SRC(C, 100, XYZW),
+    INS(ADD, 3), G3DST(R, 0, 0xf), G3SRC(R, 0, XYZW), G3SRC(C, 150, XYZW),
+    INS(DP4OP, 3), G3DST(R, 1, 0x1), G3SRC(R, 0, XYZW), G3SRC(C, 5, XYZW),
+    INS(M4X4OP, 3), G3DST(R, 2, 0xf), G3SRC(V, 0, XYZW), G3SRC(C, 200, XYZW),
+    INS(ADD, 3), G3DST(R, 0, 0xf), G3SRC(R, 0, XYZW), G3SRC(R, 2, XYZW),
+    REP3(0),
+        INS(MAD, 4), G3DST(R, 0, 0xf), G3SRC(R, 0, XYZW), G3SRC(C, 64, XXXX),
+            G3SRC(C, 33, XYZW),
+    ENDREP3,
+    INS(MAD, 4), G3DST(OC, 0, 0xf), G3SRC(R, 1, XXXX), G3SRC(C, 31, XYZW),
+        G3SRC(R, 0, XYZW),
+    END
+};
+#define ADDC(n) INS(ADD, 3), G3DST(R, 0, 0xf), G3SRC(R, 0, XYZW), \
+                G3SRC(C, n, XYZW)
+static const v9x_u32 ps30_many_consts[] = {
+    VER30,
+    DCL_IN(U_TEXCOORD, 0, 0),
+    INS(MOV, 2), G3DST(R, 0, 0xf), G3SRC(V, 0, XYZW),
+    ADDC(40), ADDC(41), ADDC(42), ADDC(43), ADDC(44), ADDC(45), ADDC(46),
+    ADDC(47), ADDC(48), ADDC(49), ADDC(50), ADDC(51), ADDC(52), ADDC(53),
+    ADDC(54), ADDC(55), ADDC(56), ADDC(57), ADDC(58), ADDC(59), ADDC(60),
+    ADDC(61), ADDC(62), ADDC(63), ADDC(64), ADDC(65), ADDC(66), ADDC(67),
+    ADDC(40), ADDC(67), ADDC(1), ADDC(222),
+    INS(MOV, 2), G3DST(OC, 0, 0xf), G3SRC(R, 0, XYZW),
+    END
+};
+#define NEXTR(n) INS(MAD, 4), G3DST(R, n, 0xf), G3SRC(R, (n) - 1u, 0x39u), \
+                 G3SRC(C, 0, XXXX), G3SRC(V, 0, XYZW)
+static const v9x_u32 ps30_high_temps[] = {
+    VER30,
+    DCL_IN(U_TEXCOORD, 0, 0),
+    DEF(0, FHALF, F0, F1, FM1),
+    INS(MOV, 2), G3DST(R, 11, 0xf), G3SRC(V, 0, XYZW),
+    NEXTR(12), NEXTR(13), NEXTR(14), NEXTR(15), NEXTR(16), NEXTR(17),
+    NEXTR(18), NEXTR(19), NEXTR(20), NEXTR(21), NEXTR(22), NEXTR(23),
+    NEXTR(24), NEXTR(25), NEXTR(26), NEXTR(27), NEXTR(28), NEXTR(29),
+    NEXTR(30), NEXTR(31),
+    INS(ADD, 3), G3DST(R, 31, 0x3), G3SRC(R, 31, XYZW), G3SRC(R, 12, WZYX),
+    INS(MAD, 4), G3DST(OC, 0, 0xf), G3SRC(R, 20, XYZW), G3SRC(C, 0, XXXX),
+        G3SRC(R, 31, XYZW),
+    END
+};
+/* Thirteen temporaries live at once, one more than the blocks: refused
+ * (H5e1; the measured limit, not D3D's). */
+#define LIVE(n) INS(MUL, 3), G3DST(R, n, 0xf), G3SRC(V, 0, XYZW), \
+                G3SRC(C, n, XYZW)
+#define SUMR(n) INS(ADD, 3), G3DST(R, 0, 0xf), G3SRC(R, 0, XYZW), \
+                G3SRC(R, n, XYZW)
+static const v9x_u32 ps30_thirteen_live[] = {
+    VER30,
+    DCL_IN(U_TEXCOORD, 0, 0),
+    LIVE(0), LIVE(1), LIVE(2), LIVE(3), LIVE(4), LIVE(5), LIVE(6),
+    LIVE(7), LIVE(8), LIVE(9), LIVE(10), LIVE(11), LIVE(12),
+    SUMR(1), SUMR(2), SUMR(3), SUMR(4), SUMR(5), SUMR(6), SUMR(7),
+    SUMR(8), SUMR(9), SUMR(10), SUMR(11), SUMR(12),
+    INS(MOV, 2), G3DST(OC, 0, 0xf), G3SRC(R, 0, XYZW),
+    END
+};
+static const v9x_u32 ps30_twelve_live[] = {
+    VER30,
+    DCL_IN(U_TEXCOORD, 0, 0),
+    LIVE(0), LIVE(1), LIVE(2), LIVE(3), LIVE(4), LIVE(5), LIVE(6),
+    LIVE(7), LIVE(8), LIVE(9), LIVE(10), LIVE(31),
+    SUMR(1), SUMR(2), SUMR(3), SUMR(4), SUMR(5), SUMR(6), SUMR(7),
+    SUMR(8), SUMR(9), SUMR(10), SUMR(31),
+    INS(MOV, 2), G3DST(OC, 0, 0xf), G3SRC(R, 0, XYZW),
+    END
+};
+
+/* The allocator's rules (H5e1). A temporary first written in a loop
+ * after another's last read there: given that one's block, the next turn
+ * would read it clobbered. One first written in a divergent if, after
+ * another died: given that one's block, the channels that skip it would
+ * read the dead one's values, not 0. */
+static const v9x_u32 ps30_alloc_loop[] = {
+    VER30,
+    DCL_IN(U_TEXCOORD, 0, 0),
+    DEFI(0, 3ul, 0ul, 0ul, 0ul),
+    INS(MUL, 3), G3DST(R, 1, 0xf), G3SRC(V, 0, XYZW), G3SRC(C, 0, XYZW),
+    INS(MOV, 2), G3DST(R, 0, 0xf), G3SRC(C, 1, XYZW),
+    REP3(0),
+        INS(ADD, 3), G3DST(R, 0, 0xf), G3SRC(R, 0, XYZW), G3SRC(R, 1, XYZW),
+        INS(MUL, 3), G3DST(R, 2, 0xf), G3SRC(R, 0, XYZW), G3SRC(C, 2, XYZW),
+        INS(ADD, 3), G3DST(R, 0, 0xf), G3SRC(R, 0, XYZW), G3SRC(R, 2, XYZW),
+    ENDREP3,
+    INS(MOV, 2), G3DST(OC, 0, 0xf), G3SRC(R, 0, XYZW),
+    END
+};
+static const v9x_u32 ps30_alloc_branch[] = {
+    VER30,
+    DCL_IN(U_TEXCOORD, 0, 0),
+    INS(MOV, 2), G3DST(R, 0, 0xf), G3SRC(C, 0, XYZW),
+    INS(MUL, 3), G3DST(R, 5, 0xf), G3SRC(V, 0, XYZW), G3SRC(C, 3, XYZW),
+    INS(ADD, 3), G3DST(R, 0, 0xf), G3SRC(R, 0, XYZW), G3SRC(R, 5, XYZW),
+    IFC(1), G3SRC(V, 0, XXXX), G3SRC(C, 1, XXXX),
+        INS(MUL, 3), G3DST(R, 3, 0xf), G3SRC(V, 0, XYZW), G3SRC(C, 2, XYZW),
+    ENDIF3,
+    INS(ADD, 3), G3DST(OC, 0, 0xf), G3SRC(R, 0, XYZW), G3SRC(R, 3, XYZW),
+    END
+};
+
+/* A temporary first written in x and y alone, after another died: its z
+ * and w read 0 (the interpreter's), not the dead one's. */
+static const v9x_u32 ps30_alloc_partial[] = {
+    VER30,
+    DCL_IN(U_TEXCOORD, 0, 0),
+    INS(MUL, 3), G3DST(R, 5, 0xf), G3SRC(V, 0, XYZW), G3SRC(C, 3, XYZW),
+    INS(ADD, 3), G3DST(R, 0, 0xf), G3SRC(R, 5, XYZW), G3SRC(C, 0, XYZW),
+    INS(MUL, 3), G3DST(R, 3, 0x3), G3SRC(V, 0, XYZW), G3SRC(C, 2, XYZW),
+    INS(ADD, 3), G3DST(OC, 0, 0xf), G3SRC(R, 0, XYZW), G3SRC(R, 3, XYZW),
+    END
+};
+
+/* A subroutine called before the main program first writes the
+ * temporary it reads: there it reads 0, so the temporary's block is its
+ * own from the start, not one a dead temporary left. */
+static const v9x_u32 ps30_alloc_call[] = {
+    VER30,
+    DCL_IN(U_TEXCOORD, 0, 0),
+    INS(MUL, 3), G3DST(R, 5, 0xf), G3SRC(V, 0, XYZW), G3SRC(C, 3, XYZW),
+    INS(ADD, 3), G3DST(R, 0, 0xf), G3SRC(R, 5, XYZW), G3SRC(C, 0, XYZW),
+    INS(25, 1), G3SRC(LB3, 0, XYZW),
+    INS(MUL, 3), G3DST(R, 7, 0xf), G3SRC(V, 0, XYZW), G3SRC(C, 2, XYZW),
+    INS(ADD, 3), G3DST(R, 0, 0xf), G3SRC(R, 0, XYZW), G3SRC(R, 7, XYZW),
+    INS(MOV, 2), G3DST(OC, 0, 0xf), G3SRC(R, 0, XYZW),
+    INS(28, 0),
+    INS(30, 1), G3SRC(LB3, 0, XYZW),
+    INS(ADD, 3), G3DST(R, 0, 0xf), G3SRC(R, 0, XYZW), G3SRC(R, 7, XYZW),
+    INS(28, 0),
+    END
+};
+
 static const v9x_u32 ps11_mov[] = {
     0xffff0101ul,
     1ul, DST(R, 0, 15, 0), SRC(V, 0, XYZW, 0),
@@ -1758,7 +1916,7 @@ unsigned int v9x_run_intel_hsw_ps20_tests(void)
     v9x_u32 c;
 
     failures = 0u;
-    for (k = 0ul; k < 32ul; ++k) {
+    for (k = 0ul; k < 224ul; ++k) {
         for (c = 0ul; c < 4ul; ++c) {
             app_c[k][c] = 0.1f * (float)k - 0.7f + 0.3f * (float)c;
         }
@@ -1803,8 +1961,8 @@ unsigned int v9x_run_intel_hsw_ps20_tests(void)
     CHECK_PS("hsw ps_3_0 lookup, cmp, oDepth from inputs", ps30_texture);
     REFUSED("hsw ps_3_0 NORMAL input", ps30_normal);
     REFUSED("hsw ps_3_0 undeclared input", ps30_undeclared);
-    REFUSED("hsw ps_3_0 r12 (H5e)", ps30_r12);
-    REFUSED("hsw ps_3_0 c32 (H5e)", ps30_c32);
+    CHECK_PS("hsw ps_3_0 r12", ps30_r12);
+    CHECK_PS("hsw ps_3_0 c32", ps30_c32);
     CHECK_PS("hsw ps_3_0 texldl on a 2D sampler", ps30_texldl_plain);
 
     /* H5b: flow control and predication, the Oland's 5b set. */
@@ -1896,15 +2054,48 @@ unsigned int v9x_run_intel_hsw_ps20_tests(void)
         memset(app_i, 0, sizeof(app_i));
     }
 
-    /* The rest of the header's shaders are H5d-H5e's. */
+    /* c32-c223 and r12-r31 (H5e1): constants packed into the push
+     * block's slots, temporaries into g42-g89 by live range. */
+    CHECK_PS("hsw ps_3_0 c32-c223: def, m4x4 rows, in a rep, beside low",
+             ps30_high_consts);
+    CHECK_PS("hsw ps_3_0 thirty distinct high constants", ps30_many_consts);
+    CHECK_PS("hsw ps_3_0 r11-r31 each from the last", ps30_high_temps);
+    CHECK_PS("hsw ps_3_0 twelve temporaries live at once", ps30_twelve_live);
+    REFUSED("hsw ps_3_0 thirteen temporaries live at once (H5e1)",
+            ps30_thirteen_live);
+    CHECK_PS("hsw ps_3_0 a temporary first written in a loop",
+             ps30_alloc_loop);
+    CHECK_PS("hsw ps_3_0 a temporary first written in a divergent if",
+             ps30_alloc_branch);
+    CHECK_PS("hsw ps_3_0 a temporary first written in part",
+             ps30_alloc_partial);
+    CHECK_PS("hsw ps_3_0 a subroutine reading a temporary not yet written",
+             ps30_alloc_call);
+    CHECK_PS("V9XD9's hand ps_3_0 Sm3Temps: r11-r31", d9_sm3_temps_ps);
+    CHECK_PS("V9XD9's hand ps_3_0 Sm3Constants smallest: mov oC0, c40",
+             d9_sm3_c40_ps);
+    /* Sm3Limits: 24 dynamic ifs deep and 4 loops of 13 (28561 turns). */
+    CHECK_PS("V9XD9's hand ps_3_0 Sm3Limits: 24 nested ifs, true",
+             d9_sm3_nest24_ps);
+    CHECK_PS("V9XD9's hand ps_3_0 Sm3Limits: 24 nested ifs, last false",
+             d9_sm3_nest24_false_ps);
+    CHECK_PS("V9XD9's hand ps_3_0 Sm3Limits: 4 nested loops of 13",
+             d9_sm3_loop4_ps);
+    /* Sm3Constants (every fifth of c0-c220, c223) and Sm3Long (c0-c223)
+     * read more constants than the push block holds: pulled in H5e2. */
+    REFUSED("hsw fxc ps_3_0 Sm3Constants (H5e2)", d9_sm3_constants_ps);
+    REFUSED("hsw fxc ps_3_0 Sm3Long (H5e2)", d9_sm3_long_ps);
+
+    /* The vertex shaders are the card rows'; nothing here runs them. */
     (void)d9_sm3_outputs_vs;
     (void)d9_sm3_flow_vs;
     (void)d9_sm3_vpos_vs;
     (void)d9_sm3_lod_vs;
     (void)d9_sm3_constants_vs;
-    (void)d9_sm3_constants_ps;
     (void)d9_sm3_long_vs;
-    (void)d9_sm3_long_ps;
+    (void)d9_sm3_long512;
+    (void)d9_sm3_long512_constant;
+    (void)d9_sm3_long512_want;
 
     /* H3b: pixel shaders 1.2-1.4, held to +-8, with Gen3's stage setups.
      * A stage not a cube is a volume for a three-coordinate lookup. */

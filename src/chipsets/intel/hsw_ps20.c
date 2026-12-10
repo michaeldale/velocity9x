@@ -63,6 +63,14 @@
 #define V9X_HSW_PS20_G_PAD     ((v9x_u8)(42u + 4u * 10u))
 #define V9X_HSW_PS20_G_PAIR    ((v9x_u8)(42u + 4u * 11u))
 
+/* ps_3_0's register files (H5e): r0-r31 and c0-c223. r# share the twelve
+ * four-register blocks of g42-g89 by live range; c# share the push
+ * block's 32 slots, those the program reads packed in ascending order. */
+#define V9X_HSW_PS30_TEMPS          32u
+#define V9X_HSW_PS30_CONSTANTS      224u
+#define V9X_HSW_PS30_TEMP_BLOCKS     12u
+#define V9X_HSW_PS30_NO_SLOT        ((v9x_u8)0xffu)
+
 /* ps_3_0 (H5a): v0-v9, by D3DDECLUSAGE (d3d9types.h): TEXCOORD 5, COLOR
  * 10. */
 #define V9X_HSW_PS30_INPUTS         10u
@@ -149,6 +157,13 @@ typedef struct v9x_hsw_ps20_gen {
     int ps14;               /* ps_1_4: t# are coordinates, not results  */
     v9x_u32 pads;           /* texm3x2/3x3 pad rows so far              */
     int ps30;               /* ps_3_0 (H5): v0-v9 by semantic, no t#     */
+    /* H5e: each temporary's first register (r0-r11 fixed below 3.0, by
+     * live range at 3.0), each constant's push slot (c_k in slot k below
+     * 3.0, those read packed at 3.0; NO_SLOT when unread), and the 3.0
+     * temporaries cleared at the start. */
+    v9x_u8 temp_reg[V9X_HSW_PS30_TEMPS];
+    v9x_u8 const_slot[V9X_HSW_PS30_CONSTANTS];
+    v9x_u32 temp_zero;
     v9x_u8 v_attr[V9X_HSW_PS30_INPUTS]; /* v# to setup attribute, or */
                             /* V9X_HSW_PS30_NO_ATTR                      */
     /* H5b: the i# and b# the kernel is built for (the application's, the
@@ -523,7 +538,7 @@ static V9X_HSW_PS20_OP v9x_hsw_ps20_source(V9X_HSW_PS20_GEN *g,
     switch (src->file) {
     case V9X_SM_FILE_TEMP:
         base = v9x_hsw_ps20_reg(
-            (v9x_u8)(V9X_HSW_PS20_G_R + 4ul * src->index + lane));
+            (v9x_u8)(g->temp_reg[src->index & 31u] + lane));
         break;
     case V9X_SM_FILE_INPUT:
         if (src->rel != 0u) {
@@ -559,11 +574,17 @@ static V9X_HSW_PS20_OP v9x_hsw_ps20_source(V9X_HSW_PS20_GEN *g,
             base = v9x_hsw_ps20_imm(0.0f);
         }
         break;
+    /* A constant from its push slot (c_k in k below 3.0; packed at 3.0,
+     * H5e). */
     default:
-        base = v9x_hsw_ps20_scalar(
-            (v9x_u8)(g->desc->const_grf + src->index / 2ul),
-            4ul * (src->index % 2ul) + lane);
+    {
+        v9x_u32 at = g->const_slot[src->index < V9X_HSW_PS30_CONSTANTS
+                                       ? src->index : 0u];
+
+        base = v9x_hsw_ps20_scalar((v9x_u8)(g->desc->const_grf + at / 2ul),
+                                   4ul * (at % 2ul) + lane);
         break;
+    }
     }
     switch (src->mod) {
     case V9X_SM_SRC_NEG:
@@ -955,7 +976,8 @@ static void v9x_hsw_ps20_arithmetic(V9X_HSW_PS20_GEN *g,
 
 /* The destination's first register: r#, oC0, or at 1.2 and 1.3 a
  * texture register. */
-static v9x_u8 v9x_hsw_ps20_destination(const V9X_SM_INST *inst)
+static v9x_u8 v9x_hsw_ps20_destination(const V9X_HSW_PS20_GEN *g,
+                                       const V9X_SM_INST *inst)
 {
     if (inst->dst.file == V9X_SM_FILE_COLOROUT) {
         return V9X_HSW_PS20_G_OUT;
@@ -963,7 +985,7 @@ static v9x_u8 v9x_hsw_ps20_destination(const V9X_SM_INST *inst)
     if (inst->dst.file == V9X_SM_FILE_TEXTURE) {
         return (v9x_u8)(V9X_HSW_PS20_G_TR + 4ul * inst->dst.index);
     }
-    return (v9x_u8)(V9X_HSW_PS20_G_R + 4ul * inst->dst.index);
+    return g->temp_reg[inst->dst.index & 31u];
 }
 
 /*
@@ -1043,7 +1065,7 @@ static void v9x_hsw_ps20_pmov(V9X_HSW_PS20_GEN *g, v9x_u8 dst,
 static void v9x_hsw_ps20_commit(V9X_HSW_PS20_GEN *g, const V9X_SM_INST *inst,
                                 v9x_u8 from)
 {
-    v9x_u8 dst = v9x_hsw_ps20_destination(inst);
+    v9x_u8 dst = v9x_hsw_ps20_destination(g, inst);
     v9x_u8 sat = (inst->dst.mod & V9X_SM_DST_SAT) != 0u ? 1u : 0u;
     int predicated = (inst->flags & V9X_SM_INST_PREDICATED) != 0u;
     v9x_u32 c;
@@ -1707,13 +1729,15 @@ static int v9x_hsw_ps20_source_ok(const V9X_HSW_PS20_GEN *g,
     }
     switch (src->file) {
     case V9X_SM_FILE_TEMP:
-        return src->index < V9X_HSW_PS20_TEMPS;
+        return src->index < (g->ps30 ? V9X_HSW_PS30_TEMPS
+                                     : V9X_HSW_PS20_TEMPS);
     case V9X_SM_FILE_INPUT:
         return src->index < V9X_HSW_PS20_COLOURS;
     case V9X_SM_FILE_TEXTURE:
         return src->index < V9X_HSW_PS20_SETS;
     case V9X_SM_FILE_CONST:
-        return src->index < V9X_HSW_PS20_CONSTANTS;
+        return src->index < (g->ps30 ? V9X_HSW_PS30_CONSTANTS
+                                     : V9X_HSW_PS20_CONSTANTS);
     default:
         return 0;
     }
@@ -2189,7 +2213,8 @@ static int v9x_hsw_ps20_supported(V9X_HSW_PS20_GEN *g)
              !(g->ps30 && v9x_hsw_ps20_p0_ok(&inst->pred))) ||
             inst->dst.shift != 0u ||
             !((inst->dst.file == V9X_SM_FILE_TEMP &&
-               inst->dst.index < V9X_HSW_PS20_TEMPS) ||
+               inst->dst.index < (g->ps30 ? V9X_HSW_PS30_TEMPS
+                                         : V9X_HSW_PS20_TEMPS)) ||
               (inst->dst.file == V9X_SM_FILE_COLOROUT &&
                inst->dst.index == 0u) ||
               (inst->dst.file == V9X_SM_FILE_DEPTHOUT &&
@@ -2925,29 +2950,246 @@ v9x_u32 v9x_intel_hsw_ps20_samplers(const V9X_SM_PROGRAM *program)
     return mask;
 }
 
+/* ---- ps_3_0's register files (H5e) -------------------------------- */
+
+/*
+ * Each constant's push slot. Below 3.0, c_k is in slot k. At 3.0 the
+ * constants the program reads (a matrix its src1's rows too) take slots
+ * 0 on in ascending order, so c32-c223 are read where c0-c31 were; the
+ * build and the block agree by both calling this. The count read, which
+ * may pass the 32 slots (then nothing past them is mapped).
+ */
+static v9x_u32 v9x_hsw_ps20_const_map(const V9X_SM_PROGRAM *program,
+                                      v9x_u8 slot[V9X_HSW_PS30_CONSTANTS])
+{
+    static v9x_u8 read[V9X_HSW_PS30_CONSTANTS];
+    v9x_u32 count = 0ul;
+    v9x_u32 i;
+    v9x_u32 k;
+
+    for (k = 0ul; k < V9X_HSW_PS30_CONSTANTS; ++k) {
+        slot[k] = program->major == 3ul || k >= V9X_HSW_PS20_CONSTANTS
+                      ? V9X_HSW_PS30_NO_SLOT : (v9x_u8)k;
+        read[k] = 0u;
+    }
+    if (program->major != 3ul) {
+        return V9X_HSW_PS20_CONSTANTS;
+    }
+    for (i = 0ul; i < program->count; ++i) {
+        const V9X_SM_INST *inst = &program->inst[i];
+
+        for (k = 0ul; k < inst->sources && k < 4ul; ++k) {
+            v9x_u32 rows = k == 1ul ? v9x_hsw_ps20_matrix_rows(inst->op)
+                                    : 0ul;
+            v9x_u32 n;
+
+            for (n = 0ul; n < (rows != 0ul ? rows : 1ul); ++n) {
+                if (inst->src[k].file == V9X_SM_FILE_CONST &&
+                    inst->src[k].index + n < V9X_HSW_PS30_CONSTANTS) {
+                    read[inst->src[k].index + n] = 1u;
+                }
+            }
+        }
+    }
+    for (k = 0ul; k < V9X_HSW_PS30_CONSTANTS; ++k) {
+        if (read[k] == 0u) {
+            continue;
+        }
+        if (count < V9X_HSW_PS20_CONSTANTS) {
+            slot[k] = (v9x_u8)count;
+        }
+        ++count;
+    }
+    return count;
+}
+
+/* Whether instruction inst reads temporary t (sources, a matrix's rows,
+ * texkill's register, and a write that keeps some of t: a partial mask
+ * or a predicate). */
+static int v9x_hsw_ps20_reads_temp(const V9X_SM_INST *inst, v9x_u32 t)
+{
+    v9x_u32 k;
+
+    for (k = 0ul; k < inst->sources && k < 4ul; ++k) {
+        v9x_u32 rows = k == 1ul ? v9x_hsw_ps20_matrix_rows(inst->op) : 0ul;
+
+        if (inst->src[k].file == V9X_SM_FILE_TEMP &&
+            t >= inst->src[k].index &&
+            t < inst->src[k].index + (rows != 0ul ? rows : 1ul)) {
+            return 1;
+        }
+    }
+    if (inst->op == V9X_SM_OP_TEXKILL) {
+        return inst->dst.file == V9X_SM_FILE_TEMP && inst->dst.index == t;
+    }
+    return (inst->flags & V9X_SM_INST_HAS_DST) != 0u &&
+           inst->dst.file == V9X_SM_FILE_TEMP && inst->dst.index == t &&
+           (inst->dst.mask != 0xfu ||
+            (inst->flags & V9X_SM_INST_PREDICATED) != 0u);
+}
+
+/* Whether inst writes temporary t. */
+static int v9x_hsw_ps20_writes_temp(const V9X_SM_INST *inst, v9x_u32 t)
+{
+    return inst->op != V9X_SM_OP_TEXKILL &&
+           (inst->flags & V9X_SM_INST_HAS_DST) != 0u &&
+           inst->dst.file == V9X_SM_FILE_TEMP && inst->dst.index == t;
+}
+
+/*
+ * ps_3_0's r0-r31 into the twelve blocks of g42-g89 (temp_reg), by live
+ * range over the program's instructions, linear scan, a block free again
+ * after its last reference. A range:
+ *
+ *   - starts at its first reference when that is a write of all four
+ *     components, unpredicated, outside every if and loop, in the main
+ *     program; otherwise at 0, and the register is cleared there
+ *     (temp_zero): the interpreter's registers start at 0, and a write
+ *     that may not run (a branch, a loop of no turns, a predicate)
+ *     leaves what was there.
+ *   - in a subroutine (past the first label), inlined at each call, is
+ *     the whole program.
+ *
+ * No range starts inside a loop (the first rule), so one live into a
+ * loop has started before it: every other range live in the loop's body
+ * overlaps it, and the next turn finds its block untouched. A range need
+ * not be stretched to the loop's end.
+ *
+ * 0 when more are live at once than there are blocks (refused, H5e).
+ */
+static int v9x_hsw_ps20_allocate(V9X_HSW_PS20_GEN *g)
+{
+    static v9x_u32 start[V9X_HSW_PS30_TEMPS];
+    static v9x_u32 end[V9X_HSW_PS30_TEMPS];
+    v9x_u32 block_end[V9X_HSW_PS30_TEMP_BLOCKS];
+    const V9X_SM_PROGRAM *program = g->program;
+    v9x_u32 count = program->count;
+    v9x_u32 depth = 0ul;
+    v9x_u32 sub = count;
+    v9x_u32 done = 0ul;
+    v9x_u32 i;
+    v9x_u32 t;
+
+    for (t = 0ul; t < V9X_HSW_PS30_TEMPS; ++t) {
+        start[t] = V9X_HSW_PS30_NONE;
+        end[t] = 0ul;
+        g->temp_reg[t] = 0u;
+    }
+    g->temp_zero = 0ul;
+    for (i = 0ul; i < count; ++i) {
+        const V9X_SM_INST *inst = &program->inst[i];
+
+        switch (inst->op) {
+        case V9X_SM_OP_LABEL:
+            if (sub == count) {
+                sub = i;
+            }
+            break;
+        case V9X_SM_OP_REP:
+        case V9X_SM_OP_LOOP:
+        case V9X_SM_OP_IF:
+        case V9X_SM_OP_IFC:
+            ++depth;
+            break;
+        case V9X_SM_OP_ENDREP:
+        case V9X_SM_OP_ENDLOOP:
+        case V9X_SM_OP_ENDIF:
+            depth = depth > 0ul ? depth - 1ul : 0ul;
+            break;
+        default:
+            break;
+        }
+        for (t = 0ul; t < V9X_HSW_PS30_TEMPS; ++t) {
+            int reads = v9x_hsw_ps20_reads_temp(inst, t);
+            int writes = v9x_hsw_ps20_writes_temp(inst, t);
+
+            if (!reads && !writes) {
+                continue;
+            }
+            if (start[t] == V9X_HSW_PS30_NONE) {
+                if (!reads && writes && depth == 0ul && i < sub) {
+                    start[t] = i;
+                } else {
+                    start[t] = 0ul;
+                    g->temp_zero |= 1ul << t;
+                }
+            }
+            end[t] = i;
+            if (i >= sub) {
+                start[t] = 0ul;
+                end[t] = count;
+                g->temp_zero |= 1ul << t;
+            }
+        }
+    }
+    /* Linear scan: the unplaced range starting first takes a block whose
+     * range has ended before it starts. */
+    for (i = 0ul; i < V9X_HSW_PS30_TEMP_BLOCKS; ++i) {
+        block_end[i] = V9X_HSW_PS30_NONE;
+    }
+    for (;;) {
+        v9x_u32 next = V9X_HSW_PS30_TEMPS;
+        v9x_u32 b;
+
+        for (t = 0ul; t < V9X_HSW_PS30_TEMPS; ++t) {
+            if (start[t] != V9X_HSW_PS30_NONE &&
+                (done & (1ul << t)) == 0ul &&
+                (next == V9X_HSW_PS30_TEMPS || start[t] < start[next])) {
+                next = t;
+            }
+        }
+        if (next == V9X_HSW_PS30_TEMPS) {
+            return 1;
+        }
+        for (b = 0ul; b < V9X_HSW_PS30_TEMP_BLOCKS; ++b) {
+            if (block_end[b] == V9X_HSW_PS30_NONE ||
+                block_end[b] < start[next]) {
+                break;
+            }
+        }
+        if (b == V9X_HSW_PS30_TEMP_BLOCKS) {
+            return 0;
+        }
+        block_end[b] = end[next];
+        g->temp_reg[next] = (v9x_u8)(V9X_HSW_PS20_G_R + 4ul * b);
+        done |= 1ul << next;
+    }
+}
+
 void v9x_intel_hsw_ps20_constants(const V9X_SM_PROGRAM *program,
                                   const float (*app)[4],
                                   const V9X_SM_STAGES *stages,
                                   v9x_u32 out[V9X_HSW_PS20_CONST_DWORDS])
 {
+    static v9x_u8 slot[V9X_HSW_PS30_CONSTANTS];
     v9x_u32 k;
     v9x_u32 c;
     v9x_u32 i;
 
-    for (k = 0ul; k < V9X_HSW_PS20_CONSTANTS; ++k) {
+    /* Each constant in its slot (v9x_hsw_ps20_const_map: c_k in k below
+     * 3.0, those read packed at 3.0); a slot nothing takes is 0. */
+    (void)v9x_hsw_ps20_const_map(program, slot);
+    for (k = 0ul; k < 4ul * V9X_HSW_PS20_CONSTANTS; ++k) {
+        out[k] = 0ul;
+    }
+    for (k = 0ul; k < V9X_HSW_PS30_CONSTANTS; ++k) {
+        if (slot[k] == V9X_HSW_PS30_NO_SLOT) {
+            continue;
+        }
         for (c = 0ul; c < 4ul; ++c) {
-            out[4ul * k + c] = v9x_hsw_ps20_bits(app[k][c]);
+            out[4ul * slot[k] + c] = v9x_hsw_ps20_bits(app[k][c]);
         }
     }
     for (i = 0ul; i < program->count; ++i) {
         const V9X_SM_INST *inst = &program->inst[i];
 
         if (inst->op != V9X_SM_OP_DEF ||
-            inst->dst.index >= V9X_HSW_PS20_CONSTANTS) {
+            inst->dst.index >= V9X_HSW_PS30_CONSTANTS ||
+            slot[inst->dst.index] == V9X_HSW_PS30_NO_SLOT) {
             continue;
         }
         for (c = 0ul; c < 4ul; ++c) {
-            out[4ul * inst->dst.index + c] = inst->imm[c];
+            out[4ul * slot[inst->dst.index] + c] = inst->imm[c];
         }
     }
     if (program->major != 1ul) {
@@ -3011,6 +3253,23 @@ v9x_status v9x_intel_hsw_ps20_build(v9x_u32 *out, v9x_u32 capacity,
         return V9X_STATUS_UNSUPPORTED;
     }
 
+    /* H5e: the constants' push slots, and the temporaries' registers (by
+     * live range at 3.0). More constants read than slots, or more
+     * temporaries live at once than blocks, is refused. */
+    if (v9x_hsw_ps20_const_map(program, g.const_slot) >
+        V9X_HSW_PS20_CONSTANTS) {
+        return V9X_STATUS_UNSUPPORTED;
+    }
+    if (g.ps30) {
+        if (!v9x_hsw_ps20_allocate(&g)) {
+            return V9X_STATUS_UNSUPPORTED;
+        }
+    } else {
+        for (i = 0ul; i < V9X_HSW_PS20_TEMPS; ++i) {
+            g.temp_reg[i] = (v9x_u8)(V9X_HSW_PS20_G_R + 4ul * i);
+        }
+    }
+
     /* Every register starts at zero in the interpreter, so a channel read
      * before it is written reads 0: each temporary the program names, and
      * oC0, are cleared. */
@@ -3051,12 +3310,17 @@ v9x_status v9x_intel_hsw_ps20_build(v9x_u32 *out, v9x_u32 capacity,
             touched |= ((1ul << V9X_HSW_PS20_1X_STAGES) - 1ul) << 6;
         }
     }
-    for (i = 0ul; i < V9X_HSW_PS20_TEMPS; ++i) {
+    /* 3.0: the temporaries whose range starts at 0 (v9x_hsw_ps20_allocate)
+     * in place of those named. */
+    if (g.ps30) {
+        touched = g.temp_zero;
+    }
+    for (i = 0ul; i < V9X_HSW_PS30_TEMPS; ++i) {
         if ((touched & (1ul << i)) == 0ul) {
             continue;
         }
         for (c = 0ul; c < 4ul; ++c) {
-            v9x_hsw_ps20_mov(&g, (v9x_u8)(V9X_HSW_PS20_G_R + 4ul * i + c),
+            v9x_hsw_ps20_mov(&g, (v9x_u8)(g.temp_reg[i] + c),
                              v9x_hsw_ps20_imm(0.0f), 0u);
         }
     }

@@ -177,7 +177,14 @@ with `reset`). A decision record a step, and a commit on main.
     v#[aL] by compare and predicated pln over the declared inputs.
   - The Oland's 5d set and fxc's Sm3LodDeriv match the interpreter;
     twelve planted bugs caught.
-  - Next: H5e.
+- 2026-12-10: H5e cut in two, H5e1 done on the host.
+  [`2026-12-10-haswell-ps30-registers.md`](../decisions/2026-12-10-haswell-ps30-registers.md).
+  - H5e1: c# read packed into the push block's 32 slots; r0-r31 into
+    g42-g89's twelve blocks by live range. More of either is refused.
+  - H5e2: constants pulled from a per-draw buffer, for programs reading
+    more than 32 (V9XD9's Sm3Constants and Sm3Long).
+  - Spilling temporaries (thirteen or more live) is not planned yet.
+  - Next: H5e2.
 
 ## Not in this plan
 

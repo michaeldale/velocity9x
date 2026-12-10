@@ -104,9 +104,11 @@ struct v9x_hsw_ps20_info {
 
 /* The push block as float bits, c_k at dwords 4k to 4k + 3: the shader's
  * def where it has one, else the application's (app, at least
- * V9X_HSW_PS20_CONSTANTS registers). For a 1.x program c0-c7 are then
- * held to [-1, 1] and C8 on are the stages' terms (above); stages may be
- * null for a 2.0 program. */
+ * V9X_HSW_PS20_CONSTANTS registers, 224 for a ps_3_0 program). At 3.0 the
+ * constants the program reads are packed into the 32 slots in ascending
+ * order (H5e), so k is the slot, not the register. For a 1.x program
+ * c0-c7 are then held to [-1, 1] and C8 on are the stages' terms
+ * (above); stages may be null for a 2.0 or 3.0 program. */
 void v9x_intel_hsw_ps20_constants(const V9X_SM_PROGRAM *program,
                                   const float (*app)[4],
                                   const V9X_SM_STAGES *stages,
