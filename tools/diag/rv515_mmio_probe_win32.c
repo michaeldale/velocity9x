@@ -26,6 +26,9 @@
  * left them, the pipe count, where the frame buffer sits in the GPU's
  * address space, and whether a VBE mode scans out through D1GRPH.
  *
+ * /scan:<seconds> writes only [Report] and [Scan]: where in the frame D1's
+ * flips are taken, sampled for that long (v9x_scan).
+ *
  * Without /mc nothing on the device is written. With /mc the VxD writes
  * MC_IND_INDEX (read select only) and restores it; see rv515_mmio_probe.asm.
  */
@@ -138,6 +141,29 @@
 #define V9X_RV_UPDATE_LOCK         0x00010000ul
 #define V9X_RV_IN_VBLANK           0x00000001ul
 #define V9X_RV_VIEWPORT_MASK       0x3ffful
+
+/*
+ * /scan:<seconds>: where in the frame D1's flips are taken (GitHub issue
+ * 43, docs\issues\2026-12-06-github-43-x1300-stale-band-at-top.md).
+ * Reads D1CRTC_STATUS, D1CRTC_STATUS_POSITION and D1GRPH_UPDATE together,
+ * one DIOC after another through one open handle, for that long, and
+ * notes every sample where GRPH_UPDATE's pending bit went from set to
+ * clear: the controller took a flip between the two samples. The scan
+ * position is AVIVO_D1CRTC_STATUS_POSITION's 12:0 (radeon_reg.h; Linux
+ * radeon_get_crtc_scanoutpos reads the vertical position from those
+ * bits), and D1CRTC_V_BLANK_START_END and D1CRTC_V_TOTAL are read too so
+ * the record says where the blank is; the layout is not checked against
+ * an AMD register guide, so CRTC_STATUS's own vertical-blank bit is what
+ * classifies each sample. Reads only, as every other mode.
+ */
+#define V9X_RV_CRTC_V_TOTAL        0x6020ul
+#define V9X_RV_CRTC_V_BLANK        0x6024ul
+#define V9X_RV_CRTC_POSITION       0x60a0ul
+#define V9X_RV_POSITION_MASK       0x1ffful
+#define V9X_SCAN_SECONDS_MAX       120ul
+#define V9X_SCAN_BUCKET_LINES      16ul
+#define V9X_SCAN_BUCKETS           64u
+#define V9X_SCAN_EVENTS            48u
 
 /* The two display controllers (rs600 display, radeon_asic.c), the second
  * 0800h above the first (r500_reg.h). */
@@ -549,6 +575,356 @@ static int v9x_switch(const char *name)
     return 0;
 }
 
+/* The number after name on the command line ("/scan:30" gives 30); 0
+ * when the switch is absent or has no digits. */
+static DWORD v9x_switch_number(const char *name)
+{
+    const char *line = GetCommandLineA();
+    int length = lstrlenA(name);
+    DWORD value = 0ul;
+
+    for (; line != 0 && *line != '\0'; ++line) {
+        int index = 0;
+
+        while (index < length && line[index] == name[index]) {
+            ++index;
+        }
+        if (index != length) {
+            continue;
+        }
+        line += length;
+        while (*line >= '0' && *line <= '9' && value < 100000ul) {
+            value = value * 10ul + (DWORD)(*line - '0');
+            ++line;
+        }
+        return value;
+    }
+    return 0ul;
+}
+
+/* The scan's request slots, in the order v9x_scan asks for them. */
+#define V9X_SCAN_STATUS   0u
+#define V9X_SCAN_POSITION 1u
+#define V9X_SCAN_UPDATE   2u
+#define V9X_SCAN_PRIMARY  3u
+#define V9X_SCAN_V_TOTAL  4u
+#define V9X_SCAN_V_BLANK  5u
+#define V9X_SCAN_FLIP_CONTROL 6u
+#define V9X_SCAN_SECONDARY    7u
+#define V9X_SCAN_SLOTS    8u
+#define V9X_RV_GRPH_SECONDARY      0x6118ul
+#define V9X_RV_GRPH_FLIP_CONTROL   0x6148ul
+
+struct v9x_scan_counts {
+    DWORD samples;
+    DWORD sample_errors;
+    DWORD rises;
+    DWORD clears;
+    DWORD clears_in_blank;
+    DWORD clears_active;
+    DWORD clears_active_same_frame;
+    DWORD pending_through_blank;
+    DWORD address_changes;
+    DWORD silent_changes;
+    DWORD silent_in_blank;
+    DWORD silent_same_frame;
+    DWORD max_gap_lines;
+    DWORD active_line_min;
+    DWORD active_line_max;
+    DWORD histogram[V9X_SCAN_BUCKETS];
+    DWORD silent_histogram[V9X_SCAN_BUCKETS];
+    /* The first mid-frame address changes with no pending bit: the
+     * sample's line and the one before it, the old and new address,
+     * GRPH_UPDATE, GRPH_FLIP_CONTROL and GRPH_SECONDARY (the last two in
+     * the event_previous_update and event_status slots). */
+    DWORD events;
+    DWORD event_line[V9X_SCAN_EVENTS];
+    DWORD event_previous_line[V9X_SCAN_EVENTS];
+    DWORD event_old[V9X_SCAN_EVENTS];
+    DWORD event_new[V9X_SCAN_EVENTS];
+    DWORD event_update[V9X_SCAN_EVENTS];
+    DWORD event_previous_update[V9X_SCAN_EVENTS];
+    DWORD event_status[V9X_SCAN_EVENTS];
+};
+
+static struct v9x_scan_counts v9x_scan_counts;
+
+static void v9x_scan_publish(DWORD seconds, DWORD elapsed_ms)
+{
+    struct v9x_scan_counts *s = &v9x_scan_counts;
+    char key[16];
+    DWORD index;
+
+    v9x_number("Scan", "Seconds", seconds);
+    v9x_number("Scan", "ElapsedMs", elapsed_ms);
+    v9x_number("Scan", "Samples", s->samples);
+    v9x_number("Scan", "SampleErrors", s->sample_errors);
+    v9x_number("Scan", "MaxGapLines", s->max_gap_lines);
+    v9x_number("Scan", "ActiveLineMin", s->active_line_min);
+    v9x_number("Scan", "ActiveLineMax", s->active_line_max);
+    v9x_number("Scan", "PendingRises", s->rises);
+    v9x_number("Scan", "PendingClears", s->clears);
+    v9x_number("Scan", "ClearsSeenInBlank", s->clears_in_blank);
+    v9x_number("Scan", "ClearsSeenActive", s->clears_active);
+    v9x_number("Scan", "ClearsInsideActiveFrame",
+               s->clears_active_same_frame);
+    v9x_number("Scan", "PendingThroughBlank", s->pending_through_blank);
+    v9x_number("Scan", "AddressChanges", s->address_changes);
+    v9x_number("Scan", "AddressChangesNoPending", s->silent_changes);
+    v9x_number("Scan", "NoPendingSeenInBlank", s->silent_in_blank);
+    v9x_number("Scan", "NoPendingInsideActiveFrame", s->silent_same_frame);
+    v9x_number("Scan", "BucketLines", V9X_SCAN_BUCKET_LINES);
+    for (index = 0ul; index < V9X_SCAN_BUCKETS; ++index) {
+        if (s->histogram[index] == 0ul) {
+            continue;
+        }
+        lstrcpyA(key, "ClearLine");
+        v9x_decimal(key + 9, index * V9X_SCAN_BUCKET_LINES);
+        v9x_number("Scan", key, s->histogram[index]);
+    }
+    for (index = 0ul; index < V9X_SCAN_BUCKETS; ++index) {
+        if (s->silent_histogram[index] == 0ul) {
+            continue;
+        }
+        lstrcpyA(key, "NoPendingLine");
+        v9x_decimal(key + 13, index * V9X_SCAN_BUCKET_LINES);
+        v9x_number("Scan", key, s->silent_histogram[index]);
+    }
+    /* Event<n>=line,line before,old address,new address,GRPH_UPDATE,
+     * GRPH_FLIP_CONTROL,GRPH_SECONDARY, in hex: the mid-frame address
+     * changes with no pending bit only (NoPendingInsideActiveFrame). */
+    for (index = 0ul; index < s->events; ++index) {
+        char text[96];
+        char *at = text;
+        DWORD fields[7];
+        DWORD field;
+
+        /* C89: an aggregate initializer must be constant. */
+        fields[0] = s->event_line[index];
+        fields[1] = s->event_previous_line[index];
+        fields[2] = s->event_old[index];
+        fields[3] = s->event_new[index];
+        fields[4] = s->event_update[index];
+        fields[5] = s->event_previous_update[index];
+        fields[6] = s->event_status[index];
+        for (field = 0ul; field < 7ul; ++field) {
+            if (field != 0ul) {
+                *at++ = ',';
+            }
+            v9x_hex(at, fields[field], 8);
+            at += 8;
+        }
+        *at = '\0';
+        lstrcpyA(key, "Event");
+        v9x_decimal(key + 5, index);
+        v9x_text("Scan", key, text);
+    }
+}
+
+/*
+ * The sampling loop. A clear is the pending bit seen set in one sample and
+ * clear in the next; its line is the second sample's, and the first
+ * sample's line bounds it from below. Classed by the second sample's
+ * vertical-blank bit, and as "inside an active frame" when both samples
+ * are outside the blank and the line only went forward between them, so
+ * the controller took the address while it was scanning visible lines.
+ * A pending bit seen set before a blank and still set after it is a flip
+ * the blank did not take.
+ */
+static int v9x_scan(DWORD seconds)
+{
+    struct v9x_scan_counts *s = &v9x_scan_counts;
+    HANDLE device;
+    DWORD returned;
+    DWORD start;
+    DWORD now;
+    DWORD line;
+    DWORD previous_line = 0ul;
+    DWORD previous_update = 0ul;
+    DWORD previous_primary = 0ul;
+    DWORD gap;
+    int previous_blank = 0;
+    int pending_seen_in_blank = 0;
+    int have_previous = 0;
+    int blank;
+    int pending;
+    int previous_pending;
+    int short_gap = 0;
+    LARGE_INTEGER frequency;
+    LARGE_INTEGER sample_time;
+    LARGE_INTEGER previous_time;
+
+    /* A gap between samples shorter than half a 60 Hz frame cannot hold a
+     * whole frame, so a line that went forward crossed no blank. */
+    if (!QueryPerformanceFrequency(&frequency) ||
+        frequency.LowPart == 0ul) {
+        frequency.LowPart = 0ul;
+    }
+    previous_time.LowPart = 0ul;
+    previous_time.HighPart = 0l;
+    if (seconds > V9X_SCAN_SECONDS_MAX) {
+        seconds = V9X_SCAN_SECONDS_MAX;
+    }
+    v9x_request.count = V9X_SCAN_SLOTS;
+    v9x_request.mc_count = 0ul;
+    v9x_request.offsets[V9X_SCAN_STATUS] = V9X_RV_CRTC_STATUS;
+    v9x_request.offsets[V9X_SCAN_POSITION] = V9X_RV_CRTC_POSITION;
+    v9x_request.offsets[V9X_SCAN_UPDATE] = V9X_RV_GRPH_UPDATE;
+    v9x_request.offsets[V9X_SCAN_PRIMARY] = V9X_RV_GRPH_PRIMARY;
+    v9x_request.offsets[V9X_SCAN_V_TOTAL] = V9X_RV_CRTC_V_TOTAL;
+    v9x_request.offsets[V9X_SCAN_V_BLANK] = V9X_RV_CRTC_V_BLANK;
+    v9x_request.offsets[V9X_SCAN_FLIP_CONTROL] = V9X_RV_GRPH_FLIP_CONTROL;
+    v9x_request.offsets[V9X_SCAN_SECONDARY] = V9X_RV_GRPH_SECONDARY;
+    s->active_line_min = 0xfffffffful;
+
+    device = CreateFileA(V9X_RVMM_VXD, 0, 0, 0, CREATE_NEW,
+                         FILE_FLAG_DELETE_ON_CLOSE, 0);
+    if (device == INVALID_HANDLE_VALUE) {
+        v9x_text("Report", "Result", "VXD-LOAD-FAILED");
+        v9x_key("Report", "LoadError", GetLastError());
+        return 0;
+    }
+    start = GetTickCount();
+    for (;;) {
+        now = GetTickCount();
+        if (now - start >= seconds * 1000ul) {
+            break;
+        }
+        returned = 0ul;
+        if (!DeviceIoControl(device, V9X_RVMM_CAPTURE, &v9x_request,
+                             sizeof(v9x_request), &v9x_result,
+                             sizeof(v9x_result), &returned, 0) ||
+            returned != sizeof(v9x_result) ||
+            v9x_result.magic != V9X_RVMM_MAGIC ||
+            (v9x_result.status & V9X_ST_SNAPSHOT_TAKEN) == 0ul ||
+            v9x_result.accepted != V9X_SCAN_SLOTS) {
+            ++s->sample_errors;
+            if (s->sample_errors > 16ul && s->samples == 0ul) {
+                break;
+            }
+            continue;
+        }
+        ++s->samples;
+        short_gap = 0;
+        if (frequency.LowPart != 0ul &&
+            QueryPerformanceCounter(&sample_time)) {
+            /* Low halves only: a wrap between two samples makes one gap
+             * look huge, which only drops that sample. */
+            short_gap = have_previous &&
+                        sample_time.LowPart - previous_time.LowPart <
+                            frequency.LowPart / 120ul;
+            previous_time = sample_time;
+        }
+        blank = (v9x_result.first[V9X_SCAN_STATUS] &
+                 V9X_RV_IN_VBLANK) != 0ul;
+        line = v9x_result.first[V9X_SCAN_POSITION] & V9X_RV_POSITION_MASK;
+        pending = (v9x_result.first[V9X_SCAN_UPDATE] &
+                   V9X_RV_UPDATE_PENDING) != 0ul;
+        if (!blank) {
+            if (line < s->active_line_min) {
+                s->active_line_min = line;
+            }
+            if (line > s->active_line_max) {
+                s->active_line_max = line;
+            }
+        }
+        if (!have_previous) {
+            v9x_key("Scan", "FirstStatus", v9x_result.first[V9X_SCAN_STATUS]);
+            v9x_key("Scan", "FirstPosition",
+                    v9x_result.first[V9X_SCAN_POSITION]);
+            v9x_key("Scan", "VTotal", v9x_result.first[V9X_SCAN_V_TOTAL]);
+            v9x_key("Scan", "VBlankStartEnd",
+                    v9x_result.first[V9X_SCAN_V_BLANK]);
+            have_previous = 1;
+        } else {
+            previous_pending = (previous_update & V9X_RV_UPDATE_PENDING) !=
+                               0ul;
+            gap = line >= previous_line ? line - previous_line : line;
+            if (gap > s->max_gap_lines) {
+                s->max_gap_lines = gap;
+            }
+            if (!previous_pending && pending) {
+                ++s->rises;
+                pending_seen_in_blank = 0;
+            }
+            if (previous_pending && !pending) {
+                ++s->clears;
+                if (blank) {
+                    ++s->clears_in_blank;
+                } else {
+                    ++s->clears_active;
+                    if (!previous_blank && line >= previous_line &&
+                        short_gap) {
+                        ++s->clears_active_same_frame;
+                    }
+                }
+                if (line / V9X_SCAN_BUCKET_LINES < V9X_SCAN_BUCKETS) {
+                    ++s->histogram[line / V9X_SCAN_BUCKET_LINES];
+                }
+            }
+            if (pending && blank) {
+                pending_seen_in_blank = 1;
+            }
+            if (pending && !blank && previous_blank &&
+                pending_seen_in_blank) {
+                ++s->pending_through_blank;
+                pending_seen_in_blank = 0;
+            }
+            /* A new address with the pending bit clear in this sample and
+             * the one before. NOT evidence of a mid-frame take: with the
+             * driver changed to write only inside the blank (FlipWindow-
+             * Closed 22.8 million) these still read 528 "inside an active
+             * frame" on M-5CAPM3 (2026-12-10), so the count follows the
+             * sampling, not the controller. The pending clears are the
+             * trustworthy measure. */
+            if (v9x_result.first[V9X_SCAN_PRIMARY] != previous_primary) {
+                ++s->address_changes;
+                if (!pending && !previous_pending) {
+                    ++s->silent_changes;
+                    if (blank) {
+                        ++s->silent_in_blank;
+                    }
+                    /* No blank between the two samples: both outside it
+                     * and the line only went forward. A pending flip
+                     * could not have been taken in that gap, so this
+                     * address went to the screen without waiting. Only
+                     * these go in the event log. */
+                    if (!blank && !previous_blank && line >= previous_line &&
+                        short_gap) {
+                        ++s->silent_same_frame;
+                        if (s->events < V9X_SCAN_EVENTS) {
+                            s->event_line[s->events] = line;
+                            s->event_previous_line[s->events] =
+                                previous_line;
+                            s->event_old[s->events] = previous_primary;
+                            s->event_new[s->events] =
+                                v9x_result.first[V9X_SCAN_PRIMARY];
+                            s->event_update[s->events] =
+                                v9x_result.first[V9X_SCAN_UPDATE];
+                            s->event_previous_update[s->events] =
+                                v9x_result.first[V9X_SCAN_FLIP_CONTROL];
+                            s->event_status[s->events] =
+                                v9x_result.first[V9X_SCAN_SECONDARY];
+                            ++s->events;
+                        }
+                    }
+                    if (line / V9X_SCAN_BUCKET_LINES < V9X_SCAN_BUCKETS) {
+                        ++s->silent_histogram[line /
+                                              V9X_SCAN_BUCKET_LINES];
+                    }
+                }
+            }
+        }
+        previous_line = line;
+        previous_update = v9x_result.first[V9X_SCAN_UPDATE];
+        previous_primary = v9x_result.first[V9X_SCAN_PRIMARY];
+        previous_blank = blank;
+    }
+    CloseHandle(device);
+    v9x_scan_publish(seconds, GetTickCount() - start);
+    return s->samples != 0ul;
+}
+
 /* Asks for the MC list. Only with /mc: it is the one access that writes
  * the device (MC_IND_INDEX, restored). */
 static void v9x_request_mc(void)
@@ -737,6 +1113,7 @@ void __stdcall V9xRv515MmioEntry(void)
 {
     DWORD config;
     DWORD crtc;
+    DWORD scan_seconds;
     int with_mc;
 
     with_mc = v9x_switch("/mc");
@@ -767,6 +1144,21 @@ void __stdcall V9xRv515MmioEntry(void)
     v9x_key("Report", "RomBase", v9x_config_read(config, 0x30ul));
 
     v9x_request.config = config;
+    scan_seconds = v9x_switch_number("/scan:");
+    if (scan_seconds != 0ul) {
+        v9x_text("Report", "Mode", "scan");
+        if (!v9x_scan(scan_seconds)) {
+            if (v9x_scan_counts.samples == 0ul) {
+                v9x_key("Report", "Status", v9x_result.status);
+                v9x_text("Report", "Result", "SCAN-NO-SAMPLES");
+            }
+            WritePrivateProfileStringA(0, 0, 0, V9X_RVMM_PATH);
+            ExitProcess(3u);
+        }
+        v9x_text("Report", "Result", "SCAN-COMPLETE");
+        WritePrivateProfileStringA(0, 0, 0, V9X_RVMM_PATH);
+        ExitProcess(0u);
+    }
     v9x_request_build();
     if (with_mc) {
         v9x_request_mc();

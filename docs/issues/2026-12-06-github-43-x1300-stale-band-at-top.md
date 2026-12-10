@@ -170,5 +170,48 @@ DX5 program, now draws through DrawPrimitives2. Evidence:
 Unchanged conclusion: grabs read memory, and memory has been whole every
 time. What the controller sends needs either the owner's eyes, or a
 probe that samples D1CRTC_STATUS_POSITION and D1GRPH_UPDATE's pending
-bit during the run to say at which line each flip is taken. Neither was
-done.
+bit during the run to say at which line each flip is taken.
+
+## 2026-12-10: the scanout probe
+
+`V9XRVMM /scan:<seconds>` (`rv515_mmio_probe_win32.c`): one open handle
+to the probe VxD, D1CRTC_STATUS, D1CRTC_STATUS_POSITION, D1GRPH_UPDATE,
+D1GRPH_PRIMARY/SECONDARY, D1GRPH_FLIP_CONTROL, V_TOTAL and
+V_BLANK_START_END read together as fast as the VxD answers, and every
+pending set-to-clear noted with its line. Read only. On the desktop
+(800x600, `V9XRVMM-scan-desktop.INI`): 459,686 samples in 5 s (about
+11 us each), VTotal 627, blank lines 627-27, no flips. During Final
+Reality's main benchmark (640x480x16, VTotal 524, blank 523-27, two
+buffers at D0000000 and D0096000) the game leaves the probe gaps of up to
+about 520 lines between time slices.
+
+| Run (120 s, `V9XRVMM-scan-*.INI`) | Pending flips | Cleared in blank | Cleared mid-frame |
+|---|---|---|---|
+| `fr-main-final`, `6010cfbd` as installed | 941 | 941 | 0 |
+| `fr-main-silent`, the same | 900 | 898 | 0 (2 seen after a long gap) |
+| `fr-main-mode3`, MASTER_UPDATE_MODE written 3 | 900 | 829 | 68 |
+| `fr-main-inblank`, flips written only in the blank | 231 | 231 | 0 |
+
+- **Every flip whose pending bit the probe saw was taken in the vertical
+  blank** on the driver as built. The mid-frame flip hypothesis is not
+  supported.
+- Writing 3 to `D1MODE_MASTER_UPDATE_MODE` (Linux's value) made 68 flips
+  clear mid-frame: worse on this chip. Not kept (the 12-06 trial of the
+  same write also showed no improvement on screen).
+- Flips written only inside the blank (the Rage IIC's window, tried in
+  `i9xx_scanout.c`): no tear by construction, and most then raised no
+  pending bit at all, so the controller takes a write made in the blank
+  at once. No improvement to measure, so not kept.
+- The probe also counts address changes with the pending bit clear on
+  both sides ("NoPendingInsideActiveFrame": 222-234 on the installed
+  driver). It read 528 on the write-only-in-blank build, where the
+  driver provably writes only in the blank (FlipWindowClosed 22.8
+  million, FlipVSyncOverridden 0), so that count follows the sampling,
+  not the controller, and is no evidence.
+- `V9XSNA-after-fr.INI` (boot 83, four benchmark runs on the installed
+  driver): `DrawsIntoPresented=384`, `FlipNotTakenAtDone=0`. On 12-06,
+  after Final Reality's advanced tests and SS2, it was 0, and on the
+  write-in-blank boot 85 run it was 0 too. Which test draws into the
+  presented page is not known; it is the one lead left from this run.
+
+The X1300 was put back on the committed driver afterwards.
