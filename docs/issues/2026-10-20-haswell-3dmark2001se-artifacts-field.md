@@ -205,3 +205,37 @@ Still open:
 
 Stays open for 1.0 and is named in the README's known issues. The
 diagonal cut and the stripe are named in the README's HD 4600 entry.
+
+## Not seen on 2026-12-11; closed
+
+The i5-4570, boot 472: driver main `a0d9f43f`, HAL `f8dadb4a-dirty`
+(PS 3.0 and framebuffer alpha on Haswell), the same 3DMark 2001 SE
+settings as boot 51 (1024x768x32, compressed textures, D3D software
+T&L, all 21 tests). Completed, **4416**
+([score](../probe/hd4600-3dmark2001se-2026-12-11/score.png),
+[per test](../probe/hd4600-3dmark2001se-2026-12-11/results.png)). A
+screenshot every 6-8 s through the run
+([sheet 1](../probe/hd4600-3dmark2001se-2026-12-11/run-sheet1.png),
+[sheet 2](../probe/hd4600-3dmark2001se-2026-12-11/run-sheet2.png),
+[log](../probe/hd4600-3dmark2001se-2026-12-11/shots-full-run.txt)):
+
+- **The diagonal cut** was in High Polygon Count (boot 51's shot 13
+  sits between its title and the Vertex Shader title). Both frames
+  caught of it now (shots 043 and 045, 1 and 8 lights) fill the screen
+  with no edge.
+- **The stripe:** boot 51's shot 16 came after the Vertex Shader title
+  and before Point Sprites' horse, so it was in Vertex Shader, Pixel
+  Shader or Advanced Pixel Shader, not in a Pro test as written above.
+  In this run Vertex Shader (shot 051) and Advanced Pixel Shader (056,
+  057) are whole; Pixel Shader's two shots (053, 054) were all black,
+  at 57.8 fps. Run again alone, the Pixel Shader test showed its water
+  and sun in four shots and Advanced Pixel Shader in five
+  ([alone](../probe/hd4600-3dmark2001se-2026-12-11/pixel-shader-alone.png)),
+  so the black shots are taken as the capture landing between frames,
+  not a fault; that was not proved.
+- The Image Quality (Pro) tests draw one frame each and none was
+  caught.
+
+Sampling every few seconds cannot show a fault that lasts a frame or
+two. Closed on what was seen; the October fault is not reproduced,
+and which change removed it was not established.

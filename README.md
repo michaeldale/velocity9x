@@ -237,9 +237,7 @@ New in 1.0.0:
 - **GMA 900:** one reporter's retail Carmageddon II exits after its
   intro; not reproduced on a GMA 950
   ([issue](docs/issues/2026-10-10-carmageddon2-exits-after-intro-gma900.md)).
-- **HD 4600:** 3DMark 2001 SE's Nature draws its distant terrain white,
-  and a diagonal cut and one Pro-test stripe remain from a tester's
-  report ([issue](docs/issues/2026-10-20-haswell-3dmark2001se-artifacts-field.md)).
+- **HD 4600:** 3DMark 2001 SE's Nature draws its distant terrain white.
   On the VGA port into a 1080p screen, a boot with no display connected
   once left games drawn twice across. The driver has corrected that
   state since 0.56.0, and the correction has run on the chip with the

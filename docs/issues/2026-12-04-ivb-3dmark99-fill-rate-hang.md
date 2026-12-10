@@ -248,3 +248,24 @@ has the same freeze; its list is i915's and untested here). The
 blitter-read CPU hang after a stall remains: with the stall gone it does
 not arise, but any future render hang will still freeze the machine.
 SYSTEM.INI was restored byte for byte after the runs.
+
+## The HD 4600 at vsync off (2026-12-11)
+
+The i5-4570, boot 472: driver main `a0d9f43f`, HAL `f8dadb4a-dirty`
+(Haswell's PS 3.0 and framebuffer alpha), both with `hsw_wa.c`.
+`[Velocity9x] VSync=2` written to SYSTEM.INI for the run. 3DMark 99 Max,
+the default benchmark with every test, 800x600 16-bit, 16-bit Z, triple
+buffer: completed in about five minutes (23:01-23:06 UTC), **22,808
+3DMarks, 122,247 CPU 3DMarks**, the machine answering throughout
+([watch](../probe/hd4600-3dmark99-vsync-off-2026-12-11/watch-full.txt),
+[score](../probe/hd4600-3dmark99-vsync-off-2026-12-11/score-run1.png)).
+The snapshot taken after it
+([V9XSNA7](../probe/hd4600-3dmark99-vsync-off-2026-12-11/V9XSNA7-after-run1.INI))
+has `VSync=2`, `FlipVSyncOverridden=85714`, and no engine timeouts or
+resets since boot; its counters cover the whole boot (V9XD9, V9XD32,
+3DMark03 ran earlier).
+
+One run, after the owner's report that the HD 4600 froze there "always"
+at vsync off. Nothing on this machine was run before the fix, so this
+says the workaround build passes, not that the HD 4600 froze before it.
+SYSTEM.INI was put back byte for byte (SHA-256 `8A6BA854...`).
