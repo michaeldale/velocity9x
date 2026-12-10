@@ -26,6 +26,10 @@ Step 4 deferred 2026-12-10: the Acer of GitHub 46 was fixed by the
 blank-slot patch on 2026-12-09 (the audit missed it), and no other panel
 below its size has a reachable machine; the GM965 keeps the slot patch
 ([record](../decisions/2026-12-10-native-size-step-4-deferred.md)).
+Step 5 planned 2026-12-10 for ATI in its own document,
+[display-native-modes-route-m-ati.md](display-native-modes-route-m-ati.md):
+X1300 first, a shadow patch of the AtomBIOS timing table preferred,
+Phase 0 read-only on M-5CAPM3.
 
 ## The problem, and why it keeps coming back
 
