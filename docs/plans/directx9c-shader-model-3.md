@@ -798,6 +798,9 @@ Each step names its gate. A step that touches code ends with
      there; V9XD9 passes at DDI 8 fallback (PS 1.1, every 9.0 row
      skipped, sized points undrawn and unclaimed).
      [`../probe/hd4600-main-a0d9f43f-2026-12-10/`](../probe/hd4600-main-a0d9f43f-2026-12-10/README.md).
+   - Its own plan since 2026-12-10:
+     [`haswell-ps20-ps30-pixel-shaders.md`](haswell-ps20-ps30-pixel-shaders.md).
+     H1 (DDI 9 at PS 1.1, lightweight chains) done the same day.
 
 7. **The test program: V9XD9.** A new `tools\diag\` program, not more
    rows in V9XD32, because it creates a DX9 device by COM from C and has

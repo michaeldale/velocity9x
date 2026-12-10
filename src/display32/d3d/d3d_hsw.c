@@ -1055,6 +1055,98 @@ static v9x_u8 v9x_d3d_hsw_mip_filter(v9x_u32 filter)
 }
 
 /*
+ * DirectX 9 lightweight mip chains (V9X_DDSCAPS3_LIGHTWEIGHTMIPMAP), step
+ * H1 of docs\plans\haswell-ps20-ps30-pixel-shaders.md, kept as Gen3 keeps
+ * them (d3d_i9xx.c, docs\decisions\2026-12-07-gen3-ddi9.md): at DDI 9 the
+ * runtime creates a whole chain as its top alone, with no level count on
+ * Windows 98. create_miptree places the whole tree for such a top, and it
+ * is remembered here by the top's offset with its level count, since no
+ * level has a surface the attachment walk in v9x_d3d_hsw_mip_levels could
+ * find. The core's TEXBLT fills the levels through
+ * v9x_d3d_hsw_texture_level. Hashed by offset (page-aligned) into a
+ * window of slots; a chain with no free slot samples its top alone. HAL
+ * statics are shared by every process, as video memory is.
+ */
+#define V9X_D3D_HSW_CHAINS       512ul
+#define V9X_D3D_HSW_CHAIN_WINDOW 8ul
+
+typedef struct v9x_d3d_hsw_chain {
+    DWORD base;                 /* the top's offset; 0 for a free slot */
+    DWORD levels;
+} V9X_D3D_HSW_CHAIN;
+
+static V9X_D3D_HSW_CHAIN v9x_d3d_hsw_chains[V9X_D3D_HSW_CHAINS];
+
+static V9X_D3D_HSW_CHAIN *v9x_d3d_hsw_chain_slot(DWORD offset, DWORD probe)
+{
+    return &v9x_d3d_hsw_chains[((offset >> 12) + probe) &
+                               (V9X_D3D_HSW_CHAINS - 1ul)];
+}
+
+/* The lightweight chain whose top is at offset, or null. */
+static V9X_D3D_HSW_CHAIN *v9x_d3d_hsw_chain_at(DWORD offset)
+{
+    DWORD probe;
+
+    for (probe = 0ul; offset != 0ul && probe < V9X_D3D_HSW_CHAIN_WINDOW;
+         ++probe) {
+        V9X_D3D_HSW_CHAIN *chain = v9x_d3d_hsw_chain_slot(offset, probe);
+
+        if (chain->base == offset) {
+            return chain;
+        }
+    }
+    return 0;
+}
+
+/* A free slot in offset's window, or null. */
+static V9X_D3D_HSW_CHAIN *v9x_d3d_hsw_chain_free(DWORD offset)
+{
+    DWORD probe;
+
+    for (probe = 0ul; probe < V9X_D3D_HSW_CHAIN_WINDOW; ++probe) {
+        V9X_D3D_HSW_CHAIN *chain = v9x_d3d_hsw_chain_slot(offset, probe);
+
+        if (chain->base == 0ul) {
+            return chain;
+        }
+    }
+    return 0;
+}
+
+/*
+ * The levels of a lightweight chain whose top is surface: every level its
+ * edges allow (d3d9.dll makes a texture lightweight only when its levels
+ * are the whole chain), or a smaller nonzero dwMipMapCount where a runtime
+ * sends one; 0 for any other surface. d3d_vi.c's
+ * v9x_d3d_vi_lightweight_levels, at this engine's tree limit.
+ */
+static DWORD v9x_d3d_hsw_lightweight_levels(const V9X_DD_SURFACE_LCL *surface)
+{
+    const BYTE *more;
+    DWORD width = (DWORD)surface->lpGbl->wWidth;
+    DWORD height = (DWORD)surface->lpGbl->wHeight;
+    DWORD longest = width > height ? width : height;
+    DWORD possible = 1ul;
+    DWORD count;
+
+    if (surface->lpSurfMore == 0ul) {
+        return 0ul;
+    }
+    more = (const BYTE *)surface->lpSurfMore;
+    if (IsBadReadPtr(more, V9X_DD_SURFACE_MORE_CAPS3 + 4ul) ||
+        (*(const DWORD *)(more + V9X_DD_SURFACE_MORE_CAPS3) &
+         V9X_DDSCAPS3_LIGHTWEIGHTMIPMAP) == 0ul) {
+        return 0ul;
+    }
+    while (longest > 1ul && possible < V9X_HSW_MIP_LEVELS_MAX) {
+        longest >>= 1;
+        ++possible;
+    }
+    count = *(const DWORD *)(more + V9X_DD_SURFACE_MORE_MIPMAPCOUNT);
+    return count != 0ul && count < possible ? count : possible;
+}
+/*
  * How many levels of a texture's chain the sampler may read: one when there
  * is no chain or its levels are not where v9x_intel_hsw_miptree puts them,
  * and each level that is, in order, otherwise.
@@ -1080,6 +1172,21 @@ static v9x_u8 v9x_d3d_hsw_mip_levels(const V9X_DD_SURFACE_LCL *top)
     int has_alpha;
     v9x_u32 bytes;
 
+    /* A lightweight chain create_miptree placed: its levels are where the
+     * tree puts them by construction, and have no surfaces to walk. */
+    {
+        const V9X_D3D_HSW_CHAIN *lightweight =
+            v9x_d3d_hsw_chain_at(v9x_surface_sample_offset(top));
+
+        if (lightweight != 0 &&
+            v9x_d3d_hsw_texture_format_of(top, &format, &has_alpha,
+                                          &bytes) &&
+            v9x_d3d_hsw_tree(format, width, height, lightweight->levels,
+                             bytes, &tree) == V9X_STATUS_OK &&
+            (DWORD)top->lpGbl->lPitch == tree.pitch) {
+            return (v9x_u8)lightweight->levels;
+        }
+    }
     if ((top->ddsCaps & V9X_DDSCAPS_MIPMAP) == 0ul) {
         return 1u;
     }
@@ -1196,6 +1303,7 @@ static const V9X_D3D_HSW_CUBE *v9x_d3d_hsw_cube_at(DWORD offset)
     }
     return 0;
 }
+
 
 /* A texture surface as this engine samples it, or the reason it cannot be.
  * has_alpha: whether its format carries alpha. A cube create_surface
@@ -3772,6 +3880,17 @@ static DWORD v9x_d3d_hsw_create_miptree(V9X_DDHAL_CREATESURFACEDATA *data)
     DWORD edge_h;
     DWORD base;
     DWORD reason;
+    DWORD levels = data->dwSCnt;
+
+    /* A DirectX 9 lightweight top comes alone and takes the whole tree
+     * (the note above v9x_d3d_hsw_chains). */
+    if (levels == 1ul) {
+        DWORD lightweight = v9x_d3d_hsw_lightweight_levels(top);
+
+        if (lightweight > 1ul) {
+            levels = lightweight;
+        }
+    }
 
     /* The list is DirectDraw's, top first, each edge half the one before
      * down to 1; one in any other order is declined rather than sorted. */
@@ -3805,7 +3924,7 @@ static DWORD v9x_d3d_hsw_create_miptree(V9X_DDHAL_CREATESURFACEDATA *data)
     if (!v9x_d3d_hsw_texture_format_of(top, &format, &has_alpha, &bytes)) {
         return v9x_d3d_hsw_miptree_decline(V9X_D3D_HSW_MIPTREE_FORMAT);
     }
-    if (v9x_d3d_hsw_tree(format, width, height, data->dwSCnt, bytes, &tree) !=
+    if (v9x_d3d_hsw_tree(format, width, height, levels, bytes, &tree) !=
             V9X_STATUS_OK) {
         return v9x_d3d_hsw_miptree_decline(V9X_D3D_HSW_MIPTREE_SHAPE);
     }
@@ -3824,6 +3943,23 @@ static DWORD v9x_d3d_hsw_create_miptree(V9X_DDHAL_CREATESURFACEDATA *data)
             return V9X_DDHAL_DRIVER_HANDLED;
         }
         return v9x_d3d_hsw_miptree_decline(reason);
+    }
+    {
+        /* A record left at this offset is stale: this tree replaces
+         * whatever was there. */
+        DWORD offset = v9x_surface_sample_offset(top);
+        V9X_D3D_HSW_CHAIN *slot = v9x_d3d_hsw_chain_at(offset);
+
+        if (slot != 0) {
+            slot->base = 0ul;
+        }
+        if (levels > data->dwSCnt) {
+            slot = v9x_d3d_hsw_chain_free(offset);
+            if (slot != 0) {
+                slot->base = offset;
+                slot->levels = levels;
+            }
+        }
     }
     ++v9x_hal->d3d_diagnostics.mip_tree_allocs;
     v9x_hal->d3d_diagnostics.mip_tree_last_offset = base;
@@ -4010,6 +4146,15 @@ static DWORD v9x_d3d_hsw_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
             (V9X_DDSCAPS_TEXTURE | V9X_DDSCAPS_MIPMAP)) {
         return v9x_d3d_hsw_create_miptree(data);
     }
+    /* A DirectX 9 lightweight top: one surface for the whole chain. Left
+     * to DirectDraw it would be one level, and the sampler would read
+     * nothing below the top (Gen3's Mip9, docs\decisions\2026-12-07-gen3-
+     * ddi9.md). */
+    if (data->dwSCnt == 1ul &&
+        (surface->ddsCaps & V9X_DDSCAPS_TEXTURE) != 0ul &&
+        v9x_d3d_hsw_lightweight_levels(surface) > 1ul) {
+        return v9x_d3d_hsw_create_miptree(data);
+    }
     return V9X_DDHAL_DRIVER_NOTHANDLED;
 }
 
@@ -4031,7 +4176,56 @@ static void v9x_d3d_hsw_destroy_surface(V9X_DDHAL_DESTROYSURFACEDATA *data)
                 v9x_d3d_hsw_cubes[n].base = 0ul;
             }
         }
+        {
+            V9X_D3D_HSW_CHAIN *chain = v9x_d3d_hsw_chain_at(offset);
+
+            if (chain != 0) {
+                chain->base = 0ul;
+            }
+        }
     }
+}
+
+/*
+ * Level `level` of a lightweight chain create_miptree placed with surface
+ * as its top (the note above v9x_d3d_hsw_chains), for the core's TEXBLT:
+ * its address, the tree's pitch and its edges. Zero for any other
+ * surface, level 0, or a level past the chain. A BC tree's pitch is a row
+ * of blocks, the cell TEXBLT copies in.
+ */
+static int v9x_d3d_hsw_texture_level(const V9X_DD_SURFACE_LCL *surface,
+                                     DWORD level, DWORD *memory, LONG *pitch,
+                                     DWORD *width, DWORD *height)
+{
+    struct v9x_hsw_miptree tree;
+    const V9X_D3D_HSW_CHAIN *chain;
+    v9x_u16 format;
+    int has_alpha;
+    v9x_u32 bytes;
+    DWORD w;
+    DWORD h;
+
+    if (surface == 0 || surface->lpGbl == 0 || level == 0ul ||
+        surface->lpGbl->fpVidMem == 0ul) {
+        return 0;
+    }
+    chain = v9x_d3d_hsw_chain_at(v9x_surface_sample_offset(surface));
+    if (chain == 0 || level >= chain->levels ||
+        !v9x_d3d_hsw_texture_format_of(surface, &format, &has_alpha,
+                                       &bytes)) {
+        return 0;
+    }
+    w = (DWORD)surface->lpGbl->wWidth;
+    h = (DWORD)surface->lpGbl->wHeight;
+    if (v9x_d3d_hsw_tree(format, w, h, chain->levels, bytes, &tree) !=
+        V9X_STATUS_OK) {
+        return 0;
+    }
+    *memory = surface->lpGbl->fpVidMem + tree.level_offset[level];
+    *pitch = (LONG)tree.pitch;
+    *width = (w >> level) != 0ul ? w >> level : 1ul;
+    *height = (h >> level) != 0ul ? h >> level : 1ul;
+    return 1;
 }
 
 /*
@@ -4684,7 +4878,14 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_hsw = {
     v9x_d3d_hsw_tnl_available,
     v9x_d3d_hsw_lock_surface,           /* lock_surface: DXT levels */
     v9x_d3d_hsw_unlock_surface,
-    v9x_d3d_hsw_draw_shader
+    v9x_d3d_hsw_draw_shader,
+    0,                                  /* surface_written */
+    /* DDI 9 for a DirectX 9 runtime, with PS 1.1 as at DDI 8 (step H1 of
+     * docs\plans\haswell-ps20-ps30-pixel-shaders.md). Haswell only: Sandy
+     * Bridge and Ivy Bridge are untested at DDI 9 (H6). */
+    1ul,                                /* ddi9 */
+    0,                                  /* draw_shader9: H4 */
+    v9x_d3d_hsw_texture_level           /* texture_level: DDI 9's chains */
 };
 
 /* Sandy Bridge: the same entry points with its limits (two stages,

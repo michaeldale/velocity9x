@@ -1,0 +1,118 @@
+# Pixel shaders 2.0 and 3.0 on Haswell (HD 4600)
+
+Status: 2026-12-10, proposed; nothing built. Step 6 of
+[`directx9c-shader-model-3.md`](directx9c-shader-model-3.md), started by
+Michael once the Oland left the i5-4570. Follows
+[`haswell-ddi8-pixel-shaders.md`](haswell-ddi8-pixel-shaders.md), whose
+EU encoder (`hsw_ps11.c`), host model (`tests\host\hsw_eu_sim.c`) and
+draw_shader this reuses, and [`gen3-ps20-pixel-shaders.md`](gen3-ps20-pixel-shaders.md),
+whose order (DDI 9 first, then the lowering on the host, then the draw)
+this keeps.
+
+Starting point:
+[`../probe/hd4600-main-a0d9f43f-2026-12-10/`](../probe/hd4600-main-a0d9f43f-2026-12-10/README.md).
+Main passes every release probe on the HD 4600; V9XD9 passes at the DDI 8
+fallback, PS 1.1.
+
+## Goal
+
+DirectX 9 pixel shaders 2.0, then 3.0, on the Gen7.5 engine, so the HD
+4600 runs every V9XD9 row the Oland runs, drawn by the same shared core.
+No vertex shaders: software vertex processing, as on the Oland
+(premise 3 of the parent plan). DirectX 8 programs stay at DDI 8. Ivy
+Bridge and Sandy Bridge follow on their owners' machines (H6). Speed is
+not the goal.
+
+## What exists
+
+- **The shared core** (Oland, Gen3): DDI 9 handshake, `v9x_sm_parse` for
+  ps_1_x to ps_3_0, the 2.0/3.0 shader table and constants
+  (`d3d_ps9.h`), `V9X_R3D_SHADER9`, the D3DCAPS9 builder (`d3d_caps9.c`),
+  scissor in the core, lightweight mip chains through `texture_level`.
+- **Two lowerings of the same IR** to copy the shape of: `vi_ps20.c`
+  (GCN, with flow control, held to the interpreter in `gcn_sim.c`) and
+  `i9xx_ps20.c` (Gen3, straight line).
+- **On Haswell:** PS 1.1 kernels in SIMD8 Align1 (`hsw_ps11.c`, register
+  map in its head), `hsw_eu_sim.c`, `draw_shader` with the 28-float wide
+  vertex, kernel slots in `v9x_intel_hsw_pipe_kernel_slot`, and DDI 8.
+  The engine table has no `ddi9`, `draw_shader9` or `texture_level`.
+
+## The fit
+
+| | ps_2_0 / ps_3_0 | Gen7.5 EU, SIMD8 | Consequence |
+|---|---|---|---|
+| Arithmetic | 64 / 512+ slots | no fixed limit; kernel size is ours | Slots per kernel bounded by the kernel region, not the ISA. 512-slot 3.0 needs a larger region than PS 1.1's slots (H4) |
+| Temporaries | r0-r11 / r0-r31 | 128 GRFs, one register a channel per component | 32 temps x 4 = 128 registers: 3.0's full set does not fit beside inputs. Allocate live temps only, refuse past the file (H3) |
+| Constants | c0-c31 / c0-c223, i, b | push constants (CURBE) or a constant buffer | 2.0's 32 fit pushed; 3.0's 224 need a pulled buffer (sampler LD / data port), H5 |
+| Inputs | t0-t7, v0, v1 / v0-v9 by semantic | SF/SBE attributes, interpolated by the PLN | Eight sets plus two colours from the wide vertex; 3.0 semantics mapped as the Oland does |
+| Samplers | s0-s15 | 16 binding table / sampler state entries | One to one, if the binding table grows from today's stages |
+| texld, texldp, texldb, texldl, texldd | | SAMPLE, SAMPLE_B, SAMPLE_L, SAMPLE_D messages | texldp divides first; dsx/dsy from the quad's subspans (Align1 regioning) |
+| texkill | | the pixel mask (discard) | as PS 1.1's g99 path |
+| oDepth | | source depth in the render target write | as PS 1.1's depth export, if present; otherwise H3 |
+| Flow control (3.0) | if/else, loop, rep, break, call, predication | IF/ELSE/ENDIF, WHILE/BREAK/CONT, per-channel masks | Structured flow maps directly; the EU model must gain the mask stack (H5) |
+| vPos, vFace | | the thread payload's X/Y and the facing bit | H5 |
+
+Every row's Gen7.5 side is **recalled** from the PRM and Mesa's i965
+backend, not yet checked against `hsw_ps11.c`'s choices. Each step
+settles its rows on the host model first.
+
+## Steps
+
+Each step: host first where it can be, then the 4570 (10.0.1.254, restart
+with `reset`). A decision record a step, and a commit on main.
+
+- **H1. DDI 9 on Haswell, shaders unchanged.**
+  - Set `ddi9` on the Haswell table only; place lightweight mip chains as
+    Haswell trees and answer `texture_level`, as Gen3's G1 did.
+  - Gate on the 4570: V9XD9 at DDI 9 with PS 1.1 (Draw, Scissor, Line9,
+    Mip9, Npot9 pass; unclaimed rows SKIP); V9XD32 unchanged; the debug
+    runtime with no complaint.
+- **H2. The lowering, host: straight-line 2.0** (`hsw_ps20.c`).
+  - Arithmetic, texld on 2D, the constant table, t0-t7, v0, v1, oC0.
+  - Held per pixel to the shared interpreter in `hsw_eu_sim.c`, with the
+    corpus `test_vi_ps20` already uses.
+- **H3. The lowering, host: the rest of 2.0 and 1.x.**
+  - texldp, texldb, cube and volume samplers, texkill, oDepth, the
+    expansions, register allocation for temps, 1.2-1.4 through the same
+    list (premise 2).
+- **H4. draw_shader9 on Haswell, and the PS 2.0 claim.**
+  - The wide vertex into SBE, binding table and samplers for 16 units,
+    the kernel region and its cache.
+  - Gate on the 4570: V9XD9's Ps20, Ps14, Ps13, Contexts and Vs20Outputs
+    rows pass; V9XD32 passes; the debug runtime takes PS 2.0.
+- **H5. PS 3.0.**
+  - The EU model gains structured flow control and its masks; the
+    lowering gains if/loop/rep/break/call/predication, dsx/dsy,
+    texldl/texldd, vPos/vFace, 224 constants pulled, 512 slots.
+  - The 5f slices on Haswell (blend ops, bias, sampler, sizes, stencil,
+    volumes, points), each with its V9XD9 row, then the claim.
+  - Gate: every V9XD9 row the Oland passes.
+- **H6. Ivy Bridge and Sandy Bridge.** Gen7's encoding differences and
+  Gen6's MRFs as the PS 1.1 work found; by their owners' remote help.
+
+## Progress
+
+- 2026-12-10: H1 done.
+  [`2026-12-10-haswell-ddi9-h1.md`](../decisions/2026-12-10-haswell-ddi9-h1.md).
+  - The DX9 runtime gets DDI 9 on the HD 4600 at PS 1.1; Scissor now
+    passes.
+  - Lightweight mip chains placed as Haswell trees; Mip9 passes.
+  - V9XD32 passes; the debug runtime has no complaint.
+  - Not run: 3DMark 2001 SE at DDI 8.
+  - Next: H2.
+
+## Not in this plan
+
+- Vertex shaders (parent step 5).
+- SIMD16 dispatch, or any speed work.
+- Gen4/G4x.
+
+## Risks
+
+- The PS 1.1 kernels fit fixed slots; 3.0's 512 slots and pulled
+  constants change the kernel and constant layout every draw uses, so H4
+  and H5 touch the PS 1.1 path too. V9XD32 T19 is the guard.
+- A wedged render engine makes `reset` hard-lock the 4570: ask Michael
+  for a power cycle after an RCS hang, not `reset`.
+- Precision: the EU is fp32, above ps_2_0's fp24; no risk known, not
+  measured.

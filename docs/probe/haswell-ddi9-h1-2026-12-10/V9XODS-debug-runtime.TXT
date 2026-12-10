@@ -1,0 +1,70 @@
+[V9xOds]Build=ods-capture-local
+Command=C:\V9XOL\V9XD9.EXE
+[30] Direct3D9: :====> ENTER: DLLMAIN(009a15d0): Process Attach: ffff8be3, tid=fffc091b
+[30] 
+[34] Direct3D9: :====> EXIT: DLLMAIN(009a15d0): Process Attach: ffff8be3
+[34] 
+[34] Direct3D9: (INFO) :Direct3D9 Debug Runtime selected.
+[35] 
+[37] Direct3D9: :createDC(\\.\Display1)
+[38] 
+[72] Direct3D9: :DeleteDC 0x93a
+[73] 
+[73] D3D9 Helper: Enhanced D3DDebugging disabled; Application was not compiled with D3D_DEBUG_INFO
+[127] Direct3D9: :createDC(\\.\Display1)
+[127] 
+[149] Direct3D9: :DeleteDC 0x93a
+[150] 
+[150] Direct3D9: :createDC(\\.\Display1)
+[150] 
+[174] Direct3D9: (INFO) :======================= Hal SWVP device selected
+[174] 
+[177] Direct3D9: (INFO) :HalDevice Driver Style 8
+[178] 
+[206] Direct3D9: (INFO) :Detected Win98
+[206] 
+[211] Direct3D9: (INFO) :Using P4 PSGP
+[211] 
+[257] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 137
+[257] 
+[257] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 22
+[257] 
+[277] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 6
+[278] 
+[278] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 5
+[278] 
+[295] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 7
+[295] 
+[296] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 136
+[296] 
+[296] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 136
+[297] 
+[302] Direct3D9: (WARN) :Ignoring redundant SetRenderState - 7
+[302] 
+[317] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 6
+[318] 
+[318] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 5
+[318] 
+[327] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 6
+[327] 
+[328] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 5
+[328] 
+[328] Direct3D9: (WARN) :Ignoring redundant SetSamplerState. Sampler: 0, State: 7
+[328] 
+[346] Direct3D9: :DeleteDC 0x93a
+[347] 
+[349] Direct3D9: :createDC(\\.\Display1)
+[349] 
+[372] Direct3D9: :DeleteDC 0xef6
+[378] 
+[389] Direct3D9: :createDC(\\.\Display1)
+[390] 
+[410] Direct3D9: :DeleteDC 0xef6
+[411] 
+[414] Direct3D9: :====> ENTER: DLLMAIN(009a15d0): Process Detach ffff8be3, tid=fffc091b
+[414] 
+[415] Direct3D9: (INFO) :MemFini!
+[415] 
+[416] Direct3D9: :====> EXIT: DLLMAIN(009a15d0): Process Detach ffff8be3
+[416] 
+Result=EXITED code=0 ms=418
