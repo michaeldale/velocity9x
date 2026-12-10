@@ -51,15 +51,64 @@ static v9x_u32 v9x_hsw_sim_hstride(v9x_u8 code)
     return code == 0u ? 0u : (1u << (code - 1u));
 }
 
-/* A source's raw bits for channel c. */
+/* A register type's size in bytes; 0 for an immediate's packed vector. */
+static v9x_u32 v9x_hsw_sim_size(v9x_u8 type)
+{
+    switch (type) {
+    case V9X_HSW_EU_TYPE_UW:
+    case V9X_HSW_EU_TYPE_W:
+        return 2u;
+    case V9X_HSW_EU_TYPE_UB:
+    case V9X_HSW_EU_TYPE_B:
+        return 1u;
+    default:
+        return 4u;
+    }
+}
+
+/* Whether an operand of this type and file holds integers. */
+static int v9x_hsw_sim_integer(const struct v9x_hsw_eu_operand *op)
+{
+    if (op->file == V9X_HSW_EU_FILE_IMM) {
+        return op->type != V9X_HSW_EU_TYPE_F;
+    }
+    return op->type != V9X_HSW_EU_TYPE_F;
+}
+
+/* Whether an integer operand's value is signed (D, W, B, the V vector). */
+static int v9x_hsw_sim_signed(const struct v9x_hsw_eu_operand *op)
+{
+    if (op->file == V9X_HSW_EU_FILE_IMM) {
+        return op->type == V9X_HSW_EU_TYPE_D ||
+               op->type == V9X_HSW_EU_TYPE_W ||
+               op->type == V9X_HSW_EU_TYPE_IMM_V;
+    }
+    return op->type == V9X_HSW_EU_TYPE_D || op->type == V9X_HSW_EU_TYPE_W ||
+           op->type == V9X_HSW_EU_TYPE_B;
+}
+
+/*
+ * A source's bits for channel c: a dword as it is; a word or byte (H5c's
+ * payload reads) zero- or sign-extended by its type; an immediate's V
+ * vector the channel's signed nibble, sign-extended. Regions are in
+ * elements of the type's size, from subnr's byte.
+ */
 static v9x_u32 v9x_hsw_sim_source(struct v9x_hsw_sim *sim,
                                   const struct v9x_hsw_eu_inst *inst,
                                   const struct v9x_hsw_eu_operand *op,
                                   v9x_u32 c)
 {
+    v9x_u32 size = v9x_hsw_sim_size(op->type);
     v9x_u32 element;
+    v9x_u32 byte;
+    v9x_u32 dword;
+    v9x_u32 value;
 
     if (op->file == V9X_HSW_EU_FILE_IMM) {
+        if (op->type == V9X_HSW_EU_TYPE_IMM_V) {
+            value = (op->imm >> (4u * (c % 8u))) & 0xfu;
+            return (value & 0x8u) != 0u ? (value | 0xfffffff0ul) : value;
+        }
         return op->imm;
     }
     if (op->file != V9X_HSW_EU_FILE_GRF) {
@@ -72,14 +121,26 @@ static v9x_u32 v9x_hsw_sim_source(struct v9x_hsw_sim *sim,
 
         element = op->subnr / 4u + vertex * v9x_hsw_sim_vstride(op->vstride) +
                   swizzle;
-    } else {
+        return *v9x_hsw_sim_element(sim, op->nr, element);
+    }
+    {
         v9x_u32 width = v9x_hsw_sim_width(op->width);
 
-        element = op->subnr / 4u +
-                  (c / width) * v9x_hsw_sim_vstride(op->vstride) +
+        element = (c / width) * v9x_hsw_sim_vstride(op->vstride) +
                   (c % width) * v9x_hsw_sim_hstride(op->hstride);
     }
-    return *v9x_hsw_sim_element(sim, op->nr, element);
+    byte = op->subnr + element * size;
+    if (size == 4u) {
+        return *v9x_hsw_sim_element(sim, op->nr, byte / 4u);
+    }
+    dword = *v9x_hsw_sim_element(sim, op->nr, byte / 4u);
+    value = (dword >> (8u * (byte % 4u))) &
+            (size == 2u ? 0xfffful : 0xfful);
+    if (v9x_hsw_sim_signed(op) &&
+        (value & (size == 2u ? 0x8000ul : 0x80ul)) != 0ul) {
+        value |= size == 2u ? 0xffff0000ul : 0xffffff00ul;
+    }
+    return value;
 }
 
 static float v9x_hsw_sim_fsource(struct v9x_hsw_sim *sim,
@@ -87,8 +148,15 @@ static float v9x_hsw_sim_fsource(struct v9x_hsw_sim *sim,
                                  const struct v9x_hsw_eu_operand *op,
                                  v9x_u32 c)
 {
-    float value = v9x_hsw_sim_float(v9x_hsw_sim_source(sim, inst, op, c));
+    v9x_u32 bits = v9x_hsw_sim_source(sim, inst, op, c);
+    float value = v9x_hsw_sim_float(bits);
 
+    /* An integer source converts, as the EU converts a mixed-type
+     * operation (vPos's mov to float, H5c). */
+    if (op->file != V9X_HSW_EU_FILE_ARF && v9x_hsw_sim_integer(op)) {
+        value = v9x_hsw_sim_signed(op) ? (float)(v9x_s32)bits
+                                       : (float)bits;
+    }
     if (op->file == V9X_HSW_EU_FILE_IMM) {
         return value;
     }
@@ -323,7 +391,20 @@ static void v9x_hsw_sim_step(struct v9x_hsw_sim *sim,
                    v9x_hsw_sim_source(sim, inst, &inst->src1, c);
             keep = 0;
             break;
+        case V9X_HSW_EU_OP_AND:
+            bits = v9x_hsw_sim_source(sim, inst, &inst->src0, c) &
+                   v9x_hsw_sim_source(sim, inst, &inst->src1, c);
+            keep = 0;
+            break;
         case V9X_HSW_EU_OP_ADD:
+            /* An integer destination adds the sources as integers (vPos's
+             * subspan X/Y plus the V offsets, H5c). */
+            if (!is_float) {
+                bits = v9x_hsw_sim_source(sim, inst, &inst->src0, c) +
+                       v9x_hsw_sim_source(sim, inst, &inst->src1, c);
+                keep = 0;
+                break;
+            }
             r = v9x_hsw_sim_fsource(sim, inst, &inst->src0, c) +
                 v9x_hsw_sim_fsource(sim, inst, &inst->src1, c);
             break;

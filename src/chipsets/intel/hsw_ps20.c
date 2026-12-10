@@ -72,6 +72,10 @@
  * NoMask add keeps them whatever the channel enables. */
 #define V9X_HSW_PS20_G_P     ((v9x_u8)117u)
 #define V9X_HSW_PS20_G_LOOP  ((v9x_u8)121u)
+/* vPos x and y (g122, g123) and vFace (g124), made at the kernel's start
+ * when the program reads them (H5c, v9x_hsw_ps20_position_face). */
+#define V9X_HSW_PS20_G_VPOS  ((v9x_u8)122u)
+#define V9X_HSW_PS20_G_VFACE ((v9x_u8)124u)
 #define V9X_HSW_PS30_BLOCKS  32u
 #define V9X_HSW_PS30_LOOPS   4u
 #define V9X_HSW_PS30_BREAKS  64u
@@ -469,6 +473,17 @@ static V9X_HSW_PS20_OP v9x_hsw_ps20_source(V9X_HSW_PS20_GEN *g,
         v9x_hsw_ps20_pln(g, temp, V9X_HSW_PS20_ATTR_TEXCOORD + src->index,
                          lane);
         base = v9x_hsw_ps20_reg(temp);
+        break;
+    /* ps_3_0's vPos (x, y; z and w read 0, the interpreter's) and vFace
+     * (every component), made at the start (H5c). */
+    case V9X_SM_FILE_MISCTYPE:
+        if (src->index != 0u) {
+            base = v9x_hsw_ps20_reg(V9X_HSW_PS20_G_VFACE);
+        } else if (lane < 2ul) {
+            base = v9x_hsw_ps20_reg((v9x_u8)(V9X_HSW_PS20_G_VPOS + lane));
+        } else {
+            base = v9x_hsw_ps20_imm(0.0f);
+        }
         break;
     default:
         base = v9x_hsw_ps20_scalar(
@@ -1564,6 +1579,13 @@ static int v9x_hsw_ps20_source_ok(const V9X_HSW_PS20_GEN *g,
     if (g->ps30 && src->file == V9X_SM_FILE_TEXTURE) {
         return 0;
     }
+    /* vPos (0) and vFace (1), H5c. */
+    if (g->ps30 && src->file == V9X_SM_FILE_MISCTYPE) {
+        return src->rel == 0u && src->index < 2u &&
+               (src->mod == V9X_SM_SRC_NONE || src->mod == V9X_SM_SRC_NEG ||
+                src->mod == V9X_SM_SRC_ABS ||
+                src->mod == V9X_SM_SRC_ABSNEG);
+    }
     if (src->rel != 0u) {
         return 0;
     }
@@ -2040,6 +2062,105 @@ static int v9x_hsw_ps20_supported(V9X_HSW_PS20_GEN *g)
         }
     }
     return 1;
+}
+
+/* ---- ps_3_0 vPos and vFace (H5c) ---------------------------------- */
+
+/* Whether any source of the program reads misc register `index` (vPos 0,
+ * vFace 1). */
+static int v9x_hsw_ps20_reads_misc(const V9X_SM_PROGRAM *program,
+                                   v9x_u32 index)
+{
+    v9x_u32 i;
+    v9x_u32 k;
+
+    for (i = 0ul; i < program->count; ++i) {
+        const V9X_SM_INST *inst = &program->inst[i];
+
+        for (k = 0ul; k < inst->sources && k < 4ul; ++k) {
+            if (inst->src[k].file == V9X_SM_FILE_MISCTYPE &&
+                inst->src[k].index == index) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+/*
+ * vPos and vFace from the thread payload, at the kernel's start, as
+ * Mesa's Gen7 backend makes them (recalled, not read in the PRM here; the
+ * card checks them with V9XD9's Sm3VposVface):
+ *
+ *   - vPos: each SIMD8 thread is two 2x2 subspans; g1.4 and g1.5 (words)
+ *     are the first's upper-left X and Y, g1.6 and g1.7 the second's.
+ *     add(8) dst:D g1.4<2;4,0>:UW 0x10101010:V gives each channel its X
+ *     (the subspan's, plus 0 1 0 1 across it), and g1.5 with 0x11001100
+ *     its Y; a mov makes them float. Those are whole pixel numbers,
+ *     which is D3D9's vPos (its pixel centres are whole, the Oland's
+ *     slice 5c measured): no half-pixel offset.
+ *   - vFace: g0.0's bit 15 is set for a back-facing primitive. and(8)
+ *     with 0x8000, then -1.0 where it is set and 1.0 where not.
+ */
+#define V9X_HSW_PS20_SUBSPAN_X_BYTE 8u      /* g1.4, a word */
+#define V9X_HSW_PS20_SUBSPAN_Y_BYTE 10u     /* g1.5         */
+#define V9X_HSW_PS20_PIXEL_DX ((v9x_u32)0x10101010ul)
+#define V9X_HSW_PS20_PIXEL_DY ((v9x_u32)0x11001100ul)
+#define V9X_HSW_PS20_BACK_FACING ((v9x_u32)0x00008000ul)
+
+static void v9x_hsw_ps20_position_face(V9X_HSW_PS20_GEN *g)
+{
+    struct v9x_hsw_eu_inst inst;
+    v9x_u32 axis;
+
+    for (axis = 0ul; g->ps30 && axis < 2ul &&
+                     v9x_hsw_ps20_reads_misc(g->program, 0ul);
+         ++axis) {
+        v9x_u8 dst = (v9x_u8)(V9X_HSW_PS20_G_VPOS + axis);
+
+        v9x_hsw_ps20_inst(&inst, V9X_HSW_EU_OP_ADD, dst);
+        inst.dst.type = V9X_HSW_EU_TYPE_D;
+        inst.src0 = v9x_hsw_ps20_reg(1u);
+        inst.src0.type = V9X_HSW_EU_TYPE_UW;
+        inst.src0.subnr = (v9x_u8)(axis == 0ul ? V9X_HSW_PS20_SUBSPAN_X_BYTE
+                                               : V9X_HSW_PS20_SUBSPAN_Y_BYTE);
+        inst.src0.vstride = V9X_HSW_EU_VSTRIDE_2;
+        inst.src0.width = V9X_HSW_EU_WIDTH_4;
+        inst.src0.hstride = V9X_HSW_EU_HSTRIDE_0;
+        inst.src1.file = V9X_HSW_EU_FILE_IMM;
+        inst.src1.type = V9X_HSW_EU_TYPE_IMM_V;
+        inst.src1.imm = axis == 0ul ? V9X_HSW_PS20_PIXEL_DX
+                                    : V9X_HSW_PS20_PIXEL_DY;
+        v9x_hsw_ps20_emit(g, &inst);
+        v9x_hsw_ps20_inst(&inst, V9X_HSW_EU_OP_MOV, dst);
+        inst.src0 = v9x_hsw_ps20_reg(dst);
+        inst.src0.type = V9X_HSW_EU_TYPE_D;
+        v9x_hsw_ps20_emit(g, &inst);
+    }
+    if (!g->ps30 || !v9x_hsw_ps20_reads_misc(g->program, 1ul)) {
+        return;
+    }
+    v9x_hsw_ps20_inst(&inst, V9X_HSW_EU_OP_AND, V9X_HSW_PS20_G_VFACE);
+    inst.dst.type = V9X_HSW_EU_TYPE_UD;
+    inst.src0 = v9x_hsw_ps20_scalar(0u, 0ul);
+    inst.src0.type = V9X_HSW_EU_TYPE_UD;
+    inst.src1.file = V9X_HSW_EU_FILE_IMM;
+    inst.src1.type = V9X_HSW_EU_TYPE_UD;
+    inst.src1.imm = V9X_HSW_PS20_BACK_FACING;
+    v9x_hsw_ps20_emit(g, &inst);
+    v9x_hsw_ps20_inst(&inst, V9X_HSW_EU_OP_CMP, 0u);
+    inst.dst = v9x_hsw_ps20_null();
+    inst.dst.type = V9X_HSW_EU_TYPE_UD;
+    inst.cond_mod = V9X_HSW_EU_COND_NZ;
+    inst.flag_subreg = V9X_HSW_PS20_FLAG_CMP;
+    inst.src0 = v9x_hsw_ps20_reg(V9X_HSW_PS20_G_VFACE);
+    inst.src0.type = V9X_HSW_EU_TYPE_UD;
+    inst.src1.file = V9X_HSW_EU_FILE_IMM;
+    inst.src1.type = V9X_HSW_EU_TYPE_UD;
+    inst.src1.imm = 0ul;
+    v9x_hsw_ps20_emit(g, &inst);
+    v9x_hsw_ps20_pick(g, V9X_HSW_PS20_FLAG_CMP, V9X_HSW_PS20_G_VFACE,
+                      v9x_hsw_ps20_imm(-1.0f), v9x_hsw_ps20_imm(1.0f));
 }
 
 /* ---- ps_3_0 flow control (H5b) ------------------------------------ */
@@ -2762,6 +2883,7 @@ v9x_status v9x_intel_hsw_ps20_build(v9x_u32 *out, v9x_u32 capacity,
             v9x_hsw_ps20_mov(&g, (v9x_u8)(V9X_HSW_PS20_G_P + k),
                              v9x_hsw_ps20_imm(0.0f), 0u);
         }
+        v9x_hsw_ps20_position_face(&g);
         v9x_hsw_ps20_body(&g, 0ul, 0, &kills);
         if (g.refused) {
             *used = 0ul;

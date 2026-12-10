@@ -98,6 +98,10 @@
 #define V9X_HSW_EU_TYPE_UB     ((v9x_u8)4u)
 #define V9X_HSW_EU_TYPE_B      ((v9x_u8)5u)
 #define V9X_HSW_EU_TYPE_F      ((v9x_u8)7u)
+/* An immediate of eight signed 4-bit integers, element n in bits 4n+3:4n
+ * (110b, above): channel n reads element n % 8 (Mesa brw_imm_v; used for
+ * the pixel offsets of vPos, H5c). */
+#define V9X_HSW_EU_TYPE_IMM_V  ((v9x_u8)6u)
 #define V9X_HSW_EU_TYPE_IMM_VF ((v9x_u8)5u)
 
 /* 3-source types, DW1 16:15 and 14:13. */

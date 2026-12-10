@@ -163,7 +163,14 @@ with `reset`). A decision record a step, and a commit on main.
     uniform loop counts in g121, p0 in g117-g120, calls inlined.
   - The Oland's 5b set and fxc's Sm3Flow match the interpreter; seven
     planted bugs caught, two equivalents explained.
-  - Next: H5c.
+- 2026-12-10: H5c done on the host.
+  [`2026-12-10-haswell-ps30-vpos-vface.md`](../decisions/2026-12-10-haswell-ps30-vpos-vface.md).
+  - vPos from the payload's subspan X/Y words plus V-immediate offsets,
+    vFace from g0.0 bit 15 (both recalled from Mesa); the model gained
+    typed regions, V immediates and integer add/and.
+  - The Oland's 5c set and fxc's Sm3VposVface match the interpreter,
+    front and back; six planted bugs caught.
+  - Next: H5d.
 
 ## Not in this plan
 

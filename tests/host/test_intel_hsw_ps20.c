@@ -137,6 +137,12 @@ static V9X_SM_STAGES stages;
 /* ps_3_0's application i# and b# (H5b): the kernel is built for them. */
 static v9x_s32 app_i[16][4];
 static v9x_u32 app_b[16];
+/* The pixels' places and the primitive's face (H5c): quad q's upper-left
+ * pixel, which the payload carries as subspan q's X and Y (g1.4-g1.7),
+ * and back_face, g0.0 bit 15 (one primitive per thread). */
+static const v9x_u32 quad_x[2] = { 10ul, 37ul };
+static const v9x_u32 quad_y[2] = { 20ul, 3ul };
+static int back_face;
 #define MAX1X 8.0f
 
 /*
@@ -355,6 +361,9 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count)
             plane[3] = v9x_hsw_sim_bits(base(a, c));
         }
     }
+    sim.grf[1][2] = quad_x[0] | (quad_y[0] << 16);
+    sim.grf[1][3] = quad_x[1] | (quad_y[1] << 16);
+    sim.grf[0][0] = back_face ? 0x00008000ul : 0ul;
     sim.sample = model_sample;
     sim.sample_user = &sim;
     bad_send = 0;
@@ -388,6 +397,8 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count)
                     in.t[lane][a][c] = attribute(p, 2ul + a, c);
                 }
             }
+            in.pos[lane][0] = (float)(quad_x[quad] + (lane & 1ul));
+            in.pos[lane][1] = (float)(quad_y[quad] + (lane >> 1));
             /* 3.0 reads its inputs by register, each the attribute its
              * dcl's semantic names: COLORk attribute k, TEXCOORDk 2 + k
              * (test_vi_ps20.c's harness; the lowering must find it). */
@@ -409,6 +420,7 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count)
                 }
             }
         }
+        in.face = back_face ? -1.0f : 1.0f;
         constants.c = (const float (*)[4])app_c;
         constants.c_count = 32ul;
         constants.stages = &stages;
@@ -1275,6 +1287,57 @@ static const v9x_u32 ps30_consts[] = {
 };
 
 /* ps_1_1: hsw_ps11.c's, refused here. */
+/* vPos and vFace (H5c), test_vi_ps20.c's slice 5c shaders: the misc
+ * file (17) declared with no usage; vPos read whole (z and w 0), scaled,
+ * its fraction and through cmp; vFace through cmp and if. */
+#define MISC3 17u
+#define XYXY  0x44u
+#define FRC3  19u
+#define CMP3  88u
+#define DCL_VPOS  INS(31, 2), 0x80000000ul, G3DST(MISC3, 0, 0x3)
+#define DCL_VFACE INS(31, 2), 0x80000000ul, G3DST(MISC3, 1, 0x1)
+static const v9x_u32 ps30_vpos[] = {
+    VER30,
+    DCL_VPOS,
+    DEF(0, 0x3c800000ul, 0x3d000000ul, F1, FM1),    /* 1/64, 1/32 */
+    INS(MUL, 3), G3DST(R, 0, 0x3), G3SRC(MISC3, 0, XYZW), G3SRC(C, 0, XYZW),
+    INS(MOV, 2), G3DST(R, 0, 0xc), G3SRC(MISC3, 0, XYZW),
+    INS(FRC3, 2), G3DST(R, 1, 0x3), G3SRC(MISC3, 0, XYZW),
+    INS(ADD, 3), G3DST(R, 1, 0x4), G3SRC(MISC3, 0, XXXX), G3SRC(C, 0, WWWW),
+    INS(CMP3, 4), G3DST(R, 1, 0x8), G3SRC(R, 1, ZZZZ), G3SRC(C, 0, ZZZZ),
+        G3SRC(C, 0, WWWW),
+    INS(ADD, 3), G3DST(OC, 0, 0xf), G3SRC(R, 0, XYZW), G3SRC(R, 1, XYZW),
+    END
+};
+static const v9x_u32 ps30_vface[] = {
+    VER30,
+    DCL_IN(U_TEXCOORD, 0, 0),
+    DCL_VFACE,
+    DEF(0, FHALF, F0, F1, FM1),
+    INS(CMP3, 4), G3DST(R, 0, 0xf), G3SRC(MISC3, 1, XXXX), G3SRC(V, 0, XYZW),
+        G3SRC(C, 0, XXXX),
+    IFC(1), G3SRC(MISC3, 1, XXXX), G3SRC(C, 0, YYYY),
+        INS(ADD, 3), G3DST(R, 0, 0x2), G3SRC(R, 0, YYYY), G3SRC(C, 0, ZZZZ),
+    ELSE3,
+        INS(MUL, 3), G3DST(R, 0, 0x4), G3SRC(MISC3, 1, XXXX),
+            G3SRC(V, 0, ZZZZ),
+    ENDIF3,
+    INS(MOV, 2), G3DST(OC, 0, 0xf), G3SRC(R, 0, XYZW),
+    END
+};
+static const v9x_u32 ps30_vpos_vface[] = {
+    VER30,
+    DCL_VFACE,
+    DCL_IN(U_TEXCOORD, 2, 0),
+    DCL_VPOS,
+    DEF(0, 0x3c800000ul, FHALF, F1, FM1),
+    INS(MAD, 4), G3DST(R, 0, 0xf), G3SRC(MISC3, 0, XYXY), G3SRC(C, 0, XXXX),
+        G3SRC(V, 0, XYZW),
+    INS(MUL, 3), G3DST(R, 0, 0x8), G3SRC(R, 0, WWWW), G3SRC(MISC3, 1, XXXX),
+    INS(MOV, 2), G3DST(OC, 0, 0xf), G3SRC(R, 0, XYZW),
+    END
+};
+
 static const v9x_u32 ps11_mov[] = {
     0xffff0101ul,
     1ul, DST(R, 0, 15, 0), SRC(V, 0, XYZW, 0),
@@ -1597,11 +1660,42 @@ unsigned int v9x_run_intel_hsw_ps20_tests(void)
     check("hsw fxc ps_3_0 Sm3Outputs", d9_sm3_outputs_ps,
           (v9x_u32)(sizeof(d9_sm3_outputs_ps) /
                     sizeof(d9_sm3_outputs_ps[0])));
-    /* The rest of the header's shaders are H5c-H5e's. */
+
+    /* vPos and vFace (H5c): from the payload's subspan X/Y and g0.0's
+     * back-facing bit, each shader for a front and a back primitive. */
+    for (back_face = 0; back_face < 2; ++back_face) {
+        CHECK_PS(back_face ? "hsw ps_3_0 vPos, back" : "hsw ps_3_0 vPos",
+                 ps30_vpos);
+        CHECK_PS(back_face ? "hsw ps_3_0 vFace through cmp and if, back"
+                           : "hsw ps_3_0 vFace through cmp and if",
+                 ps30_vface);
+        CHECK_PS(back_face ? "hsw ps_3_0 vPos, vFace and an input, back"
+                           : "hsw ps_3_0 vPos, vFace and an input",
+                 ps30_vpos_vface);
+        {
+            /* fxc's ps_3_0 for V9XD9's Sm3VposVface, c0 the target's
+             * size (test_vi_ps20.c's). */
+            float kept[2];
+
+            kept[0] = app_c[0][0];
+            kept[1] = app_c[0][1];
+            app_c[0][0] = 64.0f;
+            app_c[0][1] = 64.0f;
+            check(back_face ? "hsw fxc ps_3_0 Sm3VposVface, back"
+                            : "hsw fxc ps_3_0 Sm3VposVface",
+                  d9_sm3_vpos_ps,
+                  (v9x_u32)(sizeof(d9_sm3_vpos_ps) /
+                            sizeof(d9_sm3_vpos_ps[0])));
+            app_c[0][0] = kept[0];
+            app_c[0][1] = kept[1];
+        }
+    }
+    back_face = 0;
+
+    /* The rest of the header's shaders are H5d-H5e's. */
     (void)d9_sm3_outputs_vs;
     (void)d9_sm3_flow_vs;
     (void)d9_sm3_vpos_vs;
-    (void)d9_sm3_vpos_ps;
     (void)d9_sm3_lod_vs;
     (void)d9_sm3_lod_ps;
     (void)d9_sm3_constants_vs;
