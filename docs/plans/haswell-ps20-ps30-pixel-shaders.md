@@ -99,7 +99,16 @@ with `reset`). A decision record a step, and a commit on main.
   - Lightweight mip chains placed as Haswell trees; Mip9 passes.
   - V9XD32 passes; the debug runtime has no complaint.
   - Not run: 3DMark 2001 SE at DDI 8.
-  - Next: H2.
+- 2026-12-10: H2 done on the host.
+  [`2026-12-10-haswell-ps20-straight-line.md`](../decisions/2026-12-10-haswell-ps20-straight-line.md).
+  - `hsw_ps20.c` lowers straight-line ps_2_0 (arithmetic, texld,
+    texldp, texkill, negate and abs, _sat) to SIMD8 kernels, held to the
+    shared interpreter in the EU model on eight pixels.
+  - Inputs are interpolated where they are read, leaving room for
+    r0-r11 and 32 pushed constants.
+  - texldb, cube and volume, the expansions, oDepth and 1.x are refused
+    until H3.
+  - Next: H3.
 
 ## Not in this plan
 

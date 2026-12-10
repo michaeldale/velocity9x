@@ -321,6 +321,11 @@ static void v9x_hsw_sim_step(struct v9x_hsw_sim *sim,
             r = v9x_hsw_sim_fsource(sim, inst, &inst->src0, c) *
                 v9x_hsw_sim_fsource(sim, inst, &inst->src1, c);
             break;
+        /* frc: x - floor(x) (Vol 7 frc), for the PS 2.0 kernels. */
+        case V9X_HSW_EU_OP_FRC:
+            a = v9x_hsw_sim_fsource(sim, inst, &inst->src0, c);
+            r = a - (float)floor((double)a);
+            break;
         case V9X_HSW_EU_OP_DP3:
         case V9X_HSW_EU_OP_DP4: {
             v9x_u32 base = c & ~3u;

@@ -91,6 +91,8 @@ function Get-V9xHostSourceNames {
         'src\chipsets\intel\hsw_vs.c',
         # Haswell pixel shader 1.0/1.1 kernels.
         'src\chipsets\intel\hsw_ps11.c',
+        # Haswell pixel shader 2.0 kernels (Haswell PS 2.0/3.0 step H2).
+        'src\chipsets\intel\hsw_ps20.c',
         # Haswell pipelined render submission: slots, sequences, signatures.
         'src\chipsets\intel\hsw_pipe.c',
         # Gen7 and Gen7.5 render workarounds: i915's lists, no I/O.
@@ -525,6 +527,7 @@ function Get-V9xHostSourceNames {
         'tests\host\hsw_eu_sim.c',
         'tests\host\test_intel_hsw_vs.c',
         'tests\host\test_intel_hsw_ps11.c',
+        'tests\host\test_intel_hsw_ps20.c',
         'tests\host\test_intel_hsw_3d.c',
         'tests\host\test_intel_snb_3d.c',
         'tests\host\test_intel_hsw_pipe.c',

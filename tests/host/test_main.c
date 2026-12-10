@@ -323,6 +323,10 @@ unsigned int v9x_run_intel_hsw_vs_tests(void);
  * EU model against the reference interpreter. */
 unsigned int v9x_run_intel_hsw_ps11_tests(void);
 
+/* tests\host\test_intel_hsw_ps20.c: pixel shader 2.0 kernels in the host
+ * EU model against the shared reference interpreter. */
+unsigned int v9x_run_intel_hsw_ps20_tests(void);
+
 /* tests\host\test_intel_hsw_3d.c: Gen7.5 3D packets, state, checker. */
 unsigned int v9x_run_intel_hsw_3d_tests(void);
 
@@ -1735,6 +1739,7 @@ int main(int argc, char **argv)
     failures += v9x_run_intel_hsw_eu_tests();
     failures += v9x_run_intel_hsw_vs_tests();
     failures += v9x_run_intel_hsw_ps11_tests();
+    failures += v9x_run_intel_hsw_ps20_tests();
     failures += v9x_run_intel_hsw_3d_tests();
     failures += v9x_run_intel_snb_3d_tests();
     failures += v9x_run_intel_hsw_pipe_tests();

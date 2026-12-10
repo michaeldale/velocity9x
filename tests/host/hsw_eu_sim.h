@@ -9,7 +9,7 @@
  * float, POW as exp(y log x); the EU's own precision is not modelled, and
  * agreement here shows the program's logic, not the hardware's numbers.
  *
- * Supported: MOV, OR, ADD, MUL, DP3, DP4, SEL (by predicate or condition),
+ * Supported: MOV, OR, ADD, MUL, FRC, DP3, DP4, SEL (by predicate or condition),
  * CMP into the flags, MATH INV/RSQ/SQRT/EXP/LOG/POW, and a URB SEND, which
  * is captured; EOT ends the run. Anything else stops the run as an error.
  *
