@@ -197,7 +197,9 @@
             @{ Name = 'mode'; Path = 'src\common\mode.c' }
             @{ Name = 'resources'; Path = 'src\common\resources.c' }
             @{ Name = 'vbe_parse'; Path = 'src\common\vbe_parse.c' }
-            @{ Name = 'vbe_modes'; Path = 'src\common\vbe_modes.c' }
+            # In LEAFCODE since the Display= report (modes16.c, ddi.c) took
+            # _TEXT past its budget (velocity9x\leaf16.h), as on ati.
+            @{ Name = 'vbe_modes'; Path = 'src\common\vbe_modes.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'edid'; Path = 'src\common\edid.c' }
             @{ Name = 'mtrr'; Path = 'src\common\mtrr.c' }
             @{ Name = 'd3dmode'; Path = 'src\common\d3dmode.c' }

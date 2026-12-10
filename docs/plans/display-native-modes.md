@@ -3,7 +3,11 @@
 Status: proposed 2026-12-09. Step 0 (the Mobility HD 4200) built and in
 1.5.0; the owner confirmed the picture at 1366x768. Step 1 done 2026-12-10
 ([audit](../decisions/2026-12-10-native-size-audit.md)): route P next on
-Intel Gen4, route M first on ATI.
+Intel Gen4, route M first on ATI. Step 2 built 2026-12-10: `Display=` from
+`v9x_vbe_display_pick`/`_outcome` (host-tested) in V9XMODES.INI,
+V9XHW.INI and the clipboard report. The VBT input is not wired (no
+16-bit VBT read yet), so an Intel panel the VBE does not list reads
+`unpublished`, not `needs-route-p`. Not yet run on a machine.
 
 ## The problem, and why it keeps coming back
 

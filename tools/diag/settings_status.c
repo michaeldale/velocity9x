@@ -1401,6 +1401,15 @@ void v9x_settings_collect(V9X_SETTINGS_STATUS *status,
         v9x_append(status->report, sizeof(status->report),
                    "\r\nEDID recommendation: ");
         v9x_append(status->report, sizeof(status->report), line);
+        /* The display's own size and what became of it (modes16.c
+         * v9x_modes16_display_text): "unpublished" is a machine left
+         * below its display's size. */
+        GetPrivateProfileStringA("Velocity9xModes", "Display",
+                                 "not reported by this driver build",
+                                 line, sizeof(line), V9X_DIAG_MODES_INI);
+        v9x_append(status->report, sizeof(status->report),
+                   "\r\nDisplay size: ");
+        v9x_append(status->report, sizeof(status->report), line);
         GetPrivateProfileStringA("Velocity9xModes", "Generation", "0",
                                  line, sizeof(line), V9X_DIAG_MODES_INI);
         v9x_append(status->report, sizeof(status->report),

@@ -277,7 +277,9 @@
             # In LEAFCODE since the one-display guard in ddi.c took _TEXT
             # 203 bytes past its budget (leaf16.h).
             @{ Name = 'vbe_parse'; Path = 'src\common\vbe_parse.c'; CodeSegment = 'LEAFCODE' }
-            @{ Name = 'vbe_modes'; Path = 'src\common\vbe_modes.c' }
+            # In LEAFCODE since the Display= report (modes16.c, ddi.c) took
+            # _TEXT past its budget (velocity9x\leaf16.h), as on ati.
+            @{ Name = 'vbe_modes'; Path = 'src\common\vbe_modes.c'; CodeSegment = 'LEAFCODE' }
             # In LEAFCODE, as on ati, since the screen shadow took _TEXT 1,065
             # bytes past its budget (leaf16.h).
             @{ Name = 'edid'; Path = 'src\common\edid.c'; CodeSegment = 'LEAFCODE' }

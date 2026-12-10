@@ -29,6 +29,9 @@
  * src\common\vbe_modes.c went there in the ati family when the Mobility
  * X1300's row took _TEXT 27 bytes past its budget (2026-12-08); its 32-bit
  * multiplies became V9X_LEAF_MUL16 and its one divide V9X_LEAF_DIV32BY16.
+ * The 3dfx, intel-gma, matrox and nvidia families moved it there too when
+ * the Display= report took _TEXT past the budget (2026-12-10: 3dfx by 613
+ * bytes, intel-gma by 557; matrox and nvidia had 155 and 35 to spare).
  *
  * Open Watcom's compact model compiles every C call near, and a near call
  * cannot cross a segment (velocity9x\intel16.h says why that is a wild

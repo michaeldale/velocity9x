@@ -661,6 +661,49 @@ static v9x_u32 v9x_vbe_dd_key(const V9X_HW16_MODE *row,
     return 0x02000000ul | V9X_LEAF_MUL16(row->width, row->height);
 }
 
+v9x_u16 V9X_LEAF_FAR v9x_vbe_display_pick(v9x_u16 edid_width,
+                                          v9x_u16 edid_height,
+                                          v9x_u16 panel_width,
+                                          v9x_u16 panel_height,
+                                          v9x_u16 *width, v9x_u16 *height)
+{
+    if (edid_width != 0u && edid_height != 0u) {
+        *width = edid_width;
+        *height = edid_height;
+        return V9X_DISPLAY_SOURCE_EDID;
+    }
+    if (panel_width != 0u && panel_height != 0u) {
+        *width = panel_width;
+        *height = panel_height;
+        return V9X_DISPLAY_SOURCE_PANEL;
+    }
+    *width = 0u;
+    *height = 0u;
+    return V9X_DISPLAY_SOURCE_NONE;
+}
+
+/* A VBE row is checked first: a size the BIOS lists needs no route, even
+ * where panel rows add it at other depths. */
+v9x_u16 V9X_LEAF_FAR v9x_vbe_display_outcome(v9x_u16 source,
+                                             v9x_u16 panel_known,
+                                             v9x_u16 listed_vbe,
+                                             v9x_u16 listed_panel)
+{
+    if (source == V9X_DISPLAY_SOURCE_NONE) {
+        return V9X_DISPLAY_UNKNOWN;
+    }
+    if (listed_vbe != 0u) {
+        return V9X_DISPLAY_LISTED;
+    }
+    if (listed_panel != 0u) {
+        return V9X_DISPLAY_ROUTE_P;
+    }
+    if (panel_known != 0u) {
+        return V9X_DISPLAY_NEEDS_ROUTE_P;
+    }
+    return V9X_DISPLAY_UNPUBLISHED;
+}
+
 /* Only in a 16-bit family with the panel_rows hook (hw16.h): in the
  * others vbe_modes.c is in _TEXT, and this took the 3dfx image 403 bytes
  * past its budget. Every 32-bit build and the host tests keep it. */

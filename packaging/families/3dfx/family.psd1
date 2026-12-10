@@ -96,7 +96,11 @@
             @{ Name = 'mode'; Path = 'src\common\mode.c' }
             @{ Name = 'resources'; Path = 'src\common\resources.c' }
             @{ Name = 'vbe_parse'; Path = 'src\common\vbe_parse.c' }
-            @{ Name = 'vbe_modes'; Path = 'src\common\vbe_modes.c' }
+            # In LEAFCODE since the Display= report (modes16.c, ddi.c) took
+            # _TEXT 613 bytes past its budget (velocity9x\leaf16.h), as on
+            # ati. modes16.c passes it no distrust predicate, which would be
+            # a near pointer into _TEXT.
+            @{ Name = 'vbe_modes'; Path = 'src\common\vbe_modes.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'edid'; Path = 'src\common\edid.c' }
             @{ Name = 'mtrr'; Path = 'src\common\mtrr.c' }
             @{ Name = 'd3dmode'; Path = 'src\common\d3dmode.c' }

@@ -403,6 +403,48 @@ v9x_u16 V9X_LEAF_FAR v9x_vbe_panel_rows(V9X_HW16_MODE *table,
                                         v9x_u16 pitch_align);
 
 /*
+ * The display's own size, where it came from, and what the driver did
+ * about it: V9XMODES.INI and V9XHW.INI Display= (step 2 of
+ * docs\plans\display-native-modes.md). A report, never an action.
+ */
+#define V9X_DISPLAY_SOURCE_NONE   0u
+#define V9X_DISPLAY_SOURCE_EDID   1u
+#define V9X_DISPLAY_SOURCE_PANEL  2u
+
+/* No size known. */
+#define V9X_DISPLAY_UNKNOWN       0u
+/* A VBE row has the size. */
+#define V9X_DISPLAY_LISTED        1u
+/* A panel row (v9x_vbe_panel_rows) has it: route P. */
+#define V9X_DISPLAY_ROUTE_P       2u
+/* A built-in panel whose size nothing publishes: route P is owed. */
+#define V9X_DISPLAY_NEEDS_ROUTE_P 3u
+/* Nothing publishes it and no panel is known: a monitor (route M) or a
+ * panel the family cannot see, which the EDID alone cannot tell apart. */
+#define V9X_DISPLAY_UNPUBLISHED   4u
+
+/*
+ * The size to report: the EDID's preferred size, else the panel's own
+ * table (AtomBIOS LCD_Info, Intel's VBT). A size with either half zero
+ * counts as none. Returns the source and writes the size, 0x0 for none.
+ */
+v9x_u16 V9X_LEAF_FAR v9x_vbe_display_pick(v9x_u16 edid_width,
+                                          v9x_u16 edid_height,
+                                          v9x_u16 panel_width,
+                                          v9x_u16 panel_height,
+                                          v9x_u16 *width, v9x_u16 *height);
+
+/*
+ * What became of the picked size: panel_known when the family read a
+ * panel table, listed_vbe when a published VBE row has the size,
+ * listed_panel when a published panel row has it.
+ */
+v9x_u16 V9X_LEAF_FAR v9x_vbe_display_outcome(v9x_u16 source,
+                                             v9x_u16 panel_known,
+                                             v9x_u16 listed_vbe,
+                                             v9x_u16 listed_panel);
+
+/*
  * Choose which rows to publish to DirectDraw, whose shared block holds fewer
  * than the table can.
  *

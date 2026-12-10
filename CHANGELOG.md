@@ -18,6 +18,13 @@ build identifier so exact guest-tested binaries remain traceable.
   Older Direct3D games on these cards now also go through it; one that
   runs worse can be given the old interface by listing it `=5` under
   `[Velocity9x.Direct3DDdi]` in `SYSTEM.INI`.
+- **Diagnostic reports say whether the desktop can reach the display's own
+  size.** A new `Display=` line in `V9XHW.INI`, `V9XMODES.INI` and the
+  settings page's clipboard report gives the monitor's or panel's own size,
+  where it came from, and whether a mode offers it (`listed`, `route-p`
+  for a panel size the driver adds, `unpublished` when nothing does), so a
+  machine stuck below its screen's size shows in reports without anyone
+  having to ask.
 
 ## 1.5.0 - 2026-12-10
 

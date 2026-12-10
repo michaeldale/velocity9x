@@ -156,6 +156,7 @@ extern struct v9x_mode_masks v9x_runtime_masks[];
 extern WORD v9x_runtime_count;
 extern WORD v9x_modes16_is_published(WORD index);
 extern void v9x_modes16_write_inventory(void);
+extern void v9x_modes16_display_text(char *text);
 extern const V9X_HW16_MODE *v9x_modes16_edid_mode(WORD bits_per_pixel);
 #define v9x_modes      (v9x_runtime_modes)
 #define V9X_MODE_COUNT (v9x_runtime_count)
@@ -776,6 +777,16 @@ static void v9x_publish_hardware_diagnostics(void)
                             v9x_dd_d3d_soft_sysmem_text());
     /* The 16 bpp layout and how it was decided, for the same reader. */
     v9x_write_hardware_info("ColourLayout", v9x_modes16_layout_text());
+    /* The display's own size and what became of it, here as well as in
+     * V9XMODES.INI because this file is the one every report carries: a
+     * machine left below its display's size shows in reports without an
+     * owner having to say so (docs\plans\display-native-modes.md step 2). */
+    {
+        static char display[48];
+
+        v9x_modes16_display_text(display);
+        v9x_write_hardware_info("Display", display);
+    }
 }
 
 static void v9x_publish_hardware_event(WORD kind,

@@ -466,7 +466,9 @@
             # In LEAFCODE since the one-display guard in ddi.c took _TEXT
             # 435 bytes past its budget (leaf16.h).
             @{ Name = 'vbe_parse'; Path = 'src\common\vbe_parse.c'; CodeSegment = 'LEAFCODE' }
-            @{ Name = 'vbe_modes'; Path = 'src\common\vbe_modes.c' }
+            # In LEAFCODE since the Display= report (modes16.c, ddi.c) took
+            # _TEXT past its budget (velocity9x\leaf16.h), as on ati.
+            @{ Name = 'vbe_modes'; Path = 'src\common\vbe_modes.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'edid'; Path = 'src\common\edid.c' }
             # In LEAFCODE, as in the ati family, since the Gen3-5 PAT fallback
             # (gma950_hw16.c) took _TEXT 679 bytes past its budget.

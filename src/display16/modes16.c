@@ -76,6 +76,9 @@ WORD v9x_runtime_published = 0u;
  * used to say "baseline row zero". Equal to zero except on a machine whose
  * scan contradicts row zero itself. */
 WORD v9x_runtime_first = 0u;
+/* Rows the VBE gave, before any panel rows (hw16.h panel_rows) were
+ * appended: the rows at and after it are route P's. */
+static WORD v9x_runtime_vbe_count = 0u;
 /* Diagnostics for the inventory and the settings report. */
 WORD v9x_runtime_dropped = 0u;
 WORD v9x_runtime_reasons[V9X_VBE_ADMIT_REASON_COUNT];
@@ -289,6 +292,7 @@ static void v9x_modes16_commit_baseline(void)
     v9x_runtime_count = count;
     v9x_runtime_published = count;
     v9x_runtime_first = 0u;
+    v9x_runtime_vbe_count = count;
     v9x_modes16_unalias();
 }
 
@@ -526,6 +530,7 @@ void v9x_modes16_init(void)
     v9x_runtime_count = count;
     v9x_runtime_published = published;
     v9x_runtime_first = first;
+    v9x_runtime_vbe_count = count;
 #ifdef V9X_HW16_PANEL_ROWS
     /* Step 8: a built-in panel's own size, which the VBE may not list
      * (hw16.h panel_rows). The PCI scan runs here, at load, to say which
@@ -661,6 +666,64 @@ static void v9x_inv_row_key(char *key, const char *prefix, WORD index)
     key[at] = '\0';
 }
 
+/* Display= for V9XMODES.INI and V9XHW.INI: the display's own size, where it
+ * came from and what became of it (vbe_modes.h v9x_vbe_display_pick and
+ * _outcome). The panel's size is the panel rows' own, which only a family
+ * that read a panel table appends. text holds at least 48 characters. */
+void v9x_modes16_display_text(char *text)
+{
+    static const char *const outcomes[] = {
+        "unknown", "listed", "route-p", "needs-route-p", "unpublished"
+    };
+    v9x_u16 panel_width = 0u;
+    v9x_u16 panel_height = 0u;
+    v9x_u16 width;
+    v9x_u16 height;
+    v9x_u16 source;
+    WORD listed_vbe = 0u;
+    WORD listed_panel = 0u;
+    WORD index;
+    WORD at = 0u;
+
+    if (v9x_runtime_vbe_count < v9x_runtime_count) {
+        panel_width = v9x_runtime_modes[v9x_runtime_vbe_count].width;
+        panel_height = v9x_runtime_modes[v9x_runtime_vbe_count].height;
+    }
+    source = v9x_vbe_display_pick(
+        v9x_edid_state != 0u ? v9x_edid.preferred_width : 0u,
+        v9x_edid_state != 0u ? v9x_edid.preferred_height : 0u,
+        panel_width, panel_height, &width, &height);
+    for (index = 0u; index < v9x_runtime_count; ++index) {
+        if (v9x_modes16_is_published(index) == 0u ||
+            v9x_runtime_modes[index].width != width ||
+            v9x_runtime_modes[index].height != height) {
+            continue;
+        }
+        if (index < v9x_runtime_vbe_count) {
+            listed_vbe = 1u;
+        } else {
+            listed_panel = 1u;
+        }
+    }
+
+    if (source == V9X_DISPLAY_SOURCE_NONE) {
+        at = v9x_inv_literal(text, at, "none");
+    } else {
+        at = v9x_inv_decimal(text, at, width);
+        text[at++] = 'x';
+        at = v9x_inv_decimal(text, at, height);
+        at = v9x_inv_literal(text, at,
+                             source == V9X_DISPLAY_SOURCE_EDID
+                                 ? " source=edid" : " source=panel");
+    }
+    at = v9x_inv_literal(text, at, " outcome=");
+    at = v9x_inv_literal(text, at,
+                         outcomes[v9x_vbe_display_outcome(
+                             source, panel_width != 0u ? 1u : 0u,
+                             listed_vbe, listed_panel)]);
+    text[at] = '\0';
+}
+
 void v9x_modes16_write_inventory(void)
 {
     static char text[128];
@@ -758,6 +821,8 @@ void v9x_modes16_write_inventory(void)
         v9x_inv_write("Edid", "none");
         v9x_inv_write("Recommendation", "none reason=no-edid");
     }
+    v9x_modes16_display_text(text);
+    v9x_inv_write("Display", text);
 
     at = 0u;
     at = v9x_inv_literal(text, at, "state=");

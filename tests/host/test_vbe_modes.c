@@ -132,6 +132,59 @@ static void test_pitch_unaliased(void)
  * and 64 pixels at 1, 2 and 4 bytes a pixel), a depth with no carrier
  * skipped, a hidden carrier not used, and the capacity honoured.
  */
+/*
+ * The display's own size and what became of it, one case per row of the
+ * 2026-12-10 audit (docs\decisions\2026-12-10-native-size-audit.md):
+ * TOMMO33's listed 1024x600, the HD 4200's 1366x768 by route P (with and
+ * without an EDID), the GM965's unlisted 1280x800 panel, a 1920x1080
+ * monitor the VBE cannot drive, and a machine with no EDID.
+ */
+static void test_display_size(void)
+{
+    v9x_u16 width = 1u;
+    v9x_u16 height = 1u;
+    v9x_u16 source;
+
+    /* EDID first, when there is one. */
+    source = v9x_vbe_display_pick(1024u, 600u, 0u, 0u, &width, &height);
+    MODECHECK(source == V9X_DISPLAY_SOURCE_EDID);
+    MODECHECK(width == 1024u && height == 600u);
+    MODECHECK(v9x_vbe_display_outcome(source, 0u, 1u, 0u) ==
+              V9X_DISPLAY_LISTED);
+
+    /* The HD 4200: EDID and panel agree, the size is a panel row. */
+    source = v9x_vbe_display_pick(1366u, 768u, 1366u, 768u, &width, &height);
+    MODECHECK(source == V9X_DISPLAY_SOURCE_EDID);
+    MODECHECK(v9x_vbe_display_outcome(source, 1u, 0u, 1u) ==
+              V9X_DISPLAY_ROUTE_P);
+
+    /* No EDID: the panel's own table gives the size. */
+    source = v9x_vbe_display_pick(0u, 0u, 1366u, 768u, &width, &height);
+    MODECHECK(source == V9X_DISPLAY_SOURCE_PANEL);
+    MODECHECK(width == 1366u && height == 768u);
+    MODECHECK(v9x_vbe_display_outcome(source, 1u, 0u, 1u) ==
+              V9X_DISPLAY_ROUTE_P);
+
+    /* A known panel whose size nothing publishes: route P is owed. */
+    MODECHECK(v9x_vbe_display_outcome(V9X_DISPLAY_SOURCE_EDID, 1u, 0u, 0u) ==
+              V9X_DISPLAY_NEEDS_ROUTE_P);
+
+    /* No panel known: unpublished, route not decided (a panel without a
+     * panel table and a monitor look the same from the EDID alone). */
+    source = v9x_vbe_display_pick(1920u, 1080u, 0u, 0u, &width, &height);
+    MODECHECK(v9x_vbe_display_outcome(source, 0u, 0u, 0u) ==
+              V9X_DISPLAY_UNPUBLISHED);
+
+    /* Nothing to go on. A half-filled size counts as none. */
+    source = v9x_vbe_display_pick(0u, 0u, 0u, 0u, &width, &height);
+    MODECHECK(source == V9X_DISPLAY_SOURCE_NONE);
+    MODECHECK(width == 0u && height == 0u);
+    MODECHECK(v9x_vbe_display_pick(1920u, 0u, 0u, 768u, &width, &height) ==
+              V9X_DISPLAY_SOURCE_NONE);
+    MODECHECK(v9x_vbe_display_outcome(V9X_DISPLAY_SOURCE_NONE, 0u, 1u, 0u) ==
+              V9X_DISPLAY_UNKNOWN);
+}
+
 static void test_panel_rows(void)
 {
     V9X_HW16_MODE table[12];
@@ -1641,5 +1694,6 @@ unsigned int v9x_run_vbe_modes_tests(void)
     test_pitch_unaliased();
     test_map_retry();
     test_panel_rows();
+    test_display_size();
     return modes_failures;
 }
