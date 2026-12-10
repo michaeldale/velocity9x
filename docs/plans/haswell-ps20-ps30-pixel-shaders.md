@@ -234,6 +234,14 @@ with `reset`). A decision record a step, and a commit on main.
       programs. Claim committed.
       [`2026-12-11-haswell-ps30-claimed-h5f7.md`](../decisions/2026-12-11-haswell-ps30-claimed-h5f7.md).
   - H5 done. Next: H6.
+  - 2026-12-11: framebuffer alpha and L16 added; 3DMark03 completes on
+    the 4570, 766 3DMarks
+    ([`2026-12-11-haswell-3dmark03.md`](../decisions/2026-12-11-haswell-3dmark03.md)).
+  - **H6 parked, 2026-12-11.** No Ivy Bridge or Sandy Bridge IGD is
+    reachable. M-NZHWBR (HD 3000) and M-P2BQPT (HD 4000) are online,
+    but each has an add-in card fitted that hides the IGD. M-Z2T02D
+    (HD 2500), M-ZJQ2DX (HD 4000 mobile) and M-C71087 (HD 4000) are
+    offline. Resume when one of them boots on its IGD.
   - Left:
     - H5f4, stencil. A separate W-tiled stencil buffer beside a Z24X8
       depth.
