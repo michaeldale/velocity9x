@@ -215,9 +215,10 @@ with `reset`). A decision record a step, and a commit on main.
   - H5f5 done the same day: volumes, VOLUMEBLT placing each slice through
     a new `volume_slice` engine op; Volume9 passes.
     [`2026-12-11-haswell-ps30-volumes-h5f5.md`](../decisions/2026-12-11-haswell-ps30-volumes-h5f5.md).
-  - H5f4 begun, on the host only: the stencil words of DEPTH_STENCIL_STATE
-    (`v9x_intel_hsw_depth_stencil_ops`) and Direct3D's stencil mapped to
-    them (`v9x_d3d_hsw_stencil`).
+  - H5f4 done the same day: D24S8 as Z24X8 plus a separate W-tiled
+    plane, two-sided, clears; Stencil9 and V9XD32 T24 pass.
+    [`2026-12-11-haswell-ps30-stencil-h5f4.md`](../decisions/2026-12-11-haswell-ps30-stencil-h5f4.md).
+    MASKZ added beside it, for the claim.
   - Left:
     - H5f4, stencil. A separate W-tiled stencil buffer beside a Z24X8
       depth.

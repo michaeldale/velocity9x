@@ -530,9 +530,11 @@ extern const V9X_ENGINE32_OPS v9x_engine32_nv34;
  * blitter: eng_hsw.c's fill hands a depth destination to d3d\d3d_hsw.c.
  * rect is rDest's left, top, right, bottom; value is on the surface's full
  * scale, 16 bits or, for a 32-bit Z buffer, 24. Returns a V9X_BLT_*
- * outcome. */
+ * outcome. mask (H5f4) is fill_masked's, 0 for the whole cell; on a D24S8
+ * the stencil is the value's top byte, written to its own plane through
+ * the stencil test, as the Oland's is. */
 int v9x_d3d_hsw_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
-                           DWORD value, int wait);
+                           DWORD value, DWORD mask, int wait);
 /* The GM965's Gen4 Z buffers are Y-tiled as Haswell's are, and filled the
  * same way: eng_i9xx.c's fill hands a depth destination on a Gen4 part to
  * d3d\d3d_g4.c. Arguments and outcome as v9x_d3d_hsw_depth_fill. */

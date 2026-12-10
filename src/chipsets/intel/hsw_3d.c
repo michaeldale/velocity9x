@@ -1171,6 +1171,19 @@ v9x_status v9x_intel_hsw_cc_state(v9x_u32 out[6], v9x_u8 alpha_ref,
     return V9X_STATUS_OK;
 }
 
+/* COLOR_CALC_STATE DW0 Stencil Reference Value 31:24 and the back face's
+ * 23:16 (Mesa's Gen6-7 cc state, recalled): Direct3D has one reference
+ * for both. H5f4. */
+v9x_status v9x_intel_hsw_cc_stencil_ref(v9x_u32 out[6], v9x_u8 ref)
+{
+    if (out == 0) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    out[0] = (out[0] & 0x0000fffful) | ((v9x_u32)ref << 24) |
+             ((v9x_u32)ref << 16);
+    return V9X_STATUS_OK;
+}
+
 /* 2D client 2 at 31:29, opcode at 28:22; the 32 bpp byte mask is 21:20. */
 #define V9X_HSW_XY_COLOR_BLT ((v9x_u32)0x54000004ul) /* 2<<29|50h<<22|4 */
 #define V9X_HSW_XY_SRC_COPY_BLT ((v9x_u32)0x54c00006ul) /* 2<<29|53h<<22|6 */
@@ -1403,6 +1416,11 @@ v9x_status v9x_intel_hsw_3d_check(const v9x_u32 *dwords, v9x_u32 count,
 #define V9X_HSW_FLOAT_ONE            ((v9x_u32)0x3f800000ul)
 #define V9X_HSW_DEPTH_FORMAT_D32_FLOAT ((v9x_u32)1ul) /* Vol 2b 20:18 */
 #define V9X_HSW_DEPTH_WRITE_ENABLE   ((v9x_u32)0x10000000ul) /* DW1 28 */
+/* H5f4: 3DSTATE_DEPTH_BUFFER DW1 27 Stencil Write Enable; 3DSTATE_
+ * STENCIL_BUFFER DW1 31 Stencil Buffer Enable (Haswell; recalled from
+ * Mesa's Gen7 depth-stencil emit, not read in the PRM here). */
+#define V9X_HSW_DEPTH_STENCIL_WRITE_ENABLE ((v9x_u32)0x08000000ul)
+#define V9X_HSW_STENCIL_BUFFER_ENABLE      ((v9x_u32)0x80000000ul)
 #define V9X_HSW_POINTER_MBO          ((v9x_u32)1ul)
 #define V9X_HSW_NO_BOUND             ((v9x_u32)0xfffff000ul)
 #define V9X_HSW_PAGE_MASK            ((v9x_u32)0x00000ffful)
@@ -1520,6 +1538,11 @@ v9x_status v9x_intel_hsw_sf_screen_depth(struct v9x_hsw_batch *batch,
  * FRONTWINDING_CW = 0, CCW = 1 (Vol 2b). */
 #define V9X_HSW_SF_CULL_BACK         ((v9x_u32)0x60000000ul)
 #define V9X_HSW_SF_FRONT_CCW         ((v9x_u32)0x00000001ul)
+/* CULLMODE_FRONT = 2 (Vol 2b 3D_CullMode). Since H5f4 a clockwise cull
+ * culls the front face rather than making counter-clockwise the front
+ * and culling the back: the front stays clockwise for every draw, which
+ * two-sided stencil's faces and vFace read. FRONT_CCW is no longer set. */
+#define V9X_HSW_SF_CULL_FRONT        ((v9x_u32)0x40000000ul)
 
 /* 3DSTATE_SF DW1 Global Depth Offset Enable Solid 9, Wireframe 8, Point 7
  * (Mesa's GEN6_SF_GLOBAL_DEPTH_OFFSET_*, from memory, not read in the PRM
@@ -1540,11 +1563,12 @@ static void v9x_hsw_sf_offset(v9x_u32 payload[6], v9x_u32 constant,
 }
 
 /*
- * The cull as a back-face cull: the winding Direct3D discards is made the
- * back face. Screen-space winding, the same space the core's list path
- * judges it in (v9x_d3d_triangle_culled); V9XD32 T11's cull matrix checks
- * the direction on the chip, which is where the Rage 128's was found
- * reversed (c696d43a).
+ * The cull with the front face clockwise: Direct3D's CCW cull is a
+ * back-face cull, its CW cull a front-face cull (H5f4). Screen-space
+ * winding, the same space the core's list path judges it in
+ * (v9x_d3d_triangle_culled); V9XD32 T11's cull matrix checks the
+ * direction on the chip, which is where the Rage 128's was found reversed
+ * (c696d43a).
  */
 v9x_status v9x_intel_hsw_sf_screen_cull(struct v9x_hsw_batch *batch,
                                         v9x_u8 depth_format, v9x_u8 cull,
@@ -1563,8 +1587,7 @@ v9x_status v9x_intel_hsw_sf_screen_cull(struct v9x_hsw_batch *batch,
     payload[0] = (v9x_u32)depth_format << 12;
     payload[1] = V9X_HSW_SF_CULL_NONE;
     if (cull == V9X_HSW_DRAW_CULL_CW) {
-        payload[0] |= V9X_HSW_SF_FRONT_CCW;
-        payload[1] = V9X_HSW_SF_CULL_BACK;
+        payload[1] = V9X_HSW_SF_CULL_FRONT;
     } else if (cull == V9X_HSW_DRAW_CULL_CCW) {
         payload[1] = V9X_HSW_SF_CULL_BACK;
     }
@@ -2357,11 +2380,27 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
         depth[1] = draw->depth_buffer;
         depth[2] = ((v9x_u32)(draw->height - 1u) << 18) |
                    ((v9x_u32)(draw->width - 1u) << 4);
+        if (draw->stencil_buffer != 0ul && draw->stencil_write != 0u) {
+            depth[0] |= V9X_HSW_DEPTH_STENCIL_WRITE_ENABLE;
+        }
     }
     v9x_intel_hsw_3d_emit(batch, V9X_HSW_CMD_DEPTH_BUFFER, depth, 6ul);
     if (draw != 0 && draw->depth_buffer != 0ul) {
         v9x_hsw_emit_zero(batch, V9X_HSW_CMD_HIER_DEPTH_BUFFER);
-        v9x_hsw_emit_zero(batch, V9X_HSW_CMD_STENCIL_BUFFER);
+        if (draw->stencil_buffer != 0ul) {
+            /* H5f4: Haswell's enable 31, the pitch at twice the plane's
+             * less one (W tiles hold two rows interleaved, as Mesa's Gen7
+             * code notes from the BSpec), the address. */
+            v9x_u32 stencil[2];
+
+            stencil[0] = V9X_HSW_STENCIL_BUFFER_ENABLE |
+                         (2ul * draw->stencil_pitch - 1ul);
+            stencil[1] = draw->stencil_buffer;
+            v9x_intel_hsw_3d_emit(batch, V9X_HSW_CMD_STENCIL_BUFFER, stencil,
+                                  2ul);
+        } else {
+            v9x_hsw_emit_zero(batch, V9X_HSW_CMD_STENCIL_BUFFER);
+        }
         v9x_hsw_emit_zero(batch, V9X_HSW_CMD_CLEAR_PARAMS);
     }
     mask = 1ul;
@@ -2669,8 +2708,7 @@ v9x_status v9x_intel_hsw_sf_vertex(struct v9x_hsw_batch *batch,
                  V9X_HSW_SF_VIEWPORT_TRANSFORM;
     payload[1] = V9X_HSW_SF_CULL_NONE;
     if (cull == V9X_HSW_DRAW_CULL_CW) {
-        payload[0] |= V9X_HSW_SF_FRONT_CCW;
-        payload[1] = V9X_HSW_SF_CULL_BACK;
+        payload[1] = V9X_HSW_SF_CULL_FRONT;
     } else if (cull == V9X_HSW_DRAW_CULL_CCW) {
         payload[1] = V9X_HSW_SF_CULL_BACK;
     }

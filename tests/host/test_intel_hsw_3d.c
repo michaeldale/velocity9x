@@ -96,6 +96,11 @@ static void test_state(void)
               cc[4] == 0x3e4ccccdul && cc[5] == 0x3f008081ul);
         CHECK(v9x_intel_hsw_cc_state(cc, 0u, 0) == V9X_STATUS_OK);
         CHECK(cc[2] == 0ul && cc[5] == 0ul);
+        /* H5f4: the stencil reference front and back in DW0, the alpha
+         * test format bit kept. */
+        cc[0] = 1ul;
+        CHECK(v9x_intel_hsw_cc_stencil_ref(cc, 0x5au) == V9X_STATUS_OK);
+        CHECK(cc[0] == 0x5a5a0001ul);
     }
 
     /* H5f4: the stencil words, worked by hand. EQUAL 3, fail KEEP 0,
@@ -808,6 +813,9 @@ static void test_phase_d_draw(void)
     draw.alpha_test = 0u;
     draw.depth_offset_constant = 0ul;
     draw.depth_offset_scale = 0ul;
+    draw.stencil_buffer = 0ul;
+    draw.stencil_pitch = 0ul;
+    draw.stencil_write = 0u;
     v9x_intel_hsw_batch_init(&batch, dw, 512ul);
     CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01824000ul, 0x2000ul, &draw,
                                       0x01821028ul, 0xc0de0041ul) ==
@@ -1019,6 +1027,9 @@ static void test_phase_e_shade(void)
     draw.alpha_test = 0u;
     draw.depth_offset_constant = 0ul;
     draw.depth_offset_scale = 0ul;
+    draw.stencil_buffer = 0ul;
+    draw.stencil_pitch = 0ul;
+    draw.stencil_write = 0u;
     v9x_intel_hsw_batch_init(&batch, dw, 512ul);
     CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01824000ul, 0x2000ul, &draw,
                                       0x01821028ul, 0xc0de0041ul) ==
@@ -1107,6 +1118,9 @@ static void test_phase_f1b_depth(void)
     draw.alpha_test = 0u;
     draw.depth_offset_constant = 0ul;
     draw.depth_offset_scale = 0ul;
+    draw.stencil_buffer = 0ul;
+    draw.stencil_pitch = 0ul;
+    draw.stencil_write = 0u;
     v9x_intel_hsw_batch_init(&batch, dw, 512ul);
     CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01824000ul, 0x2000ul, &draw,
                                       0x01821028ul, 0xc0de0041ul) ==
@@ -1206,6 +1220,9 @@ static void test_phase_f2_tl(void)
     draw.alpha_test = 0u;
     draw.depth_offset_constant = 0ul;
     draw.depth_offset_scale = 0ul;
+    draw.stencil_buffer = 0ul;
+    draw.stencil_pitch = 0ul;
+    draw.stencil_write = 0u;
     v9x_intel_hsw_batch_init(&batch, dw, 512ul);
     CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01804000ul, 0xc000ul, &draw,
                                       0x01801020ul, 7ul) == V9X_STATUS_OK);
@@ -1329,7 +1346,7 @@ static void test_indexed_cull(void)
     CHECK(v9x_intel_hsw_sf_screen_cull(&batch, 5u, V9X_HSW_DRAW_CULL_CW, 0ul,
                                        0ul) == V9X_STATUS_OK);
     CHECK(batch.used == 7ul && dw[0] == 0x78130005ul &&
-          dw[1] == 0x00005001ul && dw[2] == 0x60000000ul);
+          dw[1] == 0x00005000ul && dw[2] == 0x40000000ul);
     batch.used = 0ul;
     CHECK(v9x_intel_hsw_sf_screen_cull(&batch, 0u, V9X_HSW_DRAW_CULL_CCW, 0ul,
                                        0ul) == V9X_STATUS_OK);
@@ -1385,6 +1402,9 @@ static void test_indexed_cull(void)
     draw.alpha_test = 0u;
     draw.depth_offset_constant = 0ul;
     draw.depth_offset_scale = 0ul;
+    draw.stencil_buffer = 0ul;
+    draw.stencil_pitch = 0ul;
+    draw.stencil_write = 0u;
     v9x_intel_hsw_batch_init(&batch, dw, 512ul);
     CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01804000ul, 0xc000ul, &draw,
                                       0x01801020ul, 7ul) == V9X_STATUS_OK);
@@ -1492,7 +1512,7 @@ static void test_vs_builders(void)
     CHECK(v9x_intel_hsw_sf_vertex(&batch, 5u, V9X_HSW_DRAW_CULL_CW, 2u, 0ul, 0ul) ==
           V9X_STATUS_OK);
     CHECK(batch.used == 7ul && dw[0] == 0x78130005ul &&
-          dw[1] == 0x00005003ul && dw[2] == 0x60000000ul &&
+          dw[1] == 0x00005002ul && dw[2] == 0x40000000ul &&
           dw[3] == 0x44000000ul);
     CHECK(v9x_intel_hsw_sf_vertex(&batch, 0u, V9X_HSW_DRAW_CULL_NONE, 3u, 0ul,
                                   0ul) == V9X_STATUS_INVALID_ARGUMENT);
@@ -1555,6 +1575,9 @@ static void v9x_vs_test_draw(struct v9x_hsw_draw *draw,
     draw->alpha_test = 0u;
     draw->depth_offset_constant = 0ul;
     draw->depth_offset_scale = 0ul;
+    draw->stencil_buffer = 0ul;
+    draw->stencil_pitch = 0ul;
+    draw->stencil_write = 0u;
     vs->kernel = 0x1b40ul;
     vs->constants = 0x018055a0ul;
     vs->constant_grfs = 2u;
@@ -1983,6 +2006,9 @@ static void test_phase_f2b_depth_only(void)
     draw.alpha_test = 0u;
     draw.depth_offset_constant = 0ul;
     draw.depth_offset_scale = 0ul;
+    draw.stencil_buffer = 0ul;
+    draw.stencil_pitch = 0ul;
+    draw.stencil_write = 0u;
     v9x_intel_hsw_batch_init(&batch, dw, 512ul);
     CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01824000ul, 0x2000ul, &draw,
                                       0x01821028ul, 9ul) == V9X_STATUS_OK);
@@ -1992,6 +2018,34 @@ static void test_phase_f2b_depth_only(void)
           dw[at + 3ul] == 0x00fc03f0ul);
     at = v9x_find_command(dw, batch.used, 0x78130005ul);
     CHECK(at < batch.used && dw[at + 1ul] == 0x00005000ul);
+    /* No stencil: 3DSTATE_STENCIL_BUFFER zero. */
+    at = v9x_find_command(dw, batch.used, 0x78060001ul);
+    CHECK(at < batch.used && dw[at + 1ul] == 0ul && dw[at + 2ul] == 0ul);
+    /* H5f4: a stencil plane of pitch 640 at 01900000h, written: the
+     * enable and twice the pitch less one, the address, and the depth
+     * buffer's stencil write enable (27). */
+    draw.stencil_buffer = 0x01900000ul;
+    draw.stencil_pitch = 640ul;
+    draw.stencil_write = 1u;
+    v9x_intel_hsw_batch_init(&batch, dw, 512ul);
+    CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01824000ul, 0x2000ul, &draw,
+                                      0x01821028ul, 9ul) == V9X_STATUS_OK);
+    at = v9x_find_command(dw, batch.used, 0x78060001ul);
+    CHECK(at < batch.used && dw[at + 1ul] == 0x800004fful &&
+          dw[at + 2ul] == 0x01900000ul);
+    at = v9x_find_command(dw, batch.used, 0x78050005ul);
+    CHECK(at < batch.used && dw[at + 1ul] == 0x3814007ful);
+    draw.stencil_write = 0u;
+    v9x_intel_hsw_batch_init(&batch, dw, 512ul);
+    CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01824000ul, 0x2000ul, &draw,
+                                      0x01821028ul, 9ul) == V9X_STATUS_OK);
+    at = v9x_find_command(dw, batch.used, 0x78050005ul);
+    CHECK(at < batch.used && dw[at + 1ul] == 0x3014007ful);
+    draw.stencil_buffer = 0ul;
+    draw.stencil_pitch = 0ul;
+    v9x_intel_hsw_batch_init(&batch, dw, 512ul);
+    CHECK(v9x_intel_hsw_draw_workload(&batch, 0x01824000ul, 0x2000ul, &draw,
+                                      0x01821028ul, 9ul) == V9X_STATUS_OK);
     /* A zero WM and PS hung the 4570 twice (Phase F2b, runs 1 and 2): the
      * fill dispatches the colour draw's shader and masks its writes. */
     draw.depth_only = 0u;
@@ -2038,6 +2092,9 @@ static void test_phase_f2b_depth_only(void)
     draw.alpha_test = 1u;
     draw.depth_offset_constant = 0ul;
     draw.depth_offset_scale = 0ul;
+    draw.stencil_buffer = 0ul;
+    draw.stencil_pitch = 0ul;
+    draw.stencil_write = 0u;
     v9x_intel_hsw_batch_init(&colour_batch, colour, 512ul);
     CHECK(v9x_intel_hsw_draw_workload(&colour_batch, 0x01824000ul, 0x2000ul,
                                       &draw, 0x01821028ul, 9ul) ==
@@ -2231,6 +2288,9 @@ static void test_ps11_workload(void)
     draw.alpha_test = 0u;
     draw.depth_offset_constant = 0ul;
     draw.depth_offset_scale = 0ul;
+    draw.stencil_buffer = 0ul;
+    draw.stencil_pitch = 0ul;
+    draw.stencil_write = 0u;
     ps.constants = 0x01824d20ul;
     ps.constant_grfs = 7u;
     ps.stages = 4u;

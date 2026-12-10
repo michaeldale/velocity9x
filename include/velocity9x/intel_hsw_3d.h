@@ -486,6 +486,10 @@ v9x_status v9x_intel_hsw_depth_stencil(v9x_u32 out[3], v9x_u8 depth_test,
 /* COLOR_CALC_STATE with an alpha reference as UNORM8 and the blend
  * constant: constant[0..3] red, green, blue, alpha as float bits, or a null
  * constant for zero. */
+/* The stencil reference into a COLOR_CALC_STATE cc_state built: DW0 31:24
+ * and the back face's 23:16 alike (H5f4). */
+v9x_status v9x_intel_hsw_cc_stencil_ref(v9x_u32 out[6], v9x_u8 ref);
+
 v9x_status v9x_intel_hsw_cc_state(v9x_u32 out[6], v9x_u8 alpha_ref,
                                   const v9x_u32 *constant);
 
@@ -811,6 +815,14 @@ struct v9x_hsw_draw {
      * both 0, which every site that sets alpha_test sets, leave it off. */
     v9x_u32 depth_offset_constant;
     v9x_u32 depth_offset_scale;
+    /* Appended 2026-12-11 (H5f4), with depth_buffer only: a separate
+     * stencil buffer's graphics address (0 for none, which every site
+     * that sets alpha_test sets), its pitch in bytes as the plane is laid
+     * out (whole 64 bytes; the command takes twice it), and whether the
+     * draw writes it (3DSTATE_DEPTH_BUFFER DW1 27). */
+    v9x_u32 stencil_buffer;
+    v9x_u32 stencil_pitch;
+    v9x_u8 stencil_write;
 };
 
 /*

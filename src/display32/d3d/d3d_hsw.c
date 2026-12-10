@@ -209,16 +209,19 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_hsw_limits = {
      * (v9x_d3d_hsw_draw_indexed), two units with their pairs. */
     8192ul,                     /* indexed_pool_vertices: V9X_D3D_HSW_POOL_MAX */
     1ul,                        /* indexed_two_units */
-    0ul,                        /* stencil_bits: none yet */
+    /* D24S8 as a Z24X8 with its own W-tiled plane (H5f4,
+     * v9x_d3d_hsw_stencil_offset); Ivy Bridge and Sandy Bridge stop short
+     * of this field and keep none. */
+    8ul,                        /* stencil_bits */
     /* H5f of docs\plans\haswell-ps20-ps30-pixel-shaders.md, as each part
      * is drawn and its V9XD9 row passes on the 4570: blending (H5f1),
      * depth and LOD bias (H5f2), addressing, border and anisotropy
      * (H5f3), 4096 sides, 8192 repeats and projection (H5f3b), sized
      * points, sprites and the TL depth cut, which the core draws (H5f6),
-     * volumes (H5f5). */
+     * volumes (H5f5), two-sided stencil (H5f4). */
     V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER |
-        V9X_D3D_DX9_SIZE | V9X_D3D_DX9_POINT |
-        V9X_D3D_DX9_VOLUME      /* dx9_features */
+        V9X_D3D_DX9_SIZE | V9X_D3D_DX9_POINT | V9X_D3D_DX9_VOLUME |
+        V9X_D3D_DX9_STENCIL     /* dx9_features */
 };
 
 /*
@@ -362,6 +365,12 @@ typedef struct v9x_d3d_hsw_state {
      * bits, 0 and 0 for none (v9x_d3d_hsw_depth_offset). */
     v9x_u32 depth_offset_constant;
     v9x_u32 depth_offset_scale;
+    /* H5f4: the stencil test (v9x_d3d_hsw_stencil), its reference, and a
+     * D24S8's plane, graphics address and pitch; 0 for none. */
+    struct v9x_hsw_stencil stencil;
+    v9x_u8 stencil_ref;
+    v9x_u32 stencil_address;
+    v9x_u32 stencil_pitch;
     /* Render interface step 2: the drawing rectangle, inclusive, and
      * whether any pixel of the target is inside it. */
     v9x_u32 scissor[4];
@@ -1620,6 +1629,11 @@ static int v9x_d3d_hsw_fixed_texture(const V9X_D3D_HSW_TEXTURE *unit)
            unit->format != V9X_HSW_FMT_X8B8_UNORM_G8R8_SNORM;
 }
 
+/* A D24S8's stencil plane (H5f4), defined beside create_depth. */
+static int v9x_d3d_hsw_has_stencil(const V9X_DD_SURFACE_LCL *surface);
+static DWORD v9x_d3d_hsw_stencil_pitch(const V9X_DD_SURFACE_LCL *surface);
+static DWORD v9x_d3d_hsw_stencil_offset(const V9X_DD_SURFACE_LCL *surface);
+
 /* The draw as this engine's state, or the reason it cannot be. */
 static DWORD v9x_d3d_hsw_map(const V9X_R3D_DRAW *draw,
                              V9X_D3D_HSW_STATE *state)
@@ -1631,6 +1645,7 @@ static DWORD v9x_d3d_hsw_map(const V9X_R3D_DRAW *draw,
     int has_alpha1 = 0;
     v9x_u32 op;
     v9x_u8 target_disable = 0u;
+    int depth_on;
 
     /* What the render interface states and this engine cannot draw exactly
      * (d3d_hsw_map.c): CPU levels. */
@@ -1655,6 +1670,11 @@ static DWORD v9x_d3d_hsw_map(const V9X_R3D_DRAW *draw,
     state->depth_write = 0u;
     state->depth_offset_constant = 0ul;
     state->depth_offset_scale = 0ul;
+    state->stencil_address = 0ul;
+    state->stencil_pitch = 0ul;
+    (void)v9x_d3d_hsw_stencil(&draw->stencil, 0, &state->stencil,
+                              &state->stencil_ref);
+    state->stencil.enable = 0u;
 
     /* 565, 1555, or XRGB8888 with its alpha writes off (target_disable,
      * ORed into the blend state below). */
@@ -1668,9 +1688,13 @@ static DWORD v9x_d3d_hsw_map(const V9X_R3D_DRAW *draw,
         draw->target.height > v9x_d3d_hsw_limits.target_dimension_max) {
         return V9X_D3D_HSW_REFUSE_TARGET;
     }
-    if (v9x_d3d_state_depth_active(draw->depth_enable,
-                                   draw->depth.object != 0,
-                                   draw->depth.pitch) != 0ul) {
+    depth_on = v9x_d3d_state_depth_active(draw->depth_enable,
+                                          draw->depth.object != 0,
+                                          draw->depth.pitch) != 0ul;
+    /* H5f4: stencil with depth off keeps the buffer bound, the depth test
+     * ALWAYS with no writes, as Gen3's and the Oland's do. */
+    if (depth_on || (draw->stencil.enable != 0ul &&
+                     draw->depth.object != 0 && draw->depth.pitch != 0ul)) {
         surface = (V9X_DD_SURFACE_LCL *)draw->depth.object;
         /* The depth buffer is addressed at the target's extent (DW3), so
          * it must cover the target. */
@@ -1689,11 +1713,29 @@ static DWORD v9x_d3d_hsw_map(const V9X_R3D_DRAW *draw,
         state->depth_pitch = (v9x_u32)surface->lpGbl->lPitch;
         state->depth_function = v9x_d3d_hsw_compare(draw->depth_func);
         state->depth_write = draw->depth_write != 0ul ? 1u : 0u;
+        if (!depth_on) {
+            state->depth_function = v9x_d3d_hsw_compare(V9X_R3D_CMP_ALWAYS);
+            state->depth_write = 0u;
+        }
         /* H5f2: the bias, in steps of the bound buffer's format. */
         (void)v9x_d3d_hsw_depth_offset(
             draw->depth_bias, draw->slope_bias,
             draw->depth.format == V9X_R3D_DEPTH_Z24X8 ? 4ul : 2ul,
             &state->depth_offset_constant, &state->depth_offset_scale);
+        /* H5f4: a D24S8's plane, and the test when the draw states one;
+         * the hardware's front face is clockwise for every draw
+         * (v9x_intel_hsw_sf_screen_cull). */
+        if (v9x_d3d_hsw_has_stencil(surface)) {
+            state->stencil_address = state->depth_address +
+                                     v9x_d3d_hsw_stencil_offset(surface);
+            state->stencil_pitch = v9x_d3d_hsw_stencil_pitch(surface);
+            if (!v9x_d3d_hsw_stencil(&draw->stencil, 0, &state->stencil,
+                                     &state->stencil_ref)) {
+                return V9X_D3D_HSW_REFUSE_DEPTH;
+            }
+        } else if (draw->stencil.enable != 0ul) {
+            return V9X_D3D_HSW_REFUSE_DEPTH;
+        }
     }
 
     if (draw->texcoords1 != 0) {
@@ -2000,6 +2042,21 @@ static v9x_u32 v9x_d3d_hsw_write_border(v9x_u32 *image, v9x_u32 base,
     return at;
 }
 
+/* DEPTH_STENCIL_STATE at ds and the stencil reference into the
+ * COLOR_CALC_STATE already written at cc (H5f4); 1 when both took. */
+static int v9x_d3d_hsw_write_ds(v9x_u32 *image, v9x_u32 ds, v9x_u32 cc,
+                                const V9X_D3D_HSW_STATE *state)
+{
+    return v9x_intel_hsw_depth_stencil(image + ds / 4ul, 1u,
+                                       state->depth_function,
+                                       state->depth_write) == V9X_STATUS_OK &&
+           v9x_intel_hsw_depth_stencil_ops(image + ds / 4ul,
+                                           &state->stencil) ==
+               V9X_STATUS_OK &&
+           v9x_intel_hsw_cc_stencil_ref(image + cc / 4ul,
+                                        state->stencil_ref) == V9X_STATUS_OK;
+}
+
 static DWORD v9x_d3d_hsw_write_state_at(const V9X_R3D_DRAW *draw,
                                         const V9X_D3D_HSW_STATE *state,
                                         const struct v9x_hsw_pipe_slot *slot,
@@ -2074,9 +2131,7 @@ static DWORD v9x_d3d_hsw_write_state_at(const V9X_R3D_DRAW *draw,
         return V9X_D3D_HSW_REFUSE_COLOUR_STATE;
     }
     if (state->depth &&
-        v9x_intel_hsw_depth_stencil(image + layout->ds / 4ul, 1u,
-                                    state->depth_function,
-                                    state->depth_write) != V9X_STATUS_OK) {
+        !v9x_d3d_hsw_write_ds(image, layout->ds, layout->cc, state)) {
         return V9X_D3D_HSW_REFUSE_COLOUR_STATE;
     }
     if (!v9x_d3d_hsw_write_kernel(&state->desc, slot, kernel)) {
@@ -2166,6 +2221,13 @@ static void v9x_d3d_hsw_draw_desc(const V9X_R3D_DRAW *draw,
     d->alpha_test = state->blend.alpha_test;
     d->depth_offset_constant = state->depth_offset_constant;
     d->depth_offset_scale = state->depth_offset_scale;
+    /* H5f4: a D24S8's plane bound while the depth is; written when the
+     * test is on with a write mask. */
+    d->stencil_buffer = state->depth ? state->stencil_address : 0ul;
+    d->stencil_pitch = state->stencil_pitch;
+    d->stencil_write = state->stencil.enable != 0u &&
+                               state->stencil.write_mask != 0u
+                           ? 1u : 0u;
 }
 
 /*
@@ -3761,9 +3823,21 @@ static v9x_u32 *v9x_d3d_hsw_fill_vertex(v9x_u32 *at, float x, float y,
  * target is the Z buffer's own memory, named as B5G6R5 at the same extent,
  * which nothing writes. Synchronous, after the blitter is idle.
  */
+/* A D24S8 fill's value and mask as the core composes them
+ * (v9x_d3d_zs_layout with depth32_shift 0): depth 23:0, stencil 31:24. */
+#define V9X_D3D_HSW_FILL_DEPTH_BITS   0x00fffffful
+#define V9X_D3D_HSW_FILL_STENCIL_BITS 0xff000000ul
+#define V9X_D3D_HSW_FILL_STENCIL_AT   24u
+/* 3D_Stencil_Operation REPLACE (v9x_d3d_hsw_stencil). */
+#define V9X_D3D_HSW_STENCILOP_REPLACE 2u
+
 int v9x_d3d_hsw_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
-                           DWORD value, int wait)
+                           DWORD value, DWORD mask, int wait)
 {
+    struct v9x_hsw_stencil stencil;
+    int write_depth = mask == 0ul ||
+                      (mask & V9X_D3D_HSW_FILL_DEPTH_BITS) != 0ul;
+    int write_stencil = 0;
     struct v9x_hsw_ps_desc desc;
     struct v9x_hsw_blend blend;
     struct v9x_hsw_pipe_slot slot;
@@ -3793,6 +3867,29 @@ int v9x_d3d_hsw_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
     }
     cell = v9x_d3d_depth_bytes_per_pixel(surface);
     if (!v9x_d3d_hsw_depth_format(cell, &format)) {
+        return V9X_BLT_DECLINED;
+    }
+    /* H5f4: a D24S8's stencil, when asked for, by the stencil test: ALWAYS,
+     * every op REPLACE with the value's top byte as the reference. A mask
+     * with neither part is a fill this engine cannot place. */
+    stencil.enable = 0u;
+    stencil.two_sided = 0u;
+    stencil.function = 0u;
+    stencil.fail = V9X_D3D_HSW_STENCILOP_REPLACE;
+    stencil.depth_fail = V9X_D3D_HSW_STENCILOP_REPLACE;
+    stencil.pass = V9X_D3D_HSW_STENCILOP_REPLACE;
+    stencil.back_function = 0u;
+    stencil.back_fail = 0u;
+    stencil.back_depth_fail = 0u;
+    stencil.back_pass = 0u;
+    stencil.test_mask = 0xffu;
+    stencil.write_mask = 0xffu;
+    if (v9x_d3d_hsw_has_stencil(surface) &&
+        (mask == 0ul || (mask & V9X_D3D_HSW_FILL_STENCIL_BITS) != 0ul)) {
+        write_stencil = 1;
+        stencil.enable = 1u;
+    }
+    if (!write_depth && !write_stencil) {
         return V9X_BLT_DECLINED;
     }
     width = (DWORD)surface->lpGbl->wWidth;
@@ -3848,8 +3945,15 @@ int v9x_d3d_hsw_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
                             &blend) != V9X_STATUS_OK ||
         v9x_intel_hsw_cc_state(image + V9X_HSW_SHADE_CC / 4ul, 0u, 0) !=
             V9X_STATUS_OK ||
+        v9x_intel_hsw_cc_stencil_ref(
+            image + V9X_HSW_SHADE_CC / 4ul,
+            (v9x_u8)((value & V9X_D3D_HSW_FILL_STENCIL_BITS) >>
+                     V9X_D3D_HSW_FILL_STENCIL_AT)) != V9X_STATUS_OK ||
         v9x_intel_hsw_depth_stencil(image + V9X_D3D_HSW_DS_OFF / 4ul, 1u,
-                                    0u, 1u) != V9X_STATUS_OK ||
+                                    0u, write_depth ? 1u : 0u) !=
+            V9X_STATUS_OK ||
+        v9x_intel_hsw_depth_stencil_ops(image + V9X_D3D_HSW_DS_OFF / 4ul,
+                                        &stencil) != V9X_STATUS_OK ||
         !v9x_d3d_hsw_write_kernel(&desc, &slot, &kernel)) {
         return V9X_BLT_DECLINED;
     }
@@ -3896,6 +4000,15 @@ int v9x_d3d_hsw_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
     d.alpha_test = 0u;
     d.depth_offset_constant = 0ul;
     d.depth_offset_scale = 0ul;
+    d.stencil_buffer = 0ul;
+    d.stencil_pitch = 0ul;
+    d.stencil_write = 0u;
+    if (write_stencil) {
+        d.stencil_buffer = v9x_d3d_hsw_vram(offset) +
+                           v9x_d3d_hsw_stencil_offset(surface);
+        d.stencil_pitch = v9x_d3d_hsw_stencil_pitch(surface);
+        d.stencil_write = 1u;
+    }
     v9x_intel_hsw_batch_init(&batch, v9x_d3d_hsw_reserve(slot.batch_off),
                              slot.batch_bytes / 4ul);
     if (v9x_d3d_hsw_workload(&batch, V9X_D3D_HSW_GFX(slot.state_off),
@@ -3913,6 +4026,51 @@ int v9x_d3d_hsw_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
  * rounded up to 128 bytes, rows rounded up to 32, on a 4 KB boundary, so
  * the last row of tiles the engine reaches is the surface's own.
  */
+/*
+ * H5f4: Gen7 keeps stencil in a buffer of its own, W-tiled, not in the
+ * depth cell, so a D24S8 is a Z24X8 (D24_UNORM_X8) with an 8-bit plane
+ * after it in the same block. The plane's pitch is the width in whole 64
+ * bytes and its rows the height in whole 64, a W tile being 64 x 64 (Mesa
+ * allocates its Gen7 stencil so); it starts where the depth's tile rows
+ * end, which is on 4 KB, a Y tile being 128 x 32.
+ */
+#define V9X_D3D_HSW_STENCIL_ALIGN 64ul
+
+static int v9x_d3d_hsw_has_stencil(const V9X_DD_SURFACE_LCL *surface)
+{
+    return (surface->dwFlags & V9X_DDRAWISURF_HASPIXELFORMAT) != 0ul &&
+           (surface->lpGbl->ddpfSurface.dwFlags & V9X_DDPF_STENCILBUFFER) !=
+               0ul;
+}
+
+static DWORD v9x_d3d_hsw_stencil_pitch(const V9X_DD_SURFACE_LCL *surface)
+{
+    return ((DWORD)surface->lpGbl->wWidth + V9X_D3D_HSW_STENCIL_ALIGN - 1ul) &
+           ~(V9X_D3D_HSW_STENCIL_ALIGN - 1ul);
+}
+
+/* The depth pitch's rows the plane takes, in whole tile rows. */
+static DWORD v9x_d3d_hsw_stencil_rows(const V9X_DD_SURFACE_LCL *surface,
+                                      DWORD depth_pitch)
+{
+    DWORD rows = ((DWORD)surface->lpGbl->wHeight + V9X_D3D_HSW_STENCIL_ALIGN -
+                  1ul) & ~(V9X_D3D_HSW_STENCIL_ALIGN - 1ul);
+    DWORD bytes = v9x_d3d_hsw_stencil_pitch(surface) * rows;
+    DWORD depth_rows = (bytes + depth_pitch - 1ul) / depth_pitch;
+
+    return (depth_rows + V9X_D3D_HSW_TILE_ROWS - 1ul) &
+           ~(V9X_D3D_HSW_TILE_ROWS - 1ul);
+}
+
+/* Bytes from the depth's start to the plane's: the depth's tile rows. */
+static DWORD v9x_d3d_hsw_stencil_offset(const V9X_DD_SURFACE_LCL *surface)
+{
+    DWORD rows = ((DWORD)surface->lpGbl->wHeight + V9X_D3D_HSW_TILE_ROWS -
+                  1ul) & ~(V9X_D3D_HSW_TILE_ROWS - 1ul);
+
+    return (DWORD)surface->lpGbl->lPitch * rows;
+}
+
 static DWORD v9x_d3d_hsw_create_depth(V9X_DDHAL_CREATESURFACEDATA *data,
                                       V9X_DD_SURFACE_LCL *surface)
 {
@@ -3941,6 +4099,14 @@ static DWORD v9x_d3d_hsw_create_depth(V9X_DDHAL_CREATESURFACEDATA *data,
              1ul) & ~(V9X_D3D_HSW_TILE_PITCH - 1ul);
     rows = ((DWORD)surface->lpGbl->wHeight + V9X_D3D_HSW_TILE_ROWS - 1ul) &
            ~(V9X_D3D_HSW_TILE_ROWS - 1ul);
+    /* A D24S8 (H5f4): the stencil plane after the depth, more rows of the
+     * same block (v9x_d3d_hsw_stencil_rows). */
+    if (v9x_d3d_hsw_has_stencil(surface)) {
+        if (bytes != 4ul) {
+            return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
+        rows += v9x_d3d_hsw_stencil_rows(surface, pitch);
+    }
     offsets[0] = 0ul;
     if (v9x_d3d_place_block(data, V9X_D3D_HSW_TILE_BYTES, pitch, rows,
                             offsets, &base) != 0ul) {
@@ -4531,8 +4697,11 @@ static void v9x_d3d_hsw_describe_caps(V9X_DD_SHARED *shared)
 
     tri = &shared->d3d_global.hwCaps.dpcTriCaps;
     tri->dwSize = sizeof(V9X_D3DPRIMCAPS);
+    /* MASKZ: every draw takes ZWRITEENABLE as DEPTH_STENCIL_STATE's depth
+     * write. The DirectX 9 runtime wants it of a PS 3.0 device: without it
+     * GetDeviceCaps failed 8876086Ah under the measurement HAL (H5e). */
     tri->dwMiscCaps = V9X_D3DPMISCCAPS_CULLNONE | V9X_D3DPMISCCAPS_CULLCW |
-                      V9X_D3DPMISCCAPS_CULLCCW;
+                      V9X_D3DPMISCCAPS_CULLCCW | V9X_D3DPMISCCAPS_MASKZ;
     tri->dwRasterCaps = V9X_D3DPRASTERCAPS_SUBPIXEL |
                         V9X_D3DPRASTERCAPS_FOGVERTEX |
                         V9X_D3DPRASTERCAPS_FOGTABLE |
@@ -4896,9 +5065,8 @@ static DWORD v9x_d3d_hsw_ps11_state(const V9X_R3D_DRAW *draw,
                                state->alpha_ref,
                                state->blend_constant) != V9X_STATUS_OK ||
         (state->depth &&
-         v9x_intel_hsw_depth_stencil(image + V9X_D3D_HSW_DS_OFF / 4ul, 1u,
-                                     state->depth_function,
-                                     state->depth_write) != V9X_STATUS_OK)) {
+         !v9x_d3d_hsw_write_ds(image, V9X_D3D_HSW_DS_OFF, V9X_HSW_SHADE_CC,
+                               state))) {
         return V9X_D3D_HSW_REFUSE_COLOUR_STATE;
     }
     v9x_intel_hsw_ps11_constants(env,
@@ -5440,9 +5608,8 @@ static DWORD v9x_d3d_hsw_ps20_state(const V9X_R3D_DRAW *draw,
                                state->alpha_ref,
                                state->blend_constant) != V9X_STATUS_OK ||
         (state->depth &&
-         v9x_intel_hsw_depth_stencil(image + V9X_D3D_HSW_DS_OFF / 4ul, 1u,
-                                     state->depth_function,
-                                     state->depth_write) != V9X_STATUS_OK)) {
+         !v9x_d3d_hsw_write_ds(image, V9X_D3D_HSW_DS_OFF, V9X_HSW_SHADE_CC,
+                               state))) {
         return V9X_D3D_HSW_REFUSE_COLOUR_STATE;
     }
     v9x_intel_hsw_ps20_constants(shader->program, shader->constants, stages,

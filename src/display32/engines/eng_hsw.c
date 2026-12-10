@@ -453,7 +453,7 @@ static int v9x_hsw_fill(V9X_DDHAL_BLTDATA *data, DWORD offset,
             return V9X_BLT_DECLINED;
         }
         return v9x_d3d_hsw_depth_fill(data->lpDDDestSurface, data->rDest,
-                                      data->bltFX.dwFillColor, wait);
+                                      data->bltFX.dwFillColor, 0ul, wait);
     }
     if (!v9x_hsw_validate() || data == 0 || data->lpDDDestSurface == 0 ||
         data->lpDDDestSurface->lpGbl == 0 ||
@@ -605,6 +605,20 @@ static int v9x_hsw_can_blt(void)
     return v9x_hsw_wait_idle(0);
 }
 
+/* A D24S8's depth or stencil alone (H5f4): the render engine's fill with
+ * the mask, as the Oland's is. Nothing else is masked here. */
+static int v9x_hsw_fill_masked(V9X_DDHAL_BLTDATA *data, DWORD offset,
+                               DWORD mask, int wait)
+{
+    (void)offset;
+    if (!v9x_hsw_validate() || data == 0 || data->lpDDDestSurface == 0 ||
+        (data->lpDDDestSurface->ddsCaps & V9X_DDSCAPS_ZBUFFER) == 0ul) {
+        return V9X_BLT_DECLINED;
+    }
+    return v9x_d3d_hsw_depth_fill(data->lpDDDestSurface, data->rDest,
+                                  data->bltFX.dwFillColor, mask, wait);
+}
+
 const V9X_ENGINE32_OPS v9x_engine32_hsw = {
     v9x_hsw_ready,
     v9x_hsw_validate,
@@ -612,5 +626,7 @@ const V9X_ENGINE32_OPS v9x_engine32_hsw = {
     v9x_hsw_can_blt,
     v9x_hsw_wait_idle,
     v9x_hsw_fill,
-    v9x_hsw_copy
+    v9x_hsw_copy,
+    0ul,                    /* surface_align */
+    v9x_hsw_fill_masked     /* fill_masked: H5f4's D24S8 */
 };
