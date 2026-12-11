@@ -13,6 +13,13 @@ build identifier so exact guest-tested binaries remain traceable.
   bounds the levels a texture needs, and the LOD settings Minecraft sets
   are accepted. Measured on the reporter's HD 2500 (report V9X-5N8FTF)
   ([record](docs/decisions/2026-12-11-minecraft-1710-texture-max-level.md)).
+- **`intel-gma` package, GMA 950 (945GSE) laptops whose BIOS has no mode
+  for the panel: the panel's own size, untested at a new size.** The
+  BIOS-slot patch the GM965 laptops use now runs on the 945GSE too. The
+  netbook's BIOS has the GM965's layout, and the patch wrote and used a
+  slot there at the panel's own 1024x576. A panel size the BIOS lacks
+  (GitHub issue 49's 1280x800) has not been run
+  ([record](docs/decisions/2026-12-12-945gse-panel-slot-patch.md)).
 
 ## 1.6.0 - 2026-12-11
 

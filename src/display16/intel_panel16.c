@@ -23,10 +23,12 @@ extern DWORD v9x_minivdd_edid1;
 extern DWORD v9x_minivdd_edid2;
 extern DWORD v9x_minivdd_edid3;
 
-/* The one chip whose BIOS layout and PAM registers have been checked: the
- * GM965's (TOMMOHP, 2026-11-12). Another chip gets the plan once its own
- * BIOS has been read. */
+/* The chips whose BIOS layout has been read: the GM965's (TOMMOHP,
+ * 2026-11-12) and the 945GSE's (the netbook's build 1585, 2026-12-12: the
+ * GM965's table and slots, five of six blank; GitHub issue 49's HP 530).
+ * Another chip gets the plan once its own BIOS has been read. */
 #define V9X_PANEL_DEVICE_GM965 0x2A02u
+#define V9X_PANEL_DEVICE_945GSE 0x27AEu
 
 /* A readable ROM window: the selector's limit. */
 #define V9X_PANEL_ROM_BYTES ((v9x_u16)0xFFFFu)
@@ -78,7 +80,8 @@ void V9X_LEAF_FAR v9x_intel_plan_panel(unsigned short device_id)
     WORD at = 0u;
     const char *name;
 
-    if (device_id != V9X_PANEL_DEVICE_GM965) {
+    if (device_id != V9X_PANEL_DEVICE_GM965 &&
+        device_id != V9X_PANEL_DEVICE_945GSE) {
         return;
     }
     if (v9x_panel_read_edid(edid) == 0u) {

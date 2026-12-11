@@ -81,3 +81,83 @@ recognised.
 
 Moved after 1.0: listed in the 1.0 plan's "Not in 1.0". A feature gap,
 listed in the 1.0 plan.
+
+## A 945GSE laptop at 1024x768 (GitHub issue 49), 2026-12-12
+
+[GitHub issue 49](https://github.com/michaeldale/velocity9x/issues/49),
+WYTFURNIApl: HP 530, GMA 950 `8086:27AE`, Polish Windows 98 SE,
+Velocity9x 1.5.0 (`de13be36`). The owner wants the panel's 1280x800;
+Windows offers up to 1024x768. From the `V9XMODES.INI` and `V9XHW.INI`
+text in the issue:
+
+- `Edid=v=0103 preferred=1280x800`,
+  `Recommendation=1280x800 reason=edid-unpublished`: the panel's EDID
+  reaches the driver, and the BIOS lists no 1280x800 mode.
+- `Vram=reported=8060928`, the 945's usual stolen size. 1280x800x32
+  needs 4 MiB, so memory is not the limit.
+- Rows `0160`/`0161` (1024x576x8/16) are baseline rows, hidden as
+  `scan-contradicted`: this BIOS did not list them. Nothing in the
+  report says whether its table has panel slots (VBE 160h-171h) or
+  how they are laid out.
+- There is no `VbiosPanel=` line: the patch is gated to the GM965
+  (`V9X_PANEL_DEVICE_GM965` in `src\display16\intel_panel16.c`), so it
+  never runs on a 945.
+
+No 945 video BIOS image is on file. The netbook (945GSE, HP Mini 110)
+cannot supply one: `V9XSURV` is a DOS program and a DOS program run
+through the agent there is not safe (the DOS-box return lock). The
+next step is the owner's `V9XSURV /rom` report, as for GitHub issue 46.
+Then read the table offline, as was done for TOMMOHP and the Acer, before
+anything is gated in for the 945.
+
+## The netbook's 945GSE BIOS, read 2026-12-12
+
+The netbook's agent refuses DOS programs (`allow_dos_vm=0`), so V9XSURV
+could not run there. A scratch Win32 GUI program copied the shadowed image
+from linear C0000h (Windows 9x maps the first megabyte into every Win32
+process; read-only, nothing written). Boot 416, 60,416 bytes,
+SHA-256 `ff92396e923b7114...`, "Build Number: 1585 PC 14.34 01/08/2008".
+The image, the dumper and the scratch table reader are kept outside the
+repo in `claude/personal/v9x-testers/w9qi2be2-2026-12-12/vbios/`.
+
+The layout is the GM965's (build 1478):
+
+- One mode table, at 269h (TOMMOHP's: 268h, the Acer's: one byte lower
+  in its blocks), 36 five-byte entries.
+- Modes 30h-5Ch point at 54-byte blocks of three EDID-style descriptors
+  (137h: 640x480 at 25.18, 31.50, 36.00 MHz, up to 245h: 1920x1440).
+- Modes 60h-71h (VBE 160h-171h) point at six 26-byte blocks:
+
+| Block | Modes | Header | Descriptor |
+|---|---|---|---|
+| 126Eh | 60h-62h | `01 0D 00 00 00 00 07 3C` | 1024x576 |
+| 1288h-12F0h | 63h-71h | `00 00 00 00 00 00 07 3C` | zero |
+
+The first block is the panel's 1024x576 (the netbook's VBE 160h-162h),
+under a header that names no size and has `01 0D` where TOMMOHP's filled
+slots have `03 FF`. The other five are blank, the Acer's pattern.
+
+`v9x_vbios_panel_plan`, unchanged, run offline on this image with a
+synthetic EDID carrying the Acer's 1280x800 descriptor (a scratch harness
+linking `vbios_panel.c` and `edid.c`):
+
+```
+code=10 w=1280 h=800
+VbiosPanelPatch=1290 91 03 000000000000000000000000000000000000 BC1B00A0502017303020360030BE10000018
+VbiosPanelHeader=1288 91 03 000000000000073C 03FF00052003073C
+```
+
+So the planner would fill VBE 163h-165h through PAM1's low half, as on
+the Acer. What this does not show: that the HP 530's BIOS has this layout
+(a different build may not), that the 945's PAM1 is at 91h and opens
+C0000h-C3FFFh with bits 1:0 as on the GM965 (not checked against the
+945 datasheet), and that the 945 BIOS's mode set honours a filled blank
+slot with the panel's timing. The planner is not gated in for `27AE`.
+The owner's image is still the check for the first point.
+
+Later the same day `27AE` was gated in and the write measured on the
+netbook (boots 417-418): PAM1 bits 1:0 open the slot, VBE 163h-165h come
+up as 1024x576, and the desktop is set through them with every probe
+passing ([record](../decisions/2026-12-12-945gse-panel-slot-patch.md)).
+The second and third points are answered for the panel's own size; a size
+the BIOS lacks waits on the HP 530.

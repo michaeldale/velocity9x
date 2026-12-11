@@ -311,6 +311,28 @@ static void test_vbios_fills_a_blank_slot(void)
                V9X_VBIOS_PANEL_SPLIT);
 }
 
+/* The 945GSE's layout (the netbook's build 1585, 2026-12-12): the first slot
+ * holds the panel's descriptor under a header that names no size and starts
+ * 01 0D; the slots after it are blank. A 1280x800 panel (GitHub issue 49)
+ * takes the first blank slot, modes 63h-65h; the first is left alone. */
+static void test_vbios_fills_after_a_sizeless_slot(void)
+{
+    v9x_u8 edid[128];
+    struct v9x_vbios_patch patch;
+
+    make_rom(0x126Eu, 0x1288u);
+    put_slot(0x126Eu, 0u, 0u);
+    rom[0x126Eu] = 0x01u;
+    rom[0x126Fu] = 0x0du;
+    put_blank_slot(0x1288u);
+    make_edid(edid, 1280u, 800u);
+    VBIOSCHECK(v9x_vbios_panel_plan(rom, ROM_BYTES, edid, &patch) ==
+               V9X_VBIOS_PANEL_BLANK);
+    VBIOSCHECK(patch.header_offset == 0x1288u);
+    VBIOSCHECK(patch.rom_offset == 0x1290u);
+    VBIOSCHECK(patch.pam_register == 0x91u && patch.pam_rw == 0x03u);
+}
+
 static void test_vbios_formats_the_header_record(void)
 {
     struct v9x_vbios_patch patch;
@@ -360,6 +382,7 @@ unsigned int v9x_run_vbios_panel_tests(void)
     test_vbios_refuses_what_it_cannot_recognise();
     test_vbios_formats_the_record();
     test_vbios_fills_a_blank_slot();
+    test_vbios_fills_after_a_sizeless_slot();
     test_vbios_formats_the_header_record();
     return vbios_failures;
 }
