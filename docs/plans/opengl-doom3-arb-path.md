@@ -49,6 +49,8 @@ Item 4 in slices (mapped 2026-12-11 against the ICD as it stands):
   them; SGIS keeps two). A pipeline flag fills a parallel batch array
   in `v9x_gl_prim_triangle`'s two batch writers; the sink gains it.
   T&L capture already refuses two units and q != 1, so it is untouched.
+  Done 2026-12-11 (`2ab3382a`): the release probes on the 4570 pass,
+  V9XGLP's two-unit scenes included.
 - **4b, cube copies.** `gl_surface.c` makes a cube surface through
   `IDirectDraw7` (`DDSCAPS2_CUBEMAP | ALLFACES`, 16-bit formats as 2D
   copies) and fills each face; `V9X_GL_HWTEX` records it; `v9x_gl_hw_
