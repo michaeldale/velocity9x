@@ -49,8 +49,12 @@
  *    describe's stencil_bits (2026-11-29, docs\plans\stencil-buffers.md,
  *    step 8).
  * 10: destination alpha - describe's alpha_targets and write_mask's
- *    alpha bit (2026-12-11, docs\plans\opengl-doom3-arb-path.md, step 3). */
-#define V9X_R3D_ABI_VERSION 10ul
+ *    alpha bit (2026-12-11, docs\plans\opengl-doom3-arb-path.md, step 3).
+ * 11: the shader draw - describe's shader_stages and draw_shader: stages
+ *    stated as Direct3D's fixed-function ops, drawn as a pixel shader
+ *    (2026-12-11, docs\decisions\2026-12-11-doom3-step2-shader-draw-
+ *    design.md). */
+#define V9X_R3D_ABI_VERSION 11ul
 
 #if defined(__WATCOMC__) || defined(_MSC_VER)
 #define V9X_R3D_CALL __stdcall
@@ -353,6 +357,11 @@ typedef struct v9x_r3d_abi_describe {
      * ICD then offers a pixel format with eight alpha bits. Zero
      * elsewhere. */
     v9x_u32 alpha_targets;
+    /* ABI 11: how many stages draw_shader takes, 1 to
+     * V9X_R3D_ABI_SHADER_STAGES, where the engine draws a pixel shader
+     * built from fixed-function stages; zero elsewhere, and draw_shader is
+     * then UNSUPPORTED. */
+    v9x_u32 shader_stages;
 } V9X_R3D_ABI_DESCRIBE;
 
 #define V9X_R3D_ABI_HWTEX_SQUARE     1ul    /* width equal to height */
@@ -516,6 +525,50 @@ typedef struct v9x_r3d_abi_clear {
     v9x_u32 stencil_write_mask;
 } V9X_R3D_ABI_CLEAR;
 
+/*
+ * ABI 11: a draw whose texture stages are Direct3D's fixed-function ones,
+ * drawn as the ps.1.1 program they make (v9x_d3d_ps_fixed). Each stage
+ * states D3DTSS_COLOROP, COLORARG1/2, ALPHAOP, ALPHAARG1/2 as Direct3D
+ * numbers them, raw, and its texture: NONE, or a HW surface (a cube map is
+ * sampled as one when its surface was made as one); CPU levels are not
+ * taken. The cascade ends at the first stage whose colour op is
+ * D3DTOP_DISABLE (1). texture_factor is D3DRS_TEXTUREFACTOR (D3DCOLOR);
+ * specular non-zero adds the specular colour after the stages.
+ *
+ * Vertices: V9X_R3D_ABI_SHADER_FLOATS floats each, three a triangle in a
+ * list, already clipped as a draw's are: sx sy sz rhw; diffuse r g b a;
+ * specular r g b and the fog factor (1 unfogged) in its a; then stage 0,
+ * 1, 2 and 3's coordinates s t r q, which the engine divides by q per
+ * pixel. Colours are 0 to 1. Target, depth and state are a draw's.
+ */
+#define V9X_R3D_ABI_SHADER_STAGES 3ul
+#define V9X_R3D_ABI_SHADER_FLOATS 28ul
+#define V9X_R3D_ABI_D3DTOP_DISABLE 1ul
+
+typedef struct v9x_r3d_abi_shader_stage {
+    V9X_R3D_ABI_TEXTURE texture;
+    v9x_u32 color_op;
+    v9x_u32 color_arg1;
+    v9x_u32 color_arg2;
+    v9x_u32 alpha_op;
+    v9x_u32 alpha_arg1;
+    v9x_u32 alpha_arg2;
+} V9X_R3D_ABI_SHADER_STAGE;
+
+typedef struct v9x_r3d_abi_shader_draw {
+    v9x_u32 struct_bytes;
+    v9x_u32 generation;
+    V9X_R3D_ABI_SURFACE target;
+    V9X_R3D_ABI_SURFACE depth;
+    V9X_R3D_ABI_STATE state;
+    v9x_u32 stage_count;
+    V9X_R3D_ABI_SHADER_STAGE stages[V9X_R3D_ABI_SHADER_STAGES];
+    v9x_u32 texture_factor;
+    v9x_u32 specular;
+    const float *vertices;
+    v9x_u32 triangle_count;
+} V9X_R3D_ABI_SHADER_DRAW;
+
 typedef v9x_u32 (V9X_R3D_CALL *V9X_R3D_DESCRIBE_FN)(
     V9X_R3D_ABI_DESCRIBE *out);
 typedef v9x_u32 (V9X_R3D_CALL *V9X_R3D_DRAW_FN)(
@@ -531,6 +584,10 @@ typedef v9x_u32 (V9X_R3D_CALL *V9X_R3D_FINISH_FN)(v9x_u32 generation);
  * same triangles through draw, transformed itself. */
 typedef v9x_u32 (V9X_R3D_CALL *V9X_R3D_DRAW_TNL_FN)(
     const V9X_R3D_ABI_TNL_DRAW *draw, V9X_R3D_ABI_OUTCOME *outcome);
+/* ABI 11. UNSUPPORTED means nothing was emitted: the stages do not make a
+ * program the engine draws, or it has none; the caller draws otherwise. */
+typedef v9x_u32 (V9X_R3D_CALL *V9X_R3D_DRAW_SHADER_FN)(
+    const V9X_R3D_ABI_SHADER_DRAW *draw, V9X_R3D_ABI_OUTCOME *outcome);
 
 typedef struct v9x_r3d_interface {
     v9x_u32 abi_version;
@@ -541,6 +598,7 @@ typedef struct v9x_r3d_interface {
     V9X_R3D_FLUSH_FN flush;
     V9X_R3D_FINISH_FN finish;
     V9X_R3D_DRAW_TNL_FN draw_tnl;
+    V9X_R3D_DRAW_SHADER_FN draw_shader;
 } V9X_R3D_INTERFACE;
 
 /* The export: null unless `abi_version` and `struct_bytes` are exactly
@@ -557,7 +615,9 @@ typedef char v9x_r3d_abi_assert_vertex[sizeof(V9X_R3D_ABI_VERTEX) == 32 ? 1 : -1
 typedef char v9x_r3d_abi_assert_level[sizeof(V9X_R3D_ABI_LEVEL) == 20 ? 1 : -1];
 typedef char v9x_r3d_abi_assert_texture[sizeof(V9X_R3D_ABI_TEXTURE) == 48 ? 1 : -1];
 typedef char v9x_r3d_abi_assert_state[sizeof(V9X_R3D_ABI_STATE) == 96 ? 1 : -1];
-typedef char v9x_r3d_abi_assert_describe[sizeof(V9X_R3D_ABI_DESCRIBE) == 96 ? 1 : -1];
+typedef char v9x_r3d_abi_assert_describe[sizeof(V9X_R3D_ABI_DESCRIBE) == 100 ? 1 : -1];
+typedef char v9x_r3d_abi_assert_shader_stage[sizeof(V9X_R3D_ABI_SHADER_STAGE) == 72 ? 1 : -1];
+typedef char v9x_r3d_abi_assert_shader_draw[sizeof(V9X_R3D_ABI_SHADER_DRAW) == 348 ? 1 : -1];
 typedef char v9x_r3d_abi_assert_tnl_draw[sizeof(V9X_R3D_ABI_TNL_DRAW) == 72 ? 1 : -1];
 typedef char v9x_r3d_abi_assert_tnl_segment[sizeof(V9X_R3D_ABI_TNL_SEGMENT) == 16 ? 1 : -1];
 typedef char v9x_r3d_abi_assert_raw[sizeof(V9X_R3D_ABI_RAW) == 20 ? 1 : -1];
@@ -572,7 +632,7 @@ typedef char v9x_r3d_abi_assert_stencilop[
      V9X_R3D_ABI_STENCILOP_INVERT == 6ul &&
      V9X_R3D_ABI_STENCILOP_INCR == 7ul && V9X_R3D_ABI_STENCILOP_DECR == 8ul)
         ? 1 : -1];
-typedef char v9x_r3d_abi_assert_interface[sizeof(V9X_R3D_INTERFACE) == 32 ? 1 : -1];
+typedef char v9x_r3d_abi_assert_interface[sizeof(V9X_R3D_INTERFACE) == 36 ? 1 : -1];
 #endif
 
 #endif /* VELOCITY9X_R3D_ABI_H */

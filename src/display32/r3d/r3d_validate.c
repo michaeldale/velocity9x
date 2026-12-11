@@ -516,3 +516,42 @@ v9x_u32 v9x_r3d_validate_tnl(const V9X_R3D_ABI_TNL_DRAW *tnl)
     }
     return v9x_r3d_validate_tnl_segments(tnl);
 }
+
+v9x_u32 v9x_r3d_validate_shader_draw(const V9X_R3D_ABI_SHADER_DRAW *draw,
+                                     v9x_u32 generation,
+                                     v9x_u32 texture_size_max)
+{
+    v9x_u32 stage;
+    v9x_u32 result;
+
+    if (draw == 0) {
+        return V9X_R3D_RESULT_INVALID;
+    }
+    if (draw->struct_bytes != (v9x_u32)sizeof(V9X_R3D_ABI_SHADER_DRAW)) {
+        return V9X_R3D_RESULT_ABI;
+    }
+    if (draw->generation != generation) {
+        return V9X_R3D_RESULT_STALE;
+    }
+    if (draw->target.surface == 0 || draw->vertices == 0 ||
+        draw->triangle_count == 0ul ||
+        draw->triangle_count > V9X_R3D_ABI_BATCH_MAX ||
+        draw->stage_count == 0ul ||
+        draw->stage_count > V9X_R3D_ABI_SHADER_STAGES) {
+        return V9X_R3D_RESULT_INVALID;
+    }
+    for (stage = 0ul; stage < draw->stage_count; ++stage) {
+        const V9X_R3D_ABI_TEXTURE *texture = &draw->stages[stage].texture;
+
+        /* Under a shader the engine samples surfaces: CPU levels are not
+         * taken, whatever their shape. */
+        if (texture->storage == V9X_R3D_ABI_TEXTURE_CPU) {
+            return V9X_R3D_RESULT_UNSUPPORTED;
+        }
+        result = v9x_r3d_validate_texture(texture, texture_size_max);
+        if (result != V9X_R3D_RESULT_OK) {
+            return result;
+        }
+    }
+    return V9X_R3D_RESULT_OK;
+}

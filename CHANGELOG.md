@@ -49,7 +49,7 @@ build identifier so exact guest-tested binaries remain traceable.
   blended with (`GL_DST_ALPHA`) and read back. The Doom 3 demo now picks
   this format instead of Windows' software one; it still stops for
   extensions not yet offered. The OpenGL, Glide and 3DCIF files must match
-  the display driver's (render interface version 10).
+  the display driver's (render interface version 11).
 
 ## 1.5.0 - 2026-12-10
 

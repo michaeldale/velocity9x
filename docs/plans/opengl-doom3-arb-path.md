@@ -33,9 +33,11 @@ for Doom 3's projected light). The branch's own texgen
 ([record](../decisions/2026-12-11-doom3-step2-shader-draw-design.md)),
 whose order of work replaces step 2's list below. Done: items 1 and 2
 (`02fcf4cf`: `gl_combine.c`, and `v9x_d3d_ps_fixed` drawing DOT3_RGBA's
-twin dp3). Next: item 3, the ABI 11 draw in the HAL over the DDI 8
-shader machinery, with a V9XR3DP check; then item 4, the ICD's cube
-surfaces and four coordinates a unit.
+twin dp3). Item 3 done the same day
+([record](../decisions/2026-12-11-doom3-step2-abi11-shader-draw.md)):
+render ABI 11's `draw_shader` in the HAL, drawn by V9XR3DP on the 4570.
+Next: item 4, the ICD's cube surfaces, four coordinates a unit through
+the pipeline, and submitting COMBINE, cube and projective batches.
 
 Step 1 has a first cut on the unmerged branch
 `worktree-doom3-pixel-format` (`b93dde50`, 2026-11-16: combine, texgen

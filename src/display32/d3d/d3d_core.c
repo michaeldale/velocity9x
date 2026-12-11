@@ -9352,18 +9352,14 @@ static v9x_u32 v9x_d3d_ps_fixed_tokens(
     return v9x_d3d_ps_fixed(stages, two ? 2ul : 1ul, specular, tokens);
 }
 
-static const V9X_D3D_PS_SHADER *v9x_d3d_ps_fixed_shader(
-    const V9X_D3D_ENGINE_OPS *ops, V9X_D3D_CONTEXT *context)
+/* The table's program for `tokens`, parsed into the next slot round when
+ * no slot holds them yet; null when they do not parse. Shared by DDI 8's
+ * cube stages and the render interface's shader draw (ABI 11). */
+static const V9X_D3D_PS_SHADER *v9x_d3d_ps_fixed_program(
+    const v9x_u32 *tokens, v9x_u32 dwords)
 {
-    v9x_u32 tokens[V9X_D3D_PS_FIXED_DWORDS];
-    v9x_u32 dwords;
     v9x_u32 slot;
     v9x_u32 i;
-
-    dwords = v9x_d3d_ps_fixed_tokens(ops, context, 0, tokens);
-    if (dwords == 0ul) {
-        return 0;
-    }
 
     for (slot = 0ul; slot < V9X_D3D_PS_FIXED_SLOTS; ++slot) {
         if (v9x_d3d_ps_fixed_count[slot] != dwords) {
@@ -9396,6 +9392,19 @@ static const V9X_D3D_PS_SHADER *v9x_d3d_ps_fixed_shader(
     v9x_d3d_ps_fixed_count[slot] = dwords;
     return v9x_d3d_ps_find(v9x_d3d_ps_fixed_table, V9X_D3D_PS_FIXED_SLOTS,
                            &v9x_d3d_ps_fixed_owner, slot + 1ul);
+}
+
+static const V9X_D3D_PS_SHADER *v9x_d3d_ps_fixed_shader(
+    const V9X_D3D_ENGINE_OPS *ops, V9X_D3D_CONTEXT *context)
+{
+    v9x_u32 tokens[V9X_D3D_PS_FIXED_DWORDS];
+    v9x_u32 dwords;
+
+    dwords = v9x_d3d_ps_fixed_tokens(ops, context, 0, tokens);
+    if (dwords == 0ul) {
+        return 0;
+    }
+    return v9x_d3d_ps_fixed_program(tokens, dwords);
 }
 
 /*
@@ -12143,6 +12152,13 @@ typedef char v9x_d3d_assert_r3d_abi_numbers[
      V9X_R3D_ABI_FILTER_NEAREST == V9X_R3D_FILTER_NEAREST &&
      V9X_R3D_ABI_FILTER_LINEAR == V9X_R3D_FILTER_LINEAR) ? 1 : -1];
 
+/* ABI 11's vertex is the engine's wide vertex, handed over as it is; its
+ * stages are v9x_d3d_ps_fixed's. */
+typedef char v9x_d3d_assert_r3d_abi_shader[
+    (V9X_R3D_ABI_SHADER_FLOATS == V9X_R3D_SHADER_FLOATS &&
+     V9X_R3D_ABI_SHADER_STAGES == V9X_D3D_PS_FIXED_STAGES &&
+     V9X_R3D_ABI_SHADER_STAGES <= V9X_R3D_SHADER_STAGES) ? 1 : -1];
+
 /* The current session. Starts at one so a zeroed request is always STALE. */
 static DWORD v9x_r3d_generation = 1ul;
 /* Scratch for one request's surfaces; valid only under the mutex. */
@@ -12685,6 +12701,154 @@ static DWORD v9x_r3d_draw_body(const V9X_R3D_ABI_DRAW *request,
      * but itself; either way the target's contents are no longer known. */
     outcome->submitted = sink.submitted;
     return V9X_R3D_RESULT_INDETERMINATE;
+}
+
+/* ABI 11: the stages the shader draw takes on this engine, 0 where it has
+ * no draw_shader to hand v9x_d3d_ps_fixed's program to. */
+static DWORD v9x_r3d_shader_stages(const V9X_D3D_ENGINE_OPS *ops)
+{
+    return ops != 0 && ops->draw_shader != 0 ? V9X_R3D_ABI_SHADER_STAGES
+                                             : 0ul;
+}
+
+/*
+ * ABI 11 (docs\decisions\2026-12-11-doom3-step2-shader-draw-design.md): a
+ * draw whose stages are Direct3D's fixed-function ones, drawn as the
+ * program v9x_d3d_ps_fixed writes for them, through the table, constants
+ * and engine entry DDI 8's cube stages use. The target, depth and state go
+ * through v9x_r3d_describe as an untextured draw's; each stage's texture
+ * through v9x_r3d_describe_texture as a second unit's (no single-stage op
+ * is needed). The vertices are the engine's wide vertex already, handed
+ * over in batches of the DDI 8 path's size. No fallback: UNSUPPORTED
+ * before anything is emitted sends the ICD to its own draw.
+ */
+static DWORD v9x_r3d_draw_shader_body(const V9X_R3D_ABI_SHADER_DRAW *request,
+                                      V9X_R3D_ABI_OUTCOME *outcome)
+{
+    static V9X_R3D_ABI_DRAW inner;
+    static V9X_R3D_SHADER shader;
+    static V9X_R3D_LEVEL no_levels[V9X_R3D_ABI_LEVELS_MAX];
+    const V9X_D3D_ENGINE_OPS *ops = v9x_r3d_engine();
+    V9X_D3D_STATE_STAGE stages[V9X_D3D_PS_FIXED_STAGES];
+    V9X_D3D_PS_STAGE ps_stage[V9X_D3D_PS_STAGES];
+    v9x_u32 tokens[V9X_D3D_PS_FIXED_DWORDS];
+    const V9X_D3D_PS_SHADER *program;
+    static const float no_constants[8][4];
+    V9X_R3D_DRAW draw;
+    v9x_u32 dwords;
+    DWORD result;
+    DWORD done;
+    DWORD s;
+
+    if (ops == 0) {
+        return V9X_R3D_RESULT_NOT_READY;
+    }
+    result = v9x_r3d_validate_shader_draw(request, v9x_r3d_generation,
+                                          v9x_r3d_texture_size_max(ops));
+    if (result != V9X_R3D_RESULT_OK) {
+        return result;
+    }
+    if (v9x_r3d_shader_stages(ops) < request->stage_count) {
+        return V9X_R3D_RESULT_UNSUPPORTED;
+    }
+    if (IsBadReadPtr(request->vertices,
+                     request->triangle_count * 3ul *
+                         V9X_R3D_ABI_SHADER_FLOATS * sizeof(float))) {
+        return V9X_R3D_RESULT_INVALID;
+    }
+    result = v9x_r3d_bind(request->target.surface, request->depth.surface);
+    if (result != V9X_R3D_RESULT_OK) {
+        return result;
+    }
+    result = v9x_r3d_validate_state(&request->state, v9x_r3d_context.width,
+                                    v9x_r3d_context.height);
+    if (result != V9X_R3D_RESULT_OK) {
+        return result;
+    }
+
+    /* Target, depth and state: an untextured one-unit draw's. */
+    v9x_r3d_zero(&inner, sizeof(inner));
+    inner.struct_bytes = sizeof(inner);
+    inner.generation = request->generation;
+    inner.target = request->target;
+    inner.depth = request->depth;
+    inner.state = request->state;
+    inner.texture.storage = V9X_R3D_ABI_TEXTURE_NONE;
+    inner.texture1.storage = V9X_R3D_ABI_TEXTURE_NONE;
+    result = v9x_r3d_describe(&inner, &draw);
+    if (result != V9X_R3D_RESULT_OK) {
+        return result;
+    }
+
+    /* The program; stages past the count end the cascade. */
+    for (s = 0ul; s < V9X_D3D_PS_FIXED_STAGES; ++s) {
+        const V9X_R3D_ABI_SHADER_STAGE *from = &request->stages[s];
+
+        if (s >= request->stage_count) {
+            stages[s].color_op = V9X_R3D_ABI_D3DTOP_DISABLE;
+            stages[s].color_arg1 = 0ul;
+            stages[s].color_arg2 = 0ul;
+            stages[s].alpha_op = V9X_R3D_ABI_D3DTOP_DISABLE;
+            stages[s].alpha_arg1 = 0ul;
+            stages[s].alpha_arg2 = 0ul;
+            continue;
+        }
+        stages[s].color_op = from->color_op;
+        stages[s].color_arg1 = from->color_arg1;
+        stages[s].color_arg2 = from->color_arg2;
+        stages[s].alpha_op = from->alpha_op;
+        stages[s].alpha_arg1 = from->alpha_arg1;
+        stages[s].alpha_arg2 = from->alpha_arg2;
+    }
+    dwords = v9x_d3d_ps_fixed(stages, request->stage_count,
+                              request->specular != 0ul, tokens);
+    program = dwords != 0ul ? v9x_d3d_ps_fixed_program(tokens, dwords) : 0;
+    if (program == 0) {
+        return V9X_R3D_RESULT_UNSUPPORTED;
+    }
+
+    /* Constants: the texture factor (c0, c1 signed); no bump terms. */
+    v9x_r3d_zero(&shader, sizeof(shader));
+    for (s = 0ul; s < V9X_D3D_PS_STAGES; ++s) {
+        v9x_d3d_ps_stage_reset(&ps_stage[s], s);
+    }
+    shader.program = &program->program;
+    shader.serial = program->serial;
+    v9x_d3d_ps_env(no_constants, ps_stage, 0ul, &shader.env);
+    v9x_d3d_ps_fixed_env(&program->program, ps_stage,
+                         request->texture_factor, &shader.env);
+    for (s = 0ul; s < request->stage_count; ++s) {
+        if (request->stages[s].texture.storage !=
+            V9X_R3D_ABI_TEXTURE_HW) {
+            continue;
+        }
+        result = v9x_r3d_describe_texture(&request->stages[s].texture, 1,
+                                          no_levels, &shader.texture[s]);
+        if (result != V9X_R3D_RESULT_OK) {
+            return result;
+        }
+    }
+
+    /* The engine samples a cube by where it placed it; the vertices are
+     * already its wide vertex. */
+    for (done = 0ul; done < request->triangle_count;) {
+        DWORD count = request->triangle_count - done;
+
+        if (count > V9X_D3D_PS_TRIANGLES) {
+            count = V9X_D3D_PS_TRIANGLES;
+        }
+        if (!ops->draw_shader(&draw, &shader,
+                              request->vertices +
+                                  done * 3ul * V9X_R3D_ABI_SHADER_FLOATS,
+                              count)) {
+            outcome->submitted = done;
+            return done == 0ul ? V9X_R3D_RESULT_UNSUPPORTED
+                               : V9X_R3D_RESULT_INDETERMINATE;
+        }
+        done += count;
+    }
+    outcome->submitted = done;
+    return V9X_R3D_RESULT_OK;
 }
 
 /*
@@ -13867,6 +14031,9 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
         (out->target_formats & (1ul << V9X_R3D_ABI_FORMAT_XRGB8888)) != 0ul &&
         ops->limits->alpha_targets != 0ul &&
         (ops->limits->dx9_features & V9X_D3D_DX9_BLEND) != 0ul ? 1ul : 0ul;
+    /* ABI 11: the shader draw, where there is a target to draw into. */
+    out->shader_stages =
+        out->target_formats != 0ul ? v9x_r3d_shader_stages(ops) : 0ul;
     return V9X_R3D_RESULT_OK;
 }
 
@@ -13983,6 +14150,39 @@ static v9x_u32 V9X_R3D_CALL v9x_r3d_entry_draw_tnl(
     return result;
 }
 
+/* ABI 11, under the same mutex and FPU discipline as draw. */
+static v9x_u32 V9X_R3D_CALL v9x_r3d_entry_draw_shader(
+    const V9X_R3D_ABI_SHADER_DRAW *draw, V9X_R3D_ABI_OUTCOME *outcome)
+{
+    V9X_FPU_AREA fpu;
+    DWORD result;
+
+    if (outcome == 0 || IsBadWritePtr(outcome, sizeof(*outcome))) {
+        return V9X_R3D_RESULT_INVALID;
+    }
+    outcome->submitted = 0ul;
+    if (draw == 0 || IsBadReadPtr(draw, sizeof(v9x_u32))) {
+        outcome->result = V9X_R3D_RESULT_INVALID;
+        return outcome->result;
+    }
+    if (draw->struct_bytes == (v9x_u32)sizeof(V9X_R3D_ABI_SHADER_DRAW) &&
+        IsBadReadPtr(draw, sizeof(V9X_R3D_ABI_SHADER_DRAW))) {
+        outcome->result = V9X_R3D_RESULT_INVALID;
+        return outcome->result;
+    }
+    if (!v9x_win16_enter()) {
+        outcome->result = V9X_R3D_RESULT_NOT_READY;
+        return outcome->result;
+    }
+    v9x_fpu_save(&fpu);
+    v9x_d3d_dp2_flush_pending();
+    result = v9x_r3d_draw_shader_body(draw, outcome);
+    v9x_fpu_restore(&fpu);
+    v9x_win16_leave();
+    outcome->result = result;
+    return result;
+}
+
 static v9x_u32 V9X_R3D_CALL v9x_r3d_entry_clear(const V9X_R3D_ABI_CLEAR *clear)
 {
     DWORD result;
@@ -14049,7 +14249,8 @@ static const V9X_R3D_INTERFACE v9x_r3d_interface = {
     v9x_r3d_entry_clear,
     v9x_r3d_entry_flush,
     v9x_r3d_entry_finish,
-    v9x_r3d_entry_draw_tnl
+    v9x_r3d_entry_draw_tnl,
+    v9x_r3d_entry_draw_shader
 };
 
 /* The export (build-ddraw-hal-dll.ps1 names it). Exact negotiation: the

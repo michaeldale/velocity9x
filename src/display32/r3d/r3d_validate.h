@@ -104,4 +104,17 @@ v9x_u32 v9x_r3d_validate_rects(const V9X_R3D_ABI_RECT *rects,
 
 v9x_u32 v9x_r3d_validate_tnl(const V9X_R3D_ABI_TNL_DRAW *tnl);
 
+/*
+ * An ABI 11 shader draw's header, before its target is bound and its state
+ * checked as a draw's: the struct size (ABI), the generation (STALE), a
+ * target surface, vertices and 1 to V9X_R3D_ABI_BATCH_MAX triangles, 1 to
+ * V9X_R3D_ABI_SHADER_STAGES stages, and each stage's texture NONE or a HW
+ * one v9x_r3d_validate_texture takes (INVALID). CPU levels are
+ * UNSUPPORTED: the engine samples surfaces under a shader. The stage ops
+ * are not checked here; v9x_d3d_ps_fixed refuses what it cannot write.
+ */
+v9x_u32 v9x_r3d_validate_shader_draw(const V9X_R3D_ABI_SHADER_DRAW *draw,
+                                     v9x_u32 generation,
+                                     v9x_u32 texture_size_max);
+
 #endif /* VELOCITY9X_R3D_VALIDATE_H */

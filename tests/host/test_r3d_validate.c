@@ -952,9 +952,105 @@ static void test_tnl_header(void)
     }
 }
 
+/*
+ * ABI 11's shader draw: its header and generation, a target by surface,
+ * vertices and a count as a draw's, one to three stages, and each stage's
+ * texture NONE or a valid HW surface. A CPU texture is well formed but not
+ * taken: UNSUPPORTED, so the caller draws otherwise. Stages past the count
+ * are not read.
+ */
+static void shader_reset(V9X_R3D_ABI_SHADER_DRAW *d, int *target_surface,
+                         int *texture_surface)
+{
+    V9X_R3D_ABI_DRAW draw;
+    unsigned int i;
+
+    draw_reset(&draw, target_surface);
+    d->struct_bytes = sizeof(*d);
+    d->generation = 7ul;
+    d->target.surface = target_surface;
+    d->depth.surface = 0;
+    d->state = draw.state;
+    d->stage_count = 2ul;
+    for (i = 0u; i < V9X_R3D_ABI_SHADER_STAGES; ++i) {
+        d->stages[i].texture = draw.texture;
+        d->stages[i].color_op = 4ul;            /* MODULATE */
+        d->stages[i].color_arg1 = 2ul;          /* TEXTURE */
+        d->stages[i].color_arg2 = 1ul;          /* CURRENT */
+        d->stages[i].alpha_op = 4ul;
+        d->stages[i].alpha_arg1 = 2ul;
+        d->stages[i].alpha_arg2 = 1ul;
+    }
+    d->stages[1].texture.storage = V9X_R3D_ABI_TEXTURE_HW;
+    d->stages[1].texture.format = V9X_R3D_ABI_FORMAT_RGB565;
+    d->stages[1].texture.surface.surface = texture_surface;
+    d->texture_factor = 0ul;
+    d->specular = 0ul;
+    d->vertices = (const float *)draw_vertices;
+    d->triangle_count = 1ul;
+}
+
+static void test_shader_draw(void)
+{
+    V9X_R3D_ABI_SHADER_DRAW d;
+    int target = 0;
+    int texture = 0;
+
+    VCHECK(v9x_r3d_validate_shader_draw(0, 7ul, 512ul) ==
+           V9X_R3D_RESULT_INVALID);
+    shader_reset(&d, &target, &texture);
+    VCHECK(v9x_r3d_validate_shader_draw(&d, 7ul, 512ul) == V9X_R3D_RESULT_OK);
+    d.struct_bytes = sizeof(d) - 4u;
+    VCHECK(v9x_r3d_validate_shader_draw(&d, 7ul, 512ul) == V9X_R3D_RESULT_ABI);
+    shader_reset(&d, &target, &texture);
+    VCHECK(v9x_r3d_validate_shader_draw(&d, 8ul, 512ul) ==
+           V9X_R3D_RESULT_STALE);
+    d.target.surface = 0;
+    VCHECK(v9x_r3d_validate_shader_draw(&d, 7ul, 512ul) ==
+           V9X_R3D_RESULT_INVALID);
+    shader_reset(&d, &target, &texture);
+    d.vertices = 0;
+    VCHECK(v9x_r3d_validate_shader_draw(&d, 7ul, 512ul) ==
+           V9X_R3D_RESULT_INVALID);
+    shader_reset(&d, &target, &texture);
+    d.triangle_count = 0ul;
+    VCHECK(v9x_r3d_validate_shader_draw(&d, 7ul, 512ul) ==
+           V9X_R3D_RESULT_INVALID);
+    d.triangle_count = V9X_R3D_ABI_BATCH_MAX + 1ul;
+    VCHECK(v9x_r3d_validate_shader_draw(&d, 7ul, 512ul) ==
+           V9X_R3D_RESULT_INVALID);
+    shader_reset(&d, &target, &texture);
+    d.stage_count = 0ul;
+    VCHECK(v9x_r3d_validate_shader_draw(&d, 7ul, 512ul) ==
+           V9X_R3D_RESULT_INVALID);
+    d.stage_count = V9X_R3D_ABI_SHADER_STAGES + 1ul;
+    VCHECK(v9x_r3d_validate_shader_draw(&d, 7ul, 512ul) ==
+           V9X_R3D_RESULT_INVALID);
+
+    /* A HW texture with no surface, or of a target-only layout. */
+    shader_reset(&d, &target, &texture);
+    d.stages[1].texture.surface.surface = 0;
+    VCHECK(v9x_r3d_validate_shader_draw(&d, 7ul, 512ul) ==
+           V9X_R3D_RESULT_INVALID);
+    shader_reset(&d, &target, &texture);
+    d.stages[1].texture.format = V9X_R3D_ABI_FORMAT_XRGB1555;
+    VCHECK(v9x_r3d_validate_shader_draw(&d, 7ul, 512ul) ==
+           V9X_R3D_RESULT_INVALID);
+    /* CPU levels: not taken. */
+    shader_reset(&d, &target, &texture);
+    d.stages[0].texture.storage = V9X_R3D_ABI_TEXTURE_CPU;
+    VCHECK(v9x_r3d_validate_shader_draw(&d, 7ul, 512ul) ==
+           V9X_R3D_RESULT_UNSUPPORTED);
+    /* A stage past the count is not read, however it is filled. */
+    shader_reset(&d, &target, &texture);
+    d.stages[2].texture.storage = 99ul;
+    VCHECK(v9x_r3d_validate_shader_draw(&d, 7ul, 512ul) == V9X_R3D_RESULT_OK);
+}
+
 unsigned int v9x_run_r3d_validate_tests(void)
 {
     validate_failures = 0u;
+    test_shader_draw();
     test_tnl_header();
     test_surface_layout_and_extent();
     test_depth_against_target();

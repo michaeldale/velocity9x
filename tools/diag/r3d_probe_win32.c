@@ -472,6 +472,85 @@ void __stdcall V9xRenderInterfaceProbeEntry(void)
                       all_kept ? 1ul : 0ul);
     }
 
+    /*
+     * G (ABI 11, docs\decisions\2026-12-11-doom3-step2-shader-draw-
+     * design.md): the shader draw with no texture, stage 0 DOTPRODUCT3 of
+     * the texture factor and the vertex colour as both colour and alpha
+     * op, GL's DOT3_RGBA. Factor (255, 128, 128) and colour (1, 0.5, 0.5)
+     * are each (1, 0, 0) signed, so every channel is 1: the left half
+     * turns white. Then a stage op the program does not write
+     * (BLENDDIFFUSEALPHA, 12) is UNSUPPORTED and leaves the target alone.
+     * Skipped where describe offers no shader stages.
+     */
+    v9x_r3dp_uint("DescribeShaderStages", describe.shader_stages);
+    if (describe.shader_stages != 0ul) {
+        static float wide[6u * V9X_R3D_ABI_SHADER_FLOATS];
+        static const float corner[6][2] = {
+            { 0.0f, 0.0f }, { 32.0f, 0.0f }, { 0.0f, 64.0f },
+            { 32.0f, 0.0f }, { 32.0f, 64.0f }, { 0.0f, 64.0f }
+        };
+        V9X_R3D_ABI_SHADER_DRAW sd;
+        DWORD white;
+        DWORD kept;
+        unsigned int v;
+
+        white = v9x_r3dp_pack(&desc.ddpfPixelFormat, 255ul, 255ul, 255ul);
+        v9x_r3dp_zero(wide, sizeof(wide));
+        for (v = 0u; v < 6u; ++v) {
+            float *w = &wide[v * V9X_R3D_ABI_SHADER_FLOATS];
+
+            w[0] = corner[v][0];
+            w[1] = corner[v][1];
+            w[2] = 0.0f;
+            w[3] = 1.0f;
+            w[4] = 1.0f;            /* diffuse r g b a */
+            w[5] = 0.5f;
+            w[6] = 0.5f;
+            w[7] = 1.0f;
+            w[11] = 1.0f;           /* unfogged */
+            w[15] = 1.0f;           /* stage 0's q */
+        }
+        v9x_r3dp_zero(&sd, sizeof(sd));
+        sd.struct_bytes = sizeof(sd);
+        sd.generation = describe.generation;
+        sd.target.surface = target;
+        sd.depth.surface = depth;
+        v9x_r3dp_draw_reset(&draw, describe.generation, target, depth, quad);
+        sd.state = draw.state;
+        sd.state.depth_enable = 0ul;
+        sd.stage_count = 1ul;
+        sd.stages[0].color_op = 24ul;       /* DOTPRODUCT3 */
+        sd.stages[0].color_arg1 = 3ul;      /* TFACTOR */
+        sd.stages[0].color_arg2 = 0ul;      /* DIFFUSE */
+        sd.stages[0].alpha_op = 24ul;
+        sd.stages[0].alpha_arg1 = 3ul;
+        sd.stages[0].alpha_arg2 = 0ul;
+        sd.texture_factor = 0xffff8080ul;
+        sd.vertices = wide;
+        sd.triangle_count = 2ul;
+        result = iface->draw_shader(&sd, &outcome);
+        (void)iface->finish(describe.generation);
+        v9x_r3dp_uint("ShaderDot3Result", result);
+        v9x_r3dp_uint("ShaderDot3Submitted", outcome.submitted);
+        v9x_r3dp_hex("ShaderDot3Raw", v9x_r3dp_read(target, 16ul, 32ul));
+        v9x_r3dp_uint("ShaderDot3Ok",
+                      result == V9X_R3D_RESULT_OK &&
+                      v9x_r3dp_read(target, 16ul, 32ul) == white ? 1ul : 0ul);
+
+        kept = v9x_r3dp_read(target, 48ul, 32ul);
+        sd.stages[0].color_op = 12ul;       /* BLENDDIFFUSEALPHA */
+        sd.stages[0].alpha_op = 2ul;
+        for (v = 0u; v < 6u; ++v) {
+            wide[v * V9X_R3D_ABI_SHADER_FLOATS] += 32.0f;
+        }
+        result = iface->draw_shader(&sd, &outcome);
+        (void)iface->finish(describe.generation);
+        v9x_r3dp_uint("ShaderRefuseResult", result);
+        v9x_r3dp_uint("ShaderRefuseOk",
+                      result == V9X_R3D_RESULT_UNSUPPORTED &&
+                      v9x_r3dp_read(target, 48ul, 32ul) == kept ? 1ul : 0ul);
+    }
+
     IDirectDrawSurface_Release(depth);
     IDirectDrawSurface_Release(target);
     IDirectDraw_Release(dd);
