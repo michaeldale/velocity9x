@@ -29,6 +29,14 @@ move into step 2's draw (a per-vertex divide is not perspective-correct
 for Doom 3's projected light). The branch's own texgen
 (`V9X_GL_TEXXFORM`) was not taken.
 
+**Step 2 begun 2026-12-11** with its design
+([record](../decisions/2026-12-11-doom3-step2-shader-draw-design.md)),
+whose order of work replaces step 2's list below. Done: items 1 and 2
+(`02fcf4cf`: `gl_combine.c`, and `v9x_d3d_ps_fixed` drawing DOT3_RGBA's
+twin dp3). Next: item 3, the ABI 11 draw in the HAL over the DDI 8
+shader machinery, with a V9XR3DP check; then item 4, the ICD's cube
+surfaces and four coordinates a unit.
+
 Step 1 has a first cut on the unmerged branch
 `worktree-doom3-pixel-format` (`b93dde50`, 2026-11-16: combine, texgen
 and cube state on the host). Main has had its own texgen since 1.1.0
