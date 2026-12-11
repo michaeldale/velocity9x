@@ -76,6 +76,12 @@ Item 4 in slices (mapped 2026-12-11 against the ICD as it stands):
   texture room, then shadows.
 - **4d** is the plan's step 4: the extensions offered where describe's
   `shader_stages` is non-zero, V9XGLP scenes, Doom 3.
+- **Other engines, 2026-12-11.** The GMA 950 passes the V9XGLP scenes and
+  Quake 2 runs clean
+  ([record](../decisions/2026-12-11-gl-extensions-gma950.md)). Carrizo
+  and the GT218 offer the extensions unmeasured: Michael chose to keep
+  them on for 1.6 rather than withdraw them. Run the V9XGLP scenes on
+  either when a machine is reachable.
 
 Step 1 has a first cut on the unmerged branch
 `worktree-doom3-pixel-format` (`b93dde50`, 2026-11-16: combine, texgen
