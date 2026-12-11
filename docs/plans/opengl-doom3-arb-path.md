@@ -17,6 +17,15 @@ runs next, ahead of step 1. **Step 3 done 2026-12-11**
 V9XGLP's alpha scene passes on the 4570 and Doom 3 selects format 4,
 then stops on combine, cube map and dot3. Next: steps 1, 2 and 4.
 
+**Step 1 in part, 2026-12-11.** Ported by hand from the branch, since a
+trial merge conflicted in nine files and would have wired two texgen
+implementations: combine and dot3 state per unit (`1369f8b1`) and cube
+map objects (`21c18aac`), both host-tested, neither drawn nor
+advertised. Left of step 1: texgen per unit (main's `gl_texgen.c` is
+unit 0 only; Doom 3's ARB path generates on both units) and unit 1's r
+and q. The branch's own texgen (`V9X_GL_TEXXFORM`) is not to be taken;
+extend main's instead.
+
 Step 1 has a first cut on the unmerged branch
 `worktree-doom3-pixel-format` (`b93dde50`, 2026-11-16: combine, texgen
 and cube state on the host). Main has had its own texgen since 1.1.0
