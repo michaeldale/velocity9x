@@ -39,6 +39,31 @@ render ABI 11's `draw_shader` in the HAL, drawn by V9XR3DP on the 4570.
 Next: item 4, the ICD's cube surfaces, four coordinates a unit through
 the pipeline, and submitting COMBINE, cube and projective batches.
 
+Item 4 in slices (mapped 2026-12-11 against the ICD as it stands):
+- **4a, four coordinates a unit, host-tested.** `V9X_GL_VERTEX` gains
+  both units' s t r q as transformed, before any divide; set in
+  `v9x_gl_prim_cpu_vertex`, interpolated in `v9x_gl_prim_lerp` (the
+  clipper's only lerp), carried by the whole-struct copies.
+  `v9x_gl_prim_unit1` keeps r and q; `v9x_gl_prim_texcoord1` takes
+  four (the ARB entry at `gl_icd.c` ~4098 and `gl_varray.c` ~391 pass
+  them; SGIS keeps two). A pipeline flag fills a parallel batch array
+  in `v9x_gl_prim_triangle`'s two batch writers; the sink gains it.
+  T&L capture already refuses two units and q != 1, so it is untouched.
+- **4b, cube copies.** `gl_surface.c` makes a cube surface through
+  `IDirectDraw7` (`DDSCAPS2_CUBEMAP | ALLFACES`, 16-bit formats as 2D
+  copies) and fills each face; `V9X_GL_HWTEX` records it; `v9x_gl_hw_
+  texture` learns a cube object. Probe first: whether DirectDraw 7
+  takes the cube on this HAL from the ICD's DDSCL_NORMAL object.
+- **4c, submission.** `v9x_gl_draw_batch_body` marks a batch for the
+  shader draw when an enabled unit is COMBINE, samples a cube, or unit
+  1's q is not 1 at a vertex; `V9X_GL_PENDING` keeps the wide array;
+  `v9x_gl_draw_into` builds `V9X_R3D_ABI_SHADER_DRAW` (stages from
+  `gl_combine.c`, textures from `v9x_gl_hw_texture`, vertices from the
+  ABI vertex plus the wide coordinates). UNSUPPORTED or an unmapped
+  unit draws as today and is counted (a new V9XGL.LOG line).
+- **4d** is the plan's step 4: the extensions offered where describe's
+  `shader_stages` is non-zero, V9XGLP scenes, Doom 3.
+
 Step 1 has a first cut on the unmerged branch
 `worktree-doom3-pixel-format` (`b93dde50`, 2026-11-16: combine, texgen
 and cube state on the host). Main has had its own texgen since 1.1.0
