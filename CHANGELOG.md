@@ -46,10 +46,16 @@ build identifier so exact guest-tested binaries remain traceable.
 - **OpenGL on the HD 4600: a pixel format with destination alpha.** At 32
   bpp the OpenGL driver offers a fourth format with 8 alpha bits beside
   24-bit depth and an 8-bit stencil. Alpha is drawn, masked, cleared,
-  blended with (`GL_DST_ALPHA`) and read back. The Doom 3 demo now picks
-  this format instead of Windows' software one; it still stops for
-  extensions not yet offered. The OpenGL, Glide and 3DCIF files must match
-  the display driver's (render interface version 11).
+  blended with (`GL_DST_ALPHA`) and read back. The OpenGL, Glide and
+  3DCIF files must match the display driver's (render interface version
+  11).
+- **OpenGL on the HD 4600: cube maps, texture combine and dot3 bump
+  mapping.** `GL_ARB_texture_cube_map`, `GL_ARB_texture_env_combine` and
+  `GL_ARB_texture_env_dot3` are offered and drawn on the card as pixel
+  shaders. With the format above, the Doom 3 demo now starts on the
+  driver and plays its first map, windowed with shadows off; the picture
+  is dark and many surfaces show a fine striped pattern, not yet
+  explained.
 
 ## 1.5.0 - 2026-12-10
 

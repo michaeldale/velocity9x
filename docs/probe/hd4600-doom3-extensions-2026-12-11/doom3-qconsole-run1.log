@@ -1,0 +1,155 @@
+log file 'qconsole.log' opened on Fri Dec 11 13:13:07 2026
+
+Loaded pk4 C:\Program Files\Doom 3 Demo\demo\demo00.pk4 with checksum 0x851c03dd
+Current search path:
+C:\Program Files\Doom 3 Demo/demo
+C:\Program Files\Doom 3 Demo\demo\demo00.pk4 (12234 files)
+game DLL: 0x0 in pak: 0x0
+file system initialized.
+--------------------------------------
+
+Running in restricted demo mode.
+
+----- Initializing Decls -----
+------------------------------
+------- Initializing renderSystem --------
+using ARB renderSystem
+renderSystem initialized.
+--------------------------------------
+5150 strings read from strings/english.lang
+Couldn't open journal files
+couldn't exec editor.cfg
+execing default.cfg
+couldn't exec DoomConfig.cfg
+couldn't exec autoexec.cfg
+5150 strings read from strings/english.lang
+----- Initializing Sound System ------
+sound system initialized.
+--------------------------------------
+----- R_InitOpenGL -----
+Initializing OpenGL subsystem
+...registered window class
+...registered fake window class
+...initializing QGL
+...calling LoadLibrary( 'opengl32' ): succeeded
+Couldn't find proc address for: wglGetExtensionsStringARB
+Couldn't find proc address for: wglSwapIntervalEXT
+Couldn't find proc address for: wglGetPixelFormatAttribivARB
+Couldn't find proc address for: wglGetPixelFormatAttribfvARB
+Couldn't find proc address for: wglChoosePixelFormatARB
+Couldn't find proc address for: wglCreatePbufferARB
+Couldn't find proc address for: wglGetPbufferDCARB
+Couldn't find proc address for: wglReleasePbufferDCARB
+Couldn't find proc address for: wglDestroyPbufferARB
+Couldn't find proc address for: wglQueryPbufferARB
+Couldn't find proc address for: wglBindTexImageARB
+Couldn't find proc address for: wglReleaseTexImageARB
+Couldn't find proc address for: wglSetPbufferAttribARB
+...created window @ 3,22 (648x507)
+Initializing OpenGL driver
+...getting DC: succeeded
+...PIXELFORMAT 4 selected
+...creating GL context: succeeded
+...making context current: succeeded
+Couldn't find proc address for: wglGetExtensionsStringARB
+Couldn't find proc address for: wglSwapIntervalEXT
+Couldn't find proc address for: wglGetPixelFormatAttribivARB
+Couldn't find proc address for: wglGetPixelFormatAttribfvARB
+Couldn't find proc address for: wglChoosePixelFormatARB
+Couldn't find proc address for: wglCreatePbufferARB
+Couldn't find proc address for: wglGetPbufferDCARB
+Couldn't find proc address for: wglReleasePbufferDCARB
+Couldn't find proc address for: wglDestroyPbufferARB
+Couldn't find proc address for: wglQueryPbufferARB
+Couldn't find proc address for: wglBindTexImageARB
+Couldn't find proc address for: wglReleaseTexImageARB
+Couldn't find proc address for: wglSetPbufferAttribARB
+
+------- Input Initialization -------
+Initializing DirectInput...
+mouse: DirectInput initialized.
+keyboard: DirectInput initialized.
+------------------------------------
+...using GL_ARB_multitexture
+...using GL_ARB_texture_env_combine
+...using GL_ARB_texture_cube_map
+...using GL_ARB_texture_env_dot3
+X..GL_ARB_texture_env_add not found
+X..GL_ARB_texture_non_power_of_two not found
+X..GL_ARB_texture_compression not found
+X..GL_EXT_texture_filter_anisotropic not found
+X..GL_EXT_texture_lod not found
+X..GL_1.4_texture_lod_bias not found
+X..GL_EXT_shared_texture_palette not found
+X..GL_EXT_texture3D not found
+X..GL_EXT_stencil_wrap not found
+X..GL_NV_register_combiners not found
+X..GL_EXT_stencil_two_side not found
+X..GL_ATI_separate_stencil not found
+X..GL_ATI_fragment_shader not found
+X..GL_ARB_vertex_buffer_object not found
+X..GL_ARB_vertex_program not found
+X..GL_ARB_fragment_program not found
+X..EXT_depth_bounds_test not found
+---------- R_NV20_Init ----------
+Not available.
+----- R200_Init -----
+Not available.
+---------- R_ARB2_Init ----------
+Not available.
+---------- R_Exp_Init ----------
+Not available.
+----- R_ReloadARBPrograms -----
+glprogs/test.vfp: GL_VERTEX_PROGRAM_ARB not available
+glprogs/test.vfp: GL_FRAGMENT_PROGRAM_ARB not available
+glprogs/interaction.vfp: GL_VERTEX_PROGRAM_ARB not available
+glprogs/interaction.vfp: GL_FRAGMENT_PROGRAM_ARB not available
+glprogs/bumpyEnvironment.vfp: GL_VERTEX_PROGRAM_ARB not available
+glprogs/bumpyEnvironment.vfp: GL_FRAGMENT_PROGRAM_ARB not available
+glprogs/ambientLight.vfp: GL_VERTEX_PROGRAM_ARB not available
+glprogs/ambientLight.vfp: GL_FRAGMENT_PROGRAM_ARB not available
+glprogs/shadow.vp: GL_VERTEX_PROGRAM_ARB not available
+glprogs/R200_interaction.vp: GL_VERTEX_PROGRAM_ARB not available
+glprogs/nv20_bumpAndLight.vp: GL_VERTEX_PROGRAM_ARB not available
+glprogs/nv20_diffuseColor.vp: GL_VERTEX_PROGRAM_ARB not available
+glprogs/nv20_specularColor.vp: GL_VERTEX_PROGRAM_ARB not available
+glprogs/nv20_diffuseAndSpecularColor.vp: GL_VERTEX_PROGRAM_ARB not available
+glprogs/environment.vfp: GL_VERTEX_PROGRAM_ARB not available
+glprogs/environment.vfp: GL_FRAGMENT_PROGRAM_ARB not available
+-------------------------------
+WARNING: vertex array range in virtual memory (SLOW)
+using ARB renderSystem
+WARNING: SetDeviceGammaRamp failed.
+WARNING: SetDeviceGammaRamp failed.
+game using MMX & SSE & SSE2 & SSE3 for SIMD processing
+enabled Flush-To-Zero mode
+enabled Denormals-Are-Zero mode
+--------- Initializing Game ----------
+gamename: baseDOOM-1
+gamedate: Sep 10 2004
+Initializing event system
+...472 event definitions
+Initializing class hierarchy
+...141 classes, 190688 bytes for event callbacks
+Initializing scripts
+Compiled 'interpolateShaderParm': 1.$ ms
+---------- Compile stats ----------
+
+Memory usage:
+     Strings: 79, 9648 bytes
+  Statements: 67783, 1355660 bytes
+   Functions: 2108, 250452 bytes
+   Variables: 147320 bytes
+    Mem used: 2473300 bytes
+ Static data: 2277552 bytes
+   Allocated: 3280396 bytes
+ Thread size: 7068 bytes
+
+...6 aas types
+game initialized.
+--------------------------------------
+-------- Initializing Session --------
+Couldn't read doomkey.
+session initialized
+--------------------------------------
+--- Common Initialization Complete ---

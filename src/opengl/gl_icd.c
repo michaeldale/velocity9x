@@ -886,7 +886,21 @@ static const GLubyte * V9X_GL_API v9x_gl_get_string(GLenum name)
          * chains only when it is offered; without it, five levels that
          * stop at 8x8, so its world drew untextured (issue 36). Only the
          * texture uploads take the packed types; glDrawPixels takes
-         * UNSIGNED_BYTE alone, as before. */
+         * UNSIGNED_BYTE alone, as before. Cube maps, combine and dot3
+         * where the engine has the render interface's shader draw (render
+         * ABI 11, docs\plans\opengl-doom3-arb-path.md step 4): drawn
+         * there, they need no entry point of their own. GL_ARB_texture_
+         * env_add is not offered: GL_ADD as a GL 1.1 mode is not taken. */
+        if (v9x_gl_two_units() && description != 0 &&
+            description->shader_stages != 0ul) {
+            return (const GLubyte *)"GL_ARB_multitexture "
+                                    "GL_ARB_texture_cube_map "
+                                    "GL_ARB_texture_env_combine "
+                                    "GL_ARB_texture_env_dot3 "
+                                    "GL_EXT_compiled_vertex_array "
+                                    "GL_EXT_packed_pixels "
+                                    "GL_SGIS_multitexture ";
+        }
         return (const GLubyte *)(v9x_gl_two_units()
                                      ? "GL_ARB_multitexture "
                                        "GL_EXT_compiled_vertex_array "

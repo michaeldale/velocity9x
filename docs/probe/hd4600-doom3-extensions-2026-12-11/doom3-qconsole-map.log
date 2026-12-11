@@ -1,0 +1,381 @@
+log file 'qconsole.log' opened on Fri Dec 11 13:15:23 2026
+
+Loaded pk4 C:\Program Files\Doom 3 Demo\demo\demo00.pk4 with checksum 0x851c03dd
+Current search path:
+C:\Program Files\Doom 3 Demo/demo
+C:\Program Files\Doom 3 Demo\demo\demo00.pk4 (12234 files)
+game DLL: 0x0 in pak: 0x0
+file system initialized.
+--------------------------------------
+
+Running in restricted demo mode.
+
+----- Initializing Decls -----
+------------------------------
+------- Initializing renderSystem --------
+using ARB renderSystem
+renderSystem initialized.
+--------------------------------------
+5150 strings read from strings/english.lang
+Couldn't open journal files
+couldn't exec editor.cfg
+execing default.cfg
+couldn't exec DoomConfig.cfg
+couldn't exec autoexec.cfg
+5150 strings read from strings/english.lang
+----- Initializing Sound System ------
+sound system initialized.
+--------------------------------------
+----- R_InitOpenGL -----
+Initializing OpenGL subsystem
+...registered window class
+...registered fake window class
+...initializing QGL
+...calling LoadLibrary( 'opengl32' ): succeeded
+Couldn't find proc address for: wglGetExtensionsStringARB
+Couldn't find proc address for: wglSwapIntervalEXT
+Couldn't find proc address for: wglGetPixelFormatAttribivARB
+Couldn't find proc address for: wglGetPixelFormatAttribfvARB
+Couldn't find proc address for: wglChoosePixelFormatARB
+Couldn't find proc address for: wglCreatePbufferARB
+Couldn't find proc address for: wglGetPbufferDCARB
+Couldn't find proc address for: wglReleasePbufferDCARB
+Couldn't find proc address for: wglDestroyPbufferARB
+Couldn't find proc address for: wglQueryPbufferARB
+Couldn't find proc address for: wglBindTexImageARB
+Couldn't find proc address for: wglReleaseTexImageARB
+Couldn't find proc address for: wglSetPbufferAttribARB
+...created window @ 3,22 (648x507)
+Initializing OpenGL driver
+...getting DC: succeeded
+...PIXELFORMAT 4 selected
+...creating GL context: succeeded
+...making context current: succeeded
+Couldn't find proc address for: wglGetExtensionsStringARB
+Couldn't find proc address for: wglSwapIntervalEXT
+Couldn't find proc address for: wglGetPixelFormatAttribivARB
+Couldn't find proc address for: wglGetPixelFormatAttribfvARB
+Couldn't find proc address for: wglChoosePixelFormatARB
+Couldn't find proc address for: wglCreatePbufferARB
+Couldn't find proc address for: wglGetPbufferDCARB
+Couldn't find proc address for: wglReleasePbufferDCARB
+Couldn't find proc address for: wglDestroyPbufferARB
+Couldn't find proc address for: wglQueryPbufferARB
+Couldn't find proc address for: wglBindTexImageARB
+Couldn't find proc address for: wglReleaseTexImageARB
+Couldn't find proc address for: wglSetPbufferAttribARB
+
+------- Input Initialization -------
+Initializing DirectInput...
+mouse: DirectInput initialized.
+keyboard: DirectInput initialized.
+------------------------------------
+...using GL_ARB_multitexture
+...using GL_ARB_texture_env_combine
+...using GL_ARB_texture_cube_map
+...using GL_ARB_texture_env_dot3
+X..GL_ARB_texture_env_add not found
+X..GL_ARB_texture_non_power_of_two not found
+X..GL_ARB_texture_compression not found
+X..GL_EXT_texture_filter_anisotropic not found
+X..GL_EXT_texture_lod not found
+X..GL_1.4_texture_lod_bias not found
+X..GL_EXT_shared_texture_palette not found
+X..GL_EXT_texture3D not found
+X..GL_EXT_stencil_wrap not found
+X..GL_NV_register_combiners not found
+X..GL_EXT_stencil_two_side not found
+X..GL_ATI_separate_stencil not found
+X..GL_ATI_fragment_shader not found
+X..GL_ARB_vertex_buffer_object not found
+X..GL_ARB_vertex_program not found
+X..GL_ARB_fragment_program not found
+X..EXT_depth_bounds_test not found
+---------- R_NV20_Init ----------
+Not available.
+----- R200_Init -----
+Not available.
+---------- R_ARB2_Init ----------
+Not available.
+---------- R_Exp_Init ----------
+Not available.
+----- R_ReloadARBPrograms -----
+glprogs/test.vfp: GL_VERTEX_PROGRAM_ARB not available
+glprogs/test.vfp: GL_FRAGMENT_PROGRAM_ARB not available
+glprogs/interaction.vfp: GL_VERTEX_PROGRAM_ARB not available
+glprogs/interaction.vfp: GL_FRAGMENT_PROGRAM_ARB not available
+glprogs/bumpyEnvironment.vfp: GL_VERTEX_PROGRAM_ARB not available
+glprogs/bumpyEnvironment.vfp: GL_FRAGMENT_PROGRAM_ARB not available
+glprogs/ambientLight.vfp: GL_VERTEX_PROGRAM_ARB not available
+glprogs/ambientLight.vfp: GL_FRAGMENT_PROGRAM_ARB not available
+glprogs/shadow.vp: GL_VERTEX_PROGRAM_ARB not available
+glprogs/R200_interaction.vp: GL_VERTEX_PROGRAM_ARB not available
+glprogs/nv20_bumpAndLight.vp: GL_VERTEX_PROGRAM_ARB not available
+glprogs/nv20_diffuseColor.vp: GL_VERTEX_PROGRAM_ARB not available
+glprogs/nv20_specularColor.vp: GL_VERTEX_PROGRAM_ARB not available
+glprogs/nv20_diffuseAndSpecularColor.vp: GL_VERTEX_PROGRAM_ARB not available
+glprogs/environment.vfp: GL_VERTEX_PROGRAM_ARB not available
+glprogs/environment.vfp: GL_FRAGMENT_PROGRAM_ARB not available
+-------------------------------
+WARNING: vertex array range in virtual memory (SLOW)
+using ARB renderSystem
+WARNING: SetDeviceGammaRamp failed.
+WARNING: SetDeviceGammaRamp failed.
+game using MMX & SSE & SSE2 & SSE3 for SIMD processing
+enabled Flush-To-Zero mode
+enabled Denormals-Are-Zero mode
+--------- Initializing Game ----------
+gamename: baseDOOM-1
+gamedate: Sep 10 2004
+Initializing event system
+...472 event definitions
+Initializing class hierarchy
+...141 classes, 190688 bytes for event callbacks
+Initializing scripts
+Compiled 'interpolateShaderParm': 1.$ ms
+---------- Compile stats ----------
+
+Memory usage:
+     Strings: 79, 9648 bytes
+  Statements: 67783, 1355660 bytes
+   Functions: 2108, 250452 bytes
+   Variables: 147320 bytes
+    Mem used: 2473300 bytes
+ Static data: 2277552 bytes
+   Allocated: 3280396 bytes
+ Thread size: 7068 bytes
+
+...6 aas types
+game initialized.
+--------------------------------------
+-------- Initializing Session --------
+Couldn't read doomkey.
+session initialized
+--------------------------------------
+--- Common Initialization Complete ---
+--------- Game Map Shutdown ----------
+--------------------------------------
+reloading guis/demo_mainmenu.gui.
+reloading guis/restart.gui.
+reloading guis/gameover.gui.
+reloading guis/msg.gui.
+reloading guis/takeNotes.gui.
+reloading guis/intro.gui.
+--------- Map Initialization ---------
+Map: game/demo_mars_city1
+glprogs/heatHaze.vfp: GL_VERTEX_PROGRAM_ARB not available
+glprogs/heatHaze.vfp: GL_FRAGMENT_PROGRAM_ARB not available
+glprogs/heatHazeWithMask.vfp: GL_VERTEX_PROGRAM_ARB not available
+glprogs/heatHazeWithMask.vfp: GL_FRAGMENT_PROGRAM_ARB not available
+----------- Game Map Init ------------
+collision data:
+   421 models
+ 30823 vertices (722 KB)
+ 54551 edges (1917 KB)
+ 22257 polygons (1564 KB)
+  4068 brushes (556 KB)
+ 12449 nodes (340 KB)
+ 43444 polygon refs (339 KB)
+ 14219 brush refs (111 KB)
+ 18352 internal edges
+  1461 sharp edges
+     0 contained polygons removed
+     0 polygons merged
+  5551 KB total memory used
+1 msec to load collision data.
+map bounds are (19640.0, 22168.0, 29496.0)
+max clip sector is (1227.5, 1385.5, 1843.5)
+    2 KB passage memory used to build PVS
+    1 msec to calculate PVS
+   56 areas
+  110 portals
+    9 areas visible on average
+  448 bytes PVS data
+[Load AAS]
+loading maps/game/demo_mars_city1.aas48
+done.
+[Load AAS]
+loading maps/game/demo_mars_city1.aas96
+[Load AAS]
+loading maps/game/demo_mars_city1.aas_guardian
+[Load AAS]
+loading maps/game/demo_mars_city1.aas_mancubus
+[Load AAS]
+loading maps/game/demo_mars_city1.aas_sabaoth
+[Load AAS]
+loading maps/game/demo_mars_city1.aas_cyberdemon
+Entering doom_main()
+Exiting doom_main()
+Spawning entities
+loaded collision model models/mapobjects/com/platguistand/mc_platguistand.lwo
+WARNING: marscity_cinematic_sarge_1 has no AAS file
+WARNING: marscity_cinematic_sarge2_1 has no AAS file
+loaded collision model models/mapobjects/filler/burgerboxopen.lwo
+glprogs/heatHazeWithMaskAndVertex.vfp: GL_VERTEX_PROGRAM_ARB not available
+glprogs/heatHazeWithMaskAndVertex.vfp: GL_FRAGMENT_PROGRAM_ARB not available
+WARNING: file def/weapon_bfg.def, line 92: Unknown entityDef 'damage_bfg' inherited by 'damage_bfg_cinematic'
+WARNING: file def/weapon_bfg.def, line 97: Unknown entityDef 'damage_bfgFreq' inherited by 'damage_bfgfreq_cinematic'
+WARNING: file def/weapon_bfg.def, line 102: Unknown entityDef 'damage_bfgSplash' inherited by 'damage_bfgsplash_cinematic'
+loaded collision model models/mapobjects/lab/diamondbox/diamondbox_sm.lwo
+loaded collision model models/mapobjects/com/modconsole1.lwo
+loaded collision model models/mapobjects/filler/burgereat.lwo
+loaded collision model models/mapobjects/filler/burgerboxclose.lwo
+WARNING: Unknown classname 'weapon_plasmagun' on 'weapon_plasmagun_1'.
+loaded collision model models/mapobjects/filler/mkeyboard.lwo
+loaded collision model models/mapobjects/lights/florescent_bulbflare.ASE
+loaded collision model models/mapobjects/base/misc/emerlight.ase
+loaded collision model models/mapobjects/monitors/controlmonitor.lwo
+loaded collision model models/mapobjects/doors/mcitydoor2l.lwo
+loaded collision model models/mapobjects/doors/mcitydoor2r.lwo
+loaded collision model models/mapobjects/doors/mcdoor2frame.lwo
+loaded collision model models/mapobjects/tables/conf_table/conf_table.lwo
+loaded collision model models/mapobjects/filler/cola1.lwo
+loaded collision model models/mapobjects/filler/foamcup.lwo
+loaded collision model models/mapobjects/signs/marquee/marquee.lwo
+loaded collision model models/mapobjects/doors/mcitydoorframe.lwo
+loaded collision model models/mapobjects/doors/mcitydoorframegui.lwo
+loaded collision model models/items/keycard/keycard3.lwo
+loaded collision model models/mapobjects/doors/mcitydoor.lwo
+loaded collision model models/mapobjects/cpu/pullhandle.lwo
+loaded collision model models/mapobjects/doors/delelev/delelevlf.lwo
+loaded collision model models/mapobjects/guiobjects/techdrpanel1/techdrpanel1.lwo
+loaded collision model models/mapobjects/doors/delelev/delelevrt.lwo
+loaded collision model models/mapobjects/cpu/heater.lwo
+loaded collision model models/mapobjects/cpu/heater2.lwo
+loaded collision model models/mapobjects/cpu/comrack2.lwo
+loaded collision model models/mapobjects/lab/sink2/sink2.lwo
+loaded collision model models/mapobjects/filler/sodamachine.lwo
+loaded collision model models/mapobjects/filler/binder1.ase
+loaded collision model models/mapobjects/lab/bubbler2/bubbler2.lwo
+loaded collision model models/mapobjects/filler/tbox7.ase
+loaded collision model models/mapobjects/filler/binder3.ase
+loaded collision model models/mapobjects/chairs/modchair/modtable.lwo
+loaded collision model models/mapobjects/chairs/modchair/modseat.lwo
+loaded collision model models/mapobjects/chairs/modchair/modarm.lwo
+removed 2 degenerate triangles
+loaded collision model models/mapobjects/lab/newfridge/newfridge.lwo
+loaded collision model models/mapobjects/filler/paper1.ase
+loaded collision model models/mapobjects/filler/tbox6.ase
+loaded collision model models/mapobjects/filler/tbox_open.ase
+loaded collision model models/mapobjects/filler/toolchest.lwo
+loaded collision model models/mapobjects/doors/deldoor1/deldoor1frm.lwo
+loaded collision model models/mapobjects/doors/deldoor1/deldoor1.lwo
+loaded collision model models/mapobjects/com/modconsole2.lwo
+loaded collision model models/mapobjects/com/modconsole5.lwo
+loaded collision model models/mapobjects/cpu/cpumaze1.lwo
+loaded collision model models/mapobjects/doors/deldoor1/deldoor1win.lwo
+loaded collision model models/mapobjects/com/modconsole4.lwo
+loaded collision model models/mapobjects/lab/gizmo2/gizmo2.lwo
+loaded collision model models/mapobjects/lab/autable/autable.lwo
+loaded collision model models/mapobjects/lab/roboarm1/roboarm1.lwo
+loaded collision model models/mapobjects/utility/tecknob2/tecknob2.lwo
+loaded collision model models/mapobjects/cpu/comrack.lwo
+loaded collision model models/mapobjects/tables/gendesk/gendesk2.lwo
+loaded collision model models/mapobjects/filler/tbox2.ase
+loaded collision model models/mapobjects/cpu/serverplate.lwo
+loaded collision model models/mapobjects/filler/snackmachine.lwo
+loaded collision model models/mapobjects/filler/tbox1.ase
+loaded collision model models/mapobjects/washroom/clamp.ase
+loaded collision model models/mapobjects/washroom/urinal2.ase
+loaded collision model models/mapobjects/washroom/dryer.ase
+loaded collision model models/mapobjects/washroom/bsink.ase
+loaded collision model models/mapobjects/washroom/soap.ase
+loaded collision model models/mapobjects/washroom/toilet.ase
+loaded collision model models/mapobjects/washroom/tp.ase
+loaded collision model models/mapobjects/arcade_machine/arcade_machine.lwo
+loaded collision model models/mapobjects/mcity/deskcomp/deskcomp.lwo
+loaded collision model models/mapobjects/skmachines/skoverhang.lwo
+loaded collision model models/mapobjects/shipping_crates/shipping_crates.lwo
+loaded collision model models/mapobjects/skmachines/skcube.lwo
+loaded collision model models/mapobjects/doors/accesshatch/accesshatch.lwo
+loaded collision model models/mapobjects/doors/accesshatch/accesshatchdoor.lwo
+loaded collision model models/mapobjects/elevators/elevator.lwo
+loaded collision model models/mapobjects/swinglights/swinglight1b.lwo
+loaded collision model models/mapobjects/swinglights/swinglight_long_wbulbs_bulb_broken.ase
+loaded collision model models/mapobjects/filler/keyboard1.ase
+loaded collision model models/mapobjects/storagecab/gunrack/gunrackcomp.lwo
+loaded collision model models/mapobjects/chairs/modchair/modcorner.lwo
+loaded collision model models/mapobjects/shutter/shutter_small.lwo
+loaded collision model models/mapobjects/mcity/outside/mc_outside.lwo
+loaded collision model models/mapobjects/turrets/ceilingturret1b.lwo
+loaded collision model models/mapobjects/mcity/outside/mc_outside2.lwo
+loaded collision model models/mapobjects/kiosk/infokiosk2.lwo
+loaded collision model models/mapobjects/lab/loadingplatform/loadingplatform.lwo
+loaded collision model models/mapobjects/deltakiosk/deltakiosk.lwo
+WARNING: marscity_cinematic_player_sarge has no AAS file
+loaded collision model models/mapobjects/hangar/hangar1b.lwo
+loaded collision model models/mapobjects/doors/jumbodoor/jumbodoorfrm.lwo
+loaded collision model models/mapobjects/hangar/hangar1tower.lwo
+loaded collision model models/mapobjects/hangar/rails3.lwo
+loaded collision model models/mapobjects/hangar/rails2.lwo
+loaded collision model models/mapobjects/hangar/rails1.lwo
+loaded collision model models/mapobjects/hangar/rails4.lwo
+loaded collision model models/mapobjects/hangar/rails5.lwo
+loaded collision model models/mapobjects/hangar/pillar1.lwo
+loaded collision model models/mapobjects/hangar/rails6.lwo
+loaded collision model models/mapobjects/hangar/marquee.lwo
+loaded collision model models/mapobjects/hangar/hangarlamp1.lwo
+loaded collision model models/mapobjects/mcity/bioscanner/bioscannereye.lwo
+loaded collision model models/mapobjects/tables/gendesk/gendesk1.lwo
+loaded collision model models/mapobjects/hangar/hangar2tower.lwo
+loaded collision model models/mapobjects/monitors/hangingmonitor.lwo
+loaded collision model models/mapobjects/signs/ceilingsign/ceilingsign.lwo
+loaded collision model models/mapobjects/elevators/elevator_door.lwo
+loaded collision model models/mapobjects/com/platguistand/platguistand.lwo
+loaded collision model models/mapobjects/guiobjects/flatmonitor/flatmonitor.lwo
+loaded collision model models/mapobjects/mcity/bioscanner/bioscanbeam.lwo
+loaded collision model models/mapobjects/mcity/bioscanner/bioscanner.lwo
+loaded collision model models/mapobjects/doors/mcitydoor_glass.lwo
+loaded collision model models/mapobjects/lab/fridge1/fridge1_delta2b.lwo
+WARNING: Couldn't load sound 'guisounds.wav' using default
+loaded collision model models/mapobjects/turrets/ceilingturret1a.lwo
+...1969 entities spawned, 0 inhibited
+
+==== Processing events ====
+--------------------------------------
+SpawnPlayer: 0
+loaded collision model models/weapons/shell1/mshell_lo.lwo
+loaded collision model models/weapons/shell1/sshell_bigger.lwo
+----- idRenderModelManagerLocal::EndLevelLoad -----
+    0 purged from previous
+  991 kept from previous
+    0 new loaded
+all models loaded in   0.0 seconds
+---------------------------------------------------
+----- idImageManager::EndLevelLoad -----
+WARNING: Couldn't load image: models/weapons/bfg/bfg_world_local
+WARNING: Couldn't load image: models/weapons/bfg/bfg_world
+WARNING: Couldn't load image: models/weapons/bfg/bfg_world_s
+WARNING: Couldn't load image: makealpha( models/weapons/bfg/bfg_wallmark_dirt)
+WARNING: Couldn't load image: models/weapons/bfg/bfg_wallmark
+WARNING: Couldn't load image: models/weapons/plasmagun/pl_can_local
+WARNING: Couldn't load image: models/weapons/plasmagun/pl_can_d
+WARNING: Couldn't load image: models/weapons/plasmagun/pl_can_s
+WARNING: Couldn't load image: models/weapons/plasmagun/pl_can_blue
+    0 purged from previous
+  155 kept from previous
+ 1957 new loaded
+all images loaded in  19.6 seconds
+----------------------------------------
+-----------------------------------
+ 27965 msec to load game/demo_mars_city1
+idRenderWorld::GenerateAllInteractions, msec = 11, staticAllocCount = 0.
+interactionTable size: 2819964 bytes
+29897 interaction take 3348464 bytes
+------------- Warnings ---------------
+during game/demo_mars_city1...
+WARNING: Couldn't load image: makealpha( models/weapons/bfg/bfg_wallmark_dirt)
+WARNING: Couldn't load image: models/weapons/bfg/bfg_wallmark
+WARNING: Couldn't load image: models/weapons/bfg/bfg_world
+WARNING: Couldn't load image: models/weapons/bfg/bfg_world_local
+WARNING: Couldn't load image: models/weapons/bfg/bfg_world_s
+WARNING: Couldn't load image: models/weapons/plasmagun/pl_can_blue
+WARNING: Couldn't load image: models/weapons/plasmagun/pl_can_d
+WARNING: Couldn't load image: models/weapons/plasmagun/pl_can_local
+WARNING: Couldn't load image: models/weapons/plasmagun/pl_can_s
+WARNING: Couldn't load sound 'guisounds.wav' using default
+WARNING: file def/weapon_bfg.def, line 102: Unknown entityDef 'damage_bfgSplash' inherited by 'damage_bfgsplash_cinematic'
+WARNING: file def/weapon_bfg.def, line 92: Unknown entityDef 'damage_bfg' inherited by 'damage_bfg_cinematic'
+WARNING: file def/weapon_bfg.def, line 97: Unknown entityDef 'damage_bfgFreq' inherited by 'damage_bfgfreq_cinematic'
+WARNING: Unknown classname 'weapon_plasmagun' on 'weapon_plasmagun_1'.
+14 warnings

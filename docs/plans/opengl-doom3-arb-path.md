@@ -68,6 +68,12 @@ Item 4 in slices (mapped 2026-12-11 against the ICD as it stands):
   V9XGLP's cube and DOT3_RGBA scenes pass on the 4570 (run 4, after
   three that did not). Unit 1's projective q as a reason for the shader
   draw is still open.
+- **4d / step 4 done 2026-12-11; step 5 begun**
+  ([record](../decisions/2026-12-11-doom3-demo-in-game-hd4600.md)): the
+  extensions are offered, and the demo reaches Mars City Hangar in game
+  on the 4570 (358,527 shader batches; dark, striped surfaces, cause not
+  known). Next: what the unmapped and declined batches are, the stripes,
+  texture room, then shadows.
 - **4d** is the plan's step 4: the extensions offered where describe's
   `shader_stages` is non-zero, V9XGLP scenes, Doom 3.
 
