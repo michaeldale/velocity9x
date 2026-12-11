@@ -1390,6 +1390,19 @@ static void v9x_glp_shader(GLint width, GLint height)
     unsigned int f;
     unsigned int i;
 
+    /* The ICD keeps cube and combine state on every engine but offers the
+     * extensions only where the shader draw is (describe's shader_stages);
+     * elsewhere the scene is not drawn, so it is skipped, not failed. */
+    if (!v9x_glp_contains(glGetString(GL_EXTENSIONS),
+                          "GL_ARB_texture_cube_map ") ||
+        !v9x_glp_contains(glGetString(GL_EXTENSIONS),
+                          "GL_ARB_texture_env_combine ") ||
+        !v9x_glp_contains(glGetString(GL_EXTENSIONS),
+                          "GL_ARB_texture_env_dot3 ")) {
+        v9x_glp_text("ShaderResult", "SKIPPED-NO-EXTENSIONS");
+        return;
+    }
+
     while (glGetError() != GL_NO_ERROR) {
     }
     glGenTextures(1, &name);
