@@ -38,21 +38,46 @@ build identifier so exact guest-tested binaries remain traceable.
   happens once: a size chosen later in Display Properties is kept, and a
   machine that already had Velocity9x keeps its mode.
 - **Radeon X1300: a monitor's own size when the video BIOS has no mode for
-  it (in testing).** The driver writes the monitor's own timing over a
-  mode the monitor cannot show (1856x1392) in the BIOS's in-memory copy,
-  and the BIOS then offers the monitor's size itself. On a 1920x1080
-  monitor the BIOS now lists 1920x1080; setting it is not yet checked on
-  the monitor.
+  it.** The driver writes the monitor's own timing over a mode the
+  monitor cannot show (1856x1392) in the BIOS's in-memory copy, and the
+  BIOS then offers the monitor's size itself. On a 1920x1080 monitor the
+  BIOS now lists 1920x1080, and its owner runs the desktop there: sharp
+  over DVI, slightly soft over VGA, which they put down to the cable
+  ([record](docs/decisions/2026-12-11-route-m-x1300-check3-owner-confirms.md)).
+  One card and one monitor so far.
+- **HD 4600: DirectX 9 with pixel shader 3.0.** The card now takes
+  DirectX 9's own driver interface and runs pixel shaders 2.0 and 3.0 on
+  its execution units, including flow control, the high constants,
+  `vPos` and `vFace`, and texture LOD and derivatives. It also gains an
+  8-bit stencil, volume textures, DirectX 9's blending modes, an
+  A8R8G8B8 render target with its alpha kept, and L16 textures. 3DMark03
+  now runs all four game tests (766 3DMarks at 1024x768); its Troll's
+  Lair shows stencil shadows and Mother Nature its PS 2.0 water
+  ([record](docs/decisions/2026-12-11-haswell-3dmark03.md)). Vertex
+  shaders still run on the CPU. The HD 4000 and HD 3000 stay at
+  DirectX 8.
+- **Direct3D on cards with pixel shaders: DOTPRODUCT3 into alpha too.** In
+  DirectX 8 and 9 programs, a texture stage that takes the same dot
+  product into both colour and alpha could not be turned into a pixel
+  shader, so the driver's shader path refused it. It is now drawn as one
+  shader instruction on the HD 4600, the GMA 900, 950, 3100 and 3150,
+  the Radeon R7E and the GeForce 210. Checked through OpenGL's
+  `DOT3_RGBA` on the HD 4600 and GMA 950; no Direct3D game using it has
+  been run.
 - **OpenGL on the HD 4600: a pixel format with destination alpha.** At 32
   bpp the OpenGL driver offers a fourth format with 8 alpha bits beside
   24-bit depth and an 8-bit stencil. Alpha is drawn, masked, cleared,
   blended with (`GL_DST_ALPHA`) and read back. The OpenGL, Glide and
   3DCIF files must match the display driver's (render interface version
   11).
-- **OpenGL on the HD 4600: cube maps, texture combine and dot3 bump
-  mapping.** `GL_ARB_texture_cube_map`, `GL_ARB_texture_env_combine` and
+- **OpenGL: cube maps, texture combine and dot3 bump mapping.**
+  `GL_ARB_texture_cube_map`, `GL_ARB_texture_env_combine` and
   `GL_ARB_texture_env_dot3` are offered and drawn on the card as pixel
-  shaders. With the format above, the Doom 3 demo now starts on the
+  shaders on the HD 4600, the GMA 900, 950, 3100 and 3150, the Radeon
+  R7E and the GeForce 210. They have been checked on the HD 4600 and the
+  GMA 950 only. Programs that do not use them see a longer extension
+  list and nothing else; Quake 2 on the GMA 950 runs as before. On the
+  HD 4600, with the format above, the Doom 3 demo now starts on the
   driver and plays its first map, windowed with shadows off; the picture
   is dark and many surfaces show a fine striped pattern, not yet
   explained.
