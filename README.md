@@ -41,12 +41,30 @@ first map's start](docs/images/quake2-gma950-opengl-2026-09-26.png)
 *Quake 2 through Velocity9x's OpenGL driver on an Intel GMA 950 (HP Mini
 110 netbook, Atom N280), 28 fps at the first map's start.*
 
-## Current version: 1.5.0
+## Current version: 1.6.0
 
-[Download](releases/1.5.0/README.md) ·
+[Download](releases/1.6.0/README.md) ·
 [Changelog](CHANGELOG.md) ·
 [What is verified and what is open](docs/STATUS.md). Installed copies from
 0.15.0 on update through **Check for updates** on the Velocity9x tab.
+
+New in 1.6.0:
+- **HD 4600: DirectX 9 with pixel shader 3.0.** With the DirectX 9.0c
+  runtime, DirectX 9's own interface with pixel shaders 2.0 and 3.0,
+  stencil, volume textures, A8R8G8B8 targets and L16 textures; 3DMark03
+  completes (766) ([record](docs/decisions/2026-12-11-haswell-3dmark03.md)).
+- **OpenGL: cube maps, texture combine and dot3** on the HD 4600, the
+  GMA 900 to 3150, the R7E and the GeForce 210 (checked on the HD 4600
+  and GMA 950), and a destination-alpha pixel format on the HD 4600. The
+  Doom 3 demo starts and plays its first map on the HD 4600, dark and
+  striped ([record](docs/decisions/2026-12-11-doom3-demo-in-game-hd4600.md)).
+- **A fresh install starts at the screen's own size**, and the Radeon
+  X1300 reaches a monitor's own size its BIOS lacks (1920x1080 on one
+  owner's monitor) ([record](docs/decisions/2026-12-11-route-m-x1300-check3-owner-confirms.md)).
+- **Every package:** dxdiag and 3DMark 2001 SE see DirectX 8 hardware on
+  single-stage cards; a failed start no longer leaves Windows in 16
+  colours; DirectDraw colour fills wider than 2048 pixels work; reports
+  say whether the desktop reaches the display's own size.
 
 New in 1.5.0:
 - **ATI Radeon X600 (RV380), `ati` package:** DirectDraw, page flips and
@@ -570,7 +588,7 @@ a card by its PCI id, search the page for it (for example `8086:2592`).
 | Intel HD Graphics 4000 (Ivy Bridge, `8086:0162`) | `intel-gma` | Supported; last run on 0.56.0, card gone | Gen7 | Direct3D at 16 and 32 bpp with 16 and 24-bit Z, one texture stage per pass (0.36.0), the OpenGL and Glide 2 probes, a Glide 3 session; DirectDraw on the blitter and page flips. 3DMark 2000 and 2001 SE; the render clock at its 1150 MHz top (0.56.1). Every release probe passes on 0.56.0 (an i5-3570K desktop through remote help, 2026-11-19). 3DCIF not run |
 | Intel HD Graphics 4000 mobile (Ivy Bridge, `8086:0166`), from 0.36.0 | `intel-gma` | Supported; last run 2026-11-05 | Gen7 | The desktop HD 4000's path, with the laptop panel (LVDS, 1366x768) behind the panel fitter: Direct3D at 16 and 32 bpp with 16 and 24-bit Z, the OpenGL and Glide 2 probes; DirectDraw on the blitter and page flips. 3DMark 2000. One tester's Lenovo laptop (i7-3632QM) through remote help; its NVIDIA GeForce (Optimus) is left alone |
 | Intel HD Graphics 2500 (Ivy Bridge GT1, `8086:0152`), from 0.59.0 | `intel-gma` | Supported, on a field report | Gen7 | The HD 4000's path with GT1's 36 vertex and 48 pixel shader threads, from one owner's DOS survey of an ASRock board ([GitHub issue 29](https://github.com/michaeldale/velocity9x/issues/29), [record](docs/decisions/2026-11-20-ivybridge-gt1-hd2500.md)). That owner reports 3DMark 2001 SE completing on 0.59.0 (2696, settings not shown) by one screenshot, with no diagnostic files ([field report](docs/decisions/2026-11-20-hd2500-field-report.md)). From 1.4.0, run through remote help: pixel shader 1.1, DOT3 and bump mapping, DXT and two texture stages through the DirectX 8 interface, every release probe passing and 3DMark 2001 SE completing with its shader tests ([record](docs/decisions/2026-12-05-ivb-ddi8-ps11.md)); Minecraft 1.5.2 and 1.6.4 in OpenGL, by the owner's reports (GitHub issue 29) |
-| Intel HD Graphics 4600 (Haswell, `8086:0412`) | `intel-gma` | Supported (last run 2026-11-23) | Gen7.5 | Direct3D with two texture stages, indexed draws, hardware culling and the guard band, DDI 7 by default; OpenGL with two texture units and transform and lighting on the card, the Glide 2 probe; DirectDraw on the blitter. 3DMark 2000, Half-Life (Direct3D and OpenGL), Quake 3. From 0.51.0, environment and DOT3 bump mapping in Direct3D 8 and 9, and the core at its full 1150 MHz instead of the BIOS's 400. From 0.56.0, Direct3D batches a slot long (3DMark 2001 SE 3388 to 3888). One Dell i5-4570 desktop. 3DCIF is not supported on it in 0.19.0 |
+| Intel HD Graphics 4600 (Haswell, `8086:0412`) | `intel-gma` | Supported (last run 2026-11-23) | Gen7.5 | Direct3D with two texture stages, indexed draws, hardware culling and the guard band, DDI 7 by default; OpenGL with two texture units and transform and lighting on the card, the Glide 2 probe; DirectDraw on the blitter. 3DMark 2000, Half-Life (Direct3D and OpenGL), Quake 3. From 0.51.0, environment and DOT3 bump mapping in Direct3D 8 and 9, and the core at its full 1150 MHz instead of the BIOS's 400. From 0.56.0, Direct3D batches a slot long (3DMark 2001 SE 3388 to 3888). From 1.6.0, DirectX 9's interface with pixel shader 3.0 (3DMark03 766), and OpenGL cube maps, combine, dot3 and destination alpha (the Doom 3 demo in game). One Dell i5-4570 desktop. 3DCIF is not supported on it in 0.19.0 |
 
 #### AMD and ATI
 
@@ -584,7 +602,7 @@ a card by its PCI id, search the page for it (for example `8086:2592`).
 | ATI Radeon 9200 (RV280, `1002:5961`, `1002:5962`), from 0.60.0 | `ati` | Recognised | R200, by register writes, command processor off | The Radeon 9250 path unchanged. Claimed from the Linux tables without a survey; not run on one ([record](docs/decisions/2026-11-20-bus-siblings-claimed-unrun.md)) |
 | ATI Radeon X600 (RV380, `1002:5B62`), from 1.5.0 | `ati` | Supported (last run 2026-12-09) | R300-class, by register writes | Direct3D at 16 and 32 bpp with 16 and 24-bit Z, stencil, two texture stages in one pass, fog and colour keys; DirectDraw fills, copies and page flips on the engine; the whole 64 MiB in use. 3DMark 2000 2153 and the Quake 3 demo 34.4 fps; the 1.5.0 release checks pass. One tester's card through remote help ([plan](docs/plans/ati-rv380-x600.md), [3DMark and Quake 3](docs/decisions/2026-12-08-rv380-x600-3dmark2000-quake3.md), [release checks](docs/decisions/2026-12-10-1.5.0-release-checks.md)) |
 | ATI Radeon X1200 IGP (RS690, `1002:791F`), from 0.37.0 | `ati` | Supported; last run on 0.51.0 (2026-11-14), machine offline | R300-class, by register writes | Direct3D at 16 and 32 bpp with 16-bit Z, one texture stage, specular, fog, colour keys and mipmaps; DirectDraw on the 2D engine and page flips. Rollcage and 3DMark 2000. From 0.38.0 OpenGL and Glide draw on the 3D engine: the OpenGL and Glide 2 probes pass; 3DCIF not run. One tester's Sempron machine through remote help; 16 MiB of the 128 MiB carve-out used; modes from the VBE |
-| ATI Radeon X1300 (RV515, `1002:7146`), from 0.60.0 | `ati` | Supported (last run 2026-11-21) | R500, by register writes: the X1200's state through an R500 fixup, R500 fragment programs | Direct3D at 16 and 32 bpp with 16-bit Z, one texture stage, specular, fog, colour keys (alpha formats too) and mipmaps; DirectDraw on the 2D engine and page flips. V9XD32 passes at both depths; 3DMark 2000 completes. The owner reports Forsaken, GTA2, Half-Life, Quake 3, Incoming and 3dfx's Glide 3 demo running. One tester's card through remote help; modes from the VBE. 3DCIF not run ([record](docs/decisions/2026-11-21-rv515-d3d-hal.md)) |
+| ATI Radeon X1300 (RV515, `1002:7146`), from 0.60.0 | `ati` | Supported (last run 2026-11-21) | R500, by register writes: the X1200's state through an R500 fixup, R500 fragment programs | Direct3D at 16 and 32 bpp with 16-bit Z, one texture stage, specular, fog, colour keys (alpha formats too) and mipmaps; DirectDraw on the 2D engine and page flips. V9XD32 passes at both depths; 3DMark 2000 completes. The owner reports Forsaken, GTA2, Half-Life, Quake 3, Incoming and 3dfx's Glide 3 demo running. One tester's card through remote help; modes from the VBE. From 1.6.0, a monitor's own size the BIOS lacks is written into the BIOS's timing table (1920x1080, confirmed by the owner) ([record](docs/decisions/2026-12-11-route-m-x1300-check3-owner-confirms.md)). 3DCIF not run ([record](docs/decisions/2026-11-21-rv515-d3d-hal.md)) |
 | ATI Mobility Radeon X1300 (RV515, `1002:7149`), from 1.5.0 | `ati` | Recognised | R500, by register writes | The X1300 (`7146`) path unchanged. Surveyed from DOS on a ThinkPad T60: the same BAR layout, and a VBE listing the family's modes; not run. The panel is driven by the BIOS through VBE modes ([record](docs/decisions/2026-12-08-rv515-mobility-7149-survey.md)) |
 | AMD Radeon HD 2600 XT (RV630, `1002:9588`), from 0.49.0 | `ati` | Supported; last run 2026-11-14, card gone | R600, through AMD's RV630 CP microcode | Direct3D at 16 and 32 bpp with 16-bit Z, fog and colour keys; OpenGL; DirectDraw on the DMA engine and page flips; GDI by the CPU into a copy of the desktop. 3DMark 2000, 3DMark 2001 SE and Quake 3. One tester's Gigabyte card through remote help; 128 MiB of its 256 MiB used; modes from the VBE. Glide and 3DCIF not run; the screen is not write-combined |
 | ATI Radeon HD 2400 Pro (RV610, `1002:94C3`), from 0.52.0 | `ati` | Supported; last run on 0.54.0, card gone | R600, through AMD's RV610 CP microcode | As the HD 2600 XT: Direct3D, OpenGL, DirectDraw on the DMA engine and page flips. Every release probe passes and 3DMark 2000 completes. The same tester's Sapphire card through remote help; modes from the VBE; the screen is not write-combined |
@@ -687,7 +705,7 @@ from the records the [changelog](CHANGELOG.md) links.
 | Intel HD Graphics 4000 | DirectDraw | Yes | Not run | Yes | Yes | Probe only, no game | Not run |
 | Intel HD Graphics 4000 mobile (0.36.0) | DirectDraw, flips | Yes | Not run | Probe | Not run | Glide 2 probe only | Not run |
 | Intel HD Graphics 2500 (0.59.0, reported) | Not recorded | Yes (reported, 3DMark 2001 SE) | Yes, with pixel shader 1.1 (1.4.0) | Yes (Minecraft, reported) | Yes | Not run | Not run |
-| Intel HD Graphics 4600 | DirectDraw | Yes | Yes, with pixel shader 1.1 (0.34.0) | Yes | Yes | Probe only, no game | No (0.19.0) |
+| Intel HD Graphics 4600 | DirectDraw | Yes | Yes, with pixel shader 3.0 (1.6.0) | Yes | Yes | Probe only, no game | No (0.19.0) |
 | ATI Mach64 VT2 | No | No | No | No | No | No | No |
 | ATI Rage IIC | No | Yes | Not run | Yes | No | Yes | Yes |
 | ATI Rage XL, Rage Pro | No | Yes | Yes | Yes | Yes | Yes | Yes |
@@ -838,7 +856,7 @@ offered 16-bit colour only: 16-bit display modes, 16-bit textures and a
 16-bit depth buffer, with no stencil. A game that insists on 32-bit
 colour, compressed textures or stencil will not start or will drop the
 feature. Direct3D 9's own interface (DDI 9) is offered on two engines
-from 1.4.0; see below.
+from 1.4.0 and the HD 4600 from 1.6.0; see below.
 
 On the HD 4600, from 0.34.0, DirectX 8 and 9 programs
 get the DirectX 8 interface itself (DDI 8) with **pixel shader 1.1**,
@@ -871,8 +889,18 @@ why was not measured. The other three chips have not run it
 [2048 textures](docs/decisions/2026-11-11-gen3-texture-size-2048.md)).
 
 From 1.4.0, with the DirectX 9.0c runtime installed, two engines offer
-DirectX 9's own interface (DDI 9); every other card keeps DDI 8 or
-older, and DirectX 8 programs see what they saw before:
+DirectX 9's own interface (DDI 9), and the HD 4600 from 1.6.0; every
+other card keeps DDI 8 or older, and DirectX 8 programs see what they
+saw before:
+
+- **HD 4600 (from 1.6.0): pixel shader 3.0** on the Gen7.5 execution
+  units, with flow control, the high constants, `vPos`, `vFace`, texture
+  LOD and derivatives; stencil, volume textures, DirectX 9's blending,
+  A8R8G8B8 targets with their alpha, and L16. Vertex shaders run in
+  DirectX's software vertex processing. 3DMark03 completes (766). The HD
+  4000 and HD 3000 keep DDI 8
+  ([record](docs/decisions/2026-12-11-haswell-ps30-claimed-h5f7.md),
+  [3DMark03](docs/decisions/2026-12-11-haswell-3dmark03.md)).
 
 - **GCN 1 (Oland XT, measured; Oland 6611, Cape Verde, Pitcairn and
   Tahiti, not run): pixel shader 3.0**, with flow control, 512-slot
@@ -911,7 +939,15 @@ environments, fog, attribute stacks, state queries, `glReadPixels`,
 `glCopyTexImage2D` and `glCopyTexSubImage2D` (1.3.0),
 front-buffer drawing, and `GL_ARB_multitexture` and
 `GL_SGIS_multitexture` on the Rage Pro, Gen3, Gen4, the HD 4600 and the
-HD 4000. `GL_EXT_compiled_vertex_array` on every card (0.38.0): the lock
+HD 4000. From 1.6.0, `GL_ARB_texture_cube_map`,
+`GL_ARB_texture_env_combine` and `GL_ARB_texture_env_dot3`, drawn as
+pixel shaders, on the HD 4600, the GMA 900 to 3150, the R7E and the
+GeForce 210 (run on the HD 4600 and GMA 950), and on the HD 4600 at 32
+bpp a pixel format with 8 alpha bits beside D24S8. The Doom 3 demo plays
+its first map on the HD 4600 with them, dark and with fine stripes not
+yet explained
+([record](docs/decisions/2026-12-11-doom3-demo-in-game-hd4600.md)).
+`GL_EXT_compiled_vertex_array` on every card (0.38.0): the lock
 is accepted and queried, and a locked draw is drawn as an unlocked one,
 with nothing cached yet. Lighting (`glLight`, `glMaterial`, `glColorMaterial`) on the HD
 4600 only, where transform and lighting run on the card; every other card

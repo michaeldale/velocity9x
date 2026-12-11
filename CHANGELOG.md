@@ -4,7 +4,7 @@ All notable Velocity9x changes are recorded here. The project uses semantic
 version numbers for product milestones; diagnostic builds retain a separate
 build identifier so exact guest-tested binaries remain traceable.
 
-## 1.6.0 - not yet released
+## 1.6.0 - 2026-12-11
 
 - **Direct3D cards with one texture stage (Intel HD Graphics Ironlake,
   Radeon X1300 and X1200, HD 2400 and 2600, HD 5000 to 7000 series):
