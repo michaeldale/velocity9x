@@ -64,6 +64,7 @@ static void v9x_gl_texobj_defaults(V9X_GL_TEXOBJ *object, GLuint name)
     object->mag_filter = V9X_GL_LINEAR;
     object->wrap_s = V9X_GL_REPEAT;
     object->wrap_t = V9X_GL_REPEAT;
+    object->max_level = V9X_GL_TEXTURE_MAX_LEVEL_DEFAULT;
 }
 
 void v9x_gl_textures_init(V9X_GL_TEXTURES *textures, V9X_GL_ALLOC_FN alloc,
@@ -480,8 +481,21 @@ void v9x_gl_tex_parameter(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
             object->wrap_t = (GLenum)value;
         }
         return;
+    case V9X_GL_TEXTURE_MAX_LEVEL:
+        if (value < 0) {
+            v9x_gl_state_error(state, V9X_GL_INVALID_VALUE);
+            return;
+        }
+        object->max_level = (v9x_u32)value;
+        return;
     case 0x1004u:               /* TEXTURE_BORDER_COLOR: no borders yet */
     case 0x8066u:               /* TEXTURE_PRIORITY: residency is moot */
+    case V9X_GL_TEXTURE_MIN_LOD:
+    case V9X_GL_TEXTURE_MAX_LOD:
+    case V9X_GL_TEXTURE_LOD_BIAS:
+        /* Accepted and not kept: the engines take no LOD clamp or bias
+         * from here, and the values programs set (0, the level count, 0)
+         * change nothing a complete chain draws. */
         return;
     default:
         v9x_gl_state_error(state, V9X_GL_INVALID_ENUM);
@@ -728,6 +742,9 @@ unsigned int v9x_gl_tex_get_parameter(V9X_GL_STATE *state,
         return 1u;
     case V9X_GL_TEXTURE_WRAP_T:
         out[0] = (GLfloat)object->wrap_t;
+        return 1u;
+    case V9X_GL_TEXTURE_MAX_LEVEL:
+        out[0] = (GLfloat)object->max_level;
         return 1u;
     case V9X_GL_TEXTURE_BORDER_COLOR:
         /* Its initial value: glTexParameter accepts and keeps no border
@@ -1591,7 +1608,8 @@ static int v9x_gl_tex_uses_mipmaps(GLenum min_filter)
 
 /* How many levels the object samples when complete, or zero when it is
  * not (3.8.9): level 0 present, and with a mipmap filter every level down
- * to 1x1, each extent max(1, half the one before). */
+ * to 1x1, each extent max(1, half the one before), or down to
+ * TEXTURE_MAX_LEVEL where that comes first (1.2, 3.8.10). */
 static v9x_u32 v9x_gl_tex_complete(const V9X_GL_TEXOBJ *object)
 {
     v9x_u32 width = object->levels[0].width;
@@ -1604,7 +1622,9 @@ static v9x_u32 v9x_gl_tex_complete(const V9X_GL_TEXOBJ *object)
     if (!v9x_gl_tex_uses_mipmaps(object->min_filter)) {
         return 1ul;
     }
-    for (level = 1ul; width > 1ul || height > 1ul; ++level) {
+    for (level = 1ul; (width > 1ul || height > 1ul) &&
+                      level <= object->max_level;
+         ++level) {
         width = width > 1ul ? width / 2ul : 1ul;
         height = height > 1ul ? height / 2ul : 1ul;
         if (level >= V9X_GL_TEXTURE_LEVELS ||

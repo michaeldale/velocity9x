@@ -741,6 +741,85 @@ static void test_completeness_and_describe(void)
 }
 
 /*
+ * OpenGL 1.2's TEXTURE_MAX_LEVEL (3.8.10): a mipmapped texture is complete
+ * once levels 0 to MAX_LEVEL are there, not only with the whole chain to
+ * 1x1. Minecraft 1.7.10 uploads its block atlas as levels 0 to 4 and sets
+ * MAX_LEVEL 4, then MIN_LOD 0, MAX_LOD 4 and LOD_BIAS 0; refusing the
+ * pname left the atlas incomplete and every block untextured (report
+ * V9X-5N8FTF, HD 2500).
+ */
+#define TEST_GL_TEXTURE_MIN_LOD   0x813Au
+#define TEST_GL_TEXTURE_MAX_LOD   0x813Bu
+#define TEST_GL_TEXTURE_MAX_LEVEL 0x813Du
+#define TEST_GL_TEXTURE_LOD_BIAS  0x8501u
+
+static void test_max_level(void)
+{
+    V9X_GL_STATE s;
+    V9X_GL_TEXTURES t;
+    V9X_R3D_ABI_TEXTURE d;
+    V9X_R3D_ABI_LEVEL levels[V9X_GL_TEXTURE_LEVELS];
+    GLfloat value[4];
+    int colour = 0;
+
+    fresh(&s, &t);
+    v9x_gl_state_enable(&s, V9X_GL_TEXTURE_2D, 1);
+    upload_chain(&s, &t, 3u);   /* 8, 4, 2: one short of 1x1 */
+    v9x_gl_tex_parameter(&s, &t, V9X_GL_TEXTURE_2D, V9X_GL_TEXTURE_MIN_FILTER,
+                         (GLint)V9X_GL_NEAREST_MIPMAP_LINEAR);
+    v9x_gl_tex_describe(&s, &t, &d, levels);
+    TCHECK(d.storage == V9X_R3D_ABI_TEXTURE_NONE);
+
+    /* Minecraft 1.7.10's four calls, none an error. */
+    v9x_gl_tex_parameter(&s, &t, V9X_GL_TEXTURE_2D,
+                         TEST_GL_TEXTURE_MAX_LEVEL, 2);
+    v9x_gl_tex_parameter(&s, &t, V9X_GL_TEXTURE_2D,
+                         TEST_GL_TEXTURE_MIN_LOD, 0);
+    v9x_gl_tex_parameter(&s, &t, V9X_GL_TEXTURE_2D,
+                         TEST_GL_TEXTURE_MAX_LOD, 2);
+    v9x_gl_tex_parameter(&s, &t, V9X_GL_TEXTURE_2D,
+                         TEST_GL_TEXTURE_LOD_BIAS, 0);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    v9x_gl_tex_describe(&s, &t, &d, levels);
+    TCHECK(d.storage == V9X_R3D_ABI_TEXTURE_CPU && d.level_count == 3ul);
+    TCHECK(levels[2].width == 2ul && levels[2].height == 2ul);
+    TCHECK(v9x_gl_tex_get_parameter(&s, &t, V9X_GL_TEXTURE_2D,
+                                    TEST_GL_TEXTURE_MAX_LEVEL, value,
+                                    &colour) == 1u);
+    TCHECK(value[0] == 2.0f);
+
+    /* A full chain with MAX_LEVEL below it samples only to MAX_LEVEL. */
+    upload_chain(&s, &t, 4u);
+    v9x_gl_tex_parameter(&s, &t, V9X_GL_TEXTURE_2D,
+                         TEST_GL_TEXTURE_MAX_LEVEL, 1);
+    v9x_gl_tex_describe(&s, &t, &d, levels);
+    TCHECK(d.level_count == 2ul);
+
+    /* MAX_LEVEL 0 with a mipmap filter: level 0 alone is enough. */
+    v9x_gl_tex_parameter(&s, &t, V9X_GL_TEXTURE_2D,
+                         TEST_GL_TEXTURE_MAX_LEVEL, 0);
+    v9x_gl_tex_describe(&s, &t, &d, levels);
+    TCHECK(d.level_count == 1ul);
+
+    /* A negative MAX_LEVEL is INVALID_VALUE and changes nothing. */
+    v9x_gl_tex_parameter(&s, &t, V9X_GL_TEXTURE_2D,
+                         TEST_GL_TEXTURE_MAX_LEVEL, -1);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_VALUE);
+    v9x_gl_tex_describe(&s, &t, &d, levels);
+    TCHECK(d.level_count == 1ul);
+
+    /* The default is 1000: the whole chain, as before. */
+    v9x_gl_textures_release(&t);
+    fresh(&s, &t);
+    TCHECK(v9x_gl_tex_get_parameter(&s, &t, V9X_GL_TEXTURE_2D,
+                                    TEST_GL_TEXTURE_MAX_LEVEL, value,
+                                    &colour) == 1u);
+    TCHECK(value[0] == 1000.0f);
+    v9x_gl_textures_release(&t);
+    TCHECK(outstanding == 0l);
+}
+
+/*
  * A texture past the device's largest edge (the Mach64's and the Rage
  * IIC's 256, against the 512 this implementation accepts): its own smaller
  * levels where it has them, else a box-filtered copy kept on the object.
@@ -1972,6 +2051,7 @@ unsigned int v9x_run_gl_texture_tests(void)
     test_bgra_and_reversed_uploads();
     test_proxy_texture();
     test_completeness_and_describe();
+    test_max_level();
     test_fit_to_size_max();
     test_1024_and_cpu_fit();
     test_lookup_after_reuse_and_growth();

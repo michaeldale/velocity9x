@@ -1,0 +1,8 @@
+1367 pid=FFFAE361 paths batches/triangles untextured=11279/45116 hw=1791466/42533206 cpu=0/0 cpu-nonsquare=0/0 hw-refused=0/0 two-units=563821/33473336 split=0/0 split-declined=0
+1376 pid=FFFAE361 counters refused draw-invalid=0 clear-invalid=0 clear-other=0 targets-refused=0 targets-padded=0
+1378 pid=FFFAE361 tsc frames=185 wall-ms=10003 vertex-ms=0 flush-in-vertex-ms=0 flush-other-ms=605 bind-ms=8 iface-ms=546 beginend-ms=0 swap-ms=30 vertices=0 flushes=40331 draws=40331 sink-ms=726 sink-prep-ms=38 sinks=64566
+1383 pid=FFFAE361 paths batches/triangles untextured=11279/45116 hw=1831797/44904742 cpu=0/0 cpu-nonsquare=0/0 hw-refused=0/0 two-units=603782/35843577 split=0/0 split-declined=0
+1392 pid=FFFAE361 counters refused draw-invalid=0 clear-invalid=0 clear-other=0 targets-refused=0 targets-padded=0
+1394 pid=FFFAE361 tsc frames=185 wall-ms=10003 vertex-ms=0 flush-in-vertex-ms=0 flush-other-ms=622 bind-ms=15 iface-ms=554 beginend-ms=0 swap-ms=32 vertices=0 flushes=40339 draws=40339 sink-ms=743 sink-prep-ms=40 sinks=64574
+1399 pid=FFFAE361 paths batches/triangles untextured=11279/45116 hw=1872136/47276775 cpu=0/0 cpu-nonsquare=0/0 hw-refused=0/0 two-units=643751/38214315 split=0/0 split-declined=0
+1408 pid=FFFAE361 counters refused draw-invalid=0 clear-invalid=0 clear-other=0 targets-refused=0 targets-padded=0

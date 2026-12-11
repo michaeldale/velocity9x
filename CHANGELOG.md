@@ -6,6 +6,14 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.7.0 - not yet released
 
+- **OpenGL: Minecraft 1.7.10's blocks are textured again.** The game sets
+  OpenGL 1.2's `GL_TEXTURE_MAX_LEVEL` and uploads only that many mipmap
+  levels; the OpenGL driver refused the setting, judged the block atlas
+  incomplete and drew every block in a flat colour. `MAX_LEVEL` now
+  bounds the levels a texture needs, and the LOD settings Minecraft sets
+  are accepted. Measured on the reporter's HD 2500 (report V9X-5N8FTF)
+  ([record](docs/decisions/2026-12-11-minecraft-1710-texture-max-level.md)).
+
 ## 1.6.0 - 2026-12-11
 
 - **Direct3D cards with one texture stage (Intel HD Graphics Ironlake,

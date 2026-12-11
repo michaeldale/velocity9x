@@ -24,6 +24,15 @@
 #define V9X_GL_TEXTURE_MIN_FILTER  0x2801u
 #define V9X_GL_TEXTURE_WRAP_S      0x2802u
 #define V9X_GL_TEXTURE_WRAP_T      0x2803u
+/* OpenGL 1.2's level and LOD range (3.8.4), and EXT_texture_lod_bias's
+ * per-object bias, which programs that assume 1.2 set unasked (Minecraft
+ * 1.7.10): MAX_LEVEL bounds completeness; the LOD values are accepted and
+ * not kept. */
+#define V9X_GL_TEXTURE_MIN_LOD     0x813Au
+#define V9X_GL_TEXTURE_MAX_LOD     0x813Bu
+#define V9X_GL_TEXTURE_MAX_LEVEL   0x813Du
+#define V9X_GL_TEXTURE_LOD_BIAS    0x8501u
+#define V9X_GL_TEXTURE_MAX_LEVEL_DEFAULT 1000ul
 #define V9X_GL_NEAREST             0x2600u
 #define V9X_GL_LINEAR              0x2601u
 #define V9X_GL_NEAREST_MIPMAP_NEAREST 0x2700u
@@ -125,6 +134,9 @@ typedef struct v9x_gl_texobj {
     GLenum mag_filter;
     GLenum wrap_s;
     GLenum wrap_t;
+    /* TEXTURE_MAX_LEVEL: the last level a mipmapped texture needs to be
+     * complete (1000, the whole chain, until set). */
+    v9x_u32 max_level;
     /* Bumped by every glTexImage2D and glTexSubImage2D on any level, so a
      * copy made from the images can tell it is stale. */
     v9x_u32 revision;
