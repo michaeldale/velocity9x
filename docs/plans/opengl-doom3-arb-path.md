@@ -63,6 +63,10 @@ Item 4 in slices (mapped 2026-12-11 against the ICD as it stands):
   `gl_combine.c`, textures from `v9x_gl_hw_texture`, vertices from the
   ABI vertex plus the wide coordinates). UNSUPPORTED or an unmapped
   unit draws as today and is counted (a new V9XGL.LOG line).
+  4b and 4c in code 2026-12-11 (`2e8a5d56`), gate-green, not yet seen
+  drawing: the last fix (the cube descriptor the validator refused) was
+  not run, the 4570's agent refusing connections after a restart. Next:
+  V9XGLP's ShaderResult on the 4570.
 - **4d** is the plan's step 4: the extensions offered where describe's
   `shader_stages` is non-zero, V9XGLP scenes, Doom 3.
 
