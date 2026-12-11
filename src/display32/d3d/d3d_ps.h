@@ -170,7 +170,9 @@ void v9x_d3d_ps_forget(V9X_D3D_PS_SHADER *table, v9x_u32 slots,
  *     (_bx2, 2x - 1), into the colour channels only. The DirectX 8 SDK's
  *     D3DTEXTUREOP page says a colour DOTPRODUCT3 leaves alpha alone in
  *     fixed-function stages; that is recalled, not read here. As an alpha
- *     op it is refused: 1.1's dp3 cannot write alpha alone.
+ *     op it is refused (1.1's dp3 cannot write alpha alone), except as the
+ *     colour op's twin on the same arguments: one dp3 into all four
+ *     channels, GL's DOT3_RGBA (2026-12-11).
  *   - BUMPENVMAP on stage N with stage N+1 drawn: stage N+1 is sampled
  *     by texbem from stage N's texel, and stage N itself passes CURRENT,
  *     colour and alpha (its own alpha op is not run). That a bump stage

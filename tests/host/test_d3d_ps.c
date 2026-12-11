@@ -541,6 +541,17 @@ static void fixed_bump_tests(void)
     ff_stage(&s0, TOP_SELECT1, TA_TEXTURE, TA_DIFFUSE,
              TOP_DOT3, TA_TEXTURE, TA_DIFFUSE);
     CHECK(fixed2(&s0, &s1, 1, 0, tokens) == 0ul);
+    /* Except as the colour op's twin, on the same arguments: one dp3 into
+     * all four channels, GL's DOT3_RGBA (docs\decisions\
+     * 2026-12-11-doom3-step2-shader-draw-design.md, decision 5). The
+     * first case's 0.5 lands in alpha too. Different arguments are still
+     * refused. */
+    ff_stage(&s0, TOP_DOT3, TA_TEXTURE, TA_DIFFUSE,
+             TOP_DOT3, TA_TEXTURE, TA_DIFFUSE);
+    CHECK(ff_run(&s0, &s1, 1, 0, out) && ff_is(out, 0.5f, 0.5f, 0.5f, 0.5f));
+    ff_stage(&s0, TOP_DOT3, TA_TEXTURE, TA_DIFFUSE,
+             TOP_DOT3, TA_TEXTURE, TA_TFACTOR);
+    CHECK(fixed2(&s0, &s1, 1, 0, tokens) == 0ul);
 
     /* Environment bump: stage 0's matrix (0.5, 0, 0, 0.5) times its texel
      * (0.5, 0.25) moves stage 1's (0, 0.5) to (0.25, 0.625). The matrix

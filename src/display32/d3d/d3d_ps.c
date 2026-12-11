@@ -606,10 +606,23 @@ v9x_u32 v9x_d3d_ps_fixed(const V9X_D3D_STATE_STAGE *stages, v9x_u32 count,
             continue;
         }
         if (!v9x_d3d_psf_check(s->color_op, s->color_arg1, s->color_arg2, i,
-                               0, &samples[i]) ||
-            (s->alpha_op != V9X_D3D_PSF_TOP_DISABLE &&
-             !v9x_d3d_psf_check(s->alpha_op, s->alpha_arg1, s->alpha_arg2,
-                                i, 1, &samples[i]))) {
+                               0, &samples[i])) {
+            return 0ul;
+        }
+        /* DOTPRODUCT3 as the alpha op is drawn only as the colour op's
+         * twin on the same arguments: v9x_d3d_psf_stage writes the two as
+         * one dp3 into all four channels, GL's DOT3_RGBA (docs\decisions\
+         * 2026-12-11-doom3-step2-shader-draw-design.md, decision 5). The
+         * colour's check covers it. */
+        if (s->alpha_op == V9X_D3D_PSF_TOP_DOTPRODUCT3 &&
+            s->color_op == V9X_D3D_PSF_TOP_DOTPRODUCT3 &&
+            s->alpha_arg1 == s->color_arg1 &&
+            s->alpha_arg2 == s->color_arg2) {
+            continue;
+        }
+        if (s->alpha_op != V9X_D3D_PSF_TOP_DISABLE &&
+            !v9x_d3d_psf_check(s->alpha_op, s->alpha_arg1, s->alpha_arg2,
+                               i, 1, &samples[i])) {
             return 0ul;
         }
     }

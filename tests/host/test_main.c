@@ -185,6 +185,8 @@ unsigned int v9x_run_gl_attrib_tests(void);
 unsigned int v9x_run_gl_light_tests(void);
 /* tests\host\test_gl_texgen.c: texture coordinate generation. */
 unsigned int v9x_run_gl_texgen_tests(void);
+/* tests\host\test_gl_combine.c: GL combine to Direct3D stages. */
+unsigned int v9x_run_gl_combine_tests(void);
 /* tests\host\test_gl_dlist.c: display lists, the store and the generated
  * save and replay code. */
 unsigned int v9x_run_gl_dlist_tests(void);
@@ -1692,6 +1694,7 @@ int main(int argc, char **argv)
     failures += v9x_run_gl_attrib_tests();
     failures += v9x_run_gl_light_tests();
     failures += v9x_run_gl_texgen_tests();
+    failures += v9x_run_gl_combine_tests();
     failures += v9x_run_gl_dlist_tests();
     failures += v9x_run_glide_vertex_tests();
     failures += v9x_run_glide_texture_tests();

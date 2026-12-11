@@ -348,6 +348,7 @@ function Get-V9xHostSourceNames {
         'src\opengl\gl_attrib.c',
         'src\opengl\gl_light.c',
         'src\opengl\gl_texgen.c',
+        'src\opengl\gl_combine.c',
         'src\opengl\gl_dlist.c',
         # GLIDE2X.DLL's pure logic (docs\plans\glide-2x-wrapper.md, Phase 1).
         'src\glide\glide_vertex.c',
@@ -500,6 +501,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_gl_attrib.c',
         'tests\host\test_gl_light.c',
         'tests\host\test_gl_texgen.c',
+        'tests\host\test_gl_combine.c',
         'tests\host\test_gl_dlist.c',
         'tests\host\test_glide_vertex.c',
         'tests\host\test_glide_texture.c',
