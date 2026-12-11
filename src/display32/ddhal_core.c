@@ -2161,6 +2161,25 @@ static int v9x_depth_is_blittable(DWORD bits_per_pixel)
            bits_per_pixel == 24ul || bits_per_pixel == 32ul;
 }
 
+/*
+ * The largest fill rectangle handed to an engine: 2048 in each direction,
+ * the ViRGE's limit since the first fill (2026-08-11). The engines were
+ * written behind this cap, and not every fill path checks its own fields,
+ * so it stays on the engine call. It used to sit in v9x_fill_rect_valid
+ * as well, which refused a wider colour fill outright: DDCAPS_BLT turns
+ * that into DDERR_UNSUPPORTED, and a WIDESURFACES surface wider than 2048
+ * could never be filled (the X1300's 2880 at 1920x1080,
+ * docs\issues\2026-12-11-x1300-wide-fill-at-1920x1080.md). The CPU fill
+ * has no such limit.
+ */
+#define V9X_FILL_ENGINE_EXTENT_MAX 2048l
+
+static int v9x_fill_engine_fits(const V9X_DDHAL_BLTDATA *data)
+{
+    return data->rDest[2] <= V9X_FILL_ENGINE_EXTENT_MAX &&
+           data->rDest[3] <= V9X_FILL_ENGINE_EXTENT_MAX;
+}
+
 static int v9x_fill_rect_valid(const V9X_DDHAL_BLTDATA *data,
                                DWORD bytes_per_pixel,
                                DWORD *offset_out)
@@ -2181,7 +2200,6 @@ static int v9x_fill_rect_valid(const V9X_DDHAL_BLTDATA *data,
     surface = data->lpDDDestSurface->lpGbl;
     if (data->rDest[2] > (LONG)surface->wWidth ||
         data->rDest[3] > (LONG)surface->wHeight ||
-        data->rDest[2] > 2048l || data->rDest[3] > 2048l ||
         surface->lPitch <= 0l || ((DWORD)surface->lPitch & 7ul) != 0ul) {
         return 0;
     }
@@ -2745,7 +2763,8 @@ static DWORD v9x_colorfill_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
     wait = (data->dwFlags &
             (V9X_DDBLT_ASYNC | V9X_DDBLT_DONOTWAIT)) == 0ul;
 
-    ops = v9x_engine32();
+    /* Wider or taller than the engines take: the CPU fill below. */
+    ops = v9x_fill_engine_fits(data) ? v9x_engine32() : 0;
     if (ops != 0 && ops->validate_status()) {
         V9X_D3D_BLT_FLIP_RECORD record;
         int sampled = v9x_note_engine_blt_flip_pending(
@@ -2848,7 +2867,10 @@ static DWORD v9x_depthfill_cells(V9X_DDHAL_BLTDATA *data, int *engine_used,
     if (bytes_per_pixel == 0ul) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
     }
-    if (!v9x_fill_rect_valid(data, bytes_per_pixel, &offset) ||
+    /* Refused above the engine's extent, as before the colour fill lost
+     * the cap: a tiled depth buffer has no CPU fill to fall back on. */
+    if (!v9x_fill_engine_fits(data) ||
+        !v9x_fill_rect_valid(data, bytes_per_pixel, &offset) ||
         (DWORD)data->rDest[2] * bytes_per_pixel >
             (DWORD)data->lpDDDestSurface->lpGbl->lPitch) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;

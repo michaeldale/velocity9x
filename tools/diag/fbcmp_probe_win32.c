@@ -351,8 +351,11 @@ static int v9x_fbc_wide(LPDIRECTDRAW dd, DWORD screen_width, DWORD bytes)
     v9x_fbc_zero(&fx, sizeof(fx));
     fx.dwSize = sizeof(fx);
     fx.dwFillColor = fill_z;
-    if (IDirectDrawSurface_Blt(target, 0, 0, 0, DDBLT_COLORFILL | DDBLT_WAIT,
-                               &fx) != DD_OK) {
+    result = IDirectDrawSurface_Blt(target, 0, 0, 0,
+                                    DDBLT_COLORFILL | DDBLT_WAIT, &fx);
+    if (result != DD_OK) {
+        wsprintfA(text, "%08lX", (DWORD)result);
+        v9x_fbc_text("WideBltError", text);
         v9x_fbc_text("WideResult", "FAIL-FILL");
         failed = 1;
         goto done;
@@ -362,8 +365,11 @@ static int v9x_fbc_wide(LPDIRECTDRAW dd, DWORD screen_width, DWORD bytes)
     rect.right = (LONG)wide;
     rect.bottom = V9X_FBC_WIDE_FILL_BOTTOM;
     fx.dwFillColor = fill_c;
-    if (IDirectDrawSurface_Blt(target, &rect, 0, 0,
-                               DDBLT_COLORFILL | DDBLT_WAIT, &fx) != DD_OK) {
+    result = IDirectDrawSurface_Blt(target, &rect, 0, 0,
+                                    DDBLT_COLORFILL | DDBLT_WAIT, &fx);
+    if (result != DD_OK) {
+        wsprintfA(text, "%08lX", (DWORD)result);
+        v9x_fbc_text("WideBltError", text);
         v9x_fbc_text("WideResult", "FAIL-FILL-BAND");
         failed = 1;
         goto done;
@@ -372,8 +378,11 @@ static int v9x_fbc_wide(LPDIRECTDRAW dd, DWORD screen_width, DWORD bytes)
     rect.top = V9X_FBC_WIDE_COPY_TOP;
     rect.right = (LONG)wide;
     rect.bottom = (LONG)V9X_FBC_WIDE_ROWS;
-    if (IDirectDrawSurface_Blt(target, &rect, pattern, &rect, DDBLT_WAIT,
-                               0) != DD_OK) {
+    result = IDirectDrawSurface_Blt(target, &rect, pattern, &rect,
+                                    DDBLT_WAIT, 0);
+    if (result != DD_OK) {
+        wsprintfA(text, "%08lX", (DWORD)result);
+        v9x_fbc_text("WideBltError", text);
         v9x_fbc_text("WideResult", "FAIL-COPY");
         failed = 1;
         goto done;

@@ -45,6 +45,11 @@ build identifier so exact guest-tested binaries remain traceable.
   over DVI, slightly soft over VGA, which they put down to the cable
   ([record](docs/decisions/2026-12-11-route-m-x1300-check3-owner-confirms.md)).
   One card and one monitor so far.
+- **DirectDraw colour fills wider or taller than 2048 pixels work.** They
+  were refused with DDERR_UNSUPPORTED on every card, which a 1920 or
+  wider desktop makes easy to reach with a surface wider than the screen.
+  They are now drawn by the CPU; fills up to 2048 still use the card
+  ([record](docs/decisions/2026-12-11-wide-fill-past-2048.md)).
 - **HD 4600: DirectX 9 with pixel shader 3.0.** The card now takes
   DirectX 9's own driver interface and runs pixel shaders 2.0 and 3.0 on
   its execution units, including flow control, the high constants,
