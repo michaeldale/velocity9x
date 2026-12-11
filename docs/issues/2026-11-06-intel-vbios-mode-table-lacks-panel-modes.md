@@ -161,3 +161,10 @@ up as 1024x576, and the desktop is set through them with every probe
 passing ([record](../decisions/2026-12-12-945gse-panel-slot-patch.md)).
 The second and third points are answered for the panel's own size; a size
 the BIOS lacks waits on the HP 530.
+
+Test build for the HP 530: `velocity9x-1.7.0-1f547c10-intel-gma-945-panel-test.zip`
+(SHA-256 `873114E3...DDBF55F9`), the intel-gma package at `1f547c10`
+with a TESTBUILD.TXT. Posted on the issue
+([comment](https://github.com/michaeldale/velocity9x/issues/49#issuecomment-7639282516)),
+which also asks for the Standard VGA comparison and Verdana's version
+(the Polish letters) and the colour depth (Flying Windows). Not run yet.
