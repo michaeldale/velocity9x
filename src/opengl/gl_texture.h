@@ -64,6 +64,11 @@
 #define V9X_GL_MAX_CUBE_MAP_TEXTURE_SIZE_ARB 0x851Cu
 #define V9X_GL_CUBE_FACES 6u
 
+/* TEXTURE_GEN_S to _Q as capabilities (gl_texgen.h names the same
+ * values for unit 0's). */
+#define V9X_GL_TEXTURE_GEN_S_CAP 0x0C60u
+#define V9X_GL_TEXTURE_GEN_Q_CAP 0x0C63u
+
 /*
  * The largest level 0 edge this implementation accepts, and the eleven
  * levels to 1x1 a 1024 chain has. 1024 since 2026-12-09: VLC 0.8.6 asks
@@ -243,6 +248,9 @@ typedef struct v9x_gl_texunit {
      * ENABLE_BIT does not save it; TEXTURE_BIT's save of the unit does. */
     GLuint bound_cube;
     int cube_enabled;
+    /* Unit 1's TEXTURE_GEN_S to _Q enables, bits 0-3 (unit 0's are the
+     * state's capabilities); the planes are the pipeline's texgen1. */
+    v9x_u32 gen_enabled;
 } V9X_GL_TEXUNIT;
 
 typedef struct v9x_gl_textures {

@@ -2081,6 +2081,84 @@ static void test_tnl_not_captured(void)
 }
 
 /*
+ * Texgen on unit 1 (ARB_multitexture makes texgen per unit; step 1 of
+ * docs\plans\opengl-doom3-arb-path.md): its own planes and enables, set
+ * by the front end, read at Begin. s = x / 100 on unit 1 alone leaves
+ * unit 0's coordinates as given; then a generated q of 2 halves s, since
+ * unit 1 carries s and t divided by q; then unit 1's texture matrix
+ * applies after its texgen. Without the enables nothing is generated.
+ */
+static void test_texgen_unit1(void)
+{
+    V9X_GL_STATE s;
+    V9X_GL_PIPELINE p;
+    GLfloat plane_s[4] = { 0.01f, 0.0f, 0.0f, 0.0f };
+    GLfloat plane_q[4] = { 0.0f, 0.0f, 0.0f, 2.0f };
+    GLfloat mode = (GLfloat)V9X_GL_OBJECT_LINEAR;
+
+    tnl_scene(&s, &p, 1);
+    v9x_gl_pipeline_units(&p, 2ul);
+    v9x_gl_texgen_set(&s, &p.texgen1, V9X_GL_S, V9X_GL_TEXTURE_GEN_MODE,
+                      &mode, v9x_gl_matrix_top(&s.matrices,
+                                               V9X_GL_MODELVIEW));
+    v9x_gl_texgen_set(&s, &p.texgen1, V9X_GL_S, V9X_GL_OBJECT_PLANE,
+                      plane_s, v9x_gl_matrix_top(&s.matrices,
+                                                 V9X_GL_MODELVIEW));
+    v9x_gl_texgen_set(&s, &p.texgen1, V9X_GL_Q, V9X_GL_TEXTURE_GEN_MODE,
+                      &mode, v9x_gl_matrix_top(&s.matrices,
+                                               V9X_GL_MODELVIEW));
+    v9x_gl_texgen_set(&s, &p.texgen1, V9X_GL_Q, V9X_GL_OBJECT_PLANE,
+                      plane_q, v9x_gl_matrix_top(&s.matrices,
+                                                 V9X_GL_MODELVIEW));
+    v9x_gl_prim_texcoord(&p, 0.5f, 0.25f, 0.0f, 1.0f);
+    v9x_gl_prim_texcoord1(&p, 7.0f, 0.75f);
+
+    /* Not enabled: unit 1 as given. */
+    tnl_triangle(&s, &p);
+    PCHECK(sunk_tex1_batches == 1ul);
+    PCHECK(near_value(sunk_tex1[2], 7.0f) && near_value(sunk_tex1[3], 0.75f));
+
+    /* S on unit 1: x / 100 (the second vertex is at x 100). */
+    v9x_gl_pipeline_texgen1(&p, 1ul);
+    sunk_tex1_batches = 0ul;
+    sunk_triangles = 0ul;
+    tnl_triangle(&s, &p);
+    PCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    PCHECK(sunk_tex1_batches == 1ul);
+    PCHECK(near_value(sunk_tex1[0], 0.1f) && near_value(sunk_tex1[1], 0.75f));
+    PCHECK(near_value(sunk_tex1[2], 1.0f) && near_value(sunk_tex1[3], 0.75f));
+    PCHECK(near_value(sunk[1].tu, 0.5f) && near_value(sunk[1].tv, 0.25f));
+    PCHECK(p.tex1[0] == 7.0f && p.tex1[1] == 0.75f);
+
+    /* S and Q: s / 2, t / 2. */
+    v9x_gl_pipeline_texgen1(&p, 9ul);
+    sunk_tex1_batches = 0ul;
+    sunk_triangles = 0ul;
+    tnl_triangle(&s, &p);
+    PCHECK(near_value(sunk_tex1[2], 0.5f) &&
+           near_value(sunk_tex1[3], 0.375f));
+
+    /* Then unit 1's matrix: s scaled by 4 after texgen. */
+    v9x_gl_state_matrix_mode(&s, V9X_GL_TEXTURE);
+    v9x_gl_matrices_texture_unit(&s.matrices, 1u);
+    v9x_gl_state_scale(&s, 4.0f, 1.0f, 1.0f);
+    v9x_gl_matrices_texture_unit(&s.matrices, 0u);
+    v9x_gl_state_matrix_mode(&s, V9X_GL_MODELVIEW);
+    sunk_tex1_batches = 0ul;
+    sunk_triangles = 0ul;
+    tnl_triangle(&s, &p);
+    PCHECK(near_value(sunk_tex1[2], 2.0f) &&
+           near_value(sunk_tex1[3], 0.375f));
+
+    /* One unit: unit 1's texgen is not read. */
+    v9x_gl_pipeline_units(&p, 1ul);
+    sunk_tex1_batches = 0ul;
+    sunk_triangles = 0ul;
+    tnl_triangle(&s, &p);
+    PCHECK(sunk_tex1_batches == 0ul);
+}
+
+/*
  * The texture matrices (2.10.2) transform each unit's coordinates, after
  * texgen. Minecraft's lightmap: unit 1 coordinates 0 to 240 scaled by
  * 1/256 and moved by 8, which without the matrix clamp to the lightmap's
@@ -2479,6 +2557,7 @@ unsigned int v9x_run_gl_prim_tests(void)
     test_tnl_cpu_cull();
     test_tnl_not_captured();
     test_texture_matrix_in_pipeline();
+    test_texgen_unit1();
     test_tnl_lit_and_fogged();
     test_tnl_clipped_and_batches();
     test_tnl_window_matches_cpu();

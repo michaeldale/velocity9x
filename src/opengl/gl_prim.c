@@ -94,6 +94,9 @@ void v9x_gl_pipeline_init(V9X_GL_PIPELINE *pipeline)
     v9x_gl_texgen_init(&pipeline->texgen);
     pipeline->texgen_mask = 0ul;
     pipeline->texgen_normalize = 0;
+    v9x_gl_texgen_init(&pipeline->texgen1);
+    pipeline->texgen1_enabled = 0ul;
+    pipeline->texgen1_mask = 0ul;
     pipeline->shade_model = V9X_GL_SMOOTH;
     pipeline->cull_face = V9X_GL_BACK;
     pipeline->front_face = V9X_GL_CCW;
@@ -202,6 +205,11 @@ void v9x_gl_prim_texcoord(V9X_GL_PIPELINE *pipeline, GLfloat s, GLfloat t,
 void v9x_gl_pipeline_units(V9X_GL_PIPELINE *pipeline, v9x_u32 units)
 {
     pipeline->units = units > 1ul ? 2ul : 1ul;
+}
+
+void v9x_gl_pipeline_texgen1(V9X_GL_PIPELINE *pipeline, v9x_u32 enabled)
+{
+    pipeline->texgen1_enabled = enabled & 0xful;
 }
 
 void v9x_gl_prim_texcoord1(V9X_GL_PIPELINE *pipeline, GLfloat s, GLfloat t)
@@ -689,6 +697,8 @@ void v9x_gl_prim_begin(V9X_GL_STATE *state, V9X_GL_PIPELINE *pipeline,
                                                       : V9X_GL_PRIM_STEP_16;
     pipeline->fog_on = v9x_gl_state_cap(state, V9X_GL_FOG) ? 1 : 0;
     pipeline->texgen_mask = v9x_gl_texgen_enabled(state);
+    pipeline->texgen1_mask =
+        pipeline->units > 1ul ? pipeline->texgen1_enabled : 0ul;
     pipeline->texgen_normalize =
         (v9x_gl_state_cap(state, V9X_GL_NORMALIZE) ||
          v9x_gl_state_cap(state, V9X_GL_RESCALE_NORMAL)) ? 1 : 0;
@@ -1537,18 +1547,14 @@ static void v9x_gl_prim_assemble(V9X_GL_STATE *state,
                                  V9X_GL_PIPELINE *pipeline, v9x_u32 *mark);
 
 /*
- * The texture matrices (2.10.2) on this vertex's coordinates, in place:
- * unit 0's all four, which the emit divides by q; unit 1's s and t, taken
- * as (s, t, 0, 1) and divided by their q here, since unit 1 carries no q.
- * Minecraft's lightmap is the case that needs unit 1's: its coordinates
- * run 0 to 240 and the matrix scales them by 1/256 (issue 29).
+ * The texture matrices (2.10.2) on unit 0's coordinates, in place: all
+ * four, which the emit divides by q. Unit 1's are v9x_gl_prim_unit1's.
  */
 static void v9x_gl_prim_texmat_apply(const V9X_GL_STATE *state,
                                      V9X_GL_PIPELINE *pipeline)
 {
     const GLfloat *m;
     GLfloat in[4];
-    GLfloat q;
     unsigned int row;
 
     if ((pipeline->texmat_mask & 1ul) != 0ul) {
@@ -1561,18 +1567,53 @@ static void v9x_gl_prim_texmat_apply(const V9X_GL_STATE *state,
                                  m[8u + row] * in[2] + m[12u + row] * in[3];
         }
     }
+}
+
+/*
+ * Unit 1's coordinates for this vertex, in place: (s, t, 0, 1) as given,
+ * its texgen (2.10.4, its own planes and enables), then its texture matrix
+ * (2.10.2), then s and t divided by q, since unit 1 carries s and t alone
+ * through the render interface. That divide is per vertex, so a projective
+ * q across a triangle is not perspective-correct; step 2 of docs\plans\
+ * opengl-doom3-arb-path.md carries r and q instead. Minecraft's lightmap
+ * is the matrix case (issue 29): coordinates 0 to 240 scaled by 1/256.
+ */
+static void v9x_gl_prim_unit1(const V9X_GL_STATE *state,
+                              V9X_GL_PIPELINE *pipeline,
+                              const GLfloat *object)
+{
+    const GLfloat *m;
+    GLfloat coords[4];
+    GLfloat in[4];
+    unsigned int row;
+
+    coords[0] = pipeline->tex1[0];
+    coords[1] = pipeline->tex1[1];
+    coords[2] = 0.0f;
+    coords[3] = 1.0f;
+    if (pipeline->texgen1_mask != 0ul) {
+        v9x_gl_texgen_apply(&pipeline->texgen1, pipeline->texgen1_mask,
+                            v9x_gl_matrix_top(&state->matrices,
+                                              V9X_GL_MODELVIEW),
+                            object, pipeline->normal,
+                            pipeline->texgen_normalize, coords);
+    }
     if ((pipeline->texmat_mask & 2ul) != 0ul) {
         m = v9x_gl_matrix_texture(&state->matrices, 1u)->m;
-        in[0] = pipeline->tex1[0];
-        in[1] = pipeline->tex1[1];
-        q = m[3] * in[0] + m[7] * in[1] + m[15];
-        pipeline->tex1[0] = m[0] * in[0] + m[4] * in[1] + m[12];
-        pipeline->tex1[1] = m[1] * in[0] + m[5] * in[1] + m[13];
-        if (q != 1.0f && q != 0.0f) {
-            pipeline->tex1[0] /= q;
-            pipeline->tex1[1] /= q;
+        for (row = 0u; row < 4u; ++row) {
+            in[row] = coords[row];
+        }
+        for (row = 0u; row < 4u; ++row) {
+            coords[row] = m[row] * in[0] + m[4u + row] * in[1] +
+                          m[8u + row] * in[2] + m[12u + row] * in[3];
         }
     }
+    if (coords[3] != 1.0f && coords[3] != 0.0f) {
+        coords[0] /= coords[3];
+        coords[1] /= coords[3];
+    }
+    pipeline->tex1[0] = coords[0];
+    pipeline->tex1[1] = coords[1];
 }
 
 void v9x_gl_prim_vertex(V9X_GL_STATE *state, V9X_GL_PIPELINE *pipeline,
@@ -1595,27 +1636,31 @@ void v9x_gl_prim_vertex(V9X_GL_STATE *state, V9X_GL_PIPELINE *pipeline,
      * the CPU one and the T&L capture, which each read tex - take them,
      * and the current texture coordinates (2.7) are put back after.
      */
-    replaced = pipeline->texgen_mask != 0ul || pipeline->texmat_mask != 0ul;
+    replaced = pipeline->texgen_mask != 0ul || pipeline->texmat_mask != 0ul ||
+               pipeline->texgen1_mask != 0ul;
     if (replaced) {
         for (i = 0u; i < 4u; ++i) {
             current_tex[i] = pipeline->tex[i];
         }
         current_tex1[0] = pipeline->tex1[0];
         current_tex1[1] = pipeline->tex1[1];
-    }
-    if (pipeline->texgen_mask != 0ul) {
         object[0] = x;
         object[1] = y;
         object[2] = z;
         object[3] = w;
+    }
+    if (pipeline->texgen_mask != 0ul) {
         v9x_gl_texgen_apply(&pipeline->texgen, pipeline->texgen_mask,
                             v9x_gl_matrix_top(&state->matrices,
                                               V9X_GL_MODELVIEW),
                             object, pipeline->normal,
                             pipeline->texgen_normalize, pipeline->tex);
     }
-    if (pipeline->texmat_mask != 0ul) {
+    if ((pipeline->texmat_mask & 1ul) != 0ul) {
         v9x_gl_prim_texmat_apply(state, pipeline);
+    }
+    if (pipeline->texgen1_mask != 0ul || (pipeline->texmat_mask & 2ul) != 0ul) {
+        v9x_gl_prim_unit1(state, pipeline, object);
     }
     /*
      * The last three vertices and this one live in a four-slot ring

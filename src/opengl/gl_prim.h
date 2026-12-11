@@ -322,6 +322,15 @@ typedef struct v9x_gl_pipeline {
     V9X_GL_TEXGEN texgen;
     v9x_u32 texgen_mask;
     int texgen_normalize;
+    /* Unit 1's texgen (ARB_multitexture makes texgen per unit; docs\plans\
+     * opengl-doom3-arb-path.md step 1): its planes, set by glTexGen with
+     * unit 1 selected; its enables, S to Q as bits 0-3, which the front
+     * end keeps with unit 1's other enables and hands over before Begin
+     * (v9x_gl_pipeline_texgen1); and texgen1_mask, those enables as read
+     * at Begin on a two-unit draw. */
+    V9X_GL_TEXGEN texgen1;
+    v9x_u32 texgen1_enabled;
+    v9x_u32 texgen1_mask;
     /* The texture matrices (2.10.2), read at Begin as texgen_mask is: bit
      * k set when unit k's is not the identity. A vertex's coordinates go
      * through it after texgen; tex and tex1 keep the current values. */
@@ -436,6 +445,8 @@ v9x_u32 v9x_gl_prim_tnl_screen(const V9X_R3D_TNL_CONSTANTS *constants,
 /* 1 or 2: whether the next primitives carry unit 1's coordinate. Outside
  * Begin/End only; the batch is empty then (glEnd flushes it). */
 void v9x_gl_pipeline_units(V9X_GL_PIPELINE *pipeline, v9x_u32 units);
+/* Unit 1's texgen enables (S to Q as bits 0-3), outside Begin/End. */
+void v9x_gl_pipeline_texgen1(V9X_GL_PIPELINE *pipeline, v9x_u32 enabled);
 
 /* Current attributes. Legal inside and outside Begin/End. */
 void v9x_gl_prim_color(V9X_GL_PIPELINE *pipeline, GLfloat r, GLfloat g,

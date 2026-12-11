@@ -3445,6 +3445,8 @@ static void v9x_gl_begin_units(V9X_GL_CONTEXT *context)
                               context->textures.units[1].enabled &&
                                       v9x_gl_two_units()
                                   ? 2ul : 1ul);
+        v9x_gl_pipeline_texgen1(&context->pipeline,
+                                context->textures.units[1].gen_enabled);
     }
 }
 
@@ -5363,6 +5365,14 @@ static void V9X_GL_API v9x_gl_get_materialiv(GLenum face, GLenum pname,
 
 /* ---- Texture coordinate generation (2.10.4), gl_texgen.c ------------- */
 
+/* The selected unit's planes: unit 0's, or unit 1's under
+ * ARB_multitexture (docs\plans\opengl-doom3-arb-path.md step 1). */
+static V9X_GL_TEXGEN *v9x_gl_context_texgen(V9X_GL_CONTEXT *context)
+{
+    return context->textures.active == 1ul ? &context->pipeline.texgen1
+                                           : &context->pipeline.texgen;
+}
+
 /* Every glTexGen form as floats. The scalar forms name the mode only: a
  * plane given through one is INVALID_ENUM (2.10.4), and is not read past
  * the one value. */
@@ -5378,7 +5388,7 @@ static void v9x_gl_texgen_call(GLenum coord, GLenum pname,
         v9x_gl_state_error(&context->state, V9X_GL_INVALID_ENUM);
         return;
     }
-    v9x_gl_texgen_set(&context->state, &context->pipeline.texgen, coord,
+    v9x_gl_texgen_set(&context->state, v9x_gl_context_texgen(context), coord,
                       pname, params,
                       v9x_gl_matrix_top(&context->state.matrices,
                                         V9X_GL_MODELVIEW));
@@ -5459,7 +5469,7 @@ static unsigned int v9x_gl_get_texgen(GLenum coord, GLenum pname,
     if (context == 0) {
         return 0u;
     }
-    return v9x_gl_texgen_get(&context->state, &context->pipeline.texgen,
+    return v9x_gl_texgen_get(&context->state, v9x_gl_context_texgen(context),
                              coord, pname, values);
 }
 

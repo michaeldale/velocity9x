@@ -94,6 +94,7 @@ void v9x_gl_textures_init(V9X_GL_TEXTURES *textures, V9X_GL_ALLOC_FN alloc,
         v9x_gl_combine_defaults(&textures->units[unit].combine);
         textures->units[unit].bound_cube = 0u;
         textures->units[unit].cube_enabled = 0;
+        textures->units[unit].gen_enabled = 0ul;
     }
     textures->active = 0ul;
     textures->unpack_alignment = 4;
@@ -940,7 +941,20 @@ int v9x_gl_tex_enable_selected(V9X_GL_TEXTURES *textures, GLenum cap,
         V9X_GL_TEX_SELECTED(textures).cube_enabled = enable ? 1 : 0;
         return 1;
     }
-    if (cap != V9X_GL_TEXTURE_2D || textures->active == 0ul) {
+    if (textures->active == 0ul) {
+        return 0;
+    }
+    if (cap >= V9X_GL_TEXTURE_GEN_S_CAP && cap <= V9X_GL_TEXTURE_GEN_Q_CAP) {
+        v9x_u32 bit = 1ul << (cap - V9X_GL_TEXTURE_GEN_S_CAP);
+
+        if (enable) {
+            V9X_GL_TEX_SELECTED(textures).gen_enabled |= bit;
+        } else {
+            V9X_GL_TEX_SELECTED(textures).gen_enabled &= ~bit;
+        }
+        return 1;
+    }
+    if (cap != V9X_GL_TEXTURE_2D) {
         return 0;
     }
     V9X_GL_TEX_SELECTED(textures).enabled = enable ? 1 : 0;
@@ -954,7 +968,16 @@ int v9x_gl_tex_is_enabled_selected(const V9X_GL_TEXTURES *textures,
         *enabled = V9X_GL_TEX_SELECTED(textures).cube_enabled ? 1 : 0;
         return 1;
     }
-    if (cap != V9X_GL_TEXTURE_2D || textures->active == 0ul) {
+    if (textures->active == 0ul) {
+        return 0;
+    }
+    if (cap >= V9X_GL_TEXTURE_GEN_S_CAP && cap <= V9X_GL_TEXTURE_GEN_Q_CAP) {
+        *enabled = (V9X_GL_TEX_SELECTED(textures).gen_enabled &
+                    (1ul << (cap - V9X_GL_TEXTURE_GEN_S_CAP))) != 0ul ? 1
+                                                                       : 0;
+        return 1;
+    }
+    if (cap != V9X_GL_TEXTURE_2D) {
         return 0;
     }
     *enabled = V9X_GL_TEX_SELECTED(textures).enabled ? 1 : 0;

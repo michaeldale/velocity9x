@@ -1928,6 +1928,19 @@ static void test_cube_maps(void)
     TCHECK(t.default_cube_object.levels[0].width == 2ul);
     TCHECK(t.default_object.levels[0].texels == 0);
 
+    /* Texgen enables: unit 0's are the state's capabilities (left to the
+     * state), unit 1's are its own, S to Q as bits 0-3. */
+    TCHECK(v9x_gl_tex_enable_selected(&t, 0x0C60u, 1) == 0);
+    v9x_gl_tex_active(&s, &t, V9X_GL_TEXTURE1_ARB);
+    TCHECK(v9x_gl_tex_enable_selected(&t, 0x0C60u, 1) == 1);
+    TCHECK(v9x_gl_tex_enable_selected(&t, 0x0C63u, 1) == 1);
+    TCHECK(t.units[1].gen_enabled == 9ul);
+    TCHECK(v9x_gl_tex_is_enabled_selected(&t, 0x0C63u, &enabled) == 1 &&
+           enabled);
+    TCHECK(v9x_gl_tex_enable_selected(&t, 0x0C60u, 0) == 1);
+    TCHECK(t.units[1].gen_enabled == 8ul && t.units[0].gen_enabled == 0ul);
+    v9x_gl_tex_active(&s, &t, V9X_GL_TEXTURE0_ARB);
+
     /* The enable is the unit's, on unit 0 as on unit 1. */
     TCHECK(v9x_gl_tex_enable_selected(&t, V9X_GL_TEXTURE_CUBE_MAP_ARB, 1) ==
            1);

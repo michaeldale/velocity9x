@@ -21,10 +21,13 @@ then stops on combine, cube map and dot3. Next: steps 1, 2 and 4.
 trial merge conflicted in nine files and would have wired two texgen
 implementations: combine and dot3 state per unit (`1369f8b1`) and cube
 map objects (`21c18aac`), both host-tested, neither drawn nor
-advertised. Left of step 1: texgen per unit (main's `gl_texgen.c` is
-unit 0 only; Doom 3's ARB path generates on both units) and unit 1's r
-and q. The branch's own texgen (`V9X_GL_TEXXFORM`) is not to be taken;
-extend main's instead.
+advertised. Texgen per unit followed the same day: unit 1 has its own
+planes (`V9X_GL_PIPELINE.texgen1`) and enables, generated, put through
+its texture matrix and divided by q per vertex. Left of step 1: unit
+1's r and q, which need the render interface to carry them, so they
+move into step 2's draw (a per-vertex divide is not perspective-correct
+for Doom 3's projected light). The branch's own texgen
+(`V9X_GL_TEXXFORM`) was not taken.
 
 Step 1 has a first cut on the unmerged branch
 `worktree-doom3-pixel-format` (`b93dde50`, 2026-11-16: combine, texgen
