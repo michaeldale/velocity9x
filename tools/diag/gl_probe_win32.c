@@ -1354,6 +1354,124 @@ static void v9x_glp_stencil(GLint width, GLint height)
     v9x_glp_text("StencilResult", failures == 0ul ? "PASS" : "FAIL");
 }
 
+/*
+ * The shader draw from OpenGL (slice 4c of docs\plans\
+ * opengl-doom3-arb-path.md), with the state set directly: the extensions
+ * are not advertised yet, so no application would. A 4x4 cube map, each
+ * face one colour: +X (255, 128, 128), -Z blue; nearest, clamped, unit 0,
+ * TEXTURE_2D off.
+ *   Cube: MODULATE by white, the left half at (1, 0, 0) reads the +X
+ *     colour, the right half at (0, 0, -1) blue (CubeLeft / Right);
+ *   Dot3: COMBINE DOT3_RGBA of the texel and the primary colour (1, 0.5,
+ *     0.5) over the whole window: (1, 0, 0) . (1, 0, 0) in every channel,
+ *     white on the left (Dot3Left).
+ * ShaderResult sums the checks; ShaderScene=SKIPPED where the ICD has no
+ * cube target (an older ICD answers glBindTexture with INVALID_ENUM).
+ */
+#define V9X_GLP_CUBE_MAP       0x8513u
+#define V9X_GLP_CUBE_POSITIVE_X 0x8515u
+#define V9X_GLP_COMBINE        0x8570u
+#define V9X_GLP_COMBINE_RGB    0x8571u
+#define V9X_GLP_SOURCE0_RGB    0x8580u
+#define V9X_GLP_SOURCE1_RGB    0x8581u
+#define V9X_GLP_PRIMARY_COLOR  0x8577u
+#define V9X_GLP_DOT3_RGBA      0x86AFu
+
+static void v9x_glp_shader(GLint width, GLint height)
+{
+    static GLubyte face[6][4u * 4u * 3u];
+    static const GLubyte colours[6][3] = {
+        { 255u, 128u, 128u }, { 0u, 255u, 0u }, { 255u, 255u, 0u },
+        { 255u, 0u, 255u }, { 255u, 255u, 255u }, { 0u, 0u, 255u }
+    };
+    GLuint name = 0u;
+    DWORD rgb;
+    DWORD failures = 0ul;
+    unsigned int f;
+    unsigned int i;
+
+    while (glGetError() != GL_NO_ERROR) {
+    }
+    glGenTextures(1, &name);
+    glBindTexture(V9X_GLP_CUBE_MAP, name);
+    if (glGetError() != GL_NO_ERROR) {
+        v9x_glp_text("ShaderScene", "SKIPPED");
+        return;
+    }
+    for (f = 0u; f < 6u; ++f) {
+        for (i = 0u; i < 16u; ++i) {
+            face[f][i * 3u] = colours[f][0];
+            face[f][i * 3u + 1u] = colours[f][1];
+            face[f][i * 3u + 2u] = colours[f][2];
+        }
+        glTexImage2D(V9X_GLP_CUBE_POSITIVE_X + f, 0, GL_RGB, 4, 4, 0, GL_RGB,
+                     GL_UNSIGNED_BYTE, face[f]);
+    }
+    glTexParameteri(V9X_GLP_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(V9X_GLP_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(V9X_GLP_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP);
+    glTexParameteri(V9X_GLP_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP);
+    v9x_glp_hex("ErrorAfterCubeSetup", (DWORD)glGetError());
+
+    glViewport(0, 0, width, height);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0.0, (GLdouble)width, 0.0, (GLdouble)height, -1.0, 1.0);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glDisable(GL_BLEND);
+    glDisable(GL_ALPHA_TEST);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_TEXTURE_2D);
+    glEnable(V9X_GLP_CUBE_MAP);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+    glColor3f(1.0f, 1.0f, 1.0f);
+    glBegin(GL_QUADS);
+    glTexCoord3f(1.0f, 0.0f, 0.0f);
+    glVertex2f(0.0f, 0.0f);
+    glVertex2f((GLfloat)(width / 2), 0.0f);
+    glVertex2f((GLfloat)(width / 2), (GLfloat)height);
+    glVertex2f(0.0f, (GLfloat)height);
+    glTexCoord3f(0.0f, 0.0f, -1.0f);
+    glVertex2f((GLfloat)(width / 2), 0.0f);
+    glVertex2f((GLfloat)width, 0.0f);
+    glVertex2f((GLfloat)width, (GLfloat)height);
+    glVertex2f((GLfloat)(width / 2), (GLfloat)height);
+    glEnd();
+    glFinish();
+    rgb = v9x_glp_read(width / 4, height / 2);
+    v9x_glp_hex("CubeLeft", rgb);
+    failures += v9x_glp_near(rgb, 255ul, 128ul, 128ul) ? 0ul : 1ul;
+    rgb = v9x_glp_read(width * 3 / 4, height / 2);
+    v9x_glp_hex("CubeRight", rgb);
+    failures += v9x_glp_near(rgb, 0ul, 0ul, 255ul) ? 0ul : 1ul;
+
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, V9X_GLP_COMBINE);
+    glTexEnvi(GL_TEXTURE_ENV, V9X_GLP_COMBINE_RGB, V9X_GLP_DOT3_RGBA);
+    glTexEnvi(GL_TEXTURE_ENV, V9X_GLP_SOURCE0_RGB, GL_TEXTURE);
+    glTexEnvi(GL_TEXTURE_ENV, V9X_GLP_SOURCE1_RGB, V9X_GLP_PRIMARY_COLOR);
+    glColor3f(1.0f, 0.5f, 0.5f);
+    glBegin(GL_QUADS);
+    glTexCoord3f(1.0f, 0.0f, 0.0f);
+    glVertex2f(0.0f, 0.0f);
+    glVertex2f((GLfloat)width, 0.0f);
+    glVertex2f((GLfloat)width, (GLfloat)height);
+    glVertex2f(0.0f, (GLfloat)height);
+    glEnd();
+    glFinish();
+    rgb = v9x_glp_read(width / 4, height / 2);
+    v9x_glp_hex("Dot3Left", rgb);
+    failures += v9x_glp_near(rgb, 255ul, 255ul, 255ul) ? 0ul : 1ul;
+
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+    glDisable(V9X_GLP_CUBE_MAP);
+    glDeleteTextures(1, &name);
+    v9x_glp_hex("ErrorAfterShader", (DWORD)glGetError());
+    v9x_glp_text("ShaderResult", failures == 0ul ? "PASS" : "FAIL");
+}
+
 /* One pixel's alpha through glReadPixels(GL_ALPHA). */
 static DWORD v9x_glp_read_alpha(GLint x, GLint y)
 {
@@ -4539,6 +4657,8 @@ void __stdcall V9xGlProbeEntry(void)
                             client.bottom - client.top);
             v9x_glp_alpha(client.right - client.left,
                           client.bottom - client.top);
+            v9x_glp_shader(client.right - client.left,
+                           client.bottom - client.top);
             v9x_glp_cva(client.right - client.left,
                         client.bottom - client.top);
             v9x_glp_fog(client.right - client.left,

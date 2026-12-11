@@ -2211,6 +2211,18 @@ static void test_wide_coordinates(void)
     PCHECK(at_edge > 0u && at_right > 0u);
     /* The current coordinate keeps r and q (2.7). */
     PCHECK(p.tex1[2] == 1.0f && p.tex1[3] == 2.0f);
+
+    /* A one-unit triangle T&L would capture is not captured with the
+     * wide array on: it goes to the screen sink, where the shader draw is
+     * made (V9XGLP's cube scene drew untextured until this, the 4570,
+     * 2026-12-11). */
+    tnl_scene(&s, &p, 1);
+    v9x_gl_pipeline_wide(&p, 1);
+    tnl_triangle(&s, &p);
+    PCHECK(tnl_sunk_batches == 0ul && sunk_triangles == 1ul);
+    v9x_gl_pipeline_wide(&p, 0);
+    tnl_triangle(&s, &p);
+    PCHECK(tnl_sunk_batches == 1ul);
 }
 
 /*

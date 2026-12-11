@@ -760,8 +760,11 @@ void v9x_gl_prim_begin(V9X_GL_STATE *state, V9X_GL_PIPELINE *pipeline,
      * their normals. A FRONT_AND_BACK cull draws nothing either way and is
      * left alone. The kernel takes s and t as given, so a texture matrix
      * on unit 0 keeps the primitive on the CPU path. */
+    /* Not under the shader draw (wide_on): the captured vertex carries s
+     * and t alone, and the T&L sink is not where that draw is made. */
     pipeline->tnl_capture =
-        pipeline->tnl_allowed && mode >= V9X_GL_TRIANGLES &&
+        pipeline->tnl_allowed && !pipeline->wide_on &&
+        mode >= V9X_GL_TRIANGLES &&
         !pipeline->offset_on && (pipeline->texmat_mask & 1ul) == 0ul &&
         pipeline->shade_model == V9X_GL_SMOOTH && pipeline->units <= 1ul &&
         pipeline->tex[3] == 1.0f &&

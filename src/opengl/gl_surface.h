@@ -100,6 +100,18 @@ void *v9x_gl_hwtex_create(v9x_u32 width, v9x_u32 height, v9x_u32 levels,
 int v9x_gl_hwtex_upload(void *surface, v9x_u32 levels,
                         const V9X_R3D_ABI_LEVEL *source, int to_1555);
 /*
+ * A cube map copy through IDirectDraw7 (slice 4b of docs\plans\
+ * opengl-doom3-arb-path.md): six faces of `edge`, `levels` each, in a
+ * 16-bit layout v9x_gl_hwtex_pixel_format takes; null when DirectDraw 7
+ * or the HAL refuses it (logged). v9x_gl_hwtex_upload_cube fills every
+ * face whole: `faces` holds face f's level i at f * levels + i, faces in
+ * +X, -X, +Y, -Y, +Z, -Z order, each level's layout the copy's own (no
+ * conversion). Release and lost checks are the 2D copy's functions.
+ */
+void *v9x_gl_hwtex_create_cube(v9x_u32 edge, v9x_u32 levels, v9x_u32 format);
+int v9x_gl_hwtex_upload_cube(void *surface, v9x_u32 levels,
+                             const V9X_R3D_ABI_LEVEL *faces);
+/*
  * The same for a copy already filled, refilling only `rects[level]` of each
  * level and not locking a level whose rectangle is empty. Each rectangle is
  * inside its level. Zero when a level it needs cannot be locked.

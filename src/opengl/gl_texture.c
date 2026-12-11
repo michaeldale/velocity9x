@@ -90,6 +90,7 @@ void v9x_gl_textures_init(V9X_GL_TEXTURES *textures, V9X_GL_ALLOC_FN alloc,
             textures->units[unit].env_color[i] = 0.0f;
         }
         textures->units[unit].env_color_packed = 0ul;
+        textures->units[unit].env_color_argb = 0ul;
         textures->units[unit].enabled = 0;
         v9x_gl_combine_defaults(&textures->units[unit].combine);
         textures->units[unit].bound_cube = 0u;
@@ -622,6 +623,8 @@ void v9x_gl_tex_env(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
             (v9x_gl_tex_byte(unit->env_color[0]) << 16) |
             (v9x_gl_tex_byte(unit->env_color[1]) << 8) |
             v9x_gl_tex_byte(unit->env_color[2]);
+        unit->env_color_argb = unit->env_color_packed |
+                               (v9x_gl_tex_byte(unit->env_color[3]) << 24);
         return;
     }
     v9x_gl_state_error(state, V9X_GL_INVALID_ENUM);

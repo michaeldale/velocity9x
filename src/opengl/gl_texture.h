@@ -240,6 +240,9 @@ typedef struct v9x_gl_texunit {
     /* env_color as the interface's 0x00RRGGBB, packed when it is set
      * rather than at every describe (2026-10-01). */
     v9x_u32 env_color_packed;
+    /* The same with its alpha, 0xAARRGGBB: the shader draw's texture
+     * factor, which COMBINE's CONSTANT reads (gl_combine.c). */
+    v9x_u32 env_color_argb;
     int enabled;
     /* Part of the unit, so TEXTURE_BIT's save of the unit keeps it. */
     V9X_GL_COMBINE combine;

@@ -42,6 +42,7 @@
 #include "gl_surface.h"
 #include "gl_prim.h"
 #include "gl_texture.h"
+#include "gl_combine.h"
 #include "gl_get.h"
 #include "gl_pixels.h"
 #include "gl_varray.h"
@@ -1790,6 +1791,9 @@ typedef struct v9x_gl_hwtex {
      * is not one: its padding follows the address mode it was built for. */
     int squared;
     int clamp;
+    /* A cube map copy (v9x_gl_hwtex_create_cube, slice 4b of docs\plans\
+     * opengl-doom3-arb-path.md): six faces of width, levels each. */
+    int cube;
 } V9X_GL_HWTEX;
 
 #define V9X_GL_HWTEX_MAX      2048u
@@ -1857,8 +1861,10 @@ static int v9x_gl_hwtex_make(V9X_GL_HWTEX *hw)
     for (evicted = 0u; ; ++evicted) {
         V9X_GL_HWTEX *victim;
 
-        hw->surface = v9x_gl_hwtex_create(hw->width, hw->height, hw->levels,
-                                          hw->format);
+        hw->surface = hw->cube
+            ? v9x_gl_hwtex_create_cube(hw->width, hw->levels, hw->format)
+            : v9x_gl_hwtex_create(hw->width, hw->height, hw->levels,
+                                  hw->format);
         ++v9x_gl_hw_creates;
         if (hw->surface != 0) {
             hw->filled = 0;
@@ -1963,6 +1969,136 @@ static v9x_u16 *v9x_gl_hwtex_square(const V9X_R3D_ABI_TEXTURE *texture,
  * the draw's s and t must be multiplied by, 1 unless the copy is squared.
  * Runs under the ICD's critical section.
  */
+/*
+ * A complete cube object as the render interface's hardware texture, for
+ * the shader draw (slice 4b of docs\plans\opengl-doom3-arb-path.md): its
+ * copy made through IDirectDraw7 and refilled whole when the object's
+ * revision moves. Only what needs nothing done to it: faces inside the
+ * engine's size limits, in a layout it samples as stored, no squaring or
+ * conversion. 1 with `out` filled; 0 counted as a 2D copy's refusal is.
+ */
+static int v9x_gl_hw_cube(V9X_GL_TEXOBJ *object, V9X_R3D_ABI_TEXTURE *out)
+{
+    static V9X_R3D_ABI_LEVEL faces[6u * V9X_GL_TEXTURE_LEVELS];
+    const V9X_R3D_ABI_DESCRIBE *description = v9x_gl_device_description();
+    V9X_GL_HWTEX *hw;
+    v9x_u32 levels;
+    v9x_u32 edge;
+    v9x_u32 face;
+    v9x_u32 level;
+
+    levels = object != 0 ? v9x_gl_tex_cube_complete(object) : 0ul;
+    if (levels == 0ul || description == 0 ||
+        description->hw_texture_size_max == 0ul) {
+        return v9x_gl_hw_no(V9X_GL_HWNO_NOT_CPU);
+    }
+    edge = object->levels[0].width;
+    if (edge > description->hw_texture_size_max ||
+        edge < description->hw_texture_size_min) {
+        return v9x_gl_hw_no(V9X_GL_HWNO_TOO_BIG);
+    }
+    if ((description->texture_formats & (1ul << object->storage_format)) ==
+        0ul) {
+        return v9x_gl_hw_no(V9X_GL_HWNO_FORMAT);
+    }
+    hw = (V9X_GL_HWTEX *)object->hw;
+    if (hw != 0 && (!hw->cube || hw->width != edge || hw->levels != levels ||
+                    hw->format != object->storage_format)) {
+        v9x_gl_hwtex_free(hw);
+        object->hw = 0;
+        hw = 0;
+    }
+    if (hw == 0) {
+        if (v9x_gl_hwtex_count >= V9X_GL_HWTEX_MAX) {
+            return v9x_gl_hw_no(V9X_GL_HWNO_TABLE_FULL);
+        }
+        hw = (V9X_GL_HWTEX *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
+                                       sizeof(V9X_GL_HWTEX));
+        if (hw == 0) {
+            return v9x_gl_hw_no(V9X_GL_HWNO_NO_RECORD);
+        }
+        hw->width = edge;
+        hw->height = edge;
+        hw->levels = levels;
+        hw->format = object->storage_format;
+        hw->cube = 1;
+        hw->slot = v9x_gl_hwtex_count;
+        v9x_gl_hwtex_live[v9x_gl_hwtex_count++] = hw;
+        object->hw = hw;
+    }
+    ++v9x_gl_hwtex_clock;
+    if (hw->unusable) {
+        return v9x_gl_hw_no(V9X_GL_HWNO_UNUSABLE);
+    }
+    if (hw->surface != 0 && v9x_gl_hwtex_lost(hw->surface)) {
+        v9x_gl_hwtex_release(hw->surface);
+        hw->surface = 0;
+        hw->filled = 0;
+        hw->retry_at = 0ul;
+        ++v9x_gl_hw_lost;
+    }
+    if (hw->surface == 0) {
+        if (v9x_gl_hwtex_clock < hw->retry_at) {
+            return v9x_gl_hw_no(V9X_GL_HWNO_BACKOFF);
+        }
+        if (!v9x_gl_hwtex_make(hw)) {
+            return v9x_gl_hw_no(V9X_GL_HWNO_MAKE_FAILED);
+        }
+    }
+    hw->last_used = v9x_gl_hwtex_clock;
+    if (!hw->filled || hw->revision != object->revision) {
+        for (face = 0ul; face < 6ul; ++face) {
+            for (level = 0ul; level < levels; ++level) {
+                const V9X_GL_TEXLEVEL *image =
+                    v9x_gl_tex_face_level(object, face, level);
+                V9X_R3D_ABI_LEVEL *to = &faces[face * levels + level];
+
+                to->pixels = image->texels;
+                to->width = image->width;
+                to->height = image->height;
+                to->pitch = image->width * 2ul;
+                to->bytes = image->width * image->height * 2ul;
+            }
+        }
+        if (!v9x_gl_hwtex_upload_cube(hw->surface, levels, faces)) {
+            hw->unusable = 1;
+            return v9x_gl_hw_no(V9X_GL_HWNO_UPLOAD);
+        }
+        hw->filled = 1;
+        hw->revision = object->revision;
+    }
+
+    for (level = 0ul; level < sizeof(*out); ++level) {
+        ((BYTE *)out)[level] = 0u;
+    }
+    out->storage = V9X_R3D_ABI_TEXTURE_HW;
+    out->format = hw->format;
+    out->surface.surface = hw->surface;
+    /* A hardware texture's chain is its surface's attachments, so no level
+     * count; and some combine, which the shader draw's stages replace but
+     * the validator still reads (v9x_r3d_validate_texture). */
+    out->color_op = V9X_R3D_ABI_COLOROP_MODULATE;
+    out->alpha_op = V9X_R3D_ABI_ALPHAOP_MODULATE;
+    out->mag_filter = object->mag_filter == V9X_GL_LINEAR
+        ? V9X_R3D_ABI_FILTER_LINEAR : V9X_R3D_ABI_FILTER_NEAREST;
+    out->min_filter = (object->min_filter == V9X_GL_LINEAR ||
+                       object->min_filter == V9X_GL_LINEAR_MIPMAP_NEAREST ||
+                       object->min_filter == V9X_GL_LINEAR_MIPMAP_LINEAR)
+        ? V9X_R3D_ABI_FILTER_LINEAR : V9X_R3D_ABI_FILTER_NEAREST;
+    if (levels == 1ul || object->min_filter == V9X_GL_NEAREST ||
+        object->min_filter == V9X_GL_LINEAR) {
+        out->mip = V9X_R3D_ABI_MIP_NONE;
+    } else if (object->min_filter == V9X_GL_NEAREST_MIPMAP_NEAREST ||
+               object->min_filter == V9X_GL_LINEAR_MIPMAP_NEAREST) {
+        out->mip = V9X_R3D_ABI_MIP_POINT;
+    } else {
+        out->mip = V9X_R3D_ABI_MIP_LINEAR;
+    }
+    out->address = object->wrap_s == V9X_GL_CLAMP
+        ? V9X_R3D_ABI_ADDRESS_CLAMP : V9X_R3D_ABI_ADDRESS_WRAP;
+    return 1;
+}
+
 static int v9x_gl_hw_texture(V9X_GL_CONTEXT *context, GLuint name,
                              int alpha_used, V9X_R3D_ABI_TEXTURE *texture,
                              float *scale_s, float *scale_t)
@@ -2359,6 +2495,12 @@ static DWORD v9x_gl_tnl_failed;
 static DWORD v9x_gl_stencil_batches;
 static DWORD v9x_gl_stencil_masked;
 static DWORD v9x_gl_stencil_failed;
+/* The shader draw's batches (v9x_gl_draw_shader_batch): drawn, their
+ * triangles, and those that fell back, unmapped or declined. */
+static DWORD v9x_gl_shader_batches;
+static DWORD v9x_gl_shader_triangles;
+static DWORD v9x_gl_shader_unmapped;
+static DWORD v9x_gl_shader_declined;
 
 static void v9x_gl_path_note(unsigned int path, v9x_u32 triangles)
 {
@@ -2516,6 +2658,11 @@ static void v9x_gl_path_log(void)
     wsprintfA(text, "stencil batches=%lu colour-masked=%lu failed=%lu",
               v9x_gl_stencil_batches, v9x_gl_stencil_masked,
               v9x_gl_stencil_failed);
+    v9x_gl_log(text);
+    wsprintfA(text, "shader batches=%lu triangles=%lu unmapped=%lu "
+              "declined=%lu", v9x_gl_shader_batches,
+              v9x_gl_shader_triangles, v9x_gl_shader_unmapped,
+              v9x_gl_shader_declined);
     v9x_gl_log(text);
 }
 
@@ -2927,6 +3074,255 @@ static void v9x_gl_pending_flush(V9X_GL_CONTEXT *context)
 }
 
 /*
+ * The render interface's shader draw (slice 4c of docs\plans\
+ * opengl-doom3-arb-path.md, render ABI 11): a batch whose units combine
+ * (ARB_texture_env_combine) or sample a cube map is drawn as Direct3D
+ * stages the HAL makes a pixel shader of, with both units' s t r q from
+ * the pipeline's batch_wide. Batches drawn so, triangles, and batches
+ * that fell back to the ordinary draw: unmapped (an environment
+ * gl_combine.c does not map, or two different CONSTANTs), declined (no
+ * hardware copy, a squared copy, or the HAL said UNSUPPORTED); the
+ * counters are declared with the other batch counters.
+ */
+
+/* Whether unit `u` draws: a 2D texture enabled (unit 0's by the state's
+ * capability) or a cube map enabled. */
+static int v9x_gl_shader_unit_on(const V9X_GL_CONTEXT *context, v9x_u32 u)
+{
+    const V9X_GL_TEXUNIT *unit = &context->textures.units[u];
+
+    if (unit->cube_enabled) {
+        return 1;
+    }
+    return u == 0ul ? v9x_gl_state_cap(&context->state, V9X_GL_TEXTURE_2D)
+                    : unit->enabled;
+}
+
+/* The shader draw is wanted: the engine has it, and an enabled unit
+ * combines or samples a cube. */
+static int v9x_gl_shader_wanted(const V9X_GL_CONTEXT *context)
+{
+    const V9X_R3D_ABI_DESCRIBE *description = v9x_gl_device_description();
+    v9x_u32 u;
+
+    if (description == 0 || description->shader_stages == 0ul) {
+        return 0;
+    }
+    for (u = 0ul; u < V9X_GL_TEXTURE_UNITS; ++u) {
+        const V9X_GL_TEXUNIT *unit = &context->textures.units[u];
+
+        if (v9x_gl_shader_unit_on(context, u) &&
+            (unit->cube_enabled || unit->env_mode == V9X_GL_COMBINE_ARB)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Whether a stage reads the texture factor. */
+static int v9x_gl_shader_reads_factor(const V9X_GL_STAGE *stage)
+{
+    return stage->color_arg1 == V9X_GL_D3DTA_TFACTOR ||
+           stage->color_arg2 == V9X_GL_D3DTA_TFACTOR ||
+           stage->alpha_arg1 == V9X_GL_D3DTA_TFACTOR ||
+           stage->alpha_arg2 == V9X_GL_D3DTA_TFACTOR;
+}
+
+/* A D3DCOLOR channel as 0 to 1. */
+static float v9x_gl_shader_channel(DWORD colour, unsigned int shift)
+{
+    return (float)((colour >> shift) & 0xfful) / 255.0f;
+}
+
+static V9X_R3D_ABI_SHADER_DRAW v9x_gl_shader_draw;
+static float v9x_gl_shader_vertices[3u * V9X_R3D_ABI_BATCH_MAX *
+                                    V9X_R3D_ABI_SHADER_FLOATS];
+
+/*
+ * The batch through the shader draw, into every buffer it targets; the
+ * held batch is drawn first so order is kept. 1 when drawn; 0, with
+ * nothing emitted, for the caller to draw it the ordinary way.
+ */
+static int v9x_gl_draw_shader_batch(V9X_GL_CONTEXT *context,
+                                    const V9X_R3D_ABI_VERTEX *vertices,
+                                    v9x_u32 triangle_count,
+                                    unsigned int targets)
+{
+    const V9X_R3D_INTERFACE *iface = v9x_gl_device_interface();
+    const V9X_R3D_ABI_DESCRIBE *description = v9x_gl_device_description();
+    V9X_R3D_ABI_SHADER_DRAW *sd = &v9x_gl_shader_draw;
+    const GLfloat *wide = context->pipeline.batch_wide;
+    V9X_GL_DRAWABLE *drawable;
+    V9X_R3D_ABI_OUTCOME outcome;
+    v9x_u32 factor = 0ul;
+    int factor_set = 0;
+    int drawn = 0;
+    unsigned int pass;
+    v9x_u32 count = 0ul;
+    v9x_u32 u;
+    v9x_u32 i;
+    v9x_u32 result;
+
+    if (iface == 0 || iface->draw_shader == 0 ||
+        !context->pipeline.wide_on) {
+        ++v9x_gl_shader_declined;
+        return 0;
+    }
+    for (i = 0ul; i < sizeof(*sd); ++i) {
+        ((BYTE *)sd)[i] = 0u;
+    }
+    v9x_gl_hwtex_pinned = 0;
+    for (u = 0ul; u < V9X_GL_TEXTURE_UNITS; ++u) {
+        const V9X_GL_TEXUNIT *unit = &context->textures.units[u];
+        V9X_R3D_ABI_SHADER_STAGE *stage = &sd->stages[count];
+        V9X_GL_STAGE ops;
+        V9X_GL_TEXOBJ *object;
+
+        if (!v9x_gl_shader_unit_on(context, u)) {
+            break;
+        }
+        if (unit->cube_enabled) {
+            object = unit->bound_cube == 0u
+                         ? &context->textures.default_cube_object
+                         : v9x_gl_tex_object(&context->textures,
+                                             unit->bound_cube);
+        } else {
+            object = v9x_gl_tex_object(&context->textures, unit->bound);
+        }
+        if (object == 0 ||
+            !v9x_gl_combine_stage(unit, object->base_format, &ops)) {
+            ++v9x_gl_shader_unmapped;
+            return 0;
+        }
+        if (v9x_gl_shader_reads_factor(&ops)) {
+            if (factor_set && factor != unit->env_color_argb) {
+                ++v9x_gl_shader_unmapped;
+                return 0;
+            }
+            factor = unit->env_color_argb;
+            factor_set = 1;
+        }
+        if (unit->cube_enabled) {
+            if (!v9x_gl_hw_cube(object, &stage->texture)) {
+                ++v9x_gl_shader_declined;
+                return 0;
+            }
+        } else {
+            V9X_R3D_ABI_LEVEL *levels = u == 0ul ? context->levels
+                                                 : context->levels1;
+            float scale_s;
+            float scale_t;
+
+            v9x_gl_describe_texture(context, u, &stage->texture, levels);
+            if (stage->texture.storage == V9X_R3D_ABI_TEXTURE_NONE ||
+                !v9x_gl_hw_texture(context, unit->bound, 1, &stage->texture,
+                                   &scale_s, &scale_t) ||
+                scale_s != 1.0f || scale_t != 1.0f) {
+                ++v9x_gl_shader_declined;
+                return 0;
+            }
+        }
+        /* Unit 1's copy must not evict unit 0's. */
+        v9x_gl_hwtex_pinned = (const V9X_GL_HWTEX *)object->hw;
+        stage->color_op = ops.color_op;
+        stage->color_arg1 = ops.color_arg1;
+        stage->color_arg2 = ops.color_arg2;
+        stage->alpha_op = ops.alpha_op;
+        stage->alpha_arg1 = ops.alpha_arg1;
+        stage->alpha_arg2 = ops.alpha_arg2;
+        ++count;
+    }
+    v9x_gl_hwtex_pinned = 0;
+    /* Unit 1 alone (unit 0 off) is the ordinary path's case. */
+    if (count == 0ul || count > description->shader_stages) {
+        ++v9x_gl_shader_declined;
+        return 0;
+    }
+
+    /* The engine's wide vertex: position with the true rhw (the emit
+     * multiplied it by unit 0's q, which the shader divides itself), the
+     * colours as floats, fog in specular's alpha, then each unit's s t r
+     * q undivided. */
+    for (i = 0ul; i < triangle_count * 3ul; ++i) {
+        const V9X_R3D_ABI_VERTEX *from = &vertices[i];
+        const GLfloat *w = &wide[i * 8ul];
+        float *to = &v9x_gl_shader_vertices[i * V9X_R3D_ABI_SHADER_FLOATS];
+        float rhw = from->rhw;
+        unsigned int k;
+
+        if (w[3] != 0.0f && w[3] != 1.0f) {
+            rhw /= w[3];
+        }
+        to[0] = from->sx;
+        to[1] = from->sy;
+        to[2] = from->sz;
+        to[3] = rhw;
+        to[4] = v9x_gl_shader_channel(from->color, 16u);
+        to[5] = v9x_gl_shader_channel(from->color, 8u);
+        to[6] = v9x_gl_shader_channel(from->color, 0u);
+        to[7] = v9x_gl_shader_channel(from->color, 24u);
+        to[8] = v9x_gl_shader_channel(from->specular, 16u);
+        to[9] = v9x_gl_shader_channel(from->specular, 8u);
+        to[10] = v9x_gl_shader_channel(from->specular, 0u);
+        to[11] = v9x_gl_shader_channel(from->specular, 24u);
+        for (k = 0u; k < 8u; ++k) {
+            to[12u + k] = w[k];
+        }
+        for (k = 20u; k < V9X_R3D_ABI_SHADER_FLOATS; ++k) {
+            to[k] = (k & 3u) == 3u ? 1.0f : 0.0f;
+        }
+    }
+
+    sd->struct_bytes = sizeof(*sd);
+    sd->generation = description->generation;
+    v9x_gl_prim_abi_state(&context->state, &context->pipeline, &sd->state);
+    sd->stage_count = count;
+    sd->texture_factor = factor;
+    sd->specular = 0ul;
+    sd->vertices = v9x_gl_shader_vertices;
+    sd->triangle_count = triangle_count;
+
+    v9x_gl_pending_flush(context);
+    drawable = v9x_gl_bind_window(context, v9x_gl_context_window(context));
+    if (drawable == 0) {
+        ++v9x_gl_shader_declined;
+        return 0;
+    }
+    sd->depth.surface = v9x_gl_drawable_depth(drawable);
+    for (pass = 0u; pass < 2u; ++pass) {
+        unsigned int which = pass == 0u ? V9X_GL_DRAW_BACK
+                                        : V9X_GL_DRAW_FRONT;
+
+        if ((targets & which) == 0u) {
+            continue;
+        }
+        sd->target.surface = v9x_gl_drawable_target(drawable, which);
+        if (sd->target.surface == 0) {
+            continue;
+        }
+        outcome.submitted = 0ul;
+        result = iface->draw_shader(sd, &outcome);
+        ++v9x_gl_count_draws;
+        /* Refused before anything was drawn: the ordinary way instead. A
+         * refusal on the second buffer after the first was drawn cannot
+         * be undone there; it is noted with the draws that failed. */
+        if (result == V9X_R3D_RESULT_UNSUPPORTED && outcome.submitted == 0ul &&
+            drawn == 0) {
+            ++v9x_gl_shader_declined;
+            return 0;
+        }
+        if (result != V9X_R3D_RESULT_OK) {
+            ++v9x_gl_draw_failures[result < V9X_GL_RESULT_SLOTS ? result
+                                                                : 0u];
+        }
+        drawn = 1;
+    }
+    ++v9x_gl_shader_batches;
+    v9x_gl_shader_triangles += triangle_count;
+    return 1;
+}
+
+/*
  * The pipeline's sink: the batch joins the held one when it is drawn the
  * same way into the same buffers and fits, and otherwise the held one is
  * drawn and this one held in its place. GL_NONE holds nothing.
@@ -2982,6 +3378,13 @@ static int v9x_gl_draw_batch_body(V9X_GL_CONTEXT *context,
         return 1;
     }
     *prep_started = v9x_gl_tsc_begin();
+    /* Combine or a cube map: the shader draw, and the ordinary draw below
+     * when it is not taken (counted there). */
+    if (v9x_gl_shader_wanted(context) &&
+        v9x_gl_draw_shader_batch(context, vertices, triangle_count,
+                                 targets)) {
+        return 1;
+    }
     v9x_gl_describe_texture(context, 0ul, &texture, context->levels);
     texture1.storage = V9X_R3D_ABI_TEXTURE_NONE;
     if (texcoords1 != 0) {
@@ -3441,10 +3844,17 @@ static int v9x_gl_draw_tnl_batch(void *user, const V9X_R3D_ABI_VERTEX *object,
 static void v9x_gl_begin_units(V9X_GL_CONTEXT *context)
 {
     if (context != 0 && !context->state.in_begin) {
+        int shader = v9x_gl_shader_wanted(context);
+
+        /* Under the shader draw unit 1 is carried when it samples a cube
+         * too, and both units' s t r q go in batch_wide (slice 4c). */
         v9x_gl_pipeline_units(&context->pipeline,
-                              context->textures.units[1].enabled &&
+                              (context->textures.units[1].enabled ||
+                               (shader &&
+                                context->textures.units[1].cube_enabled)) &&
                                       v9x_gl_two_units()
                                   ? 2ul : 1ul);
+        v9x_gl_pipeline_wide(&context->pipeline, shader);
         v9x_gl_pipeline_texgen1(&context->pipeline,
                                 context->textures.units[1].gen_enabled);
     }

@@ -1,0 +1,19 @@
+{
+    "Name":  "hd4600",
+    "Family":  "intel-gma",
+    "Baseline":  false,
+    "BootBefore":  null,
+    "BootAfter":  null,
+    "Installed":  null,
+    "Error":  "Desktop not ready after 240 s and no dialog to say why; look at the machine.",
+    "Offline":  false,
+    "Agent":  "0.20.1",
+    "Boot":  478,
+    "Desktop":  true,
+    "AnswerSeconds":  0,
+    "ThreeDMark":  null,
+    "Counters":  null,
+    "CounterFlags":  null,
+    "Adapter":  "8086:0412",
+    "AdapterMismatch":  false
+}

@@ -700,6 +700,65 @@ void *v9x_gl_hwtex_create(v9x_u32 width, v9x_u32 height, v9x_u32 levels,
     return surface;
 }
 
+/* IID_IDirectDraw7 (ddraw.h's DEFINE_GUID). */
+static const GUID v9x_gl_iid_ddraw7 = {
+    0x15e65ec0ul, 0x3b9c, 0x11d2,
+    { 0xb9, 0x2f, 0x00, 0x60, 0x97, 0x97, 0xea, 0x5b }
+};
+
+/*
+ * A cube map copy (slice 4b of docs\plans\opengl-doom3-arb-path.md): six
+ * square faces of `edge`, `levels` each, in video memory, through
+ * IDirectDraw7 because DDSCAPS2_CUBEMAP is a DirectDraw 7 cap. The HAL
+ * places it as it places a Direct3D cube (each face's DDSCAPS2 names it)
+ * and the engine samples it as one. The surface returned is the +X face's
+ * IDirectDrawSurface7; Release and IsLost sit at the same places in every
+ * surface interface, and the render interface resolves any of them.
+ */
+void *v9x_gl_hwtex_create_cube(v9x_u32 edge, v9x_u32 levels, v9x_u32 format)
+{
+    DDSURFACEDESC2 desc;
+    IDirectDraw7 *ddraw7 = 0;
+    IDirectDrawSurface7 *surface = 0;
+    HRESULT hr;
+
+    if (v9x_gl_ddraw == 0 || levels == 0ul) {
+        return 0;
+    }
+    hr = IDirectDraw_QueryInterface(v9x_gl_ddraw, &v9x_gl_iid_ddraw7,
+                                    (void **)&ddraw7);
+    if (hr != DD_OK || ddraw7 == 0) {
+        v9x_gl_log3("hwcube: no IDirectDraw7 hr=%08lX", (DWORD)hr, 0ul, 0ul);
+        return 0;
+    }
+    v9x_gl_surface_zero(&desc, sizeof(desc));
+    desc.dwSize = sizeof(desc);
+    desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+    desc.dwWidth = edge;
+    desc.dwHeight = edge;
+    desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+    if (!v9x_gl_hwtex_pixel_format(format, &desc.ddpfPixelFormat)) {
+        ddraw7->lpVtbl->Release(ddraw7);
+        return 0;
+    }
+    desc.ddsCaps.dwCaps = DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY |
+                          DDSCAPS_COMPLEX;
+    desc.ddsCaps.dwCaps2 = DDSCAPS2_CUBEMAP | DDSCAPS2_CUBEMAP_ALLFACES;
+    if (levels > 1ul) {
+        desc.dwFlags |= DDSD_MIPMAPCOUNT;
+        desc.dwMipMapCount = levels;
+        desc.ddsCaps.dwCaps |= DDSCAPS_MIPMAP;
+    }
+    hr = IDirectDraw7_CreateSurface(ddraw7, &desc, &surface, 0);
+    ddraw7->lpVtbl->Release(ddraw7);
+    if (hr != DD_OK || surface == 0) {
+        v9x_gl_log3("hwcube create edge=%lu levels=%lu hr=%08lX", edge,
+                    levels, (DWORD)hr);
+        return 0;
+    }
+    return surface;
+}
+
 /* A source texel as ARGB1555, from the layout `to_1555` names
  * (V9X_GL_TO_1555_FROM_*). */
 static v9x_u16 v9x_gl_hwtex_texel_1555(v9x_u16 texel, int to_1555)
@@ -789,6 +848,103 @@ int v9x_gl_hwtex_upload(void *surface, v9x_u32 levels,
             IDirectDrawSurface_Release(level);
         }
         level = next;
+    }
+    return ok;
+}
+
+/* One level's rows into a cube face's surface, through the DirectDraw 7
+ * interface the face was found by (its Lock takes a DDSURFACEDESC2). */
+static int v9x_gl_hwtex_fill7(IDirectDrawSurface7 *surface,
+                              const V9X_R3D_ABI_LEVEL *level)
+{
+    DDSURFACEDESC2 desc;
+    const BYTE *source;
+    BYTE *target;
+    DWORD row;
+    DWORD i;
+    HRESULT hr;
+
+    v9x_gl_surface_zero(&desc, sizeof(desc));
+    desc.dwSize = sizeof(desc);
+    hr = IDirectDrawSurface7_Lock(surface, 0, &desc,
+                                  DDLOCK_WAIT | DDLOCK_WRITEONLY, 0);
+    if (hr == DDERR_SURFACELOST) {
+        IDirectDrawSurface7_Restore(surface);
+        hr = IDirectDrawSurface7_Lock(surface, 0, &desc,
+                                      DDLOCK_WAIT | DDLOCK_WRITEONLY, 0);
+    }
+    if (hr != DD_OK) {
+        v9x_gl_log3("hwcube lock hr=%08lX", (DWORD)hr, 0ul, 0ul);
+        return 0;
+    }
+    if (desc.dwWidth != level->width || desc.dwHeight != level->height) {
+        IDirectDrawSurface7_Unlock(surface, 0);
+        v9x_gl_log3("hwcube level %lux%lu expected width %lu", desc.dwWidth,
+                    desc.dwHeight, level->width);
+        return 0;
+    }
+    source = (const BYTE *)level->pixels;
+    target = (BYTE *)desc.lpSurface;
+    for (row = 0ul; row < level->height; ++row) {
+        for (i = 0ul; i < level->width * 2ul; ++i) {
+            target[i] = source[i];
+        }
+        source += level->pitch;
+        target += desc.lPitch;
+    }
+    IDirectDrawSurface7_Unlock(surface, 0);
+    return 1;
+}
+
+int v9x_gl_hwtex_upload_cube(void *surface, v9x_u32 levels,
+                             const V9X_R3D_ABI_LEVEL *faces)
+{
+    IDirectDrawSurface7 *top = (IDirectDrawSurface7 *)surface;
+    v9x_u32 face;
+    int ok = 1;
+
+    /* Each face, +X the surface itself and the others found by their
+     * DDSCAPS2 face bit (+X, -X, +Y, -Y, +Z, -Z from 400h up), then that
+     * face's levels down its chain. Every surface GetAttachedSurface hands
+     * back carries a reference, released once filled. */
+    for (face = 0ul; face < 6ul && ok; ++face) {
+        IDirectDrawSurface7 *level = top;
+        IDirectDrawSurface7 *next;
+        DDSCAPS2 caps;
+        v9x_u32 index;
+
+        if (face != 0ul) {
+            v9x_gl_surface_zero(&caps, sizeof(caps));
+            caps.dwCaps = DDSCAPS_TEXTURE;
+            caps.dwCaps2 = DDSCAPS2_CUBEMAP |
+                           (DDSCAPS2_CUBEMAP_POSITIVEX << face);
+            level = 0;
+            if (IDirectDrawSurface7_GetAttachedSurface(top, &caps, &level) !=
+                    DD_OK || level == 0) {
+                v9x_gl_log3("hwcube face %lu not found", face, 0ul, 0ul);
+                return 0;
+            }
+        }
+        for (index = 0ul; index < levels && ok; ++index) {
+            ok = v9x_gl_hwtex_fill7(level, &faces[face * levels + index]);
+            next = 0;
+            if (ok && index + 1ul < levels) {
+                v9x_gl_surface_zero(&caps, sizeof(caps));
+                caps.dwCaps = DDSCAPS_TEXTURE | DDSCAPS_MIPMAP;
+                if (IDirectDrawSurface7_GetAttachedSurface(level, &caps,
+                                                           &next) != DD_OK) {
+                    next = 0;
+                    ok = 0;
+                }
+            }
+            if (level != top) {
+                IDirectDrawSurface7_Release(level);
+            }
+            level = next;
+        }
+        if (level != 0 && level != top) {
+            IDirectDrawSurface7_Release(level);
+        }
     }
     return ok;
 }
