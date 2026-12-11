@@ -41,7 +41,7 @@ typedef struct v9x_gl_attrib_record {
     /* CURRENT_BIT */
     GLfloat color[4];
     GLfloat tex[4];
-    GLfloat tex1[2];
+    GLfloat tex1[4];
     GLfloat normal[3];
     GLfloat index;
     GLboolean edge_flag;

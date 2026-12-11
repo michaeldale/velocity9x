@@ -129,6 +129,9 @@ void v9x_gl_pipeline_init(V9X_GL_PIPELINE *pipeline)
     pipeline->batch_triangles = 0ul;
     pipeline->tex1[0] = 0.0f;
     pipeline->tex1[1] = 0.0f;
+    pipeline->tex1[2] = 0.0f;
+    pipeline->tex1[3] = 1.0f;
+    pipeline->wide_on = 0;
     pipeline->units = 1ul;
     pipeline->argb_valid = 0;
     pipeline->sink = 0;
@@ -214,8 +217,47 @@ void v9x_gl_pipeline_texgen1(V9X_GL_PIPELINE *pipeline, v9x_u32 enabled)
 
 void v9x_gl_prim_texcoord1(V9X_GL_PIPELINE *pipeline, GLfloat s, GLfloat t)
 {
+    v9x_gl_prim_texcoord1_4(pipeline, s, t, 0.0f, 1.0f);
+}
+
+void v9x_gl_prim_texcoord1_4(V9X_GL_PIPELINE *pipeline, GLfloat s, GLfloat t,
+                             GLfloat r, GLfloat q)
+{
     pipeline->tex1[0] = s;
     pipeline->tex1[1] = t;
+    pipeline->tex1[2] = r;
+    pipeline->tex1[3] = q;
+}
+
+void v9x_gl_pipeline_wide(V9X_GL_PIPELINE *pipeline, int on)
+{
+    pipeline->wide_on = on ? 1 : 0;
+}
+
+/* Unit 1's s and t as the two-float array carries them: divided by q
+ * where q is neither 0 nor 1, as the emit divides unit 0's. */
+static void v9x_gl_prim_tex1_out(const GLfloat *tex1, GLfloat *out)
+{
+    GLfloat q = tex1[3];
+
+    if (q == 1.0f || q == 0.0f) {
+        out[0] = tex1[0];
+        out[1] = tex1[1];
+        return;
+    }
+    out[0] = tex1[0] / q;
+    out[1] = tex1[1] / q;
+}
+
+/* A vertex's eight floats of batch_wide: unit 0's s t r q, then unit 1's. */
+static void v9x_gl_prim_wide_out(const V9X_GL_VERTEX *vertex, GLfloat *out)
+{
+    unsigned int i;
+
+    for (i = 0u; i < 4u; ++i) {
+        out[i] = vertex->tex[i];
+        out[4u + i] = vertex->tex1[i];
+    }
 }
 
 void v9x_gl_prim_normal(V9X_GL_PIPELINE *pipeline, GLfloat x, GLfloat y,
@@ -831,9 +873,8 @@ static void v9x_gl_prim_lerp(V9X_GL_VERTEX *out, const V9X_GL_VERTEX *a,
         out->clip[i] = a->clip[i] + (b->clip[i] - a->clip[i]) * t;
         out->color[i] = a->color[i] + (b->color[i] - a->color[i]) * t;
         out->tex[i] = a->tex[i] + (b->tex[i] - a->tex[i]) * t;
+        out->tex1[i] = a->tex1[i] + (b->tex1[i] - a->tex1[i]) * t;
     }
-    out->tex1[0] = a->tex1[0] + (b->tex1[0] - a->tex1[0]) * t;
-    out->tex1[1] = a->tex1[1] + (b->tex1[1] - a->tex1[1]) * t;
     out->fog_c = a->fog_c + (b->fog_c - a->fog_c) * t;
 }
 
@@ -1294,8 +1335,15 @@ static void v9x_gl_prim_triangle(V9X_GL_STATE *state,
                 &pipeline->batch_tex1[pipeline->batch_triangles * 6ul];
 
             for (i = 0u; i < 3u; ++i) {
-                tex1[i * 2u] = corner[i]->tex1[0];
-                tex1[i * 2u + 1u] = corner[i]->tex1[1];
+                v9x_gl_prim_tex1_out(corner[i]->tex1, &tex1[i * 2u]);
+            }
+        }
+        if (pipeline->wide_on) {
+            GLfloat *wide =
+                &pipeline->batch_wide[pipeline->batch_triangles * 24ul];
+
+            for (i = 0u; i < 3u; ++i) {
+                v9x_gl_prim_wide_out(corner[i], &wide[i * 8u]);
             }
         }
         ++pipeline->batch_triangles;
@@ -1355,12 +1403,17 @@ static void v9x_gl_prim_triangle(V9X_GL_STATE *state,
             GLfloat *tex1 =
                 &pipeline->batch_tex1[pipeline->batch_triangles * 6ul];
 
-            tex1[0] = polygon[0].tex1[0];
-            tex1[1] = polygon[0].tex1[1];
-            tex1[2] = polygon[i].tex1[0];
-            tex1[3] = polygon[i].tex1[1];
-            tex1[4] = polygon[i + 1u].tex1[0];
-            tex1[5] = polygon[i + 1u].tex1[1];
+            v9x_gl_prim_tex1_out(polygon[0].tex1, &tex1[0]);
+            v9x_gl_prim_tex1_out(polygon[i].tex1, &tex1[2]);
+            v9x_gl_prim_tex1_out(polygon[i + 1u].tex1, &tex1[4]);
+        }
+        if (pipeline->wide_on) {
+            GLfloat *wide =
+                &pipeline->batch_wide[pipeline->batch_triangles * 24ul];
+
+            v9x_gl_prim_wide_out(&polygon[0], &wide[0]);
+            v9x_gl_prim_wide_out(&polygon[i], &wide[8]);
+            v9x_gl_prim_wide_out(&polygon[i + 1u], &wide[16]);
         }
         ++pipeline->batch_triangles;
     }
@@ -1403,9 +1456,8 @@ static void v9x_gl_prim_cpu_vertex(V9X_GL_STATE *state,
                       projection->m[12u + row] * eye[3];
         vp->color[row] = color[row];
         vp->tex[row] = tex[row];
+        vp->tex1[row] = tex1[row];
     }
-    vp->tex1[0] = tex1[0];
-    vp->tex1[1] = tex1[1];
     vp->fog_c = v9x_gl_prim_abs(eye[2]);
     vp->tnl_serial = 0ul;
     vp->tnl_element = 0ul;
@@ -1570,13 +1622,13 @@ static void v9x_gl_prim_texmat_apply(const V9X_GL_STATE *state,
 }
 
 /*
- * Unit 1's coordinates for this vertex, in place: (s, t, 0, 1) as given,
- * its texgen (2.10.4, its own planes and enables), then its texture matrix
- * (2.10.2), then s and t divided by q, since unit 1 carries s and t alone
- * through the render interface. That divide is per vertex, so a projective
- * q across a triangle is not perspective-correct; step 2 of docs\plans\
- * opengl-doom3-arb-path.md carries r and q instead. Minecraft's lightmap
- * is the matrix case (issue 29): coordinates 0 to 240 scaled by 1/256.
+ * Unit 1's coordinates for this vertex, in place: s t r q as given, its
+ * texgen (2.10.4, its own planes and enables), then its texture matrix
+ * (2.10.2). All four are kept; the divide by q is where a vertex is
+ * emitted into the batch (v9x_gl_prim_tex1_out), after clipping, as unit
+ * 0's is, and the shader draw takes them undivided (slice 4a).
+ * Minecraft's lightmap is the matrix case (issue 29): coordinates 0 to
+ * 240 scaled by 1/256.
  */
 static void v9x_gl_prim_unit1(const V9X_GL_STATE *state,
                               V9X_GL_PIPELINE *pipeline,
@@ -1589,8 +1641,8 @@ static void v9x_gl_prim_unit1(const V9X_GL_STATE *state,
 
     coords[0] = pipeline->tex1[0];
     coords[1] = pipeline->tex1[1];
-    coords[2] = 0.0f;
-    coords[3] = 1.0f;
+    coords[2] = pipeline->tex1[2];
+    coords[3] = pipeline->tex1[3];
     if (pipeline->texgen1_mask != 0ul) {
         v9x_gl_texgen_apply(&pipeline->texgen1, pipeline->texgen1_mask,
                             v9x_gl_matrix_top(&state->matrices,
@@ -1608,12 +1660,10 @@ static void v9x_gl_prim_unit1(const V9X_GL_STATE *state,
                           m[8u + row] * in[2] + m[12u + row] * in[3];
         }
     }
-    if (coords[3] != 1.0f && coords[3] != 0.0f) {
-        coords[0] /= coords[3];
-        coords[1] /= coords[3];
-    }
     pipeline->tex1[0] = coords[0];
     pipeline->tex1[1] = coords[1];
+    pipeline->tex1[2] = coords[2];
+    pipeline->tex1[3] = coords[3];
 }
 
 void v9x_gl_prim_vertex(V9X_GL_STATE *state, V9X_GL_PIPELINE *pipeline,
@@ -1622,7 +1672,7 @@ void v9x_gl_prim_vertex(V9X_GL_STATE *state, V9X_GL_PIPELINE *pipeline,
     V9X_GL_VERTEX *vp;
     GLfloat object[4];
     GLfloat current_tex[4];
-    GLfloat current_tex1[2];
+    GLfloat current_tex1[4];
     v9x_u32 mark = 0ul;
     unsigned int i;
     int replaced;
@@ -1644,6 +1694,8 @@ void v9x_gl_prim_vertex(V9X_GL_STATE *state, V9X_GL_PIPELINE *pipeline,
         }
         current_tex1[0] = pipeline->tex1[0];
         current_tex1[1] = pipeline->tex1[1];
+        current_tex1[2] = pipeline->tex1[2];
+        current_tex1[3] = pipeline->tex1[3];
         object[0] = x;
         object[1] = y;
         object[2] = z;
@@ -1715,6 +1767,8 @@ void v9x_gl_prim_vertex(V9X_GL_STATE *state, V9X_GL_PIPELINE *pipeline,
         }
         pipeline->tex1[0] = current_tex1[0];
         pipeline->tex1[1] = current_tex1[1];
+        pipeline->tex1[2] = current_tex1[2];
+        pipeline->tex1[3] = current_tex1[3];
     }
 }
 

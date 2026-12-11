@@ -112,12 +112,12 @@ static int v9x_gl_query(const V9X_GL_STATE *state,
                     pipeline->color[1], pipeline->color[2],
                     pipeline->color[3]);
         return 1;
-    /* The active unit's (GL_ARB_multitexture); unit 1 carries s and t,
-     * so its r and q are their initial 0 and 1. */
+    /* The active unit's (GL_ARB_multitexture), all four on either. */
     case 0x0B03u:
         if (textures->active == 1ul) {
             v9x_gl_four(out, V9X_GL_CLASS_FLOAT, pipeline->tex1[0],
-                        pipeline->tex1[1], 0.0, 1.0);
+                        pipeline->tex1[1], pipeline->tex1[2],
+                        pipeline->tex1[3]);
             return 1;
         }
         v9x_gl_four(out, V9X_GL_CLASS_FLOAT, pipeline->tex[0],

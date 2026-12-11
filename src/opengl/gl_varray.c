@@ -379,8 +379,8 @@ void v9x_gl_arrays_element(V9X_GL_STATE *state, V9X_GL_PIPELINE *pipeline,
         gl_varray_fetch(array, index, 0, v);
         v9x_gl_prim_texcoord(pipeline, v[0], v[1], v[2], v[3]);
     }
-    /* Unit 1 carries s and t only (V9X_GL_VERTEX.tex1): r and q are
-     * fetched and dropped, as glMultiTexCoord's are. */
+    /* Unit 1's s t r q (V9X_GL_VERTEX.tex1, four since slice 4a of
+     * docs\plans\opengl-doom3-arb-path.md), as glMultiTexCoord's are. */
     array = &arrays->texcoord1;
     if (array->enabled) {
         v[0] = 0.0f;
@@ -388,7 +388,7 @@ void v9x_gl_arrays_element(V9X_GL_STATE *state, V9X_GL_PIPELINE *pipeline,
         v[2] = 0.0f;
         v[3] = 1.0f;
         gl_varray_fetch(array, index, 0, v);
-        v9x_gl_prim_texcoord1(pipeline, v[0], v[1]);
+        v9x_gl_prim_texcoord1_4(pipeline, v[0], v[1], v[2], v[3]);
     }
     array = &arrays->array[V9X_GL_ARRAY_COLOR];
     if (array->enabled) {

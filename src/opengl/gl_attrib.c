@@ -47,6 +47,8 @@ void v9x_gl_attrib_push(V9X_GL_STATE *state, const V9X_GL_PIPELINE *pipeline,
     v9x_gl_attrib_copy4(r->tex, pipeline->tex);
     r->tex1[0] = pipeline->tex1[0];
     r->tex1[1] = pipeline->tex1[1];
+    r->tex1[2] = pipeline->tex1[2];
+    r->tex1[3] = pipeline->tex1[3];
     r->normal[0] = pipeline->normal[0];
     r->normal[1] = pipeline->normal[1];
     r->normal[2] = pipeline->normal[2];
@@ -135,6 +137,8 @@ void v9x_gl_attrib_pop(V9X_GL_STATE *state, V9X_GL_PIPELINE *pipeline,
         v9x_gl_attrib_copy4(pipeline->tex, r->tex);
         pipeline->tex1[0] = r->tex1[0];
         pipeline->tex1[1] = r->tex1[1];
+        pipeline->tex1[2] = r->tex1[2];
+        pipeline->tex1[3] = r->tex1[3];
         pipeline->normal[0] = r->normal[0];
         pipeline->normal[1] = r->normal[1];
         pipeline->normal[2] = r->normal[2];

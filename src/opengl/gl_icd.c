@@ -4095,7 +4095,8 @@ static void v9x_gl_multitexcoord_body(GLenum target, const void *v,
     if (target == V9X_GL_TEXTURE0_ARB) {
         v9x_gl_prim_texcoord(&context->pipeline, c[0], c[1], c[2], c[3]);
     } else if (target == V9X_GL_TEXTURE1_ARB) {
-        v9x_gl_prim_texcoord1(&context->pipeline, c[0], c[1]);
+        v9x_gl_prim_texcoord1_4(&context->pipeline, c[0], c[1], c[2],
+                                c[3]);
     } else {
         v9x_gl_state_error(&context->state, V9X_GL_INVALID_ENUM);
     }

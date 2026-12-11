@@ -2159,6 +2159,61 @@ static void test_texgen_unit1(void)
 }
 
 /*
+ * Both units' s t r q undivided, for the render interface's shader draw
+ * (slice 4a of docs\plans\opengl-doom3-arb-path.md): with the wide array
+ * on, each emitted vertex has eight floats there, unit 0's then unit 1's,
+ * interpolated by the clipper with everything else. Unit 1's r and q come
+ * from glMultiTexCoord4; the two-float array still gets s/q and t/q.
+ * Here r on unit 1 runs 0 at x -160 to 1 at x 160, so where the viewport
+ * cuts the triangle at x 0 it is 0.5.
+ */
+static void test_wide_coordinates(void)
+{
+    V9X_GL_STATE s;
+    V9X_GL_PIPELINE p;
+    unsigned int v;
+    unsigned int at_edge = 0u;
+    unsigned int at_right = 0u;
+
+    scene(&s, &p);
+    v9x_gl_pipeline_units(&p, 2ul);
+    v9x_gl_pipeline_wide(&p, 1);
+    v9x_gl_prim_texcoord(&p, 0.25f, 0.5f, 0.75f, 2.0f);
+    v9x_gl_prim_begin(&s, &p, V9X_GL_TRIANGLES);
+    v9x_gl_prim_texcoord1_4(&p, 1.0f, 2.0f, 0.0f, 2.0f);
+    vertex(&s, &p, -160.0f, 0.0f);
+    v9x_gl_prim_texcoord1_4(&p, 1.0f, 2.0f, 1.0f, 2.0f);
+    vertex(&s, &p, 160.0f, 0.0f);
+    vertex(&s, &p, 160.0f, 200.0f);
+    v9x_gl_prim_end(&s, &p);
+    PCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    PCHECK(sunk_triangles >= 1ul);
+    for (v = 0u; v < sunk_triangles * 3u; ++v) {
+        const GLfloat *w = &p.batch_wide[v * 8u];
+
+        /* Unit 0 as given, undivided; unit 1's s, t, q as given. */
+        PCHECK(near_value(w[0], 0.25f) && near_value(w[1], 0.5f) &&
+               near_value(w[2], 0.75f) && near_value(w[3], 2.0f));
+        PCHECK(near_value(w[4], 1.0f) && near_value(w[5], 2.0f) &&
+               near_value(w[7], 2.0f));
+        /* The two-float array: s / q and t / q. */
+        PCHECK(near_value(sunk_tex1[v * 2u], 0.5f) &&
+               near_value(sunk_tex1[v * 2u + 1u], 1.0f));
+        if (near_value(sunk[v].sx, 0.0f)) {
+            ++at_edge;
+            PCHECK(near_value(w[6], 0.5f));
+        }
+        if (near_value(sunk[v].sx, 160.0f)) {
+            ++at_right;
+            PCHECK(near_value(w[6], 1.0f));
+        }
+    }
+    PCHECK(at_edge > 0u && at_right > 0u);
+    /* The current coordinate keeps r and q (2.7). */
+    PCHECK(p.tex1[2] == 1.0f && p.tex1[3] == 2.0f);
+}
+
+/*
  * The texture matrices (2.10.2) transform each unit's coordinates, after
  * texgen. Minecraft's lightmap: unit 1 coordinates 0 to 240 scaled by
  * 1/256 and moved by 8, which without the matrix clamp to the lightmap's
@@ -2558,6 +2613,7 @@ unsigned int v9x_run_gl_prim_tests(void)
     test_tnl_not_captured();
     test_texture_matrix_in_pipeline();
     test_texgen_unit1();
+    test_wide_coordinates();
     test_tnl_lit_and_fogged();
     test_tnl_clipped_and_batches();
     test_tnl_window_matches_cpu();

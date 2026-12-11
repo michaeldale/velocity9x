@@ -70,8 +70,10 @@ typedef struct v9x_gl_vertex {
     GLfloat clip[4];
     GLfloat color[4];
     GLfloat tex[4];
-    /* Unit 1's s and t (GL_SGIS_multitexture), interpolated as tex is. */
-    GLfloat tex1[2];
+    /* Unit 1's s t r q, interpolated as tex is and, like tex, divided by
+     * q only where a vertex is emitted (slice 4a of docs\plans\
+     * opengl-doom3-arb-path.md; it was s and t, divided before). */
+    GLfloat tex1[4];
     /* The fog coordinate c (3.9): the eye-space distance, approximated by
      * |z_e| as the specification allows, interpolated as the colour is so
      * a clipped vertex is fogged at its own distance. */
@@ -160,8 +162,9 @@ typedef int (*V9X_GL_SINK_FN)(void *user, const V9X_R3D_ABI_VERTEX *vertices,
 typedef struct v9x_gl_pipeline {
     GLfloat color[4];
     GLfloat tex[4];
-    /* Unit 1's current s and t (glMTexCoord2fSGIS), initially 0, 0. */
-    GLfloat tex1[2];
+    /* Unit 1's current s t r q, initially 0, 0, 0, 1: glMTexCoord2fSGIS
+     * sets s and t, glMultiTexCoord4 all four. */
+    GLfloat tex1[4];
     /* Units whose coordinates the batch carries: 2 sends texcoords1 to the
      * sink. Set by the front end outside Begin/End. */
     v9x_u32 units;
@@ -248,6 +251,13 @@ typedef struct v9x_gl_pipeline {
     /* The batch, and unit 1's coordinates for it. */
     V9X_R3D_ABI_VERTEX batch[3u * V9X_R3D_ABI_BATCH_MAX];
     GLfloat batch_tex1[2u * 3u * V9X_R3D_ABI_BATCH_MAX];
+    /* Slice 4a: with wide_on, each batch vertex's unit 0 then unit 1 s t r
+     * q, undivided, eight floats a vertex beside `batch`, for the render
+     * interface's shader draw. The sink reads it during its call (its user
+     * is the pipeline's owner); it is not passed. Set by the front end
+     * outside Begin/End (v9x_gl_pipeline_wide); off, it is not written. */
+    GLfloat batch_wide[8u * 3u * V9X_R3D_ABI_BATCH_MAX];
+    int wide_on;
     v9x_u32 batch_triangles;
     V9X_GL_SINK_FN sink;
     void *sink_user;
@@ -453,8 +463,13 @@ void v9x_gl_prim_color(V9X_GL_PIPELINE *pipeline, GLfloat r, GLfloat g,
                        GLfloat b, GLfloat a);
 void v9x_gl_prim_texcoord(V9X_GL_PIPELINE *pipeline, GLfloat s, GLfloat t,
                           GLfloat r, GLfloat q);
-/* Unit 1's s and t (glMTexCoord2fSGIS with TEXTURE1_SGIS). */
+/* Unit 1's s and t (glMTexCoord2fSGIS with TEXTURE1_SGIS), r 0 and q 1;
+ * the _4 form all four (glMultiTexCoord4ARB and the shorter ARB forms). */
 void v9x_gl_prim_texcoord1(V9X_GL_PIPELINE *pipeline, GLfloat s, GLfloat t);
+void v9x_gl_prim_texcoord1_4(V9X_GL_PIPELINE *pipeline, GLfloat s, GLfloat t,
+                             GLfloat r, GLfloat q);
+/* Whether batches carry batch_wide (slice 4a), outside Begin/End. */
+void v9x_gl_pipeline_wide(V9X_GL_PIPELINE *pipeline, int on);
 void v9x_gl_prim_normal(V9X_GL_PIPELINE *pipeline, GLfloat x, GLfloat y,
                         GLfloat z);
 void v9x_gl_prim_edge_flag(V9X_GL_PIPELINE *pipeline, GLboolean flag);
