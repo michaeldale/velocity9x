@@ -4,11 +4,10 @@ Status: route A chosen 2026-12-10; the first patch built the same day,
 checks 1 and 2 passed on M-5CAPM3: the BIOS now lists 1D3h-1D5h as
 1920x1080 and `Display=` reads `listed`
 ([record](../decisions/2026-12-10-route-m-x1300-patch-checks.md)).
-Check 3, the live switch with the owner watching, is owed. **Release
-blocker for 1.6:** until check 3 passes, the driver offers a desktop X1300
-a size nobody has seen it drive, and on a fresh install the first-logon
-switch would pick it. Before 1.6 ships either check 3 passes or
-`ati_timing16.c`'s plan is switched off. Phase 0 done the same day on M-5CAPM3
+Check 3 passed 2026-12-11: the owner set 1920x1080 and confirmed it sharp
+on DVI ([record](../decisions/2026-12-11-route-m-x1300-check3-owner-confirms.md)),
+so step 2 is done and the 1.6 release blocker is lifted; the revert helper
+was not exercised. Phase 0 done the same day on M-5CAPM3
 ([record](../decisions/2026-12-10-route-m-x1300-phase0.md)): the BIOS's
 4F02h takes its timing from table 3 in shadow RAM, the chipset's PAM
 registers can make it writable (entry 34 sits under PAM 92h), and entry
