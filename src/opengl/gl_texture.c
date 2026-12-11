@@ -76,6 +76,9 @@ void v9x_gl_textures_init(V9X_GL_TEXTURES *textures, V9X_GL_ALLOC_FN alloc,
     textures->release = release;
     textures->hw_release = 0;
     v9x_gl_texobj_defaults(&textures->default_object, 0u);
+    textures->default_object.target = V9X_GL_TEXTURE_2D;
+    v9x_gl_texobj_defaults(&textures->default_cube_object, 0u);
+    textures->default_cube_object.target = V9X_GL_TEXTURE_CUBE_MAP_ARB;
     textures->objects = 0;
     textures->capacity = 0ul;
     textures->find_hint = 0ul;
@@ -89,6 +92,8 @@ void v9x_gl_textures_init(V9X_GL_TEXTURES *textures, V9X_GL_ALLOC_FN alloc,
         textures->units[unit].env_color_packed = 0ul;
         textures->units[unit].enabled = 0;
         v9x_gl_combine_defaults(&textures->units[unit].combine);
+        textures->units[unit].bound_cube = 0u;
+        textures->units[unit].cube_enabled = 0;
     }
     textures->active = 0ul;
     textures->unpack_alignment = 4;
@@ -135,6 +140,19 @@ static void v9x_gl_texobj_free_levels(V9X_GL_TEXTURES *textures,
         object->levels[level].width = 0ul;
         object->levels[level].height = 0ul;
     }
+
+    /* A cube's other five faces, and the array that holds them. */
+    if (object->faces != 0) {
+        for (level = 0u;
+             level < (V9X_GL_CUBE_FACES - 1u) * V9X_GL_TEXTURE_LEVELS;
+             ++level) {
+            if (object->faces[level].texels != 0) {
+                textures->release(object->faces[level].texels);
+            }
+        }
+        textures->release(object->faces);
+        object->faces = 0;
+    }
 }
 
 void v9x_gl_textures_release(V9X_GL_TEXTURES *textures)
@@ -142,6 +160,7 @@ void v9x_gl_textures_release(V9X_GL_TEXTURES *textures)
     v9x_u32 i;
 
     v9x_gl_texobj_free_levels(textures, &textures->default_object);
+    v9x_gl_texobj_free_levels(textures, &textures->default_cube_object);
     for (i = 0ul; i < textures->capacity; ++i) {
         if (textures->objects[i].in_use) {
             v9x_gl_texobj_free_levels(textures, &textures->objects[i]);
@@ -154,6 +173,7 @@ void v9x_gl_textures_release(V9X_GL_TEXTURES *textures)
     textures->capacity = 0ul;
     for (i = 0ul; i < V9X_GL_TEXTURE_UNITS; ++i) {
         textures->units[i].bound = 0u;
+        textures->units[i].bound_cube = 0u;
     }
 }
 
@@ -180,6 +200,50 @@ static V9X_GL_TEXOBJ *v9x_gl_texobj_find(V9X_GL_TEXTURES *textures,
         }
     }
     return 0;
+}
+
+/* The object a cube binding names: name 0 is the default cube, not the
+ * default 2D texture (3.8.8 as ARB_texture_cube_map extends it). */
+static V9X_GL_TEXOBJ *v9x_gl_texobj_find_cube(V9X_GL_TEXTURES *textures,
+                                              GLuint name)
+{
+    if (name == 0u) {
+        return &textures->default_cube_object;
+    }
+    return v9x_gl_texobj_find(textures, name);
+}
+
+/* A cube's storage for its other five faces, made on first need; zero
+ * when the allocator refuses. */
+static int v9x_gl_texobj_cube_storage(V9X_GL_TEXTURES *textures,
+                                      V9X_GL_TEXOBJ *object)
+{
+    v9x_u32 bytes = (V9X_GL_CUBE_FACES - 1u) * V9X_GL_TEXTURE_LEVELS *
+                    (v9x_u32)sizeof(V9X_GL_TEXLEVEL);
+
+    if (object->faces != 0) {
+        return 1;
+    }
+    object->faces = (V9X_GL_TEXLEVEL *)textures->alloc(bytes);
+    if (object->faces == 0) {
+        return 0;
+    }
+    v9x_gl_tex_zero(object->faces, bytes);
+    return 1;
+}
+
+/* Face `face` (0-5) at `level`, or null for a face with no storage. */
+static V9X_GL_TEXLEVEL *v9x_gl_texobj_level(V9X_GL_TEXOBJ *object,
+                                            unsigned int face,
+                                            unsigned int level)
+{
+    if (face == 0u) {
+        return &object->levels[level];
+    }
+    if (object->faces == 0 || face >= V9X_GL_CUBE_FACES) {
+        return 0;
+    }
+    return &object->faces[(face - 1u) * V9X_GL_TEXTURE_LEVELS + level];
 }
 
 /* A free slot, the table grown when there is none. Null when the
@@ -221,6 +285,39 @@ static int v9x_gl_tex_allowed(V9X_GL_STATE *state)
         return 0;
     }
     return 1;
+}
+
+/*
+ * The selected unit's object for `target`, and in *face the cube face an
+ * image target names (0 for TEXTURE_2D). Parameter calls (`image` zero)
+ * take TEXTURE_2D and TEXTURE_CUBE_MAP; image calls take TEXTURE_2D and
+ * the six faces. Anything else is INVALID_ENUM, recorded, and null; the
+ * proxy is its callers' to handle. TEXTURE_1D is a legal GL 1.1 target
+ * that is not implemented yet.
+ */
+static V9X_GL_TEXOBJ *v9x_gl_tex_target(V9X_GL_STATE *state,
+                                        V9X_GL_TEXTURES *textures,
+                                        GLenum target, int image,
+                                        unsigned int *face)
+{
+    *face = 0u;
+    if (target == V9X_GL_TEXTURE_2D) {
+        return v9x_gl_texobj_find(textures,
+                                  V9X_GL_TEX_SELECTED(textures).bound);
+    }
+    if (!image && target == V9X_GL_TEXTURE_CUBE_MAP_ARB) {
+        return v9x_gl_texobj_find_cube(
+            textures, V9X_GL_TEX_SELECTED(textures).bound_cube);
+    }
+    if (image && target >= V9X_GL_TEXTURE_CUBE_MAP_POSITIVE_X_ARB &&
+        target <= V9X_GL_TEXTURE_CUBE_MAP_NEGATIVE_Z_ARB) {
+        *face = (unsigned int)(target -
+                               V9X_GL_TEXTURE_CUBE_MAP_POSITIVE_X_ARB);
+        return v9x_gl_texobj_find_cube(
+            textures, V9X_GL_TEX_SELECTED(textures).bound_cube);
+    }
+    v9x_gl_state_error(state, V9X_GL_INVALID_ENUM);
+    return 0;
 }
 
 void v9x_gl_tex_gen(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
@@ -275,6 +372,9 @@ void v9x_gl_tex_delete(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
             if (textures->units[unit].bound == names[i]) {
                 textures->units[unit].bound = 0u;
             }
+            if (textures->units[unit].bound_cube == names[i]) {
+                textures->units[unit].bound_cube = 0u;
+            }
         }
     }
 }
@@ -292,17 +392,20 @@ void v9x_gl_tex_bind(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
                      GLenum target, GLuint name)
 {
     V9X_GL_TEXOBJ *object;
+    int cube = target == V9X_GL_TEXTURE_CUBE_MAP_ARB;
 
     if (!v9x_gl_tex_allowed(state)) {
         return;
     }
     /* TEXTURE_1D is a legal target in GL 1.1 and is not implemented yet;
      * refusing it names that honestly rather than binding nothing. */
-    if (target != V9X_GL_TEXTURE_2D) {
+    if (target != V9X_GL_TEXTURE_2D && !cube) {
         v9x_gl_state_error(state, V9X_GL_INVALID_ENUM);
         return;
     }
-    if (name != 0u && v9x_gl_texobj_find(textures, name) == 0) {
+    object = cube ? v9x_gl_texobj_find_cube(textures, name)
+                  : v9x_gl_texobj_find(textures, name);
+    if (object == 0) {
         object = v9x_gl_texobj_slot(textures);
         if (object == 0) {
             v9x_gl_state_error(state, V9X_GL_OUT_OF_MEMORY);
@@ -310,7 +413,21 @@ void v9x_gl_tex_bind(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
         }
         v9x_gl_texobj_defaults(object, name);
     }
-    V9X_GL_TEX_SELECTED(textures).bound = name;
+    /* A name is a 2D texture or a cube from its first binding on. */
+    if (object->target != 0u && object->target != target) {
+        v9x_gl_state_error(state, V9X_GL_INVALID_OPERATION);
+        return;
+    }
+    if (cube && !v9x_gl_texobj_cube_storage(textures, object)) {
+        v9x_gl_state_error(state, V9X_GL_OUT_OF_MEMORY);
+        return;
+    }
+    object->target = target;
+    if (cube) {
+        V9X_GL_TEX_SELECTED(textures).bound_cube = name;
+    } else {
+        V9X_GL_TEX_SELECTED(textures).bound = name;
+    }
 }
 
 static int v9x_gl_tex_filter_valid(GLint value, int mipmaps)
@@ -326,16 +443,15 @@ void v9x_gl_tex_parameter(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
                           GLenum target, GLenum pname, GLint value)
 {
     V9X_GL_TEXOBJ *object;
+    unsigned int face;
 
     if (!v9x_gl_tex_allowed(state)) {
         return;
     }
-    if (target != V9X_GL_TEXTURE_2D) {
-        v9x_gl_state_error(state, V9X_GL_INVALID_ENUM);
+    object = v9x_gl_tex_target(state, textures, target, 0, &face);
+    if (object == 0) {
         return;
     }
-    object = v9x_gl_texobj_find(textures,
-                                V9X_GL_TEX_SELECTED(textures).bound);
     switch (pname) {
     case V9X_GL_TEXTURE_MIN_FILTER:
     case V9X_GL_TEXTURE_MAG_FILTER:
@@ -542,6 +658,12 @@ int v9x_gl_tex_restore_units(V9X_GL_TEXTURES *textures,
         V9X_GL_TEXOBJ *object = v9x_gl_texobj_find(textures, name);
 
         textures->units[unit] = units[unit].unit;
+        /* A cube deleted since the save reverts to the default cube: its
+         * images went with it, and no parameters were saved for it. */
+        if (v9x_gl_texobj_find_cube(textures,
+                                    textures->units[unit].bound_cube) == 0) {
+            textures->units[unit].bound_cube = 0u;
+        }
         /* Deleted since the save: an object again, as binding the name
          * would make it. */
         if (object == 0) {
@@ -580,16 +702,15 @@ unsigned int v9x_gl_tex_get_parameter(V9X_GL_STATE *state,
 {
     const V9X_GL_TEXOBJ *object;
     unsigned int i;
+    unsigned int face;
 
     if (!v9x_gl_tex_allowed(state)) {
         return 0u;
     }
-    if (target != V9X_GL_TEXTURE_2D) {
-        v9x_gl_state_error(state, V9X_GL_INVALID_ENUM);
+    object = v9x_gl_tex_target(state, textures, target, 0, &face);
+    if (object == 0) {
         return 0u;
     }
-    object = v9x_gl_texobj_find(textures,
-                                V9X_GL_TEX_SELECTED(textures).bound);
     *colour = 0;
     switch (pname) {
     case V9X_GL_TEXTURE_MIN_FILTER:
@@ -656,25 +777,30 @@ unsigned int v9x_gl_tex_get_level_parameter(V9X_GL_STATE *state,
                                             GLenum target, GLint level,
                                             GLenum pname, GLfloat *out)
 {
-    const V9X_GL_TEXOBJ *object;
+    V9X_GL_TEXOBJ *object = 0;
+    const V9X_GL_TEXLEVEL *image;
     v9x_u32 width;
     v9x_u32 height;
     GLenum base;
     GLfloat absent_format;
+    unsigned int face = 0u;
     int present;
 
     if (!v9x_gl_tex_allowed(state)) {
         return 0u;
     }
-    if (target != V9X_GL_TEXTURE_2D && target != V9X_GL_PROXY_TEXTURE_2D) {
-        v9x_gl_state_error(state, V9X_GL_INVALID_ENUM);
-        return 0u;
+    if (target != V9X_GL_PROXY_TEXTURE_2D) {
+        /* TEXTURE_2D or a cube face (ARB_texture_cube_map). */
+        object = v9x_gl_tex_target(state, textures, target, 1, &face);
+        if (object == 0) {
+            return 0u;
+        }
     }
     if (level < 0 || level >= (GLint)V9X_GL_TEXTURE_LEVELS) {
         v9x_gl_state_error(state, V9X_GL_INVALID_VALUE);
         return 0u;
     }
-    if (target == V9X_GL_PROXY_TEXTURE_2D) {
+    if (object == 0) {
         /* A proxy that could not be made has all its state zero (3.8.1),
          * its internal format too. */
         width = textures->proxy[level].width;
@@ -683,12 +809,11 @@ unsigned int v9x_gl_tex_get_level_parameter(V9X_GL_STATE *state,
         present = base != 0u;
         absent_format = 0.0f;
     } else {
-        object = v9x_gl_texobj_find(textures,
-                                    V9X_GL_TEX_SELECTED(textures).bound);
-        width = object->levels[level].width;
-        height = object->levels[level].height;
+        image = v9x_gl_texobj_level(object, face, (unsigned int)level);
+        width = image != 0 ? image->width : 0ul;
+        height = image != 0 ? image->height : 0ul;
         base = object->base_format;
-        present = object->levels[level].texels != 0 && base != 0u;
+        present = image != 0 && image->texels != 0 && base != 0u;
         absent_format = 1.0f;
     }
     if (pname >= V9X_GL_TEXTURE_RED_SIZE &&
@@ -810,6 +935,11 @@ void v9x_gl_tex_active(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
 int v9x_gl_tex_enable_selected(V9X_GL_TEXTURES *textures, GLenum cap,
                                int enable)
 {
+    /* The cube enable is every unit's own, unit 0's included. */
+    if (cap == V9X_GL_TEXTURE_CUBE_MAP_ARB) {
+        V9X_GL_TEX_SELECTED(textures).cube_enabled = enable ? 1 : 0;
+        return 1;
+    }
     if (cap != V9X_GL_TEXTURE_2D || textures->active == 0ul) {
         return 0;
     }
@@ -820,6 +950,10 @@ int v9x_gl_tex_enable_selected(V9X_GL_TEXTURES *textures, GLenum cap,
 int v9x_gl_tex_is_enabled_selected(const V9X_GL_TEXTURES *textures,
                                    GLenum cap, GLboolean *enabled)
 {
+    if (cap == V9X_GL_TEXTURE_CUBE_MAP_ARB) {
+        *enabled = V9X_GL_TEX_SELECTED(textures).cube_enabled ? 1 : 0;
+        return 1;
+    }
     if (cap != V9X_GL_TEXTURE_2D || textures->active == 0ul) {
         return 0;
     }
@@ -1203,7 +1337,10 @@ static int v9x_gl_tex_format_checks(V9X_GL_STATE *state, GLenum target,
                                     int proxy_allowed)
 {
     const V9X_GL_TEX_PACKING *packing = v9x_gl_tex_packing(type);
+    /* TEXTURE_2D, a cube face (ARB_texture_cube_map), or the proxy. */
     int target_ok = target == V9X_GL_TEXTURE_2D ||
+                    (target >= V9X_GL_TEXTURE_CUBE_MAP_POSITIVE_X_ARB &&
+                     target <= V9X_GL_TEXTURE_CUBE_MAP_NEGATIVE_Z_ARB) ||
                     (proxy_allowed && target == V9X_GL_PROXY_TEXTURE_2D);
 
     if (!target_ok || v9x_gl_tex_components(format) == 0u) {
@@ -1241,6 +1378,7 @@ void v9x_gl_tex_image_2d(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
     v9x_u16 *texels;
     unsigned int components;
     unsigned int pixel_bytes;
+    unsigned int face;
     v9x_u8 bytes[4];
     GLsizei x;
     GLsizei y;
@@ -1278,15 +1416,25 @@ void v9x_gl_tex_image_2d(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
         return;
     }
     /* Borders (border 1) are legal in GL 1.1 and not implemented; refused
-     * as a value the implementation cannot take. */
+     * as a value the implementation cannot take. A cube face is square
+     * (ARB_texture_cube_map). */
     if (base == 0u || level < 0 || level >= (GLint)V9X_GL_TEXTURE_LEVELS ||
         border != 0 || !v9x_gl_tex_power_of_two(width) ||
-        !v9x_gl_tex_power_of_two(height)) {
+        !v9x_gl_tex_power_of_two(height) ||
+        (target != V9X_GL_TEXTURE_2D && width != height)) {
         v9x_gl_state_error(state, V9X_GL_INVALID_VALUE);
         return;
     }
-    object = v9x_gl_texobj_find(textures,
-                                V9X_GL_TEX_SELECTED(textures).bound);
+    object = v9x_gl_tex_target(state, textures, target, 1, &face);
+    if (object == 0) {
+        return;
+    }
+    /* The default cube gets its face storage at its first image. */
+    if (target != V9X_GL_TEXTURE_2D &&
+        !v9x_gl_texobj_cube_storage(textures, object)) {
+        v9x_gl_state_error(state, V9X_GL_OUT_OF_MEMORY);
+        return;
+    }
     texels = (v9x_u16 *)textures->alloc((v9x_u32)width * (v9x_u32)height *
                                         2ul);
     if (texels == 0) {
@@ -1310,7 +1458,7 @@ void v9x_gl_tex_image_2d(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
             texels[(v9x_u32)y * (v9x_u32)width + (v9x_u32)x] = value;
         }
     }
-    slot = &object->levels[level];
+    slot = v9x_gl_texobj_level(object, face, (unsigned int)level);
     if (slot->texels != 0) {
         textures->release(slot->texels);
     }
@@ -1337,6 +1485,7 @@ void v9x_gl_tex_sub_image_2d(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
     V9X_GL_TEXLEVEL *slot;
     unsigned int components;
     unsigned int pixel_bytes;
+    unsigned int face;
     v9x_u8 bytes[4];
     GLsizei x;
     GLsizei y;
@@ -1349,10 +1498,12 @@ void v9x_gl_tex_sub_image_2d(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
         v9x_gl_state_error(state, V9X_GL_INVALID_VALUE);
         return;
     }
-    object = v9x_gl_texobj_find(textures,
-                                V9X_GL_TEX_SELECTED(textures).bound);
-    slot = &object->levels[level];
-    if (slot->texels == 0) {
+    object = v9x_gl_tex_target(state, textures, target, 1, &face);
+    if (object == 0) {
+        return;
+    }
+    slot = v9x_gl_texobj_level(object, face, (unsigned int)level);
+    if (slot == 0 || slot->texels == 0) {
         v9x_gl_state_error(state, V9X_GL_INVALID_OPERATION);
         return;
     }
@@ -1376,7 +1527,9 @@ void v9x_gl_tex_sub_image_2d(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
                 v9x_gl_tex_texel(bytes, format, object->base_format);
         }
     }
-    if (width != 0 && height != 0) {
+    /* The rectangles describe `levels` only, the one face a hardware copy
+     * is made from today. */
+    if (width != 0 && height != 0 && face == 0u) {
         V9X_GL_TEXRECT *dirty = &object->dirty[level];
         v9x_u32 right = (v9x_u32)xoffset + (v9x_u32)width;
         v9x_u32 bottom = (v9x_u32)yoffset + (v9x_u32)height;
@@ -1737,6 +1890,59 @@ void v9x_gl_tex_fit_cpu(V9X_GL_TEXTURES *textures, GLuint name,
     texture->levels = scratch;
     v9x_gl_tex_fit_named(textures, name, texture, scratch,
                          V9X_GL_TEXTURE_CPU_MAX);
+}
+
+const V9X_GL_TEXLEVEL *v9x_gl_tex_face_level(const V9X_GL_TEXOBJ *object,
+                                             v9x_u32 face, v9x_u32 level)
+{
+    if (level >= V9X_GL_TEXTURE_LEVELS) {
+        return 0;
+    }
+    return v9x_gl_texobj_level((V9X_GL_TEXOBJ *)object, (unsigned int)face,
+                               (unsigned int)level);
+}
+
+/*
+ * Cube completeness (ARB_texture_cube_map, 3.8.10 as it extends it): +X
+ * complete as a 2D texture is, with a square level 0, and every other face
+ * the same shape level for level. The base format is the object's, one
+ * for all six faces, so it cannot differ between them here.
+ */
+v9x_u32 v9x_gl_tex_cube_complete(const V9X_GL_TEXOBJ *object)
+{
+    v9x_u32 count;
+    v9x_u32 face;
+    v9x_u32 level;
+
+    if (object->faces == 0 ||
+        object->levels[0].width != object->levels[0].height) {
+        return 0ul;
+    }
+    count = v9x_gl_tex_complete(object);
+    if (count == 0ul) {
+        return 0ul;
+    }
+    for (face = 1ul; face < V9X_GL_CUBE_FACES; ++face) {
+        for (level = 0ul; level < count; ++level) {
+            const V9X_GL_TEXLEVEL *image =
+                v9x_gl_tex_face_level(object, face, level);
+
+            if (image == 0 || image->texels == 0 ||
+                image->width != object->levels[level].width ||
+                image->height != object->levels[level].height) {
+                return 0ul;
+            }
+        }
+    }
+    return count;
+}
+
+V9X_GL_TEXOBJ *v9x_gl_tex_bound_cube(V9X_GL_TEXTURES *textures)
+{
+    V9X_GL_TEXOBJ *object = v9x_gl_texobj_find_cube(
+        textures, V9X_GL_TEX_SELECTED(textures).bound_cube);
+
+    return object != 0 ? object : &textures->default_cube_object;
 }
 
 V9X_GL_TEXOBJ *v9x_gl_tex_bound_object(V9X_GL_TEXTURES *textures)

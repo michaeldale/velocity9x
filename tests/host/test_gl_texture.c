@@ -1803,12 +1803,155 @@ static void test_combine_state(void)
     v9x_gl_textures_release(&t);
 }
 
+/* Uploads a size x size RGB image filled with `value` to `target`. */
+static void cube_face(V9X_GL_STATE *s, V9X_GL_TEXTURES *t, GLenum target,
+                      GLint level, GLsizei width, GLsizei height,
+                      GLubyte value)
+{
+    static GLubyte rgb[8u * 8u * 3u];
+    unsigned int i;
+
+    for (i = 0u; i < sizeof(rgb); ++i) {
+        rgb[i] = value;
+    }
+    v9x_gl_tex_image_2d(s, t, target, level, V9X_GL_RGB, width, height, 0,
+                        V9X_GL_RGB, V9X_GL_UNSIGNED_BYTE, rgb);
+}
+
+/*
+ * GL_ARB_texture_cube_map's objects (step 1 of
+ * docs\plans\opengl-doom3-arb-path.md): a binding of its own per unit,
+ * six face targets for images, CUBE_MAP for parameters, cube completeness,
+ * the object's target fixed at its first binding, a default cube object
+ * apart from the 2D one, deletion and the unit's enable.
+ */
+static void test_cube_maps(void)
+{
+    static const GLubyte one[3] = { 255u, 255u, 255u };
+    V9X_GL_STATE s;
+    V9X_GL_TEXTURES t;
+    GLuint names[2];
+    GLfloat out[4];
+    GLboolean enabled = 0;
+    const V9X_GL_TEXLEVEL *face;
+    unsigned int f;
+    int is_colour = 0;
+
+    outstanding = 0l;
+    fresh(&s, &t);
+    v9x_gl_tex_gen(&s, &t, 2, names);
+    v9x_gl_tex_bind(&s, &t, V9X_GL_TEXTURE_CUBE_MAP_ARB, names[0]);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    TCHECK(t.units[0].bound_cube == names[0] && t.units[0].bound == 0u);
+    TCHECK(v9x_gl_tex_bound_cube(&t)->target == V9X_GL_TEXTURE_CUBE_MAP_ARB);
+
+    /* Five faces: not yet complete. A sixth: complete, one level. */
+    v9x_gl_tex_parameter(&s, &t, V9X_GL_TEXTURE_CUBE_MAP_ARB,
+                         V9X_GL_TEXTURE_MIN_FILTER, (GLint)V9X_GL_LINEAR);
+    for (f = 0u; f < 5u; ++f) {
+        cube_face(&s, &t, V9X_GL_TEXTURE_CUBE_MAP_POSITIVE_X_ARB + f, 0, 4,
+                  4, (GLubyte)(f * 40u));
+    }
+    TCHECK(v9x_gl_tex_cube_complete(v9x_gl_tex_bound_cube(&t)) == 0ul);
+    cube_face(&s, &t, V9X_GL_TEXTURE_CUBE_MAP_NEGATIVE_Z_ARB, 0, 4, 4, 200u);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    TCHECK(v9x_gl_tex_cube_complete(v9x_gl_tex_bound_cube(&t)) == 1ul);
+    face = v9x_gl_tex_face_level(v9x_gl_tex_bound_cube(&t), 5ul, 0ul);
+    TCHECK(face != 0 && face->width == 4ul && face->texels != 0);
+    /* Each face keeps its own image: -Z is 200, +X 0. */
+    TCHECK(face != 0 && face->texels[0] != v9x_gl_tex_face_level(
+                            v9x_gl_tex_bound_cube(&t), 0ul, 0ul)->texels[0]);
+
+    /* A face of another size breaks completeness; so does a missing
+     * mipmap level once the filter wants them. */
+    cube_face(&s, &t, V9X_GL_TEXTURE_CUBE_MAP_POSITIVE_X_ARB + 2u, 0, 8, 8,
+              7u);
+    TCHECK(v9x_gl_tex_cube_complete(v9x_gl_tex_bound_cube(&t)) == 0ul);
+    cube_face(&s, &t, V9X_GL_TEXTURE_CUBE_MAP_POSITIVE_X_ARB + 2u, 0, 4, 4,
+              7u);
+    TCHECK(v9x_gl_tex_cube_complete(v9x_gl_tex_bound_cube(&t)) == 1ul);
+    v9x_gl_tex_parameter(&s, &t, V9X_GL_TEXTURE_CUBE_MAP_ARB,
+                         V9X_GL_TEXTURE_MIN_FILTER,
+                         (GLint)V9X_GL_LINEAR_MIPMAP_LINEAR);
+    TCHECK(v9x_gl_tex_cube_complete(v9x_gl_tex_bound_cube(&t)) == 0ul);
+    for (f = 0u; f < V9X_GL_CUBE_FACES; ++f) {
+        cube_face(&s, &t, V9X_GL_TEXTURE_CUBE_MAP_POSITIVE_X_ARB + f, 1, 2,
+                  2, 1u);
+        cube_face(&s, &t, V9X_GL_TEXTURE_CUBE_MAP_POSITIVE_X_ARB + f, 2, 1,
+                  1, 1u);
+    }
+    TCHECK(v9x_gl_tex_cube_complete(v9x_gl_tex_bound_cube(&t)) == 3ul);
+
+    /* The parameter went to the cube object, not to the 2D default. */
+    TCHECK(t.default_object.min_filter == V9X_GL_NEAREST_MIPMAP_LINEAR);
+    TCHECK(v9x_gl_tex_get_parameter(&s, &t, V9X_GL_TEXTURE_CUBE_MAP_ARB,
+                                    V9X_GL_TEXTURE_MIN_FILTER, out,
+                                    &is_colour) == 1u &&
+           out[0] == (GLfloat)V9X_GL_LINEAR_MIPMAP_LINEAR);
+
+    /* Level queries take a face; sub-images write one face. */
+    TCHECK(v9x_gl_tex_get_level_parameter(&s, &t,
+                                          V9X_GL_TEXTURE_CUBE_MAP_NEGATIVE_Z_ARB,
+                                          1, 0x1000u, out) == 1u &&
+           out[0] == 2.0f);
+    v9x_gl_tex_sub_image_2d(&s, &t, V9X_GL_TEXTURE_CUBE_MAP_POSITIVE_X_ARB +
+                                        1u, 2, 0, 0, 1, 1, V9X_GL_RGB,
+                            V9X_GL_UNSIGNED_BYTE, one);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    TCHECK(v9x_gl_tex_face_level(v9x_gl_tex_bound_cube(&t), 1ul, 2ul)
+               ->texels[0] == 0xFFFFu);
+    TCHECK(v9x_gl_tex_face_level(v9x_gl_tex_bound_cube(&t), 0ul, 2ul)
+               ->texels[0] != 0xFFFFu);
+
+    /* Errors: CUBE_MAP is no image target and a face no parameter one; a
+     * face must be square; a name keeps the target it was first bound
+     * to. */
+    cube_face(&s, &t, V9X_GL_TEXTURE_CUBE_MAP_ARB, 0, 4, 4, 1u);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_ENUM);
+    v9x_gl_tex_parameter(&s, &t, V9X_GL_TEXTURE_CUBE_MAP_POSITIVE_X_ARB,
+                         V9X_GL_TEXTURE_MIN_FILTER, (GLint)V9X_GL_LINEAR);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_ENUM);
+    cube_face(&s, &t, V9X_GL_TEXTURE_CUBE_MAP_POSITIVE_X_ARB, 0, 4, 2, 1u);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_VALUE);
+    v9x_gl_tex_bind(&s, &t, V9X_GL_TEXTURE_2D, names[0]);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_OPERATION);
+    TCHECK(t.units[0].bound == 0u);
+    v9x_gl_tex_bind(&s, &t, V9X_GL_TEXTURE_2D, names[1]);
+    v9x_gl_tex_bind(&s, &t, V9X_GL_TEXTURE_CUBE_MAP_ARB, names[1]);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_INVALID_OPERATION);
+    TCHECK(t.units[0].bound_cube == names[0]);
+
+    /* Name 0: a default cube apart from the default 2D texture. */
+    v9x_gl_tex_bind(&s, &t, V9X_GL_TEXTURE_CUBE_MAP_ARB, 0u);
+    cube_face(&s, &t, V9X_GL_TEXTURE_CUBE_MAP_POSITIVE_X_ARB, 0, 2, 2, 9u);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    TCHECK(t.default_cube_object.levels[0].width == 2ul);
+    TCHECK(t.default_object.levels[0].texels == 0);
+
+    /* The enable is the unit's, on unit 0 as on unit 1. */
+    TCHECK(v9x_gl_tex_enable_selected(&t, V9X_GL_TEXTURE_CUBE_MAP_ARB, 1) ==
+           1);
+    TCHECK(v9x_gl_tex_is_enabled_selected(&t, V9X_GL_TEXTURE_CUBE_MAP_ARB,
+                                          &enabled) == 1 && enabled);
+    TCHECK(t.units[0].cube_enabled && !t.units[1].cube_enabled);
+
+    /* Deleting a bound cube reverts the unit to the default cube. */
+    v9x_gl_tex_bind(&s, &t, V9X_GL_TEXTURE_CUBE_MAP_ARB, names[0]);
+    v9x_gl_tex_delete(&s, &t, 1, &names[0]);
+    TCHECK(t.units[0].bound_cube == 0u);
+    TCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+
+    v9x_gl_textures_release(&t);
+    TCHECK(outstanding == 0l);
+}
+
 unsigned int v9x_run_gl_texture_tests(void)
 {
     gl_texture_failures = 0u;
     outstanding = 0l;
     test_texture_queries();
     test_combine_state();
+    test_cube_maps();
     test_names_and_binding();
     test_uploads();
     test_unsigned_short_uploads();

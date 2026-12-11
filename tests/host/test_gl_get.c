@@ -302,6 +302,23 @@ static void test_fog_index_and_edge_queries(void)
  * held, which is INVALID_OPERATION inside Begin/End. */
 static void test_stack_depth_and_stencil_queries(void)
 {
+    GLuint name = 0u;
+
+    fresh();
+    /* ARB_texture_cube_map's queries: its binding, its largest face and
+     * its enable as a Boolean, each the active unit's. */
+    GGCHECK(geti(V9X_GL_TEXTURE_BINDING_CUBE_MAP_ARB) == 0);
+    GGCHECK(geti(V9X_GL_MAX_CUBE_MAP_TEXTURE_SIZE_ARB) ==
+            (GLint)V9X_GL_TEXTURE_SIZE_MAX);
+    GGCHECK(geti(V9X_GL_TEXTURE_CUBE_MAP_ARB) == 0);
+    v9x_gl_tex_gen(&s, &t, 1, &name);
+    v9x_gl_tex_bind(&s, &t, V9X_GL_TEXTURE_CUBE_MAP_ARB, name);
+    (void)v9x_gl_tex_enable_selected(&t, V9X_GL_TEXTURE_CUBE_MAP_ARB, 1);
+    GGCHECK(geti(V9X_GL_TEXTURE_BINDING_CUBE_MAP_ARB) == (GLint)name);
+    GGCHECK(geti(V9X_GL_TEXTURE_CUBE_MAP_ARB) == 1);
+    GGCHECK(v9x_gl_state_get_error(&s) == V9X_GL_NO_ERROR);
+    v9x_gl_textures_release(&t);
+
     fresh();
     GGCHECK(geti(0x0BB0u) == 0 && geti(0x0BB1u) == 0);
     s.attrib_depth = 3ul;

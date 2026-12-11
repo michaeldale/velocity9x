@@ -188,6 +188,21 @@ static int v9x_gl_query(const V9X_GL_STATE *state,
     case 0x8069u: v9x_gl_one(out, V9X_GL_CLASS_INTEGER,
                              textures->units[textures->active].bound);
         return 1;
+    /* ARB_texture_cube_map (its state table): the active unit's binding
+     * and enable, and the face size glTexImage2D takes. */
+    case V9X_GL_TEXTURE_BINDING_CUBE_MAP_ARB:
+        v9x_gl_one(out, V9X_GL_CLASS_INTEGER,
+                   textures->units[textures->active].bound_cube);
+        return 1;
+    case V9X_GL_TEXTURE_CUBE_MAP_ARB:
+        v9x_gl_one(out, V9X_GL_CLASS_BOOLEAN,
+                   textures->units[textures->active].cube_enabled ? 1.0
+                                                                  : 0.0);
+        return 1;
+    case V9X_GL_MAX_CUBE_MAP_TEXTURE_SIZE_ARB:
+        v9x_gl_one(out, V9X_GL_CLASS_INTEGER,
+                   (double)V9X_GL_TEXTURE_SIZE_MAX);
+        return 1;
     /* Pixel operations (table 6.15). */
     case 0x0C10u:
         v9x_gl_four(out, V9X_GL_CLASS_INTEGER, state->scissor[0],

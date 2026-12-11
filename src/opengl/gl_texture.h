@@ -52,6 +52,19 @@
 #define V9X_GL_UNPACK_ALIGNMENT    0x0CF5u
 
 /*
+ * GL_ARB_texture_cube_map (the ARB's 1999 specification;
+ * docs\plans\opengl-doom3-arb-path.md step 1). CUBE_MAP is a binding,
+ * parameter and enable target; the six faces, +X, -X, +Y, -Y, +Z, -Z in
+ * token order, are image targets.
+ */
+#define V9X_GL_TEXTURE_CUBE_MAP_ARB          0x8513u
+#define V9X_GL_TEXTURE_BINDING_CUBE_MAP_ARB  0x8514u
+#define V9X_GL_TEXTURE_CUBE_MAP_POSITIVE_X_ARB 0x8515u
+#define V9X_GL_TEXTURE_CUBE_MAP_NEGATIVE_Z_ARB 0x851Au
+#define V9X_GL_MAX_CUBE_MAP_TEXTURE_SIZE_ARB 0x851Cu
+#define V9X_GL_CUBE_FACES 6u
+
+/*
  * The largest level 0 edge this implementation accepts, and the eleven
  * levels to 1x1 a 1024 chain has. 1024 since 2026-12-09: VLC 0.8.6 asks
  * for 1024x512 for any video over 512 wide and never reads
@@ -134,6 +147,14 @@ typedef struct v9x_gl_texobj {
      * (0: not asked since the object was made). */
     v9x_u32 alpha_binary_for;
     int alpha_binary;
+    /* The target the name was first bound to (TEXTURE_2D or
+     * TEXTURE_CUBE_MAP_ARB), 0 before that; binding it to the other is
+     * INVALID_OPERATION. A cube's +X face is `levels`; `faces` holds the
+     * other five, V9X_GL_TEXTURE_LEVELS each, allocated at its first
+     * binding as a cube. Base and storage formats are set by any face's
+     * level 0, and the dirty rectangles track `levels` only. */
+    GLenum target;
+    V9X_GL_TEXLEVEL *faces;
 } V9X_GL_TEXOBJ;
 
 /*
@@ -217,6 +238,11 @@ typedef struct v9x_gl_texunit {
     int enabled;
     /* Part of the unit, so TEXTURE_BIT's save of the unit keeps it. */
     V9X_GL_COMBINE combine;
+    /* The cube map binding and its enable, both units'. Unit 0's enable
+     * lives here rather than among the state's capabilities, so
+     * ENABLE_BIT does not save it; TEXTURE_BIT's save of the unit does. */
+    GLuint bound_cube;
+    int cube_enabled;
 } V9X_GL_TEXUNIT;
 
 typedef struct v9x_gl_textures {
@@ -224,8 +250,10 @@ typedef struct v9x_gl_textures {
     V9X_GL_FREE_FN release;
     /* Releases an object's `hw`; null when the ICD keeps none. */
     V9X_GL_FREE_FN hw_release;
-    /* Object 0 is the default texture; the rest grow on demand. */
+    /* Object 0 is the default texture, one per target (3.8.8); the rest
+     * grow on demand. */
     V9X_GL_TEXOBJ default_object;
+    V9X_GL_TEXOBJ default_cube_object;
     V9X_GL_TEXOBJ *objects;
     v9x_u32 capacity;
     /* The slot the last lookup found, tried first by the next: a draw
@@ -347,8 +375,9 @@ void v9x_gl_tex_active(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
                        GLenum target);
 /*
  * glEnable/glDisable/glIsEnabled of TEXTURE_2D with unit 1 selected, which
- * is unit 1's enable and not the state's capability. Non-zero when `cap`
- * was that and is done; zero leaves the call to the state.
+ * is unit 1's enable and not the state's capability, and of
+ * TEXTURE_CUBE_MAP_ARB on either unit. Non-zero when `cap` was one and is
+ * done; zero leaves the call to the state.
  */
 int v9x_gl_tex_enable_selected(V9X_GL_TEXTURES *textures, GLenum cap,
                                int enable);
@@ -408,6 +437,19 @@ void v9x_gl_tex_fit_cpu(V9X_GL_TEXTURES *textures, GLuint name,
 int v9x_gl_tex_dirty_rect(const V9X_GL_TEXOBJ *object, v9x_u32 copy_revision,
                           v9x_u32 level, V9X_GL_TEXRECT *rect);
 void v9x_gl_tex_dirty_reset(V9X_GL_TEXOBJ *object);
+
+/*
+ * A cube object's levels: the number it samples when cube complete, or
+ * zero (ARB_texture_cube_map's cube completeness: six faces each complete
+ * as a 2D texture would be, square, all the same size and base format).
+ * v9x_gl_tex_face_level is face 0-5 (+X to -Z) at `level`, null for a face
+ * the object has no storage for.
+ */
+v9x_u32 v9x_gl_tex_cube_complete(const V9X_GL_TEXOBJ *object);
+const V9X_GL_TEXLEVEL *v9x_gl_tex_face_level(const V9X_GL_TEXOBJ *object,
+                                             v9x_u32 face, v9x_u32 level);
+/* The selected unit's bound cube object (never null). */
+V9X_GL_TEXOBJ *v9x_gl_tex_bound_cube(V9X_GL_TEXTURES *textures);
 
 /* The selected unit's bound object (never null: name 0 is the default
  * texture). */
