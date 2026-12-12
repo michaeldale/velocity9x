@@ -20,6 +20,26 @@ build identifier so exact guest-tested binaries remain traceable.
   slot there at the panel's own 1024x576. A panel size the BIOS lacks
   (GitHub issue 49's 1280x800) has not been run
   ([record](docs/decisions/2026-12-12-945gse-panel-slot-patch.md)).
+- **`vbe` and `ati` packages (the Radeons whose desktop goes through the
+  screen copy): no more mouse pointers left behind on the screen.** When
+  a game or benchmark held the screen through DirectDraw (3DMark 99's and
+  2000's splash, Flight Simulator 98 in full screen), moving the mouse
+  left copies of the pointer behind, which disappeared again when the
+  pointer passed back over them. Windows leaves the pointer where it is
+  while DirectDraw has the screen and takes it away later; the driver
+  never copied that place to the screen. It does now. Confirmed by the
+  owner of an HD 7570 with his own mouse; one or two pointers can still
+  be left just as 3DMark's main window opens. In Flight Simulator 98 the
+  pointer over the 3D view now shows only while it moves (still open)
+  ([issue](docs/issues/2026-12-09-fs98-flip-cursor-trail.md)).
+- **`ati` package, Ryzen 5000 graphics (Cezanne): groundwork for 3D, no
+  Direct3D yet.** The graphics engine's command processor now stays
+  running for the whole session, and at the first DirectDraw start of
+  each boot the driver draws a small rectangle and two shaded triangles
+  off screen and checks every pixel, writing the result to
+  `C:\V9XDIAG\V9XS15DR.TXT`. Nothing is shown and nothing more is
+  claimed; both passed on one owner's Ryzen 9 5900HX
+  ([record](docs/decisions/2026-12-12-cezanne-first-3d-rectangle.md)).
 
 ## 1.6.0 - 2026-12-11
 
