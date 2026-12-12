@@ -20,6 +20,9 @@
 #include "velocity9x/d3dmode.h"
 #include "velocity9x/diagpaths.h"
 #include "velocity9x/hw16.h"
+#ifdef V9X_INTEL_GMA_FAMILY
+#include "hsw_panel16.h"
+#endif
 /* struct v9x_mode_masks, for the runtime mask table. */
 #include "velocity9x/vbe_modes.h"
 #include "win9x_display_abi.h"
@@ -741,6 +744,10 @@ static void v9x_publish_hardware_diagnostics(void)
      * that key expecting the manifest's own words. A second key says the same
      * thing without either half having to know about the other.
      */
+#ifdef V9X_INTEL_GMA_FAMILY
+    if (device && device->device_id == 0x0416u)
+        v9x_write_hardware_info("PanelMMIO", v9x_panel_mmio ? "mapped" : "unavailable");
+#endif
     v9x_write_hardware_info("GdiAcceleration", v9x_gdi_accel_state_text());
     v9x_write_hardware_info("EngineCaps", v9x_gdi_accel_engine_caps_text());
 #ifdef V9X_INTEL_GMA_FAMILY
@@ -792,6 +799,12 @@ static void v9x_publish_hardware_diagnostics(void)
 static void v9x_publish_hardware_event(WORD kind,
                                        const V9X_HW16_MODE *mode)
 {
+#ifdef V9X_INTEL_GMA_FAMILY
+    if (kind == V9X_HW16_EVENT_DISABLE)
+        v9x_panel_release();
+    else if (v9x_panel_mmio)
+        (void)v9x_panel_action(V9X_PANEL_APPLY);
+#endif
     if (v9x_hw16.publish_event != 0) {
         v9x_hw16.publish_event(kind, mode != 0 ? mode->vbe_mode : 0u);
     }

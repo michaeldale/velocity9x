@@ -2693,6 +2693,38 @@ V9xMiniI9xxRingDiagDone:
     retf    2
 V9XMINII9XXRINGDIAG ENDP
 
+PUBLIC V9XPANELSUBSYSTEM
+V9XPANELSUBSYSTEM PROC FAR
+    push    bx
+    push    ecx
+    push    di
+    ; Integrated Haswell graphics is 00:02.0. Check live identity before
+    ; consulting its subsystem, independent of enumerated registry history.
+    mov     bx, 0010h
+    xor     di, di
+    mov     ax, 0b10ah
+    int     1ah
+    jc      short PanelSubsystemMissing
+    cmp     ecx, 04168086h
+    jne     short PanelSubsystemMissing
+    mov     di, 002ch
+    mov     ax, 0b10ah
+    int     1ah
+    jc      short PanelSubsystemMissing
+    mov     ax, cx
+    shr     ecx, 16
+    mov     dx, cx
+    jmp     short PanelSubsystemDone
+PanelSubsystemMissing:
+    xor     ax, ax
+    xor     dx, dx
+PanelSubsystemDone:
+    pop     di
+    pop     ecx
+    pop     bx
+    retf
+V9XPANELSUBSYSTEM ENDP
+
 ; WORD FAR PASCAL V9xPciReadHswConfig(DWORD FAR *bar0, DWORD FAR *gmadr,
 ;                                     DWORD FAR *bdsm)
 ;

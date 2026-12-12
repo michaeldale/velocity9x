@@ -1,4 +1,5 @@
 #include "velocity9x/hw16.h"
+#include "hsw_panel16.h"
 #include "velocity9x/intel_hsw.h"
 #include "velocity9x/engine_abi.h"
 #include "velocity9x/pat.h"
@@ -456,6 +457,7 @@ static void v9x_hsw_fill_engine_for(unsigned long chip,
     *engine_type = V9X_DD_ENGINE_TYPE_NONE;
     *engine_caps = 0ul;
 
+    v9x_panel_mmio = 0ul;
     v9x_hsw_engine_status = "config-unread";
     if (V9xPciReadHswConfig(&bar0, &gmadr, &bdsm) == 0u) {
         return;
@@ -469,6 +471,8 @@ static void v9x_hsw_fill_engine_for(unsigned long chip,
 
     v9x_hsw_engine_status = code == 0x10u ? "open-reused" : "open";
     v9x_hsw_pat_cover_reserve(reserve);
+    if (v9x_hw16_active_device()->device_id == 0x0416u)
+        v9x_panel_mmio = mmio;
     *control_linear_base = mmio;
     *mapped_aperture_bytes = 0x00200000ul;
     *ring_linear_base = reserve;

@@ -99,6 +99,7 @@ function Get-V9xHostSourceNames {
         'src\chipsets\intel\hsw_wa.c',
         # Haswell primary-plane scanout arithmetic (Phase F3).
         'src\chipsets\intel\hsw_display.c',
+        'src\chipsets\intel\hsw\hsw_panel.c',
         # Gen4 (GM965) 3D state and command builders, EU encoder and kernels.
         'src\chipsets\intel\g4_3d.c',
         'src\chipsets\intel\g4_eu.c',
@@ -534,6 +535,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_intel_snb_3d.c',
         'tests\host\test_intel_hsw_pipe.c',
         'tests\host\test_intel_hsw_display.c',
+        'tests\host\test_hsw_panel_controls.c',
         'tests\host\test_intel_g4.c',
         'tests\host\test_i9xx_ring.c',
         'tests\host\test_i9xx_blt.c',

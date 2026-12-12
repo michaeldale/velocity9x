@@ -59,6 +59,7 @@ $diagDir = Join-Path $repoRoot "tools\diag"
 $includeDir = Join-Path $repoRoot "include"
 $sources = @(
     (Join-Path $diagDir "settings_propsheet.c"),
+    (Join-Path $diagDir "settings_panel.c"),
     (Join-Path $diagDir "settings_status.c"),
     (Join-Path $diagDir "settings_syncmodes.c"),
     (Join-Path $diagDir "settings_engine.c"),
