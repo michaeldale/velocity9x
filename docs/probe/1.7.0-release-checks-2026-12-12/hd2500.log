@@ -1,0 +1,3 @@
+[+0:03] agent 0.20.1, boot 78, desktop True
+[+0:20] display card present: 8086:0152
+[+0:23] ERROR: A WININIT.INI is already pending; not installing over it.
