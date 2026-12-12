@@ -1,6 +1,6 @@
 # FS98 full screen: the pointer leaves a trail of arrows over the cockpit (HD 7570, 1.4.1)
 
-Date: 2026-12-09. Status: **fixed in the working tree, measured by the
+Date: 2026-12-09. Status: **reopened 2026-12-11: the owner still sees the trail on 1.6.0, in FS98 and at 3DMark 99's splash, and on a FirePro W4100.** Earlier: fixed in the working tree, measured by the
 agent in FS98 on the owner's card (boot 59); the owner's own FS98 check
 is owed.** The first fix (the flipped-page cursor's restore, below) was
 real but not FS98's cause: FS98 never flips. The cause is the screen
@@ -279,3 +279,22 @@ Evidence: [`../probe/fs98-flip-cursor-trail-turks-2026-12-09/`](../probe/fs98-fl
 `release` and `release-2` the release-check runs with their generated
 summaries; `fs98-boot54` to `fs98-boot59-fix3` the FS98 runs,
 `release-3` to `release-5` the installs of the shadow fixes).
+
+## The owner: still there in 1.6.0 (2026-12-11)
+
+Remote-help chat, M-P2BQPT, 2026-12-11 22:03Z, after the 1.6.0 release
+build was installed on the card that morning: the trailing pointer "is
+still not resolved ... present even in v.1.6.0". Earlier the same chat
+(2026-12-09 02:02-05:00Z, after the boot 59 build) the owner reported:
+
+- artifacts still in FS98 (details in "UPDATE #2" of
+  `FS98_Issues_HD7570.doc` on the owner's desktop, not read yet);
+- the same trail in 3DMark 99, from the moment the splash screen appears
+  in its full-screen mode until the main window opens, when the mouse
+  moves; PrtScrn clears the marks, so no screenshot;
+- the same 3DMark 99 trail on another of the owner's machines, a FirePro
+  W4100 (not a remote-help machine here).
+
+So the boot 59 fix did not end it on the owner's hardware, and FS98 is
+not the only trigger: a program in exclusive mode before it first draws
+shows it too. Status reopened. Not investigated yet.
