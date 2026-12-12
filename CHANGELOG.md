@@ -6,6 +6,13 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.7.0 - not yet released
 
+- **`intel-gma` package: the HD Graphics 4600 in laptops (`8086:0416`)
+  installs.** It uses the desktop HD 4600's code. A user ran 1.6.0 on a
+  Dell Precision M4800 with this id added by hand: OpenGL (Quake 2) and
+  3DMark worked, with some Direct3D issues and some DOS games jittery in
+  full screen, not yet looked at. Not run on any machine we reach
+  ([record](docs/decisions/2026-12-13-haswell-mobile-0416-alias.md)).
+
 - **OpenGL: Minecraft 1.7.10's blocks are textured again.** The game sets
   OpenGL 1.2's `GL_TEXTURE_MAX_LEVEL` and uploads only that many mipmap
   levels; the OpenGL driver refused the setting, judged the block atlas

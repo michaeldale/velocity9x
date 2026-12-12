@@ -662,7 +662,9 @@ built on the same chip design:
 - the other S3 Trio models;
 - the rest of the Rage II and Rage Pro lines;
 - the Voodoo5, using one of its two chips;
-- the Intel HD Graphics 4400 (`8086:041E`), using the HD 4600's code.
+- the Intel HD Graphics 4400 (`8086:041E`), using the HD 4600's code;
+- the Intel HD Graphics 4600 in laptops (`8086:0416`), using the desktop
+  HD 4600's code (one user ran 1.6.0 on it with the id added by hand).
 
 These should start up, but are not supported. Their PCI ids are in each
 family's manifest under [packaging/families/](packaging/families/), and

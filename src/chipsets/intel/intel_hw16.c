@@ -20,6 +20,7 @@ extern const V9X_HW16_DEVICE v9x_g41_x4500_device;
 extern const V9X_HW16_DEVICE v9x_gm45_gma4500mhd_device;
 extern const V9X_HW16_DEVICE v9x_hsw_hd4600_device;
 extern const V9X_HW16_DEVICE v9x_hsw_hd4400_device;
+extern const V9X_HW16_DEVICE v9x_hsw_hd4600_mobile_device;
 extern const V9X_HW16_DEVICE v9x_ivb_hd4000_device;
 extern const V9X_HW16_DEVICE v9x_ivb_hd4000_mobile_device;
 extern const V9X_HW16_DEVICE v9x_ivb_hd2500_device;
@@ -50,6 +51,7 @@ static int v9x_intel_is_gen7(void)
 
     return device == &v9x_hsw_hd4600_device ||
            device == &v9x_hsw_hd4400_device ||
+           device == &v9x_hsw_hd4600_mobile_device ||
            device == &v9x_ivb_hd4000_device ||
            device == &v9x_ivb_hd4000_mobile_device ||
            device == &v9x_ivb_hd2500_device ||
@@ -93,6 +95,7 @@ static const V9X_HW16_DEVICE * const v9x_intel_devices[] = {
     &v9x_gm45_gma4500mhd_device,
     &v9x_hsw_hd4600_device,
     &v9x_hsw_hd4400_device,
+    &v9x_hsw_hd4600_mobile_device,
     &v9x_ivb_hd4000_device,
     &v9x_ivb_hd4000_mobile_device,
     &v9x_ivb_hd2500_device,
@@ -260,7 +263,8 @@ const V9X_HW16_OPS v9x_hw16 = {
     /* Strict PCI identity: only 8086:27AE, 8086:2592, 8086:A011, 8086:29C2,
      * 8086:2A02, 8086:2E22, 8086:2E12, 8086:2A42, 8086:0042, 8086:0412,
      * 8086:0162, the 2E22's alias 8086:2E32, the 0042's alias 8086:0046,
-     * the 0412's alias 8086:041E, the 0162's aliases 8086:0166 and
+     * the 0412's aliases 8086:041E and 8086:0416, the 0162's aliases
+     * 8086:0166 and
      * 8086:0152, 8086:0112 and its alias 8086:0122 are claimed. */
     0u,
     0,

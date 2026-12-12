@@ -79,6 +79,10 @@
 /* Its alias, Haswell GT2 desktop as HD Graphics 4400: bound on a DOS survey,
  * not run (docs\decisions\2026-10-23-haswell-hd4400-041e-alias.md). */
 #define V9X_PCI_DEVICE_HD4400_HSW        ((v9x_u16)0x041Eu)
+/* And Haswell GT2 mobile, HD Graphics 4600 in a laptop: a VOGONS user ran
+ * 1.6.0 on a Dell Precision M4800 with only this id added to the INF, not
+ * run here (docs\decisions\2026-12-13-haswell-mobile-0416-alias.md). */
+#define V9X_PCI_DEVICE_HD4600M_HSW       ((v9x_u16)0x0416u)
 /*
  * Ivy Bridge GT2 desktop, HD Graphics 4000: Gen7, on the Haswell path for
  * 2D (the same BAR layout, GTT and BCS ring), with Ivy Bridge's forcewake

@@ -618,6 +618,32 @@ const V9X_HW16_DEVICE v9x_hsw_hd4400_device = {
 };
 
 /*
+ * The HD 4600's mobile part, 8086:0416: the same GT2 in a laptop. A VOGONS
+ * user ran 1.6.0 on a Dell Precision M4800 (coreboot and SeaBIOS) with only
+ * this id added to the INF: OpenGL in Quake 2 and a 3DMark run worked,
+ * Direct3D had issues and some DOS games twitched in full screen. It has not
+ * run here; everything but the identity is the 0412's
+ * (docs\decisions\2026-12-13-haswell-mobile-0416-alias.md).
+ */
+const V9X_HW16_DEVICE v9x_hsw_hd4600_mobile_device = {
+    0x8086u, 0x0416u,
+    "Intel HD Graphics 4600 (Haswell mobile)",
+    "8086", "0416",
+    "none",
+    "vbe-lfb",
+    "directdraw-fill-blt",
+    "hardware-gen75",
+    0,
+    v9x_hsw_fill_engine,
+    2u,
+    1u,
+    V9X_HSW_MAP_BYTES,
+    v9x_hsw_reserve_offset,
+    1u,
+    v9x_hsw_write_combine
+};
+
+/*
  * Ivy Bridge GT2 desktop on the same path. The heap layout is Haswell's:
  * i915 decodes 1082C0h the same way on Gen7 and Gen7.5
  * (gen7_get_stolen_reserved). Its Direct3D word names Gen7 rather than
