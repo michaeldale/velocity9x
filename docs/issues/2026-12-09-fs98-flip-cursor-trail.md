@@ -1,6 +1,6 @@
 # FS98 full screen: the pointer leaves a trail of arrows over the cockpit (HD 7570, 1.4.1)
 
-Date: 2026-12-09. Status: **reopened 2026-12-11: the owner still sees the trail on 1.6.0, in FS98 and at 3DMark 99's splash, and on a FirePro W4100.** Earlier: fixed in the working tree, measured by the
+Date: 2026-12-09. Status: **fixed in source 2026-12-12 (40770afb, the busy-screen trail), all release probes pass on the owner's card (boot 76); the owner's repeat of the real-mouse test and FS98 owed.** Earlier: reopened 2026-12-11 (still on 1.6.0); fixed in the working tree, measured by the
 agent in FS98 on the owner's card (boot 59); the owner's own FS98 check
 is owed.** The first fix (the flipped-page cursor's restore, below) was
 real but not FS98's cause: FS98 never flips. The cause is the screen
@@ -358,3 +358,31 @@ back over it copies the repaired shadow out, which matches the owner's
 Win16 lock that 3DMark's redraws hold, so they never land in a busy
 window, which would explain why the sweeps did not reproduce it. The
 owner's `/splashlog` run with the real mouse is asked for; not run yet.
+
+## Reproduced with the real mouse, cause, fix (2026-12-12)
+
+Evidence: [`owner-splashlog-2026-12-12/`](../probe/fs98-flip-cursor-trail-turks-2026-12-09/owner-splashlog-2026-12-12/).
+
+- The owner's `/splashlog` run (08:16Z, 1.6.0, boot 73): the frame
+  buffer above the splash holds whole arrows and edge slivers
+  (`fb-real-mouse.png`); the **shadow at the same moment is clean**, its
+  one pointer elsewhere (`shadow-real-mouse.png`). HeldPolls 19 (exclusive
+  mode for ~19 ms, the 640x480 round trip), 21 overlap read-backs. So the
+  shadow was right and the copies out missed places: not a bad read-back.
+- Cause: the DIB Engine tests DE_BUSY before drawing the pointer, and
+  DirectDraw sets it while it has the primary. A move then leaves the
+  pointer drawn where it was; the engine lifts it later, at a free move
+  or CheckCursor, in the shadow only. `shadow16.c` copied out the
+  requested rectangles (old and new at a move, the current one at
+  CheckCursor), never where the pointer had been left drawn.
+- Fix 1, `5eab8882`: a trail (`shadow.c`) of every pointer rectangle since
+  the engine last drew the pointer, copied out when it draws with the
+  screen free. It broke V9XWPRS (boots 74, 75): the probe jumps the
+  pointer from its window to the screen's corner, and the bounding box
+  between them covered presented pixels the shadow had not read back.
+- Fix 2, `40770afb`: the trail copies only after a busy deferral, and its
+  exact span is read back before the engine runs. Boot 76: all seven
+  release probes pass (V9XWPRS included).
+
+Status: fixed in source and measured by the probes on the owner's card;
+the owner's repeat of `/splashlog`, and FS98, are owed.
