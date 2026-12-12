@@ -903,7 +903,7 @@ static void v9x_s15_draw_test(void)
         *v9x_s15_window(V9X_S15_DRAW_PS_AT + index * 4ul) = shader[index];
     }
     *v9x_s15_window(V9X_S15_DRAW_FENCE_AT) = 0ul;
-    for (index = 0ul; index < V9X_S15_DRAW_WIDTH * V9X_S15_DRAW_HEIGHT;
+    for (index = 0ul; index < V9X_S15_DRAW_WIDTH * V9X_S15_DRAW_HEIGHT * 4ul;
          ++index) {
         *v9x_s15_window(V9X_S15_DRAW_TARGET_AT + index * 4ul) =
             V9X_S15_DRAW_FILL;
@@ -1006,6 +1006,50 @@ static void v9x_s15_draw_test(void)
                 if (first_bad_at == 0xfffffffful) {
                     first_bad_at = (y << 16) | x;
                     first_bad_value = pixel;
+                }
+            }
+        }
+    }
+    /* The whole target as a map, a row a line: '.' the fill, 'R' the
+     * inside pixel's colour, 'x' anything else. Boot 157's first draw put
+     * 32 pixels outside the rectangle and none in it. */
+    {
+        DWORD colour = *v9x_s15_window(V9X_S15_DRAW_TARGET_AT +
+                                       (4ul * V9X_S15_DRAW_WIDTH + 8ul) *
+                                       4ul);
+        char line[V9X_S15_DRAW_WIDTH + 8];
+
+        if (colour == V9X_S15_DRAW_FILL) {
+            colour = 0xff0000fful;
+        }
+        for (y = 0ul; y < V9X_S15_DRAW_HEIGHT; ++y) {
+            line[0] = 'R';
+            line[1] = 'o';
+            line[2] = 'w';
+            line[3] = (char)('A' + y);
+            line[4] = '=';
+            for (x = 0ul; x < V9X_S15_DRAW_WIDTH; ++x) {
+                DWORD pixel = *v9x_s15_window(V9X_S15_DRAW_TARGET_AT +
+                                              (y * V9X_S15_DRAW_WIDTH + x) *
+                                              4ul);
+
+                line[5ul + x] = pixel == V9X_S15_DRAW_FILL ? '.' :
+                                pixel == colour ? 'R' : 'x';
+            }
+            line[5ul + V9X_S15_DRAW_WIDTH] = '\r';
+            line[6ul + V9X_S15_DRAW_WIDTH] = '\n';
+            line[7ul + V9X_S15_DRAW_WIDTH] = '\0';
+            v9x_s15_log_text(log, line);
+        }
+        /* And past the target, in case rows landed beyond it. */
+        for (y = V9X_S15_DRAW_HEIGHT; y < 4ul * V9X_S15_DRAW_HEIGHT; ++y) {
+            for (x = 0ul; x < V9X_S15_DRAW_WIDTH; ++x) {
+                if (*v9x_s15_window(V9X_S15_DRAW_TARGET_AT +
+                                    (y * V9X_S15_DRAW_WIDTH + x) * 4ul) ==
+                    colour) {
+                    ++outside_bad;
+                    v9x_s15_log_hex(log, "BeyondYX=", (y << 16) | x);
+                    x = V9X_S15_DRAW_WIDTH;
                 }
             }
         }

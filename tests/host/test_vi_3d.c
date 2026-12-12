@@ -937,6 +937,13 @@ static void test_solid_rect_gfx9(void)
     CHECK(buffer[at + 4ul] == (V9X_VI_CB_FORMAT_8_8_8_8 << 2));
     CHECK(buffer[at + 5ul] == (1ul << 28));
 
+    /* CB_MRT0_EPITCH A1E8h: the pitch less one. Left at the clear
+     * state's 0, M-VEYK4N's first draw (boot 158) put every row of the
+     * rectangle on row 0. */
+    at = find_context(buffer, stream.count, 0xa1e8ul);
+    CHECK(at != 0ul);
+    CHECK(buffer[at] == 63ul);
+
     /* No depth: DB_Z_INFO and DB_STENCIL_INFO at A00Eh, both 0; nothing at
      * VI's A010h. */
     at = find_context(buffer, stream.count, 0xa00eul);

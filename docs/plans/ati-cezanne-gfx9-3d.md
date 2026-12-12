@@ -70,7 +70,18 @@ package c58d9b01-dirty = 819c6d5c's code), boot 156 by the agent's
 Gate partly met: the scratch tests pass after mode switches and across
 programs; the DOS box case and a run of more than a few minutes are
 not done. The read-pointer reset is not needed while the CP stays up.
-Phase 2 (gpu_init and the first draw) can start.
+
+Phase 2, the first draw: **done at boot 159** (2026-12-12): a solid
+rectangle through the shader core into a linear 32 bpp target, every
+pixel right ([record](../decisions/2026-12-12-cezanne-first-3d-rectangle.md)).
+Built as a GFX9 mode of `vi_3d.c` and a once-a-session draw in the HAL,
+not the standalone V9XRN3D probe planned above: the HAL already owns a
+running CP and the window, and a probe would have had to bring the CP up
+again. gpu_init needed nothing new: GB_ADDR_CONFIG and the golden
+settings are the ring test's, and PA_SC_RASTER_CONFIG arrives set. GFX9
+needs CB_MRT0_EPITCH (the pitch less one), which GFX8 has no equivalent
+of; without it every row landed on row 0. Phase 3 (Gouraud, texture,
+depth) is next.
 
 Phase 6 of [ati-renoir-cezanne-gfx9.md](ati-renoir-cezanne-gfx9.md): the
 graphics CP and Direct3D on M-VEYK4N's Cezanne (`1002:1638`). What is

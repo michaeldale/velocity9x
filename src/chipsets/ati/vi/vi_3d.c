@@ -196,6 +196,8 @@
 #define VI_DB_Z_INFO_GFX9           0xa00eul
 #define VI_CB_ATTRIB_2D_GFX9        (1ul << 28)
 #define VI_STAGES_MAX_PRIMGRP_GFX9  (2ul << 15)
+/* CB_MRT0_EPITCH (gc_9_0_offset.h 1E8h): EPITCH, 15:0, the pitch less one. */
+#define VI_CB_MRT0_EPITCH_GFX9      0xa1e8ul
 
 /* Depth (gfx_8_0_sh_mask.h). DB_Z_INFO: FORMAT Z_16 (1) at 1:0,
  * TILE_SPLIT 15:13 and TILE_MODE_INDEX 22:20, both from GB_TILE_MODE5.
@@ -562,6 +564,12 @@ static void v9x_vi_3d_common_state(struct v9x_vi_pm4 *stream, v9x_u32 low,
         values[5] = tile_mode_index & 0x1ful;
     }
     v9x_vi_pm4_set_context(stream, VI_CB_COLOR0_BASE, values, 13ul);
+    if (stream->gfx9) {
+        /* The pitch the CB addresses rows by, less one (radeonsi's
+         * epitch). The clear state's 0 put every row on row 0 (M-VEYK4N,
+         * boot 158). */
+        v9x_vi_context1(stream, VI_CB_MRT0_EPITCH_GFX9, pitch - 1ul);
+    }
     values[0] = target_mask & VI_CB_TARGET_MASK_RGBA;
     values[1] = VI_CB_TARGET_MASK_RGBA;
     v9x_vi_pm4_set_context(stream, VI_CB_TARGET_MASK, values, 2ul);
