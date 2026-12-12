@@ -4,9 +4,36 @@ Date: 2026-12-07. Status: decision 1 taken (Michael, 2026-12-12: 3D
 now). Phase 0's probe built 2026-12-12, not run: `V9XRNAU` reads 23 more
 GC registers (listed in `renoir_audio_probe.asm`, "Direct3D Phase 0"),
 each offset checked by computation against Linux v6.12's
-`gc_9_0_offset.h`. M-VEYK4N went offline before the upload. Run it twice
-in one boot: before any DirectDraw program (ReBIOS's state), then after
-one (the HAL's PSP load, golden settings and CP ring test have run).
+`gc_9_0_offset.h`. Run it twice in one boot: before any DirectDraw
+program (ReBIOS's state), then after one (the HAL's PSP load, golden
+settings and CP ring test have run).
+
+Phase 0, after DirectDraw, measured on M-VEYK4N boot 154 (2026-12-12,
+build 99e5e74d-dirty installed; V9XDDP run first). Capture:
+[`../probe/cezanne-gfx9-3d-phase0-2026-12-12/`](../probe/cezanne-gfx9-3d-phase0-2026-12-12/).
+Fields decoded with Linux's `gc_9_0_sh_mask.h`:
+
+- GB_ADDR_CONFIG `24000042`: NUM_PIPES 2 (four), NUM_SHADER_ENGINES 0
+  (one), NUM_RB_PER_SE 1 (two), MAX_COMPRESSED_FRAGS 1, ROW_SIZE 2.
+  The same as `_READ`.
+- CC_RB_BACKEND_DISABLE and GC_USER_RB_BACKEND_DISABLE `0`: both RBs on.
+- CC_GC_SHADER_ARRAY_CONFIG `FF000000`: INACTIVE_CUS FF00h, so CUs 0-7
+  of SE0/SH0 (GRBM_GFX_INDEX `0`, not broadcast). GC_USER_* `0`.
+  RLC_LB_ALWAYS_ACTIVE_CU_MASK `1`, RLC_PG_ALWAYS_ON_CU_MASK `3`,
+  SPI_PG_ENABLE_STATIC_CU_MASK `FF`.
+- CC_GC_PRIM_CONFIG `0E020000`: INACTIVE_IA 2, INACTIVE_VGT_PA Eh.
+- PA_SC_RASTER_CONFIG `4A00126A`, `_1` `4C`: already programmed; by
+  whom is state A's question.
+- SQ_CONFIG `01180000`, SPI_CONFIG_CNTL `0062C688`, DB_DEBUG `0`,
+  SQ_UTCL1_STATUS `0`.
+- The CP after the ring test: CE, PFP and ME halted (CP_ME_CNTL
+  `15000000`), both MECs halted (`50000000`), RB0 read and write pointers
+  `400`, SCRATCH_REG0 `DEADBEEF`, GRBM_STATUS `3028` (idle, DB/CB clean).
+  GRBM_STATUS_SE1-3 read `6` like SE0 on a one-SE part.
+
+The first run refused offset 163C0h: the VxD's window count was a
+literal (178) that the added windows outgrew. Fixed to count the table.
+State A (before any DirectDraw program) is owed at the next boot.
 
 Phase 6 of [ati-renoir-cezanne-gfx9.md](ati-renoir-cezanne-gfx9.md): the
 graphics CP and Direct3D on M-VEYK4N's Cezanne (`1002:1638`). What is

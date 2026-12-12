@@ -310,7 +310,10 @@ RAWindows label dword
     dd 0167C0h, 0167DCh ; DP4_DP_SEC_FRAMING4 .. DP4_DP_SEC_PACKET_CNTL
     dd 01684Ch, 016850h ; DP4_DP_SEC_CNTL2
     dd 016858h, 01685Ch ; DP4_DP_SEC_CNTL5
-RA_WINDOW_COUNT         equ 178
+; Counted from the table, not written by hand: a literal 178 outlived the
+; Phase 0 windows added above it and the scan stopped short of DP3
+; (2026-12-12, RefusedOffset=163C0).
+RA_WINDOW_COUNT         equ ($ - RAWindows) / 8
 
 ; The indexed endpoint registers read, in this order, for every endpoint
 ; (dcn_2_1_0_offset.h ixAZF0ENDPOINT0_*).
