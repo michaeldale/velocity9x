@@ -178,6 +178,25 @@
 #define VI_COHER_SIZE_ALL           0xfffffffful
 #define VI_COHER_POLL_INTERVAL      0x0000000aul
 
+/* GFX9 (the Cezanne; Linux v6.12 soc15d.h, gfx_v9_0.c, gc_9_0_offset.h,
+ * gc_9_0_sh_mask.h). ACQUIRE_MEM takes SURFACE_SYNC's place with the same
+ * CP_COHER_CNTL bits and a CP_COHER_SIZE_HI of FFFFFFh
+ * (gfx_v9_0_emit_mem_sync). RELEASE_MEM takes EVENT_WRITE_EOP's:
+ * EOP_TC_WB_ACTION_EN (15), EOP_TCL1_ACTION_EN (16), EOP_TC_ACTION_EN
+ * (17), EOP_TC_MD_ACTION_EN (21), CACHE_FLUSH_AND_INV_TS_EVENT (14h),
+ * EVENT_INDEX 5 (gfx_v9_0_ring_emit_fence), DATA_SEL 1 in the next dword
+ * as VI_EOP_DATA_SEL_32. DB_Z_INFO and DB_STENCIL_INFO moved to A00Eh.
+ * CB_COLOR0_ATTRIB RESOURCE_TYPE 1 (2D) at 29:28 and COLOR_SW_MODE 0
+ * (SW_LINEAR). VGT_SHADER_STAGES_EN MAX_PRIMGRP_IN_WAVE (18:15) 2, which
+ * radeonsi sets on GFX9. */
+#define VI_P3_ACQUIRE_MEM_GFX9      0x58ul
+#define VI_P3_RELEASE_MEM_GFX9      0x49ul
+#define VI_COHER_SIZE_HI_ALL_GFX9   0x00fffffful
+#define VI_RELEASE_FLUSH_EVENT_GFX9 0x00238514ul
+#define VI_DB_Z_INFO_GFX9           0xa00eul
+#define VI_CB_ATTRIB_2D_GFX9        (1ul << 28)
+#define VI_STAGES_MAX_PRIMGRP_GFX9  (2ul << 15)
+
 /* Depth (gfx_8_0_sh_mask.h). DB_Z_INFO: FORMAT Z_16 (1) at 1:0,
  * TILE_SPLIT 15:13 and TILE_MODE_INDEX 22:20, both from GB_TILE_MODE5.
  * DB_DEPTH_INFO: ADDR5_SWIZZLE_MASK (bit 0, radeonsi's for a surface
@@ -317,6 +336,7 @@ void v9x_vi_pm4_init(struct v9x_vi_pm4 *stream, v9x_u32 *dwords,
     stream->capacity = capacity;
     stream->overflow = 0ul;
     stream->gfx6 = 0ul;
+    stream->gfx9 = 0ul;
 }
 
 void v9x_vi_pm4_put(struct v9x_vi_pm4 *stream, v9x_u32 value)
@@ -467,6 +487,19 @@ static v9x_u32 v9x_vi_address_256(v9x_u32 low, v9x_u32 high)
  * earlier run's shaders. */
 static void v9x_vi_3d_cache_sync(struct v9x_vi_pm4 *stream)
 {
+    /* GFX9 has no SURFACE_SYNC: gfx_v9_0_emit_mem_sync's ACQUIRE_MEM, the
+     * same CP_COHER_CNTL bits (soc15d.h), then SIZE, SIZE_HI, BASE,
+     * BASE_HI and the poll interval. */
+    if (stream->gfx9) {
+        v9x_vi_pm4_put(stream, V9X_VI_PACKET3(VI_P3_ACQUIRE_MEM_GFX9, 5ul));
+        v9x_vi_pm4_put(stream, VI_COHER_SHADER_CACHES);
+        v9x_vi_pm4_put(stream, VI_COHER_SIZE_ALL);
+        v9x_vi_pm4_put(stream, VI_COHER_SIZE_HI_ALL_GFX9);
+        v9x_vi_pm4_put(stream, 0ul);
+        v9x_vi_pm4_put(stream, 0ul);
+        v9x_vi_pm4_put(stream, VI_COHER_POLL_INTERVAL);
+        return;
+    }
     /* GFX6 clears CP_COHER_CNTL2 first, as gfx_v6_0_ring_emit_fence
      * does ("flush read cache over gart"). */
     if (stream->gfx6) {
@@ -512,11 +545,22 @@ static void v9x_vi_3d_common_state(struct v9x_vi_pm4 *stream, v9x_u32 low,
         values[index] = 0ul;
     }
     values[0] = v9x_vi_address_256(low, high);
-    values[1] = pitch / 8ul - 1ul;
-    values[2] = (pitch * height) / 64ul - 1ul;
     values[4] = ((format & 0x1ful) << 2) |
                 (blend_control != 0ul ? VI_CB_INFO_BLEND_CLAMP : 0ul);
-    values[5] = tile_mode_index & 0x1ful;
+    if (stream->gfx9) {
+        /* GFX9 (gc_9_0_offset.h, _sh_mask.h): BASE, BASE_EXT (address
+         * bits 47:40, none here), ATTRIB2 (MIP0_HEIGHT 13:0 and MIP0_WIDTH
+         * 27:14, less one), VIEW, INFO, ATTRIB (COLOR_SW_MODE 0, linear;
+         * RESOURCE_TYPE 1, 2D, at 29:28). No PITCH or SLICE: a linear
+         * surface's pitch is its width, which the target's 256-byte
+         * rows already satisfy. tile_mode_index means nothing here. */
+        values[2] = (height - 1ul) | ((pitch - 1ul) << 14);
+        values[5] = VI_CB_ATTRIB_2D_GFX9;
+    } else {
+        values[1] = pitch / 8ul - 1ul;
+        values[2] = (pitch * height) / 64ul - 1ul;
+        values[5] = tile_mode_index & 0x1ful;
+    }
     v9x_vi_pm4_set_context(stream, VI_CB_COLOR0_BASE, values, 13ul);
     values[0] = target_mask & VI_CB_TARGET_MASK_RGBA;
     values[1] = VI_CB_TARGET_MASK_RGBA;
@@ -530,7 +574,9 @@ static void v9x_vi_3d_common_state(struct v9x_vi_pm4 *stream, v9x_u32 low,
     v9x_vi_context1(stream, VI_DB_RENDER_CONTROL, 0ul);
     values[0] = 0ul;
     values[1] = 0ul;
-    v9x_vi_pm4_set_context(stream, VI_DB_Z_INFO, values, 2ul);
+    v9x_vi_pm4_set_context(stream,
+                           stream->gfx9 ? VI_DB_Z_INFO_GFX9 : VI_DB_Z_INFO,
+                           values, 2ul);
     v9x_vi_context1(stream, VI_DB_DEPTH_CONTROL, 0ul);
     v9x_vi_context1(stream, VI_DB_SHADER_CONTROL, db_shader_control);
 
@@ -567,7 +613,8 @@ static void v9x_vi_3d_common_state(struct v9x_vi_pm4 *stream, v9x_u32 low,
         v9x_vi_context1(stream, VI_SPI_PS_INPUT_CNTL_0 + index, index);
     }
     v9x_vi_context1(stream, VI_SPI_BARYC_CNTL, 0ul);
-    v9x_vi_context1(stream, VI_VGT_SHADER_STAGES_EN, 0ul);
+    v9x_vi_context1(stream, VI_VGT_SHADER_STAGES_EN,
+                    stream->gfx9 ? VI_STAGES_MAX_PRIMGRP_GFX9 : 0ul);
     v9x_vi_context1(stream, VI_VGT_GS_MODE, 0ul);
 }
 
@@ -731,6 +778,20 @@ static void v9x_vi_3d_fence_packets(struct v9x_vi_pm4 *stream,
                                     v9x_u32 fence_low, v9x_u32 fence_high,
                                     v9x_u32 fence_value)
 {
+    /* GFX9's fence, gfx_v9_0_ring_emit_fence with a 32-bit value: RELEASE_MEM,
+     * the actions and event in one dword, DATA_SEL in the next, then the
+     * address, the value, its high half and a reserved dword. */
+    if (stream->gfx9) {
+        v9x_vi_pm4_put(stream, V9X_VI_PACKET3(VI_P3_RELEASE_MEM_GFX9, 6ul));
+        v9x_vi_pm4_put(stream, VI_RELEASE_FLUSH_EVENT_GFX9);
+        v9x_vi_pm4_put(stream, VI_EOP_DATA_SEL_32);
+        v9x_vi_pm4_put(stream, fence_low & ~3ul);
+        v9x_vi_pm4_put(stream, fence_high);
+        v9x_vi_pm4_put(stream, fence_value);
+        v9x_vi_pm4_put(stream, 0ul);
+        v9x_vi_pm4_put(stream, 0ul);
+        return;
+    }
     /* GFX6's fence, gfx_v6_0_ring_emit_fence: the caches by SURFACE_SYNC,
      * then an event with no action bits of its own. */
     if (stream->gfx6) {

@@ -51,6 +51,8 @@
 #include "velocity9x/cezanne_microcode.h"
 #include "velocity9x/gfx9_cp.h"
 #include "velocity9x/gfxhub9.h"
+#include "velocity9x/vi_3d.h"
+#include "velocity9x/vi_shader.h"
 
 /* The register window the mini-VDD maps (V9XMINI_FN_SOC15_MAP). */
 #define V9X_S15_MMIO_BYTES          0x00080000ul
@@ -134,6 +136,21 @@
 #define V9X_S15_CP_AREA_BYTES       0x00003000ul
 #define V9X_S15_CP_CSB_AT           0x00030000ul
 
+/* The first draw (Phase 2 of docs\plans\ati-cezanne-gfx9-3d.md): the
+ * solid shaders, the fence, and a 64x16 32 bpp target, 256 bytes a row,
+ * whose untouched pixels keep V9X_S15_DRAW_FILL. */
+#define V9X_S15_DRAW_VS_AT          0x00040000ul
+#define V9X_S15_DRAW_PS_AT          0x00040100ul
+#define V9X_S15_DRAW_FENCE_AT       0x00040200ul
+#define V9X_S15_DRAW_TARGET_AT      0x00041000ul
+#define V9X_S15_DRAW_WIDTH          64ul
+#define V9X_S15_DRAW_HEIGHT         16ul
+#define V9X_S15_DRAW_FILL           0x5a5a5a5aul
+#define V9X_S15_DRAW_FENCE_VALUE    0x0d1a0001ul
+#define V9X_S15_FLOAT_ONE           0x3f800000ul
+#define V9X_S15_DRAW_STREAM_DWORDS  512ul
+#define V9X_S15_DR_LOG_PATH         V9X_DIAG_PATH("V9XS15DR.TXT")
+
 /* The TMR in the carve-out, outside the heap and the window. */
 #define V9X_S15_TMR_OFFSET          0x04000000ul
 
@@ -196,6 +213,8 @@ static int v9x_s15_dirty;
 static int v9x_s15_cp_running;
 static DWORD v9x_s15_cp_wptr;
 static DWORD v9x_s15_cp_checks;
+
+static void v9x_s15_draw_test(void);
 
 static int v9x_s15_ready(void)
 {
@@ -757,6 +776,11 @@ static void v9x_s15_cp_test(DWORD fb_offset)
         v9x_s15_cp_checks = 0ul;
         v9x_s15_log_text(log, "Result=CP-RAN\r\n");
         v9x_s15_log_text(log, "Left=running\r\n");
+        if (log != INVALID_HANDLE_VALUE) {
+            CloseHandle(log);
+            log = INVALID_HANDLE_VALUE;
+        }
+        v9x_s15_draw_test();
     } else {
         v9x_s15_modify32(V9X_GFX9_CP_ME_CNTL, 0ul, V9X_GFX9_CP_HALTS);
         v9x_s15_write32(V9X_GFX9_CP_MEC_CNTL, mec_before);
@@ -827,6 +851,180 @@ static void v9x_s15_cp_check(void)
         v9x_s15_modify32(V9X_GFX9_CP_ME_CNTL, 0ul, V9X_GFX9_CP_HALTS);
         v9x_s15_cp_running = 0;
         v9x_s15_log_text(log, "Result=CP-TIMEOUT-HALTED\r\n");
+    }
+    if (log != INVALID_HANDLE_VALUE) {
+        CloseHandle(log);
+    }
+}
+
+/*
+ * The first draw, once a session, on the CP the ring test left running:
+ * vi_3d.c's solid rectangle in GFX9 mode, (8,4)-(40,12) in opaque red,
+ * into the window's 64x16 target filled with V9X_S15_DRAW_FILL, through
+ * vi_shader.c's solid VS and PS, then a RELEASE_MEM fence. Every pixel is
+ * read back: inside the rectangle the colour, outside the fill. The
+ * result goes to V9XS15DR.TXT and claims nothing. A draw whose fence
+ * never lands halts the CP, as a failed check does.
+ */
+static void v9x_s15_draw_test(void)
+{
+    static v9x_u32 shader[V9X_VI_SOLID_VS_DWORDS + V9X_VI_SOLID_PS_DWORDS];
+    static v9x_u32 dwords[V9X_S15_DRAW_STREAM_DWORDS];
+    struct v9x_vi_pm4 stream;
+    struct v9x_vi_solid_rect rect;
+    HANDLE log;
+    DWORD count;
+    DWORD index;
+    DWORD polls;
+    DWORD x;
+    DWORD y;
+    DWORD inside_ok = 0ul;
+    DWORD inside_bad = 0ul;
+    DWORD outside_ok = 0ul;
+    DWORD outside_bad = 0ul;
+    DWORD first_bad_at = 0xfffffffful;
+    DWORD first_bad_value = 0ul;
+    v9x_status status;
+
+    if (!v9x_s15_cp_running) {
+        return;
+    }
+    log = CreateFileA(V9X_S15_DR_LOG_PATH, GENERIC_WRITE, FILE_SHARE_READ,
+                      0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    v9x_s15_log_text(log, "[CezanneDraw]\r\n");
+
+    /* The shaders, the fence and the target. */
+    count = v9x_vi_shader_solid_vs(shader);
+    for (index = 0ul; index < count; ++index) {
+        *v9x_s15_window(V9X_S15_DRAW_VS_AT + index * 4ul) = shader[index];
+    }
+    count = v9x_vi_shader_solid_ps(shader);
+    for (index = 0ul; index < count; ++index) {
+        *v9x_s15_window(V9X_S15_DRAW_PS_AT + index * 4ul) = shader[index];
+    }
+    *v9x_s15_window(V9X_S15_DRAW_FENCE_AT) = 0ul;
+    for (index = 0ul; index < V9X_S15_DRAW_WIDTH * V9X_S15_DRAW_HEIGHT;
+         ++index) {
+        *v9x_s15_window(V9X_S15_DRAW_TARGET_AT + index * 4ul) =
+            V9X_S15_DRAW_FILL;
+    }
+
+    for (index = 0ul; index < sizeof(rect) / sizeof(DWORD); ++index) {
+        ((DWORD *)&rect)[index] = 0ul;
+    }
+    rect.target_low = v9x_s15_window_low + V9X_S15_DRAW_TARGET_AT;
+    rect.target_high = v9x_s15_gpu_high;
+    rect.pitch_pixels = V9X_S15_DRAW_WIDTH;
+    rect.height = V9X_S15_DRAW_HEIGHT;
+    rect.format = V9X_VI_CB_FORMAT_8_8_8_8;
+    rect.vs_low = v9x_s15_window_low + V9X_S15_DRAW_VS_AT;
+    rect.ps_low = v9x_s15_window_low + V9X_S15_DRAW_PS_AT;
+    rect.shader_high = v9x_s15_gpu_high;
+    rect.left = 8ul;
+    rect.top = 4ul;
+    rect.right = 40ul;
+    rect.bottom = 12ul;
+    rect.color[0] = V9X_S15_FLOAT_ONE;
+    rect.color[3] = V9X_S15_FLOAT_ONE;
+    rect.fence_low = v9x_s15_window_low + V9X_S15_DRAW_FENCE_AT;
+    rect.fence_high = v9x_s15_gpu_high;
+    rect.fence_value = V9X_S15_DRAW_FENCE_VALUE;
+    v9x_vi_pm4_init(&stream, dwords, V9X_S15_DRAW_STREAM_DWORDS);
+    stream.gfx9 = 1ul;
+    status = v9x_vi_3d_solid_rect(&stream, &rect);
+    v9x_s15_log_hex(log, "StreamDwords=", stream.count);
+    if (status != V9X_STATUS_OK) {
+        v9x_s15_log_text(log, "Result=DRAW-NOT-BUILT\r\n");
+        if (log != INVALID_HANDLE_VALUE) {
+            CloseHandle(log);
+        }
+        return;
+    }
+
+    /* Into the ring at the write pointer, then the kick. */
+    for (index = 0ul; index < stream.count; ++index) {
+        DWORD at = (v9x_s15_cp_wptr + index) &
+                   (V9X_GFX9_CP_RING_DWORDS - 1ul);
+
+        *v9x_s15_window(V9X_S15_CP_RING_AT + at * 4ul) = dwords[index];
+    }
+    v9x_s15_hdp_flush();
+    v9x_s15_cp_wptr += stream.count;
+    v9x_s15_write32(V9X_GFX9_CP_RB0_WPTR, v9x_s15_cp_wptr);
+    v9x_s15_write32(V9X_GFX9_CP_RB0_WPTR_HI, 0ul);
+    for (polls = 1ul; polls <= V9X_S15_FENCE_POLLS; ++polls) {
+        if (*v9x_s15_window(V9X_S15_DRAW_FENCE_AT) ==
+            V9X_S15_DRAW_FENCE_VALUE) {
+            break;
+        }
+    }
+    v9x_s15_hdp_invalidate();
+
+    v9x_s15_log_hex(log, "Polls=", polls);
+    v9x_s15_log_hex(log, "Fence=", *v9x_s15_window(V9X_S15_DRAW_FENCE_AT));
+    v9x_s15_log_hex(log, "Wptr=", v9x_s15_cp_wptr);
+    v9x_s15_log_hex(log, "Rb0Rptr=", v9x_s15_read32(V9X_GFX9_CP_RB0_RPTR));
+    v9x_s15_log_hex(log, "GrbmStatus=",
+                    v9x_s15_read32(V9X_GFX9_GRBM_STATUS));
+    v9x_s15_log_hex(log, "CpStat=", v9x_s15_read32(V9X_GFX9_CP_STAT));
+    v9x_s15_log_hex(log, "FaultStatus=",
+                    v9x_s15_read32(V9X_GFXHUB9_FAULT_STATUS));
+    v9x_s15_log_hex(log, "PixelInside=",
+                    *v9x_s15_window(V9X_S15_DRAW_TARGET_AT +
+                                    (4ul * V9X_S15_DRAW_WIDTH + 8ul) * 4ul));
+    v9x_s15_log_hex(log, "PixelOutside=",
+                    *v9x_s15_window(V9X_S15_DRAW_TARGET_AT));
+
+    /* Every pixel: inside, all one value, the first inside pixel's; that
+     * value not the fill; outside, the fill. */
+    {
+        DWORD colour = *v9x_s15_window(V9X_S15_DRAW_TARGET_AT +
+                                       (4ul * V9X_S15_DRAW_WIDTH + 8ul) *
+                                       4ul);
+
+        for (y = 0ul; y < V9X_S15_DRAW_HEIGHT; ++y) {
+            for (x = 0ul; x < V9X_S15_DRAW_WIDTH; ++x) {
+                DWORD pixel = *v9x_s15_window(V9X_S15_DRAW_TARGET_AT +
+                                              (y * V9X_S15_DRAW_WIDTH + x) *
+                                              4ul);
+                int inside = x >= 8ul && x < 40ul && y >= 4ul && y < 12ul;
+
+                if (inside ? (pixel == colour && colour != V9X_S15_DRAW_FILL)
+                           : pixel == V9X_S15_DRAW_FILL) {
+                    if (inside) {
+                        ++inside_ok;
+                    } else {
+                        ++outside_ok;
+                    }
+                    continue;
+                }
+                if (inside) {
+                    ++inside_bad;
+                } else {
+                    ++outside_bad;
+                }
+                if (first_bad_at == 0xfffffffful) {
+                    first_bad_at = (y << 16) | x;
+                    first_bad_value = pixel;
+                }
+            }
+        }
+    }
+    v9x_s15_log_hex(log, "InsideOk=", inside_ok);
+    v9x_s15_log_hex(log, "InsideBad=", inside_bad);
+    v9x_s15_log_hex(log, "OutsideOk=", outside_ok);
+    v9x_s15_log_hex(log, "OutsideBad=", outside_bad);
+    v9x_s15_log_hex(log, "FirstBadYX=", first_bad_at);
+    v9x_s15_log_hex(log, "FirstBadValue=", first_bad_value);
+
+    if (polls > V9X_S15_FENCE_POLLS) {
+        v9x_s15_modify32(V9X_GFX9_CP_ME_CNTL, 0ul, V9X_GFX9_CP_HALTS);
+        v9x_s15_cp_running = 0;
+        v9x_s15_log_text(log, "Result=DRAW-TIMEOUT-HALTED\r\n");
+    } else if (inside_bad == 0ul && outside_bad == 0ul) {
+        v9x_s15_log_text(log, "Result=DRAW-OK\r\n");
+    } else {
+        v9x_s15_log_text(log, "Result=DRAW-WRONG\r\n");
     }
     if (log != INVALID_HANDLE_VALUE) {
         CloseHandle(log);

@@ -70,6 +70,10 @@ struct v9x_vi_pm4 {
     v9x_u32 capacity;
     v9x_u32 overflow;
     v9x_u32 gfx6;
+    /* Non-zero: GFX9 (the Cezanne's GC 9.3) where its packets and colour
+     * block differ (docs\plans\ati-cezanne-gfx9-3d.md); solid rectangles
+     * only so far. Set by the caller after v9x_vi_pm4_init. */
+    v9x_u32 gfx9;
 };
 
 void v9x_vi_pm4_init(struct v9x_vi_pm4 *stream, v9x_u32 *dwords,

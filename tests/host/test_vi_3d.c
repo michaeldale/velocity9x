@@ -893,6 +893,78 @@ static void test_solid_rect(void)
     CHECK(v9x_vi_3d_solid_rect(&stream, &rect) == V9X_STATUS_INVALID_ARGUMENT);
 }
 
+/*
+ * The same rectangle in GFX9 mode (the Cezanne, docs\plans\ati-cezanne-
+ * gfx9-3d.md Phase 2), against Linux v6.12 gc_9_0_offset.h, _sh_mask.h,
+ * soc15d.h and gfx_v9_0.c: ACQUIRE_MEM in place of SURFACE_SYNC
+ * (gfx_v9_0_emit_mem_sync), the GFX9 colour block (BASE, BASE_EXT,
+ * ATTRIB2, VIEW, INFO, ATTRIB: no PITCH or SLICE; SW_LINEAR, 2D), DB_Z_INFO
+ * at A00Eh, VGT_SHADER_STAGES_EN's MAX_PRIMGRP_IN_WAVE 2 (radeonsi's GFX9
+ * value), RELEASE_MEM in place of EVENT_WRITE_EOP
+ * (gfx_v9_0_ring_emit_fence, 32-bit data).
+ */
+static void test_solid_rect_gfx9(void)
+{
+    struct v9x_vi_pm4 stream;
+    struct v9x_vi_solid_rect rect;
+    v9x_u32 at;
+
+    base_rect(&rect);
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_solid_rect(&stream, &rect) == V9X_STATUS_OK);
+    CHECK(stream.overflow == 0ul);
+    CHECK(walk(buffer, stream.count) != 0ul);
+
+    /* ACQUIRE_MEM: CP_COHER_CNTL SH_ICACHE | SH_KCACHE | TC | TCL1 | TC_WB,
+     * SIZE all, SIZE_HI FFFFFFh, BASE 0, BASE_HI 0, POLL_INTERVAL 10. */
+    CHECK(buffer[0] == 0xc0055800ul);
+    CHECK(buffer[1] == 0x28c40000ul);
+    CHECK(buffer[2] == 0xfffffffful);
+    CHECK(buffer[3] == 0x00fffffful);
+    CHECK(buffer[4] == 0ul && buffer[5] == 0ul);
+    CHECK(buffer[6] == 0x0000000aul);
+
+    /* CB_COLOR0_BASE A318h: address >> 8; BASE_EXT 0; ATTRIB2 MIP0_HEIGHT
+     * 15 (13:0), MIP0_WIDTH 63 (27:14); VIEW 0; INFO's format; ATTRIB
+     * COLOR_SW_MODE 0 (linear), RESOURCE_TYPE 1 (2D, 29:28). */
+    at = find_context(buffer, stream.count, 0xa318ul);
+    CHECK(at != 0ul);
+    CHECK(buffer[at] == 0xf40f8090ul);
+    CHECK(buffer[at + 1ul] == 0ul);
+    CHECK(buffer[at + 2ul] == (15ul | (63ul << 14)));
+    CHECK(buffer[at + 3ul] == 0ul);
+    CHECK(buffer[at + 4ul] == (V9X_VI_CB_FORMAT_8_8_8_8 << 2));
+    CHECK(buffer[at + 5ul] == (1ul << 28));
+
+    /* No depth: DB_Z_INFO and DB_STENCIL_INFO at A00Eh, both 0; nothing at
+     * VI's A010h. */
+    at = find_context(buffer, stream.count, 0xa00eul);
+    CHECK(at != 0ul);
+    CHECK(buffer[at] == 0ul && buffer[at + 1ul] == 0ul);
+    CHECK(find_context(buffer, stream.count, 0xa010ul) == 0ul);
+
+    /* VGT_SHADER_STAGES_EN: MAX_PRIMGRP_IN_WAVE 2 at bit 15. */
+    at = find_context(buffer, stream.count, 0xa2d5ul);
+    CHECK(at != 0ul);
+    CHECK(buffer[at] == (2ul << 15));
+
+    /* The tail: DRAW_INDEX_AUTO of 3, then RELEASE_MEM: TCL1 | TC |
+     * TC_MD | TC_WB | CACHE_FLUSH_AND_INV_TS_EVENT | EVENT_INDEX(5);
+     * DATA_SEL(1); the address; the value; high 0; a reserved 0. */
+    CHECK(buffer[stream.count - 11ul] ==
+          V9X_VI_PACKET3(V9X_VI_P3_DRAW_INDEX_AUTO, 1ul));
+    CHECK(buffer[stream.count - 10ul] == 3ul);
+    CHECK(buffer[stream.count - 8ul] == 0xc0064900ul);
+    CHECK(buffer[stream.count - 7ul] == 0x00238514ul);
+    CHECK(buffer[stream.count - 6ul] == (1ul << 29));
+    CHECK(buffer[stream.count - 5ul] == 0x0f808100ul);
+    CHECK(buffer[stream.count - 4ul] == 0xf4ul);
+    CHECK(buffer[stream.count - 3ul] == 0x12345678ul);
+    CHECK(buffer[stream.count - 2ul] == 0ul);
+    CHECK(buffer[stream.count - 1ul] == 0ul);
+}
+
 /* Finds the first SET_SH_REG whose offset is reg's; returns the index of
  * its header, count if none. */
 static v9x_u32 find_sh(const v9x_u32 *dwords, v9x_u32 count, v9x_u32 reg)
@@ -2217,6 +2289,7 @@ unsigned int v9x_run_vi_3d_tests(void)
     test_clear_state();
     test_start();
     test_solid_rect();
+    test_solid_rect_gfx9();
     test_probe_shaders();
     test_probe_rect();
     test_tl_shaders();
