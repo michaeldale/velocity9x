@@ -1,6 +1,6 @@
 # FS98 full screen: the pointer leaves a trail of arrows over the cockpit (HD 7570, 1.4.1)
 
-Date: 2026-12-09. Status: **fixed in source 2026-12-12 (40770afb, the busy-screen trail), all release probes pass on the owner's card (boot 76); the owner's repeat of the real-mouse test and FS98 owed.** Earlier: reopened 2026-12-11 (still on 1.6.0); fixed in the working tree, measured by the
+Date: 2026-12-09. Status: **fixed in source 2026-12-12 (40770afb, the busy-screen trail), all release probes pass on the owner's card (boot 76); the owner's real-mouse repeat clean at boot 76; FS98 owed.** Earlier: reopened 2026-12-11 (still on 1.6.0); fixed in the working tree, measured by the
 agent in FS98 on the owner's card (boot 59); the owner's own FS98 check
 is owed.** The first fix (the flipped-page cursor's restore, below) was
 real but not FS98's cause: FS98 never flips. The cause is the screen
@@ -386,3 +386,9 @@ Evidence: [`owner-splashlog-2026-12-12/`](../probe/fs98-flip-cursor-trail-turks-
 
 Status: fixed in source and measured by the probes on the owner's card;
 the owner's repeat of `/splashlog`, and FS98, are owed.
+
+The owner's repeat (boot 76, 40770afb's set, real mouse, about 09:00Z):
+the frame buffer above the splash holds only the live pointer, no arrow
+or sliver (`fb-real-mouse-fixed-boot76.png`); the log shows 54 trail
+copies (`copy 0004`), which the old code never made, and 24 held polls,
+as before. The repro is fixed. FS98 full screen is still owed.
