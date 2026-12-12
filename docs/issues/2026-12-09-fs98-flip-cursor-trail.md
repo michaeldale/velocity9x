@@ -1,6 +1,6 @@
 # FS98 full screen: the pointer leaves a trail of arrows over the cockpit (HD 7570, 1.4.1)
 
-Date: 2026-12-09. Status: **fixed in source 2026-12-12 (40770afb, the busy-screen trail), all release probes pass on the owner's card (boot 76); the owner's real-mouse repeat clean at boot 76; FS98 owed.** Earlier: reopened 2026-12-11 (still on 1.6.0); fixed in the working tree, measured by the
+Date: 2026-12-09. Status: **fixed in source 2026-12-12 (40770afb, the busy-screen trail), all release probes pass on the owner's card (boot 76); the owner's real-mouse repeat clean at boot 76; FS98: no trail, but over the 3D sky the pointer shows only while it moves (owner, 09:07Z), open.** Earlier: reopened 2026-12-11 (still on 1.6.0); fixed in the working tree, measured by the
 agent in FS98 on the owner's card (boot 59); the owner's own FS98 check
 is owed.** The first fix (the flipped-page cursor's restore, below) was
 real but not FS98's cause: FS98 never flips. The cause is the screen
@@ -400,3 +400,12 @@ vouch that the HD 4000/4600 do not show the same. That moment holds
 3DMark's 640x480 round trip (exclusive mode held about 20 ms, held
 read-backs of the cursor in 640x480 coordinates), a different path from
 the busy-screen trail fixed above. Residual, not investigated.
+
+FS98 on 40770afb's set, the owner by chat 09:07Z: "FS98 stil has
+issues. The mouse pointer on the '3d-section' (sky area) is only visible
+when you move it, whereas it displays cleanly on the dashboard". No
+trail reported. A video is promised (to the owner's desktop). Likely
+reading, not measured: FS98 blits every frame over the pointer while it
+holds the screen, and nothing draws the pointer back until it moves,
+the software cursor's own limit over a full-screen blitter that never
+flips (the HAL draws GDI's cursor only into flipped pages). Open.
