@@ -298,3 +298,30 @@ still not resolved ... present even in v.1.6.0". Earlier the same chat
 So the boot 59 fix did not end it on the owner's hardware, and FS98 is
 not the only trigger: a program in exclusive mode before it first draws
 shows it too. Status reopened. Not investigated yet.
+
+## The owner's photo of the 3DMark 99 case (2026-12-12)
+
+Chat, 04:11-04:13Z: a phone photo in `PointerTrail.doc` on the owner's
+desktop (screenshots clear the marks), and "this does not happen on the
+HD4000 / 4600 gpus". The document is WordPad's: the photo is an inline
+1200x1600 24 bpp DIB, read out of the WordDocument stream with a scratch
+compound-file reader (the host's Word refuses .doc by policy). Reduced
+copy: [`3dmark99-splash-trail-photo.jpg`](../probe/fs98-flip-cursor-trail-turks-2026-12-09/owner-2026-12-12/3dmark99-splash-trail-photo.jpg).
+
+- 3DMark 99 Max's splash over the teal desktop, before its main window.
+  Above it, in a band about the splash's width, some 15 pointer images
+  left behind: whole arrows, and thin vertical slivers that are an
+  arrow's left or right edge only.
+- The owner's text: moving the pointer left to right leaves the
+  fragments; moving it right to left back over them erases them. The
+  same happens at 3DMark 2000's splash.
+- Not on the HD 4000 or HD 4600 (Intel, hardware cursor); on the HD 7570
+  and the owner's FirePro W4100.
+
+The direction dependence and the edge slivers suggest a restore that
+covers the old rectangle only partly when the new one overlaps it from
+one side: the stale-overlap read-back or the lift's copy-out in
+`shadow16.c` (`v9x_shadow_stale_overlap`, `v9x_shadow_copy_lift_if`).
+Hypothesis from the photo alone, not checked against the code or
+reproduced. The cards that show it are the ones whose desktop goes
+through the screen shadow.
