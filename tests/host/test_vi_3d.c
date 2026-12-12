@@ -385,10 +385,42 @@ static void test_tl_draw_gfx9(void)
     stream.gfx9 = 1ul;
     CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_INVALID_ARGUMENT);
     draw.depth_low = 0ul;
+
+    /* A linear, single-level 2D texture: GFX9's T# keeps VI's fields
+     * where VI has them (Mesa sid.h), word 3's 24:20 being SW_MODE, 0 for
+     * linear, where VI has the tile index; word 4's PITCH at 13. Built. */
     draw.texture_low = 0x0f84b000ul;
+    draw.texture_high = 0xf4ul;
     draw.texture_width = 64ul;
     draw.texture_height = 16ul;
     draw.texture_pitch = 64ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    {
+        v9x_u32 at = 0ul;
+
+        /* SET_SH_REG at SPI_SHADER_USER_DATA_PS_0 (2C0Ch): the T#. */
+        while (at < stream.count &&
+               !((buffer[at] & 0xff00ul) == (V9X_VI_P3_SET_SH_REG << 8) &&
+                 buffer[at + 1ul] == 0x0cul)) {
+            at += buffer[at] == V9X_VI_RING_NOP ? 1ul :
+                  ((buffer[at] >> 16) & 0x3ffful) + 2ul;
+        }
+        CHECK(at < stream.count);
+        CHECK(buffer[at + 2ul] == 0xf40f84b0ul);
+        CHECK((buffer[at + 5ul] & 0x01f00000ul) == 0ul);
+        CHECK((buffer[at + 5ul] >> 28) == 9ul);
+        CHECK(buffer[at + 6ul] == (63ul << 13));
+    }
+
+    /* Mipmaps or a tile index: refused in GFX9 mode. */
+    draw.texture_last_level = 1ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_INVALID_ARGUMENT);
+    draw.texture_last_level = 0ul;
+    draw.texture_tile_mode_index = V9X_VI_TILE_LINEAR_ALIGNED;
     v9x_vi_pm4_init(&stream, buffer, 2048ul);
     stream.gfx9 = 1ul;
     CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_INVALID_ARGUMENT);

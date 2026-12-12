@@ -1404,12 +1404,20 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
          (!stream->gfx6 || (draw->vertex_stride & 3ul) != 0ul ||
           draw->vertex_stride > VI_GFX6_STRIDE_MAX)) ||
         ((draw->ps_table_low & 3ul) != 0ul) ||
-        /* GFX9: depth, stencil and textures use VI's DB and T# layouts,
-         * which GC 9 changed; refused until each is ported and measured
-         * (docs\plans\ati-cezanne-gfx9-3d.md Phase 3). */
+        /* GFX9: depth and stencil use VI's DB layout, which GC 9 changed;
+         * refused until ported and measured (docs\plans\ati-cezanne-gfx9-
+         * 3d.md Phase 3). A texture only linear, one level, 2D, no
+         * anisotropy or border table: GFX9's T# keeps VI's fields where VI
+         * has them (Mesa sid.h), word 3's 24:20 being SW_MODE, 0 for
+         * linear, where VI has the tile index; mipmaps, tiling, cubes and
+         * volumes lay out differently and are refused. */
         (stream->gfx9 &&
          (draw->depth_low != 0ul || draw->stencil_low != 0ul ||
-          draw->texture_low != 0ul || draw->border_low != 0ul)) ||
+          draw->border_low != 0ul ||
+          (draw->texture_low != 0ul &&
+           (draw->texture_tile_mode_index != 0ul ||
+            draw->texture_last_level != 0ul || draw->texture_cube != 0ul ||
+            draw->texture_volume != 0ul || draw->texture_aniso != 0ul)))) ||
         (draw->vertex1_low != 0ul &&
          (!stream->gfx6 || (draw->vertex1_low & 3ul) != 0ul ||
           draw->vertex1_stride == 0ul || (draw->vertex1_stride & 3ul) != 0ul ||
