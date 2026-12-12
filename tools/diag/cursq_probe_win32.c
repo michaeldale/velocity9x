@@ -497,10 +497,14 @@ static void v9x_csq_watch(void)
  * box of both, full size, as V9XCSQF.PPM (frame buffer) and V9XCSQS.PPM
  * (shadow). 32 and 16 bpp (5:6:5).
  */
-#define V9X_CSQ_DUMP_LEFT 0ul
 #define V9X_CSQ_DUMP_PANEL_TOP 480ul
 /* /dumpsky: the same box from the top, the sky under FS98's menu. */
 static DWORD v9x_csq_dump_top = V9X_CSQ_DUMP_PANEL_TOP;
+static DWORD v9x_csq_dump_left = 0ul;
+/* /dumpmid: the box centred on a 1280x960 desktop, where the owner's photo
+ * of 3DMark 99's splash shows the pointers left behind (2026-12-12). */
+#define V9X_CSQ_DUMP_MID_LEFT 280ul
+#define V9X_CSQ_DUMP_MID_TOP 270ul
 #define V9X_CSQ_DUMP_WIDTH 720ul
 #define V9X_CSQ_DUMP_HEIGHT 420ul
 #define V9X_CSQ_DUMP_SPLIT 528ul
@@ -542,7 +546,7 @@ static void v9x_csq_dump_ppm(const char *path, const BYTE *base, DWORD pitch,
     for (y = 0ul; y < V9X_CSQ_DUMP_HEIGHT; ++y) {
         for (x = 0ul; x < V9X_CSQ_DUMP_WIDTH; ++x) {
             DWORD rgb = v9x_csq_dump_pixel(base, pitch, bpp,
-                                           V9X_CSQ_DUMP_LEFT + x,
+                                           v9x_csq_dump_left + x,
                                            v9x_csq_dump_top + y);
 
             row[x * 3ul] = (BYTE)(rgb >> 16);
@@ -589,7 +593,7 @@ static void v9x_csq_dump(void)
     v9x_csq_uint("Dump", "Width", width);
     v9x_csq_uint("Dump", "Height", height);
     if (fb == 0 || shadow == 0 || (bpp != 32ul && bpp != 16ul) ||
-        width < V9X_CSQ_DUMP_LEFT + V9X_CSQ_DUMP_WIDTH ||
+        width < v9x_csq_dump_left + V9X_CSQ_DUMP_WIDTH ||
         height < v9x_csq_dump_top + V9X_CSQ_DUMP_HEIGHT ||
         IsBadReadPtr(fb, pitch * height) ||
         IsBadReadPtr(shadow, pitch * height)) {
@@ -650,6 +654,223 @@ static int v9x_csq_has_switch(const char *word)
     }
 
     return 0;
+}
+
+/*
+ * /splash: the owner's 3DMark 99 case (M-P2BQPT, 2026-12-12) in one
+ * process, because a relay call takes longer than the splash lasts. Start
+ * 3DMark 99 Max, wait for its splash, sweep the pointer left to right in
+ * rows across the band above it with SetCursorPos (the owner: left to
+ * right leaves pointers, right to left erases them), then /dumpmid. The
+ * times go into [Splash]; the box into [Dump].
+ */
+#define V9X_CSQ_SPLASH_EXE "C:\\Program Files\\3DMark 99 Max\\3DMark.exe"
+#define V9X_CSQ_SPLASH_DIR "C:\\Program Files\\3DMark 99 Max"
+#define V9X_CSQ_SPLASH_WAIT_MS 900ul
+#define V9X_CSQ_SPLASH_X0 320ul
+#define V9X_CSQ_SPLASH_X1 960ul
+#define V9X_CSQ_SPLASH_Y0 340ul
+#define V9X_CSQ_SPLASH_ROWS 5ul
+#define V9X_CSQ_SPLASH_ROW_GAP 24ul
+#define V9X_CSQ_SPLASH_STEP 9ul
+#define V9X_CSQ_SPLASH_STEP_MS 6ul
+#define V9X_CSQ_SPLASH_LOG_MS 5000ul
+
+static void v9x_csq_dump(void);
+
+/* /splash keeps every shadow event from the start of 3DMark to the dump,
+ * drained after each move (the ring holds 128; a move makes about 17), and
+ * writes them to V9XCSQL.LOG: tick, kind, detail, rectangle. */
+#define V9X_CSQ_SPLASH_LOG "C:\\V9XDIAG\\V9XCSQL.LOG"
+#define V9X_CSQ_SPLASH_EVENTS 12000ul
+static struct v9x_shadow_event v9x_csq_splash_events[V9X_CSQ_SPLASH_EVENTS];
+static DWORD v9x_csq_splash_ticks[V9X_CSQ_SPLASH_EVENTS];
+static DWORD v9x_csq_splash_count;
+static DWORD v9x_csq_splash_seen;
+static DWORD v9x_csq_splash_lost;
+
+static void v9x_csq_splash_drain(const V9X_DD_SHARED *shared, DWORD start)
+{
+    DWORD now;
+
+    if (shared == 0) {
+        return;
+    }
+    now = shared->shadow_log_count;
+    if (now - v9x_csq_splash_seen > V9X_SHADOW_LOG_EVENTS) {
+        v9x_csq_splash_lost += now - v9x_csq_splash_seen -
+                               V9X_SHADOW_LOG_EVENTS;
+        v9x_csq_splash_seen = now - V9X_SHADOW_LOG_EVENTS;
+    }
+    for (; v9x_csq_splash_seen != now &&
+           v9x_csq_splash_count < V9X_CSQ_SPLASH_EVENTS;
+         ++v9x_csq_splash_seen) {
+        v9x_csq_splash_events[v9x_csq_splash_count] =
+            shared->shadow_log[v9x_csq_splash_seen &
+                               (V9X_SHADOW_LOG_EVENTS - 1u)];
+        v9x_csq_splash_ticks[v9x_csq_splash_count] = GetTickCount() - start;
+        ++v9x_csq_splash_count;
+    }
+}
+
+static void v9x_csq_splash_write(void)
+{
+    static const char *const names[] = {
+        "?", "begin", "end", "take", "overlap", "copy", "output", "cursor",
+        "flush-all", "stale"
+    };
+    HANDLE log;
+    DWORD i;
+    DWORD wrote;
+    char line[96];
+
+    log = CreateFileA(V9X_CSQ_SPLASH_LOG, GENERIC_WRITE, 0, 0, CREATE_ALWAYS,
+                      FILE_ATTRIBUTE_NORMAL, 0);
+    if (log == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    for (i = 0ul; i < v9x_csq_splash_count; ++i) {
+        const struct v9x_shadow_event *event = &v9x_csq_splash_events[i];
+        WORD kind = event->kind;
+
+        wsprintfA(line, "%lu %s %04x %d,%d,%d,%d\r\n",
+                  v9x_csq_splash_ticks[i],
+                  kind < 10u ? names[kind] : "?", (UINT)event->detail,
+                  (int)event->rect.left, (int)event->rect.top,
+                  (int)event->rect.right, (int)event->rect.bottom);
+        WriteFile(log, line, (DWORD)lstrlenA(line), &wrote, 0);
+    }
+    CloseHandle(log);
+}
+
+static void v9x_csq_splash(void)
+{
+    STARTUPINFOA startup;
+    PROCESS_INFORMATION process;
+    DWORD start;
+    DWORD row;
+    DWORD x;
+    DWORD moves = 0ul;
+    DWORD held_moves = 0ul;
+    DWORD held_first = 0ul;
+    DWORD held_last = 0ul;
+    DWORD log_before = 0ul;
+    const V9X_DD_SHARED *shared = v9x_csq_shared();
+    int use_mouse = v9x_csq_has_switch("/splashmouse");
+    DWORD screen_w = (DWORD)GetSystemMetrics(SM_CXSCREEN);
+    DWORD screen_h = (DWORD)GetSystemMetrics(SM_CYSCREEN);
+
+    WritePrivateProfileStringA("Splash", 0, 0, V9X_CSQ_PATH);
+    v9x_csq_uint("Splash", "MouseEvent", use_mouse ? 1ul : 0ul);
+    if (shared != 0) {
+        log_before = shared->shadow_log_count;
+        v9x_csq_splash_seen = log_before;
+    }
+    /* No C runtime here, so no memset: clear the two structures by hand. */
+    {
+        BYTE *at = (BYTE *)&startup;
+        DWORD i;
+
+        for (i = 0ul; i < sizeof(startup); ++i) {
+            at[i] = 0u;
+        }
+        at = (BYTE *)&process;
+        for (i = 0ul; i < sizeof(process); ++i) {
+            at[i] = 0u;
+        }
+    }
+    startup.cb = sizeof(startup);
+    SetCursorPos((int)V9X_CSQ_SPLASH_X0, (int)V9X_CSQ_SPLASH_Y0);
+    start = GetTickCount();
+    if (!CreateProcessA(V9X_CSQ_SPLASH_EXE, 0, 0, 0, FALSE, 0, 0,
+                        V9X_CSQ_SPLASH_DIR, &startup, &process)) {
+        v9x_csq_text("Splash", "Result", "FAIL-START");
+        return;
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    /* The wait in slices, draining the ring, so 3DMark's start is kept.
+     * /splashlog moves nothing: the owner moves the real mouse (the mouse
+     * interrupt's path, which SetCursorPos and mouse_event did not
+     * reproduce, 2026-12-12) for V9X_CSQ_SPLASH_LOG_MS, then the dump. At
+     * time-critical priority, so 3DMark's redraws do not lap the ring. */
+    if (v9x_csq_has_switch("/splashlog")) {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+        while (GetTickCount() - start < V9X_CSQ_SPLASH_LOG_MS) {
+            v9x_csq_splash_drain(shared, start);
+            if (shared != 0 && shared->shadow_hold != 0ul) {
+                ++held_moves;
+            }
+            Sleep(1ul);
+        }
+        v9x_csq_uint("Splash", "HeldPolls", held_moves);
+        v9x_csq_splash_drain(shared, start);
+        v9x_csq_dump_left = V9X_CSQ_DUMP_MID_LEFT;
+        v9x_csq_dump_top = V9X_CSQ_DUMP_MID_TOP;
+        v9x_csq_dump();
+        v9x_csq_uint("Splash", "DumpEndMs", GetTickCount() - start);
+        v9x_csq_uint("Splash", "LoggedEvents", v9x_csq_splash_count);
+        v9x_csq_uint("Splash", "LostEvents", v9x_csq_splash_lost);
+        v9x_csq_splash_write();
+        v9x_csq_text("Splash", "Result", "DONE");
+        MessageBeep(MB_OK);
+        return;
+    }
+    while (GetTickCount() - start < V9X_CSQ_SPLASH_WAIT_MS) {
+        v9x_csq_splash_drain(shared, start);
+        Sleep(V9X_CSQ_SPLASH_STEP_MS);
+    }
+    v9x_csq_uint("Splash", "SweepStartMs", GetTickCount() - start);
+    for (row = 0ul; row < V9X_CSQ_SPLASH_ROWS; ++row) {
+        DWORD y = V9X_CSQ_SPLASH_Y0 + row * V9X_CSQ_SPLASH_ROW_GAP;
+
+        for (x = V9X_CSQ_SPLASH_X0; x <= V9X_CSQ_SPLASH_X1;
+             x += V9X_CSQ_SPLASH_STEP) {
+            /* /splashmouse: through mouse_event, the path a real mouse's
+             * moves take (absolute, 0-65535 across the screen), rather
+             * than SetCursorPos. */
+            if (use_mouse) {
+                mouse_event(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE,
+                            (DWORD)((x * 65536ul) / screen_w),
+                            (DWORD)((y * 65536ul) / screen_h), 0, 0);
+            } else {
+                SetCursorPos((int)x, (int)y);
+            }
+            ++moves;
+            /* Whether a process held exclusive mode at this move: the
+             * trail's precondition on FS98 (ShadowHold=1). */
+            if (shared != 0 && shared->shadow_hold != 0ul) {
+                DWORD now = GetTickCount() - start;
+
+                if (held_moves == 0ul) {
+                    held_first = now;
+                }
+                held_last = now;
+                ++held_moves;
+            }
+            v9x_csq_splash_drain(shared, start);
+            Sleep(V9X_CSQ_SPLASH_STEP_MS);
+            v9x_csq_splash_drain(shared, start);
+        }
+    }
+    v9x_csq_uint("Splash", "SweepEndMs", GetTickCount() - start);
+    v9x_csq_uint("Splash", "Moves", moves);
+    v9x_csq_uint("Splash", "HeldMoves", held_moves);
+    v9x_csq_uint("Splash", "HeldFirstMs", held_first);
+    v9x_csq_uint("Splash", "HeldLastMs", held_last);
+    if (shared != 0) {
+        v9x_csq_uint("Splash", "ShadowEvents",
+                     shared->shadow_log_count - log_before);
+    }
+    v9x_csq_dump_left = V9X_CSQ_DUMP_MID_LEFT;
+    v9x_csq_dump_top = V9X_CSQ_DUMP_MID_TOP;
+    v9x_csq_splash_drain(shared, start);
+    v9x_csq_dump();
+    v9x_csq_uint("Splash", "DumpEndMs", GetTickCount() - start);
+    v9x_csq_uint("Splash", "LoggedEvents", v9x_csq_splash_count);
+    v9x_csq_uint("Splash", "LostEvents", v9x_csq_splash_lost);
+    v9x_csq_splash_write();
+    v9x_csq_text("Splash", "Result", "DONE");
 }
 
 static void v9x_csq_pump(void)
@@ -1111,9 +1332,17 @@ void __stdcall V9xCursorSquareProbeEntry(void)
         v9x_csq_peek();
         ExitProcess(0u);
     }
+    if (v9x_csq_has_switch("/splash")) {
+        v9x_csq_splash();
+        ExitProcess(0u);
+    }
     if (v9x_csq_has_switch("/dump")) {
         if (v9x_csq_has_switch("/dumpsky")) {
             v9x_csq_dump_top = 0ul;
+        }
+        if (v9x_csq_has_switch("/dumpmid")) {
+            v9x_csq_dump_left = V9X_CSQ_DUMP_MID_LEFT;
+            v9x_csq_dump_top = V9X_CSQ_DUMP_MID_TOP;
         }
         v9x_csq_dump();
         ExitProcess(0u);

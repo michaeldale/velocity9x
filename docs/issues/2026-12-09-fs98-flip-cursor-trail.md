@@ -325,3 +325,36 @@ one side: the stale-overlap read-back or the lift's copy-out in
 Hypothesis from the photo alone, not checked against the code or
 reproduced. The cards that show it are the ones whose desktop goes
 through the screen shadow.
+
+## Not reproduced with injected moves (2026-12-12, boot 73, 1.6.0)
+
+V9XCURSQ gained `/splash` and `/splashmouse` (start 3DMark 99 Max,
+sweep the pointer left to right in five rows over and above its splash
+with SetCursorPos or mouse_event, then dump frame buffer and shadow of a
+720x420 box at 280,270 on the 1280x960 desktop) and `/splashlog` (the
+same without moves, for the owner's real mouse, logging every shadow
+event for 5 s). Evidence: [`splash-2026-12-12/`](../probe/fs98-flip-cursor-trail-turks-2026-12-09/splash-2026-12-12/).
+
+- Three sweeps, 360 moves each: no pointer left in the frame buffer.
+- Exclusive mode was not held at any sampled move (HeldMoves=0), but the
+  log shows 3DMark switching to 640x480 and back at 667-769 ms
+  (flush-all 640x480, then 1280x960, with held read-backs of the cursor
+  in between).
+- The HAL marks the splash's rectangle (430,395-850,565) stale ~2000
+  times: 3DMark redraws it to the screen continuously, so the shadow is
+  behind there. After the sweep the shadow holds the splash only in
+  vertical strips where the cursor's read-backs passed, and one arrow
+  baked in at 598,450; the frame buffer was correct.
+
+Hypothesis (not confirmed): a real mouse moves the pointer from the
+mouse interrupt, which can arrive while DirectDraw or the driver has
+the screen busy (DE_BUSY). The DIB Engine then leaves the pointer drawn
+where it was and lifts it later, at CheckCursor; `v9x_shadow_check_cursor`
+copies only the current rectangle to the screen, so the old position's
+repair stays in the shadow and the arrow stays on the frame buffer,
+whole or as an edge sliver where the new rectangle overlaps it. Moving
+back over it copies the repaired shadow out, which matches the owner's
+"right to left erases them". SetCursorPos and mouse_event wait for the
+Win16 lock that 3DMark's redraws hold, so they never land in a busy
+window, which would explain why the sweeps did not reproduce it. The
+owner's `/splashlog` run with the real mouse is asked for; not run yet.
