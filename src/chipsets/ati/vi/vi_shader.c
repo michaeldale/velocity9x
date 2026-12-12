@@ -339,6 +339,31 @@ v9x_u32 v9x_vi_shader_probe_ps(v9x_u32 *out)
 /* The vertex's address is s0:s1 + 32 x VertexID, carried into the high
  * dword: v_addc's inline 0 keeps VCC its one constant-bus read. FLAT has
  * no offset on GFX8, so the second half's address is computed too. */
+/* GFX9's FLAT DW1 SADDR, 22:16: 7Fh, "off", as LLVM encodes every FLAT
+ * instruction on GFX9 (the Cezanne). GFX8 has nothing there, and its DW0
+ * bits GFX9 gave the offset and SEG to are 0, GFX9's FLAT segment with no
+ * offset, so DW1 is the only word that differs. */
+#define V9X_VI_FLAT_SADDR_OFF_GFX9  0x007f0000ul
+#define V9X_VI_FLAT_PREFIX_MASK     0xfc000000ul
+#define V9X_VI_FLAT_PREFIX          0xdc000000ul
+
+v9x_u32 v9x_vi_shader_tl_vs_gfx9(v9x_u32 *out)
+{
+    v9x_u32 count = v9x_vi_shader_tl_vs(out);
+    v9x_u32 index;
+
+    /* The TL VS's words are all VOP1, VOP2 with literals, SOPP and FLAT;
+     * a literal (1/255, 3B808081h) never carries FLAT's prefix, so the
+     * FLAT instructions are found by their first word. */
+    for (index = 0ul; index + 1ul < count; ++index) {
+        if ((out[index] & V9X_VI_FLAT_PREFIX_MASK) == V9X_VI_FLAT_PREFIX) {
+            out[index + 1ul] |= V9X_VI_FLAT_SADDR_OFF_GFX9;
+            ++index;
+        }
+    }
+    return count;
+}
+
 v9x_u32 v9x_vi_shader_tl_vs(v9x_u32 *out)
 {
     static const v9x_u32 channel_op[4] = {

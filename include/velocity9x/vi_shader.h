@@ -322,6 +322,9 @@ v9x_u32 v9x_vi_shader_solid_ps(v9x_u32 *out);
 #define V9X_VI_TL_VS_DWORDS     46ul
 #define V9X_VI_TL_VS_VGPRS      17ul
 v9x_u32 v9x_vi_shader_tl_vs(v9x_u32 *out);
+/* The same for GFX9 (the Cezanne): its FLAT loads carry SADDR 7Fh, "off",
+ * in DW1 22:16, where GFX8's encoding has nothing. */
+v9x_u32 v9x_vi_shader_tl_vs_gfx9(v9x_u32 *out);
 
 /* The Gouraud PS: parameter 0 interpolated (PERSP_CENTER, v0:v1) and
  * exported to MRT0. No user SGPRs, so PRIM_MASK, which v_interp reads

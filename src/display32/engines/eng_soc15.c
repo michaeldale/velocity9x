@@ -148,6 +148,23 @@
 #define V9X_S15_DRAW_FILL           0x5a5a5a5aul
 #define V9X_S15_DRAW_FENCE_VALUE    0x0d1a0001ul
 #define V9X_S15_FLOAT_ONE           0x3f800000ul
+
+/* Phase 3's first step, after the rectangle: Carrizo's /gouraud check
+ * (tools\diag\carrizo_3d_win32.c). Two triangles of Direct3D TL vertices
+ * over a second 64x16 target, D3DCOLOR FF008040h on the left edge and
+ * FFFF8040h on the right; every pixel's red within 2 of the ramp at its
+ * centre, green 80h, blue 40h, alpha FFh. */
+#define V9X_S15_GOURAUD_VERTEX_AT   0x00048000ul
+#define V9X_S15_GOURAUD_VS_AT       0x00048100ul
+#define V9X_S15_GOURAUD_PS_AT       0x00048200ul
+#define V9X_S15_GOURAUD_FENCE_AT    0x00048300ul
+#define V9X_S15_GOURAUD_TARGET_AT   0x00049000ul
+#define V9X_S15_GOURAUD_LEFT        0xff008040ul
+#define V9X_S15_GOURAUD_RIGHT       0xffff8040ul
+#define V9X_S15_GOURAUD_FENCE_VALUE 0x0d1a0002ul
+#define V9X_S15_FLOAT_64            0x42800000ul
+#define V9X_S15_FLOAT_16            0x41800000ul
+#define V9X_S15_NEAR                2ul
 #define V9X_S15_DRAW_STREAM_DWORDS  512ul
 #define V9X_S15_DR_LOG_PATH         V9X_DIAG_PATH("V9XS15DR.TXT")
 
@@ -215,6 +232,7 @@ static DWORD v9x_s15_cp_wptr;
 static DWORD v9x_s15_cp_checks;
 
 static void v9x_s15_draw_test(void);
+static void v9x_s15_draw_gouraud(HANDLE log);
 
 static int v9x_s15_ready(void)
 {
@@ -1067,11 +1085,177 @@ static void v9x_s15_draw_test(void)
         v9x_s15_log_text(log, "Result=DRAW-TIMEOUT-HALTED\r\n");
     } else if (inside_bad == 0ul && outside_bad == 0ul) {
         v9x_s15_log_text(log, "Result=DRAW-OK\r\n");
+        v9x_s15_draw_gouraud(log);
     } else {
         v9x_s15_log_text(log, "Result=DRAW-WRONG\r\n");
     }
     if (log != INVALID_HANDLE_VALUE) {
         CloseHandle(log);
+    }
+}
+
+static int v9x_s15_near(DWORD value, DWORD want)
+{
+    return value + V9X_S15_NEAR >= want && value <= want + V9X_S15_NEAR;
+}
+
+/* One TL vertex: sx, sy, sz, rhw, D3DCOLOR, specular, tu, tv. */
+static void v9x_s15_tl_vertex(DWORD at, DWORD x, DWORD y, DWORD colour)
+{
+    *v9x_s15_window(at) = x;
+    *v9x_s15_window(at + 4ul) = y;
+    *v9x_s15_window(at + 8ul) = 0ul;
+    *v9x_s15_window(at + 12ul) = V9X_S15_FLOAT_ONE;
+    *v9x_s15_window(at + 16ul) = colour;
+    *v9x_s15_window(at + 20ul) = 0ul;
+    *v9x_s15_window(at + 24ul) = 0ul;
+    *v9x_s15_window(at + 28ul) = 0ul;
+}
+
+/*
+ * The Gouraud draw, after the rectangle passed, on the same running CP:
+ * vi_3d.c's TL draw in GFX9 mode with vi_shader.c's TL VS (GFX9 FLAT) and
+ * Gouraud PS. Appended to the rectangle's log.
+ */
+static void v9x_s15_draw_gouraud(HANDLE log)
+{
+    static v9x_u32 shader[V9X_VI_TL_VS_DWORDS + V9X_VI_GOURAUD_PS_DWORDS];
+    static v9x_u32 dwords[V9X_S15_DRAW_STREAM_DWORDS];
+    struct v9x_vi_pm4 stream;
+    struct v9x_vi_tl_draw draw;
+    DWORD count;
+    DWORD index;
+    DWORD polls;
+    DWORD x;
+    DWORD y;
+    DWORD bad = 0ul;
+    DWORD first_bad = 0xfffffffful;
+    DWORD first_bad_value = 0ul;
+    char line[V9X_S15_DRAW_WIDTH + 8];
+
+    v9x_s15_log_text(log, "[CezanneGouraud]\r\n");
+    count = v9x_vi_shader_tl_vs_gfx9(shader);
+    for (index = 0ul; index < count; ++index) {
+        *v9x_s15_window(V9X_S15_GOURAUD_VS_AT + index * 4ul) = shader[index];
+    }
+    count = v9x_vi_shader_gouraud_ps(shader);
+    for (index = 0ul; index < count; ++index) {
+        *v9x_s15_window(V9X_S15_GOURAUD_PS_AT + index * 4ul) = shader[index];
+    }
+    /* Top-left, top-right, bottom-left; top-right, bottom-right,
+     * bottom-left: the target covered. */
+    v9x_s15_tl_vertex(V9X_S15_GOURAUD_VERTEX_AT + 0ul, 0ul, 0ul,
+                      V9X_S15_GOURAUD_LEFT);
+    v9x_s15_tl_vertex(V9X_S15_GOURAUD_VERTEX_AT + 32ul, V9X_S15_FLOAT_64, 0ul,
+                      V9X_S15_GOURAUD_RIGHT);
+    v9x_s15_tl_vertex(V9X_S15_GOURAUD_VERTEX_AT + 64ul, 0ul, V9X_S15_FLOAT_16,
+                      V9X_S15_GOURAUD_LEFT);
+    v9x_s15_tl_vertex(V9X_S15_GOURAUD_VERTEX_AT + 96ul, V9X_S15_FLOAT_64, 0ul,
+                      V9X_S15_GOURAUD_RIGHT);
+    v9x_s15_tl_vertex(V9X_S15_GOURAUD_VERTEX_AT + 128ul, V9X_S15_FLOAT_64,
+                      V9X_S15_FLOAT_16, V9X_S15_GOURAUD_RIGHT);
+    v9x_s15_tl_vertex(V9X_S15_GOURAUD_VERTEX_AT + 160ul, 0ul, V9X_S15_FLOAT_16,
+                      V9X_S15_GOURAUD_LEFT);
+    *v9x_s15_window(V9X_S15_GOURAUD_FENCE_AT) = 0ul;
+    for (index = 0ul; index < V9X_S15_DRAW_WIDTH * V9X_S15_DRAW_HEIGHT;
+         ++index) {
+        *v9x_s15_window(V9X_S15_GOURAUD_TARGET_AT + index * 4ul) =
+            V9X_S15_DRAW_FILL;
+    }
+
+    for (index = 0ul; index < sizeof(draw) / sizeof(DWORD); ++index) {
+        ((DWORD *)&draw)[index] = 0ul;
+    }
+    draw.target_low = v9x_s15_window_low + V9X_S15_GOURAUD_TARGET_AT;
+    draw.target_high = v9x_s15_gpu_high;
+    draw.pitch_pixels = V9X_S15_DRAW_WIDTH;
+    draw.height = V9X_S15_DRAW_HEIGHT;
+    draw.format = V9X_VI_CB_FORMAT_8_8_8_8;
+    draw.vs_low = v9x_s15_window_low + V9X_S15_GOURAUD_VS_AT;
+    draw.ps_low = v9x_s15_window_low + V9X_S15_GOURAUD_PS_AT;
+    draw.shader_high = v9x_s15_gpu_high;
+    draw.vertex_low = v9x_s15_window_low + V9X_S15_GOURAUD_VERTEX_AT;
+    draw.vertex_high = v9x_s15_gpu_high;
+    draw.vertex_count = 6ul;
+    draw.fence_low = v9x_s15_window_low + V9X_S15_GOURAUD_FENCE_AT;
+    draw.fence_high = v9x_s15_gpu_high;
+    draw.fence_value = V9X_S15_GOURAUD_FENCE_VALUE;
+    v9x_vi_pm4_init(&stream, dwords, V9X_S15_DRAW_STREAM_DWORDS);
+    stream.gfx9 = 1ul;
+    if (v9x_vi_3d_tl_draw(&stream, &draw) != V9X_STATUS_OK) {
+        v9x_s15_log_text(log, "Result=GOURAUD-NOT-BUILT\r\n");
+        return;
+    }
+    v9x_s15_log_hex(log, "StreamDwords=", stream.count);
+
+    for (index = 0ul; index < stream.count; ++index) {
+        DWORD at = (v9x_s15_cp_wptr + index) &
+                   (V9X_GFX9_CP_RING_DWORDS - 1ul);
+
+        *v9x_s15_window(V9X_S15_CP_RING_AT + at * 4ul) = dwords[index];
+    }
+    v9x_s15_hdp_flush();
+    v9x_s15_cp_wptr += stream.count;
+    v9x_s15_write32(V9X_GFX9_CP_RB0_WPTR, v9x_s15_cp_wptr);
+    v9x_s15_write32(V9X_GFX9_CP_RB0_WPTR_HI, 0ul);
+    for (polls = 1ul; polls <= V9X_S15_FENCE_POLLS; ++polls) {
+        if (*v9x_s15_window(V9X_S15_GOURAUD_FENCE_AT) ==
+            V9X_S15_GOURAUD_FENCE_VALUE) {
+            break;
+        }
+    }
+    v9x_s15_hdp_invalidate();
+    v9x_s15_log_hex(log, "Polls=", polls);
+    v9x_s15_log_hex(log, "Fence=",
+                    *v9x_s15_window(V9X_S15_GOURAUD_FENCE_AT));
+    v9x_s15_log_hex(log, "FaultStatus=",
+                    v9x_s15_read32(V9X_GFXHUB9_FAULT_STATUS));
+    v9x_s15_log_hex(log, "Row0X0=", *v9x_s15_window(V9X_S15_GOURAUD_TARGET_AT));
+    v9x_s15_log_hex(log, "Row0X63=",
+                    *v9x_s15_window(V9X_S15_GOURAUD_TARGET_AT + 63ul * 4ul));
+
+    /* '#' within the ramp, '.' the fill, '?' anything else. */
+    for (y = 0ul; y < V9X_S15_DRAW_HEIGHT; ++y) {
+        line[0] = 'R';
+        line[1] = 'o';
+        line[2] = 'w';
+        line[3] = (char)('A' + y);
+        line[4] = '=';
+        for (x = 0ul; x < V9X_S15_DRAW_WIDTH; ++x) {
+            DWORD pixel = *v9x_s15_window(V9X_S15_GOURAUD_TARGET_AT +
+                                          (y * V9X_S15_DRAW_WIDTH + x) * 4ul);
+            DWORD red = ((2ul * x + 1ul) * 255ul + V9X_S15_DRAW_WIDTH) /
+                        (2ul * V9X_S15_DRAW_WIDTH);
+
+            if (v9x_s15_near((pixel >> 16) & 0xfful, red) &&
+                v9x_s15_near((pixel >> 8) & 0xfful, 0x80ul) &&
+                v9x_s15_near(pixel & 0xfful, 0x40ul) &&
+                v9x_s15_near(pixel >> 24, 0xfful)) {
+                line[5ul + x] = '#';
+                continue;
+            }
+            line[5ul + x] = pixel == V9X_S15_DRAW_FILL ? '.' : '?';
+            if (bad++ == 0ul) {
+                first_bad = (y << 16) | x;
+                first_bad_value = pixel;
+            }
+        }
+        line[5ul + V9X_S15_DRAW_WIDTH] = '\r';
+        line[6ul + V9X_S15_DRAW_WIDTH] = '\n';
+        line[7ul + V9X_S15_DRAW_WIDTH] = '\0';
+        v9x_s15_log_text(log, line);
+    }
+    v9x_s15_log_hex(log, "Bad=", bad);
+    v9x_s15_log_hex(log, "FirstBadYX=", first_bad);
+    v9x_s15_log_hex(log, "FirstBadValue=", first_bad_value);
+    if (polls > V9X_S15_FENCE_POLLS) {
+        v9x_s15_modify32(V9X_GFX9_CP_ME_CNTL, 0ul, V9X_GFX9_CP_HALTS);
+        v9x_s15_cp_running = 0;
+        v9x_s15_log_text(log, "Result=GOURAUD-TIMEOUT-HALTED\r\n");
+    } else if (bad == 0ul) {
+        v9x_s15_log_text(log, "Result=GOURAUD-OK\r\n");
+    } else {
+        v9x_s15_log_text(log, "Result=GOURAUD-WRONG\r\n");
     }
 }
 

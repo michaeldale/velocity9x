@@ -1404,6 +1404,12 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
          (!stream->gfx6 || (draw->vertex_stride & 3ul) != 0ul ||
           draw->vertex_stride > VI_GFX6_STRIDE_MAX)) ||
         ((draw->ps_table_low & 3ul) != 0ul) ||
+        /* GFX9: depth, stencil and textures use VI's DB and T# layouts,
+         * which GC 9 changed; refused until each is ported and measured
+         * (docs\plans\ati-cezanne-gfx9-3d.md Phase 3). */
+        (stream->gfx9 &&
+         (draw->depth_low != 0ul || draw->stencil_low != 0ul ||
+          draw->texture_low != 0ul || draw->border_low != 0ul)) ||
         (draw->vertex1_low != 0ul &&
          (!stream->gfx6 || (draw->vertex1_low & 3ul) != 0ul ||
           draw->vertex1_stride == 0ul || (draw->vertex1_stride & 3ul) != 0ul ||

@@ -317,6 +317,83 @@ static void test_probe_shaders(void)
 
 /* The Direct3D TL-vertex VS and the Gouraud PS, hand-assembled. Every VALU
  * word reads at most one SGPR, VCC or literal. */
+/* The TL VS for GFX9 (the Cezanne): the same program, its two FLAT loads
+ * with SADDR (DW1 22:16) 7Fh, "off", as LLVM encodes FLAT on GFX9; GFX8
+ * has no SADDR there. The offset (DW0 12:0) and SEG (15:14, 0 = FLAT)
+ * stay 0, which is where GFX8's DW0 has nothing. Every other word the
+ * same. */
+static void test_tl_vs_gfx9(void)
+{
+    static v9x_u32 vi[V9X_VI_TL_VS_DWORDS];
+    static v9x_u32 gfx9[V9X_VI_TL_VS_DWORDS];
+    v9x_u32 index;
+    v9x_u32 differ = 0ul;
+
+    CHECK(v9x_vi_shader_tl_vs(vi) == V9X_VI_TL_VS_DWORDS);
+    CHECK(v9x_vi_shader_tl_vs_gfx9(gfx9) == V9X_VI_TL_VS_DWORDS);
+    CHECK(gfx9[4] == 0xdc5c0000ul && gfx9[5] == 0x037f0001ul);
+    CHECK(gfx9[8] == 0xdc5c0000ul && gfx9[9] == 0x097f0007ul);
+    for (index = 0ul; index < V9X_VI_TL_VS_DWORDS; ++index) {
+        if (vi[index] != gfx9[index]) {
+            ++differ;
+        }
+    }
+    CHECK(differ == 2ul);
+
+    /* The GCN 3 encoders are unchanged afterwards. */
+    CHECK(v9x_vi_shader_tl_vs(vi) == V9X_VI_TL_VS_DWORDS);
+    CHECK(vi[5] == 0x03000001ul && vi[9] == 0x09000007ul);
+}
+
+/* Defined further down, with the stream tests. */
+static v9x_u32 walk(const v9x_u32 *dwords, v9x_u32 count);
+static v9x_u32 buffer[2048];
+
+/* A Gouraud TL draw in GFX9 mode: six vertices, no depth or texture,
+ * built with GFX9's packets (ACQUIRE_MEM first, RELEASE_MEM last); depth
+ * and a texture refused until ported. */
+static void test_tl_draw_gfx9(void)
+{
+    struct v9x_vi_pm4 stream;
+    struct v9x_vi_tl_draw draw;
+
+    memset(&draw, 0, sizeof(draw));
+    draw.target_low = 0x0f849000ul;
+    draw.target_high = 0xf4ul;
+    draw.pitch_pixels = 64ul;
+    draw.height = 16ul;
+    draw.format = V9X_VI_CB_FORMAT_8_8_8_8;
+    draw.vs_low = 0x0f848100ul;
+    draw.ps_low = 0x0f848200ul;
+    draw.shader_high = 0xf4ul;
+    draw.vertex_low = 0x0f848000ul;
+    draw.vertex_high = 0xf4ul;
+    draw.vertex_count = 6ul;
+    draw.fence_low = 0x0f848300ul;
+    draw.fence_high = 0xf4ul;
+    draw.fence_value = 0x0d1a0002ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    CHECK(walk(buffer, stream.count) != 0ul);
+    CHECK(buffer[0] == 0xc0055800ul);
+    CHECK(buffer[stream.count - 8ul] == 0xc0064900ul);
+    CHECK(buffer[stream.count - 3ul] == 0x0d1a0002ul);
+
+    draw.depth_low = 0x0f84a000ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_INVALID_ARGUMENT);
+    draw.depth_low = 0ul;
+    draw.texture_low = 0x0f84b000ul;
+    draw.texture_width = 64ul;
+    draw.texture_height = 16ul;
+    draw.texture_pitch = 64ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_INVALID_ARGUMENT);
+}
+
 static void test_tl_shaders(void)
 {
     static const v9x_u32 vs[V9X_VI_TL_VS_DWORDS] = {
@@ -2300,6 +2377,8 @@ unsigned int v9x_run_vi_3d_tests(void)
     test_probe_shaders();
     test_probe_rect();
     test_tl_shaders();
+    test_tl_vs_gfx9();
+    test_tl_draw_gfx9();
     test_tl_draw();
     test_tl_open_and_fence();
     test_tl_indexed();
