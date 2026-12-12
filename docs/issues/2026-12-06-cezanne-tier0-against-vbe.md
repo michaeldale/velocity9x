@@ -101,3 +101,15 @@ None of these explains a flickering DirectDraw square by reading alone.
     without it.
 
 Status: open.
+
+## The owner on 800x600 at boot 156 (2026-12-12)
+
+During the Phase 1 CP checks (819c6d5c's code, V9XMSW to 800x600x16 and
+back), by chat at 07:18-07:19 UTC: "no stripes but it has a glitched
+shifted layout. that means that the drawing rows not fit", "still
+glitched but not that bad like in the first time", "still not usable.
+This layout has problems with the stretched screen". So rows still
+disagree between what is drawn and what is scanned at 800x600; the
+picture changed since boot 58 (no stripes now), which this record cannot
+attribute to one change: the whole ati set moved from 99e5e74d to
+819c6d5c. Not measured.
