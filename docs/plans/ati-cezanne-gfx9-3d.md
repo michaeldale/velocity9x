@@ -33,7 +33,25 @@ Fields decoded with Linux's `gc_9_0_sh_mask.h`:
 
 The first run refused offset 163C0h: the VxD's window count was a
 literal (178) that the added windows outgrew. Fixed to count the table.
-State A (before any DirectDraw program) is owed at the next boot.
+
+State A, before any DirectDraw program: boot 155 (the owner restarted;
+SCRATCH_REG0 `0` shows the HAL had not run). Against state B:
+
+| Register | Before (ReBIOS) | After the HAL's setup |
+|---|---|---|
+| GB_ADDR_CONFIG | `24000011` (NUM_PIPES 1 = two, PIPE_INTERLEAVE_SIZE 2 = 1 KiB) | `24000042` (four pipes, 256 B), Linux's Renoir golden value |
+| PA_SC_RASTER_CONFIG, `_1` | `4A00126A`, `4C` | the same: set before Windows, not by us |
+| SPI_PG_ENABLE_STATIC_CU_MASK | `FFFF` | `FF` |
+| RLC_CNTL | `0` | `1` |
+| RLC_CGCG_CGLS_CTRL | `1003C` | `0` (coarse clock gating off) |
+| GC_VM_L2_CNTL, GC_VM_CONTEXT0_CNTL | `80602`, `7FFE80` | `80603`, `7FFE01` (GFXHUB VMID 0 on) |
+| CP_ME_CNTL, CP_MEC_CNTL | `15000000`, `50000000` | the same: halted before and after |
+
+Unchanged: RB and CU layout, SQ_CONFIG, SPI_CONFIG_CNTL, DB_DEBUG, the FB
+location and system aperture. Phase 0's gate is met: the values are
+recorded, and the layout (one SE, two RBs, eight CUs, four pipes) is what
+setup_rb and constants_init need in Phase 2. Phase 1 (the CP left
+running) is next.
 
 Phase 6 of [ati-renoir-cezanne-gfx9.md](ati-renoir-cezanne-gfx9.md): the
 graphics CP and Direct3D on M-VEYK4N's Cezanne (`1002:1638`). What is
