@@ -190,6 +190,13 @@ static DWORD v9x_s15_window_low;
 static DWORD v9x_s15_psp_fence;
 static int v9x_s15_dirty;
 
+/* The graphics CP, left running after its ring test (Phase 1 of
+ * docs\plans\ati-cezanne-gfx9-3d.md): its write pointer in dwords, counting
+ * on past the ring's end, and the number of later scratch tests. */
+static int v9x_s15_cp_running;
+static DWORD v9x_s15_cp_wptr;
+static DWORD v9x_s15_cp_checks;
+
 static int v9x_s15_ready(void)
 {
     return v9x_hal != 0 &&
@@ -739,15 +746,87 @@ static void v9x_s15_cp_test(DWORD fb_offset)
     v9x_s15_log_hex(log, "VmL2Status=",
                     v9x_s15_read32(V9X_GFXHUB9_VM_L2_STATUS));
 
-    /* CE, PFP and ME halted again; the MEC as found. */
-    v9x_s15_modify32(V9X_GFX9_CP_ME_CNTL, 0ul, V9X_GFX9_CP_HALTS);
-    v9x_s15_write32(V9X_GFX9_CP_MEC_CNTL, mec_before);
-
+    /* A CP that ran is left running, CE, PFP, ME and the MEC, for the
+     * rest of the session: 3D needs it so, and v9x_s15_cp_check tests it
+     * again at every later engine start. One that timed out is halted
+     * again, the MEC as found, as the probe left it. */
     if (polls <= V9X_S15_FENCE_POLLS) {
         v9x_hal->engine_firmware |= V9X_DD_FIRMWARE_CP_RAN;
+        v9x_s15_cp_running = 1;
+        v9x_s15_cp_wptr = V9X_GFX9_CP_PROGRAM_DWORDS;
+        v9x_s15_cp_checks = 0ul;
         v9x_s15_log_text(log, "Result=CP-RAN\r\n");
+        v9x_s15_log_text(log, "Left=running\r\n");
     } else {
+        v9x_s15_modify32(V9X_GFX9_CP_ME_CNTL, 0ul, V9X_GFX9_CP_HALTS);
+        v9x_s15_write32(V9X_GFX9_CP_MEC_CNTL, mec_before);
         v9x_s15_log_text(log, "Result=CP-TIMEOUT\r\n");
+    }
+    if (log != INVALID_HANDLE_VALUE) {
+        CloseHandle(log);
+    }
+}
+
+/*
+ * A later engine start (every mode set, and the return from a DOS box)
+ * with the CP left running: one scratch write appended at the write
+ * pointer, no ring setup, so the read pointer's reset on a second setup
+ * (not solved, boots 63-66) never arises. Each result is appended to
+ * V9XS15CP.TXT. A CP that does not answer is halted, and stays halted.
+ */
+static void v9x_s15_cp_check(void)
+{
+    static v9x_u32 ring[V9X_GFX9_CP_RING_DWORDS];
+    HANDLE log;
+    DWORD value;
+    DWORD next;
+    DWORD index;
+    DWORD polls;
+
+    if (!v9x_s15_cp_running) {
+        return;
+    }
+    ++v9x_s15_cp_checks;
+    value = V9X_GFX9_CP_CHECK_BASE | (v9x_s15_cp_checks & 0xfffful);
+
+    /* The three dwords built in a copy, then written to the ring. */
+    next = v9x_gfx9_cp_scratch_append(ring, v9x_s15_cp_wptr, value);
+    for (index = v9x_s15_cp_wptr; index != next; ++index) {
+        DWORD at = index & (V9X_GFX9_CP_RING_DWORDS - 1ul);
+
+        *v9x_s15_window(V9X_S15_CP_RING_AT + at * 4ul) = ring[at];
+    }
+    v9x_s15_write32(V9X_GFX9_SCRATCH_REG0, V9X_GFX9_SCRATCH_BEFORE);
+    v9x_s15_hdp_flush();
+    v9x_s15_write32(V9X_GFX9_CP_RB0_WPTR, next);
+    v9x_s15_write32(V9X_GFX9_CP_RB0_WPTR_HI, 0ul);
+    v9x_s15_cp_wptr = next;
+    for (polls = 1ul; polls <= V9X_S15_FENCE_POLLS; ++polls) {
+        if (v9x_s15_read32(V9X_GFX9_SCRATCH_REG0) == value) {
+            break;
+        }
+    }
+
+    log = CreateFileA(V9X_S15_CP_LOG_PATH, GENERIC_WRITE, FILE_SHARE_READ,
+                      0, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    if (log != INVALID_HANDLE_VALUE) {
+        SetFilePointer(log, 0, 0, FILE_END);
+    }
+    v9x_s15_log_text(log, "[CezanneCpCheck]\r\n");
+    v9x_s15_log_hex(log, "Check=", v9x_s15_cp_checks);
+    v9x_s15_log_hex(log, "Wptr=", next);
+    v9x_s15_log_hex(log, "Rb0Rptr=", v9x_s15_read32(V9X_GFX9_CP_RB0_RPTR));
+    v9x_s15_log_hex(log, "Scratch=", v9x_s15_read32(V9X_GFX9_SCRATCH_REG0));
+    v9x_s15_log_hex(log, "Polls=", polls);
+    v9x_s15_log_hex(log, "CpMeCntl=", v9x_s15_read32(V9X_GFX9_CP_ME_CNTL));
+    v9x_s15_log_hex(log, "GrbmStatus=",
+                    v9x_s15_read32(V9X_GFX9_GRBM_STATUS));
+    if (polls <= V9X_S15_FENCE_POLLS) {
+        v9x_s15_log_text(log, "Result=CP-RUNNING\r\n");
+    } else {
+        v9x_s15_modify32(V9X_GFX9_CP_ME_CNTL, 0ul, V9X_GFX9_CP_HALTS);
+        v9x_s15_cp_running = 0;
+        v9x_s15_log_text(log, "Result=CP-TIMEOUT-HALTED\r\n");
     }
     if (log != INVALID_HANDLE_VALUE) {
         CloseHandle(log);
@@ -974,9 +1053,14 @@ static int v9x_s15_validate(void)
     v9x_s15_dirty = 0;
     v9x_hal->engine.flags |= V9X_DD_ENGINE_STATUS_VALIDATED;
 
-    /* The CP's ring test, once a session, with SDMA0 idle; its outcome
-     * changes nothing the engine claims. */
-    v9x_s15_cp_test(fb_offset);
+    /* The CP's ring test, once a session, with SDMA0 idle; at every later
+     * start, the check of the CP it left running. Neither changes what the
+     * engine claims. */
+    if ((v9x_hal->engine_firmware & V9X_DD_FIRMWARE_CP_TRIED) != 0ul) {
+        v9x_s15_cp_check();
+    } else {
+        v9x_s15_cp_test(fb_offset);
+    }
     return 1;
 }
 

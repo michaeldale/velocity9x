@@ -101,10 +101,42 @@ static void test_gfx9_cp_ring_program(void)
     CPCHECK(914ul + ((nop >> 16) & 0x3ffful) + 2ul == 0x400ul);
 }
 
+/* Phase 1 of docs\plans\ati-cezanne-gfx9-3d.md: with the CP left running,
+ * a later scratch test is one SET_UCONFIG_REG appended at the write
+ * pointer. The pointer counts on past the ring's end, as Linux's
+ * ring->wptr does; only the index into the ring wraps. */
+static void test_gfx9_cp_scratch_append(void)
+{
+    static v9x_u32 ring[V9X_GFX9_CP_RING_DWORDS];
+    v9x_u32 index;
+
+    for (index = 0ul; index < V9X_GFX9_CP_RING_DWORDS; ++index) {
+        ring[index] = 0x11111111ul;
+    }
+
+    /* After the first program: at 400h. */
+    CPCHECK(v9x_gfx9_cp_scratch_append(ring, 0x400ul, 0x12345678ul) ==
+            0x403ul);
+    CPCHECK(ring[0x400] == 0xc0017900ul && ring[0x401] == 0x40ul &&
+            ring[0x402] == 0x12345678ul);
+    CPCHECK(ring[0x3ff] == 0x11111111ul && ring[0x403] == 0x11111111ul);
+
+    /* Across the end: the last dword, then the first two. */
+    CPCHECK(v9x_gfx9_cp_scratch_append(ring, 0x7fful, 0xabcdef01ul) ==
+            0x802ul);
+    CPCHECK(ring[0x7ff] == 0xc0017900ul && ring[0] == 0x40ul &&
+            ring[1] == 0xabcdef01ul);
+
+    /* Many laps on: the pointer is never folded back. */
+    CPCHECK(v9x_gfx9_cp_scratch_append(ring, 0x10003ul, 1ul) == 0x10006ul);
+    CPCHECK(ring[3] == 0xc0017900ul && ring[5] == 1ul);
+}
+
 unsigned int v9x_run_gfx9_cp_tests(void)
 {
     test_gfx9_cp_init_ops();
     test_gfx9_cp_ring_program();
+    test_gfx9_cp_scratch_append();
     if (cp_failures == 0u) {
         printf("gfx9_cp: ok\n");
     }

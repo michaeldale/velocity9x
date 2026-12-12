@@ -116,3 +116,20 @@ v9x_u32 v9x_gfx9_cp_ring_program(v9x_u32 *out)
     }
     return V9X_GFX9_CP_PROGRAM_DWORDS;
 }
+
+/* The ring test's packet (gfx_v9_0_ring_test_ring): PACKET3(SET_UCONFIG_REG,
+ * 1), SCRATCH_REG0 less SET_UCONFIG_REG_START, the value. The same three
+ * dwords as the first program's last packet (v9x_gfx9_tail). */
+#define V9X_GFX9_PKT3_SET_UCONFIG_1 0xc0017900ul
+#define V9X_GFX9_SCRATCH_UCONFIG    0x00000040ul
+
+v9x_u32 v9x_gfx9_cp_scratch_append(v9x_u32 *ring, v9x_u32 wptr,
+                                   v9x_u32 value)
+{
+    const v9x_u32 mask = V9X_GFX9_CP_RING_DWORDS - 1ul;
+
+    ring[wptr & mask] = V9X_GFX9_PKT3_SET_UCONFIG_1;
+    ring[(wptr + 1ul) & mask] = V9X_GFX9_SCRATCH_UCONFIG;
+    ring[(wptr + 2ul) & mask] = value;
+    return wptr + V9X_GFX9_CP_SCRATCH_DWORDS;
+}

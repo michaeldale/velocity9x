@@ -90,4 +90,17 @@ unsigned int v9x_gfx9_cp_init_ops(const struct v9x_soc15_addr *clear_state,
  * V9X_GFX9_CP_PROGRAM_DWORDS. */
 v9x_u32 v9x_gfx9_cp_ring_program(v9x_u32 *out);
 
+/* A scratch test for a CP left running: SET_UCONFIG_REG SCRATCH_REG0 =
+ * VALUE, three dwords written into RING (V9X_GFX9_CP_RING_DWORDS long) from
+ * WPTR on, the index wrapping at the ring's end. Returns WPTR + 3: the
+ * write pointer counts on and is never folded back, as Linux's ring->wptr
+ * (the hardware takes it modulo the ring). */
+#define V9X_GFX9_CP_SCRATCH_DWORDS  3ul
+/* The later tests' values: this, ORed with the test's number. Unlike the
+ * ring test's DEADBEEFh and the CAFEDEADh written before each, so a stale
+ * value never reads as an answer. */
+#define V9X_GFX9_CP_CHECK_BASE      0xc0de0000ul
+v9x_u32 v9x_gfx9_cp_scratch_append(v9x_u32 *ring, v9x_u32 wptr,
+                                   v9x_u32 value);
+
 #endif
