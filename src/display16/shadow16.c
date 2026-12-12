@@ -93,6 +93,11 @@ static short v9x_cursor_hot_y;
 static WORD v9x_cursor_width;
 static WORD v9x_cursor_height;
 
+/* Every pointer rectangle since the DIB Engine last drew the pointer
+ * (shadow.h's trail): with the screen busy it leaves the pointer where it
+ * was and lifts it later, in the shadow only. */
+static struct v9x_shadow_trail v9x_cursor_trail;
+
 /* What the HAL's engine copies left stale, in the DirectDraw shared block
  * (V9X_DD_SHARED.shadow_stale); null until dd16.c attaches it. */
 static struct v9x_shadow_dirty FAR *v9x_shadow_stale;
@@ -305,6 +310,52 @@ static void v9x_shadow_copy_cursor(void)
     v9x_shadow_copy_alone(&rect);
 }
 
+/* The pointer's current rectangle. */
+static void v9x_shadow_cursor_now(struct v9x_shadow_rect *rect)
+{
+    v9x_shadow_cursor_rect(v9x_cursor_x, v9x_cursor_y,
+                           v9x_cursor_hot_x, v9x_cursor_hot_y,
+                           v9x_cursor_width, v9x_cursor_height, rect);
+}
+
+/* Whether the DIB Engine found the screen busy, and so left the pointer
+ * where it was: the flag it tests (DIBENG.INC BUSY), which DirectDraw
+ * sets while it has the primary. */
+static WORD v9x_shadow_screen_busy(void)
+{
+    return v9x_driver_pdevice != 0 &&
+           (v9x_driver_pdevice->deFlags & V9X_DE_BUSY) != 0u
+               ? V9X_TRUE : V9X_FALSE;
+}
+
+/* After the DIB Engine moved, set or checked the pointer: when it drew,
+ * copy out everything since it last drew, where it lifted the pointer
+ * included (M-P2BQPT, 2026-12-12: only the requested rectangles were
+ * copied, and every place the pointer had been left drawn while the
+ * screen was busy kept an arrow). */
+static void v9x_shadow_copy_trail(const struct v9x_shadow_rect *was,
+                                  const struct v9x_shadow_rect *now)
+{
+    struct v9x_shadow_rect copy;
+
+    if (v9x_shadow_trail_moved(&v9x_cursor_trail, was, now,
+                               v9x_shadow_screen_busy(), v9x_shadow_width,
+                               v9x_shadow_height, &copy) != V9X_FALSE) {
+        v9x_shadow_note(V9X_SHADOW_EVENT_COPY, 4u, &copy);
+        v9x_shadow_copy_alone(&copy);
+    }
+}
+
+/* Before the DIB Engine runs: the stale part of the trail read back, as
+ * for the cursor's own rectangles, so a copy of the trail never puts an
+ * engine-written picture's old pixels back over it. */
+static void v9x_shadow_trail_overlap(void)
+{
+    if (v9x_cursor_trail.since_drawn.pending != V9X_FALSE) {
+        v9x_shadow_overlap_stale(&v9x_cursor_trail.since_drawn.rect);
+    }
+}
+
 WORD V9X_LEAF_FAR v9x_shadow16_enable(WORD width, WORD height,
                                       WORD bits_per_pixel, DWORD pitch)
 {
@@ -323,6 +374,7 @@ WORD V9X_LEAF_FAR v9x_shadow16_enable(WORD width, WORD height,
     v9x_shadow_pitch = pitch;
     v9x_shadow_dirty_clear(&v9x_shadow_pending);
     v9x_shadow_pending.depth = 0u;
+    v9x_shadow_trail_clear(&v9x_cursor_trail);
     if (v9x_shadow_stale != 0) {
         v9x_shadow_stale->pending = V9X_FALSE;
     }
@@ -751,6 +803,7 @@ static void v9x_shadow_before_move_cursor(WORD x, WORD y)
     v9x_shadow_cursor_overlap((short)x, (short)y, v9x_cursor_hot_x,
                               v9x_cursor_hot_y, v9x_cursor_width,
                               v9x_cursor_height);
+    v9x_shadow_trail_overlap();
 }
 
 static void v9x_shadow_before_check_cursor(void)
@@ -761,21 +814,27 @@ static void v9x_shadow_before_check_cursor(void)
     v9x_shadow_cursor_overlap(v9x_cursor_x, v9x_cursor_y, v9x_cursor_hot_x,
                               v9x_cursor_hot_y, v9x_cursor_width,
                               v9x_cursor_height);
+    v9x_shadow_trail_overlap();
 }
 
 static void v9x_shadow_set_cursor(void FAR *shape)
 {
     const V9X_CURSOR_SHAPE FAR *cursor = (const V9X_CURSOR_SHAPE FAR *)shape;
+    struct v9x_shadow_rect was;
+    struct v9x_shadow_rect now;
 
     if (v9x_shadow_on == V9X_FALSE) {
         return;
     }
 
     /* Where the old shape was, then where the new one is. */
+    v9x_shadow_cursor_now(&was);
     v9x_shadow_copy_cursor();
     if (cursor == 0 || cursor->csWidth <= 0 || cursor->csHeight <= 0) {
         v9x_cursor_width = 0u;
         v9x_cursor_height = 0u;
+        v9x_shadow_cursor_now(&now);
+        v9x_shadow_copy_trail(&was, &now);
         return;
     }
     v9x_cursor_hot_x = cursor->csHotX;
@@ -783,29 +842,42 @@ static void v9x_shadow_set_cursor(void FAR *shape)
     v9x_cursor_width = (WORD)cursor->csWidth;
     v9x_cursor_height = (WORD)cursor->csHeight;
     v9x_shadow_copy_cursor();
+    v9x_shadow_cursor_now(&now);
+    v9x_shadow_copy_trail(&was, &now);
 }
 
 static void v9x_shadow_move_cursor(WORD x, WORD y)
 {
+    struct v9x_shadow_rect was;
+    struct v9x_shadow_rect now;
+
     if (v9x_shadow_on == V9X_FALSE) {
         return;
     }
 
+    v9x_shadow_cursor_now(&was);
     v9x_shadow_copy_cursor();
     v9x_cursor_x = (short)x;
     v9x_cursor_y = (short)y;
     v9x_shadow_copy_cursor();
+    v9x_shadow_cursor_now(&now);
+    v9x_shadow_copy_trail(&was, &now);
 }
 
 /* CheckCursor is where the DIB Engine draws a cursor it had to leave lifted,
  * so the current rectangle is copied whether or not anything changed: two
- * kilobytes or so, a few times a second. */
+ * kilobytes or so, a few times a second. The trail adds where it was left
+ * drawn while the screen was busy. */
 static void v9x_shadow_check_cursor(void)
 {
+    struct v9x_shadow_rect now;
+
     if (v9x_shadow_on == V9X_FALSE) {
         return;
     }
     v9x_shadow_copy_cursor();
+    v9x_shadow_cursor_now(&now);
+    v9x_shadow_copy_trail(&now, &now);
 }
 
 /*

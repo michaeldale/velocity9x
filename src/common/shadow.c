@@ -378,3 +378,42 @@ v9x_u16 v9x_shadow_stale_overlap(const struct v9x_shadow_dirty *stale,
     held = stale->rect;
     return v9x_shadow_overlap(&held, access, fetch);
 }
+
+void v9x_shadow_trail_clear(struct v9x_shadow_trail *trail)
+{
+    v9x_shadow_dirty_clear(&trail->since_drawn);
+}
+
+v9x_u16 v9x_shadow_trail_moved(struct v9x_shadow_trail *trail,
+                               const struct v9x_shadow_rect *was,
+                               const struct v9x_shadow_rect *now,
+                               v9x_u16 busy, v9x_u16 width, v9x_u16 height,
+                               struct v9x_shadow_rect *copy)
+{
+    v9x_u16 pending;
+
+    /* Every rectangle since the last draw: the pointer is still drawn at
+     * the first of them while the screen is busy. */
+    v9x_shadow_dirty_add_rect(&trail->since_drawn, was, width, height);
+    v9x_shadow_dirty_add_rect(&trail->since_drawn, now, width, height);
+    if (busy != V9X_FALSE) {
+        return V9X_FALSE;
+    }
+
+    /* Free: the DIB Engine lifts it wherever it was and draws it at now.
+     * The copy covers both; the trail restarts from now. */
+    *copy = trail->since_drawn.rect;
+    pending = trail->since_drawn.pending;
+    v9x_shadow_dirty_clear(&trail->since_drawn);
+    v9x_shadow_dirty_add_rect(&trail->since_drawn, now, width, height);
+    return pending;
+}
+
+v9x_u16 v9x_shadow_trail_checked(struct v9x_shadow_trail *trail,
+                                 const struct v9x_shadow_rect *now,
+                                 v9x_u16 busy, v9x_u16 width, v9x_u16 height,
+                                 struct v9x_shadow_rect *copy)
+{
+    return v9x_shadow_trail_moved(trail, now, now, busy, width, height,
+                                  copy);
+}

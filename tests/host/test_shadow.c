@@ -459,8 +459,97 @@ static void test_an_empty_access_reads_nothing_back(void)
     SHCHECK(stale.pending == V9X_TRUE);
 }
 
+/*
+ * The pointer trail (docs\issues\2026-12-09-fs98-flip-cursor-trail.md,
+ * M-P2BQPT's real-mouse run of 2026-12-12): while the screen is busy the
+ * DIB Engine leaves the pointer drawn where it was and lifts it later, at
+ * a move or CheckCursor when the screen is free. The trail keeps every
+ * pointer rectangle since the pointer was last drawn, so the copy then
+ * covers where it really was, not only the last requested place.
+ */
+static struct v9x_shadow_rect sh_rect(int left, int top, int right,
+                                      int bottom)
+{
+    struct v9x_shadow_rect rect;
+
+    rect.left = (v9x_s16)left;
+    rect.top = (v9x_s16)top;
+    rect.right = (v9x_s16)right;
+    rect.bottom = (v9x_s16)bottom;
+    return rect;
+}
+
+static void test_a_free_move_copies_old_and_new(void)
+{
+    struct v9x_shadow_trail trail;
+    struct v9x_shadow_rect a = sh_rect(100, 100, 132, 132);
+    struct v9x_shadow_rect b = sh_rect(110, 100, 142, 132);
+    struct v9x_shadow_rect copy;
+
+    v9x_shadow_trail_clear(&trail);
+    SHCHECK(v9x_shadow_trail_moved(&trail, &a, &b, V9X_FALSE, SH_W, SH_H,
+                                   &copy) != V9X_FALSE);
+    SHCHECK(shadow_rect_is(&copy, 100, 100, 142, 132));
+    /* Drawn at b now: the next free move starts from b alone. */
+    a = sh_rect(120, 100, 152, 132);
+    SHCHECK(v9x_shadow_trail_moved(&trail, &b, &a, V9X_FALSE, SH_W, SH_H,
+                                   &copy) != V9X_FALSE);
+    SHCHECK(shadow_rect_is(&copy, 110, 100, 152, 132));
+}
+
+static void test_busy_moves_keep_where_it_was_drawn(void)
+{
+    struct v9x_shadow_trail trail;
+    struct v9x_shadow_rect p0 = sh_rect(300, 200, 332, 232);
+    struct v9x_shadow_rect p1 = sh_rect(320, 205, 352, 237);
+    struct v9x_shadow_rect p2 = sh_rect(350, 210, 382, 242);
+    struct v9x_shadow_rect copy;
+
+    v9x_shadow_trail_clear(&trail);
+    /* Drawn at p0 by a free move. */
+    (void)v9x_shadow_trail_moved(&trail, &p0, &p0, V9X_FALSE, SH_W, SH_H,
+                                 &copy);
+    /* Two moves while busy: nothing drawn, p0 still on the screen. */
+    (void)v9x_shadow_trail_moved(&trail, &p0, &p1, V9X_TRUE, SH_W, SH_H,
+                                 &copy);
+    (void)v9x_shadow_trail_moved(&trail, &p1, &p2, V9X_TRUE, SH_W, SH_H,
+                                 &copy);
+    /* CheckCursor with the screen free: lifted at p0, drawn at p2; the
+     * copy covers both, not p2 alone (the bug). */
+    SHCHECK(v9x_shadow_trail_checked(&trail, &p2, V9X_FALSE, SH_W, SH_H,
+                                     &copy) != V9X_FALSE);
+    SHCHECK(shadow_rect_is(&copy, 300, 200, 382, 242));
+    /* And then from p2 alone. */
+    SHCHECK(v9x_shadow_trail_checked(&trail, &p2, V9X_FALSE, SH_W, SH_H,
+                                     &copy) != V9X_FALSE);
+    SHCHECK(shadow_rect_is(&copy, 350, 210, 382, 242));
+}
+
+static void test_a_busy_check_keeps_the_trail(void)
+{
+    struct v9x_shadow_trail trail;
+    struct v9x_shadow_rect p0 = sh_rect(10, 10, 42, 42);
+    struct v9x_shadow_rect p1 = sh_rect(60, 10, 92, 42);
+    struct v9x_shadow_rect copy;
+
+    v9x_shadow_trail_clear(&trail);
+    (void)v9x_shadow_trail_moved(&trail, &p0, &p0, V9X_FALSE, SH_W, SH_H,
+                                 &copy);
+    (void)v9x_shadow_trail_moved(&trail, &p0, &p1, V9X_TRUE, SH_W, SH_H,
+                                 &copy);
+    /* Still busy at CheckCursor: the DIB Engine draws nothing yet, so p0
+     * stays in the trail for the free one after. */
+    (void)v9x_shadow_trail_checked(&trail, &p1, V9X_TRUE, SH_W, SH_H, &copy);
+    SHCHECK(v9x_shadow_trail_checked(&trail, &p1, V9X_FALSE, SH_W, SH_H,
+                                     &copy) != V9X_FALSE);
+    SHCHECK(shadow_rect_is(&copy, 10, 10, 92, 42));
+}
+
 unsigned int v9x_run_shadow_tests(void)
 {
+    test_a_free_move_copies_old_and_new();
+    test_busy_moves_keep_where_it_was_drawn();
+    test_a_busy_check_keeps_the_trail();
     test_nothing_stale_reads_nothing_back();
     test_a_disjoint_access_reads_nothing_back();
     test_a_partial_access_reads_back_all_of_it();

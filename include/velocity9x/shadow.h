@@ -203,4 +203,36 @@ v9x_u16 v9x_shadow_stale_overlap(const struct v9x_shadow_dirty *stale,
                                  const struct v9x_shadow_rect *access,
                                  struct v9x_shadow_rect *fetch);
 
+/*
+ * The pointer's trail (docs\issues\2026-12-09-fs98-flip-cursor-trail.md).
+ * While the screen is busy (DE_BUSY: DirectDraw has the primary, or an
+ * accelerated GDI call runs) the DIB Engine leaves the pointer drawn where
+ * it was and lifts it later, at a move or CheckCursor once the screen is
+ * free; the lift is in the shadow only. The trail is the bounding
+ * rectangle of every pointer rectangle since the pointer was last drawn,
+ * so the copy out then covers where it really was. Rectangles are
+ * exclusive and clipped to width x height.
+ */
+struct v9x_shadow_trail {
+    struct v9x_shadow_dirty since_drawn;
+};
+
+void v9x_shadow_trail_clear(struct v9x_shadow_trail *trail);
+
+/* A move from was to now (MoveCursor or SetCursor). The trail takes both.
+ * When the screen is free the DIB Engine draws at now: copy is the trail,
+ * which then restarts from now alone. V9X_TRUE when copy holds something
+ * to copy out; busy, nothing is drawn yet and nothing need be. */
+v9x_u16 v9x_shadow_trail_moved(struct v9x_shadow_trail *trail,
+                               const struct v9x_shadow_rect *was,
+                               const struct v9x_shadow_rect *now,
+                               v9x_u16 busy, v9x_u16 width, v9x_u16 height,
+                               struct v9x_shadow_rect *copy);
+
+/* CheckCursor, the pointer at now: as a move to now. */
+v9x_u16 v9x_shadow_trail_checked(struct v9x_shadow_trail *trail,
+                                 const struct v9x_shadow_rect *now,
+                                 v9x_u16 busy, v9x_u16 width, v9x_u16 height,
+                                 struct v9x_shadow_rect *copy);
+
 #endif
