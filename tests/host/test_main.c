@@ -342,6 +342,7 @@ unsigned int v9x_run_intel_hsw_pipe_tests(void);
 
 /* tests\host\test_intel_hsw_display.c: Haswell plane base and vblank. */
 unsigned int v9x_run_intel_hsw_display_tests(void);
+unsigned int v9x_run_hsw_panel_controls_tests(void);
 /* tests\host\test_intel_g4.c: GM965 EU encoder, kernels, state, batch. */
 unsigned int v9x_run_intel_g4_tests(void);
 
@@ -1753,6 +1754,7 @@ int main(int argc, char **argv)
     failures += v9x_run_intel_snb_3d_tests();
     failures += v9x_run_intel_hsw_pipe_tests();
     failures += v9x_run_intel_hsw_display_tests();
+    failures += v9x_run_hsw_panel_controls_tests();
     failures += v9x_run_intel_g4_tests();
     failures += v9x_run_i9xx_ring_tests();
     failures += v9x_run_i9xx_blt_tests();

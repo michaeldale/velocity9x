@@ -17,6 +17,9 @@
 #include "velocity9x/vsync.h"
 #include "velocity9x/diagpaths.h"
 #include "velocity9x/hw16.h"
+#ifdef V9X_INTEL_GMA_FAMILY
+#include "hsw_panel16.h"
+#endif
 #include "velocity9x/vbe_modes.h"
 #include "velocity9x/win9x_ddraw_abi.h"
 #include "velocity9x/probe_counts.h"
@@ -1948,6 +1951,20 @@ LONG __loadds FAR PASCAL Control(LPVOID device,
     if (function == V9X_DCICOMMAND && input != 0) {
         V9X_DCICMD FAR *command = (V9X_DCICMD FAR *)input;
 
+#ifdef V9X_INTEL_GMA_FAMILY
+        if (command->dwVersion == V9X_DD_VERSION && command->dwCommand == V9X_DDPANEL &&
+            command->dwParam1 == V9X_PANEL_READBACK &&
+            command->dwParam2 == sizeof(V9X_PANEL_READINGS) && output) {
+            v9x_panel_readings((V9X_PANEL_READINGS FAR *)output);
+            return 1;
+        }
+        if (command->dwVersion == V9X_DD_VERSION && command->dwCommand == V9X_DDPANEL &&
+            (command->dwParam1 == V9X_PANEL_QUERY || command->dwParam1 == V9X_PANEL_APPLY) &&
+            command->dwParam2 == sizeof(DWORD) && output) {
+            *(DWORD FAR *)output = v9x_panel_action((WORD)command->dwParam1);
+            return 1;
+        }
+#endif
         if (command->dwVersion == V9X_DD_VERSION &&
             (command->dwCommand == V9X_GDIGETSTATS ||
              command->dwCommand == V9X_GDIFAULTINJECT ||

@@ -9,6 +9,12 @@
 #define V9X_ID_PAGE_DIALOG    2000
 /* The second page: every control that writes SYSTEM.INI. */
 #define V9X_ID_PAGE_ADVANCED  2100
+#define V9X_ID_PAGE_PANEL     2300
+#define V9X_IDC_PANEL_FIRST   2301
+#define V9X_IDC_PANEL_RESET   2310
+#define V9X_IDC_PANEL_STATUS  2311
+#define V9X_IDC_PANEL_CHECK   2320
+#define V9X_IDC_PANEL_VALUE   2340
 #define V9X_IDC_ADAPTER       2001
 #define V9X_IDC_FRAMEBUFFER   2009
 #define V9X_IDC_COPY_REPORT   2011

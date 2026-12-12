@@ -1583,6 +1583,9 @@ static DWORD WINAPI v9x_ext_release(void *self)
     return (DWORD)count;
 }
 
+int v9x_panel_present(void);
+BOOL CALLBACK v9x_panel_dialog_proc(HWND,UINT,WPARAM,LPARAM);
+
 static LONG WINAPI v9x_ext_add_pages(void *self,
                                      V9X_ADD_PAGE_PROC add_page,
                                      LPARAM lparam)
@@ -1598,9 +1601,10 @@ static LONG WINAPI v9x_ext_add_pages(void *self,
     static const struct {
         WORD resource;
         DLGPROC procedure;
-    } pages[2] = {
+    } pages[] = {
         { V9X_ID_PAGE_DIALOG, (DLGPROC)v9x_page_dialog_proc },
-        { V9X_ID_PAGE_ADVANCED, (DLGPROC)v9x_advanced_dialog_proc }
+        { V9X_ID_PAGE_ADVANCED, (DLGPROC)v9x_advanced_dialog_proc },
+        { V9X_ID_PAGE_PANEL, (DLGPROC)v9x_panel_dialog_proc }
     };
     WORD which;
 
@@ -1608,7 +1612,9 @@ static LONG WINAPI v9x_ext_add_pages(void *self,
     if (add_page == 0) {
         return V9X_E_POINTER;
     }
-    for (which = 0u; which < 2u; ++which) {
+    for (which = 0u; which < sizeof(pages)/sizeof(pages[0]); ++which) {
+        if (pages[which].resource == V9X_ID_PAGE_PANEL && !v9x_panel_present())
+            continue;
         for (index = 0u; index < sizeof(page); ++index) {
             bytes[index] = 0u;
         }
