@@ -4,7 +4,7 @@ All notable Velocity9x changes are recorded here. The project uses semantic
 version numbers for product milestones; diagnostic builds retain a separate
 build identifier so exact guest-tested binaries remain traceable.
 
-## 1.7.0 - not yet released
+## 1.7.0 - 2026-12-13
 
 - **`intel-gma` package: the HD Graphics 4600 in laptops (`8086:0416`)
   installs.** It uses the desktop HD 4600's code. A user ran 1.6.0 on a
