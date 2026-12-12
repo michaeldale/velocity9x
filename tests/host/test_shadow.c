@@ -479,22 +479,26 @@ static struct v9x_shadow_rect sh_rect(int left, int top, int right,
     return rect;
 }
 
+/* Free moves, nothing deferred: the caller's own copies of the old and new
+ * rectangles are the whole story, and the trail adds nothing. A far jump
+ * (V9XWPRS's, from inside its window to the screen's corner) must not copy
+ * the bounding box between them: it spans pixels DirectDraw presented and
+ * the shadow never read back (M-P2BQPT, boots 74-75). */
 static void test_a_free_move_copies_old_and_new(void)
 {
     struct v9x_shadow_trail trail;
     struct v9x_shadow_rect a = sh_rect(100, 100, 132, 132);
     struct v9x_shadow_rect b = sh_rect(110, 100, 142, 132);
+    struct v9x_shadow_rect far_away = sh_rect(990, 0, 1022, 32);
     struct v9x_shadow_rect copy;
 
     v9x_shadow_trail_clear(&trail);
     SHCHECK(v9x_shadow_trail_moved(&trail, &a, &b, V9X_FALSE, SH_W, SH_H,
-                                   &copy) != V9X_FALSE);
-    SHCHECK(shadow_rect_is(&copy, 100, 100, 142, 132));
-    /* Drawn at b now: the next free move starts from b alone. */
-    a = sh_rect(120, 100, 152, 132);
-    SHCHECK(v9x_shadow_trail_moved(&trail, &b, &a, V9X_FALSE, SH_W, SH_H,
-                                   &copy) != V9X_FALSE);
-    SHCHECK(shadow_rect_is(&copy, 110, 100, 152, 132));
+                                   &copy) == V9X_FALSE);
+    SHCHECK(v9x_shadow_trail_moved(&trail, &b, &far_away, V9X_FALSE, SH_W,
+                                   SH_H, &copy) == V9X_FALSE);
+    SHCHECK(v9x_shadow_trail_span(&trail, &b, &far_away, SH_W, SH_H,
+                                  &copy) == V9X_FALSE);
 }
 
 static void test_busy_moves_keep_where_it_was_drawn(void)
@@ -514,15 +518,19 @@ static void test_busy_moves_keep_where_it_was_drawn(void)
                                  &copy);
     (void)v9x_shadow_trail_moved(&trail, &p1, &p2, V9X_TRUE, SH_W, SH_H,
                                  &copy);
+    /* Before the engine runs, what the copy will cover, for its stale
+     * part to be read back first. */
+    SHCHECK(v9x_shadow_trail_span(&trail, &p2, &p2, SH_W, SH_H, &copy) !=
+            V9X_FALSE);
+    SHCHECK(shadow_rect_is(&copy, 300, 200, 382, 242));
     /* CheckCursor with the screen free: lifted at p0, drawn at p2; the
      * copy covers both, not p2 alone (the bug). */
     SHCHECK(v9x_shadow_trail_checked(&trail, &p2, V9X_FALSE, SH_W, SH_H,
                                      &copy) != V9X_FALSE);
     SHCHECK(shadow_rect_is(&copy, 300, 200, 382, 242));
-    /* And then from p2 alone. */
+    /* Drawn at p2 now, nothing deferred: no trail copy after. */
     SHCHECK(v9x_shadow_trail_checked(&trail, &p2, V9X_FALSE, SH_W, SH_H,
-                                     &copy) != V9X_FALSE);
-    SHCHECK(shadow_rect_is(&copy, 350, 210, 382, 242));
+                                     &copy) == V9X_FALSE);
 }
 
 static void test_a_busy_check_keeps_the_trail(void)

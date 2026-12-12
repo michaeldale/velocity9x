@@ -346,13 +346,18 @@ static void v9x_shadow_copy_trail(const struct v9x_shadow_rect *was,
     }
 }
 
-/* Before the DIB Engine runs: the stale part of the trail read back, as
- * for the cursor's own rectangles, so a copy of the trail never puts an
- * engine-written picture's old pixels back over it. */
-static void v9x_shadow_trail_overlap(void)
+/* Before the DIB Engine runs: the stale part of what the trail's copy will
+ * cover read back, as for the cursor's own rectangles, so the copy never
+ * puts an engine-written picture's old pixels back over it. Nothing when
+ * nothing was deferred: then only was and now are copied. */
+static void v9x_shadow_trail_overlap(const struct v9x_shadow_rect *was,
+                                     const struct v9x_shadow_rect *now)
 {
-    if (v9x_cursor_trail.since_drawn.pending != V9X_FALSE) {
-        v9x_shadow_overlap_stale(&v9x_cursor_trail.since_drawn.rect);
+    struct v9x_shadow_rect span;
+
+    if (v9x_shadow_trail_span(&v9x_cursor_trail, was, now, v9x_shadow_width,
+                              v9x_shadow_height, &span) != V9X_FALSE) {
+        v9x_shadow_overlap_stale(&span);
     }
 }
 
@@ -771,6 +776,8 @@ static void v9x_shadow_cursor_overlap(short x, short y, short hot_x,
 static void v9x_shadow_before_set_cursor(void FAR *shape)
 {
     const V9X_CURSOR_SHAPE FAR *cursor = (const V9X_CURSOR_SHAPE FAR *)shape;
+    struct v9x_shadow_rect was;
+    struct v9x_shadow_rect now;
 
     if (v9x_shadow_on == V9X_FALSE) {
         return;
@@ -788,10 +795,23 @@ static void v9x_shadow_before_set_cursor(void FAR *shape)
                                   (WORD)cursor->csWidth,
                                   (WORD)cursor->csHeight);
     }
+    /* SetCursor copies the trail out too (v9x_shadow_set_cursor). */
+    v9x_shadow_cursor_now(&was);
+    if (cursor != 0 && cursor->csWidth > 0 && cursor->csHeight > 0) {
+        v9x_shadow_cursor_rect(v9x_cursor_x, v9x_cursor_y, cursor->csHotX,
+                               cursor->csHotY, (WORD)cursor->csWidth,
+                               (WORD)cursor->csHeight, &now);
+    } else {
+        now = was;
+    }
+    v9x_shadow_trail_overlap(&was, &now);
 }
 
 static void v9x_shadow_before_move_cursor(WORD x, WORD y)
 {
+    struct v9x_shadow_rect was;
+    struct v9x_shadow_rect now;
+
     if (v9x_shadow_on == V9X_FALSE) {
         return;
     }
@@ -803,18 +823,25 @@ static void v9x_shadow_before_move_cursor(WORD x, WORD y)
     v9x_shadow_cursor_overlap((short)x, (short)y, v9x_cursor_hot_x,
                               v9x_cursor_hot_y, v9x_cursor_width,
                               v9x_cursor_height);
-    v9x_shadow_trail_overlap();
+    v9x_shadow_cursor_now(&was);
+    v9x_shadow_cursor_rect((short)x, (short)y, v9x_cursor_hot_x,
+                           v9x_cursor_hot_y, v9x_cursor_width,
+                           v9x_cursor_height, &now);
+    v9x_shadow_trail_overlap(&was, &now);
 }
 
 static void v9x_shadow_before_check_cursor(void)
 {
+    struct v9x_shadow_rect now;
+
     if (v9x_shadow_on == V9X_FALSE) {
         return;
     }
     v9x_shadow_cursor_overlap(v9x_cursor_x, v9x_cursor_y, v9x_cursor_hot_x,
                               v9x_cursor_hot_y, v9x_cursor_width,
                               v9x_cursor_height);
-    v9x_shadow_trail_overlap();
+    v9x_shadow_cursor_now(&now);
+    v9x_shadow_trail_overlap(&now, &now);
 }
 
 static void v9x_shadow_set_cursor(void FAR *shape)

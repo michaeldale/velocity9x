@@ -382,6 +382,7 @@ v9x_u16 v9x_shadow_stale_overlap(const struct v9x_shadow_dirty *stale,
 void v9x_shadow_trail_clear(struct v9x_shadow_trail *trail)
 {
     v9x_shadow_dirty_clear(&trail->since_drawn);
+    trail->deferred = V9X_FALSE;
 }
 
 v9x_u16 v9x_shadow_trail_moved(struct v9x_shadow_trail *trail,
@@ -397,16 +398,38 @@ v9x_u16 v9x_shadow_trail_moved(struct v9x_shadow_trail *trail,
     v9x_shadow_dirty_add_rect(&trail->since_drawn, was, width, height);
     v9x_shadow_dirty_add_rect(&trail->since_drawn, now, width, height);
     if (busy != V9X_FALSE) {
+        trail->deferred = V9X_TRUE;
         return V9X_FALSE;
     }
 
     /* Free: the DIB Engine lifts it wherever it was and draws it at now.
-     * The copy covers both; the trail restarts from now. */
+     * After a deferral the copy covers both; without one, was and now are
+     * all there is and the caller copies them. The trail restarts from
+     * now. */
     *copy = trail->since_drawn.rect;
-    pending = trail->since_drawn.pending;
+    pending = trail->deferred != V9X_FALSE ? trail->since_drawn.pending
+                                           : V9X_FALSE;
     v9x_shadow_dirty_clear(&trail->since_drawn);
     v9x_shadow_dirty_add_rect(&trail->since_drawn, now, width, height);
+    trail->deferred = V9X_FALSE;
     return pending;
+}
+
+v9x_u16 v9x_shadow_trail_span(const struct v9x_shadow_trail *trail,
+                              const struct v9x_shadow_rect *was,
+                              const struct v9x_shadow_rect *now,
+                              v9x_u16 width, v9x_u16 height,
+                              struct v9x_shadow_rect *span)
+{
+    struct v9x_shadow_dirty all = trail->since_drawn;
+
+    if (trail->deferred == V9X_FALSE) {
+        return V9X_FALSE;
+    }
+    v9x_shadow_dirty_add_rect(&all, was, width, height);
+    v9x_shadow_dirty_add_rect(&all, now, width, height);
+    *span = all.rect;
+    return all.pending;
 }
 
 v9x_u16 v9x_shadow_trail_checked(struct v9x_shadow_trail *trail,

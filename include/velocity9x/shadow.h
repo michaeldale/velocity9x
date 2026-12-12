@@ -215,14 +215,19 @@ v9x_u16 v9x_shadow_stale_overlap(const struct v9x_shadow_dirty *stale,
  */
 struct v9x_shadow_trail {
     struct v9x_shadow_dirty since_drawn;
+    v9x_u16 deferred;       /* a move or check found the screen busy */
 };
 
 void v9x_shadow_trail_clear(struct v9x_shadow_trail *trail);
 
 /* A move from was to now (MoveCursor or SetCursor). The trail takes both.
- * When the screen is free the DIB Engine draws at now: copy is the trail,
- * which then restarts from now alone. V9X_TRUE when copy holds something
- * to copy out; busy, nothing is drawn yet and nothing need be. */
+ * When the screen is free the DIB Engine draws at now. If a busy move or
+ * check came since the last draw, copy is the trail (where the pointer was
+ * left drawn included), and V9X_TRUE; otherwise V9X_FALSE, the caller's own
+ * copies of was and now being all there is, and no bounding box between
+ * them, which could span pixels another engine wrote and the shadow never
+ * read back. Either way the trail then restarts from now alone. Busy:
+ * V9X_FALSE, nothing drawn yet. */
 v9x_u16 v9x_shadow_trail_moved(struct v9x_shadow_trail *trail,
                                const struct v9x_shadow_rect *was,
                                const struct v9x_shadow_rect *now,
@@ -234,5 +239,14 @@ v9x_u16 v9x_shadow_trail_checked(struct v9x_shadow_trail *trail,
                                  const struct v9x_shadow_rect *now,
                                  v9x_u16 busy, v9x_u16 width, v9x_u16 height,
                                  struct v9x_shadow_rect *copy);
+
+/* Before the DIB Engine runs: what a move from was to now would copy, so
+ * its stale part can be read back first. V9X_FALSE when nothing was
+ * deferred, and so nothing beyond was and now will be copied. */
+v9x_u16 v9x_shadow_trail_span(const struct v9x_shadow_trail *trail,
+                              const struct v9x_shadow_rect *was,
+                              const struct v9x_shadow_rect *now,
+                              v9x_u16 width, v9x_u16 height,
+                              struct v9x_shadow_rect *span);
 
 #endif
