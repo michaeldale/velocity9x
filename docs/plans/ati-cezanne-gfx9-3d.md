@@ -50,8 +50,27 @@ SCRATCH_REG0 `0` shows the HAL had not run). Against state B:
 Unchanged: RB and CU layout, SQ_CONFIG, SPI_CONFIG_CNTL, DB_DEBUG, the FB
 location and system aperture. Phase 0's gate is met: the values are
 recorded, and the layout (one SE, two RBs, eight CUs, four pipes) is what
-setup_rb and constants_init need in Phase 2. Phase 1 (the CP left
-running) is next.
+setup_rb and constants_init need in Phase 2.
+
+Phase 1, the CP left running: built `819c6d5c`, installed on M-VEYK4N
+by WININIT rename over the 99e5e74d-dirty set (six files hash-matched,
+package c58d9b01-dirty = 819c6d5c's code), boot 156 by the agent's
+`reboot`, which came back on its own. Capture:
+[`../probe/cezanne-gfx9-3d-phase1-2026-12-12/`](../probe/cezanne-gfx9-3d-phase1-2026-12-12/).
+
+- The ring test as before (CP-RAN, read pointer 400h), then
+  `Left=running`.
+- Five later checks across three V9XDDP runs and two live mode switches
+  (V9XMSW to 800x600x16 and back to 1024x768x16): each answered
+  C0DE0001-C0DE0005 within 2 polls, the read pointer equal to the write
+  pointer (403h to 40Fh), CP_ME_CNTL 0 (nothing halted), GRBM_STATUS
+  3028 (idle).
+- V9XDDP `Result=COMPLETE` on every run, as on the old set.
+
+Gate partly met: the scratch tests pass after mode switches and across
+programs; the DOS box case and a run of more than a few minutes are
+not done. The read-pointer reset is not needed while the CP stays up.
+Phase 2 (gpu_init and the first draw) can start.
 
 Phase 6 of [ati-renoir-cezanne-gfx9.md](ati-renoir-cezanne-gfx9.md): the
 graphics CP and Direct3D on M-VEYK4N's Cezanne (`1002:1638`). What is
