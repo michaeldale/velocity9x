@@ -392,3 +392,11 @@ the frame buffer above the splash holds only the live pointer, no arrow
 or sliver (`fb-real-mouse-fixed-boot76.png`); the log shows 54 trail
 copies (`copy 0004`), which the old code never made, and 24 held polls,
 as before. The repro is fixed. FS98 full screen is still owed.
+
+The owner by chat, 09:03Z: "It appears to be fixed / working", but "right
+before the splash disappeared and the main window appeared, there were
+one or two 'orphaned' pointers"; negligible to the owner, who would not
+vouch that the HD 4000/4600 do not show the same. That moment holds
+3DMark's 640x480 round trip (exclusive mode held about 20 ms, held
+read-backs of the cursor in 640x480 coordinates), a different path from
+the busy-screen trail fixed above. Residual, not investigated.
