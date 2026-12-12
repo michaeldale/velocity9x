@@ -71,6 +71,8 @@ Gate partly met: the scratch tests pass after mode switches and across
 programs; the DOS box case and a run of more than a few minutes are
 not done. The read-pointer reset is not needed while the CP stays up.
 
+Phase 3 step 1, Gouraud: **done at boot 161** (2026-12-12, GOURAUD-OK first run; [record](../decisions/2026-12-12-cezanne-first-3d-rectangle.md)). Textures next, then depth.
+
 Phase 2, the first draw: **done at boot 159** (2026-12-12): a solid
 rectangle through the shader core into a linear 32 bpp target, every
 pixel right ([record](../decisions/2026-12-12-cezanne-first-3d-rectangle.md)).

@@ -66,3 +66,22 @@ The ring test and the CP check before the draw behaved as at boot 156
   Phase 3.
 - The draw ran once, at the first DirectDraw start of each of three
   boots; it is not run again in a session.
+
+## Phase 3, step 1: Gouraud (boot 161)
+
+The HAL of 20035ba6's code (TL VS with GFX9 FLAT, `1ecc2063`) installed
+by WININIT rename and the agent's `reboot` (boot 160 to 161), V9XDDP
+run, unattended by a script that waited for the machine. Capture:
+[`../probe/cezanne-gfx9-3d-phase3-2026-12-12/`](../probe/cezanne-gfx9-3d-phase3-2026-12-12/).
+
+- The rectangle again: DRAW-OK.
+- Carrizo's /gouraud check, two triangles of TL vertices over a 64x16
+  target, **GOURAUD-OK** on the first run: every one of 1024 pixels
+  within 2 of the ramp (row 0: FF028040h at x 0, FFFD8040h at x 63),
+  green 80h, blue 40h, alpha FFh. Fence in 21 polls, no GFXHUB fault.
+
+So on GFX9 the TL VS's FLAT loads fetch vertices from carve-out MC
+addresses with SADDR off, and the Gouraud PS's VINTRP, VOP3
+`v_cvt_pkrtz_f16_f32` and compressed FP16 export work as encoded for
+GCN 3. Next: a textured draw (the stream builder takes a linear 2D
+texture since `20035ba6`), then depth.
