@@ -1,6 +1,12 @@
 # Direct3D on AMD Cezanne (GC 9.3, GFX9)
 
-Date: 2026-12-07. Status: proposed, nothing built.
+Date: 2026-12-07. Status: decision 1 taken (Michael, 2026-12-12: 3D
+now). Phase 0's probe built 2026-12-12, not run: `V9XRNAU` reads 23 more
+GC registers (listed in `renoir_audio_probe.asm`, "Direct3D Phase 0"),
+each offset checked by computation against Linux v6.12's
+`gc_9_0_offset.h`. M-VEYK4N went offline before the upload. Run it twice
+in one boot: before any DirectDraw program (ReBIOS's state), then after
+one (the HAL's PSP load, golden settings and CP ring test have run).
 
 Phase 6 of [ati-renoir-cezanne-gfx9.md](ati-renoir-cezanne-gfx9.md): the
 graphics CP and Direct3D on M-VEYK4N's Cezanne (`1002:1638`). What is

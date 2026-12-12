@@ -187,6 +187,33 @@ RAWindows label dword
     dd 03E060h, 03E064h ; CP_CE_UCODE_ADDR
     dd 03E068h, 03E06Ch ; CP_MEC_ME1_UCODE_ADDR
     dd 03E0F0h, 03E0F4h ; RLC_GPM_UCODE_ADDR
+    ; Direct3D Phase 0 (docs\plans\ati-cezanne-gfx9-3d.md, 2026-12-12): the
+    ; RB, shader-array and CU configuration, the raster config, SQ and SPI
+    ; state, and the CP's ring pointers. gc_9_0_offset.h index in the
+    ; comment, GC segment 0 (2000h) unless marked seg1 (A000h). Status and
+    ; configuration registers only; no DEBUG_READ or wave-indexed register,
+    ; whose reads can have side effects. Banked registers read whichever
+    ; SE/SH GRBM_GFX_INDEX selects; the probe does not write it.
+    dd 008000h, 008004h ; GRBM_CNTL 000
+    dd 008018h, 00801Ch ; GRBM_STATUS_SE1 006
+    dd 008038h, 008040h ; GRBM_STATUS_SE2 00e, GRBM_STATUS_SE3 00f
+    dd 008210h, 008214h ; CP_CPC_STATUS 084
+    dd 00821Ch, 008220h ; CP_CPF_STATUS 087
+    dd 008700h, 008704h ; CP_RB0_RPTR 1c0
+    dd 008900h, 008908h ; CC_GC_PRIM_CONFIG 240, GC_USER_PRIM_CONFIG 241
+    dd 0089C0h, 0089C4h ; GC_USER_SHADER_ARRAY_CONFIG 270
+    dd 008C00h, 008C04h ; SQ_CONFIG 300
+    dd 008C64h, 008C68h ; SQ_UTCL1_STATUS 319
+    dd 00935Ch, 009360h ; SPI_PG_ENABLE_STATIC_CU_MASK 4d7
+    dd 009830h, 009834h ; DB_DEBUG 60c
+    dd 0098F4h, 0098F8h ; CC_RB_BACKEND_DISABLE 63d
+    dd 009B7Ch, 009B80h ; GC_USER_RB_BACKEND_DISABLE 6df
+    dd 00C150h, 00C154h ; CP_RB0_WPTR 1054
+    dd 028350h, 028358h ; PA_SC_RASTER_CONFIG, _1 seg1 0d4, 0d5
+    dd 030800h, 030804h ; GRBM_GFX_INDEX seg1 2200
+    dd 031100h, 031104h ; SPI_CONFIG_CNTL seg1 2440
+    dd 03B140h, 03B144h ; RLC_LB_ALWAYS_ACTIVE_CU_MASK seg1 4c50
+    dd 03B14Ch, 03B150h ; RLC_PG_ALWAYS_ON_CU_MASK seg1 4c53
     dd 058184h, 058188h ; MP0_C2PMSG_33
     dd 05818Ch, 058194h ; MP0_C2PMSG_35, _36
     dd 0581E8h, 0581F0h ; MP0_C2PMSG_58, _59
