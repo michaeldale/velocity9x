@@ -40,6 +40,9 @@
  * sclk-dpm.md), with /query only. */
 #define V9X_CZMM_CAPTURE_QUERY 2u
 #define V9X_CZMM_QUERY_DWORDS  8u
+/* Phase 2, with /pin:N only: enable sclk DPM unless it is on, pin sclk
+ * to level N (0-7), then capture. */
+#define V9X_CZMM_PIN_BASE      0x10u
 #define V9X_CZMM_OFFSET_MAX  256u
 #define V9X_CZMM_HEADER      16u
 #define V9X_CZMM_MMIO_BYTES  0x00040000ul
@@ -782,12 +785,21 @@ void __stdcall V9xCarrizoMmioEntry(void)
                 v9x_dioc_code = V9X_CZMM_CAPTURE_QUERY;
                 break;
             }
+            if (at[0] == '/' && (at[1] == 'p' || at[1] == 'P') &&
+                (at[2] == 'i' || at[2] == 'I') &&
+                (at[3] == 'n' || at[3] == 'N') && at[4] == ':' &&
+                at[5] >= '0' && at[5] <= '7') {
+                v9x_dioc_code = V9X_CZMM_PIN_BASE + (DWORD)(at[5] - '0');
+                break;
+            }
         }
     }
     v9x_text("Report", "Access",
              v9x_dioc_code == V9X_CZMM_CAPTURE_QUERY
                  ? "mmio-read-only, smu-index-restored, smu-messages-2-queries"
-                 : "mmio-read-only, smu-index-restored");
+                 : v9x_dioc_code >= V9X_CZMM_PIN_BASE
+                       ? "smu-writes: voting clients, sclk dpm enable, sclk level pin"
+                       : "mmio-read-only, smu-index-restored");
 
     config = v9x_find_carrizo();
     if (config == 0ul) {
@@ -836,6 +848,19 @@ void __stdcall V9xCarrizoMmioEntry(void)
         v9x_key("SmuQuery", "MaxSclkResp", v9x_result.query[4]);
         v9x_key("SmuQuery", "MaxSclkArg", v9x_result.query[5]);
         v9x_number("SmuQuery", "MaxSclkPolls", v9x_result.query[6]);
+    }
+    if (v9x_dioc_code >= V9X_CZMM_PIN_BASE) {
+        /* carrizo_mmio_probe.asm CZ_Smu_Pin: flags 1 attempted, 2 SMU
+         * not ready, 10h DPM was already on, 20h a message failed. */
+        v9x_number("SmuPin", "Level", v9x_dioc_code - V9X_CZMM_PIN_BASE);
+        v9x_key("SmuPin", "Flags", v9x_result.query[7]);
+        v9x_key("SmuPin", "RespBefore", v9x_result.query[0]);
+        v9x_key("SmuPin", "FeatureResp", v9x_result.query[1]);
+        v9x_key("SmuPin", "FeatureArg", v9x_result.query[2]);
+        v9x_key("SmuPin", "VotingBefore", v9x_result.query[3]);
+        v9x_key("SmuPin", "EnableResp", v9x_result.query[4]);
+        v9x_key("SmuPin", "SoftMinResp", v9x_result.query[5]);
+        v9x_key("SmuPin", "SoftMaxResp", v9x_result.query[6]);
     }
     v9x_decode_global();
     for (crtc = 0ul; crtc < V9X_CZ_CRTC_COUNT; ++crtc) {

@@ -1,0 +1,12 @@
+per tri/call/state rows: 95 rows, median change -0.0%, min -8.4%, max +1.9%
+per pixel rows: 29 rows, median change -10.6%, min -22.7%, max -3.3%
+  Pipeline.Depth.1                      99229.2 ->    90890.2 cyc/call   -8.4%
+  Pipeline.Depth.2                      70138.0 ->    65619.6 cyc/call   -6.4%
+  Pipeline.Depth.4                      55470.7 ->    52950.3 cyc/call   -4.5%
+  Pipeline.Depth.16                     44203.1 ->    43174.3 cyc/call   -2.3%
+  StateChange.Depth.Static.8             1186.1 ->     1158.7 cyc/tri    -2.3%
+  Flip.Blt                             301639.9 ->   295511.3 cyc/frame   -2.0%
+  StateChange.Depth.Change.4             6675.3 ->     6741.3 cyc/tri    +1.0%
+  StateRender.Toggle.1                  22491.6 ->    22716.5 cyc/tri    +1.0%
+  StateChange.Texture.Static.8           1177.7 ->     1194.1 cyc/tri    +1.4%
+  StateChange.Depth.Change.8             3872.3 ->     3946.3 cyc/tri    +1.9%

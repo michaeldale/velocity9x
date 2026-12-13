@@ -58,6 +58,10 @@ CZ_DIOC_CAPTURE         equ 1
 ; sclk-dpm.md): GetFeatureStatus and GetMaxSclkLevel through the SMU's
 ; message registers. Opt-in; code 1 stays read-only but for the SMU index.
 CZ_DIOC_CAPTURE_QUERY   equ 2
+; Phase 2: 10h + level enables sclk DPM (unless on) and pins sclk to that
+; level, then captures, so [Clocks] reads the result. 10h-17h.
+CZ_DIOC_PIN_BASE        equ 10h
+CZ_DIOC_PIN_LAST        equ 17h
 CZ_VENDOR_ATI           equ 1002h
 CZ_DEVICE_CARRIZO       equ 9874h
 CZ_CFG_BAR5             equ 24h
@@ -117,6 +121,17 @@ CZ_SMU_RESP             equ 0740h
 CZ_SMU_ARG              equ 0780h
 CZ_MSG_GET_FEATURE      equ 02h
 CZ_MSG_GET_MAX_SCLK     equ 3bh
+CZ_MSG_ENABLE_FEATURES  equ 03h
+CZ_MSG_SCLK_SOFT_MIN    equ 12h
+CZ_MSG_SCLK_SOFT_MAX    equ 13h
+; smu8: SCLK_DPM_MASK, the scoreboard's SclkDpmOn, CG_FREQ_TRAN_VOTING_0 and
+; SMU8_VOTINGRIGHTSCLIENTS_DFLT0 (smu8_hwmgr.c smu8_program_voting_clients).
+CZ_SCLK_DPM_MASK        equ 00080000h
+CZ_SCLK_DPM_ON          equ 00200000h
+CZ_SMC_FREQ_TRAN_VOTING equ 0d02001a8h
+CZ_VOTING_DFLT0         equ 3fffc102h
+CZ_Q_DPM_WAS_ON         equ 10h
+CZ_Q_PIN_FAILED         equ 20h
 CZ_SMU_POLLS            equ 1000000
 ; CZQuery[7] flags.
 CZ_Q_ATTEMPTED          equ 1
@@ -251,7 +266,9 @@ CZSecond     dd CZ_OFFSET_MAX dup (0)
 ; 0 RESP before, 1-3 GetFeatureStatus RESP/ARG/polls, 4-6 GetMaxSclkLevel
 ; RESP/ARG/polls, 7 flags.
 CZQuery      dd CZ_QUERY_DWORDS dup (0)
+CZPinScratch dd 3 dup (0)
 CZWantQuery  dd 0
+CZWantPin    dd 0
 CZConfig     dd 0
 CZMmio       dd 0
 VxD_LOCKED_DATA_ENDS
@@ -471,6 +488,84 @@ CZ_Smu_Query_Done:
     ret
 EndProc CZ_Smu_Query
 
+; Phase 2: amdgpu's smu8 order. GetFeatureStatus first; the voting clients
+; and EnableAllSmuFeatures(SCLK_DPM) only if sclk DPM is off ("renable will
+; hang up SMU"); then SetSclkSoftMin and SetSclkSoftMax to the level.
+; CZQuery: 0 RESP before, 1-2 GetFeatureStatus RESP/ARG, 3 voting value
+; before, 4 Enable RESP, 5 SoftMin RESP, 6 SoftMax RESP, 7 flags. Stops at
+; the first answer that is not 1.
+BeginProc CZ_Smu_Pin
+    pushad
+    mov     esi, CZMmio
+    or      CZQuery[28], CZ_Q_ATTEMPTED
+    mov     eax, [esi+CZ_SMU_RESP]
+    mov     CZQuery[0], eax
+    test    eax, eax
+    jnz     short CZ_Smu_Pin_Ready
+    or      CZQuery[28], CZ_Q_NOT_READY
+    jmp     CZ_Smu_Pin_Done
+CZ_Smu_Pin_Ready:
+    mov     eax, CZ_MSG_GET_FEATURE
+    xor     edx, edx
+    mov     edi, OFFSET32 CZQuery + 4
+    call    CZ_Smu_Message
+    jc      CZ_Smu_Pin_Fail
+    cmp     CZQuery[4], 1
+    jne     CZ_Smu_Pin_Fail
+    test    CZQuery[8], CZ_SCLK_DPM_ON
+    jz      short CZ_Smu_Pin_Enable
+    or      CZQuery[28], CZ_Q_DPM_WAS_ON
+    jmp     short CZ_Smu_Pin_Levels
+CZ_Smu_Pin_Enable:
+    pushfd
+    cli
+    mov     ebx, [esi+CZ_MP0PUB_IND_INDEX]
+    mov     dword ptr [esi+CZ_MP0PUB_IND_INDEX], CZ_SMC_FREQ_TRAN_VOTING
+    mov     eax, [esi+CZ_MP0PUB_IND_DATA]
+    mov     CZQuery[12], eax
+    mov     dword ptr [esi+CZ_MP0PUB_IND_DATA], CZ_VOTING_DFLT0
+    mov     [esi+CZ_MP0PUB_IND_INDEX], ebx
+    popfd
+    mov     eax, CZ_MSG_ENABLE_FEATURES
+    mov     edx, CZ_SCLK_DPM_MASK
+    mov     CZPinScratch[0], 0
+    mov     edi, OFFSET32 CZPinScratch
+    call    CZ_Smu_Message
+    mov     eax, CZPinScratch[0]
+    mov     CZQuery[16], eax
+    jc      short CZ_Smu_Pin_Fail
+    cmp     eax, 1
+    jne     short CZ_Smu_Pin_Fail
+CZ_Smu_Pin_Levels:
+    mov     eax, CZ_MSG_SCLK_SOFT_MIN
+    mov     edx, CZWantPin
+    and     edx, 7
+    mov     CZPinScratch[0], 0
+    mov     edi, OFFSET32 CZPinScratch
+    call    CZ_Smu_Message
+    mov     eax, CZPinScratch[0]
+    mov     CZQuery[20], eax
+    jc      short CZ_Smu_Pin_Fail
+    cmp     eax, 1
+    jne     short CZ_Smu_Pin_Fail
+    mov     eax, CZ_MSG_SCLK_SOFT_MAX
+    mov     edx, CZWantPin
+    and     edx, 7
+    mov     CZPinScratch[0], 0
+    mov     edi, OFFSET32 CZPinScratch
+    call    CZ_Smu_Message
+    mov     eax, CZPinScratch[0]
+    mov     CZQuery[24], eax
+    jc      short CZ_Smu_Pin_Fail
+    cmp     eax, 1
+    je      short CZ_Smu_Pin_Done
+CZ_Smu_Pin_Fail:
+    or      CZQuery[28], CZ_Q_PIN_FAILED
+CZ_Smu_Pin_Done:
+    popad
+    ret
+EndProc CZ_Smu_Pin
+
 BeginProc CZ_Capture
     pushad
 
@@ -531,6 +626,10 @@ CZ_Capture_Low_Base:
     mov     edi, OFFSET32 CZSecond
     call    CZ_Read_Snapshot
     or      CZResult[4], CZ_ST_SNAPSHOT_TAKEN
+    cmp     CZWantPin, 0
+    je      short CZ_Capture_No_Pin
+    call    CZ_Smu_Pin
+CZ_Capture_No_Pin:
     call    CZ_Smu_Read
     cmp     CZWantQuery, 0
     je      short CZ_Capture_Done
@@ -565,6 +664,14 @@ BeginProc CZ_W32_DeviceIoControl
     cmp     ecx, DIOC_CLOSEHANDLE
     je      CZ_Dioc_Ok
     mov     CZWantQuery, 0
+    mov     CZWantPin, 0
+    cmp     ecx, CZ_DIOC_PIN_BASE
+    jb      short CZ_Dioc_Not_Pin
+    cmp     ecx, CZ_DIOC_PIN_LAST
+    ja      short CZ_Dioc_Not_Pin
+    mov     CZWantPin, ecx
+    jmp     short CZ_Dioc_Take
+CZ_Dioc_Not_Pin:
     cmp     ecx, CZ_DIOC_CAPTURE
     je      short CZ_Dioc_Take
     cmp     ecx, CZ_DIOC_CAPTURE_QUERY

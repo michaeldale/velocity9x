@@ -1,10 +1,12 @@
 # Carrizo R7E: run the GPU above its 200 MHz boot clock
 
-Date: 2026-12-13. Status: Phase 0 and Phase 1 done on M-XP7053 the same
-day ([record](../decisions/2026-12-13-carrizo-sclk-dpm-phase1.md)): sclk
-DPM is off and the SMU's table tops out at level 7. Phase 2 next; it
-changes the SMU's state and needs Michael's go-ahead and a restart plan
-with the owner.
+Date: 2026-12-13. Status: Phases 0-2 done on M-XP7053 the same day.
+Phase 2 ([record](../decisions/2026-12-13-carrizo-sclk-dpm-phase2.md)):
+sclk DPM enabled and pinned at level 4, 480 MHz at 1087 mV, held across
+a restart and a DB3D run; DB3D fill 4-23 % faster (median 10.6 %), the
+CPU-bound rows unmoved; an unexplained restart 36 s after the pin. Phase 3
+(the driver) waits for the restart to be understood and for a level
+decision.
 
 Machine: M-XP7053 (HP, AMD GX-420GI, Radeon R7E `1002:9874`), remote help;
 the owner offered it on 2026-12-13 and asked whether the GPU ever boosts.
@@ -75,7 +77,8 @@ minimum and maximum levels.
 1. **Ask, do not change. Done 2026-12-13.** V9XCZMM `/query` sends
    GetFeatureStatus and GetMaxSclkLevel: both answered OK, features
    `5C8C08E4h` with `SclkDpmOn` clear, top level 7. The machine stayed up.
-2. **Enable and pin, in a probe, with a measurement around it.** If DPM is
+2. **Enable and pin, in a probe, with a measurement around it. Done
+   2026-12-13 at level 4, see the status above.** If DPM is
    off: EnableAllSmuFeatures(SCLK_DPM) on the SMU's own table (no upload),
    then SetSclkSoftMin = SoftMax = a middle level (4, 480 MHz) first,
    reading back the level and VID. Measure with DB3D's fill rows and a
