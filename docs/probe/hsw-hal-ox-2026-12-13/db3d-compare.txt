@@ -1,0 +1,39 @@
+== DB3D 16bpp
+per tri/call/state rows: 97 rows, median change -10.0%, min -14.9%, max +0.2%
+per pixel rows: 37 rows, median change -0.0%, min -0.9%, max +1.8%
+  TriBatch.32.V32                         450.8 ->      383.6 cyc/tri   -14.9%
+  TriBatch.16.V32                         453.4 ->      388.5 cyc/tri   -14.3%
+  TriBatch.100.V32                        464.6 ->      399.1 cyc/tri   -14.1%
+  TriBatch.43.V32                         471.9 ->      406.8 cyc/tri   -13.8%
+  StateTexture.Static.512                 561.9 ->      490.6 cyc/tri   -12.7%
+  TriBatch.512                            557.5 ->      486.8 cyc/tri   -12.7%
+  StateChange.Texture.Change.4           4369.3 ->     4375.0 cyc/tri    +0.1%
+  Flip.Vsync                         53088219.0 -> 53183433.0 cyc/frame   +0.2%
+  Flip.Blt                             321854.7 ->   322550.0 cyc/frame   +0.2%
+  Flip.NoVsync                       53054890.0 -> 53185085.0 cyc/frame   +0.2%
+== DB3D 32bpp
+per tri/call/state rows: 97 rows, median change -10.3%, min -16.1%, max +0.9%
+per pixel rows: 37 rows, median change -0.0%, min -0.4%, max +0.2%
+  TriBatch.64                             607.8 ->      510.2 cyc/tri   -16.1%
+  TriBatch.43.V32                         475.8 ->      403.7 cyc/tri   -15.1%
+  TriBatch.32.V32                         451.3 ->      384.1 cyc/tri   -14.9%
+  TriBatch.16.V32                         454.6 ->      390.1 cyc/tri   -14.2%
+  TriBatch.100.V32                        466.4 ->      402.2 cyc/tri   -13.8%
+  StateRender.Static.8                    601.2 ->      523.5 cyc/tri   -12.9%
+  StateChange.Blend.Change.8             2068.6 ->     2072.1 cyc/tri    +0.2%
+  StateChange.Depth.Change.2             8216.6 ->     8235.0 cyc/tri    +0.2%
+  Flip.NoVsync                       53014772.0 -> 53169966.0 cyc/frame   +0.3%
+  StateChange.Blend.Change.2             7803.1 ->     7875.6 cyc/tri    +0.9%
+== DB3D8 32bpp
+per tri/call/state rows: 95 rows, median change -7.4%, min -12.8%, max +5.6%
+per pixel rows: 36 rows, median change -0.0%, min -0.2%, max +0.1%
+  TriBatch.100.V32                        507.8 ->      443.1 cyc/tri   -12.8%
+  TriBatch.32.V32                         540.1 ->      472.3 cyc/tri   -12.5%
+  TriBatch.43.V32                         544.3 ->      476.4 cyc/tri   -12.5%
+  TriSubmit.VertexBufferDriver            572.9 ->      503.2 cyc/tri   -12.2%
+  StateRender.Toggle.512                  591.2 ->      519.6 cyc/tri   -12.1%
+  TriBatch.4096                           573.5 ->      504.2 cyc/tri   -12.1%
+  TexUpload.Lock                           97.0 ->       97.0 cyc/byte   +0.0%
+  BatchCost.Culled                       2589.4 ->     2590.4 cyc/call   +0.0%
+  TexUpload.Blt                             1.9 ->        1.9 cyc/byte   +2.2%
+  StateChange.Blend.Static.2             1728.8 ->     1826.4 cyc/tri    +5.6%

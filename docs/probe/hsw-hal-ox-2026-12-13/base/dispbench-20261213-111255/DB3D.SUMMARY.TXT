@@ -1,0 +1,197 @@
+Target=640x480x32 dx7 hal
+FillFlat=2.8051 cyc/px call=0.004 verified=yes
+FillGouraud=2.8051 cyc/px call=0.004 verified=yes
+FillTex16Point=2.841 cyc/px call=0.006 verified=yes
+FillTex32Point=3.1175 cyc/px call=0.005 verified=yes
+FillTex16Bilinear=2.8648 cyc/px call=0.006 verified=yes
+FillTex32Bilinear=3.5817 cyc/px call=0.005 verified=yes
+FillTexMipNearest=2.8114 cyc/px call=0.006 verified=yes
+FillTexMipLinear=2.8113 cyc/px call=0.006 verified=yes
+FillTexSize.32=2.8112 cyc/px call=0.006 verified=yes
+FillTexSize.64=2.8112 cyc/px call=0.006 verified=yes
+FillTexSize.128=2.8112 cyc/px call=0.006 verified=yes
+FillTexSize.256=2.8648 cyc/px call=0.006 verified=yes
+FillTexSize.512=4.9534 cyc/px call=0.003 verified=yes
+FillTexSize.1024=8.4504 cyc/px call=0.002 verified=yes
+FillDepthTest=2.8054 cyc/px call=0.004 verified=yes
+FillDepthWrite=2.8059 cyc/px call=0.004 verified=yes
+FillAlphaBlend=5.8088 cyc/px call=0.002 verified=yes
+FillAlphaTest=2.8055 cyc/px call=0.004 verified=yes
+FillFog=2.8054 cyc/px call=0.004 verified=yes
+FillSpecular=2.8053 cyc/px call=0.004 verified=yes
+FillMultiTex=4.3271 cyc/px call=0.005 verified=yes
+FillStage.Add=4.3266 cyc/px call=0.005 verified=yes
+FillStage.Modulate2x=4.3649 cyc/px call=0.005 verified=yes
+FillStage.BlendTextureAlpha=6.0897 cyc/px call=0.004 verified=yes
+FillStage.Lightmap=6.0766 cyc/px call=0.004 verified=yes
+FillStage.TexCoord1=2.8697 cyc/px call=0.008 verified=yes
+FillStage.TexCoord0=2.9317 cyc/px call=0.008 verified=yes
+FillStage.Mip1=2.9318 cyc/px call=0.008 verified=yes
+FillOverdraw.Flat.2=2.8005 cyc/px call=0.002 verified=yes
+FillOverdraw.Flat.4=2.7982 cyc/px call=0.001 verified=yes
+FillOverdraw.Flat.8=2.7971 cyc/px call=0.001 verified=yes
+FillOverdraw.Blend.2=5.8029 cyc/px call=0.001 verified=yes
+FillOverdraw.Blend.4=5.8019 cyc/px call=0.001 verified=yes
+FillOverdraw.Blend.8=5.8006 cyc/px call=0.001 verified=yes
+TriSize.1=564.5192 cyc/tri call=0.999 verified=yes
+TriSize.16=561.4865 cyc/tri call=0.998 verified=yes
+TriSize.64=565.4853 cyc/tri call=0.998 verified=yes
+TriSize.256=923.7714 cyc/tri call=0.991 verified=yes
+TriBatch.1=730.1452 cyc/tri call=0.999 verified=yes
+TriBatch.8=595.2123 cyc/tri call=0.999 verified=yes
+TriBatch.64=607.7678 cyc/tri call=0.999 verified=yes
+TriBatch.512=561.9493 cyc/tri call=0.999 verified=yes
+TriBatch.4096=554.8888 cyc/tri call=0.999 verified=yes
+TriBatch.16.V32=454.5869 cyc/tri call=0.999 verified=yes
+TriBatch.16.V40=579.5409 cyc/tri call=0.998 verified=yes
+TriBatch.16.V48=582.8667 cyc/tri call=0.999 verified=yes
+TriBatch.32.V32=451.3117 cyc/tri call=0.999 verified=yes
+TriBatch.32.V40=574.6011 cyc/tri call=0.999 verified=yes
+TriBatch.32.V48=580.1236 cyc/tri call=0.999 verified=yes
+TriBatch.43.V32=475.8035 cyc/tri call=0.999 verified=yes
+TriBatch.43.V40=594.4146 cyc/tri call=0.999 verified=yes
+TriBatch.43.V48=592.624 cyc/tri call=0.999 verified=yes
+TriBatch.100.V32=466.4124 cyc/tri call=0.999 verified=yes
+TriBatch.100.V40=571.8082 cyc/tri call=0.999 verified=yes
+TriBatch.100.V48=569.239 cyc/tri call=0.999 verified=yes
+BatchCost.Tiny=725.0289 cyc/call call=0.999 verified=yes
+BatchCost.Culled=469.5726 cyc/call call=1 verified=yes
+TriSubmit.DrawPrimitive=553.4952 cyc/tri call=0.999 verified=yes
+TriSubmit.DrawIndexedPrimitive=744.7904 cyc/tri call=0.999 verified=yes
+TriSubmit.VertexBufferSystem=550.6467 cyc/tri call=0.998 verified=yes
+TriSubmit.VertexBufferDriver=554.6524 cyc/tri call=0.999 verified=yes
+TriStrip.List=578.7734 cyc/tri call=0.999 verified=yes
+TriStrip.Strip=585.1712 cyc/tri call=0.999 verified=yes
+StateTexture.Static.1=730.1161 cyc/tri call=0.999 verified=yes
+StateTexture.Switch.1=17059.7812 cyc/tri call=0.999 verified=yes
+StateTexture.Static.8=595.7544 cyc/tri call=0.998 verified=yes
+StateTexture.Switch.8=2412.9087 cyc/tri call=1 verified=yes
+StateTexture.Static.64=582.6414 cyc/tri call=0.999 verified=yes
+StateTexture.Switch.64=783.7492 cyc/tri call=0.999 verified=yes
+StateTexture.Static.512=559.9598 cyc/tri call=0.999 verified=yes
+StateTexture.Switch.512=574.1723 cyc/tri call=0.999 verified=yes
+StateRender.Static.1=721.3091 cyc/tri call=0.999 verified=yes
+StateRender.Toggle.1=15317.7039 cyc/tri call=0.999 verified=yes
+StateRender.Static.8=601.2249 cyc/tri call=0.999 verified=yes
+StateRender.Toggle.8=2040.8781 cyc/tri call=1 verified=yes
+StateRender.Static.64=577.576 cyc/tri call=0.999 verified=yes
+StateRender.Toggle.64=756.1673 cyc/tri call=0.999 verified=yes
+StateRender.Static.512=554.7049 cyc/tri call=0.999 verified=yes
+StateRender.Toggle.512=565.2619 cyc/tri call=0.999 verified=yes
+StateChange.Texture.Static.1=725.9126 cyc/tri call=0.999 verified=yes
+StateChange.Texture.Change.1=17031.1995 cyc/tri call=0.999 verified=yes
+StateChange.Texture.Static.2=653.5425 cyc/tri call=0.998 verified=yes
+StateChange.Texture.Change.2=8677.0665 cyc/tri call=0.999 verified=yes
+StateChange.Texture.Static.4=620.774 cyc/tri call=0.999 verified=yes
+StateChange.Texture.Change.4=4376.3871 cyc/tri call=1 verified=yes
+StateChange.Texture.Static.8=599.9762 cyc/tri call=0.999 verified=yes
+StateChange.Texture.Change.8=2417.5088 cyc/tri call=1 verified=yes
+StateChange.Texture.Static.16=582.4216 cyc/tri call=0.999 verified=yes
+StateChange.Texture.Change.16=1462.5671 cyc/tri call=0.999 verified=yes
+StateChange.Texture.Static.32=580.4734 cyc/tri call=0.999 verified=yes
+StateChange.Texture.Change.32=1004.7813 cyc/tri call=0.999 verified=yes
+StateChange.Texture.Static.64=582.05 cyc/tri call=0.999 verified=yes
+StateChange.Texture.Change.64=782.3902 cyc/tri call=0.999 verified=yes
+StateChange.Blend.Static.1=721.2555 cyc/tri call=0.999 verified=yes
+StateChange.Blend.Change.1=15423.979 cyc/tri call=0.999 verified=yes
+StateChange.Blend.Static.2=656.5479 cyc/tri call=0.998 verified=yes
+StateChange.Blend.Change.2=7803.0974 cyc/tri call=0.999 verified=yes
+StateChange.Blend.Static.4=611.9016 cyc/tri call=0.999 verified=yes
+StateChange.Blend.Change.4=3978.007 cyc/tri call=1 verified=yes
+StateChange.Blend.Static.8=591.0556 cyc/tri call=0.999 verified=yes
+StateChange.Blend.Change.8=2068.6173 cyc/tri call=0.999 verified=yes
+StateChange.Blend.Static.16=577.5651 cyc/tri call=0.999 verified=yes
+StateChange.Blend.Change.16=1282.1812 cyc/tri call=1 verified=yes
+StateChange.Blend.Static.32=574.5615 cyc/tri call=0.999 verified=yes
+StateChange.Blend.Change.32=956.1449 cyc/tri call=0.999 verified=yes
+StateChange.Blend.Static.64=581.0937 cyc/tri call=0.999 verified=yes
+StateChange.Blend.Change.64=754.1379 cyc/tri call=0.999 verified=yes
+StateChange.Depth.Static.1=723.6063 cyc/tri call=0.999 verified=yes
+StateChange.Depth.Change.1=16318.2693 cyc/tri call=0.999 verified=yes
+StateChange.Depth.Static.2=651.6449 cyc/tri call=0.998 verified=yes
+StateChange.Depth.Change.2=8216.6287 cyc/tri call=0.999 verified=yes
+StateChange.Depth.Static.4=618.1935 cyc/tri call=0.999 verified=yes
+StateChange.Depth.Change.4=4187.5804 cyc/tri call=1 verified=yes
+StateChange.Depth.Static.8=594.431 cyc/tri call=0.999 verified=yes
+StateChange.Depth.Change.8=2157.3838 cyc/tri call=1 verified=yes
+StateChange.Depth.Static.16=584.3604 cyc/tri call=0.999 verified=yes
+StateChange.Depth.Change.16=1326.3474 cyc/tri call=0.999 verified=yes
+StateChange.Depth.Static.32=577.6 cyc/tri call=0.999 verified=yes
+StateChange.Depth.Change.32=931.5916 cyc/tri call=0.999 verified=yes
+StateChange.Depth.Static.64=584.3355 cyc/tri call=0.999 verified=yes
+StateChange.Depth.Change.64=768.9511 cyc/tri call=0.999 verified=yes
+Pipeline.Depth.1=52589.1818 cyc/call call=0.999 verified=yes
+Pipeline.Depth.2=37773.5569 cyc/call call=1 verified=yes
+Pipeline.Depth.4=30358.2581 cyc/call call=1 verified=yes
+Pipeline.Depth.16=23375.8588 cyc/call call=1 verified=yes
+Pipeline.Depth.64=21539.0353 cyc/call call=1 verified=yes
+Clear.Target=0.8864 cyc/px call=0.001 verified=yes
+Clear.Z=1.4247 cyc/px call=0 verified=skipped
+Clear.Both=2.3065 cyc/px call=0 verified=yes
+Flip.Vsync=53086668 cyc/frame call=0 verified=yes
+Flip.NoVsync=53014772 cyc/frame call=0 verified=yes
+Flip.Blt=638201.1622 cyc/frame call=0.993 verified=yes
+FlipInterval=check verified=no
+FlipSafety.Lock=check verified=yes
+FlipSafety.Draw=check verified=yes
+TexUpload.Lock=1.2271 cyc/byte call=1 verified=yes
+TexUpload.Blt=0.2563 cyc/byte call=0.999 verified=yes
+Cull.List.Fvf.None=check verified=yes
+Cull.List.Fvf.Cw=check verified=yes
+Cull.List.Fvf.Ccw=check verified=yes
+Cull.List.Tl.None=check verified=yes
+Cull.List.Tl.Cw=check verified=yes
+Cull.List.Tl.Ccw=check verified=yes
+Cull.Indexed.Fvf.None=check verified=yes
+Cull.Indexed.Fvf.Cw=check verified=yes
+Cull.Indexed.Fvf.Ccw=check verified=yes
+Cull.Indexed.Tl.None=check verified=yes
+Cull.Indexed.Tl.Cw=check verified=yes
+Cull.Indexed.Tl.Ccw=check verified=yes
+Cull.Indexed192.Fvf.None=check verified=yes
+Cull.Indexed192.Fvf.Cw=check verified=yes
+Cull.Indexed192.Fvf.Ccw=check verified=yes
+Cull.Indexed192.Tl.None=check verified=yes
+Cull.Indexed192.Tl.Cw=check verified=yes
+Cull.Indexed192.Tl.Ccw=check verified=yes
+Cull.Indexed2048.Fvf.None=check verified=yes
+Cull.Indexed2048.Fvf.Cw=check verified=yes
+Cull.Indexed2048.Fvf.Ccw=check verified=yes
+Cull.Indexed2048.Tl.None=check verified=yes
+Cull.Indexed2048.Tl.Cw=check verified=yes
+Cull.Indexed2048.Tl.Ccw=check verified=yes
+Cull.Strip3.Fvf.None=check verified=yes
+Cull.Strip3.Fvf.Cw=check verified=yes
+Cull.Strip3.Fvf.Ccw=check verified=yes
+Cull.Strip3.Tl.None=check verified=yes
+Cull.Strip3.Tl.Cw=check verified=yes
+Cull.Strip3.Tl.Ccw=check verified=yes
+Cull.Fan3.Fvf.None=check verified=yes
+Cull.Fan3.Fvf.Cw=check verified=yes
+Cull.Fan3.Fvf.Ccw=check verified=yes
+Cull.Fan3.Tl.None=check verified=yes
+Cull.Fan3.Tl.Cw=check verified=yes
+Cull.Fan3.Tl.Ccw=check verified=yes
+Cull.VbSystem.Fvf.None=check verified=yes
+Cull.VbSystem.Fvf.Cw=check verified=yes
+Cull.VbSystem.Fvf.Ccw=check verified=yes
+Cull.VbSystem.Tl.None=check verified=yes
+Cull.VbSystem.Tl.Cw=check verified=yes
+Cull.VbSystem.Tl.Ccw=check verified=yes
+Cull.VbDriver.Fvf.None=check verified=yes
+Cull.VbDriver.Fvf.Cw=check verified=yes
+Cull.VbDriver.Fvf.Ccw=check verified=yes
+Cull.VbDriver.Tl.None=check verified=yes
+Cull.VbDriver.Tl.Cw=check verified=yes
+Cull.VbDriver.Tl.Ccw=check verified=yes
+Cull.VbStart.Fvf.None=check verified=yes
+Cull.VbStart.Fvf.Cw=check verified=yes
+Cull.VbStart.Fvf.Ccw=check verified=yes
+Cull.VbStart.Tl.None=check verified=yes
+Cull.VbStart.Tl.Cw=check verified=yes
+Cull.VbStart.Tl.Ccw=check verified=yes
+Cube.Outside.Ccw=check verified=yes
+Cube.Outside.None=check verified=yes
+Cube.Inside.Ccw=check verified=yes
+Cube.Inside.None=check verified=yes
+Problem=FlipInterval: verification failed

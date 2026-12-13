@@ -1,0 +1,82 @@
+Samples 263064 of 263064 in [0, 2147483647) ms
+
+By module:
+  75.5%    198597  V9XHAL.DLL
+  13.9%     36612  KERNEL32.DLL
+   5.1%     13393  E2_PENTIUMIII_CPU_MFC.DLL
+   2.3%      6064  3DMARK2000.EXE
+   0.7%      1915  E2MFC.DLL
+   0.7%      1897  MSVCRT.DLL
+   0.4%      1143  D3DIM700.DLL
+   0.3%       885  E2_D3D_DRIVER_MFC.DLL
+   0.3%       756  GRPHMFC.DLL
+   0.3%       679  16-bit cs=0447 base=806F25C0
+   0.2%       583  RLMFC.DLL
+   0.1%       167  16-bit cs=003B base=FFFFFFFF
+   0.0%        86  DDRAW.DLL
+   0.0%        78  MSVCP60.DLL
+   0.0%        58  MSSIP32.DLL
+   0.0%        36  MFC42.DLL
+   0.0%        16  16-bit cs=0457 base=806F8000
+   0.0%        11  16-bit cs=034F base=806AA000
+   0.0%        10  16-bit cs=0157 base=000097A0
+   0.0%         9  DINPUT.DLL
+   0.0%         9  16-bit cs=17D7 base=80711000
+   0.0%         6  16-bit cs=2D17 base=81A929A0
+   0.0%         6  ADVAPI32.DLL
+   0.0%         6  SETUPAPI.DLL
+   0.0%         5  16-bit cs=03B7 base=806DC000
+
+V9XHAL.DLL by object (share of all samples):
+  54.0%    142098  hsw_scanout
+  16.0%     42085  d3d_nv34_map
+   1.6%      4287  d3d_core
+   1.4%      3566  si_shader
+   0.9%      2270  hsw_3d
+   0.7%      1797  d3d_dp2
+   0.3%       899  ddhal_core
+   0.2%       622  d3d_fog
+   0.1%       305  hsw_pipe
+   0.1%       192  hsw_display
+   0.1%       132  d3d_hsw_map
+   0.0%        70  r3d_records
+   0.0%        62  d3d_state
+   0.0%        60  g4_eu
+   0.0%        35  r3d_clip
+   0.0%        27  d3d_handles
+   0.0%        16  d3d_select
+   0.0%        15  eng_hsw
+   0.0%        15  i9xx_ring
+   0.0%        12  trace_fold
+   0.0%         8  d3d_hsw
+   0.0%         7  i9xx_scanout
+   0.0%         6  d3d_tnl
+   0.0%         2  d3d_dp2_ring
+   0.0%         2  r3d_cull
+
+V9XHAL.DLL by nearest public symbol:
+  43.1%    113334  hsw_scanout!v9x_hsw_scanout_live_
+  16.0%     42085  d3d_nv34_map!v9x_d3d_nv34_map_draw2_
+   9.9%     26151  hsw_scanout!v9x_hsw_flip_pending_
+   1.4%      3772  d3d_core!_V9xD3dDrawOneIndexedPrimitive@4
+   1.4%      3566  si_shader!v9x_si_shader_wide9_vs_
+   0.5%      1305  hsw_scanout!v9x_hsw_scanout_active_
+   0.5%      1304  hsw_scanout!v9x_hsw_scanout_note_dd_
+   0.4%       986  d3d_dp2!v9x_dp2_fvf_convert_set_
+   0.2%       621  d3d_fog!v9x_d3d_fog_table_apply_
+   0.2%       512  hsw_3d!v9x_intel_hsw_3d_emit_
+   0.2%       498  ddhal_core!v9x_present_trace_
+   0.1%       372  d3d_dp2!v9x_dp2_fvf_texcoords_
+   0.1%       300  ddhal_core!v9x_flip_wait_done_
+   0.1%       290  hsw_pipe!v9x_intel_hsw_pipe_may_write_
+   0.1%       281  hsw_3d!v9x_intel_hsw_surface_mips_
+   0.1%       270  hsw_3d!v9x_intel_hsw_cc_stencil_ref_
+   0.1%       268  hsw_3d!v9x_intel_hsw_3d_header_
+   0.1%       192  hsw_3d!v9x_intel_hsw_batch_init_
+   0.1%       191  hsw_display!v9x_intel_hsw_scanout_live_
+   0.1%       189  d3d_dp2!v9x_dp2_fvf_project_
+   0.1%       162  hsw_3d!v9x_intel_hsw_set_omit_
+   0.1%       145  d3d_core!_V9xD3dDrawPrimitives2@4
+   0.1%       134  d3d_dp2!v9x_dp2_fvf_is_tlvertex_
+   0.0%       120  d3d_core!v9x_d3d_depth_fill_value_
+   0.0%       120  hsw_3d!v9x_intel_hsw_surface_cube_
