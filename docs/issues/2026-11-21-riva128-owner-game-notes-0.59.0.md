@@ -156,6 +156,13 @@ Readings, none confirmed:
   reads the finished buffer) never shows.
 - 24 engine resets in one session are new information: no release probe
   run on this card has reported any. Which call reset it is not recorded.
+  **Corrected the same day:** on this chip `EngineResets` is not hang
+  recovery. `eng_nv3.c` counts a "reset" each time it brings the engine
+  up again because its state no longer holds (`v9x_nv3_state_holds`:
+  RAMIN's marks and PFB, which follows the mode's width and depth), so
+  every mode change adds one. Every release check since 1.4.0 recorded
+  6 for 9 mode sets (`EnableCount`); this session 24 for 63, the games
+  changing modes. `EngineIdleTimeouts` is 0: no hang.
 - The engine refused 7,809 batches (`d3d_nv3.c` counts the reason of
   each refused draw: 8,097 for a colour key, 621 for the blend, 1 for a
   texture op, the counts being per draw, not per batch). Colour-keyed
@@ -180,3 +187,29 @@ A windowed Thief run with snapshots before and after, the refused blend
 pairs counted, and the engine reset's caller recorded; the module list at
 Thief's fault. Nothing changed on the machine for this section: one
 V9XTRACE run, the notes file read.
+
+### 2026-12-13, later: reading the three findings against the code
+
+- **Colour keys.** `v9x_d3d_nv3_key` (`d3d_nv3.c`) refuses a keyed draw
+  when no single texel value keys what Direct3D keys: the chip compares
+  all 16 bits of a texel, alpha included, and Direct3D the colour alone.
+  So a keyed A4R4G4B4 texture whose alphas are not all F, or an A1R5G5B5
+  one with mixed alpha bits under any blend but source alpha, is refused.
+  Which formats and alpha mixes FF7 and Thief send is not counted.
+- **Engine resets: not hangs.** See the correction above.
+- **Draws into the presented buffer.** The core re-reads the target's
+  address before every draw (`v9x_d3d_refresh_target`, the 2026-09-03
+  Final Reality fix), so the old stale-binding cause should not apply.
+  The chain was triple-buffered at 640x480x16 (pages 0, 96000h, 12C000h).
+  The snapshot's 32-record present ring (sequences 212-223) shows every
+  flip accepted, completed in order, and each frame's draw aimed at the
+  next back page, never the presented one, so the 17,040 lie earlier in
+  the session than the ring reaches. Probe-only runs on this card have
+  always recorded 0 (every release check since 1.4.0).
+
+### Next, measured
+
+On M-7V636C (`C:\Games\Thief`, `Thief2`, `Final Fantasy VII`): one game
+at a time, a V9XTRACE snapshot before and after, so each game's draws
+into the presented buffer and refusals are its own; and a measurement
+build that counts keyed refusals by texture format and alpha state.
