@@ -79,6 +79,8 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ### After 1.0 (the plan's "Not in 1.0")
 
+- [2026-12-13 HD 4600: DB3D and DB3D8 sometimes vanish during Direct3D teardown after their last test passed (5 of 17 runs, both HALs, both depths, both interfaces; once mid-run in Test.Clear.Target); the NETGEAR window ruled out; cause not found](2026-12-13-hd4600-db3d-dies-at-teardown.md)
+
 - [2026-12-09 3D Rage I (Mach64 GT) reports 4754 like the Rage II and has no depth buffer, paletted textures or fog; the class choice ignores the revision, so it would be driven as a Rage II with Z; desk finding from the VOGONS Rage thread, no Rage I run](2026-12-09-rage-i-shares-4754-with-rage-ii.md)
 - [2026-12-09 Mach64 Direct3D caps textures at 256 where ATI's driver allows 1024; what limits it not established; desk finding, not measured](2026-12-09-mach64-texture-cap-256.md)
 - [2026-12-10 Single-stage Direct3D engines (Ironlake, X1300, X1200, HD 2400/2600, Evergreen, Cayman): dxdiag and 3DMark 2001 SE report Direct3D 8 not available (DDI Version 5) because the process opens DirectDraw before loading D3D8.DLL and the driver object's level is latched at DDI 5; reproduced on the X1300 (M-5CAPM3) with dxdiag, and DXDIAG.EXE=6 in [Velocity9x.Direct3DDdi] gives DDI 6 and no note; GitHub issue 28; fixed in source the same day: every program gets DrawPrimitives2; X1300 dxdiag DDI 6 and V9XD32 PASS; Ironlake and 3DMark 2001 SE not run](2026-12-10-dx8-unavailable-when-ddraw-precedes-d3d8.md)
