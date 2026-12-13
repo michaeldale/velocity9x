@@ -213,3 +213,40 @@ On M-7V636C (`C:\Games\Thief`, `Thief2`, `Final Fantasy VII`): one game
 at a time, a V9XTRACE snapshot before and after, so each game's draws
 into the presented buffer and refusals are its own; and a measurement
 build that counts keyed refusals by texture format and alpha state.
+
+### 2026-12-13, later: Thief run on the machine, not reproduced
+
+Thief 1.33 (`C:\Games\Thief\Thief.exe`, the folder also holds DDFix:
+`ddfix.dll`, `Thief.DDFix.exe`; which one the owner starts is not known)
+driven over the relay on the same boot and driver (f9bda92c): New Game,
+Start Training, Continue, by the button rectangles in the game's own
+`INTRFACE.CRF` (`MAINR.BIN`, `NEWGAMER.BIN`, `LOADINGR.BIN`), then the
+arrow keys to turn and walk; the mouse (DirectInput) did not take the
+agent's relative moves. 640x480x16, hardware Direct3D, triple-buffered.
+About five minutes in the training mission, then Thief was killed and
+the desktop restored (800x600). Snapshots before and after:
+[riva128-thief-run-2026-12-13/](../probe/riva128-thief-run-2026-12-13/)
+(with the owner's notes file).
+
+| Counter | before | after |
+|---|---:|---:|
+| `FlipHandled` | 6077 | 40475 |
+| `Dp2Triangles` | 4,790,648 | 15,943,043 |
+| `DrawsIntoPresented` | 17040 | 17040 |
+| refusals (`BatchesEngineRefused`; key, blend, texture op) | 7809; 8097, 621, 1 | unchanged |
+| `EngineResets` | 24 | 25 (the mode change back to the desktop) |
+| `EngineIdleTimeouts` | 0 | 0 |
+| fault | the owner's, tick 55221338 | none new |
+
+- No crash, no draw into the presented buffer, no refusal, no hang.
+- Thief's own F10 screenshot and 14 driver frame grabs taken at the flip
+  (V9XTRACE `-grab`) show the lightmaps right; the grabs are game frames
+  and are not committed.
+- So in this mission, with this exe, at these views, none of the three
+  appears. The owner's 17,040 draws into the presented buffer and the
+  refusals came from his own session: FF7, Thief and Thief II in some
+  order, perhaps through DDFix. The flash he filmed is not reproduced.
+
+Next: ask the owner which executable and mission show the flash (and
+whether DDFix is in use), or run Thief II and FF7 the same way; the
+per-format key-refusal counter still stands.

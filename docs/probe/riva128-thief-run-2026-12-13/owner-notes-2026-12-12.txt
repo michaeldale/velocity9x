@@ -1,0 +1,105 @@
+2026-12-12
+CPU - Pentium II 333mhz, 66mhz FSB
+Memory - 256MB
+Motherboard - Intel AL440LX
+Video card - nVidia Riva 128 AGP 8MB
+Velocity 9x v1.7.0
+
+Windows
+	Dragging windows around still feels a little off. Sorta leaves a trail.
+	
+FF7
+	Full screen videos run as a very slow framerate
+	2D Backgrounds black, except for some layers, occasionally
+	3D character seem to draw okay
+	
+Thief - The Dark Project
+	Videos don't play
+	Crashed shortly after entering game mode
+	Light maps still messed up - none of the screenshots I took showed the problem, will take a video
+Thief II - The Metal Age
+	Same problem with light maps, seems less likely to happen when skybox is visible.
+	Skybox doesn't draw over terrain anymore
+	
+Half-Life
+	Direct3D, OpenGL - Pretty low framerates 4-8fps, audio is stuttery
+	
+Quake I
+	Very low framerate
+	Lightmaps not working on terrain, stuttery audio
+	
+Quake II
+	Seems to render correctly, but very low frame rate and stuttery audio
+
+Homeworld
+	OpenGL - Menus and loading screen corrupted, 3D Renders okay but low FPS
+	D3D - Isn't shown as a rendering option
+
+Jedi Knight - Dark Forces II
+	Runs and renders fine
+	Mouse cursor disappears after loading a level
+
+Unreal Tournament
+	D3D - Low framerate, some texture not rendering properly, lightmaps not working correctly
+	OpenGl - Shows black screen, plays intro audio, escape doesn't goto menu
+	
+TA: Kingdoms
+	Running the "ChooseRenderer.exe" program doesn't list Riva128 (didn't with the original driver either), likely because the game is DX7.
+
+
+
+	
+2026-11-20
+CPU - Pentium II 333mhz, 66mhz FSB
+Memory - 256MB
+Motherboard - Intel AL440LX
+Video card - nVidia Riva 128 AGP 8MB
+
+Velocity 9x driver version: 0.59.0
+
+Windows
+	When dragging desktop windows around the refresh is very low and often draws the window on top of its old position breifly, sort of leaving a bit of a trail behind
+
+FF7
+	Very low framerate - in game and full screen videos
+	2D Backgrounds black, except for some layers, occasionally
+
+Thief - The Dark Project
+	Lightmaps are messed up
+	Lots of seams between polygons (same as original nvidia driver)
+Thief II - The Metal Age
+	Lightmaps messed up
+	Skybox draws on top of terrain
+
+Half-life
+	Very Low framerate
+	Renders okay, except for seams between polygons
+
+GLQuake
+	Very low framerate
+	Lightmaps not working
+
+Quake II
+	Very low framerate
+	Renders okay, except for seams between polygons
+	
+Homeworld
+	OpenGl mode on menus is very very low fps, menus appear slightly corrupted
+	Wasn't able to navigate to test in game mode
+	
+Jedi Knight - Dark Forces II
+	Mouse disappears in menus
+	Movies render fine and in full speed
+	Renders okay in game
+
+Unreal Tournament
+	D3D
+		Very low framerate
+		Lightmaps not working property
+		Menus appear oddly low resolution
+	OpenGL
+		Just displays gray
+		
+TA: Kingdoms
+	Running the "ChooseRenderer.exe" program only recognizes D3D on Voodoo. The original nVidia driver wasn't recognized either. I believe because the game is DirectX 7.
+	
