@@ -278,7 +278,18 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ivb_limits = {
      * these three. With two stages it may ask for indexed_two_units. */
     V9X_D3D_HSW_BATCH_TRIANGLES, /* batch_triangles */
     8192ul,                     /* indexed_pool_vertices */
-    1ul                         /* indexed_two_units */
+    1ul,                        /* indexed_two_units */
+    0ul,                        /* stencil_bits: none kept, as above */
+    0ul,                        /* dx9_features: DDI 8, PS 1.1 */
+    /*
+     * Haswell's A8R8G8B8 target, which this draw code keeps the alpha of
+     * (v9x_d3d_hsw_target, v9x_d3d_hsw_blend). Without it DirectX 8 and
+     * 9 refuse every A8R8G8B8 render target and render-target texture on
+     * the 32-bit desktop: Madagascar's 512x512 camera texture failed to
+     * create and the game dereferenced the null raster (GitHub issue 50,
+     * M-KCC008's HD 2500, D3D8FMT 2026-12-14).
+     */
+    1ul                         /* alpha_targets */
 };
 
 /*
