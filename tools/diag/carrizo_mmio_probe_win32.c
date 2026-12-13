@@ -43,6 +43,8 @@
 /* Phase 2, with /pin:N only: enable sclk DPM unless it is on, pin sclk
  * to level N (0-7), then capture. */
 #define V9X_CZMM_PIN_BASE      0x10u
+/* /msg:ID:ARG (hex): send that one SMU message, then capture. */
+#define V9X_CZMM_MESSAGE       0x20u
 #define V9X_CZMM_OFFSET_MAX  256u
 #define V9X_CZMM_HEADER      16u
 #define V9X_CZMM_MMIO_BYTES  0x00040000ul
@@ -341,6 +343,8 @@ struct v9x_czmm_request {
     DWORD config;
     DWORD count;
     DWORD offsets[V9X_CZMM_OFFSET_MAX];
+    DWORD message; /* /msg only: SMU message number and argument */
+    DWORD argument;
 };
 
 struct v9x_czmm_result {
@@ -377,6 +381,26 @@ static struct v9x_czmm_request v9x_request;
 static struct v9x_czmm_result v9x_result;
 static DWORD v9x_dioc_code = V9X_CZMM_CAPTURE;
 static DWORD v9x_values[V9X_CZMM_MMIO_BYTES / 4u];
+
+/* Hex digits at text into *value; returns the first character after them. */
+static const char *v9x_parse_hex(const char *text, DWORD *value)
+{
+    DWORD result = 0ul;
+
+    for (;; ++text) {
+        if (*text >= '0' && *text <= '9') {
+            result = (result << 4) | (DWORD)(*text - '0');
+        } else if (*text >= 'a' && *text <= 'f') {
+            result = (result << 4) | (DWORD)(*text - 'a' + 10);
+        } else if (*text >= 'A' && *text <= 'F') {
+            result = (result << 4) | (DWORD)(*text - 'A' + 10);
+        } else {
+            break;
+        }
+    }
+    *value = result;
+    return text;
+}
 
 static DWORD v9x_config_read(DWORD device, DWORD offset)
 {
@@ -785,6 +809,19 @@ void __stdcall V9xCarrizoMmioEntry(void)
                 v9x_dioc_code = V9X_CZMM_CAPTURE_QUERY;
                 break;
             }
+            if (at[0] == '/' && (at[1] == 'm' || at[1] == 'M') &&
+                (at[2] == 's' || at[2] == 'S') &&
+                (at[3] == 'g' || at[3] == 'G') && at[4] == ':') {
+                const char *end;
+
+                end = v9x_parse_hex(at + 5, &v9x_request.message);
+                v9x_request.argument = 0ul;
+                if (*end == ':') {
+                    v9x_parse_hex(end + 1, &v9x_request.argument);
+                }
+                v9x_dioc_code = V9X_CZMM_MESSAGE;
+                break;
+            }
             if (at[0] == '/' && (at[1] == 'p' || at[1] == 'P') &&
                 (at[2] == 'i' || at[2] == 'I') &&
                 (at[3] == 'n' || at[3] == 'N') && at[4] == ':' &&
@@ -797,6 +834,8 @@ void __stdcall V9xCarrizoMmioEntry(void)
     v9x_text("Report", "Access",
              v9x_dioc_code == V9X_CZMM_CAPTURE_QUERY
                  ? "mmio-read-only, smu-index-restored, smu-messages-2-queries"
+                 : v9x_dioc_code == V9X_CZMM_MESSAGE
+                       ? "smu-writes: one message named on the command line"
                  : v9x_dioc_code >= V9X_CZMM_PIN_BASE
                        ? "smu-writes: voting clients, sclk dpm enable, sclk level pin"
                        : "mmio-read-only, smu-index-restored");
@@ -849,7 +888,18 @@ void __stdcall V9xCarrizoMmioEntry(void)
         v9x_key("SmuQuery", "MaxSclkArg", v9x_result.query[5]);
         v9x_number("SmuQuery", "MaxSclkPolls", v9x_result.query[6]);
     }
-    if (v9x_dioc_code >= V9X_CZMM_PIN_BASE) {
+    if (v9x_dioc_code == V9X_CZMM_MESSAGE) {
+        v9x_key("SmuMessage", "Message", v9x_request.message);
+        v9x_key("SmuMessage", "Argument", v9x_request.argument);
+        v9x_key("SmuMessage", "Flags", v9x_result.query[7]);
+        v9x_key("SmuMessage", "RespBefore", v9x_result.query[0]);
+        v9x_key("SmuMessage", "Resp", v9x_result.query[1]);
+        v9x_key("SmuMessage", "ArgAfter", v9x_result.query[2]);
+        v9x_number("SmuMessage", "Polls", v9x_result.query[3]);
+        v9x_key("SmuMessage", "D18F5x170", v9x_result.query[4]);
+        v9x_key("SmuMessage", "D18F5x174", v9x_result.query[5]);
+        v9x_key("SmuMessage", "D18F5x00", v9x_result.query[6]);
+    } else if (v9x_dioc_code >= V9X_CZMM_PIN_BASE) {
         /* carrizo_mmio_probe.asm CZ_Smu_Pin: flags 1 attempted, 2 SMU
          * not ready, 10h DPM was already on, 20h a message failed. */
         v9x_number("SmuPin", "Level", v9x_dioc_code - V9X_CZMM_PIN_BASE);

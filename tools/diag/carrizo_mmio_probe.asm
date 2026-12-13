@@ -62,6 +62,20 @@ CZ_DIOC_CAPTURE_QUERY   equ 2
 ; level, then captures, so [Clocks] reads the result. 10h-17h.
 CZ_DIOC_PIN_BASE        equ 10h
 CZ_DIOC_PIN_LAST        equ 17h
+; 20h sends the one SMU message the input names after the offset list
+; (message, argument), then captures. For trying amdgpu's other smu8
+; messages one at a time without a rebuild.
+CZ_DIOC_MESSAGE         equ 20h
+CZ_IN_MESSAGE           equ (CZ_IN_OFFSETS + CZ_OFFSET_MAX * 4)
+CZ_IN_MESSAGE_BYTES     equ (CZ_IN_MESSAGE + 8)
+; Family 15h northbridge, bus 0 device 18h function 5: NB P-state control
+; (170h) and status (174h) through
+; AMD's CF8h extended-register bits 27:24 (EnableCf8ExtCfg), and its id
+; (00h) as a control. Read
+; only, around /msg; message 0 sends nothing and only reads.
+CZ_PCI_D18F5_170        equ 8100c570h
+CZ_PCI_D18F5_174        equ 8100c574h
+CZ_PCI_D18F5_000        equ 8000c500h
 CZ_VENDOR_ATI           equ 1002h
 CZ_DEVICE_CARRIZO       equ 9874h
 CZ_CFG_BAR5             equ 24h
@@ -269,6 +283,9 @@ CZQuery      dd CZ_QUERY_DWORDS dup (0)
 CZPinScratch dd 3 dup (0)
 CZWantQuery  dd 0
 CZWantPin    dd 0
+CZWantMsg    dd 0
+CZMsgId      dd 0
+CZMsgArg     dd 0
 CZConfig     dd 0
 CZMmio       dd 0
 VxD_LOCKED_DATA_ENDS
@@ -566,6 +583,42 @@ CZ_Smu_Pin_Done:
     ret
 EndProc CZ_Smu_Pin
 
+; One SMU message (CZMsgId, CZMsgArg) when the SMU answered its last one.
+; CZQuery: 0 RESP before, 1 RESP, 2 ARG after, 3 polls, 4-6 D18F5x170,
+; x174 and x00 after it, 7 flags.
+BeginProc CZ_Smu_One
+    pushad
+    mov     esi, CZMmio
+    or      CZQuery[28], CZ_Q_ATTEMPTED
+    mov     eax, [esi+CZ_SMU_RESP]
+    mov     CZQuery[0], eax
+    test    eax, eax
+    jnz     short CZ_Smu_One_Ready
+    or      CZQuery[28], CZ_Q_NOT_READY
+    jmp     short CZ_Smu_One_Done
+CZ_Smu_One_Ready:
+    cmp     CZMsgId, 0
+    je      short CZ_Smu_One_Done
+    mov     eax, CZMsgId
+    mov     edx, CZMsgArg
+    mov     edi, OFFSET32 CZQuery + 4
+    call    CZ_Smu_Message
+    jnc     short CZ_Smu_One_Done
+    or      CZQuery[28], CZ_Q_PIN_FAILED
+CZ_Smu_One_Done:
+    mov     eax, CZ_PCI_D18F5_170
+    call    CZ_Pci_Read
+    mov     CZQuery[16], eax
+    mov     eax, CZ_PCI_D18F5_174
+    call    CZ_Pci_Read
+    mov     CZQuery[20], eax
+    mov     eax, CZ_PCI_D18F5_000
+    call    CZ_Pci_Read
+    mov     CZQuery[24], eax
+    popad
+    ret
+EndProc CZ_Smu_One
+
 BeginProc CZ_Capture
     pushad
 
@@ -630,6 +683,10 @@ CZ_Capture_Low_Base:
     je      short CZ_Capture_No_Pin
     call    CZ_Smu_Pin
 CZ_Capture_No_Pin:
+    cmp     CZWantMsg, 0
+    je      short CZ_Capture_No_Msg
+    call    CZ_Smu_One
+CZ_Capture_No_Msg:
     call    CZ_Smu_Read
     cmp     CZWantQuery, 0
     je      short CZ_Capture_Done
@@ -665,6 +722,22 @@ BeginProc CZ_W32_DeviceIoControl
     je      CZ_Dioc_Ok
     mov     CZWantQuery, 0
     mov     CZWantPin, 0
+    mov     CZWantMsg, 0
+    cmp     ecx, CZ_DIOC_MESSAGE
+    jne     short CZ_Dioc_Not_Msg
+    mov     eax, [esi.cbInBuffer]
+    cmp     eax, CZ_IN_MESSAGE_BYTES
+    jb      CZ_Dioc_Fail
+    mov     eax, [esi.lpvInBuffer]
+    test    eax, eax
+    jz      CZ_Dioc_Fail
+    mov     edx, [eax+CZ_IN_MESSAGE]
+    mov     CZMsgId, edx
+    mov     edx, [eax+CZ_IN_MESSAGE+4]
+    mov     CZMsgArg, edx
+    mov     CZWantMsg, 1
+    jmp     short CZ_Dioc_Take
+CZ_Dioc_Not_Msg:
     cmp     ecx, CZ_DIOC_PIN_BASE
     jb      short CZ_Dioc_Not_Pin
     cmp     ecx, CZ_DIOC_PIN_LAST

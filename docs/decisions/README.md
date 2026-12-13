@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-13 Carrizo R7E: memory at 667 MHz of 933; DisableLowMemoryPstate accepted, memory unmoved; a full reset followed that cleared sclk DPM; SMU writes stopped](2026-12-13-carrizo-memory-pstate.md)
 - [2026-12-13 Carrizo R7E: sclk DPM enabled and pinned at level 4 (480 MHz, 1087 mV) by SMU messages; held across a restart (cause unknown, 36 s after) and a DB3D run; DB3D fill 4-23 % faster, CPU rows unmoved](2026-12-13-carrizo-sclk-dpm-phase2.md)
 - [2026-12-13 Carrizo R7E: the VBIOS lists eight sclk levels, 200 to 626 MHz (the GPU runs at level 0); V9XCZMM /query asks the SMU: sclk DPM off, top level 7, both messages OK, machine stayed up](2026-12-13-carrizo-sclk-dpm-phase1.md)
 - [2026-12-13 Carrizo R7E: the SMU stays at sclk level 0 and 825 mV at idle and under 3DMark 2000 (V9XCZMM now reads TARGET_AND_CURRENT_PROFILE_INDEX and the SVI2 VIDs); what level 0 is in MHz needs the VBIOS table](2026-12-13-carrizo-smu-clock-state.md)

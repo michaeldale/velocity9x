@@ -6,7 +6,10 @@ sclk DPM enabled and pinned at level 4, 480 MHz at 1087 mV, held across
 a restart and a DB3D run; DB3D fill 4-23 % faster (median 10.6 %), the
 CPU-bound rows unmoved; an unexplained restart 36 s after the pin. Phase 3
 (the driver) waits for the restart to be understood and for a level
-decision.
+decision. Later that day ([record](../decisions/2026-12-13-carrizo-memory-pstate.md)):
+memory runs at 667 MHz of 933; DisableLowMemoryPstate was accepted and
+moved nothing; a full reset followed that cleared sclk DPM. SMU writes on
+the machine stopped until the owner says whether he switched it off.
 
 Machine: M-XP7053 (HP, AMD GX-420GI, Radeon R7E `1002:9874`), remote help;
 the owner offered it on 2026-12-13 and asked whether the GPU ever boosts.
