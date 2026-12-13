@@ -100,7 +100,31 @@ minimum and maximum levels.
 3. **The driver.** Policy in host-tested C (which level, given the table
    and the AC/thermal facts we have), the mechanism in the Carrizo
    engine's open (`eng_vi.c`), as Haswell requests RP0; recorded in the
-   settings page's clock row. No INI switch.
+   settings page's clock row. No INI switch. Written 2026-12-13 on
+   branch `carrizo-sclk-driver`, **not merged**
+   ([record](../decisions/2026-12-13-carrizo-sclk-driver.md)):
+   `carrizo_sclk.c` (level 4, capped at the SMU's top, enable only when
+   off) and `engines\cz_sclk_apply.c` at engine validation, before the
+   engines start, as Oland's clocks; outcome in `V9XCZCLK.TXT`. On
+   M-XP7053 the SMU took the pin, and the machine reset during DB3D; of
+   today's DB3D runs at a raised clock all but one ended in a reset, none
+   at 200 MHz did. Released 1.7.0 was put back. Next: a lower level (2 or
+   3) under a long load, and the owner on heat and the restarts. The
+   settings page row is not done.
+
+**Memory: parked 2026-12-13** (Michael: "just do gpu clock for now and
+park the other"). Memory runs at 667 MHz of a trained 933 because
+D18F5x170 holds NbPstateHi at 2 and NB P0 is the only 933 MHz state. The
+SMU's NB DPM with DisableLowMemoryPstate(1) reaches P1 (1100 MHz NCLK,
+still 667 MHz memory, DB3D fill -1.4 %), and nothing tried reaches P0:
+DisableLowMemoryPstate(0), SetPstateSoftMin/Max(0), and a direct x170
+write (reads back unchanged). The clock-table upload cannot help (no
+memory entries). Open questions if it is picked up: why x170 refuses the
+write (a BIOS lock or the window), and whether the SMU has an
+undocumented NB request. Records:
+[memory P-state](../decisions/2026-12-13-carrizo-memory-pstate.md),
+[NB P-state](../decisions/2026-12-13-carrizo-nb-pstate.md),
+[NB P1](../decisions/2026-12-13-carrizo-nb-p1.md).
 4. **The other GCN APUs.** Mullins (R3E) and the Cezanne, each with its own
    SMU, measured the same way before anything is claimed.
 

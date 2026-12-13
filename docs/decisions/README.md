@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-13 Carrizo R7E: driver pins sclk level 4 and the SMU takes it, but the machine resets under DB3D at raised clocks; code kept on branch carrizo-sclk-driver, 1.7.0 restored](2026-12-13-carrizo-sclk-driver.md)
 - [2026-12-13 Carrizo R7E: SMU clock table holds no memory clocks, upload not built; DisableLowMemoryPstate(1) holds NB P1 (1100 MHz), memory still 667 MHz, fill barely moves](2026-12-13-carrizo-nb-p1.md)
 - [2026-12-13 Carrizo R7E: memory held at 667 MHz by NbPstateHi = 2, unraised by the SMU or a direct write; sclk level 7 did not apply at idle, reset under DB3D; one reset with no SMU write](2026-12-13-carrizo-nb-pstate.md)
 - [2026-12-13 Carrizo R7E: memory at 667 MHz of 933; DisableLowMemoryPstate accepted, memory unmoved; a full reset followed that cleared sclk DPM; SMU writes stopped](2026-12-13-carrizo-memory-pstate.md)

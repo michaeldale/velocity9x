@@ -1,0 +1,11 @@
+[CarrizoSclk]
+Outcome=pinned
+Features=5CAC08E4
+MaxLevel=00000007
+Enabled=00000000
+Level=00000004
+VotingBefore=00000000
+LastMessage=00000013
+LastResponse=00000001
+ProfileIndex=00630000
+GfxCurrentVid=56000000
