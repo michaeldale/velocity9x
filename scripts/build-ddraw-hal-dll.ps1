@@ -252,6 +252,9 @@ $sources = @(
     "src\display32\engines\si_clock_apply.c",
     "src\common\atombios.c",
     "src\chipsets\ati\si\si_clocks.c",
+    # Carrizo's engine clock: SMU messages to carrizo_sclk.c's level.
+    "src\display32\engines\cz_sclk_apply.c",
+    "src\chipsets\ati\vi\carrizo_sclk.c",
     # Trinity's engine clock, the same way: its VBIOS's SetEngineClock to
     # tn_clocks.c's target.
     "src\display32\engines\tn_clock_apply.c",

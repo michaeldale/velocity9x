@@ -420,6 +420,13 @@ static int v9x_vi_validate(void)
         }
         v9x_vi_si_start();
     } else {
+        /* Carrizo: the engine clock above the 200 MHz the SMU boots at,
+         * before the engines start, as Oland's clocks are. Its outcome
+         * never declines the engine. Not Mullins: its SMU is not smu8. */
+        if ((v9x_hal->engine.engine_caps &
+             V9X_DD_ENGINE_CAP_VI_MULLINS) == 0ul) {
+            v9x_cz_sclk_apply();
+        }
         v9x_vi_start();
     }
 

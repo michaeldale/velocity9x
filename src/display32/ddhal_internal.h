@@ -900,6 +900,13 @@ int v9x_si_clocks_apply(DWORD device);
  */
 int v9x_tn_clocks_apply(void);
 /*
+ * Carrizo: sclk DPM on and the engine clock pinned at carrizo_sclk.c's
+ * level, by SMU messages at engine validation (engines\cz_sclk_apply.c).
+ * Never a reason to decline the engine: a refusal is only recorded. The
+ * outcome goes to C:\V9XDIAG\V9XCZCLK.TXT.
+ */
+void v9x_cz_sclk_apply(void);
+/*
  * The discrete Evergreen and Northern Islands rows: the VDDC, engine and
  * memory clocks eg_clocks.c's policy picks from the card's VBIOS, set by
  * the VBIOS's own SetVoltage, SetEngineClock and SetMemoryClock at engine

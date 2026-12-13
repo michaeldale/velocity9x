@@ -511,6 +511,10 @@ unsigned int v9x_run_r6_3d_tests(void);
  * the generated microcode's edges. */
 unsigned int v9x_run_vi_sdma_tests(void);
 
+/* tests\host\test_carrizo_sclk.c: the sclk level Carrizo asks its SMU for,
+ * from the SMU's own answers. */
+unsigned int v9x_run_carrizo_sclk_tests(void);
+
 /* tests\host\test_si_dma.c: Oland (SI) DMA packets from Evergreen's DMA
  * plans, run through a model of the engine as Linux drives it (nothing
  * measured), and the generated Oland microcode's edges. */
@@ -1802,6 +1806,7 @@ int main(int argc, char **argv)
     failures += v9x_run_r6_dma_tests();
     failures += v9x_run_r6_3d_tests();
     failures += v9x_run_vi_sdma_tests();
+    failures += v9x_run_carrizo_sclk_tests();
     failures += v9x_run_si_dma_tests();
     failures += v9x_run_atombios_tests();
     failures += v9x_run_si_gpu_tests();
