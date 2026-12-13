@@ -1,6 +1,6 @@
 # Carrizo R7E: run the GPU above its 200 MHz boot clock
 
-Date: 2026-12-13. Status: Phases 0-2 done on M-XP7053 the same day.
+Date: 2026-12-13. Status: Phases 0-2 done on M-XP7053 the same day; Phase 3 (the driver pins level 4) merged the same day; memory parked.
 Phase 2 ([record](../decisions/2026-12-13-carrizo-sclk-dpm-phase2.md)):
 sclk DPM enabled and pinned at level 4, 480 MHz at 1087 mV, held across
 a restart and a DB3D run; DB3D fill 4-23 % faster (median 10.6 %), the
@@ -110,7 +110,14 @@ minimum and maximum levels.
    today's DB3D runs at a raised clock all but one ended in a reset, none
    at 200 MHz did. Released 1.7.0 was put back. Next: a lower level (2 or
    3) under a long load, and the owner on heat and the restarts. The
-   settings page row is not done.
+   settings page row is not done. **Merged later that day**
+   ([record](../decisions/2026-12-13-carrizo-sclk-driver-final.md)): the
+   owner had been running his own SMU clock tool on the same mailbox all
+   morning, which confounds the reset count. With it closed, the branch
+   build installed cleanly, held level 4 at idle, and passed two DB3D
+   runs with no reset (fill median 9.2 % faster than 200 MHz). Still
+   open: a 3DMark or game run on it, the settings page row, and the
+   SMU's load-following mode (min 0, max 4) for a lower idle.
 
 **Memory: parked 2026-12-13** (Michael: "just do gpu clock for now and
 park the other"). Memory runs at 667 MHz of a trained 933 because

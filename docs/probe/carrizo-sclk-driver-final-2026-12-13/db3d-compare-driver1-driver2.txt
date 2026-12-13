@@ -1,0 +1,12 @@
+per tri/call/state rows: 95 rows, median change +0.0%, min -2.8%, max +1.8%
+per pixel rows: 29 rows, median change +3.1%, min +0.1%, max +6.0%
+  Flip.NoVsync                       33186291.0 -> 32256494.0 cyc/frame   -2.8%
+  StateChange.Texture.Static.4           1282.1 ->     1252.2 cyc/tri    -2.3%
+  StateChange.Blend.Change.4             6625.7 ->     6562.6 cyc/tri    -1.0%
+  StateChange.Texture.Change.16          2768.3 ->     2746.1 cyc/tri    -0.8%
+  StateChange.Blend.Change.8             3850.3 ->     3824.2 cyc/tri    -0.7%
+  StateChange.Blend.Change.1            23301.1 ->    23154.2 cyc/tri    -0.6%
+  StateChange.Depth.Change.1            23813.2 ->    24027.5 cyc/tri    +0.9%
+  StateChange.Texture.Change.2          14796.9 ->    14963.1 cyc/tri    +1.1%
+  StateChange.Texture.Change.4           7873.5 ->     7964.5 cyc/tri    +1.2%
+  StateChange.Texture.Change.8           4454.4 ->     4535.9 cyc/tri    +1.8%
