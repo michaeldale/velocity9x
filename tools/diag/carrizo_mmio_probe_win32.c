@@ -350,7 +350,9 @@ struct v9x_czmm_result {
     DWORD smu_version;
     DWORD smu_load_status;
     DWORD smu_signature;
-    DWORD reserved[3];
+    DWORD smc_profile_index;
+    DWORD smc_gfx_vid;
+    DWORD smc_nb_vid;
     DWORD offsets[V9X_CZMM_OFFSET_MAX];
     DWORD first[V9X_CZMM_OFFSET_MAX];
     DWORD second[V9X_CZMM_OFFSET_MAX];
@@ -527,7 +529,18 @@ static DWORD v9x_value(DWORD offset)
     return v9x_values[offset >> 2];
 }
 
-/* The SMU firmware header, and the load status bit by bit. */
+/* An SVI2 VID in mV: 1550 - 6.25 x VID, 0 past the bottom of the range
+ * (VID F8h is 0 V). */
+static DWORD v9x_svi2_millivolts(DWORD vid)
+{
+    if (vid * 25ul >= 6200ul) {
+        return 0ul;
+    }
+    return (6200ul - vid * 25ul) / 4ul;
+}
+
+/* The SMU firmware header, the load status bit by bit, and the clock
+ * state. */
 static void v9x_publish_smu(void)
 {
     DWORD index;
@@ -548,6 +561,32 @@ static void v9x_publish_smu(void)
         v9x_yes_no("Smu", v9x_ucodes[index].name,
                    (v9x_result.smu_load_status & v9x_ucodes[index].mask) != 0ul);
     }
+
+    /*
+     * The clock state as cz_dpm reads it for its current performance level
+     * (amdgpu smu_8_0_sh_mask.h): the sclk level in use in 20:16 and the
+     * level wanted in 25:21 of TARGET_AND_CURRENT_PROFILE_INDEX, the mclk
+     * level in 11:8; the rails' VIDs in 31:24. cz_convert_8bit_index_to_
+     * voltage gives 6200 - 25 x VID in quarter-millivolts, the SVI2 rule
+     * 1550 mV - 6.25 mV x VID; written as the raw VID and in mV. Which MHz
+     * a level is comes from the VBIOS's power table, which this probe does
+     * not read.
+     */
+    v9x_key("Clocks", "ProfileIndex", v9x_result.smc_profile_index);
+    v9x_number("Clocks", "CurrSclkIndex",
+               (v9x_result.smc_profile_index >> 16) & 0x1ful);
+    v9x_number("Clocks", "TargSclkIndex",
+               (v9x_result.smc_profile_index >> 21) & 0x1ful);
+    v9x_number("Clocks", "CurrMclkIndex",
+               (v9x_result.smc_profile_index >> 8) & 0xful);
+    v9x_key("Clocks", "GfxCurrentVid", v9x_result.smc_gfx_vid);
+    v9x_number("Clocks", "GfxVid", (v9x_result.smc_gfx_vid >> 24) & 0xfful);
+    v9x_number("Clocks", "GfxMillivolts",
+               v9x_svi2_millivolts((v9x_result.smc_gfx_vid >> 24) & 0xfful));
+    v9x_key("Clocks", "NbCurrentVid", v9x_result.smc_nb_vid);
+    v9x_number("Clocks", "NbVid", (v9x_result.smc_nb_vid >> 24) & 0xfful);
+    v9x_number("Clocks", "NbMillivolts",
+               v9x_svi2_millivolts((v9x_result.smc_nb_vid >> 24) & 0xfful));
 }
 
 /* The first 1002:9874 on buses 0-15; 0 if none. An APU's GPU sits on bus

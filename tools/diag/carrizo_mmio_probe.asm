@@ -74,6 +74,13 @@ CZ_SMU_HEADER           equ 1001ff80h
 CZ_SMU_VERSION          equ 00h
 CZ_SMU_LOAD_STATUS      equ 18h
 CZ_SMU_SIGNATURE        equ 7ch
+; The SMU's clock state, through the same window (amdgpu smu_8_0_d.h and
+; smu8_hwmgr.c, as cz_dpm reads them for its current performance level):
+; TARGET_AND_CURRENT_PROFILE_INDEX (the sclk level in use and wanted) and
+; the GFX and NB rails' current VIDs.
+CZ_SMC_PROFILE_INDEX    equ 0d0200014h
+CZ_SMC_GFX_CURRENTVID   equ 0d8230048h
+CZ_SMC_NB_CURRENTVID    equ 0d8230044h
 
 ; Status bits returned to the publisher.
 CZ_ST_ATI               equ 00000001h
@@ -216,9 +223,9 @@ CZResult label dword
     dd 0                        ; 10 SMU firmware header: Version
     dd 0                        ; 11 SMU firmware header: UcodeLoadStatus
     dd 0                        ; 12 SMU firmware header: Signature
-    dd 0                        ; 13 reserved
-    dd 0                        ; 14 reserved
-    dd 0                        ; 15 reserved
+    dd 0                        ; 13 SMC TARGET_AND_CURRENT_PROFILE_INDEX
+    dd 0                        ; 14 SMC SMUSVI_GFX_CURRENTVID
+    dd 0                        ; 15 SMC SMUSVI_NB_CURRENTVID
 CZOffsets    dd CZ_OFFSET_MAX dup (0)
 CZFirst      dd CZ_OFFSET_MAX dup (0)
 CZSecond     dd CZ_OFFSET_MAX dup (0)
@@ -361,6 +368,15 @@ BeginProc CZ_Smu_Read
     mov     dword ptr [esi+CZ_MP0PUB_IND_INDEX], CZ_SMU_HEADER + CZ_SMU_SIGNATURE
     mov     eax, [esi+CZ_MP0PUB_IND_DATA]
     mov     CZResult[48], eax
+    mov     dword ptr [esi+CZ_MP0PUB_IND_INDEX], CZ_SMC_PROFILE_INDEX
+    mov     eax, [esi+CZ_MP0PUB_IND_DATA]
+    mov     CZResult[52], eax
+    mov     dword ptr [esi+CZ_MP0PUB_IND_INDEX], CZ_SMC_GFX_CURRENTVID
+    mov     eax, [esi+CZ_MP0PUB_IND_DATA]
+    mov     CZResult[56], eax
+    mov     dword ptr [esi+CZ_MP0PUB_IND_INDEX], CZ_SMC_NB_CURRENTVID
+    mov     eax, [esi+CZ_MP0PUB_IND_DATA]
+    mov     CZResult[60], eax
 
     mov     [esi+CZ_MP0PUB_IND_INDEX], ebx
     popfd
