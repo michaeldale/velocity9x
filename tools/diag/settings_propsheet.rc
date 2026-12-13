@@ -81,12 +81,12 @@ BEGIN
     PUSHBUTTON      "About...", V9X_IDC_ABOUT, 205, 208, 40, 13
 END
 
-V9X_ID_PAGE_ADVANCED DIALOG 0, 0, 252, 222
+V9X_ID_PAGE_ADVANCED DIALOG 0, 0, 252, 234
 STYLE DS_3DLOOK | WS_CHILD | WS_DISABLED | WS_CAPTION
 CAPTION "Velocity9x Advanced"
 FONT 8, "MS Sans Serif"
 BEGIN
-    GROUPBOX        "3D", -1, 7, 4, 238, 78
+    GROUPBOX        "3D", -1, 7, 4, 238, 90
     LTEXT           "Direct3D:", -1, 14, 18, 64, 8
     COMBOBOX        V9X_IDC_DIRECT3D_MODE, 80, 15, 160, 60,
                     CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
@@ -94,35 +94,35 @@ BEGIN
     COMBOBOX        V9X_IDC_DDI, 80, 31, 160, 60,
                     CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     LTEXT           "Per program:", -1, 14, 50, 64, 8
-    PUSHBUTTON      "DDI exceptions...", V9X_IDC_DDI_PROGRAMS,
-                    80, 47, 74, 14, WS_TABSTOP
-    AUTOCHECKBOX    "3D startup logo", V9X_IDC_STARTUP_LOGO,
-                    160, 49, 80, 10, WS_TABSTOP
+    PUSHBUTTON      "Interface exceptions...", V9X_IDC_DDI_PROGRAMS,
+                    80, 47, 100, 14, WS_TABSTOP
     AUTOCHECKBOX    "Software Direct3D may use system-memory textures",
                     V9X_IDC_SOFT_SYSMEM, 14, 66, 226, 10, WS_TABSTOP
+    AUTOCHECKBOX    "3D startup logo in full-screen games",
+                    V9X_IDC_STARTUP_LOGO, 14, 78, 226, 10, WS_TABSTOP
 
-    GROUPBOX        "Display", -1, 7, 86, 238, 74
-    LTEXT           "Vertical sync:", -1, 14, 100, 64, 8
-    COMBOBOX        V9X_IDC_VSYNC, 80, 97, 160, 60,
+    GROUPBOX        "Display", -1, 7, 98, 238, 74
+    LTEXT           "Vertical sync:", -1, 14, 112, 64, 8
+    COMBOBOX        V9X_IDC_VSYNC, 80, 109, 160, 60,
                     CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT           "16-bit colour:", -1, 14, 116, 64, 8
-    COMBOBOX        V9X_IDC_COLOUR_LAYOUT, 80, 113, 160, 60,
+    LTEXT           "16-bit colour:", -1, 14, 128, 64, 8
+    COMBOBOX        V9X_IDC_COLOUR_LAYOUT, 80, 125, 160, 60,
                     CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT           "2D acceleration:", -1, 14, 132, 64, 8
-    COMBOBOX        V9X_IDC_GDI_ACCEL, 80, 129, 160, 60,
+    LTEXT           "2D acceleration:", -1, 14, 144, 64, 8
+    COMBOBOX        V9X_IDC_GDI_ACCEL, 80, 141, 160, 60,
                     CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     AUTOCHECKBOX    "Write combining", V9X_IDC_WRITE_COMBINE_SWITCH,
-                    14, 146, 68, 10, WS_TABSTOP
-    LTEXT           "", V9X_IDC_WRITE_COMBINE, 84, 147, 156, 8
+                    14, 158, 68, 10, WS_TABSTOP
+    LTEXT           "", V9X_IDC_WRITE_COMBINE, 84, 159, 156, 8
 
-    GROUPBOX        "Hardware and diagnostics", -1, 7, 164, 238, 56
-    LTEXT           "Core clock:", -1, 14, 175, 64, 8
-    LTEXT           "", V9X_IDC_CORE_CLOCK, 80, 175, 160, 8
-    LTEXT           "Memory clock:", -1, 14, 186, 64, 8
-    LTEXT           "", V9X_IDC_MEMORY_CLOCK, 80, 186, 160, 8
-    LTEXT           "Report a problem:", -1, 14, 203, 62, 8
+    GROUPBOX        "Hardware and diagnostics", -1, 7, 176, 238, 56
+    LTEXT           "Core clock:", -1, 14, 187, 64, 8
+    LTEXT           "", V9X_IDC_CORE_CLOCK, 80, 187, 160, 8
+    LTEXT           "Memory clock:", -1, 14, 198, 64, 8
+    LTEXT           "", V9X_IDC_MEMORY_CLOCK, 80, 198, 160, 8
+    LTEXT           "Report a problem:", -1, 14, 215, 62, 8
     PUSHBUTTON      "Send report...", V9X_IDC_SEND_REPORT,
-                    78, 200, 78, 14, WS_TABSTOP
+                    78, 212, 78, 14, WS_TABSTOP
 END
 
 // [Velocity9x.Direct3DDdi]: one interface per program, by file name. A
