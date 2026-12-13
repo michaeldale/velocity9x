@@ -54,6 +54,10 @@ Declare_Virtual_Device CZMM, 1, 0, CZ_Control, \
 
 CZ_MAGIC                equ 4d4d5a43h ; "CZMM"
 CZ_DIOC_CAPTURE         equ 1
+; The capture plus two SMU queries (Phase 1 of docs\plans\ati-carrizo-
+; sclk-dpm.md): GetFeatureStatus and GetMaxSclkLevel through the SMU's
+; message registers. Opt-in; code 1 stays read-only but for the SMU index.
+CZ_DIOC_CAPTURE_QUERY   equ 2
 CZ_VENDOR_ATI           equ 1002h
 CZ_DEVICE_CARRIZO       equ 9874h
 CZ_CFG_BAR5             equ 24h
@@ -103,7 +107,22 @@ CZ_IN_MIN_BYTES         equ 8
 ; Output layout, in dwords. Must match struct v9x_czmm_result in
 ; carrizo_mmio_probe_win32.c.
 CZ_HEADER_DWORDS        equ 16
-CZ_RESULT_DWORDS        equ (CZ_HEADER_DWORDS + CZ_OFFSET_MAX * 3)
+CZ_QUERY_DWORDS         equ 8
+CZ_RESULT_DWORDS        equ (CZ_HEADER_DWORDS + CZ_OFFSET_MAX * 3 + CZ_QUERY_DWORDS)
+
+; The SMU's message registers (smu_8_0_d.h mmSMU_MP1_SRBM2P_MSG_0, _RESP_0,
+; _ARG_0 at dwords 1C0h, 1D0h, 1E0h) and cz_ppsmc.h's two queries.
+CZ_SMU_MSG              equ 0700h
+CZ_SMU_RESP             equ 0740h
+CZ_SMU_ARG              equ 0780h
+CZ_MSG_GET_FEATURE      equ 02h
+CZ_MSG_GET_MAX_SCLK     equ 3bh
+CZ_SMU_POLLS            equ 1000000
+; CZQuery[7] flags.
+CZ_Q_ATTEMPTED          equ 1
+CZ_Q_NOT_READY          equ 2
+CZ_Q_TIMEOUT_FEATURE    equ 4
+CZ_Q_TIMEOUT_MAX_SCLK   equ 8
 
 VxD_LOCKED_DATA_SEG
 
@@ -229,6 +248,10 @@ CZResult label dword
 CZOffsets    dd CZ_OFFSET_MAX dup (0)
 CZFirst      dd CZ_OFFSET_MAX dup (0)
 CZSecond     dd CZ_OFFSET_MAX dup (0)
+; 0 RESP before, 1-3 GetFeatureStatus RESP/ARG/polls, 4-6 GetMaxSclkLevel
+; RESP/ARG/polls, 7 flags.
+CZQuery      dd CZ_QUERY_DWORDS dup (0)
+CZWantQuery  dd 0
 CZConfig     dd 0
 CZMmio       dd 0
 VxD_LOCKED_DATA_ENDS
@@ -385,6 +408,69 @@ BeginProc CZ_Smu_Read
     ret
 EndProc CZ_Smu_Read
 
+; One SMU message, amdgpu's cz_send_msg_to_smc_with_parameter order: the
+; argument, then RESP cleared, then the message; RESP polled until the SMU
+; answers (1 OK, FFh failed, FEh unknown). In: EAX message, EDX argument,
+; EDI the CZQuery slot for RESP (ARG and polls follow). Out: CF set on a
+; timeout. ESI = CZMmio.
+BeginProc CZ_Smu_Message
+    mov     [esi+CZ_SMU_ARG], edx
+    mov     dword ptr [esi+CZ_SMU_RESP], 0
+    mov     [esi+CZ_SMU_MSG], eax
+    mov     ecx, CZ_SMU_POLLS
+CZ_Smu_Message_Poll:
+    mov     eax, [esi+CZ_SMU_RESP]
+    test    eax, eax
+    jnz     short CZ_Smu_Message_Done
+    dec     ecx
+    jnz     short CZ_Smu_Message_Poll
+    mov     [edi+8], ecx
+    stc
+    ret
+CZ_Smu_Message_Done:
+    mov     [edi], eax
+    mov     eax, [esi+CZ_SMU_ARG]
+    mov     [edi+4], eax
+    mov     eax, CZ_SMU_POLLS
+    sub     eax, ecx
+    mov     [edi+8], eax
+    clc
+    ret
+EndProc CZ_Smu_Message
+
+; Phase 1: ask, change nothing. Nothing is sent unless RESP is non-zero
+; first, i.e. the SMU has answered whatever was sent before (amdgpu waits
+; for the same before every message).
+BeginProc CZ_Smu_Query
+    pushad
+    mov     esi, CZMmio
+    or      CZQuery[28], CZ_Q_ATTEMPTED
+    mov     eax, [esi+CZ_SMU_RESP]
+    mov     CZQuery[0], eax
+    test    eax, eax
+    jnz     short CZ_Smu_Query_Ready
+    or      CZQuery[28], CZ_Q_NOT_READY
+    jmp     short CZ_Smu_Query_Done
+CZ_Smu_Query_Ready:
+    mov     eax, CZ_MSG_GET_FEATURE
+    xor     edx, edx
+    mov     edi, OFFSET32 CZQuery + 4
+    call    CZ_Smu_Message
+    jnc     short CZ_Smu_Query_Second
+    or      CZQuery[28], CZ_Q_TIMEOUT_FEATURE
+    jmp     short CZ_Smu_Query_Done
+CZ_Smu_Query_Second:
+    mov     eax, CZ_MSG_GET_MAX_SCLK
+    xor     edx, edx
+    mov     edi, OFFSET32 CZQuery + 16
+    call    CZ_Smu_Message
+    jnc     short CZ_Smu_Query_Done
+    or      CZQuery[28], CZ_Q_TIMEOUT_MAX_SCLK
+CZ_Smu_Query_Done:
+    popad
+    ret
+EndProc CZ_Smu_Query
+
 BeginProc CZ_Capture
     pushad
 
@@ -446,6 +532,9 @@ CZ_Capture_Low_Base:
     call    CZ_Read_Snapshot
     or      CZResult[4], CZ_ST_SNAPSHOT_TAKEN
     call    CZ_Smu_Read
+    cmp     CZWantQuery, 0
+    je      short CZ_Capture_Done
+    call    CZ_Smu_Query
     jmp     short CZ_Capture_Done
 
 CZ_Capture_Bad_Address:
@@ -475,8 +564,13 @@ BeginProc CZ_W32_DeviceIoControl
     je      CZ_Dioc_Ok
     cmp     ecx, DIOC_CLOSEHANDLE
     je      CZ_Dioc_Ok
+    mov     CZWantQuery, 0
     cmp     ecx, CZ_DIOC_CAPTURE
+    je      short CZ_Dioc_Take
+    cmp     ecx, CZ_DIOC_CAPTURE_QUERY
     jne     CZ_Dioc_Fail
+    mov     CZWantQuery, 1
+CZ_Dioc_Take:
 
     pushad
     mov     ebx, esi

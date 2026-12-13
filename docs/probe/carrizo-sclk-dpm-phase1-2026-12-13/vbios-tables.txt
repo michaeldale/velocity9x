@@ -1,0 +1,12 @@
+VBIOS read-only from linear C0000h on M-XP7053, boot 211, 2026-12-13; 64512 bytes; decoded with amdgpu atombios.h / pptable.h
+IntegratedSystemInfo v1.9 at AABEh: ulBootUpEngineClock 200000 kHz, ulDentistVCOFreq 3600000 kHz, ulBootUpUMAClock 933000 kHz
+FirmwareInfo v2.2 at A61Ah: ulDefaultEngineClock 200000 kHz, ulDefaultMemoryClock 933000 kHz
+PowerPlayInfo v6.1 at AD4Eh: VddcDependencyOnSCLK at +0173h, 8 entries (level, sclk kHz, VID, mV = (6200-25*VID)/4)
+  0 200000 116 825
+  1 252640 106 887
+  2 306390 100 925
+  3 389190 86 1012
+  4 480000 74 1087
+  5 576000 60 1175
+  6 600000 58 1187
+  7 626090 56 1200

@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-13 Carrizo R7E: the VBIOS lists eight sclk levels, 200 to 626 MHz (the GPU runs at level 0); V9XCZMM /query asks the SMU: sclk DPM off, top level 7, both messages OK, machine stayed up](2026-12-13-carrizo-sclk-dpm-phase1.md)
 - [2026-12-13 Carrizo R7E: the SMU stays at sclk level 0 and 825 mV at idle and under 3DMark 2000 (V9XCZMM now reads TARGET_AND_CURRENT_PROFILE_INDEX and the SVI2 VIDs); what level 0 is in MHz needs the VBIOS table](2026-12-13-carrizo-smu-clock-state.md)
 - [2026-12-13 The -ox HAL (2832e696) passes the release probes on the HD 4600, GMA 950, HD 7570 and HD 2500; the RIVA left alone as evidence; nvidia, 3dfx, Matrox, S3, SiS and vbe not run](2026-12-13-hal-ox-merged-checks.md)
 - [2026-12-13 GMA 950 netbook (Atom N280): -ox on the Gen3 files moves neither 3DMark 2001 SE (3,449 against 3,474 flips in 361 s) nor DB3D (median -1.7 %); the hot code there (d3d_dp2, d3d_core, r3d_records, r3d_clip) was already -ox](2026-12-13-netbook-hal-ox.md)

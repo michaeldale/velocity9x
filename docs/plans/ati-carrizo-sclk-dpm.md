@@ -1,0 +1,97 @@
+# Carrizo R7E: run the GPU above its 200 MHz boot clock
+
+Date: 2026-12-13. Status: Phase 0 and Phase 1 done on M-XP7053 the same
+day ([record](../decisions/2026-12-13-carrizo-sclk-dpm-phase1.md)): sclk
+DPM is off and the SMU's table tops out at level 7. Phase 2 next; it
+changes the SMU's state and needs Michael's go-ahead and a restart plan
+with the owner.
+
+Machine: M-XP7053 (HP, AMD GX-420GI, Radeon R7E `1002:9874`), remote help;
+the owner offered it on 2026-12-13 and asked whether the GPU ever boosts.
+
+## Why
+
+Without a driver that enables dynamic power management, Carrizo's SMU
+leaves the graphics clock at the level the system BIOS set. The HD 4600
+had the same shape of problem (0.51.0: RP0 requested at engine open,
+3DMark 2001 SE 2357 to 3159). Here the measured headroom is larger.
+
+## Phase 0: measured, read-only (2026-12-13)
+
+[Record](../decisions/2026-12-13-carrizo-smu-clock-state.md) and the
+VBIOS reading below.
+
+- **The level in use.** V9XCZMM reads `TARGET_AND_CURRENT_PROFILE_INDEX`
+  and the SVI2 VIDs: sclk level 0, mclk level 0, GFX and NB at VID 116
+  (825 mV), at idle and twice under 3DMark 2000. Nothing moves.
+- **What the levels are.** The VBIOS (shadow at C0000h, 64,512 bytes,
+  AtomBIOS; dumped read-only by a Win32 copy of linear C0000h; kept outside
+  the repository) gives, by amdgpu's `atombios.h` and `pptable.h`:
+  - IntegratedSystemInfo 1.9: `ulBootUpEngineClock` 200 MHz, dentist VCO
+    3.6 GHz, `ulBootUpUMAClock` 933 MHz; FirmwareInfo 2.2's default engine
+    clock 200 MHz too.
+  - PowerPlayInfo 6.1, `VddcDependencyOnSCLK`, eight levels:
+
+    | Level | sclk | VID | mV (1550 - 6.25 x VID) |
+    |---:|---:|---:|---:|
+    | 0 | 200 MHz | 116 | 825 |
+    | 1 | 252 MHz | 106 | 887 |
+    | 2 | 306 MHz | 100 | 925 |
+    | 3 | 389 MHz | 86 | 1012 |
+    | 4 | 480 MHz | 74 | 1087 |
+    | 5 | 576 MHz | 60 | 1175 |
+    | 6 | 600 MHz | 58 | 1187 |
+    | 7 | 626 MHz | 56 | 1200 |
+
+  Level 0's VID is exactly the one the SMU reports: the GPU runs at
+  200 MHz, a third of its top level.
+
+## How amdgpu does it (cz_dpm.c, v4.9; smu8_hwmgr.c, master)
+
+Messages go through `SMU_MP1_SRBM2P_MSG_0` / `_RESP_0` / `_ARG_0` (dword
+offsets 1C0h, 1D0h, 1E0h): wait for RESP to be non-zero, clear it, write
+ARG then MSG, wait for RESP (1 = OK, FFh failed, FEh unknown command).
+Message numbers from `cz_ppsmc.h`:
+
+| Message | Number |
+|---|---|
+| GetFeatureStatus | 02h (answer in ARG; `SclkDpmOn` is 00200000h) |
+| EnableAllSmuFeatures | 03h, ARG `SCLK_DPM_MASK` 00080000h |
+| DisableAllSmuFeatures | 04h |
+| SetSclkSoftMin / SoftMax | 12h / 13h, ARG a level |
+| SetSclkHardMin / HardMax | 14h / 15h |
+| GetMaxSclkLevel | 3Bh |
+| SetClkTableAddrHi / Lo, ExecuteJob | 49h / 4Ah, 254h (the table transfer) |
+
+amdgpu's order: download the SMU's own clock table (it has one from the
+system BIOS), patch it from the VBIOS tables, upload it; set limits and
+thresholds; write `CG_FREQ_TRAN_VOTING_0` (voting clients); then
+`EnableAllSmuFeatures(SCLK_DPM)` only if GetFeatureStatus says it is not
+on ("renable will hang up SMU"); program the boot state; set the soft
+minimum and maximum levels.
+
+## Phases
+
+1. **Ask, do not change. Done 2026-12-13.** V9XCZMM `/query` sends
+   GetFeatureStatus and GetMaxSclkLevel: both answered OK, features
+   `5C8C08E4h` with `SclkDpmOn` clear, top level 7. The machine stayed up.
+2. **Enable and pin, in a probe, with a measurement around it.** If DPM is
+   off: EnableAllSmuFeatures(SCLK_DPM) on the SMU's own table (no upload),
+   then SetSclkSoftMin = SoftMax = a middle level (4, 480 MHz) first,
+   reading back the level and VID. Measure with DB3D's fill rows and a
+   3DMark 2000 window before and after, the reset and power-cycle plan
+   agreed with the owner beforehand. Stop at the first wrong answer.
+3. **The driver.** Policy in host-tested C (which level, given the table
+   and the AC/thermal facts we have), the mechanism in the Carrizo
+   engine's open (`eng_vi.c`), as Haswell requests RP0; recorded in the
+   settings page's clock row. No INI switch.
+4. **The other GCN APUs.** Mullins (R3E) and the Cezanne, each with its own
+   SMU, measured the same way before anything is claimed.
+
+## Decisions owed
+
+1. Go-ahead for Phase 2 on M-XP7053 (it changes the SMU's state on a
+   machine whose resets often do not return; Phase 1 was approved and
+   done).
+2. The level to run at in Phase 3: the top (626 MHz, 1.2 V) or a lower one
+   for a small passively cooled box.

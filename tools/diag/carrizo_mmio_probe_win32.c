@@ -36,6 +36,10 @@
 #define V9X_CZMM_VXD         "\\\\.\\CZMM.VXD"
 #define V9X_CZMM_MAGIC       0x4d4d5a43ul
 #define V9X_CZMM_CAPTURE     1u
+/* The capture plus the SMU queries (Phase 1 of docs\plans\ati-carrizo-
+ * sclk-dpm.md), with /query only. */
+#define V9X_CZMM_CAPTURE_QUERY 2u
+#define V9X_CZMM_QUERY_DWORDS  8u
 #define V9X_CZMM_OFFSET_MAX  256u
 #define V9X_CZMM_HEADER      16u
 #define V9X_CZMM_MMIO_BYTES  0x00040000ul
@@ -356,6 +360,9 @@ struct v9x_czmm_result {
     DWORD offsets[V9X_CZMM_OFFSET_MAX];
     DWORD first[V9X_CZMM_OFFSET_MAX];
     DWORD second[V9X_CZMM_OFFSET_MAX];
+    /* 0 RESP before, 1-3 GetFeatureStatus RESP/ARG/polls, 4-6
+     * GetMaxSclkLevel RESP/ARG/polls, 7 flags (carrizo_mmio_probe.asm). */
+    DWORD query[V9X_CZMM_QUERY_DWORDS];
 };
 
 /* The header must be the VxD's CZ_HEADER_DWORDS long. */
@@ -365,6 +372,7 @@ typedef char v9x_czmm_header_matches[
 
 static struct v9x_czmm_request v9x_request;
 static struct v9x_czmm_result v9x_result;
+static DWORD v9x_dioc_code = V9X_CZMM_CAPTURE;
 static DWORD v9x_values[V9X_CZMM_MMIO_BYTES / 4u];
 
 static DWORD v9x_config_read(DWORD device, DWORD offset)
@@ -491,7 +499,7 @@ static int v9x_capture(void)
         return 0;
     }
     returned = 0ul;
-    ok = DeviceIoControl(device, V9X_CZMM_CAPTURE, &v9x_request,
+    ok = DeviceIoControl(device, v9x_dioc_code, &v9x_request,
                          sizeof(v9x_request), &v9x_result,
                          sizeof(v9x_result), &returned, 0);
     CloseHandle(device);
@@ -764,7 +772,22 @@ void __stdcall V9xCarrizoMmioEntry(void)
     DeleteFileA(V9X_CZMM_PATH);
     v9x_text("Report", "Tool", "V9XCZMM");
     v9x_text("Report", "Build", V9X_BUILD_ID);
-    v9x_text("Report", "Access", "mmio-read-only, smu-index-restored");
+    {
+        const char *line = GetCommandLineA();
+        const char *at;
+
+        for (at = line; at != 0 && *at != '\0'; ++at) {
+            if (at[0] == '/' && (at[1] == 'q' || at[1] == 'Q') &&
+                (at[2] == 'u' || at[2] == 'U')) {
+                v9x_dioc_code = V9X_CZMM_CAPTURE_QUERY;
+                break;
+            }
+        }
+    }
+    v9x_text("Report", "Access",
+             v9x_dioc_code == V9X_CZMM_CAPTURE_QUERY
+                 ? "mmio-read-only, smu-index-restored, smu-messages-2-queries"
+                 : "mmio-read-only, smu-index-restored");
 
     config = v9x_find_carrizo();
     if (config == 0ul) {
@@ -799,6 +822,21 @@ void __stdcall V9xCarrizoMmioEntry(void)
     v9x_number("Report", "Accepted", v9x_result.accepted);
     v9x_publish_mmio();
     v9x_publish_smu();
+    if (v9x_dioc_code == V9X_CZMM_CAPTURE_QUERY) {
+        /* GetFeatureStatus answers in ARG (SclkDpmOn is 00200000h,
+         * smu8_smumgr.h); GetMaxSclkLevel the top level of the SMU's own
+         * table. RESP 1 OK, FFh failed, FEh unknown command. */
+        v9x_key("SmuQuery", "Flags", v9x_result.query[7]);
+        v9x_key("SmuQuery", "RespBefore", v9x_result.query[0]);
+        v9x_key("SmuQuery", "FeatureResp", v9x_result.query[1]);
+        v9x_key("SmuQuery", "FeatureArg", v9x_result.query[2]);
+        v9x_number("SmuQuery", "FeaturePolls", v9x_result.query[3]);
+        v9x_yes_no("SmuQuery", "SclkDpmOn",
+                   (v9x_result.query[2] & 0x00200000ul) != 0ul);
+        v9x_key("SmuQuery", "MaxSclkResp", v9x_result.query[4]);
+        v9x_key("SmuQuery", "MaxSclkArg", v9x_result.query[5]);
+        v9x_number("SmuQuery", "MaxSclkPolls", v9x_result.query[6]);
+    }
     v9x_decode_global();
     for (crtc = 0ul; crtc < V9X_CZ_CRTC_COUNT; ++crtc) {
         v9x_decode_crtc(crtc);
