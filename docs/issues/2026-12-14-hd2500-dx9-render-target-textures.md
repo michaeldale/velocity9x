@@ -74,3 +74,10 @@ after the fix. It is SafeDisc (`SECDRV.SYS`) and needs its disc mounted.
 A comment on issue 50 quotes a "fix" that pastes an obfuscated command
 into PowerShell to download and run a remote script. It is unrelated to
 anything here and must not be run.
+
+## 2026-12-14: merged untested
+
+Michael merged the fix (`a3625775`) to main without an Ivy Bridge run,
+M-KCC008 being offline. Still owed there: D3D8FMT showing A8R8G8B8
+render-target textures OK on the X888 desktop, Madagascar past its
+intro, and NFS Underground's menu.
