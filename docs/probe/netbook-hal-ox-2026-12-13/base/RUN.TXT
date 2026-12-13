@@ -1,0 +1,3 @@
+status=window elapsed
+seconds=361
+minutes=6

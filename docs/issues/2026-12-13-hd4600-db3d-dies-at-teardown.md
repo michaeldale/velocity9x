@@ -69,3 +69,12 @@ written their results, before its end marker", with a clean repeat. On
 Evidence: run-bench reports in the session's scratchpad, not kept: the
 hang screenshots show the machine's wireless network name and are not
 committed.
+
+## 2026-12-13, later: the netbook too
+
+The GMA 950 netbook (Atom N280), during the
+[netbook -ox record](../decisions/2026-12-13-netbook-hal-ox.md): DB3D8 at
+16 bpp on the `-ox` variant HAL died the same way, after
+`Test.Cube.Inside.None` wrote `Verified=yes`, at 63.7 s against 61.5 s for
+the baseline's clean run. DB3D completed on both HALs. So the death is
+not Haswell's alone; the title's "HD 4600" is where it was first seen.
