@@ -1,3 +1,4 @@
+#include <windows.h>
 #include "velocity9x/hw16.h"
 #include "velocity9x/intel_hsw.h"
 #include "velocity9x/engine_abi.h"
@@ -163,6 +164,52 @@ static const char *v9x_hsw_rps_status = "not-requested";
 static unsigned long v9x_hsw_rps_cap;
 static unsigned long v9x_hsw_rps_rpnswreq;
 static unsigned long v9x_hsw_rps_rpstat1;
+static unsigned long v9x_hsw_clock_mmio;
+
+/* Access each PCU register in one 32-bit transfer from this Win16 driver. */
+static unsigned long v9x_hsw_read_dword(unsigned short selector, unsigned short offset);
+#pragma aux v9x_hsw_read_dword = ".386" "push es" "mov es,cx" \
+    "mov eax,es:[bx]" "mov edx,eax" "shr edx,16" "pop es" \
+    parm [cx] [bx] value [dx ax] modify exact [ax dx]
+
+/* Mobile Haswell shares system DDR3. The GPU's MCHBAR mirror exposes the
+ * completed MC_BIOS_REQ and the trained ratio in MC_BIOS_DATA. coreboot's
+ * Haswell native_raminit/init_mpll.c uses request bit 4 for the 100 MHz
+ * reference and checks the low four data bits for lock. */
+void v9x_hsw_mobile_clocks(unsigned long *core_khz, unsigned long *memory_khz)
+{
+    unsigned long request, data, ratio, base;
+    unsigned short selector;
+
+    *core_khz = 0ul;
+    *memory_khz = 0ul;
+    if (!v9x_hsw_clock_mmio)
+        return;
+
+    if (v9x_hsw_rps_rpstat1 != 0xfffffffful)
+        *core_khz = v9x_intel_hsw_rps_actual_mhz(v9x_hsw_rps_rpstat1) * 1000ul;
+
+    /* Borrow a private selector over the already mapped register pair.
+     * Leave the display engine's selectors alone. */
+    base = v9x_hsw_clock_mmio + 0x145e00ul;
+    selector = AllocSelector(SELECTOROF((LPSTR)&v9x_hsw_clock_mmio));
+    if (!selector)
+        return;
+    SetSelectorBase(selector, base);
+    if (GetSelectorBase(selector) == base && GetSelectorLimit(selector) >= 7ul) {
+        request = v9x_hsw_read_dword(selector, 0u);
+        data = v9x_hsw_read_dword(selector, 4u);
+        ratio = data & 0xful;
+        if (!(request & ~0x1ful) && data != 0xfffffffful &&
+            (request & 0xful) == ratio) {
+            if ((request & 0x10ul) && ratio >= 7ul && ratio <= 12ul)
+                *memory_khz = ratio * 100000ul;
+            else if (!(request & 0x10ul) && ratio >= 3ul && ratio <= 10ul)
+                *memory_khz = (ratio * 400000ul + 1ul) / 3ul;
+        }
+    }
+    FreeSelector(selector);
+}
 
 static void v9x_hsw_request_render_clock(unsigned long chip)
 {
@@ -412,6 +459,8 @@ void v9x_hsw_engine_close(void)
 {
     unsigned short closed = V9xMiniHswEngineClose();
 
+    v9x_hsw_clock_mmio = 0ul;
+
     if (closed == 2u) {
         v9x_hsw_engine_status = "closed-render-busy";
         return;
@@ -456,6 +505,7 @@ static void v9x_hsw_fill_engine_for(unsigned long chip,
     *engine_type = V9X_DD_ENGINE_TYPE_NONE;
     *engine_caps = 0ul;
 
+    v9x_hsw_clock_mmio = 0ul;
     v9x_hsw_engine_status = "config-unread";
     if (V9xPciReadHswConfig(&bar0, &gmadr, &bdsm) == 0u) {
         return;
@@ -468,6 +518,8 @@ static void v9x_hsw_fill_engine_for(unsigned long chip,
     }
 
     v9x_hsw_engine_status = code == 0x10u ? "open-reused" : "open";
+    if (v9x_hw16_active_device()->device_id == 0x0416u)
+        v9x_hsw_clock_mmio = mmio;
     v9x_hsw_pat_cover_reserve(reserve);
     *control_linear_base = mmio;
     *mapped_aperture_bytes = 0x00200000ul;
@@ -629,7 +681,7 @@ const V9X_HW16_DEVICE v9x_hsw_hd4600_mobile_device = {
     0x8086u, 0x0416u,
     "Intel HD Graphics 4600 (Haswell mobile)",
     "8086", "0416",
-    "none",
+    "haswell-rps-ddr3",
     "vbe-lfb",
     "directdraw-fill-blt",
     "hardware-gen75",

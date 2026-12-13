@@ -26,6 +26,12 @@ the result. The ViRGE graphics engine shares MCLK, so the same detected value is
 published for core and memory with `shared-memory-clock`; it is not represented
 as an independently programmable core clock.
 
+On the mobile Haswell HD 4600 (`8086:0416`), `haswell-rps-ddr3` reports
+the granted render clock sampled at engine open and the shared DDR3 bus
+clock. For example, an 800 MHz memory clock corresponds to DDR3-1600.
+Each field can be unavailable independently. These are driver snapshots;
+the GPU frequency can change while the report is open.
+
 ## Intel Gen3 read-only fingerprint
 
 The strict `intel-gma` family additionally writes

@@ -32,6 +32,7 @@ extern const char *v9x_hsw_engine_status_text(void);
 extern void v9x_hsw_engine_close(void);
 extern unsigned long v9x_hsw_heap_end(void);
 extern void v9x_hsw_publish_layout(v9x_hw16_write_fn write);
+extern void v9x_hsw_mobile_clocks(unsigned long *core_khz, unsigned long *memory_khz);
 
 /*
  * Haswell shares this family and none of its Gen3 machinery. Every hook in
@@ -176,7 +177,23 @@ static void v9x_intel_publish_diagnostics(const V9X_HW16_DEVICE *device,
     write("VendorId", device->vendor_text);
     write("DeviceId", device->device_text);
     write("ClockDetector", device->clock_detector);
-    write("ClockStatus", "unavailable");
+    if (device == &v9x_hsw_hd4600_mobile_device) {
+        unsigned long core_khz, memory_khz;
+
+        v9x_hsw_mobile_clocks(&core_khz, &memory_khz);
+        write("ClockStatus", core_khz || memory_khz ? "valid" : "unavailable");
+        if (core_khz) {
+            v9x_intel_format_u32(number, core_khz);
+            write("CoreClockKHz", number);
+            write("CoreClockRelation", "independent");
+        }
+        if (memory_khz) {
+            v9x_intel_format_u32(number, memory_khz);
+            write("MemoryClockKHz", number);
+        }
+    } else {
+        write("ClockStatus", "unavailable");
+    }
     write("ModeSwitching", device->mode_switching);
     write("Acceleration", v9x_intel_word(device->acceleration, "none"));
     /*
