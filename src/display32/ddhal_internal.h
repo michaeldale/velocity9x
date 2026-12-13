@@ -364,6 +364,11 @@ void v9x_win16_leave(void);
  * In d3d_core.c; DriverInit calls it. */
 void v9x_d3d_render_new_session(void);
 
+/* Under DirectDraw's lock, after the game's pending batches have flushed.
+ * Only a live Direct3D target can opt an exclusive primary flip in. */
+DWORD v9x_d3d_logo_format(V9X_DD_SURFACE_LCL *target);
+int v9x_d3d_logo_draw(DWORD offset, DWORD format, DWORD elapsed);
+
 /* Drops the records of flip buffers an engine placed (d3d_place.c): the
  * mode change rebuilt the heap their blocks came from. DriverInit calls it. */
 void v9x_d3d_place_flip_forget(void);

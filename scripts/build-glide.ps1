@@ -34,7 +34,7 @@ $entries = Get-V9xGlideEntries -RepoRoot $repoRoot
 # DirectDraw device. The rest is the pure logic the host tests also compile; built here under
 # the DLL's options (no C runtime, warnings as errors) as well.
 $objects = @()
-foreach ($name in @('glide_dll', 'glide_core', 'glide_surface', 'glide_splash', 'glide_vertex', 'glide_texmem', 'glide_texfmt', 'glide_state')) {
+foreach ($name in @('glide_dll', 'glide_core', 'glide_surface', 'glide_vertex', 'glide_texmem', 'glide_texfmt', 'glide_state')) {
     $source = Join-Path $repoRoot "src\glide\$name.c"
     $object = Join-Path $output "$name.obj"
     & $compiler '-bt=nt' '-bd' '-zq' '-wx' '-we' '-zl' '-s' '-ox' `
@@ -43,14 +43,14 @@ foreach ($name in @('glide_dll', 'glide_core', 'glide_surface', 'glide_splash', 
     if ($LASTEXITCODE -ne 0) { throw "Compilation failed: $source" }
     $objects += $object
 }
-# The log's roll-over rule, shared with the other appended logs and
-# host-tested in tests\host\test_diag_log.c.
-$source = Join-Path $repoRoot 'src\common\diag_log.c'
-$object = Join-Path $output 'diag_log.obj'
-& $compiler '-bt=nt' '-bd' '-zq' '-wx' '-we' '-zl' '-s' '-ox' `
-    "-i=$(Join-Path $repoRoot 'include')" "-fo=$object" $source
-if ($LASTEXITCODE -ne 0) { throw "Compilation failed: $source" }
-$objects += $object
+foreach ($name in @('diag_log', 'startup_logo')) {
+    $source = Join-Path $repoRoot "src\common\$name.c"
+    $object = Join-Path $output "$name.obj"
+    & $compiler '-bt=nt' '-bd' '-zq' '-wx' '-we' '-zl' '-s' '-ox' `
+        "-i=$(Join-Path $repoRoot 'include')" "-fo=$object" $source
+    if ($LASTEXITCODE -ne 0) { throw "Compilation failed: $source" }
+    $objects += $object
+}
 
 $dll = Join-Path $output 'glide2x.dll'
 $mapFile = Join-Path $output 'glide2x.map'

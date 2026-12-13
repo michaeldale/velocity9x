@@ -31,6 +31,7 @@
 #include "r3d/r3d_records.h"
 #include "r3d/r3d_validate.h"
 #include "velocity9x/r3d_abi.h"
+#include "velocity9x/startup_logo.h"
 #include "velocity9x/blt_mask.h"
 #include "velocity9x/texfmt.h"
 /* V9X_PCI_DEVICE_TURKS_675D, for the Evergreen renderer name. */
@@ -159,6 +160,42 @@ static const BYTE v9x_guid_get_driver_info2[16] = {
 static V9X_D3D_PARSE_UNKNOWN_FN v9x_d3d_parse_unknown;
 
 static V9X_D3D_CONTEXT v9x_d3d_contexts[V9X_D3D_CONTEXT_COUNT];
+/* The HAL's data section is shared. An opt-in belongs to a particular
+ * context slot, not to the last process that happened to open DirectDraw. */
+static int v9x_d3d_logo_enabled[V9X_D3D_CONTEXT_COUNT];
+static int v9x_d3d_logo_any;
+
+static int v9x_d3d_logo_requested(void)
+{
+    char setting[4];
+
+    return GetPrivateProfileStringA("Velocity9x", "StartupLogo", "",
+               setting, sizeof(setting), "SYSTEM.INI") == 1ul &&
+           setting[0] == '1' && GetModuleHandleA("V9XD32.EXE") == 0 &&
+           GetModuleHandleA("V9XDDP.EXE") == 0 &&
+           GetModuleHandleA("DXDIAG.EXE") == 0;
+}
+
+DWORD v9x_d3d_logo_format(V9X_DD_SURFACE_LCL *target)
+{
+    DWORD i;
+
+    if (!v9x_d3d_logo_any || target == 0 || target->lpGbl == 0 ||
+        (target->ddsCaps & (V9X_DDSCAPS_BACKBUFFER | V9X_DDSCAPS_FLIP)) == 0ul ||
+        (target->ddsCaps & V9X_DDSCAPS_SYSTEMMEMORY) != 0ul) {
+        return 0ul;
+    }
+    for (i = 0ul; i < V9X_D3D_CONTEXT_COUNT; ++i) {
+        const V9X_D3D_CONTEXT *c = &v9x_d3d_contexts[i];
+
+        if (v9x_d3d_logo_enabled[i] && c->active && c->target == target &&
+            c->pid == GetCurrentProcessId() && c->width == v9x_hal->fb.width &&
+            c->height == v9x_hal->fb.height && c->pitch == v9x_hal->fb.pitch) {
+            return c->target_format;
+        }
+    }
+    return 0ul;
+}
 
 /*
  * A DDI 9 context's pixel shader 2.0 state (step 4b of docs\plans\
@@ -3254,6 +3291,10 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
             context->stage2_alpha_arg1 = V9X_D3DTA_TEXTURE;
             context->stage2_alpha_arg2 = V9X_D3DTA_CURRENT;
             context->active = 1ul;
+            v9x_d3d_logo_enabled[index] = v9x_d3d_logo_requested();
+            if (v9x_d3d_logo_enabled[index]) {
+                v9x_d3d_logo_any = 1;
+            }
             data->dwhContext = (DWORD)context;
             data->ddrval = V9X_DD_OK;
             ++v9x_hal->d3d_diagnostics.context_creates;
@@ -12591,7 +12632,7 @@ static DWORD v9x_r3d_draw_two_units(const V9X_D3D_ENGINE_OPS *ops,
     return V9X_R3D_RESULT_OK;
 }
 
-static DWORD v9x_r3d_draw_body(const V9X_R3D_ABI_DRAW *request,
+static DWORD V9X_R3D_CALL v9x_r3d_draw_body(const V9X_R3D_ABI_DRAW *request,
                                V9X_R3D_ABI_OUTCOME *outcome)
 {
     const V9X_D3D_ENGINE_OPS *ops = v9x_r3d_engine();
@@ -12701,6 +12742,27 @@ static DWORD v9x_r3d_draw_body(const V9X_R3D_ABI_DRAW *request,
      * but itself; either way the target's contents are no longer known. */
     outcome->submitted = sink.submitted;
     return V9X_R3D_RESULT_INDETERMINATE;
+}
+
+/* V9xHalFlip already owns the mutex and has saved the caller's FPU.
+ * Use the render interface's scratch context directly. Never re-enter
+ * DDRAW or touch the game's scene, depth surface or state. */
+int v9x_d3d_logo_draw(DWORD offset, DWORD format, DWORD elapsed)
+{
+    static V9X_STARTUP_LOGO scene;
+    V9X_R3D_ABI_DRAW draw;
+    DWORD width = v9x_hal->fb.width;
+    DWORD height = v9x_hal->fb.height;
+
+    v9x_r3d_zero(&draw, sizeof(draw));
+    draw.generation = v9x_r3d_generation;
+    draw.raw_target.address = (void *)(v9x_hal->fb.linear_base + offset);
+    draw.raw_target.pitch = v9x_hal->fb.pitch;
+    draw.raw_target.width = width;
+    draw.raw_target.height = height;
+    draw.raw_target.format = format;
+    v9x_startup_logo_frame(&scene, width, height, elapsed);
+    return v9x_startup_logo_draw(&scene, &draw, v9x_r3d_draw_body, width, height);
 }
 
 /* ABI 11: the stages the shader draw takes on this engine, 0 where it has

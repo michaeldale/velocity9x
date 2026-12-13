@@ -2932,6 +2932,9 @@ static v9x_u32 v9x_gl_draw_into(V9X_GL_CONTEXT *context,
     if (result == V9X_R3D_RESULT_UNSUPPORTED && two_units && split) {
         return v9x_gl_draw_split(context, pending, which, outcome);
     }
+    if (result == V9X_R3D_RESULT_OK && which == V9X_GL_DRAW_BACK) {
+        v9x_gl_drawable_note_draw(drawable);
+    }
     if (result == V9X_R3D_RESULT_OK && which == V9X_GL_DRAW_FRONT) {
         v9x_gl_drawable_show_front(drawable);
     }
@@ -3317,6 +3320,9 @@ static int v9x_gl_draw_shader_batch(V9X_GL_CONTEXT *context,
         outcome.submitted = 0ul;
         result = iface->draw_shader(sd, &outcome);
         ++v9x_gl_count_draws;
+        if (result == V9X_R3D_RESULT_OK && which == V9X_GL_DRAW_BACK) {
+            v9x_gl_drawable_note_draw(drawable);
+        }
         /* Refused before anything was drawn: the ordinary way instead. A
          * refusal on the second buffer after the first was drawn cannot
          * be undone there; it is noted with the draws that failed. */
@@ -3612,6 +3618,9 @@ static v9x_u32 v9x_gl_draw_tnl_into(V9X_GL_CONTEXT *context,
         ? hold->normals : 0;
     result = iface->draw_tnl(&tnl, outcome);
     ++v9x_gl_count_draws;
+    if (result == V9X_R3D_RESULT_OK && which == V9X_GL_DRAW_BACK) {
+        v9x_gl_drawable_note_draw(drawable);
+    }
     if (result == V9X_R3D_RESULT_STALE) {
         return V9X_R3D_RESULT_UNSUPPORTED;
     }

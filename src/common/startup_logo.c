@@ -1,11 +1,11 @@
 /*
  * Velocity9x's leading 9, in the coordinates of logo/velocity9x-logo-concept.png.
- * The wrapper rotates and lights the mesh. The render interface rasterizes
+ * The CPU rotates and lights the mesh. The render interface rasterizes
  * the projected triangles with the same RGB path as untextured Glide draws.
  * Back-to-front order also works when grSstWinOpen asked for no aux buffer.
  */
-#include "glide_splash.h"
-#include "glide_vertex.h"
+#include "velocity9x/startup_logo.h"
+#include "velocity9x/color_channel.h"
 
 typedef struct splash_point {
     int x, y;
@@ -30,6 +30,9 @@ static const v9x_u8 face[][3] = {
 };
 
 #define RIM_COUNT (sizeof(rim) / sizeof(rim[0]))
+typedef char v9x_logo_rim_check[
+    sizeof(((V9X_STARTUP_LOGO *)0)->rings[0]) ==
+        RIM_COUNT * sizeof(V9X_R3D_ABI_VERTEX) ? 1 : -1];
 typedef struct splash_pose {
     float x, y, scale;
     float sine, cosine;
@@ -49,7 +52,8 @@ static float ramp(float t)
 
 static v9x_u32 rgb(float r, float g, float b, float fade)
 {
-    return v9x_glide_argb_from_floats(255.0f, r * fade, g * fade, b * fade);
+    return 0xFF000000ul | (v9x_channel_byte(r * fade) << 16) |
+           (v9x_channel_byte(g * fade) << 8) | v9x_channel_byte(b * fade);
 }
 
 static void vertex(V9X_R3D_ABI_VERTEX *v, float x, float y, float z,
@@ -65,12 +69,12 @@ static void vertex(V9X_R3D_ABI_VERTEX *v, float x, float y, float z,
     v->tv = 0.0f;
 }
 
-static void triangle(V9X_GLIDE_SPLASH *frame, const V9X_R3D_ABI_VERTEX *a,
+static void triangle(V9X_STARTUP_LOGO *frame, const V9X_R3D_ABI_VERTEX *a,
                      const V9X_R3D_ABI_VERTEX *b, const V9X_R3D_ABI_VERTEX *c)
 {
     V9X_R3D_ABI_VERTEX *out;
 
-    if (frame->triangles >= V9X_GLIDE_SPLASH_MAX) {
+    if (frame->triangles >= V9X_STARTUP_LOGO_MAX) {
         return;
     }
     out = frame->vertices + 3u * frame->triangles++;
@@ -79,7 +83,7 @@ static void triangle(V9X_GLIDE_SPLASH *frame, const V9X_R3D_ABI_VERTEX *a,
     out[2] = *c;
 }
 
-static void quad(V9X_GLIDE_SPLASH *frame, const V9X_R3D_ABI_VERTEX *a,
+static void quad(V9X_STARTUP_LOGO *frame, const V9X_R3D_ABI_VERTEX *a,
                  const V9X_R3D_ABI_VERTEX *b, const V9X_R3D_ABI_VERTEX *c,
                  const V9X_R3D_ABI_VERTEX *d)
 {
@@ -97,11 +101,11 @@ static void project(const SPLASH_POSE *p, V9X_R3D_ABI_VERTEX *v,
            p->y + p->scale * (y - 454.0f), 0.5f - depth / 512.0f, color);
 }
 
-static void model(V9X_GLIDE_SPLASH *frame, const SPLASH_POSE *p)
+static void model(V9X_STARTUP_LOGO *frame, const SPLASH_POSE *p)
 {
-    V9X_R3D_ABI_VERTEX cap[RIM_COUNT];
-    V9X_R3D_ABI_VERTEX edge[RIM_COUNT];
-    V9X_R3D_ABI_VERTEX back[RIM_COUNT];
+    V9X_R3D_ABI_VERTEX *cap = frame->rings[0];
+    V9X_R3D_ABI_VERTEX *edge = frame->rings[1];
+    V9X_R3D_ABI_VERTEX *back = frame->rings[2];
     unsigned int i, j;
 
     for (i = 0u; i < RIM_COUNT; ++i) {
@@ -157,7 +161,7 @@ static void model(V9X_GLIDE_SPLASH *frame, const SPLASH_POSE *p)
 
 /* Speed lines grow out behind the turning 9. Their coordinates stay in
  * the plane of the screen, independent of the angle of the solid. */
-static void trails(V9X_GLIDE_SPLASH *frame, const SPLASH_POSE *p, float ms)
+static void trails(V9X_STARTUP_LOGO *frame, const SPLASH_POSE *p, float ms)
 {
     static const int fins[][9] = {
         {302,345,368,345,363,355,178,204,225},
@@ -204,7 +208,7 @@ static void trails(V9X_GLIDE_SPLASH *frame, const SPLASH_POSE *p, float ms)
     }
 }
 
-static void glint(V9X_GLIDE_SPLASH *frame, const SPLASH_POSE *p, float ms)
+static void glint(V9X_STARTUP_LOGO *frame, const SPLASH_POSE *p, float ms)
 {
     V9X_R3D_ABI_VERTEX a, b, c, d;
     float t = (ms - 1290.0f) / 104.0f;
@@ -230,7 +234,7 @@ static void glint(V9X_GLIDE_SPLASH *frame, const SPLASH_POSE *p, float ms)
     }
 }
 
-void v9x_glide_splash_frame(V9X_GLIDE_SPLASH *frame, v9x_u32 width,
+void v9x_startup_logo_frame(V9X_STARTUP_LOGO *frame, v9x_u32 width,
                             v9x_u32 height, v9x_u32 elapsed_ms)
 {
     SPLASH_POSE pose;
@@ -246,7 +250,7 @@ void v9x_glide_splash_frame(V9X_GLIDE_SPLASH *frame, v9x_u32 width,
     vertex(&c, w, h, 1, 0xFF000000ul);
     vertex(&d, 0, h, 1, 0xFF000000ul);
     quad(frame, &a, &b, &c, &d);
-    if (elapsed_ms == 0ul || elapsed_ms >= V9X_GLIDE_SPLASH_MS) {
+    if (elapsed_ms == 0ul || elapsed_ms >= V9X_STARTUP_LOGO_MS) {
         return;
     }
     /* Interpolate tan(yaw / 2). The half-angle identity keeps the
@@ -262,9 +266,36 @@ void v9x_glide_splash_frame(V9X_GLIDE_SPLASH *frame, v9x_u32 width,
     pose.x = w * 0.5f + pose.scale * (-22.0f + 116.0f *
              ramp((ms - 450.0f) / 460.0f) - 180.0f * (1.0f - ramp(ms / 480.0f)));
     pose.y = h * 0.5f + pose.scale * (5.0f + 60.0f * (1.0f - turn));
-    pose.fade = ramp(ms / 115.0f) * ramp(((float)V9X_GLIDE_SPLASH_MS - ms) / 240.0f);
+    pose.fade = ramp(ms / 115.0f) * ramp(((float)V9X_STARTUP_LOGO_MS - ms) / 240.0f);
     pose.sweep = -260.0f + 0.76f * (ms - 830.0f);
     trails(frame, &pose, ms);
     model(frame, &pose);
     glint(frame, &pose, ms);
+}
+
+int v9x_startup_logo_draw(const V9X_STARTUP_LOGO *frame,
+                          V9X_R3D_ABI_DRAW *draw, V9X_R3D_DRAW_FN submit,
+                          v9x_u32 width, v9x_u32 height)
+{
+    V9X_R3D_ABI_OUTCOME outcome;
+    v9x_u32 first = 0ul;
+
+    draw->struct_bytes = sizeof(*draw);
+    draw->state.src_blend = 2ul; /* D3DBLEND_ONE */
+    draw->state.dst_blend = 1ul; /* D3DBLEND_ZERO */
+    draw->state.write_mask = V9X_R3D_ABI_WRITE_RGB;
+    draw->state.scissor_right = width;
+    draw->state.scissor_bottom = height;
+    while (first < frame->triangles) {
+        draw->vertices = frame->vertices + first * 3ul;
+        draw->triangle_count = frame->triangles - first;
+        if (draw->triangle_count > V9X_R3D_ABI_BATCH_MAX) {
+            draw->triangle_count = V9X_R3D_ABI_BATCH_MAX;
+        }
+        if (submit(draw, &outcome) != V9X_R3D_RESULT_OK) {
+            return 0;
+        }
+        first += draw->triangle_count;
+    }
+    return 1;
 }

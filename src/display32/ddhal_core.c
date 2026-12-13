@@ -28,6 +28,7 @@
 #include "velocity9x/build.h"
 #include "velocity9x/diag_identity.h"
 #include "velocity9x/frame_grab.h"
+#include "velocity9x/startup_logo.h"
 
 static const char v9x_hal_build_id[] = "V9XHAL build=" V9X_BUILD_ID;
 
@@ -1390,9 +1391,142 @@ static void v9x_frame_grab_flip(DWORD offset)
     d->frame_grab_status = status;
 }
 
+/* DirectDraw owns the Win16 mutex here. Draw at most one pose per
+ * application flip, never a playback loop. Two temporary scanout pages
+ * keep both the game's pixels and the page being scanned out untouched.
+ * The DD heap belongs to the current mode and DirectDraw object. */
+static struct {
+    DWORD pid;
+    DWORD dd;
+    DWORD block;
+    DWORD page[2];
+    DWORD start;
+    unsigned int next;
+    int ready;
+    int finished;
+    int scanning;
+} v9x_logo;
+
+static void v9x_logo_forget(void)
+{
+    v9x_logo.dd = 0ul;
+    v9x_logo.block = 0ul;
+    v9x_logo.scanning = 0;
+    v9x_logo.ready = 0;
+    v9x_logo.next = 0u;
+    v9x_logo.finished = 1;
+}
+
+/* Only after a subsequent game flip has latched or GDI has reclaimed
+ * the display. Never return another process's heap block. */
+static void v9x_logo_release(DWORD dd)
+{
+    if (v9x_logo.block != 0ul && v9x_logo.dd == dd &&
+        v9x_logo.pid == GetCurrentProcessId() &&
+        v9x_render_drain(1) == V9X_RENDER_DRAIN_DONE) {
+        v9x_d3d_place_raw_free(dd, v9x_logo.block);
+        v9x_logo_forget();
+    }
+}
+
+/* A base write back to GDI may latch only at the next retrace. The old
+ * page cannot be returned to the heap until the display has let go. */
+static void v9x_logo_return_to_gdi(DWORD dd)
+{
+    if (v9x_logo.block == 0ul) {
+        return;
+    }
+    v9x_logo.finished = 1;
+    v9x_flip_arm(0);
+    if (v9x_flip_wait_done() != V9X_FLIP_WAIT_TIMEOUT && !v9x_flip_untracked) {
+        v9x_logo.scanning = 0;
+        v9x_logo_release(dd);
+    }
+}
+
+/* The second page is aligned separately for display-start registers.
+ * Keep the heap request rectangular even for pitches that do not divide
+ * 4096. Validate all arithmetic before asking DirectDraw for space. */
+#define V9X_LOGO_ALIGN 4096ul
+static int v9x_logo_allocate(DWORD dd)
+{
+    DWORD pitch = v9x_hal->fb.pitch;
+    DWORD height = v9x_hal->fb.height;
+    DWORD stride, rows;
+
+    if (pitch == 0ul || pitch > 0xfffful || height == 0ul ||
+        height > 0xfffful || height > (0x7ffffffful - 0x40000ul) / pitch) {
+        return 0;
+    }
+    stride = (height * pitch + V9X_LOGO_ALIGN - 1ul) & ~(V9X_LOGO_ALIGN - 1ul);
+    rows = height + (stride + pitch - 1ul) / pitch;
+    if (rows > v9x_hal->fb.vram_bytes / pitch ||
+        !v9x_d3d_place_raw(dd, pitch, rows, V9X_LOGO_ALIGN,
+                           &v9x_logo.block, &v9x_logo.page[0])) {
+        return 0;
+    }
+    v9x_logo.page[1] = v9x_logo.page[0] + stride;
+    v9x_logo.dd = dd;
+    v9x_logo.start = GetTickCount();
+    return 1;
+}
+
+/* Called after the previous flip has completed and before testing for a
+ * narrow blanking window. On WASSTILLDRAWING, reuse the prepared page. */
+static int v9x_logo_prepare(V9X_DDHAL_FLIPDATA *data, DWORD *offset)
+{
+    DWORD format, pid, elapsed;
+
+    if (v9x_flip_untracked) {
+        return 0;
+    }
+    if (v9x_logo.finished && v9x_logo.block != 0ul && !v9x_logo.scanning) {
+        v9x_logo_release(data->lpDD);
+    }
+    if (!v9x_present_exclusive || v9x_present_gdi_flipped ||
+        (data->dwFlags & V9X_DDFLIP_DONOTWAIT) != 0ul) {
+        return 0;
+    }
+    format = v9x_d3d_logo_format(data->lpSurfTarg);
+    if (format == 0ul) {
+        return 0;
+    }
+    pid = GetCurrentProcessId();
+    if (v9x_logo.block == 0ul) {
+        if (pid == v9x_logo.pid || !v9x_scanout_vblank_available()) {
+            return 0;
+        }
+        v9x_logo.pid = pid;
+        if (!v9x_logo_allocate(data->lpDD)) {
+            return 0;
+        }
+        v9x_logo.finished = 0;
+    }
+    if (v9x_logo.finished || v9x_logo.dd != data->lpDD || v9x_logo.pid != pid) {
+        return 0;
+    }
+    elapsed = GetTickCount() - v9x_logo.start;
+    if (elapsed >= V9X_STARTUP_LOGO_MS) {
+        v9x_logo.finished = 1;
+        return 0;
+    }
+    if (!v9x_logo.ready) {
+        if (!v9x_d3d_logo_draw(v9x_logo.page[v9x_logo.next], format, elapsed) ||
+            v9x_render_drain(1) != V9X_RENDER_DRAIN_DONE) {
+            v9x_logo.finished = 1;
+            return 0;
+        }
+        v9x_logo.ready = 1;
+    }
+    *offset = v9x_logo.page[v9x_logo.next];
+    return 1;
+}
+
 static DWORD v9x_flip_body(V9X_DDHAL_FLIPDATA *data)
 {
     DWORD offset = v9x_surface_offset(data->lpSurfTarg);
+    DWORD game_offset = offset;
+    int logo;
     v9x_u16 application_novsync =
         (data->dwFlags & V9X_DDFLIP_NOVSYNC) != 0ul ? V9X_TRUE : V9X_FALSE;
     v9x_u16 novsync;
@@ -1462,6 +1596,7 @@ static DWORD v9x_flip_body(V9X_DDHAL_FLIPDATA *data)
             ++v9x_hal->d3d_diagnostics.flip_declined;
             return V9X_DDHAL_DRIVER_NOTHANDLED;
         }
+        logo = v9x_logo_prepare(data, &offset);
         /*
          * Hardware that applies the base at once must be written in the
          * blank, or the beam finishes this frame from the new buffer - the
@@ -1504,18 +1639,34 @@ static DWORD v9x_flip_body(V9X_DDHAL_FLIPDATA *data)
          * GDI's cursor goes into it first, while it is still off screen;
          * an engine that queues its flips may still be drawing it, so not
          * there. */
-        if (!queued) {
+        if (logo) {
+            v9x_flip_cursor_put_back();
+        } else if (!queued) {
             v9x_flip_cursor_into(offset);
         }
         v9x_wc_drain();
         /* The DirectDraw object a scanout may take a block from for an
          * unsynced flip (Haswell's copy target, hsw_scanout.c). */
         v9x_scanout_note_dd(data->lpDD);
-        if (!(novsync != V9X_FALSE ? v9x_set_display_start_now(offset)
-                                   : v9x_set_display_start(offset))) {
+        if (logo && !(novsync != V9X_FALSE ? v9x_set_display_start_now(offset)
+                                           : v9x_set_display_start(offset))) {
+            /* A card can address the game's low pages but refuse the
+             * temporary one. Fall through to the game's normal flip. */
+            v9x_logo.finished = 1;
+            logo = 0;
+            offset = game_offset;
+        }
+        if (!logo && !(novsync != V9X_FALSE ? v9x_set_display_start_now(offset)
+                                            : v9x_set_display_start(offset))) {
             data->ddRVal = V9X_DD_OK;
             ++v9x_hal->d3d_diagnostics.flip_declined;
             return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
+        if (logo) {
+            v9x_logo.next ^= 1u;
+            v9x_logo.ready = 0;
+        } else if (v9x_logo.block != 0ul) {
+            v9x_logo.finished = 1;
         }
         /* Accepted: the sequence advances here, so every draw recorded
          * after this carries the number of the flip it follows. */
@@ -1525,7 +1676,9 @@ static DWORD v9x_flip_body(V9X_DDHAL_FLIPDATA *data)
          * THIS flip, which only now exists. */
         v9x_scanout_note_flip_sequence(v9x_present_seq);
         v9x_frame_grab_flip(offset);
-        v9x_present_retiring = v9x_surface_offset(data->lpSurfCurr);
+        v9x_present_retiring = v9x_logo.scanning ? v9x_present_offset :
+                               v9x_surface_offset(data->lpSurfCurr);
+        v9x_logo.scanning = logo;
         v9x_present_offset = offset;
         /* The application's own buffer is on screen again, not GDI's. */
         v9x_present_gdi_flipped = 0;
@@ -1912,8 +2065,8 @@ DWORD __stdcall V9xHalFlipToGDISurface(V9X_DDHAL_FLIPTOGDIDATA *data)
         /* Returning to GDI means scanning out from offset 0, which is where a
          * family that cannot program the display start is already sitting.
          * Skipping the write is correct rather than merely safe. */
-        if (v9x_can_set_display_start()) {
-            v9x_set_display_start(0ul);
+        if (v9x_can_set_display_start() && v9x_set_display_start(0ul)) {
+            v9x_logo_return_to_gdi(data->lpDD);
         }
         /* The page leaving the screen loses the cursor drawn into it: a
          * program that shows GDI's menu over its own pages (FS98's Alt)
@@ -1952,8 +2105,8 @@ DWORD __stdcall V9xHalSetExclusiveMode(
         }
         /* Leaving exclusive mode restores the GDI scanout at offset 0; same
          * reasoning as V9xHalFlipToGDISurface above. */
-        if (v9x_can_set_display_start()) {
-            v9x_set_display_start(0ul);
+        if (v9x_can_set_display_start() && v9x_set_display_start(0ul)) {
+            v9x_logo_return_to_gdi(data->lpDD);
         }
     }
     /* Entering, GDI gives up the screen; leaving, it has it back. Only
@@ -3286,6 +3439,7 @@ DWORD __stdcall DriverInit(DWORD context)
     /* And the flip buffers the engine placed: the mode change rebuilt the
      * heap their blocks came from (d3d_place.c). */
     v9x_d3d_place_flip_forget();
+    v9x_logo_forget();
     /* And the scanout readings, whose PIPESTAT boundary is per session: a
      * baseline taken once per DLL lifetime would let the next run's mode
      * change contaminate the underrun measurement. */

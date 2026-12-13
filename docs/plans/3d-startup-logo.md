@@ -1,6 +1,6 @@
 # Velocity9x 3D startup logo
 
-2026-12-13. Built for Glide 2 and 3. The scene passed host checks.
+2026-12-13. Built for Glide 2 and 3, Direct3D and OpenGL. Host checks passed.
 Playback still needs a Windows 98 run. The watermark is planned.
 
 [Host preview from the C triangle list](../../logo/splash/glide-3d.mp4) ·
@@ -10,8 +10,9 @@ Playback still needs a Windows 98 run. The watermark is planned.
 
 ## First release
 
-The silent full-screen splash is off by default. When enabled it plays
-as the game opens Glide in exclusive mode. A black field fills the screen
+The silent full-screen splash is off by default. Enable **3D startup logo**
+in **Display Properties → Velocity9x Advanced**, click Apply and launch
+a full-screen game. A black field fills the screen
 at the game's resolution and the mark keeps its proportions on wide displays.
 
 The [concept's leading 9](../../logo/velocity9x-logo-concept.png) turns
@@ -36,44 +37,51 @@ leading 9. The earlier [offline study](../../logo/splash/render.mjs)
 measured 708,378 bytes for 60 indexed frames plus palette and offsets.
 No image, animation file or codec is shipped for the 3D splash.
 
-- **Setting.** In Display Properties, tick **Glide startup logo** on
-  **Velocity9x Advanced**, then Apply. The [property sheet](../../tools/diag/settings_propsheet.c)
-  writes `StartupLogo=1` to `[Velocity9x]` in `SYSTEM.INI`. Unticking removes
-  the key. Missing and invalid values leave the feature off. The next Glide
-  game picks it up without rebooting. A package without the wrappers omits
-  the control.
-- **Trigger.** Both wrappers reach [v9x_glide_device_open](../../src/glide/glide_surface.c)
-  after choosing a resolution. The splash runs after exclusive mode, colour
-  buffers, render interface and 555/565 checks succeed. The window must
-  have foreground focus. Skip the Glide diagnostic and leave the public
-  `grSplash` export alone. One attempt per loaded wrapper prevents a repeat
-  on mode changes. A DLL reload or a game using both DLLs can play it again.
-- **Scene.** [glide_splash.c](../../src/glide/glide_splash.c) rotates the
-  extruded 9 around its vertical axis. The CPU projects the vertices and
-  computes colours. The same render interface as Glide games draws the
-  untextured, Gouraud-shaded triangles. Geometry draws in order, starting
-  with a black quad, so the scene needs no depth surface. One temporary
-  vertex list of about 12 KiB splits into batches of at most 64 triangles.
-  The elapsed clock drives the turn, trails, glint and fade at up to 60 fps.
-  A slow frame advances to the current pose.
-- **Exit.** Escape skips playback. On a normal finish or skip, present
-  black through the entire flip chain, including the extra buffer. Stop
-  on focus loss, draw refusal, lost surfaces or a busy flip past the wait
-  limit. These early exits can leave a buffer uncleared. Keep the game's
-  Glide state, swap count and capture path separate. The Glide log records
-  the number of animation frames, elapsed time and presentation status.
+The [property sheet](../../tools/diag/settings_propsheet.c) writes
+`StartupLogo=1` to `[Velocity9x]` in `SYSTEM.INI`. Clearing the checkbox
+removes the key. Missing and invalid values leave the feature off. Existing
+Glide opt-ins also enable Direct3D and OpenGL. The setting works without a
+reboot and appears even on packages that leave vendor Glide in place.
 
-## Wider coverage and watermark
+The [shared scene](../../src/common/startup_logo.c) rotates the extruded
+9 around its vertical axis. The CPU projects the vertices and computes
+colours. The driver draws untextured, Gouraud-shaded triangles in order,
+starting with a black quad. The scene needs about 14 KiB of vertex and
+projection storage and no depth surface. Each batch contains at most
+64 triangles. Elapsed time determines the pose so slow frames skip ahead.
 
-Next evaluate [OpenGL presentation](../../src/opengl/gl_surface.c). The ICD
-uses a clipped blit with normal cooperative level. Require a visible,
-foreground, screen-filling game drawable and preserve the first game frame.
-Skip windowed tools and video. Direct3D needs evidence of an active 3D
-target associated with the exclusive primary chain. A generic
-[DirectDraw flip](../../src/display32/ddhal_core.c) also serves 2D games and
-menus. Avoid delaying that callback. For [3DCIF](../../src/cif/cif_dll.c)
-the application owns the flip. Defer playback where no safe presentation
-point exists.
+## When the logo plays
+
+- **Glide 2 and 3** each try once per loaded wrapper after
+  [opening an exclusive device](../../src/glide/glide_surface.c) with
+  foreground focus and 555 or 565 buffers. Escape skips the animation.
+  On completion or skip, the wrapper clears the flip chain to black.
+  The public `grSplash` export is unchanged.
+- **OpenGL** waits for the first [SwapBuffers](../../src/opengl/gl_surface.c)
+  after a successful back-buffer draw in a visible foreground window that
+  fills the screen. This includes borderless windows. Clear-only frames
+  and smaller windows leave playback pending. A private video surface
+  feeds the window's clipper at up to 60 fps. Escape, loss of focus or
+  rendering failure ends playback early. The normal swap then presents the
+  game's original frame. The ICD tries once per device open.
+- **Direct3D** requires a [live context](../../src/display32/d3d/d3d_core.c)
+  belonging to the caller and targeting the exclusive full-screen back
+  buffer. On a [primary flip](../../src/display32/ddhal_core.c), the HAL
+  displays one pose from a pair of temporary video pages. It leaves the
+  game's buffers intact and avoids a playback loop under the Win16 mutex.
+  The game continues underneath. If flips pause, the last pose stays on
+  screen until another flip or return to GDI. The first flip at or after
+  two seconds shows the current game frame. There is no Escape handler in
+  the HAL. It remembers the last process ID to avoid replay on mode changes.
+  Windowed, blit-only, nonblocking and ordinary 2D DirectDraw presentations
+  bypass the splash. Missing scanout support or insufficient video memory
+  also skips playback.
+
+Each API tracks its own attempt. A game that switches APIs could show the
+scene again. [3DCIF](../../src/cif/cif_dll.c) leaves presentation to the
+application and has no startup hook.
+
+## Planned watermark
 
 Give the watermark its own checkbox, off by default, so either feature can
 be used alone or both together. Prototype it on a presentation copy with a
@@ -86,15 +94,21 @@ destination. Keep all watermark work out of the disabled path.
 
 ## Checks before shipping
 
-- [Host tests](../../tests/host/test_glide_splash.c) sample every millisecond
+- [Host tests](../../tests/host/test_startup_logo.c) sample every millisecond
   at 320 × 200, 640 × 480, 1280 × 1024 and 1920 × 1080. They check bounds,
-  depth, rotation, colours, the black endpoints and a multi-batch frame.
+  depth, rotation, colours, the black endpoints and multi-batch submission,
+  surface and raw targets, and early exit when a batch fails.
   The preview uses a host rasterizer. Actual driver timing and appearance
   still need a Windows 98 run.
 - In Windows 98, try Need for Speed II SE (Glide 2) and Diablo II (Glide 3).
   Compare off/on opens, a second open in the same process, a new launch,
   Escape, Alt-Tab, failed open and missing or invalid settings. Test 555 and 565,
   low resolutions, 640 × 480 and a wide mode where supported.
+- For OpenGL, test windowed-to-full-screen transitions, clear-only swaps,
+  Escape, Alt-Tab and first-frame preservation. For Direct3D, test double
+  and triple buffering, a paused menu, insufficient video memory, repeated
+  flips, mode changes and exit to GDI during playback. Verify temporary
+  pages are released only after scanout moves off them.
 - Record time to first game frame, dropped frames, peak scratch memory and
   the first few game frames for stale pixels or flicker. Verify a 2D game
   and an unmodified vendor Glide install show nothing. Check watermark

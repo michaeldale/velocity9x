@@ -2257,6 +2257,8 @@ $propsheetText = Get-Content -Raw -LiteralPath (
     Join-Path $repoRoot 'tools\diag\settings_propsheet.c')
 $pageKeys = @(
     @{ Key = '"StartupLogo"';            Reader = 'src\glide\glide_surface.c' },
+    @{ Key = '"StartupLogo"';            Reader = 'src\opengl\gl_surface.c' },
+    @{ Key = '"StartupLogo"';            Reader = 'src\display32\d3d\d3d_core.c' },
     @{ Key = '"GdiAccel"';               Reader = 'src\display16\gdi_accel.c' },
     @{ Key = '"D3DSoftSysMem"';          Reader = 'src\display16\dd16.c' },
     @{ Key = '"Direct3DDdi"';            Reader = 'src\display16\dd16.c' },

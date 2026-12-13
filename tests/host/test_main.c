@@ -196,7 +196,7 @@ unsigned int v9x_run_glide_vertex_tests(void);
 unsigned int v9x_run_glide_texture_tests(void);
 /* tests\host\test_glide_state.c: Glide state to the render interface's. */
 unsigned int v9x_run_glide_state_tests(void);
-unsigned int v9x_run_glide_splash_tests(void);
+unsigned int v9x_run_startup_logo_tests(void);
 /* tests\host\test_glide3_layout.c: Glide 3 vertex layouts, texture info
  * and primitives in the shared engine's terms. */
 unsigned int v9x_run_glide3_layout_tests(void);
@@ -1704,7 +1704,7 @@ int main(int argc, char **argv)
     failures += v9x_run_glide_vertex_tests();
     failures += v9x_run_glide_texture_tests();
     failures += v9x_run_glide_state_tests();
-    failures += v9x_run_glide_splash_tests();
+    failures += v9x_run_startup_logo_tests();
     failures += v9x_run_glide3_layout_tests();
     failures += v9x_run_cif_vertex_tests();
     failures += v9x_run_cif_state_tests();

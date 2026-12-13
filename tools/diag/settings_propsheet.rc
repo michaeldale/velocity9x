@@ -96,10 +96,8 @@ BEGIN
     LTEXT           "Per program:", -1, 14, 50, 64, 8
     PUSHBUTTON      "DDI exceptions...", V9X_IDC_DDI_PROGRAMS,
                     80, 47, 74, 14, WS_TABSTOP
-#ifndef V9X_NO_GLIDE
-    AUTOCHECKBOX    "Glide startup logo", V9X_IDC_STARTUP_LOGO,
+    AUTOCHECKBOX    "3D startup logo", V9X_IDC_STARTUP_LOGO,
                     160, 49, 80, 10, WS_TABSTOP
-#endif
     AUTOCHECKBOX    "Software Direct3D may use system-memory textures",
                     V9X_IDC_SOFT_SYSMEM, 14, 66, 226, 10, WS_TABSTOP
 

@@ -9,42 +9,7 @@
  */
 #include "glide_vertex.h"
 
-#ifdef __WATCOMC__
-static long v9x_glide_to_long(double value);
-#pragma aux v9x_glide_to_long = \
-    "sub esp,4" \
-    "fistp dword ptr [esp]" \
-    "pop eax" \
-    parm [8087] value [eax] modify exact [eax];
-#else
-static long v9x_glide_to_long(double value)
-{
-    return (long)value;     /* truncates; the caller corrects to nearest */
-}
-#endif
-
-/* A 0..255 channel as a byte, clamped, halves rounded up. The x87 store
- * rounds to nearest-even; the correction makes both compilers agree. */
-static v9x_u32 v9x_glide_byte(float value)
-{
-    long whole;
-    double difference;
-
-    if (!(value > 0.0f)) {
-        return 0ul;
-    }
-    if (value >= 255.0f) {
-        return 255ul;
-    }
-    whole = v9x_glide_to_long((double)value);
-    difference = (double)value - (double)whole;
-    if (difference >= 0.5) {
-        ++whole;
-    } else if (difference < -0.5) {
-        --whole;
-    }
-    return whole < 0l ? 0ul : (whole > 255l ? 255ul : (v9x_u32)whole);
-}
+#include "velocity9x/color_channel.h"
 
 /* Glide's s and t span 0..256 along a texture's longer side and
  * 256 / ratio along the shorter (Reference Manual, "Texture coordinates"). */
@@ -138,16 +103,16 @@ void v9x_glide_vertex_convert(const V9X_GLIDE_VERTEX_SETUP *setup,
     } else if (setup->delta0 != 0ul) {
         rgb = setup->delta0_argb & 0x00FFFFFFul;
     } else {
-        rgb = (v9x_glide_byte(in[V9X_GLIDE_VERTEX_R]) << 16) |
-              (v9x_glide_byte(in[V9X_GLIDE_VERTEX_G]) << 8) |
-              v9x_glide_byte(in[V9X_GLIDE_VERTEX_B]);
+        rgb = (v9x_channel_byte(in[V9X_GLIDE_VERTEX_R]) << 16) |
+              (v9x_channel_byte(in[V9X_GLIDE_VERTEX_G]) << 8) |
+              v9x_channel_byte(in[V9X_GLIDE_VERTEX_B]);
     }
     if (setup->alpha_source == V9X_GLIDE_SOURCE_CONSTANT) {
         alpha = setup->constant_argb >> 24;
     } else if (setup->delta0 != 0ul) {
         alpha = setup->delta0_argb >> 24;
     } else {
-        alpha = v9x_glide_byte(in[V9X_GLIDE_VERTEX_A]);
+        alpha = v9x_channel_byte(in[V9X_GLIDE_VERTEX_A]);
     }
     out->color = (alpha << 24) | rgb;
 
@@ -158,15 +123,15 @@ void v9x_glide_vertex_convert(const V9X_GLIDE_VERTEX_SETUP *setup,
         oow > 0.0f) {
         fog = v9x_glide_fog_amount(setup->fog_table, 1.0f / oow);
     } else if (setup->fog_mode == V9X_GLIDE_FOG_ITERATED_ALPHA) {
-        fog = v9x_glide_byte(in[V9X_GLIDE_VERTEX_A]);
+        fog = v9x_channel_byte(in[V9X_GLIDE_VERTEX_A]);
     }
     out->specular = (255ul - fog) << 24;
 }
 
 v9x_u32 v9x_glide_argb_from_floats(float a, float r, float g, float b)
 {
-    return (v9x_glide_byte(a) << 24) | (v9x_glide_byte(r) << 16) |
-           (v9x_glide_byte(g) << 8) | v9x_glide_byte(b);
+    return (v9x_channel_byte(a) << 24) | (v9x_channel_byte(r) << 16) |
+           (v9x_channel_byte(g) << 8) | v9x_channel_byte(b);
 }
 
 float v9x_glide_fog_index_to_w(unsigned int index)
@@ -222,7 +187,7 @@ v9x_u32 v9x_glide_fog_amount(const v9x_u8 *table, float w)
                (v9x_glide_fog_w[high] - v9x_glide_fog_w[low]);
     amount = (float)table[low] +
              fraction * ((float)table[high] - (float)table[low]);
-    return v9x_glide_byte(amount);
+    return v9x_channel_byte(amount);
 }
 
 /*
@@ -266,7 +231,7 @@ static v9x_u32 v9x_glide_mix_color(v9x_u32 a, v9x_u32 b, float t)
     for (shift = 0u; shift < 32u; shift += 8u) {
         from = (float)((a >> shift) & 0xFFul);
         to = (float)((b >> shift) & 0xFFul);
-        result |= v9x_glide_byte(from + (to - from) * t) << shift;
+        result |= v9x_channel_byte(from + (to - from) * t) << shift;
     }
     return result;
 }

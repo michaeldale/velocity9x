@@ -72,6 +72,8 @@ void *v9x_gl_drawable_depth(const V9X_GL_DRAWABLE *drawable);
 void *v9x_gl_drawable_front(V9X_GL_DRAWABLE *drawable);
 void *v9x_gl_drawable_front_existing(const V9X_GL_DRAWABLE *drawable);
 int v9x_gl_drawable_show_front(V9X_GL_DRAWABLE *drawable);
+/* A successful geometry submission to this drawable's back buffer. */
+void v9x_gl_drawable_note_draw(V9X_GL_DRAWABLE *drawable);
 /* SwapBuffers: the back buffer to the window's client area through its
  * clipper. Non-zero on success. */
 int v9x_gl_drawable_present(V9X_GL_DRAWABLE *drawable);

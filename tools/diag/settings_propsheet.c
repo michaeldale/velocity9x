@@ -837,13 +837,12 @@ static int v9x_page_apply_wc(HWND dialog)
     return selected ? 1 : 2;
 }
 
-/* Packages that leave Glide to the vendor omit this checkbox. */
+/* One opt-in for the HAL, OpenGL ICD and any Velocity9x Glide wrappers. */
 static int v9x_page_logo_loaded;
 
 static int v9x_page_logo_changed(HWND dialog)
 {
-    return GetDlgItem(dialog, V9X_IDC_STARTUP_LOGO) != 0 &&
-           (IsDlgButtonChecked(dialog, V9X_IDC_STARTUP_LOGO) ==
+    return (IsDlgButtonChecked(dialog, V9X_IDC_STARTUP_LOGO) ==
             BST_CHECKED) != v9x_page_logo_loaded;
 }
 
@@ -855,7 +854,7 @@ static int v9x_page_apply_logo(HWND dialog)
     if (!WritePrivateProfileStringA(V9X_SETTINGS_SECTION, "StartupLogo",
                                     v9x_page_logo_loaded ? 0 : "1",
                                     V9X_SETTINGS_INI)) {
-        MessageBoxA(dialog, "Could not save the Glide startup logo setting "
+        MessageBoxA(dialog, "Could not save the 3D startup logo setting "
                     "in SYSTEM.INI.", v9x_page_caption, MB_OK | MB_ICONWARNING);
         return 0;
     }
@@ -891,7 +890,7 @@ static void v9x_page_apply(HWND dialog)
     lstrcpyA(text, "Your changes have been saved.");
     if (wrote_logo) {
         lstrcatA(text, "\n\nThe startup logo setting applies to the next "
-                       "game that uses Velocity9x Glide.");
+                       "full-screen Direct3D, OpenGL or Velocity9x Glide game.");
     }
     if (wrote_vsync || wrote_ddi) {
         lstrcatA(text, "\n\nVertical sync and the Direct3D interface apply "
@@ -1423,7 +1422,7 @@ static BOOL CALLBACK v9x_advanced_dialog_proc(HWND dialog,
         v9x_page_fill_vsync(dialog);
         v9x_page_fill_ddi(dialog);
         v9x_page_fill_gdi(dialog);
-        if (GetDlgItem(dialog, V9X_IDC_STARTUP_LOGO) != 0) {
+        {
             char setting[4];
 
             v9x_page_logo_loaded = GetPrivateProfileStringA(

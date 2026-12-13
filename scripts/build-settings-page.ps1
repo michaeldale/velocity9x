@@ -6,8 +6,7 @@ param(
     # no longer offer the same depths. Passing the manifest's own sentence keeps
     # this from becoming a third place the mode list is written down. Blank
     # leaves the built-in wording, which is what a standalone build gets.
-    [string]$ModesSummary,
-    [switch]$NoGlide
+    [string]$ModesSummary
 )
 
 $ErrorActionPreference = "Stop"
@@ -103,9 +102,6 @@ try {
 } finally { $sourceImage.Dispose() }
 
 $resourceText = Get-Content -LiteralPath $resourceSource -Raw
-if ($NoGlide) {
-    $resourceText = "#define V9X_NO_GLIDE 1`r`n" + $resourceText
-}
 $resourceText += "`r`n101 BITMAP `"{0}`"`r`n" -f $logoBitmap.Replace('\', '\\')
 # wrc replaces an image's resources wholesale, so the version resource goes
 # in this script rather than through Add-V9xVersionResource.

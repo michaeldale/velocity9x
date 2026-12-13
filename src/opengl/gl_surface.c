@@ -15,6 +15,7 @@
 #include <ddraw.h>
 #include "gl_surface.h"
 #include "gl_texture.h"
+#include "velocity9x/startup_logo.h"
 
 #define V9X_GL_DRAWABLES_MAX 16u
 
@@ -22,6 +23,7 @@ typedef HRESULT (WINAPI *V9X_GL_DDRAW_CREATE)(GUID *, LPDIRECTDRAW *,
                                               IUnknown *);
 
 struct v9x_gl_drawable {
+    int drawn;
     HWND window;
     LPDIRECTDRAWCLIPPER clipper;
     LPDIRECTDRAWSURFACE back;
@@ -58,6 +60,7 @@ static HMODULE v9x_gl_hal_module;
 static const V9X_R3D_INTERFACE *v9x_gl_interface;
 static V9X_R3D_ABI_DESCRIBE v9x_gl_description;
 static int v9x_gl_device_state;     /* 0 untried, 1 open, -1 failed */
+static int v9x_gl_logo_pending;
 static struct v9x_gl_drawable v9x_gl_drawables[V9X_GL_DRAWABLES_MAX];
 
 static void v9x_gl_surface_zero(void *block, DWORD bytes)
@@ -84,6 +87,7 @@ static int v9x_gl_describe_now(void)
 
 int v9x_gl_device_open(void)
 {
+    char setting[4];
     V9X_GL_DDRAW_CREATE create;
     V9X_R3D_ENTRY_FN entry;
     DDSURFACEDESC desc;
@@ -135,6 +139,9 @@ int v9x_gl_device_open(void)
     if (!v9x_gl_describe_now()) {
         return 0;
     }
+    v9x_gl_logo_pending = GetPrivateProfileStringA("Velocity9x", "StartupLogo",
+        "", setting, sizeof(setting), "SYSTEM.INI") == 1ul && setting[0] == '1' &&
+        GetModuleHandleA("V9XGLP.EXE") == 0;
     v9x_gl_device_state = 1;
     return 1;
 }
@@ -173,6 +180,7 @@ v9x_u32 v9x_gl_device_format(void)
 
 static void v9x_gl_drawable_release_surfaces(struct v9x_gl_drawable *drawable)
 {
+    drawable->drawn = 0;
     if (drawable->front != 0) {
         IDirectDrawSurface_Release(drawable->front);
         drawable->front = 0;
@@ -1175,6 +1183,73 @@ int v9x_gl_drawable_show_front(V9X_GL_DRAWABLE *drawable)
     return 1;
 }
 
+void v9x_gl_drawable_note_draw(V9X_GL_DRAWABLE *drawable)
+{
+    drawable->drawn = 1;
+}
+
+/* OPENGL32 has finished the first frame. Keep both application buffers
+ * intact and use the window's existing clipper for the temporary image. */
+static void v9x_gl_startup_logo(V9X_GL_DRAWABLE *drawable, RECT *target,
+                                RECT *image)
+{
+    LPDIRECTDRAWSURFACE surface;
+    V9X_STARTUP_LOGO *frame;
+    V9X_R3D_ABI_DRAW draw;
+    DWORD start, elapsed, next = 0ul, shown = 0ul;
+    RECT client;
+
+    if (target->left != 0 || target->top != 0 ||
+        target->right != GetSystemMetrics(SM_CXSCREEN) ||
+        target->bottom != GetSystemMetrics(SM_CYSCREEN) ||
+        !GetClientRect(drawable->window, &client) ||
+        client.right != target->right || client.bottom != target->bottom ||
+        GetForegroundWindow() != drawable->window ||
+        !IsWindowVisible(drawable->window)) {
+        return;
+    }
+    v9x_gl_logo_pending = 0;
+    if ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0) {
+        return;
+    }
+    surface = v9x_gl_make_surface(DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY |
+                                  DDSCAPS_3DDEVICE, drawable->surface_width,
+                                  drawable->height, 0ul, 0ul);
+    if (surface == 0) {
+        return;
+    }
+    frame = (V9X_STARTUP_LOGO *)LocalAlloc(LMEM_FIXED, sizeof(*frame));
+    v9x_gl_surface_zero(&draw, sizeof(draw));
+    draw.target.surface = surface;
+    draw.generation = v9x_gl_description.generation;
+    start = GetTickCount();
+    while (frame != 0 && (elapsed = GetTickCount() - start) < V9X_STARTUP_LOGO_MS) {
+        if (GetForegroundWindow() != drawable->window ||
+            (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0) {
+            break;
+        }
+        if (elapsed < next) {
+            Sleep(1);
+            continue;
+        }
+        v9x_startup_logo_frame(frame, drawable->width, drawable->height, elapsed);
+        if (!v9x_startup_logo_draw(frame, &draw, v9x_gl_interface->draw,
+                                   drawable->width, drawable->height) ||
+            v9x_gl_interface->finish(draw.generation) != V9X_R3D_RESULT_OK ||
+            IDirectDrawSurface_Blt(v9x_gl_primary, target, surface, image,
+                                   0ul, 0) != DD_OK) {
+            break;
+        }
+        ++shown;
+        next = ((elapsed * 60ul / 1000ul + 1ul) * 1000ul + 59ul) / 60ul;
+    }
+    IDirectDrawSurface_Release(surface);
+    if (frame != 0) {
+        LocalFree((HLOCAL)frame);
+    }
+    v9x_gl_log3("startup logo: frames=%lu ms=%lu", shown, GetTickCount() - start, 0ul);
+}
+
 int v9x_gl_drawable_present(V9X_GL_DRAWABLE *drawable)
 {
     RECT target;
@@ -1195,7 +1270,11 @@ int v9x_gl_drawable_present(V9X_GL_DRAWABLE *drawable)
     v9x_gl_drawable_image_rect(drawable, &image);
     /* One primary, one clipper per window: attach this window's before the
      * Blt so DirectDraw cuts to its visible region. */
-    IDirectDrawSurface_SetClipper(v9x_gl_primary, drawable->clipper);
+    hr = IDirectDrawSurface_SetClipper(v9x_gl_primary, drawable->clipper);
+    if (hr == DD_OK && v9x_gl_logo_pending && drawable->drawn) {
+        v9x_gl_startup_logo(drawable, &target, &image);
+    }
+    drawable->drawn = 0;
     hr = IDirectDrawSurface_Blt(v9x_gl_primary, &target, drawable->back,
                                 &image, DDBLT_WAIT, 0);
     if (hr == DDERR_SURFACELOST) {

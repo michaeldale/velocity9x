@@ -9,7 +9,7 @@
 #include <windows.h>
 #include <ddraw.h>
 #include "glide_surface.h"
-#include "glide_splash.h"
+#include "velocity9x/startup_logo.h"
 
 typedef HRESULT (WINAPI *V9X_GLIDE_DDRAW_CREATE)(GUID *, LPDIRECTDRAW *,
                                                  IUnknown *);
@@ -409,12 +409,10 @@ void v9x_glide_device_wait_flip(void)
 /* Keep the splash out of the game's Glide state, swap count and capture.
  * Nothing here needs a texture, an aux buffer or a change of display mode.
  * A busy or lost chain ends playback instead of holding up the game. */
-static int v9x_glide_logo_present(const V9X_GLIDE_SPLASH *frame,
+static int v9x_glide_logo_present(const V9X_STARTUP_LOGO *frame,
                                   v9x_u32 width, v9x_u32 height)
 {
     V9X_R3D_ABI_DRAW draw;
-    V9X_R3D_ABI_OUTCOME outcome;
-    v9x_u32 first = 0ul;
     DWORD start;
     HRESULT hr;
 
@@ -423,26 +421,11 @@ static int v9x_glide_logo_present(const V9X_GLIDE_SPLASH *frame,
         return 0;
     }
     v9x_glide_zero(&draw, sizeof(draw));
-    draw.struct_bytes = sizeof(draw);
     draw.generation = v9x_glide_description.generation;
     draw.target.surface = v9x_glide_back;
-    draw.state.src_blend = 2ul; /* D3DBLEND_ONE */
-    draw.state.dst_blend = 1ul; /* D3DBLEND_ZERO */
-    draw.state.write_mask = V9X_R3D_ABI_WRITE_RGB;
-    draw.state.scissor_right = width;
-    draw.state.scissor_bottom = height;
-    while (first < frame->triangles) {
-        draw.vertices = frame->vertices + first * 3ul;
-        draw.triangle_count = frame->triangles - first;
-        if (draw.triangle_count > V9X_R3D_ABI_BATCH_MAX) {
-            draw.triangle_count = V9X_R3D_ABI_BATCH_MAX;
-        }
-        if (v9x_glide_interface->draw(&draw, &outcome) != V9X_R3D_RESULT_OK) {
-            return 0;
-        }
-        first += draw.triangle_count;
-    }
-    if (v9x_glide_interface->flush(draw.generation) != V9X_R3D_RESULT_OK) {
+    if (!v9x_startup_logo_draw(frame, &draw, v9x_glide_interface->draw,
+                               width, height) ||
+        v9x_glide_interface->flush(draw.generation) != V9X_R3D_RESULT_OK) {
         return 0;
     }
     start = GetTickCount();
@@ -462,7 +445,7 @@ static void v9x_glide_startup_logo(v9x_u32 width, v9x_u32 height,
 {
     static int played;
     char setting[4];
-    V9X_GLIDE_SPLASH *frame;
+    V9X_STARTUP_LOGO *frame;
     DWORD start, elapsed;
     DWORD next = 0ul;
     v9x_u32 shown = 0ul;
@@ -478,12 +461,12 @@ static void v9x_glide_startup_logo(v9x_u32 width, v9x_u32 height,
     /* One attempt per loaded wrapper, even if the game reopens at a
      * different resolution. Do not keep a mesh buffer during the game. */
     played = 1;
-    frame = (V9X_GLIDE_SPLASH *)LocalAlloc(LMEM_FIXED, sizeof(*frame));
+    frame = (V9X_STARTUP_LOGO *)LocalAlloc(LMEM_FIXED, sizeof(*frame));
     if (frame == 0) {
         return;
     }
     start = GetTickCount();
-    while ((elapsed = GetTickCount() - start) < V9X_GLIDE_SPLASH_MS) {
+    while ((elapsed = GetTickCount() - start) < V9X_STARTUP_LOGO_MS) {
         if (!v9x_glide_open || GetForegroundWindow() != v9x_glide_window ||
             (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0) {
             break;
@@ -492,7 +475,7 @@ static void v9x_glide_startup_logo(v9x_u32 width, v9x_u32 height,
             Sleep(1);
             continue;
         }
-        v9x_glide_splash_frame(frame, width, height, elapsed);
+        v9x_startup_logo_frame(frame, width, height, elapsed);
         ok = v9x_glide_logo_present(frame, width, height);
         if (!ok) {
             break;
@@ -502,7 +485,7 @@ static void v9x_glide_startup_logo(v9x_u32 width, v9x_u32 height,
     }
     /* Rotate a black frame through every colour buffer, including the
      * extra one. Stop on a refusal or lost ownership, as for the scene. */
-    v9x_glide_splash_frame(frame, width, height, V9X_GLIDE_SPLASH_MS);
+    v9x_startup_logo_frame(frame, width, height, V9X_STARTUP_LOGO_MS);
     while (ok && shown != 0ul && buffers != 0ul) {
         ok = v9x_glide_logo_present(frame, width, height);
         --buffers;
