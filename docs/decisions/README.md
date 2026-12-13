@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-13 HD 4600: the -ox HAL passes V9XD32 in all four modes (default, DDI 7, 6, 5), as the baseline does; other engines not run](2026-12-13-haswell-hal-ox-v9xd32.md)
 - [2026-12-13 HD 4600: Open Watcom's -ox on the HAL's Haswell and shared files cuts DB3D's CPU rows by about 10 % (DB3D8 7 %), fill rows unchanged, 3DMark 2000 unmoved (held at the refresh, the HAL waiting); V9XD32 on the variant owed, -ox list not committed](2026-12-13-haswell-hal-ox.md)
 - [2026-12-13 The mobile HD 4600 (8086:0416) binds as an alias of the desktop HD 4600, from a VOGONS user's 1.6.0 run on a Dell Precision M4800 with the id added by hand (OpenGL and 3DMark ran; Direct3D issues and full-screen DOS jitter not described); not run here](2026-12-13-haswell-mobile-0416-alias.md)
 
