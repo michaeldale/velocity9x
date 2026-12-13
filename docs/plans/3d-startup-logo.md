@@ -1,7 +1,9 @@
 # Velocity9x 3D startup logo
 
 2026-12-13. Built for Glide 2 and 3, Direct3D and OpenGL. Host checks passed.
-Playback still needs a Windows 98 run. The watermark is planned.
+First Windows 98 runs the same day ([record](../decisions/2026-12-13-startup-logo-first-runs.md)):
+plays in Direct3D and OpenGL on the HD 4600 and in Glide 2 on the GMA 950.
+Glide 3, Escape and Alt-Tab are not yet run. The watermark is planned.
 
 [Host preview from the C triangle list](../../logo/splash/glide-3d.mp4) ·
 [Original concept animation](../../logo/splash/velocity9x.mp4)

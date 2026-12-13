@@ -1,0 +1,157 @@
+1 pid=FFFCFED3 t=142823 attach instance=00E50000 version=1.8.0 V9XGLIDE build=6bb8560a-dirty time=2026-12-13 19:07:59 uptime-ms=142823 exe=C:\PROGRAM FILES\ELECTRONIC ARTS\NEED FOR SPEED II SE\NFS2SEA.EXE
+2 pid=FFFCFED3 t=142823 detach: process exiting=0
+3 pid=FFFCFED3 t=142823 census detach swaps=0
+4 pid=FFFCFED3 t=142823 census   draws: drawn=0 refused=0 culled=0 skipped-textured=0
+5 pid=FFFCFED3 t=142823 census   draws: fog-dropped=0 cpu-copies=0 uploads=0 surface-hits=0 evictions=0
+6 pid=FFFCFED3 t=142823 census   draws: surfaces-lost=0
+7 pid=FFFCFED3 t=142823 census   sources: calls=0 refills=0 new=0
+8 pid=FFFCFED3 t=142823 census   cycles(Mc): frame=0 entry=0 prepare=0 upload=0 submit=0 swap=0 clear=0 batches=0
+9 pid=FFFCFED3 t=142823 census   batch ends: full=0 texture=0 state=0
+1 pid=FFFCFED3 t=142923 attach instance=018A0000 version=1.8.0 V9XGLIDE build=6bb8560a-dirty time=2026-12-13 19:07:59 uptime-ms=142923 exe=C:\PROGRAM FILES\ELECTRONIC ARTS\NEED FOR SPEED II SE\NFS2SEA.EXE
+2 pid=FFFCFED3 t=142923 grGlideInit#1 
+3 pid=FFFCFED3 t=142923 grSstQueryHardware#1 config=0056CA84 -> voodoo fb=4MiB tmus=1 tmu0=2MiB
+4 pid=FFFCFED3 t=142923 grSstSelect#1 sst=0
+5 pid=FFFCFED3 t=142928 device: window=0000040C ours=0
+6 pid=FFFCFED3 t=143470 device: describe result=0 engine=3 generation=19
+7 pid=FFFCFED3 t=143470 device: target formats=00000002 texture formats=0000001A hw max=2048
+8 pid=FFFCFED3 t=143470 device: open 640x480 buffers=3
+9 pid=FFFCFED3 t=143470 device: target 555=0
+10 pid=FFFCFED3 t=145536 startup logo: frames=103 ms=2065 ok=1
+11 pid=FFFCFED3 t=145536 grSstWinOpen#1 hwnd=00000000 res=7 refresh=0 cformat=0 origin=0 colbuf=2 auxbuf=1 -> 1
+12 pid=FFFCFED3 t=145536 grTexMinAddress#1 tmu=0 -> 00000000
+13 pid=FFFCFED3 t=145536 grTexCombineFunction#1 tmu=0 func=1
+14 pid=FFFCFED3 t=145536 grChromakeyValue#1 color=00000000
+15 pid=FFFCFED3 t=145536 grAlphaTestReferenceValue#1 ref=00000010
+16 pid=FFFCFED3 t=145536 grTexFilterMode#1 tmu=0 min=1 mag=1
+17 pid=FFFCFED3 t=145538 grTexMipMapMode#1 tmu=0 mode=0 lodblend=0
+18 pid=FFFCFED3 t=145538 grTexCombine#1 tmu=0 rgb=1,0 alpha=1,0 invert=0,0
+19 pid=FFFCFED3 t=145538 grColorCombine#1 func=1 factor=0 local=0 other=2 invert=0
+20 pid=FFFCFED3 t=145538 grAlphaCombine#1 func=1 factor=0 local=0 other=2 invert=0
+21 pid=FFFCFED3 t=145538 grAlphaBlendFunction#1 rgb=1,5 alpha=0,0
+22 pid=FFFCFED3 t=145538 grCullMode#1 mode=00000001
+23 pid=FFFCFED3 t=145538 grTexFilterMode#2 tmu=0 min=1 mag=1
+24 pid=FFFCFED3 t=145538 grChromakeyMode#1 mode=00000000
+25 pid=FFFCFED3 t=145538 grAlphaTestFunction#1 func=00000004
+26 pid=FFFCFED3 t=145538 grDitherMode#1 mode=00000002
+27 pid=FFFCFED3 t=145538 grDepthBufferMode#1 mode=00000002
+28 pid=FFFCFED3 t=145538 grDepthBufferFunction#1 func=00000003
+29 pid=FFFCFED3 t=145538 grDepthMask#1 enable=00000001
+30 pid=FFFCFED3 t=145538 grFogMode#1 mode=00000000
+31 pid=FFFCFED3 t=145538 grFogColorValue#1 color=FFFFFFFF
+32 pid=FFFCFED3 t=145538 grTexClampMode#1 tmu=0 s=1 t=1
+33 pid=FFFCFED3 t=145538 grGammaCorrectionValue#1 gamma-bits=3F800000
+34 pid=FFFCFED3 t=145545 grRenderBuffer#1 buffer=0
+35 pid=FFFCFED3 t=145547 grLfbLock#1 type=01 buffer=0 wmode=00 origin=0 pipeline=0 info.size=20 -> 01D30000 stride=2048
+36 pid=FFFCFED3 t=145551 grLfbUnlock#1 type=01 buffer=0
+37 pid=FFFCFED3 t=145554 grRenderBuffer#2 buffer=1
+38 pid=FFFCFED3 t=145554 grLfbLock#2 type=01 buffer=1 wmode=00 origin=0 pipeline=0 info.size=20 -> 01D30000 stride=2048
+39 pid=FFFCFED3 t=145564 grLfbUnlock#2 type=01 buffer=1
+40 pid=FFFCFED3 t=146845 grTexMinAddress#2 tmu=0 -> 00000000
+41 pid=FFFCFED3 t=146845 grTexCalcMemRequired#1 lodmin=3 lodmax=3 aspect=3 format=10 -> 2048
+42 pid=FFFCFED3 t=146845 grTexMaxAddress#1 tmu=0 -> 00200000
+43 pid=FFFCFED3 t=146845 grRenderBuffer#3 buffer=1
+44 pid=FFFCFED3 t=146845 grBufferClear#1 color=00000000 alpha=00 depth=FFFF
+45 pid=FFFCFED3 t=146845 grRenderBuffer#4 buffer=0
+46 pid=FFFCFED3 t=146845 grBufferClear#2 color=00000000 alpha=00 depth=FFFF
+47 pid=FFFCFED3 t=146846 grChromakeyMode#2 mode=00000000
+48 pid=FFFCFED3 t=146846 grBufferClear#3 color=00000000 alpha=00 depth=FFFF
+49 pid=FFFCFED3 t=146847 grDepthBufferMode#2 mode=00000002
+50 pid=FFFCFED3 t=146847 grDepthBufferFunction#2 func=00000003
+51 pid=FFFCFED3 t=146847 grDepthMask#2 enable=00000001
+52 pid=FFFCFED3 t=146847 grCullMode#2 mode=00000000
+53 pid=FFFCFED3 t=146976 grSstIdle#1 
+54 pid=FFFCFED3 t=147012 grRenderBuffer#5 buffer=1
+55 pid=FFFCFED3 t=147012 grBufferClear#4 color=00000000 alpha=00 depth=FFFF
+56 pid=FFFCFED3 t=147012 grRenderBuffer#6 buffer=0
+57 pid=FFFCFED3 t=147012 grLfbLock#3 type=01 buffer=0 wmode=00 origin=0 pipeline=0 info.size=20 -> 01D30000 stride=2048
+58 pid=FFFCFED3 t=147014 grLfbUnlock#3 type=01 buffer=0
+59 pid=FFFCFED3 t=147016 grSstIdle#2 
+60 pid=FFFCFED3 t=147016 grRenderBuffer#7 buffer=1
+61 pid=FFFCFED3 t=147016 grBufferClear#5 color=00000000 alpha=00 depth=FFFF
+62 pid=FFFCFED3 t=147016 grRenderBuffer#8 buffer=0
+63 pid=FFFCFED3 t=147016 grLfbLock#4 type=01 buffer=0 wmode=00 origin=0 pipeline=0 info.size=20 -> 01D30000 stride=2048
+64 pid=FFFCFED3 t=147018 grLfbUnlock#4 type=01 buffer=0
+65 pid=FFFCFED3 t=147019 grGammaCorrectionValue#2 gamma-bits=3FC00000
+66 pid=FFFCFED3 t=147019 grGlideShutdown#1 
+67 pid=FFFCFED3 t=147019 census shutdown swaps=0
+68 pid=FFFCFED3 t=147020 census   draws: drawn=10 refused=0 culled=0 skipped-textured=0
+69 pid=FFFCFED3 t=147020 census   draws: fog-dropped=0 cpu-copies=0 uploads=0 surface-hits=0 evictions=0
+70 pid=FFFCFED3 t=147020 census   draws: surfaces-lost=0
+71 pid=FFFCFED3 t=147020 census   sources: calls=0 refills=0 new=0
+72 pid=FFFCFED3 t=147020 census   cycles(Mc): frame=0 entry=0 prepare=0 upload=0 submit=0 swap=0 clear=0 batches=5
+73 pid=FFFCFED3 t=147020 census   batch ends: full=0 texture=0 state=0
+74 pid=FFFCFED3 t=147020 census   grAlphaBlendFunction calls=1 lines=1
+75 pid=FFFCFED3 t=147020 census   grAlphaCombine calls=1 lines=1
+76 pid=FFFCFED3 t=147020 census   grAlphaTestFunction calls=1 lines=1
+77 pid=FFFCFED3 t=147020 census   grAlphaTestReferenceValue calls=1 lines=1
+78 pid=FFFCFED3 t=147020 census   grBufferClear calls=5 lines=5
+79 pid=FFFCFED3 t=147020 census   grChromakeyMode calls=2 lines=2
+80 pid=FFFCFED3 t=147020 census   grChromakeyValue calls=1 lines=1
+81 pid=FFFCFED3 t=147020 census   grColorCombine calls=1 lines=1
+82 pid=FFFCFED3 t=147020 census   grCullMode calls=2 lines=2
+83 pid=FFFCFED3 t=147022 census   grDepthBufferFunction calls=2 lines=2
+84 pid=FFFCFED3 t=147029 census   grDepthBufferMode calls=2 lines=2
+85 pid=FFFCFED3 t=147029 census   grDepthMask calls=2 lines=2
+86 pid=FFFCFED3 t=147029 census   grDitherMode calls=1 lines=1
+87 pid=FFFCFED3 t=147029 census   grFogColorValue calls=1 lines=1
+88 pid=FFFCFED3 t=147029 census   grFogMode calls=1 lines=1
+89 pid=FFFCFED3 t=147029 census   grGammaCorrectionValue calls=2 lines=2
+90 pid=FFFCFED3 t=147029 census   grGlideInit calls=1 lines=1
+91 pid=FFFCFED3 t=147029 census   grGlideShutdown calls=1 lines=1
+92 pid=FFFCFED3 t=147029 census   grLfbLock calls=4 lines=4
+93 pid=FFFCFED3 t=147029 census   grLfbUnlock calls=4 lines=4
+94 pid=FFFCFED3 t=147029 census   grRenderBuffer calls=8 lines=8
+95 pid=FFFCFED3 t=147029 census   grSstIdle calls=2 lines=2
+96 pid=FFFCFED3 t=147029 census   grSstQueryHardware calls=1 lines=1
+97 pid=FFFCFED3 t=147029 census   grSstSelect calls=1 lines=1
+98 pid=FFFCFED3 t=147029 census   grSstWinOpen calls=1 lines=1
+99 pid=FFFCFED3 t=147029 census   grTexCalcMemRequired calls=1 lines=1
+100 pid=FFFCFED3 t=147029 census   grTexClampMode calls=1 lines=1
+101 pid=FFFCFED3 t=147029 census   grTexCombine calls=1 lines=1
+102 pid=FFFCFED3 t=147029 census   grTexCombineFunction calls=1 lines=1
+103 pid=FFFCFED3 t=147030 census   grTexFilterMode calls=2 lines=2
+104 pid=FFFCFED3 t=147030 census   grTexMaxAddress calls=1 lines=1
+105 pid=FFFCFED3 t=147030 census   grTexMinAddress calls=2 lines=2
+106 pid=FFFCFED3 t=147030 census   grTexMipMapMode calls=1 lines=1
+107 pid=FFFCFED3 t=147547 device: closed
+108 pid=FFFCFED3 t=165181 detach: process exiting=1
+109 pid=FFFCFED3 t=165181 census detach swaps=0
+110 pid=FFFCFED3 t=165181 census   draws: drawn=10 refused=0 culled=0 skipped-textured=0
+111 pid=FFFCFED3 t=165181 census   draws: fog-dropped=0 cpu-copies=0 uploads=0 surface-hits=0 evictions=0
+112 pid=FFFCFED3 t=165181 census   draws: surfaces-lost=0
+113 pid=FFFCFED3 t=165181 census   sources: calls=0 refills=0 new=0
+114 pid=FFFCFED3 t=165181 census   cycles(Mc): frame=0 entry=0 prepare=0 upload=0 submit=0 swap=0 clear=0 batches=0
+115 pid=FFFCFED3 t=165181 census   batch ends: full=0 texture=0 state=0
+116 pid=FFFCFED3 t=165181 census   grAlphaBlendFunction calls=1 lines=1
+117 pid=FFFCFED3 t=165181 census   grAlphaCombine calls=1 lines=1
+118 pid=FFFCFED3 t=165182 census   grAlphaTestFunction calls=1 lines=1
+119 pid=FFFCFED3 t=165182 census   grAlphaTestReferenceValue calls=1 lines=1
+120 pid=FFFCFED3 t=165182 census   grBufferClear calls=5 lines=5
+121 pid=FFFCFED3 t=165182 census   grChromakeyMode calls=2 lines=2
+122 pid=FFFCFED3 t=165182 census   grChromakeyValue calls=1 lines=1
+123 pid=FFFCFED3 t=165182 census   grColorCombine calls=1 lines=1
+124 pid=FFFCFED3 t=165182 census   grCullMode calls=2 lines=2
+125 pid=FFFCFED3 t=165182 census   grDepthBufferFunction calls=2 lines=2
+126 pid=FFFCFED3 t=165182 census   grDepthBufferMode calls=2 lines=2
+127 pid=FFFCFED3 t=165182 census   grDepthMask calls=2 lines=2
+128 pid=FFFCFED3 t=165182 census   grDitherMode calls=1 lines=1
+129 pid=FFFCFED3 t=165182 census   grFogColorValue calls=1 lines=1
+130 pid=FFFCFED3 t=165182 census   grFogMode calls=1 lines=1
+131 pid=FFFCFED3 t=165182 census   grGammaCorrectionValue calls=2 lines=2
+132 pid=FFFCFED3 t=165182 census   grGlideInit calls=1 lines=1
+133 pid=FFFCFED3 t=165182 census   grGlideShutdown calls=1 lines=1
+134 pid=FFFCFED3 t=165182 census   grLfbLock calls=4 lines=4
+135 pid=FFFCFED3 t=165182 census   grLfbUnlock calls=4 lines=4
+136 pid=FFFCFED3 t=165182 census   grRenderBuffer calls=8 lines=8
+137 pid=FFFCFED3 t=165182 census   grSstIdle calls=2 lines=2
+138 pid=FFFCFED3 t=165182 census   grSstQueryHardware calls=1 lines=1
+139 pid=FFFCFED3 t=165182 census   grSstSelect calls=1 lines=1
+140 pid=FFFCFED3 t=165182 census   grSstWinOpen calls=1 lines=1
+141 pid=FFFCFED3 t=165182 census   grTexCalcMemRequired calls=1 lines=1
+142 pid=FFFCFED3 t=165182 census   grTexClampMode calls=1 lines=1
+143 pid=FFFCFED3 t=165182 census   grTexCombine calls=1 lines=1
+144 pid=FFFCFED3 t=165182 census   grTexCombineFunction calls=1 lines=1
+145 pid=FFFCFED3 t=165182 census   grTexFilterMode calls=2 lines=2
+146 pid=FFFCFED3 t=165182 census   grTexMaxAddress calls=1 lines=1
+147 pid=FFFCFED3 t=165182 census   grTexMinAddress calls=2 lines=2
+148 pid=FFFCFED3 t=165182 census   grTexMipMapMode calls=1 lines=1

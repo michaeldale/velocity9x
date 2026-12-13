@@ -1,0 +1,2 @@
+46 pid=FFFC5939 drawable window=000003DC 640x480
+74 pid=FFFC5939 startup logo: frames=113 ms=2000
