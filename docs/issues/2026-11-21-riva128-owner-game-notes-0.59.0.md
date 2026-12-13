@@ -100,3 +100,83 @@ alone. Read the installed build's identity before the first run.
 Stays open for 1.0 and is named in the README's known issues. The RIVA
 128ZX is Experimental for 1.0 (decision 3); the README's RIVA 128ZX
 entry links this record.
+
+## 2026-12-13: the owner's 1.7.0 notes, and the driver's counters
+
+The owner added a 2026-12-12 section to the same desktop file (now 3062
+bytes, read over the relay on 2026-12-13) and posted two videos: window
+drags leaving a stuttering trail, and Thief's lightmaps that "from certain
+angles" look as if a fullbright frame is shown, which none of the game's
+screenshots catch.
+
+Installed, read from the snapshot below: V9XDISP, V9XMINI, V9XHAL and
+V9XGL of `f9bda92c`, the 1.7.0 release-check build (the release's code),
+put there by run-release-checks on 2026-12-12; the owner calls it 1.7.0.
+
+### What changed against the 0.59.0 notes, by the owner's eye
+
+- Unchanged: window drags leave a trail (now "still feels a little off");
+  lightmaps wrong in Thief, Thief II, Quake and Unreal Tournament; FF7's
+  2D backgrounds black; low framerates (Half-Life 4-8 fps, Direct3D and
+  OpenGL, with stuttering audio).
+- Better: Thief II's skybox no longer draws over the terrain.
+- New or not reported before: Thief crashes shortly after entering the
+  game and its videos do not play; FF7's full-screen videos very slow;
+  Unreal Tournament's OpenGL shows black (was grey); Homeworld's OpenGL
+  menus corrupted and Direct3D not offered; Jedi Knight's cursor gone
+  after a level loads; Quake II renders right but slowly.
+
+### The driver's counters for that session
+
+A V9XTRACE snapshot taken read-only on 2026-12-13 (boot 2026-12-12
+02:02, uptime 16.4 h) covers the owner's session: FF7.EXE (2 Direct3D
+contexts), THIEF.EXE (3) and THIEF2.EXE (2) after the release probes.
+Desktop 800x600x16.
+
+| Counter | Value |
+|---|---:|
+| `FlipHandled` / `FlipDeclined` | 6077 / 0 |
+| `FlipStillDrawing` | 362675 |
+| `DrawsIntoPresented` | 17040 |
+| `BltFlipWaited` / `LockFlipWaited` | 1134 / 4670 |
+| `EngineResets` | 24 |
+| `EngineIdleTimeouts` | 0 |
+| `BatchesEngineRefused` | 7809 |
+| `TrianglesDeclined` | 0 |
+| refused for a colour key (`M64Policy17`, `V9X_D3D_NV3_REFUSE_KEY`) | 8097 |
+| refused for the blend (`M64Policy07`, `REFUSE_BLEND`) | 621 |
+| refused for a texture op (`M64Policy04`; op 8, ADDSIGNED, in `M64TexOpRefused` 100h) | 1 |
+| `D3dBlendLastPair`: the last blend refused | 00020006h: ONE, INVSRCALPHA |
+| `WatchFaultCode` / `Address` / `Module` | C0000005 / 00C4DCD6 / 00B00000, about 6 s after THIEF.EXE started |
+
+Readings, none confirmed:
+
+- `DrawsIntoPresented` counts draws into the buffer being scanned out;
+  17,040 of them fit the owner's "another frame" that a screenshot (which
+  reads the finished buffer) never shows.
+- 24 engine resets in one session are new information: no release probe
+  run on this card has reported any. Which call reset it is not recorded.
+- The engine refused 7,809 batches (`d3d_nv3.c` counts the reason of
+  each refused draw: 8,097 for a colour key, 621 for the blend, 1 for a
+  texture op, the counts being per draw, not per batch). Colour-keyed
+  draws refused would fit FF7's backgrounds drawn black except some
+  layers, and a refused lightmap or overlay pass the wrong look in Thief
+  and Unreal Tournament. Which game sent which refusal is not split out.
+  The last blend refused, ONE / INVSRCALPHA, is premultiplied alpha.
+- The fault's module at 00B00000 is not V9XHAL (B0400000); naming it
+  needs the module list at the time of the crash.
+
+### Also found: reports from this machine fail
+
+`C:\WINDOWS\SYSTEM\V9XTRACE.EXE` here is 0.59.0's (6899f1cd): its snapshot
+says `abi-mismatch` against the f9bda92c driver, so a report the owner
+sends carries no counters. run-release-checks installed eight files and
+never V9XTRACE; the snapshot above used the matching copy in `C:\V9XREL`.
+The runner now installs V9XTRACE.EXE with the others.
+
+### Next
+
+A windowed Thief run with snapshots before and after, the refused blend
+pairs counted, and the engine reset's caller recorded; the module list at
+Thief's fault. Nothing changed on the machine for this section: one
+V9XTRACE run, the notes file read.

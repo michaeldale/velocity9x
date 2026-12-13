@@ -99,6 +99,12 @@ $installFiles = [ordered]@{
     'GLIDE2X.DLL'  = 'C:\V9XSTAGE\V9XNG2.BIN'
     'GLIDE3X.DLL'  = 'C:\V9XSTAGE\V9XNG3.BIN'
     'ATI3DCIF.DLL' = 'C:\V9XSTAGE\V9XNCIF.BIN'
+    # The trace tool too, which the INF also puts in SYSTEM: without it a
+    # machine kept the V9XTRACE of its last Have Disk install, and a user's
+    # report from it read abi-mismatch against the new driver (M-7V636C,
+    # 0.59.0's tool under 1.7.0's driver, docs\issues\2026-11-21-riva128-
+    # owner-game-notes-0.59.0.md, 2026-12-13).
+    'V9XTRACE.EXE' = 'C:\V9XSTAGE\V9XNTRC.BIN'
 }
 $guestDir = 'C:\V9XREL'
 # Probe executable -> the report it leaves in C:\V9XDIAG and the local name
@@ -1199,7 +1205,7 @@ $md += ''
 if ($Baseline) {
     $md += 'Nothing installed: the probes ran on the driver each machine had.'
 } else {
-    $md += 'All eight files by WININIT rename (no `NUL=` lines), each machine restarted'
+    $md += 'Every SYSTEM file the package holds (driver, mini-VDD, HAL, settings page, OpenGL, Glide, 3DCIF and V9XTRACE) by WININIT rename (no `NUL=` lines), each machine restarted'
     $md += "by ``reset``, then every installed file's SHA-256 compared with the package:"
 }
 $md += ''
