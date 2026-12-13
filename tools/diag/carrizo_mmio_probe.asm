@@ -69,13 +69,22 @@ CZ_DIOC_MESSAGE         equ 20h
 CZ_IN_MESSAGE           equ (CZ_IN_OFFSETS + CZ_OFFSET_MAX * 4)
 CZ_IN_MESSAGE_BYTES     equ (CZ_IN_MESSAGE + 8)
 ; Family 15h northbridge, bus 0 device 18h function 5: NB P-state control
-; (170h) and status (174h) through
-; AMD's CF8h extended-register bits 27:24 (EnableCf8ExtCfg), and its id
-; (00h) as a control. Read
-; only, around /msg; message 0 sends nothing and only reads.
-CZ_PCI_D18F5_170        equ 8100c570h
-CZ_PCI_D18F5_174        equ 8100c574h
+; (170h) and status (174h), and its id (00h) as a control. Read only,
+; around /msg; message 0 sends nothing and only reads. 170h and 174h lie
+; above FFh, and CF8h extended access (EnableCf8ExtCfg) is off on
+; M-XP7053 (both read 0 through it), so they are read through the MMIO
+; configuration window whose base MSR C001_0058 holds (bit 0 enable,
+; bits 39:20 base). Refused if the window is off or above 4 GiB.
 CZ_PCI_D18F5_000        equ 8000c500h
+CZ_MSR_MMIO_CFG_BASE    equ 0c0010058h
+CZ_ECAM_D18F5           equ 0c5000h
+; D18F2 is 3000h below D18F5 in the window: DRAM configuration high (94h,
+; MemClkFreq for memory P-state 0) and its memory P-state 1 copy (2E0h).
+CZ_ECAM_D18F2_FROM_F5   equ 3000h
+; /msg:F170:value is not an SMU message: it writes D18F5x170 (NB P-state
+; control) through the window instead, before the reads.
+CZ_MSG_WRITE_D18F5_170  equ 0f170h
+CZ_ECAM_BYTES           equ 1000h
 CZ_VENDOR_ATI           equ 1002h
 CZ_DEVICE_CARRIZO       equ 9874h
 CZ_CFG_BAR5             equ 24h
@@ -125,7 +134,7 @@ CZ_IN_MIN_BYTES         equ 8
 ; Output layout, in dwords. Must match struct v9x_czmm_result in
 ; carrizo_mmio_probe_win32.c.
 CZ_HEADER_DWORDS        equ 16
-CZ_QUERY_DWORDS         equ 8
+CZ_QUERY_DWORDS         equ 14
 CZ_RESULT_DWORDS        equ (CZ_HEADER_DWORDS + CZ_OFFSET_MAX * 3 + CZ_QUERY_DWORDS)
 
 ; The SMU's message registers (smu_8_0_d.h mmSMU_MP1_SRBM2P_MSG_0, _RESP_0,
@@ -585,7 +594,8 @@ EndProc CZ_Smu_Pin
 
 ; One SMU message (CZMsgId, CZMsgArg) when the SMU answered its last one.
 ; CZQuery: 0 RESP before, 1 RESP, 2 ARG after, 3 polls, 4-6 D18F5x170,
-; x174 and x00 after it, 7 flags.
+; x174 and x00 after it, 7 flags, 8-11 D18F5x160-16C (NB P-states 0-3),
+; 12-13 D18F2x94 and x2E0.
 BeginProc CZ_Smu_One
     pushad
     mov     esi, CZMmio
@@ -599,6 +609,8 @@ BeginProc CZ_Smu_One
 CZ_Smu_One_Ready:
     cmp     CZMsgId, 0
     je      short CZ_Smu_One_Done
+    cmp     CZMsgId, CZ_MSG_WRITE_D18F5_170
+    je      short CZ_Smu_One_Done
     mov     eax, CZMsgId
     mov     edx, CZMsgArg
     mov     edi, OFFSET32 CZQuery + 4
@@ -606,12 +618,46 @@ CZ_Smu_One_Ready:
     jnc     short CZ_Smu_One_Done
     or      CZQuery[28], CZ_Q_PIN_FAILED
 CZ_Smu_One_Done:
-    mov     eax, CZ_PCI_D18F5_170
-    call    CZ_Pci_Read
-    mov     CZQuery[16], eax
-    mov     eax, CZ_PCI_D18F5_174
-    call    CZ_Pci_Read
-    mov     CZQuery[20], eax
+    mov     ecx, CZ_MSR_MMIO_CFG_BASE
+    db      0fh, 32h                ; rdmsr (the DDK assembler is in 386 mode)
+    test    eax, 1
+    jz      CZ_Smu_One_No_Ecam
+    test    edx, edx
+    jnz     CZ_Smu_One_No_Ecam
+    and     eax, 0fff00000h
+    add     eax, CZ_ECAM_D18F5
+    VMMcall _MapPhysToLinear,<eax,CZ_ECAM_BYTES,0>
+    cmp     eax, 0ffffffffh
+    je      CZ_Smu_One_No_Ecam
+    cmp     CZMsgId, CZ_MSG_WRITE_D18F5_170
+    jne     short CZ_Smu_One_Read_Nb
+    mov     edx, [eax+170h]
+    mov     CZQuery[8], edx
+    mov     edx, CZMsgArg
+    mov     [eax+170h], edx
+CZ_Smu_One_Read_Nb:
+    mov     edx, [eax+170h]
+    mov     CZQuery[16], edx
+    mov     edx, [eax+174h]
+    mov     CZQuery[20], edx
+    mov     edx, [eax+160h]
+    mov     CZQuery[32], edx
+    mov     edx, [eax+164h]
+    mov     CZQuery[36], edx
+    mov     edx, [eax+168h]
+    mov     CZQuery[40], edx
+    mov     edx, [eax+16ch]
+    mov     CZQuery[44], edx
+    sub     eax, CZ_ECAM_D18F2_FROM_F5
+    mov     edx, [eax+94h]
+    mov     CZQuery[48], edx
+    mov     edx, [eax+2e0h]
+    mov     CZQuery[52], edx
+    jmp     short CZ_Smu_One_Id
+CZ_Smu_One_No_Ecam:
+    mov     CZQuery[16], 0ffffffffh
+    mov     CZQuery[20], 0ffffffffh
+CZ_Smu_One_Id:
     mov     eax, CZ_PCI_D18F5_000
     call    CZ_Pci_Read
     mov     CZQuery[24], eax

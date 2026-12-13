@@ -9,7 +9,13 @@ CPU-bound rows unmoved; an unexplained restart 36 s after the pin. Phase 3
 decision. Later that day ([record](../decisions/2026-12-13-carrizo-memory-pstate.md)):
 memory runs at 667 MHz of 933; DisableLowMemoryPstate was accepted and
 moved nothing; a full reset followed that cleared sclk DPM. SMU writes on
-the machine stopped until the owner says whether he switched it off.
+the machine stopped until the owner says whether he switched it off. Then
+([record](../decisions/2026-12-13-carrizo-nb-pstate.md)): memory is held at
+667 MHz by NbPstateHi = 2; the SMU (one NCLK level, no uploaded table)
+and a direct D18F5x170 write both failed to raise it. The next step for
+memory is the clock-table upload. sclk level 7 did not apply at idle and
+the machine reset under DB3D; another reset came with no SMU write, so
+the machine resets on its own as well.
 
 Machine: M-XP7053 (HP, AMD GX-420GI, Radeon R7E `1002:9874`), remote help;
 the owner offered it on 2026-12-13 and asked whether the GPU ever boosts.

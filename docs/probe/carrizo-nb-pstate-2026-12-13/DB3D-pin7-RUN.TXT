@@ -1,0 +1,18 @@
+ConfigId=carrizo-1.7.0-sclk
+Environment=metal
+Endpoint=relay:M-XP7053
+Guest=W9QI1BD3
+GuestUptimeMs=770952
+GuestBootCounter=214
+Agent=0.20.1 v0.20.1
+Build=381b802
+Version=v0.12.0+18
+Mode=
+ToolOrder=DBCAPS,DB3D
+Arguments=/env:metal /config:carrizo-1.7.0-sclk
+V9xTrace=False
+Db3dInterface=dx7
+Db3d8Interface=dx9
+Velocity9xDirect3DDdi=
+Tool.DBCAPS ok 16.2s 20261213-161032\DBCAPS.INI
+Tool.DB3D died 449.7s 20261213-161032\DB3D.INI

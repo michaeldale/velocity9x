@@ -39,7 +39,7 @@
 /* The capture plus the SMU queries (Phase 1 of docs\plans\ati-carrizo-
  * sclk-dpm.md), with /query only. */
 #define V9X_CZMM_CAPTURE_QUERY 2u
-#define V9X_CZMM_QUERY_DWORDS  8u
+#define V9X_CZMM_QUERY_DWORDS  14u
 /* Phase 2, with /pin:N only: enable sclk DPM unless it is on, pin sclk
  * to level N (0-7), then capture. */
 #define V9X_CZMM_PIN_BASE      0x10u
@@ -899,6 +899,12 @@ void __stdcall V9xCarrizoMmioEntry(void)
         v9x_key("SmuMessage", "D18F5x170", v9x_result.query[4]);
         v9x_key("SmuMessage", "D18F5x174", v9x_result.query[5]);
         v9x_key("SmuMessage", "D18F5x00", v9x_result.query[6]);
+        v9x_key("SmuMessage", "D18F5x160", v9x_result.query[8]);
+        v9x_key("SmuMessage", "D18F5x164", v9x_result.query[9]);
+        v9x_key("SmuMessage", "D18F5x168", v9x_result.query[10]);
+        v9x_key("SmuMessage", "D18F5x16C", v9x_result.query[11]);
+        v9x_key("SmuMessage", "D18F2x94", v9x_result.query[12]);
+        v9x_key("SmuMessage", "D18F2x2E0", v9x_result.query[13]);
     } else if (v9x_dioc_code >= V9X_CZMM_PIN_BASE) {
         /* carrizo_mmio_probe.asm CZ_Smu_Pin: flags 1 attempted, 2 SMU
          * not ready, 10h DPM was already on, 20h a message failed. */
