@@ -108,6 +108,49 @@ int WINAPI WinMain(HINSTANCE i, HINSTANCE p, LPSTR c, int s)
                 check_format(d3d, 23, 0ul, RTYPE_VOLUMETEXTURE,
                              formats[k].f));
     }
+    /* The same on an X8R8G8B8 desktop, where a 32-bit game asks: a
+     * render-target texture there needs the format's OFFSCREEN_
+     * RENDERTARGET, or SAME_FORMAT[_UP_TO_ALPHA]_RENDERTARGET to match
+     * the display (Madagascar's 512x512 A8R8G8B8 camera texture, GitHub
+     * issue 50). */
+    for (k = 0; k < sizeof(formats) / sizeof(formats[0]); ++k) {
+        fprintf(out, "Texture %-9s on X888 %08lx  RenderTarget %08lx"
+                "  RT texture %08lx\n",
+                formats[k].n,
+                check_format(d3d, 22, 0ul, RTYPE_TEXTURE, formats[k].f),
+                check_format(d3d, 22, USAGE_RENDERTARGET, RTYPE_SURFACE,
+                             formats[k].f),
+                check_format(d3d, 22, USAGE_RENDERTARGET, RTYPE_TEXTURE,
+                             formats[k].f));
+    }
+    /* Direct3D 9's answer to the same questions: IDirect3D9
+     * CheckDeviceFormat is slot 10 too, with the same arguments. */
+    {
+        HMODULE lib9 = LoadLibrary("d3d9.dll");
+        CREATE8 create9 = lib9 != 0 ?
+            (CREATE8)GetProcAddress(lib9, "Direct3DCreate9") : 0;
+        void *d3d9 = create9 != 0 ? create9(32) : 0;
+        static const UINT rt[] = { 21, 22, 23 };
+        static const char *const rt_name[] = { "A8R8G8B8", "X8R8G8B8",
+                                               "R5G6B5" };
+        UINT a;
+
+        fprintf(out, "Direct3DCreate9 %s\n", d3d9 != 0 ? "ok" : "failed");
+        for (a = 0; d3d9 != 0 && a < 3; ++a) {
+            fprintf(out, "D3D9 %-9s texture on X888 %08lx on 565 %08lx"
+                    "  RT texture on X888 %08lx on 565 %08lx\n",
+                    rt_name[a],
+                    check_format(d3d9, 22, 0ul, RTYPE_TEXTURE, rt[a]),
+                    check_format(d3d9, 23, 0ul, RTYPE_TEXTURE, rt[a]),
+                    check_format(d3d9, 22, USAGE_RENDERTARGET, RTYPE_TEXTURE,
+                                 rt[a]),
+                    check_format(d3d9, 23, USAGE_RENDERTARGET, RTYPE_TEXTURE,
+                                 rt[a]));
+        }
+        if (d3d9 != 0) {
+            ((unsigned long (__stdcall *)(void *))SLOT(d3d9, 2))(d3d9);
+        }
+    }
     /* The HAL device's D3DCAPS8 (IDirect3D8 GetDeviceCaps, slot 13), all
      * 53 dwords: TextureCaps is 15, MaxTextureWidth 22, Height 23,
      * MaxTextureAspectRatio 26. */

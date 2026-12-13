@@ -1,0 +1,33 @@
+Madagascar Game\Game.exe (2,342,912 bytes), image base 400000, sections .text _rwcseg .rdata .data _rwdseg .data1 .rsrc .reloc
+Disassembly (Capstone) of the function holding the fault address 0x44305A:
+00443020  sub    esp, 0x10
+00443023  push   esi
+00443024  push   edi
+00443025  mov    esi, ecx
+00443027  call   0x442fa0
+0044302c  mov    ecx, dword ptr [esi + 0x30]
+0044302f  mov    edi, 1
+00443034  shl    edi, cl
+00443036  push   0x505
+0044303b  push   0
+0044303d  push   edi
+0044303e  push   edi
+0044303f  call   0x4e2bb0
+00443044  push   1
+00443046  push   0
+00443048  push   edi
+00443049  push   edi
+0044304a  mov    dword ptr [esi + 0x50], eax
+0044304d  call   0x4e2bb0
+00443052  mov    dword ptr [esi + 0x54], eax
+00443055  mov    eax, dword ptr [esi + 0x50]
+00443058  xor    ecx, ecx
+0044305a  mov    cl, byte ptr [eax + 0x20]   <== fault, eax = 0
+0044305d  xor    edx, edx
+0044305f  mov    dh, byte ptr [eax + 0x23]
+00443062  mov    eax, dword ptr [eax + 0x14]
+00443065  and    ecx, 7
+00443068  or     ecx, edx
+0044306a  push   ecx
+0044306b  push   eax
+0044306c  push   0

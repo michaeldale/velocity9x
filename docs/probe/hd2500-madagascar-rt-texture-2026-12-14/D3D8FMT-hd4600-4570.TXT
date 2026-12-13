@@ -1,0 +1,105 @@
+Desktop 1024x768 format 23 hr=00000000
+Modes 10: 16-bit 5, 32-bit 5, other 0
+CheckDeviceType HAL (display, back, windowed):
+  565/565 full 00000000  565/565 win 00000000
+  X888/X888 full 00000000  X888/A888 full 00000000
+  desktop(23)/same win 00000000
+Texture R8G8B8    on 565 8876086a  RenderTarget 8876086a  RT texture 8876086a  Cube 8876086a  Volume 8876086a
+Texture A8R8G8B8  on 565 00000000  RenderTarget 8876086a  RT texture 8876086a  Cube 00000000  Volume 8876086a
+Texture X8R8G8B8  on 565 00000000  RenderTarget 8876086a  RT texture 8876086a  Cube 00000000  Volume 8876086a
+Texture R5G6B5    on 565 00000000  RenderTarget 00000000  RT texture 00000000  Cube 00000000  Volume 8876086a
+Texture X1R5G5B5  on 565 8876086a  RenderTarget 8876086a  RT texture 8876086a  Cube 8876086a  Volume 8876086a
+Texture A1R5G5B5  on 565 00000000  RenderTarget 8876086a  RT texture 8876086a  Cube 00000000  Volume 8876086a
+Texture A4R4G4B4  on 565 00000000  RenderTarget 8876086a  RT texture 8876086a  Cube 00000000  Volume 8876086a
+Texture A8        on 565 8876086a  RenderTarget 8876086a  RT texture 8876086a  Cube 8876086a  Volume 8876086a
+Texture X4R4G4B4  on 565 8876086a  RenderTarget 8876086a  RT texture 8876086a  Cube 8876086a  Volume 8876086a
+Texture P8        on 565 8876086a  RenderTarget 8876086a  RT texture 8876086a  Cube 8876086a  Volume 8876086a
+Texture L8        on 565 8876086a  RenderTarget 8876086a  RT texture 8876086a  Cube 8876086a  Volume 8876086a
+Texture A8L8      on 565 8876086a  RenderTarget 8876086a  RT texture 8876086a  Cube 8876086a  Volume 8876086a
+Texture V8U8      on 565 00000000  RenderTarget 8876086a  RT texture 8876086a  Cube 00000000  Volume 8876086a
+Texture Q8W8V8U8  on 565 00000000  RenderTarget 8876086a  RT texture 8876086a  Cube 00000000  Volume 8876086a
+Texture DXT1      on 565 00000000  RenderTarget 8876086a  RT texture 8876086a  Cube 00000000  Volume 8876086a
+Texture DXT3      on 565 00000000  RenderTarget 8876086a  RT texture 8876086a  Cube 00000000  Volume 8876086a
+Texture DXT5      on 565 00000000  RenderTarget 8876086a  RT texture 8876086a  Cube 00000000  Volume 8876086a
+Texture R8G8B8    on X888 8876086a  RenderTarget 8876086a  RT texture 8876086a
+Texture A8R8G8B8  on X888 00000000  RenderTarget 00000000  RT texture 00000000
+Texture X8R8G8B8  on X888 00000000  RenderTarget 00000000  RT texture 00000000
+Texture R5G6B5    on X888 00000000  RenderTarget 8876086a  RT texture 8876086a
+Texture X1R5G5B5  on X888 8876086a  RenderTarget 8876086a  RT texture 8876086a
+Texture A1R5G5B5  on X888 00000000  RenderTarget 8876086a  RT texture 8876086a
+Texture A4R4G4B4  on X888 00000000  RenderTarget 8876086a  RT texture 8876086a
+Texture A8        on X888 8876086a  RenderTarget 8876086a  RT texture 8876086a
+Texture X4R4G4B4  on X888 8876086a  RenderTarget 8876086a  RT texture 8876086a
+Texture P8        on X888 8876086a  RenderTarget 8876086a  RT texture 8876086a
+Texture L8        on X888 8876086a  RenderTarget 8876086a  RT texture 8876086a
+Texture A8L8      on X888 8876086a  RenderTarget 8876086a  RT texture 8876086a
+Texture V8U8      on X888 00000000  RenderTarget 8876086a  RT texture 8876086a
+Texture Q8W8V8U8  on X888 00000000  RenderTarget 8876086a  RT texture 8876086a
+Texture DXT1      on X888 00000000  RenderTarget 8876086a  RT texture 8876086a
+Texture DXT3      on X888 00000000  RenderTarget 8876086a  RT texture 8876086a
+Texture DXT5      on X888 00000000  RenderTarget 8876086a  RT texture 8876086a
+Direct3DCreate9 ok
+D3D9 A8R8G8B8  texture on X888 00000000 on 565 00000000  RT texture on X888 00000000 on 565 8876086a
+D3D9 X8R8G8B8  texture on X888 00000000 on 565 00000000  RT texture on X888 00000000 on 565 8876086a
+D3D9 R5G6B5    texture on X888 00000000 on 565 00000000  RT texture on X888 8876086a on 565 00000000
+GetDeviceCaps HAL hr=00000000
+Caps00 00000001
+Caps01 00000000
+Caps02 00000000
+Caps03 00080000
+Caps04 00000000
+Caps05 00000001
+Caps06 00000000
+Caps07 0008a650
+Caps08 00000072
+Caps09 00000190
+Caps10 000000ff
+Caps11 0000033f
+Caps12 0000033f
+Caps13 000000ff
+Caps14 00084208
+Caps15 00034805
+Caps16 0303033f
+Caps17 0303033f
+Caps18 00000000
+Caps19 00000007
+Caps20 00000000
+Caps21 0000001f
+Caps22 00001000
+Caps23 00001000
+Caps24 00000000
+Caps25 00000800
+Caps26 00000000
+Caps27 00000001
+Caps28 501502f9
+Caps29 c5fff800
+Caps30 c5fff800
+Caps31 45fff800
+Caps32 45fff800
+Caps33 00000000
+Caps34 000000ff
+Caps35 00000004
+Caps36 00e0104f
+Caps37 00000004
+Caps38 00000004
+Caps39 00000000
+Caps40 00000000
+Caps41 00000000
+Caps42 00000000
+Caps43 00000000
+Caps44 3f800000
+Caps45 0000ffff
+Caps46 0000ffff
+Caps47 00000001
+Caps48 000000ff
+Caps49 fffe0000
+Caps50 00000000
+Caps51 ffff0101
+Caps52 3f800000
+Depth D16_LOCKABLE on 565 8876086a
+Depth D32          on 565 8876086a
+Depth D15S1        on 565 8876086a
+Depth D24S8        on 565 00000000
+Depth D24X8        on 565 00000000
+Depth D24X4S4      on 565 8876086a
+Depth D16          on 565 00000000
