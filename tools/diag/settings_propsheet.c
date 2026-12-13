@@ -14,7 +14,7 @@
  *
  * The first tab only reports. The Advanced tab writes keys the driver
  * already reads - [Velocity9x] Direct3D, Direct3DDdi, VSync, HighColor,
- * GdiAccel, D3DSoftSysMem and the [Velocity9x.Direct3DDdi] program list -
+ * GdiAccel, D3DSoftSysMem, StartupLogo and the [Velocity9x.Direct3DDdi] program list -
  * and C:\V9XDIAG\NOWC.TXT, write combining's off switch.
  *
  * The module is built without a C runtime, so COM is implemented with
@@ -837,6 +837,32 @@ static int v9x_page_apply_wc(HWND dialog)
     return selected ? 1 : 2;
 }
 
+/* Packages that leave Glide to the vendor omit this checkbox. */
+static int v9x_page_logo_loaded;
+
+static int v9x_page_logo_changed(HWND dialog)
+{
+    return GetDlgItem(dialog, V9X_IDC_STARTUP_LOGO) != 0 &&
+           (IsDlgButtonChecked(dialog, V9X_IDC_STARTUP_LOGO) ==
+            BST_CHECKED) != v9x_page_logo_loaded;
+}
+
+static int v9x_page_apply_logo(HWND dialog)
+{
+    if (!v9x_page_logo_changed(dialog)) {
+        return 0;
+    }
+    if (!WritePrivateProfileStringA(V9X_SETTINGS_SECTION, "StartupLogo",
+                                    v9x_page_logo_loaded ? 0 : "1",
+                                    V9X_SETTINGS_INI)) {
+        MessageBoxA(dialog, "Could not save the Glide startup logo setting "
+                    "in SYSTEM.INI.", v9x_page_caption, MB_OK | MB_ICONWARNING);
+        return 0;
+    }
+    v9x_page_logo_loaded = !v9x_page_logo_loaded;
+    return 1;
+}
+
 /*
  * Every control, one message that says when each change lands.
  *
@@ -855,13 +881,18 @@ static void v9x_page_apply(HWND dialog)
     int wrote_gdi = v9x_page_apply_gdi(dialog);
     int wrote_soft = v9x_page_apply_soft(dialog);
     int wrote_wc = v9x_page_apply_wc(dialog);
+    int wrote_logo = v9x_page_apply_logo(dialog);
     char text[640];
 
     if (!wrote_d3d && !wrote_layout && !wrote_vsync && !wrote_ddi &&
-        !wrote_gdi && !wrote_soft && !wrote_wc) {
+        !wrote_gdi && !wrote_soft && !wrote_wc && !wrote_logo) {
         return;
     }
     lstrcpyA(text, "Your changes have been saved.");
+    if (wrote_logo) {
+        lstrcatA(text, "\n\nThe startup logo setting applies to the next "
+                       "game that uses Velocity9x Glide.");
+    }
     if (wrote_vsync || wrote_ddi) {
         lstrcatA(text, "\n\nVertical sync and the Direct3D interface apply "
                        "from the next DirectDraw or Direct3D program.");
@@ -1359,7 +1390,8 @@ static BOOL CALLBACK v9x_page_dialog_proc(HWND dialog,
 /* Whether any control differs from what the page loaded, for Apply. */
 static int v9x_page_any_changed(HWND dialog)
 {
-    return v9x_page_selected_d3d(dialog) != v9x_page_d3d_loaded ||
+    return v9x_page_logo_changed(dialog) ||
+           v9x_page_selected_d3d(dialog) != v9x_page_d3d_loaded ||
            v9x_page_selected_layout(dialog) != v9x_page_layout_loaded ||
            v9x_page_selected_vsync(dialog) != v9x_page_vsync_loaded ||
            v9x_page_selected_ddi(dialog) != v9x_page_ddi_loaded ||
@@ -1391,6 +1423,15 @@ static BOOL CALLBACK v9x_advanced_dialog_proc(HWND dialog,
         v9x_page_fill_vsync(dialog);
         v9x_page_fill_ddi(dialog);
         v9x_page_fill_gdi(dialog);
+        if (GetDlgItem(dialog, V9X_IDC_STARTUP_LOGO) != 0) {
+            char setting[4];
+
+            v9x_page_logo_loaded = GetPrivateProfileStringA(
+                V9X_SETTINGS_SECTION, "StartupLogo", "", setting,
+                sizeof(setting), V9X_SETTINGS_INI) == 1ul && setting[0] == '1';
+            CheckDlgButton(dialog, V9X_IDC_STARTUP_LOGO,
+                           v9x_page_logo_loaded ? BST_CHECKED : BST_UNCHECKED);
+        }
         v9x_page_soft_loaded = v9x_page_status.soft_sysmem_request != 0;
         CheckDlgButton(dialog, V9X_IDC_SOFT_SYSMEM,
                        v9x_page_soft_loaded ? BST_CHECKED : BST_UNCHECKED);
@@ -1438,6 +1479,7 @@ static BOOL CALLBACK v9x_advanced_dialog_proc(HWND dialog,
               LOWORD(wparam) == V9X_IDC_GDI_ACCEL) &&
              HIWORD(wparam) == CBN_SELCHANGE) ||
             ((LOWORD(wparam) == V9X_IDC_SOFT_SYSMEM ||
+              LOWORD(wparam) == V9X_IDC_STARTUP_LOGO ||
               LOWORD(wparam) == V9X_IDC_WRITE_COMBINE_SWITCH) &&
              HIWORD(wparam) == BN_CLICKED)) {
             if (LOWORD(wparam) == V9X_IDC_DIRECT3D_MODE) {

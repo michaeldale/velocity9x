@@ -357,6 +357,7 @@ function Get-V9xHostSourceNames {
         'src\glide\glide_texmem.c',
         'src\glide\glide_texfmt.c',
         'src\glide\glide_state.c',
+        'src\glide\glide_splash.c',
         # GLIDE3X.DLL's pure logic (docs\plans\glide-3x-wrapper.md, Phase 1).
         'src\glide3\glide3_layout.c',
         # ATI3DCIF.DLL's pure logic (docs\plans\ati-3dcif-wrapper.md, Phase 2).
@@ -508,6 +509,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_glide_vertex.c',
         'tests\host\test_glide_texture.c',
         'tests\host\test_glide_state.c',
+        'tests\host\test_glide_splash.c',
         'tests\host\test_glide3_layout.c',
         'tests\host\test_cif_vertex.c',
         'tests\host\test_cif_state.c',

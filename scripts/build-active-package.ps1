@@ -92,7 +92,8 @@ $miniVddVbeCollect = ($familyManifest.Build.MiniVddVbeCollect -ne $false)
     -VesaTrace:$VesaTrace -MonitorPowerTrial:$MonitorPowerTrial
 & (Join-Path $PSScriptRoot "build-settings.ps1") -BuildId $BuildId `
     -ModesSummary $familyManifest.Package.ModesSummary
-& (Join-Path $PSScriptRoot "build-settings-page.ps1") -BuildId $BuildId `
+$shipsGlide = Test-V9xFamilyShipsGlide -Family $familyManifest
+& (Join-Path $PSScriptRoot "build-settings-page.ps1") -BuildId $BuildId -NoGlide:(!$shipsGlide) `
     -ModesSummary $familyManifest.Package.ModesSummary
 if (-not $SkipShared) {
     & (Join-Path $PSScriptRoot "build-shared-components.ps1") `
@@ -145,7 +146,6 @@ Copy-Item -LiteralPath (Join-Path $repoRoot "build\opengl\v9xgl.dll") `
 # A family whose card has its own Glide ships neither DLL; a copy left in the
 # output folder by an earlier build is removed so the file-set check below
 # sees what this build made.
-$shipsGlide = Test-V9xFamilyShipsGlide -Family $familyManifest
 foreach ($glideFile in @("GLIDE2X.DLL", "GLIDE3X.DLL")) {
     Remove-Item -LiteralPath (Join-Path $outputDir $glideFile) -Force `
         -ErrorAction SilentlyContinue

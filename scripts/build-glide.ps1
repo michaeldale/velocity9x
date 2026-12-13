@@ -34,7 +34,7 @@ $entries = Get-V9xGlideEntries -RepoRoot $repoRoot
 # DirectDraw device. The rest is the pure logic the host tests also compile; built here under
 # the DLL's options (no C runtime, warnings as errors) as well.
 $objects = @()
-foreach ($name in @('glide_dll', 'glide_core', 'glide_surface', 'glide_vertex', 'glide_texmem', 'glide_texfmt', 'glide_state')) {
+foreach ($name in @('glide_dll', 'glide_core', 'glide_surface', 'glide_splash', 'glide_vertex', 'glide_texmem', 'glide_texfmt', 'glide_state')) {
     $source = Join-Path $repoRoot "src\glide\$name.c"
     $object = Join-Path $output "$name.obj"
     & $compiler '-bt=nt' '-bd' '-zq' '-wx' '-we' '-zl' '-s' '-ox' `

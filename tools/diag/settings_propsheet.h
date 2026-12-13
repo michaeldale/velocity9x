@@ -58,6 +58,7 @@
 #define V9X_IDC_SOFT_SYSMEM           2042
 #define V9X_IDC_GDI_ACCEL             2043
 #define V9X_IDC_WRITE_COMBINE_SWITCH  2044
+#define V9X_IDC_STARTUP_LOGO          2045
 /* The per-program interface dialog and its controls. */
 #define V9X_ID_DDI_PROGRAMS   2200
 #define V9X_IDC_PROG_LIST     2201

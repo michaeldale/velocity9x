@@ -2256,6 +2256,7 @@ if ($statusText -notmatch 'V9X_DD_ENGINE_TYPE_INTEL_GEN3' -or
 $propsheetText = Get-Content -Raw -LiteralPath (
     Join-Path $repoRoot 'tools\diag\settings_propsheet.c')
 $pageKeys = @(
+    @{ Key = '"StartupLogo"';            Reader = 'src\glide\glide_surface.c' },
     @{ Key = '"GdiAccel"';               Reader = 'src\display16\gdi_accel.c' },
     @{ Key = '"D3DSoftSysMem"';          Reader = 'src\display16\dd16.c' },
     @{ Key = '"Direct3DDdi"';            Reader = 'src\display16\dd16.c' },

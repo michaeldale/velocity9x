@@ -9,6 +9,7 @@
 #include <windows.h>
 #include <ddraw.h>
 #include "glide_surface.h"
+#include "glide_splash.h"
 
 typedef HRESULT (WINAPI *V9X_GLIDE_DDRAW_CREATE)(GUID *, LPDIRECTDRAW *,
                                                  IUnknown *);
@@ -36,6 +37,9 @@ static v9x_u32 v9x_glide_hwtex_failures;
 static int v9x_glide_flip_pending;
 /* The colour buffers are 5:5:5 rather than 565. */
 static int v9x_glide_target_555;
+
+static void v9x_glide_startup_logo(v9x_u32 width, v9x_u32 height,
+                                   v9x_u32 buffers);
 
 static void v9x_glide_zero(void *block, DWORD bytes)
 {
@@ -269,12 +273,14 @@ int v9x_glide_device_open(void *window, v9x_u32 width, v9x_u32 height,
                    desc.dwBackBufferCount + 1ul);
     v9x_glide_log3("device: target 555=%lu", (DWORD)v9x_glide_target_555,
                    0ul, 0ul);
+    v9x_glide_startup_logo(width, height, desc.dwBackBufferCount + 1ul);
     return 1;
 }
 
 void v9x_glide_device_close(void)
 {
     v9x_glide_open = 0;
+    v9x_glide_flip_pending = 0;
     v9x_glide_interface = 0;
     if (v9x_glide_depth != 0) {
         IDirectDrawSurface_Release(v9x_glide_depth);
@@ -378,19 +384,132 @@ static void v9x_glide_restore(void)
  */
 #define V9X_GLIDE_FLIP_WAIT_MS 50ul
 
-void v9x_glide_device_wait_flip(void)
+static int v9x_glide_wait_pending(void)
 {
     DWORD start;
+    HRESULT hr;
 
     if (!v9x_glide_flip_pending || v9x_glide_back == 0) {
+        return 1;
+    }
+    start = GetTickCount();
+    do {
+        hr = IDirectDrawSurface_GetFlipStatus(v9x_glide_back, DDGFS_ISFLIPDONE);
+    } while (hr == DDERR_WASSTILLDRAWING &&
+             GetTickCount() - start < V9X_GLIDE_FLIP_WAIT_MS);
+    v9x_glide_flip_pending = 0;
+    return hr == DD_OK;
+}
+
+void v9x_glide_device_wait_flip(void)
+{
+    (void)v9x_glide_wait_pending();
+}
+
+/* Keep the splash out of the game's Glide state, swap count and capture.
+ * Nothing here needs a texture, an aux buffer or a change of display mode.
+ * A busy or lost chain ends playback instead of holding up the game. */
+static int v9x_glide_logo_present(const V9X_GLIDE_SPLASH *frame,
+                                  v9x_u32 width, v9x_u32 height)
+{
+    V9X_R3D_ABI_DRAW draw;
+    V9X_R3D_ABI_OUTCOME outcome;
+    v9x_u32 first = 0ul;
+    DWORD start;
+    HRESULT hr;
+
+    if (!v9x_glide_open || GetForegroundWindow() != v9x_glide_window ||
+        !v9x_glide_wait_pending()) {
+        return 0;
+    }
+    v9x_glide_zero(&draw, sizeof(draw));
+    draw.struct_bytes = sizeof(draw);
+    draw.generation = v9x_glide_description.generation;
+    draw.target.surface = v9x_glide_back;
+    draw.state.src_blend = 2ul; /* D3DBLEND_ONE */
+    draw.state.dst_blend = 1ul; /* D3DBLEND_ZERO */
+    draw.state.write_mask = V9X_R3D_ABI_WRITE_RGB;
+    draw.state.scissor_right = width;
+    draw.state.scissor_bottom = height;
+    while (first < frame->triangles) {
+        draw.vertices = frame->vertices + first * 3ul;
+        draw.triangle_count = frame->triangles - first;
+        if (draw.triangle_count > V9X_R3D_ABI_BATCH_MAX) {
+            draw.triangle_count = V9X_R3D_ABI_BATCH_MAX;
+        }
+        if (v9x_glide_interface->draw(&draw, &outcome) != V9X_R3D_RESULT_OK) {
+            return 0;
+        }
+        first += draw.triangle_count;
+    }
+    if (v9x_glide_interface->flush(draw.generation) != V9X_R3D_RESULT_OK) {
+        return 0;
+    }
+    start = GetTickCount();
+    do {
+        hr = IDirectDrawSurface_Flip(v9x_glide_primary, 0, 0);
+        if (hr == DD_OK) {
+            v9x_glide_flip_pending = 1;
+            return 1;
+        }
+    } while (hr == DDERR_WASSTILLDRAWING &&
+             GetTickCount() - start < V9X_GLIDE_FLIP_WAIT_MS);
+    return 0;
+}
+
+static void v9x_glide_startup_logo(v9x_u32 width, v9x_u32 height,
+                                   v9x_u32 buffers)
+{
+    static int played;
+    char setting[4];
+    V9X_GLIDE_SPLASH *frame;
+    DWORD start, elapsed;
+    DWORD next = 0ul;
+    v9x_u32 shown = 0ul;
+    int ok = 1;
+
+    if (played || GetPrivateProfileStringA("Velocity9x", "StartupLogo", "",
+            setting, sizeof(setting), "SYSTEM.INI") != 1ul || setting[0] != '1' ||
+        GetForegroundWindow() != v9x_glide_window ||
+        GetModuleHandleA("V9XGLIDP.EXE") != 0 ||
+        (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0) {
         return;
     }
-    v9x_glide_flip_pending = 0;
-    start = GetTickCount();
-    while (IDirectDrawSurface_GetFlipStatus(v9x_glide_back, DDGFS_ISFLIPDONE) ==
-               DDERR_WASSTILLDRAWING &&
-           GetTickCount() - start < V9X_GLIDE_FLIP_WAIT_MS) {
+    /* One attempt per loaded wrapper, even if the game reopens at a
+     * different resolution. Do not keep a mesh buffer during the game. */
+    played = 1;
+    frame = (V9X_GLIDE_SPLASH *)LocalAlloc(LMEM_FIXED, sizeof(*frame));
+    if (frame == 0) {
+        return;
     }
+    start = GetTickCount();
+    while ((elapsed = GetTickCount() - start) < V9X_GLIDE_SPLASH_MS) {
+        if (!v9x_glide_open || GetForegroundWindow() != v9x_glide_window ||
+            (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0) {
+            break;
+        }
+        if (elapsed < next) {
+            Sleep(1);
+            continue;
+        }
+        v9x_glide_splash_frame(frame, width, height, elapsed);
+        ok = v9x_glide_logo_present(frame, width, height);
+        if (!ok) {
+            break;
+        }
+        ++shown;
+        next = ((elapsed * 60ul / 1000ul + 1ul) * 1000ul + 59ul) / 60ul;
+    }
+    /* Rotate a black frame through every colour buffer, including the
+     * extra one. Stop on a refusal or lost ownership, as for the scene. */
+    v9x_glide_splash_frame(frame, width, height, V9X_GLIDE_SPLASH_MS);
+    while (ok && shown != 0ul && buffers != 0ul) {
+        ok = v9x_glide_logo_present(frame, width, height);
+        --buffers;
+    }
+    LocalFree((HLOCAL)frame);
+    v9x_glide_log3("startup logo: frames=%lu ms=%lu ok=%lu",
+                   shown, GetTickCount() - start, (DWORD)ok);
 }
 
 int v9x_glide_device_swap(v9x_u32 interval)
