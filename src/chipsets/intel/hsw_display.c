@@ -50,6 +50,28 @@ v9x_status v9x_intel_ivb_plane_split(v9x_u32 offset, v9x_u32 bytes_per_pixel,
     return V9X_STATUS_OK;
 }
 
+/*
+ * Only the two pipe-A input codes choose the eDP transcoder. Pipe B or C,
+ * a disabled function, or a code Haswell does not define leave transcoder
+ * A, which is what every Haswell before this read: the desktop i5-4570
+ * drives its monitor that way.
+ */
+void v9x_intel_hsw_pipe_a_transcoder(v9x_u32 edp_func_ctl, v9x_u32 *conf,
+                                     v9x_u32 *vtotal)
+{
+    v9x_u32 input = edp_func_ctl & V9X_INTEL_HSW_DDI_EDP_INPUT_MASK;
+
+    if ((edp_func_ctl & V9X_INTEL_HSW_DDI_FUNC_ENABLE) != 0ul &&
+        (input == V9X_INTEL_HSW_DDI_EDP_INPUT_A_ON ||
+         input == V9X_INTEL_HSW_DDI_EDP_INPUT_A_ONOFF)) {
+        *conf = V9X_INTEL_HSW_PIPECONF_EDP;
+        *vtotal = V9X_INTEL_HSW_TRANS_VTOTAL_EDP;
+        return;
+    }
+    *conf = V9X_INTEL_HSW_PIPEACONF;
+    *vtotal = V9X_INTEL_HSW_TRANS_VTOTAL_A;
+}
+
 int v9x_intel_hsw_scanout_live(v9x_u32 pipeconf, v9x_u32 dspcntr)
 {
     if ((pipeconf & V9X_INTEL_HSW_PIPECONF_ENABLE) == 0ul ||

@@ -140,6 +140,45 @@ static void test_ivb_plane_split(void)
           V9X_STATUS_INVALID_ARGUMENT);
 }
 
+/*
+ * Which transcoder pipe A feeds, from TRANS_DDI_FUNC_CTL_EDP (bit 31
+ * enable, 14:12 the input pipe; i915_reg.h as recalled, not measured on an
+ * eDP Haswell: docs\issues\2026-12-13-haswell-edp-flips-declined.md). The
+ * scanout then reads that transcoder's PIPECONF and VTOTAL.
+ */
+static void test_pipe_a_transcoder(void)
+{
+    v9x_u32 conf = 0ul;
+    v9x_u32 vtotal = 0ul;
+
+    /* The i5-4570's desktop: the eDP transcoder off, so transcoder A. */
+    v9x_intel_hsw_pipe_a_transcoder(0ul, &conf, &vtotal);
+    CHECK(conf == V9X_INTEL_HSW_PIPEACONF &&
+          vtotal == V9X_INTEL_HSW_TRANS_VTOTAL_A);
+    /* Enabled, fed by pipe A always on (0) or on/off (4): the eDP one. */
+    v9x_intel_hsw_pipe_a_transcoder(0x80000000ul, &conf, &vtotal);
+    CHECK(conf == V9X_INTEL_HSW_PIPECONF_EDP &&
+          vtotal == V9X_INTEL_HSW_TRANS_VTOTAL_EDP);
+    v9x_intel_hsw_pipe_a_transcoder(0x8a034000ul, &conf, &vtotal);
+    CHECK(conf == V9X_INTEL_HSW_PIPECONF_EDP &&
+          vtotal == V9X_INTEL_HSW_TRANS_VTOTAL_EDP);
+    /* Fed by pipe B (5) or C (6): pipe A is on transcoder A. */
+    v9x_intel_hsw_pipe_a_transcoder(0x80005000ul, &conf, &vtotal);
+    CHECK(conf == V9X_INTEL_HSW_PIPEACONF &&
+          vtotal == V9X_INTEL_HSW_TRANS_VTOTAL_A);
+    v9x_intel_hsw_pipe_a_transcoder(0x80006000ul, &conf, &vtotal);
+    CHECK(conf == V9X_INTEL_HSW_PIPEACONF &&
+          vtotal == V9X_INTEL_HSW_TRANS_VTOTAL_A);
+    /* Input A but not enabled: transcoder A. */
+    v9x_intel_hsw_pipe_a_transcoder(0x00004000ul, &conf, &vtotal);
+    CHECK(conf == V9X_INTEL_HSW_PIPEACONF &&
+          vtotal == V9X_INTEL_HSW_TRANS_VTOTAL_A);
+    /* An input value no Haswell defines (7): transcoder A, not a guess. */
+    v9x_intel_hsw_pipe_a_transcoder(0x80007000ul, &conf, &vtotal);
+    CHECK(conf == V9X_INTEL_HSW_PIPEACONF &&
+          vtotal == V9X_INTEL_HSW_TRANS_VTOTAL_A);
+}
+
 unsigned int v9x_run_intel_hsw_display_tests(void)
 {
     failures = 0u;
@@ -147,5 +186,6 @@ unsigned int v9x_run_intel_hsw_display_tests(void)
     test_ivb_plane_split();
     test_scanout_live();
     test_in_vblank();
+    test_pipe_a_transcoder();
     return failures;
 }

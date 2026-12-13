@@ -79,6 +79,8 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ### After 1.0 (the plan's "Not in 1.0")
 
+- [2026-12-13 Haswell laptops: every DirectDraw flip is declined on the built-in eDP panel (V9X-S8SPGD, Precision M4800: FlipHandled 0, FlipDeclined 3297, DrawsIntoPresented 311108); the scanout checks transcoder A only, and eDP is normally on Haswell's separate eDP transcoder (recalled, not measured); test build going to the reporter](2026-12-13-haswell-edp-flips-declined.md)
+
 - [2026-12-13 HD 4600: DB3D and DB3D8 sometimes vanish during Direct3D teardown after their last test passed (5 of 17 runs, both HALs, both depths, both interfaces; once mid-run in Test.Clear.Target); the NETGEAR window ruled out; cause not found](2026-12-13-hd4600-db3d-dies-at-teardown.md)
 
 - [2026-12-09 3D Rage I (Mach64 GT) reports 4754 like the Rage II and has no depth buffer, paletted textures or fog; the class choice ignores the revision, so it would be driven as a Rage II with Z; desk finding from the VOGONS Rage thread, no Rage I run](2026-12-09-rage-i-shares-4754-with-rage-ii.md)

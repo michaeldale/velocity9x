@@ -85,6 +85,32 @@ v9x_status v9x_intel_hsw_plane_split(v9x_u32 offset, v9x_u32 bytes_per_pixel,
 v9x_status v9x_intel_ivb_plane_split(v9x_u32 offset, v9x_u32 bytes_per_pixel,
                                      v9x_u32 *surf, v9x_u32 *linoff);
 
+/*
+ * Haswell's eDP transcoder (i915_reg.h as recalled: TRANSCODER_EDP's
+ * PIPECONF at 7F008h, its timings from 6F000h, TRANS_DDI_FUNC_CTL_EDP at
+ * 6F400h; not measured on an eDP Haswell,
+ * docs\issues\2026-12-13-haswell-edp-flips-declined.md). A laptop's own
+ * panel is normally fed pipe A -> eDP transcoder -> DDI A with transcoder A
+ * off, so the scanout must read the eDP transcoder's PIPECONF and VTOTAL
+ * there. Pipe A's DSL and plane A keep their addresses. Ivy Bridge and
+ * Sandy Bridge have no eDP transcoder.
+ */
+#define V9X_INTEL_HSW_TRANS_DDI_FUNC_CTL_EDP ((v9x_u32)0x0006f400ul)
+#define V9X_INTEL_HSW_TRANS_VTOTAL_EDP       ((v9x_u32)0x0006f00cul)
+#define V9X_INTEL_HSW_PIPECONF_EDP           ((v9x_u32)0x0007f008ul)
+/* TRANS_DDI_FUNC_CTL: enable 31; for the eDP transcoder, the input pipe in
+ * 14:12: 0 pipe A always on, 4 pipe A on/off, 5 pipe B, 6 pipe C. */
+#define V9X_INTEL_HSW_DDI_FUNC_ENABLE        ((v9x_u32)0x80000000ul)
+#define V9X_INTEL_HSW_DDI_EDP_INPUT_MASK     ((v9x_u32)0x00007000ul)
+#define V9X_INTEL_HSW_DDI_EDP_INPUT_A_ON     ((v9x_u32)0x00000000ul)
+#define V9X_INTEL_HSW_DDI_EDP_INPUT_A_ONOFF  ((v9x_u32)0x00004000ul)
+
+/* The PIPECONF and VTOTAL registers of the transcoder pipe A feeds, given
+ * TRANS_DDI_FUNC_CTL_EDP: the eDP transcoder's when it is enabled with
+ * pipe A as its input, transcoder A's otherwise. */
+void v9x_intel_hsw_pipe_a_transcoder(v9x_u32 edp_func_ctl, v9x_u32 *conf,
+                                     v9x_u32 *vtotal);
+
 /* Non-zero when pipe A is enabled and running and plane A is enabled: the
  * only configuration the scanout serves, and the only one in which
  * PIPEADSL is read. */

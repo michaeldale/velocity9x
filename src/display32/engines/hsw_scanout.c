@@ -11,11 +11,15 @@
  * (docs\decisions\2026-10-17-haswell-phase-f3-flips.md).
  *
  * Nothing here runs unless the 16-bit side stamped INTEL_GEN75 with
- * V9X_DD_ENGINE_CAP_FLIP, and no register is read beyond PIPEACONF and
- * DSPACNTR until both say pipe A and plane A are live. The arithmetic is
- * src\chipsets\intel\hsw_display.c, host-tested.
+ * V9X_DD_ENGINE_CAP_FLIP, and no register is read beyond the transcoder's
+ * PIPECONF and DSPACNTR until both say pipe A and plane A are live. On
+ * Haswell the transcoder is the one TRANS_DDI_FUNC_CTL_EDP says pipe A
+ * feeds: a laptop's own panel is on the eDP transcoder, with transcoder A
+ * off (docs\issues\2026-12-13-haswell-edp-flips-declined.md). The
+ * arithmetic is src\chipsets\intel\hsw_display.c, host-tested.
  */
 #include "ddhal_internal.h"
+#include "velocity9x/diagpaths.h"
 #include "velocity9x/intel_hsw_display.h"
 
 /* The base the last flip wrote, so its completion can be recognised. */
@@ -67,30 +71,128 @@ int v9x_hsw_scanout_active(void)
         v9x_hal->engine.engine_type != V9X_DD_ENGINE_TYPE_INTEL_GEN75 ||
         v9x_hal->engine.control_linear_base == 0ul ||
         v9x_hal->engine.mapped_aperture_bytes <
-            V9X_INTEL_HSW_DSPASURFLIVE + 4ul) {
+            V9X_INTEL_HSW_PIPECONF_EDP + 4ul) {
         return 0;
     }
     return (v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_FLIP) != 0ul;
 }
 
+static int v9x_hsw_scanout_is_ivb(void);
+
+/*
+ * The transcoder's words, once per HAL load, in C:\V9XDIAG\V9XHSWTC.INI:
+ * the eDP transcoder's function control and PIPECONF, transcoder A's
+ * PIPECONF, and which the scanout chose. No eDP Haswell has been measured
+ * (docs\issues\2026-12-13-haswell-edp-flips-declined.md); this is the
+ * measurement a field machine sends back. V9XHAL's statics are shared by
+ * every process, so "once" is once until the DLL unloads.
+ */
+static int v9x_hsw_transcoder_reported = 0;
+
+static void v9x_hsw_report_text(HANDLE file, const char *text)
+{
+    DWORD written;
+    DWORD length = 0ul;
+
+    while (text[length] != '\0') {
+        ++length;
+    }
+    (void)WriteFile(file, text, length, &written, 0);
+}
+
+static void v9x_hsw_report_hex(HANDLE file, const char *key, DWORD value)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    char text[11];
+    DWORD index;
+
+    v9x_hsw_report_text(file, key);
+    for (index = 0ul; index < 8ul; ++index) {
+        text[index] = digits[(value >> ((7ul - index) * 4ul)) & 0xful];
+    }
+    text[8] = '\r';
+    text[9] = '\n';
+    text[10] = '\0';
+    v9x_hsw_report_text(file, text);
+}
+
+static void v9x_hsw_report_transcoder(DWORD edp_func_ctl, DWORD chosen_conf)
+{
+    HANDLE file;
+
+    CreateDirectoryA(V9X_DIAG_DIR, 0);
+    file = CreateFileA(V9X_DIAG_HSW_TRANSCODER_INI, GENERIC_WRITE, 0, 0,
+                       CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    if (file == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    v9x_hsw_report_text(file, "[HswTranscoder]\r\nChosen=");
+    v9x_hsw_report_text(file, chosen_conf == V9X_INTEL_HSW_PIPECONF_EDP
+                                  ? "edp\r\n" : "a\r\n");
+    v9x_hsw_report_hex(file, "DdiFuncCtlEdp=", edp_func_ctl);
+    v9x_hsw_report_hex(file, "PipeConfEdp=",
+                       *v9x_hsw_scanout_reg(V9X_INTEL_HSW_PIPECONF_EDP));
+    v9x_hsw_report_hex(file, "PipeConfA=",
+                       *v9x_hsw_scanout_reg(V9X_INTEL_HSW_PIPEACONF));
+    v9x_hsw_report_hex(file, "VTotalEdp=",
+                       *v9x_hsw_scanout_reg(V9X_INTEL_HSW_TRANS_VTOTAL_EDP));
+    v9x_hsw_report_hex(file, "VTotalA=",
+                       *v9x_hsw_scanout_reg(V9X_INTEL_HSW_TRANS_VTOTAL_A));
+    v9x_hsw_report_hex(file, "DspCntrA=",
+                       *v9x_hsw_scanout_reg(V9X_INTEL_HSW_DSPACNTR));
+    (void)CloseHandle(file);
+}
+
+/*
+ * The PIPECONF and VTOTAL of the transcoder pipe A feeds. Haswell reads
+ * TRANS_DDI_FUNC_CTL_EDP at every look, as the scanout reads PIPECONF at
+ * every look: a mode set may move the pipe. Ivy Bridge and Sandy Bridge
+ * have no eDP transcoder and keep transcoder A without reading 6F400h.
+ */
+static void v9x_hsw_scanout_transcoder(v9x_u32 *conf, v9x_u32 *vtotal)
+{
+    DWORD edp_func_ctl;
+
+    if (v9x_hsw_scanout_is_ivb()) {
+        *conf = V9X_INTEL_HSW_PIPEACONF;
+        *vtotal = V9X_INTEL_HSW_TRANS_VTOTAL_A;
+        return;
+    }
+    edp_func_ctl =
+        *v9x_hsw_scanout_reg(V9X_INTEL_HSW_TRANS_DDI_FUNC_CTL_EDP);
+    v9x_intel_hsw_pipe_a_transcoder(edp_func_ctl, conf, vtotal);
+    if (!v9x_hsw_transcoder_reported) {
+        v9x_hsw_transcoder_reported = 1;
+        v9x_hsw_report_transcoder(edp_func_ctl, *conf);
+    }
+}
+
 int v9x_hsw_scanout_live(void)
 {
+    v9x_u32 conf;
+    v9x_u32 vtotal;
+
     if (!v9x_hsw_scanout_active()) {
         return 0;
     }
+    v9x_hsw_scanout_transcoder(&conf, &vtotal);
     return v9x_intel_hsw_scanout_live(
-        *v9x_hsw_scanout_reg(V9X_INTEL_HSW_PIPEACONF),
+        *v9x_hsw_scanout_reg(conf),
         *v9x_hsw_scanout_reg(V9X_INTEL_HSW_DSPACNTR));
 }
 
 int v9x_hsw_in_vblank(void)
 {
+    v9x_u32 conf;
+    v9x_u32 vtotal;
+
     if (!v9x_hsw_scanout_live()) {
         return 0;
     }
+    v9x_hsw_scanout_transcoder(&conf, &vtotal);
     return v9x_intel_hsw_in_vblank(
         *v9x_hsw_scanout_reg(V9X_INTEL_HSW_PIPEADSL),
-        *v9x_hsw_scanout_reg(V9X_INTEL_HSW_TRANS_VTOTAL_A));
+        *v9x_hsw_scanout_reg(vtotal));
 }
 
 /* Ivy Bridge pans a linear plane through PRI_LINOFF in bytes; Haswell's
