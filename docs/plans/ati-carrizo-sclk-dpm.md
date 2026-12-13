@@ -15,7 +15,11 @@ the machine stopped until the owner says whether he switched it off. Then
 and a direct D18F5x170 write both failed to raise it. The next step for
 memory is the clock-table upload. sclk level 7 did not apply at idle and
 the machine reset under DB3D; another reset came with no SMU write, so
-the machine resets on its own as well.
+the machine resets on its own as well. The clock-table upload cannot raise memory:
+the table has no memory or NCLK entries
+([record](../decisions/2026-12-13-carrizo-nb-p1.md)).
+DisableLowMemoryPstate(1) holds the NB at P1 (1100 MHz); memory stays at
+667 MHz and fill barely moves.
 
 Machine: M-XP7053 (HP, AMD GX-420GI, Radeon R7E `1002:9874`), remote help;
 the owner offered it on 2026-12-13 and asked whether the GPU ever boosts.

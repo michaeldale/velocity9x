@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-13 Carrizo R7E: SMU clock table holds no memory clocks, upload not built; DisableLowMemoryPstate(1) holds NB P1 (1100 MHz), memory still 667 MHz, fill barely moves](2026-12-13-carrizo-nb-p1.md)
 - [2026-12-13 Carrizo R7E: memory held at 667 MHz by NbPstateHi = 2, unraised by the SMU or a direct write; sclk level 7 did not apply at idle, reset under DB3D; one reset with no SMU write](2026-12-13-carrizo-nb-pstate.md)
 - [2026-12-13 Carrizo R7E: memory at 667 MHz of 933; DisableLowMemoryPstate accepted, memory unmoved; a full reset followed that cleared sclk DPM; SMU writes stopped](2026-12-13-carrizo-memory-pstate.md)
 - [2026-12-13 Carrizo R7E: sclk DPM enabled and pinned at level 4 (480 MHz, 1087 mV) by SMU messages; held across a restart (cause unknown, 36 s after) and a DB3D run; DB3D fill 4-23 % faster, CPU rows unmoved](2026-12-13-carrizo-sclk-dpm-phase2.md)
