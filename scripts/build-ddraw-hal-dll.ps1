@@ -487,9 +487,18 @@ foreach ($relative in $sources) {
     # docs\plans\d3d-core-throughput.md). So are the DrawPrimitives2 walker
     # and FVF conversion, the record run and the state translation, which
     # every DDI 6 triangle passes through once the Rage 128 gives every
-    # program DDI 6 (2026-10-24, review item 4).
+    # program DDI 6 (2026-10-24, review item 4). The HD 4600's draw path
+    # and the shared fog, placement, handle, T&L, raster and selection code
+    # with the flip layer (ddhal_core) are optimised since 2026-12-13: on
+    # the i5-4570 DB3D's per-triangle and per-call rows fell by a median
+    # 10 % (DB3D8 7 %), fill rows unchanged, V9XD32 passing in all four
+    # modes (docs\decisions\2026-12-13-haswell-hal-ox.md and its -v9xd32
+    # record). The Gen3 files were tried too and moved nothing on the
+    # netbook, whose hot code was already in this list
+    # (docs\decisions\2026-12-13-netbook-hal-ox.md), so they stay out.
     $optimise = @()
-    if ($name -match 'mach64|rage2|^d3d_core$|^d3d_(dp2|state)$|^r3d_(clip|cull|records)$|^d3d_r128(_map)?$|^r128_(3d|cce|ring)$') {
+    if ($name -match 'mach64|rage2|^d3d_core$|^d3d_(dp2|state)$|^r3d_(clip|cull|records)$|^d3d_r128(_map)?$|^r128_(3d|cce|ring)$' -or
+        $name -match '^d3d_hsw(_map)?$|^hsw_(3d|pipe|vs|ps11|ps20)$|^eng_hsw$|^ddhal_core$|^d3d_(fog|place|handles|tnl|raster|select)$') {
         $optimise = @('-ox')
     }
     & $compiler "-bt=nt" "-bd" "-zq" "-wx" "-we" "-zl" "-s" @optimise `
