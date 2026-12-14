@@ -1,8 +1,8 @@
 # Haswell laptops: every DirectDraw flip is declined on the built-in eDP panel
 
-Date: 2026-12-13. Status: open; cause hypothesised from the code and from
-i915 as recalled, not measured; a test build that reads the registers and
-tries the fix is going to the reporter.
+Date: 2026-12-13. Status: fixed (`75f6a72c`); the cause measured on the
+reporter's M4800 2026-12-14 (last section). The reporter's own 3DMark
+re-run is not yet reported.
 
 ## The report
 
@@ -62,3 +62,25 @@ chosen to `C:\V9XDIAG\V9XHSWTC.INI`, and (2) takes the eDP transcoder's
 configuration and timing when `TRANS_DDI_FUNC_CTL_EDP` is enabled and fed
 by pipe A. Check on the i5-4570 first that the desktop still chooses
 transcoder A and flips.
+
+## 2026-12-14: measured on the M4800
+
+Fixed in `75f6a72c` (flip through the eDP transcoder when it carries
+pipe A). On the reporter's M4800 (M-R177KX), running the PR 51/52 rework
+HAL (`8bce7d7c-dirty`, same content as `e6964a9d`), the HAL's own record
+`C:\V9XDIAG\V9XHSWTC.INI` read:
+
+| Key | Value |
+|---|---|
+| `Chosen` | `edp` |
+| `DdiFuncCtlEdp` | `82214002` (enabled, pipe A input) |
+| `PipeConfEdp` | `C0000010` |
+| `PipeConfA` | `00000000` (transcoder A off) |
+| `VTotalEdp` / `VTotalA` | `04750437` / `04750437` |
+
+So the hypothesis holds on this machine: the panel runs through the eDP
+transcoder with transcoder A off. The snapshot of that boot had
+`FlipHandled` 2, `FlipDeclined` 0 (only the release probes ran), and the
+release probes' V9XD32 rows passed (`docs/probe/panel-controls-2026-12-14/`).
+3DMark 2001 SE on the panel, the run that showed the flicker, has not
+been repeated.
