@@ -66,7 +66,9 @@ $sources = @(
     # The 16-colour trap repair's decision, for settings_syncmodes.c.
     (Join-Path $repoRoot "src\common\mode_trap.c"),
     # The first-logon switch to the display's own size, likewise.
-    (Join-Path $repoRoot "src\common\native_size.c")
+    (Join-Path $repoRoot "src\common\native_size.c"),
+    # The panel-controls profile string, for settings_panel.c.
+    (Join-Path $repoRoot "src\common\panel_profile.c")
 )
 $objects = @()
 $library = Join-Path $outputDir "v9xsetp.dll"

@@ -293,6 +293,8 @@ typedef void (*v9x_hw16_write_fn)(const char *key, const char *value);
 #define V9X_HW16_EVENT_DPMS         6u
 
 struct v9x_mode_masks;
+/* velocity9x\panel_controls.h's V9X_PANEL_READINGS, for panel_controls. */
+struct v9x_panel_readings;
 
 typedef struct v9x_hw16_ops {
     /* Family id, matching packaging\families\<id>. Diagnostic only. */
@@ -607,6 +609,30 @@ typedef struct v9x_hw16_ops {
     unsigned short (V9X_LEAF_FAR *panel_scanout)(
         const V9X_HW16_DEVICE *device, unsigned short width,
         unsigned short height, unsigned short bpp, unsigned short pitch);
+#endif
+
+    /*
+     * Built-in panel controls (velocity9x\panel_controls.h): image size,
+     * filter, backlight and colour for a laptop's internal panel. One
+     * entry for every chip: src\display16\panel16.c owns the profile, the
+     * DCI command and the timing, and calls this with the device the PCI
+     * scan matched and one of the V9X_PANEL_OP_* operations:
+     *
+     *   QUERY     profile and readings null: what the panel offers;
+     *   APPLY     put back the last apply, then apply PROFILE;
+     *   READBACK  fill READINGS, writing nothing;
+     *   RELEASE   put back the last apply, before a BIOS mode set.
+     *
+     * Returns V9X_PANEL_SIGNATURE with the V9X_PANEL_CAP_* bits, or 0 for
+     * a device the family has no backend for. The hook picks its own
+     * chips. Far and given the device, as after_mode_set is. APPENDED
+     * 2026-12-14; present only in a family whose manifest defines
+     * V9X_HW16_PANEL_CONTROLS (docs\plans\panel-controls.md).
+     */
+#ifdef V9X_HW16_PANEL_CONTROLS
+    unsigned short (V9X_LEAF_FAR *panel_controls)(
+        const V9X_HW16_DEVICE *device, unsigned short operation,
+        const unsigned char *profile, struct v9x_panel_readings *readings);
 #endif
 } V9X_HW16_OPS;
 

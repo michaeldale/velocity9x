@@ -5,6 +5,7 @@
  */
 #include "velocity9x/intel_hsw.h"
 #include "velocity9x/i9xx_pool.h"
+#include "velocity9x/leaf16.h"
 
 /* GGMS 0, 1 and 2 are 0, 1 and 2 MB; 3 is reserved (datasheet 3.1.13). */
 #define V9X_INTEL_HSW_GGMS_RESERVED ((v9x_u16)3u)
@@ -357,6 +358,45 @@ v9x_u32 V9X_I9XX_FAR v9x_intel_hsw_rps_request_mhz(v9x_u32 rpnswreq)
 {
     return v9x_intel_hsw_rps_mhz((rpnswreq >> V9X_INTEL_HSW_RPS_REQ_SHIFT) &
                                  V9X_INTEL_HSW_RPS_REQ_MASK);
+}
+
+#define V9X_INTEL_HSW_MC_RATIO_MASK  0x0ful
+#define V9X_INTEL_HSW_MC_REF_100     0x10ul
+#define V9X_INTEL_HSW_MC_REQ_FIELDS  0x1ful
+#define V9X_INTEL_HSW_MC_100_MIN     7u
+#define V9X_INTEL_HSW_MC_100_MAX     12u
+#define V9X_INTEL_HSW_MC_133_MIN     3u
+#define V9X_INTEL_HSW_MC_133_MAX     10u
+
+/*
+ * In 16-bit operations only, as v9x_intel_hsw_rps_mhz above: HSWCODE cannot
+ * reach __U4M or __U4D. 133.33 MHz is 400/3 MHz, so the clock in kHz is
+ * (ratio x 400 x 1000 + 1) / 3, rounded: the whole MHz part, then the
+ * remainder's thirds of a MHz.
+ */
+v9x_u32 V9X_I9XX_FAR v9x_intel_hsw_memory_khz(v9x_u32 request,
+                                              v9x_u32 data)
+{
+    unsigned short ratio = (unsigned short)(data & V9X_INTEL_HSW_MC_RATIO_MASK);
+    unsigned short thirds;
+
+    if ((request & ~V9X_INTEL_HSW_MC_REQ_FIELDS) != 0ul ||
+        data == 0xfffffffful ||
+        (request & V9X_INTEL_HSW_MC_RATIO_MASK) != (v9x_u32)ratio) {
+        return 0ul;
+    }
+    if ((request & V9X_INTEL_HSW_MC_REF_100) != 0ul) {
+        if (ratio < V9X_INTEL_HSW_MC_100_MIN || ratio > V9X_INTEL_HSW_MC_100_MAX) {
+            return 0ul;
+        }
+        return V9X_LEAF_MUL16(ratio * 100u, 1000u);
+    }
+    if (ratio < V9X_INTEL_HSW_MC_133_MIN || ratio > V9X_INTEL_HSW_MC_133_MAX) {
+        return 0ul;
+    }
+    thirds = (unsigned short)(ratio * 400u);
+    return V9X_LEAF_MUL16(thirds / 3u, 1000u) +
+           (v9x_u32)(unsigned short)(((thirds % 3u) * 1000u + 1u) / 3u);
 }
 
 v9x_status V9X_I9XX_FAR v9x_intel_hsw_pool_layout(

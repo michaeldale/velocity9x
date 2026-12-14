@@ -30,8 +30,8 @@
 
 #include "velocity9x/diagpaths.h"
 #include "velocity9x/hw16.h"
-#ifdef V9X_INTEL_GMA_FAMILY
-#include "hsw_panel16.h"
+#ifdef V9X_HW16_PANEL_CONTROLS
+#include "panel16.h"
 #endif
 #include "velocity9x/vbe16.h"
 #include "velocity9x/vbe_cache.h"
@@ -1338,8 +1338,9 @@ WORD FAR PASCAL V9xHardwareEnable(void)
     }
 
     v9x_hardware_stage_code = 2u;
-#ifdef V9X_INTEL_GMA_FAMILY
-    v9x_panel_release();
+#ifdef V9X_HW16_PANEL_CONTROLS
+    /* The VBIOS sets the mode over the panel state it handed over. */
+    v9x_panel16_release(device);
 #endif
     if (v9x_vbe_set_mode(v9x_active_vbe_mode, v9x_vbe_mode_flags) == 0u) {
         return 0u;
@@ -1478,8 +1479,8 @@ static WORD v9x_hardware_reset_steps(void)
 {
     const V9X_HW16_DEVICE *device = v9x_hw16_active_device();
 
-#ifdef V9X_INTEL_GMA_FAMILY
-    v9x_panel_release();
+#ifdef V9X_HW16_PANEL_CONTROLS
+    v9x_panel16_release(device);
 #endif
     if (v9x_vbe_set_mode(v9x_active_vbe_mode, v9x_vbe_mode_flags) == 0u) {
         return 0u;

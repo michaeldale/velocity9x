@@ -30,6 +30,7 @@
 #include "velocity9x/vsync.h"
 #include "settings_propsheet.h"
 #include "settings_status.h"
+#include "settings_panel.h"
 
 /* Where the one writable setting lives. The same pair is in
  * tools\diag\settings_status.c, src\display16\dd16.c and
@@ -1583,9 +1584,6 @@ static DWORD WINAPI v9x_ext_release(void *self)
     return (DWORD)count;
 }
 
-int v9x_panel_present(void);
-BOOL CALLBACK v9x_panel_dialog_proc(HWND,UINT,WPARAM,LPARAM);
-
 static LONG WINAPI v9x_ext_add_pages(void *self,
                                      V9X_ADD_PAGE_PROC add_page,
                                      LPARAM lparam)
@@ -1595,9 +1593,10 @@ static LONG WINAPI v9x_ext_add_pages(void *self,
     BYTE *bytes = (BYTE *)&page;
     WORD index;
 
-    /* Two pages at the stock tab size rather than one larger page, which
-     * would resize the whole native dialog: the information page, then the
-     * settings page. */
+    /* Pages at the stock tab size rather than one larger page, which would
+     * resize the whole native dialog: the information page, the settings
+     * page, and the built-in panel's page where the driver reports one
+     * (settings_panel.c). */
     static const struct {
         WORD resource;
         DLGPROC procedure;
@@ -1612,9 +1611,10 @@ static LONG WINAPI v9x_ext_add_pages(void *self,
     if (add_page == 0) {
         return V9X_E_POINTER;
     }
-    for (which = 0u; which < sizeof(pages)/sizeof(pages[0]); ++which) {
-        if (pages[which].resource == V9X_ID_PAGE_PANEL && !v9x_panel_present())
+    for (which = 0u; which < sizeof(pages) / sizeof(pages[0]); ++which) {
+        if (pages[which].resource == V9X_ID_PAGE_PANEL && !v9x_panel_present()) {
             continue;
+        }
         for (index = 0u; index < sizeof(page); ++index) {
             bytes[index] = 0u;
         }

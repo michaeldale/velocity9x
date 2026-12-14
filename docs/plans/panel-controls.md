@@ -1,0 +1,107 @@
+# Built-in panel controls
+
+Image size, scaling filter, backlight, contrast, saturation, gamma and
+white balance for a laptop's internal panel, from a "Velocity9x Panel" tab
+in Display Properties.
+
+## Where it came from
+
+sdz wrote the feature for the mobile HD 4600 (8086:0416) in a Dell
+Precision M4800, and sent it as GitHub PR 51. The same author sent PR 52,
+the Haswell clock report. Both were reviewed on 2026-12-14 and reworked
+before merging, for two reasons:
+
+- They broke the C rules. PR 51 had an `enum` in a header shared by the
+  16-bit and 32-bit images, a function defined in a header, `goto`, missing
+  braces, short unprefixed names and bare register numbers. Both PRs had
+  `<windows.h>` in a chipset file, which check-tree refuses.
+- PR 51 was written for one chip. The display files called Haswell
+  functions directly, the settings page checked for 8086:0416, and the
+  backlight was keyed to one Dell subsystem id inside the register code.
+
+sdz's two commits are kept as they were. The rework is a separate commit
+on top of them.
+
+## Design
+
+Three layers, so that another chip adds a backend without touching the
+other two:
+
+| Layer | Files | Knows about |
+|---|---|---|
+| Protocol and profile | `include\velocity9x\panel_controls.h`, `src\common\panel_profile.c` | Fields, option indices, capability bits, the DCI operations, the SYSTEM.INI string. OS-free and chip-free. Shared by the settings page, the 16-bit driver and the host tests. |
+| Display glue | `src\display16\panel16.c` (+ `.h`), calls in `dd16.c`, `ddi.c`, `enable16.c` | When to act. It answers `V9X_DDPANEL`, releases the panel before every BIOS mode set and Disable, and reapplies the saved profile after every other event. It touches no register. It is compiled only where the family defines `V9X_HW16_PANEL_CONTROLS`. |
+| Chip backend | the family's `panel_controls` hook (`hw16.h`); for Haswell `src\display16\intel_hsw_mmio16.c` (register window and hook) and `src\chipsets\intel\hsw\hsw_panel.c` (register sequences, OS-free, host-tested) | Registers. It picks its own chips, reports the `V9X_PANEL_CAP_*` groups it can drive, and maps the option indices onto them. |
+
+The settings page (`tools\diag\settings_panel.c`) shows the tab whenever
+the driver's QUERY answer includes `V9X_PANEL_CAP_LCD`. It offers only the
+groups the answer names.
+
+### Adding a chip
+
+1. Write a backend with three behaviours:
+   - QUERY reads only and returns the capability bits;
+   - APPLY first puts back the previous apply, then applies the profile,
+     and remembers each register's old value;
+   - RELEASE puts back every register that still holds what APPLY wrote.
+
+   A field left at 0 means "keep the firmware's value". A register someone
+   else has changed since the apply belongs to them, so RELEASE leaves it
+   alone.
+2. Map the option indices in `panel_controls.h` onto the chip, and
+   document any option it cannot honour. A backend may support some
+   groups and not others.
+3. Point the family's `panel_controls` hook at the backend, and define
+   `V9X_HW16_PANEL_CONTROLS` in the family manifest.
+4. Write a host test against a register array, as
+   `tests\host\test_panel_controls.c` does for Haswell.
+
+Neither the protocol, the profile nor the page changes. A new option (a
+new index, or a new field) does change all three, together.
+
+## Haswell backend, what is known
+
+- **Route.** The eDP transcoder's input select chooses the pipe. If the
+  pipe also feeds another transcoder (a cloned output), the backend
+  refuses.
+- **Image size and filter.** These use the one panel fitter bound to that
+  pipe. The contributed code also requires bits 22:21 of 7F008h to read 0
+  before it moves the fitter. Neither the PR nor i915 names that register.
+  It is kept as written and marked unidentified in `hsw_panel.c`.
+- **Colour.** Contrast, saturation and the gains go through the pipe CSC.
+  An existing matrix is decoded back into those controls, so changing one
+  keeps the others. A matrix nothing here could have built is left to
+  whoever set it. Gamma uses the 8-bit legacy palette, with five presets.
+- **Backlight.** It uses BLC_PWM_PCH_CTL2, and only on machines listed in
+  `v9x_hsw_panel_pwm_machines`. Each row is a measurement: the Dell
+  Precision M4800 (subsystem 05CC:1028), from sdz. Another machine may
+  drive its backlight elsewhere.
+- **Engine closed.** The register window is bound only while the 2D engine
+  is open. The Disable event releases the panel before the engine closes.
+  A BIOS mode set while the engine is already closed finds nothing to
+  release. The next event reapplies on top of whatever the BIOS left, after
+  RELEASE has compared and restored what it can.
+- **Diagnostics.** V9XHW.INI's `PanelControls` is the QUERY answer: 0 with
+  no panel or no engine, `52xx` with the capability bits.
+
+## Status
+
+- Host tests: profile parse and format, and the Haswell backend against
+  the M4800's register layout (sdz's cases, kept).
+- Hardware: sdz ran PR 51 on the M4800. No log or capture came with it, so
+  there is no record of it here. The reworked code has not run on a mobile
+  HD 4600. The first run on sdz's machine is owed: the tab appears, each
+  group applies and restores, the settings survive a mode change, and
+  `PanelControls` appears in V9XHW.INI.
+- The desktop HD 4600 (i5-4570) has no eDP. There the hook must answer 0
+  and the tab must not appear; that machine can check both.
+
+## Later
+
+- Other mobile Haswell ids (HD 4400 0A16, HD 5000/5100), once one is in
+  the INF.
+- Ivy Bridge and Sandy Bridge mobile have different fitter and CSC
+  registers, so each needs a backend of its own.
+- ATI panels: the RS880 and X1300 mobile rows already have panel timing
+  code (`panel_rows`, `panel_scanout`); scaling and backlight would be new
+  backends.

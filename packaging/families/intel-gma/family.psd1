@@ -483,8 +483,14 @@
             # The panel-mode slot plan and the module that runs it at Enable
             # (velocity9x\vbios_panel.h); LEAFCODE, as I9XXCODE is full.
             @{ Name = 'vbios_panel'; Path = 'src\common\vbios_panel.c'; CodeSegment = 'LEAFCODE' }
+            # Built-in panel controls (docs\plans\panel-controls.md): the
+            # chip-neutral profile and display glue, then the Haswell backend
+            # and its register window. LEAFCODE; the _TEXT callers' calls
+            # are far (panel16.h, velocity9x\intel_hsw_mmio16.h).
+            @{ Name = 'panel_profile'; Path = 'src\common\panel_profile.c'; CodeSegment = 'LEAFCODE' }
+            @{ Name = 'panel16'; Path = 'src\display16\panel16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'hsw_panel'; Path = 'src\chipsets\intel\hsw\hsw_panel.c'; CodeSegment = 'LEAFCODE' }
-            @{ Name = 'hsw_panel16'; Path = 'src\display16\hsw_panel16.c'; CodeSegment = 'LEAFCODE' }
+            @{ Name = 'intel_hsw_mmio16'; Path = 'src\display16\intel_hsw_mmio16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'intel_panel16'; Path = 'src\display16\intel_panel16.c'; CodeSegment = 'LEAFCODE' }
             # The Gen3 texture pool's policy and the module that applies it at
             # Enable (docs\plans\intel-gen3-system-memory-textures.md); they
@@ -551,6 +557,8 @@
             @{ Name = 'cursor16'; Path = 'src\display16\cursor16.c'; CodeSegment = 'LEAFCODE' }
         )
         Defines = @('V9X_INTEL_GMA_FAMILY', 'V9X_I9XX_FIRST_WRITE_EXECUTOR',
+                    # The panel_controls hook (hw16.h) and its callers.
+                    'V9X_HW16_PANEL_CONTROLS',
                     # Phase 5's sequencer and its submit path. Both are now
                     # family-derived, exactly as Phase 4's executor is,
                     # because the 2026-09-15 errata-gate decision covers a

@@ -17,8 +17,8 @@
 #include "velocity9x/vsync.h"
 #include "velocity9x/diagpaths.h"
 #include "velocity9x/hw16.h"
-#ifdef V9X_INTEL_GMA_FAMILY
-#include "hsw_panel16.h"
+#ifdef V9X_HW16_PANEL_CONTROLS
+#include "panel16.h"
 #endif
 #include "velocity9x/vbe_modes.h"
 #include "velocity9x/win9x_ddraw_abi.h"
@@ -1836,6 +1836,43 @@ static LONG v9x_hwc_answer(LPVOID input, LPVOID output)
 }
 #endif
 
+#ifdef V9X_HW16_PANEL_CONTROLS
+/*
+ * V9X_DDPANEL (velocity9x\panel_controls.h), from the settings page's Panel
+ * tab: dwParam1 the operation, dwParam2 the reply's size, which must be
+ * the operation's and fit the caller's buffer. src\display16\panel16.c
+ * does the work; 0 refuses.
+ */
+static LONG v9x_dd_panel_command(const V9X_DCICMD FAR *command, LPVOID output)
+{
+    DWORD bytes = command->dwParam2;
+
+    if (output == 0 || bytes == 0ul ||
+        GetSelectorLimit((UINT)((DWORD)output >> 16)) <
+            (DWORD)(WORD)(DWORD)output + bytes - 1ul) {
+        return 0;
+    }
+    if (command->dwParam1 == V9X_PANEL_OP_READBACK &&
+        bytes == sizeof(V9X_PANEL_READINGS)) {
+        (void)v9x_panel16_readback(v9x_hw16_active_device(),
+                                   (V9X_PANEL_READINGS FAR *)output);
+        return 1;
+    }
+    if (bytes != sizeof(DWORD)) {
+        return 0;
+    }
+    if (command->dwParam1 == V9X_PANEL_OP_QUERY) {
+        *(DWORD FAR *)output = v9x_panel16_query(v9x_hw16_active_device());
+        return 1;
+    }
+    if (command->dwParam1 == V9X_PANEL_OP_APPLY) {
+        *(DWORD FAR *)output = v9x_panel16_apply(v9x_hw16_active_device());
+        return 1;
+    }
+    return 0;
+}
+#endif
+
 /*
  * The escapes this driver does not answer, as GDI sends them: one line per
  * distinct (function, queried escape) pair in C:\V9XDIAG\V9XESC.INI, with
@@ -1951,18 +1988,10 @@ LONG __loadds FAR PASCAL Control(LPVOID device,
     if (function == V9X_DCICOMMAND && input != 0) {
         V9X_DCICMD FAR *command = (V9X_DCICMD FAR *)input;
 
-#ifdef V9X_INTEL_GMA_FAMILY
-        if (command->dwVersion == V9X_DD_VERSION && command->dwCommand == V9X_DDPANEL &&
-            command->dwParam1 == V9X_PANEL_READBACK &&
-            command->dwParam2 == sizeof(V9X_PANEL_READINGS) && output) {
-            v9x_panel_readings((V9X_PANEL_READINGS FAR *)output);
-            return 1;
-        }
-        if (command->dwVersion == V9X_DD_VERSION && command->dwCommand == V9X_DDPANEL &&
-            (command->dwParam1 == V9X_PANEL_QUERY || command->dwParam1 == V9X_PANEL_APPLY) &&
-            command->dwParam2 == sizeof(DWORD) && output) {
-            *(DWORD FAR *)output = v9x_panel_action((WORD)command->dwParam1);
-            return 1;
+#ifdef V9X_HW16_PANEL_CONTROLS
+        if (command->dwVersion == V9X_DD_VERSION &&
+            command->dwCommand == V9X_DDPANEL) {
+            return v9x_dd_panel_command(command, output);
         }
 #endif
         if (command->dwVersion == V9X_DD_VERSION &&
