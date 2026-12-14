@@ -88,13 +88,15 @@ new index, or a new field) does change all three, together.
 
 - Host tests: profile parse and format, and the Haswell backend against
   the M4800's register layout (sdz's cases, kept).
-- Hardware: sdz ran PR 51 on the M4800. No log or capture came with it, so
-  there is no record of it here. The reworked code has not run on a mobile
-  HD 4600. The first run on sdz's machine is owed: the tab appears, each
-  group applies and restores, the settings survive a mode change, and
-  `PanelControls` appears in V9XHW.INI.
-- The desktop HD 4600 (i5-4570) has no eDP. There the hook must answer 0
-  and the tab must not appear; that machine can check both.
+- Hardware, 2026-12-14
+  ([2026-12-14-haswell-memory-clock.md](../decisions/2026-12-14-haswell-memory-clock.md)):
+  - on sdz's M4800 the reworked driver reports `PanelControls=521F` (all
+    five groups); the tab appears and reads back sdz's saved profile;
+  - on the i5-4570 it reports 0 and shows no tab.
+- Still owed on the M4800: applying from the tab, restoring the firmware's
+  settings, a full-screen DOS box, and each control's effect on screen.
+  One Glide flip failure there on the install boot could not be reproduced;
+  it is recorded in the same decision.
 
 ## Later
 
