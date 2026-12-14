@@ -179,3 +179,14 @@ for about 4.5 minutes; the snapshot is `V9XSNA-fixed.INI`.
     boot 499.
   - An older V9XD9.EXE in `C:\V9XDIAG` fails Sm3Temps and Sm3Long. It
     was not run on the previous HAL, so it is not compared.
+
+**Test build posted, 2026-12-14.**
+
+- **File:** `velocity9x-1.8.0-67ab9aba-intel-gma-hd4600-stateblock-test.zip`,
+  the whole `intel-gma` package built from the clean 67ab9aba tree.
+  SHA-256 `B02CAD4A7A1619E22F9CE47F6825ACDB096552AAF5AA02CCAA4D7E645005AC68`.
+  Its V9XHAL.DLL is the same code as the dirty HAL measured above; only
+  the build ID differs.
+- **Posted:** on [issue 53](https://github.com/michaeldale/velocity9x/issues/53#issuecomment-7697576679).
+- **Asked of the reporter:** whether the sky shows in a level; whether
+  the game now exits normally; and a report code.
