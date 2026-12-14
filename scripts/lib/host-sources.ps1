@@ -414,6 +414,8 @@ function Get-V9xHostSourceNames {
         # DDI 7's state blocks (D3DDP2OP_STATESET).
         'src\display32\d3d\d3d_sblock.c',
         'tests\host\test_d3d_sblock.c',
+        # The vm family's interface choice (vm_policy.c is a Backend source).
+        'tests\host\test_vm.c',
         # The Direct3D 7 T&L device's front end.
         'src\display32\d3d\d3d_tnl.c',
         'tests\host\test_d3d_tnl.c',

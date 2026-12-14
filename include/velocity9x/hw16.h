@@ -634,6 +634,39 @@ typedef struct v9x_hw16_ops {
         const V9X_HW16_DEVICE *device, unsigned short operation,
         const unsigned char *profile, struct v9x_panel_readings *readings);
 #endif
+
+    /*
+     * Set the mode from registers instead of VBE 4F02h, on the Enable path
+     * and on a full-screen DOS box's return, with the device the PCI scan
+     * matched and the selected row's geometry. Returns 0 to refuse, which
+     * is the same stage 2 refusal a failed 4F02h is. The row's vbe_mode
+     * number is not used. For an adapter whose BIOS lists fewer modes than
+     * its registers set: the vm family's SVGA II and Bochs DISPI
+     * (src\chipsets\vm\vm_hw16.c, docs\plans\vm-family.md). The family's
+     * read_aperture and read_video_memory hooks then report the frame
+     * buffer, since 4F01h knows nothing of a mode it did not set. Far and
+     * given the device, as after_mode_set is. APPENDED 2026-12-14; present
+     * only in a family whose manifest defines V9X_HW16_SET_MODE.
+     */
+#ifdef V9X_HW16_SET_MODE
+    unsigned short (V9X_LEAF_FAR *set_mode)(
+        const V9X_HW16_DEVICE *device, unsigned short width,
+        unsigned short height, unsigned short bpp, unsigned short pitch);
+
+    /*
+     * Load COUNT palette entries from START, before palette16.c's VGA DAC
+     * or 4F09h route: TABLE is GDI's RGBQUAD array (blue, green, red,
+     * reserved per entry, eight bits each). Returns 0 to leave it to the
+     * default route. For an adapter whose 8 bpp mode does not scan through
+     * the VGA DAC: SVGA II reads its own 8-bit palette registers, and the
+     * DAC's 6-bit values left VMware's 8 bpp desktop at a quarter of its
+     * brightness (docs\plans\vm-family.md Phase 1). Far, as set_mode is;
+     * present under the same define.
+     */
+    unsigned short (V9X_LEAF_FAR *load_palette)(
+        const unsigned char *table, unsigned short start,
+        unsigned short count);
+#endif
 } V9X_HW16_OPS;
 
 /* Defined once per family binary, in src\chipsets\<vendor>\*_hw16.c. */

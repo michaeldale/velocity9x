@@ -15,6 +15,7 @@
 #include "velocity9x/sis_6326.h"
 #include "velocity9x/tdfx.h"
 #include "velocity9x/vbe_generic.h"
+#include "velocity9x/vm.h"
 
 static const struct v9x_backend_registry_row v9x_backend_registry_rows[] = {
     { 0x121Au, 0x0009u, v9x_tdfx_backend }, /* 3dfx / vsa100 */
@@ -116,4 +117,6 @@ static const struct v9x_backend_registry_row v9x_backend_registry_rows[] = {
     { 0x5333u, 0x8901u, v9x_s3_virge_backend }, /* s3 / trio64 alias */
     { 0x1039u, 0x6326u, v9x_sis_6326_backend }, /* sis / sis6326 */
     { 0x1234u, 0x1111u, v9x_vbe_generic_backend }, /* vbe / std-vga */
+    { 0x15ADu, 0x0405u, v9x_vm_backend }, /* vm / svga2 */
+    { 0x80EEu, 0xBEEFu, v9x_vm_backend }, /* vm / vbox */
 };

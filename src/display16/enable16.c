@@ -1314,6 +1314,30 @@ static WORD v9x_panel_scanout(const V9X_HW16_DEVICE *device)
 }
 #endif
 
+/* The mode set: the family's registers where it has the hook (hw16.h
+ * set_mode), VBE 4F02h otherwise. A macro without the hook, so the families
+ * that do not define it carry not a byte more of _TEXT. */
+#ifdef V9X_HW16_SET_MODE
+static WORD v9x_family_set_mode(const V9X_HW16_DEVICE *device)
+{
+    WORD width;
+    WORD height;
+    WORD bpp;
+    WORD pitch;
+
+    if (v9x_hw16.set_mode == 0) {
+        return v9x_vbe_set_mode(v9x_active_vbe_mode, v9x_vbe_mode_flags);
+    }
+    if (v9x_selected_mode_geometry(&width, &height, &bpp, &pitch) == 0u) {
+        return 0u;
+    }
+    return v9x_hw16.set_mode(device, width, height, bpp, pitch);
+}
+#else
+#define v9x_family_set_mode(device) \
+    v9x_vbe_set_mode(v9x_active_vbe_mode, v9x_vbe_mode_flags)
+#endif
+
 WORD FAR PASCAL V9xHardwareEnable(void)
 {
     DWORD base;
@@ -1342,7 +1366,7 @@ WORD FAR PASCAL V9xHardwareEnable(void)
     /* The VBIOS sets the mode over the panel state it handed over. */
     v9x_panel16_release(device);
 #endif
-    if (v9x_vbe_set_mode(v9x_active_vbe_mode, v9x_vbe_mode_flags) == 0u) {
+    if (v9x_family_set_mode(device) == 0u) {
         return 0u;
     }
 
@@ -1482,7 +1506,7 @@ static WORD v9x_hardware_reset_steps(void)
 #ifdef V9X_HW16_PANEL_CONTROLS
     v9x_panel16_release(device);
 #endif
-    if (v9x_vbe_set_mode(v9x_active_vbe_mode, v9x_vbe_mode_flags) == 0u) {
+    if (v9x_family_set_mode(device) == 0u) {
         return 0u;
     }
     if (v9x_hw16.post_mode_set != 0) {

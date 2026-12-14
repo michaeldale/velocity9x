@@ -248,6 +248,8 @@ unsigned int v9x_run_d3d_handles_tests(void);
 
 /* tests\host\test_d3d_sblock.c: DDI 7's state blocks. */
 unsigned int v9x_run_d3d_sblock_tests(void);
+/* tests\host\test_vm.c: the vm family's interface choice. */
+unsigned int v9x_run_vm_tests(void);
 
 /* tests\host\test_d3d_tnl.c: the Direct3D 7 T&L device's front end. */
 unsigned int v9x_run_d3d_tnl_tests(void);
@@ -1730,6 +1732,7 @@ int main(int argc, char **argv)
     failures += v9x_run_d3d_ps9_tests();
     failures += v9x_run_d3d_handles_tests();
     failures += v9x_run_d3d_sblock_tests();
+    failures += v9x_run_vm_tests();
     failures += v9x_run_d3d_tnl_tests();
     failures += v9x_run_d3d_select_tests();
     failures += v9x_run_d3d_mach64_map_tests();

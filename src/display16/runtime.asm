@@ -4910,6 +4910,111 @@ V9xMiniSisMmioMapDone:
 V9XMINISISMMIOMAP ENDP
 ENDIF
 
+IFDEF V9X_VM_FAMILY
+; WORD FAR PASCAL V9xPciReadVmIoBar(WORD FAR *port)
+; The matched virtual adapter's first I/O BAR, the SVGA II index/value
+; pair (svga_reg.h: BAR0 on 15AD:0405; 1070h on VMware 26, C110h on QEMU
+; 11, docs\decisions\2026-12-14-vm-phase0-survey.md). BARs 0 to 2 are
+; tried in order, since VirtualBox's 80EE:BEEF is not yet measured. Returns
+; 0, and changes no stage code, when the function has none or its I/O
+; decode is off: DISPI needs neither.
+PUBLIC V9XPCIREADVMIOBAR
+V9XPCIREADVMIOBAR PROC FAR
+    push    bp
+    mov     bp, sp
+    push    bx
+    push    cx
+    push    dx
+    push    si
+    push    di
+    push    es
+    call    V9xFindPciDevice
+    or      ax, ax
+    jz      short V9xPciReadVmIoBarFailed
+    ; Command register bit 0: I/O space decode.
+    mov     di, 0004h
+    mov     ax, 0b109h
+    int     1ah
+    jc      short V9xPciReadVmIoBarFailed
+    or      ah, ah
+    jnz     short V9xPciReadVmIoBarFailed
+    test    cl, 1
+    jz      short V9xPciReadVmIoBarFailed
+    mov     di, 0010h
+V9xPciReadVmIoBarNext:
+    mov     ax, 0b10ah
+    int     1ah
+    jc      short V9xPciReadVmIoBarFailed
+    or      ah, ah
+    jnz     short V9xPciReadVmIoBarFailed
+    test    cl, 1
+    jnz     short V9xPciReadVmIoBarFound
+    add     di, 4
+    cmp     di, 001ch
+    jb      short V9xPciReadVmIoBarNext
+    jmp     short V9xPciReadVmIoBarFailed
+V9xPciReadVmIoBarFound:
+    and     cx, 0fffch
+    jz      short V9xPciReadVmIoBarFailed
+    les     bx, dword ptr [bp+6]
+    mov     es:[bx], cx
+    mov     ax, 1
+    jmp     short V9xPciReadVmIoBarDone
+V9xPciReadVmIoBarFailed:
+    xor     ax, ax
+V9xPciReadVmIoBarDone:
+    pop     es
+    pop     di
+    pop     si
+    pop     dx
+    pop     cx
+    pop     bx
+    pop     bp
+    retf    4
+V9XPCIREADVMIOBAR ENDP
+
+; DWORD FAR PASCAL V9xVmSvgaRead(WORD port, DWORD index)
+; SVGA II register read: the index to port+0, the value from port+1, both
+; 32-bit accesses as svga_reg.h requires. Here because the C is compiled
+; for 8086 and has no 32-bit port instructions. PASCAL: index is nearest,
+; at [bp+6]; port at [bp+10]. Result in DX:AX.
+PUBLIC V9XVMSVGAREAD
+V9XVMSVGAREAD PROC FAR
+    push    bp
+    mov     bp, sp
+    push    bx
+    mov     bx, word ptr [bp+10]
+    mov     dx, bx
+    mov     eax, dword ptr [bp+6]
+    out     dx, eax
+    inc     dx
+    in      eax, dx
+    mov     edx, eax
+    shr     edx, 16
+    pop     bx
+    pop     bp
+    retf    6
+V9XVMSVGAREAD ENDP
+
+; void FAR PASCAL V9xVmSvgaWrite(WORD port, DWORD index, DWORD value)
+; PASCAL: value at [bp+6], index at [bp+10], port at [bp+14].
+PUBLIC V9XVMSVGAWRITE
+V9XVMSVGAWRITE PROC FAR
+    push    bp
+    mov     bp, sp
+    push    dx
+    mov     dx, word ptr [bp+14]
+    mov     eax, dword ptr [bp+10]
+    out     dx, eax
+    inc     dx
+    mov     eax, dword ptr [bp+6]
+    out     dx, eax
+    pop     dx
+    pop     bp
+    retf    10
+V9XVMSVGAWRITE ENDP
+ENDIF
+
 IFDEF V9X_NVIDIA_FAMILY
 ; WORD FAR PASCAL V9xPciReadNv3MmioBar(DWORD FAR *base)
 ; The RIVA 128's BAR0, its 16 MiB register window (1F000000h on M-7V636C,

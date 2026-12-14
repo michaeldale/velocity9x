@@ -1,0 +1,110 @@
+/*
+ * The vm family: virtual display adapters (docs\plans\vm-family.md).
+ *
+ * Two register interfaces, measured in
+ * docs\decisions\2026-12-14-vm-phase0-survey.md:
+ *
+ *   - VMware SVGA II (15AD:0405, also QEMU -vga vmware and VirtualBox
+ *     VMSVGA): an index/value port pair at the function's I/O BAR.
+ *     Register numbers and bits are svga_reg.h's (Mesa, MIT, revision
+ *     32552010d1e0).
+ *   - Bochs DISPI (QEMU -vga std, QEMU -vga vmware, VirtualBox VBoxVGA):
+ *     ports 01CEh/01CFh. Register numbers are QEMU's hw/display/vga.h.
+ *
+ * This header has no includes beyond the backend's and no I/O: the 16-bit
+ * driver, the HAL and the host tests share it.
+ */
+#ifndef VELOCITY9X_VM_H
+#define VELOCITY9X_VM_H
+
+#include "velocity9x/backend.h"
+
+#define V9X_PCI_VENDOR_VMWARE      ((v9x_u16)0x15adu)
+#define V9X_PCI_DEVICE_SVGA2       ((v9x_u16)0x0405u)
+#define V9X_PCI_VENDOR_VIRTUALBOX  ((v9x_u16)0x80eeu)
+#define V9X_PCI_DEVICE_VBOX_VGA    ((v9x_u16)0xbeefu)
+
+/* SVGA II: port offsets from the I/O BAR, and the registers used. */
+#define V9X_SVGA_INDEX_PORT        0u
+#define V9X_SVGA_VALUE_PORT        1u
+#define V9X_SVGA_ID_MAGIC          0x900000ul
+#define V9X_SVGA_ID(version)       ((V9X_SVGA_ID_MAGIC << 8) | (version))
+#define V9X_SVGA_REG_ID            0ul
+#define V9X_SVGA_REG_ENABLE        1ul
+#define V9X_SVGA_REG_WIDTH         2ul
+#define V9X_SVGA_REG_HEIGHT        3ul
+#define V9X_SVGA_REG_BITS_PER_PIXEL 7ul
+#define V9X_SVGA_REG_BYTES_PER_LINE 12ul
+#define V9X_SVGA_REG_FB_START      13ul
+#define V9X_SVGA_REG_FB_OFFSET     14ul
+#define V9X_SVGA_REG_VRAM_SIZE     15ul
+#define V9X_SVGA_REG_CAPABILITIES  17ul
+#define V9X_SVGA_REG_PITCHLOCK     32ul
+#define V9X_SVGA_ENABLE_ON         1ul
+#define V9X_SVGA_CAP_PITCHLOCK     0x00020000ul
+
+/* Bochs DISPI. */
+#define V9X_DISPI_INDEX_PORT       0x01ceu
+#define V9X_DISPI_DATA_PORT        0x01cfu
+#define V9X_DISPI_REG_ID           0u
+#define V9X_DISPI_REG_XRES         1u
+#define V9X_DISPI_REG_YRES         2u
+#define V9X_DISPI_REG_BPP          3u
+#define V9X_DISPI_REG_ENABLE       4u
+#define V9X_DISPI_REG_VIRT_WIDTH   6u
+#define V9X_DISPI_REG_X_OFFSET     8u
+#define V9X_DISPI_REG_Y_OFFSET     9u
+#define V9X_DISPI_REG_VIDEO_MEMORY_64K 10u
+#define V9X_DISPI_ENABLED          0x0001u
+#define V9X_DISPI_LFB_ENABLED      0x0040u
+#define V9X_DISPI_ID_FIRST         0xb0c0u
+/* The highest ID QEMU 11 and VirtualBox take; B0C5 adds VIDEO_MEMORY_64K
+ * as register 10, which this family reads for the memory size. */
+#define V9X_DISPI_ID_LAST          0xb0c5u
+#define V9X_DISPI_ID_VRAM          0xb0c5u
+
+/* Which interface the family drives a device through. */
+#define V9X_VM_IFACE_NONE          0u
+#define V9X_VM_IFACE_DISPI         1u
+#define V9X_VM_IFACE_SVGA          2u
+
+/*
+ * The interface for a device, from what the 16-bit probe read: the DISPI ID
+ * register (FFFFh where nothing decodes it) and the SVGA II version the
+ * device accepted (V9X_VM_SVGA_NONE where it has no SVGA II port or took
+ * none).
+ *
+ * DISPI first, where it is present. QEMU's -vga vmware decodes both, and
+ * its SVGA II reports screen changes to the host only through the FIFO,
+ * which this family does not drive yet (plan Phase 2); its DISPI path is
+ * the VGA core's, with the host's own dirty tracking. VMware decodes no
+ * DISPI, so it takes SVGA II, where the host traces framebuffer writes
+ * while no FIFO is configured.
+ */
+#define V9X_VM_SVGA_NONE           0xffffu
+v9x_u16 v9x_vm_choose_interface(v9x_u16 dispi_id,
+                                v9x_u16 svga_version);
+
+/* A DISPI ID register value this family accepts as Bochs DISPI. */
+v9x_u16 v9x_vm_dispi_present(v9x_u16 dispi_id);
+
+/* Bytes of video memory DISPI reports, or 0 when the ID predates the
+ * register (below B0C5) or the count is zero. */
+v9x_u32 v9x_vm_dispi_vram_bytes(v9x_u16 dispi_id,
+                                v9x_u16 count_64k);
+
+v9x_status v9x_vm_probe(
+    struct v9x_backend_state *state,
+    const struct v9x_pci_identity *pci);
+v9x_status v9x_vm_bind_framebuffer(
+    struct v9x_backend_state *state,
+    const struct v9x_pci_bar_resource *bar,
+    v9x_u32 detected_vram_bytes,
+    v9x_u32 override_vram_bytes);
+v9x_status v9x_vm_validate_mode(
+    struct v9x_backend_state *state,
+    const struct v9x_mode_request *request,
+    struct v9x_mode_layout *layout);
+const struct v9x_backend_ops *v9x_vm_backend(void);
+
+#endif

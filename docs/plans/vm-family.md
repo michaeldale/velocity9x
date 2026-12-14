@@ -1,7 +1,12 @@
 # A `vm` family: VMware, VirtualBox and QEMU virtual adapters, 2D to SVGA3D
 
 Date: 2026-12-14. Status: **Phase 0 measured on VMware 26 and QEMU 11
-([record](../decisions/2026-12-14-vm-phase0-survey.md)); VirtualBox owed.**
+([record](../decisions/2026-12-14-vm-phase0-survey.md)); VirtualBox owed.
+Phase 1 first slice done: the `vm` family sets modes through SVGA II on
+VMware and DISPI on QEMU `-vga vmware`
+([record](../decisions/2026-12-14-vm-phase1-register-modes.md)). Owed in
+Phase 1: 1234:1111 out of `vbe` (needs a chipless `vbe`), 1366x768 on
+QEMU's DISPI, a DOS box round trip, Decision 2.**
 Requested in [GitHub issue 40](https://github.com/michaeldale/velocity9x/issues/40).
 This plan supersedes the feature records
 [no VMware SVGA II support](../issues/2026-11-06-no-vmware-svga-ii-support.md)

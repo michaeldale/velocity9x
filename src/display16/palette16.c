@@ -21,6 +21,9 @@
 
 #include "velocity9x/diagpaths.h"
 #include "velocity9x/vbe_parse.h"
+#ifdef V9X_HW16_SET_MODE
+#include "velocity9x/hw16.h"
+#endif
 
 #define V9X_PALETTE16_ENTRIES     256u
 /* V9X_VBE_PAL_SLOTS in V9XMAPI.INC: the 512-byte V86 scratch. */
@@ -112,6 +115,15 @@ void V9X_LEAF_FAR v9x_palette16_load(const RGBQUAD FAR *table, WORD start,
                                      WORD count)
 {
     const RGBQUAD FAR *entry;
+
+#ifdef V9X_HW16_SET_MODE
+    /* The family's own palette registers first (hw16.h load_palette). */
+    if (v9x_hw16.load_palette != 0 &&
+        v9x_hw16.load_palette((const unsigned char FAR *)table, start,
+                              count) != 0u) {
+        return;
+    }
+#endif
 
     if (v9x_palette16_route == V9X_PALETTE16_ROUTE_VBE) {
         if (v9x_palette16_load_vbe(table, start, count) != 0u) {

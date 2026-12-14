@@ -16,6 +16,9 @@
 #include <stdio.h>
 #include <string.h>
 
+/* The vm family's set_mode slot (hw16.h). Defined for every table here:
+ * a family that does not name the hook leaves it zero. */
+#define V9X_HW16_SET_MODE
 #include "velocity9x/hw16.h"
 #include "velocity9x/s3_regs16.h"
 
@@ -494,6 +497,35 @@ void __far __pascal V9xNv3Write(unsigned long offset, unsigned long value)
     (void)value;
 }
 
+/* runtime.asm's vm family verbs: no adapter answers here, so the probe
+ * finds no I/O BAR and the DISPI read sees whatever the host port gives. */
+unsigned short __far __pascal V9xPciReadVmIoBar(unsigned short __far *port)
+{
+    (void)port;
+    return 0u;
+}
+unsigned long __far __pascal V9xVmSvgaRead(unsigned short port,
+                                           unsigned long index)
+{
+    (void)port;
+    (void)index;
+    return 0ul;
+}
+void __far __pascal V9xVmSvgaWrite(unsigned short port, unsigned long index,
+                                   unsigned long value)
+{
+    (void)port;
+    (void)index;
+    (void)value;
+}
+unsigned short __far __pascal V9xPciReadBar(unsigned long __far *base,
+                                            unsigned short bar_index)
+{
+    (void)base;
+    (void)bar_index;
+    return 0u;
+}
+
 /* runtime.asm's PAT verbs for the vbe write-combining fallback; the
  * decision is test_pat.c's, and no fallback runs here. */
 unsigned short __far __pascal V9xMiniPatInfo(unsigned long __far *low,
@@ -625,6 +657,10 @@ void v9x_rv515_plan_timing(void)
 #include "../../src/chipsets/nvidia/nvidia_hw16.c"
 #undef v9x_hw16
 
+#define v9x_hw16 v9x_hw16_vm
+#include "../../src/chipsets/vm/vm_hw16.c"
+#undef v9x_hw16
+
 static const struct {
     const char *family_id;
     const V9X_HW16_OPS *ops;
@@ -635,7 +671,8 @@ static const struct {
     { "sis", &v9x_hw16_sis },
     { "matrox", &v9x_hw16_matrox },
     { "3dfx", &v9x_hw16_tdfx },
-    { "nvidia", &v9x_hw16_nvidia }
+    { "nvidia", &v9x_hw16_nvidia },
+    { "vm", &v9x_hw16_vm }
 };
 
 #define V9X_HW16_TABLE_COUNT \
