@@ -79,7 +79,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ### After 1.0 (the plan's "Not in 1.0")
 
-- [2026-12-14 HD 2500: DirectX 8/9 refuse A8R8G8B8 render-target textures (Ivy Bridge limits lack alpha_targets), so Madagascar's RenderWare camera texture is null and the game faults at 0x44305A (GitHub issue 50, M-KCC008); fix on branch ivb-alpha-targets, untested, the machine offline](2026-12-14-hd2500-dx9-render-target-textures.md)
+- [2026-12-14 HD 2500: DirectX 8/9 refuse A8R8G8B8 render-target textures (Ivy Bridge limits lack alpha_targets), so Madagascar's RenderWare camera texture is null and the game faults at 0x44305A (GitHub issue 50, M-KCC008); fix merged a3625775 and measured on M-KCC008 2026-12-14 (D3D8FMT OK, Madagascar to its menu); still open: Madagascar draws 98% of batches into the page on screen (tearing), NFS Underground not reached (SafeDisc)](2026-12-14-hd2500-dx9-render-target-textures.md)
 - [2026-12-13 Haswell laptops: every DirectDraw flip is declined on the built-in eDP panel (V9X-S8SPGD, Precision M4800: FlipHandled 0, FlipDeclined 3297, DrawsIntoPresented 311108); the scanout checks transcoder A only, and eDP is normally on Haswell's separate eDP transcoder (recalled, not measured); test build going to the reporter](2026-12-13-haswell-edp-flips-declined.md)
 
 - [2026-12-13 HD 4600: DB3D and DB3D8 sometimes vanish during Direct3D teardown after their last test passed (5 of 17 runs, both HALs, both depths, both interfaces; once mid-run in Test.Clear.Target); the NETGEAR window ruled out; cause not found](2026-12-13-hd4600-db3d-dies-at-teardown.md)

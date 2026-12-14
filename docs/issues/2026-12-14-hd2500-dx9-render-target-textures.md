@@ -87,3 +87,54 @@ Test build posted on the issue: `velocity9x-1.8.0-2d647b1d-intel-gma-hd2500-rt-t
 `F8E7CB7C6959B7EB4A85C1A4DF46FB68F47DD4AB1DFFA60E2703DBBD8212C3DD`). The
 reply asks for Madagascar past its intro, the NFS Underground menu, and a
 V9XTRACE report if either fails. Not run on an Ivy Bridge yet.
+
+## 2026-12-14: the fix on M-KCC008 (boot 86, `2d647b1d`)
+
+Avon1 installed the test build and reported V9X-03BBAW: Madagascar
+reaches its main menu, "screen looks teared in monitor"; NFS Underground
+unchanged. That report's V9XTRACE.INI is the old `b4903748` fault (dated
+before the install), not a new one. Its desktop is 1024x768 at 16 bpp,
+not the 32 bpp the test asked for; the game sets 800x600x32 itself.
+
+Run here over the relay on the same boot:
+
+- **D3D8FMT**: A8R8G8B8 render-target textures on the X888 desktop now
+  return OK in Direct3D 8 and 9, as on the HD 4600; on 565 still
+  8876086A, as on the HD 4600
+  ([after](../probe/hd2500-madagascar-rt-texture-2026-12-14/D3D8FMT-hd2500-M-KCC008-2d647b1d.TXT),
+  [before](../probe/hd2500-madagascar-rt-texture-2026-12-14/D3D8FMT-hd2500-M-KCC008.TXT)).
+- **Madagascar**: launcher, Play, title screen, main menu, the autosave
+  notice and the menu's camera fly-through, about six minutes, no fault
+  (`WatchFault*` 0). The crash is fixed.
+- **NFS Underground**: not reached. Started by the agent, `Speed.exe`
+  sat on its SafeDisc splash for over three minutes and was killed. A
+  start from Avon1's own shortcut (or with the disc image mounted) is
+  needed.
+
+### The tearing: draws go into the page on screen
+
+The snapshot taken with Madagascar running
+([V9XSNA7](../probe/hd2500-madagascar-rt-texture-2026-12-14/V9XSNA7-madagascar-2d647b1d.INI)):
+
+| Counter | Value |
+|---|---:|
+| `FlipHandled` | 25,932 |
+| `FlipDeclined` | 0 |
+| `TimeEngineDrawCalls` | 6,500,554 |
+| `DrawsIntoPresented` | 6,366,812 |
+
+98% of the engine draws were aimed at the page the last flip put on
+screen. The present trace says the same frame by frame: flip accepted to
+offset 0, flip done at 0, first draw at 0; then the same at `1D4C00h`.
+So each frame is drawn into the visible page while the other one sits
+idle, which is what a torn picture on the monitor looks like.
+Screenshots cannot show it here (one every 30 s through the relay).
+
+On every healthy flipping run in the records this counter is 0 or near
+it: the Haswell 3DMark 99 flicker (2026-10-17) read 300,727 before the
+flip fix and 0 after, and the 1.7.0 release checks read 0 on every card
+but this one (300,192 of 9.0M draws over Avon1's own session, games
+unknown). Flips are handled here, so this is not the declined-flip case:
+the Direct3D 9 target binding follows the flip onto the wrong surface.
+Not investigated further yet; whether Direct3D 7 games on this machine
+do the same is not known.
