@@ -1,5 +1,6 @@
 #include "velocity9x/hw16.h"
 #include "velocity9x/intel16.h"
+#include "velocity9x/intel_hsw_mmio16.h"
 #include "velocity9x/leaf16.h"
 
 /* src\display16\intel_panel16.c, in LEAFCODE. */
@@ -32,6 +33,7 @@ extern const char *v9x_hsw_engine_status_text(void);
 extern void v9x_hsw_engine_close(void);
 extern unsigned long v9x_hsw_heap_end(void);
 extern void v9x_hsw_publish_layout(v9x_hw16_write_fn write);
+extern void v9x_hsw_clocks(unsigned long *core_khz, unsigned long *memory_khz);
 
 /*
  * Haswell shares this family and none of its Gen3 machinery. Every hook in
@@ -166,6 +168,40 @@ static const char *v9x_intel_word(const char *value, const char *fallback)
 
 extern const char *v9x_gma950_engine_status_text(void);
 
+/*
+ * ClockStatus and the clocks themselves. Haswell's three rows report the
+ * render clock and the DRAM clock (hsw_hw16.c, docs\specifications\
+ * hardware-diagnostics.md); each key is written only when its clock was
+ * read, and the status is valid when either was. Every other chip here
+ * reads none.
+ */
+static void v9x_intel_publish_clocks(const V9X_HW16_DEVICE *device,
+                                     v9x_hw16_write_fn write)
+{
+    char number[11];
+    unsigned long core_khz = 0ul;
+    unsigned long memory_khz = 0ul;
+
+    if (device == &v9x_hsw_hd4600_device || device == &v9x_hsw_hd4400_device ||
+        device == &v9x_hsw_hd4600_mobile_device) {
+        v9x_hsw_clocks(&core_khz, &memory_khz);
+    }
+    if (core_khz == 0ul && memory_khz == 0ul) {
+        write("ClockStatus", "unavailable");
+        return;
+    }
+    write("ClockStatus", "valid");
+    if (core_khz != 0ul) {
+        v9x_intel_format_u32(number, core_khz);
+        write("CoreClockKHz", number);
+        write("CoreClockRelation", "independent");
+    }
+    if (memory_khz != 0ul) {
+        v9x_intel_format_u32(number, memory_khz);
+        write("MemoryClockKHz", number);
+    }
+}
+
 static void v9x_intel_publish_diagnostics(const V9X_HW16_DEVICE *device,
                                           v9x_hw16_write_fn write)
 {
@@ -176,7 +212,7 @@ static void v9x_intel_publish_diagnostics(const V9X_HW16_DEVICE *device,
     write("VendorId", device->vendor_text);
     write("DeviceId", device->device_text);
     write("ClockDetector", device->clock_detector);
-    write("ClockStatus", "unavailable");
+    v9x_intel_publish_clocks(device, write);
     write("ModeSwitching", device->mode_switching);
     write("Acceleration", v9x_intel_word(device->acceleration, "none"));
     /*
@@ -271,5 +307,13 @@ const V9X_HW16_OPS v9x_hw16 = {
     v9x_intel_reserve_video_memory,
     /* 1024x576x16 scans out at 2112 bytes, not 2048: see
      * docs\decisions\2026-09-25-padding-the-z-pitch-on-gen3.md. */
-    1u
+    1u,
+    /* measure_video_memory, place_desktop, load_gamma, gamma_device. */
+    0,
+    0,
+    0,
+    0,
+    /* Panel controls: the mobile HD 4600's backend
+     * (src\display16\intel_hsw_mmio16.c); it refuses every other row. */
+    v9x_intel_panel_controls
 };

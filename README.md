@@ -1057,12 +1057,23 @@ the choice, as does `[Velocity9x] HighColor=16` (or `15`) in
 
 ## Display Properties
 
-Velocity9x adds two tabs to Display Properties:
+Velocity9x adds the following tabs to Display Properties:
 - **Velocity9x** reports the adapter, PCI id, video memory, the active
   mode and which acceleration paths are live, and has **Check for
   updates**.
 - **Velocity9x Advanced** holds the Direct3D, DDI 6, vertical sync and
   16-bit colour selectors, shows the clocks, and has **Send report**.
+- **Velocity9x Panel** appears where the driver drives a laptop's internal
+  panel; today that is the mobile Intel HD 4600 (8086:0416) with the panel
+  on its own pipe. It offers image size, scaling filter, contrast,
+  saturation, gamma and red, green and blue gains, and the backlight on
+  machines whose backlight wiring has been measured (so far the Dell
+  Precision M4800). Each control starts at **Use firmware settings**, showing
+  the firmware's value where the hardware reports it; uncheck the box to
+  choose. The image size shows the fitted dimensions, since several options
+  can give the same window. Apply changes the Windows display and keeps the
+  choice for later Windows modes; the firmware keeps the boot screens and
+  real-mode DOS.
 
 Features the driver does not have yet are greyed out. `V9XSET.EXE` shows
 the same status in its own window.

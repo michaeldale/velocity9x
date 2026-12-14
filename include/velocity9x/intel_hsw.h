@@ -392,6 +392,28 @@ v9x_status V9X_I9XX_FAR v9x_intel_hsw_rps_request(v9x_u32 chip,
 v9x_u32 V9X_I9XX_FAR v9x_intel_hsw_rps_actual_mhz(v9x_u32 rpstat1);
 v9x_u32 V9X_I9XX_FAR v9x_intel_hsw_rps_request_mhz(v9x_u32 rpnswreq);
 
+/*
+ * The DRAM clock the memory controller was trained at, from MC_BIOS_REQ
+ * and MC_BIOS_DATA through the MCHBAR mirror in GTTMMADR (i915's
+ * MCHBAR_MIRROR_BASE_SNB, 140000h, plus MCHBAR 5E00h and 5E04h). The
+ * request's 3:0 is the ratio asked for and bit 4 the reference: set
+ * 100 MHz, clear 133.33 MHz; the data's 3:0 is the ratio granted.
+ * coreboot's Haswell native_raminit (init_mpll.c) writes and checks them
+ * the same way. The clock is ratio x reference: DDR3-1600 is an 800 MHz
+ * clock, ratio 6 at 133.33 or 8 at 100.
+ *
+ * Returns kHz, or 0 unless the request has nothing above bit 4, the data
+ * is not all ones, the granted ratio is the one requested, and the ratio
+ * is one a Haswell controller trains (7-12 at 100 MHz, 3-10 at 133.33:
+ * DDR3-1066 to DDR3-2400 and DDR3-800 to DDR3-2666). Contributed by sdz
+ * (GitHub PR 52); the i5-4570 reads it in
+ * docs\decisions\2026-12-14-haswell-memory-clock.md.
+ */
+#define V9X_INTEL_HSW_MC_BIOS_REQ    ((v9x_u32)0x00145e00ul)
+#define V9X_INTEL_HSW_MC_BIOS_DATA   ((v9x_u32)0x00145e04ul)
+v9x_u32 V9X_I9XX_FAR v9x_intel_hsw_memory_khz(v9x_u32 request,
+                                              v9x_u32 data);
+
 v9x_status V9X_I9XX_FAR v9x_intel_hsw_plan_heap(
     const struct v9x_intel_hsw_heap_inputs *in,
     struct v9x_intel_hsw_heap_plan *out);

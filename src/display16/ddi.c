@@ -20,6 +20,9 @@
 #include "velocity9x/d3dmode.h"
 #include "velocity9x/diagpaths.h"
 #include "velocity9x/hw16.h"
+#ifdef V9X_HW16_PANEL_CONTROLS
+#include "panel16.h"
+#endif
 /* struct v9x_mode_masks, for the runtime mask table. */
 #include "velocity9x/vbe_modes.h"
 #include "win9x_display_abi.h"
@@ -792,6 +795,17 @@ static void v9x_publish_hardware_diagnostics(void)
 static void v9x_publish_hardware_event(WORD kind,
                                        const V9X_HW16_MODE *mode)
 {
+#ifdef V9X_HW16_PANEL_CONTROLS
+    /* The panel goes back to the firmware before a Disable hands the
+     * display over, and the saved profile returns after every other event
+     * (velocity9x\panel_controls.h); before the family's own handler, which
+     * on Haswell closes the register window at Disable. */
+    if (kind == V9X_HW16_EVENT_DISABLE) {
+        v9x_panel16_release(v9x_hw16_active_device());
+    } else {
+        v9x_panel16_reapply(v9x_hw16_active_device());
+    }
+#endif
     if (v9x_hw16.publish_event != 0) {
         v9x_hw16.publish_event(kind, mode != 0 ? mode->vbe_mode : 0u);
     }

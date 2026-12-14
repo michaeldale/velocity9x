@@ -2693,6 +2693,46 @@ V9xMiniI9xxRingDiagDone:
     retf    2
 V9XMINII9XXRINGDIAG ENDP
 
+; DWORD FAR PASCAL V9xPciReadIgdSubsystem(void)
+;
+; The PCI subsystem id (vendor in 15:0, device in 31:16) of Intel's
+; integrated graphics at 00:02.0, read live through the PCI BIOS (B10Ah)
+; rather than from the registry's enumeration, or 0 when 00:02.0 is not an
+; Intel function. For machine quirks a chip backend keys on, such as the
+; panel backlight (src\chipsets\intel\hsw\hsw_panel.c).
+V9X_IGD_BUS_DEVFN       equ 0010h
+V9X_PCI_VENDOR_INTEL    equ 8086h
+V9X_PCI_SUBSYSTEM       equ 002ch
+PUBLIC V9XPCIREADIGDSUBSYSTEM
+V9XPCIREADIGDSUBSYSTEM PROC FAR
+    push    bx
+    push    ecx
+    push    di
+    mov     bx, V9X_IGD_BUS_DEVFN
+    xor     di, di
+    mov     ax, 0b10ah
+    int     1ah
+    jc      short V9xIgdSubsystemMissing
+    cmp     cx, V9X_PCI_VENDOR_INTEL
+    jne     short V9xIgdSubsystemMissing
+    mov     di, V9X_PCI_SUBSYSTEM
+    mov     ax, 0b10ah
+    int     1ah
+    jc      short V9xIgdSubsystemMissing
+    mov     ax, cx
+    shr     ecx, 16
+    mov     dx, cx
+    jmp     short V9xIgdSubsystemDone
+V9xIgdSubsystemMissing:
+    xor     ax, ax
+    xor     dx, dx
+V9xIgdSubsystemDone:
+    pop     di
+    pop     ecx
+    pop     bx
+    retf
+V9XPCIREADIGDSUBSYSTEM ENDP
+
 ; WORD FAR PASCAL V9xPciReadHswConfig(DWORD FAR *bar0, DWORD FAR *gmadr,
 ;                                     DWORD FAR *bdsm)
 ;

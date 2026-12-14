@@ -512,6 +512,21 @@ static void test_rps_request(void)
     CHECK(v9x_intel_hsw_rps_actual_mhz(0x00040b88ul) == 1150ul);
     CHECK(v9x_intel_hsw_rps_request_mhz(0x17000000ul) == 1150ul);
     CHECK(v9x_intel_hsw_rps_request_mhz(0x08000000ul) == 400ul);
+
+    /* MC_BIOS_REQ/DATA: DDR3-1600 at either reference, DDR3-1333's
+     * 666.667 MHz rounded, and each way the pair is refused. */
+    CHECK(v9x_intel_hsw_memory_khz(0x00000006ul, 0x00000006ul) == 800000ul);
+    CHECK(v9x_intel_hsw_memory_khz(0x00000005ul, 0x00000005ul) == 666667ul);
+    CHECK(v9x_intel_hsw_memory_khz(0x00000004ul, 0x00000004ul) == 533333ul);
+    CHECK(v9x_intel_hsw_memory_khz(0x0000000aul, 0x0000000aul) == 1333333ul);
+    CHECK(v9x_intel_hsw_memory_khz(0x00000018ul, 0x00000008ul) == 800000ul);
+    CHECK(v9x_intel_hsw_memory_khz(0x0000001cul, 0x0000000cul) == 1200000ul);
+    CHECK(v9x_intel_hsw_memory_khz(0x00000006ul, 0x00000005ul) == 0ul);
+    CHECK(v9x_intel_hsw_memory_khz(0x00000026ul, 0x00000006ul) == 0ul);
+    CHECK(v9x_intel_hsw_memory_khz(0x00000006ul, 0xfffffffful) == 0ul);
+    CHECK(v9x_intel_hsw_memory_khz(0x00000002ul, 0x00000002ul) == 0ul);
+    CHECK(v9x_intel_hsw_memory_khz(0x00000016ul, 0x00000006ul) == 0ul);
+    CHECK(v9x_intel_hsw_memory_khz(0x00000000ul, 0x00000000ul) == 0ul);
 }
 
 /* The Gen7 workaround lists against i915 v6.6's values, and the write each

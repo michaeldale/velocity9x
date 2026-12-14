@@ -26,6 +26,14 @@ the result. The ViRGE graphics engine shares MCLK, so the same detected value is
 published for core and memory with `shared-memory-clock`; it is not represented
 as an independently programmable core clock.
 
+On Haswell (`8086:0412`, `041E` and `0416`), `haswell-rps-ddr3` reports
+the render clock RPSTAT1 showed after the request at engine open
+(`CoreClockKHz`) and the DRAM clock the memory controller was trained at
+(`MemoryClockKHz`, from MC_BIOS_REQ/DATA; 800 MHz is DDR3-1600). Each key
+is written only when its clock was read, and `ClockStatus=valid` when
+either was. Both are snapshots: the render clock can change while the
+report is open.
+
 ## Intel Gen3 read-only fingerprint
 
 The strict `intel-gma` family additionally writes

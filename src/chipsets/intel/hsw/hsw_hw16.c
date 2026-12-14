@@ -1,5 +1,7 @@
 #include "velocity9x/hw16.h"
 #include "velocity9x/intel_hsw.h"
+#include "velocity9x/intel_hsw_mmio16.h"
+#include "velocity9x/panel_controls.h"
 #include "velocity9x/engine_abi.h"
 #include "velocity9x/pat.h"
 
@@ -164,6 +166,29 @@ static unsigned long v9x_hsw_rps_cap;
 static unsigned long v9x_hsw_rps_rpnswreq;
 static unsigned long v9x_hsw_rps_rpstat1;
 
+/*
+ * The clocks V9XHW.INI reports for a Haswell row (intel_hw16.c), each 0
+ * when unknown: the render clock RPSTAT1 showed after the request at the
+ * last engine open, and the DRAM clock read now through the register
+ * window (v9x_intel_hsw_memory_khz). Ivy Bridge and Sandy Bridge keep the
+ * render clock in other bits and are not asked. Contributed by sdz for the
+ * mobile HD 4600 (GitHub PR 52); the same registers on the desktop rows.
+ */
+void v9x_hsw_clocks(unsigned long *core_khz, unsigned long *memory_khz)
+{
+    unsigned long request;
+    unsigned long data;
+
+    *core_khz = 0ul;
+    *memory_khz = 0ul;
+    if (v9x_hsw_rps_rpstat1 != 0ul && v9x_hsw_rps_rpstat1 != 0xfffffffful) {
+        *core_khz = v9x_intel_hsw_rps_actual_mhz(v9x_hsw_rps_rpstat1) * 1000ul;
+    }
+    if (v9x_intel_hsw_mmio16_mc_bios(&request, &data)) {
+        *memory_khz = v9x_intel_hsw_memory_khz(request, data);
+    }
+}
+
 static void v9x_hsw_request_render_clock(unsigned long chip)
 {
     unsigned long request = 0ul;
@@ -259,6 +284,13 @@ void v9x_hsw_publish_layout(v9x_hw16_write_fn write)
     write("PipeSource", v9x_hsw_pipe_status);
     v9x_hsw_format_hex(number, v9x_hsw_pipe_found);
     write("PipeSourceFound", number);
+    /* What the panel controls found (velocity9x\panel_controls.h): 0 on a
+     * row without the backend or with the engine closed, else 52xx with
+     * the capability bits. Reads registers only. */
+    v9x_hsw_format_hex(number, (unsigned long)v9x_intel_panel_controls(
+                                   v9x_hw16_active_device(),
+                                   V9X_PANEL_OP_QUERY, 0, 0));
+    write("PanelControls", number);
 }
 
 /*
@@ -412,6 +444,8 @@ void v9x_hsw_engine_close(void)
 {
     unsigned short closed = V9xMiniHswEngineClose();
 
+    v9x_intel_hsw_mmio16_bind(0ul);
+
     if (closed == 2u) {
         v9x_hsw_engine_status = "closed-render-busy";
         return;
@@ -456,6 +490,7 @@ static void v9x_hsw_fill_engine_for(unsigned long chip,
     *engine_type = V9X_DD_ENGINE_TYPE_NONE;
     *engine_caps = 0ul;
 
+    v9x_intel_hsw_mmio16_bind(0ul);
     v9x_hsw_engine_status = "config-unread";
     if (V9xPciReadHswConfig(&bar0, &gmadr, &bdsm) == 0u) {
         return;
@@ -469,6 +504,9 @@ static void v9x_hsw_fill_engine_for(unsigned long chip,
 
     v9x_hsw_engine_status = code == 0x10u ? "open-reused" : "open";
     v9x_hsw_pat_cover_reserve(reserve);
+    /* The window the memory clock and the panel controls read through
+     * (velocity9x\intel_hsw_mmio16.h), for as long as the engine is open. */
+    v9x_intel_hsw_mmio16_bind(mmio);
     *control_linear_base = mmio;
     *mapped_aperture_bytes = 0x00200000ul;
     *ring_linear_base = reserve;
@@ -571,7 +609,7 @@ const V9X_HW16_DEVICE v9x_hsw_hd4600_device = {
     0x8086u, 0x0412u,
     "Intel HD Graphics 4600 (Haswell)",
     "8086", "0412",
-    "none",
+    "haswell-rps-ddr3",
     "vbe-lfb",
     "directdraw-fill-blt",
     "hardware-gen75",
@@ -602,7 +640,7 @@ const V9X_HW16_DEVICE v9x_hsw_hd4400_device = {
     0x8086u, 0x041Eu,
     "Intel HD Graphics 4400 (Haswell)",
     "8086", "041E",
-    "none",
+    "haswell-rps-ddr3",
     "vbe-lfb",
     "directdraw-fill-blt",
     "hardware-gen75",
@@ -629,7 +667,7 @@ const V9X_HW16_DEVICE v9x_hsw_hd4600_mobile_device = {
     0x8086u, 0x0416u,
     "Intel HD Graphics 4600 (Haswell mobile)",
     "8086", "0416",
-    "none",
+    "haswell-rps-ddr3",
     "vbe-lfb",
     "directdraw-fill-blt",
     "hardware-gen75",

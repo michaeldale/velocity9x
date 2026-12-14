@@ -105,6 +105,8 @@ typedef void (FAR PASCAL *V9X_DD_CODE_PTR)();
  * falling into their existing timeout tail, so the injector drives the
  * shipping recovery path rather than a parallel test one.
  */
+/* Internal panel capability query / apply a saved profile; returns one DWORD. */
+#define V9X_DDPANEL              0x5639504cul /* 'V9PL' */
 #define V9X_GDIGETSTATS          0x56394753ul /* 'V9GS' */
 #define V9X_GDIFAULTINJECT       0x56394749ul /* 'V9GI' */
 /* V9X_GDITEXTDUMP copies a V9X_GDI_TEXT_DUMP: the arguments of the last
