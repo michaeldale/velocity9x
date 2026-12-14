@@ -246,6 +246,9 @@ unsigned int v9x_run_d3d_ps11_tests(void);
 /* tests\host\test_d3d_handles.c: DDI 7's CreateSurfaceEx handle table. */
 unsigned int v9x_run_d3d_handles_tests(void);
 
+/* tests\host\test_d3d_sblock.c: DDI 7's state blocks. */
+unsigned int v9x_run_d3d_sblock_tests(void);
+
 /* tests\host\test_d3d_tnl.c: the Direct3D 7 T&L device's front end. */
 unsigned int v9x_run_d3d_tnl_tests(void);
 
@@ -1726,6 +1729,7 @@ int main(int argc, char **argv)
     failures += v9x_run_d3d_ps_tests();
     failures += v9x_run_d3d_ps9_tests();
     failures += v9x_run_d3d_handles_tests();
+    failures += v9x_run_d3d_sblock_tests();
     failures += v9x_run_d3d_tnl_tests();
     failures += v9x_run_d3d_select_tests();
     failures += v9x_run_d3d_mach64_map_tests();

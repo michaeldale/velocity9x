@@ -52,6 +52,7 @@ typedef char v9x_d3d_assert_caps9_tail[
         V9X_D3D_CAPS9_BYTES - V9X_D3D_CAPS9_TAIL_OFFSET ? 1 : -1];
 #include "d3d_dp2_ring.h"
 #include "d3d_handles.h"
+#include "d3d_sblock.h"
 #include "d3d_tnl.h"
 #include "velocity9x/diag_identity.h"
 #include "velocity9x/diag_log.h"
@@ -3241,6 +3242,19 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
                 ops->tnl_available != 0 && ops->tnl_available()) {
                 context->tnl = v9x_d3d_tnl_block_new();
             }
+            /* State blocks: a DDI 7 runtime sends them to the driver
+             * (D3DDP2OP_STATESET), Ballance's about 140 of them (GitHub
+             * 53). In the creating process's memory, as the T&L block. */
+            context->sblock = 0;
+            if (ddi7 && targeted) {
+                V9X_D3D_SB_STORE *store = (V9X_D3D_SB_STORE *)VirtualAlloc(
+                    0, sizeof(V9X_D3D_SB_STORE), MEM_COMMIT, PAGE_READWRITE);
+
+                if (store != 0) {
+                    v9x_d3d_sb_init(store);
+                }
+                context->sblock = store;
+            }
             if (!targeted) {
                 data->ddrval = 0x80070057ul;
                 ++v9x_hal->d3d_diagnostics.context_rejects;
@@ -3428,6 +3442,16 @@ DWORD __stdcall V9xD3dContextDestroy(V9X_D3DHAL_CONTEXTDESTROYDATA *data)
                          block->undrawn | (block->state.ignored << 16));
         (void)VirtualFree(block, 0ul, MEM_RELEASE);
     }
+    /* The state blocks' summary and store, on the same rule. */
+    if (context->sblock != 0 && context->pid == GetCurrentProcessId()) {
+        V9X_D3D_SB_STORE *store = (V9X_D3D_SB_STORE *)context->sblock;
+
+        v9x_d3d_ddi7_log("sb-summary", store->begun, store->executed,
+                         store->captured,
+                         store->missing | (store->dropped << 16));
+        (void)VirtualFree(store, 0ul, MEM_RELEASE);
+    }
+    context->sblock = 0;
     if (context->ddi9 != 0ul) {
         v9x_d3d_ddi9_summary(context);
         v9x_d3d_ps_log("ps9-summary", (DWORD)context,
@@ -6319,6 +6343,11 @@ static void v9x_d3d_dp2_stage_state(void *opaque, v9x_u32 stage,
     if (stage != 0ul && v9x_hal != 0) {
         ++v9x_hal->d3d_diagnostics.dp2_stage1_states;
     }
+    /* What a state block's CAPTURE reads back (d3d_sblock.h). */
+    if (context->sblock != 0) {
+        v9x_d3d_sb_note_stage((V9X_D3D_SB_STORE *)context->sblock, stage,
+                              state, value);
+    }
     /* DDI 8: the four stages a pixel shader may read, by handle. */
     if (context->ddi8 != 0ul && state == V9X_D3DTSS_TEXTUREMAP &&
         stage < 4ul) {
@@ -8637,6 +8666,109 @@ static void v9x_d3d_ddi7_set_target(V9X_D3D_CONTEXT *context,
     }
 }
 
+/* The walker's hold callback: while a state block is being recorded, its
+ * state records are kept in the block instead of applied
+ * (d3d_sblock.h). */
+static int v9x_d3d_dp2_hold(void *opaque, v9x_u32 op, const v9x_u8 *record,
+                            v9x_u32 bytes)
+{
+    V9X_D3D_DP2_USER *user = (V9X_D3D_DP2_USER *)opaque;
+    V9X_D3D_SB_STORE *store = (V9X_D3D_SB_STORE *)user->context->sblock;
+
+    if (store == 0 || !store->recording || !v9x_d3d_sb_recordable(op)) {
+        return 0;
+    }
+    return v9x_d3d_sb_append(store, record, bytes);
+}
+
+/* STATESETEXECUTE: walk the block's records through the sink of the call
+ * that named it, as if they had arrived in its command buffer. They are
+ * states only, so the walk reads no vertices. */
+static void v9x_d3d_sb_execute(V9X_D3D_DP2_USER *user,
+                               V9X_D3D_SB_STORE *store, DWORD handle)
+{
+    v9x_u32 block_bytes;
+    v9x_u32 at = 0ul;
+    v9x_u32 record_bytes;
+    v9x_u8 *block = v9x_d3d_sb_find(store, handle, &block_bytes);
+    v9x_u8 *record;
+
+    if (block == 0 || user->sink == 0) {
+        ++store->missing;
+        return;
+    }
+    ++store->executed;
+    while ((record = v9x_d3d_sb_next(block, block_bytes, &at,
+                                     &record_bytes)) != 0) {
+        V9X_DP2_STREAM rest;
+        V9X_DP2_RESULT walked;
+
+        rest.commands = record;
+        rest.command_bytes = record_bytes;
+        rest.vertices = 0;
+        rest.vertex_count = 0ul;
+        rest.vertex_stride = 0ul;
+        v9x_dp2_walk(&rest, user->sink, &walked);
+    }
+}
+
+/* D3DDP2OP_STATESET: D3DHAL_DP2STATESET entries of operation, handle and
+ * block type (d3dhal.h). Zero, and the runtime gets the record back as
+ * before, for a context without a store or an operation not known here
+ * (DirectX 8's STATESETCREATE among them). */
+static int v9x_d3d_dp2_stateset(V9X_D3D_DP2_USER *user, v9x_u32 count,
+                                const DWORD *words)
+{
+    V9X_D3D_SB_STORE *store = (V9X_D3D_SB_STORE *)user->context->sblock;
+    v9x_u32 i;
+    v9x_u32 found_bytes;
+
+    if (store == 0) {
+        return 0;
+    }
+    for (i = 0ul; i < count; ++i) {
+        if (words[i * 3ul] > V9X_D3D_SB_CAPTURE) {
+            v9x_d3d_ddi7_log("stateset-unknown", words[i * 3ul],
+                             words[i * 3ul + 1ul], words[i * 3ul + 2ul],
+                             count);
+            return 0;
+        }
+    }
+    for (i = 0ul; i < count; ++i) {
+        DWORD operation = words[i * 3ul];
+        DWORD handle = words[i * 3ul + 1ul];
+
+        switch (operation) {
+        case V9X_D3D_SB_BEGIN:
+            v9x_d3d_sb_begin(store, handle);
+            break;
+        case V9X_D3D_SB_END:
+            (void)v9x_d3d_sb_end(store);
+            break;
+        case V9X_D3D_SB_DELETE:
+            v9x_d3d_sb_delete(store, handle);
+            break;
+        case V9X_D3D_SB_EXECUTE:
+            v9x_d3d_sb_execute(user, store, handle);
+            break;
+        default:
+            /* CAPTURE: render states from the runtime's mirror, which
+             * v9x_d3d_dp2_render_state keeps; stage states from the
+             * store's own. Other records keep their recorded values. */
+            if (v9x_d3d_sb_find(store, handle, &found_bytes) == 0) {
+                ++store->missing;
+            }
+            (void)v9x_d3d_sb_capture(store, handle, (const v9x_u32 *)
+                                     user->rstates,
+                                     user->rstates != 0
+                                         ? V9X_D3DHAL_MAX_RSTATES_DX6
+                                         : 0ul);
+            break;
+        }
+    }
+    return 1;
+}
+
 static int v9x_d3d_dp2_dx7(void *opaque, v9x_u32 op, v9x_u32 count,
                            const v9x_u8 *payload, v9x_u32 bytes)
 {
@@ -8665,8 +8797,7 @@ static int v9x_d3d_dp2_dx7(void *opaque, v9x_u32 op, v9x_u32 count,
     }
     switch (op) {
     case V9X_DP2OP_STATESET:
-        v9x_d3d_ddi7_log("stateset", words[0], words[1], words[2], count);
-        return 0;
+        return v9x_d3d_dp2_stateset(user, count, words);
 
     case V9X_DP2OP_SETRENDERTARGET:
         /* The last of the entries is the one that stands. */
@@ -10940,6 +11071,7 @@ static DWORD v9x_d3d_draw_primitives2_body(
     sink.dx7 = v9x_d3d_dp2_dx7;
     sink.dx8 = user.context->ddi8 != 0ul ? v9x_d3d_dp2_dx8 : 0;
     sink.dx9 = user.context->ddi9 != 0ul ? v9x_d3d_dp2_dx9 : 0;
+    sink.hold = user.context->sblock != 0 ? v9x_d3d_dp2_hold : 0;
 
     v9x_dp2_walk(&stream, &sink, &walked);
     /*

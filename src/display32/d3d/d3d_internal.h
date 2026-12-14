@@ -342,6 +342,11 @@ typedef struct v9x_d3d_context {
      * (d3d_core.c's V9X_D3D_TNL_BLOCK), in the creating process's memory,
      * for a DDI 7 context on an engine that runs T&L; null otherwise. */
     void *tnl;
+    /* DDI 7's state blocks (d3d_sblock.h's V9X_D3D_SB_STORE), in the
+     * creating process's memory, for every DDI 7 context; null when the
+     * allocation failed, and then STATESET goes back to the runtime as
+     * before. */
+    void *sblock;
     /* DDI 8 (docs\plans\haswell-ddi8-pixel-shaders.md): set, beside ddi7,
      * when the context was made for a DDI 8 driver object. Then the
      * vertex format is SETVERTEXSHADER's FVF code (0 before one), stream

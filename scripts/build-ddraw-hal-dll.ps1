@@ -363,6 +363,9 @@ $sources = @(
     # DDI 7's CreateSurfaceEx handle table; pure and host-tested in
     # tests\host\test_d3d_handles.c.
     "src\display32\d3d\d3d_handles.c",
+    # DDI 7's state blocks; pure and host-tested in
+    # tests\host\test_d3d_sblock.c.
+    "src\display32\d3d\d3d_sblock.c",
     # The Direct3D 7 T&L device's front end; pure and host-tested in
     # tests\host\test_d3d_tnl.c.
     "src\display32\d3d\d3d_tnl.c",

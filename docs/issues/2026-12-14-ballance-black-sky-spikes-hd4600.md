@@ -1,6 +1,8 @@
 # Ballance on the HD 4600: black background, and frames of triangles fanned to the top-left corner
 
-Date: 2026-12-14. Status: **open. Reproduced on the 4570; cause not found.**
+Date: 2026-12-14. Status: **fixed in source the same day; measured on the
+4570, not run by the reporter.** The fix and its measurement are under
+"Cause and fix" at the end.
 [GitHub issue 53](https://github.com/michaeldale/velocity9x/issues/53).
 
 ## Reported
@@ -105,3 +107,75 @@ this boot), so only Ballance's first lines are in it:
 - Check how the runtime resumes after `D3DERR_COMMAND_UNPARSED` on
   STATESET at DDI 7: whether `dwVertexOffset` or the vertex buffer
   changes between the two calls.
+
+## Cause and fix (same day)
+
+**Cause.** Ballance's DX8 runtime sends its state blocks to the DDI 7
+T&L device as D3DDP2OP_STATESET. The HAL answered every STATESET with
+"unparsed". The runtime gave us no parser callback
+(`Dp2ParsedByRuntime=0`), so the walk stopped there and the rest of that
+command buffer was never drawn.
+
+The reporter's log shows a STATESETBEGIN at offset 0 of call after call,
+each a new handle. Those were the state blocks being made, along with
+whatever followed them in the same buffer. With about 96% of calls
+stopping there, most of each frame was lost.
+
+STATESET had never been sent by any title before. The DDI 7 records
+(2026-10-26 and 2026-10-27) list it as unexercised.
+
+The first hypothesis was wrong: there is no resume after the hand-back.
+The draws were dropped, not resumed from the wrong place. The spiked
+frames went away with the fix, so they were most likely partial frames
+built from what survived. That was not measured separately.
+
+**Fix.** State blocks, as the DDK's Permedia 2 sample keeps them
+(3dlabs `d3dstate.c`):
+
+- **New module.** `src/display32/d3d/d3d_sblock.c`, pure and host-tested
+  in `tests/host/test_d3d_sblock.c`, holds the store.
+- **Store.** One per DDI 7 context, in the creating process's memory:
+  512 blocks and a 128 KB arena of whole DP2 records.
+- **Walker.** `v9x_dp2_walk` gains an optional `hold` callback. It offers
+  each state record whole, before applying it, and a record the sink
+  keeps is not applied. This is tested in `test_d3d_dp2.c`.
+- **Operations.**
+  - BEGIN and END record.
+  - EXECUTE walks the kept records through the calling DP2's sink.
+  - CAPTURE refreshes render states from the runtime's mirror and stage
+    states from the store's own copy. Other records keep their recorded
+    values; that part is approximate.
+  - DELETE drops the block.
+- **Still handed back.** DirectX 8's STATESETCREATE (operation 5), logged
+  as `stateset-unknown`.
+
+**Measured on the 4570, boot 500.** The HAL is 144fe5d8 plus the fix,
+dirty, deployed by WININIT and hash checked. The demo ran at 640x480x32
+for about 4.5 minutes; the snapshot is `V9XSNA-fixed.INI`.
+
+| | before (82c2d9d2 HAL) | after |
+| --- | --- | --- |
+| Dp2Unparsed | 36,459 of 37,889 calls | **0** of 67,552 |
+| Dp2Triangles | 7,968,560 in about 70 s | 35,031,157 in about 4.5 min |
+| Dp2RefusedFvf | 0 | 0 |
+
+- The context summaries (`sb-summary`) show 184 blocks begun, 0
+  executed, 0 captured and none missing. In the intro and menu, Ballance
+  makes its blocks and never runs them.
+- **Screens:**
+  - `fixed-intro.png`: the "Ballance" logo in clouds.
+  - `fixed-menu.png`: the menu, with the cloud sky, the level and the
+    flames drawn.
+  - No spiked frame in 11 shots.
+- **Unexplained:** one shot right after Enter in the menu
+  (`fixed-odd-frame.png`) shows half the sky black, with a small
+  rectangle of the Start button. It is one frame and was not seen
+  again. It may be a transition, or a page caught mid-flip.
+- **Gameplay not reached:** the agent's clicks and Enter left the game
+  at its menu.
+- **Regression checks on the same boot:**
+  - V9XD32: `Result=PASS`, with its DDI 7 device T16.
+  - V9XD9 (the TexAlpha build): `Result=PASS`, 156 PASS rows, as on
+    boot 499.
+  - An older V9XD9.EXE in `C:\V9XDIAG` fails Sm3Temps and Sm3Long. It
+    was not run on the previous HAL, so it is not compared.

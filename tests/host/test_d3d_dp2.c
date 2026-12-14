@@ -209,6 +209,25 @@ static int on_indexed(void *user, const v9x_u8 *first, v9x_u32 base,
     return indexed_take;
 }
 
+/* The hold sink (a state block being recorded): -1 leaves it unset, 0
+ * declines, 1 keeps every record offered. */
+static int hold_take = -1;
+static v9x_u32 hold_calls;
+static v9x_u32 hold_ops[4];
+static v9x_u32 hold_lengths[4];
+
+static int on_hold(void *user, v9x_u32 op, const v9x_u8 *record,
+                   v9x_u32 bytes)
+{
+    (void)user;
+    if (hold_calls < 4ul) {
+        hold_ops[hold_calls] = op;
+        hold_lengths[hold_calls] = bytes;
+    }
+    ++hold_calls;
+    return record[0] == (v9x_u8)op ? hold_take : 0;
+}
+
 static void walk(CAPTURE *c, V9X_DP2_RESULT *r)
 {
     V9X_DP2_STREAM s;
@@ -231,6 +250,8 @@ static void walk(CAPTURE *c, V9X_DP2_RESULT *r)
     k.indexed_list = indexed_take >= 0 ? on_indexed : 0;
     k.dx7 = 0;
     k.dx8 = 0;
+    k.dx9 = 0;
+    k.hold = hold_take >= 0 ? on_hold : 0;
     v9x_dp2_walk(&s, &k, r);
 }
 
@@ -264,6 +285,32 @@ unsigned int v9x_run_d3d_dp2_tests(void)
     CHECK(r.triangles == 2ul && r.states == 2ul);
     CHECK((r.ops_seen[0] & (1ul << 8)) != 0ul &&
           (r.ops_seen[0] & (1ul << 18)) != 0ul);
+
+    /* A state block being recorded: the walker offers each state record
+     * whole, header included, and one kept is not applied; a draw is
+     * never offered. Declined, the states apply as usual. */
+    memset(&c, 0, sizeof(c)); used = 0ul;
+    command(V9X_DP2OP_RENDERSTATE, 2ul);
+    put32(1ul); put32(0x1234ul);
+    put32(22ul); put32(1ul);
+    command(V9X_DP2OP_TEXTURESTAGESTATE, 1ul);
+    put16(0ul); put16(1ul); put32(4ul);
+    command(V9X_DP2OP_TRIANGLELIST, 1ul); put16(3ul);
+    hold_take = 1; hold_calls = 0ul;
+    walk(&c, &r);
+    CHECK(r.status == V9X_DP2_OK && r.records == 3ul);
+    CHECK(hold_calls == 2ul);
+    CHECK(hold_ops[0] == V9X_DP2OP_RENDERSTATE && hold_lengths[0] == 20ul);
+    CHECK(hold_ops[1] == V9X_DP2OP_TEXTURESTAGESTATE &&
+          hold_lengths[1] == 12ul);
+    CHECK(c.state_count == 0ul && c.stage_count == 0ul);
+    CHECK(c.tri_count == 1ul);
+    memset(&c, 0, sizeof(c));
+    hold_take = 0; hold_calls = 0ul;
+    walk(&c, &r);
+    CHECK(r.status == V9X_DP2_OK && hold_calls == 2ul);
+    CHECK(c.state_count == 2ul && c.stage_count == 1ul);
+    hold_take = -1;
 
     /* A strip swaps every odd triangle's first two vertices. */
     memset(&c, 0, sizeof(c)); used = 0ul;
@@ -593,7 +640,7 @@ unsigned int v9x_run_d3d_dp2_tests(void)
             k.list = on_list; k.fan = on_fan; k.triangle = on_triangle;
             k.record = on_record;
             k.point = 0; k.line = 0; k.indexed_list = 0;
-            k.dx7 = 0; k.dx8 = 0;
+            k.dx7 = 0; k.dx8 = 0; k.dx9 = 0; k.hold = 0;
             records_seen = 0ul; record_bytes = 0ul;
             v9x_dp2_walk(&s, &k, &r);
             CHECK(r.status == V9X_DP2_OK && records_seen == 2ul &&
@@ -614,7 +661,7 @@ unsigned int v9x_run_d3d_dp2_tests(void)
             k.list = on_list; k.fan = on_fan; k.triangle = on_triangle;
             k.record = 0;
             k.point = 0; k.line = 0; k.indexed_list = 0;
-            k.dx7 = 0; k.dx8 = 0;
+            k.dx7 = 0; k.dx8 = 0; k.dx9 = 0; k.hold = 0;
             v9x_dp2_walk(&s, &k, &r);
             CHECK(r.status == V9X_DP2_OK && r.triangles == 1ul);
             /* Vertices 1 to 3 need a pool of four. */
@@ -642,7 +689,7 @@ unsigned int v9x_run_d3d_dp2_tests(void)
         k.list = on_list; k.fan = on_fan; k.triangle = on_triangle;
         k.record = 0; k.point = on_point; k.line = on_line;
         k.indexed_list = 0;
-        k.dx7 = 0; k.dx8 = 0;
+        k.dx7 = 0; k.dx8 = 0; k.dx9 = 0; k.hold = 0;
         line_count = 0ul; point_count = 0ul;
         v9x_dp2_walk(&s, &k, &r);
         CHECK(r.status == V9X_DP2_OK && r.lines == 3ul && r.points == 2ul &&
@@ -783,7 +830,7 @@ unsigned int v9x_run_d3d_dp2_tests(void)
         k.user = &c; k.render_state = on_state; k.stage_state = on_stage;
         k.list = on_list; k.fan = on_fan; k.triangle = on_triangle;
         k.record = 0; k.point = 0; k.line = 0; k.indexed_list = 0;
-        k.dx7 = on_dx7; k.dx8 = 0;
+        k.dx7 = on_dx7; k.dx8 = 0; k.dx9 = 0; k.hold = 0;
         dx7_calls = 0ul; dx7_bytes = 0ul;
         v9x_dp2_walk(&s, &k, &r);
         CHECK(r.status == V9X_DP2_OK && r.records == 4ul &&

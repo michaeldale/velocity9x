@@ -185,6 +185,8 @@ static void sink_of(V9X_DP2_SINK *k, int with_dx8)
     k->indexed_list = on_indexed;
     k->dx7 = 0;
     k->dx8 = with_dx8 ? on_dx8 : 0;
+    k->dx9 = 0;
+    k->hold = 0;
 }
 
 static void walk(int with_dx8, V9X_DP2_RESULT *r)

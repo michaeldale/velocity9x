@@ -363,6 +363,18 @@ static int v9x_dp2_dx9_length(v9x_u32 op, v9x_u32 count,
     return 1;
 }
 
+/* Offer a whole state record to the sink's hold callback (a state block
+ * being recorded): non-zero when the sink kept it, and it is then not
+ * applied. */
+static int v9x_dp2_held(const V9X_DP2_SINK *sink, v9x_u32 op,
+                        const v9x_u8 *record, v9x_u32 need)
+{
+    if (sink->hold == 0) {
+        return 0;
+    }
+    return sink->hold(sink->user, op, record, 4ul + need);
+}
+
 void v9x_dp2_walk(const V9X_DP2_STREAM *stream, const V9X_DP2_SINK *sink,
                   V9X_DP2_RESULT *result)
 {
@@ -478,6 +490,9 @@ void v9x_dp2_walk(const V9X_DP2_STREAM *stream, const V9X_DP2_SINK *sink,
             need = count * 8ul;
             if (need > left) {
                 goto malformed;
+            }
+            if (v9x_dp2_held(sink, op, record, need)) {
+                break;
             }
             for (i = 0ul; i < count; ++i) {
                 sink->render_state(sink->user,
@@ -723,6 +738,9 @@ void v9x_dp2_walk(const V9X_DP2_STREAM *stream, const V9X_DP2_SINK *sink,
             if (need > left) {
                 goto malformed;
             }
+            if (v9x_dp2_held(sink, op, record, need)) {
+                break;
+            }
             for (i = 0ul; i < count; ++i) {
                 sink->stage_state(sink->user,
                                   v9x_dp2_word(data + i * 8ul),
@@ -799,6 +817,9 @@ void v9x_dp2_walk(const V9X_DP2_STREAM *stream, const V9X_DP2_SINK *sink,
             if (need > left) {
                 goto malformed;
             }
+            if (v9x_dp2_held(sink, op, record, need)) {
+                break;
+            }
             if (sink->dx7 != 0) {
                 (void)sink->dx7(sink->user, op, count, data, need);
             }
@@ -809,6 +830,9 @@ void v9x_dp2_walk(const V9X_DP2_STREAM *stream, const V9X_DP2_SINK *sink,
             need = count * 8ul;
             if (need > left) {
                 goto malformed;
+            }
+            if (v9x_dp2_held(sink, op, record, need)) {
+                break;
             }
             if (op == V9X_DP2OP_ZRANGE && sink->dx7 != 0) {
                 (void)sink->dx7(sink->user, op, count, data, need);
@@ -888,6 +912,9 @@ void v9x_dp2_walk(const V9X_DP2_STREAM *stream, const V9X_DP2_SINK *sink,
                     goto malformed;
                 }
             }
+            if (v9x_dp2_held(sink, op, record, need)) {
+                break;
+            }
             if (!sink->dx7(sink->user, op, count, data, need)) {
                 result->status = V9X_DP2_UNPARSED;
                 return;
@@ -929,6 +956,9 @@ void v9x_dp2_walk(const V9X_DP2_STREAM *stream, const V9X_DP2_SINK *sink,
             }
             if (!v9x_dp2_dx8_length(op, count, data, left, &need)) {
                 goto malformed;
+            }
+            if (v9x_dp2_held(sink, op, record, need)) {
+                break;
             }
             if (!sink->dx8(sink->user, op, count, data, need)) {
                 result->status = V9X_DP2_UNPARSED;

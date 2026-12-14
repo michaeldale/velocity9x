@@ -218,6 +218,14 @@ typedef struct v9x_dp2_sink {
      * walk with V9X_DP2_UNPARSED there. */
     int (*dx9)(void *user, v9x_u32 op, v9x_u32 count, const v9x_u8 *payload,
                v9x_u32 bytes);
+    /* Optional, may be null: offered each state record (render and stage
+     * states, VIEWPORTINFO, WINFO, ZRANGE, and the DirectX 7 and 8
+     * records) whole, header included and its length checked, before it
+     * is applied. Non-zero when the sink kept it instead: a state block
+     * being recorded (d3d_sblock.h). The record is then consumed and not
+     * handed to the other callbacks. */
+    int (*hold)(void *user, v9x_u32 op, const v9x_u8 *record,
+                v9x_u32 bytes);
 } V9X_DP2_SINK;
 
 typedef struct v9x_dp2_stream {
