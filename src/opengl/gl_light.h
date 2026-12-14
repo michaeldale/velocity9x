@@ -135,4 +135,19 @@ void v9x_gl_lighting_tnl(const V9X_GL_STATE *state,
                          V9X_R3D_TNL_KEY *key,
                          V9X_R3D_TNL_CONSTANTS *constants);
 
+/*
+ * One vertex lit on the CPU (docs\plans\opengl-cpu-lighting.md), from the
+ * key and constants v9x_gl_lighting_tnl wrote, OpenGL 1.1's model: the
+ * vertex's eye position, its object-space normal (taken through the normal
+ * matrix, renormalised when the key says), and the current colour, which
+ * the key's colour material reads. front receives the lit primary colour,
+ * clamped; back the back face's under a two-sided key, the front's copy
+ * otherwise. The same arithmetic as r3d_tnl_ref.c's evaluator, without a C
+ * runtime; tests\host\test_gl_light.c holds the two together.
+ */
+void v9x_gl_light_vertex(const V9X_R3D_TNL_KEY *key,
+                         const V9X_R3D_TNL_CONSTANTS *constants,
+                         const GLfloat *eye, const GLfloat *object_normal,
+                         const GLfloat *color, GLfloat *front, GLfloat *back);
+
 #endif /* VELOCITY9X_GL_LIGHT_H */

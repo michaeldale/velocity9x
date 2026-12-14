@@ -10,10 +10,33 @@ static double v9x_gl_light_cos(double value);
 #pragma aux v9x_gl_light_cos = "fcos" parm [8087] value [8087];
 static double v9x_gl_light_sqrt(double value);
 #pragma aux v9x_gl_light_sqrt = "fsqrt" parm [8087] value [8087];
+/* log2 x by fyl2x with y = 1, and 2^x by splitting x into a whole part for
+ * fscale and a fraction in [-0.5, 0.5] for f2xm1, whose range is [-1, 1]:
+ * the lighting exponents' pow without a C runtime. */
+static double v9x_gl_light_log2(double value);
+#pragma aux v9x_gl_light_log2 = \
+    "fld1" \
+    "fxch st(1)" \
+    "fyl2x" \
+    parm [8087] value [8087];
+static double v9x_gl_light_exp2(double value);
+#pragma aux v9x_gl_light_exp2 = \
+    "fld st(0)" \
+    "frndint" \
+    "fsub st(1),st" \
+    "fxch st(1)" \
+    "f2xm1" \
+    "fld1" \
+    "faddp st(1),st" \
+    "fscale" \
+    "fstp st(1)" \
+    parm [8087] value [8087];
 #else
 #include <math.h>
 #define v9x_gl_light_cos cos
 #define v9x_gl_light_sqrt sqrt
+#define v9x_gl_light_log2(x) (log(x) / log(2.0))
+#define v9x_gl_light_exp2(x) pow(2.0, (x))
 #endif
 
 #define V9X_GL_LIGHT_FRONT          0x0404u
@@ -550,6 +573,13 @@ void v9x_gl_lighting_tnl(const V9X_GL_STATE *state,
         key->flags |= V9X_R3D_TNL_SPECULAR;
     }
 
+    /* The T&L kernel has no back colours and is never given this key
+     * (v9x_gl_lighting_expressible); the CPU path lights the back face
+     * from it (v9x_gl_light_vertex). */
+    if (lighting->two_side) {
+        key->flags |= V9X_R3D_TNL_TWO_SIDED;
+    }
+
     v9x_gl_light_copy4(constants->scene_ambient, lighting->model_ambient);
     v9x_gl_light_set4(constants->viewer, 0.0f, 0.0f, 1.0f, 0.0f);
     for (i = 0u; i < 3u; ++i) {
@@ -561,4 +591,241 @@ void v9x_gl_lighting_tnl(const V9X_GL_STATE *state,
         constants->normal[i][3] = 0.0f;
     }
     v9x_gl_light_normal_matrix(constants->normal);
+}
+
+/* ---- Lighting one vertex on the CPU --------------------------------- */
+
+static GLfloat v9x_gl_light_dot3(const GLfloat *a, const GLfloat *b)
+{
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+/* To unit length; a zero vector stays zero. */
+static void v9x_gl_light_unit3(GLfloat *v)
+{
+    double length = v9x_gl_light_sqrt((double)v9x_gl_light_dot3(v, v));
+
+    if (length > 0.0) {
+        v[0] = (GLfloat)(v[0] / length);
+        v[1] = (GLfloat)(v[1] / length);
+        v[2] = (GLfloat)(v[2] / length);
+    }
+}
+
+static GLfloat v9x_gl_light_clamp01(GLfloat value)
+{
+    if (value < 0.0f) {
+        return 0.0f;
+    }
+    if (value > 1.0f) {
+        return 1.0f;
+    }
+    return value;
+}
+
+/*
+ * base^exponent for the two exponents of 2.13.1, shininess and the spot
+ * exponent: base in (0, 1] (N.H, or the cosine inside the cone), exponent
+ * in [0, 128]. An exponent of 0 is 1 whatever the base, which is what the
+ * equation's 0^0 needs; a base not above 0 is 0.
+ */
+static double v9x_gl_light_pow(double base, double exponent)
+{
+    if (exponent == 0.0) {
+        return 1.0;
+    }
+    if (!(base > 0.0)) {
+        return 0.0;
+    }
+    return v9x_gl_light_exp2(exponent * v9x_gl_light_log2(base));
+}
+
+/*
+ * The colour a material term reads under the key's colour material: the
+ * material, the vertex's colour, or (colour 1, never OpenGL's) the default.
+ */
+static const GLfloat *v9x_gl_light_term(const V9X_R3D_TNL_KEY *key,
+                                        const V9X_R3D_TNL_CONSTANTS *c,
+                                        const GLfloat *material,
+                                        const GLfloat *color,
+                                        unsigned int term)
+{
+    v9x_u32 source = V9X_R3D_TNL_SOURCE(key->material_sources, term);
+
+    if (source == V9X_R3D_TNL_SOURCE_COLOR0) {
+        return color;
+    }
+    if (source == V9X_R3D_TNL_SOURCE_COLOR1) {
+        return c->default_color[1];
+    }
+    return material;
+}
+
+/*
+ * One face's lit colour (2.13.1, OpenGL 1.1's model: the specular sum is
+ * added into the primary), in the order r3d_tnl_ref.c's evaluator works so
+ * the two can be compared term by term: emission plus scene ambient, then
+ * per light its attenuation and spot factor, ambient, and - only where
+ * N.L is positive - diffuse and specular.
+ */
+static void v9x_gl_light_face(const V9X_R3D_TNL_KEY *key,
+                              const V9X_R3D_TNL_CONSTANTS *c,
+                              const V9X_R3D_TNL_MATERIAL *material,
+                              const GLfloat *normal, const GLfloat *eye,
+                              const GLfloat *view, const GLfloat *color,
+                              GLfloat *out)
+{
+    const GLfloat *diffuse_src;
+    const GLfloat *specular_src;
+    const GLfloat *ambient_src;
+    const GLfloat *emissive_src;
+    GLfloat sum[3];
+    GLfloat specular[3];
+    unsigned int i;
+    unsigned int k;
+
+    diffuse_src = v9x_gl_light_term(key, c, material->diffuse, color,
+                                    V9X_R3D_TNL_TERM_DIFFUSE);
+    specular_src = v9x_gl_light_term(key, c, material->specular, color,
+                                     V9X_R3D_TNL_TERM_SPECULAR);
+    ambient_src = v9x_gl_light_term(key, c, material->ambient, color,
+                                    V9X_R3D_TNL_TERM_AMBIENT);
+    emissive_src = v9x_gl_light_term(key, c, material->emissive, color,
+                                     V9X_R3D_TNL_TERM_EMISSIVE);
+
+    for (k = 0u; k < 3u; ++k) {
+        sum[k] = emissive_src[k] + ambient_src[k] * c->scene_ambient[k];
+        specular[k] = 0.0f;
+    }
+
+    for (i = 0u; i < (unsigned int)key->light_count; ++i) {
+        const V9X_R3D_TNL_LIGHT *light = &c->light[i];
+        v9x_u32 type = V9X_R3D_TNL_LIGHT_TYPE(key->light_types, i);
+        GLfloat l[3];
+        GLfloat factor = 1.0f;
+        GLfloat n_dot_l;
+
+        if (type == V9X_R3D_TNL_LIGHT_DIRECTIONAL) {
+            l[0] = light->position[0];
+            l[1] = light->position[1];
+            l[2] = light->position[2];
+        } else {
+            GLfloat distance;
+            GLfloat denominator;
+
+            l[0] = light->position[0] - eye[0];
+            l[1] = light->position[1] - eye[1];
+            l[2] = light->position[2] - eye[2];
+            distance = (GLfloat)v9x_gl_light_sqrt(
+                (double)v9x_gl_light_dot3(l, l));
+            if (distance > light->attenuation[3]) {
+                continue;
+            }
+            v9x_gl_light_unit3(l);
+            denominator = light->attenuation[0] +
+                          light->attenuation[1] * distance +
+                          light->attenuation[2] * distance * distance;
+            /* glLight refuses negative attenuations; all three zero would
+             * divide by zero, and gets no light rather than an infinity. */
+            if (denominator <= 0.0f) {
+                continue;
+            }
+            factor = 1.0f / denominator;
+            if (type == V9X_R3D_TNL_LIGHT_SPOT) {
+                /* The cone on -L against the spot's axis; spot holds
+                 * cos(cutoff) and the exponent (r3d_tnl.h). */
+                GLfloat rho = -v9x_gl_light_dot3(l, light->direction);
+
+                if (rho < light->spot[0]) {
+                    continue;
+                }
+                factor *= (GLfloat)v9x_gl_light_pow((double)rho,
+                                                    (double)light->spot[1]);
+            }
+        }
+        if (factor == 0.0f) {
+            continue;
+        }
+
+        for (k = 0u; k < 3u; ++k) {
+            sum[k] += factor * light->ambient[k] * ambient_src[k];
+        }
+        n_dot_l = v9x_gl_light_dot3(normal, l);
+        if (n_dot_l <= 0.0f) {
+            continue;
+        }
+        for (k = 0u; k < 3u; ++k) {
+            sum[k] += factor * n_dot_l * light->diffuse[k] * diffuse_src[k];
+        }
+        if ((key->flags & V9X_R3D_TNL_SPECULAR) != 0ul) {
+            GLfloat h[3];
+            GLfloat n_dot_h;
+
+            h[0] = l[0] + view[0];
+            h[1] = l[1] + view[1];
+            h[2] = l[2] + view[2];
+            v9x_gl_light_unit3(h);
+            n_dot_h = v9x_gl_light_dot3(normal, h);
+            if (n_dot_h > 0.0f) {
+                GLfloat term = factor * (GLfloat)v9x_gl_light_pow(
+                    (double)n_dot_h, (double)material->power[0]);
+
+                for (k = 0u; k < 3u; ++k) {
+                    specular[k] += term * light->specular[k] *
+                                   specular_src[k];
+                }
+            }
+        }
+    }
+
+    for (k = 0u; k < 3u; ++k) {
+        out[k] = v9x_gl_light_clamp01(sum[k] + specular[k]);
+    }
+    out[3] = v9x_gl_light_clamp01(diffuse_src[3]);
+}
+
+void v9x_gl_light_vertex(const V9X_R3D_TNL_KEY *key,
+                         const V9X_R3D_TNL_CONSTANTS *constants,
+                         const GLfloat *eye, const GLfloat *object_normal,
+                         const GLfloat *color, GLfloat *front, GLfloat *back)
+{
+    GLfloat normal[3];
+    GLfloat view[3];
+    unsigned int row;
+
+    /* The eye-space normal: the normal matrix's rows against it. */
+    for (row = 0u; row < 3u; ++row) {
+        normal[row] = v9x_gl_light_dot3(constants->normal[row],
+                                        object_normal);
+    }
+    if ((key->flags & V9X_R3D_TNL_NORMALIZE) != 0ul) {
+        v9x_gl_light_unit3(normal);
+    }
+
+    /* Toward the viewer: from the vertex to the eye at the origin, or the
+     * constant direction of an infinite viewer. */
+    if ((key->flags & V9X_R3D_TNL_LOCAL_VIEWER) != 0ul) {
+        view[0] = -eye[0];
+        view[1] = -eye[1];
+        view[2] = -eye[2];
+        v9x_gl_light_unit3(view);
+    } else {
+        view[0] = constants->viewer[0];
+        view[1] = constants->viewer[1];
+        view[2] = constants->viewer[2];
+    }
+
+    v9x_gl_light_face(key, constants, &constants->material[0], normal, eye,
+                      view, color, front);
+    if ((key->flags & V9X_R3D_TNL_TWO_SIDED) == 0ul) {
+        v9x_gl_light_copy4(back, front);
+        return;
+    }
+
+    /* The back face: the back material with the normal reversed. */
+    normal[0] = -normal[0];
+    normal[1] = -normal[1];
+    normal[2] = -normal[2];
+    v9x_gl_light_face(key, constants, &constants->material[1], normal, eye,
+                      view, color, back);
 }

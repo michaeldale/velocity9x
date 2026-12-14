@@ -356,6 +356,221 @@ static void test_rescale_normal(void)
     LCHECK(!v9x_gl_state_cap(&s, V9X_GL_RESCALE_NORMAL));
 }
 
+/*
+ * The CPU path's lighting (docs\plans\opengl-cpu-lighting.md, step 1):
+ * v9x_gl_light_vertex against the reference evaluator for one vertex,
+ * front colour and, under a two-sided key, back colour, within 1/512 a
+ * channel - under half of the 1/255 an 8-bit colour keeps. The eye
+ * position is the model-view's rows against the object position, as
+ * v9x_gl_prim_cpu_vertex makes it.
+ */
+#define LIGHT_CPU_TOLERANCE (1.0f / 512.0f)
+
+static int light_cpu_close(const GLfloat *a, const float *b)
+{
+    unsigned int k;
+
+    for (k = 0u; k < 4u; ++k) {
+        float d = a[k] - b[k];
+
+        if (d > LIGHT_CPU_TOLERANCE || d < -LIGHT_CPU_TOLERANCE) {
+            printf("  channel %u: cpu %f reference %f\n", k, (double)a[k],
+                   (double)b[k]);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int light_cpu_matches(const V9X_R3D_TNL_KEY *key,
+                             const V9X_R3D_TNL_CONSTANTS *c,
+                             const GLfloat *position, const GLfloat *normal,
+                             const GLfloat *color)
+{
+    V9X_R3D_TNL_INPUT in;
+    V9X_R3D_TNL_OUTPUT out;
+    GLfloat eye[4];
+    GLfloat front[4];
+    GLfloat back[4];
+    unsigned int r;
+    int same;
+
+    memset(&in, 0, sizeof(in));
+    for (r = 0u; r < 4u; ++r) {
+        in.position[r] = position[r];
+        in.color[0][r] = color[r];
+        eye[r] = c->model_view[r][0] * position[0] +
+                 c->model_view[r][1] * position[1] +
+                 c->model_view[r][2] * position[2] +
+                 c->model_view[r][3] * position[3];
+    }
+    in.normal[0] = normal[0];
+    in.normal[1] = normal[1];
+    in.normal[2] = normal[2];
+    if (v9x_r3d_tnl_ref_vertex(key, c, &in, &out) != V9X_STATUS_OK) {
+        return 0;
+    }
+    v9x_gl_light_vertex(key, c, eye, normal, color, front, back);
+    same = light_cpu_close(front, out.color[0]);
+    if ((key->flags & V9X_R3D_TNL_TWO_SIDED) != 0ul) {
+        same = light_cpu_close(back, out.back_color[0]) && same;
+    } else {
+        same = light_cpu_close(back, out.color[0]) && same;
+    }
+    return same;
+}
+
+/* Every case lights the same spread of vertices: normals toward, across
+ * and away from the lights, at positions near and far. */
+static void light_cpu_sweep(const char *name, const GLfloat *mv,
+                            const GLfloat *color)
+{
+    static const GLfloat positions[4][4] = {
+        { 0.0f, 0.0f, 0.0f, 1.0f },
+        { 3.0f, -2.0f, -5.0f, 1.0f },
+        { -1.5f, 4.0f, 2.0f, 1.0f },
+        { 0.5f, 0.5f, -20.0f, 1.0f }
+    };
+    static const GLfloat normals[5][3] = {
+        { 0.0f, 0.0f, 1.0f },
+        { 0.0f, 0.0f, -1.0f },
+        { 0.6f, 0.0f, 0.8f },
+        { -0.48f, 0.6f, -0.64f },
+        { 0.0f, 1.0f, 0.0f }
+    };
+    V9X_R3D_TNL_KEY key;
+    V9X_R3D_TNL_CONSTANTS c;
+    unsigned int p;
+    unsigned int n;
+    unsigned int bad = 0u;
+
+    key_from(&key, &c, mv);
+    key.inputs |= V9X_R3D_TNL_IN_NORMAL;
+    for (p = 0u; p < 4u; ++p) {
+        for (n = 0u; n < 5u; ++n) {
+            if (!light_cpu_matches(&key, &c, positions[p], normals[n],
+                                   color)) {
+                printf("  %s: position %u normal %u\n", name, p, n);
+                ++bad;
+            }
+        }
+    }
+    LCHECK(bad == 0u);
+}
+
+static void test_cpu_lighting(void)
+{
+    static const GLfloat grey[4] = { 0.3f, 0.6f, 0.9f, 0.5f };
+    GLfloat ident[16];
+    GLfloat m[16];
+    GLfloat v[4];
+    GLfloat f;
+
+    memset(ident, 0, sizeof(ident));
+    ident[0] = ident[5] = ident[10] = ident[15] = 1.0f;
+    scale_translate(m, 1.0f, -2.0f, -3.0f);
+
+    /* The defaults: LIGHT0 directional from +z. */
+    fresh();
+    v9x_gl_state_enable(&s, V9X_GL_LIGHTING_CAP, 1);
+    v9x_gl_state_enable(&s, V9X_GL_LIGHT0, 1);
+    light_cpu_sweep("default", ident, grey);
+
+    /* A positional light with all three attenuations, a specular
+     * material, a local viewer, under a scaling model-view and
+     * NORMALIZE. */
+    fresh();
+    v9x_gl_state_enable(&s, V9X_GL_LIGHTING_CAP, 1);
+    v9x_gl_state_enable(&s, V9X_GL_LIGHT0 + 2u, 1);
+    v9x_gl_state_enable(&s, V9X_GL_NORMALIZE, 1);
+    v[0] = 2.0f; v[1] = 3.0f; v[2] = 4.0f; v[3] = 1.0f;
+    v9x_gl_light(&s, &l, V9X_GL_LIGHT0 + 2u, V9X_GL_POSITION, v, 1, ident);
+    v[0] = 0.9f; v[1] = 0.7f; v[2] = 0.5f; v[3] = 1.0f;
+    v9x_gl_light(&s, &l, V9X_GL_LIGHT0 + 2u, V9X_GL_DIFFUSE, v, 1, ident);
+    v9x_gl_light(&s, &l, V9X_GL_LIGHT0 + 2u, V9X_GL_SPECULAR, v, 1, ident);
+    v[0] = 0.1f; v[1] = 0.2f; v[2] = 0.05f; v[3] = 1.0f;
+    v9x_gl_light(&s, &l, V9X_GL_LIGHT0 + 2u, V9X_GL_AMBIENT, v, 1, ident);
+    f = 0.5f;
+    v9x_gl_light(&s, &l, V9X_GL_LIGHT0 + 2u, V9X_GL_CONSTANT_ATTENUATION,
+                 &f, 0, ident);
+    f = 0.1f;
+    v9x_gl_light(&s, &l, V9X_GL_LIGHT0 + 2u, V9X_GL_LINEAR_ATTENUATION, &f,
+                 0, ident);
+    f = 0.02f;
+    v9x_gl_light(&s, &l, V9X_GL_LIGHT0 + 2u, V9X_GL_QUADRATIC_ATTENUATION,
+                 &f, 0, ident);
+    v[0] = 1.0f; v[1] = 1.0f; v[2] = 1.0f; v[3] = 1.0f;
+    v9x_gl_material(&s, &l, GL_FRONT_FACE_, V9X_GL_SPECULAR, v, 1);
+    f = 30.0f;
+    v9x_gl_material(&s, &l, GL_FRONT_FACE_, V9X_GL_SHININESS, &f, 0);
+    f = 1.0f;
+    v9x_gl_light_model(&s, &l, V9X_GL_LIGHT_MODEL_LOCAL_VIEWER, &f, 0);
+    light_cpu_sweep("positional", m, grey);
+
+    /* A spot: 30 degree cutoff, exponent 10, pointing down -z; and a
+     * shininess of 0, where any lit N.H gives the whole specular. */
+    fresh();
+    v9x_gl_state_enable(&s, V9X_GL_LIGHTING_CAP, 1);
+    v9x_gl_state_enable(&s, V9X_GL_LIGHT0 + 1u, 1);
+    v[0] = 0.0f; v[1] = 0.0f; v[2] = 5.0f; v[3] = 1.0f;
+    v9x_gl_light(&s, &l, V9X_GL_LIGHT0 + 1u, V9X_GL_POSITION, v, 1, ident);
+    v[0] = 1.0f; v[1] = 1.0f; v[2] = 1.0f; v[3] = 1.0f;
+    v9x_gl_light(&s, &l, V9X_GL_LIGHT0 + 1u, V9X_GL_DIFFUSE, v, 1, ident);
+    v9x_gl_light(&s, &l, V9X_GL_LIGHT0 + 1u, V9X_GL_SPECULAR, v, 1, ident);
+    v9x_gl_material(&s, &l, GL_FRONT_FACE_, V9X_GL_SPECULAR, v, 1);
+    v[0] = 0.0f; v[1] = 0.0f; v[2] = -1.0f;
+    v9x_gl_light(&s, &l, V9X_GL_LIGHT0 + 1u, V9X_GL_SPOT_DIRECTION, v, 1,
+                 ident);
+    f = 30.0f;
+    v9x_gl_light(&s, &l, V9X_GL_LIGHT0 + 1u, V9X_GL_SPOT_CUTOFF, &f, 0,
+                 ident);
+    f = 10.0f;
+    v9x_gl_light(&s, &l, V9X_GL_LIGHT0 + 1u, V9X_GL_SPOT_EXPONENT, &f, 0,
+                 ident);
+    light_cpu_sweep("spot", ident, grey);
+
+    /* Colour material: ambient and diffuse follow the current colour. */
+    fresh();
+    v9x_gl_state_enable(&s, V9X_GL_LIGHTING_CAP, 1);
+    v9x_gl_state_enable(&s, V9X_GL_LIGHT0, 1);
+    v9x_gl_state_enable(&s, V9X_GL_COLOR_MATERIAL, 1);
+    v9x_gl_color_material(&s, &l, GL_BOTH_FACES_,
+                          V9X_GL_AMBIENT_AND_DIFFUSE);
+    light_cpu_sweep("colour material", ident, grey);
+
+    /*
+     * Two-sided, 3D Flying Objects' arrangement (GitHub issue 49): a front
+     * and a back material that differ, an emission on the back, the model
+     * ambient raised. Normals facing away light the back.
+     */
+    fresh();
+    v9x_gl_state_enable(&s, V9X_GL_LIGHTING_CAP, 1);
+    v9x_gl_state_enable(&s, V9X_GL_LIGHT0, 1);
+    v[0] = 0.8f; v[1] = 0.1f; v[2] = 0.1f; v[3] = 1.0f;
+    v9x_gl_material(&s, &l, GL_FRONT_FACE_, V9X_GL_AMBIENT_AND_DIFFUSE, v,
+                    1);
+    v[0] = 0.1f; v[1] = 0.2f; v[2] = 0.9f; v[3] = 0.7f;
+    v9x_gl_material(&s, &l, GL_BACK_FACE_, V9X_GL_AMBIENT_AND_DIFFUSE, v,
+                    1);
+    v[0] = 0.0f; v[1] = 0.1f; v[2] = 0.0f; v[3] = 1.0f;
+    v9x_gl_material(&s, &l, GL_BACK_FACE_, V9X_GL_EMISSION, v, 1);
+    v[0] = 0.3f; v[1] = 0.3f; v[2] = 0.3f; v[3] = 1.0f;
+    v9x_gl_light_model(&s, &l, V9X_GL_LIGHT_MODEL_AMBIENT, v, 1);
+    f = 1.0f;
+    v9x_gl_light_model(&s, &l, V9X_GL_LIGHT_MODEL_TWO_SIDE, &f, 0);
+    light_cpu_sweep("two-sided", m, grey);
+
+    /* The key says two-sided once the model does. */
+    {
+        V9X_R3D_TNL_KEY key;
+        V9X_R3D_TNL_CONSTANTS c;
+
+        key_from(&key, &c, m);
+        LCHECK((key.flags & V9X_R3D_TNL_TWO_SIDED) != 0ul);
+    }
+    LCHECK(v9x_gl_state_get_error(&s) == 0u);
+}
+
 unsigned int v9x_run_gl_light_tests(void)
 {
     gl_light_failures = 0u;
@@ -367,5 +582,6 @@ unsigned int v9x_run_gl_light_tests(void)
     test_normal_matrix();
     test_default_lit();
     test_rescale_normal();
+    test_cpu_lighting();
     return gl_light_failures;
 }

@@ -1,7 +1,8 @@
 # OpenGL lighting on the CPU path
 
-Date: 2026-12-14. Status: proposed, nothing coded. Two decisions owed
-(end).
+Date: 2026-12-14. Status: decision 1 taken (on every card at once,
+Michael, 2026-12-14); step 1 done 2026-12-14 (the evaluator, host-tested
+against the reference; nothing calls it yet). Decision 2 owed (end).
 
 ## Why
 
@@ -132,7 +133,8 @@ take, so the two cannot drift apart.
 1. **Default on every card at once** (the dev driver takes no gates,
    per the standing rule), or first on the GMA 950 and the HD 4600 where
    it is measured, the rest as each family is run? Proposed: on every
-   card, since today every lit program on them is wrong.
+   card, since today every lit program on them is wrong. **Decided
+   2026-12-14 (Michael): every card at once.**
 2. **Two-sided lighting in the HD 4600's kernel.** The CPU path covers
    it after step 2. Moving it onto the card (back colours in the key,
    facing in the kernel or the setup) is faster but a separate change
