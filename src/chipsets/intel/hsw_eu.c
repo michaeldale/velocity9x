@@ -915,6 +915,13 @@ static void v9x_hsw_psg_combine(struct v9x_hsw_psg *g, v9x_u8 c,
         v9x_hsw_psg_op(g, V9X_HSW_EU_OP_ADD, out_reg, out_reg, out_reg, 0,
                        0ul, 1u);
         break;
+    case V9X_HSW_PS_OP_INPUT:
+        /* C: the input as it is; the texel is sampled for its alpha. */
+        if (input != out_reg) {
+            v9x_hsw_psg_op(g, V9X_HSW_EU_OP_MOV, out_reg, input, 0u, 0, 0ul,
+                           0u);
+        }
+        break;
     default:
         /* DECALALPHA: (Ct - C) At + C. */
         v9x_hsw_psg_op(g, V9X_HSW_EU_OP_MUL, V9X_HSW_PSG_SCRATCH, input, 0u,

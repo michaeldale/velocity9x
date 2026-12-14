@@ -325,6 +325,11 @@ typedef struct v9x_r3d_texture {
  * engine whose limits say modulate2x. UT2004 lights 73 % of its draws so
  * and its lightmaps under it (the 4570, boot 236). */
 #define V9X_R3D_COLOROP_MODULATE2X 6ul
+/* Likewise C = Cin, the texel's colour unread, with alpha_op saying how
+ * the texel's alpha is taken (a decal stage, d3d_state.h
+ * v9x_d3d_state_stage0_color_input), stated only for an engine whose
+ * limits say color_input. */
+#define V9X_R3D_COLOROP_INPUT 7ul
 
 /* One CPU texture level: storage the front end owns for the call. */
 typedef struct v9x_r3d_level {

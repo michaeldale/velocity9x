@@ -700,9 +700,66 @@ static void test_census_key(void)
     SCHECK((v9x_d3d_state_census_key(&draw) & 0x1ful) == 0ul);
 }
 
+/*
+ * Stage 0 as a decal (GitHub issue 50, Madagascar's footprints): the
+ * vertex's colour as it is, the texture's alpha alone or times the
+ * vertex's. Drawn as V9X_R3D_COLOROP_INPUT with the alpha op named.
+ */
+static void test_stage0_color_input(void)
+{
+    V9X_D3D_STATE_STAGE stage0;
+    v9x_u32 alpha_op = 0xfffffffful;
+
+    /* SELECTARG2 of DIFFUSE, alpha SELECTARG1 of TEXTURE: At. */
+    stage_set(&stage0, T_SELECT2, A_TEXTURE, A_DIFFUSE,
+              T_SELECT1, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_color_input(&stage0, &alpha_op) == 1);
+    SCHECK(alpha_op == V9X_R3D_ABI_ALPHAOP_REPLACE);
+
+    /* SELECTARG1 of CURRENT, alpha SELECTARG2 of TEXTURE: At. */
+    stage_set(&stage0, T_SELECT1, A_CURRENT, A_TEXTURE,
+              T_SELECT2, A_DIFFUSE, A_TEXTURE);
+    SCHECK(v9x_d3d_state_stage0_color_input(&stage0, &alpha_op) == 1);
+    SCHECK(alpha_op == V9X_R3D_ABI_ALPHAOP_REPLACE);
+
+    /* Alpha MODULATE of TEXTURE and DIFFUSE, either way round: A At. */
+    stage_set(&stage0, T_SELECT1, A_DIFFUSE, A_TEXTURE,
+              T_MODULATE, A_DIFFUSE, A_TEXTURE);
+    SCHECK(v9x_d3d_state_stage0_color_input(&stage0, &alpha_op) == 1);
+    SCHECK(alpha_op == V9X_R3D_ABI_ALPHAOP_MODULATE);
+
+    /* The colour reads the texture: not this case. */
+    stage_set(&stage0, T_SELECT2, A_DIFFUSE, A_TEXTURE,
+              T_SELECT1, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_color_input(&stage0, &alpha_op) == 0);
+    stage_set(&stage0, T_MODULATE, A_TEXTURE, A_DIFFUSE,
+              T_SELECT1, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_color_input(&stage0, &alpha_op) == 0);
+
+    /* The alpha does not read the texture: nothing to bind it for. */
+    stage_set(&stage0, T_SELECT2, A_TEXTURE, A_DIFFUSE,
+              T_SELECT2, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_color_input(&stage0, &alpha_op) == 0);
+
+    /* A complemented texture, a factor, or a disabled stage: no. */
+    stage_set(&stage0, T_SELECT2, A_TEXTURE, A_DIFFUSE,
+              T_SELECT1, A_TEXTURE | A_COMPLEMENT, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_color_input(&stage0, &alpha_op) == 0);
+    stage_set(&stage0, T_SELECT1, A_TFACTOR, A_DIFFUSE,
+              T_SELECT1, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_color_input(&stage0, &alpha_op) == 0);
+    stage_set(&stage0, T_SELECT2, A_TEXTURE, A_DIFFUSE,
+              T_MODULATE, A_TEXTURE, A_TFACTOR);
+    SCHECK(v9x_d3d_state_stage0_color_input(&stage0, &alpha_op) == 0);
+    stage_set(&stage0, T_DISABLE, A_TEXTURE, A_DIFFUSE,
+              T_SELECT1, A_TEXTURE, A_DIFFUSE);
+    SCHECK(v9x_d3d_state_stage0_color_input(&stage0, &alpha_op) == 0);
+}
+
 unsigned int v9x_run_d3d_state_tests(void)
 {
     state_failures = 0u;
+    test_stage0_color_input();
     test_census_key();
     test_two_stages();
     test_modulate2x();

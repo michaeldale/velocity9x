@@ -205,3 +205,38 @@ was added for (a Rage XL's lost lightmaps). Not yet known which texture
 those batches should have had, or why the HAL sees none (a stage other
 than 0, a format, or a handle). The report's V9XTRACE.INI is the stale
 `b4903748` fault again.
+
+### A decal stage bound no texture; fixed on Gen7
+
+`v9x_d3d_dp2_express_stage` (d3d_core.c) turns a DX6+ stage 0 into the
+DX5 texture blend and binds the texture only when the stage's colour
+reads it. A decal - the vertex's colour as it is (SELECTARG of DIFFUSE)
+and the texture's alpha (SELECTARG or MODULATE of TEXTURE) - therefore
+bound none, and drew as the vertex's colour at the vertex's alpha: a
+solid quad. The census fits: the last untextured batch blended
+SRCALPHA/INVSRCALPHA (`NoHandleLastState` 01010605h).
+
+**Reproduced on the i5-4570** (the same core and Gen7 draw code) with a
+new V9XD9 row, `TexAlpha9`: a green-vertex quad, a red texture of alpha
+40h, blended over (40h, 60h, 80h). On the boot 498 HAL the decal case
+read `FF00FC00`, solid green (expected `FF308860`); the control, colour
+MODULATE of texture and vertex, read `FF304860`, right. Not yet shown
+that Madagascar draws its footprints so: the HAL now logs
+`tex-alpha-only` to V9XD7.LOG the first 16 times a stage is met that it
+cannot bind, for the next run on M-KCC008 (offline since about 07:33Z).
+
+**Fix.** `v9x_d3d_state_stage0_color_input` (d3d_state.c, host-tested
+first) recognises the decal stage and names its alpha op. An engine
+whose limits set the new `color_input` binds the texture for it and is
+told `V9X_R3D_COLOROP_INPUT` with the alpha op, as MODULATE2X is told;
+Haswell and Ivy Bridge set it, and their pixel-shader generator gains a
+colour op `INPUT` (the input moved through, the texel read for its alpha
+only; hsw_eu.c, host-tested first, the kernel-size model in
+test_intel_hsw_pipe.c updated). Every other engine draws such a stage as
+before.
+
+On the 4570, boot 499, with the fixed HAL by WININIT rename (hash
+checked): `TexAlpha9Decal` `FF308860`, exact, `TexAlpha9Modulate`
+unchanged; V9XD9 `Result=PASS`, 156 rows passing, none failing
+([V9XD9.TXT](../probe/hd2500-madagascar-rt-texture-2026-12-14/i5-4570-V9XD9-texalpha-fix-boot499.TXT));
+V9XD32 `Result=PASS`. Not run on the HD 2500 or in Madagascar yet.

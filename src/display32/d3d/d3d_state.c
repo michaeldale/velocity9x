@@ -313,6 +313,40 @@ int v9x_d3d_state_stage0_modulate2x(const V9X_D3D_STATE_STAGE *stage0)
                                             stage0->color_arg2, 0);
 }
 
+int v9x_d3d_state_stage0_color_input(const V9X_D3D_STATE_STAGE *stage0,
+                                     v9x_u32 *alpha_op)
+{
+    int colour_input;
+
+    /* The colour: the vertex's, selected as it is. */
+    if (stage0->color_op == V9X_D3D_STATE_TOP_SELECTARG1) {
+        colour_input = v9x_d3d_state_arg_input(stage0->color_arg1, 0);
+    } else if (stage0->color_op == V9X_D3D_STATE_TOP_SELECTARG2) {
+        colour_input = v9x_d3d_state_arg_input(stage0->color_arg2, 0);
+    } else {
+        colour_input = 0;
+    }
+    if (!colour_input) {
+        return 0;
+    }
+
+    /* The alpha: the texture's, or the texture's times the vertex's. */
+    if ((stage0->alpha_op == V9X_D3D_STATE_TOP_SELECTARG1 &&
+         v9x_d3d_state_arg_texture(stage0->alpha_arg1)) ||
+        (stage0->alpha_op == V9X_D3D_STATE_TOP_SELECTARG2 &&
+         v9x_d3d_state_arg_texture(stage0->alpha_arg2))) {
+        *alpha_op = V9X_R3D_ABI_ALPHAOP_REPLACE;
+        return 1;
+    }
+    if (stage0->alpha_op == V9X_D3D_STATE_TOP_MODULATE &&
+        v9x_d3d_state_args_texture_input(stage0->alpha_arg1,
+                                         stage0->alpha_arg2, 0)) {
+        *alpha_op = V9X_R3D_ABI_ALPHAOP_MODULATE;
+        return 1;
+    }
+    return 0;
+}
+
 v9x_u32 v9x_d3d_state_stages(const V9X_D3D_STATE_STAGE *stage0,
                              const V9X_D3D_STATE_STAGE *stage1,
                              V9X_R3D_TEXTURE *unit0, V9X_R3D_TEXTURE *unit1,

@@ -1014,6 +1014,32 @@ static int v9x_d3d_context_stage0_modulate2x(const V9X_D3D_ENGINE_OPS *ops,
     return v9x_d3d_stage0_is_modulate2x(context);
 }
 
+/* Whether this engine draws stage 0 as a decal - the vertex's colour, the
+ * texture's alpha (v9x_d3d_state_stage0_color_input) - and how the alpha
+ * is taken. */
+static int v9x_d3d_context_stage0_color_input(const V9X_D3D_ENGINE_OPS *ops,
+                                              const V9X_D3D_CONTEXT *context,
+                                              DWORD *alpha_op)
+{
+    V9X_D3D_STATE_STAGE stage0;
+    v9x_u32 op = 0ul;
+
+    if (ops == 0 || ops->limits == 0 || ops->limits->color_input == 0ul) {
+        return 0;
+    }
+    stage0.color_op = context->stage_color_op;
+    stage0.color_arg1 = context->stage_color_arg1;
+    stage0.color_arg2 = context->stage_color_arg2;
+    stage0.alpha_op = context->stage_alpha_op;
+    stage0.alpha_arg1 = context->stage_alpha_arg1;
+    stage0.alpha_arg2 = context->stage_alpha_arg2;
+    if (!v9x_d3d_state_stage0_color_input(&stage0, &op)) {
+        return 0;
+    }
+    *alpha_op = (DWORD)op;
+    return 1;
+}
+
 /*
  * The batch as the neutral core describes it, from the context: the three
  * surfaces resolved here, because they are DirectDraw's, and the render
@@ -1118,6 +1144,15 @@ static void v9x_d3d_describe_draw(const V9X_D3D_ENGINE_OPS *ops,
     draw->texture.color_op = 0ul;
     if (v9x_d3d_context_stage0_modulate2x(ops, context)) {
         draw->texture.color_op = V9X_R3D_COLOROP_MODULATE2X;
+    } else {
+        DWORD alpha_op;
+
+        /* A decal stage (limits->color_input): the vertex's colour, the
+         * texture's alpha as alpha_op says. */
+        if (v9x_d3d_context_stage0_color_input(ops, context, &alpha_op)) {
+            draw->texture.color_op = V9X_R3D_COLOROP_INPUT;
+            draw->texture.alpha_op = alpha_op;
+        }
     }
 }
 
@@ -6060,6 +6095,9 @@ static DWORD v9x_d3d_dp2_min_filter(const V9X_D3D_CONTEXT *context)
  * counted, because the caps claim only those ops and an application that
  * asks for another has not checked them.
  */
+#define V9X_D3D_ALPHA_ONLY_LOGGED 16ul
+static DWORD v9x_d3d_alpha_only_logged = 0ul;
+
 static void v9x_d3d_dp2_express_stage(V9X_D3D_CONTEXT *context)
 {
     DWORD op = context->stage_color_op;
@@ -6097,9 +6135,43 @@ static void v9x_d3d_dp2_express_stage(V9X_D3D_CONTEXT *context)
             ++v9x_hal->d3d_diagnostics.dp2_stage0_approximated;
         }
     }
+    /* A decal stage reads the texture for its alpha alone: bound where the
+     * engine draws it (describe_draw states V9X_R3D_COLOROP_INPUT); the
+     * DX5 blend beside it is not what is drawn. */
+    if (!textured) {
+        DWORD decal_alpha;
+
+        if (v9x_d3d_context_stage0_color_input(v9x_d3d_publish_engine(),
+                                               context, &decal_alpha)) {
+            textured = 1ul;
+        }
+    }
     v9x_d3d_apply_state(context, V9X_D3DRENDERSTATE_TEXTUREMAPBLEND, blend);
     v9x_d3d_apply_state(context, V9X_D3DRENDERSTATE_TEXTUREHANDLE,
                         textured ? context->stage_texture : 0ul);
+
+    /*
+     * Diagnostic (GitHub issue 50, Madagascar's white footprints): a stage
+     * whose colour leaves the texture out while its alpha reads it binds
+     * no texture above, so the texture's alpha is lost. Logged the first
+     * times it is met, with the ops and arguments, to see whether a
+     * program draws that way.
+     */
+    if (!textured && context->stage_texture != 0ul &&
+        context->stage_alpha_op != V9X_D3DTOP_DISABLE &&
+        ((context->stage_alpha_arg1 & V9X_D3DTA_SELECTMASK) ==
+             V9X_D3DTA_TEXTURE ||
+         (context->stage_alpha_arg2 & V9X_D3DTA_SELECTMASK) ==
+             V9X_D3DTA_TEXTURE) &&
+        v9x_d3d_alpha_only_logged < V9X_D3D_ALPHA_ONLY_LOGGED) {
+        ++v9x_d3d_alpha_only_logged;
+        v9x_d3d_ddi7_log("tex-alpha-only", op,
+                         (context->stage_color_arg1 << 16) |
+                             (context->stage_color_arg2 & 0xfffful),
+                         context->stage_alpha_op,
+                         (context->stage_alpha_arg1 << 16) |
+                             (context->stage_alpha_arg2 & 0xfffful));
+    }
 
     /* MODULATE and DECAL take the texel's alpha when the texture has one;
      * a stage whose alpha selects the vertex's says so beside the blend.

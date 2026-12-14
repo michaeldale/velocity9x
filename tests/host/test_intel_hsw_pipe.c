@@ -440,14 +440,19 @@ static void test_every_kernel_fits(void)
 }
 
 /* Instructions a general combine's colour op takes per component: one,
- * DECALALPHA four, MODULATE2X two (a mul and a saturated add). */
-static unsigned int v9x_test_colour_cost(unsigned int op)
+ * DECALALPHA four, MODULATE2X two (a mul and a saturated add), INPUT one
+ * at stage 0 (the diffuse moved to the output) and none at stage 1, whose
+ * input is already the output. */
+static unsigned int v9x_test_colour_cost(unsigned int op, unsigned int stage)
 {
     if (op == V9X_HSW_PS_OP_DECALALPHA) {
         return 4u;
     }
     if (op == V9X_HSW_PS_OP_MODULATE2X) {
         return 2u;
+    }
+    if (op == V9X_HSW_PS_OP_INPUT) {
+        return stage == 0u ? 1u : 0u;
     }
     return 1u;
 }
@@ -476,12 +481,13 @@ static unsigned int v9x_test_kernel_instructions(unsigned int s0,
         n += 6u;
     }
     if (s0 >= V9X_HSW_PS_OPS_FIRST0) {
-        n += 3u * v9x_test_colour_cost((s0 - V9X_HSW_PS_OPS_FIRST0) / 3u) +
+        n += 3u * v9x_test_colour_cost((s0 - V9X_HSW_PS_OPS_FIRST0) / 3u,
+                                       0u) +
              1u;
     } else {
         n += 4u;
     }
-    n += 3u * v9x_test_colour_cost((s1 - V9X_HSW_PS_OPS_FIRST1) / 3u);
+    n += 3u * v9x_test_colour_cost((s1 - V9X_HSW_PS_OPS_FIRST1) / 3u, 1u);
     if ((s1 - V9X_HSW_PS_OPS_FIRST1) % 3u != V9X_HSW_PS_AOP_INPUT) {
         n += 1u;
     }

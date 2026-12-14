@@ -590,6 +590,8 @@ static int v9x_d3d_hsw_color_op(v9x_u32 op, v9x_u8 *colour)
         *colour = V9X_HSW_PS_OP_MODULATE2X;
     } else if (op == V9X_R3D_ABI_COLOROP_DECALALPHA) {
         *colour = V9X_HSW_PS_OP_DECALALPHA;
+    } else if (op == V9X_R3D_COLOROP_INPUT) {
+        *colour = V9X_HSW_PS_OP_INPUT;
     } else {
         return 0;
     }

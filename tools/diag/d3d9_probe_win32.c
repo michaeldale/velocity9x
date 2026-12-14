@@ -4543,6 +4543,134 @@ static int d9_blend9(D9_OBJECT *device)
 }
 
 /*
+ * TexAlpha9 (GitHub issue 50, Madagascar's white footprints): stage 0
+ * taking its colour from the vertex and its alpha from the texture, the
+ * way a decal is drawn - a vertex-coloured quad cut out by the texture's
+ * alpha. A green-vertex quad (FF00FF00h) textured with red at alpha 40h,
+ * blended SRCALPHA x source + INVSRCALPHA x destination over D9_BLEND_BASE
+ * (40h, 60h, 80h):
+ *
+ *   Decal    COLOROP SELECTARG2 (DIFFUSE), ALPHAOP SELECTARG1 (TEXTURE):
+ *            a quarter green over the base, (30h, 88h, 60h). A driver
+ *            that binds no texture because the colour does not read it
+ *            draws the vertex's alpha, FFh: solid green.
+ *   Modulate COLOROP MODULATE (TEXTURE, DIFFUSE), same alpha: red x green
+ *            is black, a quarter of it over the base, (30h, 48h, 60h).
+ *
+ * 1 when right.
+ */
+#define D9_BLEND_SRCALPHA 5ul
+#define D9_BLEND_INVSRCALPHA 6ul
+#define D9_TSS_COLOROP 1ul
+#define D9_TSS_COLORARG1 2ul
+#define D9_TSS_COLORARG2 3ul
+#define D9_TSS_ALPHAOP 4ul
+#define D9_TSS_ALPHAARG1 5ul
+#define D9_TSS_ALPHAARG2 6ul
+#define D9_TOP_SELECTARG1 2ul
+#define D9_TOP_SELECTARG2 3ul
+#define D9_TOP_MODULATE 4ul
+#define D9_TA_DIFFUSE 0ul
+#define D9_TA_TEXTURE 2ul
+
+typedef struct d9_lit_tex_vertex {
+    float x;
+    float y;
+    float z;
+    float rhw;
+    DWORD colour;
+    float u;
+    float v;
+} D9_LIT_TEX_VERTEX;
+
+static int d9_texalpha9_case(D9_OBJECT *device, const char *key,
+                             DWORD color_op, DWORD expected)
+{
+    static const UINT x[1] = { D9_SIDE / 2u };
+    static const UINT y[1] = { D9_SIDE / 2u };
+    d9_tss_fn tss = (d9_tss_fn)device->vtbl[DEV9_SET_TEXTURE_STAGE_STATE];
+    D9_LIT_TEX_VERTEX v[6];
+    DWORD read[1];
+    char line[40];
+    int pass;
+    int i;
+
+    for (i = 0; i < 6; ++i) {
+        v[i].z = 0.5f;
+        v[i].rhw = 1.0f;
+        v[i].colour = 0xff00ff00ul;
+    }
+    v[0].x = 0.0f;              v[0].y = 0.0f;  v[0].u = 0.0f; v[0].v = 0.0f;
+    v[1].x = (float)D9_SIDE;    v[1].y = 0.0f;  v[1].u = 1.0f; v[1].v = 0.0f;
+    v[2].x = 0.0f; v[2].y = (float)D9_SIDE;     v[2].u = 0.0f; v[2].v = 1.0f;
+    v[3] = v[1];
+    v[4].x = (float)D9_SIDE; v[4].y = (float)D9_SIDE;
+    v[4].u = 1.0f; v[4].v = 1.0f;
+    v[5] = v[2];
+
+    tss(device, 0ul, D9_TSS_COLOROP, color_op);
+    tss(device, 0ul, D9_TSS_COLORARG1, D9_TA_TEXTURE);
+    tss(device, 0ul, D9_TSS_COLORARG2, D9_TA_DIFFUSE);
+    tss(device, 0ul, D9_TSS_ALPHAOP, D9_TOP_SELECTARG1);
+    tss(device, 0ul, D9_TSS_ALPHAARG1, D9_TA_TEXTURE);
+    tss(device, 0ul, D9_TSS_ALPHAARG2, D9_TA_DIFFUSE);
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLEND_BASE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(
+        device, D9_FVF_XYZRHW | D9_FVF_DIFFUSE | D9_FVF_TEX1);
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 2u, v, sizeof(D9_LIT_TEX_VERTEX));
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    if (!d9_read(device, key, 1ul, x, y, read)) {
+        d9_line(key, "FORMAT");
+        return 0;
+    }
+    wsprintfA(line, "%sPixel", key);
+    d9_hx(line, read[0]);
+    pass = d9_matches(read[0], expected);
+    d9_line(key, pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+static int d9_texalpha9(D9_OBJECT *device)
+{
+    d9_state_fn set = (d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE];
+    d9_tss_fn tss = (d9_tss_fn)device->vtbl[DEV9_SET_TEXTURE_STAGE_STATE];
+    D9_OBJECT *texture;
+    int pass = 1;
+
+    d9_line("Stage", "texalpha9");
+    texture = d9_texture(device, 0x40ff0000ul, "TexAlpha9TextureHr");
+    if (texture == 0) {
+        d9_line("TexAlpha9", "FAIL");
+        return 0;
+    }
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0ul,
+                                                         texture);
+    set(device, D9_RS_LIGHTING, 0ul);
+    set(device, D9_RS_CULLMODE, 1ul);
+    set(device, D9_RS_ALPHABLENDENABLE, 1ul);
+    set(device, D9_RS_SRCBLEND, D9_BLEND_SRCALPHA);
+    set(device, D9_RS_DESTBLEND, D9_BLEND_INVSRCALPHA);
+    pass = d9_texalpha9_case(device, "TexAlpha9Decal", D9_TOP_SELECTARG2,
+                             0xff308860ul) && pass;
+    pass = d9_texalpha9_case(device, "TexAlpha9Modulate", D9_TOP_MODULATE,
+                             0xff304860ul) && pass;
+
+    /* Back to the defaults the rows after this one assume. */
+    tss(device, 0ul, D9_TSS_COLOROP, D9_TOP_MODULATE);
+    tss(device, 0ul, D9_TSS_ALPHAOP, D9_TOP_SELECTARG1);
+    set(device, D9_RS_ALPHABLENDENABLE, 0ul);
+    set(device, D9_RS_SRCBLEND, D9_BLEND_ONE);
+    set(device, D9_RS_DESTBLEND, D9_BLEND_ZERO);
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0ul, 0);
+    d9_release(texture);
+    d9_line("TexAlpha9", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/*
  * Alpha9, framebuffer alpha: a full-screen HAL device at the desktop's
  * size with an A8R8G8B8 back buffer, made after the windowed one is gone
  * (the desktop may be 16 bpp, where no windowed device can have one).
@@ -5073,6 +5201,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     pass = d9_ps14(device) && pass;
     pass = d9_ps13(device) && pass;
     pass = d9_blend9(device) && pass;
+    pass = d9_texalpha9(device) && pass;
     pass = d9_depth(device) && pass;
     pass = d9_bias9(device) && pass;
     pass = d9_sampler9(device) && pass;

@@ -227,7 +227,11 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_hsw_limits = {
     1ul,                        /* alpha_targets */
     /* L16 as L16_UNORM (v9x_d3d_hsw_luminance_format), 3DMark03's volume
      * format. */
-    1ul                         /* luminance16 */
+    1ul,                        /* luminance16 */
+    0ul,                        /* depth32_shift: depth in the low bits */
+    /* A decal stage as the general combine INPUT x its alpha op
+     * (V9X_HSW_PS_OP_INPUT). */
+    1ul                         /* color_input */
 };
 
 /*
@@ -289,7 +293,12 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_ivb_limits = {
      * create and the game dereferenced the null raster (GitHub issue 50,
      * M-KCC008's HD 2500, D3D8FMT 2026-12-14).
      */
-    1ul                         /* alpha_targets */
+    1ul,                        /* alpha_targets */
+    0ul,                        /* luminance16: not run on Ivy Bridge */
+    0ul,                        /* depth32_shift */
+    /* Haswell's decal stage, the same kernels: Madagascar's footprints
+     * are drawn so on the HD 2500 (GitHub issue 50). */
+    1ul                         /* color_input */
 };
 
 /*
@@ -1811,6 +1820,15 @@ static DWORD v9x_d3d_hsw_map(const V9X_R3D_DRAW *draw,
             v9x_d3d_hsw_modulate2x_stage(op, has_alpha,
                                          &state->desc.stage0)) {
             /* A doubled stage 0 the core stated (modulate2x). */
+        } else if (draw->texture.color_op == V9X_R3D_COLOROP_INPUT) {
+            /* A decal stage the core stated (color_input): the vertex's
+             * colour, the texel's alpha alone or times the vertex's. A
+             * texture without alpha samples At = 1. */
+            state->desc.stage0 = V9X_HSW_PS_STAGE0_OPS(
+                V9X_HSW_PS_OP_INPUT,
+                draw->texture.alpha_op == V9X_R3D_ABI_ALPHAOP_MODULATE
+                    ? V9X_HSW_PS_AOP_MODULATE
+                    : V9X_HSW_PS_AOP_REPLACE);
         } else if (op == V9X_R3D_TEXOP_DECAL || op == V9X_R3D_TEXOP_COPY) {
             state->desc.stage0 = V9X_HSW_PS_TEXTURE;
         } else if (op == V9X_R3D_TEXOP_MODULATE) {

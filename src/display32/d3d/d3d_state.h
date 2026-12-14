@@ -123,6 +123,18 @@ v9x_u32 v9x_d3d_state_stages(const V9X_D3D_STATE_STAGE *stage0,
 int v9x_d3d_state_stage0_modulate2x(const V9X_D3D_STATE_STAGE *stage0);
 
 /*
+ * 1 when stage 0 is a decal: its colour the vertex's as it is (SELECTARG
+ * of DIFFUSE or CURRENT, which are the vertex colour at stage 0) and its
+ * alpha read from the texture - SELECTARG of TEXTURE, written to alpha_op
+ * as V9X_R3D_ABI_ALPHAOP_REPLACE, or MODULATE of TEXTURE and the vertex's,
+ * as V9X_R3D_ABI_ALPHAOP_MODULATE. Arguments with modifiers do not count.
+ * One stage drawn as V9X_R3D_COLOROP_INPUT where the engine has it; the
+ * DX5 blend has no such combine, so elsewhere the texture is not bound.
+ */
+int v9x_d3d_state_stage0_color_input(const V9X_D3D_STATE_STAGE *stage0,
+                                     v9x_u32 *alpha_op);
+
+/*
  * Stage 2 folded into stage 0 where the product allows it: stage 2 a
  * MODULATE of CURRENT and DIFFUSE with its alpha passed on, stage 1 a
  * MODULATE of its texel and CURRENT, and stage 0 selecting its texel draw

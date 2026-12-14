@@ -720,6 +720,17 @@ typedef struct v9x_d3d_engine_limits {
      */
     DWORD depth32_shift;
     /*
+     * Nonzero when the engine draws stage 0 as a decal - the vertex's
+     * colour as it is, the texture's alpha alone or times the vertex's -
+     * stated as V9X_R3D_COLOROP_INPUT with the alpha op in alpha_op
+     * (v9x_d3d_state_stage0_color_input). The DX5 blend has no such
+     * combine, so without it such a stage binds no texture and its
+     * cut-out is lost: Madagascar drew its footprints as white rectangles
+     * (GitHub issue 50, M-KCC008's HD 2500). Appended 2026-12-14; an
+     * initialiser that stops short leaves it zero.
+     */
+    DWORD color_input;
+    /*
      * APPEND ONLY, and the reason is not style. The initialisers below are
      * positional - C89 has no designated form - and every member is an
      * arithmetic type, so inserting a field in the middle silently reassigns

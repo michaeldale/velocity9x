@@ -403,6 +403,80 @@ static void test_phase_f2_generator(void)
           V9X_STATUS_INVALID_ARGUMENT);
 }
 
+/* INPUT, general colour op 5 (a decal, GitHub issue 50): each colour
+ * component the diffuse's (g20-g22) moved as it is, the texture sampled
+ * for its alpha alone: REPLACE moves the texel's alpha (g35), MODULATE
+ * multiplies it by the diffuse's (g23). No colour component is a product
+ * of the texel. */
+static void test_input_generator(void)
+{
+    struct v9x_hsw_ps_desc desc;
+    struct v9x_hsw_eu_inst back;
+    v9x_u32 out[256];
+    v9x_u32 used;
+    v9x_u32 i;
+    unsigned int colour_moves = 0u;
+    unsigned int colour_texel = 0u;
+    unsigned int alpha_from_texel = 0u;
+
+    desc.stage0 = V9X_HSW_PS_STAGE0_OPS(V9X_HSW_PS_OP_INPUT,
+                                        V9X_HSW_PS_AOP_REPLACE);
+    desc.stage1 = V9X_HSW_PS_STAGE1_NONE;
+    desc.fog = 0u;
+    desc.fog_rgb[0] = desc.fog_rgb[1] = desc.fog_rgb[2] = 0ul;
+    desc.specular = 0u;
+    CHECK(desc.stage0 <= V9X_HSW_PS_STAGE0_LAST);
+    CHECK(v9x_intel_hsw_ps_kernel_build(out, 256ul, &desc, &used) ==
+          V9X_STATUS_OK);
+    for (i = 0ul; i + 4ul <= used; i += 4ul) {
+        if (v9x_intel_hsw_eu_decode(out + i, &back) != V9X_STATUS_OK) {
+            continue;
+        }
+        if (back.dst.nr >= 112u && back.dst.nr <= 114u) {
+            if (back.opcode == V9X_HSW_EU_OP_MOV &&
+                back.src0.nr == (v9x_u8)(20u + (back.dst.nr - 112u))) {
+                ++colour_moves;
+            }
+            if (back.src0.nr >= 32u && back.src0.nr <= 35u) {
+                ++colour_texel;
+            }
+        }
+        if (back.dst.nr == 115u && back.opcode == V9X_HSW_EU_OP_MOV &&
+            back.src0.nr == 35u) {
+            ++alpha_from_texel;
+        }
+    }
+    CHECK(colour_moves == 3u);
+    CHECK(colour_texel == 0u);
+    CHECK(alpha_from_texel == 1u);
+
+    /* The alpha modulated instead: one saturated mul of the texel's alpha
+     * by the diffuse's. */
+    desc.stage0 = V9X_HSW_PS_STAGE0_OPS(V9X_HSW_PS_OP_INPUT,
+                                        V9X_HSW_PS_AOP_MODULATE);
+    CHECK(desc.stage0 == V9X_HSW_PS_STAGE0_LAST);
+    CHECK(v9x_intel_hsw_ps_kernel_build(out, 256ul, &desc, &used) ==
+          V9X_STATUS_OK);
+    alpha_from_texel = 0u;
+    for (i = 0ul; i + 4ul <= used; i += 4ul) {
+        if (v9x_intel_hsw_eu_decode(out + i, &back) == V9X_STATUS_OK &&
+            back.dst.nr == 115u && back.opcode == V9X_HSW_EU_OP_MUL &&
+            back.src0.nr == 35u && back.src1.nr == 23u &&
+            back.saturate == 1u) {
+            ++alpha_from_texel;
+        }
+    }
+    CHECK(alpha_from_texel == 1u);
+
+    /* As stage 1, over stage 0's result. */
+    desc.stage0 = V9X_HSW_PS_TEXTURE;
+    desc.stage1 = V9X_HSW_PS_STAGE1_OPS(V9X_HSW_PS_OP_INPUT,
+                                        V9X_HSW_PS_AOP_INPUT);
+    CHECK(desc.stage1 <= V9X_HSW_PS_STAGE1_LAST);
+    CHECK(v9x_intel_hsw_ps_kernel_build(out, 256ul, &desc, &used) ==
+          V9X_STATUS_OK);
+}
+
 /* MODULATE2X, general colour op 4: each colour component a mul, then that
  * added to itself with saturation (2 C Ct, clamped as D3D clamps); the
  * alpha as its own op says. */
@@ -419,7 +493,7 @@ static void test_modulate2x_generator(void)
     desc.fog = 0u;
     desc.fog_rgb[0] = desc.fog_rgb[1] = desc.fog_rgb[2] = 0ul;
     desc.specular = 0u;
-    CHECK(desc.stage0 == V9X_HSW_PS_STAGE0_LAST);
+    CHECK(desc.stage0 < V9X_HSW_PS_STAGE0_LAST);
     /* 4 pln, 2 pln, sample, 3 x (mul, add), mul, write: 15. */
     CHECK(v9x_intel_hsw_ps_kernel_build(out, 256ul, &desc, &used) ==
           V9X_STATUS_OK && used == 60ul);
@@ -704,6 +778,7 @@ unsigned int v9x_run_intel_hsw_eu_tests(void)
     test_vs_kernel_position();
     test_phase_f2_generator();
     test_modulate2x_generator();
+    test_input_generator();
     test_phase_e_generator();
     test_phase_d_kernels();
     test_mov();
