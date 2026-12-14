@@ -157,6 +157,22 @@ void v9x_gl_pipeline_init(V9X_GL_PIPELINE *pipeline)
     pipeline->tnl_cached = 0ul;
     pipeline->tnl_normals = 0;
     pipeline->lighting = 0;
+    pipeline->cpu_light = 0;
+    pipeline->cpu_lit = 0;
+    pipeline->cpu_light_valid = 0;
+    pipeline->two_sided = 0;
+}
+
+void v9x_gl_pipeline_cpu_light(V9X_GL_PIPELINE *pipeline,
+                               V9X_GL_CPU_LIGHT *storage)
+{
+    pipeline->cpu_light = storage;
+    pipeline->cpu_light_valid = 0;
+}
+
+void v9x_gl_pipeline_lighting_changed(V9X_GL_PIPELINE *pipeline)
+{
+    pipeline->cpu_light_valid = 0;
 }
 
 void v9x_gl_pipeline_sink(V9X_GL_PIPELINE *pipeline, V9X_GL_SINK_FN sink,
@@ -777,6 +793,14 @@ void v9x_gl_prim_begin(V9X_GL_STATE *state, V9X_GL_PIPELINE *pipeline,
     if (pipeline->tnl_capture) {
         v9x_gl_prim_tnl_mvp(state, pipeline);
     }
+    /* What the capture leaves is lit on the CPU (gl_prim.h, cpu_lit); the
+     * key and constants are built at the first vertex that needs them,
+     * which a capture abandoned part way may also be. */
+    pipeline->cpu_lit = v9x_gl_state_cap(state, V9X_GL_LIGHTING_CAP) &&
+                        pipeline->cpu_light != 0;
+    pipeline->cpu_light_valid = 0;
+    pipeline->two_sided = pipeline->cpu_lit && pipeline->lighting != 0 &&
+                          pipeline->lighting->two_side;
     if (v9x_gl_prim_begin_unchanged(state, pipeline)) {
         return;
     }
@@ -875,6 +899,8 @@ static void v9x_gl_prim_lerp(V9X_GL_VERTEX *out, const V9X_GL_VERTEX *a,
     for (i = 0u; i < 4u; ++i) {
         out->clip[i] = a->clip[i] + (b->clip[i] - a->clip[i]) * t;
         out->color[i] = a->color[i] + (b->color[i] - a->color[i]) * t;
+        out->back_color[i] =
+            a->back_color[i] + (b->back_color[i] - a->back_color[i]) * t;
         out->tex[i] = a->tex[i] + (b->tex[i] - a->tex[i]) * t;
         out->tex1[i] = a->tex1[i] + (b->tex1[i] - a->tex1[i]) * t;
     }
@@ -1177,6 +1203,14 @@ static void v9x_gl_prim_offset(const V9X_GL_PIPELINE *pipeline,
 }
 
 /* Culled by its signed window area, positive counter-clockwise (2.13.1). */
+/* Whether a triangle with this signed window area (y up, positive
+ * counter-clockwise) faces front under FRONT_FACE (2.13.1, 3.5.1). */
+static int v9x_gl_prim_faces_front(const V9X_GL_PIPELINE *pipeline,
+                                   GLfloat area)
+{
+    return pipeline->front_face == V9X_GL_CCW ? area > 0.0f : area < 0.0f;
+}
+
 static int v9x_gl_prim_culled(const V9X_GL_STATE *state,
                               const V9X_GL_PIPELINE *pipeline, GLfloat area)
 {
@@ -1185,7 +1219,7 @@ static int v9x_gl_prim_culled(const V9X_GL_STATE *state,
     if (!v9x_gl_state_cap(state, V9X_GL_CULL_FACE)) {
         return 0;
     }
-    front = pipeline->front_face == V9X_GL_CCW ? area > 0.0f : area < 0.0f;
+    front = v9x_gl_prim_faces_front(pipeline, area);
     return pipeline->cull_face == V9X_GL_FRONT_AND_BACK ||
            (pipeline->cull_face == V9X_GL_FRONT && front) ||
            (pipeline->cull_face == V9X_GL_BACK && !front);
@@ -1305,6 +1339,7 @@ static void v9x_gl_prim_triangle(V9X_GL_STATE *state,
     if (a->inside && b->inside && c->inside) {
         const V9X_GL_VERTEX *corner[3];
         V9X_R3D_ABI_VERTEX *out;
+        int back;
 
         corner[0] = a;
         corner[1] = b;
@@ -1324,10 +1359,17 @@ static void v9x_gl_prim_triangle(V9X_GL_STATE *state,
             v9x_gl_prim_flush(pipeline);
         }
         out = &pipeline->batch[pipeline->batch_triangles * 3ul];
+        /* Each corner's emitted vertex carries its front colour; a
+         * two-sided triangle facing away is drawn in the back ones. */
+        back = pipeline->two_sided &&
+               !v9x_gl_prim_faces_front(pipeline, area);
         for (i = 0u; i < 3u; ++i) {
             out[i] = corner[i]->abi;
             if (pipeline->shade_model == V9X_GL_FLAT) {
-                out[i].color = v9x_gl_prim_argb(provoking->color);
+                out[i].color = v9x_gl_prim_argb(
+                    back ? provoking->back_color : provoking->color);
+            } else if (back) {
+                out[i].color = v9x_gl_prim_argb(corner[i]->back_color);
             }
         }
         if (pipeline->offset_on) {
@@ -1362,10 +1404,12 @@ static void v9x_gl_prim_triangle(V9X_GL_STATE *state,
     polygon[2] = *c;
     if (pipeline->shade_model == V9X_GL_FLAT) {
         for (i = 0u; i < 3u; ++i) {
-            polygon[i].color[0] = provoking->color[0];
-            polygon[i].color[1] = provoking->color[1];
-            polygon[i].color[2] = provoking->color[2];
-            polygon[i].color[3] = provoking->color[3];
+            unsigned int k;
+
+            for (k = 0u; k < 4u; ++k) {
+                polygon[i].color[k] = provoking->color[k];
+                polygon[i].back_color[k] = provoking->back_color[k];
+            }
         }
     }
     count = v9x_gl_prim_clip(state, polygon, 3u);
@@ -1385,6 +1429,17 @@ static void v9x_gl_prim_triangle(V9X_GL_STATE *state,
     }
     if (v9x_gl_prim_culled(state, pipeline, area)) {
         return;
+    }
+    /* Two-sided and facing away: the back colours, which the clip
+     * interpolated beside the front ones, are the ones emitted. */
+    if (pipeline->two_sided && !v9x_gl_prim_faces_front(pipeline, area)) {
+        for (i = 0u; i < count; ++i) {
+            unsigned int k;
+
+            for (k = 0u; k < 4u; ++k) {
+                polygon[i].color[k] = polygon[i].back_color[k];
+            }
+        }
     }
     for (i = 1u; i + 1u < count; ++i) {
         V9X_R3D_ABI_VERTEX *out;
@@ -1436,6 +1491,7 @@ static void v9x_gl_prim_triangle(V9X_GL_STATE *state,
 static void v9x_gl_prim_cpu_vertex(V9X_GL_STATE *state,
                                    V9X_GL_PIPELINE *pipeline,
                                    V9X_GL_VERTEX *vp, const GLfloat *object,
+                                   const GLfloat *normal,
                                    const GLfloat *color, const GLfloat *tex,
                                    const GLfloat *tex1, v9x_u32 *mark)
 {
@@ -1458,8 +1514,23 @@ static void v9x_gl_prim_cpu_vertex(V9X_GL_STATE *state,
                       projection->m[8u + row] * eye[2] +
                       projection->m[12u + row] * eye[3];
         vp->color[row] = color[row];
+        vp->back_color[row] = color[row];
         vp->tex[row] = tex[row];
         vp->tex1[row] = tex1[row];
+    }
+    /* Lit: the colour is the lighting equation's, from the key and
+     * constants a T&L draw would take, with the current colour feeding
+     * any colour material (docs\plans\opengl-cpu-lighting.md). */
+    if (pipeline->cpu_lit) {
+        V9X_GL_CPU_LIGHT *light = pipeline->cpu_light;
+
+        if (!pipeline->cpu_light_valid) {
+            v9x_gl_prim_tnl_constants(state, pipeline, &light->key,
+                                      &light->constants);
+            pipeline->cpu_light_valid = 1;
+        }
+        v9x_gl_light_vertex(&light->key, &light->constants, eye, normal,
+                            color, vp->color, vp->back_color);
     }
     vp->fog_c = v9x_gl_prim_abs(eye[2]);
     vp->tnl_serial = 0ul;
@@ -1593,7 +1664,8 @@ static void v9x_gl_prim_tnl_abandon(V9X_GL_STATE *state,
         tex[1] = v->object.tv;
         tex[2] = 0.0f;
         tex[3] = 1.0f;
-        v9x_gl_prim_cpu_vertex(state, pipeline, v, object, color, tex,
+        v9x_gl_prim_cpu_vertex(state, pipeline, v, object,
+                               v->object_normal, color, tex,
                                pipeline->tex1, &mark);
     }
 }
@@ -1759,7 +1831,8 @@ void v9x_gl_prim_vertex(V9X_GL_STATE *state, V9X_GL_PIPELINE *pipeline,
         object[1] = y;
         object[2] = z;
         object[3] = w;
-        v9x_gl_prim_cpu_vertex(state, pipeline, vp, object, pipeline->color,
+        v9x_gl_prim_cpu_vertex(state, pipeline, vp, object,
+                               pipeline->normal, pipeline->color,
                                pipeline->tex, pipeline->tex1, &mark);
     }
     pipeline->tnl_element_next = 0ul;

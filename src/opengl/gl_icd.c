@@ -235,6 +235,10 @@ typedef struct v9x_gl_context {
      * glLightModel, glMaterial or glColorMaterial; null is the initial
      * state. About 1 KB, kept out of the static contexts as the hold is. */
     V9X_GL_LIGHTING *lighting;
+    /* The CPU path's lighting key and constants (gl_prim.h,
+     * V9X_GL_CPU_LIGHT), about 1.5 KB from the heap at the first
+     * make-current; null draws lit primitives off T&L unlit. */
+    V9X_GL_CPU_LIGHT *cpu_light;
     /* glPushAttrib's and glPushClientAttrib's stacks, about 10 KB, from the
      * heap at the first push: in the context table they would be zeros in
      * the DLL's image, sixteen times over (the linker writes _BSS out;
@@ -5670,6 +5674,8 @@ static void v9x_gl_material_call(GLenum face, GLenum pname,
         v9x_gl_prim_flush(&context->pipeline);
     }
     v9x_gl_material(&context->state, lighting, face, pname, params, vector);
+    /* The CPU path lights the vertices after this with the new material. */
+    v9x_gl_pipeline_lighting_changed(&context->pipeline);
 }
 
 static void V9X_GL_API v9x_gl_materialf(GLenum face, GLenum pname,
@@ -6454,6 +6460,7 @@ static V9X_DHGLRC v9x_gl_context_create(HDC hdc)
                 context->attribs = 0;
                 context->tnl_hold = 0;
                 context->lighting = 0;
+                context->cpu_light = 0;
                 context->pending.tnl = 0;
                 v9x_gl_textures_init(&context->textures, v9x_gl_heap_alloc,
                                      v9x_gl_heap_free);
@@ -6591,6 +6598,11 @@ BOOL __stdcall DrvDeleteContext(V9X_DHGLRC handle)
             context->lighting = 0;
             context->pipeline.lighting = 0;
         }
+        if (context->cpu_light != 0) {
+            v9x_gl_heap_free(context->cpu_light);
+            context->cpu_light = 0;
+            v9x_gl_pipeline_cpu_light(&context->pipeline, 0);
+        }
         context->in_use = 0;
         context->owner = 0ul;
         context->drawable = 0;
@@ -6644,6 +6656,14 @@ V9X_GLCLTPROCTABLE * __stdcall DrvSetContext(HDC hdc, V9X_DHGLRC handle,
                                     context->tnl_hold->capture_normals);
             } else {
                 v9x_gl_pipeline_tnl(&context->pipeline, 0, 0, 0, 0, 0, 0);
+            }
+            /* Lighting on the CPU path, on every chip (docs\plans\
+             * opengl-cpu-lighting.md): whatever T&L does not take. */
+            if (context->cpu_light == 0) {
+                context->cpu_light = (V9X_GL_CPU_LIGHT *)v9x_gl_heap_alloc(
+                    sizeof(V9X_GL_CPU_LIGHT));
+                v9x_gl_pipeline_cpu_light(&context->pipeline,
+                                          context->cpu_light);
             }
             table = &v9x_gl_table;
         }

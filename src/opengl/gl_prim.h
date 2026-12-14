@@ -108,7 +108,19 @@ typedef struct v9x_gl_vertex {
     /* Step 4: the current normal when the vertex was captured, sent beside
      * object when the draw is lit. */
     GLfloat object_normal[3];
+    /* The back face's colour under two-sided lighting on the CPU path
+     * (docs\plans\opengl-cpu-lighting.md), interpolated as color is; a
+     * triangle facing away is drawn in it. color otherwise. */
+    GLfloat back_color[4];
 } V9X_GL_VERTEX;
+
+/* The key and constants the CPU path lights vertices from: the ones a T&L
+ * draw of the same primitive would take (v9x_gl_prim_tnl_constants). The
+ * front end's storage, on its heap, as the capture storage is. */
+typedef struct v9x_gl_cpu_light {
+    V9X_R3D_TNL_KEY key;
+    V9X_R3D_TNL_CONSTANTS constants;
+} V9X_GL_CPU_LIGHT;
 
 /*
  * The T&L sink: a batch of untransformed triangles, indexed - each vertex
@@ -305,6 +317,20 @@ typedef struct v9x_gl_pipeline {
      * come from; null is the initial state (gl_light.h). The front end's,
      * on the heap, for the floppy's sake as the capture storage is. */
     const V9X_GL_LIGHTING *lighting;
+    /*
+     * Lighting on the CPU path (docs\plans\opengl-cpu-lighting.md): every
+     * lit primitive the T&L capture does not take - all of them on a chip
+     * without T&L - is lit vertex by vertex from cpu_light, the front
+     * end's storage (null: drawn unlit, as before). cpu_lit is LIGHTING
+     * with storage, read at Begin; cpu_light_valid says cpu_light holds
+     * this primitive's key and constants, built at its first vertex and
+     * again after a glMaterial (v9x_gl_pipeline_lighting_changed);
+     * two_sided picks each triangle's face colour by its facing.
+     */
+    V9X_GL_CPU_LIGHT *cpu_light;
+    int cpu_lit;
+    int cpu_light_valid;
+    int two_sided;
     /* The vertex array call the cache is filled under, and the element
      * the next v9x_gl_prim_vertex is (plus one; 0: none). */
     v9x_u32 tnl_call;
@@ -472,6 +498,12 @@ void v9x_gl_prim_texcoord1_4(V9X_GL_PIPELINE *pipeline, GLfloat s, GLfloat t,
 void v9x_gl_pipeline_wide(V9X_GL_PIPELINE *pipeline, int on);
 void v9x_gl_prim_normal(V9X_GL_PIPELINE *pipeline, GLfloat x, GLfloat y,
                         GLfloat z);
+/* The front end's storage for CPU-path lighting (null: none), and the
+ * note it gives after a glMaterial, which may come inside Begin/End:
+ * later vertices are lit with the new material. */
+void v9x_gl_pipeline_cpu_light(V9X_GL_PIPELINE *pipeline,
+                               V9X_GL_CPU_LIGHT *storage);
+void v9x_gl_pipeline_lighting_changed(V9X_GL_PIPELINE *pipeline);
 void v9x_gl_prim_edge_flag(V9X_GL_PIPELINE *pipeline, GLboolean flag);
 void v9x_gl_prim_index(V9X_GL_PIPELINE *pipeline, GLfloat index);
 

@@ -1,8 +1,11 @@
 # OpenGL lighting on the CPU path
 
 Date: 2026-12-14. Status: decision 1 taken (on every card at once,
-Michael, 2026-12-14); step 1 done 2026-12-14 (the evaluator, host-tested
-against the reference; nothing calls it yet). Decision 2 owed (end).
+Michael, 2026-12-14); steps 1 and 2 done 2026-12-14 (the evaluator,
+host-tested against the reference; the CPU path lighting every vertex
+the capture leaves, with facing for two-sided triangles; 3D Flying
+Objects drawn in colour on the i5-4570). Steps 3-5 next. Decision 2 owed
+(end).
 
 ## Why
 

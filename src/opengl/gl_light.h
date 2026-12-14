@@ -2,9 +2,11 @@
  * OpenGL 1.1 lighting state (2.13) and what it gives a T&L draw
  * (docs\plans\hardware-tnl.md, step 4). Pure, like gl_state.c.
  *
- * The ICD keeps this state for every context, and only an engine that runs
- * T&L keys draws it: on every other chip, and for anything the key cannot
- * express, primitives stay unlit as they always were.
+ * The ICD keeps this state for every context. An engine that runs T&L
+ * draws it through the key; on every other chip, and for anything the key
+ * cannot express (two-sided lighting among it), the CPU path lights each
+ * vertex from the same key and constants (v9x_gl_light_vertex, docs\plans\
+ * opengl-cpu-lighting.md).
  *
  * Light positions and spot directions are stored in eye coordinates, as the
  * specification requires: transformed by the model-view matrix current when

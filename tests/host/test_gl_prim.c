@@ -2616,6 +2616,238 @@ static void test_tnl_cull(void)
            (sunk[2].sx - sunk[0].sx) * (sunk[1].sy - sunk[0].sy) < 0.0f);
 }
 
+/* ---- Lighting on the CPU path (docs\plans\opengl-cpu-lighting.md) ---- */
+
+static V9X_GL_CPU_LIGHT cpu_light_store;
+static V9X_GL_LIGHTING cpu_lighting;
+
+/* A packed colour against the floats it should come from, a step either
+ * way for the rounding. */
+static int argb_near(v9x_u32 packed, const GLfloat *color)
+{
+    unsigned int k;
+    static const unsigned int shift[4] = { 16u, 8u, 0u, 24u };
+
+    for (k = 0u; k < 4u; ++k) {
+        long want = (long)(color[k] * 255.0f + 0.5f);
+        long got = (long)((packed >> shift[k]) & 0xfful);
+
+        if (got - want > 1l || want - got > 1l) {
+            printf("  channel %u: packed %ld expected %ld\n", k, got, want);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* The scene, lit: LIGHT0 at its defaults, CPU lighting storage attached,
+ * the given lighting state in use. */
+static void lit_scene(V9X_GL_STATE *s, V9X_GL_PIPELINE *p)
+{
+    scene(s, p);
+    v9x_gl_lighting_init(&cpu_lighting);
+    p->lighting = &cpu_lighting;
+    v9x_gl_pipeline_cpu_light(p, &cpu_light_store);
+    v9x_gl_state_enable(s, V9X_GL_LIGHTING_CAP, 1);
+    v9x_gl_state_enable(s, V9X_GL_LIGHT0, 1);
+}
+
+/* What the evaluator gives a vertex with this normal under the scene's
+ * state, front and back. */
+static void lit_expected(V9X_GL_STATE *s, V9X_GL_PIPELINE *p,
+                         const GLfloat *normal, GLfloat *front,
+                         GLfloat *back)
+{
+    V9X_R3D_TNL_KEY key;
+    V9X_R3D_TNL_CONSTANTS c;
+    GLfloat eye[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+
+    v9x_gl_prim_tnl_constants(s, p, &key, &c);
+    v9x_gl_light_vertex(&key, &c, eye, normal, p->color, front, back);
+}
+
+/*
+ * LIGHTING with nothing the T&L path takes: each vertex's colour is the
+ * lit one, not the current colour. The default state on a +z normal is
+ * 0.84 grey (test_gl_light.c, test_default_lit); a normal 60 degrees off
+ * gives 0.44.
+ */
+static void test_cpu_lit_triangle(void)
+{
+    V9X_GL_STATE s;
+    V9X_GL_PIPELINE p;
+    static const GLfloat front_n[3] = { 0.0f, 0.0f, 1.0f };
+    static const GLfloat tilted_n[3] = { 0.0f, 0.8660254f, 0.5f };
+    GLfloat front[4];
+    GLfloat back[4];
+    GLfloat tilted[4];
+
+    lit_scene(&s, &p);
+    v9x_gl_prim_color(&p, 1.0f, 0.0f, 0.0f, 1.0f);
+    lit_expected(&s, &p, front_n, front, back);
+    lit_expected(&s, &p, tilted_n, tilted, back);
+    PCHECK(near_value(front[0], 0.84f) && near_value(tilted[0], 0.44f));
+
+    v9x_gl_prim_begin(&s, &p, V9X_GL_TRIANGLES);
+    PCHECK(!p.tnl_capture);
+    v9x_gl_prim_normal(&p, 0.0f, 0.0f, 1.0f);
+    vertex(&s, &p, 10.0f, 10.0f);
+    v9x_gl_prim_normal(&p, 0.0f, 0.8660254f, 0.5f);
+    vertex(&s, &p, 100.0f, 10.0f);
+    v9x_gl_prim_normal(&p, 0.0f, 0.0f, 1.0f);
+    vertex(&s, &p, 10.0f, 100.0f);
+    v9x_gl_prim_end(&s, &p);
+    PCHECK(sunk_triangles == 1ul);
+    PCHECK(argb_near(sunk[0].color, front) &&
+           argb_near(sunk[1].color, tilted) &&
+           argb_near(sunk[2].color, front));
+
+    /* No storage from the front end: drawn unlit, as before. */
+    scene(&s, &p);
+    v9x_gl_state_enable(&s, V9X_GL_LIGHTING_CAP, 1);
+    v9x_gl_prim_color(&p, 1.0f, 0.0f, 0.0f, 1.0f);
+    v9x_gl_prim_begin(&s, &p, V9X_GL_TRIANGLES);
+    vertex(&s, &p, 10.0f, 10.0f);
+    vertex(&s, &p, 100.0f, 10.0f);
+    vertex(&s, &p, 10.0f, 100.0f);
+    v9x_gl_prim_end(&s, &p);
+    PCHECK(sunk_triangles == 1ul && sunk[0].color == 0xffff0000ul);
+}
+
+/*
+ * Two-sided lighting (2.13.1), 3D Flying Objects' arrangement: a red-lit
+ * front material, a blue back one with an emission. One normal, +z,
+ * toward LIGHT0. A counter-clockwise triangle faces the viewer and takes
+ * the front colour; a clockwise one faces away and takes the back colour,
+ * lit with the normal reversed (ambient and emission only here). The same
+ * on the fast path, after clipping, and flat-shaded.
+ */
+static void two_sided_scene(V9X_GL_STATE *s, V9X_GL_PIPELINE *p,
+                            GLfloat *front, GLfloat *back)
+{
+    static const GLfloat n[3] = { 0.0f, 0.0f, 1.0f };
+    GLfloat red[4] = { 0.8f, 0.1f, 0.1f, 1.0f };
+    GLfloat blue[4] = { 0.1f, 0.2f, 0.9f, 1.0f };
+    GLfloat glow[4] = { 0.0f, 0.3f, 0.0f, 1.0f };
+    GLfloat on = 1.0f;
+
+    lit_scene(s, p);
+    v9x_gl_material(s, &cpu_lighting, 0x0404u, V9X_GL_AMBIENT_AND_DIFFUSE,
+                    red, 1);
+    v9x_gl_material(s, &cpu_lighting, 0x0405u, V9X_GL_AMBIENT_AND_DIFFUSE,
+                    blue, 1);
+    v9x_gl_material(s, &cpu_lighting, 0x0405u, V9X_GL_EMISSION, glow, 1);
+    v9x_gl_light_model(s, &cpu_lighting, V9X_GL_LIGHT_MODEL_TWO_SIDE, &on,
+                       0);
+    v9x_gl_prim_normal(p, 0.0f, 0.0f, 1.0f);
+    lit_expected(s, p, n, front, back);
+}
+
+static void test_cpu_lit_two_sided(void)
+{
+    V9X_GL_STATE s;
+    V9X_GL_PIPELINE p;
+    GLfloat front[4];
+    GLfloat back[4];
+    v9x_u32 i;
+
+    two_sided_scene(&s, &p, front, back);
+    PCHECK(front[0] > 0.5f && back[2] > front[2] && back[1] > 0.25f);
+
+    /* Fast path: counter-clockwise, then clockwise. */
+    v9x_gl_prim_begin(&s, &p, V9X_GL_TRIANGLES);
+    PCHECK(!p.tnl_capture);
+    vertex(&s, &p, 10.0f, 10.0f);
+    vertex(&s, &p, 100.0f, 10.0f);
+    vertex(&s, &p, 10.0f, 100.0f);
+    vertex(&s, &p, 10.0f, 10.0f);
+    vertex(&s, &p, 10.0f, 100.0f);
+    vertex(&s, &p, 100.0f, 10.0f);
+    v9x_gl_prim_end(&s, &p);
+    PCHECK(sunk_triangles == 2ul);
+    for (i = 0ul; i < 3ul; ++i) {
+        PCHECK(argb_near(sunk[i].color, front));
+        PCHECK(argb_near(sunk[3ul + i].color, back));
+    }
+
+    /* Clipped: the clockwise triangle half off the left edge. */
+    two_sided_scene(&s, &p, front, back);
+    v9x_gl_prim_begin(&s, &p, V9X_GL_TRIANGLES);
+    vertex(&s, &p, -100.0f, 10.0f);
+    vertex(&s, &p, 10.0f, 100.0f);
+    vertex(&s, &p, 100.0f, 10.0f);
+    v9x_gl_prim_end(&s, &p);
+    PCHECK(sunk_triangles >= 1ul);
+    for (i = 0ul; i < vsunk_count(); ++i) {
+        PCHECK(argb_near(sunk[i].color, back));
+    }
+
+    /* Flat: the provoking (last) vertex's colour of the chosen face. */
+    two_sided_scene(&s, &p, front, back);
+    v9x_gl_prim_shade_model(&s, &p, V9X_GL_FLAT);
+    v9x_gl_prim_begin(&s, &p, V9X_GL_TRIANGLES);
+    vertex(&s, &p, 10.0f, 10.0f);
+    vertex(&s, &p, 10.0f, 100.0f);
+    vertex(&s, &p, 100.0f, 10.0f);
+    v9x_gl_prim_end(&s, &p);
+    PCHECK(sunk_triangles == 1ul);
+    for (i = 0ul; i < 3ul; ++i) {
+        PCHECK(argb_near(sunk[i].color, back));
+    }
+
+    /* FRONT_FACE CW turns the same clockwise triangle to the front. */
+    two_sided_scene(&s, &p, front, back);
+    v9x_gl_prim_front_face(&s, &p, V9X_GL_CW);
+    v9x_gl_prim_begin(&s, &p, V9X_GL_TRIANGLES);
+    vertex(&s, &p, 10.0f, 10.0f);
+    vertex(&s, &p, 10.0f, 100.0f);
+    vertex(&s, &p, 100.0f, 10.0f);
+    v9x_gl_prim_end(&s, &p);
+    PCHECK(sunk_triangles == 1ul && argb_near(sunk[0].color, front));
+}
+
+/*
+ * glMaterial between vertices (2.13.3 allows it inside Begin/End): the
+ * vertices after it are lit with the new material, the ones before keep
+ * the old. The front end tells the pipeline (v9x_gl_pipeline_lighting_
+ * changed) after the call.
+ */
+static void test_cpu_lit_material_in_begin(void)
+{
+    V9X_GL_STATE s;
+    V9X_GL_PIPELINE p;
+    static const GLfloat n[3] = { 0.0f, 0.0f, 1.0f };
+    GLfloat red[4] = { 1.0f, 0.0f, 0.0f, 1.0f };
+    GLfloat green[4] = { 0.0f, 1.0f, 0.0f, 1.0f };
+    GLfloat red_lit[4];
+    GLfloat green_lit[4];
+    GLfloat back[4];
+
+    lit_scene(&s, &p);
+    v9x_gl_prim_normal(&p, 0.0f, 0.0f, 1.0f);
+    v9x_gl_material(&s, &cpu_lighting, 0x0408u, V9X_GL_AMBIENT_AND_DIFFUSE,
+                    red, 1);
+    lit_expected(&s, &p, n, red_lit, back);
+    v9x_gl_material(&s, &cpu_lighting, 0x0408u, V9X_GL_AMBIENT_AND_DIFFUSE,
+                    green, 1);
+    lit_expected(&s, &p, n, green_lit, back);
+    v9x_gl_material(&s, &cpu_lighting, 0x0408u, V9X_GL_AMBIENT_AND_DIFFUSE,
+                    red, 1);
+
+    v9x_gl_prim_begin(&s, &p, V9X_GL_TRIANGLES);
+    vertex(&s, &p, 10.0f, 10.0f);
+    vertex(&s, &p, 100.0f, 10.0f);
+    v9x_gl_material(&s, &cpu_lighting, 0x0408u, V9X_GL_AMBIENT_AND_DIFFUSE,
+                    green, 1);
+    v9x_gl_pipeline_lighting_changed(&p);
+    vertex(&s, &p, 10.0f, 100.0f);
+    v9x_gl_prim_end(&s, &p);
+    PCHECK(sunk_triangles == 1ul);
+    PCHECK(argb_near(sunk[0].color, red_lit) &&
+           argb_near(sunk[1].color, red_lit) &&
+           argb_near(sunk[2].color, green_lit));
+}
+
 unsigned int v9x_run_gl_prim_tests(void)
 {
     gl_prim_failures = 0u;
@@ -2654,6 +2886,9 @@ unsigned int v9x_run_gl_prim_tests(void)
     test_rect_edge_flag_and_index();
     test_texgen_in_pipeline();
     test_begin_follows_state_changes();
+    test_cpu_lit_triangle();
+    test_cpu_lit_two_sided();
+    test_cpu_lit_material_in_begin();
     if (gl_prim_failures == 0u) {
         printf("PASS: OpenGL vertex pipeline\n");
     }
