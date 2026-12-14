@@ -81,3 +81,9 @@ Michael merged the fix (`a3625775`) to main without an Ivy Bridge run,
 M-KCC008 being offline. Still owed there: D3D8FMT showing A8R8G8B8
 render-target textures OK on the X888 desktop, Madagascar past its
 intro, and NFS Underground's menu.
+
+Test build posted on the issue: `velocity9x-1.8.0-2d647b1d-intel-gma-hd2500-rt-test.zip`
+(intel-gma package at `2d647b1d` with a TESTBUILD.TXT, SHA-256
+`F8E7CB7C6959B7EB4A85C1A4DF46FB68F47DD4AB1DFFA60E2703DBBD8212C3DD`). The
+reply asks for Madagascar past its intro, the NFS Underground menu, and a
+V9XTRACE report if either fails. Not run on an Ivy Bridge yet.
