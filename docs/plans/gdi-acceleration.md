@@ -9,6 +9,97 @@ earlier differences from the refactored tree; read
 [gdi-accel-000-and-harness.md](gdi-accel-000-and-harness.md) for the
 implementation-accurate account of build 000.
 
+## Mobile Haswell on Windows 98
+
+On Intel HD Graphics 4600 (PCI ID `8086:0416`), set `GdiAccelHaswell=1` in
+the `[Velocity9x]` section of `SYSTEM.INI` and restart Windows. The default
+is off. The master `GdiAccel` switch must also be enabled. The path accepts
+direct RGB565 and XRGB8888 desktops. Other depths and shadow framebuffers
+continue through the DIB Engine.
+
+The blitter handles screen copies in all overlap directions, destination
+inversion, and XOR with solid or patterned brushes. Aligned screen copies
+use a single blit, including the small displacements used to drag windows.
+Eligible icon draws combine CPU writes for monochrome masks with blitter
+XOR for native colour rows. On RGB565 desktops the driver can convert a
+small 32-bit icon before the XOR. On XRGB8888 desktops it also handles
+single clipped rows from Explorer’s RGB555 icon sheet and checks the source
+bytes before reusing a converted row. Unsupported operations fall back to
+the DIB Engine.
+
+### Performance against upstream main
+
+Both drivers were built from upstream `3097d0b1`. The **PR** column adds
+only the Haswell GDI commit. Both ran on the same Dell Precision M4800,
+under Windows 98 SE at 1920 × 1080, with the same mini-driver, desktop
+configuration and benchmark executables. Glass98 was active with its wallpaper
+at the 1920 × 1052 work-area size throughout. Lower times are better.
+
+The table reports median microseconds per operation from three complete runs
+of `V9XGDIT.EXE` at each depth. Each operation warms up once, repeats for
+at least 600 ms, then reads a pixel to wait for completion. To reproduce,
+build the timer with `scripts/build-gdi-time-probe.ps1`, run
+`V9XGDIT 16 32` three times on each driver, and save
+`C:\V9XDIAG\V9XGDIT.INI` after each run.
+
+| GDI operation (µs) | Main, 16 bpp | PR, 16 bpp | Main, 32 bpp | PR, 32 bpp |
+| --- | ---: | ---: | ---: | ---: |
+| Overlapping screen copy, 256 × 256 | 1,604 | 72 | 2,525 | 139 |
+| Destination invert, 256 × 256 | 5,836 | 88 | 12,914 | 158 |
+| Solid-brush XOR, 256 × 256 | 6,142 | 95 | 12,770 | 158 |
+| Halftone XOR drag outline, 400 × 300 | 617 | 115 | 1,112 | 104 |
+| Stock Windows icon, 32 × 32 | 318 | 48 | 382 | 36 |
+| Solid fill, 256 × 256 | 18 | 18 | 47 | 48 |
+| Halftone fill, 256 × 256 | 18 | 18 | 25 | 26 |
+| Opaque text | 8 | 8 | 10 | 10 |
+| Transparent text | 6 | 6 | 7 | 7 |
+| Device-dependent bitmap upload, 256 × 256 | 41 | 43 | 48 | 47 |
+| 32-bit DIB upload, 256 × 256 | 179 | 180 | 50 | 50 |
+| Screen readback, 256 × 256 | 1,109 | 1,339 | 2,606 | 1,676 |
+| 32 diagonal lines, 256 pixels high | 585 | 604 | 579 | 581 |
+
+The large-copy test moved a 1200 × 680 screen rectangle back and forth 80
+times, then read a pixel. These are elapsed milliseconds per copy. The
+one-pixel move exercises the overlap case common when dragging windows.
+
+| Overlapping copy (ms) | Main, 16 bpp | PR, 16 bpp | Main, 32 bpp | PR, 32 bpp |
+| --- | ---: | ---: | ---: | ---: |
+| 1 pixel horizontally | 46.09 | 0.61 | 87.81 | 1.22 |
+| 6 pixels across, 2 down | 48.29 | 0.82 | 98.65 | 1.34 |
+
+### Explorer workloads
+
+| Time per action (ms) | Main, 16 bpp | PR, 16 bpp | Main, 32 bpp | PR, 32 bpp |
+| --- | ---: | ---: | ---: | ---: |
+| Repaint a 500 × 450 desktop region | 10.66 | 7.67 | 17.24 | 10.06 |
+| Repaint a 440 × 320 folder region | 0.59 | 0.59 | 0.67 | 0.68 |
+| Move the selection by one item | 1.34 | 1.35 | 1.43 | 1.43 |
+| Scroll the folder by 96 pixels | 10.36 | 0.50 | 20.63 | 0.72 |
+
+Each entry is the median of eight samples. The desktop test synchronously
+repainted the same visible area 40 times per sample. The folder test used
+an 830 × 560 Explorer Details window on `C:\WINDOWS\COMMAND` and timed
+28 repaints, 80 alternating selection changes or 30 alternating scrolls
+per sample. These times include Windows painting and message handling.
+
+Scrolling and desktop repainting showed the largest improvements in Explorer.
+Folder repainting and moving the selection took about the same time. Screen
+readback varied by depth and was slower at 16 bpp in this comparison.
+
+### Pixel checks
+
+At each depth, the two drivers returned matching results for 320 drawing
+cases, 32 additional focus-outline cases and 48 icon-sheet cases including
+in-place bitmap edits and clipped rows. All 72 overlapping screen-copy
+cases also matched their reference pixels across both builds, including
+the area outside the destination rectangle.
+
+The desktop repaint checksum matched across all samples at each depth. In a
+separate 16-bpp test, Explorer scrolled by 96 pixels and back repeatedly.
+Sampling the list immediately afterward captured a different image in 1 of
+96 samples on main and 4 of 96 on the PR. Every such sample matched the
+reference when read again 100 ms later, before requesting a repaint.
+
 ## Context
 
 The context and design below describe the pre-implementation baseline.

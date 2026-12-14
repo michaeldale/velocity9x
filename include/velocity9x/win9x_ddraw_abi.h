@@ -4656,6 +4656,8 @@ typedef struct v9x_dd_trace_snapshot {
  * build - see docs/decisions/2026-09-06-gdi-accel-005-text.md.
  */
 #define V9X_GDI_PRIM_TEXT           0x00000020ul
+#define V9X_GDI_PRIM_ICON           0x00000080ul
+#define V9X_GDI_PRIM_INVERT         0x00000040ul
 
 typedef struct v9x_gdi_stats {
     DWORD dwSize;
