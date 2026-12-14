@@ -1,0 +1,12 @@
+1 pid=FFFC5615 attach instance=00AF0000 tls=7 version=1.8.0 V9XGL build=8bce7d7c-dirty time=2026-12-14 17:24:12 uptime-ms=2390182 exe=C:\V9XDIAG\SS3DFO.SCR
+17 pid=FFFC5615 tnl allowed=1 batches=0 triangles=0
+27 pid=FFFC5615 paths batches/triangles untextured=1/64 hw=0/0 cpu=0/0 cpu-nonsquare=0/0 hw-refused=0/0 two-units=0/0 split=0/0 split-declined=0
+43 pid=FFFC5615 paths batches/triangles untextured=1457/75594 hw=0/0 cpu=0/0 cpu-nonsquare=0/0 hw-refused=0/0 two-units=0/0 split=0/0 split-declined=0
+54 pid=FFFC5615 paths batches/triangles untextured=1832/95035 hw=0/0 cpu=0/0 cpu-nonsquare=0/0 hw-refused=0/0 two-units=0/0 split=0/0 split-declined=0
+65 pid=FFFC5615 census glBegin=29312 glEnd=29312 glNormal3fv=190528 glVertex3fv=363652 glFrontFace=1 glLightfv=9 glLightModelfv=1 glLightModeli=2 glMaterialf=229 glMaterialfv=7330 glShadeModel=1 glClear=229 glClearColor=1 glEnable=5 glFinish=458 glFlush=3 glGetString=1 glLoadIdentity=232 glMatrixMode=4 glOrtho=1 glRotatef=687 glTranslatef=1 glViewport=1
+66 pid=FFFC5615 census implemented-slots-called=23
+1 pid=FFFC5615 attach instance=00AF0000 tls=7 version=1.8.0 V9XGL build=68a6cd6f-dirty time=2026-12-14 17:26:00 uptime-ms=2498135 exe=C:\V9XDIAG\SS3DFO.SCR
+17 pid=FFFC5615 tnl allowed=1 batches=0 triangles=0
+20 pid=FFFC5615 unlit-lighting why=00000400 mode=8 shade=1D01
+28 pid=FFFC5615 paths batches/triangles untextured=1/64 hw=0/0 cpu=0/0 cpu-nonsquare=0/0 hw-refused=0/0 two-units=0/0 split=0/0 split-declined=0
+44 pid=FFFC5615 paths batches/triangles untextured=1457/75594 hw=0/0 cpu=0/0 cpu-nonsquare=0/0 hw-refused=0/0 two-units=0/0 split=0/0 split-declined=0
