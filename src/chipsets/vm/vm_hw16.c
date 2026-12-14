@@ -314,6 +314,22 @@ static unsigned short V9X_LEAF_FAR v9x_vm_set_mode(
 }
 
 /*
+ * hw16.h leave_mode: a full-screen DOS box is taking the display. With
+ * SVGA II or DISPI still enabled the adapter keeps scanning the desktop
+ * and the VGA text the VDD restores is never shown (measured on VMware 26:
+ * full screen, host still showing Windows). Disabling hands the scanout to
+ * the VGA; the DOS box's return sets the mode again through set_mode.
+ */
+static void V9X_LEAF_FAR v9x_vm_leave_mode(void)
+{
+    if (v9x_vm_interface == V9X_VM_IFACE_SVGA) {
+        v9x_vm_svga_write(V9X_SVGA_REG_ENABLE, 0ul);
+    } else if (v9x_vm_interface == V9X_VM_IFACE_DISPI) {
+        v9x_vm_dispi_write(V9X_DISPI_REG_ENABLE, 0u);
+    }
+}
+
+/*
  * hw16.h load_palette. SVGA II's 8 bpp mode scans through its own palette
  * registers (SVGA_PALETTE_BASE, red, green, blue per entry, eight bits),
  * not the VGA DAC: the DAC's 6-bit values showed VMware's 8 bpp desktop at
@@ -473,5 +489,6 @@ const V9X_HW16_OPS v9x_hw16 = {
     0,
     0,
     v9x_vm_set_mode,
-    v9x_vm_load_palette
+    v9x_vm_load_palette,
+    v9x_vm_leave_mode
 };

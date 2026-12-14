@@ -7,8 +7,11 @@ VMware and DISPI on QEMU `-vga vmware`
 ([record](../decisions/2026-12-14-vm-phase1-register-modes.md)); QEMU std
 moved here, `vbe` names no card
 ([record](../decisions/2026-12-15-qemu-std-moves-to-vm.md)). Owed in
-Phase 1: a DOS box round trip, Decision 2 (1366x768 on DISPI done:
-[record](../decisions/2026-12-15-vm-1366-padded-pitch.md)). Before
+Phase 1: Decision 2, and the blank DOS text
+([issue](../issues/2026-12-15-vm-dos-box-text-without-glyphs.md)). Done:
+1366x768 on DISPI
+([record](../decisions/2026-12-15-vm-1366-padded-pitch.md)), the DOS box
+round trip ([record](../decisions/2026-12-15-vm-dos-box-round-trip.md)). Before
 1.8.0 ships: QEMU std on the release checks (its users move to `vm`).**
 Requested in [GitHub issue 40](https://github.com/michaeldale/velocity9x/issues/40).
 This plan supersedes the feature records

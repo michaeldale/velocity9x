@@ -19,6 +19,9 @@
 /* The display ABI header is this unit's one OS boundary; it brings in
  * <windows.h>. */
 #include "win9x_display_abi.h"
+#ifdef V9X_HW16_SET_MODE
+#include "velocity9x/hw16.h"
+#endif
 
 #define V9X_SCREEN_SWITCH_OUT 0x4001u
 
@@ -41,6 +44,12 @@ void __loadds FAR PASCAL V9xScreenSwitch(WORD function)
 #ifdef V9X_INTEL_GMA_FAMILY
         /* The hardware cursor would overlay the DOS screen. */
         V9xCursorHide();
+#endif
+#ifdef V9X_HW16_SET_MODE
+        /* The family's own mode would hide the DOS screen (hw16.h). */
+        if (v9x_hw16.leave_mode != 0) {
+            v9x_hw16.leave_mode();
+        }
 #endif
         return;
     }

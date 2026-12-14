@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-15 A full-screen DOS box on the vm family: SVGA II hid it from the host until the driver disabled SVGA on INT 2Fh 4001h (new leave_mode hook); round trip works on VMware and QEMU std; text mode shows no glyphs (issue filed)](2026-12-15-vm-dos-box-round-trip.md)
 - [2026-12-15 1366x768 on QEMU's DISPI: XRES is taken only in multiples of 8 (measured), so the vm family's 1366 rows pad to a 1368 pitch; scanned 1368 wide with two black columns on QEMU, exactly 1366 on VMware; 8 bpp added](2026-12-15-vm-1366-padded-pitch.md)
 - [2026-12-15 QEMU's standard VGA (1234:1111) moves from vbe to the vm family and runs on DISPI (enable-ok, four modes scanned out); vbe's chip becomes ClassOnly and the family names no card](2026-12-15-qemu-std-moves-to-vm.md)
 - [2026-12-14 The vm family sets its own modes (Phase 1, first slice): SVGA II on VMware 26 at 8/16/32 bpp incl. 1366x768 (pitch locked, 8 bpp through SVGA II's own palette registers), DISPI on QEMU 11 -vga vmware (1366x768 not taken there); QEMU std stays on vbe for now](2026-12-14-vm-phase1-register-modes.md)

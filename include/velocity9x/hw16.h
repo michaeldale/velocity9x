@@ -666,6 +666,20 @@ typedef struct v9x_hw16_ops {
     unsigned short (V9X_LEAF_FAR *load_palette)(
         const unsigned char *table, unsigned short start,
         unsigned short count);
+
+    /*
+     * A full-screen DOS box is taking the display (INT 2Fh AX=4001h,
+     * src\display16\sswitch16.c): hand the scanout back to the VGA. The
+     * VDD restores the DOS box's VGA registers, but an adapter whose own
+     * mode overrides the VGA keeps showing the desktop: on VMware the DOS
+     * box went full screen with the host still displaying Windows, because
+     * SVGA II was left enabled (docs\plans\vm-family.md Phase 1). The
+     * return calls set_mode through the reset path. This is MINIVDD's
+     * PreHiResToVGA duty, "restore your hardware to a standard VGA mode",
+     * done from the driver, which knows the registers. Present under the
+     * same define.
+     */
+    void (V9X_LEAF_FAR *leave_mode)(void);
 #endif
 } V9X_HW16_OPS;
 
