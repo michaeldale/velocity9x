@@ -1139,6 +1139,99 @@ static int v9x_accel_compare(V9X_ACCEL_STATE *state, long *difference)
     return *difference < 0l;
 }
 
+/* The shell clips masks at arbitrary bit offsets. In particular a 28-pixel
+ * strip starting at bit 7 crosses both byte and dword boundaries. */
+static int v9x_accel_icon_pixels(V9X_ACCEL_STATE *state, long *difference)
+{
+    BYTE bits[32 * 8];
+    HDC source = CreateCompatibleDC(state->screen);
+    HBITMAP mask;
+    HGDIOBJ original;
+    HICON icon = LoadIconA(0, IDI_APPLICATION);
+    HBITMAP colour = 0;
+    int index, passed;
+
+    for (index = 0; index < sizeof(bits); ++index)
+        bits[index] = (BYTE)((index * 213) ^ (index >> 1));
+    mask = CreateBitmap(64, 32, 1, 1, bits);
+    original = source && mask ? SelectObject(source, mask) : 0;
+    passed = original != 0 && icon != 0;
+    for (index = 0; passed && index < 3; ++index) {
+        int side;
+        for (side = 0; side < 2; ++side) {
+            HDC dc = side ? state->reference : state->screen;
+            int x = 20 + (side ? 0 : state->origin_x);
+            int y = 20 + (side ? 0 : state->origin_y);
+            if (index == 2) {
+                passed = DrawIcon(dc, x, y, icon) && passed;
+            } else {
+                COLORREF text = SetTextColor(dc, RGB(0, 0, 0));
+                COLORREF back = SetBkColor(dc, RGB(255, 255, 255));
+                passed = BitBlt(dc, x, y, 28, 19, source, 7, 3,
+                                index ? MERGEPAINT : SRCAND) && passed;
+                SetTextColor(dc, text);
+                SetBkColor(dc, back);
+            }
+        }
+        passed = passed && v9x_accel_compare(state, difference);
+    }
+    /* A native-colour source with odd width and an odd source X exercises
+     * the final half-dword of an RGB565 scratch row. */
+    if (passed) {
+        colour = CreateCompatibleBitmap(state->screen, 32, 24);
+        passed = colour && SelectObject(source, colour);
+        if (passed) {
+            int x, y;
+            for (y = 0; y < 24; ++y)
+                for (x = 0; x < 32; ++x)
+                    SetPixel(source, x, y, RGB(x * 7, y * 11, x * 3 + y));
+            passed = BitBlt(state->screen, state->origin_x + 20, state->origin_y + 20,
+                            29, 21, source, 3, 3, SRCINVERT) &&
+                     BitBlt(state->reference, 20, 20, 29, 21, source, 3, 3, SRCINVERT) &&
+                     v9x_accel_compare(state, difference);
+        }
+    }
+    if (original)
+        SelectObject(source, original);
+    if (colour)
+        DeleteObject(colour);
+    if (source)
+        DeleteDC(source);
+    if (mask)
+        DeleteObject(mask);
+    return passed;
+}
+
+/* At RGB565 this logical solid colour becomes an 8x8 dither tile. Check
+ * the phase with a nonzero brush origin and an off-grid rectangle. */
+static int v9x_accel_pattern_xor(V9X_ACCEL_STATE *state, long *difference)
+{
+    HBRUSH brush = CreateSolidBrush(RGB(40, 90, 160));
+    int side, ok = brush != 0;
+
+    for (side = 0; ok && side < 2; ++side) {
+        HDC dc = side ? state->reference : state->screen;
+        int x = side ? 0 : state->origin_x;
+        int y = side ? 0 : state->origin_y;
+        POINT previous;
+        HGDIOBJ original;
+
+        /* Restore the DC exactly as it was for the remaining GDI checks. */
+        if (!SetBrushOrgEx(dc, x + 3, y + 5, &previous)) {
+            ok = 0;
+            break;
+        }
+        original = SelectObject(dc, brush);
+        ok = original && PatBlt(dc, x + 7, y + 13, 61, 43, PATINVERT);
+        SetBrushOrgEx(dc, previous.x, previous.y, 0);
+        if (original)
+            SelectObject(dc, original);
+    }
+    if (brush)
+        DeleteObject(brush);
+    return ok && v9x_accel_compare(state, difference);
+}
+
 static int v9x_accel_read_stats(HDC screen, V9X_GDI_STATS *stats)
 {
     V9X_DCICMD command;
@@ -1613,7 +1706,8 @@ static DWORD v9x_accel_run(HWND window)
     accelerated_depth = screen_bpp == 8 || screen_bpp == 16 ||
         (screen_bpp == 32 &&
          (stats.engine_type == V9X_DD_ENGINE_TYPE_MGA ||
-          stats.engine_type == V9X_DD_ENGINE_TYPE_NV34));
+          stats.engine_type == V9X_DD_ENGINE_TYPE_NV34 ||
+          stats.engine_type == V9X_DD_ENGINE_TYPE_INTEL_GEN75));
     if (error == 0) {
         int serviceable = accelerated_depth;
 
@@ -1852,6 +1946,19 @@ static DWORD v9x_accel_run(HWND window)
         v9x_accel_write_text("ClipSkipped",
                              accelerated_depth ? "no-primitive-enabled"
                                                : "depth-not-accelerated");
+    }
+
+    if (!error && !v9x_accel_no_compare && (stats.enabled & V9X_GDI_PRIM_INVERT)) {
+        int passed = v9x_accel_pattern_xor(&state, &difference);
+        v9x_accel_write_text("PatternXorPixels", passed ? "PASS" : "FAIL");
+        if (!passed)
+            error = "pattern-xor-mismatch";
+    }
+    if (!error && !v9x_accel_no_compare && (stats.enabled & V9X_GDI_PRIM_ICON)) {
+        int passed = v9x_accel_icon_pixels(&state, &difference);
+        v9x_accel_write_text("MaskedIconPixels", passed ? "PASS" : "FAIL");
+        if (!passed)
+            error = "masked-icon-mismatch";
     }
 
     /*

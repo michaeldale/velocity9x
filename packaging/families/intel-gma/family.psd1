@@ -551,6 +551,7 @@
             @{ Name = 'i9xx_flip'; Path = 'src\chipsets\intel\i9xx_flip.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'i9xx_gdi'; Path = 'src\chipsets\intel\i9xx_gdi.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'gdi_gen3'; Path = 'src\display16\gdi_gen3.c'; CodeSegment = 'LEAFCODE' }
+            @{ Name = 'gdi_hsw'; Path = 'src\display16\gdi_hsw.c'; CodeSegment = 'LEAFCODE' }
             # The Gen3 hardware cursor (docs\plans\gen3-hardware-cursor.md):
             # its policy and the module that applies it, LEAFCODE likewise.
             @{ Name = 'i9xx_cursor'; Path = 'src\chipsets\intel\i9xx_cursor.c'; CodeSegment = 'LEAFCODE' }

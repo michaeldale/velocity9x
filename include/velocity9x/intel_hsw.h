@@ -191,6 +191,10 @@
 #define V9X_INTEL_HSW_VERTEX_BYTES   ((v9x_u32)0x0000e000ul)
 /* Status dwords: BCS stored/submitted 0-1; RCS stored/submitted 8-9; the
  * mark the init batch ran, 10. */
+/* The upper half of the 4 KiB status page stages synchronously consumed
+ * GDI source pixels. The render signatures and shader tags occupy the lower half. */
+#define V9X_HSW_GDI_ICON_OFFSET 0x800u
+#define V9X_HSW_GDI_ICON_BYTES  0x800u
 #define V9X_INTEL_HSW_STATUS_RCS_DONE   ((v9x_u32)8ul)
 #define V9X_INTEL_HSW_STATUS_RCS_SENT   ((v9x_u32)9ul)
 #define V9X_INTEL_HSW_STATUS_RCS_INIT   ((v9x_u32)10ul)
