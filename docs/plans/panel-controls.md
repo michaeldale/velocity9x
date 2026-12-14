@@ -95,6 +95,11 @@ new index, or a new field) does change all three, together.
   - on the i5-4570 it reports 0 and shows no tab.
 - Still owed on the M4800: applying from the tab, restoring the firmware's
   settings, a full-screen DOS box, and each control's effect on screen.
+  For that, a test build was posted on PR 51 on 2026-12-14:
+  `velocity9x-1.8.0-b3f7b8be-intel-gma-hsw-panel-test.zip` (the intel-gma
+  package at `b3f7b8be` with a TESTBUILD.TXT, SHA-256
+  `D3B5FEF92D1FBA4B54B4034287B1F0629EB3D5882D85B867133B5BAC6D46B4C7`). The
+  reply also asks sdz what 7F008h is.
   One Glide flip failure there on the install boot could not be reproduced;
   it is recorded in the same decision.
 
