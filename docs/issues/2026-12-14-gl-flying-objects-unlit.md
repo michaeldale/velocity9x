@@ -88,3 +88,10 @@ the reporter's chip, the flag is drawn in colour too
 with the same streaks on the waving part; V9XGLP's Lit scenes, a new
 two-sided one among them, match 48 of 48 there and on the 4570 through
 both paths. Still owed: the reporter's own machine.
+
+Test build posted on the issue: `velocity9x-1.8.0-5dd3a665-intel-gma-945-lighting-test.zip`
+(intel-gma package at `5dd3a665`, clean tree, with a TESTBUILD.TXT;
+SHA-256 `44AE3BE855CDCE3C64FF076CD64284E251F00D46CC4E07E53C1D6713B38F75D0`).
+It keeps the 1280x800 panel change. The reply asks whether the flag is
+coloured, whether the streaks show there too, and whether other OpenGL
+programs changed.
