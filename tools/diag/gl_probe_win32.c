@@ -2366,6 +2366,13 @@ typedef struct v9x_glp_lit_scene {
     int local_viewer;
     int normalize;
     int color_material;     /* AMBIENT_AND_DIFFUSE, front and back */
+    /* LIGHT_MODEL_TWO_SIDE, the back face's ambient and diffuse (its
+     * specular, emission and shininess are the front's), and which
+     * samples are drawn clockwise, facing away. */
+    int two_sided;
+    GLfloat back_ambient[4];
+    GLfloat back_diffuse[4];
+    int back_facing[V9X_GLP_LIT_SAMPLES];
     GLfloat x[V9X_GLP_LIT_SAMPLES];
     GLfloat y[V9X_GLP_LIT_SAMPLES];
     GLfloat normal[V9X_GLP_LIT_SAMPLES][3];
@@ -2411,13 +2418,18 @@ static LONG v9x_glp_byte(GLfloat value)
     return (LONG)v9x_glp_to_long(value * 255.0f);
 }
 
-/* GL 1.1's front-face colour for sample s (2.13.1), as 0xRRGGBB. */
+/* GL 1.1's colour for sample s (2.13.1), as 0xRRGGBB: the front face's,
+ * or under two-sided lighting a sample facing away is lit with the back
+ * material and the normal reversed. */
 static DWORD v9x_glp_lit_expected(const V9X_GLP_LIT_SCENE *scene,
                                   unsigned int s)
 {
+    int back = scene->two_sided && scene->back_facing[s];
     const GLfloat *a_cm = scene->color_material ? scene->colour[s]
+                          : back                ? scene->back_ambient
                                                 : scene->material_ambient;
     const GLfloat *d_cm = scene->color_material ? scene->colour[s]
+                          : back                ? scene->back_diffuse
                                                 : scene->material_diffuse;
     GLfloat vertex[3];
     GLfloat n[3];
@@ -2433,6 +2445,11 @@ static DWORD v9x_glp_lit_expected(const V9X_GLP_LIT_SCENE *scene,
     n[2] = scene->normal[s][2];
     if (scene->normalize) {
         v9x_glp_unit3(n);
+    }
+    if (back) {
+        n[0] = -n[0];
+        n[1] = -n[1];
+        n[2] = -n[2];
     }
     for (k = 0u; k < 3u; ++k) {
         c[k] = scene->material_emission[k] + a_cm[k] * scene->model_ambient[k];
@@ -2562,8 +2579,13 @@ static unsigned int v9x_glp_lit_scene(const V9X_GLP_LIT_SCENE *scene,
     glMaterialfv(GL_FRONT_AND_BACK, GL_SPECULAR, scene->material_specular);
     glMaterialfv(GL_FRONT_AND_BACK, GL_EMISSION, scene->material_emission);
     glMaterialf(GL_FRONT_AND_BACK, GL_SHININESS, scene->shininess);
+    if (scene->two_sided) {
+        glMaterialfv(GL_BACK, GL_AMBIENT, scene->back_ambient);
+        glMaterialfv(GL_BACK, GL_DIFFUSE, scene->back_diffuse);
+    }
     glLightModelfv(GL_LIGHT_MODEL_AMBIENT, scene->model_ambient);
     glLightModeli(GL_LIGHT_MODEL_LOCAL_VIEWER, scene->local_viewer);
+    glLightModeli(GL_LIGHT_MODEL_TWO_SIDE, scene->two_sided);
     if (scene->normalize) {
         glEnable(GL_NORMALIZE);
     } else {
@@ -2581,9 +2603,16 @@ static unsigned int v9x_glp_lit_scene(const V9X_GLP_LIT_SCENE *scene,
         glNormal3fv(scene->normal[s]);
         glColor4fv(scene->colour[s]);
         glVertex2f(scene->x[s], scene->y[s]);
-        glVertex2f(scene->x[s] + 4.0f, scene->y[s]);
-        glVertex2f(scene->x[s] + 4.0f, scene->y[s] + 4.0f);
-        glVertex2f(scene->x[s], scene->y[s] + 4.0f);
+        if (scene->back_facing[s]) {
+            /* Clockwise in window coordinates: facing away. */
+            glVertex2f(scene->x[s], scene->y[s] + 4.0f);
+            glVertex2f(scene->x[s] + 4.0f, scene->y[s] + 4.0f);
+            glVertex2f(scene->x[s] + 4.0f, scene->y[s]);
+        } else {
+            glVertex2f(scene->x[s] + 4.0f, scene->y[s]);
+            glVertex2f(scene->x[s] + 4.0f, scene->y[s] + 4.0f);
+            glVertex2f(scene->x[s], scene->y[s] + 4.0f);
+        }
     }
     glEnd();
     glFinish();
@@ -2605,6 +2634,7 @@ static unsigned int v9x_glp_lit_scene(const V9X_GLP_LIT_SCENE *scene,
     glDisable(GL_LIGHTING);
     glDisable(GL_COLOR_MATERIAL);
     glDisable(GL_NORMALIZE);
+    glLightModeli(GL_LIGHT_MODEL_TWO_SIDE, 0);
     for (i = 0u; i < 4u; ++i) {
         glDisable(lights[i]);
     }
@@ -2769,6 +2799,36 @@ static void v9x_glp_lit(GLint width, GLint height)
         scene.colour[s][2] = (GLfloat)((s >> 2) & 1u) * 0.5f + 0.25f;
     }
     matched += v9x_glp_lit_scene(&scene, 5u);
+    total += V9X_GLP_LIT_SAMPLES;
+
+    /* 6: two-sided lighting (3D Flying Objects, GitHub issue 49): a red
+     * front material and a blue back one, LIGHT0 white from +z, the
+     * tilted normals, every other sample drawn clockwise. A back-facing
+     * sample is lit with the blue material and its normal reversed, so
+     * one facing the light from behind is lit and one facing it from the
+     * front gets ambient only. T&L does not take two-sided lighting: on
+     * every chip this scene is the CPU path's. */
+    v9x_glp_lit_base(&scene, "TwoSided", width, height);
+    v9x_glp_lit_light(&scene.light[0], 1.0f, 1.0f, 1.0f);
+    scene.two_sided = 1;
+    scene.material_ambient[0] = 0.3f;
+    scene.material_ambient[1] = scene.material_ambient[2] = 0.05f;
+    scene.material_diffuse[0] = 0.9f;
+    scene.material_diffuse[1] = scene.material_diffuse[2] = 0.1f;
+    scene.back_ambient[0] = scene.back_ambient[1] = 0.05f;
+    scene.back_ambient[2] = 0.3f;
+    scene.back_ambient[3] = 1.0f;
+    scene.back_diffuse[0] = 0.1f;
+    scene.back_diffuse[1] = 0.2f;
+    scene.back_diffuse[2] = 0.9f;
+    scene.back_diffuse[3] = 1.0f;
+    for (s = 0u; s < V9X_GLP_LIT_SAMPLES; ++s) {
+        scene.normal[s][0] = tilt[s][0];
+        scene.normal[s][1] = tilt[s][1];
+        scene.normal[s][2] = tilt[s][2];
+        scene.back_facing[s] = (int)(s & 1u);
+    }
+    matched += v9x_glp_lit_scene(&scene, 6u);
     total += V9X_GLP_LIT_SAMPLES;
 
     /* glLight's POSITION goes through the model-view current at the call. */
@@ -2968,6 +3028,13 @@ void __stdcall V9xGlProbeEntry(void)
     if (v9x_glp_forced_format() > 0) {
         chosen = v9x_glp_forced_format();
         v9x_glp_uint("ForcedFormat", (DWORD)chosen);
+    }
+    /* "/notnl": the ICD's T&L off for the whole run (V9XGL_TNL=0, read at
+     * every make-current), so an engine with T&L draws every scene - the
+     * Lit ones above all - by the CPU path. */
+    if (v9x_glp_switch("/notnl")) {
+        SetEnvironmentVariableA("V9XGL_TNL", "0");
+        v9x_glp_uint("NoTnl", 1ul);
     }
     if (chosen != 0) {
         v9x_glp_zero(&pfd, sizeof(pfd));

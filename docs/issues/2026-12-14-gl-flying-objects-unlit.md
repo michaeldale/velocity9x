@@ -81,3 +81,10 @@ this ICD.
 
 Not run yet: the GMA 950 (no copy of the screen saver on the netbook),
 V9XGLP's Lit scenes on any machine, and the reporter.
+
+Later the same day (plan step 3): on the GMA 950 netbook (boot 426),
+the reporter's chip, the flag is drawn in colour too
+([screenshot](../probe/opengl-cpu-lighting-2026-12-14/gma950-netbook-flying-objects-zoom.png)),
+with the same streaks on the waving part; V9XGLP's Lit scenes, a new
+two-sided one among them, match 48 of 48 there and on the 4570 through
+both paths. Still owed: the reporter's own machine.

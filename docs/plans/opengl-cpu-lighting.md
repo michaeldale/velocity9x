@@ -1,11 +1,39 @@
 # OpenGL lighting on the CPU path
 
 Date: 2026-12-14. Status: decision 1 taken (on every card at once,
-Michael, 2026-12-14); steps 1 and 2 done 2026-12-14 (the evaluator,
+Michael, 2026-12-14); steps 1-3 done 2026-12-14 (the evaluator,
 host-tested against the reference; the CPU path lighting every vertex
-the capture leaves, with facing for two-sided triangles; 3D Flying
-Objects drawn in colour on the i5-4570). Steps 3-5 next. Decision 2 owed
-(end).
+the capture leaves, with facing for two-sided triangles; V9XGLP's six
+Lit scenes 48 of 48 on the i5-4570 through both paths and on the GMA
+950 netbook, which read 0 of 40 before). Step 4 in part: 3D Flying
+Objects in colour on both machines; Tux Racer and the per-vertex cost
+not yet. Step 5 next. Decision 2 owed (end).
+
+## Step 3 record (2026-12-14)
+
+V9XGLP gained a sixth Lit scene, `TwoSided` (red front material, blue
+back, every other sample drawn clockwise, back samples judged with the
+back material and the normal reversed), and a `/notnl` switch that sets
+`V9XGL_TNL=0` for the whole run. ICD and probe built from the step 2
+tree (`650a83dc-dirty`, the probe change being the dirt)
+([evidence](../probe/opengl-cpu-lighting-2026-12-14/)):
+
+| Machine | Run | LitMatched | Before |
+|---|---|---:|---|
+| i5-4570, HD 4600, boot 498 | default (T&L where it can) | 48 / 48 | 40 / 40 (no TwoSided scene) |
+| i5-4570 | `/notnl` (every Lit scene on the CPU) | 48 / 48 | not run |
+| GMA 950 netbook, boot 426 | default (no T&L on Gen3) | 48 / 48 | 0 / 40, every sample white (1.7.0 checks) |
+
+The 4570's ICD log shows 247 T&L batches in the default run and 3 in the
+`/notnl` one (the probe's own T&L A/B section turns T&L back on).
+`TnlResult=differ` on the 4570 is the same 1,800 pixels, worst channel
+9, as the 1.7.0 release check and the October step 4 run: not new.
+
+3D Flying Objects on the netbook draws the four-colour flag
+([screenshot](../probe/opengl-cpu-lighting-2026-12-14/gma950-netbook-flying-objects-zoom.png)),
+with the same thin streaks on its waving part as on the 4570, so they
+come from the shared code or the program, not either engine; not looked
+into. Both machines keep the new ICD.
 
 ## Why
 
