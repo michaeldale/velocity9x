@@ -240,3 +240,11 @@ checked): `TexAlpha9Decal` `FF308860`, exact, `TexAlpha9Modulate`
 unchanged; V9XD9 `Result=PASS`, 156 rows passing, none failing
 ([V9XD9.TXT](../probe/hd2500-madagascar-rt-texture-2026-12-14/i5-4570-V9XD9-texalpha-fix-boot499.TXT));
 V9XD32 `Result=PASS`. Not run on the HD 2500 or in Madagascar yet.
+
+Test build posted on the issue: `velocity9x-1.8.0-82c2d9d2-intel-gma-hd2500-decal-test.zip`
+(intel-gma package at `82c2d9d2`, clean tree, with a TESTBUILD.TXT;
+SHA-256 `501810E2F2DA0C96614468EB8A4DB40A81AA9F4F571D66F866B06602F8B6EB3B`).
+The reply asks whether the footprints are right, whether anything else
+changed, and for a report after playing either way (the
+`tex-alpha-only` lines in its V9XD7.LOG will say whether the footprints
+are such a stage).
