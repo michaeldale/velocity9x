@@ -1,0 +1,196 @@
+# A `vm` family: VMware, VirtualBox and QEMU virtual adapters, 2D to SVGA3D
+
+Date: 2026-12-14. Status: **proposed, nothing coded, nothing measured.**
+Requested in [GitHub issue 40](https://github.com/michaeldale/velocity9x/issues/40).
+This plan supersedes the feature records
+[no VMware SVGA II support](../issues/2026-11-06-no-vmware-svga-ii-support.md)
+and [Bochs DISPI unused](../issues/2026-11-06-bochs-dispi-modes-and-flips-unused.md).
+It turns the [SVGA3D review](vm-svga3d-softgpu-review.md) into phases.
+
+## Decided (Michael, 2026-12-14)
+
+- **Scope:** SVGA II 2D first, then the Bochs display interface, then
+  host-GPU 3D through SVGA3D, all in this plan.
+- **Packaging:** one new `vm` family for every virtual adapter. QEMU's
+  `1234:1111` moves to it from `vbe`, which keeps its `PCI\CC_0300`
+  fallback.
+- **VirtualBox:** Michael installs VirtualBox 7 on the dev machine (it
+  needs admin). A Win98 guest is then built in it.
+- **VMware guest:** Claude may start, stop and reset the Workstation guest
+  (vmrun, headless included) and edit its `.vmx` without asking, as with
+  the 86Box guests.
+
+## Adapters and what they speak
+
+| Host | Adapter | PCI id | Interface |
+| --- | --- | --- | --- |
+| VMware Workstation | SVGA II | `15AD:0405` | SVGA II: index/value I/O ports, FIFO, SVGA3D |
+| VirtualBox VMSVGA | SVGA II | `15AD:0405` | SVGA II, VirtualBox's implementation |
+| VirtualBox VBoxSVGA | VBoxSVGA | `80EE:BEEF` | SVGA II registers under VirtualBox's id (recalled; Phase 0 confirms) |
+| VirtualBox VBoxVGA | VBoxVGA | `80EE:BEEF` | Bochs DISPI (recalled; Phase 0 confirms) |
+| QEMU `-vga vmware` | SVGA II | `15AD:0405` | SVGA II, partial (no 3D, recalled) |
+| QEMU `-vga std` | Bochs | `1234:1111` | Bochs DISPI: ports `01CEh`/`01CFh` |
+
+VBoxSVGA and VBoxVGA share a PCI id. The family must tell them apart by
+the interface it finds, not by the id. That is the same rule as the
+"detect by the DISPI ID register" line in the Bochs record.
+
+Everything in the "recalled" rows is from memory and gets measured in
+Phase 0 before any code depends on it.
+
+**Reference:** `svga_reg.h` and the SVGA3D headers from Mesa (MIT), local
+copy in `build/external/audit/mesa/src/gallium/drivers/svga/include/`.
+Pin the revision in the Phase 0 record. Note that `SVGA_CAP_RECT_FILL` is
+absent from that header: fills may have no 2D command at all, and Phase 0
+must find out.
+
+## Test machines, all on this PC
+
+- **VMware Workstation 26.0.1.**
+  - The guest is `build\vmware-win98\win98.vmx` (Win98 SE, 512 MB, IDE,
+    vlance NIC).
+  - Agent 0.9.1 answers through `start-agent-forward.ps1` on
+    127.0.0.1:9869. The guest's DHCP address may have changed since
+    18 Nov.
+  - The scripts update the agent to 0.18.0 on first contact.
+  - First boot on 17 Nov stopped at Workstation's side-channel-mitigations
+    dialog. Expect it again when Workstation runs with its UI.
+- **QEMU 11.1** (`C:\Program Files\qemu`).
+  - There is an old Win98 qcow2 in `C:\QemuVMs`
+    ([handoff](../handoffs/2026-08-25-qemu-win98-fresh-install-current-state.md)).
+  - Its agent is 0.6.1 and needs updating.
+  - Run it as `-vga vmware` and as `-vga std`.
+- **VirtualBox 7, once Michael installs it.** One guest, switched between
+  VMSVGA, VBoxSVGA and VBoxVGA.
+
+Ports must not collide with 86Box: 9869 is the 86Box convention, so the
+VM guests move to their own ports, recorded in the Phase 0 record.
+
+## Phases
+
+### Phase 0: measure each host, read-only
+
+A survey tool, V9XVMS.EXE, run on each guest and adapter. It reads and
+writes nothing beyond what it needs to identify the device:
+
+- **SVGA II.**
+  - ID negotiation: the highest `SVGA_ID_n` accepted.
+  - `SVGA_REG_CAPABILITIES` and `CAP2`.
+  - VRAM, FB and FIFO sizes; maximum width and height.
+  - FIFO capabilities (`SVGA_FIFO_CAPABILITIES`): cursor bypass 3, screen
+    objects, 3D hardware version.
+  - With `SVGA_CAP_3D`, the 3D device caps through `SVGA_REG_DEV_CAP`:
+    whether DX contexts (VGPU10) exist, the shader models, and whether the
+    legacy SVGA3D command set is still accepted.
+- **Bochs DISPI.** The ID register value, the maximum resolution, the
+  VRAM size, and whether the Y-offset registers move the display.
+- **VBoxSVGA vs VBoxVGA.** What the same `80EE:BEEF` id exposes in each
+  mode.
+
+The result is a decision record per host, with the INI files. Every later
+phase quotes it. Decision 1 is taken here.
+
+### Phase 1: the `vm` family
+
+- Family manifest, INF and package:
+  - binds `15AD:0405`, `80EE:BEEF` and `1234:1111`;
+  - moves `1234:1111` out of `vbe`;
+  - updater release `HardwareIds` follow.
+- The updater's `vbe` fallback rule: a card on `vbe` today may move to
+  `vm` on update. `v9x_release_family_for` already allows moves off
+  `vbe`; check that it allows this one.
+- Mode set and desktop:
+  - With SVGA II, any resolution up to the host maximum, at 8, 16 and
+    32 bpp, from a generated mode list.
+  - With DISPI, the same.
+  - With neither, VBE modes as today.
+  - With SVGA II enabled, screen changes are reported to the host by
+    FIFO `SVGA_CMD_UPDATE`. GDI draws on the CPU and the family reports
+    dirty rectangles. Decision 2 picks how.
+- **Acceptance:** the desktop on VMware, QEMU `vmware` and QEMU `std` at
+  two depths, with a size that no VBE list has, such as 1366x768.
+  check-tree, build-host and run-checks green.
+
+### Phase 2: SVGA II 2D on the host
+
+- Screen copies by `SVGA_CMD_RECT_COPY` where the capability is
+  present, for GDI and DirectDraw.
+- Fills: whatever Phase 0 found. Otherwise CPU fills plus an update.
+- A hardware pointer: alpha cursor or cursor bypass 3, from Phase 0.
+- **Acceptance:** V9XDDP fills and copies pass; the pointer shows without
+  a trail; screen updates are timed against Phase 1.
+
+### Phase 3: DirectDraw flips and Direct3D on the CPU
+
+- Flips:
+  - SVGA II: by screen objects (`SVGA_CAP_SCREEN_OBJECT_2`) if Phase 0
+    shows them, otherwise by an update copy.
+  - DISPI: by the Y-offset registers.
+- Direct3D through the existing software rasteriser, the same as other
+  families without a 3D engine.
+- **Acceptance:** V9XDDP flip rows taken rather than declined;
+  V9XD32 and V9XD9 run; 3DMark 2000 completes (score recorded, not
+  compared).
+
+### Phase 4: VirtualBox
+
+- Repeat the Phase 1 to 3 acceptance on VirtualBox's VMSVGA, VBoxSVGA and
+  VBoxVGA.
+- Record any difference from VMware's SVGA II as host-specific behaviour,
+  not as a reason to fork the code (same design, same fix).
+
+### Phase 5: SVGA3D, Direct3D on the host GPU
+
+A new engine under the render interface, like the chip engines. The
+Direct3D HAL, OpenGL ICD, Glide and 3DCIF front ends then reach it
+unchanged.
+
+- **5a, transport.**
+  - Command submission: FIFO 3D commands or command buffers, by Phase 0.
+  - Fences.
+  - Guest memory regions (GMR or MOB) for textures and vertex data,
+    owned by the mini-VDD.
+  - Contexts and surfaces created and destroyed.
+  - Acceptance: one cleared render target read back.
+- **5b, a triangle.**
+  - Render target, depth buffer, vertex buffer and draw.
+  - If Decision 1 picked VGPU10, fixed-function state is translated into
+    generated SM4 shaders. A chip-free shader generator with golden host
+    tests, the Haswell PS-generator pattern.
+- **5c, the Direct3D HAL rows.**
+  - V9XD32 and V9XD9 on the host GPU.
+  - Then 3DMark 2000 and 2001 SE complete.
+- **5d, OpenGL and Glide.** Through the existing front ends: the Quake 3
+  demo and a Glide game.
+- **5e, VirtualBox's 3D.** Run the same rows on VMSVGA 3D.
+- Every 5x step needs Workstation's `mks.enable3d = "TRUE"` (off in the
+  current `.vmx`). Workstation's 3D needs a host GPU driver, which this
+  PC has.
+
+### Phase 6: release
+
+- Add the VMware, QEMU and VirtualBox guests to the release checks
+  (`release-machines.psd1`).
+- Add an install section for VM users: which adapter to choose in each
+  host.
+- Reply on issue 40.
+
+## Decisions owed
+
+1. **SVGA3D protocol** (after Phase 0): the legacy SVGA3D command set if
+   both VMware 26 and VirtualBox 7 still accept it, since it carries
+   D3D9-era fixed function, or VGPU10 (DX contexts, SM4 shaders) if
+   legacy is gone or partial on either host. Choosing VGPU10 adds the
+   shader generator to 5b.
+2. **How GDI's drawing reaches the host** (Phase 1): an update per GDI
+   call, a dirty-rectangle list flushed on a timer, or the screen shadow
+   other families use. This is a cost-against-tearing trade, measured
+   on VMware.
+3. **Whether `vm` should also cover Hyper-V's legacy adapter or other
+   hosts.** Out of scope unless asked.
+
+## Not in this plan
+
+- Hosts other than VMware Workstation, VirtualBox and QEMU.
+- Shared folders, clipboard and VM tools integration: display driver only.
+- Assigning a physical GPU to a VM (see the SVGA3D review).
