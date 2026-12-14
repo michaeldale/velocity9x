@@ -7928,6 +7928,40 @@ static V9X_DD_SURFACE_LCL *v9x_d3d_ddi7_chain_holder(
 }
 
 /*
+ * The back buffer of the flip chain whose front is front: the attachment
+ * of front that carries BACKBUFFER, the surface the next flip puts on
+ * screen. 0 when front heads no flip chain or none is found.
+ */
+static V9X_DD_SURFACE_LCL *v9x_d3d_ddi8_chain_back(V9X_DD_SURFACE_LCL *front)
+{
+    const V9X_DD_ATTACH_NODE *node;
+    unsigned int links;
+
+    if (front == 0 || IsBadReadPtr(front, sizeof(*front)) ||
+        (front->ddsCaps & V9X_DDSCAPS_FLIP) == 0ul ||
+        IsBadReadPtr((const void *)front->lpAttachList,
+                     sizeof(V9X_DD_ATTACH_NODE))) {
+        return 0;
+    }
+    node = (const V9X_DD_ATTACH_NODE *)front->lpAttachList;
+    for (links = 0u; node != 0 && links < V9X_D3D_FLIP_CHAIN_LINKS;
+         ++links) {
+        if (IsBadReadPtr(node, sizeof(*node))) {
+            return 0;
+        }
+        if (node->object != 0 && node->object != front &&
+            !IsBadReadPtr(node->object, sizeof(*node->object)) &&
+            (node->object->ddsCaps &
+             (V9X_DDSCAPS_FLIP | V9X_DDSCAPS_BACKBUFFER)) ==
+                (V9X_DDSCAPS_FLIP | V9X_DDSCAPS_BACKBUFFER)) {
+            return node->object;
+        }
+        node = node->next;
+    }
+    return 0;
+}
+
+/*
  * D3DTSS_TEXTUREMAP at DDI 7 names a surface by handle. The DDI 6 code
  * draws from a texture record (V9X_D3D_TEXTURE), so the handle is turned
  * into one: made the first time this context uses the surface, kept in the
@@ -8463,16 +8497,55 @@ static void v9x_d3d_ddi7_set_target(V9X_D3D_CONTEXT *context,
         v9x_d3d_ddi7_surface(context, target_handle);
     V9X_D3D_SURFACE_HANDLE *depth =
         v9x_d3d_ddi7_surface(context, depth_handle);
+    V9X_DD_SURFACE_LCL *holder = 0;
+    DWORD traced = target_handle;
     int set;
 
     v9x_d3d_dp2_draw_run();
-    set = target != 0 &&
+    if (target != 0) {
+        holder = v9x_d3d_ddi7_chain_holder(
+            (V9X_DD_SURFACE_LCL *)target->surface, target_handle);
+    }
+    if (holder != 0 && holder != (V9X_DD_SURFACE_LCL *)target->surface) {
+        traced |= V9X_PRESENT_SETRT_MOVED;
+    }
+    if (holder != 0 &&
+        (holder->ddsCaps & V9X_DDSCAPS_PRIMARYSURFACE) != 0ul) {
+        traced |= V9X_PRESENT_SETRT_PRIMARY;
+    }
+
+    /*
+     * Direct3D 8 and 9 have no way to render into the front buffer of a
+     * flip chain: only back buffers can be a swap chain's target. So at
+     * DDI 8 a target that resolves to the chain's front is the runtime's
+     * handle naming the page the last flip put on screen, and the back
+     * buffer is what was meant. Madagascar (RenderWare, Direct3D 9) on
+     * the HD 2500 sent SETRENDERTARGET right after every flip with the
+     * handle the front surface held, alternating handles 3 and 2, so 98%
+     * of its draws went into the page on the monitor - a torn picture -
+     * while V9XD9's RTFlip9, the same calls in the same order, got the
+     * back surface's handle every frame (M-KCC008, 2026-12-14). What puts
+     * the runtime one flip out of step with DirectDraw is not found.
+     * At DDI 7 a primary target can be meant, and is left as it is.
+     */
+    if (context->ddi8 != 0ul && holder != 0 &&
+        (holder->ddsCaps & V9X_DDSCAPS_PRIMARYSURFACE) != 0ul) {
+        V9X_DD_SURFACE_LCL *back = v9x_d3d_ddi8_chain_back(holder);
+
+        if (back != 0) {
+            holder = back;
+            traced |= V9X_PRESENT_SETRT_REBOUND;
+        }
+    }
+    set = holder != 0 &&
           v9x_d3d_set_target_lcl(
-              context,
-              v9x_d3d_ddi7_chain_holder(
-                  (V9X_DD_SURFACE_LCL *)target->surface, target_handle),
+              context, holder,
               depth != 0 ? (V9X_DD_SURFACE_LCL *)depth->surface : 0,
               depth_handle != 0ul);
+    /* Where the binding landed, in order with the flips and the first
+     * draw after each. */
+    v9x_present_trace(V9X_PRESENT_TRACE_SETRT, traced,
+                      set ? context->target_offset : 0xfffffffful);
     /*
      * The handles are what the application asked for, kept whether or not
      * this pair binds. At DDI 9 SETDEPTHSTENCIL and SETRENDERTARGET2 each

@@ -4679,6 +4679,162 @@ static int d9_alpha9(D9_OBJECT *d3d, HWND window, UINT width, UINT height)
 }
 
 /*
+ * RTFlip9 ("/rtflip:N" alone): Madagascar's frame on a full-screen flip
+ * chain at the desktop's size in X8R8G8B8 (the game's mode), one back
+ * buffer, DISCARD, vsync. Each of D9_RTFLIP_FRAMES frames draws a quad
+ * into a 256x256 A8R8G8B8 render-
+ * target texture, sets the back buffer as the target again, draws a quad
+ * there and presents (docs\issues\2026-12-14-hd2500-dx9-render-target-
+ * textures.md: on the HD 2500 the game's draws went to the page on
+ * screen). The program cannot see where the driver drew; the driver's
+ * DrawsIntoPresented counter, read by V9XTRACE before and after, does.
+ *
+ *   1  the back buffer fetched once and re-set every frame (RenderWare);
+ *   2  the back buffer fetched again every frame and re-set;
+ *   3  control: no texture target, the back buffer never re-set;
+ *   4  as 1, presented at INTERVAL_IMMEDIATE, so a flip can meet the one
+ *      still pending (Madagascar's flips arrive without DDFLIP_WAIT).
+ *
+ * RTFlip9Frames is the count presented; Result PASS when every call
+ * succeeded.
+ */
+#define DEV9_SET_RENDER_TARGET 37
+#define TEX9_GET_SURFACE_LEVEL 18
+#define D9_SWAPEFFECT_DISCARD 1ul
+#define D9_PRESENT_INTERVAL_ONE 0x00000001ul
+#define D9_USAGE_RENDERTARGET 0x00000001ul
+#define D9_POOL_DEFAULT 0ul
+#define D9_RTFLIP_FRAMES 300u
+#define D9_RTFLIP_TEXTURE 256u
+
+typedef HRESULT (WINAPI *d9_set_target_fn)(D9_OBJECT *, DWORD, D9_OBJECT *);
+typedef HRESULT (WINAPI *d9_surface_level_fn)(D9_OBJECT *, UINT,
+                                              D9_OBJECT **);
+
+static int d9_rtflip_quad(D9_OBJECT *device, float side, DWORD colour)
+{
+    D9_VERTEX v[6];
+    HRESULT hr;
+
+    d9_vertex(&v[0], 0.0f, 0.0f, colour);
+    d9_vertex(&v[1], side, 0.0f, colour);
+    d9_vertex(&v[2], 0.0f, side, colour);
+    d9_vertex(&v[3], side, 0.0f, colour);
+    d9_vertex(&v[4], side, side, colour);
+    d9_vertex(&v[5], 0.0f, side, colour);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | D9_FVF_DIFFUSE);
+    hr = ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 2u, v, sizeof(D9_VERTEX));
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    return hr == 0;
+}
+
+static int d9_rtflip9(D9_OBJECT *d3d, HWND window, UINT width, UINT height,
+                      int variant)
+{
+    D9_OBJECT *device = 0;
+    D9_OBJECT *texture = 0;
+    D9_OBJECT *texture_surface = 0;
+    D9_OBJECT *back = 0;
+    D9_PRESENT present;
+    HRESULT hr;
+    UINT frame;
+    int pass = 1;
+
+    d9_line("Stage", "rtflip9");
+    d9_hx("RTFlip9Variant", (DWORD)variant);
+    d9_zero(&present, sizeof(present));
+    present.width = width;
+    present.height = height;
+    present.format = D9_FMT_X8R8G8B8;
+    present.back_buffers = 1u;
+    present.swap_effect = D9_SWAPEFFECT_DISCARD;
+    present.window = window;
+    present.windowed = FALSE;
+    present.interval = variant == 4 ? D9_PRESENT_INTERVAL_IMMEDIATE
+                                    : D9_PRESENT_INTERVAL_ONE;
+    hr = ((d9_create_device_fn)d3d->vtbl[D3D9_CREATE_DEVICE])(
+        d3d, 0u, D9_DEVTYPE_HAL, window, D9_CREATE_SOFTWARE_VERTEXPROCESSING,
+        &present, &device);
+    d9_hx("RTFlip9CreateDeviceHr", (DWORD)hr);
+    if (hr != 0 || device == 0) {
+        return 0;
+    }
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device,
+                                                       D9_RS_LIGHTING, 0ul);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device,
+                                                       D9_RS_CULLMODE, 1ul);
+
+    if (variant != 3) {
+        hr = ((d9_create_texture_fn)device->vtbl[DEV9_CREATE_TEXTURE])(
+            device, D9_RTFLIP_TEXTURE, D9_RTFLIP_TEXTURE, 1u,
+            D9_USAGE_RENDERTARGET, D9_FMT_A8R8G8B8, D9_POOL_DEFAULT,
+            &texture, 0);
+        d9_hx("RTFlip9TextureHr", (DWORD)hr);
+        if (hr != 0 || texture == 0) {
+            d9_release(device);
+            return 0;
+        }
+        hr = ((d9_surface_level_fn)texture->vtbl[TEX9_GET_SURFACE_LEVEL])(
+            texture, 0u, &texture_surface);
+        d9_hx("RTFlip9LevelHr", (DWORD)hr);
+        if (hr != 0 || texture_surface == 0) {
+            pass = 0;
+        }
+    }
+    if (pass) {
+        hr = ((d9_back_buffer_fn)device->vtbl[DEV9_GET_BACK_BUFFER])(
+            device, 0u, 0u, 0ul, &back);
+        d9_hx("RTFlip9BackBufferHr", (DWORD)hr);
+        if (hr != 0 || back == 0) {
+            pass = 0;
+        }
+    }
+
+    for (frame = 0u; pass && frame < D9_RTFLIP_FRAMES; ++frame) {
+        DWORD colour = (frame & 1u) != 0u ? 0xff00ff00ul : 0xffff0000ul;
+
+        if (variant != 3) {
+            hr = ((d9_set_target_fn)device->vtbl[DEV9_SET_RENDER_TARGET])(
+                device, 0ul, texture_surface);
+            ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(
+                device, 0ul, 0, D9_CLEAR_TARGET, 0xff000080ul, 1.0f, 0ul);
+            pass = hr == 0 &&
+                   d9_rtflip_quad(device, (float)D9_RTFLIP_TEXTURE, colour);
+            if (variant == 2) {
+                d9_release(back);
+                back = 0;
+                hr = ((d9_back_buffer_fn)device->vtbl[DEV9_GET_BACK_BUFFER])(
+                    device, 0u, 0u, 0ul, &back);
+                pass = pass && hr == 0 && back != 0;
+            }
+            hr = ((d9_set_target_fn)device->vtbl[DEV9_SET_RENDER_TARGET])(
+                device, 0ul, back);
+            pass = pass && hr == 0;
+        }
+        ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0,
+                                                D9_CLEAR_TARGET,
+                                                0xff202020ul, 1.0f, 0ul);
+        pass = pass && d9_rtflip_quad(device, (float)height, colour);
+        hr = ((d9_present_fn)device->vtbl[DEV9_PRESENT])(device, 0, 0, 0, 0);
+        if (hr != 0) {
+            d9_hx("RTFlip9PresentHr", (DWORD)hr);
+            pass = 0;
+        }
+    }
+    d9_hx("RTFlip9Frames", (DWORD)frame);
+
+    d9_release(back);
+    d9_release(texture_surface);
+    d9_release(texture);
+    d9_release(device);
+    d9_line("RTFlip9", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/*
  * PoolZ9: a full-screen HAL device at the desktop's size, X8R8G8B8 with
  * one back buffer and a D24S8 depth buffer - 3DMark03's arrangement. On
  * the netbook's 8 MiB, 1024 x 576, the two colour buffers leave no room
@@ -4872,6 +5028,17 @@ void __stdcall V9xD3d9ProbeEntry(void)
                 line[6] == ':' && line[7] >= '1' && line[7] <= '5') {
                 pass = d9_poolz9(d3d, window, mode.width, mode.height,
                                  line[7] - '0');
+                d9_release(d3d);
+                DestroyWindow(window);
+                d9_finish(pass ? "PASS" : "FAIL", pass ? 0u : 1u);
+            }
+            /* "/rtflip:N": RTFlip9's variant N alone. */
+            if (line[0] == '/' && line[1] == 'r' && line[2] == 't' &&
+                line[3] == 'f' && line[4] == 'l' && line[5] == 'i' &&
+                line[6] == 'p' && line[7] == ':' && line[8] >= '1' &&
+                line[8] <= '4') {
+                pass = d9_rtflip9(d3d, window, mode.width, mode.height,
+                                  line[8] - '0');
                 d9_release(d3d);
                 DestroyWindow(window);
                 d9_finish(pass ? "PASS" : "FAIL", pass ? 0u : 1u);

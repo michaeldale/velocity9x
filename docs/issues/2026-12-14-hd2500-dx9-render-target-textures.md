@@ -138,3 +138,50 @@ unknown). Flips are handled here, so this is not the declined-flip case:
 the Direct3D 9 target binding follows the flip onto the wrong surface.
 Not investigated further yet; whether Direct3D 7 games on this machine
 do the same is not known.
+
+### The handle names the front; fixed by rebinding at DDI 8
+
+Same day, boots 87-88 on M-KCC008, HAL built from `c6ab3041` plus the
+change (dirty), installed by WININIT rename, hash checked.
+
+**A test that does Madagascar's calls is clean.** V9XD9's new RTFlip9 row
+(`/rtflip:N`, tools\diag\d3d9_probe_win32.c): full screen, X8R8G8B8, one
+back buffer, DISCARD; each of 300 frames draws into a 256x256 A8R8G8B8
+render-target texture, sets the back buffer again, draws, presents.
+`DrawsIntoPresented` stayed 0 on the i5-4570 (boot 498) and on M-KCC008,
+with the back buffer fetched once (1), every frame (2), never re-set (3),
+and at INTERVAL_IMMEDIATE (4). So neither Ivy Bridge nor the call pattern
+alone does it.
+
+**The present trace now records SETRENDERTARGET** (kind 4: the handle,
+whether it resolved to the primary and whether it was found away from the
+surface CreateSurfaceEx recorded, and the offset bound). Madagascar,
+boot 87 ([snapshot](../probe/hd2500-madagascar-rt-texture-2026-12-14/V9XSNA7-madagascar-setrt-trace-boot87.INI)):
+
+| Flip to | SETRENDERTARGET | Resolves to | First draw |
+|---|---|---|---|
+| `1D4C00` | handle 3 | primary, `1D4C00` | `1D4C00` |
+| `0` | handle 2 | primary, `0` | `0` |
+
+RTFlip9 on the same HAL ([snapshot](../probe/hd2500-madagascar-rt-texture-2026-12-14/V9XSNA7-rtflip1-boot87.INI)):
+after the flip to `0` it sends handle 2, which the back surface holds
+(`300000`); after the flip to `300000`, handle 1, again the back. Each
+handle stays with one page through the flips (the 2026-11-01 Haswell
+finding), and the runtime alternates them; in RTFlip9 it asks for the
+back page, in Madagascar for the front. The runtime there is one flip
+out of step with DirectDraw. What puts it there is not found: not
+`WASSTILLDRAWING` (variant 4 met none, and Madagascar's 19,091 came with
+its DirectDraw movies), not the chip.
+
+**Fix.** Direct3D 8 and 9 cannot render into the front buffer of a flip
+chain; only back buffers are swap-chain targets. So at DDI 8 and 9
+(`context->ddi8`), a SETRENDERTARGET that resolves to a flip chain's
+primary is rebound to the chain's back buffer
+(`v9x_d3d_ddi8_chain_back`, d3d_core.c). DDI 7 is unchanged, where a
+primary target can be meant. Madagascar on boot 88
+([snapshot](../probe/hd2500-madagascar-rt-texture-2026-12-14/V9XSNA7-madagascar-rebound-boot88.INI)):
+every SETRENDERTARGET rebound, the first draw after each flip on the
+back page, `DrawsIntoPresented` 0 over 5,169 flips and 1,095,089 engine
+draws (98% before); title and fly-through render as before. RTFlip9 (1)
+on the same HAL: 300 flips, `DrawsIntoPresented` still 0. Whether the
+monitor shows the tearing gone is for Avon1 to say.

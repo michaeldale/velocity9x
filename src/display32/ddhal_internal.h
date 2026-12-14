@@ -1002,6 +1002,17 @@ int v9x_flip_pending(void);
 #define V9X_PRESENT_TRACE_FLIP_ACCEPTED 1ul
 #define V9X_PRESENT_TRACE_FLIP_DONE     2ul
 #define V9X_PRESENT_TRACE_DRAW          3ul
+/* A DDI 7+ SETRENDERTARGET: context is the handle, with
+ * V9X_PRESENT_SETRT_PRIMARY when it resolved to the surface carrying
+ * PRIMARYSURFACE, V9X_PRESENT_SETRT_MOVED when it was found on another
+ * surface of the chain than the one CreateSurfaceEx recorded, and
+ * V9X_PRESENT_SETRT_REBOUND when a DDI 8 front was replaced by its back
+ * buffer; offset is the target the context draws to after it
+ * (docs\issues\2026-12-14-hd2500-dx9-render-target-textures.md). */
+#define V9X_PRESENT_TRACE_SETRT         4ul
+#define V9X_PRESENT_SETRT_PRIMARY       0x80000000ul
+#define V9X_PRESENT_SETRT_MOVED         0x40000000ul
+#define V9X_PRESENT_SETRT_REBOUND       0x20000000ul
 void v9x_present_trace(DWORD kind, DWORD context, DWORD offset);
 /* The offset of the most recently accepted flip - the buffer the panel was
  * last told to show. A draw aimed at it is a draw into the presented
