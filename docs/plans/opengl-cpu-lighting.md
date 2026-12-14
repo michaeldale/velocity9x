@@ -7,7 +7,30 @@ the capture leaves, with facing for two-sided triangles; V9XGLP's six
 Lit scenes 48 of 48 on the i5-4570 through both paths and on the GMA
 950 netbook, which read 0 of 40 before). Step 4 in part: 3D Flying
 Objects in colour on both machines; Tux Racer and the per-vertex cost
-not yet. Step 5 next. Decision 2 owed (end).
+not yet. Decision 2 owed (end).
+
+**Parked 2026-12-14 (Michael: "record lighting plan for later").** The
+code is on main (`43083767`, `650a83dc`, probe `5dd3a665`) and on by
+default on every card; a test build is with the GitHub issue 49
+reporter (GMA 950, `5dd3a665`). Left for when it is picked up:
+
+1. Step 4's rest: Tux Racer on the HD 4600 and the netbook, checking in
+   V9XGL.LOG that nothing the T&L capture drew moved to the CPU path;
+   the per-vertex cost on the netbook (`V9X_GL_PRIM_PROF_TRANSFORM`).
+2. The thin vertical streaks on 3D Flying Objects' waving flag, seen on
+   both the HD 4600 and the GMA 950: compare with another driver (a
+   software renderer or a stock driver) before calling them ours.
+3. The issue 49 reporter's result on the HP 530.
+4. Step 5: the README's "Lighting runs on the HD 4600 only" and the
+   OpenGL lighting lines changed to what was measured; the next release
+   checks' V9XGLP `LitResult` now expected `match` on every card that
+   runs OpenGL.
+5. Decision 2: two-sided lighting in the HD 4600's T&L kernel.
+6. Not measured: any other family (ATI, NVIDIA, Matrox, S3, 3dfx) with
+   the CPU lighting; COLOR_MATERIAL on the back face only (the key
+   applies colour material to both faces or neither); specular on the
+   back face when only the back material has it (the key's SPECULAR
+   flag reads the front material).
 
 ## Step 3 record (2026-12-14)
 
