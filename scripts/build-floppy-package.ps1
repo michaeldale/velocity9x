@@ -201,7 +201,7 @@ foreach ($family in $floppyFamilies) {
     # a chip added to the family updates the disk's own instructions.
     $chipTable = @()
     $hardwareIdWords = @()
-    foreach ($chip in @($family.Chips)) {
+    foreach ($chip in @(Get-V9xFamilyPciChips -Family $family)) {
         $chipTable += "   {0}{1}{2}" -f $family.Floppy.Folder.PadRight(9),
             $chip.Name.PadRight(23), $family.Floppy.HardwareIdHint
         $hardwareIdWords += "VEN_{0}&DEV_{1}" -f $chip.VendorId, $chip.DeviceId
@@ -222,9 +222,24 @@ foreach ($family in $floppyFamilies) {
         "manual-select entry in " + $family.Floppy.Folder + " can install, " +
         "and only if that really is the chip you have."
     }
-    $hardwareIdSentence = Format-V9xParagraph -Text (
-        "and read the hardware ID. It will contain " +
-        ($hardwareIdWords -join " or ") + ". " + $noMatchSentence)
+    if ($hardwareIdWords.Count -eq 0) {
+        # Only a ClassOnly chip (the vbe tier): no id to look for. The table
+        # names the class instead.
+        foreach ($chip in @($family.Chips)) {
+            $chipTable += "   {0}{1}{2}" -f $family.Floppy.Folder.PadRight(9),
+                $chip.Name.PadRight(23), $family.Floppy.HardwareIdHint
+        }
+        $chipTableText = $chipTable -join "`n"
+        $hardwareIdSentence = Format-V9xParagraph -Text (
+            "and read the hardware ID. Any ID will do: this disk's model " +
+            "matches the adapter's class (PCI\CC_0300, a VGA-compatible " +
+            "display controller), and Windows prefers any driver that names " +
+            "the card itself. " + $noMatchSentence)
+    } else {
+        $hardwareIdSentence = Format-V9xParagraph -Text (
+            "and read the hardware ID. It will contain " +
+            ($hardwareIdWords -join " or ") + ". " + $noMatchSentence)
+    }
     $familyName = $family.DisplayName
     $folderName = $family.Floppy.Folder
     # A family whose card has its own Glide ships no Glide DLLs, and the disk

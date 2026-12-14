@@ -20,19 +20,20 @@
 
     Chips = @(
         @{
-            Id = 'std-vga'
-            Name = 'QEMU/Bochs VBE std-vga'
-            VendorId = '1234'
-            DeviceId = '1111'
-            # QEMU stamps its std-vga with the Red Hat subsystem 1af4:1100 on
-            # every observed host (QEMU 4.2 Windows, UTM/QEMU on macOS). Win98
-            # Have Disk matches HardwareIDs, which carry this SUBSYS.
-            SubsystemId = '11001AF4'
+            # The generic VGA-class adapter: no PCI id of its own (ClassOnly,
+            # scripts\lib\family.ps1). This family reaches every card through
+            # its PCI\CC_0300 model below. Until 2026-12-15 this entry was
+            # QEMU's std-vga, 1234:1111 (SUBSYS 1AF4:1100), which moved to the
+            # vm family with its DISPI mode set (docs\plans\vm-family.md); the
+            # entry stays for the mode table, symbols and strings.
+            Id = 'generic'
+            Name = 'Generic VGA-class adapter'
+            VendorId = '0000'
+            DeviceId = '0000'
+            ClassOnly = $true
             # The user-visible name. The tier is chip-agnostic, so the name
             # carries no chip: it is what Display Properties, Device Manager
-            # and SYSTEM.INI show on whatever card the driver is installed on,
-            # QEMU or otherwise. Chip identity stays in the hardware id above
-            # and in Name, which is manifest-internal.
+            # and SYSTEM.INI show on whatever card the driver is installed on.
             DeviceDesc = 'Velocity9x VBE-generic display'
             Adapter = 'Generic VESA VBE linear framebuffer'
             ClockDetector = 'vbe-generic-unavailable-v1'
@@ -87,9 +88,9 @@
     )
 
     # The host-testable policy backend; see the s3 manifest for the shape.
-    # The one registry row this emits is the QEMU std-vga id: tier-0 stays an
-    # allowlist, and unlisted cards reach this package by Have Disk, not by
-    # the registry guessing.
+    # It emits no registry row: the family's one chip is ClassOnly, so the
+    # registry answers for no id here, and cards reach this package through
+    # the PCI\CC_0300 model or Have Disk, not by the registry guessing.
     Backend = @{
         Getter = 'v9x_vbe_generic_backend'
         Header = 'velocity9x/vbe_generic.h'
@@ -264,8 +265,8 @@
         Include = $true
         Folder = 'VBE'
         Order = 2
-        # One exact id, plus PCI\CC_0300 as a compatible id on the model line
-        # above. The class code is not the wildcard this comment used to refuse:
+        # No exact id since 2026-12-15 (1234:1111 is the vm family's), only
+        # PCI\CC_0300 as a compatible id on the model line above. The class code is not the wildcard this comment used to refuse:
         # a compatible id ranks below every hardware-id match, so Windows binds
         # it only where no vendor driver claims the device. See the ManualSelect
         # comment for the ranking argument and for the duplicate devnode it
@@ -275,7 +276,7 @@
         # until 2026-08-16 the driver carried a second allowlist of its own and
         # refused at stage 1 on any card the family did not name, whatever the
         # INF said. See docs\issues\2026-08-16-tier0-defects-deferred.md D3.
-        HardwareIdHint = 'PCI 1234:1111 exactly; any VGA-class adapter via PCI\CC_0300'
+        HardwareIdHint = 'any VGA-class adapter via PCI\CC_0300'
         # Installed files that ride a third disk, as ATI's, Matrox's and
         # S3's do: disk 1 went 11,655 bytes over when the shared Direct3D
         # core gained two texture stages (Michael, 2026-10-24: third VBE

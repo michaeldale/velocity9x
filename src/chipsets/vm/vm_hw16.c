@@ -93,9 +93,25 @@ const V9X_HW16_DEVICE v9x_vm_vbox_device = {
     0u, 0, 0u
 };
 
+const V9X_HW16_DEVICE v9x_vm_bochs_device = {
+    0x1234u, 0x1111u,
+    "QEMU/Bochs standard VGA",
+    "1234", "1111",
+    "vm-unavailable-v1",
+    "vm-registers",
+    "none", "not-advertised",
+    0, 0,
+    /* DISPI only, no SVGA II port: read_aperture takes BAR0, the 16 MiB
+     * prefetchable frame buffer (FD000000h on QEMU 11, Phase 0). */
+    0u,
+    0u, 0ul, 0,
+    0u, 0, 0u
+};
+
 static const V9X_HW16_DEVICE * const v9x_vm_devices[] = {
     &v9x_vm_svga2_device,
-    &v9x_vm_vbox_device
+    &v9x_vm_vbox_device,
+    &v9x_vm_bochs_device
 };
 
 /*

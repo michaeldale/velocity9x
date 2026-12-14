@@ -94,7 +94,9 @@ function New-V9xInfText {
     )
 
     $inf = $Family.Inf
-    $chips = @($Family.Chips)
+    # A ClassOnly chip claims no PCI id, so it has no model line, install
+    # section or registry section; the manual model serves those cards.
+    $chips = @(Get-V9xFamilyPciChips -Family $Family)
     $models = $inf.ModelsSection
     if (-not $models) { $models = 'Velocity9x.Models' }
 
@@ -553,7 +555,7 @@ function Assert-V9xInf {
         $revId = 'PCI\VEN_{0}&DEV_{1}&REV_{2}' -f $revEntry.VendorId, `
             $revEntry.DeviceId, $revEntry.Revision
         $declaredRev[$revId] = $true
-        $section = if (@($Family.Chips).Count -eq 1) {
+        $section = if (@(Get-V9xFamilyPciChips -Family $Family).Count -eq 1) {
             'Velocity9x.Install'
         } else {
             'V9x.Install.{0}' -f $revEntry.ChipId
@@ -648,7 +650,7 @@ function Assert-V9xInf {
                    "longer than 29 characters, which Windows 98 Have Disk ignores.")
         }
     }
-    foreach ($chip in @($Family.Chips)) {
+    foreach ($chip in @(Get-V9xFamilyPciChips -Family $Family)) {
         foreach ($mode in @($chip.Modes)) {
             $required += 'MODES\{0}\{1},{2}' -f $mode.BitsPerPixel, $mode.Width,
                 $mode.Height
@@ -774,7 +776,7 @@ function Assert-V9xInf {
                        "manual model AddRegs it and would get a mini-VDD.")
             }
         }
-        foreach ($chip in @($Family.Chips)) {
+        foreach ($chip in @(Get-V9xFamilyPciChips -Family $Family)) {
             $body = @(Get-V9xInfSectionBody -Lines $Lines `
                 -Section ('V9x.Registry.{0}' -f $chip.Id))
             if ('HKR,DEFAULT,minivdd,,v9xmini.vxd' -notin $body) {

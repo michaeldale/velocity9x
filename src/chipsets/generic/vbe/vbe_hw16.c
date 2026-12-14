@@ -76,14 +76,17 @@ extern unsigned short v9x_active_width;
  * already did it - and no engine to describe.
  */
 const V9X_HW16_DEVICE v9x_vbe_device = {
-    0x1234u, 0x1111u,
-    /* Chip-agnostic wording on purpose: this string is what V9XHW.INI shows
-     * on any card that matches the id above, and naming QEMU there stated an
-     * emulator as fact. The QEMU identity stays in the id and the manifest's
-     * internal Name. Keep in sync with Chips[0].Adapter in
-     * packaging\families\vbe\family.psd1. */
+    /* No PCI id: the manifest's chip is ClassOnly since QEMU's 1234:1111
+     * moved to the vm family (2026-12-15). 0000:0000 matches no function,
+     * so the PCI scan always misses and the family runs as it always has
+     * on an unnamed card (pci_match_optional below), publishing the
+     * card's real ids as PciVendorId/PciDeviceId. */
+    0x0000u, 0x0000u,
+    /* Chip-agnostic wording on purpose: naming an emulator here stated it
+     * as fact on whatever card the family runs on. Keep in sync with
+     * Chips[0].Adapter in packaging\families\vbe\family.psd1. */
     "Generic VESA VBE linear framebuffer",
-    "1234", "1111",
+    "0000", "0000",
     "vbe-generic-unavailable-v1",
     "vbe-lfb",
     0,
@@ -350,9 +353,10 @@ const V9X_HW16_OPS v9x_hw16 = {
     0,
     /* NULL: CreateDIBPDevice builds the screen PDEVICE. */
     0,
-    /* A PCI miss is not fatal here. This family names one id because one is
-     * what has been tested, but it touches no chip register, so an untested
-     * card reached through a Have-Disk install gets the same BIOS-only path
-     * and either works or refuses at stage 3 on its own merits. */
+    /* A PCI miss is not fatal here, and since 2026-12-15 it is every boot:
+     * the family names no id (its one entry is 0000:0000). It touches no
+     * chip register, so any card reached through PCI\CC_0300 or Have Disk
+     * gets the same BIOS-only path and either works or refuses at stage 3
+     * on its own merits. */
     1u
 };

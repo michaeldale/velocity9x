@@ -116,7 +116,7 @@ static const struct v9x_backend_registry_row v9x_backend_registry_rows[] = {
     { 0x5333u, 0x8814u, v9x_s3_virge_backend }, /* s3 / trio64 alias */
     { 0x5333u, 0x8901u, v9x_s3_virge_backend }, /* s3 / trio64 alias */
     { 0x1039u, 0x6326u, v9x_sis_6326_backend }, /* sis / sis6326 */
-    { 0x1234u, 0x1111u, v9x_vbe_generic_backend }, /* vbe / std-vga */
     { 0x15ADu, 0x0405u, v9x_vm_backend }, /* vm / svga2 */
     { 0x80EEu, 0xBEEFu, v9x_vm_backend }, /* vm / vbox */
+    { 0x1234u, 0x1111u, v9x_vm_backend }, /* vm / bochs */
 };

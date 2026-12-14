@@ -24,8 +24,6 @@
  * pci_match_optional, so the driver does not apply an allowlist of its own on
  * top of the INF's; see hw16.h and the vbe family manifest.
  */
-#define V9X_PCI_VENDOR_QEMU_BOCHS ((v9x_u16)0x1234u)
-#define V9X_PCI_DEVICE_STDVGA     ((v9x_u16)0x1111u)
 
 v9x_status v9x_vbe_generic_probe(
     struct v9x_backend_state *state,

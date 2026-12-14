@@ -69,7 +69,9 @@ v9x_status v9x_vm_probe(
     if (!(pci->vendor_id == V9X_PCI_VENDOR_VMWARE &&
           pci->device_id == V9X_PCI_DEVICE_SVGA2) &&
         !(pci->vendor_id == V9X_PCI_VENDOR_VIRTUALBOX &&
-          pci->device_id == V9X_PCI_DEVICE_VBOX_VGA)) {
+          pci->device_id == V9X_PCI_DEVICE_VBOX_VGA) &&
+        !(pci->vendor_id == V9X_PCI_VENDOR_QEMU_BOCHS &&
+          pci->device_id == V9X_PCI_DEVICE_STDVGA)) {
         return V9X_STATUS_UNSUPPORTED;
     }
 

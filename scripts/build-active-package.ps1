@@ -203,11 +203,19 @@ $familySummaryLines = @(
     $familyManifest.Description
     ("Hardware: {0}." -f $familyManifest.Floppy.HardwareIdHint)
 )
+$pciChips = @(Get-V9xFamilyPciChips -Family $familyManifest)
 $modelLines = @('6. Select the model matching the fitted card:')
-foreach ($chip in @($familyManifest.Chips)) {
+foreach ($chip in $pciChips) {
     $modelLines += ('   "{0}"' -f $chip.DeviceDesc)
 }
-if ($familyManifest.Inf.ContainsKey('ManualSelect')) {
+if ($pciChips.Count -eq 0 -and $familyManifest.Inf.ContainsKey('ManualSelect')) {
+    # A family whose only chip is ClassOnly (the vbe tier) has one model.
+    $modelLines = @(
+        ('6. Select "{0}".' -f $familyManifest.Inf.ManualSelect.Description)
+        '   It names no card: it is offered for any VGA-class display adapter,'
+        '   and the driver identifies the card itself at boot.'
+    )
+} elseif ($familyManifest.Inf.ContainsKey('ManualSelect')) {
     $modelLines += @(
         ('   On a machine with no PCI bus at all, none of those can match,')
         ('   because there is no PCI device for Windows to match them')

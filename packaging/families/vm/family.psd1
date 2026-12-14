@@ -2,19 +2,16 @@
 #
 # docs\plans\vm-family.md, Phase 1. One family for the adapters a virtual
 # machine presents: VMware's SVGA II (also QEMU's -vga vmware and
-# VirtualBox's VMSVGA) and VirtualBox's own 80EE:BEEF. The mode is set from
-# the adapter's registers, not VBE (src\chipsets\vm\vm_hw16.c), so the list
-# reaches sizes no virtual BIOS offers, such as 1366x768. Drawing is the
-# CPU's for now: Phase 2 adds the SVGA II FIFO's copies, Phase 5 its 3D.
-#
-# QEMU's -vga std (1234:1111) stays on the vbe family until that family can
-# exist without a chip of its own (scripts\lib\family.ps1 refuses a family
-# with none); the plan moves it here.
+# VirtualBox's VMSVGA), VirtualBox's own 80EE:BEEF and QEMU's -vga std
+# (1234:1111, moved here from the vbe family on 2026-12-15). The mode is set
+# from the adapter's registers, not VBE (src\chipsets\vm\vm_hw16.c), so the
+# list reaches sizes no virtual BIOS offers, such as 1366x768. Drawing is
+# the CPU's for now: Phase 2 adds the SVGA II FIFO's copies, Phase 5 its 3D.
 @{
     SchemaVersion = 1
     Id = 'vm'
     DisplayName = 'Virtual machine adapters'
-    Description = 'VMware SVGA II and VirtualBox adapters: register mode set (SVGA II or Bochs DISPI) at any listed size, CPU drawing.'
+    Description = 'VMware SVGA II, VirtualBox and QEMU standard VGA adapters: register mode set (SVGA II or Bochs DISPI) at any listed size, CPU drawing.'
 
     Chips = @(
         @{
@@ -152,6 +149,77 @@
             Objects = @('vm_hw16')
             MapSymbols = @('v9x_vm_vbox_device')
         }
+        @{
+            # QEMU -vga std, the vbe family's one named card until
+            # 2026-12-15. DISPI only (Phase 0: B0C5, 16 MiB, no I/O BAR).
+            Id = 'bochs'
+            Name = 'QEMU/Bochs standard VGA'
+            VendorId = '1234'
+            DeviceId = '1111'
+            # QEMU stamps its std-vga with the Red Hat subsystem 1af4:1100 on
+            # every observed host (QEMU 4.2 and 11.1 on Windows, UTM/QEMU on
+            # macOS). Win98 Have Disk matches HardwareIDs, which carry it.
+            SubsystemId = '11001AF4'
+            DeviceDesc = 'Velocity9x QEMU standard VGA'
+            Adapter = 'QEMU/Bochs standard VGA'
+            ClockDetector = 'vm-unavailable-v1'
+            ModeSwitching = 'vm-registers'
+            Acceleration = 'none'
+            Direct3D = 'not-advertised'
+            EngineType = 'NONE'
+            EngineCaps = @()
+            VideoMemoryBytes = 16777216
+            Modes = @(
+                @{ BitsPerPixel = 8; Width = 640; Height = 480; RefreshRate = 60; VbeMode = '0300' }
+                @{ BitsPerPixel = 8; Width = 800; Height = 600; RefreshRate = 60; VbeMode = '0301' }
+                @{ BitsPerPixel = 8; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0302' }
+                @{ BitsPerPixel = 8; Width = 1152; Height = 864; RefreshRate = 60; VbeMode = '0303' }
+                @{ BitsPerPixel = 8; Width = 1280; Height = 720; RefreshRate = 60; VbeMode = '0304' }
+                @{ BitsPerPixel = 8; Width = 1280; Height = 800; RefreshRate = 60; VbeMode = '0305' }
+                @{ BitsPerPixel = 8; Width = 1280; Height = 1024; RefreshRate = 60; VbeMode = '0306' }
+                @{ BitsPerPixel = 8; Width = 1440; Height = 900; RefreshRate = 60; VbeMode = '0307' }
+                @{ BitsPerPixel = 8; Width = 1600; Height = 900; RefreshRate = 60; VbeMode = '0308' }
+                @{ BitsPerPixel = 8; Width = 1600; Height = 1200; RefreshRate = 60; VbeMode = '0309' }
+                @{ BitsPerPixel = 8; Width = 1680; Height = 1050; RefreshRate = 60; VbeMode = '030A' }
+                @{ BitsPerPixel = 8; Width = 1920; Height = 1080; RefreshRate = 60; VbeMode = '030B' }
+                @{ BitsPerPixel = 8; Width = 1920; Height = 1200; RefreshRate = 60; VbeMode = '030C' }
+                @{ BitsPerPixel = 8; Width = 640; Height = 400; RefreshRate = 60; VbeMode = '030D' }
+                @{ BitsPerPixel = 16; Width = 640; Height = 480; RefreshRate = 60; VbeMode = '0310' }
+                @{ BitsPerPixel = 16; Width = 800; Height = 600; RefreshRate = 60; VbeMode = '0311' }
+                @{ BitsPerPixel = 16; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0312' }
+                @{ BitsPerPixel = 16; Width = 1152; Height = 864; RefreshRate = 60; VbeMode = '0313' }
+                @{ BitsPerPixel = 16; Width = 1280; Height = 720; RefreshRate = 60; VbeMode = '0314' }
+                @{ BitsPerPixel = 16; Width = 1280; Height = 800; RefreshRate = 60; VbeMode = '0315' }
+                @{ BitsPerPixel = 16; Width = 1280; Height = 1024; RefreshRate = 60; VbeMode = '0316' }
+                @{ BitsPerPixel = 16; Width = 1366; Height = 768; RefreshRate = 60; VbeMode = '0317' }
+                @{ BitsPerPixel = 16; Width = 1440; Height = 900; RefreshRate = 60; VbeMode = '0318' }
+                @{ BitsPerPixel = 16; Width = 1600; Height = 900; RefreshRate = 60; VbeMode = '0319' }
+                @{ BitsPerPixel = 16; Width = 1600; Height = 1200; RefreshRate = 60; VbeMode = '031A' }
+                @{ BitsPerPixel = 16; Width = 1680; Height = 1050; RefreshRate = 60; VbeMode = '031B' }
+                @{ BitsPerPixel = 16; Width = 1920; Height = 1080; RefreshRate = 60; VbeMode = '031C' }
+                @{ BitsPerPixel = 16; Width = 1920; Height = 1200; RefreshRate = 60; VbeMode = '031D' }
+                @{ BitsPerPixel = 32; Width = 640; Height = 480; RefreshRate = 60; VbeMode = '0320' }
+                @{ BitsPerPixel = 32; Width = 800; Height = 600; RefreshRate = 60; VbeMode = '0321' }
+                @{ BitsPerPixel = 32; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0322' }
+                @{ BitsPerPixel = 32; Width = 1152; Height = 864; RefreshRate = 60; VbeMode = '0323' }
+                @{ BitsPerPixel = 32; Width = 1280; Height = 720; RefreshRate = 60; VbeMode = '0324' }
+                @{ BitsPerPixel = 32; Width = 1280; Height = 800; RefreshRate = 60; VbeMode = '0325' }
+                @{ BitsPerPixel = 32; Width = 1280; Height = 1024; RefreshRate = 60; VbeMode = '0326' }
+                @{ BitsPerPixel = 32; Width = 1366; Height = 768; RefreshRate = 60; VbeMode = '0327' }
+                @{ BitsPerPixel = 32; Width = 1440; Height = 900; RefreshRate = 60; VbeMode = '0328' }
+                @{ BitsPerPixel = 32; Width = 1600; Height = 900; RefreshRate = 60; VbeMode = '0329' }
+                @{ BitsPerPixel = 32; Width = 1600; Height = 1200; RefreshRate = 60; VbeMode = '032A' }
+                @{ BitsPerPixel = 32; Width = 1680; Height = 1050; RefreshRate = 60; VbeMode = '032B' }
+                @{ BitsPerPixel = 32; Width = 1920; Height = 1080; RefreshRate = 60; VbeMode = '032C' }
+                @{ BitsPerPixel = 32; Width = 1920; Height = 1200; RefreshRate = 60; VbeMode = '032D' }
+            )
+            Audit = @{
+                Required = @()
+                Forbidden = @()
+            }
+            Objects = @('vm_hw16')
+            MapSymbols = @('v9x_vm_bochs_device')
+        }
     )
 
     Backend = @{
@@ -207,7 +275,8 @@
         ForbiddenInstructions = @()
         RequiredMapSymbols = @()
         DispatchSymbol = 'v9x_hw16'
-        BackendSymbols = @('v9x_vm_svga2_device', 'v9x_vm_vbox_device')
+        BackendSymbols = @('v9x_vm_svga2_device', 'v9x_vm_vbox_device',
+                           'v9x_vm_bochs_device')
     }
 
     Inf = @{
@@ -233,7 +302,7 @@
     Floppy = @{
         Include = $false
         Folder = ''
-        HardwareIdHint = 'PCI 15AD:0405 (VMware, QEMU -vga vmware, VirtualBox VMSVGA) or 80EE:BEEF (VirtualBox)'
+        HardwareIdHint = 'PCI 15AD:0405 (VMware, QEMU -vga vmware, VirtualBox VMSVGA), 80EE:BEEF (VirtualBox) or 1234:1111 (QEMU -vga std)'
     }
 
     # The guests are recorded in the plan; the mode-matrix runner joins in

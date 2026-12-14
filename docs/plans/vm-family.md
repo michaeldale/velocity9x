@@ -4,9 +4,11 @@ Date: 2026-12-14. Status: **Phase 0 measured on VMware 26 and QEMU 11
 ([record](../decisions/2026-12-14-vm-phase0-survey.md)); VirtualBox owed.
 Phase 1 first slice done: the `vm` family sets modes through SVGA II on
 VMware and DISPI on QEMU `-vga vmware`
-([record](../decisions/2026-12-14-vm-phase1-register-modes.md)). Owed in
-Phase 1: 1234:1111 out of `vbe` (needs a chipless `vbe`), 1366x768 on
-QEMU's DISPI, a DOS box round trip, Decision 2.**
+([record](../decisions/2026-12-14-vm-phase1-register-modes.md)); QEMU std
+moved here, `vbe` names no card
+([record](../decisions/2026-12-15-qemu-std-moves-to-vm.md)). Owed in
+Phase 1: 1366x768 on QEMU's DISPI, a DOS box round trip, Decision 2. Before
+1.8.0 ships: QEMU std on the release checks (its users move to `vm`).**
 Requested in [GitHub issue 40](https://github.com/michaeldale/velocity9x/issues/40).
 This plan supersedes the feature records
 [no VMware SVGA II support](../issues/2026-11-06-no-vmware-svga-ii-support.md)

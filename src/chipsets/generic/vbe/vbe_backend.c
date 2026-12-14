@@ -63,19 +63,16 @@ v9x_status v9x_vbe_generic_probe(
     state->pci.revision = 0u;
 
     /*
-     * Exact match, not "anything unrecognised". A backend that accepted every
+     * No id at all. Not "anything unrecognised": a backend that accepted every
      * PCI id would make the registry's refusal path unreachable and would bind
-     * itself to cards nobody has run it on; the driver reaches new hardware by
-     * a Have-Disk install, which is a decision a person makes.
+     * itself to cards nobody has run it on. The tier's one named id, QEMU's
+     * 1234:1111, moved to the vm family on 2026-12-15, and its chip is now
+     * ClassOnly: the driver reaches a card through the PCI\CC_0300 model or
+     * Have Disk, which are decisions Windows ranks or a person makes, and
+     * the 16-bit driver runs without a match (pci_match_optional).
      */
-    if (pci->vendor_id != V9X_PCI_VENDOR_QEMU_BOCHS ||
-        pci->device_id != V9X_PCI_DEVICE_STDVGA) {
-        return V9X_STATUS_UNSUPPORTED;
-    }
-
-    state->pci = *pci;
-    state->initialized = V9X_TRUE;
-    return V9X_STATUS_OK;
+    (void)pci;
+    return V9X_STATUS_UNSUPPORTED;
 }
 
 v9x_status v9x_vbe_generic_bind_framebuffer(

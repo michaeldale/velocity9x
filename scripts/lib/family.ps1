@@ -162,6 +162,42 @@ function Test-V9xFamilyManifest {
             }
         }
 
+        # ClassOnly: a chip that claims no PCI id. It carries the family's
+        # mode table, symbols and strings for the cards the family reaches
+        # only through its Inf.ManualSelect compatible id (the vbe tier's
+        # PCI\CC_0300), and gets no model line, registry row or release
+        # hardware id. Its ids are 0000:0000, which no PCI function has,
+        # so nothing can mistake it for a claim. Added 2026-12-15 when
+        # 1234:1111, vbe's only named card, moved to the vm family
+        # (docs\plans\vm-family.md).
+        if ($chip.ContainsKey('ClassOnly')) {
+            if ($chip.ClassOnly -isnot [bool]) {
+                throw "Family $Id chip $($chip.Id) ClassOnly must be a boolean."
+            }
+        }
+        if (Test-V9xChipClassOnly -Chip $chip) {
+            if ($chip.VendorId -ne '0000' -or $chip.DeviceId -ne '0000') {
+                throw ("Family $Id chip $($chip.Id) is ClassOnly, so its " +
+                       "VendorId and DeviceId must be 0000.")
+            }
+            foreach ($claim in @('SubsystemId', 'Aliases', 'RevisionModels')) {
+                if ($chip.ContainsKey($claim)) {
+                    throw ("Family $Id chip $($chip.Id) is ClassOnly and so " +
+                           "may not declare $claim.")
+                }
+            }
+            if (-not ($Family.Inf -is [hashtable] -and
+                      $Family.Inf.ContainsKey('ManualSelect') -and
+                      $Family.Inf.ManualSelect.ContainsKey('CompatibleId'))) {
+                throw ("Family $Id chip $($chip.Id) is ClassOnly, but the " +
+                       "family has no Inf.ManualSelect CompatibleId, so " +
+                       "nothing could bind it.")
+            }
+        } elseif ($chip.VendorId -eq '0000') {
+            throw ("Family $Id chip $($chip.Id) names vendor 0000; only a " +
+                   "ClassOnly chip may.")
+        }
+
         # Aliases: further PCI device ids the chip's own code drives unchanged.
         #
         # An alias is a binding, not a claim. It shares the chip's registers,
@@ -761,11 +797,23 @@ function Get-V9xFamilies {
 # One definition, because four consumers derive from it and a chip-only view is
 # the wrong answer in all of them - an alias the INF binds but the backend
 # registry does not know would install and then fail to enable.
+function Test-V9xChipClassOnly {
+    param([Parameter(Mandatory = $true)]$Chip)
+    ($Chip -is [hashtable] -and $Chip.ContainsKey('ClassOnly') -and
+     $Chip.ClassOnly -eq $true)
+}
+
+# The chips that claim a PCI id: every chip but a ClassOnly one.
+function Get-V9xFamilyPciChips {
+    param([Parameter(Mandatory = $true)]$Family)
+    @(@($Family.Chips) | Where-Object { -not (Test-V9xChipClassOnly -Chip $_) })
+}
+
 function Get-V9xFamilyPciEntries {
     param([Parameter(Mandatory = $true)]$Family)
 
     $entries = [System.Collections.Generic.List[object]]::new()
-    foreach ($chip in @($Family.Chips)) {
+    foreach ($chip in @(Get-V9xFamilyPciChips -Family $Family)) {
         $entries.Add([pscustomobject]@{
             ChipId = $chip.Id
             VendorId = $chip.VendorId

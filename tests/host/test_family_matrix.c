@@ -61,14 +61,26 @@ static const struct v9x_backend_ops *ops_for(const struct v9x_family_matrix_chip
  */
 typedef char v9x_family_matrix_is_not_empty[V9X_FAMILY_MATRIX_COUNT > 0u ? 1 : -1];
 
+/* A ClassOnly chip (scripts\lib\family.ps1): it claims no PCI id, and the
+ * generator writes it as 0000:0000. */
+static int class_only(const struct v9x_family_matrix_chip *chip)
+{
+    return chip->vendor_id == 0u && chip->device_id == 0u;
+}
+
 /* Every declared chip resolves to a backend. A manifest may not name hardware
- * the driver has no code for. */
+ * the driver has no code for. A ClassOnly chip names none, and must resolve
+ * to nothing: the registry may not answer for 0000:0000. */
 static void test_every_declared_chip_resolves(void)
 {
     unsigned int index;
 
     for (index = 0u; index < V9X_FAMILY_MATRIX_COUNT; ++index) {
         const struct v9x_family_matrix_chip *chip = &v9x_family_matrix[index];
+        if (class_only(chip)) {
+            MCHECK_CHIP(chip, ops_for(chip) == 0);
+            continue;
+        }
         MCHECK_CHIP(chip, ops_for(chip) != 0);
     }
 }
@@ -91,6 +103,10 @@ static void test_family_backends_are_distinct(void)
             const struct v9x_family_matrix_chip *b = &v9x_family_matrix[inner];
             int same_family = strcmp(a->family_id, b->family_id) == 0;
 
+            /* No backend to compare: see test_every_declared_chip_resolves. */
+            if (class_only(a) || class_only(b)) {
+                continue;
+            }
             if (same_family) {
                 MCHECK_CHIP(a, ops_for(a) == ops_for(b));
             } else {

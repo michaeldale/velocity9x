@@ -87,6 +87,20 @@ A PCI ID may be claimed by exactly one family. Two families claiming one device
 would give Windows two matching INF models, and which driver installs becomes a
 coin toss. `Get-V9xFamilies` enforces this, over chips and aliases alike.
 
+### `ClassOnly`
+
+`ClassOnly = $true` marks a chip that claims no PCI id: `VendorId` and
+`DeviceId` are `0000`, and it may not declare `SubsystemId`, `Aliases` or
+`RevisionModels`. The family must declare `Inf.ManualSelect` with a
+`CompatibleId`, because that model is the only route onto such a card.
+The chip still carries the family's modes, objects, map symbols and strings.
+It gets no INF model line, install section or per-chip registry section, no
+backend registry row and no release hardware id
+(`Get-V9xFamilyPciChips` / `Get-V9xFamilyPciEntries` leave it out). In the
+host family matrix it must resolve to no backend, and the mode-layout check
+skips it. The vbe tier's chip has been ClassOnly since 2026-12-15, when
+QEMU's 1234:1111 moved to the vm family (docs\plans\vm-family.md).
+
 ## Aliases
 
 A chip may declare `Aliases`: further PCI device ids that the chip's own code
