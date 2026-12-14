@@ -1,6 +1,7 @@
 # A `vm` family: VMware, VirtualBox and QEMU virtual adapters, 2D to SVGA3D
 
-Date: 2026-12-14. Status: **proposed, nothing coded, nothing measured.**
+Date: 2026-12-14. Status: **Phase 0 measured on VMware 26 and QEMU 11
+([record](../decisions/2026-12-14-vm-phase0-survey.md)); VirtualBox owed.**
 Requested in [GitHub issue 40](https://github.com/michaeldale/velocity9x/issues/40).
 This plan supersedes the feature records
 [no VMware SVGA II support](../issues/2026-11-06-no-vmware-svga-ii-support.md)
@@ -28,7 +29,7 @@ It turns the [SVGA3D review](vm-svga3d-softgpu-review.md) into phases.
 | VirtualBox VMSVGA | SVGA II | `15AD:0405` | SVGA II, VirtualBox's implementation |
 | VirtualBox VBoxSVGA | VBoxSVGA | `80EE:BEEF` | SVGA II registers under VirtualBox's id (recalled; Phase 0 confirms) |
 | VirtualBox VBoxVGA | VBoxVGA | `80EE:BEEF` | Bochs DISPI (recalled; Phase 0 confirms) |
-| QEMU `-vga vmware` | SVGA II | `15AD:0405` | SVGA II, partial (no 3D, recalled) |
+| QEMU `-vga vmware` | SVGA II | `15AD:0405` | SVGA II, partial (no 3D, no GB objects; measured), plus Bochs DISPI |
 | QEMU `-vga std` | Bochs | `1234:1111` | Bochs DISPI: ports `01CEh`/`01CFh` |
 
 VBoxSVGA and VBoxVGA share a PCI id. The family must tell them apart by
@@ -49,17 +50,17 @@ must find out.
 - **VMware Workstation 26.0.1.**
   - The guest is `build\vmware-win98\win98.vmx` (Win98 SE, 512 MB, IDE,
     vlance NIC).
-  - Agent 0.9.1 answers through `start-agent-forward.ps1` on
-    127.0.0.1:9869. The guest's DHCP address may have changed since
-    18 Nov.
-  - The scripts update the agent to 0.18.0 on first contact.
-  - First boot on 17 Nov stopped at Workstation's side-channel-mitigations
-    dialog. Expect it again when Workstation runs with its UI.
+  - Agent 0.18.0 answers through `start-agent-forward.ps1` on
+    127.0.0.1:9890 (moved from 9869 on 14 Dec). Start the guest with
+    `vmrun -T ws start ... nogui`, which skips Workstation's UI dialogs.
+  - The guest runs VMware Tools' own `VMX_SVGA` display driver. Phase 1
+    replaces it.
 - **QEMU 11.1** (`C:\Program Files\qemu`).
   - There is an old Win98 qcow2 in `C:\QemuVMs`
     ([handoff](../handoffs/2026-08-25-qemu-win98-fresh-install-current-state.md)).
   - Its agent is 0.6.1 and needs updating.
-  - Run it as `-vga vmware` and as `-vga std`.
+  - Run it as `-vga vmware` and as `-vga std`, with `-machine pc,acpi=off`
+    (QEMU 11 dropped `pc-i440fx-4.2`), agent on 127.0.0.1:9891.
 - **VirtualBox 7, once Michael installs it.** One guest, switched between
   VMSVGA, VBoxSVGA and VBoxVGA.
 

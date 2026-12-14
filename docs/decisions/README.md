@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-14 What the virtual adapters expose (vm family Phase 0): SVGA II reaches SVGA_ID_2 on VMware 26 and QEMU 11; VMware has GB objects and 3D with both SM 3.0 caps and DX contexts to SM 5, QEMU's SVGA II only copies and cursors; DISPI decoded on QEMU only, and its Y offset moves the scanout; VirtualBox not yet measured](2026-12-14-vm-phase0-survey.md)
 - [2026-12-14 Haswell clocks and panel controls (PRs 51/52, reworked), first runs: core and DDR3-1600 clocks on the i5-4570 and M4800; panel tab reads back on the M4800, absent on the desktop; one Glide flip failure on the install boot not reproduced](2026-12-14-haswell-memory-clock.md)
 - [2026-12-13 3D startup logo: plays in Direct3D (flip grabs) and OpenGL (113 frames) on the HD 4600 and in Glide 2 (103 frames) on the GMA 950; D3D and GL games carry on after it](2026-12-13-startup-logo-first-runs.md)
 - [2026-12-13 Carrizo R7E: with the owner's own SMU tool closed, the driver's level-4 pin holds and two DB3D runs pass with no reset (fill median 9.2 % faster); merged](2026-12-13-carrizo-sclk-driver-final.md)
