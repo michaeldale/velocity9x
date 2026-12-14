@@ -11,9 +11,9 @@
  *     -vga vmware): resolution, depth and a virtual width that fixes the
  *     pitch, then ENABLE with the linear frame buffer.
  *   - SVGA II otherwise (VMware): width, height and depth, with the pitch
- *     locked to the row's where SVGA_CAP_PITCHLOCK allows, then ENABLE.
- *     No FIFO yet; with none configured the host traces writes to the
- *     frame buffer itself.
+ *     locked to the row's where SVGA_CAP_PITCHLOCK allows, then ENABLE,
+ *     then the command FIFO (Phase 2), with the host's tracing of frame
+ *     buffer writes kept on where it offers it.
  *
  * The choice is v9x_vm_choose_interface (vm_policy.c, host-tested). The
  * device is probed once, at the first mode set: the I/O BAR, the SVGA II
@@ -36,6 +36,22 @@ extern void __far __pascal V9xVmSvgaWrite(unsigned short port,
                                           unsigned long value);
 extern unsigned short __far __pascal V9xPciReadBar(
     unsigned long __far *base, unsigned short bar_index);
+extern unsigned long __far __pascal V9xVmFifoMap(unsigned long physical,
+                                                 unsigned long bytes);
+/* runtime.asm, every family: the engine selector, here over the FIFO,
+ * and 32-bit accesses through it (one bus cycle each). The host test
+ * (test_hw16_modes.c) shares plain stubs for the two accesses with
+ * ati_gamma16.c, which declares them the same way. */
+#if defined(__WATCOMC__) && defined(_M_I86)
+#define V9X_VM_RUNTIME __far __pascal
+#else
+#define V9X_VM_RUNTIME
+#endif
+extern unsigned short __far __pascal V9xEngineSelector(
+    unsigned long linear_base, unsigned short limit);
+extern unsigned long V9X_VM_RUNTIME V9xEngineRead(unsigned short offset);
+extern void V9X_VM_RUNTIME V9xEngineWrite(unsigned short offset,
+                                          unsigned long value);
 
 /* enable16.c: the size read_video_memory reported, published below. */
 extern unsigned long v9x_vbe_vram_reported;
@@ -61,6 +77,28 @@ static unsigned short v9x_vm_interface = V9X_VM_IFACE_NONE;
 static unsigned short v9x_vm_set_width;
 static unsigned short v9x_vm_set_pitch;
 static unsigned short v9x_vm_set_result;
+
+/* The SVGA II FIFO (v9x_vm_fifo_start). What the adapter reported, the
+ * layout chosen, and how far the bring-up got. */
+#define V9X_VM_FIFO_OFF       0u  /* not SVGA II, or not tried */
+#define V9X_VM_FIFO_LAYOUT    1u  /* refused by v9x_vm_fifo_layout */
+#define V9X_VM_FIFO_MAP       2u  /* DPMI 0800h refused */
+#define V9X_VM_FIFO_SELECTOR  3u  /* no selector over the mapping */
+#define V9X_VM_FIFO_SYNC      4u  /* the host did not drain the FIFO */
+#define V9X_VM_FIFO_READY     5u
+static unsigned short v9x_vm_fifo_state;
+static unsigned long v9x_vm_fifo_physical;
+static unsigned long v9x_vm_fifo_bytes;
+static unsigned long v9x_vm_fifo_regs;
+static unsigned long v9x_vm_fifo_min;
+static unsigned long v9x_vm_fifo_max;
+static unsigned long v9x_vm_fifo_caps;
+/* Where the next doubleword goes. The guest owns NEXT_CMD, so it is kept
+ * here rather than trusted back from shared memory. */
+static unsigned long v9x_vm_fifo_next;
+/* SVGA_REG_TRACES as read back after the bring-up, or FFFFFFFFh where
+ * the adapter has no SVGA_CAP_TRACES. */
+static unsigned long v9x_vm_fifo_traces = 0xfffffffful;
 
 const V9X_HW16_DEVICE v9x_vm_svga2_device = {
     0x15adu, 0x0405u,
@@ -296,6 +334,142 @@ static unsigned short v9x_vm_set_svga(unsigned short width,
                             v9x_vm_set_pitch == pitch);
 }
 
+/*
+ * Wait for the host to process everything in the FIFO: SYNC asks it to,
+ * BUSY reads non-zero until it has (svga_reg.h, "FIFO Synchronization
+ * Registers"). Bounded, so a host that never drains cannot hang the
+ * driver; each read is a trap to the host, so the bound is generous.
+ */
+#define V9X_VM_SYNC_POLLS 200000ul
+
+static unsigned short v9x_vm_fifo_sync(void)
+{
+    unsigned long polls = V9X_VM_SYNC_POLLS;
+
+    v9x_vm_svga_write(V9X_SVGA_REG_SYNC, 1ul);
+    while (v9x_vm_svga_read(V9X_SVGA_REG_BUSY) != 0ul) {
+        if (--polls == 0ul) {
+            return 0u;
+        }
+    }
+    return 1u;
+}
+
+/*
+ * One doubleword into the FIFO at NEXT_CMD, then NEXT_CMD past it. The
+ * legacy protocol lets a command go in a word at a time and across the
+ * wrap: the host reads only up to NEXT_CMD. When one more word would
+ * reach STOP, which the host would read as empty, the host is made to
+ * drain first.
+ */
+static unsigned short v9x_vm_fifo_put(unsigned long value)
+{
+    unsigned long stop =
+        V9xEngineRead((unsigned short)(V9X_SVGA_FIFO_STOP * 4u));
+
+    if (v9x_vm_fifo_full(v9x_vm_fifo_next, stop, v9x_vm_fifo_min,
+                         v9x_vm_fifo_max) != 0u &&
+        v9x_vm_fifo_sync() == 0u) {
+        return 0u;
+    }
+    V9xEngineWrite((unsigned short)v9x_vm_fifo_next, value);
+    v9x_vm_fifo_next = v9x_vm_fifo_advance(v9x_vm_fifo_next,
+                                           v9x_vm_fifo_min,
+                                           v9x_vm_fifo_max);
+    V9xEngineWrite((unsigned short)(V9X_SVGA_FIFO_NEXT_CMD * 4u),
+                   v9x_vm_fifo_next);
+    return 1u;
+}
+
+/*
+ * Bring the FIFO up after an SVGA II mode set (svga_reg.h, "FIFO"): map
+ * it, write MIN, MAX, NEXT_CMD and STOP, then CONFIG_DONE. With the FIFO
+ * on, the host stops tracing frame buffer writes unless SVGA_REG_TRACES
+ * says otherwise, and GDI draws on the CPU, so TRACES is set where the
+ * adapter offers it (Decision 2 in docs\plans\vm-family.md). Then one
+ * full-screen SVGA_CMD_UPDATE and a sync, which shows the host reads the
+ * FIFO: STOP has caught up with NEXT_CMD.
+ *
+ * A later mode set (a resolution change, a DOS box's return) finds the
+ * FIFO configured and only drains it; the layout does not depend on the
+ * mode. If the host has cleared CONFIG_DONE meanwhile, it is set up
+ * again.
+ */
+static void v9x_vm_fifo_start(unsigned short width, unsigned short height)
+{
+    unsigned long linear;
+
+    if (v9x_vm_fifo_state == V9X_VM_FIFO_READY &&
+        v9x_vm_svga_read(V9X_SVGA_REG_CONFIG_DONE) != 0ul) {
+        if (v9x_vm_fifo_sync() == 0u) {
+            v9x_vm_fifo_state = V9X_VM_FIFO_SYNC;
+        }
+        return;
+    }
+
+    v9x_vm_fifo_physical = v9x_vm_svga_read(V9X_SVGA_REG_MEM_START);
+    v9x_vm_fifo_bytes = v9x_vm_svga_read(V9X_SVGA_REG_MEM_SIZE);
+    v9x_vm_fifo_regs = 0ul;
+    if ((v9x_vm_svga_caps & V9X_SVGA_CAP_EXTENDED_FIFO) != 0ul) {
+        v9x_vm_fifo_regs = v9x_vm_svga_read(V9X_SVGA_REG_MEM_REGS);
+    }
+    if (v9x_vm_fifo_layout(v9x_vm_svga_caps, v9x_vm_fifo_regs,
+                           v9x_vm_fifo_bytes, &v9x_vm_fifo_min,
+                           &v9x_vm_fifo_max) == 0u) {
+        v9x_vm_fifo_state = V9X_VM_FIFO_LAYOUT;
+        return;
+    }
+    linear = V9xVmFifoMap(v9x_vm_fifo_physical, v9x_vm_fifo_max);
+    if (linear == 0ul) {
+        v9x_vm_fifo_state = V9X_VM_FIFO_MAP;
+        return;
+    }
+    if (V9xEngineSelector(linear,
+                          (unsigned short)(v9x_vm_fifo_max - 1ul)) == 0u) {
+        v9x_vm_fifo_state = V9X_VM_FIFO_SELECTOR;
+        return;
+    }
+
+    v9x_vm_svga_write(V9X_SVGA_REG_CONFIG_DONE, 0ul);
+    V9xEngineWrite((unsigned short)(V9X_SVGA_FIFO_MIN * 4u),
+                   v9x_vm_fifo_min);
+    V9xEngineWrite((unsigned short)(V9X_SVGA_FIFO_MAX * 4u),
+                   v9x_vm_fifo_max);
+    V9xEngineWrite((unsigned short)(V9X_SVGA_FIFO_NEXT_CMD * 4u),
+                   v9x_vm_fifo_min);
+    V9xEngineWrite((unsigned short)(V9X_SVGA_FIFO_STOP * 4u),
+                   v9x_vm_fifo_min);
+    v9x_vm_fifo_next = v9x_vm_fifo_min;
+    v9x_vm_svga_write(V9X_SVGA_REG_CONFIG_DONE, 1ul);
+
+    if ((v9x_vm_svga_caps & V9X_SVGA_CAP_TRACES) != 0ul) {
+        v9x_vm_svga_write(V9X_SVGA_REG_TRACES, 1ul);
+        v9x_vm_fifo_traces = v9x_vm_svga_read(V9X_SVGA_REG_TRACES);
+    }
+    /* The FIFO capability word is the host's, written once the FIFO is
+     * configured; it exists only past the four basic registers. */
+    v9x_vm_fifo_caps = 0ul;
+    if (v9x_vm_fifo_regs > V9X_SVGA_FIFO_CAPABILITIES) {
+        v9x_vm_fifo_caps = V9xEngineRead(
+            (unsigned short)(V9X_SVGA_FIFO_CAPABILITIES * 4u));
+    }
+
+    if (v9x_vm_fifo_put(V9X_SVGA_CMD_UPDATE) == 0u ||
+        v9x_vm_fifo_put(0ul) == 0u || v9x_vm_fifo_put(0ul) == 0u ||
+        v9x_vm_fifo_put((unsigned long)width) == 0u ||
+        v9x_vm_fifo_put((unsigned long)height) == 0u ||
+        v9x_vm_fifo_sync() == 0u ||
+        V9xEngineRead((unsigned short)(V9X_SVGA_FIFO_STOP * 4u)) !=
+            v9x_vm_fifo_next) {
+        /* Hand the screen back to the host's own tracing, which is what
+         * a FIFO that is not configured gets. */
+        v9x_vm_svga_write(V9X_SVGA_REG_CONFIG_DONE, 0ul);
+        v9x_vm_fifo_state = V9X_VM_FIFO_SYNC;
+        return;
+    }
+    v9x_vm_fifo_state = V9X_VM_FIFO_READY;
+}
+
 static unsigned short V9X_LEAF_FAR v9x_vm_set_mode(
     const V9X_HW16_DEVICE *device, unsigned short width,
     unsigned short height, unsigned short bpp, unsigned short pitch)
@@ -307,6 +481,11 @@ static unsigned short V9X_LEAF_FAR v9x_vm_set_mode(
         v9x_vm_set_result = v9x_vm_set_dispi(width, height, bpp, pitch);
     } else if (v9x_vm_interface == V9X_VM_IFACE_SVGA) {
         v9x_vm_set_result = v9x_vm_set_svga(width, height, bpp, pitch);
+        /* The mode stands without the FIFO; a FIFO that does not come up
+         * is recorded, not fatal. */
+        if (v9x_vm_set_result != 0u) {
+            v9x_vm_fifo_start(width, height);
+        }
     } else {
         v9x_vm_set_result = 0u;
     }
@@ -430,6 +609,10 @@ static void v9x_vm_publish_diagnostics(const V9X_HW16_DEVICE *device,
                                        v9x_hw16_write_fn write)
 {
     static const char *const interfaces[] = { "none", "dispi", "svga2" };
+    static const char *const fifo_states[] = {
+        "off", "layout-refused", "map-refused", "no-selector",
+        "sync-failed", "ready"
+    };
     char number[11];
 
     write("SchemaVersion", "1");
@@ -459,6 +642,23 @@ static void v9x_vm_publish_diagnostics(const V9X_HW16_DEVICE *device,
     write("VmSetResult", v9x_vm_set_result != 0u ? "ok" : "refused");
     v9x_vm_format_u32(number, v9x_vbe_vram_reported);
     write("VmVramBytes", number);
+
+    write("VmFifo", fifo_states[v9x_vm_fifo_state <= V9X_VM_FIFO_READY ?
+                                v9x_vm_fifo_state : 0u]);
+    v9x_vm_format_hex32(number, v9x_vm_fifo_physical);
+    write("VmFifoPhysical", number);
+    v9x_vm_format_u32(number, v9x_vm_fifo_bytes);
+    write("VmFifoBytes", number);
+    v9x_vm_format_u32(number, v9x_vm_fifo_regs);
+    write("VmFifoRegs", number);
+    v9x_vm_format_hex32(number, v9x_vm_fifo_min);
+    write("VmFifoMin", number);
+    v9x_vm_format_hex32(number, v9x_vm_fifo_max);
+    write("VmFifoMax", number);
+    v9x_vm_format_hex32(number, v9x_vm_fifo_caps);
+    write("VmFifoCaps", number);
+    v9x_vm_format_hex32(number, v9x_vm_fifo_traces);
+    write("VmTraces", number);
 }
 
 const V9X_HW16_OPS v9x_hw16 = {

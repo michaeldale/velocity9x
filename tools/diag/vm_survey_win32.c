@@ -29,6 +29,12 @@
  *   - With /pan only: DISPI Y_OFFSET moved down a quarter screen for eight
  *     seconds and restored, so a host-side screenshot can show whether the
  *     scanout follows it.
+ *   - With /traces only, under a driver that has the SVGA II FIFO up
+ *     (CONFIG_DONE set): SVGA_REG_TRACES cleared for eight seconds while a
+ *     red square is drawn at 100,100, then restored for eight seconds while
+ *     a green one is drawn, then the screen repainted. Host-side
+ *     screenshots in each window show whether the host still sees CPU
+ *     writes without traces (Decision 2 in docs\plans\vm-family.md).
  *
  * The DISPI ports are touched only when a virtual adapter id was found:
  * on real hardware 01CEh/01CFh are ATI extended registers.
@@ -74,6 +80,8 @@
 #define V9X_SVGA_REG_ID        0ul
 #define V9X_SVGA_REG_CAPS      17ul
 #define V9X_SVGA_REG_DEV_CAP   52ul
+#define V9X_SVGA_REG_CONFIG_DONE 20ul
+#define V9X_SVGA_REG_TRACES    45ul
 #define V9X_SVGA_REG_CAP2      59ul
 #define V9X_SVGA_REG_TOP       60ul
 #define V9X_SVGA_CAP_GBOBJECTS 0x08000000ul
@@ -439,6 +447,60 @@ static void v9x_survey_dispi(int pan)
     v9x_key("PanRestored", restored, 4);
 }
 
+/* /traces: one square, redrawn every half second for a phase. */
+#define V9X_TRACES_PHASE_MS 8000ul
+#define V9X_TRACES_STEP_MS  500ul
+
+static void v9x_traces_draw(COLORREF colour)
+{
+    RECT square;
+    HDC screen;
+    HBRUSH brush;
+    DWORD waited;
+
+    square.left = 100;
+    square.top = 100;
+    square.right = 300;
+    square.bottom = 300;
+    for (waited = 0ul; waited < V9X_TRACES_PHASE_MS;
+         waited += V9X_TRACES_STEP_MS) {
+        screen = GetDC(0);
+        brush = CreateSolidBrush(colour);
+        if (screen != 0 && brush != 0) {
+            FillRect(screen, &square, brush);
+        }
+        if (brush != 0) {
+            DeleteObject(brush);
+        }
+        if (screen != 0) {
+            ReleaseDC(0, screen);
+        }
+        Sleep(V9X_TRACES_STEP_MS);
+    }
+}
+
+static void v9x_survey_traces(WORD base)
+{
+    DWORD saved;
+
+    v9x_put("\r\n[Traces]\r\n");
+    v9x_key("ConfigDone", v9x_svga_read(base, V9X_SVGA_REG_CONFIG_DONE), 8);
+    saved = v9x_svga_read(base, V9X_SVGA_REG_TRACES);
+    v9x_key("Before", saved, 8);
+    if (v9x_svga_read(base, V9X_SVGA_REG_CONFIG_DONE) == 0ul) {
+        v9x_put("Traces=no-fifo\r\n");
+        return;
+    }
+
+    v9x_svga_write(base, V9X_SVGA_REG_TRACES, 0ul);
+    v9x_key("Off", v9x_svga_read(base, V9X_SVGA_REG_TRACES), 8);
+    v9x_traces_draw(RGB(255, 0, 0));
+    v9x_svga_write(base, V9X_SVGA_REG_TRACES, saved);
+    v9x_key("Restored", v9x_svga_read(base, V9X_SVGA_REG_TRACES), 8);
+    v9x_traces_draw(RGB(0, 255, 0));
+    InvalidateRect(0, 0, TRUE);
+}
+
 static int v9x_is_virtual(DWORD id)
 {
     return id == V9X_ID_VMWARE_SVGA2 || id == V9X_ID_VBOX_VGA ||
@@ -521,13 +583,16 @@ void __stdcall V9xVmSurveyEntry(void)
     DWORD virtual_found;
     WORD io_base;
     int pan;
+    int traces;
 
     CreateDirectoryA(V9X_DIAG_DIR, 0);
     pan = v9x_has_switch(GetCommandLineA(), "pan");
+    traces = v9x_has_switch(GetCommandLineA(), "traces");
 
     v9x_put("; Velocity9x virtual display adapter survey (V9XVMS)\r\n");
     v9x_put("\r\n[Report]\r\nTool=V9XVMS\r\nBuild=" V9X_BUILD_ID "\r\n");
     v9x_key("Pan", (DWORD)pan, 1);
+    v9x_key("TracesProbe", (DWORD)traces, 1);
 
     displays = 0ul;
     virtual_found = 0ul;
@@ -558,6 +623,9 @@ void __stdcall V9xVmSurveyEntry(void)
                 ++virtual_found;
                 if (io_base != 0u && id != V9X_ID_BOCHS_VGA) {
                     v9x_survey_svga(io_base);
+                    if (traces) {
+                        v9x_survey_traces(io_base);
+                    }
                 }
             }
         }

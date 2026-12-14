@@ -45,3 +45,56 @@ v9x_u32 v9x_vm_dispi_vram_bytes(v9x_u16 dispi_id, v9x_u16 count_64k)
     }
     return (v9x_u32)count_64k * V9X_VM_64K;
 }
+
+/* The four basic FIFO registers every FIFO has (svga_reg.h block 1). */
+#define V9X_VM_FIFO_BASIC_REGS 4ul
+
+v9x_u16 v9x_vm_fifo_layout(v9x_u32 caps, v9x_u32 mem_regs,
+                           v9x_u32 mem_bytes, v9x_u32 *min, v9x_u32 *max)
+{
+    v9x_u32 low = V9X_VM_FIFO_BASIC_REGS;
+    v9x_u32 high;
+
+    /* Without the extended FIFO, MEM_REGS is not defined (svga_reg.h: the
+     * registers past the basic four "exist if the SVGA caps register
+     * includes SVGA_CAP_EXTENDED_FIFO"). VMware 26 reports 291. A count
+     * that leaves no room in the mapping is refused before it is
+     * multiplied, so it cannot wrap. */
+    if ((caps & V9X_SVGA_CAP_EXTENDED_FIFO) != 0ul) {
+        if (mem_regs > V9X_VM_FIFO_MAP_BYTES / 4ul) {
+            return 0u;
+        }
+        if (mem_regs > low) {
+            low = mem_regs;
+        }
+    }
+    low *= 4ul;
+    low = (low + V9X_VM_FIFO_PAGE_BYTES - 1ul) &
+          ~(V9X_VM_FIFO_PAGE_BYTES - 1ul);
+
+    high = mem_bytes < V9X_VM_FIFO_MAP_BYTES ? mem_bytes
+                                             : V9X_VM_FIFO_MAP_BYTES;
+    /* MAX is where the data ends, so it is a whole doublewords too. */
+    high &= ~3ul;
+    if (high < low || high - low < V9X_VM_FIFO_MIN_DATA_BYTES) {
+        return 0u;
+    }
+    *min = low;
+    *max = high;
+    return 1u;
+}
+
+v9x_u32 v9x_vm_fifo_advance(v9x_u32 offset, v9x_u32 min, v9x_u32 max)
+{
+    offset += 4ul;
+    return offset >= max ? min : offset;
+}
+
+v9x_u16 v9x_vm_fifo_full(v9x_u32 next_cmd, v9x_u32 stop, v9x_u32 min,
+                         v9x_u32 max)
+{
+    /* NEXT_CMD == STOP means empty to the host, so the guest may never
+     * advance onto STOP: the FIFO holds one doubleword less than its
+     * size. */
+    return (v9x_u16)(v9x_vm_fifo_advance(next_cmd, min, max) == stop);
+}

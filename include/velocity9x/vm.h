@@ -42,9 +42,41 @@
 #define V9X_SVGA_REG_FB_OFFSET     14ul
 #define V9X_SVGA_REG_VRAM_SIZE     15ul
 #define V9X_SVGA_REG_CAPABILITIES  17ul
+#define V9X_SVGA_REG_MEM_START     18ul
+#define V9X_SVGA_REG_MEM_SIZE      19ul
+#define V9X_SVGA_REG_CONFIG_DONE   20ul
+#define V9X_SVGA_REG_SYNC          21ul
+#define V9X_SVGA_REG_BUSY          22ul
+#define V9X_SVGA_REG_MEM_REGS      30ul
 #define V9X_SVGA_REG_PITCHLOCK     32ul
+#define V9X_SVGA_REG_TRACES        45ul
 #define V9X_SVGA_ENABLE_ON         1ul
+#define V9X_SVGA_CAP_RECT_COPY     0x00000002ul
+#define V9X_SVGA_CAP_EXTENDED_FIFO 0x00008000ul
 #define V9X_SVGA_CAP_PITCHLOCK     0x00020000ul
+#define V9X_SVGA_CAP_TRACES        0x00200000ul
+
+/* The SVGA II command FIFO: register indices (32-bit words from the
+ * FIFO's start) and the commands this family sends. */
+#define V9X_SVGA_FIFO_MIN          0u
+#define V9X_SVGA_FIFO_MAX          1u
+#define V9X_SVGA_FIFO_NEXT_CMD     2u
+#define V9X_SVGA_FIFO_STOP         3u
+#define V9X_SVGA_FIFO_CAPABILITIES 4u
+#define V9X_SVGA_CMD_UPDATE        1ul
+#define V9X_SVGA_CMD_RECT_COPY     3ul
+
+/* The most of the FIFO this family uses: one 16-bit selector's worth, so
+ * the 16-bit driver addresses it with a WORD offset. VMware 26 offers
+ * 256 KiB and QEMU 64 KiB (Phase 0); the guest picks MAX, so less is
+ * allowed. */
+#define V9X_VM_FIFO_MAP_BYTES      0x00010000ul
+/* svga_reg.h: "The distance from MIN to MAX must be at least 10K". */
+#define V9X_VM_FIFO_MIN_DATA_BYTES 10240ul
+/* MIN is rounded up to a page, as Linux's vmwgfx does (recalled, not
+ * checked against a copy here): the register block then never shares a
+ * page with command data. */
+#define V9X_VM_FIFO_PAGE_BYTES     4096ul
 
 /* Bochs DISPI. */
 #define V9X_DISPI_INDEX_PORT       0x01ceu
@@ -100,6 +132,29 @@ v9x_u16 v9x_vm_dispi_scan_width(v9x_u16 width);
  * register (below B0C5) or the count is zero. */
 v9x_u32 v9x_vm_dispi_vram_bytes(v9x_u16 dispi_id,
                                 v9x_u16 count_64k);
+
+/*
+ * The FIFO's MIN and MAX, as byte offsets from its start, for an adapter
+ * with capabilities `caps`, `mem_regs` FIFO registers (SVGA_REG_MEM_REGS)
+ * and a FIFO of `mem_bytes` (SVGA_REG_MEM_SIZE). MIN leaves room for the
+ * registers (four without SVGA_CAP_EXTENDED_FIFO), rounded up to a page;
+ * MAX is the FIFO's end or V9X_VM_FIFO_MAP_BYTES, whichever is less.
+ * Returns 1 and sets both, or 0 when the data area would be under the
+ * 10K svga_reg.h requires.
+ */
+v9x_u16 v9x_vm_fifo_layout(v9x_u32 caps, v9x_u32 mem_regs,
+                           v9x_u32 mem_bytes, v9x_u32 *min,
+                           v9x_u32 *max);
+
+/* The FIFO offset after `offset`: the next doubleword, or MIN where that
+ * would reach MAX. */
+v9x_u32 v9x_vm_fifo_advance(v9x_u32 offset, v9x_u32 min, v9x_u32 max);
+
+/* 1 when one more doubleword at NEXT_CMD would make it equal STOP, which
+ * the host reads as an empty FIFO: the guest must wait for the host
+ * first. */
+v9x_u16 v9x_vm_fifo_full(v9x_u32 next_cmd, v9x_u32 stop, v9x_u32 min,
+                         v9x_u32 max);
 
 v9x_status v9x_vm_probe(
     struct v9x_backend_state *state,

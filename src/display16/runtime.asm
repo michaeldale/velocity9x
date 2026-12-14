@@ -167,6 +167,12 @@ V9xEgAudioSel dw 0
 ; cezanne_audio16.c); 0 until then.
 V9xDcnAudioLinear dd 0
 ENDIF
+IFDEF V9X_VM_FAMILY
+; The SVGA II FIFO, mapped once by V9XVMFIFOMAP (src\chipsets\vm\
+; vm_hw16.c): the physical base it was mapped from and the linear one.
+V9xVmFifoPhysical dd 0
+V9xVmFifoLinear   dd 0
+ENDIF
 ; V9xEnsureDiagDir's once-latch and the directory it creates. The diagnostic
 ; INI writers all target C:\V9XDIAG (include\velocity9x\diagpaths.h), and
 ; WritePrivateProfileString fails silently into a missing directory, so the
@@ -5013,6 +5019,58 @@ V9XVMSVGAWRITE PROC FAR
     pop     bp
     retf    10
 V9XVMSVGAWRITE ENDP
+
+; DWORD FAR PASCAL V9xVmFifoMap(DWORD physical, DWORD bytes)
+; The SVGA II command FIFO (SVGA_REG_MEM_START, BAR2 on VMware) mapped
+; through DPMI 0800h. Returns the linear base in DX:AX, 0 on a refused map
+; or a zero base. Mapped once and kept: the FIFO does not move, and DPMI
+; 0800h has no unmap in this host. A later call with another base maps
+; that one. PASCAL: bytes at [bp+6], physical at [bp+10].
+PUBLIC V9XVMFIFOMAP
+V9XVMFIFOMAP PROC FAR
+    push    bp
+    mov     bp, sp
+    push    bx
+    push    cx
+    push    si
+    push    di
+
+    mov     eax, dword ptr [bp+10]
+    or      eax, eax
+    jz      short V9xVmFifoMapFailed
+    cmp     eax, V9xVmFifoPhysical
+    jne     short V9xVmFifoMapNew
+    mov     eax, V9xVmFifoLinear
+    or      eax, eax
+    jnz     short V9xVmFifoMapDone
+
+V9xVmFifoMapNew:
+    mov     cx, word ptr [bp+10]
+    mov     bx, word ptr [bp+12]        ; BX:CX = physical
+    mov     di, word ptr [bp+6]
+    mov     si, word ptr [bp+8]         ; SI:DI = bytes
+    mov     ax, 0800h
+    int     31h
+    jc      short V9xVmFifoMapFailed
+    mov     word ptr V9xVmFifoLinear, cx
+    mov     word ptr V9xVmFifoLinear+2, bx
+    mov     eax, dword ptr [bp+10]
+    mov     V9xVmFifoPhysical, eax
+    mov     eax, V9xVmFifoLinear
+    jmp     short V9xVmFifoMapDone
+
+V9xVmFifoMapFailed:
+    xor     eax, eax
+V9xVmFifoMapDone:
+    mov     edx, eax
+    shr     edx, 16
+    pop     di
+    pop     si
+    pop     cx
+    pop     bx
+    pop     bp
+    retf    8
+V9XVMFIFOMAP ENDP
 ENDIF
 
 IFDEF V9X_NVIDIA_FAMILY

@@ -7,8 +7,12 @@ VMware and DISPI on QEMU `-vga vmware`
 ([record](../decisions/2026-12-14-vm-phase1-register-modes.md)); QEMU std
 moved here, `vbe` names no card
 ([record](../decisions/2026-12-15-qemu-std-moves-to-vm.md)). Owed in
-Phase 1: Decision 2, and the blank DOS text
-([issue](../issues/2026-12-15-vm-dos-box-text-without-glyphs.md)). Done:
+Phase 1: the blank DOS text
+([issue](../issues/2026-12-15-vm-dos-box-text-without-glyphs.md)).
+Phase 2 first slice done: the SVGA II FIFO comes up on VMware, and
+Decision 2 is taken (traces)
+([record](../decisions/2026-12-15-vm-svga-fifo-and-traces.md)); next the
+copies, then the pointer. Done:
 1366x768 on DISPI
 ([record](../decisions/2026-12-15-vm-1366-padded-pitch.md)), the DOS box
 round trip ([record](../decisions/2026-12-15-vm-dos-box-round-trip.md)). Before
@@ -196,8 +200,10 @@ unchanged.
    shader generator to 5b.
 2. **How GDI's drawing reaches the host** (Phase 1): an update per GDI
    call, a dirty-rectangle list flushed on a timer, or the screen shadow
-   other families use. This is a cost-against-tearing trade, measured
-   on VMware.
+   other families use. **Taken 2026-12-15:** `SVGA_REG_TRACES` on where
+   the adapter offers it, no updates from GDI; measured on VMware, where
+   clearing it stops CPU drawing reaching the host
+   ([record](../decisions/2026-12-15-vm-svga-fifo-and-traces.md)).
 3. **Whether `vm` should also cover Hyper-V's legacy adapter or other
    hosts.** Out of scope unless asked.
 

@@ -47,5 +47,58 @@ unsigned int v9x_run_vm_tests(void)
     CHECK(v9x_vm_dispi_scan_width(1368u) == 1368u);
     CHECK(v9x_vm_dispi_scan_width(1920u) == 1920u);
 
+    {
+        v9x_u32 min = 0xdeadul;
+        v9x_u32 max = 0xbeeful;
+
+        /* VMware 26: extended FIFO, 291 registers (1164 bytes, a page),
+         * 256 KiB of FIFO used up to the 64 KiB mapping. */
+        CHECK(v9x_vm_fifo_layout(0xfdffc3e2ul, 291ul, 0x40000ul, &min,
+                                 &max) == 1u);
+        CHECK(min == 0x1000ul);
+        CHECK(max == 0x10000ul);
+        /* QEMU 11 -vga vmware: caps E3h, no extended FIFO, 64 KiB. */
+        CHECK(v9x_vm_fifo_layout(0xe3ul, 0ul, 0x10000ul, &min, &max) == 1u);
+        CHECK(min == 0x1000ul);
+        CHECK(max == 0x10000ul);
+        /* MEM_REGS is ignored without the extended FIFO. */
+        CHECK(v9x_vm_fifo_layout(0xe3ul, 5000ul, 0x10000ul, &min, &max) ==
+              1u);
+        CHECK(min == 0x1000ul);
+        /* A register block past a page rounds up to the next. */
+        CHECK(v9x_vm_fifo_layout(V9X_SVGA_CAP_EXTENDED_FIFO, 1025ul,
+                                 0x10000ul, &min, &max) == 1u);
+        CHECK(min == 0x2000ul);
+        /* A small FIFO keeps its own end, whole doublewords. */
+        CHECK(v9x_vm_fifo_layout(0ul, 0ul, 0x4002ul, &min, &max) == 1u);
+        CHECK(max == 0x4000ul);
+        /* Under 10K of data, refused, and nothing written. */
+        min = 0x1234ul;
+        max = 0x5678ul;
+        CHECK(v9x_vm_fifo_layout(0ul, 0ul, 0x1000ul + 10236ul, &min,
+                                 &max) == 0u);
+        CHECK(min == 0x1234ul && max == 0x5678ul);
+        CHECK(v9x_vm_fifo_layout(0ul, 0ul, 0x1000ul + 10240ul, &min,
+                                 &max) == 1u);
+        CHECK(v9x_vm_fifo_layout(0ul, 0ul, 0x800ul, &min, &max) == 0u);
+        /* A register count that would not fit the mapping, or would wrap
+         * when multiplied, is refused. */
+        CHECK(v9x_vm_fifo_layout(V9X_SVGA_CAP_EXTENDED_FIFO, 0x4001ul,
+                                 0x40000ul, &min, &max) == 0u);
+        CHECK(v9x_vm_fifo_layout(V9X_SVGA_CAP_EXTENDED_FIFO, 0x40000001ul,
+                                 0x40000ul, &min, &max) == 0u);
+        CHECK(v9x_vm_fifo_layout(V9X_SVGA_CAP_EXTENDED_FIFO, 0x3c00ul,
+                                 0x40000ul, &min, &max) == 0u);
+    }
+
+    /* The ring: the last doubleword before MAX wraps to MIN. */
+    CHECK(v9x_vm_fifo_advance(0x1000ul, 0x1000ul, 0x10000ul) == 0x1004ul);
+    CHECK(v9x_vm_fifo_advance(0xfffcul, 0x1000ul, 0x10000ul) == 0x1000ul);
+    /* Full: one more would land on STOP, including across the wrap. */
+    CHECK(v9x_vm_fifo_full(0x1000ul, 0x1000ul, 0x1000ul, 0x10000ul) == 0u);
+    CHECK(v9x_vm_fifo_full(0x1ffcul, 0x2000ul, 0x1000ul, 0x10000ul) == 1u);
+    CHECK(v9x_vm_fifo_full(0xfffcul, 0x1000ul, 0x1000ul, 0x10000ul) == 1u);
+    CHECK(v9x_vm_fifo_full(0xfff8ul, 0x1000ul, 0x1000ul, 0x10000ul) == 0u);
+
     return failures;
 }

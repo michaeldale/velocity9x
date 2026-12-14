@@ -32,6 +32,9 @@ $linker = Join-Path $watcomRoot "binnt64\wlink.exe"
 $dumper = Join-Path $watcomRoot "binnt64\wdump.exe"
 $libraries = @(
     (Join-Path $watcomRoot "lib386\nt\kernel32.lib")
+    # /traces draws on the screen (GetDC, FillRect).
+    (Join-Path $watcomRoot "lib386\nt\user32.lib")
+    (Join-Path $watcomRoot "lib386\nt\gdi32.lib")
 )
 $missingInputs = @(@($compiler, $linker, $dumper) + $libraries |
     Where-Object { -not (Test-Path -LiteralPath $_) })
@@ -89,7 +92,8 @@ if ($LASTEXITCODE -ne 0) {
 $dllNames = [regex]::Matches($dumpText, "DLL name = <([^>]+)>") |
     ForEach-Object { $_.Groups[1].Value.ToUpperInvariant() } |
     Sort-Object -Unique
-$unexpectedDlls = @($dllNames | Where-Object { $_ -notin @("KERNEL32.DLL") })
+$unexpectedDlls = @($dllNames | Where-Object {
+    $_ -notin @("KERNEL32.DLL", "USER32.DLL", "GDI32.DLL") })
 if ($unexpectedDlls.Count -ne 0 -or
     $dumpText -match "GetCommandLineW|GetModuleFileNameW|__CHK") {
     throw "The vm survey contains an incompatible runtime import."

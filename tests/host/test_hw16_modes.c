@@ -525,6 +525,22 @@ unsigned short __far __pascal V9xPciReadBar(unsigned long __far *base,
     (void)bar_index;
     return 0u;
 }
+/* The FIFO map and its selector: refused, so no mode set here brings a
+ * FIFO up (none sets a mode anyway). */
+unsigned long __far __pascal V9xVmFifoMap(unsigned long physical,
+                                          unsigned long bytes)
+{
+    (void)physical;
+    (void)bytes;
+    return 0ul;
+}
+unsigned short __far __pascal V9xEngineSelector(unsigned long linear_base,
+                                                unsigned short limit)
+{
+    (void)linear_base;
+    (void)limit;
+    return 0u;
+}
 
 /* runtime.asm's PAT verbs for the vbe write-combining fallback; the
  * decision is test_pat.c's, and no fallback runs here. */
