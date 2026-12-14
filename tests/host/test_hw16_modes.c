@@ -798,8 +798,11 @@ static void test_mode_pitches_are_packed(void)
 
         for (mode_index = 0u; mode_index < ops->mode_count; ++mode_index) {
             const V9X_HW16_MODE *mode = &ops->modes[mode_index];
+            /* Rounded up to a whole 8 pixels: the vm family's 1366 rows,
+             * which QEMU's DISPI scans 1368 wide. Every other row's width
+             * is already a multiple of 8. */
             unsigned long expected =
-                (unsigned long)mode->width *
+                ((unsigned long)(mode->width + 7u) & ~7ul) *
                 (unsigned long)(mode->bits_per_pixel / 8u);
 
             HCHECK(ops->family_id, (mode->bits_per_pixel % 8u) == 0u);

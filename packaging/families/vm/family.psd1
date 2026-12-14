@@ -38,6 +38,7 @@
                 @{ BitsPerPixel = 8; Width = 1280; Height = 720; RefreshRate = 60; VbeMode = '0304' }
                 @{ BitsPerPixel = 8; Width = 1280; Height = 800; RefreshRate = 60; VbeMode = '0305' }
                 @{ BitsPerPixel = 8; Width = 1280; Height = 1024; RefreshRate = 60; VbeMode = '0306' }
+                @{ BitsPerPixel = 8; Width = 1366; Height = 768; RefreshRate = 60; VbeMode = '030E' }
                 @{ BitsPerPixel = 8; Width = 1440; Height = 900; RefreshRate = 60; VbeMode = '0307' }
                 @{ BitsPerPixel = 8; Width = 1600; Height = 900; RefreshRate = 60; VbeMode = '0308' }
                 @{ BitsPerPixel = 8; Width = 1600; Height = 1200; RefreshRate = 60; VbeMode = '0309' }
@@ -106,6 +107,7 @@
                 @{ BitsPerPixel = 8; Width = 1280; Height = 720; RefreshRate = 60; VbeMode = '0304' }
                 @{ BitsPerPixel = 8; Width = 1280; Height = 800; RefreshRate = 60; VbeMode = '0305' }
                 @{ BitsPerPixel = 8; Width = 1280; Height = 1024; RefreshRate = 60; VbeMode = '0306' }
+                @{ BitsPerPixel = 8; Width = 1366; Height = 768; RefreshRate = 60; VbeMode = '030E' }
                 @{ BitsPerPixel = 8; Width = 1440; Height = 900; RefreshRate = 60; VbeMode = '0307' }
                 @{ BitsPerPixel = 8; Width = 1600; Height = 900; RefreshRate = 60; VbeMode = '0308' }
                 @{ BitsPerPixel = 8; Width = 1600; Height = 1200; RefreshRate = 60; VbeMode = '0309' }
@@ -177,6 +179,7 @@
                 @{ BitsPerPixel = 8; Width = 1280; Height = 720; RefreshRate = 60; VbeMode = '0304' }
                 @{ BitsPerPixel = 8; Width = 1280; Height = 800; RefreshRate = 60; VbeMode = '0305' }
                 @{ BitsPerPixel = 8; Width = 1280; Height = 1024; RefreshRate = 60; VbeMode = '0306' }
+                @{ BitsPerPixel = 8; Width = 1366; Height = 768; RefreshRate = 60; VbeMode = '030E' }
                 @{ BitsPerPixel = 8; Width = 1440; Height = 900; RefreshRate = 60; VbeMode = '0307' }
                 @{ BitsPerPixel = 8; Width = 1600; Height = 900; RefreshRate = 60; VbeMode = '0308' }
                 @{ BitsPerPixel = 8; Width = 1600; Height = 1200; RefreshRate = 60; VbeMode = '0309' }

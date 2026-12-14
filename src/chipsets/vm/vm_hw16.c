@@ -115,10 +115,13 @@ static const V9X_HW16_DEVICE * const v9x_vm_devices[] = {
 };
 
 /*
- * Packed pitches, so the host test's width * bytes rule holds and DISPI's
- * virtual width is the row's width. 1366x768 is offered at 16 and 32 bpp
- * only: its 8 bpp scan line, 1366 bytes, is not a whole number of
- * doublewords, which the DIB engine's scan lines must be.
+ * Packed pitches, padded to a whole 8 pixels (the host test's rule).
+ * Only 1366x768 pads, to 1368: QEMU's DISPI takes an XRES only in
+ * multiples of 8 (V9XVMS /xres probe, 2026-12-15: 1360 and 1368 taken,
+ * 1364, 1366 and 1367 not), so DISPI scans it out 1368 wide with two
+ * columns GDI never draws, while SVGA II locks the same pitch and scans
+ * 1366. The padding also makes its 8 bpp scan line whole doublewords,
+ * which the DIB engine's must be, so 8 bpp is offered too.
  *
  * The mode numbers are this family's own, from 0300h: nothing programs
  * them (set_mode takes the geometry), and they stay clear of the VESA
@@ -135,6 +138,7 @@ static const V9X_HW16_MODE v9x_vm_modes[] = {
     { 1280u,  720u,  8u, 1280u, 0x0304u, 508, 254 },
     { 1280u,  800u,  8u, 1280u, 0x0305u, 508, 254 },
     { 1280u, 1024u,  8u, 1280u, 0x0306u, 508, 254 },
+    { 1366u,  768u,  8u, 1368u, 0x030eu, 543, 271 },
     { 1440u,  900u,  8u, 1440u, 0x0307u, 572, 286 },
     { 1600u,  900u,  8u, 1600u, 0x0308u, 635, 317 },
     { 1600u, 1200u,  8u, 1600u, 0x0309u, 635, 317 },
@@ -149,7 +153,7 @@ static const V9X_HW16_MODE v9x_vm_modes[] = {
     { 1280u,  720u, 16u, 2560u, 0x0314u, 508, 254 },
     { 1280u,  800u, 16u, 2560u, 0x0315u, 508, 254 },
     { 1280u, 1024u, 16u, 2560u, 0x0316u, 508, 254 },
-    { 1366u,  768u, 16u, 2732u, 0x0317u, 543, 271 },
+    { 1366u,  768u, 16u, 2736u, 0x0317u, 543, 271 },
     { 1440u,  900u, 16u, 2880u, 0x0318u, 572, 286 },
     { 1600u,  900u, 16u, 3200u, 0x0319u, 635, 317 },
     { 1600u, 1200u, 16u, 3200u, 0x031au, 635, 317 },
@@ -163,7 +167,7 @@ static const V9X_HW16_MODE v9x_vm_modes[] = {
     { 1280u,  720u, 32u, 5120u, 0x0324u, 508, 254 },
     { 1280u,  800u, 32u, 5120u, 0x0325u, 508, 254 },
     { 1280u, 1024u, 32u, 5120u, 0x0326u, 508, 254 },
-    { 1366u,  768u, 32u, 5464u, 0x0327u, 543, 271 },
+    { 1366u,  768u, 32u, 5472u, 0x0327u, 543, 271 },
     { 1440u,  900u, 32u, 5760u, 0x0328u, 572, 286 },
     { 1600u,  900u, 32u, 6400u, 0x0329u, 635, 317 },
     { 1600u, 1200u, 32u, 6400u, 0x032au, 635, 317 },
@@ -241,10 +245,15 @@ static unsigned short v9x_vm_set_dispi(unsigned short width,
                                        unsigned short bpp,
                                        unsigned short pitch)
 {
+    /* QEMU takes XRES only in multiples of 8 (the table's comment), so a
+     * width that is not one is scanned out at the next, the row's padded
+     * pitch; the extra columns are past what GDI draws. */
+    unsigned short scan_width = v9x_vm_dispi_scan_width(width);
+
     /* Disabled while the geometry changes, as QEMU's own VBE BIOS does;
      * the enable then sets the mode in one step. */
     v9x_vm_dispi_write(V9X_DISPI_REG_ENABLE, 0u);
-    v9x_vm_dispi_write(V9X_DISPI_REG_XRES, width);
+    v9x_vm_dispi_write(V9X_DISPI_REG_XRES, scan_width);
     v9x_vm_dispi_write(V9X_DISPI_REG_YRES, height);
     v9x_vm_dispi_write(V9X_DISPI_REG_BPP, bpp);
     v9x_vm_dispi_write(V9X_DISPI_REG_ENABLE,
@@ -258,7 +267,7 @@ static unsigned short v9x_vm_set_dispi(unsigned short width,
     v9x_vm_set_width = v9x_vm_dispi_read(V9X_DISPI_REG_XRES);
     v9x_vm_set_pitch = (unsigned short)(
         v9x_vm_dispi_read(V9X_DISPI_REG_VIRT_WIDTH) * (bpp / 8u));
-    return (unsigned short)(v9x_vm_set_width == width &&
+    return (unsigned short)(v9x_vm_set_width == scan_width &&
                             v9x_vm_set_pitch == pitch);
 }
 

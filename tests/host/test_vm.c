@@ -40,5 +40,12 @@ unsigned int v9x_run_vm_tests(void)
     CHECK(v9x_vm_dispi_vram_bytes(0xffffu, 0x0100u) == 0ul);
     CHECK(v9x_vm_dispi_vram_bytes(0xb0c5u, 0u) == 0ul);
 
+    /* XRES in multiples of 8: what QEMU took and refused (V9XVMS /xres). */
+    CHECK(v9x_vm_dispi_scan_width(1360u) == 1360u);
+    CHECK(v9x_vm_dispi_scan_width(1366u) == 1368u);
+    CHECK(v9x_vm_dispi_scan_width(1367u) == 1368u);
+    CHECK(v9x_vm_dispi_scan_width(1368u) == 1368u);
+    CHECK(v9x_vm_dispi_scan_width(1920u) == 1920u);
+
     return failures;
 }

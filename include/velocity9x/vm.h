@@ -91,6 +91,11 @@ v9x_u16 v9x_vm_choose_interface(v9x_u16 dispi_id,
 /* A DISPI ID register value this family accepts as Bochs DISPI. */
 v9x_u16 v9x_vm_dispi_present(v9x_u16 dispi_id);
 
+/* The XRES DISPI is programmed with for a row WIDTH pixels wide: the next
+ * multiple of 8, the only widths QEMU's DISPI takes. The row's pitch is
+ * padded to match (vm_hw16.c), so the extra columns are never drawn. */
+v9x_u16 v9x_vm_dispi_scan_width(v9x_u16 width);
+
 /* Bytes of video memory DISPI reports, or 0 when the ID predates the
  * register (below B0C5) or the count is zero. */
 v9x_u32 v9x_vm_dispi_vram_bytes(v9x_u16 dispi_id,

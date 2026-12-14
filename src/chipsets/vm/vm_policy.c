@@ -29,6 +29,13 @@ v9x_u16 v9x_vm_choose_interface(v9x_u16 dispi_id, v9x_u16 svga_version)
     return V9X_VM_IFACE_NONE;
 }
 
+v9x_u16 v9x_vm_dispi_scan_width(v9x_u16 width)
+{
+    /* QEMU 11's DISPI takes an XRES only in multiples of 8 (V9XVMS /xres,
+     * 2026-12-15: 1360 and 1368 taken, 1364, 1366 and 1367 not). */
+    return (v9x_u16)((width + 7u) & ~7u);
+}
+
 v9x_u32 v9x_vm_dispi_vram_bytes(v9x_u16 dispi_id, v9x_u16 count_64k)
 {
     /* Register 10 exists from B0C5; an older ID's register 10 is not a

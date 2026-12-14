@@ -399,6 +399,26 @@ static void v9x_survey_dispi(int pan)
     v9x_dispi_write(V9X_DISPI_ENABLE, saved[V9X_DISPI_ENABLE]);
     v9x_key("EnableRestored", v9x_dispi_read(V9X_DISPI_ENABLE), 4);
 
+    /* Which widths the XRES register takes: 1366x768 was not set on QEMU
+     * (docs\decisions\2026-12-14-vm-phase1-register-modes.md). QEMU stores
+     * XRES and applies it only at the next ENABLE, so a write here sets no
+     * mode; the saved value is put back after each. */
+    {
+        static const WORD widths[] = { 1360u, 1364u, 1366u, 1367u, 1368u };
+        char key[16];
+        DWORD index;
+
+        for (index = 0ul; index < sizeof(widths) / sizeof(widths[0]);
+             ++index) {
+            v9x_dispi_write(V9X_DISPI_XRES, widths[index]);
+            lstrcpyA(key, "XResTake.");
+            v9x_hex_digits(key + 9, widths[index], 4);
+            v9x_key(key, v9x_dispi_read(V9X_DISPI_XRES), 4);
+            v9x_dispi_write(V9X_DISPI_XRES, saved[V9X_DISPI_XRES]);
+        }
+        v9x_key("XResRestored", v9x_dispi_read(V9X_DISPI_XRES), 4);
+    }
+
     if (!pan) {
         return;
     }
