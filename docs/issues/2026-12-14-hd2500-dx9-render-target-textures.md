@@ -185,3 +185,23 @@ back page, `DrawsIntoPresented` 0 over 5,169 flips and 1,095,089 engine
 draws (98% before); title and fly-through render as before. RTFlip9 (1)
 on the same HAL: 300 flips, `DrawsIntoPresented` still 0. Whether the
 monitor shows the tearing gone is for Avon1 to say.
+
+### Avon1's run on the rebind HAL: footprints white (V9X-52Z8BX)
+
+Avon1, same day, boot 88 HAL (`c6ab3041-dirty`): "Madagascar runs
+significantly better", but the character's footprints are drawn wrong.
+In the [screenshot](../probe/hd2500-madagascar-rt-texture-2026-12-14/madagascar-footprints-avon1.png)
+they are solid white rectangles on the pavement, where textured paw
+prints belong. Harry Potter and the Prisoner of Azkaban (DX9) "runs
+well". NFS Underground unchanged; Avon1 suspects a bad ISO and will try
+it on Windows 7.
+
+The report's snapshot, Madagascar in a level at 1024x768x32:
+`FlipHandled` 16,295, `DrawsIntoPresented` 0, so the tearing does not
+return. A lead for the footprints, not proven: `NoHandleWithUv` 14,893
+and `NoHandleWhite` 5,505, batches drawn with no texture bound whose
+texture coordinates vary across the triangle, the signature the counter
+was added for (a Rage XL's lost lightmaps). Not yet known which texture
+those batches should have had, or why the HAL sees none (a stage other
+than 0, a format, or a handle). The report's V9XTRACE.INI is the stale
+`b4903748` fault again.
