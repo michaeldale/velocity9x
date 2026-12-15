@@ -71,8 +71,9 @@ idle timeouts before the deliberate fault injection.
   0416 only.
 - **The DOS origin reset.** It ran at every boot and mode switch above
   with no visible effect and nothing broken. The case it fixes, a DOS game
-  that pages its display, needs a full-screen DOS program, and DOS
-  programs are not run on this machine. That check is the M4800's.
+  that pages its display, was run later the same day, once Michael
+  allowed a DOS program here:
+  [2026-12-15-haswell-dos-display-origin.md](2026-12-15-haswell-dos-display-origin.md).
 - **The cold-ring decline** was not provoked. It is not known whether
   GDI ever reaches a stopped ring in practice.
 - The 0416 and 041E rows were not run with this rework. The 4570 did not

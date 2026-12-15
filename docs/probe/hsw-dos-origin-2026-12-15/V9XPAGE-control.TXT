@@ -1,0 +1,12 @@
+[V9xPage]
+V9XPAGE build=6705105a-dirty
+Mode=111
+InfoAx=004F
+YResolution=480
+SetModeAx=004F
+SetStartAx=004F
+GetStartAx=004F
+StartX=0
+StartY=480
+Seconds=3
+Result=PAGED
