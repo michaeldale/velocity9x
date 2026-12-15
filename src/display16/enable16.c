@@ -1460,6 +1460,20 @@ WORD FAR PASCAL V9xHardwareEnable(void)
     return mapped;
 }
 
+#ifdef V9X_INTEL_GMA_FAMILY
+/* VBE 4F07h, BL=0, CX=DX=0: return scanout to the desktop origin.
+ * On the mobile HD 4600, a successful 4F02h can leave the DOS game's
+ * last page in PRI_OFFSET even after the desktop pitch is restored. */
+static void v9x_hsw_reset_display_start(void);
+#pragma aux v9x_hsw_reset_display_start =  \
+    "mov ax,4f07h"                         \
+    "xor bx,bx"                            \
+    "xor cx,cx"                            \
+    "xor dx,dx"                            \
+    "int 10h"                              \
+    modify [ax bx cx dx si di es]
+#endif
+
 /*
  * Re-establish the mode after a full-screen DOS box, without touching the
  * selector or the mapping.
@@ -1475,6 +1489,11 @@ static WORD v9x_hardware_reset_steps(void)
     if (v9x_vbe_set_mode(v9x_active_vbe_mode, v9x_vbe_mode_flags) == 0u) {
         return 0u;
     }
+#ifdef V9X_INTEL_GMA_FAMILY
+    if (device != 0 && device->device_id == 0x0416u) {
+        v9x_hsw_reset_display_start();
+    }
+#endif
     if (v9x_hw16.post_mode_set != 0) {
         return v9x_hw16.post_mode_set();
     }
