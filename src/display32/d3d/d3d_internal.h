@@ -1183,6 +1183,8 @@ extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_nv50;
 extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_rv280;
 /* d3d/d3d_nv34.c: the FX 5200's Rankine 3D engine on its 2D channel. */
 extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_nv34;
+/* d3d/d3d_svga.c: VMware's SVGA3D, on guest-backed copies. */
+extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_svga;
 
 
 /*

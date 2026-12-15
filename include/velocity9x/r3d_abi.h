@@ -314,6 +314,8 @@ typedef struct v9x_r3d_abi_state {
 /* The GeForce FX 5200's Rankine engine (d3d_nv34.c), 2026-12-07, on the
  * same terms. */
 #define V9X_R3D_ABI_ENGINE_NV34     19ul
+/* VMware's SVGA3D (d3d_svga.c), 2026-12-15, on the same terms. */
+#define V9X_R3D_ABI_ENGINE_SVGA3D   20ul
 
 typedef struct v9x_r3d_abi_describe {
     v9x_u32 struct_bytes;

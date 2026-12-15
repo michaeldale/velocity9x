@@ -102,6 +102,7 @@ static unsigned short v9x_vm_set_result;
 #define V9X_VM_FIFO_READY     5u
 static unsigned short v9x_vm_fifo_state;
 static unsigned long v9x_vm_fifo_physical;
+static unsigned long v9x_vm_fifo_linear;
 static unsigned long v9x_vm_fifo_bytes;
 static unsigned long v9x_vm_fifo_regs;
 static unsigned long v9x_vm_fifo_min;
@@ -118,9 +119,13 @@ static unsigned long v9x_vm_fifo_next;
  * the adapter has no SVGA_CAP_TRACES. */
 static unsigned long v9x_vm_fifo_traces = 0xfffffffful;
 
+/* Mode sets and DOS boxes so far, in the engine descriptor for SVGA3D: the
+ * HAL makes the host's object tables anew whenever it changes. */
+static unsigned short v9x_vm_mode_count;
+
 /* SVGA3D through guest-backed objects (v9x_vm_3d_start): how far it got,
- * and the guest RAM the mini-VDD gave for them. Nothing draws with it yet:
- * the HAL's engine is the next step of Phase 5. */
+ * and the guest RAM the mini-VDD gave for them. The HAL's engine
+ * (src\display32\engines\eng_svga.c) draws with both. */
 #define V9X_VM_3D_OFF         0u  /* no FIFO, or not tried */
 #define V9X_VM_3D_NO_OBJECTS  1u  /* no SVGA_CAP_GBOBJECTS */
 #define V9X_VM_3D_NO_DEVICE   2u  /* 3D is off in the virtual machine */
@@ -132,13 +137,21 @@ static unsigned long v9x_vm_pool_linear;
 static unsigned long v9x_vm_pool_physical;
 static unsigned long v9x_vm_pool_size;
 
+/* hw16.h engine_reserve_offset: the block's physical address. */
+static unsigned long v9x_vm_pool_address(void)
+{
+    return v9x_vm_pool_physical;
+}
+
 /*
- * hw16.h fill_engine_descriptor, for every vm device: no drawing engine,
- * and flips only where DISPI is the interface, through its offset
- * registers (src\display32\engines\vm_scanout.c). SVGA II has no start
- * address outside screen objects, so on VMware the answer is NONE and
- * DirectDraw presents by copying, as before. Asked after the mode set
- * that chose the interface.
+ * hw16.h fill_engine_descriptor, for every vm device. Flips only where
+ * DISPI is the interface, through its offset registers
+ * (src\display32\engines\vm_scanout.c): SVGA II has no start address
+ * outside screen objects. VMware with 3D is the SVGA3D engine, whose
+ * fields are the HAL's own reading of them (eng_svga.c) and which shows a
+ * flip by copying it; without 3D the answer is NONE, and flips are declined
+ * (docs\issues\2026-12-15-declined-flips-show-every-other-frame.md). Asked
+ * after the mode set that chose the interface.
  */
 static void v9x_vm_fill_engine_descriptor(
     unsigned long framebuffer_linear_base,
@@ -156,6 +169,17 @@ static void v9x_vm_fill_engine_descriptor(
     if (v9x_vm_interface == V9X_VM_IFACE_DISPI) {
         *engine_type = V9X_DD_ENGINE_TYPE_VM_DISPI;
         *engine_caps = V9X_DD_ENGINE_CAP_FLIP;
+    } else if (v9x_vm_interface == V9X_VM_IFACE_SVGA &&
+               v9x_vm_3d_state == V9X_VM_3D_READY &&
+               v9x_vm_fifo_state == V9X_VM_FIFO_READY) {
+        *engine_type = V9X_DD_ENGINE_TYPE_VM_SVGA3D;
+        *engine_caps = V9X_DD_ENGINE_CAP_D3D;
+        *control_linear_base = v9x_vm_fifo_linear;
+        *mapped_aperture_bytes = v9x_vm_fifo_max;
+        *gtt_linear_base = ((unsigned long)v9x_vm_mode_count << 16) |
+                           (unsigned long)v9x_vm_io_base;
+        *ring_linear_base = v9x_vm_pool_linear;
+        *ring_bytes = v9x_vm_pool_size;
     } else {
         *engine_type = V9X_DD_ENGINE_TYPE_NONE;
         *engine_caps = 0ul;
@@ -173,7 +197,7 @@ const V9X_HW16_DEVICE v9x_vm_svga2_device = {
     /* The SVGA II frame buffer is BAR1 on VMware and QEMU; read_aperture
      * asks the adapter (SVGA_REG_FB_START) rather than this. */
     1u,
-    0u, 0ul, 0,
+    0u, 0ul, v9x_vm_pool_address,
     0u, 0, 0u
 };
 
@@ -501,6 +525,7 @@ static void v9x_vm_fifo_start(unsigned short width, unsigned short height)
         v9x_vm_fifo_state = V9X_VM_FIFO_SELECTOR;
         return;
     }
+    v9x_vm_fifo_linear = linear;
 
     v9x_vm_svga_write(V9X_SVGA_REG_CONFIG_DONE, 0ul);
     V9xEngineWrite((unsigned short)(V9X_SVGA_FIFO_MIN * 4u),
@@ -847,6 +872,7 @@ static unsigned short V9X_LEAF_FAR v9x_vm_set_mode(
     unsigned short height, unsigned short bpp, unsigned short pitch)
 {
     (void)device;
+    ++v9x_vm_mode_count;
     v9x_vm_probe_adapter();
 
     if (v9x_vm_interface == V9X_VM_IFACE_DISPI) {

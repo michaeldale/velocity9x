@@ -82,6 +82,9 @@ void v9x_dd_d3d_configure(void)
     DWORD engine_type = V9X_DD_ENGINE_TYPE_NONE;
     DWORD engine_caps = 0ul;
     WORD requested;
+#ifdef V9X_D3D_PREFER_CHIP
+    WORD default_request;
+#endif
 
     if (device != 0 && device->fill_engine_descriptor != 0) {
         DWORD gtt_base = 0ul;
@@ -107,6 +110,28 @@ void v9x_dd_d3d_configure(void)
                                            V9X_D3D_SETTING_KEY,
                                            (int)V9X_D3D_DEFAULT_REQUEST,
                                            V9X_SETTINGS_INI);
+#ifdef V9X_D3D_PREFER_CHIP
+    /*
+     * A package whose default is the software rasterizer, because most of
+     * what it drives has no 3D, and which has one adapter that may: the vm
+     * family on VMware. With nobody's choice recorded the chip's engine
+     * wins where it is claimed. The second read, with a default no one
+     * writes, is what tells an absent key from a chosen 2.
+     */
+    default_request = (WORD)V9X_D3D_DEFAULT_REQUEST;
+    if ((engine_caps & V9X_DD_ENGINE_CAP_D3D) != 0ul) {
+        default_request = (WORD)V9X_D3D_REQUEST_HARDWARE;
+        if (GetPrivateProfileInt(V9X_SETTINGS_SECTION, V9X_D3D_SETTING_KEY,
+                                 -1, V9X_SETTINGS_INI) == 0xffffu) {
+            requested = default_request;
+        }
+    }
+    /* ddi.c publishes the build's default for the settings page elsewhere;
+     * here it is the adapter's, known only now. */
+    WritePrivateProfileString("Velocity9xHardware", "Direct3DDefault",
+                              v9x_d3d_request_text(default_request),
+                              V9X_DIAG_HW_INI);
+#endif
 
     v9x_dd_d3d_state = v9x_d3d_mode_resolve(
         (v9x_u16)requested,

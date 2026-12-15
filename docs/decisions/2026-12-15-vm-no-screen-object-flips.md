@@ -47,6 +47,13 @@ caps `77Fh`) as the way to flip there.
    presentation, if the host applies a blit atomically. Nothing measured
    shows DirectDraw's copy tearing on VMware.
 
+**Correction, later on 2026-12-15:** DirectDraw's present is not a copy.
+When the driver declines a flip it exchanges the buffers' addresses and
+copies nothing, so VMware showed every other frame
+([issue](../issues/2026-12-15-declined-flips-show-every-other-frame.md)).
+The SVGA3D engine now copies the frame itself. Point 1 compared a screen
+object's blit with a copy that was not being made.
+
 ## Decided
 
 VMware flips stay declined: DirectDraw presents by its copy, and screen

@@ -113,6 +113,13 @@ $sources = @(
     # The vm family's DISPI flips, and the policy that places them.
     "src\display32\engines\vm_scanout.c",
     "src\chipsets\vm\vm_policy.c",
+    # VMware's SVGA3D: the command words and the pages of guest RAM, the
+    # FIFO and object tables, the neutral draw to states, and the engine.
+    "src\chipsets\vm\svga3d_cmd.c",
+    "src\chipsets\vm\svga3d_pool.c",
+    "src\display32\engines\eng_svga.c",
+    "src\display32\d3d\d3d_svga_map.c",
+    "src\display32\d3d\d3d_svga.c",
     # The Intel pipe controls and the dispatch between them and the VGA ones.
     "src\display32\engines\i9xx_scanout.c",
     "src\display32\engines\eng_s3_virge.c",

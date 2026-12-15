@@ -167,6 +167,13 @@ v9x_u32 v9x_d3d_select_engine(int valid, v9x_u32 engine_type,
             return V9X_D3D_SELECT_NONE;
         }
         return V9X_D3D_SELECT_NV34;
+    case V9X_DD_ENGINE_TYPE_VM_SVGA3D:
+        /* VMware's SVGA3D: vm_hw16.c stamps CAP_D3D with the type; the
+         * user's setting takes it away and leaves nothing selected. */
+        if ((engine_caps & V9X_DD_ENGINE_CAP_D3D) == 0ul) {
+            return V9X_D3D_SELECT_NONE;
+        }
+        return V9X_D3D_SELECT_SVGA3D;
     default:
         return V9X_D3D_SELECT_NONE;
     }

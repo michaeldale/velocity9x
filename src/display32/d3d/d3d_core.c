@@ -719,6 +719,8 @@ static const V9X_D3D_ENGINE_OPS *v9x_d3d_selected_ops(v9x_u32 selection)
         return &v9x_d3d_engine_rv280;
     case V9X_D3D_SELECT_NV34:
         return &v9x_d3d_engine_nv34;
+    case V9X_D3D_SELECT_SVGA3D:
+        return &v9x_d3d_engine_svga;
     default:
         return 0;
     }
@@ -14158,6 +14160,9 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
          * refused (d3d_nv34_map.c) and drawn by its CPU fallback. */
         out->engine = V9X_R3D_ABI_ENGINE_NV34;
         name = "Velocity9x GeForce FX 5200";
+    } else if (ops == &v9x_d3d_engine_svga) {
+        out->engine = V9X_R3D_ABI_ENGINE_SVGA3D;
+        name = "Velocity9x VMware SVGA3D";
     }
     /* The desktop's layout, when an engine can write it: the S3D writes
      * 1555 into any 16-bit target, so on a 565 desktop the ViRGE offers
@@ -14306,6 +14311,16 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
          * with 32-byte rows. CPU levels are refused (d3d_rv280_map.c) and
          * the tiled Z rules out a software fallback, so without this branch
          * no textured interface draw would be drawn. */
+        out->hw_texture_size_max = ops->limits->texture_size_max;
+        out->hw_texture_size_min = ops->limits->texture_size_min;
+        out->hw_texture_shape = V9X_R3D_ABI_HWTEX_POW2;
+    } else if (ops == &v9x_d3d_engine_svga) {
+        /* VMware's: video-memory textures where DirectDraw put them, 1 to
+         * 2048, copied to the host by d3d_svga.c (V9XD32's and V9XDDP's
+         * texture checks, boot 34). CPU levels are refused
+         * (d3d_svga_map.c) and the Z buffer being the host's rules out a
+         * software fallback, so this is the path that draws. Powers of two
+         * until another shape is measured. */
         out->hw_texture_size_max = ops->limits->texture_size_max;
         out->hw_texture_size_min = ops->limits->texture_size_min;
         out->hw_texture_shape = V9X_R3D_ABI_HWTEX_POW2;

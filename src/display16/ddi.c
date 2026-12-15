@@ -770,10 +770,13 @@ static void v9x_publish_hardware_diagnostics(void)
      * value, so on a package whose default is not HARDWARE an absent key
      * would leave the page showing one thing and the driver doing another.
      * The default is a build property of the package the page shipped in, so
-     * the package is what has to say it.
+     * the package is what has to say it. Where the adapter decides
+     * (V9X_D3D_PREFER_CHIP), dd16.c's v9x_dd_d3d_configure says it.
      */
+#ifndef V9X_D3D_PREFER_CHIP
     v9x_write_hardware_info("Direct3DDefault",
                             v9x_d3d_request_text(V9X_D3D_DEFAULT_REQUEST));
+#endif
     /* And whether the software engine may sample a texture the runtime put in
      * system memory, which changes what DirectDraw is told it can do. */
     v9x_write_hardware_info("D3DSoftSysMem",

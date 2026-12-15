@@ -177,6 +177,12 @@ static void test_every_engine_type(void)
           V9X_D3D_SELECT_NONE },
         { 1, V9X_DD_ENGINE_TYPE_NV34, V9X_DD_ENGINE_CAP_D3D_SOFTWARE,
           V9X_D3D_SELECT_SOFTWARE },
+        /* VMware's SVGA3D, and the user's choice of none or software. */
+        { 1, V9X_DD_ENGINE_TYPE_VM_SVGA3D, V9X_DD_ENGINE_CAP_D3D,
+          V9X_D3D_SELECT_SVGA3D },
+        { 1, V9X_DD_ENGINE_TYPE_VM_SVGA3D, 0ul, V9X_D3D_SELECT_NONE },
+        { 1, V9X_DD_ENGINE_TYPE_VM_SVGA3D, V9X_DD_ENGINE_CAP_D3D_SOFTWARE,
+          V9X_D3D_SELECT_SOFTWARE },
         /* The GT218: the 2D engine alone selects nothing; CAP_D3D selects
          * the Tesla 3D engine (d3d_nv50.c); software still wins. */
         { 1, V9X_DD_ENGINE_TYPE_NV50,

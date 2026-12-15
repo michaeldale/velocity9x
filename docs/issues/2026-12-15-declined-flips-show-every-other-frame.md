@@ -1,0 +1,49 @@
+# A flip the driver declines shows every other frame only
+
+Date: 2026-12-15. Found on the VMware 26 guest (boot 35, dirty build on
+`583debeb`). Fixed there for the SVGA3D engine; open elsewhere.
+
+## What happens
+
+`v9x_flip_body` declines a flip (`DDHAL_DRIVER_NOTHANDLED`) when the family
+cannot move the display start, on the assumption that DirectDraw then
+presents by its own copy. It does not. V9XDDP `/hold` fills the back buffer
+red, flips, waits five seconds, fills it blue, flips and waits again; the
+host was captured every two seconds:
+
+| Build | During the red hold | During the blue hold |
+| --- | --- | --- |
+| Flip declined | red | **red** |
+| Flip taken by copying (boot 36) | red | blue |
+
+`FlipHr` was 0 throughout and 20 flips took 0 ms, less than 20 copies of a
+640x480x16 frame need. So DirectDraw exchanges the two surfaces' addresses
+and reports success. The screen always shows the page at offset 0, so it
+gets every other frame, and gets it while it is being drawn.
+
+Captures: `engine-flip-blue-hold-before.png` and `-after.png` in
+[vm-phase5-2026-12-15](../probe/vm-phase5-2026-12-15/).
+
+## Fixed: VMware with 3D
+
+`v9x_d3d_svga_show` copies the frame to the visible page and the flip is
+reported handled. A frame whose turn it is to be drawn in the visible page
+is drawn on the host and arrives whole at the flip. A program that draws its
+full-screen frames with the CPU still draws every other one in view, which
+may flicker.
+
+## Open
+
+- **VMware with 3D turned off, or with the software rasterizer chosen:** no
+  engine, so flips are still declined. Every full-screen flipping program
+  there is affected.
+- **Every other family without a display-start control,** tier-0 `vbe`
+  included, takes the same path. Not checked on any of them; this is read
+  from the code, not measured.
+- The [Haswell laptop's declined flips](2026-12-13-haswell-edp-flips-declined.md)
+  fit this: `FlipDeclined=3297`, `DrawsIntoPresented=311108` and visible
+  flicker. That record also says "DirectDraw's own copy".
+- V9XDDP's own `FlipPixelOk=0` had this in the Phase 3 reports. It also
+  reads 0 where flips work (QEMU std), so it did not stand out.
+- A copy for those cases needs somewhere other than the visible page for
+  the program to draw in.

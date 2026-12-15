@@ -33,8 +33,10 @@ Phase 5 started. Decision 1 is taken: guest-backed objects, which draw
 fixed-function triangles on a default VMware 26 guest with no shader
 ([record](../decisions/2026-12-15-vm-guest-backed-3d-executes.md)); the
 legacy commands need a `.vmx` setting
-([record](../decisions/2026-12-15-vm-legacy-svga3d-executes.md)). So far a
-probe draws, not the HAL.**
+([record](../decisions/2026-12-15-vm-legacy-svga3d-executes.md)). The
+HAL's engine draws: Direct3D, OpenGL and Glide probes pass on the VMware
+guest ([record](../decisions/2026-12-15-vm-svga3d-engine-draws.md)). Owed
+before a release: a game or benchmark, and QEMU with the same build.**
 Requested in [GitHub issue 40](https://github.com/michaeldale/velocity9x/issues/40).
 This plan supersedes the feature records
 [no VMware SVGA II support](../issues/2026-11-06-no-vmware-svga-ii-support.md)
@@ -163,7 +165,9 @@ phase quotes it. Decision 1 is taken here.
 - Flips:
   - SVGA II: by screen objects (`SVGA_CAP_SCREEN_OBJECT_2`) if Phase 0
     shows them, otherwise by an update copy. **2026-12-15: by DirectDraw's
-    own copy; screen objects give no flip (record above).**
+    own copy; screen objects give no flip (record above). Corrected the
+    same day: DirectDraw makes no copy
+    ([issue](../issues/2026-12-15-declined-flips-show-every-other-frame.md)).**
   - DISPI: by the Y-offset registers.
 - Direct3D through the existing software rasteriser, the same as other
   families without a 3D engine.
@@ -207,10 +211,9 @@ unchanged.
     1024x768x16); the screen-target table must not be set.
   - Done 2026-12-15: the driver detects 3D (`SVGA_CAP_GBOBJECTS` and device
     cap 0) and the mini-VDD gives it one contiguous block (32 MiB on the
-    test guest, `Vm3D=ready`). **Not to be released until the HAL uses it.**
-  - Next: an SVGA3D engine type with the FIFO and the block in the engine
-    descriptor, and the HAL's `d3d_svga.c`, which writes the FIFO under the
-    Win16 lock.
+    test guest, `Vm3D=ready`).
+  - Done 2026-12-15: the `VM_SVGA3D` engine type, `eng_svga.c` and
+    `d3d_svga.c`, which write the FIFO under the Win16 lock.
   - A completed fence does not prove a draw: the host drops commands it
     does not take without a word.
 - **5b, a triangle.**
@@ -218,6 +221,13 @@ unchanged.
     fixed-function state commands. No shader generator is needed for them.
   - Surface copies on the GeForce 210 engine's pattern (`d3d_nv50.c`):
     refreshed by `surface_written`, written back in `wait_idle`.
+  - **Done 2026-12-15**, with textures, Z16 and D24S8, stencil, blending,
+    fog, colour keys and full-screen flips by a copy. V9XD32, V9XGLP and
+    V9XGLIDP pass
+    ([record](../decisions/2026-12-15-vm-svga3d-engine-draws.md)).
+  - Next: a game or benchmark, then mipmaps, two texture stages, DXT, and
+    flips where there is no engine
+    ([issue](../issues/2026-12-15-declined-flips-show-every-other-frame.md)).
 - **5c, the Direct3D HAL rows.**
   - V9XD32 and V9XD9 on the host GPU.
   - Then 3DMark 2000 and 2001 SE complete.

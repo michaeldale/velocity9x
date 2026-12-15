@@ -190,6 +190,20 @@ void v9x_svga3d_clear(struct v9x_svga3d_stream *stream, v9x_u32 cid,
                       v9x_u32 flags, v9x_u32 colour, v9x_u32 depth_bits,
                       v9x_u32 width, v9x_u32 height)
 {
+    struct v9x_svga3d_rect rect;
+
+    rect.x = 0ul;
+    rect.y = 0ul;
+    rect.width = width;
+    rect.height = height;
+    v9x_svga3d_clear_rect(stream, cid, flags, colour, depth_bits, 0ul, &rect);
+}
+
+void v9x_svga3d_clear_rect(struct v9x_svga3d_stream *stream, v9x_u32 cid,
+                           v9x_u32 flags, v9x_u32 colour, v9x_u32 depth_bits,
+                           v9x_u32 stencil,
+                           const struct v9x_svga3d_rect *rect)
+{
     if (v9x_svga3d_command(stream, V9X_SVGA3D_CMD_CLEAR, 5ul + 4ul) ==
         V9X_FALSE) {
         return;
@@ -198,11 +212,25 @@ void v9x_svga3d_clear(struct v9x_svga3d_stream *stream, v9x_u32 cid,
     v9x_svga3d_put(stream, flags);
     v9x_svga3d_put(stream, colour);
     v9x_svga3d_put(stream, depth_bits);
-    v9x_svga3d_put(stream, 0ul);            /* stencil */
-    v9x_svga3d_put(stream, 0ul);            /* the one SVGA3dRect */
-    v9x_svga3d_put(stream, 0ul);
-    v9x_svga3d_put(stream, width);
-    v9x_svga3d_put(stream, height);
+    v9x_svga3d_put(stream, stencil);
+    v9x_svga3d_put(stream, rect->x);        /* the one SVGA3dRect */
+    v9x_svga3d_put(stream, rect->y);
+    v9x_svga3d_put(stream, rect->width);
+    v9x_svga3d_put(stream, rect->height);
+}
+
+void v9x_svga3d_set_scissor(struct v9x_svga3d_stream *stream, v9x_u32 cid,
+                            const struct v9x_svga3d_rect *rect)
+{
+    if (v9x_svga3d_command(stream, V9X_SVGA3D_CMD_SETSCISSORRECT, 5ul) ==
+        V9X_FALSE) {
+        return;
+    }
+    v9x_svga3d_put(stream, cid);
+    v9x_svga3d_put(stream, rect->x);
+    v9x_svga3d_put(stream, rect->y);
+    v9x_svga3d_put(stream, rect->width);
+    v9x_svga3d_put(stream, rect->height);
 }
 
 void v9x_svga3d_surface_dma(struct v9x_svga3d_stream *stream,
@@ -350,6 +378,24 @@ void v9x_svga3d_bind_gb_surface_pitch(struct v9x_svga3d_stream *stream,
     v9x_svga3d_put(stream, sid);
     v9x_svga3d_put(stream, mobid);
     v9x_svga3d_put(stream, pitch);
+}
+
+void v9x_svga3d_update_gb_bytes(struct v9x_svga3d_stream *stream, v9x_u32 sid,
+                                v9x_u32 offset, v9x_u32 bytes)
+{
+    if (v9x_svga3d_command(stream, V9X_SVGA3D_CMD_UPDATE_GB_IMAGE, 9ul) ==
+        V9X_FALSE) {
+        return;
+    }
+    v9x_svga3d_put(stream, sid);            /* SVGA3dSurfaceImageId */
+    v9x_svga3d_put(stream, 0ul);
+    v9x_svga3d_put(stream, 0ul);
+    v9x_svga3d_put(stream, offset);         /* SVGA3dBox: x y z, w h d */
+    v9x_svga3d_put(stream, 0ul);
+    v9x_svga3d_put(stream, 0ul);
+    v9x_svga3d_put(stream, bytes);
+    v9x_svga3d_put(stream, 1ul);
+    v9x_svga3d_put(stream, 1ul);
 }
 
 void v9x_svga3d_update_gb_surface(struct v9x_svga3d_stream *stream,

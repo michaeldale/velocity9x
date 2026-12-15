@@ -48,17 +48,24 @@
 #define V9X_SVGA3D_CMD_SETVIEWPORT     1055ul
 #define V9X_SVGA3D_CMD_CLEAR           1057ul
 #define V9X_SVGA3D_CMD_DRAW_PRIMITIVES 1063ul
+#define V9X_SVGA3D_CMD_SETSCISSORRECT  1064ul
 
 /* SVGA3dSurfaceFormat. */
 #define V9X_SVGA3D_X8R8G8B8            1ul
 #define V9X_SVGA3D_A8R8G8B8            2ul
 #define V9X_SVGA3D_R5G6B5              3ul
+#define V9X_SVGA3D_X1R5G5B5            4ul
+#define V9X_SVGA3D_A1R5G5B5            5ul
+#define V9X_SVGA3D_A4R4G4B4            6ul
+#define V9X_SVGA3D_Z_D16               8ul
+#define V9X_SVGA3D_Z_D24S8             9ul
 #define V9X_SVGA3D_BUFFER              37ul
 
 /* SVGA3dSurface1Flags: hints only. */
 #define V9X_SVGA3D_SURFACE_HINT_VERTEXBUFFER 0x00000010ul
 #define V9X_SVGA3D_SURFACE_HINT_TEXTURE      0x00000020ul
 #define V9X_SVGA3D_SURFACE_HINT_RENDERTARGET 0x00000040ul
+#define V9X_SVGA3D_SURFACE_HINT_DEPTHSTENCIL 0x00000080ul
 
 #define V9X_SVGA3D_RT_DEPTH            0ul
 #define V9X_SVGA3D_RT_STENCIL          1ul
@@ -66,6 +73,7 @@
 
 #define V9X_SVGA3D_CLEAR_COLOR         1ul
 #define V9X_SVGA3D_CLEAR_DEPTH         2ul
+#define V9X_SVGA3D_CLEAR_STENCIL       4ul
 
 #define V9X_SVGA3D_WRITE_HOST_VRAM     1ul
 #define V9X_SVGA3D_READ_HOST_VRAM      2ul
@@ -89,6 +97,34 @@
 #define V9X_SVGA3D_RS_COLORWRITEENABLE     47ul
 #define V9X_SVGA3D_RS_VERTEXMATERIALENABLE 48ul
 #define V9X_SVGA3D_RS_SCISSORTESTENABLE    55ul
+#define V9X_SVGA3D_RS_STENCILREF           13ul
+#define V9X_SVGA3D_RS_STENCILMASK          14ul
+#define V9X_SVGA3D_RS_STENCILWRITEMASK     15ul
+#define V9X_SVGA3D_RS_FOGCOLOR             25ul
+#define V9X_SVGA3D_RS_FOGMODE              28ul
+#define V9X_SVGA3D_RS_SRCBLEND             32ul
+#define V9X_SVGA3D_RS_DSTBLEND             33ul
+#define V9X_SVGA3D_RS_BLENDEQUATION        34ul
+#define V9X_SVGA3D_RS_ZFUNC                36ul
+#define V9X_SVGA3D_RS_ALPHAFUNC            37ul
+#define V9X_SVGA3D_RS_STENCILFUNC          38ul
+#define V9X_SVGA3D_RS_STENCILFAIL          39ul
+#define V9X_SVGA3D_RS_STENCILZFAIL         40ul
+#define V9X_SVGA3D_RS_STENCILPASS          41ul
+#define V9X_SVGA3D_RS_ALPHAREF             42ul /* a float, 0 to 1 */
+#define V9X_SVGA3D_RS_TEXTUREFACTOR        53ul
+#define V9X_SVGA3D_RS_STENCILENABLE2SIDED  57ul
+#define V9X_SVGA3D_RS_WRAP0                69ul
+#define V9X_SVGA3D_RS_COUNT                99ul /* SVGA3D_RS_MAX */
+
+#define V9X_SVGA3D_BLENDEQ_ADD         1ul
+/* SVGA3dColorMask's bits: red 1, green 2, blue 4, alpha 8. */
+#define V9X_SVGA3D_COLOR_WRITE_ALPHA   8ul
+#define V9X_SVGA3D_COLOR_WRITE_ALL     15ul
+/* SVGA3dFogMode: function PER_VERTEX (4), type VERTEX (1), base DEPTHBASED
+ * (1). The factor is each vertex's specular alpha, as Direct3D's is for
+ * transformed vertices. */
+#define V9X_SVGA3D_FOG_PER_VERTEX      0x01010004ul
 
 /* Their values: SVGA3D_FILLMODE_FILL on SVGA3D_FACE_FRONT_BACK, SMOOTH,
  * SVGA3D_FACE_NONE, FRONTWINDING_CW, COORDINATE_LEFTHANDED. */
@@ -114,6 +150,13 @@
 #define V9X_SVGA3D_TC_DISABLE          1ul
 #define V9X_SVGA3D_TC_SELECTARG1       2ul
 #define V9X_SVGA3D_TC_MODULATE         4ul
+#define V9X_SVGA3D_TC_SELECTARG2       3ul
+#define V9X_SVGA3D_TC_ADD              5ul
+#define V9X_SVGA3D_TC_BLENDTEXTUREALPHA 8ul
+#define V9X_SVGA3D_TS_BORDERCOLOR      13ul
+#define V9X_SVGA3D_TS_COUNT            33ul /* SVGA3D_TS_MAX */
+#define V9X_SVGA3D_TEX_FILTER_LINEAR   2ul
+#define V9X_SVGA3D_TA_TFACTOR          1ul
 #define V9X_SVGA3D_TA_DIFFUSE          3ul
 #define V9X_SVGA3D_TA_TEXTURE          4ul
 #define V9X_SVGA3D_TEX_ADDRESS_WRAP    1ul
@@ -146,6 +189,14 @@ struct v9x_svga3d_decl {
     v9x_u32 usage;
     v9x_u32 usage_index;
     v9x_u32 offset;
+};
+
+/* SVGA3dRect. */
+struct v9x_svga3d_rect {
+    v9x_u32 x;
+    v9x_u32 y;
+    v9x_u32 width;
+    v9x_u32 height;
 };
 
 /* A SURFACE_DMA between frame buffer memory at `guest_offset` and mip 0 of
@@ -191,6 +242,15 @@ void v9x_svga3d_set_texture_states(struct v9x_svga3d_stream *stream,
 void v9x_svga3d_clear(struct v9x_svga3d_stream *stream, v9x_u32 cid,
                       v9x_u32 flags, v9x_u32 colour, v9x_u32 depth_bits,
                       v9x_u32 width, v9x_u32 height);
+/* One rectangle of them, with a stencil value for V9X_SVGA3D_CLEAR_STENCIL.
+ * Direct3D 9 holds a clear to the viewport, which the host is taken to. */
+void v9x_svga3d_clear_rect(struct v9x_svga3d_stream *stream, v9x_u32 cid,
+                           v9x_u32 flags, v9x_u32 colour, v9x_u32 depth_bits,
+                           v9x_u32 stencil,
+                           const struct v9x_svga3d_rect *rect);
+/* Applies while V9X_SVGA3D_RS_SCISSORTESTENABLE is on. */
+void v9x_svga3d_set_scissor(struct v9x_svga3d_stream *stream, v9x_u32 cid,
+                            const struct v9x_svga3d_rect *rect);
 void v9x_svga3d_surface_dma(struct v9x_svga3d_stream *stream,
                             const struct v9x_svga3d_dma *dma);
 /* An unindexed triangle list from vertex 0 of `vertex_sid`. */
@@ -210,6 +270,7 @@ void v9x_svga3d_draw_triangles(struct v9x_svga3d_stream *stream, v9x_u32 cid,
 #define V9X_SVGA3D_CMD_DEFINE_GB_SURFACE    1097ul
 #define V9X_SVGA3D_CMD_DESTROY_GB_SURFACE   1098ul
 #define V9X_SVGA3D_CMD_BIND_GB_SURFACE      1099ul
+#define V9X_SVGA3D_CMD_UPDATE_GB_IMAGE      1101ul
 #define V9X_SVGA3D_CMD_UPDATE_GB_SURFACE    1102ul
 #define V9X_SVGA3D_CMD_READBACK_GB_SURFACE  1104ul
 #define V9X_SVGA3D_CMD_DEFINE_GB_CONTEXT    1107ul
@@ -255,6 +316,10 @@ void v9x_svga3d_bind_gb_surface(struct v9x_svga3d_stream *stream, v9x_u32 sid,
 void v9x_svga3d_bind_gb_surface_pitch(struct v9x_svga3d_stream *stream,
                                       v9x_u32 sid, v9x_u32 mobid,
                                       v9x_u32 pitch);
+/* The guest wrote `bytes` of a buffer surface's MOB from `offset`; the host
+ * must take those. */
+void v9x_svga3d_update_gb_bytes(struct v9x_svga3d_stream *stream, v9x_u32 sid,
+                                v9x_u32 offset, v9x_u32 bytes);
 /* The guest wrote the surface's MOB; the host must take it. */
 void v9x_svga3d_update_gb_surface(struct v9x_svga3d_stream *stream,
                                   v9x_u32 sid);

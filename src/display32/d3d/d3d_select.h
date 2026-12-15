@@ -63,6 +63,8 @@
 /* The X600 on the RS690's engine: its limits add Z24S8 and the stencil
  * (d3d_rs690.c, docs\decisions\2026-12-09-rv380-x600-z24-stencil.md). */
 #define V9X_D3D_SELECT_RS690_X600 24ul
+/* VMware's SVGA3D, through the FIFO (d3d_svga.c). */
+#define V9X_D3D_SELECT_SVGA3D    25ul
 
 /*
  * valid is non-zero when the descriptor carries V9X_DD_ENGINE_VALID. The

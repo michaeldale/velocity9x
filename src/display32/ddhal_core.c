@@ -1593,6 +1593,14 @@ static DWORD v9x_flip_body(V9X_DDHAL_FLIPDATA *data)
          * success would leave the caller believing a frame was presented. */
         if (!v9x_can_set_display_start()) {
             data->ddRVal = V9X_DD_OK;
+            /* VMware's SVGA3D shows the frame by copying it to the page the
+             * host displays: declined, DirectDraw exchanges the buffers'
+             * addresses and copies nothing, so every other frame was never
+             * seen (docs\issues\2026-12-15-declined-flips-show-every-other-
+             * frame.md). */
+            if (v9x_svga_present(offset)) {
+                return V9X_DDHAL_DRIVER_HANDLED;
+            }
             ++v9x_hal->d3d_diagnostics.flip_declined;
             return V9X_DDHAL_DRIVER_NOTHANDLED;
         }
@@ -2754,6 +2762,8 @@ const V9X_ENGINE32_OPS *v9x_engine32(void)
         return &v9x_engine32_rv280;
     case V9X_DD_ENGINE_TYPE_NV34:
         return &v9x_engine32_nv34;
+    case V9X_DD_ENGINE_TYPE_VM_SVGA3D:
+        return &v9x_engine32_svga;
     default:
         break;
     }

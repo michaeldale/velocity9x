@@ -207,6 +207,15 @@
  * the family drives; VMware's SVGA II answers NONE.
  */
 #define V9X_DD_ENGINE_TYPE_VM_DISPI     22ul
+/*
+ * VMware's SVGA II with 3D turned on in the virtual machine: SVGA3D's
+ * guest-backed objects through the FIFO (engines\eng_svga.c, whose header
+ * says what each descriptor field carries for it; d3d\d3d_svga.c). Render
+ * targets and Z buffers are cleared on the host and every other Blt is the
+ * CPU's; no flips. Claimed only once the adapter has said it has 3D and the
+ * mini-VDD has given the guest RAM its surfaces need.
+ */
+#define V9X_DD_ENGINE_TYPE_VM_SVGA3D    23ul
 
 #define V9X_DD_ENGINE_CAP_SOLID_FILL    0x00000001ul
 #define V9X_DD_ENGINE_CAP_SCREEN_COPY   0x00000002ul

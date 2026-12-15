@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "velocity9x/svga3d_cmd.h"
+#include "velocity9x/svga3d_pool.h"
 #include "velocity9x/vm.h"
 
 static unsigned int failures;
@@ -246,9 +247,79 @@ static void test_guest_backed(void)
     CHECK(stream.count == 17ul && stream.overflow == V9X_FALSE);
 }
 
+static void test_engine_commands(void)
+{
+    struct v9x_svga3d_stream stream;
+    struct v9x_svga3d_rect rect;
+
+    rect.x = 10ul;
+    rect.y = 20ul;
+    rect.width = 30ul;
+    rect.height = 40ul;
+    test_start(&stream, TEST_WORDS);
+    v9x_svga3d_clear_rect(&stream, 3ul,
+                          V9X_SVGA3D_CLEAR_DEPTH | V9X_SVGA3D_CLEAR_STENCIL,
+                          0ul, 0x3f800000ul, 0x55ul, &rect);
+    CHECK(stream.count == 11ul && test_words[0] == 1057ul);
+    CHECK(test_words[3] == 6ul && test_words[5] == 0x3f800000ul &&
+          test_words[6] == 0x55ul);
+    CHECK(test_words[7] == 10ul && test_words[8] == 20ul &&
+          test_words[9] == 30ul && test_words[10] == 40ul);
+
+    test_start(&stream, TEST_WORDS);
+    v9x_svga3d_set_scissor(&stream, 3ul, &rect);
+    CHECK(stream.count == 7ul && test_words[0] == 1064ul &&
+          test_words[1] == 20ul && test_words[2] == 3ul &&
+          test_words[3] == 10ul && test_words[6] == 40ul);
+
+    /* Image id (sid, face, mip), then the box: x y z, width height depth. */
+    test_start(&stream, TEST_WORDS);
+    v9x_svga3d_update_gb_bytes(&stream, 9ul, 4096ul, 96ul);
+    CHECK(stream.count == 11ul && test_words[0] == 1101ul &&
+          test_words[1] == 36ul && test_words[2] == 9ul &&
+          test_words[4] == 0ul);
+    CHECK(test_words[5] == 4096ul && test_words[6] == 0ul &&
+          test_words[7] == 0ul && test_words[8] == 96ul &&
+          test_words[9] == 1ul && test_words[10] == 1ul);
+}
+
+static struct v9x_svga3d_pool test_pool_state;
+
+static void test_pool(void)
+{
+    struct v9x_svga3d_pool *pool = &test_pool_state;
+
+    v9x_svga3d_pool_init(pool, 100ul, 40ul);
+    CHECK(pool->free_pages == 60ul);
+    CHECK(v9x_svga3d_pool_take(pool, 0ul) == V9X_SVGA3D_POOL_NONE);
+    CHECK(v9x_svga3d_pool_take(pool, 61ul) == V9X_SVGA3D_POOL_NONE);
+    /* First fit, past the reserved pages and across a bitmap word. */
+    CHECK(v9x_svga3d_pool_take(pool, 30ul) == 40ul);
+    CHECK(v9x_svga3d_pool_take(pool, 10ul) == 70ul);
+    CHECK(v9x_svga3d_pool_take(pool, 20ul) == 80ul);
+    CHECK(pool->free_pages == 0ul);
+    CHECK(v9x_svga3d_pool_take(pool, 1ul) == V9X_SVGA3D_POOL_NONE);
+    /* Two holes that do not touch hold no run across them. */
+    v9x_svga3d_pool_give(pool, 40ul, 30ul);
+    v9x_svga3d_pool_give(pool, 80ul, 20ul);
+    CHECK(pool->free_pages == 50ul);
+    CHECK(v9x_svga3d_pool_take(pool, 31ul) == V9X_SVGA3D_POOL_NONE);
+    v9x_svga3d_pool_give(pool, 70ul, 10ul);
+    CHECK(v9x_svga3d_pool_take(pool, 60ul) == 40ul);
+    /* A run outside the block changes nothing. */
+    v9x_svga3d_pool_give(pool, 90ul, 20ul);
+    CHECK(pool->free_pages == 0ul);
+    /* The whole bitmap, whose last word is full. */
+    v9x_svga3d_pool_init(pool, V9X_SVGA3D_POOL_PAGES_MAX + 1ul, 0ul);
+    CHECK(v9x_svga3d_pool_take(pool, V9X_SVGA3D_POOL_PAGES_MAX) == 0ul);
+    CHECK(v9x_svga3d_pool_take(pool, 1ul) == V9X_SVGA3D_POOL_NONE);
+}
+
 unsigned int v9x_run_svga3d_cmd_tests(void)
 {
     failures = 0u;
+    test_engine_commands();
+    test_pool();
     test_guest_backed();
     test_surface_and_context();
     test_clear_and_dma();
