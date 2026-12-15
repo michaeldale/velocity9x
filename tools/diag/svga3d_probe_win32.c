@@ -10,12 +10,22 @@
  *   (no switch)  guest-backed objects where the adapter has them and the
  *                FIFO shows no legacy 3D version, else the legacy commands;
  *   /legacy      the legacy commands whatever the version says;
+ *   /vram        guest-backed, with the surfaces' MOBs over the off-screen
+ *                frame buffer window instead of allocated pages. VMware 26
+ *                refuses them: frame buffer memory is not main memory
+ *                (docs\decisions\2026-12-15-vm-3d-surfaces-live-in-ram.md);
+ *   /present     guest-backed, then two more stages with a render target in
+ *                allocated pages, written back and copied to the visible
+ *                screen by the CPU: Present (256x256 from row 200, left on
+ *                screen six seconds for a host capture) and PresentFull (the
+ *                whole screen, 50 frames, the draw and write-back timed
+ *                apart from the copy). The screen is saved and restored;
  *   /advance     leave NEXT_CMD where the commands end. Only under a driver
  *                that reads it back before each command (1.9.0 on).
  *
  * Legacy surfaces are the host's, filled and read back by SURFACE_DMA
  * through off-screen frame buffer memory. Guest-backed ones live in pages
- * SV3MAP.VXD allocates: five object tables, then a MOB for each surface and
+ * SV3MAP.VXD allocates: four object tables, then a MOB for each surface and
  * one for the context. State, clear and draw are the same commands.
  *
  * Stages, each a batch of commands then a fence and a full sync:
@@ -116,7 +126,11 @@ static WORD v9x_io;
 static volatile DWORD *v9x_fifo;
 static volatile DWORD *v9x_window;
 static int v9x_guest_backed;
+static volatile DWORD *v9x_block;
+static DWORD v9x_block_pages;
+static LARGE_INTEGER v9x_ticks_per_second;
 static DWORD v9x_block_page;        /* the block's first page number */
+static DWORD v9x_surface_page;      /* where the surfaces' MOBs start */
 static DWORD v9x_next;
 static DWORD v9x_min;
 static DWORD v9x_max;
@@ -125,6 +139,18 @@ static DWORD v9x_fence_value;
 static DWORD v9x_batch[V9X_SV3_BATCH_WORDS];
 static DWORD v9x_saved[V9X_SV3_WINDOW_WORDS];
 static DWORD v9x_pictures[V9X_SV3_STAGES][V9X_SV3_PIXELS];
+
+/* /present's stages. Their target follows the context in the block. */
+#define V9X_SV3_TARGET         0x00018000ul
+#define V9X_SV3_PRESENT_PAGES  1024ul
+#define V9X_SV3_SID_SCREEN     4ul
+#define V9X_SV3_MOB_SCREEN     5ul
+#define V9X_SV3_PRESENT_SIDE   256ul
+#define V9X_SV3_PRESENT_ROW    200ul
+#define V9X_SV3_PRESENT_HOLD   6000ul
+#define V9X_SV3_PRESENT_FRAMES 50ul
+#define V9X_SV3_SCREEN_WORDS   (4ul * 1024ul * 1024ul / 4ul)
+static DWORD v9x_screen_saved[V9X_SV3_SCREEN_WORDS];
 
 static void v9x_text(const char *section, const char *key, const char *value)
 {
@@ -228,7 +254,7 @@ static volatile DWORD *v9x_allocate(HANDLE device)
     DWORD result[2];
     DWORD returned = 0ul;
 
-    request[0] = V9X_SV3_BLOCK_PAGES;
+    request[0] = v9x_block_pages;
     request[1] = 0ul;
     result[0] = 0ul;
     result[1] = 0ul;
@@ -276,7 +302,7 @@ static void v9x_make_surface(struct v9x_svga3d_stream *stream, DWORD sid,
     v9x_svga3d_define_mob(stream, sid,
                           bytes <= V9X_SV3_PAGE ? V9X_SVGA3D_MOBFMT_PT_0 :
                                                   V9X_SVGA3D_MOBFMT_RANGE,
-                          v9x_block_page + offset / V9X_SV3_PAGE, bytes);
+                          v9x_surface_page + offset / V9X_SV3_PAGE, bytes);
     v9x_svga3d_define_gb_surface(stream, sid, flags, format, width, height);
     v9x_svga3d_bind_gb_surface(stream, sid, sid);
 }
@@ -480,7 +506,8 @@ static void v9x_vertices(struct v9x_svga3d_stream *stream, DWORD a, DWORD b,
     v9x_move(stream, &dma);
 }
 
-static void v9x_clear_and_draw(struct v9x_svga3d_stream *stream)
+/* The triangle, from whatever the vertex surface holds. */
+static void v9x_draw(struct v9x_svga3d_stream *stream)
 {
     static const struct v9x_svga3d_decl decls[3] = {
         { V9X_SVGA3D_DECLTYPE_FLOAT4, V9X_SVGA3D_DECLUSAGE_POSITIONT, 0ul,
@@ -491,11 +518,16 @@ static void v9x_clear_and_draw(struct v9x_svga3d_stream *stream)
           20ul }
     };
 
+    v9x_svga3d_draw_triangles(stream, V9X_SV3_CID, V9X_SV3_SID_VERTEX,
+                              V9X_SV3_STRIDE, decls, 3ul, 1ul);
+}
+
+static void v9x_clear_and_draw(struct v9x_svga3d_stream *stream)
+{
     v9x_svga3d_clear(stream, V9X_SV3_CID, V9X_SVGA3D_CLEAR_COLOR,
                      V9X_SV3_COLOUR_CLEAR, V9X_F_1, V9X_SV3_SIDE,
                      V9X_SV3_SIDE);
-    v9x_svga3d_draw_triangles(stream, V9X_SV3_CID, V9X_SV3_SID_VERTEX,
-                              V9X_SV3_STRIDE, decls, 3ul, 1ul);
+    v9x_draw(stream);
 }
 
 static void v9x_stage_clear(void)
@@ -649,6 +681,139 @@ static void v9x_stage_texture(void)
     v9x_number_key("Texture", "ExactTexels", x);
 }
 
+/* Microseconds since `start`: the low halves are enough for a second. */
+static DWORD v9x_microseconds(const LARGE_INTEGER *start)
+{
+    LARGE_INTEGER now;
+    DWORD ticks;
+    DWORD per_millisecond = v9x_ticks_per_second.u.LowPart / 1000ul;
+
+    (void)QueryPerformanceCounter(&now);
+    ticks = now.u.LowPart - start->u.LowPart;
+    if (per_millisecond == 0ul) {
+        return 0ul;
+    }
+    return ticks / per_millisecond * 1000ul +
+           ticks % per_millisecond * 1000ul / per_millisecond;
+}
+
+/* A render target in the block with the screen's pitch, `width` x
+ * `height`, cleared, drawn and written back `frames` times, a full sync
+ * each, and copied every time to the visible screen's left edge from
+ * `row`. Counts the pixels beside the target the write-back changed, which
+ * a host that ignored the pitch would. */
+static void v9x_stage_present(HANDLE device, const char *name, DWORD row,
+                              DWORD width, DWORD height, DWORD frames,
+                              DWORD hold)
+{
+    struct v9x_svga3d_stream stream;
+    volatile DWORD *screen;
+    DWORD pitch = v9x_svga_read(V9X_SVGA_REG_BYTES_PER_LINE);
+    DWORD depth = v9x_svga_read(V9X_SVGA_REG_BITS_PER_PIXEL);
+    DWORD offset = pitch * row;
+    DWORD words = pitch * height / 4ul;
+    DWORD row_words = pitch / 4ul;
+    DWORD used_words = width * (depth / 8ul) / 4ul;
+    DWORD changed = 0ul;
+    DWORD outside = 0ul;
+    DWORD draw_us = 0ul;
+    DWORD copy_us = 0ul;
+    DWORD index;
+    DWORD word;
+    volatile DWORD *target = v9x_block + V9X_SV3_TARGET / 4ul;
+    LARGE_INTEGER started;
+
+    if (V9X_SV3_TARGET + pitch * height > v9x_block_pages * V9X_SV3_PAGE ||
+        (depth != 16ul && depth != 32ul) ||
+        words > V9X_SV3_SCREEN_WORDS) {
+        v9x_text(name, "Skipped", "depth-or-size");
+        return;
+    }
+    screen = v9x_map(device, name,
+                     v9x_svga_read(V9X_SVGA_REG_FB_START) + offset,
+                     pitch * height);
+    if (screen == 0) {
+        return;
+    }
+    for (index = 0ul; index < words; ++index) {
+        v9x_screen_saved[index] = screen[index];
+        target[index] = V9X_SV3_GUARD;
+    }
+
+    v9x_svga3d_begin(&stream, v9x_batch, V9X_SV3_BATCH_WORDS);
+    v9x_svga3d_define_mob(&stream, V9X_SV3_MOB_SCREEN,
+                          V9X_SVGA3D_MOBFMT_RANGE,
+                          v9x_block_page + V9X_SV3_TARGET / V9X_SV3_PAGE,
+                          pitch * height);
+    v9x_svga3d_define_gb_surface(&stream, V9X_SV3_SID_SCREEN,
+                                 V9X_SVGA3D_SURFACE_HINT_RENDERTARGET,
+                                 depth == 16ul ? V9X_SVGA3D_R5G6B5 :
+                                                 V9X_SVGA3D_X8R8G8B8,
+                                 width, height);
+    v9x_svga3d_bind_gb_surface_pitch(&stream, V9X_SV3_SID_SCREEN,
+                                     V9X_SV3_MOB_SCREEN, pitch);
+    v9x_svga3d_set_render_target(&stream, V9X_SV3_CID, V9X_SVGA3D_RT_COLOR0,
+                                 V9X_SV3_SID_SCREEN);
+    v9x_svga3d_set_viewport(&stream, V9X_SV3_CID, width, height);
+    v9x_submit(&stream);
+
+    for (index = 0ul; index < frames; ++index) {
+        (void)QueryPerformanceCounter(&started);
+        v9x_svga3d_begin(&stream, v9x_batch, V9X_SV3_BATCH_WORDS);
+        v9x_svga3d_clear(&stream, V9X_SV3_CID, V9X_SVGA3D_CLEAR_COLOR,
+                         V9X_SV3_COLOUR_FLAT, V9X_F_1, width, height);
+        v9x_draw(&stream);
+        v9x_svga3d_readback_gb_surface(&stream, V9X_SV3_SID_SCREEN);
+        v9x_submit(&stream);
+        draw_us += v9x_microseconds(&started);
+
+        (void)QueryPerformanceCounter(&started);
+        for (word = 0ul; word < words; ++word) {
+            if (word % row_words < used_words) {
+                screen[word] = target[word];
+            }
+        }
+        copy_us += v9x_microseconds(&started);
+    }
+    v9x_number_key(name, "Frames", frames);
+    v9x_number_key(name, "DrawMicroseconds", draw_us / frames);
+    v9x_number_key(name, "CopyMicroseconds", copy_us / frames);
+
+    for (index = 0ul; index < words; ++index) {
+        if (target[index] != V9X_SV3_GUARD) {
+            if (index % row_words < used_words) {
+                ++changed;
+            } else {
+                ++outside;
+            }
+        }
+    }
+    v9x_number_key(name, "WordsInside", used_words * height);
+    v9x_number_key(name, "ChangedInside", changed);
+    v9x_number_key(name, "ChangedOutside", outside);
+    v9x_hex_key(name, "FirstWord", screen[0]);
+    v9x_hex_key(name, "AtRow10", screen[10ul * row_words +
+                                        10ul * (depth / 8ul) / 4ul]);
+    if (hold != 0ul) {
+        WritePrivateProfileStringA(0, 0, 0, V9X_SV3_INI);
+        Sleep(hold);
+    }
+    /* The driver may have queued a pointer shape meanwhile. */
+    v9x_next = v9x_fifo[V9X_SVGA_FIFO_NEXT_CMD];
+
+    v9x_svga3d_begin(&stream, v9x_batch, V9X_SV3_BATCH_WORDS);
+    v9x_svga3d_set_render_target(&stream, V9X_SV3_CID, V9X_SVGA3D_RT_COLOR0,
+                                 V9X_SVGA3D_INVALID_ID);
+    v9x_svga3d_bind_gb_surface(&stream, V9X_SV3_SID_SCREEN,
+                               V9X_SVGA3D_INVALID_ID);
+    v9x_svga3d_destroy_gb_surface(&stream, V9X_SV3_SID_SCREEN);
+    v9x_svga3d_destroy_mob(&stream, V9X_SV3_MOB_SCREEN);
+    v9x_submit(&stream);
+    for (index = 0ul; index < words; ++index) {
+        screen[index] = v9x_screen_saved[index];
+    }
+}
+
 /* Destroy what was made, then fill the lap so NEXT_CMD ends where it was. */
 static void v9x_clean_up(DWORD original)
 {
@@ -714,6 +879,7 @@ static void v9x_write_pictures(void)
 void __stdcall V9xSvga3dProbeEntry(void)
 {
     HANDLE device;
+    volatile DWORD *block;
     DWORD original;
     DWORD index;
     int executed;
@@ -789,10 +955,22 @@ void __stdcall V9xSvga3dProbeEntry(void)
             v9x_svga_write(V9X_SVGA_REG_DEV_CAP, V9X_SVGA3D_DEVCAP_3D);
             v9x_number_key("Svga", "DevCap3D",
                            v9x_svga_read(V9X_SVGA_REG_DEV_CAP));
-            v9x_window = v9x_allocate(device);
-            if (v9x_window == 0) {
+            v9x_block_pages = v9x_switch_given("/present") ?
+                                  V9X_SV3_PRESENT_PAGES :
+                                  V9X_SV3_BLOCK_PAGES;
+            block = v9x_allocate(device);
+            v9x_block = block;
+            if (block == 0) {
                 v9x_finish("NO-PAGES", 1u);
             }
+            if (v9x_switch_given("/vram")) {
+                v9x_surface_page = (v9x_svga_read(V9X_SVGA_REG_FB_START) +
+                                    V9X_SV3_WINDOW) / V9X_SV3_PAGE;
+            } else {
+                v9x_window = block;
+                v9x_surface_page = v9x_block_page;
+            }
+            v9x_hex_key("Map", "SurfacePage", v9x_surface_page);
         }
     }
     v9x_text("Report", "Path",
@@ -805,6 +983,16 @@ void __stdcall V9xSvga3dProbeEntry(void)
     v9x_stage_flat();
     v9x_stage_gouraud();
     v9x_stage_texture();
+    if (v9x_guest_backed && v9x_switch_given("/present")) {
+        (void)QueryPerformanceFrequency(&v9x_ticks_per_second);
+        v9x_stage_present(device, "Present", V9X_SV3_PRESENT_ROW,
+                          V9X_SV3_PRESENT_SIDE, V9X_SV3_PRESENT_SIDE, 1ul,
+                          V9X_SV3_PRESENT_HOLD);
+        v9x_stage_present(device, "PresentFull", 0ul,
+                          v9x_svga_read(V9X_SVGA_REG_WIDTH),
+                          v9x_svga_read(V9X_SVGA_REG_HEIGHT),
+                          V9X_SV3_PRESENT_FRAMES, 0ul);
+    }
     v9x_clean_up(original);
     for (index = 0ul; index < V9X_SV3_WINDOW_WORDS; ++index) {
         v9x_window[index] = v9x_saved[index];

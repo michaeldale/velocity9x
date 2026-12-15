@@ -226,6 +226,13 @@ static void test_guest_backed(void)
     CHECK(test_words[18] == 1104ul && test_words[20] == 7ul);
 
     test_start(&stream, TEST_WORDS);
+    v9x_svga3d_bind_gb_surface_pitch(&stream, 7ul, 9ul, 2048ul);
+    CHECK(stream.count == 5ul);
+    CHECK(test_words[0] == 1132ul && test_words[1] == 12ul &&
+          test_words[2] == 7ul && test_words[3] == 9ul &&
+          test_words[4] == 2048ul);
+
+    test_start(&stream, TEST_WORDS);
     v9x_svga3d_define_gb_context(&stream, 3ul, 9ul);
     v9x_svga3d_destroy_gb_context(&stream, 3ul);
     v9x_svga3d_destroy_gb_surface(&stream, 7ul);

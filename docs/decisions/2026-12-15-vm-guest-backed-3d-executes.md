@@ -35,7 +35,10 @@ to start over. No shader was sent.
 ## What it takes
 
 - **Five object tables** (MOB, surface, context, shader, screen target), a
-  page each here, given to the host by `SET_OTABLE_BASE`.
+  page each here, given to the host by `SET_OTABLE_BASE`. **Corrected later
+  the same day: four.** Setting the fifth, screen targets, blanks the
+  host's display, which these runs did without it being noticed
+  ([record](2026-12-15-vm-3d-surfaces-live-in-ram.md)).
 - **MOBs** by physical page number: `PT_0` for one page, `RANGE` for
   contiguous ones. The probe's pages are fixed, zeroed and contiguous,
   from `_PageAllocate`. A pool of textures will not get contiguous pages,

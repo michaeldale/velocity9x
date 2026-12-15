@@ -339,6 +339,19 @@ void v9x_svga3d_bind_gb_surface(struct v9x_svga3d_stream *stream, v9x_u32 sid,
     v9x_svga3d_put(stream, mobid);
 }
 
+void v9x_svga3d_bind_gb_surface_pitch(struct v9x_svga3d_stream *stream,
+                                      v9x_u32 sid, v9x_u32 mobid,
+                                      v9x_u32 pitch)
+{
+    if (v9x_svga3d_command(stream, V9X_SVGA3D_CMD_BIND_GB_SURFACE_WITH_PITCH,
+                           3ul) == V9X_FALSE) {
+        return;
+    }
+    v9x_svga3d_put(stream, sid);
+    v9x_svga3d_put(stream, mobid);
+    v9x_svga3d_put(stream, pitch);
+}
+
 void v9x_svga3d_update_gb_surface(struct v9x_svga3d_stream *stream,
                                   v9x_u32 sid)
 {

@@ -1,0 +1,3 @@
+2026-12-15T11:00:01.152Z -INFO vmware-vmx.exe 8784 [ws@4413 threadName="svga"] PhysMem_GetPPNListDiscontiguous: 0 non main-mem BPN 130000000c00
+2026-12-15T11:00:01.152Z -INFO vmware-vmx.exe 8784 [ws@4413 threadName="svga"] PhysMem_GetPPNListDiscontiguous: 0 non main-mem BPN 130000000c00
+2026-12-15T11:00:01.152Z -INFO vmware-vmx.exe 8784 [ws@4413 threadName="svga"] PhysMem_GetPPNListDiscontiguous: 0 non main-mem BPN 130000000c00

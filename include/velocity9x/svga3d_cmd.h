@@ -52,6 +52,7 @@
 /* SVGA3dSurfaceFormat. */
 #define V9X_SVGA3D_X8R8G8B8            1ul
 #define V9X_SVGA3D_A8R8G8B8            2ul
+#define V9X_SVGA3D_R5G6B5              3ul
 #define V9X_SVGA3D_BUFFER              37ul
 
 /* SVGA3dSurface1Flags: hints only. */
@@ -214,14 +215,18 @@ void v9x_svga3d_draw_triangles(struct v9x_svga3d_stream *stream, v9x_u32 cid,
 #define V9X_SVGA3D_CMD_DEFINE_GB_CONTEXT    1107ul
 #define V9X_SVGA3D_CMD_DESTROY_GB_CONTEXT   1108ul
 #define V9X_SVGA3D_CMD_BIND_GB_CONTEXT      1109ul
+#define V9X_SVGA3D_CMD_BIND_GB_SURFACE_WITH_PITCH 1132ul
 
-/* SVGAOTableType: the tables a Direct3D 9 class context needs, 0 to 4. */
+/* SVGAOTableType: the tables a Direct3D 9 class context needs, 0 to 3, and
+ * the screen targets'. VMware 26 takes the visible screen away when the
+ * fifth is set, so nothing here sets it (docs\decisions\
+ * 2026-12-15-vm-3d-surfaces-live-in-ram.md). */
 #define V9X_SVGA3D_OTABLE_MOB               0ul
 #define V9X_SVGA3D_OTABLE_SURFACE           1ul
 #define V9X_SVGA3D_OTABLE_CONTEXT           2ul
 #define V9X_SVGA3D_OTABLE_SHADER            3ul
 #define V9X_SVGA3D_OTABLE_SCREENTARGET      4ul
-#define V9X_SVGA3D_OTABLE_COUNT             5ul
+#define V9X_SVGA3D_OTABLE_COUNT             4ul /* those that are set */
 
 /* SVGAMobFormat: how a base page number leads to the memory. PT_0 is the
  * one page itself; RANGE is contiguous pages from it. */
@@ -245,6 +250,11 @@ void v9x_svga3d_destroy_gb_surface(struct v9x_svga3d_stream *stream,
 /* `mobid` V9X_SVGA3D_INVALID_ID unbinds. */
 void v9x_svga3d_bind_gb_surface(struct v9x_svga3d_stream *stream, v9x_u32 sid,
                                 v9x_u32 mobid);
+/* The same for a MOB whose rows are `pitch` bytes apart rather than packed,
+ * as a DirectDraw surface's are. */
+void v9x_svga3d_bind_gb_surface_pitch(struct v9x_svga3d_stream *stream,
+                                      v9x_u32 sid, v9x_u32 mobid,
+                                      v9x_u32 pitch);
 /* The guest wrote the surface's MOB; the host must take it. */
 void v9x_svga3d_update_gb_surface(struct v9x_svga3d_stream *stream,
                                   v9x_u32 sid);

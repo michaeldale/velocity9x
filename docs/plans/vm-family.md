@@ -200,9 +200,14 @@ unchanged.
     triangle; not yet by the HAL.
   - Done 2026-12-15: `vm_hw16.c` reads `NEXT_CMD` back before each command,
     so a second writer can share the FIFO.
-  - Next: the mini-VDD allocates the object tables and MOB pages (page
-    lists, not only contiguous runs) and maps the FIFO for the HAL; the
-    family's engine descriptor claims an SVGA3D engine when
+  - Design measured 2026-12-15
+    ([record](../decisions/2026-12-15-vm-3d-surfaces-live-in-ram.md)):
+    surfaces need copies in RAM, as frame buffer memory cannot back them;
+    a frame goes to the screen by a write-back and a CPU copy (2.7 ms at
+    1024x768x16); the screen-target table must not be set.
+  - Next: the mini-VDD allocates one contiguous block at start-up for the
+    object tables and MOBs and maps the FIFO for the HAL; the family's
+    engine descriptor claims an SVGA3D engine when
     `SVGA_CAP_GBOBJECTS` is set and device cap 0 reads 1; the HAL writes
     the FIFO under the Win16 lock.
   - A completed fence does not prove a draw: the host drops commands it
@@ -210,8 +215,8 @@ unchanged.
 - **5b, a triangle.**
   - Render target, depth buffer, vertex buffer and draw, with the
     fixed-function state commands. No shader generator is needed for them.
-  - Presentation: measure a screen target against a readback into video
-    memory.
+  - Surface copies on the GeForce 210 engine's pattern (`d3d_nv50.c`):
+    refreshed by `surface_written`, written back in `wait_idle`.
 - **5c, the Direct3D HAL rows.**
   - V9XD32 and V9XD9 on the host GPU.
   - Then 3DMark 2000 and 2001 SE complete.

@@ -43,7 +43,7 @@ SV3_ST_REFUSED          equ 4
 ; Input: page count, 0. Output: linear address, physical address (both 0
 ; when refused).
 SV3_DIOC_PAGES          equ 2
-SV3_PAGES_MAX           equ 64
+SV3_PAGES_MAX           equ 1024
 SV3_PAGE_MAX_PHYS       equ 0fffffh     ; page numbers below 4 GiB
 
 VxD_LOCKED_DATA_SEG
