@@ -39,9 +39,7 @@ BYTE *v9x_svga_vertices(DWORD bytes, DWORD *offset_out);
 /* d3d_svga.c. New tables: no surface stands, and the context's states are
  * said again. `reserved` of the block's `pages` are eng_svga.c's. */
 void v9x_d3d_svga_reset(DWORD pages, DWORD reserved);
-/* Every render target drawn on the host back into video memory. */
-int v9x_d3d_svga_resolve(void);
-/* The page at `offset`, resolved, copied to the visible one. */
+/* The page at `offset`, written back, copied to the visible one. */
 int v9x_d3d_svga_show(DWORD offset);
 /* Clears a rectangle of a render target or a Z buffer on the host; `mask`
  * is fill_masked's, 0 for the whole cell. A V9X_BLT_* outcome. */

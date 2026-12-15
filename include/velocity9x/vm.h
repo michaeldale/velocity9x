@@ -101,9 +101,12 @@
 /* SVGA3D (Phase 5): the guest RAM asked of the mini-VDD for the
  * guest-backed objects, at most and at least. A 1024x768x32 target with
  * its 32-bit Z is 6 MiB before any texture, so less than the least is not
- * worth starting 3D for. */
-#define V9X_VM_POOL_BYTES_MAX      0x02000000ul
+ * worth starting 3D for. The most is the mini-VDD's
+ * (V9XMINI_FN_VM_POOL). */
+#define V9X_VM_POOL_BYTES_MAX      0x04000000ul
 #define V9X_VM_POOL_BYTES_MIN      0x00800000ul
+#define V9X_VM_HEAP_POOL_MIN       0x02000000ul
+#define V9X_VM_POOL_ROUND_PAGES    4096ul
 
 /* Bochs DISPI. */
 #define V9X_DISPI_INDEX_PORT       0x01ceu
@@ -238,6 +241,11 @@ v9x_u32 v9x_vm_cursor_define_bytes(v9x_u16 width, v9x_u16 height,
 v9x_u32 v9x_vm_pool_bytes(v9x_u32 pages);
 /* The next size to try when Windows had no block of `bytes`: half, or 0. */
 v9x_u32 v9x_vm_pool_smaller(v9x_u32 bytes);
+/* How much of a block of `bytes` DirectDraw gets as a texture heap: three
+ * eighths, since every texture there, every one in video memory and the
+ * render targets have a copy in the rest; none of one under 32 MiB, which
+ * the copies need whole. */
+v9x_u32 v9x_vm_heap_bytes(v9x_u32 bytes);
 
 v9x_status v9x_vm_probe(
     struct v9x_backend_state *state,

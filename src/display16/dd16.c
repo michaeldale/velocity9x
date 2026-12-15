@@ -606,10 +606,19 @@ static void v9x_dd_engine_pool(V9X_DD_SHARED FAR *shared,
         return;
     }
     offset = device->engine_pool(&bytes);
+#ifdef V9X_VM_FAMILY
+    /* VMware's is guest RAM mapped apart from the frame buffer, at a
+     * wrapped offset from it (vm_hw16.c, v9x_vm_texture_heap). */
+    (void)mapped;
+    if (bytes == 0ul || offset < shared->fb.vram_bytes) {
+        return;
+    }
+#else
     if (bytes == 0ul || offset < shared->fb.vram_bytes ||
         offset > mapped || bytes > mapped - offset) {
         return;
     }
+#endif
     shared->engine.pool_offset = offset;
     shared->engine.pool_bytes = bytes;
 }

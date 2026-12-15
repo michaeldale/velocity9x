@@ -137,6 +137,29 @@ static unsigned long v9x_vm_pool_linear;
 static unsigned long v9x_vm_pool_physical;
 static unsigned long v9x_vm_pool_size;
 
+/*
+ * hw16.h engine_pool: DirectDraw's texture heap, the end of the block that
+ * the HAL is not given. VMware holds video memory to 16 MiB, whatever the
+ * virtual machine asks for, and two 1024x768x32 buffers and their Z take
+ * nine of them (docs\decisions\2026-12-16-vm-3dmark2001-half-frames.md).
+ * The offset is from the frame buffer's mapping, and wraps: the block is
+ * mapped on its own, on either side of it. Asked after
+ * fill_engine_descriptor, which is told where that mapping is.
+ */
+static unsigned long v9x_vm_fb_linear;
+
+static unsigned long v9x_vm_texture_heap(unsigned long *bytes)
+{
+    *bytes = 0ul;
+    if (v9x_vm_interface != V9X_VM_IFACE_SVGA ||
+        v9x_vm_3d_state != V9X_VM_3D_READY || v9x_vm_fb_linear == 0ul) {
+        return 0ul;
+    }
+    *bytes = v9x_vm_heap_bytes(v9x_vm_pool_size);
+    return v9x_vm_pool_linear + (v9x_vm_pool_size - *bytes) -
+           v9x_vm_fb_linear;
+}
+
 /* hw16.h engine_reserve_offset: the block's physical address. */
 static unsigned long v9x_vm_pool_address(void)
 {
@@ -160,7 +183,7 @@ static void v9x_vm_fill_engine_descriptor(
     unsigned long *engine_caps, unsigned long *gtt_linear_base,
     unsigned long *ring_linear_base, unsigned long *ring_bytes)
 {
-    (void)framebuffer_linear_base;
+    v9x_vm_fb_linear = framebuffer_linear_base;
     *control_linear_base = 0ul;
     *mapped_aperture_bytes = 0ul;
     *gtt_linear_base = 0ul;
@@ -179,7 +202,7 @@ static void v9x_vm_fill_engine_descriptor(
         *gtt_linear_base = ((unsigned long)v9x_vm_mode_count << 16) |
                            (unsigned long)v9x_vm_io_base;
         *ring_linear_base = v9x_vm_pool_linear;
-        *ring_bytes = v9x_vm_pool_size;
+        *ring_bytes = v9x_vm_pool_size - v9x_vm_heap_bytes(v9x_vm_pool_size);
     } else {
         *engine_type = V9X_DD_ENGINE_TYPE_NONE;
         *engine_caps = 0ul;
@@ -198,7 +221,8 @@ const V9X_HW16_DEVICE v9x_vm_svga2_device = {
      * asks the adapter (SVGA_REG_FB_START) rather than this. */
     1u,
     0u, 0ul, v9x_vm_pool_address,
-    0u, 0, 0u
+    0u, 0, 0u,
+    v9x_vm_texture_heap
 };
 
 /* VirtualBox's own 80EE:BEEF is not listed until it is measured (plan
@@ -1069,6 +1093,8 @@ static void v9x_vm_publish_diagnostics(const V9X_HW16_DEVICE *device,
     write("VmRamPages", number);
     v9x_vm_format_u32(number, v9x_vm_pool_size);
     write("VmPoolBytes", number);
+    v9x_vm_format_u32(number, v9x_vm_heap_bytes(v9x_vm_pool_size));
+    write("VmTextureHeap", number);
     v9x_vm_format_hex32(number, v9x_vm_pool_physical);
     write("VmPoolPhysical", number);
     v9x_vm_format_hex32(number, v9x_vm_pool_linear);

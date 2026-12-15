@@ -221,12 +221,16 @@ unchanged.
   - Render target, depth buffer, vertex buffer and draw, with the
     fixed-function state commands. No shader generator is needed for them.
   - Surface copies on the GeForce 210 engine's pattern (`d3d_nv50.c`):
-    refreshed by `surface_written`, written back in `wait_idle`.
+    refreshed by `surface_written`, written back by `cpu_access` (in
+    `wait_idle` until 2026-12-16).
   - **Done 2026-12-15**, with textures, Z16 and D24S8, stencil, blending,
     fog, colour keys and full-screen flips by a copy. V9XD32, V9XGLP and
     V9XGLIDP pass
     ([record](../decisions/2026-12-15-vm-svga3d-engine-draws.md)).
   - Done 2026-12-15: mipmaps and two texture stages (same record).
+  - Done 2026-12-16: 3DMark 2001 SE completes and looks right, after two
+    fixes: surfaces written back one at a time, and a texture heap in guest
+    RAM ([record](../decisions/2026-12-16-vm-3dmark2001-half-frames.md)).
   - Next: a game, DXT, shaders for DirectX 8 and 9, and flips where there is no engine
     ([issue](../issues/2026-12-15-declined-flips-show-every-other-frame.md)).
 - **5c, the Direct3D HAL rows.**

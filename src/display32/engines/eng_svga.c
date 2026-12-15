@@ -368,15 +368,14 @@ static int v9x_svga_can_blt(void)
 }
 
 /*
- * The CPU is about to touch video memory: everything drawn goes back there
- * first. Uploads still queued read copies, not video memory, so they are
- * not waited for. A caller that will not wait is served the same, since
- * answering busy would leave the drawing where it is for ever.
+ * Nothing the host does touches video memory by itself: it draws in guest
+ * RAM, and d3d_svga.c copies a surface back when the CPU is about to use
+ * it (cpu_access). So video memory is always idle.
  */
 static int v9x_svga_wait_idle(int wait)
 {
     (void)wait;
-    return v9x_svga_validate() && v9x_d3d_svga_resolve();
+    return v9x_svga_validate();
 }
 
 static int v9x_svga_fill(V9X_DDHAL_BLTDATA *data, DWORD offset,

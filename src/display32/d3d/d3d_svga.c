@@ -13,11 +13,14 @@
  *   written  DirectDraw is about to write video memory under a dirty copy:
  *            once the drawing has gone back, the copy is stale
  *
- * Drawing goes back when the CPU is about to look - a Lock, a Flip, a Blt -
- * through eng_svga.c's wait_idle. A Z buffer does not, only when it is
- * itself locked: nothing else reads one, and writing it back would cost
- * every frame a copy as big as the picture's. Hence depth_tiled in the
- * limits: the CPU never fills one behind the host's back.
+ * Drawing goes back when the CPU is about to touch that very surface - a
+ * Lock of it, a Blt from or to it, a flip to it - through cpu_access, and
+ * not on a drain that names none. Until 2026-12-16 every drain wrote every
+ * target back, so a texture locked in the middle of a frame put half a
+ * frame on the screen, the back buffer being the visible page every other
+ * flip (3DMark 2001 SE, boot 40). A Z buffer is written back for a Lock
+ * alone; depth_tiled in the limits keeps the CPU from filling one behind
+ * the host's back.
  *
  * The state map is d3d_svga_map.c, the commands svga3d_cmd.c, both
  * host-tested. HAL statics are shared by every process, as video memory and
@@ -392,30 +395,6 @@ static int v9x_d3d_svga_flush(V9X_D3D_SVGA_SURFACE *entry)
     return v9x_d3d_svga_put_back(entry);
 }
 
-int v9x_d3d_svga_resolve(void)
-{
-    DWORD index;
-    int ok = 1;
-
-    for (index = 0ul; index < v9x_d3d_svga_high; ++index) {
-        V9X_D3D_SVGA_SURFACE *entry = &v9x_d3d_svga_surfaces[index];
-
-        if (entry->used != 0ul && entry->dirty != 0ul &&
-            entry->depth == 0ul) {
-            v9x_d3d_svga_read_back(entry);
-        }
-    }
-    for (index = 0ul; index < v9x_d3d_svga_high; ++index) {
-        V9X_D3D_SVGA_SURFACE *entry = &v9x_d3d_svga_surfaces[index];
-
-        if (entry->used != 0ul && entry->dirty != 0ul &&
-            entry->depth == 0ul && !v9x_d3d_svga_put_back(entry)) {
-            ok = 0;
-        }
-    }
-    return ok;
-}
-
 /* The host's surface and its pages given up, whatever it held. */
 static void v9x_d3d_svga_drop(V9X_D3D_SVGA_SURFACE *entry)
 {
@@ -502,11 +481,24 @@ static int v9x_d3d_svga_same(const V9X_D3D_SVGA_SURFACE *entry,
     return 1;
 }
 
-/* The bytes of the wanted surface's copy, or 0 when a level is not whole
- * inside video memory. */
-static DWORD v9x_d3d_svga_bytes(const V9X_D3D_SVGA_SURFACE *wanted)
+/* Whether `bytes` from `offset` lie in video memory, or in the texture heap
+ * in guest RAM (engine.pool_offset, which may wrap). */
+static int v9x_d3d_svga_inside(DWORD offset, DWORD bytes)
 {
     DWORD vram = v9x_hal->fb.vram_bytes;
+    DWORD heap = v9x_hal->engine.pool_bytes;
+
+    if (offset < vram) {
+        return bytes <= vram - offset;
+    }
+    offset -= v9x_hal->engine.pool_offset;
+    return offset < heap && bytes <= heap - offset;
+}
+
+/* The bytes of the wanted surface's copy, or 0 when a level is not whole
+ * inside one of them. */
+static DWORD v9x_d3d_svga_bytes(const V9X_D3D_SVGA_SURFACE *wanted)
+{
     DWORD bytes = 0ul;
     DWORD level;
 
@@ -519,10 +511,9 @@ static DWORD v9x_d3d_svga_bytes(const V9X_D3D_SVGA_SURFACE *wanted)
         DWORD width = v9x_d3d_svga_edge(wanted->width, level);
         DWORD height = v9x_d3d_svga_edge(wanted->height, level);
 
-        if (wanted->level_offset[level] > vram ||
-            wanted->level_pitch[level] < width * wanted->cell ||
-            wanted->level_pitch[level] * height >
-                vram - wanted->level_offset[level]) {
+        if (wanted->level_pitch[level] < width * wanted->cell ||
+            !v9x_d3d_svga_inside(wanted->level_offset[level],
+                                 wanted->level_pitch[level] * height)) {
             return 0ul;
         }
         bytes += width * wanted->host_cell * height;
@@ -676,7 +667,8 @@ static int v9x_d3d_svga_refresh(V9X_D3D_SVGA_SURFACE *entry,
  * A flip. The host shows the page at offset 0 and no other, and DirectDraw
  * exchanges the two buffers' addresses after a flip, so every other frame
  * is drawn in that page. Such a frame was drawn on the host and reached the
- * page whole when the flip drained it; the others are copied there. What a
+ * page whole when the flip named it (cpu_access); the others are copied
+ * there. What a
  * program draws in that page with the CPU is seen as it is drawn.
  */
 int v9x_d3d_svga_show(DWORD offset)
@@ -812,7 +804,7 @@ static void v9x_d3d_svga_want_levels(V9X_D3D_SVGA_SURFACE *wanted,
                 v9x_d3d_svga_edge(wanted->height, wanted->levels)) {
             return;
         }
-        offset = v9x_surface_offset(next);
+        offset = v9x_surface_sample_offset(next);
         if (offset == 0xfffffffful) {
             return;
         }
@@ -864,7 +856,7 @@ static int v9x_d3d_svga_want_texture(V9X_D3D_SVGA_SURFACE *wanted,
         surface->lpGbl->lPitch <= 0l) {
         return 0;
     }
-    offset = v9x_surface_offset(surface);
+    offset = v9x_surface_sample_offset(surface);
     format = v9x_d3d_svga_format_of(surface);
     if (offset == 0xfffffffful || format == 0) {
         return 0;
@@ -1465,7 +1457,7 @@ static V9X_D3D_SVGA_SURFACE *v9x_d3d_svga_surface_of(
         !v9x_svga_validate()) {
         return 0;
     }
-    offset = v9x_surface_offset(surface);
+    offset = v9x_surface_sample_offset(surface);
     if (offset == 0xfffffffful) {
         return 0;
     }
@@ -1500,19 +1492,20 @@ static void v9x_d3d_svga_destroy_surface(V9X_DDHAL_DESTROYSURFACEDATA *data)
     }
 }
 
-/* A Z buffer the CPU is about to read, which no drain writes back. */
-static void v9x_d3d_svga_lock_surface(const V9X_DD_SURFACE_LCL *surface)
+/* The CPU is about to read or write this surface: what the host has drawn
+ * in it goes back to video memory. */
+static void v9x_d3d_svga_cpu_access(const V9X_DD_SURFACE_LCL *surface)
 {
     V9X_D3D_SVGA_SURFACE *entry = v9x_d3d_svga_surface_of(surface);
 
-    if (entry != 0 && entry->depth != 0ul) {
+    if (entry != 0) {
         (void)v9x_d3d_svga_flush(entry);
     }
 }
 
-/* An Unlock, after its Lock drained the drawing: video memory is newer. Or
- * a Blt about to start, perhaps before its drain: see `written` at the
- * top. A clear is such a Blt and needs neither. */
+/* An Unlock, after its Lock wrote the drawing back: video memory is newer.
+ * Or a Blt about to start, before cpu_access: see `written` at the top. A
+ * clear is such a Blt and needs neither. */
 static void v9x_d3d_svga_surface_written(const V9X_DD_SURFACE_LCL *surface)
 {
     V9X_D3D_SVGA_SURFACE *entry = v9x_d3d_svga_surface_of(surface);
@@ -1541,8 +1534,14 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_svga = {
     0,                                  /* draw_indexed */
     0,                                  /* draw_tnl */
     0,                                  /* tnl_available */
-    v9x_d3d_svga_lock_surface,
+    0,                                  /* lock_surface */
     0,                                  /* unlock_surface */
     0,                                  /* draw_shader */
-    v9x_d3d_svga_surface_written
+    v9x_d3d_svga_surface_written,
+    0ul,                                /* ddi9 */
+    0,                                  /* draw_shader9 */
+    0,                                  /* texture_level */
+    0,                                  /* texture_write_cells */
+    0,                                  /* volume_slice */
+    v9x_d3d_svga_cpu_access
 };

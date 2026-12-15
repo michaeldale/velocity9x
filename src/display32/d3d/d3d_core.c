@@ -2059,6 +2059,16 @@ void v9x_d3d_surface_written(const V9X_DD_SURFACE_LCL *surface)
     ops->surface_written(surface);
 }
 
+void v9x_d3d_cpu_access(const V9X_DD_SURFACE_LCL *surface)
+{
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
+
+    if (surface == 0 || ops == 0 || ops->cpu_access == 0) {
+        return;
+    }
+    ops->cpu_access(surface);
+}
+
 /*
  * The surface the context has a texture bound to, or null.
  *
@@ -8374,6 +8384,8 @@ static int v9x_d3d_ddi7_texblt(V9X_D3D_CONTEXT *context,
     destination = (const V9X_DD_SURFACE_LCL *)destination_entry->surface;
     source = (const V9X_DD_SURFACE_LCL *)source_entry->surface;
     (void)v9x_render_drain(1);
+    v9x_d3d_cpu_access(destination);
+    v9x_d3d_cpu_access(source);
     v9x_d3d_texblt_chain(words, destination, source);
     dest_faces = v9x_d3d_held_faces(destination_entry);
     source_faces = v9x_d3d_held_faces(source_entry);

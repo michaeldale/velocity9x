@@ -211,8 +211,9 @@
         # V9X_HW16_SET_MODE: the set_mode hook.
         # V9X_HW_CURSOR: SetCursor and MoveCursor are vm_hw16.c's (the host
         # cursor through cursor bypass 3).
+        # V9X_VM_FAMILY: the texture heap outside the frame buffer (dd16.c).
         Defines = @('V9X_D3D_DEFAULT_REQUEST=2', 'V9X_D3D_PREFER_CHIP',
-                    'V9X_HW16_SET_MODE', 'V9X_HW_CURSOR')
+                    'V9X_HW16_SET_MODE', 'V9X_HW_CURSOR', 'V9X_VM_FAMILY')
         RuntimeDefines = @('V9X_VM_FAMILY', 'V9X_HW_CURSOR')
         SkeletonOutput = 'build\win16-ddi-vm'
         PackageOutput = 'build\win98se-vm'

@@ -202,8 +202,14 @@ v9x_u32 v9x_vm_cursor_mask_word(const v9x_u8 *mask, v9x_u16 width_bytes,
 v9x_u32 v9x_vm_pool_bytes(v9x_u32 pages)
 {
     /* An eighth of the pages, in bytes: pages * 4096 / 8. Compared in
-     * pages, so a machine of 4 GiB does not overflow. */
-    v9x_u32 eighth_pages = pages / 8ul;
+     * pages, so a machine of 4 GiB does not overflow. Windows counts a
+     * little less than the machine has - 130,788 of 512 MiB's 131,072 - so
+     * the count goes up to a whole 16 MiB first; every guest given a power
+     * of two would otherwise get half. */
+    v9x_u32 eighth_pages =
+        (pages / V9X_VM_POOL_ROUND_PAGES +
+         (pages % V9X_VM_POOL_ROUND_PAGES != 0ul ? 1ul : 0ul)) *
+        (V9X_VM_POOL_ROUND_PAGES / 8ul);
     v9x_u32 bytes = V9X_VM_POOL_BYTES_MAX;
 
     while (bytes >= V9X_VM_POOL_BYTES_MIN) {
@@ -219,6 +225,11 @@ v9x_u32 v9x_vm_pool_smaller(v9x_u32 bytes)
 {
     bytes /= 2ul;
     return bytes >= V9X_VM_POOL_BYTES_MIN ? bytes : 0ul;
+}
+
+v9x_u32 v9x_vm_heap_bytes(v9x_u32 bytes)
+{
+    return bytes >= V9X_VM_HEAP_POOL_MIN ? bytes / 8ul * 3ul : 0ul;
 }
 
 v9x_u32 v9x_vm_cursor_define_bytes(v9x_u16 width, v9x_u16 height,

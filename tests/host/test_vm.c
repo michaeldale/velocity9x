@@ -27,15 +27,19 @@ unsigned int v9x_run_vm_tests(void)
     CHECK(v9x_vm_choose_interface(0xffffu, 0u) == V9X_VM_IFACE_NONE);
     CHECK(v9x_vm_choose_interface(0xffffu, 1u) == V9X_VM_IFACE_SVGA);
 
-    /* SVGA3D's RAM: an eighth of the machine, 8 to 32 MiB. The test guest
-     * has 512 MiB. */
-    CHECK(v9x_vm_pool_bytes(0x20000ul) == 0x02000000ul);
+    /* SVGA3D's RAM: an eighth of the machine, 8 to 64 MiB. The test guest
+     * has 512 MiB, of which Windows counts 130,788 pages. */
+    CHECK(v9x_vm_pool_bytes(0x20000ul) == 0x04000000ul);
+    CHECK(v9x_vm_pool_bytes(130788ul) == 0x04000000ul);
+    CHECK(v9x_vm_heap_bytes(0x04000000ul) == 0x01800000ul);
+    CHECK(v9x_vm_heap_bytes(0x02000000ul) == 0x00c00000ul);
+    CHECK(v9x_vm_heap_bytes(0x01000000ul) == 0ul);
     CHECK(v9x_vm_pool_bytes(0x10000ul) == 0x02000000ul);
-    CHECK(v9x_vm_pool_bytes(0xfffful) == 0x01000000ul);
-    CHECK(v9x_vm_pool_bytes(0x4000ul) == 0x00800000ul);
-    CHECK(v9x_vm_pool_bytes(0x3ffful) == 0ul);
+    CHECK(v9x_vm_pool_bytes(0xf000ul) == 0x01000000ul);
+    CHECK(v9x_vm_pool_bytes(0x3ffful) == 0x00800000ul);
+    CHECK(v9x_vm_pool_bytes(0x3000ul) == 0ul);
     CHECK(v9x_vm_pool_bytes(0ul) == 0ul);
-    CHECK(v9x_vm_pool_bytes(0x00100000ul) == 0x02000000ul);
+    CHECK(v9x_vm_pool_bytes(0x00100000ul) == 0x04000000ul);
     CHECK(v9x_vm_pool_smaller(0x02000000ul) == 0x01000000ul);
     CHECK(v9x_vm_pool_smaller(0x01000000ul) == 0x00800000ul);
     CHECK(v9x_vm_pool_smaller(0x00800000ul) == 0ul);

@@ -1212,6 +1212,9 @@ void v9x_d3d_unlock_surface(const V9X_DD_SURFACE_LCL *surface);
 /* A surface changed outside the engine: an Unlock or a Blt's destination
  * (d3d_internal.h, surface_written). */
 void v9x_d3d_surface_written(const V9X_DD_SURFACE_LCL *surface);
+/* The CPU is about to read or write the surface in video memory
+ * (d3d_internal.h, cpu_access). */
+void v9x_d3d_cpu_access(const V9X_DD_SURFACE_LCL *surface);
 V9X_D3D_COLOR_KEY *v9x_d3d_color_key_find(const V9X_DD_SURFACE_LCL *surface);
 /* This depth surface's cell: 2, 4 for a 32-bit one the engine takes, 0
  * when the engine has none or does not take this one. */

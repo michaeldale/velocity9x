@@ -1054,6 +1054,18 @@ typedef struct v9x_d3d_engine_ops {
      */
     int (*volume_slice)(const V9X_DD_SURFACE_LCL *level, DWORD z,
                         DWORD *memory);
+
+    /*
+     * The CPU is about to read or write this surface in video memory,
+     * APPENDED 2026-12-16 under the same rule (docs\decisions\2026-12-16-
+     * vm-3dmark2001-half-frames.md): a Lock, after its drain; either side
+     * of a Blt or TEXBLT the CPU makes; the surface a flip shows. For an
+     * engine that draws somewhere else and writes a surface back only when
+     * it is wanted: VMware's SVGA3D. Unlike lock_surface it has no pair.
+     * Null for an engine that draws in video memory, which the positional
+     * initialisers get by omission.
+     */
+    void (*cpu_access)(const V9X_DD_SURFACE_LCL *surface);
 } V9X_D3D_ENGINE_OPS;
 
 /* The engine for the chip this HAL was handed, or null when it has none. */

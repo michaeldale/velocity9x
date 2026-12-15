@@ -540,10 +540,9 @@ DWORD v9x_surface_sample_offset(const V9X_DD_SURFACE_LCL *surface)
         (v9x_hal->fb.flags & V9X_DD_FB_VALID) == 0ul) {
         return offset;
     }
+    /* Unsigned, so a pool below the frame buffer is at a wrapped offset
+     * (VMware's, vm_hw16.c), and an address in neither fails the bounds. */
     address = surface->lpGbl->fpVidMem;
-    if (address < v9x_hal->fb.linear_base) {
-        return 0xfffffffful;
-    }
     offset = address - v9x_hal->fb.linear_base;
     if (offset < v9x_hal->engine.pool_offset ||
         offset - v9x_hal->engine.pool_offset >= v9x_hal->engine.pool_bytes) {
@@ -1598,6 +1597,8 @@ static DWORD v9x_flip_body(V9X_DDHAL_FLIPDATA *data)
              * addresses and copies nothing, so every other frame was never
              * seen (docs\issues\2026-12-15-declined-flips-show-every-other-
              * frame.md). */
+            v9x_d3d_cpu_access(
+                (const V9X_DD_SURFACE_LCL *)data->lpSurfTarg);
             if (v9x_svga_present(offset)) {
                 ++v9x_hal->d3d_diagnostics.flip_handled;
                 return V9X_DDHAL_DRIVER_HANDLED;
@@ -2214,8 +2215,10 @@ static DWORD v9x_lock_body(V9X_DDHAL_LOCKDATA *data)
         return V9X_DDHAL_DRIVER_HANDLED;
     }
     /* Drained: an engine that keeps the surface in its own layout makes
-     * it linear for the CPU now (d3d_internal.h, lock_surface). */
+     * it linear for the CPU now (d3d_internal.h, lock_surface), and one
+     * that draws elsewhere writes it back (cpu_access). */
     v9x_d3d_lock_surface((const V9X_DD_SURFACE_LCL *)data->lpDDSurface);
+    v9x_d3d_cpu_access((const V9X_DD_SURFACE_LCL *)data->lpDDSurface);
     v9x_shadow_note_lock(data);
     data->ddRVal = V9X_DD_OK;
     v9x_trace_exit(V9X_TRACE_LOCK, data->ddRVal);
@@ -2857,6 +2860,8 @@ static DWORD v9x_srccopy_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
         data->ddRVal = V9X_DDERR_WASSTILLDRAWING;
         return V9X_DDHAL_DRIVER_HANDLED;
     }
+    v9x_d3d_cpu_access((const V9X_DD_SURFACE_LCL *)data->lpDDSrcSurface);
+    v9x_d3d_cpu_access((const V9X_DD_SURFACE_LCL *)data->lpDDDestSurface);
 
     shadow = v9x_shadow_for(destination_offset);
     if (shadow == 0) {
@@ -2955,6 +2960,7 @@ static DWORD v9x_colorfill_body(V9X_DDHAL_BLTDATA *data, int *engine_used)
         data->ddRVal = V9X_DDERR_WASSTILLDRAWING;
         return V9X_DDHAL_DRIVER_HANDLED;
     }
+    v9x_d3d_cpu_access((const V9X_DD_SURFACE_LCL *)data->lpDDDestSurface);
     v9x_cpu_fill(data, offset, bytes_per_pixel);
     /* A fill is all writes, so the shadow's copy is a second fill rather
      * than a copy out (see v9x_shadow_for). */
