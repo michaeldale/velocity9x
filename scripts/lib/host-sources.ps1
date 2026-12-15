@@ -417,6 +417,9 @@ function Get-V9xHostSourceNames {
         'tests\host\test_d3d_sblock.c',
         # The vm family's interface choice (vm_policy.c is a Backend source).
         'tests\host\test_vm.c',
+        # The SVGA3D command words (docs\plans\vm-family.md, Phase 5a).
+        'src\chipsets\vm\svga3d_cmd.c',
+        'tests\host\test_svga3d_cmd.c',
         # The Direct3D 7 T&L device's front end.
         'src\display32\d3d\d3d_tnl.c',
         'tests\host\test_d3d_tnl.c',

@@ -1,0 +1,203 @@
+/*
+ * The legacy SVGA3D command words (src\chipsets\vm\svga3d_cmd.c) against
+ * the layouts in VMware's svga3d_cmd.h: each command's id, its byte count,
+ * and where the fields the host acts on land.
+ */
+#include <stdio.h>
+#include <string.h>
+
+#include "velocity9x/svga3d_cmd.h"
+#include "velocity9x/vm.h"
+
+static unsigned int failures;
+
+#define CHECK(condition) \
+    do { \
+        if (!(condition)) { \
+            printf("svga3d_cmd: %s:%d: %s\n", __FILE__, __LINE__, \
+                   #condition); \
+            ++failures; \
+        } \
+    } while (0)
+
+#define TEST_WORDS 64u
+#define TEST_GUARD 0xa5a5a5a5ul
+
+static v9x_u32 test_words[TEST_WORDS + 1u];
+
+static void test_start(struct v9x_svga3d_stream *stream, v9x_u32 capacity)
+{
+    unsigned int index;
+
+    for (index = 0u; index <= TEST_WORDS; ++index) {
+        test_words[index] = TEST_GUARD;
+    }
+    v9x_svga3d_begin(stream, test_words, capacity);
+}
+
+static void test_surface_and_context(void)
+{
+    struct v9x_svga3d_stream stream;
+
+    test_start(&stream, TEST_WORDS);
+    v9x_svga3d_define_surface(&stream, 7ul,
+                              V9X_SVGA3D_SURFACE_HINT_RENDERTARGET,
+                              V9X_SVGA3D_A8R8G8B8, 64ul, 32ul);
+    CHECK(stream.count == 14ul);
+    CHECK(test_words[0] == 1040ul && test_words[1] == 48ul);
+    CHECK(test_words[2] == 7ul && test_words[3] == 0x40ul);
+    CHECK(test_words[4] == 2ul);
+    /* One mip on face 0, none on the other five, then the size. */
+    CHECK(test_words[5] == 1ul && test_words[6] == 0ul);
+    CHECK(test_words[10] == 0ul);
+    CHECK(test_words[11] == 64ul && test_words[12] == 32ul &&
+          test_words[13] == 1ul);
+
+    test_start(&stream, TEST_WORDS);
+    v9x_svga3d_define_context(&stream, 3ul);
+    v9x_svga3d_set_render_target(&stream, 3ul, V9X_SVGA3D_RT_COLOR0, 7ul);
+    v9x_svga3d_fence(&stream, 0x1234ul);
+    CHECK(test_words[0] == 1045ul && test_words[1] == 4ul &&
+          test_words[2] == 3ul);
+    CHECK(test_words[3] == 1050ul && test_words[4] == 20ul);
+    CHECK(test_words[5] == 3ul && test_words[6] == 2ul &&
+          test_words[7] == 7ul);
+    CHECK(test_words[8] == 0ul && test_words[9] == 0ul);
+    /* The fence is a 2D command: no byte count. */
+    CHECK(test_words[10] == 30ul && test_words[11] == 0x1234ul);
+    CHECK(stream.count == 12ul && stream.overflow == V9X_FALSE);
+}
+
+static void test_clear_and_dma(void)
+{
+    struct v9x_svga3d_stream stream;
+    struct v9x_svga3d_dma dma;
+
+    test_start(&stream, TEST_WORDS);
+    v9x_svga3d_clear(&stream, 3ul, V9X_SVGA3D_CLEAR_COLOR, 0xff204060ul,
+                     0x3f800000ul, 64ul, 32ul);
+    CHECK(stream.count == 11ul);
+    CHECK(test_words[0] == 1057ul && test_words[1] == 36ul);
+    CHECK(test_words[3] == 1ul && test_words[4] == 0xff204060ul);
+    CHECK(test_words[5] == 0x3f800000ul && test_words[6] == 0ul);
+    CHECK(test_words[9] == 64ul && test_words[10] == 32ul);
+
+    dma.sid = 7ul;
+    dma.transfer = V9X_SVGA3D_READ_HOST_VRAM;
+    dma.guest_offset = 0x00800000ul;
+    dma.guest_pitch = 256ul;
+    dma.guest_bytes = 8192ul;
+    dma.width = 64ul;
+    dma.height = 32ul;
+    test_start(&stream, TEST_WORDS);
+    v9x_svga3d_surface_dma(&stream, &dma);
+    CHECK(stream.count == 21ul);
+    CHECK(test_words[0] == 1044ul && test_words[1] == 76ul);
+    CHECK(test_words[2] == 0xfffffffeul && test_words[3] == 0x00800000ul);
+    CHECK(test_words[4] == 256ul && test_words[5] == 7ul);
+    CHECK(test_words[8] == 2ul);
+    CHECK(test_words[12] == 64ul && test_words[13] == 32ul &&
+          test_words[14] == 1ul);
+    /* The suffix: 12 bytes, its own size word included. */
+    CHECK(test_words[18] == 12ul && test_words[19] == 8192ul &&
+          test_words[20] == 0ul);
+}
+
+static void test_state_and_draw(void)
+{
+    static const v9x_u32 pairs[4] = { 1ul, 0ul, 30ul, 2ul };
+    static const v9x_u32 triples[3] = { 0ul, 2ul, 4ul };
+    struct v9x_svga3d_decl decls[2];
+    struct v9x_svga3d_stream stream;
+
+    test_start(&stream, TEST_WORDS);
+    v9x_svga3d_set_render_states(&stream, 3ul, pairs, 2ul);
+    v9x_svga3d_set_texture_states(&stream, 3ul, triples, 1ul);
+    CHECK(test_words[0] == 1049ul && test_words[1] == 20ul);
+    CHECK(test_words[2] == 3ul && test_words[5] == 30ul &&
+          test_words[6] == 2ul);
+    CHECK(test_words[7] == 1051ul && test_words[8] == 16ul);
+    CHECK(test_words[9] == 3ul && test_words[12] == 4ul);
+
+    decls[0].type = V9X_SVGA3D_DECLTYPE_FLOAT4;
+    decls[0].usage = V9X_SVGA3D_DECLUSAGE_POSITIONT;
+    decls[0].usage_index = 0ul;
+    decls[0].offset = 0ul;
+    decls[1].type = V9X_SVGA3D_DECLTYPE_D3DCOLOR;
+    decls[1].usage = V9X_SVGA3D_DECLUSAGE_COLOR;
+    decls[1].usage_index = 0ul;
+    decls[1].offset = 16ul;
+    test_start(&stream, TEST_WORDS);
+    v9x_svga3d_draw_triangles(&stream, 3ul, 9ul, 28ul, decls, 2ul, 1ul);
+    CHECK(stream.count == 2ul + 3ul + 18ul + 7ul);
+    CHECK(test_words[0] == 1063ul && test_words[1] == 112ul);
+    CHECK(test_words[3] == 2ul && test_words[4] == 1ul);
+    CHECK(test_words[5] == 3ul && test_words[7] == 9ul);
+    CHECK(test_words[9] == 9ul && test_words[11] == 28ul);
+    CHECK(test_words[14] == 4ul && test_words[16] == 10ul &&
+          test_words[19] == 16ul);
+    /* A triangle list of one, with no index buffer. */
+    CHECK(test_words[23] == 1ul && test_words[24] == 1ul);
+    CHECK(test_words[25] == 0xfffffffful && test_words[29] == 0ul);
+}
+
+/* A command that does not fit leaves nothing behind and closes the stream,
+ * so a later shorter one cannot slip in after the gap. */
+static void test_overflow(void)
+{
+    struct v9x_svga3d_stream stream;
+
+    test_start(&stream, 13ul);
+    v9x_svga3d_define_surface(&stream, 1ul, 0ul, 1ul, 1ul, 1ul);
+    CHECK(stream.overflow == V9X_TRUE && stream.count == 0ul);
+    CHECK(test_words[0] == TEST_GUARD);
+    v9x_svga3d_fence(&stream, 1ul);
+    CHECK(stream.count == 0ul && test_words[0] == TEST_GUARD);
+}
+
+static void test_pad_lap(void)
+{
+    struct v9x_svga3d_stream stream;
+
+    /* Even: fences alone bring the lap to its end. */
+    test_start(&stream, TEST_WORDS);
+    CHECK(v9x_svga3d_pad_lap(&stream, 20ul, 40ul, 5ul) == 0ul);
+    CHECK(stream.count == 20ul);
+    CHECK(test_words[0] == 30ul && test_words[1] == 5ul);
+
+    /* Odd: the five-word update first. */
+    test_start(&stream, TEST_WORDS);
+    CHECK(v9x_svga3d_pad_lap(&stream, 21ul, 40ul, 5ul) == 0ul);
+    CHECK(stream.count == 19ul && test_words[0] == V9X_SVGA_CMD_UPDATE);
+    CHECK(test_words[5] == 30ul);
+
+    /* Odd with no room for the update before the end: a second lap. */
+    test_start(&stream, TEST_WORDS);
+    CHECK(v9x_svga3d_pad_lap(&stream, 37ul, 40ul, 5ul) == 0ul);
+    CHECK(stream.count == 43ul);
+
+    /* Already there. */
+    test_start(&stream, TEST_WORDS);
+    CHECK(v9x_svga3d_pad_lap(&stream, 80ul, 40ul, 5ul) == 0ul);
+    CHECK(stream.count == 0ul);
+
+    /* A stream shorter than the lap: the rest is the next call's. */
+    test_start(&stream, 10ul);
+    CHECK(v9x_svga3d_pad_lap(&stream, 20ul, 40ul, 5ul) == 10ul);
+    CHECK(stream.count == 10ul && stream.overflow == V9X_FALSE);
+    CHECK(test_words[10] == TEST_GUARD);
+    v9x_svga3d_begin(&stream, test_words, TEST_WORDS);
+    CHECK(v9x_svga3d_pad_lap(&stream, 30ul, 40ul, 5ul) == 0ul);
+    CHECK(stream.count == 10ul);
+}
+
+unsigned int v9x_run_svga3d_cmd_tests(void)
+{
+    failures = 0u;
+    test_surface_and_context();
+    test_clear_and_dma();
+    test_state_and_draw();
+    test_overflow();
+    test_pad_lap();
+    return failures;
+}
