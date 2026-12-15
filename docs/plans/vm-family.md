@@ -19,9 +19,12 @@ The pointer is the host's (cursor bypass 3;
 [record](../decisions/2026-12-15-vm-host-cursor-bypass3.md)), so Phase 2
 is done on VMware. Phase 3 first slice: flips on DISPI (QEMU) taken by
 the driver, VMware's declined to DirectDraw's copy, V9XD32 passes on both
-([record](../decisions/2026-12-15-vm-dispi-flips.md)); owed: VMware flips
-by screen object 2, V9XD9's missing device on the software HAL, 3DMark
-2000 (needs an installer). Done:
+([record](../decisions/2026-12-15-vm-dispi-flips.md)). VMware flips by
+screen object 2 were not built: under screen objects a flip is a host copy
+and the desktop loses traces
+([record](../decisions/2026-12-15-vm-no-screen-object-flips.md)). Owed:
+V9XD9's missing device on the software HAL, 3DMark 2000 (needs an
+installer). Done:
 1366x768 on DISPI
 ([record](../decisions/2026-12-15-vm-1366-padded-pitch.md)), the DOS box
 round trip ([record](../decisions/2026-12-15-vm-dos-box-round-trip.md)). Before
@@ -153,7 +156,8 @@ phase quotes it. Decision 1 is taken here.
 
 - Flips:
   - SVGA II: by screen objects (`SVGA_CAP_SCREEN_OBJECT_2`) if Phase 0
-    shows them, otherwise by an update copy.
+    shows them, otherwise by an update copy. **2026-12-15: by DirectDraw's
+    own copy; screen objects give no flip (record above).**
   - DISPI: by the Y-offset registers.
 - Direct3D through the existing software rasteriser, the same as other
   families without a 3D engine.
