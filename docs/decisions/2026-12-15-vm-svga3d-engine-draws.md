@@ -57,15 +57,31 @@ captureScreen`'s picture of the OpenGL probe's textured triangle.
 
 ## Not known
 
-- **No game or benchmark has run.** 3DMark 99 MAX's installer is on the
-  guest, stopped at its first page: its licence is Michael's to accept.
-- Speed. Only single frames were timed, by the probe before the engine.
+- A game. 3DMark 99 MAX is the one real program run (below).
 - A DOS box or a resolution change in the middle of a 3D program.
 - Fog through `SVGA3D_FOGFUNC_PER_VERTEX` is right on T20's two quads; no
   scene was looked at.
 - What happens when the block is full: the oldest surface is written back
   and dropped, a path no run reached.
 - QEMU and VirtualBox, with this build.
+
+## 3DMark 99 MAX
+
+Default benchmark, 800x600x16, Z16, triple buffer, on boots 38 and 39. Both
+runs completed: 24,774 and 24,613 3DMarks, recorded and not compared. The
+host's screen was captured every few seconds; the race, the first-person
+level, the fill and texture tests to 32 MB and the 3-pass bump map look
+right by eye (`engine-3dmark99-sheet.png`).
+
+V9XTRACE after the second run
+(`engine-3dmark99-V9XSNA-boot39.INI`): 3,915,617 draws, 59,016,230
+triangles, none refused, dropped or unrenderable, 80,795 flips taken and
+none declined, no idle timeout. On boot 38 `FlipHandled` read 0: the
+engine's flips were not counted, which the second build corrects.
+
+3DMark skips the 2-pass and 1-pass bump maps ("Not supported by hardware"),
+which fits the one texture stage the engine claims. Distant track is
+aliased in the race's captures, as expected with level 0 alone sampled.
 
 ## With 3D turned off in the virtual machine
 

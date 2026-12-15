@@ -1599,6 +1599,7 @@ static DWORD v9x_flip_body(V9X_DDHAL_FLIPDATA *data)
              * seen (docs\issues\2026-12-15-declined-flips-show-every-other-
              * frame.md). */
             if (v9x_svga_present(offset)) {
+                ++v9x_hal->d3d_diagnostics.flip_handled;
                 return V9X_DDHAL_DRIVER_HANDLED;
             }
             ++v9x_hal->d3d_diagnostics.flip_declined;

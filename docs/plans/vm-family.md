@@ -35,8 +35,9 @@ fixed-function triangles on a default VMware 26 guest with no shader
 legacy commands need a `.vmx` setting
 ([record](../decisions/2026-12-15-vm-legacy-svga3d-executes.md)). The
 HAL's engine draws: Direct3D, OpenGL and Glide probes pass on the VMware
-guest ([record](../decisions/2026-12-15-vm-svga3d-engine-draws.md)). Owed
-before a release: a game or benchmark, and QEMU with the same build.**
+guest and 3DMark 99 MAX completes
+([record](../decisions/2026-12-15-vm-svga3d-engine-draws.md)). Owed before a
+release: QEMU with the same build.**
 Requested in [GitHub issue 40](https://github.com/michaeldale/velocity9x/issues/40).
 This plan supersedes the feature records
 [no VMware SVGA II support](../issues/2026-11-06-no-vmware-svga-ii-support.md)
@@ -225,8 +226,7 @@ unchanged.
     fog, colour keys and full-screen flips by a copy. V9XD32, V9XGLP and
     V9XGLIDP pass
     ([record](../decisions/2026-12-15-vm-svga3d-engine-draws.md)).
-  - Next: a game or benchmark, then mipmaps, two texture stages, DXT, and
-    flips where there is no engine
+  - Next: mipmaps, two texture stages, DXT, a game, and flips where there is no engine
     ([issue](../issues/2026-12-15-declined-flips-show-every-other-frame.md)).
 - **5c, the Direct3D HAL rows.**
   - V9XD32 and V9XD9 on the host GPU.
