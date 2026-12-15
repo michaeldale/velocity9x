@@ -28,7 +28,7 @@
 extern V9X_DIB_ENGINE FAR *v9x_driver_pdevice;
 extern void __loadds FAR PASCAL ResetHiResMode(void);
 extern void FAR PASCAL V9xRequestRepaint(void);
-#ifdef V9X_INTEL_GMA_FAMILY
+#ifdef V9X_HW_CURSOR
 extern void FAR PASCAL V9xCursorHide(void);
 extern void FAR PASCAL V9xCursorRestore(void);
 #endif
@@ -41,7 +41,7 @@ void __loadds FAR PASCAL V9xScreenSwitch(WORD function)
     }
     if (function == V9X_SCREEN_SWITCH_OUT) {
         v9x_driver_pdevice->deFlags |= V9X_DE_BUSY;
-#ifdef V9X_INTEL_GMA_FAMILY
+#ifdef V9X_HW_CURSOR
         /* The hardware cursor would overlay the DOS screen. */
         V9xCursorHide();
 #endif
@@ -56,7 +56,7 @@ void __loadds FAR PASCAL V9xScreenSwitch(WORD function)
     if ((v9x_driver_pdevice->deFlags & V9X_DE_BUSY) != 0u) {
         ResetHiResMode();
     }
-#ifdef V9X_INTEL_GMA_FAMILY
+#ifdef V9X_HW_CURSOR
     /* Again if the VDD's ResetHiResMode already ran: harmless twice. */
     V9xCursorRestore();
 #endif

@@ -31,7 +31,7 @@
  * guard here. */
 #include "dd16.h"
 #include "gdi_accel.h"
-#ifdef V9X_INTEL_GMA_FAMILY
+#ifdef V9X_HW_CURSOR
 #include "cursor16.h"
 #endif
 #include "palette16.h"
@@ -746,7 +746,7 @@ static void v9x_publish_hardware_diagnostics(void)
      */
     v9x_write_hardware_info("GdiAcceleration", v9x_gdi_accel_state_text());
     v9x_write_hardware_info("EngineCaps", v9x_gdi_accel_engine_caps_text());
-#ifdef V9X_INTEL_GMA_FAMILY
+#ifdef V9X_HW_CURSOR
     /* The Gen3 hardware cursor, configured with GDI acceleration. */
     v9x_write_hardware_info("HwCursor", v9x_cursor_state_text());
 #endif
@@ -1917,7 +1917,7 @@ WORD __loadds FAR PASCAL Disable(LPVOID destination_device)
     v9x_enabled = 0u;
     ++v9x_disable_count;
     v9x_active_mode = 0;
-#ifdef V9X_INTEL_GMA_FAMILY
+#ifdef V9X_HW_CURSOR
     /* The overlay is not the DIB Engine's to take down. */
     V9xCursorHide();
 #endif
@@ -2064,7 +2064,7 @@ WORD __loadds FAR PASCAL ReEnable(LPVOID destination_device,
         v9x_shadow16_flush_all();
 #endif
         device->deFlags &= (WORD)~V9X_DE_BUSY;
-#ifdef V9X_INTEL_GMA_FAMILY
+#ifdef V9X_HW_CURSOR
         V9xCursorRestore();
 #endif
         if (v9x_palettized != 0u) {
@@ -2118,7 +2118,7 @@ WORD __loadds FAR PASCAL ReEnable(LPVOID destination_device,
         return 0u;
     }
     device->deFlags &= (WORD)~V9X_DE_BUSY;
-#ifdef V9X_INTEL_GMA_FAMILY
+#ifdef V9X_HW_CURSOR
     V9xCursorRestore();
 #endif
     /* PDEVICE reconstruction is complete; it is now safe to call the
@@ -2231,7 +2231,7 @@ void __loadds FAR PASCAL ResetHiResMode(void)
     if (v9x_driver_pdevice != 0) {
         v9x_driver_pdevice->deFlags &= (WORD)~V9X_DE_BUSY;
     }
-#ifdef V9X_INTEL_GMA_FAMILY
+#ifdef V9X_HW_CURSOR
     /* The mode set may have cleared the cursor image. */
     V9xCursorRestore();
 #endif

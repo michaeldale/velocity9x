@@ -559,6 +559,8 @@
         Defines = @('V9X_INTEL_GMA_FAMILY', 'V9X_I9XX_FIRST_WRITE_EXECUTOR',
                     # The panel_controls hook (hw16.h) and its callers.
                     'V9X_HW16_PANEL_CONTROLS',
+                    # The SetCursor/MoveCursor entries are cursor16.c's.
+                    'V9X_HW_CURSOR',
                     # Phase 5's sequencer and its submit path. Both are now
                     # family-derived, exactly as Phase 4's executor is,
                     # because the 2026-09-15 errata-gate decision covers a
@@ -567,8 +569,10 @@
                     # one-shot token transfer.
                     'V9X_I9XX_PHASE5_EXECUTOR',
                     'V9X_I9XX_PHASE5_SUBMIT')
-        # V9X_PAT_ROUTE: runtime.asm's PAT verbs (hsw_hw16.c).
-        RuntimeDefines = @('V9X_INTEL_GMA_FAMILY', 'V9X_PAT_ROUTE')
+        # V9X_PAT_ROUTE: runtime.asm's PAT verbs (hsw_hw16.c). V9X_HW_CURSOR:
+        # the cursor thunks (dib_thunks.asm, runtime.asm).
+        RuntimeDefines = @('V9X_INTEL_GMA_FAMILY', 'V9X_PAT_ROUTE',
+                           'V9X_HW_CURSOR')
         SkeletonOutput = 'build\win16-ddi-intel-gma'
         PackageOutput = 'build\win98se-intel-gma'
         VmStageDirectory = 'build\vm-probe\INTELGMA'

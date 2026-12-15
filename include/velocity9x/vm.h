@@ -52,6 +52,7 @@
 #define V9X_SVGA_REG_TRACES        45ul
 #define V9X_SVGA_ENABLE_ON         1ul
 #define V9X_SVGA_CAP_RECT_COPY     0x00000002ul
+#define V9X_SVGA_CAP_CURSOR        0x00000020ul
 #define V9X_SVGA_CAP_EXTENDED_FIFO 0x00008000ul
 #define V9X_SVGA_CAP_PITCHLOCK     0x00020000ul
 #define V9X_SVGA_CAP_TRACES        0x00200000ul
@@ -63,8 +64,29 @@
 #define V9X_SVGA_FIFO_NEXT_CMD     2u
 #define V9X_SVGA_FIFO_STOP         3u
 #define V9X_SVGA_FIFO_CAPABILITIES 4u
+/* Cursor bypass 3 (valid with V9X_SVGA_FIFO_CAP_CURSOR_BYPASS_3): show,
+ * position, and a count the guest increments after changing them. */
+#define V9X_SVGA_FIFO_CURSOR_ON    9u
+#define V9X_SVGA_FIFO_CURSOR_X     10u
+#define V9X_SVGA_FIFO_CURSOR_Y     11u
+#define V9X_SVGA_FIFO_CURSOR_COUNT 12u
+#define V9X_SVGA_FIFO_CAP_CURSOR_BYPASS_3 0x00000010ul
+#define V9X_SVGA_CURSOR_ON_HIDE    0ul
+#define V9X_SVGA_CURSOR_ON_SHOW    1ul
 #define V9X_SVGA_CMD_UPDATE        1ul
 #define V9X_SVGA_CMD_RECT_COPY     3ul
+/* SVGAFifoCmdDefineCursor: id (0), hot spot, size, the two mask depths,
+ * then the AND mask's rows and the XOR mask's, each row padded to 32
+ * bits. */
+#define V9X_SVGA_CMD_DEFINE_CURSOR 19ul
+#define V9X_SVGA_DEFINE_CURSOR_WORDS 8ul
+
+/* The largest cursor this family hands the host, Windows' own 32 x 32,
+ * and the most bytes each mask may take: a 1-bit AND mask with rows
+ * padded up to 8 bytes, and an XOR mask at up to 32 bits a pixel. */
+#define V9X_VM_CURSOR_MAX_SIZE     32u
+#define V9X_VM_CURSOR_AND_BYTES    256u
+#define V9X_VM_CURSOR_XOR_BYTES    4096u
 
 /* The most of the FIFO this family uses: one 16-bit selector's worth, so
  * the 16-bit driver addresses it with a WORD offset. VMware 26 offers
@@ -150,11 +172,45 @@ v9x_u16 v9x_vm_fifo_layout(v9x_u32 caps, v9x_u32 mem_regs,
  * would reach MAX. */
 v9x_u32 v9x_vm_fifo_advance(v9x_u32 offset, v9x_u32 min, v9x_u32 max);
 
-/* 1 when one more doubleword at NEXT_CMD would make it equal STOP, which
- * the host reads as an empty FIFO: the guest must wait for the host
- * first. */
-v9x_u16 v9x_vm_fifo_full(v9x_u32 next_cmd, v9x_u32 stop, v9x_u32 min,
+/* Bytes that can be written at NEXT_CMD before it would reach STOP. A
+ * command is written only when it fits whole, so the host never holds the
+ * front half of one the guest could not finish. */
+v9x_u32 v9x_vm_fifo_room(v9x_u32 next_cmd, v9x_u32 stop, v9x_u32 min,
                          v9x_u32 max);
+
+/*
+ * Whether a Win16 CURSORSHAPE (windows.h tagCURSORSHAPE: size, bytes an
+ * AND-mask row, planes, bits a pixel of the XOR mask) can go to the host
+ * as SVGA_CMD_DEFINE_CURSOR takes it, in a mode of `mode_bpp`: one plane,
+ * an XOR mask of 1 bit or of the mode's own depth (8, 16 or 32), which is
+ * all the command allows, 1 to 32 pixels each way, rows wide enough for
+ * the width, and each mask within its buffer. 1 when it can.
+ */
+v9x_u16 v9x_vm_cursor_check(v9x_u16 width, v9x_u16 height,
+                            v9x_u16 width_bytes, v9x_u16 planes,
+                            v9x_u16 bits_pixel, v9x_u16 mode_bpp);
+
+/* Doublewords per mask row as SVGA_CMD_DEFINE_CURSOR takes it at `depth`
+ * bits a pixel: the row's bits rounded up to 32. */
+v9x_u16 v9x_vm_cursor_row_words(v9x_u16 width, v9x_u16 depth);
+
+/* Bytes per XOR-mask row as GDI lays it out: the AND row's length at one
+ * bit a pixel, otherwise the pixels' bytes rounded up to a word. */
+v9x_u16 v9x_vm_cursor_xor_row_bytes(v9x_u16 width, v9x_u16 width_bytes,
+                                    v9x_u16 bits_pixel);
+
+/*
+ * Doubleword `word` of row `row` of a mask whose rows are `width_bytes`
+ * long, as the host reads it: the row's bytes in memory order, packed
+ * little-endian, zero past the row's end.
+ */
+v9x_u32 v9x_vm_cursor_mask_word(const v9x_u8 *mask, v9x_u16 width_bytes,
+                                v9x_u16 row, v9x_u16 word);
+
+/* SVGA_CMD_DEFINE_CURSOR's bytes for a cursor of this size with its XOR
+ * mask at `xor_depth`, command word included. */
+v9x_u32 v9x_vm_cursor_define_bytes(v9x_u16 width, v9x_u16 height,
+                                   v9x_u16 xor_depth);
 
 v9x_status v9x_vm_probe(
     struct v9x_backend_state *state,

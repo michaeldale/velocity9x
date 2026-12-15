@@ -525,6 +525,22 @@ unsigned short __far __pascal V9xPciReadBar(unsigned long __far *base,
     (void)bar_index;
     return 0u;
 }
+/* The vm cursor's DIB Engine calls and the screen PDEVICE: nothing here
+ * calls SetCursor or MoveCursor. */
+void __far __pascal V9xDibSetCursorCall(void __far *shape,
+                                        void __far *device)
+{
+    (void)shape;
+    (void)device;
+}
+void __far __pascal V9xDibMoveCursorCall(short x, short y,
+                                         void __far *device)
+{
+    (void)x;
+    (void)y;
+    (void)device;
+}
+void __far *v9x_driver_pdevice;
 /* The FIFO map and its selector: refused, so no mode set here brings a
  * FIFO up (none sets a mode anyway). */
 unsigned long __far __pascal V9xVmFifoMap(unsigned long physical,

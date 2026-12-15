@@ -127,8 +127,9 @@ V9X_FORWARD SelectBitmap,              DIB_SelectBitmap
 V9X_FORWARD BitmapBits,                DIB_BitmapBits
 V9X_FORWARD Inquire,                   DIB_Inquire
 IFNDEF V9X_SCREEN_SHADOW
-IFDEF V9X_INTEL_GMA_FAMILY
-; The Gen3 hardware cursor (src\display16\cursor16.c): SetCursor (ordinal
+IFDEF V9X_HW_CURSOR
+; A hardware cursor (src\display16\cursor16.c, Gen3, in the intel-gma
+; family; src\chipsets\vm\vm_hw16.c, the host's, in vm): SetCursor (ordinal
 ; 102) and MoveCursor (103) are implemented in C. A shape the overlay can
 ; show goes to the hardware, and anything else, with every position, to
 ; DIB_SetCursorExt and DIB_MoveCursorExt through runtime.asm's typed

@@ -266,8 +266,11 @@
         )
         # The software rasteriser by default, as on the vbe family: there is
         # no 3D engine until Phase 5. V9X_HW16_SET_MODE: the set_mode hook.
-        Defines = @('V9X_D3D_DEFAULT_REQUEST=2', 'V9X_HW16_SET_MODE')
-        RuntimeDefines = @('V9X_VM_FAMILY')
+        # V9X_HW_CURSOR: SetCursor and MoveCursor are vm_hw16.c's (the host
+        # cursor through cursor bypass 3).
+        Defines = @('V9X_D3D_DEFAULT_REQUEST=2', 'V9X_HW16_SET_MODE',
+                    'V9X_HW_CURSOR')
+        RuntimeDefines = @('V9X_VM_FAMILY', 'V9X_HW_CURSOR')
         SkeletonOutput = 'build\win16-ddi-vm'
         PackageOutput = 'build\win98se-vm'
         VmStageDirectory = 'build\vm-probe\VM'

@@ -369,8 +369,9 @@ V9XDIBEXTTEXTOUTEXTCALL PROC FAR
     jmp DIB_ExtTextOutExt
 V9XDIBEXTTEXTOUTEXTCALL ENDP
 
-IFDEF V9X_INTEL_GMA_FAMILY
-; The same route for the cursor entries, which cursor16.c implements in C:
+IFDEF V9X_HW_CURSOR
+; The same route for the cursor entries, which cursor16.c (intel-gma) and
+; vm_hw16.c (vm) implement in C:
 ; SetCursor (ordinal 102) and MoveCursor (103) hand a shape the hardware
 ; cannot show, and every position, to the DIB Engine with the screen PDEVICE
 ; as the extra last argument, which dib_thunks.asm's forwards used to push.

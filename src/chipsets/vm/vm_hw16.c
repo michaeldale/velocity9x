@@ -53,6 +53,16 @@ extern unsigned long V9X_VM_RUNTIME V9xEngineRead(unsigned short offset);
 extern void V9X_VM_RUNTIME V9xEngineWrite(unsigned short offset,
                                           unsigned long value);
 
+/* runtime.asm (V9X_HW_CURSOR): the DIB Engine's cursor entries, with the
+ * screen PDEVICE as the extra last argument. ddi.c: that PDEVICE, null
+ * between Disable and Enable; only compared and passed on here, so it is
+ * declared without its type, which needs windows.h. */
+extern void __far __pascal V9xDibSetCursorCall(void __far *shape,
+                                               void __far *device);
+extern void __far __pascal V9xDibMoveCursorCall(short x, short y,
+                                                void __far *device);
+extern void __far *v9x_driver_pdevice;
+
 /* enable16.c: the size read_video_memory reported, published below. */
 extern unsigned long v9x_vbe_vram_reported;
 
@@ -356,30 +366,46 @@ static unsigned short v9x_vm_fifo_sync(void)
 }
 
 /*
- * One doubleword into the FIFO at NEXT_CMD, then NEXT_CMD past it. The
- * legacy protocol lets a command go in a word at a time and across the
- * wrap: the host reads only up to NEXT_CMD. When one more word would
- * reach STOP, which the host would read as empty, the host is made to
- * drain first.
+ * Room for a whole command of `bytes` at NEXT_CMD, draining the host first
+ * when there is not: a command is never left half written for the host to
+ * read. 1 when it fits.
  */
-static unsigned short v9x_vm_fifo_put(unsigned long value)
+static unsigned short v9x_vm_fifo_reserve(unsigned long bytes)
 {
-    unsigned long stop =
-        V9xEngineRead((unsigned short)(V9X_SVGA_FIFO_STOP * 4u));
-
-    if (v9x_vm_fifo_full(v9x_vm_fifo_next, stop, v9x_vm_fifo_min,
-                         v9x_vm_fifo_max) != 0u &&
-        v9x_vm_fifo_sync() == 0u) {
+    if (v9x_vm_fifo_room(v9x_vm_fifo_next,
+                         V9xEngineRead((unsigned short)(
+                             V9X_SVGA_FIFO_STOP * 4u)),
+                         v9x_vm_fifo_min, v9x_vm_fifo_max) >= bytes) {
+        return 1u;
+    }
+    if (v9x_vm_fifo_sync() == 0u) {
         return 0u;
     }
+    return (unsigned short)(
+        v9x_vm_fifo_room(v9x_vm_fifo_next,
+                         V9xEngineRead((unsigned short)(
+                             V9X_SVGA_FIFO_STOP * 4u)),
+                         v9x_vm_fifo_min, v9x_vm_fifo_max) >= bytes);
+}
+
+/*
+ * One doubleword into the FIFO at NEXT_CMD, then NEXT_CMD past it, after
+ * v9x_vm_fifo_reserve made room. The legacy protocol lets a command go in
+ * a word at a time and across the wrap: the host reads only up to
+ * NEXT_CMD.
+ */
+static void v9x_vm_fifo_put(unsigned long value)
+{
     V9xEngineWrite((unsigned short)v9x_vm_fifo_next, value);
     v9x_vm_fifo_next = v9x_vm_fifo_advance(v9x_vm_fifo_next,
                                            v9x_vm_fifo_min,
                                            v9x_vm_fifo_max);
     V9xEngineWrite((unsigned short)(V9X_SVGA_FIFO_NEXT_CMD * 4u),
                    v9x_vm_fifo_next);
-    return 1u;
 }
+
+/* SVGAFifoCmdUpdate with its command word. */
+#define V9X_VM_UPDATE_BYTES    20ul
 
 /*
  * Bring the FIFO up after an SVGA II mode set (svga_reg.h, "FIFO"): map
@@ -454,10 +480,14 @@ static void v9x_vm_fifo_start(unsigned short width, unsigned short height)
             (unsigned short)(V9X_SVGA_FIFO_CAPABILITIES * 4u));
     }
 
-    if (v9x_vm_fifo_put(V9X_SVGA_CMD_UPDATE) == 0u ||
-        v9x_vm_fifo_put(0ul) == 0u || v9x_vm_fifo_put(0ul) == 0u ||
-        v9x_vm_fifo_put((unsigned long)width) == 0u ||
-        v9x_vm_fifo_put((unsigned long)height) == 0u ||
+    if (v9x_vm_fifo_reserve(V9X_VM_UPDATE_BYTES) != 0u) {
+        v9x_vm_fifo_put(V9X_SVGA_CMD_UPDATE);
+        v9x_vm_fifo_put(0ul);
+        v9x_vm_fifo_put(0ul);
+        v9x_vm_fifo_put((unsigned long)width);
+        v9x_vm_fifo_put((unsigned long)height);
+    }
+    if (v9x_vm_fifo_next == v9x_vm_fifo_min ||
         v9x_vm_fifo_sync() == 0u ||
         V9xEngineRead((unsigned short)(V9X_SVGA_FIFO_STOP * 4u)) !=
             v9x_vm_fifo_next) {
@@ -468,6 +498,257 @@ static void v9x_vm_fifo_start(unsigned short width, unsigned short height)
         return;
     }
     v9x_vm_fifo_state = V9X_VM_FIFO_READY;
+}
+
+/*
+ * The pointer (docs\plans\vm-family.md, Phase 2): GDI's SetCursor (ordinal
+ * 102) and MoveCursor (103), which dib_thunks.asm jumps to under
+ * V9X_HW_CURSOR, as it does to cursor16.c in the intel-gma family.
+ *
+ * The shape goes to the host by SVGA_CMD_DEFINE_CURSOR as GDI gives it: a
+ * 1-bit AND mask and an XOR mask at 1 bit or at the screen's depth, the
+ * form a DIB Engine driver is handed (VmCursorShape=20202004, VMware 26),
+ * so inverting pixels such as the text I-beam's are the host's to draw
+ * as well. The position goes through cursor bypass 3: FIFO registers the
+ * host reads whenever CURSOR_COUNT changes, so MoveCursor, which the
+ * mouse driver may call at interrupt time, only writes memory. A shape
+ * the check or the FIFO refuses goes to the DIB Engine as before, and
+ * every position goes to the DIB Engine too, so whichever draws the next
+ * shape starts in the right place.
+ *
+ * Off while the screen is not this driver's (Disable, a full-screen DOS
+ * box: V9xCursorHide), defined and shown again once it is
+ * (V9xCursorRestore).
+ */
+typedef struct {
+    short hot_x;
+    short hot_y;
+    short width;
+    short height;
+    short width_bytes;
+    unsigned char planes;
+    unsigned char bits_pixel;
+} V9X_VM_CURSOR_HEADER;
+
+typedef char v9x_vm_cursor_header_is_12_bytes[
+    sizeof(V9X_VM_CURSOR_HEADER) == 12u ? 1 : -1];
+
+/* The current shape is the host's, not the DIB Engine's. */
+static unsigned short v9x_vm_cursor_hardware;
+/* The host is showing it now. */
+static unsigned short v9x_vm_cursor_shown;
+/* The last define the FIFO refused. */
+static unsigned short v9x_vm_cursor_define_failed;
+/* SetCursor calls with a shape, and the last such shape's header as GDI
+ * gave it, for V9XHW.INI: what this driver is asked to show. */
+static unsigned long v9x_vm_cursor_sets;
+static V9X_VM_CURSOR_HEADER v9x_vm_cursor_last;
+/* The last position GDI gave: the hot spot's. */
+static short v9x_vm_cursor_x;
+static short v9x_vm_cursor_y;
+/* The shape, kept to define again after a mode set. */
+static V9X_VM_CURSOR_HEADER v9x_vm_cursor_shape;
+static unsigned char v9x_vm_cursor_and[V9X_VM_CURSOR_AND_BYTES];
+static unsigned char v9x_vm_cursor_xor[V9X_VM_CURSOR_XOR_BYTES];
+/* The depth of the mode set last: a colour shape's XOR mask is at it. */
+static unsigned short v9x_vm_mode_bpp;
+
+/* The adapter offers a cursor and bypass 3, and the FIFO is up. */
+static unsigned short v9x_vm_cursor_ready(void)
+{
+    return (unsigned short)(
+        v9x_vm_interface == V9X_VM_IFACE_SVGA &&
+        v9x_vm_fifo_state == V9X_VM_FIFO_READY &&
+        (v9x_vm_svga_caps & V9X_SVGA_CAP_CURSOR) != 0ul &&
+        (v9x_vm_fifo_caps & V9X_SVGA_FIFO_CAP_CURSOR_BYPASS_3) != 0ul);
+}
+
+/* Bypass 3: position and visibility, then the count that tells the host
+ * they changed (svga_reg.h, SVGA_FIFO_CURSOR_COUNT). Memory writes only. */
+static void v9x_vm_cursor_bypass(unsigned long on)
+{
+    V9xEngineWrite((unsigned short)(V9X_SVGA_FIFO_CURSOR_X * 4u),
+                   (unsigned long)(long)v9x_vm_cursor_x);
+    V9xEngineWrite((unsigned short)(V9X_SVGA_FIFO_CURSOR_Y * 4u),
+                   (unsigned long)(long)v9x_vm_cursor_y);
+    V9xEngineWrite((unsigned short)(V9X_SVGA_FIFO_CURSOR_ON * 4u), on);
+    V9xEngineWrite((unsigned short)(V9X_SVGA_FIFO_CURSOR_COUNT * 4u),
+                   V9xEngineRead((unsigned short)(
+                       V9X_SVGA_FIFO_CURSOR_COUNT * 4u)) + 1ul);
+}
+
+/* The kept shape to the host, whole or not at all. 1 when queued. */
+static unsigned short v9x_vm_cursor_define(void)
+{
+    const V9X_VM_CURSOR_HEADER *shape = &v9x_vm_cursor_shape;
+    v9x_u16 width = (v9x_u16)shape->width;
+    v9x_u16 depth = (v9x_u16)shape->bits_pixel;
+    unsigned short and_words = v9x_vm_cursor_row_words(width, 1u);
+    unsigned short xor_words = v9x_vm_cursor_row_words(width, depth);
+    v9x_u16 xor_row_bytes = v9x_vm_cursor_xor_row_bytes(
+        width, (v9x_u16)shape->width_bytes, depth);
+    unsigned short row;
+    unsigned short word;
+
+    if (v9x_vm_fifo_reserve(v9x_vm_cursor_define_bytes(
+            width, (v9x_u16)shape->height, depth)) == 0u) {
+        v9x_vm_cursor_define_failed = 1u;
+        return 0u;
+    }
+    v9x_vm_fifo_put(V9X_SVGA_CMD_DEFINE_CURSOR);
+    v9x_vm_fifo_put(0ul);
+    v9x_vm_fifo_put((unsigned long)shape->hot_x);
+    v9x_vm_fifo_put((unsigned long)shape->hot_y);
+    v9x_vm_fifo_put((unsigned long)width);
+    v9x_vm_fifo_put((unsigned long)shape->height);
+    v9x_vm_fifo_put(1ul);
+    v9x_vm_fifo_put((unsigned long)depth);
+    for (row = 0u; row < (unsigned short)shape->height; ++row) {
+        for (word = 0u; word < and_words; ++word) {
+            v9x_vm_fifo_put(v9x_vm_cursor_mask_word(
+                v9x_vm_cursor_and, (v9x_u16)shape->width_bytes, row,
+                word));
+        }
+    }
+    for (row = 0u; row < (unsigned short)shape->height; ++row) {
+        for (word = 0u; word < xor_words; ++word) {
+            v9x_vm_fifo_put(v9x_vm_cursor_mask_word(
+                v9x_vm_cursor_xor, xor_row_bytes, row, word));
+        }
+    }
+    v9x_vm_cursor_define_failed = 0u;
+    return 1u;
+}
+
+/* Keep a shape the host can show. 0 when it cannot, which leaves the kept
+ * shape as it was. */
+static unsigned short v9x_vm_cursor_take(
+    const V9X_VM_CURSOR_HEADER __far *header)
+{
+    const unsigned char __far *masks =
+        (const unsigned char __far *)(header + 1);
+    unsigned short and_bytes;
+    unsigned short xor_bytes;
+    unsigned short at;
+
+    if (header->width <= 0 || header->height <= 0 ||
+        header->width_bytes <= 0 ||
+        v9x_vm_cursor_check((v9x_u16)header->width,
+                            (v9x_u16)header->height,
+                            (v9x_u16)header->width_bytes,
+                            (v9x_u16)header->planes,
+                            (v9x_u16)header->bits_pixel,
+                            (v9x_u16)v9x_vm_mode_bpp) == 0u) {
+        return 0u;
+    }
+    /* The AND mask, then the XOR mask at the shape's depth; the check
+     * bounded both by their buffers. */
+    and_bytes = (unsigned short)(header->width_bytes * header->height);
+    xor_bytes = (unsigned short)(
+        v9x_vm_cursor_xor_row_bytes((v9x_u16)header->width,
+                                    (v9x_u16)header->width_bytes,
+                                    (v9x_u16)header->bits_pixel) *
+        (unsigned short)header->height);
+    for (at = 0u; at < and_bytes; ++at) {
+        v9x_vm_cursor_and[at] = masks[at];
+    }
+    for (at = 0u; at < xor_bytes; ++at) {
+        v9x_vm_cursor_xor[at] = masks[and_bytes + at];
+    }
+    v9x_vm_cursor_shape = *header;
+    return 1u;
+}
+
+/* "on", "software-shape", or why the host cursor cannot be used. */
+const char __far * V9X_LEAF_FAR v9x_cursor_state_text(void)
+{
+    if (v9x_vm_interface != V9X_VM_IFACE_SVGA) {
+        return "no-svga";
+    }
+    if (v9x_vm_fifo_state != V9X_VM_FIFO_READY) {
+        return "no-fifo";
+    }
+    if (v9x_vm_cursor_ready() == 0u) {
+        return "no-cursor-caps";
+    }
+    if (v9x_vm_cursor_define_failed != 0u) {
+        return "define-refused";
+    }
+    return v9x_vm_cursor_hardware != 0u ? "on" : "software-shape";
+}
+
+/* sswitch16.c's and Disable's: the screen is someone else's from now. */
+void __far __pascal V9xCursorHide(void)
+{
+    if (v9x_vm_cursor_shown != 0u) {
+        v9x_vm_cursor_bypass(V9X_SVGA_CURSOR_ON_HIDE);
+        v9x_vm_cursor_shown = 0u;
+    }
+}
+
+/* After the mode is set again and the DIB Engine may draw. The shape is
+ * defined again: what the host keeps across a mode set is not known. A
+ * colour shape at the old mode's depth cannot be: it stays off until GDI
+ * gives the next shape, as it does after a mode change. */
+void __far __pascal V9xCursorRestore(void)
+{
+    if (v9x_vm_cursor_hardware == 0u || v9x_vm_cursor_ready() == 0u) {
+        return;
+    }
+    if ((v9x_u16)v9x_vm_cursor_shape.bits_pixel != 1u &&
+        (unsigned short)v9x_vm_cursor_shape.bits_pixel != v9x_vm_mode_bpp) {
+        V9xCursorHide();
+        return;
+    }
+    if (v9x_vm_cursor_define() == 0u) {
+        return;
+    }
+    v9x_vm_cursor_bypass(V9X_SVGA_CURSOR_ON_SHOW);
+    v9x_vm_cursor_shown = 1u;
+}
+
+void __loadds __far __pascal V9xCursorSet(void __far *shape)
+{
+    /* GDI may call while the display is disabled; the DIB Engine's cursor
+     * routines dereference the PDEVICE, which is null then. */
+    if (v9x_driver_pdevice == 0) {
+        return;
+    }
+    if (shape != 0) {
+        ++v9x_vm_cursor_sets;
+        v9x_vm_cursor_last = *(const V9X_VM_CURSOR_HEADER __far *)shape;
+    }
+    if (shape != 0 && v9x_vm_cursor_ready() != 0u &&
+        v9x_vm_cursor_take((const V9X_VM_CURSOR_HEADER __far *)shape) !=
+            0u &&
+        v9x_vm_cursor_define() != 0u) {
+        if (v9x_vm_cursor_hardware == 0u) {
+            /* Take the DIB Engine's cursor off the screen first. */
+            V9xDibSetCursorCall(0, v9x_driver_pdevice);
+            v9x_vm_cursor_hardware = 1u;
+        }
+        v9x_vm_cursor_bypass(V9X_SVGA_CURSOR_ON_SHOW);
+        v9x_vm_cursor_shown = 1u;
+        return;
+    }
+    if (v9x_vm_cursor_hardware != 0u) {
+        V9xCursorHide();
+        v9x_vm_cursor_hardware = 0u;
+    }
+    V9xDibSetCursorCall(shape, v9x_driver_pdevice);
+}
+
+void __loadds __far __pascal V9xCursorMove(short x, short y)
+{
+    if (v9x_driver_pdevice == 0) {
+        return;
+    }
+    v9x_vm_cursor_x = x;
+    v9x_vm_cursor_y = y;
+    if (v9x_vm_cursor_shown != 0u) {
+        v9x_vm_cursor_bypass(V9X_SVGA_CURSOR_ON_SHOW);
+    }
+    V9xDibMoveCursorCall(x, y, v9x_driver_pdevice);
 }
 
 static unsigned short V9X_LEAF_FAR v9x_vm_set_mode(
@@ -481,6 +762,7 @@ static unsigned short V9X_LEAF_FAR v9x_vm_set_mode(
         v9x_vm_set_result = v9x_vm_set_dispi(width, height, bpp, pitch);
     } else if (v9x_vm_interface == V9X_VM_IFACE_SVGA) {
         v9x_vm_set_result = v9x_vm_set_svga(width, height, bpp, pitch);
+        v9x_vm_mode_bpp = bpp;
         /* The mode stands without the FIFO; a FIFO that does not come up
          * is recorded, not fatal. */
         if (v9x_vm_set_result != 0u) {
@@ -659,6 +941,23 @@ static void v9x_vm_publish_diagnostics(const V9X_HW16_DEVICE *device,
     write("VmFifoCaps", number);
     v9x_vm_format_hex32(number, v9x_vm_fifo_traces);
     write("VmTraces", number);
+
+    /* The cursor GDI last asked for: the count, then width, height, bits
+     * a pixel and bytes a row, one byte each in hex, and the planes. */
+    v9x_vm_format_u32(number, v9x_vm_cursor_sets);
+    write("VmCursorSets", number);
+    v9x_vm_format_hex32(number,
+                        ((unsigned long)(unsigned char)
+                             v9x_vm_cursor_last.width << 24) |
+                        ((unsigned long)(unsigned char)
+                             v9x_vm_cursor_last.height << 16) |
+                        ((unsigned long)v9x_vm_cursor_last.bits_pixel << 8) |
+                        (unsigned long)(unsigned char)
+                            v9x_vm_cursor_last.width_bytes);
+    write("VmCursorShape", number);
+    v9x_vm_format_u32(number,
+                      (unsigned long)v9x_vm_cursor_last.planes);
+    write("VmCursorPlanes", number);
 }
 
 const V9X_HW16_OPS v9x_hw16 = {

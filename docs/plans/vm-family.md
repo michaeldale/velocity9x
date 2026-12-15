@@ -15,7 +15,9 @@ Decision 2 is taken (traces)
 by `SVGA_CMD_RECT_COPY` were correct but slower than the CPU on VMware,
 so they stay on the CPU (branch `vm-fifo-copies`, not merged;
 [record](../decisions/2026-12-15-vm-fifo-copies-slower-than-cpu.md)).
-Next: the pointer. Done:
+The pointer is the host's (cursor bypass 3;
+[record](../decisions/2026-12-15-vm-host-cursor-bypass3.md)), so Phase 2
+is done on VMware. Done:
 1366x768 on DISPI
 ([record](../decisions/2026-12-15-vm-1366-padded-pitch.md)), the DOS box
 round trip ([record](../decisions/2026-12-15-vm-dos-box-round-trip.md)). Before
@@ -138,6 +140,8 @@ phase quotes it. Decision 1 is taken here.
   taken there**; DirectDraw is to be timed before it is built.
 - Fills: whatever Phase 0 found. Otherwise CPU fills plus an update.
 - A hardware pointer: alpha cursor or cursor bypass 3, from Phase 0.
+  **Done 2026-12-15 on VMware:** `SVGA_CMD_DEFINE_CURSOR` with the XOR
+  mask at the screen's depth, cursor bypass 3 for the position.
 - **Acceptance:** V9XDDP fills and copies pass; the pointer shows without
   a trail; screen updates are timed against Phase 1.
 

@@ -90,11 +90,94 @@ v9x_u32 v9x_vm_fifo_advance(v9x_u32 offset, v9x_u32 min, v9x_u32 max)
     return offset >= max ? min : offset;
 }
 
-v9x_u16 v9x_vm_fifo_full(v9x_u32 next_cmd, v9x_u32 stop, v9x_u32 min,
+v9x_u32 v9x_vm_fifo_room(v9x_u32 next_cmd, v9x_u32 stop, v9x_u32 min,
                          v9x_u32 max)
 {
-    /* NEXT_CMD == STOP means empty to the host, so the guest may never
-     * advance onto STOP: the FIFO holds one doubleword less than its
-     * size. */
-    return (v9x_u16)(v9x_vm_fifo_advance(next_cmd, min, max) == stop);
+    v9x_u32 used;
+
+    /* Bytes queued and not yet read, around the ring. */
+    if (next_cmd >= stop) {
+        used = next_cmd - stop;
+    } else {
+        used = (max - stop) + (next_cmd - min);
+    }
+    /* One doubleword stays free: NEXT_CMD == STOP means empty to the host,
+     * so the guest may never advance onto STOP. */
+    return (max - min) - used - 4ul;
+}
+
+v9x_u16 v9x_vm_cursor_check(v9x_u16 width, v9x_u16 height,
+                            v9x_u16 width_bytes, v9x_u16 planes,
+                            v9x_u16 bits_pixel, v9x_u16 mode_bpp)
+{
+    /* svga_reg.h, SVGAFifoCmdDefineCursor: each mask depth "must be 1 or
+     * equal to BITS_PER_PIXEL". A DIB Engine driver is handed colour
+     * cursors with the XOR mask at the screen's depth. */
+    if (planes != 1u) {
+        return 0u;
+    }
+    if (bits_pixel != 1u &&
+        (bits_pixel != mode_bpp ||
+         (mode_bpp != 8u && mode_bpp != 16u && mode_bpp != 32u))) {
+        return 0u;
+    }
+    if (width == 0u || height == 0u || width > V9X_VM_CURSOR_MAX_SIZE ||
+        height > V9X_VM_CURSOR_MAX_SIZE) {
+        return 0u;
+    }
+    if ((v9x_u32)width_bytes * 8ul < (v9x_u32)width ||
+        (v9x_u32)width_bytes * (v9x_u32)height >
+            (v9x_u32)V9X_VM_CURSOR_AND_BYTES ||
+        (v9x_u32)v9x_vm_cursor_xor_row_bytes(width, width_bytes,
+                                             bits_pixel) *
+                (v9x_u32)height >
+            (v9x_u32)V9X_VM_CURSOR_XOR_BYTES) {
+        return 0u;
+    }
+    return 1u;
+}
+
+v9x_u16 v9x_vm_cursor_row_words(v9x_u16 width, v9x_u16 depth)
+{
+    return (v9x_u16)(((v9x_u32)width * (v9x_u32)depth + 31ul) / 32ul);
+}
+
+v9x_u16 v9x_vm_cursor_xor_row_bytes(v9x_u16 width, v9x_u16 width_bytes,
+                                    v9x_u16 bits_pixel)
+{
+    if (bits_pixel == 1u) {
+        return width_bytes;
+    }
+    return (v9x_u16)((((v9x_u32)width * (v9x_u32)bits_pixel / 8ul) + 1ul) &
+                     ~1ul);
+}
+
+v9x_u32 v9x_vm_cursor_mask_word(const v9x_u8 *mask, v9x_u16 width_bytes,
+                                v9x_u16 row, v9x_u16 word)
+{
+    const v9x_u8 *start = mask + (v9x_u32)row * (v9x_u32)width_bytes;
+    v9x_u16 first = (v9x_u16)(word * 4u);
+    v9x_u32 value = 0ul;
+    v9x_u16 at;
+
+    /* svga_reg.h gives the mask rows as 32-bit-padded scan lines. The
+     * bytes go over in memory order, as a frame buffer holds them: pixels
+     * of 8 bits and more are then the screen's own, and a 1-bit row keeps
+     * Windows' bit order (top bit leftmost), which is taken to be the
+     * host's. Recalled, not read from a spec: the measurement checks it. */
+    for (at = 0u; at < 4u; ++at) {
+        if (first + at < width_bytes) {
+            value |= (v9x_u32)start[first + at] << (8u * at);
+        }
+    }
+    return value;
+}
+
+v9x_u32 v9x_vm_cursor_define_bytes(v9x_u16 width, v9x_u16 height,
+                                   v9x_u16 xor_depth)
+{
+    return (V9X_SVGA_DEFINE_CURSOR_WORDS +
+            ((v9x_u32)v9x_vm_cursor_row_words(width, 1u) +
+             (v9x_u32)v9x_vm_cursor_row_words(width, xor_depth)) *
+                (v9x_u32)height) * 4ul;
 }

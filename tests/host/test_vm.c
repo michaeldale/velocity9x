@@ -94,11 +94,82 @@ unsigned int v9x_run_vm_tests(void)
     /* The ring: the last doubleword before MAX wraps to MIN. */
     CHECK(v9x_vm_fifo_advance(0x1000ul, 0x1000ul, 0x10000ul) == 0x1004ul);
     CHECK(v9x_vm_fifo_advance(0xfffcul, 0x1000ul, 0x10000ul) == 0x1000ul);
-    /* Full: one more would land on STOP, including across the wrap. */
-    CHECK(v9x_vm_fifo_full(0x1000ul, 0x1000ul, 0x1000ul, 0x10000ul) == 0u);
-    CHECK(v9x_vm_fifo_full(0x1ffcul, 0x2000ul, 0x1000ul, 0x10000ul) == 1u);
-    CHECK(v9x_vm_fifo_full(0xfffcul, 0x1000ul, 0x1000ul, 0x10000ul) == 1u);
-    CHECK(v9x_vm_fifo_full(0xfff8ul, 0x1000ul, 0x1000ul, 0x10000ul) == 0u);
+
+    /* Room: empty is the whole ring less one doubleword; queued bytes are
+     * counted across the wrap; full is no room. */
+    CHECK(v9x_vm_fifo_room(0x1000ul, 0x1000ul, 0x1000ul, 0x10000ul) ==
+          0xeffcul);
+    CHECK(v9x_vm_fifo_room(0x1100ul, 0x1000ul, 0x1000ul, 0x10000ul) ==
+          0xeefcul);
+    CHECK(v9x_vm_fifo_room(0x1010ul, 0xfff0ul, 0x1000ul, 0x10000ul) ==
+          0xefdcul);
+    CHECK(v9x_vm_fifo_room(0x1ffcul, 0x2000ul, 0x1000ul, 0x10000ul) == 0ul);
+    CHECK(v9x_vm_fifo_room(0xfffcul, 0x1000ul, 0x1000ul, 0x10000ul) == 0ul);
+
+    /* Cursor shapes, as GDI hands them to a DIB Engine driver: 32x32 with
+     * a 1-bit AND mask (4 bytes a row) and the XOR mask at 1 bit or at the
+     * mode's depth (VMware 26, boot 20: VmCursorShape=20202004). */
+    CHECK(v9x_vm_cursor_check(32u, 32u, 4u, 1u, 1u, 16u) == 1u);
+    CHECK(v9x_vm_cursor_check(32u, 32u, 4u, 1u, 32u, 32u) == 1u);
+    CHECK(v9x_vm_cursor_check(32u, 32u, 4u, 1u, 16u, 16u) == 1u);
+    CHECK(v9x_vm_cursor_check(32u, 32u, 4u, 1u, 8u, 8u) == 1u);
+    CHECK(v9x_vm_cursor_check(16u, 16u, 2u, 1u, 1u, 8u) == 1u);
+    /* A colour mask at another depth than the mode's, planar, empty,
+     * oversized or short-rowed shapes are refused. */
+    CHECK(v9x_vm_cursor_check(32u, 32u, 4u, 1u, 32u, 16u) == 0u);
+    CHECK(v9x_vm_cursor_check(32u, 32u, 4u, 1u, 24u, 24u) == 0u);
+    CHECK(v9x_vm_cursor_check(32u, 32u, 4u, 4u, 1u, 16u) == 0u);
+    CHECK(v9x_vm_cursor_check(0u, 32u, 4u, 1u, 1u, 16u) == 0u);
+    CHECK(v9x_vm_cursor_check(32u, 0u, 4u, 1u, 1u, 16u) == 0u);
+    CHECK(v9x_vm_cursor_check(33u, 32u, 6u, 1u, 1u, 16u) == 0u);
+    CHECK(v9x_vm_cursor_check(32u, 33u, 4u, 1u, 1u, 16u) == 0u);
+    CHECK(v9x_vm_cursor_check(32u, 32u, 3u, 1u, 1u, 16u) == 0u);
+    /* A padded AND row may be wider than needed, but not past the buffer
+     * (256 bytes). */
+    CHECK(v9x_vm_cursor_check(32u, 32u, 8u, 1u, 1u, 16u) == 1u);
+    CHECK(v9x_vm_cursor_check(32u, 32u, 10u, 1u, 1u, 16u) == 0u);
+
+    /* Doublewords a row at a depth. */
+    CHECK(v9x_vm_cursor_row_words(1u, 1u) == 1u);
+    CHECK(v9x_vm_cursor_row_words(32u, 1u) == 1u);
+    CHECK(v9x_vm_cursor_row_words(33u, 1u) == 2u);
+    CHECK(v9x_vm_cursor_row_words(32u, 8u) == 8u);
+    CHECK(v9x_vm_cursor_row_words(32u, 16u) == 16u);
+    CHECK(v9x_vm_cursor_row_words(32u, 32u) == 32u);
+    CHECK(v9x_vm_cursor_row_words(3u, 16u) == 2u);
+
+    /* The XOR mask's bytes a row: the AND row's at 1 bit, else the pixels'
+     * bytes rounded to a word, as Win16 bitmaps are. */
+    CHECK(v9x_vm_cursor_xor_row_bytes(32u, 4u, 1u) == 4u);
+    CHECK(v9x_vm_cursor_xor_row_bytes(32u, 4u, 32u) == 128u);
+    CHECK(v9x_vm_cursor_xor_row_bytes(32u, 4u, 16u) == 64u);
+    CHECK(v9x_vm_cursor_xor_row_bytes(3u, 2u, 8u) == 4u);
+
+    /* Eight words of header (command, id, hot spot, size, depths), the
+     * AND mask, then the XOR mask at its depth. */
+    CHECK(v9x_vm_cursor_define_bytes(32u, 32u, 1u) == 32ul + 128ul + 128ul);
+    CHECK(v9x_vm_cursor_define_bytes(32u, 32u, 32u) ==
+          32ul + 128ul + 4096ul);
+    CHECK(v9x_vm_cursor_define_bytes(32u, 32u, 16u) ==
+          32ul + 128ul + 2048ul);
+    CHECK(v9x_vm_cursor_define_bytes(16u, 16u, 1u) == 32ul + 64ul + 64ul);
+
+    {
+        /* Rows of 2 bytes (a 16-pixel Win16 row) and of 6: bytes in memory
+         * order, little-endian, zero past the row. */
+        static const v9x_u8 narrow[4] = { 0x80u, 0x01u, 0xffu, 0x00u };
+        static const v9x_u8 wide[12] = {
+            0x11u, 0x22u, 0x33u, 0x44u, 0x55u, 0x66u,
+            0xa1u, 0xa2u, 0xa3u, 0xa4u, 0xa5u, 0xa6u
+        };
+
+        CHECK(v9x_vm_cursor_mask_word(narrow, 2u, 0u, 0u) == 0x00000180ul);
+        CHECK(v9x_vm_cursor_mask_word(narrow, 2u, 1u, 0u) == 0x000000fful);
+        CHECK(v9x_vm_cursor_mask_word(wide, 6u, 0u, 0u) == 0x44332211ul);
+        CHECK(v9x_vm_cursor_mask_word(wide, 6u, 0u, 1u) == 0x00006655ul);
+        CHECK(v9x_vm_cursor_mask_word(wide, 6u, 1u, 0u) == 0xa4a3a2a1ul);
+        CHECK(v9x_vm_cursor_mask_word(wide, 6u, 1u, 1u) == 0x0000a6a5ul);
+    }
 
     return failures;
 }
