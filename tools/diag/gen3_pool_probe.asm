@@ -69,7 +69,8 @@ G3_HEADER_DWORDS        equ 32
 G3_RESULT_DWORDS        equ (G3_HEADER_DWORDS + G3_GTT_WINDOW + G3_PAGE_MAX)
 
 VxD_LOCKED_DATA_SEG
-; Gen3 IGD device ids, function 0, the ones this family claims: 915GM 2592,
+; Gen3 IGD device ids, function 0, the ones this family claims: 915G 2582,
+; 915GM 2592,
 ; 945GM 27A2, 945GME/GSE 27AE, Pineview A011, G33 29C2. Also the GM965
 ; 2A02 (Gen4): its GTT has the same 4-byte entries and, for its 256 MiB
 ; GMADR, the same 65,536 of them in 256 KiB, at GTTMMADR + 512 KiB rather
@@ -80,9 +81,9 @@ VxD_LOCKED_DATA_SEG
 ; so the same 256 KiB is read from there (docs\plans\intel-haswell-system-
 ; memory-textures.md, Phase 0). Their PTEs carry cache bits 3:1 and 11.
 G3Devices label word
-    dw 2592h, 27a2h, 27aeh, 0a011h, 29c2h, 2a02h
+    dw 2582h, 2592h, 27a2h, 27aeh, 0a011h, 29c2h, 2a02h
     dw 0412h, 041eh, 0162h, 0166h
-G3_DEVICE_COUNT         equ 10
+G3_DEVICE_COUNT         equ 11
 
 G3Result label dword
     dd G3_MAGIC                 ; 00 magic

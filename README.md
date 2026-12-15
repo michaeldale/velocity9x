@@ -742,7 +742,9 @@ built on the same chip design:
 - the other S3 Trio models;
 - the rest of the Rage II and Rage Pro lines;
 - the Voodoo5, using one of its two chips;
-- the Intel HD Graphics 4400 (`8086:041E`), using the HD 4600's code.
+- the Intel HD Graphics 4400 (`8086:041E`), using the HD 4600's code;
+- from 1.9.0, the desktop Intel GMA 900 (915G and 915GV, `8086:2582`),
+  using the laptop GMA 900's code.
 
 These should start up, but are not supported. Their PCI ids are in each
 family's manifest under [packaging/families/](packaging/families/), and

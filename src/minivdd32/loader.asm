@@ -737,6 +737,7 @@ IFDEF V9X_INTEL_MMIO_FINGERPRINT
 V9X_I9XX_POOL_DEVICE   equ 27ae8086h     ; the gate: MICHAEL-NETBOOK's 945GSE
 V9X_I9XX_POOL_DEVICE_GM965 equ 2a028086h ; and every GM965
 V9X_I9XX_POOL_DEVICE_GMA900 equ 25928086h ; and the 915GM, GTT in BAR3
+V9X_I9XX_POOL_DEVICE_GMA900G equ 25828086h ; and the desktop 915G/915GV, as it
 V9X_I9XX_POOL_DEVICE_G33 equ 29c28086h   ; and the G33/G31, GTT in BAR3
 V9X_I9XX_POOL_DEVICE_PNV equ 0a0118086h  ; and Pineview, GTT in BAR3
 ; Haswell, gated to the i5-4570 (Dell subsystem 1028:05A4) by decision 3 of
@@ -5819,6 +5820,8 @@ V9xMini_I9xx_Pool_Alloc_Not_Hsw:
     ; The 915GM's GMA 900 is the 945's design, GTT in BAR3 as there, and
     ; so are the G33/G31's GMA 3100 and Pineview's GMA 3150 (2026-12-03).
     cmp     eax, V9X_I9XX_POOL_DEVICE_GMA900
+    je      short V9xMini_I9xx_Pool_Alloc_Bar3
+    cmp     eax, V9X_I9XX_POOL_DEVICE_GMA900G
     je      short V9xMini_I9xx_Pool_Alloc_Bar3
     cmp     eax, V9X_I9XX_POOL_DEVICE_G33
     je      short V9xMini_I9xx_Pool_Alloc_Bar3

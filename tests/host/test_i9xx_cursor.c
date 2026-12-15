@@ -174,6 +174,9 @@ static void test_base(void)
     CHECK(base == 0x7f8fc000ul);
     CHECK(v9x_i9xx_cursor_base(V9X_PCI_DEVICE_GMA900_915GM, 0x007ac000ul,
                                entries, &base) == V9X_STATUS_OK);
+    CHECK(v9x_i9xx_cursor_base(V9X_PCI_DEVICE_GMA900_915G, 0x007ac000ul,
+                               entries, &base) == V9X_STATUS_OK);
+    CHECK(base == 0x7f8fc000ul);
 
     /* A gap, a missing page, a page above 4 GiB. */
     entries[2] = 0x7f900001ul;

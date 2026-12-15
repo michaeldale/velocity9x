@@ -715,6 +715,35 @@ const V9X_HW16_DEVICE v9x_gma900_device = {
 };
 
 /*
+ * The 915GM's alias: the desktop GMA 900 of the 915G, 915GV and 910GL. An
+ * entry of its own because the PCI scan matches one per id and V9XHW.INI
+ * names the part the machine has. Its DOS survey shows the 915GM's BAR
+ * layout, GGC field and VBE size; Mesa's is_i945 is false for both, so it
+ * takes the stacked mip layout too. Not run
+ * (docs\decisions\2026-12-15-915gv-gma900-2582-alias.md).
+ */
+const V9X_HW16_DEVICE v9x_gma900_desktop_device = {
+    0x8086u, 0x2582u,
+    "Intel GMA 900 (915G/915GV)",
+    "8086", "2582",
+    "intel-gen3-mmio-fingerprint-v1",
+    "vbe-lfb",
+    "directdraw-fill-blt",
+    "hardware-gen3",
+    0,
+    v9x_gma900_fill_engine,
+    2u,
+    0u,
+    /* 64 MiB of GMADR for the texture pool, as the 915GM's row. */
+    0x04000000ul,
+    0,
+    1u,
+    v9x_i9xx_write_combine,
+    0u,
+    v9x_gma950_engine_pool
+};
+
+/*
  * Pineview's GMA 3150, mobile (Atom N4xx/N5xx). Config space matches the
  * 945GSE's in everything this driver reads except addresses, and its BIOS
  * reports 0x7F0000 where the 945's reports 0x7B0000: two machines, TOMMO33

@@ -6,6 +6,12 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.9.0 - not yet released
 
+- **`intel-gma` package: the desktop GMA 900 of the Intel 915G and 915GV
+  (`8086:2582`) installs.** It uses the laptop GMA 900's code, whose
+  hardware layout it matches in an owner's survey (GitHub issue 56).
+  Not run on any machine yet
+  ([record](docs/decisions/2026-12-15-915gv-gma900-2582-alias.md)).
+
 ## 1.8.0 - 2026-12-15
 
 - **New `vm` package: VMware's SVGA II (`15AD:0405`) and QEMU's standard

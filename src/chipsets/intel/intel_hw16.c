@@ -12,6 +12,7 @@ extern void V9X_LEAF_FAR v9x_intel_after_mode_set(
 extern unsigned long v9x_vbe_vram_reported;
 extern const V9X_HW16_DEVICE v9x_gma950_device;
 extern const V9X_HW16_DEVICE v9x_gma900_device;
+extern const V9X_HW16_DEVICE v9x_gma900_desktop_device;
 extern const V9X_HW16_DEVICE v9x_gma3150_device;
 extern const V9X_HW16_DEVICE v9x_g33_gma3100_device;
 extern const V9X_HW16_DEVICE v9x_gm965_device;
@@ -88,6 +89,7 @@ static void v9x_intel_publish_event_near(unsigned short kind,
 static const V9X_HW16_DEVICE * const v9x_intel_devices[] = {
     &v9x_gma950_device,
     &v9x_gma900_device,
+    &v9x_gma900_desktop_device,
     &v9x_gma3150_device,
     &v9x_g33_gma3100_device,
     &v9x_gm965_device,
@@ -300,7 +302,8 @@ const V9X_HW16_OPS v9x_hw16 = {
     0,
     /* Strict PCI identity: only 8086:27AE, 8086:2592, 8086:A011, 8086:29C2,
      * 8086:2A02, 8086:2E22, 8086:2E12, 8086:2A42, 8086:0042, 8086:0412,
-     * 8086:0162, the 2E22's alias 8086:2E32, the 0042's alias 8086:0046,
+     * 8086:0162, the 2592's alias 8086:2582, the 2E22's alias 8086:2E32,
+     * the 0042's alias 8086:0046,
      * the 0412's aliases 8086:041E and 8086:0416, the 0162's aliases
      * 8086:0166 and
      * 8086:0152, 8086:0112 and its alias 8086:0122 are claimed. */

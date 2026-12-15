@@ -14010,7 +14010,7 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
     } else if (ops == &v9x_d3d_engine_i9xx) {
         out->engine = V9X_R3D_ABI_ENGINE_GEN3;
         /* The two Gen3 identity bits name the chip: the stacked mip layout
-         * is the 915GM's alone, and FW_BLC left unwritten is Pineview's
+         * is the GMA 900's alone, and FW_BLC left unwritten is Pineview's
          * alone. Neither is the 945GSE. Pineview read "GMA 950" until
          * 2026-10-20 (V9XGLP on TOMMO33). */
         if ((v9x_hal->engine.engine_caps &

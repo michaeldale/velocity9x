@@ -13,6 +13,10 @@
  * support.md), with no 915 in the fleet.
  */
 #define V9X_PCI_DEVICE_GMA900_915GM      ((v9x_u16)0x2592u)
+/* The same GMA 900 in the desktop 915G, 915GV and 910GL, function 0. From
+ * one DOS survey; not run
+ * (docs\decisions\2026-12-15-915gv-gma900-2582-alias.md). */
+#define V9X_PCI_DEVICE_GMA900_915G       ((v9x_u16)0x2582u)
 /*
  * Pineview's GMA 3150 on the Atom N4xx/N5xx, function 0. A G33-class Gen3
  * part: the 945's command set and mip layout (Mesa sets is_i945 for it), its
