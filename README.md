@@ -41,12 +41,47 @@ first map's start](docs/images/quake2-gma950-opengl-2026-09-26.png)
 *Quake 2 through Velocity9x's OpenGL driver on an Intel GMA 950 (HP Mini
 110 netbook, Atom N280), 28 fps at the first map's start.*
 
-## Current version: 1.7.0
+## Current version: 1.8.0
 
-[Download](releases/1.7.0/README.md) ·
+[Download](releases/1.8.0/README.md) ·
 [Changelog](CHANGELOG.md) ·
 [What is verified and what is open](docs/STATUS.md). Installed copies from
 0.15.0 on update through **Check for updates** on the Velocity9x tab.
+
+New in 1.8.0:
+- **New `vm` package for VMware (SVGA II) and QEMU's standard VGA**:
+  - modes set through the adapters' own registers, from 640x480 to
+    1920x1200 at 8, 16 and 32 bpp, 1366x768 included;
+  - VMware draws the pointer itself;
+  - QEMU flips DirectDraw pages;
+  - full-screen DOS boxes work.
+
+  VirtualBox is not yet supported
+  ([records](docs/decisions/2026-12-14-vm-phase1-register-modes.md)).
+- **HD 4600: window moves, scrolling and selection boxes on the
+  blitter.** On the i5-4570, a screen copy is about 40 times faster and
+  an inversion about 150 times. Contributed by sdz (GitHub PR 54)
+  ([record](docs/decisions/2026-12-15-haswell-gdi-blitter-on-the-4570.md)).
+- **HD 4600: the desktop comes back in place after a DOS game** that
+  paged its display (GitHub PR 55)
+  ([record](docs/decisions/2026-12-15-haswell-dos-display-origin.md)).
+- **HD 4600 laptops:**
+  - DirectDraw flips on the built-in panel;
+  - a **Panel** page on the Velocity9x tab: size, scaling, backlight,
+    contrast, saturation and gamma;
+  - core and memory clocks reported.
+
+  Contributed by sdz (GitHub PRs 51 and 52)
+  ([record](docs/decisions/2026-12-14-haswell-memory-clock.md)).
+- **OpenGL lighting on cards without hardware T&L**: 3D Flying Objects
+  draws in colour
+  ([issue](docs/issues/2026-12-14-gl-flying-objects-unlit.md)).
+- **Direct3D: Ballance draws its sky** (DirectX 7 state blocks kept in
+  the driver), and **Madagascar runs on the HD 2500**
+  ([Ballance](docs/issues/2026-12-14-ballance-black-sky-spikes-hd4600.md),
+  [Madagascar](docs/issues/2026-12-14-hd2500-dx9-render-target-textures.md)).
+- **An optional 3D startup logo**, off by default
+  ([record](docs/decisions/2026-12-13-startup-logo-first-runs.md)).
 
 New in 1.7.0:
 - **No more mouse pointers left behind** when a game or benchmark holds
@@ -235,6 +270,16 @@ New in 1.0.0:
   the machine); Half-Life runs at 9.5 fps. Its Direct3D has not been run
   from the 1.4.0 archives: the machine was offline for the release
   checks.
+- **`vm` package, full-screen DOS box:** the round trip works, but text
+  mode shows the cursor and no characters, on VMware and QEMU, under
+  `vbe` as well
+  ([issue](docs/issues/2026-12-15-vm-dos-box-text-without-glyphs.md)).
+  Direct3D in the guests is the runtime's software HAL; DirectX 9
+  programs get no device there.
+- **HD 2500, Madagascar:** the characters' footprints draw white. A fix
+  for decal stages is in this release and has not been run by the
+  reporter
+  ([issue](docs/issues/2026-12-14-hd2500-dx9-render-target-textures.md)).
 - **DirectX 9 programs on the HD 5000-7000, X1300 and older:** these
   engines offer DirectX 7's interface, which the DirectX 9 runtime gives
   no hardware device; unchanged from earlier releases.
@@ -248,9 +293,9 @@ New in 1.0.0:
   buffer; a smaller retry is in but untested
   ([issue](docs/issues/2026-10-22-github-13-hd3000-vbe-dpmi-map.md)).
 - **Full-screen DOS on cards other than the GMA 950, HD 4600, Radeon
-  R7 250 and the 86Box guests:** the 0.45.0 fix is in every package but
-  has not been run on them, including any physical S3 card (left for a
-  later release). If the desktop does not come back, keep DOS windowed.
+  R7 250, the 86Box guests, VMware and QEMU:** the 0.45.0 fix is in
+  every package but has not been run on them, including any physical S3
+  card (left for a later release). If the desktop does not come back, keep DOS windowed.
   On the GMA 950 it has not been run since the 0.49.0 texture memory
   either.
 - **Stand By and resume:** measured only on 86Box (`vbe`, `matrox`,
@@ -587,8 +632,8 @@ the row says when that feature arrived, not when it was last checked.
 
 Jump to: [Intel](#intel) · [AMD and ATI](#amd-and-ati) · [S3](#s3) ·
 [Matrox](#matrox) · [NVIDIA, SiS and 3dfx](#nvidia-sis-and-3dfx) ·
-[Any VESA card](#any-vesa-card). Within each, by GPU generation, then
-oldest chip first. To find
+[Virtual machines](#virtual-machines) · [Any VESA card](#any-vesa-card).
+Within each, by GPU generation, then oldest chip first. To find
 a card by its PCI id, search the page for it (for example `8086:2592`).
 
 #### Intel
@@ -609,9 +654,9 @@ a card by its PCI id, search the page for it (for example `8086:2592`).
 | Intel HD Graphics 3000 (Sandy Bridge, `8086:0122`), from 0.60.0 | `intel-gma` | Recognised | Gen6 | The `0112` path unchanged; the second Sandy Bridge GT2 desktop id in the Linux driver. Claimed from the Linux tables without a survey; not run on one ([record](docs/decisions/2026-11-20-bus-siblings-claimed-unrun.md)) |
 | Intel HD Graphics 4000 (Ivy Bridge, `8086:0162`) | `intel-gma` | Supported; last run on 0.56.0, card gone | Gen7 | Direct3D at 16 and 32 bpp with 16 and 24-bit Z, one texture stage per pass (0.36.0), the OpenGL and Glide 2 probes, a Glide 3 session; DirectDraw on the blitter and page flips. 3DMark 2000 and 2001 SE; the render clock at its 1150 MHz top (0.56.1). Every release probe passes on 0.56.0 (an i5-3570K desktop through remote help, 2026-11-19). 3DCIF not run |
 | Intel HD Graphics 4000 mobile (Ivy Bridge, `8086:0166`), from 0.36.0 | `intel-gma` | Supported; last run 2026-11-05 | Gen7 | The desktop HD 4000's path, with the laptop panel (LVDS, 1366x768) behind the panel fitter: Direct3D at 16 and 32 bpp with 16 and 24-bit Z, the OpenGL and Glide 2 probes; DirectDraw on the blitter and page flips. 3DMark 2000. One tester's Lenovo laptop (i7-3632QM) through remote help; its NVIDIA GeForce (Optimus) is left alone |
-| Intel HD Graphics 2500 (Ivy Bridge GT1, `8086:0152`), from 0.59.0 | `intel-gma` | Supported, on a field report | Gen7 | The HD 4000's path with GT1's 36 vertex and 48 pixel shader threads, from one owner's DOS survey of an ASRock board ([GitHub issue 29](https://github.com/michaeldale/velocity9x/issues/29), [record](docs/decisions/2026-11-20-ivybridge-gt1-hd2500.md)). That owner reports 3DMark 2001 SE completing on 0.59.0 (2696, settings not shown) by one screenshot, with no diagnostic files ([field report](docs/decisions/2026-11-20-hd2500-field-report.md)). From 1.4.0, run through remote help: pixel shader 1.1, DOT3 and bump mapping, DXT and two texture stages through the DirectX 8 interface, every release probe passing and 3DMark 2001 SE completing with its shader tests ([record](docs/decisions/2026-12-05-ivb-ddi8-ps11.md)); Minecraft 1.5.2 and 1.6.4 in OpenGL, by the owner's reports (GitHub issue 29) |
-| Intel HD Graphics 4600 (Haswell, `8086:0412`) | `intel-gma` | Supported (last run 2026-11-23) | Gen7.5 | Direct3D with two texture stages, indexed draws, hardware culling and the guard band, DDI 7 by default; OpenGL with two texture units and transform and lighting on the card, the Glide 2 probe; DirectDraw on the blitter. 3DMark 2000, Half-Life (Direct3D and OpenGL), Quake 3. From 0.51.0, environment and DOT3 bump mapping in Direct3D 8 and 9, and the core at its full 1150 MHz instead of the BIOS's 400. From 0.56.0, Direct3D batches a slot long (3DMark 2001 SE 3388 to 3888). From 1.6.0, DirectX 9's interface with pixel shader 3.0 (3DMark03 766), and OpenGL cube maps, combine, dot3 and destination alpha (the Doom 3 demo in game). One Dell i5-4570 desktop. 3DCIF is not supported on it in 0.19.0 |
-| Intel HD Graphics 4600 mobile (Haswell, `8086:0416`), from 1.7.0 | `intel-gma` | Supported, on a field report | Gen7.5 | The desktop HD 4600's path. A user ran 1.6.0 on a Dell Precision M4800 with this id added by hand: OpenGL (Quake 2) and 3DMark worked, with some Direct3D issues and some DOS games jittery in full screen, not yet looked at. Not run on a machine we reach ([record](docs/decisions/2026-12-13-haswell-mobile-0416-alias.md)) |
+| Intel HD Graphics 2500 (Ivy Bridge GT1, `8086:0152`), from 0.59.0 | `intel-gma` | Supported, on a field report | Gen7 | The HD 4000's path with GT1's 36 vertex and 48 pixel shader threads, from one owner's DOS survey of an ASRock board ([GitHub issue 29](https://github.com/michaeldale/velocity9x/issues/29), [record](docs/decisions/2026-11-20-ivybridge-gt1-hd2500.md)). That owner reports 3DMark 2001 SE completing on 0.59.0 (2696, settings not shown) by one screenshot, with no diagnostic files ([field report](docs/decisions/2026-11-20-hd2500-field-report.md)). From 1.4.0, run through remote help: pixel shader 1.1, DOT3 and bump mapping, DXT and two texture stages through the DirectX 8 interface, every release probe passing and 3DMark 2001 SE completing with its shader tests ([record](docs/decisions/2026-12-05-ivb-ddi8-ps11.md)); Minecraft 1.5.2 and 1.6.4 in OpenGL, by the owner's reports (GitHub issue 29). From 1.8.0, A8R8G8B8 render-target textures and DirectX 8 draws aimed at the page on screen rebound to the back buffer: Madagascar reaches its menu and plays without tearing on the owner's machine (GitHub issue 50); its white footprints have a decal-stage fix not yet run by the owner ([issue](docs/issues/2026-12-14-hd2500-dx9-render-target-textures.md)) |
+| Intel HD Graphics 4600 (Haswell, `8086:0412`) | `intel-gma` | Supported (last run 2026-12-15) | Gen7.5 | Direct3D with two texture stages, indexed draws, hardware culling and the guard band, DDI 7 by default; OpenGL with two texture units and transform and lighting on the card, the Glide 2 probe; DirectDraw on the blitter. 3DMark 2000, Half-Life (Direct3D and OpenGL), Quake 3. From 0.51.0, environment and DOT3 bump mapping in Direct3D 8 and 9, and the core at its full 1150 MHz instead of the BIOS's 400. From 0.56.0, Direct3D batches a slot long (3DMark 2001 SE 3388 to 3888). From 1.6.0, DirectX 9's interface with pixel shader 3.0 (3DMark03 766), and OpenGL cube maps, combine, dot3 and destination alpha (the Doom 3 demo in game). From 1.8.0 (GitHub PRs 54 and 55): GDI screen copies, inversions and icon draws on the blitter (a 256x256 copy 1,388 to 34 µs at 16 bpp; GDI pixel checks pass at 16 and 32 bpp), and the desktop back at its origin after a DOS game that paged its display ([GDI](docs/decisions/2026-12-15-haswell-gdi-blitter-on-the-4570.md), [DOS](docs/decisions/2026-12-15-haswell-dos-display-origin.md)). One Dell i5-4570 desktop. 3DCIF is not supported on it in 0.19.0 |
+| Intel HD Graphics 4600 mobile (Haswell, `8086:0416`), from 1.7.0 | `intel-gma` | Supported (last run 2026-12-14) | Gen7.5 | The desktop HD 4600's path, with the 1.8.0 GDI and DOS changes. A user ran 1.6.0 on a Dell Precision M4800 with this id added by hand: OpenGL (Quake 2) and 3DMark worked ([record](docs/decisions/2026-12-13-haswell-mobile-0416-alias.md)). From 1.8.0, run on that M4800 through remote help: DirectDraw flips on the built-in eDP panel, which were all declined before; a **Panel** page (image size, scaling filter, backlight, contrast, saturation, gamma; backlight on listed machines only); core and memory clocks reported (GitHub PRs 51 and 52) ([flips](docs/issues/2026-12-13-haswell-edp-flips-declined.md), [panel and clocks](docs/decisions/2026-12-14-haswell-memory-clock.md)) |
 
 #### AMD and ATI
 
@@ -642,7 +687,7 @@ a card by its PCI id, search the page for it (for example `8086:2592`).
 | AMD FirePro W7000 (Pitcairn, `1002:6808`), from 1.1.0 | `ati` | Recognised | GCN 1 (SI), through AMD's CP microcode | The Oland XT path with Pitcairn's own microcode and Linux's setup for its two shader engines, from one owner's DOS survey (GitHub issue 15). On 1.1.0 by the owner's report: the driver takes the engine and Direct3D tests run; GDI drawing is slower than the vbe package's ([record](docs/decisions/2026-11-28-si-cape-verde-pitcairn-tahiti-from-surveys.md)) |
 | AMD FirePro W9000 (Tahiti, `1002:6780`), from 1.1.0 | `ati` | Recognised | GCN 1 (SI), through AMD's CP microcode | The Oland XT path with Tahiti's own microcode and Linux's setup for its two shader engines, from one owner's DOS survey (GitHub issue 15). On 1.1.0 by the owner's report: the driver takes the engine and Direct3D tests run; GDI drawing is slower than the vbe package's ([record](docs/decisions/2026-11-28-si-cape-verde-pitcairn-tahiti-from-surveys.md)) |
 | AMD Radeon R3E (Mullins, GCN 2, `1002:9854`), from 0.41.0 | `ati` | Supported (last run 2026-11-25) | GCN 2, through AMD's CP and SDMA microcode | Direct3D at 16 and 32 bpp, one texture stage, on the R7E's path with its shaders rewritten for GCN 2; DirectDraw on the SDMA engine and page flips; GDI by the CPU, from 0.47.0 into a copy of the desktop, with the screen write-combined (scrolling 30 to 1,170 MB/s). OpenGL and the Glide 2 probe on the engine. 3DMark 2000 (0.42.0); no game yet. One tester's machine (AMD GX-412HC) through remote help; modes from the VBE. |
-| AMD Radeon R7E (Carrizo, GCN 3, `1002:9874`) | `ati` | Supported (last run here 2026-11-23; an owner runs 1.4.1, see known issues) | GCN 3, through AMD's CP and SDMA microcode | Direct3D at 16 and 32 bpp with 16-bit Z, one texture stage, specular, fog and colour keys; OpenGL; DirectDraw on the SDMA engine and page flips; from 0.47.0 the screen write-combined and GDI drawn into a copy of the desktop (scrolling 8 to 630 MB/s). 3DMark 2000 and Quake 3 (windowed too, 18.7 fps). The Glide 2 probe passes (0.47.0). One tester's HP machine (AMD GX-420GI) through remote help; modes from the VBE, 16 and 32 bpp only |
+| AMD Radeon R7E (Carrizo, GCN 3, `1002:9874`) | `ati` | Supported (last run here 2026-11-23; an owner runs 1.4.1, see known issues) | GCN 3, through AMD's CP and SDMA microcode | Direct3D at 16 and 32 bpp with 16-bit Z, one texture stage, specular, fog and colour keys; OpenGL; DirectDraw on the SDMA engine and page flips; from 0.47.0 the screen write-combined and GDI drawn into a copy of the desktop (scrolling 8 to 630 MB/s). 3DMark 2000 and Quake 3 (windowed too, 18.7 fps). The Glide 2 probe passes (0.47.0). One tester's HP machine (AMD GX-420GI) through remote help; modes from the VBE, 16 and 32 bpp only. From 1.8.0 the engine clock is held at its level 4, 480 MHz (DB3D's per-pixel rows 9 % faster at the median, run on that machine) ([record](docs/decisions/2026-12-13-carrizo-sclk-driver-final.md)) |
 | AMD Ryzen 5000 Radeon graphics (Cezanne, GFX 9.3, `1002:1638`), from 1.4.0 | `ati` | Experimental (last run 2026-12-06) | None yet; 2D on the SDMA engine | Modes from the VBE BIOS, as with `vbe`. At the first DirectDraw start the driver loads the chip's firmware through its security processor; DirectDraw fills and copies then go to the SDMA engine and page flips through the display hardware. DisplayPort audio is turned on after every mode set. No Direct3D on the engine; from 1.7.0 the graphics command processor stays running and a self-check at the first DirectDraw start draws a rectangle and two shaded triangles off screen ([record](docs/decisions/2026-12-12-cezanne-first-3d-rectangle.md)). At 800x600 in 16-bit colour the owner saw horizontal stripes, later a shifted layout; 1024x768 is fine. One owner's Ryzen 9 5900HX through remote help ([engines](docs/decisions/2026-12-06-cezanne-psp-ring.md), [issue](docs/issues/2026-12-06-cezanne-tier0-against-vbe.md)) |
 
 #### S3
@@ -672,6 +717,18 @@ a card by its PCI id, search the page for it (for example `8086:2592`).
 | SiS 6326 | `sis` | Supported (run 2026-11-27) | SiS 3D | Direct3D, OpenGL; DirectDraw on the engine; on the 0.61.0 tree (2026-11-27) every release probe passes but one V9XD32 texture check, and 3DMark 2000 runs at 640x480 ([record](docs/decisions/2026-11-27-1.0-sis6326-a8u4i5.md)) |
 | 3dfx Voodoo4 4500 (VSA-100) | `3dfx` | Supported (run 2026-11-27) | VSA-100 | Direct3D, OpenGL, and 3dfx's own Glide; GDI on the engine; on the 0.61.0 tree (2026-11-27) every release probe passes but V9XD32's 32-bit texture test, and 3DMark 2000 runs ([record](docs/decisions/2026-11-27-1.0-voodoo4-a8u4i5.md)) |
 
+#### Virtual machines
+
+| Card | Package | 1.0 tier | 3D engine | Tested on hardware |
+|---|---|---|---|---|
+| VMware SVGA II (`15AD:0405`), from 1.8.0 | `vm` | Supported, on VMware Workstation only (last run 2026-12-15) | none: the runtime's software Direct3D | Modes set through SVGA II's registers: 640x480 to 1920x1200 at 8, 16 and 32 bpp, 1366x768 included. The command FIFO is up with traces on. The host draws the pointer in colour (cursor bypass 3). DirectDraw presents by DirectDraw's own copy; a full-screen DOS box goes and comes back. V9XD32 passes on the software HAL; DirectX 9 programs get no device. On VMware Workstation 26 ([modes](docs/decisions/2026-12-14-vm-phase1-register-modes.md), [FIFO](docs/decisions/2026-12-15-vm-svga-fifo-and-traces.md), [pointer](docs/decisions/2026-12-15-vm-host-cursor-bypass3.md), [DOS](docs/decisions/2026-12-15-vm-dos-box-round-trip.md)) |
+| QEMU standard VGA (`1234:1111`), from 1.8.0 | `vm` (`vbe` before 1.8.0) | Supported, on QEMU 11 only (last run 2026-12-15) | none: the runtime's software Direct3D | Modes through the Bochs DISPI registers, as on VMware; 1366-wide modes scan out 1368 wide (DISPI takes widths in eights). DirectDraw page flips through DISPI's offsets. Full-screen DOS box round trip. V9XD32 passes on the software HAL ([QEMU](docs/decisions/2026-12-15-qemu-std-moves-to-vm.md), [1366](docs/decisions/2026-12-15-vm-1366-padded-pitch.md), [flips](docs/decisions/2026-12-15-vm-dispi-flips.md)) |
+
+VirtualBox's adapter (`80EE:BEEF`) is not claimed in 1.8.0: it has not
+been measured. In every guest a full-screen DOS box's text mode shows the
+cursor and no characters
+([issue](docs/issues/2026-12-15-vm-dos-box-text-without-glyphs.md)).
+
 #### Any VESA card
 
 | Card | Package | 1.0 tier | 3D engine | Tested on hardware |
@@ -685,9 +742,7 @@ built on the same chip design:
 - the other S3 Trio models;
 - the rest of the Rage II and Rage Pro lines;
 - the Voodoo5, using one of its two chips;
-- the Intel HD Graphics 4400 (`8086:041E`), using the HD 4600's code;
-- the Intel HD Graphics 4600 in laptops (`8086:0416`), using the desktop
-  HD 4600's code (one user ran 1.6.0 on it with the id added by hand).
+- the Intel HD Graphics 4400 (`8086:041E`), using the HD 4600's code.
 
 These should start up, but are not supported. Their PCI ids are in each
 family's manifest under [packaging/families/](packaging/families/), and
@@ -703,8 +758,10 @@ where the table says otherwise. On the `vbe` package (0.46.0) and the
 copy of the desktop in system memory, so reading the screen does not
 cross the bus; `C:\V9XDIAG\NOSHADOW.TXT` turns that off. From 1.1.0 the
 GMA 950 class copies GDI's screen-to-screen blits on the blitter and shows
-the monochrome pointer with a hardware cursor (GitHub PR 32); no other card
-has a hardware cursor.
+the monochrome pointer with a hardware cursor (GitHub PR 32), and from
+1.8.0 the HD 4600 copies, inverts and draws icons on its blitter (GitHub
+PR 54). Under VMware (1.8.0) the host draws the pointer; no other card has
+a hardware cursor.
 
 ### What each card runs
 
@@ -730,7 +787,8 @@ from the records the [changelog](CHANGELOG.md) links.
 | Intel HD Graphics 4000 | DirectDraw | Yes | Not run | Yes | Yes | Probe only, no game | Not run |
 | Intel HD Graphics 4000 mobile (0.36.0) | DirectDraw, flips | Yes | Not run | Probe | Not run | Glide 2 probe only | Not run |
 | Intel HD Graphics 2500 (0.59.0, reported) | Not recorded | Yes (reported, 3DMark 2001 SE) | Yes, with pixel shader 1.1 (1.4.0) | Yes (Minecraft, reported) | Yes | Not run | Not run |
-| Intel HD Graphics 4600 | DirectDraw | Yes | Yes, with pixel shader 3.0 (1.6.0) | Yes | Yes | Probe only, no game | No (0.19.0) |
+| Intel HD Graphics 4600 | DirectDraw; GDI (1.8.0) | Yes | Yes, with pixel shader 3.0 (1.6.0) | Yes | Yes | Probe only, no game | No (0.19.0) |
+| Intel HD Graphics 4600 mobile (1.7.0) | DirectDraw, flips (1.8.0) | Yes (reported, 3DMark) | Not run | Yes (Quake 2, reported) | Not run | Probe | Not run |
 | ATI Mach64 VT2 | No | No | No | No | No | No | No |
 | ATI Rage IIC | No | Yes | Not run | Yes | No | Yes | Yes |
 | ATI Rage XL, Rage Pro | No | Yes | Yes | Yes | Yes | Yes | Yes |
@@ -765,6 +823,8 @@ from the records the [changelog](CHANGELOG.md) links.
 | NVIDIA GeForce 9500 GT (1.1.0) | DirectDraw, GDI, flips | Probe only | Yes, with pixel shader 1.1 (3DMark 2001 SE) | Yes (Quake 3) | No | Not run | Not run |
 | SiS 6326 | DirectDraw | Yes | Not run | Yes | No | Not run | Not run |
 | 3dfx Voodoo4 4500 | GDI | Yes | Not run | Yes | Not run | 3dfx's own | Not run |
+| VMware SVGA II (`vm`, 1.8.0) | No (host pointer, FIFO) | Software HAL, V9XD32 passes | Not run | Probe | No | Glide 2 probe only | Not run |
+| QEMU standard VGA (`vm`, 1.8.0) | Flips | Software HAL, V9XD32 passes | Not run | Probe | No | Glide 2 probe only | Not run |
 | VESA 2.0 BIOS (`vbe`) | No | CPU rasterizer, not timed | Not run | Not run | No | Not run | Not run |
 
 Limits found in testing:
@@ -974,9 +1034,12 @@ yet explained
 ([record](docs/decisions/2026-12-11-doom3-demo-in-game-hd4600.md)).
 `GL_EXT_compiled_vertex_array` on every card (0.38.0): the lock
 is accepted and queried, and a locked draw is drawn as an unlocked one,
-with nothing cached yet. Lighting (`glLight`, `glMaterial`, `glColorMaterial`) on the HD
-4600 only, where transform and lighting run on the card; every other card
-draws OpenGL unlit. Display lists and texture coordinate generation
+with nothing cached yet. Lighting (`glLight`, `glMaterial`,
+`glColorMaterial`): on the HD 4600's card T&L, and from 1.8.0 on the CPU
+in every package wherever the card's T&L does not take it (two-sided
+lighting included). V9XGLP's lighting checks match 48 of 48 on the
+HD 4600 and the GMA 950
+([issue](docs/issues/2026-12-14-gl-flying-objects-unlit.md)). Display lists and texture coordinate generation
 from 1.1.0, in the driver's shared OpenGL code, run on the GeForce
 9500 GT and the HD 4600 ([record](docs/decisions/2026-11-28-opengl-display-lists-and-texgen.md));
 image commands inside a list (`glTexImage2D` and the like) run when
@@ -1214,7 +1277,10 @@ packed 24-bpp modes. The 3D paths are 16-bit.
 **Can I run this on real hardware, or only in an emulator?**
 Both. Every card in the [table](#supported-cards) marked as tested ran on
 a physical machine. Development and regression testing also use
-[86Box](https://86box.net/) and QEMU. Read
+[86Box](https://86box.net/) and QEMU. From 1.8.0 the `vm` package runs
+Windows 98 in VMware Workstation and on QEMU's standard VGA with modes,
+pointer and DOS boxes of its own; 3D there is the runtime's software
+renderer. Read
 [docs/INSTALL.md](docs/INSTALL.md) first and have a recovery path.
 
 **Do I uninstall the existing display driver first?**

@@ -4,7 +4,118 @@ All notable Velocity9x changes are recorded here. The project uses semantic
 version numbers for product milestones; diagnostic builds retain a separate
 build identifier so exact guest-tested binaries remain traceable.
 
-## 1.8.0 - not yet released
+## 1.8.0 - 2026-12-15
+
+- **New `vm` package: VMware's SVGA II (`15AD:0405`) and QEMU's standard
+  VGA (`1234:1111`).**
+  - **Modes.** The driver sets its own modes through each adapter's
+    registers: 42 modes from 640x480 to 1920x1200 at 8, 16 and 32 bpp,
+    1366x768 included.
+    QEMU takes widths only in multiples of 8, so its 1366 rows scan out
+    1368 wide.
+  - **VMware.**
+    - The host draws the mouse pointer, in colour, through VMware's
+      cursor commands.
+    - The command FIFO is up, with traces kept on so CPU drawing still
+      reaches the window.
+    - GDI copies stay on the CPU: VMware's own copy command was correct
+      but slower.
+  - **QEMU.** DirectDraw flips through DISPI's offsets.
+  - **Both.**
+    - A full-screen DOS box goes and comes back.
+    - Direct3D runs on the software HAL: V9XD32 passes on both.
+    - QEMU's standard VGA moves here from `vbe`, which now names no card.
+  - **Not supported.** VirtualBox is not in this release: it was not
+    measured.
+  - **Known issue.** DOS text mode in a full-screen box shows the cursor
+    but no characters, under `vbe` as well.
+
+  Records:
+  [modes](docs/decisions/2026-12-14-vm-phase1-register-modes.md),
+  [QEMU std](docs/decisions/2026-12-15-qemu-std-moves-to-vm.md),
+  [1366](docs/decisions/2026-12-15-vm-1366-padded-pitch.md),
+  [DOS box](docs/decisions/2026-12-15-vm-dos-box-round-trip.md),
+  [FIFO](docs/decisions/2026-12-15-vm-svga-fifo-and-traces.md),
+  [pointer](docs/decisions/2026-12-15-vm-host-cursor-bypass3.md),
+  [flips](docs/decisions/2026-12-15-vm-dispi-flips.md),
+  [text-mode issue](docs/issues/2026-12-15-vm-dos-box-text-without-glyphs.md).
+- **`intel-gma` package, HD 4600 (all three Haswell rows): window moves,
+  scrolling and selection boxes on the blitter.** GDI screen copies,
+  inversions, brush XORs and icon draws go to the blitter. The code was
+  contributed by sdz (GitHub PR 54).
+  - On the i5-4570, a 256x256 screen copy took 34 µs against 1,388 at
+    16 bpp, and 69 against 2,120 at 32 bpp.
+  - Inversions and XORs are about 150 times faster.
+  - The GDI pixel checks pass at 16 and 32 bpp.
+  - Icons at 32 bpp gain less here than on sdz's M4800 (194 against
+    36 µs), not yet explained.
+  - Ivy Bridge and Sandy Bridge are left on the DIB Engine.
+
+  [Record](docs/decisions/2026-12-15-haswell-gdi-blitter-on-the-4570.md).
+- **`intel-gma` package, HD 4600: the desktop comes back where it should
+  after a DOS game.** A full-screen DOS game that pages its display left
+  the desktop shifted down by the page with stale memory below it,
+  because the BIOS's mode set did not reset the display start. The driver
+  now resets it after every mode set. Contributed by sdz (GitHub PR 55).
+  Reproduced and fixed on the i5-4570 with a DOS pager: offset y=480
+  without the fix, 0 with it
+  ([record](docs/decisions/2026-12-15-haswell-dos-display-origin.md)).
+- **`intel-gma` package, HD 4600 laptops: DirectDraw flips on the built-in
+  panel.** On the laptop's own eDP panel every flip was declined, so
+  3DMark flickered. The scanout now also checks Haswell's separate eDP
+  transcoder. Measured on the Precision M4800; the owner's own 3DMark
+  re-run is not yet reported
+  ([issue](docs/issues/2026-12-13-haswell-edp-flips-declined.md)).
+- **Velocity9x tab: a Panel page on laptops, and clocks on the HD 4600.**
+  The page sets the built-in panel's image size, scaling filter,
+  backlight, contrast, saturation and gamma. It appears when the driver reports a panel, and it is offered
+  on the mobile HD 4600 so far. Backlight is limited to listed machines,
+  for now sdz's Dell. The HD 4600 also reports its core and memory
+  clocks. Contributed by sdz (GitHub PRs 51 and 52). Run on the M4800:
+  every control applies, firmware settings restore, and settings survive
+  a mode change, a restart and a DOS box
+  ([record](docs/decisions/2026-12-14-haswell-memory-clock.md)).
+- **OpenGL: lighting on cards and paths without hardware T&L.**
+  3D Flying Objects drew its flag white because lighting was done only by
+  the T&L path, which the GMA 950 lacks and which refuses two-sided
+  lighting. The OpenGL driver now lights on the CPU wherever T&L does
+  not. V9XGLP's lighting checks match 48 of 48 on the HD 4600 and the
+  GMA 950; the flag is drawn in colour on the HD 4600, and the reporter
+  has not run it
+  ([issue](docs/issues/2026-12-14-gl-flying-objects-unlit.md)).
+- **Direct3D: Ballance draws its sky.** Ballance sends DirectX 7 state
+  blocks. The driver refused them, which dropped the rest of each batch:
+  96 % of the game's drawing. State blocks are now kept in the driver.
+  Measured on the i5-4570 with the demo
+  ([issue](docs/issues/2026-12-14-ballance-black-sky-spikes-hd4600.md)).
+- **`intel-gma` package, HD 2500 (Ivy Bridge): Madagascar runs.**
+  - A8R8G8B8 render-target textures are offered, as on Haswell. Their
+    absence crashed Madagascar after its intro.
+  - DirectX 8 targets aimed at the page on screen are drawn into the back
+    buffer, which removed the tearing.
+  - A decal texture stage now draws its texture.
+  - Measured on the reporter's HD 2500: Madagascar reaches its menu and
+    plays with no tearing.
+  - The decal fix, for the white footprints, has not been run by the
+    reporter.
+
+  [Issue](docs/issues/2026-12-14-hd2500-dx9-render-target-textures.md).
+- **Optional 3D startup logo.** It is off by default: the **3D startup
+  logo** box on the Velocity9x tab, or `StartupLogo=1`. When on, a
+  full-screen Direct3D, OpenGL or Glide game plays a short Velocity9x logo
+  as it starts, and Escape skips it. It played in Direct3D and OpenGL on the
+  HD 4600 and in Glide 2 on the GMA 950, and the games carried on after it
+  ([record](docs/decisions/2026-12-13-startup-logo-first-runs.md)).
+- **`ati` package, Carrizo (R7E): the engine clock is held at level 4
+  (480 MHz).** DB3D's per-pixel rows took 9 % less time at the median
+  (3 to 22 %), and its CPU rows did not move. Two DB3D runs passed with no
+  reset once the owner's own clock tool was closed. Run on one machine
+  ([record](docs/decisions/2026-12-13-carrizo-sclk-driver-final.md)).
+- **HAL built with Open Watcom's `-ox` for the Haswell path and seven
+  shared files.** DB3D's CPU-bound rows ran about 10 % faster on the
+  HD 4600. 3DMark 2000 did not move, and neither did the GMA 950. Probes
+  pass on four machines
+  ([record](docs/decisions/2026-12-13-hal-ox-merged-checks.md)).
 
 ## 1.7.0 - 2026-12-13
 
