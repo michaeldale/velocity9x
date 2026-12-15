@@ -79,3 +79,35 @@ correct grabs (HD 7570 10771, HD 4200 1216 against 1267 at DDI 5).
 
 Not run: 3DMark 2001 SE (not installed on these machines), any DX5-era
 game, and any Ironlake.
+
+## 2026-12-15: the Ironlake on 1.7.0 (GitHub issue 28)
+
+Wraith1080's Acer Aspire 4740 (Ironlake mobile `8086:0046`, 1366x768x32)
+on 1.7.0 5c7ea260. On 1.6.0 dxdiag already read DDI 6 and passed the
+Direct3D 8 test. On 14 Dec he sent his whole `C:\V9XDIAG` and a
+screenshot of 3DMark 2001 SE's Display and CPU Settings with the
+pipeline list open:
+
+- **Rendering Platform:** "Velocity9x Intel HD Graphics (Ironlake
+  mobile)", which is this driver's HAL device.
+- **Rendering Pipeline:** one entry, "D3D Software T&L".
+
+That is the hardware device with transform and lighting on the CPU, which
+is how 3DMark 2001 SE lists every engine here without hardware T&L. The
+HD 4600, GMA 950, RV630, GT218 and Oland runs on record all used "D3D
+software T&L". The report described this as "only software renderer",
+which reads it as the reference rasteriser. It is not.
+
+The rest of the folder agrees:
+- `V9XHW.INI`: `Direct3D=hardware-gen5`, `Direct3DMode=hardware`,
+  `EngineStatusEnable=d3d-claimed`.
+- `INTELRNG.TXT`: the ring open at its reserve (`RingCtl=0000F001`,
+  offset 07EF0000 of a 128 MiB mapping). This is the case
+  [2026-12-04-ironlake-ring-refused-above-64-mib.md](2026-12-04-ironlake-ring-refused-above-64-mib.md)
+  fixed in 1.3.0.
+- Both V9XTRACE snapshots (66 s and 181 s after boot, `BuildsAgree=1`)
+  were taken with the settings dialog open, before any test ran:
+  `D3dContextCreates=0`. That is why there is no `V9XD7.LOG`.
+
+Not known: whether the tests then draw correctly. No benchmark was run
+before the snapshot. Nothing in the driver was changed for this.
