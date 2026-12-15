@@ -272,6 +272,14 @@ static void test_engine_commands(void)
           test_words[1] == 20ul && test_words[2] == 3ul &&
           test_words[3] == 10ul && test_words[6] == 40ul);
 
+    test_start(&stream, TEST_WORDS);
+    v9x_svga3d_define_gb_mipmap(&stream, 7ul, 0x20ul, V9X_SVGA3D_R5G6B5,
+                                64ul, 32ul, 7ul);
+    CHECK(stream.count == 11ul && test_words[0] == 1097ul &&
+          test_words[4] == 3ul && test_words[5] == 7ul &&
+          test_words[8] == 64ul && test_words[9] == 32ul &&
+          test_words[10] == 1ul);
+
     /* Image id (sid, face, mip), then the box: x y z, width height depth. */
     test_start(&stream, TEST_WORDS);
     v9x_svga3d_update_gb_bytes(&stream, 9ul, 4096ul, 96ul);

@@ -83,6 +83,27 @@ engine's flips were not counted, which the second build corrects.
 which fits the one texture stage the engine claims. Distant track is
 aliased in the race's captures, as expected with level 0 alone sampled.
 
+## Mipmaps and two texture stages (boot 40)
+
+Added the same day. A texture's chain is one host surface, its levels
+packed one after another in the copy, found by following DirectDraw's
+attachments at each draw; a write to any level sends the whole chain again.
+A two-stage draw binds both textures and carries the second pair after each
+vertex.
+
+| Probe | Result |
+| --- | --- |
+| V9XD32 default, `/bpp16`, `/z24`, `/ddi6`, `/ddi7` | PASS; T21 (mipmaps), T12 and T13's two-unit run pass where they were skipped |
+| V9XGLP's multitexture and mip rows | every check reads right |
+| V9XGLIDP | PASS |
+| 3DMark 99 MAX | completes, 34,900; 4,023,216 draws, none refused; the 2-pass bump map runs and looks right by eye |
+
+3DMark still skips the 1-pass bump map. What it asks for was not looked
+at. Doubled modulation (MODULATE2X) is not claimed, as no probe here draws
+it, and a colour-keyed draw with two textures is refused.
+
+Reports: `engine-mips-*` in the probe folder.
+
 ## With 3D turned off in the virtual machine
 
 The same build with `mks.enable3d = "FALSE"`: `Vm3D=no-device`,

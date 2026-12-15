@@ -14,8 +14,8 @@
  * which the host is not asked for: d3d_svga.c gives a keyed texture's copy
  * an alpha of 0 in the key's texels, and the draw tests for it.
  *
- * One texture unit, level 0 only. Anything else is a refusal with a
- * reason, Direct3D's skip-and-count.
+ * One texture unit or two, with their mip chains. Anything else is a
+ * refusal with a reason, Direct3D's skip-and-count.
  */
 #ifndef VELOCITY9X_D3D_SVGA_MAP_H
 #define VELOCITY9X_D3D_SVGA_MAP_H
@@ -27,7 +27,8 @@
 #define V9X_D3D_SVGA_REFUSE_NONE     0ul
 #define V9X_D3D_SVGA_REFUSE_TARGET   1ul  /* not 565, 1555 or 8888 */
 #define V9X_D3D_SVGA_REFUSE_EXPLICIT 2ul  /* a bad scissor, CPU levels or
-                                             a second unit */
+                                             a second unit without its
+                                             coordinates or a first */
 #define V9X_D3D_SVGA_REFUSE_DEPTH    3ul  /* a compare out of range */
 #define V9X_D3D_SVGA_REFUSE_BLEND    4ul
 #define V9X_D3D_SVGA_REFUSE_ALPHA    5ul
@@ -48,7 +49,10 @@ typedef struct v9x_d3d_svga_texture {
     int known;              /* a format this engine samples */
     int has_alpha;          /* the application's own format has alpha */
     int has_key;            /* the surface carries a source colour key */
+    v9x_u32 levels;         /* of its mip chain, 1 for level 0 alone */
 } V9X_D3D_SVGA_TEXTURE;
+
+#define V9X_D3D_SVGA_UNITS       2u
 
 #define V9X_D3D_SVGA_RENDER_MAX  32u
 #define V9X_D3D_SVGA_TEXTURE_MAX 16u
@@ -58,9 +62,9 @@ typedef struct v9x_d3d_svga_texture {
 typedef struct v9x_d3d_svga_state {
     v9x_u32 render[V9X_D3D_SVGA_RENDER_MAX * 2u];
     v9x_u32 render_count;
-    v9x_u32 texture[V9X_D3D_SVGA_TEXTURE_MAX * 2u];  /* stage 0's */
-    v9x_u32 texture_count;
-    v9x_u32 textured;
+    v9x_u32 texture[V9X_D3D_SVGA_UNITS][V9X_D3D_SVGA_TEXTURE_MAX * 2u];
+    v9x_u32 texture_count[V9X_D3D_SVGA_UNITS];
+    v9x_u32 textured;       /* units drawn with: 0, 1 or 2 */
     v9x_u32 keyed;          /* sample the keyed copy */
     v9x_u32 uses_depth;     /* the depth surface is read or written */
     v9x_u32 scissor_enable;
@@ -68,7 +72,7 @@ typedef struct v9x_d3d_svga_state {
     v9x_u32 overflow;       /* a list above was too short: a bug */
 } V9X_D3D_SVGA_STATE;
 
-/* resolved may be null for an untextured draw. */
+/* resolved is V9X_D3D_SVGA_UNITS long, or null for an untextured draw. */
 v9x_u32 v9x_d3d_svga_map_draw(const V9X_R3D_DRAW *draw,
                               const V9X_D3D_SVGA_TEXTURE *resolved,
                               V9X_D3D_SVGA_STATE *state);

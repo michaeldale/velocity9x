@@ -335,6 +335,15 @@ void v9x_svga3d_define_gb_surface(struct v9x_svga3d_stream *stream,
                                   v9x_u32 sid, v9x_u32 flags, v9x_u32 format,
                                   v9x_u32 width, v9x_u32 height)
 {
+    v9x_svga3d_define_gb_mipmap(stream, sid, flags, format, width, height,
+                                1ul);
+}
+
+void v9x_svga3d_define_gb_mipmap(struct v9x_svga3d_stream *stream,
+                                 v9x_u32 sid, v9x_u32 flags, v9x_u32 format,
+                                 v9x_u32 width, v9x_u32 height,
+                                 v9x_u32 levels)
+{
     if (v9x_svga3d_command(stream, V9X_SVGA3D_CMD_DEFINE_GB_SURFACE, 9ul) ==
         V9X_FALSE) {
         return;
@@ -342,7 +351,7 @@ void v9x_svga3d_define_gb_surface(struct v9x_svga3d_stream *stream,
     v9x_svga3d_put(stream, sid);
     v9x_svga3d_put(stream, flags);
     v9x_svga3d_put(stream, format);
-    v9x_svga3d_put(stream, 1ul);            /* numMipLevels */
+    v9x_svga3d_put(stream, levels);
     v9x_svga3d_put(stream, 0ul);            /* multisampleCount */
     v9x_svga3d_put(stream, 0ul);            /* autogenFilter: none */
     v9x_svga3d_put(stream, width);

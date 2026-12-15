@@ -226,7 +226,8 @@ unchanged.
     fog, colour keys and full-screen flips by a copy. V9XD32, V9XGLP and
     V9XGLIDP pass
     ([record](../decisions/2026-12-15-vm-svga3d-engine-draws.md)).
-  - Next: mipmaps, two texture stages, DXT, a game, and flips where there is no engine
+  - Done 2026-12-15: mipmaps and two texture stages (same record).
+  - Next: a game, DXT, shaders for DirectX 8 and 9, and flips where there is no engine
     ([issue](../issues/2026-12-15-declined-flips-show-every-other-frame.md)).
 - **5c, the Direct3D HAL rows.**
   - V9XD32 and V9XD9 on the host GPU.

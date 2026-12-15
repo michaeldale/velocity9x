@@ -156,6 +156,7 @@
 #define V9X_SVGA3D_TS_BORDERCOLOR      13ul
 #define V9X_SVGA3D_TS_COUNT            33ul /* SVGA3D_TS_MAX */
 #define V9X_SVGA3D_TEX_FILTER_LINEAR   2ul
+#define V9X_SVGA3D_TA_PREVIOUS         2ul
 #define V9X_SVGA3D_TA_TFACTOR          1ul
 #define V9X_SVGA3D_TA_DIFFUSE          3ul
 #define V9X_SVGA3D_TA_TEXTURE          4ul
@@ -302,6 +303,12 @@ void v9x_svga3d_set_otable(struct v9x_svga3d_stream *stream, v9x_u32 table,
 void v9x_svga3d_define_mob(struct v9x_svga3d_stream *stream, v9x_u32 mobid,
                            v9x_u32 format, v9x_u32 ppn, v9x_u32 bytes);
 void v9x_svga3d_destroy_mob(struct v9x_svga3d_stream *stream, v9x_u32 mobid);
+/* `levels` mips, each half the last and at least one, which the MOB holds
+ * one after another with no gap between them; not multisampled. */
+void v9x_svga3d_define_gb_mipmap(struct v9x_svga3d_stream *stream,
+                                 v9x_u32 sid, v9x_u32 flags, v9x_u32 format,
+                                 v9x_u32 width, v9x_u32 height,
+                                 v9x_u32 levels);
 /* One mip, not multisampled. */
 void v9x_svga3d_define_gb_surface(struct v9x_svga3d_stream *stream,
                                   v9x_u32 sid, v9x_u32 flags, v9x_u32 format,

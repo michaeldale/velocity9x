@@ -3,6 +3,7 @@
  * accepted and why.
  */
 #include "d3d_svga_map.h"
+#include "velocity9x/r3d_abi.h"
 
 /* The render interface's write mask has SVGA3D's bits (r3d_abi.h). */
 #define V9X_D3D_SVGA_ALPHA_REF_MASK 0xfful
@@ -19,16 +20,18 @@ static void v9x_d3d_svga_render(V9X_D3D_SVGA_STATE *state, v9x_u32 name,
     ++state->render_count;
 }
 
-static void v9x_d3d_svga_stage(V9X_D3D_SVGA_STATE *state, v9x_u32 name,
-                               v9x_u32 value)
+static void v9x_d3d_svga_stage(V9X_D3D_SVGA_STATE *state, v9x_u32 unit,
+                               v9x_u32 name, v9x_u32 value)
 {
-    if (state->texture_count >= V9X_D3D_SVGA_TEXTURE_MAX) {
+    v9x_u32 at = state->texture_count[unit];
+
+    if (at >= V9X_D3D_SVGA_TEXTURE_MAX) {
         state->overflow = 1ul;
         return;
     }
-    state->texture[state->texture_count * 2ul] = name;
-    state->texture[state->texture_count * 2ul + 1ul] = value;
-    ++state->texture_count;
+    state->texture[unit][at * 2ul] = name;
+    state->texture[unit][at * 2ul + 1ul] = value;
+    state->texture_count[unit] = at + 1ul;
 }
 
 static int v9x_d3d_svga_compare_ok(v9x_u32 func)
@@ -69,20 +72,72 @@ static int v9x_d3d_svga_fails_zero(v9x_u32 func, v9x_u32 ref)
     return 0;
 }
 
-/* The filter within level 0. Mip chains are not sampled yet, so a mip
- * filter means the one it uses within a level, as on the RV280. */
-static int v9x_d3d_svga_filter(v9x_u32 filter, v9x_u32 *value)
+/* Direct3D's filters as the one within a level and the one between
+ * levels. D3DFILTER names the level first: MIPLINEAR is the nearest level
+ * read bilinearly, LINEARMIPNEAREST two levels each point-sampled, as the
+ * other engines here read them. */
+static int v9x_d3d_svga_filter(v9x_u32 filter, v9x_u32 *within,
+                               v9x_u32 *between)
 {
+    *between = V9X_SVGA3D_TEX_FILTER_NONE;
     switch (filter) {
     case V9X_R3D_FILTER_NEAREST:
-    case V9X_R3D_FILTER_MIPNEAREST:
-    case V9X_R3D_FILTER_LINEARMIPNEAREST:
-        *value = V9X_SVGA3D_TEX_FILTER_NEAREST;
+        *within = V9X_SVGA3D_TEX_FILTER_NEAREST;
         return 1;
     case V9X_R3D_FILTER_LINEAR:
+        *within = V9X_SVGA3D_TEX_FILTER_LINEAR;
+        return 1;
+    case V9X_R3D_FILTER_MIPNEAREST:
+        *within = V9X_SVGA3D_TEX_FILTER_NEAREST;
+        *between = V9X_SVGA3D_TEX_FILTER_NEAREST;
+        return 1;
     case V9X_R3D_FILTER_MIPLINEAR:
+        *within = V9X_SVGA3D_TEX_FILTER_LINEAR;
+        *between = V9X_SVGA3D_TEX_FILTER_NEAREST;
+        return 1;
+    case V9X_R3D_FILTER_LINEARMIPNEAREST:
+        *within = V9X_SVGA3D_TEX_FILTER_NEAREST;
+        *between = V9X_SVGA3D_TEX_FILTER_LINEAR;
+        return 1;
     case V9X_R3D_FILTER_LINEARMIPLINEAR:
-        *value = V9X_SVGA3D_TEX_FILTER_LINEAR;
+        *within = V9X_SVGA3D_TEX_FILTER_LINEAR;
+        *between = V9X_SVGA3D_TEX_FILTER_LINEAR;
+        return 1;
+    }
+    return 0;
+}
+
+/* A unit of a two-unit draw, whose combine the core states apart
+ * (r3d.h), argument 2 being the unit before's result. The limits do not
+ * claim MODULATE2X, and OpenGL's BLEND needs the environment colour. */
+static int v9x_d3d_svga_combine_unit(const V9X_R3D_TEXTURE *sampler,
+                                     v9x_u32 *colour, v9x_u32 *alpha)
+{
+    switch (sampler->color_op) {
+    case V9X_R3D_ABI_COLOROP_REPLACE:
+        *colour = V9X_SVGA3D_TC_SELECTARG1;
+        break;
+    case V9X_R3D_ABI_COLOROP_MODULATE:
+        *colour = V9X_SVGA3D_TC_MODULATE;
+        break;
+    case V9X_R3D_ABI_COLOROP_DECALALPHA:
+        *colour = V9X_SVGA3D_TC_BLENDTEXTUREALPHA;
+        break;
+    case V9X_R3D_COLOROP_ADD:
+        *colour = V9X_SVGA3D_TC_ADD;
+        break;
+    default:
+        return 0;
+    }
+    switch (sampler->alpha_op) {
+    case V9X_R3D_ABI_ALPHAOP_FRAGMENT:
+        *alpha = V9X_SVGA3D_TC_SELECTARG2;
+        return 1;
+    case V9X_R3D_ABI_ALPHAOP_REPLACE:
+        *alpha = V9X_SVGA3D_TC_SELECTARG1;
+        return 1;
+    case V9X_R3D_ABI_ALPHAOP_MODULATE:
+        *alpha = V9X_SVGA3D_TC_MODULATE;
         return 1;
     }
     return 0;
@@ -131,33 +186,47 @@ static int v9x_d3d_svga_combine(const V9X_R3D_TEXTURE *sampler,
 }
 
 static v9x_u32 v9x_d3d_svga_map_texture(const V9X_R3D_DRAW *draw,
+                                        v9x_u32 unit,
                                         const V9X_D3D_SVGA_TEXTURE *resolved,
                                         V9X_D3D_SVGA_STATE *state)
 {
-    const V9X_R3D_TEXTURE *sampler = &draw->texture;
+    const V9X_R3D_TEXTURE *sampler =
+        unit == 0ul ? &draw->texture : &draw->texture1;
+    int two = draw->texcoords1 != 0;
     v9x_u32 colour;
     v9x_u32 alpha;
     v9x_u32 min_filter;
     v9x_u32 mag_filter;
+    v9x_u32 mip_filter;
+    v9x_u32 unused;
 
     if (resolved == 0 || !resolved->known) {
         return V9X_D3D_SVGA_REFUSE_FORMAT;
     }
-    if (!v9x_d3d_svga_combine(sampler, resolved->has_alpha, &colour,
-                              &alpha)) {
+    if (two ? !v9x_d3d_svga_combine_unit(sampler, &colour, &alpha)
+            : !v9x_d3d_svga_combine(sampler, resolved->has_alpha, &colour,
+                                    &alpha)) {
         return V9X_D3D_SVGA_REFUSE_OP;
     }
     if (sampler->address < V9X_R3D_ADDRESS_WRAP ||
         sampler->address > V9X_R3D_ADDRESS_BORDER) {
         return V9X_D3D_SVGA_REFUSE_ADDRESS;
     }
-    if (!v9x_d3d_svga_filter(sampler->min_filter, &min_filter) ||
-        !v9x_d3d_svga_filter(sampler->mag_filter, &mag_filter)) {
+    if (!v9x_d3d_svga_filter(sampler->min_filter, &min_filter,
+                             &mip_filter) ||
+        !v9x_d3d_svga_filter(sampler->mag_filter, &mag_filter, &unused)) {
         return V9X_D3D_SVGA_REFUSE_FILTER;
+    }
+    if (resolved->levels <= 1ul) {
+        mip_filter = V9X_SVGA3D_TEX_FILTER_NONE;
     }
 
     /* A key enabled with no key on the surface means nothing. */
     if (draw->color_key_enable != 0ul && resolved->has_key) {
+        /* Two units' alphas do not say which texel was the key's. */
+        if (two) {
+            return V9X_D3D_SVGA_REFUSE_KEY;
+        }
         state->keyed = 1ul;
         if (draw->alpha_test_enable != 0ul &&
             !v9x_d3d_svga_fails_zero(draw->alpha_func,
@@ -183,24 +252,26 @@ static v9x_u32 v9x_d3d_svga_map_texture(const V9X_R3D_DRAW *draw,
         colour == V9X_SVGA3D_TC_BLENDTEXTUREALPHA) {
         colour = V9X_SVGA3D_TC_SELECTARG1;
     }
-    v9x_d3d_svga_stage(state, V9X_SVGA3D_TS_ALPHAARG1,
+    v9x_d3d_svga_stage(state, unit, V9X_SVGA3D_TS_ALPHAARG1,
                        resolved->has_alpha || state->keyed != 0ul
                            ? V9X_SVGA3D_TA_TEXTURE
                            : V9X_SVGA3D_TA_TFACTOR);
-    v9x_d3d_svga_stage(state, V9X_SVGA3D_TS_COLOROP, colour);
-    v9x_d3d_svga_stage(state, V9X_SVGA3D_TS_ALPHAOP, alpha);
-    v9x_d3d_svga_stage(state, V9X_SVGA3D_TS_ADDRESSU, sampler->address);
-    v9x_d3d_svga_stage(state, V9X_SVGA3D_TS_ADDRESSV, sampler->address);
-    v9x_d3d_svga_stage(state, V9X_SVGA3D_TS_MINFILTER, min_filter);
-    v9x_d3d_svga_stage(state, V9X_SVGA3D_TS_MAGFILTER, mag_filter);
-    v9x_d3d_svga_stage(state, V9X_SVGA3D_TS_MIPFILTER,
-                       V9X_SVGA3D_TEX_FILTER_NONE);
-    v9x_d3d_svga_stage(state, V9X_SVGA3D_TS_BORDERCOLOR, sampler->border);
+    v9x_d3d_svga_stage(state, unit, V9X_SVGA3D_TS_COLOROP, colour);
+    v9x_d3d_svga_stage(state, unit, V9X_SVGA3D_TS_ALPHAOP, alpha);
+    v9x_d3d_svga_stage(state, unit, V9X_SVGA3D_TS_ADDRESSU,
+                       sampler->address);
+    v9x_d3d_svga_stage(state, unit, V9X_SVGA3D_TS_ADDRESSV,
+                       sampler->address);
+    v9x_d3d_svga_stage(state, unit, V9X_SVGA3D_TS_MINFILTER, min_filter);
+    v9x_d3d_svga_stage(state, unit, V9X_SVGA3D_TS_MAGFILTER, mag_filter);
+    v9x_d3d_svga_stage(state, unit, V9X_SVGA3D_TS_MIPFILTER, mip_filter);
+    v9x_d3d_svga_stage(state, unit, V9X_SVGA3D_TS_BORDERCOLOR,
+                       sampler->border);
     /* D3DWRAPCOORD_0 and _1: the cylindrical wrap of u and v. */
-    v9x_d3d_svga_render(state, V9X_SVGA3D_RS_WRAP0,
+    v9x_d3d_svga_render(state, V9X_SVGA3D_RS_WRAP0 + unit,
                         (sampler->wrap_u != 0ul ? 1ul : 0ul) |
                         (sampler->wrap_v != 0ul ? 2ul : 0ul));
-    state->textured = 1ul;
+    state->textured = unit + 1ul;
     return V9X_D3D_SVGA_REFUSE_NONE;
 }
 
@@ -353,7 +424,8 @@ v9x_u32 v9x_d3d_svga_map_draw(const V9X_R3D_DRAW *draw,
     v9x_u32 reason;
 
     state->render_count = 0ul;
-    state->texture_count = 0ul;
+    state->texture_count[0] = 0ul;
+    state->texture_count[1] = 0ul;
     state->textured = 0ul;
     state->keyed = 0ul;
     state->uses_depth = 0ul;
@@ -366,7 +438,9 @@ v9x_u32 v9x_d3d_svga_map_draw(const V9X_R3D_DRAW *draw,
         return V9X_D3D_SVGA_REFUSE_TARGET;
     }
     if (draw->texture.levels != 0 || draw->texture.level_count != 0ul ||
-        draw->texcoords1 != 0 || draw->texture1.object != 0) {
+        draw->texture1.levels != 0 ||
+        (draw->texcoords1 == 0) != (draw->texture1.object == 0) ||
+        (draw->texcoords1 != 0 && draw->texture.object == 0)) {
         return V9X_D3D_SVGA_REFUSE_EXPLICIT;
     }
     if (draw->shade_mode != V9X_R3D_SHADE_FLAT &&
@@ -378,7 +452,11 @@ v9x_u32 v9x_d3d_svga_map_draw(const V9X_R3D_DRAW *draw,
         reason = v9x_d3d_svga_map_depth(draw, state);
     }
     if (reason == V9X_D3D_SVGA_REFUSE_NONE && draw->texture.object != 0) {
-        reason = v9x_d3d_svga_map_texture(draw, resolved, state);
+        reason = v9x_d3d_svga_map_texture(draw, 0ul, resolved, state);
+    }
+    if (reason == V9X_D3D_SVGA_REFUSE_NONE && draw->texcoords1 != 0) {
+        reason = v9x_d3d_svga_map_texture(
+            draw, 1ul, resolved != 0 ? resolved + 1 : 0, state);
     }
     if (reason == V9X_D3D_SVGA_REFUSE_NONE) {
         reason = v9x_d3d_svga_map_pixels(draw, state);
@@ -387,10 +465,16 @@ v9x_u32 v9x_d3d_svga_map_draw(const V9X_R3D_DRAW *draw,
         return reason;
     }
     if (state->textured == 0ul) {
-        v9x_d3d_svga_stage(state, V9X_SVGA3D_TS_COLOROP,
+        v9x_d3d_svga_stage(state, 0ul, V9X_SVGA3D_TS_COLOROP,
                            V9X_SVGA3D_TC_SELECTARG2);
-        v9x_d3d_svga_stage(state, V9X_SVGA3D_TS_ALPHAOP,
+        v9x_d3d_svga_stage(state, 0ul, V9X_SVGA3D_TS_ALPHAOP,
                            V9X_SVGA3D_TC_SELECTARG2);
+    }
+    if (state->textured < 2ul) {
+        v9x_d3d_svga_stage(state, 1ul, V9X_SVGA3D_TS_COLOROP,
+                           V9X_SVGA3D_TC_DISABLE);
+        v9x_d3d_svga_stage(state, 1ul, V9X_SVGA3D_TS_ALPHAOP,
+                           V9X_SVGA3D_TC_DISABLE);
     }
 
     /* SVGA3D_SHADEMODE_FLAT and _SMOOTH are Direct3D's numbers. */

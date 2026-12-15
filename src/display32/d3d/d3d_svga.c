@@ -37,13 +37,19 @@
 #define V9X_D3D_SVGA_HASH        256ul
 #define V9X_D3D_SVGA_SIDE_MAX    2048ul
 
-/* A vertex is D3DTLVERTEX as it stands: eight doublewords. */
+#define V9X_D3D_SVGA_LEVELS      12ul    /* 2048 down to 1 */
+
+/* A vertex is D3DTLVERTEX as it stands, eight doublewords, and on a
+ * two-unit draw the second unit's pair after it. */
 #define V9X_D3D_SVGA_STRIDE      32ul
+#define V9X_D3D_SVGA_STRIDE_TWO  40ul
+/* Its arrays: position, two colours, and one or two coordinate pairs. */
+#define V9X_D3D_SVGA_DECLS       5ul
 #define V9X_D3D_SVGA_CHUNK       1024ul  /* triangles in one draw command */
 
 /* Words to ask the stream for: a draw's whole state, and a draw command
  * with its vertices' update. */
-#define V9X_D3D_SVGA_STATE_WORDS 320ul
+#define V9X_D3D_SVGA_STATE_WORDS 512ul
 #define V9X_D3D_SVGA_DRAW_WORDS  96ul
 
 /* Coordinates drawn as given, on the floats' bits, which a NaN also fails:
@@ -64,6 +70,12 @@ typedef struct v9x_d3d_svga_surface {
     DWORD depth;
     DWORD keyed;        /* an A8R8G8B8 copy with `key`'s texels clear */
     DWORD key;
+    /* A texture's mip chain, each level a DirectDraw surface where
+     * DirectDraw put it; one level, offset and pitch again, for the rest.
+     * The copy holds them one after another, packed. */
+    DWORD levels;
+    DWORD level_offset[V9X_D3D_SVGA_LEVELS];
+    DWORD level_pitch[V9X_D3D_SVGA_LEVELS];
     DWORD page;         /* the copy's, in the block */
     DWORD pages;
     DWORD valid;
@@ -85,8 +97,10 @@ static struct v9x_svga3d_pool v9x_d3d_svga_pool;
  * never said is not known. */
 static DWORD v9x_d3d_svga_render_value[V9X_SVGA3D_RS_COUNT];
 static BYTE v9x_d3d_svga_render_known[V9X_SVGA3D_RS_COUNT];
-static DWORD v9x_d3d_svga_stage_value[V9X_SVGA3D_TS_COUNT];
-static BYTE v9x_d3d_svga_stage_known[V9X_SVGA3D_TS_COUNT];
+static DWORD v9x_d3d_svga_stage_value[V9X_D3D_SVGA_UNITS]
+                                     [V9X_SVGA3D_TS_COUNT];
+static BYTE v9x_d3d_svga_stage_known[V9X_D3D_SVGA_UNITS]
+                                    [V9X_SVGA3D_TS_COUNT];
 static DWORD v9x_d3d_svga_colour_sid;
 static DWORD v9x_d3d_svga_depth_sid;
 static DWORD v9x_d3d_svga_view_width;
@@ -110,13 +124,13 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_svga_limits = {
     0ul,            /* clip_in_core */
     1ul,            /* depth_pitch_own */
     0ul,            /* depth_fill_shift */
-    1ul,            /* texture_units */
+    2ul,            /* texture_units */
     1ul,            /* pixel_centre_half */
     1ul,            /* depth_tiled: not tiled, but the host's (above) */
     16384ul,        /* target_pitch_max_xrgb8888 */
     24ul,           /* depth32_bits */
     1ul,            /* centre_in_engine */
-    1ul,            /* texture_stages */
+    2ul,            /* texture_stages */
     0ul,            /* guard_band_ddi6: not measured */
     0ul,            /* dxt_textures */
     0ul,            /* modulate2x */
@@ -225,20 +239,20 @@ static void v9x_d3d_svga_set_render(struct v9x_svga3d_stream *stream,
 }
 
 static void v9x_d3d_svga_set_stage(struct v9x_svga3d_stream *stream,
-                                   DWORD name, DWORD value)
+                                   DWORD unit, DWORD name, DWORD value)
 {
     v9x_u32 triple[3];
 
-    if (v9x_d3d_svga_stage_known[name] != 0u &&
-        v9x_d3d_svga_stage_value[name] == value) {
+    if (v9x_d3d_svga_stage_known[unit][name] != 0u &&
+        v9x_d3d_svga_stage_value[unit][name] == value) {
         return;
     }
-    triple[0] = 0ul;
+    triple[0] = unit;
     triple[1] = name;
     triple[2] = value;
     v9x_svga3d_set_texture_states(stream, V9X_SVGA_CID, triple, 1ul);
-    v9x_d3d_svga_stage_known[name] = 1u;
-    v9x_d3d_svga_stage_value[name] = value;
+    v9x_d3d_svga_stage_known[unit][name] = 1u;
+    v9x_d3d_svga_stage_value[unit][name] = value;
 }
 
 static void v9x_d3d_svga_set_colour(struct v9x_svga3d_stream *stream,
@@ -301,8 +315,11 @@ void v9x_d3d_svga_reset(DWORD pages, DWORD reserved)
         0ul, V9X_SVGA3D_TS_COLORARG1, V9X_SVGA3D_TA_TEXTURE,
         0ul, V9X_SVGA3D_TS_COLORARG2, V9X_SVGA3D_TA_DIFFUSE,
         0ul, V9X_SVGA3D_TS_ALPHAARG2, V9X_SVGA3D_TA_DIFFUSE,
-        1ul, V9X_SVGA3D_TS_COLOROP, V9X_SVGA3D_TC_DISABLE,
-        1ul, V9X_SVGA3D_TS_ALPHAOP, V9X_SVGA3D_TC_DISABLE
+        1ul, V9X_SVGA3D_TS_COLORARG1, V9X_SVGA3D_TA_TEXTURE,
+        1ul, V9X_SVGA3D_TS_COLORARG2, V9X_SVGA3D_TA_PREVIOUS,
+        1ul, V9X_SVGA3D_TS_ALPHAARG2, V9X_SVGA3D_TA_PREVIOUS,
+        2ul, V9X_SVGA3D_TS_COLOROP, V9X_SVGA3D_TC_DISABLE,
+        2ul, V9X_SVGA3D_TS_ALPHAOP, V9X_SVGA3D_TC_DISABLE
     };
     struct v9x_svga3d_stream *stream =
         v9x_svga_stream(V9X_D3D_SVGA_STATE_WORDS);
@@ -319,7 +336,8 @@ void v9x_d3d_svga_reset(DWORD pages, DWORD reserved)
         v9x_d3d_svga_render_known[index] = 0u;
     }
     for (index = 0ul; index < V9X_SVGA3D_TS_COUNT; ++index) {
-        v9x_d3d_svga_stage_known[index] = 0u;
+        v9x_d3d_svga_stage_known[0][index] = 0u;
+        v9x_d3d_svga_stage_known[1][index] = 0u;
     }
     v9x_d3d_svga_high = 0ul;
     v9x_d3d_svga_clock = 0ul;
@@ -404,6 +422,7 @@ static void v9x_d3d_svga_drop(V9X_D3D_SVGA_SURFACE *entry)
     struct v9x_svga3d_stream *stream = v9x_svga_stream(64ul);
     DWORD sid = v9x_d3d_svga_sid(entry);
     DWORD index = (DWORD)(entry - v9x_d3d_svga_surfaces);
+    DWORD unit;
     DWORD *link = &v9x_d3d_svga_hash[v9x_d3d_svga_bucket(entry->offset)];
 
     while (*link != V9X_D3D_SVGA_NONE && *link != index) {
@@ -418,10 +437,14 @@ static void v9x_d3d_svga_drop(V9X_D3D_SVGA_SURFACE *entry)
     if (v9x_d3d_svga_depth_sid == sid) {
         v9x_d3d_svga_set_depth(stream, 0);
     }
-    if (v9x_d3d_svga_stage_known[V9X_SVGA3D_TS_BIND_TEXTURE] != 0u &&
-        v9x_d3d_svga_stage_value[V9X_SVGA3D_TS_BIND_TEXTURE] == sid) {
-        v9x_d3d_svga_set_stage(stream, V9X_SVGA3D_TS_BIND_TEXTURE,
-                               V9X_SVGA3D_INVALID_ID);
+    for (unit = 0ul; unit < V9X_D3D_SVGA_UNITS; ++unit) {
+        if (v9x_d3d_svga_stage_known[unit][V9X_SVGA3D_TS_BIND_TEXTURE] !=
+                0u &&
+            v9x_d3d_svga_stage_value[unit][V9X_SVGA3D_TS_BIND_TEXTURE] ==
+                sid) {
+            v9x_d3d_svga_set_stage(stream, unit, V9X_SVGA3D_TS_BIND_TEXTURE,
+                                   V9X_SVGA3D_INVALID_ID);
+        }
     }
     v9x_svga3d_bind_gb_surface(stream, sid, V9X_SVGA3D_INVALID_ID);
     v9x_svga3d_destroy_gb_surface(stream, sid);
@@ -452,8 +475,63 @@ static int v9x_d3d_svga_evict(void)
     return 1;
 }
 
+/* Level `level`'s edge for a base edge of `edge`. */
+static DWORD v9x_d3d_svga_edge(DWORD edge, DWORD level)
+{
+    edge >>= level;
+    return edge != 0ul ? edge : 1ul;
+}
+
+/* Whether the entry stands for the wanted surface, its levels included. */
+static int v9x_d3d_svga_same(const V9X_D3D_SVGA_SURFACE *entry,
+                             const V9X_D3D_SVGA_SURFACE *wanted)
+{
+    DWORD level;
+
+    if (entry->width != wanted->width || entry->height != wanted->height ||
+        entry->format != wanted->format || entry->keyed != wanted->keyed ||
+        entry->key != wanted->key || entry->levels != wanted->levels) {
+        return 0;
+    }
+    for (level = 0ul; level < entry->levels; ++level) {
+        if (entry->level_offset[level] != wanted->level_offset[level] ||
+            entry->level_pitch[level] != wanted->level_pitch[level]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* The bytes of the wanted surface's copy, or 0 when a level is not whole
+ * inside video memory. */
+static DWORD v9x_d3d_svga_bytes(const V9X_D3D_SVGA_SURFACE *wanted)
+{
+    DWORD vram = v9x_hal->fb.vram_bytes;
+    DWORD bytes = 0ul;
+    DWORD level;
+
+    if (wanted->width == 0ul || wanted->height == 0ul ||
+        wanted->width > V9X_D3D_SVGA_SIDE_MAX ||
+        wanted->height > V9X_D3D_SVGA_SIDE_MAX) {
+        return 0ul;
+    }
+    for (level = 0ul; level < wanted->levels; ++level) {
+        DWORD width = v9x_d3d_svga_edge(wanted->width, level);
+        DWORD height = v9x_d3d_svga_edge(wanted->height, level);
+
+        if (wanted->level_offset[level] > vram ||
+            wanted->level_pitch[level] < width * wanted->cell ||
+            wanted->level_pitch[level] * height >
+                vram - wanted->level_offset[level]) {
+            return 0ul;
+        }
+        bytes += width * wanted->host_cell * height;
+    }
+    return bytes;
+}
+
 /* A surface wanted by a draw or a fill, as the caller knows it: the fields
- * of V9X_D3D_SVGA_SURFACE from offset to key. */
+ * of V9X_D3D_SVGA_SURFACE from offset to level_pitch. */
 static V9X_D3D_SVGA_SURFACE *v9x_d3d_svga_obtain(
     const V9X_D3D_SVGA_SURFACE *wanted)
 {
@@ -465,10 +543,7 @@ static V9X_D3D_SVGA_SURFACE *v9x_d3d_svga_obtain(
     DWORD sid;
 
     if (entry != 0) {
-        if (entry->pitch == wanted->pitch && entry->width == wanted->width &&
-            entry->height == wanted->height &&
-            entry->format == wanted->format &&
-            entry->keyed == wanted->keyed && entry->key == wanted->key) {
+        if (v9x_d3d_svga_same(entry, wanted)) {
             entry->stamp = v9x_d3d_svga_clock;
             return entry;
         }
@@ -477,16 +552,10 @@ static V9X_D3D_SVGA_SURFACE *v9x_d3d_svga_obtain(
         }
         v9x_d3d_svga_drop(entry);
     }
-    if (wanted->width == 0ul || wanted->height == 0ul ||
-        wanted->width > V9X_D3D_SVGA_SIDE_MAX ||
-        wanted->height > V9X_D3D_SVGA_SIDE_MAX ||
-        wanted->offset > v9x_hal->fb.vram_bytes ||
-        wanted->pitch < wanted->width * wanted->cell ||
-        wanted->pitch * wanted->height >
-            v9x_hal->fb.vram_bytes - wanted->offset) {
+    bytes = v9x_d3d_svga_bytes(wanted);
+    if (bytes == 0ul) {
         return 0;
     }
-    bytes = wanted->width * wanted->host_cell * wanted->height;
 
     for (;;) {
         for (index = 0ul; index < V9X_D3D_SVGA_SURFACES; ++index) {
@@ -532,34 +601,33 @@ static V9X_D3D_SVGA_SURFACE *v9x_d3d_svga_obtain(
                             : V9X_SVGA3D_MOBFMT_RANGE,
         v9x_hal->engine.reserve_offset / V9X_D3D_SVGA_PAGE + page, bytes);
     /* A colour surface may be drawn to and sampled in turn. */
-    v9x_svga3d_define_gb_surface(
+    v9x_svga3d_define_gb_mipmap(
         stream, sid,
         entry->depth != 0ul ? V9X_SVGA3D_SURFACE_HINT_DEPTHSTENCIL
                             : V9X_SVGA3D_SURFACE_HINT_RENDERTARGET |
                                   V9X_SVGA3D_SURFACE_HINT_TEXTURE,
-        entry->format, entry->width, entry->height);
+        entry->format, entry->width, entry->height, entry->levels);
     v9x_svga3d_bind_gb_surface(stream, sid, sid);
     return entry;
 }
 
 /* Keyed texels, a pixel at a time, into an A8R8G8B8 copy. */
-static void v9x_d3d_svga_key_rows(const V9X_D3D_SVGA_SURFACE *entry,
+static void v9x_d3d_svga_key_rows(DWORD *to, const BYTE *from, DWORD pitch,
+                                  DWORD width, DWORD height, DWORD key,
                                   const V9X_D3D_SVGA_LAYOUT *layout)
 {
-    const BYTE *from = v9x_d3d_svga_video_of(entry);
-    DWORD *to = (DWORD *)v9x_d3d_svga_copy_of(entry);
     DWORD x;
     DWORD y;
 
-    for (y = 0ul; y < entry->height; ++y) {
-        for (x = 0ul; x < entry->width; ++x) {
+    for (y = 0ul; y < height; ++y) {
+        for (x = 0ul; x < width; ++x) {
             DWORD texel = layout->bytes == 2ul
                               ? (DWORD)((const WORD *)from)[x]
                               : ((const DWORD *)from)[x];
 
-            *to++ = v9x_d3d_svga_key_texel(layout, entry->key, texel);
+            *to++ = v9x_d3d_svga_key_texel(layout, key, texel);
         }
-        from += entry->pitch;
+        from += pitch;
     }
 }
 
@@ -568,7 +636,8 @@ static void v9x_d3d_svga_key_rows(const V9X_D3D_SVGA_SURFACE *entry,
 static int v9x_d3d_svga_refresh(V9X_D3D_SVGA_SURFACE *entry,
                                 const V9X_D3D_SVGA_LAYOUT *layout)
 {
-    DWORD bytes = entry->width * entry->cell;
+    BYTE *to = v9x_d3d_svga_copy_of(entry);
+    DWORD level;
 
     /* A write that was announced and then never came to a drain went
      * nowhere: the host's drawing is still the surface. */
@@ -579,12 +648,22 @@ static int v9x_d3d_svga_refresh(V9X_D3D_SVGA_SURFACE *entry,
     if (!v9x_svga_wait(entry->fence)) {
         return 0;
     }
-    if (entry->keyed != 0ul) {
-        v9x_d3d_svga_key_rows(entry, layout);
-    } else {
-        v9x_d3d_svga_copy_rows(v9x_d3d_svga_copy_of(entry), bytes,
-                               v9x_d3d_svga_video_of(entry), entry->pitch,
-                               bytes, entry->height);
+    for (level = 0ul; level < entry->levels; ++level) {
+        const BYTE *from = (const BYTE *)v9x_hal->fb.linear_base +
+                           entry->level_offset[level];
+        DWORD width = v9x_d3d_svga_edge(entry->width, level);
+        DWORD height = v9x_d3d_svga_edge(entry->height, level);
+
+        if (entry->keyed != 0ul) {
+            v9x_d3d_svga_key_rows((DWORD *)to, from,
+                                  entry->level_pitch[level], width, height,
+                                  entry->key, layout);
+        } else {
+            v9x_d3d_svga_copy_rows(to, width * entry->cell, from,
+                                   entry->level_pitch[level],
+                                   width * entry->cell, height);
+        }
+        to += width * entry->host_cell * height;
     }
     v9x_svga3d_update_gb_surface(v9x_svga_stream(16ul),
                                  v9x_d3d_svga_sid(entry));
@@ -696,6 +775,52 @@ static void v9x_d3d_svga_want(V9X_D3D_SVGA_SURFACE *wanted, DWORD offset,
     wanted->depth = 0ul;
     wanted->keyed = 0ul;
     wanted->key = 0ul;
+    wanted->levels = 1ul;
+    wanted->level_offset[0] = offset;
+    wanted->level_pitch[0] = pitch;
+}
+
+/*
+ * The levels below a texture's top: each is a surface attached to the one
+ * above. The chain ends at the first that is missing, not half the size of
+ * the last, or not in video memory.
+ */
+static void v9x_d3d_svga_want_levels(V9X_D3D_SVGA_SURFACE *wanted,
+                                     const V9X_DD_SURFACE_LCL *surface)
+{
+    while (wanted->levels < V9X_D3D_SVGA_LEVELS &&
+           (wanted->width >> (wanted->levels - 1ul) > 1ul ||
+            wanted->height >> (wanted->levels - 1ul) > 1ul)) {
+        const V9X_DD_ATTACH_NODE *node =
+            (const V9X_DD_ATTACH_NODE *)surface->lpAttachList;
+        const V9X_DD_SURFACE_LCL *next = 0;
+        DWORD offset;
+
+        while (node != 0) {
+            if (node->object != 0 && node->object != surface &&
+                (node->object->ddsCaps & V9X_DDSCAPS_MIPMAP) != 0ul) {
+                next = node->object;
+                break;
+            }
+            node = node->next;
+        }
+        if (next == 0 || next->lpGbl == 0 || next->lpGbl->lPitch <= 0l ||
+            (next->ddsCaps & V9X_DDSCAPS_SYSTEMMEMORY) != 0ul ||
+            (DWORD)next->lpGbl->wWidth !=
+                v9x_d3d_svga_edge(wanted->width, wanted->levels) ||
+            (DWORD)next->lpGbl->wHeight !=
+                v9x_d3d_svga_edge(wanted->height, wanted->levels)) {
+            return;
+        }
+        offset = v9x_surface_offset(next);
+        if (offset == 0xfffffffful) {
+            return;
+        }
+        wanted->level_offset[wanted->levels] = offset;
+        wanted->level_pitch[wanted->levels] = (DWORD)next->lpGbl->lPitch;
+        ++wanted->levels;
+        surface = next;
+    }
 }
 
 static void v9x_d3d_svga_want_target(V9X_D3D_SVGA_SURFACE *wanted,
@@ -719,7 +844,7 @@ static void v9x_d3d_svga_want_depth(V9X_D3D_SVGA_SURFACE *wanted,
     wanted->depth = 1ul;
 }
 
-/* The bound texture, level 0. 0 for one this engine does not sample. */
+/* The bound texture and its chain. 0 for one this engine does not sample. */
 static int v9x_d3d_svga_want_texture(V9X_D3D_SVGA_SURFACE *wanted,
                                      const V9X_R3D_TEXTURE *sampler,
                                      V9X_D3D_SVGA_TEXTURE *resolved,
@@ -733,6 +858,7 @@ static int v9x_d3d_svga_want_texture(V9X_D3D_SVGA_SURFACE *wanted,
     resolved->known = 0;
     resolved->has_alpha = 0;
     resolved->has_key = 0;
+    resolved->levels = 1ul;
     if (surface == 0 || surface->lpGbl == 0 ||
         (surface->ddsCaps & V9X_DDSCAPS_SYSTEMMEMORY) != 0ul ||
         surface->lpGbl->lPitch <= 0l) {
@@ -747,6 +873,10 @@ static int v9x_d3d_svga_want_texture(V9X_D3D_SVGA_SURFACE *wanted,
                       (DWORD)surface->lpGbl->wWidth,
                       (DWORD)surface->lpGbl->wHeight, format->layout.bytes,
                       format->format);
+    if ((surface->ddsCaps & V9X_DDSCAPS_MIPMAP) != 0ul) {
+        v9x_d3d_svga_want_levels(wanted, surface);
+        resolved->levels = wanted->levels;
+    }
     *layout = &format->layout;
     resolved->known = 1;
     resolved->has_alpha = format->layout.alpha_mask != 0ul;
@@ -756,6 +886,23 @@ static int v9x_d3d_svga_want_texture(V9X_D3D_SVGA_SURFACE *wanted,
         wanted->key = surface->ddckCKSrcBltLow;
     }
     return 1;
+}
+
+/* Both units' textures, whichever the draw has. */
+static void v9x_d3d_svga_want_textures(const V9X_R3D_DRAW *draw,
+                                       V9X_D3D_SVGA_SURFACE *wanted,
+                                       V9X_D3D_SVGA_TEXTURE *resolved,
+                                       const V9X_D3D_SVGA_LAYOUT **layouts)
+{
+    layouts[0] = 0;
+    layouts[1] = 0;
+    (void)v9x_d3d_svga_want_texture(&wanted[0], &draw->texture, &resolved[0],
+                                    &layouts[0]);
+    resolved[1].known = 0;
+    if (draw->texcoords1 != 0) {
+        (void)v9x_d3d_svga_want_texture(&wanted[1], &draw->texture1,
+                                        &resolved[1], &layouts[1]);
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -792,18 +939,23 @@ static void v9x_d3d_svga_count_refusal(const V9X_R3D_DRAW *draw,
  * pixel centres. One with a coordinate past the guard band or not finite
  * is dropped, as the core's clipper would refuse it, and so is a textured
  * one with no positive 1/w. Untextured, a 1/w of no use is 1: nothing
- * reads it but the host's transform. Returns the triangles written.
+ * reads it but the host's transform. uv1 is the second unit's pairs, or
+ * null. Returns the triangles written.
  */
 static DWORD v9x_d3d_svga_write_triangles(DWORD *to,
                                           const V9X_R3D_VERTEX *vertices,
+                                          const float *uv1,
                                           DWORD triangles, float shift,
                                           int textured)
 {
+    DWORD stride = (uv1 != 0 ? V9X_D3D_SVGA_STRIDE_TWO
+                             : V9X_D3D_SVGA_STRIDE) / 4ul;
     DWORD written = 0ul;
     DWORD corner;
 
     for (; triangles != 0ul; --triangles, vertices += 3) {
-        DWORD *at = to + written * 3ul * (V9X_D3D_SVGA_STRIDE / 4ul);
+        DWORD *at = to + written * 3ul * stride;
+        const DWORD *pairs = (const DWORD *)uv1;
         int good = 1;
 
         for (corner = 0ul; corner < 3ul; ++corner) {
@@ -832,7 +984,14 @@ static DWORD v9x_d3d_svga_write_triangles(DWORD *to,
             at[5] = from[5];
             at[6] = from[6];
             at[7] = from[7];
-            at += V9X_D3D_SVGA_STRIDE / 4ul;
+            if (pairs != 0) {
+                at[8] = pairs[corner * 2ul];
+                at[9] = pairs[corner * 2ul + 1ul];
+            }
+            at += stride;
+        }
+        if (uv1 != 0) {
+            uv1 += 6;
         }
         if (good) {
             ++written;
@@ -847,32 +1006,38 @@ static DWORD v9x_d3d_svga_write_triangles(DWORD *to,
 static void v9x_d3d_svga_say(const V9X_D3D_SVGA_STATE *state,
                              const V9X_D3D_SVGA_SURFACE *target,
                              const V9X_D3D_SVGA_SURFACE *depth,
-                             const V9X_D3D_SVGA_SURFACE *texture)
+                             V9X_D3D_SVGA_SURFACE *const *textures)
 {
     struct v9x_svga3d_stream *stream =
         v9x_svga_stream(V9X_D3D_SVGA_STATE_WORDS);
     DWORD index;
+    DWORD unit;
 
-    /* A target still bound as the texture is unbound before it is drawn
-     * to, and the new texture bound once the target has changed. */
-    if (texture == 0) {
-        v9x_d3d_svga_set_stage(stream, V9X_SVGA3D_TS_BIND_TEXTURE,
-                               V9X_SVGA3D_INVALID_ID);
+    /* A target still bound as a texture is unbound before it is drawn to,
+     * and the new textures bound once the target has changed. */
+    for (unit = 0ul; unit < V9X_D3D_SVGA_UNITS; ++unit) {
+        if (textures[unit] == 0) {
+            v9x_d3d_svga_set_stage(stream, unit, V9X_SVGA3D_TS_BIND_TEXTURE,
+                                   V9X_SVGA3D_INVALID_ID);
+        }
     }
     v9x_d3d_svga_set_colour(stream, v9x_d3d_svga_sid(target));
     v9x_d3d_svga_set_depth(stream, depth);
     v9x_d3d_svga_set_view(stream, target->width, target->height);
-    if (texture != 0) {
-        v9x_d3d_svga_set_stage(stream, V9X_SVGA3D_TS_BIND_TEXTURE,
-                               v9x_d3d_svga_sid(texture));
-    }
     for (index = 0ul; index < state->render_count; ++index) {
         v9x_d3d_svga_set_render(stream, state->render[index * 2ul],
                                 state->render[index * 2ul + 1ul]);
     }
-    for (index = 0ul; index < state->texture_count; ++index) {
-        v9x_d3d_svga_set_stage(stream, state->texture[index * 2ul],
-                               state->texture[index * 2ul + 1ul]);
+    for (unit = 0ul; unit < V9X_D3D_SVGA_UNITS; ++unit) {
+        if (textures[unit] != 0) {
+            v9x_d3d_svga_set_stage(stream, unit, V9X_SVGA3D_TS_BIND_TEXTURE,
+                                   v9x_d3d_svga_sid(textures[unit]));
+        }
+        for (index = 0ul; index < state->texture_count[unit]; ++index) {
+            v9x_d3d_svga_set_stage(stream, unit,
+                                   state->texture[unit][index * 2ul],
+                                   state->texture[unit][index * 2ul + 1ul]);
+        }
     }
     if (state->scissor_enable != 0ul) {
         v9x_svga3d_set_scissor(stream, V9X_SVGA_CID, &state->scissor);
@@ -883,7 +1048,7 @@ static int v9x_d3d_svga_draw(const V9X_R3D_DRAW *draw,
                              const V9X_R3D_VERTEX *vertices,
                              DWORD triangle_count)
 {
-    static const struct v9x_svga3d_decl layout_of[4] = {
+    static const struct v9x_svga3d_decl layout_of[V9X_D3D_SVGA_DECLS] = {
         { V9X_SVGA3D_DECLTYPE_FLOAT4, V9X_SVGA3D_DECLUSAGE_POSITIONT, 0ul,
           0ul },
         { V9X_SVGA3D_DECLTYPE_D3DCOLOR, V9X_SVGA3D_DECLUSAGE_COLOR, 0ul,
@@ -891,19 +1056,27 @@ static int v9x_d3d_svga_draw(const V9X_R3D_DRAW *draw,
         { V9X_SVGA3D_DECLTYPE_D3DCOLOR, V9X_SVGA3D_DECLUSAGE_COLOR, 1ul,
           20ul },
         { V9X_SVGA3D_DECLTYPE_FLOAT2, V9X_SVGA3D_DECLUSAGE_TEXCOORD, 0ul,
-          24ul }
+          24ul },
+        { V9X_SVGA3D_DECLTYPE_FLOAT2, V9X_SVGA3D_DECLUSAGE_TEXCOORD, 1ul,
+          32ul }
     };
-    V9X_D3D_SVGA_STATE state;
-    V9X_D3D_SVGA_TEXTURE resolved;
-    V9X_D3D_SVGA_SURFACE wanted;
-    V9X_D3D_SVGA_SURFACE wanted_texture;
+    /* Static, as HAL callbacks run on small stacks, one at a time. */
+    static V9X_D3D_SVGA_STATE state;
+    static V9X_D3D_SVGA_SURFACE wanted_texture[V9X_D3D_SVGA_UNITS];
+    static V9X_D3D_SVGA_SURFACE wanted;
+    V9X_D3D_SVGA_TEXTURE resolved[V9X_D3D_SVGA_UNITS];
     V9X_D3D_SVGA_SURFACE *target;
     V9X_D3D_SVGA_SURFACE *depth = 0;
-    V9X_D3D_SVGA_SURFACE *texture = 0;
-    const V9X_D3D_SVGA_LAYOUT *layout = 0;
-    struct v9x_svga3d_decl decls[4];
+    V9X_D3D_SVGA_SURFACE *textures[V9X_D3D_SVGA_UNITS];
+    const V9X_D3D_SVGA_LAYOUT *layouts[V9X_D3D_SVGA_UNITS];
+    struct v9x_svga3d_decl decls[V9X_D3D_SVGA_DECLS];
+    const float *uv1;
+    DWORD decl_count;
+    DWORD stride;
+    DWORD unit;
     DWORD reason;
     DWORD index;
+    int ok;
     float shift;
     int on_screen;
 
@@ -916,12 +1089,9 @@ static int v9x_d3d_svga_draw(const V9X_R3D_DRAW *draw,
         }
         return 0;
     }
-    resolved.known = 0;
-    if (draw->texture.object != 0) {
-        (void)v9x_d3d_svga_want_texture(&wanted_texture, &draw->texture,
-                                        &resolved, &layout);
-    }
-    reason = v9x_d3d_svga_map_draw(draw, &resolved, &state);
+    uv1 = draw->texcoords1;
+    v9x_d3d_svga_want_textures(draw, wanted_texture, resolved, layouts);
+    reason = v9x_d3d_svga_map_draw(draw, resolved, &state);
     if (reason != V9X_D3D_SVGA_REFUSE_NONE) {
         v9x_d3d_svga_count_refusal(draw, reason);
         return 0;
@@ -931,26 +1101,32 @@ static int v9x_d3d_svga_draw(const V9X_R3D_DRAW *draw,
     ++v9x_d3d_svga_clock;
     v9x_d3d_svga_want_target(&wanted, &draw->target);
     target = v9x_d3d_svga_obtain(&wanted);
-    if (target != 0 && state.uses_depth != 0ul) {
+    ok = target != 0;
+    if (ok && state.uses_depth != 0ul) {
         v9x_d3d_svga_want_depth(
             &wanted, draw->depth.offset, draw->depth.pitch,
             draw->depth.width, draw->depth.height,
             v9x_d3d_depth_bytes_per_pixel(
                 (const V9X_DD_SURFACE_LCL *)draw->depth.object));
         depth = v9x_d3d_svga_obtain(&wanted);
+        ok = depth != 0;
     }
-    if (target != 0 && state.textured != 0ul) {
-        if (state.keyed != 0ul) {
-            wanted_texture.keyed = 1ul;
-            wanted_texture.host_cell = 4ul;
-            wanted_texture.format = V9X_SVGA3D_A8R8G8B8;
-        } else {
-            wanted_texture.key = 0ul;
+    for (unit = 0ul; unit < V9X_D3D_SVGA_UNITS; ++unit) {
+        textures[unit] = 0;
+        if (!ok || unit >= state.textured) {
+            continue;
         }
-        texture = v9x_d3d_svga_obtain(&wanted_texture);
+        if (state.keyed != 0ul) {
+            wanted_texture[unit].keyed = 1ul;
+            wanted_texture[unit].host_cell = 4ul;
+            wanted_texture[unit].format = V9X_SVGA3D_A8R8G8B8;
+        } else {
+            wanted_texture[unit].key = 0ul;
+        }
+        textures[unit] = v9x_d3d_svga_obtain(&wanted_texture[unit]);
+        ok = textures[unit] != 0;
     }
-    if (target == 0 || (state.uses_depth != 0ul && depth == 0) ||
-        (state.textured != 0ul && texture == 0)) {
+    if (!ok) {
         v9x_d3d_svga_count_refusal(draw, V9X_D3D_SVGA_REFUSE_MEMORY);
         return 0;
     }
@@ -962,13 +1138,16 @@ static int v9x_d3d_svga_draw(const V9X_R3D_DRAW *draw,
     }
     if (!v9x_d3d_svga_refresh(target, 0) ||
         (depth != 0 && !v9x_d3d_svga_refresh(depth, 0)) ||
-        (texture != 0 && !v9x_d3d_svga_refresh(texture, layout))) {
+        (textures[0] != 0 &&
+         !v9x_d3d_svga_refresh(textures[0], layouts[0])) ||
+        (textures[1] != 0 &&
+         !v9x_d3d_svga_refresh(textures[1], layouts[1]))) {
         return 0;
     }
 
     ++v9x_hal->d3d_diagnostics.m64_draws;
     v9x_hal->d3d_diagnostics.m64_triangles += triangle_count;
-    if (texture != 0) {
+    if (textures[0] != 0) {
         ++v9x_hal->d3d_diagnostics.m64_texture_draws;
     }
     if (depth != 0) {
@@ -977,8 +1156,10 @@ static int v9x_d3d_svga_draw(const V9X_R3D_DRAW *draw,
     if (state.keyed != 0ul) {
         ++v9x_hal->d3d_diagnostics.color_key_draws;
     }
-    v9x_d3d_svga_say(&state, target, depth, texture);
+    v9x_d3d_svga_say(&state, target, depth, textures);
 
+    stride = uv1 != 0 ? V9X_D3D_SVGA_STRIDE_TWO : V9X_D3D_SVGA_STRIDE;
+    decl_count = uv1 != 0 ? V9X_D3D_SVGA_DECLS : V9X_D3D_SVGA_DECLS - 1ul;
     shift = draw->centre_offset - 0.5f;
     while (triangle_count != 0ul) {
         DWORD chunk = triangle_count < V9X_D3D_SVGA_CHUNK
@@ -986,27 +1167,29 @@ static int v9x_d3d_svga_draw(const V9X_R3D_DRAW *draw,
         struct v9x_svga3d_stream *stream;
         DWORD offset;
         DWORD good;
-        BYTE *to = v9x_svga_vertices(chunk * 3ul * V9X_D3D_SVGA_STRIDE,
-                                     &offset);
+        BYTE *to = v9x_svga_vertices(chunk * 3ul * stride, &offset);
 
         if (to == 0) {
             return 0;
         }
-        good = v9x_d3d_svga_write_triangles((DWORD *)to, vertices, chunk,
-                                            shift, texture != 0);
+        good = v9x_d3d_svga_write_triangles((DWORD *)to, vertices, uv1,
+                                            chunk, shift, textures[0] != 0);
         if (good != 0ul) {
-            for (index = 0ul; index < 4ul; ++index) {
+            for (index = 0ul; index < decl_count; ++index) {
                 decls[index] = layout_of[index];
                 decls[index].offset += offset;
             }
             stream = v9x_svga_stream(V9X_D3D_SVGA_DRAW_WORDS);
             v9x_svga3d_update_gb_bytes(stream, V9X_SVGA_SID_VERTICES, offset,
-                                       good * 3ul * V9X_D3D_SVGA_STRIDE);
+                                       good * 3ul * stride);
             v9x_svga3d_draw_triangles(stream, V9X_SVGA_CID,
-                                      V9X_SVGA_SID_VERTICES,
-                                      V9X_D3D_SVGA_STRIDE, decls, 4ul, good);
+                                      V9X_SVGA_SID_VERTICES, stride, decls,
+                                      decl_count, good);
         }
         vertices += chunk * 3ul;
+        if (uv1 != 0) {
+            uv1 += chunk * 6ul;
+        }
         triangle_count -= chunk;
     }
     target->dirty = 1ul;
@@ -1022,20 +1205,16 @@ static int v9x_d3d_svga_draw(const V9X_R3D_DRAW *draw,
 
 static int v9x_d3d_svga_accepts(const V9X_R3D_DRAW *draw)
 {
-    V9X_D3D_SVGA_STATE state;
-    V9X_D3D_SVGA_TEXTURE resolved;
-    V9X_D3D_SVGA_SURFACE wanted;
-    const V9X_D3D_SVGA_LAYOUT *layout;
+    static V9X_D3D_SVGA_STATE state;
+    static V9X_D3D_SVGA_SURFACE wanted[V9X_D3D_SVGA_UNITS];
+    V9X_D3D_SVGA_TEXTURE resolved[V9X_D3D_SVGA_UNITS];
+    const V9X_D3D_SVGA_LAYOUT *layouts[V9X_D3D_SVGA_UNITS];
 
     if (draw == 0 || v9x_hal == 0) {
         return 0;
     }
-    resolved.known = 0;
-    if (draw->texture.object != 0) {
-        (void)v9x_d3d_svga_want_texture(&wanted, &draw->texture, &resolved,
-                                        &layout);
-    }
-    return v9x_d3d_svga_map_draw(draw, &resolved, &state) ==
+    v9x_d3d_svga_want_textures(draw, wanted, resolved, layouts);
+    return v9x_d3d_svga_map_draw(draw, resolved, &state) ==
            V9X_D3D_SVGA_REFUSE_NONE;
 }
 
@@ -1141,7 +1320,9 @@ int v9x_d3d_svga_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
         }
         v9x_d3d_svga_set_depth(stream, entry);
     } else {
-        v9x_d3d_svga_set_stage(stream, V9X_SVGA3D_TS_BIND_TEXTURE,
+        v9x_d3d_svga_set_stage(stream, 0ul, V9X_SVGA3D_TS_BIND_TEXTURE,
+                               V9X_SVGA3D_INVALID_ID);
+        v9x_d3d_svga_set_stage(stream, 1ul, V9X_SVGA3D_TS_BIND_TEXTURE,
                                V9X_SVGA3D_INVALID_ID);
         v9x_d3d_svga_set_depth(stream, 0);
         v9x_d3d_svga_set_colour(stream, v9x_d3d_svga_sid(entry));
@@ -1160,8 +1341,8 @@ int v9x_d3d_svga_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
 /* What the core asks.                                                  */
 
 /*
- * What d3d_svga_map.c maps. No mip filter: level 0 alone is sampled, and a
- * mip filter that arrives anyway is drawn as its level filter.
+ * What d3d_svga_map.c maps. The core adds the second stage from the limits
+ * (v9x_d3d_extended_caps7).
  */
 static void v9x_d3d_svga_describe_caps(V9X_DD_SHARED *shared)
 {
@@ -1220,7 +1401,11 @@ static void v9x_d3d_svga_describe_caps(V9X_DD_SHARED *shared)
     tri->dwTextureCaps = V9X_D3DPTEXTURECAPS_PERSPECTIVE |
                          V9X_D3DPTEXTURECAPS_ALPHA;
     tri->dwTextureFilterCaps = V9X_D3DPTFILTERCAPS_NEAREST |
-                               V9X_D3DPTFILTERCAPS_LINEAR;
+                               V9X_D3DPTFILTERCAPS_LINEAR |
+                               V9X_D3DPTFILTERCAPS_MIPNEAREST |
+                               V9X_D3DPTFILTERCAPS_MIPLINEAR |
+                               V9X_D3DPTFILTERCAPS_LINEARMIPNEAREST |
+                               V9X_D3DPTFILTERCAPS_LINEARMIPLINEAR;
     tri->dwTextureBlendCaps = V9X_D3DPTBLENDCAPS_DECAL |
                               V9X_D3DPTBLENDCAPS_MODULATE |
                               V9X_D3DPTBLENDCAPS_MODULATEALPHA |
@@ -1271,14 +1456,36 @@ static void v9x_d3d_svga_describe_caps(V9X_DD_SHARED *shared)
 static V9X_D3D_SVGA_SURFACE *v9x_d3d_svga_surface_of(
     const V9X_DD_SURFACE_LCL *surface)
 {
+    V9X_D3D_SVGA_SURFACE *entry;
     DWORD offset;
+    DWORD index;
+    DWORD level;
 
     if (surface == 0 || surface->lpGbl == 0 || !v9x_d3d_svga_ready() ||
         !v9x_svga_validate()) {
         return 0;
     }
     offset = v9x_surface_offset(surface);
-    return offset != 0xfffffffful ? v9x_d3d_svga_find(offset) : 0;
+    if (offset == 0xfffffffful) {
+        return 0;
+    }
+    entry = v9x_d3d_svga_find(offset);
+    if (entry != 0 || (surface->ddsCaps & V9X_DDSCAPS_MIPMAP) == 0ul) {
+        return entry;
+    }
+    /* A level below the top, which only its chain's entry knows. */
+    for (index = 0ul; index < v9x_d3d_svga_high; ++index) {
+        entry = &v9x_d3d_svga_surfaces[index];
+        if (entry->used == 0ul) {
+            continue;
+        }
+        for (level = 1ul; level < entry->levels; ++level) {
+            if (entry->level_offset[level] == offset) {
+                return entry;
+            }
+        }
+    }
+    return 0;
 }
 
 /* DirectDraw placed the surface and frees it; only the host's goes here. */

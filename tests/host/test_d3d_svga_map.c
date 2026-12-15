@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "../../src/display32/d3d/d3d_svga_map.h"
+#include "velocity9x/r3d_abi.h"
 
 static unsigned int failures;
 
@@ -63,7 +64,12 @@ static v9x_u32 render(v9x_u32 name)
 
 static v9x_u32 stage(v9x_u32 name)
 {
-    return find(state.texture, state.texture_count, name);
+    return find(state.texture[0], state.texture_count[0], name);
+}
+
+static v9x_u32 stage1(v9x_u32 name)
+{
+    return find(state.texture[1], state.texture_count[1], name);
 }
 
 static void test_plain(void)
@@ -84,6 +90,7 @@ static void test_plain(void)
     CHECK(render(V9X_SVGA3D_RS_COLORWRITEENABLE) == 7ul);
     CHECK(render(V9X_SVGA3D_RS_SHADEMODE) == 2ul);
     CHECK(stage(V9X_SVGA3D_TS_COLOROP) == V9X_SVGA3D_TC_SELECTARG2);
+    CHECK(stage1(V9X_SVGA3D_TS_COLOROP) == V9X_SVGA3D_TC_DISABLE);
 
     draw.target.format = 3ul;
     CHECK(v9x_d3d_svga_map_draw(&draw, 0, &state) ==
@@ -107,6 +114,7 @@ static void test_everything_on(void)
     texture.known = 1;
     texture.has_alpha = 1;
     texture.has_key = 0;
+    texture.levels = 1ul;
     draw.texture.object = &surface_object;
     draw.depth.object = &surface_object;
     draw.depth.pitch = 1280ul;
@@ -216,6 +224,7 @@ static void test_blends_and_key(void)
     draw.texture.object = &surface_object;
     texture.known = 1;
     texture.has_key = 0;
+    texture.levels = 1ul;
     for (index = 0u; index < sizeof(rows) / sizeof(rows[0]); ++index) {
         draw.texture.op = rows[index].op;
         texture.has_alpha = rows[index].has_alpha;
@@ -287,6 +296,81 @@ static void test_blends_and_key(void)
           V9X_D3D_SVGA_REFUSE_KEY);
 }
 
+static void test_mips_and_two_units(void)
+{
+    /* MIPNEAREST, MIPLINEAR, LINEARMIPNEAREST, LINEARMIPLINEAR: the filter
+     * within a level, then between levels (1 nearest, 2 linear). */
+    static const v9x_u32 filters[4][3] = {
+        { V9X_R3D_FILTER_MIPNEAREST, 1ul, 1ul },
+        { V9X_R3D_FILTER_MIPLINEAR, 2ul, 1ul },
+        { V9X_R3D_FILTER_LINEARMIPNEAREST, 1ul, 2ul },
+        { V9X_R3D_FILTER_LINEARMIPLINEAR, 2ul, 2ul }
+    };
+    static const float pairs[6] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+    V9X_R3D_DRAW draw;
+    V9X_D3D_SVGA_TEXTURE texture[V9X_D3D_SVGA_UNITS];
+    unsigned int index;
+
+    base_draw(&draw);
+    draw.texture.object = &surface_object;
+    for (index = 0u; index < V9X_D3D_SVGA_UNITS; ++index) {
+        texture[index].known = 1;
+        texture[index].has_alpha = 0;
+        texture[index].has_key = 0;
+        texture[index].levels = 4ul;
+    }
+    for (index = 0u; index < 4u; ++index) {
+        draw.texture.min_filter = filters[index][0];
+        texture[0].levels = 4ul;
+        CHECK(v9x_d3d_svga_map_draw(&draw, texture, &state) ==
+              V9X_D3D_SVGA_REFUSE_NONE);
+        CHECK(stage(V9X_SVGA3D_TS_MINFILTER) == filters[index][1] &&
+              stage(V9X_SVGA3D_TS_MIPFILTER) == filters[index][2]);
+        /* No chain, nothing between levels. */
+        texture[0].levels = 1ul;
+        CHECK(v9x_d3d_svga_map_draw(&draw, texture, &state) ==
+              V9X_D3D_SVGA_REFUSE_NONE);
+        CHECK(stage(V9X_SVGA3D_TS_MIPFILTER) == 0ul);
+    }
+
+    /* A lightmap: the texture times the vertex, then times unit 1. */
+    draw.texture1 = draw.texture;
+    draw.texture.color_op = V9X_R3D_ABI_COLOROP_MODULATE;
+    draw.texture.alpha_op = V9X_R3D_ABI_ALPHAOP_MODULATE;
+    draw.texture1.color_op = V9X_R3D_COLOROP_ADD;
+    draw.texture1.alpha_op = V9X_R3D_ABI_ALPHAOP_FRAGMENT;
+    CHECK(v9x_d3d_svga_map_draw(&draw, texture, &state) ==
+          V9X_D3D_SVGA_REFUSE_EXPLICIT);
+    draw.texcoords1 = pairs;
+    texture[1].has_alpha = 1;
+    CHECK(v9x_d3d_svga_map_draw(&draw, texture, &state) ==
+          V9X_D3D_SVGA_REFUSE_NONE);
+    CHECK(state.textured == 2ul && state.overflow == 0ul);
+    CHECK(stage(V9X_SVGA3D_TS_COLOROP) == V9X_SVGA3D_TC_MODULATE &&
+          stage(V9X_SVGA3D_TS_ALPHAARG1) == V9X_SVGA3D_TA_TFACTOR);
+    CHECK(stage1(V9X_SVGA3D_TS_COLOROP) == V9X_SVGA3D_TC_ADD &&
+          stage1(V9X_SVGA3D_TS_ALPHAOP) == V9X_SVGA3D_TC_SELECTARG2 &&
+          stage1(V9X_SVGA3D_TS_ALPHAARG1) == V9X_SVGA3D_TA_TEXTURE &&
+          stage1(V9X_SVGA3D_TS_MIPFILTER) == 2ul);
+
+    draw.texture1.color_op = V9X_R3D_ABI_COLOROP_BLEND;
+    CHECK(v9x_d3d_svga_map_draw(&draw, texture, &state) ==
+          V9X_D3D_SVGA_REFUSE_OP);
+    draw.texture1.color_op = V9X_R3D_ABI_COLOROP_MODULATE;
+    draw.color_key_enable = 1ul;
+    texture[1].has_key = 1;
+    CHECK(v9x_d3d_svga_map_draw(&draw, texture, &state) ==
+          V9X_D3D_SVGA_REFUSE_KEY);
+    texture[1].has_key = 0;
+    texture[1].known = 0;
+    CHECK(v9x_d3d_svga_map_draw(&draw, texture, &state) ==
+          V9X_D3D_SVGA_REFUSE_FORMAT);
+    texture[1].known = 1;
+    draw.texture.object = 0;
+    CHECK(v9x_d3d_svga_map_draw(&draw, texture, &state) ==
+          V9X_D3D_SVGA_REFUSE_EXPLICIT);
+}
+
 static void test_texels(void)
 {
     V9X_D3D_SVGA_LAYOUT layout;
@@ -332,6 +416,7 @@ unsigned int v9x_run_d3d_svga_map_tests(void)
     test_plain();
     test_everything_on();
     test_blends_and_key();
+    test_mips_and_two_units();
     test_texels();
     return failures;
 }
