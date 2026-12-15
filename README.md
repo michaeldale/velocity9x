@@ -109,8 +109,8 @@ New in 1.6.0:
   runtime, DirectX 9's own interface with pixel shaders 2.0 and 3.0,
   stencil, volume textures, A8R8G8B8 targets and L16 textures; 3DMark03
   completes (766) ([record](docs/decisions/2026-12-11-haswell-3dmark03.md)).
-- **OpenGL: cube maps, texture combine and dot3** on the HD 4600, the
-  GMA 900 to 3150, the R7E and the GeForce 210 (checked on the HD 4600
+- **OpenGL: cube maps, texture combine and dot3** on the HD 2500 to
+  HD 4600 and the GMA 900 to 3150 (checked on the HD 4600
   and GMA 950), and a destination-alpha pixel format on the HD 4600. The
   Doom 3 demo starts and plays its first map on the HD 4600, dark and
   striped ([record](docs/decisions/2026-12-11-doom3-demo-in-game-hd4600.md)).
@@ -1028,8 +1028,8 @@ front-buffer drawing, and `GL_ARB_multitexture` and
 `GL_SGIS_multitexture` on the Rage Pro, Gen3, Gen4, the HD 4600 and the
 HD 4000. From 1.6.0, `GL_ARB_texture_cube_map`,
 `GL_ARB_texture_env_combine` and `GL_ARB_texture_env_dot3`, drawn as
-pixel shaders, on the HD 4600, the GMA 900 to 3150, the R7E and the
-GeForce 210 (run on the HD 4600 and GMA 950), and on the HD 4600 at 32
+pixel shaders, on the HD 2500 to HD 4600 and the GMA 900 to 3150 (run
+on the HD 4600, HD 2500 and GMA 950), and on the HD 4600 at 32
 bpp a pixel format with 8 alpha bits beside D24S8. The Doom 3 demo plays
 its first map on the HD 4600 with them, dark and with fine stripes not
 yet explained

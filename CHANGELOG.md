@@ -230,8 +230,9 @@ build identifier so exact guest-tested binaries remain traceable.
   DirectX 8 and 9 programs, a texture stage that takes the same dot
   product into both colour and alpha could not be turned into a pixel
   shader, so the driver's shader path refused it. It is now drawn as one
-  shader instruction on the HD 4600, the GMA 900, 950, 3100 and 3150,
-  the Radeon R7E and the GeForce 210. Checked through OpenGL's
+  shader instruction on every card with pixel shaders: the HD 2500 to
+  HD 4600, the GMA 900, 950, 3100 and 3150, the GCN 1 Radeons, and the
+  GeForce 210 and 9500 GT. Checked through OpenGL's
   `DOT3_RGBA` on the HD 4600 and GMA 950; no Direct3D game using it has
   been run.
 - **OpenGL on the HD 4600: a pixel format with destination alpha.** At 32
@@ -243,8 +244,8 @@ build identifier so exact guest-tested binaries remain traceable.
 - **OpenGL: cube maps, texture combine and dot3 bump mapping.**
   `GL_ARB_texture_cube_map`, `GL_ARB_texture_env_combine` and
   `GL_ARB_texture_env_dot3` are offered and drawn on the card as pixel
-  shaders on the HD 4600, the GMA 900, 950, 3100 and 3150, the Radeon
-  R7E and the GeForce 210. They have been checked on the HD 4600 and the
+  shaders on the HD 2500, 3000, 4000 and 4600 and the GMA 900, 950, 3100
+  and 3150. They have been checked on the HD 4600 and the
   GMA 950 only. Programs that do not use them see a longer extension
   list and nothing else; Quake 2 on the GMA 950 runs as before. On the
   HD 4600, with the format above, the Doom 3 demo now starts on the
@@ -345,8 +346,8 @@ build identifier so exact guest-tested binaries remain traceable.
   could not run before). Measured on the Oland XT (1002:6610) only; the
   Oland 6611 and the recognised Cape Verde, Pitcairn and Tahiti cards
   take the same path, not run. The R3E (Mullins) and R7E (Carrizo) keep
-  DirectX 8 and pixel shader 1.1. Without the DirectX 9 runtime nothing
-  changes
+  DirectX 6's driver interface, without pixel shaders. Without the
+  DirectX 9 runtime nothing changes
   ([handshake](docs/decisions/2026-12-06-ddi9-step1-handshake.md),
   [pixel shader 2.0](docs/decisions/2026-12-06-ps20-on-the-oland.md),
   [pixel shader 3.0](docs/decisions/2026-12-07-ps30-claim.md),
