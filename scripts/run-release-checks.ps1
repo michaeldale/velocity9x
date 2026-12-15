@@ -1206,7 +1206,7 @@ if ($Baseline) {
     $md += 'Nothing installed: the probes ran on the driver each machine had.'
 } else {
     $md += 'Every SYSTEM file the package holds (driver, mini-VDD, HAL, settings page, OpenGL, Glide, 3DCIF and V9XTRACE) by WININIT rename (no `NUL=` lines), each machine restarted'
-    $md += "by ``reset``, then every installed file's SHA-256 compared with the package:"
+    $md += "by ``reset`` (``reboot`` where the machine list's RestartVerb says so), then every installed file's SHA-256 compared with the package:"
 }
 $md += ''
 $md += '| Machine | Package | Card | Boot | Installed |'
