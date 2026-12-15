@@ -476,7 +476,10 @@
             # In LEAFCODE since the Display= report (modes16.c, ddi.c) took
             # _TEXT past its budget (velocity9x\leaf16.h), as on ati.
             @{ Name = 'vbe_modes'; Path = 'src\common\vbe_modes.c'; CodeSegment = 'LEAFCODE' }
-            @{ Name = 'edid'; Path = 'src\common\edid.c' }
+            # In LEAFCODE, as in the ati and nvidia families, since the
+            # Haswell GDI path (GitHub PR 54) took _TEXT 689 bytes past its
+            # budget (2026-12-15). Its entry is V9X_LEAF_FAR (edid.h).
+            @{ Name = 'edid'; Path = 'src\common\edid.c'; CodeSegment = 'LEAFCODE' }
             # In LEAFCODE, as in the ati family, since the Gen3-5 PAT fallback
             # (gma950_hw16.c) took _TEXT 679 bytes past its budget.
             @{ Name = 'mtrr'; Path = 'src\common\mtrr.c'; CodeSegment = 'LEAFCODE' }
@@ -492,6 +495,9 @@
             @{ Name = 'hsw_panel'; Path = 'src\chipsets\intel\hsw\hsw_panel.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'intel_hsw_mmio16'; Path = 'src\display16\intel_hsw_mmio16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'intel_panel16'; Path = 'src\display16\intel_panel16.c'; CodeSegment = 'LEAFCODE' }
+            # The after_mode_set hook: Haswell's scanout back to the desktop
+            # origin after DOS (GitHub PR 55). LEAFCODE, as the panel's.
+            @{ Name = 'intel_scanout16'; Path = 'src\display16\intel_scanout16.c'; CodeSegment = 'LEAFCODE' }
             # The Gen3 texture pool's policy and the module that applies it at
             # Enable (docs\plans\intel-gen3-system-memory-textures.md); they
             # call each other near, so they share LEAFCODE.
@@ -551,6 +557,10 @@
             @{ Name = 'i9xx_flip'; Path = 'src\chipsets\intel\i9xx_flip.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'i9xx_gdi'; Path = 'src\chipsets\intel\i9xx_gdi.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'gdi_gen3'; Path = 'src\display16\gdi_gen3.c'; CodeSegment = 'LEAFCODE' }
+            # Haswell GDI (GitHub PR 54): the shared blitter packets and the
+            # module that submits them on the HAL's BCS ring. LEAFCODE.
+            @{ Name = 'hsw_blt_pack'; Path = 'src\chipsets\intel\hsw_blt_pack.c'; CodeSegment = 'LEAFCODE' }
+            @{ Name = 'gdi_hsw'; Path = 'src\display16\gdi_hsw.c'; CodeSegment = 'LEAFCODE' }
             # The Gen3 hardware cursor (docs\plans\gen3-hardware-cursor.md):
             # its policy and the module that applies it, LEAFCODE likewise.
             @{ Name = 'i9xx_cursor'; Path = 'src\chipsets\intel\i9xx_cursor.c'; CodeSegment = 'LEAFCODE' }
@@ -559,6 +569,8 @@
         Defines = @('V9X_INTEL_GMA_FAMILY', 'V9X_I9XX_FIRST_WRITE_EXECUTOR',
                     # The panel_controls hook (hw16.h) and its callers.
                     'V9X_HW16_PANEL_CONTROLS',
+                    # The after_mode_set hook (hw16.h): intel_scanout16.c.
+                    'V9X_HW16_AFTER_MODE_SET',
                     # The SetCursor/MoveCursor entries are cursor16.c's.
                     'V9X_HW_CURSOR',
                     # Phase 5's sequencer and its submit path. Both are now

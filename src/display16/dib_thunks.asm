@@ -122,7 +122,39 @@ V9X_FORWARD_PDEVICE SetPaletteTranslate, DIB_SetPaletteTranslateExt
 V9X_FORWARD_PDEVICE GetPaletteTranslate, DIB_GetPaletteTranslateExt
 V9X_FORWARD_PDEVICE UpdateColors,      DIB_UpdateColorsExt
 V9X_FORWARD StretchBlt,                DIB_StretchBlt
+IFDEF V9X_INTEL_GMA_FAMILY
+; RGB555 SRCAND scanlines are worthwhile only on the 32-bit desktop.
+EXTRN _v9x_minivdd_bpp:WORD
+EXTRN V9XHSWSTRETCHDIB:FAR
+EXTRN DIB_StretchDIBits:FAR
+PUBLIC StretchDIBits
+StretchDIBits PROC FAR
+    push bp
+    mov bp,sp
+    cmp word ptr [bp+20],0066h       ; high word of dwROP (SRCINVERT)
+    je short HswHandleStretch
+    cmp word ptr [bp+20],0088h       ; SRCAND
+    jne short HswForwardStretch
+    push es
+    mov ax,DGROUP
+    mov es,ax
+    cmp word ptr es:_v9x_minivdd_bpp,32
+    pop es
+    jne short HswForwardStretch
+HswHandleStretch:
+    pop bp
+    jmp V9XHSWSTRETCHDIB
+HswForwardStretch:
+    pop bp
+    jmp DIB_StretchDIBits
+StretchDIBits ENDP
+PUBLIC V9XDIBSTRETCHCALL
+V9XDIBSTRETCHCALL PROC FAR
+    jmp DIB_StretchDIBits
+V9XDIBSTRETCHCALL ENDP
+ELSE
 V9X_FORWARD StretchDIBits,             DIB_StretchDIBits
+ENDIF
 V9X_FORWARD SelectBitmap,              DIB_SelectBitmap
 V9X_FORWARD BitmapBits,                DIB_BitmapBits
 V9X_FORWARD Inquire,                   DIB_Inquire

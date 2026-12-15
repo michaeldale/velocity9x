@@ -4,6 +4,7 @@
  */
 #include "velocity9x/intel_hsw_3d.h"
 #include "velocity9x/intel_hsw_eu.h"
+#include "velocity9x/hsw_blt_pack.h"
 
 /* A GFXPIPE header: type 3 in 31:29, then subtype 28:27, opcode 26:24,
  * sub-opcode 23:16, and DWord Length (total - 2) in 7:0 (Vol 2b). */
@@ -13,11 +14,6 @@
 #define V9X_HSW_MI_NOOP             ((v9x_u32)0x00000000ul)
 #define V9X_HSW_MI_BATCH_BUFFER_END ((v9x_u32)(0x0aul << 23))
 #define V9X_HSW_MI_STORE_DATA_IMM   ((v9x_u32)(0x20ul << 23))
-#define V9X_HSW_MI_FLUSH_DW         ((v9x_u32)(0x26ul << 23))
-/* MI_FLUSH_DW's Post-Sync Operation 1h, write immediate data, in 15:14, and
- * its Destination Address Type GGTT in DW1 bit 2 (Vol 2b). */
-#define V9X_HSW_MI_FLUSH_DW_WRITE   ((v9x_u32)(1ul << 14))
-#define V9X_HSW_MI_FLUSH_DW_GGTT    ((v9x_u32)(1ul << 2))
 #define V9X_HSW_MI_LOAD_REGISTER_IMM ((v9x_u32)(0x22ul << 23))
 #define V9X_HSW_MI_BATCH_BUFFER_START ((v9x_u32)(0x31ul << 23))
 #define V9X_HSW_MI_USE_GGTT         ((v9x_u32)0x00400000ul) /* bit 22 */
@@ -278,10 +274,7 @@ v9x_status v9x_intel_hsw_mi_flush_dw_store(struct v9x_hsw_batch *batch,
     if ((ggtt_address & 7ul) != 0ul) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
-    dw[0] = V9X_HSW_MI_FLUSH_DW | V9X_HSW_MI_FLUSH_DW_WRITE | 1ul;
-    dw[1] = ggtt_address | V9X_HSW_MI_FLUSH_DW_GGTT;
-    dw[2] = value;
-    dw[3] = V9X_HSW_MI_NOOP;
+    v9x_intel_hsw_pack_flush(dw, ggtt_address, value);
     return v9x_hsw_mi(batch, dw, 4ul);
 }
 
@@ -1185,11 +1178,7 @@ v9x_status v9x_intel_hsw_cc_stencil_ref(v9x_u32 out[6], v9x_u8 ref)
 }
 
 /* 2D client 2 at 31:29, opcode at 28:22; the 32 bpp byte mask is 21:20. */
-#define V9X_HSW_XY_COLOR_BLT ((v9x_u32)0x54000004ul) /* 2<<29|50h<<22|4 */
-#define V9X_HSW_XY_SRC_COPY_BLT ((v9x_u32)0x54c00006ul) /* 2<<29|53h<<22|6 */
-#define V9X_HSW_BLT_BYTE_MASK ((v9x_u32)0x00300000ul)
 #define V9X_HSW_BLT_ROP_PATCOPY ((v9x_u32)0xf0ul)
-#define V9X_HSW_BLT_ROP_SRCCOPY ((v9x_u32)0xccul)
 
 /* BR13 colour depth for bytes per pixel: 00b 8, 01b 565, 11b 32. */
 static int v9x_hsw_blt_depth(v9x_u8 bytes_per_pixel, v9x_u32 *depth)
@@ -1253,18 +1242,8 @@ v9x_status v9x_intel_hsw_xy_src_copy_blt(struct v9x_hsw_batch *batch,
         !v9x_hsw_blt_depth(bytes_per_pixel, &depth)) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
-    dw[0] = V9X_HSW_XY_SRC_COPY_BLT;
-    if (bytes_per_pixel == 4u) {
-        dw[0] |= V9X_HSW_BLT_BYTE_MASK;
-    }
-    dw[1] = (depth << 24) | (V9X_HSW_BLT_ROP_SRCCOPY << 16) |
-            (v9x_u32)dst_pitch;
-    dw[2] = ((v9x_u32)dy1 << 16) | (v9x_u32)dx1;
-    dw[3] = ((v9x_u32)dy2 << 16) | (v9x_u32)dx2;
-    dw[4] = dst_base;
-    dw[5] = ((v9x_u32)sy1 << 16) | (v9x_u32)sx1;
-    dw[6] = (v9x_u32)src_pitch;
-    dw[7] = src_base;
+    v9x_intel_hsw_pack_copy(dw, depth, dst_pitch, dx1, dy1, dx2, dy2, dst_base,
+                            src_pitch, sx1, sy1, src_base);
     return v9x_hsw_mi(batch, dw, 8ul);
 }
 

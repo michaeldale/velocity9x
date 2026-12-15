@@ -1105,6 +1105,195 @@ V9xGmadrCopyDone:
     retf    10
 V9XGMADRCOPY ENDP
 
+; Pack one XRGB8888 DIB scanline into RGB565. The Win16 C compilation
+; targets an 8086, so do the shifts on a whole source pixel here.
+PUBLIC V9XHSWCONVERT565
+V9XHSWCONVERT565 PROC FAR
+    push bp
+    mov bp,sp
+    push ds
+    push es
+    push si
+    push di
+    push cx
+    push edx
+    push ebx
+    lds si,dword ptr [bp+12]
+    les di,dword ptr [bp+8]
+    mov cx,word ptr [bp+6]
+HswConvertPixel:
+    lodsd
+    mov edx,eax
+    mov ebx,eax
+    shr eax,8
+    and ax,0f800h
+    shr edx,5
+    and dx,07e0h
+    or ax,dx
+    shr ebx,3
+    and bx,001fh
+    or ax,bx
+    stosw
+    loop HswConvertPixel
+    pop ebx
+    pop edx
+    pop cx
+    pop di
+    pop si
+    pop es
+    pop ds
+    pop bp
+    retf 10
+V9XHSWCONVERT565 ENDP
+
+; DIB selectors can span 64 KiB. Check the full linear offset of all
+; 32 RGB555 pixels before reading through DS:ESI.
+PUBLIC V9XHSWREADICONROW
+V9XHSWREADICONROW PROC FAR
+    push bp
+    mov bp,sp
+    push ds
+    push es
+    push esi
+    push di
+    mov ax,word ptr [bp+14]
+    verr ax
+    jnz short icon_read_fail
+    lsl ecx,eax
+    jnz short icon_read_fail
+    mov esi,dword ptr [bp+10]
+    sub ecx,esi
+    jc short icon_read_fail
+    cmp ecx,63
+    jb short icon_read_fail
+    mov ds,ax
+    les di,dword ptr [bp+6]
+    mov cx,16
+icon_read_loop:
+    mov eax,dword ptr [esi]
+    stosd
+    add esi,4
+    loop icon_read_loop
+    mov ax,1
+    jmp short icon_read_done
+icon_read_fail:
+    xor ax,ax
+icon_read_done:
+    pop di
+    pop esi
+    pop es
+    pop ds
+    pop bp
+    retf 10
+V9XHSWREADICONROW ENDP
+
+PUBLIC V9XHSWANDICONROW
+V9XHSWANDICONROW PROC FAR
+    push bp
+    mov bp,sp
+    push ds
+    push es
+    push edi
+    push si
+    mov ax,V9xScreenSelector
+    test ax,ax
+    jz short icon_and_done
+    mov es,ax
+    mov edi,dword ptr [bp+12]
+    lds si,dword ptr [bp+8]
+    mov cx,word ptr [bp+6]
+icon_and_loop:
+    lodsd
+    test eax,eax
+    jz short icon_store_black       ; avoid an unnecessary framebuffer read
+    and dword ptr es:[edi],eax
+    jmp short icon_and_next
+icon_store_black:
+    mov dword ptr es:[edi],eax
+icon_and_next:
+    add edi,4
+    loop icon_and_loop
+    lock or word ptr [bp-2],0       ; drain write-combined framebuffer stores
+    mov ax,1
+icon_and_done:
+    pop si
+    pop edi
+    pop es
+    pop ds
+    pop bp
+    retf 10
+V9XHSWANDICONROW ENDP
+
+; Expand a black/white GDI mask directly into the write-combined screen.
+; A set source bit preserves the destination. A clear bit replaces it with
+; a constant. Neither case needs a framebuffer read. Bounds, pitches and
+; the entire source selector span have already been checked by gdi_hsw.c.
+; V9xHswMask(pixel_bytes, offset, dst_pitch, src, src_pitch, bit, width, height, colour)
+PUBLIC V9XHSWMASK
+V9XHSWMASK PROC FAR
+    push    bp
+    mov     bp, sp
+    push    bx
+    push    cx
+    push    edx
+    push    si
+    push    edi
+    push    ds
+    push    es
+    mov     bx, V9xScreenSelector
+    xor     ax, ax
+    test    bx, bx
+    jz      short HswMaskDone
+    mov     es, bx
+    lds     si, dword ptr [bp+18]
+    mov     edi, dword ptr [bp+24]
+    mov     eax, dword ptr [bp+6]
+    movzx   edx, word ptr [bp+28]
+    mov     bh, 80h
+    mov     cl, byte ptr [bp+14]
+    shr     bh, cl
+HswMaskRow:
+    push    si
+    push    edi
+    mov     bl, bh
+    mov     cx, word ptr [bp+12]
+HswMaskPixel:
+    test    byte ptr [si], bl
+    jnz     short HswMaskAdvance
+    cmp     dl, 2
+    je      short HswMaskWord
+    mov     es:[edi], eax
+    jmp     short HswMaskAdvance
+HswMaskWord:
+    mov     es:[edi], ax
+HswMaskAdvance:
+    add     edi, edx
+    ror     bl, 1
+    jnc     short HswMaskSameByte
+    inc     si
+HswMaskSameByte:
+    loop    HswMaskPixel
+    pop     edi
+    pop     si
+    movzx   ecx, word ptr [bp+22]
+    add     edi, ecx
+    add     si, word ptr [bp+16]
+    dec     word ptr [bp+10]
+    jnz     short HswMaskRow
+    lock or word ptr [bp-2], 0
+    mov     ax, 1
+HswMaskDone:
+    pop     es
+    pop     ds
+    pop     edi
+    pop     si
+    pop     edx
+    pop     cx
+    pop     bx
+    pop     bp
+    retf    24
+V9XHSWMASK ENDP
+
 LEAFCODE ENDS
 
 .code

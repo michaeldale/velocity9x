@@ -6,6 +6,8 @@
 /* src\display16\intel_panel16.c, in LEAFCODE. */
 extern void V9X_LEAF_FAR v9x_intel_plan_panel(unsigned short device_id);
 extern void V9X_LEAF_FAR v9x_intel_pool_setup(unsigned short device_id);
+extern void V9X_LEAF_FAR v9x_intel_after_mode_set(
+    const V9X_HW16_DEVICE *device);
 
 extern unsigned long v9x_vbe_vram_reported;
 extern const V9X_HW16_DEVICE v9x_gma950_device;
@@ -313,6 +315,9 @@ const V9X_HW16_OPS v9x_hw16 = {
     0,
     0,
     0,
+    /* After every mode set: Haswell's scanout back to the desktop origin
+     * (src\display16\intel_scanout16.c); it refuses every other row. */
+    v9x_intel_after_mode_set,
     /* Panel controls: the mobile HD 4600's backend
      * (src\display16\intel_hsw_mmio16.c); it refuses every other row. */
     v9x_intel_panel_controls

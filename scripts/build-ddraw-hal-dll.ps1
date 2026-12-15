@@ -307,6 +307,7 @@ $sources = @(
     # host-tested builders.
     "src\display32\engines\eng_hsw.c",
     "src\chipsets\intel\hsw_3d.c",
+    "src\chipsets\intel\hsw_blt_pack.c",
     # Sandy Bridge's Gen6 3D builders beside them (intel_snb_3d.h).
     "src\chipsets\intel\snb_3d.c",
     "src\chipsets\intel\hsw_eu.c",

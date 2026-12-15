@@ -85,6 +85,7 @@ function Get-V9xHostSourceNames {
         # Haswell EU instruction encoder and 3D packet/state builders.
         'src\chipsets\intel\hsw_eu.c',
         'src\chipsets\intel\hsw_3d.c',
+        'src\chipsets\intel\hsw_blt_pack.c',
         # Sandy Bridge (Gen6) 3D packet and state builders.
         'src\chipsets\intel\snb_3d.c',
         # Haswell vertex kernels generated from a T&L key.
