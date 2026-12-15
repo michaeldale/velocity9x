@@ -55,8 +55,8 @@ static void v9x_svga_outpd(WORD port, DWORD value);
 /*
  * The block's first pages. The tables' entries are 16 bytes a MOB and 64 a
  * surface (svga3d_cmd.h, SVGAOTable*Entry), so 1024 of each; one page is
- * plenty for one context and no shaders. Then the context's MOB, whose
- * 32 KiB V9XSV3D used, and the vertices.
+ * plenty for one context, and for 256 shaders. Then the context's MOB, whose
+ * 32 KiB V9XSV3D used, the vertices and the shaders' programs.
  */
 #define V9X_SVGA_PAGE_MOB      0ul
 #define V9X_SVGA_PAGES_MOB     4ul
@@ -69,6 +69,9 @@ static void v9x_svga_outpd(WORD port, DWORD value);
 #define V9X_SVGA_PAGE_VERTICES 30ul
 
 #define V9X_SVGA_SEGMENTS      8ul
+#define V9X_SVGA_PAGE_PROGRAMS \
+    (V9X_SVGA_PAGE_VERTICES + \
+     V9X_SVGA_SEGMENTS * V9X_SVGA_SEGMENT_BYTES / V9X_SVGA_PAGE)
 
 static DWORD v9x_svga_words[V9X_SVGA_STREAM_WORDS];
 static struct v9x_svga3d_stream v9x_svga_pending;
@@ -325,10 +328,12 @@ static int v9x_svga_bring_up(void)
                                  1ul);
     v9x_svga3d_bind_gb_surface(stream, V9X_SVGA_SID_VERTICES,
                                V9X_SVGA_SID_VERTICES);
+    v9x_svga3d_define_mob(stream, V9X_SVGA_MOB_PROGRAMS,
+                          V9X_SVGA3D_MOBFMT_RANGE,
+                          v9x_svga_page(V9X_SVGA_PAGE_PROGRAMS),
+                          V9X_SVGA_PROGRAMS * V9X_SVGA_PAGE);
     v9x_d3d_svga_reset(v9x_hal->engine.ring_bytes / V9X_SVGA_PAGE,
-                       V9X_SVGA_PAGE_VERTICES +
-                           V9X_SVGA_SEGMENTS * V9X_SVGA_SEGMENT_BYTES /
-                               V9X_SVGA_PAGE);
+                       V9X_SVGA_PAGE_PROGRAMS + V9X_SVGA_PROGRAMS);
     return v9x_svga_submit();
 }
 

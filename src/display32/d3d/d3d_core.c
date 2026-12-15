@@ -9669,6 +9669,13 @@ static v9x_u32 v9x_d3d_ps_fixed_tokens(
     if (v9x_d3d_ps_fixed_needs(stages, two ? 3ul : 1ul)) {
         return v9x_d3d_ps_fixed(stages, two ? 3ul : 1ul, specular, tokens);
     }
+    if (specular && context->fog_enable != 0ul &&
+        ops->limits->specular_fog_program != 0ul &&
+        context->ddi8_ps_stage[0].texture != 0ul &&
+        (!two || stages[1].color_op == V9X_D3DTOP_DISABLE ||
+         context->ddi8_ps_stage[1].texture != 0ul)) {
+        return v9x_d3d_ps_fixed(stages, two ? 3ul : 1ul, specular, tokens);
+    }
     if (!v9x_d3d_stage_is_cube(context, context->ddi8_ps_stage[0].texture) &&
         !(two &&
           v9x_d3d_stage_is_cube(context, context->ddi8_ps_stage[1].texture))) {

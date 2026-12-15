@@ -16,6 +16,8 @@
 #define V9X_SVGA_FENCE_WORDS         2ul
 #define V9X_SVGA_UPDATE_WORDS        5ul
 
+#define V9X_SVGA3D_SHADERTYPE_PS     2ul
+
 void v9x_svga3d_begin(struct v9x_svga3d_stream *stream, v9x_u32 *words,
                       v9x_u32 capacity)
 {
@@ -436,6 +438,62 @@ void v9x_svga3d_destroy_gb_context(struct v9x_svga3d_stream *stream,
                                    v9x_u32 cid)
 {
     v9x_svga3d_one_word(stream, V9X_SVGA3D_CMD_DESTROY_GB_CONTEXT, cid);
+}
+
+void v9x_svga3d_define_gb_pixel_shader(struct v9x_svga3d_stream *stream,
+                                       v9x_u32 shid, v9x_u32 bytes,
+                                       v9x_u32 mobid, v9x_u32 offset)
+{
+    if (v9x_svga3d_command(stream, V9X_SVGA3D_CMD_DEFINE_GB_SHADER, 3ul) !=
+        V9X_FALSE) {
+        v9x_svga3d_put(stream, shid);
+        v9x_svga3d_put(stream, V9X_SVGA3D_SHADERTYPE_PS);
+        v9x_svga3d_put(stream, bytes);
+    }
+    if (v9x_svga3d_command(stream, V9X_SVGA3D_CMD_BIND_GB_SHADER, 3ul) !=
+        V9X_FALSE) {
+        v9x_svga3d_put(stream, shid);
+        v9x_svga3d_put(stream, mobid);
+        v9x_svga3d_put(stream, offset);
+    }
+}
+
+void v9x_svga3d_destroy_gb_shader(struct v9x_svga3d_stream *stream,
+                                  v9x_u32 shid)
+{
+    v9x_svga3d_one_word(stream, V9X_SVGA3D_CMD_DESTROY_GB_SHADER, shid);
+}
+
+void v9x_svga3d_set_pixel_shader(struct v9x_svga3d_stream *stream,
+                                 v9x_u32 cid, v9x_u32 shid)
+{
+    if (v9x_svga3d_command(stream, V9X_SVGA3D_CMD_SET_SHADER, 3ul) ==
+        V9X_FALSE) {
+        return;
+    }
+    v9x_svga3d_put(stream, cid);
+    v9x_svga3d_put(stream, V9X_SVGA3D_SHADERTYPE_PS);
+    v9x_svga3d_put(stream, shid);
+}
+
+void v9x_svga3d_set_pixel_constants(struct v9x_svga3d_stream *stream,
+                                    v9x_u32 cid, v9x_u32 first,
+                                    const v9x_u32 *values,
+                                    v9x_u32 registers)
+{
+    v9x_u32 index;
+
+    if (v9x_svga3d_command(stream, V9X_SVGA3D_CMD_SET_GB_SHADERCONSTS_INLINE,
+                           4ul + registers * 4ul) == V9X_FALSE) {
+        return;
+    }
+    v9x_svga3d_put(stream, cid);
+    v9x_svga3d_put(stream, first);
+    v9x_svga3d_put(stream, V9X_SVGA3D_SHADERTYPE_PS);
+    v9x_svga3d_put(stream, 0ul);            /* SVGA3D_CONST_TYPE_FLOAT */
+    for (index = 0ul; index < registers * 4ul; ++index) {
+        v9x_svga3d_put(stream, values[index]);
+    }
 }
 
 v9x_u32 v9x_svga3d_pad_lap(struct v9x_svga3d_stream *stream,

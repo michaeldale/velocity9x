@@ -47,6 +47,7 @@
 #define V9X_SVGA3D_CMD_SETTEXTURESTATE 1051ul
 #define V9X_SVGA3D_CMD_SETVIEWPORT     1055ul
 #define V9X_SVGA3D_CMD_CLEAR           1057ul
+#define V9X_SVGA3D_CMD_SET_SHADER      1061ul
 #define V9X_SVGA3D_CMD_DRAW_PRIMITIVES 1063ul
 #define V9X_SVGA3D_CMD_SETSCISSORRECT  1064ul
 
@@ -57,11 +58,18 @@
 #define V9X_SVGA3D_X1R5G5B5            4ul
 #define V9X_SVGA3D_A1R5G5B5            5ul
 #define V9X_SVGA3D_A4R4G4B4            6ul
+#define V9X_SVGA3D_DXT1                15ul
+#define V9X_SVGA3D_DXT3                17ul
+#define V9X_SVGA3D_DXT5                19ul
+#define V9X_SVGA3D_BUMPX8L8V8U8        22ul
+#define V9X_SVGA3D_V8U8                27ul
+#define V9X_SVGA3D_Q8W8V8U8            28ul
 #define V9X_SVGA3D_Z_D16               8ul
 #define V9X_SVGA3D_Z_D24S8             9ul
 #define V9X_SVGA3D_BUFFER              37ul
 
-/* SVGA3dSurface1Flags: hints only. */
+/* SVGA3dSurface1Flags: a cube of six faces, and hints. */
+#define V9X_SVGA3D_SURFACE_CUBEMAP           0x00000001ul
 #define V9X_SVGA3D_SURFACE_HINT_VERTEXBUFFER 0x00000010ul
 #define V9X_SVGA3D_SURFACE_HINT_TEXTURE      0x00000020ul
 #define V9X_SVGA3D_SURFACE_HINT_RENDERTARGET 0x00000040ul
@@ -154,6 +162,7 @@
 #define V9X_SVGA3D_TC_ADD              5ul
 #define V9X_SVGA3D_TC_BLENDTEXTUREALPHA 8ul
 #define V9X_SVGA3D_TS_BORDERCOLOR      13ul
+#define V9X_SVGA3D_TS_ADDRESSW         24ul
 #define V9X_SVGA3D_TS_COUNT            33ul /* SVGA3D_TS_MAX */
 #define V9X_SVGA3D_TEX_FILTER_LINEAR   2ul
 #define V9X_SVGA3D_TA_PREVIOUS         2ul
@@ -161,6 +170,7 @@
 #define V9X_SVGA3D_TA_DIFFUSE          3ul
 #define V9X_SVGA3D_TA_TEXTURE          4ul
 #define V9X_SVGA3D_TEX_ADDRESS_WRAP    1ul
+#define V9X_SVGA3D_TEX_ADDRESS_CLAMP   3ul
 #define V9X_SVGA3D_TEX_FILTER_NONE     0ul
 #define V9X_SVGA3D_TEX_FILTER_NEAREST  1ul
 
@@ -277,6 +287,10 @@ void v9x_svga3d_draw_triangles(struct v9x_svga3d_stream *stream, v9x_u32 cid,
 #define V9X_SVGA3D_CMD_DEFINE_GB_CONTEXT    1107ul
 #define V9X_SVGA3D_CMD_DESTROY_GB_CONTEXT   1108ul
 #define V9X_SVGA3D_CMD_BIND_GB_CONTEXT      1109ul
+#define V9X_SVGA3D_CMD_DEFINE_GB_SHADER     1112ul
+#define V9X_SVGA3D_CMD_DESTROY_GB_SHADER    1113ul
+#define V9X_SVGA3D_CMD_BIND_GB_SHADER       1114ul
+#define V9X_SVGA3D_CMD_SET_GB_SHADERCONSTS_INLINE 1130ul
 #define V9X_SVGA3D_CMD_BIND_GB_SURFACE_WITH_PITCH 1132ul
 
 /* SVGAOTableType: the tables a Direct3D 9 class context needs, 0 to 3, and
@@ -338,6 +352,23 @@ void v9x_svga3d_define_gb_context(struct v9x_svga3d_stream *stream,
                                   v9x_u32 cid, v9x_u32 mobid);
 void v9x_svga3d_destroy_gb_context(struct v9x_svga3d_stream *stream,
                                    v9x_u32 cid);
+
+/* A pixel shader of `bytes` of Direct3D 9 tokens, at `offset` in a MOB
+ * (SVGA3D_SHADERTYPE_PS is the only type here). */
+void v9x_svga3d_define_gb_pixel_shader(struct v9x_svga3d_stream *stream,
+                                       v9x_u32 shid, v9x_u32 bytes,
+                                       v9x_u32 mobid, v9x_u32 offset);
+void v9x_svga3d_destroy_gb_shader(struct v9x_svga3d_stream *stream,
+                                  v9x_u32 shid);
+/* `shid` V9X_SVGA3D_INVALID_ID returns to the texture stages. */
+void v9x_svga3d_set_pixel_shader(struct v9x_svga3d_stream *stream,
+                                 v9x_u32 cid, v9x_u32 shid);
+/* `registers` pixel shader constants from c`first`, four floats each as
+ * bits. */
+void v9x_svga3d_set_pixel_constants(struct v9x_svga3d_stream *stream,
+                                    v9x_u32 cid, v9x_u32 first,
+                                    const v9x_u32 *values,
+                                    v9x_u32 registers);
 
 /*
  * Fences filling what is left of a lap of a FIFO ring of `ring_words`

@@ -86,8 +86,7 @@ static int v9x_d3d_place_heap_of(DWORD block)
 {
     DWORD offset;
 
-    if (v9x_hal->engine.pool_bytes != 0ul &&
-        block >= v9x_hal->fb.linear_base) {
+    if (v9x_hal->engine.pool_bytes != 0ul) {
         offset = block - v9x_hal->fb.linear_base;
         if (offset >= v9x_hal->engine.pool_offset &&
             offset - v9x_hal->engine.pool_offset <
@@ -144,15 +143,15 @@ static DWORD v9x_d3d_place_take(V9X_DDHAL_CREATESURFACEDATA *data,
         if (block != 0ul) {
             v9x_d3d_place_region(heap, &start, &end);
             reason = V9X_D3D_PLACE_BOUNDS;
-            if (block >= v9x_hal->fb.linear_base) {
-                base = (block - v9x_hal->fb.linear_base + align - 1ul) &
-                       ~(align - 1ul);
-                if (base >= start && base <= end &&
-                    footprint <= end - base) {
-                    *block_out = block;
-                    *base_out = base;
-                    return 0ul;
-                }
+            /* Unsigned: VMware's pool is guest RAM below the frame buffer,
+             * at offsets that wrap (vm_hw16.c). A block in neither range
+             * fails the bounds either way. */
+            base = (block - v9x_hal->fb.linear_base + align - 1ul) &
+                   ~(align - 1ul);
+            if (base >= start && base <= end && footprint <= end - base) {
+                *block_out = block;
+                *base_out = base;
+                return 0ul;
             }
             v9x_d3d_place_vidmem_free(data->lpDD, heap, block);
         }

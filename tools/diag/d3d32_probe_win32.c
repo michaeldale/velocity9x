@@ -5847,9 +5847,14 @@ static DWORD d32_t19_pixel(const BYTE *bits, DWORD pitch, DWORD format,
     return ((const DWORD *)(bits + y * pitch))[x] & 0x00fffffful;
 }
 
-/* Every channel within 2 of want, as stored at this format. */
+/* Every channel within T19's tolerance of want, as stored at this format:
+ * VMware's host stores green C0h in 565 as 48 of 63, where rounding gives 47
+ * (boot 47), and the 2 asked of both formats until then called that wrong. */
 static int d32_t19_near(DWORD got, DWORD want, DWORD format)
 {
+    long tolerance = (long)(format == D32_D3DFMT_R5G6B5
+                                ? D32_T19_TOLERANCE_565
+                                : D32_T19_TOLERANCE);
     DWORD shift;
 
     if (format == D32_D3DFMT_R5G6B5) {
@@ -5859,7 +5864,7 @@ static int d32_t19_near(DWORD got, DWORD want, DWORD format)
         long a = (long)((got >> shift) & 0xfful);
         long b = (long)((want >> shift) & 0xfful);
 
-        if (a - b > 2l || b - a > 2l) {
+        if (a - b > tolerance || b - a > tolerance) {
             return 0;
         }
     }

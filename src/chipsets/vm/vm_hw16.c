@@ -196,7 +196,7 @@ static void v9x_vm_fill_engine_descriptor(
                v9x_vm_3d_state == V9X_VM_3D_READY &&
                v9x_vm_fifo_state == V9X_VM_FIFO_READY) {
         *engine_type = V9X_DD_ENGINE_TYPE_VM_SVGA3D;
-        *engine_caps = V9X_DD_ENGINE_CAP_D3D;
+        *engine_caps = V9X_DD_ENGINE_CAP_D3D | V9X_DD_ENGINE_CAP_D3D_DDI8;
         *control_linear_base = v9x_vm_fifo_linear;
         *mapped_aperture_bytes = v9x_vm_fifo_max;
         *gtt_linear_base = ((unsigned long)v9x_vm_mode_count << 16) |

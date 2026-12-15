@@ -424,6 +424,9 @@ function Get-V9xHostSourceNames {
         # The neutral draw to SVGA3D states.
         'src\display32\d3d\d3d_svga_map.c',
         'tests\host\test_d3d_svga_map.c',
+        # PS 1.1 as the ps_2_0 tokens SVGA3D takes.
+        'src\display32\d3d\d3d_svga_ps.c',
+        'tests\host\test_d3d_svga_ps.c',
         # The Direct3D 7 T&L device's front end.
         'src\display32\d3d\d3d_tnl.c',
         'tests\host\test_d3d_tnl.c',

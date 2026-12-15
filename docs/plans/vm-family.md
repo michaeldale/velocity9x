@@ -231,7 +231,10 @@ unchanged.
   - Done 2026-12-16: 3DMark 2001 SE completes and looks right, after two
     fixes: surfaces written back one at a time, and a texture heap in guest
     RAM ([record](../decisions/2026-12-16-vm-3dmark2001-half-frames.md)).
-  - Next: a game, DXT, shaders for DirectX 8 and 9, and flips where there is no engine
+  - Done 2026-12-16: DirectX 8 pixel shaders, cube maps, bump formats and
+    DXT. V9XD32's T19 passes and 3DMark 2001 SE runs all its tests
+    ([record](../decisions/2026-12-16-vm-pixel-shaders.md)).
+  - Next: a game, PS 2.0 and 3.0 (DDI 9), and flips where there is no engine
     ([issue](../issues/2026-12-15-declined-flips-show-every-other-frame.md)).
 - **5c, the Direct3D HAL rows.**
   - V9XD32 and V9XD9 on the host GPU.

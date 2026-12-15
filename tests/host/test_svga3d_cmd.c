@@ -291,6 +291,41 @@ static void test_engine_commands(void)
           test_words[9] == 1ul && test_words[10] == 1ul);
 }
 
+/* SVGA3dCmdDefineGBShader, SVGA3dCmdBindGBShader, SVGA3dCmdSetShader,
+ * SVGA3dCmdSetGBShaderConstInline: type 2 is a pixel shader. */
+static void test_shader_commands(void)
+{
+    static const v9x_u32 values[8] = { 1ul, 2ul, 3ul, 4ul, 5ul, 6ul, 7ul,
+                                       8ul };
+    struct v9x_svga3d_stream stream;
+
+    test_start(&stream, TEST_WORDS);
+    v9x_svga3d_define_gb_pixel_shader(&stream, 5ul, 48ul, 3ul, 8192ul);
+    CHECK(stream.count == 10ul && test_words[0] == 1112ul &&
+          test_words[1] == 12ul && test_words[2] == 5ul &&
+          test_words[3] == 2ul && test_words[4] == 48ul);
+    CHECK(test_words[5] == 1114ul && test_words[6] == 12ul &&
+          test_words[7] == 5ul && test_words[8] == 3ul &&
+          test_words[9] == 8192ul);
+
+    test_start(&stream, TEST_WORDS);
+    v9x_svga3d_set_pixel_shader(&stream, 1ul, 5ul);
+    v9x_svga3d_destroy_gb_shader(&stream, 5ul);
+    CHECK(stream.count == 8ul && test_words[0] == 1061ul &&
+          test_words[1] == 12ul && test_words[2] == 1ul &&
+          test_words[3] == 2ul && test_words[4] == 5ul);
+    CHECK(test_words[5] == 1113ul && test_words[6] == 4ul &&
+          test_words[7] == 5ul);
+
+    test_start(&stream, TEST_WORDS);
+    v9x_svga3d_set_pixel_constants(&stream, 1ul, 10ul, values, 2ul);
+    CHECK(stream.count == 14ul && test_words[0] == 1130ul &&
+          test_words[1] == 48ul && test_words[2] == 1ul &&
+          test_words[3] == 10ul && test_words[4] == 2ul &&
+          test_words[5] == 0ul && test_words[6] == 1ul &&
+          test_words[13] == 8ul);
+}
+
 static struct v9x_svga3d_pool test_pool_state;
 
 static void test_pool(void)
@@ -327,6 +362,7 @@ unsigned int v9x_run_svga3d_cmd_tests(void)
 {
     failures = 0u;
     test_engine_commands();
+    test_shader_commands();
     test_pool();
     test_guest_backed();
     test_surface_and_context();

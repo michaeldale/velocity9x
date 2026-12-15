@@ -254,6 +254,8 @@ unsigned int v9x_run_vm_tests(void);
 unsigned int v9x_run_svga3d_cmd_tests(void);
 /* tests\host\test_d3d_svga_map.c: the neutral draw to SVGA3D states. */
 unsigned int v9x_run_d3d_svga_map_tests(void);
+/* tests\host\test_d3d_svga_ps.c: PS 1.1 as SVGA3D's tokens. */
+unsigned int v9x_run_d3d_svga_ps_tests(void);
 
 /* tests\host\test_d3d_tnl.c: the Direct3D 7 T&L device's front end. */
 unsigned int v9x_run_d3d_tnl_tests(void);
@@ -1739,6 +1741,7 @@ int main(int argc, char **argv)
     failures += v9x_run_vm_tests();
     failures += v9x_run_svga3d_cmd_tests();
     failures += v9x_run_d3d_svga_map_tests();
+    failures += v9x_run_d3d_svga_ps_tests();
     failures += v9x_run_d3d_tnl_tests();
     failures += v9x_run_d3d_select_tests();
     failures += v9x_run_d3d_mach64_map_tests();

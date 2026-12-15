@@ -38,6 +38,8 @@
                                              express beside the
                                              application's own */
 #define V9X_D3D_SVGA_REFUSE_FORMAT   9ul  /* a texture not sampled */
+#define V9X_D3D_SVGA_REFUSE_PROGRAM  10ul /* a pixel shader not built, or
+                                             no room for it */
 #define V9X_D3D_SVGA_REFUSE_OP       11ul
 #define V9X_D3D_SVGA_REFUSE_ADDRESS  12ul
 #define V9X_D3D_SVGA_REFUSE_FILTER   13ul
@@ -50,9 +52,12 @@ typedef struct v9x_d3d_svga_texture {
     int has_alpha;          /* the application's own format has alpha */
     int has_key;            /* the surface carries a source colour key */
     v9x_u32 levels;         /* of its mip chain, 1 for level 0 alone */
+    int cube;               /* six faces */
 } V9X_D3D_SVGA_TEXTURE;
 
+/* The fixed function's units, and the stages a pixel shader samples. */
 #define V9X_D3D_SVGA_UNITS       2u
+#define V9X_D3D_SVGA_STAGES      4u
 
 #define V9X_D3D_SVGA_RENDER_MAX  32u
 #define V9X_D3D_SVGA_TEXTURE_MAX 16u
@@ -62,8 +67,8 @@ typedef struct v9x_d3d_svga_texture {
 typedef struct v9x_d3d_svga_state {
     v9x_u32 render[V9X_D3D_SVGA_RENDER_MAX * 2u];
     v9x_u32 render_count;
-    v9x_u32 texture[V9X_D3D_SVGA_UNITS][V9X_D3D_SVGA_TEXTURE_MAX * 2u];
-    v9x_u32 texture_count[V9X_D3D_SVGA_UNITS];
+    v9x_u32 texture[V9X_D3D_SVGA_STAGES][V9X_D3D_SVGA_TEXTURE_MAX * 2u];
+    v9x_u32 texture_count[V9X_D3D_SVGA_STAGES];
     v9x_u32 textured;       /* units drawn with: 0, 1 or 2 */
     v9x_u32 keyed;          /* sample the keyed copy */
     v9x_u32 uses_depth;     /* the depth surface is read or written */
@@ -76,6 +81,15 @@ typedef struct v9x_d3d_svga_state {
 v9x_u32 v9x_d3d_svga_map_draw(const V9X_R3D_DRAW *draw,
                               const V9X_D3D_SVGA_TEXTURE *resolved,
                               V9X_D3D_SVGA_STATE *state);
+
+/* The same for a draw under a pixel shader: `draw` as the engine passes it
+ * has no texture, fog, specular or key, which are the program's, and the
+ * stages of `bound` are sampled as `textures` says. Both are
+ * V9X_D3D_SVGA_STAGES long. */
+v9x_u32 v9x_d3d_svga_map_shader(const V9X_R3D_DRAW *draw,
+                                const V9X_R3D_TEXTURE *textures,
+                                const V9X_D3D_SVGA_TEXTURE *resolved,
+                                v9x_u32 bound, V9X_D3D_SVGA_STATE *state);
 
 /* One texel of `bytes` (2 or 4) and the colour masks of its format, as the
  * keyed copy holds it: A8R8G8B8, alpha 0 where its colour is the key's and

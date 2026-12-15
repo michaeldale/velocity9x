@@ -736,6 +736,16 @@ typedef struct v9x_d3d_engine_limits {
      */
     DWORD color_input;
     /*
+     * Nonzero when the engine's fixed function adds the specular colour with
+     * no limit at one before it blends the fog in, so a lit pixel past one
+     * comes out brighter than Direct3D's: VMware's host (V9XD32 T19
+     * FfSpecFog, boots 45 and 46). DDI 8 then draws textured stages with
+     * both on through their own program, whose sum is held to one, where
+     * v9x_d3d_ps_fixed can write one. Appended 2026-12-16; an initialiser
+     * that stops short leaves it zero.
+     */
+    DWORD specular_fog_program;
+    /*
      * APPEND ONLY, and the reason is not style. The initialisers below are
      * positional - C89 has no designated form - and every member is an
      * arithmetic type, so inserting a field in the middle silently reassigns

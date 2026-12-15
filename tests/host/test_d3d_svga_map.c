@@ -410,9 +410,53 @@ static void test_texels(void)
           0x12345678ul);
 }
 
+static void test_shader_stages(void)
+{
+    V9X_R3D_DRAW draw;
+    V9X_R3D_TEXTURE textures[V9X_D3D_SVGA_STAGES];
+    V9X_D3D_SVGA_TEXTURE resolved[V9X_D3D_SVGA_STAGES];
+
+    memset(textures, 0, sizeof(textures));
+    memset(resolved, 0, sizeof(resolved));
+    base_draw(&draw);
+    textures[0].address = V9X_R3D_ADDRESS_WRAP;
+    textures[0].address_v = V9X_R3D_ADDRESS_MIRRORONCE;
+    textures[0].min_filter = V9X_R3D_FILTER_LINEARMIPLINEAR;
+    textures[0].mag_filter = V9X_R3D_FILTER_LINEAR;
+    textures[3] = textures[0];
+    resolved[0].known = 1;
+    resolved[0].levels = 5ul;
+    resolved[3].known = 1;
+    resolved[3].levels = 1ul;
+    resolved[3].cube = 1;
+    CHECK(v9x_d3d_svga_map_shader(&draw, textures, resolved, 9ul, &state) ==
+          V9X_D3D_SVGA_REFUSE_NONE);
+    CHECK(state.overflow == 0ul && state.texture_count[2] == 0ul);
+    CHECK(stage(V9X_SVGA3D_TS_ADDRESSU) == 1ul &&
+          stage(V9X_SVGA3D_TS_ADDRESSV) == 5ul &&
+          stage(V9X_SVGA3D_TS_ADDRESSW) == ABSENT);
+    CHECK(stage(V9X_SVGA3D_TS_MIPFILTER) == V9X_SVGA3D_TEX_FILTER_LINEAR);
+    /* A cube: clamped on all three axes, and no levels to filter between. */
+    CHECK(find(state.texture[3], state.texture_count[3],
+               V9X_SVGA3D_TS_ADDRESSU) == 3ul &&
+          find(state.texture[3], state.texture_count[3],
+               V9X_SVGA3D_TS_ADDRESSW) == 3ul &&
+          find(state.texture[3], state.texture_count[3],
+               V9X_SVGA3D_TS_MIPFILTER) == V9X_SVGA3D_TEX_FILTER_NONE);
+    CHECK(render(V9X_SVGA3D_RS_WRAP0 + 3ul) == 0ul);
+
+    resolved[3].known = 0;
+    CHECK(v9x_d3d_svga_map_shader(&draw, textures, resolved, 9ul, &state) ==
+          V9X_D3D_SVGA_REFUSE_FORMAT);
+    /* A stage with no texture bound is not looked at. */
+    CHECK(v9x_d3d_svga_map_shader(&draw, textures, resolved, 1ul, &state) ==
+          V9X_D3D_SVGA_REFUSE_NONE);
+}
+
 unsigned int v9x_run_d3d_svga_map_tests(void)
 {
     failures = 0u;
+    test_shader_stages();
     test_plain();
     test_everything_on();
     test_blends_and_key();
