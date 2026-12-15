@@ -199,6 +199,14 @@
  * (docs\decisions\2026-12-08-rv380-x600-survey.md, -3d-probe.md).
  */
 #define V9X_DD_ENGINE_TYPE_ATI_RV380    21ul
+/*
+ * A virtual adapter's Bochs DISPI (the vm family on QEMU, VirtualBox's
+ * VBoxVGA): no drawing engine, only flips, by the X and Y offset
+ * registers (engines\vm_scanout.c). The HAL resolves no engine ops for
+ * it, so blits stay on the CPU. Claimed only while DISPI is the interface
+ * the family drives; VMware's SVGA II answers NONE.
+ */
+#define V9X_DD_ENGINE_TYPE_VM_DISPI     22ul
 
 #define V9X_DD_ENGINE_CAP_SOLID_FILL    0x00000001ul
 #define V9X_DD_ENGINE_CAP_SCREEN_COPY   0x00000002ul

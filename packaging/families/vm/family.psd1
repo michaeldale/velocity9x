@@ -25,8 +25,11 @@
             ModeSwitching = 'vm-registers'
             Acceleration = 'none'
             Direct3D = 'not-advertised'
-            EngineType = 'NONE'
-            EngineCaps = @()
+            # Flips by DISPI's offsets where the adapter decodes DISPI (QEMU
+            # -vga vmware); VMware's has none, and the driver's descriptor
+            # then answers NONE (vm_hw16.c).
+            EngineType = 'VM_DISPI'
+            EngineCaps = @('FLIP')
             # VMware's default svga.vramSize and QEMU's 16 MiB, both measured
             # in Phase 0. The driver reads the real size from the adapter.
             VideoMemoryBytes = 16777216
@@ -95,8 +98,8 @@
             ModeSwitching = 'vm-registers'
             Acceleration = 'none'
             Direct3D = 'not-advertised'
-            EngineType = 'NONE'
-            EngineCaps = @()
+            EngineType = 'VM_DISPI'
+            EngineCaps = @('FLIP')
             # Not measured: VirtualBox is plan Phase 4.
             VideoMemoryBytes = 16777216
             Modes = @(
@@ -168,8 +171,8 @@
             ModeSwitching = 'vm-registers'
             Acceleration = 'none'
             Direct3D = 'not-advertised'
-            EngineType = 'NONE'
-            EngineCaps = @()
+            EngineType = 'VM_DISPI'
+            EngineCaps = @('FLIP')
             VideoMemoryBytes = 16777216
             Modes = @(
                 @{ BitsPerPixel = 8; Width = 640; Height = 480; RefreshRate = 60; VbeMode = '0300' }

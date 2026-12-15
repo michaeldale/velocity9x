@@ -48,6 +48,38 @@ unsigned int v9x_run_vm_tests(void)
     CHECK(v9x_vm_dispi_scan_width(1920u) == 1920u);
 
     {
+        v9x_u16 x = 0x1234u;
+        v9x_u16 y = 0x5678u;
+
+        /* A flip target as DISPI's X and Y offsets: whole rows go to Y,
+         * the rest to X in pixels. 1024x768x16 (pitch 2048), the second
+         * page at 768 rows. */
+        CHECK(v9x_vm_dispi_start(768ul * 2048ul, 2048ul, 2u, &x, &y) == 1u);
+        CHECK(x == 0u && y == 768u);
+        CHECK(v9x_vm_dispi_start(0ul, 2048ul, 2u, &x, &y) == 1u);
+        CHECK(x == 0u && y == 0u);
+        /* Mid-row, as a heap surface can start: 100 pixels in. */
+        CHECK(v9x_vm_dispi_start(10ul * 5472ul + 400ul, 5472ul, 4u, &x,
+                                 &y) == 1u);
+        CHECK(x == 100u && y == 10u);
+        /* 8 bpp, and the padded 1366 row (pitch 1368). */
+        CHECK(v9x_vm_dispi_start(769ul * 1368ul + 5ul, 1368ul, 1u, &x,
+                                 &y) == 1u);
+        CHECK(x == 5u && y == 769u);
+        /* Not a whole pixel, no pitch, no depth, or a row past what the
+         * 16-bit register holds: refused, nothing written. */
+        x = 0x1234u;
+        y = 0x5678u;
+        CHECK(v9x_vm_dispi_start(2048ul + 1ul, 2048ul, 2u, &x, &y) == 0u);
+        CHECK(v9x_vm_dispi_start(2048ul, 0ul, 2u, &x, &y) == 0u);
+        CHECK(v9x_vm_dispi_start(2048ul, 2048ul, 0u, &x, &y) == 0u);
+        CHECK(v9x_vm_dispi_start(0x10000ul * 64ul, 64ul, 1u, &x, &y) == 0u);
+        CHECK(x == 0x1234u && y == 0x5678u);
+        CHECK(v9x_vm_dispi_start(0xfffful * 64ul, 64ul, 1u, &x, &y) == 1u);
+        CHECK(y == 0xffffu);
+    }
+
+    {
         v9x_u32 min = 0xdeadul;
         v9x_u32 max = 0xbeeful;
 

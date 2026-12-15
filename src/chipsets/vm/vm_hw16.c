@@ -110,6 +110,36 @@ static unsigned long v9x_vm_fifo_next;
  * the adapter has no SVGA_CAP_TRACES. */
 static unsigned long v9x_vm_fifo_traces = 0xfffffffful;
 
+/*
+ * hw16.h fill_engine_descriptor, for every vm device: no drawing engine,
+ * and flips only where DISPI is the interface, through its offset
+ * registers (src\display32\engines\vm_scanout.c). SVGA II has no start
+ * address outside screen objects, so on VMware the answer is NONE and
+ * DirectDraw presents by copying, as before. Asked after the mode set
+ * that chose the interface.
+ */
+static void v9x_vm_fill_engine_descriptor(
+    unsigned long framebuffer_linear_base,
+    unsigned long *control_linear_base,
+    unsigned long *mapped_aperture_bytes, unsigned long *engine_type,
+    unsigned long *engine_caps, unsigned long *gtt_linear_base,
+    unsigned long *ring_linear_base, unsigned long *ring_bytes)
+{
+    (void)framebuffer_linear_base;
+    *control_linear_base = 0ul;
+    *mapped_aperture_bytes = 0ul;
+    *gtt_linear_base = 0ul;
+    *ring_linear_base = 0ul;
+    *ring_bytes = 0ul;
+    if (v9x_vm_interface == V9X_VM_IFACE_DISPI) {
+        *engine_type = V9X_DD_ENGINE_TYPE_VM_DISPI;
+        *engine_caps = V9X_DD_ENGINE_CAP_FLIP;
+    } else {
+        *engine_type = V9X_DD_ENGINE_TYPE_NONE;
+        *engine_caps = 0ul;
+    }
+}
+
 const V9X_HW16_DEVICE v9x_vm_svga2_device = {
     0x15adu, 0x0405u,
     "VMware SVGA II",
@@ -117,7 +147,7 @@ const V9X_HW16_DEVICE v9x_vm_svga2_device = {
     "vm-unavailable-v1",
     "vm-registers",
     "none", "not-advertised",
-    0, 0,
+    0, v9x_vm_fill_engine_descriptor,
     /* The SVGA II frame buffer is BAR1 on VMware and QEMU; read_aperture
      * asks the adapter (SVGA_REG_FB_START) rather than this. */
     1u,
@@ -132,7 +162,7 @@ const V9X_HW16_DEVICE v9x_vm_vbox_device = {
     "vm-unavailable-v1",
     "vm-registers",
     "none", "not-advertised",
-    0, 0,
+    0, v9x_vm_fill_engine_descriptor,
     /* Not measured yet (plan Phase 4): BAR0, as VirtualBox's VGA core
      * places its frame buffer, is the guess read_aperture falls back to
      * when the adapter has no SVGA II port to ask. */
@@ -148,7 +178,7 @@ const V9X_HW16_DEVICE v9x_vm_bochs_device = {
     "vm-unavailable-v1",
     "vm-registers",
     "none", "not-advertised",
-    0, 0,
+    0, v9x_vm_fill_engine_descriptor,
     /* DISPI only, no SVGA II port: read_aperture takes BAR0, the 16 MiB
      * prefetchable frame buffer (FD000000h on QEMU 11, Phase 0). */
     0u,

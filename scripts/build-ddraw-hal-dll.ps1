@@ -110,6 +110,9 @@ $sources = @(
     "src\display32\ddhal_watch.c",
     "src\display32\blt_cpu.c",
     "src\display32\engines\vga_scanout.c",
+    # The vm family's DISPI flips, and the policy that places them.
+    "src\display32\engines\vm_scanout.c",
+    "src\chipsets\vm\vm_policy.c",
     # The Intel pipe controls and the dispatch between them and the VGA ones.
     "src\display32\engines\i9xx_scanout.c",
     "src\display32\engines\eng_s3_virge.c",

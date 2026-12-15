@@ -591,6 +591,11 @@ int v9x_m64_set_display_start(DWORD byte_offset);
  * V9X_DD_ENGINE_CAP_FLIP. */
 int v9x_sis_scanout_active(void);
 int v9x_sis_set_display_start(DWORD byte_offset);
+/* A virtual adapter's Bochs DISPI (X_OFFSET, Y_OFFSET), in
+ * engines/vm_scanout.c: active only for VM_DISPI stamped with
+ * V9X_DD_ENGINE_CAP_FLIP. Its retrace is the VGA status port's. */
+int v9x_vm_scanout_active(void);
+int v9x_vm_set_display_start(DWORD byte_offset);
 /* The Millennium's start address (CRTC0D, CRTC0C, CRTCEXT0<3:0>), in
  * engines/eng_mga.c: active only for MGA stamped with
  * V9X_DD_ENGINE_CAP_FLIP. Applied at the next line, so written in the

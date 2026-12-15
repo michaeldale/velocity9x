@@ -17,7 +17,11 @@ so they stay on the CPU (branch `vm-fifo-copies`, not merged;
 [record](../decisions/2026-12-15-vm-fifo-copies-slower-than-cpu.md)).
 The pointer is the host's (cursor bypass 3;
 [record](../decisions/2026-12-15-vm-host-cursor-bypass3.md)), so Phase 2
-is done on VMware. Done:
+is done on VMware. Phase 3 first slice: flips on DISPI (QEMU) taken by
+the driver, VMware's declined to DirectDraw's copy, V9XD32 passes on both
+([record](../decisions/2026-12-15-vm-dispi-flips.md)); owed: VMware flips
+by screen object 2, V9XD9's missing device on the software HAL, 3DMark
+2000 (needs an installer). Done:
 1366x768 on DISPI
 ([record](../decisions/2026-12-15-vm-1366-padded-pitch.md)), the DOS box
 round trip ([record](../decisions/2026-12-15-vm-dos-box-round-trip.md)). Before

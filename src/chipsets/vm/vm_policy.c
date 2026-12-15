@@ -36,6 +36,32 @@ v9x_u16 v9x_vm_dispi_scan_width(v9x_u16 width)
     return (v9x_u16)((width + 7u) & ~7u);
 }
 
+/* DISPI's offset registers are 16 bits. */
+#define V9X_VM_DISPI_OFFSET_MAX 0xfffful
+
+v9x_u16 v9x_vm_dispi_start(v9x_u32 byte_offset, v9x_u32 pitch,
+                           v9x_u32 bytes_per_pixel, v9x_u16 *x,
+                           v9x_u16 *y)
+{
+    v9x_u32 row;
+    v9x_u32 column;
+
+    if (pitch == 0ul || bytes_per_pixel == 0ul) {
+        return 0u;
+    }
+    row = byte_offset / pitch;
+    column = byte_offset % pitch;
+    /* QEMU scans from Y_OFFSET * line + X_OFFSET * bytes a pixel (its
+     * vga.c, recalled; Phase 0's /pan measured the Y half), so a part
+     * pixel has no register value. */
+    if ((column % bytes_per_pixel) != 0ul || row > V9X_VM_DISPI_OFFSET_MAX) {
+        return 0u;
+    }
+    *x = (v9x_u16)(column / bytes_per_pixel);
+    *y = (v9x_u16)row;
+    return 1u;
+}
+
 v9x_u32 v9x_vm_dispi_vram_bytes(v9x_u16 dispi_id, v9x_u16 count_64k)
 {
     /* Register 10 exists from B0C5; an older ID's register 10 is not a

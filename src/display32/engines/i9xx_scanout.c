@@ -1620,6 +1620,9 @@ int v9x_set_display_start(DWORD byte_offset)
     if (v9x_sis_scanout_active()) {
         return v9x_sis_set_display_start(byte_offset);
     }
+    if (v9x_vm_scanout_active()) {
+        return v9x_vm_set_display_start(byte_offset);
+    }
     if (v9x_mga_scanout_active()) {
         return v9x_mga_set_display_start(byte_offset);
     }

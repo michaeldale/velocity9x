@@ -150,6 +150,18 @@ v9x_u16 v9x_vm_dispi_present(v9x_u16 dispi_id);
  * padded to match (vm_hw16.c), so the extra columns are never drawn. */
 v9x_u16 v9x_vm_dispi_scan_width(v9x_u16 width);
 
+/*
+ * A display start at `byte_offset` from the frame buffer's start, as
+ * DISPI's X_OFFSET and Y_OFFSET for a mode of `pitch` bytes a row and
+ * `bytes_per_pixel`: whole rows in Y, the rest in X as pixels. 1 and both
+ * set when they express it exactly; 0, with neither written, for an offset
+ * that is not a whole pixel, a zero pitch or depth, or a row past 65535.
+ * The HAL's flip (src\display32\engines\vm_scanout.c).
+ */
+v9x_u16 v9x_vm_dispi_start(v9x_u32 byte_offset, v9x_u32 pitch,
+                           v9x_u32 bytes_per_pixel, v9x_u16 *x,
+                           v9x_u16 *y);
+
 /* Bytes of video memory DISPI reports, or 0 when the ID predates the
  * register (below B0C5) or the count is zero. */
 v9x_u32 v9x_vm_dispi_vram_bytes(v9x_u16 dispi_id,
