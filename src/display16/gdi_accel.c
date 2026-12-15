@@ -315,7 +315,7 @@ static WORD v9x_gdi_text_failed;
 /* GdiAccelSync: wait for every accelerated operation before returning. */
 static WORD v9x_gdi_sync;
 #ifdef V9X_INTEL_GMA_FAMILY
-static WORD hsw_use_default_thresholds;
+static WORD v9x_gdi_hsw_thresholds;
 #endif
 
 /*
@@ -630,8 +630,9 @@ static WORD v9x_gdi_wait_idle(void)
 #endif
 #ifdef V9X_INTEL_GMA_FAMILY
         } else if (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_INTEL_GEN75) {
-            if (v9x_gdi_hsw_idle())
+            if (v9x_gdi_hsw_idle() != 0u) {
                 return 1u;
+            }
 #endif
         } else {
             do {
@@ -1796,9 +1797,11 @@ void v9x_gdi_accel_configure(void)
         V9X_INI_SECTION, "GdiAccelThreshold",
         0, V9X_SYSTEM_INI);
 #ifdef V9X_INTEL_GMA_FAMILY
-    hsw_use_default_thresholds =
-        v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_INTEL_GEN75 &&
-        v9x_gdi.threshold == 0ul;
+    /* Haswell's own smaller thresholds (gate 7), unless the INI sets one:
+     * a 0 read means the key is absent. */
+    v9x_gdi_hsw_thresholds =
+        (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_INTEL_GEN75 &&
+         v9x_gdi.threshold == 0ul) ? 1u : 0u;
 #endif
     if (v9x_gdi.threshold == 0ul) {
         v9x_gdi.threshold = V9X_GDI_DEFAULT_THRESHOLD;
@@ -1853,19 +1856,28 @@ void v9x_gdi_accel_configure(void)
     if (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_INTEL_GEN3) {
         caps = V9X_DD_ENGINE_CAP_SCREEN_COPY;
     }
+    /*
+     * Haswell (gdi_hsw.c, GitHub PR 54): copies, inversion and icon draws
+     * on the BCS ring, at RGB565 and XRGB8888 on the real framebuffer.
+     * Every Haswell row; Ivy Bridge and Sandy Bridge share the engine type
+     * but carry their chip bits, and are left to the DIB Engine until one
+     * is measured.
+     */
     if (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_INTEL_GEN75) {
         caps = V9X_DD_ENGINE_CAP_SCREEN_COPY;
         v9x_gdi.advertised |= V9X_GDI_PRIM_INVERT | V9X_GDI_PRIM_ICON;
-        if (master)
+        if (master != 0u) {
             enabled |= V9X_GDI_PRIM_INVERT | V9X_GDI_PRIM_ICON;
-        if (!device || device->device_id != 0x0416u || device->screen_shadow ||
-            !v9x_driver_pdevice ||
+        }
+        if ((v9x_gdi_engine_caps & (V9X_DD_ENGINE_CAP_GEN7_IVB |
+                                    V9X_DD_ENGINE_CAP_GEN6_SNB)) != 0ul ||
+            device == 0 || device->screen_shadow != 0 ||
+            v9x_driver_pdevice == 0 ||
             (v9x_driver_pdevice->deBitsPixel != 32u &&
              (v9x_driver_pdevice->deBitsPixel != 16u ||
-              !(v9x_driver_pdevice->deFlags & V9X_DE_FIVE6FIVE))) ||
-            !GetPrivateProfileInt(V9X_INI_SECTION, "GdiAccelHaswell", 0,
-                                  V9X_SYSTEM_INI))
+              (v9x_driver_pdevice->deFlags & V9X_DE_FIVE6FIVE) == 0u))) {
             enabled = 0ul;
+        }
     }
 #endif
     if ((caps & V9X_DD_ENGINE_CAP_SOLID_FILL) == 0ul) {
@@ -1999,9 +2011,12 @@ void v9x_gdi_accel_configure(void)
 #endif
 #ifdef V9X_INTEL_GMA_FAMILY
     } else if (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_INTEL_GEN75 &&
-               enabled && device->engine_reserve_offset) {
-        v9x_gdi_engine_live = v9x_gdi_hsw_configure(control_base, ring_base,
-            ring_size, device->engine_reserve_offset());
+               enabled != 0ul && device != 0 &&
+               device->engine_reserve_offset != 0) {
+        /* The register page and the ring windows; nothing is written. */
+        v9x_gdi_engine_live = v9x_gdi_hsw_configure(
+            control_base, ring_base, ring_size,
+            device->engine_reserve_offset());
     } else if (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_INTEL_GEN3) {
         /* The register and ring windows; nothing is read or written. */
         v9x_gdi_engine_live = v9x_gdi_gen3_configure(
@@ -2618,7 +2633,7 @@ WORD __loadds FAR PASCAL BitBlt(V9X_DIB_ENGINE FAR *destination_device,
 #ifdef V9X_INTEL_GMA_FAMILY
     if (icon) {
         minimum_pixels = 0ul;
-    } else if (hsw_use_default_thresholds) {
+    } else if (v9x_gdi_hsw_thresholds) {
         if (screen_to_screen && rop256 == V9X_ROP256_SRCCOPY) {
             minimum_pixels = 128ul;
         } else if (invert && rop256 == V9X_HSW_PATINVERT &&
@@ -2891,16 +2906,20 @@ WORD __loadds FAR PASCAL BitBlt(V9X_DIB_ENGINE FAR *destination_device,
 #endif
 #ifdef V9X_INTEL_GMA_FAMILY
     } else if (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_INTEL_GEN75) {
-        WORD prepared = 0;
-        if (invert || icon || (rop256 == V9X_ROP256_SRCCOPY && screen_to_screen))
-            prepared = v9x_gdi_hsw_prepare(destination_device, destination_x, destination_y,
-                                           source_x, source_y, op.width, op.height,
-                                           rop256, source_device, brush, draw_mode);
+        WORD prepared = 0u;
+
+        if (invert != 0u || icon != 0u ||
+            (rop256 == V9X_ROP256_SRCCOPY && screen_to_screen != 0u)) {
+            prepared = v9x_gdi_hsw_prepare(
+                destination_device, destination_x, destination_y, source_x,
+                source_y, op.width, op.height, rop256, source_device, brush,
+                draw_mode);
+        }
         if (prepared == V9X_HSW_MASK_UNCHANGED) {
             ++v9x_gdi.uploads;
             return 1u;
         }
-        if (!prepared) {
+        if (prepared == 0u) {
             ++v9x_gdi.decline_engine;
             goto decline;
         }
@@ -2998,6 +3017,13 @@ WORD __loadds FAR PASCAL BitBlt(V9X_DIB_ENGINE FAR *destination_device,
             issued = v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_INTEL_GEN75
                          ? v9x_gdi_hsw_run(&v9x_gdi)
                          : v9x_gdi_gen3_run(&v9x_gdi);
+        }
+        if (issued == V9X_GDI_HSW_NOT_READY) {
+            /* The HAL's ring is off for now: the DIB Engine draws, and
+             * acceleration stays on for when it is opened again. */
+            ++v9x_gdi.decline_engine;
+            destination_device->deFlags &= (WORD)~V9X_DE_BUSY;
+            goto decline;
         }
         if (issued != V9X_GDI_GEN3_DONE) {
             v9x_gdi_poison();
@@ -3603,32 +3629,60 @@ extern WORD FAR PASCAL V9xDibStretchCall(V9X_DIB_ENGINE FAR *, WORD,
     const BITMAPINFOHEADER FAR *, LPVOID, DWORD, V9X_DIB_BRUSH FAR *,
     V9X_DRAWMODE FAR *, V9X_RECT16 FAR *);
 
-extern WORD FAR PASCAL V9xHswAndIconRow(DWORD destination, const DWORD FAR *mask, WORD count);
+extern WORD FAR PASCAL V9xHswAndIconRow(DWORD destination,
+                                        const DWORD FAR *mask, WORD count);
 
-static WORD hsw_and_icon_row(V9X_DIB_ENGINE FAR *dev, short dx, short dy, short dw, short dh,
-                             short sx, short sy, short sw, short sh, const BYTE FAR *bits,
-                             const BITMAPINFOHEADER FAR *info, const V9X_RECT16 FAR *clip)
+/* StretchDIBits' dwROP values this entry takes (SRCAND, SRCINVERT). */
+#define V9X_GDI_HSW_ROP3_SRCAND    0x008800c6ul
+#define V9X_GDI_HSW_ROP3_SRCINVERT 0x00660046ul
+/* The size of a BITMAPINFOHEADER, the only header taken. */
+#define V9X_GDI_HSW_DIB_HEADER     40ul
+/* Icon-sheet bounds for the RGB555 SRCAND row. */
+#define V9X_GDI_HSW_SHEET_MAX_HEIGHT 16384
+#define V9X_GDI_HSW_SHEET_MAX_WIDTH  4096
+
+/*
+ * One clipped scanline of Explorer's RGB555 icon sheet, SRCAND onto the
+ * 32 bpp desktop, by the CPU from a converted and cached row
+ * (gdi_hsw.c). Anything else returns 0 and the DIB Engine draws.
+ */
+static WORD v9x_gdi_hsw_and_icon_row(V9X_DIB_ENGINE FAR *dev, short dx,
+                                     short dy, short dw, short dh, short sx,
+                                     short sy, short sw, short sh,
+                                     const BYTE FAR *bits,
+                                     const BITMAPINFOHEADER FAR *info,
+                                     const V9X_RECT16 FAR *clip)
 {
     static WORD busy;
     V9X_GDI_OP op;
     const DWORD FAR *mask;
-    short left, right, top, bottom;
-    DWORD stride, destination;
-    WORD row, result = 0u;
+    short left;
+    short right;
+    short top;
+    short bottom;
+    DWORD stride;
+    DWORD destination;
+    WORD row;
+    WORD result = 0u;
 
-    if (busy || dev->deBitsPixel != 32u || !clip || info->biBitCount != 16u ||
-        info->biHeight <= 0 || info->biHeight > 16384 || info->biWidth <= 0 ||
-        info->biWidth > 4096 || dw != 32 || sw != dw || dh < 1 || dh > 32 || sh != dh ||
-        sx < 0 || sy < 0 || (DWORD)sx + sw > (DWORD)info->biWidth ||
-        (DWORD)sy + sh > (DWORD)info->biHeight)
+    if (busy != 0u || dev->deBitsPixel != 32u || clip == 0 ||
+        info->biBitCount != 16u || info->biHeight <= 0 ||
+        info->biHeight > V9X_GDI_HSW_SHEET_MAX_HEIGHT ||
+        info->biWidth <= 0 || info->biWidth > V9X_GDI_HSW_SHEET_MAX_WIDTH) {
         return 0u;
-
+    }
+    if (dw != 32 || sw != dw || dh < 1 || dh > 32 || sh != dh || sx < 0 ||
+        sy < 0 || (DWORD)sx + sw > (DWORD)info->biWidth ||
+        (DWORD)sy + sh > (DWORD)info->biHeight) {
+        return 0u;
+    }
     left = max(dx, clip->left);
     right = min(dx + dw, clip->right);
     top = max(dy, clip->top);
     bottom = min(dy + dh, clip->bottom);
-    if (right <= left || top >= bottom || bottom - top != 1)
+    if (right <= left || top >= bottom || bottom - top != 1) {
         return 0u;
+    }
 
     /* With a bottom-up DIB the DDI source origin is the bottom of the
      * requested rectangle, even when the caller supplied a larger sheet. */
@@ -3636,13 +3690,15 @@ static WORD hsw_and_icon_row(V9X_DIB_ENGINE FAR *dev, short dx, short dy, short 
     stride = ((DWORD)info->biWidth * 2ul + 3ul) & ~3ul;
     busy = 1u;
     mask = v9x_gdi_hsw_icon_row(dev, bits, stride, row, sx);
-    if (mask) {
+    if (mask != 0) {
         op.destination_x = left;
         op.destination_y = top;
         op.width = right - left;
         op.height = 1;
         v9x_gdi_exclude_cursor(dev, &op, 0u);
-        destination = dev->deBitsOffset + (DWORD)(WORD)top * dev->deWidthBytes + (DWORD)(WORD)left * 4ul;
+        destination = dev->deBitsOffset +
+                      (DWORD)(WORD)top * dev->deWidthBytes +
+                      (DWORD)(WORD)left * 4ul;
         dev->deFlags |= V9X_DE_BUSY;
         result = V9xHswAndIconRow(destination, mask + (left - dx), op.width);
         dev->deFlags &= (WORD)~V9X_DE_BUSY;
@@ -3651,56 +3707,89 @@ static WORD hsw_and_icon_row(V9X_DIB_ENGINE FAR *dev, short dx, short dy, short 
     return result;
 }
 
-/* Win9x display DDI ordinal 28. DrawIcon on RGB565 supplies its 32-bit
- * colour image here, after the separate monochrome mask operation. */
+/*
+ * Win9x display DDI ordinal 28, StretchDIBits, reached from
+ * dib_thunks.asm only for SRCINVERT, and SRCAND on a 32 bpp desktop.
+ * DrawIcon on RGB565 supplies its 32-bit colour image here, after the
+ * separate monochrome mask; on 32 bpp Explorer's icon sheet comes here a
+ * scanline at a time. Everything else goes on to the DIB Engine.
+ */
 WORD __loadds FAR PASCAL V9xHswStretchDib(V9X_DIB_ENGINE FAR *dev, WORD get,
-    short dx, short dy, short dw, short dh, short sx, short sy, short sw, short sh,
-    const BYTE FAR *bits, const BITMAPINFOHEADER FAR *info, LPVOID translation,
-    DWORD rop, V9X_DIB_BRUSH FAR *brush, V9X_DRAWMODE FAR *mode, V9X_RECT16 FAR *clip)
+    short dx, short dy, short dw, short dh, short sx, short sy, short sw,
+    short sh, const BYTE FAR *bits, const BITMAPINFOHEADER FAR *info,
+    LPVOID translation, DWORD rop, V9X_DIB_BRUSH FAR *brush,
+    V9X_DRAWMODE FAR *mode, V9X_RECT16 FAR *clip)
 {
     V9X_GDI_OP op;
-    short left, top, right, bottom, row, stride;
+    short left;
+    short top;
+    short right;
+    short bottom;
+    short row;
+    short stride;
     WORD result;
+
     if (v9x_gdi_engine_type != V9X_DD_ENGINE_TYPE_INTEL_GEN75 ||
-        !(v9x_gdi.enabled & V9X_GDI_PRIM_ICON) || !v9x_gdi_engine_live ||
-        v9x_gdi_held || v9x_gdi_poisoned || get || translation ||
-        !dev || dev != v9x_driver_pdevice || !(dev->deFlags & V9X_DE_VRAM) ||
-        (dev->deFlags & (V9X_DE_BUSY | V9X_DE_PALETTE_XLAT)) ||
-        !bits || !info || info->biSize != 40ul || info->biPlanes != 1 ||
-        info->biCompression != BI_RGB || info->biClrUsed ||
-        dw <= 0 || dw > 32 || dh <= 0 || dh > 32 || dx < 0 || dy < 0 ||
-        (DWORD)dx + dw > dev->deWidth || (DWORD)dy + dh > dev->deHeight)
-        goto forward;
-    if (rop == 0x008800c6ul) {
-        if (hsw_and_icon_row(dev, dx, dy, dw, dh, sx, sy, sw, sh, bits, info, clip))
-            return (WORD)dh;
+        (v9x_gdi.enabled & V9X_GDI_PRIM_ICON) == 0ul ||
+        v9x_gdi_engine_live == 0u || v9x_gdi_held != 0u ||
+        v9x_gdi_poisoned != 0u || get != 0u || translation != 0) {
         goto forward;
     }
-    if (rop != 0x00660046ul || dev->deBitsPixel != 16u || !(dev->deFlags & V9X_DE_FIVE6FIVE) ||
-        info->biBitCount != 32 || sx || sy || sw != dw || sh != dh || info->biWidth != dw ||
-        (info->biHeight != dh && info->biHeight != -dh) ||
-        (DWORD)(WORD)(DWORD)bits + (WORD)(dw * dh * 4) > 0x10000ul)
+    if (dev == 0 || dev != v9x_driver_pdevice ||
+        (dev->deFlags & V9X_DE_VRAM) == 0u ||
+        (dev->deFlags & (V9X_DE_BUSY | V9X_DE_PALETTE_XLAT)) != 0u) {
         goto forward;
+    }
+    if (bits == 0 || info == 0 || info->biSize != V9X_GDI_HSW_DIB_HEADER ||
+        info->biPlanes != 1 || info->biCompression != BI_RGB ||
+        info->biClrUsed != 0ul) {
+        goto forward;
+    }
+    if (dw <= 0 || dw > 32 || dh <= 0 || dh > 32 || dx < 0 || dy < 0 ||
+        (DWORD)dx + dw > dev->deWidth || (DWORD)dy + dh > dev->deHeight) {
+        goto forward;
+    }
+    if (rop == V9X_GDI_HSW_ROP3_SRCAND) {
+        if (v9x_gdi_hsw_and_icon_row(dev, dx, dy, dw, dh, sx, sy, sw, sh,
+                                     bits, info, clip) != 0u) {
+            return (WORD)dh;
+        }
+        goto forward;
+    }
+    if (rop != V9X_GDI_HSW_ROP3_SRCINVERT || dev->deBitsPixel != 16u ||
+        (dev->deFlags & V9X_DE_FIVE6FIVE) == 0u || info->biBitCount != 32) {
+        goto forward;
+    }
+    if (sx != 0 || sy != 0 || sw != dw || sh != dh || info->biWidth != dw ||
+        (info->biHeight != dh && info->biHeight != -dh) ||
+        (DWORD)(WORD)(DWORD)bits + (WORD)(dw * dh * 4) > 0x10000ul) {
+        goto forward;
+    }
     left = dx;
     top = dy;
     right = dx + dw;
     bottom = dy + dh;
-    if (clip) {
-        if (left < clip->left) left = clip->left;
-        if (top < clip->top) top = clip->top;
-        if (right > clip->right) right = clip->right;
-        if (bottom > clip->bottom) bottom = clip->bottom;
+    if (clip != 0) {
+        left = max(left, clip->left);
+        top = max(top, clip->top);
+        right = min(right, clip->right);
+        bottom = min(bottom, clip->bottom);
     }
-    if (left >= right || top >= bottom)
+    if (left >= right || top >= bottom) {
         goto forward;
+    }
     row = top - dy;
     stride = dw * 4;
-    if (info->biHeight > 0)
+    if (info->biHeight > 0) {
         row = dh - 1 - row;
-    if (!v9x_gdi_hsw_prepare_icon_dib(dev, left, top, right - left, bottom - top,
-                                      bits + row * stride + (left - dx) * 4,
-                                      info->biHeight > 0 ? -stride : stride))
+    }
+    if (v9x_gdi_hsw_prepare_icon_dib(dev, left, top, right - left,
+                                     bottom - top,
+                                     bits + row * stride + (left - dx) * 4,
+                                     info->biHeight > 0 ? -stride : stride) ==
+        0u) {
         goto forward;
+    }
     op.destination_x = left;
     op.destination_y = top;
     op.width = right - left;
@@ -3709,11 +3798,15 @@ WORD __loadds FAR PASCAL V9xHswStretchDib(V9X_DIB_ENGINE FAR *dev, WORD get,
     dev->deFlags |= V9X_DE_BUSY;
     result = v9x_gdi_hsw_run(&v9x_gdi);
     dev->deFlags &= (WORD)~V9X_DE_BUSY;
+    if (result == V9X_GDI_HSW_NOT_READY) {
+        goto forward;
+    }
     if (result != V9X_GDI_GEN3_DONE) {
         v9x_gdi_poison();
         /* Replaying a possibly submitted XOR would apply it twice. */
-        if (result == V9X_GDI_GEN3_FAILED)
+        if (result == V9X_GDI_GEN3_FAILED) {
             goto forward;
+        }
     }
     ++v9x_gdi.uploads;
     return (WORD)dh;

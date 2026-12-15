@@ -11,11 +11,15 @@ implementation-accurate account of build 000.
 
 ## Mobile Haswell on Windows 98
 
-On Intel HD Graphics 4600 (PCI ID `8086:0416`), set `GdiAccelHaswell=1` in
-the `[Velocity9x]` section of `SYSTEM.INI` and restart Windows. The default
-is off. The master `GdiAccel` switch must also be enabled. The path accepts
-direct RGB565 and XRGB8888 desktops. Other depths and shadow framebuffers
-continue through the DIB Engine.
+Contributed by sdz (GitHub PR 54), measured on the mobile HD 4600
+(`8086:0416`) below. On by default on every Haswell row (`0412`, `0416`,
+`041E`) under the master `GdiAccel` switch; Ivy Bridge and Sandy Bridge,
+which share the engine type, stay on the DIB Engine until one is measured.
+The PR's `GdiAccelHaswell` key was removed when it was merged. The path
+accepts direct RGB565 and XRGB8888 desktops. Other depths and shadow
+framebuffers continue through the DIB Engine. When the HAL's blitter ring
+is off (between a mode set and the engine's reopening) a call declines to
+the DIB Engine and acceleration stays on.
 
 The blitter handles screen copies in all overlap directions, destination
 inversion, and XOR with solid or patterned brushes. Aligned screen copies

@@ -274,7 +274,7 @@ v9x_status v9x_intel_hsw_mi_flush_dw_store(struct v9x_hsw_batch *batch,
     if ((ggtt_address & 7ul) != 0ul) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
-    v9x_hsw_pack_flush(dw, ggtt_address, value);
+    v9x_intel_hsw_pack_flush(dw, ggtt_address, value);
     return v9x_hsw_mi(batch, dw, 4ul);
 }
 
@@ -1242,8 +1242,8 @@ v9x_status v9x_intel_hsw_xy_src_copy_blt(struct v9x_hsw_batch *batch,
         !v9x_hsw_blt_depth(bytes_per_pixel, &depth)) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
-    v9x_hsw_pack_copy(dw, depth, dst_pitch, dx1, dy1, dx2, dy2, dst_base,
-                      src_pitch, sx1, sy1, src_base);
+    v9x_intel_hsw_pack_copy(dw, depth, dst_pitch, dx1, dy1, dx2, dy2, dst_base,
+                            src_pitch, sx1, sy1, src_base);
     return v9x_hsw_mi(batch, dw, 8ul);
 }
 
