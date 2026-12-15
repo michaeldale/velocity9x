@@ -155,21 +155,8 @@ const V9X_HW16_DEVICE v9x_vm_svga2_device = {
     0u, 0, 0u
 };
 
-const V9X_HW16_DEVICE v9x_vm_vbox_device = {
-    0x80eeu, 0xbeefu,
-    "VirtualBox Graphics Adapter",
-    "80EE", "BEEF",
-    "vm-unavailable-v1",
-    "vm-registers",
-    "none", "not-advertised",
-    0, v9x_vm_fill_engine_descriptor,
-    /* Not measured yet (plan Phase 4): BAR0, as VirtualBox's VGA core
-     * places its frame buffer, is the guess read_aperture falls back to
-     * when the adapter has no SVGA II port to ask. */
-    0u,
-    0u, 0ul, 0,
-    0u, 0, 0u
-};
+/* VirtualBox's own 80EE:BEEF is not listed until it is measured (plan
+ * Phase 4); it stays on the vbe family's class fallback. */
 
 const V9X_HW16_DEVICE v9x_vm_bochs_device = {
     0x1234u, 0x1111u,
@@ -188,7 +175,6 @@ const V9X_HW16_DEVICE v9x_vm_bochs_device = {
 
 static const V9X_HW16_DEVICE * const v9x_vm_devices[] = {
     &v9x_vm_svga2_device,
-    &v9x_vm_vbox_device,
     &v9x_vm_bochs_device
 };
 

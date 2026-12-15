@@ -167,6 +167,11 @@ phase quotes it. Decision 1 is taken here.
 
 ### Phase 4: VirtualBox
 
+- **2026-12-15 (Michael):** `80EE:BEEF` was dropped from the family for
+  the first release with it, since nothing had run on VirtualBox; it
+  stays on `vbe`'s class fallback. Phase 4 adds it back with its device
+  entry, backend id and manifest chip. VMSVGA presents VMware's
+  `15AD:0405` and so binds to `vm` already, unmeasured.
 - Repeat the Phase 1 to 3 acceptance on VirtualBox's VMSVGA, VBoxSVGA and
   VBoxVGA.
 - Record any difference from VMware's SVGA II as host-specific behaviour,

@@ -21,8 +21,6 @@
 
 #define V9X_PCI_VENDOR_VMWARE      ((v9x_u16)0x15adu)
 #define V9X_PCI_DEVICE_SVGA2       ((v9x_u16)0x0405u)
-#define V9X_PCI_VENDOR_VIRTUALBOX  ((v9x_u16)0x80eeu)
-#define V9X_PCI_DEVICE_VBOX_VGA    ((v9x_u16)0xbeefu)
 /* QEMU -vga std (and Bochs); the vbe family's until 2026-12-15. */
 #define V9X_PCI_VENDOR_QEMU_BOCHS  ((v9x_u16)0x1234u)
 #define V9X_PCI_DEVICE_STDVGA      ((v9x_u16)0x1111u)
