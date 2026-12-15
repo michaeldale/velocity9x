@@ -1,11 +1,17 @@
 ; VMware SVGA II mapping VxD for V9XSV3D.EXE.
 ;
-; Loaded dynamically by V9XSV3D.EXE. It does one thing: map a physical range
-; of PCI 15AD:0405's frame buffer (BAR1) or command FIFO (BAR2) and return
-; the linear address, which a Win32 process reads and writes as the HAL does
-; the mini-VDD's mappings. It finds the adapter itself with configuration
-; mechanism 1 and refuses any range outside the two BARs, so a wrong address
-; from the publisher cannot map anything else.
+; Loaded dynamically by V9XSV3D.EXE. It does two things:
+;
+; - Maps a physical range of PCI 15AD:0405's frame buffer (BAR1) or command
+;   FIFO (BAR2) and returns the linear address, which a Win32 process reads
+;   and writes as the HAL does the mini-VDD's mappings. It finds the adapter
+;   itself with configuration mechanism 1 and refuses any range outside the
+;   two BARs, so a wrong address from the publisher cannot map anything else.
+; - Allocates fixed, zeroed, physically contiguous pages below 4 GiB for the
+;   guest-backed objects and returns their linear and physical addresses.
+;   They are never freed: the host was told of them, and a page it may still
+;   write must not go back to Windows. A run costs its pages until Windows
+;   restarts.
 ;
 ; Writes nothing but 0CF8h, saved and restored with interrupts off around
 ; every configuration read. _MapPhysToLinear mappings last until Windows
@@ -34,7 +40,14 @@ SV3_ST_NO_ADAPTER       equ 2
 SV3_ST_RANGE            equ 3
 SV3_ST_REFUSED          equ 4
 
+; Input: page count, 0. Output: linear address, physical address (both 0
+; when refused).
+SV3_DIOC_PAGES          equ 2
+SV3_PAGES_MAX           equ 64
+SV3_PAGE_MAX_PHYS       equ 0fffffh     ; page numbers below 4 GiB
+
 VxD_LOCKED_DATA_SEG
+Sv3PagesPhys dd 0
 Sv3Physical dd 0
 Sv3Bytes    dd 0
 Sv3Linear   dd 0
@@ -133,15 +146,41 @@ Sv3_Map_Done:
     ret
 EndProc Sv3_Map
 
+; Sv3Bytes pages, as the header says: Sv3Linear and Sv3PagesPhys, or both 0.
+BeginProc Sv3_Pages
+    pushad
+    mov     Sv3Linear, 0
+    mov     Sv3PagesPhys, 0
+    mov     ecx, Sv3Bytes
+    test    ecx, ecx
+    jz      short Sv3_Pages_Done
+    cmp     ecx, SV3_PAGES_MAX
+    ja      short Sv3_Pages_Done
+    VMMcall _PageAllocate,<ecx,PG_SYS,0,0,0,SV3_PAGE_MAX_PHYS,<OFFSET32 Sv3PagesPhys>,PAGEFIXED+PAGEUSEALIGN+PAGECONTIG+PAGEZEROINIT>
+    test    eax, eax
+    jz      short Sv3_Pages_Refused
+    mov     Sv3Linear, edx
+    jmp     short Sv3_Pages_Done
+Sv3_Pages_Refused:
+    mov     Sv3PagesPhys, 0
+Sv3_Pages_Done:
+    popad
+    ret
+EndProc Sv3_Pages
+
 BeginProc Sv3_W32_DeviceIoControl
     cmp     ecx, DIOC_OPEN
-    je      short Sv3_Dioc_Ok
+    je      Sv3_Dioc_Ok
     cmp     ecx, DIOC_CLOSEHANDLE
-    je      short Sv3_Dioc_Ok
+    je      Sv3_Dioc_Ok
     cmp     ecx, SV3_DIOC_MAP
-    jne     short Sv3_Dioc_Fail
+    je      short Sv3_Dioc_Known
+    cmp     ecx, SV3_DIOC_PAGES
+    jne     Sv3_Dioc_Fail
+Sv3_Dioc_Known:
 
     pushad
+    mov     edx, ecx
     mov     ebx, esi
     mov     esi, [ebx.lpvInBuffer]
     test    esi, esi
@@ -154,6 +193,8 @@ BeginProc Sv3_W32_DeviceIoControl
     cmp     [ebx.cbOutBuffer], SV3_OUT_BYTES
     jb      short Sv3_Dioc_Copy_Fail
 
+    cmp     edx, SV3_DIOC_PAGES
+    je      short Sv3_Dioc_Allocate
     mov     eax, [esi]
     mov     Sv3Physical, eax
     mov     eax, [esi+4]
@@ -163,6 +204,16 @@ BeginProc Sv3_W32_DeviceIoControl
     mov     [edi], eax
     mov     eax, Sv3Status
     mov     [edi+4], eax
+    jmp     short Sv3_Dioc_Returned
+Sv3_Dioc_Allocate:
+    mov     eax, [esi]
+    mov     Sv3Bytes, eax
+    call    Sv3_Pages
+    mov     eax, Sv3Linear
+    mov     [edi], eax
+    mov     eax, Sv3PagesPhys
+    mov     [edi+4], eax
+Sv3_Dioc_Returned:
     mov     eax, [ebx.lpcbBytesReturned]
     test    eax, eax
     jz      short Sv3_Dioc_Copy_Done

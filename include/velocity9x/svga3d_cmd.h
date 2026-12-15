@@ -10,6 +10,12 @@
  *
  * "Legacy" is the pre-guest-backed-object command set: the host owns the
  * surfaces, the guest names them by id and moves pixels by SURFACE_DMA.
+ *
+ * The guest-backed objects are the second half of this file. There the
+ * guest owns the memory: the object tables and each memory object (MOB) are
+ * physical pages the host is told of, a surface or a context is bound to a
+ * MOB, and UPDATE and READBACK say which side's copy is current. The state,
+ * clear and draw commands are the legacy ones.
  */
 #ifndef VELOCITY9X_SVGA3D_CMD_H
 #define VELOCITY9X_SVGA3D_CMD_H
@@ -191,6 +197,65 @@ void v9x_svga3d_draw_triangles(struct v9x_svga3d_stream *stream, v9x_u32 cid,
                                v9x_u32 vertex_sid, v9x_u32 stride,
                                const struct v9x_svga3d_decl *decls,
                                v9x_u32 decl_count, v9x_u32 triangles);
+
+/* Guest-backed objects. */
+#define V9X_SVGA_CAP_GBOBJECTS              0x08000000ul
+#define V9X_SVGA_REG_DEV_CAP                52ul
+#define V9X_SVGA3D_DEVCAP_3D                0ul
+
+#define V9X_SVGA3D_CMD_SET_OTABLE_BASE      1091ul
+#define V9X_SVGA3D_CMD_DEFINE_GB_MOB        1093ul
+#define V9X_SVGA3D_CMD_DESTROY_GB_MOB       1094ul
+#define V9X_SVGA3D_CMD_DEFINE_GB_SURFACE    1097ul
+#define V9X_SVGA3D_CMD_DESTROY_GB_SURFACE   1098ul
+#define V9X_SVGA3D_CMD_BIND_GB_SURFACE      1099ul
+#define V9X_SVGA3D_CMD_UPDATE_GB_SURFACE    1102ul
+#define V9X_SVGA3D_CMD_READBACK_GB_SURFACE  1104ul
+#define V9X_SVGA3D_CMD_DEFINE_GB_CONTEXT    1107ul
+#define V9X_SVGA3D_CMD_DESTROY_GB_CONTEXT   1108ul
+#define V9X_SVGA3D_CMD_BIND_GB_CONTEXT      1109ul
+
+/* SVGAOTableType: the tables a Direct3D 9 class context needs, 0 to 4. */
+#define V9X_SVGA3D_OTABLE_MOB               0ul
+#define V9X_SVGA3D_OTABLE_SURFACE           1ul
+#define V9X_SVGA3D_OTABLE_CONTEXT           2ul
+#define V9X_SVGA3D_OTABLE_SHADER            3ul
+#define V9X_SVGA3D_OTABLE_SCREENTARGET      4ul
+#define V9X_SVGA3D_OTABLE_COUNT             5ul
+
+/* SVGAMobFormat: how a base page number leads to the memory. PT_0 is the
+ * one page itself; RANGE is contiguous pages from it. */
+#define V9X_SVGA3D_MOBFMT_PT_0              0ul
+#define V9X_SVGA3D_MOBFMT_RANGE             3ul
+#define V9X_SVGA3D_MOBFMT_INVALID           0xfffffffful
+
+/* Points an object table at `bytes` of guest memory from page `ppn`, none
+ * of it valid yet. Format INVALID with zeroes takes the table away. */
+void v9x_svga3d_set_otable(struct v9x_svga3d_stream *stream, v9x_u32 table,
+                           v9x_u32 ppn, v9x_u32 bytes, v9x_u32 format);
+void v9x_svga3d_define_mob(struct v9x_svga3d_stream *stream, v9x_u32 mobid,
+                           v9x_u32 format, v9x_u32 ppn, v9x_u32 bytes);
+void v9x_svga3d_destroy_mob(struct v9x_svga3d_stream *stream, v9x_u32 mobid);
+/* One mip, not multisampled. */
+void v9x_svga3d_define_gb_surface(struct v9x_svga3d_stream *stream,
+                                  v9x_u32 sid, v9x_u32 flags, v9x_u32 format,
+                                  v9x_u32 width, v9x_u32 height);
+void v9x_svga3d_destroy_gb_surface(struct v9x_svga3d_stream *stream,
+                                   v9x_u32 sid);
+/* `mobid` V9X_SVGA3D_INVALID_ID unbinds. */
+void v9x_svga3d_bind_gb_surface(struct v9x_svga3d_stream *stream, v9x_u32 sid,
+                                v9x_u32 mobid);
+/* The guest wrote the surface's MOB; the host must take it. */
+void v9x_svga3d_update_gb_surface(struct v9x_svga3d_stream *stream,
+                                  v9x_u32 sid);
+/* The host must write the surface back to its MOB. */
+void v9x_svga3d_readback_gb_surface(struct v9x_svga3d_stream *stream,
+                                    v9x_u32 sid);
+/* Defines the context and binds it to a MOB holding nothing valid. */
+void v9x_svga3d_define_gb_context(struct v9x_svga3d_stream *stream,
+                                  v9x_u32 cid, v9x_u32 mobid);
+void v9x_svga3d_destroy_gb_context(struct v9x_svga3d_stream *stream,
+                                   v9x_u32 cid);
 
 /*
  * Fences filling what is left of a lap of a FIFO ring of `ring_words`

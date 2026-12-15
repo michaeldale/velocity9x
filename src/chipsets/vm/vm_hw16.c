@@ -103,8 +103,12 @@ static unsigned long v9x_vm_fifo_regs;
 static unsigned long v9x_vm_fifo_min;
 static unsigned long v9x_vm_fifo_max;
 static unsigned long v9x_vm_fifo_caps;
-/* Where the next doubleword goes. The guest owns NEXT_CMD, so it is kept
- * here rather than trusted back from shared memory. */
+/* Where the next doubleword of the command being written goes. Read back
+ * from NEXT_CMD before each command (v9x_vm_fifo_reserve), not kept from
+ * the last one: this driver is not the FIFO's only writer once something
+ * submits SVGA3D commands, and the copy left behind by another writer would
+ * put the next pointer shape over its commands
+ * (docs\decisions\2026-12-15-vm-guest-backed-3d-executes.md). */
 static unsigned long v9x_vm_fifo_next;
 /* SVGA_REG_TRACES as read back after the bring-up, or FFFFFFFFh where
  * the adapter has no SVGA_CAP_TRACES. */
@@ -384,10 +388,18 @@ static unsigned short v9x_vm_fifo_sync(void)
 /*
  * Room for a whole command of `bytes` at NEXT_CMD, draining the host first
  * when there is not: a command is never left half written for the host to
- * read. 1 when it fits.
+ * read. 1 when it fits. Starts from NEXT_CMD as it stands, wherever the
+ * last writer left it; an offset outside the ring is refused, as nothing
+ * could be written there.
  */
 static unsigned short v9x_vm_fifo_reserve(unsigned long bytes)
 {
+    v9x_vm_fifo_next = V9xEngineRead(
+        (unsigned short)(V9X_SVGA_FIFO_NEXT_CMD * 4u));
+    if (v9x_vm_fifo_next < v9x_vm_fifo_min ||
+        v9x_vm_fifo_next >= v9x_vm_fifo_max) {
+        return 0u;
+    }
     if (v9x_vm_fifo_room(v9x_vm_fifo_next,
                          V9xEngineRead((unsigned short)(
                              V9X_SVGA_FIFO_STOP * 4u)),

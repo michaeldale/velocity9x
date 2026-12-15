@@ -191,9 +191,58 @@ static void test_pad_lap(void)
     CHECK(stream.count == 10ul);
 }
 
+static void test_guest_backed(void)
+{
+    struct v9x_svga3d_stream stream;
+
+    test_start(&stream, TEST_WORDS);
+    v9x_svga3d_set_otable(&stream, V9X_SVGA3D_OTABLE_CONTEXT, 0x1234ul,
+                          4096ul, V9X_SVGA3D_MOBFMT_PT_0);
+    v9x_svga3d_define_mob(&stream, 9ul, V9X_SVGA3D_MOBFMT_RANGE, 0x1240ul,
+                          16384ul);
+    CHECK(test_words[0] == 1091ul && test_words[1] == 20ul);
+    /* Table, page, size, nothing valid, format. */
+    CHECK(test_words[2] == 2ul && test_words[3] == 0x1234ul &&
+          test_words[4] == 4096ul && test_words[5] == 0ul &&
+          test_words[6] == 0ul);
+    CHECK(test_words[7] == 1093ul && test_words[8] == 16ul);
+    CHECK(test_words[9] == 9ul && test_words[10] == 3ul &&
+          test_words[11] == 0x1240ul && test_words[12] == 16384ul);
+
+    test_start(&stream, TEST_WORDS);
+    v9x_svga3d_define_gb_surface(&stream, 7ul, 0x40ul, V9X_SVGA3D_A8R8G8B8,
+                                 64ul, 32ul);
+    v9x_svga3d_bind_gb_surface(&stream, 7ul, 9ul);
+    v9x_svga3d_update_gb_surface(&stream, 7ul);
+    v9x_svga3d_readback_gb_surface(&stream, 7ul);
+    CHECK(test_words[0] == 1097ul && test_words[1] == 36ul);
+    CHECK(test_words[2] == 7ul && test_words[3] == 0x40ul &&
+          test_words[4] == 2ul && test_words[5] == 1ul);
+    CHECK(test_words[8] == 64ul && test_words[9] == 32ul &&
+          test_words[10] == 1ul);
+    CHECK(test_words[11] == 1099ul && test_words[12] == 8ul &&
+          test_words[13] == 7ul && test_words[14] == 9ul);
+    CHECK(test_words[15] == 1102ul && test_words[17] == 7ul);
+    CHECK(test_words[18] == 1104ul && test_words[20] == 7ul);
+
+    test_start(&stream, TEST_WORDS);
+    v9x_svga3d_define_gb_context(&stream, 3ul, 9ul);
+    v9x_svga3d_destroy_gb_context(&stream, 3ul);
+    v9x_svga3d_destroy_gb_surface(&stream, 7ul);
+    v9x_svga3d_destroy_mob(&stream, 9ul);
+    CHECK(test_words[0] == 1107ul && test_words[2] == 3ul);
+    CHECK(test_words[3] == 1109ul && test_words[4] == 12ul);
+    CHECK(test_words[5] == 3ul && test_words[6] == 9ul &&
+          test_words[7] == 0ul);
+    CHECK(test_words[8] == 1108ul && test_words[11] == 1098ul &&
+          test_words[14] == 1094ul && test_words[16] == 9ul);
+    CHECK(stream.count == 17ul && stream.overflow == V9X_FALSE);
+}
+
 unsigned int v9x_run_svga3d_cmd_tests(void)
 {
     failures = 0u;
+    test_guest_backed();
     test_surface_and_context();
     test_clear_and_dma();
     test_state_and_draw();

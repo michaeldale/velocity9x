@@ -80,6 +80,11 @@ needs, and the cost to a user is one line in the `.vmx`. The driver can
 tell which it has from the FIFO's version, so a default guest simply keeps
 software Direct3D. **The decision is Michael's and is not taken here.**
 
+**Taken later the same day:** guest-backed objects
+([record](2026-12-15-vm-guest-backed-3d-executes.md)). The "unknown" in the
+fixed-function row above turned out to be yes, which removes this
+recommendation's main reason.
+
 ## Found on the way
 
 `vm_hw16.c` keeps its own copy of `NEXT_CMD` (`v9x_vm_fifo_next`). Any other

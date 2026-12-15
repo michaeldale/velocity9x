@@ -271,6 +271,105 @@ void v9x_svga3d_draw_triangles(struct v9x_svga3d_stream *stream, v9x_u32 cid,
     v9x_svga3d_put(stream, 0ul);
 }
 
+void v9x_svga3d_set_otable(struct v9x_svga3d_stream *stream, v9x_u32 table,
+                           v9x_u32 ppn, v9x_u32 bytes, v9x_u32 format)
+{
+    if (v9x_svga3d_command(stream, V9X_SVGA3D_CMD_SET_OTABLE_BASE, 5ul) ==
+        V9X_FALSE) {
+        return;
+    }
+    v9x_svga3d_put(stream, table);
+    v9x_svga3d_put(stream, ppn);
+    v9x_svga3d_put(stream, bytes);
+    v9x_svga3d_put(stream, 0ul);            /* validSizeInBytes */
+    v9x_svga3d_put(stream, format);
+}
+
+void v9x_svga3d_define_mob(struct v9x_svga3d_stream *stream, v9x_u32 mobid,
+                           v9x_u32 format, v9x_u32 ppn, v9x_u32 bytes)
+{
+    if (v9x_svga3d_command(stream, V9X_SVGA3D_CMD_DEFINE_GB_MOB, 4ul) ==
+        V9X_FALSE) {
+        return;
+    }
+    v9x_svga3d_put(stream, mobid);
+    v9x_svga3d_put(stream, format);
+    v9x_svga3d_put(stream, ppn);
+    v9x_svga3d_put(stream, bytes);
+}
+
+void v9x_svga3d_destroy_mob(struct v9x_svga3d_stream *stream, v9x_u32 mobid)
+{
+    v9x_svga3d_one_word(stream, V9X_SVGA3D_CMD_DESTROY_GB_MOB, mobid);
+}
+
+void v9x_svga3d_define_gb_surface(struct v9x_svga3d_stream *stream,
+                                  v9x_u32 sid, v9x_u32 flags, v9x_u32 format,
+                                  v9x_u32 width, v9x_u32 height)
+{
+    if (v9x_svga3d_command(stream, V9X_SVGA3D_CMD_DEFINE_GB_SURFACE, 9ul) ==
+        V9X_FALSE) {
+        return;
+    }
+    v9x_svga3d_put(stream, sid);
+    v9x_svga3d_put(stream, flags);
+    v9x_svga3d_put(stream, format);
+    v9x_svga3d_put(stream, 1ul);            /* numMipLevels */
+    v9x_svga3d_put(stream, 0ul);            /* multisampleCount */
+    v9x_svga3d_put(stream, 0ul);            /* autogenFilter: none */
+    v9x_svga3d_put(stream, width);
+    v9x_svga3d_put(stream, height);
+    v9x_svga3d_put(stream, 1ul);
+}
+
+void v9x_svga3d_destroy_gb_surface(struct v9x_svga3d_stream *stream,
+                                   v9x_u32 sid)
+{
+    v9x_svga3d_one_word(stream, V9X_SVGA3D_CMD_DESTROY_GB_SURFACE, sid);
+}
+
+void v9x_svga3d_bind_gb_surface(struct v9x_svga3d_stream *stream, v9x_u32 sid,
+                                v9x_u32 mobid)
+{
+    if (v9x_svga3d_command(stream, V9X_SVGA3D_CMD_BIND_GB_SURFACE, 2ul) ==
+        V9X_FALSE) {
+        return;
+    }
+    v9x_svga3d_put(stream, sid);
+    v9x_svga3d_put(stream, mobid);
+}
+
+void v9x_svga3d_update_gb_surface(struct v9x_svga3d_stream *stream,
+                                  v9x_u32 sid)
+{
+    v9x_svga3d_one_word(stream, V9X_SVGA3D_CMD_UPDATE_GB_SURFACE, sid);
+}
+
+void v9x_svga3d_readback_gb_surface(struct v9x_svga3d_stream *stream,
+                                    v9x_u32 sid)
+{
+    v9x_svga3d_one_word(stream, V9X_SVGA3D_CMD_READBACK_GB_SURFACE, sid);
+}
+
+void v9x_svga3d_define_gb_context(struct v9x_svga3d_stream *stream,
+                                  v9x_u32 cid, v9x_u32 mobid)
+{
+    v9x_svga3d_one_word(stream, V9X_SVGA3D_CMD_DEFINE_GB_CONTEXT, cid);
+    if (v9x_svga3d_command(stream, V9X_SVGA3D_CMD_BIND_GB_CONTEXT, 3ul) ==
+        V9X_FALSE) {
+        return;
+    }
+    v9x_svga3d_put(stream, cid);
+    v9x_svga3d_put(stream, mobid);
+    v9x_svga3d_put(stream, 0ul);            /* validContents */
+}
+
+void v9x_svga3d_destroy_gb_context(struct v9x_svga3d_stream *stream,
+                                   v9x_u32 cid)
+{
+    v9x_svga3d_one_word(stream, V9X_SVGA3D_CMD_DESTROY_GB_CONTEXT, cid);
+}
+
 v9x_u32 v9x_svga3d_pad_lap(struct v9x_svga3d_stream *stream,
                            v9x_u32 used_words, v9x_u32 ring_words,
                            v9x_u32 fence)

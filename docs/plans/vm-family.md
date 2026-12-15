@@ -29,10 +29,12 @@ installer). Done:
 ([record](../decisions/2026-12-15-vm-1366-padded-pitch.md)), the DOS box
 round trip ([record](../decisions/2026-12-15-vm-dos-box-round-trip.md)). Before
 1.8.0 ships: QEMU std on the release checks (its users move to `vm`).
-Phase 5 started: VMware 26 executes the legacy SVGA3D commands exactly,
-fixed function included, but only with `svga.enableGBObjects = "FALSE"` in
-the `.vmx` ([record](../decisions/2026-12-15-vm-legacy-svga3d-executes.md));
-Decision 1 is ready to take.**
+Phase 5 started. Decision 1 is taken: guest-backed objects, which draw
+fixed-function triangles on a default VMware 26 guest with no shader
+([record](../decisions/2026-12-15-vm-guest-backed-3d-executes.md)); the
+legacy commands need a `.vmx` setting
+([record](../decisions/2026-12-15-vm-legacy-svga3d-executes.md)). So far a
+probe draws, not the HAL.**
 Requested in [GitHub issue 40](https://github.com/michaeldale/velocity9x/issues/40).
 This plan supersedes the feature records
 [no VMware SVGA II support](../issues/2026-11-06-no-vmware-svga-ii-support.md)
@@ -194,18 +196,22 @@ unchanged.
     owned by the mini-VDD.
   - Contexts and surfaces created and destroyed.
   - Acceptance: one cleared render target read back. **Met by a probe
-    2026-12-15** (V9XSV3D, legacy commands, frame buffer DMA), with a flat,
-    a Gouraud and a textured triangle; not yet by the HAL.
-  - The HAL's first change: `vm_hw16.c` must read `NEXT_CMD` back before
-    each command instead of keeping its own copy, and both writers hold
-    the Win16 lock.
-  - The FIFO's 3D hardware version is the test for legacy 3D. A completed
-    fence is not: the host drops the commands without a word.
+    2026-12-15** (V9XSV3D), with a flat, a Gouraud and a textured
+    triangle; not yet by the HAL.
+  - Done 2026-12-15: `vm_hw16.c` reads `NEXT_CMD` back before each command,
+    so a second writer can share the FIFO.
+  - Next: the mini-VDD allocates the object tables and MOB pages (page
+    lists, not only contiguous runs) and maps the FIFO for the HAL; the
+    family's engine descriptor claims an SVGA3D engine when
+    `SVGA_CAP_GBOBJECTS` is set and device cap 0 reads 1; the HAL writes
+    the FIFO under the Win16 lock.
+  - A completed fence does not prove a draw: the host drops commands it
+    does not take without a word.
 - **5b, a triangle.**
-  - Render target, depth buffer, vertex buffer and draw.
-  - If Decision 1 picked VGPU10, fixed-function state is translated into
-    generated SM4 shaders. A chip-free shader generator with golden host
-    tests, the Haswell PS-generator pattern.
+  - Render target, depth buffer, vertex buffer and draw, with the
+    fixed-function state commands. No shader generator is needed for them.
+  - Presentation: measure a screen target against a readback into video
+    memory.
 - **5c, the Direct3D HAL rows.**
   - V9XD32 and V9XD9 on the host GPU.
   - Then 3DMark 2000 and 2001 SE complete.
@@ -230,10 +236,11 @@ unchanged.
    both VMware 26 and VirtualBox 7 still accept it, since it carries
    D3D9-era fixed function, or VGPU10 (DX contexts, SM4 shaders) if
    legacy is gone or partial on either host. Choosing VGPU10 adds the
-   shader generator to 5b. **Measured on VMware 2026-12-15, not taken:**
-   legacy works with one `.vmx` line and not on a default guest
-   ([record](../decisions/2026-12-15-vm-legacy-svga3d-executes.md), which
-   recommends legacy first). VirtualBox is unmeasured.
+   shader generator to 5b. **Taken 2026-12-15 (Michael): guest-backed
+   objects**, a third way the two above missed: a default guest takes them,
+   and their contexts keep fixed function
+   ([record](../decisions/2026-12-15-vm-guest-backed-3d-executes.md)).
+   VirtualBox is unmeasured.
 2. **How GDI's drawing reaches the host** (Phase 1): an update per GDI
    call, a dirty-rectangle list flushed on a timer, or the screen shadow
    other families use. **Taken 2026-12-15:** `SVGA_REG_TRACES` on where
