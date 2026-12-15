@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-15 GDI screen copies through SVGA_CMD_RECT_COPY are correct (V9XGDI /accel PASS, overlaps included) but slower than the CPU on VMware 26 (256x256: 53 against 19 us at 16 bpp, 100 against 26 at 32), so copies stay on the CPU; the arm is kept on branch vm-fifo-copies](2026-12-15-vm-fifo-copies-slower-than-cpu.md)
 - [2026-12-15 The SVGA II command FIFO comes up on VMware 26 (FIFO caps 77Fh: cursor bypass 3, screen objects 2); Decision 2 measured: with the FIFO on, CPU drawing reaches the host only through SVGA_REG_TRACES, so the family keeps traces on](2026-12-15-vm-svga-fifo-and-traces.md)
 - [2026-12-15 A full-screen DOS box on the vm family: SVGA II hid it from the host until the driver disabled SVGA on INT 2Fh 4001h (new leave_mode hook); round trip works on VMware and QEMU std; text mode shows no glyphs (issue filed)](2026-12-15-vm-dos-box-round-trip.md)
 - [2026-12-15 1366x768 on QEMU's DISPI: XRES is taken only in multiples of 8 (measured), so the vm family's 1366 rows pad to a 1368 pitch; scanned 1368 wide with two black columns on QEMU, exactly 1366 on VMware; 8 bpp added](2026-12-15-vm-1366-padded-pitch.md)

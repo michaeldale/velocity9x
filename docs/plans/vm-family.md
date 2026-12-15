@@ -11,8 +11,11 @@ Phase 1: the blank DOS text
 ([issue](../issues/2026-12-15-vm-dos-box-text-without-glyphs.md)).
 Phase 2 first slice done: the SVGA II FIFO comes up on VMware, and
 Decision 2 is taken (traces)
-([record](../decisions/2026-12-15-vm-svga-fifo-and-traces.md)); next the
-copies, then the pointer. Done:
+([record](../decisions/2026-12-15-vm-svga-fifo-and-traces.md)). Copies
+by `SVGA_CMD_RECT_COPY` were correct but slower than the CPU on VMware,
+so they stay on the CPU (branch `vm-fifo-copies`, not merged;
+[record](../decisions/2026-12-15-vm-fifo-copies-slower-than-cpu.md)).
+Next: the pointer. Done:
 1366x768 on DISPI
 ([record](../decisions/2026-12-15-vm-1366-padded-pitch.md)), the DOS box
 round trip ([record](../decisions/2026-12-15-vm-dos-box-round-trip.md)). Before
@@ -130,7 +133,9 @@ phase quotes it. Decision 1 is taken here.
 ### Phase 2: SVGA II 2D on the host
 
 - Screen copies by `SVGA_CMD_RECT_COPY` where the capability is
-  present, for GDI and DirectDraw.
+  present, for GDI and DirectDraw. **Measured 2026-12-15: slower than the
+  CPU for GDI on VMware (53 against 19 us for 256x256 at 16 bpp), so not
+  taken there**; DirectDraw is to be timed before it is built.
 - Fills: whatever Phase 0 found. Otherwise CPU fills plus an update.
 - A hardware pointer: alpha cursor or cursor bypass 3, from Phase 0.
 - **Acceptance:** V9XDDP fills and copies pass; the pointer shows without
