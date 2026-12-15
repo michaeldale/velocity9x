@@ -98,6 +98,13 @@
  * page with command data. */
 #define V9X_VM_FIFO_PAGE_BYTES     4096ul
 
+/* SVGA3D (Phase 5): the guest RAM asked of the mini-VDD for the
+ * guest-backed objects, at most and at least. A 1024x768x32 target with
+ * its 32-bit Z is 6 MiB before any texture, so less than the least is not
+ * worth starting 3D for. */
+#define V9X_VM_POOL_BYTES_MAX      0x02000000ul
+#define V9X_VM_POOL_BYTES_MIN      0x00800000ul
+
 /* Bochs DISPI. */
 #define V9X_DISPI_INDEX_PORT       0x01ceu
 #define V9X_DISPI_DATA_PORT        0x01cfu
@@ -221,6 +228,16 @@ v9x_u32 v9x_vm_cursor_mask_word(const v9x_u8 *mask, v9x_u16 width_bytes,
  * mask at `xor_depth`, command word included. */
 v9x_u32 v9x_vm_cursor_define_bytes(v9x_u16 width, v9x_u16 height,
                                    v9x_u16 xor_depth);
+
+/*
+ * How many bytes of guest RAM to ask for on a machine of `pages` 4 KiB
+ * pages: the largest power of two within an eighth of it, up to
+ * V9X_VM_POOL_BYTES_MAX; 0 when that is under V9X_VM_POOL_BYTES_MIN. The
+ * memory is the 3D engine's until Windows restarts.
+ */
+v9x_u32 v9x_vm_pool_bytes(v9x_u32 pages);
+/* The next size to try when Windows had no block of `bytes`: half, or 0. */
+v9x_u32 v9x_vm_pool_smaller(v9x_u32 bytes);
 
 v9x_status v9x_vm_probe(
     struct v9x_backend_state *state,

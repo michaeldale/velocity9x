@@ -683,6 +683,24 @@ V9XMINI_FN_VI_MAP           EQU 0029h
 ; it. 0034h: the next number no other call uses.
 V9XMINI_FN_SOC15_MAP        EQU 0034h
 
+; VMware SVGA3D (docs\plans\vm-family.md, Phase 5): guest RAM for the
+; guest-backed objects - the object tables and every memory object - as one
+; fixed, zeroed, physically contiguous block below 4 GiB. Frame buffer
+; memory cannot back them (docs\decisions\2026-12-15-vm-3d-surfaces-live-in-
+; ram.md).
+;
+; In: EBX = bytes wanted, a multiple of 4 KiB up to 64 MiB; or 0 to ask how
+; much memory there is. Out, for a size: AX=1, EBX = linear address, ECX =
+; physical address, EDX = its bytes; AX=0 with the rest 0 when Windows has
+; no such block or the size is refused. Out, for 0: AX=1, EBX = ECX = 0,
+; EDX = the machine's physical pages.
+;
+; Allocates once and never frees: the host is told of these pages and may
+; still write one. A later call returns the same block whatever size it
+; asks for. How much to ask for, and whether the host has 3D at all, is the
+; display driver's. Only the vm family image implements it.
+V9XMINI_FN_VM_POOL          EQU 0035h
+
 ; NVIDIA RIVA 128 (NV3): map BAR0, the 16 MiB register window, for the 2D
 ; engine (Phase 4 of docs\plans\nvidia-riva128.md).
 ;

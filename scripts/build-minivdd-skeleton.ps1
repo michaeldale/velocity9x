@@ -155,6 +155,8 @@ $mgaMmio = ($Family -eq 'matrox')
 $tdfxMmio = ($Family -eq '3dfx')
 # The RIVA 128's BAR0 map for its 2D engine.
 $nv3Mmio = ($Family -eq 'nvidia')
+# The vm family's block of guest RAM for VMware's SVGA3D objects.
+$vmPool = ($Family -eq 'vm')
 
 $buildIncludeLines = @(
     "V9xMiniVddBuildId db `"velocity9x:$vxdBuildId`", 0",
@@ -484,6 +486,9 @@ if ($tdfxMmio) {
 }
 if ($nv3Mmio) {
     $assemblerArguments = @("-DV9X_NV3_MMIO") + $assemblerArguments
+}
+if ($vmPool) {
+    $assemblerArguments = @("-DV9X_VM_POOL") + $assemblerArguments
 }
 if ($NoVramSize) {
     $assemblerArguments = @("-DV9X_NO_VRAM_SIZE") + $assemblerArguments

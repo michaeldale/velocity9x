@@ -199,6 +199,28 @@ v9x_u32 v9x_vm_cursor_mask_word(const v9x_u8 *mask, v9x_u16 width_bytes,
     return value;
 }
 
+v9x_u32 v9x_vm_pool_bytes(v9x_u32 pages)
+{
+    /* An eighth of the pages, in bytes: pages * 4096 / 8. Compared in
+     * pages, so a machine of 4 GiB does not overflow. */
+    v9x_u32 eighth_pages = pages / 8ul;
+    v9x_u32 bytes = V9X_VM_POOL_BYTES_MAX;
+
+    while (bytes >= V9X_VM_POOL_BYTES_MIN) {
+        if (bytes / V9X_VM_FIFO_PAGE_BYTES <= eighth_pages) {
+            return bytes;
+        }
+        bytes /= 2ul;
+    }
+    return 0ul;
+}
+
+v9x_u32 v9x_vm_pool_smaller(v9x_u32 bytes)
+{
+    bytes /= 2ul;
+    return bytes >= V9X_VM_POOL_BYTES_MIN ? bytes : 0ul;
+}
+
 v9x_u32 v9x_vm_cursor_define_bytes(v9x_u16 width, v9x_u16 height,
                                    v9x_u16 xor_depth)
 {

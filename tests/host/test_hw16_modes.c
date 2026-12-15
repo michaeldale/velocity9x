@@ -570,6 +570,16 @@ void __far __pascal V9xDibMoveCursorCall(short x, short y,
 void __far *v9x_driver_pdevice;
 /* The FIFO map and its selector: refused, so no mode set here brings a
  * FIFO up (none sets a mode anyway). */
+unsigned short __far __pascal V9xMiniVmPool(
+    unsigned long bytes, unsigned long __far *linear,
+    unsigned long __far *physical, unsigned long __far *size)
+{
+    (void)bytes;
+    *linear = 0ul;
+    *physical = 0ul;
+    *size = 0ul;
+    return 0u;
+}
 unsigned long __far __pascal V9xVmFifoMap(unsigned long physical,
                                           unsigned long bytes)
 {

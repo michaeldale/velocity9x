@@ -27,6 +27,19 @@ unsigned int v9x_run_vm_tests(void)
     CHECK(v9x_vm_choose_interface(0xffffu, 0u) == V9X_VM_IFACE_NONE);
     CHECK(v9x_vm_choose_interface(0xffffu, 1u) == V9X_VM_IFACE_SVGA);
 
+    /* SVGA3D's RAM: an eighth of the machine, 8 to 32 MiB. The test guest
+     * has 512 MiB. */
+    CHECK(v9x_vm_pool_bytes(0x20000ul) == 0x02000000ul);
+    CHECK(v9x_vm_pool_bytes(0x10000ul) == 0x02000000ul);
+    CHECK(v9x_vm_pool_bytes(0xfffful) == 0x01000000ul);
+    CHECK(v9x_vm_pool_bytes(0x4000ul) == 0x00800000ul);
+    CHECK(v9x_vm_pool_bytes(0x3ffful) == 0ul);
+    CHECK(v9x_vm_pool_bytes(0ul) == 0ul);
+    CHECK(v9x_vm_pool_bytes(0x00100000ul) == 0x02000000ul);
+    CHECK(v9x_vm_pool_smaller(0x02000000ul) == 0x01000000ul);
+    CHECK(v9x_vm_pool_smaller(0x01000000ul) == 0x00800000ul);
+    CHECK(v9x_vm_pool_smaller(0x00800000ul) == 0ul);
+
     /* The Bochs ID range, and only it. */
     CHECK(v9x_vm_dispi_present(0xb0c0u));
     CHECK(v9x_vm_dispi_present(0xb0c5u));

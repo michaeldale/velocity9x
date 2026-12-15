@@ -340,6 +340,16 @@ V9xNv3MmioBase   dd 0
 V9xNv3MmioLinear dd 0
 ENDIF
 
+IFDEF V9X_VM_POOL
+; VMware SVGA3D's block of guest RAM (V9XMINI_FN_VM_POOL in V9XMAPI.INC).
+V9X_VM_POOL_BYTES_MAX   equ 04000000h
+V9X_VM_POOL_PAGE_MAX    equ 0fffffh      ; page numbers below 4 GiB
+V9xVmPoolLinear   dd 0
+V9xVmPoolPhysical dd 0
+V9xVmPoolBytes    dd 0
+V9xVmPoolDemand   dd 32 dup (0)          ; DemandInfoStruc and its reserve
+ENDIF
+
 IFDEF V9X_TDFX_MMIO
 ; 3dfx VSA-100: BAR0's engine registers, mapped once for the 2D and 3D
 ; engines. The window starts at the 2D block, BAR0 + 100000h (Napalm spec
@@ -3315,6 +3325,8 @@ BeginProc MiniVDD_PM_API
     je      V9xMini_Api_PatCover
     cmp     ax, V9XMINI_FN_NV3_MMIO_MAP
     je      V9xMini_Api_Nv3MmioMap
+    cmp     ax, V9XMINI_FN_VM_POOL
+    je      V9xMini_Api_VmPool
     cmp     ax, V9XMINI_FN_RS690_MMIO_MAP
     je      V9xMini_Api_Rs690MmioMap
     cmp     ax, V9XMINI_FN_I9XX_POOL_INFO
@@ -4420,6 +4432,51 @@ V9xMini_Api_MgaMmioMap_Failed:
     mov     V9xMgaMmioBase, 0
 V9xMini_Api_MgaMmioMap_Refused:
     mov     [ebp.Client_EBX], 0
+ENDIF
+    mov     [ebp.Client_AX], 0
+    ret
+
+; EBX = bytes wanted, or 0. See V9XMINI_FN_VM_POOL in V9XMAPI.INC.
+V9xMini_Api_VmPool:
+IFDEF V9X_VM_POOL
+    mov     ecx, [ebp.Client_EBX]
+    test    ecx, ecx
+    jnz     short V9xMini_Api_VmPool_Sized
+    VMMcall _GetDemandPageInfo,<<OFFSET32 V9xVmPoolDemand>,0>
+    mov     [ebp.Client_ECX], 0
+    mov     eax, V9xVmPoolDemand[4]     ; DIPhys_Count, VMM.INC
+    mov     [ebp.Client_EDX], eax
+    mov     [ebp.Client_AX], 1
+    ret
+V9xMini_Api_VmPool_Sized:
+    cmp     V9xVmPoolLinear, 0
+    jne     short V9xMini_Api_VmPool_Have
+    cmp     ecx, V9X_VM_POOL_BYTES_MAX
+    ja      short V9xMini_Api_VmPool_Refused
+    test    ecx, 0fffh
+    jnz     short V9xMini_Api_VmPool_Refused
+    mov     V9xVmPoolBytes, ecx
+    shr     ecx, 12
+    push    ebp
+    VMMcall _PageAllocate,<ecx,PG_SYS,0,0,0,V9X_VM_POOL_PAGE_MAX,<OFFSET32 V9xVmPoolPhysical>,PAGEFIXED+PAGEUSEALIGN+PAGECONTIG+PAGEZEROINIT>
+    pop     ebp
+    ; EAX is the handle, 0 when refused; EDX the linear address.
+    test    eax, eax
+    jz      short V9xMini_Api_VmPool_Refused
+    mov     V9xVmPoolLinear, edx
+V9xMini_Api_VmPool_Have:
+    mov     eax, V9xVmPoolLinear
+    mov     [ebp.Client_EBX], eax
+    mov     eax, V9xVmPoolPhysical
+    mov     [ebp.Client_ECX], eax
+    mov     eax, V9xVmPoolBytes
+    mov     [ebp.Client_EDX], eax
+    mov     [ebp.Client_AX], 1
+    ret
+V9xMini_Api_VmPool_Refused:
+    mov     [ebp.Client_EBX], 0
+    mov     [ebp.Client_ECX], 0
+    mov     [ebp.Client_EDX], 0
 ENDIF
     mov     [ebp.Client_AX], 0
     ret

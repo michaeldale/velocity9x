@@ -62,10 +62,34 @@ surfaces, with the copies in RAM:
   Every MOB is then a `RANGE`, and no page lists are needed. The probe got
   4 MiB contiguous on a running desktop.
 
+## The block and the detection, in the driver (boot 32)
+
+The 16-bit driver asks at its first mode set, which is during Windows'
+start, rather than the mini-VDD at `Device_Init` as first planned: by then
+it knows whether the host has 3D, and a guest without it gives up nothing.
+It asks for an eighth of the machine's RAM, 8 to 32 MiB
+(`v9x_vm_pool_bytes`, host-tested), halving on a refusal. On this 512 MiB
+guest, from `V9XHW.INI`
+([file](../probe/vm-phase5-2026-12-15/V9XHW-pool-boot32.INI)):
+
+| Key | Value |
+| --- | --- |
+| Vm3D | ready |
+| VmRamPages | 130788 |
+| VmPoolBytes | 33554432, the first size asked for |
+| VmPoolPhysical | `1DB2A000` |
+
+`V9XSV3D /present` still drew its pictures on that boot with the screen
+intact. `Vm3D=` otherwise says `no-objects`, `no-device` (3D off in the
+virtual machine) or `no-memory`; none of those was run.
+
+**Nothing uses the block yet.** It must not ship before the HAL's engine
+does: a guest with 3D on would lose the memory for nothing.
+
 ## Not known
 
-- How large a contiguous block start-up can give, and what it costs a guest
-  with little memory.
+- What the block costs a guest with little memory in practice. Under 64 MiB
+  of RAM none is asked for.
 - Depth buffers, blending, fog, and several textures at once.
 - Whether `SVGA_REG_TRACES` picks up the CPU copy cheaply at high frame
   rates; only its result was looked at.

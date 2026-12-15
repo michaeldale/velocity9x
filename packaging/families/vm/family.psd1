@@ -183,10 +183,13 @@
             @{ Name = 'log'; Path = 'src\common\log.c' }
             @{ Name = 'mode'; Path = 'src\common\mode.c' }
             @{ Name = 'resources'; Path = 'src\common\resources.c' }
-            @{ Name = 'vbe_parse'; Path = 'src\common\vbe_parse.c' }
+            # In LEAFCODE, as in the ati, intel-gma and nvidia families, since
+            # the SVGA3D detection took _TEXT 145 bytes past its budget
+            # (velocity9x\leaf16.h). Their entries are V9X_LEAF_FAR.
+            @{ Name = 'vbe_parse'; Path = 'src\common\vbe_parse.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'vbe_modes'; Path = 'src\common\vbe_modes.c' }
-            @{ Name = 'edid'; Path = 'src\common\edid.c' }
-            @{ Name = 'mtrr'; Path = 'src\common\mtrr.c' }
+            @{ Name = 'edid'; Path = 'src\common\edid.c'; CodeSegment = 'LEAFCODE' }
+            @{ Name = 'mtrr'; Path = 'src\common\mtrr.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'flip_cursor'; Path = 'src\common\flip_cursor.c' }
             @{ Name = 'd3dmode'; Path = 'src\common\d3dmode.c' }
             @{ Name = 'vsync'; Path = 'src\common\vsync.c' }

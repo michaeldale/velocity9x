@@ -34,7 +34,9 @@
  * bytes, intel-gma by 557; matrox and nvidia had 155 and 35 to spare).
  * The intel-gma family moved edid.c there when the Haswell GDI path took
  * _TEXT 689 bytes past its budget (2026-12-15), and pat.c the same day for
- * the 945G and 945GM rows, with 5 bytes of the budget left.
+ * the 945G and 945GM rows, with 5 bytes of the budget left. The vm family
+ * moved vbe_parse.c, edid.c and mtrr.c there that day too, when its SVGA3D
+ * detection took _TEXT 145 bytes past.
  *
  * Open Watcom's compact model compiles every C call near, and a near call
  * cannot cross a segment (velocity9x\intel16.h says why that is a wild

@@ -205,11 +205,12 @@ unchanged.
     surfaces need copies in RAM, as frame buffer memory cannot back them;
     a frame goes to the screen by a write-back and a CPU copy (2.7 ms at
     1024x768x16); the screen-target table must not be set.
-  - Next: the mini-VDD allocates one contiguous block at start-up for the
-    object tables and MOBs and maps the FIFO for the HAL; the family's
-    engine descriptor claims an SVGA3D engine when
-    `SVGA_CAP_GBOBJECTS` is set and device cap 0 reads 1; the HAL writes
-    the FIFO under the Win16 lock.
+  - Done 2026-12-15: the driver detects 3D (`SVGA_CAP_GBOBJECTS` and device
+    cap 0) and the mini-VDD gives it one contiguous block (32 MiB on the
+    test guest, `Vm3D=ready`). **Not to be released until the HAL uses it.**
+  - Next: an SVGA3D engine type with the FIFO and the block in the engine
+    descriptor, and the HAL's `d3d_svga.c`, which writes the FIFO under the
+    Win16 lock.
   - A completed fence does not prove a draw: the host drops commands it
     does not take without a word.
 - **5b, a triangle.**

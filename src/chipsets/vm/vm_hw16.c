@@ -24,6 +24,7 @@
  * memory, so neither buys anything here.
  */
 #include "velocity9x/hw16.h"
+#include "velocity9x/svga3d_cmd.h"
 #include "velocity9x/vm.h"
 
 /* runtime.asm, V9X_VM_FAMILY. PASCAL. */
@@ -38,6 +39,9 @@ extern unsigned short __far __pascal V9xPciReadBar(
     unsigned long __far *base, unsigned short bar_index);
 extern unsigned long __far __pascal V9xVmFifoMap(unsigned long physical,
                                                  unsigned long bytes);
+extern unsigned short __far __pascal V9xMiniVmPool(
+    unsigned long bytes, unsigned long __far *linear,
+    unsigned long __far *physical, unsigned long __far *size);
 /* runtime.asm, every family: the engine selector, here over the FIFO,
  * and 32-bit accesses through it (one bus cycle each). The host test
  * (test_hw16_modes.c) shares plain stubs for the two accesses with
@@ -113,6 +117,20 @@ static unsigned long v9x_vm_fifo_next;
 /* SVGA_REG_TRACES as read back after the bring-up, or FFFFFFFFh where
  * the adapter has no SVGA_CAP_TRACES. */
 static unsigned long v9x_vm_fifo_traces = 0xfffffffful;
+
+/* SVGA3D through guest-backed objects (v9x_vm_3d_start): how far it got,
+ * and the guest RAM the mini-VDD gave for them. Nothing draws with it yet:
+ * the HAL's engine is the next step of Phase 5. */
+#define V9X_VM_3D_OFF         0u  /* no FIFO, or not tried */
+#define V9X_VM_3D_NO_OBJECTS  1u  /* no SVGA_CAP_GBOBJECTS */
+#define V9X_VM_3D_NO_DEVICE   2u  /* 3D is off in the virtual machine */
+#define V9X_VM_3D_NO_MEMORY   3u  /* too little RAM, or no such block */
+#define V9X_VM_3D_READY       4u
+static unsigned short v9x_vm_3d_state;
+static unsigned long v9x_vm_3d_ram_pages;
+static unsigned long v9x_vm_pool_linear;
+static unsigned long v9x_vm_pool_physical;
+static unsigned long v9x_vm_pool_size;
 
 /*
  * hw16.h fill_engine_descriptor, for every vm device: no drawing engine,
@@ -529,6 +547,51 @@ static void v9x_vm_fifo_start(unsigned short width, unsigned short height)
 }
 
 /*
+ * Whether this host draws through guest-backed objects, and the guest RAM
+ * for them (docs\decisions\2026-12-15-vm-guest-backed-3d-executes.md). The
+ * FIFO's own 3D version reads 0 on such a host and is not asked. Tried
+ * once, at the first mode set, which is during Windows' start: contiguous
+ * memory is easiest to get then. A host without 3D is asked for none.
+ */
+static void v9x_vm_3d_start(void)
+{
+    unsigned long bytes;
+    unsigned long linear = 0ul;
+    unsigned long physical = 0ul;
+    unsigned long size = 0ul;
+
+    if (v9x_vm_3d_state != V9X_VM_3D_OFF ||
+        v9x_vm_fifo_state != V9X_VM_FIFO_READY) {
+        return;
+    }
+    if ((v9x_vm_svga_caps & V9X_SVGA_CAP_GBOBJECTS) == 0ul) {
+        v9x_vm_3d_state = V9X_VM_3D_NO_OBJECTS;
+        return;
+    }
+    v9x_vm_svga_write(V9X_SVGA_REG_DEV_CAP, V9X_SVGA3D_DEVCAP_3D);
+    if (v9x_vm_svga_read(V9X_SVGA_REG_DEV_CAP) == 0ul) {
+        v9x_vm_3d_state = V9X_VM_3D_NO_DEVICE;
+        return;
+    }
+
+    v9x_vm_3d_state = V9X_VM_3D_NO_MEMORY;
+    if (V9xMiniVmPool(0ul, &linear, &physical, &size) == 0u) {
+        return;
+    }
+    v9x_vm_3d_ram_pages = size;
+    for (bytes = v9x_vm_pool_bytes(size); bytes != 0ul;
+         bytes = v9x_vm_pool_smaller(bytes)) {
+        if (V9xMiniVmPool(bytes, &linear, &physical, &size) != 0u) {
+            v9x_vm_pool_linear = linear;
+            v9x_vm_pool_physical = physical;
+            v9x_vm_pool_size = size;
+            v9x_vm_3d_state = V9X_VM_3D_READY;
+            return;
+        }
+    }
+}
+
+/*
  * The pointer (docs\plans\vm-family.md, Phase 2): GDI's SetCursor (ordinal
  * 102) and MoveCursor (103), which dib_thunks.asm jumps to under
  * V9X_HW_CURSOR, as it does to cursor16.c in the intel-gma family.
@@ -795,6 +858,7 @@ static unsigned short V9X_LEAF_FAR v9x_vm_set_mode(
          * is recorded, not fatal. */
         if (v9x_vm_set_result != 0u) {
             v9x_vm_fifo_start(width, height);
+            v9x_vm_3d_start();
         }
     } else {
         v9x_vm_set_result = 0u;
@@ -923,6 +987,9 @@ static void v9x_vm_publish_diagnostics(const V9X_HW16_DEVICE *device,
         "off", "layout-refused", "map-refused", "no-selector",
         "sync-failed", "ready"
     };
+    static const char *const states_3d[] = {
+        "off", "no-objects", "no-device", "no-memory", "ready"
+    };
     char number[11];
 
     write("SchemaVersion", "1");
@@ -969,6 +1036,17 @@ static void v9x_vm_publish_diagnostics(const V9X_HW16_DEVICE *device,
     write("VmFifoCaps", number);
     v9x_vm_format_hex32(number, v9x_vm_fifo_traces);
     write("VmTraces", number);
+
+    write("Vm3D", states_3d[v9x_vm_3d_state <= V9X_VM_3D_READY ?
+                            v9x_vm_3d_state : 0u]);
+    v9x_vm_format_u32(number, v9x_vm_3d_ram_pages);
+    write("VmRamPages", number);
+    v9x_vm_format_u32(number, v9x_vm_pool_size);
+    write("VmPoolBytes", number);
+    v9x_vm_format_hex32(number, v9x_vm_pool_physical);
+    write("VmPoolPhysical", number);
+    v9x_vm_format_hex32(number, v9x_vm_pool_linear);
+    write("VmPoolLinear", number);
 
     /* The cursor GDI last asked for: the count, then width, height, bits
      * a pixel and bytes a row, one byte each in hex, and the planes. */

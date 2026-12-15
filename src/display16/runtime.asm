@@ -5261,6 +5261,55 @@ V9xVmFifoMapDone:
     pop     bp
     retf    8
 V9XVMFIFOMAP ENDP
+
+; WORD FAR PASCAL V9xMiniVmPool(DWORD bytes, DWORD FAR *linear,
+;                               DWORD FAR *physical, DWORD FAR *size)
+; V9XMINI_FN_VM_POOL: the mini-VDD's block of guest RAM for SVGA3D's
+; guest-backed objects, or with bytes 0 the machine's physical pages in
+; *size. All three are 0 on a refusal and when the API is unreachable.
+; PASCAL pushes left to right: bytes [bp+18], linear [bp+14], physical
+; [bp+10], size [bp+6].
+PUBLIC V9XMINIVMPOOL
+V9XMINIVMPOOL PROC FAR
+    push    bp
+    mov     bp, sp
+    push    bx
+    push    ecx
+    push    edx
+    push    esi
+    push    es
+    call    V9xMiniApiInitialize
+    or      ax, ax
+    jz      short V9xMiniVmPoolFailed
+    mov     ebx, dword ptr [bp+18]
+    mov     ax, V9XMINI_FN_VM_POOL
+    call    dword ptr V9xMiniApiEntry
+    or      ax, ax
+    jz      short V9xMiniVmPoolFailed
+    mov     ax, 1
+    jmp     short V9xMiniVmPoolStore
+V9xMiniVmPoolFailed:
+    xor     ax, ax
+    xor     ebx, ebx
+    xor     ecx, ecx
+    xor     edx, edx
+V9xMiniVmPoolStore:
+    ; Save EBX before `les bx`, which overwrites its low half.
+    mov     esi, ebx
+    les     bx, dword ptr [bp+14]
+    mov     es:[bx], esi
+    les     bx, dword ptr [bp+10]
+    mov     es:[bx], ecx
+    les     bx, dword ptr [bp+6]
+    mov     es:[bx], edx
+    pop     es
+    pop     esi
+    pop     edx
+    pop     ecx
+    pop     bx
+    pop     bp
+    retf    16
+V9XMINIVMPOOL ENDP
 ENDIF
 
 IFDEF V9X_NVIDIA_FAMILY
