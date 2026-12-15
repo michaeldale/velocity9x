@@ -24,7 +24,9 @@ extern const V9X_HW16_DEVICE v9x_rage_mobility_device;
 extern const V9X_HW16_DEVICE v9x_rage_iic_device;
 extern const V9X_HW16_DEVICE v9x_rage128_device;
 extern const V9X_HW16_DEVICE v9x_evergreen_cedar_device;
+extern const V9X_HW16_DEVICE v9x_evergreen_cedar_68fa_device;
 extern const V9X_HW16_DEVICE v9x_evergreen_caicos_device;
+extern const V9X_HW16_DEVICE v9x_evergreen_caicos_6779_device;
 extern const V9X_HW16_DEVICE v9x_evergreen_juniper_device;
 extern const V9X_HW16_DEVICE v9x_evergreen_redwood_device;
 extern const V9X_HW16_DEVICE v9x_evergreen_turks_device;
@@ -245,6 +247,8 @@ static const V9X_HW16_DEVICE * const v9x_ati_devices[] = {
     &v9x_rv280_9200_5962_device,
     &v9x_rv515_m52_device,
     &v9x_si_oland_6611_device,
+    &v9x_evergreen_cedar_68fa_device,
+    &v9x_evergreen_caicos_6779_device,
     &v9x_si_verde_w4100_device,
     &v9x_si_pitcairn_w7000_device,
     &v9x_si_tahiti_w9000_device
@@ -343,7 +347,9 @@ static void v9x_ati_publish_diagnostics(const V9X_HW16_DEVICE *device,
         write("VbeVramBytes", "unavailable");
     }
     if (device == &v9x_evergreen_cedar_device ||
+        device == &v9x_evergreen_cedar_68fa_device ||
         device == &v9x_evergreen_caicos_device ||
+        device == &v9x_evergreen_caicos_6779_device ||
         device == &v9x_evergreen_juniper_device ||
         device == &v9x_evergreen_redwood_device ||
         device == &v9x_evergreen_turks_device ||
@@ -384,7 +390,9 @@ static unsigned long v9x_ati_measure_video_memory(unsigned long mapped_bytes,
     const V9X_HW16_DEVICE *device = v9x_hw16_active_device();
 
     if (device == &v9x_evergreen_cedar_device ||
+        device == &v9x_evergreen_cedar_68fa_device ||
         device == &v9x_evergreen_caicos_device ||
+        device == &v9x_evergreen_caicos_6779_device ||
         device == &v9x_evergreen_juniper_device ||
         device == &v9x_evergreen_redwood_device ||
         device == &v9x_evergreen_turks_device ||

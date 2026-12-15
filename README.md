@@ -744,7 +744,14 @@ built on the same chip design:
 - the Voodoo5, using one of its two chips;
 - the Intel HD Graphics 4400 (`8086:041E`), using the HD 4600's code;
 - from 1.9.0, the desktop Intel GMA 900 (915G and 915GV, `8086:2582`),
-  using the laptop GMA 900's code.
+  using the laptop GMA 900's code;
+- from 1.9.0, the Intel GMA 950 in 945GM laptops (`8086:27A2`) and 945G
+  desktops (`8086:2772`), using the 945GSE's code;
+- from 1.9.0, the Radeon HD 6450, 7450 and R5 230 (`1002:6779`), using the
+  HD 7470's code, and the HD 7350, 8350 and R5 220 (`1002:68FA`), using
+  the HD 5450's;
+- from 1.9.0, the GeForce 205, 310, 315, 405, 505 and 8400 GS Rev. 3,
+  using the GeForce 210's code.
 
 These should start up, but are not supported. Their PCI ids are in each
 family's manifest under [packaging/families/](packaging/families/), and

@@ -117,6 +117,34 @@
                 Forbidden = @()
             }
             MapSymbols = @('v9x_gt218_device')
+
+            # The GT218's other desktop ids, named so by pci.ids; nothing
+            # past the id lists keys on the PCI id, and the mini-VDD refuses
+            # a chip whose PMC_BOOT_0 is not A8h. No survey, not run:
+            # docs\decisions\2026-12-15-eleven-sibling-ids-claimed-unrun.md.
+            Aliases = @(
+                @{ DeviceId = '0A62'
+                   Name = 'NVIDIA GeForce 205'
+                   DeviceDesc = 'Velocity9x NVIDIA GeForce 205' }
+                @{ DeviceId = '0A63'
+                   Name = 'NVIDIA GeForce 310 (0A63)'
+                   DeviceDesc = 'Velocity9x NVIDIA GeForce 310 (0A63)' }
+                @{ DeviceId = '0A66'
+                   Name = 'NVIDIA GeForce 310 (0A66)'
+                   DeviceDesc = 'Velocity9x NVIDIA GeForce 310 (0A66)' }
+                @{ DeviceId = '0A67'
+                   Name = 'NVIDIA GeForce 315'
+                   DeviceDesc = 'Velocity9x NVIDIA GeForce 315' }
+                @{ DeviceId = '0A7B'
+                   Name = 'NVIDIA GeForce 505'
+                   DeviceDesc = 'Velocity9x NVIDIA GeForce 505' }
+                @{ DeviceId = '10C3'
+                   Name = 'NVIDIA GeForce 8400 GS Rev. 3'
+                   DeviceDesc = 'Velocity9x NVIDIA GeForce 8400 GS Rev. 3' }
+                @{ DeviceId = '10C5'
+                   Name = 'NVIDIA GeForce 405'
+                   DeviceDesc = 'Velocity9x NVIDIA GeForce 405' }
+            )
         }
         @{
             Id = 'gt218-g210'
@@ -384,7 +412,7 @@
         # The package's Status line (MANIFEST.TXT, the release README's
         # Tested column): what the latest release check measured, and its
         # record. Changed only together with a new record.
-        TestedStatus = 'Supported: GeForce 210 (GT218), release probes passing (2026-11-25, 0.61.0 tree). Experimental: RIVA 128ZX, with its known V9XD32 and Glide BlendHalf failures (2026-11-21); GeForce 9500 GT (G96), DirectDraw, GDI, flips, Direct3D and OpenGL (V9XGLP, Quake 3 demo), V9XD32 failing only its 16-bit depth-precision check (the Z is 24-bit) (2026-11-28)'
+        TestedStatus = 'Supported: GeForce 210 (GT218), release probes passing (2026-11-25, 0.61.0 tree). Experimental: RIVA 128ZX, with its known V9XD32 and Glide BlendHalf failures (2026-11-21); GeForce 9500 GT (G96), DirectDraw, GDI, flips, Direct3D and OpenGL (V9XGLP, Quake 3 demo), V9XD32 failing only its 16-bit depth-precision check (the Z is 24-bit) (2026-11-28). Recognised, not run: the other GT218 boards (GeForce 205, 310, 315, 405, 505 and 8400 GS Rev. 3)'
         CheckRecord = @(
             'docs/decisions/2026-11-21-1.0-baseline-checks.md'
             'docs/decisions/2026-11-25-gt218-cube-levels-dxt-pool-counters.md'
@@ -399,7 +427,7 @@
         Include = $true
         Folder = 'NVIDIA'
         Order = 8
-        HardwareIdHint = 'PCI 12D2:0018, 10DE:0A65, 10DE:0A60, 10DE:0640, 10DE:0322'
+        HardwareIdHint = 'PCI 12D2:0018, 10DE:0A65, 10DE:0A60, 10DE:0A62, 10DE:0A63, 10DE:0A66, 10DE:0A67, 10DE:0A7B, 10DE:10C3, 10DE:10C5, 10DE:0640, 10DE:0322'
         # Installed files that ride a third disk, as every other family's do.
         ThirdDisk = @('V9XUPD.EXE', 'V9XTRACE.EXE', 'GLIDE3X.DLL',
                       'ATI3DCIF.DLL')

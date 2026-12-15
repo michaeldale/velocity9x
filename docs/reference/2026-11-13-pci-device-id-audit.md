@@ -7,6 +7,18 @@ refreshed for the chips claimed since (see
 Research only: no driver, manifest or binding changed. The working tree already
 contained unrelated changes, including `gma950_hw16.c`.
 
+## Update, 2026-12-15
+
+Claimed on this date: `8086:2582` from a survey
+([record](../decisions/2026-12-15-915gv-gma900-2582-alias.md)), and
+`8086:27A2`, `8086:2772`, `1002:6779`, `1002:68FA`, `10DE:0A62`, `0A63`,
+`0A66`, `0A67`, `0A7B`, `10C3` and `10C5` from the tables alone
+([record](../decisions/2026-12-15-eleven-sibling-ids-claimed-unrun.md),
+which also ranks the next candidates). The deliberate exclusion of `27A2`
+and `2772` below is withdrawn. The tables, counts and CSVs below still
+stand as of 2026-11-20; `backend_registry_table.inc` is the current list
+of bindings, 112 rows.
+
 ## Update, 2026-11-20
 
 Claimed since the audit: Ironlake mobile `8086:0046` (a24e920c) and

@@ -522,6 +522,51 @@ const V9X_HW16_DEVICE v9x_evergreen_caicos_device = {
     V9X_HW16_SCREEN_SHADOW  /* as Cedar's */
 };
 
+/*
+ * The aliases: Cedar under its later retail id (HD 7350, 8350, R5 220) and
+ * Caicos as the HD 6450, 7450 and R5 230. Linux's drm_pciids.h binds them
+ * as CHIP_CEDAR and CHIP_CAICOS with their siblings' flags, and
+ * evergreen_gpu_init has one configuration for each chip. Not surveyed and
+ * not run (docs\decisions\2026-12-15-eleven-sibling-ids-claimed-unrun.md).
+ */
+const V9X_HW16_DEVICE v9x_evergreen_cedar_68fa_device = {
+    0x1002u, 0x68FAu,
+    "AMD Radeon HD 7350 (Cedar)",
+    "1002", "68FA",
+    "ati-evergreen-unavailable-v1",
+    "vbe-lfb",
+    "directdraw-fill-copy",
+    "hardware-evergreen-cp",
+    0,
+    v9x_cedar_fill_engine,
+    0u,                     /* framebuffer_bar: BAR0 */
+    0u,                     /* packed_pitch */
+    V9X_CEDAR_MAP_BYTES,
+    0,                      /* engine_reserve_offset */
+    V9X_HW16_WC_BAR256,     /* as Cedar's */
+    v9x_ati_write_combine,  /* write_combine_fallback: PAT (ati_hw16.c) */
+    V9X_HW16_SCREEN_SHADOW  /* as Cedar's */
+};
+
+const V9X_HW16_DEVICE v9x_evergreen_caicos_6779_device = {
+    0x1002u, 0x6779u,
+    "AMD Radeon HD 6450 (Caicos)",
+    "1002", "6779",
+    "ati-evergreen-unavailable-v1",
+    "vbe-lfb",
+    "directdraw-fill-copy",
+    "hardware-evergreen-cp",
+    0,
+    v9x_caicos_fill_engine,
+    0u,                     /* framebuffer_bar: BAR0 */
+    0u,                     /* packed_pitch */
+    V9X_CEDAR_MAP_BYTES,
+    0,                      /* engine_reserve_offset */
+    V9X_HW16_WC_BAR256,     /* as Cedar's */
+    v9x_ati_write_combine,  /* write_combine_fallback: PAT (ati_hw16.c) */
+    V9X_HW16_SCREEN_SHADOW  /* as Cedar's */
+};
+
 /* Not static, for the same audit. The 128 MiB heap map and the engine
  * window at BAR0 + 240 MiB both lie inside its 256 MiB BAR0. */
 const V9X_HW16_DEVICE v9x_evergreen_trinity_device = {

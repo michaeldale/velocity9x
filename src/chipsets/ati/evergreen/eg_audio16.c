@@ -9,7 +9,7 @@
  * it after every mode set (V9X_HW16_OPS.after_mode_set, both enable16.c
  * paths), only when:
  *
- *   - the row is a DCE4 chip: Cedar 68F9, Juniper 68B8, Redwood 68D9
+ *   - the row is a DCE4 chip: Cedar 68F9 and 68FA, Juniper 68B8, Redwood 68D9
  *     (Caicos and Turks are DCE5 and Trinity DCE6.1, where the encoder
  *     mode is elsewhere and nothing is measured);
  *   - EDID block 1 is a CEA-861 extension naming an HDMI sink that takes
@@ -53,6 +53,7 @@ extern unsigned long v9x_minivdd_edid3;
 
 #define V9X_EG_AUDIO_VENDOR       0x1002u
 #define V9X_EG_AUDIO_CEDAR        0x68f9u
+#define V9X_EG_AUDIO_CEDAR_68FA   0x68fau
 #define V9X_EG_AUDIO_JUNIPER      0x68b8u
 #define V9X_EG_AUDIO_REDWOOD      0x68d9u
 
@@ -378,6 +379,7 @@ void V9X_LEAF_FAR v9x_eg_audio_after_mode_set(const V9X_HW16_DEVICE *device)
 
     if (device == 0 || device->vendor_id != V9X_EG_AUDIO_VENDOR ||
         (device->device_id != V9X_EG_AUDIO_CEDAR &&
+         device->device_id != V9X_EG_AUDIO_CEDAR_68FA &&
          device->device_id != V9X_EG_AUDIO_JUNIPER &&
          device->device_id != V9X_EG_AUDIO_REDWOOD)) {
         return;

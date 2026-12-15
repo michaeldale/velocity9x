@@ -735,6 +735,8 @@ IFDEF V9X_INTEL_MMIO_FINGERPRINT
 ; table copy is the pool's frames in the order their PTEs are written, so
 ; aperture page i is allocation page i (measured, Phase 2 record).
 V9X_I9XX_POOL_DEVICE   equ 27ae8086h     ; the gate: MICHAEL-NETBOOK's 945GSE
+V9X_I9XX_POOL_DEVICE_945GM equ 27a28086h ; and the 945GM, as it
+V9X_I9XX_POOL_DEVICE_945G equ 27728086h  ; and the desktop 945G, as it
 V9X_I9XX_POOL_DEVICE_GM965 equ 2a028086h ; and every GM965
 V9X_I9XX_POOL_DEVICE_GMA900 equ 25928086h ; and the 915GM, GTT in BAR3
 V9X_I9XX_POOL_DEVICE_GMA900G equ 25828086h ; and the desktop 915G/915GV, as it
@@ -5802,7 +5804,7 @@ BeginProc V9xMini_I9xx_Pool_Alloc
     jz      V9xMini_I9xx_Pool_Alloc_Refused
     mov     V9xI9xxPoolGtt, eax
     mov     V9xI9xxPoolGen7, 1
-    jmp     short V9xMini_I9xx_Pool_Alloc_Gated
+    jmp     V9xMini_I9xx_Pool_Alloc_Gated
 
 V9xMini_I9xx_Pool_Alloc_Not_Hsw:
     mov     edx, 2
@@ -5819,6 +5821,10 @@ V9xMini_I9xx_Pool_Alloc_Not_Hsw:
     ; 98 hands out is below 4 GiB, so Gen4's address bits 35:32 are zero.
     ; The 915GM's GMA 900 is the 945's design, GTT in BAR3 as there, and
     ; so are the G33/G31's GMA 3100 and Pineview's GMA 3150 (2026-12-03).
+    cmp     eax, V9X_I9XX_POOL_DEVICE_945GM
+    je      short V9xMini_I9xx_Pool_Alloc_Bar3
+    cmp     eax, V9X_I9XX_POOL_DEVICE_945G
+    je      short V9xMini_I9xx_Pool_Alloc_Bar3
     cmp     eax, V9X_I9XX_POOL_DEVICE_GMA900
     je      short V9xMini_I9xx_Pool_Alloc_Bar3
     cmp     eax, V9X_I9XX_POOL_DEVICE_GMA900G

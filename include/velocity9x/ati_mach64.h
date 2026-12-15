@@ -41,9 +41,14 @@
 /* A Radeon HD 5450 (Evergreen "Cedar"): no 2D engine, tier-0 with no hook;
  * see cedar_hw16.c. */
 #define V9X_PCI_DEVICE_CEDAR_68F9       ((v9x_u16)0x68F9u)
+/* The same Cedar as the HD 7350; not run (docs\decisions\
+ * 2026-12-15-eleven-sibling-ids-claimed-unrun.md). */
+#define V9X_PCI_DEVICE_CEDAR_68FA       ((v9x_u16)0x68FAu)
 /* A Radeon HD 7470 (Caicos): Cedar's DMA engine and display, a row in
  * cedar_hw16.c. */
 #define V9X_PCI_DEVICE_CAICOS_6778      ((v9x_u16)0x6778u)
+/* The same Caicos as the HD 6450; not run (the same record). */
+#define V9X_PCI_DEVICE_CAICOS_6779      ((v9x_u16)0x6779u)
 /* A Radeon HD 5770 (Juniper): another row in cedar_hw16.c. */
 #define V9X_PCI_DEVICE_JUNIPER_68B8     ((v9x_u16)0x68B8u)
 /* A Radeon HD 5570 (Redwood PRO): another row in cedar_hw16.c. */

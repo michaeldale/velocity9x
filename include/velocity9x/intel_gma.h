@@ -7,6 +7,11 @@
 
 #define V9X_PCI_VENDOR_INTEL             ((v9x_u16)0x8086u)
 #define V9X_PCI_DEVICE_GMA950_945GSE     ((v9x_u16)0x27aeu)
+/* The same GMA 950 in the laptop 945GM/GMS and 940GML/943GML, and in the
+ * desktop 945G/GZ/GC, function 0. From the Linux tables; not surveyed, not
+ * run (docs\decisions\2026-12-15-eleven-sibling-ids-claimed-unrun.md). */
+#define V9X_PCI_DEVICE_GMA950_945GM      ((v9x_u16)0x27a2u)
+#define V9X_PCI_DEVICE_GMA950_945G       ((v9x_u16)0x2772u)
 /*
  * The 915GM's GMA 900, function 0. Same Gen3 command set as the 945; claimed
  * from a DOS survey only (docs\decisions\2026-10-08-intel-915gm-gma900-

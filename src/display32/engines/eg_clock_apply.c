@@ -361,6 +361,26 @@ static int v9x_eg_clk_mc_seq(struct v9x_eg_clk_report *report)
     return 0;
 }
 
+/* Caicos: whether the memory clock may be raised. Linux loads CAICOS_mc.bin
+ * into a stopped sequencer when the memory is GDDR5, as it loads Turks's;
+ * that microcode is not in this driver and Turks's is another chip's, so
+ * such a board keeps its BIOS's memory clock. The HD 7470 measured is not
+ * GDDR5 (docs\decisions\2026-10-31-caicos-register-probe.md); HD 6450
+ * boards were sold with it. Only reads. */
+static int v9x_eg_clk_caicos_mclk(struct v9x_eg_clk_report *report)
+{
+    report->mc_misc0 = v9x_eg_clk_read(0, V9X_EG_MC_SEQ_MISC0);
+    report->mc_sup_cntl_before = v9x_eg_clk_read(0, V9X_EG_MC_SEQ_SUP_CNTL);
+    report->mc_sup_cntl_after = report->mc_sup_cntl_before;
+    if (v9x_eg_mc_seq_needs_load(report->mc_misc0,
+                                 report->mc_sup_cntl_before)) {
+        report->mc_seq = "no-caicos-microcode";
+        return 0;
+    }
+    report->mc_seq = "not-needed";
+    return 1;
+}
+
 int v9x_eg_clocks_apply(DWORD device)
 {
     struct v9x_eg_clk_report *report = &v9x_eg_clk_last;
@@ -414,6 +434,10 @@ int v9x_eg_clocks_apply(DWORD device)
     if (raise_mclk && device == (DWORD)V9X_PCI_DEVICE_TURKS_675D) {
         raise_mclk = v9x_eg_clk_mc_seq(report);
         changed = 1;
+    }
+    if (raise_mclk && (device == (DWORD)V9X_PCI_DEVICE_CAICOS_6778 ||
+                       device == (DWORD)V9X_PCI_DEVICE_CAICOS_6779)) {
+        raise_mclk = v9x_eg_clk_caicos_mclk(report);
     }
 
     /* The voltage the faster level needs, before any clock rises. */

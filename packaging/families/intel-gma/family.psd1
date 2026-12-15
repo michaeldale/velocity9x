@@ -44,6 +44,19 @@
             Audit = @{ Required = @(); Forbidden = @() }
             Objects = @('gma950_hw16')
             MapSymbols = @('v9x_gma950_device')
+
+            # The other 945s: the laptop 945GM/GMS and 940GML/943GML, and the
+            # desktop 945G/GZ/GC. i915 and Mesa treat all three ids alike.
+            # From the Linux tables, no survey, not run anywhere:
+            # docs\decisions\2026-12-15-eleven-sibling-ids-claimed-unrun.md.
+            Aliases = @(
+                @{ DeviceId = '27A2'
+                   Name = 'Intel GMA 950 (945GM)'
+                   DeviceDesc = 'Velocity9x Intel GMA 950 (945GM)' }
+                @{ DeviceId = '2772'
+                   Name = 'Intel GMA 950 (945G)'
+                   DeviceDesc = 'Velocity9x Intel GMA 950 (945G)' }
+            )
         }
         @{
             # The 915GM's GMA 900, from 0.13.0. Claimed on a DOS survey of a
@@ -513,7 +526,10 @@
             # call each other near, so they share LEAFCODE.
             @{ Name = 'i9xx_pool'; Path = 'src\common\i9xx_pool.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'intel_pool16'; Path = 'src\display16\intel_pool16.c'; CodeSegment = 'LEAFCODE' }
-            @{ Name = 'pat'; Path = 'src\common\pat.c' }
+            # In LEAFCODE, as in the ati and nvidia families, since the GMA
+            # 900's desktop row left _TEXT 5 bytes short of its budget and
+            # the 945G and 945GM rows had no room (2026-12-15).
+            @{ Name = 'pat'; Path = 'src\common\pat.c'; CodeSegment = 'LEAFCODE' }
             # In LEAFCODE, as in the ati family, since PR 32's Gen3 GDI copies
             # and cursor, merged onto 1.0's main, took _TEXT 21 bytes past
             # its budget (2026-11-28).
@@ -624,7 +640,7 @@
         # The package's Status line (MANIFEST.TXT, the release README's
         # Tested column): what the latest release check measured, and its
         # record. Changed only together with a new record.
-        TestedStatus = 'Supported: GMA 950, HD 4600, HD 3000 0112, GMA X3100 and GMA 4500MHD, release probes passing (2026-11-21 to 23, 0.61.0 tree); GMA 900 too (2026-11-26, a second 915GM); GMA 3150 (2026-10-20) and HD 4000 mobile (2026-11-05) on their last run, not run for 1.0; Ironlake 0042 and HD 4000 0162 on their last run, the cards gone; G45, Q45, HD 2500 and Ironlake mobile 0046 from field reports. Recognised, not run: GMA 900 desktop 2582, GMA 3100, HD 3000 0122, G41 2E32'
+        TestedStatus = 'Supported: GMA 950, HD 4600, HD 3000 0112, GMA X3100 and GMA 4500MHD, release probes passing (2026-11-21 to 23, 0.61.0 tree); GMA 900 too (2026-11-26, a second 915GM); GMA 3150 (2026-10-20) and HD 4000 mobile (2026-11-05) on their last run, not run for 1.0; Ironlake 0042 and HD 4000 0162 on their last run, the cards gone; G45, Q45, HD 2500 and Ironlake mobile 0046 from field reports. Recognised, not run: GMA 950 27A2 (945GM) and 2772 (945G), GMA 900 desktop 2582, GMA 3100, HD 3000 0122, G41 2E32'
         CheckRecord = @(
             'docs/decisions/2026-11-21-1.0-baseline-checks.md'
             'docs/decisions/2026-11-23-1.0-b1-b3-b12-checks.md'
@@ -639,7 +655,7 @@
         Include = $false
         Folder = 'INTELGMA'
         Order = 4
-        HardwareIdHint = 'PCI 8086:27AE, 8086:2592, 8086:2582, 8086:A011, 8086:29C2, 8086:2A02, 8086:2E22, 8086:2E32, 8086:2E12, 8086:2A42, 8086:0042, 8086:0046, 8086:0412, 8086:041E, 8086:0416, 8086:0162, 8086:0166, 8086:0152, 8086:0112 or 8086:0122 exactly'
+        HardwareIdHint = 'PCI 8086:27AE, 8086:27A2, 8086:2772, 8086:2592, 8086:2582, 8086:A011, 8086:29C2, 8086:2A02, 8086:2E22, 8086:2E32, 8086:2E12, 8086:2A42, 8086:0042, 8086:0046, 8086:0412, 8086:041E, 8086:0416, 8086:0162, 8086:0166, 8086:0152, 8086:0112 or 8086:0122 exactly'
     }
 
     Vm = @{

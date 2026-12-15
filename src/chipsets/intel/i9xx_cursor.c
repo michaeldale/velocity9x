@@ -116,7 +116,8 @@ static v9x_u16 v9x_i9xx_cursor_needs_physical(v9x_u16 device_id)
 {
     return device_id == V9X_PCI_DEVICE_GMA900_915G ||
                    device_id == V9X_PCI_DEVICE_GMA900_915GM ||
-                   device_id == 0x2772u || device_id == 0x27a2u ||
+                   device_id == V9X_PCI_DEVICE_GMA950_945G ||
+                   device_id == V9X_PCI_DEVICE_GMA950_945GM ||
                    device_id == V9X_PCI_DEVICE_GMA950_945GSE
                ? V9X_TRUE
                : V9X_FALSE;

@@ -178,6 +178,15 @@ static void test_base(void)
                                entries, &base) == V9X_STATUS_OK);
     CHECK(base == 0x7f8fc000ul);
 
+    base = 1ul;
+    CHECK(v9x_i9xx_cursor_base(V9X_PCI_DEVICE_GMA950_945GM, 0x007ac000ul,
+                               entries, &base) == V9X_STATUS_OK);
+    CHECK(base == 0x7f8fc000ul);
+    base = 1ul;
+    CHECK(v9x_i9xx_cursor_base(V9X_PCI_DEVICE_GMA950_945G, 0x007ac000ul,
+                               entries, &base) == V9X_STATUS_OK);
+    CHECK(base == 0x7f8fc000ul);
+
     /* A gap, a missing page, a page above 4 GiB. */
     entries[2] = 0x7f900001ul;
     CHECK(v9x_i9xx_cursor_base(V9X_PCI_DEVICE_GMA950_945GSE, 0x007ac000ul,

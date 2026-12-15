@@ -290,6 +290,79 @@ const V9X_HW16_DEVICE v9x_gt218_g210_device = {
 };
 
 /*
+ * The GeForce 210's aliases: the GT218's other desktop ids, named so by
+ * pci.ids, on the same terms as the G210 above. The mini-VDD's map refuses
+ * a card whose PMC_BOOT_0 is not a claimed chipset, so a wrong name there
+ * costs the engine, not the machine. Not surveyed and not run
+ * (docs\decisions\2026-12-15-eleven-sibling-ids-claimed-unrun.md).
+ */
+#define V9X_GT218_ALIAS_TAIL \
+    "nvidia-gt218-unavailable-v1", \
+    "vbe-lfb", \
+    "directdraw-fill-copy", \
+    "hardware-nv50", \
+    0, \
+    v9x_gt218_fill_engine, \
+    V9X_GT218_FRAMEBUFFER_BAR, \
+    0u, \
+    V9X_GT218_MAP_BYTES, \
+    v9x_gt218_reserve_offset, \
+    V9X_HW16_WC_VRAM, \
+    v9x_tesla_write_combine, \
+    0u, \
+    0, \
+    1u
+
+const V9X_HW16_DEVICE v9x_gt218_0a62_device = {
+    0x10deu, 0x0a62u,
+    "NVIDIA GeForce 205",
+    "10DE", "0A62",
+    V9X_GT218_ALIAS_TAIL
+};
+
+const V9X_HW16_DEVICE v9x_gt218_0a63_device = {
+    0x10deu, 0x0a63u,
+    "NVIDIA GeForce 310 (0A63)",
+    "10DE", "0A63",
+    V9X_GT218_ALIAS_TAIL
+};
+
+const V9X_HW16_DEVICE v9x_gt218_0a66_device = {
+    0x10deu, 0x0a66u,
+    "NVIDIA GeForce 310 (0A66)",
+    "10DE", "0A66",
+    V9X_GT218_ALIAS_TAIL
+};
+
+const V9X_HW16_DEVICE v9x_gt218_0a67_device = {
+    0x10deu, 0x0a67u,
+    "NVIDIA GeForce 315",
+    "10DE", "0A67",
+    V9X_GT218_ALIAS_TAIL
+};
+
+const V9X_HW16_DEVICE v9x_gt218_0a7b_device = {
+    0x10deu, 0x0a7bu,
+    "NVIDIA GeForce 505",
+    "10DE", "0A7B",
+    V9X_GT218_ALIAS_TAIL
+};
+
+const V9X_HW16_DEVICE v9x_gt218_10c3_device = {
+    0x10deu, 0x10c3u,
+    "NVIDIA GeForce 8400 GS Rev. 3",
+    "10DE", "10C3",
+    V9X_GT218_ALIAS_TAIL
+};
+
+const V9X_HW16_DEVICE v9x_gt218_10c5_device = {
+    0x10deu, 0x10c5u,
+    "NVIDIA GeForce 405",
+    "10DE", "10C5",
+    V9X_GT218_ALIAS_TAIL
+};
+
+/*
  * NVIDIA GeForce 9500 GT, PCI 10DE:0640: a G96 (nouveau's NV96, Tesla),
  * on M-Z2T02D (docs\plans\nvidia-g96-geforce9500gt.md, Phase 3). Its VBE
  * has the GT218's layout, 14 MiB at BAR3 + 16 MiB; PMC_BOOT_0 096000C1h,

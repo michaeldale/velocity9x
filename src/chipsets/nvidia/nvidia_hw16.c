@@ -31,6 +31,13 @@ extern unsigned short v9x_modes16_highcolor(void);
 extern const V9X_HW16_DEVICE v9x_riva128_device;
 extern const V9X_HW16_DEVICE v9x_gt218_device;
 extern const V9X_HW16_DEVICE v9x_gt218_g210_device;
+extern const V9X_HW16_DEVICE v9x_gt218_0a62_device;
+extern const V9X_HW16_DEVICE v9x_gt218_0a63_device;
+extern const V9X_HW16_DEVICE v9x_gt218_0a66_device;
+extern const V9X_HW16_DEVICE v9x_gt218_0a67_device;
+extern const V9X_HW16_DEVICE v9x_gt218_0a7b_device;
+extern const V9X_HW16_DEVICE v9x_gt218_10c3_device;
+extern const V9X_HW16_DEVICE v9x_gt218_10c5_device;
 extern const V9X_HW16_DEVICE v9x_g96_device;
 extern const V9X_HW16_DEVICE v9x_nv34_device;
 /* gt218_hw16.c: the GT218's heap, the whole of its BAR1 mapping. */
@@ -61,13 +68,24 @@ extern void __far __pascal V9xNv3Write(unsigned long offset,
 static unsigned long v9x_nvidia_general_before = 0ul;
 static unsigned long v9x_nvidia_general_after = 0ul;
 
+/* The Tesla rows are one run of this list, from V9X_NVIDIA_TESLA_FIRST for
+ * V9X_NVIDIA_TESLA_COUNT: v9x_nvidia_is_tesla reads them from here. */
 static const V9X_HW16_DEVICE * const v9x_nvidia_devices[] = {
     &v9x_riva128_device,
     &v9x_gt218_device,
     &v9x_gt218_g210_device,
+    &v9x_gt218_0a62_device,
+    &v9x_gt218_0a63_device,
+    &v9x_gt218_0a66_device,
+    &v9x_gt218_0a67_device,
+    &v9x_gt218_0a7b_device,
+    &v9x_gt218_10c3_device,
+    &v9x_gt218_10c5_device,
     &v9x_g96_device,
     &v9x_nv34_device
 };
+#define V9X_NVIDIA_TESLA_FIRST 1u
+#define V9X_NVIDIA_TESLA_COUNT 10u
 
 /*
  * The VESA-standard rows. Every mode number is in the STB Velocity 128 ZXV
@@ -204,9 +222,15 @@ static void v9x_nvidia_publish_diagnostics(const V9X_HW16_DEVICE *device,
 /* The Tesla rows, which share gt218_hw16.c's heap and reserve. */
 static int v9x_nvidia_is_tesla(void)
 {
-    return v9x_hw16_active_device() == &v9x_gt218_device ||
-           v9x_hw16_active_device() == &v9x_gt218_g210_device ||
-           v9x_hw16_active_device() == &v9x_g96_device;
+    const V9X_HW16_DEVICE *device = v9x_hw16_active_device();
+    unsigned short index;
+
+    for (index = 0u; index < V9X_NVIDIA_TESLA_COUNT; ++index) {
+        if (device == v9x_nvidia_devices[V9X_NVIDIA_TESLA_FIRST + index]) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static unsigned long v9x_nvidia_reserve_video_memory(

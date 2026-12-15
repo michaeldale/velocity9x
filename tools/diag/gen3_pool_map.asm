@@ -156,10 +156,10 @@ VxD_LOCKED_DATA_SEG
 ; Phase 0), not one scratch value: every entry is saved and put back one
 ; by one, and the uniform check is Gen3's and Gen4's only.
 G3MDevices label word
-    dw 2582h, 2592h, 27a2h, 27aeh, 0a011h, 29c2h, 2a02h
+    dw 2582h, 2592h, 2772h, 27a2h, 27aeh, 0a011h, 29c2h, 2a02h
     dw 0412h, 041eh, 0162h, 0166h
-G3M_DEVICE_COUNT        equ 11
-G3M_GEN7_FIRST          equ 7       ; the index of the first Gen7 id
+G3M_DEVICE_COUNT        equ 12
+G3M_GEN7_FIRST          equ 8      ; the index of the first Gen7 id
 
 G3MResult    dd G3M_MAGIC
              dd (G3M_HEADER_DWORDS - 1) dup (0)

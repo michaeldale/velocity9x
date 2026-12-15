@@ -53,7 +53,9 @@ static const struct v9x_backend_registry_row v9x_backend_registry_rows[] = {
     { 0x1002u, 0x4C47u, v9x_ati_mach64_backend }, /* ati / rage-iic alias */
     { 0x1002u, 0x5046u, v9x_ati_mach64_backend }, /* ati / rage128 */
     { 0x1002u, 0x68F9u, v9x_ati_mach64_backend }, /* ati / cedar */
+    { 0x1002u, 0x68FAu, v9x_ati_mach64_backend }, /* ati / cedar alias */
     { 0x1002u, 0x6778u, v9x_ati_mach64_backend }, /* ati / caicos */
+    { 0x1002u, 0x6779u, v9x_ati_mach64_backend }, /* ati / caicos alias */
     { 0x1002u, 0x68B8u, v9x_ati_mach64_backend }, /* ati / juniper */
     { 0x1002u, 0x68D9u, v9x_ati_mach64_backend }, /* ati / redwood */
     { 0x1002u, 0x675Du, v9x_ati_mach64_backend }, /* ati / turks */
@@ -78,6 +80,8 @@ static const struct v9x_backend_registry_row v9x_backend_registry_rows[] = {
     { 0x1002u, 0x1638u, v9x_ati_mach64_backend }, /* ati / cezanne */
     { 0x1002u, 0x5B62u, v9x_ati_mach64_backend }, /* ati / rv380 */
     { 0x8086u, 0x27AEu, v9x_intel_gma_backend }, /* intel-gma / gma950-945gse */
+    { 0x8086u, 0x27A2u, v9x_intel_gma_backend }, /* intel-gma / gma950-945gse alias */
+    { 0x8086u, 0x2772u, v9x_intel_gma_backend }, /* intel-gma / gma950-945gse alias */
     { 0x8086u, 0x2592u, v9x_intel_gma_backend }, /* intel-gma / gma900-915gm */
     { 0x8086u, 0x2582u, v9x_intel_gma_backend }, /* intel-gma / gma900-915gm alias */
     { 0x8086u, 0xA011u, v9x_intel_gma_backend }, /* intel-gma / gma3150-pineview */
@@ -104,6 +108,13 @@ static const struct v9x_backend_registry_row v9x_backend_registry_rows[] = {
     { 0x102Bu, 0x051Eu, v9x_matrox_mga_backend }, /* matrox / mystique alias */
     { 0x12D2u, 0x0018u, v9x_nvidia_backend }, /* nvidia / riva128 */
     { 0x10DEu, 0x0A65u, v9x_nvidia_backend }, /* nvidia / gt218 */
+    { 0x10DEu, 0x0A62u, v9x_nvidia_backend }, /* nvidia / gt218 alias */
+    { 0x10DEu, 0x0A63u, v9x_nvidia_backend }, /* nvidia / gt218 alias */
+    { 0x10DEu, 0x0A66u, v9x_nvidia_backend }, /* nvidia / gt218 alias */
+    { 0x10DEu, 0x0A67u, v9x_nvidia_backend }, /* nvidia / gt218 alias */
+    { 0x10DEu, 0x0A7Bu, v9x_nvidia_backend }, /* nvidia / gt218 alias */
+    { 0x10DEu, 0x10C3u, v9x_nvidia_backend }, /* nvidia / gt218 alias */
+    { 0x10DEu, 0x10C5u, v9x_nvidia_backend }, /* nvidia / gt218 alias */
     { 0x10DEu, 0x0A60u, v9x_nvidia_backend }, /* nvidia / gt218-g210 */
     { 0x10DEu, 0x0640u, v9x_nvidia_backend }, /* nvidia / g96 */
     { 0x10DEu, 0x0322u, v9x_nvidia_backend }, /* nvidia / nv34 */

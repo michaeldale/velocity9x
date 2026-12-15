@@ -24,6 +24,15 @@
 #define V9X_PCI_DEVICE_GT218_GEFORCE210 ((v9x_u16)0x0a65u)
 /* GeForce G210, the same GT218 under its OEM id (GitHub 44). */
 #define V9X_PCI_DEVICE_GT218_GEFORCEG210 ((v9x_u16)0x0a60u)
+/* The GT218's other desktop ids, by pci.ids; not run (docs\decisions\
+ * 2026-12-15-eleven-sibling-ids-claimed-unrun.md). */
+#define V9X_PCI_DEVICE_GT218_GEFORCE205  ((v9x_u16)0x0a62u)
+#define V9X_PCI_DEVICE_GT218_GEFORCE310_0A63 ((v9x_u16)0x0a63u)
+#define V9X_PCI_DEVICE_GT218_GEFORCE310_0A66 ((v9x_u16)0x0a66u)
+#define V9X_PCI_DEVICE_GT218_GEFORCE315  ((v9x_u16)0x0a67u)
+#define V9X_PCI_DEVICE_GT218_GEFORCE505  ((v9x_u16)0x0a7bu)
+#define V9X_PCI_DEVICE_GT218_GEFORCE8400GS3 ((v9x_u16)0x10c3u)
+#define V9X_PCI_DEVICE_GT218_GEFORCE405  ((v9x_u16)0x10c5u)
 /* GeForce 9500 GT, a G96, on M-Z2T02D (docs\decisions\
  * 2026-11-28-g96-register-probe.md). */
 #define V9X_PCI_DEVICE_G96_GEFORCE9500GT ((v9x_u16)0x0640u)

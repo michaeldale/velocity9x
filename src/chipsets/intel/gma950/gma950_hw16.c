@@ -681,6 +681,45 @@ const V9X_HW16_DEVICE v9x_gma950_device = {
 };
 
 /*
+ * The 945GSE's aliases: the GMA 950 of the laptop 945GM/GMS and 940GML/
+ * 943GML (27A2) and of the desktop 945G/GZ/GC (2772). Entries of their own
+ * because the PCI scan matches one per id and V9XHW.INI names the part the
+ * machine has. i915 and Mesa give the three ids one set of rules (is_i945,
+ * FW_BLC, a physical cursor address), so the rows are the 945GSE's. Not
+ * surveyed and not run (docs\decisions\2026-12-15-eleven-sibling-ids-
+ * claimed-unrun.md).
+ */
+#define V9X_GMA950_ALIAS_TAIL \
+    "intel-gen3-mmio-fingerprint-v1", \
+    "vbe-lfb", \
+    "directdraw-fill-blt", \
+    "hardware-gen3", \
+    0, \
+    v9x_gma950_fill_engine, \
+    2u, \
+    0u, \
+    0x04000000ul, \
+    0, \
+    1u, \
+    v9x_i9xx_write_combine, \
+    0u, \
+    v9x_gma950_engine_pool
+
+const V9X_HW16_DEVICE v9x_gma950_mobile_device = {
+    0x8086u, 0x27a2u,
+    "Intel GMA 950 (945GM)",
+    "8086", "27A2",
+    V9X_GMA950_ALIAS_TAIL
+};
+
+const V9X_HW16_DEVICE v9x_gma950_desktop_device = {
+    0x8086u, 0x2772u,
+    "Intel GMA 950 (945G)",
+    "8086", "2772",
+    V9X_GMA950_ALIAS_TAIL
+};
+
+/*
  * The 915GM's GMA 900. Its BARs, stolen-memory decode, BSM and VBE size match
  * the 945GSE's in the one survey there is
  * (docs\probe\references\lenovo-3000-c100-915gm-vgasurv-2026-10-07.ini);

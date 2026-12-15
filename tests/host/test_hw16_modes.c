@@ -268,6 +268,12 @@ const V9X_HW16_DEVICE v9x_evergreen_cedar_device = {
 const V9X_HW16_DEVICE v9x_evergreen_caicos_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
 };
+const V9X_HW16_DEVICE v9x_evergreen_cedar_68fa_device = {
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
+};
+const V9X_HW16_DEVICE v9x_evergreen_caicos_6779_device = {
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
+};
 const V9X_HW16_DEVICE v9x_evergreen_juniper_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
 };
@@ -398,6 +404,27 @@ const V9X_HW16_DEVICE v9x_gt218_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
 };
 const V9X_HW16_DEVICE v9x_gt218_g210_device = {
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
+const V9X_HW16_DEVICE v9x_gt218_0a62_device = {
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
+const V9X_HW16_DEVICE v9x_gt218_0a63_device = {
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
+const V9X_HW16_DEVICE v9x_gt218_0a66_device = {
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
+const V9X_HW16_DEVICE v9x_gt218_0a67_device = {
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
+const V9X_HW16_DEVICE v9x_gt218_0a7b_device = {
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
+const V9X_HW16_DEVICE v9x_gt218_10c3_device = {
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
+const V9X_HW16_DEVICE v9x_gt218_10c5_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
 };
 const V9X_HW16_DEVICE v9x_g96_device = {
@@ -975,6 +1002,29 @@ static void test_gamma_only_where_the_hook_writes_the_dac(void)
 }
 
 /*
+ * nvidia_hw16.c takes the Tesla rows as one run of its device list. Every
+ * row but the RIVA 128 and the FX 5200 is one, so a row added outside the
+ * run, or a count left behind, fails here: the heap hook answers for a
+ * Tesla row alone.
+ */
+static void test_every_tesla_row_has_the_gt218_heap(void)
+{
+    unsigned int index;
+
+    for (index = 0u; index < v9x_hw16_nvidia.device_count; ++index) {
+        const V9X_HW16_DEVICE *device = v9x_hw16_nvidia.devices[index];
+        unsigned long expected =
+            device == &v9x_riva128_device || device == &v9x_nv34_device ?
+                0ul : 0x08000000ul;
+
+        v9x_test_active_device = device;
+        HCHECK("nvidia", v9x_hw16_nvidia.measure_video_memory(
+                             0x08000000ul, 0x00e00000ul) == expected);
+    }
+    v9x_test_active_device = 0;
+}
+
+/*
  * The AVIVO writer's register sequence, as Linux's avivo_crtc_load_lut:
  * ten setup writes, 256 entries into DC_LUT_30_COLOR, then LUT_SEL with
  * only bit 0 cleared. The Mach64 rows never reach it.
@@ -1026,6 +1076,7 @@ static void test_avivo_gamma_writes_lut_a(void)
 unsigned int v9x_run_hw16_mode_tests(void)
 {
     hw16_failures = 0u;
+    test_every_tesla_row_has_the_gt218_heap();
     test_gamma_only_where_the_hook_writes_the_dac();
     test_ati_heap_follows_the_mapping();
     test_avivo_gamma_writes_lut_a();

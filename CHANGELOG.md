@@ -11,6 +11,16 @@ build identifier so exact guest-tested binaries remain traceable.
   hardware layout it matches in an owner's survey (GitHub issue 56).
   Not run on any machine yet
   ([record](docs/decisions/2026-12-15-915gv-gma900-2582-alias.md)).
+- **Eleven more cards install, each on the code of a card with the same
+  chip.** None has been run on any machine yet
+  ([record](docs/decisions/2026-12-15-eleven-sibling-ids-claimed-unrun.md)).
+  - **`intel-gma`:** the GMA 950 in 945GM laptops (`8086:27A2`) and 945G
+    desktops (`8086:2772`).
+  - **`ati`:** the Radeon HD 6450, 7450 and R5 230 (`1002:6779`), and the
+    HD 7350, 8350 and R5 220 (`1002:68FA`). A GDDR5 HD 6450 may run at its
+    BIOS's memory clock rather than its full one.
+  - **`nvidia`:** the GeForce 205, 310, 315, 405, 505 and 8400 GS Rev. 3
+    (`10DE:0A62`, `0A63`, `0A66`, `0A67`, `0A7B`, `10C3`, `10C5`).
 
 ## 1.8.0 - 2026-12-15
 
