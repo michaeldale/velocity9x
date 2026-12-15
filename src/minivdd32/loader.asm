@@ -645,6 +645,10 @@ V9xInt10DeferredCount dd 0
 ; 0 for none. _Allocate_Device_CB_Area's offset; 0 = no block, no deferral.
 V9X_INT10_CB_BYTES equ 4
 V9xInt10CbOffset dd 0
+IFDEF V9X_INTEL_MMIO_FINGERPRINT
+V9xHswDosTarget db 0
+ALIGN 4
+ENDIF
 IFDEF V9X_IO_TRACE
 ; -IoTrace also finds the display adapter and traps its I/O BARs: the first
 ; PCI function of class 030000h (VGA-compatible) with I/O decoding on. Bus 0
@@ -1264,6 +1268,22 @@ BeginProc V9xMini_Int10_Hook
     mov     word ptr [esi + edi], 0
     cmp     [ebp.Client_AH], V9X_INT10_SET_MODE
     je      V9xMini_Int10_Pass
+
+IFDEF V9X_INTEL_MMIO_FINGERPRINT
+    ; A DOS VM can enter mode 13h before its next V86 BIOS call. If its
+    ; windowed startup left a deferred mode 03h, replaying it now would
+    ; undo the game's mode switch. The VM's BIOS data records the new mode.
+    cmp     V9xHswDosTarget, 1
+    jne     short VswReplayMode
+    cmp     ax, 0083h
+    jne     short VswReplayMode
+    push    edx
+    mov     edx, [esi.CB_High_Linear]
+    cmp     byte ptr [edx+449h], 13h
+    pop     edx
+    je      V9xMini_Int10_Pass
+VswReplayMode:
+ENDIF
 
     ; A BIOS mode set homes the cursor even with AL bit 7 set, and this one
     ; runs at the box's first output, long after DOS put its prompt
@@ -8080,6 +8100,29 @@ IFDEF V9X_IO_TRACE
     call    V9xMini_IoTrace_Bars
 ENDIF
 IFNDEF V9X_NO_INT10_GUARD
+IFDEF V9X_INTEL_MMIO_FINGERPRINT
+    ; Identify the mobile HD 4600 at 00:02.0 and preserve the PCI address latch.
+    push    eax
+    push    edx
+    pushfd
+    cli
+    mov     dx, 0cf8h
+    in      eax, dx
+    push    eax
+    mov     eax, 80001000h
+    out     dx, eax
+    mov     dx, 0cfch
+    in      eax, dx
+    cmp     eax, 04168086h
+    sete    V9xHswDosTarget
+    pop     eax
+    mov     dx, 0cf8h
+    out     dx, eax
+    popfd
+    pop     edx
+    pop     eax
+ENDIF
+
     ; Each VM's deferred mode set lives in its control block, which VMM
     ; zeroes when the VM is created. Without one the guard still skips,
     ; and defers nothing.
