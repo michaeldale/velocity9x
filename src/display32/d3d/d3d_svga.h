@@ -22,9 +22,11 @@
 /* The most vertex bytes one v9x_svga_vertices call takes. */
 #define V9X_SVGA_SEGMENT_BYTES 0x00020000ul
 
-/* Pixel shaders the host may hold at once, a page each of the MOB that
- * lies last in the reserved pages. 3DMark 2001 SE makes nine. */
+/* Pixel shaders the host may hold at once, in the pages of the MOB that
+ * lies last in the reserved ones. One takes a page, or six for the longest
+ * ps_3_0. */
 #define V9X_SVGA_PROGRAMS      64ul
+#define V9X_SVGA_PROGRAM_PAGES 96ul
 
 /* eng_svga.c. The tables stand and the descriptor is whole; makes them
  * after a mode set. */

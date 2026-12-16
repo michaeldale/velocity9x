@@ -17,6 +17,7 @@
 #include "velocity9x/ps11.h"
 #include "velocity9x/shader9.h"
 #include "../../src/display32/d3d/d3d_svga_ps.h"
+#include "svga_ps_check.h"
 
 static unsigned int failures;
 #define CHECK(e) do { if (!(e)) { ++failures; \
@@ -62,7 +63,7 @@ static unsigned int failures;
 #define OP_TEXM3X3SPEC  76ul
 #define OP_TEXM3X3VSPEC 77ul
 
-#define INSTRUCTIONS 256u
+#define INSTRUCTIONS 1200u
 #define PIXELS       8ul
 #define RANDOM_RUNS  4000ul
 /* A reflection divides by N.N, so its error grows with the coordinates. */
@@ -70,7 +71,8 @@ static unsigned int failures;
 
 static v9x_u32 words[128];
 static v9x_u32 used;
-static v9x_u32 tokens[V9X_D3D_SVGA_PS_WORDS];
+#define TOKENS 16384u
+static v9x_u32 tokens[TOKENS];
 static V9X_SM_INST instructions[INSTRUCTIONS];
 static v9x_u32 checked;
 static v9x_u32 largest;
@@ -216,11 +218,14 @@ static int run_program(const char *name, const V9X_PS11_PROGRAM *program,
 {
     static V9X_SM_QUAD quad;
     static V9X_SM_RESULT result;
-    static float registers[V9X_D3D_SVGA_PS_CONSTANTS][4];
+    static float registers[V9X_D3D_SVGA_PS_CONSTANTS_1X][4];
+    static V9X_SM_INST as_sm[V9X_D3D_SVGA_PS11_ROOM];
+    V9X_SM_PROGRAM source;
+    V9X_D3D_SVGA_PS_INFO info;
     V9X_D3D_SVGA_PS_DESC desc;
     V9X_SM_PROGRAM parsed;
     V9X_SM_CONSTANTS constants;
-    v9x_u32 values[V9X_D3D_SVGA_PS_CONSTANTS * 4u];
+    v9x_u32 values[V9X_D3D_SVGA_PS_CONSTANTS_1X * 4u];
     v9x_u32 count;
     v9x_u32 where;
     v9x_u32 status;
@@ -234,8 +239,8 @@ static int run_program(const char *name, const V9X_PS11_PROGRAM *program,
     desc.unbound = env->unbound;
     desc.opaque = opaque;
     desc.fog = fog_on;
-    count = v9x_d3d_svga_ps_build(tokens, V9X_D3D_SVGA_PS_WORDS, program,
-                                  &desc);
+    v9x_d3d_svga_ps11_program(program, as_sm, &source);
+    count = v9x_d3d_svga_ps_build(tokens, TOKENS, &source, &desc, &info);
     if (count == 0ul) {
         printf("FAIL %s: does not build\n", name);
         return 0;
@@ -259,11 +264,11 @@ static int run_program(const char *name, const V9X_PS11_PROGRAM *program,
         return 0;
     }
 
-    v9x_d3d_svga_ps_constants(program, env, FOG_COLOR, values);
+    v9x_d3d_svga_ps11_constants(program, env, FOG_COLOR, values);
     memcpy(registers, values, sizeof(registers));
     memset(&constants, 0, sizeof(constants));
     constants.c = (const float (*)[4])registers;
-    constants.c_count = V9X_D3D_SVGA_PS_CONSTANTS;
+    constants.c_count = V9X_D3D_SVGA_PS_CONSTANTS_1X;
 
     for (p = 0ul; p < PIXELS; ++p) {
         V9X_PS11_PIXEL pixel;
@@ -612,6 +617,9 @@ static void random_cases(void)
 static void refusals(void)
 {
     V9X_PS11_PROGRAM program;
+    static V9X_SM_INST as_sm[V9X_D3D_SVGA_PS11_ROOM];
+    V9X_SM_PROGRAM source;
+    V9X_D3D_SVGA_PS_INFO info;
     V9X_D3D_SVGA_PS_DESC desc;
     v9x_u32 where;
 
@@ -625,21 +633,274 @@ static void refusals(void)
     put(OP_MOV); put(DST(R, 0, ALL, 0, 0)); put(SRC(T, 3, XYZW, 0));
     put(END);
     CHECK(v9x_ps11_parse(words, used, &program, &where) == V9X_PS11_OK);
+    v9x_d3d_svga_ps11_program(&program, as_sm, &source);
     /* Three coordinates into a 2D texture. */
-    CHECK(v9x_d3d_svga_ps_build(tokens, V9X_D3D_SVGA_PS_WORDS, &program,
-                                &desc) == 0ul);
+    CHECK(v9x_d3d_svga_ps_build(tokens, TOKENS, &source, &desc, &info) ==
+          0ul);
     desc.cube = 8ul;
-    CHECK(v9x_d3d_svga_ps_build(tokens, V9X_D3D_SVGA_PS_WORDS, &program,
-                                &desc) != 0ul);
-    CHECK(tokens[0] == 0xffff0200ul);
-    CHECK(v9x_d3d_svga_ps_build(tokens, 16ul, &program, &desc) == 0ul);
+    CHECK(v9x_d3d_svga_ps_build(tokens, TOKENS, &source, &desc, &info) !=
+          0ul);
+    CHECK(tokens[0] == 0xffff0200ul && info.words != 0ul);
+    CHECK(info.coords == 15ul && info.colors == 0ul && info.fog_input == 0ul);
+    CHECK(v9x_d3d_svga_ps_build(tokens, 16ul, &source, &desc, &info) == 0ul);
+}
+
+/* ---- Any version --------------------------------------------------- */
+
+static v9x_u32 any_checked;
+static v9x_u32 any_refused;
+static v9x_u32 any_unbound;
+static v9x_u32 any_opaque;
+
+/* The texture of every version's lookups: the coordinates its type reads,
+ * and what its level of detail was asked to be. */
+static void any_texel(const V9X_SM_TEXREQ *req, float rgba[4])
+{
+    float coords[3];
+    float most = 0.0f;
+    v9x_u32 k;
+
+    for (k = 0ul; k < 3ul; ++k) {
+        coords[k] = req->coord[k];
+        if ((float)fabs((double)coords[k]) > most) {
+            most = (float)fabs((double)coords[k]);
+        }
+    }
+    if (req->type == 3ul && most > 0.0f) {
+        for (k = 0ul; k < 3ul; ++k) {
+            coords[k] /= most;
+        }
+    }
+    if (req->lod == V9X_SM_LOD_GRADIENTS) {
+        coords[0] += 0.3f * req->ddx[0] + 0.5f * req->ddx[1] +
+                     0.7f * req->ddy[0] + 1.1f * req->ddy[1];
+    } else if (req->lod != V9X_SM_LOD_IMPLICIT) {
+        coords[0] += 0.23f * req->value + 0.11f * (float)req->lod;
+    }
+    texel(req->sampler, req->type == 2ul ? 2ul : 3ul, coords, rgba);
+}
+
+/* As the program means it. */
+static void any_source(void *user, const V9X_SM_TEXREQ *req, float rgba[4])
+{
+    v9x_u32 bit = 1ul << req->sampler;
+
+    (void)user;
+    if ((any_unbound & bit) != 0ul) {
+        rgba[0] = 0.0f;
+        rgba[1] = 0.0f;
+        rgba[2] = 0.0f;
+        rgba[3] = 1.0f;
+        return;
+    }
+    any_texel(req, rgba);
+    if ((any_opaque & bit) != 0ul) {
+        rgba[3] = 1.0f;
+    }
+}
+
+/* As the host would answer the tokens. */
+static void any_host(void *user, const V9X_SM_TEXREQ *req, float rgba[4])
+{
+    (void)user;
+    any_texel(req, rgba);
+}
+
+#define ANY_FOG(p) (0.2f + 0.08f * (float)(p))
+
+/* The inputs of one quad as program declares them: 2.x's v and t by
+ * number, 3.0's v by semantic. fog_input as V9X_D3D_SVGA_PS_INFO's. */
+static void any_inputs(const V9X_SM_PROGRAM *program, v9x_u32 q,
+                       v9x_u32 fog_input, V9X_SM_QUAD *quad)
+{
+    float value[10][4];     /* COLOR 0 and 1, TEXCOORD 0 to 7 */
+    v9x_u32 lane;
+    v9x_u32 a;
+    v9x_u32 c;
+    v9x_u32 i;
+
+    memset(quad, 0, sizeof(*quad));
+    quad->face = q == 0ul ? 1.0f : -1.0f;
+    for (lane = 0ul; lane < V9X_SM_LANES; ++lane) {
+        v9x_u32 p = q * V9X_SM_LANES + lane;
+
+        for (a = 0ul; a < 10ul; ++a) {
+            for (c = 0ul; c < 4ul; ++c) {
+                value[a][c] = attribute(p, a, c);
+            }
+        }
+        if (fog_input == 1ul) {
+            value[1][3] = ANY_FOG(p);
+        } else if (fog_input >= 2ul) {
+            value[fog_input][0] = ANY_FOG(p);
+        }
+        quad->pos[lane][0] = (float)(10ul + (lane & 1ul));
+        quad->pos[lane][1] = (float)(20ul + (lane >> 1));
+        for (a = 0ul; a < 8ul; ++a) {
+            memcpy(quad->t[lane][a], value[2ul + a], sizeof(value[0]));
+        }
+        memcpy(quad->v[lane][0], value[0], 2u * sizeof(value[0]));
+        for (i = 0ul; program->major == 3ul && i < program->count; ++i) {
+            const V9X_SM_INST *d = &program->inst[i];
+
+            if (d->op == V9X_SM_OP_DCL && d->dst.file == V9X_SM_FILE_INPUT) {
+                memcpy(quad->v[lane][d->dst.index],
+                       value[(d->imm[0] == 10ul ? 0ul : 2ul) + d->imm[1]],
+                       sizeof(value[0]));
+            }
+        }
+    }
+}
+
+static int any_close(float got, float want, float tolerance)
+{
+    double scale = fabs((double)want) > 1.0 ? fabs((double)want) : 1.0;
+
+    return got == want || (got != got && want != want) ||
+           fabs((double)got - (double)want) <= (double)tolerance * scale;
+}
+
+unsigned int v9x_check_svga_ps(const char *name, const V9X_SM_PROGRAM *program,
+                               const V9X_SM_CONSTANTS *constants_in,
+                               v9x_u32 fog, v9x_u32 unbound, float tolerance)
+{
+    static const V9X_SM_STAGES no_stages;
+    static V9X_SM_QUAD quad;
+    static V9X_SM_RESULT want;
+    static V9X_SM_RESULT got;
+    static float registers[V9X_D3D_SVGA_PS_CONSTANTS][4];
+    static v9x_u32 values[V9X_D3D_SVGA_PS_CONSTANTS * 4u];
+    const V9X_SM_STAGES *stages =
+        constants_in->stages != 0 ? constants_in->stages : &no_stages;
+    V9X_D3D_SVGA_PS_DESC desc;
+    V9X_D3D_SVGA_PS_INFO info;
+    V9X_SM_PROGRAM parsed;
+    V9X_SM_CONSTANTS constants;
+    v9x_u32 count;
+    v9x_u32 where;
+    v9x_u32 q;
+    v9x_u32 lane;
+    v9x_u32 c;
+
+    desc.cube = stages->cube;
+    desc.projected = stages->projected;
+    desc.unbound = unbound;
+    desc.opaque = 0x5a5aul;
+    desc.fog = fog != 0ul ? V9X_D3D_SVGA_PS_FOG_OWN : V9X_D3D_SVGA_PS_FOG_NONE;
+    count = v9x_d3d_svga_ps_build(tokens, TOKENS, program, &desc, &info);
+    if (count == 0ul) {
+        desc.opaque = 0ul;
+        count = v9x_d3d_svga_ps_build(tokens, TOKENS, program, &desc, &info);
+    }
+    if (count == 0ul && (fog != 0ul || unbound != 0ul)) {
+        ++any_refused;      /* no register to spare: as documented */
+        return 0u;
+    }
+    memset(&parsed, 0, sizeof(parsed));
+    parsed.inst = instructions;
+    parsed.room = INSTRUCTIONS;
+    if (count == 0ul ||
+        v9x_sm_parse(tokens, count, &parsed, &where) != V9X_SM_OK) {
+        printf("FAIL svga %s: %s\n", name,
+               count == 0ul ? "does not build" : "its tokens do not parse");
+        return 1u;
+    }
+    if (program->major == 1ul && !within_limits(&parsed)) {
+        printf("FAIL svga %s: an instruction past ps_2_0's limits\n", name);
+        return 1u;
+    }
+    ++any_checked;
+
+    memset(&constants, 0, sizeof(constants));
+    memset(values, 0xcc, sizeof(values));   /* not uploaded, not read */
+    if (program->major == 1ul) {
+        v9x_d3d_svga_ps1x_constants(program, constants_in->c, stages->bump,
+                                    stages->luminance,
+                                    constants_in->ps1x_max, FOG_COLOR,
+                                    values);
+    } else {
+        v9x_d3d_svga_ps9_constants(&info, constants_in->c, constants_in->i,
+                                   FOG_COLOR, values);
+        memcpy(constants.i, constants_in->i, sizeof(constants.i));
+        memcpy(constants.b, constants_in->b, sizeof(constants.b));
+    }
+    memcpy(registers, values, sizeof(registers));
+    constants.c = (const float (*)[4])registers;
+    constants.c_count = V9X_D3D_SVGA_PS_CONSTANTS;
+    any_unbound = unbound;
+    any_opaque = desc.opaque;
+
+    for (q = 0ul; q < 2ul; ++q) {
+        any_inputs(program, q, 0ul, &quad);
+        if (v9x_sm_run(program, constants_in, &quad, any_source, 0, &want) !=
+            V9X_SM_OK) {
+            printf("FAIL svga %s: the interpreter does not run it\n", name);
+            return 1u;
+        }
+        any_inputs(&parsed, q, info.fog_input, &quad);
+        if (v9x_sm_run(&parsed, &constants, &quad, any_host, 0, &got) !=
+            V9X_SM_OK) {
+            printf("FAIL svga %s: the interpreter does not run the tokens\n",
+                   name);
+            return 1u;
+        }
+        if (got.killed != want.killed ||
+            got.depth_written != want.depth_written) {
+            printf("FAIL svga %s: kills or depth differ\n", name);
+            return 1u;
+        }
+        for (lane = 0ul; lane < V9X_SM_LANES; ++lane) {
+            v9x_u32 bit = 1ul << lane;
+
+            if ((want.killed & bit) != 0ul) {
+                continue;
+            }
+            if ((want.depth_written & bit) != 0ul &&
+                !any_close(got.depth[lane], want.depth[lane], tolerance)) {
+                printf("FAIL svga %s: lane %lu depth\n", name,
+                       (unsigned long)lane);
+                return 1u;
+            }
+            for (c = 0ul; c < 4ul; ++c) {
+                float colour = want.oc[lane][0][c];
+
+                if (fog != 0ul) {
+                    float f = ANY_FOG(q * V9X_SM_LANES + lane);
+                    float to = (float)((FOG_COLOR >>
+                                        (16u - 8u * (unsigned)(c % 3ul))) &
+                                       0xfful) / 255.0f;
+
+                    colour = unit(colour);
+                    if (c < 3ul) {
+                        colour = (colour - to) * f + to;
+                    }
+                }
+                if (!any_close(got.oc[lane][0][c], colour, tolerance)) {
+                    printf("FAIL svga %s: quad %lu lane %lu channel %lu: "
+                           "tokens %g, interpreter %g\n", name,
+                           (unsigned long)q, (unsigned long)lane,
+                           (unsigned long)c, (double)got.oc[lane][0][c],
+                           (double)colour);
+                    return 1u;
+                }
+            }
+        }
+    }
+    return 0u;
+}
+
+void v9x_report_svga_ps(void)
+{
+    printf("INFO d3d_svga_ps: %lu shaders of every version held to the "
+           "interpreter, %lu with no register to spare\n",
+           (unsigned long)any_checked, (unsigned long)any_refused);
 }
 
 static void constants_layout(void)
 {
     V9X_PS11_PROGRAM program;
     V9X_PS11_ENV env;
-    v9x_u32 out[V9X_D3D_SVGA_PS_CONSTANTS * 4u];
+    v9x_u32 out[V9X_D3D_SVGA_PS_CONSTANTS_1X * 4u];
 
     memset(&program, 0, sizeof(program));
     program.def_mask = 8ul;
@@ -652,7 +913,7 @@ static void constants_layout(void)
     env.c[7][2] = -3.0f;
     env.bump[2][3] = -0.75f;
     env.luminance[1][1] = 0.5f;
-    v9x_d3d_svga_ps_constants(&program, &env, 0x00ff0000ul, out);
+    v9x_d3d_svga_ps11_constants(&program, &env, 0x00ff0000ul, out);
     CHECK(as_float(out[0]) == 0.25f);
     CHECK(as_float(out[12]) == 0.75f && as_float(out[13]) == -1.0f);
     CHECK(as_float(out[29]) == 1.0f && as_float(out[30]) == -1.0f);

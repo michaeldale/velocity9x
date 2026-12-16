@@ -8384,6 +8384,9 @@ static int v9x_d3d_ddi7_texblt(V9X_D3D_CONTEXT *context,
     destination = (const V9X_DD_SURFACE_LCL *)destination_entry->surface;
     source = (const V9X_DD_SURFACE_LCL *)source_entry->surface;
     (void)v9x_render_drain(1);
+    /* As a Blt: an engine that keeps a copy of the texture must not sample
+     * the old one. */
+    v9x_d3d_surface_written(destination);
     v9x_d3d_cpu_access(destination);
     v9x_d3d_cpu_access(source);
     v9x_d3d_texblt_chain(words, destination, source);
@@ -8478,6 +8481,9 @@ static int v9x_d3d_ddi9_volume_blt(V9X_D3D_CONTEXT *context,
                              (source->lpGbl->dwBlockSizeY << 16));
     }
     (void)v9x_render_drain(1);
+    v9x_d3d_surface_written(destination);
+    v9x_d3d_cpu_access(destination);
+    v9x_d3d_cpu_access(source);
     for (level = 0ul; destination != 0 && source != 0 && level < 16ul;
          ++level) {
         const V9X_DD_SURFACE_GBL *dg = destination->lpGbl;

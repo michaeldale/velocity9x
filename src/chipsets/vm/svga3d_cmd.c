@@ -346,6 +346,15 @@ void v9x_svga3d_define_gb_mipmap(struct v9x_svga3d_stream *stream,
                                  v9x_u32 width, v9x_u32 height,
                                  v9x_u32 levels)
 {
+    v9x_svga3d_define_gb_volume(stream, sid, flags, format, width, height,
+                                1ul, levels);
+}
+
+void v9x_svga3d_define_gb_volume(struct v9x_svga3d_stream *stream,
+                                 v9x_u32 sid, v9x_u32 flags, v9x_u32 format,
+                                 v9x_u32 width, v9x_u32 height,
+                                 v9x_u32 depth, v9x_u32 levels)
+{
     if (v9x_svga3d_command(stream, V9X_SVGA3D_CMD_DEFINE_GB_SURFACE, 9ul) ==
         V9X_FALSE) {
         return;
@@ -358,7 +367,7 @@ void v9x_svga3d_define_gb_mipmap(struct v9x_svga3d_stream *stream,
     v9x_svga3d_put(stream, 0ul);            /* autogenFilter: none */
     v9x_svga3d_put(stream, width);
     v9x_svga3d_put(stream, height);
-    v9x_svga3d_put(stream, 1ul);
+    v9x_svga3d_put(stream, depth);
 }
 
 void v9x_svga3d_destroy_gb_surface(struct v9x_svga3d_stream *stream,
@@ -477,21 +486,23 @@ void v9x_svga3d_set_pixel_shader(struct v9x_svga3d_stream *stream,
 }
 
 void v9x_svga3d_set_pixel_constants(struct v9x_svga3d_stream *stream,
-                                    v9x_u32 cid, v9x_u32 first,
+                                    v9x_u32 cid, v9x_u32 type, v9x_u32 first,
                                     const v9x_u32 *values,
                                     v9x_u32 registers)
 {
+    v9x_u32 words = type == V9X_SVGA3D_CONST_BOOL ? registers
+                                                  : registers * 4ul;
     v9x_u32 index;
 
     if (v9x_svga3d_command(stream, V9X_SVGA3D_CMD_SET_GB_SHADERCONSTS_INLINE,
-                           4ul + registers * 4ul) == V9X_FALSE) {
+                           4ul + words) == V9X_FALSE) {
         return;
     }
     v9x_svga3d_put(stream, cid);
     v9x_svga3d_put(stream, first);
     v9x_svga3d_put(stream, V9X_SVGA3D_SHADERTYPE_PS);
-    v9x_svga3d_put(stream, 0ul);            /* SVGA3D_CONST_TYPE_FLOAT */
-    for (index = 0ul; index < registers * 4ul; ++index) {
+    v9x_svga3d_put(stream, type);
+    for (index = 0ul; index < words; ++index) {
         v9x_svga3d_put(stream, values[index]);
     }
 }

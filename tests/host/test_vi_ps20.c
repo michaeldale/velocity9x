@@ -27,6 +27,7 @@
 #include "velocity9x/shader9.h"
 #include "velocity9x/vi_ps20.h"
 #include "velocity9x/vi_shader.h"
+#include "svga_ps_check.h"
 
 /* V9XD9's SM3 shaders as fxc compiled them (scripts\compile-sm3-
  * effects.ps1), so the host runs the tokens the card row draws. */
@@ -771,6 +772,11 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
         constants.ps1x_max = MAX1X;
         memcpy(constants.i, app_i, sizeof(constants.i));
         memcpy(constants.b, app_b, sizeof(constants.b));
+        /* The same shader as VMware's tokens (svga_ps_check.h). */
+        if (q == 0ul) {
+            failures += v9x_check_svga_ps(name, &program, &constants, fog_on,
+                                          unbound_on, tol);
+        }
         if (v9x_sm_run(&program, &constants, &quad, interpreter_sample, 0,
                        &result) != V9X_SM_OK) {
             printf("FAIL %s: the interpreter does not run it\n", name);
@@ -2491,6 +2497,7 @@ unsigned int v9x_run_vi_ps20_tests(void)
     test_constants();
 
     CHECK(derivatives_checked != 0ul);
+    v9x_report_svga_ps();
     printf("INFO vi_ps20: %lu programs held to the interpreter, the largest "
            "%lu words, at most %lu SGPRs, %lu lookups' derivatives\n",
            (unsigned long)checked, (unsigned long)largest,

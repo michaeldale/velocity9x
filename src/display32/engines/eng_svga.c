@@ -331,9 +331,9 @@ static int v9x_svga_bring_up(void)
     v9x_svga3d_define_mob(stream, V9X_SVGA_MOB_PROGRAMS,
                           V9X_SVGA3D_MOBFMT_RANGE,
                           v9x_svga_page(V9X_SVGA_PAGE_PROGRAMS),
-                          V9X_SVGA_PROGRAMS * V9X_SVGA_PAGE);
+                          V9X_SVGA_PROGRAM_PAGES * V9X_SVGA_PAGE);
     v9x_d3d_svga_reset(v9x_hal->engine.ring_bytes / V9X_SVGA_PAGE,
-                       V9X_SVGA_PAGE_PROGRAMS + V9X_SVGA_PROGRAMS);
+                       V9X_SVGA_PAGE_PROGRAMS + V9X_SVGA_PROGRAM_PAGES);
     return v9x_svga_submit();
 }
 

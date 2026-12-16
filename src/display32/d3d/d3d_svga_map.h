@@ -53,13 +53,14 @@ typedef struct v9x_d3d_svga_texture {
     int has_key;            /* the surface carries a source colour key */
     v9x_u32 levels;         /* of its mip chain, 1 for level 0 alone */
     int cube;               /* six faces */
+    int volume;             /* slices, addressed in w as in u */
 } V9X_D3D_SVGA_TEXTURE;
 
 /* The fixed function's units, and the stages a pixel shader samples. */
 #define V9X_D3D_SVGA_UNITS       2u
-#define V9X_D3D_SVGA_STAGES      4u
+#define V9X_D3D_SVGA_STAGES      16u
 
-#define V9X_D3D_SVGA_RENDER_MAX  32u
+#define V9X_D3D_SVGA_RENDER_MAX  80u
 #define V9X_D3D_SVGA_TEXTURE_MAX 16u
 
 /* One draw's states, name and value, every one stated on every draw: what

@@ -75,3 +75,14 @@ at the 18 s mark.
 Stays open for 1.0 and is named in the README's known issues. Deferred
 to 1.1 by Michael on 2026-11-25; the README's GeForce 210 entry names
 it.
+
+## Seen on VMware too, 2026-12-16
+
+The VMware guest, whose engine shares only the core with this one, draws
+the same stretch pale with DXTC on. A burst of captures shows it start
+as the missiles land at 18 s and fade to dark by 21.5 s, with the road's
+texture showing through
+([record](../decisions/2026-12-16-vm-directx9-shaders.md)). That points
+away from the GT218's own DXT path, at the scene's explosion light or at
+the shared core. The dark `T32` frame at 19 s is not explained by it.
+Still not compared with another driver.

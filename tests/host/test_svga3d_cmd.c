@@ -318,7 +318,22 @@ static void test_shader_commands(void)
           test_words[7] == 5ul);
 
     test_start(&stream, TEST_WORDS);
-    v9x_svga3d_set_pixel_constants(&stream, 1ul, 10ul, values, 2ul);
+    v9x_svga3d_set_pixel_constants(&stream, 1ul, V9X_SVGA3D_CONST_BOOL, 3ul,
+                                   values, 2ul);
+    CHECK(stream.count == 8ul && test_words[1] == 24ul &&
+          test_words[3] == 3ul && test_words[5] == 2ul &&
+          test_words[7] == 2ul);
+
+    test_start(&stream, TEST_WORDS);
+    v9x_svga3d_define_gb_volume(&stream, 7ul, 0x8000ul, V9X_SVGA3D_A8R8G8B8,
+                                16ul, 8ul, 4ul, 5ul);
+    CHECK(stream.count == 11ul && test_words[3] == 0x8000ul &&
+          test_words[5] == 5ul && test_words[9] == 8ul &&
+          test_words[10] == 4ul);
+
+    test_start(&stream, TEST_WORDS);
+    v9x_svga3d_set_pixel_constants(&stream, 1ul, V9X_SVGA3D_CONST_FLOAT,
+                                   10ul, values, 2ul);
     CHECK(stream.count == 14ul && test_words[0] == 1130ul &&
           test_words[1] == 48ul && test_words[2] == 1ul &&
           test_words[3] == 10ul && test_words[4] == 2ul &&

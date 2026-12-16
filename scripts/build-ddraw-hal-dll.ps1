@@ -120,6 +120,7 @@ $sources = @(
     "src\display32\engines\eng_svga.c",
     "src\display32\d3d\d3d_svga_map.c",
     "src\display32\d3d\d3d_svga_ps.c",
+    "src\display32\d3d\d3d_svga_ps9.c",
     "src\display32\d3d\d3d_svga.c",
     # The Intel pipe controls and the dispatch between them and the VGA ones.
     "src\display32\engines\i9xx_scanout.c",

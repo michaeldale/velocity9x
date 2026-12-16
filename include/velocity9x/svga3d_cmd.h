@@ -70,6 +70,7 @@
 
 /* SVGA3dSurface1Flags: a cube of six faces, and hints. */
 #define V9X_SVGA3D_SURFACE_CUBEMAP           0x00000001ul
+#define V9X_SVGA3D_SURFACE_VOLUME            0x00008000ul
 #define V9X_SVGA3D_SURFACE_HINT_VERTEXBUFFER 0x00000010ul
 #define V9X_SVGA3D_SURFACE_HINT_TEXTURE      0x00000020ul
 #define V9X_SVGA3D_SURFACE_HINT_RENDERTARGET 0x00000040ul
@@ -121,11 +122,22 @@
 #define V9X_SVGA3D_RS_STENCILPASS          41ul
 #define V9X_SVGA3D_RS_ALPHAREF             42ul /* a float, 0 to 1 */
 #define V9X_SVGA3D_RS_TEXTUREFACTOR        53ul
+#define V9X_SVGA3D_RS_BLENDCOLOR           56ul
 #define V9X_SVGA3D_RS_STENCILENABLE2SIDED  57ul
+#define V9X_SVGA3D_RS_CCWSTENCILFUNC       58ul
+#define V9X_SVGA3D_RS_CCWSTENCILFAIL       59ul
+#define V9X_SVGA3D_RS_CCWSTENCILZFAIL      60ul
+#define V9X_SVGA3D_RS_CCWSTENCILPASS       61ul
+#define V9X_SVGA3D_RS_SLOPESCALEDEPTHBIAS  63ul /* floats, as Direct3D 9 */
+#define V9X_SVGA3D_RS_DEPTHBIAS            64ul
 #define V9X_SVGA3D_RS_WRAP0                69ul
 #define V9X_SVGA3D_RS_COUNT                99ul /* SVGA3D_RS_MAX */
 
 #define V9X_SVGA3D_BLENDEQ_ADD         1ul
+/* SVGA3dBlendOp has no BOTH* factors, so these two are not Direct3D's 14
+ * and 15. */
+#define V9X_SVGA3D_BLEND_FACTOR        12ul
+#define V9X_SVGA3D_BLEND_INVFACTOR     13ul
 /* SVGA3dColorMask's bits: red 1, green 2, blue 4, alpha 8. */
 #define V9X_SVGA3D_COLOR_WRITE_ALPHA   8ul
 #define V9X_SVGA3D_COLOR_WRITE_ALL     15ul
@@ -162,6 +174,8 @@
 #define V9X_SVGA3D_TC_ADD              5ul
 #define V9X_SVGA3D_TC_BLENDTEXTUREALPHA 8ul
 #define V9X_SVGA3D_TS_BORDERCOLOR      13ul
+#define V9X_SVGA3D_TS_LOD_BIAS         22ul /* a float */
+#define V9X_SVGA3D_TS_ANISOTROPY       23ul
 #define V9X_SVGA3D_TS_ADDRESSW         24ul
 #define V9X_SVGA3D_TS_COUNT            33ul /* SVGA3D_TS_MAX */
 #define V9X_SVGA3D_TEX_FILTER_LINEAR   2ul
@@ -173,6 +187,7 @@
 #define V9X_SVGA3D_TEX_ADDRESS_CLAMP   3ul
 #define V9X_SVGA3D_TEX_FILTER_NONE     0ul
 #define V9X_SVGA3D_TEX_FILTER_NEAREST  1ul
+#define V9X_SVGA3D_TEX_FILTER_ANISOTROPIC 3ul
 
 /* SVGA3dDeclType and SVGA3dDeclUsage. */
 #define V9X_SVGA3D_DECLTYPE_FLOAT2     1ul
@@ -323,6 +338,12 @@ void v9x_svga3d_define_gb_mipmap(struct v9x_svga3d_stream *stream,
                                  v9x_u32 sid, v9x_u32 flags, v9x_u32 format,
                                  v9x_u32 width, v9x_u32 height,
                                  v9x_u32 levels);
+/* The same of `depth` slices, halved a level as the edges are: a level's
+ * slices one after another, then the next level's. */
+void v9x_svga3d_define_gb_volume(struct v9x_svga3d_stream *stream,
+                                 v9x_u32 sid, v9x_u32 flags, v9x_u32 format,
+                                 v9x_u32 width, v9x_u32 height,
+                                 v9x_u32 depth, v9x_u32 levels);
 /* One mip, not multisampled. */
 void v9x_svga3d_define_gb_surface(struct v9x_svga3d_stream *stream,
                                   v9x_u32 sid, v9x_u32 flags, v9x_u32 format,
@@ -363,10 +384,14 @@ void v9x_svga3d_destroy_gb_shader(struct v9x_svga3d_stream *stream,
 /* `shid` V9X_SVGA3D_INVALID_ID returns to the texture stages. */
 void v9x_svga3d_set_pixel_shader(struct v9x_svga3d_stream *stream,
                                  v9x_u32 cid, v9x_u32 shid);
-/* `registers` pixel shader constants from c`first`, four floats each as
- * bits. */
+/* `registers` pixel shader constants of a type from number `first`: four
+ * words each, floats as their bits, and one for a boolean
+ * (SVGA3dShaderConstType). */
+#define V9X_SVGA3D_CONST_FLOAT 0ul
+#define V9X_SVGA3D_CONST_INT   1ul
+#define V9X_SVGA3D_CONST_BOOL  2ul
 void v9x_svga3d_set_pixel_constants(struct v9x_svga3d_stream *stream,
-                                    v9x_u32 cid, v9x_u32 first,
+                                    v9x_u32 cid, v9x_u32 type, v9x_u32 first,
                                     const v9x_u32 *values,
                                     v9x_u32 registers);
 

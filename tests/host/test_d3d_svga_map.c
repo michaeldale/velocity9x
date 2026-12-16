@@ -108,7 +108,7 @@ static void test_plain(void)
 static void test_everything_on(void)
 {
     V9X_R3D_DRAW draw;
-    V9X_D3D_SVGA_TEXTURE texture;
+    V9X_D3D_SVGA_TEXTURE texture = { 0 };
 
     base_draw(&draw);
     texture.known = 1;
@@ -181,11 +181,55 @@ static void test_everything_on(void)
     draw.stencil.two_sided = 1ul;
     CHECK(v9x_d3d_svga_map_draw(&draw, &texture, &state) ==
           V9X_D3D_SVGA_REFUSE_STENCIL);
-    draw.stencil.two_sided = 0ul;
+    /* DirectX 9's: the other side's own operations, the bias, BOTH* as a
+     * source, the constant factor under SVGA3D's number, anisotropy. */
+    draw.stencil.ccw_func = V9X_R3D_CMP_ALWAYS;
+    draw.stencil.ccw_fail = V9X_R3D_STENCILOP_KEEP;
+    draw.stencil.ccw_zfail = V9X_R3D_STENCILOP_DECR;
+    draw.stencil.ccw_pass = V9X_R3D_STENCILOP_INVERT;
+    draw.depth_bias = 0x38d1b717ul;
+    draw.slope_bias = 0x3f800000ul;
     draw.src_blend = V9X_R3D_BLEND_BOTHSRCALPHA;
+    draw.dst_blend = V9X_R3D_BLEND_ONE;
+    draw.texture.anisotropy = 8ul;
+    draw.texture.lod_bias = 0xbf000000ul;
+    draw.texture.address_v = V9X_R3D_ADDRESS_MIRRORONCE;
+    CHECK(v9x_d3d_svga_map_draw(&draw, &texture, &state) ==
+          V9X_D3D_SVGA_REFUSE_NONE);
+    CHECK(state.overflow == 0ul);
+    CHECK(render(V9X_SVGA3D_RS_STENCILENABLE2SIDED) == 1ul &&
+          render(V9X_SVGA3D_RS_CCWSTENCILFUNC) == 8ul &&
+          render(V9X_SVGA3D_RS_CCWSTENCILZFAIL) == 8ul &&
+          render(V9X_SVGA3D_RS_CCWSTENCILPASS) == 6ul);
+    CHECK(render(V9X_SVGA3D_RS_DEPTHBIAS) == 0x38d1b717ul &&
+          render(V9X_SVGA3D_RS_SLOPESCALEDEPTHBIAS) == 0x3f800000ul);
+    CHECK(render(V9X_SVGA3D_RS_SRCBLEND) == 5ul &&
+          render(V9X_SVGA3D_RS_DSTBLEND) == 6ul);
+    CHECK(stage(V9X_SVGA3D_TS_MINFILTER) == 3ul &&
+          stage(V9X_SVGA3D_TS_ANISOTROPY) == 8ul &&
+          stage(V9X_SVGA3D_TS_LOD_BIAS) == 0xbf000000ul &&
+          stage(V9X_SVGA3D_TS_ADDRESSV) == 5ul);
+    draw.src_blend = V9X_R3D_BLEND_BLENDFACTOR;
+    draw.dst_blend = V9X_R3D_BLEND_INVBLENDFACTOR;
+    draw.blend_factor = 0x11223344ul;
+    draw.texture.color_op = V9X_R3D_COLOROP_INPUT;
+    draw.texture.alpha_op = V9X_R3D_ABI_ALPHAOP_MODULATE;
+    CHECK(v9x_d3d_svga_map_draw(&draw, &texture, &state) ==
+          V9X_D3D_SVGA_REFUSE_NONE);
+    CHECK(render(V9X_SVGA3D_RS_SRCBLEND) == 12ul &&
+          render(V9X_SVGA3D_RS_DSTBLEND) == 13ul &&
+          render(V9X_SVGA3D_RS_BLENDCOLOR) == 0x11223344ul);
+    CHECK(stage(V9X_SVGA3D_TS_COLOROP) == V9X_SVGA3D_TC_SELECTARG2 &&
+          stage(V9X_SVGA3D_TS_ALPHAOP) == V9X_SVGA3D_TC_MODULATE);
+    draw.texture.color_op = 0ul;
+    draw.texture.alpha_op = 0ul;
+    draw.stencil.two_sided = 0ul;
+    /* As a destination it has no meaning. */
+    draw.dst_blend = V9X_R3D_BLEND_BOTHSRCALPHA;
     CHECK(v9x_d3d_svga_map_draw(&draw, &texture, &state) ==
           V9X_D3D_SVGA_REFUSE_BLEND);
     draw.src_blend = V9X_R3D_BLEND_ONE;
+    draw.dst_blend = V9X_R3D_BLEND_ONE;
     texture.known = 0;
     CHECK(v9x_d3d_svga_map_draw(&draw, &texture, &state) ==
           V9X_D3D_SVGA_REFUSE_FORMAT);
@@ -217,7 +261,7 @@ static void test_blends_and_key(void)
         { V9X_R3D_TEXOP_ADD, 1, 5ul, 3ul }
     };
     V9X_R3D_DRAW draw;
-    V9X_D3D_SVGA_TEXTURE texture;
+    V9X_D3D_SVGA_TEXTURE texture = { 0 };
     unsigned int index;
 
     base_draw(&draw);
@@ -308,7 +352,7 @@ static void test_mips_and_two_units(void)
     };
     static const float pairs[6] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
     V9X_R3D_DRAW draw;
-    V9X_D3D_SVGA_TEXTURE texture[V9X_D3D_SVGA_UNITS];
+    V9X_D3D_SVGA_TEXTURE texture[V9X_D3D_SVGA_UNITS] = { { 0 } };
     unsigned int index;
 
     base_draw(&draw);
