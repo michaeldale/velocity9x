@@ -133,27 +133,20 @@ v9x_status v9x_i9xx_analyze_fingerprint(
 
     /* Gen3 has a free plane-to-pipe mapping: DSPxCNTR bits 25:24 select the
      * pipe a plane feeds, and mobile VBIOS commonly scans the LVDS on pipe B
-     * through plane A. So the live pipe is found from PIPECONF alone, and the
-     * live plane is whichever enabled plane selects it, in any pairing. Either
-     * side being other than exactly one is ambiguous and decodes nothing. */
-    for (pipe = 0u; pipe < V9X_I9XX_PIPE_COUNT; ++pipe) {
-        if ((first->pipe[pipe].pipe_conf & V9X_I9XX_PIPECONF_ENABLE) != 0ul) {
-            result->live_pipe = pipe;
-            ++candidates;
-        }
-    }
-    if (candidates != 1u) {
-        result->live_pipe = V9X_I9XX_PIPE_NONE;
-        return V9X_STATUS_OK;
-    }
-
-    candidates = 0u;
+     * through plane A. So the live pair is the one enabled plane whose own
+     * select bits name an enabled pipe. Not "the one enabled pipe": the
+     * desktop 915GV's BIOS leaves pipe B running with no plane on it beside
+     * the pipe A that drives the monitor, and a pipe no plane feeds shows
+     * nothing of ours. Any count of such planes but one is ambiguous and
+     * decodes nothing. */
     for (plane = 0u; plane < V9X_I9XX_PIPE_COUNT; ++plane) {
         v9x_u32 control = first->pipe[plane].plane_control;
-        v9x_u16 selected = (v9x_u16)
-            ((control & V9X_I9XX_DSPCNTR_PIPE_MASK) >> 24);
+
+        pipe = (v9x_u16)((control & V9X_I9XX_DSPCNTR_PIPE_MASK) >> 24);
         if ((control & V9X_I9XX_DSPCNTR_ENABLE) != 0ul &&
-            selected == result->live_pipe) {
+            pipe < V9X_I9XX_PIPE_COUNT &&
+            (first->pipe[pipe].pipe_conf & V9X_I9XX_PIPECONF_ENABLE) != 0ul) {
+            result->live_pipe = pipe;
             result->live_plane = plane;
             ++candidates;
         }

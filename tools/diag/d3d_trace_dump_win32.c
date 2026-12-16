@@ -299,6 +299,29 @@ static void v9x_write_watch(const V9X_WATCH *watch)
 }
 
 /*
+ * Whether a pipe is running and an enabled plane is routed to it: the pipe
+ * the picture is on, by the rule the HAL flips by (i9xx_scanout.c). Running
+ * alone is not enough. The desktop 915GV of GitHub issue 56 leaves pipe B on
+ * with no plane, and this tool sampled that one instead of the monitor's.
+ */
+static int v9x_i9xx_pipe_shown(DWORD base, DWORD pipe)
+{
+    DWORD conf = pipe == 0ul ? V9X_I9XX_REG_PIPEA_CONF
+                             : V9X_I9XX_REG_PIPEB_CONF;
+    DWORD plane_a = *(volatile DWORD *)(base + V9X_I9XX_REG_DSPA_CNTR);
+    DWORD plane_b = *(volatile DWORD *)(base + V9X_I9XX_REG_DSPB_CNTR);
+
+    if ((*(volatile DWORD *)(base + conf) & V9X_I9XX_PIPECONF_ENABLE) ==
+        0ul) {
+        return 0;
+    }
+    return ((plane_a & V9X_I9XX_DSPCNTR_ENABLE) != 0ul &&
+            ((plane_a & V9X_I9XX_DSPCNTR_PIPE_MASK) >> 24) == pipe) ||
+           ((plane_b & V9X_I9XX_DSPCNTR_ENABLE) != 0ul &&
+            ((plane_b & V9X_I9XX_DSPCNTR_PIPE_MASK) >> 24) == pipe);
+}
+
+/*
  * The Gen3 display layout as it stands NOW, read by this tool straight from
  * the BAR0 window the mini-VDD mapped.
  *
@@ -318,8 +341,8 @@ static void v9x_write_watch(const V9X_WATCH *watch)
  *
  * The list is the HAL's own (i9xx_scanout.c, review H4), so a live capture
  * and a flip-time capture compare register for register. Its last two
- * slots are the display line and frame counter of a pipe that is ON, chosen
- * here by PIPECONF's enable bit, and are left out when neither is: reading
+ * slots are the display line and frame counter of a pipe that is ON and
+ * shown (v9x_i9xx_pipe_shown), and are left out when neither is: reading
  * them on a disabled pipe hard-locks the 945. This tool read pipe B's
  * unconditionally and locked GitHub issue 6's board, whose only live pipe is
  * A, the first time its "Send report..." ran after a game
@@ -375,14 +398,10 @@ static void v9x_write_live_display(const V9X_DD_ENGINE *engine)
         offsets[index] = regs[index];
     }
     /* Pipe B first, as the netbook's panel is: the pipe a captured value
-     * has always come from when it is on. */
-    if ((*(volatile DWORD *)(engine->control_linear_base +
-                             V9X_I9XX_REG_PIPEB_CONF) &
-         V9X_I9XX_PIPECONF_ENABLE) != 0ul) {
+     * has always come from when it is the one shown. */
+    if (v9x_i9xx_pipe_shown(engine->control_linear_base, 1ul)) {
         v9x_write_text("LiveCounterPipe", "B");
-    } else if ((*(volatile DWORD *)(engine->control_linear_base +
-                                    V9X_I9XX_REG_PIPEA_CONF) &
-                V9X_I9XX_PIPECONF_ENABLE) != 0ul) {
+    } else if (v9x_i9xx_pipe_shown(engine->control_linear_base, 0ul)) {
         offsets[V9X_I9XX_SCAN_REG_COUNT - 2ul] = V9X_I9XX_REG_PIPEA_DSL;
         offsets[V9X_I9XX_SCAN_REG_COUNT - 1ul] = V9X_I9XX_REG_PIPEA_FRAMEHIGH;
         v9x_write_text("LiveCounterPipe", "A");
@@ -519,14 +538,12 @@ static void v9x_write_display_clocks(const V9X_DD_ENGINE *engine)
     }
 
     /* Pipe B first, as in the dump above. */
-    if ((*(volatile DWORD *)(base + V9X_I9XX_REG_PIPEB_CONF) &
-         V9X_I9XX_PIPECONF_ENABLE) != 0ul) {
+    if (v9x_i9xx_pipe_shown(base, 1ul)) {
         dpll = V9X_I9XX_REG_DPLL_B;
         fp0 = V9X_I9XX_REG_FPB0;
         fp1 = V9X_I9XX_REG_FPB1;
         v9x_write_text("ClockPipe", "B");
-    } else if ((*(volatile DWORD *)(base + V9X_I9XX_REG_PIPEA_CONF) &
-                V9X_I9XX_PIPECONF_ENABLE) != 0ul) {
+    } else if (v9x_i9xx_pipe_shown(base, 0ul)) {
         dpll = V9X_I9XX_REG_DPLL_A;
         fp0 = V9X_I9XX_REG_FPA0;
         fp1 = V9X_I9XX_REG_FPA1;

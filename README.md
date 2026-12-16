@@ -736,7 +736,7 @@ cursor and no characters
 | Anything with a VESA 2.0 BIOS | `vbe` | Supported (last run 2026-11-24) | none: software rasterizer | Tested on a GMA 950 and a Trio3D, installed through Have Disk. Writes the screen write-combined from 0.39.0 (Radeon R3E, Radeon HD 8570, Rage 128 Pro), through the page attribute table from 0.43.0 when the BIOS blocks that (HD 4600). From 0.46.0 GDI draws into a copy of the desktop in system memory, so screen reads (window moves, scrolling) no longer cross the bus (Radeon R3E, HD 4600). From 0.47.0 the software Direct3D renderer draws 32-bit textures (Radeon R3E). From 0.56.0 the 256-colour palette goes through the VESA BIOS, and the BIOS's line length is kept, on adapters whose BIOS says they are not VGA compatible (Matrox Millennium P650; running, screen not yet seen) |
 
 The driver also installs on some close relatives of the cards above,
-which nobody has run it on yet. Each one uses the code of a tested card
+which nobody has run it on yet, except where noted. Each one uses the code of a tested card
 built on the same chip design:
 
 - the other S3 Trio models;
@@ -744,7 +744,8 @@ built on the same chip design:
 - the Voodoo5, using one of its two chips;
 - the Intel HD Graphics 4400 (`8086:041E`), using the HD 4600's code;
 - from 1.9.0, the desktop Intel GMA 900 (915G and 915GV, `8086:2582`),
-  using the laptop GMA 900's code;
+  using the laptop GMA 900's code (one owner has run it: it works, and a
+  fix for the Direct3D flicker they saw is not confirmed yet);
 - from 1.9.0, the Intel GMA 950 in 945GM laptops (`8086:27A2`) and 945G
   desktops (`8086:2772`), using the 945GSE's code;
 - from 1.9.0, the Radeon HD 6450, 7450 and R5 230 (`1002:6779`), using the

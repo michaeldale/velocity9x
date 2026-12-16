@@ -109,17 +109,23 @@ static int v9x_i9xx_scanout_active(void)
 }
 
 /*
- * The one pipe that is on, and the one plane feeding it.
+ * The one plane that is on, and the running pipe it feeds.
  *
  * A plane is not tied to its namesake pipe on Gen3: DSPCNTR bits 25:24
  * select the pipe a plane drives, so plane A can feed pipe B. Choosing the
  * plane by the pipe's letter would write an inactive plane's base and
  * report a flip that moved nothing. So the plane is chosen the way the
- * fingerprint decoder (i9xx_mmio.c) chooses it: enabled, and routed to the
- * live pipe by its own select bits. Exactly one pipe on and exactly one such
- * plane, or the configuration is declined - two of either is not a state
- * this driver has seen and not one it should guess at. intel56: PIPEB_CONF
- * 0x80000000, DSPBCNTR 0x95000000 (enabled, pipe select 1), DSPACNTR 0.
+ * fingerprint decoder (i9xx_mmio.c) chooses it: enabled, and routed by its
+ * own select bits to a pipe that is on. Exactly one such plane, or the
+ * configuration is declined: two is not a state this driver has seen and not
+ * one it should guess at. intel56: PIPEB_CONF 0x80000000, DSPBCNTR
+ * 0x95000000 (enabled, pipe select 1), DSPACNTR 0.
+ *
+ * A second running pipe with no plane on it is not a reason to decline. The
+ * desktop 915GV's BIOS leaves pipe B on at 640x480 beside the pipe A that
+ * feeds the monitor; this used to want one running pipe, so every flip was
+ * declined there and Direct3D flickered (docs\decisions\
+ * 2026-12-16-915gv-second-pipe-declined-every-flip.md).
  *
  * Returns the register offsets through the pointers; zero declines.
  */
@@ -253,27 +259,18 @@ static int v9x_i9xx_scanout_pipe(DWORD *dsl, DWORD *vtotal, DWORD *base)
         V9X_I9XX_REG_PIPEA_FRAMEPIXEL, V9X_I9XX_REG_PIPEB_FRAMEPIXEL
     };
     DWORD index;
-    DWORD pipes = 0ul;
     DWORD planes = 0ul;
     DWORD pipe = 0ul;
     DWORD plane = 0ul;
 
     for (index = 0ul; index < 2ul; ++index) {
-        if ((*v9x_i9xx_scanout_reg(conf_reg[index]) &
-             V9X_I9XX_PIPECONF_ENABLE) != 0ul) {
-            pipe = index;
-            ++pipes;
-        }
-    }
-    if (pipes != 1ul) {
-        ++v9x_hal->d3d_diagnostics.scanout_unresolved;
-        return 0;
-    }
-    for (index = 0ul; index < 2ul; ++index) {
         DWORD control = *v9x_i9xx_scanout_reg(cntr_reg[index]);
+        DWORD routed = (control & V9X_I9XX_DSPCNTR_PIPE_MASK) >> 24;
 
-        if ((control & V9X_I9XX_DSPCNTR_ENABLE) != 0ul &&
-            ((control & V9X_I9XX_DSPCNTR_PIPE_MASK) >> 24) == pipe) {
+        if ((control & V9X_I9XX_DSPCNTR_ENABLE) != 0ul && routed < 2ul &&
+            (*v9x_i9xx_scanout_reg(conf_reg[routed]) &
+             V9X_I9XX_PIPECONF_ENABLE) != 0ul) {
+            pipe = routed;
             plane = index;
             ++planes;
         }

@@ -98,6 +98,60 @@ static void test_plane_a_on_pipe_b(void)
     CHECK(result.plane_address == 0x00100000ul);
 }
 
+/* GitHub issue 56's desktop 915GV: its BIOS leaves both pipes on. Plane A
+ * feeds pipe A and the monitor; pipe B idles at 640x480 with plane B off. The
+ * values are the machine's own INTELMM.TXT (docs\decisions\
+ * 2026-12-16-915gv-second-pipe-declined-every-flip.md). */
+static void test_second_pipe_without_a_plane(void)
+{
+    struct v9x_i9xx_mmio_snapshot first;
+    struct v9x_i9xx_mmio_snapshot second;
+    struct v9x_i9xx_mode_expectation expected;
+    struct v9x_i9xx_fingerprint result;
+
+    memset(&first, 0, sizeof(first));
+    first.pgtbl_ctl = 0xcffc0001ul;
+    first.pipe[0].pipe_conf = 0x80000000ul;
+    first.pipe[0].htotal = 0x069704fful;
+    first.pipe[0].vtotal = 0x042903fful;
+    first.pipe[0].pipe_src = 0x04ff03fful;
+    first.pipe[0].plane_control = 0x98000000ul;
+    first.pipe[0].plane_stride = 0x00001400ul;
+    first.pipe[1].pipe_conf = 0x80000000ul;
+    first.pipe[1].htotal = 0x031f027ful;
+    first.pipe[1].vtotal = 0x020c01dful;
+    first.pipe[1].pipe_src = 0x027f01dful;
+    first.pipe[1].plane_control = 0x01000000ul;
+    second = first;
+    expected.width = 1280u;
+    expected.height = 1024u;
+    expected.bits_per_pixel = 32u;
+    expected.pitch_bytes = 5120u;
+    expected.gmadr_aperture_bytes = 8060928ul;
+
+    CHECK(v9x_i9xx_analyze_fingerprint(&first, &second, &expected, &result) ==
+          V9X_STATUS_OK);
+    CHECK(result.live_pipe == 0u && result.live_plane == 0u);
+    CHECK((result.flags & V9X_I9XX_FP_PHASE1_REQUIRED) ==
+          V9X_I9XX_FP_PHASE1_REQUIRED);
+    CHECK(result.timing_width == 1280u && result.total_height == 1066u);
+
+    /* Both planes on the one pipe: which of them shows is not known. */
+    first.pipe[1].plane_control = first.pipe[0].plane_control;
+    second = first;
+    CHECK(v9x_i9xx_analyze_fingerprint(&first, &second, &expected, &result) ==
+          V9X_STATUS_OK);
+    CHECK(result.live_pipe == V9X_I9XX_PIPE_NONE);
+
+    /* The only enabled plane is routed to a pipe that is off. */
+    first.pipe[1].plane_control = 0x01000000ul;
+    first.pipe[0].pipe_conf = 0ul;
+    second = first;
+    CHECK(v9x_i9xx_analyze_fingerprint(&first, &second, &expected, &result) ==
+          V9X_STATUS_OK);
+    CHECK(result.live_pipe == V9X_I9XX_PIPE_NONE);
+}
+
 static void test_deltas_and_contradictions(void)
 {
     struct v9x_i9xx_mmio_snapshot first;
@@ -269,6 +323,7 @@ unsigned int v9x_run_i9xx_mmio_tests(void)
     failures = 0u;
     test_native_pipe_b();
     test_plane_a_on_pipe_b();
+    test_second_pipe_without_a_plane();
     test_deltas_and_contradictions();
     test_refusals_and_ambiguity();
     test_scanline_summary();

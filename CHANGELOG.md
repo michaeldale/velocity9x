@@ -8,9 +8,14 @@ build identifier so exact guest-tested binaries remain traceable.
 
 - **`intel-gma` package: the desktop GMA 900 of the Intel 915G and 915GV
   (`8086:2582`) installs.** It uses the laptop GMA 900's code, whose
-  hardware layout it matches in an owner's survey (GitHub issue 56).
-  Not run on any machine yet
-  ([record](docs/decisions/2026-12-15-915gv-gma900-2582-alias.md)).
+  hardware layout it matches in an owner's survey (GitHub issue 56,
+  [record](docs/decisions/2026-12-15-915gv-gma900-2582-alias.md)). On that
+  owner's 915GV both 3DMarks, Might and Magic 8 and Quake 2 run.
+- **`intel-gma` package: page flips work when the BIOS leaves a second
+  display pipe running.** On the 915GV above, every flip was declined and
+  full-screen Direct3D flickered. The fix has not been run on that machine
+  yet
+  ([record](docs/decisions/2026-12-16-915gv-second-pipe-declined-every-flip.md)).
 - **Eleven more cards install, each on the code of a card with the same
   chip.** None has been run on any machine yet
   ([record](docs/decisions/2026-12-15-eleven-sibling-ids-claimed-unrun.md)).

@@ -43,6 +43,10 @@ may flicker.
 - The [Haswell laptop's declined flips](2026-12-13-haswell-edp-flips-declined.md)
   fit this: `FlipDeclined=3297`, `DrawsIntoPresented=311108` and visible
   flicker. That record also says "DirectDraw's own copy".
+- The 915GV of GitHub issue 56 fits it too: `FlipHandled=0`,
+  `FlipDeclined=58466`, 46 % of draws into the page on screen, heavy flicker.
+  Its flips were declined for a reason of their own, fixed 2026-12-16
+  ([record](../decisions/2026-12-16-915gv-second-pipe-declined-every-flip.md)).
 - V9XDDP's own `FlipPixelOk=0` had this in the Phase 3 reports. It also
   reads 0 where flips work (QEMU std), so it did not stand out.
 - A copy for those cases needs somewhere other than the visible page for
