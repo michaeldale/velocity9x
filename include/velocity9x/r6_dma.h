@@ -43,6 +43,22 @@
 #define V9X_R6_DMA_SEM_INCOMPLETE       0xd044ul
 #define V9X_R6_DMA_SEM_WAIT_FAIL        0xd048ul
 
+/*
+ * Where R7xx (the HD 4670, RV730) differs. The DMA ring itself is R6xx's:
+ * Linux gives rv770_asic r600_dma_ring.
+ *   - MC_VM_FB_LOCATION moved (radeon_reg.h R700_MC_VM_FB_LOCATION), same
+ *     fields.
+ *   - The HDP flush register does not work: "r7xx hw bug. write to
+ *     HDP_DEBUG1 followed by fb read" (r600.c r600_mmio_hdp_flush).
+ *   - SRBM_SOFT_RESET's DMA bit, below.
+ *   - COPY is five dwords, Evergreen's layout (Mesa r600_dma_copy_buffer),
+ *     not r600_copy_dma's four. In four, each packet took the next one's
+ *     header as its last dword and V9XDDP's fills and copies came out
+ *     wrong, with no timeout (M-0Q9BFK boot 7).
+ */
+#define V9X_R7_MC_VM_FB_LOCATION        0x2024ul
+#define V9X_R7_HDP_DEBUG1               0x2f34ul
+
 /* Fields. SRBM_SOFT_RESET bit 12 the DMA block (RV770 moved it to bit 20);
  * DMA_RB_CNTL bit 0 enable and 5:1 log2 of the ring dwords; DMA_IB_CNTL
  * bit 0 enable; DMA_CNTL bit 28 the context-empty interrupt, which nothing
@@ -51,6 +67,7 @@
  * MC_VM_FB_LOCATION 15:0 is the start of VRAM in the GPU's address space,
  * in 16 MiB units. */
 #define V9X_R6_SOFT_RESET_DMA           0x00001000ul
+#define V9X_R7_SOFT_RESET_DMA           0x00100000ul
 #define V9X_R6_DMA_RB_ENABLE            0x00000001ul
 #define V9X_R6_DMA_RB_SIZE_SHIFT        1
 #define V9X_R6_DMA_IB_ENABLE            0x00000001ul
@@ -89,10 +106,11 @@
 /* Linux pads every DMA submission to 16 dwords. */
 #define V9X_R6_DMA_ALIGN_DWORDS         16ul
 
-/* A copy packet and a fence are four dwords each. */
+/* A copy packet and a fence are four dwords each; R7xx's copy is five. */
 #define V9X_R6_DMA_COPY_DWORDS          4ul
+#define V9X_R7_DMA_COPY_DWORDS          5ul
 #define V9X_R6_DMA_FENCE_DWORDS         4ul
-#define V9X_R6_DMA_PACKET_DWORDS_MAX    4ul
+#define V9X_R6_DMA_PACKET_DWORDS_MAX    5ul
 
 /*
  * A planned operation. First the CPU writes seed_bytes of value at heap
@@ -156,10 +174,12 @@ v9x_status v9x_r6_dma_plan_copy(const struct v9x_r6_dma_copy *copy,
  * V9X_R6_DMA_PACKET_DWORDS_MAX dwords) and returns its dword count; 0 for
  * an index past the plan. address_high is bits 39:32 of both sides' GPU
  * addresses: dword 3 carries the destination's in 23:16 and the source's
- * in 7:0 (r600_copy_dma). */
+ * in 7:0 (r600_copy_dma). With copy_dwords V9X_R7_DMA_COPY_DWORDS the
+ * destination's is dword 3 and the source's dword 4; any other value is
+ * refused with 0, as V9X_R6_DMA_COPY_DWORDS is the only other form. */
 v9x_u32 v9x_r6_dma_plan_row(const struct v9x_r6_dma_plan *plan,
                             v9x_u32 index, v9x_u32 address_high,
-                            v9x_u32 *out);
+                            v9x_u32 copy_dwords, v9x_u32 *out);
 
 /* A fence: writes value to the GPU address (bits 39:32 in address_high,
  * dword 2) when the engine reaches it (r600_dma_fence_ring_emit, without

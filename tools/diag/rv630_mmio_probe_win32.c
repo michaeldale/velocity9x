@@ -52,6 +52,7 @@
 #define V9X_DEVICE_RV630     0x9588ul
 #define V9X_DEVICE_RV610     0x94c3ul /* HD 2400 Pro, read for its survey */
 #define V9X_DEVICE_RS880M    0x9712ul /* Mobility HD 4200, the same */
+#define V9X_DEVICE_RV730     0x9490ul /* HD 4670 (R7xx), the same */
 
 #define V9X_ST_ATI             0x00000001ul
 #define V9X_ST_BASE_INVALID    0x00000002ul
@@ -70,6 +71,9 @@
 #define V9X_RV_CHMAP               0x2004ul
 #define V9X_RV_MC_VM_FB_LOCATION   0x2180ul
 #define V9X_RV_RAMCFG              0x2408ul
+/* R7xx's, where the R6xx registers above are something else
+ * (radeon_reg.h R700_MC_VM_FB_LOCATION); the same fields. */
+#define V9X_RV7_MC_VM_FB_LOCATION  0x2024ul
 #define V9X_RV_HDP_NONSURFACE_BASE 0x2c04ul
 #define V9X_RV_CONFIG_MEMSIZE      0x5428ul
 #define V9X_RV_GRBM_STATUS         0x8010ul
@@ -217,6 +221,26 @@ static const struct v9x_rvmm_register v9x_global[] = {
     { 0xd034ul, "DMA_STATUS_REG" }
 };
 
+/* Registers of v9x_global an R7xx chip does not have there: R6xx's memory
+ * controller block, and the RS880's clock readings. Not read on one. */
+static int v9x_r6_only(DWORD offset)
+{
+    return (offset >= 0x2180ul && offset <= 0x219cul) ||
+           offset == V9X_RV_RAMCFG ||
+           (offset >= 0x3040ul && offset <= 0x307cul);
+}
+
+/* And what an R7xx chip has in their place (radeon_reg.h). The two high
+ * words belong to D1 and D2 in that order: D1's is in D2's block. */
+static const struct v9x_rvmm_register v9x_r7_only[] = {
+    { V9X_RV7_MC_VM_FB_LOCATION, "R700_MC_VM_FB_LOCATION" },
+    { 0x2028ul, "R700_MC_VM_AGP_TOP" },
+    { 0x202cul, "R700_MC_VM_AGP_BOT" },
+    { 0x2030ul, "R700_MC_VM_AGP_BASE" },
+    { 0x6914ul, "R700_D1GRPH_PRIMARY_SURFACE_ADDRESS_HIGH" },
+    { 0x6114ul, "R700_D2GRPH_PRIMARY_SURFACE_ADDRESS_HIGH" }
+};
+
 /* The display globals. */
 static const struct v9x_rvmm_register v9x_display[] = {
     { 0x60f8ul, "DC_CRTC_MASTER_EN" },
@@ -299,12 +323,13 @@ static const struct v9x_rvmm_register v9x_crtc[] = {
 };
 
 #define V9X_GLOBAL_COUNT (sizeof(v9x_global) / sizeof(v9x_global[0]))
+#define V9X_R7_COUNT (sizeof(v9x_r7_only) / sizeof(v9x_r7_only[0]))
 #define V9X_DISPLAY_COUNT (sizeof(v9x_display) / sizeof(v9x_display[0]))
 #define V9X_CRTC_REG_COUNT (sizeof(v9x_crtc) / sizeof(v9x_crtc[0]))
 
 /* Every offset fits one request: the VxD takes 256. */
 typedef char v9x_rvmm_list_fits[
-    V9X_GLOBAL_COUNT + V9X_DISPLAY_COUNT +
+    V9X_GLOBAL_COUNT + V9X_R7_COUNT + V9X_DISPLAY_COUNT +
     V9X_CRTC_REG_COUNT * V9X_RV_CRTC_COUNT <=
     V9X_RVMM_OFFSET_MAX ? 1 : -1];
 
@@ -341,6 +366,7 @@ typedef char v9x_rvmm_header_matches[
 static struct v9x_rvmm_request v9x_request;
 static struct v9x_rvmm_result v9x_result;
 static DWORD v9x_values[V9X_RVMM_MMIO_BYTES / 4u];
+static int v9x_is_r7;
 
 static DWORD v9x_config_read(DWORD device, DWORD offset)
 {
@@ -437,7 +463,9 @@ static void v9x_request_list(const struct v9x_rvmm_register *list,
     DWORD index;
 
     for (index = 0ul; index < count; ++index) {
-        v9x_request_add(list[index].offset, "", list[index].name);
+        if (!v9x_is_r7 || !v9x_r6_only(list[index].offset)) {
+            v9x_request_add(list[index].offset, "", list[index].name);
+        }
     }
 }
 
@@ -451,6 +479,9 @@ static void v9x_request_build(void)
 
     v9x_request.count = 0ul;
     v9x_request_list(v9x_global, V9X_GLOBAL_COUNT);
+    if (v9x_is_r7) {
+        v9x_request_list(v9x_r7_only, V9X_R7_COUNT);
+    }
     v9x_request_list(v9x_display, V9X_DISPLAY_COUNT);
     for (crtc = 0ul; crtc < V9X_RV_CRTC_COUNT; ++crtc) {
         for (index = 0ul; index < V9X_CRTC_REG_COUNT; ++index) {
@@ -529,7 +560,9 @@ static DWORD v9x_find_device(void)
             if ((id & 0xfffful) == V9X_VENDOR_ATI &&
                 ((id >> 16) == V9X_DEVICE_RV630 ||
                  (id >> 16) == V9X_DEVICE_RV610 ||
-                 (id >> 16) == V9X_DEVICE_RS880M)) {
+                 (id >> 16) == V9X_DEVICE_RS880M ||
+                 (id >> 16) == V9X_DEVICE_RV730)) {
+                v9x_is_r7 = (id >> 16) == V9X_DEVICE_RV730;
                 return config;
             }
         }
@@ -537,10 +570,15 @@ static DWORD v9x_find_device(void)
     return 0ul;
 }
 
+static DWORD v9x_fb_location(void)
+{
+    return v9x_value(v9x_is_r7 ? V9X_RV7_MC_VM_FB_LOCATION
+                               : V9X_RV_MC_VM_FB_LOCATION);
+}
+
 static DWORD v9x_fb_start(void)
 {
-    return (v9x_value(V9X_RV_MC_VM_FB_LOCATION) & V9X_RV_FB_FIELD_MASK) <<
-           V9X_RV_FB_UNIT_SHIFT;
+    return (v9x_fb_location() & V9X_RV_FB_FIELD_MASK) << V9X_RV_FB_UNIT_SHIFT;
 }
 
 /* Memory, the engines and the CP. */
@@ -552,7 +590,7 @@ static void v9x_decode_global(void)
     v9x_key("Decode", "MemoryBytes", value);
     v9x_number("Decode", "MemoryMiB", value >> 20);
 
-    value = v9x_value(V9X_RV_MC_VM_FB_LOCATION);
+    value = v9x_fb_location();
     v9x_key("Decode", "FbStart", v9x_fb_start());
     v9x_key("Decode", "FbTop",
             ((value >> 16) & V9X_RV_FB_FIELD_MASK) << V9X_RV_FB_UNIT_SHIFT);

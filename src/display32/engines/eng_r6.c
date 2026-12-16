@@ -34,6 +34,7 @@
  * mode and declines the operation to the CPU.
  */
 #include "ddhal_internal.h"
+#include "velocity9x/ati_mach64.h"
 #include "velocity9x/diagpaths.h"
 #include "velocity9x/r6_dma.h"
 
@@ -110,8 +111,23 @@ static void v9x_r6_delay(void)
     }
 }
 
+/* The HD 4670 (RV730): R7xx under the R6xx engine type, named by its PCI id.
+ * See r6_dma.h for what differs. */
+static int v9x_r6_is_r7xx(void)
+{
+    return v9x_hal->engine.pci_device == (DWORD)V9X_PCI_DEVICE_RV730_9490;
+}
+
+/* CPU writes to VRAM out of the HDP cache. On R7xx the flush register does
+ * not do it (a hardware bug, r6_dma.h); a write to HDP_DEBUG1 and a read of
+ * VRAM, here the ring window, does. */
 static void v9x_r6_hdp_flush(void)
 {
+    if (v9x_r6_is_r7xx()) {
+        v9x_r6_write32(V9X_R7_HDP_DEBUG1, 0ul);
+        (void)v9x_r6_fence_value();
+        return;
+    }
     v9x_r6_write32(V9X_R6_HDP_MEM_COHERENCY_FLUSH, 1ul);
 }
 
@@ -191,16 +207,18 @@ static int v9x_r6_validated(void)
  * the display was unharmed. */
 static void v9x_r6_reset(void)
 {
+    DWORD bit = v9x_r6_is_r7xx() ? V9X_R7_SOFT_RESET_DMA
+                                 : V9X_R6_SOFT_RESET_DMA;
     DWORD value;
 
     v9x_r6_write32(V9X_R6_DMA_RB_CNTL,
                    v9x_r6_read32(V9X_R6_DMA_RB_CNTL) & ~V9X_R6_DMA_RB_ENABLE);
     v9x_r6_delay();
-    value = v9x_r6_read32(V9X_R6_SRBM_SOFT_RESET) | V9X_R6_SOFT_RESET_DMA;
+    value = v9x_r6_read32(V9X_R6_SRBM_SOFT_RESET) | bit;
     v9x_r6_write32(V9X_R6_SRBM_SOFT_RESET, value);
     (void)v9x_r6_read32(V9X_R6_SRBM_SOFT_RESET);
     v9x_r6_delay();
-    v9x_r6_write32(V9X_R6_SRBM_SOFT_RESET, value & ~V9X_R6_SOFT_RESET_DMA);
+    v9x_r6_write32(V9X_R6_SRBM_SOFT_RESET, value & ~bit);
     (void)v9x_r6_read32(V9X_R6_SRBM_SOFT_RESET);
     v9x_r6_delay();
 }
@@ -240,8 +258,10 @@ static int v9x_r6_validate(void)
     if (memsize < V9X_R6_MEMSIZE_MIN || memsize > V9X_R6_MEMSIZE_MAX) {
         return 0;
     }
-    if (v9x_r6_fb_start(v9x_r6_read32(V9X_R6_MC_VM_FB_LOCATION), &fb_high,
-                        &fb_low) != V9X_STATUS_OK) {
+    if (v9x_r6_fb_start(v9x_r6_read32(v9x_r6_is_r7xx()
+                                          ? V9X_R7_MC_VM_FB_LOCATION
+                                          : V9X_R6_MC_VM_FB_LOCATION),
+                        &fb_high, &fb_low) != V9X_STATUS_OK) {
         return 0;
     }
     v9x_r6_gpu_high = fb_high;
@@ -466,6 +486,8 @@ static void v9x_r6_write_seed(const struct v9x_r6_dma_plan *plan)
 static int v9x_r6_run(const struct v9x_r6_dma_plan *plan)
 {
     v9x_u32 stage[V9X_R6_STAGE_DWORDS];
+    DWORD copy_dwords = v9x_r6_is_r7xx() ? V9X_R7_DMA_COPY_DWORDS
+                                         : V9X_R6_DMA_COPY_DWORDS;
     DWORD used;
     DWORD row;
 
@@ -489,7 +511,7 @@ static int v9x_r6_run(const struct v9x_r6_dma_plan *plan)
             used = 0ul;
         }
         used += v9x_r6_dma_plan_row(plan, row, v9x_r6_gpu_high,
-                                    stage + used);
+                                    copy_dwords, stage + used);
     }
     if (used != 0ul && !v9x_r6_submit(stage, used)) {
         v9x_r6_give_up();

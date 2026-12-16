@@ -253,19 +253,26 @@ v9x_status v9x_r6_dma_plan_copy(const struct v9x_r6_dma_copy *copy,
 
 v9x_u32 v9x_r6_dma_plan_row(const struct v9x_r6_dma_plan *plan,
                             v9x_u32 index, v9x_u32 address_high,
-                            v9x_u32 *out)
+                            v9x_u32 copy_dwords, v9x_u32 *out)
 {
     v9x_u32 high;
 
-    if (plan == 0 || out == 0 || index >= plan->rows) {
+    if (plan == 0 || out == 0 || index >= plan->rows ||
+        (copy_dwords != V9X_R6_DMA_COPY_DWORDS &&
+         copy_dwords != V9X_R7_DMA_COPY_DWORDS)) {
         return 0ul;
     }
     high = address_high & V9X_R6_ADDRESS_HIGH_MASK;
     out[0] = v9x_r6_packet(V9X_R6_DMA_CMD_COPY, plan->row_dwords);
     out[1] = plan->destination + index * plan->destination_step;
     out[2] = plan->source + index * plan->source_step;
-    out[3] = (high << V9X_R6_COPY_DST_HIGH_SHIFT) | high;
-    return V9X_R6_DMA_COPY_DWORDS;
+    if (copy_dwords == V9X_R7_DMA_COPY_DWORDS) {
+        out[3] = high;
+        out[4] = high;
+    } else {
+        out[3] = (high << V9X_R6_COPY_DST_HIGH_SHIFT) | high;
+    }
+    return copy_dwords;
 }
 
 v9x_u32 v9x_r6_dma_fence(v9x_u32 address_high, v9x_u32 gpu_address,

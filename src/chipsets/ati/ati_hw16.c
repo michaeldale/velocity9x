@@ -56,6 +56,7 @@ extern const V9X_HW16_DEVICE v9x_rs690_device;
 extern const V9X_HW16_DEVICE v9x_r600_rv630_device;
 extern const V9X_HW16_DEVICE v9x_r600_rv610_device;
 extern const V9X_HW16_DEVICE v9x_r600_rs880_device;
+extern const V9X_HW16_DEVICE v9x_r700_rv730_device;
 extern const V9X_HW16_DEVICE v9x_rv280_9250_device;
 extern const V9X_HW16_DEVICE v9x_rv280_9200se_device;
 extern const V9X_HW16_DEVICE v9x_rv280_9200_5961_device;
@@ -197,6 +198,7 @@ static const V9X_HW16_DEVICE * const v9x_ati_devices[] = {
     &v9x_r600_rv630_device,
     &v9x_r600_rv610_device,
     &v9x_r600_rs880_device,
+    &v9x_r700_rv730_device,
     /* RV280 (Radeon 9250): VBE modes and the screen shadow for now
      * (rv280_hw16.c). */
     &v9x_rv280_9250_device,
@@ -356,7 +358,8 @@ static void v9x_ati_publish_diagnostics(const V9X_HW16_DEVICE *device,
         device == &v9x_evergreen_trinity_device ||
         device == &v9x_r600_rv630_device ||
         device == &v9x_r600_rv610_device ||
-        device == &v9x_r600_rs880_device) {
+        device == &v9x_r600_rs880_device ||
+        device == &v9x_r700_rv730_device) {
         v9x_cedar_publish_diagnostics(write);
     }
     if (device == &v9x_vi_carrizo_device) {
@@ -400,6 +403,7 @@ static unsigned long v9x_ati_measure_video_memory(unsigned long mapped_bytes,
         device == &v9x_r600_rv630_device ||
         device == &v9x_r600_rv610_device ||
         device == &v9x_r600_rs880_device ||
+        device == &v9x_r700_rv730_device ||
         device == &v9x_rv380_x600_device ||
         v9x_ati_si_row(device)) {
         return v9x_cedar_measure_video_memory(mapped_bytes, reported_bytes);

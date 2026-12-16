@@ -52,6 +52,10 @@ RV_DEVICE_RV610         equ 94c3h
 ; whose register BAR is BAR2 as on the cards (radeon_device.c), read for
 ; its survey.
 RV_DEVICE_RS880M        equ 9712h
+; The Radeon HD 4670 (RV730 XT, R7xx), 2026-12-16, read for its survey.
+; R7xx keeps R6xx's CONFIG_MEMSIZE and BAR2 but moves the memory
+; controller's frame buffer location to 2024h (radeon_reg.h).
+RV_DEVICE_RV730         equ 9490h
 RV_CFG_BAR2            equ 18h
 RV_CFG_BAR2_HIGH        equ 1ch
 RV_MMIO_BYTES           equ 00010000h
@@ -98,6 +102,7 @@ RVWindows label dword
     dd 3040h, 3080h     ; FVTHROT_* (rs780d.h): the RS880's current SPLL feedback divider
     dd 1400h, 1414h     ; VM_L2_CNTL .. VM_CONTEXT0_CNTL
     dd 2004h, 2008h     ; CHMAP
+    dd 2024h, 2034h     ; R700_MC_VM_FB_LOCATION, R700_MC_VM_AGP_* (radeon_reg.h)
     dd 2180h, 21a0h     ; MC_VM_FB_LOCATION, MC_VM_AGP_*, system aperture, L1 TLB
     dd 2408h, 240ch     ; RAMCFG
     dd 2c00h, 2c10h     ; HDP_HOST_PATH_CNTL, HDP_NONSURFACE_*
@@ -129,7 +134,7 @@ RVWindows label dword
     dd 6c00h, 6c28h
     dd 6cc0h, 6cdch     ; DC_LUTB_*
     dd 6d20h, 6de0h
-RV_WINDOW_COUNT         equ 36
+RV_WINDOW_COUNT         equ 37
 
 RVResult label dword
     dd RV_MAGIC                 ; 00 magic
@@ -292,6 +297,8 @@ BeginProc RV_Capture
     cmp     ax, RV_DEVICE_RV610
     je      short RV_Capture_Check_Base
     cmp     ax, RV_DEVICE_RS880M
+    je      short RV_Capture_Check_Base
+    cmp     ax, RV_DEVICE_RV730
     je      short RV_Capture_Check_Base
     or     RVResult[4], RV_ST_NOT_ACCEPTED
     jmp     RV_Capture_Done

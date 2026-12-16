@@ -969,6 +969,50 @@
             MapSymbols = @('v9x_r600_rs880_device')
         }
         @{
+            Id = 'rv730'
+            Name = 'ATI Radeon HD 4670 (RV730)'
+            VendorId = '1002'
+            DeviceId = '9490'
+            # No SubsystemId: M-0Q9BFK's Dell board reads 2542:1028.
+            DeviceDesc = 'Velocity9x ATI Radeon HD 4670 (RV730)'
+            Adapter = 'ATI Radeon HD 4670 (RV730)'
+            ClockDetector = 'ati-r600-unavailable-v1'
+            ModeSwitching = 'vbe-lfb'
+            # R7xx, on the R6xx rows' DMA engine with three register
+            # differences (r6_dma.h); the survey found BAR2 the register
+            # window and 512 MiB at GPU 0
+            # (docs\decisions\2026-12-16-rv730-hd4670-survey.md).
+            Acceleration = 'directdraw-fill-copy'
+            # Not yet: the RV730's CP microcode and R7xx setup are not in
+            # the tree (docs\plans\ati-rv730-hd4670.md).
+            Direct3D = 'not-advertised'
+            EngineType = 'ATI_R600'
+            # FLIP: D1GRPH, which the survey found carrying the VBE mode.
+            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP')
+            # What this board's VBE 4F00h reports; CONFIG_MEMSIZE says
+            # 512 MiB.
+            VideoMemoryBytes = 16777216
+
+            # The family's baseline table; this BIOS lists all seven
+            # (V9XBOOT.INI, 2026-12-16).
+            Modes = @(
+                @{ BitsPerPixel = 8; Width = 640; Height = 480; RefreshRate = 60; VbeMode = '0101' }
+                @{ BitsPerPixel = 8; Width = 800; Height = 600; RefreshRate = 60; VbeMode = '0103' }
+                @{ BitsPerPixel = 8; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0105' }
+                @{ BitsPerPixel = 8; Width = 640; Height = 400; RefreshRate = 60; VbeMode = '0100' }
+                @{ BitsPerPixel = 16; Width = 640; Height = 480; RefreshRate = 60; VbeMode = '0111' }
+                @{ BitsPerPixel = 16; Width = 800; Height = 600; RefreshRate = 60; VbeMode = '0114' }
+                @{ BitsPerPixel = 16; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0117' }
+            )
+
+            Objects = @('cedar_hw16')
+            Audit = @{
+                Required = @()
+                Forbidden = @()
+            }
+            MapSymbols = @('v9x_r700_rv730_device')
+        }
+        @{
             Id = 'rv280'
             Name = 'ATI Radeon 9250 (RV280)'
             VendorId = '1002'
@@ -1521,6 +1565,10 @@
             }
             @{
                 ChipId = 'rs880'
+                Emulator = 'none'
+            }
+            @{
+                ChipId = 'rv730'
                 Emulator = 'none'
             }
             @{

@@ -68,7 +68,8 @@ static int run_plan(const struct v9x_r6_dma_plan *plan, int stale)
     }
     memcpy(before, vram, R6_HEAP);
     for (index = 0ul; index < plan->rows; ++index) {
-        if (v9x_r6_dma_plan_row(plan, index, 0ul, packet) !=
+        if (v9x_r6_dma_plan_row(plan, index, 0ul, V9X_R6_DMA_COPY_DWORDS,
+                                packet) !=
                 V9X_R6_DMA_COPY_DWORDS ||
             (packet[0] & 0xfffful) < 2ul || !execute(packet, stale)) {
             return 0;
@@ -459,13 +460,16 @@ static void test_probe_packets(void)
     plan.row_dwords = 256ul;
     plan.destination = 0xef003010ul;
     plan.source = 0xef002000ul;
-    CHECK(v9x_r6_dma_plan_row(&plan, 0ul, 0ul, packet) == 4ul);
+    CHECK(v9x_r6_dma_plan_row(&plan, 0ul, 0ul, V9X_R6_DMA_COPY_DWORDS,
+                              packet) == 4ul);
     CHECK(packet[0] == 0x30000100ul);
     CHECK(packet[1] == 0xef003010ul && packet[2] == 0xef002000ul);
     CHECK(packet[3] == 0ul);
-    CHECK(v9x_r6_dma_plan_row(&plan, 0ul, 0x0ful, packet) == 4ul);
+    CHECK(v9x_r6_dma_plan_row(&plan, 0ul, 0x0ful, V9X_R6_DMA_COPY_DWORDS,
+                              packet) == 4ul);
     CHECK(packet[3] == 0x000f000ful);
-    CHECK(v9x_r6_dma_plan_row(&plan, 1ul, 0ul, packet) == 0ul);
+    CHECK(v9x_r6_dma_plan_row(&plan, 1ul, 0ul, V9X_R6_DMA_COPY_DWORDS,
+                              packet) == 0ul);
 
     CHECK(v9x_r6_dma_fence(0ul, 0xef001000ul, 0x11111111ul, packet) == 4ul);
     CHECK(packet[0] == 0x60000000ul && packet[1] == 0xef001000ul);
@@ -485,6 +489,31 @@ static void test_probe_packets(void)
           V9X_STATUS_INVALID_ARGUMENT);
 }
 
+/* R7xx's copy (the HD 4670): the same header and addresses, the two high
+ * halves in a dword each, and no other length. */
+static void test_r7xx_packets(void)
+{
+    struct v9x_r6_dma_copy copy;
+    struct v9x_r6_dma_plan plan;
+    v9x_u32 four[V9X_R6_DMA_PACKET_DWORDS_MAX];
+    v9x_u32 five[V9X_R6_DMA_PACKET_DWORDS_MAX];
+    v9x_u32 index;
+
+    base_copy(&copy);
+    CHECK(v9x_r6_dma_plan_copy(&copy, &plan) == V9X_STATUS_OK);
+    for (index = 0ul; index < plan.rows; ++index) {
+        CHECK(v9x_r6_dma_plan_row(&plan, index, 0x12ul,
+                                  V9X_R6_DMA_COPY_DWORDS, four) == 4ul);
+        CHECK(v9x_r6_dma_plan_row(&plan, index, 0x12ul,
+                                  V9X_R7_DMA_COPY_DWORDS, five) == 5ul);
+        CHECK(memcmp(four, five, 3u * sizeof(four[0])) == 0);
+        CHECK(four[3] == 0x00120012ul);
+        CHECK(five[3] == 0x12ul && five[4] == 0x12ul);
+    }
+    CHECK(v9x_r6_dma_plan_row(&plan, 0ul, 0ul, 3ul, five) == 0ul);
+    CHECK(v9x_r6_dma_plan_row(&plan, 0ul, 0ul, 6ul, five) == 0ul);
+}
+
 unsigned int v9x_run_r6_dma_tests(void)
 {
     failures = 0u;
@@ -495,5 +524,6 @@ unsigned int v9x_run_r6_dma_tests(void)
     test_copy_refusals();
     test_copy_past_one_packet();
     test_probe_packets();
+    test_r7xx_packets();
     return failures;
 }
