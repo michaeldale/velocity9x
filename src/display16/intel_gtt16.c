@@ -5,6 +5,7 @@
 #include "velocity9x/diagpaths.h"
 #include "velocity9x/intel_gma.h"
 #include "velocity9x/intel16.h"
+#include "debug16.h"
 
 #define V9X_GTT_CHUNK_DWORDS 4u
 #define V9X_GTT_BUFFER_DWORDS 256u
@@ -65,7 +66,7 @@ static void v9x_write_hex(const char *key, DWORD value)
 {
     char text[9];
     v9x_hex32(text, value);
-    WritePrivateProfileString("IntelGtt", key, text, V9X_DIAG_INTELGTT_TXT);
+    v9x_debug16_write("IntelGtt", key, text, V9X_DIAG_INTELGTT_TXT);
 }
 
 static void v9x_run_key(char *key, DWORD run, char field)
@@ -163,13 +164,13 @@ void V9X_I9XX_FAR v9x_intel_publish_gtt_inventory(void)
     DWORD window;
 
     V9xEnsureDiagDir();
-    WritePrivateProfileString("IntelGtt", 0, 0, V9X_DIAG_INTELGTT_TXT);
-    WritePrivateProfileString("IntelGtt", "Access", "read-only",
+    v9x_debug16_write("IntelGtt", 0, 0, V9X_DIAG_INTELGTT_TXT);
+    v9x_debug16_write("IntelGtt", "Access", "read-only",
                               V9X_DIAG_INTELGTT_TXT);
-    WritePrivateProfileString("IntelGtt", "BarProvenance", "PCI-BAR3-runtime",
+    v9x_debug16_write("IntelGtt", "BarProvenance", "PCI-BAR3-runtime",
                               V9X_DIAG_INTELGTT_TXT);
     if (V9xPciReadIntelGttConfig() == 0u) {
-        WritePrivateProfileString("IntelGtt", "Result", "CONFIG-FAILED",
+        v9x_debug16_write("IntelGtt", "Result", "CONFIG-FAILED",
                                   V9X_DIAG_INTELGTT_TXT);
         return;
     }
@@ -190,14 +191,17 @@ void V9X_I9XX_FAR v9x_intel_publish_gtt_inventory(void)
         v9x_i9xx_gtt_inventory_begin(
             &inventory, V9X_I9XX_GTT_ENTRY_COUNT, v9x_i9xx_bsm, stolen,
             window, v9x_i9xx_first[0]) != V9X_STATUS_OK) {
-        WritePrivateProfileString("IntelGtt", "Result", "CAPTURE-FAILED",
+        v9x_debug16_write("IntelGtt", "Result", "CAPTURE-FAILED",
                                   V9X_DIAG_INTELGTT_TXT);
         return;
     }
 
-    binary = _lcreat(V9X_DIAG_INTELGTT_BIN, 0);
-    if (binary == HFILE_ERROR) {
-        WritePrivateProfileString("IntelGtt", "Result", "FILE-FAILED",
+    /* No file with debug output off; the table is still read and judged. */
+    if (v9x_debug16_on() != 0u) {
+        binary = _lcreat(V9X_DIAG_INTELGTT_BIN, 0);
+    }
+    if (binary == HFILE_ERROR && v9x_debug16_on() != 0u) {
+        v9x_debug16_write("IntelGtt", "Result", "FILE-FAILED",
                                   V9X_DIAG_INTELGTT_TXT);
         return;
     }
@@ -223,7 +227,8 @@ void V9X_I9XX_FAR v9x_intel_publish_gtt_inventory(void)
             }
             v9x_i9xx_gtt_buffer[buffered++] = raw;
             if (buffered == V9X_GTT_BUFFER_DWORDS) {
-                if (_lwrite(binary, (LPCSTR)v9x_i9xx_gtt_buffer,
+                if (binary != HFILE_ERROR &&
+                    _lwrite(binary, (LPCSTR)v9x_i9xx_gtt_buffer,
                             sizeof(v9x_i9xx_gtt_buffer)) !=
                     sizeof(v9x_i9xx_gtt_buffer)) {
                     failed = 1u;
@@ -234,12 +239,14 @@ void V9X_I9XX_FAR v9x_intel_publish_gtt_inventory(void)
         }
         if (failed != 0u) { break; }
     }
-    if (_lclose(binary) == HFILE_ERROR) { failed = 1u; }
+    if (binary != HFILE_ERROR && _lclose(binary) == HFILE_ERROR) {
+        failed = 1u;
+    }
     if (failed != 0u || buffered != 0u ||
         v9x_i9xx_gtt_inventory_finish(
             &inventory, v9x_i9xx_gtt_hash_a, v9x_i9xx_gtt_hash_b) !=
             V9X_STATUS_OK) {
-        WritePrivateProfileString("IntelGtt", "Result", "STREAM-FAILED",
+        v9x_debug16_write("IntelGtt", "Result", "STREAM-FAILED",
                                   V9X_DIAG_INTELGTT_TXT);
         return;
     }
@@ -287,7 +294,7 @@ void V9X_I9XX_FAR v9x_intel_publish_gtt_inventory(void)
             inventory.reserve_physical ||
         inventory.reserve_aperture_offset > window - 4ul) {
         v9x_write_hex("SampleCount", 0ul);
-        WritePrivateProfileString("IntelGtt", "Result", "SAMPLE-REFUSED",
+        v9x_debug16_write("IntelGtt", "Result", "SAMPLE-REFUSED",
                                   V9X_DIAG_INTELGTT_TXT);
         return;
     }
@@ -300,7 +307,7 @@ void V9X_I9XX_FAR v9x_intel_publish_gtt_inventory(void)
     v9x_write_hex("SampleReserveOffset", inventory.reserve_aperture_offset);
     v9x_write_hex("SampleReservePte", reserve_raw);
     v9x_write_hex("SampleReserveData", sample_reserve);
-    WritePrivateProfileString(
+    v9x_debug16_write(
         "IntelGtt", "Result",
         (inventory.flags & V9X_I9XX_GTT_PHASE2_REQUIRED) ==
             V9X_I9XX_GTT_PHASE2_REQUIRED &&

@@ -583,8 +583,8 @@ static int v9x_s15_firmware(DWORD fb_base, DWORD fb_offset)
         return 0;
     }
 
-    log = CreateFileA(V9X_S15_FW_LOG_PATH, GENERIC_WRITE, FILE_SHARE_READ,
-                      0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    log = v9x_debug_file(V9X_S15_FW_LOG_PATH, FILE_SHARE_READ, CREATE_ALWAYS,
+                         FILE_ATTRIBUTE_NORMAL);
     v9x_s15_log_text(log, "[CezanneFirmware]\r\n");
     v9x_s15_log_hex(log, "FbLocationBase=", fb_base);
     v9x_s15_log_hex(log, "FbOffset=", fb_offset);
@@ -679,8 +679,8 @@ static void v9x_s15_cp_test(DWORD fb_offset)
         return;
     }
     v9x_hal->engine_firmware |= V9X_DD_FIRMWARE_CP_TRIED;
-    log = CreateFileA(V9X_S15_CP_LOG_PATH, GENERIC_WRITE, FILE_SHARE_READ,
-                      0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    log = v9x_debug_file(V9X_S15_CP_LOG_PATH, FILE_SHARE_READ, CREATE_ALWAYS,
+                         FILE_ATTRIBUTE_NORMAL);
     v9x_s15_log_text(log, "[CezanneCp]\r\n");
     v9x_s15_log_hex(log, "GrbmGfxIndexBefore=",
                     v9x_s15_read32(V9X_GFX9_GRBM_GFX_INDEX));
@@ -849,8 +849,8 @@ static void v9x_s15_cp_check(void)
         }
     }
 
-    log = CreateFileA(V9X_S15_CP_LOG_PATH, GENERIC_WRITE, FILE_SHARE_READ,
-                      0, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    log = v9x_debug_file(V9X_S15_CP_LOG_PATH, FILE_SHARE_READ, OPEN_ALWAYS,
+                         FILE_ATTRIBUTE_NORMAL);
     if (log != INVALID_HANDLE_VALUE) {
         SetFilePointer(log, 0, 0, FILE_END);
     }
@@ -907,8 +907,8 @@ static void v9x_s15_draw_test(void)
     if (!v9x_s15_cp_running) {
         return;
     }
-    log = CreateFileA(V9X_S15_DR_LOG_PATH, GENERIC_WRITE, FILE_SHARE_READ,
-                      0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    log = v9x_debug_file(V9X_S15_DR_LOG_PATH, FILE_SHARE_READ, CREATE_ALWAYS,
+                         FILE_ATTRIBUTE_NORMAL);
     v9x_s15_log_text(log, "[CezanneDraw]\r\n");
 
     /* The shaders, the fence and the target. */
@@ -1495,8 +1495,8 @@ static void v9x_s15_write_record(void)
 {
     HANDLE file;
 
-    file = CreateFileA(V9X_S15_DMA_LOG_PATH, GENERIC_WRITE, FILE_SHARE_READ,
-                       0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    file = v9x_debug_file(V9X_S15_DMA_LOG_PATH, FILE_SHARE_READ, CREATE_ALWAYS,
+                          FILE_ATTRIBUTE_NORMAL);
     if (file == INVALID_HANDLE_VALUE) {
         return;
     }

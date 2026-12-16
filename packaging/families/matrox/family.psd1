@@ -205,6 +205,8 @@
             @{ Name = 'd3dmode'; Path = 'src\common\d3dmode.c' }
             @{ Name = 'vsync'; Path = 'src\common\vsync.c' }
             @{ Name = 'modes16'; Path = 'src\display16\modes16.c' }
+            # The debug output switch (velocity9x\debug_switch.h).
+            @{ Name = 'debug16'; Path = 'src\display16\debug16.c'; CodeSegment = 'LEAFCODE' }
             # The memory walk's decision half, for mga_hw16.c's hook.
             @{ Name = 'vram_probe'; Path = 'src\common\vram_probe.c' }
             # Which BAR is the control aperture, for millennium_hw16.c's hook.

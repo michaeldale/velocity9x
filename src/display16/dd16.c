@@ -24,6 +24,7 @@
 #include "velocity9x/win9x_ddraw_abi.h"
 #include "velocity9x/probe_counts.h"
 #include "dd16.h"
+#include "debug16.h"
 #include "gdi_accel.h"
 #ifdef V9X_SCREEN_SHADOW
 #include "shadow16.h"
@@ -330,7 +331,7 @@ extern void FAR PASCAL V9xEnsureDiagDir(void);
 static void v9x_dd_trace(const char FAR *stage)
 {
     V9xEnsureDiagDir();
-    WritePrivateProfileString("Velocity9xDDraw", "Stage", stage,
+    v9x_debug16_write("Velocity9xDDraw", "Stage", stage,
                               V9X_DIAG_DDHOOK_INI);
 }
 
@@ -344,7 +345,7 @@ static void v9x_dd_trace(const char FAR *stage)
 static void v9x_dd_trace_good(const char FAR *stage)
 {
     v9x_dd_trace(stage);
-    WritePrivateProfileString("Velocity9xDDraw", "LastGoodStage", stage,
+    v9x_debug16_write("Velocity9xDDraw", "LastGoodStage", stage,
                               V9X_DIAG_DDHOOK_INI);
 }
 
@@ -1622,13 +1623,13 @@ static LONG v9x_hwc_log(WORD function, WORD queried, LPVOID input,
         if (((v9x_hwc_count_hwc + v9x_hwc_count_query +
               v9x_hwc_count_support) & 63ul) == 0ul) {
             v9x_hwc_hex(number, v9x_hwc_count_hwc);
-            WritePrivateProfileString("Velocity9xHwc", "TotalExtHwc", number,
+            v9x_debug16_write("Velocity9xHwc", "TotalExtHwc", number,
                                       V9X_DIAG_HWC_INI);
             v9x_hwc_hex(number, v9x_hwc_count_query);
-            WritePrivateProfileString("Velocity9xHwc", "TotalQueryEscMode",
+            v9x_debug16_write("Velocity9xHwc", "TotalQueryEscMode",
                                       number, V9X_DIAG_HWC_INI);
             v9x_hwc_hex(number, v9x_hwc_count_support);
-            WritePrivateProfileString("Velocity9xHwc", "TotalQuerySupport",
+            v9x_debug16_write("Velocity9xHwc", "TotalQuerySupport",
                                       number, V9X_DIAG_HWC_INI);
         }
         return 0;
@@ -1662,10 +1663,10 @@ static LONG v9x_hwc_log(WORD function, WORD queried, LPVOID input,
     lstrcpy(key, "Call");
     v9x_hwc_hex(number, v9x_hwc_calls);
     lstrcat(key, number + 6);
-    WritePrivateProfileString("Velocity9xHwc", key, line, V9X_DIAG_HWC_INI);
+    v9x_debug16_write("Velocity9xHwc", key, line, V9X_DIAG_HWC_INI);
     ++v9x_hwc_calls;
     v9x_hwc_hex(number, v9x_hwc_calls);
-    WritePrivateProfileString("Velocity9xHwc", "Calls", number,
+    v9x_debug16_write("Velocity9xHwc", "Calls", number,
                               V9X_DIAG_HWC_INI);
     return 0;
 }
@@ -1761,7 +1762,7 @@ static void v9x_hwc_record_value(const char *stage, const char *name,
     lstrcpy(key, stage);
     lstrcat(key, name);
     v9x_hwc_hex(number, value);
-    WritePrivateProfileString("Velocity9xHwc", key, number, V9X_DIAG_HWC_INI);
+    v9x_debug16_write("Velocity9xHwc", key, number, V9X_DIAG_HWC_INI);
 }
 
 static void v9x_hwc_record_engine(const char *stage)
@@ -1856,13 +1857,13 @@ static LONG v9x_hwc_answer(LPVOID input, LPVOID output)
     }
     if (answer.action == V9X_TDFX_HWC_ACTION_TAKE) {
         v9x_hwc_exclusive(answer.action);
-        WritePrivateProfileString("Velocity9xHwc", "Exclusive", "taken",
+        v9x_debug16_write("Velocity9xHwc", "Exclusive", "taken",
                                   V9X_DIAG_HWC_INI);
         v9x_hwc_record_engine("Taken");
     } else if (answer.action == V9X_TDFX_HWC_ACTION_RELEASE) {
         v9x_hwc_record_engine("BeforeRelease");
         v9x_hwc_exclusive(answer.action);
-        WritePrivateProfileString("Velocity9xHwc", "Exclusive", "released",
+        v9x_debug16_write("Velocity9xHwc", "Exclusive", "released",
                                   V9X_DIAG_HWC_INI);
         v9x_hwc_record_engine("Released");
     }
@@ -1987,7 +1988,7 @@ static void v9x_esc_census(WORD function, LPVOID input, LPVOID output)
     line[at] = '\0';
     lstrcpy(key, "Esc");
     v9x_esc_hex(key + 3, slot, 2u);
-    WritePrivateProfileString("Velocity9xEscapes", key, line,
+    v9x_debug16_write("Velocity9xEscapes", key, line,
                               V9X_DIAG_ESC_INI);
 }
 

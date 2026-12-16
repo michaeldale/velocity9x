@@ -91,6 +91,8 @@
             @{ Name = 'd3dmode'; Path = 'src\common\d3dmode.c' }
             @{ Name = 'vsync'; Path = 'src\common\vsync.c' }
             @{ Name = 'modes16'; Path = 'src\display16\modes16.c' }
+            # The debug output switch (velocity9x\debug_switch.h).
+            @{ Name = 'debug16'; Path = 'src\display16\debug16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'sis6326_hw16'; Path = 'src\chipsets\sis\sis6326\sis6326_hw16.c' }
             @{ Name = 'sis_hw16'; Path = 'src\chipsets\sis\sis_hw16.c' }
             @{ Name = 'vbe16'; Path = 'src\display16\hw\vbe16.c' }

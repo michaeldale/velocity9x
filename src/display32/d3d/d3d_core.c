@@ -7399,8 +7399,8 @@ static void v9x_d3d_log_line(const char *path, const char *tag, DWORD a,
     }
     line[length++] = '\r';
     line[length++] = '\n';
-    file = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, 0,
-                       OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    file = v9x_debug_file(path, FILE_SHARE_READ, OPEN_ALWAYS,
+                          FILE_ATTRIBUTE_NORMAL);
     if (file == INVALID_HANDLE_VALUE) {
         return;
     }
@@ -7413,8 +7413,8 @@ static void v9x_d3d_log_line(const char *path, const char *tag, DWORD a,
             DeleteFileA(old_path);
             MoveFileA(path, old_path);
         }
-        file = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, 0,
-                           CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+        file = v9x_debug_file(path, FILE_SHARE_READ, CREATE_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL);
         if (file == INVALID_HANDLE_VALUE) {
             return;
         }

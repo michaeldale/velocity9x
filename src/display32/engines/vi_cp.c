@@ -708,8 +708,8 @@ static void v9x_vi_cp_write_record(DWORD tag, const char *path, DWORD spins)
     DWORD index;
     DWORD completed = v9x_vi_cp_window(V9X_VI_CP_WINDOW_FENCE)[0];
 
-    file = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, 0,
-                       CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    file = v9x_debug_file(path, FILE_SHARE_READ, CREATE_ALWAYS,
+                          FILE_ATTRIBUTE_NORMAL);
     if (file == INVALID_HANDLE_VALUE) {
         return;
     }

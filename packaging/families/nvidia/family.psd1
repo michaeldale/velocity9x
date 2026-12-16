@@ -330,6 +330,8 @@
             # (velocity9x\flip_cursor.h); called from shadow16.c, so beside it.
             @{ Name = 'flip_cursor'; Path = 'src\common\flip_cursor.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'modes16'; Path = 'src\display16\modes16.c' }
+            # The debug output switch (velocity9x\debug_switch.h).
+            @{ Name = 'debug16'; Path = 'src\display16\debug16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'riva128_hw16'; Path = 'src\chipsets\nvidia\riva128\riva128_hw16.c' }
             @{ Name = 'gt218_hw16'; Path = 'src\chipsets\nvidia\gt218\gt218_hw16.c' }
             @{ Name = 'gt218_reserve'; Path = 'src\chipsets\nvidia\gt218\gt218_reserve.c' }

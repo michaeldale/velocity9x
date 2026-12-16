@@ -549,6 +549,8 @@
             @{ Name = 'i9xx_3d_decode'; Path = 'src\chipsets\intel\i9xx_3d_decode.c'; CodeSegment = 'I9XXCODE' }
             @{ Name = 'i9xx_chain'; Path = 'src\chipsets\intel\i9xx_chain.c'; CodeSegment = 'I9XXCODE' }
             @{ Name = 'modes16'; Path = 'src\display16\modes16.c' }
+            # The debug output switch (velocity9x\debug_switch.h).
+            @{ Name = 'debug16'; Path = 'src\display16\debug16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'intel_diag16'; Path = 'src\display16\intel_diag16.c'; CodeSegment = 'I9XXCODE' }
             @{ Name = 'intel_gtt16'; Path = 'src\display16\intel_gtt16.c'; CodeSegment = 'I9XXCODE' }
             @{ Name = 'intel_event16'; Path = 'src\display16\intel_event16.c'; CodeSegment = 'I9XXCODE' }

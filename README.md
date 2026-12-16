@@ -1128,6 +1128,27 @@ The **16-bit colour** selector on the Velocity9x Advanced tab overrides
 the choice, as does `[Velocity9x] HighColor=16` (or `15`) in
 `SYSTEM.INI`. It takes effect after a restart.
 
+## Turning off the debug files
+
+The driver writes debug files to `C:\V9XDIAG` and sends a few lines of text
+to the first serial port (COM1). They are how a problem on your machine gets
+diagnosed, so they are on by default. From 1.9.0 you can turn both off:
+open `C:\WINDOWS\SYSTEM.INI` in Notepad, find the `[Velocity9x]` section
+(add it if it isn't there), put this line in it, and restart.
+
+```
+DebugOutput=0
+```
+
+- **Still written:** `V9XBOOT.INI`, `V9XHW.INI` and `V9XMODES.INI`, and on
+  some GeForce cards `V9XN5CLK.INI`. The settings page reads them. They are
+  a few kilobytes each and don't grow.
+- **Old files stay.** Nothing is deleted; you can delete the rest of
+  `C:\V9XDIAG` yourself. Leave `NOWC.TXT` and `NOSHADOW.TXT` if you put
+  them there: they are settings.
+- **Before you report a problem,** remove the line, restart and make the
+  problem happen again. Without the files there is little to go on.
+
 ## Display Properties
 
 Velocity9x adds the following tabs to Display Properties:

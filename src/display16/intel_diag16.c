@@ -5,6 +5,7 @@
 #include "velocity9x/diagpaths.h"
 #include "velocity9x/intel_gma.h"
 #include "velocity9x/intel16.h"
+#include "debug16.h"
 
 DWORD v9x_i9xx_first[V9X_I9XX_SNAPSHOT_DWORDS];
 DWORD v9x_i9xx_second[V9X_I9XX_SNAPSHOT_DWORDS];
@@ -54,7 +55,7 @@ static void v9x_write_hex(const char *key, DWORD value)
 {
     char text[9];
     v9x_hex32(text, value);
-    WritePrivateProfileString("IntelMmio", key, text, V9X_DIAG_INTELMM_TXT);
+    v9x_debug16_write("IntelMmio", key, text, V9X_DIAG_INTELMM_TXT);
 }
 
 static void v9x_unpack(struct v9x_i9xx_mmio_snapshot *snapshot,
@@ -98,15 +99,15 @@ void V9X_I9XX_FAR v9x_intel_publish_mmio_fingerprint(void)
     char key[5];
 
     V9xEnsureDiagDir();
-    WritePrivateProfileString("IntelMmio", 0, 0, V9X_DIAG_INTELMM_TXT);
-    WritePrivateProfileString("IntelMmio", "Access", "read-only",
+    v9x_debug16_write("IntelMmio", 0, 0, V9X_DIAG_INTELMM_TXT);
+    v9x_debug16_write("IntelMmio", "Access", "read-only",
                               V9X_DIAG_INTELMM_TXT);
-    WritePrivateProfileString("IntelMmio", "BarProvenance", "PCI-BAR0-runtime",
+    v9x_debug16_write("IntelMmio", "BarProvenance", "PCI-BAR0-runtime",
                               V9X_DIAG_INTELMM_TXT);
 
     if (V9xPciReadIntelMmioBar(&bar0) == 0u ||
         V9xMiniI9xxCapture(bar0) == 0u) {
-        WritePrivateProfileString("IntelMmio", "Result", "CAPTURE-FAILED",
+        v9x_debug16_write("IntelMmio", "Result", "CAPTURE-FAILED",
                                   V9X_DIAG_INTELMM_TXT);
         return;
     }
@@ -126,7 +127,7 @@ void V9X_I9XX_FAR v9x_intel_publish_mmio_fingerprint(void)
     }
     if (offsets_ok == 0u ||
         v9x_intel_bridge_mode_geometry(&width, &height, &bpp, &pitch) == 0u) {
-        WritePrivateProfileString("IntelMmio", "Result", "CONTRACT-FAILED",
+        v9x_debug16_write("IntelMmio", "Result", "CONTRACT-FAILED",
                                   V9X_DIAG_INTELMM_TXT);
         return;
     }
@@ -141,7 +142,7 @@ void V9X_I9XX_FAR v9x_intel_publish_mmio_fingerprint(void)
         ? v9x_vbe_vram_reported : 16ul * 1024ul * 1024ul;
     if (v9x_i9xx_analyze_fingerprint(&first, &second, &expected, &result) !=
         V9X_STATUS_OK) {
-        WritePrivateProfileString("IntelMmio", "Result", "DECODE-FAILED",
+        v9x_debug16_write("IntelMmio", "Result", "DECODE-FAILED",
                                   V9X_DIAG_INTELMM_TXT);
         return;
     }
@@ -157,7 +158,7 @@ void V9X_I9XX_FAR v9x_intel_publish_mmio_fingerprint(void)
     v9x_write_hex("PlaneBpp", result.plane_bits_per_pixel);
     v9x_write_hex("PlaneStride", result.plane_stride);
     v9x_write_hex("PlaneAddress", result.plane_address);
-    WritePrivateProfileString(
+    v9x_debug16_write(
         "IntelMmio", "Result",
         (result.flags & V9X_I9XX_FP_PHASE1_REQUIRED) ==
                 V9X_I9XX_FP_PHASE1_REQUIRED ? "PASS" : "REVIEW",

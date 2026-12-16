@@ -6,6 +6,7 @@
 #include "velocity9x/build.h"
 #include "velocity9x/intel_gma.h"
 #include "velocity9x/intel16.h"
+#include "debug16.h"
 
 #define V9X_I9XX_SCRATCH_TARGET_DELTA 0x100ul
 #define V9X_I9XX_SCRATCH_WIDTH        8u
@@ -61,7 +62,7 @@ static void v9x_ring_write_hex(const char *key, DWORD value)
 {
     char text[9];
     v9x_ring_hex32(text, value);
-    WritePrivateProfileString("IntelRing", key, text,
+    v9x_debug16_write("IntelRing", key, text,
                               V9X_DIAG_INTELRNG_TXT);
 }
 
@@ -99,16 +100,16 @@ void V9X_I9XX_FAR v9x_intel_publish_ring_plan(void)
     if (published_this_load != 0u) { return; }
     published_this_load = 1u;
     V9xEnsureDiagDir();
-    WritePrivateProfileString("IntelRing", 0, 0, V9X_DIAG_INTELRNG_TXT);
-    WritePrivateProfileString("IntelRing", "Access", "no-hardware-writes",
+    v9x_debug16_write("IntelRing", 0, 0, V9X_DIAG_INTELRNG_TXT);
+    v9x_debug16_write("IntelRing", "Access", "no-hardware-writes",
                               V9X_DIAG_INTELRNG_TXT);
-    WritePrivateProfileString("IntelRing", "TokenMover",
+    v9x_debug16_write("IntelRing", "TokenMover",
                               v9x_intel_boot_token_mover_state(),
                               V9X_DIAG_INTELRNG_TXT);
-    WritePrivateProfileString("IntelRing", "CaptureBuildId",
+    v9x_debug16_write("IntelRing", "CaptureBuildId",
                               v9x_intel_bridge_build_identity()->build_id,
                               V9X_DIAG_INTELRNG_TXT);
-    WritePrivateProfileString("IntelRing", "ErrataGate", "0",
+    v9x_debug16_write("IntelRing", "ErrataGate", "0",
                               V9X_DIAG_INTELRNG_TXT);
     flush_page_read_0 = V9xPciReadIntelFlushPage(&flush_page_0);
     flush_page_read_1 = V9xPciReadIntelFlushPage(&flush_page_1);
@@ -117,13 +118,13 @@ void V9X_I9XX_FAR v9x_intel_publish_ring_plan(void)
         flush_page_0 != 0xfffffffful;
     v9x_ring_write_hex("FlushPageCfg0", flush_page_0);
     v9x_ring_write_hex("FlushPageCfg1", flush_page_1);
-    WritePrivateProfileString("IntelRing", "FlushPageRead",
+    v9x_debug16_write("IntelRing", "FlushPageRead",
                               flush_page_stable != 0u ? "STABLE" : "REVIEW",
                               V9X_DIAG_INTELRNG_TXT);
     if (v9x_vbe_vram_reported == 0ul || v9x_i9xx_bsm == 0ul ||
         v9x_i9xx_sandbox_calculate(v9x_vbe_vram_reported, v9x_i9xx_bsm,
                                    &layout) != V9X_STATUS_OK) {
-        WritePrivateProfileString("IntelRing", "Result", "LAYOUT-FAILED",
+        v9x_debug16_write("IntelRing", "Result", "LAYOUT-FAILED",
                                   V9X_DIAG_INTELRNG_TXT);
         return;
     }
@@ -135,7 +136,7 @@ void V9X_I9XX_FAR v9x_intel_publish_ring_plan(void)
             V9X_I9XX_SCRATCH_PITCH, V9X_I9XX_SCRATCH_COLOR,
             layout.scratch_offset, layout.scratch_bytes,
             blt, 6ul, &written) != V9X_STATUS_OK || written != 6ul) {
-        WritePrivateProfileString("IntelRing", "Result", "BUILD-FAILED",
+        v9x_debug16_write("IntelRing", "Result", "BUILD-FAILED",
                                   V9X_DIAG_INTELRNG_TXT);
         return;
     }
@@ -147,7 +148,7 @@ void V9X_I9XX_FAR v9x_intel_publish_ring_plan(void)
         v9x_i9xx_decode_phase4_stream(
             blt, 8ul, layout.scratch_offset, layout.scratch_bytes) !=
             V9X_STATUS_OK) {
-        WritePrivateProfileString("IntelRing", "Result", "DECODE-FAILED",
+        v9x_debug16_write("IntelRing", "Result", "DECODE-FAILED",
                                   V9X_DIAG_INTELRNG_TXT);
         return;
     }
@@ -182,11 +183,11 @@ void V9X_I9XX_FAR v9x_intel_publish_ring_plan(void)
                        (layout.ring_bytes - V9X_I9XX_RING_GUARD_BYTES) / 4ul);
     v9x_ring_write_hex("ArmExecutionCrc",
                        v9x_i9xx_phase4_execution_crc(probe, blt));
-    WritePrivateProfileString("IntelRing", "Result",
+    v9x_debug16_write("IntelRing", "Result",
                               flush_page_stable != 0u ? "ERRATA-GATED" :
                                                        "FLUSH-PROBE-REVIEW",
                               V9X_DIAG_INTELRNG_TXT);
-    WritePrivateProfileString(0, 0, 0, V9X_DIAG_INTELRNG_TXT);
+    v9x_debug16_write(0, 0, 0, V9X_DIAG_INTELRNG_TXT);
     v9x_intel_phase4_maybe_run(&layout, probe, blt, flush_page_stable);
 #ifdef V9X_I9XX_PHASE5_EXECUTOR
     /*

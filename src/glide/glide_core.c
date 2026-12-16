@@ -19,6 +19,7 @@
 #include <windows.h>
 #include <stdarg.h>
 #include "velocity9x/diagpaths.h"
+#include "velocity9x/debug_switch.h"
 #include "velocity9x/diag_log.h"
 #include "glide_api.h"
 #include "glide_vertex.h"
@@ -175,6 +176,10 @@ static void v9x_glide_prof_add(unsigned int bucket, v9x_u32 delta)
 
 /* ---- the log ------------------------------------------------------- */
 
+/* The debug output switch (velocity9x\debug_switch.h): 0 until read, 1 off,
+ * 2 on. */
+static v9x_u32 v9x_glide_debug_state;
+
 /* One line, appended: sequence, process, milliseconds, text. Shared with
  * glide_surface.c (glide_surface.h), as gl_icd.c's log is with
  * gl_surface.c; not exported from the DLL. The file rolls over to .OLD
@@ -187,6 +192,13 @@ void v9x_glide_log(const char *text)
     char old_path[MAX_PATH];
     DWORD written;
     int length;
+
+    if (v9x_glide_debug_state == 0ul) {
+        v9x_glide_debug_state = V9X_DEBUG_OUTPUT_READ() ? 2ul : 1ul;
+    }
+    if (v9x_glide_debug_state == 1ul) {
+        return;
+    }
 
     length = wsprintfA(line, "%lu pid=%08lX t=%lu %s\r\n", ++v9x_glide_sequence,
                        GetCurrentProcessId(), GetTickCount(), text);

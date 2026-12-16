@@ -236,9 +236,9 @@ void v9x_trace_flush_fault(DWORD code, DWORD address)
     /* The diag directory normally exists by now (the 16-bit driver creates it
      * at its first boot write), but a fault dump must not depend on that. */
     CreateDirectoryA(V9X_DIAG_DIR, 0);
-    file = CreateFileA(V9X_TRACE_PATH, GENERIC_WRITE,
-                       FILE_SHARE_READ | FILE_SHARE_WRITE, 0, CREATE_ALWAYS,
-                       FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, 0);
+    file = v9x_debug_file(V9X_TRACE_PATH, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                          CREATE_ALWAYS,
+                          FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH);
     if (file == INVALID_HANDLE_VALUE) {
         v9x_fault_flush_active = 0;
         return;
@@ -406,6 +406,37 @@ static void v9x_fault_key(HANDLE file, const char *key, DWORD index,
     v9x_file_text(file, line);
 }
 
+/*
+ * The debug output switch (velocity9x\debug_switch.h), read once and kept:
+ * DriverInit asks first, so a fault record never has to. Every debug file
+ * the HAL writes opens through v9x_debug_file, which fails with the switch
+ * off as CreateFileA does on a disk it cannot write; each writer already
+ * takes that for nothing to do.
+ */
+#define V9X_DEBUG_OFF 1ul
+#define V9X_DEBUG_ON  2ul
+
+static DWORD v9x_debug_state;
+
+int v9x_debug_on(void)
+{
+    if (v9x_debug_state == 0ul) {
+        v9x_debug_state = V9X_DEBUG_OUTPUT_READ() ? V9X_DEBUG_ON
+                                                  : V9X_DEBUG_OFF;
+    }
+    return v9x_debug_state == V9X_DEBUG_ON;
+}
+
+HANDLE v9x_debug_file(const char *path, DWORD share, DWORD disposition,
+                      DWORD attributes)
+{
+    if (!v9x_debug_on()) {
+        return INVALID_HANDLE_VALUE;
+    }
+    return CreateFileA(path, GENERIC_WRITE, share, 0, disposition, attributes,
+                       0);
+}
+
 void v9x_trace_flush_keys(const char *section, const V9X_TRACE_KEY *keys,
                           DWORD count)
 {
@@ -417,9 +448,9 @@ void v9x_trace_flush_keys(const char *section, const V9X_TRACE_KEY *keys,
     if (keys == 0 && section == 0) {
         return;
     }
-    file = CreateFileA(V9X_TRACE_PATH, GENERIC_WRITE,
-                       FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_ALWAYS,
-                       FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, 0);
+    file = v9x_debug_file(V9X_TRACE_PATH, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                          OPEN_ALWAYS,
+                          FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH);
     if (file == INVALID_HANDLE_VALUE) {
         return;
     }
@@ -454,9 +485,9 @@ void v9x_trace_flush_context(const CONTEXT *context)
     if (context == 0) {
         return;
     }
-    file = CreateFileA(V9X_TRACE_PATH, GENERIC_WRITE,
-                       FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_ALWAYS,
-                       FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, 0);
+    file = v9x_debug_file(V9X_TRACE_PATH, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                          OPEN_ALWAYS,
+                          FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH);
     if (file == INVALID_HANDLE_VALUE) {
         return;
     }
@@ -3429,6 +3460,7 @@ DWORD __stdcall DriverInit(DWORD context)
         }
     }
     v9x_hal = shared;
+    (void)v9x_debug_on();
     /* A game's own mode change arrives here inside exclusive mode, with a
      * block the 16-bit side has just filled: the hold goes into it too. */
     v9x_present_publish_hold();

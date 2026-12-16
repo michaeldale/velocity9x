@@ -6,6 +6,7 @@
 #include "velocity9x/hw16.h"
 #include "velocity9x/intel_gma.h"
 #include "velocity9x/intel16.h"
+#include "debug16.h"
 
 DWORD v9x_i9xx_event_value;
 WORD v9x_i9xx_event_count;
@@ -65,7 +66,7 @@ static void v9x_event_write_hex(const char *section, const char *key,
 {
     char text[9];
     v9x_event_hex(text, value);
-    WritePrivateProfileString(section, key, text, V9X_DIAG_INTELEVT_TXT);
+    v9x_debug16_write(section, key, text, V9X_DIAG_INTELEVT_TXT);
 }
 
 void V9X_I9XX_FAR v9x_intel_publish_event(WORD kind, WORD context)
@@ -82,8 +83,13 @@ void V9X_I9XX_FAR v9x_intel_publish_event(WORD kind, WORD context)
     if (V9xMiniI9xxEventCapture(kind, context) == 0u ||
         v9x_i9xx_event_count == 0u ||
         v9x_i9xx_event_count > V9X_I9XX_EVENT_MAX) {
-        WritePrivateProfileString("IntelEvents", "Result", "CAPTURE-FAILED",
+        v9x_debug16_write("IntelEvents", "Result", "CAPTURE-FAILED",
                                   V9X_DIAG_INTELEVT_TXT);
+        return;
+    }
+
+    /* The journal above is the mini-VDD's own; the rest only writes it out. */
+    if (v9x_debug16_on() == 0u) {
         return;
     }
 
@@ -93,12 +99,12 @@ void V9X_I9XX_FAR v9x_intel_publish_event(WORD kind, WORD context)
      * cache before truncating behind its back, or the previous boot's sections
      * can be merged back into the rewritten file; flush again afterwards so
      * the new contents are read from disk. */
-    WritePrivateProfileString(0, 0, 0, V9X_DIAG_INTELEVT_TXT);
+    v9x_debug16_write(0, 0, 0, V9X_DIAG_INTELEVT_TXT);
     file = _lcreat(V9X_DIAG_INTELEVT_TXT, 0);
     if (file == HFILE_ERROR) { return; }
     _lclose(file);
-    WritePrivateProfileString(0, 0, 0, V9X_DIAG_INTELEVT_TXT);
-    WritePrivateProfileString("IntelEvents", "Access", "read-only",
+    v9x_debug16_write(0, 0, 0, V9X_DIAG_INTELEVT_TXT);
+    v9x_debug16_write("IntelEvents", "Access", "read-only",
                               V9X_DIAG_INTELEVT_TXT);
     v9x_event_write_hex("IntelEvents", "Count", v9x_i9xx_event_count);
     v9x_event_write_hex("IntelEvents", "Dropped", v9x_i9xx_event_dropped);
@@ -109,7 +115,7 @@ void V9X_I9XX_FAR v9x_intel_publish_event(WORD kind, WORD context)
         v9x_event_section(section, event);
         for (field = 0u; field < V9X_I9XX_EVENT_DWORDS; ++field) {
             if (V9xMiniI9xxEventDword(event, field) == 0u) {
-                WritePrivateProfileString("IntelEvents", "Result",
+                v9x_debug16_write("IntelEvents", "Result",
                                           "STREAM-FAILED",
                                           V9X_DIAG_INTELEVT_TXT);
                 return;
@@ -118,7 +124,7 @@ void V9X_I9XX_FAR v9x_intel_publish_event(WORD kind, WORD context)
             v9x_event_write_hex(section, v9x_event_fields[field],
                                 record[field]);
         }
-        WritePrivateProfileString(
+        v9x_debug16_write(
             section, "KindText",
             v9x_event_kind_text((WORD)record[V9X_I9XX_EVENT_KIND]),
             V9X_DIAG_INTELEVT_TXT);
@@ -146,7 +152,7 @@ void V9X_I9XX_FAR v9x_intel_publish_event(WORD kind, WORD context)
      * and is excluded from the matrix as a tier-0 display defect. READY
      * therefore asks for boot, disable and mode-switch. The other bits are
      * reported in Coverage for whoever extends the matrix. */
-    WritePrivateProfileString(
+    v9x_debug16_write(
         "IntelEvents", "Result",
         all_safe != 0u && v9x_i9xx_event_dropped == 0u &&
         (coverage & 0x0dul) == 0x0dul ? "READY" : "CAPTURED",
@@ -154,5 +160,5 @@ void V9X_I9XX_FAR v9x_intel_publish_event(WORD kind, WORD context)
     /* Force the cached profile to disk now. A Disable record precedes a
      * VDD handoff that can hard-lock the machine, and a lazily flushed cache
      * would take the only evidence of it down too. */
-    WritePrivateProfileString(0, 0, 0, V9X_DIAG_INTELEVT_TXT);
+    v9x_debug16_write(0, 0, 0, V9X_DIAG_INTELEVT_TXT);
 }

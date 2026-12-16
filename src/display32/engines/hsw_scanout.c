@@ -121,8 +121,8 @@ static void v9x_hsw_report_transcoder(DWORD edp_func_ctl, DWORD chosen_conf)
     HANDLE file;
 
     CreateDirectoryA(V9X_DIAG_DIR, 0);
-    file = CreateFileA(V9X_DIAG_HSW_TRANSCODER_INI, GENERIC_WRITE, 0, 0,
-                       CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    file = v9x_debug_file(V9X_DIAG_HSW_TRANSCODER_INI, 0, CREATE_ALWAYS,
+                          FILE_ATTRIBUTE_NORMAL);
     if (file == INVALID_HANDLE_VALUE) {
         return;
     }

@@ -216,8 +216,8 @@ static void v9x_eg_cp_write_record(DWORD tag)
     DWORD index;
     DWORD slot;
 
-    file = CreateFileA(V9X_EG_CP_LOG_PATH, GENERIC_WRITE, FILE_SHARE_READ, 0,
-                       CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    file = v9x_debug_file(V9X_EG_CP_LOG_PATH, FILE_SHARE_READ, CREATE_ALWAYS,
+                          FILE_ATTRIBUTE_NORMAL);
     if (file == INVALID_HANDLE_VALUE) {
         return;
     }

@@ -37,6 +37,9 @@
  *   - A fixed set of names: V9XGRAB0.BMP to V9XGRAB9.BMP.
  *
  * The tools under tools\diag write only when run, and are not covered.
+ *
+ * SYSTEM.INI's DebugOutput=0 stops the ones nothing reads back:
+ * velocity9x\debug_switch.h says which stay.
  */
 #ifndef VELOCITY9X_DIAGPATHS_H
 #define VELOCITY9X_DIAGPATHS_H

@@ -36,6 +36,7 @@
 
 #include "velocity9x/build.h"
 #include "velocity9x/diagpaths.h"
+#include "velocity9x/debug_switch.h"
 #include "velocity9x/diag_log.h"
 #include "cif_api.h"
 #include "cif_vertex.h"
@@ -263,6 +264,10 @@ static CRITICAL_SECTION v9x_cif_lock;
 
 /* ---- the log --------------------------------------------------------- */
 
+/* The debug output switch (velocity9x\debug_switch.h): 0 until read, 1 off,
+ * 2 on. */
+static v9x_u32 v9x_cif_debug_state;
+
 /* One line, appended. The file rolls over to V9XCIF.OLD at
  * V9X_DIAG_LOG_LIMIT (diag_log.h). */
 static void v9x_cif_log(const char *text)
@@ -272,6 +277,13 @@ static void v9x_cif_log(const char *text)
     char old_path[MAX_PATH];
     DWORD written;
     int length;
+
+    if (v9x_cif_debug_state == 0ul) {
+        v9x_cif_debug_state = V9X_DEBUG_OUTPUT_READ() ? 2ul : 1ul;
+    }
+    if (v9x_cif_debug_state == 1ul) {
+        return;
+    }
 
     CreateDirectoryA(V9X_DIAG_DIR, 0);
     length = wsprintfA(line, "%lu t=%lu %s\r\n", ++v9x_cif_sequence,

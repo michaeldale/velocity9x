@@ -217,9 +217,8 @@ static void v9x_d3d_sis_dump_vram(const char *path, DWORD offset,
         bytes > v9x_hal->fb.vram_bytes - offset) {
         return;
     }
-    file = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, 0,
-                       CREATE_ALWAYS,
-                       FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, 0);
+    file = v9x_debug_file(path, FILE_SHARE_READ, CREATE_ALWAYS,
+                          FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH);
     if (file == INVALID_HANDLE_VALUE) {
         return;
     }
@@ -235,9 +234,8 @@ static void v9x_d3d_sis_log_timeout(DWORD status)
     DWORD current = (v9x_d3d_sis_batches - 1ul) & 1ul;
     DWORD index;
 
-    file = CreateFileA(V9X_D3D_SIS_LOG_PATH, GENERIC_WRITE,
-                       FILE_SHARE_READ, 0, CREATE_ALWAYS,
-                       FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, 0);
+    file = v9x_debug_file(V9X_D3D_SIS_LOG_PATH, FILE_SHARE_READ, CREATE_ALWAYS,
+                          FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH);
     if (file == INVALID_HANDLE_VALUE) {
         return;
     }

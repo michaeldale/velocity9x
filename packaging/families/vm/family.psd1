@@ -198,6 +198,8 @@
             @{ Name = 'd3dmode'; Path = 'src\common\d3dmode.c' }
             @{ Name = 'vsync'; Path = 'src\common\vsync.c' }
             @{ Name = 'modes16'; Path = 'src\display16\modes16.c' }
+            # The debug output switch (velocity9x\debug_switch.h).
+            @{ Name = 'debug16'; Path = 'src\display16\debug16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'vm_policy'; Path = 'src\chipsets\vm\vm_policy.c' }
             @{ Name = 'vm_hw16'; Path = 'src\chipsets\vm\vm_hw16.c' }
             @{ Name = 'vbe16'; Path = 'src\display16\hw\vbe16.c' }

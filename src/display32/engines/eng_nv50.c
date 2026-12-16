@@ -642,9 +642,8 @@ static void v9x_nv50_write_fault(DWORD code, DWORD address)
     DWORD index;
 
     CreateDirectoryA(V9X_DIAG_DIR, 0);
-    file = CreateFileA(V9X_NV50_FAULT_PATH, GENERIC_WRITE, FILE_SHARE_READ,
-                       0, CREATE_ALWAYS,
-                       FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, 0);
+    file = v9x_debug_file(V9X_NV50_FAULT_PATH, FILE_SHARE_READ, CREATE_ALWAYS,
+                          FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH);
     if (file == INVALID_HANDLE_VALUE) {
         return;
     }

@@ -228,8 +228,8 @@ static void v9x_r6_cp_write_record(DWORD tag)
     HANDLE file;
     DWORD index;
 
-    file = CreateFileA(R6CP_LOG_PATH, GENERIC_WRITE, FILE_SHARE_READ, 0,
-                       CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    file = v9x_debug_file(R6CP_LOG_PATH, FILE_SHARE_READ, CREATE_ALWAYS,
+                          FILE_ATTRIBUTE_NORMAL);
     if (file == INVALID_HANDLE_VALUE) {
         return;
     }

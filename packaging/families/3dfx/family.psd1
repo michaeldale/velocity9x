@@ -106,6 +106,8 @@
             @{ Name = 'd3dmode'; Path = 'src\common\d3dmode.c' }
             @{ Name = 'vsync'; Path = 'src\common\vsync.c' }
             @{ Name = 'modes16'; Path = 'src\display16\modes16.c' }
+            # The debug output switch (velocity9x\debug_switch.h).
+            @{ Name = 'debug16'; Path = 'src\display16\debug16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'vsa100_hw16'; Path = 'src\chipsets\tdfx\vsa100\vsa100_hw16.c' }
             # The memory and tile-boundary decodes the read_video_memory hook
             # decides with; host-tested in tests\host\test_vsa100_decode.c.

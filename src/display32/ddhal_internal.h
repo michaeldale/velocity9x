@@ -17,6 +17,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include "velocity9x/debug_switch.h"
 #include "velocity9x/win9x_ddraw_abi.h"
 
 /* C3 negotiation experiment. Stage 1 publishes GetDriverInfo but declines
@@ -383,6 +384,13 @@ void v9x_trace_flush_fault(DWORD code, DWORD address);
 void v9x_trace_flush_context(const CONTEXT *context);
 /* One key of an engine's own section appended to that dump: `name`, then
  * `index` in hex when `indexed`, then the value. */
+/* The debug output switch (velocity9x\debug_switch.h). v9x_debug_file opens
+ * a debug file for writing, or returns INVALID_HANDLE_VALUE with the switch
+ * off; scripts\check-tree.ps1 holds the HAL to it. */
+int v9x_debug_on(void);
+HANDLE v9x_debug_file(const char *path, DWORD share, DWORD disposition,
+                      DWORD attributes);
+
 typedef struct v9x_trace_key {
     const char *name;
     DWORD index;

@@ -23,6 +23,7 @@
 #include "velocity9x/intel_gma.h"
 #include "velocity9x/intel_hsw.h"
 #include "velocity9x/leaf16.h"
+#include "debug16.h"
 
 /* V9XMAPI.INC's numbers and acceptance word. */
 #define V9X_POOL_FN_INFO    0x002Cu
@@ -96,13 +97,13 @@ static void v9x_pool_hex(const char *key, DWORD value)
         text[(28 - shift) / 4] = digits[(value >> shift) & 0x0ful];
     }
     text[8] = '\0';
-    WritePrivateProfileString(V9X_POOL_SECTION, key, text,
+    v9x_debug16_write(V9X_POOL_SECTION, key, text,
                               V9X_DIAG_INTELGTT_TXT);
 }
 
 static void v9x_pool_result(const char *result, DWORD reason)
 {
-    WritePrivateProfileString(V9X_POOL_SECTION, "Result", result,
+    v9x_debug16_write(V9X_POOL_SECTION, "Result", result,
                               V9X_DIAG_INTELGTT_TXT);
     v9x_pool_hex("Reason", reason);
 }
@@ -201,7 +202,7 @@ void V9X_LEAF_FAR v9x_intel_pool_setup(unsigned short device_id)
     v9x_intel_pool_offset = 0ul;
     v9x_intel_pool_bytes = 0ul;
     V9xEnsureDiagDir();
-    WritePrivateProfileString(V9X_POOL_SECTION, 0, 0, V9X_DIAG_INTELGTT_TXT);
+    v9x_debug16_write(V9X_POOL_SECTION, 0, 0, V9X_DIAG_INTELGTT_TXT);
 
     if (device_id != V9X_POOL_DEVICE && device_id != V9X_POOL_DEVICE_GM965 &&
         device_id != V9X_POOL_DEVICE_945GM &&

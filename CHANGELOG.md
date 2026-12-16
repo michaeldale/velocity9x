@@ -28,6 +28,11 @@ build identifier so exact guest-tested binaries remain traceable.
     ([issue](docs/issues/2026-12-16-vm-3dmark03-elephant-ears.md)).
   - QEMU has no 3D of this kind and is unchanged
     ([record](docs/decisions/2026-12-16-vm-qemu-recheck.md)).
+- **All packages: a switch for the debug files and the serial port output**
+  (GitHub issue 48). `DebugOutput=0` in the `[Velocity9x]` section of
+  `SYSTEM.INI` stops both after a restart. They stay on without it. A few
+  small files that the settings page reads are still written
+  ([README](README.md#turning-off-the-debug-files)).
 - **Direct3D: 16-bit grey (L16) volume textures are filled.** They were left
   black in every release that offers L16; 3DMark03 uses two. Run on the HD
   4600 and VMware. The R7 250 shares the path and was not run

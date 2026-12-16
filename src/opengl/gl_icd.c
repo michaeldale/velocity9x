@@ -37,6 +37,7 @@
 #include <windows.h>
 #include "velocity9x/build.h"
 #include "velocity9x/diagpaths.h"
+#include "velocity9x/debug_switch.h"
 #include "velocity9x/diag_log.h"
 #include "gl_state.h"
 #include "gl_surface.h"
@@ -653,6 +654,10 @@ static CRITICAL_SECTION v9x_gl_lock;
 static DWORD v9x_gl_tls = 0xfffffffful;
 static V9X_GL_CONTEXT v9x_gl_contexts[V9X_GL_CONTEXTS_MAX];
 
+/* The debug output switch (velocity9x\debug_switch.h): 0 until read, 1 off,
+ * 2 on. */
+static v9x_u32 v9x_gl_debug_state;
+
 /* One line, appended: sequence, process, text. Open/append/close each time
  * so a process that dies mid-run leaves everything it logged. The file
  * rolls over to V9XGL.OLD at V9X_DIAG_LOG_LIMIT (diag_log.h). */
@@ -664,6 +669,13 @@ void v9x_gl_log(const char *text)
     char old_path[MAX_PATH];
     DWORD written;
     int length;
+
+    if (v9x_gl_debug_state == 0ul) {
+        v9x_gl_debug_state = V9X_DEBUG_OUTPUT_READ() ? 2ul : 1ul;
+    }
+    if (v9x_gl_debug_state == 1ul) {
+        return;
+    }
 
     length = wsprintfA(line, "%lu pid=%08lX %s\r\n", ++v9x_gl_sequence,
                        GetCurrentProcessId(), text);

@@ -28,6 +28,7 @@
 #include "velocity9x/intel_gma.h"
 #include "velocity9x/intel_gen3_3d.h"
 #include "velocity9x/intel16.h"
+#include "debug16.h"
 
 extern DWORD v9x_i9xx_bsm;
 extern DWORD v9x_i9xx_hash_pass_a;
@@ -226,7 +227,7 @@ static DWORD v9x_p5_stream_dwords;
 
 static void v9x_p5_text(const char *key, const char *value)
 {
-    WritePrivateProfileString(V9X_P5_SECTION, key, value,
+    v9x_debug16_write(V9X_P5_SECTION, key, value,
                               V9X_DIAG_INTEL3D0_TXT);
 }
 
@@ -281,12 +282,12 @@ static void v9x_p5_reset_section(void)
      * together: one unexplained missing budget is enough.
      */
     V9xEnsureDiagDir();
-    WritePrivateProfileString(V9X_P5_SECTION, 0, 0,
+    v9x_debug16_write(V9X_P5_SECTION, 0, 0,
                               V9X_DIAG_INTEL3D0_TXT);
     /* Committed before anything is written into the empty section, so a hang
      * during the run cannot leave the previous boot's keys looking like this
      * one's. */
-    WritePrivateProfileString(0, 0, 0, V9X_DIAG_INTEL3D0_TXT);
+    v9x_debug16_write(0, 0, 0, V9X_DIAG_INTEL3D0_TXT);
 }
 
 /*
@@ -309,7 +310,7 @@ static void v9x_p5_reset_section(void)
  */
 static void v9x_p5_flush(void)
 {
-    WritePrivateProfileString(0, 0, 0, V9X_DIAG_INTEL3D0_TXT);
+    v9x_debug16_write(0, 0, 0, V9X_DIAG_INTEL3D0_TXT);
 }
 
 /* A result, then a commit: the last thing written must survive the boot. */

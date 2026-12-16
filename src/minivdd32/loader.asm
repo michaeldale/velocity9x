@@ -747,6 +747,12 @@ ENDIF
 ; 8-byte header in the same layout. V9xVbiosLen is the byte count of the one
 ; being applied; V9xVbiosApplied says whether it went in (or was there).
 V9xVbiosSection  db 'Velocity9x', 0
+; SYSTEM.INI's [Velocity9x] DebugOutput (include\velocity9x\debug_switch.h):
+; 0 silences V9xMini_Serial_Write. Read first thing in Dynamic_Init, which
+; is before the first line is sent.
+V9xDebugKey      db 'DebugOutput', 0
+                 align 4
+V9xDebugOutput   dd 1
 V9xVbiosKey      db 'VbiosPanelPatch', 0
 V9xVbiosHeaderKey db 'VbiosPanelHeader', 0
 V9xVbiosTimingKey db 'VbiosTimingPatch', 0
@@ -1764,6 +1770,8 @@ BeginProc V9xMini_Serial_Write
     pushfd
     pushad
 
+    cmp     V9xDebugOutput, 0
+    je      short V9xMini_Serial_Done
     mov     dx, 03fbh
     in      al, dx
     cmp     al, 0ffh
@@ -8282,6 +8290,14 @@ V9xMini_Vbios_Done:
 EndProc V9xMini_Vbios_Apply
 
 BeginProc MiniVDD_Dynamic_Init
+    pushad
+    mov     eax, 1
+    mov     esi, OFFSET32 V9xVbiosSection
+    mov     edi, OFFSET32 V9xDebugKey
+    VMMcall Get_Profile_Decimal_Int
+    mov     V9xDebugOutput, eax
+    popad
+
     mov     esi, OFFSET32 V9xMiniInitLine
     mov     ecx, V9xMiniInitLineLength
     call    V9xMini_Serial_Write

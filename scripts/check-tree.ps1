@@ -297,6 +297,8 @@ $required = @(
     "src\display16\loader.c",
     "src\display16\palette16.c",
     "src\display16\palette16.h",
+    "src\display16\debug16.c",
+    "src\display16\debug16.h",
     "src\display16\ddi.c",
     "src\display16\dd16.c",
     "src\display16\dd16.h",
@@ -461,6 +463,9 @@ $allowedOsBoundaries = @(
     # The texture pool's setup writes INTELGTT.TXT with the same Win16
     # profile API; its policy is OS-free in src\common\i9xx_pool.c.
     (Join-Path $repoRoot "src\display16\intel_pool16.c"),
+    # The debug output switch reads SYSTEM.INI and wraps the Win16 profile
+    # write for the files it turns off.
+    (Join-Path $repoRoot "src\display16\debug16.c"),
     # The X1300's AtomBIOS timing patch plan: as intel_panel16.c, it writes
     # its record to SYSTEM.INI and V9XHW.INI with the Win16 profile API;
     # the plan itself is OS-free in src\common\atom_vesa.c.
@@ -2292,6 +2297,44 @@ foreach ($pageKey in $pageKeys) {
         -not $propsheetText.Contains($pageKey.Key)) {
         throw ("The settings page and $($pageKey.Reader) must both spell " +
                "the key $($pageKey.Key).")
+    }
+}
+# The debug output switch (include\velocity9x\debug_switch.h, GitHub issue 48).
+# The mini-VDD spells the key itself. A debug file written past the switch
+# would be one the user asked not to have, and nothing else would notice: so
+# the HAL opens files for writing in one place, less the three named here, and
+# the 16-bit driver writes the files that are debug output whole only through
+# debug16.c.
+$debugHeader = Get-Content -Raw -LiteralPath (
+    Join-Path $repoRoot 'include\velocity9x\debug_switch.h')
+$miniText = Get-Content -Raw -LiteralPath (
+    Join-Path $repoRoot 'src\minivdd32\loader.asm')
+if ($debugHeader -notmatch '#define V9X_DEBUG_KEY\s+"DebugOutput"' -or
+    $miniText -notmatch "db 'DebugOutput', 0") {
+    throw 'debug_switch.h and loader.asm must both spell the key DebugOutput.'
+}
+$debugExempt = @{
+    'd3d_dp2_ring.c' = 1    # the Dp2Capture key asks for it
+    'eng_nv50.c'     = 1    # V9XN5CLK.INI, which the settings page reads
+    'ddhal_core.c'   = 2    # v9x_debug_file itself, and V9XTRACE's frame grab
+}
+foreach ($file in Get-ChildItem -LiteralPath (
+        Join-Path $repoRoot 'src\display32') -Recurse -Filter '*.c') {
+    $opens = [regex]::Matches((Get-Content -Raw -LiteralPath $file.FullName),
+                              '\bCreateFileA\([^;]*?GENERIC_WRITE').Count
+    $allowed = if ($debugExempt.ContainsKey($file.Name)) {
+        $debugExempt[$file.Name] } else { 0 }
+    if ($opens -ne $allowed) {
+        throw ("$($file.Name) opens $opens files for writing with CreateFileA; " +
+               "$allowed are allowed. A debug file opens with v9x_debug_file.")
+    }
+}
+foreach ($file in Get-ChildItem -LiteralPath (
+        Join-Path $repoRoot 'src\display16') -Filter '*.c') {
+    if ((Get-Content -Raw -LiteralPath $file.FullName) -match
+        '\bWritePrivateProfileString\([^;]*?V9X_DIAG_(INTELMM|INTELGTT|INTELEVT|INTELRNG|INTEL3D0|DDHOOK|ESC|HWC)_(TXT|INI)\)') {
+        throw ("$($file.Name) writes a debug file past the debug output " +
+               'switch; use v9x_debug16_write.')
     }
 }
 # And the page's "absent means on" reading of GdiAccel is gdi_accel.c's.

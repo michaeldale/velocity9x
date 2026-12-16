@@ -135,8 +135,8 @@ static void v9x_tn_clk_record(const char *result, v9x_status plan_status,
 {
     HANDLE file;
 
-    file = CreateFileA(V9X_TN_CLK_LOG_PATH, GENERIC_WRITE, FILE_SHARE_READ,
-                       0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    file = v9x_debug_file(V9X_TN_CLK_LOG_PATH, FILE_SHARE_READ, CREATE_ALWAYS,
+                          FILE_ATTRIBUTE_NORMAL);
     if (file == INVALID_HANDLE_VALUE) {
         return;
     }

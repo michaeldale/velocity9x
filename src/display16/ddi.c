@@ -30,6 +30,7 @@
  * forms of the driver-object entries, so the calls below need no per-target
  * guard here. */
 #include "dd16.h"
+#include "debug16.h"
 #include "gdi_accel.h"
 #ifdef V9X_HW_CURSOR
 #include "cursor16.h"
@@ -828,6 +829,9 @@ void v9x_serial_write(const char FAR *message)
     BYTE saved_lcr;
     WORD room;
 
+    if (v9x_debug16_on() == 0u) {
+        return;
+    }
     if (v9x_port_in(V9X_COM1_LSR_PORT) == 0xffu) {
         return;
     }
@@ -1229,7 +1233,7 @@ static void v9x_gamma_log(void)
     v9x_gamma_hex(line + 10, (WORD)v9x_gamma_table[0][64] << 8);
     line[14] = ' ';
     v9x_gamma_hex(line + 15, (WORD)v9x_gamma_table[0][128] << 8);
-    WritePrivateProfileString("Velocity9xGamma", "SetsWritesRed64Red128",
+    v9x_debug16_write("Velocity9xGamma", "SetsWritesRed64Red128",
                               line, V9X_DIAG_ESC_INI);
 }
 

@@ -831,8 +831,8 @@ static DWORD v9x_i9xx_cover_write_image(const BYTE *base,
      * truncated file on disk that the retained metadata still described as
      * a valid capture.
      */
-    file = CreateFileA(V9X_DIAG_FRAME_TMP, GENERIC_WRITE, 0, 0,
-                       CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    file = v9x_debug_file(V9X_DIAG_FRAME_TMP, 0, CREATE_ALWAYS,
+                          FILE_ATTRIBUTE_NORMAL);
     if (file == INVALID_HANDLE_VALUE || file == 0) {
         return V9X_D3D_IMAGE_OPEN_FAILED;
     }
