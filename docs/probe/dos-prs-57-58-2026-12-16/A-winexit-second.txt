@@ -1,0 +1,8 @@
+[V9xM13]
+V9XM13 build=3095ffea-dirty
+Mode=03
+Poke=0
+BdaBefore=13
+BdaAfterSet=03
+Seen00=tick=0 bda=03 bios=03
+Result=KEPT

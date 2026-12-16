@@ -641,25 +641,27 @@ V9xVramAsked    dw 0
 V9xInt10GuardCount dd 0
 ; Of those, how many ran later, once their VM owned the CRTC.
 V9xInt10DeferredCount dd 0
-; Each VM's deferred mode set, a word in its control block: the AX to run,
-; 0 for none. _Allocate_Device_CB_Area's offset; 0 = no block, no deferral.
+; Each VM's deferred mode set, in its control block: a word, the AX to run or
+; 0 for none, then the BIOS data area's mode byte as it was when the set was
+; skipped. _Allocate_Device_CB_Area's offset; 0 = no block, no deferral.
+V9X_INT10_CB_BDA_MODE equ 2
 IFDEF V9X_INTEL_MMIO_FINGERPRINT
 ; Per-VM state for the observed page sequence. VMM zeroes this on VM creation.
-HDF_LENGTH  equ 2
-HDF_EXPECT  equ 3
-HDF_PENDING equ 4
-HDF_LIVE    equ 5
-HDF_NESTED  equ 6
-HDF_PAGES   equ 7
-HDF_FRAME   equ 8
-V9X_INT10_CB_BYTES equ 12
+HDF_LENGTH  equ 4
+HDF_EXPECT  equ 5
+HDF_PENDING equ 6
+HDF_LIVE    equ 7
+HDF_NESTED  equ 8
+HDF_PAGES   equ 9
+HDF_FRAME   equ 12
+V9X_INT10_CB_BYTES equ 16
 ELSE
 V9X_INT10_CB_BYTES equ 4
 ENDIF
 V9xInt10CbOffset dd 0
 
 IFDEF V9X_INTEL_MMIO_FINGERPRINT
-; Standard 8-bit packed-pixel VBE modes on the mobile HD 4600.
+; Standard 8-bit packed-pixel VBE modes on Haswell.
 ; Each Pipe A source-size value is (width - 1) << 16 | (height - 1).
 V9xHswDosTarget db 0
 align 4
@@ -1275,6 +1277,7 @@ V9X_INT10_NO_CLEAR       equ 80h        ; AL bit 7: keep video memory
 V9X_INT10_SET_CURSOR_SHAPE equ 01h
 V9X_INT10_SET_CURSOR_POS   equ 02h
 ; BIOS data area, linear offsets in a VM (IBM PC/AT BIOS data area layout).
+V9X_BDA_MODE             equ 449h       ; the mode the BIOS last set
 V9X_BDA_CURSOR           equ 450h       ; 8 words, row:column per page
 V9X_BDA_CURSOR_SHAPE     equ 460h       ; start and end scan lines
 V9X_BDA_ACTIVE_PAGE      equ 462h
@@ -1389,21 +1392,17 @@ ENDIF
     cmp     [ebp.Client_AH], V9X_INT10_SET_MODE
     je      V9xMini_Int10_Pass
 
-IFDEF V9X_INTEL_MMIO_FINGERPRINT
-    ; A DOS VM can enter mode 13h before its next V86 BIOS call. If its
-    ; windowed startup left a deferred mode 03h, replaying it now would
-    ; undo the game's mode switch. The VM's BIOS data records the new mode.
-    cmp     V9xHswDosTarget, 1
-    jne     short VswReplayMode
-    cmp     ax, 0083h
-    jne     short VswReplayMode
-    push    edx
+    ; The set is stale if the BIOS has changed this VM's mode since it was
+    ; skipped: a game can reach mode 13h by a route that does not clear the
+    ; deferral, and replaying the box's first text mode then threw it back
+    ; into text (sdz, GitHub PR 58). The test is for a change, not for a
+    ; graphics mode: a game that ends in a window leaves its own mode in the
+    ; data area, because the text mode it set was skipped, and that one is
+    ; owed.
     mov     edx, [esi.CB_High_Linear]
-    cmp     byte ptr [edx+449h], 13h
-    pop     edx
-    je      V9xMini_Int10_Pass
-VswReplayMode:
-ENDIF
+    mov     cl, [edx + V9X_BDA_MODE]
+    cmp     cl, [esi + edi + V9X_INT10_CB_BDA_MODE]
+    jne     V9xMini_Int10_Pass
 
     ; A BIOS mode set homes the cursor even with AL bit 7 set, and this one
     ; runs at the box's first output, long after DOS put its prompt
@@ -1488,6 +1487,9 @@ V9xMini_Int10_Defer:
     movzx   eax, [ebp.Client_AL]
     or      eax, V9X_INT10_NO_CLEAR
     mov     word ptr [esi + edi], ax
+    mov     edx, [esi.CB_High_Linear]
+    mov     al, [edx + V9X_BDA_MODE]
+    mov     [esi + edi + V9X_INT10_CB_BDA_MODE], al
 
 V9xMini_Int10_Serviced:
     inc     V9xInt10GuardCount
@@ -8451,7 +8453,16 @@ IFDEF V9X_INTEL_MMIO_FINGERPRINT
     out     dx, eax
     mov     dx, 0cfch
     in      eax, dx
+    ; The three Haswell graphics rows: 0412 desktop, 0416 mobile, 041E. The
+    ; desktop HD 4600's BIOS advertises pages its plane cannot reach just as
+    ; the mobile one does (800x600x8: 62 extra pages, row 4200 shows row 104,
+    ; docs\decisions\2026-12-16-dos-prs-57-58.md).
+    cmp     eax, 04128086h
+    je      short HswDosKnownDevice
     cmp     eax, 04168086h
+    je      short HswDosKnownDevice
+    cmp     eax, 041e8086h
+HswDosKnownDevice:
     sete    V9xHswDosTarget
     jne     short HswDosRestorePci
     mov     dx, 0cf8h

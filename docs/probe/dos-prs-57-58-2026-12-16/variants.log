@@ -1,0 +1,37 @@
+v58 pkg=0
+hd4600 finished in 1.8 min: 9 of 9 probe runs exit 0
+[+1:12] reset: boot 511 -> 512
+[+1:14] installed: 9 of 9
+SetModeAx=004F
+SetModeAx=034F
+SetModeAx=034F
+SetModeAx=034F
+SetModeAx=034F
+SetModeAx=034F
+SetModeAx=034F
+SetModeAx=034F
+v57 pkg=0
+hd4600 finished in 1.7 min: 9 of 9 probe runs exit 0
+[+1:10] reset: boot 512 -> 513
+[+1:11] installed: 9 of 9
+SetModeAx=004F
+SetModeAx=004F
+SetModeAx=004F
+SetModeAx=004F
+SetModeAx=004F
+SetModeAx=004F
+SetModeAx=004F
+SetModeAx=004F
+vA2 pkg=0
+hd4600 finished in 2.7 min: 9 of 9 probe runs exit 0
+[+1:07] reset: boot 513 -> 514
+[+2:09] installed: 9 of 9
+SetModeAx=004F
+SetModeAx=004F
+SetModeAx=004F
+SetModeAx=004F
+SetModeAx=004F
+SetModeAx=004F
+SetModeAx=004F
+SetModeAx=004F
+ALLDONE
