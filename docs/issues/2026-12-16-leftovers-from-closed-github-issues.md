@@ -7,7 +7,7 @@ their GitHub issues were closed.
   (3DMark 2001 SE: 2749 on 1.5.0) and was promised a look. The driver neither
   reads nor raises this card's clocks, so it may run at its BIOS's start-up
   speeds. Not confirmed. First step: read them.
-- **HD 5770 unstable above 1 GB of RAM** (GitHub 66, open). Windows Me with
+- **HD 5770 unstable above 1 GB of RAM** (GitHub 21, then 66). Windows Me with
   patcher9x's memory and TLB patches; fine without Velocity9x, by the owner's
   account. Not reproduced here.
 - **HP 530: boxes for Polish letters in Explorer's side pane** (GitHub 49,
