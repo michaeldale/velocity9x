@@ -80,3 +80,8 @@ not run on a real image.
 
 `V9XN5CLK.INI` from Avon1's board reads `raised` with `PerfLevel3=found`, and
 the reporter's reads `kept` with its own level 3 (expected 550/1375).
+
+2026-12-15: the reporter's half holds on 1.8.0: `kept`, `found`,
+550/1375/400, memory running at 399.6
+([record](2026-12-17-github-39-9500gt-ut99-pistol-32bpp-windows.md)). Avon1's
+board has not been run.

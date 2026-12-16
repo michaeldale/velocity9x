@@ -4,6 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2026-12-17 GeForce 9500 GT on 1.8.0 (GitHub issue 39): UT99's pistol flickers, cause unknown; windows drag slowly at 32 bpp, first suspect GDI copies on the CPU until DirectDraw has run; DxDiag's 94 MB is by design; nothing reproduced](2026-12-17-github-39-9500gt-ut99-pistol-32bpp-windows.md)
 - [2026-12-16 VLC's OpenGL output blank above 1024 pixels (GitHub issue 69): the ICD takes 4096 now and reports each card's own limit; 8-bit texture uploads by table, 20 times faster; fixed in source, the reporter's HD 2500 not run; VLC faults on closing, before and after](2026-12-16-vlc-large-video-textures.md)
 - [2026-12-16 Leftovers from closed GitHub issues: HD 5770 clocks and RAM above 1 GB, HP 530's Polish letters, HD 5570's restart hang](2026-12-16-leftovers-from-closed-github-issues.md)
 - [2026-12-16 Ironlake mobile (GitHub issue 28): 3DMark 2001 SE draws right but slowly, 1109; 23% of the run waits for one of two batch slots and 54% is outside the driver (software T&L); Gen4 shares the code](2026-12-16-ironlake-3dmark2001-two-slot-waits.md)
