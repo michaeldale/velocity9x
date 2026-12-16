@@ -57,7 +57,8 @@ against 0 ms before the change
 so a flip never waits for one. The QEMU guest's previous driver build
 was not checked.
 
-QEMU `-vga vmware` runs the same DISPI path and was not run.
+QEMU `-vga vmware` runs the same DISPI path and was not run here; it was on
+2026-12-16 ([record](2026-12-16-vm-qemu-recheck.md)), with the same result.
 
 ## VMware: flips declined, DirectDraw copies
 

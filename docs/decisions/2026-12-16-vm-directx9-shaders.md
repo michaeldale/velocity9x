@@ -79,5 +79,6 @@ purpose made at least 11 of them fail.
 - A subroutine that reads `v#[aL]` of its caller's loop: refused.
 - Fog under ps_3_0 is applied, as the Oland's engine does. Whether Direct3D
   means it to be was not settled.
-- QEMU and VirtualBox with this build.
+- VirtualBox with this build. QEMU was [rechecked](2026-12-16-vm-qemu-recheck.md)
+  the same day.
 - Guests with less memory: the programs' room is 384 KiB, from 256.
