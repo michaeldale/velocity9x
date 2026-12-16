@@ -65,3 +65,10 @@ complete by then. Whose fault it is was not worked out.
 - The HD 2500, VLC 1.0 and KernelEx.
 - A 4096 image on a card that stops at 2048: host tests only.
 - A draw by the CPU path is still reduced to 512.
+
+## On the reporter's PC (2026-12-17)
+
+M-KCC008 (HD 2500, boot 96) has this ICD, `7840EF24...`, copied over the one in
+place without a restart: the render interface is unchanged, and nothing had it
+loaded. The old file is `C:\V9XDIAG\V9XGLOLD.DLL`. Not tried there yet; asked on
+the issue.
