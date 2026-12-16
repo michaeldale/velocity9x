@@ -6,6 +6,32 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.9.0 - not yet released
 
+- **`vm` package: 3D on VMware, drawn by the host's graphics card** (GitHub
+  issue 40, [plan](docs/plans/vm-family.md)). Run on VMware Workstation 26
+  only. It needs "Accelerate 3D graphics" on in the virtual machine's display
+  settings; without it, 3D stays on the CPU as in 1.8.0.
+  - **Direct3D up to DirectX 9, with pixel shader 3.0**, 16- and 24-bit
+    depth, stencil, mipmaps, cube and volume textures and DXT. OpenGL and
+    Glide use it too. Page flips are taken by the driver
+    ([first draws](docs/decisions/2026-12-15-vm-svga3d-engine-draws.md),
+    [DirectX 8](docs/decisions/2026-12-16-vm-pixel-shaders.md),
+    [DirectX 9](docs/decisions/2026-12-16-vm-directx9-shaders.md)).
+  - **What ran.** 3DMark 99 MAX, 3DMark 2001 SE and 3DMark03 complete with no
+    draw refused, and the Aliens vs. Predator 2 demo plays
+    ([3DMark03](docs/decisions/2026-12-16-vm-3dmark03.md),
+    [demo](docs/decisions/2026-12-16-vm-avp2-demo.md)).
+  - **Memory.** 3D takes part of the virtual machine's RAM: a quarter from
+    256 MiB up, at most 128 MiB, and an eighth below that. A 512 MiB machine
+    gave it 96 MiB, a 256 MiB one 64.
+  - **Known fault.** Small holes in the elephant's ears in 3DMark03's Pixel
+    Shader 2.0 test, cause unknown
+    ([issue](docs/issues/2026-12-16-vm-3dmark03-elephant-ears.md)).
+  - QEMU has no 3D of this kind and is unchanged
+    ([record](docs/decisions/2026-12-16-vm-qemu-recheck.md)).
+- **Direct3D: 16-bit grey (L16) volume textures are filled.** They were left
+  black in every release that offers L16; 3DMark03 uses two. Run on the HD
+  4600 and VMware. The R7 250 shares the path and was not run
+  ([record](docs/decisions/2026-12-16-vm-3dmark03.md)).
 - **`intel-gma` package: the desktop GMA 900 of the Intel 915G and 915GV
   (`8086:2582`) installs.** It uses the laptop GMA 900's code, whose
   hardware layout it matches in an owner's survey (GitHub issue 56,

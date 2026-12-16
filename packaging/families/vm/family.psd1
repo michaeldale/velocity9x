@@ -8,13 +8,14 @@
 # PCI\CC_0300 fallback. VMSVGA shares VMware's id and still binds here,
 # unmeasured. The mode is set
 # from the adapter's registers, not VBE (src\chipsets\vm\vm_hw16.c), so the
-# list reaches sizes no virtual BIOS offers, such as 1366x768. Drawing is
-# the CPU's for now: Phase 2 adds the SVGA II FIFO's copies, Phase 5 its 3D.
+# list reaches sizes no virtual BIOS offers, such as 1366x768. GDI and
+# DirectDraw fills and copies are the CPU's; Direct3D, OpenGL and Glide are
+# the host's through SVGA3D where VMware offers it (Phase 5).
 @{
     SchemaVersion = 1
     Id = 'vm'
     DisplayName = 'Virtual machine adapters'
-    Description = 'VMware SVGA II and QEMU standard VGA adapters: register mode set (SVGA II or Bochs DISPI) at any listed size, CPU drawing.'
+    Description = 'VMware SVGA II and QEMU standard VGA adapters: register mode set (SVGA II or Bochs DISPI) at any listed size, CPU 2D drawing; 3D by the host on VMware (SVGA3D).'
 
     Chips = @(
         @{
@@ -27,6 +28,9 @@
             ClockDetector = 'vm-unavailable-v1'
             ModeSwitching = 'vm-registers'
             Acceleration = 'none'
+            # The word stays: SVGA3D is found at each start, and QEMU's -vga
+            # vmware has this id without it. vm_hw16.c then grants the D3D
+            # cap, as Oland's hook does.
             Direct3D = 'not-advertised'
             # Flips by DISPI's offsets where the adapter decodes DISPI (QEMU
             # -vga vmware); VMware's has none, and the driver's descriptor
@@ -241,9 +245,12 @@
 
     Package = @{
         ModesSummary = '640x480 to 1920x1200 (incl. 1366x768) at 8/16/32 bpp'
-        HalDescription = 'V9XHAL.DLL (vidmem, CPU blits only)'
-        TestedStatus = 'In development: vm family Phase 1 (docs/plans/vm-family.md)'
-        CheckRecord = 'docs/decisions/2026-12-14-vm-phase0-survey.md'
+        HalDescription = 'V9XHAL.DLL (vidmem, CPU blits; Direct3D on VMware SVGA3D)'
+        TestedStatus = 'VMware Workstation 26: release probes passing with 3D (2026-12-16). QEMU 11 -vga std and -vga vmware: probes passing, no 3D (2026-12-16). VirtualBox not run'
+        CheckRecord = @(
+            'docs/decisions/2026-12-16-vm-3dmark03.md'
+            'docs/decisions/2026-12-16-vm-qemu-recheck.md'
+        )
     }
 
     # Not on the floppy set: a virtual machine takes the package from a
