@@ -1402,19 +1402,20 @@ $boundarySymbols = @([regex]::Matches($boundaryHeaderText,
 $boundarySymbols += 'v9x_i9xx_sandbox_calculate'
 # And v9x_i9xx_ring_plan, which the GDI copies in LEAFCODE call (gdi_gen3.c).
 $boundarySymbols += 'v9x_i9xx_ring_plan'
-# hsw_config.c is the family's third code segment, HSWCODE. Its twelve calls
+# hsw_config.c is the family's third code segment, HSWCODE. Its fourteen calls
 # are declared far in intel_hsw.h, beside the structures they take, and are
 # held to the same two rules. The eleventh, v9x_intel_hsw_pool_layout, is
 # the Haswell texture pool's (docs\plans\intel-haswell-system-memory-
 # textures.md), called from the DRV's pool setup in another segment; the
-# twelfth, v9x_intel_hsw_memory_khz, the DRAM clock hsw_hw16.c reports.
+# twelfth, v9x_intel_hsw_memory_khz, the DRAM clock hsw_hw16.c reports;
+# the last two, v9x_intel_hsw_ivb_*, the same clocks in Ivy Bridge's fields.
 $hswBoundaryPath = Join-Path $repoRoot "include\velocity9x\intel_hsw.h"
 $hswBoundarySymbols = @([regex]::Matches((Get-Content -LiteralPath $hswBoundaryPath -Raw),
     '\bV9X_I9XX_FAR\s+(v9x_intel_hsw_\w+)\s*\(') |
     ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
-if ($hswBoundarySymbols.Count -ne 12) {
+if ($hswBoundarySymbols.Count -ne 14) {
     throw ("include\velocity9x\intel_hsw.h declares $($hswBoundarySymbols.Count) " +
-           "far hsw_config call(s), not 12; the parse or the header has changed.")
+           "far hsw_config call(s), not 14; the parse or the header has changed.")
 }
 $boundarySymbols += $hswBoundarySymbols
 if ($boundarySymbols.Count -lt 6) {

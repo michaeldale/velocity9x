@@ -165,27 +165,37 @@ static const char *v9x_hsw_rps_status = "not-requested";
 static unsigned long v9x_hsw_rps_cap;
 static unsigned long v9x_hsw_rps_rpnswreq;
 static unsigned long v9x_hsw_rps_rpstat1;
+static unsigned long v9x_hsw_rps_chip;
 
 /*
- * The clocks V9XHW.INI reports for a Haswell row (intel_hw16.c), each 0
- * when unknown: the render clock RPSTAT1 showed after the request at the
- * last engine open, and the DRAM clock read now through the register
- * window (v9x_intel_hsw_memory_khz). Ivy Bridge and Sandy Bridge keep the
- * render clock in other bits and are not asked. Contributed by sdz for the
- * mobile HD 4600 (GitHub PR 52); the same registers on the desktop rows.
+ * The clocks V9XHW.INI reports for a Gen7 row (intel_hw16.c), each 0 when
+ * unknown: the render clock RPSTAT1 showed after the request at the last
+ * engine open, and the DRAM clock read now through the register window.
+ * Contributed by sdz for the mobile HD 4600 (GitHub PR 52); the same
+ * registers on the desktop rows. Ivy Bridge keeps the render clock one bit
+ * higher and the memory reference at bit 8 (velocity9x\intel_hsw.h), and
+ * decodes with its own fields. Sandy Bridge likely shares Ivy Bridge's
+ * fields but is not decoded until one is measured.
  */
 void v9x_hsw_clocks(unsigned long *core_khz, unsigned long *memory_khz)
 {
     unsigned long request;
     unsigned long data;
+    unsigned short ivb = v9x_hsw_rps_chip == V9X_HSW_OPEN_CHIP_IVYBRIDGE;
 
     *core_khz = 0ul;
     *memory_khz = 0ul;
+    if (v9x_hsw_rps_chip == V9X_HSW_OPEN_CHIP_SANDYBRIDGE) {
+        return;
+    }
     if (v9x_hsw_rps_rpstat1 != 0ul && v9x_hsw_rps_rpstat1 != 0xfffffffful) {
-        *core_khz = v9x_intel_hsw_rps_actual_mhz(v9x_hsw_rps_rpstat1) * 1000ul;
+        *core_khz = (ivb ? v9x_intel_hsw_ivb_rps_actual_mhz(v9x_hsw_rps_rpstat1) :
+                           v9x_intel_hsw_rps_actual_mhz(v9x_hsw_rps_rpstat1)) *
+                    1000ul;
     }
     if (v9x_intel_hsw_mmio16_mc_bios(&request, &data)) {
-        *memory_khz = v9x_intel_hsw_memory_khz(request, data);
+        *memory_khz = ivb ? v9x_intel_hsw_ivb_memory_khz(request, data) :
+                            v9x_intel_hsw_memory_khz(request, data);
     }
 }
 
@@ -194,6 +204,7 @@ static void v9x_hsw_request_render_clock(unsigned long chip)
     unsigned long request = 0ul;
     unsigned short answer;
 
+    v9x_hsw_rps_chip = chip;
     if (V9xMiniHswRps(0ul, &v9x_hsw_rps_cap, &v9x_hsw_rps_rpnswreq,
                       &v9x_hsw_rps_rpstat1) != 1u) {
         v9x_hsw_rps_status = "unread";
@@ -691,7 +702,7 @@ const V9X_HW16_DEVICE v9x_ivb_hd4000_device = {
     0x8086u, 0x0162u,
     "Intel HD Graphics 4000 (Ivy Bridge)",
     "8086", "0162",
-    "none",
+    "ivybridge-rps-ddr3",
     "vbe-lfb",
     "directdraw-fill-blt",
     "hardware-gen7",
@@ -719,7 +730,7 @@ const V9X_HW16_DEVICE v9x_ivb_hd4000_mobile_device = {
     0x8086u, 0x0166u,
     "Intel HD Graphics 4000 (Ivy Bridge mobile)",
     "8086", "0166",
-    "none",
+    "ivybridge-rps-ddr3",
     "vbe-lfb",
     "directdraw-fill-blt",
     "hardware-gen7",
@@ -750,7 +761,7 @@ const V9X_HW16_DEVICE v9x_ivb_hd2500_device = {
     0x8086u, 0x0152u,
     "Intel HD Graphics 2500 (Ivy Bridge)",
     "8086", "0152",
-    "none",
+    "ivybridge-rps-ddr3",
     "vbe-lfb",
     "directdraw-fill-blt",
     "hardware-gen7",
