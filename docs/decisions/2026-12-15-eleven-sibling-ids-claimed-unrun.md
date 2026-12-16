@@ -67,6 +67,11 @@ the family's baseline modes. A desktop 945G set to 1 MiB of stolen memory
 may leave no room for the ring: Direct3D would be withheld and
 the desktop still work. A `V9XSURV` report from DOS is the cheapest check.
 
+## Surveyed since
+
+- **`27A2`**: a Fujitsu laptop, GitHub issue 59, 2026-12-16. The assumptions
+  above hold ([record](2026-12-16-945gm-27a2-survey-issue-59.md)). Not run.
+
 ## Left for later
 
 Each needs more than an id:
