@@ -641,10 +641,39 @@ V9xVramAsked    dw 0
 V9xInt10GuardCount dd 0
 ; Of those, how many ran later, once their VM owned the CRTC.
 V9xInt10DeferredCount dd 0
-; Each VM's deferred mode set, a word in its control block: the AX to run,
-; 0 for none. _Allocate_Device_CB_Area's offset; 0 = no block, no deferral.
+; Each VM's deferred mode set, in its control block: a word, the AX to run or
+; 0 for none, then the BIOS data area's mode byte as it was when the set was
+; skipped. _Allocate_Device_CB_Area's offset; 0 = no block, no deferral.
+V9X_INT10_CB_BDA_MODE equ 2
+IFDEF V9X_INTEL_MMIO_FINGERPRINT
+; Per-VM state for the observed page sequence. VMM zeroes this on VM creation.
+HDF_LENGTH  equ 4
+HDF_EXPECT  equ 5
+HDF_PENDING equ 6
+HDF_LIVE    equ 7
+HDF_NESTED  equ 8
+HDF_PAGES   equ 9
+HDF_FRAME   equ 12
+V9X_INT10_CB_BYTES equ 16
+ELSE
 V9X_INT10_CB_BYTES equ 4
+ENDIF
 V9xInt10CbOffset dd 0
+
+IFDEF V9X_INTEL_MMIO_FINGERPRINT
+; Standard 8-bit packed-pixel VBE modes on Haswell.
+; Each Pipe A source-size value is (width - 1) << 16 | (height - 1).
+V9xHswDosTarget db 0
+align 4
+HDF_MODES equ 4
+V9xHswDosPipeSize dd 027f01dfh, 031f0257h, 03ff02ffh, 04ff03ffh
+V9xHswDosModeValid dd 0                  ; bit per validated ModeInfoBlock
+V9xHswDosModeInfo db (HDF_MODES * 256) dup (0)
+V9xHswDosDisplay dd 0       ; BAR0 + 60000h, Pipe A and primary plane A
+V9xHswDosFlips dd 0
+V9xHswDosWaits dd 0
+V9xHswDosCompleted dd 0
+ENDIF
 IFDEF V9X_IO_TRACE
 ; -IoTrace also finds the display adapter and traps its I/O BARs: the first
 ; PCI function of class 030000h (VGA-compatible) with I/O decoding on. Bus 0
@@ -1183,6 +1212,21 @@ EndProc V9xMini_Find_Adapter
 
 ENDIF
 
+IFDEF V9X_INTEL_MMIO_FINGERPRINT
+; AX = VBE mode. On success EAX indexes the four standard mode records.
+BeginProc V9xMini_Hsw_Dos_ModeIndex
+    sub     eax, 101h
+    cmp     eax, 2 * (HDF_MODES - 1)
+    ja      short HswDosUnsupportedMode
+    shr     eax, 1                       ; odd differences are unsupported
+    ret
+HswDosUnsupportedMode:
+    stc
+    ret
+EndProc V9xMini_Hsw_Dos_ModeIndex
+
+ENDIF
+
 IFNDEF V9X_NO_INT10_GUARD
 ; The INT 10h mode-set guard. Hook_V86_Int_Chain procedure: EAX = 10h, EBX =
 ; the current VM, EBP -> its client registers. Carry set: not serviced, pass
@@ -1233,6 +1277,7 @@ V9X_INT10_NO_CLEAR       equ 80h        ; AL bit 7: keep video memory
 V9X_INT10_SET_CURSOR_SHAPE equ 01h
 V9X_INT10_SET_CURSOR_POS   equ 02h
 ; BIOS data area, linear offsets in a VM (IBM PC/AT BIOS data area layout).
+V9X_BDA_MODE             equ 449h       ; the mode the BIOS last set
 V9X_BDA_CURSOR           equ 450h       ; 8 words, row:column per page
 V9X_BDA_CURSOR_SHAPE     equ 460h       ; start and end scan lines
 V9X_BDA_ACTIVE_PAGE      equ 462h
@@ -1245,6 +1290,61 @@ BeginProc V9xMini_Int10_Hook
     VMMcall Get_Sys_VM_Handle           ; EBX = the System VM
     cmp     esi, ebx
     je      V9xMini_Int10_Pass
+IFDEF V9X_INTEL_MMIO_FINGERPRINT
+    ; Experimental read-only counters for the DOS test program.
+    cmp     [ebp.Client_AX], 0df43h
+    jne     short HswDosCheckQuery
+    cmp     [ebp.Client_BX], 742ah
+    jne     HswDosPassQuery
+    cmp     V9xHswDosModeValid, 0
+    je      HswDosPassQuery
+    mov     eax, V9xHswDosFlips
+    mov     [ebp.Client_ECX], eax
+    mov     eax, V9xHswDosWaits
+    mov     [ebp.Client_EDX], eax
+    mov     eax, V9xHswDosCompleted
+    mov     [ebp.Client_EBX], eax
+    mov     [ebp.Client_AX], 0d143h
+    jmp     HswDosServiced
+HswDosCheckQuery:
+    cmp     [ebp.Client_AX], 4f01h
+    jne     HswDosPassQuery
+    cmp     V9xHswDosModeValid, 0
+    je      HswDosPassQuery
+    ; ES:DI is a real-mode caller's 256-byte ModeInfoBlock. Leave special
+    ; addresses and segment-wrapping buffers to the normal BIOS handler.
+    movzx   edi, [ebp.Client_DI]
+    cmp     edi, 0ff00h
+    ja      short HswDosPassQuery
+    movzx   eax, [ebp.Client_ES]
+    shl     eax, 4
+    add     edi, eax
+    cmp     edi, 500h
+    jb      short HswDosPassQuery
+    cmp     edi, 09ff00h
+    ja      short HswDosPassQuery
+    add     edi, [esi.CB_High_Linear]
+    movzx   eax, [ebp.Client_CX]
+    call    V9xMini_Hsw_Dos_ModeIndex
+    jc      short HswDosPassQuery
+    bt      V9xHswDosModeValid, eax
+    jnc     short HswDosPassQuery
+    shl     eax, 8
+    lea     esi, V9xHswDosModeInfo[eax]
+    push    ecx
+    mov     ecx, 64
+    cld
+    rep movsd
+    pop     ecx
+    mov     [ebp.Client_AX], 004fh
+HswDosServiced:
+    pop     edi
+    pop     esi
+    pop     ebx
+    clc
+    ret
+HswDosPassQuery:
+ENDIF
     push    esi
     VxDCall VDD_Get_VM_Info             ; EDI = CRTC owner, ESI = MemC owner
     pop     esi
@@ -1253,6 +1353,33 @@ BeginProc V9xMini_Int10_Hook
     cmp     edi, esi
     jne     V9xMini_Int10_Pass
 
+IFDEF V9X_INTEL_MMIO_FINGERPRINT
+    cmp     V9xHswDosModeValid, 0
+    je      short HswDosOriginalHook
+    mov     edi, V9xInt10CbOffset
+    test    edi, edi
+    jz      short HswDosOriginalHook
+    add     edi, esi
+    cmp     byte ptr [edi+HDF_NESTED], 0
+    jne     V9xMini_Int10_Pass
+    cmp     [ebp.Client_AX], 4f07h
+    jne     short HswDosCheckModeChange
+    cmp     word ptr [edi], 0            ; defer to an outstanding mode set
+    jne     short HswDosClearHistory
+    call    V9xMini_Hsw_Dos_Flip
+    jnc     HswDosServiced
+    jmp     V9xMini_Int10_Pass
+HswDosCheckModeChange:
+    cmp     [ebp.Client_AX], 4f02h
+    je      short HswDosClearHistory
+    cmp     [ebp.Client_AX], 4f06h       ; scanline length may change
+    je      short HswDosClearHistory
+    cmp     [ebp.Client_AH], 0
+    jne     short HswDosOriginalHook
+HswDosClearHistory:
+    mov     byte ptr [edi+HDF_LENGTH], 0
+HswDosOriginalHook:
+ENDIF
     ; The caller owns the CRTC. Run a mode set deferred from its windowed
     ; life before this call, unless this call is a mode set itself.
     mov     edi, V9xInt10CbOffset
@@ -1264,6 +1391,18 @@ BeginProc V9xMini_Int10_Hook
     mov     word ptr [esi + edi], 0
     cmp     [ebp.Client_AH], V9X_INT10_SET_MODE
     je      V9xMini_Int10_Pass
+
+    ; The set is stale if the BIOS has changed this VM's mode since it was
+    ; skipped: a game can reach mode 13h by a route that does not clear the
+    ; deferral, and replaying the box's first text mode then threw it back
+    ; into text (sdz, GitHub PR 58). The test is for a change, not for a
+    ; graphics mode: a game that ends in a window leaves its own mode in the
+    ; data area, because the text mode it set was skipped, and that one is
+    ; owed.
+    mov     edx, [esi.CB_High_Linear]
+    mov     cl, [edx + V9X_BDA_MODE]
+    cmp     cl, [esi + edi + V9X_INT10_CB_BDA_MODE]
+    jne     V9xMini_Int10_Pass
 
     ; A BIOS mode set homes the cursor even with AL bit 7 set, and this one
     ; runs at the box's first output, long after DOS put its prompt
@@ -1326,6 +1465,13 @@ BeginProc V9xMini_Int10_Hook
     jmp     short V9xMini_Int10_Pass
 
 V9xMini_Int10_Windowed:
+IFDEF V9X_INTEL_MMIO_FINGERPRINT
+    mov     edi, V9xInt10CbOffset
+    test    edi, edi
+    jz      short HswDosWindowDone
+    mov     byte ptr [esi+edi+HDF_LENGTH], 0
+HswDosWindowDone:
+ENDIF
     cmp     [ebp.Client_AH], V9X_INT10_SET_MODE
     je      short V9xMini_Int10_Defer
     cmp     [ebp.Client_AX], V9X_INT10_VBE_SET_MODE
@@ -1341,6 +1487,9 @@ V9xMini_Int10_Defer:
     movzx   eax, [ebp.Client_AL]
     or      eax, V9X_INT10_NO_CLEAR
     mov     word ptr [esi + edi], ax
+    mov     edx, [esi.CB_High_Linear]
+    mov     al, [edx + V9X_BDA_MODE]
+    mov     [esi + edi + V9X_INT10_CB_BDA_MODE], al
 
 V9xMini_Int10_Serviced:
     inc     V9xInt10GuardCount
@@ -1357,6 +1506,168 @@ V9xMini_Int10_Pass:
     stc
     ret
 EndProc V9xMini_Int10_Hook
+
+IFDEF V9X_INTEL_MMIO_FINGERPRINT
+; ESI = fullscreen VM, EDI = private VM data. Carry set chains the original
+; request. Recognize a complete ring before predicting its next drawing page.
+BeginProc V9xMini_Hsw_Dos_Flip
+    pushad
+    cmp     [ebp.Client_BX], 1           ; read display start
+    je      HswFlipPass
+    cmp     [ebp.Client_BX], 0
+    jne     HswFlipReset
+    cmp     [ebp.Client_CX], 0
+    jne     HswFlipReset
+    mov     ebx, V9xHswDosDisplay
+    test    ebx, ebx
+    jz      HswFlipReset
+    mov     eax, [ebx+10180h]            ; enabled, indexed 8-bit plane
+    and     eax, 0bf000000h
+    cmp     eax, 088000000h
+    jne     HswFlipReset
+    mov     eax, [ebx+1ch]               ; actual source, independent of CFG
+    mov     ecx, HDF_MODES
+HswFlipFindMode:
+    dec     ecx
+    js      HswFlipReset
+    cmp     eax, V9xHswDosPipeSize[ecx*4]
+    jne     short HswFlipFindMode
+    bt      V9xHswDosModeValid, ecx
+    jnc     HswFlipReset
+    shl     ecx, 8
+    lea     ecx, V9xHswDosModeInfo[ecx]
+    movzx   edx, word ptr [ecx+10h]      ; legacy bytes per scanline
+    cmp     edx, [ebx+10188h]
+    je      short HswFlipStrideOk
+    cmp     V9xVbeCtrlVer, 0300h
+    jb      HswFlipReset
+    movzx   edx, word ptr [ecx+32h]      ; VBE 3 linear bytes per scanline
+    cmp     edx, [ebx+10188h]
+    jne     HswFlipReset
+HswFlipStrideOk:
+    mov     al, [ecx+1dh]
+    inc     al                          ; real number of complete pages, 1..8
+    cmp     al, 2
+    jb      HswFlipReset
+    cmp     al, [edi+HDF_PAGES]
+    je      short HswFlipSameCount
+    mov     [edi+HDF_PAGES], al
+    mov     byte ptr [edi+HDF_LENGTH], 0
+HswFlipSameCount:
+    movzx   ecx, word ptr [ecx+14h]      ; lines per page
+    movzx   eax, [ebp.Client_DX]
+    xor     edx, edx
+    div     ecx
+    test    edx, edx
+    jnz     HswFlipReset
+    movzx   edx, byte ptr [edi+HDF_PAGES]
+    cmp     eax, edx
+    jae     HswFlipReset
+    mov     cl, al                       ; current page index for bit mask
+    inc     al
+    cmp     al, dl
+    jb      short HswFlipNext
+    xor     al, al
+HswFlipNext:
+    cmp     byte ptr [edi+HDF_LENGTH], 0
+    je      HswFlipFirst
+    cmp     cl, [edi+HDF_EXPECT]
+    jne     HswFlipFirst
+    mov     [edi+HDF_EXPECT], al
+    cmp     [edi+HDF_LENGTH], dl
+    jae     short HswFlipTrack
+    inc     byte ptr [edi+HDF_LENGTH]
+    cmp     [edi+HDF_LENGTH], dl
+    jb      HswFlipPass
+    ; Learning used the ordinary BIOS path. Any page may still be visible.
+    mov     byte ptr [edi+HDF_PENDING], 0ffh
+    mov     byte ptr [edi+HDF_LIVE], 0ffh
+HswFlipTrack:
+    mov     edx, 1
+    shl     edx, cl
+    push    edx                          ; requested page bit
+    mov     eax, [ebx+10040h]            ; pipe A physical frame counter
+    cmp     eax, [edi+HDF_FRAME]
+    je      short HswFlipBefore
+    mov     dl, [edi+HDF_PENDING]
+    mov     [edi+HDF_LIVE], dl
+HswFlipBefore:
+    mov     [edi+HDF_FRAME], eax
+    mov     byte ptr [edi+HDF_NESTED], 1
+    mov     ebx, esi
+    movzx   esi, [ebp.Client_DX]
+    Push_Client_State
+    VMMcall Begin_Nest_V86_Exec
+    mov     [ebp.Client_AX], 4f07h
+    mov     [ebp.Client_BX], 80h
+    mov     [ebp.Client_CX], 0
+    mov     [ebp.Client_DX], si
+    mov     eax, 10h
+    VMMcall Exec_Int
+    movzx   esi, [ebp.Client_AX]
+    VMMcall End_Nest_Exec
+    Pop_Client_State
+    pop     edx
+    mov     byte ptr [edi+HDF_NESTED], 0
+    cmp     esi, 004fh
+    jne     HswFlipReset                 ; original immediate request can run
+    mov     [ebp.Client_AX], si
+    inc     V9xHswDosFlips
+    mov     ebx, V9xHswDosDisplay
+    mov     eax, [ebx+10040h]
+    cmp     eax, [edi+HDF_FRAME]
+    je      short HswFlipArmed
+    ; A blank during the BIOS call may have latched either request.
+    mov     cl, [edi+HDF_PENDING]
+    or      cl, dl
+    mov     [edi+HDF_LIVE], cl
+HswFlipArmed:
+    mov     [edi+HDF_FRAME], eax
+    mov     [edi+HDF_PENDING], dl
+    mov     cl, [edi+HDF_EXPECT]
+    mov     edx, 1
+    shl     edx, cl
+    test    [edi+HDF_LIVE], dl
+    jz      short HswFlipDone
+    inc     V9xHswDosWaits
+    mov     esi, eax
+    rdtsc
+    mov     ebp, eax                     ; saved by pushad; client reply is set
+    mov     ecx, 262144
+HswFlipPoll:
+    mov     eax, [ebx+10040h]
+    cmp     eax, esi
+    jne     short HswFlipAdvanced
+    rdtsc
+    sub     eax, ebp
+    cmp     eax, 220000000
+    jae     short HswFlipTimeout
+    dec     ecx
+    jnz     short HswFlipPoll
+HswFlipTimeout:
+    mov     byte ptr [edi+HDF_LENGTH], 0 ; reacquire the ring on a stopped pipe
+    jmp     short HswFlipDone
+HswFlipAdvanced:
+    inc     V9xHswDosCompleted
+    mov     [edi+HDF_FRAME], eax
+    mov     dl, [edi+HDF_PENDING]
+    mov     [edi+HDF_LIVE], dl
+HswFlipDone:
+    popad
+    clc
+    ret
+HswFlipFirst:
+    mov     byte ptr [edi+HDF_LENGTH], 1
+    mov     [edi+HDF_EXPECT], al
+    jmp     short HswFlipPass
+HswFlipReset:
+    mov     byte ptr [edi+HDF_LENGTH], 0
+HswFlipPass:
+    popad
+    stc
+    ret
+EndProc V9xMini_Hsw_Dos_Flip
+ENDIF
 ENDIF
 
 IFDEF V9X_ADVFUNC_SHIELD
@@ -6807,6 +7118,55 @@ V9xMini_Vbe_Query_Record_Depth_Ok:
     cmp     al, 6                       ; direct colour
     jne     V9xMini_Vbe_Query_Record_Reject
 V9xMini_Vbe_Query_Record_Model_Ok:
+IFDEF V9X_INTEL_MMIO_FINGERPRINT
+    cmp     V9xHswDosTarget, 1
+    jne     HswDosCacheDone
+    pushad
+    movzx   eax, cx
+    call    V9xMini_Hsw_Dos_ModeIndex
+    jc      short HswDosCacheExit
+    mov     ebx, eax
+    mov     eax, [esi+12h]               ; height:width from the BIOS
+    rol     eax, 16
+    sub     eax, 10001h                  ; Pipe A source-size encoding
+    cmp     eax, V9xHswDosPipeSize[ebx*4]
+    jne     short HswDosCacheExit
+    cmp     byte ptr [esi+19h], 8
+    jne     short HswDosCacheExit
+    cmp     byte ptr [esi+1bh], 4        ; packed pixel
+    jne     short HswDosCacheExit
+    mov     eax, 4096                    ; 12-bit plane Y offset
+    xor     edx, edx
+    movzx   ecx, word ptr [esi+14h]
+    div     ecx
+    dec     eax                          ; VBE reports *additional* pages
+    mov     edi, ebx
+    shl     edi, 8
+    add     edi, OFFSET32 V9xHswDosModeInfo
+    push    edi
+    mov     ecx, 64
+    cld
+    rep movsd
+    pop     edi
+    cmp     byte ptr [edi+1dh], al
+    jbe     short HswDosBankPages
+    mov     [edi+1dh], al
+HswDosBankPages:
+    cmp     V9xVbeCtrlVer, 0300h
+    jb      short HswDosCacheReady
+    cmp     byte ptr [edi+34h], al
+    jbe     short HswDosLinearPages
+    mov     [edi+34h], al
+HswDosLinearPages:
+    cmp     byte ptr [edi+35h], al
+    jbe     short HswDosCacheReady
+    mov     [edi+35h], al
+HswDosCacheReady:
+    bts     V9xHswDosModeValid, ebx
+HswDosCacheExit:
+    popad
+HswDosCacheDone:
+ENDIF
     mov     word ptr [edi+V9X_VBE_REC_MODE_NUMBER], cx
     mov     ax, word ptr [esi+0]
     mov     word ptr [edi+V9X_VBE_REC_ATTRIBUTES], ax
@@ -8080,6 +8440,68 @@ IFDEF V9X_IO_TRACE
     call    V9xMini_IoTrace_Bars
 ENDIF
 IFNDEF V9X_NO_INT10_GUARD
+IFDEF V9X_INTEL_MMIO_FINGERPRINT
+    ; Integrated graphics at 00:02.0. Preserve the PCI address latch.
+    pushad
+    xor     esi, esi
+    pushfd
+    cli
+    mov     dx, 0cf8h
+    in      eax, dx
+    push    eax
+    mov     eax, 80001000h
+    out     dx, eax
+    mov     dx, 0cfch
+    in      eax, dx
+    ; The three Haswell graphics rows: 0412 desktop, 0416 mobile, 041E. The
+    ; desktop HD 4600's BIOS advertises pages its plane cannot reach just as
+    ; the mobile one does (800x600x8: 62 extra pages, row 4200 shows row 104,
+    ; docs\decisions\2026-12-16-dos-prs-57-58.md).
+    cmp     eax, 04128086h
+    je      short HswDosKnownDevice
+    cmp     eax, 04168086h
+    je      short HswDosKnownDevice
+    cmp     eax, 041e8086h
+HswDosKnownDevice:
+    sete    V9xHswDosTarget
+    jne     short HswDosRestorePci
+    mov     dx, 0cf8h
+    mov     eax, 80001004h
+    out     dx, eax
+    mov     dx, 0cfch
+    in      eax, dx
+    test    al, 2                        ; memory decoding enabled
+    jz      short HswDosRestorePci
+    mov     dx, 0cf8h
+    mov     eax, 80001014h
+    out     dx, eax
+    mov     dx, 0cfch
+    in      eax, dx
+    test    eax, eax                     ; high dword of the 64-bit BAR
+    jnz     short HswDosRestorePci
+    mov     dx, 0cf8h
+    mov     eax, 80001010h
+    out     dx, eax
+    mov     dx, 0cfch
+    in      eax, dx
+    and     eax, 0fff00000h
+    jz      short HswDosRestorePci
+    add     eax, 60000h
+    mov     esi, eax
+HswDosRestorePci:
+    pop     eax
+    mov     dx, 0cf8h
+    out     dx, eax
+    popfd
+    test    esi, esi
+    jz      short HswDosMapDone
+    VMMcall _MapPhysToLinear, <esi, 11000h, 0>
+    cmp     eax, -1
+    je      short HswDosMapDone
+    mov     V9xHswDosDisplay, eax
+HswDosMapDone:
+    popad
+ENDIF
     ; Each VM's deferred mode set lives in its control block, which VMM
     ; zeroes when the VM is created. Without one the guard still skips,
     ; and defers nothing.

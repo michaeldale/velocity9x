@@ -1,0 +1,17 @@
+[V9xPage]
+V9XPAGE build=3095ffea-dirty
+Mode=103
+InfoAx=004F
+YResolution=600
+SetModeAx=004F
+SetStartAx=004F
+GetStartAx=004F
+StartX=0
+StartY=104
+Seconds=15
+AdditionalPages=62
+AskedY=4200
+Ring=0
+Flips=0
+FlipErrors=0
+Result=NOT-PAGED

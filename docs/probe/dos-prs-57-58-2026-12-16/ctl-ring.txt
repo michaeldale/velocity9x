@@ -1,0 +1,17 @@
+[V9xPage]
+V9XPAGE build=3095ffea-dirty
+Mode=103
+InfoAx=004F
+YResolution=600
+SetModeAx=004F
+SetStartAx=004F
+GetStartAx=004F
+StartX=0
+StartY=0
+Seconds=10
+AdditionalPages=62
+AskedY=0
+Ring=1
+Flips=1489592
+FlipErrors=0
+Result=PAGED
