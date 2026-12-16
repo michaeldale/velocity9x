@@ -103,10 +103,11 @@
  * its 32-bit Z is 6 MiB before any texture, so less than the least is not
  * worth starting 3D for. The most is the mini-VDD's
  * (V9XMINI_FN_VM_POOL). */
-#define V9X_VM_POOL_BYTES_MAX      0x04000000ul
+#define V9X_VM_POOL_BYTES_MAX      0x08000000ul
 #define V9X_VM_POOL_BYTES_MIN      0x00800000ul
 #define V9X_VM_HEAP_POOL_MIN       0x02000000ul
 #define V9X_VM_POOL_ROUND_PAGES    4096ul
+#define V9X_VM_POOL_QUARTER_PAGES  0x00010000ul   /* 256 MiB */
 
 /* Bochs DISPI. */
 #define V9X_DISPI_INDEX_PORT       0x01ceu
@@ -234,12 +235,14 @@ v9x_u32 v9x_vm_cursor_define_bytes(v9x_u16 width, v9x_u16 height,
 
 /*
  * How many bytes of guest RAM to ask for on a machine of `pages` 4 KiB
- * pages: the largest power of two within an eighth of it, up to
+ * pages: the largest power of two within a quarter of it, or an eighth of
+ * one under 256 MiB, which Windows needs more of, up to
  * V9X_VM_POOL_BYTES_MAX; 0 when that is under V9X_VM_POOL_BYTES_MIN. The
  * memory is the 3D engine's until Windows restarts.
  */
 v9x_u32 v9x_vm_pool_bytes(v9x_u32 pages);
-/* The next size to try when Windows had no block of `bytes`: half, or 0. */
+/* The next size to try when Windows had no block of `bytes`: a
+ * quarter or a third less, or 0. */
 v9x_u32 v9x_vm_pool_smaller(v9x_u32 bytes);
 /* How much of a block of `bytes` DirectDraw gets as a texture heap: three
  * eighths, since every texture there, every one in video memory and the

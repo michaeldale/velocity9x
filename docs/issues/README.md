@@ -79,6 +79,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ### After 1.0 (the plan's "Not in 1.0")
 
+- [2026-12-16 3DMark03 on VMware: small holes in the marble elephant's ears in the Pixel Shader 2.0 test; parked, not known to be a driver fault, no control picture yet](2026-12-16-vm-3dmark03-elephant-ears.md)
 - [2026-12-15 A DirectDraw flip the driver declines is not presented by DirectDraw: it exchanges the buffers' addresses and copies nothing, so a full-screen program shows every other frame (host captures, VMware 26); fixed for VMware with 3D, open for VMware without it and unchecked on every other family with no display-start control](2026-12-15-declined-flips-show-every-other-frame.md)
 - [2026-12-15 The Gen3 hardware cursor takes 1-bit shapes only, and the vm family is handed colour shapes at the screen's depth by the same display layer, so the Gen3 overlay may never show; not measured on Intel](2026-12-15-gen3-cursor-may-never-take-a-colour-shape.md)
 - [2026-12-15 A full-screen DOS box's text mode shows the cursor but no characters on VMware and QEMU, under vm and under today's vbe alike; the round trip itself works; cause unknown](2026-12-15-vm-dos-box-text-without-glyphs.md)

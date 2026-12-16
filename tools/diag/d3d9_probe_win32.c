@@ -3340,13 +3340,16 @@ typedef HRESULT (WINAPI *d9_lock_box_fn)(D9_OBJECT *, UINT, D9_LOCKED_BOX *,
 typedef HRESULT (WINAPI *d9_unlock_box_fn)(D9_OBJECT *, UINT);
 typedef void (WINAPI *d9_preload_fn)(D9_OBJECT *);
 
+#define D9_FMT_L16 81ul
+
 /*
- * A managed A8R8G8B8 volume of side x side x side and levels levels,
- * level n's slice k red k x 40h plus green n x 40h; 0 when it cannot be
+ * A managed volume of side x side x side and levels levels: A8R8G8B8,
+ * level n's slice k red k x 40h plus green n x 40h, or L16, slice k
+ * k x 4040h, which is k x 40h in eight bits exactly. 0 when it cannot be
  * made or filled.
  */
 static D9_OBJECT *d9_volume_texture(D9_OBJECT *device, UINT side,
-                                    UINT levels)
+                                    UINT levels, DWORD d3d_format)
 {
     D9_OBJECT *volume = 0;
     D9_LOCKED_BOX box;
@@ -3358,7 +3361,7 @@ static D9_OBJECT *d9_volume_texture(D9_OBJECT *device, UINT side,
     UINT s;
 
     hr = ((d9_create_volume_fn)device->vtbl[DEV9_CREATE_VOLUME_TEXTURE])(
-        device, side, side, side, levels, 0ul, D9_FMT_A8R8G8B8,
+        device, side, side, side, levels, 0ul, d3d_format,
         D9_POOL_MANAGED, &volume, 0);
     d9_hx("Volume9CreateHr", (DWORD)hr);
     if (hr != 0 || volume == 0) {
@@ -3382,8 +3385,12 @@ static D9_OBJECT *d9_volume_texture(D9_OBJECT *device, UINT side,
                                        (INT)y * box.row_pitch);
 
                 for (x = 0u; x < s; ++x) {
-                    row[x] = 0xff000000ul | ((DWORD)(z * 0x40u) << 16) |
-                             ((DWORD)(level * 0x40u) << 8);
+                    if (d3d_format == D9_FMT_L16) {
+                        ((WORD *)row)[x] = (WORD)(z * 0x4040u);
+                    } else {
+                        row[x] = 0xff000000ul | ((DWORD)(z * 0x40u) << 16) |
+                                 ((DWORD)(level * 0x40u) << 8);
+                    }
                 }
             }
         }
@@ -3461,10 +3468,14 @@ static int d9_volume9(D9_OBJECT *device)
     static const DWORD level1[4] = {
         0xff004000ul, 0xff004000ul, 0xff404000ul, 0xff404000ul
     };
+    static const DWORD greys[4] = {
+        0xff000000ul, 0xff404040ul, 0xff808080ul, 0xffc0c0c0ul
+    };
     d9_sampler_fn set = (d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE];
     D9_OBJECT *shader = 0;
     D9_OBJECT *volume;
     D9_OBJECT *chain;
+    D9_OBJECT *luminance;
     HRESULT hr;
     int pass = 1;
 
@@ -3477,8 +3488,8 @@ static int d9_volume9(D9_OBJECT *device)
     hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
         device, d9_ps_volume, &shader);
     d9_hx("Volume9PsCreateHr", (DWORD)hr);
-    volume = d9_volume_texture(device, 4u, 1u);
-    chain = d9_volume_texture(device, 4u, 2u);
+    volume = d9_volume_texture(device, 4u, 1u, D9_FMT_A8R8G8B8);
+    chain = d9_volume_texture(device, 4u, 2u, D9_FMT_A8R8G8B8);
     if (hr != 0 || shader == 0 || volume == 0 || chain == 0) {
         d9_line("Volume9", "NO-SHADER-OR-TEXTURE");
         d9_release(shader);
@@ -3502,10 +3513,20 @@ static int d9_volume9(D9_OBJECT *device)
     pass = d9_volume_case(device, shader, "Volume9PsLevel1", level1) && pass;
     set(device, 15ul, D9_SAMP_MIPMAPLODBIAS, 0ul);
     set(device, 15ul, D9_SAMP_MIPFILTER, D9_TEXF_NONE);
+    /* L16, which 3DMark03 makes its volumes of: grey, where published. */
+    luminance = d9_volume_texture(device, 4u, 1u, D9_FMT_L16);
+    if (luminance == 0) {
+        d9_line("Volume9L16", "SKIP-NOT-CREATED");
+    } else {
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul,
+                                                             luminance);
+        pass = d9_volume_case(device, shader, "Volume9L16", greys) && pass;
+    }
     ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 15ul, 0);
     d9_release(shader);
     d9_release(volume);
     d9_release(chain);
+    d9_release(luminance);
     d9_line("Volume9", pass ? "PASS" : "FAIL");
     return pass;
 }

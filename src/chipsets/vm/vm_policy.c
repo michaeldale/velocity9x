@@ -201,19 +201,22 @@ v9x_u32 v9x_vm_cursor_mask_word(const v9x_u8 *mask, v9x_u16 width_bytes,
 
 v9x_u32 v9x_vm_pool_bytes(v9x_u32 pages)
 {
-    /* An eighth of the pages, in bytes: pages * 4096 / 8. Compared in
+    /* A quarter of the pages, or an eighth on a smaller machine: 3DMark03
+     * lost its sky in one of two runs at an eighth of 512 MiB. Compared in
      * pages, so a machine of 4 GiB does not overflow. Windows counts a
      * little less than the machine has - 130,788 of 512 MiB's 131,072 - so
      * the count goes up to a whole 16 MiB first; every guest given a power
      * of two would otherwise get half. */
-    v9x_u32 eighth_pages =
+    v9x_u32 whole_pages =
         (pages / V9X_VM_POOL_ROUND_PAGES +
          (pages % V9X_VM_POOL_ROUND_PAGES != 0ul ? 1ul : 0ul)) *
-        (V9X_VM_POOL_ROUND_PAGES / 8ul);
+        V9X_VM_POOL_ROUND_PAGES;
+    v9x_u32 share_pages =
+        whole_pages / (whole_pages >= V9X_VM_POOL_QUARTER_PAGES ? 4ul : 8ul);
     v9x_u32 bytes = V9X_VM_POOL_BYTES_MAX;
 
     while (bytes >= V9X_VM_POOL_BYTES_MIN) {
-        if (bytes / V9X_VM_FIFO_PAGE_BYTES <= eighth_pages) {
+        if (bytes / V9X_VM_FIFO_PAGE_BYTES <= share_pages) {
             return bytes;
         }
         bytes /= 2ul;
@@ -223,7 +226,10 @@ v9x_u32 v9x_vm_pool_bytes(v9x_u32 pages)
 
 v9x_u32 v9x_vm_pool_smaller(v9x_u32 bytes)
 {
-    bytes /= 2ul;
+    /* A power of two gives way to three quarters of itself, and that to the
+     * next power of two: a quarter or a third less at a time. */
+    bytes = (bytes & (bytes - 1ul)) == 0ul ? bytes / 4ul * 3ul
+                                           : bytes / 3ul * 2ul;
     return bytes >= V9X_VM_POOL_BYTES_MIN ? bytes : 0ul;
 }
 

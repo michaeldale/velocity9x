@@ -12,8 +12,8 @@
 
 #include "velocity9x/types.h"
 
-/* 64 MiB, the most the mini-VDD allocates (V9XMINI_FN_VM_POOL). */
-#define V9X_SVGA3D_POOL_PAGES_MAX  16384ul
+/* 128 MiB, the most the mini-VDD allocates (V9XMINI_FN_VM_POOL). */
+#define V9X_SVGA3D_POOL_PAGES_MAX  32768ul
 #define V9X_SVGA3D_POOL_WORDS      (V9X_SVGA3D_POOL_PAGES_MAX / 32ul)
 #define V9X_SVGA3D_POOL_NONE       0xfffffffful
 

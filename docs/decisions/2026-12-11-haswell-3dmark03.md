@@ -84,3 +84,9 @@ target was offered.
 - Ivy Bridge and Sandy Bridge.
 
 Gates: build-host.ps1, run-checks.ps1.
+
+## Later: the L16 volumes were empty, 2026-12-16
+
+The shared core copied no bytes of an L16 upload, so both volumes read
+black in this run. Fixed, and measured on the HD 4600:
+[record](2026-12-16-vm-3dmark03.md).

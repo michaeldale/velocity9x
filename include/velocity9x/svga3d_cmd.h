@@ -58,6 +58,7 @@
 #define V9X_SVGA3D_X1R5G5B5            4ul
 #define V9X_SVGA3D_A1R5G5B5            5ul
 #define V9X_SVGA3D_A4R4G4B4            6ul
+#define V9X_SVGA3D_LUMINANCE16         13ul
 #define V9X_SVGA3D_DXT1                15ul
 #define V9X_SVGA3D_DXT3                17ul
 #define V9X_SVGA3D_DXT5                19ul

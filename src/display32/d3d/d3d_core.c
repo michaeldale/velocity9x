@@ -8152,6 +8152,10 @@ static void v9x_d3d_surface_cell(const V9X_DD_SURFACE_LCL *lcl, DWORD *edge,
                pf->dwFourCC <= V9X_D3DFMT_DXT5) {
         *edge = V9X_D3D_DXT_BLOCK;
         *bytes = 16ul;
+    } else if (pf->dwFourCC == V9X_D3DFMT_L16) {
+        /* By its code alone, with no bit count (3DMark03's volumes;
+         * V9XD9 Volume9L16 read them black). */
+        *bytes = 2ul;
     }
 }
 

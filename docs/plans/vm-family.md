@@ -238,6 +238,8 @@ unchanged.
     ([record](../decisions/2026-12-16-vm-directx9-shaders.md)).
   - Done 2026-12-16: the Aliens vs. Predator 2 demo, a DirectX 7 game, plays
     ([record](../decisions/2026-12-16-vm-avp2-demo.md)).
+  - Done 2026-12-16: 3DMark03 completes
+    ([record](../decisions/2026-12-16-vm-3dmark03.md)).
   - Next: a DirectX 8 or 9 game, and flips where there is no engine
     ([issue](../issues/2026-12-15-declined-flips-show-every-other-frame.md)).
 - **5c, the Direct3D HAL rows.**

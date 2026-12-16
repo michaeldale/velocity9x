@@ -155,7 +155,7 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_svga_limits = {
     8ul,            /* stencil_bits: D24S8's top byte */
     V9X_D3D_DX9_PS30_LIST, /* dx9_features */
     1ul,            /* alpha_targets */
-    0ul,            /* luminance16 */
+    1ul,            /* luminance16: 3DMark03's volumes */
     0ul,            /* depth32_shift */
     1ul,            /* color_input */
     1ul             /* specular_fog_program */
@@ -194,7 +194,7 @@ static const V9X_D3D_SVGA_FORMAT v9x_d3d_svga_formats[V9X_D3D_SVGA_FORMATS] = {
  * VMware has no such format, nor SVGA3D's own X8L8V8U8, only the BUMP one
  * (V9XD32 T19, boot 45, drew neither; Mesa's svga_format.c says the same).
  */
-#define V9X_D3D_SVGA_FORMATS8 6ul
+#define V9X_D3D_SVGA_FORMATS8 7ul
 
 static const V9X_D3D_SVGA_FORMAT v9x_d3d_svga_formats8[V9X_D3D_SVGA_FORMATS8] =
 {
@@ -209,11 +209,15 @@ static const V9X_D3D_SVGA_FORMAT v9x_d3d_svga_formats8[V9X_D3D_SVGA_FORMATS8] =
     { { 16ul, 0ul, 0ul, 0ul, 1ul }, V9X_SVGA3D_DXT3, V9X_D3DFMT_DXT3, 4ul,
       0ul },
     { { 16ul, 0ul, 0ul, 0ul, 1ul }, V9X_SVGA3D_DXT5, V9X_D3DFMT_DXT5, 4ul,
-      0ul }
+      0ul },
+    /* L, L, L, 1: no alpha of its own. */
+    { { 2ul, 0ul, 0ul, 0ul, 0ul }, V9X_SVGA3D_LUMINANCE16, V9X_D3DFMT_L16,
+      1ul, 0ul }
 };
 
 /* DirectX 7's V8U8, and the masks it states U and V with. */
 #define V9X_D3D_SVGA_DDPF_BUMPDUDV 0x00080000ul
+#define V9X_D3D_SVGA_DDPF_LUMINANCE 0x00020000ul
 
 /*
  * The textures this engine placed whole, in one block each: cubes, volumes
@@ -906,6 +910,11 @@ static const V9X_D3D_SVGA_FORMAT *v9x_d3d_svga_format_of(
             /* With a luminance: masks and no code, as the DirectX 8
              * runtime hands one over (the 4570, boot 260). */
             d3d = V9X_D3DFMT_X8L8V8U8;
+        } else if ((format->dwFlags & V9X_D3D_SVGA_DDPF_LUMINANCE) != 0ul &&
+                   (format->dwFlags & V9X_DDPF_ALPHAPIXELS) == 0ul &&
+                   format->dwRGBBitCount == 16ul &&
+                   format->dwRBitMask == 0xfffful) {
+            d3d = V9X_D3DFMT_L16;
         }
         for (index = 0ul; index < V9X_D3D_SVGA_FORMATS8; ++index) {
             if (v9x_d3d_svga_formats8[index].d3d == d3d) {

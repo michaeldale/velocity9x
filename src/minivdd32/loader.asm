@@ -342,7 +342,7 @@ ENDIF
 
 IFDEF V9X_VM_POOL
 ; VMware SVGA3D's block of guest RAM (V9XMINI_FN_VM_POOL in V9XMAPI.INC).
-V9X_VM_POOL_BYTES_MAX   equ 04000000h
+V9X_VM_POOL_BYTES_MAX   equ 08000000h
 V9X_VM_POOL_PAGE_MAX    equ 0fffffh      ; page numbers below 4 GiB
 V9xVmPoolLinear   dd 0
 V9xVmPoolPhysical dd 0
