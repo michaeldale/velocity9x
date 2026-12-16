@@ -79,6 +79,22 @@
 #define V9X_VBIOS_PANEL_SLOTS    ((v9x_u16)8u)  /* two blocks headed that size */
 #define V9X_VBIOS_PANEL_SPLIT    ((v9x_u16)9u)  /* crosses a 16 KiB PAM half */
 #define V9X_VBIOS_PANEL_BLANK    ((v9x_u16)10u) /* a blank slot to fill */
+#define V9X_VBIOS_PANEL_NO_VBT   ((v9x_u16)11u) /* no usable panel timing */
+
+/*
+ * The panel's timing where there is no EDID: the BIOS's own tables, as
+ * Linux's i915 reads them (intel_bios.c, intel_vbt_defs.h). "$VBT" heads a
+ * structure whose dword at 28 is the offset of a BIOS_DATA_BLOCK; that one
+ * is a 16-byte signature, version, header size and total size, then blocks
+ * of an id byte, a size word and the data. Block 40's first byte is the
+ * panel type. Block 41 holds, after a count byte, 9 bytes a type: offset and
+ * size of three entries, the second an 18-byte detailed timing descriptor in
+ * block 42. Offsets are from the BIOS_DATA_BLOCK.
+ */
+#define V9X_VBIOS_BDB_LVDS_OPTIONS ((v9x_u8)40u)
+#define V9X_VBIOS_BDB_LFP_POINTERS ((v9x_u8)41u)
+#define V9X_VBIOS_BDB_LFP_DATA     ((v9x_u8)42u)
+#define V9X_VBIOS_PANEL_TYPES      ((v9x_u16)16u)
 
 struct v9x_vbios_patch {
     v9x_u16 rom_offset;     /* of the descriptor, from C0000h */
@@ -106,6 +122,15 @@ v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan(const v9x_u8 *rom,
                                           v9x_u16 rom_bytes,
                                           const v9x_u8 *edid,
                                           struct v9x_vbios_patch *patch);
+
+/*
+ * The same plan with the panel's timing taken from the BIOS's own tables
+ * (above), for a panel with no EDID: GitHub issue 59's Fujitsu. NO_VBT when
+ * any step of the way to the descriptor does not check out.
+ */
+v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan_vbt(const v9x_u8 *rom,
+                                              v9x_u16 rom_bytes,
+                                              struct v9x_vbios_patch *patch);
 
 /*
  * The SYSTEM.INI record the mini-VDD parses, fixed width so the assembly

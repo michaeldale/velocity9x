@@ -18,6 +18,17 @@
 #define V9X_VBIOS_TABLE_MODE_1 ((v9x_u8)0x32u)
 #define V9X_VBIOS_TABLE_MODE_2 ((v9x_u8)0x34u)
 
+/* The VBT's and the BIOS_DATA_BLOCK's headers (vbios_panel.h). */
+#define V9X_VBIOS_VBT_BDB_OFFSET ((v9x_u16)28u)
+#define V9X_VBIOS_VBT_BYTES      ((v9x_u16)32u)
+#define V9X_VBIOS_BDB_HEADER     ((v9x_u16)18u)
+#define V9X_VBIOS_BDB_SIZE       ((v9x_u16)20u)
+#define V9X_VBIOS_BDB_BYTES      ((v9x_u16)22u)
+#define V9X_VBIOS_BLOCK_BYTES    ((v9x_u16)3u)
+/* Block 41: a count byte, then 9 bytes a type, the timing's pointer third. */
+#define V9X_VBIOS_POINTER_BYTES  ((v9x_u16)9u)
+#define V9X_VBIOS_POINTER_DTD    ((v9x_u16)4u)
+
 /* Offsets within a panel slot's header. */
 #define V9X_VBIOS_SLOT_WIDTH ((v9x_u16)2u)
 #define V9X_VBIOS_SLOT_HEIGHT ((v9x_u16)4u)
@@ -157,42 +168,156 @@ static v9x_u16 v9x_vbios_find_blank(const v9x_u8 *rom, v9x_u16 rom_bytes,
     return 0u;
 }
 
-v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan(const v9x_u8 *rom,
-                                          v9x_u16 rom_bytes,
-                                          const v9x_u8 *edid,
-                                          struct v9x_vbios_patch *patch)
+/*
+ * The bytes of the image to search, or 0 when it is not an option ROM. The
+ * ROM's own length bounds it, so bytes past its end that happen to be
+ * readable are never taken for a table.
+ */
+static v9x_u16 v9x_vbios_length(const v9x_u8 *rom, v9x_u16 rom_bytes)
 {
-    struct v9x_edid_summary summary;
+    v9x_u16 length;
+
+    if (rom_bytes <= V9X_VBIOS_LENGTH_BYTE ||
+        rom[0] != V9X_VBIOS_SIGNATURE_0 || rom[1] != V9X_VBIOS_SIGNATURE_1) {
+        return 0u;
+    }
+    length = (v9x_u16)rom[V9X_VBIOS_LENGTH_BYTE];
+    if (length == 0u) {
+        return 0u;
+    }
+    /* 128 or more blocks is 64 KiB, which no 16-bit offset reaches past. */
+    if (length < 128u && (v9x_u16)(length * 512u) < rom_bytes) {
+        rom_bytes = (v9x_u16)(length * 512u);
+    }
+    return rom_bytes;
+}
+
+/*
+ * The BIOS_DATA_BLOCK's offset in the ROM and its end, from the first $VBT
+ * whose data block checks out; 0 if none does.
+ */
+static v9x_u16 v9x_vbios_find_bdb(const v9x_u8 *rom, v9x_u16 rom_bytes,
+                                  v9x_u32 *end)
+{
+    v9x_u32 at;
+
+    for (at = 0ul; at + V9X_VBIOS_VBT_BYTES <= (v9x_u32)rom_bytes; ++at) {
+        const v9x_u8 *vbt = &rom[(v9x_u16)at];
+        const v9x_u8 *bdb;
+        v9x_u32 base;
+
+        if (vbt[0] != (v9x_u8)'$' || vbt[1] != (v9x_u8)'V' ||
+            vbt[2] != (v9x_u8)'B' || vbt[3] != (v9x_u8)'T') {
+            continue;
+        }
+        /* The offset is a dword; one past 64 KiB is not in this image. */
+        if (v9x_vbios_word(&vbt[V9X_VBIOS_VBT_BDB_OFFSET + 2u]) != 0u) {
+            continue;
+        }
+        base = at + v9x_vbios_word(&vbt[V9X_VBIOS_VBT_BDB_OFFSET]);
+        if (base + V9X_VBIOS_BDB_BYTES > (v9x_u32)rom_bytes) {
+            continue;
+        }
+        bdb = &rom[(v9x_u16)base];
+        if (bdb[0] != (v9x_u8)'B' || bdb[1] != (v9x_u8)'I' ||
+            bdb[2] != (v9x_u8)'O' || bdb[3] != (v9x_u8)'S') {
+            continue;
+        }
+        *end = base + v9x_vbios_word(&bdb[V9X_VBIOS_BDB_SIZE]);
+        if (*end > (v9x_u32)rom_bytes) {
+            continue;
+        }
+        return (v9x_u16)base;
+    }
+    return 0u;
+}
+
+/* The ROM offset of block id's data, its size in *bytes; 0 if it is absent
+ * or any block on the way runs past the end. */
+static v9x_u16 v9x_vbios_bdb_block(const v9x_u8 *rom, v9x_u16 bdb,
+                                   v9x_u32 end, v9x_u8 id, v9x_u16 *bytes)
+{
+    v9x_u32 at = (v9x_u32)bdb +
+                 v9x_vbios_word(&rom[bdb + V9X_VBIOS_BDB_HEADER]);
+
+    *bytes = 0u;
+    while (at + V9X_VBIOS_BLOCK_BYTES <= end) {
+        v9x_u16 size = v9x_vbios_word(&rom[(v9x_u16)at + 1u]);
+
+        if (at + V9X_VBIOS_BLOCK_BYTES + size > end) {
+            return 0u;
+        }
+        if (rom[(v9x_u16)at] == id) {
+            *bytes = size;
+            return (v9x_u16)(at + V9X_VBIOS_BLOCK_BYTES);
+        }
+        at += (v9x_u32)V9X_VBIOS_BLOCK_BYTES + size;
+    }
+    return 0u;
+}
+
+/*
+ * The ROM offset of the panel's detailed timing descriptor, or 0. The
+ * pointer must be inside block 41, name 18 bytes, and land inside block 42.
+ */
+static v9x_u16 v9x_vbios_find_timing(const v9x_u8 *rom, v9x_u16 rom_bytes)
+{
+    v9x_u32 end = 0ul;
+    v9x_u32 timing;
+    v9x_u16 bdb = v9x_vbios_find_bdb(rom, rom_bytes, &end);
+    v9x_u16 options;
+    v9x_u16 pointers;
+    v9x_u16 data;
+    v9x_u16 bytes;
+    v9x_u16 type;
+    v9x_u16 entry;
+
+    if (bdb == 0u) {
+        return 0u;
+    }
+    options = v9x_vbios_bdb_block(rom, bdb, end, V9X_VBIOS_BDB_LVDS_OPTIONS,
+                                  &bytes);
+    if (options == 0u || bytes == 0u) {
+        return 0u;
+    }
+    type = (v9x_u16)rom[options];
+    if (type >= V9X_VBIOS_PANEL_TYPES) {
+        return 0u;
+    }
+    pointers = v9x_vbios_bdb_block(rom, bdb, end, V9X_VBIOS_BDB_LFP_POINTERS,
+                                   &bytes);
+    entry = (v9x_u16)(type * V9X_VBIOS_POINTER_BYTES + V9X_VBIOS_POINTER_DTD);
+    if (pointers == 0u || entry + 3u > bytes ||
+        rom[pointers + entry + 2u] != (v9x_u8)V9X_VBIOS_DTD_BYTES) {
+        return 0u;
+    }
+    timing = (v9x_u32)bdb + v9x_vbios_word(&rom[pointers + entry]);
+    data = v9x_vbios_bdb_block(rom, bdb, end, V9X_VBIOS_BDB_LFP_DATA, &bytes);
+    if (data == 0u || timing < (v9x_u32)data ||
+        timing + V9X_VBIOS_DTD_BYTES > (v9x_u32)data + bytes) {
+        return 0u;
+    }
+    return (v9x_u16)timing;
+}
+
+/*
+ * The plan for a panel of width x height whose descriptor is at timing, 18
+ * bytes. rom_bytes is v9x_vbios_length's answer.
+ */
+static v9x_u16 v9x_vbios_plan_timing(const v9x_u8 *rom, v9x_u16 rom_bytes,
+                                     const v9x_u8 *timing, v9x_u16 width,
+                                     v9x_u16 height,
+                                     struct v9x_vbios_patch *patch)
+{
     v9x_u16 table;
     v9x_u16 slot;
     v9x_u16 count;
-    v9x_u16 length;
     v9x_u16 offset;
     v9x_u16 first;
     v9x_u16 last;
     v9x_u16 index;
     v9x_u16 same = 1u;
     v9x_u16 blank = 0u;
-
-    v9x_vbios_zero(patch);
-    if (v9x_edid_parse(edid, &summary) != V9X_TRUE) {
-        return V9X_VBIOS_PANEL_NO_EDID;
-    }
-
-    /* The ROM's own length bounds the search, so bytes past its end that
-     * happen to be readable are never taken for a table. */
-    if (rom_bytes <= V9X_VBIOS_LENGTH_BYTE ||
-        rom[0] != V9X_VBIOS_SIGNATURE_0 || rom[1] != V9X_VBIOS_SIGNATURE_1) {
-        return V9X_VBIOS_PANEL_NOT_ROM;
-    }
-    length = (v9x_u16)rom[V9X_VBIOS_LENGTH_BYTE];
-    if (length == 0u) {
-        return V9X_VBIOS_PANEL_NOT_ROM;
-    }
-    /* 128 or more blocks is 64 KiB, which no 16-bit offset reaches past. */
-    if (length < 128u && (v9x_u16)(length * 512u) < rom_bytes) {
-        rom_bytes = (v9x_u16)(length * 512u);
-    }
 
     table = v9x_vbios_find_table(rom, rom_bytes, &count);
     if (count == 0u) {
@@ -201,9 +326,7 @@ v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan(const v9x_u8 *rom,
     if (count != 1u) {
         return V9X_VBIOS_PANEL_TABLES;
     }
-    slot = v9x_vbios_find_slot(rom, rom_bytes, table,
-                               summary.preferred_width,
-                               summary.preferred_height, &count);
+    slot = v9x_vbios_find_slot(rom, rom_bytes, table, width, height, &count);
     if (count != 0u && count != 1u) {
         return V9X_VBIOS_PANEL_SLOTS;
     }
@@ -231,11 +354,11 @@ v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan(const v9x_u8 *rom,
                                    (offset / (V9X_VBIOS_PAM_HALF_BYTES * 2u)));
     patch->pam_rw = ((offset / V9X_VBIOS_PAM_HALF_BYTES) & 1u) != 0u ?
                     V9X_VBIOS_PAM_HIGH_RW : V9X_VBIOS_PAM_LOW_RW;
-    patch->width = summary.preferred_width;
-    patch->height = summary.preferred_height;
+    patch->width = width;
+    patch->height = height;
     for (index = 0u; index < V9X_VBIOS_DTD_BYTES; ++index) {
         patch->old_bytes[index] = rom[offset + index];
-        patch->new_bytes[index] = edid[V9X_VBIOS_EDID_DTD + index];
+        patch->new_bytes[index] = timing[index];
         if (patch->old_bytes[index] != patch->new_bytes[index]) {
             same = 0u;
         }
@@ -254,14 +377,69 @@ v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan(const v9x_u8 *rom,
     patch->header_new[0] = V9X_VBIOS_SLOT_MARK_0;
     patch->header_new[1] = V9X_VBIOS_SLOT_MARK_1;
     patch->header_new[V9X_VBIOS_SLOT_WIDTH] =
-        (v9x_u8)(summary.preferred_width & 0xFFu);
+        (v9x_u8)(width & 0xFFu);
     patch->header_new[V9X_VBIOS_SLOT_WIDTH + 1u] =
-        (v9x_u8)(summary.preferred_width >> 8);
+        (v9x_u8)(width >> 8);
     patch->header_new[V9X_VBIOS_SLOT_HEIGHT] =
-        (v9x_u8)(summary.preferred_height & 0xFFu);
+        (v9x_u8)(height & 0xFFu);
     patch->header_new[V9X_VBIOS_SLOT_HEIGHT + 1u] =
-        (v9x_u8)(summary.preferred_height >> 8);
+        (v9x_u8)(height >> 8);
     return V9X_VBIOS_PANEL_BLANK;
+}
+
+v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan(const v9x_u8 *rom,
+                                          v9x_u16 rom_bytes,
+                                          const v9x_u8 *edid,
+                                          struct v9x_vbios_patch *patch)
+{
+    struct v9x_edid_summary summary;
+
+    v9x_vbios_zero(patch);
+    if (v9x_edid_parse(edid, &summary) != V9X_TRUE) {
+        return V9X_VBIOS_PANEL_NO_EDID;
+    }
+    rom_bytes = v9x_vbios_length(rom, rom_bytes);
+    if (rom_bytes == 0u) {
+        return V9X_VBIOS_PANEL_NOT_ROM;
+    }
+    return v9x_vbios_plan_timing(rom, rom_bytes, &edid[V9X_VBIOS_EDID_DTD],
+                                 summary.preferred_width,
+                                 summary.preferred_height, patch);
+}
+
+v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan_vbt(const v9x_u8 *rom,
+                                              v9x_u16 rom_bytes,
+                                              struct v9x_vbios_patch *patch)
+{
+    const v9x_u8 *timing;
+    v9x_u16 at;
+    v9x_u16 width;
+    v9x_u16 height;
+
+    v9x_vbios_zero(patch);
+    rom_bytes = v9x_vbios_length(rom, rom_bytes);
+    if (rom_bytes == 0u) {
+        return V9X_VBIOS_PANEL_NOT_ROM;
+    }
+    at = v9x_vbios_find_timing(rom, rom_bytes);
+    if (at == 0u) {
+        return V9X_VBIOS_PANEL_NO_VBT;
+    }
+
+    /* v9x_edid_parse's rules for a descriptor: a clock, a size, and not
+     * interlaced (EDID 1.4 table 3.21: upper nibbles at 4 and 7, bit 7 of
+     * 17). An unused panel type is zeros or FFh. */
+    timing = &rom[at];
+    width = (v9x_u16)((v9x_u16)timing[2] |
+                      (v9x_u16)((timing[4] & 0xF0u) << 4));
+    height = (v9x_u16)((v9x_u16)timing[5] |
+                       (v9x_u16)((timing[7] & 0xF0u) << 4));
+    if (v9x_vbios_word(timing) == 0u || width == 0u || height == 0u ||
+        (timing[17] & 0x80u) != 0u) {
+        return V9X_VBIOS_PANEL_NO_VBT;
+    }
+    return v9x_vbios_plan_timing(rom, rom_bytes, timing, width, height,
+                                 patch);
 }
 
 static char v9x_vbios_hex_digit(v9x_u16 value)

@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-17 An Intel panel with no EDID: its timing comes from the BIOS's own VBT, byte for byte the EDID's on the netbook; planned and applied there over two boots; the 945GM it is for (GitHub issue 59) not run](2026-12-17-panel-timing-from-the-vbt.md)
 - [2026-12-16 DebugOutput=0 in SYSTEM.INI stops the debug files and COM1 (GitHub issue 48), on by default; four small files the settings page reads stay; measured on VMware with COM1 recorded and on the GMA 950 netbook](2026-12-16-debug-output-switch.md)
 - [2026-12-16 A 945GM laptop (8086:27A2, GitHub issue 59) surveyed: the 945GSE alias's assumptions hold; its panel is 1280x768 by the BIOS's table but VBE stops at 1024x768, with blank panel slots to fill; test build posted, not run](2026-12-16-945gm-27a2-survey-issue-59.md)
 - [2026-12-16 Direct3D on the Radeon HD 4670 through the R6xx path: it drew on its first start, and mip levels 1 to 3 read black until the chain's rows followed the board's tiling group size (512 bytes, 256 on the RV630); every release probe passes at 16 and 32 bpp, no game run](2026-12-16-rv730-hd4670-direct3d.md)

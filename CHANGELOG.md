@@ -38,6 +38,12 @@ build identifier so exact guest-tested binaries remain traceable.
   PC never does, so textures went missing or white there. Now 32 MB from 512 MB
   up, 16 MB from 256 MB, and 8 MB on anything over 128 MB
   ([record](docs/issues/2026-12-17-gen3-texture-pool-refused-at-512-mib.md)).
+- **Intel laptops: the panel's own size even when the screen reports none**
+  (GitHub issue 59). On GMA 950 and X3100 laptops whose BIOS leaves it out,
+  the size now comes from the BIOS's panel table if there is no EDID. It
+  appears after two restarts and has to be chosen in Display Properties. Not
+  yet seen on a laptop that needs it
+  ([record](docs/decisions/2026-12-17-panel-timing-from-the-vbt.md)).
 - **OpenGL: large videos play in VLC, and textures upload much faster**
   (GitHub issue 69). Video over 1024 pixels wide, 720p and up, was blank.
   Textures up to 4096 are taken now, enough for 4K, and shrunk on a card that

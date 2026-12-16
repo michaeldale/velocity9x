@@ -333,6 +333,154 @@ static void test_vbios_fills_after_a_sizeless_slot(void)
     VBIOSCHECK(patch.pam_register == 0x91u && patch.pam_rw == 0x03u);
 }
 
+/*
+ * A VBT as GitHub issue 59's BIOS lays it out: $VBT at AE0h, the data block
+ * 30h on, then blocks 254, 40, 41 and 42. Types 0 to 2 have a descriptor
+ * each, 64 bytes apart; only the one `type` names is the panel's.
+ */
+#define VBT_AT 0x0AE0u
+#define BDB_AT 0x0B10u
+#define LFP_AT (BDB_AT + 0x0400u)
+
+/* Entry 0 of that BIOS: 71.11 MHz, 1280 + 160, 768 + 55. */
+static const v9x_u8 panel_768[18] = {
+    0xc7u, 0x1bu, 0x00u, 0xa0u, 0x50u, 0x00u, 0x37u, 0x30u, 0x40u,
+    0x80u, 0x37u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x1cu
+};
+
+static void put_vbt(v9x_u8 type)
+{
+    v9x_u16 at = BDB_AT + 22u;
+    v9x_u16 index;
+
+    memcpy(&rom[VBT_AT], "$VBT CALISTOGA      ", 20);
+    put_word(&rom[VBT_AT + 28u], BDB_AT - VBT_AT);
+    memcpy(&rom[BDB_AT], "BIOS_DATA_BLOCK ", 16);
+    put_word(&rom[BDB_AT + 18u], 22u);
+    rom[at] = 254u;
+    put_word(&rom[at + 1u], 10u);
+    at += 13u;
+    rom[at] = 40u;
+    put_word(&rom[at + 1u], 14u);
+    rom[at + 3u] = type;
+    at += 17u;
+    rom[at] = 41u;
+    put_word(&rom[at + 1u], 145u);
+    rom[at + 3u] = 3u;
+    for (index = 0u; index < 3u; ++index) {
+        put_word(&rom[at + 4u + index * 9u + 3u],
+                 (v9x_u16)(LFP_AT - BDB_AT + 3u + index * 64u + 46u));
+        rom[at + 4u + index * 9u + 5u] = 18u;
+    }
+    at += 148u;
+    /* An unread block up to 42. */
+    rom[at] = 254u;
+    put_word(&rom[at + 1u], (v9x_u16)(LFP_AT - at - 3u));
+    rom[LFP_AT] = 42u;
+    put_word(&rom[LFP_AT + 1u], 192u);
+    put_word(&rom[BDB_AT + 20u], (v9x_u16)(LFP_AT + 195u - BDB_AT));
+    memcpy(&rom[LFP_AT + 3u + 46u], panel_768, 18);
+    memcpy(&rom[LFP_AT + 3u + 64u + 46u], placeholder, 18);
+}
+
+#define TYPE_AT (BDB_AT + 22u + 13u + 3u)
+#define POINTER_AT (BDB_AT + 22u + 13u + 17u + 4u + 3u)
+
+static v9x_u16 plan_vbt(struct v9x_vbios_patch *patch)
+{
+    return v9x_vbios_panel_plan_vbt(rom, ROM_BYTES, patch);
+}
+
+static void test_vbios_takes_the_timing_from_the_vbt(void)
+{
+    struct v9x_vbios_patch patch;
+
+    /* Blank slots, no EDID: the first is filled with the panel's entry. */
+    make_rom(SLOT_768, SLOT_800);
+    put_blank_slot(SLOT_768);
+    put_blank_slot(SLOT_800);
+    put_vbt(0u);
+    VBIOSCHECK(plan_vbt(&patch) == V9X_VBIOS_PANEL_BLANK);
+    VBIOSCHECK(patch.rom_offset == SLOT_768 + 8u);
+    VBIOSCHECK(patch.width == 1280u && patch.height == 768u);
+    VBIOSCHECK(memcmp(patch.new_bytes, panel_768, 18) == 0);
+    VBIOSCHECK(patch.header_new[2] == 0x00u && patch.header_new[3] == 0x05u);
+    VBIOSCHECK(patch.header_new[4] == 0x00u && patch.header_new[5] == 0x03u);
+
+    /* Written, it reads as done. */
+    memcpy(&rom[SLOT_768], patch.header_new, 8);
+    memcpy(&rom[SLOT_768 + 8u], patch.new_bytes, 18);
+    VBIOSCHECK(plan_vbt(&patch) == V9X_VBIOS_PANEL_ALREADY);
+
+    /* The panel type picks the entry. */
+    rom[TYPE_AT] = 1u;
+    VBIOSCHECK(plan_vbt(&patch) == V9X_VBIOS_PANEL_BLANK);
+    VBIOSCHECK(patch.width == 1024u && patch.height == 768u);
+}
+
+static void check_no_vbt(int line)
+{
+    struct v9x_vbios_patch patch;
+
+    if (plan_vbt(&patch) != V9X_VBIOS_PANEL_NO_VBT || patch.width != 0u) {
+        printf("FAIL %s:%d: a bad VBT was used\n", __FILE__, line);
+        ++vbios_failures;
+    }
+}
+
+static void fresh_vbt(void)
+{
+    make_rom(SLOT_768, SLOT_800);
+    put_vbt(0u);
+}
+
+static void test_vbios_refuses_a_bad_vbt(void)
+{
+    struct v9x_vbios_patch patch;
+
+    make_rom(SLOT_768, SLOT_800);
+    check_no_vbt(__LINE__);                     /* none at all */
+    fresh_vbt();
+    VBIOSCHECK(plan_vbt(&patch) == V9X_VBIOS_PANEL_PLANNED);
+    rom[BDB_AT] = 'X';                          /* not a data block */
+    check_no_vbt(__LINE__);
+    fresh_vbt();
+    put_word(&rom[VBT_AT + 30u], 1u);           /* offset past 64 KiB */
+    check_no_vbt(__LINE__);
+    fresh_vbt();
+    put_word(&rom[VBT_AT + 28u], 0xfff0u);      /* past the ROM */
+    check_no_vbt(__LINE__);
+    fresh_vbt();
+    put_word(&rom[BDB_AT + 20u], 0xffffu);      /* ends past the ROM */
+    check_no_vbt(__LINE__);
+    fresh_vbt();
+    put_word(&rom[BDB_AT + 20u], 60u);          /* ends before block 41 */
+    check_no_vbt(__LINE__);
+    fresh_vbt();
+    put_word(&rom[BDB_AT + 23u], 0xfffeu);      /* a block past the end */
+    check_no_vbt(__LINE__);
+    fresh_vbt();
+    rom[TYPE_AT] = 16u;                         /* no such type */
+    check_no_vbt(__LINE__);
+    fresh_vbt();
+    rom[TYPE_AT] = 2u;                          /* a type with zeros */
+    check_no_vbt(__LINE__);
+    fresh_vbt();
+    rom[POINTER_AT + 2u] = 10u;                 /* not a descriptor */
+    check_no_vbt(__LINE__);
+    fresh_vbt();
+    put_word(&rom[POINTER_AT], 0x10u);          /* outside block 42 */
+    check_no_vbt(__LINE__);
+    fresh_vbt();
+    put_word(&rom[POINTER_AT], (v9x_u16)(LFP_AT - BDB_AT + 190u));
+    check_no_vbt(__LINE__);                     /* runs off its end */
+    fresh_vbt();
+    rom[LFP_AT + 3u + 46u + 17u] = 0x9cu;       /* interlaced */
+    check_no_vbt(__LINE__);
+    rom[0] = 0u;
+    VBIOSCHECK(plan_vbt(&patch) == V9X_VBIOS_PANEL_NOT_ROM);
+}
+
 static void test_vbios_formats_the_header_record(void)
 {
     struct v9x_vbios_patch patch;
@@ -383,6 +531,8 @@ unsigned int v9x_run_vbios_panel_tests(void)
     test_vbios_formats_the_record();
     test_vbios_fills_a_blank_slot();
     test_vbios_fills_after_a_sizeless_slot();
+    test_vbios_takes_the_timing_from_the_vbt();
+    test_vbios_refuses_a_bad_vbt();
     test_vbios_formats_the_header_record();
     return vbios_failures;
 }
