@@ -236,7 +236,9 @@ unchanged.
     ([record](../decisions/2026-12-16-vm-pixel-shaders.md)).
   - Done 2026-12-16: DirectX 9 with pixel shader 3.0 (DDI 9)
     ([record](../decisions/2026-12-16-vm-directx9-shaders.md)).
-  - Next: a game, and flips where there is no engine
+  - Done 2026-12-16: the Aliens vs. Predator 2 demo, a DirectX 7 game, plays
+    ([record](../decisions/2026-12-16-vm-avp2-demo.md)).
+  - Next: a DirectX 8 or 9 game, and flips where there is no engine
     ([issue](../issues/2026-12-15-declined-flips-show-every-other-frame.md)).
 - **5c, the Direct3D HAL rows.**
   - V9XD32 and V9XD9 on the host GPU.
