@@ -30,7 +30,8 @@ build identifier so exact guest-tested binaries remain traceable.
 - **All packages: a full-screen DOS game is no longer thrown back into text
   by a text mode left over from its start.** From sdz (GitHub PR 58), who
   saw it with Doom and Duke Nukem 3D using FM synth. The rule was reworked
-  here and has been run on the HD 4600 only
+  here; sdz confirms both games stay full screen with it. Run on HD 4600
+  graphics only
   ([record](docs/decisions/2026-12-16-dos-prs-57-58.md)).
 - **`ati` package: the Radeon HD 4670 (`1002:9490`) installs, with Direct3D,
   OpenGL, 2D and page flips on the card, but 3D is not yet safe to rely on.**
