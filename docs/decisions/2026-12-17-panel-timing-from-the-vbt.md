@@ -55,6 +55,13 @@ Like boot 418, this fills a slot with the size the panel already ran at. A
 panel going from scaled to its own size by this route has been seen on the
 GM965 only, with the EDID.
 
+## Test build
+
+`3933f0e8`, with this and the
+[texture pool fix](../issues/2026-12-17-gen3-texture-pool-refused-at-512-mib.md),
+posted 2026-12-17 ([comment](https://github.com/michaeldale/velocity9x/issues/59#issuecomment-7774869241)).
+The same build passes every probe on the netbook (boot 443, 7 of 7).
+
 ## Not shown
 
 - The P1620 itself. Nobody has seen its panel at 1280x768.
