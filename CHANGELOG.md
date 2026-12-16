@@ -16,6 +16,17 @@ build identifier so exact guest-tested binaries remain traceable.
   full-screen Direct3D flickered. The fix has not been run on that machine
   yet
   ([record](docs/decisions/2026-12-16-915gv-second-pipe-declined-every-flip.md)).
+- **`intel-gma` package: DOS games that flip VESA pages no longer jump or
+  flicker on Haswell graphics (HD 4600 and its siblings).** The video BIOS
+  offers more pages than the display can show, and Duke Nukem 3D drew into
+  one still on the screen. From sdz (GitHub PR 57), seen on a laptop; the
+  desktop HD 4600 has the same fault. The 16-bit modes are not covered yet
+  ([record](docs/decisions/2026-12-16-dos-prs-57-58.md)).
+- **All packages: a full-screen DOS game is no longer thrown back into text
+  by a text mode left over from its start.** From sdz (GitHub PR 58), who
+  saw it with Doom and Duke Nukem 3D using FM synth. The rule was reworked
+  here and has been run on the HD 4600 only
+  ([record](docs/decisions/2026-12-16-dos-prs-57-58.md)).
 - **Eleven more cards install, each on the code of a card with the same
   chip.** None has been run on any machine yet
   ([record](docs/decisions/2026-12-15-eleven-sibling-ids-claimed-unrun.md)).
