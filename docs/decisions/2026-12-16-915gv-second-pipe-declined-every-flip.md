@@ -87,3 +87,6 @@ is off, which [hangs a 945](2026-10-15-a-disabled-pipes-counters-hang-the-945.md
   but the counter does not say which of its two tests refused.
 - What pipe B is for on this board. It may be what the BIOS left for a second
   output. The driver does not turn it off.
+
+Test build `01297845` posted on the issue 2026-12-16 06:35 UTC
+([comment](https://github.com/michaeldale/velocity9x/issues/56#issuecomment-7761658753)).
