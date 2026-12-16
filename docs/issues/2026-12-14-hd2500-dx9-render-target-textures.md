@@ -248,3 +248,35 @@ The reply asks whether the footprints are right, whether anything else
 changed, and for a report after playing either way (the
 `tex-alpha-only` lines in its V9XD7.LOG will say whether the footprints
 are such a stage).
+
+## 2026-12-16: the decal fix did not cure the footprints; seen here, cause open
+
+Avon1 on released 1.8.0 (`fbfe582b`, V9X-19022N): still solid white
+rectangles. The decal stage of 2026-12-14 is therefore not the cause, or not
+all of it.
+
+**The `tex-alpha-only` lines were a false lead.** Avon1's V9XD7.LOG has 48.
+All name SELECTARG2 of DIFFUSE for colour and alpha both (`00000003
+00020000 00000003 00020000`): TEXTURE is only the argument not selected, so
+the stage reads no texture. The condition that logs them looks at both
+arguments whatever the op, and fires when a state is set, not at a draw.
+
+**Reproduced over the relay on 1.8.0, boot 92.** Madagascar from Avon1's
+save (copied first, unchanged after): the zebra stamps while it stands idle
+and leaves a white square under its hoof
+([crop](../probe/hd2500-madagascar-rt-texture-2026-12-14/madagascar-hoofprint-fbfe582b-crop.png)).
+The game did not react to simulated walking keys. Screenshots catch the
+half-drawn page; `V9XTRACE -grab:1x1` gives whole frames.
+
+**A lead, not proven.** The session's [snapshot](../probe/hd2500-madagascar-rt-texture-2026-12-14/V9XSNA7-avon1-V9X-19022N.INI)
+has `NoHandleWhite` 2,680 and `NoHandleWithUv` 2,783: white draws with
+texture coordinates and no texture. `DrawsHandleUnresolved` and
+`D3dTextureTableFull` are 0, but a TEXTUREMAP handle that names no known
+surface leaves stage 0 empty and is counted nowhere
+(`v9x_d3d_ddi7_texture`).
+
+**State of the machine.** Boot 93 has a diagnostic build (main `8f2da55c` and
+an uncommitted logger that writes `C:\V9XDIAG\V9XFOOT.LOG`). It went offline
+about two minutes after that boot, before any probe ran, as it did on
+2026-12-13. Owed: the log with a print on screen, then a proper build put
+back.
