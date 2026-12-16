@@ -33,6 +33,13 @@ build identifier so exact guest-tested binaries remain traceable.
   `SYSTEM.INI` stops both after a restart. They stay on without it. A few
   small files that the settings page reads are still written
   ([README](README.md#turning-off-the-debug-files)).
+- **OpenGL: large videos play in VLC, and textures upload much faster**
+  (GitHub issue 69). Video over 1024 pixels wide, 720p and up, was blank.
+  Textures up to 4096 are taken now, enough for 4K, and shrunk on a card that
+  can't hold them. Converting a frame is about 20 times faster: on an HD 4600,
+  720p and 1080p test clips play at full speed. Programs are now told each
+  card's own largest texture, not 1024 for all
+  ([record](docs/issues/2026-12-16-vlc-large-video-textures.md)).
 - **Direct3D: 16-bit grey (L16) volume textures are filled.** They were left
   black in every release that offers L16; 3DMark03 uses two. Run on the HD
   4600 and VMware. The R7 250 shares the path and was not run

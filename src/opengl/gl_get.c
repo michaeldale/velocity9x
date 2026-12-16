@@ -200,8 +200,7 @@ static int v9x_gl_query(const V9X_GL_STATE *state,
                                                                   : 0.0);
         return 1;
     case V9X_GL_MAX_CUBE_MAP_TEXTURE_SIZE_ARB:
-        v9x_gl_one(out, V9X_GL_CLASS_INTEGER,
-                   (double)V9X_GL_TEXTURE_SIZE_MAX);
+        v9x_gl_one(out, V9X_GL_CLASS_INTEGER, (double)textures->size_max);
         return 1;
     /* Pixel operations (table 6.15). */
     case 0x0C10u:
@@ -298,7 +297,7 @@ static int v9x_gl_query(const V9X_GL_STATE *state,
     case 0x0D31u: v9x_gl_one(out, V9X_GL_CLASS_INTEGER, 8.0); return 1;
     case 0x0D32u: v9x_gl_one(out, V9X_GL_CLASS_INTEGER, 6.0); return 1;
     case 0x0D33u: v9x_gl_one(out, V9X_GL_CLASS_INTEGER,
-                             V9X_GL_TEXTURE_SIZE_MAX); return 1;
+                             (double)textures->size_max); return 1;
     case 0x0D36u: v9x_gl_one(out, V9X_GL_CLASS_INTEGER,
                              V9X_GL_MODELVIEW_DEPTH); return 1;
     case 0x0D38u: v9x_gl_one(out, V9X_GL_CLASS_INTEGER,

@@ -6477,6 +6477,13 @@ static V9X_DHGLRC v9x_gl_context_create(HDC hdc)
                 v9x_gl_textures_init(&context->textures, v9x_gl_heap_alloc,
                                      v9x_gl_heap_free);
                 context->textures.hw_release = v9x_gl_hwtex_free;
+                /* The card's own largest texture, which programs ask
+                 * for; it was one number for every card before. */
+                if (v9x_gl_device_description() != 0) {
+                    v9x_gl_textures_set_size_max(
+                        &context->textures,
+                        v9x_gl_device_description()->texture_size_max);
+                }
                 v9x_gl_pipeline_sink(&context->pipeline, v9x_gl_draw_batch,
                                      context);
                 if (v9x_gl_tsc_usable()) {

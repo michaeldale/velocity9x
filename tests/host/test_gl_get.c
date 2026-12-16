@@ -68,7 +68,11 @@ static void test_initial_values(void)
     GGCHECK(geti(0x0BA3u) == 1);            /* MODELVIEW_STACK_DEPTH */
     GGCHECK(geti(0x0D36u) == 32);           /* MAX_MODELVIEW_STACK_DEPTH */
     GGCHECK(geti(0x0D38u) == 2 && geti(0x0D39u) == 2);
-    GGCHECK(geti(0x0D33u) == 1024);          /* MAX_TEXTURE_SIZE */
+    /* MAX_TEXTURE_SIZE: the card's once the ICD has told it. */
+    GGCHECK(geti(0x0D33u) == 4096);
+    v9x_gl_textures_set_size_max(&t, 512ul);
+    GGCHECK(geti(0x0D33u) == 512 &&
+            geti(V9X_GL_MAX_CUBE_MAP_TEXTURE_SIZE_ARB) == 512);
     GGCHECK(geti(0x0B74u) == (GLint)V9X_GL_LESS);        /* DEPTH_FUNC */
     GGCHECK(geti(0x0BE1u) == (GLint)V9X_GL_ONE);         /* BLEND_SRC */
     GGCHECK(geti(0x0BE0u) == (GLint)V9X_GL_ZERO);        /* BLEND_DST */
@@ -220,7 +224,7 @@ static void test_conversions(void)
     GGCHECK(b[0] == 1);
     /* Integers and Booleans to floats and doubles directly. */
     get(0x0D33u, V9X_GL_GET_FLOAT, f);
-    GGCHECK(f[0] == 1024.0f);
+    GGCHECK(f[0] == 4096.0f);
     get(0x0C32u, V9X_GL_GET_DOUBLE, d);
     GGCHECK(d[0] == 1.0);
 

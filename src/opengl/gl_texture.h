@@ -79,16 +79,21 @@
 #define V9X_GL_TEXTURE_GEN_Q_CAP 0x0C63u
 
 /*
- * The largest level 0 edge this implementation accepts, and the eleven
- * levels to 1x1 a 1024 chain has. 1024 since 2026-12-09: VLC 0.8.6 asks
- * for 1024x512 for any video over 512 wide and never reads
- * GL_MAX_TEXTURE_SIZE, so at 512 its OpenGL output was blank
- * (docs\issues\2026-12-09-gl-icd-512-texture-cap-vlc.md). The hardware
- * texture path takes the image as it is, up to the engine's own limit;
- * the CPU path takes at most V9X_GL_TEXTURE_CPU_MAX (v9x_gl_tex_fit_cpu).
+ * The largest level 0 edge this implementation accepts, and the thirteen
+ * levels to 1x1 a 4096 chain has: what 4K video needs. VLC rounds a video
+ * up to a power of two and never reads GL_MAX_TEXTURE_SIZE, so a cap below
+ * that leaves its OpenGL output blank: 512 did for 640x360 video and 1024
+ * for 720p (docs\issues\2026-12-16-vlc-large-video-textures.md).
+ *
+ * So an image is accepted up to this whatever the card takes, though the
+ * specification would have the ICD refuse one past what it reports.
+ * V9X_GL_TEXTURES.size_max is the card's own limit, which is what
+ * MAX_TEXTURE_SIZE and the proxy answer with; a larger image is drawn
+ * reduced to it (v9x_gl_tex_fit), and by the CPU path to
+ * V9X_GL_TEXTURE_CPU_MAX (v9x_gl_tex_fit_cpu).
  */
-#define V9X_GL_TEXTURE_SIZE_MAX 1024u
-#define V9X_GL_TEXTURE_LEVELS   11u
+#define V9X_GL_TEXTURE_SIZE_MAX 4096u
+#define V9X_GL_TEXTURE_LEVELS   13u
 
 /* What a CPU-described texture may be: the software rasterizer's 512
  * (d3d_soft.c's texture_size_max), whose chain is the render interface's
@@ -303,10 +308,18 @@ typedef struct v9x_gl_textures {
     /* The proxy target's levels: one per context, not per unit or object,
      * as the proxy is not a texture object (3.8.1). */
     V9X_GL_TEXPROXY proxy[V9X_GL_TEXTURE_LEVELS];
+    /* The card's largest texture edge, at most V9X_GL_TEXTURE_SIZE_MAX,
+     * which it is until v9x_gl_textures_set_size_max. */
+    v9x_u32 size_max;
 } V9X_GL_TEXTURES;
 
 void v9x_gl_textures_init(V9X_GL_TEXTURES *textures, V9X_GL_ALLOC_FN alloc,
                           V9X_GL_FREE_FN release);
+
+/* The card's largest texture edge, from the render interface's
+ * description. 0, a card that says nothing, changes nothing. */
+void v9x_gl_textures_set_size_max(V9X_GL_TEXTURES *textures,
+                                  v9x_u32 size_max);
 
 /* A unit's part of glPushAttrib's TEXTURE_BIT: its binding, environment
  * and enable, and the parameters of the object it had bound. */

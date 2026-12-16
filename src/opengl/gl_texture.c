@@ -112,6 +112,16 @@ void v9x_gl_textures_init(V9X_GL_TEXTURES *textures, V9X_GL_ALLOC_FN alloc,
         textures->proxy[i].height = 0ul;
         textures->proxy[i].base_format = 0u;
     }
+    textures->size_max = V9X_GL_TEXTURE_SIZE_MAX;
+}
+
+void v9x_gl_textures_set_size_max(V9X_GL_TEXTURES *textures,
+                                  v9x_u32 size_max)
+{
+    if (size_max != 0ul) {
+        textures->size_max = size_max < V9X_GL_TEXTURE_SIZE_MAX
+            ? size_max : V9X_GL_TEXTURE_SIZE_MAX;
+    }
 }
 
 /* The ICD's copy of the images, through its hook. */
@@ -1372,6 +1382,121 @@ static void v9x_gl_tex_fetch(const V9X_GL_TEXTURES *textures,
     }
 }
 
+/*
+ * A row of the common layouts, 8-bit RGB, BGR, RGBA or BGRA into an RGB or
+ * RGBA texture, by table: the fields v9x_gl_tex_texel computes, already in
+ * place. A video player replaces its whole texture every frame, and through
+ * the general path below 720p cost 39 ms a frame on an i5-4570, which left
+ * VLC at 20 frames a second (docs\issues\2026-12-16-vlc-large-video-
+ * textures.md). Zero for any other layout, which the caller converts pixel
+ * by pixel.
+ */
+static v9x_u16 v9x_gl_tex_row_565[3][256];
+static v9x_u16 v9x_gl_tex_row_4444[4][256];
+static int v9x_gl_tex_row_ready;
+
+static void v9x_gl_tex_row_tables(void)
+{
+    v9x_u32 i;
+
+    for (i = 0ul; i < 256ul; ++i) {
+        v9x_gl_tex_row_565[0][i] = (v9x_u16)(v9x_gl_tex_field(i, 5ul) << 11);
+        v9x_gl_tex_row_565[1][i] = (v9x_u16)(v9x_gl_tex_field(i, 6ul) << 5);
+        v9x_gl_tex_row_565[2][i] = (v9x_u16)v9x_gl_tex_field(i, 5ul);
+        v9x_gl_tex_row_4444[0][i] = (v9x_u16)(v9x_gl_tex_field(i, 4ul) << 8);
+        v9x_gl_tex_row_4444[1][i] = (v9x_u16)(v9x_gl_tex_field(i, 4ul) << 4);
+        v9x_gl_tex_row_4444[2][i] = (v9x_u16)v9x_gl_tex_field(i, 4ul);
+        v9x_gl_tex_row_4444[3][i] = (v9x_u16)(v9x_gl_tex_field(i, 4ul) << 12);
+    }
+    /* Set last: every writer stores the same values, so two threads here
+     * at once do no harm. */
+    v9x_gl_tex_row_ready = 1;
+}
+
+static int v9x_gl_tex_row(const v9x_u8 *source, v9x_u16 *out, v9x_u32 width,
+                          GLenum format, GLenum type, GLenum base)
+{
+    unsigned int step;
+    unsigned int red;
+    unsigned int blue;
+    v9x_u32 x;
+
+    if (type != V9X_GL_UNSIGNED_BYTE ||
+        (base != V9X_GL_RGB && base != V9X_GL_RGBA)) {
+        return 0;
+    }
+    switch (format) {
+    case V9X_GL_RGB:  step = 3u; red = 0u; break;
+    case V9X_GL_BGR:  step = 3u; red = 2u; break;
+    case V9X_GL_RGBA: step = 4u; red = 0u; break;
+    case V9X_GL_BGRA: step = 4u; red = 2u; break;
+    default:          return 0;
+    }
+    blue = 2u - red;
+    if (!v9x_gl_tex_row_ready) {
+        v9x_gl_tex_row_tables();
+    }
+    if (base == V9X_GL_RGB) {
+        for (x = 0ul; x < width; ++x) {
+            out[x] = (v9x_u16)(v9x_gl_tex_row_565[0][source[red]] |
+                               v9x_gl_tex_row_565[1][source[1]] |
+                               v9x_gl_tex_row_565[2][source[blue]]);
+            source += step;
+        }
+    } else if (step == 4u) {
+        for (x = 0ul; x < width; ++x) {
+            out[x] = (v9x_u16)(v9x_gl_tex_row_4444[0][source[red]] |
+                               v9x_gl_tex_row_4444[1][source[1]] |
+                               v9x_gl_tex_row_4444[2][source[blue]] |
+                               v9x_gl_tex_row_4444[3][source[3]]);
+            source += 4;
+        }
+    } else {
+        /* No alpha in the source reads as 1. */
+        for (x = 0ul; x < width; ++x) {
+            out[x] = (v9x_u16)(v9x_gl_tex_row_4444[0][source[red]] |
+                               v9x_gl_tex_row_4444[1][source[1]] |
+                               v9x_gl_tex_row_4444[2][source[blue]] |
+                               0xF000u);
+            source += 3;
+        }
+    }
+    return 1;
+}
+
+/*
+ * A client image of width by height, under the unpack parameters, as the
+ * texture's texels: out is the first row's first texel and stride a row's
+ * length in texels.
+ */
+static void v9x_gl_tex_convert(const V9X_GL_TEXTURES *textures,
+                               const void *pixels, GLsizei width,
+                               GLsizei height, GLenum format, GLenum type,
+                               GLenum base, v9x_u16 *out, v9x_u32 stride)
+{
+    unsigned int components = v9x_gl_tex_components(format);
+    unsigned int pixel_bytes = v9x_gl_tex_pixel_bytes(type, components);
+    v9x_u8 bytes[4];
+    GLsizei x;
+    GLsizei y;
+
+    for (y = 0; y < height; ++y) {
+        const v9x_u8 *source =
+            (const v9x_u8 *)pixels +
+            v9x_gl_tex_source_offset(textures, width, pixel_bytes, 0, y);
+
+        if (!v9x_gl_tex_row(source, out, (v9x_u32)width, format, type,
+                            base)) {
+            for (x = 0; x < width; ++x) {
+                v9x_gl_tex_fetch(textures, source, type, components, bytes);
+                out[x] = v9x_gl_tex_texel(bytes, format, base);
+                source += pixel_bytes;
+            }
+        }
+        out += stride;
+    }
+}
+
 /* The target, format and type checks glTexImage2D and glTexSubImage2D
  * share; only glTexImage2D takes the proxy (`proxy_allowed`), as there is
  * no image of a proxy to replace part of (3.8.2). */
@@ -1419,12 +1544,7 @@ void v9x_gl_tex_image_2d(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
     V9X_GL_TEXLEVEL *slot;
     GLenum base;
     v9x_u16 *texels;
-    unsigned int components;
-    unsigned int pixel_bytes;
     unsigned int face;
-    v9x_u8 bytes[4];
-    GLsizei x;
-    GLsizei y;
 
     if (!v9x_gl_tex_allowed(state) ||
         !v9x_gl_tex_format_checks(state, target, format, type, 1)) {
@@ -1435,7 +1555,7 @@ void v9x_gl_tex_image_2d(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
         V9X_GL_TEXPROXY *proxy;
 
         /* Arguments no image could have are errors for the proxy too; one
-         * this implementation cannot make (a border, an edge past 512)
+         * this card cannot hold (a border, an edge past its largest)
          * zeroes the proxy's level with no error (3.8.1). */
         if (base == 0u || level < 0 ||
             level >= (GLint)V9X_GL_TEXTURE_LEVELS || border < 0 ||
@@ -1447,7 +1567,9 @@ void v9x_gl_tex_image_2d(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
         }
         proxy = &textures->proxy[level];
         if (border != 0 || !v9x_gl_tex_power_of_two(width) ||
-            !v9x_gl_tex_power_of_two(height)) {
+            !v9x_gl_tex_power_of_two(height) ||
+            (v9x_u32)width > textures->size_max ||
+            (v9x_u32)height > textures->size_max) {
             proxy->width = 0ul;
             proxy->height = 0ul;
             proxy->base_format = 0u;
@@ -1484,21 +1606,15 @@ void v9x_gl_tex_image_2d(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
         v9x_gl_state_error(state, V9X_GL_OUT_OF_MEMORY);
         return;
     }
-    components = v9x_gl_tex_components(format);
-    pixel_bytes = v9x_gl_tex_pixel_bytes(type, components);
-    for (y = 0; y < height; ++y) {
-        for (x = 0; x < width; ++x) {
-            v9x_u16 value = 0u;
+    if (pixels != 0) {
+        v9x_gl_tex_convert(textures, pixels, width, height, format, type, base,
+                           texels, (v9x_u32)width);
+    } else {
+        v9x_u32 count = (v9x_u32)width * (v9x_u32)height;
+        v9x_u32 i;
 
-            if (pixels != 0) {
-                v9x_gl_tex_fetch(textures,
-                                 (const v9x_u8 *)pixels +
-                                     v9x_gl_tex_source_offset(
-                                         textures, width, pixel_bytes, x, y),
-                                 type, components, bytes);
-                value = v9x_gl_tex_texel(bytes, format, base);
-            }
-            texels[(v9x_u32)y * (v9x_u32)width + (v9x_u32)x] = value;
+        for (i = 0ul; i < count; ++i) {
+            texels[i] = 0u;
         }
     }
     slot = v9x_gl_texobj_level(object, face, (unsigned int)level);
@@ -1526,12 +1642,7 @@ void v9x_gl_tex_sub_image_2d(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
 {
     V9X_GL_TEXOBJ *object;
     V9X_GL_TEXLEVEL *slot;
-    unsigned int components;
-    unsigned int pixel_bytes;
     unsigned int face;
-    v9x_u8 bytes[4];
-    GLsizei x;
-    GLsizei y;
 
     if (!v9x_gl_tex_allowed(state) ||
         !v9x_gl_tex_format_checks(state, target, format, type, 0)) {
@@ -1556,20 +1667,11 @@ void v9x_gl_tex_sub_image_2d(V9X_GL_STATE *state, V9X_GL_TEXTURES *textures,
         v9x_gl_state_error(state, V9X_GL_INVALID_VALUE);
         return;
     }
-    components = v9x_gl_tex_components(format);
-    pixel_bytes = v9x_gl_tex_pixel_bytes(type, components);
-    for (y = 0; y < height; ++y) {
-        for (x = 0; x < width; ++x) {
-            v9x_gl_tex_fetch(textures,
-                             (const v9x_u8 *)pixels +
-                                 v9x_gl_tex_source_offset(
-                                     textures, width, pixel_bytes, x, y),
-                             type, components, bytes);
-            slot->texels[((v9x_u32)yoffset + (v9x_u32)y) * slot->width +
-                         (v9x_u32)xoffset + (v9x_u32)x] =
-                v9x_gl_tex_texel(bytes, format, object->base_format);
-        }
-    }
+    v9x_gl_tex_convert(textures, pixels, width, height, format, type,
+                       object->base_format,
+                       slot->texels + (v9x_u32)yoffset * slot->width +
+                           (v9x_u32)xoffset,
+                       slot->width);
     /* The rectangles describe `levels` only, the one face a hardware copy
      * is made from today. */
     if (width != 0 && height != 0 && face == 0u) {
