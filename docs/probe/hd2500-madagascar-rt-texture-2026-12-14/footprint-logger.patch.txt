@@ -1,0 +1,98 @@
+diff --git a/src/display32/d3d/d3d_core.c b/src/display32/d3d/d3d_core.c
+index 81502963..077d227f 100644
+--- a/src/display32/d3d/d3d_core.c
++++ b/src/display32/d3d/d3d_core.c
+@@ -1466,6 +1466,85 @@ static void v9x_d3d_census_record(const V9X_R3D_DRAW *draw,
+  * it is drawn as stage 0 alone, which is what every build before this
+  * one drew, and counted.
+  */
++/* TEMPORARY DIAGNOSTIC, issue 50: never commit. */
++#define FOOT_LOG "C:\\V9XDIAG\\V9XFOOT.LOG"
++static void v9x_d3d_log_line(const char *path, const char *tag, DWORD a,
++                             DWORD b, DWORD c, DWORD d);
++static DWORD foot_lines;
++static DWORD foot_seen[64];
++static DWORD foot_next;
++static void foot_note(const V9X_D3D_CONTEXT *c, const V9X_R3D_DRAW *draw,
++                      const V9X_D3DTLVERTEX *v, DWORD tris)
++{
++    float x0, x1, y0, y1;
++    DWORD i, hash;
++    DWORD w[20];
++    const V9X_DD_SURFACE_LCL *t;
++
++    if (v == 0 || tris == 0ul || tris > 16ul || foot_lines >= 4000ul) {
++        return;
++    }
++    x0 = x1 = v[0].sx; y0 = y1 = v[0].sy;
++    for (i = 1ul; i < tris * 3ul; ++i) {
++        if (v[i].sx < x0) { x0 = v[i].sx; }
++        if (v[i].sx > x1) { x1 = v[i].sx; }
++        if (v[i].sy < y0) { y0 = v[i].sy; }
++        if (v[i].sy > y1) { y1 = v[i].sy; }
++    }
++    if (!(x0 > 430.0f && x1 < 580.0f && y0 > 630.0f && y1 < 720.0f)) {
++        return;
++    }
++    w[0] = tris;
++    w[1] = v9x_d3d_census_float_bits(x0);
++    w[2] = v9x_d3d_census_float_bits(y0);
++    w[3] = v[0].color;
++    w[4] = c->texture_handle;
++    w[5] = (c->alpha_blend_enable << 24) | (c->src_blend << 16) |
++           (c->dest_blend << 8) | c->texture_blend;
++    w[6] = (c->stage_color_op << 16) | ((c->stage_color_arg1 & 0xfful) << 8) |
++           (c->stage_color_arg2 & 0xfful);
++    w[7] = (c->stage_alpha_op << 16) | ((c->stage_alpha_arg1 & 0xfful) << 8) |
++           (c->stage_alpha_arg2 & 0xfful);
++    w[8] = c->stage_texture;
++    w[9] = (c->alpha_test_enable << 24) | (c->alpha_func << 16) |
++           (c->alpha_ref & 0xfffful);
++    w[10] = (c->z_enable << 24) | (c->z_write << 16) | c->z_func;
++    w[11] = 0ul; w[12] = 0ul; w[13] = 0ul; w[14] = 0ul;
++    t = (const V9X_DD_SURFACE_LCL *)draw->texture.object;
++    if (t != 0 && t->lpGbl != 0) {
++        DWORD offset = v9x_surface_offset(t);
++
++        w[11] = (DWORD)t->lpGbl->wWidth | ((DWORD)t->lpGbl->wHeight << 16);
++        w[12] = t->lpGbl->ddpfSurface.dwRGBBitCount |
++                (t->lpGbl->ddpfSurface.dwFlags << 16);
++        w[13] = t->lpGbl->ddpfSurface.dwRGBAlphaBitMask;
++        w[14] = offset;
++    }
++    w[15] = c->stage1_color_op;
++    w[16] = c->fog_enable;
++    w[17] = c->ddi8_stage_texture[0];
++    hash = 5381ul;
++    for (i = 3ul; i < 18ul; ++i) {
++        hash = hash * 33ul ^ w[i];
++    }
++    for (i = 0ul; i < 64ul; ++i) {
++        if (foot_seen[i] == hash) {
++            return;
++        }
++    }
++    foot_seen[foot_next++ & 63ul] = hash;
++    foot_lines += 6ul;
++    v9x_d3d_log_line(FOOT_LOG, "draw", w[0], w[1], w[2], w[3]);
++    v9x_d3d_log_line(FOOT_LOG, " tex ", w[4], w[8], w[17], w[14]);
++    v9x_d3d_log_line(FOOT_LOG, " fmt ", w[11], w[12], w[13], w[15]);
++    v9x_d3d_log_line(FOOT_LOG, " st  ", w[5], w[6], w[7], w[16]);
++    v9x_d3d_log_line(FOOT_LOG, " tst ", w[9], w[10], v[0].specular, v[1].color);
++    v9x_d3d_log_line(FOOT_LOG, " uv  ", v9x_d3d_census_float_bits(v[0].tu),
++                     v9x_d3d_census_float_bits(v[0].tv),
++                     v9x_d3d_census_float_bits(v[2].tu),
++                     v9x_d3d_census_float_bits(v[2].tv));
++}
++
+ static int v9x_d3d_dispatch_engine(const V9X_D3D_ENGINE_OPS *ops,
+                                    V9X_D3D_CONTEXT *context,
+                                    const V9X_D3DTLVERTEX *vertices,
+@@ -1477,6 +1556,7 @@ static int v9x_d3d_dispatch_engine(const V9X_D3D_ENGINE_OPS *ops,
+         return ops->draw_triangles(context, vertices, triangle_count);
+     }
+     v9x_d3d_describe_draw(ops, context, &draw);
++    foot_note(context, &draw, vertices, triangle_count);
+     /* Measurement only, and only when a run arms it: off, the batch pays
+      * this one test. */
+     if ((v9x_hal->hsw_flush_omit & V9X_DD_MEASURE_CENSUS) != 0ul) {

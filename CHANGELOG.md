@@ -16,6 +16,11 @@ build identifier so exact guest-tested binaries remain traceable.
   full-screen Direct3D flickered. The fix has not been run on that machine
   yet
   ([record](docs/decisions/2026-12-16-915gv-second-pipe-declined-every-flip.md)).
+- **Direct3D: textures coloured by the game's constant colour (the texture
+  factor) draw properly on every card that runs pixel shaders.** They were
+  drawn as solid shapes in the vertex colour; Madagascar's footprints were
+  white squares (GitHub issue 50). Run on the HD 2500, the HD 4600 and
+  VMware ([record](docs/issues/2026-12-14-hd2500-dx9-render-target-textures.md)).
 - **`intel-gma` package: DOS games that flip VESA pages no longer jump or
   flicker on Haswell graphics (HD 4600 and its siblings).** The video BIOS
   offers more pages than the display can show, and Duke Nukem 3D drew into

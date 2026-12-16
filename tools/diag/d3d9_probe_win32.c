@@ -4577,6 +4577,9 @@ static int d9_blend9(D9_OBJECT *device)
  *            draws the vertex's alpha, FFh: solid green.
  *   Modulate COLOROP MODULATE (TEXTURE, DIFFUSE), same alpha: red x green
  *            is black, a quarter of it over the base, (30h, 48h, 60h).
+ *   Factor   COLOROP SELECTARG2 (TFACTOR, opaque blue), ALPHAOP MODULATE
+ *            (TEXTURE, DIFFUSE): how Madagascar draws its prints (boot 94
+ *            of M-KCC008). A quarter blue over the base, (30h, 48h, A0h).
  *
  * 1 when right.
  */
@@ -4593,6 +4596,8 @@ static int d9_blend9(D9_OBJECT *device)
 #define D9_TOP_MODULATE 4ul
 #define D9_TA_DIFFUSE 0ul
 #define D9_TA_TEXTURE 2ul
+#define D9_TA_TFACTOR 3ul
+#define D9_RS_TEXTUREFACTOR 60ul
 
 typedef struct d9_lit_tex_vertex {
     float x;
@@ -4605,7 +4610,8 @@ typedef struct d9_lit_tex_vertex {
 } D9_LIT_TEX_VERTEX;
 
 static int d9_texalpha9_case(D9_OBJECT *device, const char *key,
-                             DWORD color_op, DWORD expected)
+                             DWORD color_op, DWORD color_arg2,
+                             DWORD alpha_op, DWORD expected)
 {
     static const UINT x[1] = { D9_SIDE / 2u };
     static const UINT y[1] = { D9_SIDE / 2u };
@@ -4631,8 +4637,8 @@ static int d9_texalpha9_case(D9_OBJECT *device, const char *key,
 
     tss(device, 0ul, D9_TSS_COLOROP, color_op);
     tss(device, 0ul, D9_TSS_COLORARG1, D9_TA_TEXTURE);
-    tss(device, 0ul, D9_TSS_COLORARG2, D9_TA_DIFFUSE);
-    tss(device, 0ul, D9_TSS_ALPHAOP, D9_TOP_SELECTARG1);
+    tss(device, 0ul, D9_TSS_COLORARG2, color_arg2);
+    tss(device, 0ul, D9_TSS_ALPHAOP, alpha_op);
     tss(device, 0ul, D9_TSS_ALPHAARG1, D9_TA_TEXTURE);
     tss(device, 0ul, D9_TSS_ALPHAARG2, D9_TA_DIFFUSE);
     ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
@@ -4675,12 +4681,20 @@ static int d9_texalpha9(D9_OBJECT *device)
     set(device, D9_RS_SRCBLEND, D9_BLEND_SRCALPHA);
     set(device, D9_RS_DESTBLEND, D9_BLEND_INVSRCALPHA);
     pass = d9_texalpha9_case(device, "TexAlpha9Decal", D9_TOP_SELECTARG2,
+                             D9_TA_DIFFUSE, D9_TOP_SELECTARG1,
                              0xff308860ul) && pass;
     pass = d9_texalpha9_case(device, "TexAlpha9Modulate", D9_TOP_MODULATE,
+                             D9_TA_DIFFUSE, D9_TOP_SELECTARG1,
                              0xff304860ul) && pass;
+    set(device, D9_RS_TEXTUREFACTOR, 0xff0000fful);
+    pass = d9_texalpha9_case(device, "TexAlpha9Factor", D9_TOP_SELECTARG2,
+                             D9_TA_TFACTOR, D9_TOP_MODULATE,
+                             0xff3048a0ul) && pass;
+    set(device, D9_RS_TEXTUREFACTOR, 0xfffffffful);
 
     /* Back to the defaults the rows after this one assume. */
     tss(device, 0ul, D9_TSS_COLOROP, D9_TOP_MODULATE);
+    tss(device, 0ul, D9_TSS_COLORARG2, D9_TA_DIFFUSE);
     tss(device, 0ul, D9_TSS_ALPHAOP, D9_TOP_SELECTARG1);
     set(device, D9_RS_ALPHABLENDENABLE, 0ul);
     set(device, D9_RS_SRCBLEND, D9_BLEND_ONE);

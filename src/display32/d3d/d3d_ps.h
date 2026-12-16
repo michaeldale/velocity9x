@@ -197,8 +197,9 @@ v9x_u32 v9x_d3d_ps_fixed(const V9X_D3D_STATE_STAGE *stages, v9x_u32 count,
                          int specular,
                          v9x_u32 tokens[V9X_D3D_PS_FIXED_DWORDS]);
 
-/* 1 when the stages that are drawn hold an op only the program above
- * draws: DOTPRODUCT3 or a bump op as a colour op. */
+/* 1 when the stages that are drawn want what only the program above
+ * draws: DOTPRODUCT3, BLENDFACTORALPHA or a bump op as a colour op, or the
+ * texture factor read by any op. */
 int v9x_d3d_ps_fixed_needs(const V9X_D3D_STATE_STAGE *stages, v9x_u32 count);
 
 /*

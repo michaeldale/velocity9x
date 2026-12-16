@@ -533,8 +533,9 @@ static void fixed_bump_tests(void)
              TOP_SELECT2, TA_TEXTURE, TA_TFACTOR);
     CHECK(ffe_run(&s0, &s1, stages, 0x00ff00fful, ff_sample, out) &&
           ff_is(out, 0.25f, 0.0f, 0.75f, 0.0f));
-    /* A factor alone is no reason to leave the fixed-function kernels. */
-    CHECK(!needs2(&s0, &s1,1));
+    /* The kernels have no constant for it, so a factor alone is enough
+     * (fixed_texture_factor_tests); until 2026-12-16 it was not. */
+    CHECK(needs2(&s0, &s1,1));
 
     /* DOT3 as an alpha op has no 1.1 instruction (dp3 cannot write alpha
      * alone). */
@@ -757,6 +758,46 @@ static void mag_filter_tests(void)
     CHECK(v9x_d3d_ps_mag_filter(0xfffffffful) == 2ul);
 }
 
+/*
+ * The texture factor read by a plain select or modulate: no unit op reads
+ * it, so the stage is the program's. Madagascar's prints (GitHub issue 50,
+ * M-KCC008 boot 94): colour SELECTARG2 of TFACTOR, alpha the texel's times
+ * the vertex's. An argument the op does not read asks for nothing.
+ */
+static void fixed_texture_factor_tests(void)
+{
+    V9X_D3D_STATE_STAGE s0;
+    V9X_D3D_STATE_STAGE s1;
+
+    ff_stage(&s1, TOP_DISABLE, TA_TEXTURE, TA_CURRENT,
+             TOP_DISABLE, TA_TEXTURE, TA_CURRENT);
+    ff_stage(&s0, TOP_SELECT2, TA_TEXTURE, TA_TFACTOR,
+             TOP_MODULATE, TA_TEXTURE, TA_DIFFUSE);
+    CHECK(needs2(&s0, &s1, 1));
+    CHECK(needs2(&s0, &s1, 0));
+    /* In the alpha alone. */
+    ff_stage(&s0, TOP_MODULATE, TA_TEXTURE, TA_DIFFUSE,
+             TOP_MODULATE, TA_TEXTURE, TA_TFACTOR);
+    CHECK(needs2(&s0, &s1, 1));
+    /* Named but not selected. */
+    ff_stage(&s0, TOP_SELECT1, TA_TEXTURE, TA_TFACTOR,
+             TOP_SELECT2, TA_TFACTOR, TA_DIFFUSE);
+    CHECK(!needs2(&s0, &s1, 1));
+    /* A disabled alpha op reads neither of its arguments. */
+    ff_stage(&s0, TOP_MODULATE, TA_TEXTURE, TA_DIFFUSE,
+             TOP_DISABLE, TA_TFACTOR, TA_TFACTOR);
+    CHECK(!needs2(&s0, &s1, 1));
+    /* On a stage past the first, and not past the cascade's end. */
+    ff_stage(&s0, TOP_MODULATE, TA_TEXTURE, TA_DIFFUSE,
+             TOP_SELECT1, TA_TEXTURE, TA_DIFFUSE);
+    ff_stage(&s1, TOP_MODULATE, TA_CURRENT, TA_TFACTOR,
+             TOP_SELECT1, TA_CURRENT, TA_CURRENT);
+    CHECK(needs2(&s0, &s1, 1));
+    CHECK(!needs2(&s0, &s1, 0));
+    s0.color_op = TOP_DISABLE;
+    CHECK(!needs2(&s0, &s1, 1));
+}
+
 unsigned int v9x_run_d3d_ps_tests(void)
 {
     failures = 0u;
@@ -769,5 +810,6 @@ unsigned int v9x_run_d3d_ps_tests(void)
     fixed_tests();
     fixed_bump_tests();
     fixed_blend_factor_tests();
+    fixed_texture_factor_tests();
     return failures;
 }

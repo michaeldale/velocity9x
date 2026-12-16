@@ -693,6 +693,20 @@ v9x_u32 v9x_d3d_ps_fixed(const V9X_D3D_STATE_STAGE *stages, v9x_u32 count,
     return b.failed ? 0ul : b.count;
 }
 
+/* Whether a combine reads the texture factor: in an argument its op reads,
+ * not one it only names. */
+static int v9x_d3d_psf_reads_factor(v9x_u32 op, v9x_u32 arg1, v9x_u32 arg2)
+{
+    int reads1;
+    int reads2;
+
+    if (!v9x_d3d_psf_op_reads(op, &reads1, &reads2)) {
+        return 0;
+    }
+    return (reads1 && arg1 == V9X_D3D_PSF_TA_TFACTOR) ||
+           (reads2 && arg2 == V9X_D3D_PSF_TA_TFACTOR);
+}
+
 int v9x_d3d_ps_fixed_needs(const V9X_D3D_STATE_STAGE *stages, v9x_u32 count)
 {
     v9x_u32 i;
@@ -707,6 +721,18 @@ int v9x_d3d_ps_fixed_needs(const V9X_D3D_STATE_STAGE *stages, v9x_u32 count)
         if (stages[i].color_op == V9X_D3D_PSF_TOP_DOTPRODUCT3 ||
             stages[i].color_op == V9X_D3D_PSF_TOP_BLENDFACTORALPHA ||
             v9x_d3d_psf_is_bump(stages[i].color_op)) {
+            return 1;
+        }
+        /* The units take no constant for the factor either. Madagascar's
+         * footprints are the factor's colour cut out by the texture's
+         * alpha; with no unit for that they were drawn with no texture,
+         * white squares (GitHub issue 50). */
+        if (v9x_d3d_psf_reads_factor(stages[i].color_op,
+                                     stages[i].color_arg1,
+                                     stages[i].color_arg2) ||
+            v9x_d3d_psf_reads_factor(stages[i].alpha_op,
+                                     stages[i].alpha_arg1,
+                                     stages[i].alpha_arg2)) {
             return 1;
         }
     }

@@ -280,3 +280,54 @@ an uncommitted logger that writes `C:\V9XDIAG\V9XFOOT.LOG`). It went offline
 about two minutes after that boot, before any probe ran, as it did on
 2026-12-13. Owed: the log with a print on screen, then a proper build put
 back.
+
+## 2026-12-16 (later): the footprints are the texture factor; fixed
+
+**Cause, measured.** M-KCC008 came back (boot 94) with the logger on it. The
+one small draw under the hoof that differs from the rest
+([log](../probe/hd2500-madagascar-rt-texture-2026-12-14/V9XFOOT-boot94.LOG),
+[the patch](../probe/hd2500-madagascar-rt-texture-2026-12-14/footprint-logger.patch.txt)):
+
+| State | Value |
+|---|---|
+| Colour | SELECTARG2 of **TFACTOR** |
+| Alpha | MODULATE of TEXTURE and DIFFUSE |
+| Blend | SRCALPHA, INVSRCALPHA; alpha test GREATER 2 |
+| Texture the game bound | a live one (handle 5A7h) |
+| Texture the driver drew with | none |
+| Vertex colour | FFFFFFFFh |
+
+So the print is one constant colour cut out by the paw's alpha. The 2026-12-14
+decal rule takes the colour from the vertex only. For the factor the driver
+bound no texture and drew the vertex's colour: a solid white quad.
+
+**Fix.** `v9x_d3d_ps_fixed_needs` (d3d_ps.c) decides which fixed-function
+stages are drawn by a program. The programs could read the factor already; the
+rule did not ask for one. It does now, for any colour or alpha op that reads
+the factor. An argument that is named but not selected still asks for nothing.
+A host test that said "a factor alone is no reason" (2026-11-13, a choice of
+scope and not a measurement) is turned round. It applies to every engine that
+runs shader programs.
+
+**Checked.**
+
+- Host tests: the new cases failed first. `run-checks.ps1` passes.
+- V9XD9 has a new case, `TexAlpha9Factor`. On the i5-4570 it reads `FF00FC00`
+  before, the same solid quad, and `FF3048A0` after, exact. The release probes
+  keep their verdicts.
+- M-KCC008, boot 95, built `bb9dace6-dirty`: 6 of 6 probe runs exit 0.
+  Madagascar's hooves leave dark prints in the shape of a hoof
+  ([after](../probe/hd2500-madagascar-rt-texture-2026-12-14/madagascar-hoofprints-fixed-boot95.png),
+  [before](../probe/hd2500-madagascar-rt-texture-2026-12-14/madagascar-hoofprints-white-boot94.png)).
+  `NoHandleWhite` 0 (2,680 before), `DrawsIntoPresented` 0, no timeouts
+  ([snapshot](../probe/hd2500-madagascar-rt-texture-2026-12-14/V9XSNA7-madagascar-fixed-boot95.INI)).
+- VMware guest, boot 64: 6 of 6 probe runs exit 0, V9XD9 exits 0 with
+  `TexAlpha9Factor` exact.
+
+**Not checked.** The other engines that run shaders (GMA 900 to 3150, GeForce
+210, FX 5200, the Radeons): the rule is shared and was not run there. Engines
+without shaders draw such a stage as before, white. NFS Underground is still
+open.
+
+The diagnostic build is gone from the machine, and Avon1's saved game is
+unchanged.
