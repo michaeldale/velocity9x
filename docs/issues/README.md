@@ -4,6 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2026-12-16 HD 4670 (RV730, M-0Q9BFK): the machine went silent 30 seconds into 3DMark 2001 SE, after every probe had passed; no log read yet, cause unknown](2026-12-16-rv730-3dmark2001se-machine-hang.md)
 ### Blocker B5 of the 1.0 plan (closed for 1.0 and left for a later release, 2026-11-27)
 
 - [2026-09-12 Returning from a full-screen DOS box freezes the GMA 950 and the HD 4600 (reproduced 2026-10-23); windowed boxes fixed by the INT 10h guard; on 2026-11-10 the 86Box ViRGE/DX returns repainted with an INT 2Fh screen-switch hook, the HD 4600 the same evening, and the GMA 950 once the reset path stopped writing profile files; 1.0 re-read 2026-11-26: blocker B5](2026-09-12-netbook-dos-box-return-hardlock.md)

@@ -32,11 +32,12 @@ build identifier so exact guest-tested binaries remain traceable.
   saw it with Doom and Duke Nukem 3D using FM synth. The rule was reworked
   here and has been run on the HD 4600 only
   ([record](docs/decisions/2026-12-16-dos-prs-57-58.md)).
-- **`ati` package: the Radeon HD 4670 (`1002:9490`) is supported, with
-  Direct3D, OpenGL, 2D and page flips on the card.** The first card of its
-  generation here. Every release probe passes on one tester's Dell card; no
-  game has been run on it yet
-  ([record](docs/decisions/2026-12-16-rv730-hd4670-direct3d.md)).
+- **`ati` package: the Radeon HD 4670 (`1002:9490`) installs, with Direct3D,
+  OpenGL, 2D and page flips on the card, but 3D is not yet safe to rely on.**
+  Every release probe passes on one tester's Dell card
+  ([record](docs/decisions/2026-12-16-rv730-hd4670-direct3d.md)), but the PC
+  stopped responding 30 seconds into 3DMark 2001 SE, cause unknown
+  ([issue](docs/issues/2026-12-16-rv730-3dmark2001se-machine-hang.md)).
 - **Eleven more cards install, each on the code of a card with the same
   chip.** None has been run on any machine yet
   ([record](docs/decisions/2026-12-15-eleven-sibling-ids-claimed-unrun.md)).
