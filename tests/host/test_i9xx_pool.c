@@ -92,13 +92,38 @@ static void test_size_limits(void)
     CHECK(v9x_i9xx_pool_size(&layout, &plan) == V9X_I9XX_POOL_OK);
     CHECK(plan.bytes == 8ul * MIB);
 
-    /* Under 512 MiB of RAM: none, whatever the room. */
+    /* A 512 MiB machine never reports 512 MiB: GitHub issue 59's laptop
+     * read 1F493h pages. It gets the pool. */
     netbook_layout(&layout);
-    layout.ram_bytes = 512ul * MIB - 4096ul;
+    layout.ram_bytes = 0x1f493ul * 4096ul;
+    CHECK(v9x_i9xx_pool_size(&layout, &plan) == V9X_I9XX_POOL_OK);
+    CHECK(plan.bytes == 32ul * MIB);
+
+    layout.ram_bytes = 448ul * MIB;
+    CHECK(v9x_i9xx_pool_size(&layout, &plan) == V9X_I9XX_POOL_OK);
+    CHECK(plan.bytes == 32ul * MIB);
+
+    /* Under that, a 256 MiB machine and up: half the pool, and no more
+     * than that however much room there is. */
+    layout.ram_bytes = 448ul * MIB - 4096ul;
+    CHECK(v9x_i9xx_pool_size(&layout, &plan) == V9X_I9XX_POOL_OK);
+    CHECK(plan.bytes == 16ul * MIB && plan.entry_count == 4096ul);
+    layout.ram_bytes = 224ul * MIB;
+    CHECK(v9x_i9xx_pool_size(&layout, &plan) == V9X_I9XX_POOL_OK);
+    CHECK(plan.bytes == 16ul * MIB);
+
+    /* Under that, anything over 128 MiB: a quarter. */
+    layout.ram_bytes = 224ul * MIB - 4096ul;
+    CHECK(v9x_i9xx_pool_size(&layout, &plan) == V9X_I9XX_POOL_OK);
+    CHECK(plan.bytes == 8ul * MIB && plan.entry_count == 2048ul);
+    layout.ram_bytes = 128ul * MIB + 4096ul;
+    CHECK(v9x_i9xx_pool_size(&layout, &plan) == V9X_I9XX_POOL_OK);
+    CHECK(plan.bytes == 8ul * MIB);
+
+    /* A 128 MiB machine, and all of it reported: none. */
+    layout.ram_bytes = 128ul * MIB;
     CHECK(v9x_i9xx_pool_size(&layout, &plan) == V9X_I9XX_POOL_NO_RAM);
     CHECK(plan.bytes == 0ul);
-    layout.ram_bytes = 512ul * MIB;
-    CHECK(v9x_i9xx_pool_size(&layout, &plan) == V9X_I9XX_POOL_OK);
 
     /* An odd stolen size rounds the offset up to the next MiB. */
     netbook_layout(&layout);

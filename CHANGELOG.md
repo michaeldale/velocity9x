@@ -33,6 +33,11 @@ build identifier so exact guest-tested binaries remain traceable.
   `SYSTEM.INI` stops both after a restart. They stay on without it. A few
   small files that the settings page reads are still written
   ([README](README.md#turning-off-the-debug-files)).
+- **Intel: PCs with 512 MB or less get the extra texture memory too**
+  (GitHub issue 59). It needed Windows to report a full 512 MB, which a 512 MB
+  PC never does, so textures went missing or white there. Now 32 MB from 512 MB
+  up, 16 MB from 256 MB, and 8 MB on anything over 128 MB
+  ([record](docs/issues/2026-12-17-gen3-texture-pool-refused-at-512-mib.md)).
 - **OpenGL: large videos play in VLC, and textures upload much faster**
   (GitHub issue 69). Video over 1024 pixels wide, 720p and up, was blank.
   Textures up to 4096 are taken now, enough for 4K, and shrunk on a card that

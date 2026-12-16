@@ -82,6 +82,7 @@ v9x_u16 v9x_i9xx_pool_size(const struct v9x_i9xx_pool_layout *layout,
     v9x_u32 offset;
     v9x_u32 limit;
     v9x_u32 bytes;
+    v9x_u32 most;
 
     if (plan == 0) {
         return V9X_I9XX_POOL_BAD_LAYOUT;
@@ -90,9 +91,16 @@ v9x_u16 v9x_i9xx_pool_size(const struct v9x_i9xx_pool_layout *layout,
         v9x_i9xx_pool_refuse(plan, V9X_I9XX_POOL_BAD_LAYOUT);
         return plan->reason;
     }
-    if (layout->ram_bytes < V9X_I9XX_POOL_MIN_RAM_BYTES) {
+    if (layout->ram_bytes <= V9X_I9XX_POOL_NO_RAM_BYTES) {
         v9x_i9xx_pool_refuse(plan, V9X_I9XX_POOL_NO_RAM);
         return plan->reason;
+    }
+
+    most = V9X_I9XX_POOL_QUARTER_BYTES;
+    if (layout->ram_bytes >= V9X_I9XX_POOL_FULL_RAM_BYTES) {
+        most = V9X_I9XX_POOL_BYTES;
+    } else if (layout->ram_bytes >= V9X_I9XX_POOL_HALF_RAM_BYTES) {
+        most = V9X_I9XX_POOL_HALF_BYTES;
     }
 
     /* Stolen ends at or below 4 GiB, so its size is at most 4 GiB less a
@@ -105,8 +113,8 @@ v9x_u16 v9x_i9xx_pool_size(const struct v9x_i9xx_pool_layout *layout,
         return plan->reason;
     }
     bytes = (limit - offset) & ~(V9X_I9XX_POOL_GRAIN_BYTES - 1ul);
-    if (bytes > V9X_I9XX_POOL_BYTES) {
-        bytes = V9X_I9XX_POOL_BYTES;
+    if (bytes > most) {
+        bytes = most;
     }
     if (bytes < V9X_I9XX_POOL_MIN_BYTES) {
         v9x_i9xx_pool_refuse(plan, V9X_I9XX_POOL_NO_ROOM);

@@ -7,7 +7,9 @@ Plan: `docs/plans/intel-gen3-system-memory-textures.md`
 
 ## Decisions
 
-1. **Pool size: 32 MiB, fixed**, on a machine with at least 512 MiB of RAM,
+1. *(Replaced 2026-12-17: the size follows reported memory,
+   [record](../issues/2026-12-17-gen3-texture-pool-refused-at-512-mib.md).)*
+   **Pool size: 32 MiB, fixed**, on a machine with at least 512 MiB of RAM,
    otherwise no pool. No INI key (the 2026-09-18 rule).
    - The pool sits in GMADR directly after the stolen run. The family maps
      16 MiB of GMADR today (`intel_hw16.c`, `0x00ff:0xffff`), so a 32 MiB

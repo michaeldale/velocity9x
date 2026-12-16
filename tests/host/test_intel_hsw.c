@@ -115,8 +115,8 @@ static void test_pool_layout(void)
     CHECK(v9x_i9xx_pool_pte(0xdb7d0000ul) == 0xdb7d0001ul);
     CHECK((v9x_i9xx_pool_pte(0xdb7d0000ul) & 0x00000ffeul) == 0ul);
 
-    /* Under 512 MiB of RAM, no pool. */
-    CHECK(v9x_intel_hsw_pool_layout(&layout, 0x10000000ul, &pool) ==
+    /* 128 MiB of RAM, no pool. */
+    CHECK(v9x_intel_hsw_pool_layout(&layout, 0x08000000ul, &pool) ==
           V9X_STATUS_OK);
     CHECK(v9x_i9xx_pool_size(&pool, &plan) == V9X_I9XX_POOL_NO_RAM);
 

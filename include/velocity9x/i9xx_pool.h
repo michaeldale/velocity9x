@@ -19,9 +19,22 @@
 
 #include "velocity9x/types.h"
 
-/* Decision 1: 32 MiB on a machine with 512 MiB of RAM or more. */
+/*
+ * 32 MiB on a machine with 512 MiB of RAM or more, 16 MiB from 256 MiB,
+ * 8 MiB on anything over 128 MiB, none at 128 (Michael, 2026-12-17).
+ * Windows reports less than is fitted, because stolen memory, SMM and the
+ * BIOS tables come off first: comparing with 512 MiB itself refused every
+ * 512 MiB machine
+ * (docs\issues\2026-12-17-gen3-texture-pool-refused-at-512-mib.md). So the
+ * two upper limits are an eighth under the size they stand for. The lowest
+ * needs no allowance: a 128 MiB machine can only report less.
+ */
 #define V9X_I9XX_POOL_BYTES          ((v9x_u32)0x02000000ul)
-#define V9X_I9XX_POOL_MIN_RAM_BYTES  ((v9x_u32)0x20000000ul)
+#define V9X_I9XX_POOL_FULL_RAM_BYTES ((v9x_u32)0x1c000000ul)  /* 448 MiB */
+#define V9X_I9XX_POOL_HALF_BYTES     ((v9x_u32)0x01000000ul)
+#define V9X_I9XX_POOL_HALF_RAM_BYTES ((v9x_u32)0x0e000000ul)  /* 224 MiB */
+#define V9X_I9XX_POOL_QUARTER_BYTES  ((v9x_u32)0x00800000ul)
+#define V9X_I9XX_POOL_NO_RAM_BYTES   ((v9x_u32)0x08000000ul)  /* 128 MiB */
 /* Below this a pool is not worth a heap: one 256x256 32 bpp mip tree is
  * about 350 KB, and the field cases decline dozens of them. */
 #define V9X_I9XX_POOL_MIN_BYTES      ((v9x_u32)0x00400000ul)
@@ -45,7 +58,7 @@
 
 /* Refusal reasons. Zero is accepted. */
 #define V9X_I9XX_POOL_OK             ((v9x_u16)0u)
-#define V9X_I9XX_POOL_NO_RAM         ((v9x_u16)1u)  /* under 512 MiB */
+#define V9X_I9XX_POOL_NO_RAM         ((v9x_u16)1u)  /* 128 MiB or less */
 #define V9X_I9XX_POOL_NO_ROOM        ((v9x_u16)2u)  /* mapping too small */
 #define V9X_I9XX_POOL_BAD_LAYOUT     ((v9x_u16)3u)  /* inputs inconsistent */
 #define V9X_I9XX_POOL_COUNT          ((v9x_u16)4u)  /* pages != pool pages */
