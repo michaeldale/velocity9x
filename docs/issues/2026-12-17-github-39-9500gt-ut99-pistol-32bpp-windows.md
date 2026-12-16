@@ -29,22 +29,20 @@ The report's `V9XHW.INI` says `GdiAcceleration=gdi-copy-overlap`: copies may go
 to the engine, and fills stay on the CPU. `gdi_accel.c` takes fills off this
 engine only when the mapping is write-combined, so it is here.
 
-**First suspect: the window copies run on the CPU.** GDI uses the engine only
-once a program has used DirectDraw in that boot, because only the HAL builds the
-channel
-([plan](../plans/nvidia-gt218-gdi-engine.md), choice A). Until then each copied
-pixel is read back from the card: 1,970 cycles a pixel on the GT218, against 6
-to 26 on the engine, at 16 bpp
-([2026-11-15](../decisions/2026-11-15-gt218-write-combining.md)). In that same
-run 32 bpp ran entirely on the CPU, after dispbench's own switch to it, and why
-was never settled. The reporter's comparison fits either: the boot after a
-colour-depth change may not have seen DirectDraw, or the engine declines at 32
-bpp.
+**First suspect: the window copies run on the CPU at 32 bpp.** GDI copies on the
+engine only while the HAL's channel is up, and reads every pixel back from the
+card otherwise: on the GT218 at 16 bpp, 1,970 cycles a pixel against 6 to 26
+([2026-11-15](../decisions/2026-11-15-gt218-write-combining.md)). Since then a
+helper at logon, `V9xEngineStart`, brings the channel up
+([record](../decisions/2026-11-15-gt218-gdi-engine-at-logon.md)), so it should be
+up on 1.8.0. But in the one timing run at 32 bpp, on a GT218 and before the
+helper, every copy stayed on the CPU for a reason never found, and the helper's
+record leaves that open. The reporter's symptom would fit it.
 
-To check on a card, at 32 bpp on a fresh boot: `V9XGDI /accel` before and after
-a DirectDraw program runs. The reporter can do the same by opening DxDiag's
-Display tab, running its DirectDraw test, and dragging a window again. If it is
-smooth after that, it is the missing channel.
+To ask for, from a fresh boot at 32 bpp: `C:\V9XDIAG\V9XENG.INI` (`Result=filled`
+means the helper brought the channel up). On a card: `V9XGDI /accel` at 32 bpp,
+which counts the copies declined and why, after a fresh boot and after a switch
+from 16 bpp.
 
 ## 3. DxDiag says 94 MB: expected
 
