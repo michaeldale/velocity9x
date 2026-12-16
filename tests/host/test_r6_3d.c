@@ -2137,12 +2137,294 @@ static void test_draw_flush(void)
     CHECK((buffer[6] & ((1ul << 26) | (1ul << 14))) == 0ul);
 }
 
+/* The HD 4670's (RV730) own table and state, each value written out from
+ * rv770.c rv770_gpu_init's CHIP_RV730 numbers and rv770d.h's field macros,
+ * and xf86 r6xx_accel.c's RV770-and-later branches. */
+static const struct v9x_r6_reg_update *rv730_entry_of(v9x_u32 offset)
+{
+    const struct v9x_r6_reg_update *table;
+    v9x_u32 index;
+
+    table = v9x_r6_3d_gpu_init_table(V9X_R6_CHIP_RV730);
+    for (index = 0ul; index < V9X_R7_RV730_GPU_INIT_COUNT; ++index) {
+        if (table[index].offset == offset) {
+            return &table[index];
+        }
+    }
+    return 0;
+}
+
+static void test_rv730(void)
+{
+    struct v9x_r6_pm4 stream;
+    struct v9x_r6_3d_state state;
+    const struct v9x_r6_reg_update *e;
+    const struct v9x_r6_reg_update *table;
+    v9x_u32 reads[V9X_R6_GPU_INIT_COUNT_MAX];
+    v9x_u32 index;
+    v9x_u32 at;
+    v9x_u32 count;
+
+    table = v9x_r6_3d_gpu_init_table(V9X_R6_CHIP_RV730);
+    CHECK(v9x_r6_3d_gpu_init_count(V9X_R6_CHIP_RV730) ==
+          V9X_R7_RV730_GPU_INIT_COUNT);
+    CHECK(v9x_r6_3d_gpu_init_count(V9X_R6_CHIP_RV630) ==
+              V9X_R6_RV630_GPU_INIT_COUNT &&
+          v9x_r6_3d_gpu_init_count(V9X_R6_CHIP_RV610) ==
+              V9X_R6_RV630_GPU_INIT_COUNT);
+    /* Inside SET_CONFIG_REG's range, each register once, and not the CP's
+     * queue thresholds. */
+    for (index = 0ul; index < V9X_R7_RV730_GPU_INIT_COUNT; ++index) {
+        e = &table[index];
+        CHECK(e->offset >= V9X_R6_SET_CONFIG_START &&
+              e->offset < V9X_R6_SET_CONFIG_END);
+        CHECK(rv730_entry_of(e->offset) == e);
+        CHECK(e->offset != V9X_R6_CP_QUEUE_THRESHOLDS &&
+              e->offset != V9X_R6_CP_MEQ_THRESHOLDS);
+    }
+    /* SX_DEBUG_1 moved to 9058h; R6xx's 9054h is not written. */
+    e = rv730_entry_of(0x9058ul);
+    CHECK(e != 0 && e->keep == 0xfffffffful && e->set == (1ul << 16));
+    CHECK(rv730_entry_of(0x9054ul) == 0);
+    /* CACHE_DEPTH((7 * 64) - 1), the field at 9:1. */
+    e = rv730_entry_of(0xa020ul);
+    CHECK(e != 0 && e->keep == ~(0x1fful << 1) && e->set == (447ul << 1));
+    e = rv730_entry_of(0xa02cul);
+    CHECK(e != 0 && e->set == (4ul | (4ul << 3) | (3ul << 6) | (1ul << 8)));
+    e = rv730_entry_of(0x98b0ul);
+    CHECK(e != 0 && e->keep == ~(0x1ful << 11) && e->set == (2ul << 11));
+    e = rv730_entry_of(0x9b8cul);
+    CHECK(e != 0 && e->keep == 0xfffffffful && e->set == (1ul << 6));
+    /* COLOR(256 / 4 - 1) | POSITION(16 / 4 - 1) | SMX(240 / 4 - 1) */
+    e = rv730_entry_of(0x900cul);
+    CHECK(e != 0 && e->set == (63ul | (3ul << 8) | (59ul << 16)));
+    e = rv730_entry_of(0x8bccul);
+    CHECK(e != 0 && e->set == (0xf9ul | (0x30ul << 12) | (0x130ul << 20)));
+    e = rv730_entry_of(V9X_R6_SQ_MS_FIFO_SIZES);
+    CHECK(e != 0 && e->set == ((16ul * 2ul) | (1ul << 8) | (0xe0ul << 16) |
+                               (8ul << 24)));
+    e = rv730_entry_of(V9X_R6_SQ_CONFIG);
+    CHECK(e != 0 && e->set == (1ul | 2ul | 4ul | (1ul << 26) |
+                               (2ul << 28) | (3ul << 30)));
+    /* 128 * 24 / 64 = 48 PS and VS GPRs, 128 * 24 / 64 / 2 = 24 clause
+     * temporaries masked to four bits; 128 * 7 / 64 = 14 GS and ES. */
+    e = rv730_entry_of(V9X_R6_SQ_GPR_RESOURCE_MGMT_1);
+    CHECK(e != 0 && e->set == (48ul | (48ul << 16) | ((24ul & 0xful) << 28)));
+    e = rv730_entry_of(V9X_R6_SQ_GPR_RESOURCE_MGMT_2);
+    CHECK(e != 0 && e->set == (14ul | (14ul << 16)));
+    e = rv730_entry_of(V9X_R6_SQ_THREAD_RESOURCE_MGMT);
+    CHECK(e != 0 && e->set == (124ul | (62ul << 8) | (4ul << 16) |
+                               (31ul << 24)));
+    e = rv730_entry_of(V9X_R6_SQ_STACK_RESOURCE_MGMT_1);
+    CHECK(e != 0 && e->set == (64ul | (64ul << 16)));
+    for (index = 0ul; index < 8ul; ++index) {
+        e = rv730_entry_of(0x8db0ul + index * 4ul);
+        CHECK(e != 0 && e->set == 0x4c4c4c4cul);
+    }
+    e = rv730_entry_of(0x8b24ul);
+    CHECK(e != 0 && e->set == (4095ul | (255ul << 16)));
+    e = rv730_entry_of(V9X_R6_VGT_CACHE_INVALIDATION);
+    CHECK(e != 0 && e->set == (2ul | (3ul << 6)));
+    e = rv730_entry_of(V9X_R6_VGT_GS_PER_ES);
+    CHECK(e != 0 && e->set == 256ul);
+
+    /* GB_TILING_CONFIG: four pipes, backend map 50h, and MC_ARB_RAMCFG's
+     * banks (1:0), rows (5:3, at most 3) and burst length (9). */
+    CHECK(v9x_r6_3d_tiling_config(V9X_R6_CHIP_RV730, 0ul) == 0x00500804ul);
+    CHECK(v9x_r6_3d_tiling_config(V9X_R6_CHIP_RV730,
+                                  1ul | (4ul << 3) | (1ul << 9)) ==
+          (0x00500804ul | (1ul << 4) | (1ul << 6) | (3ul << 8) |
+           (3ul << 14)));
+
+    /* What M-0Q9BFK's GB_TILING_CONFIG read after the CP start (boot 9):
+     * 512-byte groups; the HD 2600 XT's 8A12h, 256. */
+    CHECK(v9x_r6_3d_group_bytes(0x00508a54ul) == 512ul);
+    CHECK(v9x_r6_3d_group_bytes(0x00008a12ul) == 256ul);
+    CHECK(V9X_R6_DEPTH_ROW_BYTES(v9x_r6_3d_group_bytes(0x00508a54ul)) == 64ul &&
+          V9X_R6_DEPTH_ROW_BYTES(v9x_r6_3d_group_bytes(0x00008a12ul)) == 32ul);
+
+    /* ME_INITIALIZE: word 2 is 0 from RV770 on; eight contexts. */
+    v9x_r6_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    v9x_r6_3d_me_initialize(&stream, V9X_R6_CHIP_RV730);
+    CHECK(stream.count == V9X_R6_ME_INITIALIZE_DWORDS &&
+          buffer[1] == 1ul && buffer[2] == 0ul && buffer[3] == 7ul);
+
+    for (index = 0ul; index < V9X_R6_GPU_INIT_COUNT_MAX; ++index) {
+        reads[index] = 0x5a5a5a5aul + index;
+    }
+    v9x_r6_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    v9x_r6_3d_gpu_init(&stream, V9X_R6_CHIP_RV730, reads, 0x00500804ul);
+    CHECK(stream.overflow == 0ul && walks(buffer, stream.count));
+    CHECK(stream.count == V9X_R7_RV730_GPU_INIT_COUNT * 3ul);
+    at = find_reg(buffer, stream.count, V9X_R6_GB_TILING_CONFIG);
+    CHECK(at < stream.count && buffer[at] == 0x00500804ul);
+
+    /* The default state: no START_3D_CMDBUF, and the RV770 branches. */
+    v9x_r6_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    v9x_r6_3d_default_state(&stream, V9X_R6_CHIP_RV730, 0x00f0fc00ul,
+                            0x0f005000ul);
+    CHECK(stream.overflow == 0ul && walks(buffer, stream.count));
+    CHECK(buffer[0] == XF86_PACK3(0x28, 2));
+    at = find_reg(buffer, stream.count, V9X_R6_SQ_CONFIG);
+    CHECK(at < stream.count &&
+          buffer[at] == (1ul | 4ul | 8ul | (1ul << 26) | (2ul << 28) |
+                         (3ul << 30)) &&
+          buffer[at + 1ul] == (84ul | (36ul << 16) | (4ul << 28)) &&
+          buffer[at + 2ul] == 0ul &&
+          buffer[at + 3ul] == (188ul | (60ul << 8)) &&
+          buffer[at + 4ul] == (128ul | (128ul << 16)) &&
+          buffer[at + 5ul] == 0ul);
+    at = find_reg(buffer, stream.count, V9X_R6_TA_CNTL_AUX);
+    CHECK(at < stream.count && buffer[at] == (2ul | (28ul << 22)));
+    at = find_reg(buffer, stream.count, V9X_R6_SQ_DYN_GPR_CNTL_PS_FLUSH);
+    CHECK(at < stream.count && buffer[at] == (1ul << 14));
+    at = find_reg(buffer, stream.count, V9X_R6_DB_DEBUG);
+    CHECK(at < stream.count && buffer[at] == 0ul);
+    at = find_reg(buffer, stream.count, V9X_R6_DB_WATERMARKS);
+    CHECK(at < stream.count && buffer[at] == 0x00420204ul);
+    at = find_reg(buffer, stream.count, 0x28d0cul);
+    CHECK(at < stream.count && buffer[at + 1ul] == 0ul);
+    at = find_reg(buffer, stream.count, 0x28230ul);
+    CHECK(at < stream.count && buffer[at] == 0xaaaaaaaaul);
+    at = find_nth(buffer, stream.count, 0x28a4cul, 1ul);
+    CHECK(at < stream.count &&
+          buffer[at] == ((1ul << 14) | (1ul << 16) | 0x00500000ul));
+    at = find_reg(buffer, stream.count, 0x286c8ul);
+    CHECK(at < stream.count && buffer[at] == 1ul);
+
+    /* A batch with a depth buffer: the R6xx stream less its two
+     * SURFACE_BASE_UPDATEs (73h), four dwords. */
+    base_state(&state);
+    state.has_depth = 1ul;
+    state.depth_gpu = WINDOW_GPU + 0x8000ul;
+    state.depth_pitch = 64ul;
+    state.depth_height = 8ul;
+    v9x_r6_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    CHECK(v9x_r6_3d_build_state(&state, &stream) == V9X_STATUS_OK);
+    count = stream.count;
+    state.r7xx = 1ul;
+    v9x_r6_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    CHECK(v9x_r6_3d_build_state(&state, &stream) == V9X_STATUS_OK);
+    CHECK(walks(buffer, stream.count) && stream.count + 4ul == count);
+    for (index = 0ul; index < stream.count; ++index) {
+        CHECK(buffer[index] != XF86_PACK3(0x73, 1));
+    }
+    at = find_reg(buffer, stream.count, 0x28d10ul);
+    CHECK(at < stream.count && buffer[at] == 0x2aul);
+}
+
+/*
+ * The R7xx conversion. The solid PS is written out with xf86's
+ * R7xx_ALU_DWORD1_OP2 (r600_shader.h line 253: OMOD at 5, ALU_INST at 7);
+ * every other shader is compared word by word with its R6xx form: an ALU
+ * slot's opcode moved down one bit, anything else untouched.
+ */
+#define X_R7XX_ALU_DWORD1_OP2(s0a, s1a, uem, up, wm, omod, alu_inst, bs, \
+                              dst_gpr, dr, de, clamp) \
+    ((v9x_u32)(((s0a) << 0) | ((s1a) << 1) | ((uem) << 2) | ((up) << 3) | \
+     ((wm) << 4) | ((omod) << 5) | ((alu_inst) << 7) | ((bs) << 18) | \
+     ((dst_gpr) << 21) | ((dr) << 28) | ((v9x_u32)(de) << 29) | \
+     ((v9x_u32)(clamp) << 31)))
+
+/* Words that differ, all of which must be the moved opcode. */
+static v9x_u32 r7xx_moved(const v9x_u32 *before, const v9x_u32 *after,
+                          v9x_u32 count)
+{
+    v9x_u32 index;
+    v9x_u32 moved = 0ul;
+
+    for (index = 0ul; index < count; ++index) {
+        if (before[index] == after[index]) {
+            continue;
+        }
+        ++moved;
+        CHECK((index & 1ul) == 1ul);
+        CHECK(after[index] == ((before[index] & ~0x0003ff00ul) |
+                               ((before[index] & 0x0003ff00ul) >> 1)));
+    }
+    return moved;
+}
+
+static void test_r7xx_shaders(void)
+{
+    struct v9x_r6_d3d_ps ps;
+    v9x_u32 before[V9X_R6_LIT_PS_DWORDS_MAX];
+    v9x_u32 after[V9X_R6_LIT_PS_DWORDS_MAX];
+    v9x_u32 count;
+    v9x_u32 index;
+    v9x_u32 channel;
+
+    count = v9x_r6_shader_solid_ps(before);
+    memcpy(after, before, sizeof(after));
+    CHECK(v9x_r6_shader_to_r7xx(after, count) == 1);
+    for (channel = 0ul; channel < 4ul; ++channel) {
+        CHECK(after[5ul + channel * 2ul] ==
+              X_R7XX_ALU_DWORD1_OP2(0, 0, 0, 0, 1, 0, X_SQ_OP2_INST_MOV, 0,
+                                    0, 0, channel, 1));
+    }
+    CHECK(r7xx_moved(before, after, count) == 4ul);
+
+    for (index = 0ul; index < 2ul; ++index) {
+        memset(before, 0, sizeof(before));
+        count = v9x_r6_shader_d3d_vs(index, before);
+        memcpy(after, before, sizeof(after));
+        CHECK(v9x_r6_shader_to_r7xx(after, count) == 1);
+        (void)r7xx_moved(before, after, count);
+        count = v9x_r6_shader_d3d_vs_lit(index, before);
+        memcpy(after, before, sizeof(after));
+        CHECK(v9x_r6_shader_to_r7xx(after, count) == 1);
+        (void)r7xx_moved(before, after, count);
+    }
+
+    /* The lit PS with a key, specular and fog, whose groups carry literals:
+     * 29 slots and literal pairs (test_d3d_lit_ps). An ADD's opcode is 0,
+     * so its word does not change; the literals must not either. */
+    memset(&ps, 0, sizeof(ps));
+    ps.op = V9X_R6_D3D_OP_MODULATE;
+    ps.specular = 1ul;
+    ps.fog = 1ul;
+    ps.fog_literal[0] = 0x3f123456ul;
+    ps.fog_literal[1] = 0x3f12ff00ul;
+    ps.fog_literal[2] = 0x3f13ff00ul;
+    ps.color_key = 1ul;
+    ps.key[0] = 0x3f12ff00ul;
+    ps.key[1] = 0x3f13ff00ul;
+    ps.key[2] = 0x3f11ff00ul;
+    ps.key_tolerance = 0x3c01ff00ul;
+    count = v9x_r6_shader_d3d_ps_lit(&ps, before);
+    memcpy(after, before, sizeof(after));
+    CHECK(v9x_r6_shader_to_r7xx(after, count) == 1);
+    CHECK(r7xx_moved(before, after, count) > 0ul);
+    for (index = 8ul; index < count; ++index) {
+        if ((before[index] & 0xff00fffful) == 0x3f00ff00ul ||
+            before[index] == 0x3f123456ul ||
+            before[index] == ps.key_tolerance) {
+            CHECK(after[index] == before[index]);
+        }
+    }
+    /* KILLGT, 2Dh, at bit 7 where it was at 8. */
+    channel = 0ul;
+    for (index = 8ul; index + 1ul < count; index += 2ul) {
+        if (((before[index + 1ul] >> 8) & 0x3fful) == 0x2dul &&
+            (before[index] & 0x1fful) == 253ul) {
+            ++channel;
+            CHECK(((after[index + 1ul] >> 7) & 0x7fful) == 0x2dul);
+        }
+    }
+    CHECK(channel == 1ul);
+
+    /* A shader cut short is refused, not read past. */
+    CHECK(v9x_r6_shader_to_r7xx(before, 12ul) == 0);
+}
+
 unsigned int v9x_run_r6_3d_tests(void)
 {
     failures = 0u;
     test_packets();
     test_gpu_init();
     test_rv610();
+    test_rv730();
+    test_r7xx_shaders();
     test_default_state();
     test_solid();
     test_vertices();

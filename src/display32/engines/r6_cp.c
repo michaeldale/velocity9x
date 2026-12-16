@@ -144,6 +144,18 @@ static volatile DWORD *v9x_r6_cp_window(DWORD offset)
     return (volatile DWORD *)(v9x_hal->engine.ring_linear_base + offset);
 }
 
+/* CPU writes out of the HDP cache; on R7xx, where the flush register does
+ * not work, by HDP_DEBUG1 and a read of VRAM (r6_dma.h). */
+static void v9x_r6_cp_hdp_flush(void)
+{
+    if (v9x_r6_cp_chip() == V9X_R6_CHIP_RV730) {
+        v9x_r6_cp_write32(V9X_R7_HDP_DEBUG1, 0ul);
+        (void)*v9x_r6_cp_window(R6CP_WINDOW_RING);
+        return;
+    }
+    v9x_r6_cp_write32(V9X_R6_HDP_MEM_COHERENCY_FLUSH, 1ul);
+}
+
 static void v9x_r6_cp_delay(DWORD reads)
 {
     while (reads-- != 0ul) {
@@ -284,7 +296,7 @@ static void v9x_r6_cp_quarantine(DWORD tag)
 static void v9x_r6_cp_kick(void)
 {
     v9x_wc_drain();
-    v9x_r6_cp_write32(V9X_R6_HDP_MEM_COHERENCY_FLUSH, 1ul);
+    v9x_r6_cp_hdp_flush();
     v9x_r6_cp_write32(R6CP_RB_WPTR, v9x_r6_cp_wptr);
 }
 
@@ -362,10 +374,15 @@ static int v9x_r6_cp_run(struct v9x_r6_pm4 *stream)
     return v9x_r6_cp_poll_idle(R6CP_SPINS);
 }
 
-/* Which R6xx chip: the 16-bit side stamps the RV610's engine with its
- * identity bit; the RV630's carries none (engine_abi.h). */
+/* Which chip: the 16-bit side stamps the RV610's engine with its identity
+ * bit; the RV630's carries none (engine_abi.h), nor does the RV730's, whose
+ * PCI id names it. */
 v9x_u32 v9x_r6_cp_chip(void)
 {
+    if (v9x_hal != 0 &&
+        v9x_hal->engine.pci_device == (DWORD)V9X_PCI_DEVICE_RV730_9490) {
+        return V9X_R6_CHIP_RV730;
+    }
     if (v9x_hal != 0 &&
         (v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_R6_RV610) != 0ul) {
         return V9X_R6_CHIP_RV610;
@@ -386,6 +403,8 @@ static void v9x_r6_cp_load(void)
     DWORD writeback = v9x_r6_cp_window_gpu + R6CP_WINDOW_WRITEBACK;
     const v9x_u32 *pfp;
     const v9x_u32 *me;
+    DWORD pfp_dwords = V9X_R6_PFP_MICROCODE_DWORDS;
+    DWORD me_dwords = V9X_R6_ME_MICROCODE_DWORDS;
     DWORD index;
 
     pfp = v9x_r6_rv630_pfp_microcode;
@@ -396,17 +415,24 @@ static void v9x_r6_cp_load(void)
         pfp = v9x_r6_rs780_pfp_microcode;
         me = v9x_r6_rs780_me_microcode;
     }
+    /* R7xx's images, each written once (rv770_cp_load_microcode). */
+    if (v9x_r6_cp_chip() == V9X_R6_CHIP_RV730) {
+        pfp = v9x_r7_rv730_pfp_microcode;
+        me = v9x_r7_rv730_me_microcode;
+        pfp_dwords = V9X_R7_PFP_MICROCODE_DWORDS;
+        me_dwords = V9X_R7_ME_MICROCODE_DWORDS;
+    }
     v9x_r6_cp_halt();
     v9x_r6_cp_write32(R6CP_SCRATCH_UMSK, 0ul);
 
     v9x_r6_cp_write32(R6CP_RB_CNTL, R6CP_RB_CNTL_LOADING);
     v9x_r6_cp_reset(R6CP_GRBM_RESET_CP);
     v9x_r6_cp_write32(R6CP_ME_RAM_WADDR, 0ul);
-    for (index = 0ul; index < V9X_R6_ME_MICROCODE_DWORDS; ++index) {
+    for (index = 0ul; index < me_dwords; ++index) {
         v9x_r6_cp_write32(R6CP_ME_RAM_DATA, me[index]);
     }
     v9x_r6_cp_write32(R6CP_PFP_UCODE_ADDR, 0ul);
-    for (index = 0ul; index < V9X_R6_PFP_MICROCODE_DWORDS; ++index) {
+    for (index = 0ul; index < pfp_dwords; ++index) {
         v9x_r6_cp_write32(R6CP_PFP_UCODE_DATA, pfp[index]);
     }
     v9x_r6_cp_write32(R6CP_PFP_UCODE_ADDR, 0ul);
@@ -456,6 +482,10 @@ static int v9x_r6_cp_upload_shaders(void)
         if (count == 0ul || count > R6CP_SHADER_BYTES / 4ul) {
             return 0;
         }
+        if (v9x_r6_cp_chip() == V9X_R6_CHIP_RV730 &&
+            !v9x_r6_shader_to_r7xx(words, count)) {
+            return 0;
+        }
         slot = v9x_r6_cp_window(R6CP_WINDOW_SHADERS +
                                 which * R6CP_SHADER_BYTES);
         for (index = 0ul; index < count; ++index) {
@@ -484,8 +514,12 @@ static int v9x_r6_cp_locate(void)
     if (!v9x_r6_cp_mapped()) {
         return 0;
     }
-    if (v9x_r6_fb_start(v9x_r6_cp_read32(V9X_R6_MC_VM_FB_LOCATION), &fb_high,
-                        &fb_low) != V9X_STATUS_OK || fb_high != 0ul) {
+    if (v9x_r6_fb_start(v9x_r6_cp_read32(
+                            v9x_r6_cp_chip() == V9X_R6_CHIP_RV730 ?
+                                V9X_R7_MC_VM_FB_LOCATION :
+                                V9X_R6_MC_VM_FB_LOCATION),
+                        &fb_high, &fb_low) != V9X_STATUS_OK ||
+        fb_high != 0ul) {
         return 0;
     }
     v9x_r6_cp_pipe_config =
@@ -496,11 +530,32 @@ static int v9x_r6_cp_locate(void)
     return 1;
 }
 
+/* GB_TILING_CONFIG for this board: from its memory configuration, which
+ * R7xx keeps in another register. */
+static v9x_u32 v9x_r6_cp_tiling_config(void)
+{
+    v9x_u32 chip = v9x_r6_cp_chip();
+
+    return v9x_r6_3d_tiling_config(
+        chip, v9x_r6_cp_read32(chip == V9X_R6_CHIP_RV730 ?
+                                   V9X_R7_MC_ARB_RAMCFG : V9X_R6_RAMCFG));
+}
+
+/* The group size the CP start gives the chip, known before it has run:
+ * a texture is placed before the first draw starts it. */
+v9x_u32 v9x_r6_cp_group_bytes(void)
+{
+    if (!v9x_r6_cp_mapped()) {
+        return V9X_R6_GROUP_BYTES;
+    }
+    return v9x_r6_3d_group_bytes(v9x_r6_cp_tiling_config());
+}
+
 /* r600_gpu_init's configuration through the ring, each entry read first
  * (V9XR63D's form). */
 static int v9x_r6_cp_gpu_init(v9x_u32 *buffer, DWORD capacity)
 {
-    v9x_u32 reads[V9X_R6_RV630_GPU_INIT_COUNT];
+    v9x_u32 reads[V9X_R6_GPU_INIT_COUNT_MAX];
     struct v9x_r6_pm4 stream;
     const struct v9x_r6_reg_update *table;
     v9x_u32 chip;
@@ -508,13 +563,12 @@ static int v9x_r6_cp_gpu_init(v9x_u32 *buffer, DWORD capacity)
 
     chip = v9x_r6_cp_chip();
     table = v9x_r6_3d_gpu_init_table(chip);
-    for (index = 0ul; index < V9X_R6_RV630_GPU_INIT_COUNT; ++index) {
+    for (index = 0ul; index < v9x_r6_3d_gpu_init_count(chip); ++index) {
         reads[index] = v9x_r6_cp_read32(table[index].offset);
     }
     v9x_r6_pm4_begin(&stream, buffer, capacity);
     v9x_r6_3d_gpu_init(&stream, chip, reads,
-                       v9x_r6_3d_tiling_config(
-                           chip, v9x_r6_cp_read32(V9X_R6_RAMCFG)));
+                       v9x_r6_cp_tiling_config());
     return v9x_r6_cp_run(&stream);
 }
 
@@ -605,7 +659,7 @@ int v9x_r6_cp_drain(int wait)
         }
         return 0;
     }
-    v9x_r6_cp_write32(V9X_R6_HDP_MEM_COHERENCY_FLUSH, 1ul);
+    v9x_r6_cp_hdp_flush();
     v9x_r6_cp_dirty = 0;
     return 1;
 }

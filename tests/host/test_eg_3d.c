@@ -794,6 +794,13 @@ static void test_mip(void)
     CHECK(offsets[1] == 256ul * 2ul * 16ul &&
           offsets[2] == offsets[1] + 128ul * 2ul * 8ul &&
           offsets[5] == offsets[4] + 256ul * 1ul);
+    /* 512-byte rows, the HD 4670's group size: T21's 32x32 565 chain, 256
+     * texels a row, level 1 read 16 KiB in. */
+    CHECK(v9x_eg_3d_mip_layout_rows(512ul, V9X_EG_COLOR_5_6_5, 32ul, 32ul,
+                                    6ul, offsets, pitches, &total) == 1);
+    CHECK(pitches[0] == 256ul && pitches[5] == 256ul &&
+          offsets[1] == 0x4000ul && offsets[2] == 0x6000ul &&
+          offsets[3] == 0x7000ul && total == 0x7e00ul);
     /* Too many levels for the edges, or an unsampled format: refused. */
     CHECK(v9x_eg_3d_mip_layout(V9X_EG_COLOR_8_8_8_8, 32ul, 32ul, 7ul,
                                offsets, pitches, &total) == 0);

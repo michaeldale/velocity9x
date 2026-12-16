@@ -190,6 +190,18 @@ v9x_u32 v9x_r6_shader_d3d_vs_lit(v9x_u32 textured, v9x_u32 *out);
 v9x_u32 v9x_r6_shader_d3d_ps_lit(const struct v9x_r6_d3d_ps *ps,
                                  v9x_u32 *out);
 
+/*
+ * A shader above, made R7xx's in place: the HD 4670 (RV730) runs the same
+ * control flow, fetches and exports, and the same OP2 opcodes, but its
+ * ALU_DWORD1_OP2 has ALU_INST at bit 7, eleven bits, where R6xx has
+ * FOG_MERGE, OMOD and ALU_INST at 8 (xf86 r600_shader.h
+ * R7xx_ALU_DWORD1_OP2; Mesa r700_sq.h). Each ALU clause the control flow
+ * names is walked group by group, so a group's literals are left as they
+ * are. 1 when done; 0, with the shader part changed, for one that does not
+ * end inside count dwords.
+ */
+int v9x_r6_shader_to_r7xx(v9x_u32 *shader, v9x_u32 count);
+
 /* The HAL's shader slots, each 256 bytes in the CP's window (r6_cp.c):
  * the two Direct3D VSs, the PS for each op in V9X_R6_D3D_OP_* order, then
  * the two lit VSs. The lit PSs are built per draw. */

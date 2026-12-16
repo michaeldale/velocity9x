@@ -983,12 +983,13 @@
             # window and 512 MiB at GPU 0
             # (docs\decisions\2026-12-16-rv730-hd4670-survey.md).
             Acceleration = 'directdraw-fill-copy'
-            # Not yet: the RV730's CP microcode and R7xx setup are not in
-            # the tree (docs\plans\ati-rv730-hd4670.md).
-            Direct3D = 'not-advertised'
+            # The R6xx shader core's path through the CP, on the RV730's own
+            # microcode, rv770_gpu_init's values and R7xx ALU words
+            # (docs\plans\ati-rv730-hd4670.md).
+            Direct3D = 'hardware-r600-cp'
             EngineType = 'ATI_R600'
             # FLIP: D1GRPH, which the survey found carrying the VBE mode.
-            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP')
+            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'FLIP', 'D3D')
             # What this board's VBE 4F00h reports; CONFIG_MEMSIZE says
             # 512 MiB.
             VideoMemoryBytes = 16777216

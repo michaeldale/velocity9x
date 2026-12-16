@@ -295,8 +295,8 @@ static int v9x_d3d_r6_ready(void)
 
 /*
  * A mip chain's levels, counted as far as each sits where Evergreen's
- * layout puts it (v9x_eg_3d_mip_layout, libdrm's R6xx linear-aligned
- * layout too; its V9X_EG_COLOR_* numbers are R6xx's) - create_surface
+ * layout puts it with this board's group size for rows
+ * (v9x_eg_3d_mip_layout_rows, libdrm's R6xx linear-aligned layout too; its V9X_EG_COLOR_* numbers are R6xx's) - create_surface
  * placed it there in one block - with level 0's pitch the layout's. The
  * first attached level that is not ends the chain; a chain of one is no
  * chain. d3d_eg.c's resolve, counted in the same diagnostics.
@@ -318,9 +318,9 @@ static void v9x_d3d_r6_resolve_chain(const V9X_DD_SURFACE_LCL *surface,
         longest >>= 1;
         ++possible;
     }
-    if (!v9x_eg_3d_mip_layout(texture->format, texture->width,
-                              texture->height, possible, offsets, pitches,
-                              &total) ||
+    if (!v9x_eg_3d_mip_layout_rows(v9x_r6_cp_group_bytes(), texture->format,
+                                   texture->width, texture->height, possible,
+                                   offsets, pitches, &total) ||
         texture->pitch_texels != pitches[0]) {
         return;
     }
@@ -467,6 +467,7 @@ static v9x_u32 v9x_d3d_r6_map(const V9X_R3D_DRAW *draw,
     if (v9x_r6_cp_chip() == V9X_R6_CHIP_RV610) {
         state->vertex_cache = 0ul;
     }
+    state->r7xx = v9x_r6_cp_chip() == V9X_R6_CHIP_RV730 ? 1ul : 0ul;
     return reason;
 }
 
@@ -536,6 +537,12 @@ static int v9x_d3d_r6_draw(const V9X_R3D_DRAW *draw,
     state.vs_gpu = v9x_r6_cp_shader_gpu(vs_slot);
     if (ps_slot == V9X_D3D_R6_PS_LIT) {
         ps_dwords = v9x_r6_shader_d3d_ps_lit(&lit, v9x_d3d_r6_lit_ps);
+        if (state.r7xx != 0ul &&
+            !v9x_r6_shader_to_r7xx(v9x_d3d_r6_lit_ps, ps_dwords)) {
+            v9x_d3d_r6_count_refusal(draw, V9X_D3D_EG_REFUSE_STATE);
+            V9X_TIME_END(V9X_TIME_DECODE, started);
+            return 0;
+        }
     } else {
         state.ps_gpu = v9x_r6_cp_shader_gpu(ps_slot);
     }
@@ -636,8 +643,9 @@ int v9x_d3d_r6_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
 /*
  * Placement, Evergreen's with R6xx's texture pitch. An offscreen render
  * target gets its pitch rounded to 8 pixels and 32 bytes, 256-aligned. A
- * Z16 buffer gets its pitch rounded to 16 pixels (the 1D tile's pitch
- * alignment, r6_3d.h) and its rows to 8, 256-aligned. A video-memory
+ * Z16 buffer gets its pitch rounded to 16 or 32 pixels (the 1D tile's
+ * pitch alignment at the board's group size, r6_3d.h) and its rows to 8,
+ * 256-aligned. A video-memory
  * texture of a format this engine samples gets each level in a block of
  * its own, 256-aligned, at the linear-aligned pitch
  * (v9x_r6_3d_texture_pitch: 64 texels at 32 bits, 128 at 16).
@@ -656,6 +664,7 @@ static DWORD v9x_d3d_r6_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
     DWORD width;
     DWORD height;
     DWORD level;
+    DWORD align;
 
     if (v9x_hal == 0 || data == 0 || data->dwSCnt == 0ul ||
         data->dwSCnt > V9X_D3D_R6_LEVELS_MAX || data->lplpSList == 0) {
@@ -694,8 +703,8 @@ static DWORD v9x_d3d_r6_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
             v9x_d3d_depth_bytes_per_pixel(surface) != 2ul) {
             return V9X_DDHAL_DRIVER_NOTHANDLED;
         }
-        pitches[0] = (width * 2ul + V9X_D3D_EG_DEPTH_ROW_ALIGN - 1ul) &
-                     ~(V9X_D3D_EG_DEPTH_ROW_ALIGN - 1ul);
+        align = V9X_R6_DEPTH_ROW_BYTES(v9x_r6_cp_group_bytes());
+        pitches[0] = (width * 2ul + align - 1ul) & ~(align - 1ul);
         rows[0] = (height + V9X_D3D_EG_DEPTH_TILE_ROWS - 1ul) &
                   ~(V9X_D3D_EG_DEPTH_TILE_ROWS - 1ul);
     } else {
@@ -723,13 +732,13 @@ static DWORD v9x_d3d_r6_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
             rows[level] = height;
         }
         /* A chain in one block, where the sampler finds its levels from
-         * the base and MIP_ADDRESS (v9x_eg_3d_mip_layout, as d3d_eg.c). */
+         * the base and MIP_ADDRESS (v9x_eg_3d_mip_layout_rows). */
         if (data->dwSCnt > 1ul) {
-            if (!v9x_eg_3d_mip_layout(format,
-                                      (DWORD)surface->lpGbl->wWidth,
-                                      (DWORD)surface->lpGbl->wHeight,
-                                      data->dwSCnt, offsets, pitches,
-                                      &total)) {
+            if (!v9x_eg_3d_mip_layout_rows(v9x_r6_cp_group_bytes(), format,
+                                           (DWORD)surface->lpGbl->wWidth,
+                                           (DWORD)surface->lpGbl->wHeight,
+                                           data->dwSCnt, offsets, pitches,
+                                           &total)) {
                 return V9X_DDHAL_DRIVER_NOTHANDLED;
             }
             for (level = 0ul; level < data->dwSCnt; ++level) {

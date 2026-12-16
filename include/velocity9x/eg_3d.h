@@ -375,6 +375,13 @@ v9x_u32 v9x_eg_3d_texture_pitch(v9x_u32 format, v9x_u32 width);
 int v9x_eg_3d_mip_layout(v9x_u32 format, v9x_u32 width, v9x_u32 height,
                          v9x_u32 levels, v9x_u32 *offsets,
                          v9x_u32 *pitches, v9x_u32 *total_bytes);
+/* The same with rows of at least row_bytes in place of 256: R6xx and R7xx
+ * take them from GB_TILING_CONFIG's group size (r6_3d.h,
+ * v9x_r6_3d_group_bytes). */
+int v9x_eg_3d_mip_layout_rows(v9x_u32 row_bytes, v9x_u32 format,
+                              v9x_u32 width, v9x_u32 height, v9x_u32 levels,
+                              v9x_u32 *offsets, v9x_u32 *pitches,
+                              v9x_u32 *total_bytes);
 
 /* SQ_TEX_SAMPLER_WORD0's MIP_FILTER (bits 16:15). */
 #define V9X_EG_MIP_NONE   0ul

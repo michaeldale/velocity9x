@@ -152,10 +152,103 @@ static const struct v9x_r6_reg_update
     { V9X_R6_VC_ENHANCE, 0ul, 0ul }
 };
 
+/*
+ * The RV730's (rv770.c rv770_gpu_init, CHIP_RV730: 2 pipes, 4 tile pipes,
+ * 8 SIMDs, 2 backends, 128 GPRs, 248 threads, 256 stack entries, 8
+ * contexts), through rv770d.h's field macros, in Linux's order. Left out,
+ * beside what the R6xx tables leave out: CP_PERFMON_CNTL (the CP's own) and
+ * CGTS_SYS_TCC_DISABLE and its USER twin (3F90h, outside the ring's reach).
+ */
+/* DISABLE_CUBE_ANISO, the rest kept. */
+#define R7_TA_CNTL_AUX_SET      0x00000002ul
+#define R7_SX_DEBUG_1_SET       0x00010000ul /* ENABLE_NEW_SMX_ADDRESS */
+/* CACHE_DEPTH: sx_num_of_sets (7) * 64 - 1. */
+#define R7_SMX_DC_CTL0_KEEP     0xfffffc01ul
+#define R7_SMX_DC_CTL0_SET      0x0000037eul
+/* ES_FLUSH_CTL(4) | GS_FLUSH_CTL(4) | ACK_FLUSH_CTL(3) | SYNC_FLUSH_CTL */
+#define R7_SMX_EVENT_CTL_VALUE  0x000001e4ul
+#define R7_SMX_SAR_CTL0_VALUE   0x00003f3ful
+#define R7_DB_DEBUG3_KEEP       0xffff07fful
+#define R7_DB_DEBUG3_SET        0x00001000ul /* DB_CLK_OFF_DELAY(2) */
+#define R7_DB_DEBUG4_SET        0x00000040ul /* DISABLE_TILE_COVERED_FOR_PS_ITER */
+/* Color 256, position 32 - 16, SMX 224 + 16, each / 4 - 1. */
+#define R7_SX_EXPORT_VALUE      0x003b033ful
+/* SC_PRIM F9h, HIZ_TILE 30h, EARLYZ_TILE 130h. */
+#define R7_PA_SC_FIFO_VALUE     0x130300f9ul
+/* CACHE_FIFO_SIZE(16 * 2) | FETCH_FIFO_HIWATER(1) |
+ * DONE_FIFO_HIWATER(E0h) | ALU_UPDATE_FIFO_HIWATER(8) */
+#define R7_SQ_MS_FIFO_VALUE     0x08e00120ul
+/* DX9_CONSTS | VC_ENABLE | EXPORT_SRC_C and the four priorities. */
+#define R7_SQ_CONFIG_INIT       0xe4000007ul
+/* 48 PS and VS GPRs, 24 clause temporaries in a four-bit field: 8. */
+#define R7_SQ_GPR_1_INIT        0x80300030ul
+#define R7_SQ_GPR_2_INIT        0x000e000eul
+/* 124 PS, 62 VS, 4 GS, 31 ES threads. */
+#define R7_SQ_THREAD_INIT       0x1f043e7cul
+#define R7_SQ_STACK_INIT        0x00400040ul
+#define R7_SQ_DYN_GPR_VALUE     0x4c4c4c4cul /* 128 * 38 / 64, four times */
+/* FORCE_EOV_MAX_CLK_CNT(4095) | FORCE_EOV_MAX_REZ_CNT(255) */
+#define R7_FORCE_EOV_VALUE      0x00ff0ffful
+/* CACHE_INVALIDATION(VC_AND_TC) | AUTO_INVLD_EN(ES_AND_GS_AUTO) */
+#define R7_VGT_CACHE_VALUE      0x000000c2ul
+#define R7_VGT_GS_PER_ES_VALUE  256ul /* 384 + 32, at most 256 */
+#define R7_DYN_GPR(n) \
+    { V9X_R7_SQ_DYN_GPR_SIZE_SIMD_AB_0 + 4ul * (n), 0ul, R7_SQ_DYN_GPR_VALUE }
+
+static const struct v9x_r6_reg_update
+    v9x_r7_rv730_gpu_init[V9X_R7_RV730_GPU_INIT_COUNT] = {
+    { V9X_R6_GRBM_CNTL, 0ul, R6_GRBM_CNTL_VALUE },
+    /* Two active pipes: no DISABLE_INTERP_1. */
+    { V9X_R6_SPI_CONFIG_CNTL, 0ul, 0ul },
+    { V9X_R6_GB_TILING_CONFIG, 0ul, 0ul },
+    { V9X_R7_CGTS_TCC_DISABLE, 0ul, 0ul },
+    { V9X_R7_CGTS_USER_TCC_DISABLE, 0ul, 0ul },
+    { V9X_R6_TA_CNTL_AUX, 0xfffffffful, R7_TA_CNTL_AUX_SET },
+    { V9X_R7_SX_DEBUG_1, 0xfffffffful, R7_SX_DEBUG_1_SET },
+    { V9X_R7_SMX_DC_CTL0, R7_SMX_DC_CTL0_KEEP, R7_SMX_DC_CTL0_SET },
+    { V9X_R7_SMX_EVENT_CTL, 0ul, R7_SMX_EVENT_CTL_VALUE },
+    { V9X_R7_SMX_SAR_CTL0, 0ul, R7_SMX_SAR_CTL0_VALUE },
+    { V9X_R7_DB_DEBUG3, R7_DB_DEBUG3_KEEP, R7_DB_DEBUG3_SET },
+    { V9X_R7_DB_DEBUG4, 0xfffffffful, R7_DB_DEBUG4_SET },
+    { V9X_R7_SX_EXPORT_BUFFER_SIZES, 0ul, R7_SX_EXPORT_VALUE },
+    { V9X_R7_PA_SC_FIFO_SIZE, 0ul, R7_PA_SC_FIFO_VALUE },
+    { V9X_R6_PA_SC_MULTI_CHIP_CNTL, 0ul, 0ul },
+    { V9X_R6_VGT_NUM_INSTANCES, 0ul, 1ul },
+    { V9X_R6_SPI_CONFIG_CNTL_1, 0ul, 4ul }, /* VTX_DONE_DELAY(4) */
+    { V9X_R6_SQ_MS_FIFO_SIZES, 0ul, R7_SQ_MS_FIFO_VALUE },
+    { V9X_R6_SQ_CONFIG, R6_SQ_CONFIG_KEEP, R7_SQ_CONFIG_INIT },
+    { V9X_R6_SQ_GPR_RESOURCE_MGMT_1, 0ul, R7_SQ_GPR_1_INIT },
+    { V9X_R6_SQ_GPR_RESOURCE_MGMT_2, 0ul, R7_SQ_GPR_2_INIT },
+    { V9X_R6_SQ_THREAD_RESOURCE_MGMT, 0ul, R7_SQ_THREAD_INIT },
+    { V9X_R6_SQ_STACK_RESOURCE_MGMT_1, 0ul, R7_SQ_STACK_INIT },
+    { V9X_R6_SQ_STACK_RESOURCE_MGMT_2, 0ul, R7_SQ_STACK_INIT },
+    R7_DYN_GPR(0ul), R7_DYN_GPR(1ul), R7_DYN_GPR(2ul), R7_DYN_GPR(3ul),
+    R7_DYN_GPR(4ul), R7_DYN_GPR(5ul), R7_DYN_GPR(6ul), R7_DYN_GPR(7ul),
+    { V9X_R7_PA_SC_FORCE_EOV_MAX_CNTS, 0ul, R7_FORCE_EOV_VALUE },
+    { V9X_R6_VGT_CACHE_INVALIDATION, 0ul, R7_VGT_CACHE_VALUE },
+    { V9X_R6_VGT_ES_PER_GS, 0ul, R6_VGT_ES_PER_GS_VALUE },
+    { V9X_R6_VGT_GS_PER_ES, 0ul, R7_VGT_GS_PER_ES_VALUE },
+    { V9X_R6_VGT_GS_PER_VS, 0ul, R6_VGT_GS_PER_VS_VALUE },
+    { V9X_R6_VGT_GS_VERTEX_REUSE, 0ul, R6_VGT_GS_REUSE_VALUE },
+    { V9X_R6_PA_SC_LINE_STIPPLE_STATE, 0ul, 0ul },
+    { V9X_R7_TCP_CNTL, 0ul, 0ul },
+    { V9X_R6_PA_CL_ENHANCE, 0ul, R6_PA_CL_ENHANCE_VALUE },
+    { V9X_R6_VC_ENHANCE, 0ul, 0ul }
+};
+
 const struct v9x_r6_reg_update *v9x_r6_3d_gpu_init_table(v9x_u32 chip)
 {
+    if (chip == V9X_R6_CHIP_RV730) {
+        return v9x_r7_rv730_gpu_init;
+    }
     return chip == V9X_R6_CHIP_RV610 ? v9x_r6_rv610_gpu_init :
                                        v9x_r6_rv630_gpu_init;
+}
+
+v9x_u32 v9x_r6_3d_gpu_init_count(v9x_u32 chip)
+{
+    return chip == V9X_R6_CHIP_RV730 ? V9X_R7_RV730_GPU_INIT_COUNT :
+                                       V9X_R6_RV630_GPU_INIT_COUNT;
 }
 
 /* RAMCFG's fields (r600d.h) and GB_TILING_CONFIG's (DCP_TILING_CONFIG's
@@ -188,8 +281,37 @@ v9x_u32 v9x_r6_rv630_tiling_config(v9x_u32 ramcfg)
            (rows << R6_TILING_SPLIT_SHIFT);
 }
 
+/* MC_ARB_RAMCFG's fields (rv770d.h), and rv770_gpu_init's fixed ones for
+ * four tile pipes on two backends. */
+#define R7_RAMCFG_BANKS_MASK    0x00000003ul /* NOOFBANK */
+#define R7_RAMCFG_ROWS_MASK     0x00000038ul /* NOOFROWS */
+#define R7_RAMCFG_ROWS_SHIFT    3
+#define R7_RAMCFG_BURST_MASK    0x00000200ul /* BURSTLENGTH */
+#define R7_RAMCFG_BURST_SHIFT   9
+#define R7_TILING_PIPE_4        0x00000004ul /* PIPE_TILING(2) */
+#define R7_TILING_BACKEND_MAP   0x00500000ul /* pipes 0-3: 0, 0, 1, 1 */
+
+static v9x_u32 v9x_r7_rv730_tiling_config(v9x_u32 ramcfg)
+{
+    v9x_u32 rows = (ramcfg & R7_RAMCFG_ROWS_MASK) >> R7_RAMCFG_ROWS_SHIFT;
+
+    if (rows > R6_ROW_TILING_MAX) {
+        rows = R6_ROW_TILING_MAX;
+    }
+    return R7_TILING_PIPE_4 | R7_TILING_BACKEND_MAP |
+           ((ramcfg & R7_RAMCFG_BANKS_MASK) != 0ul ?
+                1ul << R6_TILING_BANK_SHIFT : 0ul) |
+           (((ramcfg & R7_RAMCFG_BURST_MASK) >> R7_RAMCFG_BURST_SHIFT) <<
+            R6_TILING_GROUP_SHIFT) |
+           (rows << R6_TILING_ROW_SHIFT) | R6_TILING_BANK_SWAPS_1 |
+           (rows << R6_TILING_SPLIT_SHIFT);
+}
+
 v9x_u32 v9x_r6_3d_tiling_config(v9x_u32 chip, v9x_u32 ramcfg)
 {
+    if (chip == V9X_R6_CHIP_RV730) {
+        return v9x_r7_rv730_tiling_config(ramcfg);
+    }
     /* One tile pipe is PIPE_TILING(0): the same word without the RV630's
      * two-pipe field. */
     if (chip == V9X_R6_CHIP_RV610) {
@@ -320,7 +442,8 @@ void v9x_r6_3d_me_initialize(struct v9x_r6_pm4 *stream, v9x_u32 chip)
                    v9x_r6_pm4_header(V9X_R6_P3_ME_INITIALIZE,
                                      V9X_R6_ME_INITIALIZE_DWORDS - 1ul));
     v9x_r6_pm4_put(stream, 0x1ul);
-    v9x_r6_pm4_put(stream, R6_ME_INIT_WORD2);
+    v9x_r6_pm4_put(stream, chip == V9X_R6_CHIP_RV730 ? 0ul :
+                                                       R6_ME_INIT_WORD2);
     v9x_r6_pm4_put(stream, (chip == V9X_R6_CHIP_RV610 ?
                                 R6_RV610_HW_CONTEXTS :
                                 R6_RV630_HW_CONTEXTS) - 1ul);
@@ -338,7 +461,7 @@ void v9x_r6_3d_gpu_init(struct v9x_r6_pm4 *stream, v9x_u32 chip,
     v9x_u32 value;
 
     table = v9x_r6_3d_gpu_init_table(chip);
-    for (index = 0ul; index < V9X_R6_RV630_GPU_INIT_COUNT; ++index) {
+    for (index = 0ul; index < v9x_r6_3d_gpu_init_count(chip); ++index) {
         update = &table[index];
         /* The CP's own queue thresholds are not written through its ring:
          * Linux writes them from r600_gpu_init, which r600_startup runs
@@ -458,6 +581,21 @@ void v9x_r6_3d_gpu_init(struct v9x_r6_pm4 *stream, v9x_u32 chip,
  * and stacks as the RV630's. */
 #define R6_SQ_CONFIG_XF86_RV610     0xe400000cul
 #define R6_SQ_THREAD_XF86_RV610     0x04043088ul
+/* RV730 (xf86's CHIP_FAMILY_RV730 and its RV770-and-later branches): GPRs
+ * as the RV630's; 188 PS and 60 VS threads; 128/128 stack entries; no GS or
+ * ES. GRADIENT_CREDIT(2); VS_PC_LIMIT_ENABLE; DB_DEBUG 0;
+ * DEPTH_CACHELINE_FREE(4); Mesa's r600_init_atom_start_cs writes the same
+ * last three. FORCE_EOV_CNTDWN_ENABLE | FORCE_EOV_REZ_ENABLE and the
+ * "0x00500000 ?" xf86 adds, which Mesa names R700_ZMM_LINE_OFFSET and
+ * R700_VPORT_SCISSOR_ENABLE. PS_GROUPING(1). */
+#define R7_SQ_THREAD_XF86           0x00003cbcul
+#define R7_SQ_STACK_1_XF86          0x00800080ul
+#define R7_TA_CNTL_AUX_XF86         0x07000002ul
+#define R7_PS_FLUSH_XF86            0x00004000ul
+#define R7_DB_WATERMARKS_VALUE      0x00420204ul
+#define R7_EDGERULE_XF86            0xaaaaaaaaul
+#define R7_PA_SC_MODE_XF86          0x00514000ul
+#define R7_SPI_THREAD_GROUPING_XF86 0x00000001ul
 /* GRADIENT_CREDIT(3) | TD_FIFO_CREDIT(28) */
 #define R6_TA_CNTL_AUX_XF86         0x07000003ul
 /* "0x82000000 ?" in xf86; r600_gpu_init writes 80000000h for the RV630
@@ -505,14 +643,17 @@ void v9x_r6_3d_default_state(struct v9x_r6_pm4 *stream, v9x_u32 chip,
                              v9x_u32 fs_gpu)
 {
     v9x_u32 values[R6_ZERO_RUN_MAX];
+    v9x_u32 r7xx = chip == V9X_R6_CHIP_RV730 ? 1ul : 0ul;
     v9x_u32 inactive;
     v9x_u32 pipes;
     v9x_u32 index;
 
     /* r600_start_3d: START_3D_CMDBUF before RV770, then CONTEXT_CONTROL. */
-    v9x_r6_pm4_put(stream,
-                   v9x_r6_pm4_header(V9X_R6_P3_START_3D_CMDBUF, 1ul));
-    v9x_r6_pm4_put(stream, 0ul);
+    if (r7xx == 0ul) {
+        v9x_r6_pm4_put(stream,
+                       v9x_r6_pm4_header(V9X_R6_P3_START_3D_CMDBUF, 1ul));
+        v9x_r6_pm4_put(stream, 0ul);
+    }
     v9x_r6_pm4_put(stream,
                    v9x_r6_pm4_header(V9X_R6_P3_CONTEXT_CONTROL, 2ul));
     v9x_r6_pm4_put(stream, R6_CONTEXT_CONTROL_LOAD);
@@ -552,20 +693,25 @@ void v9x_r6_3d_default_state(struct v9x_r6_pm4 *stream, v9x_u32 chip,
     values[1] = R6_SQ_GPR_1_XF86;
     values[2] = 0ul;
     values[3] = chip == V9X_R6_CHIP_RV610 ? R6_SQ_THREAD_XF86_RV610 :
-                                            R6_SQ_THREAD_XF86;
-    values[4] = R6_SQ_STACK_1_VALUE;
-    values[5] = R6_SQ_STACK_2_VALUE;
+                r7xx != 0ul ? R7_SQ_THREAD_XF86 : R6_SQ_THREAD_XF86;
+    values[4] = r7xx != 0ul ? R7_SQ_STACK_1_XF86 : R6_SQ_STACK_1_VALUE;
+    values[5] = r7xx != 0ul ? 0ul : R6_SQ_STACK_2_VALUE;
     v9x_r6_pm4_set(stream, V9X_R6_SQ_CONFIG, values, 6ul);
 
     /* The unused depth buffer (xf86 relocates it to its shader buffer;
      * format 0 is invalid, so nothing reads it). */
     v9x_r6_pm4_set1(stream, R6_DB_DEPTH_INFO, 0ul);
 
-    v9x_r6_pm4_set1(stream, V9X_R6_TA_CNTL_AUX, R6_TA_CNTL_AUX_XF86);
+    v9x_r6_pm4_set1(stream, V9X_R6_TA_CNTL_AUX,
+                    r7xx != 0ul ? R7_TA_CNTL_AUX_XF86 : R6_TA_CNTL_AUX_XF86);
     v9x_r6_pm4_set1(stream, V9X_R6_VC_ENHANCE, 0ul);
-    v9x_r6_pm4_set1(stream, V9X_R6_SQ_DYN_GPR_CNTL_PS_FLUSH, 0ul);
-    v9x_r6_pm4_set1(stream, V9X_R6_DB_DEBUG, R6_DB_DEBUG_XF86);
-    v9x_r6_pm4_set1(stream, V9X_R6_DB_WATERMARKS, R6_DB_WATERMARKS_VALUE);
+    v9x_r6_pm4_set1(stream, V9X_R6_SQ_DYN_GPR_CNTL_PS_FLUSH,
+                    r7xx != 0ul ? R7_PS_FLUSH_XF86 : 0ul);
+    v9x_r6_pm4_set1(stream, V9X_R6_DB_DEBUG,
+                    r7xx != 0ul ? 0ul : R6_DB_DEBUG_XF86);
+    v9x_r6_pm4_set1(stream, V9X_R6_DB_WATERMARKS,
+                    r7xx != 0ul ? R7_DB_WATERMARKS_VALUE :
+                                  R6_DB_WATERMARKS_VALUE);
 
     v9x_r6_pm4_set(stream, R6_SQ_VTX_BASE_VTX_LOC, v9x_r6_zeros, 2ul);
     /* SQ_ESGS_RING_ITEMSIZE .. SQ_GS_VERT_ITEMSIZE */
@@ -574,7 +720,7 @@ void v9x_r6_3d_default_state(struct v9x_r6_pm4 *stream, v9x_u32 chip,
     /* DB */
     v9x_r6_pm4_set1(stream, R6_DB_DEPTH_CONTROL, 0ul);
     values[0] = R6_DB_RENDER_CONTROL_XF86;
-    values[1] = R6_DB_RENDER_OVERRIDE_XF86;
+    values[1] = r7xx != 0ul ? 0ul : R6_DB_RENDER_OVERRIDE_XF86;
     v9x_r6_pm4_set(stream, R6_DB_RENDER_CONTROL, values, 2ul);
     v9x_r6_pm4_set1(stream, R6_DB_ALPHA_TO_MASK, R6_DB_ALPHA_TO_MASK_XF86);
     v9x_r6_pm4_set1(stream, R6_DB_SHADER_CONTROL, R6_DB_SHADER_CONTROL_XF86);
@@ -595,7 +741,8 @@ void v9x_r6_3d_default_state(struct v9x_r6_pm4 *stream, v9x_u32 chip,
     v9x_r6_pm4_set(stream, R6_SX_ALPHA_TEST_CONTROL, v9x_r6_zeros, 5ul);
 
     v9x_r6_pm4_set1(stream, R6_PA_SC_WINDOW_OFFSET, 0ul);
-    v9x_r6_pm4_set1(stream, R6_PA_SC_EDGERULE, 0ul);
+    v9x_r6_pm4_set1(stream, R6_PA_SC_EDGERULE,
+                    r7xx != 0ul ? R7_EDGERULE_XF86 : 0ul);
     v9x_r6_pm4_set1(stream, R6_PA_SC_CLIPRECT_RULE, R6_PA_SC_CLIP_RULE_ALL);
 
     /* The clip rectangles, (0, 0)-(8192, 8192): the clip rule makes them
@@ -615,7 +762,7 @@ void v9x_r6_3d_default_state(struct v9x_r6_pm4 *stream, v9x_u32 chip,
     }
 
     values[0] = 0ul;
-    values[1] = R6_PA_SC_MPASS_XF86;
+    values[1] = r7xx != 0ul ? R7_PA_SC_MODE_XF86 : R6_PA_SC_MPASS_XF86;
     v9x_r6_pm4_set(stream, R6_PA_SC_MPASS_PS_CNTL, values, 2ul);
 
     /* PA_SC_LINE_CNTL, PA_SC_AA_CONFIG, PA_SU_VTX_CNTL, the four guard-band
@@ -643,7 +790,8 @@ void v9x_r6_3d_default_state(struct v9x_r6_pm4 *stream, v9x_u32 chip,
     v9x_r6_pm4_set(stream, R6_PA_SU_POLY_OFFSET_DB_FMT, v9x_r6_zeros, 6ul);
 
     /* SPI */
-    v9x_r6_pm4_set1(stream, R6_SPI_THREAD_GROUPING, 0ul);
+    v9x_r6_pm4_set1(stream, R6_SPI_THREAD_GROUPING,
+                    r7xx != 0ul ? R7_SPI_THREAD_GROUPING_XF86 : 0ul);
     v9x_r6_pm4_set1(stream, R6_SPI_VS_OUT_ID_0, R6_SPI_VS_OUT_ID_XF86);
     values[0] = R6_SPI_PS_INPUT_XF86;
     values[1] = R6_SPI_PS_INPUT_XF86 | 1ul;
@@ -973,6 +1121,8 @@ void v9x_r6_3d_fence(struct v9x_r6_pm4 *stream, v9x_u32 value)
  * FORCE_DISABLE (2), as Mesa's r600_emit_db_misc_state sets them without
  * HTILE, and xf86's FORCE_SHADER_Z_ORDER kept. */
 #define R6_DB_RENDER_OVERRIDE_VALUE 0x0000006aul
+/* R7xx's, without FORCE_SHADER_Z_ORDER, as xf86 leaves it out there. */
+#define R7_DB_RENDER_OVERRIDE_VALUE 0x0000002aul
 /* DB_DEPTH_INFO: FORMAT DEPTH_16, ARRAY_MODE 18:15 (R6xx's place for it;
  * Evergreen's DB_Z_INFO has it at 7:4). DB_DEPTH_SIZE: PITCH_TILE_MAX
  * 9:0, SLICE_TILE_MAX 29:10. SURFACE_BASE_UPDATE's DEPTH_BASE (xf86's
@@ -1065,6 +1215,16 @@ v9x_u32 v9x_r6_3d_texel_bytes(v9x_u32 format)
         return 4ul;
     }
     return 0ul;
+}
+
+/* GROUP_SIZE, 7:6; libdrm takes any value but 1 as 256. */
+#define R6_TILING_GROUP_MASK    0x000000c0ul
+#define R6_TILING_GROUP_512     0x00000040ul
+
+v9x_u32 v9x_r6_3d_group_bytes(v9x_u32 tiling_config)
+{
+    return (tiling_config & R6_TILING_GROUP_MASK) == R6_TILING_GROUP_512 ?
+               2ul * V9X_R6_GROUP_BYTES : V9X_R6_GROUP_BYTES;
 }
 
 v9x_u32 v9x_r6_3d_texture_pitch(v9x_u32 format, v9x_u32 width)
@@ -1167,9 +1327,11 @@ static void v9x_r6_3d_render_target(struct v9x_r6_pm4 *stream,
     v9x_u32 height8 = (height + R6_TILE_EDGE - 1ul) & ~(R6_TILE_EDGE - 1ul);
 
     v9x_r6_pm4_set1(stream, R6_CB_COLOR0_BASE, gpu >> 8);
-    v9x_r6_pm4_put(stream,
-                   v9x_r6_pm4_header(V9X_R6_P3_SURFACE_BASE_UPDATE, 1ul));
-    v9x_r6_pm4_put(stream, R6_SURFACE_BASE_COLOR0);
+    if (state->r7xx == 0ul) {
+        v9x_r6_pm4_put(stream,
+                       v9x_r6_pm4_header(V9X_R6_P3_SURFACE_BASE_UPDATE, 1ul));
+        v9x_r6_pm4_put(stream, R6_SURFACE_BASE_COLOR0);
+    }
     v9x_r6_pm4_set1(stream, R6_CB_COLOR0_TILE, gpu >> 8);
     v9x_r6_pm4_set1(stream, R6_CB_COLOR0_FRAG, gpu >> 8);
     v9x_r6_pm4_set1(stream, R6_CB_COLOR0_SIZE,
@@ -1337,7 +1499,8 @@ v9x_status v9x_r6_3d_build_state(const struct v9x_r6_3d_state *state,
     }
     v9x_r6_pm4_set1(stream, R6_DB_SHADER_CONTROL, control);
     v9x_r6_pm4_set1(stream, R6_DB_RENDER_OVERRIDE,
-                    R6_DB_RENDER_OVERRIDE_VALUE);
+                    state->r7xx != 0ul ? R7_DB_RENDER_OVERRIDE_VALUE :
+                                         R6_DB_RENDER_OVERRIDE_VALUE);
     /* The DB context registers Mesa clears and xf86's default state never
      * writes: DB_HTILE_SURFACE (r600_emit_db_state without HTILE), and
      * DB_SRESULTS_COMPARE_STATE0 and 1 and DB_PRELOAD_CONTROL (Mesa's
@@ -1364,9 +1527,12 @@ v9x_status v9x_r6_3d_build_state(const struct v9x_r6_3d_state *state,
         v9x_r6_pm4_set(stream, R6_DB_DEPTH_BASE, values, R6_DB_DEPTH_DWORDS);
         v9x_r6_pm4_set1(stream, R6_DB_PREFETCH_LIMIT,
                         state->depth_height / R6_TILE_EDGE - 1ul);
-        v9x_r6_pm4_put(stream,
-                       v9x_r6_pm4_header(V9X_R6_P3_SURFACE_BASE_UPDATE, 1ul));
-        v9x_r6_pm4_put(stream, R6_SURFACE_BASE_DEPTH);
+        if (state->r7xx == 0ul) {
+            v9x_r6_pm4_put(stream,
+                           v9x_r6_pm4_header(V9X_R6_P3_SURFACE_BASE_UPDATE,
+                                             1ul));
+            v9x_r6_pm4_put(stream, R6_SURFACE_BASE_DEPTH);
+        }
         /* The depth format's bits for the rasteriser, as Mesa's
          * r600_emit_polygon_offset sets them for Z16 (NEG_NUM_DB_BITS
          * -16); the default state left 0. Not shown to matter: every

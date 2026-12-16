@@ -90,6 +90,24 @@
 /* Outside the SET_CONFIG_REG range: read by MMIO only. */
 #define V9X_R6_RAMCFG                   0x2408ul
 
+/* R7xx's config registers that R6xx lacks or has elsewhere (rv770d.h).
+ * SX_DEBUG_1 moved; MC_ARB_RAMCFG replaces RAMCFG, read by MMIO only, with
+ * its fields in other places. */
+#define V9X_R7_MC_ARB_RAMCFG            0x2760ul
+#define V9X_R7_PA_SC_FORCE_EOV_MAX_CNTS 0x8b24ul
+#define V9X_R7_PA_SC_FIFO_SIZE          0x8bccul
+#define V9X_R7_SQ_DYN_GPR_SIZE_SIMD_AB_0 0x8db0ul
+#define V9X_R7_SX_EXPORT_BUFFER_SIZES   0x900cul
+#define V9X_R7_SX_DEBUG_1               0x9058ul
+#define V9X_R7_CGTS_TCC_DISABLE         0x9148ul
+#define V9X_R7_CGTS_USER_TCC_DISABLE    0x914cul
+#define V9X_R7_TCP_CNTL                 0x9610ul
+#define V9X_R7_DB_DEBUG3                0x98b0ul
+#define V9X_R7_DB_DEBUG4                0x9b8cul
+#define V9X_R7_SMX_SAR_CTL0             0xa008ul
+#define V9X_R7_SMX_DC_CTL0              0xa020ul
+#define V9X_R7_SMX_EVENT_CTL            0xa02cul
+
 /* PM4 (r600_reg.h IT_*, r600d.h PACKET3_*). */
 #define V9X_R6_PACKET2                  0x80000000ul
 #define V9X_R6_P3_START_3D_CMDBUF       0x24ul
@@ -188,13 +206,19 @@ void v9x_r6_pm4_pad(struct v9x_r6_pm4 *stream);
  * cache), its own SQ_MS_FIFO_SIZES, 17/17 GS and ES GPRs, VGT_GS_PER_ES 48
  * and TC_L2_SIZE(8); xf86 gives its PS 136 threads and its VS 48. Any
  * other value is taken as the RV630.
+ *
+ * And one R7xx chip, the RV730 (HD 4670): rv770_gpu_init's CHIP_RV730
+ * numbers in place of r600_gpu_init's, xf86's RV770-and-later default
+ * state, no SURFACE_BASE_UPDATE or START_3D_CMDBUF, and shaders in R7xx's
+ * ALU words (r6_shader.h, v9x_r6_shader_to_r7xx).
  */
 #define V9X_R6_CHIP_RV630               0ul
 #define V9X_R6_CHIP_RV610               1ul
+#define V9X_R6_CHIP_RV730               2ul
 
 /* r600_cp_start's ME_INITIALIZE: word 2 3 (R6xx), the chip's hardware
- * contexts less one (8 on the RV630, 4 on the RV610), DEVICE_ID(1). 7
- * dwords. */
+ * contexts less one (8 on the RV630 and RV730, 4 on the RV610),
+ * DEVICE_ID(1). Word 2 is 0 from the RV770 on. 7 dwords. */
 #define V9X_R6_ME_INITIALIZE_DWORDS     7ul
 void v9x_r6_3d_me_initialize(struct v9x_r6_pm4 *stream, v9x_u32 chip);
 
@@ -225,8 +249,12 @@ extern const struct v9x_r6_reg_update
     v9x_r6_rv630_gpu_init[V9X_R6_RV630_GPU_INIT_COUNT];
 /* The chip's table: the RV610's has the RV630's registers in the RV630's
  * order, V9X_R6_RV630_GPU_INIT_COUNT of them, so one list of reads serves
- * both. */
+ * both. The RV730's is its own list; v9x_r6_3d_gpu_init_count says how
+ * many entries the chip's has, at most V9X_R6_GPU_INIT_COUNT_MAX. */
 const struct v9x_r6_reg_update *v9x_r6_3d_gpu_init_table(v9x_u32 chip);
+#define V9X_R7_RV730_GPU_INIT_COUNT 42u
+#define V9X_R6_GPU_INIT_COUNT_MAX   42u
+v9x_u32 v9x_r6_3d_gpu_init_count(v9x_u32 chip);
 
 /* GB_TILING_CONFIG as r600_gpu_init composes it for 2 tile pipes from
  * RAMCFG: PIPE_TILING(1), BANK_TILING and GROUP_SIZE from its bank count
@@ -236,7 +264,10 @@ const struct v9x_r6_reg_update *v9x_r6_3d_gpu_init_table(v9x_u32 chip);
  * says. M-NZHWBR's RAMCFG A9h gives 8A12h, the value its BIOS left. */
 v9x_u32 v9x_r6_rv630_tiling_config(v9x_u32 ramcfg);
 /* The chip's: the RV630's above, or for the RV610's one tile pipe the same
- * with PIPE_TILING(0). BACKEND_MAP stays 0: one render backend on each. */
+ * with PIPE_TILING(0). BACKEND_MAP stays 0: one render backend on each.
+ * The RV730's is rv770_gpu_init's from MC_ARB_RAMCFG, which the caller
+ * passes as ramcfg: four tile pipes, and r6xx_remap_render_backend's 50h
+ * for four pipes on two enabled backends. */
 v9x_u32 v9x_r6_3d_tiling_config(v9x_u32 chip, v9x_u32 ramcfg);
 
 /* The chip's table written through the ring as SET_CONFIG_REG, one packet
@@ -353,6 +384,20 @@ void v9x_r6_3d_fence(struct v9x_r6_pm4 *stream, v9x_u32 value);
 #define V9X_R6_DEPTH_PITCH_ALIGN    16ul
 #define V9X_R6_GROUP_BYTES          256ul
 
+/*
+ * The group size a GB_TILING_CONFIG value names (GROUP_SIZE, bits 7:6:
+ * 256 or 512 bytes, as libdrm radeon_surface.c r6_init_hw_info reads it).
+ * The sampler steps the levels of a linear-aligned mip chain after the
+ * first by rows of at least this many bytes, whatever the CPU laid out:
+ * the HD 4670's memory gives 512, and with chains laid at 256 V9XD32's T21
+ * read black from levels 1 to 3 (M-0Q9BFK, boot 9,
+ * docs\decisions\2026-12-16-rv730-hd4670-direct3d.md).
+ */
+v9x_u32 v9x_r6_3d_group_bytes(v9x_u32 tiling_config);
+/* A 1D-tiled Z16's row alignment in bytes at that group size, libdrm's
+ * r6_surface_init_1d: group bytes over the tile's 8 rows, 32 or 64. */
+#define V9X_R6_DEPTH_ROW_BYTES(group_bytes) ((group_bytes) / 8ul)
+
 /* Bytes a texel of a V9X_R6_COLOR_* format takes; 0 for any other. */
 v9x_u32 v9x_r6_3d_texel_bytes(v9x_u32 format);
 /* A linear-aligned texture's pitch in texels for width: width rounded up
@@ -392,6 +437,9 @@ v9x_u32 v9x_r6_3d_texture_pitch(v9x_u32 format, v9x_u32 width);
 #define V9X_R6_CHANNEL_BLUE         0x4ul
 
 struct v9x_r6_3d_state {
+    /* Nonzero on R7xx: no SURFACE_BASE_UPDATE (xf86's and Mesa's rv6xx
+     * workaround) and no FORCE_SHADER_Z_ORDER. */
+    v9x_u32 r7xx;
     v9x_u32 target_gpu;
     v9x_u32 target_pitch;
     v9x_u32 target_height;

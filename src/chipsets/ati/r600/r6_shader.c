@@ -770,3 +770,81 @@ v9x_u32 v9x_r6_shader_d3d_ps_lit(const struct v9x_r6_d3d_ps *ps,
     }
     return at;
 }
+
+/* The fields the conversion reads: a CF word's END_OF_PROGRAM and, for an
+ * ALU clause, CF_INST 29:26 (8-11 the ALU forms), ADDR 21:0 in 8-byte units
+ * and COUNT 24:18; a slot's two source selects; R7xx's ALU_INST place. */
+#define R7_ALU_INST_SHIFT       7
+#define R6_CF_ALU_INST_MASK     0x0000000ful
+#define R6_CF_ALU_ADDR_MASK     0x003ffffful
+#define R6_CF_ALU_COUNT_MASK    0x0000007ful
+#define R6_CF_END_OF_PROGRAM    0x00200000ul
+#define R6_ALU_SEL_MASK         0x000001fful
+#define R6_ALU_ELEM_MASK        0x00000003ul
+#define R6_ALU_INST_MASK        0x000003fful
+/* ALU_INST, OMOD and FOG_MERGE: what both layouts put in bits 17:5. */
+#define R6_ALU_INST_FIELD       0x0003ffe0ul
+
+int v9x_r6_shader_to_r7xx(v9x_u32 *shader, v9x_u32 count)
+{
+    v9x_u32 cf;
+    v9x_u32 at;
+    v9x_u32 slots;
+    v9x_u32 literals;
+    v9x_u32 word0;
+    v9x_u32 word1;
+    v9x_u32 inst;
+
+    for (cf = 0ul; cf + 1ul < count; cf += 2ul) {
+        word1 = shader[cf + 1ul];
+        if (((word1 >> R6_CF_ALU_INST_SHIFT) & R6_CF_ALU_INST_MASK) !=
+            R6_CF_INST_ALU) {
+            /* An export or a fetch clause. END_OF_PROGRAM is not an ALU
+             * CF word's bit: there it is part of COUNT. */
+            if ((word1 & R6_CF_END_OF_PROGRAM) != 0ul) {
+                return 1;
+            }
+            continue;
+        }
+        at = (shader[cf] & R6_CF_ALU_ADDR_MASK) * 2ul;
+        slots = ((word1 >> R6_CF_ALU_COUNT_SHIFT) & R6_CF_ALU_COUNT_MASK) +
+                1ul;
+        literals = 0ul;
+        while (slots != 0ul) {
+            if (at + 1ul >= count) {
+                return 0;
+            }
+            word0 = shader[at];
+            inst = (shader[at + 1ul] >> R6_ALU_INST_SHIFT) &
+                   R6_ALU_INST_MASK;
+            shader[at + 1ul] = (shader[at + 1ul] & ~R6_ALU_INST_FIELD) |
+                               (inst << R7_ALU_INST_SHIFT);
+            /* A literal's channel says how many of the group's trailing
+             * pairs there are: x and y the first, z and w the second. */
+            if ((word0 & R6_ALU_SEL_MASK) == R6_ALU_SRC_LITERAL &&
+                ((word0 >> R6_ALU_SRC0_ELEM_SHIFT) & R6_ALU_ELEM_MASK) / 2ul +
+                        1ul > literals) {
+                literals = ((word0 >> R6_ALU_SRC0_ELEM_SHIFT) &
+                            R6_ALU_ELEM_MASK) / 2ul + 1ul;
+            }
+            if (((word0 >> R6_ALU_SRC1_SEL_SHIFT) & R6_ALU_SEL_MASK) ==
+                    R6_ALU_SRC_LITERAL &&
+                ((word0 >> R6_ALU_SRC1_ELEM_SHIFT) & R6_ALU_ELEM_MASK) / 2ul +
+                        1ul > literals) {
+                literals = ((word0 >> R6_ALU_SRC1_ELEM_SHIFT) &
+                            R6_ALU_ELEM_MASK) / 2ul + 1ul;
+            }
+            at += 2ul;
+            --slots;
+            if ((word0 & R6_ALU_LAST) != 0ul) {
+                if (literals > slots) {
+                    return 0;
+                }
+                at += literals * 2ul;
+                slots -= literals;
+                literals = 0ul;
+            }
+        }
+    }
+    return 0;
+}

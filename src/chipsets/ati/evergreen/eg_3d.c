@@ -868,13 +868,14 @@ v9x_u32 v9x_eg_3d_texture_pitch(v9x_u32 format, v9x_u32 width)
     return row / bytes;
 }
 
-/* A chain's pitch alignment in texels: MAX(64, 256 / bytes per texel). */
+/* A chain's pitch alignment in texels: MAX(64, row bytes / bytes per
+ * texel), the row bytes 256 on Evergreen. */
 #define EG_MIP_PITCH_BYTES 256ul
 #define EG_MIP_PITCH_MIN   64ul
 
-static v9x_u32 v9x_eg_3d_mip_palign(v9x_u32 bytes)
+static v9x_u32 v9x_eg_3d_mip_palign(v9x_u32 row_bytes, v9x_u32 bytes)
 {
-    v9x_u32 palign = EG_MIP_PITCH_BYTES / bytes;
+    v9x_u32 palign = row_bytes / bytes;
 
     return palign > EG_MIP_PITCH_MIN ? palign : EG_MIP_PITCH_MIN;
 }
@@ -882,6 +883,16 @@ static v9x_u32 v9x_eg_3d_mip_palign(v9x_u32 bytes)
 int v9x_eg_3d_mip_layout(v9x_u32 format, v9x_u32 width, v9x_u32 height,
                          v9x_u32 levels, v9x_u32 *offsets,
                          v9x_u32 *pitches, v9x_u32 *total_bytes)
+{
+    return v9x_eg_3d_mip_layout_rows(EG_MIP_PITCH_BYTES, format, width,
+                                     height, levels, offsets, pitches,
+                                     total_bytes);
+}
+
+int v9x_eg_3d_mip_layout_rows(v9x_u32 row_bytes, v9x_u32 format,
+                              v9x_u32 width, v9x_u32 height, v9x_u32 levels,
+                              v9x_u32 *offsets, v9x_u32 *pitches,
+                              v9x_u32 *total_bytes)
 {
     v9x_u32 bytes = v9x_eg_3d_texel_bytes(format);
     v9x_u32 palign;
@@ -903,7 +914,7 @@ int v9x_eg_3d_mip_layout(v9x_u32 format, v9x_u32 width, v9x_u32 height,
     if (levels > possible) {
         return 0;
     }
-    palign = v9x_eg_3d_mip_palign(bytes);
+    palign = v9x_eg_3d_mip_palign(row_bytes, bytes);
     for (level = 0ul; level < levels; ++level) {
         offsets[level] = offset;
         pitches[level] = (w + palign - 1ul) & ~(palign - 1ul);
@@ -967,6 +978,7 @@ static int v9x_eg_3d_state_valid(const struct v9x_eg_3d_state *state)
            v9x_eg_3d_texel_bytes(state->texture_format) == 0ul ||
            (state->texture_pitch %
             v9x_eg_3d_mip_palign(
+                EG_MIP_PITCH_BYTES,
                 v9x_eg_3d_texel_bytes(state->texture_format))) != 0ul)) ||
          state->texture_width > EG_SCISSOR_MAX ||
          state->texture_height > EG_SCISSOR_MAX ||

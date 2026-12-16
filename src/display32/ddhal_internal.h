@@ -848,6 +848,9 @@ DWORD v9x_r6_cp_shader_gpu(DWORD which);
 /* V9X_R6_CHIP_RV610 for the engine the RV610 row stamps, else
  * V9X_R6_CHIP_RV630 (r6_3d.h). */
 v9x_u32 v9x_r6_cp_chip(void);
+/* This board's tiling group, 256 or 512 bytes: the row step of a mip
+ * chain's levels (r6_3d.h, v9x_r6_3d_group_bytes). */
+v9x_u32 v9x_r6_cp_group_bytes(void);
 /* engines/eng_r6.c: waits for DMA work queued since the engine was last
  * idle, so a 3D batch never reads what a fill or copy has yet to write.
  * Non-zero when idle, or when the DMA engine is not running. */

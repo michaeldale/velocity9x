@@ -174,12 +174,6 @@ static unsigned long v9x_cedar_map_value;
                                 V9X_DD_ENGINE_CAP_FLIP | \
                                 V9X_DD_ENGINE_CAP_D3D | \
                                 V9X_DD_ENGINE_CAP_R6_RV610)
-/* The HD 4670 (RV730, R7xx): the DMA engine and D1 flips. No Direct3D yet:
- * its CP takes the RV730's microcode and R7xx's own setup, neither in the
- * tree (docs\plans\ati-rv730-hd4670.md). */
-#define V9X_RV730_CLAIMED_CAPS (V9X_DD_ENGINE_CAP_SOLID_FILL | \
-                                V9X_DD_ENGINE_CAP_SCREEN_COPY | \
-                                V9X_DD_ENGINE_CAP_FLIP)
 
 static void v9x_evergreen_fill_engine(unsigned long claimed_type,
                                       unsigned long claimed_caps,
@@ -330,7 +324,6 @@ static void v9x_trinity_fill_engine(unsigned long framebuffer_linear_base,
  * (r6_cp.c). */
 extern const V9X_HW16_DEVICE v9x_r600_rv610_device;
 extern const V9X_HW16_DEVICE v9x_r600_rs880_device;
-extern const V9X_HW16_DEVICE v9x_r700_rv730_device;
 
 static void v9x_rv630_fill_engine(unsigned long framebuffer_linear_base,
                                   unsigned long *control_linear_base,
@@ -348,8 +341,6 @@ static void v9x_rv630_fill_engine(unsigned long framebuffer_linear_base,
                               device == &v9x_r600_rv610_device ||
                                       device == &v9x_r600_rs880_device ?
                                   V9X_RV610_CLAIMED_CAPS :
-                              device == &v9x_r700_rv730_device ?
-                                  V9X_RV730_CLAIMED_CAPS :
                                   V9X_RV630_CLAIMED_CAPS,
                               control_linear_base,
                               mapped_aperture_bytes, engine_type,
@@ -690,7 +681,7 @@ const V9X_HW16_DEVICE v9x_r700_rv730_device = {
     "ati-r600-unavailable-v1",
     "vbe-lfb",
     "directdraw-fill-copy",
-    "not-advertised",
+    "hardware-r600-cp",
     0,
     v9x_rv630_fill_engine,  /* the R6xx hook: caps by row */
     0u,                     /* framebuffer_bar: BAR0 */

@@ -14168,6 +14168,9 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
             (DWORD)V9X_PCI_DEVICE_RS880M_9712) {
             /* It carries the RV610's bit too; its PCI id names it. */
             name = "Velocity9x Radeon HD 4200";
+        } else if (v9x_hal->engine.pci_device ==
+                   (DWORD)V9X_PCI_DEVICE_RV730_9490) {
+            name = "Velocity9x Radeon HD 4670";
         } else if ((v9x_hal->engine.engine_caps &
                     V9X_DD_ENGINE_CAP_R6_RV610) != 0ul) {
             name = "Velocity9x Radeon HD 2400 Pro";

@@ -23,4 +23,12 @@ extern const v9x_u32 v9x_r6_rv610_me_microcode[V9X_R6_ME_MICROCODE_DWORDS];
 extern const v9x_u32 v9x_r6_rs780_pfp_microcode[V9X_R6_PFP_MICROCODE_DWORDS];
 extern const v9x_u32 v9x_r6_rs780_me_microcode[V9X_R6_ME_MICROCODE_DWORDS];
 
+/* R7xx's sizes, radeon_ucode.h R700_PFP_UCODE_SIZE and R700_PM4_UCODE_SIZE
+ * (rv770_cp_load_microcode writes the ME image once), and the HD 4670's
+ * (RV730) images. */
+#define V9X_R7_PFP_MICROCODE_DWORDS 848u
+#define V9X_R7_ME_MICROCODE_DWORDS  1360u
+extern const v9x_u32 v9x_r7_rv730_pfp_microcode[V9X_R7_PFP_MICROCODE_DWORDS];
+extern const v9x_u32 v9x_r7_rv730_me_microcode[V9X_R7_ME_MICROCODE_DWORDS];
+
 #endif
