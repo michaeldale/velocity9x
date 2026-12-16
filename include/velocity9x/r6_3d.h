@@ -256,6 +256,18 @@ const struct v9x_r6_reg_update *v9x_r6_3d_gpu_init_table(v9x_u32 chip);
 #define V9X_R6_GPU_INIT_COUNT_MAX   42u
 v9x_u32 v9x_r6_3d_gpu_init_count(v9x_u32 chip);
 
+/*
+ * What Linux writes by MMIO before rv770_gpu_init on the RV730
+ * (rv770_init_golden_registers' four lists, its clock gating the last),
+ * in its order: some registers are written more than once, through an
+ * index, so the order is part of it. Each is (read & keep) | set.
+ * The table and its count for the chip; 0 and no entries for the R6xx
+ * chips, whose setup was measured without any.
+ */
+#define V9X_R7_RV730_GOLDEN_COUNT 145u
+const struct v9x_r6_reg_update *v9x_r6_3d_golden_table(v9x_u32 chip,
+                                                       v9x_u32 *count);
+
 /* GB_TILING_CONFIG as r600_gpu_init composes it for 2 tile pipes from
  * RAMCFG: PIPE_TILING(1), BANK_TILING and GROUP_SIZE from its bank count
  * and burst length, ROW_TILING and SAMPLE_SPLIT from its row count (at

@@ -40,9 +40,18 @@ Untested candidates:
 - **Load.** The probes are short. This was the first sustained drawing on the
   card; its clocks, power and memory state have not been read.
 
+## Golden registers added, not run (2026-12-16)
+
+`v9x_r6_3d_golden_table` now holds Linux's four lists, entry for entry, less
+`SX_MISC` (in the default state already) and the display-audio registers 7300h
+and 733Ch, plus the two `CGTS_SYS` clears. `r6_cp.c` writes them by MMIO with
+the CP halted, before the microcode, on the RV730 only. The gate passes. The
+build has run on no machine, and nothing shows yet that their absence caused
+the hang.
+
 ## Next
 
 After a power cycle, before any 3D: read `V9XDDT.TXT`, `V9XTRAIL.TXT`,
-`V9XSNAP.INI` and, if it exists, `V9XR6CP.TXT`. Then the missing registers, the
-probes again under DirectX 9.0c, and the benchmark without grabs. One change at
-a time, since each hang needs the owner.
+`V9XSNAP.INI` and, if it exists, `V9XR6CP.TXT`. Then the build
+with the golden registers, the probes again under DirectX 9.0c, and the
+benchmark without grabs.

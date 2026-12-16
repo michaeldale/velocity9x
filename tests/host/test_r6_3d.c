@@ -2228,6 +2228,35 @@ static void test_rv730(void)
     e = rv730_entry_of(V9X_R6_VGT_GS_PER_ES);
     CHECK(e != 0 && e->set == 256ul);
 
+    /* The golden registers, against rv770.c: its four lists' 146 entries less
+     * three, and the two CGTS_SYS ones; MMIO offsets; none on R6xx. */
+    CHECK(v9x_r6_3d_golden_table(V9X_R6_CHIP_RV630, &count) == 0 &&
+          count == 0ul);
+    CHECK(v9x_r6_3d_golden_table(V9X_R6_CHIP_RV610, &count) == 0 &&
+          count == 0ul);
+    table = v9x_r6_3d_golden_table(V9X_R6_CHIP_RV730, &count);
+    CHECK(table != 0 && count == 145ul);
+    for (index = 0ul; index < count; ++index) {
+        CHECK(table[index].offset < 0x10000ul &&
+              (table[index].offset & 3ul) == 0ul &&
+              (table[index].keep & table[index].set) == 0ul);
+        CHECK(table[index].offset != 0x7300ul &&
+              table[index].offset != 0x733cul);
+    }
+    CHECK(table[0].offset == 0x8d00ul && table[0].keep == 0ul &&
+          table[0].set == 0x0e0e0074ul);
+    CHECK(table[5].offset == 0x9058ul && table[5].set == 0x0fffc40ful);
+    /* 2650h bit 18 cleared, the rest kept. */
+    CHECK(table[7].offset == 0x2650ul && table[7].keep == 0xfffbfffful &&
+          table[7].set == 0ul);
+    CHECK(table[count - 3ul].offset == 0x92a4ul &&
+          table[count - 3ul].set == 5ul);
+    /* The last word on the disabled texture caches is gpu_init's: none. */
+    CHECK(table[count - 2ul].offset == 0x3f90ul &&
+          table[count - 2ul].keep == 0ul && table[count - 2ul].set == 0ul);
+    CHECK(table[count - 1ul].offset == 0x3f94ul &&
+          table[count - 1ul].keep == 0ul && table[count - 1ul].set == 0ul);
+
     /* GB_TILING_CONFIG: four pipes, backend map 50h, and MC_ARB_RAMCFG's
      * banks (1:0), rows (5:3, at most 3) and burst length (9). */
     CHECK(v9x_r6_3d_tiling_config(V9X_R6_CHIP_RV730, 0ul) == 0x00500804ul);

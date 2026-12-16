@@ -572,6 +572,31 @@ static int v9x_r6_cp_gpu_init(v9x_u32 *buffer, DWORD capacity)
     return v9x_r6_cp_run(&stream);
 }
 
+/* The chip's golden registers, by MMIO and in order, with the CP halted:
+ * before gpu_init, whose values replace some of them, as Linux has it.
+ * Nothing on the R6xx chips. */
+static void v9x_r6_cp_golden(void)
+{
+    const struct v9x_r6_reg_update *table;
+    v9x_u32 count;
+    v9x_u32 value;
+    DWORD index;
+
+    table = v9x_r6_3d_golden_table(v9x_r6_cp_chip(), &count);
+    if (table == 0) {
+        return;
+    }
+    v9x_r6_cp_halt();
+    for (index = 0ul; index < count; ++index) {
+        value = table[index].set;
+        if (table[index].keep != 0ul) {
+            value |= v9x_r6_cp_read32(table[index].offset) &
+                     table[index].keep;
+        }
+        v9x_r6_cp_write32(table[index].offset, value);
+    }
+}
+
 /* The bring-up, once. */
 static int v9x_r6_cp_start(void)
 {
@@ -588,6 +613,7 @@ static int v9x_r6_cp_start(void)
     if (!v9x_r6_cp_locate() || !v9x_r6_cp_upload_shaders()) {
         return 0;
     }
+    v9x_r6_cp_golden();
     v9x_r6_cp_load();
 
     /* r600_cp_start: ME_INITIALIZE queued, then the CP run, and waited for. */
