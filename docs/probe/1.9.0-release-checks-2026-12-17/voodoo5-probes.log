@@ -1,0 +1,9 @@
+[+0:05] agent 0.20.1, boot 22, desktop True
+[+0:26] display card present: 121A:0009
+[+1:21] probes in place: sent 7 of 7
+[+1:58] V9XD32 bpp16 exit=0
+[+2:10] V9XGLP.EXE exit=0
+[+2:17] V9XGLIDP.EXE exit=1
+[+2:25] V9XR3DP.EXE exit=0
+[+2:32] V9XWPRS.EXE exit=0
+[+2:40] V9XFBCMP.EXE exit=0

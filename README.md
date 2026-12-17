@@ -291,12 +291,9 @@ New in 1.0.0:
 
 ### Known issues
 
-- **3dfx cards: stay on 1.8.0 for now.** The one Voodoo5 1.9.0 was installed
-  on for the release checks has not come back since its restart. Why is not
-  known
-  ([record](docs/decisions/2026-12-17-1.9.0-release-checks.md)).
-- **Radeon HD 7570:** it froze once in four restarts on 1.9.0, after the
-  driver had loaded, and started normally every time after
+- **The first restart into 1.9.0** froze or stalled on two of the nine PCs in
+  the release checks, a Radeon HD 7570 and a Voodoo5. Both have run 1.9.0
+  since. If yours does not come back, turn it off and on again
   ([record](docs/decisions/2026-12-17-1.9.0-release-checks.md)).
 - **Cezanne (Ryzen 5000 Radeon graphics):** at 800x600 in 16-bit colour
   its owner saw horizontal stripes, and on a later build a shifted
