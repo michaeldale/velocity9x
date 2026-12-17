@@ -1,6 +1,7 @@
 # Gen2 (830M to 865G): 2D on the Gen3 blitter path, then fixed-function Direct3D
 
-Date: 2026-12-04. Status: **plan; no Gen2 machine in house, nothing run.**
+Date: 2026-12-04. Status: **Phase 0 runs on `vbe` (issue 41, 2026-12-17);
+Phase 1's probe is built, not yet run on an 865G. No Gen2 machine in house.**
 Prompted by [GitHub issue 41](https://github.com/michaeldale/velocity9x/issues/41)
 (865G in an Acer Veriton 7600GT, Windows 98 SE, `V9XSURV.INI` attached).
 The Toshiba 852GM/855GM field report
@@ -48,17 +49,20 @@ Each point below is from Linux (`intel-gtt.c`, `i915`) and Mesa's classic
   `I810_PTE_BASE`), not a BAR of its own. It is 32 bits per entry, set up
   by the BIOS over stolen memory.
 - **Stolen memory:** sized by `GMCH_CTRL` in the host bridge's config space
-  (offset 52h, the GMS field). 865G settings are 1, 4, 8, 16 and 32 MiB.
-  There is no BSM register (that is 915 and later); the base is to be
-  read from the GTT entries, as `INTELGTT.TXT` did on Ironlake.
+  (offset 52h, the GMS field). 865G settings are 1, 8 and 16 MiB; the
+  datasheet reserves the codes Linux reads as 4 and 32 (3.5.15).
+  There is no BSM register (that is 915 and later). Linux takes the base as
+  `TOUD` (host C4h) plus TSEG's size (host 9Eh), with a FIXME; the
+  datasheet's worked example puts it at `TOUD` itself. The GTT entries
+  decide.
 - **Ring and blitter:** the same ring registers (`PRB0` at 2030h) and the
   same 2D commands (`XY_COLOR_BLT`, `XY_SRC_COPY_BLT`, `MI_FLUSH`) as
   Gen3. This is the part `i9xx_ring.c` and `i9xx_blt.c` should carry
   with the least change.
 - **Display:** one pipe on 845G and 865G, two on 830M and 85x. The
-  surface base (`DSPABASE`) is at the Gen3 offset. Ring flips through
-  `MI_DISPLAY_BUFFER_INFO` are unconfirmed on Gen2; MMIO flips at vblank
-  come first.
+  surface base (`DSPABASE`) is at the Gen3 offset. Linux 4.4 flips Gen2
+  through the ring (`intel_gen2_queue_flip`, `MI_DISPLAY_FLIP`); not run
+  here, so MMIO flips at vblank come first.
 - **Cursor:** Linux marks 830, 845, 85x and 865 as needing the cursor's
   physical address, not a GTT offset. 845G and 865G use the 845-style
   cursor registers. `i9xx_cursor.c` cannot be reused unchanged.
@@ -66,12 +70,13 @@ Each point below is from Linux (`intel-gtt.c`, `i915`) and Mesa's classic
   i830's, and pixels come from a fixed-function texture-blend stage per
   texture unit instead of Gen3's fragment programs. It maps directly onto
   Direct3D 6/7 texture stage states and offers no pixel shaders (no
-  DDI 8). The unit count, depth formats and maximum texture size are to
-  be taken from Mesa's `i830` sources, not assumed.
+  DDI 8). Mesa's `i830` uses 4 texture units and 2048x2048 textures.
 
 Sources: the Linux and Mesa files above, and xf86-video-intel's
-`i830_*.c` (MIT). Whether Intel's public 845G/865G datasheets cover the
-graphics registers is not checked.
+`i830_*.c` and `sna/gen2_render.c` (MIT). The 865G datasheet (252514-005)
+covers config space only: a 128 MiB aperture in BAR0, 512 KiB of registers
+in BAR1. It does not describe the ring, blitter, display or 3D registers,
+and no public Intel manual that does was found (2026-12-17).
 
 ## Hardware
 
@@ -99,18 +104,34 @@ This is what most 865G owners need, and it may already work.
 
 ## Phase 1: read-only probe
 
-A `V9XGEN2MM` probe in the style of the Gen4/Gen5 MMIO probes
-(`build-gen4-mmio-probe.ps1`, `build-gen5-mmio-probe.ps1`). It reads, and
-writes nothing:
+`V9XG2MM.EXE` and `G2MM.VXD` (`build-gen2-mmio-probe.ps1`), in the style of
+the Gen4 and Gen5 MMIO probes. It reads, and writes nothing to the chip:
 
-- the host bridge's `GMCH_CTRL` and the memory top;
-- the first and last GTT entries at `MMADR + 64 KiB`;
-- the ring registers;
-- the display plane, pipe and cursor registers.
+- the host bridge's config space, with `GC`, `ESMRAMC` and `TOUD` decoded;
+- all 32768 GTT entries at `MMADR + 64 KiB`, and what the unused ones hold;
+- the fence, ring and error registers;
+- pipe A, its plane and the cursor, only if they are on.
 
-Output goes to an INI. A decision record then sets the layout: stolen
-base and size, GTT extent, ring state as the BIOS leaves it, display
-plane format.
+It accepts `8086:2572` only, and only with memory decoding on and the device
+in D0. The line and frame counters, and everything of pipe B, are outside its
+allowlist
+([2026-10-15](../decisions/2026-10-15-a-disabled-pipes-counters-hang-the-945.md)).
+Each stage is named on disk before it starts.
+
+Output: `V9XG2MM.INI` and `V9XG2MM.BIN` (the table). A decision record then
+sets the layout: stolen base and size, GTT extent, ring state as the BIOS
+leaves it, display plane format.
+
+Checked 2026-12-18 on the GMA 950 netbook (boot 449):
+
+- The probe itself refuses that chip, before mapping anything.
+- A rehearsal build (`-TestOn945`: the same code, the 945's BARs) ends
+  `COMPLETE`. It reads entry 0 as `7F800000`, the 945's stolen base, and
+  finds 8192 entries unlike the scratch page, which is the texture pool's
+  size.
+- The live pipe and plane reads did not run there: the panel is on pipe B.
+
+Not run on any 865G.
 
 ## Phase 2: claim the row, 2D
 
