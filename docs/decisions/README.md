@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-17 1.9.0 release checks on `911e582a`: eight machines, every probe passes but known failures on the RIVA 128ZX and the HD 4000; the HD 7570 hung once in four resets; the Voodoo5 has not come back from its install](2026-12-17-1.9.0-release-checks.md)
 - [2026-12-17 GitHub PRs 70, 71 and 72 (sdz) on Ivy Bridge: main could not finish V9XD32 on the HD 4000 under Glass98 and does with DDI 7; GDI on the blitter passes on the HD 2500 too; clocks read right on three chips](2026-12-17-github-prs-70-71-72-ivy-bridge.md)
 - [2026-12-17 An Intel panel with no EDID: its timing comes from the BIOS's own VBT, byte for byte the EDID's on the netbook; planned and applied there over two boots; the 945GM it is for (GitHub issue 59) not run](2026-12-17-panel-timing-from-the-vbt.md)
 - [2026-12-16 DebugOutput=0 in SYSTEM.INI stops the debug files and COM1 (GitHub issue 48), on by default; four small files the settings page reads stay; measured on VMware with COM1 recorded and on the GMA 950 netbook](2026-12-16-debug-output-switch.md)

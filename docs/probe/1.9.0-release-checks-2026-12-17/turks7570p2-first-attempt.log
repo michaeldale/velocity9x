@@ -1,0 +1,6 @@
+[+0:04] agent 0.20.1, boot 85, desktop True
+[+0:24] display card present: 1002:675D
+[+0:24] the list gives no PciId for turks7570p2; card not compared
+[+2:07] staged 9 files; resetting (reset)
+[+9:11] reset: boot  -> 
+[+16:17] ERROR: Desktop not ready after 240 s and no dialog to say why; look at the machine.

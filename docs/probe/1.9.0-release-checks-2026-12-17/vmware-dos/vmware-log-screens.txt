@@ -1,0 +1,8 @@
+2026-12-17T02:21:28.723Z -INFO vmware-vmx.exe 59052 [ws@4413 threadName="svga"] SWBScreen: Screen 1 Destroyed: xywh(0, 0, 1024, 768) flags=0x2
+2026-12-17T02:21:28.728Z -INFO vmware-vmx.exe 59052 [ws@4413 threadName="svga"] SWBScreen: Screen 0 Defined: xywh(0, 0, 640, 400) flags=0x3
+2026-12-17T02:21:38.925Z -INFO vmware-vmx.exe 59052 [ws@4413 threadName="svga"] SWBScreen: Screen 0 Destroyed: xywh(0, 0, 640, 400) flags=0x3
+2026-12-17T02:21:38.925Z -INFO vmware-vmx.exe 59052 [ws@4413 threadName="svga"] SWBScreen: Screen 1 Defined: xywh(0, 0, 1024, 768) flags=0x2
+2026-12-17T02:21:51.307Z -INFO vmware-vmx.exe 59052 [ws@4413 threadName="svga"] SWBScreen: Screen 1 Destroyed: xywh(0, 0, 1024, 768) flags=0x2
+2026-12-17T02:21:51.314Z -INFO vmware-vmx.exe 59052 [ws@4413 threadName="svga"] SWBScreen: Screen 0 Defined: xywh(0, 0, 720, 400) flags=0x3
+2026-12-17T02:22:01.870Z -INFO vmware-vmx.exe 59052 [ws@4413 threadName="svga"] SWBScreen: Screen 0 Destroyed: xywh(0, 0, 720, 400) flags=0x3
+2026-12-17T02:22:01.870Z -INFO vmware-vmx.exe 59052 [ws@4413 threadName="svga"] SWBScreen: Screen 1 Defined: xywh(0, 0, 1024, 768) flags=0x2
