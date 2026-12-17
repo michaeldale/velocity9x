@@ -4,7 +4,7 @@ All notable Velocity9x changes are recorded here. The project uses semantic
 version numbers for product milestones; diagnostic builds retain a separate
 build identifier so exact guest-tested binaries remain traceable.
 
-## 1.9.0 - not yet released
+## 1.9.0 - 2026-12-17
 
 - **`vm` package: 3D on VMware, drawn by the host's graphics card** (GitHub
   issue 40, [plan](docs/plans/vm-family.md)). Run on VMware Workstation 26
@@ -36,13 +36,14 @@ build identifier so exact guest-tested binaries remain traceable.
 - **Intel: PCs with 512 MB or less get the extra texture memory too**
   (GitHub issue 59). It needed Windows to report a full 512 MB, which a 512 MB
   PC never does, so textures went missing or white there. Now 32 MB from 512 MB
-  up, 16 MB from 256 MB, and 8 MB on anything over 128 MB
+  up, 16 MB from 256 MB, and 8 MB on anything over 128 MB. The reporter's
+  laptop draws all four 3DMark 2001 SE game tests right with it
   ([record](docs/issues/2026-12-17-gen3-texture-pool-refused-at-512-mib.md)).
 - **Intel laptops: the panel's own size even when the screen reports none**
   (GitHub issue 59). On GMA 950 and X3100 laptops whose BIOS leaves it out,
   the size now comes from the BIOS's panel table if there is no EDID. It
-  appears after two restarts and has to be chosen in Display Properties. Not
-  yet seen on a laptop that needs it
+  appears after two restarts and has to be chosen in Display Properties. A
+  Fujitsu P1620 shows its 1280x768 sharp and full, by its owner's report
   ([record](docs/decisions/2026-12-17-panel-timing-from-the-vbt.md)).
 - **OpenGL: large videos play in VLC, and textures upload much faster**
   (GitHub issue 69). Video over 1024 pixels wide, 720p and up, was blank.
@@ -55,7 +56,11 @@ build identifier so exact guest-tested binaries remain traceable.
   something else opened DirectDraw first,** such as an HTML desktop. Found by sdz
   on the HD 4000 (GitHub PR 70); the same fault is fixed on every card that
   offers DirectX 8 shaders or compressed textures. Run on the HD 4000, HD 2500,
-  GMA 950 and VMware; not on the GeForce or Radeon cards it also applies to
+  GMA 950 and VMware. Not run on the others it applies to: the GeForce FX 5200,
+  210 and 9500 GT, the Radeon R7 250 and its GCN 1 relatives, and the HD 3000.
+  DirectX 6 and 7 games start at a newer interface level on all of them; if one
+  breaks, `<program>=6` in the `[Velocity9x.Direct3DDdi]` section of
+  `SYSTEM.INI` puts it back
   ([issue](docs/issues/2026-12-17-ddi8-over-a-ddi6-object-untextured.md)).
 - **Intel HD 2500 and HD 4000 (Ivy Bridge): faster windows, clocks shown.** From
   sdz (GitHub PRs 71 and 72). Moving windows and drawing icons now use the
@@ -73,9 +78,13 @@ build identifier so exact guest-tested binaries remain traceable.
   owner's 915GV both 3DMarks, Might and Magic 8 and Quake 2 run.
 - **`intel-gma` package: page flips work when the BIOS leaves a second
   display pipe running.** On the 915GV above, every flip was declined and
-  full-screen Direct3D flickered. The fix has not been run on that machine
-  yet
+  full-screen Direct3D flickered. Its owner reports the flicker gone from 3DMark
   ([record](docs/decisions/2026-12-16-915gv-second-pipe-declined-every-flip.md)).
+- **`intel-gma` package: a suspected fix for Direct3D games at 640x480 on the
+  same 915GV.** There Unreal Tournament's picture jumps sideways and Might and
+  Magic 8 goes blank, then hangs the PC. The display was asked to refill its
+  buffer past full in that mode alone. The change has not been run on that PC
+  ([issue](docs/issues/2026-12-17-github-56-915gv-640x480-shifted-and-blank.md)).
 - **Direct3D: textures coloured by the game's constant colour (the texture
   factor) draw properly on every card that runs pixel shaders.** They were
   drawn as solid shapes in the vertex colour; Madagascar's footprints were
@@ -102,10 +111,11 @@ build identifier so exact guest-tested binaries remain traceable.
   to the end twice. The cause is not known
   ([issue](docs/issues/2026-12-16-rv730-3dmark2001se-machine-hang.md)).
 - **Eleven more cards install, each on the code of a card with the same
-  chip.** None has been run on any machine yet
+  chip.** One has been run: the GMA 950 in a 945GM laptop
   ([record](docs/decisions/2026-12-15-eleven-sibling-ids-claimed-unrun.md)).
   - **`intel-gma`:** the GMA 950 in 945GM laptops (`8086:27A2`) and 945G
-    desktops (`8086:2772`).
+    desktops (`8086:2772`). The owner of a Fujitsu P1620 (945GM) reports the
+    desktop, Quake III and 3DMark 2001 SE right (GitHub issue 59).
   - **`ati`:** the Radeon HD 6450, 7450 and R5 230 (`1002:6779`), and the
     HD 7350, 8350 and R5 220 (`1002:68FA`). A GDDR5 HD 6450 may run at its
     BIOS's memory clock rather than its full one.
