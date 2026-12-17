@@ -22,8 +22,9 @@ The first run with the PRs skipped every shader test. The cause was the probe:
 the stuck baseline had left `V9XD32.EXE=6` in SYSTEM.INI. The line was removed
 and the run repeated (boot 32). V9XD32 should clear its own key at the start.
 
-**The other engines that raise a DDI 6 object to DDI 8 read as open to the same
-fault:** Gen3 and the FX 5200 are two. Not tested.
+**The other engines that raise a DDI 6 object to DDI 8 had the same fault.** It
+was reproduced on the GMA 950 and VMware and fixed for all of them the same day
+([issue](../issues/2026-12-17-ddi8-over-a-ddi6-object-untextured.md)).
 
 Sandy Bridge is included in the PR and has been run on nothing.
 

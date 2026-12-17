@@ -5738,9 +5738,9 @@ static int v9x_d3d_dp2_available(void)
  * program is named by its file name alone, as SYSTEM.INI keys are, with no
  * path.
  *
- * On an engine that runs T&L (tnl_available, Haswell) every DrawPrimitives2
- * answer below is DDI 7 (docs\plans\hardware-tnl.md step 5), and =7 is
- * DDI 6 elsewhere. Default since its gate passed, as the plan's decision 1
+ * On an engine that runs T&L (tnl_available, Haswell) or has DDI 8, every
+ * DrawPrimitives2 answer below is DDI 7 (docs\plans\hardware-tnl.md step 5),
+ * and =7 is DDI 6 elsewhere. Default since its gate passed, as the plan's decision 1
  * says: V9XD32 T1-T17, 3DMark 2000 and 3DMark 2001 SE at DDI 7 on the 4570
  * (docs\decisions\2026-10-26-haswell-ddi7-step5-first-light.md). A program
  * listed =6 keeps DDI 6.
@@ -5814,31 +5814,27 @@ static int v9x_d3d_dp2_for_process(void)
                     V9X_DD_ENGINE_CAP_D3D_DDI8) != 0ul
                ? V9X_D3D_DDI8 : dp2;
     /*
-     * Sandy Bridge and Ivy Bridge: DDI 7 without the T&L, as Haswell has
-     * it with. The DirectDraw object is shared and its level is latched by
-     * whichever process makes it (v9x_d3d_ddi_for_object); Misc2, and with
-     * it CreateSurfaceEx, is answered only at DDI 7 or above. At DDI 6 an
-     * object made by a program that is not a Direct3D 8 one - Explorer
-     * under Glass98's HTML desktop on Internet Explorer 6 SP1, which opens
-     * DirectDraw - had no CreateSurfaceEx. DxDiag and 3DMark 2001 SE then
-     * reused it, GetDriverInfo2 raised it to DDI 8, their contexts named
-     * every texture by a handle never announced, and everything drew
-     * untextured; the DX7 device was refused and the DX9 one ran out of
-     * memory (HD 4000 desktop: V9XD7.LOG unknown-handle, Misc2 asked by
-     * EXPLORER.EXE at DDI 6, DxDiag's object promoted 1 -> 3).
+     * Every engine that can be raised to DDI 8 starts at DDI 7, with or
+     * without T&L. The DirectDraw object is shared and its level is latched
+     * by whichever process makes it (v9x_d3d_ddi_for_object); Misc2, and
+     * with it CreateSurfaceEx, is answered only at DDI 7 or above, and only
+     * then. At DDI 6 an object made by a program that is not a Direct3D 8
+     * one had no CreateSurfaceEx; a Direct3D 8 or 9 program then reused it,
+     * GetDriverInfo2 raised it to DDI 8, and its contexts named every
+     * texture by a handle never announced. Found by sdz on the HD 4000 with
+     * Explorer's HTML desktop holding the object (GitHub PR 70); the same on
+     * the GMA 950 with V9XDDHLD holding it (docs\issues\2026-12-17-
+     * ddi8-over-a-ddi6-object-untextured.md).
      *
      * DDI 7 adds only DRAWPRIMITIVES2EX and the Misc2 callbacks to DDI 6
      * (v9x_d3d_apply_ddi_level); the T&L device is offered nowhere
      * (V9X_D3D_TNL_DEVICE_OFFERED) and a context gets a T&L block only
-     * where tnl_available says so, so these engines draw at DDI 7 with the
-     * draw code Haswell runs there. Answering Misc2 to a DDI 6 object
+     * where tnl_available says so. Answering Misc2 to a DDI 6 object
      * instead is not an option: the runtime then names the target by LCL
      * while the context reads a wrapper (V9XD32 /ddi6 T16, boot 92).
      * =6 still keeps a program at DDI 6.
      */
-    if (dp2 == V9X_D3D_DDI6 && ddi8 == V9X_D3D_DDI8 && engine != 0 &&
-        (engine == &v9x_d3d_engine_hsw_ivb ||
-         engine == &v9x_d3d_engine_hsw_snb)) {
+    if (dp2 == V9X_D3D_DDI6 && ddi8 == V9X_D3D_DDI8) {
         dp2 = V9X_D3D_DDI7;
     }
     listed = v9x_d3d_ddi_listed();

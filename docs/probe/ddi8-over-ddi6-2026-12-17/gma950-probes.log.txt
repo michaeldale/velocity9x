@@ -1,0 +1,13 @@
+[+0:00] agent 0.20.1, boot 443, desktop True
+[+0:02] display card present: 8086:27AE, 8086:27A6
+[+0:12] staged 9 files; resetting (reset)
+[+2:08] reset: boot 443 -> 444
+[+2:11] installed: 9 of 9
+[+2:15] probes in place: sent 7 of 7
+[+2:30] V9XD32 ddi6 exit=0
+[+2:41] V9XD32 ddi5 exit=0
+[+2:46] V9XGLP.EXE exit=0
+[+2:50] V9XGLIDP.EXE exit=0
+[+2:50] V9XR3DP.EXE exit=0
+[+2:50] V9XWPRS.EXE exit=0
+[+2:51] V9XFBCMP.EXE exit=0

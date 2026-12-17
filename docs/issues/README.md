@@ -4,6 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2026-12-17 Direct3D 8 and 9 programs drew without textures when another program had opened DirectDraw first: FIXED; the shared object was made at DDI 6 and raised to DDI 8; reproduced on the GMA 950 and VMware with V9XDDHLD](2026-12-17-ddi8-over-a-ddi6-object-untextured.md)
 - [2026-12-17 A 512 MiB machine never got the Intel texture pool, and 3DMark 2001 SE drew white (GitHub issue 59, 945GM): the pool now follows reported memory, 32, 16 or 8 MiB; mapped at all three on the netbook; the reporter's laptop not run](2026-12-17-gen3-texture-pool-refused-at-512-mib.md)
 - [2026-12-17 GeForce 9500 GT on 1.8.0 (GitHub issue 39): UT99's pistol flickers, cause unknown; windows drag slowly at 32 bpp, first suspect GDI copies left on the CPU at 32 bpp, seen once on a GT218 and never explained; DxDiag's 94 MB is by design; nothing reproduced](2026-12-17-github-39-9500gt-ut99-pistol-32bpp-windows.md)
 - [2026-12-16 VLC's OpenGL output blank above 1024 pixels (GitHub issue 69): the ICD takes 4096 now and reports each card's own limit; 8-bit texture uploads by table, 20 times faster; fixed in source, the reporter's HD 2500 not run; VLC faults on closing, before and after](2026-12-16-vlc-large-video-textures.md)
