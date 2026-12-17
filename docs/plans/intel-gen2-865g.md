@@ -133,6 +133,9 @@ Checked 2026-12-18 on the GMA 950 netbook (boot 449):
 
 Not run on any 865G.
 
+`velocity9x-865g-probe-f62982a7.zip` (SHA-256 `4A5AB68E...12D9FA3`) posted on
+issue 41 on 2026-12-18. The reporter is away until 2027-01-11.
+
 ## Phase 2: claim the row, 2D
 
 - A Gen2 row in `intel-gma` (`2572` first, `3582` and `2562` named but not
