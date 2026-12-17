@@ -27,11 +27,15 @@ extern DWORD v9x_minivdd_edid3;
 /* The chips whose BIOS layout has been read: the GM965's (TOMMOHP,
  * 2026-11-12) and the 945GSE's (the netbook's build 1585, 2026-12-12: the
  * GM965's table and slots, five of six blank; GitHub issue 49's HP 530), and
- * the 945GM's (GitHub issue 59's build 1436, 2026-12-16: the same again).
+ * the 945GM's (GitHub issue 59's build 1436, 2026-12-16: the same again),
+ * and Pineview's (an Acer NAV50's build 1818, all six slots blank; GitHub
+ * issue 73). Its PAM1 is at 91h with the 945's bits (Atom N400/N500
+ * datasheet vol 2, 322848, 8.5.19).
  * Another chip gets the plan once its own BIOS has been read. */
 #define V9X_PANEL_DEVICE_GM965 0x2A02u
 #define V9X_PANEL_DEVICE_945GSE 0x27AEu
 #define V9X_PANEL_DEVICE_945GM 0x27A2u
+#define V9X_PANEL_DEVICE_PNV 0xA011u
 
 /* A readable ROM window: the selector's limit. */
 #define V9X_PANEL_ROM_BYTES ((v9x_u16)0xFFFFu)
@@ -86,7 +90,8 @@ void V9X_LEAF_FAR v9x_intel_plan_panel(unsigned short device_id)
 
     if (device_id != V9X_PANEL_DEVICE_GM965 &&
         device_id != V9X_PANEL_DEVICE_945GSE &&
-        device_id != V9X_PANEL_DEVICE_945GM) {
+        device_id != V9X_PANEL_DEVICE_945GM &&
+        device_id != V9X_PANEL_DEVICE_PNV) {
         return;
     }
     selector = V9xRomSelector();

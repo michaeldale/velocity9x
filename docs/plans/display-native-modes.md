@@ -47,7 +47,7 @@ at a time:
 | M-08VNTK, Mobility HD 4200 | 1366x768 panel | 1024x768, scaled | carrier mode + scanout widened (step 0 below) |
 | GM45 reporter | 1920x1080 monitor | no 1920x1080 | nothing ([field report](../decisions/2026-11-05-gm45-gl40-field-report.md)) |
 | M-D7TFW4, Trinity | AOC 1920x1080 monitor | 1400x1050 largest | nothing |
-| Acer NAV50, Pineview | 1024x600 panel | 800x600 | nothing ([record](../decisions/2026-08-28-pineview-vbe-mode-list.md)) |
+| Acer NAV50, Pineview | 1024x600 panel | 800x600; panel slots blank | blank-slot patch built, not run ([decision](../decisions/2026-12-17-pineview-panel-slot-patch.md)) |
 
 The [Intel issue](../issues/2026-11-06-intel-vbios-mode-table-lacks-panel-modes.md)
 records the same gap for the whole intel-gma family. The driver already

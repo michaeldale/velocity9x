@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-17 The panel-slot patch on Pineview (GitHub issue 73): the Acer NAV50's BIOS has the 945GSE's table with all six slots blank, and PAM1 is where the 945 has it; A011 gated in, planned offline on the real image, not run on the chip](2026-12-17-pineview-panel-slot-patch.md)
 - [2026-12-17 1.9.0 release checks on `911e582a`: nine machines, every probe passes but known failures on the RIVA 128ZX, the HD 4000 and the Voodoo5; the HD 7570 and the Voodoo5 did not come back from their first restart, and run it since](2026-12-17-1.9.0-release-checks.md)
 - [2026-12-17 GitHub PRs 70, 71 and 72 (sdz) on Ivy Bridge: main could not finish V9XD32 on the HD 4000 under Glass98 and does with DDI 7; GDI on the blitter passes on the HD 2500 too; clocks read right on three chips](2026-12-17-github-prs-70-71-72-ivy-bridge.md)
 - [2026-12-17 An Intel panel with no EDID: its timing comes from the BIOS's own VBT, byte for byte the EDID's on the netbook; planned and applied there over two boots; the 945GM it is for (GitHub issue 59) not run](2026-12-17-panel-timing-from-the-vbt.md)
