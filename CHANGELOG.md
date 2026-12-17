@@ -51,6 +51,13 @@ build identifier so exact guest-tested binaries remain traceable.
   720p and 1080p test clips play at full speed. Programs are now told each
   card's own largest texture, not 1024 for all
   ([record](docs/issues/2026-12-16-vlc-large-video-textures.md)).
+- **Intel HD 2500 and HD 4000 (Ivy Bridge): missing textures fixed, faster
+  windows, clocks shown.** From sdz (GitHub PRs 70, 71 and 72). With an HTML
+  desktop, programs such as DxDiag and 3DMark 2001 could draw without textures;
+  moving windows and drawing icons now use the graphics chip; and the settings
+  page shows the core and memory clocks. Run on both chips. The texture change
+  also applies to the HD 3000, where it has not been run
+  ([record](docs/decisions/2026-12-17-github-prs-70-71-72-ivy-bridge.md)).
 - **Direct3D: 16-bit grey (L16) volume textures are filled.** They were left
   black in every release that offers L16; 3DMark03 uses two. Run on the HD
   4600 and VMware. The R7 250 shares the path and was not run

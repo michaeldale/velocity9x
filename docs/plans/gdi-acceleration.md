@@ -13,8 +13,8 @@ implementation-accurate account of build 000.
 
 Contributed by sdz (GitHub PR 54), measured on the mobile HD 4600
 (`8086:0416`) below. On by default on every Haswell row (`0412`, `0416`,
-`041E`) and the Ivy Bridge HD 4000 (`0162`) under the master `GdiAccel`
-switch; Sandy Bridge, which shares the engine type, stays on the DIB Engine
+`041E`) and Ivy Bridge row (`0162`, `0152`, and `0166`, which has not been
+run) under the master `GdiAccel` switch; Sandy Bridge, which shares the engine type, stays on the DIB Engine
 until one is measured.
 The PR's `GdiAccelHaswell` key was removed when it was merged. The path
 accepts direct RGB565 and XRGB8888 desktops. Other depths and shadow

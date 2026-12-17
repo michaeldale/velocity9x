@@ -1,0 +1,10 @@
+[+0:04] agent 0.20.1, boot 32, desktop True
+[+0:37] display card present: 8086:0162
+[+0:46] probes in place: sent 0 of 7
+[+1:37] V9XD32 default exit=0
+[+2:02] V9XD32 ddi6 exit=0
+[+2:17] V9XGLP.EXE exit=0
+[+2:34] V9XGLIDP.EXE exit=1
+[+2:45] V9XR3DP.EXE exit=0
+[+2:56] V9XWPRS.EXE exit=0
+[+3:08] V9XFBCMP.EXE exit=0

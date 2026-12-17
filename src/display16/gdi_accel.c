@@ -1859,11 +1859,11 @@ void v9x_gdi_accel_configure(void)
     /*
      * Haswell (gdi_hsw.c, GitHub PR 54): copies, inversion and icon draws
      * on the BCS ring, at RGB565 and XRGB8888 on the real framebuffer.
-     * Every Haswell row and the Ivy Bridge HD 4000, whose BCS ring is the
-     * same HAL ring DirectDraw already blits on (docs\decisions\2026-10-21-
-     * ivybridge-bcs-blits.md). Sandy Bridge shares the engine type but
-     * carries its chip bit, and is left to the DIB Engine until one is
-     * measured.
+     * Every Haswell and Ivy Bridge row; Ivy Bridge's BCS ring is the same
+     * HAL ring DirectDraw already blits on (docs\decisions\2026-10-21-
+     * ivybridge-bcs-blits.md). The mobile HD 4000 is on without a run.
+     * Sandy Bridge shares the engine type but carries its chip bit, and is
+     * left to the DIB Engine until one is measured.
      */
     if (v9x_gdi_engine_type == V9X_DD_ENGINE_TYPE_INTEL_GEN75) {
         caps = V9X_DD_ENGINE_CAP_SCREEN_COPY;
