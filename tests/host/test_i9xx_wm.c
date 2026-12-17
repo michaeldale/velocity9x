@@ -209,8 +209,27 @@ static void test_merge_preserves_the_unknown(void)
             (((v9x_u32)1ul << 8) | ((v9x_u32)1ul << 24)));
 }
 
+/*
+ * The 915GV of GitHub issue 56: plane A live, its FIFO 28 entries. i915's
+ * arithmetic alone asks for a burst of eight at 22 in its 640x480 mode, and
+ * 30 entries do not fit in 28. Its other modes, which looked right, leave
+ * the burst room and keep their answers.
+ */
+static void test_a_live_plane_leaves_room_for_a_burst(void)
+{
+    WMCHECK(v9x_i9xx_wm_plane(25200ul, 2ul, 28ul, 5000ul) == 20ul);
+    WMCHECK(v9x_i9xx_wm_plane(39780ul, 2ul, 28ul, 5000ul) == 19ul);
+    WMCHECK(v9x_i9xx_wm_plane(64980ul, 2ul, 28ul, 5000ul) == 15ul);
+    WMCHECK(v9x_i9xx_wm_plane(107940ul, 4ul, 28ul, 5000ul) ==
+            V9X_I9XX_WM_MIN_BURST);
+    /* Too small for a burst above a burst: the floor still wins. */
+    WMCHECK(v9x_i9xx_wm_plane(1000ul, 1ul, 12ul, 5000ul) ==
+            V9X_I9XX_WM_MIN_BURST);
+}
+
 unsigned int v9x_run_i9xx_wm_tests(void)
 {
+    test_a_live_plane_leaves_room_for_a_burst();
     test_merge_preserves_the_unknown();
     test_cpp_from_dspcntr();
     test_the_wrong_depth_lowers_the_watermark();

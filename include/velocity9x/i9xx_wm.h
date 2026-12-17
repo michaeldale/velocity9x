@@ -65,7 +65,8 @@
  * the memory latency to assume. Returns the value to program, clamped to
  * V9X_I9XX_WM_MAX above and to V9X_I9XX_WM_MIN_BURST below - a watermark of
  * zero is one no fetch ever satisfies, and one below a burst is one the
- * fetch cannot honour.
+ * fetch cannot honour. It also stays a burst below the top of the FIFO, which
+ * i915's does not.
  *
  * Zero pixel_rate_khz or cpp means the plane is not driving anything, and
  * the answer is the whole FIFO less the guard, which is what i915 gives an

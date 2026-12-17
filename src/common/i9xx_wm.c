@@ -84,6 +84,18 @@ v9x_u32 v9x_i9xx_wm_plane(v9x_u32 pixel_rate_khz, v9x_u32 cpp,
         }
     }
 
+    /*
+     * Not i915's: the refill asked for at the watermark is a burst of eight
+     * cachelines and has to fit above it. A slow mode on a small FIFO
+     * leaves i915's answer closer to the top than that - 22 of 28 in the
+     * 915GV's 640x480, where games drew shifted sideways or blank (GitHub
+     * issue 56). Whether the extra lines are what was lost is not measured.
+     */
+    if (size + V9X_I9XX_WM_MIN_BURST > fifo_size &&
+        fifo_size > V9X_I9XX_WM_MIN_BURST) {
+        size = fifo_size - V9X_I9XX_WM_MIN_BURST;
+    }
+
     if (size < V9X_I9XX_WM_MIN_BURST) {
         return V9X_I9XX_WM_MIN_BURST;
     }
