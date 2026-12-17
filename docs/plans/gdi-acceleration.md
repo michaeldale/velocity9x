@@ -13,8 +13,9 @@ implementation-accurate account of build 000.
 
 Contributed by sdz (GitHub PR 54), measured on the mobile HD 4600
 (`8086:0416`) below. On by default on every Haswell row (`0412`, `0416`,
-`041E`) under the master `GdiAccel` switch; Ivy Bridge and Sandy Bridge,
-which share the engine type, stay on the DIB Engine until one is measured.
+`041E`) and the Ivy Bridge HD 4000 (`0162`) under the master `GdiAccel`
+switch; Sandy Bridge, which shares the engine type, stays on the DIB Engine
+until one is measured.
 The PR's `GdiAccelHaswell` key was removed when it was merged. The path
 accepts direct RGB565 and XRGB8888 desktops. Other depths and shadow
 framebuffers continue through the DIB Engine. When the HAL's blitter ring
@@ -103,6 +104,37 @@ separate 16-bpp test, Explorer scrolled by 96 pixels and back repeatedly.
 Sampling the list immediately afterward captured a different image in 1 of
 96 samples on main and 4 of 96 on the PR. Every such sample matched the
 reference when read again 100 ms later, before requesting a repaint.
+
+### Ivy Bridge HD 4000
+
+The same path, ungated for the desktop HD 4000 (`8086:0162`, i7-3770K),
+Windows 98 SE at 1720 × 1440 with Glass98 active. Both drivers were built
+from upstream `deb6db55` (1.8.0). `V9XHW.INI` reports
+`GdiAcceleration=gdi-copy-overlap-invert-icon`.
+
+`V9XGDI /accel` passed at 16 and 32 bpp on fresh boots: every comparison
+matched, the clipping cases ran, and the injected fault poisoned the path
+and declined to the DIB Engine as intended. No idle timeouts or resets
+otherwise. The injection's poison lasts the boot, so a second depth needs
+a restart in between.
+
+Median microseconds from three runs of `V9XGDIT 16 32` on each driver:
+
+| GDI operation (µs) | Main, 16 bpp | Patched, 16 bpp | Main, 32 bpp | Patched, 32 bpp |
+| --- | ---: | ---: | ---: | ---: |
+| Overlapping screen copy, 256 × 256 | 1,652 | 31 | 2,702 | 58 |
+| Destination invert, 256 × 256 | 3,479 | 34 | 6,976 | 65 |
+| Solid-brush XOR, 256 × 256 | 3,468 | 34 | 7,176 | 65 |
+| Halftone XOR drag outline, 400 × 300 | 391 | 55 | 657 | 58 |
+| Stock Windows icon, 32 × 32 | 126 | 18 | 249 | 137 |
+| Solid fill, 256 × 256 | 19 | 19 | 48 | 48 |
+| Halftone fill, 256 × 256 | 19 | 19 | 37 | 37 |
+| Opaque text | 7 | 7 | 10 | 10 |
+| Transparent text | 9 | 9 | 13 | 13 |
+| Device-dependent bitmap upload, 256 × 256 | 30 | 32 | 50 | 49 |
+| 32-bit DIB upload, 256 × 256 | 67 | 67 | 52 | 52 |
+| Screen readback, 256 × 256 | 1,073 | 1,098 | 2,026 | 2,013 |
+| 32 diagonal lines, 256 pixels high | 765 | 761 | 839 | 835 |
 
 ## Context
 
