@@ -6,6 +6,9 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.9.0 - 2026-12-17
 
+- **3dfx cards: stay on 1.8.0 for now.** The one Voodoo5 this was installed on
+  for the release checks has not come back since its restart, cause unknown
+  ([record](docs/decisions/2026-12-17-1.9.0-release-checks.md)).
 - **`vm` package: 3D on VMware, drawn by the host's graphics card** (GitHub
   issue 40, [plan](docs/plans/vm-family.md)). Run on VMware Workstation 26
   only. It needs "Accelerate 3D graphics" on in the virtual machine's display
