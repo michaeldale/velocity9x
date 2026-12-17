@@ -4,6 +4,8 @@ All notable Velocity9x changes are recorded here. The project uses semantic
 version numbers for product milestones; diagnostic builds retain a separate
 build identifier so exact guest-tested binaries remain traceable.
 
+## 1.10.0 - not yet released
+
 ## 1.9.0 - 2026-12-17
 
 - **`vm` package: 3D on VMware, drawn by the host's graphics card** (GitHub
