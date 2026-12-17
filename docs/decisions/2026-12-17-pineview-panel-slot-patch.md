@@ -58,6 +58,16 @@ VbiosPanelHeader=1252 91 03 000000000000073C 03FF00045802073C
 As on the other chips it takes two restarts: one to plan, one to apply.
 `VbiosPanel=` in `V9XHW.INI` reads `planned-blank`, then `already`.
 
+## Test build
+
+`velocity9x-1.10.0-test-80a134c4-intel-gma.zip` (SHA-256 `7D0B493C...CAF45A`),
+which also carries the
+[texture pool fix](../issues/2026-12-17-gma3150-texture-pool-refused-junk-gtt.md),
+posted on the issue 2026-12-17 12:01 UTC. Not run by the reporter yet.
+
+The same build on the GMA 950 netbook, for side effects only: boot 449, all 7
+probe runs exit 0, `VbiosPanel=already`, pool `Result=kept` at 32 MiB.
+
 ## Not shown
 
 - Any run on this chip. The PAM write, the BIOS's use of the filled slot and
