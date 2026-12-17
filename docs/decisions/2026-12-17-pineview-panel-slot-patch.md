@@ -62,9 +62,11 @@ As on the other chips it takes two restarts: one to plan, one to apply.
 
 - Any run on this chip. The PAM write, the BIOS's use of the filled slot and
   the picture at 1024x600 are all unmeasured here.
-- The issue 73 machine's BIOS version. It is the same model as the 2026-08
-  report, not known to be the same machine or BIOS. Another layout is refused
-  and named in `V9XHW.INI`.
+- The issue 73 machine's slots. Its `V9XSURV.INI` (in the issue's zip) has the
+  same BIOS build, 1818, and subsystem, `1025:0349`, but only the first 1 KiB
+  of the image: one byte differs from the image read here (17h), and the mode
+  table's start at 269h is the same. The slots are past that. Another layout
+  would be refused and named in `V9XHW.INI`.
 - The header's first two bytes. The plan writes `03 FF`, as TOMMOHP's BIOS has
   them, and that worked on the 945GSE. The Lenovo's filled slot has `03 08`,
   and its panel type is 3, so the second byte may be a mask of panel types, with
@@ -73,6 +75,5 @@ As on the other chips it takes two restarts: one to plan, one to apply.
   headed 1024x600, so the plan fills a second one there (126Ch), a duplicate
   as on the netbook ([2026-12-12](2026-12-12-945gse-panel-slot-patch.md)).
 - The desktop Pineview, `8086:A001`, which the family does not claim.
-- Issue 73's white textures in 3DMark 2001 SE. The texture pool is on for this
-  chip and has never been run on one; `[IntelPool]` in the reporter's
-  `INTELGTT.TXT` is the next thing to read.
+- Issue 73's white textures in 3DMark 2001 SE, which are
+  [another fault](../issues/2026-12-17-gma3150-texture-pool-refused-junk-gtt.md).
