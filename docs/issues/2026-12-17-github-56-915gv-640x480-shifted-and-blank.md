@@ -62,5 +62,7 @@ used the setting.
 
 ## Next
 
-A test build to the owner: Unreal Tournament and Might and Magic 8 at 640x480. If
+Test build `40b3afbf` was posted 2026-12-17
+([comment](https://github.com/michaeldale/velocity9x/issues/56#issuecomment-7791942219)):
+Unreal Tournament and Might and Magic 8 at 640x480. If
 either is still wrong, run them with VSync on Game decides, then at 800x600.
