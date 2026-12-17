@@ -527,6 +527,22 @@ static void test_rps_request(void)
     CHECK(v9x_intel_hsw_memory_khz(0x00000002ul, 0x00000002ul) == 0ul);
     CHECK(v9x_intel_hsw_memory_khz(0x00000016ul, 0x00000006ul) == 0ul);
     CHECK(v9x_intel_hsw_memory_khz(0x00000000ul, 0x00000000ul) == 0ul);
+    /* Each chip's decode refuses the other's 100 MHz reference bit:
+     * Haswell's rejects Ivy Bridge's bit 8, Ivy Bridge's rejects bit 4. */
+    CHECK(v9x_intel_hsw_memory_khz(0x0000010aul, 0x0000010aul) == 0ul);
+    CHECK(v9x_intel_hsw_ivb_memory_khz(0x00000018ul, 0x00000008ul) == 0ul);
+
+    /* Ivy Bridge, as read on a desktop HD 4000: RPSTAT1 41707h is RP0's
+     * 1150 MHz at 14:8, and MC_BIOS 10Ah is ratio 10 at the 100 MHz
+     * reference, DDR3-2000. */
+    CHECK(v9x_intel_hsw_ivb_rps_actual_mhz(0x00041707ul) == 1150ul);
+    CHECK(v9x_intel_hsw_ivb_rps_actual_mhz(0x00000800ul) == 400ul);
+    CHECK(v9x_intel_hsw_ivb_memory_khz(0x0000010aul, 0x0000010aul) == 1000000ul);
+    CHECK(v9x_intel_hsw_ivb_memory_khz(0x00000108ul, 0x00000008ul) == 800000ul);
+    CHECK(v9x_intel_hsw_ivb_memory_khz(0x00000006ul, 0x00000006ul) == 800000ul);
+    CHECK(v9x_intel_hsw_ivb_memory_khz(0x0000010aul, 0x00000009ul) == 0ul);
+    CHECK(v9x_intel_hsw_ivb_memory_khz(0x8000010aul, 0x0000010aul) == 0ul);
+    CHECK(v9x_intel_hsw_ivb_memory_khz(0x00000106ul, 0x00000006ul) == 0ul);
 }
 
 /* The Gen7 workaround lists against i915 v6.6's values, and the write each

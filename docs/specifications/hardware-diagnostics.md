@@ -34,6 +34,13 @@ is written only when its clock was read, and `ClockStatus=valid` when
 either was. Both are snapshots: the render clock can change while the
 report is open.
 
+On Ivy Bridge (`8086:0162`, `0166` and `0152`), `ivybridge-rps-ddr3`
+reports the same two clocks from the same registers, decoded with Ivy
+Bridge's fields: the render clock at RPSTAT1 14:8, and the memory
+reference at bit 8 of MC_BIOS_REQ. Sandy Bridge runs on the same path but
+publishes `unavailable` for now: it likely shares Ivy Bridge's fields, and
+is left out until one is measured.
+
 ## Intel Gen3 read-only fingerprint
 
 The strict `intel-gma` family additionally writes

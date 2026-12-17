@@ -389,11 +389,15 @@ v9x_status V9X_I9XX_FAR v9x_intel_hsw_protected_bytes(
 #define V9X_INTEL_HSW_RPS_REQ_MASK   ((v9x_u32)0xfful)
 #define V9X_INTEL_HSW_RPS_CAGF_SHIFT 7
 #define V9X_INTEL_HSW_RPS_CAGF_MASK  ((v9x_u32)0x7ful)
+#define V9X_INTEL_IVB_RPS_CAGF_SHIFT 8
 
 v9x_status V9X_I9XX_FAR v9x_intel_hsw_rps_request(v9x_u32 chip,
                                                   v9x_u32 rp_state_cap,
                                                   v9x_u32 *request);
 v9x_u32 V9X_I9XX_FAR v9x_intel_hsw_rps_actual_mhz(v9x_u32 rpstat1);
+/* Ivy Bridge's actual clock, GEN6_CAGF at 14:8 (i915 intel_rps_get_cagf),
+ * the same 50 MHz unit. */
+v9x_u32 V9X_I9XX_FAR v9x_intel_hsw_ivb_rps_actual_mhz(v9x_u32 rpstat1);
 v9x_u32 V9X_I9XX_FAR v9x_intel_hsw_rps_request_mhz(v9x_u32 rpnswreq);
 
 /*
@@ -416,6 +420,14 @@ v9x_u32 V9X_I9XX_FAR v9x_intel_hsw_rps_request_mhz(v9x_u32 rpnswreq);
 #define V9X_INTEL_HSW_MC_BIOS_REQ    ((v9x_u32)0x00145e00ul)
 #define V9X_INTEL_HSW_MC_BIOS_DATA   ((v9x_u32)0x00145e04ul)
 v9x_u32 V9X_I9XX_FAR v9x_intel_hsw_memory_khz(v9x_u32 request,
+                                              v9x_u32 data);
+
+/*
+ * Ivy Bridge's pair, at the same MCHBAR offsets: the reference is bit 8 of
+ * the request, not bit 4 (coreboot's Sandy/Ivy Bridge raminit sets 100h
+ * for the 100 MHz reference), and the rest is Haswell's.
+ */
+v9x_u32 V9X_I9XX_FAR v9x_intel_hsw_ivb_memory_khz(v9x_u32 request,
                                               v9x_u32 data);
 
 v9x_status V9X_I9XX_FAR v9x_intel_hsw_plan_heap(

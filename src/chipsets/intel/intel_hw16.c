@@ -177,21 +177,20 @@ static const char *v9x_intel_word(const char *value, const char *fallback)
 extern const char *v9x_gma950_engine_status_text(void);
 
 /*
- * ClockStatus and the clocks themselves. Haswell's three rows report the
- * render clock and the DRAM clock (hsw_hw16.c, docs\specifications\
- * hardware-diagnostics.md); each key is written only when its clock was
- * read, and the status is valid when either was. Every other chip here
- * reads none.
+ * ClockStatus and the clocks themselves. Haswell's and Ivy Bridge's rows
+ * report the render clock and the DRAM clock (hsw_hw16.c, docs\
+ * specifications\hardware-diagnostics.md); Sandy Bridge's share the path
+ * but are not decoded until one is measured. Each key is written only when
+ * its clock was read, and the status is valid when either was. Every other
+ * chip here reads none.
  */
-static void v9x_intel_publish_clocks(const V9X_HW16_DEVICE *device,
-                                     v9x_hw16_write_fn write)
+static void v9x_intel_publish_clocks(v9x_hw16_write_fn write)
 {
     char number[11];
     unsigned long core_khz = 0ul;
     unsigned long memory_khz = 0ul;
 
-    if (device == &v9x_hsw_hd4600_device || device == &v9x_hsw_hd4400_device ||
-        device == &v9x_hsw_hd4600_mobile_device) {
+    if (v9x_intel_is_gen7()) {
         v9x_hsw_clocks(&core_khz, &memory_khz);
     }
     if (core_khz == 0ul && memory_khz == 0ul) {
@@ -220,7 +219,7 @@ static void v9x_intel_publish_diagnostics(const V9X_HW16_DEVICE *device,
     write("VendorId", device->vendor_text);
     write("DeviceId", device->device_text);
     write("ClockDetector", device->clock_detector);
-    v9x_intel_publish_clocks(device, write);
+    v9x_intel_publish_clocks(write);
     write("ModeSwitching", device->mode_switching);
     write("Acceleration", v9x_intel_word(device->acceleration, "none"));
     /*
