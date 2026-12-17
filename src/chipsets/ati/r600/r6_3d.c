@@ -502,6 +502,7 @@ void v9x_r6_pm4_begin(struct v9x_r6_pm4 *stream, v9x_u32 *buffer,
     stream->count = 0ul;
     stream->capacity = capacity;
     stream->overflow = 0ul;
+    stream->sync_all_actions = 0ul;
 }
 
 void v9x_r6_pm4_put(struct v9x_r6_pm4 *stream, v9x_u32 value)
@@ -583,7 +584,8 @@ void v9x_r6_pm4_surface_sync(struct v9x_r6_pm4 *stream, v9x_u32 actions,
                              v9x_u32 size, v9x_u32 address)
 {
     v9x_r6_pm4_put(stream, v9x_r6_pm4_header(V9X_R6_P3_SURFACE_SYNC, 4ul));
-    v9x_r6_pm4_put(stream, actions);
+    v9x_r6_pm4_put(stream, size == V9X_R6_SYNC_ALL ?
+                               actions | stream->sync_all_actions : actions);
     v9x_r6_pm4_put(stream, size == V9X_R6_SYNC_ALL ? V9X_R6_SYNC_ALL :
                            (size + R6_ALIGN_256) >> 8);
     v9x_r6_pm4_put(stream, address >> 8);
@@ -816,6 +818,11 @@ void v9x_r6_3d_default_state(struct v9x_r6_pm4 *stream, v9x_u32 chip,
     v9x_u32 inactive;
     v9x_u32 pipes;
     v9x_u32 index;
+
+    /* An R7xx syncs a whole cache by its own bit, which Linux sets from
+     * RV770 on with the same size of all ones (r600.c
+     * r600_fence_ring_emit). */
+    stream->sync_all_actions = r7xx != 0ul ? V9X_R7_SYNC_FULL_CACHE : 0ul;
 
     /* r600_start_3d: START_3D_CMDBUF before RV770, then CONTEXT_CONTROL. */
     if (r7xx == 0ul) {

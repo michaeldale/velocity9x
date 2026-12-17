@@ -241,6 +241,56 @@ static const struct v9x_rvmm_register v9x_r7_only[] = {
     { 0x6114ul, "R700_D2GRPH_PRIMARY_SURFACE_ADDRESS_HIGH" }
 };
 
+/* The RV730's 3D set-up (rv770_gpu_init's registers and the SQ split the
+ * driver's streams write), to see what the chip holds after the driver has
+ * started the CP: the ring's register writes had only been assumed to land. */
+static const struct v9x_rvmm_register v9x_r7_engine[] = {
+    { 0x3f90ul, "CGTS_SYS_TCC_DISABLE" },
+    { 0x3f94ul, "CGTS_USER_SYS_TCC_DISABLE" },
+    { 0x8000ul, "GRBM_CNTL" },
+    { 0x8764ul, "CP_MEQ_THRESHOLDS" },
+    { 0x88c4ul, "VGT_CACHE_INVALIDATION" },
+    { 0x88c8ul, "VGT_ES_PER_GS" },
+    { 0x88ccul, "VGT_GS_PER_ES" },
+    { 0x88d4ul, "VGT_GS_VERTEX_REUSE" },
+    { 0x88e8ul, "VGT_GS_PER_VS" },
+    { 0x8958ul, "VGT_PRIMITIVE_TYPE" },
+    { 0x8974ul, "VGT_NUM_INSTANCES" },
+    { 0x8a14ul, "PA_CL_ENHANCE" },
+    { 0x8b20ul, "PA_SC_MULTI_CHIP_CNTL" },
+    { 0x8b24ul, "PA_SC_FORCE_EOV_MAX_CNTS" },
+    { 0x8bccul, "PA_SC_FIFO_SIZE" },
+    { 0x8bf0ul, "PA_SC_ENHANCE" },
+    { 0x8c00ul, "SQ_CONFIG" },
+    { 0x8c04ul, "SQ_GPR_RESOURCE_MGMT_1" },
+    { 0x8c08ul, "SQ_GPR_RESOURCE_MGMT_2" },
+    { 0x8c0cul, "SQ_THREAD_RESOURCE_MGMT" },
+    { 0x8c10ul, "SQ_STACK_RESOURCE_MGMT_1" },
+    { 0x8c14ul, "SQ_STACK_RESOURCE_MGMT_2" },
+    { 0x8cf0ul, "SQ_MS_FIFO_SIZES" },
+    { 0x8d00ul, "R700_8D00" },
+    { 0x8d04ul, "R700_8D04" },
+    { 0x8d8cul, "SQ_DYN_GPR_CNTL_PS_FLUSH_REQ" },
+    { 0x8db0ul, "SQ_DYN_GPR_SIZE_SIMD_AB_0" },
+    { 0x8dccul, "SQ_DYN_GPR_SIZE_SIMD_AB_7" },
+    { 0x900cul, "SX_EXPORT_BUFFER_SIZES" },
+    { 0x9058ul, "SX_DEBUG_1" },
+    { 0x9100ul, "SPI_CONFIG_CNTL" },
+    { 0x913cul, "SPI_CONFIG_CNTL_1" },
+    { 0x9148ul, "CGTS_TCC_DISABLE" },
+    { 0x914cul, "CGTS_USER_TCC_DISABLE" },
+    { 0x9508ul, "TA_CNTL_AUX" },
+    { 0x9610ul, "TCP_CNTL" },
+    { 0x9714ul, "VC_ENHANCE" },
+    { 0x9830ul, "DB_DEBUG" },
+    { 0x9838ul, "DB_WATERMARKS" },
+    { 0x98b0ul, "DB_DEBUG3" },
+    { 0x9b8cul, "DB_DEBUG4" },
+    { 0xa008ul, "SMX_SAR_CTL0" },
+    { 0xa020ul, "SMX_DC_CTL0" },
+    { 0xa02cul, "SMX_EVENT_CTL" }
+};
+
 /* The display globals. */
 static const struct v9x_rvmm_register v9x_display[] = {
     { 0x60f8ul, "DC_CRTC_MASTER_EN" },
@@ -324,6 +374,8 @@ static const struct v9x_rvmm_register v9x_crtc[] = {
 
 #define V9X_GLOBAL_COUNT (sizeof(v9x_global) / sizeof(v9x_global[0]))
 #define V9X_R7_COUNT (sizeof(v9x_r7_only) / sizeof(v9x_r7_only[0]))
+#define V9X_R7_ENGINE_COUNT \
+    (sizeof(v9x_r7_engine) / sizeof(v9x_r7_engine[0]))
 #define V9X_DISPLAY_COUNT (sizeof(v9x_display) / sizeof(v9x_display[0]))
 #define V9X_CRTC_REG_COUNT (sizeof(v9x_crtc) / sizeof(v9x_crtc[0]))
 
@@ -481,6 +533,7 @@ static void v9x_request_build(void)
     v9x_request_list(v9x_global, V9X_GLOBAL_COUNT);
     if (v9x_is_r7) {
         v9x_request_list(v9x_r7_only, V9X_R7_COUNT);
+        v9x_request_list(v9x_r7_engine, V9X_R7_ENGINE_COUNT);
     }
     v9x_request_list(v9x_display, V9X_DISPLAY_COUNT);
     for (crtc = 0ul; crtc < V9X_RV_CRTC_COUNT; ++crtc) {

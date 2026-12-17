@@ -134,7 +134,41 @@ RVWindows label dword
     dd 6c00h, 6c28h
     dd 6cc0h, 6cdch     ; DC_LUTB_*
     dd 6d20h, 6de0h
-RV_WINDOW_COUNT         equ 37
+    ; R7xx 3D set-up (rv770d.h): each register v9x_r7_engine names and no
+    ; more. Plain state that rv770_gpu_init reads or writes directly; none
+    ; is an index or data port.
+    dd 3f90h, 3f98h     ; CGTS_SYS_TCC_DISABLE, CGTS_USER_SYS_TCC_DISABLE
+    dd 8000h, 8004h     ; GRBM_CNTL
+    dd 8764h, 8768h     ; CP_MEQ_THRESHOLDS
+    dd 88c4h, 88d8h     ; VGT_CACHE_INVALIDATION .. VGT_GS_VERTEX_REUSE
+    dd 88e8h, 88ech     ; VGT_GS_PER_VS
+    dd 8958h, 895ch     ; VGT_PRIMITIVE_TYPE
+    dd 8974h, 8978h     ; VGT_NUM_INSTANCES
+    dd 8a14h, 8a18h     ; PA_CL_ENHANCE
+    dd 8b20h, 8b28h     ; PA_SC_MULTI_CHIP_CNTL, PA_SC_FORCE_EOV_MAX_CNTS
+    dd 8bcch, 8bd0h     ; PA_SC_FIFO_SIZE
+    dd 8bf0h, 8bf4h     ; PA_SC_ENHANCE
+    dd 8c00h, 8c18h     ; SQ_CONFIG .. SQ_STACK_RESOURCE_MGMT_2
+    dd 8cf0h, 8cf4h     ; SQ_MS_FIFO_SIZES
+    dd 8d00h, 8d08h     ; rv770.c's golden pair
+    dd 8d8ch, 8d90h     ; SQ_DYN_GPR_CNTL_PS_FLUSH_REQ
+    dd 8db0h, 8dd0h     ; SQ_DYN_GPR_SIZE_SIMD_AB_0-7
+    dd 900ch, 9010h     ; SX_EXPORT_BUFFER_SIZES
+    dd 9058h, 905ch     ; SX_DEBUG_1
+    dd 9100h, 9104h     ; SPI_CONFIG_CNTL
+    dd 913ch, 9140h     ; SPI_CONFIG_CNTL_1
+    dd 9148h, 9150h     ; CGTS_TCC_DISABLE, CGTS_USER_TCC_DISABLE
+    dd 9508h, 950ch     ; TA_CNTL_AUX
+    dd 9610h, 9614h     ; TCP_CNTL
+    dd 9714h, 9718h     ; VC_ENHANCE
+    dd 9830h, 9834h     ; DB_DEBUG
+    dd 9838h, 983ch     ; DB_WATERMARKS
+    dd 98b0h, 98b4h     ; DB_DEBUG3
+    dd 9b8ch, 9b90h     ; DB_DEBUG4
+    dd 0a008h, 0a00ch   ; SMX_SAR_CTL0
+    dd 0a020h, 0a024h   ; SMX_DC_CTL0
+    dd 0a02ch, 0a030h   ; SMX_EVENT_CTL
+RV_WINDOW_COUNT         equ 68
 
 RVResult label dword
     dd RV_MAGIC                 ; 00 magic

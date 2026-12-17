@@ -43,9 +43,13 @@
 
 /* The CP's registers outside r6_3d.h's SET_CONFIG_REG set (r600d.h), as
  * V9XR63D names them. */
+#define R6CP_GRBM_STATUS2        0x8014ul
 #define R6CP_SCRATCH_UMSK        0x8540ul
 #define R6CP_SCRATCH_ADDR        0x8544ul
 #define R6CP_SEM_WAIT_TIMER      0x85bcul
+#define R6CP_STALLED_STAT1       0x8674ul
+#define R6CP_STALLED_STAT2       0x8678ul
+#define R6CP_BUSY_STAT           0x867cul
 #define R6CP_RB_WPTR_DELAY       0x8704ul
 #define R6CP_RB_BASE             0xc100ul
 #define R6CP_RB_CNTL             0xc104ul
@@ -195,6 +199,9 @@ static int v9x_r6_cp_mapped(void)
  * pointers with no history.
  */
 #define R6CP_LOG_PATH V9X_DIAG_PATH("V9XR6CP.TXT")
+/* Enough for the draws a 16 KiB ring holds: the two stalls measured had
+ * eight in it and under 12 KiB of vertices. */
+#define R6CP_LOG_VERTEX_BYTES    0x00008000ul
 
 static void v9x_r6_cp_log_text(HANDLE file, const char *text)
 {
@@ -246,6 +253,14 @@ static void v9x_r6_cp_write_record(DWORD tag)
     v9x_r6_cp_log_hex(file, "CP_STAT=", v9x_r6_cp_read32(V9X_R6_CP_STAT));
     v9x_r6_cp_log_hex(file, "GRBM_STATUS=",
                       v9x_r6_cp_read32(V9X_R6_GRBM_STATUS));
+    v9x_r6_cp_log_hex(file, "GRBM_STATUS2=",
+                      v9x_r6_cp_read32(R6CP_GRBM_STATUS2));
+    v9x_r6_cp_log_hex(file, "CP_STALLED_STAT1=",
+                      v9x_r6_cp_read32(R6CP_STALLED_STAT1));
+    v9x_r6_cp_log_hex(file, "CP_STALLED_STAT2=",
+                      v9x_r6_cp_read32(R6CP_STALLED_STAT2));
+    v9x_r6_cp_log_hex(file, "CP_BUSY_STAT=",
+                      v9x_r6_cp_read32(R6CP_BUSY_STAT));
     v9x_r6_cp_log_hex(file, "SCRATCH_REG0=",
                       v9x_r6_cp_read32(V9X_R6_SCRATCH_REG0));
     v9x_r6_cp_log_hex(file, "WindowGpu=", v9x_r6_cp_window_gpu);
@@ -253,6 +268,19 @@ static void v9x_r6_cp_write_record(DWORD tag)
     v9x_r6_cp_log_text(file, "[Ring]\r\n");
     for (index = 0ul; index < R6CP_RING_DWORDS; ++index) {
         v9x_r6_cp_log_hex(file, "", v9x_r6_cp_window(R6CP_WINDOW_RING)[index]);
+    }
+    /* The end of the vertices written so far: the draws in the ring above
+     * name their own by GPU address, and VertexGpu is the first one here.
+     * Two stalls on the HD 4670 were in ordinary draws, and only their
+     * vertices were missing from this file. */
+    index = v9x_r6_cp_vertex_at > R6CP_LOG_VERTEX_BYTES ?
+                v9x_r6_cp_vertex_at - R6CP_LOG_VERTEX_BYTES : 0ul;
+    v9x_r6_cp_log_text(file, "[Vertices]\r\n");
+    v9x_r6_cp_log_hex(file, "VertexGpu=",
+                      v9x_r6_cp_window_gpu + R6CP_WINDOW_VERTICES + index);
+    for (; index < v9x_r6_cp_vertex_at; index += 4ul) {
+        v9x_r6_cp_log_hex(file, "",
+                          *v9x_r6_cp_window(R6CP_WINDOW_VERTICES + index));
     }
     CloseHandle(file);
 }
@@ -670,6 +698,17 @@ int v9x_r6_cp_submit(const v9x_u32 *dwords, DWORD count)
         return 0;
     }
     v9x_r6_cp_dirty = 1;
+    /*
+     * The RV730 finishes each submission before the next is written. With
+     * submissions queued behind a running one its CP stalled in 3DMark 2001
+     * SE's first test on every run, and one way or another took the machine
+     * down; one at a time it ran to the end. The cause is not known: what
+     * was ruled out is in docs\issues\2026-12-16-rv730-3dmark2001se-
+     * machine-hang.md. The cost is that the CPU and the card take turns.
+     */
+    if (v9x_r6_cp_chip() == V9X_R6_CHIP_RV730) {
+        return v9x_r6_cp_drain(1);
+    }
     return 1;
 }
 

@@ -83,10 +83,12 @@ build identifier so exact guest-tested binaries remain traceable.
   graphics only
   ([record](docs/decisions/2026-12-16-dos-prs-57-58.md)).
 - **`ati` package: the Radeon HD 4670 (`1002:9490`) installs, with Direct3D,
-  OpenGL, 2D and page flips on the card, but 3D is not yet safe to rely on.**
-  Every release probe passes on one tester's Dell card
-  ([record](docs/decisions/2026-12-16-rv730-hd4670-direct3d.md)), but the PC
-  stopped responding 30 seconds into 3DMark 2001 SE, cause unknown
+  OpenGL, 2D and page flips on the card.** Every release probe passes on one
+  tester's Dell card
+  ([record](docs/decisions/2026-12-16-rv730-hd4670-direct3d.md)). The card
+  stopped partway through 3DMark 2001 SE when draws were queued, so the driver
+  finishes each one before the next, which costs speed; the benchmark then ran
+  to the end twice. The cause is not known
   ([issue](docs/issues/2026-12-16-rv730-3dmark2001se-machine-hang.md)).
 - **Eleven more cards install, each on the code of a card with the same
   chip.** None has been run on any machine yet

@@ -152,6 +152,8 @@
 /* SURFACE_SYNC actions (CP_COHER_CNTL, r600_reg_r6xx.h). */
 #define V9X_R6_SYNC_CB0_DEST_BASE       0x00000040ul
 #define V9X_R6_SYNC_DB_DEST_BASE        0x00004000ul
+/* PACKET3_FULL_CACHE_ENA, "r7xx+ only" (Linux r600d.h). */
+#define V9X_R7_SYNC_FULL_CACHE          0x00100000ul
 #define V9X_R6_SYNC_TC_ACTION           0x00800000ul
 #define V9X_R6_SYNC_VC_ACTION           0x01000000ul
 #define V9X_R6_SYNC_CB_ACTION           0x02000000ul
@@ -172,6 +174,9 @@ struct v9x_r6_pm4 {
     v9x_u32 count;
     v9x_u32 capacity;
     v9x_u32 overflow;
+    /* Added to every V9X_R6_SYNC_ALL: V9X_R7_SYNC_FULL_CACHE once
+     * v9x_r6_3d_default_state has been told the chip is an R7xx, else 0. */
+    v9x_u32 sync_all_actions;
 };
 
 void v9x_r6_pm4_begin(struct v9x_r6_pm4 *stream, v9x_u32 *buffer,

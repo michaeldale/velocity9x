@@ -2321,6 +2321,25 @@ static void test_rv730(void)
     at = find_reg(buffer, stream.count, 0x286c8ul);
     CHECK(at < stream.count && buffer[at] == 1ul);
 
+    /* After it, a sync of everything carries FULL_CACHE_ENA (bit 20, Linux
+     * r600d.h "r7xx+ only") and one of a range does not; an R6xx stream's
+     * carries it nowhere, and a new stream starts without it. */
+    at = stream.count;
+    v9x_r6_3d_flush(&stream);
+    CHECK(buffer[at + 5ul] == XF86_PACK3(0x43, 4) &&
+          buffer[at + 6ul] == ((1ul << 25) | (1ul << 6) | (1ul << 23) |
+                               (1ul << 24) | (1ul << 20)));
+    at = stream.count;
+    v9x_r6_pm4_surface_sync(&stream, V9X_R6_SYNC_SH_ACTION, 512ul, 0ul);
+    CHECK(buffer[at + 1ul] == (1ul << 27));
+    v9x_r6_pm4_begin(&stream, buffer, BUFFER_DWORDS);
+    CHECK(stream.sync_all_actions == 0ul);
+    v9x_r6_3d_default_state(&stream, V9X_R6_CHIP_RV630, 0x00f8fc00ul,
+                            0x0f005000ul);
+    at = stream.count;
+    v9x_r6_3d_flush(&stream);
+    CHECK((buffer[at + 6ul] & (1ul << 20)) == 0ul);
+
     /* A batch with a depth buffer: the R6xx stream less its two
      * SURFACE_BASE_UPDATEs (73h), four dwords. */
     base_state(&state);
