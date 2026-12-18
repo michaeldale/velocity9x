@@ -212,6 +212,8 @@ function Get-V9xHostSourceNames {
         'src\chipsets\ati\soc15\gfx9_clear_state.c',
         # Cezanne DCN 2.1 flips: the address arithmetic, no I/O.
         'src\chipsets\ati\soc15\dcn21_scanout.c',
+        # Cezanne depth buffers: GFX9's SW_4KB_Z layout, no I/O.
+        'src\chipsets\ati\soc15\gfx9_zorder.c',
         # Cezanne microcode (generated from linux-firmware), data only.
         'src\chipsets\ati\soc15\cezanne_microcode.c',
         # Evergreen async DMA: fill and copy packets, no I/O.
@@ -486,6 +488,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_sdma41.c',
         'tests\host\test_gfx9_cp.c',
         'tests\host\test_dcn21_scanout.c',
+        'tests\host\test_gfx9_zorder.c',
         'tests\host\test_atom_ddc.c',
         'tests\host\test_vbios_panel.c',
         'tests\host\test_atom_vesa.c',

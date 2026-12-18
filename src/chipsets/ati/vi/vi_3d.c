@@ -1,6 +1,7 @@
 /*
  * AMD Carrizo (GFX8) PM4 streams; see include\velocity9x\vi_3d.h.
  */
+#include "velocity9x/gfx9_zorder.h"
 #include "velocity9x/vi_3d.h"
 #include "velocity9x/vi_clear_state.h"
 #include "velocity9x/vi_shader.h"
@@ -207,6 +208,7 @@
 #define VI_DB_Z_INFO2_GFX9          0xa01aul
 #define VI_Z_INFO_Z16_GFX9          1ul
 #define VI_Z_INFO_Z24_GFX9          2ul
+#define VI_Z_INFO_SW_MODE_SHIFT_GFX9 4
 
 /* Depth (gfx_8_0_sh_mask.h). DB_Z_INFO: FORMAT Z_16 (1) at 1:0,
  * TILE_SPLIT 15:13 and TILE_MODE_INDEX 22:20, both from GB_TILE_MODE5.
@@ -658,12 +660,17 @@ static void v9x_vi_3d_depth(struct v9x_vi_pm4 *stream, v9x_u32 low,
     v9x_u32 index;
 
     if (stream->gfx9) {
-        /* GFX9: linear only (SW_MODE 0), no stencil (both refused before
-         * this). Linux and Mesa never give GFX9's DB a linear surface;
-         * this is the measurement Phase 3 of docs\plans\ati-cezanne-gfx9-
-         * 3d.md asks for. Bases as radeonsi writes them, the stencil's
-         * naming the depth buffer while STENCIL_INFO is invalid. */
+        /* GFX9: SW_4KB_Z (gfx9_zorder.h, addrlib's smallest Z-order
+         * mode, no XOR), the caller's pitch and height block-aligned; or,
+         * with linear, SW_MODE 0, which the DB aliases rows of (M-VEYK4N
+         * boots 201-202) and which stays only for that measurement. No
+         * stencil (refused before this). Bases as radeonsi writes them,
+         * the stencil's naming the depth buffer while STENCIL_INFO is
+         * invalid. */
         values[0] = z24 != 0ul ? VI_Z_INFO_Z24_GFX9 : VI_Z_INFO_Z16_GFX9;
+        if (linear == 0ul) {
+            values[0] |= V9X_GFX9_SW_4KB_Z << VI_Z_INFO_SW_MODE_SHIFT_GFX9;
+        }
         values[1] = 0ul;
         for (index = 2ul; index < 10ul; index += 2ul) {
             values[index] = base;
@@ -1451,8 +1458,8 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
          (!stream->gfx6 || (draw->vertex_stride & 3ul) != 0ul ||
           draw->vertex_stride > VI_GFX6_STRIDE_MAX)) ||
         ((draw->ps_table_low & 3ul) != 0ul) ||
-        /* GFX9: depth only linear (depth_linear, SW_MODE 0), in GC 9's
-         * DB layout (v9x_vi_3d_depth); stencil refused until ported and
+        /* GFX9: depth in GC 9's DB layout (v9x_vi_3d_depth), SW_4KB_Z or
+         * with depth_linear SW_MODE 0; stencil refused until ported and
          * measured (docs\plans\ati-cezanne-gfx9-3d.md Phase 3). A texture
          * only linear, one level, 2D, no
          * anisotropy or border table: GFX9's T# keeps VI's fields where VI
@@ -1460,8 +1467,7 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
          * linear, where VI has the tile index; mipmaps, tiling, cubes and
          * volumes lay out differently and are refused. */
         (stream->gfx9 &&
-         ((draw->depth_low != 0ul && draw->depth_linear == 0ul) ||
-          draw->stencil_low != 0ul ||
+         (draw->stencil_low != 0ul ||
           draw->border_low != 0ul ||
           (draw->texture_low != 0ul &&
            (draw->texture_tile_mode_index != 0ul ||

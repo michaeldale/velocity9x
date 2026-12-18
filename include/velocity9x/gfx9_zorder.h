@@ -1,0 +1,57 @@
+/*
+ * GFX9's SW_4KB_Z surface layout (src\chipsets\ati\soc15\gfx9_zorder.c,
+ * pure): where element (x, y) of a single-level 2D surface lives, for the
+ * Cezanne's depth buffers.
+ *
+ * GFX9's DB does not take a linear depth surface: on M-VEYK4N (boots
+ * 201-202) a SW_MODE 0 Z buffer kept every row in one row's space, and
+ * Mesa's addrlib refuses linear for depth (Gfx9Lib::ValidateSwModeParams).
+ * SW_4KB_Z (swizzle mode 4) is the smallest Z-order mode addrlib allows for
+ * depth, and it has no pipe or bank XOR, so its layout does not depend on
+ * GB_ADDR_CONFIG.
+ *
+ * Ported from Mesa's addrlib (MIT, Copyright 2007-2026 Advanced Micro
+ * Devices, Inc.), Gfx9Lib::HwlComputeThinEquation for a Z-order mode
+ * without XOR: in a 4 KiB block the bytes of an element take the low
+ * bits, then x and y alternate (x first) up to bit 5, then y and x
+ * alternate (y on even bits) up to bit 11. Blocks are row-major across a
+ * pitch aligned to the block width; the height is aligned to the block
+ * height (Gfx9Lib::HwlComputeSurfaceInfoTiled). The host test checks the
+ * equation against a port of addrlib's other route,
+ * HwlComputeSurfaceAddrFromCoordTiled's Morton generation.
+ */
+#ifndef VELOCITY9X_GFX9_ZORDER_H
+#define VELOCITY9X_GFX9_ZORDER_H
+
+#include "velocity9x/types.h"
+
+/* DB_Z_INFO / CB / T# SW_MODE value (addrtypes.h ADDR_SW_4KB_Z). */
+#define V9X_GFX9_SW_4KB_Z               4ul
+#define V9X_GFX9_ZORDER_BLOCK_BYTES     4096ul
+
+/*
+ * The block's width and height in elements for 1, 2, 4 or 8-byte elements
+ * (bytes_log2 0 to 3): 64x64, 64x32, 32x32, 32x16. V9X_FALSE for any other
+ * size, which addrlib refuses for a Z-order mode.
+ */
+v9x_u32 v9x_gfx9_zorder_block(v9x_u32 bytes_log2, v9x_u32 *width,
+                              v9x_u32 *height);
+
+/*
+ * The surface's pitch and height in elements, each aligned up to the
+ * block's, and its size in bytes. V9X_FALSE for a bad element size, a
+ * zero dimension, or one past 16384.
+ */
+v9x_u32 v9x_gfx9_zorder_surface(v9x_u32 bytes_log2, v9x_u32 width,
+                                v9x_u32 height, v9x_u32 *pitch,
+                                v9x_u32 *aligned_height, v9x_u32 *bytes);
+
+/*
+ * The byte offset of element (x, y) from the surface's base, for a surface
+ * whose aligned pitch v9x_gfx9_zorder_surface gave. The caller keeps x
+ * below the pitch; the element size is not checked again.
+ */
+v9x_u32 v9x_gfx9_zorder_offset(v9x_u32 bytes_log2, v9x_u32 pitch,
+                               v9x_u32 x, v9x_u32 y);
+
+#endif

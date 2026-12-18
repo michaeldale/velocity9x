@@ -401,16 +401,27 @@ static void test_tl_draw_gfx9(void)
     CHECK(buffer[stream.count - 8ul] == 0xc0064900ul);
     CHECK(buffer[stream.count - 3ul] == 0x0d1a0002ul);
 
-    /* Depth on GFX9 only linear (SW_MODE 0), the measurement Phase 3 of
-     * docs\plans\ati-cezanne-gfx9-3d.md asks for: a tiled request, or
-     * stencil, is refused. */
+    /* Depth on GFX9: SW_4KB_Z (gfx9_zorder.h) unless depth_linear asks
+     * for SW_MODE 0, the measurement of boots 201-202; stencil refused.
+     * Z_INFO FORMAT Z_16 (1) with SW_MODE 4 at 8:4. */
     draw.depth_low = 0x0f84a000ul;
     draw.depth_high = 0xf4ul;
     draw.depth_func = V9X_VI_ZFUNC_LESS;
     draw.depth_write = 1ul;
+    draw.depth_pitch = 64ul;
+    draw.depth_height = 32ul;
     v9x_vi_pm4_init(&stream, buffer, 2048ul);
     stream.gfx9 = 1ul;
-    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_INVALID_ARGUMENT);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    {
+        v9x_u32 at = find_context_last(buffer, stream.count, 0xa00eul);
+
+        CHECK(at != 0ul && buffer[at] == (1ul | (4ul << 4)));
+        at = find_context_last(buffer, stream.count, 0xa007ul);
+        CHECK(at != 0ul && buffer[at] == (63ul | (31ul << 16)));
+    }
+    draw.depth_pitch = 0ul;
+    draw.depth_height = 0ul;
     draw.depth_linear = 1ul;
     draw.stencil_low = 0x0f84c000ul;
     v9x_vi_pm4_init(&stream, buffer, 2048ul);

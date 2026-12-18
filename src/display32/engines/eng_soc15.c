@@ -51,6 +51,7 @@
 #include "velocity9x/cezanne_microcode.h"
 #include "velocity9x/gfx9_cp.h"
 #include "velocity9x/gfxhub9.h"
+#include "velocity9x/gfx9_zorder.h"
 #include "velocity9x/vi_3d.h"
 #include "velocity9x/vi_shader.h"
 
@@ -177,36 +178,30 @@
 #define V9X_S15_TEXTURE_STEP        0x9e3779b9ul
 #define V9X_S15_TEXTURE_WHITE       0xfffffffful
 #define V9X_S15_TEXTURE_FENCE_VALUE 0x0d1a0003ul
-/* Phase 3's third step, after texture: Carrizo's /zlinear check with a
- * GFX9 linear (SW_MODE 0) depth buffer, which Linux and Mesa never use on
- * GFX9 (the plan's open question). The buffer cleared to 1.0, then three
- * rectangles in one draw, LESS with writes: red over the target at z 0.5,
- * green over the left half at 0.75 (behind), blue over the right half at
- * 0.25 (in front). Red left, blue right; the buffer in rows of the
- * target's pitch, 0.5 on the left and 0.25 on the right. Z16, then Z24 in
- * 32-bit cells. */
+/* Phase 3's third step, after texture: depth in GFX9's SW_4KB_Z
+ * (v9x_s15_draw_depth says what is drawn and checked). A linear depth
+ * buffer was measured first and the DB aliases its rows (boots 201-202).
+ * Z16, then Z24 in 32-bit cells. */
 #define V9X_S15_DEPTH_VERTEX_AT     0x0004d000ul
 #define V9X_S15_DEPTH_VS_AT         0x0004d400ul
 #define V9X_S15_DEPTH_PS_AT         0x0004d500ul
 #define V9X_S15_DEPTH_FENCE_AT      0x0004d600ul
 #define V9X_S15_DEPTH_TARGET_AT     0x0004e000ul
 #define V9X_S15_DEPTH_AT            0x0004f000ul
-/* The span cleared and mapped: 16 KiB, room for 16 rows at 1 KiB, so a DB
- * that pads the pitch still lands inside it (boot 201: Z16 row 0 where the
- * linear pitch puts it, the other rows not). */
+/* The span cleared before the draw and checked after it: 16 KiB, more
+ * than either surface, so a write past the surface shows. */
 #define V9X_S15_DEPTH_MAP_DWORDS    4096ul
+/* The slope's numerator at z 0.5 (n/256), and how far a sample may sit
+ * from the exact plane: two Z16 steps, 256 Z24 steps (about 2^-16). */
+#define V9X_S15_SLOPE_HALF          128ul
+#define V9X_S15_Z16_TOLERANCE       2ul
+#define V9X_S15_Z24_TOLERANCE       256ul
 #define V9X_S15_DEPTH_CLEAR         0xfffffffful
 #define V9X_S15_DEPTH_RED           0xffff0000ul
-#define V9X_S15_DEPTH_GREEN         0xff00ff00ul
 #define V9X_S15_DEPTH_BLUE          0xff0000fful
 #define V9X_S15_FLOAT_HALF          0x3f000000ul
-#define V9X_S15_FLOAT_QUARTER       0x3e800000ul
-#define V9X_S15_FLOAT_3QUARTERS     0x3f400000ul
-#define V9X_S15_FLOAT_32            0x42000000ul
 #define V9X_S15_Z16_HALF            0x8000ul
-#define V9X_S15_Z16_QUARTER         0x4000ul
 #define V9X_S15_Z24_HALF            0x00800000ul
-#define V9X_S15_Z24_QUARTER         0x00400000ul
 #define V9X_S15_Z24_MASK            0x00fffffful
 #define V9X_S15_DEPTH_FENCE_Z16     0x0d1a0004ul
 #define V9X_S15_DEPTH_FENCE_Z24     0x0d1a0005ul
@@ -1495,11 +1490,51 @@ static void v9x_s15_depth_rect(DWORD at, DWORD x0, DWORD x1, DWORD z,
     v9x_s15_tl_vertex_z(at + 160ul, x0, V9X_S15_FLOAT_16, z, colour);
 }
 
+/* The sloped rectangle: z 0 at the top left, 0.5 at the top right and
+ * the bottom left, 1.0 at the bottom right, one plane; red. */
+static void v9x_s15_depth_slope(DWORD at)
+{
+    v9x_s15_tl_vertex_z(at + 0ul, 0ul, 0ul, 0ul, V9X_S15_DEPTH_RED);
+    v9x_s15_tl_vertex_z(at + 32ul, V9X_S15_FLOAT_64, 0ul, V9X_S15_FLOAT_HALF,
+                        V9X_S15_DEPTH_RED);
+    v9x_s15_tl_vertex_z(at + 64ul, 0ul, V9X_S15_FLOAT_16, V9X_S15_FLOAT_HALF,
+                        V9X_S15_DEPTH_RED);
+    v9x_s15_tl_vertex_z(at + 96ul, V9X_S15_FLOAT_64, 0ul, V9X_S15_FLOAT_HALF,
+                        V9X_S15_DEPTH_RED);
+    v9x_s15_tl_vertex_z(at + 128ul, V9X_S15_FLOAT_64, V9X_S15_FLOAT_16,
+                        V9X_S15_FLOAT_ONE, V9X_S15_DEPTH_RED);
+    v9x_s15_tl_vertex_z(at + 160ul, 0ul, V9X_S15_FLOAT_16, V9X_S15_FLOAT_HALF,
+                        V9X_S15_DEPTH_RED);
+}
+
+/*
+ * One element of the SW_4KB_Z depth surface at DEPTH_AT: the 16-bit
+ * sample, or the 32-bit cell's low 24 bits.
+ */
+static DWORD v9x_s15_depth_sample(DWORD z24, DWORD pitch, DWORD x, DWORD y)
+{
+    DWORD offset = v9x_gfx9_zorder_offset(z24 != 0ul ? 2ul : 1ul, pitch, x,
+                                          y);
+    DWORD cell = *v9x_s15_window(V9X_S15_DEPTH_AT + (offset & ~3ul));
+
+    if (z24 != 0ul) {
+        return cell & V9X_S15_Z24_MASK;
+    }
+    return (cell >> ((offset & 2ul) * 8ul)) & 0xfffful;
+}
+
 /*
  * The depth draw (z24 0: Z16, else Z24 in 32-bit cells), after texture
- * passed: the TL VS and Gouraud PS with v9x_vi_3d_tl_draw's GFX9 linear
- * depth. Logs the colour map, the first sample of each half of each row,
- * and the counts; returns nonzero when both colour and depth are right.
+ * passed: the TL VS and Gouraud PS with v9x_vi_3d_tl_draw's GFX9 depth in
+ * SW_4KB_Z (gfx9_zorder.h, ported from addrlib). Z cleared to 1.0, then in
+ * one draw, LESS with writes, the sloped red rectangle and a blue one over
+ * the target at 0.5. At pixel centres the slope is n/256 with
+ * n = 2x + 8y + 5, always odd, so red holds where n < 128 and blue
+ * elsewhere, and the buffer holds min(n/256, 0.5): no row has a depth
+ * like another's, so a row the layout puts in the wrong place shows. Every
+ * element of the aligned surface is read through the equation (rows 16-31
+ * must keep the clear), and the rest of the cleared span must too.
+ * Returns nonzero when colour and depth are right.
  */
 static int v9x_s15_draw_depth(HANDLE log, DWORD z24)
 {
@@ -1514,11 +1549,15 @@ static int v9x_s15_draw_depth(HANDLE log, DWORD z24)
     DWORD y;
     DWORD fence = z24 != 0ul ? V9X_S15_DEPTH_FENCE_Z24
                              : V9X_S15_DEPTH_FENCE_Z16;
-    DWORD samples_per_row = z24 != 0ul ? V9X_S15_DRAW_WIDTH
-                                       : V9X_S15_DRAW_WIDTH / 2ul;
+    DWORD pitch = 0ul;
+    DWORD aligned_height = 0ul;
+    DWORD surface_bytes = 0ul;
     DWORD colour_bad = 0ul;
     DWORD depth_bad = 0ul;
+    DWORD outside_bad = 0ul;
+    DWORD worst = 0ul;
     DWORD first_depth_bad = 0xfffffffful;
+    DWORD first_depth_value = 0ul;
     char line[V9X_S15_DRAW_WIDTH + 8];
 
     v9x_s15_log_text(log, z24 != 0ul ? "[CezanneDepthZ24]\r\n"
@@ -1531,13 +1570,19 @@ static int v9x_s15_draw_depth(HANDLE log, DWORD z24)
     for (index = 0ul; index < count; ++index) {
         *v9x_s15_window(V9X_S15_DEPTH_PS_AT + index * 4ul) = shader[index];
     }
-    v9x_s15_depth_rect(V9X_S15_DEPTH_VERTEX_AT, 0ul, V9X_S15_FLOAT_64,
-                       V9X_S15_FLOAT_HALF, V9X_S15_DEPTH_RED);
+    if (v9x_gfx9_zorder_surface(z24 != 0ul ? 2ul : 1ul, V9X_S15_DRAW_WIDTH,
+                                V9X_S15_DRAW_HEIGHT, &pitch, &aligned_height,
+                                &surface_bytes) == V9X_FALSE ||
+        surface_bytes > V9X_S15_DEPTH_MAP_DWORDS * 4ul) {
+        v9x_s15_log_text(log, "Result=DEPTH-NO-SURFACE\r\n");
+        return 0;
+    }
+    v9x_s15_log_hex(log, "Pitch=", pitch);
+    v9x_s15_log_hex(log, "AlignedHeight=", aligned_height);
+    v9x_s15_log_hex(log, "SurfaceBytes=", surface_bytes);
+    v9x_s15_depth_slope(V9X_S15_DEPTH_VERTEX_AT);
     v9x_s15_depth_rect(V9X_S15_DEPTH_VERTEX_AT + 192ul, 0ul,
-                       V9X_S15_FLOAT_32, V9X_S15_FLOAT_3QUARTERS,
-                       V9X_S15_DEPTH_GREEN);
-    v9x_s15_depth_rect(V9X_S15_DEPTH_VERTEX_AT + 384ul, V9X_S15_FLOAT_32,
-                       V9X_S15_FLOAT_64, V9X_S15_FLOAT_QUARTER,
+                       V9X_S15_FLOAT_64, V9X_S15_FLOAT_HALF,
                        V9X_S15_DEPTH_BLUE);
     *v9x_s15_window(V9X_S15_DEPTH_FENCE_AT) = 0ul;
     for (index = 0ul; index < V9X_S15_DRAW_WIDTH * V9X_S15_DRAW_HEIGHT;
@@ -1563,7 +1608,7 @@ static int v9x_s15_draw_depth(HANDLE log, DWORD z24)
     draw.shader_high = v9x_s15_gpu_high;
     draw.vertex_low = v9x_s15_window_low + V9X_S15_DEPTH_VERTEX_AT;
     draw.vertex_high = v9x_s15_gpu_high;
-    draw.vertex_count = 18ul;
+    draw.vertex_count = 12ul;
     draw.fence_low = v9x_s15_window_low + V9X_S15_DEPTH_FENCE_AT;
     draw.fence_high = v9x_s15_gpu_high;
     draw.fence_value = fence;
@@ -1571,7 +1616,8 @@ static int v9x_s15_draw_depth(HANDLE log, DWORD z24)
     draw.depth_high = v9x_s15_gpu_high;
     draw.depth_func = V9X_VI_ZFUNC_LESS;
     draw.depth_write = 1ul;
-    draw.depth_linear = 1ul;
+    draw.depth_pitch = pitch;
+    draw.depth_height = aligned_height;
     draw.depth_32 = z24;
     v9x_vi_pm4_init(&stream, dwords, V9X_S15_DRAW_STREAM_DWORDS);
     stream.gfx9 = 1ul;
@@ -1602,8 +1648,8 @@ static int v9x_s15_draw_depth(HANDLE log, DWORD z24)
     v9x_s15_log_hex(log, "FaultStatus=",
                     v9x_s15_read32(V9X_GFXHUB9_FAULT_STATUS));
 
-    /* 'R' red on the left, 'B' blue on the right, 'G' green (the depth
-     * test lost), '.' the fill, '?' anything else. Exact: flat colours. */
+    /* 'R' red where n < 128, 'B' blue elsewhere, '.' the fill, '?'
+     * anything else. Exact: flat colours. */
     for (y = 0ul; y < V9X_S15_DRAW_HEIGHT; ++y) {
         line[0] = 'R';
         line[1] = 'o';
@@ -1613,15 +1659,13 @@ static int v9x_s15_draw_depth(HANDLE log, DWORD z24)
         for (x = 0ul; x < V9X_S15_DRAW_WIDTH; ++x) {
             DWORD pixel = *v9x_s15_window(V9X_S15_DEPTH_TARGET_AT +
                                           (y * V9X_S15_DRAW_WIDTH + x) * 4ul);
-            DWORD want = x < V9X_S15_DRAW_WIDTH / 2ul ? V9X_S15_DEPTH_RED
-                                                       : V9X_S15_DEPTH_BLUE;
+            int red = 2ul * x + 8ul * y + 5ul < V9X_S15_SLOPE_HALF;
 
-            if (pixel == want) {
-                line[5ul + x] = x < V9X_S15_DRAW_WIDTH / 2ul ? 'R' : 'B';
+            if (pixel == (red ? V9X_S15_DEPTH_RED : V9X_S15_DEPTH_BLUE)) {
+                line[5ul + x] = red ? 'R' : 'B';
                 continue;
             }
-            line[5ul + x] = pixel == V9X_S15_DRAW_FILL ? '.' :
-                            (pixel == V9X_S15_DEPTH_GREEN ? 'G' : '?');
+            line[5ul + x] = pixel == V9X_S15_DRAW_FILL ? '.' : '?';
             ++colour_bad;
         }
         line[5ul + V9X_S15_DRAW_WIDTH] = '\r';
@@ -1630,67 +1674,58 @@ static int v9x_s15_draw_depth(HANDLE log, DWORD z24)
         v9x_s15_log_text(log, line);
     }
 
-    /* The buffer as rows of the target's pitch: Z16 two samples a dword,
-     * Z24 one, the left half's first. */
-    for (y = 0ul; y < V9X_S15_DRAW_HEIGHT; ++y) {
-        for (x = 0ul; x < samples_per_row; ++x) {
-            DWORD cell = *v9x_s15_window(V9X_S15_DEPTH_AT +
-                                         (y * samples_per_row + x) * 4ul);
-            int left = x < samples_per_row / 2ul;
-            int ok;
+    /* Every element of the aligned surface through the equation: drawn
+     * rows within the tolerance of min(n/256, 0.5), the rest the clear. */
+    for (y = 0ul; y < aligned_height; ++y) {
+        for (x = 0ul; x < pitch; ++x) {
+            DWORD got = v9x_s15_depth_sample(z24, pitch, x, y);
+            DWORD n = 2ul * x + 8ul * y + 5ul;
+            DWORD want;
+            DWORD error;
 
-            if (z24 != 0ul) {
-                ok = (cell & V9X_S15_Z24_MASK) ==
-                     (left ? V9X_S15_Z24_HALF : V9X_S15_Z24_QUARTER);
+            if (y >= V9X_S15_DRAW_HEIGHT || x >= V9X_S15_DRAW_WIDTH) {
+                want = z24 != 0ul ? V9X_S15_Z24_MASK : 0xfffful;
+            } else if (n > V9X_S15_SLOPE_HALF) {
+                want = z24 != 0ul ? V9X_S15_Z24_HALF : V9X_S15_Z16_HALF;
+            } else if (z24 != 0ul) {
+                want = (n * V9X_S15_Z24_MASK + 128ul) / 256ul;
             } else {
-                DWORD want = left ? V9X_S15_Z16_HALF : V9X_S15_Z16_QUARTER;
-
-                ok = (cell & 0xfffful) == want && (cell >> 16) == want;
+                want = (n * 0xfffful + 128ul) / 256ul;
             }
-            if (!ok && depth_bad++ == 0ul) {
+            error = got > want ? got - want : want - got;
+            if (y < V9X_S15_DRAW_HEIGHT && x < V9X_S15_DRAW_WIDTH &&
+                error > worst) {
+                worst = error;
+            }
+            if (error > (z24 != 0ul ? V9X_S15_Z24_TOLERANCE
+                                    : V9X_S15_Z16_TOLERANCE) &&
+                depth_bad++ == 0ul) {
                 first_depth_bad = (y << 16) | x;
+                first_depth_value = got;
             }
         }
     }
-    v9x_s15_log_hex(log, "DepthRow0Left=", *v9x_s15_window(V9X_S15_DEPTH_AT));
-    v9x_s15_log_hex(log, "DepthRow0Right=",
-                    *v9x_s15_window(V9X_S15_DEPTH_AT +
-                                    (samples_per_row / 2ul) * 4ul));
-    v9x_s15_log_hex(log, "DepthRow15Left=",
-                    *v9x_s15_window(V9X_S15_DEPTH_AT +
-                                    15ul * samples_per_row * 4ul));
+    /* Past the surface, the cleared span must be untouched. */
+    for (index = surface_bytes / 4ul; index < V9X_S15_DEPTH_MAP_DWORDS;
+         ++index) {
+        if (*v9x_s15_window(V9X_S15_DEPTH_AT + index * 4ul) !=
+            V9X_S15_DEPTH_CLEAR) {
+            ++outside_bad;
+        }
+    }
+    v9x_s15_log_hex(log, "DepthX0Y0=", v9x_s15_depth_sample(z24, pitch, 0ul,
+                                                            0ul));
+    v9x_s15_log_hex(log, "DepthX0Y15=", v9x_s15_depth_sample(z24, pitch, 0ul,
+                                                             15ul));
+    v9x_s15_log_hex(log, "DepthX63Y0=", v9x_s15_depth_sample(z24, pitch,
+                                                             63ul, 0ul));
+    v9x_s15_log_hex(log, "WorstError=", worst);
     v9x_s15_log_hex(log, "ColourBad=", colour_bad);
     v9x_s15_log_hex(log, "DepthBad=", depth_bad);
     v9x_s15_log_hex(log, "FirstDepthBadYX=", first_depth_bad);
-
-    /* Where the DB put the samples, a dword a character over the cleared
-     * span: 'H' both halves (or the low 24 bits) 0.5, 'Q' 0.25, '.' the
-     * clear, '?' anything else; 64 dwords (256 bytes) a line. */
-    for (y = 0ul; y < V9X_S15_DEPTH_MAP_DWORDS / V9X_S15_DRAW_WIDTH; ++y) {
-        line[0] = 'Z';
-        line[1] = (char)('0' + y / 10ul);
-        line[2] = (char)('0' + y % 10ul);
-        line[3] = '=';
-        for (x = 0ul; x < V9X_S15_DRAW_WIDTH; ++x) {
-            DWORD cell = *v9x_s15_window(V9X_S15_DEPTH_AT +
-                                         (y * V9X_S15_DRAW_WIDTH + x) * 4ul);
-            DWORD half = z24 != 0ul ? V9X_S15_Z24_HALF
-                                    : (V9X_S15_Z16_HALF << 16) |
-                                      V9X_S15_Z16_HALF;
-            DWORD quarter = z24 != 0ul ? V9X_S15_Z24_QUARTER
-                                       : (V9X_S15_Z16_QUARTER << 16) |
-                                         V9X_S15_Z16_QUARTER;
-            DWORD value = z24 != 0ul ? cell & V9X_S15_Z24_MASK : cell;
-
-            line[4ul + x] = cell == V9X_S15_DEPTH_CLEAR ? '.' :
-                            value == half ? 'H' :
-                            value == quarter ? 'Q' : '?';
-        }
-        line[4ul + V9X_S15_DRAW_WIDTH] = '\r';
-        line[5ul + V9X_S15_DRAW_WIDTH] = '\n';
-        line[6ul + V9X_S15_DRAW_WIDTH] = '\0';
-        v9x_s15_log_text(log, line);
-    }
+    v9x_s15_log_hex(log, "FirstDepthBadValue=", first_depth_value);
+    v9x_s15_log_hex(log, "OutsideBad=", outside_bad);
+    depth_bad += outside_bad;
     if (polls > V9X_S15_FENCE_POLLS) {
         v9x_s15_modify32(V9X_GFX9_CP_ME_CNTL, 0ul, V9X_GFX9_CP_HALTS);
         v9x_s15_cp_running = 0;
