@@ -69,3 +69,16 @@ If the driver's pitch and HUBP's differ, the fix is which one wins on
 this family (leave the BIOS's stride, as `pitch-bios-view` does for
 non-VGA controllers, or program HUBP's pitch from the HAL's DCN 2.1
 backend); written up in docs/decisions/ with the readings.
+
+## Probe run, cause found and fixed (2026-12-18)
+
+Boots 198-199, [record](../decisions/2026-12-18-cezanne-scanout-pitch-256.md).
+The hypothesis above is dead: at 800x600x16 the driver and HUBP0 both
+use 1664, and the frame buffer matches GDI's shadow (V9XFBCMP
+`Differ=0`). The two ReBIOS modes whose pitch is not a multiple of 256
+bytes shear (800x600x16 at 1664 and, predicted then confirmed, 1600x1200x16
+at 3200); 800x600x32 at 3328 does not. The Cezanne row now rounds every
+mode's pitch up to 256 bytes and ReBIOS's 4F06h set takes it: the owner
+saw both modes right ("No glitches anymore", "Also working").
+
+Status: fixed on branch `cezanne-outstanding`, run on M-VEYK4N.

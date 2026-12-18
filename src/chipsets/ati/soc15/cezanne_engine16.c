@@ -178,7 +178,10 @@ const V9X_HW16_DEVICE v9x_soc15_cezanne_device = {
     0,                      /* enable_aperture */
     v9x_cezanne_fill_engine,
     0u,                     /* framebuffer_bar: BAR0 */
-    0u,                     /* packed_pitch */
+    /* DCN 2.1 scans 256-byte rows: ReBIOS's 800x600x16 (1664) and
+     * 1600x1200x16 (3200) sheared (docs\decisions\
+     * 2026-12-18-cezanne-scanout-pitch-256.md). */
+    V9X_HW16_PITCH_ROUND_256,
     0ul,                    /* map_bytes: the family's 16 MiB */
     0,                      /* engine_reserve_offset */
     0u,                     /* write_combine: nothing written */

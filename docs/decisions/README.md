@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-18 Cezanne: DCN 2.1 scans 256-byte rows; ReBIOS's 800x600x16 (1664) and 1600x1200x16 (3200) sheared while memory and HUBP0 agreed on the pitch, 800x600x32 (3328) did not; the row now rounds every pitch up to 256 and ReBIOS's 4F06h set takes it; owner confirmed both modes on boot 199](2026-12-18-cezanne-scanout-pitch-256.md)
 - [2026-12-18 PS 2.0 wide vertices cached per draw: 3DMark03 790 to 826 on the 4570, V9XD9 identical; two 3DMark03 start failures on the way not explained](2026-12-18-ps9-gather-cache.md)
 - [2026-12-17 1.9.0 release checks on `911e582a`: nine machines, every probe passes but known failures on the RIVA 128ZX, the HD 4000 and the Voodoo5; the HD 7570 and the Voodoo5 did not come back from their first restart, and run it since](2026-12-17-1.9.0-release-checks.md)
 - [2026-12-17 GitHub PRs 70, 71 and 72 (sdz) on Ivy Bridge: main could not finish V9XD32 on the HD 4000 under Glass98 and does with DDI 7; GDI on the blitter passes on the HD 2500 too; clocks read right on three chips](2026-12-17-github-prs-70-71-72-ivy-bridge.md)

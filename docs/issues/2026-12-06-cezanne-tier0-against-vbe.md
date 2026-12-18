@@ -113,3 +113,10 @@ disagree between what is drawn and what is scanned at 800x600; the
 picture changed since boot 58 (no stripes now), which this record cannot
 attribute to one change: the whole ati set moved from 99e5e74d to
 819c6d5c. Not measured.
+
+## Report 1 fixed (2026-12-18)
+
+800x600x16 sheared because DCN 2.1 needs a 256-byte multiple pitch and
+ReBIOS gives that mode 1664: fixed by rounding the pitch, owner confirmed
+on boot 199 ([record](../decisions/2026-12-18-cezanne-scanout-pitch-256.md)).
+Reports 2-4 stay open.

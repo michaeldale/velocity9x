@@ -243,20 +243,14 @@ void v9x_modes16_resolve_layout(WORD d3d_state, WORD engine_wants_555)
  * the scan's "take the BIOS's stride" rule cannot undo it; the BIOS stride
  * is what the mode is defined as, and this is what Enable then programs
  * through 4F06h. A family without the flag keeps every row as committed.
+ * The chip's packed_pitch rule decides first (v9x_mode_pitch_by_rule, in
+ * LEAFCODE to keep the decision out of _TEXT).
  */
 static void v9x_modes16_unalias(void)
 {
-    WORD index;
-
-    if (v9x_hw16.unalias_pitch == 0u ||
-        v9x_hw16_active_device()->packed_pitch != 0u) {
-        return;
-    }
-    for (index = 0u; index < v9x_runtime_count; ++index) {
-        v9x_runtime_modes[index].pitch = v9x_mode_pitch_unaliased(
-            v9x_runtime_modes[index].bits_per_pixel,
-            v9x_runtime_modes[index].pitch);
-    }
+    v9x_mode_rows_pitch_by_rule(v9x_runtime_modes, v9x_runtime_count,
+                                v9x_hw16_active_device()->packed_pitch,
+                                v9x_hw16.unalias_pitch);
 }
 
 /* Copy the family baseline in and publish every row: the committed fallback
