@@ -162,6 +162,21 @@
 #define V9X_S15_GOURAUD_LEFT        0xff008040ul
 #define V9X_S15_GOURAUD_RIGHT       0xffff8040ul
 #define V9X_S15_GOURAUD_FENCE_VALUE 0x0d1a0002ul
+/* Phase 3's second step, after Gouraud: Carrizo's /texture check. A 64x16
+ * A8R8G8B8 texture, linear (GFX9 SW_LINEAR, tile index 0), texel n =
+ * seed + n x 9E3779B9h, mapped 1:1 onto a third 64x16 target with point
+ * sampling, (u, v) (0, 0) to (1, 1) corner to corner; every pixel the
+ * texel under it, exact. */
+#define V9X_S15_TEXTURE_VERTEX_AT   0x0004a000ul
+#define V9X_S15_TEXTURE_VS_AT       0x0004a100ul
+#define V9X_S15_TEXTURE_PS_AT       0x0004a200ul
+#define V9X_S15_TEXTURE_FENCE_AT    0x0004a300ul
+#define V9X_S15_TEXTURE_TARGET_AT   0x0004b000ul
+#define V9X_S15_TEXTURE_AT          0x0004c000ul
+#define V9X_S15_TEXTURE_SEED        0x7e57ab1eul
+#define V9X_S15_TEXTURE_STEP        0x9e3779b9ul
+#define V9X_S15_TEXTURE_WHITE       0xfffffffful
+#define V9X_S15_TEXTURE_FENCE_VALUE 0x0d1a0003ul
 #define V9X_S15_FLOAT_64            0x42800000ul
 #define V9X_S15_FLOAT_16            0x41800000ul
 #define V9X_S15_NEAR                2ul
@@ -233,6 +248,7 @@ static DWORD v9x_s15_cp_checks;
 
 static void v9x_s15_draw_test(void);
 static void v9x_s15_draw_gouraud(HANDLE log);
+static void v9x_s15_draw_texture(HANDLE log);
 
 static int v9x_s15_ready(void)
 {
@@ -1254,8 +1270,168 @@ static void v9x_s15_draw_gouraud(HANDLE log)
         v9x_s15_log_text(log, "Result=GOURAUD-TIMEOUT-HALTED\r\n");
     } else if (bad == 0ul) {
         v9x_s15_log_text(log, "Result=GOURAUD-OK\r\n");
+        v9x_s15_draw_texture(log);
     } else {
         v9x_s15_log_text(log, "Result=GOURAUD-WRONG\r\n");
+    }
+}
+
+/* A TL vertex with texture coordinates: v9x_s15_tl_vertex's, then tu, tv. */
+static void v9x_s15_tl_vertex_uv(DWORD at, DWORD x, DWORD y, DWORD u, DWORD v)
+{
+    v9x_s15_tl_vertex(at, x, y, V9X_S15_TEXTURE_WHITE);
+    *v9x_s15_window(at + 24ul) = u;
+    *v9x_s15_window(at + 28ul) = v;
+}
+
+/*
+ * The textured draw, after Gouraud passed, on the same running CP: the TL
+ * VS (GFX9 FLAT) and vi_shader.c's texture PS, which exports the texel
+ * unchanged, with v9x_vi_3d_tl_draw's GFX9 linear one-level texture
+ * (20035ba6). Appended to the rectangle's log.
+ */
+static void v9x_s15_draw_texture(HANDLE log)
+{
+    static v9x_u32 shader[V9X_VI_TL_VS_DWORDS + V9X_VI_TEXTURE_PS_DWORDS];
+    static v9x_u32 dwords[V9X_S15_DRAW_STREAM_DWORDS];
+    struct v9x_vi_pm4 stream;
+    struct v9x_vi_tl_draw draw;
+    DWORD count;
+    DWORD index;
+    DWORD polls;
+    DWORD x;
+    DWORD y;
+    DWORD bad = 0ul;
+    DWORD first_bad = 0xfffffffful;
+    DWORD first_bad_value = 0ul;
+    char line[V9X_S15_DRAW_WIDTH + 8];
+
+    v9x_s15_log_text(log, "[CezanneTexture]\r\n");
+    count = v9x_vi_shader_tl_vs_gfx9(shader);
+    for (index = 0ul; index < count; ++index) {
+        *v9x_s15_window(V9X_S15_TEXTURE_VS_AT + index * 4ul) = shader[index];
+    }
+    count = v9x_vi_shader_texture_ps(shader);
+    for (index = 0ul; index < count; ++index) {
+        *v9x_s15_window(V9X_S15_TEXTURE_PS_AT + index * 4ul) = shader[index];
+    }
+    /* Top-left, top-right, bottom-left; top-right, bottom-right,
+     * bottom-left, as Carrizo's v9x_tl_rect. */
+    v9x_s15_tl_vertex_uv(V9X_S15_TEXTURE_VERTEX_AT + 0ul, 0ul, 0ul, 0ul, 0ul);
+    v9x_s15_tl_vertex_uv(V9X_S15_TEXTURE_VERTEX_AT + 32ul, V9X_S15_FLOAT_64,
+                         0ul, V9X_S15_FLOAT_ONE, 0ul);
+    v9x_s15_tl_vertex_uv(V9X_S15_TEXTURE_VERTEX_AT + 64ul, 0ul,
+                         V9X_S15_FLOAT_16, 0ul, V9X_S15_FLOAT_ONE);
+    v9x_s15_tl_vertex_uv(V9X_S15_TEXTURE_VERTEX_AT + 96ul, V9X_S15_FLOAT_64,
+                         0ul, V9X_S15_FLOAT_ONE, 0ul);
+    v9x_s15_tl_vertex_uv(V9X_S15_TEXTURE_VERTEX_AT + 128ul, V9X_S15_FLOAT_64,
+                         V9X_S15_FLOAT_16, V9X_S15_FLOAT_ONE,
+                         V9X_S15_FLOAT_ONE);
+    v9x_s15_tl_vertex_uv(V9X_S15_TEXTURE_VERTEX_AT + 160ul, 0ul,
+                         V9X_S15_FLOAT_16, 0ul, V9X_S15_FLOAT_ONE);
+    *v9x_s15_window(V9X_S15_TEXTURE_FENCE_AT) = 0ul;
+    for (index = 0ul; index < V9X_S15_DRAW_WIDTH * V9X_S15_DRAW_HEIGHT;
+         ++index) {
+        *v9x_s15_window(V9X_S15_TEXTURE_TARGET_AT + index * 4ul) =
+            V9X_S15_DRAW_FILL;
+        *v9x_s15_window(V9X_S15_TEXTURE_AT + index * 4ul) =
+            V9X_S15_TEXTURE_SEED + index * V9X_S15_TEXTURE_STEP;
+    }
+
+    for (index = 0ul; index < sizeof(draw) / sizeof(DWORD); ++index) {
+        ((DWORD *)&draw)[index] = 0ul;
+    }
+    draw.target_low = v9x_s15_window_low + V9X_S15_TEXTURE_TARGET_AT;
+    draw.target_high = v9x_s15_gpu_high;
+    draw.pitch_pixels = V9X_S15_DRAW_WIDTH;
+    draw.height = V9X_S15_DRAW_HEIGHT;
+    draw.format = V9X_VI_CB_FORMAT_8_8_8_8;
+    draw.vs_low = v9x_s15_window_low + V9X_S15_TEXTURE_VS_AT;
+    draw.ps_low = v9x_s15_window_low + V9X_S15_TEXTURE_PS_AT;
+    draw.shader_high = v9x_s15_gpu_high;
+    draw.vertex_low = v9x_s15_window_low + V9X_S15_TEXTURE_VERTEX_AT;
+    draw.vertex_high = v9x_s15_gpu_high;
+    draw.vertex_count = 6ul;
+    draw.fence_low = v9x_s15_window_low + V9X_S15_TEXTURE_FENCE_AT;
+    draw.fence_high = v9x_s15_gpu_high;
+    draw.fence_value = V9X_S15_TEXTURE_FENCE_VALUE;
+    draw.texture_low = v9x_s15_window_low + V9X_S15_TEXTURE_AT;
+    draw.texture_high = v9x_s15_gpu_high;
+    draw.texture_width = V9X_S15_DRAW_WIDTH;
+    draw.texture_height = V9X_S15_DRAW_HEIGHT;
+    draw.texture_pitch = V9X_S15_DRAW_WIDTH;
+    draw.ps_vgprs = V9X_VI_TEXTURE_PS_VGPRS;
+    v9x_vi_pm4_init(&stream, dwords, V9X_S15_DRAW_STREAM_DWORDS);
+    stream.gfx9 = 1ul;
+    if (v9x_vi_3d_tl_draw(&stream, &draw) != V9X_STATUS_OK) {
+        v9x_s15_log_text(log, "Result=TEXTURE-NOT-BUILT\r\n");
+        return;
+    }
+    v9x_s15_log_hex(log, "StreamDwords=", stream.count);
+
+    for (index = 0ul; index < stream.count; ++index) {
+        DWORD at = (v9x_s15_cp_wptr + index) &
+                   (V9X_GFX9_CP_RING_DWORDS - 1ul);
+
+        *v9x_s15_window(V9X_S15_CP_RING_AT + at * 4ul) = dwords[index];
+    }
+    v9x_s15_hdp_flush();
+    v9x_s15_cp_wptr += stream.count;
+    v9x_s15_write32(V9X_GFX9_CP_RB0_WPTR, v9x_s15_cp_wptr);
+    v9x_s15_write32(V9X_GFX9_CP_RB0_WPTR_HI, 0ul);
+    for (polls = 1ul; polls <= V9X_S15_FENCE_POLLS; ++polls) {
+        if (*v9x_s15_window(V9X_S15_TEXTURE_FENCE_AT) ==
+            V9X_S15_TEXTURE_FENCE_VALUE) {
+            break;
+        }
+    }
+    v9x_s15_hdp_invalidate();
+    v9x_s15_log_hex(log, "Polls=", polls);
+    v9x_s15_log_hex(log, "Fence=",
+                    *v9x_s15_window(V9X_S15_TEXTURE_FENCE_AT));
+    v9x_s15_log_hex(log, "FaultStatus=",
+                    v9x_s15_read32(V9X_GFXHUB9_FAULT_STATUS));
+    v9x_s15_log_hex(log, "Row0X0=", *v9x_s15_window(V9X_S15_TEXTURE_TARGET_AT));
+    v9x_s15_log_hex(log, "Texel0=", V9X_S15_TEXTURE_SEED);
+
+    /* '#' the texel exactly, '.' the fill, '?' anything else. */
+    for (y = 0ul; y < V9X_S15_DRAW_HEIGHT; ++y) {
+        line[0] = 'R';
+        line[1] = 'o';
+        line[2] = 'w';
+        line[3] = (char)('A' + y);
+        line[4] = '=';
+        for (x = 0ul; x < V9X_S15_DRAW_WIDTH; ++x) {
+            DWORD at = y * V9X_S15_DRAW_WIDTH + x;
+            DWORD pixel = *v9x_s15_window(V9X_S15_TEXTURE_TARGET_AT +
+                                          at * 4ul);
+
+            if (pixel == V9X_S15_TEXTURE_SEED + at * V9X_S15_TEXTURE_STEP) {
+                line[5ul + x] = '#';
+                continue;
+            }
+            line[5ul + x] = pixel == V9X_S15_DRAW_FILL ? '.' : '?';
+            if (bad++ == 0ul) {
+                first_bad = (y << 16) | x;
+                first_bad_value = pixel;
+            }
+        }
+        line[5ul + V9X_S15_DRAW_WIDTH] = '\r';
+        line[6ul + V9X_S15_DRAW_WIDTH] = '\n';
+        line[7ul + V9X_S15_DRAW_WIDTH] = '\0';
+        v9x_s15_log_text(log, line);
+    }
+    v9x_s15_log_hex(log, "Bad=", bad);
+    v9x_s15_log_hex(log, "FirstBadYX=", first_bad);
+    v9x_s15_log_hex(log, "FirstBadValue=", first_bad_value);
+    if (polls > V9X_S15_FENCE_POLLS) {
+        v9x_s15_modify32(V9X_GFX9_CP_ME_CNTL, 0ul, V9X_GFX9_CP_HALTS);
+        v9x_s15_cp_running = 0;
+        v9x_s15_log_text(log, "Result=TEXTURE-TIMEOUT-HALTED\r\n");
+    } else if (bad == 0ul) {
+        v9x_s15_log_text(log, "Result=TEXTURE-OK\r\n");
+    } else {
+        v9x_s15_log_text(log, "Result=TEXTURE-WRONG\r\n");
     }
 }
 

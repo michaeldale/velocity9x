@@ -85,3 +85,22 @@ addresses with SADDR off, and the Gouraud PS's VINTRP, VOP3
 `v_cvt_pkrtz_f16_f32` and compressed FP16 export work as encoded for
 GCN 3. Next: a textured draw (the stream builder takes a linear 2D
 texture since `20035ba6`), then depth.
+
+## Phase 3, step 2: texture (boot 200, 2026-12-18)
+
+Carrizo's /texture check as a third once-a-session draw after Gouraud
+(`v9x_s15_draw_texture`, branch `cezanne-outstanding`): a 64x16 A8R8G8B8
+texture, GFX9 linear (tile index 0, SW_MODE 0), texel n = 7E57AB1Eh +
+n x 9E3779B9h, mapped 1:1 with point sampling onto a third 64x16 target
+through vi_shader.c's texture PS. Only V9XHAL.DLL replaced (WININIT
+rename, hash matched), agent `reboot` (199 to 200), V9XDDP run. Capture:
+[`../probe/cezanne-gfx9-3d-phase3-texture-2026-12-18/`](../probe/cezanne-gfx9-3d-phase3-texture-2026-12-18/).
+
+- DRAW-OK and GOURAUD-OK as before.
+- **TEXTURE-OK** on the first run: all 1024 pixels equal to their texel,
+  byte for byte. Fence in 9 polls, no GFXHUB fault.
+
+So the GFX9 image descriptor with VI's field positions and SW_MODE 0, the
+sampler descriptor, and `image_sample` as encoded for GCN 3 read a linear
+texture from carve-out MC addresses correctly. Not covered: bilinear,
+16 bpp texture formats, mipmaps (still refused on GFX9). Next: depth.
