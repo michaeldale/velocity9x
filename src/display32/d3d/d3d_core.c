@@ -9807,6 +9807,9 @@ typedef struct v9x_d3d_ps9_batch {
 } V9X_D3D_PS9_BATCH;
 
 static V9X_D3D_PS9_BATCH v9x_d3d_ps9_batch;
+/* The draw's wide vertices, by address; reset by v9x_d3d_ps9_begin. A HAL
+ * static like the batch: the Win16 lock keeps it to one draw at a time. */
+static V9X_D3D_PS9_CACHE v9x_d3d_ps9_cache;
 static float v9x_d3d_ps9_vertices[V9X_D3D_PS9_TRIANGLES * 3u *
                                   V9X_R3D_SHADER9_FLOATS];
 static DWORD v9x_d3d_ps9_refused_logged;
@@ -9928,28 +9931,55 @@ static void v9x_d3d_ps9_add(V9X_D3D_PS9_BATCH *batch, float *out)
     }
 }
 
+/* One corner's wide vertex, table fog applied, into out. */
+static void v9x_d3d_ps9_build_corner(const V9X_D3D_PS9_BATCH *batch,
+                                     const v9x_u8 *source, float *out)
+{
+    const V9X_D3D_FOG_TABLE *table = &batch->context->fog_table;
+
+    v9x_d3d_ps9_wide_vertex(batch->layout, batch->sets, source, out);
+    if (batch->table_fog) {
+        out[V9X_D3D_PS9_WIDE_FOG] =
+            (float)v9x_d3d_fog_table_factor(
+                table, v9x_d3d_fog_table_depth(table, out[2], out[3])) /
+            255.0f;
+    }
+}
+
+/*
+ * A corner from the draw's cache, built into it first when it is not
+ * there (d3d_ps9.h). The batch gets a copy: its vertices are its own,
+ * and the cached one must stay as built for the next triangle.
+ */
+static void v9x_d3d_ps9_corner(const V9X_D3D_PS9_BATCH *batch,
+                               const v9x_u8 *source, float *out)
+{
+    int hit;
+    float *slot = v9x_d3d_ps9_cache_find(&v9x_d3d_ps9_cache, source, &hit);
+    DWORD index;
+
+    if (slot == 0) {
+        v9x_d3d_ps9_build_corner(batch, source, out);
+        return;
+    }
+    if (!hit) {
+        v9x_d3d_ps9_build_corner(batch, source, slot);
+    }
+    for (index = 0ul; index < V9X_R3D_SHADER9_FLOATS; ++index) {
+        out[index] = slot[index];
+    }
+}
+
 static void v9x_d3d_ps9_triangle(void *opaque, const v9x_u8 *a,
                                  const v9x_u8 *b, const v9x_u8 *c)
 {
     V9X_D3D_PS9_BATCH *batch = (V9X_D3D_PS9_BATCH *)opaque;
-    const V9X_D3D_FOG_TABLE *table = &batch->context->fog_table;
     float *out = v9x_d3d_ps9_vertices +
                  batch->triangles * 3ul * V9X_R3D_SHADER9_FLOATS;
-    DWORD index;
 
-    v9x_d3d_ps9_wide_vertex(batch->layout, batch->sets, a, out);
-    v9x_d3d_ps9_wide_vertex(batch->layout, batch->sets, b,
-                            out + V9X_R3D_SHADER9_FLOATS);
-    v9x_d3d_ps9_wide_vertex(batch->layout, batch->sets, c,
-                            out + 2ul * V9X_R3D_SHADER9_FLOATS);
-    for (index = 0ul; index < 3ul && batch->table_fog; ++index) {
-        float *vertex = out + index * V9X_R3D_SHADER9_FLOATS;
-
-        vertex[V9X_D3D_PS9_WIDE_FOG] =
-            (float)v9x_d3d_fog_table_factor(
-                table, v9x_d3d_fog_table_depth(table, vertex[2],
-                                               vertex[3])) / 255.0f;
-    }
+    v9x_d3d_ps9_corner(batch, a, out);
+    v9x_d3d_ps9_corner(batch, b, out + V9X_R3D_SHADER9_FLOATS);
+    v9x_d3d_ps9_corner(batch, c, out + 2ul * V9X_R3D_SHADER9_FLOATS);
     v9x_d3d_ps9_add(batch, out);
 }
 
@@ -10159,6 +10189,9 @@ static void v9x_d3d_ps9_begin(const V9X_D3D_ENGINE_OPS *ops,
     sink->line = v9x_d3d_ps9_line;
     sink->record = 0;
     sink->indexed_list = 0;
+    /* One draw: the layout, the sets and the fog are fixed until the next
+     * begin, which is what the cache needs. */
+    v9x_d3d_ps9_cache_reset(&v9x_d3d_ps9_cache, layout->stride);
 }
 
 /*

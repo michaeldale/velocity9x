@@ -1,0 +1,9 @@
+wall 1458527 ms by TSC at 1666 MHz, 751104 ms by tick
+D3dCalls        900602.9 ms   61.7%    118140 calls  12700224 cycles each
+EngineDraw      429499.4 ms   29.4%   8398321 calls    85201 cycles each
+Decode            5545.0 ms    0.4%  13558784 calls      681 cycles each
+RingWrite        12301.0 ms    0.8%   1144777 calls    17902 cycles each
+RingWait          2815.8 ms    0.2%   1144777 calls     4098 cycles each
+RenderDrain      89486.6 ms    6.1%  13578050 calls    10980 cycles each
+Flip              8526.2 ms    0.6%      8049 calls  1764771 cycles each
+CreateSurface       88.8 ms    0.0%      2658 calls    55689 cycles each

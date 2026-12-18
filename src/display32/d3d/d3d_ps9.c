@@ -75,6 +75,44 @@ void v9x_d3d_ps9_wide_vertex(const V9X_DP2_FVF *layout,
     }
 }
 
+void v9x_d3d_ps9_cache_reset(V9X_D3D_PS9_CACHE *cache, v9x_u32 stride)
+{
+    /* Generation 0 is never current, so zeroed tags never match. */
+    ++cache->generation;
+    if (cache->generation == 0ul) {
+        v9x_u32 slot;
+
+        for (slot = 0ul; slot < V9X_D3D_PS9_CACHE_SLOTS; ++slot) {
+            cache->generation_of[slot] = 0ul;
+        }
+        cache->generation = 1ul;
+    }
+    cache->stride = stride;
+}
+
+float *v9x_d3d_ps9_cache_find(V9X_D3D_PS9_CACHE *cache,
+                              const v9x_u8 *source, int *hit)
+{
+    v9x_u32 slot;
+
+    *hit = 0;
+    if (cache->stride == 0ul) {
+        return 0;
+    }
+    slot = ((v9x_u32)source / cache->stride) %
+           (v9x_u32)V9X_D3D_PS9_CACHE_SLOTS;
+    if (cache->generation_of[slot] == cache->generation &&
+        cache->source[slot] == source) {
+        *hit = 1;
+        ++cache->hits;
+        return cache->wide[slot];
+    }
+    cache->generation_of[slot] = cache->generation;
+    cache->source[slot] = source;
+    ++cache->misses;
+    return cache->wide[slot];
+}
+
 v9x_u32 v9x_d3d_ps9_set_constants(float c[V9X_D3D_PS9_CONSTANTS][4],
                                   v9x_u32 first, v9x_u32 count,
                                   const v9x_u32 *values)

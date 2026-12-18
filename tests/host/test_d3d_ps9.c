@@ -329,9 +329,58 @@ static void pool_tests(void)
     memset(table, 0, sizeof(table));
 }
 
+/*
+ * The per-draw wide-vertex cache: a vertex met again in the same draw is
+ * found, by its address; a neighbour, a vertex a cache's length away and
+ * anything after a reset are not.
+ */
+static V9X_D3D_PS9_CACHE cache;
+
+static void cache_tests(void)
+{
+    static v9x_u8 stream[(V9X_D3D_PS9_CACHE_SLOTS + 4u) * 32u];
+    const v9x_u32 stride = 32ul;
+    const v9x_u8 *a = stream + 3u * stride;
+    const v9x_u8 *b = a + stride;
+    const v9x_u8 *far_a = a + V9X_D3D_PS9_CACHE_SLOTS * stride;
+    float *slot;
+    float *again;
+    int hit = 1;
+
+    memset(&cache, 0, sizeof(cache));
+    v9x_d3d_ps9_cache_reset(&cache, stride);
+    slot = v9x_d3d_ps9_cache_find(&cache, a, &hit);
+    CHECK(slot != 0 && hit == 0);
+    slot[0] = 7.0f;
+    again = v9x_d3d_ps9_cache_find(&cache, a, &hit);
+    CHECK(again == slot && hit == 1 && again[0] == 7.0f);
+    /* The next vertex: its own slot, a miss. */
+    again = v9x_d3d_ps9_cache_find(&cache, b, &hit);
+    CHECK(again != slot && hit == 0);
+    /* One the cache's length away shares a's slot: a miss that takes it,
+     * and then a itself misses. */
+    again = v9x_d3d_ps9_cache_find(&cache, far_a, &hit);
+    CHECK(again == slot && hit == 0);
+    again = v9x_d3d_ps9_cache_find(&cache, a, &hit);
+    CHECK(again == slot && hit == 0);
+    /* A new draw forgets everything, without clearing the tags. */
+    v9x_d3d_ps9_cache_reset(&cache, stride);
+    (void)v9x_d3d_ps9_cache_find(&cache, a, &hit);
+    CHECK(hit == 0);
+    (void)v9x_d3d_ps9_cache_find(&cache, a, &hit);
+    CHECK(hit == 1);
+    /* A stride of zero caches nothing, and counts nothing. */
+    CHECK(cache.hits == 2ul);
+    v9x_d3d_ps9_cache_reset(&cache, 0ul);
+    CHECK(v9x_d3d_ps9_cache_find(&cache, a, &hit) == 0 && hit == 0);
+    CHECK(v9x_d3d_ps9_cache_find(&cache, a, &hit) == 0 && hit == 0);
+    CHECK(cache.hits == 2ul);
+}
+
 unsigned int v9x_run_d3d_ps9_tests(void)
 {
     failures = 0u;
+    cache_tests();
     wide_vertex_tests();
     constant_tests();
     table_tests();

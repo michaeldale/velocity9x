@@ -54,6 +54,39 @@ void v9x_d3d_ps9_wide_vertex(const V9X_DP2_FVF *layout,
                              const v9x_u8 *source,
                              float out[V9X_D3D_PS9_WIDE_FLOATS]);
 
+/*
+ * Wide vertices already built in this draw, found by their address. An
+ * indexed mesh names each vertex several times, and the triangle sink
+ * built each corner afresh: on the 4570, 3DMark03 spent about 119 s of a
+ * 586 s run there (docs\decisions\2026-12-18-ps9-gather-cache.md).
+ *
+ * Direct-mapped: a vertex's slot is its index in the stream (its address
+ * over the stride), modulo the slots, so a draw's consecutive vertices
+ * take consecutive slots. A reset starts a new generation instead of
+ * clearing the tags. Valid for one draw only: the layout, the coordinate
+ * sets and the fog the sink applies must not change while it is used.
+ */
+#define V9X_D3D_PS9_CACHE_SLOTS 256u
+
+typedef struct v9x_d3d_ps9_cache {
+    const v9x_u8 *source[V9X_D3D_PS9_CACHE_SLOTS];
+    v9x_u32 generation_of[V9X_D3D_PS9_CACHE_SLOTS];
+    float wide[V9X_D3D_PS9_CACHE_SLOTS][V9X_D3D_PS9_WIDE_FLOATS];
+    v9x_u32 generation;
+    v9x_u32 stride;
+    v9x_u32 hits;
+    v9x_u32 misses;
+} V9X_D3D_PS9_CACHE;
+
+/* A new draw, with this vertex stride; 0 caches nothing. */
+void v9x_d3d_ps9_cache_reset(V9X_D3D_PS9_CACHE *cache, v9x_u32 stride);
+
+/* The slot for the vertex at source: *hit 1 when it holds that vertex's
+ * wide form from this draw, 0 when the caller must build it there (the
+ * slot is then the vertex's). Null, *hit 0, when the cache is off. */
+float *v9x_d3d_ps9_cache_find(V9X_D3D_PS9_CACHE *cache,
+                              const v9x_u8 *source, int *hit);
+
 /* SETPIXELSHADERCONST: count four-float registers from first, values as
  * float bits read four a register. Registers past c31 are not written.
  * Returns how many were. */
