@@ -104,3 +104,32 @@ So the GFX9 image descriptor with VI's field positions and SW_MODE 0, the
 sampler descriptor, and `image_sample` as encoded for GCN 3 read a linear
 texture from carve-out MC addresses correctly. Not covered: bilinear,
 16 bpp texture formats, mipmaps (still refused on GFX9). Next: depth.
+
+## Phase 3, step 3: a linear depth buffer (boots 201-202, 2026-12-18)
+
+The plan's open question: whether GFX9's DB takes a linear (SW_MODE 0)
+depth surface, which Linux and Mesa never give it. `v9x_vi_3d_depth`
+gained GC 9's DB layout (DB_DEPTH_SIZE X_MAX/Y_MAX, DB_Z_INFO FORMAT and
+SW_MODE 0, the bases with their _HI halves, DB_Z_INFO2/STENCIL_INFO2
+EPITCH = pitch - 1; host-tested), refused unless `depth_linear`. The HAL
+runs Carrizo's /zlinear check after texture: Z cleared to 1.0, then red
+over the 64x16 target at 0.5, green over the left half at 0.75, blue over
+the right half at 0.25, LESS with writes; Z16, then Z24 in 32-bit cells.
+Captures: [`../probe/cezanne-gfx9-3d-phase3-depth-2026-12-18/`](../probe/cezanne-gfx9-3d-phase3-depth-2026-12-18/).
+
+- No hang, no GFXHUB fault, fences in 22 polls, CP still running.
+- Colour exact for both: red left, blue right, no green. The depth test
+  and writes happen.
+- The buffer is not rows of the pitch. Boot 202 mapped a cleared 16 KiB
+  from the base: **Z16** wrote 0.5/0.25 (8000h/4000h) into the first
+  128 bytes only, the first row's worth, and nothing else; **Z24** wrote
+  a row's worth (256 bytes, 800000h/400000h) at every 512 bytes for 8
+  rows (offsets 0, 512, .. 3584) and nothing after.
+
+So the DB keeps 16 rows' depths in one row's space (Z16) or in 8 rows
+spaced twice the pitch apart (Z24): rows alias. The colour result is
+right only because every row of this draw has the same depth, which
+hides the aliasing. A linear Z buffer is not usable on GFX9, as Mesa
+assumes. The plan's Decision 2 is now due: port Mesa addrlib's GFX9 Z
+swizzle equations, or ship without a CPU-lockable Z buffer. Not tried:
+other EPITCH or DB_DEPTH_SIZE values with SW_MODE 0.

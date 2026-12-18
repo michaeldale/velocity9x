@@ -198,6 +198,15 @@
 #define VI_STAGES_MAX_PRIMGRP_GFX9  (2ul << 15)
 /* CB_MRT0_EPITCH (gc_9_0_offset.h 1E8h): EPITCH, 15:0, the pitch less one. */
 #define VI_CB_MRT0_EPITCH_GFX9      0xa1e8ul
+/* GC 9's DB (gc_9_0_offset.h, _sh_mask.h): DB_DEPTH_SIZE (7h) X_MAX 13:0,
+ * Y_MAX 29:16; DB_Z_INFO (Eh) FORMAT 1:0 (Z_16 1, Z_24 2), SW_MODE 8:4 (0,
+ * linear), followed by STENCIL_INFO and the four bases, each with a _HI
+ * (address bits 47:40); DB_Z_INFO2 and DB_STENCIL_INFO2 (1Ah, 1Bh) EPITCH
+ * 15:0, the pitch less one. */
+#define VI_DB_DEPTH_SIZE_GFX9       0xa007ul
+#define VI_DB_Z_INFO2_GFX9          0xa01aul
+#define VI_Z_INFO_Z16_GFX9          1ul
+#define VI_Z_INFO_Z24_GFX9          2ul
 
 /* Depth (gfx_8_0_sh_mask.h). DB_Z_INFO: FORMAT Z_16 (1) at 1:0,
  * TILE_SPLIT 15:13 and TILE_MODE_INDEX 22:20, both from GB_TILE_MODE5.
@@ -626,6 +635,11 @@ static void v9x_vi_3d_common_state(struct v9x_vi_pm4 *stream, v9x_u32 low,
     v9x_vi_context1(stream, VI_VGT_GS_MODE, 0ul);
 }
 
+static void v9x_vi_3d_depth_vi(struct v9x_vi_pm4 *stream, v9x_u32 base,
+                               v9x_u32 high, v9x_u32 pitch, v9x_u32 height,
+                               v9x_u32 linear, v9x_u32 z24,
+                               v9x_u32 stencil_low);
+
 /* A Z16 depth buffer, or a Z24 one with z24, of pitch x height in the 1D
  * depth tile mode. It follows the shared state's no-depth writes, so these
  * are the ones that hold. Without stencil_low the stencil stays invalid
@@ -639,8 +653,50 @@ static void v9x_vi_3d_depth(struct v9x_vi_pm4 *stream, v9x_u32 low,
                             v9x_u32 z24, v9x_u32 stencil_low,
                             v9x_u32 stencil_control)
 {
-    v9x_u32 values[9];
+    v9x_u32 values[10];
     v9x_u32 base = v9x_vi_address_256(low, high);
+    v9x_u32 index;
+
+    if (stream->gfx9) {
+        /* GFX9: linear only (SW_MODE 0), no stencil (both refused before
+         * this). Linux and Mesa never give GFX9's DB a linear surface;
+         * this is the measurement Phase 3 of docs\plans\ati-cezanne-gfx9-
+         * 3d.md asks for. Bases as radeonsi writes them, the stencil's
+         * naming the depth buffer while STENCIL_INFO is invalid. */
+        values[0] = z24 != 0ul ? VI_Z_INFO_Z24_GFX9 : VI_Z_INFO_Z16_GFX9;
+        values[1] = 0ul;
+        for (index = 2ul; index < 10ul; index += 2ul) {
+            values[index] = base;
+            values[index + 1ul] = (high >> 8) & 0xfful;
+        }
+        v9x_vi_pm4_set_context(stream, VI_DB_Z_INFO_GFX9, values, 10ul);
+        v9x_vi_context1(stream, VI_DB_DEPTH_SIZE_GFX9,
+                        (pitch - 1ul) | ((height - 1ul) << 16));
+        values[0] = pitch - 1ul;
+        values[1] = pitch - 1ul;
+        v9x_vi_pm4_set_context(stream, VI_DB_Z_INFO2_GFX9, values, 2ul);
+    } else {
+        v9x_vi_3d_depth_vi(stream, base, high, pitch, height, linear, z24,
+                           stencil_low);
+    }
+    v9x_vi_context1(stream, VI_DB_DEPTH_VIEW, 0ul);
+    v9x_vi_context1(stream, VI_DB_HTILE_DATA_BASE, 0ul);
+    v9x_vi_context1(stream, VI_DB_RENDER_CONTROL,
+                    VI_RENDER_CONTROL_NO_COMPRESS);
+    v9x_vi_context1(stream, VI_DB_RENDER_OVERRIDE, VI_RENDER_OVERRIDE_NO_HI);
+    v9x_vi_context1(stream, VI_DB_DEPTH_CONTROL,
+                    VI_DEPTH_CONTROL_Z_ENABLE |
+                    (write != 0ul ? VI_DEPTH_CONTROL_Z_WRITE : 0ul) |
+                    VI_DEPTH_CONTROL_ZFUNC(func) | stencil_control);
+}
+
+/* v9x_vi_3d_depth's GFX6-8 register block: DB_DEPTH_INFO .. DEPTH_SLICE. */
+static void v9x_vi_3d_depth_vi(struct v9x_vi_pm4 *stream, v9x_u32 base,
+                               v9x_u32 high, v9x_u32 pitch, v9x_u32 height,
+                               v9x_u32 linear, v9x_u32 z24,
+                               v9x_u32 stencil_low)
+{
+    v9x_u32 values[9];
 
     if (stream->gfx6) {
         values[0] = VI_DEPTH_INFO_GFX6;
@@ -671,15 +727,6 @@ static void v9x_vi_3d_depth(struct v9x_vi_pm4 *stream, v9x_u32 low,
     values[7] = (pitch / 8ul - 1ul) | ((height / 8ul - 1ul) << 11);
     values[8] = (pitch * height) / 64ul - 1ul;
     v9x_vi_pm4_set_context(stream, VI_DB_DEPTH_INFO, values, 9ul);
-    v9x_vi_context1(stream, VI_DB_DEPTH_VIEW, 0ul);
-    v9x_vi_context1(stream, VI_DB_HTILE_DATA_BASE, 0ul);
-    v9x_vi_context1(stream, VI_DB_RENDER_CONTROL,
-                    VI_RENDER_CONTROL_NO_COMPRESS);
-    v9x_vi_context1(stream, VI_DB_RENDER_OVERRIDE, VI_RENDER_OVERRIDE_NO_HI);
-    v9x_vi_context1(stream, VI_DB_DEPTH_CONTROL,
-                    VI_DEPTH_CONTROL_Z_ENABLE |
-                    (write != 0ul ? VI_DEPTH_CONTROL_Z_WRITE : 0ul) |
-                    VI_DEPTH_CONTROL_ZFUNC(func) | stencil_control);
 }
 
 /* The stencil's DB_DEPTH_CONTROL bits for v9x_vi_3d_depth, and its ops and
@@ -1404,15 +1451,17 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
          (!stream->gfx6 || (draw->vertex_stride & 3ul) != 0ul ||
           draw->vertex_stride > VI_GFX6_STRIDE_MAX)) ||
         ((draw->ps_table_low & 3ul) != 0ul) ||
-        /* GFX9: depth and stencil use VI's DB layout, which GC 9 changed;
-         * refused until ported and measured (docs\plans\ati-cezanne-gfx9-
-         * 3d.md Phase 3). A texture only linear, one level, 2D, no
+        /* GFX9: depth only linear (depth_linear, SW_MODE 0), in GC 9's
+         * DB layout (v9x_vi_3d_depth); stencil refused until ported and
+         * measured (docs\plans\ati-cezanne-gfx9-3d.md Phase 3). A texture
+         * only linear, one level, 2D, no
          * anisotropy or border table: GFX9's T# keeps VI's fields where VI
          * has them (Mesa sid.h), word 3's 24:20 being SW_MODE, 0 for
          * linear, where VI has the tile index; mipmaps, tiling, cubes and
          * volumes lay out differently and are refused. */
         (stream->gfx9 &&
-         (draw->depth_low != 0ul || draw->stencil_low != 0ul ||
+         ((draw->depth_low != 0ul && draw->depth_linear == 0ul) ||
+          draw->stencil_low != 0ul ||
           draw->border_low != 0ul ||
           (draw->texture_low != 0ul &&
            (draw->texture_tile_mode_index != 0ul ||

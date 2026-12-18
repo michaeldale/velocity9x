@@ -177,6 +177,39 @@
 #define V9X_S15_TEXTURE_STEP        0x9e3779b9ul
 #define V9X_S15_TEXTURE_WHITE       0xfffffffful
 #define V9X_S15_TEXTURE_FENCE_VALUE 0x0d1a0003ul
+/* Phase 3's third step, after texture: Carrizo's /zlinear check with a
+ * GFX9 linear (SW_MODE 0) depth buffer, which Linux and Mesa never use on
+ * GFX9 (the plan's open question). The buffer cleared to 1.0, then three
+ * rectangles in one draw, LESS with writes: red over the target at z 0.5,
+ * green over the left half at 0.75 (behind), blue over the right half at
+ * 0.25 (in front). Red left, blue right; the buffer in rows of the
+ * target's pitch, 0.5 on the left and 0.25 on the right. Z16, then Z24 in
+ * 32-bit cells. */
+#define V9X_S15_DEPTH_VERTEX_AT     0x0004d000ul
+#define V9X_S15_DEPTH_VS_AT         0x0004d400ul
+#define V9X_S15_DEPTH_PS_AT         0x0004d500ul
+#define V9X_S15_DEPTH_FENCE_AT      0x0004d600ul
+#define V9X_S15_DEPTH_TARGET_AT     0x0004e000ul
+#define V9X_S15_DEPTH_AT            0x0004f000ul
+/* The span cleared and mapped: 16 KiB, room for 16 rows at 1 KiB, so a DB
+ * that pads the pitch still lands inside it (boot 201: Z16 row 0 where the
+ * linear pitch puts it, the other rows not). */
+#define V9X_S15_DEPTH_MAP_DWORDS    4096ul
+#define V9X_S15_DEPTH_CLEAR         0xfffffffful
+#define V9X_S15_DEPTH_RED           0xffff0000ul
+#define V9X_S15_DEPTH_GREEN         0xff00ff00ul
+#define V9X_S15_DEPTH_BLUE          0xff0000fful
+#define V9X_S15_FLOAT_HALF          0x3f000000ul
+#define V9X_S15_FLOAT_QUARTER       0x3e800000ul
+#define V9X_S15_FLOAT_3QUARTERS     0x3f400000ul
+#define V9X_S15_FLOAT_32            0x42000000ul
+#define V9X_S15_Z16_HALF            0x8000ul
+#define V9X_S15_Z16_QUARTER         0x4000ul
+#define V9X_S15_Z24_HALF            0x00800000ul
+#define V9X_S15_Z24_QUARTER         0x00400000ul
+#define V9X_S15_Z24_MASK            0x00fffffful
+#define V9X_S15_DEPTH_FENCE_Z16     0x0d1a0004ul
+#define V9X_S15_DEPTH_FENCE_Z24     0x0d1a0005ul
 #define V9X_S15_FLOAT_64            0x42800000ul
 #define V9X_S15_FLOAT_16            0x41800000ul
 #define V9X_S15_NEAR                2ul
@@ -249,6 +282,7 @@ static DWORD v9x_s15_cp_checks;
 static void v9x_s15_draw_test(void);
 static void v9x_s15_draw_gouraud(HANDLE log);
 static void v9x_s15_draw_texture(HANDLE log);
+static int v9x_s15_draw_depth(HANDLE log, DWORD z24);
 
 static int v9x_s15_ready(void)
 {
@@ -1430,9 +1464,247 @@ static void v9x_s15_draw_texture(HANDLE log)
         v9x_s15_log_text(log, "Result=TEXTURE-TIMEOUT-HALTED\r\n");
     } else if (bad == 0ul) {
         v9x_s15_log_text(log, "Result=TEXTURE-OK\r\n");
+        /* Z24 whatever Z16's buffer showed, unless Z16 halted the CP. */
+        v9x_s15_draw_depth(log, 0ul);
+        if (v9x_s15_cp_running) {
+            v9x_s15_draw_depth(log, 1ul);
+        }
     } else {
         v9x_s15_log_text(log, "Result=TEXTURE-WRONG\r\n");
     }
+}
+
+/* One TL vertex at depth z (float bits), colour flat. */
+static void v9x_s15_tl_vertex_z(DWORD at, DWORD x, DWORD y, DWORD z,
+                                DWORD colour)
+{
+    v9x_s15_tl_vertex(at, x, y, colour);
+    *v9x_s15_window(at + 8ul) = z;
+}
+
+/* A rectangle as two triangles at depth z, six vertices from at, in
+ * v9x_s15_draw_texture's order. */
+static void v9x_s15_depth_rect(DWORD at, DWORD x0, DWORD x1, DWORD z,
+                               DWORD colour)
+{
+    v9x_s15_tl_vertex_z(at + 0ul, x0, 0ul, z, colour);
+    v9x_s15_tl_vertex_z(at + 32ul, x1, 0ul, z, colour);
+    v9x_s15_tl_vertex_z(at + 64ul, x0, V9X_S15_FLOAT_16, z, colour);
+    v9x_s15_tl_vertex_z(at + 96ul, x1, 0ul, z, colour);
+    v9x_s15_tl_vertex_z(at + 128ul, x1, V9X_S15_FLOAT_16, z, colour);
+    v9x_s15_tl_vertex_z(at + 160ul, x0, V9X_S15_FLOAT_16, z, colour);
+}
+
+/*
+ * The depth draw (z24 0: Z16, else Z24 in 32-bit cells), after texture
+ * passed: the TL VS and Gouraud PS with v9x_vi_3d_tl_draw's GFX9 linear
+ * depth. Logs the colour map, the first sample of each half of each row,
+ * and the counts; returns nonzero when both colour and depth are right.
+ */
+static int v9x_s15_draw_depth(HANDLE log, DWORD z24)
+{
+    static v9x_u32 shader[V9X_VI_TL_VS_DWORDS + V9X_VI_GOURAUD_PS_DWORDS];
+    static v9x_u32 dwords[V9X_S15_DRAW_STREAM_DWORDS];
+    struct v9x_vi_pm4 stream;
+    struct v9x_vi_tl_draw draw;
+    DWORD count;
+    DWORD index;
+    DWORD polls;
+    DWORD x;
+    DWORD y;
+    DWORD fence = z24 != 0ul ? V9X_S15_DEPTH_FENCE_Z24
+                             : V9X_S15_DEPTH_FENCE_Z16;
+    DWORD samples_per_row = z24 != 0ul ? V9X_S15_DRAW_WIDTH
+                                       : V9X_S15_DRAW_WIDTH / 2ul;
+    DWORD colour_bad = 0ul;
+    DWORD depth_bad = 0ul;
+    DWORD first_depth_bad = 0xfffffffful;
+    char line[V9X_S15_DRAW_WIDTH + 8];
+
+    v9x_s15_log_text(log, z24 != 0ul ? "[CezanneDepthZ24]\r\n"
+                                     : "[CezanneDepthZ16]\r\n");
+    count = v9x_vi_shader_tl_vs_gfx9(shader);
+    for (index = 0ul; index < count; ++index) {
+        *v9x_s15_window(V9X_S15_DEPTH_VS_AT + index * 4ul) = shader[index];
+    }
+    count = v9x_vi_shader_gouraud_ps(shader);
+    for (index = 0ul; index < count; ++index) {
+        *v9x_s15_window(V9X_S15_DEPTH_PS_AT + index * 4ul) = shader[index];
+    }
+    v9x_s15_depth_rect(V9X_S15_DEPTH_VERTEX_AT, 0ul, V9X_S15_FLOAT_64,
+                       V9X_S15_FLOAT_HALF, V9X_S15_DEPTH_RED);
+    v9x_s15_depth_rect(V9X_S15_DEPTH_VERTEX_AT + 192ul, 0ul,
+                       V9X_S15_FLOAT_32, V9X_S15_FLOAT_3QUARTERS,
+                       V9X_S15_DEPTH_GREEN);
+    v9x_s15_depth_rect(V9X_S15_DEPTH_VERTEX_AT + 384ul, V9X_S15_FLOAT_32,
+                       V9X_S15_FLOAT_64, V9X_S15_FLOAT_QUARTER,
+                       V9X_S15_DEPTH_BLUE);
+    *v9x_s15_window(V9X_S15_DEPTH_FENCE_AT) = 0ul;
+    for (index = 0ul; index < V9X_S15_DRAW_WIDTH * V9X_S15_DRAW_HEIGHT;
+         ++index) {
+        *v9x_s15_window(V9X_S15_DEPTH_TARGET_AT + index * 4ul) =
+            V9X_S15_DRAW_FILL;
+    }
+    for (index = 0ul; index < V9X_S15_DEPTH_MAP_DWORDS; ++index) {
+        *v9x_s15_window(V9X_S15_DEPTH_AT + index * 4ul) =
+            V9X_S15_DEPTH_CLEAR;
+    }
+
+    for (index = 0ul; index < sizeof(draw) / sizeof(DWORD); ++index) {
+        ((DWORD *)&draw)[index] = 0ul;
+    }
+    draw.target_low = v9x_s15_window_low + V9X_S15_DEPTH_TARGET_AT;
+    draw.target_high = v9x_s15_gpu_high;
+    draw.pitch_pixels = V9X_S15_DRAW_WIDTH;
+    draw.height = V9X_S15_DRAW_HEIGHT;
+    draw.format = V9X_VI_CB_FORMAT_8_8_8_8;
+    draw.vs_low = v9x_s15_window_low + V9X_S15_DEPTH_VS_AT;
+    draw.ps_low = v9x_s15_window_low + V9X_S15_DEPTH_PS_AT;
+    draw.shader_high = v9x_s15_gpu_high;
+    draw.vertex_low = v9x_s15_window_low + V9X_S15_DEPTH_VERTEX_AT;
+    draw.vertex_high = v9x_s15_gpu_high;
+    draw.vertex_count = 18ul;
+    draw.fence_low = v9x_s15_window_low + V9X_S15_DEPTH_FENCE_AT;
+    draw.fence_high = v9x_s15_gpu_high;
+    draw.fence_value = fence;
+    draw.depth_low = v9x_s15_window_low + V9X_S15_DEPTH_AT;
+    draw.depth_high = v9x_s15_gpu_high;
+    draw.depth_func = V9X_VI_ZFUNC_LESS;
+    draw.depth_write = 1ul;
+    draw.depth_linear = 1ul;
+    draw.depth_32 = z24;
+    v9x_vi_pm4_init(&stream, dwords, V9X_S15_DRAW_STREAM_DWORDS);
+    stream.gfx9 = 1ul;
+    if (v9x_vi_3d_tl_draw(&stream, &draw) != V9X_STATUS_OK) {
+        v9x_s15_log_text(log, "Result=DEPTH-NOT-BUILT\r\n");
+        return 0;
+    }
+    v9x_s15_log_hex(log, "StreamDwords=", stream.count);
+
+    for (index = 0ul; index < stream.count; ++index) {
+        DWORD at = (v9x_s15_cp_wptr + index) &
+                   (V9X_GFX9_CP_RING_DWORDS - 1ul);
+
+        *v9x_s15_window(V9X_S15_CP_RING_AT + at * 4ul) = dwords[index];
+    }
+    v9x_s15_hdp_flush();
+    v9x_s15_cp_wptr += stream.count;
+    v9x_s15_write32(V9X_GFX9_CP_RB0_WPTR, v9x_s15_cp_wptr);
+    v9x_s15_write32(V9X_GFX9_CP_RB0_WPTR_HI, 0ul);
+    for (polls = 1ul; polls <= V9X_S15_FENCE_POLLS; ++polls) {
+        if (*v9x_s15_window(V9X_S15_DEPTH_FENCE_AT) == fence) {
+            break;
+        }
+    }
+    v9x_s15_hdp_invalidate();
+    v9x_s15_log_hex(log, "Polls=", polls);
+    v9x_s15_log_hex(log, "Fence=", *v9x_s15_window(V9X_S15_DEPTH_FENCE_AT));
+    v9x_s15_log_hex(log, "FaultStatus=",
+                    v9x_s15_read32(V9X_GFXHUB9_FAULT_STATUS));
+
+    /* 'R' red on the left, 'B' blue on the right, 'G' green (the depth
+     * test lost), '.' the fill, '?' anything else. Exact: flat colours. */
+    for (y = 0ul; y < V9X_S15_DRAW_HEIGHT; ++y) {
+        line[0] = 'R';
+        line[1] = 'o';
+        line[2] = 'w';
+        line[3] = (char)('A' + y);
+        line[4] = '=';
+        for (x = 0ul; x < V9X_S15_DRAW_WIDTH; ++x) {
+            DWORD pixel = *v9x_s15_window(V9X_S15_DEPTH_TARGET_AT +
+                                          (y * V9X_S15_DRAW_WIDTH + x) * 4ul);
+            DWORD want = x < V9X_S15_DRAW_WIDTH / 2ul ? V9X_S15_DEPTH_RED
+                                                       : V9X_S15_DEPTH_BLUE;
+
+            if (pixel == want) {
+                line[5ul + x] = x < V9X_S15_DRAW_WIDTH / 2ul ? 'R' : 'B';
+                continue;
+            }
+            line[5ul + x] = pixel == V9X_S15_DRAW_FILL ? '.' :
+                            (pixel == V9X_S15_DEPTH_GREEN ? 'G' : '?');
+            ++colour_bad;
+        }
+        line[5ul + V9X_S15_DRAW_WIDTH] = '\r';
+        line[6ul + V9X_S15_DRAW_WIDTH] = '\n';
+        line[7ul + V9X_S15_DRAW_WIDTH] = '\0';
+        v9x_s15_log_text(log, line);
+    }
+
+    /* The buffer as rows of the target's pitch: Z16 two samples a dword,
+     * Z24 one, the left half's first. */
+    for (y = 0ul; y < V9X_S15_DRAW_HEIGHT; ++y) {
+        for (x = 0ul; x < samples_per_row; ++x) {
+            DWORD cell = *v9x_s15_window(V9X_S15_DEPTH_AT +
+                                         (y * samples_per_row + x) * 4ul);
+            int left = x < samples_per_row / 2ul;
+            int ok;
+
+            if (z24 != 0ul) {
+                ok = (cell & V9X_S15_Z24_MASK) ==
+                     (left ? V9X_S15_Z24_HALF : V9X_S15_Z24_QUARTER);
+            } else {
+                DWORD want = left ? V9X_S15_Z16_HALF : V9X_S15_Z16_QUARTER;
+
+                ok = (cell & 0xfffful) == want && (cell >> 16) == want;
+            }
+            if (!ok && depth_bad++ == 0ul) {
+                first_depth_bad = (y << 16) | x;
+            }
+        }
+    }
+    v9x_s15_log_hex(log, "DepthRow0Left=", *v9x_s15_window(V9X_S15_DEPTH_AT));
+    v9x_s15_log_hex(log, "DepthRow0Right=",
+                    *v9x_s15_window(V9X_S15_DEPTH_AT +
+                                    (samples_per_row / 2ul) * 4ul));
+    v9x_s15_log_hex(log, "DepthRow15Left=",
+                    *v9x_s15_window(V9X_S15_DEPTH_AT +
+                                    15ul * samples_per_row * 4ul));
+    v9x_s15_log_hex(log, "ColourBad=", colour_bad);
+    v9x_s15_log_hex(log, "DepthBad=", depth_bad);
+    v9x_s15_log_hex(log, "FirstDepthBadYX=", first_depth_bad);
+
+    /* Where the DB put the samples, a dword a character over the cleared
+     * span: 'H' both halves (or the low 24 bits) 0.5, 'Q' 0.25, '.' the
+     * clear, '?' anything else; 64 dwords (256 bytes) a line. */
+    for (y = 0ul; y < V9X_S15_DEPTH_MAP_DWORDS / V9X_S15_DRAW_WIDTH; ++y) {
+        line[0] = 'Z';
+        line[1] = (char)('0' + y / 10ul);
+        line[2] = (char)('0' + y % 10ul);
+        line[3] = '=';
+        for (x = 0ul; x < V9X_S15_DRAW_WIDTH; ++x) {
+            DWORD cell = *v9x_s15_window(V9X_S15_DEPTH_AT +
+                                         (y * V9X_S15_DRAW_WIDTH + x) * 4ul);
+            DWORD half = z24 != 0ul ? V9X_S15_Z24_HALF
+                                    : (V9X_S15_Z16_HALF << 16) |
+                                      V9X_S15_Z16_HALF;
+            DWORD quarter = z24 != 0ul ? V9X_S15_Z24_QUARTER
+                                       : (V9X_S15_Z16_QUARTER << 16) |
+                                         V9X_S15_Z16_QUARTER;
+            DWORD value = z24 != 0ul ? cell & V9X_S15_Z24_MASK : cell;
+
+            line[4ul + x] = cell == V9X_S15_DEPTH_CLEAR ? '.' :
+                            value == half ? 'H' :
+                            value == quarter ? 'Q' : '?';
+        }
+        line[4ul + V9X_S15_DRAW_WIDTH] = '\r';
+        line[5ul + V9X_S15_DRAW_WIDTH] = '\n';
+        line[6ul + V9X_S15_DRAW_WIDTH] = '\0';
+        v9x_s15_log_text(log, line);
+    }
+    if (polls > V9X_S15_FENCE_POLLS) {
+        v9x_s15_modify32(V9X_GFX9_CP_ME_CNTL, 0ul, V9X_GFX9_CP_HALTS);
+        v9x_s15_cp_running = 0;
+        v9x_s15_log_text(log, "Result=DEPTH-TIMEOUT-HALTED\r\n");
+        return 0;
+    }
+    if (colour_bad == 0ul && depth_bad == 0ul) {
+        v9x_s15_log_text(log, "Result=DEPTH-OK\r\n");
+        return 1;
+    }
+    v9x_s15_log_text(log, colour_bad == 0ul
+                              ? "Result=DEPTH-COLOUR-OK-BUFFER-WRONG\r\n"
+                              : "Result=DEPTH-WRONG\r\n");
+    return 0;
 }
 
 /* ---- SDMA0 ---------------------------------------------------------- */

@@ -347,7 +347,28 @@ static void test_tl_vs_gfx9(void)
 
 /* Defined further down, with the stream tests. */
 static v9x_u32 walk(const v9x_u32 *dwords, v9x_u32 count);
+static v9x_u32 find_context(const v9x_u32 *dwords, v9x_u32 count, v9x_u32 reg);
 static v9x_u32 buffer[2048];
+
+/* As find_context, the LAST SET_CONTEXT_REG starting at reg: the write
+ * that holds when shared state writes it first. */
+static v9x_u32 find_context_last(const v9x_u32 *dwords, v9x_u32 count,
+                                 v9x_u32 reg)
+{
+    v9x_u32 at = 0ul;
+    v9x_u32 found = 0ul;
+
+    while (at < count) {
+        if ((dwords[at] & 0xff00ul) ==
+                (V9X_VI_P3_SET_CONTEXT_REG << 8) &&
+            dwords[at + 1ul] == reg - V9X_VI_CONTEXT_REG_START) {
+            found = at + 2ul;
+        }
+        at += dwords[at] == V9X_VI_RING_NOP ? 1ul :
+              ((dwords[at] >> 16) & 0x3ffful) + 2ul;
+    }
+    return found;
+}
 
 /* A Gouraud TL draw in GFX9 mode: six vertices, no depth or texture,
  * built with GFX9's packets (ACQUIRE_MEM first, RELEASE_MEM last); depth
@@ -380,11 +401,69 @@ static void test_tl_draw_gfx9(void)
     CHECK(buffer[stream.count - 8ul] == 0xc0064900ul);
     CHECK(buffer[stream.count - 3ul] == 0x0d1a0002ul);
 
+    /* Depth on GFX9 only linear (SW_MODE 0), the measurement Phase 3 of
+     * docs\plans\ati-cezanne-gfx9-3d.md asks for: a tiled request, or
+     * stencil, is refused. */
     draw.depth_low = 0x0f84a000ul;
+    draw.depth_high = 0xf4ul;
+    draw.depth_func = V9X_VI_ZFUNC_LESS;
+    draw.depth_write = 1ul;
     v9x_vi_pm4_init(&stream, buffer, 2048ul);
     stream.gfx9 = 1ul;
     CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_INVALID_ARGUMENT);
+    draw.depth_linear = 1ul;
+    draw.stencil_low = 0x0f84c000ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_INVALID_ARGUMENT);
+    draw.stencil_low = 0ul;
+
+    /* Built: GC 9's DB layout (Linux v6.12 gc_9_0_offset.h, _sh_mask.h).
+     * DB_DEPTH_SIZE (A007h) X_MAX 13:0 and Y_MAX 29:16; DB_Z_INFO (A00Eh)
+     * FORMAT Z_16 (1), SW_MODE 7:4 0; then STENCIL_INFO invalid and the
+     * read and write bases with their _HI halves (address bits 47:40);
+     * DB_Z_INFO2 and DB_STENCIL_INFO2 (A01Ah, A01Bh) EPITCH, the pitch
+     * less one. The last writes are the ones that hold. */
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    CHECK(walk(buffer, stream.count) != 0ul);
+    {
+        v9x_u32 at = find_context_last(buffer, stream.count, 0xa00eul);
+
+        CHECK(at != 0ul);
+        CHECK(((buffer[at - 2ul] >> 16) & 0x3ffful) == 10ul);
+        CHECK(buffer[at + 0ul] == 1ul);
+        CHECK(buffer[at + 1ul] == 0ul);
+        CHECK(buffer[at + 2ul] == 0xf40f84a0ul);
+        CHECK(buffer[at + 3ul] == 0ul);
+        CHECK(buffer[at + 4ul] == 0xf40f84a0ul);
+        CHECK(buffer[at + 5ul] == 0ul);
+        CHECK(buffer[at + 6ul] == 0xf40f84a0ul);
+        CHECK(buffer[at + 7ul] == 0ul);
+        CHECK(buffer[at + 8ul] == 0xf40f84a0ul);
+        CHECK(buffer[at + 9ul] == 0ul);
+        at = find_context_last(buffer, stream.count, 0xa007ul);
+        CHECK(at != 0ul && buffer[at] == (63ul | (15ul << 16)));
+        at = find_context_last(buffer, stream.count, 0xa01aul);
+        CHECK(at != 0ul && buffer[at] == 63ul && buffer[at + 1ul] == 63ul);
+        /* No VI DB_DEPTH_INFO run (A00Fh is STENCIL_INFO on GFX9). */
+        CHECK(find_context(buffer, stream.count, 0xa00ful) == 0ul);
+        /* DB_DEPTH_CONTROL: Z_ENABLE, Z_WRITE, ZFUNC LESS (1 at 6:4). */
+        at = find_context_last(buffer, stream.count, 0xa200ul);
+        CHECK(at != 0ul && buffer[at] == 0x00000016ul);
+    }
+
+    /* Z24: FORMAT Z_24 (2). */
+    draw.depth_32 = 1ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    CHECK(buffer[find_context_last(buffer, stream.count, 0xa00eul)] == 2ul);
+    draw.depth_32 = 0ul;
+    draw.depth_linear = 0ul;
     draw.depth_low = 0ul;
+    draw.depth_high = 0ul;
 
     /* A linear, single-level 2D texture: GFX9's T# keeps VI's fields
      * where VI has them (Mesa sid.h), word 3's 24:20 being SW_MODE, 0 for
