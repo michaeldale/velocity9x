@@ -77,7 +77,7 @@ Phase 3 step 2, a linear A8R8G8B8 texture, point-sampled: **done at boot 200** (
 
 Phase 3 step 3, linear depth: **measured at boots 201-202** (2026-12-18, same record). The DB tests and writes depth on a SW_MODE 0 surface without a fault, but does not address it as rows of the pitch (Z16 keeps every row in the first row's 128 bytes; Z24 eight rows 512 bytes apart). A linear Z buffer is not usable; **Decision 2 below is due** before depth continues.
 
-Phase 1's open cases, 2026-12-18: after the owner's full-screen DOS box (boot 200) the next scratch check passed (CP-RUNNING, read pointer equal to write pointer). A run of more than a few minutes: see the same record's addendum.
+Phase 1's open cases, 2026-12-18: after the owner's full-screen DOS box (boot 200) the next scratch check passed (CP-RUNNING, read pointer equal to write pointer). A run of half an hour (boot 202): check 6 passed at 31 minutes' uptime (same record).
 
 Phase 2, the first draw: **done at boot 159** (2026-12-12): a solid
 rectangle through the shader core into a linear 32 bpp target, every

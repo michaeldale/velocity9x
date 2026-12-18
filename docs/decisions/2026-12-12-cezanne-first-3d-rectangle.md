@@ -133,3 +133,18 @@ hides the aliasing. A linear Z buffer is not usable on GFX9, as Mesa
 assumes. The plan's Decision 2 is now due: port Mesa addrlib's GFX9 Z
 swizzle equations, or ship without a CPU-lockable Z buffer. Not tried:
 other EPITCH or DB_DEPTH_SIZE values with SW_MODE 0.
+
+## Phase 1's open cases (boots 200 and 202, 2026-12-18)
+
+- DOS box: the owner opened a full-screen MS-DOS Prompt, ran DIR and
+  EXIT (boot 200, the agent does not drive DOS on this machine); the next
+  V9XDDP's scratch check answered C0DE0003, CP-RUNNING, read pointer equal
+  to write pointer.
+- A longer run: boot 202, the CP left running by the first DirectDraw
+  start at about 12:14 UTC, the owner using the PC (DxDiag's DirectDraw
+  test among it); V9XDDP at 31 minutes' uptime: check 6, C0DE0006 in 2
+  polls, CP-RUNNING, GRBM idle.
+
+Captures: [`../probe/cezanne-gfx9-3d-phase1-dosbox-2026-12-18/`](../probe/cezanne-gfx9-3d-phase1-dosbox-2026-12-18/).
+Phase 1's gate is met for these cases; the read-pointer reset on a
+second ring setup in one boot is still unneeded and untried.
