@@ -148,3 +148,38 @@ other EPITCH or DB_DEPTH_SIZE values with SW_MODE 0.
 Captures: [`../probe/cezanne-gfx9-3d-phase1-dosbox-2026-12-18/`](../probe/cezanne-gfx9-3d-phase1-dosbox-2026-12-18/).
 Phase 1's gate is met for these cases; the read-pointer reset on a
 second ring setup in one boot is still unneeded and untried.
+
+## Phase 3, step 4: SW_4KB_Z depth (boot 206, 2026-12-19)
+
+Decision 2 taken as "port addrlib" (`93ac8475`): GFX9 depth is now
+SW_MODE 4 (SW_4KB_Z, 4 KiB Z-order blocks, no pipe or bank XOR), sized
+and addressed by `gfx9_zorder.c`. The check replaced: Z cleared to 1.0,
+a red plane over the 64x16 target with z = n / 256 at element n =
+2x + 8y + 5 (0 to 0.5 left to right and top to bottom), then a blue
+rectangle at 0.5, LESS with writes. Expected: red where n < 128, blue
+elsewhere; every depth element, read through the equation, within
+tolerance of min(n / 256, 0.5); rows 16-31 of the aligned surface still
+cleared; the rest of a 16 KiB span at 4F000h still FFFFFFFFh. Z16, then
+Z24 in 32-bit cells. Only V9XHAL.DLL replaced (WININIT rename, hash
+matched, staged file gone), agent `reboot` (205 to 206), V9XDDP run.
+Captures: [`../probe/cezanne-gfx9-3d-phase3-zorder-2026-12-19/`](../probe/cezanne-gfx9-3d-phase3-zorder-2026-12-19/).
+
+- PSP load status 0 for all images, CP-RAN then CP-RUNNING; DRAW-OK,
+  GOURAUD-OK, TEXTURE-OK as before.
+- **Z16 DEPTH-OK**: pitch 64, aligned height 32, 4096 bytes. Corners
+  0500h (x0 y0, 5/256), 7D00h (x0 y15, 125/256), 8000h (x63 y0, held at
+  0.5 by the blue rectangle). WorstError 0, ColourBad 0, DepthBad 0,
+  OutsideBad 0. The colour grid shows the diagonal edge where n = 128.
+- **Z24 DEPTH-OK**: 8192 bytes, corners 050000h, 7D0000h, 800000h,
+  WorstError 0 and every count 0.
+- No GFXHUB fault, fences in 21-22 polls.
+
+So the DB addresses a SW_4KB_Z surface exactly as addrlib's equation
+says, for 2 and 4-byte elements, and the boot-202 aliasing was the
+linear mode, not the register setup. Every element was exact, not just
+within tolerance. Z24's 64-wide target spans two 32x32 blocks, so the
+step from one block to the next along a row is covered; Z16's fits in
+one 64x32 block. Not covered: more than one row of blocks (the
+block-row stride, pitch / block width blocks per row), stencil, compressed depth (HTILE), and a CPU write read back by
+the DB. Phase 3 is done; next is Phase 5's D3D HAL, whose Z locks use the
+same equation.
