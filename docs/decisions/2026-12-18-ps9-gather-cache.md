@@ -84,6 +84,26 @@ its runs here. So whether the cache has anything to do with it is open:
 the failures came before 3DMark03 drew anything, and the cache runs only
 in drawing.
 
+### Follow-up, 2026-12-19: the failures follow the VelocityCore driver
+
+Boots 527 and 528 fell inside a session of VelocityCore's own that was
+working on the 4570, and that session left its `VELCORE.VXD` updated in
+place. Later the same night, on a HAL from the local measurement branch,
+which does not contain this cache:
+- 3DMark03 stopped at the same "Timer hardware not found" on boots 530,
+  531 and 532, the last with VelocityCore's registry `Off=1`;
+- after `VCSETUP /remove` it started and finished (774, boot 533);
+- after a fresh `VCSETUP /install` of VelocityCore b8c79c3's package,
+  whose `VELCORE.VXD` hash-matched, it started and finished (777, boot
+  534), and on boot 535 also straight after 3DMark 2000 (774), the
+  sequence that failed on boot 530.
+
+So the message reproduces without the cache and goes away when
+VelocityCore's driver is reinstalled. The failures above belong with that
+driver state, not with the cache. What the in-place driver was is not
+known; that is for VelocityCore to find. Boot 528's loss of the network
+was not reproduced, so it is attributed by timing only.
+
 ## Not checked
 
 - The cache's hit rate.
