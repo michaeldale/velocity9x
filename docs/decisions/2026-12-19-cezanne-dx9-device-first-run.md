@@ -243,6 +243,17 @@ the boot 230 set kept off the machine). V9XD9 158 PASS, 0 FAIL; V9XD32
 builds (the DRV from a946cc4c, the others from before this branch's
 DX9 work).
 
+Boot 245 (2026-12-20): the whole ati set from 40d92b92, the merge of
+carrizo-dx9 (the t630's Carrizo DirectX 9 work), all six files
+hash-matched, built by a passing run-checks.ps1
+([reports](../probe/cezanne-merge-carrizo-2026-12-20/)):
+- V9XDDP: COMPLETE.
+- V9XD9 (rebuilt with the merge's format rows): 158 PASS, 0 FAIL. The
+  new rows show DXT1/3/5 textures and cubes available and DXT volumes
+  refused (D3DERR_NOTAVAILABLE).
+- V9XD32: Result=PASS, 34 PASS and 0 FAIL at both 32 and 16 bpp.
+The merge left the Cezanne's results as they were.
+
 ## Owner reports (chat, 2026-12-19, on the boot 211-217 builds)
 
 Need for Speed: Porsche "works the first time with this configuration",
