@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-20 Carrizo D24S8 stencil on the t630: T24 PASS at 32 and 16 bpp, V9XD9 Stencil9 PASS (137 rows), 3DMark03's stencil warning gone; PoolZ9's 3DMark03-sized device is out of video memory in the row's 16 MiB mapping](2026-12-20-carrizo-d24s8-stencil.md)
 - [2026-12-20 Carrizo framebuffer alpha on the t630: V9XD9 Result=PASS with Alpha9 passing (120 rows); 3DMark03 now warns only of cubes, DXT and stencil, reaches its menu, and did not report "Timer hardware not found" on boot 10](2026-12-20-carrizo-framebuffer-alpha.md)
 - [2026-12-19 Carrizo pixel shaders and DDI 8 on the t630: V9XD9 Result=PASS at PS 2.0 (116 rows; stencil, volume and SM3 not claimed yet) and V9XD32 T19 PASS at 32 and 16 bpp, after the decal stage (color_input) was claimed as on the Cezanne](2026-12-19-carrizo-pixel-shaders-ddi8.md)
 - [2026-12-19 Carrizo two texture stages on the t630: V9XD32 PASS at 32 and 16 bpp (T12 engine-two-unit) after a GFX8 strided V#'s NUM_RECORDS went to bytes; in vertices every record past the first read 0 and stage 1 sampled one texel](2026-12-19-carrizo-two-stages-gfx8-num-records.md)

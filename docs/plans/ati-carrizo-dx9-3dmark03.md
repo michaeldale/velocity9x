@@ -79,7 +79,7 @@ M-JJN1ZZ runs the same gates when it is reachable.
 3. **Framebuffer alpha.** Done 2026-12-20 ([record](../decisions/2026-12-20-carrizo-framebuffer-alpha.md)): Alpha9 PASS, 3DMark03's warning 4 gone; no timer error on boot 10. `alpha_targets` 1 (CB_TARGET_MASK bit 3,
    DESTALPHA read). Gate: V9XD9's destination-alpha rows; 3DMark03's
    warning 4 gone.
-4. **Stencil.** D24S8, the plane beside the Z24; on GFX8
+4. **Stencil.** Done 2026-12-20 ([record](../decisions/2026-12-20-carrizo-d24s8-stencil.md)): T24 PASS at 32 and 16 bpp, Stencil9 PASS; the stencil takes the depth's GB_TILE_MODE5 (1D thin, depth micro-tiling), no code change. D24S8, the plane beside the Z24; on GFX8
    DB_STENCIL_INFO takes a TILE_MODE_INDEX, so check which index the
    Oland's code writes against our table. Gate: V9XD32 T24 at 32 and
    16 bpp.
@@ -91,6 +91,13 @@ M-JJN1ZZ runs the same gates when it is reachable.
 7. **Indexed draws.** `indexed_two_units` and the indexed pool;
    VGT's INDEX_TYPE packet is GFX8's own, so the Oland's route stands.
    Gate: V9XD32 and V9XD9 unchanged, 3DMark 2001 SE completes.
+7b. **Video memory.** Added 2026-12-20: the Carrizo row maps the
+   family's 16 MiB (`VideoMemoryBytes`), so the heap is 16 MiB and
+   V9XD9's PoolZ9 (a 1920x1080 X8R8G8B8 + D24S8 device, 3DMark03's
+   arrangement) is out of video memory. Read the t630's carve-out, then
+   map it as 4ac88433 did for the Cezanne, minding whatever the CP's
+   ring window and firmware take. Gate: PoolZ9 PASS,
+   `AvailableTextureMem` near the carve-out, V9XD32 unchanged.
 8. **3DMark03.** All four game tests, the CPU and feature tests, on a
    32 bpp desktop. Record the score; do not compare it.
 
