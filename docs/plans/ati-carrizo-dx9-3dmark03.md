@@ -83,11 +83,13 @@ M-JJN1ZZ runs the same gates when it is reachable.
    DB_STENCIL_INFO takes a TILE_MODE_INDEX, so check which index the
    Oland's code writes against our table. Gate: V9XD32 T24 at 32 and
    16 bpp.
-5. **DXT.** BC1-3 in 1D thin tiles; a probe first, that the GFX8
+5. **DXT.** Done 2026-12-20 ([record](../decisions/2026-12-20-carrizo-dxt.md)): T19 Dxt1/3/5 PASS; 3DMark03's DXT warning stays, with DXT textures accepted by CheckDeviceFormat and only DXT cubes and volumes refused, so re-check it after step 6. BC1-3 in 1D thin tiles; a probe first, that the GFX8
    sampler reads the Oland's layout (the Oland's was V9XSICP
    `/ps11:6-8`). Gate: T19's DXT rows; 3DMark 2001 SE's texture tests.
 6. **Cubes, volumes, L16.** The Oland's eight face slots, volume
-   placement and `luminance16`. Gate: V9XD9's cube and volume rows.
+   placement and `luminance16`. Gate: V9XD9's cube and volume rows;
+   V9XD9 Formats9's DXT cube and volume answers, and whether 3DMark03's
+   DXT warning goes with them.
 7. **Indexed draws.** `indexed_two_units` and the indexed pool;
    VGT's INDEX_TYPE packet is GFX8's own, so the Oland's route stands.
    Gate: V9XD32 and V9XD9 unchanged, 3DMark 2001 SE completes.
