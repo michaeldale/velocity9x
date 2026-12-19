@@ -15,6 +15,7 @@
 
 #include "velocity9x/cezanne_microcode.h"
 #include "velocity9x/psp12.h"
+#include "velocity9x/vi_sdma.h"
 
 static unsigned int psp12_failures = 0u;
 
@@ -217,8 +218,28 @@ static void test_psp12_commands(void)
     PSPCHECK(cmd[V9X_PSP12_RESP_STATUS] == 0ul);
 }
 
+/*
+ * The TMR's place in the carve-out: right below the CP's window
+ * (vi_sdma.h, 240 MiB), on the PSP's alignment, so the DirectDraw heap
+ * can run from the framebuffer up to it (cezanne_engine16.c's map_bytes)
+ * rather than stop at 64 MiB. GTA San Andreas quit with VBE's 48 MiB
+ * mapped as 16 (docs\issues\2026-12-19-cezanne-gta-sa-quits-before-
+ * menu.md).
+ */
+static void test_psp12_tmr_place(void)
+{
+    /* Through a volatile: an all-constant check is unreachable code to
+     * Watcom. */
+    volatile v9x_u32 tmr = V9X_PSP12_TMR_CARVEOUT_OFFSET;
+
+    PSPCHECK(tmr + V9X_PSP12_TMR_BYTES == V9X_VI_RING_WINDOW_OFFSET);
+    PSPCHECK((tmr % V9X_PSP12_TMR_ALIGN) == 0ul);
+    PSPCHECK(tmr > 0x04000000ul);
+}
+
 unsigned int v9x_run_psp12_tests(void)
 {
+    test_psp12_tmr_place();
     test_psp12_load_list();
     test_psp12_bad_headers();
     test_psp12_addresses();

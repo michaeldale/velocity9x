@@ -1,6 +1,8 @@
 # Cezanne: GTA San Andreas quits after its title screen, before the menu
 
-Date: 2026-12-19. Status: open; cause not found. M-VEYK4N (GitHub issue
+Date: 2026-12-19. Status: open. The quit stopped once the heap grew
+from 16 to 236 MiB (boot 234); the game now hangs at its title screen.
+M-VEYK4N (GitHub issue
 27, Ryzen 9 5900HX, Cezanne `1002:1638`, Windows 98 SE on ReBIOS),
 branch `cezanne-outstanding` (99ed2910, all six ati files, boot 231).
 
@@ -49,8 +51,26 @@ current) and boot 231 (all six files current).
 3. The spray video: sound without picture points at the video path
    (DirectShow's renderer), which may be unrelated to the exit.
 
-## Next
+## The heap made 236 MiB (boots 233-234)
 
-Measure before changing: the game's exit code, and the heap's free
-space and any refused creations at the moment it quits. If memory runs
-out, size the Cezanne's heap from what BAR0 reaches.
+Michael chose to enlarge the heap before measuring. The row now maps
+the carve-out up to the TMR, which moved from 64 MiB to just below the
+CP's window (236-240 MiB). The CPU writes that window through BAR0 at
+240 MiB on this card, so BAR0 reaches past 244 MiB and is the full
+256 MiB the engine already assumed. The family's 16 MiB mapping had
+held the heap to 16 MiB, not VBE's 48: the panel's 48 is VBE's report.
+
+Boot 233: `DpmiMap=0ec00000:ok`, `VddReserve ... vram=247463936`
+(236 MiB), SETUP_TMR status 0 at the new place, every firmware load
+and the engine's draw, texture and depth checks passed. Boot 234 (the
+machine restarted once more in between; the owner was playing):
+V9XD32 `Result=PASS` at 32 and 16 bpp, `AvailableTextureMem` 0EA00000h
+(234 MiB). V9XD9 run while the owner had GTA open: 123 PASS, 35 FAIL
+(Draw among them); run again with nothing else open: **158 PASS, 0
+FAIL**.
+
+GTA SA on boot 234, the owner: the game **no longer quits**. It stops
+at the title screen, and moving the mouse paints the title black where
+the cursor passes: a hang with the cursor still drawn. That fits
+memory having been the reason it quit, though the exit itself was never
+measured. The hang is the next fault.

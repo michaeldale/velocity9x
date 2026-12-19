@@ -64,6 +64,12 @@ struct v9x_soc15_addr {
 #define V9X_PSP12_TMR_BYTES         0x00400000ul
 #define V9X_PSP12_TMR_ALIGN         0x00100000ul
 #define V9X_PSP12_TMR_VIRT_PHY_ADDR 0x00000002ul
+/* Where eng_soc15.c puts the TMR in the carve-out: right below the CP's
+ * window (vi_sdma.h's V9X_VI_RING_WINDOW_OFFSET, 240 MiB), so the
+ * DirectDraw heap runs from the framebuffer up to here, 236 MiB, inside
+ * BAR0's 256 MiB (cezanne_engine16.c's map_bytes). It was at 64 MiB,
+ * which kept the heap to VBE's 48 MiB mapped as 16. */
+#define V9X_PSP12_TMR_CARVEOUT_OFFSET 0x0ec00000ul
 
 /* psp_gfx_fw_type, the ones GC 9.3 and SDMA 4.1 load. */
 #define V9X_PSP12_FW_CP_ME          1ul

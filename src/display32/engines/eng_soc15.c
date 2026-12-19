@@ -234,8 +234,9 @@
 #define V9X_S15_DRAW_STREAM_DWORDS  512ul
 #define V9X_S15_DR_LOG_PATH         V9X_DIAG_PATH("V9XS15DR.TXT")
 
-/* The TMR in the carve-out, outside the heap and the window. */
-#define V9X_S15_TMR_OFFSET          0x04000000ul
+/* The TMR in the carve-out, outside the heap and the window: right below
+ * the window, the heap's ceiling (psp12.h). */
+#define V9X_S15_TMR_OFFSET          V9X_PSP12_TMR_CARVEOUT_OFFSET
 
 /* Bounded waits, as register or memory reads. The probe's slowest load
  * (the MEC) fenced in 13,759 polls, ring create and destroy in well under

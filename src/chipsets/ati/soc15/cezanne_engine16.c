@@ -35,6 +35,7 @@
 #include "velocity9x/hw16.h"
 #include "velocity9x/engine_abi.h"
 #include "velocity9x/leaf16.h"
+#include "velocity9x/psp12.h"
 
 /* The register window and the engine window, as the mini-VDD maps them and
  * eng_soc15.c requires them. */
@@ -191,7 +192,15 @@ const V9X_HW16_DEVICE v9x_soc15_cezanne_device = {
      * 1600x1200x16 (3200) sheared (docs\decisions\
      * 2026-12-18-cezanne-scanout-pitch-256.md). */
     V9X_HW16_PITCH_ROUND_256,
-    0ul,                    /* map_bytes: the family's 16 MiB */
+    /* map_bytes: the carve-out up to the TMR (psp12.h), 236 MiB inside
+     * BAR0's 256 MiB, which the CPU reaches up to the CP's window at
+     * 240 MiB on this card; the heap takes all of it
+     * (v9x_ati_measure_video_memory). The family's 16 MiB held the heap
+     * to that, and VBE says 48 of a 512 MiB carve-out
+     * (docs\issues\2026-12-19-cezanne-gta-sa-quits-before-menu.md). A
+     * refused mapping is halved by enable16.c's tier-0 retry and the heap
+     * follows it. */
+    V9X_PSP12_TMR_CARVEOUT_OFFSET,
     0,                      /* engine_reserve_offset */
     0u,                     /* write_combine: nothing written */
     0,                      /* write_combine_fallback */
