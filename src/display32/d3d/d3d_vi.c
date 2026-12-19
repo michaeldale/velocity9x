@@ -104,10 +104,9 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_limits = {
  * VS, whose words are GCN 3's (vi_cp.c), step 1 of docs\plans\
  * ati-carrizo-dx9-3dmark03.md; pixel shaders and the DirectX 9 blend,
  * bias, sampler, size and point features, step 2; alpha targets, step 3;
- * D24S8 stencil, one- and two-sided, step 4; DXT, step 5. The Oland's
- * other limits follow one step at a time, each after its gate on the
- * t630: cubes, volumes and L16 (6), indexed draws (7). Without volumes the
- * PS 3.0 list is not whole, so the core claims PS 2.0 (d3d_core.c).
+ * D24S8 stencil, one- and two-sided, step 4; DXT, step 5; cubes, volumes
+ * and L16, step 6, which make the PS 3.0 list whole (d3d_core.c). Indexed
+ * draws (step 7) follow after their gate on the t630.
  */
 static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_carrizo_limits = {
     16ul,           /* target_bits_per_pixel */
@@ -143,22 +142,25 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_carrizo_limits = {
     /* stencil_bits: D24S8's plane beside the Z24, as the Oland's (step 4):
      * DB_STENCIL_INFO STENCIL_8 in the depth's GB_TILE_MODE5 (vi_3d.c) */
     8ul,
-    /* dx9_features: the Oland's, less VOLUME (step 6); PS30 names the
-     * lowering, claimed with the whole list */
+    /* dx9_features: the Oland's whole list, volumes in step 6, so PS 3.0
+     * is claimed */
     V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER |
-        V9X_D3D_DX9_SIZE | V9X_D3D_DX9_STENCIL | V9X_D3D_DX9_POINT |
-        V9X_D3D_DX9_PS30,
+        V9X_D3D_DX9_SIZE | V9X_D3D_DX9_STENCIL | V9X_D3D_DX9_VOLUME |
+        V9X_D3D_DX9_POINT | V9X_D3D_DX9_PS30,
     /* alpha_targets: an A8R8G8B8 target's alpha written and read by
      * DESTALPHA, as the Oland's (step 3) */
     1ul,
-    0ul,            /* luminance16: step 6 */
+    1ul,            /* luminance16: 3DMark03's volume format, step 6 */
     0ul,            /* depth32_shift */
     /* color_input: the built PS's V9X_VI_PS_INPUT, as the Cezanne's;
      * without it V9XD9's TexAlpha9Decal read the vertex's green, FF00FC00
      * (t630, boot 8) */
     1ul,
     0ul,            /* specular_fog_program */
-    1ul             /* cube_textures_off: step 6 */
+    /* cube_textures_off: cubes placed in the Oland's linear layout, eight
+     * face slots a level once there are levels (v9x_vi_3d_cube_layout),
+     * step 6 */
+    0ul
 };
 
 /*
