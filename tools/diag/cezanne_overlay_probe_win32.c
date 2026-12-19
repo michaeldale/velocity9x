@@ -15,8 +15,11 @@
  * smaller rectangle is the next step, once this one is seen.
  *
  *   V9XOVL state          read only: pipe 1, MPC and lock state
- *   V9XOVL show [seconds] the pattern for that long (default 8, max 60),
- *                         then removed
+ *   V9XOVL show [seconds [x y width height]]
+ *                         the pattern for that long (default 8, max 60),
+ *                         then removed; in that rectangle of the desktop
+ *                         (desktop pixels), the whole desktop if left out
+ *   V9XOVL blank | gate   the last two steps of removal, one at a time
  *
  * The surface is an off-screen DirectDraw surface in video memory, the
  * desktop's size and format, filled with colour bars, a white frame and a
@@ -100,6 +103,10 @@
 #define V9X_HUBPREQ1_EARLIEST          0x0ef04ul
 #define V9X_HUBPREQ1_EARLIEST_HIGH     0x0ef08ul
 #define V9X_DPP_TOP1_DPP_CONTROL       0x10bc0ul
+#define V9X_DSCL1_AUTOCAL              0x10ca0ul
+#define V9X_DSCL1_RECOUT_START         0x10cb4ul
+#define V9X_DSCL1_RECOUT_SIZE          0x10cb8ul
+#define V9X_HUBP1_SEC_VIEWPORT_DIM     0x0ee28ul
 #define V9X_MPCC1_TOP_SEL              0x11d30ul
 #define V9X_MPCC1_BOT_SEL              0x11d34ul
 #define V9X_MPCC1_OPP_ID               0x11d38ul
@@ -133,6 +140,11 @@
 #define V9X_OTG_LOCK_STATUS           0x00000100ul
 #define V9X_OTG_LOCK_SEL              0x00000007ul
 #define V9X_PG_STATUS                 0xc0000000ul
+#define V9X_AUTOCAL_MODE              0x00000003ul
+#define V9X_AUTOCAL_AUTOSCALE         0x00000001ul  /* dcn10_dpp.c enum */
+/* RECOUT_START X 12:0, Y 28:16; RECOUT_SIZE and the viewport dimension
+ * width 13:0, height 29:16. */
+#define V9X_FIELD_LOW                 0x00003ffful
 
 /* The polls OVL.VXD allows; a lock status takes microseconds. */
 #define V9X_WAIT_POLLS                50000ul
@@ -244,6 +256,14 @@ static DWORD v9x_found_control;
 static DWORD v9x_pipe0_low;
 static DWORD v9x_pipe0_high;
 static DWORD v9x_pipe0_viewport;
+static DWORD v9x_pipe0_recout;
+
+/* The overlay's rectangle in desktop pixels; width 0 means the whole
+ * desktop. */
+static DWORD v9x_rect_x;
+static DWORD v9x_rect_y;
+static DWORD v9x_rect_w;
+static DWORD v9x_rect_h;
 
 static DWORD v9x_config_read(DWORD device, DWORD offset)
 {
@@ -493,6 +513,8 @@ static int v9x_pre(void)
     v9x_read(V9X_DPPCLK1_DTO_PARAM, "DPPCLK1 DTO");                  /* 19 */
     v9x_read(V9X_DPPCLK_DTO_CTRL, "DPPCLK DTO control");             /* 20 */
     v9x_read(V9X_DPP0(V9X_DPP_TOP1_DPP_CONTROL), "DPP_TOP0");        /* 21 */
+    v9x_read(V9X_DPP0(V9X_DSCL1_RECOUT_SIZE), "DSCL0 RECOUT size");  /* 22 */
+    v9x_read(V9X_DPP0(V9X_DSCL1_AUTOCAL), "DSCL0 autocal");          /* 23 */
     if (!v9x_run("pre")) {
         return 0;
     }
@@ -503,6 +525,15 @@ static int v9x_pre(void)
     v9x_pipe0_low = v9x_result.after[13];
     v9x_pipe0_high = v9x_result.after[14];
     v9x_pipe0_viewport = v9x_result.after[15];
+    v9x_pipe0_recout = v9x_result.after[22];
+
+    /* The rectangle maps through pipe 0's scaling, which the hardware
+     * works out itself (AUTOCAL_MODE_AUTOSCALE, boot 239): without it
+     * the copied ratio registers (0) would mean nothing. */
+    if ((v9x_result.after[23] & V9X_AUTOCAL_MODE) != V9X_AUTOCAL_AUTOSCALE) {
+        v9x_text("Report", "Refused", "pipe 0 scaler not in autoscale");
+        return 0;
+    }
 
     if ((v9x_result.after[0] & V9X_OTG_LOCK_SEL) != 0ul ||
         (v9x_result.after[1] & V9X_OTG_LOCK) != 0ul) {
@@ -566,8 +597,24 @@ static void v9x_pattern(BYTE *bits, DWORD pitch, DWORD width, DWORD height,
 }
 
 /* up A, under OTG 0's lock. */
+/* Desktop pixels to panel pixels along one axis, by pipe 0's own
+ * viewport-to-RECOUT ratio. */
+static DWORD v9x_to_panel(DWORD value, DWORD desktop, DWORD panel)
+{
+    return (value * panel) / desktop;
+}
+
 static void v9x_build_up_a(DWORD low, DWORD high, DWORD pitch_pixels)
 {
+    DWORD desk_w = v9x_pipe0_viewport & V9X_FIELD_LOW;
+    DWORD desk_h = (v9x_pipe0_viewport >> 16) & V9X_FIELD_LOW;
+    DWORD panel_w = v9x_pipe0_recout & V9X_FIELD_LOW;
+    DWORD panel_h = (v9x_pipe0_recout >> 16) & V9X_FIELD_LOW;
+    DWORD out_x = v9x_to_panel(v9x_rect_x, desk_w, panel_w);
+    DWORD out_y = v9x_to_panel(v9x_rect_y, desk_h, panel_h);
+    DWORD out_w = v9x_to_panel(v9x_rect_w, desk_w, panel_w);
+    DWORD out_h = v9x_to_panel(v9x_rect_h, desk_h, panel_h);
+
     v9x_begin();
     v9x_lock();
 
@@ -588,6 +635,20 @@ static void v9x_build_up_a(DWORD low, DWORD high, DWORD pitch_pixels)
 
     v9x_copy_ranges(v9x_dpp_copies, V9X_COUNT_OF(v9x_dpp_copies),
                     V9X_DPP_STRIDE, "copy DPP");
+
+    /* The rectangle: the source is the whole surface (the viewport, PRI
+     * and SEC alike), its place on the panel DPP1's RECOUT. The scaler
+     * stays in autoscale, as copied from pipe 0, and derives the ratio
+     * from the two. MPC_SIZE stays pipe 0's (the stream's size): outside
+     * RECOUT, MPCC1 passes MPCC0 through. */
+    v9x_rmw(V9X_HUBP1_PRI_VIEWPORT_DIM, 0ul, (v9x_rect_h << 16) | v9x_rect_w,
+            "viewport size");
+    v9x_rmw(V9X_HUBP1_SEC_VIEWPORT_DIM, 0ul, (v9x_rect_h << 16) | v9x_rect_w,
+            "secondary viewport size");
+    v9x_rmw(V9X_DSCL1_RECOUT_START, 0ul, (out_y << 16) | out_x,
+            "RECOUT start");
+    v9x_rmw(V9X_DSCL1_RECOUT_SIZE, 0ul, (out_h << 16) | out_w,
+            "RECOUT size");
 
     /* MPCC1 above MPCC0 (mpc1_insert_plane, insert above): DPP1 on top,
      * MPCC0 below, OPP 0, blending with MPCC0's alpha settings (global
@@ -733,6 +794,36 @@ static DWORD v9x_seconds(const char *at)
     return value;
 }
 
+/* Reads a decimal number at *at and moves past it and any spaces after;
+ * 0 when there is none. */
+static DWORD v9x_number(const char **at)
+{
+    DWORD value = 0ul;
+
+    while (**at >= '0' && **at <= '9' && value < 100000ul) {
+        value = value * 10ul + (DWORD)(**at - '0');
+        ++*at;
+    }
+    while (**at == ' ' || **at == '\t') {
+        ++*at;
+    }
+    return value;
+}
+
+/* show [seconds [x y width height]]: the rectangle in desktop pixels,
+ * the whole desktop when left out. Returns the seconds. */
+static DWORD v9x_show_args(const char *rest)
+{
+    DWORD seconds = v9x_seconds(rest);
+
+    (void)v9x_number(&rest);
+    v9x_rect_x = v9x_number(&rest);
+    v9x_rect_y = v9x_number(&rest);
+    v9x_rect_w = v9x_number(&rest);
+    v9x_rect_h = v9x_number(&rest);
+    return seconds;
+}
+
 /* No C runtime is linked: ZeroMemory would pull in memset. */
 static void v9x_zero(void *at, DWORD bytes)
 {
@@ -776,8 +867,19 @@ static UINT v9x_show(DWORD seconds)
         v9x_text("Report", "Result", "PRE-CHECK-FAILED");
         return 3u;
     }
-    width = v9x_pipe0_viewport & 0x3ffful;
-    height = (v9x_pipe0_viewport >> 16) & 0x3ffful;
+    width = v9x_pipe0_viewport & V9X_FIELD_LOW;
+    height = (v9x_pipe0_viewport >> 16) & V9X_FIELD_LOW;
+    if (v9x_rect_w == 0ul) {
+        v9x_rect_x = 0ul;
+        v9x_rect_y = 0ul;
+        v9x_rect_w = width;
+        v9x_rect_h = height;
+    }
+    if (v9x_rect_h == 0ul || v9x_rect_x + v9x_rect_w > width ||
+        v9x_rect_y + v9x_rect_h > height) {
+        v9x_text("Report", "Result", "RECT-OUTSIDE-DESKTOP");
+        return 2u;
+    }
 
     module = LoadLibraryA("DDRAW.DLL");
     create = module ? (V9X_DD_CREATE)GetProcAddress(module,
@@ -819,8 +921,8 @@ static UINT v9x_show(DWORD seconds)
     v9x_zero(&desc, sizeof(desc));
     desc.dwSize = sizeof(desc);
     desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
-    desc.dwWidth = width;
-    desc.dwHeight = height;
+    desc.dwWidth = v9x_rect_w;
+    desc.dwHeight = v9x_rect_h;
     desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY;
     hr = IDirectDraw_CreateSurface(dd, &desc, &surface, 0);
     if (hr != DD_OK) {
@@ -838,7 +940,7 @@ static UINT v9x_show(DWORD seconds)
     }
     surface_at = (DWORD)desc.lpSurface;
     pitch = (DWORD)desc.lPitch;
-    v9x_pattern((BYTE *)desc.lpSurface, pitch, width, height, bpp);
+    v9x_pattern((BYTE *)desc.lpSurface, pitch, v9x_rect_w, v9x_rect_h, bpp);
     IDirectDrawSurface_Unlock(surface, 0);
 
     /* The surface's GPU address: pipe 0's, moved by the distance between
@@ -963,7 +1065,7 @@ void __stdcall V9xCezanneOverlayEntry(void)
     }
     if (v9x_word_is(verb, "show")) {
         v9x_text("Report", "Verb", "show");
-        v9x_finish(v9x_show(v9x_seconds(rest)));
+        v9x_finish(v9x_show(v9x_show_args(rest)));
     }
     /* The rest of "down", a step at a time, for a pipe "show" left out of
      * the tree but not yet blanked or gated (MPCC1 never read idle on
