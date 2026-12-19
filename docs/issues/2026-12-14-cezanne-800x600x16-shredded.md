@@ -1,7 +1,10 @@
 # Cezanne: 800x600x16 shredded on the monitor under the ati package, clean in a screenshot
 
-Date: 2026-12-14. Status: open; cause hypothesised from records, not
-measured; probe owed when M-VEYK4N is online. From
+Date: 2026-12-14. Status: FIXED 2026-12-18 (5d4a7a07): DCN 2.1 scans
+256-byte rows, and 800x600x16 (pitch 1664) and 1600x1200x16 (3200)
+were not multiples; the pitch is now rounded up, and the owner confirmed
+both modes on boot 199 ([record](../decisions/2026-12-18-cezanne-scanout-pitch-256.md)).
+The hypothesis below was filed before that measurement. From
 [GitHub issue 27](https://github.com/michaeldale/velocity9x/issues/27)
 (EinVersuchIstEsWert, M-VEYK4N, Ryzen 9 5900HX, Cezanne `1002:1638`,
 Windows 98 SE on ReBIOS, DP to an AORUS FO48U).
