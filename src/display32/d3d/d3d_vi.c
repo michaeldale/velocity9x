@@ -153,6 +153,52 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_oland_limits = {
     1ul
 };
 
+/*
+ * The Cezanne's (GFX9, Phase 5b of docs\plans\ati-cezanne-gfx9-3d.md):
+ * the Oland's, with the two stages, pixel shaders and DirectX 9 features
+ * over si_shader.h's GFX9 MUBUF vertex shaders, less what GFX9 does not
+ * take yet: no DXT (BC is laid out in VI's 1D-thin tiles), stencil,
+ * volumes or cubes (d3d_vi_map.c's GFX9 post-pass refuses them), and no
+ * indexed draws (GFX9 sets the index type by another route, unchecked).
+ */
+static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_gfx9_limits = {
+    16ul,           /* target_bits_per_pixel */
+    32752ul,        /* target_pitch_max */
+    V9X_D3D_VI_ROW_ALIGN, /* target_pitch_align: placed at 256 on GFX9 */
+    8192ul,         /* target_dimension_max */
+    1ul,            /* texture_size_min */
+    V9X_D3D_VI_TEXTURE_SIDE_MAX, /* texture_size_max */
+    8192.0f,        /* coordinate_limit */
+    16ul,           /* depth_bits_per_pixel */
+    V9X_D3D_VI_SURFACE_ALIGN, /* texture_align */
+    0ul,            /* clip_in_core: the PA's guard band */
+    1ul,            /* depth_pitch_own: DB_DEPTH_SIZE takes the pitch */
+    0ul,            /* depth_fill_shift */
+    1ul,            /* texture_units */
+    0ul,            /* pixel_centre_half: the PA samples D3D's centres */
+    1ul,            /* depth_tiled: SW_4KB_Z, converted at Lock */
+    65504ul,        /* target_pitch_max_xrgb8888 */
+    24ul,           /* depth32_bits: Z_24 in the low 24 bits */
+    0ul,            /* centre_in_engine */
+    2ul,            /* texture_stages: the GFX9 TL2 VS */
+    1ul,            /* guard_band_ddi6 */
+    0ul,            /* dxt_textures */
+    0ul,            /* modulate2x */
+    0ul,            /* bump_luminance */
+    V9X_D3D_VI_CHUNK_TRIANGLES, /* batch_triangles: the CP's chunk */
+    0ul,            /* indexed_pool_vertices: no draw_indexed */
+    0ul,            /* indexed_two_units */
+    0ul,            /* stencil_bits */
+    V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER |
+        V9X_D3D_DX9_SIZE | V9X_D3D_DX9_POINT | V9X_D3D_DX9_PS30,
+    1ul,            /* alpha_targets */
+    1ul,            /* luminance16 */
+    0ul,            /* depth32_shift */
+    0ul,            /* color_input */
+    0ul,            /* specular_fog_program */
+    1ul             /* cube_textures_off */
+};
+
 /* The T# data format of a texture format the sampler reads, or UNKNOWN. */
 static DWORD v9x_d3d_vi_format_of(const V9X_DD_SURFACE_LCL *surface,
                                   DWORD *bytes_out, DWORD *has_alpha,
@@ -457,6 +503,14 @@ static v9x_u32 v9x_d3d_vi_gfx9_pass(v9x_u32 reason,
         return reason;
     }
     return v9x_d3d_vi_map_gfx9(out);
+}
+
+/* The vertex shaders that read through a V# (si_shader.h: TL2, wide,
+ * wide9) exist for this chip: SI's words on the Oland, GFX9's on the
+ * Cezanne. Two units and pixel shaders need them. */
+static int v9x_d3d_vi_mubuf(void)
+{
+    return v9x_d3d_vi_gfx6() || v9x_d3d_vi_gfx9();
 }
 
 static void v9x_d3d_vi_stream_init(struct v9x_vi_pm4 *stream)
@@ -896,7 +950,8 @@ static v9x_u32 v9x_d3d_vi_map(const V9X_R3D_DRAW *draw,
     V9X_D3D_VI_TEXTURE texture1;
     DWORD high;
     DWORD heap_low;
-    int two = v9x_d3d_vi_gfx6();
+    v9x_u32 reason;
+    int two = v9x_d3d_vi_mubuf();
 
     /* Every address in the batch is the heap's or the window's: without
      * them located the batch would point at the wrong memory. */
@@ -913,11 +968,18 @@ static v9x_u32 v9x_d3d_vi_map(const V9X_R3D_DRAW *draw,
     if (two && draw->texture1.object != 0) {
         v9x_d3d_vi_resolve_texture(&draw->texture1, &texture1);
     }
-    return v9x_d3d_vi_gfx9_pass(
+    reason = v9x_d3d_vi_gfx9_pass(
         v9x_d3d_vi_map_draw(draw, &texture, two ? &texture1 : 0, high,
                             heap_low, v9x_d3d_vi_depth_bytes(draw), out,
                             two ? unit1 : 0, ps, built),
         out);
+    /* Unit 1's texture by the same GFX9 rules (its T# goes into the
+     * two-unit table, v9x_vi_3d_texture_sharps). */
+    if (reason == V9X_D3D_VI_REFUSE_NONE && two && unit1 != 0 &&
+        unit1->texture_low != 0ul) {
+        reason = v9x_d3d_vi_gfx9_pass(reason, unit1);
+    }
+    return reason;
 }
 
 static int v9x_d3d_vi_accepts(const V9X_R3D_DRAW *draw)
@@ -1037,6 +1099,7 @@ static int v9x_d3d_vi_prepare(const V9X_R3D_DRAW *draw,
         p->state.vs_low = v9x_vi_cp_shader_low(V9X_VI_CP_SLOT_VS2);
         p->state.vs_vgprs = V9X_SI_TL2_VS_VGPRS;
         p->state.vertex1_stride = V9X_SI_TL2_STREAM_BYTES;
+        p->state.vertex_resource = v9x_d3d_vi_gfx9() ? 1ul : 0ul;
     }
     p->state.shader_high = p->state.target_high;
     p->state.vertex_high = p->state.target_high;
@@ -1544,7 +1607,7 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
     int synced;
 
     if (draw == 0 || shader == 0 || shader->program == 0 || vertices == 0 ||
-        triangle_count == 0ul || !v9x_d3d_vi_ready() || !v9x_d3d_vi_gfx6() ||
+        triangle_count == 0ul || !v9x_d3d_vi_ready() || !v9x_d3d_vi_mubuf() ||
         !v9x_vi_cp_addresses(&high, &heap_low)) {
         return 0;
     }
@@ -1653,6 +1716,7 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
     state.vs_low = v9x_vi_cp_shader_low(V9X_VI_CP_SLOT_VS_WIDE);
     state.vs_vgprs = V9X_SI_WIDE_VS_VGPRS;
     state.vertex_stride = V9X_SI_WIDE_VERTEX_BYTES;
+    state.vertex_resource = v9x_d3d_vi_gfx9() ? 1ul : 0ul;
     state.params = V9X_SI_WIDE_PARAMS;
     state.ps_vgprs = V9X_VI_PS11_VGPRS;
     state.ps_sgprs = entry->sgprs;
@@ -1948,7 +2012,7 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
 
     if (draw == 0 || shader == 0 || shader->program == 0 ||
         shader->constants == 0 || vertices == 0 || triangle_count == 0ul ||
-        !v9x_d3d_vi_ready() || !v9x_d3d_vi_gfx6() ||
+        !v9x_d3d_vi_ready() || !v9x_d3d_vi_mubuf() ||
         !v9x_vi_cp_addresses(&high, &heap_low)) {
         return 0;
     }
@@ -2081,6 +2145,7 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     state.vs_low = v9x_vi_cp_shader_low(V9X_VI_CP_SLOT_VS_WIDE9);
     state.vs_vgprs = V9X_SI_WIDE9_VS_VGPRS;
     state.vertex_stride = V9X_SI_WIDE9_VERTEX_BYTES;
+    state.vertex_resource = v9x_d3d_vi_gfx9() ? 1ul : 0ul;
     state.params = V9X_SI_WIDE9_PARAMS;
     state.ps_vgprs = entry->vgprs;
     state.ps_sgprs = entry->sgprs;
@@ -3368,4 +3433,30 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_oland = {
     v9x_d3d_vi_draw_shader9,            /* draw_shader9: DX9 step 4c */
     v9x_d3d_vi_texture_level,           /* texture_level: DDI 9's chains */
     v9x_d3d_vi_texture_write_cells      /* texture_write_cells: DXT tiles */
+};
+
+/* The Cezanne's: the Oland's functions under its GFX9 limits, without
+ * draw_indexed or the DXT tiles (Phase 5b of docs\plans\
+ * ati-cezanne-gfx9-3d.md). */
+const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_gfx9 = {
+    &v9x_d3d_vi_gfx9_limits,
+    v9x_d3d_vi_texture_format,
+    v9x_d3d_vi_describe_caps,
+    0,                                  /* draw_triangles: draw serves */
+    v9x_d3d_vi_ready,
+    v9x_d3d_vi_create_surface,
+    v9x_d3d_vi_destroy_surface,
+    v9x_d3d_vi_draw,
+    v9x_d3d_vi_accepts,
+    0,                                  /* draw_indexed */
+    0,                                  /* draw_tnl */
+    0,                                  /* tnl_available */
+    v9x_d3d_vi_lock_surface,
+    v9x_d3d_vi_unlock_surface,
+    v9x_d3d_vi_draw_shader,             /* draw_shader */
+    0,                                  /* surface_written */
+    1ul,                                /* ddi9 */
+    v9x_d3d_vi_draw_shader9,            /* draw_shader9 */
+    v9x_d3d_vi_texture_level,           /* texture_level */
+    0                                   /* texture_write_cells: no DXT */
 };

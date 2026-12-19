@@ -65,6 +65,10 @@
 #define V9X_D3D_SELECT_RS690_X600 24ul
 /* VMware's SVGA3D, through the FIFO (d3d_svga.c). */
 #define V9X_D3D_SELECT_SVGA3D    25ul
+/* The Cezanne (GFX9) on the GCN engine: its own limits, the Oland's
+ * DirectX 9 set less what GFX9 does not take yet (d3d_vi.c, Phase 5b of
+ * docs\plans\ati-cezanne-gfx9-3d.md). */
+#define V9X_D3D_SELECT_VI_GFX9   26ul
 
 /*
  * valid is non-zero when the descriptor carries V9X_DD_ENGINE_VALID. The

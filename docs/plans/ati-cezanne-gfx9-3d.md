@@ -139,6 +139,39 @@ GFX9 mip chains' T# (no POW2_PAD, MAX_MIP, chain rows in the pitch
 field): **V9XD32 `Result=PASS` at 32 and 16 bpp**. Next: stencil (T24),
 then Phase 6's programs.
 
+### Phase 5b: the Oland's DirectX 9 features (Michael, 2026-12-19)
+
+The Cezanne runs the plain VI device (Carrizo's): one stage, no pixel
+shaders, DXT, stencil, cubes or volumes, so V9XD32's T24 skips with
+DDERR_INVALIDPIXELFORMAT. The Oland's device has them all, but its wide,
+two-unit and indexed paths need vertex shaders that read through a V#
+(MUBUF), written only in SI words (`si_shader.c`), and `vi_3d.c` builds
+the V# for GFX6 alone. GFX9 has the same MUBUF layout with
+buffer_load_dwordx4 at 17h, not 0Eh (aco_opcodes.py; LLVM's
+gfx9_asm_mubuf.s: `buffer_load_dwordx4 v[5:8], v0, s[8:11], s3 idxen
+offset:4095` is E05C2FFF 03020500), and the V#'s word 3 has SI's fields
+in SI's places (Mesa gfx9.json SQ_BUF_RSRC_WORD3), so the SI V# stands.
+
+- **a.** GFX9 MUBUF versions of the TL, TL2, wide and wide9 vertex shaders;
+  `vi_3d.c`'s V# path for a GFX9 draw that asks for it; the Cezanne its
+  own device table: two stages, indexed draws, pixel shaders 1.x, 2.0 and
+  3.0, DX9 blend, bias, sampler, size and point, alpha targets, L16; no
+  DXT, stencil, cubes or volumes, which the GFX9 post-pass still refuses.
+  Gate: V9XD32 and the pixel shader probes on the card.
+  **Done in source 2026-12-19, not run.** `si_shader.c`'s `_gfx9`
+  programs; `vertex_resource` on the draw (vi_3d.h) selects the V# path
+  on GFX9; `vi_cp.c` uploads the three slots on the Cezanne; `d3d_vi.c`'s
+  two-unit and pixel shader gates take GFX9; select 26 gives the Cezanne
+  `v9x_d3d_engine_vi_gfx9` (its limits: two stages, PS 3.0, DX9 blend,
+  bias, sampler, size and point, alpha targets, L16), with the new
+  `cube_textures_off` limit keeping cubes unclaimed. Indexed draws stay
+  off: radeonsi writes VGT_INDEX_TYPE on GFX9 another way than the
+  INDEX_TYPE packet vi_3d.c sends (recalled, not checked).
+- **b.** Stencil: GC 9's DB stencil plane (a 1-byte SW_4KB_Z surface,
+  DB_STENCIL_INFO SW_MODE, STENCIL_INFO2 EPITCH), placement, locks. T24.
+- **c.** DXT: BC textures linear per addrlib, the T# for them.
+- **d.** Cubes and volumes in GFX9's layouts.
+
 Known gaps for the first card run: the caps still advertise mipmaps,
 cubes, volumes, DXT, anisotropy and stencil, so those draws are refused
 (dropped) or degraded; textures keep VI's placement with the T#'s

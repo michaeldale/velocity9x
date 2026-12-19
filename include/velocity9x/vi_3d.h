@@ -337,6 +337,12 @@ struct v9x_vi_tl_draw {
      * post-pass sets both). Under stream->gfx9 a chain is refused
      * without it. */
     v9x_u32 texture_gfx9;
+    /* APPENDED for the Cezanne; zero keeps the meaning above. Nonzero
+     * under stream->gfx9: the VS reads through a V# in its four user
+     * SGPRs (eight with vertex1_low), si_shader.h's GFX9 MUBUF programs,
+     * as every GFX6 VS does, so vertex_stride and vertex1_* apply. Zero
+     * keeps GFX9's FLAT TL VS and its two-SGPR address. */
+    v9x_u32 vertex_resource;
 };
 
 /*

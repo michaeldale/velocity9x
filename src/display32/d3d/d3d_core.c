@@ -705,6 +705,8 @@ static const V9X_D3D_ENGINE_OPS *v9x_d3d_selected_ops(v9x_u32 selection)
         return &v9x_d3d_engine_vi;
     case V9X_D3D_SELECT_VI_OLAND:
         return &v9x_d3d_engine_vi_oland;
+    case V9X_D3D_SELECT_VI_GFX9:
+        return &v9x_d3d_engine_vi_gfx9;
     case V9X_D3D_SELECT_NV3:
         return &v9x_d3d_engine_nv3;
     case V9X_D3D_SELECT_RS690:
@@ -5695,7 +5697,8 @@ static int v9x_d3d_cubes_claimed(void)
 {
     const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_publish_engine();
 
-    return ops != 0 && ops->draw_shader != 0;
+    return ops != 0 && ops->draw_shader != 0 &&
+           (ops->limits == 0 || ops->limits->cube_textures_off == 0ul);
 }
 
 /* The least D3DFORMAT that is a FourCC (DXT1 and the like): the numbered

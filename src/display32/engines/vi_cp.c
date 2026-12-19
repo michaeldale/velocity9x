@@ -1282,6 +1282,27 @@ static int v9x_vi_cp_upload_shaders(void)
          * the Oland's engine table alone). */
         if (which == V9X_VI_CP_SLOT_VS2 || which == V9X_VI_CP_SLOT_VS_WIDE ||
             which == V9X_VI_CP_SLOT_VS_WIDE9) {
+            /* The Cezanne: the same three in GFX9 MUBUF words
+             * (si_shader.h), over vi_3d.c's V# (vertex_resource). */
+            if (v9x_vi_cp_soc15()) {
+                if ((which == V9X_VI_CP_SLOT_VS2 &&
+                     v9x_si_shader_tl2_vs_gfx9(words, &count) !=
+                         V9X_STATUS_OK) ||
+                    (which == V9X_VI_CP_SLOT_VS_WIDE &&
+                     v9x_si_shader_wide_vs_gfx9(words, &count) !=
+                         V9X_STATUS_OK) ||
+                    (which == V9X_VI_CP_SLOT_VS_WIDE9 &&
+                     v9x_si_shader_wide9_vs_gfx9(words, &count) !=
+                         V9X_STATUS_OK)) {
+                    return 0;
+                }
+                slot = v9x_vi_cp_window(v9x_vi_cp_shaders_at() +
+                                        which * V9X_VI_CP_SHADER_BYTES);
+                for (index = 0ul; index < count; ++index) {
+                    slot[index] = words[index];
+                }
+                continue;
+            }
             if (!v9x_vi_cp_chip->gfx6) {
                 continue;
             }

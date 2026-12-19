@@ -155,14 +155,14 @@ static void test_every_engine_type(void)
         { 1, V9X_DD_ENGINE_TYPE_ATI_VI, V9X_DD_ENGINE_CAP_D3D_SOFTWARE,
           V9X_D3D_SELECT_SOFTWARE },
         /* The Cezanne: SDMA and flips alone select nothing; CAP_D3D, the
-         * CP left running, selects the VI device in its GFX9 mode;
-         * software still wins. */
+         * CP left running, selects the VI device's GFX9 table; software
+         * still wins. */
         { 1, V9X_DD_ENGINE_TYPE_ATI_SOC15,
           V9X_DD_ENGINE_CAP_SOLID_FILL | V9X_DD_ENGINE_CAP_SCREEN_COPY |
               V9X_DD_ENGINE_CAP_FLIP,
           V9X_D3D_SELECT_NONE },
         { 1, V9X_DD_ENGINE_TYPE_ATI_SOC15, V9X_DD_ENGINE_CAP_D3D,
-          V9X_D3D_SELECT_VI },
+          V9X_D3D_SELECT_VI_GFX9 },
         { 0, V9X_DD_ENGINE_TYPE_ATI_SOC15, V9X_DD_ENGINE_CAP_D3D,
           V9X_D3D_SELECT_NONE },
         { 1, V9X_DD_ENGINE_TYPE_ATI_SOC15, V9X_DD_ENGINE_CAP_D3D_SOFTWARE,

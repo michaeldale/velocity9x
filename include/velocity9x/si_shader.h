@@ -67,4 +67,16 @@ v9x_status v9x_si_shader_wide_vs(v9x_u32 *out, v9x_u32 *count);
 #define V9X_SI_WIDE9_PARAMS       11ul
 v9x_status v9x_si_shader_wide9_vs(v9x_u32 *out, v9x_u32 *count);
 
+/*
+ * The same four programs in GFX9 words, for the Cezanne (Phase 5b of
+ * docs\plans\ati-cezanne-gfx9-3d.md): the loads MUBUF with GFX9's
+ * buffer_load_dwordx4 (17h), the rest vi_shader.c's GCN 3 words as they
+ * are, which GFX9 runs (docs\decisions\2026-12-19-gfx9-shader-words.md).
+ * The same sizes, VGPRs, user SGPRs and V#s as the SI programs above.
+ */
+v9x_status v9x_si_shader_tl_vs_gfx9(v9x_u32 *out, v9x_u32 *count);
+v9x_status v9x_si_shader_tl2_vs_gfx9(v9x_u32 *out, v9x_u32 *count);
+v9x_status v9x_si_shader_wide_vs_gfx9(v9x_u32 *out, v9x_u32 *count);
+v9x_status v9x_si_shader_wide9_vs_gfx9(v9x_u32 *out, v9x_u32 *count);
+
 #endif

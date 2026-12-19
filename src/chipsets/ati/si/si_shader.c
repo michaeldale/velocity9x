@@ -1,5 +1,6 @@
 /*
- * GCN 1 shaders for Oland; see include\velocity9x\si_shader.h.
+ * GCN 1 shaders for Oland; see include\velocity9x\si_shader.h. The same
+ * programs in GFX9 words for the Cezanne (the _gfx9 entry points).
  *
  * MUBUF (LLVM BUFInstructions.td, MUBUF_Real_gfx6_gfx7, and its SI
  * assembler tests): dword 0 is 111000 at 31:26, OP 24:18, ADDR64 15,
@@ -8,6 +9,15 @@
  * buffer_load_dwordx4 is 0Eh on SI and CI. SOFFSET 80h is the inline
  * constant 0. The buffer resource the loads read is vi_3d.c's
  * (VI_GFX6_TL_RESOURCE_WORD3).
+ *
+ * GFX9 keeps every field these loads use where SI has it (no ADDR64,
+ * GLC, SLC or TFE set here) with buffer_load_dwordx4 at 17h: Mesa's
+ * aco_opcodes.py gives it 17h on GFX8 and GFX9, and LLVM's
+ * gfx9_asm_mubuf.s encodes "buffer_load_dwordx4 v[5:8], v0, s[8:11], s3
+ * idxen offset:4095" as E05C2FFF 03020500. The rest of each program stays
+ * in the GCN 3 words vi_shader.c writes, which GFX9 runs as they are
+ * (docs\decisions\2026-12-19-gfx9-shader-words.md), where SI's are those
+ * words rewritten.
  */
 #include "velocity9x/si_shader.h"
 #include "velocity9x/vi_shader.h"
@@ -16,6 +26,7 @@
 #define SI_MUBUF_PREFIX             0xe0000000ul
 #define SI_MUBUF_OP_SHIFT           18u
 #define SI_MUBUF_LOAD_DWORDX4       0x0eul
+#define GFX9_MUBUF_LOAD_DWORDX4     0x17ul
 #define SI_MUBUF_OFFEN              0x00001000ul
 #define SI_MUBUF_IDXEN              0x00002000ul
 #define SI_MUBUF_SOFFSET_ZERO       0x80000000ul
@@ -44,11 +55,26 @@
 #define SI_TL_RESOURCE_SGPR         0ul
 #define SI_TL_SECOND_HALF           16ul
 
+/* buffer_load_dwordx4's number for the target: SI's, or GFX9's. */
+static v9x_u32 si_load_op(int gfx9)
+{
+    return gfx9 ? GFX9_MUBUF_LOAD_DWORDX4 : SI_MUBUF_LOAD_DWORDX4;
+}
+
+/* GCN 3 words for SI, rewritten in place; for GFX9 left as they are. */
+static v9x_status si_tail(v9x_u32 *words, v9x_u32 count, int gfx9)
+{
+    if (gfx9) {
+        return V9X_STATUS_OK;
+    }
+    return v9x_si_shader_from_vi(words, count, 0);
+}
+
 static void si_buffer_load_dwordx4(v9x_u32 vdata, v9x_u32 vaddr,
-                                   v9x_u32 srsrc, v9x_u32 offset,
+                                   v9x_u32 srsrc, v9x_u32 offset, int gfx9,
                                    v9x_u32 *out)
 {
-    out[0] = SI_MUBUF_PREFIX | (SI_MUBUF_LOAD_DWORDX4 << SI_MUBUF_OP_SHIFT) |
+    out[0] = SI_MUBUF_PREFIX | (si_load_op(gfx9) << SI_MUBUF_OP_SHIFT) |
              SI_MUBUF_OFFEN | (offset & 0xffful);
     out[1] = SI_MUBUF_SOFFSET_ZERO | ((srsrc / 4ul) << SI_MUBUF_SRSRC_SHIFT) |
              (vdata << SI_MUBUF_VDATA_SHIFT) | vaddr;
@@ -57,15 +83,15 @@ static void si_buffer_load_dwordx4(v9x_u32 vdata, v9x_u32 vaddr,
 /* The same indexed: VADDR is the record, the V#'s STRIDE its size. */
 static void si_buffer_load_dwordx4_idxen(v9x_u32 vdata, v9x_u32 vaddr,
                                          v9x_u32 srsrc, v9x_u32 offset,
-                                         v9x_u32 *out)
+                                         int gfx9, v9x_u32 *out)
 {
-    out[0] = SI_MUBUF_PREFIX | (SI_MUBUF_LOAD_DWORDX4 << SI_MUBUF_OP_SHIFT) |
+    out[0] = SI_MUBUF_PREFIX | (si_load_op(gfx9) << SI_MUBUF_OP_SHIFT) |
              SI_MUBUF_IDXEN | (offset & 0xffful);
     out[1] = SI_MUBUF_SOFFSET_ZERO | ((srsrc / 4ul) << SI_MUBUF_SRSRC_SHIFT) |
              (vdata << SI_MUBUF_VDATA_SHIFT) | vaddr;
 }
 
-v9x_status v9x_si_shader_tl_vs(v9x_u32 *out, v9x_u32 *count)
+static v9x_status si_shader_tl(v9x_u32 *out, v9x_u32 *count, int gfx9)
 {
     v9x_u32 vi[V9X_SI_TL_VS_MAX];
     v9x_u32 vi_count;
@@ -92,23 +118,34 @@ v9x_status v9x_si_shader_tl_vs(v9x_u32 *out, v9x_u32 *count)
     for (index = SI_TL_VI_WAITCNT; index < vi_count; ++index) {
         vi[kept++] = vi[index];
     }
-    if (v9x_si_shader_from_vi(vi, kept, 0) != V9X_STATUS_OK) {
+    if (si_tail(vi, kept, gfx9) != V9X_STATUS_OK) {
         return V9X_STATUS_UNSUPPORTED;
     }
 
     at = 0ul;
     out[at++] = vi[0];
     si_buffer_load_dwordx4(SI_TL_POSITION_VGPR, SI_TL_OFFSET_VGPR,
-                           SI_TL_RESOURCE_SGPR, 0ul, out + at);
+                           SI_TL_RESOURCE_SGPR, 0ul, gfx9, out + at);
     at += 2ul;
     si_buffer_load_dwordx4(SI_TL_ATTRIBUTE_VGPR, SI_TL_OFFSET_VGPR,
-                           SI_TL_RESOURCE_SGPR, SI_TL_SECOND_HALF, out + at);
+                           SI_TL_RESOURCE_SGPR, SI_TL_SECOND_HALF, gfx9,
+                           out + at);
     at += 2ul;
     for (index = 1ul; index < kept; ++index) {
         out[at++] = vi[index];
     }
     *count = at;
     return at == V9X_SI_TL_VS_DWORDS ? V9X_STATUS_OK : V9X_STATUS_UNSUPPORTED;
+}
+
+v9x_status v9x_si_shader_tl_vs(v9x_u32 *out, v9x_u32 *count)
+{
+    return si_shader_tl(out, count, 0);
+}
+
+v9x_status v9x_si_shader_tl_vs_gfx9(v9x_u32 *out, v9x_u32 *count)
+{
+    return si_shader_tl(out, count, 1);
 }
 
 /* The TL2 VS: the TL VS's words, the third load after its two (before
@@ -119,8 +156,9 @@ v9x_status v9x_si_shader_tl_vs(v9x_u32 *out, v9x_u32 *count)
 #define SI_TL2_PARAM                3ul
 #define SI_TL_LOADS_END             5ul
 #define SI_EXP_PREFIX               0xf8000000ul
+#define GFX9_EXP_PREFIX             0xc4000000ul
 
-v9x_status v9x_si_shader_tl2_vs(v9x_u32 *out, v9x_u32 *count)
+static v9x_status si_shader_tl2(v9x_u32 *out, v9x_u32 *count, int gfx9)
 {
     v9x_u32 tl[V9X_SI_TL_VS_MAX];
     v9x_u32 exp[2];
@@ -132,25 +170,26 @@ v9x_status v9x_si_shader_tl2_vs(v9x_u32 *out, v9x_u32 *count)
     if (out == 0 || count == 0) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
-    if (v9x_si_shader_tl_vs(tl, &tl_count) != V9X_STATUS_OK) {
+    if (si_shader_tl(tl, &tl_count, gfx9) != V9X_STATUS_OK) {
         return V9X_STATUS_UNSUPPORTED;
     }
     /* The last export is two dwords before s_endpgm. */
     if (tl_count < SI_TL_LOADS_END + 3ul ||
-        (tl[tl_count - 3ul] & SI_FORMAT6_MASK) != SI_EXP_PREFIX) {
+        (tl[tl_count - 3ul] & SI_FORMAT6_MASK) !=
+            (gfx9 ? GFX9_EXP_PREFIX : SI_EXP_PREFIX)) {
         return V9X_STATUS_UNSUPPORTED;
     }
     last_exp = tl_count - 3ul;
     v9x_vi_exp(V9X_VI_EXP_PARAM0 + SI_TL2_PARAM, 0, 0, SI_TL2_VGPR,
                SI_TL2_VGPR + 1ul, SI_TL2_VGPR + 2ul, SI_TL2_VGPR + 3ul, exp);
-    if (v9x_si_shader_from_vi(exp, 2ul, 0) != V9X_STATUS_OK) {
+    if (si_tail(exp, 2ul, gfx9) != V9X_STATUS_OK) {
         return V9X_STATUS_UNSUPPORTED;
     }
     for (index = 0ul; index < SI_TL_LOADS_END; ++index) {
         out[at++] = tl[index];
     }
     si_buffer_load_dwordx4_idxen(SI_TL2_VGPR, 0ul, SI_TL2_RESOURCE_SGPR, 0ul,
-                                 out + at);
+                                 gfx9, out + at);
     at += 2ul;
     for (index = SI_TL_LOADS_END; index < last_exp; ++index) {
         out[at++] = tl[index];
@@ -165,16 +204,26 @@ v9x_status v9x_si_shader_tl2_vs(v9x_u32 *out, v9x_u32 *count)
                                       : V9X_STATUS_UNSUPPORTED;
 }
 
+v9x_status v9x_si_shader_tl2_vs(v9x_u32 *out, v9x_u32 *count)
+{
+    return si_shader_tl2(out, count, 0);
+}
+
+v9x_status v9x_si_shader_tl2_vs_gfx9(v9x_u32 *out, v9x_u32 *count)
+{
+    return si_shader_tl2(out, count, 1);
+}
+
 /* The wide vertex: v0 is VertexID, the seven quads load into v1-v28 in
- * order, so quad q is v[1 + 4q]. The loads are SI words; the wait and
- * the exports a GCN 3 tail rewritten, as the TL VS's are. */
+ * order, so quad q is v[1 + 4q]. The loads are MUBUF words; the wait and
+ * the exports a GCN 3 tail, rewritten for SI, as the TL VS's are. */
 #define SI_WIDE_QUADS               7ul
 #define SI_WIDE9_QUADS              12ul
 #define SI_WIDE_FIRST_VGPR          1ul
 
 /* Either wide VS: quads loads, then quads - 1 parameters and POS0. */
 static v9x_status si_shader_wide(v9x_u32 *out, v9x_u32 *count,
-                                 v9x_u32 quads, v9x_u32 dwords)
+                                 v9x_u32 quads, v9x_u32 dwords, int gfx9)
 {
     v9x_u32 tail[2ul * SI_WIDE9_QUADS + 4ul];
     v9x_u32 tail_count = 0ul;
@@ -187,7 +236,7 @@ static v9x_status si_shader_wide(v9x_u32 *out, v9x_u32 *count,
     }
     for (quad = 0ul; quad < quads; ++quad) {
         si_buffer_load_dwordx4_idxen(SI_WIDE_FIRST_VGPR + 4ul * quad, 0ul,
-                                     SI_TL_RESOURCE_SGPR, 16ul * quad,
+                                     SI_TL_RESOURCE_SGPR, 16ul * quad, gfx9,
                                      out + at);
         at += 2ul;
     }
@@ -204,7 +253,7 @@ static v9x_status si_shader_wide(v9x_u32 *out, v9x_u32 *count,
                              SI_WIDE_FIRST_VGPR + 2ul,
                              SI_WIDE_FIRST_VGPR + 3ul, tail + tail_count);
     tail[tail_count++] = V9X_VI_S_ENDPGM;
-    if (v9x_si_shader_from_vi(tail, tail_count, 0) != V9X_STATUS_OK) {
+    if (si_tail(tail, tail_count, gfx9) != V9X_STATUS_OK) {
         return V9X_STATUS_UNSUPPORTED;
     }
     for (v = 0ul; v < tail_count; ++v) {
@@ -216,11 +265,24 @@ static v9x_status si_shader_wide(v9x_u32 *out, v9x_u32 *count,
 
 v9x_status v9x_si_shader_wide_vs(v9x_u32 *out, v9x_u32 *count)
 {
-    return si_shader_wide(out, count, SI_WIDE_QUADS, V9X_SI_WIDE_VS_DWORDS);
+    return si_shader_wide(out, count, SI_WIDE_QUADS, V9X_SI_WIDE_VS_DWORDS,
+                          0);
 }
 
 v9x_status v9x_si_shader_wide9_vs(v9x_u32 *out, v9x_u32 *count)
 {
     return si_shader_wide(out, count, SI_WIDE9_QUADS,
-                          V9X_SI_WIDE9_VS_DWORDS);
+                          V9X_SI_WIDE9_VS_DWORDS, 0);
+}
+
+v9x_status v9x_si_shader_wide_vs_gfx9(v9x_u32 *out, v9x_u32 *count)
+{
+    return si_shader_wide(out, count, SI_WIDE_QUADS, V9X_SI_WIDE_VS_DWORDS,
+                          1);
+}
+
+v9x_status v9x_si_shader_wide9_vs_gfx9(v9x_u32 *out, v9x_u32 *count)
+{
+    return si_shader_wide(out, count, SI_WIDE9_QUADS,
+                          V9X_SI_WIDE9_VS_DWORDS, 1);
 }

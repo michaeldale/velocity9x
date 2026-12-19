@@ -107,12 +107,13 @@ v9x_u32 v9x_d3d_select_engine(int valid, v9x_u32 engine_type,
         return V9X_D3D_SELECT_VI;
     case V9X_DD_ENGINE_TYPE_ATI_SOC15:
         /* The Cezanne: the VI device in its GFX9 mode (d3d_vi.c, vi_cp.c
-         * over eng_soc15.c's CP), once cezanne_engine16.c stamps CAP_D3D;
-         * without it SDMA and DCN serve DirectDraw alone. */
+         * over eng_soc15.c's CP) under its own limits, once
+         * cezanne_engine16.c stamps CAP_D3D; without it SDMA and DCN
+         * serve DirectDraw alone. */
         if ((engine_caps & V9X_DD_ENGINE_CAP_D3D) == 0ul) {
             return V9X_D3D_SELECT_NONE;
         }
-        return V9X_D3D_SELECT_VI;
+        return V9X_D3D_SELECT_VI_GFX9;
     case V9X_DD_ENGINE_TYPE_NV3:
         /* The RIVA 128: riva128_hw16.c stamps CAP_D3D beside the 2D
          * engine; without it the type selects nothing. */
