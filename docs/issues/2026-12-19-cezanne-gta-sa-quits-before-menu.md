@@ -74,3 +74,33 @@ at the title screen, and moving the mouse paints the title black where
 the cursor passes: a hang with the cursor still drawn. That fits
 memory having been the reason it quit, though the exit itself was never
 measured. The hang is the next fault.
+
+## Boots 237-238: a HAL fault at teardown, fixed; the exit is not ours
+
+Boot 237: GTA closed on its own this time, at the title, and the HAL
+**faulted as it went**. V9XTRACE.INI showed C0000005 at B04052B5, the
+eleventh byte of `v9x_surface_offset`, with EAX the surface whose
+DestroySurface had just returned. The stack ran through
+V9xD3dContextDestroy into `v9x_d3d_refresh_target`. The runtime had
+destroyed the context's render target, a render-target texture the
+title is drawn through (`setrt-moved` 831D8418), before the context.
+Fixed in d7eb7cae: DestroySurface clears any context's target or Z
+buffer naming the surface.
+
+Also found: the V9XTRACE.EXE installed in SYSTEM was from 2026-12-03
+and answered `Error=abi-mismatch`, and the V9XSNAP.INI read until then
+was a file from 2026-12-01 (V9XTRACE rotates V9XSNA1-7 and names the
+newest in V9XSNAL.TXT). The snapshots' "every counter 0" was the stale
+tool and file, not the driver. The current V9XTRACE.EXE went in with
+the fix.
+
+Boot 238 (d7eb7cae HAL and V9XTRACE.EXE): GTA ran 22 s and closed,
+**with no fault**; V9XTRACE.INI still holds boot 237's. The snapshot
+after it: 2 contexts created and destroyed, 652 flips, none declined or
+still drawing, no engine timeouts, no texture or surface refusals.
+`Dp2RefusedBuffers` 8 is answered DD_OK with nothing drawn, so it is no
+error to the game. Nothing the driver answers tells the game to stop.
+The decision is made above the driver (the D3D9 runtime or the game),
+where the HAL's logs do not reach. A D3D9 call trace from the game's
+process would show the failing call; the owner says the game runs under
+SoftGPU in QEMU.
