@@ -1451,14 +1451,15 @@ void v9x_vi_3d_texture_sharps(const struct v9x_vi_tl_draw *draw,
     v9x_vi_3d_texture_descriptors(draw, out);
 }
 
-/* The VS reads through a V# (MUBUF): every GFX6 VS, and a GFX9 one the
- * draw names (vertex_resource, vi_3d.h); GFX9's V# words are SI's
- * (SQ_BUF_RSRC_WORD1-3 in Mesa's gfx9.json keep SI's fields). */
+/* The VS reads through a V# (MUBUF): every GFX6 VS, and a GFX8 or GFX9
+ * one the draw names (vertex_resource, vi_3d.h). Their V# words are SI's
+ * where these draws set them: SQ_BUF_RSRC_WORD1's STRIDE 29:16 and
+ * WORD3's DST_SEL, NUM_FORMAT and DATA_FORMAT in 18:0, in Mesa's
+ * gfx8.json and gfx9.json alike. */
 static int v9x_vi_3d_vertex_resource(const struct v9x_vi_pm4 *stream,
                                      const struct v9x_vi_tl_draw *draw)
 {
-    return stream->gfx6 ||
-           (stream->gfx9 && draw->vertex_resource != 0ul);
+    return stream->gfx6 || draw->vertex_resource != 0ul;
 }
 
 v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
@@ -1703,16 +1704,27 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
         values[2] = draw->vertex_count * V9X_VI_TL_VERTEX_BYTES;
         values[3] = VI_GFX6_TL_RESOURCE_WORD3;
         /* A strided V# for an IDXEN VS (si_shader.h's wide VS): STRIDE at
-         * word 1 29:16, NUM_RECORDS then in vertices. */
+         * word 1 29:16, NUM_RECORDS then in vertices on GFX6 and GFX9.
+         * GFX8's VMEM loads count it in bytes unless SWIZZLE_ENABLE is
+         * set, whatever the STRIDE (radeonsi si_make_buffer_descriptor);
+         * in vertices, every record but the first read 0 there (V9XD32
+         * T12 on the t630, 2026-12-19). */
         if (draw->vertex_stride != 0ul) {
             values[1] |= draw->vertex_stride << 16;
             values[2] = draw->vertex_count;
+            if (!stream->gfx6 && !stream->gfx9) {
+                values[2] *= draw->vertex_stride;
+            }
         }
-        /* The second stream's V#, strided, records in vertices. */
+        /* The second stream's V#, strided, its records counted as the
+         * first's. */
         values[4] = draw->vertex1_low;
         values[5] = (draw->vertex1_high & VI_GFX6_RESOURCE_HIGH_MASK) |
                     (draw->vertex1_stride << 16);
         values[6] = draw->vertex_count;
+        if (!stream->gfx6 && !stream->gfx9) {
+            values[6] *= draw->vertex1_stride;
+        }
         values[7] = VI_GFX6_TL_RESOURCE_WORD3;
         v9x_vi_pm4_set_sh(stream, VI_SPI_SHADER_USER_DATA_VS, values,
                           vs_sgprs);

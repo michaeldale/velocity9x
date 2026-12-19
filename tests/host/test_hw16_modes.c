@@ -940,8 +940,10 @@ static void test_pci_miss_strategies_are_exclusive(void)
 
 /*
  * The ati family's heap size: the X600 takes the whole 64 MiB its row maps
- * (its BAR0 window, rv380_hw16.c), as the Evergreen rows take theirs; the
- * 9250 answers 0, which keeps the VBE's 16 MiB (enable16.c).
+ * (its BAR0 window, rv380_hw16.c), as the Evergreen rows take theirs, and
+ * the Carrizo takes its 128 MiB, past VBE's 48 (step 7b of docs\plans\
+ * ati-carrizo-dx9-3dmark03.md); the 9250 answers 0, which keeps the VBE's
+ * 16 MiB (enable16.c).
  */
 static void test_ati_heap_follows_the_mapping(void)
 {
@@ -954,6 +956,9 @@ static void test_ati_heap_follows_the_mapping(void)
     v9x_test_active_device = &v9x_rv280_9250_device;
     HCHECK("ati", v9x_hw16_ati.measure_video_memory(mapped, reported) == 0ul);
     v9x_test_active_device = &v9x_si_oland_device;
+    HCHECK("ati",
+           v9x_hw16_ati.measure_video_memory(mapped, reported) == mapped);
+    v9x_test_active_device = &v9x_vi_carrizo_device;
     HCHECK("ati",
            v9x_hw16_ati.measure_video_memory(mapped, reported) == mapped);
     v9x_test_active_device = 0;

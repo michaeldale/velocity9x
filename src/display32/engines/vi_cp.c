@@ -1300,9 +1300,15 @@ static int v9x_vi_cp_upload_shaders(void)
          * the Oland's engine table alone). */
         if (which == V9X_VI_CP_SLOT_VS2 || which == V9X_VI_CP_SLOT_VS_WIDE ||
             which == V9X_VI_CP_SLOT_VS_WIDE9) {
-            /* The Cezanne: the same three in GFX9 MUBUF words
-             * (si_shader.h), over vi_3d.c's V# (vertex_resource). */
-            if (v9x_vi_cp_soc15()) {
+            /* The Cezanne and the Carrizo: the same three in GFX9 MUBUF
+             * words (si_shader.h), over vi_3d.c's V# (vertex_resource).
+             * GCN 3 encodes them alike: LLVM's gfx8_asm_mubuf.s gives
+             * "buffer_load_dwordx4 v[5:8], v0, s[8:11], s3 idxen
+             * offset:4095" as E05C2FFF 03020500, as gfx9_asm_mubuf.s
+             * does, and the rest of each program is GCN 3's words.
+             * Mullins (GCN 2) has no such words yet. */
+            if (v9x_vi_cp_soc15() ||
+                (!v9x_vi_cp_chip->gfx6 && !v9x_vi_cp_chip->gcn2_shaders)) {
                 if ((which == V9X_VI_CP_SLOT_VS2 &&
                      v9x_si_shader_tl2_vs_gfx9(words, &count) !=
                          V9X_STATUS_OK) ||
