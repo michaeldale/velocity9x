@@ -4,6 +4,11 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2026-12-19 vm: the 16-bit driver writes the SVGA FIFO and register pair from INT 2Fh 4002h and the VDD's ResetHiResMode, which nothing shows run under the Win16 lock the HAL's submit relies on; found by reading, not run](2026-12-19-vm-fifo-writers-on-the-screen-switch-path.md)
+- [2026-12-19 vm: the FIFO's STOP is never range-checked, so a bad host value wraps the free-space count and the writer overwrites unread commands; found by reading, needs a misbehaving host](2026-12-19-vm-fifo-stop-not-range-checked.md)
+- [2026-12-19 vm: after a full-screen DOS box the HAL keeps its guest-backed tables (generation not republished), and an engine given up while the adapter was off stays off until DirectDraw resets; found by reading, not run on VMware](2026-12-19-vm-svga3d-after-a-full-screen-dos-box.md)
+- [2026-12-19 Every family: a live mode switch sends VDD_POST_MODE_CHANGE and SAVE_DRIVER_STATE twice, and a failed hardware enable leaves PRE_MODE_CHANGE open; found by reading](2026-12-19-vdd-mode-change-bracket-unbalanced.md)
+- [2026-12-19 The boundary specification still says ViRGE only, ReEnable wrapped in BeginAccess, depth changes refused and D0 only; the code does otherwise](2026-12-19-boundary-spec-stale.md)
 - [2026-12-17 915GV (GitHub 56): Direct3D games at 640x480 shift sideways or go blank; the display FIFO watermark left no room for a burst in that mode alone; capped, not yet run on the PC](2026-12-17-github-56-915gv-640x480-shifted-and-blank.md)
 - [2026-12-17 Direct3D 8 and 9 programs drew without textures when another program had opened DirectDraw first: FIXED; the shared object was made at DDI 6 and raised to DDI 8; reproduced on the GMA 950 and VMware with V9XDDHLD](2026-12-17-ddi8-over-a-ddi6-object-untextured.md)
 - [2026-12-17 A 512 MiB machine never got the Intel texture pool, and 3DMark 2001 SE drew white (GitHub issue 59, 945GM): the pool now follows reported memory, 32, 16 or 8 MiB; mapped at all three on the netbook; the reporter's laptop not run](2026-12-17-gen3-texture-pool-refused-at-512-mib.md)
