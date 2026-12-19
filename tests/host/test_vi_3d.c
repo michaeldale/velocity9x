@@ -549,6 +549,24 @@ static void test_tl_draw_gfx9(void)
     }
     draw.border_low = 0ul;
 
+    /* A GFX9 linear chain's pitch field is its rows (epitch,
+     * texture_gfx9): V9XD9's Size9 Wide13, 4096 x 4 over 13 levels, 17
+     * rows, which a pitch-at-least-width check refused (M-VEYK4N boot
+     * 223 drew its fixed-function cases not at all). */
+    draw.texture_width = 4096ul;
+    draw.texture_height = 4ul;
+    draw.texture_pitch = 17ul;
+    draw.texture_last_level = 12ul;
+    draw.texture_gfx9 = 1ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    draw.texture_width = 64ul;
+    draw.texture_height = 16ul;
+    draw.texture_pitch = 64ul;
+    draw.texture_last_level = 0ul;
+    draw.texture_gfx9 = 0ul;
+
     /* Mipmaps or a tile index: refused in GFX9 mode. */
     draw.texture_last_level = 1ul;
     v9x_vi_pm4_init(&stream, buffer, 2048ul);

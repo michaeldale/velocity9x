@@ -1402,6 +1402,29 @@ static void test_gfx9(void)
     CHECK(out.texture_last_level == 2ul && out.texture_pitch == 66ul);
     texture.height = 32ul;
 
+    /* V9XD9's Size9 Wide13: 4096 x 4, 13 levels, point filtering,
+     * biased 0, 7, 12; rows 4 + 2 + 11 x 1 = 17. M-VEYK4N drew its
+     * fixed-function cases not at all (boot 223). */
+    texture.width = 4096ul;
+    texture.height = 4ul;
+    texture.pitch_texels = 4096ul;
+    texture.levels = 13ul;
+    draw.texture.min_filter = V9X_R3D_FILTER_MIPNEAREST;
+    draw.texture.mag_filter = V9X_R3D_FILTER_NEAREST;
+    draw.texture.anisotropy = 0ul;
+    draw.texture.lod_bias = 0x40e00000ul;   /* 7.0f */
+    CHECK(map(&draw, &texture, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.texture_last_level == 12ul && out.texture_pitch == 17ul &&
+          out.texture_width == 4096ul);
+    texture.width = 64ul;
+    texture.height = 32ul;
+    texture.pitch_texels = 64ul;
+    texture.levels = 7ul;
+    draw.texture.min_filter = V9X_R3D_FILTER_LINEARMIPLINEAR;
+    draw.texture.mag_filter = V9X_R3D_FILTER_LINEAR;
+    draw.texture.lod_bias = 0ul;
+
     /* One level: the pitch the placement gave, in texels. */
     texture.levels = 1ul;
     CHECK(map(&draw, &texture, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);

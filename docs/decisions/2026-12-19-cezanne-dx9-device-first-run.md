@@ -153,6 +153,22 @@ Boot 223: V9XD9 **134 PASS, 7 FAIL** (Sampler9 all PASS; left:
 `TexAlpha9Decal` and `Size9FfWide13Lod0/7/12` with their summaries);
 V9XD32 `Result=PASS` at 32 and 16 bpp, no timeouts.
 
+## Boot 224: the 13-wide chain's mips
+
+V9XD9's Size9 Wide13 (4096 x 4, 13 levels, LOD bias 0, 7 and 12)
+passed through a pixel shader and drew nothing through fixed function.
+The map and the GFX9 post-pass take it (host test). `vi_3d.c`'s TL draw
+refused any texture whose pitch is below its width; on GFX9 a linear
+chain's pitch field holds its rows (epitch), 17 here against a width of
+4096. The pixel shader path builds its T# without that check. The check
+now skips a GFX9 chain (`texture_gfx9` with levels; host test watched
+failing first). V9XD32's T21 passed before only because its chain's
+rows exceed its width.
+
+Boot 224: V9XD9 **138 PASS, 3 FAIL** (Size9 all PASS, the fixed-function
+levels FF000000, FF700000, FFB80000, C0 at 16 bpp; left `TexAlpha9Decal`
+with its summaries); V9XD32 `Result=PASS` at 32 and 16 bpp.
+
 ## Owner reports (chat, 2026-12-19, on the boot 211-217 builds)
 
 Need for Speed: Porsche "works the first time with this configuration",

@@ -1488,7 +1488,12 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
           draw->texture_width > VI_IMG_MAX_SIZE ||
           draw->texture_height == 0ul ||
           draw->texture_height > VI_IMG_MAX_SIZE ||
-          draw->texture_pitch < draw->texture_width ||
+          /* A GFX9 linear chain's pitch field holds its rows, not its
+           * pitch (epitch, texture_gfx9); a 4096 x 4 chain's 17 is
+           * fewer than its width. */
+          (draw->texture_pitch < draw->texture_width &&
+           !(draw->texture_gfx9 != 0ul &&
+             draw->texture_last_level != 0ul)) ||
           draw->texture_pitch > VI_IMG_MAX_SIZE ||
           draw->texture_address > V9X_VI_TEX_ADDRESS_BORDER ||
           draw->texture_address_v > V9X_VI_TEX_ADDRESS_BORDER ||

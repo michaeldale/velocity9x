@@ -188,8 +188,10 @@ in SI's places (Mesa gfx9.json SQ_BUF_RSRC_WORD3), so the SI V# stands.
   back (boot 221): V9XD32 PASS at 32 and 16 bpp with T19's pixel shaders,
   V9XD9 129 PASS / 12 FAIL (border, split U/V, a 13-wide chain's mips,
   decal alpha). Border tables on GFX9 and BC_SWIZZLE for the
-  X-Z swapping selects (boot 223): V9XD9 134 PASS / 7 FAIL, left the
-  13-wide chain's mips and TexAlpha9Decal.
+  X-Z swapping selects (boot 223): V9XD9 134 PASS / 7 FAIL. A GFX9
+  chain's pitch field (its rows) let through the TL draw's
+  pitch-at-least-width check (boot 224): V9XD9 138 PASS / 3 FAIL, left
+  TexAlpha9Decal.
 - **c.** DXT: BC textures linear per addrlib, the T# for them.
 - **d.** Cubes and volumes in GFX9's layouts.
 
