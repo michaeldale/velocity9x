@@ -1063,8 +1063,16 @@ v9x_u32 v9x_d3d_vi_map_gfx9(struct v9x_vi_tl_draw *out)
     v9x_u32 bytes;
 
     if (out->texture_low != 0ul) {
+        /* Cubes and volumes in GFX9's linear layout as
+         * v9x_d3d_vi_gfx9_layout places them: a cube's faces and a
+         * volume's slices are layers of one chain, which the T#'s TYPE
+         * and DEPTH describe (vi_3d.c), so the pitch field is the same
+         * as a 2D texture's. DXT is refused: addrlib takes no linear BC
+         * texture on GFX9 (Gfx9Lib::ValidateSwModeParams, "isBc &&
+         * texture"), only the standard or display swizzles, which are
+         * not ported. */
         if (out->texture_tile_mode_index == V9X_VI_TILE_BC ||
-            out->texture_cube != 0ul || out->texture_volume != 0ul) {
+            V9X_VI_IMG_FORMAT_IS_BC(out->texture_format)) {
             return V9X_D3D_VI_REFUSE_TEXTURE_SHAPE;
         }
         out->texture_tile_mode_index = 0ul;
@@ -1141,5 +1149,22 @@ v9x_u32 v9x_d3d_vi_gfx9_linear_chain(v9x_u32 bytes, v9x_u32 width,
         height = (height >> 1) + (height & 1ul);
     }
     *total = pitch * rows;
+    return V9X_TRUE;
+}
+
+v9x_u32 v9x_d3d_vi_gfx9_layout(v9x_u32 bytes, v9x_u32 width,
+                               v9x_u32 height, v9x_u32 layers,
+                               v9x_u32 levels, v9x_u32 *offsets,
+                               v9x_u32 *pitches, v9x_u32 *layer_bytes,
+                               v9x_u32 *total)
+{
+    if (layers == 0ul) {
+        return V9X_FALSE;
+    }
+    if (v9x_d3d_vi_gfx9_linear_chain(bytes, width, height, levels, offsets,
+                                     pitches, layer_bytes) == V9X_FALSE) {
+        return V9X_FALSE;
+    }
+    *total = *layer_bytes * layers;
     return V9X_TRUE;
 }

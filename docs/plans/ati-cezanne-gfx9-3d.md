@@ -193,8 +193,20 @@ in SI's places (Mesa gfx9.json SQ_BUF_RSRC_WORD3), so the SI V# stands.
   pitch-at-least-width check (boot 224): V9XD9 138 PASS / 3 FAIL, left
   TexAlpha9Decal. The decal stage (`color_input`, built PS op INPUT) on
   boot 227: V9XD9 141 PASS / 0 FAIL.
-- **c.** DXT: BC textures linear per addrlib, the T# for them.
-- **d.** Cubes and volumes in GFX9's layouts.
+- **c.** DXT. Not linear: addrlib refuses a linear BC texture on GFX9
+  (Gfx9Lib::ValidateSwModeParams, `isBc && texture`), as the Oland's
+  sampler read no linear-aligned BC. BC takes the standard or display
+  swizzle, so this slice is a port of addrlib's SW_4KB_S equation and
+  GFX9's tiled mip layout (GetMipChainInfo, GetMipStartPos, the mip
+  tail in MipTailOffset256B), with Lock converting through it as
+  VI's 1D-thin BC does. Open.
+- **d.** Cubes and volumes in addrlib's linear layers
+  (`v9x_d3d_vi_gfx9_layout`: each face or slice a layer holding the
+  whole chain, ComputeSurfaceLinearPadding with numSlices); the T#'s
+  cube DEPTH is the last layer on GFX9, not VI's LAST_ARRAY. With it,
+  indexed draws: VGT_INDEX_TYPE (uconfig 3090Ch) in place of the GFX6-8
+  INDEX_TYPE packet. **Done in source 2026-12-19, not run**: the agent
+  was offline when the deploy was tried.
 
 Known gaps for the first card run: the caps still advertise mipmaps,
 cubes, volumes, DXT, anisotropy and stencil, so those draws are refused

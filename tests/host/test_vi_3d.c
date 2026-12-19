@@ -370,6 +370,23 @@ static v9x_u32 find_context_last(const v9x_u32 *dwords, v9x_u32 count,
     return found;
 }
 
+/* The SET_SH_REG packet at SPI_SHADER_USER_DATA_PS_0 (2C0Ch), the T#
+ * from its third dword; 0 when there is none. */
+static v9x_u32 ps_user_data_at(const v9x_u32 *dwords, v9x_u32 count)
+{
+    v9x_u32 at = 0ul;
+
+    while (at < count) {
+        if ((dwords[at] & 0xff00ul) == (V9X_VI_P3_SET_SH_REG << 8) &&
+            dwords[at + 1ul] == 0x0cul) {
+            return at;
+        }
+        at += dwords[at] == V9X_VI_RING_NOP ? 1ul :
+              ((dwords[at] >> 16) & 0x3ffful) + 2ul;
+    }
+    return 0ul;
+}
+
 /* A Gouraud TL draw in GFX9 mode: six vertices, no depth or texture,
  * built with GFX9's packets (ACQUIRE_MEM first, RELEASE_MEM last); depth
  * and a texture refused until ported. */
@@ -565,6 +582,46 @@ static void test_tl_draw_gfx9(void)
     draw.texture_height = 16ul;
     draw.texture_pitch = 64ul;
     draw.texture_last_level = 0ul;
+
+    /* GFX9 cubes, volumes and DXT (Phase 5b slices c and d), built. A
+     * cube: TYPE CUBE (11), DEPTH (word 4's 12:0) its last array slice,
+     * 5 (Mesa ac_descriptors.c: on GFX9 DEPTH is the last layer), and
+     * nothing at word 5's 25:13, which is ARRAY_PITCH and the metadata
+     * fields on GFX9 (gfx9.json), not VI's LAST_ARRAY. */
+    draw.texture_cube = 1ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    {
+        v9x_u32 at = ps_user_data_at(buffer, stream.count);
+
+        CHECK(at != 0ul);
+        CHECK((buffer[at + 5ul] >> 28) == 11ul);
+        CHECK(buffer[at + 6ul] == ((63ul << 13) | 5ul));
+        CHECK((buffer[at + 7ul] & 0x0ffffffful) == 0ul);
+    }
+    draw.texture_cube = 0ul;
+    /* A volume of eight slices: TYPE 3D (10), DEPTH 7. */
+    draw.texture_volume = 1ul;
+    draw.texture_depth = 8ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    {
+        v9x_u32 at = ps_user_data_at(buffer, stream.count);
+
+        CHECK(at != 0ul);
+        CHECK((buffer[at + 5ul] >> 28) == 10ul);
+        CHECK(buffer[at + 6ul] == ((63ul << 13) | 7ul));
+    }
+    draw.texture_volume = 0ul;
+    draw.texture_depth = 0ul;
+    /* DXT stays refused: GFX9 samples no linear BC (addrlib). */
+    draw.texture_format = V9X_VI_IMG_FORMAT_BC1;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_INVALID_ARGUMENT);
+    draw.texture_format = 0ul;
     draw.texture_gfx9 = 0ul;
 
     /* Mipmaps or a tile index: refused in GFX9 mode. */
@@ -1474,6 +1531,30 @@ static void test_tl_indexed(void)
     at = find_sh(buffer, stream.count, 0x2c4cul);
     CHECK(at < stream.count);
     CHECK(buffer[at + 4ul] == 4ul * 32ul);
+
+    /* GFX9: no INDEX_TYPE packet, which is GFX6-8's (Mesa sid.h); the
+     * index type is VGT_INDEX_TYPE, uconfig 3090h (gfx9.json, C243h
+     * here), VGT_INDEX_16 (0), written as VGT_PRIMITIVE_TYPE beside it
+     * is, then the same DRAW_INDEX_2. */
+    base_tl(&draw);
+    draw.no_fence = 1ul;
+    draw.vertex_count = 4ul;
+    draw.index_low = 0x0f80c000ul;
+    draw.index_high = 0xf4ul;
+    draw.index_count = 6ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    CHECK(walk(buffer, stream.count) != 0ul);
+    CHECK(buffer[stream.count - 9ul] ==
+          V9X_VI_PACKET3(V9X_VI_P3_SET_UCONFIG_REG, 1ul));
+    CHECK(buffer[stream.count - 8ul] == 0x243ul);
+    CHECK(buffer[stream.count - 7ul] == 0ul);
+    CHECK(buffer[stream.count - 6ul] ==
+          V9X_VI_PACKET3(V9X_VI_P3_DRAW_INDEX_2, 4ul));
+    for (at = 0ul; at < stream.count; ++at) {
+        CHECK(buffer[at] != V9X_VI_PACKET3(V9X_VI_P3_INDEX_TYPE, 0ul));
+    }
 
     base_tl(&draw);
     draw.index_low = 0x0f80c000ul;

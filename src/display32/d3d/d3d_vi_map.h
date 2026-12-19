@@ -193,8 +193,8 @@ v9x_u32 v9x_d3d_vi_map_shader_unit(const V9X_R3D_TEXTURE *sampler,
  * out: a texture sampled linear (SW_MODE 0, word 3's 24:20, where VI has
  * the tile index) with anisotropy off, its T# in GFX9's layout
  * (texture_gfx9), a chain's pitch field its rows (epitch, vi_3d.h); a
- * BC, cube or volume texture refused, which GFX9 lays
- * out differently; a depth buffer's height aligned to its SW_4KB_Z block
+ * cube or volume in v9x_d3d_vi_gfx9_layout's layers; a BC texture
+ * refused, which GFX9 does not take linear; a depth buffer's height aligned to its SW_4KB_Z block
  * (gfx9_zorder.h), its pitch already on the block or refused. A
  * V9X_D3D_VI_REFUSE_* reason.
  */
@@ -214,6 +214,25 @@ v9x_u32 v9x_d3d_vi_gfx9_linear_chain(v9x_u32 bytes, v9x_u32 width,
                                      v9x_u32 height, v9x_u32 levels,
                                      v9x_u32 *offsets, v9x_u32 *pitches,
                                      v9x_u32 *total);
+
+/*
+ * GFX9's linear layout of a texture of `layers` layers: 1 for a 2D
+ * texture, 6 for a cube's faces, the depth for a volume (Phase 5b
+ * slices c and d of docs\plans\ati-cezanne-gfx9-3d.md). addrlib's
+ * ComputeSurfaceLinearPadding with numSlices: every layer holds the whole
+ * chain as v9x_d3d_vi_gfx9_linear_chain lays it, the layers one after
+ * another, sliceSize = pitch x the chain's rows; a 3D level keeps every
+ * slice of level 0's spacing (its mipInfo depth is numSlices), so layer
+ * s of level n is at offsets[n] + s * *layer_bytes for a cube and a
+ * volume alike. offsets and pitches per level, *layer_bytes and *total
+ * in bytes; V9X_FALSE as the chain's, or for no layers. Not for DXT:
+ * addrlib takes no linear BC texture on GFX9.
+ */
+v9x_u32 v9x_d3d_vi_gfx9_layout(v9x_u32 bytes, v9x_u32 width,
+                               v9x_u32 height, v9x_u32 layers,
+                               v9x_u32 levels, v9x_u32 *offsets,
+                               v9x_u32 *pitches, v9x_u32 *layer_bytes,
+                               v9x_u32 *total);
 
 /* Placement d3d_vi.c gives what it binds: every surface on 256 bytes;
  * colour targets and textures in rows of whole 64 bytes (linear aligned,

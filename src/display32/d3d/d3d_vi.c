@@ -157,9 +157,10 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_oland_limits = {
  * The Cezanne's (GFX9, Phase 5b of docs\plans\ati-cezanne-gfx9-3d.md):
  * the Oland's, with the two stages, pixel shaders and DirectX 9 features
  * over si_shader.h's GFX9 MUBUF vertex shaders, less what GFX9 does not
- * take yet: no DXT (BC is laid out in VI's 1D-thin tiles),
- * volumes or cubes (d3d_vi_map.c's GFX9 post-pass refuses them), and no
- * indexed draws (GFX9 sets the index type by another route, unchecked).
+ * take yet: no DXT (addrlib takes no linear BC texture on GFX9, and its
+ * standard swizzle with the tiled mip tail is not ported). Cubes and
+ * volumes in addrlib's linear layers (v9x_d3d_vi_gfx9_layout); indexed
+ * draws with the index type in VGT_INDEX_TYPE (vi_3d.c).
  */
 static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_gfx9_limits = {
     16ul,           /* target_bits_per_pixel */
@@ -186,20 +187,20 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_gfx9_limits = {
     0ul,            /* modulate2x */
     0ul,            /* bump_luminance */
     V9X_D3D_VI_CHUNK_TRIANGLES, /* batch_triangles: the CP's chunk */
-    0ul,            /* indexed_pool_vertices: no draw_indexed */
-    0ul,            /* indexed_two_units */
+    8192ul,         /* indexed_pool_vertices: v9x_d3d_vi_draw_indexed's */
+    1ul,            /* indexed_two_units */
     /* stencil_bits: D24S8's plane after the SW_4KB_Z depth (slice b,
      * v9x_gfx9_zorder_stencil) */
     8ul,
     V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER |
-        V9X_D3D_DX9_SIZE | V9X_D3D_DX9_STENCIL | V9X_D3D_DX9_POINT |
-        V9X_D3D_DX9_PS30,
+        V9X_D3D_DX9_SIZE | V9X_D3D_DX9_STENCIL | V9X_D3D_DX9_VOLUME |
+        V9X_D3D_DX9_POINT | V9X_D3D_DX9_PS30,
     1ul,            /* alpha_targets */
     1ul,            /* luminance16 */
     0ul,            /* depth32_shift */
     1ul,            /* color_input: the built PS's V9X_VI_PS_INPUT */
     0ul,            /* specular_fog_program */
-    1ul             /* cube_textures_off */
+    0ul             /* cube_textures_off: placed as linear layers */
 };
 
 /* The T# data format of a texture format the sampler reads, or UNKNOWN. */
@@ -1354,7 +1355,9 @@ static int v9x_d3d_vi_draw(const V9X_R3D_DRAW *draw,
 
 /*
  * A whole indexed list or strip (d3d_internal.h, draw_indexed), on the
- * Oland: the pool's vertices into the arena once, the indices of the
+ * Oland and the Cezanne, whose vertex shaders read through a V# (the
+ * Cezanne's index type by VGT_INDEX_TYPE, vi_3d.c): the pool's vertices
+ * into the arena once, the indices of the
  * triangles the list path would draw - a strip's odd triangles swapped
  * as the core's are, culled by the core's rule on the pool's screen
  * positions - into the arena as 16-bit indices, and one DRAW_INDEX_2.
@@ -1385,7 +1388,7 @@ static int v9x_d3d_vi_draw_indexed(const V9X_R3D_DRAW *draw,
     DWORD i;
 
     if (draw == 0 || pool == 0 || indices == 0 || !v9x_d3d_vi_ready() ||
-        !v9x_d3d_vi_gfx6() || vertex_count == 0ul ||
+        !(v9x_d3d_vi_gfx6() || v9x_d3d_vi_gfx9()) || vertex_count == 0ul ||
         vertex_count > V9X_D3D_VI_INDEXED_VERTICES || index_count < 3ul ||
         (strip ? index_count - 2ul : index_count / 3ul) * 3ul >
             V9X_D3D_VI_INDEXED_INDICES) {
@@ -2552,13 +2555,32 @@ static DWORD v9x_d3d_vi_create_volume(V9X_DDHAL_CREATESURFACEDATA *data,
     DWORD d = depth;
     DWORD level;
     DWORD base;
+    DWORD pitch_unit = bytes;
 
     if (V9X_VI_IMG_FORMAT_IS_BC(format) || depth == 0ul ||
         depth > V9X_D3D_VI_VOLUME_EXTENT ||
         width > V9X_D3D_VI_VOLUME_EXTENT ||
-        height > V9X_D3D_VI_VOLUME_EXTENT ||
-        !v9x_vi_3d_volume_layout(bytes, width, height, depth, levels,
-                                 offsets, slices, pitches, &total)) {
+        height > V9X_D3D_VI_VOLUME_EXTENT || levels == 0ul ||
+        levels > V9X_VI_MIP_LEVELS_MAX) {
+        return V9X_DDHAL_DRIVER_NOTHANDLED;
+    }
+    /* GFX9: addrlib's linear 3D layout, each slice the whole chain and
+     * every level's slices that far apart (v9x_d3d_vi_gfx9_layout), the
+     * pitches already in bytes. */
+    if (v9x_d3d_vi_gfx9()) {
+        v9x_u32 layer;
+
+        if (v9x_d3d_vi_gfx9_layout(bytes, width, height, depth, levels,
+                                   offsets, pitches, &layer, &total) ==
+            V9X_FALSE) {
+            return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
+        for (level = 0ul; level < levels; ++level) {
+            slices[level] = layer;
+        }
+        pitch_unit = 1ul;
+    } else if (!v9x_vi_3d_volume_layout(bytes, width, height, depth, levels,
+                                        offsets, slices, pitches, &total)) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
     }
     for (level = 0ul; level < levels; ++level) {
@@ -2571,7 +2593,7 @@ static DWORD v9x_d3d_vi_create_volume(V9X_DDHAL_CREATESURFACEDATA *data,
             v9x_d3d_vi_volume_depth(member) != d) {
             return V9X_DDHAL_DRIVER_NOTHANDLED;
         }
-        pitches[level] *= bytes;
+        pitches[level] *= pitch_unit;
         w = w > 1ul ? w >> 1 : 1ul;
         h = h > 1ul ? h >> 1 : 1ul;
         d = d > 1ul ? d >> 1 : 1ul;
@@ -2626,6 +2648,7 @@ static DWORD v9x_d3d_vi_create_cube(V9X_DDHAL_CREATESURFACEDATA *data,
     DWORD face;
     DWORD level;
     DWORD base;
+    DWORD pitch_unit = bytes;
 
     if (data->dwSCnt % V9X_VI_CUBE_FACES != 0ul || levels == 0ul ||
         levels > V9X_VI_MIP_LEVELS_MAX ||
@@ -2633,7 +2656,24 @@ static DWORD v9x_d3d_vi_create_cube(V9X_DDHAL_CREATESURFACEDATA *data,
         side > v9x_d3d_vi_limits.texture_size_max) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
     }
-    if (V9X_VI_IMG_FORMAT_IS_BC(format)) {
+    if (v9x_d3d_vi_gfx9()) {
+        v9x_u32 layer;
+
+        /* GFX9: addrlib's linear 2D array, each face a layer holding its
+         * whole chain (v9x_d3d_vi_gfx9_layout), so a level's faces are a
+         * layer apart; pitches already in bytes. No DXT: GFX9 samples no
+         * linear BC. */
+        if (V9X_VI_IMG_FORMAT_IS_BC(format) ||
+            v9x_d3d_vi_gfx9_layout(bytes, side, side, V9X_VI_CUBE_FACES,
+                                   levels, level_offsets, level_pitches,
+                                   &layer, &total) == V9X_FALSE) {
+            return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
+        for (level = 0ul; level < levels; ++level) {
+            slices[level] = layer;
+        }
+        pitch_unit = 1ul;
+    } else if (V9X_VI_IMG_FORMAT_IS_BC(format)) {
         /* One face's 1D-thin chain gives each level's slice and pitch in
          * blocks; the six faces of a level go together, as for a linear
          * cube. */
@@ -2690,7 +2730,7 @@ static DWORD v9x_d3d_vi_create_cube(V9X_DDHAL_CREATESURFACEDATA *data,
         }
         seen[face] |= 1ul << level;
         offsets[index] = level_offsets[level] + face * slices[level];
-        pitches[index] = level_pitches[level] * bytes;
+        pitches[index] = level_pitches[level] * pitch_unit;
     }
     if (v9x_d3d_place_chain(data, V9X_D3D_VI_SURFACE_ALIGN, total, offsets,
                             pitches, &base) != 0ul) {
@@ -3472,8 +3512,7 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_oland = {
 };
 
 /* The Cezanne's: the Oland's functions under its GFX9 limits, without
- * draw_indexed or the DXT tiles (Phase 5b of docs\plans\
- * ati-cezanne-gfx9-3d.md). */
+ * the DXT tiles (Phase 5b of docs\plans\ati-cezanne-gfx9-3d.md). */
 const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_gfx9 = {
     &v9x_d3d_vi_gfx9_limits,
     v9x_d3d_vi_texture_format,
@@ -3484,7 +3523,7 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_gfx9 = {
     v9x_d3d_vi_destroy_surface,
     v9x_d3d_vi_draw,
     v9x_d3d_vi_accepts,
-    0,                                  /* draw_indexed */
+    v9x_d3d_vi_draw_indexed,            /* draw_indexed: VGT_INDEX_TYPE */
     0,                                  /* draw_tnl */
     0,                                  /* tnl_available */
     v9x_d3d_vi_lock_surface,

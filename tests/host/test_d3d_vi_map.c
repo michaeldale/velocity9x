@@ -1454,15 +1454,26 @@ static void test_gfx9(void)
     CHECK(out.texture_gfx9 == 1ul && out.texture_last_level == 0ul &&
           out.texture_pitch == 64ul);
 
-    /* The shapes as the map or a shader unit would give them. */
+    /* The shapes as the map or a shader unit would give them, each in
+     * GFX9's linear layout (v9x_d3d_vi_gfx9_layout): a cube and a volume
+     * as a 2D texture's chain, their layers its slices. */
     CHECK(map(&draw, &texture, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
     out.texture_cube = 1ul;
-    CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_TEXTURE_SHAPE);
-    out.texture_cube = 0ul;
+    CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.texture_cube == 1ul && out.texture_gfx9 == 1ul &&
+          out.texture_pitch == 64ul);
+    CHECK(map(&draw, &texture, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
     out.texture_volume = 1ul;
-    CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_TEXTURE_SHAPE);
-    out.texture_volume = 0ul;
+    out.texture_depth = 8ul;
+    CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.texture_volume == 1ul && out.texture_depth == 8ul);
+    /* DXT: refused, by its tile index or its format; addrlib takes no
+     * linear BC texture on GFX9. */
+    CHECK(map(&draw, &texture, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
     out.texture_tile_mode_index = V9X_VI_TILE_BC;
+    CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_TEXTURE_SHAPE);
+    CHECK(map(&draw, &texture, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    out.texture_format = V9X_VI_IMG_FORMAT_BC1;
     CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_TEXTURE_SHAPE);
 
     /* Z16 640 wide (ten 64-wide blocks), 475 rows: 480 on VI's 8-row
@@ -1550,11 +1561,46 @@ static void test_gfx9_linear_chain(void)
                                        &total) == V9X_FALSE);
 }
 
+/*
+ * GFX9's linear layers (Phase 5b slices c and d), addrlib's
+ * ComputeSurfaceLinearPadding with numSlices: every layer the whole
+ * chain, the layers one after another (sliceSize = pitch x chain rows;
+ * a 3D level keeps numSlices slices).
+ */
+static void test_gfx9_layout(void)
+{
+    v9x_u32 offsets[V9X_VI_MIP_LEVELS_MAX];
+    v9x_u32 pitches[V9X_VI_MIP_LEVELS_MAX];
+    v9x_u32 layer = 0ul;
+    v9x_u32 total = 0ul;
+
+    /* A 32 x 32 A8R8G8B8 cube, six levels: 256-byte rows, a layer of
+     * 32 + 16 + 8 + 4 + 2 + 1 = 63 rows, six layers. */
+    CHECK(v9x_d3d_vi_gfx9_layout(4ul, 32ul, 32ul, 6ul, 6ul, offsets,
+                                 pitches, &layer, &total) == V9X_TRUE);
+    CHECK(pitches[0] == 256ul && pitches[5] == 256ul);
+    CHECK(offsets[1] == 32ul * 256ul && offsets[5] == 62ul * 256ul);
+    CHECK(layer == 63ul * 256ul && total == 6ul * 63ul * 256ul);
+    /* A 16 x 16 x 8 L16 volume, five levels: 31 rows a slice, eight
+     * slices at every level. */
+    CHECK(v9x_d3d_vi_gfx9_layout(2ul, 16ul, 16ul, 8ul, 5ul, offsets,
+                                 pitches, &layer, &total) == V9X_TRUE);
+    CHECK(layer == 31ul * 256ul && total == 8ul * 31ul * 256ul);
+    /* A cube of one level: one face's rows a layer. */
+    CHECK(v9x_d3d_vi_gfx9_layout(4ul, 8ul, 8ul, 6ul, 1ul, offsets,
+                                 pitches, &layer, &total) == V9X_TRUE);
+    CHECK(layer == 8ul * 256ul && total == 6ul * 8ul * 256ul);
+    /* No layers is refused. */
+    CHECK(v9x_d3d_vi_gfx9_layout(4ul, 32ul, 32ul, 0ul, 1ul, offsets,
+                                 pitches, &layer, &total) == V9X_FALSE);
+}
+
 unsigned int v9x_run_d3d_vi_map_tests(void)
 {
     failures = 0u;
     test_gfx9();
     test_gfx9_linear_chain();
+    test_gfx9_layout();
     test_target();
     test_depth();
     test_texture();

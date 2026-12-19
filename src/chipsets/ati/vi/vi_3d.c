@@ -62,6 +62,8 @@
 #define VI_VGT_MAX_VTX_INDX         0xa100ul
 /* UCONFIG registers. */
 #define VI_VGT_PRIMITIVE_TYPE       0xc242ul
+/* GFX9's VGT_INDEX_TYPE, 3090Ch (gfx9.json): INDEX_TYPE at 1:0. */
+#define VI_VGT_INDEX_TYPE_GFX9      0xc243ul
 
 /* Field values (gfx_8_0_sh_mask.h, _enum.h). */
 #define VI_WINDOW_OFFSET_DISABLE    0x80000000ul
@@ -931,8 +933,19 @@ static void v9x_vi_3d_draw_and_fence(struct v9x_vi_pm4 *stream, v9x_u32 prim,
     v9x_vi_pm4_put(stream, V9X_VI_PACKET3(V9X_VI_P3_NUM_INSTANCES, 0ul));
     v9x_vi_pm4_put(stream, 1ul);
     if (index_count != 0ul) {
-        v9x_vi_pm4_put(stream, V9X_VI_PACKET3(V9X_VI_P3_INDEX_TYPE, 0ul));
-        v9x_vi_pm4_put(stream, VI_INDEX_TYPE_16);
+        /* GFX9 has no INDEX_TYPE packet (Mesa sid.h: GFX6-8): its index
+         * type is VGT_INDEX_TYPE, uconfig 3090Ch (gfx9.json), written as
+         * VGT_PRIMITIVE_TYPE is, which the Cezanne draws by. radeonsi
+         * uses SET_UCONFIG_REG_INDEX there only for CP firmware 26 and
+         * later, falling back to this. */
+        if (stream->gfx9) {
+            v9x_vi_pm4_set_uconfig(stream, VI_VGT_INDEX_TYPE_GFX9,
+                                   VI_INDEX_TYPE_16);
+        } else {
+            v9x_vi_pm4_put(stream,
+                           V9X_VI_PACKET3(V9X_VI_P3_INDEX_TYPE, 0ul));
+            v9x_vi_pm4_put(stream, VI_INDEX_TYPE_16);
+        }
         v9x_vi_pm4_put(stream, V9X_VI_PACKET3(V9X_VI_P3_DRAW_INDEX_2, 4ul));
         v9x_vi_pm4_put(stream, index_count);
         v9x_vi_pm4_put(stream, index_low);
@@ -1387,7 +1400,13 @@ static void v9x_vi_3d_texture_descriptors(const struct v9x_vi_tl_draw *draw,
     if (draw->texture_volume != 0ul && draw->texture_depth != 0ul) {
         out[4] |= (draw->texture_depth - 1ul) & VI_IMG_DEPTH_MASK;
     }
-    if (draw->texture_cube != 0ul) {
+    /* A cube's last array slice: VI's LAST_ARRAY, word 5's 25:13; GFX9's
+     * DEPTH, word 4's 12:0, which there holds the last layer, its word 5
+     * having ARRAY_PITCH and the metadata fields at 25:13 (Mesa
+     * ac_descriptors.c, gfx9.json). */
+    if (draw->texture_cube != 0ul && draw->texture_gfx9 != 0ul) {
+        out[4] |= V9X_VI_CUBE_FACES - 1ul;
+    } else if (draw->texture_cube != 0ul) {
         out[5] = (V9X_VI_CUBE_FACES - 1ul) << VI_IMG_LAST_ARRAY_SHIFT;
     }
     /* GFX9: MAX_MIP, word 5's 31:28 (gfx9.json), where VI has
@@ -1488,12 +1507,11 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
           draw->texture_width > VI_IMG_MAX_SIZE ||
           draw->texture_height == 0ul ||
           draw->texture_height > VI_IMG_MAX_SIZE ||
-          /* A GFX9 linear chain's pitch field holds its rows, not its
-           * pitch (epitch, texture_gfx9); a 4096 x 4 chain's 17 is
-           * fewer than its width. */
+          /* GFX9's pitch field is addrlib's epitch (texture_gfx9): a
+           * linear chain's rows, a 4096 x 4 chain's 17 fewer than its
+           * width. */
           (draw->texture_pitch < draw->texture_width &&
-           !(draw->texture_gfx9 != 0ul &&
-             draw->texture_last_level != 0ul)) ||
+           draw->texture_gfx9 == 0ul) ||
           draw->texture_pitch > VI_IMG_MAX_SIZE ||
           draw->texture_address > V9X_VI_TEX_ADDRESS_BORDER ||
           draw->texture_address_v > V9X_VI_TEX_ADDRESS_BORDER ||
@@ -1524,16 +1542,20 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
          * and S# word 3's BORDER_COLOR_PTR and _TYPE where VI has them
          * (Mesa gfx9.json). GFX9's T# keeps VI's fields where VI
          * has them (Mesa sid.h), word 3's 24:20 being SW_MODE, 0 for
-         * linear, where VI has the tile index; mipmaps, tiling, cubes and
-         * volumes lay out differently and are refused. */
+         * linear, where VI has the tile index; mipmaps, cubes and
+         * volumes lay out differently, so they take texture_gfx9's T#
+         * (d3d_vi_map.c's GFX9 post-pass). Tiling and DXT are refused:
+         * GFX9 samples no linear BC (addrlib). */
         (stream->gfx9 &&
          ((draw->stencil_low != 0ul &&
            (draw->depth_linear != 0ul || draw->depth_32 == 0ul)) ||
           (draw->texture_low != 0ul &&
            (draw->texture_tile_mode_index != 0ul ||
-            (draw->texture_last_level != 0ul && draw->texture_gfx9 == 0ul) ||
-            draw->texture_cube != 0ul ||
-            draw->texture_volume != 0ul || draw->texture_aniso != 0ul)))) ||
+            V9X_VI_IMG_FORMAT_IS_BC(format) ||
+            (draw->texture_gfx9 == 0ul &&
+             (draw->texture_last_level != 0ul ||
+              draw->texture_cube != 0ul || draw->texture_volume != 0ul)) ||
+            draw->texture_aniso != 0ul)))) ||
         (draw->vertex1_low != 0ul &&
          (!v9x_vi_3d_vertex_resource(stream, draw) ||
           (draw->vertex1_low & 3ul) != 0ul ||
