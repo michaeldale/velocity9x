@@ -525,6 +525,57 @@ static void d9_zero(void *memory, DWORD bytes)
     }
 }
 
+/*
+ * What CheckDeviceFormat (IDirect3D9 slot 10) answers for DXT1, DXT3 and
+ * DXT5 as a texture, a cube and a volume (D3DRTYPE_TEXTURE 3,
+ * VOLUMETEXTURE 4, CUBETEXTURE 5), on the desktop's format and on
+ * X8R8G8B8: 3DMark03 warned of no DXT1 and DXT3 on the t630's Carrizo
+ * while V9XD32's Direct3D 8 rows drew them (step 5 of docs\plans\
+ * ati-carrizo-dx9-3dmark03.md). Reported only; Result does not take it.
+ */
+#define D3D9_CHECK_DEVICE_FORMAT 10
+#define D9_RTYPE_TEXTURE 3ul
+#define D9_RTYPE_VOLUMETEXTURE 4ul
+#define D9_RTYPE_CUBETEXTURE 5ul
+#define D9_FMT_DXT1 0x31545844ul
+#define D9_FMT_DXT3 0x33545844ul
+#define D9_FMT_DXT5 0x35545844ul
+
+typedef HRESULT (WINAPI *d9_check_format_fn)(D9_OBJECT *, UINT, DWORD, DWORD,
+                                              DWORD, DWORD, DWORD);
+
+static void d9_formats(D9_OBJECT *d3d, DWORD desktop)
+{
+    static const DWORD formats[3] = { D9_FMT_DXT1, D9_FMT_DXT3, D9_FMT_DXT5 };
+    static const char *const format_names[3] = { "Dxt1", "Dxt3", "Dxt5" };
+    static const DWORD types[3] = { D9_RTYPE_TEXTURE, D9_RTYPE_CUBETEXTURE,
+                                    D9_RTYPE_VOLUMETEXTURE };
+    static const char *const type_names[3] = { "Tex", "Cube", "Vol" };
+    DWORD adapters[2];
+    char key[40];
+    DWORD a;
+    DWORD f;
+    DWORD t;
+    HRESULT hr;
+
+    d9_line("Stage", "formats9");
+    adapters[0] = desktop;
+    adapters[1] = D9_FMT_X8R8G8B8;
+    for (a = 0ul; a < 2ul; ++a) {
+        for (f = 0ul; f < 3ul; ++f) {
+            for (t = 0ul; t < 3ul; ++t) {
+                hr = ((d9_check_format_fn)
+                          d3d->vtbl[D3D9_CHECK_DEVICE_FORMAT])(
+                    d3d, 0u, D9_DEVTYPE_HAL, adapters[a], 0ul, types[t],
+                    formats[f]);
+                wsprintfA(key, "Formats9%s%s%s", a == 0ul ? "Desk" : "X8",
+                          format_names[f], type_names[t]);
+                d9_hx(key, (DWORD)hr);
+            }
+        }
+    }
+}
+
 /* Every D3DCAPS9 field as the runtime reports it for the HAL device. */
 static void d9_caps(D9_OBJECT *d3d)
 {
@@ -5164,6 +5215,7 @@ void __stdcall V9xD3d9ProbeEntry(void)
     d9_hx("ModeHeight", mode.height);
     d9_hx("ModeFormat", mode.format);
     d9_caps(d3d);
+    d9_formats(d3d, mode.format);
 
     d9_line("Stage", "window");
     d9_zero(&window_class, sizeof(window_class));
