@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-20 3DMark03 on the t630's Carrizo completes: 287 3DMarks at 1024x768 on a 32 bpp desktop, no warning, no timeout or fault, 847,070 indexed engine calls, 2 refused batches unexplained; the timer error has not recurred since boot 5](2026-12-20-carrizo-3dmark03.md)
 - [2026-12-20 Carrizo 128 MiB DirectDraw heap on the t630: the row maps 128 MiB below the CP window at 240 MiB, AvailableTextureMem 124 MiB, V9XD9 PoolZ9 (3DMark03's 1920x1080x32 + D24S8 device) passes, 158 PASS with no FAIL or SKIP](2026-12-20-carrizo-128-mib-heap.md)
 - [2026-12-20 Carrizo indexed draws on the t630: V9XD32's T9 and T13 indexed rows move from core-list to engine-indexed and pass at 32 and 16 bpp; V9XD9 unchanged (PASS, 154 rows); a two-unit indexed draw and 3DMark 2001 SE not run](2026-12-20-carrizo-indexed-draws.md)
 - [2026-12-20 Carrizo cubes, volumes, L16 and PS 3.0 on the t630: V9XD9 Result=PASS with every Sm3 row and Volume9 (154 rows), T19 Cube PASS; 3DMark03 now starts with no warnings, the DXT one gone with DXT cube support](2026-12-20-carrizo-cubes-volumes-ps30.md)

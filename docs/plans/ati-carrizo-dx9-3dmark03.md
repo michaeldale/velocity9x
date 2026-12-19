@@ -1,8 +1,10 @@
 # Carrizo: the Oland's DirectX 9 device, for 3DMark03
 
-Date: 2026-12-19. Status: started on branch `carrizo-dx9`, cut from
+Date: 2026-12-19. Status: **done 2026-12-20** on branch `carrizo-dx9`
+(3DMark03 completes on the t630, 287 3DMarks), cut from
 `cezanne-outstanding` at 6d5b0e7a (not yet on main), which carries the
-two Cezanne fixes this plan needs. Merge after, or with, that branch.
+two Cezanne fixes this plan needs. Merge after, or with, that branch;
+`ati_hw16.c`'s heap list takes both branches' rows.
 
 ## Why
 
@@ -100,7 +102,7 @@ M-JJN1ZZ runs the same gates when it is reachable.
    map it as 4ac88433 did for the Cezanne, minding whatever the CP's
    ring window and firmware take. Gate: PoolZ9 PASS,
    `AvailableTextureMem` near the carve-out, V9XD32 unchanged.
-8. **3DMark03.** All four game tests, the CPU and feature tests, on a
+8. **3DMark03.** Done 2026-12-20 ([record](../decisions/2026-12-20-carrizo-3dmark03.md)): completes, 287 3DMarks, no warning or fault. All four game tests, the CPU and feature tests, on a
    32 bpp desktop. Record the score; do not compare it.
 
 ## The timer
