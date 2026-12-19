@@ -76,7 +76,7 @@ M-JJN1ZZ runs the same gates when it is reachable.
    size and point features in the Carrizo's limits; the wide and wide9
    VS.
    Gate: V9XD32 T19 and V9XD9 (`Result=PASS`, every PS row).
-3. **Framebuffer alpha.** `alpha_targets` 1 (CB_TARGET_MASK bit 3,
+3. **Framebuffer alpha.** Done 2026-12-20 ([record](../decisions/2026-12-20-carrizo-framebuffer-alpha.md)): Alpha9 PASS, 3DMark03's warning 4 gone; no timer error on boot 10. `alpha_targets` 1 (CB_TARGET_MASK bit 3,
    DESTALPHA read). Gate: V9XD9's destination-alpha rows; 3DMark03's
    warning 4 gone.
 4. **Stencil.** D24S8, the plane beside the Z24; on GFX8
