@@ -257,6 +257,8 @@ $sources = @(
     "src\chipsets\ati\soc15\gfx9_clear_state.c",
     # Its depth buffers' SW_4KB_Z layout (ported from addrlib).
     "src\chipsets\ati\soc15\gfx9_zorder.c",
+    # Its DXT textures' SW_4KB_S layout (ported from addrlib).
+    "src\chipsets\ati\soc15\gfx9_standard.c",
     # Mullins (GCN 2) runs the same engine with its own SDMA microcode.
     "src\chipsets\ati\cik\cik_sdma_microcode.c",
     # Oland (GCN 1) runs the same engine type on SI's DMA engine: the plans

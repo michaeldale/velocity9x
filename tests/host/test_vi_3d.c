@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "velocity9x/gfx9_standard.h"
 #include "velocity9x/vi_3d.h"
 #include "velocity9x/vi_shader.h"
 #include "velocity9x/vi_clear_state.h"
@@ -616,13 +617,49 @@ static void test_tl_draw_gfx9(void)
     }
     draw.texture_volume = 0ul;
     draw.texture_depth = 0ul;
-    /* DXT stays refused: GFX9 samples no linear BC (addrlib). */
+    /* DXT: linear refused, GFX9 sampling no linear BC (addrlib); in
+     * SW_4KB_S (5, word 3's SW_MODE at 24:20) built, its pitch field
+     * addrlib's epitch (32, below the width) and MAX_MIP (word 5's 31:28)
+     * the placed chain's last level, 7 for 128 x 64, while LAST_LEVEL
+     * keeps the view's 0. */
     draw.texture_format = V9X_VI_IMG_FORMAT_BC1;
+    draw.texture_width = 128ul;
+    draw.texture_height = 64ul;
+    draw.texture_pitch = 32ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_INVALID_ARGUMENT);
+    draw.texture_tile_mode_index = V9X_GFX9_SW_4KB_S;
+    draw.texture_max_mip = 7ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    {
+        v9x_u32 sharps[V9X_VI_TEXTURE_SHARP_DWORDS];
+
+        v9x_vi_3d_texture_sharps(&draw, sharps);
+        CHECK(((sharps[3] >> 20) & 0x1ful) == V9X_GFX9_SW_4KB_S);
+        CHECK(((sharps[3] >> 16) & 0xful) == 0ul);
+        CHECK((sharps[4] & 0x1fffe000ul) == (31ul << 13));
+        CHECK((sharps[5] >> 28) == 7ul);
+    }
+    /* SW_4KB_S for a texture that is not BC, or without the GFX9 T#:
+     * refused. */
+    draw.texture_format = 0ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_INVALID_ARGUMENT);
+    draw.texture_format = V9X_VI_IMG_FORMAT_BC1;
+    draw.texture_gfx9 = 0ul;
     v9x_vi_pm4_init(&stream, buffer, 2048ul);
     stream.gfx9 = 1ul;
     CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_INVALID_ARGUMENT);
     draw.texture_format = 0ul;
-    draw.texture_gfx9 = 0ul;
+    draw.texture_tile_mode_index = 0ul;
+    draw.texture_max_mip = 0ul;
+    draw.texture_width = 64ul;
+    draw.texture_height = 16ul;
+    draw.texture_pitch = 64ul;
 
     /* Mipmaps or a tile index: refused in GFX9 mode. */
     draw.texture_last_level = 1ul;

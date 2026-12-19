@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "../../src/display32/d3d/d3d_vi_map.h"
+#include "velocity9x/gfx9_standard.h"
 #include "velocity9x/r3d_abi.h"
 
 static unsigned int failures = 0u;
@@ -1467,13 +1468,25 @@ static void test_gfx9(void)
     out.texture_depth = 8ul;
     CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_NONE);
     CHECK(out.texture_volume == 1ul && out.texture_depth == 8ul);
-    /* DXT: refused, by its tile index or its format; addrlib takes no
-     * linear BC texture on GFX9. */
-    CHECK(map(&draw, &texture, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
-    out.texture_tile_mode_index = V9X_VI_TILE_BC;
-    CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_TEXTURE_SHAPE);
+    /* DXT1 128 x 64, one level sampled: SW_4KB_S, placed as its whole
+     * chain of eight levels (v9x_d3d_vi_gfx9_bc_chain), so MAX_MIP 7 and
+     * the pitch field that chain's: 32 x 16 blocks, X-major, level 1 the
+     * first in the tail, the chain two blocks (32 rows) tall. */
     CHECK(map(&draw, &texture, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
     out.texture_format = V9X_VI_IMG_FORMAT_BC1;
+    out.texture_tile_mode_index = V9X_VI_TILE_BC;
+    out.texture_width = 128ul;
+    out.texture_height = 64ul;
+    out.texture_pitch = 128ul;
+    out.texture_last_level = 0ul;
+    CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.texture_tile_mode_index == V9X_GFX9_SW_4KB_S &&
+          out.texture_gfx9 == 1ul && out.texture_pitch == 32ul &&
+          out.texture_max_mip == 7ul && out.texture_last_level == 0ul);
+    /* A DXT cube or volume: refused, not ported. */
+    CHECK(map(&draw, &texture, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    out.texture_format = V9X_VI_IMG_FORMAT_BC1;
+    out.texture_cube = 1ul;
     CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_TEXTURE_SHAPE);
 
     /* Z16 640 wide (ten 64-wide blocks), 475 rows: 480 on VI's 8-row
@@ -1595,12 +1608,42 @@ static void test_gfx9_layout(void)
                                  pitches, &layer, &total) == V9X_FALSE);
 }
 
+/*
+ * A DXT texture's GFX9 placement: its whole chain, every level its texel
+ * edges allow, in SW_4KB_S over its 4x4 blocks (gfx9_standard.h).
+ */
+static void test_gfx9_bc_chain(void)
+{
+    v9x_u32 offsets[V9X_VI_MIP_LEVELS_MAX];
+    v9x_u32 levels = 0ul;
+    v9x_u32 pitch = 0ul;
+    v9x_u32 field = 0ul;
+    v9x_u32 slice = 0ul;
+
+    /* 256 x 256 DXT1: nine levels over 64 x 64 blocks, as
+     * test_gfx9_standard.c works it. */
+    CHECK(v9x_d3d_vi_gfx9_bc_chain(8ul, 256ul, 256ul, &levels, offsets,
+                                   &pitch, &field, &slice) == V9X_TRUE);
+    CHECK(levels == 9ul && pitch == 96ul && field == 96ul &&
+          slice == 96ul * 64ul * 8ul && offsets[1] == 8192ul &&
+          offsets[2] == 8ul * 4096ul + 2048ul);
+    /* 6 x 6 DXT5: three levels, two blocks a side, all in one block's
+     * tail, level 0 2 KiB into it. */
+    CHECK(v9x_d3d_vi_gfx9_bc_chain(16ul, 6ul, 6ul, &levels, offsets,
+                                   &pitch, &field, &slice) == V9X_TRUE);
+    CHECK(levels == 3ul && offsets[0] == 2048ul && offsets[1] == 1536ul &&
+          pitch == 16ul && field == 16ul && slice == 4096ul);
+    CHECK(v9x_d3d_vi_gfx9_bc_chain(4ul, 8ul, 8ul, &levels, offsets, &pitch,
+                                   &field, &slice) == V9X_FALSE);
+}
+
 unsigned int v9x_run_d3d_vi_map_tests(void)
 {
     failures = 0u;
     test_gfx9();
     test_gfx9_linear_chain();
     test_gfx9_layout();
+    test_gfx9_bc_chain();
     test_target();
     test_depth();
     test_texture();

@@ -199,7 +199,13 @@ in SI's places (Mesa gfx9.json SQ_BUF_RSRC_WORD3), so the SI V# stands.
   swizzle, so this slice is a port of addrlib's SW_4KB_S equation and
   GFX9's tiled mip layout (GetMipChainInfo, GetMipStartPos, the mip
   tail in MipTailOffset256B), with Lock converting through it as
-  VI's 1D-thin BC does. Open.
+  VI's 1D-thin BC does. **Done in source 2026-12-19, not run**:
+  `gfx9_standard.c` ports the equation (host-checked against addrlib's
+  micro-block and Morton route for every element at 1-16 bytes) and the
+  chain (pinned by hand from the source); a DXT texture is placed as its
+  whole chain, so the T#'s MAX_MIP (`texture_max_mip`) is the full chain
+  whatever levels were made; Lock and TEXBLT go through the equation. A
+  DXT cube or volume is not taken.
 - **d.** Cubes and volumes in addrlib's linear layers
   (`v9x_d3d_vi_gfx9_layout`: each face or slice a layer holding the
   whole chain, ComputeSurfaceLinearPadding with numSlices); the T#'s

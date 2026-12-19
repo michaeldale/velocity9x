@@ -30,6 +30,7 @@
 #include "velocity9x/vi_ps11.h"
 #include "velocity9x/vi_ps20.h"
 #include "velocity9x/gfx9_zorder.h"
+#include "velocity9x/gfx9_standard.h"
 #include "d3d_caps9.h"
 #include "velocity9x/blt_mask.h"
 
@@ -156,10 +157,11 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_oland_limits = {
 /*
  * The Cezanne's (GFX9, Phase 5b of docs\plans\ati-cezanne-gfx9-3d.md):
  * the Oland's, with the two stages, pixel shaders and DirectX 9 features
- * over si_shader.h's GFX9 MUBUF vertex shaders, less what GFX9 does not
- * take yet: no DXT (addrlib takes no linear BC texture on GFX9, and its
- * standard swizzle with the tiled mip tail is not ported). Cubes and
- * volumes in addrlib's linear layers (v9x_d3d_vi_gfx9_layout); indexed
+ * over si_shader.h's GFX9 MUBUF vertex shaders, in GFX9's layouts: DXT
+ * in SW_4KB_S, each chain placed whole (gfx9_standard.h,
+ * v9x_d3d_vi_gfx9_bc_chain), since addrlib takes no linear BC texture on
+ * GFX9; cubes and volumes in addrlib's linear layers
+ * (v9x_d3d_vi_gfx9_layout), a DXT cube or volume not taken; indexed
  * draws with the index type in VGT_INDEX_TYPE (vi_3d.c).
  */
 static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_gfx9_limits = {
@@ -183,7 +185,7 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_gfx9_limits = {
     0ul,            /* centre_in_engine */
     2ul,            /* texture_stages: the GFX9 TL2 VS */
     1ul,            /* guard_band_ddi6 */
-    0ul,            /* dxt_textures */
+    1ul,            /* dxt_textures: SW_4KB_S, gfx9_standard.h */
     0ul,            /* modulate2x */
     0ul,            /* bump_luminance */
     V9X_D3D_VI_CHUNK_TRIANGLES, /* batch_triangles: the CP's chunk */
@@ -540,8 +542,28 @@ static int v9x_d3d_vi_chain_layout(DWORD format, DWORD bytes, DWORD width,
     v9x_u32 sizes[V9X_VI_MIP_LEVELS_MAX];
     DWORD level;
 
-    /* GFX9: addrlib's linear layout, pitches already in bytes. */
-    if (v9x_d3d_vi_gfx9() && !V9X_VI_IMG_FORMAT_IS_BC(format)) {
+    /* GFX9: addrlib's linear layout, pitches already in bytes; DXT in
+     * SW_4KB_S, always its whole chain whatever `levels` asks for, so
+     * every level's lPitch is the chain's pitch in blocks times a block's
+     * bytes (v9x_d3d_vi_gfx9_bc_chain; the map and the resolve take the
+     * same layout). */
+    if (v9x_d3d_vi_gfx9() && V9X_VI_IMG_FORMAT_IS_BC(format)) {
+        v9x_u32 full;
+        v9x_u32 chain_pitch;
+        v9x_u32 field;
+
+        if (v9x_d3d_vi_gfx9_bc_chain(bytes, width, height, &full, offsets,
+                                     &chain_pitch, &field, total) ==
+                V9X_FALSE ||
+            levels > full) {
+            return 0;
+        }
+        for (level = 0ul; level < levels; ++level) {
+            pitch_bytes[level] = chain_pitch * bytes;
+        }
+        return 1;
+    }
+    if (v9x_d3d_vi_gfx9()) {
         return v9x_d3d_vi_gfx9_linear_chain(bytes, width, height, levels,
                                             offsets, pitch_bytes, total) ==
                V9X_TRUE;
@@ -882,6 +904,25 @@ static void v9x_d3d_vi_resolve_texture(const V9X_R3D_TEXTURE *sampler,
                                                     surface->lpGbl->lPitch);
     texture->offset = offset;
     texture->levels = 1ul;
+    /* GFX9 DXT: the T# names the chain's base, which is level 0's start
+     * less its place in the chain (2 KiB into the block when the whole
+     * chain sits in one block's mip tail; v9x_d3d_vi_gfx9_bc_chain). */
+    if (v9x_d3d_vi_gfx9() && V9X_VI_IMG_FORMAT_IS_BC(texture->format)) {
+        v9x_u32 offsets[V9X_VI_MIP_LEVELS_MAX];
+        v9x_u32 full;
+        v9x_u32 chain_pitch;
+        v9x_u32 field;
+        v9x_u32 slice;
+
+        if (v9x_d3d_vi_gfx9_bc_chain(bytes, texture->width, texture->height,
+                                     &full, offsets, &chain_pitch, &field,
+                                     &slice) == V9X_FALSE ||
+            offset < offsets[0]) {
+            texture->format = V9X_D3D_VI_TEXTURE_UNKNOWN;
+            return;
+        }
+        texture->offset = offset - offsets[0];
+    }
     if ((surface->dwFlags & V9X_DDRAWISURF_HASCKEYSRCBLT) != 0ul) {
         texture->has_key = 1ul;
         texture->key = surface->ddckCKSrcBltLow;
@@ -3197,6 +3238,22 @@ static int v9x_d3d_vi_bc_level(const V9X_DD_SURFACE_LCL *surface,
 
 /* Every block between the tiles at tiled and the packed rows at linear,
  * to_linear the direction. */
+/*
+ * Where block (bx, by) of an engine-placed DXT level sits from the
+ * level's start: in VI's 1D-thin tiles, or on GFX9 in SW_4KB_S across the
+ * chain's pitch in blocks, which create_surface gave every level as its
+ * lPitch (gfx9_standard.h; a level in the mip tail stays in its block).
+ */
+static DWORD v9x_d3d_vi_bc_offset(DWORD block, DWORD pitch_blocks, DWORD bx,
+                                  DWORD by)
+{
+    if (v9x_d3d_vi_gfx9()) {
+        return v9x_gfx9_standard_offset(block == 8ul ? 3ul : 4ul,
+                                        pitch_blocks, bx, by);
+    }
+    return v9x_vi_3d_bc_block_offset(block, pitch_blocks, bx, by);
+}
+
 static void v9x_d3d_vi_bc_copy(BYTE *tiled, BYTE *linear, DWORD across,
                                DWORD down, DWORD block, DWORD pitch_blocks,
                                int to_linear)
@@ -3207,8 +3264,8 @@ static void v9x_d3d_vi_bc_copy(BYTE *tiled, BYTE *linear, DWORD across,
 
     for (by = 0ul; by < down; ++by) {
         for (bx = 0ul; bx < across; ++bx) {
-            BYTE *t = tiled + v9x_vi_3d_bc_block_offset(block, pitch_blocks,
-                                                        bx, by);
+            BYTE *t = tiled + v9x_d3d_vi_bc_offset(block, pitch_blocks, bx,
+                                                   by);
             BYTE *l = linear + (by * across + bx) * block;
 
             for (i = 0ul; i < block; ++i) {
@@ -3330,6 +3387,27 @@ static int v9x_d3d_vi_texture_write_cells(const V9X_DD_SURFACE_LCL *surface,
         if (v9x_d3d_vi_bc_locks[n].surface == surface) {
             return 0;
         }
+    }
+    /* GFX9: each block through SW_4KB_S (v9x_d3d_vi_bc_offset). */
+    if (v9x_d3d_vi_gfx9()) {
+        DWORD bx;
+        DWORD by;
+        DWORD i;
+
+        for (by = 0ul; by < down; ++by) {
+            for (bx = 0ul; bx < across; ++bx) {
+                BYTE *to = (BYTE *)surface->lpGbl->fpVidMem +
+                           v9x_d3d_vi_bc_offset(block, pitch_blocks, x + bx,
+                                                y + by);
+                const BYTE *cell = from + by * (DWORD)from_pitch +
+                                   bx * block;
+
+                for (i = 0ul; i < block; ++i) {
+                    to[i] = cell[i];
+                }
+            }
+        }
+        return 1;
     }
     v9x_vi_3d_bc_write_blocks((v9x_u8 *)surface->lpGbl->fpVidMem, block,
                               pitch_blocks, x, y, (const v9x_u8 *)from,
@@ -3511,8 +3589,8 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_oland = {
     v9x_d3d_vi_texture_write_cells      /* texture_write_cells: DXT tiles */
 };
 
-/* The Cezanne's: the Oland's functions under its GFX9 limits, without
- * the DXT tiles (Phase 5b of docs\plans\ati-cezanne-gfx9-3d.md). */
+/* The Cezanne's: the Oland's functions under its GFX9 limits (Phase 5b
+ * of docs\plans\ati-cezanne-gfx9-3d.md). */
 const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_gfx9 = {
     &v9x_d3d_vi_gfx9_limits,
     v9x_d3d_vi_texture_format,
@@ -3533,5 +3611,5 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_gfx9 = {
     1ul,                                /* ddi9 */
     v9x_d3d_vi_draw_shader9,            /* draw_shader9 */
     v9x_d3d_vi_texture_level,           /* texture_level */
-    0                                   /* texture_write_cells: no DXT */
+    v9x_d3d_vi_texture_write_cells      /* texture_write_cells: SW_4KB_S */
 };

@@ -228,6 +228,24 @@ v9x_u32 v9x_d3d_vi_gfx9_linear_chain(v9x_u32 bytes, v9x_u32 width,
  * in bytes; V9X_FALSE as the chain's, or for no layers. Not for DXT:
  * addrlib takes no linear BC texture on GFX9.
  */
+/*
+ * A DXT texture of width x height texels on GFX9 (Phase 5b slice c):
+ * placed as its whole chain, every level its edges allow (*levels), in
+ * SW_4KB_S over its 4x4 blocks of block_bytes (8 for DXT1, 16 for DXT3
+ * and 5), by gfx9_standard.h's port of addrlib. A GFX9 tiled chain's
+ * layout depends on its level count, which the T# states as MAX_MIP, so
+ * placing every chain whole lets create_surface, the resolve and the map
+ * agree on it whatever levels the runtime made. offsets per level from
+ * the chain's base (level 0's is not 0 when the chain sits in one
+ * block's mip tail), *chain_pitch in blocks, *pitch_field the T#'s PITCH
+ * plus one, *slice_bytes the chain's size. V9X_FALSE for another block
+ * size or a side gfx9_standard.h refuses.
+ */
+v9x_u32 v9x_d3d_vi_gfx9_bc_chain(v9x_u32 block_bytes, v9x_u32 width,
+                                 v9x_u32 height, v9x_u32 *levels,
+                                 v9x_u32 *offsets, v9x_u32 *chain_pitch,
+                                 v9x_u32 *pitch_field, v9x_u32 *slice_bytes);
+
 v9x_u32 v9x_d3d_vi_gfx9_layout(v9x_u32 bytes, v9x_u32 width,
                                v9x_u32 height, v9x_u32 layers,
                                v9x_u32 levels, v9x_u32 *offsets,

@@ -4,6 +4,7 @@
 #include "d3d_vi_map.h"
 #include "velocity9x/r3d_abi.h"
 #include "velocity9x/vi_shader.h"
+#include "velocity9x/gfx9_standard.h"
 #include "velocity9x/gfx9_zorder.h"
 
 /* The target's bytes per pixel and CB format; 0 for a format not drawn.
@@ -1067,23 +1068,46 @@ v9x_u32 v9x_d3d_vi_map_gfx9(struct v9x_vi_tl_draw *out)
          * v9x_d3d_vi_gfx9_layout places them: a cube's faces and a
          * volume's slices are layers of one chain, which the T#'s TYPE
          * and DEPTH describe (vi_3d.c), so the pitch field is the same
-         * as a 2D texture's. DXT is refused: addrlib takes no linear BC
-         * texture on GFX9 (Gfx9Lib::ValidateSwModeParams, "isBc &&
-         * texture"), only the standard or display swizzles, which are
-         * not ported. */
-        if (out->texture_tile_mode_index == V9X_VI_TILE_BC ||
-            V9X_VI_IMG_FORMAT_IS_BC(out->texture_format)) {
+         * as a 2D texture's. DXT in SW_4KB_S: addrlib takes no linear
+         * BC texture on GFX9 (Gfx9Lib::ValidateSwModeParams, "isBc &&
+         * texture"); placed as its whole chain (v9x_d3d_vi_gfx9_bc_chain),
+         * whose last level is MAX_MIP and whose epitch is the pitch
+         * field. A DXT cube or volume is not ported. */
+        if (V9X_VI_IMG_FORMAT_IS_BC(out->texture_format)) {
+            v9x_u32 offsets[V9X_VI_MIP_LEVELS_MAX];
+            v9x_u32 levels;
+            v9x_u32 chain_pitch;
+            v9x_u32 field;
+            v9x_u32 slice;
+
+            if (out->texture_cube != 0ul || out->texture_volume != 0ul ||
+                v9x_d3d_vi_gfx9_bc_chain(
+                    out->texture_format == V9X_VI_IMG_FORMAT_BC1 ? 8ul
+                                                                 : 16ul,
+                    out->texture_width, out->texture_height, &levels,
+                    offsets, &chain_pitch, &field, &slice) == V9X_FALSE ||
+                out->texture_last_level >= levels) {
+                return V9X_D3D_VI_REFUSE_TEXTURE_SHAPE;
+            }
+            out->texture_tile_mode_index = V9X_GFX9_SW_4KB_S;
+            out->texture_aniso = 0ul;
+            out->texture_gfx9 = 1ul;
+            out->texture_pitch = field;
+            out->texture_max_mip = levels - 1ul;
+        } else if (out->texture_tile_mode_index == V9X_VI_TILE_BC) {
             return V9X_D3D_VI_REFUSE_TEXTURE_SHAPE;
+        } else {
+            out->texture_tile_mode_index = 0ul;
+            out->texture_aniso = 0ul;
+            out->texture_gfx9 = 1ul;
         }
-        out->texture_tile_mode_index = 0ul;
-        out->texture_aniso = 0ul;
-        out->texture_gfx9 = 1ul;
-        /* A chain: the T#'s pitch field holds its rows, addrlib's
+        /* A linear chain: the T#'s pitch field holds its rows, addrlib's
          * epitchIsHeight for a linear surface of more than one level
          * (Mesa ac_surface.c: epitch = mipChainHeight - 1), each level
          * half the last rounded up, as v9x_d3d_vi_gfx9_linear_chain
          * places them. */
-        if (out->texture_last_level != 0ul) {
+        if (out->texture_last_level != 0ul &&
+            !V9X_VI_IMG_FORMAT_IS_BC(out->texture_format)) {
             v9x_u32 rows = 0ul;
             v9x_u32 level_height = out->texture_height;
             v9x_u32 level;
@@ -1150,6 +1174,33 @@ v9x_u32 v9x_d3d_vi_gfx9_linear_chain(v9x_u32 bytes, v9x_u32 width,
     }
     *total = pitch * rows;
     return V9X_TRUE;
+}
+
+v9x_u32 v9x_d3d_vi_gfx9_bc_chain(v9x_u32 block_bytes, v9x_u32 width,
+                                 v9x_u32 height, v9x_u32 *levels,
+                                 v9x_u32 *offsets, v9x_u32 *chain_pitch,
+                                 v9x_u32 *pitch_field, v9x_u32 *slice_bytes)
+{
+    v9x_u32 longest = width > height ? width : height;
+    v9x_u32 bytes_log2;
+
+    if (block_bytes == 8ul) {
+        bytes_log2 = 3ul;
+    } else if (block_bytes == 16ul) {
+        bytes_log2 = 4ul;
+    } else {
+        return V9X_FALSE;
+    }
+    /* Every level the texel edges allow, as Direct3D counts a full chain;
+     * addrlib takes the count with the edges in blocks. */
+    *levels = 1ul;
+    while (longest > 1ul && *levels < V9X_VI_MIP_LEVELS_MAX) {
+        longest >>= 1;
+        ++*levels;
+    }
+    return v9x_gfx9_standard_chain(bytes_log2, (width + 3ul) / 4ul,
+                                   (height + 3ul) / 4ul, *levels, offsets,
+                                   chain_pitch, pitch_field, slice_bytes);
 }
 
 v9x_u32 v9x_d3d_vi_gfx9_layout(v9x_u32 bytes, v9x_u32 width,

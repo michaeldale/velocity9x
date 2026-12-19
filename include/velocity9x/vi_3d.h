@@ -343,6 +343,14 @@ struct v9x_vi_tl_draw {
      * as every GFX6 VS does, so vertex_stride and vertex1_* apply. Zero
      * keeps GFX9's FLAT TL VS and its two-SGPR address. */
     v9x_u32 vertex_resource;
+    /* APPENDED for the Cezanne's DXT; zero keeps the meaning above. With
+     * texture_gfx9, the T#'s MAX_MIP when the chain as placed holds more
+     * levels than the draw samples: a GFX9 tiled chain's layout depends
+     * on its level count (addrlib's GetMipChainInfo), and d3d_vi.c
+     * places DXT as its whole chain. Zero: texture_last_level. A BC
+     * texture under stream->gfx9 is taken only in SW_4KB_S
+     * (texture_tile_mode_index V9X_GFX9_SW_4KB_S, gfx9_standard.h). */
+    v9x_u32 texture_max_mip;
 };
 
 /*

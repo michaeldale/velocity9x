@@ -1,6 +1,7 @@
 /*
  * AMD Carrizo (GFX8) PM4 streams; see include\velocity9x\vi_3d.h.
  */
+#include "velocity9x/gfx9_standard.h"
 #include "velocity9x/gfx9_zorder.h"
 #include "velocity9x/vi_3d.h"
 #include "velocity9x/vi_clear_state.h"
@@ -1417,7 +1418,12 @@ static void v9x_vi_3d_texture_descriptors(const struct v9x_vi_tl_draw *draw,
      * ac_border_color_swizzle; M-VEYK4N read the pixel shader path's
      * border red for blue without it, boot 222). */
     if (draw->texture_gfx9 != 0ul) {
-        out[5] |= (draw->texture_last_level & 0xful) << VI_IMG_MAX_MIP_SHIFT_GFX9;
+        /* MAX_MIP is the chain as placed, which a DXT chain placed whole
+         * holds more of than the draw samples (texture_max_mip). */
+        out[5] |= ((draw->texture_max_mip != 0ul ? draw->texture_max_mip
+                                                 : draw->texture_last_level) &
+                   0xful)
+                  << VI_IMG_MAX_MIP_SHIFT_GFX9;
         if (swizzle == VI_IMG_SWIZZLE_RGBA ||
             swizzle == VI_IMG_SWIZZLE_RGBA_OPAQUE) {
             out[4] |= VI_IMG_BC_SWIZZLE_ZYXW_GFX9;
@@ -1544,14 +1550,19 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
          * has them (Mesa sid.h), word 3's 24:20 being SW_MODE, 0 for
          * linear, where VI has the tile index; mipmaps, cubes and
          * volumes lay out differently, so they take texture_gfx9's T#
-         * (d3d_vi_map.c's GFX9 post-pass). Tiling and DXT are refused:
-         * GFX9 samples no linear BC (addrlib). */
+         * (d3d_vi_map.c's GFX9 post-pass). DXT only in SW_4KB_S with that
+         * T#, GFX9 sampling no linear BC (addrlib; gfx9_standard.h), and
+         * no other tiling. */
         (stream->gfx9 &&
          ((draw->stencil_low != 0ul &&
            (draw->depth_linear != 0ul || draw->depth_32 == 0ul)) ||
           (draw->texture_low != 0ul &&
-           (draw->texture_tile_mode_index != 0ul ||
-            V9X_VI_IMG_FORMAT_IS_BC(format) ||
+           ((V9X_VI_IMG_FORMAT_IS_BC(format)
+                 ? (draw->texture_tile_mode_index != V9X_GFX9_SW_4KB_S ||
+                    draw->texture_gfx9 == 0ul ||
+                    draw->texture_max_mip > 15ul ||
+                    draw->texture_max_mip < draw->texture_last_level)
+                 : draw->texture_tile_mode_index != 0ul) ||
             (draw->texture_gfx9 == 0ul &&
              (draw->texture_last_level != 0ul ||
               draw->texture_cube != 0ul || draw->texture_volume != 0ul)) ||
