@@ -90,7 +90,7 @@ M-JJN1ZZ runs the same gates when it is reachable.
    placement and `luminance16`. Gate: V9XD9's cube and volume rows;
    V9XD9 Formats9's DXT cube and volume answers, and whether 3DMark03's
    DXT warning goes with them.
-7. **Indexed draws.** `indexed_two_units` and the indexed pool;
+7. **Indexed draws.** Done 2026-12-20 ([record](../decisions/2026-12-20-carrizo-indexed-draws.md)): T9 and T13 indexed on `engine-indexed`, PASS; no two-unit indexed row exists and 3DMark 2001 SE is not on the t630. `indexed_two_units` and the indexed pool;
    VGT's INDEX_TYPE packet is GFX8's own, so the Oland's route stands.
    Gate: V9XD32 and V9XD9 unchanged, 3DMark 2001 SE completes.
 7b. **Video memory.** Added 2026-12-20: the Carrizo row maps the
