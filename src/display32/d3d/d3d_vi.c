@@ -105,8 +105,8 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_limits = {
  * ati-carrizo-dx9-3dmark03.md; pixel shaders and the DirectX 9 blend,
  * bias, sampler, size and point features, step 2; alpha targets, step 3;
  * D24S8 stencil, one- and two-sided, step 4; DXT, step 5; cubes, volumes
- * and L16, step 6, which make the PS 3.0 list whole (d3d_core.c). Indexed
- * draws (step 7) follow after their gate on the t630.
+ * and L16, step 6, which make the PS 3.0 list whole (d3d_core.c); indexed
+ * draws, step 7.
  */
 static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_carrizo_limits = {
     16ul,           /* target_bits_per_pixel */
@@ -137,8 +137,8 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_carrizo_limits = {
     0ul,            /* modulate2x */
     0ul,            /* bump_luminance */
     V9X_D3D_VI_CHUNK_TRIANGLES, /* batch_triangles: the CP's chunk */
-    0ul,            /* indexed_pool_vertices: step 7 */
-    0ul,            /* indexed_two_units: step 7 */
+    8192ul,         /* indexed_pool_vertices: v9x_d3d_vi_draw_indexed's */
+    1ul,            /* indexed_two_units: step 7 */
     /* stencil_bits: D24S8's plane beside the Z24, as the Oland's (step 4):
      * DB_STENCIL_INFO STENCIL_8 in the depth's GB_TILE_MODE5 (vi_3d.c) */
     8ul,
@@ -1479,8 +1479,10 @@ static int v9x_d3d_vi_draw(const V9X_R3D_DRAW *draw,
 
 /*
  * A whole indexed list or strip (d3d_internal.h, draw_indexed), on the
- * Oland and the Cezanne, whose vertex shaders read through a V# (the
- * Cezanne's index type by VGT_INDEX_TYPE, vi_3d.c): the pool's vertices
+ * Oland, the Carrizo and the Cezanne, whose two-unit vertex shaders read
+ * through a V# (the index type by INDEX_TYPE on GFX6-8, by VGT_INDEX_TYPE
+ * on the Cezanne, vi_3d.c); Mullins' GCN 2 has no such shader words yet.
+ * The pool's vertices
  * into the arena once, the indices of the
  * triangles the list path would draw - a strip's odd triangles swapped
  * as the core's are, culled by the core's rule on the pool's screen
@@ -1512,7 +1514,8 @@ static int v9x_d3d_vi_draw_indexed(const V9X_R3D_DRAW *draw,
     DWORD i;
 
     if (draw == 0 || pool == 0 || indices == 0 || !v9x_d3d_vi_ready() ||
-        !(v9x_d3d_vi_gfx6() || v9x_d3d_vi_gfx9()) || vertex_count == 0ul ||
+        !(v9x_d3d_vi_gfx6() || v9x_d3d_vi_gfx8() || v9x_d3d_vi_gfx9()) ||
+        vertex_count == 0ul ||
         vertex_count > V9X_D3D_VI_INDEXED_VERTICES || index_count < 3ul ||
         (strip ? index_count - 2ul : index_count / 3ul) * 3ul >
             V9X_D3D_VI_INDEXED_INDICES) {
@@ -3658,7 +3661,7 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_carrizo = {
     v9x_d3d_vi_destroy_surface,
     v9x_d3d_vi_draw,
     v9x_d3d_vi_accepts,
-    0,                                  /* draw_indexed: step 7 */
+    v9x_d3d_vi_draw_indexed,            /* draw_indexed: step 7 */
     0,                                  /* draw_tnl */
     0,                                  /* tnl_available */
     v9x_d3d_vi_lock_surface,
