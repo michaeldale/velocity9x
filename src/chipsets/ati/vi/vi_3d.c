@@ -275,6 +275,8 @@
  * than one level, the levels' layout then padded to powers of two. */
 #define VI_IMG_POW2_PAD             0x02000000ul
 #define VI_IMG_MAX_MIP_SHIFT_GFX9   28
+/* SQ_IMG_RSRC_WORD4's BC_SWIZZLE (31:29) BC_SWIZZLE_ZYXW, 4 (gfx9.json). */
+#define VI_IMG_BC_SWIZZLE_ZYXW_GFX9 (4ul << 29)
 /* v9x_vi_3d_mip_layout's measured steps (vi_3d.h). */
 #define VI_MIP_ROW_ALIGN            64ul
 #define VI_MIP_LEVEL_ALIGN          256ul
@@ -1389,9 +1391,18 @@ static void v9x_vi_3d_texture_descriptors(const struct v9x_vi_tl_draw *draw,
         out[5] = (V9X_VI_CUBE_FACES - 1ul) << VI_IMG_LAST_ARRAY_SHIFT;
     }
     /* GFX9: MAX_MIP, word 5's 31:28 (gfx9.json), where VI has
-     * LAST_ARRAY's neighbours; GFX9 has no POW2_PAD (above). */
+     * LAST_ARRAY's neighbours; GFX9 has no POW2_PAD (above). And
+     * BC_SWIZZLE, word 4's 31:29: GFX9 passes the border colour through
+     * DST_SEL, which VI does not, so the selects that swap X and Z take
+     * ZYXW to undo it for the border (Mesa ac_descriptors.c's
+     * ac_border_color_swizzle; M-VEYK4N read the pixel shader path's
+     * border red for blue without it, boot 222). */
     if (draw->texture_gfx9 != 0ul) {
         out[5] |= (draw->texture_last_level & 0xful) << VI_IMG_MAX_MIP_SHIFT_GFX9;
+        if (swizzle == VI_IMG_SWIZZLE_RGBA ||
+            swizzle == VI_IMG_SWIZZLE_RGBA_OPAQUE) {
+            out[4] |= VI_IMG_BC_SWIZZLE_ZYXW_GFX9;
+        }
     }
     out[8] = v9x_vi_3d_sampler_word0(draw);
     /* MAX_LOD in u4.8 at 23:12: the last level; MIN_LOD 0. */
@@ -1502,14 +1513,17 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
          * ati-cezanne-gfx9-3d.md). A texture
          * only linear, one level unless its T# is in GFX9's layout
          * (texture_gfx9: addrlib's stacked linear chain), 2D, no
-         * anisotropy or border table: GFX9's T# keeps VI's fields where VI
+         * anisotropy. A border table as VI's: GFX9's TA_BC_BASE_ADDR is
+         * the same context register (Linux gc_9_0_offset.h 0020h) with a
+         * _HI (0021h) for bits 47:40, which our 40-bit addresses leave 0,
+         * and S# word 3's BORDER_COLOR_PTR and _TYPE where VI has them
+         * (Mesa gfx9.json). GFX9's T# keeps VI's fields where VI
          * has them (Mesa sid.h), word 3's 24:20 being SW_MODE, 0 for
          * linear, where VI has the tile index; mipmaps, tiling, cubes and
          * volumes lay out differently and are refused. */
         (stream->gfx9 &&
          ((draw->stencil_low != 0ul &&
            (draw->depth_linear != 0ul || draw->depth_32 == 0ul)) ||
-          draw->border_low != 0ul ||
           (draw->texture_low != 0ul &&
            (draw->texture_tile_mode_index != 0ul ||
             (draw->texture_last_level != 0ul && draw->texture_gfx9 == 0ul) ||

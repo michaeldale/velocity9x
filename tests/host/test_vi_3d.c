@@ -536,6 +536,19 @@ static void test_tl_draw_gfx9(void)
         CHECK(buffer[at + 6ul] == (63ul << 13));
     }
 
+    /* A border table (TA_BC_BASE_ADDR, A020h, address >> 8), taken on
+     * GFX9 as on VI: the same context register (Linux gc_9_0_offset.h). */
+    draw.border_low = 0x0f80f000ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    {
+        v9x_u32 at = find_context_last(buffer, stream.count, 0xa020ul);
+
+        CHECK(at != 0ul && buffer[at] == 0xf40f80f0ul);
+    }
+    draw.border_low = 0ul;
+
     /* Mipmaps or a tile index: refused in GFX9 mode. */
     draw.texture_last_level = 1ul;
     v9x_vi_pm4_init(&stream, buffer, 2048ul);
@@ -1813,10 +1826,25 @@ static void test_gfx9_mip_sharp(void)
     CHECK(sharps[4] == (63ul << 13));
     CHECK(sharps[5] == (6ul << 28));
 
+    /* BC_SWIZZLE, word 4's 31:29 (gfx9.json): GFX9 passes the border
+     * colour through DST_SEL, which VI does not, so a T# that swaps X and
+     * Z (texture_rgba) takes ZYXW (4) to undo it for the border, as Mesa's
+     * ac_border_color_swizzle does; M-VEYK4N read the PS path's border
+     * with red and blue swapped without it (boot 222). Identity stays
+     * XYZW (0). */
+    draw.texture_rgba = 1ul;
+    v9x_vi_3d_texture_sharps(&draw, sharps);
+    CHECK((sharps[4] >> 29) == 4ul);
+    draw.texture_rgba = 0ul;
+    v9x_vi_3d_texture_sharps(&draw, sharps);
+    CHECK((sharps[4] >> 29) == 0ul);
+
     draw.texture_gfx9 = 0ul;
+    draw.texture_rgba = 1ul;
     v9x_vi_3d_texture_sharps(&draw, sharps);
     CHECK((sharps[3] & 0x02000000ul) != 0ul);
     CHECK(sharps[5] == 0ul);
+    CHECK((sharps[4] >> 29) == 0ul);
 }
 
 /* A cube as an array of six slices, level by level: T19's 8x8 A8R8G8B8

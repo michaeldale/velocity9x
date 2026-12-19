@@ -131,6 +131,28 @@ V9XDISP.DRV and V9XHAL.DLL of the fix, both hash-matched.
 
 Left on the owner's machine: this set with DDI 8, `Direct3D=0`.
 
+## Boots 222-223: border colours and split U/V
+
+V9XD9's Sampler9 border and split-U/V rows (the split case has a border
+on one axis) drew nothing: `vi_3d.c` refused a GFX9 draw with a border
+table. GFX9's TA_BC_BASE_ADDR is VI's context register (Linux
+gc_9_0_offset.h 0020h) with a `_HI` at 0021h for bits 47:40, which our
+40-bit addresses leave 0, and the S#'s BORDER_COLOR_PTR and _TYPE are
+where VI has them (Mesa gfx9.json); the refusal went.
+
+Boot 222: the fixed-function rows passed (border FF206098, FF2060A0 at
+this 16 bpp desktop); the pixel shader rows read FF986020, red for blue.
+GFX9 passes the border colour through DST_SEL, VI does not; `d3d_vi.c`
+writes each table entry in the order the shader reads, so the shader
+path's X-Z swapping selects swapped it back. GFX9's T# word 4 has
+BC_SWIZZLE (31:29) for this, set from the format's swizzle by Mesa's
+`ac_border_color_swizzle`: ZYXW (4) for the swapping selects now (host
+test watched failing first).
+
+Boot 223: V9XD9 **134 PASS, 7 FAIL** (Sampler9 all PASS; left:
+`TexAlpha9Decal` and `Size9FfWide13Lod0/7/12` with their summaries);
+V9XD32 `Result=PASS` at 32 and 16 bpp, no timeouts.
+
 ## Owner reports (chat, 2026-12-19, on the boot 211-217 builds)
 
 Need for Speed: Porsche "works the first time with this configuration",
