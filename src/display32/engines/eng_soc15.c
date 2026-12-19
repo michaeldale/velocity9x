@@ -873,6 +873,12 @@ static void v9x_s15_cp_check(void)
     if (!v9x_s15_cp_running) {
         return;
     }
+    /* Its three dwords go in without a room check: Direct3D's batches
+     * drained first leave the ring empty. */
+    (void)v9x_vi_cp_drain(1);
+    if (!v9x_s15_cp_running) {
+        return;
+    }
     ++v9x_s15_cp_checks;
     value = V9X_GFX9_CP_CHECK_BASE | (v9x_s15_cp_checks & 0xfffful);
 
@@ -2020,7 +2026,9 @@ static void v9x_s15_give_up(void)
     v9x_hal->engine.flags &= ~V9X_DD_ENGINE_VALID;
 }
 
-static int v9x_s15_wait_idle(int wait)
+/* SDMA alone idle: vi_cp.c's settle before a CP batch, which must not
+ * drain the CP it is submitting to. */
+static int v9x_s15_sdma_idle(int wait)
 {
     DWORD reads;
 
@@ -2048,13 +2056,32 @@ static int v9x_s15_wait_idle(int wait)
     return 0;
 }
 
-/* Every row of a plan into the ring, a stage at a time. */
+/*
+ * Both engines idle: the graphics CP's batches (vi_cp.c, Direct3D) and
+ * SDMA's. A Lock, and DirectDraw's idle poll, must see what either drew.
+ * A CP drain that runs out gives the CP up (vi_cp.c), not the engine:
+ * DirectDraw goes on on SDMA.
+ */
+static int v9x_s15_wait_idle(int wait)
+{
+    if (!v9x_vi_cp_drain(wait) && !wait) {
+        return 0;
+    }
+    return v9x_s15_sdma_idle(wait);
+}
+
+/* Every row of a plan into the ring, a stage at a time. The CP's batches
+ * are drained first, as eng_vi.c's v9x_vi_after_cp: the copy or fill may
+ * read or overwrite what they draw. The next CP batch then syncs its
+ * caches, which may hold what SDMA wrote. */
 static int v9x_s15_emit(const struct v9x_eg_dma_plan *plan)
 {
     v9x_u32 stage[V9X_S15_STAGE_DWORDS];
     DWORD used;
     DWORD row;
 
+    (void)v9x_vi_cp_drain(1);
+    v9x_vi_cp_note_dma();
     used = 0ul;
     for (row = 0ul; row < plan->rows; ++row) {
         if (used + V9X_VI_SDMA_ROW_DWORDS_MAX > V9X_S15_STAGE_DWORDS) {
@@ -2162,13 +2189,118 @@ int v9x_soc15_flip_heap(struct v9x_soc15_addr *heap, DWORD *bytes)
     if (!v9x_s15_validate()) {
         return 0;
     }
-    if (v9x_s15_dirty && !v9x_s15_wait_idle(1)) {
+    /* A frame Direct3D drew is the CP's until its fence. */
+    (void)v9x_vi_cp_drain(1);
+    if (v9x_s15_dirty && !v9x_s15_sdma_idle(1)) {
         return 0;
     }
     heap->lo = v9x_s15_heap_low;
     heap->hi = v9x_s15_gpu_high;
     *bytes = v9x_hal->fb.vram_bytes;
     return 1;
+}
+
+/* ---- The graphics CP for vi_cp.c's SOC15 mode (Phase 5) ----------- */
+
+/*
+ * The CP's ring is the one the ring test set up and left running: 8 KiB,
+ * the write pointer counting on past the ring's end as Linux's 64-bit
+ * pointers do on GFX9 (support_64bit_ptrs), the read pointer written back
+ * to V9X_S15_CP_RPTR_AT. It is not set up again: a second setup's read
+ * pointer reset is unsolved (boots 63-66). vi_cp.c's batches go in through
+ * v9x_soc15_cp_put alone; the once-a-session checks above write it before
+ * any batch can exist, and the scratch check drains vi_cp.c first.
+ */
+
+/* Dwords the CP has not read yet: our write pointer less the written-back
+ * read pointer, in the ring's size whichever way the CP counts it. */
+static DWORD v9x_s15_cp_pending(void)
+{
+    v9x_s15_hdp_invalidate();
+    return (v9x_s15_cp_wptr - *v9x_s15_window(V9X_S15_CP_RPTR_AT)) &
+           (V9X_GFX9_CP_RING_DWORDS - 1ul);
+}
+
+int v9x_soc15_cp_ready(void)
+{
+    return v9x_s15_ready() && v9x_s15_cp_running;
+}
+
+/* The heap's and the window's GPU address once the engine is validated
+ * with the CP running; zero otherwise. */
+int v9x_soc15_cp_addresses(DWORD *high, DWORD *window_low, DWORD *heap_low)
+{
+    if (!v9x_s15_validate() || !v9x_s15_cp_running) {
+        return 0;
+    }
+    *high = v9x_s15_gpu_high;
+    *window_low = v9x_s15_window_low;
+    *heap_low = v9x_s15_heap_low;
+    return 1;
+}
+
+/*
+ * count dwords into the ring once there is room, then HDP's flush (the
+ * CPU's writes, the batch's vertices and textures among them, reach memory
+ * first) and the write pointer. Zero when the CP is not running, the
+ * batch is half the ring or more, or no room came within the wait.
+ */
+int v9x_soc15_cp_put(const v9x_u32 *dwords, DWORD count)
+{
+    DWORD spins;
+    DWORD index;
+
+    if (!v9x_s15_cp_running || dwords == 0 || count == 0ul ||
+        count >= V9X_GFX9_CP_RING_DWORDS / 2ul) {
+        return 0;
+    }
+    for (spins = 0ul; spins < V9X_S15_WAIT_SPINS; ++spins) {
+        if (V9X_GFX9_CP_RING_DWORDS - 1ul - v9x_s15_cp_pending() >= count) {
+            break;
+        }
+    }
+    if (spins == V9X_S15_WAIT_SPINS) {
+        return 0;
+    }
+    v9x_wc_drain();
+    for (index = 0ul; index < count; ++index) {
+        DWORD at = (v9x_s15_cp_wptr + index) &
+                   (V9X_GFX9_CP_RING_DWORDS - 1ul);
+
+        *v9x_s15_window(V9X_S15_CP_RING_AT + at * 4ul) = dwords[index];
+    }
+    v9x_s15_cp_wptr += count;
+    v9x_s15_hdp_flush();
+    v9x_s15_write32(V9X_GFX9_CP_RB0_WPTR, v9x_s15_cp_wptr);
+    v9x_s15_write32(V9X_GFX9_CP_RB0_WPTR_HI, 0ul);
+    return 1;
+}
+
+/* Before the CPU reads what the CP wrote (a fence): HDP's read cache. */
+void v9x_soc15_hdp_invalidate(void)
+{
+    v9x_s15_hdp_invalidate();
+}
+
+/* vi_cp.c gave the CP up: halted, as a failed scratch check leaves it, and
+ * no later batch or check goes to it. */
+void v9x_soc15_cp_give_up(void)
+{
+    if (!v9x_s15_ready()) {
+        return;
+    }
+    v9x_s15_modify32(V9X_GFX9_CP_ME_CNTL, 0ul, V9X_GFX9_CP_HALTS);
+    v9x_s15_cp_running = 0;
+}
+
+/* SDMA's queued work done before a CP batch reads what it wrote, as
+ * eng_vi.c's v9x_vi_dma_settle; non-zero also when nothing is queued. */
+int v9x_soc15_dma_settle(void)
+{
+    if (!v9x_s15_dirty) {
+        return 1;
+    }
+    return v9x_s15_sdma_idle(1);
 }
 
 /* CANBLT is the non-blocking idle poll. */

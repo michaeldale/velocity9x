@@ -715,6 +715,22 @@ void v9x_dcn21_scanout_reset(void);
  * size once SDMA0 is validated and idle; zero when it cannot be given. */
 struct v9x_soc15_addr;
 int v9x_soc15_flip_heap(struct v9x_soc15_addr *heap, DWORD *bytes);
+/*
+ * engines/eng_soc15.c, for vi_cp.c's SOC15 mode (Phase 5 of
+ * docs\plans\ati-cezanne-gfx9-3d.md): the graphics CP the ring test left
+ * running. cp_ready: the engine is up with the CP running. cp_addresses:
+ * the GPU address high byte and the window's and heap's low halves, once
+ * validated. cp_put: count dwords (under half the 8 KiB ring) in once
+ * there is room, HDP flushed, the write pointer moved; zero on failure.
+ * hdp_invalidate: before the CPU reads what the CP wrote. cp_give_up:
+ * the CP halted for the session. dma_settle: SDMA's queued work done.
+ */
+int v9x_soc15_cp_ready(void);
+int v9x_soc15_cp_addresses(DWORD *high, DWORD *window_low, DWORD *heap_low);
+int v9x_soc15_cp_put(const v9x_u32 *dwords, DWORD count);
+void v9x_soc15_hdp_invalidate(void);
+void v9x_soc15_cp_give_up(void);
+int v9x_soc15_dma_settle(void);
 /* The Radeon X1200 IGP's (RS690) AVIVO controller D1, in
  * engines/rs690_scanout.c: active only for ATI_RS690 (or ATI_RV515, R600)
  * stamped with V9X_DD_ENGINE_CAP_FLIP. Written under D1GRPH_UPDATE_LOCK, taken at the

@@ -67,6 +67,12 @@
 #define V9X_VI_CP_WINDOW_FENCE      0x00014100ul
 #define V9X_VI_CP_WINDOW_SHADERS    0x00015000ul
 #define V9X_VI_CP_SHADER_BYTES      0x00000100ul
+/* The Cezanne (ATI_SOC15): the CP's ring is eng_soc15.c's, and its window
+ * holds SDMA's ring at 10000h and the firmware staging at 100000h, so the
+ * fence and the shader slots sit past its once-a-session checks
+ * (40000h-53000h); the vertex arena's 200000h is free there too. */
+#define V9X_VI_CP_SOC15_FENCE       0x00060100ul
+#define V9X_VI_CP_SOC15_SHADERS     0x00061000ul
 #define V9X_VI_CP_WINDOW_VERTICES   0x00200000ul
 #define V9X_VI_CP_VERTEX_BYTES      0x00200000ul
 /* The arena reused a quarter at a time (v9x_vi_cp_vertex_space). */
@@ -544,9 +550,47 @@ static int v9x_vi_cp_wait(DWORD offset, DWORD mask, DWORD value)
     return 0;
 }
 
+/*
+ * The Cezanne (GFX9): eng_soc15.c brought the CP up and owns its ring, so
+ * this file adds the batches, fences, groups, arena and shader slots over
+ * it (v9x_soc15_cp_*) and touches no register; every VI register offset
+ * below would be another register there.
+ */
+static int v9x_vi_cp_soc15(void)
+{
+    return v9x_hal != 0 &&
+           v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_SOC15;
+}
+
+static DWORD v9x_vi_cp_fence_at(void)
+{
+    return v9x_vi_cp_soc15() ? V9X_VI_CP_SOC15_FENCE
+                             : V9X_VI_CP_WINDOW_FENCE;
+}
+
+static DWORD v9x_vi_cp_shaders_at(void)
+{
+    return v9x_vi_cp_soc15() ? V9X_VI_CP_SOC15_SHADERS
+                             : V9X_VI_CP_WINDOW_SHADERS;
+}
+
+/* The fence dword; on the Cezanne through HDP's invalidate, as its own
+ * checks read a fence (eng_soc15.c). */
+static DWORD v9x_vi_cp_fence_dword(void)
+{
+    if (v9x_vi_cp_soc15()) {
+        v9x_soc15_hdp_invalidate();
+    }
+    return v9x_vi_cp_window(v9x_vi_cp_fence_at())[0];
+}
+
 /* The window mapped, on this chip's engine, with the CP claimed. */
 static int v9x_vi_cp_mapped(void)
 {
+    if (v9x_vi_cp_soc15()) {
+        return (v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_D3D) != 0ul &&
+               v9x_soc15_cp_ready();
+    }
     return v9x_hal != 0 &&
         (v9x_hal->fb.flags & V9X_DD_FB_VALID) != 0ul &&
         (v9x_hal->engine.flags & V9X_DD_ENGINE_VALID) != 0ul &&
@@ -780,9 +824,21 @@ static void v9x_vi_cp_halt(void)
  * pointers as they stood. */
 static void v9x_vi_cp_quarantine(DWORD tag)
 {
-    DWORD address = ((v9x_vi_cp_read32(V9X_VI_CP_RB0_RPTR) & 0xfffful) << 16) |
-                    (v9x_vi_cp_wptr & 0xfffful);
+    DWORD address;
 
+    /* The Cezanne: eng_soc15.c halts its own CP. The record reads VI
+     * registers, so there is none; the trace keeps the tag. */
+    if (v9x_vi_cp_soc15()) {
+        v9x_soc15_cp_give_up();
+        if (v9x_hal->engine.idle_timeouts++ == 0ul) {
+            v9x_trace_flush_fault(tag, 0ul);
+        }
+        v9x_vi_cp_state = V9X_VI_CP_FAILED;
+        v9x_vi_cp_dirty = 0;
+        return;
+    }
+    address = ((v9x_vi_cp_read32(V9X_VI_CP_RB0_RPTR) & 0xfffful) << 16) |
+              (v9x_vi_cp_wptr & 0xfffful);
     if (v9x_hal->engine.idle_timeouts == 0ul) {
         v9x_vi_cp_write_record(tag, V9X_VI_CP_LOG_PATH, 0ul);
     }
@@ -844,6 +900,9 @@ static int v9x_vi_cp_put(const v9x_u32 *dwords, DWORD count)
         (count % V9X_VI_RING_ALIGN_DWORDS) != 0ul) {
         return 0;
     }
+    if (v9x_vi_cp_soc15()) {
+        return v9x_soc15_cp_put(dwords, count);
+    }
     /* The write pointer read back, against ours: a record the first time
      * they differ. One put in V9X_VI_CP_WPTR_CHECK_EVERY: it is an
      * uncached register read, 0.8 % of the Oland's 3DMark 2000 samples
@@ -891,10 +950,8 @@ static int v9x_vi_cp_put(const v9x_u32 *dwords, DWORD count)
 /* The last batch's fence landed, within the given reads. */
 static int v9x_vi_cp_poll_fence(DWORD reads)
 {
-    volatile DWORD *fence = v9x_vi_cp_window(V9X_VI_CP_WINDOW_FENCE);
-
     while (reads-- != 0ul) {
-        if (fence[0] == v9x_vi_cp_sequence) {
+        if (v9x_vi_cp_fence_dword() == v9x_vi_cp_sequence) {
             return 1;
         }
     }
@@ -909,12 +966,14 @@ static DWORD v9x_vi_cp_scratch_reg(void)
                                 : V9X_VI_CP_SCRATCH_REG0;
 }
 
-/* A stream for the ring, in the builders' GFX6 mode on Oland. */
+/* A stream for the ring, in the builders' GFX6 mode on Oland and GFX9
+ * mode on the Cezanne (its fence a RELEASE_MEM, vi_3d.c). */
 static void v9x_vi_cp_stream_init(struct v9x_vi_pm4 *stream)
 {
     v9x_vi_pm4_init(stream, v9x_vi_cp_stream,
                     sizeof(v9x_vi_cp_stream) / sizeof(v9x_vi_cp_stream[0]));
     stream->gfx6 = v9x_vi_cp_chip->gfx6 ? 1ul : 0ul;
+    stream->gfx9 = v9x_vi_cp_soc15() ? 1ul : 0ul;
 }
 
 /* A stream padded and through the ring, then SCRATCH_REG0 waited for. */
@@ -1241,7 +1300,7 @@ static int v9x_vi_cp_upload_shaders(void)
                  v9x_si_shader_wide9_vs(words, &count) != V9X_STATUS_OK)) {
                 return 0;
             }
-            slot = v9x_vi_cp_window(V9X_VI_CP_WINDOW_SHADERS +
+            slot = v9x_vi_cp_window(v9x_vi_cp_shaders_at() +
                                     which * V9X_VI_CP_SHADER_BYTES);
             for (index = 0ul; index < count; ++index) {
                 slot[index] = words[index];
@@ -1254,6 +1313,11 @@ static int v9x_vi_cp_upload_shaders(void)
                 v9x_si_shader_tl_vs(words, &count) != V9X_STATUS_OK) {
                 return 0;
             }
+        } else if (which == V9X_VI_CP_SLOT_VS && v9x_vi_cp_soc15()) {
+            /* GFX9's FLAT loads carry SADDR "off" (vi_shader.h); the
+             * pixel shaders' words are GCN 3's (docs\decisions\
+             * 2026-12-19-gfx9-shader-words.md). */
+            count = v9x_vi_shader_tl_vs_gfx9(words);
         } else if (which == V9X_VI_CP_SLOT_VS) {
             count = v9x_vi_shader_tl_vs(words);
         } else if (which < V9X_VI_CP_SLOT_PS_SPECULAR_FIRST) {
@@ -1271,12 +1335,40 @@ static int v9x_vi_cp_upload_shaders(void)
             v9x_si_shader_from_vi(words, count, 0) != V9X_STATUS_OK) {
             return 0;
         }
-        slot = v9x_vi_cp_window(V9X_VI_CP_WINDOW_SHADERS +
+        slot = v9x_vi_cp_window(v9x_vi_cp_shaders_at() +
                                 which * V9X_VI_CP_SHADER_BYTES);
         for (index = 0ul; index < count; ++index) {
             slot[index] = words[index];
         }
     }
+    return 1;
+}
+
+/*
+ * The Cezanne's start: no bring-up (eng_soc15.c's ring test did it and
+ * left the CP running, with the clear state its CSIB names), only this
+ * file's own state: the fence, the shader slots, the arena.
+ */
+static int v9x_vi_cp_start_soc15(void)
+{
+    if (!v9x_soc15_cp_addresses(&v9x_vi_cp_high, &v9x_vi_cp_window_low,
+                                &v9x_vi_cp_heap_low)) {
+        return 0;
+    }
+    v9x_vi_cp_state = V9X_VI_CP_FAILED;
+    v9x_vi_cp_chip = &v9x_vi_cp_carrizo;
+    v9x_vi_cp_sequence = 0ul;
+    v9x_vi_cp_window(V9X_VI_CP_SOC15_FENCE)[0] = 0xfffffffful;
+    if (!v9x_vi_cp_upload_shaders()) {
+        return 0;
+    }
+    v9x_vi_cp_vertex_at = 0ul;
+    v9x_vi_cp_parts_reset();
+    v9x_vi_cp_open = 0ul;
+    v9x_vi_cp_open_surfaces = 0ul;
+    v9x_vi_cp_sync = 1;
+    v9x_vi_cp_dirty = 0;
+    v9x_vi_cp_state = V9X_VI_CP_RUNNING;
     return 1;
 }
 
@@ -1307,6 +1399,10 @@ static int v9x_vi_cp_start(void)
 
     if (v9x_vi_cp_state == V9X_VI_CP_RUNNING) {
         return 1;
+    }
+    if (v9x_vi_cp_state != V9X_VI_CP_FAILED && v9x_vi_cp_soc15() &&
+        v9x_vi_cp_mapped()) {
+        return v9x_vi_cp_start_soc15();
     }
     if (v9x_vi_cp_state == V9X_VI_CP_FAILED || !v9x_vi_cp_mapped() ||
         !v9x_vi_window_address(&v9x_vi_cp_high, &v9x_vi_cp_window_low) ||
@@ -1396,12 +1492,22 @@ void v9x_vi_cp_note_dma(void)
     v9x_vi_cp_sync = 1;
 }
 
+/* SDMA's queued work done before a batch: eng_vi.c's settle, or on the
+ * Cezanne eng_soc15.c's. */
+static int v9x_vi_cp_dma_settle(void)
+{
+    if (v9x_vi_cp_soc15()) {
+        return v9x_soc15_dma_settle();
+    }
+    return v9x_vi_dma_settle();
+}
+
 int v9x_vi_cp_submit(const v9x_u32 *dwords, DWORD count, DWORD fence)
 {
     if (dwords == 0 || !v9x_vi_cp_start()) {
         return 0;
     }
-    if (!v9x_vi_dma_settle()) {
+    if (!v9x_vi_cp_dma_settle()) {
         return 0;
     }
     if (!v9x_vi_cp_put(dwords, count)) {
@@ -1473,7 +1579,7 @@ int v9x_vi_cp_submit_open(const v9x_u32 *dwords, DWORD count, DWORD target,
     if (dwords == 0 || !v9x_vi_cp_start()) {
         return 0;
     }
-    if (!v9x_vi_dma_settle()) {
+    if (!v9x_vi_cp_dma_settle()) {
         return 0;
     }
     if (!v9x_vi_cp_put(dwords, count)) {
@@ -1559,8 +1665,12 @@ int v9x_vi_cp_drain(int wait)
         }
         return 0;
     }
-    v9x_vi_cp_write32(V9X_VI_CP_HDP_MEM_FLUSH, 1ul);
-    v9x_vi_cp_write32(V9X_VI_CP_HDP_DEBUG0, 1ul);
+    /* The fence read above went through HDP's invalidate on the Cezanne,
+     * which is what these two do here. */
+    if (!v9x_vi_cp_soc15()) {
+        v9x_vi_cp_write32(V9X_VI_CP_HDP_MEM_FLUSH, 1ul);
+        v9x_vi_cp_write32(V9X_VI_CP_HDP_DEBUG0, 1ul);
+    }
     v9x_vi_cp_dirty = 0;
     return 1;
 }
@@ -1590,7 +1700,7 @@ int v9x_vi_cp_fence_passed(DWORD fence)
         !v9x_vi_cp_mapped()) {
         return 1;
     }
-    return (long)(v9x_vi_cp_window(V9X_VI_CP_WINDOW_FENCE)[0] - fence) >= 0l;
+    return (long)(v9x_vi_cp_fence_dword() - fence) >= 0l;
 }
 
 /* Waits, within the drain's budget, for the CP to pass fence; a CP that
@@ -1687,6 +1797,16 @@ int v9x_vi_cp_vertex_space(DWORD bytes, volatile DWORD **linear,
  * 2026-10-27-cedar-d3d-hal-first-light.md). */
 int v9x_vi_cp_addresses(DWORD *high, DWORD *heap_low)
 {
+    if (v9x_vi_cp_soc15()) {
+        if (!v9x_vi_cp_mapped() ||
+            !v9x_soc15_cp_addresses(&v9x_vi_cp_high, &v9x_vi_cp_window_low,
+                                    &v9x_vi_cp_heap_low)) {
+            return 0;
+        }
+        *high = v9x_vi_cp_high;
+        *heap_low = v9x_vi_cp_heap_low;
+        return 1;
+    }
     if (!v9x_vi_cp_mapped() ||
         !v9x_vi_window_address(&v9x_vi_cp_high, &v9x_vi_cp_window_low) ||
         !v9x_vi_heap_address(&v9x_vi_cp_high, &v9x_vi_cp_heap_low)) {
@@ -1699,13 +1819,13 @@ int v9x_vi_cp_addresses(DWORD *high, DWORD *heap_low)
 
 DWORD v9x_vi_cp_shader_low(DWORD which)
 {
-    return v9x_vi_cp_window_low + V9X_VI_CP_WINDOW_SHADERS +
+    return v9x_vi_cp_window_low + v9x_vi_cp_shaders_at() +
            which * V9X_VI_CP_SHADER_BYTES;
 }
 
 DWORD v9x_vi_cp_fence_low(void)
 {
-    return v9x_vi_cp_window_low + V9X_VI_CP_WINDOW_FENCE;
+    return v9x_vi_cp_window_low + v9x_vi_cp_fence_at();
 }
 
 /* The sequence the next batch's fence carries; never the 0xFFFFFFFF the

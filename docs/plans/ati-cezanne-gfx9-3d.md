@@ -105,6 +105,18 @@ firmware staging; the Cezanne's window is free from 200000h. In order:
    `gfx9_zorder.c` in place of the 1D detile (`d3d_vi.c`'s
    `tiled_depth`/`convert_depth`).
 
+Steps 1-3 **done in source** 2026-12-19 (Michael approved the exported
+`v9x_soc15_cp_*` API): `vi_cp.c` has a SOC15 mode that adds its batches,
+fences (RELEASE_MEM at window 60100h, HDP invalidated before each read),
+groups, vertex arena (200000h) and shader slots (61000h, the GFX9 TL VS)
+over eng_soc15.c's running CP and touches no VI register; the ring stays
+the ring test's 8 KiB (D3D batches are 512 dwords), with a room check
+against the written-back read pointer. eng_soc15.c drains the CP before
+SDMA work, in its idle wait, the heap flip and the scratch check.
+Dormant until step 5 stamps `CAP_D3D`; built, not run. The write pointer
+has never passed the ring's end on the card (it reached 79Fh); D3D will
+be the first to wrap it, Linux's counting-on GFX9 way.
+
 Phase 1's open cases, 2026-12-18: after the owner's full-screen DOS box (boot 200) the next scratch check passed (CP-RUNNING, read pointer equal to write pointer). A run of half an hour (boot 202): check 6 passed at 31 minutes' uptime (same record).
 
 Phase 2, the first draw: **done at boot 159** (2026-12-12): a solid
