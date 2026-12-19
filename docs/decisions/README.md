@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-19 About one reset in ten leaves the 4570's multimedia timer dead from boot (timeBeginPeriod returns junk), with or without VelocityCore: 3DMark03 then says "Timer hardware not found" and 3DMark 2000 can hang; another reset clears it](2026-12-19-4570-reset-can-leave-the-multimedia-timer-dead.md)
 - [2026-12-18 PS 2.0 wide vertices cached per draw: 3DMark03 790 to 826 on the 4570, V9XD9 identical; two 3DMark03 start failures on the way not explained](2026-12-18-ps9-gather-cache.md)
 - [2026-12-17 1.9.0 release checks on `911e582a`: nine machines, every probe passes but known failures on the RIVA 128ZX, the HD 4000 and the Voodoo5; the HD 7570 and the Voodoo5 did not come back from their first restart, and run it since](2026-12-17-1.9.0-release-checks.md)
 - [2026-12-17 GitHub PRs 70, 71 and 72 (sdz) on Ivy Bridge: main could not finish V9XD32 on the HD 4000 under Glass98 and does with DDI 7; GDI on the blitter passes on the HD 2500 too; clocks read right on three chips](2026-12-17-github-prs-70-71-72-ivy-bridge.md)
