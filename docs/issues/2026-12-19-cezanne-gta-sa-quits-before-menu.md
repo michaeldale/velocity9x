@@ -104,3 +104,36 @@ The decision is made above the driver (the D3D9 runtime or the game),
 where the HAL's logs do not reach. A D3D9 call trace from the game's
 process would show the failing call; the owner says the game runs under
 SoftGPU in QEMU.
+
+## Boot 238: a D3D9 call trace (V9XD9TR) — no Direct3D call fails
+
+`tools\diag\d3d9_trace_proxy_win32.c` (`scripts\build-d3d9-trace-
+proxy.ps1`): a d3d9.dll for the game's folder that detours the real
+Direct3DCreate9, patches the vtables of the objects it returns, and
+logs every creation, reset and failure to `C:\V9XDIAG\V9XD9TR.LOG`.
+Three attempts missed or broke. The game's packed executable takes
+Direct3DCreate9 from the real module; "d3d9.dll" by name answers the
+real module once the proxy has loaded it; and the game loads d3d9.dll
+once to check for it and frees it. The second attempt therefore left a
+patched export pointing into the freed proxy, and the game faulted there
+(invalid page fault at 030138C0 in the owner's screenshot, the tool's
+fault). The fourth, pinned in memory, traced the whole run.
+
+The run (GTA 1.0 behind a HOODLUM loader; 24.6 s):
+- Direct3DCreate9 (SDK 31), the usual adapter, format and depth checks;
+  CheckDeviceMultiSampleType answers D3DERR_NOTAVAILABLE for each
+  probe, which is our caps and expected.
+- CreateDevice: 800x600 full screen, A8R8G8B8, D24S8, FLIP, interval
+  immediate, software vertex processing; AvailableTextureMem 0E600000h.
+  One Reset (interval one).
+- 135 DXT3 and other textures, 3 vertex and 4 index buffers, 8 vertex
+  declarations, 6 pixel shaders; 653 frames presented, 1306 draws, 1306
+  buffer locks. **Not one hooked call failed.**
+- After frame 653 the game made **no Direct3D call for about 29 s**,
+  then released the device and the interface and exited normally.
+
+So Direct3D 9 is not where it stops. The silent stretch matches the
+owner's view: a logo or the spray video with sound and no picture, then
+the close. GTA plays its videos through DirectShow, whose renderer
+draws through DirectDraw. That path is the next suspect, with the
+game's own logic after a video that did not show.
