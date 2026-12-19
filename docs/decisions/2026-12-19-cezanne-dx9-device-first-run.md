@@ -232,7 +232,16 @@ V9XD32 `Result=PASS` at 32 and 16 bpp, T19 Cube 0 mismatches (largest
 channel error 8).
 
 Owner, after boot 227 (chat 1360): "No changes on gta sa and settler
-iv", so the decal and mip fixes did not change those two games.
+iv", so the decal and mip fixes did not change those two games. After
+boot 230 (chat, 2026-12-19 09:39-09:42 UTC): GTA SA starts clean,
+shows the NVIDIA logo and the title screen, then crashes (the spray
+animation after the logo is missing); Settlers IV unchanged.
+
+Boot 231: the whole ati set from 99ed2910 (all six files hash-matched;
+the boot 230 set kept off the machine). V9XD9 158 PASS, 0 FAIL; V9XD32
+`Result=PASS` at 32 bpp. Until here four of the six files were older
+builds (the DRV from a946cc4c, the others from before this branch's
+DX9 work).
 
 ## Owner reports (chat, 2026-12-19, on the boot 211-217 builds)
 
