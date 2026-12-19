@@ -33,9 +33,8 @@
  *         from A so the mux never names an MPCC whose pending selects
  *         have not been taken (MPCC1's reset ones point at itself).
  *   down  (locked) mux back to MPCC0, MPCC1's selects none (0Fh, as
- *         Linux leaves an unused MPCC); ten seconds; once MPCC1 reads
- *         idle, HUBP1 blanked, its requests drained, VTG_SEL and both
- *         clock gates as found. Without the idle, the clocks stay on.
+ *         Linux leaves an unused MPCC); ten seconds; HUBP1 blanked, its
+ *         requests drained, VTG_SEL and both clock gates as found.
  *
  * Every write goes through OVL.VXD, which refuses any write outside pipe
  * 1, MPCC1, OPP 0's mux and OTG 0's lock. Results go to
@@ -905,18 +904,14 @@ static UINT v9x_show(DWORD seconds)
      * can say which. */
     Sleep(V9X_DOWN_PAUSE_MS);
 
-    /* The clocks are gated only once MPCC1 has gone idle: gating DPP1
-     * under an MPCC still reading it is the first run's suspect. */
-    v9x_begin();
-    v9x_wait(V9X_MPCC1_STATUS, V9X_MPCC_IDLE, V9X_MPCC_IDLE, "MPCC1 idle");
-    if (!v9x_run("MPCC1 idle")) {
-        v9x_text("Report", "Down2", "SKIPPED-MPCC1-NOT-IDLE");
+    /* No wait for MPCC_IDLE (mpc1_assert_idle_mpcc): on boot 240 MPCC1
+     * read 0 for over 30 s with every select 0Fh, and blanking HUBP1 and
+     * gating both clocks then, one step at a time, kept the desktop. The
+     * first run's black screen came from putting back the selects found
+     * (top DPP1, bottom itself, OPP 1), not from the gating. */
+    v9x_build_down_2();
+    if (!v9x_run("down 2")) {
         code = 13u;
-    } else {
-        v9x_build_down_2();
-        if (!v9x_run("down 2")) {
-            code = 14u;
-        }
     }
     v9x_build_status();
     v9x_run("status down");
@@ -970,6 +965,47 @@ void __stdcall V9xCezanneOverlayEntry(void)
         v9x_text("Report", "Verb", "show");
         v9x_finish(v9x_show(v9x_seconds(rest)));
     }
-    v9x_text("Report", "Result", "USAGE: V9XOVL state | show [seconds]");
+    /* The rest of "down", a step at a time, for a pipe "show" left out of
+     * the tree but not yet blanked or gated (MPCC1 never read idle on
+     * boot 240): blank, then gate, each watched on the panel. */
+    if (v9x_word_is(verb, "blank")) {
+        v9x_text("Report", "Verb", "blank");
+        v9x_begin();
+        v9x_rmw(V9X_MPCC1_UPDATE_LOCK_SEL, 0ul, V9X_MPCC_SEL_MASK,
+                "MPCC1 lock select none");
+        v9x_rmw(V9X_HUBP1_DCHUBP_CNTL, ~V9X_HUBP_BLANK_EN, V9X_HUBP_BLANK_EN,
+                "HUBP1 blank");
+        v9x_wait(V9X_HUBP1_DCHUBP_CNTL, V9X_HUBP_NO_OUTSTANDING_REQ,
+                 V9X_HUBP_NO_OUTSTANDING_REQ, "HUBP1 drained");
+        v9x_run("blank");
+        v9x_build_status();
+        v9x_run("status");
+        v9x_text("Report", "Result", "BLANK-DONE");
+        v9x_finish(0u);
+    }
+    if (v9x_word_is(verb, "gate")) {
+        v9x_text("Report", "Verb", "gate");
+        v9x_begin();
+        v9x_read(V9X_HUBP1_DCHUBP_CNTL, "HUBP1 DCHUBP_CNTL");
+        v9x_run("check");
+        if ((v9x_result.after[0] & V9X_HUBP_BLANK_EN) == 0ul) {
+            v9x_text("Report", "Result", "REFUSED-NOT-BLANKED");
+            v9x_finish(3u);
+        }
+        v9x_begin();
+        v9x_rmw(V9X_HUBP1_DCHUBP_CNTL, ~V9X_HUBP_VTG_SEL, 0x10ul,
+                "HUBP1 VTG_SEL 1 as the BIOS left it");
+        v9x_rmw(V9X_DPP_TOP1_DPP_CONTROL, ~V9X_DPP_CLOCK_ENABLE, 0ul,
+                "DPP_TOP1 clock off");
+        v9x_rmw(V9X_HUBP1_CLK_CNTL, 0ul, 0x00500000ul,
+                "HUBP1 clock as the BIOS left it");
+        v9x_run("gate");
+        v9x_build_status();
+        v9x_run("status");
+        v9x_text("Report", "Result", "GATE-DONE");
+        v9x_finish(0u);
+    }
+    v9x_text("Report", "Result",
+             "USAGE: V9XOVL state | show [seconds] | blank | gate");
     v9x_finish(2u);
 }

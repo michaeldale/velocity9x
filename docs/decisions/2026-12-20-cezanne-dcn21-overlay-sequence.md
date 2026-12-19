@@ -177,6 +177,32 @@ bars, at GPU address F4_0018_0000, pitch 2048 bytes
     mpc1_assert_idle_mpcc); this run did neither.
   - (b) Switching OPP 0's mux back from MPCC1 is itself what blanks the
     output.
-  The probe now removes as Linux does (selects 0Fh) and waits 10 s
-  before gating the clocks. It gates them only once MPCC1 reads idle,
-  so the owner can say at which step the picture is lost.
+
+## Phase 2, second run (boot 240, watched)
+
+The removal now sets MPCC1's selects to 0Fh, as Linux does, then pauses
+10 s ([run](../probe/cezanne-gta-sa-2026-12-19/V9XOVL-boot240-show2.INI)).
+The owner watched: "I saw it", and on both runs "there was a diagonal
+line too", so the pitch is right.
+
+- After the mux went back and MPCC1's selects were set to 0Fh, the
+  owner saw the normal desktop.
+- MPCC1_STATUS read 0, not idle, and stayed 0. The probe's idle wait
+  ran out and skipped the clock gating.
+- The rest of the removal was then run a step at a time with the owner
+  watching ([blank](../probe/cezanne-gta-sa-2026-12-19/V9XOVL-boot240-blank.INI),
+  [gate](../probe/cezanne-gta-sa-2026-12-19/V9XOVL-boot240-gate.INI)):
+  - HUBP1 blanked, with its requests drained at the first poll: desktop;
+  - VTG_SEL back to 1, then DPP_TOP1's and HUBP1's clocks off as the
+    BIOS left them: desktop.
+
+So hypothesis (b) is dead: switching the mux back does not blank the
+output. Blanking and gating are also safe once MPCC1 is out of the tree
+with 0Fh selects. Run 1's black screen came from writing back the
+selects found (top DPP1, bottom MPCC1 itself, OPP 1). Whether it was
+those selects alone, or those selects combined with the gating, was not
+split. MPCC_IDLE never sets on this hardware in this state, so the
+probe no longer waits for it.
+
+Still open: the bar order. The owner named white, yellow, green, blue
+and pink, against eight bars drawn.
