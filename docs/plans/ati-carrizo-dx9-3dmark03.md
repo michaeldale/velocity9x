@@ -67,7 +67,7 @@ M-JJN1ZZ runs the same gates when it is reachable.
 0. **Baseline record.** Done 2026-12-19 ([record](../decisions/2026-12-19-t630-carrizo-dx9-baseline.md)): V9XD32 PASS, DX9 tests skipped; V9XD9 no device. Write up the 3DMark03 first run above (warnings,
    driver, desktop) and run V9XD32 and V9XD9 on the 1.9.0 set, so every
    later step has a before.
-1. **Two stages.** Give the Carrizo the TL2 VS in GCN 3 words (the
+1. **Two stages.** Done 2026-12-19 ([record](../decisions/2026-12-19-carrizo-two-stages-gfx8-num-records.md)): T12 PASS at 32 and 16 bpp; GFX8 counts a strided V#'s NUM_RECORDS in bytes. Give the Carrizo the TL2 VS in GCN 3 words (the
    `_gfx9` program if step "Vertex shaders" shows it is the same),
    `vertex_resource` on GFX8, `texture_stages` 2.
    Gate: V9XD32 T12, T13 two-unit form, at 32 and 16 bpp.
