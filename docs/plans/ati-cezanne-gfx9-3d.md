@@ -208,7 +208,12 @@ in SI's places (Mesa gfx9.json SQ_BUF_RSRC_WORD3), so the SI V# stands.
   A DXT cube is a thin 2D array of that chain (six layers); a DXT
   volume, which would be thick 3D blocks, is not taken, as on the Oland.
   Anisotropy: GFX9's S# keeps VI's fields (gfx9.json), so it is no
-  longer dropped on GFX9. Neither run.
+  longer dropped on GFX9. **Run, boots 229-230**: DXT (all six T19
+  rows), volumes, anisotropy and indexed draws pass. A linear cube's
+  level-0 faces sat one level-0 face apart, not addrlib's chain apart,
+  so linear cubes are placed level-major and sampled at level 0. V9XD9
+  158/0 and V9XD32 PASS at 32 and 16 bpp. DXT cubes and a linear
+  cube's level 1 are unmeasured.
 - **d.** Cubes and volumes in addrlib's linear layers
   (`v9x_d3d_vi_gfx9_layout`: each face or slice a layer holding the
   whole chain, ComputeSurfaceLinearPadding with numSlices); the T#'s

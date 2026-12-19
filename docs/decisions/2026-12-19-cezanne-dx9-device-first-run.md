@@ -189,6 +189,51 @@ more before the HAL hash was checked (match). V9XD9 **141 PASS, 0
 FAIL**; TexAlpha9Decal FF308860 as expected. V9XD32 `Result=PASS` at 32
 and 16 bpp.
 
+## Boots 229-230: cubes, volumes, indexed draws, DXT, anisotropy
+
+The rest of Phase 5b (commits c0459905, 6d5b0e7a, d6c8b79d): cubes and
+volumes in addrlib's linear layers, indexed draws by VGT_INDEX_TYPE,
+DXT in a port of addrlib's SW_4KB_S with each chain placed whole
+(`gfx9_standard.c`), DXT cubes as a thin array of that chain, and
+anisotropy no longer dropped. The agent was offline about an hour
+before boot 229.
+
+Boot 229 (V9XHAL.DLL B55A67976C438F78, hash-matched):
+- V9XD9 **158 PASS, 0 FAIL**, Volume9 (slices, level 1, L16) and
+  Sampler9 Ps/FfAniso among them.
+- V9XD32 at 32 and 16 bpp: every T19 DXT row passes (Dxt1/3/5 through a
+  pixel shader and fixed function, mismatches 0). The SW_4KB_S port
+  matches the sampler.
+- T19 **Cube fails**: 911 of 1053 inside pixels. The test's cube is
+  8 x 8 A8R8G8B8, two levels, red naming the face, green and blue the
+  column and row. Placed as addrlib's linear padding has it (each face
+  holding its chain, 12 rows of 256 bytes, faces 3072 bytes apart).
+  The first and last bad pixels decode exactly if the sampler finds
+  level 0's faces 2048 bytes apart, one level-0 face. First bad: wanted
+  face 5 row 4.9, got face 3 row 0.9 of level 1 = byte 10240 + 4.9
+  rows. Last bad: wanted face 4 row 5.9 column 1, got face 3 row 1.9
+  column 1 = byte 8192 + 5.9 rows. Rows within a face were right, so
+  the 256-byte row pitch stands. Volumes keep addrlib's slice-major
+  layout, which Volume9's slice and level-1 rows passed. The deviation
+  is the 2D array's alone.
+- Hypothesis killed: a linear GFX9 cube with levels is laid out as
+  addrlib's ComputeSurfaceLinearPadding says. Not measured: where the
+  sampler looks for a linear array's level 1. T19 draws the cube
+  magnified, so it samples level 0 only.
+
+Fix (this boot's commit): a linear cube on GFX9 is placed level-major
+(`v9x_d3d_vi_gfx9_cube_layout`), level 0's faces one face apart as
+measured, and sampled at level 0 alone (MAX_MIP 0); its other levels
+are placed for the runtime. DXT cubes keep addrlib's tiled array, which
+no test here reaches.
+
+Boot 230 (F119A238C16E97CF, hash-matched): V9XD9 **158 PASS, 0 FAIL**;
+V9XD32 `Result=PASS` at 32 and 16 bpp, T19 Cube 0 mismatches (largest
+channel error 8).
+
+Owner, after boot 227 (chat 1360): "No changes on gta sa and settler
+iv", so the decal and mip fixes did not change those two games.
+
 ## Owner reports (chat, 2026-12-19, on the boot 211-217 builds)
 
 Need for Speed: Porsche "works the first time with this configuration",

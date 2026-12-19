@@ -1205,6 +1205,34 @@ v9x_u32 v9x_d3d_vi_gfx9_bc_chain(v9x_u32 block_bytes, v9x_u32 width,
                                    chain_pitch, pitch_field, slice_bytes);
 }
 
+v9x_u32 v9x_d3d_vi_gfx9_cube_layout(v9x_u32 bytes, v9x_u32 side,
+                                    v9x_u32 levels, v9x_u32 *offsets,
+                                    v9x_u32 *slices, v9x_u32 *pitches,
+                                    v9x_u32 *total)
+{
+    v9x_u32 offset = 0ul;
+    v9x_u32 level;
+
+    if (levels == 0ul || levels > V9X_VI_MIP_LEVELS_MAX) {
+        return V9X_FALSE;
+    }
+    for (level = 0ul; level < levels; ++level) {
+        v9x_u32 edge = (side >> level) != 0ul ? side >> level : 1ul;
+        v9x_u32 one_offset;
+
+        if (side == 0ul ||
+            v9x_d3d_vi_gfx9_linear_chain(bytes, edge, edge, 1ul, &one_offset,
+                                         &pitches[level], &slices[level]) ==
+                V9X_FALSE) {
+            return V9X_FALSE;
+        }
+        offsets[level] = offset;
+        offset += slices[level] * V9X_VI_CUBE_FACES;
+    }
+    *total = offset;
+    return V9X_TRUE;
+}
+
 v9x_u32 v9x_d3d_vi_gfx9_layout(v9x_u32 bytes, v9x_u32 width,
                                v9x_u32 height, v9x_u32 layers,
                                v9x_u32 levels, v9x_u32 *offsets,

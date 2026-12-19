@@ -935,6 +935,12 @@ static void v9x_d3d_vi_resolve_texture(const V9X_R3D_TEXTURE *sampler,
     if (cube != 0) {
         texture->cube = 1ul;
         texture->levels = cube->levels;
+        /* A GFX9 linear cube is sampled at level 0 alone: where the
+         * sampler finds its level 1 is unmeasured
+         * (v9x_d3d_vi_gfx9_cube_layout). */
+        if (v9x_d3d_vi_gfx9() && !V9X_VI_IMG_FORMAT_IS_BC(texture->format)) {
+            texture->levels = 1ul;
+        }
         return;
     }
     /* A volume (slice 5f5): its depth and levels from the placement. */
@@ -2722,18 +2728,14 @@ static DWORD v9x_d3d_vi_create_cube(V9X_DDHAL_CREATESURFACEDATA *data,
         total = layer * V9X_VI_CUBE_FACES;
         pitch_unit = 1ul;
     } else if (v9x_d3d_vi_gfx9()) {
-        v9x_u32 layer;
-
-        /* GFX9: addrlib's linear 2D array, each face a layer holding its
-         * whole chain (v9x_d3d_vi_gfx9_layout), so a level's faces are a
-         * layer apart; pitches already in bytes. */
-        if (v9x_d3d_vi_gfx9_layout(bytes, side, side, V9X_VI_CUBE_FACES,
-                                   levels, level_offsets, level_pitches,
-                                   &layer, &total) == V9X_FALSE) {
+        /* GFX9 linear: level-major, level 0's faces one level-0 face
+         * apart as M-VEYK4N's sampler read them (boot 229), the other
+         * levels after them for the runtime; sampled at level 0 alone
+         * (v9x_d3d_vi_gfx9_cube_layout). Pitches already in bytes. */
+        if (v9x_d3d_vi_gfx9_cube_layout(bytes, side, levels, level_offsets,
+                                        slices, level_pitches, &total) ==
+            V9X_FALSE) {
             return V9X_DDHAL_DRIVER_NOTHANDLED;
-        }
-        for (level = 0ul; level < levels; ++level) {
-            slices[level] = layer;
         }
         pitch_unit = 1ul;
     } else if (V9X_VI_IMG_FORMAT_IS_BC(format)) {

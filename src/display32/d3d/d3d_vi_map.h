@@ -246,6 +246,22 @@ v9x_u32 v9x_d3d_vi_gfx9_bc_chain(v9x_u32 block_bytes, v9x_u32 width,
                                  v9x_u32 *offsets, v9x_u32 *chain_pitch,
                                  v9x_u32 *pitch_field, v9x_u32 *slice_bytes);
 
+/*
+ * A linear cube on GFX9 of side x side texels and `levels` levels:
+ * level-major, each level's six faces slices[n] apart from offsets[n],
+ * each level's rows v9x_d3d_vi_gfx9_linear_chain's for that level alone;
+ * pitches in bytes. M-VEYK4N read an 8 x 8 two-level cube's level-0
+ * faces one level-0 face (2048 bytes) apart (V9XD32 T19 Cube, boot 229),
+ * not a whole chain apart as addrlib's linear padding has it; where the
+ * sampler looks for level 1 was not measured, so such a cube is sampled
+ * at level 0 alone (d3d_vi.c), its other levels placed for the runtime.
+ * V9X_FALSE as the chain's.
+ */
+v9x_u32 v9x_d3d_vi_gfx9_cube_layout(v9x_u32 bytes, v9x_u32 side,
+                                    v9x_u32 levels, v9x_u32 *offsets,
+                                    v9x_u32 *slices, v9x_u32 *pitches,
+                                    v9x_u32 *total);
+
 v9x_u32 v9x_d3d_vi_gfx9_layout(v9x_u32 bytes, v9x_u32 width,
                                v9x_u32 height, v9x_u32 layers,
                                v9x_u32 levels, v9x_u32 *offsets,

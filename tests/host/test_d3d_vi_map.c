@@ -1653,9 +1653,33 @@ static void test_gfx9_bc_chain(void)
                                    &field, &slice) == V9X_FALSE);
 }
 
+/*
+ * A linear cube on GFX9: level-major, each level's six faces one level's
+ * face apart. M-VEYK4N read an 8 x 8 two-level cube's level-0 faces 2048
+ * bytes apart (V9XD32 T19 Cube, boot 229), not the 3072 of a face holding
+ * its chain as addrlib's linear padding says.
+ */
+static void test_gfx9_cube_layout(void)
+{
+    v9x_u32 offsets[V9X_VI_MIP_LEVELS_MAX];
+    v9x_u32 slices[V9X_VI_MIP_LEVELS_MAX];
+    v9x_u32 pitches[V9X_VI_MIP_LEVELS_MAX];
+    v9x_u32 total = 0ul;
+
+    CHECK(v9x_d3d_vi_gfx9_cube_layout(4ul, 8ul, 2ul, offsets, slices,
+                                      pitches, &total) == V9X_TRUE);
+    CHECK(offsets[0] == 0ul && slices[0] == 2048ul && pitches[0] == 256ul);
+    CHECK(offsets[1] == 6ul * 2048ul && slices[1] == 1024ul &&
+          pitches[1] == 256ul);
+    CHECK(total == 6ul * 2048ul + 6ul * 1024ul);
+    CHECK(v9x_d3d_vi_gfx9_cube_layout(4ul, 0ul, 1ul, offsets, slices,
+                                      pitches, &total) == V9X_FALSE);
+}
+
 unsigned int v9x_run_d3d_vi_map_tests(void)
 {
     failures = 0u;
+    test_gfx9_cube_layout();
     test_gfx9();
     test_gfx9_linear_chain();
     test_gfx9_layout();
