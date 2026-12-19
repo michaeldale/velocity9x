@@ -4,6 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2026-12-19 Cezanne (GitHub issue 27, M-VEYK4N): GTA San Andreas quits after its title screen with no fault dialog and nothing refused in the HAL's logs; the spray video plays sound without picture; lead: VBE's 48 MiB heap against a 512 MiB carve-out, untested](2026-12-19-cezanne-gta-sa-quits-before-menu.md)
 - [2026-12-19 vm: the 16-bit driver writes the SVGA FIFO and register pair from INT 2Fh 4002h and the VDD's ResetHiResMode, which nothing shows run under the Win16 lock the HAL's submit relies on; found by reading, not run](2026-12-19-vm-fifo-writers-on-the-screen-switch-path.md)
 - [2026-12-19 vm: the FIFO's STOP is never range-checked, so a bad host value wraps the free-space count and the writer overwrites unread commands; found by reading, needs a misbehaving host](2026-12-19-vm-fifo-stop-not-range-checked.md)
 - [2026-12-19 vm: after a full-screen DOS box the HAL keeps its guest-backed tables (generation not republished), and an engine given up while the adapter was off stays off until DirectDraw resets; found by reading, not run on VMware](2026-12-19-vm-svga3d-after-a-full-screen-dos-box.md)
