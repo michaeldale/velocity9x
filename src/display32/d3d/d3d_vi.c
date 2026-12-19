@@ -103,9 +103,9 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_limits = {
  * The Carrizo's (GFX8): two texture stages over si_shader.h's GFX9 TL2
  * VS, whose words are GCN 3's (vi_cp.c), step 1 of docs\plans\
  * ati-carrizo-dx9-3dmark03.md; pixel shaders and the DirectX 9 blend,
- * bias, sampler, size and point features, step 2. The Oland's other
- * limits follow one step at a time, each after its gate on the t630:
- * alpha targets (3), stencil (4), DXT (5), cubes, volumes and L16 (6),
+ * bias, sampler, size and point features, step 2; alpha targets, step 3.
+ * The Oland's other limits follow one step at a time, each after its gate
+ * on the t630: stencil (4), DXT (5), cubes, volumes and L16 (6),
  * indexed draws (7). Without stencil and volumes the PS 3.0 list is not
  * whole, so the core claims PS 2.0 (d3d_core.c).
  */
@@ -141,7 +141,9 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_carrizo_limits = {
      * (step 6); PS30 names the lowering, claimed with the whole list */
     V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER |
         V9X_D3D_DX9_SIZE | V9X_D3D_DX9_POINT | V9X_D3D_DX9_PS30,
-    0ul,            /* alpha_targets: step 3 */
+    /* alpha_targets: an A8R8G8B8 target's alpha written and read by
+     * DESTALPHA, as the Oland's (step 3) */
+    1ul,
     0ul,            /* luminance16: step 6 */
     0ul,            /* depth32_shift */
     /* color_input: the built PS's V9X_VI_PS_INPUT, as the Cezanne's;
