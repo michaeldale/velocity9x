@@ -4,6 +4,7 @@
 #include "d3d_vi_map.h"
 #include "velocity9x/r3d_abi.h"
 #include "velocity9x/vi_shader.h"
+#include "velocity9x/gfx9_zorder.h"
 
 /* The target's bytes per pixel and CB format; 0 for a format not drawn.
  * alpha: an A8R8G8B8 target (V9X_R3D_DRAW.target_alpha). */
@@ -1036,6 +1037,34 @@ v9x_u32 v9x_d3d_vi_map_draw(const V9X_R3D_DRAW *draw,
             out->ps_vgprs = V9X_VI_MODULATE_PS_SPECULAR_VGPRS;
         }
         *ps += V9X_D3D_VI_PS_SPECULAR;
+    }
+    return V9X_D3D_VI_REFUSE_NONE;
+}
+
+v9x_u32 v9x_d3d_vi_map_gfx9(struct v9x_vi_tl_draw *out)
+{
+    v9x_u32 pitch;
+    v9x_u32 height;
+    v9x_u32 bytes;
+
+    if (out->texture_low != 0ul) {
+        if (out->texture_tile_mode_index == V9X_VI_TILE_BC ||
+            out->texture_cube != 0ul || out->texture_volume != 0ul) {
+            return V9X_D3D_VI_REFUSE_TEXTURE_SHAPE;
+        }
+        out->texture_tile_mode_index = 0ul;
+        out->texture_last_level = 0ul;
+        out->texture_mip_filter = V9X_VI_MIP_FILTER_NONE;
+        out->texture_aniso = 0ul;
+    }
+    if (out->depth_low != 0ul) {
+        if (v9x_gfx9_zorder_surface(out->depth_32 != 0ul ? 2ul : 1ul,
+                                    out->depth_pitch, out->depth_height,
+                                    &pitch, &height, &bytes) == V9X_FALSE ||
+            pitch != out->depth_pitch) {
+            return V9X_D3D_VI_REFUSE_DEPTH_SURFACE;
+        }
+        out->depth_height = height;
     }
     return V9X_D3D_VI_REFUSE_NONE;
 }

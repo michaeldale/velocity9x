@@ -117,6 +117,26 @@ Dormant until step 5 stamps `CAP_D3D`; built, not run. The write pointer
 has never passed the ring's end on the card (it reached 79Fh); D3D will
 be the first to wrap it, Linux's counting-on GFX9 way.
 
+Steps 4-6 **done in source** 2026-12-19, not run:
+- `d3d_vi_map.c`'s `v9x_d3d_vi_map_gfx9`, a post-pass after every map:
+  textures sampled linear at level 0 with anisotropy off; BC, cube and
+  volume refused; depth height on the SW_4KB_Z block, its pitch on it or
+  refused. Host-tested.
+- `d3d_vi.c` places GFX9 colour targets at 256-byte rows and Z buffers as
+  SW_4KB_Z surfaces (no stencil plane), and converts a locked Z through
+  `v9x_gfx9_zorder_band` a row of blocks at a time (host-tested round
+  trip against the equation).
+- `d3d_select.c` gives `ATI_SOC15` with `CAP_D3D` the VI device, and
+  `cezanne_engine16.c` stamps `CAP_D3D` (word still "not-advertised",
+  as Carrizo's).
+
+Known gaps for the first card run: the caps still advertise mipmaps,
+cubes, volumes, DXT, anisotropy and stencil, so those draws are refused
+(dropped) or degraded; textures keep VI's placement with the T#'s
+explicit pitch, and no pitch but 256 bytes has been sampled on the card.
+The owner's SYSTEM.INI has `Direct3D=2` (software); the run needs it
+set to hardware.
+
 Phase 1's open cases, 2026-12-18: after the owner's full-screen DOS box (boot 200) the next scratch check passed (CP-RUNNING, read pointer equal to write pointer). A run of half an hour (boot 202): check 6 passed at 31 minutes' uptime (same record).
 
 Phase 2, the first draw: **done at boot 159** (2026-12-12): a solid

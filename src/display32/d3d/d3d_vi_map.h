@@ -186,6 +186,17 @@ v9x_u32 v9x_d3d_vi_map_shader_unit(const V9X_R3D_TEXTURE *sampler,
                                    v9x_u32 heap_high, v9x_u32 heap_low,
                                    struct v9x_vi_tl_draw *out);
 
+/*
+ * GFX9 (the Cezanne), after v9x_d3d_vi_map_draw or _map_shader_unit on
+ * out: a texture sampled linear (SW_MODE 0, word 3's 24:20, where VI has
+ * the tile index) at level 0 alone with anisotropy off, as vi_3d.c's GFX9
+ * mode takes it; a BC, cube or volume texture refused, which GFX9 lays
+ * out differently; a depth buffer's height aligned to its SW_4KB_Z block
+ * (gfx9_zorder.h), its pitch already on the block or refused. A
+ * V9X_D3D_VI_REFUSE_* reason.
+ */
+v9x_u32 v9x_d3d_vi_map_gfx9(struct v9x_vi_tl_draw *out);
+
 /* Placement d3d_vi.c gives what it binds: every surface on 256 bytes;
  * colour targets and textures in rows of whole 64 bytes (linear aligned,
  * tile index 8); a Z16's rows whole 64 bytes as well, which the core's

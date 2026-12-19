@@ -112,10 +112,15 @@ void V9X_LEAF_FAR v9x_cezanne_fill_engine_leaf(
     *mapped_aperture_bytes = V9X_CEZANNE_MMIO_BYTES;
     *engine_type = V9X_DD_ENGINE_TYPE_ATI_SOC15;
     /* Flips through HUBP0 (soc15_scanout.c), which declines them unless
-     * HUBP0 scans the heap where the HAL expects it. */
+     * HUBP0 scans the heap where the HAL expects it. Direct3D on the
+     * graphics CP the HAL leaves running (Phase 5 of docs\plans\
+     * ati-cezanne-gfx9-3d.md): the VI device in GFX9 mode, whose every
+     * batch is refused while the CP is not running (vi_cp.c). Its word
+     * stays "not-advertised", as Carrizo's, which grants it the same way. */
     *engine_caps = V9X_DD_ENGINE_CAP_SOLID_FILL |
                    V9X_DD_ENGINE_CAP_SCREEN_COPY |
-                   V9X_DD_ENGINE_CAP_FLIP;
+                   V9X_DD_ENGINE_CAP_FLIP |
+                   V9X_DD_ENGINE_CAP_D3D;
     *ring_linear_base = ring;
     *ring_bytes = bytes;
 }

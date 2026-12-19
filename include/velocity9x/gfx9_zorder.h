@@ -54,4 +54,15 @@ v9x_u32 v9x_gfx9_zorder_surface(v9x_u32 bytes_log2, v9x_u32 width,
 v9x_u32 v9x_gfx9_zorder_offset(v9x_u32 bytes_log2, v9x_u32 pitch,
                                v9x_u32 x, v9x_u32 y);
 
+/*
+ * One row of blocks (the block height's rows of pitch elements, pitch as
+ * v9x_gfx9_zorder_surface aligned it) from src to dst, which must not
+ * overlap: to linear rows when to_linear is non-zero, else into Z order.
+ * A row of blocks and its rows of elements fill the same bytes, so a
+ * surface converts in place a band at a time through a copy (a Lock of a
+ * Z buffer, d3d_vi.c). bytes_log2 1 or 2; nothing done for another.
+ */
+void v9x_gfx9_zorder_band(v9x_u32 bytes_log2, v9x_u32 pitch,
+                          const void *src, void *dst, int to_linear);
+
 #endif

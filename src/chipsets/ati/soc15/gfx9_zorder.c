@@ -107,3 +107,39 @@ v9x_u32 v9x_gfx9_zorder_offset(v9x_u32 bytes_log2, v9x_u32 pitch,
            ((y / block_height) * (pitch / block_width) + x / block_width) *
                V9X_GFX9_ZORDER_BLOCK_BYTES;
 }
+
+/* Element by element through the equation, a byte at a time: the band's
+ * first row of blocks is the surface's, so (x, y) within it has the
+ * offset the surface's first block row gives. */
+void v9x_gfx9_zorder_band(v9x_u32 bytes_log2, v9x_u32 pitch,
+                          const void *src, void *dst, int to_linear)
+{
+    const unsigned char *from = (const unsigned char *)src;
+    unsigned char *to = (unsigned char *)dst;
+    v9x_u32 element = 1ul << bytes_log2;
+    v9x_u32 block_width;
+    v9x_u32 block_height;
+    v9x_u32 x;
+    v9x_u32 y;
+    v9x_u32 i;
+
+    if ((bytes_log2 != 1ul && bytes_log2 != 2ul) ||
+        v9x_gfx9_zorder_block(bytes_log2, &block_width, &block_height) ==
+            V9X_FALSE) {
+        return;
+    }
+    for (y = 0ul; y < block_height; ++y) {
+        for (x = 0ul; x < pitch; ++x) {
+            v9x_u32 swizzled = v9x_gfx9_zorder_offset(bytes_log2, pitch, x, y);
+            v9x_u32 linear = (y * pitch + x) << bytes_log2;
+
+            for (i = 0ul; i < element; ++i) {
+                if (to_linear) {
+                    to[linear + i] = from[swizzled + i];
+                } else {
+                    to[swizzled + i] = from[linear + i];
+                }
+            }
+        }
+    }
+}

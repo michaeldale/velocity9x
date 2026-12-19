@@ -29,6 +29,7 @@
 #include "velocity9x/si_shader.h"
 #include "velocity9x/vi_ps11.h"
 #include "velocity9x/vi_ps20.h"
+#include "velocity9x/gfx9_zorder.h"
 #include "d3d_caps9.h"
 #include "velocity9x/blt_mask.h"
 
@@ -445,6 +446,17 @@ static int v9x_d3d_vi_gfx6(void)
 static int v9x_d3d_vi_gfx9(void)
 {
     return v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_SOC15;
+}
+
+/* A map's result on the Cezanne: GFX9's texture and depth rules over it
+ * (v9x_d3d_vi_map_gfx9); elsewhere, or once refused, as it was. */
+static v9x_u32 v9x_d3d_vi_gfx9_pass(v9x_u32 reason,
+                                    struct v9x_vi_tl_draw *out)
+{
+    if (reason != V9X_D3D_VI_REFUSE_NONE || !v9x_d3d_vi_gfx9()) {
+        return reason;
+    }
+    return v9x_d3d_vi_map_gfx9(out);
 }
 
 static void v9x_d3d_vi_stream_init(struct v9x_vi_pm4 *stream)
@@ -895,9 +907,11 @@ static v9x_u32 v9x_d3d_vi_map(const V9X_R3D_DRAW *draw,
     if (two && draw->texture1.object != 0) {
         v9x_d3d_vi_resolve_texture(&draw->texture1, &texture1);
     }
-    return v9x_d3d_vi_map_draw(draw, &texture, two ? &texture1 : 0, high,
-                               heap_low, v9x_d3d_vi_depth_bytes(draw), out,
-                               two ? unit1 : 0, ps, built);
+    return v9x_d3d_vi_gfx9_pass(
+        v9x_d3d_vi_map_draw(draw, &texture, two ? &texture1 : 0, high,
+                            heap_low, v9x_d3d_vi_depth_bytes(draw), out,
+                            two ? unit1 : 0, ps, built),
+        out);
 }
 
 static int v9x_d3d_vi_accepts(const V9X_R3D_DRAW *draw)
@@ -1550,6 +1564,7 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
     reason = v9x_d3d_vi_map_draw(&v9x_d3d_vi_ps_plain, &none, 0, high,
                                  heap_low, v9x_d3d_vi_depth_bytes(draw),
                                  &state, 0, &ps, &built);
+    reason = v9x_d3d_vi_gfx9_pass(reason, &state);
     if (reason != V9X_D3D_VI_REFUSE_NONE) {
         v9x_d3d_vi_count_refusal(draw, reason);
         V9X_TIME_END(V9X_TIME_DECODE, started);
@@ -1572,6 +1587,7 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
         v9x_d3d_vi_resolve_texture(&shader->texture[stage], &resolved);
         reason = v9x_d3d_vi_map_shader_unit(&shader->texture[stage],
                                             &resolved, high, heap_low, &unit);
+        reason = v9x_d3d_vi_gfx9_pass(reason, &unit);
         /* 1.1's lookups take two coordinates: no volume (slice 5f5). */
         if (reason == V9X_D3D_VI_REFUSE_NONE && resolved.volume != 0ul) {
             reason = V9X_D3D_VI_REFUSE_TEXTURE_SHAPE;
@@ -1954,6 +1970,7 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     reason = v9x_d3d_vi_map_draw(&v9x_d3d_vi_ps_plain, &none, 0, high,
                                  heap_low, v9x_d3d_vi_depth_bytes(draw),
                                  &state, 0, &ps, &built);
+    reason = v9x_d3d_vi_gfx9_pass(reason, &state);
     if (reason != V9X_D3D_VI_REFUSE_NONE) {
         v9x_d3d_vi_count_refusal(draw, reason);
         V9X_TIME_END(V9X_TIME_DECODE, started);
@@ -1993,6 +2010,7 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
         }
         reason = v9x_d3d_vi_map_shader_unit(&shader->texture[sampler],
                                             &resolved, high, heap_low, &unit);
+        reason = v9x_d3d_vi_gfx9_pass(reason, &unit);
         if (reason != V9X_D3D_VI_REFUSE_NONE) {
             v9x_d3d_vi_count_refusal(draw, reason);
             V9X_TIME_END(V9X_TIME_DECODE, started);
@@ -2662,11 +2680,41 @@ static DWORD v9x_d3d_vi_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
         }
         pitches[0] = (((width + 7ul) & ~7ul) * bytes +
                       V9X_D3D_VI_ROW_ALIGN - 1ul) & ~(V9X_D3D_VI_ROW_ALIGN - 1ul);
+        /* GFX9: rows of whole 256 bytes, the only colour target pitch the
+         * Cezanne has drawn into (eng_soc15.c's checks; DCN scans 256-byte
+         * rows too, docs\decisions\2026-12-18-cezanne-scanout-pitch-256.md). */
+        if (v9x_d3d_vi_gfx9()) {
+            pitches[0] = (pitches[0] + V9X_D3D_VI_SURFACE_ALIGN - 1ul) &
+                         ~(V9X_D3D_VI_SURFACE_ALIGN - 1ul);
+        }
         rows[0] = height;
     } else if ((surface->ddsCaps & V9X_DDSCAPS_ZBUFFER) != 0ul) {
         bytes = v9x_d3d_depth_bytes_per_pixel(surface);
         if (data->dwSCnt != 1ul || (bytes != 2ul && bytes != 4ul)) {
             return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
+        /* GFX9: the SW_4KB_Z surface, pitch and height on its block
+         * (64x32 Z16, 32x32 in 32-bit cells), with no stencil plane: GFX9
+         * stencil is refused (vi_3d.c), so a D24S8 is placed as its depth. */
+        if (v9x_d3d_vi_gfx9()) {
+            v9x_u32 z_pitch;
+            v9x_u32 z_height;
+            v9x_u32 z_bytes;
+
+            if (v9x_gfx9_zorder_surface(bytes == 4ul ? 2ul : 1ul, width,
+                                        height, &z_pitch, &z_height,
+                                        &z_bytes) == V9X_FALSE) {
+                return V9X_DDHAL_DRIVER_NOTHANDLED;
+            }
+            pitches[0] = z_pitch * bytes;
+            rows[0] = z_height;
+            if (v9x_d3d_place_each(data, V9X_D3D_VI_SURFACE_ALIGN, pitches,
+                                   rows) != 0ul) {
+                return V9X_DDHAL_DRIVER_NOTHANDLED;
+            }
+            ++v9x_hal->d3d_diagnostics.texture_placed;
+            data->ddRVal = V9X_DD_OK;
+            return V9X_DDHAL_DRIVER_HANDLED;
         }
         /* Rows of whole 64 bytes, not just the DB's 8-pixel tiles: the
          * core binds a depth buffer only at the engine's target row
@@ -2836,6 +2884,13 @@ static int v9x_d3d_vi_tiled_depth(const V9X_DD_SURFACE_LCL *surface)
         return 0;
     }
     global = surface->lpGbl;
+    /* GFX9: whole SW_4KB_Z blocks across, 128 bytes either size (64 Z16
+     * or 32 32-bit cells), as create_surface placed it. */
+    if (v9x_d3d_vi_gfx9() && global->lPitch > 0l &&
+        ((DWORD)global->lPitch % (V9X_GFX9_ZORDER_BLOCK_BYTES / 32ul)) !=
+            0ul) {
+        return 0;
+    }
     return global->fpVidMem != 0ul && global->dwReserved1 != 0ul &&
            global->dwBlockSizeX == 0ul &&
            global->fpVidMem >= global->dwReserved1 &&
@@ -2873,7 +2928,38 @@ static int v9x_d3d_vi_convert_depth(const V9X_DD_SURFACE_LCL *surface,
     DWORD *band_words;
     DWORD band;
     DWORD index;
+    v9x_u32 block_width;
+    v9x_u32 block_height;
 
+    /* GFX9: SW_4KB_Z, a row of 4 KiB blocks (32 rows) a band, through
+     * gfx9_zorder.c's equation; placed on whole blocks, so the last band
+     * is the surface's own as on VI. */
+    if (v9x_d3d_vi_gfx9()) {
+        v9x_u32 bytes_log2 = bytes == 4ul ? 2ul : 1ul;
+
+        if (v9x_gfx9_zorder_block(bytes_log2, &block_width, &block_height) ==
+            V9X_FALSE) {
+            return 0;
+        }
+        band_bytes = (DWORD)global->lPitch * block_height;
+        bands = ((DWORD)global->wHeight + block_height - 1ul) / block_height;
+        band_words = (DWORD *)LocalAlloc(LMEM_FIXED, band_bytes);
+        if (band_words == 0) {
+            return 0;
+        }
+        for (band = 0ul; band < bands; ++band) {
+            volatile DWORD *memory =
+                (volatile DWORD *)(global->fpVidMem + band * band_bytes);
+
+            for (index = 0ul; index < band_bytes / 4ul; ++index) {
+                band_words[index] = memory[index];
+            }
+            v9x_gfx9_zorder_band(bytes_log2, pitch_pixels, band_words,
+                                 (void *)memory, to_linear);
+        }
+        LocalFree(band_words);
+        return 1;
+    }
     band_words = (DWORD *)LocalAlloc(LMEM_FIXED, band_bytes);
     if (band_words == 0) {
         return 0;

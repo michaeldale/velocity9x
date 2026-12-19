@@ -1362,9 +1362,82 @@ static void test_bc_unit(void)
           V9X_D3D_VI_REFUSE_COLOR_KEY);
 }
 
+/*
+ * GFX9 (the Cezanne), the post-pass after the map: a texture sampled
+ * linear (SW_MODE 0 where VI has tile index 8), level 0 only, anisotropy
+ * off; BC, cube and volume refused, which GFX9 lays out differently; a
+ * depth buffer's height on the SW_4KB_Z block, its pitch already on it
+ * (d3d_vi.c places it so) or refused.
+ */
+static void test_gfx9(void)
+{
+    V9X_R3D_DRAW draw;
+    V9X_D3D_VI_TEXTURE texture;
+    struct v9x_vi_tl_draw out;
+    v9x_u32 ps;
+
+    base_draw(&draw);
+    base_texture(&draw, &texture);
+    texture.levels = 7ul;
+    draw.texture.min_filter = V9X_R3D_FILTER_LINEARMIPLINEAR;
+    draw.texture.anisotropy = 4ul;
+    CHECK(map(&draw, &texture, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.texture_tile_mode_index == V9X_VI_TILE_LINEAR_ALIGNED);
+    CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.texture_tile_mode_index == 0ul);
+    CHECK(out.texture_last_level == 0ul);
+    CHECK(out.texture_mip_filter == V9X_VI_MIP_FILTER_NONE);
+    CHECK(out.texture_aniso == 0ul);
+    CHECK(out.texture_bilinear == 1ul);
+
+    /* The shapes as the map or a shader unit would give them. */
+    texture.levels = 1ul;
+    CHECK(map(&draw, &texture, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    out.texture_cube = 1ul;
+    CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_TEXTURE_SHAPE);
+    out.texture_cube = 0ul;
+    out.texture_volume = 1ul;
+    CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_TEXTURE_SHAPE);
+    out.texture_volume = 0ul;
+    out.texture_tile_mode_index = V9X_VI_TILE_BC;
+    CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_TEXTURE_SHAPE);
+
+    /* Z16 640 wide (ten 64-wide blocks), 475 rows: 480 on VI's 8-row
+     * tile, and 480 on the 32-row block too. */
+    base_draw(&draw);
+    draw.depth_enable = 1ul;
+    draw.depth_write = 1ul;
+    draw.depth_func = V9X_R3D_CMP_LESS;
+    draw.depth.object = &depth_object;
+    draw.depth.offset = 0x00400000ul;
+    draw.depth.pitch = 1280ul;
+    draw.target.height = 475ul;
+    draw.depth.height = 475ul;
+    CHECK(map(&draw, 0, 2ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.depth_pitch == 640ul && out.depth_height == 480ul);
+    /* 450 rows: 456 on the tile, 480 on the block. */
+    draw.target.height = 450ul;
+    draw.depth.height = 450ul;
+    CHECK(map(&draw, 0, 2ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.depth_height == 456ul);
+    CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.depth_height == 480ul);
+    /* Z24 in 32-bit cells, 640 wide: twenty 32-wide blocks. */
+    draw.depth.pitch = 2560ul;
+    CHECK(map(&draw, 0, 4ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.depth_pitch == 640ul && out.depth_height == 480ul);
+    /* A Z16 pitch off the 64-wide block: 648 elements. */
+    draw.depth.pitch = 1296ul;
+    CHECK(map(&draw, 0, 2ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_DEPTH_SURFACE);
+}
+
 unsigned int v9x_run_d3d_vi_map_tests(void)
 {
     failures = 0u;
+    test_gfx9();
     test_target();
     test_depth();
     test_texture();

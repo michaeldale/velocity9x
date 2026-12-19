@@ -167,12 +167,103 @@ static void test_zorder_against_morton(void)
     }
 }
 
+/*
+ * A row of blocks two blocks wide, Z16 and Z32: linear rows (element
+ * y pitch + x, as its own value) to Z order puts each element at the
+ * equation's offset, and back gives the rows again; the bytes past the
+ * band are untouched both ways.
+ */
+#define ZBAND_BYTES  (2ul * V9X_GFX9_ZORDER_BLOCK_BYTES)
+#define ZBAND_GUARD  16ul
+
+static unsigned char zband_linear[ZBAND_BYTES + ZBAND_GUARD];
+static unsigned char zband_swizzled[ZBAND_BYTES + ZBAND_GUARD];
+static unsigned char zband_back[ZBAND_BYTES + ZBAND_GUARD];
+
+static v9x_u32 zband_get(const unsigned char *at, v9x_u32 bytes_log2)
+{
+    if (bytes_log2 == 1ul) {
+        return (v9x_u32)at[0] | ((v9x_u32)at[1] << 8);
+    }
+    return (v9x_u32)at[0] | ((v9x_u32)at[1] << 8) |
+           ((v9x_u32)at[2] << 16) | ((v9x_u32)at[3] << 24);
+}
+
+static void zband_put(unsigned char *at, v9x_u32 bytes_log2, v9x_u32 value)
+{
+    v9x_u32 i;
+
+    for (i = 0ul; i < (1ul << bytes_log2); ++i) {
+        at[i] = (unsigned char)(value >> (8ul * i));
+    }
+}
+
+static void test_zorder_band(void)
+{
+    v9x_u32 bytes_log2;
+
+    for (bytes_log2 = 1ul; bytes_log2 <= 2ul; ++bytes_log2) {
+        v9x_u32 block_width;
+        v9x_u32 block_height;
+        v9x_u32 pitch;
+        v9x_u32 x;
+        v9x_u32 y;
+        v9x_u32 i;
+        v9x_u32 bad = 0ul;
+
+        ZCHECK(v9x_gfx9_zorder_block(bytes_log2, &block_width,
+                                     &block_height) == V9X_TRUE);
+        pitch = 2ul * block_width;
+        for (i = 0ul; i < ZBAND_BYTES + ZBAND_GUARD; ++i) {
+            zband_linear[i] = 0xa5u;
+            zband_swizzled[i] = 0x5au;
+            zband_back[i] = 0x3cu;
+        }
+        for (y = 0ul; y < block_height; ++y) {
+            for (x = 0ul; x < pitch; ++x) {
+                zband_put(zband_linear + ((y * pitch + x) << bytes_log2),
+                          bytes_log2, y * pitch + x);
+            }
+        }
+        v9x_gfx9_zorder_band(bytes_log2, pitch, zband_linear, zband_swizzled,
+                             0);
+        v9x_gfx9_zorder_band(bytes_log2, pitch, zband_swizzled, zband_back,
+                             1);
+        for (y = 0ul; y < block_height; ++y) {
+            for (x = 0ul; x < pitch; ++x) {
+                v9x_u32 at = v9x_gfx9_zorder_offset(bytes_log2, pitch, x, y);
+
+                if (zband_get(zband_swizzled + at, bytes_log2) !=
+                    y * pitch + x) {
+                    ++bad;
+                }
+            }
+        }
+        for (i = 0ul; i < ZBAND_BYTES; ++i) {
+            if (zband_back[i] != zband_linear[i]) {
+                ++bad;
+            }
+        }
+        for (i = ZBAND_BYTES; i < ZBAND_BYTES + ZBAND_GUARD; ++i) {
+            if (zband_swizzled[i] != 0x5au || zband_back[i] != 0x3cu) {
+                ++bad;
+            }
+        }
+        if (bad != 0ul) {
+            printf("FAIL gfx9_zorder band, bytes_log2 %lu: %lu wrong\n",
+                   (unsigned long)bytes_log2, (unsigned long)bad);
+            ++zorder_failures;
+        }
+    }
+}
+
 unsigned int v9x_run_gfx9_zorder_tests(void)
 {
     test_zorder_blocks();
     test_zorder_surface();
     test_zorder_pinned();
     test_zorder_against_morton();
+    test_zorder_band();
     if (zorder_failures == 0u) {
         printf("gfx9_zorder: all tests passed\n");
     }
