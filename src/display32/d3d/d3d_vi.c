@@ -144,7 +144,10 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_carrizo_limits = {
     0ul,            /* alpha_targets: step 3 */
     0ul,            /* luminance16: step 6 */
     0ul,            /* depth32_shift */
-    0ul,            /* color_input: as the Oland's */
+    /* color_input: the built PS's V9X_VI_PS_INPUT, as the Cezanne's;
+     * without it V9XD9's TexAlpha9Decal read the vertex's green, FF00FC00
+     * (t630, boot 8) */
+    1ul,
     0ul,            /* specular_fog_program */
     1ul             /* cube_textures_off: step 6 */
 };
