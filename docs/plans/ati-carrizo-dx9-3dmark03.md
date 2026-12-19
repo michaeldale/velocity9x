@@ -71,7 +71,7 @@ M-JJN1ZZ runs the same gates when it is reachable.
    `_gfx9` program if step "Vertex shaders" shows it is the same),
    `vertex_resource` on GFX8, `texture_stages` 2.
    Gate: V9XD32 T12, T13 two-unit form, at 32 and 16 bpp.
-2. **DDI 8 and pixel shaders.** Stamp `V9X_DD_ENGINE_CAP_D3D_DDI8` in
+2. **DDI 8 and pixel shaders.** Done 2026-12-19 ([record](../decisions/2026-12-19-carrizo-pixel-shaders-ddi8.md)): V9XD9 PASS at PS 2.0, T19 PASS at 32 and 16 bpp; the decal stage (`color_input`) claimed too. PS 3.0 is claimed once steps 4 and 6 complete the list. Stamp `V9X_DD_ENGINE_CAP_D3D_DDI8` in
    `carrizo_hw16.c`; claim PS 3.0 and the DX9 blend, bias, sampler,
    size and point features in the Carrizo's limits; the wide and wide9
    VS.
