@@ -1060,10 +1060,14 @@ static void wide_draw_on(int gfx9)
         v9x_u32 n = (header >> 16) & 0x3ffful;
         v9x_u32 reg = stream_dwords[at + 1ul];
 
+        /* NUM_RECORDS: six vertices on GFX9, six vertices' bytes on GFX8,
+         * whose VMEM loads count it in bytes unless SWIZZLE_ENABLE
+         * (radeonsi si_make_buffer_descriptor). */
         if (op == V9X_VI_P3_SET_SH_REG && reg == 0x4cul && n == 4ul) {
             resource = stream_dwords[at + 2ul] == 0x0f808400ul &&
                        stream_dwords[at + 3ul] == (0xf4ul | (112ul << 16)) &&
-                       stream_dwords[at + 4ul] == 6ul &&
+                       stream_dwords[at + 4ul] ==
+                           (gfx9 ? 6ul : 6ul * 112ul) &&
                        stream_dwords[at + 5ul] == 0x00027facul;
         }
         /* GCN 3 and GFX9 write the VS's program from RSRC3 (2C46h), six
