@@ -131,8 +131,37 @@ DPP1's block was not read.
   not only for a stretched one: a rectangle in desktop pixels maps by the
   same factors (2.5 and 1.875 here).
 
-## Next
+## Phase 2 on the card (boot 239, first writes)
 
-Phase 2: V9XOVL puts an unscaled-source rectangle up through pipe 1
-with DSCL1 scaling it by pipe 0's factors, at a fixed place, for a few
-seconds; DPP1's clock enabled before any DPP1 register is touched.
+V9XOVL.EXE with OVL.VXD (new; writes only to pipe 1, MPCC1, OPP 0's mux
+and OTG 0's lock). The sequence is the one above cut down by Phase 0:
+pipe 1 made a copy of pipe 0 register by register (147 operations: the
+HUBP, HUBPREQ and DPP blocks, MPCC0's gains and alpha settings), with
+its own surface address and pitch, then put above MPCC0 in OPP 0's tree.
+It ran in three steps under OTG 0's lock: up A (clocks, then copies,
+address, VTG_SEL 0, MPCC1 top DPP1 / bottom MPCC0 / OPP 0 / mode
+TOP_BOT_BLENDING), up B (unblank, mux to MPCC1), and down (mux back,
+MPCC1's settings as found, blank, drain, clock gates as found). The
+surface was a 1024x768x16 off-screen DirectDraw surface with colour
+bars, at GPU address F4_0018_0000, pitch 2048 bytes
+([state](../probe/cezanne-gta-sa-2026-12-19/V9XOVL-boot239-state.INI),
+[run](../probe/cezanne-gta-sa-2026-12-19/V9XOVL-boot239-show1.INI)).
+
+- No hang; the desktop came back and the machine stayed up.
+- The lock status (bit 8) set on the first poll every time.
+- HUBP1 took the address: EARLIEST_INUSE F4_0018_0000 right after up B
+  and still 10 s later.
+- Ten seconds in, HUBP1's DCHUBP_CNTL read 800F0002h: unblanked, not
+  in blank, UNDERFLOW_STATUS 0. MPCC1_STATUS 2 (busy) and the mux at 1.
+- After down: HUBP1 1Bh as found, its clock 00500000h, DPP_TOP1's clock
+  bit off, mux 0. MPCC1_STATUS read 0, where it read 1 (idle) before.
+  Pipe 0's UNDERFLOW_STATUS read 1 before the run and after it, so the
+  flag was already set at boot and proves nothing either way.
+- The owner had asked to wait, and the run went ahead, but they saw
+  it: "the colors was white yellow green, blue, pink in this order"
+  (chat, 16:55 UTC). So the plane reached the panel. Five colours named
+  for eight bars drawn (white, yellow, cyan, green, magenta, red, blue,
+  grey), and blue before pink where the pattern has magenta first: a
+  recollection, or a wrong colour order (a channel swap would move
+  bars). Frame, diagonal and bar order are to be checked on a watched
+  rerun. Agent screenshots read the GDI shadow and show no overlay.
