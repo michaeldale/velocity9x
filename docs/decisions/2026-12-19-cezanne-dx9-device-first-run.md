@@ -1,4 +1,4 @@
-# Cezanne DX9 device, first run: two stages and stencil pass, DDI 8 hangs the CP
+# Cezanne DX9 device: two stages, stencil and pixel shaders pass; DDI 8's hang was SI-rewritten shaders
 
 Date: 2026-12-19. Phase 5b slices a and b of
 [`../plans/ati-cezanne-gfx9-3d.md`](../plans/ati-cezanne-gfx9-3d.md) on
@@ -73,10 +73,70 @@ GFX9 pixel shader path on its own in a once-a-session check (the wide VS
 with a fixed PS, then a built PS) to find which part stops the CP,
 before DDI 8 is stamped again.
 
-## Owner reports (chat, 2026-12-19, on the boot 211-213 builds)
+## Boot 218: the pieces drawn on their own
+
+Three once-a-session draws after the depth checks (`eng_soc15.c`'s
+`v9x_s15_draw_isolation`), each a white 64x16 rectangle read back
+(capture `V9XS15DR-boot218-isolation.TXT`):
+
+| Check | VS | PS | Result |
+|---|---|---|---|
+| CezanneWideVs | GFX9 MUBUF wide, strided V# | vi_shader.c's colour PS | OK, 21 polls |
+| CezannePs20 | the FLAT TL VS | vi_ps20.c's `mov oC0, v0` (32 words, 127 VGPRs, 8 SGPRs), zeroed table | OK, 8 polls |
+| CezanneWide9Ps20 | GFX9 MUBUF wide9 | the same program | OK, 23 polls |
+
+So neither the wide VSs nor a vi_ps20.c program, built as the host tests
+run it, stops the CP.
+
+## Boot 219: the hung batch
+
+DDI 8 stamped again for one run (a scratch build), and `vi_cp.c`'s
+quarantine on the Cezanne now writes its batch history (no VI register
+reads) to `V9XCZCP.TXT`. The two files' hashes were not checked at this
+boot (the check script took its file list as one string and compared
+nothing); that the scratch driver ran shows only in DDI 8's behaviour
+and the fault trace's build, `8bb3c28e-dirty`. V9XD9 alone (windowed, no mode set): `Draw` and
+`Scissor` PASS, then from `Ps20C31Green`, the first program reading a
+constant, every test FAIL; fault 56493344h again; the machine froze
+and the owner restarted it (boot 220).
+
+The batch whose fence (26Ah) never landed (`V9XCZCP-boot219.TXT`): the
+wide9 VS from its slot, the PS at the arena, its table address in two
+user SGPRs. The PS's words were not GCN 3's: SOP1 `s_mov_b64` as op 04h
+(SI; GCN 3's is 01h), `s_wqm_b64` 0Ah, VOP3 with the D2h prefix and EXP
+with F8h, both SI's. `d3d_vi.c` rewrote every vi_ps11.c and vi_ps20.c
+program into SI words (`v9x_si_shader_from_vi`) unconditionally, those
+paths having run on the Oland alone; GFX9 then ran SI encodings as other
+instructions. The isolation draws loaded the words as built, which is
+why they passed. That the hang began with a constant read and not with
+`Draw`'s fixed-function program is not explained by this; both were
+rewritten.
+
+Fix: the rewrite only on GFX6 (`v9x_d3d_vi_gfx6()`), at both sites.
+
+## Boot 221: the fix, DDI 8 stamped
+
+V9XDISP.DRV and V9XHAL.DLL of the fix, both hash-matched.
+
+- V9XD9 (DDI 9): 129 PASS, 12 FAIL, 9 SKIP, no hang. Failing:
+  `Sampler9PsBorder`, `Sampler9FfBorder`, `Sampler9PsSplitUV`,
+  `Sampler9FfSplitUV`, `Size9FfWide13Lod0/7/12`, `TexAlpha9Decal`, and
+  their summaries. The Oland's 2026-12-07 V9XD9 passed every one of those
+  it has (TexAlpha9 is newer than it). Border colours are refused on GFX9
+  (`vi_3d.c`); the split-U/V and 13-wide mip cases are not looked into.
+- V9XD32 at 32 and 16 bpp: **`Failures=0`, `Result=PASS`**, T19 PASS
+  (pixel shader 1.1: push, four textures, kill, bem, fog, specular,
+  lines; cube skipped, not claimed), T24 and T12 PASS, no timeouts; the
+  16 bpp mode set that froze at boot 214 ran.
+
+Left on the owner's machine: this set with DDI 8, `Direct3D=0`.
+
+## Owner reports (chat, 2026-12-19, on the boot 211-217 builds)
 
 Need for Speed: Porsche "works the first time with this configuration",
 with "a few artefacts in the corner"; Settlers IV shows "many black
 artefacts on mouse movements"; 256 colours cannot be selected (ReBIOS
-lists no 8 bpp mode); DirectX 9 did not work (no DDI 9 in those builds).
-Direct3D 8, Glide, OpenGL and 3DCIF not yet tried by the owner.
+lists no 8 bpp mode); DirectX 9 did not work (no DDI 9 in those builds;
+dxdiag showed DDI 6 on boot 217's); Settlers IV is "extremly slow",
+which the owner thinks is behind its artefacts. Direct3D 8, Glide,
+OpenGL and 3DCIF not yet tried by the owner.

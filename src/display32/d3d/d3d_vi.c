@@ -1561,9 +1561,14 @@ static V9X_D3D_VI_PS_ENTRY *v9x_d3d_vi_ps_entry(const V9X_R3D_SHADER *shader,
     desc.fog = fog;
     desc.alpha_test = alpha_test;
     desc.alpha_func = alpha_func;
+    /* SI's words on the Oland; GFX9 runs the GCN 3 words as built (docs\
+     * decisions\2026-12-19-gfx9-shader-words.md). Rewritten for SI on
+     * the Cezanne they hung its CP (2026-12-19, boot 219). */
     if (v9x_vi_ps11_build(entry->code, V9X_D3D_VI_PS_CODE_MAX,
                           shader->program, &desc, &info) != V9X_STATUS_OK ||
-        v9x_si_shader_from_vi(entry->code, info.words, 0) != V9X_STATUS_OK) {
+        (v9x_d3d_vi_gfx6() &&
+         v9x_si_shader_from_vi(entry->code, info.words, 0) !=
+             V9X_STATUS_OK)) {
         return 0;
     }
     entry->program = shader->program;
@@ -1900,9 +1905,11 @@ static V9X_D3D_VI_PS9_ENTRY *v9x_d3d_vi_ps9_entry(
                                    V9X_VI_PS20_WORDS_MAX, shader->program,
                                    &desc, &info);
     }
+    /* SI's words on the Oland only, as the 1.x entry's. */
     if (status != V9X_STATUS_OK ||
-        v9x_si_shader_from_vi((v9x_u32 *)entry->at, info.words, 0) !=
-            V9X_STATUS_OK) {
+        (v9x_d3d_vi_gfx6() &&
+         v9x_si_shader_from_vi((v9x_u32 *)entry->at, info.words, 0) !=
+             V9X_STATUS_OK)) {
         return 0;
     }
     entry->program = shader->program;

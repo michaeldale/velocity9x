@@ -182,8 +182,12 @@ in SI's places (Mesa gfx9.json SQ_BUF_RSRC_WORD3), so the SI V# stands.
   got eng_vi.c's Z-fill routing and `fill_masked`) pass, V9XD32
   `Result=PASS` at 32 and 16 bpp. With DDI 8 stamped (boot 214) every
   DDI 8/9 draw, a built pixel shader over the wide VS, stopped the CP
-  (fault 56493344h) and a mode set froze the machine: DDI 8 is out until
-  that path is measured on its own.
+  (fault 56493344h) and a mode set froze the machine. Cause (boots
+  218-219, isolation draws and the hung batch's record): `d3d_vi.c`
+  rewrote built pixel shaders into SI words on every chip. Fixed, DDI 8
+  back (boot 221): V9XD32 PASS at 32 and 16 bpp with T19's pixel shaders,
+  V9XD9 129 PASS / 12 FAIL (border, split U/V, a 13-wide chain's mips,
+  decal alpha).
 - **c.** DXT: BC textures linear per addrlib, the T# for them.
 - **d.** Cubes and volumes in GFX9's layouts.
 

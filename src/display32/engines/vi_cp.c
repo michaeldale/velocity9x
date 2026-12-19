@@ -757,6 +757,21 @@ static void v9x_vi_cp_write_record(DWORD tag, const char *path, DWORD spins)
     if (file == INVALID_HANDLE_VALUE) {
         return;
     }
+    /* The Cezanne: no register here is VI's (eng_soc15.c owns the CP),
+     * so the record is the batches alone, the last ones the CP was given
+     * before its fence stopped landing (Phase 5b's DDI 8 hang, docs\
+     * decisions\2026-12-19-cezanne-dx9-device-first-run.md). */
+    if (v9x_vi_cp_soc15()) {
+        v9x_vi_cp_log_text(file, "[CezanneCpBatches]\r\n");
+        v9x_vi_cp_log_hex(file, "Tag=", tag);
+        v9x_vi_cp_log_hex(file, "Spins=", spins);
+        v9x_vi_cp_log_hex(file, "Sequence=", v9x_vi_cp_sequence);
+        v9x_vi_cp_log_hex(file, "Fence=", v9x_vi_cp_fence_dword());
+        v9x_vi_cp_log_history(file, v9x_vi_cp_fence_dword());
+        (void)FlushFileBuffers(file);
+        CloseHandle(file);
+        return;
+    }
     v9x_vi_cp_log_text(file, "[CarrizoCp]\r\n");
     v9x_vi_cp_log_hex(file, "Tag=", tag);
     v9x_vi_cp_log_hex(file, "Spins=", spins);
@@ -829,6 +844,9 @@ static void v9x_vi_cp_quarantine(DWORD tag)
     /* The Cezanne: eng_soc15.c halts its own CP. The record reads VI
      * registers, so there is none; the trace keeps the tag. */
     if (v9x_vi_cp_soc15()) {
+        if (v9x_hal->engine.idle_timeouts == 0ul) {
+            v9x_vi_cp_write_record(tag, V9X_VI_CP_LOG_PATH, 0ul);
+        }
         v9x_soc15_cp_give_up();
         if (v9x_hal->engine.idle_timeouts++ == 0ul) {
             v9x_trace_flush_fault(tag, 0ul);

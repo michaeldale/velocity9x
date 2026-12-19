@@ -117,16 +117,14 @@ void V9X_LEAF_FAR v9x_cezanne_fill_engine_leaf(
      * ati-cezanne-gfx9-3d.md): the VI device in GFX9 mode, whose every
      * batch is refused while the CP is not running (vi_cp.c). Its word
      * stays "not-advertised", as Carrizo's, which grants it the same way.
-     * No DDI 8: with it (boot 214) every DDI 8 and 9 draw, which go
-     * through the built pixel shaders and the wide VS, hung the CP
-     * (V9XD32 T19 drew nothing; V9XD9's first draw timed out its fence,
-     * fault 56493344h) and the next mode set froze the machine. It
-     * comes back once those draws are measured on their own
+     * DDI 8 as the Oland's (oland_engine16.c), for its pixel shaders.
+     * It hung the CP at boot 214 because d3d_vi.c rewrote every built
+     * pixel shader into SI words, which GFX9 runs as other instructions
      * (docs\decisions\2026-12-19-cezanne-dx9-device-first-run.md). */
     *engine_caps = V9X_DD_ENGINE_CAP_SOLID_FILL |
                    V9X_DD_ENGINE_CAP_SCREEN_COPY |
                    V9X_DD_ENGINE_CAP_FLIP |
-                   V9X_DD_ENGINE_CAP_D3D;
+                   V9X_DD_ENGINE_CAP_D3D | V9X_DD_ENGINE_CAP_D3D_DDI8;
     *ring_linear_base = ring;
     *ring_bytes = bytes;
 }

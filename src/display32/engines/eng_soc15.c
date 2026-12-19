@@ -54,6 +54,9 @@
 #include "velocity9x/gfx9_zorder.h"
 #include "velocity9x/vi_3d.h"
 #include "velocity9x/vi_shader.h"
+#include "velocity9x/si_shader.h"
+#include "velocity9x/vi_ps20.h"
+#include "velocity9x/shader9.h"
 
 /* The register window the mini-VDD maps (V9XMINI_FN_SOC15_MAP). */
 #define V9X_S15_MMIO_BYTES          0x00080000ul
@@ -208,6 +211,26 @@
 #define V9X_S15_FLOAT_64            0x42800000ul
 #define V9X_S15_FLOAT_16            0x41800000ul
 #define V9X_S15_NEAR                2ul
+/*
+ * Phase 5b's isolation of the DDI 8/9 hang (docs\decisions\
+ * 2026-12-19-cezanne-dx9-device-first-run.md: every draw through a built
+ * pixel shader and the wide VS stopped the CP): three solid 64x16 draws
+ * after the depth checks, each white whatever its channel order, each
+ * stopping the chain at a fence that does not land. 1: si_shader.h's
+ * GFX9 wide VS through a strided V# with vi_shader.c's colour PS. 2: the
+ * FLAT TL VS with a vi_ps20.c program, mov oC0, v0. 3: the GFX9 wide9 VS
+ * with that program, DDI 9's own pairing.
+ */
+#define V9X_S15_ISO_VERTEX_AT       0x00054000ul
+#define V9X_S15_ISO_VS_AT           0x00054800ul
+#define V9X_S15_ISO_PS_AT           0x00054a00ul
+#define V9X_S15_ISO_PS_BYTES        0x00000c00ul
+#define V9X_S15_ISO_FENCE_AT        0x00055700ul
+#define V9X_S15_ISO_TARGET_AT       0x00056000ul
+#define V9X_S15_ISO_TABLE_AT        0x00057000ul
+#define V9X_S15_ISO_WHITE           0xfffffffful
+#define V9X_S15_ISO_FENCE_BASE      0x0d1a0010ul
+#define V9X_S15_ISO_PROGRAM_ROOM    8u
 #define V9X_S15_DRAW_STREAM_DWORDS  512ul
 #define V9X_S15_DR_LOG_PATH         V9X_DIAG_PATH("V9XS15DR.TXT")
 
@@ -278,6 +301,7 @@ static void v9x_s15_draw_test(void);
 static void v9x_s15_draw_gouraud(HANDLE log);
 static void v9x_s15_draw_texture(HANDLE log);
 static int v9x_s15_draw_depth(HANDLE log, DWORD z24);
+static void v9x_s15_draw_isolation(HANDLE log);
 
 static int v9x_s15_ready(void)
 {
@@ -1470,6 +1494,9 @@ static void v9x_s15_draw_texture(HANDLE log)
         if (v9x_s15_cp_running) {
             v9x_s15_draw_depth(log, 1ul);
         }
+        if (v9x_s15_cp_running) {
+            v9x_s15_draw_isolation(log);
+        }
     } else {
         v9x_s15_log_text(log, "Result=TEXTURE-WRONG\r\n");
     }
@@ -2228,6 +2255,280 @@ int v9x_soc15_flip_heap(struct v9x_soc15_addr *heap, DWORD *bytes)
     heap->hi = v9x_s15_gpu_high;
     *bytes = v9x_hal->fb.vram_bytes;
     return 1;
+}
+
+/* ---- Phase 5b's isolation draws ------------------------------------ */
+
+/* A vertex of si_shader.h's wide (stride 112) or wide9 (192) layout:
+ * sx sy, z 0, rhw 1, then the first colour (diffuse, v0) white, the rest
+ * zero. */
+static void v9x_s15_wide_vertex(DWORD at, DWORD stride, DWORD x, DWORD y)
+{
+    DWORD index;
+
+    for (index = 0ul; index < stride; index += 4ul) {
+        *v9x_s15_window(at + index) = 0ul;
+    }
+    *v9x_s15_window(at) = x;
+    *v9x_s15_window(at + 4ul) = y;
+    *v9x_s15_window(at + 12ul) = V9X_S15_FLOAT_ONE;
+    for (index = 16ul; index < 32ul; index += 4ul) {
+        *v9x_s15_window(at + index) = V9X_S15_FLOAT_ONE;
+    }
+}
+
+/* The 64x16 rectangle's six vertices in v9x_s15_draw_texture's order. */
+static void v9x_s15_iso_vertices(DWORD stride)
+{
+    static const DWORD xs[6] = { 0ul, V9X_S15_FLOAT_64, 0ul,
+                                 V9X_S15_FLOAT_64, V9X_S15_FLOAT_64, 0ul };
+    static const DWORD ys[6] = { 0ul, 0ul, V9X_S15_FLOAT_16,
+                                 0ul, V9X_S15_FLOAT_16, V9X_S15_FLOAT_16 };
+    DWORD index;
+
+    for (index = 0ul; index < 6ul; ++index) {
+        if (stride == V9X_VI_TL_VERTEX_BYTES) {
+            v9x_s15_tl_vertex(V9X_S15_ISO_VERTEX_AT + index * stride,
+                              xs[index], ys[index], V9X_S15_ISO_WHITE);
+        } else {
+            v9x_s15_wide_vertex(V9X_S15_ISO_VERTEX_AT + index * stride,
+                                stride, xs[index], ys[index]);
+        }
+    }
+}
+
+/*
+ * One isolation draw: draw into the 64x16 target filled first, through
+ * the ring as the other checks go, its fence polled; logged under
+ * section, '#' white, '.' the fill, '?' anything else. Non-zero when
+ * every pixel is white; a fence that never lands halts the CP for the
+ * session, as the other checks' do.
+ */
+static int v9x_s15_iso_run(HANDLE log, const char *section,
+                           struct v9x_vi_tl_draw *draw, DWORD fence_value)
+{
+    static v9x_u32 dwords[V9X_S15_DRAW_STREAM_DWORDS];
+    struct v9x_vi_pm4 stream;
+    DWORD index;
+    DWORD polls;
+    DWORD x;
+    DWORD y;
+    DWORD bad = 0ul;
+    DWORD first_bad = 0xfffffffful;
+    DWORD first_bad_value = 0ul;
+    char line[V9X_S15_DRAW_WIDTH + 8];
+
+    v9x_s15_log_text(log, section);
+    *v9x_s15_window(V9X_S15_ISO_FENCE_AT) = 0ul;
+    for (index = 0ul; index < V9X_S15_DRAW_WIDTH * V9X_S15_DRAW_HEIGHT;
+         ++index) {
+        *v9x_s15_window(V9X_S15_ISO_TARGET_AT + index * 4ul) =
+            V9X_S15_DRAW_FILL;
+    }
+    draw->target_low = v9x_s15_window_low + V9X_S15_ISO_TARGET_AT;
+    draw->target_high = v9x_s15_gpu_high;
+    draw->pitch_pixels = V9X_S15_DRAW_WIDTH;
+    draw->height = V9X_S15_DRAW_HEIGHT;
+    draw->format = V9X_VI_CB_FORMAT_8_8_8_8;
+    draw->shader_high = v9x_s15_gpu_high;
+    draw->vertex_low = v9x_s15_window_low + V9X_S15_ISO_VERTEX_AT;
+    draw->vertex_high = v9x_s15_gpu_high;
+    draw->vertex_count = 6ul;
+    draw->fence_low = v9x_s15_window_low + V9X_S15_ISO_FENCE_AT;
+    draw->fence_high = v9x_s15_gpu_high;
+    draw->fence_value = fence_value;
+    v9x_vi_pm4_init(&stream, dwords, V9X_S15_DRAW_STREAM_DWORDS);
+    stream.gfx9 = 1ul;
+    if (v9x_vi_3d_tl_draw(&stream, draw) != V9X_STATUS_OK) {
+        v9x_s15_log_text(log, "Result=NOT-BUILT\r\n");
+        return 0;
+    }
+    v9x_s15_log_hex(log, "StreamDwords=", stream.count);
+    for (index = 0ul; index < stream.count; ++index) {
+        DWORD at = (v9x_s15_cp_wptr + index) &
+                   (V9X_GFX9_CP_RING_DWORDS - 1ul);
+
+        *v9x_s15_window(V9X_S15_CP_RING_AT + at * 4ul) = dwords[index];
+    }
+    v9x_s15_hdp_flush();
+    v9x_s15_cp_wptr += stream.count;
+    v9x_s15_write32(V9X_GFX9_CP_RB0_WPTR, v9x_s15_cp_wptr);
+    v9x_s15_write32(V9X_GFX9_CP_RB0_WPTR_HI, 0ul);
+    for (polls = 1ul; polls <= V9X_S15_FENCE_POLLS; ++polls) {
+        if (*v9x_s15_window(V9X_S15_ISO_FENCE_AT) == fence_value) {
+            break;
+        }
+    }
+    v9x_s15_hdp_invalidate();
+    v9x_s15_log_hex(log, "Polls=", polls);
+    v9x_s15_log_hex(log, "Fence=", *v9x_s15_window(V9X_S15_ISO_FENCE_AT));
+    v9x_s15_log_hex(log, "FaultStatus=",
+                    v9x_s15_read32(V9X_GFXHUB9_FAULT_STATUS));
+    v9x_s15_log_hex(log, "GrbmStatus=",
+                    v9x_s15_read32(V9X_GFX9_GRBM_STATUS));
+    v9x_s15_log_hex(log, "CpStat=", v9x_s15_read32(V9X_GFX9_CP_STAT));
+    for (y = 0ul; y < V9X_S15_DRAW_HEIGHT; ++y) {
+        line[0] = 'R';
+        line[1] = 'o';
+        line[2] = 'w';
+        line[3] = (char)('A' + y);
+        line[4] = '=';
+        for (x = 0ul; x < V9X_S15_DRAW_WIDTH; ++x) {
+            DWORD pixel = *v9x_s15_window(V9X_S15_ISO_TARGET_AT +
+                                          (y * V9X_S15_DRAW_WIDTH + x) * 4ul);
+
+            if (pixel == V9X_S15_ISO_WHITE) {
+                line[5ul + x] = '#';
+                continue;
+            }
+            line[5ul + x] = pixel == V9X_S15_DRAW_FILL ? '.' : '?';
+            if (bad++ == 0ul) {
+                first_bad = (y << 16) | x;
+                first_bad_value = pixel;
+            }
+        }
+        line[5ul + V9X_S15_DRAW_WIDTH] = '\r';
+        line[6ul + V9X_S15_DRAW_WIDTH] = '\n';
+        line[7ul + V9X_S15_DRAW_WIDTH] = '\0';
+        v9x_s15_log_text(log, line);
+    }
+    v9x_s15_log_hex(log, "Bad=", bad);
+    v9x_s15_log_hex(log, "FirstBadYX=", first_bad);
+    v9x_s15_log_hex(log, "FirstBadValue=", first_bad_value);
+    if (polls > V9X_S15_FENCE_POLLS) {
+        v9x_s15_modify32(V9X_GFX9_CP_ME_CNTL, 0ul, V9X_GFX9_CP_HALTS);
+        v9x_s15_cp_running = 0;
+        v9x_s15_log_text(log, "Result=TIMEOUT-HALTED\r\n");
+        return 0;
+    }
+    v9x_s15_log_text(log, bad == 0ul ? "Result=OK\r\n" : "Result=WRONG\r\n");
+    return 1;
+}
+
+/* A draw with nothing set, for the caller to fill. */
+static void v9x_s15_iso_clear(struct v9x_vi_tl_draw *draw)
+{
+    DWORD index;
+
+    for (index = 0ul; index < sizeof(*draw) / sizeof(DWORD); ++index) {
+        ((DWORD *)draw)[index] = 0ul;
+    }
+}
+
+/* Words into the window at, the rest of bytes left zero (past the SQ's
+ * prefetch, V9X_VI_CP_SHADER_PAD). */
+static void v9x_s15_iso_put(DWORD at, DWORD bytes, const v9x_u32 *words,
+                            DWORD count)
+{
+    DWORD index;
+
+    for (index = 0ul; index < bytes / 4ul; ++index) {
+        *v9x_s15_window(at + index * 4ul) = index < count ? words[index] : 0ul;
+    }
+}
+
+/*
+ * The three isolation draws, each only while the last left the CP running
+ * (a WRONG result goes on: only a hang ends the chain). ps_2_0's tokens,
+ * as test_vi_ps20.c writes them: dcl v0; mov oC0, v0.
+ */
+static void v9x_s15_draw_isolation(HANDLE log)
+{
+    static const v9x_u32 tokens[] = {
+        0xffff0200ul,
+        0x0200001ful, 0x80000000ul, 0x900f0000ul,
+        0x02000001ul, 0x800f0800ul, 0x90e40000ul,
+        0x0000fffful
+    };
+    static V9X_SM_INST room[V9X_S15_ISO_PROGRAM_ROOM];
+    static v9x_u32 words[V9X_S15_ISO_PS_BYTES / 4ul];
+    V9X_SM_PROGRAM program;
+    struct v9x_vi_ps20_desc desc;
+    struct v9x_vi_ps20_info info;
+    struct v9x_vi_tl_draw draw;
+    v9x_u32 count = 0ul;
+    v9x_u32 where = 0ul;
+    DWORD index;
+
+    /* 1: the wide VS, the colour PS. */
+    if (v9x_si_shader_wide_vs_gfx9(words, &count) != V9X_STATUS_OK) {
+        v9x_s15_log_text(log, "[CezanneWideVs]\r\nResult=VS-NOT-BUILT\r\n");
+        return;
+    }
+    v9x_s15_iso_put(V9X_S15_ISO_VS_AT, 0x200ul, words, count);
+    count = v9x_vi_shader_d3d_ps(V9X_VI_PS_COLOUR, 0, words);
+    v9x_s15_iso_put(V9X_S15_ISO_PS_AT, V9X_S15_ISO_PS_BYTES, words, count);
+    v9x_s15_iso_vertices(V9X_SI_WIDE_VERTEX_BYTES);
+    v9x_s15_iso_clear(&draw);
+    draw.vs_low = v9x_s15_window_low + V9X_S15_ISO_VS_AT;
+    draw.ps_low = v9x_s15_window_low + V9X_S15_ISO_PS_AT;
+    draw.vertex_resource = 1ul;
+    draw.vertex_stride = V9X_SI_WIDE_VERTEX_BYTES;
+    draw.vs_vgprs = V9X_SI_WIDE_VS_VGPRS;
+    draw.params = V9X_SI_WIDE_PARAMS;
+    if (!v9x_s15_iso_run(log, "[CezanneWideVs]\r\n", &draw,
+                         V9X_S15_ISO_FENCE_BASE)) {
+        return;
+    }
+
+    /* 2: the TL VS, a vi_ps20.c program over a zeroed table. */
+    program.inst = room;
+    program.room = V9X_S15_ISO_PROGRAM_ROOM;
+    if (v9x_sm_parse(tokens, (v9x_u32)(sizeof(tokens) / sizeof(tokens[0])),
+                     &program, &where) != V9X_SM_OK) {
+        v9x_s15_log_text(log, "[CezannePs20]\r\nResult=NOT-PARSED\r\n");
+        return;
+    }
+    for (index = 0ul; index < sizeof(desc) / sizeof(DWORD); ++index) {
+        ((DWORD *)&desc)[index] = 0ul;
+    }
+    desc.gfx9 = 1ul;
+    if (v9x_vi_ps20_build(words, V9X_S15_ISO_PS_BYTES / 4ul -
+                                     V9X_VI_CP_SHADER_PAD / 4ul,
+                          &program, &desc, &info) != V9X_STATUS_OK) {
+        v9x_s15_log_text(log, "[CezannePs20]\r\nResult=PS-NOT-BUILT\r\n");
+        return;
+    }
+    v9x_s15_iso_put(V9X_S15_ISO_PS_AT, V9X_S15_ISO_PS_BYTES, words,
+                    info.words);
+    for (index = 0ul; index < V9X_VI_PS20_TABLE_DWORDS; ++index) {
+        *v9x_s15_window(V9X_S15_ISO_TABLE_AT + index * 4ul) = 0ul;
+    }
+    count = v9x_vi_shader_tl_vs_gfx9(words);
+    v9x_s15_iso_put(V9X_S15_ISO_VS_AT, 0x200ul, words, count);
+    v9x_s15_iso_vertices(V9X_VI_TL_VERTEX_BYTES);
+    v9x_s15_iso_clear(&draw);
+    draw.vs_low = v9x_s15_window_low + V9X_S15_ISO_VS_AT;
+    draw.ps_low = v9x_s15_window_low + V9X_S15_ISO_PS_AT;
+    draw.ps_vgprs = info.vgprs;
+    draw.ps_sgprs = info.sgprs;
+    draw.ps_kill = info.kills;
+    draw.ps_table_low = v9x_s15_window_low + V9X_S15_ISO_TABLE_AT;
+    draw.ps_table_high = v9x_s15_gpu_high;
+    v9x_s15_log_hex(log, "Ps20Words=", info.words);
+    v9x_s15_log_hex(log, "Ps20Vgprs=", info.vgprs);
+    v9x_s15_log_hex(log, "Ps20Sgprs=", info.sgprs);
+    v9x_s15_log_hex(log, "Ps20Params=", info.params);
+    if (!v9x_s15_iso_run(log, "[CezannePs20]\r\n", &draw,
+                         V9X_S15_ISO_FENCE_BASE + 1ul)) {
+        return;
+    }
+
+    /* 3: the wide9 VS with the same program. */
+    if (v9x_si_shader_wide9_vs_gfx9(words, &count) != V9X_STATUS_OK) {
+        v9x_s15_log_text(log,
+                         "[CezanneWide9Ps20]\r\nResult=VS-NOT-BUILT\r\n");
+        return;
+    }
+    v9x_s15_iso_put(V9X_S15_ISO_VS_AT, 0x200ul, words, count);
+    v9x_s15_iso_vertices(V9X_SI_WIDE9_VERTEX_BYTES);
+    draw.vs_low = v9x_s15_window_low + V9X_S15_ISO_VS_AT;
+    draw.vertex_resource = 1ul;
+    draw.vertex_stride = V9X_SI_WIDE9_VERTEX_BYTES;
+    draw.vs_vgprs = V9X_SI_WIDE9_VS_VGPRS;
+    draw.params = V9X_SI_WIDE9_PARAMS;
+    (void)v9x_s15_iso_run(log, "[CezanneWide9Ps20]\r\n", &draw,
+                          V9X_S15_ISO_FENCE_BASE + 2ul);
 }
 
 /* ---- The graphics CP for vi_cp.c's SOC15 mode (Phase 5) ----------- */
