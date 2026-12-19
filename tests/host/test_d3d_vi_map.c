@@ -1434,10 +1434,49 @@ static void test_gfx9(void)
     CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_DEPTH_SURFACE);
 }
 
+/*
+ * GFX9's linear texture layout, addrlib's ComputeSurfaceLinearPadding:
+ * rows of the base width aligned to 256 bytes for every level, levels
+ * stacked under one another, heights halved rounding up. On M-VEYK4N
+ * (boot 209) VI's narrower rows read each texture's second row as its
+ * first (V9XD32 T6, T22).
+ */
+static void test_gfx9_linear_chain(void)
+{
+    v9x_u32 offsets[V9X_VI_MIP_LEVELS_MAX];
+    v9x_u32 pitches[V9X_VI_MIP_LEVELS_MAX];
+    v9x_u32 total = 0ul;
+
+    /* 2x2 A8R8G8B8, one level: 256-byte rows, two of them. */
+    CHECK(v9x_d3d_vi_gfx9_linear_chain(4ul, 2ul, 2ul, 1ul, offsets, pitches,
+                                       &total) == V9X_TRUE);
+    CHECK(offsets[0] == 0ul && pitches[0] == 256ul && total == 512ul);
+    /* 100x37 R5G6B5, three levels: 200 bytes to 256 (128 texels) for
+     * every level; heights 37, 19, 10. */
+    CHECK(v9x_d3d_vi_gfx9_linear_chain(2ul, 100ul, 37ul, 3ul, offsets,
+                                       pitches, &total) == V9X_TRUE);
+    CHECK(pitches[0] == 256ul && pitches[1] == 256ul && pitches[2] == 256ul);
+    CHECK(offsets[0] == 0ul && offsets[1] == 37ul * 256ul &&
+          offsets[2] == 56ul * 256ul && total == 66ul * 256ul);
+    /* 256x256 A8R8G8B8, nine levels: 1024-byte rows throughout. */
+    CHECK(v9x_d3d_vi_gfx9_linear_chain(4ul, 256ul, 256ul, 9ul, offsets,
+                                       pitches, &total) == V9X_TRUE);
+    CHECK(pitches[8] == 1024ul && offsets[1] == 256ul * 1024ul &&
+          total == (256ul + 128ul + 64ul + 32ul + 16ul + 8ul + 4ul + 2ul +
+                    1ul) * 1024ul);
+    CHECK(v9x_d3d_vi_gfx9_linear_chain(4ul, 0ul, 2ul, 1ul, offsets, pitches,
+                                       &total) == V9X_FALSE);
+    CHECK(v9x_d3d_vi_gfx9_linear_chain(4ul, 2ul, 2ul, 0ul, offsets, pitches,
+                                       &total) == V9X_FALSE);
+    CHECK(v9x_d3d_vi_gfx9_linear_chain(3ul, 2ul, 2ul, 1ul, offsets, pitches,
+                                       &total) == V9X_FALSE);
+}
+
 unsigned int v9x_run_d3d_vi_map_tests(void)
 {
     failures = 0u;
     test_gfx9();
+    test_gfx9_linear_chain();
     test_target();
     test_depth();
     test_texture();

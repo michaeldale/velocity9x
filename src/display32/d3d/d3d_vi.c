@@ -482,6 +482,12 @@ static int v9x_d3d_vi_chain_layout(DWORD format, DWORD bytes, DWORD width,
     v9x_u32 sizes[V9X_VI_MIP_LEVELS_MAX];
     DWORD level;
 
+    /* GFX9: addrlib's linear layout, pitches already in bytes. */
+    if (v9x_d3d_vi_gfx9() && !V9X_VI_IMG_FORMAT_IS_BC(format)) {
+        return v9x_d3d_vi_gfx9_linear_chain(bytes, width, height, levels,
+                                            offsets, pitch_bytes, total) ==
+               V9X_TRUE;
+    }
     if (V9X_VI_IMG_FORMAT_IS_BC(format)) {
         if (!v9x_vi_3d_bc_layout(bytes, width, height, levels, offsets, sizes,
                                  pitch_bytes, total)) {
@@ -2830,8 +2836,15 @@ static DWORD v9x_d3d_vi_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
          * row where the sampler did not read it (V9XGLP Small2x2T01, boot
          * 39). The layout takes powers of two only; other sides keep
          * 64-byte rows, unmeasured. */
-        if (v9x_vi_3d_mip_layout(bytes, width, height, 1ul, offsets, pitches,
-                                 &total)) {
+        if (v9x_d3d_vi_gfx9()) {
+            /* GFX9: rows of whole 256 bytes (v9x_d3d_vi_gfx9_linear_chain). */
+            if (v9x_d3d_vi_gfx9_linear_chain(bytes, width, height, 1ul,
+                                             offsets, pitches, &total) ==
+                V9X_FALSE) {
+                return V9X_DDHAL_DRIVER_NOTHANDLED;
+            }
+        } else if (v9x_vi_3d_mip_layout(bytes, width, height, 1ul, offsets,
+                                        pitches, &total)) {
             pitches[0] *= bytes;
         } else {
             pitches[0] = (width * bytes + V9X_D3D_VI_ROW_ALIGN - 1ul) &

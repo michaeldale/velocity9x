@@ -130,6 +130,13 @@ Steps 4-6 **done in source** 2026-12-19, not run:
   `cezanne_engine16.c` stamps `CAP_D3D` (word still "not-advertised",
   as Carrizo's).
 
+**Run on M-VEYK4N, boots 209-210** (2026-12-19,
+[record](../decisions/2026-12-19-cezanne-direct3d-first-light.md)):
+V9XD32 at 32 and 16 bpp passes every test Carrizo passes except T21
+(mipmaps), after textures moved to addrlib's 256-byte linear rows; no
+engine timeouts; the CP ring's write pointer wrapped cleanly. Next:
+GFX9 mipmaps (T21), stencil (T24), then Phase 6's programs.
+
 Known gaps for the first card run: the caps still advertise mipmaps,
 cubes, volumes, DXT, anisotropy and stencil, so those draws are refused
 (dropped) or degraded; textures keep VI's placement with the T#'s

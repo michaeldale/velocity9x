@@ -1068,3 +1068,33 @@ v9x_u32 v9x_d3d_vi_map_gfx9(struct v9x_vi_tl_draw *out)
     }
     return V9X_D3D_VI_REFUSE_NONE;
 }
+
+/* addrlib's linear pitch alignment on GFX9, in bytes. */
+#define V9X_D3D_VI_GFX9_LINEAR_ALIGN 256ul
+
+v9x_u32 v9x_d3d_vi_gfx9_linear_chain(v9x_u32 bytes, v9x_u32 width,
+                                     v9x_u32 height, v9x_u32 levels,
+                                     v9x_u32 *offsets, v9x_u32 *pitches,
+                                     v9x_u32 *total)
+{
+    v9x_u32 pitch;
+    v9x_u32 rows = 0ul;
+    v9x_u32 level;
+
+    if ((bytes != 1ul && bytes != 2ul && bytes != 4ul && bytes != 8ul &&
+         bytes != 16ul) ||
+        width == 0ul || height == 0ul || levels == 0ul ||
+        levels > V9X_VI_MIP_LEVELS_MAX) {
+        return V9X_FALSE;
+    }
+    pitch = (width * bytes + V9X_D3D_VI_GFX9_LINEAR_ALIGN - 1ul) &
+            ~(V9X_D3D_VI_GFX9_LINEAR_ALIGN - 1ul);
+    for (level = 0ul; level < levels; ++level) {
+        offsets[level] = pitch * rows;
+        pitches[level] = pitch;
+        rows += height;
+        height = (height >> 1) + (height & 1ul);
+    }
+    *total = pitch * rows;
+    return V9X_TRUE;
+}

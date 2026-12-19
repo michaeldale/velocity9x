@@ -197,6 +197,21 @@ v9x_u32 v9x_d3d_vi_map_shader_unit(const V9X_R3D_TEXTURE *sampler,
  */
 v9x_u32 v9x_d3d_vi_map_gfx9(struct v9x_vi_tl_draw *out);
 
+/*
+ * GFX9's linear (SW_LINEAR) texture layout, Mesa addrlib's
+ * Gfx9Lib::ComputeSurfaceLinearPadding: every level's rows the base width
+ * aligned up to 256 bytes, the levels stacked one under another from
+ * level 0 at offset 0, each height half the last rounded up. offsets and
+ * pitches (V9X_VI_MIP_LEVELS_MAX each) and total in bytes. V9X_FALSE for
+ * bytes other than 1, 2, 4, 8 or 16, a zero side, or levels 0 or past
+ * V9X_VI_MIP_LEVELS_MAX. On M-VEYK4N VI's narrower rows read a texture's
+ * second row as its first (boot 209, V9XD32 T6 and T22).
+ */
+v9x_u32 v9x_d3d_vi_gfx9_linear_chain(v9x_u32 bytes, v9x_u32 width,
+                                     v9x_u32 height, v9x_u32 levels,
+                                     v9x_u32 *offsets, v9x_u32 *pitches,
+                                     v9x_u32 *total);
+
 /* Placement d3d_vi.c gives what it binds: every surface on 256 bytes;
  * colour targets and textures in rows of whole 64 bytes (linear aligned,
  * tile index 8); a Z16's rows whole 64 bytes as well, which the core's
