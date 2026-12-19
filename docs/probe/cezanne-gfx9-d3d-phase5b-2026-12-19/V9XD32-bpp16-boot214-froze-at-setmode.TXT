@@ -1,0 +1,10 @@
+[V9xD3d32]Build=3082454b-dirty
+CommandLine="C:\V9XDIAG\V9XD32.EXE" /bpp16
+UnknownSwitches=0x00000000
+RequestBpp=0x00000010
+RequestZBits=0x00000010
+TraceReadable=0x00000001
+Stage=1-directdrawcreate
+DirectDrawCreateHr=0x00000000
+Stage=2-exclusive-setmode
+CooperativeHr=0x00000000

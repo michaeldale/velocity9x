@@ -2116,7 +2116,6 @@ static int v9x_s15_fill(V9X_DDHAL_BLTDATA *data, DWORD offset,
     struct v9x_eg_dma_fill fill;
     struct v9x_eg_dma_plan plan;
 
-    (void)wait;
     if (!v9x_s15_validate() || data == 0 || data->lpDDDestSurface == 0 ||
         data->lpDDDestSurface->lpGbl == 0 ||
         data->lpDDDestSurface->lpGbl->lPitch <= 0l ||
@@ -2135,6 +2134,37 @@ static int v9x_s15_fill(V9X_DDHAL_BLTDATA *data, DWORD offset,
     fill.width = (DWORD)(data->rDest[2] - data->rDest[0]);
     fill.height = (DWORD)(data->rDest[3] - data->rDest[1]);
     fill.color = data->bltFX.dwFillColor;
+    /*
+     * A Z buffer is SW_4KB_Z (d3d_vi.c, gfx9_zorder.h): a fill of part of
+     * it as rows of bytes would land on the wrong samples. Every depth
+     * fill is drawn on the CP, as eng_vi.c's are (v9x_d3d_vi_depth_fill).
+     * What that declines comes here only as a fill of the whole of a Z
+     * buffer without a stencil plane, every byte of its blocks: the pitch
+     * across and the height on the block (a D24S8's plane would be
+     * missed). V9XD32's T24 found the masked case missing (boot 213).
+     */
+    if ((data->lpDDDestSurface->ddsCaps & V9X_DDSCAPS_ZBUFFER) != 0ul) {
+        int drawn = v9x_d3d_vi_depth_fill(data->lpDDDestSurface,
+                                          data->rDest,
+                                          data->bltFX.dwFillColor, 0ul,
+                                          wait);
+        v9x_u32 z_pitch;
+        v9x_u32 z_height;
+        v9x_u32 z_bytes;
+
+        if (drawn != V9X_BLT_DECLINED ||
+            v9x_d3d_depth_has_stencil(data->lpDDDestSurface) ||
+            fill.left != 0ul || fill.top != 0ul ||
+            fill.width != (DWORD)data->lpDDDestSurface->lpGbl->wWidth ||
+            fill.height != (DWORD)data->lpDDDestSurface->lpGbl->wHeight ||
+            v9x_gfx9_zorder_surface(bytes_per_pixel == 4ul ? 2ul : 1ul,
+                                    fill.width, fill.height, &z_pitch,
+                                    &z_height, &z_bytes) == V9X_FALSE) {
+            return drawn;
+        }
+        fill.width = fill.pitch_bytes / bytes_per_pixel;
+        fill.height = z_height;
+    }
     if (v9x_eg_dma_plan_fill(&fill, &plan) != V9X_STATUS_OK ||
         v9x_vi_sdma_plan_check(&plan) != V9X_STATUS_OK) {
         return V9X_BLT_DECLINED;
@@ -2309,6 +2339,21 @@ static int v9x_s15_can_blt(void)
     return v9x_s15_wait_idle(0);
 }
 
+/* A D24S8's depth or stencil alone, drawn on the CP as eng_vi.c's are
+ * (v9x_d3d_vi_depth_fill); neither SDMA nor the CPU can serve it, the
+ * buffer being in Z order. */
+static int v9x_s15_fill_masked(V9X_DDHAL_BLTDATA *data, DWORD offset,
+                               DWORD mask, int wait)
+{
+    (void)offset;
+    if (!v9x_s15_validate() || data == 0 || data->lpDDDestSurface == 0 ||
+        (data->lpDDDestSurface->ddsCaps & V9X_DDSCAPS_ZBUFFER) == 0ul) {
+        return V9X_BLT_DECLINED;
+    }
+    return v9x_d3d_vi_depth_fill(data->lpDDDestSurface, data->rDest,
+                                 data->bltFX.dwFillColor, mask, wait);
+}
+
 const V9X_ENGINE32_OPS v9x_engine32_soc15 = {
     v9x_s15_ready,
     v9x_s15_validate,
@@ -2316,5 +2361,7 @@ const V9X_ENGINE32_OPS v9x_engine32_soc15 = {
     v9x_s15_can_blt,
     v9x_s15_wait_idle,
     v9x_s15_fill,
-    v9x_s15_copy
+    v9x_s15_copy,
+    0ul,                    /* surface_align */
+    v9x_s15_fill_masked     /* fill_masked: a D24S8's depth or stencil */
 };

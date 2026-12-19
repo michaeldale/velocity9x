@@ -177,6 +177,13 @@ in SI's places (Mesa gfx9.json SQ_BUF_RSRC_WORD3), so the SI V# stands.
   only over a linear depth or a Z16; the map post-pass and the depth fill
   move `stencil_low` there; the Cezanne's limits claim stencil 8 and
   DX9_STENCIL. Lock converts the depth cells only, as on VI.
+  **Run, boots 213-217** ([record](../decisions/2026-12-19-cezanne-dx9-device-first-run.md)):
+  two stages (T12, T13 two-unit) and stencil (T24, after `eng_soc15.c`
+  got eng_vi.c's Z-fill routing and `fill_masked`) pass, V9XD32
+  `Result=PASS` at 32 and 16 bpp. With DDI 8 stamped (boot 214) every
+  DDI 8/9 draw, a built pixel shader over the wide VS, stopped the CP
+  (fault 56493344h) and a mode set froze the machine: DDI 8 is out until
+  that path is measured on its own.
 - **c.** DXT: BC textures linear per addrlib, the T# for them.
 - **d.** Cubes and volumes in GFX9's layouts.
 

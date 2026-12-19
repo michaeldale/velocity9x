@@ -1,0 +1,82 @@
+# Cezanne DX9 device, first run: two stages and stencil pass, DDI 8 hangs the CP
+
+Date: 2026-12-19. Phase 5b slices a and b of
+[`../plans/ati-cezanne-gfx9-3d.md`](../plans/ati-cezanne-gfx9-3d.md) on
+M-VEYK4N. Captures:
+[`../probe/cezanne-gfx9-d3d-phase5b-2026-12-19/`](../probe/cezanne-gfx9-d3d-phase5b-2026-12-19/),
+reports fetched with `get` (complete), except where a file says otherwise.
+
+## Boot 213: HAL of cc6a6063 (slices a and b), 16-bit side unchanged
+
+V9XD32 at 32 and 16 bpp, against boot 211:
+
+- T12 (two stages) **PASS**, was skipped; T13's two-unit run **PASS**.
+  The GFX9 MUBUF TL2 vertex shader reads both streams through strided
+  V#s correctly, so GFX9's buffer_load_dwordx4 (17h) and the SI V# words
+  work on this card.
+- T24 (stencil) runs: `T24ZCreateHr=0`, the D24S8 is created. Cases A, C
+  and D right; B wrong: its depth-only clear returned `80070057`
+  (invalid parameters), so the depth stayed at the earlier draw's 0.5
+  (BInside 40h, CellA 800000h against the Oland's FFFFFFh).
+- T19 `SKIP-NO-PS`: no pixel shader without DDI 8.
+- Everything else as boot 211; no engine timeouts.
+
+Cause of B: `eng_vi.c` sends every Z-buffer fill, and a D24S8's masked
+(depth-only or stencil-only) fill through `fill_masked`, to the CP's
+`v9x_d3d_vi_depth_fill`; `eng_soc15.c` had neither, so a masked fill was
+declined and a part fill of a SW_4KB_Z buffer would have gone to SDMA as
+rows of bytes, the wrong samples. Fixed: `eng_soc15.c` routes Z-buffer
+fills to the CP depth fill, SDMA only for a whole Z buffer without
+stencil over every byte of its blocks, and gains `fill_masked`.
+
+## Boot 214: the fix, and DDI 8 stamped
+
+The full package with the fill routing and `CAP_D3D_DDI8` stamped by
+`cezanne_engine16.c` (as the Oland's), so programs get pixel shaders.
+
+- V9XD32 at 32 bpp: T24 **PASS** (`T24ZOnlyClearHr=0`, A-D right), T12,
+  T13, T14, T15, T16, T21 PASS. T19 ran pixel shader 1.1
+  (`T19PixelShaderVersion=FFFF0101`) and **drew nothing**: every pixel
+  inside the shader rectangle kept the background (A5A6A5h), none drawn
+  outside. `Failures=1` (T19).
+- V9XD32 `/bpp16` then **froze the machine** at its mode set to 16 bpp
+  (the report ends at `Stage=2-exclusive-setmode`; the owner: "System
+  freezes"). The owner restarted it; boots 215 and 216 followed.
+- Boot 216, the same build: V9XD9 (DDI 9) read every test FAIL, its first
+  plain `Draw` included (Inside and Outside FF000000h). `V9XTRACE.INI`:
+  fault `56493344h`, `vi_cp.c`'s V9X_VI_CP_FAULT_DRAIN, build
+  `cc6a6063-dirty`, `EngineIdleTimeouts=1`: a batch's fence never landed,
+  and the CP was given up.
+
+So every DDI 8 and 9 draw, each of which goes through a built pixel
+shader (`vi_ps11.c`/`vi_ps20.c`) and the wide or wide9 vertex shader,
+stopped the CP on GFX9, while DDI 6's draws, the GFX9 TL2 MUBUF VS among
+them, ran right. Which part (the built pixel shaders' words or state on
+GFX9, the wide VS, the PS table and its descriptors) is not known; the
+freeze at the next mode set followed a hung CP and is not explained
+further. DDI 8 is taken back out (`cezanne_engine16.c`), the rest kept.
+
+## Boot 217: DDI 8 out again
+
+Only V9XDISP.DRV replaced (no `CAP_D3D_DDI8`); the HAL is boot 214's
+(staged hash 9F9A7FDD..., the fill routing in it). A rebuild of the same
+HAL sources hashes differently (F0F8D4CC...), for a reason not looked
+into, so the installed file is named by its hash.
+
+V9XD32 at 32 and 16 bpp: **`Failures=0`, `Result=PASS`**, T24 (stencil)
+PASS with the depth-only clear (`T24ZOnlyClearHr=0`), T12 and T13's
+two-unit run PASS, T19 `SKIP-NO-PS`, `RunDdi=6`, no idle or FIFO
+timeouts, and the machine stayed up through both mode sets.
+
+Left on the owner's machine: this set, `Direct3D=0`. Next: draw the
+GFX9 pixel shader path on its own in a once-a-session check (the wide VS
+with a fixed PS, then a built PS) to find which part stops the CP,
+before DDI 8 is stamped again.
+
+## Owner reports (chat, 2026-12-19, on the boot 211-213 builds)
+
+Need for Speed: Porsche "works the first time with this configuration",
+with "a few artefacts in the corner"; Settlers IV shows "many black
+artefacts on mouse movements"; 256 colours cannot be selected (ReBIOS
+lists no 8 bpp mode); DirectX 9 did not work (no DDI 9 in those builds).
+Direct3D 8, Glide, OpenGL and 3DCIF not yet tried by the owner.
