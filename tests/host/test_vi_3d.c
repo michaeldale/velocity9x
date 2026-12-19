@@ -567,6 +567,29 @@ static void test_tl_draw_gfx9(void)
     }
     draw.border_low = 0ul;
 
+    /* 4x anisotropy on GFX9, built: its S# fields where VI has them
+     * (gfx9.json SQ_IMG_SAMP_WORD0 MAX_ANISO_RATIO 11:9, ANISO_THRESHOLD
+     * 18:16, ANISO_BIAS 26:21; WORD2 XY_MAG and XY_MIN ANISO_BILINEAR,
+     * 3, at 21:20 and 23:22). */
+    draw.texture_aniso = 2ul;
+    draw.texture_bilinear = 1ul;
+    draw.texture_gfx9 = 1ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    {
+        v9x_u32 sharps[V9X_VI_TEXTURE_SHARP_DWORDS];
+
+        v9x_vi_3d_texture_sharps(&draw, sharps);
+        CHECK(((sharps[8] >> 9) & 7ul) == 2ul);
+        CHECK(((sharps[8] >> 16) & 7ul) == 1ul);
+        CHECK(((sharps[8] >> 21) & 0x3ful) == 2ul);
+        CHECK(((sharps[10] >> 20) & 0xful) == 0xful);
+    }
+    draw.texture_aniso = 0ul;
+    draw.texture_bilinear = 0ul;
+    draw.texture_gfx9 = 0ul;
+
     /* A GFX9 linear chain's pitch field is its rows (epitch,
      * texture_gfx9): V9XD9's Size9 Wide13, 4096 x 4 over 13 levels, 17
      * rows, which a pitch-at-least-width check refused (M-VEYK4N boot

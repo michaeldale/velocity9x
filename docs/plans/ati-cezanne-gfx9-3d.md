@@ -204,8 +204,11 @@ in SI's places (Mesa gfx9.json SQ_BUF_RSRC_WORD3), so the SI V# stands.
   micro-block and Morton route for every element at 1-16 bytes) and the
   chain (pinned by hand from the source); a DXT texture is placed as its
   whole chain, so the T#'s MAX_MIP (`texture_max_mip`) is the full chain
-  whatever levels were made; Lock and TEXBLT go through the equation. A
-  DXT cube or volume is not taken.
+  whatever levels were made; Lock and TEXBLT go through the equation.
+  A DXT cube is a thin 2D array of that chain (six layers); a DXT
+  volume, which would be thick 3D blocks, is not taken, as on the Oland.
+  Anisotropy: GFX9's S# keeps VI's fields (gfx9.json), so it is no
+  longer dropped on GFX9. Neither run.
 - **d.** Cubes and volumes in addrlib's linear layers
   (`v9x_d3d_vi_gfx9_layout`: each face or slice a layer holding the
   whole chain, ComputeSurfaceLinearPadding with numSlices); the T#'s

@@ -1415,7 +1415,8 @@ static void test_gfx9(void)
     CHECK(out.texture_last_level == 6ul);
     CHECK(out.texture_mip_filter == V9X_VI_MIP_FILTER_LINEAR);
     CHECK(out.texture_pitch == 64ul);
-    CHECK(out.texture_aniso == 0ul);
+    /* 4x anisotropy kept: GFX9's S# has VI's fields (gfx9.json). */
+    CHECK(out.texture_aniso == 2ul);
     CHECK(out.texture_bilinear == 1ul);
     /* 64x37, three levels: rows 37 + 19 + 10 = 66, not the pitch. */
     texture.height = 37ul;
@@ -1483,10 +1484,25 @@ static void test_gfx9(void)
     CHECK(out.texture_tile_mode_index == V9X_GFX9_SW_4KB_S &&
           out.texture_gfx9 == 1ul && out.texture_pitch == 32ul &&
           out.texture_max_mip == 7ul && out.texture_last_level == 0ul);
-    /* A DXT cube or volume: refused, not ported. */
+    /* A DXT cube: a thin 2D array in SW_4KB_S, each face a layer with
+     * the whole chain (addrlib's mipChainSlice), so the T# is the 2D
+     * texture's with TYPE CUBE. A DXT volume would be thick 3D blocks,
+     * not ported (the Oland takes none either): refused. */
     CHECK(map(&draw, &texture, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
     out.texture_format = V9X_VI_IMG_FORMAT_BC1;
     out.texture_cube = 1ul;
+    out.texture_width = 64ul;
+    out.texture_height = 64ul;
+    out.texture_pitch = 128ul;
+    out.texture_last_level = 6ul;
+    CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.texture_cube == 1ul &&
+          out.texture_tile_mode_index == V9X_GFX9_SW_4KB_S &&
+          out.texture_pitch == 16ul && out.texture_max_mip == 6ul);
+    CHECK(map(&draw, &texture, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    out.texture_format = V9X_VI_IMG_FORMAT_BC1;
+    out.texture_volume = 1ul;
+    out.texture_depth = 4ul;
     CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_TEXTURE_SHAPE);
 
     /* Z16 640 wide (ten 64-wide blocks), 475 rows: 480 on VI's 8-row

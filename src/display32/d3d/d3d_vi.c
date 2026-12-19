@@ -929,7 +929,9 @@ static void v9x_d3d_vi_resolve_texture(const V9X_R3D_TEXTURE *sampler,
     }
     /* A cube's other faces are attached to its +X top like levels, so its
      * levels come from the placement, not a walk of the attachments. */
-    cube = v9x_d3d_vi_cube_at(offset);
+    /* By the chain's base (texture->offset), which is +X top's offset
+     * but for a GFX9 DXT chain in one block's mip tail. */
+    cube = v9x_d3d_vi_cube_at(texture->offset);
     if (cube != 0) {
         texture->cube = 1ul;
         texture->levels = cube->levels;
@@ -2697,15 +2699,35 @@ static DWORD v9x_d3d_vi_create_cube(V9X_DDHAL_CREATESURFACEDATA *data,
         side > v9x_d3d_vi_limits.texture_size_max) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
     }
-    if (v9x_d3d_vi_gfx9()) {
+    if (v9x_d3d_vi_gfx9() && V9X_VI_IMG_FORMAT_IS_BC(format)) {
+        v9x_u32 full;
+        v9x_u32 chain_pitch;
+        v9x_u32 field;
+        v9x_u32 layer;
+
+        /* GFX9 DXT: a thin 2D array in SW_4KB_S, each face a layer
+         * holding the whole chain (v9x_d3d_vi_gfx9_bc_chain, addrlib's
+         * mipChainSlice), so a level's faces are a layer apart; every
+         * level's lPitch the chain's pitch in blocks times a block. */
+        if (v9x_d3d_vi_gfx9_bc_chain(bytes, side, side, &full,
+                                     level_offsets, &chain_pitch, &field,
+                                     &layer) == V9X_FALSE ||
+            levels > full) {
+            return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
+        for (level = 0ul; level < levels; ++level) {
+            slices[level] = layer;
+            level_pitches[level] = chain_pitch * bytes;
+        }
+        total = layer * V9X_VI_CUBE_FACES;
+        pitch_unit = 1ul;
+    } else if (v9x_d3d_vi_gfx9()) {
         v9x_u32 layer;
 
         /* GFX9: addrlib's linear 2D array, each face a layer holding its
          * whole chain (v9x_d3d_vi_gfx9_layout), so a level's faces are a
-         * layer apart; pitches already in bytes. No DXT: GFX9 samples no
-         * linear BC. */
-        if (V9X_VI_IMG_FORMAT_IS_BC(format) ||
-            v9x_d3d_vi_gfx9_layout(bytes, side, side, V9X_VI_CUBE_FACES,
+         * layer apart; pitches already in bytes. */
+        if (v9x_d3d_vi_gfx9_layout(bytes, side, side, V9X_VI_CUBE_FACES,
                                    levels, level_offsets, level_pitches,
                                    &layer, &total) == V9X_FALSE) {
             return V9X_DDHAL_DRIVER_NOTHANDLED;
@@ -3480,7 +3502,34 @@ static void v9x_d3d_vi_destroy_surface(V9X_DDHAL_DESTROYSURFACEDATA *data)
      * by the offset it had before the release. */
     offset = surface != 0 && surface->lpGbl != 0 ? v9x_surface_offset(surface)
                                                  : 0xfffffffful;
-    if (v9x_d3d_place_release(data, V9X_D3D_VI_SURFACE_ALIGN)) {
+    /* GFX9 DXT: a chain in one block's mip tail starts 2 KiB into its
+     * block (v9x_d3d_vi_gfx9_bc_chain), so the first surface is up to a
+     * 4 KiB block from the heap block it frees, and its cube was
+     * remembered by the chain's base. */
+    if (offset != 0xfffffffful && v9x_d3d_vi_gfx9()) {
+        v9x_u32 offsets[V9X_VI_MIP_LEVELS_MAX];
+        v9x_u32 full;
+        v9x_u32 chain_pitch;
+        v9x_u32 field;
+        v9x_u32 slice;
+        DWORD bytes = 0ul;
+        DWORD has_alpha = 0ul;
+        DWORD snorm = 0ul;
+        DWORD format = v9x_d3d_vi_format_of(surface, &bytes, &has_alpha,
+                                            &snorm);
+
+        if (V9X_VI_IMG_FORMAT_IS_BC(format) &&
+            v9x_d3d_vi_gfx9_bc_chain(bytes, (DWORD)surface->lpGbl->wWidth,
+                                     (DWORD)surface->lpGbl->wHeight, &full,
+                                     offsets, &chain_pitch, &field,
+                                     &slice) == V9X_TRUE &&
+            offset >= offsets[0]) {
+            offset -= offsets[0];
+        }
+    }
+    if (v9x_d3d_place_release(data, v9x_d3d_vi_gfx9()
+                                        ? V9X_GFX9_STANDARD_BLOCK_BYTES
+                                        : V9X_D3D_VI_SURFACE_ALIGN)) {
         V9X_D3D_VI_CHAIN *chain = v9x_d3d_vi_chain_at(offset);
         V9X_D3D_VI_VOLUME *volume = v9x_d3d_vi_volume_at(offset);
 

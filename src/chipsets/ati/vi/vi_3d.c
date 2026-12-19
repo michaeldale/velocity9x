@@ -1541,8 +1541,10 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
          * over SW_4KB_Z (Phase 5b slice b of docs\plans\
          * ati-cezanne-gfx9-3d.md). A texture
          * only linear, one level unless its T# is in GFX9's layout
-         * (texture_gfx9: addrlib's stacked linear chain), 2D, no
-         * anisotropy. A border table as VI's: GFX9's TA_BC_BASE_ADDR is
+         * (texture_gfx9: addrlib's stacked linear chain), 2D; anisotropy
+         * as VI's, GFX9's S# keeping its fields where VI has them
+         * (gfx9.json SQ_IMG_SAMP_WORD0 and WORD2; Mesa builds both
+         * alike). A border table as VI's: GFX9's TA_BC_BASE_ADDR is
          * the same context register (Linux gc_9_0_offset.h 0020h) with a
          * _HI (0021h) for bits 47:40, which our 40-bit addresses leave 0,
          * and S# word 3's BORDER_COLOR_PTR and _TYPE where VI has them
@@ -1565,8 +1567,8 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
                  : draw->texture_tile_mode_index != 0ul) ||
             (draw->texture_gfx9 == 0ul &&
              (draw->texture_last_level != 0ul ||
-              draw->texture_cube != 0ul || draw->texture_volume != 0ul)) ||
-            draw->texture_aniso != 0ul)))) ||
+              draw->texture_cube != 0ul ||
+              draw->texture_volume != 0ul)))))) ||
         (draw->vertex1_low != 0ul &&
          (!v9x_vi_3d_vertex_resource(stream, draw) ||
           (draw->vertex1_low & 3ul) != 0ul ||

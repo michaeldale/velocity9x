@@ -1072,7 +1072,11 @@ v9x_u32 v9x_d3d_vi_map_gfx9(struct v9x_vi_tl_draw *out)
          * BC texture on GFX9 (Gfx9Lib::ValidateSwModeParams, "isBc &&
          * texture"); placed as its whole chain (v9x_d3d_vi_gfx9_bc_chain),
          * whose last level is MAX_MIP and whose epitch is the pitch
-         * field. A DXT cube or volume is not ported. */
+         * field; a DXT cube the same chain six times, a thin 2D array
+         * (addrlib's mipChainSlice). A DXT volume would be thick 3D
+         * blocks, not ported; the Oland takes none either. Anisotropy
+         * stays: GFX9's S# keeps VI's fields (gfx9.json
+         * SQ_IMG_SAMP_WORD0, WORD2). */
         if (V9X_VI_IMG_FORMAT_IS_BC(out->texture_format)) {
             v9x_u32 offsets[V9X_VI_MIP_LEVELS_MAX];
             v9x_u32 levels;
@@ -1080,7 +1084,7 @@ v9x_u32 v9x_d3d_vi_map_gfx9(struct v9x_vi_tl_draw *out)
             v9x_u32 field;
             v9x_u32 slice;
 
-            if (out->texture_cube != 0ul || out->texture_volume != 0ul ||
+            if (out->texture_volume != 0ul ||
                 v9x_d3d_vi_gfx9_bc_chain(
                     out->texture_format == V9X_VI_IMG_FORMAT_BC1 ? 8ul
                                                                  : 16ul,
@@ -1090,7 +1094,6 @@ v9x_u32 v9x_d3d_vi_map_gfx9(struct v9x_vi_tl_draw *out)
                 return V9X_D3D_VI_REFUSE_TEXTURE_SHAPE;
             }
             out->texture_tile_mode_index = V9X_GFX9_SW_4KB_S;
-            out->texture_aniso = 0ul;
             out->texture_gfx9 = 1ul;
             out->texture_pitch = field;
             out->texture_max_mip = levels - 1ul;
@@ -1098,7 +1101,6 @@ v9x_u32 v9x_d3d_vi_map_gfx9(struct v9x_vi_tl_draw *out)
             return V9X_D3D_VI_REFUSE_TEXTURE_SHAPE;
         } else {
             out->texture_tile_mode_index = 0ul;
-            out->texture_aniso = 0ul;
             out->texture_gfx9 = 1ul;
         }
         /* A linear chain: the T#'s pitch field holds its rows, addrlib's
