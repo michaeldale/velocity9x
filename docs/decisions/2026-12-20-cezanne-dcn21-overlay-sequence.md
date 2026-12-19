@@ -204,5 +204,10 @@ those selects alone, or those selects combined with the gating, was not
 split. MPCC_IDLE never sets on this hardware in this state, so the
 probe no longer waits for it.
 
-Still open: the bar order. The owner named white, yellow, green, blue
-and pink, against eight bars drawn.
+Still open: the bar order. Asked afterwards, the owner confirmed
+"white yellow green blue pink" from left to right, all colours light,
+with "a white space" at the top and the diagonal. The pattern has eight
+bars (white, yellow, cyan, green, magenta, red, blue, grey) and a
+16-pixel white frame on all four sides. Five colours, and only the top
+frame mentioned, may be a recollection or a real fault (a colour-format
+or scaling difference); a photo is asked for before any change.
