@@ -96,7 +96,18 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_limits = {
     0ul,            /* dxt_textures */
     0ul,            /* modulate2x */
     0ul,            /* bump_luminance */
-    V9X_D3D_VI_CHUNK_TRIANGLES /* batch_triangles: the CP's chunk */
+    V9X_D3D_VI_CHUNK_TRIANGLES, /* batch_triangles: the CP's chunk */
+    0ul,            /* indexed_pool_vertices */
+    0ul,            /* indexed_two_units */
+    0ul,            /* stencil_bits */
+    0ul,            /* dx9_features */
+    0ul,            /* alpha_targets */
+    0ul,            /* luminance16 */
+    0ul,            /* depth32_shift */
+    /* color_input: the built PS's V9X_VI_PS_INPUT, measured on the
+     * Cezanne (V9XD9 TexAlpha9Decal, boot 227) and the same map and
+     * shader here; GCN 2's rewrite takes it (test_cik_shader.c). */
+    1ul
 };
 
 /*
@@ -151,6 +162,11 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_oland_limits = {
     1ul,
     /* luminance16: L16 as IMG_DATA_FORMAT_16 with an X, X, X, 1 swizzle
      * (v9x_d3d_vi_luminance_format), 3DMark03's volume format */
+    1ul,
+    0ul,            /* depth32_shift */
+    /* color_input: the built PS's V9X_VI_PS_INPUT, measured on the
+     * Cezanne (V9XD9 TexAlpha9Decal, boot 227); GCN 1's rewrite takes it
+     * (test_cik_shader.c). Unmeasured here. */
     1ul
 };
 
