@@ -104,9 +104,9 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_limits = {
  * VS, whose words are GCN 3's (vi_cp.c), step 1 of docs\plans\
  * ati-carrizo-dx9-3dmark03.md; pixel shaders and the DirectX 9 blend,
  * bias, sampler, size and point features, step 2; alpha targets, step 3;
- * D24S8 stencil, one- and two-sided, step 4. The Oland's other limits
- * follow one step at a time, each after its gate on the t630: DXT (5),
- * cubes, volumes and L16 (6), indexed draws (7). Without volumes the
+ * D24S8 stencil, one- and two-sided, step 4; DXT, step 5. The Oland's
+ * other limits follow one step at a time, each after its gate on the
+ * t630: cubes, volumes and L16 (6), indexed draws (7). Without volumes the
  * PS 3.0 list is not whole, so the core claims PS 2.0 (d3d_core.c).
  */
 static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_carrizo_limits = {
@@ -130,7 +130,11 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_carrizo_limits = {
     0ul,            /* centre_in_engine */
     2ul,            /* texture_stages: the TL2 VS */
     1ul,            /* guard_band_ddi6 */
-    0ul,            /* dxt_textures: step 5 */
+    /* dxt_textures: BC1-3 in the Oland's 1D-thin tiles through
+     * V9X_VI_TILE_BC, which is GB_TILE_MODE13 in our Carrizo table too:
+     * ARRAY_1D_TILED_THIN1, thin micro-tiling (vi_gpu_init_tables.c,
+     * Linux's gfx_v8_0.c), step 5 */
+    1ul,
     0ul,            /* modulate2x */
     0ul,            /* bump_luminance */
     V9X_D3D_VI_CHUNK_TRIANGLES, /* batch_triangles: the CP's chunk */
@@ -3662,7 +3666,7 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_carrizo = {
     1ul,                                /* ddi9 */
     v9x_d3d_vi_draw_shader9,            /* draw_shader9: step 2 */
     v9x_d3d_vi_texture_level,           /* texture_level: DDI 9's chains */
-    0                                   /* texture_write_cells: step 5 */
+    v9x_d3d_vi_texture_write_cells      /* texture_write_cells: DXT tiles */
 };
 
 /* The Oland's: the same functions under its two-stage limits, and pixel
