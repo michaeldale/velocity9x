@@ -93,7 +93,7 @@ M-JJN1ZZ runs the same gates when it is reachable.
 7. **Indexed draws.** Done 2026-12-20 ([record](../decisions/2026-12-20-carrizo-indexed-draws.md)): T9 and T13 indexed on `engine-indexed`, PASS; no two-unit indexed row exists and 3DMark 2001 SE is not on the t630. `indexed_two_units` and the indexed pool;
    VGT's INDEX_TYPE packet is GFX8's own, so the Oland's route stands.
    Gate: V9XD32 and V9XD9 unchanged, 3DMark 2001 SE completes.
-7b. **Video memory.** Added 2026-12-20: the Carrizo row maps the
+7b. **Video memory.** Done 2026-12-20 ([record](../decisions/2026-12-20-carrizo-128-mib-heap.md)): 128 MiB mapped, AvailableTextureMem 124 MiB, PoolZ9 PASS, V9XD9 158 PASS. Added 2026-12-20: the Carrizo row maps the
    family's 16 MiB (`VideoMemoryBytes`), so the heap is 16 MiB and
    V9XD9's PoolZ9 (a 1920x1080 X8R8G8B8 + D24S8 device, 3DMark03's
    arrangement) is out of video memory. Read the t630's carve-out, then
