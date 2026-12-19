@@ -389,6 +389,10 @@ v9x_u32 v9x_vi_shader_modulate_ps(v9x_u32 *out);
  * v8-v11 as for modulate, then the colour diffuse + At (texel - diffuse)
  * with the diffuse alpha, left in v8-v11. */
 #define V9X_VI_PS_DECALALPHA 3ul
+/* A decal stage (the core's V9X_R3D_COLOROP_INPUT, limits->color_input):
+ * the diffuse colour as it is, its alpha the texel's with alpha_texel or
+ * their product without. Only built (v9x_vi_shader_d3d_ps_built). */
+#define V9X_VI_PS_INPUT      4ul
 #define V9X_VI_GOURAUD_PS_SPECULAR_VGPRS  12ul
 #define V9X_VI_TEXTURE_PS_SPECULAR_VGPRS  12ul
 #define V9X_VI_MODULATE_PS_SPECULAR_VGPRS 16ul

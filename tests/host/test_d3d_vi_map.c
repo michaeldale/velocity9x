@@ -980,6 +980,28 @@ static void test_decal_alpha_and_opaque(void)
     struct v9x_vi_tl_draw out;
     v9x_u32 ps;
 
+    /* A decal stage the core states as COLOROP_INPUT (limits->
+     * color_input, GitHub issue 50; V9XD9 TexAlpha9Decal): the vertex's
+     * colour, the texel's alpha (REPLACE) or their product (MODULATE), a
+     * PS built for the draw. */
+    base_draw(&draw);
+    base_texture(&draw, &texture);
+    draw.texture.op = V9X_R3D_TEXOP_MODULATE;
+    draw.texture.color_op = V9X_R3D_COLOROP_INPUT;
+    draw.texture.alpha_op = V9X_R3D_ABI_ALPHAOP_REPLACE;
+    CHECK(map(&draw, &texture, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(ps == V9X_D3D_VI_PS_BUILT);
+    CHECK(built.op == V9X_VI_PS_INPUT && built.alpha_texel == 1ul);
+    CHECK(out.ps_vgprs == V9X_VI_D3D_PS_BUILT_VGPRS);
+    draw.texture.alpha_op = V9X_R3D_ABI_ALPHAOP_MODULATE;
+    CHECK(map(&draw, &texture, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(built.op == V9X_VI_PS_INPUT && built.alpha_texel == 0ul);
+    draw.texture.alpha_op = V9X_R3D_ABI_ALPHAOP_FRAGMENT;
+    CHECK(map(&draw, &texture, 0ul, &out, &ps) ==
+          V9X_D3D_VI_REFUSE_TEXTURE_OP);
+    draw.texture.color_op = 0ul;
+    draw.texture.alpha_op = 0ul;
+
     base_draw(&draw);
     base_texture(&draw, &texture);
     draw.texture.op = V9X_R3D_TEXOP_DECALALPHA;

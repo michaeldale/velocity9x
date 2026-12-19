@@ -899,6 +899,26 @@ static void test_built_shaders(void)
     CHECK(out[at++] == 0xbf810000ul);
     CHECK(at == count);
 
+    /* INPUT (a decal stage, color_input): DECALALPHA's head, the diffuse
+     * in v8-v11 kept, its alpha the texel's (v_mov_b32 v11, v7) or the
+     * product (v_mul_f32 v11, v7, v11), then the same export of v8-v11. */
+    memset(&ps, 0, sizeof(ps));
+    ps.op = V9X_VI_PS_INPUT;
+    ps.alpha_texel = 1ul;
+    count = v9x_vi_shader_d3d_ps_built(&ps, out);
+    CHECK(memcmp(out, plain, 20ul * sizeof(v9x_u32)) == 0);
+    CHECK(out[20] == 0x7e160307ul);     /* v_mov_b32 v11, v7 */
+    CHECK(out[21] == 0xd2960002ul && out[22] == 0x00021308ul);
+    CHECK(out[23] == 0xd2960003ul && out[24] == 0x0002170aul);
+    CHECK(out[25] == 0xc4001c0ful && out[26] == 0x00000302ul);
+    CHECK(out[27] == 0xbf810000ul && count == 28ul);
+    ps.alpha_texel = 0ul;
+    count = v9x_vi_shader_d3d_ps_built(&ps, out);
+    CHECK(out[20] == 0x0a161707ul);     /* v_mul_f32 v11, v7, v11 */
+    CHECK(count == 28ul);
+    memset(&ps, 0, sizeof(ps));
+    ps.op = V9X_VI_PS_DECALALPHA;
+
     /* With specular: into v12-v14 and added to v8-v10. */
     ps.specular = 1ul;
     count = v9x_vi_shader_d3d_ps_built(&ps, out);

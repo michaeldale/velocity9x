@@ -1004,6 +1004,20 @@ v9x_u32 v9x_d3d_vi_map_draw(const V9X_R3D_DRAW *draw,
             draw->texture.alpha_diffuse == 0ul) {
             built->alpha_texel = 1ul;
         }
+        /* A decal stage the core stated (limits->color_input): the
+         * vertex's colour, the texel's alpha alone or times the vertex's.
+         * The DX5 op beside it is the default MODULATE and is not read. */
+        if (draw->texture.color_op == V9X_R3D_COLOROP_INPUT) {
+            if (draw->texture.alpha_op == V9X_R3D_ABI_ALPHAOP_REPLACE) {
+                built->alpha_texel = 1ul;
+            } else if (draw->texture.alpha_op ==
+                       V9X_R3D_ABI_ALPHAOP_MODULATE) {
+                built->alpha_texel = 0ul;
+            } else {
+                return V9X_D3D_VI_REFUSE_TEXTURE_OP;
+            }
+            *ps = V9X_D3D_VI_PS_INPUT;
+        }
     } else {
         out->ps_vgprs = 0ul;
     }
@@ -1012,11 +1026,12 @@ v9x_u32 v9x_d3d_vi_map_draw(const V9X_R3D_DRAW *draw,
      * the PS built for this draw, with the op and the specular as the slot
      * shader would have had them. */
     if (built->alpha_test != 0ul || built->fog != 0ul || built->key != 0ul ||
-        *ps == V9X_D3D_VI_PS_DECALALPHA ||
+        *ps == V9X_D3D_VI_PS_DECALALPHA || *ps == V9X_D3D_VI_PS_INPUT ||
         (built->alpha_texel != 0ul && draw->blend_enable != 0ul)) {
         built->op = *ps == V9X_D3D_VI_PS_TEXTURE ? V9X_VI_PS_TEXTURE :
                     *ps == V9X_D3D_VI_PS_MODULATE ? V9X_VI_PS_MODULATE :
                     *ps == V9X_D3D_VI_PS_DECALALPHA ? V9X_VI_PS_DECALALPHA :
+                    *ps == V9X_D3D_VI_PS_INPUT ? V9X_VI_PS_INPUT :
                     V9X_VI_PS_COLOUR;
         built->specular = draw->specular_enable != 0ul ? 1ul : 0ul;
         out->ps_vgprs = V9X_VI_D3D_PS_BUILT_VGPRS;

@@ -197,7 +197,7 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_gfx9_limits = {
     1ul,            /* alpha_targets */
     1ul,            /* luminance16 */
     0ul,            /* depth32_shift */
-    0ul,            /* color_input */
+    1ul,            /* color_input: the built PS's V9X_VI_PS_INPUT */
     0ul,            /* specular_fog_program */
     1ul             /* cube_textures_off */
 };

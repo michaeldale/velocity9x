@@ -169,6 +169,26 @@ Boot 224: V9XD9 **138 PASS, 3 FAIL** (Size9 all PASS, the fixed-function
 levels FF000000, FF700000, FFB80000, C0 at 16 bpp; left `TexAlpha9Decal`
 with its summaries); V9XD32 `Result=PASS` at 32 and 16 bpp.
 
+## Boot 227: the decal stage
+
+TexAlpha9Decal (stage 0 SELECTARG2 DIFFUSE for colour, SELECTARG1
+TEXTURE for alpha, blended over the base) read FF00FC00 on boot 224,
+the vertex's solid green. The GFX9 limits did not claim
+`color_input`, so the core bound no texture for a stage whose colour
+leaves it out, and the quad blended at the vertex's alpha (FFh). The
+map now takes the core's `V9X_R3D_COLOROP_INPUT` into a built PS op,
+`V9X_VI_PS_INPUT`: the diffuse kept, its alpha the texel's
+(`v_mov_b32 v11, v7`) or the product (`v_mul_f32 v11, v7, v11`). The
+GFX9 limits claim it (host tests watched failing first). The VI limits
+(Oland and the other GCN chips) still do not; nothing has been run
+there.
+
+The card was at boot 227, not 225: the agent was offline for about 11
+minutes before the deploy went through, and the machine restarted twice
+more before the HAL hash was checked (match). V9XD9 **141 PASS, 0
+FAIL**; TexAlpha9Decal FF308860 as expected. V9XD32 `Result=PASS` at 32
+and 16 bpp.
+
 ## Owner reports (chat, 2026-12-19, on the boot 211-217 builds)
 
 Need for Speed: Porsche "works the first time with this configuration",

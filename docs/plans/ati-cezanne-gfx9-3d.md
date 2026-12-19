@@ -191,7 +191,8 @@ in SI's places (Mesa gfx9.json SQ_BUF_RSRC_WORD3), so the SI V# stands.
   X-Z swapping selects (boot 223): V9XD9 134 PASS / 7 FAIL. A GFX9
   chain's pitch field (its rows) let through the TL draw's
   pitch-at-least-width check (boot 224): V9XD9 138 PASS / 3 FAIL, left
-  TexAlpha9Decal.
+  TexAlpha9Decal. The decal stage (`color_input`, built PS op INPUT) on
+  boot 227: V9XD9 141 PASS / 0 FAIL.
 - **c.** DXT: BC textures linear per addrlib, the T# for them.
 - **d.** Cubes and volumes in GFX9's layouts.
 

@@ -147,6 +147,8 @@ int v9x_d3d_vi_luminance_format(v9x_u32 flags, v9x_u32 fourcc,
 #define V9X_D3D_VI_PS_BUILT             6ul
 /* DECALALPHA, which has no slot: only ever on the way to _BUILT. */
 #define V9X_D3D_VI_PS_DECALALPHA        7ul
+/* A decal stage (COLOROP_INPUT): likewise only built. */
+#define V9X_D3D_VI_PS_INPUT             8ul
 
 /*
  * One draw's batch state, without what the engine alone knows: the shader,
