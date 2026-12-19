@@ -65,4 +65,17 @@ v9x_u32 v9x_gfx9_zorder_offset(v9x_u32 bytes_log2, v9x_u32 pitch,
 void v9x_gfx9_zorder_band(v9x_u32 bytes_log2, v9x_u32 pitch,
                           const void *src, void *dst, int to_linear);
 
+/*
+ * A D24S8's two surfaces for width x height pixels: the depth's 32-bit
+ * cells as v9x_gfx9_zorder_surface lays them out, then the stencil plane,
+ * a byte a pixel in the same mode (Mesa ac_surface.c sets the stencil's
+ * swizzle mode to the depth's; its 64x64 blocks), at *offset bytes from
+ * the depth's base, which is the depth's size (whole 4 KiB blocks, so on
+ * the stencil's block too); *pitch the stencil's in pixels (its EPITCH
+ * plus one), *total both. V9X_FALSE as v9x_gfx9_zorder_surface refuses.
+ */
+v9x_u32 v9x_gfx9_zorder_stencil(v9x_u32 width, v9x_u32 height,
+                                v9x_u32 *offset, v9x_u32 *pitch,
+                                v9x_u32 *total);
+
 #endif

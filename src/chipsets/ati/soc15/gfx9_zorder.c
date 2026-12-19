@@ -108,6 +108,27 @@ v9x_u32 v9x_gfx9_zorder_offset(v9x_u32 bytes_log2, v9x_u32 pitch,
                V9X_GFX9_ZORDER_BLOCK_BYTES;
 }
 
+v9x_u32 v9x_gfx9_zorder_stencil(v9x_u32 width, v9x_u32 height,
+                                v9x_u32 *offset, v9x_u32 *pitch,
+                                v9x_u32 *total)
+{
+    v9x_u32 depth_pitch;
+    v9x_u32 depth_height;
+    v9x_u32 depth_bytes;
+    v9x_u32 stencil_height;
+    v9x_u32 stencil_bytes;
+
+    if (v9x_gfx9_zorder_surface(2ul, width, height, &depth_pitch,
+                                &depth_height, &depth_bytes) == V9X_FALSE ||
+        v9x_gfx9_zorder_surface(0ul, width, height, pitch, &stencil_height,
+                                &stencil_bytes) == V9X_FALSE) {
+        return V9X_FALSE;
+    }
+    *offset = depth_bytes;
+    *total = depth_bytes + stencil_bytes;
+    return V9X_TRUE;
+}
+
 /* Element by element through the equation, a byte at a time: the band's
  * first row of blocks is the surface's, so (x, y) within it has the
  * offset the surface's first block row gives. */

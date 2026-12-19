@@ -1080,6 +1080,21 @@ v9x_u32 v9x_d3d_vi_map_gfx9(struct v9x_vi_tl_draw *out)
             return V9X_D3D_VI_REFUSE_DEPTH_SURFACE;
         }
         out->depth_height = height;
+        /* A D24S8's stencil plane where d3d_vi.c places it on GFX9:
+         * after the SW_4KB_Z depth's whole blocks (gfx9_zorder.h). */
+        if (out->stencil_low != 0ul) {
+            v9x_u32 stencil_offset;
+            v9x_u32 stencil_pitch;
+            v9x_u32 stencil_total;
+
+            if (out->depth_32 == 0ul ||
+                v9x_gfx9_zorder_stencil(out->depth_pitch, out->depth_height,
+                                        &stencil_offset, &stencil_pitch,
+                                        &stencil_total) == V9X_FALSE) {
+                return V9X_D3D_VI_REFUSE_STENCIL;
+            }
+            out->stencil_low = out->depth_low + stencil_offset;
+        }
     }
     return V9X_D3D_VI_REFUSE_NONE;
 }

@@ -157,7 +157,7 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_oland_limits = {
  * The Cezanne's (GFX9, Phase 5b of docs\plans\ati-cezanne-gfx9-3d.md):
  * the Oland's, with the two stages, pixel shaders and DirectX 9 features
  * over si_shader.h's GFX9 MUBUF vertex shaders, less what GFX9 does not
- * take yet: no DXT (BC is laid out in VI's 1D-thin tiles), stencil,
+ * take yet: no DXT (BC is laid out in VI's 1D-thin tiles),
  * volumes or cubes (d3d_vi_map.c's GFX9 post-pass refuses them), and no
  * indexed draws (GFX9 sets the index type by another route, unchecked).
  */
@@ -188,9 +188,12 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_gfx9_limits = {
     V9X_D3D_VI_CHUNK_TRIANGLES, /* batch_triangles: the CP's chunk */
     0ul,            /* indexed_pool_vertices: no draw_indexed */
     0ul,            /* indexed_two_units */
-    0ul,            /* stencil_bits */
+    /* stencil_bits: D24S8's plane after the SW_4KB_Z depth (slice b,
+     * v9x_gfx9_zorder_stencil) */
+    8ul,
     V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER |
-        V9X_D3D_DX9_SIZE | V9X_D3D_DX9_POINT | V9X_D3D_DX9_PS30,
+        V9X_D3D_DX9_SIZE | V9X_D3D_DX9_STENCIL | V9X_D3D_DX9_POINT |
+        V9X_D3D_DX9_PS30,
     1ul,            /* alpha_targets */
     1ul,            /* luminance16 */
     0ul,            /* depth32_shift */
@@ -2363,6 +2366,12 @@ int v9x_d3d_vi_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
             state.stencil_write_mask = 0xfful;
         }
     }
+    /* GFX9: the depth's height on its SW_4KB_Z block and a D24S8's plane
+     * where create_surface put it, as a draw's (v9x_d3d_vi_map_gfx9). */
+    if (v9x_d3d_vi_gfx9() &&
+        v9x_d3d_vi_map_gfx9(&state) != V9X_D3D_VI_REFUSE_NONE) {
+        return V9X_BLT_DECLINED;
+    }
     state.vs_low = v9x_vi_cp_shader_low(V9X_VI_CP_SLOT_VS);
     state.ps_low = v9x_vi_cp_shader_low(V9X_VI_CP_SLOT_PS_FIRST +
                                         V9X_VI_PS_COLOUR);
@@ -2765,12 +2774,16 @@ static DWORD v9x_d3d_vi_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
             return V9X_DDHAL_DRIVER_NOTHANDLED;
         }
         /* GFX9: the SW_4KB_Z surface, pitch and height on its block
-         * (64x32 Z16, 32x32 in 32-bit cells), with no stencil plane: GFX9
-         * stencil is refused (vi_3d.c), so a D24S8 is placed as its depth. */
+         * (64x32 Z16, 32x32 in 32-bit cells); a D24S8's stencil plane
+         * after it in the same block, a 1-byte SW_4KB_Z surface
+         * (v9x_gfx9_zorder_stencil, where d3d_vi_map.c's GFX9 post-pass
+         * finds it). */
         if (v9x_d3d_vi_gfx9()) {
             v9x_u32 z_pitch;
             v9x_u32 z_height;
             v9x_u32 z_bytes;
+            v9x_u32 s_offset;
+            v9x_u32 s_pitch;
 
             if (v9x_gfx9_zorder_surface(bytes == 4ul ? 2ul : 1ul, width,
                                         height, &z_pitch, &z_height,
@@ -2779,6 +2792,22 @@ static DWORD v9x_d3d_vi_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
             }
             pitches[0] = z_pitch * bytes;
             rows[0] = z_height;
+            if (v9x_d3d_depth_has_stencil(surface)) {
+                if (v9x_gfx9_zorder_stencil(width, height, &s_offset,
+                                            &s_pitch, &total) ==
+                        V9X_FALSE) {
+                    return V9X_DDHAL_DRIVER_NOTHANDLED;
+                }
+                offsets[0] = 0ul;
+                if (v9x_d3d_place_chain(data, V9X_D3D_VI_SURFACE_ALIGN,
+                                        total, offsets, pitches, &base) !=
+                    0ul) {
+                    return V9X_DDHAL_DRIVER_NOTHANDLED;
+                }
+                ++v9x_hal->d3d_diagnostics.texture_placed;
+                data->ddRVal = V9X_DD_OK;
+                return V9X_DDHAL_DRIVER_HANDLED;
+            }
             if (v9x_d3d_place_each(data, V9X_D3D_VI_SURFACE_ALIGN, pitches,
                                    rows) != 0ul) {
                 return V9X_DDHAL_DRIVER_NOTHANDLED;

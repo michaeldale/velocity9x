@@ -208,6 +208,8 @@
 #define VI_DB_Z_INFO2_GFX9          0xa01aul
 #define VI_Z_INFO_Z16_GFX9          1ul
 #define VI_Z_INFO_Z24_GFX9          2ul
+/* DB_STENCIL_INFO's FORMAT STENCIL_8, bit 0 (Mesa gfx9.json). */
+#define VI_STENCIL_INFO_S8_GFX9     1ul
 #define VI_Z_INFO_SW_MODE_SHIFT_GFX9 4
 
 /* Depth (gfx_8_0_sh_mask.h). DB_Z_INFO: FORMAT Z_16 (1) at 1:0,
@@ -664,24 +666,42 @@ static void v9x_vi_3d_depth(struct v9x_vi_pm4 *stream, v9x_u32 low,
         /* GFX9: SW_4KB_Z (gfx9_zorder.h, addrlib's smallest Z-order
          * mode, no XOR), the caller's pitch and height block-aligned; or,
          * with linear, SW_MODE 0, which the DB aliases rows of (M-VEYK4N
-         * boots 201-202) and which stays only for that measurement. No
-         * stencil (refused before this). Bases as radeonsi writes them,
-         * the stencil's naming the depth buffer while STENCIL_INFO is
-         * invalid. */
+         * boots 201-202) and which stays only for that measurement.
+         * Bases as radeonsi writes them, the stencil's naming the depth
+         * buffer while STENCIL_INFO is invalid. With stencil_low (a
+         * D24S8's plane, gfx9_zorder.h's v9x_gfx9_zorder_stencil):
+         * DB_STENCIL_INFO STENCIL_8 in the depth's SW_4KB_Z (Mesa
+         * ac_surface.c gives the stencil the depth's swizzle mode), its
+         * bases the plane, STENCIL_INFO2's EPITCH its pitch, 64-wide
+         * blocks, less one (Mesa ac_descriptors.c's GFX9 DS state). */
+        v9x_u32 stencil = stencil_low != 0ul
+                              ? v9x_vi_address_256(stencil_low, high)
+                              : base;
+        v9x_u32 stencil_pitch = pitch;
+        v9x_u32 block_width;
+        v9x_u32 block_height;
+
         values[0] = z24 != 0ul ? VI_Z_INFO_Z24_GFX9 : VI_Z_INFO_Z16_GFX9;
         if (linear == 0ul) {
             values[0] |= V9X_GFX9_SW_4KB_Z << VI_Z_INFO_SW_MODE_SHIFT_GFX9;
         }
         values[1] = 0ul;
+        if (stencil_low != 0ul &&
+            v9x_gfx9_zorder_block(0ul, &block_width, &block_height) !=
+                V9X_FALSE) {
+            values[1] = VI_STENCIL_INFO_S8_GFX9 |
+                        (V9X_GFX9_SW_4KB_Z << VI_Z_INFO_SW_MODE_SHIFT_GFX9);
+            stencil_pitch = (pitch + block_width - 1ul) & ~(block_width - 1ul);
+        }
         for (index = 2ul; index < 10ul; index += 2ul) {
-            values[index] = base;
+            values[index] = (index == 4ul || index == 8ul) ? stencil : base;
             values[index + 1ul] = (high >> 8) & 0xfful;
         }
         v9x_vi_pm4_set_context(stream, VI_DB_Z_INFO_GFX9, values, 10ul);
         v9x_vi_context1(stream, VI_DB_DEPTH_SIZE_GFX9,
                         (pitch - 1ul) | ((height - 1ul) << 16));
         values[0] = pitch - 1ul;
-        values[1] = pitch - 1ul;
+        values[1] = stencil_pitch - 1ul;
         v9x_vi_pm4_set_context(stream, VI_DB_Z_INFO2_GFX9, values, 2ul);
     } else {
         v9x_vi_3d_depth_vi(stream, base, high, pitch, height, linear, z24,
@@ -1477,8 +1497,9 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
           draw->vertex_stride > VI_GFX6_STRIDE_MAX)) ||
         ((draw->ps_table_low & 3ul) != 0ul) ||
         /* GFX9: depth in GC 9's DB layout (v9x_vi_3d_depth), SW_4KB_Z or
-         * with depth_linear SW_MODE 0; stencil refused until ported and
-         * measured (docs\plans\ati-cezanne-gfx9-3d.md Phase 3). A texture
+         * with depth_linear SW_MODE 0; stencil only as a D24S8's plane
+         * over SW_4KB_Z (Phase 5b slice b of docs\plans\
+         * ati-cezanne-gfx9-3d.md). A texture
          * only linear, one level unless its T# is in GFX9's layout
          * (texture_gfx9: addrlib's stacked linear chain), 2D, no
          * anisotropy or border table: GFX9's T# keeps VI's fields where VI
@@ -1486,7 +1507,8 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
          * linear, where VI has the tile index; mipmaps, tiling, cubes and
          * volumes lay out differently and are refused. */
         (stream->gfx9 &&
-         (draw->stencil_low != 0ul ||
+         ((draw->stencil_low != 0ul &&
+           (draw->depth_linear != 0ul || draw->depth_32 == 0ul)) ||
           draw->border_low != 0ul ||
           (draw->texture_low != 0ul &&
            (draw->texture_tile_mode_index != 0ul ||

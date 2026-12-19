@@ -169,6 +169,14 @@ in SI's places (Mesa gfx9.json SQ_BUF_RSRC_WORD3), so the SI V# stands.
   INDEX_TYPE packet vi_3d.c sends (recalled, not checked).
 - **b.** Stencil: GC 9's DB stencil plane (a 1-byte SW_4KB_Z surface,
   DB_STENCIL_INFO SW_MODE, STENCIL_INFO2 EPITCH), placement, locks. T24.
+  **Done in source 2026-12-19, not run.** `v9x_gfx9_zorder_stencil`
+  places the plane after the depth's whole blocks (offset the depth's
+  size; pitch on 64); `vi_3d.c` writes DB_STENCIL_INFO STENCIL_8 with
+  SW_MODE 4, the plane's bases and STENCIL_INFO2's EPITCH (Mesa
+  ac_descriptors.c's GFX9 DS state, gfx9.json fields), refusing stencil
+  only over a linear depth or a Z16; the map post-pass and the depth fill
+  move `stencil_low` there; the Cezanne's limits claim stencil 8 and
+  DX9_STENCIL. Lock converts the depth cells only, as on VI.
 - **c.** DXT: BC textures linear per addrlib, the T# for them.
 - **d.** Cubes and volumes in GFX9's layouts.
 

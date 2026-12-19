@@ -1446,6 +1446,21 @@ static void test_gfx9(void)
     CHECK(map(&draw, 0, 4ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
     CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_NONE);
     CHECK(out.depth_pitch == 640ul && out.depth_height == 480ul);
+    /* A D24S8's stencil plane after the SW_4KB_Z depth (gfx9_zorder.h):
+     * 640 x 450 is 456 rows on VI's tile (1,167,360 bytes) but 480 on
+     * the block, 20 x 15 blocks, 1,228,800 bytes. */
+    draw.depth.pitch = 2560ul;
+    draw.stencil.enable = 1ul;
+    draw.stencil.func = V9X_R3D_CMP_ALWAYS;
+    draw.stencil.fail = V9X_R3D_STENCILOP_KEEP;
+    draw.stencil.zfail = V9X_R3D_STENCILOP_KEEP;
+    draw.stencil.pass = V9X_R3D_STENCILOP_REPLACE;
+    CHECK(map(&draw, 0, 4ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.stencil_low == out.depth_low + 1167360ul);
+    CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.stencil_low == out.depth_low + 1228800ul);
+    draw.stencil.enable = 0ul;
+
     /* A Z16 pitch off the 64-wide block: 648 elements. */
     draw.depth.pitch = 1296ul;
     CHECK(map(&draw, 0, 2ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);

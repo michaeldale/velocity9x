@@ -257,8 +257,37 @@ static void test_zorder_band(void)
     }
 }
 
+/*
+ * A D24S8's stencil plane: right after the depth surface (whole 4 KiB
+ * blocks, so already on the stencil's block), a 1-byte SW_4KB_Z surface
+ * of the same width and height, 64x64 blocks (Mesa ac_surface.c gives
+ * the stencil the depth's swizzle mode). 640x480: depth 20 x 15 blocks,
+ * stencil 10 x 8.
+ */
+static void test_zorder_stencil(void)
+{
+    v9x_u32 offset = 0ul;
+    v9x_u32 pitch = 0ul;
+    v9x_u32 total = 0ul;
+
+    ZCHECK(v9x_gfx9_zorder_stencil(640ul, 480ul, &offset, &pitch, &total) ==
+           V9X_TRUE);
+    ZCHECK(offset == 20ul * 15ul * 4096ul);
+    ZCHECK(pitch == 640ul);
+    ZCHECK(total == offset + 10ul * 8ul * 4096ul);
+    /* 100x37: depth 128 x 64 (4 x 2 blocks of 32x32), stencil pitch 128
+     * (2 blocks of 64) x 64 rows (1 block). */
+    ZCHECK(v9x_gfx9_zorder_stencil(100ul, 37ul, &offset, &pitch, &total) ==
+           V9X_TRUE);
+    ZCHECK(offset == 4ul * 2ul * 4096ul && pitch == 128ul &&
+           total == offset + 2ul * 4096ul);
+    ZCHECK(v9x_gfx9_zorder_stencil(0ul, 37ul, &offset, &pitch, &total) ==
+           V9X_FALSE);
+}
+
 unsigned int v9x_run_gfx9_zorder_tests(void)
 {
+    test_zorder_stencil();
     test_zorder_blocks();
     test_zorder_surface();
     test_zorder_pinned();

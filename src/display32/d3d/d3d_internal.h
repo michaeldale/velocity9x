@@ -1184,8 +1184,8 @@ extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_eg;
 extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi;
 /* The Oland's: the same engine with two texture stages. */
 extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_oland;
-/* The Cezanne's: the Oland's DirectX 9 set on GFX9, less DXT, stencil,
- * cubes, volumes and indexed draws (Phase 5b of docs\plans\
+/* The Cezanne's: the Oland's DirectX 9 set on GFX9, less DXT, cubes,
+ * volumes and indexed draws (Phase 5b of docs\plans\
  * ati-cezanne-gfx9-3d.md). */
 extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_gfx9;
 

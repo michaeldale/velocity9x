@@ -420,10 +420,42 @@ static void test_tl_draw_gfx9(void)
         at = find_context_last(buffer, stream.count, 0xa007ul);
         CHECK(at != 0ul && buffer[at] == (63ul | (31ul << 16)));
     }
+    /* A D24S8 (Phase 5b slice b): Z_24 in SW_4KB_Z with its stencil
+     * plane, DB_STENCIL_INFO (A00Fh) FORMAT STENCIL_8 (1, bit 0) and
+     * SW_MODE 4 at 8:4 (Mesa gfx9.json), the stencil's read and write
+     * bases (A012h, A016h) the plane, DB_STENCIL_INFO2 (A01Bh) EPITCH its
+     * pitch, 64-byte blocks, less one; the stencil bits join
+     * DB_DEPTH_CONTROL. */
+    draw.depth_32 = 1ul;
+    draw.stencil_low = 0x0f84c000ul;
+    draw.stencil_enable = 1ul;
+    draw.stencil_func = V9X_VI_ZFUNC_ALWAYS;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    {
+        v9x_u32 at = find_context_last(buffer, stream.count, 0xa00eul);
+
+        CHECK(at != 0ul && buffer[at] == (2ul | (4ul << 4)));
+        CHECK(buffer[at + 1ul] == (1ul | (4ul << 4)));
+        CHECK(buffer[at + 2ul] == 0xf40f84a0ul);
+        CHECK(buffer[at + 4ul] == 0xf40f84c0ul);
+        CHECK(buffer[at + 6ul] == 0xf40f84a0ul);
+        CHECK(buffer[at + 8ul] == 0xf40f84c0ul);
+        at = find_context_last(buffer, stream.count, 0xa01aul);
+        CHECK(at != 0ul && buffer[at] == 63ul && buffer[at + 1ul] == 63ul);
+        at = find_context_last(buffer, stream.count, 0xa200ul);
+        CHECK(at != 0ul && (buffer[at] & 0x1ul) == 0x1ul);
+    }
+    draw.depth_32 = 0ul;
+    draw.stencil_enable = 0ul;
+    draw.stencil_func = 0ul;
+
+    /* Stencil over a linear depth (the boots 201-202 measurement only):
+     * refused. */
     draw.depth_pitch = 0ul;
     draw.depth_height = 0ul;
     draw.depth_linear = 1ul;
-    draw.stencil_low = 0x0f84c000ul;
     v9x_vi_pm4_init(&stream, buffer, 2048ul);
     stream.gfx9 = 1ul;
     CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_INVALID_ARGUMENT);
