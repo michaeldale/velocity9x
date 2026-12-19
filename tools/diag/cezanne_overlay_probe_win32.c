@@ -549,7 +549,11 @@ static int v9x_pre(void)
         v9x_text("Report", "Refused", "HUBP1 already unblanked");
         return 0;
     }
-    if ((v9x_result.after[11] & V9X_MPCC_IDLE) == 0ul ||
+    /* MPCC1 free: idle as the video BIOS leaves it, or with its top
+     * select 0Fh as a removal leaves it (its status then stays 0, never
+     * idle again, boots 240 and 242). */
+    if (((v9x_result.after[11] & V9X_MPCC_IDLE) == 0ul &&
+         (v9x_result.after[6] & V9X_MPCC_SEL_MASK) != V9X_MPCC_SEL_MASK) ||
         (v9x_result.after[12] & V9X_MPC_OUT_MUX) != 0ul) {
         v9x_text("Report", "Refused", "MPCC1 busy or OPP0 mux not MPCC0");
         return 0;

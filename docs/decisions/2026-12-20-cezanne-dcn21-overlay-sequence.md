@@ -204,6 +204,29 @@ those selects alone, or those selects combined with the gating, was not
 split. MPCC_IDLE never sets on this hardware in this state, so the
 probe no longer waits for it.
 
+## Phase 3, a rectangle (boot 242)
+
+`V9XOVL show 15 256 192 512 384`: a 512x384 surface (pitch 1024 bytes)
+over the desktop's middle quarter
+([run](../probe/cezanne-gta-sa-2026-12-19/V9XOVL-boot242-rect.INI)).
+- HUBP1's viewport was 512x384 (01800200h).
+- DPP1's RECOUT was mapped through pipe 0's 1024x768 to 2560x1440: start
+  (640, 360) (01680280h), size 1280x720 (02D00500h). The scaler stayed
+  in autoscale with the ratio registers 0, as pipe 0's.
+- Every batch ran, including the full removal (selects 0Fh, then blank
+  and gate after the pause).
+- Fifteen seconds in, HUBP1 read 800F0002h, with no underflow, though
+  the per-line timing (DLG) was copied from the full-width plane.
+- Afterwards the owner reported the desktop "normal". What the box looked
+  like comes in the owner's recording.
+
+Two earlier attempts that day: the first ran the old full-screen build
+by mistake (V9XOVL.EXE not redeployed). Its removal stopped before the
+gating, as on boot 240, and was finished with `blank` and `gate`. The
+second was refused by the pre-check: after a removal MPCC1 never reads
+idle again. The pre-check now also accepts MPCC1 with its top select
+0Fh.
+
 Still open: the bar order. Asked afterwards, the owner confirmed
 "white yellow green blue pink" from left to right, all colours light,
 with "a white space" at the top and the diagonal. The pattern has eight
