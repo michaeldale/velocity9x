@@ -32,9 +32,10 @@
  *   up B  (locked) HUBP1 unblanked, OPP 0's output mux to MPCC1. Split
  *         from A so the mux never names an MPCC whose pending selects
  *         have not been taken (MPCC1's reset ones point at itself).
- *   down  (locked) mux back to MPCC0, MPCC1's selects as found; after the
- *         update, HUBP1 blanked, its requests drained, VTG_SEL and both
- *         clock gates as found.
+ *   down  (locked) mux back to MPCC0, MPCC1's selects none (0Fh, as
+ *         Linux leaves an unused MPCC); ten seconds; once MPCC1 reads
+ *         idle, HUBP1 blanked, its requests drained, VTG_SEL and both
+ *         clock gates as found. Without the idle, the clocks stay on.
  *
  * Every write goes through OVL.VXD, which refuses any write outside pipe
  * 1, MPCC1, OPP 0's mux and OTG 0's lock. Results go to
@@ -142,6 +143,7 @@
  * (dcn21_scanout.h). */
 #define V9X_ROW_ALIGN                 256ul
 
+#define V9X_DOWN_PAUSE_MS             10000ul
 #define V9X_SHOW_SECONDS              8ul
 #define V9X_SHOW_MAX                  60ul
 
@@ -239,11 +241,7 @@ static DWORD v9x_config;
 /* What "pre" found; "down" puts it back. */
 static DWORD v9x_found_cntl;
 static DWORD v9x_found_clk;
-static DWORD v9x_found_top;
-static DWORD v9x_found_bot;
-static DWORD v9x_found_opp;
 static DWORD v9x_found_control;
-static DWORD v9x_found_lock_sel;
 static DWORD v9x_pipe0_low;
 static DWORD v9x_pipe0_high;
 static DWORD v9x_pipe0_viewport;
@@ -502,11 +500,7 @@ static int v9x_pre(void)
 
     v9x_found_cntl = v9x_result.after[4];
     v9x_found_clk = v9x_result.after[5];
-    v9x_found_top = v9x_result.after[6];
-    v9x_found_bot = v9x_result.after[7];
-    v9x_found_opp = v9x_result.after[8];
     v9x_found_control = v9x_result.after[9];
-    v9x_found_lock_sel = v9x_result.after[10];
     v9x_pipe0_low = v9x_result.after[13];
     v9x_pipe0_high = v9x_result.after[14];
     v9x_pipe0_viewport = v9x_result.after[15];
@@ -640,26 +634,34 @@ static void v9x_build_status(void)
     v9x_read(V9X_OTG0_MASTER_UPDATE_LOCK, "OTG0 lock");
 }
 
-/* down 1, under OTG 0's lock: out of the tree, selects as found. */
+/*
+ * down 1, under OTG 0's lock: out of the tree as mpc1_remove_mpcc and
+ * mpc1_mpc_init leave an unused MPCC, every select 0Fh (none). The first
+ * run (boot 239) put back the selects it found instead (top DPP1, bottom
+ * and OPP 1, the video BIOS's reset values), then gated DPP1's clock:
+ * MPCC1 read neither idle nor busy afterwards and the panel stayed black
+ * until a restart.
+ */
 static void v9x_build_down_1(void)
 {
     v9x_begin();
     v9x_lock();
     v9x_rmw(V9X_MPC_OUT0_MUX, ~V9X_MPC_OUT_MUX, 0ul, "OPP0 mux MPCC0");
-    v9x_rmw(V9X_MPCC1_TOP_SEL, 0ul, v9x_found_top, "MPCC1 top as found");
-    v9x_rmw(V9X_MPCC1_BOT_SEL, 0ul, v9x_found_bot, "MPCC1 bottom as found");
-    v9x_rmw(V9X_MPCC1_OPP_ID, 0ul, v9x_found_opp, "MPCC1 OPP as found");
+    v9x_rmw(V9X_MPCC1_TOP_SEL, 0ul, V9X_MPCC_SEL_MASK, "MPCC1 top none");
+    v9x_rmw(V9X_MPCC1_BOT_SEL, 0ul, V9X_MPCC_SEL_MASK, "MPCC1 bottom none");
+    v9x_rmw(V9X_MPCC1_OPP_ID, 0ul, V9X_MPCC_SEL_MASK, "MPCC1 OPP none");
     v9x_rmw(V9X_MPCC1_CONTROL, 0ul, v9x_found_control,
             "MPCC1 control as found");
-    v9x_rmw(V9X_MPCC1_UPDATE_LOCK_SEL, 0ul, v9x_found_lock_sel,
-            "MPCC1 lock select as found");
     v9x_unlock();
 }
 
-/* down 2, after the update: HUBP1 blanked and drained, clocks gated. */
+/* down 2, after the update: MPCC1 idle (mpc1_assert_idle_mpcc), then
+ * HUBP1 blanked and drained, clocks gated, MPCC1's lock select none. */
 static void v9x_build_down_2(void)
 {
     v9x_begin();
+    v9x_rmw(V9X_MPCC1_UPDATE_LOCK_SEL, 0ul, V9X_MPCC_SEL_MASK,
+            "MPCC1 lock select none");
     v9x_rmw(V9X_HUBP1_DCHUBP_CNTL, ~V9X_HUBP_BLANK_EN, V9X_HUBP_BLANK_EN,
             "HUBP1 blank");
     v9x_wait(V9X_HUBP1_DCHUBP_CNTL, V9X_HUBP_NO_OUTSTANDING_REQ,
@@ -895,9 +897,26 @@ static UINT v9x_show(DWORD seconds)
         code = 12u;
     }
     v9x_settle();
-    v9x_build_down_2();
-    if (!v9x_run("down 2")) {
+    v9x_build_status();
+    v9x_run("status after down 1");
+
+    /* Ten seconds with pipe 1 out of the tree but still clocked: if the
+     * panel goes black, it does so here or after down 2, and the owner
+     * can say which. */
+    Sleep(V9X_DOWN_PAUSE_MS);
+
+    /* The clocks are gated only once MPCC1 has gone idle: gating DPP1
+     * under an MPCC still reading it is the first run's suspect. */
+    v9x_begin();
+    v9x_wait(V9X_MPCC1_STATUS, V9X_MPCC_IDLE, V9X_MPCC_IDLE, "MPCC1 idle");
+    if (!v9x_run("MPCC1 idle")) {
+        v9x_text("Report", "Down2", "SKIPPED-MPCC1-NOT-IDLE");
         code = 13u;
+    } else {
+        v9x_build_down_2();
+        if (!v9x_run("down 2")) {
+            code = 14u;
+        }
     }
     v9x_build_status();
     v9x_run("status down");

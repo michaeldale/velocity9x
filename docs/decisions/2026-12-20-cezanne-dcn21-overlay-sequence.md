@@ -165,3 +165,18 @@ bars, at GPU address F4_0018_0000, pitch 2048 bytes
   recollection, or a wrong colour order (a channel swap would move
   bars). Frame, diagonal and bar order are to be checked on a watched
   rerun. Agent screenshots read the GDI shadow and show no overlay.
+- **After removal the panel stayed black** ("I don't see anything now",
+  then "I write blind"); the owner restarted. Windows kept running (the
+  agent answered). Read after it: the mux at 0 (MPCC0), MPCC0 untouched,
+  HUBP0 unchanged, MPCC1 restored to the selects found (top DPP1, bottom
+  1, OPP 1) and MPCC1_STATUS 0, neither idle nor busy.
+  Hypotheses, neither yet tested:
+  - (a) MPCC1 was left wired to DPP1 when DPP1's clock was gated, and
+    stalled the MPC. Linux's removal sets every select to 0Fh and waits
+    for MPCC_IDLE before blanking the plane (mpc1_remove_mpcc,
+    mpc1_assert_idle_mpcc); this run did neither.
+  - (b) Switching OPP 0's mux back from MPCC1 is itself what blanks the
+    output.
+  The probe now removes as Linux does (selects 0Fh) and waits 10 s
+  before gating the clocks. It gates them only once MPCC1 reads idle,
+  so the owner can say at which step the picture is lost.
