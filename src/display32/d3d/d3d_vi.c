@@ -100,10 +100,14 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_limits = {
 };
 
 /*
- * The Carrizo's (GFX8): the plain device with two texture stages, over
- * si_shader.h's GFX9 TL2 VS, whose words are GCN 3's (vi_cp.c). Step 1 of
- * docs\plans\ati-carrizo-dx9-3dmark03.md; the Oland's other limits follow
- * one step at a time, each after its gate on the t630.
+ * The Carrizo's (GFX8): two texture stages over si_shader.h's GFX9 TL2
+ * VS, whose words are GCN 3's (vi_cp.c), step 1 of docs\plans\
+ * ati-carrizo-dx9-3dmark03.md; pixel shaders and the DirectX 9 blend,
+ * bias, sampler, size and point features, step 2. The Oland's other
+ * limits follow one step at a time, each after its gate on the t630:
+ * alpha targets (3), stencil (4), DXT (5), cubes, volumes and L16 (6),
+ * indexed draws (7). Without stencil and volumes the PS 3.0 list is not
+ * whole, so the core claims PS 2.0 (d3d_core.c).
  */
 static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_carrizo_limits = {
     16ul,           /* target_bits_per_pixel */
@@ -126,10 +130,23 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_carrizo_limits = {
     0ul,            /* centre_in_engine */
     2ul,            /* texture_stages: the TL2 VS */
     1ul,            /* guard_band_ddi6 */
-    0ul,            /* dxt_textures */
+    0ul,            /* dxt_textures: step 5 */
     0ul,            /* modulate2x */
     0ul,            /* bump_luminance */
-    V9X_D3D_VI_CHUNK_TRIANGLES /* batch_triangles: the CP's chunk */
+    V9X_D3D_VI_CHUNK_TRIANGLES, /* batch_triangles: the CP's chunk */
+    0ul,            /* indexed_pool_vertices: step 7 */
+    0ul,            /* indexed_two_units: step 7 */
+    0ul,            /* stencil_bits: step 4 */
+    /* dx9_features: the Oland's, less STENCIL (step 4) and VOLUME
+     * (step 6); PS30 names the lowering, claimed with the whole list */
+    V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER |
+        V9X_D3D_DX9_SIZE | V9X_D3D_DX9_POINT | V9X_D3D_DX9_PS30,
+    0ul,            /* alpha_targets: step 3 */
+    0ul,            /* luminance16: step 6 */
+    0ul,            /* depth32_shift */
+    0ul,            /* color_input: as the Oland's */
+    0ul,            /* specular_fog_program */
+    1ul             /* cube_textures_off: step 6 */
 };
 
 /*
@@ -3614,8 +3631,9 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi = {
     v9x_d3d_vi_unlock_surface
 };
 
-/* The Carrizo's: the same functions under its own limits (step 1 of
- * docs\plans\ati-carrizo-dx9-3dmark03.md: two stages). */
+/* The Carrizo's: the Oland's functions under its own limits (docs\plans\
+ * ati-carrizo-dx9-3dmark03.md: two stages in step 1, pixel shaders and
+ * DDI 9 in step 2). The built pixel shaders run as GCN 3 words. */
 const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_carrizo = {
     &v9x_d3d_vi_carrizo_limits,
     v9x_d3d_vi_texture_format,
@@ -3630,7 +3648,13 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_carrizo = {
     0,                                  /* draw_tnl */
     0,                                  /* tnl_available */
     v9x_d3d_vi_lock_surface,
-    v9x_d3d_vi_unlock_surface
+    v9x_d3d_vi_unlock_surface,
+    v9x_d3d_vi_draw_shader,             /* draw_shader: step 2 */
+    0,                                  /* surface_written */
+    1ul,                                /* ddi9 */
+    v9x_d3d_vi_draw_shader9,            /* draw_shader9: step 2 */
+    v9x_d3d_vi_texture_level,           /* texture_level: DDI 9's chains */
+    0                                   /* texture_write_cells: step 5 */
 };
 
 /* The Oland's: the same functions under its two-stage limits, and pixel

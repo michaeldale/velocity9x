@@ -106,9 +106,11 @@ static void v9x_carrizo_fill_engine(unsigned long framebuffer_linear_base,
                    V9X_DD_ENGINE_CAP_FLIP;
     /* Direct3D through the graphics CP (d3d_vi.c, engines\vi_cp.c), whose
      * ring, shaders and vertices share the window with SDMA's ring: only
-     * when the mini-VDD mapped all of it. */
+     * when the mini-VDD mapped all of it. DDI 8 for the pixel shaders the
+     * HAL builds in GCN 3 words (step 2 of docs\plans\
+     * ati-carrizo-dx9-3dmark03.md), as oland_engine16.c stamps it. */
     if (bytes >= V9X_CARRIZO_RING_WINDOW_BYTES) {
-        *engine_caps |= V9X_DD_ENGINE_CAP_D3D;
+        *engine_caps |= V9X_DD_ENGINE_CAP_D3D | V9X_DD_ENGINE_CAP_D3D_DDI8;
     }
     (void)v9x_ati_write_combine_window_leaf(ring, bytes);
     *ring_linear_base = ring;
