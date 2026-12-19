@@ -1848,6 +1848,35 @@ static void v9x_d3d_textures_destroy_context(DWORD context)
 }
 
 /*
+ * A surface is going away; no context may still draw into it or depth-test
+ * against it. The runtime can destroy a context's render target before the
+ * context: GTA San Andreas did as it closed on M-VEYK4N (boot 237), and
+ * V9xD3dContextDestroy's lookup then re-read the target's address
+ * (v9x_d3d_refresh_target) from the freed surface and faulted in
+ * v9x_surface_offset (V9XTRACE.INI: C0000005 at its eleventh byte, EAX
+ * the surface DestroySurface had just been given; docs\issues\
+ * 2026-12-19-cezanne-gta-sa-quits-before-menu.md). A context left without
+ * a target draws nothing until SetRenderTarget names one, as a raw
+ * context starts.
+ */
+void v9x_d3d_contexts_forget_surface(const V9X_DD_SURFACE_LCL *surface)
+{
+    DWORD index;
+
+    if (surface == 0) {
+        return;
+    }
+    for (index = 0ul; index < V9X_D3D_CONTEXT_COUNT; ++index) {
+        if (v9x_d3d_contexts[index].target == surface) {
+            v9x_d3d_contexts[index].target = 0;
+        }
+        if (v9x_d3d_contexts[index].zbuffer == surface) {
+            v9x_d3d_contexts[index].zbuffer = 0;
+        }
+    }
+}
+
+/*
  * A surface is going away; no texture record may still name it.
  *
  * Not part of the context lifetime, and that is the point. An application can

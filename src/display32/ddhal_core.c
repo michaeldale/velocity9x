@@ -1970,6 +1970,8 @@ DWORD __stdcall V9xHalDestroySurface(V9X_DDHAL_DESTROYSURFACEDATA *data)
             (const V9X_DD_SURFACE_LCL *)data->lpDDSurface);
         v9x_d3d_textures_forget_surface(
             (const V9X_DD_SURFACE_LCL *)data->lpDDSurface);
+        v9x_d3d_contexts_forget_surface(
+            (const V9X_DD_SURFACE_LCL *)data->lpDDSurface);
         /* A placed Gen3 block may still be named by a submitted batch. Keep
          * it allocated unless completion was observed: leaking after a lost
          * completion channel is safer than handing live storage to a new

@@ -1222,6 +1222,10 @@ void v9x_d3d_alpha_mask_forget(const V9X_DD_SURFACE_LCL *surface);
  * moment: a record outlives the context that created it now, so a destroyed
  * surface has to be what ends one. */
 void v9x_d3d_textures_forget_surface(const V9X_DD_SURFACE_LCL *surface);
+/* And every context whose render target or Z buffer it is: the runtime may
+ * destroy those before the context, whose later lookups re-read the
+ * target's address (v9x_d3d_contexts_forget_surface, d3d_core.c). */
+void v9x_d3d_contexts_forget_surface(const V9X_DD_SURFACE_LCL *surface);
 /*
  * Surface memory an engine lays out itself. CreateSurface asks the engine
  * first and returns what it answers: DRIVER_HANDLED with every surface of
