@@ -608,11 +608,83 @@ static void v9x_offset_key(char *key, const char *prefix, DWORD offset)
     v9x_hex(key + lstrlenA(prefix), offset, 5);
 }
 
+/*
+ * /overlay: the registers the DCN 2.1 overlay's Phase 0 reads instead of
+ * the audio list, as ranges (start, limit exclusive) the VxD's windows
+ * match (docs\decisions\2026-12-20-cezanne-dcn21-overlay-sequence.md).
+ * No DPP1 register: read with DPP1's clock off one can hang the chip.
+ */
+struct v9x_rnau_range {
+    DWORD start;
+    DWORD limit;
+};
+
+static const struct v9x_rnau_range v9x_overlay_ranges[] = {
+    { 0x00564ul, 0x0056Cul },   /* DPPCLK0/1_DTO_PARAM */
+    { 0x005D8ul, 0x005DCul },   /* DPPCLK_DTO_CTRL */
+    { 0x0D500ul, 0x0D520ul },   /* DOMAIN0-3 PG_CONFIG, PG_STATUS */
+    { 0x0D5C8ul, 0x0D5CCul },   /* DC_IP_REQUEST_CNTL */
+    { 0x0EA94ul, 0x0EAE0ul },   /* HUBP0 */
+    { 0x0EB1Cul, 0x0ECB4ul },   /* HUBPREQ0, HUBPRET0 control */
+    { 0x0EE04ul, 0x0EE50ul },   /* HUBP1 */
+    { 0x0EE8Cul, 0x0F024ul },   /* HUBPREQ1, HUBPRET1 control */
+    { 0x10614ul, 0x10618ul },   /* DPP_TOP0_DPP_CONTROL */
+    { 0x1063Cul, 0x10644ul },   /* CNVC_CFG0 */
+    { 0x106B0ul, 0x10730ul },   /* DSCL0 */
+    { 0x10768ul, 0x107A4ul },   /* CM0 control, ICSC, gamut */
+    { 0x107DCul, 0x107E0ul },   /* CM0 DGAM control */
+    { 0x10988ul, 0x1098Cul },   /* CM0 memory power */
+    { 0x11CC4ul, 0x11D00ul },   /* MPCC0 */
+    { 0x11D30ul, 0x11D6Cul },   /* MPCC1 */
+    { 0x12114ul, 0x12118ul },   /* MPC_OUT0_MUX */
+    { 0x121B8ul, 0x121BCul },   /* MPCC_OGAM0 mode */
+    { 0x122BCul, 0x122C0ul },   /* MPCC_OGAM1 mode */
+    { 0x1412Cul, 0x14130ul },   /* OTG0 master update lock */
+    { 0x14140ul, 0x14144ul }    /* OTG0 global control 0 */
+};
+
+#define V9X_OVERLAY_RANGE_COUNT \
+    (sizeof(v9x_overlay_ranges) / sizeof(v9x_overlay_ranges[0]))
+
+static int v9x_overlay_mode(void)
+{
+    const char *line = GetCommandLineA();
+    int i;
+
+    for (i = 0; line[i] != '\0'; ++i) {
+        if (line[i] == '/' && lstrcmpiA(line + i, "/overlay") == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void v9x_request_build_overlay(void)
+{
+    DWORD range;
+    DWORD offset;
+
+    v9x_request.count = 0ul;
+    v9x_text("Report", "Mode", "overlay");
+    for (range = 0ul; range < V9X_OVERLAY_RANGE_COUNT; ++range) {
+        for (offset = v9x_overlay_ranges[range].start;
+             offset < v9x_overlay_ranges[range].limit &&
+             v9x_request.count < V9X_RNAU_OFFSET_MAX;
+             offset += 4ul) {
+            v9x_request.offsets[v9x_request.count++] = offset;
+        }
+    }
+}
+
 static void v9x_request_build(void)
 {
     char key[24];
     DWORD index;
 
+    if (v9x_overlay_mode()) {
+        v9x_request_build_overlay();
+        return;
+    }
     v9x_request.count = 0ul;
     for (index = 0ul; index < V9X_REGISTER_COUNT; ++index) {
         v9x_request.offsets[v9x_request.count++] = v9x_registers[index].offset;

@@ -40,7 +40,9 @@ running), so pipe 1 can be that overlay.
 
 ## Phases
 
-0. **Read pipe 1, DPP1, MPC and the power gates on the card**, read
+0. **Read pipe 1, DPP1, MPC and the power gates on the card** (done
+   2026-12-20, boot 239: powered, DTOs off, desktop scaled 1024x768 to
+   2560x1440 by pipe 0; [record](../decisions/2026-12-20-cezanne-dcn21-overlay-sequence.md)), read
    only (V9XRNAU grows the registers Phase 1 names). Gate: the state the
    video BIOS leaves, recorded; nothing written.
 1. **The bring-up sequence from Linux DC** (dcn20/dcn21 hwseq, hubp,
@@ -48,7 +50,8 @@ running), so pipe 1 can be that overlay.
    viewport, the DLG/TTU/RQ minimum for a linear surface, DPP bypass and
    scaler, MPC tree insertion and removal; which pixel formats HUBP takes
    (packed 4:2:2 or 4:2:0 only). Written up as a decision record before
-   any write. (Research running 2026-12-19.)
+   any write. (Done 2026-12-20 from source, same record: no packed 4:2:2
+   in DC; position is DPP1's RECOUT; DPP clock before any DPP1 access.)
 2. **A plane on the card, outside DirectDraw**: a probe (V9XOVL) that
    puts an unscaled ARGB8888 rectangle from the heap on top of the
    desktop through pipe 1, holds it for a few seconds, and takes it down,

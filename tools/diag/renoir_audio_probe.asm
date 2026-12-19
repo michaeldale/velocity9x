@@ -310,6 +310,33 @@ RAWindows label dword
     dd 0167C0h, 0167DCh ; DP4_DP_SEC_FRAMING4 .. DP4_DP_SEC_PACKET_CNTL
     dd 01684Ch, 016850h ; DP4_DP_SEC_CNTL2
     dd 016858h, 01685Ch ; DP4_DP_SEC_CNTL5
+    ; The overlay's Phase 0 (V9XRNAU /overlay, 2026-12-20,
+    ; docs\decisions\2026-12-20-cezanne-dcn21-overlay-sequence.md): what
+    ; pipe 1 needs and pipe 0 has. DPP1 (DPP_TOP1, CNVC1, DSCL1, CM1) is
+    ; left out on purpose: a DPP register read with the DPP's clock off
+    ; can hang the chip (Linux dccg21_update_dpp_dto), and whether DPP1 is
+    ; clocked is what this read is to find out.
+    dd 000564h, 00056Ch ; DPPCLK0_DTO_PARAM, DPPCLK1_DTO_PARAM
+    dd 0005D8h, 0005DCh ; DPPCLK_DTO_CTRL
+    dd 00D500h, 00D520h ; DOMAIN0..3_PG_CONFIG, _STATUS
+    dd 00D5C8h, 00D5CCh ; DC_IP_REQUEST_CNTL
+    dd 00EA94h, 00EAE0h ; HUBP0 surface config .. HUBPREQ_DEBUG
+    dd 00EB1Ch, 00ECB4h ; HUBPREQ0 pitch .. HUBPRET0_HUBPRET_CONTROL
+    dd 00EE04h, 00EE50h ; HUBP1 surface config .. HUBPREQ_DEBUG
+    dd 00EE8Ch, 00F024h ; HUBPREQ1 pitch .. HUBPRET1_HUBPRET_CONTROL
+    dd 010614h, 010618h ; DPP_TOP0_DPP_CONTROL
+    dd 01063Ch, 010644h ; CNVC_CFG0 surface pixel format, format control
+    dd 0106B0h, 010730h ; DSCL0 SCL_MODE .. MEM_PWR_CTRL
+    dd 010768h, 0107A4h ; CM0 CM_CONTROL .. gamut remap control
+    dd 0107DCh, 0107E0h ; CM0 CM_DGAM_CONTROL
+    dd 010988h, 01098Ch ; CM0 CM_MEM_PWR_CTRL
+    dd 011CC4h, 011D00h ; MPCC0 TOP_SEL .. STATUS
+    dd 011D30h, 011D6Ch ; MPCC1 TOP_SEL .. STATUS
+    dd 012114h, 012118h ; MPC_OUT0_MUX
+    dd 0121B8h, 0121BCh ; MPCC_OGAM0_MPCC_OGAM_MODE
+    dd 0122BCh, 0122C0h ; MPCC_OGAM1_MPCC_OGAM_MODE
+    dd 01412Ch, 014130h ; OTG0_OTG_MASTER_UPDATE_LOCK
+    dd 014140h, 014144h ; OTG0_OTG_GLOBAL_CONTROL0
 ; Counted from the table, not written by hand: a literal 178 outlived the
 ; Phase 0 windows added above it and the scan stopped short of DP3
 ; (2026-12-12, RefusedOffset=163C0).

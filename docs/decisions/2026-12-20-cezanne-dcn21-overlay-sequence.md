@@ -1,0 +1,138 @@
+# The DCN 2.1 overlay sequence, from Linux DC (not yet run)
+
+Date: 2026-12-20. Phase 1 of
+[the overlay plan](../plans/ati-cezanne-dcn21-overlay.md). Everything here
+is a reading of Linux v6.12's display core (drivers/gpu/drm/amd/display/
+dc: hwss dcn20/dcn21, hubp dcn10/20/21, dpp dcn10/20, mpc dcn10/20, dccg
+dcn21; dcn_2_1_0_offset.h and _sh_mask.h). None of it has touched the
+card. Byte offsets are (index + segment base) x 4 with DCN_BASE 12h,
+C0h, 34C0h (renoir_ip_offset.h); the checks against offsets already
+measured agree (HUBPREQ0 primary address 0EB28h, HUBP0 DCHUBP_CNTL
+0EACCh, OTG0_CONTROL 14004h). The DPP clock DTOs are the only registers
+here in base index 1.
+
+## Strides
+
+Pipe 1 is pipe 0 plus: HUBP/HUBPREQ/HUBPRET +370h, DPP_TOP/CNVC/DSCL/CM
++5ACh, MPCC +6Ch. Fields are the same for every pipe.
+
+## Bring-up (dcn20_program_pipe, dcn20_enable_plane, dcn20_update_dchubp_dpp)
+
+0. OTG0 master update lock (OTG0_OTG_GLOBAL_CONTROL0 14140h
+   OTG_MASTER_UPDATE_LOCK_SEL 0; OTG0_OTG_MASTER_UPDATE_LOCK 1412Ch bit
+   0, wait for bit 8). Everything below takes effect at the next
+   VUPDATE after the unlock.
+1. Power: DC_IP_REQUEST_CNTL 0D5C8h bit 0 = 1; DOMAIN3_PG_CONFIG 0D518h
+   (DPP1) POWER_GATE bit 8 = 0, wait DOMAIN3_PG_STATUS 0D51Ch [31:30] =
+   0; DOMAIN2 (HUBP1) 0D510h/0D514h the same; IP_REQUEST_EN = 0.
+   POWER_FORCEON (bit 0) set by the BIOS keeps a domain on regardless.
+2. HUBP1 clock (HUBP1_HUBP_CLK_CNTL 0EE40h bit 0), the DEDCN21-133 bit
+   (HUBP1_HUBPREQ_DEBUG 0EE4Ch = 1 << 26), and HUBP0's system aperture
+   and L1 TLB copied (0EF4Ch, 0EF50h, 0EF84h).
+3. **DPP clock before any DPP1 register**: DPP_TOP1_DPP_CONTROL 10BC0h
+   bit 4; DPPCLK1_DTO_PARAM 00568h (copy DPPCLK0's 00564h);
+   DPPCLK_DTO_CTRL 005D8h bit 4. dccg21_update_dpp_dto warns of a hard
+   hang on a DPP register access with no clock.
+4. HUBP1: VTG_SEL 0 (OTG0) in DCHUBP_CNTL 0EE3Ch; HUBPREQ_DEBUG_DB
+   0EE48h = 1 << 8; then the requestor, deadline and TTU registers
+   (below).
+5. DPP1 format: CNVC_CFG1_FORMAT_CONTROL 10BECh, CNVC_SURFACE_PIXEL_FORMAT
+   10BE8h; input CSC bypass for RGB (CM1_CM_ICSC_CONTROL 10D18h = 0) or
+   BT.709 coefficients for YCbCr; DPP memory power (10F34h, 10CD8h,
+   10CCCh).
+6. MPC: MPCC1 TOP_SEL 11D30h = 1, BOT_SEL 11D34h = 0, OPP_ID 11D38h =
+   0, UPDATE_LOCK_SEL 11D44h = 0, CONTROL 11D3Ch (TOP_BOT_BLENDING,
+   global alpha FFh for opaque), gains 11D48h-11D50h = 1F000h;
+   MPC_OUT0_MUX 12114h = 1. MPCC0 stays. Linux inserts at the bottom; the
+   overlay needs the insert-above path.
+7. **Position and size are DPP1's scaler output**: DSCL1_RECOUT_START
+   10CB4h, _SIZE 10CB8h, DSCL1_MPC_SIZE 10CBCh (the stream's active
+   size); outside RECOUT the MPCC shows pipe 0. Unscaled: DSCL_MODE 0
+   (444 bypass), autocal and control 0, line buffer configured anyway.
+   Upscale: mode 1 (RGB), ratios (src/dst x 2^24) and inits ((ratio +
+   taps + 1) / 2), 2 taps with the hard-coded coefficients
+   (DSCL_2TAP_CONTROL 10C68h), avoiding the coefficient RAM.
+8. Viewport (source rectangle): HUBP1 PRI_VIEWPORT_START/DIMENSION
+   0EE14h/0EE18h and the SEC copies 0EE24h/0EE28h.
+9. Surface: no DCC (0EED8h), linear (TILING_CONFIG 0EE0Ch = 0),
+   ADDR_CONFIG copied, pitch in pixels less one (0EE8Ch; linear pitch
+   "32 pixel aligned" by dc_hw_types.h, unverified), pixel format
+   (0EE04h).
+10. Address: FLIP_CONTROL 0EEDCh vsync flip, VMID settings copied, high
+    then low (0EE9Ch, 0EE98h).
+11. Unblank: DCHUBP_CNTL BLANK_EN and TTU_DISABLE 0.
+12. Colour management as pipe 0's; the output gamma (MPCC OGAM) moves to
+    the top MPCC (inferred, not measured).
+13. Unlock; poll FLIP_PENDING clear.
+
+Removal (dcn10_plane_atomic_disconnect, mpc1_remove_mpcc,
+dcn20_plane_atomic_disable): lock, MPC_OUT0_MUX 0, MPCC1 selects 0Fh,
+unlock, wait MPCC1_MPCC_STATUS idle, blank HUBP1 and wait for no
+outstanding requests, HUBP and DPP clocks off, power gates back on.
+
+## Pixel formats
+
+Codes shared by HUBP and CNVC: ARGB1555 1, RGB565 3, ARGB8888 8,
+AYCrCb8888 (packed 4:4:4) 12, NV12 65, P010 67, and others. **No packed
+4:2:2 (YUY2, UYVY) exists in DC.** The overlay offers RGB formats first;
+YUY2 would need a CPU conversion to AYCrCb8888 (byte order unverified).
+
+## Request timing (DLG, TTU, RQ)
+
+DC writes every one of them (hubp21_program_requestor,
+hubp2_program_deadline, hubp2_setup_interdependent) from the DML. For a
+linear plane on the same OTG most can be copied from pipe 0: the RQ
+sizes, the timing-only ones (REF_FREQ_TO_PIX_FREQ, DST_DIMENSIONS,
+BLANK_OFFSET, the QoS watermarks and levels). The per-line delivery
+deadlines (PER_LINE_DELIVERY 0EFE4h and _PRE) scale with the plane's
+width: copying the full-screen value gives a later deadline than a
+narrower plane needs, the underflow direction. Prefetch, VBLANK and FLIP
+parameters copied for want of the DML (a guess). DCN 2.1's VBLANK_5/6
+and FLIP_3/4 are not double-buffered.
+
+## Hazards
+
+Watermarks are global and sized for one plane, so heavy memory traffic
+could underflow the overlay (HUBP_UNDERFLOW_STATUS in DCHUBP_CNTL
+[30:28], cleared by bit 31). The cursor is per pipe: for it to show over
+the overlay HUBP1's and DPP1's cursors must be programmed too. No DMCUB
+cooperation is needed for these steps on DCN 2.1 (its surface-flip
+workaround and hardware lock are off for this ASIC).
+
+## Phase 0 on the card (boot 239, read only)
+
+`V9XRNAU /overlay` (new mode; RNAU.VXD's windows grew to match) read 341
+registers on M-VEYK4N at the 1024x768x16 desktop: no hang, all accepted
+([capture](../probe/cezanne-gta-sa-2026-12-19/V9XRNAU-boot239-overlay-phase0.INI)).
+DPP1's block was not read.
+
+- **Power**: DOMAIN0-3 PG_CONFIG 0 (not gated, not forced) and
+  PG_STATUS 10000000h each (PGFSM_PWR_STATUS 0: on). Pipe 1 needs no
+  ungating. DC_IP_REQUEST_CNTL is 1 as the BIOS left it.
+- **DPP clocks**: DPPCLK0 and DPPCLK1 DTO_PARAM 0 and DPPCLK_DTO_CTRL 0:
+  the DTOs are off for pipe 0 too, so the DPP clock is the global one and
+  pipe 1 should need only DPP_TOP1_DPP_CONTROL's DPP_CLOCK_ENABLE (pipe
+  0's DPP_TOP0 reads F0000010h, bit 4 set). Not yet tried.
+- **HUBP1**: DCHUBP_CNTL 000F001Bh (blanked, no outstanding requests,
+  VTG_SEL 1: OTG1), HUBP_CLK_CNTL 00500000h (clock off), surface
+  format 8 left over, pitch and address 0. HUBP0: DCHUBP_CNTL
+  100F0002h, CLK_CNTL 00F11111h.
+- **Request sizes**: DCHUBP_REQ_SIZE_CONFIG HUBP0 055D0300h, HUBP1
+  055D1B00h (they differ); DCN_EXPANSION_MODE 55h both.
+- **MPC**: MPCC0 TOP_SEL 0, OPP_ID 0, CONTROL FFFF0461h; MPCC1 TOP_SEL
+  1, BOT_SEL 1, OPP_ID 1, CONTROL FFFF0461h, STATUS 1 (idle); MPC_OUT0_MUX
+  0. Both MPCC OGAM modes 0 (bypass), so the output gamma does not move
+  with the top MPCC.
+- **The desktop is scaled by pipe 0**: HUBP0's viewport 1024x768
+  (0EAA8h 03000400h) and DSCL0 SCL_MODE 1 (RGB scaling) with RECOUT and
+  MPC_SIZE 2560x1440 (05A00A00h): the panel runs 2560x1440 and the
+  video BIOS stretches every mode to it. So the overlay's RECOUT is in
+  2560x1440 coordinates, and DPP1's scaler is needed for every overlay,
+  not only for a stretched one: a rectangle in desktop pixels maps by the
+  same factors (2.5 and 1.875 here).
+
+## Next
+
+Phase 2: V9XOVL puts an unscaled-source rectangle up through pipe 1
+with DSCL1 scaling it by pipe 0's factors, at a fixed place, for a few
+seconds; DPP1's clock enabled before any DPP1 register is touched.
