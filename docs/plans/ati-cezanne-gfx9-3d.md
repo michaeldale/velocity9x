@@ -79,6 +79,32 @@ Phase 3 step 3, linear depth: **measured at boots 201-202** (2026-12-18, same re
 
 **Decision 2 taken (Michael, 2026-12-19): port addrlib's GFX9 Z equations.** Done in source the same day: `gfx9_zorder.c` is addrlib's SW_4KB_Z equation (swizzle mode 4, the smallest Z-order mode addrlib allows for depth, no pipe or bank XOR, so independent of GB_ADDR_CONFIG); its host test checks every element of a multi-block surface at 1, 2, 4 and 8-byte elements against a port of addrlib's other route (Morton generation in HwlComputeSurfaceAddrFromCoordTiled). `vi_3d.c` gives GFX9 depth SW_MODE 4 unless `depth_linear`; the HAL's depth check draws a sloped plane crossed by a flat rectangle at 0.5 and reads every element back through the equation, with the rest of a 16 KiB cleared span required untouched. **Measured at boot 206** (2026-12-19, record `2026-12-12-cezanne-first-3d-rectangle.md`): DEPTH-OK for Z16 and Z24, every element exact through the equation, nothing written outside the surface. Phase 3 is done. CPU locks of a Z buffer (Phase 5) use the same equation.
 
+Phase 4, the GFX9 shader words: **done in source** (2026-12-19, [record](../decisions/2026-12-19-gfx9-shader-words.md)). Checked against Mesa's aco opcode table and LLVM's GFX9 assembler tests: every word is GCN 3's but `v_movrels_b32`, which GFX9 dropped. ps_3_0's `v#[aL]` uses GPR index mode on GFX9; the host model runs GFX9's rules for it. Not run on the card (needs Phase 5).
+
+Phase 5, mapped 2026-12-19 (code read, nothing built). `d3d_vi.c` is
+mostly engine-neutral, but every engine call goes to `vi_cp.c`, which
+refuses a non-VI engine (`v9x_vi_cp_mapped`) and whose `start` runs the
+whole VI bring-up. Its fixed window offsets (fence and shaders at
+14000h/15000h, ring at 100000h) land on the Cezanne's SDMA ring and
+firmware staging; the Cezanne's window is free from 200000h. In order:
+
+1. A CP submit adapter in `eng_soc15.c` over the running CP: ring room
+   checked against the read-pointer writeback, a fence and shader slots
+   (the GFX9 TL VS) and the vertex arena from 200000h, GFX9's HDP flush,
+   and invalidate before a fence read. `vi_cp.c`'s entry points dispatch
+   to it by engine type.
+2. Ordering against SDMA: drain the CP before SDMA work and in
+   `wait_idle` and the heap flip; settle SDMA before a CP batch.
+3. `d3d_vi.c`: `stream->gfx9` on `ATI_SOC15`.
+4. `d3d_vi_map.c`: GFX9 textures at tile index 0, one level (vi_3d.c's
+   GFX9 refusals); render targets and textures at 256-byte rows until
+   other pitches are measured (only 256 has run on the card).
+5. `d3d_select.c`: `ATI_SOC15` to the VI device on `CAP_D3D`; then
+   `cezanne_engine16.c` stamps `CAP_D3D`.
+6. Before depth: Z surfaces on SW_4KB_Z blocks and Z locks through
+   `gfx9_zorder.c` in place of the 1D detile (`d3d_vi.c`'s
+   `tiled_depth`/`convert_depth`).
+
 Phase 1's open cases, 2026-12-18: after the owner's full-screen DOS box (boot 200) the next scratch check passed (CP-RUNNING, read pointer equal to write pointer). A run of half an hour (boot 202): check 6 passed at 31 minutes' uptime (same record).
 
 Phase 2, the first draw: **done at boot 159** (2026-12-12): a solid

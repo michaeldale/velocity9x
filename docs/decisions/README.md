@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-19 GFX9 shader words: every opcode vi_shader.c, vi_ps11.c and vi_ps20.c emit has GCN 3's number on the Cezanne except v_movrels_b32, which GFX9 dropped (its 37h is v_screen_partition_4se_b32); ps_3_0's v#[aL] now uses GPR index mode there, host-tested, not run on the card](2026-12-19-gfx9-shader-words.md)
 - [2026-12-18 Cezanne: DCN 2.1 scans 256-byte rows; ReBIOS's 800x600x16 (1664) and 1600x1200x16 (3200) sheared while memory and HUBP0 agreed on the pitch, 800x600x32 (3328) did not; the row now rounds every pitch up to 256 and ReBIOS's 4F06h set takes it; owner confirmed both modes on boot 199](2026-12-18-cezanne-scanout-pitch-256.md)
 - [2026-12-18 PS 2.0 wide vertices cached per draw: 3DMark03 790 to 826 on the 4570, V9XD9 identical; two 3DMark03 start failures on the way not explained](2026-12-18-ps9-gather-cache.md)
 - [2026-12-17 1.9.0 release checks on `911e582a`: nine machines, every probe passes but known failures on the RIVA 128ZX, the HD 4000 and the Voodoo5; the HD 7570 and the Voodoo5 did not come back from their first restart, and run it since](2026-12-17-1.9.0-release-checks.md)

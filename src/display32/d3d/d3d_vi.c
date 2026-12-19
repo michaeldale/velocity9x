@@ -439,6 +439,13 @@ static int v9x_d3d_vi_gfx6(void)
     return (v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_VI_OLAND) != 0ul;
 }
 
+/* The Cezanne (GFX9): built pixel shaders read v#[aL] through GPR index
+ * mode (vi_ps20.h). */
+static int v9x_d3d_vi_gfx9(void)
+{
+    return v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_SOC15;
+}
+
 static void v9x_d3d_vi_stream_init(struct v9x_vi_pm4 *stream)
 {
     v9x_vi_pm4_init(stream, v9x_d3d_vi_stream, V9X_D3D_VI_STREAM_DWORDS);
@@ -1786,6 +1793,7 @@ static V9X_D3D_VI_PS9_ENTRY *v9x_d3d_vi_ps9_entry(
     desc.alpha_func = alpha_func;
     desc.cube = cube;
     desc.projected = projected;
+    desc.gfx9 = v9x_d3d_vi_gfx9() ? 1ul : 0ul;
     max1x.f = V9X_D3D_CAPS9_PS1X_MAX;
     desc.max1x = max1x.bits;
     entry->at = entry->code;

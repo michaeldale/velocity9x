@@ -633,6 +633,14 @@ int v9x_gcn_sim_run(struct v9x_gcn_sim *sim, const v9x_u32 *code,
         pair[0] = sim->vcc[0];
         pair[1] = sim->vcc[1];
 
+        /* Under GPR index mode only VOP1 (checked below) and SALU words
+         * (10xxxxxx) are modelled; anything else would need the mode's
+         * offset applied, which the model does not do. */
+        if (sim->gpr_idx != 0ul && (word & 0xfe000000ul) != 0x7e000000ul &&
+            (word & 0xc0000000ul) != 0x80000000ul) {
+            return sim_fail(sim, pc, "GPR index mode across a non-VOP1");
+        }
+
         /* VOPC 0111110 and VOP1 0111111, then VOP2 (bit 31 clear). */
         if ((word & 0xfe000000ul) == 0x7c000000ul) {
             op = (word >> 17) & 0xfful;
@@ -651,10 +659,14 @@ int v9x_gcn_sim_run(struct v9x_gcn_sim *sim, const v9x_u32 *code,
             op = (word >> 9) & 0xfful;
             fields[0] = word & 0x1fful;
             /* v_movrels_b32 (37h): vdst = the VGPR M0 past src0, in each
-             * lane EXEC has (GCN 3 ISA, VOP1). */
+             * lane EXEC has (GCN 3 ISA, VOP1). GFX9 has no v_movrels; its
+             * 37h is v_screen_partition_4se_b32 (vi_shader.h). */
             if (op == 0x37ul) {
                 v9x_u32 from;
 
+                if (sim->gfx9 != 0ul) {
+                    return sim_fail(sim, pc, "v_movrels on GFX9");
+                }
                 if (fields[0] < SIM_SRC_VGPR) {
                     return sim_fail(sim, pc, "v_movrels source");
                 }
@@ -670,6 +682,18 @@ int v9x_gcn_sim_run(struct v9x_gcn_sim *sim, const v9x_u32 *code,
                 }
                 pc += 1ul;
                 continue;
+            }
+            /* GPR index mode SRC0: the first source M0[7:0] VGPRs on.
+             * Only a VGPR v_mov_b32 is modelled under it; ps20 emits no
+             * other. */
+            if (sim->gpr_idx != 0ul) {
+                if (op != 0x01ul || fields[0] < SIM_SRC_VGPR) {
+                    return sim_fail(sim, pc, "VALU under GPR index mode");
+                }
+                fields[0] += sim->m0 & 0xfful;
+                if (fields[0] - SIM_SRC_VGPR >= V9X_GCN_SIM_VGPRS) {
+                    return sim_fail(sim, pc, "GPR index past the VGPRs");
+                }
             }
             fields[1] = SIM_SRC_INT_FIRST;
             fields[2] = SIM_SRC_INT_FIRST;
@@ -727,6 +751,12 @@ int v9x_gcn_sim_run(struct v9x_gcn_sim *sim, const v9x_u32 *code,
             case 0x09ul:                                    /* execnz */
                 taken = (sim->exec[0] | sim->exec[1]) != 0ul;
                 break;
+            case 0x1cul:    /* s_set_gpr_idx_off, modelled on GFX9 only */
+                if (sim->gfx9 == 0ul) {
+                    return sim_fail(sim, pc, "SOPP opcode");
+                }
+                sim->gpr_idx = 0ul;
+                break;
             default:
                 return sim_fail(sim, pc, "SOPP opcode");
             }
@@ -739,6 +769,22 @@ int v9x_gcn_sim_run(struct v9x_gcn_sim *sim, const v9x_u32 *code,
             int literal_used = 0;
 
             op = (word >> 16) & 0x7ful;
+            /* s_set_gpr_idx_on (11h), GFX9 only here: ssrc1 is the mode
+             * bits themselves (LLVM's gfx9_asm_sopc.s); M0[7:0] = ssrc0's
+             * low byte, the mode in M0[15:12] as recalled from the GCN 3
+             * ISA guide, not checked against a copy. Nothing ps20 emits
+             * reads M0's high bits. Only SRC0 is modelled. */
+            if (op == 0x11ul && sim->gfx9 != 0ul) {
+                if (((word >> 8) & 0xfful) != 0x01ul ||
+                    !sim_read(sim, 0ul, word & 0xfful, next, 0, &src[0],
+                              &literal_used)) {
+                    return sim_fail(sim, pc, "s_set_gpr_idx_on");
+                }
+                sim->m0 = (src[0] & 0xfful) | (0x1ul << 12);
+                sim->gpr_idx = 1ul;
+                pc += 1ul;
+                continue;
+            }
             if (!sim_read(sim, 0ul, word & 0xfful, next, has_next, &src[0],
                           &literal_used) ||
                 !sim_read(sim, 0ul, (word >> 8) & 0xfful, next, has_next,
