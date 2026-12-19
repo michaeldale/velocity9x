@@ -137,3 +137,34 @@ owner's view: a logo or the spray video with sound and no picture, then
 the close. GTA plays its videos through DirectShow, whose renderer
 draws through DirectDraw. That path is the next suspect, with the
 game's own logic after a video that did not show.
+
+## Boot 239: the video plays on the desktop; in the game the screen
+## shows a page the video is not drawn on
+
+Windows Media Player 6.4 playing `movies\Logo.mpg` in a window: the
+owner saw and heard all of it. The agent's screenshots showed one frozen
+frame, because they read GDI's shadow while the renderer writes video
+memory directly (ScreenShadow is on). No DirectDraw HAL counter moved
+during playback, and the snapshot listed no DirectDraw process. Our
+DirectDraw offers no overlay, no FourCC surfaces and no stretch blit
+(dd16.c, ddhal_core.c), on every card, so DirectShow's renderer draws an
+RGB picture into the primary surface, the GDI page at offset 0.
+
+During GTA (V9XRNAU, read-only, HUBPREQ0_DCSURF_PRIMARY_SURFACE_ADDRESS):
+on the desktop the scanout reads 0; 42 s into a GTA run, 6 s before it
+exited, it read **001E7800h**, exactly one 800x600 page (3328-byte
+rows, the 256-byte DCN pitch) above it, with pitch 340h. The game had
+presented 653 frames in the traced run, an odd count, leaving its FLIP
+chain's second page on screen. A video drawn into the GDI page then
+plays unseen, with its sound: what the owner sees. Hardware of the time
+gave DirectShow a YUV overlay, which shows over whichever page is
+scanned out; this driver gives none. The one reading came 40 s into
+the probe's slow cycle, so it is not proved to fall inside the video
+rather than the teardown.
+
+Ways out, none chosen: a DirectDraw overlay on the Cezanne's DCN 2.1
+(a second plane: a real feature, and the one the renderer expects), or
+the scanout returning to the GDI page when an exclusive program stops
+presenting and something draws into that page (a policy that would
+show other games' stale page while they pause). Either way, a second
+reading inside the video should come first.
