@@ -86,7 +86,7 @@ M-JJN1ZZ runs the same gates when it is reachable.
 5. **DXT.** Done 2026-12-20 ([record](../decisions/2026-12-20-carrizo-dxt.md)): T19 Dxt1/3/5 PASS; 3DMark03's DXT warning stays, with DXT textures accepted by CheckDeviceFormat and only DXT cubes and volumes refused, so re-check it after step 6. BC1-3 in 1D thin tiles; a probe first, that the GFX8
    sampler reads the Oland's layout (the Oland's was V9XSICP
    `/ps11:6-8`). Gate: T19's DXT rows; 3DMark 2001 SE's texture tests.
-6. **Cubes, volumes, L16.** The Oland's eight face slots, volume
+6. **Cubes, volumes, L16.** Done 2026-12-20 ([record](../decisions/2026-12-20-carrizo-cubes-volumes-ps30.md)): V9XD9 PASS at PS 3.0 with every Sm3 row, T19 Cube PASS; 3DMark03 starts with no warnings. The Oland's eight face slots, volume
    placement and `luminance16`. Gate: V9XD9's cube and volume rows;
    V9XD9 Formats9's DXT cube and volume answers, and whether 3DMark03's
    DXT warning goes with them.

@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-20 Carrizo cubes, volumes, L16 and PS 3.0 on the t630: V9XD9 Result=PASS with every Sm3 row and Volume9 (154 rows), T19 Cube PASS; 3DMark03 now starts with no warnings, the DXT one gone with DXT cube support](2026-12-20-carrizo-cubes-volumes-ps30.md)
 - [2026-12-20 Carrizo DXT on the t630: T19 Dxt1/3/5 pass at 32 and 16 bpp in the Oland's 1D-thin layout (GB_TILE_MODE13); 3DMark03 still warns of DXT, though Direct3D 9 takes DXT textures (CheckDeviceFormat OK) and refuses only DXT cubes and volumes, unclaimed until step 6; desktop depth and the DDI latch ruled out](2026-12-20-carrizo-dxt.md)
 - [2026-12-20 Carrizo D24S8 stencil on the t630: T24 PASS at 32 and 16 bpp, V9XD9 Stencil9 PASS (137 rows), 3DMark03's stencil warning gone; PoolZ9's 3DMark03-sized device is out of video memory in the row's 16 MiB mapping](2026-12-20-carrizo-d24s8-stencil.md)
 - [2026-12-20 Carrizo framebuffer alpha on the t630: V9XD9 Result=PASS with Alpha9 passing (120 rows); 3DMark03 now warns only of cubes, DXT and stencil, reaches its menu, and did not report "Timer hardware not found" on boot 10](2026-12-20-carrizo-framebuffer-alpha.md)
