@@ -64,7 +64,7 @@ Each step ends with its gate on the t630 and a record in
 `docs/decisions/`. A fix measured here goes to Mullins too (same design);
 M-JJN1ZZ runs the same gates when it is reachable.
 
-0. **Baseline record.** Write up the 3DMark03 first run above (warnings,
+0. **Baseline record.** Done 2026-12-19 ([record](../decisions/2026-12-19-t630-carrizo-dx9-baseline.md)): V9XD32 PASS, DX9 tests skipped; V9XD9 no device. Write up the 3DMark03 first run above (warnings,
    driver, desktop) and run V9XD32 and V9XD9 on the 1.9.0 set, so every
    later step has a before.
 1. **Two stages.** Give the Carrizo the TL2 VS in GCN 3 words (the
