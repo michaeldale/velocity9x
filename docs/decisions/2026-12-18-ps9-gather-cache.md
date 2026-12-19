@@ -84,38 +84,39 @@ its runs here. So whether the cache has anything to do with it is open:
 the failures came before 3DMark03 drew anything, and the cache runs only
 in drawing.
 
-### Follow-up, 2026-12-19: the failures follow the VelocityCore driver
+### Follow-up, 2026-12-19: the 4570's timer, not the cache
 
-VelocityCore 0.1.0 was installed on the 4570 throughout boots 527 to 535.
-On boots 527 and 528 it was the 17 Dec tester build (31,499 bytes). By
-the 4570's own event log, VelocityCore's session first touched the
-machine on boot 529, after both failures; it updated the driver in
-place then. Later the same night, on a HAL from the local measurement
-branch, which does not contain this cache:
-- 3DMark03 stopped at the same "Timer hardware not found" on boots 530,
-  531 and 532, the last with VelocityCore's registry `Off=1`;
-- after `VCSETUP /remove` it started and finished (774, boot 533);
-- after a fresh `VCSETUP /install` of VelocityCore b8c79c3's package,
-  whose `VELCORE.VXD` hash-matched, it started and finished (777, boot
-  534), and on boot 535 also straight after 3DMark 2000 (774), the
-  sequence that failed on boot 530.
+Later the same night, on a HAL from the local measurement branch, which
+does not contain this cache, 3DMark03 stopped at the same "Timer
+hardware not found" on boots 530, 531 and 532. So the message
+reproduces without the cache.
 
-So the message reproduces without the cache.
+A retest on 19 Dec read the multimedia timer first thing after each
+boot (VelocityCore's `VCPERIOD.EXE`, which begins 1 ms periods and
+reports whether the timer answers):
+- **No program used up timer periods.** V9XD9, 3DMark 2000 and
+  3DMark03, open or closed, left all 255 every time.
+- **About one agent `reset` in ten brings up a boot whose timer does
+  not answer,** from the first reading, before anything else runs.
+  `timeBeginPeriod` and `timeGetDevCaps` return junk there, while
+  `timeGetTime` advances normally. 3DMark03 then shows its message
+  (boot 539).
+- **VelocityCore is not needed for it.** Over boots 542 to 561:
+  - with its driver loaded, one of ten resets broke (552);
+  - with its device disabled and Windows not loading the driver, one
+    of eight broke (560).
 
-A retest on 19 Dec, reading the timer before and after every program
-(VelocityCore's `VCPERIOD.EXE`), found what the message follows:
-- **No program used up timer periods.**
-- **The broken boots came from a `reset` with VelocityCore installed.**
-  On those boots the multimedia timer did not answer at all from the
-  first reading after boot (boots 537 and 539, the latter with `Off=1`).
-- **No broken boots without VelocityCore.** With it removed, three
-  resets gave working timers (533, 540, 541).
-- **A power cycle cleared it** (538).
+  The 4570 also showed the message on boot 425 (8 Dec), before
+  VelocityCore existed. An earlier reading of the evidence, that the
+  failures followed VelocityCore's driver, came from too few boots.
+- **Another reset or a power cycle clears it.**
+- **Devices look normal:** on a broken boot every device's live status
+  and problem code matches a good boot, the system timer included.
 
-So boots 527 and 528 belong with that driver state, not with the cache.
-How the driver could cause it is for VelocityCore to find. Boot 528's
-loss of the network was not reproduced; on boot 537, in the same broken
-state, 3DMark 2000 hung the machine.
+So boots 527 and 528 were most likely this reset behaviour, not the
+cache. What breaks the timer is not known. Boot 528's loss of the
+network was not reproduced. On boot 537, in the same broken state,
+3DMark 2000 hung the machine.
 
 ## Not checked
 
