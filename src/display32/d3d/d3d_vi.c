@@ -100,12 +100,45 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_limits = {
 };
 
 /*
+ * The Carrizo's (GFX8): the plain device with two texture stages, over
+ * si_shader.h's GFX9 TL2 VS, whose words are GCN 3's (vi_cp.c). Step 1 of
+ * docs\plans\ati-carrizo-dx9-3dmark03.md; the Oland's other limits follow
+ * one step at a time, each after its gate on the t630.
+ */
+static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_carrizo_limits = {
+    16ul,           /* target_bits_per_pixel */
+    32752ul,        /* target_pitch_max */
+    V9X_D3D_VI_ROW_ALIGN, /* target_pitch_align: linear-aligned rows */
+    8192ul,         /* target_dimension_max */
+    1ul,            /* texture_size_min */
+    V9X_D3D_VI_TEXTURE_SIDE_MAX, /* texture_size_max */
+    8192.0f,        /* coordinate_limit */
+    16ul,           /* depth_bits_per_pixel */
+    V9X_D3D_VI_SURFACE_ALIGN, /* texture_align */
+    0ul,            /* clip_in_core: the PA's guard band */
+    1ul,            /* depth_pitch_own: DB_DEPTH_SIZE takes the pitch */
+    0ul,            /* depth_fill_shift */
+    1ul,            /* texture_units */
+    0ul,            /* pixel_centre_half: the PA samples D3D's centres */
+    1ul,            /* depth_tiled: Z16 and Z24 are 1D tiled */
+    65504ul,        /* target_pitch_max_xrgb8888 */
+    24ul,           /* depth32_bits: Z_24 in the low 24 bits */
+    0ul,            /* centre_in_engine */
+    2ul,            /* texture_stages: the TL2 VS */
+    1ul,            /* guard_band_ddi6 */
+    0ul,            /* dxt_textures */
+    0ul,            /* modulate2x */
+    0ul,            /* bump_luminance */
+    V9X_D3D_VI_CHUNK_TRIANGLES /* batch_triangles: the CP's chunk */
+};
+
+/*
  * The Oland's: the same, with two texture stages in one pass, the
  * two-unit PS and si_shader.h's TL2 VS (step 4 of docs\plans\
- * ati-gcn-ps11.md). Carrizo and Mullins keep one until their machines run
- * the step's gate: the TL2 VS is SI's alone so far. The core's two-stage
- * conditions hold for all three: clip_in_core 0, and no pixel-centre move
- * to make (pixel_centre_half 0).
+ * ati-gcn-ps11.md). Mullins keeps one until its machine runs the step's
+ * gate: the TL2 VS has no GCN 2 words. The core's two-stage conditions
+ * hold for all three: clip_in_core 0, and no pixel-centre move to make
+ * (pixel_centre_half 0).
  */
 static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_oland_limits = {
     16ul,           /* target_bits_per_pixel */
@@ -511,12 +544,30 @@ static v9x_u32 v9x_d3d_vi_gfx9_pass(v9x_u32 reason,
     return v9x_d3d_vi_map_gfx9(out);
 }
 
+/* The Carrizo (GFX8): the builders' default mode, GCN 3 words as built.
+ * Mullins shares the engine type and is told by its identity bit. */
+static int v9x_d3d_vi_gfx8(void)
+{
+    return v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_VI &&
+           (v9x_hal->engine.engine_caps &
+            (V9X_DD_ENGINE_CAP_VI_OLAND | V9X_DD_ENGINE_CAP_VI_MULLINS)) ==
+               0ul;
+}
+
+/* A V# draw names it (vertex_resource, vi_3d.h) on GFX8 and GFX9; GFX6
+ * reads through one always. */
+static v9x_u32 v9x_d3d_vi_vertex_resource(void)
+{
+    return v9x_d3d_vi_gfx8() || v9x_d3d_vi_gfx9() ? 1ul : 0ul;
+}
+
 /* The vertex shaders that read through a V# (si_shader.h: TL2, wide,
  * wide9) exist for this chip: SI's words on the Oland, GFX9's on the
- * Cezanne. Two units and pixel shaders need them. */
+ * Cezanne and the Carrizo, which runs them as GCN 3's (vi_cp.c). Two
+ * units and pixel shaders need them. */
 static int v9x_d3d_vi_mubuf(void)
 {
-    return v9x_d3d_vi_gfx6() || v9x_d3d_vi_gfx9();
+    return v9x_d3d_vi_gfx6() || v9x_d3d_vi_gfx8() || v9x_d3d_vi_gfx9();
 }
 
 static void v9x_d3d_vi_stream_init(struct v9x_vi_pm4 *stream)
@@ -1129,9 +1180,10 @@ static int v9x_d3d_vi_prepare(const V9X_R3D_DRAW *draw,
         p->state.ps_low = v9x_vi_cp_shader_low(v9x_d3d_vi_ps_slot[ps]);
     }
     sampled0 = p->state.texture_low;
-    /* Two units (Oland only, v9x_d3d_vi_map): both units' descriptors
-     * into the table the PS loads, which goes into the arena with each
-     * batch; the TL2 VS, and unit 1's pairs as a second stream. */
+    /* Two units (where v9x_d3d_vi_mubuf, v9x_d3d_vi_map): both units'
+     * descriptors into the table the PS loads, which goes into the arena
+     * with each batch; the TL2 VS, and unit 1's pairs as a second
+     * stream. */
     if (ps == V9X_D3D_VI_PS_BUILT && built.two_units != 0ul) {
         p->two_units = 1;
         /* Unit 1's border is entry 1 (v9x_d3d_vi_put_program). */
@@ -1144,7 +1196,7 @@ static int v9x_d3d_vi_prepare(const V9X_R3D_DRAW *draw,
         p->state.vs_low = v9x_vi_cp_shader_low(V9X_VI_CP_SLOT_VS2);
         p->state.vs_vgprs = V9X_SI_TL2_VS_VGPRS;
         p->state.vertex1_stride = V9X_SI_TL2_STREAM_BYTES;
-        p->state.vertex_resource = v9x_d3d_vi_gfx9() ? 1ul : 0ul;
+        p->state.vertex_resource = v9x_d3d_vi_vertex_resource();
     }
     p->state.shader_high = p->state.target_high;
     p->state.vertex_high = p->state.target_high;
@@ -1768,7 +1820,7 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
     state.vs_low = v9x_vi_cp_shader_low(V9X_VI_CP_SLOT_VS_WIDE);
     state.vs_vgprs = V9X_SI_WIDE_VS_VGPRS;
     state.vertex_stride = V9X_SI_WIDE_VERTEX_BYTES;
-    state.vertex_resource = v9x_d3d_vi_gfx9() ? 1ul : 0ul;
+    state.vertex_resource = v9x_d3d_vi_vertex_resource();
     state.params = V9X_SI_WIDE_PARAMS;
     state.ps_vgprs = V9X_VI_PS11_VGPRS;
     state.ps_sgprs = entry->sgprs;
@@ -2199,7 +2251,7 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     state.vs_low = v9x_vi_cp_shader_low(V9X_VI_CP_SLOT_VS_WIDE9);
     state.vs_vgprs = V9X_SI_WIDE9_VS_VGPRS;
     state.vertex_stride = V9X_SI_WIDE9_VERTEX_BYTES;
-    state.vertex_resource = v9x_d3d_vi_gfx9() ? 1ul : 0ul;
+    state.vertex_resource = v9x_d3d_vi_vertex_resource();
     state.params = V9X_SI_WIDE9_PARAMS;
     state.ps_vgprs = entry->vgprs;
     state.ps_sgprs = entry->sgprs;
@@ -3556,6 +3608,25 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi = {
     v9x_d3d_vi_draw,
     v9x_d3d_vi_accepts,
     0,                                  /* draw_indexed */
+    0,                                  /* draw_tnl */
+    0,                                  /* tnl_available */
+    v9x_d3d_vi_lock_surface,
+    v9x_d3d_vi_unlock_surface
+};
+
+/* The Carrizo's: the same functions under its own limits (step 1 of
+ * docs\plans\ati-carrizo-dx9-3dmark03.md: two stages). */
+const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_carrizo = {
+    &v9x_d3d_vi_carrizo_limits,
+    v9x_d3d_vi_texture_format,
+    v9x_d3d_vi_describe_caps,
+    0,                                  /* draw_triangles: draw serves */
+    v9x_d3d_vi_ready,
+    v9x_d3d_vi_create_surface,
+    v9x_d3d_vi_destroy_surface,
+    v9x_d3d_vi_draw,
+    v9x_d3d_vi_accepts,
+    0,                                  /* draw_indexed: step 7 */
     0,                                  /* draw_tnl */
     0,                                  /* tnl_available */
     v9x_d3d_vi_lock_surface,

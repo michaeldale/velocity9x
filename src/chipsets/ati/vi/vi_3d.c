@@ -1451,14 +1451,15 @@ void v9x_vi_3d_texture_sharps(const struct v9x_vi_tl_draw *draw,
     v9x_vi_3d_texture_descriptors(draw, out);
 }
 
-/* The VS reads through a V# (MUBUF): every GFX6 VS, and a GFX9 one the
- * draw names (vertex_resource, vi_3d.h); GFX9's V# words are SI's
- * (SQ_BUF_RSRC_WORD1-3 in Mesa's gfx9.json keep SI's fields). */
+/* The VS reads through a V# (MUBUF): every GFX6 VS, and a GFX8 or GFX9
+ * one the draw names (vertex_resource, vi_3d.h). Their V# words are SI's
+ * where these draws set them: SQ_BUF_RSRC_WORD1's STRIDE 29:16 and
+ * WORD3's DST_SEL, NUM_FORMAT and DATA_FORMAT in 18:0, in Mesa's
+ * gfx8.json and gfx9.json alike. */
 static int v9x_vi_3d_vertex_resource(const struct v9x_vi_pm4 *stream,
                                      const struct v9x_vi_tl_draw *draw)
 {
-    return stream->gfx6 ||
-           (stream->gfx9 && draw->vertex_resource != 0ul);
+    return stream->gfx6 || draw->vertex_resource != 0ul;
 }
 
 v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,

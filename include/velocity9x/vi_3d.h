@@ -338,10 +338,11 @@ struct v9x_vi_tl_draw {
      * without it. */
     v9x_u32 texture_gfx9;
     /* APPENDED for the Cezanne; zero keeps the meaning above. Nonzero
-     * under stream->gfx9: the VS reads through a V# in its four user
-     * SGPRs (eight with vertex1_low), si_shader.h's GFX9 MUBUF programs,
-     * as every GFX6 VS does, so vertex_stride and vertex1_* apply. Zero
-     * keeps GFX9's FLAT TL VS and its two-SGPR address. */
+     * under stream->gfx9, or on GFX8 (the Carrizo): the VS reads through
+     * a V# in its four user SGPRs (eight with vertex1_low), si_shader.h's
+     * _gfx9 MUBUF programs, whose words are GCN 3's too, as every GFX6 VS
+     * does, so vertex_stride and vertex1_* apply. Zero keeps the FLAT TL
+     * VS and its two-SGPR address. */
     v9x_u32 vertex_resource;
     /* APPENDED for the Cezanne's DXT; zero keeps the meaning above. With
      * texture_gfx9, the T#'s MAX_MIP when the chain as placed holds more

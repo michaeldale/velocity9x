@@ -1009,12 +1009,13 @@ static void test_gfx9_mubuf_vs(void)
 }
 
 /*
- * The same wide draw on GFX9 (the Cezanne): the strided V# in the VS's
- * four user SGPRs when the draw asks for it (vertex_resource, the MUBUF
- * VSs above), refused without; the V#'s word 3 SI's, which GFX9's
- * SQ_BUF_RSRC_WORD3 keeps field for field (Mesa gfx9.json).
+ * The same wide draw on GFX9 (the Cezanne) and GFX8 (the Carrizo): the
+ * strided V# in the VS's four user SGPRs when the draw asks for it
+ * (vertex_resource, the MUBUF VSs above), refused without; the V#'s word
+ * 3 SI's, which GFX9's SQ_BUF_RSRC_WORD3 keeps field for field (Mesa
+ * gfx9.json), as GFX8's does.
  */
-static void test_gfx9_wide_draw(void)
+static void wide_draw_on(int gfx9)
 {
     static v9x_u32 stream_dwords[2048];
     struct v9x_vi_pm4 stream;
@@ -1047,11 +1048,11 @@ static void test_gfx9_wide_draw(void)
     draw.ps_table_high = 0xf4ul;
 
     v9x_vi_pm4_init(&stream, stream_dwords, 2048ul);
-    stream.gfx9 = 1ul;
+    stream.gfx9 = gfx9 ? 1ul : 0ul;
     CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_INVALID_ARGUMENT);
     draw.vertex_resource = 1ul;
     v9x_vi_pm4_init(&stream, stream_dwords, 2048ul);
-    stream.gfx9 = 1ul;
+    stream.gfx9 = gfx9 ? 1ul : 0ul;
     CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
     while (at < stream.count) {
         v9x_u32 header = stream_dwords[at];
@@ -1074,6 +1075,16 @@ static void test_gfx9_wide_draw(void)
     }
     CHECK(resource);
     CHECK(user_sgprs);
+}
+
+static void test_gfx9_wide_draw(void)
+{
+    wide_draw_on(1);
+}
+
+static void test_gfx8_wide_draw(void)
+{
+    wide_draw_on(0);
 }
 
 /* A pixel shader 1.x draw on GFX6: the strided V#, six parameters, the
@@ -1203,6 +1214,7 @@ unsigned int v9x_run_si_gpu_tests(void)
     test_gfx6_tl2_vs();
     test_gfx9_mubuf_vs();
     test_gfx9_wide_draw();
+    test_gfx8_wide_draw();
     test_gfx6_wide_draw();
     return failures;
 }
