@@ -1754,6 +1754,39 @@ static void test_volume_sharp(void)
     CHECK(sharps[5] == 0ul);
 }
 
+/*
+ * GFX9's T# for a linear chain (Mesa ac_descriptors.c's GFX9 branch;
+ * fields from Mesa's gfx9.json): no POW2_PAD (word 3 has none on GFX9,
+ * bit 25 unused), MAX_MIP in word 5's 31:28, the pitch field whatever
+ * the caller gives (the chain's rows less one, epitch). The same draw
+ * without texture_gfx9 keeps VI's POW2_PAD and an empty word 5.
+ */
+static void test_gfx9_mip_sharp(void)
+{
+    struct v9x_vi_tl_draw draw;
+    v9x_u32 sharps[V9X_VI_TEXTURE_SHARP_DWORDS];
+
+    base_tl(&draw);
+    draw.texture_low = 0x0f80e000ul;
+    draw.texture_high = 0xf4ul;
+    draw.texture_width = 64ul;
+    draw.texture_height = 32ul;
+    draw.texture_pitch = 64ul;
+    draw.texture_last_level = 6ul;
+    draw.texture_gfx9 = 1ul;
+    v9x_vi_3d_texture_sharps(&draw, sharps);
+    CHECK((sharps[3] & 0x02000000ul) == 0ul);
+    CHECK(((sharps[3] >> 16) & 0xful) == 6ul);
+    CHECK(((sharps[3] >> 20) & 0x1ful) == 0ul);
+    CHECK(sharps[4] == (63ul << 13));
+    CHECK(sharps[5] == (6ul << 28));
+
+    draw.texture_gfx9 = 0ul;
+    v9x_vi_3d_texture_sharps(&draw, sharps);
+    CHECK((sharps[3] & 0x02000000ul) != 0ul);
+    CHECK(sharps[5] == 0ul);
+}
+
 /* A cube as an array of six slices, level by level: T19's 8x8 A8R8G8B8
  * cube of two levels, each level's slices whole 256-byte blocks. */
 static void test_cube_layout(void)
@@ -2521,6 +2554,7 @@ unsigned int v9x_run_vi_3d_tests(void)
     test_cube_layout();
     test_volume_layout();
     test_volume_sharp();
+    test_gfx9_mip_sharp();
     test_bc_block_offset();
     test_bc_write_blocks();
     test_bc_layout();

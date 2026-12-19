@@ -1053,9 +1053,24 @@ v9x_u32 v9x_d3d_vi_map_gfx9(struct v9x_vi_tl_draw *out)
             return V9X_D3D_VI_REFUSE_TEXTURE_SHAPE;
         }
         out->texture_tile_mode_index = 0ul;
-        out->texture_last_level = 0ul;
-        out->texture_mip_filter = V9X_VI_MIP_FILTER_NONE;
         out->texture_aniso = 0ul;
+        out->texture_gfx9 = 1ul;
+        /* A chain: the T#'s pitch field holds its rows, addrlib's
+         * epitchIsHeight for a linear surface of more than one level
+         * (Mesa ac_surface.c: epitch = mipChainHeight - 1), each level
+         * half the last rounded up, as v9x_d3d_vi_gfx9_linear_chain
+         * places them. */
+        if (out->texture_last_level != 0ul) {
+            v9x_u32 rows = 0ul;
+            v9x_u32 level_height = out->texture_height;
+            v9x_u32 level;
+
+            for (level = 0ul; level <= out->texture_last_level; ++level) {
+                rows += level_height;
+                level_height = (level_height >> 1) + (level_height & 1ul);
+            }
+            out->texture_pitch = rows;
+        }
     }
     if (out->depth_low != 0ul) {
         if (v9x_gfx9_zorder_surface(out->depth_32 != 0ul ? 2ul : 1ul,

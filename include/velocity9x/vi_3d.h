@@ -329,6 +329,14 @@ struct v9x_vi_tl_draw {
      * out as v9x_vi_3d_volume_layout puts it (T# TYPE 3D, DEPTH). */
     v9x_u32 texture_volume;
     v9x_u32 texture_depth;
+    /* APPENDED for the Cezanne; zero keeps the meaning above. Nonzero:
+     * the T# in GFX9's layout (Mesa ac_descriptors.c, gfx9.json): no
+     * POW2_PAD, which GFX9's word 3 does not have, and MAX_MIP, word 5's
+     * 31:28, the last level. A linear chain's texture_pitch is then its
+     * rows, not its pitch (addrlib's epitchIsHeight; d3d_vi_map.c's GFX9
+     * post-pass sets both). Under stream->gfx9 a chain is refused
+     * without it. */
+    v9x_u32 texture_gfx9;
 };
 
 /*

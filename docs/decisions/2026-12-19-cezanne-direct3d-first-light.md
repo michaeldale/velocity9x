@@ -1,4 +1,4 @@
-# Cezanne Direct3D first light: V9XD32 passes but for mipmaps
+# Cezanne Direct3D first light: V9XD32 passes at 32 and 16 bpp
 
 Date: 2026-12-19. Phase 5 of
 [`../plans/ati-cezanne-gfx9-3d.md`](../plans/ati-cezanne-gfx9-3d.md) on
@@ -52,6 +52,25 @@ back read pointer following it modulo the ring (5A4h), and eight scratch
 checks across V9XD32's mode sets answered CP-RUNNING. Counting on past
 the end as Linux's GFX9 64-bit pointers do works.
 
+## Mipmaps (boot 211)
+
+GFX9's T# for a linear chain differs from VI's in three places (Mesa
+`ac_descriptors.c`'s GFX9 branch, fields from Mesa's `gfx9.json`): word 3
+has no POW2_PAD (bit 25 unused, where VI sets it for any chain); word 5's
+31:28 is MAX_MIP, the last level; and the pitch field holds the chain's
+rows less one, not its pitch (`ac_surface.c`: `epitch = epitchIsHeight ?
+mipChainHeight - 1 : mipChainPitch - 1`, addrlib setting
+`epitchIsHeight` for a linear surface of more than one level). The
+levels are addrlib's stacked layout, which the placement already gives.
+`texture_gfx9` on the draw switches the T# to that layout, and the GFX9
+post-pass now keeps the chain and puts its rows in the pitch; vi_3d.c
+takes a GFX9 chain only with it. Host tests watched failing first.
+
+Boot 211, HAL only: V9XD32 **`Failures=0`, `Result=PASS`** at 32 and
+16 bpp; T21's four levels read red, green, blue, white (F800h, 07E0h,
+001Fh, FFFFh at 16 bpp); no idle or FIFO timeouts. The eng_soc15 checks
+as before.
+
 ## Mistakes in the run, recorded
 
 - `v9xctl cat` returns at most 16 KiB and LF line ends. Boot 209's V9XD32
@@ -67,6 +86,6 @@ the end as Linux's GFX9 64-bit pointers do works.
 
 ## Not covered
 
-Mipmaps on GFX9 (the T# for a linear chain, `epitchIsHeight`), stencil,
-DXT, cube and volume textures, anisotropy; a game or 3DMark; DDI 7.
+Stencil (T24 skipped), DXT, cube and volume textures, anisotropy, pixel
+shaders; a game or 3DMark; DDI 7.
 SYSTEM.INI was left at `Direct3D=0` on the owner's machine.

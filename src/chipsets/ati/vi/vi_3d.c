@@ -272,6 +272,7 @@
 /* T# word 3 POW2_PAD, bit 25: radeonsi sets it for a texture with more
  * than one level, the levels' layout then padded to powers of two. */
 #define VI_IMG_POW2_PAD             0x02000000ul
+#define VI_IMG_MAX_MIP_SHIFT_GFX9   28
 /* v9x_vi_3d_mip_layout's measured steps (vi_3d.h). */
 #define VI_MIP_ROW_ALIGN            64ul
 #define VI_MIP_LEVEL_ALIGN          256ul
@@ -1354,7 +1355,8 @@ static void v9x_vi_3d_texture_descriptors(const struct v9x_vi_tl_draw *draw,
              ((draw->texture_base_level & 0xful) << 12) |
              ((draw->texture_last_level & 0xful) << 16) |
              ((draw->texture_tile_mode_index & 0x1ful) << 20) |
-             (draw->texture_last_level != 0ul ? VI_IMG_POW2_PAD : 0ul) |
+             (draw->texture_last_level != 0ul && draw->texture_gfx9 == 0ul
+                  ? VI_IMG_POW2_PAD : 0ul) |
              ((draw->texture_cube != 0ul
                    ? VI_IMG_TYPE_CUBE
                    : (draw->texture_volume != 0ul ? VI_IMG_TYPE_3D
@@ -1365,6 +1367,11 @@ static void v9x_vi_3d_texture_descriptors(const struct v9x_vi_tl_draw *draw,
     }
     if (draw->texture_cube != 0ul) {
         out[5] = (V9X_VI_CUBE_FACES - 1ul) << VI_IMG_LAST_ARRAY_SHIFT;
+    }
+    /* GFX9: MAX_MIP, word 5's 31:28 (gfx9.json), where VI has
+     * LAST_ARRAY's neighbours; GFX9 has no POW2_PAD (above). */
+    if (draw->texture_gfx9 != 0ul) {
+        out[5] |= (draw->texture_last_level & 0xful) << VI_IMG_MAX_MIP_SHIFT_GFX9;
     }
     out[8] = v9x_vi_3d_sampler_word0(draw);
     /* MAX_LOD in u4.8 at 23:12: the last level; MIN_LOD 0. */
@@ -1461,7 +1468,8 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
         /* GFX9: depth in GC 9's DB layout (v9x_vi_3d_depth), SW_4KB_Z or
          * with depth_linear SW_MODE 0; stencil refused until ported and
          * measured (docs\plans\ati-cezanne-gfx9-3d.md Phase 3). A texture
-         * only linear, one level, 2D, no
+         * only linear, one level unless its T# is in GFX9's layout
+         * (texture_gfx9: addrlib's stacked linear chain), 2D, no
          * anisotropy or border table: GFX9's T# keeps VI's fields where VI
          * has them (Mesa sid.h), word 3's 24:20 being SW_MODE, 0 for
          * linear, where VI has the tile index; mipmaps, tiling, cubes and
@@ -1471,7 +1479,8 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
           draw->border_low != 0ul ||
           (draw->texture_low != 0ul &&
            (draw->texture_tile_mode_index != 0ul ||
-            draw->texture_last_level != 0ul || draw->texture_cube != 0ul ||
+            (draw->texture_last_level != 0ul && draw->texture_gfx9 == 0ul) ||
+            draw->texture_cube != 0ul ||
             draw->texture_volume != 0ul || draw->texture_aniso != 0ul)))) ||
         (draw->vertex1_low != 0ul &&
          (!stream->gfx6 || (draw->vertex1_low & 3ul) != 0ul ||

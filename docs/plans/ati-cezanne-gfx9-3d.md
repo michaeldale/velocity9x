@@ -134,8 +134,10 @@ Steps 4-6 **done in source** 2026-12-19, not run:
 [record](../decisions/2026-12-19-cezanne-direct3d-first-light.md)):
 V9XD32 at 32 and 16 bpp passes every test Carrizo passes except T21
 (mipmaps), after textures moved to addrlib's 256-byte linear rows; no
-engine timeouts; the CP ring's write pointer wrapped cleanly. Next:
-GFX9 mipmaps (T21), stencil (T24), then Phase 6's programs.
+engine timeouts; the CP ring's write pointer wrapped cleanly. Boot 211:
+GFX9 mip chains' T# (no POW2_PAD, MAX_MIP, chain rows in the pitch
+field): **V9XD32 `Result=PASS` at 32 and 16 bpp**. Next: stencil (T24),
+then Phase 6's programs.
 
 Known gaps for the first card run: the caps still advertise mipmaps,
 cubes, volumes, DXT, anisotropy and stencil, so those draws are refused

@@ -1364,10 +1364,12 @@ static void test_bc_unit(void)
 
 /*
  * GFX9 (the Cezanne), the post-pass after the map: a texture sampled
- * linear (SW_MODE 0 where VI has tile index 8), level 0 only, anisotropy
- * off; BC, cube and volume refused, which GFX9 lays out differently; a
- * depth buffer's height on the SW_4KB_Z block, its pitch already on it
- * (d3d_vi.c places it so) or refused.
+ * linear (SW_MODE 0 where VI has tile index 8) in GFX9's T# layout,
+ * anisotropy off; a chain keeps its levels, its pitch field the chain's
+ * rows (Mesa's epitch when addrlib's epitchIsHeight); BC, cube and
+ * volume refused, which GFX9 lays out differently; a depth buffer's
+ * height on the SW_4KB_Z block, its pitch already on it (d3d_vi.c places
+ * it so) or refused.
  */
 static void test_gfx9(void)
 {
@@ -1376,6 +1378,7 @@ static void test_gfx9(void)
     struct v9x_vi_tl_draw out;
     v9x_u32 ps;
 
+    /* 64x32, seven levels: rows 32 + 16 + 8 + 4 + 2 + 1 + 1 = 64. */
     base_draw(&draw);
     base_texture(&draw, &texture);
     texture.levels = 7ul;
@@ -1384,14 +1387,29 @@ static void test_gfx9(void)
     CHECK(map(&draw, &texture, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
     CHECK(out.texture_tile_mode_index == V9X_VI_TILE_LINEAR_ALIGNED);
     CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.texture_gfx9 == 1ul);
     CHECK(out.texture_tile_mode_index == 0ul);
-    CHECK(out.texture_last_level == 0ul);
-    CHECK(out.texture_mip_filter == V9X_VI_MIP_FILTER_NONE);
+    CHECK(out.texture_last_level == 6ul);
+    CHECK(out.texture_mip_filter == V9X_VI_MIP_FILTER_LINEAR);
+    CHECK(out.texture_pitch == 64ul);
     CHECK(out.texture_aniso == 0ul);
     CHECK(out.texture_bilinear == 1ul);
+    /* 64x37, three levels: rows 37 + 19 + 10 = 66, not the pitch. */
+    texture.height = 37ul;
+    texture.levels = 3ul;
+    CHECK(map(&draw, &texture, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.texture_last_level == 2ul && out.texture_pitch == 66ul);
+    texture.height = 32ul;
+
+    /* One level: the pitch the placement gave, in texels. */
+    texture.levels = 1ul;
+    CHECK(map(&draw, &texture, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.texture_gfx9 == 1ul && out.texture_last_level == 0ul &&
+          out.texture_pitch == 64ul);
 
     /* The shapes as the map or a shader unit would give them. */
-    texture.levels = 1ul;
     CHECK(map(&draw, &texture, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
     out.texture_cube = 1ul;
     CHECK(v9x_d3d_vi_map_gfx9(&out) == V9X_D3D_VI_REFUSE_TEXTURE_SHAPE);
