@@ -103,11 +103,11 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_limits = {
  * The Carrizo's (GFX8): two texture stages over si_shader.h's GFX9 TL2
  * VS, whose words are GCN 3's (vi_cp.c), step 1 of docs\plans\
  * ati-carrizo-dx9-3dmark03.md; pixel shaders and the DirectX 9 blend,
- * bias, sampler, size and point features, step 2; alpha targets, step 3.
- * The Oland's other limits follow one step at a time, each after its gate
- * on the t630: stencil (4), DXT (5), cubes, volumes and L16 (6),
- * indexed draws (7). Without stencil and volumes the PS 3.0 list is not
- * whole, so the core claims PS 2.0 (d3d_core.c).
+ * bias, sampler, size and point features, step 2; alpha targets, step 3;
+ * D24S8 stencil, one- and two-sided, step 4. The Oland's other limits
+ * follow one step at a time, each after its gate on the t630: DXT (5),
+ * cubes, volumes and L16 (6), indexed draws (7). Without volumes the
+ * PS 3.0 list is not whole, so the core claims PS 2.0 (d3d_core.c).
  */
 static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_carrizo_limits = {
     16ul,           /* target_bits_per_pixel */
@@ -136,11 +136,14 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_carrizo_limits = {
     V9X_D3D_VI_CHUNK_TRIANGLES, /* batch_triangles: the CP's chunk */
     0ul,            /* indexed_pool_vertices: step 7 */
     0ul,            /* indexed_two_units: step 7 */
-    0ul,            /* stencil_bits: step 4 */
-    /* dx9_features: the Oland's, less STENCIL (step 4) and VOLUME
-     * (step 6); PS30 names the lowering, claimed with the whole list */
+    /* stencil_bits: D24S8's plane beside the Z24, as the Oland's (step 4):
+     * DB_STENCIL_INFO STENCIL_8 in the depth's GB_TILE_MODE5 (vi_3d.c) */
+    8ul,
+    /* dx9_features: the Oland's, less VOLUME (step 6); PS30 names the
+     * lowering, claimed with the whole list */
     V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER |
-        V9X_D3D_DX9_SIZE | V9X_D3D_DX9_POINT | V9X_D3D_DX9_PS30,
+        V9X_D3D_DX9_SIZE | V9X_D3D_DX9_STENCIL | V9X_D3D_DX9_POINT |
+        V9X_D3D_DX9_PS30,
     /* alpha_targets: an A8R8G8B8 target's alpha written and read by
      * DESTALPHA, as the Oland's (step 3) */
     1ul,
