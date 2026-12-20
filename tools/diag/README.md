@@ -38,7 +38,8 @@ name it used to `C:\V9XDIAG\V9XSNAL.TXT`. Fetch that first. Its switches:
   depth PGM and a per-block map, decoding only the rows the file holds.
   `V9XDRAW<n>.BIN` beside it lists the DDI 8/9 draws of the grabbed
   frame (the first 4096): format, shader, depth and blend states, and the
-  transformed vertices' depth range and screen rectangle. Read it with
+  transformed vertices' depth range and screen rectangle, with each
+  Clear2 in its place among them. Read it with
   `python -I tools/diag/drawlog.py V9XDRAW<n>.BIN [--zmin Z] [--zmax Z]`.
 - `-arm` asks Intel's frame cover for its next sampled frame
   (`V9XFRAME.PPM`, downsampled).

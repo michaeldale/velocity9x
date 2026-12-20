@@ -990,18 +990,17 @@ static DWORD v9x_d3d_drawlog_vertices(DWORD primitive, DWORD count)
  * target's offset; 15 the depth's offset, FFFFFFFF with none. The
  * position is the first four floats of a transformed vertex.
  */
-static void v9x_d3d_drawlog_record(const V9X_D3D_CONTEXT *context,
-                                   v9x_u32 op, DWORD path,
-                                   const V9X_DP2_DRAW *draw)
+/* The next record of the frame, with the fields every kind shares set
+ * (0, 6, 7, 14, 15, the ranges empty); 0 when no grab is armed or the
+ * frame's records are full. */
+static DWORD *v9x_d3d_drawlog_slot(const V9X_D3D_CONTEXT *context)
 {
     DWORD *record;
     DWORD seq;
-    DWORD wanted;
-    DWORD read = 0ul;
     DWORD k;
 
     if (v9x_hal == 0 || v9x_hal->d3d_diagnostics.frame_grab_remaining == 0ul) {
-        return;
+        return 0;
     }
     seq = v9x_present_sequence();
     if (seq != v9x_d3d_drawlog_seq) {
@@ -1009,14 +1008,13 @@ static void v9x_d3d_drawlog_record(const V9X_D3D_CONTEXT *context,
         v9x_d3d_drawlog_seen = 0ul;
     }
     if (v9x_d3d_drawlog_seen++ >= V9X_D3D_DRAWLOG_ENTRIES) {
-        return;
+        return 0;
     }
     record = v9x_d3d_drawlog[v9x_d3d_drawlog_seen - 1ul];
+    for (k = 0u; k < V9X_D3D_DRAWLOG_WORDS; ++k) {
+        record[k] = 0ul;
+    }
     record[0] = seq;
-    record[1] = (op & 0xfful) | (path << 8) | ((draw->primitive & 0xfful) << 16);
-    record[2] = draw->count;
-    record[4] = context->ddi8_fvf;
-    record[5] = context->ddi8_ps;
     record[6] = (context->z_enable & 0xfful) |
                 ((context->z_write & 0xfful) << 8) |
                 ((context->z_func & 0xfful) << 16) |
@@ -1030,6 +1028,73 @@ static void v9x_d3d_drawlog_record(const V9X_D3D_CONTEXT *context,
     }
     record[14] = context->target_offset;
     record[15] = context->zbuffer != 0 ? context->depth_offset : 0xfffffffful;
+    return record;
+}
+
+/*
+ * A Clear2 in the frame's sequence, so its place among the draws shows:
+ * 1 V9X_D3D_DRAWLOG_CLEAR | flags << 8 (D3DCLEAR_*); 2 rectangles; 4 the
+ * colour; 5 the stencil value; 8 and 9 the depth value's float bits; 10-13
+ * the rectangles' union as floats. The caller has saved the FPU.
+ */
+#define V9X_D3D_DRAWLOG_CLEAR 0xfful
+
+static void v9x_d3d_drawlog_clear(const V9X_D3D_CONTEXT *context,
+                                  const V9X_D3DHAL_CLEAR2DATA *data)
+{
+    DWORD *record = v9x_d3d_drawlog_slot(context);
+    LONG box[4];
+    float edge;
+    DWORD r;
+    DWORD k;
+
+    if (record == 0) {
+        return;
+    }
+    record[1] = V9X_D3D_DRAWLOG_CLEAR | ((data->dwFlags & 0xfful) << 8);
+    record[2] = data->dwNumRects;
+    record[4] = data->dwFillColor;
+    record[5] = data->dwFillStencil;
+    record[8] = *(const DWORD *)&data->dvFillDepth;
+    record[9] = record[8];
+    if (data->dwNumRects == 0ul) {
+        return;
+    }
+    box[0] = data->lpRects[0].x1;
+    box[1] = data->lpRects[0].y1;
+    box[2] = data->lpRects[0].x2;
+    box[3] = data->lpRects[0].y2;
+    for (r = 1ul; r < data->dwNumRects; ++r) {
+        const V9X_D3DRECT *rect = &data->lpRects[r];
+
+        box[0] = rect->x1 < box[0] ? rect->x1 : box[0];
+        box[1] = rect->y1 < box[1] ? rect->y1 : box[1];
+        box[2] = rect->x2 > box[2] ? rect->x2 : box[2];
+        box[3] = rect->y2 > box[3] ? rect->y2 : box[3];
+    }
+    /* x1, x2, y1, y2 into the x and y range fields. */
+    for (k = 0u; k < 4u; ++k) {
+        edge = (float)box[k == 0u ? 0 : (k == 1u ? 2 : (k == 2u ? 1 : 3))];
+        record[10u + k] = *(const DWORD *)&edge;
+    }
+}
+
+static void v9x_d3d_drawlog_record(const V9X_D3D_CONTEXT *context,
+                                   v9x_u32 op, DWORD path,
+                                   const V9X_DP2_DRAW *draw)
+{
+    DWORD *record = v9x_d3d_drawlog_slot(context);
+    DWORD wanted;
+    DWORD read = 0ul;
+    DWORD k;
+
+    if (record == 0) {
+        return;
+    }
+    record[1] = (op & 0xfful) | (path << 8) | ((draw->primitive & 0xfful) << 16);
+    record[2] = draw->count;
+    record[4] = context->ddi8_fvf;
+    record[5] = context->ddi8_ps;
 
     wanted = v9x_d3d_drawlog_vertices(draw->primitive, draw->count);
     if (wanted > V9X_D3D_DRAWLOG_SCAN_MAX) {
@@ -14668,6 +14733,7 @@ DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
         v9x_fpu_restore(&fpu);
         return V9X_DDHAL_DRIVER_HANDLED;
     }
+    v9x_d3d_drawlog_clear(context, data);
 
     clear.color = (void *)(v9x_hal->fb.linear_base + context->target_offset);
     clear.color_pitch = context->pitch;

@@ -35,6 +35,15 @@ def main():
     for i in range(kept):
         r = struct.unpack_from('<%dI' % words, data, 32 + i * words * 4)
         lo, hi = f(r[8]), f(r[9])
+        if (r[1] & 0xff) == 0xff:
+            flags = (r[1] >> 8) & 0xff
+            parts = [n for b, n in ((1, 'target'), (2, 'z'), (4, 'stencil'))
+                     if flags & b]
+            print('%4d CLEAR %s rects=%d depth=%.6f colour=%08X stencil=%d '
+                  'x %.0f-%.0f y %.0f-%.0f target %08X depth %08X'
+                  % (i, '+'.join(parts), r[2], lo, r[4], r[5], f(r[10]),
+                     f(r[11]), f(r[12]), f(r[13]), r[14], r[15]))
+            continue
         if zmin is not None and hi < zmin:
             continue
         if zmax is not None and lo > zmax:
