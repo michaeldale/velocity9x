@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-20 3DMark 2001 SE on the t630's Carrizo: 2083 3DMarks at 1024x768x32, every test to a number (Nature and both pixel-shader tests included), software T&L, on the cezanne-outstanding 5e95bf12 code](2026-12-20-t630-3dmark2001se.md)
 - [2026-12-20 3DMark03 on the t630's Carrizo completes: 287 3DMarks at 1024x768 on a 32 bpp desktop, no warning, no timeout or fault, 847,070 indexed engine calls, 2 refused batches unexplained; the timer error has not recurred since boot 5](2026-12-20-carrizo-3dmark03.md)
 - [2026-12-20 Carrizo 128 MiB DirectDraw heap on the t630: the row maps 128 MiB below the CP window at 240 MiB, AvailableTextureMem 124 MiB, V9XD9 PoolZ9 (3DMark03's 1920x1080x32 + D24S8 device) passes, 158 PASS with no FAIL or SKIP](2026-12-20-carrizo-128-mib-heap.md)
 - [2026-12-20 Carrizo indexed draws on the t630: V9XD32's T9 and T13 indexed rows move from core-list to engine-indexed and pass at 32 and 16 bpp; V9XD9 unchanged (PASS, 154 rows); a two-unit indexed draw and 3DMark 2001 SE not run](2026-12-20-carrizo-indexed-draws.md)
