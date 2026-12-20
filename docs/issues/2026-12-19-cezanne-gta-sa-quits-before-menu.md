@@ -526,3 +526,25 @@ Open:
   setting and its own streaming are not ruled out; a video and the
   setting were asked of the owner.
 - Why texture 724h is refused as a target.
+
+## Boot 265: the white band is screen-fixed; not a refused target
+
+The owner's gtaglitchrunner.mp4 (boot 264; one frame a second in
+[this sheet](../probe/cezanne-gta-sa-2026-12-19/boot264-16k/owner-video-gtaglitchrunner-1fps.png)):
+a flat white band sits in the same place on screen in every frame, just
+below the horizon and about a third of the width, whichever way the
+camera turns. It covers the far road and buildings. It is the "blue
+band" of boot 256, white since StretchRect is copied. Draw Distance on
+the owner's slider: "5 lines".
+
+0d3090aa logs the size, caps and format of a refused render target. On
+boot 265, after the owner's daylight run ("nothing changed"), the boot
+logged **no `setrt-refused` at all**. The 45 refusals of texture 724h on
+boot 264 came from that boot's other processes, V9XD32 and V9XD9, run
+first. The empty-effect-texture idea is ruled out.
+
+Not measured, next to test: a hard-edged band at fixed screen height,
+in front of distant geometry, is what GTA's lower sky band would look
+like drawn in front of the world instead of behind it (a depth test or
+an order the driver changes). The draw that makes the band is not
+identified.
