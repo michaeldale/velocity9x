@@ -10864,8 +10864,10 @@ typedef struct v9x_d3d_ddi9_blt_side {
 
 /* One side of a BLT entry, resolved to its level's surface and checked;
  * 0 with the reason logged when it cannot be copied by rows. */
+static DWORD v9x_d3d_ddi9_blt_rebound;
+
 static int v9x_d3d_ddi9_blt_side(V9X_D3D_CONTEXT *context,
-                                 const DWORD *side,
+                                 const DWORD *side, int is_source,
                                  V9X_D3D_DDI9_BLT_SIDE *out, DWORD *bytes)
 {
     V9X_D3D_SURFACE_HANDLE *entry = v9x_d3d_ddi7_surface(context, side[0]);
@@ -10882,6 +10884,27 @@ static int v9x_d3d_ddi9_blt_side(V9X_D3D_CONTEXT *context,
         return 0;
     }
     surface = (const V9X_DD_SURFACE_LCL *)entry->surface;
+    /*
+     * A source in the flip chain is the frame being drawn: the context's
+     * bound target, which v9x_d3d_ddi7_set_target has already moved off
+     * the page on screen. The runtime's handles run a flip out of step
+     * with DirectDraw (that function's note), so the handle alone could
+     * name the page last shown. GTA's colour filter then blended the
+     * previous, already filtered frame, and the grading alternated frame
+     * by frame (M-VEYK4N boot 260, the owner's FLICKER4.MP4).
+     */
+    if (is_source && entry->held == 0ul &&
+        (surface->ddsCaps & V9X_DDSCAPS_FLIP) != 0ul &&
+        context->target != 0 &&
+        (context->target->ddsCaps & V9X_DDSCAPS_FLIP) != 0ul) {
+        if (surface != context->target &&
+            v9x_d3d_ddi9_blt_rebound < V9X_D3D_DDI9_BLT_LOGS) {
+            ++v9x_d3d_ddi9_blt_rebound;
+            v9x_d3d_ddi7_log("dx9-blt-rebound", side[0], (DWORD)surface,
+                             (DWORD)context->target, 0ul);
+        }
+        surface = context->target;
+    }
     for (level = 0ul; level < side[5] && surface != 0; ++level) {
         surface = v9x_d3d_mip_next(surface);
     }
@@ -11017,8 +11040,8 @@ static int v9x_d3d_ddi9_blt(V9X_D3D_CONTEXT *context, const DWORD *words,
                              (e[7] << 16) | (e[8] & 0xfffful),
                              (e[5] << 16) | (e[11] & 0xfffful), e[12]);
         }
-        if (!v9x_d3d_ddi9_blt_side(context, e, &from, &from_bytes) ||
-            !v9x_d3d_ddi9_blt_side(context, e + 6, &to, &to_bytes)) {
+        if (!v9x_d3d_ddi9_blt_side(context, e, 1, &from, &from_bytes) ||
+            !v9x_d3d_ddi9_blt_side(context, e + 6, 0, &to, &to_bytes)) {
             return 0;
         }
         if (from_bytes != to_bytes) {
@@ -11031,8 +11054,8 @@ static int v9x_d3d_ddi9_blt(V9X_D3D_CONTEXT *context, const DWORD *words,
     for (i = 0ul; i < count; ++i) {
         const DWORD *e = words + i * V9X_D3D_DDI9_BLT_DWORDS;
 
-        (void)v9x_d3d_ddi9_blt_side(context, e, &from, &from_bytes);
-        (void)v9x_d3d_ddi9_blt_side(context, e + 6, &to, &to_bytes);
+        (void)v9x_d3d_ddi9_blt_side(context, e, 1, &from, &from_bytes);
+        (void)v9x_d3d_ddi9_blt_side(context, e + 6, 0, &to, &to_bytes);
         v9x_d3d_surface_written(to.surface);
         if (v9x_d3d_ddi9_blt_engine(&from, &to, from_bytes)) {
             continue;
