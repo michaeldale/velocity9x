@@ -446,3 +446,22 @@ Open:
   back by the CPU each frame. Moving it to the engine (SDMA or a
   textured quad) would remove the reads.
 - The glitches, and the far buildings (the blue band).
+
+## Boots 259-260: the BLT on SDMA; fast, flickering
+
+V9XPROF on boot 259 (931d4b0a, 396,038 samples;
+[evidence](../probe/cezanne-gta-sa-2026-12-19/boot260-sdma-blt/)):
+**92.7% of the in-game samples in `v9x_d3d_ddi9_blt_copy`**, the CPU
+reading the back buffer. The texture-upload functions that led the
+boot 256 profile are no longer in the top entries.
+
+9280442c sends a BLT with equal rectangles to the engine's copy (SDMA0,
+`ops->copy`). eng_soc15.c drains the CP before a copy and settles SDMA
+before the next CP batch. Boot 260, the owner: **"Its run fast. No
+slowness anymore. But it has gliches and it flickers hard."** The
+snapshot: `Dp2Triangles=213163656` (30,860,377 on boot 259),
+`FlipHandled=7009`, 2 contexts, no unparsed commands, no engine
+timeouts or resets, `DrawsIntoPresented=0`. The counters show nothing
+of the flicker. A video was asked for.
+
+Open: the hard flicker and the glitches, and the far buildings.
