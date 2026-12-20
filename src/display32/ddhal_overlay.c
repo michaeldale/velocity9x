@@ -39,6 +39,10 @@
 
 static DWORD v9x_overlay_log_lines;
 
+/* Flips logged since the last show (reset by every UpdateOverlay). */
+#define V9X_OVERLAY_LOG_FLIPS    4ul
+static DWORD v9x_overlay_flips_logged;
+
 static void v9x_overlay_log(const char *tag, DWORD a, DWORD b, DWORD c,
                             DWORD d)
 {
@@ -214,6 +218,7 @@ DWORD __stdcall V9xHalUpdateOverlay(V9X_DDHAL_UPDATEOVERLAYDATA *data)
     v9x_overlay_rect(&v9x_overlay_src, data->rSrc);
     v9x_overlay_rect(&v9x_overlay_dst, data->rDest);
     data->ddRVal = v9x_overlay_apply();
+    v9x_overlay_flips_logged = 0ul;
     v9x_overlay_log("update", data->dwFlags, GetCurrentProcessId(),
                     v9x_surface_offset(surface), data->ddRVal);
     v9x_overlay_log("update-rects",
@@ -334,10 +339,15 @@ DWORD v9x_overlay_flip(const V9X_DD_SURFACE_LCL *current,
     if (current != v9x_overlay_surface || !v9x_dcn21_overlay_is_shown()) {
         return V9X_DD_OK;
     }
-    /* Flips can come every frame: only the first few are logged, by the
-     * shared cap. */
-    v9x_overlay_log("flip", GetCurrentProcessId(), v9x_surface_offset(current),
-                    v9x_surface_offset(target), 0ul);
+    /* Flips come every frame: Media Player's filled the whole cap on boot
+     * 248, leaving nothing of the program after it. The first few after
+     * each show are logged. */
+    if (v9x_overlay_flips_logged < V9X_OVERLAY_LOG_FLIPS) {
+        ++v9x_overlay_flips_logged;
+        v9x_overlay_log("flip", GetCurrentProcessId(),
+                        v9x_surface_offset(current),
+                        v9x_surface_offset(target), 0ul);
+    }
     if (!v9x_overlay_address(target, &address) ||
         !v9x_dcn21_overlay_flip(&address)) {
         return V9X_DDERR_OVL_NOOVERLAYHW;
