@@ -410,3 +410,39 @@ over, a frame drawn at each reset. That is a hypothesis: neither the
 reason for a reset nor where an in-game frame goes is measured yet. The
 present trace keeps only its last 32 events, which were the menu's
 normal flips.
+
+## Boots 258-259: the reset was the refused StretchRect; playable
+
+Each reset followed a StretchRect the driver handed back to the
+runtime. Three runs, at three sizes:
+
+| Boot | Unparsed BLTs (op 81) | Contexts | FlipToGDISurface |
+|---|---|---|---|
+| 253 | 14 | 21 | 27 |
+| 256 | 257 | 259 | 264 |
+| 257 | 1,522 | 1,525 | 1,535 |
+
+GTA's colour filter copies the back buffer every frame in game; the
+menus do not.
+
+- b145c6fa copies the BLT in the driver (`v9x_d3d_ddi9_blt`). Boot 258
+  ([evidence](../probe/cezanne-gta-sa-2026-12-19/boot259-blt/)): the
+  logged records confirm the 52-byte layout (source handle, rectangle,
+  mip; destination handle, rectangle, mip; flags). GTA copies its
+  800x600 back buffer into an 800x600 texture, flags 0. Every one was
+  still refused because the destination is a held texture, which the
+  check excluded (1,073 BLTs, 1,075 contexts). "No same behavour".
+- 931d4b0a takes held destinations. Boot 259: **"Now its playable ...
+  i am not blind anymore"**, but "lagging in a classical way" and "The
+  game seems slower than before", glitches as before. The snapshot:
+  `D3dContextCreates=2`, `Dp2Unparsed=0`, `CountFlipToGDISurface=4`,
+  `FlipHandled=2174`, `DrawsIntoPresented=0`, 30,860,377 triangles.
+  The reset loop is gone. The 901,219 draws "into the presented page" on
+  boot 257 were part of it.
+
+Open:
+- **The speed again.** Not profiled on this build. The likely new cost
+  is the BLT itself: 800x600x4 bytes read from video memory and written
+  back by the CPU each frame. Moving it to the engine (SDMA or a
+  textured quad) would remove the reads.
+- The glitches, and the far buildings (the blue band).
