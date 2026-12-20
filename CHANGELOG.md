@@ -4,6 +4,8 @@ All notable Velocity9x changes are recorded here. The project uses semantic
 version numbers for product milestones; diagnostic builds retain a separate
 build identifier so exact guest-tested binaries remain traceable.
 
+## 1.11.0 - not yet released
+
 ## 1.10.0 - 2026-12-21
 
 - **`ati` package, Ryzen 5000 graphics (Cezanne): Direct3D up to DirectX 9,
