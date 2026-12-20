@@ -249,6 +249,48 @@ V9XD32 `Result=PASS` first
 - `V9XTRACE.INI` in the capture is the old a02f2c68 teardown fault of
   boot 237, not this run.
 
-Next: what the game does at 00823B2Dh, from the executable (a call of
-ExitProcess with 13 near a test that fails on this driver), against what
-the D3D9 trace of boot 238 showed the game asking for last.
+## Why it quits: a caps test the driver fails (read from the executable)
+
+Read statically from the owner's `gta_sa.exe` (1.0, HOODLUM; image
+base 400000h, the original `.text` unpacked in the file), 2026-12-20,
+with capstone. Nothing here ran on the machine.
+
+- 00823B2Dh is the C runtime's `exit` calling ExitProcess; `exit` is
+  called from the startup code with WinMain's (748710h) return value.
+  WinMain returns `msg.wParam` of its last peeked message once the
+  game's quit flag (C17050h) is set. The game's one PostQuitMessage
+  passes 0, so **13 is a stale wParam, most likely VK_RETURN (0Dh)** from
+  a key press, not an error code.
+- Five places set the quit flag. The one on this path: WinMain's init
+  step after the title (the game state at C8D4C0h goes 4 to 6 there)
+  calls 5BA160h, and **sets the flag when it returns false**. That is
+  the owner's "after title screen it stops".
+- 5BA160h loads the text, then returns false if any of three
+  renderer inits fails: 5D5AC0h (cars), 5DD6B0h (grass; always true),
+  5D7EC0h (buildings). The car init is a pipeline build (5D9F80h, a
+  RenderWare pipeline with no device call) **and a caps test,
+  5D8980h**, which reads `RwD3D9GetCaps` (7FAD20h, the D3DCAPS9 the
+  device gave) and fails unless all of:
+  - `MaxTextureBlendStages` > 1 (offset 94h)
+  - `MaxSimultaneousTextures` >= 2 (98h)
+  - `TextureOpCaps` bit 13, **D3DTEXOPCAPS_BLENDFACTORALPHA** (2000h)
+  - `TextureOpCaps` bit 24, **D3DTEXOPCAPS_MULTIPLYADD** (1000000h)
+  - `ShadeCaps` bit 9, D3DPSHADECAPS_SPECULARGOURAUDRGB (200h)
+- The Cezanne's caps on boot 251 (`V9XD32-b251.TXT`):
+  `T19TextureOpCaps=0x00A0104F`, `T19ShadeCaps=0x00084208`, and four
+  stages with pixel shaders (d3d_core.c). **Both TextureOpCaps bits are
+  missing.** No card of ours sets either: the HD 4600 reports
+  0x00E0104F, and neither name appears in `src/`. GTA San Andreas
+  therefore stops here on every Velocity9x card, not only the Cezanne.
+- This agrees with boot 238's trace: no Direct3D call failed, and the
+  game released the device and returned normally. The test reads cached
+  caps and makes no call.
+
+Not checked: whether the building inits pass (two more pipeline builds,
+5D7AA0h and 5D6750h, read as making no device call), and what lies past
+this point.
+
+The fix, where pixel shaders run: BLENDFACTORALPHA is already drawn
+through the stages' ps.1.1 program (d3d_ps.c, for Age of Mythology's
+sea) but never claimed. MULTIPLYADD (Arg0 + Arg1 x Arg2, a `mad`) is
+not translated, and needs the stage's COLORARG0/ALPHAARG0.
