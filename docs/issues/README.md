@@ -4,6 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2026-12-20 Cezanne (GitHub issue 27, M-VEYK4N): the mouse pointer is jerky and leaves copies while Media Player plays a video, with or without the new overlay; likely the same fault as Settlers IV's mouse artefacts](2026-12-20-cezanne-pointer-trails-during-video.md)
 - [2026-12-19 Cezanne (GitHub issue 27, M-VEYK4N): GTA San Andreas quit after its title screen; with the heap grown from 16 to 236 MiB (boot 234) it no longer quits but hangs at the title, the mouse painting it black; the spray video plays sound without picture](2026-12-19-cezanne-gta-sa-quits-before-menu.md)
 - [2026-12-19 vm: the 16-bit driver writes the SVGA FIFO and register pair from INT 2Fh 4002h and the VDD's ResetHiResMode, which nothing shows run under the Win16 lock the HAL's submit relies on; found by reading, not run](2026-12-19-vm-fifo-writers-on-the-screen-switch-path.md)
 - [2026-12-19 vm: the FIFO's STOP is never range-checked, so a bad host value wraps the free-space count and the writer overwrites unread commands; found by reading, needs a misbehaving host](2026-12-19-vm-fifo-stop-not-range-checked.md)

@@ -227,10 +227,53 @@ second was refused by the pre-check: after a removal MPCC1 never reads
 idle again. The pre-check now also accepts MPCC1 with its top select
 0Fh.
 
-Still open: the bar order. Asked afterwards, the owner confirmed
-"white yellow green blue pink" from left to right, all colours light,
-with "a white space" at the top and the diagonal. The pattern has eight
-bars (white, yellow, cyan, green, magenta, red, blue, grey) and a
-16-pixel white frame on all four sides. Five colours, and only the top
-frame mentioned, may be a recollection or a real fault (a colour-format
-or scaling difference); a photo is asked for before any change.
+The bar order the owner first described ("white yellow green blue
+pink") was answered by the photos: every photo shows all eight bars in
+order. Their first two photos (boot 242,
+[1](../probe/cezanne-gta-sa-2026-12-19/V9XOVL-boot242-autoscale-photo1.jpg),
+[2](../probe/cezanne-gta-sa-2026-12-19/V9XOVL-boot242-autoscale-photo2.png))
+showed a scaling fault instead: the source short of its box, the next
+row's start after it, garbage below.
+
+## Phase 3 again: the scaler by hand (boots 245-247)
+
+Autoscale copied from pipe 0 does not stretch pipe 1 to its RECOUT:
+DSCL has no viewport register to derive a ratio from. V9XOVL and the
+driver now set the scaler as Linux does (dpp1_dscl_set_manual_ratio_
+init): autocal off, ratio = source / destination in 19 fraction bits
+shifted left 5, init = (ratio + 3) / 2 (2 taps). Boot 245, 384x288 into
+the desktop's middle quarter: H ratio 004CCCC0h (0.3), V 00666660h
+(0.4), no underflow. The owner's photo
+([boot 245](../probe/cezanne-gta-sa-2026-12-19/V9XOVL-boot245-stretch-photo.jpg))
+shows one clean box over the desktop: all eight bars in order, the
+frame, the diagonal corner to corner.
+
+## Phase 4: the driver's overlay (boots 246-247)
+
+48aaa2ac and 9aa66b64 (ddhal_overlay.c, soc15_scanout.c, dd16.c):
+- Boot 246: GetCaps showed the overlay caps and an overlay surface was
+  created with a 768-byte row, but UpdateOverlay failed with
+  DDERR_NOSTRETCHHW (88760136h) before the driver saw it. The runtime
+  also wants DDFXCAPS_OVERLAYSTRETCHX/Y and SHRINKX/Y.
+- Boot 247, with those: V9XOVL dd showed, moved (SetOverlayPosition)
+  and hid the overlay, every call DD_OK. Photos:
+  [shown](../probe/cezanne-gta-sa-2026-12-19/V9XOVL-boot247-dd-shown-photo.jpg),
+  [moved](../probe/cezanne-gta-sa-2026-12-19/V9XOVL-boot247-dd-moved-photo.jpg).
+
+**Media Player 6.4** (MPLAYER2.EXE, DirectShow's Video Renderer),
+boot 247, a video played in a window:
+- During playback OPP 0's mux read 1 and MPCC1 busy (2): the renderer
+  took the overlay, though the driver claims no colour key
+  ([read](../probe/cezanne-gta-sa-2026-12-19/V9XOVL-boot247-mplayer2-playing.INI)).
+- HUBP1 then held a 640x480 RGB565 surface with a 1,280-byte row
+  ([read](../probe/cezanne-gta-sa-2026-12-19/V9XRNAU-boot247-mplayer2-after.INI)).
+- The owner: "the video looks good".
+- A second playback in the same session did not use the overlay
+  (mux 0, HUBP1 blanked, no HAL calls counted in 32 s). Why the
+  renderer chose differently is not known.
+
+The mouse was jerky and left copies of the pointer that cleared only
+when something was drawn there, in both playbacks: with the overlay
+and without it. So that is not the overlay; it matches the owner's
+Settlers IV report ("black artefacts on mouse movements") and is filed
+apart.
