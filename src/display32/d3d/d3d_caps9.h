@@ -92,8 +92,10 @@ void v9x_d3d_caps9_ps30(V9X_D3D_CAPS9_TAIL *tail);
  * D3DPMISCCAPS_FOGINFVF, which the DirectX 9.0c runtime requires of a PS
  * 2.0 driver. It promises the fog factor per pixel apart from the
  * specular alpha, and that a vertex may carry it separately (D3DFVF_FOG,
- * also 2000h); where in the vertex is not documented, so such a vertex
- * is refused, and logged, by v9x_dp2_fvf_layout until one is measured. */
+ * also 2000h); where in the vertex is not documented. Measured after
+ * specular (GTA San Andreas on the Cezanne, boot 255): v9x_dp2_fvf_layout
+ * places it there, and the fixed-function paths take it as the specular
+ * alpha (v9x_dp2_fvf_fog). */
 v9x_u32 v9x_d3d_caps9_misc_ps20(v9x_u32 misc);
 
 /* D3DCAPS8's Caps2 as DDI 9 answers it: with dynamic textures, which the

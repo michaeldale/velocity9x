@@ -498,9 +498,33 @@ unsigned int v9x_run_d3d_dp2_tests(void)
         /* Untransformed positions and normals are refused. */
         CHECK(!v9x_dp2_fvf_layout(0x152ul, &f));
         CHECK(!v9x_dp2_fvf_layout(0x014ul, &f));
-        /* So is the driver-only D3DFVF_FOG (2000h, um\d3dhal.h 2318): a
-         * separate fog value, at a place no document gives. */
-        CHECK(!v9x_dp2_fvf_layout(0x21c4ul, &f));
+        /* The driver-only D3DFVF_FOG (2000h, um\d3dhal.h 2318): a separate
+         * fog float after specular, before the coordinates. Measured on
+         * the Cezanne (GTA San Andreas, boot 255, V9XFOG.LOG): FVF 21C4h,
+         * stride 36, this vertex, its fog 0.9844 tracking 1/rhw. The
+         * fixed-function vertex carries it as specular alpha. */
+        {
+            static const v9x_u32 gta[9] = {
+                0x4368727Dul, 0x44034BDAul, 0x3F7F4DD6ul, 0x3CE2BF74ul,
+                0xFF191919ul, 0x00000000ul, 0x3F7C0171ul, 0x3A02F000ul,
+                0x3F7FDF44ul
+            };
+            float fog = 0.0f;
+
+            CHECK(v9x_dp2_fvf_layout(0x21c4ul, &f) && f.stride == 36ul &&
+                  f.specular == 20ul && f.fog == 24ul && f.tex0 == 28ul &&
+                  !v9x_dp2_fvf_is_tlvertex(&f));
+            CHECK(v9x_dp2_fvf_fog(&f, (const v9x_u8 *)gta, &fog) &&
+                  fog > 0.984f && fog < 0.985f);
+            v9x_dp2_fvf_convert(&f, (const v9x_u8 *)gta, (v9x_u8 *)out);
+            /* 0.9844 x 255 = 251.0: FB000000h over a black specular. */
+            CHECK(out[4] == 0xFF191919ul && out[5] == 0xFB000000ul &&
+                  out[6] == 0x3A02F000ul && out[7] == 0x3F7FDF44ul);
+            /* No fog field: none, and specular alpha as sent. */
+            CHECK(v9x_dp2_fvf_layout(0x1c4ul, &f) &&
+                  f.fog == V9X_DP2_FVF_ABSENT &&
+                  !v9x_dp2_fvf_fog(&f, (const v9x_u8 *)gta, &fog));
+        }
 
         /* XYZRHW|SPECULAR|TEX1: diffuse defaults to white. */
         CHECK(v9x_dp2_fvf_layout(0x184ul, &f) && f.stride == 28ul);

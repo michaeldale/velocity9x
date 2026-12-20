@@ -353,8 +353,9 @@ typedef struct v9x_dp2_fvf {
     v9x_u32 tex[8];
     v9x_u32 tex_floats[8];
     /* What only a declaration can say (v9x_dp2_decl_layout): a colour of
-     * 1 to 4 floats rather than a D3DCOLOR (0, an FVF's), and a separate
-     * fog value. Read colours through v9x_dp2_fvf_color. */
+     * 1 to 4 floats rather than a D3DCOLOR (0, an FVF's). And a separate
+     * fog value, a declaration's or D3DFVF_FOG's (v9x_dp2_fvf_fog). Read
+     * colours through v9x_dp2_fvf_color. */
     v9x_u32 diffuse_floats;
     v9x_u32 specular_floats;
     v9x_u32 fog;
@@ -366,6 +367,13 @@ typedef struct v9x_dp2_fvf {
 
 /* Fill layout for fvf; 0 when this driver cannot draw the format. */
 int v9x_dp2_fvf_layout(v9x_u32 fvf, V9X_DP2_FVF *layout);
+
+/* A vertex's separate fog value (D3DFVF_FOG or a declaration's FOG
+ * element), as sent; 0 when the layout has none. The fixed-function paths
+ * carry it as the specular alpha, which is where Direct3D's own TL
+ * vertex keeps the fog factor. */
+int v9x_dp2_fvf_fog(const V9X_DP2_FVF *layout, const v9x_u8 *source,
+                    float *fog);
 
 /*
  * Fill layout from count D3DVERTEXELEMENT9s (an end marker stops the

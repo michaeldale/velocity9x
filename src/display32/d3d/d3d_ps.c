@@ -175,9 +175,15 @@ static int v9x_d3d_ps_color(const V9X_DP2_FVF *layout, v9x_u32 which,
                             const v9x_u8 *source, float *out)
 {
     v9x_u32 k;
+    float fog;
 
     if (!v9x_dp2_fvf_color(layout, which, source, out)) {
         return 0;
+    }
+    /* A separate fog value is the specular alpha, which the engine fogs
+     * by after the shader (v9x_dp2_fvf_fog). */
+    if (which != 0ul && v9x_dp2_fvf_fog(layout, source, &fog)) {
+        out[3] = fog;
     }
     for (k = 0ul; k < 4ul; ++k) {
         out[k] = !(out[k] > 0.0f) ? 0.0f : (out[k] > 1.0f ? 1.0f : out[k]);
@@ -210,10 +216,15 @@ void v9x_d3d_ps_wide_vertex(const V9X_DP2_FVF *layout,
         }
     }
     if (!v9x_d3d_ps_color(layout, 1ul, source, out + 8)) {
+        float fog;
+
         for (i = 8ul; i < 11ul; ++i) {
             out[i] = 0.0f;
         }
         out[11] = 1.0f;
+        if (v9x_dp2_fvf_fog(layout, source, &fog)) {
+            out[11] = !(fog > 0.0f) ? 0.0f : (fog > 1.0f ? 1.0f : fog);
+        }
     }
     for (s = 0ul; s < V9X_D3D_PS_STAGES; ++s) {
         float *t = out + 12ul + 4ul * s;
