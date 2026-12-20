@@ -1430,6 +1430,7 @@ static void v9x_frame_grab_flip(DWORD offset)
     }
     status = v9x_frame_grab_write(&plan, index);
     d->frame_grab_status = status;
+    v9x_d3d_frame_grab_depth(index);
 }
 
 /* DirectDraw owns the Win16 mutex here. Draw at most one pose per

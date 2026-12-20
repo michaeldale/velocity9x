@@ -1294,6 +1294,9 @@ DWORD v9x_d3d_depth_fill_value(DWORD value, DWORD bytes_per_pixel);
 /* Non-zero when the fitted engine's depth buffers are tiled: only the
  * engine's own depth fill is correct, and there is no CPU fallback. */
 int v9x_d3d_depth_tiled(void);
+/* The frame grab's depth half: this process's bound depth buffer written
+ * raw to V9XZGRB<index>.BIN, the engine drained by the caller. */
+void v9x_d3d_frame_grab_depth(DWORD index);
 /* Draw what DrawPrimitives2 holds between calls (d3d_core.c,
  * v9x_d3d_dp2_run). Called first by every entry point that touches the
  * engine, a surface or a texture; a no-op when nothing is pending. */

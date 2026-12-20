@@ -56,6 +56,7 @@ typedef char v9x_d3d_assert_caps9_tail[
 #include "d3d_tnl.h"
 #include "velocity9x/diag_identity.h"
 #include "velocity9x/diag_log.h"
+#include "velocity9x/diagpaths.h"
 
 
 #if V9X_C3_SERVE_D3D_CALLBACKS2
@@ -902,6 +903,95 @@ int v9x_d3d_depth_tiled(void)
         return 0;
     }
     return ops->limits->depth_tiled != 0ul;
+}
+
+/* The depth grab's header: magic, then the surface's width, height, pitch
+ * in bytes, cell bytes, stencil flag, offset in the frame buffer, and the
+ * bytes that follow. */
+#define V9X_D3D_ZGRAB_MAGIC        0x4252475aul  /* "ZGRB" */
+#define V9X_D3D_ZGRAB_HEADER_WORDS 8u
+/* What follows: the depth rows on the 32-row block a SW_4KB_Z buffer
+ * keeps, and a D24S8's stencil plane after them (gfx9_zorder.h), at most
+ * this much; enough for an 800x600 D24S8 with room to spare. */
+#define V9X_D3D_ZGRAB_ROW_ALIGN    64ul
+#define V9X_D3D_ZGRAB_MAX_BYTES    0x00800000ul
+
+/*
+ * The frame grab's depth half (diagnostic, docs\issues\2026-12-19-cezanne-
+ * gta-sa-quits-before-menu.md): GTA SA's white band on the Cezanne steps in
+ * 32-pixel units, the shape of SW_4KB_Z blocks, so the depth buffer as the
+ * engine left it is the evidence. Written raw, as the engine holds it, for
+ * the host to decode; only when a grab is armed, at the flip that grabs.
+ * The rows are rounded up generously rather than per family: past the
+ * allocation is other video memory, harmless to read.
+ */
+void v9x_d3d_frame_grab_depth(DWORD index)
+{
+    char path[] = V9X_DIAG_ZGRAB_BIN;
+    DWORD header[V9X_D3D_ZGRAB_HEADER_WORDS];
+    const V9X_D3D_CONTEXT *context = 0;
+    V9X_DD_SURFACE_LCL *zbuffer;
+    DWORD pid = GetCurrentProcessId();
+    DWORD offset;
+    DWORD pitch;
+    DWORD rows;
+    DWORD bytes;
+    DWORD written = 0ul;
+    HANDLE file;
+    DWORD i;
+
+    if (v9x_hal == 0 || v9x_hal->fb.linear_base == 0ul || index > 9ul) {
+        return;
+    }
+    for (i = 0ul; i < V9X_D3D_CONTEXT_COUNT; ++i) {
+        if (v9x_d3d_contexts[i].active != 0ul &&
+            v9x_d3d_contexts[i].pid == pid &&
+            v9x_d3d_contexts[i].zbuffer != 0) {
+            context = &v9x_d3d_contexts[i];
+        }
+    }
+    if (context == 0) {
+        return;
+    }
+    zbuffer = context->zbuffer;
+    if (zbuffer->lpGbl == 0 || zbuffer->lpGbl->lPitch <= 0l) {
+        return;
+    }
+    offset = v9x_surface_offset(zbuffer);
+    pitch = (DWORD)zbuffer->lpGbl->lPitch;
+    rows = ((DWORD)zbuffer->lpGbl->wHeight + V9X_D3D_ZGRAB_ROW_ALIGN - 1ul) &
+           ~(V9X_D3D_ZGRAB_ROW_ALIGN - 1ul);
+    bytes = pitch * rows;
+    if (v9x_d3d_depth_has_stencil(zbuffer)) {
+        bytes += bytes / 4ul + pitch * V9X_D3D_ZGRAB_ROW_ALIGN;
+    }
+    if (bytes > V9X_D3D_ZGRAB_MAX_BYTES) {
+        bytes = V9X_D3D_ZGRAB_MAX_BYTES;
+    }
+    if (offset == 0xfffffffful || offset >= v9x_hal->fb.vram_bytes) {
+        return;
+    }
+    if (bytes > v9x_hal->fb.vram_bytes - offset) {
+        bytes = v9x_hal->fb.vram_bytes - offset;
+    }
+    header[0] = V9X_D3D_ZGRAB_MAGIC;
+    header[1] = (DWORD)zbuffer->lpGbl->wWidth;
+    header[2] = (DWORD)zbuffer->lpGbl->wHeight;
+    header[3] = pitch;
+    header[4] = v9x_d3d_depth_bytes_per_pixel(zbuffer);
+    header[5] = v9x_d3d_depth_has_stencil(zbuffer) ? 1ul : 0ul;
+    header[6] = offset;
+    header[7] = bytes;
+
+    path[sizeof(path) - 6u] = (char)('0' + index);
+    file = v9x_debug_file(path, 0ul, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL);
+    if (file == INVALID_HANDLE_VALUE || file == 0) {
+        return;
+    }
+    (void)WriteFile(file, header, sizeof(header), &written, 0);
+    (void)WriteFile(file, (const void *)(v9x_hal->fb.linear_base + offset),
+                    bytes, &written, 0);
+    (void)CloseHandle(file);
 }
 
 /* A DDBLT_DEPTHFILL value as the fitted engine's depth buffer holds it

@@ -28,7 +28,12 @@ name it used to `C:\V9XDIAG\V9XSNAL.TXT`. Fetch that first. Its switches:
   The next snapshot's `GrabSeq<n>` and `GrabOffset<n>` name the flip
   each file holds, and `GrabStatus=1` means the last one was written.
   Each grab stalls its flip for the read, so a benchmark's score with a
-  grab armed is not comparable.
+  grab armed is not comparable. Beside each grab, when the flipping
+  process has a Direct3D depth buffer bound, `V9XZGRB<n>.BIN` holds that
+  buffer as the engine keeps it (tiled where the engine tiles), after a
+  32-byte header of eight DWORDs: `ZGRB`, width, height, pitch, cell
+  bytes, stencil flag, frame-buffer offset and the byte count that
+  follows.
 - `-arm` asks Intel's frame cover for its next sampled frame
   (`V9XFRAME.PPM`, downsampled).
 - `-inject=<n>` arms the engine fault injector; `-dd` holds a DirectDraw
