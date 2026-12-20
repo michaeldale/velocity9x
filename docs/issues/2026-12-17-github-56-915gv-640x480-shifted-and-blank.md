@@ -104,3 +104,21 @@ What would show it right: Unreal Tournament at 640x480 steady on
 GitHub 56, and DxDiag clean on GitHub 75, with `WmWrites` 0. What would
 show it wrong: the same faults with the BIOS's 8 in place, which puts the
 cause elsewhere (the plane or pipe setup at 640x480).
+
+## Result: fixed (2026-12-20)
+
+The owner ran `b2f7fcf8`: "Both are working fine now". Unreal Tournament
+in Direct3D at 640x480 is steady, and Might and Magic 8 shows its
+picture (their screenshot, 640x480). Their snapshot
+([V9XSNAP-b2f7fcf8-ut-mm8-640x480.INI](../probe/issue-56-915gv-2026-12-17/V9XSNAP-b2f7fcf8-ut-mm8-640x480.INI)):
+
+- `WmWrites=0`: the driver wrote no watermark.
+- `FwBlc=0x01080108` in every logged mode, 640x480 (`Wm2Src=0x027F01DF`)
+  included: the BIOS's 8.
+- `PipestatAOr=0x00000203`: no FIFO underrun (bit 31) over 43,809 flips,
+  where `40b3afbf`'s 20 had one.
+
+So on the 915G/GV our computed watermarks are what broke 640x480; the
+BIOS's 8 serves every mode used here. Why 22 and 20 fail at 640x480 when
+19 and 15 do not at larger modes is not explained. GitHub 75 (same chip)
+has not run this build.
