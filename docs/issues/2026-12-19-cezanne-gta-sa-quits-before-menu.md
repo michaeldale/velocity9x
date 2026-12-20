@@ -200,3 +200,32 @@ flipping full-screen program on any hardware.
 What is left is the second way out above: show the GDI page while GDI
 draws to the screen and the exclusive program has stopped presenting,
 and return to the program's page at its next flip.
+
+## 2026-12-20: why SoftGPU shows the video, and the fallback
+
+The owner saw GTA's videos under QEMU with SoftGPU, and asked us to look
+at how it does it. SoftGPU ships the open-source vmdisp9x (16-bit driver,
+VxDs) and vmhal9x (32-bit DirectDraw HAL); read from their GitHub sources
+on 2026-12-20, not run:
+
+- vmhal9x `flip32.c` DoFlipping: if the adapter reports
+  FB_SUPPORT_FLIPING, `FBHDA_swap(offTo)` moves the visible start (a real
+  page flip); otherwise `CopyFront` copies the target into the fixed
+  visible frame buffer.
+- Bochs VBE (QEMU std, VirtualBox VGA, `vxd_vbe.c`) sets
+  FB_SUPPORT_FLIPING: the start address moves, as here.
+- VMware SVGA-II (`vxd_svga.c`, the adapter SoftGPU's 3D acceleration
+  runs on) does not: a "flip" copies the page into the one buffer the
+  screen shows. Whatever GDI draws after the last flip is on that buffer
+  too, so a renderer drawing through GDI is seen. The owner's QEMU setup
+  is not known, but SoftGPU's Direct3D needs the SVGA adapter.
+- No overlay (UpdateOverlay null, no DDCAPS_OVERLAY), no FlipToGDISurface,
+  nothing about DirectShow.
+
+So SoftGPU shows the video because its flips copy, not because of
+anything GTA or DirectShow is told. a7ac7b35 gets the same result only
+where it matters: the screen shadow copies GDI's drawing to the page on
+screen once GDI has drawn 16 times with no flip between, under a
+program holding exclusive mode. Real page flips stay for everything
+else. Built and gated; its first deploy to M-VEYK4N failed with the
+machine offline (nothing staged), and it is not yet run.
