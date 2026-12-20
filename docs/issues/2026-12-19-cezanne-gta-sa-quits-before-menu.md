@@ -229,3 +229,26 @@ screen once GDI has drawn 16 times with no flip between, under a
 program holding exclusive mode. Real page flips stay for everything
 else. Built and gated; its first deploy to M-VEYK4N failed with the
 machine offline (nothing staged), and it is not yet run.
+
+## Boot 251: the intro video is seen; the game exits with code 13
+
+M-VEYK4N, 2026-12-20, the whole ati set from e73d3c5e (the code of
+5e95bf12: the fallback with its DGROUP fix), all six files hash-matched;
+V9XD32 `Result=PASS` first
+([evidence](../probe/cezanne-gta-sa-2026-12-19/boot251-fallback/)).
+
+- The owner: "I saw the intro." **The video is seen** for the first
+  time on this driver: the fallback put GDI's drawing on the page the
+  screen shows.
+- "It's not playable. After title screen it stops", and asked: "close
+  back to desktop". The exit as before (boots 237-238), now with its
+  code: `WatchExitVia=1`, **`ExitProcess(13)` called from 00823B2Dh in
+  gta_sa.exe** (image base 400000h). No fault, no engine timeout or
+  reset; 1,308 flips, no draw into the page on screen. The game ends
+  itself; what it checks before calling exit with 13 is not known.
+- `V9XTRACE.INI` in the capture is the old a02f2c68 teardown fault of
+  boot 237, not this run.
+
+Next: what the game does at 00823B2Dh, from the executable (a call of
+ExitProcess with 13 near a test that fails on this driver), against what
+the D3D9 trace of boot 238 showed the game asking for last.
