@@ -136,7 +136,7 @@ static const char *v9x_panel_option_text(int field, int index, char *buffer)
  * result; a chosen one lists every option, with its profile index as the
  * item data. */
 static void v9x_panel_show_choices(HWND combo, int field, int selection,
-                                   const char *inherited)
+                                   const char *inherited, unsigned int caps)
 {
     static const unsigned char filter_order[] = {3, 1, 2}; /* Soft, Medium, Sharp */
     char label[V9X_PANEL_PAGE_TEXT];
@@ -152,6 +152,11 @@ static void v9x_panel_show_choices(HWND combo, int field, int selection,
     }
     for (option = 0; option < (int)v9x_panel_field_max((v9x_u16)field); ++option) {
         step = field == V9X_PANEL_FIELD_FILTER ? filter_order[option] : option + 1;
+        if (field == V9X_PANEL_FIELD_SIZE && (caps & V9X_PANEL_CAP_AUTO_ONLY) != 0 &&
+            !(step == V9X_PANEL_SIZE_CENTRED && (caps & V9X_PANEL_CAP_CENTER)) &&
+            step != V9X_PANEL_SIZE_ASPECT && step != V9X_PANEL_SIZE_FILL) {
+            continue;
+        }
         item = (int)SendMessageA(combo, CB_ADDSTRING, 0,
                                  (LPARAM)v9x_panel_option_text(field, step, label));
         if (item < 0) {
@@ -175,6 +180,26 @@ static void v9x_panel_show_row(HWND dialog, const V9X_PANEL_PAGE *page, int fiel
     const char *value = v9x_panel_option_text(field, step, label);
     LONG style;
 
+    if ((readings->status & V9X_PANEL_CAP_RGB) &&
+        (field == V9X_PANEL_FIELD_CONTRAST || field >= V9X_PANEL_FIELD_RED)) {
+        available = TRUE;
+    }
+    if (field == V9X_PANEL_FIELD_SATURATION) {
+        /* Leave a saved override accessible so it can still be cleared. */
+        BOOL unsupported = !available && !own &&
+                           (readings->status & V9X_PANEL_CAP_AUTO_ONLY);
+        int show = unsupported ? SW_HIDE : SW_SHOWNA;
+
+        ShowWindow(control, show);
+        ShowWindow(GetDlgItem(dialog, V9X_IDC_SAT_MIN), show);
+        ShowWindow(GetDlgItem(dialog, V9X_IDC_SAT_MAX), show);
+        ShowWindow(GetDlgItem(dialog, V9X_IDC_PANEL_VALUE + field), show);
+        ShowWindow(GetDlgItem(dialog, V9X_IDC_PANEL_CHECK + field), show);
+        ShowWindow(GetDlgItem(dialog, V9X_IDC_SAT_NOTE), unsupported ? SW_SHOWNA : SW_HIDE);
+        if (unsupported) {
+            return;
+        }
+    }
     if (own == 0 && field == V9X_PANEL_FIELD_SIZE && readings->width != 0 &&
         readings->height != 0) {
         wsprintfA(label, readings->native_size ? "%u x %u (native 1:1)" : "%u x %u",
@@ -189,10 +214,10 @@ static void v9x_panel_show_row(HWND dialog, const V9X_PANEL_PAGE *page, int fiel
     }
 
     if (field == V9X_PANEL_FIELD_FILTER || field == V9X_PANEL_FIELD_SIZE) {
-        v9x_panel_show_choices(control, field, own, value);
+        v9x_panel_show_choices(control, field, own, value, readings->status);
     } else {
         style = GetWindowLongA(control, GWL_STYLE);
-        SetDlgItemTextA(dialog, V9X_IDC_PANEL_VALUE + field, value);
+        SetDlgItemTextA(dialog, V9X_IDC_PANEL_VALUE + field, step ? value : "N/A");
         SetWindowLongA(control, GWL_STYLE,
                        step != 0 ? style & ~TBS_NOTHUMB : style | TBS_NOTHUMB);
         if (step != 0) {

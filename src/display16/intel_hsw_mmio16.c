@@ -17,6 +17,8 @@
 #include <windows.h>
 
 #include "velocity9x/intel_hsw.h"
+#include "velocity9x/intel_gma.h"
+#include "velocity9x/intel_gm45_panel.h"
 #include "velocity9x/intel_hsw_mmio16.h"
 #include "velocity9x/intel_hsw_panel.h"
 #include "velocity9x/panel_controls.h"
@@ -28,6 +30,7 @@
 #define V9X_HSW_MMIO16_VIEW_MASK 0xfff00000ul
 
 extern DWORD FAR PASCAL V9xPciReadIgdSubsystem(void);
+extern WORD FAR PASCAL V9xMiniI9xxEngineMap(DWORD FAR *bar0, DWORD FAR *bar3);
 
 static unsigned long v9x_hsw_mmio16_linear;
 static unsigned long v9x_hsw_mmio16_view;
@@ -157,6 +160,20 @@ unsigned short V9X_LEAF_FAR v9x_intel_panel_controls(
 {
     unsigned short caps;
 
+    if (device != 0 && device->device_id == V9X_PCI_DEVICE_GMA4500MHD_GM45) {
+        DWORD bar0;
+        DWORD bar3;
+
+        /* The mini-VDD returns the existing mapping without opening a ring. */
+        if (!V9xMiniI9xxEngineMap(&bar0, &bar3) || !bar0) {
+            return 0u;
+        }
+        v9x_intel_hsw_mmio16_bind(bar0);
+        if (!v9x_hsw_mmio16_reach(0ul)) {
+            return 0u;
+        }
+        return v9x_gm45_panel(operation, profile, readings);
+    }
     if (device == 0 || device->device_id != V9X_HSW_MMIO16_PANEL_DEVICE) {
         return 0u;
     }

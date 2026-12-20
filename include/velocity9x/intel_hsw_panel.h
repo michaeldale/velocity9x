@@ -13,6 +13,10 @@
 #include "velocity9x/types.h"
 #include "velocity9x/panel_controls.h"
 
+extern v9x_u32 v9x_intel_saved_palette[256];
+/* Shared gamma presets for the Intel panel backends. */
+v9x_u32 v9x_hsw_panel_gamma_entry(v9x_u16 preset, v9x_u16 index);
+
 /* One dword at a GTTMMADR offset. */
 v9x_u32 v9x_intel_hsw_panel_read(v9x_u32 offset);
 void v9x_intel_hsw_panel_write(v9x_u32 offset, v9x_u32 value);

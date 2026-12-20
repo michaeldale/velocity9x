@@ -515,6 +515,7 @@
             # are far (panel16.h, velocity9x\intel_hsw_mmio16.h).
             @{ Name = 'panel_profile'; Path = 'src\common\panel_profile.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'panel16'; Path = 'src\display16\panel16.c'; CodeSegment = 'LEAFCODE' }
+            @{ Name = 'gm45_panel'; Path = 'src\chipsets\intel\gm45_panel.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'hsw_panel'; Path = 'src\chipsets\intel\hsw\hsw_panel.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'intel_hsw_mmio16'; Path = 'src\display16\intel_hsw_mmio16.c'; CodeSegment = 'LEAFCODE' }
             @{ Name = 'intel_panel16'; Path = 'src\display16\intel_panel16.c'; CodeSegment = 'LEAFCODE' }
