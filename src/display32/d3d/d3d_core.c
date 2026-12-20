@@ -8765,6 +8765,10 @@ static void v9x_d3d_viewport_record(V9X_D3D_CONTEXT *context,
  * Every frame of a flip chain sets one, so it is logged only when it
  * fails (3DMark 2000 filled the log with 2,800 that did).
  */
+#define V9X_D3D_SETRT_DETAIL_LOGS 12ul
+
+static DWORD v9x_d3d_setrt_detail_logged;
+
 static void v9x_d3d_ddi7_set_target(V9X_D3D_CONTEXT *context,
                                     DWORD target_handle, DWORD depth_handle)
 {
@@ -8837,6 +8841,39 @@ static void v9x_d3d_ddi7_set_target(V9X_D3D_CONTEXT *context,
     if (!set) {
         v9x_d3d_ddi7_log("setrt-refused", target_handle, depth_handle, 0ul,
                          0ul);
+        /*
+         * What the refused pair is, the first few times: GTA San Andreas
+         * binds texture 724h with its main depth and is refused (M-VEYK4N
+         * boot 264, 45 times, reason not logged), and a fixed white band
+         * stands where the horizon's effect would draw. The target's size,
+         * caps, format flags and bits or FourCC; the depth's size and caps.
+         */
+        if (v9x_d3d_setrt_detail_logged < V9X_D3D_SETRT_DETAIL_LOGS) {
+            const V9X_DD_SURFACE_LCL *t =
+                target != 0 ? (const V9X_DD_SURFACE_LCL *)target->surface : 0;
+            const V9X_DD_SURFACE_LCL *z =
+                depth != 0 ? (const V9X_DD_SURFACE_LCL *)depth->surface : 0;
+
+            ++v9x_d3d_setrt_detail_logged;
+            if (t != 0 && t->lpGbl != 0) {
+                const V9X_DDPIXELFORMAT *pf = &t->lpGbl->ddpfSurface;
+
+                v9x_d3d_ddi7_log("setrt-refused-t",
+                                 ((DWORD)t->lpGbl->wWidth << 16) |
+                                     (DWORD)t->lpGbl->wHeight,
+                                 t->ddsCaps, pf->dwFlags,
+                                 pf->dwFourCC != 0ul ? pf->dwFourCC
+                                                     : pf->dwRGBBitCount);
+            }
+            if (z != 0 && z->lpGbl != 0) {
+                v9x_d3d_ddi7_log("setrt-refused-z",
+                                 ((DWORD)z->lpGbl->wWidth << 16) |
+                                     (DWORD)z->lpGbl->wHeight,
+                                 z->ddsCaps,
+                                 z->lpGbl->ddpfSurface.dwFlags,
+                                 (DWORD)z->lpGbl->lPitch);
+            }
+        }
     }
 }
 
