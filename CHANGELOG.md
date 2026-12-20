@@ -6,15 +6,91 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.10.0 - not yet released
 
+- **`ati` package, Ryzen 5000 graphics (Cezanne): Direct3D up to DirectX 9,
+  with pixel shader 3.0** (GitHub issue 27). Textures, mipmaps, two stages,
+  16- and 24-bit depth, stencil, cube and volume textures, DXT and anisotropic
+  filtering. On one owner's Ryzen 9 5900HX, V9XD32 passes at 32 and 16 bpp and
+  V9XD9 passes all 158 rows
+  ([first light](docs/decisions/2026-12-19-cezanne-direct3d-first-light.md),
+  [DirectX 9](docs/decisions/2026-12-19-cezanne-dx9-device-first-run.md)).
+  - **Video memory:** DirectDraw now has 236 MiB, up from 16.
+  - **Speed:** the driver's writes to the card are write-combined.
+  - **GTA San Andreas plays**, smoothly by the owner's account
+    ([issue](docs/issues/2026-12-19-cezanne-gta-sa-quits-before-menu.md)).
+    Known faults:
+    - A white band sits below the horizon in the middle of the screen,
+      hiding far roads and buildings.
+    - Objects about 20 m away appear late.
+    - Switching away from the game during its intro crashes it. That is
+      the game's own bug.
+- **Cezanne: 800x600 and 1600x1200 at 16-bit colour no longer shear.** The
+  display needs each row to be a multiple of 256 bytes. Confirmed by the owner
+  ([record](docs/decisions/2026-12-18-cezanne-scanout-pitch-256.md)).
+- **Cezanne: a DirectDraw overlay**, on the display's second pipe, stretched
+  and moved. Media Player 6.4 used it for a windowed video, and the owner saw
+  it play cleanly; a second playback in the same session did not use it, cause
+  unknown.
+  - **Known fault:** the mouse pointer is jerky and leaves copies while a
+    video plays, with or without the overlay
+    ([issue](docs/issues/2026-12-20-cezanne-pointer-trails-during-video.md)).
+- **`ati` package, Radeon R7E (Carrizo): DirectX 9 with pixel shader 3.0.**
+  The 1.9.0 driver offered only a DirectX 7 device. Measured on an HP t630
+  (GX-420GI) at 1024x768:
+  - **New features:** two texture stages, D24S8 stencil, frame-buffer
+    alpha, DXT, cube and volume textures, and indexed draws on the engine.
+  - **Video memory:** DirectDraw now has 128 MiB, up from 16.
+  - **3DMark03** completes with no warning: 287 3DMarks.
+  - **3DMark 2001 SE** runs every test: 2083 3DMarks.
+  - **Probes:** V9XD9 passes all 158 rows
+    ([3DMark03](docs/decisions/2026-12-20-carrizo-3dmark03.md),
+    [3DMark 2001 SE](docs/decisions/2026-12-20-t630-3dmark2001se.md)).
+- **Oland XT, R7E (Carrizo) and R3E (Mullins): Direct3D's decal stage**
+  (colour from the vertex, alpha from the texture) now uses the texture.
+  Before, it drew at the vertex's alpha with no texture. V9XD9's decal row
+  passes on the Cezanne and the Carrizo; not run on the Oland or the R3E.
+- **DirectX 9, every card with pixel shaders:**
+  - **New features:**
+    - MULTIPLYADD and BLENDFACTORALPHA texture stages.
+    - The per-vertex fog value (D3DFVF_FOG) is read where the runtime
+      puts it.
+    - DirectX 9's StretchRect is done by the driver.
+  - **More textures:** a program can hold 16,384 live surfaces, up from
+    4,096. GTA San Andreas's textures had drawn white or not at all once
+    it held more.
+  - **A crash fixed:** a program that destroyed its render target before
+    its device no longer faults the driver.
+
+  All of these came from GTA San Andreas and were measured on the Cezanne
+  only.
+- **`ati` and `vbe` packages: a video drawn through GDI behind a stopped
+  full-screen program is now shown.** GTA San Andreas's intro video played
+  sound with a frozen picture; on the Cezanne the owner now sees it.
+- **Pixel shader 2.0 and 3.0 draws: each shared vertex is built once per
+  draw**, not once per triangle. On an i5-4570's HD Graphics 4600,
+  3DMark03 went from 790 to 826
+  ([record](docs/decisions/2026-12-18-ps9-gather-cache.md)).
+- **Intel GMA 900 (915G and 915GV): Direct3D games at 640x480 no longer shift
+  sideways or go blank** (GitHub issue 56). The driver now keeps the BIOS's
+  display FIFO watermark on these chips; ours ran the display short of data
+  in that mode. Confirmed by the reporter with Unreal Tournament and Might
+  and Magic 8. The 915GM keeps the driver's values
+  ([issue](docs/issues/2026-12-17-github-56-915gv-640x480-shifted-and-blank.md)).
+  GitHub issue 75 on the same chip (a flickering bar in DxDiag) has not
+  tried it.
 - **Intel GMA 3150: the panel's own size when the BIOS leaves it out** (GitHub
   issue 73). An Acer NAV50 stopped at 800x600 on a 1024x600 panel. The fix the
-  GMA 950 and X3100 laptops have now covers this chip. It appears after two
-  restarts. Not run on a GMA 3150 yet
-  ([record](docs/decisions/2026-12-17-pineview-panel-slot-patch.md)).
+  GMA 950 and X3100 laptops have now covers this chip.
+  - **Confirmed** by the reporter: 1024x600 appeared after two restarts.
+  - **Not explained:** the first restart after the install hung and needed
+    a power-off
+    ([record](docs/decisions/2026-12-17-pineview-panel-slot-patch.md)).
 - **Intel GMA 3150 and 3100: the extra texture memory is no longer refused over
   entries the BIOS never set** (GitHub issue 73). On the NAV50 that left 8 MB
-  for everything, and 3DMark 2001 SE drew white textures. Not run on a GMA 3150
-  yet ([record](docs/issues/2026-12-17-gma3150-texture-pool-refused-junk-gtt.md)).
+  for everything, and 3DMark 2001 SE drew white textures.
+  - **Confirmed** by the reporter: 3DMark 2001 SE draws correctly and
+    scores 1098 at 640x480x16.
+  - **Still open:** at 32 bpp a game can still run out of video memory
+    ([record](docs/issues/2026-12-17-gma3150-texture-pool-refused-junk-gtt.md)).
 
 ## 1.9.0 - 2026-12-17
 
