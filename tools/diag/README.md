@@ -33,7 +33,9 @@ name it used to `C:\V9XDIAG\V9XSNAL.TXT`. Fetch that first. Its switches:
   buffer as the engine keeps it (tiled where the engine tiles), after a
   32-byte header of eight DWORDs: `ZGRB`, width, height, pitch, cell
   bytes, stencil flag, frame-buffer offset and the byte count that
-  follows.
+  follows. The grab stops at 8 MiB. `python -I tools/diag/zgrab.py
+  V9XZGRB<n>.BIN <prefix>` untiles a GFX9 `SW_4KB_Z` buffer into a
+  depth PGM and a per-block map, decoding only the rows the file holds.
 - `-arm` asks Intel's frame cover for its next sampled frame
   (`V9XFRAME.PPM`, downsampled).
 - `-inject=<n>` arms the engine fault injector; `-dd` holds a DirectDraw

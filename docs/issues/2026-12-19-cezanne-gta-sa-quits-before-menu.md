@@ -548,3 +548,37 @@ in front of distant geometry, is what GTA's lower sky band would look
 like drawn in front of the world instead of behind it (a depth test or
 an order the driver changes). The draw that makes the band is not
 identified.
+
+## Boot 271: depth grabs; the band is not corrupt depth tiles
+
+The 1.10.0 build (bd23174e grab) with `V9XTRACE -grab:900x5`, owner
+playing at 1920x1440. Five colour frames and five depth buffers
+(`SW_4KB_Z`, D24S8, cut at 8 MiB = the first 1088 rows), decoded with
+`tools/diag/zgrab.py`.
+[Frame 2](../probe/cezanne-gta-sa-2026-12-19/boot271-zgrab/frame2-960.png)
+and [frame 3](../probe/cezanne-gta-sa-2026-12-19/boot271-zgrab/frame3-960.png)
+show the fault; frame 4 looks at the ground and is clean.
+
+- The untiling is right: frame 4's depth
+  ([image](../probe/cezanne-gta-sa-2026-12-19/boot271-zgrab/frame4-depth-960.png))
+  is a smooth ground plane with CJ's silhouette where the colour frame
+  has him. No cell has bits 31:24 set.
+- Frame 3: two edges cross the full width at rows 339 and 618, at
+  x=1100, 1500 and 1800 alike. Neither is a multiple of 8 or 32. Below
+  339 the colour turns to flat sky colour and the depth to a smooth
+  plane, FD790D at row 339 to FD7A8D at row 393, rising slowly with x
+  (0.9901 of full scale). The distant scenery beside it holds FF79xx
+  (0.998). Something nearly screen-parallel wrote depth in front of the
+  far scenery there; the near hill on the left (FAxxxx) still covers it.
+- Frame 2: the cream patches carry one constant depth, FFFB4B, while
+  the scenery around them holds FFD0xx-FFD9xx, nearer. There the far
+  scenery is missing, not hidden: what shows is the background, at a
+  depth the scenery would have passed.
+
+Killed: corrupt depth tiles. The edges fall on arbitrary rows and the
+values inside the band are smooth planes, not garbage. Open, not
+distinguished by these grabs: a far-plane polygon drawn at the wrong
+depth (frame 3) and far geometry not drawn at all in screen-row bands
+(frame 2) may be one fault or two. Next: a draw capture of one faulty
+frame, to find the primitive that writes FD79xx and what its vertices
+carry.
