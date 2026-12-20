@@ -1189,6 +1189,10 @@ WORD FAR PASCAL V9xDdCreateDriverObject(WORD reset)
         v9x_dd_info16.ddCaps.dwAlignStrideAlign = 256ul;
         v9x_dd_info16.ddCaps.dwMinOverlayStretch = 250ul;
         v9x_dd_info16.ddCaps.dwMaxOverlayStretch = 4000ul;
+        v9x_dd_info16.ddCaps.dwFXCaps |= V9X_DDFXCAPS_OVERLAYSTRETCHX |
+                                         V9X_DDFXCAPS_OVERLAYSTRETCHY |
+                                         V9X_DDFXCAPS_OVERLAYSHRINKX |
+                                         V9X_DDFXCAPS_OVERLAYSHRINKY;
     }
 #endif
 

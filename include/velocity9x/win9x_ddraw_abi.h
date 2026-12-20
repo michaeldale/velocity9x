@@ -153,6 +153,13 @@ typedef void (FAR PASCAL *V9X_DD_CODE_PTR)();
 #define V9X_DDCAPS_OVERLAY           0x00000800ul
 #define V9X_DDCAPS_OVERLAYSTRETCH    0x00004000ul
 #define V9X_DDSCAPS_OVERLAY          0x00000080ul
+/* dwFXCaps (DDRAW.H): overlays stretched and shrunk by any factor along
+ * each axis. Without them the runtime fails a stretched UpdateOverlay
+ * with DDERR_NOSTRETCHHW before the driver sees it (M-VEYK4N boot 246). */
+#define V9X_DDFXCAPS_OVERLAYSHRINKX  0x00080000ul
+#define V9X_DDFXCAPS_OVERLAYSHRINKY  0x00200000ul
+#define V9X_DDFXCAPS_OVERLAYSTRETCHX 0x00800000ul
+#define V9X_DDFXCAPS_OVERLAYSTRETCHY 0x02000000ul
 /* IDirectDrawSurface::UpdateOverlay's dwFlags (DDRAW.H DDOVER_*). */
 #define V9X_DDOVER_HIDE              0x00000200ul
 #define V9X_DDOVER_SHOW              0x00004000ul
