@@ -10842,7 +10842,9 @@ static void v9x_d3d_ps9_set_ints_bools(V9X_D3D_PS9_STATE *ps9, int ints,
  * before-menu.md), the picture frozen between resets.
  *
  * Copied by the CPU once the engine has finished, as TEXBLT is: rows of
- * plain pixels (no DXT, no depth, no held lightweight entry), the same
+ * plain pixels (no DXT, no depth, no cube), into a held texture as into
+ * any other (boot 258: GTA's destination is one, its source the back
+ * buffer, 800x600 each side, flags 0), the same
  * pixel size on both sides, nearest-point where the rectangles differ.
  * Anything else is 0, back to the runtime as before, before any entry is
  * copied. The first V9X_D3D_DDI9_BLT_LOGS records are logged (dx9-blt).
@@ -10871,8 +10873,12 @@ static int v9x_d3d_ddi9_blt_side(V9X_D3D_CONTEXT *context,
     DWORD level;
     DWORD edge;
 
-    if (entry == 0 || entry->held != 0ul || entry->surface == 0) {
-        v9x_d3d_ddi7_log("dx9-blt-no", 1ul, side[0], 0ul, 0ul);
+    /* A held entry's surface is the first level of its own copy, as
+     * TEXBLT reads it; a held cube's other faces are under handles of
+     * their own, so a cube is not taken. */
+    if (entry == 0 || entry->surface == 0 ||
+        v9x_d3d_held_faces(entry) != 0) {
+        v9x_d3d_ddi7_log("dx9-blt-no", 1ul, side[0], entry != 0, 0ul);
         return 0;
     }
     surface = (const V9X_DD_SURFACE_LCL *)entry->surface;
