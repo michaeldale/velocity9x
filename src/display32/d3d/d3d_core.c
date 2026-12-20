@@ -7971,7 +7971,7 @@ static DWORD __stdcall V9xDdCreateSurfaceEx(
          * 3DMark 2001 SE filled the 512 entries with them and lost
          * textures after (226 refused, boot 93), so there they are not
          * entered. DDI 8's stream and index records do name them, and the
-         * table is 4,096 a process now. */
+         * table is 16,384 a process now (d3d_handles.h). */
         if ((lcl->ddsCaps & V9X_DDSCAPS_EXECUTEBUFFER) != 0ul &&
             v9x_d3d_ddi_for_object() < V9X_D3D_DDI8) {
             continue;

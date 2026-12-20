@@ -23,7 +23,14 @@
 
 #include "velocity9x/types.h"
 
-#define V9X_D3D_SURFACE_HANDLES 4096u
+/* 16,384 a process: GTA San Andreas holds over 4,096 at once on the
+ * Cezanne, 3,108 of them its managed textures' system-memory copies,
+ * which the runtime retires almost never while they live (csex-census,
+ * M-VEYK4N boot 263: 4,230 entered, 119 retired, handles to 5,449). Its
+ * new textures then had no entry and drew white or not at all. About
+ * 36 bytes an entry, in each process's VirtualAlloc'd block; held
+ * copies cost per live entry, not per slot. */
+#define V9X_D3D_SURFACE_HANDLES 16384u
 
 typedef struct v9x_d3d_surface_handle {
     v9x_u32 handle;         /* 0: free                               */
