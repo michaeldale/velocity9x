@@ -924,6 +924,193 @@ int v9x_d3d_depth_tiled(void)
 #define V9X_D3D_ZGRAB_MAX_BYTES    0x00800000ul
 
 /*
+ * The frame grab's draw half (diagnostic, same record): GTA SA's band holds
+ * a depth plane at FD79xx in front of far scenery at FF79xx (M-VEYK4N boot
+ * 271). With software vertex processing every draw arrives transformed, so
+ * each draw's depth range and screen rectangle name the one that wrote it.
+ * Recorded only while a grab is armed, the first V9X_D3D_DRAWLOG_ENTRIES
+ * draws after each flip; the grab writes the frame it shows. HAL statics
+ * are shared by every process, so each record carries its process.
+ */
+#define V9X_D3D_DRAWLOG_ENTRIES 4096u
+#define V9X_D3D_DRAWLOG_WORDS   16u
+#define V9X_D3D_DRAWLOG_MAGIC   0x57415244ul  /* "DRAW" */
+#define V9X_D3D_DRAWLOG_HEADER_WORDS 8u
+/* Vertices one record reads at most; the rest of a draw is not scanned. */
+#define V9X_D3D_DRAWLOG_SCAN_MAX 65536ul
+
+static DWORD v9x_d3d_drawlog[V9X_D3D_DRAWLOG_ENTRIES][V9X_D3D_DRAWLOG_WORDS];
+static DWORD v9x_d3d_drawlog_seq;
+/* Draws seen after flip v9x_d3d_drawlog_seq; may exceed the entries. */
+static DWORD v9x_d3d_drawlog_seen;
+
+/* A float's bits as an unsigned key that sorts as the float does. */
+static DWORD v9x_d3d_drawlog_key(DWORD bits)
+{
+    if ((bits & 0x80000000ul) != 0ul) {
+        return ~bits;
+    }
+    return bits | 0x80000000ul;
+}
+
+static void v9x_d3d_drawlog_extend(DWORD *record, DWORD at, DWORD bits)
+{
+    if (v9x_d3d_drawlog_key(bits) < v9x_d3d_drawlog_key(record[at])) {
+        record[at] = bits;
+    }
+    if (v9x_d3d_drawlog_key(bits) > v9x_d3d_drawlog_key(record[at + 1u])) {
+        record[at + 1u] = bits;
+    }
+}
+
+/* The vertices a draw of count primitives uses (Direct3D's own counts). */
+static DWORD v9x_d3d_drawlog_vertices(DWORD primitive, DWORD count)
+{
+    switch (primitive) {
+    case V9X_D3DPT_POINTLIST:
+        return count;
+    case V9X_D3DPT_LINELIST:
+        return count * 2ul;
+    case V9X_D3DPT_LINESTRIP:
+        return count + 1ul;
+    case V9X_D3DPT_TRIANGLELIST:
+        return count * 3ul;
+    default:
+        return count + 2ul;
+    }
+}
+
+/*
+ * One record: 0 the flip it follows; 1 op | path << 8 | primitive << 16
+ * (path 0 fixed function, 1 a 1.x shader or the stages' own program, 2 a
+ * 2.0 shader); 2 primitives;
+ * 3 vertices read; 4 FVF; 5 pixel shader handle; 6 ZENABLE | ZWRITE << 8 |
+ * ZFUNC << 16 | ALPHABLENDENABLE << 24; 7 SRCBLEND | DESTBLEND << 16;
+ * 8-13 float bits of z min, z max, x min, x max, y min, y max; 14 the
+ * target's offset; 15 the depth's offset, FFFFFFFF with none. The
+ * position is the first four floats of a transformed vertex.
+ */
+static void v9x_d3d_drawlog_record(const V9X_D3D_CONTEXT *context,
+                                   v9x_u32 op, DWORD path,
+                                   const V9X_DP2_DRAW *draw)
+{
+    DWORD *record;
+    DWORD seq;
+    DWORD wanted;
+    DWORD read = 0ul;
+    DWORD k;
+
+    if (v9x_hal == 0 || v9x_hal->d3d_diagnostics.frame_grab_remaining == 0ul) {
+        return;
+    }
+    seq = v9x_present_sequence();
+    if (seq != v9x_d3d_drawlog_seq) {
+        v9x_d3d_drawlog_seq = seq;
+        v9x_d3d_drawlog_seen = 0ul;
+    }
+    if (v9x_d3d_drawlog_seen++ >= V9X_D3D_DRAWLOG_ENTRIES) {
+        return;
+    }
+    record = v9x_d3d_drawlog[v9x_d3d_drawlog_seen - 1ul];
+    record[0] = seq;
+    record[1] = (op & 0xfful) | (path << 8) | ((draw->primitive & 0xfful) << 16);
+    record[2] = draw->count;
+    record[4] = context->ddi8_fvf;
+    record[5] = context->ddi8_ps;
+    record[6] = (context->z_enable & 0xfful) |
+                ((context->z_write & 0xfful) << 8) |
+                ((context->z_func & 0xfful) << 16) |
+                ((context->alpha_blend_enable & 0xfful) << 24);
+    record[7] = (context->src_blend & 0xfffful) |
+                ((context->dest_blend & 0xfffful) << 16);
+    /* Empty ranges: min above max, so the first vertex sets both. */
+    for (k = 8u; k < 14u; k += 2u) {
+        record[k] = 0x7f800000ul;
+        record[k + 1u] = 0xff800000ul;
+    }
+    record[14] = context->target_offset;
+    record[15] = context->zbuffer != 0 ? context->depth_offset : 0xfffffffful;
+
+    wanted = v9x_d3d_drawlog_vertices(draw->primitive, draw->count);
+    if (wanted > V9X_D3D_DRAWLOG_SCAN_MAX) {
+        wanted = V9X_D3D_DRAWLOG_SCAN_MAX;
+    }
+    for (k = 0ul; k < wanted; ++k) {
+        DWORD vertex;
+        const DWORD *position;
+
+        if (draw->indices != 0) {
+            DWORD at = draw->first + k;
+            v9x_s32 index;
+
+            if (at >= draw->index_count) {
+                break;
+            }
+            index = draw->index_bytes == 4ul
+                ? (v9x_s32)((const v9x_u32 *)draw->indices)[at]
+                : (v9x_s32)((const v9x_u16 *)draw->indices)[at];
+            index += draw->base;
+            if (index < 0l) {
+                continue;
+            }
+            vertex = (DWORD)index;
+        } else {
+            vertex = draw->first + k;
+        }
+        if (vertex >= draw->vertex_count) {
+            continue;
+        }
+        position = (const DWORD *)(draw->vertices +
+                                   vertex * draw->vertex_stride);
+        v9x_d3d_drawlog_extend(record, 8u, position[2]);
+        v9x_d3d_drawlog_extend(record, 10u, position[0]);
+        v9x_d3d_drawlog_extend(record, 12u, position[1]);
+        ++read;
+    }
+    record[3] = read;
+}
+
+/* The grabbed frame's draws: those recorded after the flip before this
+ * one, when the log holds that frame. */
+static void v9x_d3d_frame_grab_draws(DWORD index)
+{
+    char path[] = V9X_DIAG_DRAWLOG_BIN;
+    DWORD header[V9X_D3D_DRAWLOG_HEADER_WORDS];
+    DWORD frame = v9x_present_sequence() - 1ul;
+    DWORD kept;
+    DWORD written = 0ul;
+    HANDLE file;
+
+    if (v9x_d3d_drawlog_seq != frame) {
+        v9x_d3d_ddi7_log("drawlog-none", index, frame, v9x_d3d_drawlog_seq,
+                         0ul);
+        return;
+    }
+    kept = v9x_d3d_drawlog_seen < V9X_D3D_DRAWLOG_ENTRIES
+        ? v9x_d3d_drawlog_seen : V9X_D3D_DRAWLOG_ENTRIES;
+    header[0] = V9X_D3D_DRAWLOG_MAGIC;
+    header[1] = V9X_D3D_DRAWLOG_WORDS;
+    header[2] = frame;
+    header[3] = v9x_d3d_drawlog_seen;
+    header[4] = kept;
+    header[5] = v9x_hal->fb.width;
+    header[6] = v9x_hal->fb.height;
+    header[7] = 0ul;
+
+    path[sizeof(path) - 6u] = (char)('0' + index);
+    file = v9x_debug_file(path, 0ul, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL);
+    if (file == INVALID_HANDLE_VALUE || file == 0) {
+        v9x_d3d_ddi7_log("drawlog-open", index, 0ul, 0ul, 0ul);
+        return;
+    }
+    (void)WriteFile(file, header, sizeof(header), &written, 0);
+    (void)WriteFile(file, v9x_d3d_drawlog,
+                    kept * V9X_D3D_DRAWLOG_WORDS * sizeof(DWORD), &written, 0);
+    (void)CloseHandle(file);
+    v9x_d3d_ddi7_log("drawlog", index, frame, v9x_d3d_drawlog_seen, kept);
+}
+
+/*
  * The frame grab's depth half (diagnostic, docs\issues\2026-12-19-cezanne-
  * gta-sa-quits-before-menu.md): GTA SA's white band on the Cezanne steps in
  * 32-pixel units, the shape of SW_4KB_Z blocks, so the depth buffer as the
@@ -950,6 +1137,7 @@ void v9x_d3d_frame_grab_depth(DWORD index)
     if (v9x_hal == 0 || v9x_hal->fb.linear_base == 0ul || index > 9ul) {
         return;
     }
+    v9x_d3d_frame_grab_draws(index);
     for (i = 0ul; i < V9X_D3D_CONTEXT_COUNT; ++i) {
         if (v9x_d3d_contexts[i].active != 0ul &&
             v9x_d3d_contexts[i].pid == pid &&
@@ -10770,6 +10958,9 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
         draw.vertex_count = (stream_bytes - offset) / stride;
     }
 
+    v9x_d3d_drawlog_record(context, op,
+                           shader9 != 0 ? 2ul : (shader != 0 ? 1ul : 0ul),
+                           &draw);
     result.triangles = 0ul;
     result.points = 0ul;
     result.lines = 0ul;

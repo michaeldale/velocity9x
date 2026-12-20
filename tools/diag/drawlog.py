@@ -1,0 +1,51 @@
+"""Read a V9XDRAW<n>.BIN (d3d_core.c v9x_d3d_frame_grab_draws): the DDI 8/9
+draws of the frame a grab shows, one line each.
+
+    python -I tools/diag/drawlog.py V9XDRAW0.BIN [--zmin Z] [--zmax Z]
+
+With --zmin/--zmax only draws whose depth range meets [zmin, zmax] are
+printed. Depth is the transformed vertex's z (0 near, 1 far); a D24 cell
+holds it as z x FFFFFFh, so FD79xx is about 0.9901.
+"""
+import struct
+import sys
+
+PATHS = {0: 'ff', 1: 'ps1', 2: 'ps2'}
+
+
+def f(bits):
+    return struct.unpack('<f', struct.pack('<I', bits))[0]
+
+
+def main():
+    args = sys.argv[1:]
+    zmin = zmax = None
+    if '--zmin' in args:
+        zmin = float(args[args.index('--zmin') + 1])
+    if '--zmax' in args:
+        zmax = float(args[args.index('--zmax') + 1])
+    data = open(args[0], 'rb').read()
+    magic, words, frame, seen, kept, width, height, _ = struct.unpack_from(
+        '<8I', data, 0)
+    print('frame %d: %d draws seen, %d kept, screen %dx%d'
+          % (frame, seen, kept, width, height))
+    print('  #  op path prim  count  read fvf      ps       ze zw zf ab '
+          'src dst  z min    z max      x min   x max   y min   y max  '
+          'target   depth')
+    for i in range(kept):
+        r = struct.unpack_from('<%dI' % words, data, 32 + i * words * 4)
+        lo, hi = f(r[8]), f(r[9])
+        if zmin is not None and hi < zmin:
+            continue
+        if zmax is not None and lo > zmax:
+            continue
+        print('%4d %02X %-4s %d %6d %5d %08X %08X %2d %2d %2d %2d %3d %3d '
+              '%.6f %.6f %7.1f %7.1f %7.1f %7.1f %08X %08X'
+              % (i, r[1] & 0xff, PATHS.get((r[1] >> 8) & 0xff, '?'),
+                 (r[1] >> 16) & 0xff, r[2], r[3], r[4], r[5],
+                 r[6] & 0xff, (r[6] >> 8) & 0xff, (r[6] >> 16) & 0xff,
+                 r[6] >> 24, r[7] & 0xffff, r[7] >> 16, lo, hi,
+                 f(r[10]), f(r[11]), f(r[12]), f(r[13]), r[14], r[15]))
+
+
+main()
