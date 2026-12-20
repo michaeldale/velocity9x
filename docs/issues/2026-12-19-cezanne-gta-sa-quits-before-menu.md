@@ -487,3 +487,42 @@ The graphical issues still exits ... I mean the glitches"**.
 
 Open: the glitches (the white, untextured-looking blocks in the
 courtyard in FLICKER4.MP4) and the far buildings (the blue band).
+
+## Boots 262-264: the handle table was full of GTA's managed textures
+
+Boot 261's log: `Dp2RefusedBuffers=155380`, 109 `csex-full` (the 4,096
+CreateSurfaceEx entries full) and 1,779 `unknown-handle`.
+
+- 8172bc03 guessed that destroyed held copies were never freed, and
+  dropped them by memory on DestroySurface. Boot 262: the owner's photos
+  ([sheet](../probe/cezanne-gta-sa-2026-12-19/boot263-census/owner-photos-boot262-radar-broken.png))
+  show the radar, a blue disc before, as a black square with white
+  blocks. The table still filled (20 `csex-full`), and 488,161 buffers
+  were refused. Reverted in b0670e4c, and the owner confirmed the radar
+  back on boot 263.
+- 42aa9874's census, boot 263
+  ([lines](../probe/cezanne-gta-sa-2026-12-19/boot263-census/)): 4,096
+  used, 4,093 held, all GTA's; 3,353 textures, **3,108 of them
+  system-memory surfaces**, the runtime's copies of managed textures;
+  740 buffers; 4,230 handles entered and 119 retired since boot,
+  handles 1 to 5,449. DirectDraw's CreateSurface and DestroySurface were
+  equal at 2,470. The owner: "The mor I play the more glitches I got".
+- e528e4f9 makes the table 16,384 entries. Boot 264
+  ([evidence](../probe/cezanne-gta-sa-2026-12-19/boot264-16k/)): V9XD32
+  and V9XD9 pass first. After the owner's run, **`Dp2RefusedBuffers=1`**
+  (1,458,749 on boot 263), no `csex-full`, 370 million triangles. The
+  owner: **"It's far more stable. But some textures are still not
+  drwan ... things which are 20 meters away are not drawn. When i go or
+  drive this things are drawn in the way i go"**, and "buildings far
+  away are also half drawn".
+
+Also on boot 264: 123 `setrt-refused`. 78 pair a back buffer with depth
+5EDh, the transient the target code already describes. 45 pair texture
+724h with the main depth 8, reason not logged. 45 in several minutes is
+too few to explain objects missing every frame.
+
+Open:
+- The late objects and the half-drawn buildings. GTA's draw-distance
+  setting and its own streaming are not ruled out; a video and the
+  setting were asked of the owner.
+- Why texture 724h is refused as a target.
