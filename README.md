@@ -41,12 +41,33 @@ first map's start](docs/images/quake2-gma950-opengl-2026-09-26.png)
 *Quake 2 through Velocity9x's OpenGL driver on an Intel GMA 950 (HP Mini
 110 netbook, Atom N280), 28 fps at the first map's start.*
 
-## Current version: 1.9.0
+## Current version: 1.10.0
 
-[Download](releases/1.9.0/README.md) ·
+[Download](releases/1.10.0/README.md) ·
 [Changelog](CHANGELOG.md) ·
 [What is verified and what is open](docs/STATUS.md). Installed copies from
 0.15.0 on update through **Check for updates** on the Velocity9x tab.
+
+New in 1.10.0:
+- **Ryzen 5000 graphics (Cezanne): Direct3D up to DirectX 9 with pixel shader
+  3.0**, a DirectDraw overlay, and 800x600 and 1600x1200 at 16-bit colour
+  without shearing. GTA San Andreas plays, with a white band below the
+  horizon still open; Glide's textured draws come out black (see the known
+  issues) ([record](docs/decisions/2026-12-19-cezanne-dx9-device-first-run.md)).
+- **Radeon R7E (Carrizo): DirectX 9 with pixel shader 3.0.** 3DMark03
+  completes (287) and 3DMark 2001 SE runs every test (2083) on an HP t630
+  ([record](docs/decisions/2026-12-20-carrizo-3dmark03.md)).
+- **Intel 915G/GV: Direct3D games at 640x480 no longer shift sideways or go
+  blank**, confirmed with Unreal Tournament and Might and Magic 8 (GitHub
+  issue 56)
+  ([issue](docs/issues/2026-12-17-github-56-915gv-640x480-shifted-and-blank.md)).
+- **Intel GMA 3150: the panel's own size and the extra texture memory** on an
+  Acer NAV50, confirmed by its owner (GitHub issue 73)
+  ([issue](docs/issues/2026-12-17-gma3150-texture-pool-refused-junk-gtt.md)).
+- **DirectX 9 on every card with pixel shaders:** MULTIPLYADD, per-vertex fog,
+  StretchRect and 16,384 live surfaces, from GTA San Andreas; measured on the
+  Cezanne only. Pixel shader 2.0 and 3.0 draws are faster: 3DMark03 790 to
+  826 on the HD 4600.
 
 New in 1.9.0:
 - **VMware: hardware 3D through the host's graphics card**, with Direct3D up
@@ -290,10 +311,6 @@ New in 1.0.0:
 
 ### Known issues
 
-- **The first restart into 1.9.0** froze or stalled on two of the nine PCs in
-  the release checks, a Radeon HD 7570 and a Voodoo5. Both have run 1.9.0
-  since. If yours does not come back, turn it off and on again
-  ([record](docs/decisions/2026-12-17-1.9.0-release-checks.md)).
 - **Cezanne (Ryzen 5000 Radeon graphics), GTA San Andreas:** it plays, but
   a white band sits below the horizon in the middle of the screen, hiding
   far roads and buildings. Objects about 20 m away appear late. Switching
