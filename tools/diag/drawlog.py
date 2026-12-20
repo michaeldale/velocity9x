@@ -29,6 +29,19 @@ def main():
         '<8I', data, 0)
     print('frame %d: %d draws seen, %d kept, screen %dx%d'
           % (frame, seen, kept, width, height))
+    # The vertex block (header word 7 draws of 64 x 4 words), after the
+    # records: --verts N prints record N's corners in the order drawn.
+    if '--verts' in args:
+        n = int(args[args.index('--verts') + 1])
+        if n >= _:
+            print('record %d has no vertex block (%d kept)' % (n, _))
+            return
+        r = struct.unpack_from('<%dI' % words, data, 32 + n * words * 4)
+        base = 32 + kept * words * 4 + n * 64 * 16
+        for v in range(min(r[3], 64)):
+            x, y, z, w = struct.unpack_from('<4f', data, base + v * 16)
+            print('%3d x %10.2f y %10.2f z %.6f rhw %.6f' % (v, x, y, z, w))
+        return
     print('  #  op path prim  count  read fvf      ps       ze zw zf ab '
           'src dst  z min    z max      x min   x max   y min   y max  '
           'target   depth')

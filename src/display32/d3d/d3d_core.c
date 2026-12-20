@@ -943,6 +943,17 @@ static DWORD v9x_d3d_drawlog[V9X_D3D_DRAWLOG_ENTRIES][V9X_D3D_DRAWLOG_WORDS];
 static DWORD v9x_d3d_drawlog_seq;
 /* Draws seen after flip v9x_d3d_drawlog_seq; may exceed the entries. */
 static DWORD v9x_d3d_drawlog_seen;
+/*
+ * The first V9X_D3D_DRAWLOG_VERT_DRAWS records' vertices as the draw uses
+ * them (x, y, z, rhw float bits, up to V9X_D3D_DRAWLOG_VERT_MAX each),
+ * written after the records: GTA's sky (records 19-22 on boot 276) covers
+ * the screen by its ranges, yet far scenery shows outside the band, so
+ * where its triangles fall needs the corners themselves.
+ */
+#define V9X_D3D_DRAWLOG_VERT_DRAWS 48u
+#define V9X_D3D_DRAWLOG_VERT_MAX   64u
+static DWORD v9x_d3d_drawlog_verts[V9X_D3D_DRAWLOG_VERT_DRAWS]
+                                  [V9X_D3D_DRAWLOG_VERT_MAX * 4u];
 
 /* A float's bits as an unsigned key that sorts as the float does. */
 static DWORD v9x_d3d_drawlog_key(DWORD bits)
@@ -1084,6 +1095,7 @@ static void v9x_d3d_drawlog_record(const V9X_D3D_CONTEXT *context,
                                    const V9X_DP2_DRAW *draw)
 {
     DWORD *record = v9x_d3d_drawlog_slot(context);
+    DWORD slot = v9x_d3d_drawlog_seen - 1ul;
     DWORD wanted;
     DWORD read = 0ul;
     DWORD k;
@@ -1130,6 +1142,15 @@ static void v9x_d3d_drawlog_record(const V9X_D3D_CONTEXT *context,
         v9x_d3d_drawlog_extend(record, 8u, position[2]);
         v9x_d3d_drawlog_extend(record, 10u, position[0]);
         v9x_d3d_drawlog_extend(record, 12u, position[1]);
+        if (slot < V9X_D3D_DRAWLOG_VERT_DRAWS &&
+            read < V9X_D3D_DRAWLOG_VERT_MAX) {
+            DWORD *corner = &v9x_d3d_drawlog_verts[slot][read * 4ul];
+
+            corner[0] = position[0];
+            corner[1] = position[1];
+            corner[2] = position[2];
+            corner[3] = position[3];
+        }
         ++read;
     }
     record[3] = read;
@@ -1160,7 +1181,10 @@ static void v9x_d3d_frame_grab_draws(DWORD index)
     header[4] = kept;
     header[5] = v9x_hal->fb.width;
     header[6] = v9x_hal->fb.height;
-    header[7] = 0ul;
+    /* The vertex block's draws; each V9X_D3D_DRAWLOG_VERT_MAX x 4 words,
+     * of which the record's word 3 (up to the maximum) are filled. */
+    header[7] = kept < V9X_D3D_DRAWLOG_VERT_DRAWS
+        ? kept : V9X_D3D_DRAWLOG_VERT_DRAWS;
 
     path[sizeof(path) - 6u] = (char)('0' + index);
     file = v9x_debug_file(path, 0ul, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL);
@@ -1171,6 +1195,9 @@ static void v9x_d3d_frame_grab_draws(DWORD index)
     (void)WriteFile(file, header, sizeof(header), &written, 0);
     (void)WriteFile(file, v9x_d3d_drawlog,
                     kept * V9X_D3D_DRAWLOG_WORDS * sizeof(DWORD), &written, 0);
+    (void)WriteFile(file, v9x_d3d_drawlog_verts,
+                    header[7] * V9X_D3D_DRAWLOG_VERT_MAX * 4ul * sizeof(DWORD),
+                    &written, 0);
     (void)CloseHandle(file);
     v9x_d3d_ddi7_log("drawlog", index, frame, v9x_d3d_drawlog_seen, kept);
 }
