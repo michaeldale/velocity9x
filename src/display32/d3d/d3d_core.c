@@ -950,10 +950,14 @@ static DWORD v9x_d3d_drawlog_seen;
  * the screen by its ranges, yet far scenery shows outside the band, so
  * where its triangles fall needs the corners themselves.
  */
-#define V9X_D3D_DRAWLOG_VERT_DRAWS 48u
+#define V9X_D3D_DRAWLOG_VERT_DRAWS 128u
 #define V9X_D3D_DRAWLOG_VERT_MAX   64u
 static DWORD v9x_d3d_drawlog_verts[V9X_D3D_DRAWLOG_VERT_DRAWS]
                                   [V9X_D3D_DRAWLOG_VERT_MAX * 4u];
+
+/* The state record being filled (v9x_d3d_drawlog_state), 0 when the last
+ * record taken was of another kind. */
+static DWORD *v9x_d3d_drawlog_states;
 
 /* A float's bits as an unsigned key that sorts as the float does. */
 static DWORD v9x_d3d_drawlog_key(DWORD bits)
@@ -1025,6 +1029,7 @@ static DWORD *v9x_d3d_drawlog_slot(const V9X_D3D_CONTEXT *context)
     for (k = 0u; k < V9X_D3D_DRAWLOG_WORDS; ++k) {
         record[k] = 0ul;
     }
+    v9x_d3d_drawlog_states = 0;
     record[0] = seq;
     record[6] = (context->z_enable & 0xfful) |
                 ((context->z_write & 0xfful) << 8) |
@@ -1087,6 +1092,72 @@ static void v9x_d3d_drawlog_clear(const V9X_D3D_CONTEXT *context,
     for (k = 0u; k < 4u; ++k) {
         edge = (float)box[k == 0u ? 0 : (k == 1u ? 2 : (k == 2u ? 1 : 3))];
         record[10u + k] = *(const DWORD *)&edge;
+    }
+}
+
+/*
+ * Render states in the frame's sequence: 1 V9X_D3D_DRAWLOG_STATE | pairs
+ * << 8; 2-13 up to six state, value pairs, consecutive states sharing a
+ * record. GTA's sky draws with ZWRITE on and ZFUNC ALWAYS at depth 0.990,
+ * which hides every far object after it; what the runtime sent around it
+ * is the evidence.
+ */
+#define V9X_D3D_DRAWLOG_STATE     0xfeul
+#define V9X_D3D_DRAWLOG_STATE_MAX 6ul
+
+static void v9x_d3d_drawlog_state(const V9X_D3D_CONTEXT *context,
+                                  DWORD state, DWORD value)
+{
+    DWORD *record = v9x_d3d_drawlog_states;
+    DWORD pairs;
+
+    if (record == 0 ||
+        ((record[1] >> 8) & 0xfful) >= V9X_D3D_DRAWLOG_STATE_MAX ||
+        record[0] != v9x_present_sequence()) {
+        record = v9x_d3d_drawlog_slot(context);
+        if (record == 0) {
+            return;
+        }
+        record[1] = V9X_D3D_DRAWLOG_STATE;
+        v9x_d3d_drawlog_states = record;
+    }
+    pairs = (record[1] >> 8) & 0xfful;
+    record[2ul + pairs * 2ul] = state;
+    record[3ul + pairs * 2ul] = value;
+    record[1] = V9X_D3D_DRAWLOG_STATE | ((pairs + 1ul) << 8);
+}
+
+/*
+ * VIEWPORTINFO (x, y, width, height into 2-5) or ZRANGE (MinZ, MaxZ float
+ * bits into 8 and 9) in the frame's sequence: 1 V9X_D3D_DRAWLOG_VIEW | op
+ * << 8.
+ */
+#define V9X_D3D_DRAWLOG_VIEW 0xfdul
+
+static void v9x_d3d_drawlog_view(const V9X_D3D_CONTEXT *context, v9x_u32 op,
+                                 const DWORD *words, DWORD count)
+{
+    DWORD *record;
+    const DWORD *last;
+    DWORD k;
+
+    if (count == 0ul) {
+        return;
+    }
+    record = v9x_d3d_drawlog_slot(context);
+    if (record == 0) {
+        return;
+    }
+    record[1] = V9X_D3D_DRAWLOG_VIEW | ((op & 0xfful) << 8);
+    if (op == V9X_DP2OP_ZRANGE) {
+        last = words + (count - 1ul) * 2ul;
+        record[8] = last[0];
+        record[9] = last[1];
+        return;
+    }
+    last = words + (count - 1ul) * 4ul;
+    for (k = 0ul; k < 4ul; ++k) {
+        record[2ul + k] = last[k];
     }
 }
 
@@ -6543,6 +6614,7 @@ static void v9x_d3d_dp2_render_state(void *opaque, v9x_u32 state,
     V9X_D3D_DP2_USER *user = (V9X_D3D_DP2_USER *)opaque;
     DWORD applied = (DWORD)value;
 
+    v9x_d3d_drawlog_state(user->context, (DWORD)state, (DWORD)value);
     v9x_d3d_dp2_note_state(user, 0xfffffffful, (DWORD)state);
     /* The T&L device's own states (lighting, material sources, vertex
      * fog): a change draws the batch gathered under the old value first,
@@ -9451,6 +9523,10 @@ static int v9x_d3d_dp2_dx7(void *opaque, v9x_u32 op, v9x_u32 count,
     case V9X_DP2OP_SETMATERIAL:
     case V9X_DP2OP_VIEWPORTINFO:
     case V9X_DP2OP_ZRANGE:
+        if (op != V9X_DP2OP_SETTRANSFORM && op != V9X_DP2OP_SETLIGHT &&
+            op != V9X_DP2OP_CREATELIGHT && op != V9X_DP2OP_SETMATERIAL) {
+            v9x_d3d_drawlog_view(context, op, words, count);
+        }
         if (context->tnl != 0) {
             if (v9x_d3d_tnl_pending(context)) {
                 v9x_d3d_dp2_draw_run();

@@ -582,3 +582,49 @@ depth (frame 3) and far geometry not drawn at all in screen-row bands
 (frame 2) may be one fault or two. Next: a draw capture of one faulty
 frame, to find the primitive that writes FD79xx and what its vertices
 carry.
+
+## Boot 275: the sky writes the band's depth
+
+48d6a318 logs each frame's DDI 8/9 draws beside the grab
+(`V9XDRAW<n>.BIN`, `tools/diag/drawlog.py`). Eight grabs, 650 to 1435
+draws a frame, all kept.
+
+- Draws 17-19 of every in-game frame are the sky background: FVF 144h
+  (XYZRHW, diffuse, one texture), fixed function, a list of six
+  triangles and two fans, together covering the whole screen, depth
+  0.989-0.991. States ZENABLE 1, ZWRITE 1, ZFUNC 8 (ALWAYS), blending
+  on. Draws 20-22 (sun, clouds) the same at 0.9997-1.0.
+- The far world after it: FVF 21C4h at 0.9996-0.99999, ZFUNC 4
+  (LESSEQUAL). Against the sky's 0.990 each of those fails.
+- The states are tracked: hundreds of draws a frame log ZWRITE 0. GTA
+  asks for the sky's depth write.
+
+So with nothing between them the sky would hide every far object on
+screen, not bands. Something clears depth between the sky and the
+world, and in some strips of the sky that clear loses. The boot's
+counters fit a depth clear every frame: 14512 Clear2 calls, 7002 of
+them with colour, none refused, none through the plain-depth engine
+path (`Dp2Clear2EngineDepth=0`): GTA's D24S8 clears go through
+`v9x_hal_depth_stencil_fill`, which the Cezanne draws on the CP
+(`v9x_d3d_vi_depth_fill`). Not measured yet: where that clear sits in
+the frame. 6ce42a67 logs each Clear2 in sequence.
+
+## Boot 276: no clear between the sky and the world
+
+With 6ce42a67, all seven in-game frames run the same way: a full-screen
+depth and stencil clear to 1.0, then the sky (records 19-22), then the
+world. Nothing clears depth after the sky. The killed hypothesis: a
+depth clear racing the sky's draws.
+
+Frame 5 (station, train) shows the fault: sky-coloured holes with hard
+edges behind the station building. Its depth: 0.99039 in the holes,
+the sky's value; the left building, at 0.9901-0.9908 by its draw
+(record 614), shows and holds about the same; the far objects drawn over
+the hole (records 316-317 and others, 0.9998-0.9999, LESSEQUAL) are
+missing. So the driver does what the logged states say: everything
+farther than the sky's 0.990 fails against it. With a usual projection
+0.990 is a few metres from the camera, so on hardware where GTA looks
+right the sky cannot both write and test at those states and that
+depth. Unexplained: what differs. 3a398e80 and the next build log the
+sky's vertices, every render state and every VIEWPORTINFO and ZRANGE in
+sequence.
