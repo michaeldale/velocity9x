@@ -294,3 +294,15 @@ The fix, where pixel shaders run: BLENDFACTORALPHA is already drawn
 through the stages' ps.1.1 program (d3d_ps.c, for Age of Mythology's
 sea) but never claimed. MULTIPLYADD (Arg0 + Arg1 x Arg2, a `mad`) is
 not translated, and needs the stage's COLORARG0/ALPHAARG0.
+
+## Boot 253: the menu is reached; the game draws wrong
+
+820a4053 (MULTIPLYADD drawn, both caps claimed), V9XHAL.DLL alone on
+M-VEYK4N, hash matched. The owner: **"Yes i come to the menu"**, the
+first time on this driver; "But when starting the game its glitchy".
+What is wrong is not known yet; the owner offered a video.
+
+V9XD9 passed on this boot, run while the owner had the game open (it
+ended the game; my mistake). V9XD32 was refused the screen
+(`DDERR_EXCLUSIVEMODEALREADYSET`) for the same reason, so it has no
+result on this build.
