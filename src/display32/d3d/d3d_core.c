@@ -10950,6 +10950,52 @@ static void v9x_d3d_ddi9_blt_copy(const V9X_D3D_DDI9_BLT_SIDE *from,
     }
 }
 
+/*
+ * One checked entry on the engine's copy, as a DirectDraw Blt between
+ * video surfaces is (ops->copy, SDMA0 on the Cezanne): same size on both
+ * sides only. The engine orders it against the 3D queue itself
+ * (eng_soc15.c drains the CP before a copy and settles SDMA before the
+ * next CP batch). Non-zero when the engine took it. On the CPU, GTA San
+ * Andreas spent 92.7% of a profile reading its 800x600 back buffer out of
+ * video memory each frame (M-VEYK4N, 931d4b0a).
+ */
+static int v9x_d3d_ddi9_blt_engine(const V9X_D3D_DDI9_BLT_SIDE *from,
+                                   const V9X_D3D_DDI9_BLT_SIDE *to,
+                                   DWORD bytes)
+{
+    const V9X_ENGINE32_OPS *ops = v9x_engine32();
+    V9X_DDHAL_BLTDATA data;
+    DWORD from_offset;
+    DWORD to_offset;
+    DWORD i;
+
+    if (ops == 0 || ops->copy == 0 || !ops->validate_status() ||
+        from->right - from->left != to->right - to->left ||
+        from->bottom - from->top != to->bottom - to->top) {
+        return 0;
+    }
+    from_offset = v9x_surface_offset(from->surface);
+    to_offset = v9x_surface_offset(to->surface);
+    if (from_offset == 0xfffffffful || to_offset == 0xfffffffful) {
+        return 0;
+    }
+    for (i = 0ul; i < sizeof(data); ++i) {
+        ((BYTE *)&data)[i] = 0u;
+    }
+    data.lpDDSrcSurface = (V9X_DD_SURFACE_LCL *)from->surface;
+    data.lpDDDestSurface = (V9X_DD_SURFACE_LCL *)to->surface;
+    data.rSrc[0] = from->left;
+    data.rSrc[1] = from->top;
+    data.rSrc[2] = from->right;
+    data.rSrc[3] = from->bottom;
+    data.rDest[0] = to->left;
+    data.rDest[1] = to->top;
+    data.rDest[2] = to->right;
+    data.rDest[3] = to->bottom;
+    return ops->copy(&data, from_offset, to_offset, bytes, 1) ==
+           V9X_BLT_DONE;
+}
+
 static int v9x_d3d_ddi9_blt(V9X_D3D_CONTEXT *context, const DWORD *words,
                             v9x_u32 count)
 {
@@ -10982,13 +11028,16 @@ static int v9x_d3d_ddi9_blt(V9X_D3D_CONTEXT *context, const DWORD *words,
     }
 
     v9x_d3d_dp2_draw_run();
-    (void)v9x_render_drain(1);
     for (i = 0ul; i < count; ++i) {
         const DWORD *e = words + i * V9X_D3D_DDI9_BLT_DWORDS;
 
         (void)v9x_d3d_ddi9_blt_side(context, e, &from, &from_bytes);
         (void)v9x_d3d_ddi9_blt_side(context, e + 6, &to, &to_bytes);
         v9x_d3d_surface_written(to.surface);
+        if (v9x_d3d_ddi9_blt_engine(&from, &to, from_bytes)) {
+            continue;
+        }
+        (void)v9x_render_drain(1);
         v9x_d3d_cpu_access(to.surface);
         v9x_d3d_cpu_access(from.surface);
         v9x_d3d_ddi9_blt_copy(&from, &to, from_bytes);
