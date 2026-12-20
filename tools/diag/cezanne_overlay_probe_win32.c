@@ -15,10 +15,11 @@
  * smaller rectangle is the next step, once this one is seen.
  *
  *   V9XOVL state          read only: pipe 1, MPC and lock state
- *   V9XOVL show [seconds [x y width height]]
+ *   V9XOVL show [seconds [x y width height [source-w source-h]]]
  *                         the pattern for that long (default 8, max 60),
  *                         then removed; in that rectangle of the desktop
- *                         (desktop pixels), the whole desktop if left out
+ *                         (desktop pixels), the whole desktop if left out;
+ *                         drawn at the source size and stretched to fit
  *   V9XOVL blank | gate   the last two steps of removal, one at a time
  *
  * The surface is an off-screen DirectDraw surface in video memory, the
@@ -264,6 +265,12 @@ static DWORD v9x_rect_x;
 static DWORD v9x_rect_y;
 static DWORD v9x_rect_w;
 static DWORD v9x_rect_h;
+
+/* The surface's size, the source the scaler stretches into the
+ * rectangle; 0 means the rectangle's own size (no stretch beyond pipe
+ * 0's). */
+static DWORD v9x_src_w;
+static DWORD v9x_src_h;
 
 static DWORD v9x_config_read(DWORD device, DWORD offset)
 {
@@ -645,9 +652,9 @@ static void v9x_build_up_a(DWORD low, DWORD high, DWORD pitch_pixels)
      * stays in autoscale, as copied from pipe 0, and derives the ratio
      * from the two. MPC_SIZE stays pipe 0's (the stream's size): outside
      * RECOUT, MPCC1 passes MPCC0 through. */
-    v9x_rmw(V9X_HUBP1_PRI_VIEWPORT_DIM, 0ul, (v9x_rect_h << 16) | v9x_rect_w,
+    v9x_rmw(V9X_HUBP1_PRI_VIEWPORT_DIM, 0ul, (v9x_src_h << 16) | v9x_src_w,
             "viewport size");
-    v9x_rmw(V9X_HUBP1_SEC_VIEWPORT_DIM, 0ul, (v9x_rect_h << 16) | v9x_rect_w,
+    v9x_rmw(V9X_HUBP1_SEC_VIEWPORT_DIM, 0ul, (v9x_src_h << 16) | v9x_src_w,
             "secondary viewport size");
     v9x_rmw(V9X_DSCL1_RECOUT_START, 0ul, (out_y << 16) | out_x,
             "RECOUT start");
@@ -825,6 +832,8 @@ static DWORD v9x_show_args(const char *rest)
     v9x_rect_y = v9x_number(&rest);
     v9x_rect_w = v9x_number(&rest);
     v9x_rect_h = v9x_number(&rest);
+    v9x_src_w = v9x_number(&rest);
+    v9x_src_h = v9x_number(&rest);
     return seconds;
 }
 
@@ -884,6 +893,10 @@ static UINT v9x_show(DWORD seconds)
         v9x_text("Report", "Result", "RECT-OUTSIDE-DESKTOP");
         return 2u;
     }
+    if (v9x_src_w == 0ul || v9x_src_h == 0ul) {
+        v9x_src_w = v9x_rect_w;
+        v9x_src_h = v9x_rect_h;
+    }
 
     module = LoadLibraryA("DDRAW.DLL");
     create = module ? (V9X_DD_CREATE)GetProcAddress(module,
@@ -925,8 +938,8 @@ static UINT v9x_show(DWORD seconds)
     v9x_zero(&desc, sizeof(desc));
     desc.dwSize = sizeof(desc);
     desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
-    desc.dwWidth = v9x_rect_w;
-    desc.dwHeight = v9x_rect_h;
+    desc.dwWidth = v9x_src_w;
+    desc.dwHeight = v9x_src_h;
     desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY;
     hr = IDirectDraw_CreateSurface(dd, &desc, &surface, 0);
     if (hr != DD_OK) {
@@ -944,7 +957,7 @@ static UINT v9x_show(DWORD seconds)
     }
     surface_at = (DWORD)desc.lpSurface;
     pitch = (DWORD)desc.lPitch;
-    v9x_pattern((BYTE *)desc.lpSurface, pitch, v9x_rect_w, v9x_rect_h, bpp);
+    v9x_pattern((BYTE *)desc.lpSurface, pitch, v9x_src_w, v9x_src_h, bpp);
     IDirectDrawSurface_Unlock(surface, 0);
 
     /* The surface's GPU address: pipe 0's, moved by the distance between
