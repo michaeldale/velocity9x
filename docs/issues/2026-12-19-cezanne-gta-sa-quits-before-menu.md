@@ -168,3 +168,35 @@ the scanout returning to the GDI page when an exclusive program stops
 presenting and something draws into that page (a policy that would
 show other games' stale page while they pause). Either way, a second
 reading inside the video should come first.
+
+## Boots 247-249: the overlay exists now; GTA's renderer never asks
+
+The Cezanne has a DirectDraw overlay since 9aa66b64
+(docs\decisions\2026-12-20-cezanne-dcn21-overlay-sequence.md). Media
+Player's renderer uses it: on boot 248 it asked for an overlay five
+times in another format (refused: the overlay is RGB only), then
+created three 640x480 RGB overlay surfaces, showed them and flipped
+every frame ([log](../probe/cezanne-gta-sa-2026-12-19/V9XOVL-boot248-mplayer2.LOG)).
+The owner: "the video looks good".
+
+GTA San Andreas on boot 247: still no picture ("no I don't see this").
+On boot 249, with the HAL logging every overlay request (a6d3a71a), a
+whole GTA run added no line at all: nothing in the game's process
+asked the driver whether it could create an overlay, in any format.
+The driver's counters for that boot
+([snapshot](../probe/cezanne-gta-sa-2026-12-19/V9XTRACE-boot249-after-gta.INI))
+show 652 flips and no lock of any surface, so the renderer did not
+reach the HAL through DirectDraw at all. It draws through GDI, into the
+page the screen is not showing, as found on boot 239.
+
+So the overlay alone does not bring GTA's video back. Why the renderer
+in GTA does not try DirectDraw (while Media Player's does) is not
+known. A guess, not tested: the game holds the display in exclusive
+mode, and DirectShow's renderer falls back to GDI then. The owner said
+on 2026-12-19 that this bug happens "with every directx9 card" on
+Windows 98, which fits a renderer drawing through GDI under a
+flipping full-screen program on any hardware.
+
+What is left is the second way out above: show the GDI page while GDI
+draws to the screen and the exclusive program has stopped presenting,
+and return to the program's page at its next flip.
