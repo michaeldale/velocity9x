@@ -5070,6 +5070,17 @@ typedef struct v9x_dd_shared {
      * within ABI 2026112001.
      */
     DWORD engine_firmware;
+    /*
+     * The page a program holding exclusive mode last flipped on screen
+     * (0 for the GDI page, and whenever no program holds it), and a count
+     * of its flips: written by the HAL at each flip, FlipToGDISurface and
+     * exclusive-mode change; read by shadow16.c when GDI draws, so that GDI
+     * drawing on under a program that has stopped flipping is copied to
+     * the page on screen (velocity9x\shadow.h, v9x_shadow_redirect_draw).
+     * Appended 2026-12-20 within ABI 2026112001.
+     */
+    DWORD present_front_offset;
+    DWORD present_flip_serial;
 } V9X_DD_SHARED;
 
 /* engine_firmware: 0 not tried this session. */

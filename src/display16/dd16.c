@@ -846,6 +846,12 @@ static void v9x_dd_refresh_framebuffer(void)
                               &shared->shadow_log_count,
                               &shared->shadow_direction_set,
                               &shared->shadow_hold);
+    shared->present_front_offset = 0ul;
+    shared->present_flip_serial = 0ul;
+    v9x_shadow16_attach_present(&shared->present_front_offset,
+                                &shared->present_flip_serial,
+                                (((DWORD)v9x_map_pages_hi << 16) |
+                                 (DWORD)v9x_map_pages_lo) + 1ul);
 #endif
     shared->fb.flags |= V9X_DD_FB_VALID;
 
@@ -1263,6 +1269,7 @@ void FAR PASCAL V9xDdInvalidate(void)
         v9x_dd_shared->shadow_linear = 0ul;
 #ifdef V9X_SCREEN_SHADOW
         v9x_shadow16_attach_stale(0, 0, 0, 0, 0);
+        v9x_shadow16_attach_present(0, 0, 0ul);
 #endif
 #ifdef V9X_TDFX_FAMILY
         v9x_hwc_restamp();

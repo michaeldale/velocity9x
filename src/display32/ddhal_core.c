@@ -785,6 +785,11 @@ DWORD v9x_present_retiring_offset(void)
  */
 static int v9x_present_exclusive = 0;
 static int v9x_present_gdi_flipped = 0;
+/* The page on screen as the 16-bit side is told it: the last accepted
+ * flip's, and 0 from a FlipToGDISurface or an exclusive-mode change until
+ * the next flip. Not v9x_present_offset, which outlives the process that
+ * flipped it (it is shared, see above). */
+static DWORD v9x_present_front = 0ul;
 
 int v9x_present_gdi_may_draw(void)
 {
@@ -805,6 +810,12 @@ static void v9x_present_publish_hold(void)
         return;
     }
     v9x_hal->shadow_hold = v9x_present_gdi_may_draw() ? 0ul : 1ul;
+    /* And which page is on screen, for GDI drawing on under a program that
+     * has stopped flipping (velocity9x\shadow.h). The serial last: the
+     * 16-bit side reads it to see that something changed. */
+    v9x_hal->present_front_offset =
+        v9x_present_gdi_may_draw() ? 0ul : v9x_present_front;
+    v9x_hal->present_flip_serial = v9x_present_seq;
 }
 
 /*
@@ -1721,6 +1732,7 @@ static DWORD v9x_flip_body(V9X_DDHAL_FLIPDATA *data)
                                v9x_surface_offset(data->lpSurfCurr);
         v9x_logo.scanning = logo;
         v9x_present_offset = offset;
+        v9x_present_front = offset;
         /* The application's own buffer is on screen again, not GDI's. */
         v9x_present_gdi_flipped = 0;
         v9x_present_publish_hold();
@@ -2129,6 +2141,7 @@ DWORD __stdcall V9xHalFlipToGDISurface(V9X_DDHAL_FLIPTOGDIDATA *data)
         v9x_flip_cursor_put_back();
         /* GDI may draw now, until the next accepted flip. */
         v9x_present_gdi_flipped = 1;
+        v9x_present_front = 0ul;
         v9x_present_publish_hold();
     }
     data->ddRVal = V9X_DD_OK;
@@ -2168,6 +2181,7 @@ DWORD __stdcall V9xHalSetExclusiveMode(
      * after the drain above, so a refused leave keeps the old state. */
     v9x_present_exclusive = data->dwEnterExcl != 0ul ? 1 : 0;
     v9x_present_gdi_flipped = 0;
+    v9x_present_front = 0ul;
     v9x_present_publish_hold();
     /* Either way the pages are about to be another owner's: GDI's, or a
      * program's that will draw them whole. */

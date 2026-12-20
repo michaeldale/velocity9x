@@ -118,6 +118,37 @@ static DWORD FAR *v9x_shadow_hold;
  * null until dd16.c attaches it. */
 static struct v9x_flip_cursor FAR *v9x_flip_cursor;
 
+/* The HAL's page on screen and flip count (V9X_DD_SHARED.present_front_
+ * offset, present_flip_serial), null until dd16.c attaches them, and the
+ * bytes the screen selector maps. */
+static DWORD FAR *v9x_shadow_front;
+static DWORD FAR *v9x_shadow_serial;
+static DWORD v9x_shadow_mapped;
+static struct v9x_shadow_redirect v9x_shadow_redirect_state;
+
+/*
+ * The page, in 256-byte units, that V9xShadowFlush copies to and
+ * V9xShadowFetch reads from (runtime.asm): 0 for the GDI page. One word,
+ * written whole, because the mouse interrupt's copies read it. Set at each
+ * GDI draw by v9x_shadow_redirect_now.
+ */
+WORD v9x_shadow_page;
+
+/* A GDI draw is about to be copied out: which page it goes to. */
+static void v9x_shadow_redirect_now(void)
+{
+    if (v9x_shadow_front == 0 || v9x_shadow_serial == 0 ||
+        v9x_shadow_hold == 0) {
+        v9x_shadow_page = 0u;
+        return;
+    }
+    v9x_shadow_page = v9x_shadow_redirect_draw(&v9x_shadow_redirect_state,
+                                               *v9x_shadow_hold,
+                                               *v9x_shadow_front,
+                                               *v9x_shadow_serial,
+                                               v9x_shadow_mapped);
+}
+
 /* Append one event. No lock: the log is diagnostic, and an event lost to
  * the mouse interrupt or the HAL writing at the same moment costs a line. */
 static void v9x_shadow_note(WORD kind, WORD detail,
@@ -450,6 +481,17 @@ void V9X_LEAF_FAR v9x_shadow16_attach_flip_cursor(
     v9x_flip_cursor = cursor;
 }
 
+void V9X_LEAF_FAR v9x_shadow16_attach_present(DWORD FAR *front,
+                                              DWORD FAR *serial,
+                                              DWORD mapped)
+{
+    v9x_shadow_page = 0u;
+    v9x_shadow_front = front;
+    v9x_shadow_serial = serial;
+    v9x_shadow_mapped = mapped;
+    v9x_shadow_redirect_clear(&v9x_shadow_redirect_state);
+}
+
 /*
  * The flipped-page cursor's serial: odd while the fields below it are
  * being written (velocity9x\flip_cursor.h). Through a volatile pointer, so
@@ -683,6 +725,9 @@ static WORD v9x_shadow_end_access(void FAR *device, WORD flags)
         }
         v9x_shadow_note(V9X_SHADOW_EVENT_COPY, v9x_shadow_drew,
                         &v9x_shadow_pending.rect);
+        if (v9x_shadow_drew != V9X_FALSE) {
+            v9x_shadow_redirect_now();
+        }
         v9x_shadow_copy(&v9x_shadow_pending.rect);
         if (v9x_shadow_pending.depth == 0u) {
             v9x_shadow_dirty_clear(&v9x_shadow_pending);
@@ -750,6 +795,7 @@ static WORD v9x_shadow_output(void FAR *device, WORD style,
         v9x_shadow_pending.pending != V9X_FALSE) {
         v9x_shadow_take_stale(&v9x_shadow_pending.rect);
         v9x_shadow_note(V9X_SHADOW_EVENT_COPY, 2u, &v9x_shadow_pending.rect);
+        v9x_shadow_redirect_now();
         v9x_shadow_copy(&v9x_shadow_pending.rect);
         v9x_shadow_dirty_clear(&v9x_shadow_pending);
         v9x_shadow_drew = V9X_FALSE;

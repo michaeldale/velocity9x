@@ -249,4 +249,47 @@ v9x_u16 v9x_shadow_trail_span(const struct v9x_shadow_trail *trail,
                               v9x_u16 width, v9x_u16 height,
                               struct v9x_shadow_rect *span);
 
+/*
+ * GDI drawing while a full-screen program has flipped away from the GDI
+ * page (docs\issues\2026-12-19-cezanne-gta-sa-quits-before-menu.md).
+ *
+ * A program holding exclusive mode flips its chain's pages onto the
+ * screen; GDI keeps drawing into the GDI page at offset 0, which is then
+ * not on screen. GTA San Andreas plays its intro video through DirectShow's
+ * renderer, which draws through GDI, after an odd number of flips: the
+ * video plays unseen (M-VEYK4N boots 239 and 249). Hardware that flips by
+ * copying shows it; this driver flips by moving the scanout.
+ *
+ * So once GDI has drawn V9X_SHADOW_REDIRECT_DRAWS times with no flip
+ * between, the screen's copies go to the page on screen instead (and the
+ * cursor's read-backs come from it), until the program flips again or
+ * leaves exclusive mode. A program presenting normally flips between GDI's
+ * draws and is never redirected; one that stops presenting while GDI draws
+ * on is showing GDI's picture over its last frame, which is what the
+ * renderer meant.
+ *
+ * The page is kept in 256-byte units in one word, so the mouse interrupt's
+ * copies read it whole: offsets to 16 MiB, flip chains far below that.
+ */
+#define V9X_SHADOW_REDIRECT_DRAWS      16u
+#define V9X_SHADOW_REDIRECT_PAGE_SHIFT 8
+#define V9X_SHADOW_REDIRECT_PAGE_LIMIT 0x01000000ul
+
+struct v9x_shadow_redirect {
+    v9x_u32 serial_seen;  /* the flip serial at the last draw */
+    v9x_u16 quiet_draws;  /* draws since a flip */
+    v9x_u16 page;         /* the page copies go to, 0 for the GDI page */
+};
+
+void v9x_shadow_redirect_clear(struct v9x_shadow_redirect *redirect);
+
+/* A GDI draw is about to be copied to the screen. HOLD: a program holds
+ * exclusive mode and has not flipped back to GDI; FRONT: the offset of the
+ * page it last flipped on screen; SERIAL: its flip count; LIMIT: the bytes
+ * the screen selector maps. Returns the page, in 256-byte units, the copy
+ * goes to: 0 for the GDI page. */
+v9x_u16 v9x_shadow_redirect_draw(struct v9x_shadow_redirect *redirect,
+                                 v9x_u32 hold, v9x_u32 front,
+                                 v9x_u32 serial, v9x_u32 limit);
+
 #endif
