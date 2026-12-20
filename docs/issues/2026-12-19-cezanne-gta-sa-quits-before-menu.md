@@ -306,3 +306,38 @@ V9XD9 passed on this boot, run while the owner had the game open (it
 ended the game; my mistake). V9XD32 was refused the screen
 (`DDERR_EXCLUSIVEMODEALREADYSET`) for the same reason, so it has no
 result on this build.
+
+### The logs after the glitchy game and a crash (boot 253, 20:21)
+
+Read-only capture with the game still open
+([evidence](../probe/cezanne-gta-sa-2026-12-19/boot253-mad/)): file list,
+one V9XTRACE snapshot with no DirectDraw object opened, V9XTRACE.INI and
+the logs. The owner reported "Now on start I have a crash" while
+starting HyperSnap for photos.
+
+- **The crash is the game's.** V9XTRACE.INI (build 820a4053): C0000005
+  at **007480DBh in gta_sa.exe**, after the driver's last call
+  (FlipToGDISurface) had returned. That address is in the game's window
+  procedure, the WM_ACTIVATEAPP (1Ch) case. In game state 2 or 4 (its
+  two intro-video states) it calls through the video pointer at
+  C920D8h without checking it for null. A focus change during the intro
+  videos, here most likely HyperSnap, crashes it on any driver.
+- **The glitches: fogged vertices are refused.** `Dp2RefusedFvf=6888`,
+  last FVF **0x21C4**: XYZRHW, diffuse, specular, one texture set, and
+  the driver-only D3DFVF_FOG (2000h). V9XD7.LOG's `dx8-fvf` lines show
+  it on ops 3Ah and 3Ch. The game asks for software vertex processing
+  (boot 238), so the runtime transforms its vertices and, because the
+  driver claims D3DPMISCCAPS_FOGINFVF (required of a PS 2.0 driver by
+  the 9.0c runtime; d3d_caps9.c), writes the fog value as a separate
+  field. `v9x_dp2_fvf_layout` refuses any such vertex on purpose: the
+  field's place in the vertex is not documented. Every fogged draw, most
+  likely the whole world, is dropped. 145 log lines are kept, so the
+  split between GTA and the V9XD9 run on the same boot is not known;
+  the last refusal is GTA's.
+- Also logged: 45 refusals with FVF 0 on op 3Bh (a draw with neither
+  an FVF nor a declaration the core holds), owner not known.
+
+Next: place the fog value by measurement. Log the stride and the first
+vertex's dwords of a refused FOG draw, then lay it out (between
+specular and the texture coordinates, if the bytes say so) instead of
+refusing it.
