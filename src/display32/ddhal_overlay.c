@@ -24,6 +24,76 @@
 #define V9X_DDERR_OVL_NOOVERLAYHW    0x887600b4ul   /* 180 */
 #define V9X_DDERR_OVL_PIXELFORMAT    0x88760091ul   /* 145 */
 
+/*
+ * What programs ask of the overlay, as lines of a tag and four hex words
+ * in C:\V9XDIAG\V9XOVL.LOG: which program creates an overlay surface,
+ * what it shows where, and what it is answered. Too fast a question for
+ * register reads over the relay: GTA San Andreas's intro video lasts
+ * about 29 seconds, and a read takes ten. Capped per boot (the HAL's
+ * statics are shared by every process); emptied when it passes the size
+ * below, so it stays bounded across boots.
+ */
+#define V9X_OVERLAY_LOG          "C:\\V9XDIAG\\V9XOVL.LOG"
+#define V9X_OVERLAY_LOG_LINES    400ul
+#define V9X_OVERLAY_LOG_BYTES    0x00040000ul
+
+static DWORD v9x_overlay_log_lines;
+
+static void v9x_overlay_log(const char *tag, DWORD a, DWORD b, DWORD c,
+                            DWORD d)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    char line[80];
+    DWORD words[4];
+    DWORD length = 0ul;
+    DWORD written;
+    DWORD w;
+    HANDLE file;
+    int shift;
+
+    if (v9x_overlay_log_lines >= V9X_OVERLAY_LOG_LINES) {
+        return;
+    }
+    ++v9x_overlay_log_lines;
+    words[0] = a;
+    words[1] = b;
+    words[2] = c;
+    words[3] = d;
+    while (*tag != '\0' && length < 24ul) {
+        line[length++] = *tag++;
+    }
+    for (w = 0ul; w < 4ul; ++w) {
+        line[length++] = ' ';
+        for (shift = 28; shift >= 0; shift -= 4) {
+            line[length++] = digits[(words[w] >> shift) & 0xful];
+        }
+    }
+    line[length++] = '\r';
+    line[length++] = '\n';
+    file = v9x_debug_file(V9X_OVERLAY_LOG, FILE_SHARE_READ, OPEN_ALWAYS,
+                          FILE_ATTRIBUTE_NORMAL);
+    if (file == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    if (GetFileSize(file, 0) > V9X_OVERLAY_LOG_BYTES) {
+        CloseHandle(file);
+        file = v9x_debug_file(V9X_OVERLAY_LOG, FILE_SHARE_READ, CREATE_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL);
+        if (file == INVALID_HANDLE_VALUE) {
+            return;
+        }
+    }
+    SetFilePointer(file, 0l, 0, FILE_END);
+    WriteFile(file, line, length, &written, 0);
+    CloseHandle(file);
+}
+
+/* Two signed coordinates in one word, x low, as the log takes them. */
+static DWORD v9x_overlay_pair(LONG x, LONG y)
+{
+    return ((DWORD)(y & 0xffffl) << 16) | (DWORD)(x & 0xffffl);
+}
+
 /* DirectDraw's view of the overlay: the surface (the front of its flip
  * chain), where it is meant to be, and whether pipe 1 shows it now (it may
  * be meant to be visible yet lie wholly off the desktop). */
@@ -121,6 +191,9 @@ DWORD __stdcall V9xHalUpdateOverlay(V9X_DDHAL_UPDATEOVERLAYDATA *data)
     }
 
     if ((data->dwFlags & V9X_DDOVER_HIDE) != 0ul) {
+        v9x_overlay_log("hide", data->dwFlags, GetCurrentProcessId(),
+                        v9x_surface_offset(surface),
+                        surface == v9x_overlay_surface ? 1ul : 0ul);
         if (surface == v9x_overlay_surface) {
             v9x_overlay_drop();
         }
@@ -141,6 +214,13 @@ DWORD __stdcall V9xHalUpdateOverlay(V9X_DDHAL_UPDATEOVERLAYDATA *data)
     v9x_overlay_rect(&v9x_overlay_src, data->rSrc);
     v9x_overlay_rect(&v9x_overlay_dst, data->rDest);
     data->ddRVal = v9x_overlay_apply();
+    v9x_overlay_log("update", data->dwFlags, GetCurrentProcessId(),
+                    v9x_surface_offset(surface), data->ddRVal);
+    v9x_overlay_log("update-rects",
+                    v9x_overlay_pair(data->rSrc[2], data->rSrc[3]),
+                    v9x_overlay_pair(data->rDest[0], data->rDest[1]),
+                    v9x_overlay_pair(data->rDest[2], data->rDest[3]),
+                    v9x_overlay_pair(data->rSrc[0], data->rSrc[1]));
     if (data->ddRVal != V9X_DD_OK) {
         v9x_overlay_drop();
     }
@@ -168,6 +248,8 @@ DWORD __stdcall V9xHalSetOverlayPosition(
     v9x_overlay_dst.right = data->lXPos + width;
     v9x_overlay_dst.bottom = data->lYPos + height;
     data->ddRVal = v9x_overlay_apply();
+    v9x_overlay_log("move", v9x_overlay_pair(data->lXPos, data->lYPos),
+                    GetCurrentProcessId(), 0ul, data->ddRVal);
     return V9X_DDHAL_DRIVER_HANDLED;
 }
 
@@ -175,16 +257,19 @@ DWORD __stdcall V9xHalSetOverlayPosition(
  * in the desktop's format (pipe 1 copies pipe 0's). */
 DWORD v9x_overlay_can_create(DWORD caps, DWORD different_format)
 {
+    DWORD result = V9X_DD_OK;
+
     if ((caps & V9X_DDSCAPS_OVERLAY) == 0ul) {
         return V9X_DD_OK;
     }
     if (!v9x_overlay_available()) {
-        return V9X_DDERR_OVL_NOOVERLAYHW;
+        result = V9X_DDERR_OVL_NOOVERLAYHW;
+    } else if (different_format != 0ul) {
+        result = V9X_DDERR_OVL_PIXELFORMAT;
     }
-    if (different_format != 0ul) {
-        return V9X_DDERR_OVL_PIXELFORMAT;
-    }
-    return V9X_DD_OK;
+    v9x_overlay_log("can-create", caps, GetCurrentProcessId(),
+                    different_format, result);
+    return result;
 }
 
 /*
@@ -218,6 +303,10 @@ void v9x_overlay_request_blocks(V9X_DDHAL_CREATESURFACEDATA *data)
         surface->lpGbl->fpVidMem = V9X_DDHAL_PLEASEALLOC_BLOCKSIZE;
         surface->lpGbl->dwBlockSizeX = pitch;
         surface->lpGbl->dwBlockSizeY = (DWORD)surface->lpGbl->wHeight;
+        v9x_overlay_log("create", surface->ddsCaps, GetCurrentProcessId(),
+                        v9x_overlay_pair((LONG)surface->lpGbl->wWidth,
+                                         (LONG)surface->lpGbl->wHeight),
+                        pitch);
         if (desc != 0 && index == 0ul) {
             desc->lPitch = (LONG)pitch;
             desc->dwFlags |= V9X_DDSD_PITCH;
@@ -245,6 +334,10 @@ DWORD v9x_overlay_flip(const V9X_DD_SURFACE_LCL *current,
     if (current != v9x_overlay_surface || !v9x_dcn21_overlay_is_shown()) {
         return V9X_DD_OK;
     }
+    /* Flips can come every frame: only the first few are logged, by the
+     * shared cap. */
+    v9x_overlay_log("flip", GetCurrentProcessId(), v9x_surface_offset(current),
+                    v9x_surface_offset(target), 0ul);
     if (!v9x_overlay_address(target, &address) ||
         !v9x_dcn21_overlay_flip(&address)) {
         return V9X_DDERR_OVL_NOOVERLAYHW;
