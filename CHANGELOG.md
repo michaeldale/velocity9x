@@ -33,6 +33,9 @@ build identifier so exact guest-tested binaries remain traceable.
   - **Known fault:** the mouse pointer is jerky and leaves copies while a
     video plays, with or without the overlay
     ([issue](docs/issues/2026-12-20-cezanne-pointer-trails-during-video.md)).
+  - **Known fault:** in the Glide probe every textured draw comes out black;
+    untextured Glide, OpenGL and Direct3D are right
+    ([issue](docs/issues/2026-12-21-cezanne-glide-textures-black.md)).
 - **`ati` package, Radeon R7E (Carrizo): DirectX 9 with pixel shader 3.0.**
   The 1.9.0 driver offered only a DirectX 7 device. Measured on an HP t630
   (GX-420GI) at 1024x768:

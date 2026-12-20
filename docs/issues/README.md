@@ -4,6 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2026-12-21 Cezanne (GitHub issue 27): every textured Glide draw comes out black (V9XGLIDP's five texture checks read 0000); untextured Glide, OpenGL and Direct3D pass; found by the 1.10.0 release checks, cause not looked into](2026-12-21-cezanne-glide-textures-black.md)
 - [2026-12-20 915G (GitHub 75): DxDiag flickers a light blue bar at the top and its cube runs fast at 640x480 on an 8 MiB DC7100 under Windows Me; flips measured held to 60 Hz; same chip as 56, sharing its test build](2026-12-20-github-75-915g-dxdiag-flicker.md)
 - [2026-12-17 The GMA 3150 never got its texture pool (GitHub issue 73, Acer NAV50): its BIOS leaves the GTT unset past stolen memory, and six stray entries of 8,192 refused it; 3DMark 2001 SE drew white; the check is dropped for it and the G33/G31; FIXED, confirmed by the reporter (textures right, 1098 at 640x480x16), merged 2026-12-20; 32 bpp still runs out of the 8 MiB](2026-12-17-gma3150-texture-pool-refused-junk-gtt.md)
 - [2026-12-17 915GV (GitHub 56): Direct3D games at 640x480 shift sideways or go blank; fixed by leaving the BIOS's FW_BLC on the 915G/GV (owner confirmed b2f7fcf8, merged 2026-12-20)](2026-12-17-github-56-915gv-640x480-shifted-and-blank.md)

@@ -304,6 +304,9 @@ New in 1.0.0:
   leaves copies, with or without the overlay; Settlers IV's mouse leaves
   black marks, likely the same fault
   ([issue](docs/issues/2026-12-20-cezanne-pointer-trails-during-video.md)).
+- **Cezanne, Glide:** every textured draw comes out black in the Glide probe;
+  untextured Glide draws pass, and OpenGL and Direct3D textures are right
+  ([issue](docs/issues/2026-12-21-cezanne-glide-textures-black.md)).
 - **GMA 950, 3DMark03:** the first three game tests draw (the first not
   right), then it stops with "Could not create render target
   depth-stencil surface"
@@ -875,7 +878,7 @@ from the records the [changelog](CHANGELOG.md) links.
 | AMD Radeon HD 7570 (1.1.0) | DirectDraw, flips | Yes | Not run | Probe | No | Glide 2 probe only | Not run |
 | AMD Radeon HD 7660D (0.35.0) | DirectDraw, flips | Yes | Not run | Yes | No | Glide 2 probe only | Not run |
 | AMD Radeon Oland XT (0.54.0) | DirectDraw, flips | Yes | Yes, with pixel shader 1.1; Direct3D 9 with pixel shader 3.0 (1.4.0, 3DMark03) | Yes | Yes | Probes only, no game | Not run |
-| AMD Ryzen 5000 Radeon (Cezanne, 1.4.0) | DirectDraw, flips, overlay | Yes (1.10.0) | Yes; Direct3D 9 with pixel shader 3.0 (1.10.0, V9XD9 and GTA San Andreas) | Not run | Yes (1.10.0) | Not run | Not run |
+| AMD Ryzen 5000 Radeon (Cezanne, 1.4.0) | DirectDraw, flips, overlay | Yes (1.10.0) | Yes; Direct3D 9 with pixel shader 3.0 (1.10.0, V9XD9 and GTA San Andreas) | Probe (1.10.0) | Yes (1.10.0) | Glide 2 probe: textured draws come out black (1.10.0) | Probe (1.10.0) |
 | AMD Radeon R3E (Mullins, 0.41.0) | DirectDraw, flips | Yes | Not run | Probe | No | Glide 2 probe only | Not run |
 | AMD Radeon R7E (Carrizo) | DirectDraw, flips | Yes | Yes; Direct3D 9 with pixel shader 3.0 (1.10.0, 3DMark03) | Yes | Yes (1.10.0) | Glide 2 probe only | Not run |
 | S3 Trio32/64 | GDI, DirectDraw | No | No | No | No | No | No |
