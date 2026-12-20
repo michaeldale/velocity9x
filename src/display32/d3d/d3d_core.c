@@ -1606,6 +1606,13 @@ static void v9x_d3d_describe_draw(const V9X_D3D_ENGINE_OPS *ops,
     raw.stencil_ccw_zfail = context->stencil_ccw_zfail;
     raw.stencil_ccw_pass = context->stencil_ccw_pass;
     v9x_d3d_state_fill(&raw, draw);
+    /* No depth surface bound: nothing to test or write, whatever ZENABLE
+     * says. A DDI 8 context keeps its ZENABLE across a target without one
+     * (v9x_d3d_ddi7_set_target), as v9x_r3d_draw_body's path does. */
+    if (context->zbuffer == 0) {
+        draw->depth_enable = 0ul;
+        draw->depth_write = 0ul;
+    }
 
     /* A doubled stage 0 stated beside its DX5 blend, for an engine that
      * draws it (limits->modulate2x); zero otherwise, since `draw` is the
@@ -9249,6 +9256,8 @@ static void v9x_d3d_ddi7_set_target(V9X_D3D_CONTEXT *context,
         v9x_d3d_ddi7_surface(context, depth_handle);
     V9X_DD_SURFACE_LCL *holder = 0;
     DWORD traced = target_handle;
+    DWORD z_enable;
+    DWORD z_write;
     int set;
 
     v9x_d3d_dp2_draw_run();
@@ -9287,11 +9296,28 @@ static void v9x_d3d_ddi7_set_target(V9X_D3D_CONTEXT *context,
             traced |= V9X_PRESENT_SETRT_REBOUND;
         }
     }
+    /*
+     * At DDI 8 the runtime owns ZENABLE and ZWRITEENABLE: a target switch
+     * changes neither, and the runtime sends neither again while its own
+     * copy is unchanged. v9x_d3d_set_target_lcl's DDK rule (attaching a
+     * depth surface turns both on) is the DX5 SetRenderTarget callback's.
+     * Applied here it turned them on for GTA San Andreas's sky after a
+     * render-to-texture pass that had them off: the sky wrote its 0.990
+     * over the screen and hid everything farther (M-VEYK4N boot 277,
+     * records 35-40: no ZENABLE or ZWRITEENABLE between the texture draws
+     * at 0/0 and the sky at 1/1). DDI 7 keeps the rule.
+     */
+    z_enable = context->z_enable;
+    z_write = context->z_write;
     set = holder != 0 &&
           v9x_d3d_set_target_lcl(
               context, holder,
               depth != 0 ? (V9X_DD_SURFACE_LCL *)depth->surface : 0,
               depth_handle != 0ul);
+    if (context->ddi8 != 0ul) {
+        context->z_enable = z_enable;
+        context->z_write = z_write;
+    }
     /* Where the binding landed, in order with the flips and the first
      * draw after each. */
     v9x_present_trace(V9X_PRESENT_TRACE_SETRT, traced,
