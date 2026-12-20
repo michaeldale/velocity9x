@@ -13,7 +13,7 @@ hardware 3D:
 - **Intel:** GMA 900, GMA 950, GMA 3150, GMA X3100, HD Graphics
   (Ironlake), HD 2500, HD 3000, HD 4000 and HD 4600;
 - **AMD and ATI:** Radeon 9250, X600, HD 2400 Pro, HD 2600 XT, Mobility HD 4200, HD 4670, HD 5450, HD 5770, HD 7470, HD 7570, HD 7660D,
-  Oland XT, R3E (Mullins), R7E (Carrizo), X1200 and X1300; Rage 128 Pro, Rage Pro, Rage XL, Rage Mobility and
+  Oland XT, R3E (Mullins), R7E (Carrizo), Ryzen 5000 graphics (Cezanne), X1200 and X1300; Rage 128 Pro, Rage Pro, Rage XL, Rage Mobility and
   Rage IIC;
 - **others:** S3 ViRGE and Trio3D, Matrox Millennium II and Mystique, SiS
   6326, NVIDIA RIVA 128ZX, GeForce FX 5200, GeForce 9500 GT and GeForce
@@ -21,8 +21,7 @@ hardware 3D:
   Voodoo4;
 - **virtual machines:** VMware Workstation, on the host's graphics card.
 
-The S3 Trio32/64, the Matrox Millennium and the Ryzen 5000 series' Radeon
-graphics (Cezanne) get 2D acceleration, and other
+The S3 Trio32/64 and the Matrox Millennium get 2D acceleration, and other
 cards run through their VESA video BIOS. The Intel GMA 4500 and GMA X4500
 were built from their surveys and run, by one reporter's account, on
 0.28.0; the GMA 4500MHD likewise on 0.35.0, and from 0.44.0 on a tester's
@@ -295,11 +294,16 @@ New in 1.0.0:
   the release checks, a Radeon HD 7570 and a Voodoo5. Both have run 1.9.0
   since. If yours does not come back, turn it off and on again
   ([record](docs/decisions/2026-12-17-1.9.0-release-checks.md)).
-- **Cezanne (Ryzen 5000 Radeon graphics):** at 800x600 in 16-bit colour
-  its owner saw horizontal stripes, and on a later build a shifted
-  layout with rows that do not fit; 1024x768 is fine. Whether that mode
-  worked under `vbe` is not settled
-  ([issue](docs/issues/2026-12-06-cezanne-tier0-against-vbe.md)).
+- **Cezanne (Ryzen 5000 Radeon graphics), GTA San Andreas:** it plays, but
+  a white band sits below the horizon in the middle of the screen, hiding
+  far roads and buildings. Objects about 20 m away appear late. Switching
+  away from the game during its intro crashes it, which is the game's own
+  bug
+  ([issue](docs/issues/2026-12-19-cezanne-gta-sa-quits-before-menu.md)).
+- **Cezanne, video:** while a video plays the mouse pointer is jerky and
+  leaves copies, with or without the overlay; Settlers IV's mouse leaves
+  black marks, likely the same fault
+  ([issue](docs/issues/2026-12-20-cezanne-pointer-trails-during-video.md)).
 - **GMA 950, 3DMark03:** the first three game tests draw (the first not
   right), then it stops with "Could not create render target
   depth-stencil surface"
@@ -318,11 +322,13 @@ New in 1.0.0:
 - **VMware, 3DMark03:** small holes in the elephant's ears in the Pixel
   Shader 2.0 test
   ([issue](docs/issues/2026-12-16-vm-3dmark03-elephant-ears.md)).
-- **Intel 915GV, Direct3D games at 640x480:** on one owner's PC Unreal
-  Tournament's picture jumps sideways, and Might and Magic 8 goes blank and
-  hangs the PC. A suspected fix is in 1.9.0 and has not been run there; use
-  OpenGL or another size if it still happens
-  ([issue](docs/issues/2026-12-17-github-56-915gv-640x480-shifted-and-blank.md)).
+- **Intel 915G, DxDiag at 640x480:** on one owner's Windows Me PC a light
+  blue bar flickers at the top and the cube spins fast. The 915GV's
+  640x480 fix in 1.10.0 is on the same chip and has not been tried there
+  ([issue](docs/issues/2026-12-20-github-75-915g-dxdiag-flicker.md)).
+- **GMA 3150 (Acer NAV50):** the first restart after installing hung and
+  needed a power-off; a game at 32 bpp can run out of video memory
+  ([issue](docs/issues/2026-12-17-gma3150-texture-pool-refused-junk-gtt.md)).
 - **Radeon HD 4670:** 3D is slower than the card can go. It stopped in 3DMark
   2001 SE when draws were queued, so each one is finished before the next.
   The cause is not known, and nobody has watched its picture in a game
@@ -522,12 +528,6 @@ New in 1.0.0:
   does not list; measured on the RIVA 128ZX and the ViRGE, not yet run on
   the others
   ([record](docs/decisions/2026-11-28-unpublished-32bit-textures-refused.md)).
-- **Radeon R7E (Carrizo):** not run on our test machine since the code
-  of 23 November: twice it took 1.0.0 or 1.1.0's files and restarted,
-  then did not come back online, and nobody saw its screen
-  ([record](docs/decisions/2026-11-28-1.1.0-release-checks.md)). Another
-  owner's screenshot shows 1.4.1 running Direct3D on an R7E, 3DMark 2000
-  3528 ([report](docs/issues/2026-12-08-update-to-1.4.0-could-not-unpack-hal.md)).
 - **GMA 900:** not run on 1.1.0. The test laptop took the 1.1.0 files
   and restarted, then did not come back online; its owner has been
   asked what the screen shows. 1.1.0's new Gen3 code (blitter copies for
@@ -695,7 +695,7 @@ a card by its PCI id, search the page for it (for example `8086:2592`).
 | Intel GMA 900 (915GM, `8086:2592`) | `intel-gma` | Supported (last run 2026-11-26) | Gen3 | Direct3D (including DirectX 8) at 16 and 32 bpp, on a tester's Acer laptop through remote help; a reporter runs Direct3D on a Lenovo. On the 0.61.0 tree (2026-11-26, a second tester's Lenovo 3000 C100 through remote help): every release probe passes, pixel shader 1.1 included, and with 32 MiB of texture memory in system RAM 3DMark 2000 completes ([record](docs/decisions/2026-11-26-gma900-m8z30st-release-probes.md)) |
 | Intel GMA 950 (945GSE, `8086:27AE`) | `intel-gma` | Supported (last run 2026-11-26) | Gen3 | Direct3D, OpenGL, Glide 2 and 3, 3DCIF; DirectDraw on the blitter. From 0.40.0, 3DMark 2001 SE with no batch refused and no flicker with vsync on or off. From 0.47.0, pixel shader 1.1 through the DirectX 8 interface, 32-bit and 2048-pixel textures: 3DMark 2001 SE completes with its pixel shader tests (528), Advanced Pixel Shader reporting itself unsupported; the GMA 900, 3100 and 3150 get the same path, not run. From 0.49.0, 32 MiB of texture memory in system RAM (this chip; the GMA 900 too from the 0.61.0 tree), and two Direct3D texture stages (the GMA 900, 3100 and 3150 too, not run): Dragothic's sky and dragon draw. From 0.51.0, specular highlights and environment and DOT3 bump mapping: both 3DMark 2001 SE bump tests run. From 1.1.0 (GitHub PR 32), GDI's screen-to-screen copies (window drags, scrolling) on the blitter and a hardware cursor for the monochrome pointer; `GdiAccel=0` and `HwCursor=0` in SYSTEM.INI turn them off; the GMA 900, 3100 and 3150 take the same code, not run ([record](docs/decisions/2026-11-28-pr32-gen3-gdi-cursor-on-main.md)). From 1.4.0, with the DirectX 9.0c runtime, DirectX 9's interface with pixel shader 2.0, DXT1/3/5, A8R8G8B8 targets and depth buffers in system RAM when stolen memory is full: 3DMark03 draws its first three game tests, then stops for want of a depth-stencil surface ([record](docs/decisions/2026-12-07-gen3-ps20-draw.md)); the GMA 900, 3100 and 3150 take the same path, not run. From 1.7.0, the GM965's BIOS-slot patch for the panel's own size runs on the 945GSE; on the netbook it wrote and used a slot at the panel's 1024x576, and a size the BIOS lacks (GitHub issue 49's 1280x800) is not yet run ([record](docs/decisions/2026-12-12-945gse-panel-slot-patch.md)). One HP Mini 110 netbook (last run 2026-11-28 on the 1.1.0 tree); a reporter runs 3D on a Nexcom NISE 3270 with an external VGA monitor |
 | Intel GMA 3100 (G33/G31, `8086:29C2`) | `intel-gma` | Experimental (last run 2026-11-30) | Gen3 | The GMA 950's path unchanged, built from one survey of a G31 board. On one owner's G31 through remote help, 1.1.0 and the 1.2.0 code pass the Direct3D, OpenGL and Glide probes at 1280x1024x32; no game run ([record](docs/decisions/2026-10-26-g33-gma3100-from-a-survey.md)). From 1.3.0, 32 MiB of texture memory in system RAM: Direct3D's texture memory from 2 to 34 MiB at 1280x1024x32 ([record](docs/decisions/2026-12-03-g31-texture-pool.md)) |
-| Intel GMA 3150 (Pineview, `8086:A011`) | `intel-gma` | Supported; last run 2026-10-20 | Gen3 | Direct3D at 16 and 32 bpp, the OpenGL and Glide 2 probes; DirectDraw on the blitter. 3DMark 2000 at 1024x600x16. One tester's Lenovo netbook (Atom N455) through remote help. From 1.3.0 the GMA 3100's 32 MiB texture pool, not run on this chip |
+| Intel GMA 3150 (Pineview, `8086:A011`) | `intel-gma` | Supported; last run 2026-10-20 | Gen3 | Direct3D at 16 and 32 bpp, the OpenGL and Glide 2 probes; DirectDraw on the blitter. 3DMark 2000 at 1024x600x16. One tester's Lenovo netbook (Atom N455) through remote help. The GMA 3100's 32 MiB texture pool from 1.3.0, taken on this chip from 1.10.0 where the BIOS leaves stray table entries: an Acer NAV50's 3DMark 2001 SE draws right, 1098 at 640x480x16, and its 1024x600 panel comes up after two restarts (reporter's account, [issue](docs/issues/2026-12-17-gma3150-texture-pool-refused-junk-gtt.md)) |
 | Intel GMA X3100 (GM965, `8086:2A02`) | `intel-gma` | Supported (last run 2026-11-26) | Gen4 | Direct3D at 16 and 32 bpp with 16 and 24-bit Z, OpenGL with two texture units, the Glide 2 probe; DirectDraw on the blitter. 3DMark 2000 and Quake 2. One tester's HP laptop (Core 2 Duo T7250) through remote help. The alpha test with depth writes once hung this chip; from 0.48.0 it is drawn in two passes, as colour keys with depth writes have been since 0.44.0, and runs without a hang. From 0.48.0 the panel's own 1280x800, set unscaled by writing its timing into the BIOS's mode table ([record](docs/decisions/2026-11-12-gm965-panel-native-1280x800.md)). From 0.51.0, 32 MiB of texture memory in system RAM on machines with at least 512 MiB |
 | Intel GMA X4500 (G45, `8086:2E22`), GMA 4500 (Q45, `8086:2E12`) | `intel-gma` | Supported, on a field report | Gen4 (G4x) | The GM965's path with G4x's encodings, built from one reporter's two surveys. That reporter ran Direct3D, OpenGL and Glide on both machines on 0.28.0, and 3DMark 2000 to 1942 (G45) and 1760 (Q45). No diagnostic files; no later release run ([record](docs/decisions/2026-11-04-g4x-g45-q45-field-report.md)) |
 | Intel GMA X4500 (G41, `8086:2E32`), from 1.1.0 | `intel-gma` | Recognised | Gen4 (G4x) | The G45's path unchanged, from one owner's DOS survey (GitHub issue 34): the same BARs and "Eaglelake" BIOS. On 1.1.0 by the owner's files: the driver started on the chip's engine, 3DMark 99 completed at 4712 and 3DMark 2000 drew Direct3D on the chip at 16 bpp ([record](docs/decisions/2026-11-28-g41-gma-x4500-from-a-survey.md)) |
@@ -740,8 +740,8 @@ a card by its PCI id, search the page for it (for example `8086:2592`).
 | AMD FirePro W7000 (Pitcairn, `1002:6808`), from 1.1.0 | `ati` | Recognised | GCN 1 (SI), through AMD's CP microcode | The Oland XT path with Pitcairn's own microcode and Linux's setup for its two shader engines, from one owner's DOS survey (GitHub issue 15). On 1.1.0 by the owner's report: the driver takes the engine and Direct3D tests run; GDI drawing is slower than the vbe package's ([record](docs/decisions/2026-11-28-si-cape-verde-pitcairn-tahiti-from-surveys.md)) |
 | AMD FirePro W9000 (Tahiti, `1002:6780`), from 1.1.0 | `ati` | Recognised | GCN 1 (SI), through AMD's CP microcode | The Oland XT path with Tahiti's own microcode and Linux's setup for its two shader engines, from one owner's DOS survey (GitHub issue 15). On 1.1.0 by the owner's report: the driver takes the engine and Direct3D tests run; GDI drawing is slower than the vbe package's ([record](docs/decisions/2026-11-28-si-cape-verde-pitcairn-tahiti-from-surveys.md)) |
 | AMD Radeon R3E (Mullins, GCN 2, `1002:9854`), from 0.41.0 | `ati` | Supported (last run 2026-11-25) | GCN 2, through AMD's CP and SDMA microcode | Direct3D at 16 and 32 bpp, one texture stage, on the R7E's path with its shaders rewritten for GCN 2; DirectDraw on the SDMA engine and page flips; GDI by the CPU, from 0.47.0 into a copy of the desktop, with the screen write-combined (scrolling 30 to 1,170 MB/s). OpenGL and the Glide 2 probe on the engine. 3DMark 2000 (0.42.0); no game yet. One tester's machine (AMD GX-412HC) through remote help; modes from the VBE. |
-| AMD Radeon R7E (Carrizo, GCN 3, `1002:9874`) | `ati` | Supported (last run here 2026-11-23; an owner runs 1.4.1, see known issues) | GCN 3, through AMD's CP and SDMA microcode | Direct3D at 16 and 32 bpp with 16-bit Z, one texture stage, specular, fog and colour keys; OpenGL; DirectDraw on the SDMA engine and page flips; from 0.47.0 the screen write-combined and GDI drawn into a copy of the desktop (scrolling 8 to 630 MB/s). 3DMark 2000 and Quake 3 (windowed too, 18.7 fps). The Glide 2 probe passes (0.47.0). One tester's HP machine (AMD GX-420GI) through remote help; modes from the VBE, 16 and 32 bpp only. From 1.8.0 the engine clock is held at its level 4, 480 MHz (DB3D's per-pixel rows 9 % faster at the median, run on that machine) ([record](docs/decisions/2026-12-13-carrizo-sclk-driver-final.md)) |
-| AMD Ryzen 5000 Radeon graphics (Cezanne, GFX 9.3, `1002:1638`), from 1.4.0 | `ati` | Experimental (last run 2026-12-06) | None yet; 2D on the SDMA engine | Modes from the VBE BIOS, as with `vbe`. At the first DirectDraw start the driver loads the chip's firmware through its security processor; DirectDraw fills and copies then go to the SDMA engine and page flips through the display hardware. DisplayPort audio is turned on after every mode set. No Direct3D on the engine; from 1.7.0 the graphics command processor stays running and a self-check at the first DirectDraw start draws a rectangle and two shaded triangles off screen ([record](docs/decisions/2026-12-12-cezanne-first-3d-rectangle.md)). At 800x600 in 16-bit colour the owner saw horizontal stripes, later a shifted layout; 1024x768 is fine. One owner's Ryzen 9 5900HX through remote help ([engines](docs/decisions/2026-12-06-cezanne-psp-ring.md), [issue](docs/issues/2026-12-06-cezanne-tier0-against-vbe.md)) |
+| AMD Radeon R7E (Carrizo, GCN 3, `1002:9874`) | `ati` | Supported (last run 2026-12-20) | GCN 3, through AMD's CP and SDMA microcode | Direct3D at 16 and 32 bpp with 16-bit Z, one texture stage, specular, fog and colour keys; from 1.10.0 DirectX 9 with pixel shader 3.0: two texture stages, D24S8 stencil, frame-buffer alpha, DXT, cube and volume textures, indexed draws on the engine and a 128 MiB heap, 3DMark03 287 and 3DMark 2001 SE 2083 at 1024x768 on an HP t630 ([3DMark03](docs/decisions/2026-12-20-carrizo-3dmark03.md)); OpenGL; DirectDraw on the SDMA engine and page flips; from 0.47.0 the screen write-combined and GDI drawn into a copy of the desktop (scrolling 8 to 630 MB/s). 3DMark 2000 and Quake 3 (windowed too, 18.7 fps). The Glide 2 probe passes (0.47.0). One tester's HP machine (AMD GX-420GI) through remote help; modes from the VBE, 16 and 32 bpp only. From 1.8.0 the engine clock is held at its level 4, 480 MHz (DB3D's per-pixel rows 9 % faster at the median, run on that machine) ([record](docs/decisions/2026-12-13-carrizo-sclk-driver-final.md)) |
+| AMD Ryzen 5000 Radeon graphics (Cezanne, GFX 9.3, `1002:1638`), from 1.4.0 | `ati` | Supported, by one owner (last run 2026-12-20) | GFX9, through AMD's CP and SDMA microcode loaded by the security processor | Modes from the VBE BIOS, as with `vbe`; from 1.10.0 every row a multiple of 256 bytes, so 800x600 and 1600x1200 at 16 bpp no longer shear ([record](docs/decisions/2026-12-18-cezanne-scanout-pitch-256.md)). DirectDraw fills and copies on the SDMA engine, page flips through the display hardware, and from 1.10.0 an overlay on the display's second pipe (Media Player 6.4). DisplayPort audio is turned on after every mode set. From 1.10.0 Direct3D up to DirectX 9 with pixel shader 3.0: textures in AMD's tiled layouts, mipmaps, two stages, 16- and 24-bit depth, stencil, cube and volume textures, DXT and anisotropic filtering, a 236 MiB heap; V9XD32 passes at 32 and 16 bpp and V9XD9 all 158 rows. GTA San Andreas plays (see known issues). One owner's Ryzen 9 5900HX through remote help ([Direct3D](docs/decisions/2026-12-19-cezanne-direct3d-first-light.md), [DirectX 9](docs/decisions/2026-12-19-cezanne-dx9-device-first-run.md), [engines](docs/decisions/2026-12-06-cezanne-psp-ring.md)) |
 
 #### S3
 
@@ -798,7 +798,8 @@ built on the same chip design:
 - the Intel HD Graphics 4400 (`8086:041E`), using the HD 4600's code;
 - from 1.9.0, the desktop Intel GMA 900 (915G and 915GV, `8086:2582`),
   using the laptop GMA 900's code (one owner has run it: both 3DMarks and
-  Quake 2 are right; for games at 640x480 see the known issues);
+  Quake 2 are right; from 1.10.0 Unreal Tournament and Might and Magic 8
+  at 640x480 too);
 - from 1.9.0, the Intel GMA 950 in 945GM laptops (`8086:27A2`, run by one
   owner on a Fujitsu P1620: the desktop at 1280x768, Quake III and 3DMark
   2001 SE are right) and 945G desktops (`8086:2772`), using the 945GSE's
@@ -874,9 +875,9 @@ from the records the [changelog](CHANGELOG.md) links.
 | AMD Radeon HD 7570 (1.1.0) | DirectDraw, flips | Yes | Not run | Probe | No | Glide 2 probe only | Not run |
 | AMD Radeon HD 7660D (0.35.0) | DirectDraw, flips | Yes | Not run | Yes | No | Glide 2 probe only | Not run |
 | AMD Radeon Oland XT (0.54.0) | DirectDraw, flips | Yes | Yes, with pixel shader 1.1; Direct3D 9 with pixel shader 3.0 (1.4.0, 3DMark03) | Yes | Yes | Probes only, no game | Not run |
-| AMD Ryzen 5000 Radeon (Cezanne, 1.4.0) | DirectDraw, flips | No | No | No | No | No | No |
+| AMD Ryzen 5000 Radeon (Cezanne, 1.4.0) | DirectDraw, flips, overlay | Yes (1.10.0) | Yes; Direct3D 9 with pixel shader 3.0 (1.10.0, V9XD9 and GTA San Andreas) | Not run | Yes (1.10.0) | Not run | Not run |
 | AMD Radeon R3E (Mullins, 0.41.0) | DirectDraw, flips | Yes | Not run | Probe | No | Glide 2 probe only | Not run |
-| AMD Radeon R7E (Carrizo) | DirectDraw, flips | Yes | Not run | Yes | No | Glide 2 probe only | Not run |
+| AMD Radeon R7E (Carrizo) | DirectDraw, flips | Yes | Yes; Direct3D 9 with pixel shader 3.0 (1.10.0, 3DMark03) | Yes | Yes (1.10.0) | Glide 2 probe only | Not run |
 | S3 Trio32/64 | GDI, DirectDraw | No | No | No | No | No | No |
 | S3 ViRGE/DX | GDI | Yes (0.36.0) | Not run | Probe | No | Probe fails | Not run |
 | S3 Trio3D/2X, Trio3D | No | Yes, narrow | Not run | Not run | No | Not run | Not run |
@@ -896,8 +897,8 @@ from the records the [changelog](CHANGELOG.md) links.
 Limits found in testing:
 - **Colour depth:** Direct3D renders at 32 bpp, with a 24- or 32-bit
   depth buffer as well as the 16-bit one, on the GMA 950/900/3150, the HD
-  Graphics 4600, the Millennium II, from 0.59.0 the Oland XT and, from 1.5.0, the Radeon X600 (the Mystique, the HD 2600 XT, the HD 5450, HD 7470,
-  HD 5770, HD 7660D, the R3E, the R7E, the X1200, the X1300, the Radeon 9250 and the GeForce 210: 32 bpp, 16-bit depth only). OpenGL follows Direct3D's colour depths, with a 24-bit depth
+  Graphics 4600, the Millennium II, from 0.59.0 the Oland XT, from 1.5.0 the Radeon X600 and, from 1.10.0, the R7E and the Cezanne (the Mystique, the HD 2600 XT, the HD 5450, HD 7470,
+  HD 5770, HD 7660D, the R3E, the X1200, the X1300, the Radeon 9250 and the GeForce 210: 32 bpp, 16-bit depth only). OpenGL follows Direct3D's colour depths, with a 24-bit depth
   format (32-bit on the Millennium II) beside the 16-bit one. Every other
   card's 3D, and Glide and 3DCIF everywhere, is 16-bit colour with a
   16-bit depth buffer.
@@ -909,7 +910,7 @@ Limits found in testing:
   through the page attribute table (from 0.33.0, its BIOS leaving no
   memory-type range free) and, from 0.59.0, on the GMA 900 to Ironlake
   the same way when their BIOS leaves none (not yet run on one), on the SiS 6326 (0.34.0), the Radeon HD 5450
-  to 7660D (0.41.0), the R7E and R3E (0.47.0), and on any card on
+  to 7660D (0.41.0), the R7E and R3E (0.47.0), the Cezanne (1.10.0), and on any card on
   the `vbe` package (0.39.0; through the page attribute table when the
   BIOS's ranges refuse, 0.43.0); `C:\V9XDIAG\NOWC.TXT` turns it off on
   these two. `V9X3D OFF` turns it off on the others.
@@ -1060,6 +1061,13 @@ saw before:
   3DMark03 completes on an R7 250 (1101)
   ([record](docs/decisions/2026-12-07-ps30-claim.md),
   [3DMark03](docs/decisions/2026-12-07-r7-250-3dmark03.md)).
+- **GCN 3 (R7E Carrizo) and GFX9 (Cezanne), from 1.10.0, both measured:
+  pixel shader 3.0** on the Oland's shader compiler, with D24S8 stencil,
+  DXT, cube and volume textures. Vertex shaders run in DirectX's software
+  vertex processing. V9XD9 passes all 158 rows on both. On the Carrizo
+  3DMark03 completes (287); on the Cezanne GTA San Andreas plays
+  ([Carrizo](docs/decisions/2026-12-20-carrizo-3dmark03.md),
+  [Cezanne](docs/decisions/2026-12-19-cezanne-dx9-device-first-run.md)).
 - **Gen3 (GMA 950, measured; GMA 900, 3100 and 3150, not run): pixel
   shader 2.0** on the chip's fragment program, DXT1/3/5 and A8R8G8B8
   targets. 3DMark03 draws its first three game tests, then stops for want
