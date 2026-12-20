@@ -663,6 +663,7 @@ V9xInt10CbOffset dd 0
 IFDEF V9X_INTEL_MMIO_FINGERPRINT
 ; Standard 8-bit packed-pixel VBE modes on Haswell.
 ; Each Pipe A source-size value is (width - 1) << 16 | (height - 1).
+V9xGm45RingTarget db 0
 V9xHswDosTarget db 0
 align 4
 HDF_MODES equ 4
@@ -3824,6 +3825,73 @@ V9xMini_I9xx_Ring_Open_Bring:
     jne     V9xMini_I9xx_Ring_Open_Fail
     cmp     dword ptr [esi+02034h], 0
     jne     V9xMini_I9xx_Ring_Open_Fail
+    ; GM45: G45 PRM vol. 1a, MI_MODE (209Ch). Stop arbitration and
+    ; wait for parser idle before changing the empty ring. Mask only
+    ; STOP_RINGS and never take ownership of someone else's stop.
+    cmp     V9xGm45RingTarget, 1
+    jne     V9xMini_I9xx_Ring_Open_Default
+    test    dword ptr [esi+0209ch], 100h
+    jnz     V9xMini_I9xx_Ring_Open_Fail
+    mov     ecx, 4
+V9xMini_Gm45_Start:
+    mov     dword ptr [esi+0209ch], 01000100h
+    mov     eax, 10000h
+V9xMini_Gm45_WaitIdle:
+    test    dword ptr [esi+0209ch], 200h
+    jnz     short V9xMini_Gm45_Idle
+    dec     eax
+    jnz     short V9xMini_Gm45_WaitIdle
+    jmp     V9xMini_Gm45_ReleaseFail
+V9xMini_Gm45_Idle:
+    cmp     dword ptr [esi+02030h], 0
+    jne     V9xMini_Gm45_ReleaseFail
+    mov     dword ptr [esi+0203ch], 0
+    ; On 2A42, CTL reads back with bit 10 set while stopped,
+    ; even on a disabled ring. Ignore it only until STOP is cleared.
+    test    dword ptr [esi+0203ch], 0fffffbffh
+    jne     V9xMini_Gm45_ReleaseFail
+    mov     dword ptr [esi+02030h], 0
+    ; START resets HEAD and its wrap count. Explicitly clear HEAD
+    ; afterwards and verify the offset before allowing any fetch.
+    mov     dword ptr [esi+02038h], edi
+    cmp     dword ptr [esi+02038h], edi
+    jne     V9xMini_Gm45_ReleaseFail
+    mov     dword ptr [esi+02034h], 0
+    test    dword ptr [esi+02034h], 001ffffch
+    jnz     short V9xMini_Gm45_Retry
+    cmp     dword ptr [esi+02030h], 0
+    jne     short V9xMini_Gm45_ReleaseFail
+    mov     dword ptr [esi+0203ch], 0000f001h
+    mov     eax, [esi+0203ch]
+    and     eax, 0fffffbffh
+    cmp     eax, 0000f001h
+    jne     short V9xMini_Gm45_Retry
+    mov     dword ptr [esi+0209ch], 01000000h
+    test    dword ptr [esi+0209ch], 100h
+    jnz     short V9xMini_Gm45_Retry
+
+    cmp     dword ptr [esi+0203ch], 0000f001h
+    jne     short V9xMini_Gm45_Retry
+    ; A stale HEAD can appear after release. No client has the ring yet.
+    mov     eax, 256
+V9xMini_Gm45_Check:
+    test    dword ptr [esi+02034h], 001ffffch
+    jnz     short V9xMini_Gm45_Retry
+    dec     eax
+    jnz     short V9xMini_Gm45_Check
+    jmp     V9xMini_I9xx_Ring_Open_Ready
+V9xMini_Gm45_Retry:
+    cmp     dword ptr [esi+02030h], 0
+    jne     short V9xMini_Gm45_ReleaseFail
+    mov     dword ptr [esi+0203ch], 0
+    mov     eax, [esi+0203ch]
+    dec     ecx
+    jnz     V9xMini_Gm45_Start
+V9xMini_Gm45_ReleaseFail:
+    mov     dword ptr [esi+0209ch], 01000000h
+    mov     eax, [esi+0209ch]
+    jmp     V9xMini_I9xx_Ring_Open_Fail
+V9xMini_I9xx_Ring_Open_Default:
     ; Every store read back, exactly as the armed path does: a register that
     ; does not take the value written is a ring nobody should submit to.
     mov     dword ptr [esi+0203ch], 0
@@ -8480,6 +8548,8 @@ IFDEF V9X_INTEL_MMIO_FINGERPRINT
     out     dx, eax
     mov     dx, 0cfch
     in      eax, dx
+    cmp     eax, 02a428086h
+    sete    V9xGm45RingTarget
     ; The three Haswell graphics rows: 0412 desktop, 0416 mobile, 041E. The
     ; desktop HD 4600's BIOS advertises pages its plane cannot reach just as
     ; the mobile one does (800x600x8: 62 extra pages, row 4200 shows row 104,
