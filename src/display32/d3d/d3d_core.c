@@ -7844,6 +7844,81 @@ static int v9x_d3d_cube_face_top(const V9X_DD_SURFACE_LCL *lcl)
            (caps2 & V9X_DDSCAPS2_MIPMAPSUBLEVEL) == 0ul;
 }
 
+/*
+ * A census of the handle table the first times CreateSurfaceEx finds it
+ * full: is it a leak, or more live surfaces than entries? GTA San Andreas
+ * filled the 4,096 on M-VEYK4N (boots 261-262, csex-full), and 8172bc03's
+ * guess that destroyed held copies were never freed broke its radar
+ * (reverted, b0670e4c). Two "csex-census" lines in V9XD7.LOG: entries
+ * used, held, of the asking local, buffers (EXECUTEBUFFER), textures,
+ * system memory; then handles entered and retired (fpVidMem 0) since
+ * boot, and the lowest and highest handle held.
+ */
+#define V9X_D3D_CSEX_CENSUS_LOGS 2ul
+
+static DWORD v9x_d3d_csex_entered;
+static DWORD v9x_d3d_csex_retired;
+static DWORD v9x_d3d_csex_census_logged;
+
+static void v9x_d3d_csex_census(const V9X_D3D_HANDLES *table,
+                                const void *local)
+{
+    DWORD used = 0ul;
+    DWORD held = 0ul;
+    DWORD mine = 0ul;
+    DWORD buffers = 0ul;
+    DWORD textures = 0ul;
+    DWORD sysmem = 0ul;
+    DWORD low = 0xfffffffful;
+    DWORD high = 0ul;
+    unsigned int i;
+
+    if (v9x_d3d_csex_census_logged >= V9X_D3D_CSEX_CENSUS_LOGS) {
+        return;
+    }
+    ++v9x_d3d_csex_census_logged;
+    for (i = 0u; i < V9X_D3D_SURFACE_HANDLES; ++i) {
+        const V9X_D3D_SURFACE_HANDLE *entry = &table->entry[i];
+        const V9X_DD_SURFACE_LCL *lcl =
+            (const V9X_DD_SURFACE_LCL *)entry->surface;
+
+        if (entry->handle == 0ul) {
+            continue;
+        }
+        ++used;
+        if (entry->held != 0ul) {
+            ++held;
+        }
+        if (entry->local == local) {
+            ++mine;
+        }
+        if (entry->handle < low) {
+            low = entry->handle;
+        }
+        if (entry->handle > high) {
+            high = entry->handle;
+        }
+        /* A held entry's copy is ours; another's halves may be stale. */
+        if (lcl == 0 || (entry->held == 0ul &&
+                         IsBadReadPtr(lcl, sizeof(*lcl)))) {
+            continue;
+        }
+        if ((lcl->ddsCaps & V9X_DDSCAPS_EXECUTEBUFFER) != 0ul) {
+            ++buffers;
+        }
+        if ((lcl->ddsCaps & V9X_DDSCAPS_TEXTURE) != 0ul) {
+            ++textures;
+        }
+        if ((lcl->ddsCaps & V9X_DDSCAPS_SYSTEMMEMORY) != 0ul) {
+            ++sysmem;
+        }
+    }
+    v9x_d3d_ddi7_log("csex-census", (used << 16) | held, mine,
+                     (buffers << 16) | textures, sysmem);
+    v9x_d3d_ddi7_log("csex-census-b", v9x_d3d_csex_entered,
+                     v9x_d3d_csex_retired, low, high);
+}
+
 static DWORD __stdcall V9xDdCreateSurfaceEx(
     V9X_DDHAL_CREATESURFACEEXDATA *data)
 {
@@ -7909,14 +7984,17 @@ static DWORD __stdcall V9xDdCreateSurfaceEx(
                        v9x_d3d_held_wanted(lcl);
 
             if (memory == 0ul) {
+                ++v9x_d3d_csex_retired;
                 v9x_d3d_held_drop(table, data->lpDDLcl, handle);
             } else {
+                ++v9x_d3d_csex_entered;
                 entry = held ? v9x_d3d_held_set(table, data->lpDDLcl, handle,
                                                 lcl)
                              : v9x_d3d_handles_set(table, data->lpDDLcl,
                                                    handle, lcl);
                 if (entry == 0) {
                     v9x_d3d_ddi7_log("csex-full", handle, 0ul, 0ul, 0ul);
+                    v9x_d3d_csex_census(table, data->lpDDLcl);
                 } else {
                     /* Readable now and never again (d3d_handles.h). */
                     entry->caps2 = caps2;
