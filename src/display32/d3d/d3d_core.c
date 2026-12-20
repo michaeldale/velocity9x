@@ -162,6 +162,13 @@ static const BYTE v9x_guid_get_driver_info2[16] = {
 static V9X_D3D_PARSE_UNKNOWN_FN v9x_d3d_parse_unknown;
 
 static V9X_D3D_CONTEXT v9x_d3d_contexts[V9X_D3D_CONTEXT_COUNT];
+/* The depth grab's fallback (v9x_d3d_frame_grab_depth): the last depth
+ * surface any context bound, and the process that bound it. GTA SA draws
+ * its last full-screen passes with no depth surface, so at the flip its
+ * context holds none (M-VEYK4N boot 271: five frames grabbed, no depth).
+ * HAL statics are shared by every process; the pid keeps another's out. */
+static V9X_DD_SURFACE_LCL *v9x_d3d_grab_depth_surface;
+static DWORD v9x_d3d_grab_depth_pid;
 /* The HAL's data section is shared. An opt-in belongs to a particular
  * context slot, not to the last process that happened to open DirectDraw. */
 static int v9x_d3d_logo_enabled[V9X_D3D_CONTEXT_COUNT];
@@ -950,11 +957,20 @@ void v9x_d3d_frame_grab_depth(DWORD index)
             context = &v9x_d3d_contexts[i];
         }
     }
-    if (context == 0) {
+    /* No context of this process has depth bound at the flip: the last
+     * depth surface this process bound, which is the frame's. */
+    if (context != 0) {
+        zbuffer = context->zbuffer;
+    } else if (v9x_d3d_grab_depth_surface != 0 &&
+               v9x_d3d_grab_depth_pid == pid) {
+        zbuffer = v9x_d3d_grab_depth_surface;
+    } else {
+        v9x_d3d_ddi7_log("zgrab-none", index, pid, v9x_d3d_grab_depth_pid,
+                         (DWORD)v9x_d3d_grab_depth_surface);
         return;
     }
-    zbuffer = context->zbuffer;
     if (zbuffer->lpGbl == 0 || zbuffer->lpGbl->lPitch <= 0l) {
+        v9x_d3d_ddi7_log("zgrab-unplaced", index, (DWORD)zbuffer, 0ul, 0ul);
         return;
     }
     offset = v9x_surface_offset(zbuffer);
@@ -969,6 +985,8 @@ void v9x_d3d_frame_grab_depth(DWORD index)
         bytes = V9X_D3D_ZGRAB_MAX_BYTES;
     }
     if (offset == 0xfffffffful || offset >= v9x_hal->fb.vram_bytes) {
+        v9x_d3d_ddi7_log("zgrab-offset", index, offset,
+                         v9x_hal->fb.vram_bytes, 0ul);
         return;
     }
     if (bytes > v9x_hal->fb.vram_bytes - offset) {
@@ -986,12 +1004,16 @@ void v9x_d3d_frame_grab_depth(DWORD index)
     path[sizeof(path) - 6u] = (char)('0' + index);
     file = v9x_debug_file(path, 0ul, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL);
     if (file == INVALID_HANDLE_VALUE || file == 0) {
+        v9x_d3d_ddi7_log("zgrab-open", index, 0ul, 0ul, 0ul);
         return;
     }
     (void)WriteFile(file, header, sizeof(header), &written, 0);
     (void)WriteFile(file, (const void *)(v9x_hal->fb.linear_base + offset),
                     bytes, &written, 0);
     (void)CloseHandle(file);
+    /* The last argument: 1 when a context had the surface bound at the
+     * flip, 0 when it came from the last binding. */
+    v9x_d3d_ddi7_log("zgrab", index, offset, bytes, context != 0 ? 1ul : 0ul);
 }
 
 /* A DDBLT_DEPTHFILL value as the fitted engine's depth buffer holds it
@@ -1965,6 +1987,9 @@ void v9x_d3d_contexts_forget_surface(const V9X_DD_SURFACE_LCL *surface)
         if (v9x_d3d_contexts[index].zbuffer == surface) {
             v9x_d3d_contexts[index].zbuffer = 0;
         }
+    }
+    if (v9x_d3d_grab_depth_surface == surface) {
+        v9x_d3d_grab_depth_surface = 0;
     }
 }
 
@@ -3056,6 +3081,10 @@ static int v9x_d3d_set_target_lcl(V9X_D3D_CONTEXT *context,
     }
     context->target = target;
     context->zbuffer = depth;
+    if (depth != 0) {
+        v9x_d3d_grab_depth_surface = depth;
+        v9x_d3d_grab_depth_pid = context->pid;
+    }
     context->target_offset = offset;
     context->target_format = target_format;
     context->pitch = pitch;
