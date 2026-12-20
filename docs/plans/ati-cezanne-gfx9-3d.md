@@ -73,6 +73,164 @@ not done. The read-pointer reset is not needed while the CP stays up.
 
 Phase 3 step 1, Gouraud: **done at boot 161** (2026-12-12, GOURAUD-OK first run; [record](../decisions/2026-12-12-cezanne-first-3d-rectangle.md)). Textures next, then depth.
 
+Phase 3 step 2, a linear A8R8G8B8 texture, point-sampled: **done at boot 200** (2026-12-18, TEXTURE-OK first run, every pixel exact; same record). Depth next.
+
+Phase 3 step 3, linear depth: **measured at boots 201-202** (2026-12-18, same record). The DB tests and writes depth on a SW_MODE 0 surface without a fault, but does not address it as rows of the pitch (Z16 keeps every row in the first row's 128 bytes; Z24 eight rows 512 bytes apart). A linear Z buffer is not usable; **Decision 2 below is due** before depth continues.
+
+**Decision 2 taken (Michael, 2026-12-19): port addrlib's GFX9 Z equations.** Done in source the same day: `gfx9_zorder.c` is addrlib's SW_4KB_Z equation (swizzle mode 4, the smallest Z-order mode addrlib allows for depth, no pipe or bank XOR, so independent of GB_ADDR_CONFIG); its host test checks every element of a multi-block surface at 1, 2, 4 and 8-byte elements against a port of addrlib's other route (Morton generation in HwlComputeSurfaceAddrFromCoordTiled). `vi_3d.c` gives GFX9 depth SW_MODE 4 unless `depth_linear`; the HAL's depth check draws a sloped plane crossed by a flat rectangle at 0.5 and reads every element back through the equation, with the rest of a 16 KiB cleared span required untouched. **Measured at boot 206** (2026-12-19, record `2026-12-12-cezanne-first-3d-rectangle.md`): DEPTH-OK for Z16 and Z24, every element exact through the equation, nothing written outside the surface. Phase 3 is done. CPU locks of a Z buffer (Phase 5) use the same equation.
+
+Phase 4, the GFX9 shader words: **done in source** (2026-12-19, [record](../decisions/2026-12-19-gfx9-shader-words.md)). Checked against Mesa's aco opcode table and LLVM's GFX9 assembler tests: every word is GCN 3's but `v_movrels_b32`, which GFX9 dropped. ps_3_0's `v#[aL]` uses GPR index mode on GFX9; the host model runs GFX9's rules for it. Not run on the card (needs Phase 5).
+
+Phase 5, mapped 2026-12-19 (code read, nothing built). `d3d_vi.c` is
+mostly engine-neutral, but every engine call goes to `vi_cp.c`, which
+refuses a non-VI engine (`v9x_vi_cp_mapped`) and whose `start` runs the
+whole VI bring-up. Its fixed window offsets (fence and shaders at
+14000h/15000h, ring at 100000h) land on the Cezanne's SDMA ring and
+firmware staging; the Cezanne's window is free from 200000h. In order:
+
+1. A CP submit adapter in `eng_soc15.c` over the running CP: ring room
+   checked against the read-pointer writeback, a fence and shader slots
+   (the GFX9 TL VS) and the vertex arena from 200000h, GFX9's HDP flush,
+   and invalidate before a fence read. `vi_cp.c`'s entry points dispatch
+   to it by engine type.
+2. Ordering against SDMA: drain the CP before SDMA work and in
+   `wait_idle` and the heap flip; settle SDMA before a CP batch.
+3. `d3d_vi.c`: `stream->gfx9` on `ATI_SOC15`.
+4. `d3d_vi_map.c`: GFX9 textures at tile index 0, one level (vi_3d.c's
+   GFX9 refusals); render targets and textures at 256-byte rows until
+   other pitches are measured (only 256 has run on the card).
+5. `d3d_select.c`: `ATI_SOC15` to the VI device on `CAP_D3D`; then
+   `cezanne_engine16.c` stamps `CAP_D3D`.
+6. Before depth: Z surfaces on SW_4KB_Z blocks and Z locks through
+   `gfx9_zorder.c` in place of the 1D detile (`d3d_vi.c`'s
+   `tiled_depth`/`convert_depth`).
+
+Steps 1-3 **done in source** 2026-12-19 (Michael approved the exported
+`v9x_soc15_cp_*` API): `vi_cp.c` has a SOC15 mode that adds its batches,
+fences (RELEASE_MEM at window 60100h, HDP invalidated before each read),
+groups, vertex arena (200000h) and shader slots (61000h, the GFX9 TL VS)
+over eng_soc15.c's running CP and touches no VI register; the ring stays
+the ring test's 8 KiB (D3D batches are 512 dwords), with a room check
+against the written-back read pointer. eng_soc15.c drains the CP before
+SDMA work, in its idle wait, the heap flip and the scratch check.
+Dormant until step 5 stamps `CAP_D3D`; built, not run. The write pointer
+has never passed the ring's end on the card (it reached 79Fh); D3D will
+be the first to wrap it, Linux's counting-on GFX9 way.
+
+Steps 4-6 **done in source** 2026-12-19, not run:
+- `d3d_vi_map.c`'s `v9x_d3d_vi_map_gfx9`, a post-pass after every map:
+  textures sampled linear at level 0 with anisotropy off; BC, cube and
+  volume refused; depth height on the SW_4KB_Z block, its pitch on it or
+  refused. Host-tested.
+- `d3d_vi.c` places GFX9 colour targets at 256-byte rows and Z buffers as
+  SW_4KB_Z surfaces (no stencil plane), and converts a locked Z through
+  `v9x_gfx9_zorder_band` a row of blocks at a time (host-tested round
+  trip against the equation).
+- `d3d_select.c` gives `ATI_SOC15` with `CAP_D3D` the VI device, and
+  `cezanne_engine16.c` stamps `CAP_D3D` (word still "not-advertised",
+  as Carrizo's).
+
+**Run on M-VEYK4N, boots 209-210** (2026-12-19,
+[record](../decisions/2026-12-19-cezanne-direct3d-first-light.md)):
+V9XD32 at 32 and 16 bpp passes every test Carrizo passes except T21
+(mipmaps), after textures moved to addrlib's 256-byte linear rows; no
+engine timeouts; the CP ring's write pointer wrapped cleanly. Boot 211:
+GFX9 mip chains' T# (no POW2_PAD, MAX_MIP, chain rows in the pitch
+field): **V9XD32 `Result=PASS` at 32 and 16 bpp**. Next: stencil (T24),
+then Phase 6's programs.
+
+### Phase 5b: the Oland's DirectX 9 features (Michael, 2026-12-19)
+
+The Cezanne runs the plain VI device (Carrizo's): one stage, no pixel
+shaders, DXT, stencil, cubes or volumes, so V9XD32's T24 skips with
+DDERR_INVALIDPIXELFORMAT. The Oland's device has them all, but its wide,
+two-unit and indexed paths need vertex shaders that read through a V#
+(MUBUF), written only in SI words (`si_shader.c`), and `vi_3d.c` builds
+the V# for GFX6 alone. GFX9 has the same MUBUF layout with
+buffer_load_dwordx4 at 17h, not 0Eh (aco_opcodes.py; LLVM's
+gfx9_asm_mubuf.s: `buffer_load_dwordx4 v[5:8], v0, s[8:11], s3 idxen
+offset:4095` is E05C2FFF 03020500), and the V#'s word 3 has SI's fields
+in SI's places (Mesa gfx9.json SQ_BUF_RSRC_WORD3), so the SI V# stands.
+
+- **a.** GFX9 MUBUF versions of the TL, TL2, wide and wide9 vertex shaders;
+  `vi_3d.c`'s V# path for a GFX9 draw that asks for it; the Cezanne its
+  own device table: two stages, indexed draws, pixel shaders 1.x, 2.0 and
+  3.0, DX9 blend, bias, sampler, size and point, alpha targets, L16; no
+  DXT, stencil, cubes or volumes, which the GFX9 post-pass still refuses.
+  Gate: V9XD32 and the pixel shader probes on the card.
+  **Done in source 2026-12-19, not run.** `si_shader.c`'s `_gfx9`
+  programs; `vertex_resource` on the draw (vi_3d.h) selects the V# path
+  on GFX9; `vi_cp.c` uploads the three slots on the Cezanne; `d3d_vi.c`'s
+  two-unit and pixel shader gates take GFX9; select 26 gives the Cezanne
+  `v9x_d3d_engine_vi_gfx9` (its limits: two stages, PS 3.0, DX9 blend,
+  bias, sampler, size and point, alpha targets, L16), with the new
+  `cube_textures_off` limit keeping cubes unclaimed. Indexed draws stay
+  off: radeonsi writes VGT_INDEX_TYPE on GFX9 another way than the
+  INDEX_TYPE packet vi_3d.c sends (recalled, not checked).
+- **b.** Stencil: GC 9's DB stencil plane (a 1-byte SW_4KB_Z surface,
+  DB_STENCIL_INFO SW_MODE, STENCIL_INFO2 EPITCH), placement, locks. T24.
+  **Done in source 2026-12-19, not run.** `v9x_gfx9_zorder_stencil`
+  places the plane after the depth's whole blocks (offset the depth's
+  size; pitch on 64); `vi_3d.c` writes DB_STENCIL_INFO STENCIL_8 with
+  SW_MODE 4, the plane's bases and STENCIL_INFO2's EPITCH (Mesa
+  ac_descriptors.c's GFX9 DS state, gfx9.json fields), refusing stencil
+  only over a linear depth or a Z16; the map post-pass and the depth fill
+  move `stencil_low` there; the Cezanne's limits claim stencil 8 and
+  DX9_STENCIL. Lock converts the depth cells only, as on VI.
+  **Run, boots 213-217** ([record](../decisions/2026-12-19-cezanne-dx9-device-first-run.md)):
+  two stages (T12, T13 two-unit) and stencil (T24, after `eng_soc15.c`
+  got eng_vi.c's Z-fill routing and `fill_masked`) pass, V9XD32
+  `Result=PASS` at 32 and 16 bpp. With DDI 8 stamped (boot 214) every
+  DDI 8/9 draw, a built pixel shader over the wide VS, stopped the CP
+  (fault 56493344h) and a mode set froze the machine. Cause (boots
+  218-219, isolation draws and the hung batch's record): `d3d_vi.c`
+  rewrote built pixel shaders into SI words on every chip. Fixed, DDI 8
+  back (boot 221): V9XD32 PASS at 32 and 16 bpp with T19's pixel shaders,
+  V9XD9 129 PASS / 12 FAIL (border, split U/V, a 13-wide chain's mips,
+  decal alpha). Border tables on GFX9 and BC_SWIZZLE for the
+  X-Z swapping selects (boot 223): V9XD9 134 PASS / 7 FAIL. A GFX9
+  chain's pitch field (its rows) let through the TL draw's
+  pitch-at-least-width check (boot 224): V9XD9 138 PASS / 3 FAIL, left
+  TexAlpha9Decal. The decal stage (`color_input`, built PS op INPUT) on
+  boot 227: V9XD9 141 PASS / 0 FAIL.
+- **c.** DXT. Not linear: addrlib refuses a linear BC texture on GFX9
+  (Gfx9Lib::ValidateSwModeParams, `isBc && texture`), as the Oland's
+  sampler read no linear-aligned BC. BC takes the standard or display
+  swizzle, so this slice is a port of addrlib's SW_4KB_S equation and
+  GFX9's tiled mip layout (GetMipChainInfo, GetMipStartPos, the mip
+  tail in MipTailOffset256B), with Lock converting through it as
+  VI's 1D-thin BC does. **Done in source 2026-12-19, not run**:
+  `gfx9_standard.c` ports the equation (host-checked against addrlib's
+  micro-block and Morton route for every element at 1-16 bytes) and the
+  chain (pinned by hand from the source); a DXT texture is placed as its
+  whole chain, so the T#'s MAX_MIP (`texture_max_mip`) is the full chain
+  whatever levels were made; Lock and TEXBLT go through the equation.
+  A DXT cube is a thin 2D array of that chain (six layers); a DXT
+  volume, which would be thick 3D blocks, is not taken, as on the Oland.
+  Anisotropy: GFX9's S# keeps VI's fields (gfx9.json), so it is no
+  longer dropped on GFX9. **Run, boots 229-230**: DXT (all six T19
+  rows), volumes, anisotropy and indexed draws pass. A linear cube's
+  level-0 faces sat one level-0 face apart, not addrlib's chain apart,
+  so linear cubes are placed level-major and sampled at level 0. V9XD9
+  158/0 and V9XD32 PASS at 32 and 16 bpp. DXT cubes and a linear
+  cube's level 1 are unmeasured.
+- **d.** Cubes and volumes in addrlib's linear layers
+  (`v9x_d3d_vi_gfx9_layout`: each face or slice a layer holding the
+  whole chain, ComputeSurfaceLinearPadding with numSlices); the T#'s
+  cube DEPTH is the last layer on GFX9, not VI's LAST_ARRAY. With it,
+  indexed draws: VGT_INDEX_TYPE (uconfig 3090Ch) in place of the GFX6-8
+  INDEX_TYPE packet. **Done in source 2026-12-19, not run**: the agent
+  was offline when the deploy was tried.
+
+Known gaps for the first card run: the caps still advertise mipmaps,
+cubes, volumes, DXT, anisotropy and stencil, so those draws are refused
+(dropped) or degraded; textures keep VI's placement with the T#'s
+explicit pitch, and no pitch but 256 bytes has been sampled on the card.
+The owner's SYSTEM.INI has `Direct3D=2` (software); the run needs it
+set to hardware.
+
+Phase 1's open cases, 2026-12-18: after the owner's full-screen DOS box (boot 200) the next scratch check passed (CP-RUNNING, read pointer equal to write pointer). A run of half an hour (boot 202): check 6 passed at 31 minutes' uptime (same record).
+
 Phase 2, the first draw: **done at boot 159** (2026-12-12): a solid
 rectangle through the shader core into a linear 32 bpp target, every
 pixel right ([record](../decisions/2026-12-12-cezanne-first-3d-rectangle.md)).

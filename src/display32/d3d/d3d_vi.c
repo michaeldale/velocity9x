@@ -29,6 +29,8 @@
 #include "velocity9x/si_shader.h"
 #include "velocity9x/vi_ps11.h"
 #include "velocity9x/vi_ps20.h"
+#include "velocity9x/gfx9_zorder.h"
+#include "velocity9x/gfx9_standard.h"
 #include "d3d_caps9.h"
 #include "velocity9x/blt_mask.h"
 
@@ -94,16 +96,91 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_limits = {
     0ul,            /* dxt_textures */
     0ul,            /* modulate2x */
     0ul,            /* bump_luminance */
-    V9X_D3D_VI_CHUNK_TRIANGLES /* batch_triangles: the CP's chunk */
+    V9X_D3D_VI_CHUNK_TRIANGLES, /* batch_triangles: the CP's chunk */
+    0ul,            /* indexed_pool_vertices */
+    0ul,            /* indexed_two_units */
+    0ul,            /* stencil_bits */
+    0ul,            /* dx9_features */
+    0ul,            /* alpha_targets */
+    0ul,            /* luminance16 */
+    0ul,            /* depth32_shift */
+    /* color_input: the built PS's V9X_VI_PS_INPUT, measured on the
+     * Cezanne (V9XD9 TexAlpha9Decal, boot 227) and the same map and
+     * shader here; GCN 2's rewrite takes it (test_cik_shader.c). */
+    1ul
+};
+
+/*
+ * The Carrizo's (GFX8): two texture stages over si_shader.h's GFX9 TL2
+ * VS, whose words are GCN 3's (vi_cp.c), step 1 of docs\plans\
+ * ati-carrizo-dx9-3dmark03.md; pixel shaders and the DirectX 9 blend,
+ * bias, sampler, size and point features, step 2; alpha targets, step 3;
+ * D24S8 stencil, one- and two-sided, step 4; DXT, step 5; cubes, volumes
+ * and L16, step 6, which make the PS 3.0 list whole (d3d_core.c); indexed
+ * draws, step 7.
+ */
+static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_carrizo_limits = {
+    16ul,           /* target_bits_per_pixel */
+    32752ul,        /* target_pitch_max */
+    V9X_D3D_VI_ROW_ALIGN, /* target_pitch_align: linear-aligned rows */
+    8192ul,         /* target_dimension_max */
+    1ul,            /* texture_size_min */
+    V9X_D3D_VI_TEXTURE_SIDE_MAX, /* texture_size_max */
+    8192.0f,        /* coordinate_limit */
+    16ul,           /* depth_bits_per_pixel */
+    V9X_D3D_VI_SURFACE_ALIGN, /* texture_align */
+    0ul,            /* clip_in_core: the PA's guard band */
+    1ul,            /* depth_pitch_own: DB_DEPTH_SIZE takes the pitch */
+    0ul,            /* depth_fill_shift */
+    1ul,            /* texture_units */
+    0ul,            /* pixel_centre_half: the PA samples D3D's centres */
+    1ul,            /* depth_tiled: Z16 and Z24 are 1D tiled */
+    65504ul,        /* target_pitch_max_xrgb8888 */
+    24ul,           /* depth32_bits: Z_24 in the low 24 bits */
+    0ul,            /* centre_in_engine */
+    2ul,            /* texture_stages: the TL2 VS */
+    1ul,            /* guard_band_ddi6 */
+    /* dxt_textures: BC1-3 in the Oland's 1D-thin tiles through
+     * V9X_VI_TILE_BC, which is GB_TILE_MODE13 in our Carrizo table too:
+     * ARRAY_1D_TILED_THIN1, thin micro-tiling (vi_gpu_init_tables.c,
+     * Linux's gfx_v8_0.c), step 5 */
+    1ul,
+    0ul,            /* modulate2x */
+    0ul,            /* bump_luminance */
+    V9X_D3D_VI_CHUNK_TRIANGLES, /* batch_triangles: the CP's chunk */
+    8192ul,         /* indexed_pool_vertices: v9x_d3d_vi_draw_indexed's */
+    1ul,            /* indexed_two_units: step 7 */
+    /* stencil_bits: D24S8's plane beside the Z24, as the Oland's (step 4):
+     * DB_STENCIL_INFO STENCIL_8 in the depth's GB_TILE_MODE5 (vi_3d.c) */
+    8ul,
+    /* dx9_features: the Oland's whole list, volumes in step 6, so PS 3.0
+     * is claimed */
+    V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER |
+        V9X_D3D_DX9_SIZE | V9X_D3D_DX9_STENCIL | V9X_D3D_DX9_VOLUME |
+        V9X_D3D_DX9_POINT | V9X_D3D_DX9_PS30,
+    /* alpha_targets: an A8R8G8B8 target's alpha written and read by
+     * DESTALPHA, as the Oland's (step 3) */
+    1ul,
+    1ul,            /* luminance16: 3DMark03's volume format, step 6 */
+    0ul,            /* depth32_shift */
+    /* color_input: the built PS's V9X_VI_PS_INPUT, as the Cezanne's;
+     * without it V9XD9's TexAlpha9Decal read the vertex's green, FF00FC00
+     * (t630, boot 8) */
+    1ul,
+    0ul,            /* specular_fog_program */
+    /* cube_textures_off: cubes placed in the Oland's linear layout, eight
+     * face slots a level once there are levels (v9x_vi_3d_cube_layout),
+     * step 6 */
+    0ul
 };
 
 /*
  * The Oland's: the same, with two texture stages in one pass, the
  * two-unit PS and si_shader.h's TL2 VS (step 4 of docs\plans\
- * ati-gcn-ps11.md). Carrizo and Mullins keep one until their machines run
- * the step's gate: the TL2 VS is SI's alone so far. The core's two-stage
- * conditions hold for all three: clip_in_core 0, and no pixel-centre move
- * to make (pixel_centre_half 0).
+ * ati-gcn-ps11.md). Mullins keeps one until its machine runs the step's
+ * gate: the TL2 VS has no GCN 2 words. The core's two-stage conditions
+ * hold for all three: clip_in_core 0, and no pixel-centre move to make
+ * (pixel_centre_half 0).
  */
 static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_oland_limits = {
     16ul,           /* target_bits_per_pixel */
@@ -149,7 +226,63 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_oland_limits = {
     1ul,
     /* luminance16: L16 as IMG_DATA_FORMAT_16 with an X, X, X, 1 swizzle
      * (v9x_d3d_vi_luminance_format), 3DMark03's volume format */
+    1ul,
+    0ul,            /* depth32_shift */
+    /* color_input: the built PS's V9X_VI_PS_INPUT, measured on the
+     * Cezanne (V9XD9 TexAlpha9Decal, boot 227); GCN 1's rewrite takes it
+     * (test_cik_shader.c). Unmeasured here. */
     1ul
+};
+
+/*
+ * The Cezanne's (GFX9, Phase 5b of docs\plans\ati-cezanne-gfx9-3d.md):
+ * the Oland's, with the two stages, pixel shaders and DirectX 9 features
+ * over si_shader.h's GFX9 MUBUF vertex shaders, in GFX9's layouts: DXT
+ * in SW_4KB_S, each chain placed whole (gfx9_standard.h,
+ * v9x_d3d_vi_gfx9_bc_chain), since addrlib takes no linear BC texture on
+ * GFX9; cubes and volumes in addrlib's linear layers
+ * (v9x_d3d_vi_gfx9_layout), a DXT cube or volume not taken; indexed
+ * draws with the index type in VGT_INDEX_TYPE (vi_3d.c).
+ */
+static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_gfx9_limits = {
+    16ul,           /* target_bits_per_pixel */
+    32752ul,        /* target_pitch_max */
+    V9X_D3D_VI_ROW_ALIGN, /* target_pitch_align: placed at 256 on GFX9 */
+    8192ul,         /* target_dimension_max */
+    1ul,            /* texture_size_min */
+    V9X_D3D_VI_TEXTURE_SIDE_MAX, /* texture_size_max */
+    8192.0f,        /* coordinate_limit */
+    16ul,           /* depth_bits_per_pixel */
+    V9X_D3D_VI_SURFACE_ALIGN, /* texture_align */
+    0ul,            /* clip_in_core: the PA's guard band */
+    1ul,            /* depth_pitch_own: DB_DEPTH_SIZE takes the pitch */
+    0ul,            /* depth_fill_shift */
+    1ul,            /* texture_units */
+    0ul,            /* pixel_centre_half: the PA samples D3D's centres */
+    1ul,            /* depth_tiled: SW_4KB_Z, converted at Lock */
+    65504ul,        /* target_pitch_max_xrgb8888 */
+    24ul,           /* depth32_bits: Z_24 in the low 24 bits */
+    0ul,            /* centre_in_engine */
+    2ul,            /* texture_stages: the GFX9 TL2 VS */
+    1ul,            /* guard_band_ddi6 */
+    1ul,            /* dxt_textures: SW_4KB_S, gfx9_standard.h */
+    0ul,            /* modulate2x */
+    0ul,            /* bump_luminance */
+    V9X_D3D_VI_CHUNK_TRIANGLES, /* batch_triangles: the CP's chunk */
+    8192ul,         /* indexed_pool_vertices: v9x_d3d_vi_draw_indexed's */
+    1ul,            /* indexed_two_units */
+    /* stencil_bits: D24S8's plane after the SW_4KB_Z depth (slice b,
+     * v9x_gfx9_zorder_stencil) */
+    8ul,
+    V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER |
+        V9X_D3D_DX9_SIZE | V9X_D3D_DX9_STENCIL | V9X_D3D_DX9_VOLUME |
+        V9X_D3D_DX9_POINT | V9X_D3D_DX9_PS30,
+    1ul,            /* alpha_targets */
+    1ul,            /* luminance16 */
+    0ul,            /* depth32_shift */
+    1ul,            /* color_input: the built PS's V9X_VI_PS_INPUT */
+    0ul,            /* specular_fog_program */
+    0ul             /* cube_textures_off: placed as linear layers */
 };
 
 /* The T# data format of a texture format the sampler reads, or UNKNOWN. */
@@ -439,10 +572,56 @@ static int v9x_d3d_vi_gfx6(void)
     return (v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_VI_OLAND) != 0ul;
 }
 
+/* The Cezanne (GFX9): every stream in the builders' GFX9 mode (vi_3d.h),
+ * and built pixel shaders read v#[aL] through GPR index mode
+ * (vi_ps20.h). */
+static int v9x_d3d_vi_gfx9(void)
+{
+    return v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_SOC15;
+}
+
+/* A map's result on the Cezanne: GFX9's texture and depth rules over it
+ * (v9x_d3d_vi_map_gfx9); elsewhere, or once refused, as it was. */
+static v9x_u32 v9x_d3d_vi_gfx9_pass(v9x_u32 reason,
+                                    struct v9x_vi_tl_draw *out)
+{
+    if (reason != V9X_D3D_VI_REFUSE_NONE || !v9x_d3d_vi_gfx9()) {
+        return reason;
+    }
+    return v9x_d3d_vi_map_gfx9(out);
+}
+
+/* The Carrizo (GFX8): the builders' default mode, GCN 3 words as built.
+ * Mullins shares the engine type and is told by its identity bit. */
+static int v9x_d3d_vi_gfx8(void)
+{
+    return v9x_hal->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_VI &&
+           (v9x_hal->engine.engine_caps &
+            (V9X_DD_ENGINE_CAP_VI_OLAND | V9X_DD_ENGINE_CAP_VI_MULLINS)) ==
+               0ul;
+}
+
+/* A V# draw names it (vertex_resource, vi_3d.h) on GFX8 and GFX9; GFX6
+ * reads through one always. */
+static v9x_u32 v9x_d3d_vi_vertex_resource(void)
+{
+    return v9x_d3d_vi_gfx8() || v9x_d3d_vi_gfx9() ? 1ul : 0ul;
+}
+
+/* The vertex shaders that read through a V# (si_shader.h: TL2, wide,
+ * wide9) exist for this chip: SI's words on the Oland, GFX9's on the
+ * Cezanne and the Carrizo, which runs them as GCN 3's (vi_cp.c). Two
+ * units and pixel shaders need them. */
+static int v9x_d3d_vi_mubuf(void)
+{
+    return v9x_d3d_vi_gfx6() || v9x_d3d_vi_gfx8() || v9x_d3d_vi_gfx9();
+}
+
 static void v9x_d3d_vi_stream_init(struct v9x_vi_pm4 *stream)
 {
     v9x_vi_pm4_init(stream, v9x_d3d_vi_stream, V9X_D3D_VI_STREAM_DWORDS);
     stream->gfx6 = v9x_d3d_vi_gfx6() ? 1ul : 0ul;
+    stream->gfx9 = v9x_d3d_vi_gfx9() ? 1ul : 0ul;
 }
 
 /*
@@ -461,6 +640,32 @@ static int v9x_d3d_vi_chain_layout(DWORD format, DWORD bytes, DWORD width,
     v9x_u32 sizes[V9X_VI_MIP_LEVELS_MAX];
     DWORD level;
 
+    /* GFX9: addrlib's linear layout, pitches already in bytes; DXT in
+     * SW_4KB_S, always its whole chain whatever `levels` asks for, so
+     * every level's lPitch is the chain's pitch in blocks times a block's
+     * bytes (v9x_d3d_vi_gfx9_bc_chain; the map and the resolve take the
+     * same layout). */
+    if (v9x_d3d_vi_gfx9() && V9X_VI_IMG_FORMAT_IS_BC(format)) {
+        v9x_u32 full;
+        v9x_u32 chain_pitch;
+        v9x_u32 field;
+
+        if (v9x_d3d_vi_gfx9_bc_chain(bytes, width, height, &full, offsets,
+                                     &chain_pitch, &field, total) ==
+                V9X_FALSE ||
+            levels > full) {
+            return 0;
+        }
+        for (level = 0ul; level < levels; ++level) {
+            pitch_bytes[level] = chain_pitch * bytes;
+        }
+        return 1;
+    }
+    if (v9x_d3d_vi_gfx9()) {
+        return v9x_d3d_vi_gfx9_linear_chain(bytes, width, height, levels,
+                                            offsets, pitch_bytes, total) ==
+               V9X_TRUE;
+    }
     if (V9X_VI_IMG_FORMAT_IS_BC(format)) {
         if (!v9x_vi_3d_bc_layout(bytes, width, height, levels, offsets, sizes,
                                  pitch_bytes, total)) {
@@ -797,16 +1002,43 @@ static void v9x_d3d_vi_resolve_texture(const V9X_R3D_TEXTURE *sampler,
                                                     surface->lpGbl->lPitch);
     texture->offset = offset;
     texture->levels = 1ul;
+    /* GFX9 DXT: the T# names the chain's base, which is level 0's start
+     * less its place in the chain (2 KiB into the block when the whole
+     * chain sits in one block's mip tail; v9x_d3d_vi_gfx9_bc_chain). */
+    if (v9x_d3d_vi_gfx9() && V9X_VI_IMG_FORMAT_IS_BC(texture->format)) {
+        v9x_u32 offsets[V9X_VI_MIP_LEVELS_MAX];
+        v9x_u32 full;
+        v9x_u32 chain_pitch;
+        v9x_u32 field;
+        v9x_u32 slice;
+
+        if (v9x_d3d_vi_gfx9_bc_chain(bytes, texture->width, texture->height,
+                                     &full, offsets, &chain_pitch, &field,
+                                     &slice) == V9X_FALSE ||
+            offset < offsets[0]) {
+            texture->format = V9X_D3D_VI_TEXTURE_UNKNOWN;
+            return;
+        }
+        texture->offset = offset - offsets[0];
+    }
     if ((surface->dwFlags & V9X_DDRAWISURF_HASCKEYSRCBLT) != 0ul) {
         texture->has_key = 1ul;
         texture->key = surface->ddckCKSrcBltLow;
     }
     /* A cube's other faces are attached to its +X top like levels, so its
      * levels come from the placement, not a walk of the attachments. */
-    cube = v9x_d3d_vi_cube_at(offset);
+    /* By the chain's base (texture->offset), which is +X top's offset
+     * but for a GFX9 DXT chain in one block's mip tail. */
+    cube = v9x_d3d_vi_cube_at(texture->offset);
     if (cube != 0) {
         texture->cube = 1ul;
         texture->levels = cube->levels;
+        /* A GFX9 linear cube is sampled at level 0 alone: where the
+         * sampler finds its level 1 is unmeasured
+         * (v9x_d3d_vi_gfx9_cube_layout). */
+        if (v9x_d3d_vi_gfx9() && !V9X_VI_IMG_FORMAT_IS_BC(texture->format)) {
+            texture->levels = 1ul;
+        }
         return;
     }
     /* A volume (slice 5f5): its depth and levels from the placement. */
@@ -869,7 +1101,8 @@ static v9x_u32 v9x_d3d_vi_map(const V9X_R3D_DRAW *draw,
     V9X_D3D_VI_TEXTURE texture1;
     DWORD high;
     DWORD heap_low;
-    int two = v9x_d3d_vi_gfx6();
+    v9x_u32 reason;
+    int two = v9x_d3d_vi_mubuf();
 
     /* Every address in the batch is the heap's or the window's: without
      * them located the batch would point at the wrong memory. */
@@ -886,9 +1119,18 @@ static v9x_u32 v9x_d3d_vi_map(const V9X_R3D_DRAW *draw,
     if (two && draw->texture1.object != 0) {
         v9x_d3d_vi_resolve_texture(&draw->texture1, &texture1);
     }
-    return v9x_d3d_vi_map_draw(draw, &texture, two ? &texture1 : 0, high,
-                               heap_low, v9x_d3d_vi_depth_bytes(draw), out,
-                               two ? unit1 : 0, ps, built);
+    reason = v9x_d3d_vi_gfx9_pass(
+        v9x_d3d_vi_map_draw(draw, &texture, two ? &texture1 : 0, high,
+                            heap_low, v9x_d3d_vi_depth_bytes(draw), out,
+                            two ? unit1 : 0, ps, built),
+        out);
+    /* Unit 1's texture by the same GFX9 rules (its T# goes into the
+     * two-unit table, v9x_vi_3d_texture_sharps). */
+    if (reason == V9X_D3D_VI_REFUSE_NONE && two && unit1 != 0 &&
+        unit1->texture_low != 0ul) {
+        reason = v9x_d3d_vi_gfx9_pass(reason, unit1);
+    }
+    return reason;
 }
 
 static int v9x_d3d_vi_accepts(const V9X_R3D_DRAW *draw)
@@ -993,9 +1235,10 @@ static int v9x_d3d_vi_prepare(const V9X_R3D_DRAW *draw,
         p->state.ps_low = v9x_vi_cp_shader_low(v9x_d3d_vi_ps_slot[ps]);
     }
     sampled0 = p->state.texture_low;
-    /* Two units (Oland only, v9x_d3d_vi_map): both units' descriptors
-     * into the table the PS loads, which goes into the arena with each
-     * batch; the TL2 VS, and unit 1's pairs as a second stream. */
+    /* Two units (where v9x_d3d_vi_mubuf, v9x_d3d_vi_map): both units'
+     * descriptors into the table the PS loads, which goes into the arena
+     * with each batch; the TL2 VS, and unit 1's pairs as a second
+     * stream. */
     if (ps == V9X_D3D_VI_PS_BUILT && built.two_units != 0ul) {
         p->two_units = 1;
         /* Unit 1's border is entry 1 (v9x_d3d_vi_put_program). */
@@ -1008,6 +1251,7 @@ static int v9x_d3d_vi_prepare(const V9X_R3D_DRAW *draw,
         p->state.vs_low = v9x_vi_cp_shader_low(V9X_VI_CP_SLOT_VS2);
         p->state.vs_vgprs = V9X_SI_TL2_VS_VGPRS;
         p->state.vertex1_stride = V9X_SI_TL2_STREAM_BYTES;
+        p->state.vertex_resource = v9x_d3d_vi_vertex_resource();
     }
     p->state.shader_high = p->state.target_high;
     p->state.vertex_high = p->state.target_high;
@@ -1259,7 +1503,11 @@ static int v9x_d3d_vi_draw(const V9X_R3D_DRAW *draw,
 
 /*
  * A whole indexed list or strip (d3d_internal.h, draw_indexed), on the
- * Oland: the pool's vertices into the arena once, the indices of the
+ * Oland, the Carrizo and the Cezanne, whose two-unit vertex shaders read
+ * through a V# (the index type by INDEX_TYPE on GFX6-8, by VGT_INDEX_TYPE
+ * on the Cezanne, vi_3d.c); Mullins' GCN 2 has no such shader words yet.
+ * The pool's vertices
+ * into the arena once, the indices of the
  * triangles the list path would draw - a strip's odd triangles swapped
  * as the core's are, culled by the core's rule on the pool's screen
  * positions - into the arena as 16-bit indices, and one DRAW_INDEX_2.
@@ -1290,7 +1538,8 @@ static int v9x_d3d_vi_draw_indexed(const V9X_R3D_DRAW *draw,
     DWORD i;
 
     if (draw == 0 || pool == 0 || indices == 0 || !v9x_d3d_vi_ready() ||
-        !v9x_d3d_vi_gfx6() || vertex_count == 0ul ||
+        !(v9x_d3d_vi_gfx6() || v9x_d3d_vi_gfx8() || v9x_d3d_vi_gfx9()) ||
+        vertex_count == 0ul ||
         vertex_count > V9X_D3D_VI_INDEXED_VERTICES || index_count < 3ul ||
         (strip ? index_count - 2ul : index_count / 3ul) * 3ul >
             V9X_D3D_VI_INDEXED_INDICES) {
@@ -1466,9 +1715,14 @@ static V9X_D3D_VI_PS_ENTRY *v9x_d3d_vi_ps_entry(const V9X_R3D_SHADER *shader,
     desc.fog = fog;
     desc.alpha_test = alpha_test;
     desc.alpha_func = alpha_func;
+    /* SI's words on the Oland; GFX9 runs the GCN 3 words as built (docs\
+     * decisions\2026-12-19-gfx9-shader-words.md). Rewritten for SI on
+     * the Cezanne they hung its CP (2026-12-19, boot 219). */
     if (v9x_vi_ps11_build(entry->code, V9X_D3D_VI_PS_CODE_MAX,
                           shader->program, &desc, &info) != V9X_STATUS_OK ||
-        v9x_si_shader_from_vi(entry->code, info.words, 0) != V9X_STATUS_OK) {
+        (v9x_d3d_vi_gfx6() &&
+         v9x_si_shader_from_vi(entry->code, info.words, 0) !=
+             V9X_STATUS_OK)) {
         return 0;
     }
     entry->program = shader->program;
@@ -1515,7 +1769,7 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
     int synced;
 
     if (draw == 0 || shader == 0 || shader->program == 0 || vertices == 0 ||
-        triangle_count == 0ul || !v9x_d3d_vi_ready() || !v9x_d3d_vi_gfx6() ||
+        triangle_count == 0ul || !v9x_d3d_vi_ready() || !v9x_d3d_vi_mubuf() ||
         !v9x_vi_cp_addresses(&high, &heap_low)) {
         return 0;
     }
@@ -1541,6 +1795,7 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
     reason = v9x_d3d_vi_map_draw(&v9x_d3d_vi_ps_plain, &none, 0, high,
                                  heap_low, v9x_d3d_vi_depth_bytes(draw),
                                  &state, 0, &ps, &built);
+    reason = v9x_d3d_vi_gfx9_pass(reason, &state);
     if (reason != V9X_D3D_VI_REFUSE_NONE) {
         v9x_d3d_vi_count_refusal(draw, reason);
         V9X_TIME_END(V9X_TIME_DECODE, started);
@@ -1563,6 +1818,7 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
         v9x_d3d_vi_resolve_texture(&shader->texture[stage], &resolved);
         reason = v9x_d3d_vi_map_shader_unit(&shader->texture[stage],
                                             &resolved, high, heap_low, &unit);
+        reason = v9x_d3d_vi_gfx9_pass(reason, &unit);
         /* 1.1's lookups take two coordinates: no volume (slice 5f5). */
         if (reason == V9X_D3D_VI_REFUSE_NONE && resolved.volume != 0ul) {
             reason = V9X_D3D_VI_REFUSE_TEXTURE_SHAPE;
@@ -1622,6 +1878,7 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
     state.vs_low = v9x_vi_cp_shader_low(V9X_VI_CP_SLOT_VS_WIDE);
     state.vs_vgprs = V9X_SI_WIDE_VS_VGPRS;
     state.vertex_stride = V9X_SI_WIDE_VERTEX_BYTES;
+    state.vertex_resource = v9x_d3d_vi_vertex_resource();
     state.params = V9X_SI_WIDE_PARAMS;
     state.ps_vgprs = V9X_VI_PS11_VGPRS;
     state.ps_sgprs = entry->sgprs;
@@ -1786,6 +2043,7 @@ static V9X_D3D_VI_PS9_ENTRY *v9x_d3d_vi_ps9_entry(
     desc.alpha_func = alpha_func;
     desc.cube = cube;
     desc.projected = projected;
+    desc.gfx9 = v9x_d3d_vi_gfx9() ? 1ul : 0ul;
     max1x.f = V9X_D3D_CAPS9_PS1X_MAX;
     desc.max1x = max1x.bits;
     entry->at = entry->code;
@@ -1801,9 +2059,11 @@ static V9X_D3D_VI_PS9_ENTRY *v9x_d3d_vi_ps9_entry(
                                    V9X_VI_PS20_WORDS_MAX, shader->program,
                                    &desc, &info);
     }
+    /* SI's words on the Oland only, as the 1.x entry's. */
     if (status != V9X_STATUS_OK ||
-        v9x_si_shader_from_vi((v9x_u32 *)entry->at, info.words, 0) !=
-            V9X_STATUS_OK) {
+        (v9x_d3d_vi_gfx6() &&
+         v9x_si_shader_from_vi((v9x_u32 *)entry->at, info.words, 0) !=
+             V9X_STATUS_OK)) {
         return 0;
     }
     entry->program = shader->program;
@@ -1916,7 +2176,7 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
 
     if (draw == 0 || shader == 0 || shader->program == 0 ||
         shader->constants == 0 || vertices == 0 || triangle_count == 0ul ||
-        !v9x_d3d_vi_ready() || !v9x_d3d_vi_gfx6() ||
+        !v9x_d3d_vi_ready() || !v9x_d3d_vi_mubuf() ||
         !v9x_vi_cp_addresses(&high, &heap_low)) {
         return 0;
     }
@@ -1944,6 +2204,7 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     reason = v9x_d3d_vi_map_draw(&v9x_d3d_vi_ps_plain, &none, 0, high,
                                  heap_low, v9x_d3d_vi_depth_bytes(draw),
                                  &state, 0, &ps, &built);
+    reason = v9x_d3d_vi_gfx9_pass(reason, &state);
     if (reason != V9X_D3D_VI_REFUSE_NONE) {
         v9x_d3d_vi_count_refusal(draw, reason);
         V9X_TIME_END(V9X_TIME_DECODE, started);
@@ -1983,6 +2244,7 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
         }
         reason = v9x_d3d_vi_map_shader_unit(&shader->texture[sampler],
                                             &resolved, high, heap_low, &unit);
+        reason = v9x_d3d_vi_gfx9_pass(reason, &unit);
         if (reason != V9X_D3D_VI_REFUSE_NONE) {
             v9x_d3d_vi_count_refusal(draw, reason);
             V9X_TIME_END(V9X_TIME_DECODE, started);
@@ -2047,6 +2309,7 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     state.vs_low = v9x_vi_cp_shader_low(V9X_VI_CP_SLOT_VS_WIDE9);
     state.vs_vgprs = V9X_SI_WIDE9_VS_VGPRS;
     state.vertex_stride = V9X_SI_WIDE9_VERTEX_BYTES;
+    state.vertex_resource = v9x_d3d_vi_vertex_resource();
     state.params = V9X_SI_WIDE9_PARAMS;
     state.ps_vgprs = entry->vgprs;
     state.ps_sgprs = entry->sgprs;
@@ -2264,6 +2527,12 @@ int v9x_d3d_vi_depth_fill(V9X_DD_SURFACE_LCL *surface, const LONG *rect,
             state.stencil_write_mask = 0xfful;
         }
     }
+    /* GFX9: the depth's height on its SW_4KB_Z block and a D24S8's plane
+     * where create_surface put it, as a draw's (v9x_d3d_vi_map_gfx9). */
+    if (v9x_d3d_vi_gfx9() &&
+        v9x_d3d_vi_map_gfx9(&state) != V9X_D3D_VI_REFUSE_NONE) {
+        return V9X_BLT_DECLINED;
+    }
     state.vs_low = v9x_vi_cp_shader_low(V9X_VI_CP_SLOT_VS);
     state.ps_low = v9x_vi_cp_shader_low(V9X_VI_CP_SLOT_PS_FIRST +
                                         V9X_VI_PS_COLOUR);
@@ -2437,13 +2706,32 @@ static DWORD v9x_d3d_vi_create_volume(V9X_DDHAL_CREATESURFACEDATA *data,
     DWORD d = depth;
     DWORD level;
     DWORD base;
+    DWORD pitch_unit = bytes;
 
     if (V9X_VI_IMG_FORMAT_IS_BC(format) || depth == 0ul ||
         depth > V9X_D3D_VI_VOLUME_EXTENT ||
         width > V9X_D3D_VI_VOLUME_EXTENT ||
-        height > V9X_D3D_VI_VOLUME_EXTENT ||
-        !v9x_vi_3d_volume_layout(bytes, width, height, depth, levels,
-                                 offsets, slices, pitches, &total)) {
+        height > V9X_D3D_VI_VOLUME_EXTENT || levels == 0ul ||
+        levels > V9X_VI_MIP_LEVELS_MAX) {
+        return V9X_DDHAL_DRIVER_NOTHANDLED;
+    }
+    /* GFX9: addrlib's linear 3D layout, each slice the whole chain and
+     * every level's slices that far apart (v9x_d3d_vi_gfx9_layout), the
+     * pitches already in bytes. */
+    if (v9x_d3d_vi_gfx9()) {
+        v9x_u32 layer;
+
+        if (v9x_d3d_vi_gfx9_layout(bytes, width, height, depth, levels,
+                                   offsets, pitches, &layer, &total) ==
+            V9X_FALSE) {
+            return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
+        for (level = 0ul; level < levels; ++level) {
+            slices[level] = layer;
+        }
+        pitch_unit = 1ul;
+    } else if (!v9x_vi_3d_volume_layout(bytes, width, height, depth, levels,
+                                        offsets, slices, pitches, &total)) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
     }
     for (level = 0ul; level < levels; ++level) {
@@ -2456,7 +2744,7 @@ static DWORD v9x_d3d_vi_create_volume(V9X_DDHAL_CREATESURFACEDATA *data,
             v9x_d3d_vi_volume_depth(member) != d) {
             return V9X_DDHAL_DRIVER_NOTHANDLED;
         }
-        pitches[level] *= bytes;
+        pitches[level] *= pitch_unit;
         w = w > 1ul ? w >> 1 : 1ul;
         h = h > 1ul ? h >> 1 : 1ul;
         d = d > 1ul ? d >> 1 : 1ul;
@@ -2511,6 +2799,7 @@ static DWORD v9x_d3d_vi_create_cube(V9X_DDHAL_CREATESURFACEDATA *data,
     DWORD face;
     DWORD level;
     DWORD base;
+    DWORD pitch_unit = bytes;
 
     if (data->dwSCnt % V9X_VI_CUBE_FACES != 0ul || levels == 0ul ||
         levels > V9X_VI_MIP_LEVELS_MAX ||
@@ -2518,7 +2807,40 @@ static DWORD v9x_d3d_vi_create_cube(V9X_DDHAL_CREATESURFACEDATA *data,
         side > v9x_d3d_vi_limits.texture_size_max) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
     }
-    if (V9X_VI_IMG_FORMAT_IS_BC(format)) {
+    if (v9x_d3d_vi_gfx9() && V9X_VI_IMG_FORMAT_IS_BC(format)) {
+        v9x_u32 full;
+        v9x_u32 chain_pitch;
+        v9x_u32 field;
+        v9x_u32 layer;
+
+        /* GFX9 DXT: a thin 2D array in SW_4KB_S, each face a layer
+         * holding the whole chain (v9x_d3d_vi_gfx9_bc_chain, addrlib's
+         * mipChainSlice), so a level's faces are a layer apart; every
+         * level's lPitch the chain's pitch in blocks times a block. */
+        if (v9x_d3d_vi_gfx9_bc_chain(bytes, side, side, &full,
+                                     level_offsets, &chain_pitch, &field,
+                                     &layer) == V9X_FALSE ||
+            levels > full) {
+            return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
+        for (level = 0ul; level < levels; ++level) {
+            slices[level] = layer;
+            level_pitches[level] = chain_pitch * bytes;
+        }
+        total = layer * V9X_VI_CUBE_FACES;
+        pitch_unit = 1ul;
+    } else if (v9x_d3d_vi_gfx9()) {
+        /* GFX9 linear: level-major, level 0's faces one level-0 face
+         * apart as M-VEYK4N's sampler read them (boot 229), the other
+         * levels after them for the runtime; sampled at level 0 alone
+         * (v9x_d3d_vi_gfx9_cube_layout). Pitches already in bytes. */
+        if (v9x_d3d_vi_gfx9_cube_layout(bytes, side, levels, level_offsets,
+                                        slices, level_pitches, &total) ==
+            V9X_FALSE) {
+            return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
+        pitch_unit = 1ul;
+    } else if (V9X_VI_IMG_FORMAT_IS_BC(format)) {
         /* One face's 1D-thin chain gives each level's slice and pitch in
          * blocks; the six faces of a level go together, as for a linear
          * cube. */
@@ -2575,7 +2897,7 @@ static DWORD v9x_d3d_vi_create_cube(V9X_DDHAL_CREATESURFACEDATA *data,
         }
         seen[face] |= 1ul << level;
         offsets[index] = level_offsets[level] + face * slices[level];
-        pitches[index] = level_pitches[level] * bytes;
+        pitches[index] = level_pitches[level] * pitch_unit;
     }
     if (v9x_d3d_place_chain(data, V9X_D3D_VI_SURFACE_ALIGN, total, offsets,
                             pitches, &base) != 0ul) {
@@ -2652,11 +2974,61 @@ static DWORD v9x_d3d_vi_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
         }
         pitches[0] = (((width + 7ul) & ~7ul) * bytes +
                       V9X_D3D_VI_ROW_ALIGN - 1ul) & ~(V9X_D3D_VI_ROW_ALIGN - 1ul);
+        /* GFX9: rows of whole 256 bytes, the only colour target pitch the
+         * Cezanne has drawn into (eng_soc15.c's checks; DCN scans 256-byte
+         * rows too, docs\decisions\2026-12-18-cezanne-scanout-pitch-256.md). */
+        if (v9x_d3d_vi_gfx9()) {
+            pitches[0] = (pitches[0] + V9X_D3D_VI_SURFACE_ALIGN - 1ul) &
+                         ~(V9X_D3D_VI_SURFACE_ALIGN - 1ul);
+        }
         rows[0] = height;
     } else if ((surface->ddsCaps & V9X_DDSCAPS_ZBUFFER) != 0ul) {
         bytes = v9x_d3d_depth_bytes_per_pixel(surface);
         if (data->dwSCnt != 1ul || (bytes != 2ul && bytes != 4ul)) {
             return V9X_DDHAL_DRIVER_NOTHANDLED;
+        }
+        /* GFX9: the SW_4KB_Z surface, pitch and height on its block
+         * (64x32 Z16, 32x32 in 32-bit cells); a D24S8's stencil plane
+         * after it in the same block, a 1-byte SW_4KB_Z surface
+         * (v9x_gfx9_zorder_stencil, where d3d_vi_map.c's GFX9 post-pass
+         * finds it). */
+        if (v9x_d3d_vi_gfx9()) {
+            v9x_u32 z_pitch;
+            v9x_u32 z_height;
+            v9x_u32 z_bytes;
+            v9x_u32 s_offset;
+            v9x_u32 s_pitch;
+
+            if (v9x_gfx9_zorder_surface(bytes == 4ul ? 2ul : 1ul, width,
+                                        height, &z_pitch, &z_height,
+                                        &z_bytes) == V9X_FALSE) {
+                return V9X_DDHAL_DRIVER_NOTHANDLED;
+            }
+            pitches[0] = z_pitch * bytes;
+            rows[0] = z_height;
+            if (v9x_d3d_depth_has_stencil(surface)) {
+                if (v9x_gfx9_zorder_stencil(width, height, &s_offset,
+                                            &s_pitch, &total) ==
+                        V9X_FALSE) {
+                    return V9X_DDHAL_DRIVER_NOTHANDLED;
+                }
+                offsets[0] = 0ul;
+                if (v9x_d3d_place_chain(data, V9X_D3D_VI_SURFACE_ALIGN,
+                                        total, offsets, pitches, &base) !=
+                    0ul) {
+                    return V9X_DDHAL_DRIVER_NOTHANDLED;
+                }
+                ++v9x_hal->d3d_diagnostics.texture_placed;
+                data->ddRVal = V9X_DD_OK;
+                return V9X_DDHAL_DRIVER_HANDLED;
+            }
+            if (v9x_d3d_place_each(data, V9X_D3D_VI_SURFACE_ALIGN, pitches,
+                                   rows) != 0ul) {
+                return V9X_DDHAL_DRIVER_NOTHANDLED;
+            }
+            ++v9x_hal->d3d_diagnostics.texture_placed;
+            data->ddRVal = V9X_DD_OK;
+            return V9X_DDHAL_DRIVER_HANDLED;
         }
         /* Rows of whole 64 bytes, not just the DB's 8-pixel tiles: the
          * core binds a depth buffer only at the engine's target row
@@ -2772,8 +3144,15 @@ static DWORD v9x_d3d_vi_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
          * row where the sampler did not read it (V9XGLP Small2x2T01, boot
          * 39). The layout takes powers of two only; other sides keep
          * 64-byte rows, unmeasured. */
-        if (v9x_vi_3d_mip_layout(bytes, width, height, 1ul, offsets, pitches,
-                                 &total)) {
+        if (v9x_d3d_vi_gfx9()) {
+            /* GFX9: rows of whole 256 bytes (v9x_d3d_vi_gfx9_linear_chain). */
+            if (v9x_d3d_vi_gfx9_linear_chain(bytes, width, height, 1ul,
+                                             offsets, pitches, &total) ==
+                V9X_FALSE) {
+                return V9X_DDHAL_DRIVER_NOTHANDLED;
+            }
+        } else if (v9x_vi_3d_mip_layout(bytes, width, height, 1ul, offsets,
+                                        pitches, &total)) {
             pitches[0] *= bytes;
         } else {
             pitches[0] = (width * bytes + V9X_D3D_VI_ROW_ALIGN - 1ul) &
@@ -2826,6 +3205,13 @@ static int v9x_d3d_vi_tiled_depth(const V9X_DD_SURFACE_LCL *surface)
         return 0;
     }
     global = surface->lpGbl;
+    /* GFX9: whole SW_4KB_Z blocks across, 128 bytes either size (64 Z16
+     * or 32 32-bit cells), as create_surface placed it. */
+    if (v9x_d3d_vi_gfx9() && global->lPitch > 0l &&
+        ((DWORD)global->lPitch % (V9X_GFX9_ZORDER_BLOCK_BYTES / 32ul)) !=
+            0ul) {
+        return 0;
+    }
     return global->fpVidMem != 0ul && global->dwReserved1 != 0ul &&
            global->dwBlockSizeX == 0ul &&
            global->fpVidMem >= global->dwReserved1 &&
@@ -2863,7 +3249,38 @@ static int v9x_d3d_vi_convert_depth(const V9X_DD_SURFACE_LCL *surface,
     DWORD *band_words;
     DWORD band;
     DWORD index;
+    v9x_u32 block_width;
+    v9x_u32 block_height;
 
+    /* GFX9: SW_4KB_Z, a row of 4 KiB blocks (32 rows) a band, through
+     * gfx9_zorder.c's equation; placed on whole blocks, so the last band
+     * is the surface's own as on VI. */
+    if (v9x_d3d_vi_gfx9()) {
+        v9x_u32 bytes_log2 = bytes == 4ul ? 2ul : 1ul;
+
+        if (v9x_gfx9_zorder_block(bytes_log2, &block_width, &block_height) ==
+            V9X_FALSE) {
+            return 0;
+        }
+        band_bytes = (DWORD)global->lPitch * block_height;
+        bands = ((DWORD)global->wHeight + block_height - 1ul) / block_height;
+        band_words = (DWORD *)LocalAlloc(LMEM_FIXED, band_bytes);
+        if (band_words == 0) {
+            return 0;
+        }
+        for (band = 0ul; band < bands; ++band) {
+            volatile DWORD *memory =
+                (volatile DWORD *)(global->fpVidMem + band * band_bytes);
+
+            for (index = 0ul; index < band_bytes / 4ul; ++index) {
+                band_words[index] = memory[index];
+            }
+            v9x_gfx9_zorder_band(bytes_log2, pitch_pixels, band_words,
+                                 (void *)memory, to_linear);
+        }
+        LocalFree(band_words);
+        return 1;
+    }
     band_words = (DWORD *)LocalAlloc(LMEM_FIXED, band_bytes);
     if (band_words == 0) {
         return 0;
@@ -2947,6 +3364,22 @@ static int v9x_d3d_vi_bc_level(const V9X_DD_SURFACE_LCL *surface,
 
 /* Every block between the tiles at tiled and the packed rows at linear,
  * to_linear the direction. */
+/*
+ * Where block (bx, by) of an engine-placed DXT level sits from the
+ * level's start: in VI's 1D-thin tiles, or on GFX9 in SW_4KB_S across the
+ * chain's pitch in blocks, which create_surface gave every level as its
+ * lPitch (gfx9_standard.h; a level in the mip tail stays in its block).
+ */
+static DWORD v9x_d3d_vi_bc_offset(DWORD block, DWORD pitch_blocks, DWORD bx,
+                                  DWORD by)
+{
+    if (v9x_d3d_vi_gfx9()) {
+        return v9x_gfx9_standard_offset(block == 8ul ? 3ul : 4ul,
+                                        pitch_blocks, bx, by);
+    }
+    return v9x_vi_3d_bc_block_offset(block, pitch_blocks, bx, by);
+}
+
 static void v9x_d3d_vi_bc_copy(BYTE *tiled, BYTE *linear, DWORD across,
                                DWORD down, DWORD block, DWORD pitch_blocks,
                                int to_linear)
@@ -2957,8 +3390,8 @@ static void v9x_d3d_vi_bc_copy(BYTE *tiled, BYTE *linear, DWORD across,
 
     for (by = 0ul; by < down; ++by) {
         for (bx = 0ul; bx < across; ++bx) {
-            BYTE *t = tiled + v9x_vi_3d_bc_block_offset(block, pitch_blocks,
-                                                        bx, by);
+            BYTE *t = tiled + v9x_d3d_vi_bc_offset(block, pitch_blocks, bx,
+                                                   by);
             BYTE *l = linear + (by * across + bx) * block;
 
             for (i = 0ul; i < block; ++i) {
@@ -3081,6 +3514,27 @@ static int v9x_d3d_vi_texture_write_cells(const V9X_DD_SURFACE_LCL *surface,
             return 0;
         }
     }
+    /* GFX9: each block through SW_4KB_S (v9x_d3d_vi_bc_offset). */
+    if (v9x_d3d_vi_gfx9()) {
+        DWORD bx;
+        DWORD by;
+        DWORD i;
+
+        for (by = 0ul; by < down; ++by) {
+            for (bx = 0ul; bx < across; ++bx) {
+                BYTE *to = (BYTE *)surface->lpGbl->fpVidMem +
+                           v9x_d3d_vi_bc_offset(block, pitch_blocks, x + bx,
+                                                y + by);
+                const BYTE *cell = from + by * (DWORD)from_pitch +
+                                   bx * block;
+
+                for (i = 0ul; i < block; ++i) {
+                    to[i] = cell[i];
+                }
+            }
+        }
+        return 1;
+    }
     v9x_vi_3d_bc_write_blocks((v9x_u8 *)surface->lpGbl->fpVidMem, block,
                               pitch_blocks, x, y, (const v9x_u8 *)from,
                               (v9x_u32)from_pitch, across, down);
@@ -3152,7 +3606,34 @@ static void v9x_d3d_vi_destroy_surface(V9X_DDHAL_DESTROYSURFACEDATA *data)
      * by the offset it had before the release. */
     offset = surface != 0 && surface->lpGbl != 0 ? v9x_surface_offset(surface)
                                                  : 0xfffffffful;
-    if (v9x_d3d_place_release(data, V9X_D3D_VI_SURFACE_ALIGN)) {
+    /* GFX9 DXT: a chain in one block's mip tail starts 2 KiB into its
+     * block (v9x_d3d_vi_gfx9_bc_chain), so the first surface is up to a
+     * 4 KiB block from the heap block it frees, and its cube was
+     * remembered by the chain's base. */
+    if (offset != 0xfffffffful && v9x_d3d_vi_gfx9()) {
+        v9x_u32 offsets[V9X_VI_MIP_LEVELS_MAX];
+        v9x_u32 full;
+        v9x_u32 chain_pitch;
+        v9x_u32 field;
+        v9x_u32 slice;
+        DWORD bytes = 0ul;
+        DWORD has_alpha = 0ul;
+        DWORD snorm = 0ul;
+        DWORD format = v9x_d3d_vi_format_of(surface, &bytes, &has_alpha,
+                                            &snorm);
+
+        if (V9X_VI_IMG_FORMAT_IS_BC(format) &&
+            v9x_d3d_vi_gfx9_bc_chain(bytes, (DWORD)surface->lpGbl->wWidth,
+                                     (DWORD)surface->lpGbl->wHeight, &full,
+                                     offsets, &chain_pitch, &field,
+                                     &slice) == V9X_TRUE &&
+            offset >= offsets[0]) {
+            offset -= offsets[0];
+        }
+    }
+    if (v9x_d3d_place_release(data, v9x_d3d_vi_gfx9()
+                                        ? V9X_GFX9_STANDARD_BLOCK_BYTES
+                                        : V9X_D3D_VI_SURFACE_ALIGN)) {
         V9X_D3D_VI_CHAIN *chain = v9x_d3d_vi_chain_at(offset);
         V9X_D3D_VI_VOLUME *volume = v9x_d3d_vi_volume_at(offset);
 
@@ -3234,6 +3715,32 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi = {
     v9x_d3d_vi_unlock_surface
 };
 
+/* The Carrizo's: the Oland's functions under its own limits (docs\plans\
+ * ati-carrizo-dx9-3dmark03.md: two stages in step 1, pixel shaders and
+ * DDI 9 in step 2). The built pixel shaders run as GCN 3 words. */
+const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_carrizo = {
+    &v9x_d3d_vi_carrizo_limits,
+    v9x_d3d_vi_texture_format,
+    v9x_d3d_vi_describe_caps,
+    0,                                  /* draw_triangles: draw serves */
+    v9x_d3d_vi_ready,
+    v9x_d3d_vi_create_surface,
+    v9x_d3d_vi_destroy_surface,
+    v9x_d3d_vi_draw,
+    v9x_d3d_vi_accepts,
+    v9x_d3d_vi_draw_indexed,            /* draw_indexed: step 7 */
+    0,                                  /* draw_tnl */
+    0,                                  /* tnl_available */
+    v9x_d3d_vi_lock_surface,
+    v9x_d3d_vi_unlock_surface,
+    v9x_d3d_vi_draw_shader,             /* draw_shader: step 2 */
+    0,                                  /* surface_written */
+    1ul,                                /* ddi9 */
+    v9x_d3d_vi_draw_shader9,            /* draw_shader9: step 2 */
+    v9x_d3d_vi_texture_level,           /* texture_level: DDI 9's chains */
+    v9x_d3d_vi_texture_write_cells      /* texture_write_cells: DXT tiles */
+};
+
 /* The Oland's: the same functions under its two-stage limits, and pixel
  * shaders (step 5 of docs\plans\ati-gcn-ps11.md). */
 const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_oland = {
@@ -3259,4 +3766,29 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_oland = {
     v9x_d3d_vi_draw_shader9,            /* draw_shader9: DX9 step 4c */
     v9x_d3d_vi_texture_level,           /* texture_level: DDI 9's chains */
     v9x_d3d_vi_texture_write_cells      /* texture_write_cells: DXT tiles */
+};
+
+/* The Cezanne's: the Oland's functions under its GFX9 limits (Phase 5b
+ * of docs\plans\ati-cezanne-gfx9-3d.md). */
+const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_gfx9 = {
+    &v9x_d3d_vi_gfx9_limits,
+    v9x_d3d_vi_texture_format,
+    v9x_d3d_vi_describe_caps,
+    0,                                  /* draw_triangles: draw serves */
+    v9x_d3d_vi_ready,
+    v9x_d3d_vi_create_surface,
+    v9x_d3d_vi_destroy_surface,
+    v9x_d3d_vi_draw,
+    v9x_d3d_vi_accepts,
+    v9x_d3d_vi_draw_indexed,            /* draw_indexed: VGT_INDEX_TYPE */
+    0,                                  /* draw_tnl */
+    0,                                  /* tnl_available */
+    v9x_d3d_vi_lock_surface,
+    v9x_d3d_vi_unlock_surface,
+    v9x_d3d_vi_draw_shader,             /* draw_shader */
+    0,                                  /* surface_written */
+    1ul,                                /* ddi9 */
+    v9x_d3d_vi_draw_shader9,            /* draw_shader9 */
+    v9x_d3d_vi_texture_level,           /* texture_level */
+    v9x_d3d_vi_texture_write_cells      /* texture_write_cells: SW_4KB_S */
 };

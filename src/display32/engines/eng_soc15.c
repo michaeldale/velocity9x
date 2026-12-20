@@ -51,8 +51,12 @@
 #include "velocity9x/cezanne_microcode.h"
 #include "velocity9x/gfx9_cp.h"
 #include "velocity9x/gfxhub9.h"
+#include "velocity9x/gfx9_zorder.h"
 #include "velocity9x/vi_3d.h"
 #include "velocity9x/vi_shader.h"
+#include "velocity9x/si_shader.h"
+#include "velocity9x/vi_ps20.h"
+#include "velocity9x/shader9.h"
 
 /* The register window the mini-VDD maps (V9XMINI_FN_SOC15_MAP). */
 #define V9X_S15_MMIO_BYTES          0x00080000ul
@@ -162,14 +166,77 @@
 #define V9X_S15_GOURAUD_LEFT        0xff008040ul
 #define V9X_S15_GOURAUD_RIGHT       0xffff8040ul
 #define V9X_S15_GOURAUD_FENCE_VALUE 0x0d1a0002ul
+/* Phase 3's second step, after Gouraud: Carrizo's /texture check. A 64x16
+ * A8R8G8B8 texture, linear (GFX9 SW_LINEAR, tile index 0), texel n =
+ * seed + n x 9E3779B9h, mapped 1:1 onto a third 64x16 target with point
+ * sampling, (u, v) (0, 0) to (1, 1) corner to corner; every pixel the
+ * texel under it, exact. */
+#define V9X_S15_TEXTURE_VERTEX_AT   0x0004a000ul
+#define V9X_S15_TEXTURE_VS_AT       0x0004a100ul
+#define V9X_S15_TEXTURE_PS_AT       0x0004a200ul
+#define V9X_S15_TEXTURE_FENCE_AT    0x0004a300ul
+#define V9X_S15_TEXTURE_TARGET_AT   0x0004b000ul
+#define V9X_S15_TEXTURE_AT          0x0004c000ul
+#define V9X_S15_TEXTURE_SEED        0x7e57ab1eul
+#define V9X_S15_TEXTURE_STEP        0x9e3779b9ul
+#define V9X_S15_TEXTURE_WHITE       0xfffffffful
+#define V9X_S15_TEXTURE_FENCE_VALUE 0x0d1a0003ul
+/* Phase 3's third step, after texture: depth in GFX9's SW_4KB_Z
+ * (v9x_s15_draw_depth says what is drawn and checked). A linear depth
+ * buffer was measured first and the DB aliases its rows (boots 201-202).
+ * Z16, then Z24 in 32-bit cells. */
+#define V9X_S15_DEPTH_VERTEX_AT     0x0004d000ul
+#define V9X_S15_DEPTH_VS_AT         0x0004d400ul
+#define V9X_S15_DEPTH_PS_AT         0x0004d500ul
+#define V9X_S15_DEPTH_FENCE_AT      0x0004d600ul
+#define V9X_S15_DEPTH_TARGET_AT     0x0004e000ul
+#define V9X_S15_DEPTH_AT            0x0004f000ul
+/* The span cleared before the draw and checked after it: 16 KiB, more
+ * than either surface, so a write past the surface shows. */
+#define V9X_S15_DEPTH_MAP_DWORDS    4096ul
+/* The slope's numerator at z 0.5 (n/256), and how far a sample may sit
+ * from the exact plane: two Z16 steps, 256 Z24 steps (about 2^-16). */
+#define V9X_S15_SLOPE_HALF          128ul
+#define V9X_S15_Z16_TOLERANCE       2ul
+#define V9X_S15_Z24_TOLERANCE       256ul
+#define V9X_S15_DEPTH_CLEAR         0xfffffffful
+#define V9X_S15_DEPTH_RED           0xffff0000ul
+#define V9X_S15_DEPTH_BLUE          0xff0000fful
+#define V9X_S15_FLOAT_HALF          0x3f000000ul
+#define V9X_S15_Z16_HALF            0x8000ul
+#define V9X_S15_Z24_HALF            0x00800000ul
+#define V9X_S15_Z24_MASK            0x00fffffful
+#define V9X_S15_DEPTH_FENCE_Z16     0x0d1a0004ul
+#define V9X_S15_DEPTH_FENCE_Z24     0x0d1a0005ul
 #define V9X_S15_FLOAT_64            0x42800000ul
 #define V9X_S15_FLOAT_16            0x41800000ul
 #define V9X_S15_NEAR                2ul
+/*
+ * Phase 5b's isolation of the DDI 8/9 hang (docs\decisions\
+ * 2026-12-19-cezanne-dx9-device-first-run.md: every draw through a built
+ * pixel shader and the wide VS stopped the CP): three solid 64x16 draws
+ * after the depth checks, each white whatever its channel order, each
+ * stopping the chain at a fence that does not land. 1: si_shader.h's
+ * GFX9 wide VS through a strided V# with vi_shader.c's colour PS. 2: the
+ * FLAT TL VS with a vi_ps20.c program, mov oC0, v0. 3: the GFX9 wide9 VS
+ * with that program, DDI 9's own pairing.
+ */
+#define V9X_S15_ISO_VERTEX_AT       0x00054000ul
+#define V9X_S15_ISO_VS_AT           0x00054800ul
+#define V9X_S15_ISO_PS_AT           0x00054a00ul
+#define V9X_S15_ISO_PS_BYTES        0x00000c00ul
+#define V9X_S15_ISO_FENCE_AT        0x00055700ul
+#define V9X_S15_ISO_TARGET_AT       0x00056000ul
+#define V9X_S15_ISO_TABLE_AT        0x00057000ul
+#define V9X_S15_ISO_WHITE           0xfffffffful
+#define V9X_S15_ISO_FENCE_BASE      0x0d1a0010ul
+#define V9X_S15_ISO_PROGRAM_ROOM    8u
 #define V9X_S15_DRAW_STREAM_DWORDS  512ul
 #define V9X_S15_DR_LOG_PATH         V9X_DIAG_PATH("V9XS15DR.TXT")
 
-/* The TMR in the carve-out, outside the heap and the window. */
-#define V9X_S15_TMR_OFFSET          0x04000000ul
+/* The TMR in the carve-out, outside the heap and the window: right below
+ * the window, the heap's ceiling (psp12.h). */
+#define V9X_S15_TMR_OFFSET          V9X_PSP12_TMR_CARVEOUT_OFFSET
 
 /* Bounded waits, as register or memory reads. The probe's slowest load
  * (the MEC) fenced in 13,759 polls, ring create and destroy in well under
@@ -233,6 +300,9 @@ static DWORD v9x_s15_cp_checks;
 
 static void v9x_s15_draw_test(void);
 static void v9x_s15_draw_gouraud(HANDLE log);
+static void v9x_s15_draw_texture(HANDLE log);
+static int v9x_s15_draw_depth(HANDLE log, DWORD z24);
+static void v9x_s15_draw_isolation(HANDLE log);
 
 static int v9x_s15_ready(void)
 {
@@ -828,6 +898,12 @@ static void v9x_s15_cp_check(void)
     if (!v9x_s15_cp_running) {
         return;
     }
+    /* Its three dwords go in without a room check: Direct3D's batches
+     * drained first leave the ring empty. */
+    (void)v9x_vi_cp_drain(1);
+    if (!v9x_s15_cp_running) {
+        return;
+    }
     ++v9x_s15_cp_checks;
     value = V9X_GFX9_CP_CHECK_BASE | (v9x_s15_cp_checks & 0xfffful);
 
@@ -1254,9 +1330,450 @@ static void v9x_s15_draw_gouraud(HANDLE log)
         v9x_s15_log_text(log, "Result=GOURAUD-TIMEOUT-HALTED\r\n");
     } else if (bad == 0ul) {
         v9x_s15_log_text(log, "Result=GOURAUD-OK\r\n");
+        v9x_s15_draw_texture(log);
     } else {
         v9x_s15_log_text(log, "Result=GOURAUD-WRONG\r\n");
     }
+}
+
+/* A TL vertex with texture coordinates: v9x_s15_tl_vertex's, then tu, tv. */
+static void v9x_s15_tl_vertex_uv(DWORD at, DWORD x, DWORD y, DWORD u, DWORD v)
+{
+    v9x_s15_tl_vertex(at, x, y, V9X_S15_TEXTURE_WHITE);
+    *v9x_s15_window(at + 24ul) = u;
+    *v9x_s15_window(at + 28ul) = v;
+}
+
+/*
+ * The textured draw, after Gouraud passed, on the same running CP: the TL
+ * VS (GFX9 FLAT) and vi_shader.c's texture PS, which exports the texel
+ * unchanged, with v9x_vi_3d_tl_draw's GFX9 linear one-level texture
+ * (20035ba6). Appended to the rectangle's log.
+ */
+static void v9x_s15_draw_texture(HANDLE log)
+{
+    static v9x_u32 shader[V9X_VI_TL_VS_DWORDS + V9X_VI_TEXTURE_PS_DWORDS];
+    static v9x_u32 dwords[V9X_S15_DRAW_STREAM_DWORDS];
+    struct v9x_vi_pm4 stream;
+    struct v9x_vi_tl_draw draw;
+    DWORD count;
+    DWORD index;
+    DWORD polls;
+    DWORD x;
+    DWORD y;
+    DWORD bad = 0ul;
+    DWORD first_bad = 0xfffffffful;
+    DWORD first_bad_value = 0ul;
+    char line[V9X_S15_DRAW_WIDTH + 8];
+
+    v9x_s15_log_text(log, "[CezanneTexture]\r\n");
+    count = v9x_vi_shader_tl_vs_gfx9(shader);
+    for (index = 0ul; index < count; ++index) {
+        *v9x_s15_window(V9X_S15_TEXTURE_VS_AT + index * 4ul) = shader[index];
+    }
+    count = v9x_vi_shader_texture_ps(shader);
+    for (index = 0ul; index < count; ++index) {
+        *v9x_s15_window(V9X_S15_TEXTURE_PS_AT + index * 4ul) = shader[index];
+    }
+    /* Top-left, top-right, bottom-left; top-right, bottom-right,
+     * bottom-left, as Carrizo's v9x_tl_rect. */
+    v9x_s15_tl_vertex_uv(V9X_S15_TEXTURE_VERTEX_AT + 0ul, 0ul, 0ul, 0ul, 0ul);
+    v9x_s15_tl_vertex_uv(V9X_S15_TEXTURE_VERTEX_AT + 32ul, V9X_S15_FLOAT_64,
+                         0ul, V9X_S15_FLOAT_ONE, 0ul);
+    v9x_s15_tl_vertex_uv(V9X_S15_TEXTURE_VERTEX_AT + 64ul, 0ul,
+                         V9X_S15_FLOAT_16, 0ul, V9X_S15_FLOAT_ONE);
+    v9x_s15_tl_vertex_uv(V9X_S15_TEXTURE_VERTEX_AT + 96ul, V9X_S15_FLOAT_64,
+                         0ul, V9X_S15_FLOAT_ONE, 0ul);
+    v9x_s15_tl_vertex_uv(V9X_S15_TEXTURE_VERTEX_AT + 128ul, V9X_S15_FLOAT_64,
+                         V9X_S15_FLOAT_16, V9X_S15_FLOAT_ONE,
+                         V9X_S15_FLOAT_ONE);
+    v9x_s15_tl_vertex_uv(V9X_S15_TEXTURE_VERTEX_AT + 160ul, 0ul,
+                         V9X_S15_FLOAT_16, 0ul, V9X_S15_FLOAT_ONE);
+    *v9x_s15_window(V9X_S15_TEXTURE_FENCE_AT) = 0ul;
+    for (index = 0ul; index < V9X_S15_DRAW_WIDTH * V9X_S15_DRAW_HEIGHT;
+         ++index) {
+        *v9x_s15_window(V9X_S15_TEXTURE_TARGET_AT + index * 4ul) =
+            V9X_S15_DRAW_FILL;
+        *v9x_s15_window(V9X_S15_TEXTURE_AT + index * 4ul) =
+            V9X_S15_TEXTURE_SEED + index * V9X_S15_TEXTURE_STEP;
+    }
+
+    for (index = 0ul; index < sizeof(draw) / sizeof(DWORD); ++index) {
+        ((DWORD *)&draw)[index] = 0ul;
+    }
+    draw.target_low = v9x_s15_window_low + V9X_S15_TEXTURE_TARGET_AT;
+    draw.target_high = v9x_s15_gpu_high;
+    draw.pitch_pixels = V9X_S15_DRAW_WIDTH;
+    draw.height = V9X_S15_DRAW_HEIGHT;
+    draw.format = V9X_VI_CB_FORMAT_8_8_8_8;
+    draw.vs_low = v9x_s15_window_low + V9X_S15_TEXTURE_VS_AT;
+    draw.ps_low = v9x_s15_window_low + V9X_S15_TEXTURE_PS_AT;
+    draw.shader_high = v9x_s15_gpu_high;
+    draw.vertex_low = v9x_s15_window_low + V9X_S15_TEXTURE_VERTEX_AT;
+    draw.vertex_high = v9x_s15_gpu_high;
+    draw.vertex_count = 6ul;
+    draw.fence_low = v9x_s15_window_low + V9X_S15_TEXTURE_FENCE_AT;
+    draw.fence_high = v9x_s15_gpu_high;
+    draw.fence_value = V9X_S15_TEXTURE_FENCE_VALUE;
+    draw.texture_low = v9x_s15_window_low + V9X_S15_TEXTURE_AT;
+    draw.texture_high = v9x_s15_gpu_high;
+    draw.texture_width = V9X_S15_DRAW_WIDTH;
+    draw.texture_height = V9X_S15_DRAW_HEIGHT;
+    draw.texture_pitch = V9X_S15_DRAW_WIDTH;
+    draw.ps_vgprs = V9X_VI_TEXTURE_PS_VGPRS;
+    v9x_vi_pm4_init(&stream, dwords, V9X_S15_DRAW_STREAM_DWORDS);
+    stream.gfx9 = 1ul;
+    if (v9x_vi_3d_tl_draw(&stream, &draw) != V9X_STATUS_OK) {
+        v9x_s15_log_text(log, "Result=TEXTURE-NOT-BUILT\r\n");
+        return;
+    }
+    v9x_s15_log_hex(log, "StreamDwords=", stream.count);
+
+    for (index = 0ul; index < stream.count; ++index) {
+        DWORD at = (v9x_s15_cp_wptr + index) &
+                   (V9X_GFX9_CP_RING_DWORDS - 1ul);
+
+        *v9x_s15_window(V9X_S15_CP_RING_AT + at * 4ul) = dwords[index];
+    }
+    v9x_s15_hdp_flush();
+    v9x_s15_cp_wptr += stream.count;
+    v9x_s15_write32(V9X_GFX9_CP_RB0_WPTR, v9x_s15_cp_wptr);
+    v9x_s15_write32(V9X_GFX9_CP_RB0_WPTR_HI, 0ul);
+    for (polls = 1ul; polls <= V9X_S15_FENCE_POLLS; ++polls) {
+        if (*v9x_s15_window(V9X_S15_TEXTURE_FENCE_AT) ==
+            V9X_S15_TEXTURE_FENCE_VALUE) {
+            break;
+        }
+    }
+    v9x_s15_hdp_invalidate();
+    v9x_s15_log_hex(log, "Polls=", polls);
+    v9x_s15_log_hex(log, "Fence=",
+                    *v9x_s15_window(V9X_S15_TEXTURE_FENCE_AT));
+    v9x_s15_log_hex(log, "FaultStatus=",
+                    v9x_s15_read32(V9X_GFXHUB9_FAULT_STATUS));
+    v9x_s15_log_hex(log, "Row0X0=", *v9x_s15_window(V9X_S15_TEXTURE_TARGET_AT));
+    v9x_s15_log_hex(log, "Texel0=", V9X_S15_TEXTURE_SEED);
+
+    /* '#' the texel exactly, '.' the fill, '?' anything else. */
+    for (y = 0ul; y < V9X_S15_DRAW_HEIGHT; ++y) {
+        line[0] = 'R';
+        line[1] = 'o';
+        line[2] = 'w';
+        line[3] = (char)('A' + y);
+        line[4] = '=';
+        for (x = 0ul; x < V9X_S15_DRAW_WIDTH; ++x) {
+            DWORD at = y * V9X_S15_DRAW_WIDTH + x;
+            DWORD pixel = *v9x_s15_window(V9X_S15_TEXTURE_TARGET_AT +
+                                          at * 4ul);
+
+            if (pixel == V9X_S15_TEXTURE_SEED + at * V9X_S15_TEXTURE_STEP) {
+                line[5ul + x] = '#';
+                continue;
+            }
+            line[5ul + x] = pixel == V9X_S15_DRAW_FILL ? '.' : '?';
+            if (bad++ == 0ul) {
+                first_bad = (y << 16) | x;
+                first_bad_value = pixel;
+            }
+        }
+        line[5ul + V9X_S15_DRAW_WIDTH] = '\r';
+        line[6ul + V9X_S15_DRAW_WIDTH] = '\n';
+        line[7ul + V9X_S15_DRAW_WIDTH] = '\0';
+        v9x_s15_log_text(log, line);
+    }
+    v9x_s15_log_hex(log, "Bad=", bad);
+    v9x_s15_log_hex(log, "FirstBadYX=", first_bad);
+    v9x_s15_log_hex(log, "FirstBadValue=", first_bad_value);
+    if (polls > V9X_S15_FENCE_POLLS) {
+        v9x_s15_modify32(V9X_GFX9_CP_ME_CNTL, 0ul, V9X_GFX9_CP_HALTS);
+        v9x_s15_cp_running = 0;
+        v9x_s15_log_text(log, "Result=TEXTURE-TIMEOUT-HALTED\r\n");
+    } else if (bad == 0ul) {
+        v9x_s15_log_text(log, "Result=TEXTURE-OK\r\n");
+        /* Z24 whatever Z16's buffer showed, unless Z16 halted the CP. */
+        v9x_s15_draw_depth(log, 0ul);
+        if (v9x_s15_cp_running) {
+            v9x_s15_draw_depth(log, 1ul);
+        }
+        if (v9x_s15_cp_running) {
+            v9x_s15_draw_isolation(log);
+        }
+    } else {
+        v9x_s15_log_text(log, "Result=TEXTURE-WRONG\r\n");
+    }
+}
+
+/* One TL vertex at depth z (float bits), colour flat. */
+static void v9x_s15_tl_vertex_z(DWORD at, DWORD x, DWORD y, DWORD z,
+                                DWORD colour)
+{
+    v9x_s15_tl_vertex(at, x, y, colour);
+    *v9x_s15_window(at + 8ul) = z;
+}
+
+/* A rectangle as two triangles at depth z, six vertices from at, in
+ * v9x_s15_draw_texture's order. */
+static void v9x_s15_depth_rect(DWORD at, DWORD x0, DWORD x1, DWORD z,
+                               DWORD colour)
+{
+    v9x_s15_tl_vertex_z(at + 0ul, x0, 0ul, z, colour);
+    v9x_s15_tl_vertex_z(at + 32ul, x1, 0ul, z, colour);
+    v9x_s15_tl_vertex_z(at + 64ul, x0, V9X_S15_FLOAT_16, z, colour);
+    v9x_s15_tl_vertex_z(at + 96ul, x1, 0ul, z, colour);
+    v9x_s15_tl_vertex_z(at + 128ul, x1, V9X_S15_FLOAT_16, z, colour);
+    v9x_s15_tl_vertex_z(at + 160ul, x0, V9X_S15_FLOAT_16, z, colour);
+}
+
+/* The sloped rectangle: z 0 at the top left, 0.5 at the top right and
+ * the bottom left, 1.0 at the bottom right, one plane; red. */
+static void v9x_s15_depth_slope(DWORD at)
+{
+    v9x_s15_tl_vertex_z(at + 0ul, 0ul, 0ul, 0ul, V9X_S15_DEPTH_RED);
+    v9x_s15_tl_vertex_z(at + 32ul, V9X_S15_FLOAT_64, 0ul, V9X_S15_FLOAT_HALF,
+                        V9X_S15_DEPTH_RED);
+    v9x_s15_tl_vertex_z(at + 64ul, 0ul, V9X_S15_FLOAT_16, V9X_S15_FLOAT_HALF,
+                        V9X_S15_DEPTH_RED);
+    v9x_s15_tl_vertex_z(at + 96ul, V9X_S15_FLOAT_64, 0ul, V9X_S15_FLOAT_HALF,
+                        V9X_S15_DEPTH_RED);
+    v9x_s15_tl_vertex_z(at + 128ul, V9X_S15_FLOAT_64, V9X_S15_FLOAT_16,
+                        V9X_S15_FLOAT_ONE, V9X_S15_DEPTH_RED);
+    v9x_s15_tl_vertex_z(at + 160ul, 0ul, V9X_S15_FLOAT_16, V9X_S15_FLOAT_HALF,
+                        V9X_S15_DEPTH_RED);
+}
+
+/*
+ * One element of the SW_4KB_Z depth surface at DEPTH_AT: the 16-bit
+ * sample, or the 32-bit cell's low 24 bits.
+ */
+static DWORD v9x_s15_depth_sample(DWORD z24, DWORD pitch, DWORD x, DWORD y)
+{
+    DWORD offset = v9x_gfx9_zorder_offset(z24 != 0ul ? 2ul : 1ul, pitch, x,
+                                          y);
+    DWORD cell = *v9x_s15_window(V9X_S15_DEPTH_AT + (offset & ~3ul));
+
+    if (z24 != 0ul) {
+        return cell & V9X_S15_Z24_MASK;
+    }
+    return (cell >> ((offset & 2ul) * 8ul)) & 0xfffful;
+}
+
+/*
+ * The depth draw (z24 0: Z16, else Z24 in 32-bit cells), after texture
+ * passed: the TL VS and Gouraud PS with v9x_vi_3d_tl_draw's GFX9 depth in
+ * SW_4KB_Z (gfx9_zorder.h, ported from addrlib). Z cleared to 1.0, then in
+ * one draw, LESS with writes, the sloped red rectangle and a blue one over
+ * the target at 0.5. At pixel centres the slope is n/256 with
+ * n = 2x + 8y + 5, always odd, so red holds where n < 128 and blue
+ * elsewhere, and the buffer holds min(n/256, 0.5): no row has a depth
+ * like another's, so a row the layout puts in the wrong place shows. Every
+ * element of the aligned surface is read through the equation (rows 16-31
+ * must keep the clear), and the rest of the cleared span must too.
+ * Returns nonzero when colour and depth are right.
+ */
+static int v9x_s15_draw_depth(HANDLE log, DWORD z24)
+{
+    static v9x_u32 shader[V9X_VI_TL_VS_DWORDS + V9X_VI_GOURAUD_PS_DWORDS];
+    static v9x_u32 dwords[V9X_S15_DRAW_STREAM_DWORDS];
+    struct v9x_vi_pm4 stream;
+    struct v9x_vi_tl_draw draw;
+    DWORD count;
+    DWORD index;
+    DWORD polls;
+    DWORD x;
+    DWORD y;
+    DWORD fence = z24 != 0ul ? V9X_S15_DEPTH_FENCE_Z24
+                             : V9X_S15_DEPTH_FENCE_Z16;
+    DWORD pitch = 0ul;
+    DWORD aligned_height = 0ul;
+    DWORD surface_bytes = 0ul;
+    DWORD colour_bad = 0ul;
+    DWORD depth_bad = 0ul;
+    DWORD outside_bad = 0ul;
+    DWORD worst = 0ul;
+    DWORD first_depth_bad = 0xfffffffful;
+    DWORD first_depth_value = 0ul;
+    char line[V9X_S15_DRAW_WIDTH + 8];
+
+    v9x_s15_log_text(log, z24 != 0ul ? "[CezanneDepthZ24]\r\n"
+                                     : "[CezanneDepthZ16]\r\n");
+    count = v9x_vi_shader_tl_vs_gfx9(shader);
+    for (index = 0ul; index < count; ++index) {
+        *v9x_s15_window(V9X_S15_DEPTH_VS_AT + index * 4ul) = shader[index];
+    }
+    count = v9x_vi_shader_gouraud_ps(shader);
+    for (index = 0ul; index < count; ++index) {
+        *v9x_s15_window(V9X_S15_DEPTH_PS_AT + index * 4ul) = shader[index];
+    }
+    if (v9x_gfx9_zorder_surface(z24 != 0ul ? 2ul : 1ul, V9X_S15_DRAW_WIDTH,
+                                V9X_S15_DRAW_HEIGHT, &pitch, &aligned_height,
+                                &surface_bytes) == V9X_FALSE ||
+        surface_bytes > V9X_S15_DEPTH_MAP_DWORDS * 4ul) {
+        v9x_s15_log_text(log, "Result=DEPTH-NO-SURFACE\r\n");
+        return 0;
+    }
+    v9x_s15_log_hex(log, "Pitch=", pitch);
+    v9x_s15_log_hex(log, "AlignedHeight=", aligned_height);
+    v9x_s15_log_hex(log, "SurfaceBytes=", surface_bytes);
+    v9x_s15_depth_slope(V9X_S15_DEPTH_VERTEX_AT);
+    v9x_s15_depth_rect(V9X_S15_DEPTH_VERTEX_AT + 192ul, 0ul,
+                       V9X_S15_FLOAT_64, V9X_S15_FLOAT_HALF,
+                       V9X_S15_DEPTH_BLUE);
+    *v9x_s15_window(V9X_S15_DEPTH_FENCE_AT) = 0ul;
+    for (index = 0ul; index < V9X_S15_DRAW_WIDTH * V9X_S15_DRAW_HEIGHT;
+         ++index) {
+        *v9x_s15_window(V9X_S15_DEPTH_TARGET_AT + index * 4ul) =
+            V9X_S15_DRAW_FILL;
+    }
+    for (index = 0ul; index < V9X_S15_DEPTH_MAP_DWORDS; ++index) {
+        *v9x_s15_window(V9X_S15_DEPTH_AT + index * 4ul) =
+            V9X_S15_DEPTH_CLEAR;
+    }
+
+    for (index = 0ul; index < sizeof(draw) / sizeof(DWORD); ++index) {
+        ((DWORD *)&draw)[index] = 0ul;
+    }
+    draw.target_low = v9x_s15_window_low + V9X_S15_DEPTH_TARGET_AT;
+    draw.target_high = v9x_s15_gpu_high;
+    draw.pitch_pixels = V9X_S15_DRAW_WIDTH;
+    draw.height = V9X_S15_DRAW_HEIGHT;
+    draw.format = V9X_VI_CB_FORMAT_8_8_8_8;
+    draw.vs_low = v9x_s15_window_low + V9X_S15_DEPTH_VS_AT;
+    draw.ps_low = v9x_s15_window_low + V9X_S15_DEPTH_PS_AT;
+    draw.shader_high = v9x_s15_gpu_high;
+    draw.vertex_low = v9x_s15_window_low + V9X_S15_DEPTH_VERTEX_AT;
+    draw.vertex_high = v9x_s15_gpu_high;
+    draw.vertex_count = 12ul;
+    draw.fence_low = v9x_s15_window_low + V9X_S15_DEPTH_FENCE_AT;
+    draw.fence_high = v9x_s15_gpu_high;
+    draw.fence_value = fence;
+    draw.depth_low = v9x_s15_window_low + V9X_S15_DEPTH_AT;
+    draw.depth_high = v9x_s15_gpu_high;
+    draw.depth_func = V9X_VI_ZFUNC_LESS;
+    draw.depth_write = 1ul;
+    draw.depth_pitch = pitch;
+    draw.depth_height = aligned_height;
+    draw.depth_32 = z24;
+    v9x_vi_pm4_init(&stream, dwords, V9X_S15_DRAW_STREAM_DWORDS);
+    stream.gfx9 = 1ul;
+    if (v9x_vi_3d_tl_draw(&stream, &draw) != V9X_STATUS_OK) {
+        v9x_s15_log_text(log, "Result=DEPTH-NOT-BUILT\r\n");
+        return 0;
+    }
+    v9x_s15_log_hex(log, "StreamDwords=", stream.count);
+
+    for (index = 0ul; index < stream.count; ++index) {
+        DWORD at = (v9x_s15_cp_wptr + index) &
+                   (V9X_GFX9_CP_RING_DWORDS - 1ul);
+
+        *v9x_s15_window(V9X_S15_CP_RING_AT + at * 4ul) = dwords[index];
+    }
+    v9x_s15_hdp_flush();
+    v9x_s15_cp_wptr += stream.count;
+    v9x_s15_write32(V9X_GFX9_CP_RB0_WPTR, v9x_s15_cp_wptr);
+    v9x_s15_write32(V9X_GFX9_CP_RB0_WPTR_HI, 0ul);
+    for (polls = 1ul; polls <= V9X_S15_FENCE_POLLS; ++polls) {
+        if (*v9x_s15_window(V9X_S15_DEPTH_FENCE_AT) == fence) {
+            break;
+        }
+    }
+    v9x_s15_hdp_invalidate();
+    v9x_s15_log_hex(log, "Polls=", polls);
+    v9x_s15_log_hex(log, "Fence=", *v9x_s15_window(V9X_S15_DEPTH_FENCE_AT));
+    v9x_s15_log_hex(log, "FaultStatus=",
+                    v9x_s15_read32(V9X_GFXHUB9_FAULT_STATUS));
+
+    /* 'R' red where n < 128, 'B' blue elsewhere, '.' the fill, '?'
+     * anything else. Exact: flat colours. */
+    for (y = 0ul; y < V9X_S15_DRAW_HEIGHT; ++y) {
+        line[0] = 'R';
+        line[1] = 'o';
+        line[2] = 'w';
+        line[3] = (char)('A' + y);
+        line[4] = '=';
+        for (x = 0ul; x < V9X_S15_DRAW_WIDTH; ++x) {
+            DWORD pixel = *v9x_s15_window(V9X_S15_DEPTH_TARGET_AT +
+                                          (y * V9X_S15_DRAW_WIDTH + x) * 4ul);
+            int red = 2ul * x + 8ul * y + 5ul < V9X_S15_SLOPE_HALF;
+
+            if (pixel == (red ? V9X_S15_DEPTH_RED : V9X_S15_DEPTH_BLUE)) {
+                line[5ul + x] = red ? 'R' : 'B';
+                continue;
+            }
+            line[5ul + x] = pixel == V9X_S15_DRAW_FILL ? '.' : '?';
+            ++colour_bad;
+        }
+        line[5ul + V9X_S15_DRAW_WIDTH] = '\r';
+        line[6ul + V9X_S15_DRAW_WIDTH] = '\n';
+        line[7ul + V9X_S15_DRAW_WIDTH] = '\0';
+        v9x_s15_log_text(log, line);
+    }
+
+    /* Every element of the aligned surface through the equation: drawn
+     * rows within the tolerance of min(n/256, 0.5), the rest the clear. */
+    for (y = 0ul; y < aligned_height; ++y) {
+        for (x = 0ul; x < pitch; ++x) {
+            DWORD got = v9x_s15_depth_sample(z24, pitch, x, y);
+            DWORD n = 2ul * x + 8ul * y + 5ul;
+            DWORD want;
+            DWORD error;
+
+            if (y >= V9X_S15_DRAW_HEIGHT || x >= V9X_S15_DRAW_WIDTH) {
+                want = z24 != 0ul ? V9X_S15_Z24_MASK : 0xfffful;
+            } else if (n > V9X_S15_SLOPE_HALF) {
+                want = z24 != 0ul ? V9X_S15_Z24_HALF : V9X_S15_Z16_HALF;
+            } else if (z24 != 0ul) {
+                want = (n * V9X_S15_Z24_MASK + 128ul) / 256ul;
+            } else {
+                want = (n * 0xfffful + 128ul) / 256ul;
+            }
+            error = got > want ? got - want : want - got;
+            if (y < V9X_S15_DRAW_HEIGHT && x < V9X_S15_DRAW_WIDTH &&
+                error > worst) {
+                worst = error;
+            }
+            if (error > (z24 != 0ul ? V9X_S15_Z24_TOLERANCE
+                                    : V9X_S15_Z16_TOLERANCE) &&
+                depth_bad++ == 0ul) {
+                first_depth_bad = (y << 16) | x;
+                first_depth_value = got;
+            }
+        }
+    }
+    /* Past the surface, the cleared span must be untouched. */
+    for (index = surface_bytes / 4ul; index < V9X_S15_DEPTH_MAP_DWORDS;
+         ++index) {
+        if (*v9x_s15_window(V9X_S15_DEPTH_AT + index * 4ul) !=
+            V9X_S15_DEPTH_CLEAR) {
+            ++outside_bad;
+        }
+    }
+    v9x_s15_log_hex(log, "DepthX0Y0=", v9x_s15_depth_sample(z24, pitch, 0ul,
+                                                            0ul));
+    v9x_s15_log_hex(log, "DepthX0Y15=", v9x_s15_depth_sample(z24, pitch, 0ul,
+                                                             15ul));
+    v9x_s15_log_hex(log, "DepthX63Y0=", v9x_s15_depth_sample(z24, pitch,
+                                                             63ul, 0ul));
+    v9x_s15_log_hex(log, "WorstError=", worst);
+    v9x_s15_log_hex(log, "ColourBad=", colour_bad);
+    v9x_s15_log_hex(log, "DepthBad=", depth_bad);
+    v9x_s15_log_hex(log, "FirstDepthBadYX=", first_depth_bad);
+    v9x_s15_log_hex(log, "FirstDepthBadValue=", first_depth_value);
+    v9x_s15_log_hex(log, "OutsideBad=", outside_bad);
+    depth_bad += outside_bad;
+    if (polls > V9X_S15_FENCE_POLLS) {
+        v9x_s15_modify32(V9X_GFX9_CP_ME_CNTL, 0ul, V9X_GFX9_CP_HALTS);
+        v9x_s15_cp_running = 0;
+        v9x_s15_log_text(log, "Result=DEPTH-TIMEOUT-HALTED\r\n");
+        return 0;
+    }
+    if (colour_bad == 0ul && depth_bad == 0ul) {
+        v9x_s15_log_text(log, "Result=DEPTH-OK\r\n");
+        return 1;
+    }
+    v9x_s15_log_text(log, colour_bad == 0ul
+                              ? "Result=DEPTH-COLOUR-OK-BUFFER-WRONG\r\n"
+                              : "Result=DEPTH-WRONG\r\n");
+    return 0;
 }
 
 /* ---- SDMA0 ---------------------------------------------------------- */
@@ -1537,7 +2054,9 @@ static void v9x_s15_give_up(void)
     v9x_hal->engine.flags &= ~V9X_DD_ENGINE_VALID;
 }
 
-static int v9x_s15_wait_idle(int wait)
+/* SDMA alone idle: vi_cp.c's settle before a CP batch, which must not
+ * drain the CP it is submitting to. */
+static int v9x_s15_sdma_idle(int wait)
 {
     DWORD reads;
 
@@ -1565,13 +2084,32 @@ static int v9x_s15_wait_idle(int wait)
     return 0;
 }
 
-/* Every row of a plan into the ring, a stage at a time. */
+/*
+ * Both engines idle: the graphics CP's batches (vi_cp.c, Direct3D) and
+ * SDMA's. A Lock, and DirectDraw's idle poll, must see what either drew.
+ * A CP drain that runs out gives the CP up (vi_cp.c), not the engine:
+ * DirectDraw goes on on SDMA.
+ */
+static int v9x_s15_wait_idle(int wait)
+{
+    if (!v9x_vi_cp_drain(wait) && !wait) {
+        return 0;
+    }
+    return v9x_s15_sdma_idle(wait);
+}
+
+/* Every row of a plan into the ring, a stage at a time. The CP's batches
+ * are drained first, as eng_vi.c's v9x_vi_after_cp: the copy or fill may
+ * read or overwrite what they draw. The next CP batch then syncs its
+ * caches, which may hold what SDMA wrote. */
 static int v9x_s15_emit(const struct v9x_eg_dma_plan *plan)
 {
     v9x_u32 stage[V9X_S15_STAGE_DWORDS];
     DWORD used;
     DWORD row;
 
+    (void)v9x_vi_cp_drain(1);
+    v9x_vi_cp_note_dma();
     used = 0ul;
     for (row = 0ul; row < plan->rows; ++row) {
         if (used + V9X_VI_SDMA_ROW_DWORDS_MAX > V9X_S15_STAGE_DWORDS) {
@@ -1606,7 +2144,6 @@ static int v9x_s15_fill(V9X_DDHAL_BLTDATA *data, DWORD offset,
     struct v9x_eg_dma_fill fill;
     struct v9x_eg_dma_plan plan;
 
-    (void)wait;
     if (!v9x_s15_validate() || data == 0 || data->lpDDDestSurface == 0 ||
         data->lpDDDestSurface->lpGbl == 0 ||
         data->lpDDDestSurface->lpGbl->lPitch <= 0l ||
@@ -1625,6 +2162,37 @@ static int v9x_s15_fill(V9X_DDHAL_BLTDATA *data, DWORD offset,
     fill.width = (DWORD)(data->rDest[2] - data->rDest[0]);
     fill.height = (DWORD)(data->rDest[3] - data->rDest[1]);
     fill.color = data->bltFX.dwFillColor;
+    /*
+     * A Z buffer is SW_4KB_Z (d3d_vi.c, gfx9_zorder.h): a fill of part of
+     * it as rows of bytes would land on the wrong samples. Every depth
+     * fill is drawn on the CP, as eng_vi.c's are (v9x_d3d_vi_depth_fill).
+     * What that declines comes here only as a fill of the whole of a Z
+     * buffer without a stencil plane, every byte of its blocks: the pitch
+     * across and the height on the block (a D24S8's plane would be
+     * missed). V9XD32's T24 found the masked case missing (boot 213).
+     */
+    if ((data->lpDDDestSurface->ddsCaps & V9X_DDSCAPS_ZBUFFER) != 0ul) {
+        int drawn = v9x_d3d_vi_depth_fill(data->lpDDDestSurface,
+                                          data->rDest,
+                                          data->bltFX.dwFillColor, 0ul,
+                                          wait);
+        v9x_u32 z_pitch;
+        v9x_u32 z_height;
+        v9x_u32 z_bytes;
+
+        if (drawn != V9X_BLT_DECLINED ||
+            v9x_d3d_depth_has_stencil(data->lpDDDestSurface) ||
+            fill.left != 0ul || fill.top != 0ul ||
+            fill.width != (DWORD)data->lpDDDestSurface->lpGbl->wWidth ||
+            fill.height != (DWORD)data->lpDDDestSurface->lpGbl->wHeight ||
+            v9x_gfx9_zorder_surface(bytes_per_pixel == 4ul ? 2ul : 1ul,
+                                    fill.width, fill.height, &z_pitch,
+                                    &z_height, &z_bytes) == V9X_FALSE) {
+            return drawn;
+        }
+        fill.width = fill.pitch_bytes / bytes_per_pixel;
+        fill.height = z_height;
+    }
     if (v9x_eg_dma_plan_fill(&fill, &plan) != V9X_STATUS_OK ||
         v9x_vi_sdma_plan_check(&plan) != V9X_STATUS_OK) {
         return V9X_BLT_DECLINED;
@@ -1679,7 +2247,9 @@ int v9x_soc15_flip_heap(struct v9x_soc15_addr *heap, DWORD *bytes)
     if (!v9x_s15_validate()) {
         return 0;
     }
-    if (v9x_s15_dirty && !v9x_s15_wait_idle(1)) {
+    /* A frame Direct3D drew is the CP's until its fence. */
+    (void)v9x_vi_cp_drain(1);
+    if (v9x_s15_dirty && !v9x_s15_sdma_idle(1)) {
         return 0;
     }
     heap->lo = v9x_s15_heap_low;
@@ -1688,10 +2258,402 @@ int v9x_soc15_flip_heap(struct v9x_soc15_addr *heap, DWORD *bytes)
     return 1;
 }
 
+/* ---- Phase 5b's isolation draws ------------------------------------ */
+
+/* A vertex of si_shader.h's wide (stride 112) or wide9 (192) layout:
+ * sx sy, z 0, rhw 1, then the first colour (diffuse, v0) white, the rest
+ * zero. */
+static void v9x_s15_wide_vertex(DWORD at, DWORD stride, DWORD x, DWORD y)
+{
+    DWORD index;
+
+    for (index = 0ul; index < stride; index += 4ul) {
+        *v9x_s15_window(at + index) = 0ul;
+    }
+    *v9x_s15_window(at) = x;
+    *v9x_s15_window(at + 4ul) = y;
+    *v9x_s15_window(at + 12ul) = V9X_S15_FLOAT_ONE;
+    for (index = 16ul; index < 32ul; index += 4ul) {
+        *v9x_s15_window(at + index) = V9X_S15_FLOAT_ONE;
+    }
+}
+
+/* The 64x16 rectangle's six vertices in v9x_s15_draw_texture's order. */
+static void v9x_s15_iso_vertices(DWORD stride)
+{
+    static const DWORD xs[6] = { 0ul, V9X_S15_FLOAT_64, 0ul,
+                                 V9X_S15_FLOAT_64, V9X_S15_FLOAT_64, 0ul };
+    static const DWORD ys[6] = { 0ul, 0ul, V9X_S15_FLOAT_16,
+                                 0ul, V9X_S15_FLOAT_16, V9X_S15_FLOAT_16 };
+    DWORD index;
+
+    for (index = 0ul; index < 6ul; ++index) {
+        if (stride == V9X_VI_TL_VERTEX_BYTES) {
+            v9x_s15_tl_vertex(V9X_S15_ISO_VERTEX_AT + index * stride,
+                              xs[index], ys[index], V9X_S15_ISO_WHITE);
+        } else {
+            v9x_s15_wide_vertex(V9X_S15_ISO_VERTEX_AT + index * stride,
+                                stride, xs[index], ys[index]);
+        }
+    }
+}
+
+/*
+ * One isolation draw: draw into the 64x16 target filled first, through
+ * the ring as the other checks go, its fence polled; logged under
+ * section, '#' white, '.' the fill, '?' anything else. Non-zero when
+ * every pixel is white; a fence that never lands halts the CP for the
+ * session, as the other checks' do.
+ */
+static int v9x_s15_iso_run(HANDLE log, const char *section,
+                           struct v9x_vi_tl_draw *draw, DWORD fence_value)
+{
+    static v9x_u32 dwords[V9X_S15_DRAW_STREAM_DWORDS];
+    struct v9x_vi_pm4 stream;
+    DWORD index;
+    DWORD polls;
+    DWORD x;
+    DWORD y;
+    DWORD bad = 0ul;
+    DWORD first_bad = 0xfffffffful;
+    DWORD first_bad_value = 0ul;
+    char line[V9X_S15_DRAW_WIDTH + 8];
+
+    v9x_s15_log_text(log, section);
+    *v9x_s15_window(V9X_S15_ISO_FENCE_AT) = 0ul;
+    for (index = 0ul; index < V9X_S15_DRAW_WIDTH * V9X_S15_DRAW_HEIGHT;
+         ++index) {
+        *v9x_s15_window(V9X_S15_ISO_TARGET_AT + index * 4ul) =
+            V9X_S15_DRAW_FILL;
+    }
+    draw->target_low = v9x_s15_window_low + V9X_S15_ISO_TARGET_AT;
+    draw->target_high = v9x_s15_gpu_high;
+    draw->pitch_pixels = V9X_S15_DRAW_WIDTH;
+    draw->height = V9X_S15_DRAW_HEIGHT;
+    draw->format = V9X_VI_CB_FORMAT_8_8_8_8;
+    draw->shader_high = v9x_s15_gpu_high;
+    draw->vertex_low = v9x_s15_window_low + V9X_S15_ISO_VERTEX_AT;
+    draw->vertex_high = v9x_s15_gpu_high;
+    draw->vertex_count = 6ul;
+    draw->fence_low = v9x_s15_window_low + V9X_S15_ISO_FENCE_AT;
+    draw->fence_high = v9x_s15_gpu_high;
+    draw->fence_value = fence_value;
+    v9x_vi_pm4_init(&stream, dwords, V9X_S15_DRAW_STREAM_DWORDS);
+    stream.gfx9 = 1ul;
+    if (v9x_vi_3d_tl_draw(&stream, draw) != V9X_STATUS_OK) {
+        v9x_s15_log_text(log, "Result=NOT-BUILT\r\n");
+        return 0;
+    }
+    v9x_s15_log_hex(log, "StreamDwords=", stream.count);
+    for (index = 0ul; index < stream.count; ++index) {
+        DWORD at = (v9x_s15_cp_wptr + index) &
+                   (V9X_GFX9_CP_RING_DWORDS - 1ul);
+
+        *v9x_s15_window(V9X_S15_CP_RING_AT + at * 4ul) = dwords[index];
+    }
+    v9x_s15_hdp_flush();
+    v9x_s15_cp_wptr += stream.count;
+    v9x_s15_write32(V9X_GFX9_CP_RB0_WPTR, v9x_s15_cp_wptr);
+    v9x_s15_write32(V9X_GFX9_CP_RB0_WPTR_HI, 0ul);
+    for (polls = 1ul; polls <= V9X_S15_FENCE_POLLS; ++polls) {
+        if (*v9x_s15_window(V9X_S15_ISO_FENCE_AT) == fence_value) {
+            break;
+        }
+    }
+    v9x_s15_hdp_invalidate();
+    v9x_s15_log_hex(log, "Polls=", polls);
+    v9x_s15_log_hex(log, "Fence=", *v9x_s15_window(V9X_S15_ISO_FENCE_AT));
+    v9x_s15_log_hex(log, "FaultStatus=",
+                    v9x_s15_read32(V9X_GFXHUB9_FAULT_STATUS));
+    v9x_s15_log_hex(log, "GrbmStatus=",
+                    v9x_s15_read32(V9X_GFX9_GRBM_STATUS));
+    v9x_s15_log_hex(log, "CpStat=", v9x_s15_read32(V9X_GFX9_CP_STAT));
+    for (y = 0ul; y < V9X_S15_DRAW_HEIGHT; ++y) {
+        line[0] = 'R';
+        line[1] = 'o';
+        line[2] = 'w';
+        line[3] = (char)('A' + y);
+        line[4] = '=';
+        for (x = 0ul; x < V9X_S15_DRAW_WIDTH; ++x) {
+            DWORD pixel = *v9x_s15_window(V9X_S15_ISO_TARGET_AT +
+                                          (y * V9X_S15_DRAW_WIDTH + x) * 4ul);
+
+            if (pixel == V9X_S15_ISO_WHITE) {
+                line[5ul + x] = '#';
+                continue;
+            }
+            line[5ul + x] = pixel == V9X_S15_DRAW_FILL ? '.' : '?';
+            if (bad++ == 0ul) {
+                first_bad = (y << 16) | x;
+                first_bad_value = pixel;
+            }
+        }
+        line[5ul + V9X_S15_DRAW_WIDTH] = '\r';
+        line[6ul + V9X_S15_DRAW_WIDTH] = '\n';
+        line[7ul + V9X_S15_DRAW_WIDTH] = '\0';
+        v9x_s15_log_text(log, line);
+    }
+    v9x_s15_log_hex(log, "Bad=", bad);
+    v9x_s15_log_hex(log, "FirstBadYX=", first_bad);
+    v9x_s15_log_hex(log, "FirstBadValue=", first_bad_value);
+    if (polls > V9X_S15_FENCE_POLLS) {
+        v9x_s15_modify32(V9X_GFX9_CP_ME_CNTL, 0ul, V9X_GFX9_CP_HALTS);
+        v9x_s15_cp_running = 0;
+        v9x_s15_log_text(log, "Result=TIMEOUT-HALTED\r\n");
+        return 0;
+    }
+    v9x_s15_log_text(log, bad == 0ul ? "Result=OK\r\n" : "Result=WRONG\r\n");
+    return 1;
+}
+
+/* A draw with nothing set, for the caller to fill. */
+static void v9x_s15_iso_clear(struct v9x_vi_tl_draw *draw)
+{
+    DWORD index;
+
+    for (index = 0ul; index < sizeof(*draw) / sizeof(DWORD); ++index) {
+        ((DWORD *)draw)[index] = 0ul;
+    }
+}
+
+/* Words into the window at, the rest of bytes left zero (past the SQ's
+ * prefetch, V9X_VI_CP_SHADER_PAD). */
+static void v9x_s15_iso_put(DWORD at, DWORD bytes, const v9x_u32 *words,
+                            DWORD count)
+{
+    DWORD index;
+
+    for (index = 0ul; index < bytes / 4ul; ++index) {
+        *v9x_s15_window(at + index * 4ul) = index < count ? words[index] : 0ul;
+    }
+}
+
+/*
+ * The three isolation draws, each only while the last left the CP running
+ * (a WRONG result goes on: only a hang ends the chain). ps_2_0's tokens,
+ * as test_vi_ps20.c writes them: dcl v0; mov oC0, v0.
+ */
+static void v9x_s15_draw_isolation(HANDLE log)
+{
+    static const v9x_u32 tokens[] = {
+        0xffff0200ul,
+        0x0200001ful, 0x80000000ul, 0x900f0000ul,
+        0x02000001ul, 0x800f0800ul, 0x90e40000ul,
+        0x0000fffful
+    };
+    static V9X_SM_INST room[V9X_S15_ISO_PROGRAM_ROOM];
+    static v9x_u32 words[V9X_S15_ISO_PS_BYTES / 4ul];
+    V9X_SM_PROGRAM program;
+    struct v9x_vi_ps20_desc desc;
+    struct v9x_vi_ps20_info info;
+    struct v9x_vi_tl_draw draw;
+    v9x_u32 count = 0ul;
+    v9x_u32 where = 0ul;
+    DWORD index;
+
+    /* 1: the wide VS, the colour PS. */
+    if (v9x_si_shader_wide_vs_gfx9(words, &count) != V9X_STATUS_OK) {
+        v9x_s15_log_text(log, "[CezanneWideVs]\r\nResult=VS-NOT-BUILT\r\n");
+        return;
+    }
+    v9x_s15_iso_put(V9X_S15_ISO_VS_AT, 0x200ul, words, count);
+    count = v9x_vi_shader_d3d_ps(V9X_VI_PS_COLOUR, 0, words);
+    v9x_s15_iso_put(V9X_S15_ISO_PS_AT, V9X_S15_ISO_PS_BYTES, words, count);
+    v9x_s15_iso_vertices(V9X_SI_WIDE_VERTEX_BYTES);
+    v9x_s15_iso_clear(&draw);
+    draw.vs_low = v9x_s15_window_low + V9X_S15_ISO_VS_AT;
+    draw.ps_low = v9x_s15_window_low + V9X_S15_ISO_PS_AT;
+    draw.vertex_resource = 1ul;
+    draw.vertex_stride = V9X_SI_WIDE_VERTEX_BYTES;
+    draw.vs_vgprs = V9X_SI_WIDE_VS_VGPRS;
+    draw.params = V9X_SI_WIDE_PARAMS;
+    if (!v9x_s15_iso_run(log, "[CezanneWideVs]\r\n", &draw,
+                         V9X_S15_ISO_FENCE_BASE)) {
+        return;
+    }
+
+    /* 2: the TL VS, a vi_ps20.c program over a zeroed table. */
+    program.inst = room;
+    program.room = V9X_S15_ISO_PROGRAM_ROOM;
+    if (v9x_sm_parse(tokens, (v9x_u32)(sizeof(tokens) / sizeof(tokens[0])),
+                     &program, &where) != V9X_SM_OK) {
+        v9x_s15_log_text(log, "[CezannePs20]\r\nResult=NOT-PARSED\r\n");
+        return;
+    }
+    for (index = 0ul; index < sizeof(desc) / sizeof(DWORD); ++index) {
+        ((DWORD *)&desc)[index] = 0ul;
+    }
+    desc.gfx9 = 1ul;
+    if (v9x_vi_ps20_build(words, V9X_S15_ISO_PS_BYTES / 4ul -
+                                     V9X_VI_CP_SHADER_PAD / 4ul,
+                          &program, &desc, &info) != V9X_STATUS_OK) {
+        v9x_s15_log_text(log, "[CezannePs20]\r\nResult=PS-NOT-BUILT\r\n");
+        return;
+    }
+    v9x_s15_iso_put(V9X_S15_ISO_PS_AT, V9X_S15_ISO_PS_BYTES, words,
+                    info.words);
+    for (index = 0ul; index < V9X_VI_PS20_TABLE_DWORDS; ++index) {
+        *v9x_s15_window(V9X_S15_ISO_TABLE_AT + index * 4ul) = 0ul;
+    }
+    count = v9x_vi_shader_tl_vs_gfx9(words);
+    v9x_s15_iso_put(V9X_S15_ISO_VS_AT, 0x200ul, words, count);
+    v9x_s15_iso_vertices(V9X_VI_TL_VERTEX_BYTES);
+    v9x_s15_iso_clear(&draw);
+    draw.vs_low = v9x_s15_window_low + V9X_S15_ISO_VS_AT;
+    draw.ps_low = v9x_s15_window_low + V9X_S15_ISO_PS_AT;
+    draw.ps_vgprs = info.vgprs;
+    draw.ps_sgprs = info.sgprs;
+    draw.ps_kill = info.kills;
+    draw.ps_table_low = v9x_s15_window_low + V9X_S15_ISO_TABLE_AT;
+    draw.ps_table_high = v9x_s15_gpu_high;
+    v9x_s15_log_hex(log, "Ps20Words=", info.words);
+    v9x_s15_log_hex(log, "Ps20Vgprs=", info.vgprs);
+    v9x_s15_log_hex(log, "Ps20Sgprs=", info.sgprs);
+    v9x_s15_log_hex(log, "Ps20Params=", info.params);
+    if (!v9x_s15_iso_run(log, "[CezannePs20]\r\n", &draw,
+                         V9X_S15_ISO_FENCE_BASE + 1ul)) {
+        return;
+    }
+
+    /* 3: the wide9 VS with the same program. */
+    if (v9x_si_shader_wide9_vs_gfx9(words, &count) != V9X_STATUS_OK) {
+        v9x_s15_log_text(log,
+                         "[CezanneWide9Ps20]\r\nResult=VS-NOT-BUILT\r\n");
+        return;
+    }
+    v9x_s15_iso_put(V9X_S15_ISO_VS_AT, 0x200ul, words, count);
+    v9x_s15_iso_vertices(V9X_SI_WIDE9_VERTEX_BYTES);
+    draw.vs_low = v9x_s15_window_low + V9X_S15_ISO_VS_AT;
+    draw.vertex_resource = 1ul;
+    draw.vertex_stride = V9X_SI_WIDE9_VERTEX_BYTES;
+    draw.vs_vgprs = V9X_SI_WIDE9_VS_VGPRS;
+    draw.params = V9X_SI_WIDE9_PARAMS;
+    (void)v9x_s15_iso_run(log, "[CezanneWide9Ps20]\r\n", &draw,
+                          V9X_S15_ISO_FENCE_BASE + 2ul);
+}
+
+/* ---- The graphics CP for vi_cp.c's SOC15 mode (Phase 5) ----------- */
+
+/*
+ * The CP's ring is the one the ring test set up and left running: 8 KiB,
+ * the write pointer counting on past the ring's end as Linux's 64-bit
+ * pointers do on GFX9 (support_64bit_ptrs), the read pointer written back
+ * to V9X_S15_CP_RPTR_AT. It is not set up again: a second setup's read
+ * pointer reset is unsolved (boots 63-66). vi_cp.c's batches go in through
+ * v9x_soc15_cp_put alone; the once-a-session checks above write it before
+ * any batch can exist, and the scratch check drains vi_cp.c first.
+ */
+
+/* Dwords the CP has not read yet: our write pointer less the written-back
+ * read pointer, in the ring's size whichever way the CP counts it. */
+static DWORD v9x_s15_cp_pending(void)
+{
+    v9x_s15_hdp_invalidate();
+    return (v9x_s15_cp_wptr - *v9x_s15_window(V9X_S15_CP_RPTR_AT)) &
+           (V9X_GFX9_CP_RING_DWORDS - 1ul);
+}
+
+int v9x_soc15_cp_ready(void)
+{
+    return v9x_s15_ready() && v9x_s15_cp_running;
+}
+
+/* The heap's and the window's GPU address once the engine is validated
+ * with the CP running; zero otherwise. */
+int v9x_soc15_cp_addresses(DWORD *high, DWORD *window_low, DWORD *heap_low)
+{
+    if (!v9x_s15_validate() || !v9x_s15_cp_running) {
+        return 0;
+    }
+    *high = v9x_s15_gpu_high;
+    *window_low = v9x_s15_window_low;
+    *heap_low = v9x_s15_heap_low;
+    return 1;
+}
+
+/*
+ * count dwords into the ring once there is room, then HDP's flush (the
+ * CPU's writes, the batch's vertices and textures among them, reach memory
+ * first) and the write pointer. Zero when the CP is not running, the
+ * batch is half the ring or more, or no room came within the wait.
+ */
+int v9x_soc15_cp_put(const v9x_u32 *dwords, DWORD count)
+{
+    DWORD spins;
+    DWORD index;
+
+    if (!v9x_s15_cp_running || dwords == 0 || count == 0ul ||
+        count >= V9X_GFX9_CP_RING_DWORDS / 2ul) {
+        return 0;
+    }
+    for (spins = 0ul; spins < V9X_S15_WAIT_SPINS; ++spins) {
+        if (V9X_GFX9_CP_RING_DWORDS - 1ul - v9x_s15_cp_pending() >= count) {
+            break;
+        }
+    }
+    if (spins == V9X_S15_WAIT_SPINS) {
+        return 0;
+    }
+    v9x_wc_drain();
+    for (index = 0ul; index < count; ++index) {
+        DWORD at = (v9x_s15_cp_wptr + index) &
+                   (V9X_GFX9_CP_RING_DWORDS - 1ul);
+
+        *v9x_s15_window(V9X_S15_CP_RING_AT + at * 4ul) = dwords[index];
+    }
+    v9x_s15_cp_wptr += count;
+    v9x_s15_hdp_flush();
+    v9x_s15_write32(V9X_GFX9_CP_RB0_WPTR, v9x_s15_cp_wptr);
+    v9x_s15_write32(V9X_GFX9_CP_RB0_WPTR_HI, 0ul);
+    return 1;
+}
+
+/* Before the CPU reads what the CP wrote (a fence): HDP's read cache. */
+void v9x_soc15_hdp_invalidate(void)
+{
+    v9x_s15_hdp_invalidate();
+}
+
+/* vi_cp.c gave the CP up: halted, as a failed scratch check leaves it, and
+ * no later batch or check goes to it. */
+void v9x_soc15_cp_give_up(void)
+{
+    if (!v9x_s15_ready()) {
+        return;
+    }
+    v9x_s15_modify32(V9X_GFX9_CP_ME_CNTL, 0ul, V9X_GFX9_CP_HALTS);
+    v9x_s15_cp_running = 0;
+}
+
+/* SDMA's queued work done before a CP batch reads what it wrote, as
+ * eng_vi.c's v9x_vi_dma_settle; non-zero also when nothing is queued. */
+int v9x_soc15_dma_settle(void)
+{
+    if (!v9x_s15_dirty) {
+        return 1;
+    }
+    return v9x_s15_sdma_idle(1);
+}
+
 /* CANBLT is the non-blocking idle poll. */
 static int v9x_s15_can_blt(void)
 {
     return v9x_s15_wait_idle(0);
+}
+
+/* A D24S8's depth or stencil alone, drawn on the CP as eng_vi.c's are
+ * (v9x_d3d_vi_depth_fill); neither SDMA nor the CPU can serve it, the
+ * buffer being in Z order. */
+static int v9x_s15_fill_masked(V9X_DDHAL_BLTDATA *data, DWORD offset,
+                               DWORD mask, int wait)
+{
+    (void)offset;
+    if (!v9x_s15_validate() || data == 0 || data->lpDDDestSurface == 0 ||
+        (data->lpDDDestSurface->ddsCaps & V9X_DDSCAPS_ZBUFFER) == 0ul) {
+        return V9X_BLT_DECLINED;
+    }
+    return v9x_d3d_vi_depth_fill(data->lpDDDestSurface, data->rDest,
+                                 data->bltFX.dwFillColor, mask, wait);
 }
 
 const V9X_ENGINE32_OPS v9x_engine32_soc15 = {
@@ -1701,5 +2663,7 @@ const V9X_ENGINE32_OPS v9x_engine32_soc15 = {
     v9x_s15_can_blt,
     v9x_s15_wait_idle,
     v9x_s15_fill,
-    v9x_s15_copy
+    v9x_s15_copy,
+    0ul,                    /* surface_align */
+    v9x_s15_fill_masked     /* fill_masked: a D24S8's depth or stencil */
 };

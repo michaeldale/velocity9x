@@ -199,6 +199,9 @@ static v9x_u32 fog_on;
 /* The samplers with no texture, and the alpha test (its v_cmpx and
  * reference), for the next cases. */
 static v9x_u32 unbound_on;
+/* GFX9 (the Cezanne) for the next cases: built with desc.gfx9 and run
+ * with the model's GFX9 rules (no v_movrels, GPR index mode). */
+static v9x_u32 gfx9_on;
 /* A 1.4 program's stages: bump matrices and cube maps; and the range
  * every 1.x case runs with, 8, the least a 1.4 device may claim. */
 static V9X_SM_STAGES stages14;
@@ -576,6 +579,7 @@ static int run_quad(const char *name, v9x_u32 q, v9x_u32 exec,
     v9x_gcn_sim_reset(&sim);
     sim.lanes = LANES;
     sim.exec[0] = exec;
+    sim.gfx9 = gfx9_on;
     for (lane = 0ul; lane < LANES; ++lane) {
         for (a = 2ul; a < V9X_GCN_SIM_VGPRS; ++a) {
             sim.v[lane][a] = GARBAGE;
@@ -628,6 +632,11 @@ static void check_rewrites(const char *name, v9x_u32 words, int *bad)
 {
     v9x_u32 failed_at = 0ul;
 
+    /* A GFX9 build runs on the Cezanne only; GCN 1 and 2 get theirs from
+     * the GFX8 build. */
+    if (gfx9_on != 0ul) {
+        return;
+    }
     memcpy(rewritten, program_words, words * sizeof(v9x_u32));
     if (v9x_cik_shader_from_vi(rewritten, words, &failed_at) !=
         V9X_STATUS_OK) {
@@ -676,6 +685,7 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
     desc.cube = stages14.cube;
     desc.max1x = as_bits(MAX1X);
     desc.projected = stages14.projected;
+    desc.gfx9 = gfx9_on;
     status = v9x_vi_ps20_build(program_words, PROGRAM_DWORDS, &program,
                                &desc, &info);
     if (status != V9X_STATUS_OK) {
@@ -938,6 +948,7 @@ static void refused(const char *name, const v9x_u32 *tokens, v9x_u32 count,
     desc.cube = stages14.cube;     /* 0 but where a case sets it */
     desc.max1x = 0ul;
     desc.projected = 0ul;
+    desc.gfx9 = gfx9_on;
     got = v9x_vi_ps20_build(program_words, PROGRAM_DWORDS, &program, &desc,
                             &info);
     if (got != status) {
@@ -945,6 +956,35 @@ static void refused(const char *name, const v9x_u32 *tokens, v9x_u32 count,
                (unsigned long)got, (unsigned long)status);
         ++failures;
     }
+}
+
+/* The GFX9 relative read's two mode words (vi_shader.h). */
+#define GPR_IDX_ON_M0_SRC0 \
+    V9X_VI_SOPC(V9X_VI_SOPC_SET_GPR_IDX_ON, V9X_VI_M0, V9X_VI_GPR_IDX_SRC0)
+#define GPR_IDX_OFF V9X_VI_SOPP(V9X_VI_SOPP_OP_SET_GPR_IDX_OFF, 0ul)
+
+/* In the last built program: the VOP1 words of op vop1 when it is not 0,
+ * else the words equal to exact. A literal could match either; none of
+ * the cases this counts in has one that does (the counts are checked
+ * both ways, VI and GFX9). */
+static v9x_u32 count_words(v9x_u32 vop1, v9x_u32 exact)
+{
+    v9x_u32 i;
+    v9x_u32 n = 0ul;
+
+    for (i = 0ul; i < last_info.words; ++i) {
+        v9x_u32 w = program_words[i];
+
+        if (vop1 != 0ul) {
+            if ((w & 0xfe000000ul) == 0x7e000000ul &&
+                ((w >> 9) & 0xfful) == vop1) {
+                ++n;
+            }
+        } else if (w == exact) {
+            ++n;
+        }
+    }
+    return n;
 }
 
 #define CHECK_PS(name, t, tol, kills) \
@@ -2319,6 +2359,20 @@ unsigned int v9x_run_vi_ps20_tests(void)
     CHECK_PS("ps_3_0 v0[aL]: loop, rep inside, inner loop, outer again",
              ps30_rel, TOLERANCE, 0ul);
     CHECK(last_info.params == ((1ul << 2) | (1ul << 3) | (1ul << 4)));
+    CHECK(count_words(V9X_VI_VOP1_MOVRELS_B32, 0ul) > 0ul &&
+          count_words(0ul, GPR_IDX_ON_M0_SRC0) == 0ul);
+    /* The same on GFX9: GPR index mode in v_movrels' place, each on
+     * closed by an off, and the model refuses a v_movrels there. */
+    gfx9_on = 1ul;
+    CHECK_PS("ps_3_0 v0[aL] on GFX9: GPR index mode", ps30_rel, TOLERANCE,
+             0ul);
+    CHECK(count_words(V9X_VI_VOP1_MOVRELS_B32, 0ul) == 0ul &&
+          count_words(0ul, GPR_IDX_ON_M0_SRC0) > 0ul &&
+          count_words(0ul, GPR_IDX_ON_M0_SRC0) ==
+              count_words(0ul, GPR_IDX_OFF));
+    CHECK_PS("ps_3_0 texldl on a volume, GFX9", ps30_texldl_volume,
+             TOLERANCE, 0ul);
+    gfx9_on = 0ul;
     {
         /* fxc's ps_3_0 for V9XD9's Sm3LodDeriv: c0 the target's size,
          * i0 the loop's count of four from 0. */

@@ -785,6 +785,11 @@ DWORD v9x_present_retiring_offset(void)
  */
 static int v9x_present_exclusive = 0;
 static int v9x_present_gdi_flipped = 0;
+/* The page on screen as the 16-bit side is told it: the last accepted
+ * flip's, and 0 from a FlipToGDISurface or an exclusive-mode change until
+ * the next flip. Not v9x_present_offset, which outlives the process that
+ * flipped it (it is shared, see above). */
+static DWORD v9x_present_front = 0ul;
 
 int v9x_present_gdi_may_draw(void)
 {
@@ -805,6 +810,12 @@ static void v9x_present_publish_hold(void)
         return;
     }
     v9x_hal->shadow_hold = v9x_present_gdi_may_draw() ? 0ul : 1ul;
+    /* And which page is on screen, for GDI drawing on under a program that
+     * has stopped flipping (velocity9x\shadow.h). The serial last: the
+     * 16-bit side reads it to see that something changed. */
+    v9x_hal->present_front_offset =
+        v9x_present_gdi_may_draw() ? 0ul : v9x_present_front;
+    v9x_hal->present_flip_serial = v9x_present_seq;
 }
 
 /*
@@ -1419,6 +1430,7 @@ static void v9x_frame_grab_flip(DWORD offset)
     }
     status = v9x_frame_grab_write(&plan, index);
     d->frame_grab_status = status;
+    v9x_d3d_frame_grab_depth(index);
 }
 
 /* DirectDraw owns the Win16 mutex here. Draw at most one pose per
@@ -1721,6 +1733,7 @@ static DWORD v9x_flip_body(V9X_DDHAL_FLIPDATA *data)
                                v9x_surface_offset(data->lpSurfCurr);
         v9x_logo.scanning = logo;
         v9x_present_offset = offset;
+        v9x_present_front = offset;
         /* The application's own buffer is on screen again, not GDI's. */
         v9x_present_gdi_flipped = 0;
         v9x_present_publish_hold();
@@ -1829,6 +1842,9 @@ DWORD __stdcall V9xHalCanCreateSurface(
     if (v9x_texture_layout_unpublished(desc) ||
         v9x_depth_stencil_refused(desc)) {
         result = V9X_DDERR_INVALIDPIXELFORMAT;
+    }
+    if (result == V9X_DD_OK && data != 0) {
+        result = v9x_overlay_can_create(caps, data->bIsDifferentPixelFormat);
     }
     if (data != 0) {
         data->ddRVal = result;
@@ -1939,6 +1955,7 @@ DWORD __stdcall V9xHalCreateSurface(V9X_DDHAL_CREATESURFACEDATA *data)
     handled = v9x_d3d_create_surface(data);
     if (data != 0 && handled == V9X_DDHAL_DRIVER_NOTHANDLED) {
         v9x_request_back_buffer_blocks(data);
+        v9x_overlay_request_blocks(data);
     }
     v9x_trace_exit(V9X_TRACE_CREATESURFACE, V9X_DD_OK);
     V9X_TIME_END(V9X_TIME_CREATESURFACE, started);
@@ -1970,6 +1987,9 @@ DWORD __stdcall V9xHalDestroySurface(V9X_DDHAL_DESTROYSURFACEDATA *data)
             (const V9X_DD_SURFACE_LCL *)data->lpDDSurface);
         v9x_d3d_textures_forget_surface(
             (const V9X_DD_SURFACE_LCL *)data->lpDDSurface);
+        v9x_d3d_contexts_forget_surface(
+            (const V9X_DD_SURFACE_LCL *)data->lpDDSurface);
+        v9x_overlay_forget((const V9X_DD_SURFACE_LCL *)data->lpDDSurface);
         /* A placed Gen3 block may still be named by a submitted batch. Keep
          * it allocated unless completion was observed: leaking after a lost
          * completion channel is safer than handing live storage to a new
@@ -2046,6 +2066,13 @@ DWORD __stdcall V9xHalFlip(V9X_DDHAL_FLIPDATA *data)
 
     v9x_win16_sample(V9X_WIN16_SITE_FLIP);
     V9X_DP2_RING_EVENT(V9X_DP2R_FLIP, 0ul, 0ul);
+    /* An overlay's chain flips pipe 1, not the screen (ddhal_overlay.c). */
+    if (data != 0 && data->lpSurfCurr != 0 &&
+        (data->lpSurfCurr->ddsCaps & V9X_DDSCAPS_OVERLAY) != 0ul) {
+        data->ddRVal = v9x_overlay_flip(data->lpSurfCurr, data->lpSurfTarg);
+        V9X_TIME_END(V9X_TIME_FLIP, started);
+        return V9X_DDHAL_DRIVER_HANDLED;
+    }
     /* The frame's last DrawPrimitives2 triangles, before it is shown. */
     v9x_d3d_dp2_flush_pending();
     /* The first flip of the session, for the slow-start bracket. */
@@ -2115,6 +2142,7 @@ DWORD __stdcall V9xHalFlipToGDISurface(V9X_DDHAL_FLIPTOGDIDATA *data)
         v9x_flip_cursor_put_back();
         /* GDI may draw now, until the next accepted flip. */
         v9x_present_gdi_flipped = 1;
+        v9x_present_front = 0ul;
         v9x_present_publish_hold();
     }
     data->ddRVal = V9X_DD_OK;
@@ -2154,6 +2182,7 @@ DWORD __stdcall V9xHalSetExclusiveMode(
      * after the drain above, so a refused leave keeps the old state. */
     v9x_present_exclusive = data->dwEnterExcl != 0ul ? 1 : 0;
     v9x_present_gdi_flipped = 0;
+    v9x_present_front = 0ul;
     v9x_present_publish_hold();
     /* Either way the pages are about to be another owner's: GDI's, or a
      * program's that will draw them whole. */
@@ -3671,7 +3700,16 @@ DWORD __stdcall DriverInit(DWORD context)
         V9X_DDHAL_SURFCB32_FLIP | V9X_DDHAL_SURFCB32_GETFLIPSTATUS |
         V9X_DDHAL_SURFCB32_LOCK | V9X_DDHAL_SURFCB32_UNLOCK |
         V9X_DDHAL_SURFCB32_BLT | V9X_DDHAL_SURFCB32_ADDATTACHEDSURFACE |
-        V9X_DDHAL_SURFCB32_GETBLTSTATUS | V9X_DDHAL_SURFCB32_SETCOLORKEY;
+        V9X_DDHAL_SURFCB32_GETBLTSTATUS | V9X_DDHAL_SURFCB32_SETCOLORKEY |
+        V9X_DDHAL_SURFCB32_UPDATEOVERLAY |
+        V9X_DDHAL_SURFCB32_SETOVERLAYPOSITION;
+    /* Published for every engine, as the others are: DirectDraw calls them
+     * only for a driver that claims DDCAPS_OVERLAY, which dd16.c does for
+     * the Cezanne alone, and each declines anywhere else. */
+    shared->surface_callbacks.UpdateOverlay =
+        (V9X_DD_CODE_PTR)V9xHalUpdateOverlay;
+    shared->surface_callbacks.SetOverlayPosition =
+        (V9X_DD_CODE_PTR)V9xHalSetOverlayPosition;
     shared->surface_callbacks.DestroySurface =
         (V9X_DD_CODE_PTR)V9xHalDestroySurface;
     shared->surface_callbacks.SetColorKey =

@@ -45,6 +45,11 @@ struct v9x_gcn_sim {
     v9x_u32 exec[2];
     v9x_u32 m0;
     v9x_u32 scc;
+    /* GFX9 (the Cezanne): v_movrels_b32 is refused (GFX9 has none), and
+     * s_set_gpr_idx_on/off run; gpr_idx is the mode they leave, the
+     * VALU sources M0[7:0] offsets (vi_shader.h). */
+    v9x_u32 gfx9;
+    v9x_u32 gpr_idx;
     /* What v_interp yields for attribute a, channel c in a lane: the
      * value at that pixel (the model does not interpolate). */
     float attr[V9X_GCN_SIM_LANES][V9X_GCN_SIM_ATTRS][4];

@@ -122,6 +122,63 @@ static void test_pitch_unaliased(void)
 }
 
 /*
+ * The 256-byte scan-out stride (2026-12-18, the Cezanne): ReBIOS's
+ * 800x600x16 (1664) and 1600x1200x16 (3200) sheared on the monitor, every
+ * mode at a multiple of 256 did not. Multiples stay; 8, 16 and 32 bpp round
+ * up to whole pixels; 24 bpp and a pitch that would wrap are left alone,
+ * since no 256-byte multiple is guaranteed to be a whole 24-bit pixel count.
+ */
+static void test_pitch_round_256(void)
+{
+    MODECHECK(v9x_mode_pitch_round_256(16u, 1664u) == 1792u);
+    MODECHECK(v9x_mode_pitch_round_256(16u, 3200u) == 3328u);
+    MODECHECK(v9x_mode_pitch_round_256(16u, 2048u) == 2048u);
+    MODECHECK(v9x_mode_pitch_round_256(16u, 1280u) == 1280u);
+    MODECHECK(v9x_mode_pitch_round_256(32u, 3328u) == 3328u);
+    MODECHECK(v9x_mode_pitch_round_256(32u, 3200u) == 3328u);
+    MODECHECK(v9x_mode_pitch_round_256(8u, 800u) == 1024u);
+    MODECHECK(v9x_mode_pitch_round_256(24u, 2400u) == 2400u);
+    MODECHECK(v9x_mode_pitch_round_256(16u, 0u) == 0u);
+    MODECHECK(v9x_mode_pitch_round_256(16u, 0xff02u) == 0xff02u);
+    MODECHECK(v9x_mode_pitch_round_256(16u, 0xff00u) == 0xff00u);
+}
+
+/*
+ * The per-chip rule over the family flag: round-256 wins in any family;
+ * packed (1) keeps the BIOS's pitch even where the family unaliases (the
+ * Haswell rows in intel-gma); rule 0 follows the family.
+ */
+static void test_pitch_by_rule(void)
+{
+    MODECHECK(v9x_mode_pitch_by_rule(V9X_HW16_PITCH_ROUND_256, 0u,
+                                     16u, 1664u) == 1792u);
+    MODECHECK(v9x_mode_pitch_by_rule(V9X_HW16_PITCH_ROUND_256, 1u,
+                                     16u, 2048u) == 2048u);
+    MODECHECK(v9x_mode_pitch_by_rule(1u, 1u, 16u, 2048u) == 2048u);
+    MODECHECK(v9x_mode_pitch_by_rule(0u, 1u, 16u, 2048u) == 2112u);
+    MODECHECK(v9x_mode_pitch_by_rule(0u, 0u, 16u, 2048u) == 2048u);
+    MODECHECK(v9x_mode_pitch_by_rule(0u, 0u, 16u, 1664u) == 1664u);
+}
+
+/* The table form: every row, in place, and nothing past count. */
+static void test_rows_pitch_by_rule(void)
+{
+    V9X_HW16_MODE rows[3];
+
+    memset(rows, 0, sizeof(rows));
+    rows[0].bits_per_pixel = 16u;
+    rows[0].pitch = 1664u;
+    rows[1].bits_per_pixel = 32u;
+    rows[1].pitch = 3328u;
+    rows[2].bits_per_pixel = 16u;
+    rows[2].pitch = 3200u;
+    v9x_mode_rows_pitch_by_rule(rows, 2u, V9X_HW16_PITCH_ROUND_256, 0u);
+    MODECHECK(rows[0].pitch == 1792u);
+    MODECHECK(rows[1].pitch == 3328u);
+    MODECHECK(rows[2].pitch == 3200u);
+}
+
+/*
  * The mapping floor and retry ladder (issue 13). The table is the HD 3000
  * laptop's 1366x768 rows from its boot record: 1366x768x32 at a 5504-byte
  * pitch is 4227072 bytes, which rounds up to 0x410000.
@@ -1692,6 +1749,9 @@ unsigned int v9x_run_vbe_modes_tests(void)
     test_555_masks();
     test_highcolor_resolve();
     test_pitch_unaliased();
+    test_pitch_round_256();
+    test_pitch_by_rule();
+    test_rows_pitch_by_rule();
     test_map_retry();
     test_panel_rows();
     test_display_size();

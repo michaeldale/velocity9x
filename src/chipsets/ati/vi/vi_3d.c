@@ -1,6 +1,8 @@
 /*
  * AMD Carrizo (GFX8) PM4 streams; see include\velocity9x\vi_3d.h.
  */
+#include "velocity9x/gfx9_standard.h"
+#include "velocity9x/gfx9_zorder.h"
 #include "velocity9x/vi_3d.h"
 #include "velocity9x/vi_clear_state.h"
 #include "velocity9x/vi_shader.h"
@@ -61,6 +63,8 @@
 #define VI_VGT_MAX_VTX_INDX         0xa100ul
 /* UCONFIG registers. */
 #define VI_VGT_PRIMITIVE_TYPE       0xc242ul
+/* GFX9's VGT_INDEX_TYPE, 3090Ch (gfx9.json): INDEX_TYPE at 1:0. */
+#define VI_VGT_INDEX_TYPE_GFX9      0xc243ul
 
 /* Field values (gfx_8_0_sh_mask.h, _enum.h). */
 #define VI_WINDOW_OFFSET_DISABLE    0x80000000ul
@@ -198,6 +202,18 @@
 #define VI_STAGES_MAX_PRIMGRP_GFX9  (2ul << 15)
 /* CB_MRT0_EPITCH (gc_9_0_offset.h 1E8h): EPITCH, 15:0, the pitch less one. */
 #define VI_CB_MRT0_EPITCH_GFX9      0xa1e8ul
+/* GC 9's DB (gc_9_0_offset.h, _sh_mask.h): DB_DEPTH_SIZE (7h) X_MAX 13:0,
+ * Y_MAX 29:16; DB_Z_INFO (Eh) FORMAT 1:0 (Z_16 1, Z_24 2), SW_MODE 8:4 (0,
+ * linear), followed by STENCIL_INFO and the four bases, each with a _HI
+ * (address bits 47:40); DB_Z_INFO2 and DB_STENCIL_INFO2 (1Ah, 1Bh) EPITCH
+ * 15:0, the pitch less one. */
+#define VI_DB_DEPTH_SIZE_GFX9       0xa007ul
+#define VI_DB_Z_INFO2_GFX9          0xa01aul
+#define VI_Z_INFO_Z16_GFX9          1ul
+#define VI_Z_INFO_Z24_GFX9          2ul
+/* DB_STENCIL_INFO's FORMAT STENCIL_8, bit 0 (Mesa gfx9.json). */
+#define VI_STENCIL_INFO_S8_GFX9     1ul
+#define VI_Z_INFO_SW_MODE_SHIFT_GFX9 4
 
 /* Depth (gfx_8_0_sh_mask.h). DB_Z_INFO: FORMAT Z_16 (1) at 1:0,
  * TILE_SPLIT 15:13 and TILE_MODE_INDEX 22:20, both from GB_TILE_MODE5.
@@ -261,6 +277,9 @@
 /* T# word 3 POW2_PAD, bit 25: radeonsi sets it for a texture with more
  * than one level, the levels' layout then padded to powers of two. */
 #define VI_IMG_POW2_PAD             0x02000000ul
+#define VI_IMG_MAX_MIP_SHIFT_GFX9   28
+/* SQ_IMG_RSRC_WORD4's BC_SWIZZLE (31:29) BC_SWIZZLE_ZYXW, 4 (gfx9.json). */
+#define VI_IMG_BC_SWIZZLE_ZYXW_GFX9 (4ul << 29)
 /* v9x_vi_3d_mip_layout's measured steps (vi_3d.h). */
 #define VI_MIP_ROW_ALIGN            64ul
 #define VI_MIP_LEVEL_ALIGN          256ul
@@ -626,6 +645,11 @@ static void v9x_vi_3d_common_state(struct v9x_vi_pm4 *stream, v9x_u32 low,
     v9x_vi_context1(stream, VI_VGT_GS_MODE, 0ul);
 }
 
+static void v9x_vi_3d_depth_vi(struct v9x_vi_pm4 *stream, v9x_u32 base,
+                               v9x_u32 high, v9x_u32 pitch, v9x_u32 height,
+                               v9x_u32 linear, v9x_u32 z24,
+                               v9x_u32 stencil_low);
+
 /* A Z16 depth buffer, or a Z24 one with z24, of pitch x height in the 1D
  * depth tile mode. It follows the shared state's no-depth writes, so these
  * are the ones that hold. Without stencil_low the stencil stays invalid
@@ -639,8 +663,73 @@ static void v9x_vi_3d_depth(struct v9x_vi_pm4 *stream, v9x_u32 low,
                             v9x_u32 z24, v9x_u32 stencil_low,
                             v9x_u32 stencil_control)
 {
-    v9x_u32 values[9];
+    v9x_u32 values[10];
     v9x_u32 base = v9x_vi_address_256(low, high);
+    v9x_u32 index;
+
+    if (stream->gfx9) {
+        /* GFX9: SW_4KB_Z (gfx9_zorder.h, addrlib's smallest Z-order
+         * mode, no XOR), the caller's pitch and height block-aligned; or,
+         * with linear, SW_MODE 0, which the DB aliases rows of (M-VEYK4N
+         * boots 201-202) and which stays only for that measurement.
+         * Bases as radeonsi writes them, the stencil's naming the depth
+         * buffer while STENCIL_INFO is invalid. With stencil_low (a
+         * D24S8's plane, gfx9_zorder.h's v9x_gfx9_zorder_stencil):
+         * DB_STENCIL_INFO STENCIL_8 in the depth's SW_4KB_Z (Mesa
+         * ac_surface.c gives the stencil the depth's swizzle mode), its
+         * bases the plane, STENCIL_INFO2's EPITCH its pitch, 64-wide
+         * blocks, less one (Mesa ac_descriptors.c's GFX9 DS state). */
+        v9x_u32 stencil = stencil_low != 0ul
+                              ? v9x_vi_address_256(stencil_low, high)
+                              : base;
+        v9x_u32 stencil_pitch = pitch;
+        v9x_u32 block_width;
+        v9x_u32 block_height;
+
+        values[0] = z24 != 0ul ? VI_Z_INFO_Z24_GFX9 : VI_Z_INFO_Z16_GFX9;
+        if (linear == 0ul) {
+            values[0] |= V9X_GFX9_SW_4KB_Z << VI_Z_INFO_SW_MODE_SHIFT_GFX9;
+        }
+        values[1] = 0ul;
+        if (stencil_low != 0ul &&
+            v9x_gfx9_zorder_block(0ul, &block_width, &block_height) !=
+                V9X_FALSE) {
+            values[1] = VI_STENCIL_INFO_S8_GFX9 |
+                        (V9X_GFX9_SW_4KB_Z << VI_Z_INFO_SW_MODE_SHIFT_GFX9);
+            stencil_pitch = (pitch + block_width - 1ul) & ~(block_width - 1ul);
+        }
+        for (index = 2ul; index < 10ul; index += 2ul) {
+            values[index] = (index == 4ul || index == 8ul) ? stencil : base;
+            values[index + 1ul] = (high >> 8) & 0xfful;
+        }
+        v9x_vi_pm4_set_context(stream, VI_DB_Z_INFO_GFX9, values, 10ul);
+        v9x_vi_context1(stream, VI_DB_DEPTH_SIZE_GFX9,
+                        (pitch - 1ul) | ((height - 1ul) << 16));
+        values[0] = pitch - 1ul;
+        values[1] = stencil_pitch - 1ul;
+        v9x_vi_pm4_set_context(stream, VI_DB_Z_INFO2_GFX9, values, 2ul);
+    } else {
+        v9x_vi_3d_depth_vi(stream, base, high, pitch, height, linear, z24,
+                           stencil_low);
+    }
+    v9x_vi_context1(stream, VI_DB_DEPTH_VIEW, 0ul);
+    v9x_vi_context1(stream, VI_DB_HTILE_DATA_BASE, 0ul);
+    v9x_vi_context1(stream, VI_DB_RENDER_CONTROL,
+                    VI_RENDER_CONTROL_NO_COMPRESS);
+    v9x_vi_context1(stream, VI_DB_RENDER_OVERRIDE, VI_RENDER_OVERRIDE_NO_HI);
+    v9x_vi_context1(stream, VI_DB_DEPTH_CONTROL,
+                    VI_DEPTH_CONTROL_Z_ENABLE |
+                    (write != 0ul ? VI_DEPTH_CONTROL_Z_WRITE : 0ul) |
+                    VI_DEPTH_CONTROL_ZFUNC(func) | stencil_control);
+}
+
+/* v9x_vi_3d_depth's GFX6-8 register block: DB_DEPTH_INFO .. DEPTH_SLICE. */
+static void v9x_vi_3d_depth_vi(struct v9x_vi_pm4 *stream, v9x_u32 base,
+                               v9x_u32 high, v9x_u32 pitch, v9x_u32 height,
+                               v9x_u32 linear, v9x_u32 z24,
+                               v9x_u32 stencil_low)
+{
+    v9x_u32 values[9];
 
     if (stream->gfx6) {
         values[0] = VI_DEPTH_INFO_GFX6;
@@ -671,15 +760,6 @@ static void v9x_vi_3d_depth(struct v9x_vi_pm4 *stream, v9x_u32 low,
     values[7] = (pitch / 8ul - 1ul) | ((height / 8ul - 1ul) << 11);
     values[8] = (pitch * height) / 64ul - 1ul;
     v9x_vi_pm4_set_context(stream, VI_DB_DEPTH_INFO, values, 9ul);
-    v9x_vi_context1(stream, VI_DB_DEPTH_VIEW, 0ul);
-    v9x_vi_context1(stream, VI_DB_HTILE_DATA_BASE, 0ul);
-    v9x_vi_context1(stream, VI_DB_RENDER_CONTROL,
-                    VI_RENDER_CONTROL_NO_COMPRESS);
-    v9x_vi_context1(stream, VI_DB_RENDER_OVERRIDE, VI_RENDER_OVERRIDE_NO_HI);
-    v9x_vi_context1(stream, VI_DB_DEPTH_CONTROL,
-                    VI_DEPTH_CONTROL_Z_ENABLE |
-                    (write != 0ul ? VI_DEPTH_CONTROL_Z_WRITE : 0ul) |
-                    VI_DEPTH_CONTROL_ZFUNC(func) | stencil_control);
 }
 
 /* The stencil's DB_DEPTH_CONTROL bits for v9x_vi_3d_depth, and its ops and
@@ -854,8 +934,19 @@ static void v9x_vi_3d_draw_and_fence(struct v9x_vi_pm4 *stream, v9x_u32 prim,
     v9x_vi_pm4_put(stream, V9X_VI_PACKET3(V9X_VI_P3_NUM_INSTANCES, 0ul));
     v9x_vi_pm4_put(stream, 1ul);
     if (index_count != 0ul) {
-        v9x_vi_pm4_put(stream, V9X_VI_PACKET3(V9X_VI_P3_INDEX_TYPE, 0ul));
-        v9x_vi_pm4_put(stream, VI_INDEX_TYPE_16);
+        /* GFX9 has no INDEX_TYPE packet (Mesa sid.h: GFX6-8): its index
+         * type is VGT_INDEX_TYPE, uconfig 3090Ch (gfx9.json), written as
+         * VGT_PRIMITIVE_TYPE is, which the Cezanne draws by. radeonsi
+         * uses SET_UCONFIG_REG_INDEX there only for CP firmware 26 and
+         * later, falling back to this. */
+        if (stream->gfx9) {
+            v9x_vi_pm4_set_uconfig(stream, VI_VGT_INDEX_TYPE_GFX9,
+                                   VI_INDEX_TYPE_16);
+        } else {
+            v9x_vi_pm4_put(stream,
+                           V9X_VI_PACKET3(V9X_VI_P3_INDEX_TYPE, 0ul));
+            v9x_vi_pm4_put(stream, VI_INDEX_TYPE_16);
+        }
         v9x_vi_pm4_put(stream, V9X_VI_PACKET3(V9X_VI_P3_DRAW_INDEX_2, 4ul));
         v9x_vi_pm4_put(stream, index_count);
         v9x_vi_pm4_put(stream, index_low);
@@ -1300,7 +1391,8 @@ static void v9x_vi_3d_texture_descriptors(const struct v9x_vi_tl_draw *draw,
              ((draw->texture_base_level & 0xful) << 12) |
              ((draw->texture_last_level & 0xful) << 16) |
              ((draw->texture_tile_mode_index & 0x1ful) << 20) |
-             (draw->texture_last_level != 0ul ? VI_IMG_POW2_PAD : 0ul) |
+             (draw->texture_last_level != 0ul && draw->texture_gfx9 == 0ul
+                  ? VI_IMG_POW2_PAD : 0ul) |
              ((draw->texture_cube != 0ul
                    ? VI_IMG_TYPE_CUBE
                    : (draw->texture_volume != 0ul ? VI_IMG_TYPE_3D
@@ -1309,8 +1401,33 @@ static void v9x_vi_3d_texture_descriptors(const struct v9x_vi_tl_draw *draw,
     if (draw->texture_volume != 0ul && draw->texture_depth != 0ul) {
         out[4] |= (draw->texture_depth - 1ul) & VI_IMG_DEPTH_MASK;
     }
-    if (draw->texture_cube != 0ul) {
+    /* A cube's last array slice: VI's LAST_ARRAY, word 5's 25:13; GFX9's
+     * DEPTH, word 4's 12:0, which there holds the last layer, its word 5
+     * having ARRAY_PITCH and the metadata fields at 25:13 (Mesa
+     * ac_descriptors.c, gfx9.json). */
+    if (draw->texture_cube != 0ul && draw->texture_gfx9 != 0ul) {
+        out[4] |= V9X_VI_CUBE_FACES - 1ul;
+    } else if (draw->texture_cube != 0ul) {
         out[5] = (V9X_VI_CUBE_FACES - 1ul) << VI_IMG_LAST_ARRAY_SHIFT;
+    }
+    /* GFX9: MAX_MIP, word 5's 31:28 (gfx9.json), where VI has
+     * LAST_ARRAY's neighbours; GFX9 has no POW2_PAD (above). And
+     * BC_SWIZZLE, word 4's 31:29: GFX9 passes the border colour through
+     * DST_SEL, which VI does not, so the selects that swap X and Z take
+     * ZYXW to undo it for the border (Mesa ac_descriptors.c's
+     * ac_border_color_swizzle; M-VEYK4N read the pixel shader path's
+     * border red for blue without it, boot 222). */
+    if (draw->texture_gfx9 != 0ul) {
+        /* MAX_MIP is the chain as placed, which a DXT chain placed whole
+         * holds more of than the draw samples (texture_max_mip). */
+        out[5] |= ((draw->texture_max_mip != 0ul ? draw->texture_max_mip
+                                                 : draw->texture_last_level) &
+                   0xful)
+                  << VI_IMG_MAX_MIP_SHIFT_GFX9;
+        if (swizzle == VI_IMG_SWIZZLE_RGBA ||
+            swizzle == VI_IMG_SWIZZLE_RGBA_OPAQUE) {
+            out[4] |= VI_IMG_BC_SWIZZLE_ZYXW_GFX9;
+        }
     }
     out[8] = v9x_vi_3d_sampler_word0(draw);
     /* MAX_LOD in u4.8 at 23:12: the last level; MIN_LOD 0. */
@@ -1332,6 +1449,17 @@ void v9x_vi_3d_texture_sharps(const struct v9x_vi_tl_draw *draw,
                               v9x_u32 out[V9X_VI_TEXTURE_SHARP_DWORDS])
 {
     v9x_vi_3d_texture_descriptors(draw, out);
+}
+
+/* The VS reads through a V# (MUBUF): every GFX6 VS, and a GFX8 or GFX9
+ * one the draw names (vertex_resource, vi_3d.h). Their V# words are SI's
+ * where these draws set them: SQ_BUF_RSRC_WORD1's STRIDE 29:16 and
+ * WORD3's DST_SEL, NUM_FORMAT and DATA_FORMAT in 18:0, in Mesa's
+ * gfx8.json and gfx9.json alike. */
+static int v9x_vi_3d_vertex_resource(const struct v9x_vi_pm4 *stream,
+                                     const struct v9x_vi_tl_draw *draw)
+{
+    return stream->gfx6 || draw->vertex_resource != 0ul;
 }
 
 v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
@@ -1386,7 +1514,11 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
           draw->texture_width > VI_IMG_MAX_SIZE ||
           draw->texture_height == 0ul ||
           draw->texture_height > VI_IMG_MAX_SIZE ||
-          draw->texture_pitch < draw->texture_width ||
+          /* GFX9's pitch field is addrlib's epitch (texture_gfx9): a
+           * linear chain's rows, a 4096 x 4 chain's 17 fewer than its
+           * width. */
+          (draw->texture_pitch < draw->texture_width &&
+           draw->texture_gfx9 == 0ul) ||
           draw->texture_pitch > VI_IMG_MAX_SIZE ||
           draw->texture_address > V9X_VI_TEX_ADDRESS_BORDER ||
           draw->texture_address_v > V9X_VI_TEX_ADDRESS_BORDER ||
@@ -1401,25 +1533,46 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
           draw->scissor_bottom > draw->height)) ||
         draw->params > VI_MAX_PARAMS || draw->target_swap > 3ul ||
         (draw->vertex_stride != 0ul &&
-         (!stream->gfx6 || (draw->vertex_stride & 3ul) != 0ul ||
+         (!v9x_vi_3d_vertex_resource(stream, draw) ||
+          (draw->vertex_stride & 3ul) != 0ul ||
           draw->vertex_stride > VI_GFX6_STRIDE_MAX)) ||
         ((draw->ps_table_low & 3ul) != 0ul) ||
-        /* GFX9: depth and stencil use VI's DB layout, which GC 9 changed;
-         * refused until ported and measured (docs\plans\ati-cezanne-gfx9-
-         * 3d.md Phase 3). A texture only linear, one level, 2D, no
-         * anisotropy or border table: GFX9's T# keeps VI's fields where VI
+        /* GFX9: depth in GC 9's DB layout (v9x_vi_3d_depth), SW_4KB_Z or
+         * with depth_linear SW_MODE 0; stencil only as a D24S8's plane
+         * over SW_4KB_Z (Phase 5b slice b of docs\plans\
+         * ati-cezanne-gfx9-3d.md). A texture
+         * only linear, one level unless its T# is in GFX9's layout
+         * (texture_gfx9: addrlib's stacked linear chain), 2D; anisotropy
+         * as VI's, GFX9's S# keeping its fields where VI has them
+         * (gfx9.json SQ_IMG_SAMP_WORD0 and WORD2; Mesa builds both
+         * alike). A border table as VI's: GFX9's TA_BC_BASE_ADDR is
+         * the same context register (Linux gc_9_0_offset.h 0020h) with a
+         * _HI (0021h) for bits 47:40, which our 40-bit addresses leave 0,
+         * and S# word 3's BORDER_COLOR_PTR and _TYPE where VI has them
+         * (Mesa gfx9.json). GFX9's T# keeps VI's fields where VI
          * has them (Mesa sid.h), word 3's 24:20 being SW_MODE, 0 for
-         * linear, where VI has the tile index; mipmaps, tiling, cubes and
-         * volumes lay out differently and are refused. */
+         * linear, where VI has the tile index; mipmaps, cubes and
+         * volumes lay out differently, so they take texture_gfx9's T#
+         * (d3d_vi_map.c's GFX9 post-pass). DXT only in SW_4KB_S with that
+         * T#, GFX9 sampling no linear BC (addrlib; gfx9_standard.h), and
+         * no other tiling. */
         (stream->gfx9 &&
-         (draw->depth_low != 0ul || draw->stencil_low != 0ul ||
-          draw->border_low != 0ul ||
+         ((draw->stencil_low != 0ul &&
+           (draw->depth_linear != 0ul || draw->depth_32 == 0ul)) ||
           (draw->texture_low != 0ul &&
-           (draw->texture_tile_mode_index != 0ul ||
-            draw->texture_last_level != 0ul || draw->texture_cube != 0ul ||
-            draw->texture_volume != 0ul || draw->texture_aniso != 0ul)))) ||
+           ((V9X_VI_IMG_FORMAT_IS_BC(format)
+                 ? (draw->texture_tile_mode_index != V9X_GFX9_SW_4KB_S ||
+                    draw->texture_gfx9 == 0ul ||
+                    draw->texture_max_mip > 15ul ||
+                    draw->texture_max_mip < draw->texture_last_level)
+                 : draw->texture_tile_mode_index != 0ul) ||
+            (draw->texture_gfx9 == 0ul &&
+             (draw->texture_last_level != 0ul ||
+              draw->texture_cube != 0ul ||
+              draw->texture_volume != 0ul)))))) ||
         (draw->vertex1_low != 0ul &&
-         (!stream->gfx6 || (draw->vertex1_low & 3ul) != 0ul ||
+         (!v9x_vi_3d_vertex_resource(stream, draw) ||
+          (draw->vertex1_low & 3ul) != 0ul ||
           draw->vertex1_stride == 0ul || (draw->vertex1_stride & 3ul) != 0ul ||
           draw->vertex1_stride > VI_GFX6_STRIDE_MAX)) ||
         (draw->ps_table_low != 0ul && draw->texture_low != 0ul)) {
@@ -1537,8 +1690,9 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
     /* The VS's two user SGPRs are the vertex buffer's address; the PS has
      * the texture's descriptors or nothing (vi_shader.h). GFX6 has no
      * FLAT: its TL VS (si_shader.h) loads through MUBUF, so its four user
-     * SGPRs are a V# over the vertices. */
-    if (stream->gfx6) {
+     * SGPRs are a V# over the vertices. A GFX9 draw with vertex_resource
+     * runs si_shader.h's GFX9 MUBUF programs over the same V#. */
+    if (v9x_vi_3d_vertex_resource(stream, draw)) {
         vs_sgprs = draw->vertex1_low != 0ul ? 8ul : 4ul;
         v9x_vi_3d_program(stream, VI_SPI_SHADER_PGM_RSRC3_VS, 1, draw->vs_low,
                           draw->shader_high,
@@ -1550,16 +1704,27 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
         values[2] = draw->vertex_count * V9X_VI_TL_VERTEX_BYTES;
         values[3] = VI_GFX6_TL_RESOURCE_WORD3;
         /* A strided V# for an IDXEN VS (si_shader.h's wide VS): STRIDE at
-         * word 1 29:16, NUM_RECORDS then in vertices. */
+         * word 1 29:16, NUM_RECORDS then in vertices on GFX6 and GFX9.
+         * GFX8's VMEM loads count it in bytes unless SWIZZLE_ENABLE is
+         * set, whatever the STRIDE (radeonsi si_make_buffer_descriptor);
+         * in vertices, every record but the first read 0 there (V9XD32
+         * T12 on the t630, 2026-12-19). */
         if (draw->vertex_stride != 0ul) {
             values[1] |= draw->vertex_stride << 16;
             values[2] = draw->vertex_count;
+            if (!stream->gfx6 && !stream->gfx9) {
+                values[2] *= draw->vertex_stride;
+            }
         }
-        /* The second stream's V#, strided, records in vertices. */
+        /* The second stream's V#, strided, its records counted as the
+         * first's. */
         values[4] = draw->vertex1_low;
         values[5] = (draw->vertex1_high & VI_GFX6_RESOURCE_HIGH_MASK) |
                     (draw->vertex1_stride << 16);
         values[6] = draw->vertex_count;
+        if (!stream->gfx6 && !stream->gfx9) {
+            values[6] *= draw->vertex1_stride;
+        }
         values[7] = VI_GFX6_TL_RESOURCE_WORD3;
         v9x_vi_pm4_set_sh(stream, VI_SPI_SHADER_USER_DATA_VS, values,
                           vs_sgprs);

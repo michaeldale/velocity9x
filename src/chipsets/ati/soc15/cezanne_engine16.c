@@ -35,9 +35,20 @@
 #include "velocity9x/hw16.h"
 #include "velocity9x/engine_abi.h"
 #include "velocity9x/leaf16.h"
+#include "velocity9x/psp12.h"
 
 /* The register window and the engine window, as the mini-VDD maps them and
  * eng_soc15.c requires them. */
+/* ati_wc16.c: the CP window's PAT cover, when the frame buffer took that
+ * route (as Carrizo's, carrizo_hw16.c). */
+extern unsigned long V9X_LEAF_FAR v9x_ati_write_combine_window_leaf(
+    unsigned long linear, unsigned long bytes);
+
+/* ati_hw16.c: the PAT write-combining fallback the WC rows name. */
+void v9x_ati_write_combine(unsigned long linear, unsigned long bytes,
+                           unsigned short mtrr_reason,
+                           void (*write)(const char *key, const char *value));
+
 #define V9X_CEZANNE_MMIO_BYTES   0x00080000ul
 #define V9X_CEZANNE_WINDOW_BYTES 0x00400000ul
 
@@ -105,17 +116,30 @@ void V9X_LEAF_FAR v9x_cezanne_fill_engine_leaf(
 
     /* SDMA0 for fill and copy (eng_soc15.c), which loads the microcode
      * through the PSP the first time it validates; until then, and if
-     * that fails, DirectDraw stays on the CPU. Nothing is
-     * write-combined (cezanne_hw16.c). */
+     * that fails, DirectDraw stays on the CPU. */
     v9x_cezanne_engine_state = "claimed";
     *control_linear_base = mmio;
     *mapped_aperture_bytes = V9X_CEZANNE_MMIO_BYTES;
     *engine_type = V9X_DD_ENGINE_TYPE_ATI_SOC15;
     /* Flips through HUBP0 (soc15_scanout.c), which declines them unless
-     * HUBP0 scans the heap where the HAL expects it. */
+     * HUBP0 scans the heap where the HAL expects it. Direct3D on the
+     * graphics CP the HAL leaves running (Phase 5 of docs\plans\
+     * ati-cezanne-gfx9-3d.md): the VI device in GFX9 mode, whose every
+     * batch is refused while the CP is not running (vi_cp.c). Its word
+     * stays "not-advertised", as Carrizo's, which grants it the same way.
+     * DDI 8 as the Oland's (oland_engine16.c), for its pixel shaders.
+     * It hung the CP at boot 214 because d3d_vi.c rewrote every built
+     * pixel shader into SI words, which GFX9 runs as other instructions
+     * (docs\decisions\2026-12-19-cezanne-dx9-device-first-run.md). */
     *engine_caps = V9X_DD_ENGINE_CAP_SOLID_FILL |
                    V9X_DD_ENGINE_CAP_SCREEN_COPY |
-                   V9X_DD_ENGINE_CAP_FLIP;
+                   V9X_DD_ENGINE_CAP_FLIP |
+                   V9X_DD_ENGINE_CAP_D3D | V9X_DD_ENGINE_CAP_D3D_DDI8;
+    /* The CP's window (ring, vertex arena, shader copies) write-combined
+     * as the frame buffer is, by PAT under the BIOS's UC range (the row's
+     * fallback): uncached, GTA San Andreas spent 22% of a profile in the
+     * arena's stores (M-VEYK4N, boot 256). */
+    (void)v9x_ati_write_combine_window_leaf(ring, bytes);
     *ring_linear_base = ring;
     *ring_bytes = bytes;
 }
@@ -178,11 +202,29 @@ const V9X_HW16_DEVICE v9x_soc15_cezanne_device = {
     0,                      /* enable_aperture */
     v9x_cezanne_fill_engine,
     0u,                     /* framebuffer_bar: BAR0 */
-    0u,                     /* packed_pitch */
-    0ul,                    /* map_bytes: the family's 16 MiB */
+    /* DCN 2.1 scans 256-byte rows: ReBIOS's 800x600x16 (1664) and
+     * 1600x1200x16 (3200) sheared (docs\decisions\
+     * 2026-12-18-cezanne-scanout-pitch-256.md). */
+    V9X_HW16_PITCH_ROUND_256,
+    /* map_bytes: the carve-out up to the TMR (psp12.h), 236 MiB inside
+     * BAR0's 256 MiB, which the CPU reaches up to the CP's window at
+     * 240 MiB on this card; the heap takes all of it
+     * (v9x_ati_measure_video_memory). The family's 16 MiB held the heap
+     * to that, and VBE says 48 of a 512 MiB carve-out
+     * (docs\issues\2026-12-19-cezanne-gta-sa-quits-before-menu.md). A
+     * refused mapping is halved by enable16.c's tier-0 retry and the heap
+     * follows it. */
+    V9X_PSP12_TMR_CARVEOUT_OFFSET,
     0,                      /* engine_reserve_offset */
-    0u,                     /* write_combine: nothing written */
-    0,                      /* write_combine_fallback */
+    /* The 256 MiB from BAR0, the CP's window at 240 MiB included, as
+     * Carrizo's. This BIOS covers E0000000 up with an explicit UC MTRR
+     * (V9XBOOT.INI Mtrr0=e0000000 e0000800, MtrrWrite=refused), so the
+     * PAT fallback write-combines the mapping. Uncached, GTA San Andreas
+     * spent ~90% of a profile writing textures and draw data into it
+     * (M-VEYK4N boot 256; docs\issues\2026-12-19-cezanne-gta-sa-quits-
+     * before-menu.md). */
+    V9X_HW16_WC_BAR256,
+    v9x_ati_write_combine,  /* write_combine_fallback: PAT (ati_hw16.c) */
     /* GDI on the CPU, in the shadow, as the vbe package runs this chip. */
     V9X_HW16_SCREEN_SHADOW
 };

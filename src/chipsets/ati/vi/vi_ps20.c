@@ -275,6 +275,8 @@ typedef struct v9x_vi_ps20_gen {
     v9x_u32 s_al;
     /* 3.0's c32 up: the SGPR pair a window load's address goes in. */
     v9x_u32 s_high;
+    /* desc->gfx9: v#[aL] through GPR index mode. */
+    v9x_u32 gfx9;
 } V9X_VI_PS20_GEN;
 
 /* What a program reads and writes, found before anything is emitted. */
@@ -661,7 +663,9 @@ static v9x_u32 v9x_vi_ps20_register(V9X_VI_PS20_GEN *gen,
          * read of M0 as before a v_interp, then v_movrels_b32 reads the
          * VGPR M0 past v#'s channel (the scan checked the run) into the
          * next of the four scratch VGPRs, so one instruction's sources
-         * do not meet. */
+         * do not meet. GFX9 has no v_movrels: s_set_gpr_idx_on M0, SRC0
+         * (M0[7:0] is already the index), a v_mov_b32 whose source is
+         * read that many VGPRs on, s_set_gpr_idx_off (vi_shader.h). */
         if (gen->sm3 != 0ul && reg->rel != 0u) {
             v9x_u32 scratch = V9X_VI_PS20_R_MOD + gen->mod_next;
 
@@ -675,6 +679,18 @@ static v9x_u32 v9x_vi_ps20_register(V9X_VI_PS20_GEN *gen,
                                               gen->s_al, gen->s_al));
             v9x_vi_ps20_put1(gen, V9X_VI_SOP2(V9X_VI_SOP2_ADD_U32, V9X_VI_M0,
                                               V9X_VI_M0, V9X_VI_M0));
+            if (gen->gfx9 != 0ul) {
+                v9x_vi_ps20_put1(gen, V9X_VI_SOPC(V9X_VI_SOPC_SET_GPR_IDX_ON,
+                                                  V9X_VI_M0,
+                                                  V9X_VI_GPR_IDX_SRC0));
+                v9x_vi_ps20_put1(gen, v9x_vi_vop1(
+                    V9X_VI_VOP1_MOV_B32, scratch,
+                    V9X_VI_VGPR(v9x_vi_ps20_param_vgpr(
+                                    gen->input_param[index]) + ch)));
+                v9x_vi_ps20_put1(gen, V9X_VI_SOPP(
+                    V9X_VI_SOPP_OP_SET_GPR_IDX_OFF, 0ul));
+                return V9X_VI_VGPR(scratch);
+            }
             v9x_vi_ps20_put1(gen, v9x_vi_s_nop(0ul));
             v9x_vi_ps20_put1(gen, v9x_vi_vop1(
                 V9X_VI_VOP1_MOVRELS_B32, scratch,
@@ -3634,6 +3650,7 @@ v9x_status v9x_vi_ps20_build(v9x_u32 *words, v9x_u32 capacity,
         gen.s_bool[i] = V9X_VI_PS20_NONE;
     }
     gen.projected = desc->projected;
+    gen.gfx9 = desc->gfx9;
     gen.redirect = 0ul;
     gen.mod_next = 0ul;
     /* PixelShader1xMaxValue, 1 when the caller gives none, as the

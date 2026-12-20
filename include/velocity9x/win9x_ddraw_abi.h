@@ -146,6 +146,23 @@ typedef void (FAR PASCAL *V9X_DD_CODE_PTR)();
  * (DDERR_NOCOLORKEYHW); see blt_key.h. */
 #define V9X_DDCAPS_COLORKEY          0x00400000ul
 #define V9X_DDCKEYCAPS_SRCBLT        0x00000200ul
+/* Overlays (DDRAW.H): the driver shows overlay surfaces, stretched, with
+ * their stride aligned to dwAlignStrideAlign. Claimed only for the
+ * Cezanne's DCN 2.1 (dd16.c). */
+#define V9X_DDCAPS_ALIGNSTRIDE       0x00000020ul
+#define V9X_DDCAPS_OVERLAY           0x00000800ul
+#define V9X_DDCAPS_OVERLAYSTRETCH    0x00004000ul
+#define V9X_DDSCAPS_OVERLAY          0x00000080ul
+/* dwFXCaps (DDRAW.H): overlays stretched and shrunk by any factor along
+ * each axis. Without them the runtime fails a stretched UpdateOverlay
+ * with DDERR_NOSTRETCHHW before the driver sees it (M-VEYK4N boot 246). */
+#define V9X_DDFXCAPS_OVERLAYSHRINKX  0x00080000ul
+#define V9X_DDFXCAPS_OVERLAYSHRINKY  0x00200000ul
+#define V9X_DDFXCAPS_OVERLAYSTRETCHX 0x00800000ul
+#define V9X_DDFXCAPS_OVERLAYSTRETCHY 0x02000000ul
+/* IDirectDrawSurface::UpdateOverlay's dwFlags (DDRAW.H DDOVER_*). */
+#define V9X_DDOVER_HIDE              0x00000200ul
+#define V9X_DDOVER_SHOW              0x00004000ul
 /* DDRAW.H:1840, a dwCaps2 bit: video-memory surfaces may be wider than the
  * primary. */
 #define V9X_DDCAPS2_WIDESURFACES     0x00001000ul
@@ -194,6 +211,8 @@ typedef void (FAR PASCAL *V9X_DD_CODE_PTR)();
 #define V9X_DDHAL_SURFCB32_ADDATTACHEDSURFACE 0x00000080ul
 #define V9X_DDHAL_SURFCB32_GETBLTSTATUS  0x00000100ul
 #define V9X_DDHAL_SURFCB32_GETFLIPSTATUS 0x00000200ul
+#define V9X_DDHAL_SURFCB32_UPDATEOVERLAY 0x00000400ul
+#define V9X_DDHAL_SURFCB32_SETOVERLAYPOSITION 0x00000800ul
 
 #define V9X_DDFLIP_NOVSYNC           0x00000008ul
 #define V9X_DDFLIP_DONOTWAIT         0x00000020ul
@@ -898,6 +917,9 @@ typedef char v9x_assert_misc2_size[
 #define V9X_D3DTSS_MIPFILTER              18ul
 #define V9X_D3DTSS_MIPMAPLODBIAS          19ul
 #define V9X_D3DTSS_MAXANISOTROPY          21ul
+/* d3d8types.h: MULTIPLYADD's and LERP's third arguments, DDI 8 on. */
+#define V9X_D3DTSS_COLORARG0              26ul
+#define V9X_D3DTSS_ALPHAARG0              27ul
 /* D3DTFN_ANISOTROPIC (d3dtypes.h), D3DTEXF_ANISOTROPIC's value too. */
 #define V9X_D3DTFN_ANISOTROPIC             3ul
 /* Slice 5f3's caps (d3d9caps.h): D3DPRASTERCAPS_ANISOTROPY,
@@ -948,6 +970,9 @@ typedef char v9x_assert_misc2_size[
 #define V9X_D3DTEXOPCAPS_MODULATE         0x00000008ul
 #define V9X_D3DTEXOPCAPS_ADD              0x00000040ul
 #define V9X_D3DTEXOPCAPS_BLENDTEXTUREALPHA 0x00001000ul
+/* D3DTOP_BLENDFACTORALPHA (14) and MULTIPLYADD (25, d3d8caps.h). */
+#define V9X_D3DTEXOPCAPS_BLENDFACTORALPHA 0x00002000ul
+#define V9X_D3DTEXOPCAPS_MULTIPLYADD      0x01000000ul
 /* D3DTOP_BUMPENVMAP (22), BUMPENVMAPLUMINANCE (23) and DOTPRODUCT3 (24). */
 #define V9X_D3DTEXOPCAPS_BUMPENVMAP       0x00200000ul
 #define V9X_D3DTEXOPCAPS_BUMPENVMAPLUMINANCE 0x00400000ul
@@ -1685,6 +1710,38 @@ typedef struct v9x_ddhal_setcolorkeydata {
     DWORD ddRVal;
     DWORD SetColorKey;
 } V9X_DDHAL_SETCOLORKEYDATA;
+
+/*
+ * DDHAL_UPDATEOVERLAYDATA (DDK ddrawi.h): the destination (the primary) and
+ * source (the overlay) surfaces, each with its RECTL, the DDOVER_* flags and
+ * a DDOVERLAYFX (fourteen DWORDs: size, alpha fields, the destination and
+ * source colour keys, DDFX and flags), then the result and the entry.
+ */
+#define V9X_DDOVERLAYFX_DWORDS 14
+
+typedef struct v9x_ddhal_updateoverlaydata {
+    DWORD lpDD;
+    V9X_DD_SURFACE_LCL *lpDDDestSurface;
+    LONG rDest[4];
+    V9X_DD_SURFACE_LCL *lpDDSrcSurface;
+    LONG rSrc[4];
+    DWORD dwFlags;
+    DWORD overlayFX[V9X_DDOVERLAYFX_DWORDS];
+    DWORD ddRVal;
+    DWORD UpdateOverlay;
+} V9X_DDHAL_UPDATEOVERLAYDATA;
+
+/* DDHAL_SETOVERLAYPOSITIONDATA (DDK ddrawi.h): the overlay's new top left
+ * on the destination, its size kept. */
+typedef struct v9x_ddhal_setoverlaypositiondata {
+    DWORD lpDD;
+    V9X_DD_SURFACE_LCL *lpDDSrcSurface;
+    V9X_DD_SURFACE_LCL *lpDDDestSurface;
+    LONG lXPos;
+    LONG lYPos;
+    DWORD ddRVal;
+    DWORD SetOverlayPosition;
+} V9X_DDHAL_SETOVERLAYPOSITIONDATA;
 
 typedef struct v9x_ddhal_bltdata {
     DWORD lpDD;
@@ -5019,6 +5076,17 @@ typedef struct v9x_dd_shared {
      * within ABI 2026112001.
      */
     DWORD engine_firmware;
+    /*
+     * The page a program holding exclusive mode last flipped on screen
+     * (0 for the GDI page, and whenever no program holds it), and a count
+     * of its flips: written by the HAL at each flip, FlipToGDISurface and
+     * exclusive-mode change; read by shadow16.c when GDI draws, so that GDI
+     * drawing on under a program that has stopped flipping is copied to
+     * the page on screen (velocity9x\shadow.h, v9x_shadow_redirect_draw).
+     * Appended 2026-12-20 within ABI 2026112001.
+     */
+    DWORD present_front_offset;
+    DWORD present_flip_serial;
 } V9X_DD_SHARED;
 
 /* engine_firmware: 0 not tried this session. */

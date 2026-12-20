@@ -153,6 +153,13 @@ typedef struct v9x_hw16_device {
      * Haswell chip sets it: intel-gma unaliases for Gen3, and Haswell's
      * tier-0 desktop was measured at the packed pitch with 4F06h never
      * called (docs\decisions\2026-10-17-haswell-tier0-enable-ok.md).
+     *
+     * V9X_HW16_PITCH_ROUND_256 (2), in any family: scan every mode out at
+     * its pitch rounded up to 256 bytes (v9x_mode_pitch_round_256), set
+     * through 4F06h at Enable. The Cezanne sets it: its DCN sheared the two
+     * ReBIOS modes whose pitch is not a 256-byte multiple
+     * (docs\decisions\2026-12-18-cezanne-scanout-pitch-256.md). The field
+     * keeps its name so no initialiser changes.
      */
     unsigned short packed_pitch;
 
@@ -265,6 +272,9 @@ typedef struct v9x_hw16_device {
  * 2026-11-18-gcn-batch-cost.md). */
 #define V9X_HW16_WC_BAR256      3u
 #define V9X_HW16_WC_BAR256_BYTES 0x10000000ul
+
+/* V9X_HW16_DEVICE.packed_pitch: round every mode's pitch up to 256 bytes. */
+#define V9X_HW16_PITCH_ROUND_256 2u
 
 /* V9X_HW16_DEVICE.screen_shadow: this chip's GDI draws into the shadow. */
 #define V9X_HW16_SCREEN_SHADOW  1u

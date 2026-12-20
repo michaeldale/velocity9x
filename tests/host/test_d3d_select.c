@@ -145,6 +145,10 @@ static void test_every_engine_type(void)
           V9X_DD_ENGINE_CAP_SOLID_FILL | V9X_DD_ENGINE_CAP_SCREEN_COPY,
           V9X_D3D_SELECT_NONE },
         { 1, V9X_DD_ENGINE_TYPE_ATI_VI, V9X_DD_ENGINE_CAP_D3D,
+          V9X_D3D_SELECT_VI_CARRIZO },
+        /* Mullins: the plain VI device, named by its identity bit. */
+        { 1, V9X_DD_ENGINE_TYPE_ATI_VI,
+          V9X_DD_ENGINE_CAP_D3D | V9X_DD_ENGINE_CAP_VI_MULLINS,
           V9X_D3D_SELECT_VI },
         /* The Oland: its own limits, two stages. */
         { 1, V9X_DD_ENGINE_TYPE_ATI_VI,
@@ -153,6 +157,19 @@ static void test_every_engine_type(void)
         { 0, V9X_DD_ENGINE_TYPE_ATI_VI, V9X_DD_ENGINE_CAP_D3D,
           V9X_D3D_SELECT_NONE },
         { 1, V9X_DD_ENGINE_TYPE_ATI_VI, V9X_DD_ENGINE_CAP_D3D_SOFTWARE,
+          V9X_D3D_SELECT_SOFTWARE },
+        /* The Cezanne: SDMA and flips alone select nothing; CAP_D3D, the
+         * CP left running, selects the VI device's GFX9 table; software
+         * still wins. */
+        { 1, V9X_DD_ENGINE_TYPE_ATI_SOC15,
+          V9X_DD_ENGINE_CAP_SOLID_FILL | V9X_DD_ENGINE_CAP_SCREEN_COPY |
+              V9X_DD_ENGINE_CAP_FLIP,
+          V9X_D3D_SELECT_NONE },
+        { 1, V9X_DD_ENGINE_TYPE_ATI_SOC15, V9X_DD_ENGINE_CAP_D3D,
+          V9X_D3D_SELECT_VI_GFX9 },
+        { 0, V9X_DD_ENGINE_TYPE_ATI_SOC15, V9X_DD_ENGINE_CAP_D3D,
+          V9X_D3D_SELECT_NONE },
+        { 1, V9X_DD_ENGINE_TYPE_ATI_SOC15, V9X_DD_ENGINE_CAP_D3D_SOFTWARE,
           V9X_D3D_SELECT_SOFTWARE },
         /* The RIVA 128: the 2D engine alone selects nothing; CAP_D3D
          * selects the D3D object's engine; software still wins. */

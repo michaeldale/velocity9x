@@ -184,6 +184,8 @@ void v9x_d3d_ps_forget(V9X_D3D_PS_SHADER *table, v9x_u32 slots,
  *     then multiplied by the bump texel's third channel times the bump
  *     stage's BUMPENVLSCALE plus its BUMPENVLOFFSET. L6V5U5 and X8L8V8U8
  *     carry that channel; over V8U8 it reads as the sampler fills it.
+ *   - MULTIPLYADD, colour or alpha: mad_sat of Arg1, Arg2 and Arg0, the
+ *     stage's COLORARG0 or ALPHAARG0 over the same five arguments.
  *
  * The texture factor is c0, and c1 holds it signed for DOTPRODUCT3, so no
  * constant takes a modifier; v9x_d3d_ps_fixed_env fills both.
@@ -198,8 +200,8 @@ v9x_u32 v9x_d3d_ps_fixed(const V9X_D3D_STATE_STAGE *stages, v9x_u32 count,
                          v9x_u32 tokens[V9X_D3D_PS_FIXED_DWORDS]);
 
 /* 1 when the stages that are drawn want what only the program above
- * draws: DOTPRODUCT3, BLENDFACTORALPHA or a bump op as a colour op, or the
- * texture factor read by any op. */
+ * draws: DOTPRODUCT3, BLENDFACTORALPHA or a bump op as a colour op,
+ * MULTIPLYADD as either op, or the texture factor read by any op. */
 int v9x_d3d_ps_fixed_needs(const V9X_D3D_STATE_STAGE *stages, v9x_u32 count);
 
 /*

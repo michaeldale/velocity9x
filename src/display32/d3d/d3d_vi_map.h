@@ -147,6 +147,8 @@ int v9x_d3d_vi_luminance_format(v9x_u32 flags, v9x_u32 fourcc,
 #define V9X_D3D_VI_PS_BUILT             6ul
 /* DECALALPHA, which has no slot: only ever on the way to _BUILT. */
 #define V9X_D3D_VI_PS_DECALALPHA        7ul
+/* A decal stage (COLOROP_INPUT): likewise only built. */
+#define V9X_D3D_VI_PS_INPUT             8ul
 
 /*
  * One draw's batch state, without what the engine alone knows: the shader,
@@ -185,6 +187,86 @@ v9x_u32 v9x_d3d_vi_map_shader_unit(const V9X_R3D_TEXTURE *sampler,
                                    const V9X_D3D_VI_TEXTURE *texture,
                                    v9x_u32 heap_high, v9x_u32 heap_low,
                                    struct v9x_vi_tl_draw *out);
+
+/*
+ * GFX9 (the Cezanne), after v9x_d3d_vi_map_draw or _map_shader_unit on
+ * out: a texture sampled linear (SW_MODE 0, word 3's 24:20, where VI has
+ * the tile index) with anisotropy off, its T# in GFX9's layout
+ * (texture_gfx9), a chain's pitch field its rows (epitch, vi_3d.h); a
+ * cube or volume in v9x_d3d_vi_gfx9_layout's layers; a BC texture
+ * refused, which GFX9 does not take linear; a depth buffer's height aligned to its SW_4KB_Z block
+ * (gfx9_zorder.h), its pitch already on the block or refused. A
+ * V9X_D3D_VI_REFUSE_* reason.
+ */
+v9x_u32 v9x_d3d_vi_map_gfx9(struct v9x_vi_tl_draw *out);
+
+/*
+ * GFX9's linear (SW_LINEAR) texture layout, Mesa addrlib's
+ * Gfx9Lib::ComputeSurfaceLinearPadding: every level's rows the base width
+ * aligned up to 256 bytes, the levels stacked one under another from
+ * level 0 at offset 0, each height half the last rounded up. offsets and
+ * pitches (V9X_VI_MIP_LEVELS_MAX each) and total in bytes. V9X_FALSE for
+ * bytes other than 1, 2, 4, 8 or 16, a zero side, or levels 0 or past
+ * V9X_VI_MIP_LEVELS_MAX. On M-VEYK4N VI's narrower rows read a texture's
+ * second row as its first (boot 209, V9XD32 T6 and T22).
+ */
+v9x_u32 v9x_d3d_vi_gfx9_linear_chain(v9x_u32 bytes, v9x_u32 width,
+                                     v9x_u32 height, v9x_u32 levels,
+                                     v9x_u32 *offsets, v9x_u32 *pitches,
+                                     v9x_u32 *total);
+
+/*
+ * GFX9's linear layout of a texture of `layers` layers: 1 for a 2D
+ * texture, 6 for a cube's faces, the depth for a volume (Phase 5b
+ * slices c and d of docs\plans\ati-cezanne-gfx9-3d.md). addrlib's
+ * ComputeSurfaceLinearPadding with numSlices: every layer holds the whole
+ * chain as v9x_d3d_vi_gfx9_linear_chain lays it, the layers one after
+ * another, sliceSize = pitch x the chain's rows; a 3D level keeps every
+ * slice of level 0's spacing (its mipInfo depth is numSlices), so layer
+ * s of level n is at offsets[n] + s * *layer_bytes for a cube and a
+ * volume alike. offsets and pitches per level, *layer_bytes and *total
+ * in bytes; V9X_FALSE as the chain's, or for no layers. Not for DXT:
+ * addrlib takes no linear BC texture on GFX9.
+ */
+/*
+ * A DXT texture of width x height texels on GFX9 (Phase 5b slice c):
+ * placed as its whole chain, every level its edges allow (*levels), in
+ * SW_4KB_S over its 4x4 blocks of block_bytes (8 for DXT1, 16 for DXT3
+ * and 5), by gfx9_standard.h's port of addrlib. A GFX9 tiled chain's
+ * layout depends on its level count, which the T# states as MAX_MIP, so
+ * placing every chain whole lets create_surface, the resolve and the map
+ * agree on it whatever levels the runtime made. offsets per level from
+ * the chain's base (level 0's is not 0 when the chain sits in one
+ * block's mip tail), *chain_pitch in blocks, *pitch_field the T#'s PITCH
+ * plus one, *slice_bytes the chain's size. V9X_FALSE for another block
+ * size or a side gfx9_standard.h refuses.
+ */
+v9x_u32 v9x_d3d_vi_gfx9_bc_chain(v9x_u32 block_bytes, v9x_u32 width,
+                                 v9x_u32 height, v9x_u32 *levels,
+                                 v9x_u32 *offsets, v9x_u32 *chain_pitch,
+                                 v9x_u32 *pitch_field, v9x_u32 *slice_bytes);
+
+/*
+ * A linear cube on GFX9 of side x side texels and `levels` levels:
+ * level-major, each level's six faces slices[n] apart from offsets[n],
+ * each level's rows v9x_d3d_vi_gfx9_linear_chain's for that level alone;
+ * pitches in bytes. M-VEYK4N read an 8 x 8 two-level cube's level-0
+ * faces one level-0 face (2048 bytes) apart (V9XD32 T19 Cube, boot 229),
+ * not a whole chain apart as addrlib's linear padding has it; where the
+ * sampler looks for level 1 was not measured, so such a cube is sampled
+ * at level 0 alone (d3d_vi.c), its other levels placed for the runtime.
+ * V9X_FALSE as the chain's.
+ */
+v9x_u32 v9x_d3d_vi_gfx9_cube_layout(v9x_u32 bytes, v9x_u32 side,
+                                    v9x_u32 levels, v9x_u32 *offsets,
+                                    v9x_u32 *slices, v9x_u32 *pitches,
+                                    v9x_u32 *total);
+
+v9x_u32 v9x_d3d_vi_gfx9_layout(v9x_u32 bytes, v9x_u32 width,
+                               v9x_u32 height, v9x_u32 layers,
+                               v9x_u32 levels, v9x_u32 *offsets,
+                               v9x_u32 *pitches, v9x_u32 *layer_bytes,
+                               v9x_u32 *total);
 
 /* Placement d3d_vi.c gives what it binds: every surface on 256 bytes;
  * colour targets and textures in rows of whole 64 bytes (linear aligned,

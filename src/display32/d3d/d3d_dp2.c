@@ -1049,14 +1049,6 @@ int v9x_dp2_fvf_layout(v9x_u32 fvf, V9X_DP2_FVF *layout)
         (fvf & V9X_DP2_FVF_NORMAL) != 0ul) {
         return 0;
     }
-    /* The driver-only D3DFVF_FOG (um\d3dhal.h 2318), which a DDI 9 PS
-     * 2.0 driver invites by claiming D3DPMISCCAPS_FOGINFVF: a separate
-     * fog value, at a place in the vertex no document states. Refused,
-     * so the draw is logged (dx8-fvf), not drawn with every field after
-     * it misplaced. */
-    if ((fvf & V9X_DP2_FVF_FOG) != 0ul) {
-        return 0;
-    }
     sets = V9X_DP2_FVF_TEXCOUNT(fvf);
     if (sets > 8ul) {
         return 0;
@@ -1082,6 +1074,17 @@ int v9x_dp2_fvf_layout(v9x_u32 fvf, V9X_DP2_FVF *layout)
     }
     if ((fvf & V9X_DP2_FVF_SPECULAR) != 0ul) {
         layout->specular = at;
+        at += 4ul;
+    }
+    /* The driver-only D3DFVF_FOG (um\d3dhal.h 2318), which a DDI 9 PS 2.0
+     * driver invites by claiming D3DPMISCCAPS_FOGINFVF: a separate fog
+     * float, which no document places. Measured after specular and before
+     * the coordinates: GTA San Andreas's FVF 21C4h vertices on the Cezanne
+     * (boot 255, V9XFOG.LOG; docs\issues\2026-12-19-cezanne-gta-sa-quits-
+     * before-menu.md), the float tracking 1/rhw linearly, the next two
+     * texel-centre coordinates. */
+    if ((fvf & V9X_DP2_FVF_FOG) != 0ul) {
+        layout->fog = at;
         at += 4ul;
     }
     for (i = 0ul; i < sets; ++i) {
@@ -1268,6 +1271,29 @@ static v9x_u32 v9x_dp2_unorm8(float x)
     return (v9x_u32)v9x_dp2_to_long(x * 255.0f);
 }
 
+int v9x_dp2_fvf_fog(const V9X_DP2_FVF *layout, const v9x_u8 *source,
+                    float *fog)
+{
+    if (layout->fog == V9X_DP2_FVF_ABSENT) {
+        return 0;
+    }
+    *fog = v9x_dp2_float_at(source + layout->fog);
+    return 1;
+}
+
+/* The specular word with a separate fog value, where the vertex has one,
+ * as its alpha: the fixed-function vertex's fog factor. */
+static v9x_u32 v9x_dp2_fog_specular(const V9X_DP2_FVF *layout,
+                                    const v9x_u8 *source, v9x_u32 specular)
+{
+    float fog;
+
+    if (!v9x_dp2_fvf_fog(layout, source, &fog)) {
+        return specular;
+    }
+    return (specular & 0x00fffffful) | (v9x_dp2_unorm8(fog) << 24);
+}
+
 /* Colour `which` as the D3DCOLOR the fixed-function vertex carries, or
  * absent when the vertex has none. */
 static v9x_u32 v9x_dp2_color_word(const V9X_DP2_FVF *layout, v9x_u32 which,
@@ -1345,6 +1371,7 @@ void v9x_dp2_fvf_convert_set(const V9X_DP2_FVF *layout, v9x_u32 set,
                     ? v9x_dp2_color_word(layout, 1ul, source, 0ul)
                     : layout->specular != V9X_DP2_FVF_ABSENT
                     ? from[layout->specular / 4ul] : 0xff000000ul;
+        to[5] = v9x_dp2_fog_specular(layout, source, to[5]);
         to[6] = tex != V9X_DP2_FVF_ABSENT ? from[tex / 4ul] : 0ul;
         to[7] = tex != V9X_DP2_FVF_ABSENT && floats >= 2ul
                     ? from[tex / 4ul + 1ul] : 0ul;
@@ -1356,7 +1383,9 @@ void v9x_dp2_fvf_convert_set(const V9X_DP2_FVF *layout, v9x_u32 set,
     v9x_dp2_put(tlvertex + 16,
                 v9x_dp2_color_word(layout, 0ul, source, 0xfffffffful));
     v9x_dp2_put(tlvertex + 20,
-                v9x_dp2_color_word(layout, 1ul, source, 0xff000000ul));
+                v9x_dp2_fog_specular(
+                    layout, source,
+                    v9x_dp2_color_word(layout, 1ul, source, 0xff000000ul)));
     /* Float bits are copied, never converted: 0ul is +0.0f. */
     v9x_dp2_put(tlvertex + 24, tex != V9X_DP2_FVF_ABSENT
                                    ? v9x_dp2_dword(source + tex)

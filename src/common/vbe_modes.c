@@ -200,6 +200,46 @@ v9x_u16 V9X_LEAF_FAR v9x_mode_pitch_unaliased(v9x_u16 bits_per_pixel, v9x_u16 pi
     return (v9x_u16)(pitch + V9X_MODE_UNALIAS_PAD_BYTES);
 }
 
+/* The row granule; see vbe_modes.h. */
+#define V9X_MODE_ROW_GRANULE_BYTES 256u
+
+v9x_u16 V9X_LEAF_FAR v9x_mode_pitch_round_256(v9x_u16 bits_per_pixel, v9x_u16 pitch)
+{
+    if (bits_per_pixel != 8u && bits_per_pixel != 16u &&
+        bits_per_pixel != 32u) {
+        return pitch;
+    }
+    if (pitch > (v9x_u16)(0xffffu - (V9X_MODE_ROW_GRANULE_BYTES - 1u))) {
+        return pitch;
+    }
+    return (v9x_u16)((pitch + (V9X_MODE_ROW_GRANULE_BYTES - 1u)) &
+                     (v9x_u16)~(V9X_MODE_ROW_GRANULE_BYTES - 1u));
+}
+
+v9x_u16 V9X_LEAF_FAR v9x_mode_pitch_by_rule(v9x_u16 rule, v9x_u16 family_unalias,
+                                            v9x_u16 bits_per_pixel, v9x_u16 pitch)
+{
+    if (rule == V9X_HW16_PITCH_ROUND_256) {
+        return v9x_mode_pitch_round_256(bits_per_pixel, pitch);
+    }
+    if (rule != 0u || family_unalias == 0u) {
+        return pitch;
+    }
+    return v9x_mode_pitch_unaliased(bits_per_pixel, pitch);
+}
+
+void V9X_LEAF_FAR v9x_mode_rows_pitch_by_rule(V9X_HW16_MODE *rows, v9x_u16 count,
+                                              v9x_u16 rule, v9x_u16 family_unalias)
+{
+    v9x_u16 index;
+
+    for (index = 0u; index < count; ++index) {
+        rows[index].pitch = v9x_mode_pitch_by_rule(
+            rule, family_unalias, rows[index].bits_per_pixel,
+            rows[index].pitch);
+    }
+}
+
 /* DPMI 0800h maps whole pages, and the map sizes the families carry are all
  * 64 KiB multiples; the retry ladder stays on the same granule. */
 #define V9X_VBE_MAP_GRANULE 0x00010000ul

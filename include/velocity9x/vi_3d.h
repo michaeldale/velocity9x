@@ -329,6 +329,29 @@ struct v9x_vi_tl_draw {
      * out as v9x_vi_3d_volume_layout puts it (T# TYPE 3D, DEPTH). */
     v9x_u32 texture_volume;
     v9x_u32 texture_depth;
+    /* APPENDED for the Cezanne; zero keeps the meaning above. Nonzero:
+     * the T# in GFX9's layout (Mesa ac_descriptors.c, gfx9.json): no
+     * POW2_PAD, which GFX9's word 3 does not have, and MAX_MIP, word 5's
+     * 31:28, the last level. A linear chain's texture_pitch is then its
+     * rows, not its pitch (addrlib's epitchIsHeight; d3d_vi_map.c's GFX9
+     * post-pass sets both). Under stream->gfx9 a chain is refused
+     * without it. */
+    v9x_u32 texture_gfx9;
+    /* APPENDED for the Cezanne; zero keeps the meaning above. Nonzero
+     * under stream->gfx9, or on GFX8 (the Carrizo): the VS reads through
+     * a V# in its four user SGPRs (eight with vertex1_low), si_shader.h's
+     * _gfx9 MUBUF programs, whose words are GCN 3's too, as every GFX6 VS
+     * does, so vertex_stride and vertex1_* apply. Zero keeps the FLAT TL
+     * VS and its two-SGPR address. */
+    v9x_u32 vertex_resource;
+    /* APPENDED for the Cezanne's DXT; zero keeps the meaning above. With
+     * texture_gfx9, the T#'s MAX_MIP when the chain as placed holds more
+     * levels than the draw samples: a GFX9 tiled chain's layout depends
+     * on its level count (addrlib's GetMipChainInfo), and d3d_vi.c
+     * places DXT as its whole chain. Zero: texture_last_level. A BC
+     * texture under stream->gfx9 is taken only in SW_4KB_S
+     * (texture_tile_mode_index V9X_GFX9_SW_4KB_S, gfx9_standard.h). */
+    v9x_u32 texture_max_mip;
 };
 
 /*

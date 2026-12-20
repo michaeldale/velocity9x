@@ -281,6 +281,11 @@ What the fields mean, where no header says:
   runtime's own emulation, whether they arrive is open question 4. If one
   arrives unsupported it is refused through the parse-unknown callback,
   as DDI 8's unclaimed ops are (`ddi8-on-win9x.md` section 5).
+  **BLT arrives, measured 2026-12-20:** GTA San Andreas's StretchRect on
+  the Cezanne, 52-byte entries, count 1. Refused, each one was followed
+  by a device reset (contexts and FlipToGDISurface calls matched the
+  unparsed BLTs on three runs), so the driver now copies it
+  (`v9x_d3d_ddi9_blt`, d3d_core.c).
 - **SETSTREAMSOURCEFREQ** only with instancing claimed (plan step 5).
 
 **Render states new in DX9** (header, MW `d3d9types.h:1019-1051`):

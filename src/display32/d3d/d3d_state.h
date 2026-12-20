@@ -94,6 +94,10 @@ typedef struct v9x_d3d_state_stage {
     v9x_u32 alpha_op;
     v9x_u32 alpha_arg1;
     v9x_u32 alpha_arg2;
+    /* D3DTSS_COLORARG0 and ALPHAARG0, DDI 8 on: MULTIPLYADD's addend. The
+     * units read neither; only the stages' pixel program does. */
+    v9x_u32 color_arg0;
+    v9x_u32 alpha_arg0;
 } V9X_D3D_STATE_STAGE;
 
 #define V9X_D3D_STAGES_ONE    0ul  /* stage 1 changes nothing          */

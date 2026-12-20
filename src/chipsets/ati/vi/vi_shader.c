@@ -717,7 +717,8 @@ v9x_u32 v9x_vi_shader_d3d_ps_built(const struct v9x_vi_d3d_ps *ps,
         spare = 6ul;
     } else {
         count = v9x_vi_texture_ps_head(out);
-        if (ps->op == V9X_VI_PS_MODULATE || ps->op == V9X_VI_PS_DECALALPHA) {
+        if (ps->op == V9X_VI_PS_MODULATE || ps->op == V9X_VI_PS_DECALALPHA ||
+            ps->op == V9X_VI_PS_INPUT) {
             count += v9x_vi_interp(8ul, 0ul, 4ul, out + count);
         }
         count += v9x_vi_texture_ps_sample(out + count);
@@ -748,6 +749,18 @@ v9x_u32 v9x_vi_shader_d3d_ps_built(const struct v9x_vi_d3d_ps *ps,
                                            4ul + chan);
                 out[count++] = v9x_vi_vop2(V9X_VI_VOP2_MAC_F32, 8ul + chan,
                                            V9X_VI_VGPR(V9X_VI_PS_TEMP), 7ul);
+            }
+            spare = 12ul;
+            colour = 8ul;
+        } else if (ps->op == V9X_VI_PS_INPUT) {
+            /* A decal stage: the diffuse in v8-v11 as it is, its alpha
+             * the texel's (v7) with alpha_texel, else their product. */
+            if (ps->alpha_texel != 0ul) {
+                out[count++] = v9x_vi_vop1(V9X_VI_VOP1_MOV_B32, 11ul,
+                                           V9X_VI_VGPR(7ul));
+            } else {
+                out[count++] = v9x_vi_vop2(V9X_VI_VOP2_MUL_F32, 11ul,
+                                           V9X_VI_VGPR(7ul), 11ul);
             }
             spare = 12ul;
             colour = 8ul;

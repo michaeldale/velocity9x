@@ -181,6 +181,10 @@ struct v9x_vi_ps20_desc {
      * texbem divide u and v by w; D3DTTFF_PROJECTED). The cube bits and
      * max1x above apply to them as to 1.4. */
     v9x_u32 projected;
+    /* GFX9 (the Cezanne): 3.0's v#[aL] reads through GPR index mode, not
+     * v_movrels_b32, which GFX9 does not have (vi_shader.h). Every other
+     * word is the same: docs/decisions/2026-12-19-gfx9-shader-words.md. */
+    v9x_u32 gfx9;
 };
 
 /* What a built program needs from the draw beside its code. */

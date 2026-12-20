@@ -15,7 +15,7 @@
  * DirectDraw fill and copy, whose microcode and packets ran byte-exact on
  * this chip (docs\decisions\2026-10-28-carrizo-sdma-write-probe.md): the
  * mini-VDD maps the register window and a 4 MiB window at BAR0 + 240 MiB,
- * past the 16 MiB the family maps for the heap, and eng_vi.c loads the
+ * past the 128 MiB the row maps for the heap, and eng_vi.c loads the
  * microcode and starts the ring once per mode. Without either window the
  * chip stays tier-0. The BIOS lists no 8 bpp mode; the runtime scan hides
  * the family's 8 bpp baseline rows.
@@ -45,6 +45,21 @@ extern unsigned short __far __pascal V9xMiniViMap(
 /* V9X_VI_RING_WINDOW_BYTES in vi_sdma.h: the window SDMA's ring and the
  * graphics CP's ring, shaders and vertex arena share (engines\vi_cp.c). */
 #define V9X_CARRIZO_RING_WINDOW_BYTES 0x00400000ul
+/*
+ * The heap: 128 MiB of the carve-out from the framebuffer at BAR0's start,
+ * as the Evergreen and GCN 1 rows map (cedar_hw16.c's V9X_CEDAR_MAP_BYTES).
+ * The family's 16 MiB held a 1920x1080 X8R8G8B8 device with D24S8,
+ * 3DMark03's, out of video memory (V9XD9 PoolZ9 on the t630, docs\
+ * decisions\2026-12-20-carrizo-d24s8-stencil.md); VBE's 48 MiB is only
+ * what the BIOS shows. It ends below the ring window at BAR0 + 240 MiB
+ * (V9X_VI_RING_WINDOW_OFFSET in vi_sdma.h), where everything the engines
+ * own lives, inside BAR0's 256 MiB, and inside the carve-out, which is at
+ * least the 256 MiB eng_vi.c requires of CONFIG_MEMSIZE before it
+ * validates. 240 MiB would fit too; 128 is the size the other rows have
+ * run with. A refused mapping is halved by enable16.c's tier-0 retry and
+ * the heap follows it (ati_hw16.c, v9x_ati_measure_video_memory).
+ */
+#define V9X_CARRIZO_MAP_BYTES 0x08000000ul
 
 /* How far the engine hook got, and the BARs it read, for
  * v9x_carrizo_publish_diagnostics: neither refusal leaves any other trace,
@@ -106,9 +121,11 @@ static void v9x_carrizo_fill_engine(unsigned long framebuffer_linear_base,
                    V9X_DD_ENGINE_CAP_FLIP;
     /* Direct3D through the graphics CP (d3d_vi.c, engines\vi_cp.c), whose
      * ring, shaders and vertices share the window with SDMA's ring: only
-     * when the mini-VDD mapped all of it. */
+     * when the mini-VDD mapped all of it. DDI 8 for the pixel shaders the
+     * HAL builds in GCN 3 words (step 2 of docs\plans\
+     * ati-carrizo-dx9-3dmark03.md), as oland_engine16.c stamps it. */
     if (bytes >= V9X_CARRIZO_RING_WINDOW_BYTES) {
-        *engine_caps |= V9X_DD_ENGINE_CAP_D3D;
+        *engine_caps |= V9X_DD_ENGINE_CAP_D3D | V9X_DD_ENGINE_CAP_D3D_DDI8;
     }
     (void)v9x_ati_write_combine_window_leaf(ring, bytes);
     *ring_linear_base = ring;
@@ -163,11 +180,11 @@ const V9X_HW16_DEVICE v9x_vi_carrizo_device = {
     v9x_carrizo_fill_engine,
     0u,                     /* framebuffer_bar: BAR0 */
     0u,                     /* packed_pitch */
-    0ul,                    /* map_bytes: the family's 16 MiB */
+    V9X_CARRIZO_MAP_BYTES,
     0,                      /* engine_reserve_offset */
     /* Write-combined as the Evergreen rows are: eng_vi.c and vi_cp.c drain
      * the write-combining buffers before every SDMA and CP kick, and the
-     * 16 MiB mapping lies inside the 256 MiB BAR0 (the SDMA and CP windows
+     * mapping lies inside the 256 MiB BAR0 (the SDMA and CP windows
      * at 240 and 248 MiB are mapped apart from it). Stage A planned it with
      * no refusal on M-XP7053 (V9XBOOT.INI Mtrr= r=0 s=4). Since 2026-11-18
      * the whole BAR, so the windows are write-combined too, as the Oland's

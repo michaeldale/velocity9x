@@ -440,3 +440,42 @@ v9x_u16 v9x_shadow_trail_checked(struct v9x_shadow_trail *trail,
     return v9x_shadow_trail_moved(trail, now, now, busy, width, height,
                                   copy);
 }
+
+void v9x_shadow_redirect_clear(struct v9x_shadow_redirect *redirect)
+{
+    redirect->serial_seen = 0ul;
+    redirect->quiet_draws = 0u;
+    redirect->page = 0u;
+}
+
+v9x_u16 v9x_shadow_redirect_draw(struct v9x_shadow_redirect *redirect,
+                                 v9x_u32 hold, v9x_u32 front,
+                                 v9x_u32 serial, v9x_u32 limit)
+{
+    /* GDI's own page on screen, or a page this cannot reach: nothing to
+     * do, and a later hold counts its draws from zero. */
+    if (hold == 0ul || front == 0ul ||
+        (front & ((1ul << V9X_SHADOW_REDIRECT_PAGE_SHIFT) - 1ul)) != 0ul ||
+        front >= V9X_SHADOW_REDIRECT_PAGE_LIMIT || front >= limit) {
+        redirect->serial_seen = serial;
+        redirect->quiet_draws = 0u;
+        redirect->page = 0u;
+        return 0u;
+    }
+
+    /* A flip since the last draw: the program is presenting. */
+    if (serial != redirect->serial_seen) {
+        redirect->serial_seen = serial;
+        redirect->quiet_draws = 0u;
+        redirect->page = 0u;
+        return 0u;
+    }
+
+    if (redirect->quiet_draws < V9X_SHADOW_REDIRECT_DRAWS) {
+        ++redirect->quiet_draws;
+    }
+    if (redirect->quiet_draws >= V9X_SHADOW_REDIRECT_DRAWS) {
+        redirect->page = (v9x_u16)(front >> V9X_SHADOW_REDIRECT_PAGE_SHIFT);
+    }
+    return redirect->page;
+}

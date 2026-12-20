@@ -332,6 +332,10 @@ typedef struct v9x_d3d_context {
     DWORD stage2_alpha_op;
     DWORD stage2_alpha_arg1;
     DWORD stage2_alpha_arg2;
+    /* D3DTSS_COLORARG0 and ALPHAARG0 of stages 0 to 2, raw: read only by
+     * the stages' pixel program, for MULTIPLYADD (v9x_d3d_ps_fixed).
+     * ContextCreate sets CURRENT, Direct3D's default. */
+    DWORD stage_arg0[3][2];
     /* DDI 7 (docs\plans\hardware-tnl.md step 5): set when the context was
      * made for a DDI 7 driver object, which names its surfaces by
      * CreateSurfaceEx handle within dd_local, the DirectDraw local object
@@ -745,6 +749,15 @@ typedef struct v9x_d3d_engine_limits {
      * that stops short leaves it zero.
      */
     DWORD specular_fog_program;
+    /*
+     * Nonzero when the engine runs pixel shaders but does not place or
+     * sample cube maps, which an engine with draw_shader is otherwise
+     * taken to do (v9x_d3d_cubes_claimed): the Cezanne, whose GFX9 cube
+     * layout is not ported (d3d_vi_map.c refuses cubes on GFX9).
+     * Appended 2026-12-19; an initialiser that stops short leaves it
+     * zero.
+     */
+    DWORD cube_textures_off;
     /*
      * APPEND ONLY, and the reason is not style. The initialisers below are
      * positional - C89 has no designated form - and every member is an
@@ -1175,6 +1188,13 @@ extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_eg;
 extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi;
 /* The Oland's: the same engine with two texture stages. */
 extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_oland;
+/* The Carrizo's: the Oland's DirectX 9 set on GFX8, a piece at a time
+ * (docs\plans\ati-carrizo-dx9-3dmark03.md). */
+extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_carrizo;
+/* The Cezanne's: the Oland's DirectX 9 set on GFX9, less DXT, cubes,
+ * volumes and indexed draws (Phase 5b of docs\plans\
+ * ati-cezanne-gfx9-3d.md). */
+extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_gfx9;
 
 /* 3dfx VSA-100, in d3d_tdfx.c. */
 extern const V9X_D3D_ENGINE_OPS v9x_d3d_engine_tdfx;

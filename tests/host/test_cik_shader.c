@@ -323,7 +323,10 @@ static void test_d3d_shaders(void)
     v9x_u32 func;
     v9x_u32 at;
 
-    for (op = V9X_VI_PS_COLOUR; op <= V9X_VI_PS_DECALALPHA; ++op) {
+    /* Through V9X_VI_PS_INPUT, the decal stage (color_input), with both
+     * of its alpha forms (alpha_texel from the fog bit below); each built
+     * PS also through GCN 1's rewrite, the Oland's. */
+    for (op = V9X_VI_PS_COLOUR; op <= V9X_VI_PS_INPUT; ++op) {
         count = v9x_vi_shader_d3d_ps(op, 0, words);
         CHECK(v9x_cik_shader_from_vi(words, count, &at) == V9X_STATUS_OK);
         count = v9x_vi_shader_d3d_ps(op, 1, words);
@@ -344,8 +347,12 @@ static void test_d3d_shaders(void)
                 ps.alpha_test = (options >> 3) & 1ul;
                 ps.alpha_func = func;
                 ps.alpha_ref = 0x3f000000ul;
+                ps.alpha_texel = op == V9X_VI_PS_INPUT ? ps.fog : 0ul;
                 count = v9x_vi_shader_d3d_ps_built(&ps, words);
                 CHECK(count != 0ul && count <= V9X_VI_D3D_PS_DWORDS_MAX);
+                CHECK(v9x_si_shader_from_vi(words, count, 0) ==
+                      V9X_STATUS_OK);
+                count = v9x_vi_shader_d3d_ps_built(&ps, words);
                 CHECK(v9x_cik_shader_from_vi(words, count, &at) ==
                       V9X_STATUS_OK);
                 if (ps.alpha_test == 0ul) {

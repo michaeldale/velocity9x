@@ -202,6 +202,23 @@ v9x_u32 v9x_vi_vop3(v9x_u32 op, v9x_u32 vdst, v9x_u32 src0, v9x_u32 src1,
  * VOP1_Real_vi 37h; 43h on GCN 1 and 2, cik_shader.c). */
 #define V9X_VI_VOP1_MOVRELS_B32 0x37ul
 /*
+ * GFX9 (the Cezanne) has no v_movrel*: Mesa's aco_opcodes.py gives
+ * v_movrels_b32 no GFX9 opcode, and LLVM's gfx9_asm_vop1.s encodes VOP1
+ * 37h as v_screen_partition_4se_b32 (7E0A6F01 is v_movrels_b32 v5, v1 in
+ * gfx8_asm_vop1.s and v_screen_partition_4se_b32 v5, v1 in gfx9's). Its
+ * relative read is GPR index mode instead, which GFX8 also has:
+ * s_set_gpr_idx_on ssrc0, mode (SOPC 11h; ssrc1 holds the mode bits, not
+ * an operand) puts ssrc0's low byte in M0[7:0] and turns the mode on;
+ * with mode SRC0 each VALU's first VGPR source is then that many VGPRs
+ * on; s_set_gpr_idx_off (SOPP 1Ch) ends it. LLVM's gfx9_asm_sopc.s:
+ * "s_set_gpr_idx_on s1, gpr_idx(SRC0)" is BF110101; gfx9_asm_sopp.s:
+ * s_set_gpr_idx_off is BF9C0000. LLVM's GCNHazardRecognizer has no wait
+ * between the two and the indexed VALU, so none is put in.
+ */
+#define V9X_VI_SOPC_SET_GPR_IDX_ON  0x11ul
+#define V9X_VI_GPR_IDX_SRC0         0x01ul
+#define V9X_VI_SOPP_OP_SET_GPR_IDX_OFF 0x1cul
+/*
  * ds_swizzle_b32, which moves a VGPR between the lanes of a quad without
  * LDS: GFX8's DS encoding (DSInstructions.td DS_Real_vi), word 0
  * 110110 op[24:17] gds[16] offset[15:0], word 1 vdst[31:24] addr[7:0].
@@ -372,6 +389,10 @@ v9x_u32 v9x_vi_shader_modulate_ps(v9x_u32 *out);
  * v8-v11 as for modulate, then the colour diffuse + At (texel - diffuse)
  * with the diffuse alpha, left in v8-v11. */
 #define V9X_VI_PS_DECALALPHA 3ul
+/* A decal stage (the core's V9X_R3D_COLOROP_INPUT, limits->color_input):
+ * the diffuse colour as it is, its alpha the texel's with alpha_texel or
+ * their product without. Only built (v9x_vi_shader_d3d_ps_built). */
+#define V9X_VI_PS_INPUT      4ul
 #define V9X_VI_GOURAUD_PS_SPECULAR_VGPRS  12ul
 #define V9X_VI_TEXTURE_PS_SPECULAR_VGPRS  12ul
 #define V9X_VI_MODULATE_PS_SPECULAR_VGPRS 16ul

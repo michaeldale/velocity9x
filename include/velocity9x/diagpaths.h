@@ -108,6 +108,10 @@
 #define V9X_DIAG_FRAME_PPM   V9X_DIAG_PATH("V9XFRAME.PPM")  /* i9xx_scanout.c */
 /* V9XGRAB0.BMP to V9XGRAB9.BMP; the digit is the character before ".BMP". */
 #define V9X_DIAG_GRAB_BMP    V9X_DIAG_PATH("V9XGRAB0.BMP")  /* ddhal_core.c */
+/* V9XZGRB0.BIN to V9XZGRB9.BIN beside each grab: the bound depth buffer's
+ * bytes as the engine holds them, after a 32-byte header; the digit is the
+ * character before ".BIN". */
+#define V9X_DIAG_ZGRAB_BIN   V9X_DIAG_PATH("V9XZGRB0.BIN")  /* d3d_core.c */
 /* The replacement is built here and moved over the one above only once it is
  * complete. Opening the real file with CREATE_ALWAYS truncated a good image
  * before the new one was known to be writable, so a failure part-way through

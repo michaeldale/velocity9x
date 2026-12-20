@@ -207,6 +207,12 @@ ENDIF
 ; word they mean.
 EXTRN _v9x_gdi_engine_dirty:WORD
 
+IFDEF V9X_SCREEN_SHADOW
+; The page V9xShadowFlush and V9xShadowFetch offset the frame buffer by
+; (src\display16\shadow16.c): in DGROUP, so declared here, in .data.
+EXTRN _v9x_shadow_page:WORD
+ENDIF
+
 ; DirectDraw shared-block size: sizeof(V9X_DD_SHARED) rounded up.
 ; Must match the v9x_dd_assert_shared_fits_dpmi_block bound in
 ; include/velocity9x/win9x_ddraw_abi.h.
@@ -1616,6 +1622,15 @@ V9XSHADOWLINEAR ENDP
 ; larger than 64 KiB. Each iteration of a rep move completes before an
 ; interrupt is taken, so a cursor flush that interrupts this one never has
 ; its newer pixels overwritten with older ones.
+;
+; The frame buffer side is offset by _v9x_shadow_page (256-byte units, 0
+; for the GDI page): GDI drawing on under a full-screen program that has
+; stopped flipping goes to the page on screen (shadow16.c,
+; velocity9x\shadow.h). Read once into the frame at [bp-32]; the exit
+; restores SP from BP, since the early exits come before that push.
+; _v9x_shadow_page is declared in .data with _v9x_gdi_engine_dirty: an
+; EXTRN here, in .code, made MASM read it through CS, a code word, and on
+; the t630 (boot 17) every desktop copy went to a wrong page.
 PUBLIC V9XSHADOWFLUSH
 V9XSHADOWFLUSH PROC FAR
     push    bp
@@ -1639,6 +1654,9 @@ V9XSHADOWFLUSH PROC FAR
     jz      short V9xShadowFlushDone
     cmp     dword ptr V9xShadowHandle, 0
     je      short V9xShadowFlushDone
+    movzx   ecx, _v9x_shadow_page
+    shl     ecx, 8
+    push    ecx
     mov     es, dx
     mov     ds, bx
 
@@ -1651,6 +1669,7 @@ V9xShadowFlushRow:
     jz      short V9xShadowFlushDone
     mov     esi, ebx
     mov     edi, ebx
+    add     edi, dword ptr [bp-32]
     mov     ecx, edx
     shr     ecx, 2
     db      67h
@@ -1664,6 +1683,7 @@ V9xShadowFlushRow:
     jmp     short V9xShadowFlushRow
 
 V9xShadowFlushDone:
+    lea     sp, [bp-28]
     pop     edi
     pop     esi
     pop     edx
@@ -1707,6 +1727,10 @@ V9XSHADOWFETCH PROC FAR
     jz      short V9xShadowFetchDone
     cmp     dword ptr V9xShadowHandle, 0
     je      short V9xShadowFetchDone
+    ; The frame buffer side, as V9xShadowFlush's: from the page on screen.
+    movzx   ecx, _v9x_shadow_page
+    shl     ecx, 8
+    push    ecx
     mov     es, bx
     mov     ds, dx
 
@@ -1718,6 +1742,7 @@ V9xShadowFetchRow:
     or      ax, ax
     jz      short V9xShadowFetchDone
     mov     esi, ebx
+    add     esi, dword ptr [bp-32]
     mov     edi, ebx
     mov     ecx, edx
     shr     ecx, 2
@@ -1732,6 +1757,7 @@ V9xShadowFetchRow:
     jmp     short V9xShadowFetchRow
 
 V9xShadowFetchDone:
+    lea     sp, [bp-28]
     pop     edi
     pop     esi
     pop     edx

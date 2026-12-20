@@ -935,6 +935,162 @@ static void test_gfx6_tl2_vs(void)
           words[count - 1ul] == tl[tl_count - 1ul]);
 }
 
+/*
+ * The same four programs in GFX9 words (the Cezanne): MUBUF's layout is
+ * SI's with buffer_load_dwordx4 at 17h (LLVM gfx9_asm_mubuf.s:
+ * "buffer_load_dwordx4 v[5:8], v0, s[8:11], s3 idxen offset:4095" is
+ * E05C2FFF 03020500), and every other word is GCN 3's as vi_shader.c
+ * writes it, not rewritten (docs\decisions\
+ * 2026-12-19-gfx9-shader-words.md): GCN 3's EXP prefix C4000000h.
+ */
+static void test_gfx9_mubuf_vs(void)
+{
+    v9x_u32 vi[64];
+    v9x_u32 words[64];
+    v9x_u32 tl[64];
+    v9x_u32 vi_count;
+    v9x_u32 count = 0ul;
+    v9x_u32 tl_count = 0ul;
+    v9x_u32 index;
+    int flat = 0;
+
+    /* TL: the shift, two OFFEN loads into v3 and v9 from v1, then
+     * vi_shader.c's own words from its s_waitcnt on. */
+    vi_count = v9x_vi_shader_tl_vs(vi);
+    CHECK(v9x_si_shader_tl_vs_gfx9(tl, &tl_count) == V9X_STATUS_OK);
+    CHECK(tl_count == V9X_SI_TL_VS_DWORDS);
+    CHECK(tl[0] == vi[0]);
+    CHECK(tl[1] == 0xe05c1000ul && tl[2] == 0x80000301ul);
+    CHECK(tl[3] == 0xe05c1010ul && tl[4] == 0x80000901ul);
+    for (index = 10ul; index < vi_count; ++index) {
+        CHECK(tl[index - 5ul] == vi[index]);
+    }
+    for (index = 0ul; index < tl_count; ++index) {
+        if ((tl[index] & 0xfc000000ul) == 0xdc000000ul) {
+            flat = 1;
+        }
+    }
+    CHECK(!flat);
+
+    /* Wide: seven IDXEN loads, then GCN 3's wait, exports and end. */
+    CHECK(v9x_si_shader_wide_vs_gfx9(words, &count) == V9X_STATUS_OK);
+    CHECK(count == V9X_SI_WIDE_VS_DWORDS);
+    CHECK(words[0] == 0xe05c2000ul && words[1] == 0x80000100ul);
+    CHECK(words[2] == 0xe05c2010ul && words[3] == 0x80000500ul);
+    CHECK(words[12] == 0xe05c2060ul && words[13] == 0x80001900ul);
+    CHECK(words[14] == v9x_vi_s_waitcnt(V9X_VI_WAITCNT_ALL));
+    CHECK((words[15] & 0xfc000000ul) == 0xc4000000ul &&
+          ((words[15] >> 4) & 0x3ful) == 32ul && words[16] == 0x08070605ul);
+    CHECK((words[27] & 0xfc000000ul) == 0xc4000000ul &&
+          ((words[27] >> 4) & 0x3ful) == 12ul && words[28] == 0x04030201ul);
+    CHECK(words[29] == V9X_VI_S_ENDPGM);
+
+    /* Wide9: twelve loads, the last 176 bytes in into v45. */
+    CHECK(v9x_si_shader_wide9_vs_gfx9(words, &count) == V9X_STATUS_OK);
+    CHECK(count == V9X_SI_WIDE9_VS_DWORDS);
+    CHECK(words[22] == 0xe05c20b0ul && words[23] == 0x80002d00ul);
+    CHECK((words[47] & 0xfc000000ul) == 0xc4000000ul &&
+          ((words[47] >> 4) & 0x3ful) == 12ul);
+
+    /* TL2: the GFX9 TL's loads, the third (s4-s7, IDXEN on v0) into v17,
+     * PARAM3 of v17-v20 ahead of POS0. */
+    CHECK(v9x_si_shader_tl2_vs_gfx9(words, &count) == V9X_STATUS_OK);
+    CHECK(count == V9X_SI_TL2_VS_DWORDS);
+    for (index = 0ul; index < 5ul; ++index) {
+        CHECK(words[index] == tl[index]);
+    }
+    CHECK(words[5] == 0xe05c2000ul && words[6] == 0x80011100ul);
+    CHECK((words[count - 5ul] & 0xfc000000ul) == 0xc4000000ul &&
+          ((words[count - 5ul] >> 4) & 0x3ful) == 35ul &&
+          words[count - 4ul] == 0x14131211ul);
+    CHECK(words[count - 1ul] == V9X_VI_S_ENDPGM);
+    CHECK(v9x_si_shader_wide_vs_gfx9(0, &count) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+}
+
+/*
+ * The same wide draw on GFX9 (the Cezanne) and GFX8 (the Carrizo): the
+ * strided V# in the VS's four user SGPRs when the draw asks for it
+ * (vertex_resource, the MUBUF VSs above), refused without; the V#'s word
+ * 3 SI's, which GFX9's SQ_BUF_RSRC_WORD3 keeps field for field (Mesa
+ * gfx9.json), as GFX8's does.
+ */
+static void wide_draw_on(int gfx9)
+{
+    static v9x_u32 stream_dwords[2048];
+    struct v9x_vi_pm4 stream;
+    struct v9x_vi_tl_draw draw;
+    v9x_u32 at = 0ul;
+    int resource = 0;
+    int user_sgprs = 0;
+
+    memset(&draw, 0, sizeof(draw));
+    draw.target_low = 0x0f80b000ul;
+    draw.target_high = 0xf4ul;
+    draw.pitch_pixels = 64ul;
+    draw.height = 48ul;
+    draw.format = V9X_VI_CB_FORMAT_8_8_8_8;
+    draw.vs_low = 0x0f804000ul;
+    draw.ps_low = 0x0f804100ul;
+    draw.shader_high = 0xf4ul;
+    draw.vertex_low = 0x0f808400ul;
+    draw.vertex_high = 0xf4ul;
+    draw.vertex_count = 6ul;
+    draw.fence_low = 0x0f808100ul;
+    draw.fence_high = 0xf4ul;
+    draw.fence_value = 1ul;
+    draw.params = V9X_SI_WIDE_PARAMS;
+    draw.vertex_stride = V9X_SI_WIDE_VERTEX_BYTES;
+    draw.vs_vgprs = V9X_SI_WIDE_VS_VGPRS;
+    draw.ps_vgprs = 72ul;
+    draw.ps_sgprs = 96ul;
+    draw.ps_table_low = 0x0f808200ul;
+    draw.ps_table_high = 0xf4ul;
+
+    v9x_vi_pm4_init(&stream, stream_dwords, 2048ul);
+    stream.gfx9 = gfx9 ? 1ul : 0ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_INVALID_ARGUMENT);
+    draw.vertex_resource = 1ul;
+    v9x_vi_pm4_init(&stream, stream_dwords, 2048ul);
+    stream.gfx9 = gfx9 ? 1ul : 0ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    while (at < stream.count) {
+        v9x_u32 header = stream_dwords[at];
+        v9x_u32 op = (header >> 8) & 0xfful;
+        v9x_u32 n = (header >> 16) & 0x3ffful;
+        v9x_u32 reg = stream_dwords[at + 1ul];
+
+        /* NUM_RECORDS: six vertices on GFX9, six vertices' bytes on GFX8,
+         * whose VMEM loads count it in bytes unless SWIZZLE_ENABLE
+         * (radeonsi si_make_buffer_descriptor). */
+        if (op == V9X_VI_P3_SET_SH_REG && reg == 0x4cul && n == 4ul) {
+            resource = stream_dwords[at + 2ul] == 0x0f808400ul &&
+                       stream_dwords[at + 3ul] == (0xf4ul | (112ul << 16)) &&
+                       stream_dwords[at + 4ul] ==
+                           (gfx9 ? 6ul : 6ul * 112ul) &&
+                       stream_dwords[at + 5ul] == 0x00027facul;
+        }
+        /* GCN 3 and GFX9 write the VS's program from RSRC3 (2C46h), six
+         * dwords; RSRC2's USER_SGPR (5:1), the sixth, is four. */
+        if (op == V9X_VI_P3_SET_SH_REG && reg == 0x46ul && n == 6ul) {
+            user_sgprs = ((stream_dwords[at + 7ul] >> 1) & 0x1ful) == 4ul;
+        }
+        at += n + 2ul;
+    }
+    CHECK(resource);
+    CHECK(user_sgprs);
+}
+
+static void test_gfx9_wide_draw(void)
+{
+    wide_draw_on(1);
+}
+
+static void test_gfx8_wide_draw(void)
+{
+    wide_draw_on(0);
+}
+
 /* A pixel shader 1.x draw on GFX6: the strided V#, six parameters, the
  * table as two PS user SGPRs, the PS's SGPRs in RSRC1, and COMP_SWAP. */
 static void test_gfx6_wide_draw(void)
@@ -1060,6 +1216,9 @@ unsigned int v9x_run_si_gpu_tests(void)
     test_gfx6_wide_vs();
     test_gfx6_wide9_vs();
     test_gfx6_tl2_vs();
+    test_gfx9_mubuf_vs();
+    test_gfx9_wide_draw();
+    test_gfx8_wide_draw();
     test_gfx6_wide_draw();
     return failures;
 }

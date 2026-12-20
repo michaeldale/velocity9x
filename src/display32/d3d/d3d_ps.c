@@ -175,9 +175,15 @@ static int v9x_d3d_ps_color(const V9X_DP2_FVF *layout, v9x_u32 which,
                             const v9x_u8 *source, float *out)
 {
     v9x_u32 k;
+    float fog;
 
     if (!v9x_dp2_fvf_color(layout, which, source, out)) {
         return 0;
+    }
+    /* A separate fog value is the specular alpha, which the engine fogs
+     * by after the shader (v9x_dp2_fvf_fog). */
+    if (which != 0ul && v9x_dp2_fvf_fog(layout, source, &fog)) {
+        out[3] = fog;
     }
     for (k = 0ul; k < 4ul; ++k) {
         out[k] = !(out[k] > 0.0f) ? 0.0f : (out[k] > 1.0f ? 1.0f : out[k]);
@@ -210,10 +216,15 @@ void v9x_d3d_ps_wide_vertex(const V9X_DP2_FVF *layout,
         }
     }
     if (!v9x_d3d_ps_color(layout, 1ul, source, out + 8)) {
+        float fog;
+
         for (i = 8ul; i < 11ul; ++i) {
             out[i] = 0.0f;
         }
         out[11] = 1.0f;
+        if (v9x_dp2_fvf_fog(layout, source, &fog)) {
+            out[11] = !(fog > 0.0f) ? 0.0f : (fog > 1.0f ? 1.0f : fog);
+        }
     }
     for (s = 0ul; s < V9X_D3D_PS_STAGES; ++s) {
         float *t = out + 12ul + 4ul * s;
@@ -321,6 +332,7 @@ void v9x_d3d_ps_forget(V9X_D3D_PS_SHADER *table, v9x_u32 slots,
 #define V9X_D3D_PSF_COISSUE  0x40000000ul
 #define V9X_D3D_PSF_OP_MOV   1ul
 #define V9X_D3D_PSF_OP_ADD   2ul
+#define V9X_D3D_PSF_OP_MAD   4ul
 #define V9X_D3D_PSF_OP_MUL   5ul
 #define V9X_D3D_PSF_OP_DP3   8ul
 #define V9X_D3D_PSF_OP_LRP   18ul
@@ -350,6 +362,7 @@ void v9x_d3d_ps_forget(V9X_D3D_PS_SHADER *table, v9x_u32 slots,
 #define V9X_D3D_PSF_TOP_BUMPENVMAP 22ul
 #define V9X_D3D_PSF_TOP_BUMPENVMAPLUMINANCE 23ul
 #define V9X_D3D_PSF_TOP_DOTPRODUCT3 24ul
+#define V9X_D3D_PSF_TOP_MULTIPLYADD 25ul
 #define V9X_D3D_PSF_TA_DIFFUSE     0ul
 #define V9X_D3D_PSF_TA_CURRENT     1ul
 #define V9X_D3D_PSF_TA_TEXTURE     2ul
@@ -449,6 +462,7 @@ static int v9x_d3d_psf_op_reads(v9x_u32 op, int *reads1, int *reads2)
     case V9X_D3D_PSF_TOP_ADD:
     case V9X_D3D_PSF_TOP_BLENDFACTORALPHA:
     case V9X_D3D_PSF_TOP_DOTPRODUCT3:
+    case V9X_D3D_PSF_TOP_MULTIPLYADD:
         *reads1 = 1;
         *reads2 = 1;
         return 1;
@@ -459,10 +473,12 @@ static int v9x_d3d_psf_op_reads(v9x_u32 op, int *reads1, int *reads2)
 
 /* Whether one combine (op, args) is translatable on `stage`, and whether
  * it samples the stage's texture. DOTPRODUCT3 is a colour op only: dp3
- * cannot write alpha alone in 1.1. */
-static int v9x_d3d_psf_check(v9x_u32 op, v9x_u32 arg1, v9x_u32 arg2,
-                             v9x_u32 stage, int is_alpha, int *samples)
+ * cannot write alpha alone in 1.1. MULTIPLYADD alone reads arg0. */
+static int v9x_d3d_psf_check(v9x_u32 op, v9x_u32 arg0, v9x_u32 arg1,
+                             v9x_u32 arg2, v9x_u32 stage, int is_alpha,
+                             int *samples)
 {
+    int reads0 = op == V9X_D3D_PSF_TOP_MULTIPLYADD;
     int reads1;
     int reads2;
 
@@ -470,21 +486,24 @@ static int v9x_d3d_psf_check(v9x_u32 op, v9x_u32 arg1, v9x_u32 arg2,
         return 0;
     }
     if (!v9x_d3d_psf_op_reads(op, &reads1, &reads2) ||
+        (reads0 && v9x_d3d_psf_source(arg0, stage) == 0ul) ||
         (reads1 && v9x_d3d_psf_source(arg1, stage) == 0ul) ||
         (reads2 && v9x_d3d_psf_source(arg2, stage) == 0ul)) {
         return 0;
     }
-    if ((reads1 && arg1 == V9X_D3D_PSF_TA_TEXTURE) ||
+    if ((reads0 && arg0 == V9X_D3D_PSF_TA_TEXTURE) ||
+        (reads1 && arg1 == V9X_D3D_PSF_TA_TEXTURE) ||
         (reads2 && arg2 == V9X_D3D_PSF_TA_TEXTURE)) {
         *samples = 1;
     }
     return 1;
 }
 
-/* One combine into r0's `mask` channels, saturated as D3D's stages are. */
-static void v9x_d3d_psf_combine(V9X_D3D_PSF *b, v9x_u32 op, v9x_u32 arg1,
-                                v9x_u32 arg2, v9x_u32 stage, v9x_u32 mask,
-                                int coissue)
+/* One combine into r0's `mask` channels, saturated as D3D's stages are.
+ * arg0 is read by MULTIPLYADD only. */
+static void v9x_d3d_psf_combine(V9X_D3D_PSF *b, v9x_u32 op, v9x_u32 arg0,
+                                v9x_u32 arg1, v9x_u32 arg2, v9x_u32 stage,
+                                v9x_u32 mask, int coissue)
 {
     v9x_u32 opcode = V9X_D3D_PSF_OP_MOV;
     v9x_u32 shift = 0ul;
@@ -522,6 +541,16 @@ static void v9x_d3d_psf_combine(V9X_D3D_PSF *b, v9x_u32 op, v9x_u32 arg1,
         v9x_d3d_psf_put(b, v9x_d3d_psf_source(arg2, stage));
         return;
     }
+    if (op == V9X_D3D_PSF_TOP_MULTIPLYADD) {
+        /* mad: Arg1 x Arg2 + Arg0. */
+        v9x_d3d_psf_put(b, V9X_D3D_PSF_OP_MAD |
+                               (coissue ? V9X_D3D_PSF_COISSUE : 0ul));
+        v9x_d3d_psf_put(b, dst);
+        v9x_d3d_psf_put(b, v9x_d3d_psf_source(arg1, stage));
+        v9x_d3d_psf_put(b, v9x_d3d_psf_source(arg2, stage));
+        v9x_d3d_psf_put(b, v9x_d3d_psf_source(arg0, stage));
+        return;
+    }
     v9x_d3d_psf_put(b, opcode | (coissue ? V9X_D3D_PSF_COISSUE : 0ul));
     v9x_d3d_psf_put(b, dst);
     if (op == V9X_D3D_PSF_TOP_SELECT2) {
@@ -550,6 +579,7 @@ static void v9x_d3d_psf_stage(V9X_D3D_PSF *b, const V9X_D3D_STATE_STAGE *s,
                               v9x_u32 stage)
 {
     v9x_u32 aop = s->alpha_op;
+    v9x_u32 a0 = s->alpha_arg0;
     v9x_u32 a1 = s->alpha_arg1;
     v9x_u32 a2 = s->alpha_arg2;
     int colour = 1;
@@ -565,16 +595,18 @@ static void v9x_d3d_psf_stage(V9X_D3D_PSF *b, const V9X_D3D_STATE_STAGE *s,
         alpha = !v9x_d3d_psf_passes(aop, a1, a2);
     }
     if (colour && alpha && aop == s->color_op && a1 == s->color_arg1 &&
-        a2 == s->color_arg2) {
-        v9x_d3d_psf_combine(b, aop, a1, a2, stage, V9X_D3D_PSF_MASK_ALL, 0);
+        a2 == s->color_arg2 &&
+        (aop != V9X_D3D_PSF_TOP_MULTIPLYADD || a0 == s->color_arg0)) {
+        v9x_d3d_psf_combine(b, aop, a0, a1, a2, stage, V9X_D3D_PSF_MASK_ALL,
+                            0);
         return;
     }
     if (colour) {
-        v9x_d3d_psf_combine(b, s->color_op, s->color_arg1, s->color_arg2,
-                            stage, V9X_D3D_PSF_MASK_RGB, 0);
+        v9x_d3d_psf_combine(b, s->color_op, s->color_arg0, s->color_arg1,
+                            s->color_arg2, stage, V9X_D3D_PSF_MASK_RGB, 0);
     }
     if (alpha) {
-        v9x_d3d_psf_combine(b, aop, a1, a2, stage, V9X_D3D_PSF_MASK_A,
+        v9x_d3d_psf_combine(b, aop, a0, a1, a2, stage, V9X_D3D_PSF_MASK_A,
                             colour);
     }
 }
@@ -605,8 +637,8 @@ v9x_u32 v9x_d3d_ps_fixed(const V9X_D3D_STATE_STAGE *stages, v9x_u32 count,
         if (!enabled[i] || bump[i]) {
             continue;
         }
-        if (!v9x_d3d_psf_check(s->color_op, s->color_arg1, s->color_arg2, i,
-                               0, &samples[i])) {
+        if (!v9x_d3d_psf_check(s->color_op, s->color_arg0, s->color_arg1,
+                               s->color_arg2, i, 0, &samples[i])) {
             return 0ul;
         }
         /* DOTPRODUCT3 as the alpha op is drawn only as the colour op's
@@ -621,8 +653,8 @@ v9x_u32 v9x_d3d_ps_fixed(const V9X_D3D_STATE_STAGE *stages, v9x_u32 count,
             continue;
         }
         if (s->alpha_op != V9X_D3D_PSF_TOP_DISABLE &&
-            !v9x_d3d_psf_check(s->alpha_op, s->alpha_arg1, s->alpha_arg2,
-                               i, 1, &samples[i])) {
+            !v9x_d3d_psf_check(s->alpha_op, s->alpha_arg0, s->alpha_arg1,
+                               s->alpha_arg2, i, 1, &samples[i])) {
             return 0ul;
         }
     }
@@ -674,7 +706,7 @@ v9x_u32 v9x_d3d_ps_fixed(const V9X_D3D_STATE_STAGE *stages, v9x_u32 count,
     } else {
         /* A disabled stage 0 ends the cascade: the vertex colour. A bump
          * stage passes it on. */
-        v9x_d3d_psf_combine(&b, V9X_D3D_PSF_TOP_SELECT1,
+        v9x_d3d_psf_combine(&b, V9X_D3D_PSF_TOP_SELECT1, 0ul,
                             V9X_D3D_PSF_TA_DIFFUSE, 0ul, 0ul,
                             V9X_D3D_PSF_MASK_ALL, 0);
     }
@@ -685,7 +717,7 @@ v9x_u32 v9x_d3d_ps_fixed(const V9X_D3D_STATE_STAGE *stages, v9x_u32 count,
         }
     }
     if (specular) {
-        v9x_d3d_psf_combine(&b, V9X_D3D_PSF_TOP_ADD,
+        v9x_d3d_psf_combine(&b, V9X_D3D_PSF_TOP_ADD, 0ul,
                             V9X_D3D_PSF_TA_CURRENT, V9X_D3D_PSF_TA_SPECULAR,
                             1ul, V9X_D3D_PSF_MASK_RGB, 0);
     }
@@ -721,6 +753,12 @@ int v9x_d3d_ps_fixed_needs(const V9X_D3D_STATE_STAGE *stages, v9x_u32 count)
         if (stages[i].color_op == V9X_D3D_PSF_TOP_DOTPRODUCT3 ||
             stages[i].color_op == V9X_D3D_PSF_TOP_BLENDFACTORALPHA ||
             v9x_d3d_psf_is_bump(stages[i].color_op)) {
+            return 1;
+        }
+        /* MULTIPLYADD in either: no unit has it, and it is claimed only
+         * where this program draws it (GTA San Andreas's caps test). */
+        if (stages[i].color_op == V9X_D3D_PSF_TOP_MULTIPLYADD ||
+            stages[i].alpha_op == V9X_D3D_PSF_TOP_MULTIPLYADD) {
             return 1;
         }
         /* The units take no constant for the factor either. Madagascar's

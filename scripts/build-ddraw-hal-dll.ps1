@@ -108,6 +108,8 @@ $sources = @(
     "src\display32\win16lock.c",
     # How each program using the HAL ends: exit, message box, fault filter.
     "src\display32\ddhal_watch.c",
+    # DirectDraw overlays, on the Cezanne's DCN 2.1 pipe 1 alone.
+    "src\display32\ddhal_overlay.c",
     "src\display32\blt_cpu.c",
     "src\display32\engines\vga_scanout.c",
     # The vm family's DISPI flips, and the policy that places them.
@@ -197,6 +199,7 @@ $sources = @(
     # The Cezanne's DCN 2.1 flips, and their host-tested arithmetic.
     "src\display32\engines\soc15_scanout.c",
     "src\chipsets\ati\soc15\dcn21_scanout.c",
+    "src\chipsets\ati\soc15\dcn21_overlay.c",
     "src\chipsets\ati\rs690\rs690_2d.c",
     # The RV280's 2D engine: the same builder, the pre-R300 flush; flips
     # on its legacy CRTC.
@@ -255,6 +258,10 @@ $sources = @(
     "src\chipsets\ati\soc15\gfxhub9.c",
     "src\chipsets\ati\soc15\gfx9_cp.c",
     "src\chipsets\ati\soc15\gfx9_clear_state.c",
+    # Its depth buffers' SW_4KB_Z layout (ported from addrlib).
+    "src\chipsets\ati\soc15\gfx9_zorder.c",
+    # Its DXT textures' SW_4KB_S layout (ported from addrlib).
+    "src\chipsets\ati\soc15\gfx9_standard.c",
     # Mullins (GCN 2) runs the same engine with its own SDMA microcode.
     "src\chipsets\ati\cik\cik_sdma_microcode.c",
     # Oland (GCN 1) runs the same engine type on SI's DMA engine: the plans

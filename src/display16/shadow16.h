@@ -47,6 +47,15 @@ void V9X_LEAF_FAR v9x_shadow16_attach_stale(
     struct v9x_shadow_dirty FAR *stale, struct v9x_shadow_event FAR *log,
     DWORD FAR *log_count, DWORD FAR *direction_set, DWORD FAR *hold);
 
+/* The HAL's page on screen and flip count under exclusive mode
+ * (V9X_DD_SHARED.present_front_offset, present_flip_serial) and the bytes
+ * the screen selector maps; nulls to detach. With them GDI drawing on
+ * under a program that has stopped flipping is copied to the page on
+ * screen (velocity9x\shadow.h, v9x_shadow_redirect_draw). */
+void V9X_LEAF_FAR v9x_shadow16_attach_present(DWORD FAR *front,
+                                              DWORD FAR *serial,
+                                              DWORD mapped);
+
 /* Where the cursor thunks keep GDI's cursor for the HAL to draw into the
  * pages a full-screen program flips (V9X_DD_SHARED.flip_cursor,
  * velocity9x\flip_cursor.h); null to detach. dd16.c attaches it with the

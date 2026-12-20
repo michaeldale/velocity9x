@@ -711,10 +711,53 @@ int v9x_dcn21_set_display_start(DWORD byte_offset);
 int v9x_dcn21_flip_pending(void);
 void v9x_dcn21_note_flip_done(void);
 void v9x_dcn21_scanout_reset(void);
+/* The DirectDraw overlay on DCN 2.1's pipe 1, in engines/soc15_scanout.c
+ * (the placement is velocity9x/dcn21_overlay.h). geometry gives pipe 0's
+ * desktop and panel sizes, zero when the overlay cannot be placed; show
+ * brings the plane up or moves it; flip changes its address alone. */
+struct v9x_soc15_addr;
+struct v9x_dcn21_overlay_place;
+int v9x_dcn21_overlay_geometry(DWORD *desktop_w, DWORD *desktop_h,
+                               DWORD *panel_w, DWORD *panel_h);
+int v9x_dcn21_overlay_show(const struct v9x_soc15_addr *address,
+                           const struct v9x_dcn21_overlay_place *place);
+int v9x_dcn21_overlay_flip(const struct v9x_soc15_addr *address);
+int v9x_dcn21_overlay_is_shown(void);
+void v9x_dcn21_overlay_hide(void);
+/* DirectDraw's side of the overlay, in ddhal_overlay.c: the callbacks,
+ * and the hooks ddhal_core.c calls on surface creation, destruction and
+ * flips. Every one declines or does nothing unless the engine has the
+ * Cezanne's DCN 2.1. */
+int v9x_overlay_available(void);
+DWORD __stdcall V9xHalUpdateOverlay(V9X_DDHAL_UPDATEOVERLAYDATA *data);
+DWORD __stdcall V9xHalSetOverlayPosition(
+    V9X_DDHAL_SETOVERLAYPOSITIONDATA *data);
+DWORD v9x_overlay_can_create(DWORD caps, DWORD different_format);
+void v9x_overlay_request_blocks(V9X_DDHAL_CREATESURFACEDATA *data);
+void v9x_overlay_forget(const V9X_DD_SURFACE_LCL *surface);
+DWORD v9x_overlay_flip(const V9X_DD_SURFACE_LCL *current,
+                       const V9X_DD_SURFACE_LCL *target);
+void v9x_overlay_reset(void);
 /* engines/eng_soc15.c, for soc15_scanout.c: the heap's GPU address and
  * size once SDMA0 is validated and idle; zero when it cannot be given. */
 struct v9x_soc15_addr;
 int v9x_soc15_flip_heap(struct v9x_soc15_addr *heap, DWORD *bytes);
+/*
+ * engines/eng_soc15.c, for vi_cp.c's SOC15 mode (Phase 5 of
+ * docs\plans\ati-cezanne-gfx9-3d.md): the graphics CP the ring test left
+ * running. cp_ready: the engine is up with the CP running. cp_addresses:
+ * the GPU address high byte and the window's and heap's low halves, once
+ * validated. cp_put: count dwords (under half the 8 KiB ring) in once
+ * there is room, HDP flushed, the write pointer moved; zero on failure.
+ * hdp_invalidate: before the CPU reads what the CP wrote. cp_give_up:
+ * the CP halted for the session. dma_settle: SDMA's queued work done.
+ */
+int v9x_soc15_cp_ready(void);
+int v9x_soc15_cp_addresses(DWORD *high, DWORD *window_low, DWORD *heap_low);
+int v9x_soc15_cp_put(const v9x_u32 *dwords, DWORD count);
+void v9x_soc15_hdp_invalidate(void);
+void v9x_soc15_cp_give_up(void);
+int v9x_soc15_dma_settle(void);
 /* The Radeon X1200 IGP's (RS690) AVIVO controller D1, in
  * engines/rs690_scanout.c: active only for ATI_RS690 (or ATI_RV515, R600)
  * stamped with V9X_DD_ENGINE_CAP_FLIP. Written under D1GRPH_UPDATE_LOCK, taken at the
@@ -1206,6 +1249,10 @@ void v9x_d3d_alpha_mask_forget(const V9X_DD_SURFACE_LCL *surface);
  * moment: a record outlives the context that created it now, so a destroyed
  * surface has to be what ends one. */
 void v9x_d3d_textures_forget_surface(const V9X_DD_SURFACE_LCL *surface);
+/* And every context whose render target or Z buffer it is: the runtime may
+ * destroy those before the context, whose later lookups re-read the
+ * target's address (v9x_d3d_contexts_forget_surface, d3d_core.c). */
+void v9x_d3d_contexts_forget_surface(const V9X_DD_SURFACE_LCL *surface);
 /*
  * Surface memory an engine lays out itself. CreateSurface asks the engine
  * first and returns what it answers: DRIVER_HANDLED with every surface of
@@ -1247,6 +1294,9 @@ DWORD v9x_d3d_depth_fill_value(DWORD value, DWORD bytes_per_pixel);
 /* Non-zero when the fitted engine's depth buffers are tiled: only the
  * engine's own depth fill is correct, and there is no CPU fallback. */
 int v9x_d3d_depth_tiled(void);
+/* The frame grab's depth half: this process's bound depth buffer written
+ * raw to V9XZGRB<index>.BIN, the engine drained by the caller. */
+void v9x_d3d_frame_grab_depth(DWORD index);
 /* Draw what DrawPrimitives2 holds between calls (d3d_core.c,
  * v9x_d3d_dp2_run). Called first by every entry point that touches the
  * engine, a surface or a texture; a no-op when nothing is pending. */

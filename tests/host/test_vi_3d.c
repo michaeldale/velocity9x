@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "velocity9x/gfx9_standard.h"
 #include "velocity9x/vi_3d.h"
 #include "velocity9x/vi_shader.h"
 #include "velocity9x/vi_clear_state.h"
@@ -347,7 +348,45 @@ static void test_tl_vs_gfx9(void)
 
 /* Defined further down, with the stream tests. */
 static v9x_u32 walk(const v9x_u32 *dwords, v9x_u32 count);
+static v9x_u32 find_context(const v9x_u32 *dwords, v9x_u32 count, v9x_u32 reg);
 static v9x_u32 buffer[2048];
+
+/* As find_context, the LAST SET_CONTEXT_REG starting at reg: the write
+ * that holds when shared state writes it first. */
+static v9x_u32 find_context_last(const v9x_u32 *dwords, v9x_u32 count,
+                                 v9x_u32 reg)
+{
+    v9x_u32 at = 0ul;
+    v9x_u32 found = 0ul;
+
+    while (at < count) {
+        if ((dwords[at] & 0xff00ul) ==
+                (V9X_VI_P3_SET_CONTEXT_REG << 8) &&
+            dwords[at + 1ul] == reg - V9X_VI_CONTEXT_REG_START) {
+            found = at + 2ul;
+        }
+        at += dwords[at] == V9X_VI_RING_NOP ? 1ul :
+              ((dwords[at] >> 16) & 0x3ffful) + 2ul;
+    }
+    return found;
+}
+
+/* The SET_SH_REG packet at SPI_SHADER_USER_DATA_PS_0 (2C0Ch), the T#
+ * from its third dword; 0 when there is none. */
+static v9x_u32 ps_user_data_at(const v9x_u32 *dwords, v9x_u32 count)
+{
+    v9x_u32 at = 0ul;
+
+    while (at < count) {
+        if ((dwords[at] & 0xff00ul) == (V9X_VI_P3_SET_SH_REG << 8) &&
+            dwords[at + 1ul] == 0x0cul) {
+            return at;
+        }
+        at += dwords[at] == V9X_VI_RING_NOP ? 1ul :
+              ((dwords[at] >> 16) & 0x3ffful) + 2ul;
+    }
+    return 0ul;
+}
 
 /* A Gouraud TL draw in GFX9 mode: six vertices, no depth or texture,
  * built with GFX9's packets (ACQUIRE_MEM first, RELEASE_MEM last); depth
@@ -380,11 +419,112 @@ static void test_tl_draw_gfx9(void)
     CHECK(buffer[stream.count - 8ul] == 0xc0064900ul);
     CHECK(buffer[stream.count - 3ul] == 0x0d1a0002ul);
 
+    /* Depth on GFX9: SW_4KB_Z (gfx9_zorder.h) unless depth_linear asks
+     * for SW_MODE 0, the measurement of boots 201-202; stencil refused.
+     * Z_INFO FORMAT Z_16 (1) with SW_MODE 4 at 8:4. */
     draw.depth_low = 0x0f84a000ul;
+    draw.depth_high = 0xf4ul;
+    draw.depth_func = V9X_VI_ZFUNC_LESS;
+    draw.depth_write = 1ul;
+    draw.depth_pitch = 64ul;
+    draw.depth_height = 32ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    {
+        v9x_u32 at = find_context_last(buffer, stream.count, 0xa00eul);
+
+        CHECK(at != 0ul && buffer[at] == (1ul | (4ul << 4)));
+        at = find_context_last(buffer, stream.count, 0xa007ul);
+        CHECK(at != 0ul && buffer[at] == (63ul | (31ul << 16)));
+    }
+    /* A D24S8 (Phase 5b slice b): Z_24 in SW_4KB_Z with its stencil
+     * plane, DB_STENCIL_INFO (A00Fh) FORMAT STENCIL_8 (1, bit 0) and
+     * SW_MODE 4 at 8:4 (Mesa gfx9.json), the stencil's read and write
+     * bases (A012h, A016h) the plane, DB_STENCIL_INFO2 (A01Bh) EPITCH its
+     * pitch, 64-byte blocks, less one; the stencil bits join
+     * DB_DEPTH_CONTROL. */
+    draw.depth_32 = 1ul;
+    draw.stencil_low = 0x0f84c000ul;
+    draw.stencil_enable = 1ul;
+    draw.stencil_func = V9X_VI_ZFUNC_ALWAYS;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    {
+        v9x_u32 at = find_context_last(buffer, stream.count, 0xa00eul);
+
+        CHECK(at != 0ul && buffer[at] == (2ul | (4ul << 4)));
+        CHECK(buffer[at + 1ul] == (1ul | (4ul << 4)));
+        CHECK(buffer[at + 2ul] == 0xf40f84a0ul);
+        CHECK(buffer[at + 4ul] == 0xf40f84c0ul);
+        CHECK(buffer[at + 6ul] == 0xf40f84a0ul);
+        CHECK(buffer[at + 8ul] == 0xf40f84c0ul);
+        at = find_context_last(buffer, stream.count, 0xa01aul);
+        CHECK(at != 0ul && buffer[at] == 63ul && buffer[at + 1ul] == 63ul);
+        at = find_context_last(buffer, stream.count, 0xa200ul);
+        CHECK(at != 0ul && (buffer[at] & 0x1ul) == 0x1ul);
+    }
+    draw.depth_32 = 0ul;
+    draw.stencil_enable = 0ul;
+    draw.stencil_func = 0ul;
+
+    /* Stencil over a linear depth (the boots 201-202 measurement only):
+     * refused. */
+    draw.depth_pitch = 0ul;
+    draw.depth_height = 0ul;
+    draw.depth_linear = 1ul;
     v9x_vi_pm4_init(&stream, buffer, 2048ul);
     stream.gfx9 = 1ul;
     CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_INVALID_ARGUMENT);
+    draw.stencil_low = 0ul;
+
+    /* Built: GC 9's DB layout (Linux v6.12 gc_9_0_offset.h, _sh_mask.h).
+     * DB_DEPTH_SIZE (A007h) X_MAX 13:0 and Y_MAX 29:16; DB_Z_INFO (A00Eh)
+     * FORMAT Z_16 (1), SW_MODE 7:4 0; then STENCIL_INFO invalid and the
+     * read and write bases with their _HI halves (address bits 47:40);
+     * DB_Z_INFO2 and DB_STENCIL_INFO2 (A01Ah, A01Bh) EPITCH, the pitch
+     * less one. The last writes are the ones that hold. */
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    CHECK(walk(buffer, stream.count) != 0ul);
+    {
+        v9x_u32 at = find_context_last(buffer, stream.count, 0xa00eul);
+
+        CHECK(at != 0ul);
+        CHECK(((buffer[at - 2ul] >> 16) & 0x3ffful) == 10ul);
+        CHECK(buffer[at + 0ul] == 1ul);
+        CHECK(buffer[at + 1ul] == 0ul);
+        CHECK(buffer[at + 2ul] == 0xf40f84a0ul);
+        CHECK(buffer[at + 3ul] == 0ul);
+        CHECK(buffer[at + 4ul] == 0xf40f84a0ul);
+        CHECK(buffer[at + 5ul] == 0ul);
+        CHECK(buffer[at + 6ul] == 0xf40f84a0ul);
+        CHECK(buffer[at + 7ul] == 0ul);
+        CHECK(buffer[at + 8ul] == 0xf40f84a0ul);
+        CHECK(buffer[at + 9ul] == 0ul);
+        at = find_context_last(buffer, stream.count, 0xa007ul);
+        CHECK(at != 0ul && buffer[at] == (63ul | (15ul << 16)));
+        at = find_context_last(buffer, stream.count, 0xa01aul);
+        CHECK(at != 0ul && buffer[at] == 63ul && buffer[at + 1ul] == 63ul);
+        /* No VI DB_DEPTH_INFO run (A00Fh is STENCIL_INFO on GFX9). */
+        CHECK(find_context(buffer, stream.count, 0xa00ful) == 0ul);
+        /* DB_DEPTH_CONTROL: Z_ENABLE, Z_WRITE, ZFUNC LESS (1 at 6:4). */
+        at = find_context_last(buffer, stream.count, 0xa200ul);
+        CHECK(at != 0ul && buffer[at] == 0x00000016ul);
+    }
+
+    /* Z24: FORMAT Z_24 (2). */
+    draw.depth_32 = 1ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    CHECK(buffer[find_context_last(buffer, stream.count, 0xa00eul)] == 2ul);
+    draw.depth_32 = 0ul;
+    draw.depth_linear = 0ul;
     draw.depth_low = 0ul;
+    draw.depth_high = 0ul;
 
     /* A linear, single-level 2D texture: GFX9's T# keeps VI's fields
      * where VI has them (Mesa sid.h), word 3's 24:20 being SW_MODE, 0 for
@@ -413,6 +553,136 @@ static void test_tl_draw_gfx9(void)
         CHECK((buffer[at + 5ul] >> 28) == 9ul);
         CHECK(buffer[at + 6ul] == (63ul << 13));
     }
+
+    /* A border table (TA_BC_BASE_ADDR, A020h, address >> 8), taken on
+     * GFX9 as on VI: the same context register (Linux gc_9_0_offset.h). */
+    draw.border_low = 0x0f80f000ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    {
+        v9x_u32 at = find_context_last(buffer, stream.count, 0xa020ul);
+
+        CHECK(at != 0ul && buffer[at] == 0xf40f80f0ul);
+    }
+    draw.border_low = 0ul;
+
+    /* 4x anisotropy on GFX9, built: its S# fields where VI has them
+     * (gfx9.json SQ_IMG_SAMP_WORD0 MAX_ANISO_RATIO 11:9, ANISO_THRESHOLD
+     * 18:16, ANISO_BIAS 26:21; WORD2 XY_MAG and XY_MIN ANISO_BILINEAR,
+     * 3, at 21:20 and 23:22). */
+    draw.texture_aniso = 2ul;
+    draw.texture_bilinear = 1ul;
+    draw.texture_gfx9 = 1ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    {
+        v9x_u32 sharps[V9X_VI_TEXTURE_SHARP_DWORDS];
+
+        v9x_vi_3d_texture_sharps(&draw, sharps);
+        CHECK(((sharps[8] >> 9) & 7ul) == 2ul);
+        CHECK(((sharps[8] >> 16) & 7ul) == 1ul);
+        CHECK(((sharps[8] >> 21) & 0x3ful) == 2ul);
+        CHECK(((sharps[10] >> 20) & 0xful) == 0xful);
+    }
+    draw.texture_aniso = 0ul;
+    draw.texture_bilinear = 0ul;
+    draw.texture_gfx9 = 0ul;
+
+    /* A GFX9 linear chain's pitch field is its rows (epitch,
+     * texture_gfx9): V9XD9's Size9 Wide13, 4096 x 4 over 13 levels, 17
+     * rows, which a pitch-at-least-width check refused (M-VEYK4N boot
+     * 223 drew its fixed-function cases not at all). */
+    draw.texture_width = 4096ul;
+    draw.texture_height = 4ul;
+    draw.texture_pitch = 17ul;
+    draw.texture_last_level = 12ul;
+    draw.texture_gfx9 = 1ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    draw.texture_width = 64ul;
+    draw.texture_height = 16ul;
+    draw.texture_pitch = 64ul;
+    draw.texture_last_level = 0ul;
+
+    /* GFX9 cubes, volumes and DXT (Phase 5b slices c and d), built. A
+     * cube: TYPE CUBE (11), DEPTH (word 4's 12:0) its last array slice,
+     * 5 (Mesa ac_descriptors.c: on GFX9 DEPTH is the last layer), and
+     * nothing at word 5's 25:13, which is ARRAY_PITCH and the metadata
+     * fields on GFX9 (gfx9.json), not VI's LAST_ARRAY. */
+    draw.texture_cube = 1ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    {
+        v9x_u32 at = ps_user_data_at(buffer, stream.count);
+
+        CHECK(at != 0ul);
+        CHECK((buffer[at + 5ul] >> 28) == 11ul);
+        CHECK(buffer[at + 6ul] == ((63ul << 13) | 5ul));
+        CHECK((buffer[at + 7ul] & 0x0ffffffful) == 0ul);
+    }
+    draw.texture_cube = 0ul;
+    /* A volume of eight slices: TYPE 3D (10), DEPTH 7. */
+    draw.texture_volume = 1ul;
+    draw.texture_depth = 8ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    {
+        v9x_u32 at = ps_user_data_at(buffer, stream.count);
+
+        CHECK(at != 0ul);
+        CHECK((buffer[at + 5ul] >> 28) == 10ul);
+        CHECK(buffer[at + 6ul] == ((63ul << 13) | 7ul));
+    }
+    draw.texture_volume = 0ul;
+    draw.texture_depth = 0ul;
+    /* DXT: linear refused, GFX9 sampling no linear BC (addrlib); in
+     * SW_4KB_S (5, word 3's SW_MODE at 24:20) built, its pitch field
+     * addrlib's epitch (32, below the width) and MAX_MIP (word 5's 31:28)
+     * the placed chain's last level, 7 for 128 x 64, while LAST_LEVEL
+     * keeps the view's 0. */
+    draw.texture_format = V9X_VI_IMG_FORMAT_BC1;
+    draw.texture_width = 128ul;
+    draw.texture_height = 64ul;
+    draw.texture_pitch = 32ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_INVALID_ARGUMENT);
+    draw.texture_tile_mode_index = V9X_GFX9_SW_4KB_S;
+    draw.texture_max_mip = 7ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    {
+        v9x_u32 sharps[V9X_VI_TEXTURE_SHARP_DWORDS];
+
+        v9x_vi_3d_texture_sharps(&draw, sharps);
+        CHECK(((sharps[3] >> 20) & 0x1ful) == V9X_GFX9_SW_4KB_S);
+        CHECK(((sharps[3] >> 16) & 0xful) == 0ul);
+        CHECK((sharps[4] & 0x1fffe000ul) == (31ul << 13));
+        CHECK((sharps[5] >> 28) == 7ul);
+    }
+    /* SW_4KB_S for a texture that is not BC, or without the GFX9 T#:
+     * refused. */
+    draw.texture_format = 0ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_INVALID_ARGUMENT);
+    draw.texture_format = V9X_VI_IMG_FORMAT_BC1;
+    draw.texture_gfx9 = 0ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_INVALID_ARGUMENT);
+    draw.texture_format = 0ul;
+    draw.texture_tile_mode_index = 0ul;
+    draw.texture_max_mip = 0ul;
+    draw.texture_width = 64ul;
+    draw.texture_height = 16ul;
+    draw.texture_pitch = 64ul;
 
     /* Mipmaps or a tile index: refused in GFX9 mode. */
     draw.texture_last_level = 1ul;
@@ -745,6 +1015,26 @@ static void test_built_shaders(void)
     CHECK(out[at++] == 0x00000302ul);
     CHECK(out[at++] == 0xbf810000ul);
     CHECK(at == count);
+
+    /* INPUT (a decal stage, color_input): DECALALPHA's head, the diffuse
+     * in v8-v11 kept, its alpha the texel's (v_mov_b32 v11, v7) or the
+     * product (v_mul_f32 v11, v7, v11), then the same export of v8-v11. */
+    memset(&ps, 0, sizeof(ps));
+    ps.op = V9X_VI_PS_INPUT;
+    ps.alpha_texel = 1ul;
+    count = v9x_vi_shader_d3d_ps_built(&ps, out);
+    CHECK(memcmp(out, plain, 20ul * sizeof(v9x_u32)) == 0);
+    CHECK(out[20] == 0x7e160307ul);     /* v_mov_b32 v11, v7 */
+    CHECK(out[21] == 0xd2960002ul && out[22] == 0x00021308ul);
+    CHECK(out[23] == 0xd2960003ul && out[24] == 0x0002170aul);
+    CHECK(out[25] == 0xc4001c0ful && out[26] == 0x00000302ul);
+    CHECK(out[27] == 0xbf810000ul && count == 28ul);
+    ps.alpha_texel = 0ul;
+    count = v9x_vi_shader_d3d_ps_built(&ps, out);
+    CHECK(out[20] == 0x0a161707ul);     /* v_mul_f32 v11, v7, v11 */
+    CHECK(count == 28ul);
+    memset(&ps, 0, sizeof(ps));
+    ps.op = V9X_VI_PS_DECALALPHA;
 
     /* With specular: into v12-v14 and added to v8-v10. */
     ps.specular = 1ul;
@@ -1302,6 +1592,30 @@ static void test_tl_indexed(void)
     CHECK(at < stream.count);
     CHECK(buffer[at + 4ul] == 4ul * 32ul);
 
+    /* GFX9: no INDEX_TYPE packet, which is GFX6-8's (Mesa sid.h); the
+     * index type is VGT_INDEX_TYPE, uconfig 3090h (gfx9.json, C243h
+     * here), VGT_INDEX_16 (0), written as VGT_PRIMITIVE_TYPE beside it
+     * is, then the same DRAW_INDEX_2. */
+    base_tl(&draw);
+    draw.no_fence = 1ul;
+    draw.vertex_count = 4ul;
+    draw.index_low = 0x0f80c000ul;
+    draw.index_high = 0xf4ul;
+    draw.index_count = 6ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    CHECK(walk(buffer, stream.count) != 0ul);
+    CHECK(buffer[stream.count - 9ul] ==
+          V9X_VI_PACKET3(V9X_VI_P3_SET_UCONFIG_REG, 1ul));
+    CHECK(buffer[stream.count - 8ul] == 0x243ul);
+    CHECK(buffer[stream.count - 7ul] == 0ul);
+    CHECK(buffer[stream.count - 6ul] ==
+          V9X_VI_PACKET3(V9X_VI_P3_DRAW_INDEX_2, 4ul));
+    for (at = 0ul; at < stream.count; ++at) {
+        CHECK(buffer[at] != V9X_VI_PACKET3(V9X_VI_P3_INDEX_TYPE, 0ul));
+    }
+
     base_tl(&draw);
     draw.index_low = 0x0f80c000ul;
     draw.index_count = 4ul;
@@ -1662,6 +1976,54 @@ static void test_volume_sharp(void)
     CHECK((sharps[3] >> 28) == 10ul);
     CHECK(sharps[4] == ((15ul << 13) | 3ul));
     CHECK(sharps[5] == 0ul);
+}
+
+/*
+ * GFX9's T# for a linear chain (Mesa ac_descriptors.c's GFX9 branch;
+ * fields from Mesa's gfx9.json): no POW2_PAD (word 3 has none on GFX9,
+ * bit 25 unused), MAX_MIP in word 5's 31:28, the pitch field whatever
+ * the caller gives (the chain's rows less one, epitch). The same draw
+ * without texture_gfx9 keeps VI's POW2_PAD and an empty word 5.
+ */
+static void test_gfx9_mip_sharp(void)
+{
+    struct v9x_vi_tl_draw draw;
+    v9x_u32 sharps[V9X_VI_TEXTURE_SHARP_DWORDS];
+
+    base_tl(&draw);
+    draw.texture_low = 0x0f80e000ul;
+    draw.texture_high = 0xf4ul;
+    draw.texture_width = 64ul;
+    draw.texture_height = 32ul;
+    draw.texture_pitch = 64ul;
+    draw.texture_last_level = 6ul;
+    draw.texture_gfx9 = 1ul;
+    v9x_vi_3d_texture_sharps(&draw, sharps);
+    CHECK((sharps[3] & 0x02000000ul) == 0ul);
+    CHECK(((sharps[3] >> 16) & 0xful) == 6ul);
+    CHECK(((sharps[3] >> 20) & 0x1ful) == 0ul);
+    CHECK(sharps[4] == (63ul << 13));
+    CHECK(sharps[5] == (6ul << 28));
+
+    /* BC_SWIZZLE, word 4's 31:29 (gfx9.json): GFX9 passes the border
+     * colour through DST_SEL, which VI does not, so a T# that swaps X and
+     * Z (texture_rgba) takes ZYXW (4) to undo it for the border, as Mesa's
+     * ac_border_color_swizzle does; M-VEYK4N read the PS path's border
+     * with red and blue swapped without it (boot 222). Identity stays
+     * XYZW (0). */
+    draw.texture_rgba = 1ul;
+    v9x_vi_3d_texture_sharps(&draw, sharps);
+    CHECK((sharps[4] >> 29) == 4ul);
+    draw.texture_rgba = 0ul;
+    v9x_vi_3d_texture_sharps(&draw, sharps);
+    CHECK((sharps[4] >> 29) == 0ul);
+
+    draw.texture_gfx9 = 0ul;
+    draw.texture_rgba = 1ul;
+    v9x_vi_3d_texture_sharps(&draw, sharps);
+    CHECK((sharps[3] & 0x02000000ul) != 0ul);
+    CHECK(sharps[5] == 0ul);
+    CHECK((sharps[4] >> 29) == 0ul);
 }
 
 /* A cube as an array of six slices, level by level: T19's 8x8 A8R8G8B8
@@ -2431,6 +2793,7 @@ unsigned int v9x_run_vi_3d_tests(void)
     test_cube_layout();
     test_volume_layout();
     test_volume_sharp();
+    test_gfx9_mip_sharp();
     test_bc_block_offset();
     test_bc_write_blocks();
     test_bc_layout();

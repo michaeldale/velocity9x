@@ -4,6 +4,8 @@
 #include "d3d_vi_map.h"
 #include "velocity9x/r3d_abi.h"
 #include "velocity9x/vi_shader.h"
+#include "velocity9x/gfx9_standard.h"
+#include "velocity9x/gfx9_zorder.h"
 
 /* The target's bytes per pixel and CB format; 0 for a format not drawn.
  * alpha: an A8R8G8B8 target (V9X_R3D_DRAW.target_alpha). */
@@ -1003,6 +1005,20 @@ v9x_u32 v9x_d3d_vi_map_draw(const V9X_R3D_DRAW *draw,
             draw->texture.alpha_diffuse == 0ul) {
             built->alpha_texel = 1ul;
         }
+        /* A decal stage the core stated (limits->color_input): the
+         * vertex's colour, the texel's alpha alone or times the vertex's.
+         * The DX5 op beside it is the default MODULATE and is not read. */
+        if (draw->texture.color_op == V9X_R3D_COLOROP_INPUT) {
+            if (draw->texture.alpha_op == V9X_R3D_ABI_ALPHAOP_REPLACE) {
+                built->alpha_texel = 1ul;
+            } else if (draw->texture.alpha_op ==
+                       V9X_R3D_ABI_ALPHAOP_MODULATE) {
+                built->alpha_texel = 0ul;
+            } else {
+                return V9X_D3D_VI_REFUSE_TEXTURE_OP;
+            }
+            *ps = V9X_D3D_VI_PS_INPUT;
+        }
     } else {
         out->ps_vgprs = 0ul;
     }
@@ -1011,11 +1027,12 @@ v9x_u32 v9x_d3d_vi_map_draw(const V9X_R3D_DRAW *draw,
      * the PS built for this draw, with the op and the specular as the slot
      * shader would have had them. */
     if (built->alpha_test != 0ul || built->fog != 0ul || built->key != 0ul ||
-        *ps == V9X_D3D_VI_PS_DECALALPHA ||
+        *ps == V9X_D3D_VI_PS_DECALALPHA || *ps == V9X_D3D_VI_PS_INPUT ||
         (built->alpha_texel != 0ul && draw->blend_enable != 0ul)) {
         built->op = *ps == V9X_D3D_VI_PS_TEXTURE ? V9X_VI_PS_TEXTURE :
                     *ps == V9X_D3D_VI_PS_MODULATE ? V9X_VI_PS_MODULATE :
                     *ps == V9X_D3D_VI_PS_DECALALPHA ? V9X_VI_PS_DECALALPHA :
+                    *ps == V9X_D3D_VI_PS_INPUT ? V9X_VI_PS_INPUT :
                     V9X_VI_PS_COLOUR;
         built->specular = draw->specular_enable != 0ul ? 1ul : 0ul;
         out->ps_vgprs = V9X_VI_D3D_PS_BUILT_VGPRS;
@@ -1038,4 +1055,197 @@ v9x_u32 v9x_d3d_vi_map_draw(const V9X_R3D_DRAW *draw,
         *ps += V9X_D3D_VI_PS_SPECULAR;
     }
     return V9X_D3D_VI_REFUSE_NONE;
+}
+
+v9x_u32 v9x_d3d_vi_map_gfx9(struct v9x_vi_tl_draw *out)
+{
+    v9x_u32 pitch;
+    v9x_u32 height;
+    v9x_u32 bytes;
+
+    if (out->texture_low != 0ul) {
+        /* Cubes and volumes in GFX9's linear layout as
+         * v9x_d3d_vi_gfx9_layout places them: a cube's faces and a
+         * volume's slices are layers of one chain, which the T#'s TYPE
+         * and DEPTH describe (vi_3d.c), so the pitch field is the same
+         * as a 2D texture's. DXT in SW_4KB_S: addrlib takes no linear
+         * BC texture on GFX9 (Gfx9Lib::ValidateSwModeParams, "isBc &&
+         * texture"); placed as its whole chain (v9x_d3d_vi_gfx9_bc_chain),
+         * whose last level is MAX_MIP and whose epitch is the pitch
+         * field; a DXT cube the same chain six times, a thin 2D array
+         * (addrlib's mipChainSlice). A DXT volume would be thick 3D
+         * blocks, not ported; the Oland takes none either. Anisotropy
+         * stays: GFX9's S# keeps VI's fields (gfx9.json
+         * SQ_IMG_SAMP_WORD0, WORD2). */
+        if (V9X_VI_IMG_FORMAT_IS_BC(out->texture_format)) {
+            v9x_u32 offsets[V9X_VI_MIP_LEVELS_MAX];
+            v9x_u32 levels;
+            v9x_u32 chain_pitch;
+            v9x_u32 field;
+            v9x_u32 slice;
+
+            if (out->texture_volume != 0ul ||
+                v9x_d3d_vi_gfx9_bc_chain(
+                    out->texture_format == V9X_VI_IMG_FORMAT_BC1 ? 8ul
+                                                                 : 16ul,
+                    out->texture_width, out->texture_height, &levels,
+                    offsets, &chain_pitch, &field, &slice) == V9X_FALSE ||
+                out->texture_last_level >= levels) {
+                return V9X_D3D_VI_REFUSE_TEXTURE_SHAPE;
+            }
+            out->texture_tile_mode_index = V9X_GFX9_SW_4KB_S;
+            out->texture_gfx9 = 1ul;
+            out->texture_pitch = field;
+            out->texture_max_mip = levels - 1ul;
+        } else if (out->texture_tile_mode_index == V9X_VI_TILE_BC) {
+            return V9X_D3D_VI_REFUSE_TEXTURE_SHAPE;
+        } else {
+            out->texture_tile_mode_index = 0ul;
+            out->texture_gfx9 = 1ul;
+        }
+        /* A linear chain: the T#'s pitch field holds its rows, addrlib's
+         * epitchIsHeight for a linear surface of more than one level
+         * (Mesa ac_surface.c: epitch = mipChainHeight - 1), each level
+         * half the last rounded up, as v9x_d3d_vi_gfx9_linear_chain
+         * places them. */
+        if (out->texture_last_level != 0ul &&
+            !V9X_VI_IMG_FORMAT_IS_BC(out->texture_format)) {
+            v9x_u32 rows = 0ul;
+            v9x_u32 level_height = out->texture_height;
+            v9x_u32 level;
+
+            for (level = 0ul; level <= out->texture_last_level; ++level) {
+                rows += level_height;
+                level_height = (level_height >> 1) + (level_height & 1ul);
+            }
+            out->texture_pitch = rows;
+        }
+    }
+    if (out->depth_low != 0ul) {
+        if (v9x_gfx9_zorder_surface(out->depth_32 != 0ul ? 2ul : 1ul,
+                                    out->depth_pitch, out->depth_height,
+                                    &pitch, &height, &bytes) == V9X_FALSE ||
+            pitch != out->depth_pitch) {
+            return V9X_D3D_VI_REFUSE_DEPTH_SURFACE;
+        }
+        out->depth_height = height;
+        /* A D24S8's stencil plane where d3d_vi.c places it on GFX9:
+         * after the SW_4KB_Z depth's whole blocks (gfx9_zorder.h). */
+        if (out->stencil_low != 0ul) {
+            v9x_u32 stencil_offset;
+            v9x_u32 stencil_pitch;
+            v9x_u32 stencil_total;
+
+            if (out->depth_32 == 0ul ||
+                v9x_gfx9_zorder_stencil(out->depth_pitch, out->depth_height,
+                                        &stencil_offset, &stencil_pitch,
+                                        &stencil_total) == V9X_FALSE) {
+                return V9X_D3D_VI_REFUSE_STENCIL;
+            }
+            out->stencil_low = out->depth_low + stencil_offset;
+        }
+    }
+    return V9X_D3D_VI_REFUSE_NONE;
+}
+
+/* addrlib's linear pitch alignment on GFX9, in bytes. */
+#define V9X_D3D_VI_GFX9_LINEAR_ALIGN 256ul
+
+v9x_u32 v9x_d3d_vi_gfx9_linear_chain(v9x_u32 bytes, v9x_u32 width,
+                                     v9x_u32 height, v9x_u32 levels,
+                                     v9x_u32 *offsets, v9x_u32 *pitches,
+                                     v9x_u32 *total)
+{
+    v9x_u32 pitch;
+    v9x_u32 rows = 0ul;
+    v9x_u32 level;
+
+    if ((bytes != 1ul && bytes != 2ul && bytes != 4ul && bytes != 8ul &&
+         bytes != 16ul) ||
+        width == 0ul || height == 0ul || levels == 0ul ||
+        levels > V9X_VI_MIP_LEVELS_MAX) {
+        return V9X_FALSE;
+    }
+    pitch = (width * bytes + V9X_D3D_VI_GFX9_LINEAR_ALIGN - 1ul) &
+            ~(V9X_D3D_VI_GFX9_LINEAR_ALIGN - 1ul);
+    for (level = 0ul; level < levels; ++level) {
+        offsets[level] = pitch * rows;
+        pitches[level] = pitch;
+        rows += height;
+        height = (height >> 1) + (height & 1ul);
+    }
+    *total = pitch * rows;
+    return V9X_TRUE;
+}
+
+v9x_u32 v9x_d3d_vi_gfx9_bc_chain(v9x_u32 block_bytes, v9x_u32 width,
+                                 v9x_u32 height, v9x_u32 *levels,
+                                 v9x_u32 *offsets, v9x_u32 *chain_pitch,
+                                 v9x_u32 *pitch_field, v9x_u32 *slice_bytes)
+{
+    v9x_u32 longest = width > height ? width : height;
+    v9x_u32 bytes_log2;
+
+    if (block_bytes == 8ul) {
+        bytes_log2 = 3ul;
+    } else if (block_bytes == 16ul) {
+        bytes_log2 = 4ul;
+    } else {
+        return V9X_FALSE;
+    }
+    /* Every level the texel edges allow, as Direct3D counts a full chain;
+     * addrlib takes the count with the edges in blocks. */
+    *levels = 1ul;
+    while (longest > 1ul && *levels < V9X_VI_MIP_LEVELS_MAX) {
+        longest >>= 1;
+        ++*levels;
+    }
+    return v9x_gfx9_standard_chain(bytes_log2, (width + 3ul) / 4ul,
+                                   (height + 3ul) / 4ul, *levels, offsets,
+                                   chain_pitch, pitch_field, slice_bytes);
+}
+
+v9x_u32 v9x_d3d_vi_gfx9_cube_layout(v9x_u32 bytes, v9x_u32 side,
+                                    v9x_u32 levels, v9x_u32 *offsets,
+                                    v9x_u32 *slices, v9x_u32 *pitches,
+                                    v9x_u32 *total)
+{
+    v9x_u32 offset = 0ul;
+    v9x_u32 level;
+
+    if (levels == 0ul || levels > V9X_VI_MIP_LEVELS_MAX) {
+        return V9X_FALSE;
+    }
+    for (level = 0ul; level < levels; ++level) {
+        v9x_u32 edge = (side >> level) != 0ul ? side >> level : 1ul;
+        v9x_u32 one_offset;
+
+        if (side == 0ul ||
+            v9x_d3d_vi_gfx9_linear_chain(bytes, edge, edge, 1ul, &one_offset,
+                                         &pitches[level], &slices[level]) ==
+                V9X_FALSE) {
+            return V9X_FALSE;
+        }
+        offsets[level] = offset;
+        offset += slices[level] * V9X_VI_CUBE_FACES;
+    }
+    *total = offset;
+    return V9X_TRUE;
+}
+
+v9x_u32 v9x_d3d_vi_gfx9_layout(v9x_u32 bytes, v9x_u32 width,
+                               v9x_u32 height, v9x_u32 layers,
+                               v9x_u32 levels, v9x_u32 *offsets,
+                               v9x_u32 *pitches, v9x_u32 *layer_bytes,
+                               v9x_u32 *total)
+{
+    if (layers == 0ul) {
+        return V9X_FALSE;
+    }
+    if (v9x_d3d_vi_gfx9_linear_chain(bytes, width, height, levels, offsets,
+                                     pitches, layer_bytes) == V9X_FALSE) {
+        return V9X_FALSE;
+    }
+    *total = *layer_bytes * layers;
+    return V9X_TRUE;
 }

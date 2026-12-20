@@ -553,8 +553,80 @@ static void test_a_busy_check_keeps_the_trail(void)
     SHCHECK(shadow_rect_is(&copy, 10, 10, 92, 42));
 }
 
+/* GTA San Andreas's video under its flipped chain (M-VEYK4N): the second
+ * page at 001E7800h on screen, GDI drawing frame after frame with no
+ * flip. */
+#define SH_FRONT  0x001e7800ul
+#define SH_LIMIT  0x04000000ul
+
+static void test_draws_without_flips_go_to_the_page_on_screen(void)
+{
+    struct v9x_shadow_redirect redirect;
+    v9x_u16 draw;
+
+    v9x_shadow_redirect_clear(&redirect);
+    /* The first draw seen sets the serial; the next fifteen count. */
+    for (draw = 0u; draw < V9X_SHADOW_REDIRECT_DRAWS; ++draw) {
+        SHCHECK(v9x_shadow_redirect_draw(&redirect, 1ul, SH_FRONT, 653ul,
+                                         SH_LIMIT) == 0u);
+    }
+    SHCHECK(v9x_shadow_redirect_draw(&redirect, 1ul, SH_FRONT, 653ul,
+                                     SH_LIMIT) == 0x1e78u);
+    SHCHECK(v9x_shadow_redirect_draw(&redirect, 1ul, SH_FRONT, 653ul,
+                                     SH_LIMIT) == 0x1e78u);
+
+    /* The program flips again: back to the GDI page, counted afresh. */
+    SHCHECK(v9x_shadow_redirect_draw(&redirect, 1ul, 0ul, 654ul,
+                                     SH_LIMIT) == 0u);
+    SHCHECK(v9x_shadow_redirect_draw(&redirect, 1ul, SH_FRONT, 655ul,
+                                     SH_LIMIT) == 0u);
+    SHCHECK(redirect.quiet_draws == 0u);
+}
+
+static void test_a_presenting_program_is_never_redirected(void)
+{
+    struct v9x_shadow_redirect redirect;
+    v9x_u32 serial;
+
+    /* A flip between every two draws, for longer than the threshold. */
+    v9x_shadow_redirect_clear(&redirect);
+    for (serial = 1ul; serial < 100ul; ++serial) {
+        SHCHECK(v9x_shadow_redirect_draw(&redirect, 1ul, SH_FRONT, serial,
+                                         SH_LIMIT) == 0u);
+        SHCHECK(v9x_shadow_redirect_draw(&redirect, 1ul, SH_FRONT, serial,
+                                         SH_LIMIT) == 0u);
+    }
+}
+
+static void test_no_redirect_without_a_hold_or_a_reachable_page(void)
+{
+    struct v9x_shadow_redirect redirect;
+    v9x_u16 draw;
+
+    v9x_shadow_redirect_clear(&redirect);
+    for (draw = 0u; draw < 40u; ++draw) {
+        /* No program holds the screen. */
+        SHCHECK(v9x_shadow_redirect_draw(&redirect, 0ul, SH_FRONT, 7ul,
+                                         SH_LIMIT) == 0u);
+        /* GDI's own page is the one on screen. */
+        SHCHECK(v9x_shadow_redirect_draw(&redirect, 1ul, 0ul, 7ul,
+                                         SH_LIMIT) == 0u);
+        /* A page the screen selector does not reach, or not on a 256-byte
+         * boundary, or past what one word holds. */
+        SHCHECK(v9x_shadow_redirect_draw(&redirect, 1ul, SH_FRONT, 7ul,
+                                         0x00100000ul) == 0u);
+        SHCHECK(v9x_shadow_redirect_draw(&redirect, 1ul, SH_FRONT + 4ul, 7ul,
+                                         SH_LIMIT) == 0u);
+        SHCHECK(v9x_shadow_redirect_draw(&redirect, 1ul, 0x01000000ul, 7ul,
+                                         SH_LIMIT) == 0u);
+    }
+}
+
 unsigned int v9x_run_shadow_tests(void)
 {
+    test_draws_without_flips_go_to_the_page_on_screen();
+    test_a_presenting_program_is_never_redirected();
+    test_no_redirect_without_a_hold_or_a_reachable_page();
     test_a_free_move_copies_old_and_new();
     test_busy_moves_keep_where_it_was_drawn();
     test_a_busy_check_keeps_the_trail();

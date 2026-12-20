@@ -1406,7 +1406,9 @@
         # entries far, since it is compiled in LEAFCODE here (vbe16.h).
         # V9X_HW16_PANEL_ROWS: the panel_rows hook (hw16.h), for the
         # Mobility HD 4200's 1366x768 panel (rs880_panel16.c).
-        Defines = @('V9X_DURABLE_TRAIL', 'V9X_SCREEN_SHADOW',
+        # V9X_ATI_FAMILY: dd16.c's overlay caps for the Cezanne, compiled
+        # here alone (the other families' _TEXT has no room for them).
+        Defines = @('V9X_ATI_FAMILY', 'V9X_DURABLE_TRAIL', 'V9X_SCREEN_SHADOW',
                     'V9X_HW16_AFTER_MODE_SET', 'V9X_VBE16_LEAF',
                     'V9X_HW16_PANEL_ROWS')
         # runtime.asm's BAR2 read and mini-VDD map for the Mobility engine;

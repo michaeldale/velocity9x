@@ -244,6 +244,38 @@ void V9X_LEAF_FAR v9x_mode_english(v9x_u16 width, short *low, short *high);
 v9x_u16 V9X_LEAF_FAR v9x_mode_pitch_unaliased(v9x_u16 bits_per_pixel, v9x_u16 pitch);
 
 /*
+ * The scan-out stride rounded up to a multiple of 256 bytes, for a display
+ * engine that fetches a linear surface in 256-byte rows.
+ *
+ * Measured on the Cezanne's DCN 2.1 under ReBIOS (M-VEYK4N, 2026-12-18,
+ * docs\decisions\2026-12-18-cezanne-scanout-pitch-256.md): the two modes
+ * whose BIOS pitch is not a multiple of 256 (800x600x16 at 1664, 1600x1200x16
+ * at 3200) sheared on the monitor while the frame buffer held the right
+ * picture at the pitch HUBP0 was programmed with; 800x600x32 at 3328 did not.
+ * A chip opts in through its device row.
+ *
+ * 8, 16 and 32 bpp only, so the result stays a whole number of pixels for
+ * 4F06h; any other depth, and a pitch the rounding would carry past 16
+ * bits, is returned unchanged.
+ */
+v9x_u16 V9X_LEAF_FAR v9x_mode_pitch_round_256(v9x_u16 bits_per_pixel, v9x_u16 pitch);
+
+/*
+ * The scan-out stride a mode row gets, from the chip's rule (its device
+ * row's packed_pitch) and the family's unalias_pitch flag:
+ * V9X_HW16_PITCH_ROUND_256 rounds to 256 bytes in any family; any other
+ * non-zero rule keeps the BIOS's pitch; rule 0 takes the family's
+ * unaliased stride when the family sets the flag, else keeps the pitch.
+ */
+v9x_u16 V9X_LEAF_FAR v9x_mode_pitch_by_rule(v9x_u16 rule, v9x_u16 family_unalias,
+                                            v9x_u16 bits_per_pixel, v9x_u16 pitch);
+
+/* v9x_mode_pitch_by_rule over count rows in place; in LEAFCODE so the
+ * 16-bit driver's _TEXT carries one call. */
+void V9X_LEAF_FAR v9x_mode_rows_pitch_by_rule(V9X_HW16_MODE *rows, v9x_u16 count,
+                                              v9x_u16 rule, v9x_u16 family_unalias);
+
+/*
  * The smallest framebuffer mapping that every row of a mode table fits in:
  * the largest pitch * height, rounded up to the 64 KiB DPMI page granule.
  * 0 for an empty table.

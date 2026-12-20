@@ -56,6 +56,7 @@ typedef char v9x_d3d_assert_caps9_tail[
 #include "d3d_tnl.h"
 #include "velocity9x/diag_identity.h"
 #include "velocity9x/diag_log.h"
+#include "velocity9x/diagpaths.h"
 
 
 #if V9X_C3_SERVE_D3D_CALLBACKS2
@@ -705,6 +706,10 @@ static const V9X_D3D_ENGINE_OPS *v9x_d3d_selected_ops(v9x_u32 selection)
         return &v9x_d3d_engine_vi;
     case V9X_D3D_SELECT_VI_OLAND:
         return &v9x_d3d_engine_vi_oland;
+    case V9X_D3D_SELECT_VI_CARRIZO:
+        return &v9x_d3d_engine_vi_carrizo;
+    case V9X_D3D_SELECT_VI_GFX9:
+        return &v9x_d3d_engine_vi_gfx9;
     case V9X_D3D_SELECT_NV3:
         return &v9x_d3d_engine_nv3;
     case V9X_D3D_SELECT_RS690:
@@ -898,6 +903,95 @@ int v9x_d3d_depth_tiled(void)
         return 0;
     }
     return ops->limits->depth_tiled != 0ul;
+}
+
+/* The depth grab's header: magic, then the surface's width, height, pitch
+ * in bytes, cell bytes, stencil flag, offset in the frame buffer, and the
+ * bytes that follow. */
+#define V9X_D3D_ZGRAB_MAGIC        0x4252475aul  /* "ZGRB" */
+#define V9X_D3D_ZGRAB_HEADER_WORDS 8u
+/* What follows: the depth rows on the 32-row block a SW_4KB_Z buffer
+ * keeps, and a D24S8's stencil plane after them (gfx9_zorder.h), at most
+ * this much; enough for an 800x600 D24S8 with room to spare. */
+#define V9X_D3D_ZGRAB_ROW_ALIGN    64ul
+#define V9X_D3D_ZGRAB_MAX_BYTES    0x00800000ul
+
+/*
+ * The frame grab's depth half (diagnostic, docs\issues\2026-12-19-cezanne-
+ * gta-sa-quits-before-menu.md): GTA SA's white band on the Cezanne steps in
+ * 32-pixel units, the shape of SW_4KB_Z blocks, so the depth buffer as the
+ * engine left it is the evidence. Written raw, as the engine holds it, for
+ * the host to decode; only when a grab is armed, at the flip that grabs.
+ * The rows are rounded up generously rather than per family: past the
+ * allocation is other video memory, harmless to read.
+ */
+void v9x_d3d_frame_grab_depth(DWORD index)
+{
+    char path[] = V9X_DIAG_ZGRAB_BIN;
+    DWORD header[V9X_D3D_ZGRAB_HEADER_WORDS];
+    const V9X_D3D_CONTEXT *context = 0;
+    V9X_DD_SURFACE_LCL *zbuffer;
+    DWORD pid = GetCurrentProcessId();
+    DWORD offset;
+    DWORD pitch;
+    DWORD rows;
+    DWORD bytes;
+    DWORD written = 0ul;
+    HANDLE file;
+    DWORD i;
+
+    if (v9x_hal == 0 || v9x_hal->fb.linear_base == 0ul || index > 9ul) {
+        return;
+    }
+    for (i = 0ul; i < V9X_D3D_CONTEXT_COUNT; ++i) {
+        if (v9x_d3d_contexts[i].active != 0ul &&
+            v9x_d3d_contexts[i].pid == pid &&
+            v9x_d3d_contexts[i].zbuffer != 0) {
+            context = &v9x_d3d_contexts[i];
+        }
+    }
+    if (context == 0) {
+        return;
+    }
+    zbuffer = context->zbuffer;
+    if (zbuffer->lpGbl == 0 || zbuffer->lpGbl->lPitch <= 0l) {
+        return;
+    }
+    offset = v9x_surface_offset(zbuffer);
+    pitch = (DWORD)zbuffer->lpGbl->lPitch;
+    rows = ((DWORD)zbuffer->lpGbl->wHeight + V9X_D3D_ZGRAB_ROW_ALIGN - 1ul) &
+           ~(V9X_D3D_ZGRAB_ROW_ALIGN - 1ul);
+    bytes = pitch * rows;
+    if (v9x_d3d_depth_has_stencil(zbuffer)) {
+        bytes += bytes / 4ul + pitch * V9X_D3D_ZGRAB_ROW_ALIGN;
+    }
+    if (bytes > V9X_D3D_ZGRAB_MAX_BYTES) {
+        bytes = V9X_D3D_ZGRAB_MAX_BYTES;
+    }
+    if (offset == 0xfffffffful || offset >= v9x_hal->fb.vram_bytes) {
+        return;
+    }
+    if (bytes > v9x_hal->fb.vram_bytes - offset) {
+        bytes = v9x_hal->fb.vram_bytes - offset;
+    }
+    header[0] = V9X_D3D_ZGRAB_MAGIC;
+    header[1] = (DWORD)zbuffer->lpGbl->wWidth;
+    header[2] = (DWORD)zbuffer->lpGbl->wHeight;
+    header[3] = pitch;
+    header[4] = v9x_d3d_depth_bytes_per_pixel(zbuffer);
+    header[5] = v9x_d3d_depth_has_stencil(zbuffer) ? 1ul : 0ul;
+    header[6] = offset;
+    header[7] = bytes;
+
+    path[sizeof(path) - 6u] = (char)('0' + index);
+    file = v9x_debug_file(path, 0ul, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL);
+    if (file == INVALID_HANDLE_VALUE || file == 0) {
+        return;
+    }
+    (void)WriteFile(file, header, sizeof(header), &written, 0);
+    (void)WriteFile(file, (const void *)(v9x_hal->fb.linear_base + offset),
+                    bytes, &written, 0);
+    (void)CloseHandle(file);
 }
 
 /* A DDBLT_DEPTHFILL value as the fitted engine's depth buffer holds it
@@ -1841,6 +1935,35 @@ static void v9x_d3d_textures_destroy_context(DWORD context)
             v9x_d3d_textures[index].context = 0ul;
             v9x_d3d_textures[index].surface = 0;
             v9x_d3d_textures[index].lcl = 0;
+        }
+    }
+}
+
+/*
+ * A surface is going away; no context may still draw into it or depth-test
+ * against it. The runtime can destroy a context's render target before the
+ * context: GTA San Andreas did as it closed on M-VEYK4N (boot 237), and
+ * V9xD3dContextDestroy's lookup then re-read the target's address
+ * (v9x_d3d_refresh_target) from the freed surface and faulted in
+ * v9x_surface_offset (V9XTRACE.INI: C0000005 at its eleventh byte, EAX
+ * the surface DestroySurface had just been given; docs\issues\
+ * 2026-12-19-cezanne-gta-sa-quits-before-menu.md). A context left without
+ * a target draws nothing until SetRenderTarget names one, as a raw
+ * context starts.
+ */
+void v9x_d3d_contexts_forget_surface(const V9X_DD_SURFACE_LCL *surface)
+{
+    DWORD index;
+
+    if (surface == 0) {
+        return;
+    }
+    for (index = 0ul; index < V9X_D3D_CONTEXT_COUNT; ++index) {
+        if (v9x_d3d_contexts[index].target == surface) {
+            v9x_d3d_contexts[index].target = 0;
+        }
+        if (v9x_d3d_contexts[index].zbuffer == surface) {
+            v9x_d3d_contexts[index].zbuffer = 0;
         }
     }
 }
@@ -3351,6 +3474,14 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
             context->stage2_alpha_op = V9X_D3DTOP_DISABLE;
             context->stage2_alpha_arg1 = V9X_D3DTA_TEXTURE;
             context->stage2_alpha_arg2 = V9X_D3DTA_CURRENT;
+            {
+                v9x_u32 s;
+
+                for (s = 0ul; s < 3ul; ++s) {
+                    context->stage_arg0[s][0] = V9X_D3DTA_CURRENT;
+                    context->stage_arg0[s][1] = V9X_D3DTA_CURRENT;
+                }
+            }
             context->active = 1ul;
             v9x_d3d_logo_enabled[index] = v9x_d3d_logo_requested();
             if (v9x_d3d_logo_enabled[index]) {
@@ -5695,7 +5826,8 @@ static int v9x_d3d_cubes_claimed(void)
 {
     const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_publish_engine();
 
-    return ops != 0 && ops->draw_shader != 0;
+    return ops != 0 && ops->draw_shader != 0 &&
+           (ops->limits == 0 || ops->limits->cube_textures_off == 0ul);
 }
 
 /* The least D3DFORMAT that is a FourCC (DXT1 and the like): the numbered
@@ -6401,6 +6533,12 @@ static void v9x_d3d_dp2_stage_state(void *opaque, v9x_u32 stage,
             &v9x_d3d_ps9_state(context)->stage[stage], state, value);
     }
     if (stage > 2ul || (stage != 0ul && !user->two_stages)) {
+        return;
+    }
+    /* The third arguments, which only the stages' program reads. */
+    if (state == V9X_D3DTSS_COLORARG0 || state == V9X_D3DTSS_ALPHAARG0) {
+        context->stage_arg0[stage][state - V9X_D3DTSS_COLORARG0] =
+            (DWORD)value;
         return;
     }
     if (stage == 2ul) {
@@ -7796,6 +7934,81 @@ static int v9x_d3d_cube_face_top(const V9X_DD_SURFACE_LCL *lcl)
            (caps2 & V9X_DDSCAPS2_MIPMAPSUBLEVEL) == 0ul;
 }
 
+/*
+ * A census of the handle table the first times CreateSurfaceEx finds it
+ * full: is it a leak, or more live surfaces than entries? GTA San Andreas
+ * filled the 4,096 on M-VEYK4N (boots 261-262, csex-full), and 8172bc03's
+ * guess that destroyed held copies were never freed broke its radar
+ * (reverted, b0670e4c). Two "csex-census" lines in V9XD7.LOG: entries
+ * used, held, of the asking local, buffers (EXECUTEBUFFER), textures,
+ * system memory; then handles entered and retired (fpVidMem 0) since
+ * boot, and the lowest and highest handle held.
+ */
+#define V9X_D3D_CSEX_CENSUS_LOGS 2ul
+
+static DWORD v9x_d3d_csex_entered;
+static DWORD v9x_d3d_csex_retired;
+static DWORD v9x_d3d_csex_census_logged;
+
+static void v9x_d3d_csex_census(const V9X_D3D_HANDLES *table,
+                                const void *local)
+{
+    DWORD used = 0ul;
+    DWORD held = 0ul;
+    DWORD mine = 0ul;
+    DWORD buffers = 0ul;
+    DWORD textures = 0ul;
+    DWORD sysmem = 0ul;
+    DWORD low = 0xfffffffful;
+    DWORD high = 0ul;
+    unsigned int i;
+
+    if (v9x_d3d_csex_census_logged >= V9X_D3D_CSEX_CENSUS_LOGS) {
+        return;
+    }
+    ++v9x_d3d_csex_census_logged;
+    for (i = 0u; i < V9X_D3D_SURFACE_HANDLES; ++i) {
+        const V9X_D3D_SURFACE_HANDLE *entry = &table->entry[i];
+        const V9X_DD_SURFACE_LCL *lcl =
+            (const V9X_DD_SURFACE_LCL *)entry->surface;
+
+        if (entry->handle == 0ul) {
+            continue;
+        }
+        ++used;
+        if (entry->held != 0ul) {
+            ++held;
+        }
+        if (entry->local == local) {
+            ++mine;
+        }
+        if (entry->handle < low) {
+            low = entry->handle;
+        }
+        if (entry->handle > high) {
+            high = entry->handle;
+        }
+        /* A held entry's copy is ours; another's halves may be stale. */
+        if (lcl == 0 || (entry->held == 0ul &&
+                         IsBadReadPtr(lcl, sizeof(*lcl)))) {
+            continue;
+        }
+        if ((lcl->ddsCaps & V9X_DDSCAPS_EXECUTEBUFFER) != 0ul) {
+            ++buffers;
+        }
+        if ((lcl->ddsCaps & V9X_DDSCAPS_TEXTURE) != 0ul) {
+            ++textures;
+        }
+        if ((lcl->ddsCaps & V9X_DDSCAPS_SYSTEMMEMORY) != 0ul) {
+            ++sysmem;
+        }
+    }
+    v9x_d3d_ddi7_log("csex-census", (used << 16) | held, mine,
+                     (buffers << 16) | textures, sysmem);
+    v9x_d3d_ddi7_log("csex-census-b", v9x_d3d_csex_entered,
+                     v9x_d3d_csex_retired, low, high);
+}
+
 static DWORD __stdcall V9xDdCreateSurfaceEx(
     V9X_DDHAL_CREATESURFACEEXDATA *data)
 {
@@ -7848,7 +8061,7 @@ static DWORD __stdcall V9xDdCreateSurfaceEx(
          * 3DMark 2001 SE filled the 512 entries with them and lost
          * textures after (226 refused, boot 93), so there they are not
          * entered. DDI 8's stream and index records do name them, and the
-         * table is 4,096 a process now. */
+         * table is 16,384 a process now (d3d_handles.h). */
         if ((lcl->ddsCaps & V9X_DDSCAPS_EXECUTEBUFFER) != 0ul &&
             v9x_d3d_ddi_for_object() < V9X_D3D_DDI8) {
             continue;
@@ -7861,14 +8074,17 @@ static DWORD __stdcall V9xDdCreateSurfaceEx(
                        v9x_d3d_held_wanted(lcl);
 
             if (memory == 0ul) {
+                ++v9x_d3d_csex_retired;
                 v9x_d3d_held_drop(table, data->lpDDLcl, handle);
             } else {
+                ++v9x_d3d_csex_entered;
                 entry = held ? v9x_d3d_held_set(table, data->lpDDLcl, handle,
                                                 lcl)
                              : v9x_d3d_handles_set(table, data->lpDDLcl,
                                                    handle, lcl);
                 if (entry == 0) {
                     v9x_d3d_ddi7_log("csex-full", handle, 0ul, 0ul, 0ul);
+                    v9x_d3d_csex_census(table, data->lpDDLcl);
                 } else {
                     /* Readable now and never again (d3d_handles.h). */
                     entry->caps2 = caps2;
@@ -8639,6 +8855,10 @@ static void v9x_d3d_viewport_record(V9X_D3D_CONTEXT *context,
  * Every frame of a flip chain sets one, so it is logged only when it
  * fails (3DMark 2000 filled the log with 2,800 that did).
  */
+#define V9X_D3D_SETRT_DETAIL_LOGS 12ul
+
+static DWORD v9x_d3d_setrt_detail_logged;
+
 static void v9x_d3d_ddi7_set_target(V9X_D3D_CONTEXT *context,
                                     DWORD target_handle, DWORD depth_handle)
 {
@@ -8711,6 +8931,39 @@ static void v9x_d3d_ddi7_set_target(V9X_D3D_CONTEXT *context,
     if (!set) {
         v9x_d3d_ddi7_log("setrt-refused", target_handle, depth_handle, 0ul,
                          0ul);
+        /*
+         * What the refused pair is, the first few times: GTA San Andreas
+         * binds texture 724h with its main depth and is refused (M-VEYK4N
+         * boot 264, 45 times, reason not logged), and a fixed white band
+         * stands where the horizon's effect would draw. The target's size,
+         * caps, format flags and bits or FourCC; the depth's size and caps.
+         */
+        if (v9x_d3d_setrt_detail_logged < V9X_D3D_SETRT_DETAIL_LOGS) {
+            const V9X_DD_SURFACE_LCL *t =
+                target != 0 ? (const V9X_DD_SURFACE_LCL *)target->surface : 0;
+            const V9X_DD_SURFACE_LCL *z =
+                depth != 0 ? (const V9X_DD_SURFACE_LCL *)depth->surface : 0;
+
+            ++v9x_d3d_setrt_detail_logged;
+            if (t != 0 && t->lpGbl != 0) {
+                const V9X_DDPIXELFORMAT *pf = &t->lpGbl->ddpfSurface;
+
+                v9x_d3d_ddi7_log("setrt-refused-t",
+                                 ((DWORD)t->lpGbl->wWidth << 16) |
+                                     (DWORD)t->lpGbl->wHeight,
+                                 t->ddsCaps, pf->dwFlags,
+                                 pf->dwFourCC != 0ul ? pf->dwFourCC
+                                                     : pf->dwRGBBitCount);
+            }
+            if (z != 0 && z->lpGbl != 0) {
+                v9x_d3d_ddi7_log("setrt-refused-z",
+                                 ((DWORD)z->lpGbl->wWidth << 16) |
+                                     (DWORD)z->lpGbl->wHeight,
+                                 z->ddsCaps,
+                                 z->lpGbl->ddpfSurface.dwFlags,
+                                 (DWORD)z->lpGbl->lPitch);
+            }
+        }
     }
 }
 
@@ -9698,6 +9951,14 @@ static v9x_u32 v9x_d3d_ps_fixed_tokens(
     stages[2].alpha_op = context->stage2_alpha_op;
     stages[2].alpha_arg1 = context->stage2_alpha_arg1;
     stages[2].alpha_arg2 = context->stage2_alpha_arg2;
+    {
+        v9x_u32 s;
+
+        for (s = 0ul; s < V9X_D3D_PS_FIXED_STAGES; ++s) {
+            stages[s].color_arg0 = context->stage_arg0[s][0];
+            stages[s].alpha_arg0 = context->stage_arg0[s][1];
+        }
+    }
 
     /* DOTPRODUCT3 or a bump stage: all three stages, or nothing. */
     if (v9x_d3d_ps_fixed_needs(stages, two ? 3ul : 1ul)) {
@@ -10204,6 +10465,92 @@ static void v9x_d3d_ps9_begin(const V9X_D3D_ENGINE_OPS *ops,
  * cannot be resolved or that names memory outside its buffers draws
  * nothing and is counted; the rest of the call goes on.
  */
+/*
+ * A probe: where the runtime puts D3DFVF_FOG's separate fog value, which
+ * no document states (v9x_dp2_fvf_layout refuses such a vertex). GTA San
+ * Andreas's fogged draws arrive so on the Cezanne (FVF 21C4h, boot 253;
+ * docs\issues\2026-12-19-cezanne-gta-sa-quits-before-menu.md). For the
+ * first V9X_D3D_FOG_PROBE_DRAWS refused draws with the bit: one "fog"
+ * line (FVF, stride, op, the byte offset read from), then two vertices'
+ * dwords, three to a "fog-v" line led by vertex << 8 | first dword. The
+ * draw stays refused. Its own file, so the busy V9XD7.LOG's cap cannot
+ * leave it out.
+ */
+#define V9X_D3D_FOG_PROBE_LOG   "C:\\V9XDIAG\\V9XFOG.LOG"
+#define V9X_D3D_FOG_PROBE_DRAWS 8ul
+#define V9X_D3D_FOG_PROBE_FVF   0x2000ul
+#define V9X_D3D_FOG_PROBE_MAX_DWORDS 16ul
+
+static DWORD v9x_d3d_fog_probe_draws;
+
+static void v9x_d3d_fog_probe(V9X_D3D_DP2_USER *user, v9x_u32 op,
+                              const DWORD *words)
+{
+    V9X_D3D_CONTEXT *context = user->context;
+    const BYTE *stream;
+    DWORD stream_bytes = 0ul;
+    DWORD stride = context->ddi8_stream_stride;
+    DWORD offset = 0ul;
+    DWORD dwords;
+    DWORD v;
+    DWORD i;
+
+    if ((context->ddi8_fvf & V9X_D3D_FOG_PROBE_FVF) == 0ul ||
+        v9x_d3d_fog_probe_draws >= V9X_D3D_FOG_PROBE_DRAWS) {
+        return;
+    }
+    ++v9x_d3d_fog_probe_draws;
+
+    /* The "2" records and CLIPPEDTRIANGLEFAN carry a byte offset into the
+     * stream (v9x_d3d_ddi8_draw); the rest are read from its start. */
+    if (op == V9X_DP2OP_CLIPPEDTRIANGLEFAN) {
+        offset = words[0];
+    } else if (op == V9X_DP2OP_DRAWPRIMITIVE2 ||
+               op == V9X_DP2OP_DRAWINDEXEDPRIMITIVE2) {
+        offset = words[1];
+    }
+    v9x_d3d_log_line(V9X_D3D_FOG_PROBE_LOG, "fog", context->ddi8_fvf,
+                     stride, op, offset);
+
+    if (context->ddi8_stream_user != 0ul) {
+        stream = user->call_vertices;
+        stream_bytes = user->call_vertex_count * stride;
+    } else {
+        stream = v9x_d3d_ddi8_buffer(context, context->ddi8_stream,
+                                     V9X_D3D_PROBE_STREAM, &stream_bytes);
+        if (stream != 0 && context->ddi9_stream_offset < stream_bytes) {
+            stream += context->ddi9_stream_offset;
+            stream_bytes -= context->ddi9_stream_offset;
+        } else {
+            stream = 0;
+        }
+    }
+    if (stream == 0 || stride == 0ul || (stride & 3ul) != 0ul ||
+        offset > stream_bytes || stream_bytes - offset < 2ul * stride ||
+        !v9x_d3d_dp2_readable(V9X_D3D_PROBE_VERTICES, stream + offset,
+                              2ul * stride)) {
+        v9x_d3d_log_line(V9X_D3D_FOG_PROBE_LOG, "fog-unread",
+                         stream_bytes, offset, stride,
+                         context->ddi8_stream_user);
+        return;
+    }
+
+    dwords = stride / 4ul;
+    if (dwords > V9X_D3D_FOG_PROBE_MAX_DWORDS) {
+        dwords = V9X_D3D_FOG_PROBE_MAX_DWORDS;
+    }
+    for (v = 0ul; v < 2ul; ++v) {
+        const DWORD *vertex = (const DWORD *)(stream + offset + v * stride);
+
+        for (i = 0ul; i < dwords; i += 3ul) {
+            v9x_d3d_log_line(V9X_D3D_FOG_PROBE_LOG, "fog-v", (v << 8) | i,
+                             vertex[i],
+                             i + 1ul < dwords ? vertex[i + 1ul] : 0ul,
+                             i + 2ul < dwords ? vertex[i + 2ul] : 0ul);
+        }
+    }
+}
+
 static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
                               const DWORD *words)
 {
@@ -10270,6 +10617,7 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
         ++d->dp2_refused_fvf;
         d->dp2_fvf_last = context->ddi8_fvf;
         v9x_d3d_ddi7_log("dx8-fvf", context->ddi8_fvf, op, 0ul, 0ul);
+        v9x_d3d_fog_probe(user, op, words);
         return;
     }
     stride = context->ddi8_stream_stride;
@@ -10689,6 +11037,242 @@ static void v9x_d3d_ps9_set_ints_bools(V9X_D3D_PS9_STATE *ps9, int ints,
     }
 }
 
+/*
+ * DDI 9's BLT (D3DHAL_DP2BLT, 52 bytes: source handle, RECTL, mip level;
+ * destination handle, RECTL, mip level; flags): StretchRect. Handed back
+ * to the runtime it cost the device: GTA San Andreas's colour filter
+ * copies its back buffer each frame, and every unparsed BLT was followed
+ * by a reset (contexts 21/259/1525 against BLTs 14/257/1522 on M-VEYK4N
+ * boots 253, 256, 257; docs\issues\2026-12-19-cezanne-gta-sa-quits-
+ * before-menu.md), the picture frozen between resets.
+ *
+ * Copied by the CPU once the engine has finished, as TEXBLT is: rows of
+ * plain pixels (no DXT, no depth, no cube), into a held texture as into
+ * any other (boot 258: GTA's destination is one, its source the back
+ * buffer, 800x600 each side, flags 0), the same
+ * pixel size on both sides, nearest-point where the rectangles differ.
+ * Anything else is 0, back to the runtime as before, before any entry is
+ * copied. The first V9X_D3D_DDI9_BLT_LOGS records are logged (dx9-blt).
+ */
+#define V9X_D3D_DDI9_BLT_DWORDS 13ul
+#define V9X_D3D_DDI9_BLT_LOGS   8ul
+
+static DWORD v9x_d3d_ddi9_blt_logged;
+
+typedef struct v9x_d3d_ddi9_blt_side {
+    const V9X_DD_SURFACE_LCL *surface;
+    long left;
+    long top;
+    long right;
+    long bottom;
+} V9X_D3D_DDI9_BLT_SIDE;
+
+/* One side of a BLT entry, resolved to its level's surface and checked;
+ * 0 with the reason logged when it cannot be copied by rows. */
+static DWORD v9x_d3d_ddi9_blt_rebound;
+
+static int v9x_d3d_ddi9_blt_side(V9X_D3D_CONTEXT *context,
+                                 const DWORD *side, int is_source,
+                                 V9X_D3D_DDI9_BLT_SIDE *out, DWORD *bytes)
+{
+    V9X_D3D_SURFACE_HANDLE *entry = v9x_d3d_ddi7_surface(context, side[0]);
+    const V9X_DD_SURFACE_LCL *surface;
+    DWORD level;
+    DWORD edge;
+
+    /* A held entry's surface is the first level of its own copy, as
+     * TEXBLT reads it; a held cube's other faces are under handles of
+     * their own, so a cube is not taken. */
+    if (entry == 0 || entry->surface == 0 ||
+        v9x_d3d_held_faces(entry) != 0) {
+        v9x_d3d_ddi7_log("dx9-blt-no", 1ul, side[0], entry != 0, 0ul);
+        return 0;
+    }
+    surface = (const V9X_DD_SURFACE_LCL *)entry->surface;
+    /*
+     * A source in the flip chain is the frame being drawn: the context's
+     * bound target, which v9x_d3d_ddi7_set_target has already moved off
+     * the page on screen. The runtime's handles run a flip out of step
+     * with DirectDraw (that function's note), so the handle alone could
+     * name the page last shown. GTA's colour filter then blended the
+     * previous, already filtered frame, and the grading alternated frame
+     * by frame (M-VEYK4N boot 260, the owner's FLICKER4.MP4).
+     */
+    if (is_source && entry->held == 0ul &&
+        (surface->ddsCaps & V9X_DDSCAPS_FLIP) != 0ul &&
+        context->target != 0 &&
+        (context->target->ddsCaps & V9X_DDSCAPS_FLIP) != 0ul) {
+        if (surface != context->target &&
+            v9x_d3d_ddi9_blt_rebound < V9X_D3D_DDI9_BLT_LOGS) {
+            ++v9x_d3d_ddi9_blt_rebound;
+            v9x_d3d_ddi7_log("dx9-blt-rebound", side[0], (DWORD)surface,
+                             (DWORD)context->target, 0ul);
+        }
+        surface = context->target;
+    }
+    for (level = 0ul; level < side[5] && surface != 0; ++level) {
+        surface = v9x_d3d_mip_next(surface);
+    }
+    if (surface == 0 || surface->lpGbl == 0 ||
+        surface->lpGbl->fpVidMem == 0ul ||
+        (surface->ddsCaps & V9X_DDSCAPS_ZBUFFER) != 0ul) {
+        v9x_d3d_ddi7_log("dx9-blt-no", 2ul, side[0], side[5], 0ul);
+        return 0;
+    }
+    v9x_d3d_surface_cell(surface, &edge, bytes);
+    out->surface = surface;
+    out->left = (long)side[1];
+    out->top = (long)side[2];
+    out->right = (long)side[3];
+    out->bottom = (long)side[4];
+    if (edge != 1ul || *bytes == 0ul || out->left < 0l || out->top < 0l ||
+        out->right <= out->left || out->bottom <= out->top ||
+        out->right > (long)surface->lpGbl->wWidth ||
+        out->bottom > (long)surface->lpGbl->wHeight) {
+        v9x_d3d_ddi7_log("dx9-blt-no", 3ul, side[0],
+                         ((DWORD)out->right << 16) | (DWORD)out->bottom,
+                         (edge << 16) | *bytes);
+        return 0;
+    }
+    return 1;
+}
+
+/* One checked entry: rows, nearest-point when the sizes differ. */
+static void v9x_d3d_ddi9_blt_copy(const V9X_D3D_DDI9_BLT_SIDE *from,
+                                  const V9X_D3D_DDI9_BLT_SIDE *to,
+                                  DWORD bytes)
+{
+    const V9X_DD_SURFACE_GBL *fg = from->surface->lpGbl;
+    const V9X_DD_SURFACE_GBL *tg = to->surface->lpGbl;
+    long from_w = from->right - from->left;
+    long from_h = from->bottom - from->top;
+    long to_w = to->right - to->left;
+    long to_h = to->bottom - to->top;
+    long y;
+
+    for (y = 0l; y < to_h; ++y) {
+        long sy = from->top + (y * from_h) / to_h;
+        const BYTE *src = (const BYTE *)fg->fpVidMem + sy * fg->lPitch +
+                          from->left * (long)bytes;
+        BYTE *dst = (BYTE *)tg->fpVidMem + (to->top + y) * tg->lPitch +
+                    to->left * (long)bytes;
+        long x;
+        DWORD k;
+
+        if (from_w == to_w && bytes == 4ul) {
+            const DWORD *s = (const DWORD *)src;
+            DWORD *d = (DWORD *)dst;
+
+            for (x = 0l; x < to_w; ++x) {
+                d[x] = s[x];
+            }
+            continue;
+        }
+        for (x = 0l; x < to_w; ++x) {
+            const BYTE *p = src + ((x * from_w) / to_w) * (long)bytes;
+
+            for (k = 0ul; k < bytes; ++k) {
+                dst[x * (long)bytes + (long)k] = p[k];
+            }
+        }
+    }
+}
+
+/*
+ * One checked entry on the engine's copy, as a DirectDraw Blt between
+ * video surfaces is (ops->copy, SDMA0 on the Cezanne): same size on both
+ * sides only. The engine orders it against the 3D queue itself
+ * (eng_soc15.c drains the CP before a copy and settles SDMA before the
+ * next CP batch). Non-zero when the engine took it. On the CPU, GTA San
+ * Andreas spent 92.7% of a profile reading its 800x600 back buffer out of
+ * video memory each frame (M-VEYK4N, 931d4b0a).
+ */
+static int v9x_d3d_ddi9_blt_engine(const V9X_D3D_DDI9_BLT_SIDE *from,
+                                   const V9X_D3D_DDI9_BLT_SIDE *to,
+                                   DWORD bytes)
+{
+    const V9X_ENGINE32_OPS *ops = v9x_engine32();
+    V9X_DDHAL_BLTDATA data;
+    DWORD from_offset;
+    DWORD to_offset;
+    DWORD i;
+
+    if (ops == 0 || ops->copy == 0 || !ops->validate_status() ||
+        from->right - from->left != to->right - to->left ||
+        from->bottom - from->top != to->bottom - to->top) {
+        return 0;
+    }
+    from_offset = v9x_surface_offset(from->surface);
+    to_offset = v9x_surface_offset(to->surface);
+    if (from_offset == 0xfffffffful || to_offset == 0xfffffffful) {
+        return 0;
+    }
+    for (i = 0ul; i < sizeof(data); ++i) {
+        ((BYTE *)&data)[i] = 0u;
+    }
+    data.lpDDSrcSurface = (V9X_DD_SURFACE_LCL *)from->surface;
+    data.lpDDDestSurface = (V9X_DD_SURFACE_LCL *)to->surface;
+    data.rSrc[0] = from->left;
+    data.rSrc[1] = from->top;
+    data.rSrc[2] = from->right;
+    data.rSrc[3] = from->bottom;
+    data.rDest[0] = to->left;
+    data.rDest[1] = to->top;
+    data.rDest[2] = to->right;
+    data.rDest[3] = to->bottom;
+    return ops->copy(&data, from_offset, to_offset, bytes, 1) ==
+           V9X_BLT_DONE;
+}
+
+static int v9x_d3d_ddi9_blt(V9X_D3D_CONTEXT *context, const DWORD *words,
+                            v9x_u32 count)
+{
+    V9X_D3D_DDI9_BLT_SIDE from;
+    V9X_D3D_DDI9_BLT_SIDE to;
+    DWORD from_bytes;
+    DWORD to_bytes;
+    v9x_u32 i;
+
+    /* Every entry checked first, so a refusal hands back none copied. */
+    for (i = 0ul; i < count; ++i) {
+        const DWORD *e = words + i * V9X_D3D_DDI9_BLT_DWORDS;
+
+        if (v9x_d3d_ddi9_blt_logged < V9X_D3D_DDI9_BLT_LOGS) {
+            ++v9x_d3d_ddi9_blt_logged;
+            v9x_d3d_ddi7_log("dx9-blt", e[0], (e[3] << 16) | (e[4] & 0xfffful),
+                             e[6], (e[9] << 16) | (e[10] & 0xfffful));
+            v9x_d3d_ddi7_log("dx9-blt-b", (e[1] << 16) | (e[2] & 0xfffful),
+                             (e[7] << 16) | (e[8] & 0xfffful),
+                             (e[5] << 16) | (e[11] & 0xfffful), e[12]);
+        }
+        if (!v9x_d3d_ddi9_blt_side(context, e, 1, &from, &from_bytes) ||
+            !v9x_d3d_ddi9_blt_side(context, e + 6, 0, &to, &to_bytes)) {
+            return 0;
+        }
+        if (from_bytes != to_bytes) {
+            v9x_d3d_ddi7_log("dx9-blt-no", 4ul, from_bytes, to_bytes, 0ul);
+            return 0;
+        }
+    }
+
+    v9x_d3d_dp2_draw_run();
+    for (i = 0ul; i < count; ++i) {
+        const DWORD *e = words + i * V9X_D3D_DDI9_BLT_DWORDS;
+
+        (void)v9x_d3d_ddi9_blt_side(context, e, 1, &from, &from_bytes);
+        (void)v9x_d3d_ddi9_blt_side(context, e + 6, 0, &to, &to_bytes);
+        v9x_d3d_surface_written(to.surface);
+        if (v9x_d3d_ddi9_blt_engine(&from, &to, from_bytes)) {
+            continue;
+        }
+        (void)v9x_render_drain(1);
+        v9x_d3d_cpu_access(to.surface);
+        v9x_d3d_cpu_access(from.surface);
+        v9x_d3d_ddi9_blt_copy(&from, &to, from_bytes);
+    }
+    return 1;
+}
+
 static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
                            const v9x_u8 *payload, v9x_u32 bytes)
 {
@@ -10899,12 +11483,21 @@ static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
         return 1;
 
     case V9X_DP2OP_BLT:
+        /* StretchRect: arrives, and refused it lost the device
+         * (v9x_d3d_ddi9_blt). */
+        if (bytes == count * V9X_D3D_DDI9_BLT_DWORDS * 4ul &&
+            v9x_d3d_ddi9_blt(context, words, count)) {
+            return 1;
+        }
+        v9x_d3d_dp2_draw_run();
+        return 0;
+
     case V9X_DP2OP_SURFACEBLT:
     case V9X_DP2OP_COLORFILL:
     case V9X_DP2OP_GENERATEMIPSUBLEVELS:
-        /* StretchRect, UpdateSurface, ColorFill and mip generation are not
-         * claimed (spec question 4): back to the runtime's parser, as
-         * DDI 8's VOLUMEBLT is. */
+        /* UpdateSurface, ColorFill and mip generation are not claimed
+         * (spec question 4): back to the runtime's parser, as DDI 8's
+         * VOLUMEBLT is. */
         v9x_d3d_dp2_draw_run();
         return 0;
 
@@ -11702,6 +12295,13 @@ static void v9x_d3d_caps8(V9X_D3DCAPS8 *caps)
              * renderer-fault.md. */
             caps->TextureOpCaps |= V9X_D3DTEXOPCAPS_BUMPENVMAP |
                                    V9X_D3DTEXOPCAPS_DOTPRODUCT3;
+            /* BLENDFACTORALPHA (drawn so since 2026-12-01, never claimed)
+             * and MULTIPLYADD, both through the same program. GTA San
+             * Andreas quits after its title without the pair: its car
+             * renderer's caps test (docs\issues\2026-12-19-cezanne-gta-
+             * sa-quits-before-menu.md). */
+            caps->TextureOpCaps |= V9X_D3DTEXOPCAPS_BLENDFACTORALPHA |
+                                   V9X_D3DTEXOPCAPS_MULTIPLYADD;
             if (ops->limits != 0 && ops->limits->bump_luminance != 0ul) {
                 caps->TextureOpCaps |= V9X_D3DTEXOPCAPS_BUMPENVMAPLUMINANCE;
             }
@@ -13211,6 +13811,9 @@ static DWORD v9x_r3d_draw_shader_body(const V9X_R3D_ABI_SHADER_DRAW *request,
     for (s = 0ul; s < V9X_D3D_PS_FIXED_STAGES; ++s) {
         const V9X_R3D_ABI_SHADER_STAGE *from = &request->stages[s];
 
+        /* The interface carries no third argument: Direct3D's default. */
+        stages[s].color_arg0 = V9X_D3DTA_CURRENT;
+        stages[s].alpha_arg0 = V9X_D3DTA_CURRENT;
         if (s >= request->stage_count) {
             stages[s].color_op = V9X_R3D_ABI_D3DTOP_DISABLE;
             stages[s].color_arg1 = 0ul;
@@ -14184,6 +14787,7 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
             name = "Velocity9x Radeon HD 5450";
         }
     } else if (ops == &v9x_d3d_engine_vi ||
+               ops == &v9x_d3d_engine_vi_carrizo ||
                ops == &v9x_d3d_engine_vi_oland) {
         out->engine = V9X_R3D_ABI_ENGINE_VI;
         /* The same engine on Mullins, named by its identity bit; it read
@@ -14374,6 +14978,7 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
         out->hw_texture_size_min = ops->limits->texture_size_min;
         out->hw_texture_shape = V9X_R3D_ABI_HWTEX_POW2;
     } else if (ops == &v9x_d3d_engine_vi ||
+               ops == &v9x_d3d_engine_vi_carrizo ||
                ops == &v9x_d3d_engine_vi_oland) {
         /* The R7E's, on Cedar's terms: video-memory textures in all three
          * formats, placed by v9x_d3d_vi_create_surface with 64-byte rows

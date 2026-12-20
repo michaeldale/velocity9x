@@ -113,3 +113,24 @@ disagree between what is drawn and what is scanned at 800x600; the
 picture changed since boot 58 (no stripes now), which this record cannot
 attribute to one change: the whole ati set moved from 99e5e74d to
 819c6d5c. Not measured.
+
+## Report 1 fixed (2026-12-18)
+
+800x600x16 sheared because DCN 2.1 needs a 256-byte multiple pitch and
+ReBIOS gives that mode 1664: fixed by rounding the pitch, owner confirmed
+on boot 199 ([record](../decisions/2026-12-18-cezanne-scanout-pitch-256.md)).
+Reports 2-4 stay open.
+
+The "Direct3D HAL device although `Direct3D=not-advertised`" point under
+(2) is explained, boot 202: the machine's SYSTEM.INI has `[Velocity9x]
+Direct3D=2`, the software rasterizer requested, and V9XHW.INI says
+`Direct3DMode=software`. `Direct3D=` is the chip's manifest word and
+`Direct3DMode=` what the boot resolved (ddi.c), so the listed device is
+the driver's CPU rasterizer behind the HAL interface, as designed.
+
+Report 2 itself, boot 202 (2026-12-18, branch `cezanne-outstanding`, the
+set with SDMA DirectDraw and HUBP0 flips since boot 90): the owner ran
+DxDiag's DirectDraw test again: "Everything works :) It seems faster".
+Not reproduced on the current build; no measurement beyond the owner's
+eye. Reports 3 (the error window) and 4 (DOS sound, WDMHDA's side) stay
+open with nothing new.
