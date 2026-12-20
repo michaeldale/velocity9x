@@ -4,6 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2026-12-17 The GMA 3150 never got its texture pool (GitHub issue 73, Acer NAV50): its BIOS leaves the GTT unset past stolen memory, and six stray entries of 8,192 refused it; 3DMark 2001 SE drew white; the check is dropped for it and the G33/G31; FIXED, confirmed by the reporter (textures right, 1098 at 640x480x16), merged 2026-12-20; 32 bpp still runs out of the 8 MiB](2026-12-17-gma3150-texture-pool-refused-junk-gtt.md)
 - [2026-12-17 915GV (GitHub 56): Direct3D games at 640x480 shift sideways or go blank; the display FIFO watermark left no room for a burst in that mode alone; capped, not yet run on the PC](2026-12-17-github-56-915gv-640x480-shifted-and-blank.md)
 - [2026-12-17 Direct3D 8 and 9 programs drew without textures when another program had opened DirectDraw first: FIXED; the shared object was made at DDI 6 and raised to DDI 8; reproduced on the GMA 950 and VMware with V9XDDHLD](2026-12-17-ddi8-over-a-ddi6-object-untextured.md)
 - [2026-12-17 A 512 MiB machine never got the Intel texture pool, and 3DMark 2001 SE drew white (GitHub issue 59, 945GM): the pool now follows reported memory, 32, 16 or 8 MiB; mapped at all three on the netbook; the reporter's laptop not run](2026-12-17-gen3-texture-pool-refused-at-512-mib.md)

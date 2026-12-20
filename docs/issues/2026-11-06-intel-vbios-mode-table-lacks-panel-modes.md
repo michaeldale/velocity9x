@@ -168,3 +168,9 @@ with a TESTBUILD.TXT. Posted on the issue
 ([comment](https://github.com/michaeldale/velocity9x/issues/49#issuecomment-7639282516)),
 which also asks for the Standard VGA comparison and Verdana's version
 (the Polish letters) and the colour depth (Flying Windows). Not run yet.
+
+## Pineview (GitHub issue 73), 2026-12-17
+
+The NAV50 named at the top has this layout with all six slots blank. The patch
+is on for `8086:A011` now, not run on the chip
+([record](../decisions/2026-12-17-pineview-panel-slot-patch.md)).

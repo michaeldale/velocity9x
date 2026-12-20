@@ -333,6 +333,30 @@ static void test_vbios_fills_after_a_sizeless_slot(void)
     VBIOSCHECK(patch.pam_register == 0x91u && patch.pam_rw == 0x03u);
 }
 
+/* Pineview's layout (an Acer NAV50's build 1818, 2026-08-28): the first slot
+ * is blank too, at 1252h, so a 1024x600 panel (GitHub issue 73) takes modes
+ * 60h-62h. The Lenovo of the same chip has that slot filled by its maker. */
+static void test_vbios_fills_the_pineview_slot(void)
+{
+    static const v9x_u8 filled_header[8] = {
+        0x03u, 0xffu, 0x00u, 0x04u, 0x58u, 0x02u, 0x07u, 0x3cu
+    };
+    v9x_u8 edid[128];
+    struct v9x_vbios_patch patch;
+
+    make_rom(0x1252u, 0x126Cu);
+    put_blank_slot(0x1252u);
+    put_blank_slot(0x126Cu);
+    make_edid(edid, 1024u, 600u);
+    VBIOSCHECK(v9x_vbios_panel_plan(rom, ROM_BYTES, edid, &patch) ==
+               V9X_VBIOS_PANEL_BLANK);
+    VBIOSCHECK(patch.header_offset == 0x1252u);
+    VBIOSCHECK(patch.rom_offset == 0x125Au);
+    VBIOSCHECK(patch.pam_register == 0x91u && patch.pam_rw == 0x03u);
+    VBIOSCHECK(memcmp(patch.header_new, filled_header, 8) == 0);
+    VBIOSCHECK(memcmp(patch.new_bytes, edid + 54, 18) == 0);
+}
+
 /*
  * A VBT as GitHub issue 59's BIOS lays it out: $VBT at AE0h, the data block
  * 30h on, then blocks 254, 40, 41 and 42. Types 0 to 2 have a descriptor
@@ -531,6 +555,7 @@ unsigned int v9x_run_vbios_panel_tests(void)
     test_vbios_formats_the_record();
     test_vbios_fills_a_blank_slot();
     test_vbios_fills_after_a_sizeless_slot();
+    test_vbios_fills_the_pineview_slot();
     test_vbios_takes_the_timing_from_the_vbt();
     test_vbios_refuses_a_bad_vbt();
     test_vbios_formats_the_header_record();

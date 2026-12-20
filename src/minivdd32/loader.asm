@@ -811,6 +811,7 @@ V9xI9xxPoolSaved   dd 0
 V9xI9xxPoolSavedAll dd V9X_I9XX_POOL_PAGE_MAX dup (0) ; every entry as found
 V9xI9xxPoolGtt     dd 0                  ; the GTT the pool's entries are in
 V9xI9xxPoolGen7    dd 0                  ; 1 on Haswell
+V9xI9xxPoolJunk    dd 0                  ; 1 where the BIOS leaves the entries unset
 V9xI9xxPoolBad     dd 0
 ENDIF
 VxD_LOCKED_DATA_ENDS
@@ -6162,6 +6163,7 @@ BeginProc V9xMini_I9xx_Pool_Alloc
     cmp     V9xI9xxPoolState, 0
     jne     V9xMini_I9xx_Pool_Alloc_Refused
     mov     V9xI9xxPoolGen7, 0
+    mov     V9xI9xxPoolJunk, 0
 
     ; Haswell first: its GTT is HSW_ENGINE_OPEN's mapping, not the Gen3
     ; capture's, and its gate is one machine. The same PTE serves: frame |
@@ -6180,6 +6182,7 @@ BeginProc V9xMini_I9xx_Pool_Alloc
     jz      V9xMini_I9xx_Pool_Alloc_Refused
     mov     V9xI9xxPoolGtt, eax
     mov     V9xI9xxPoolGen7, 1
+    mov     V9xI9xxPoolJunk, 1
     jmp     V9xMini_I9xx_Pool_Alloc_Gated
 
 V9xMini_I9xx_Pool_Alloc_Not_Hsw:
@@ -6206,11 +6209,18 @@ V9xMini_I9xx_Pool_Alloc_Not_Hsw:
     cmp     eax, V9X_I9XX_POOL_DEVICE_GMA900G
     je      short V9xMini_I9xx_Pool_Alloc_Bar3
     cmp     eax, V9X_I9XX_POOL_DEVICE_G33
-    je      short V9xMini_I9xx_Pool_Alloc_Bar3
+    je      short V9xMini_I9xx_Pool_Alloc_Bar3_Junk
     cmp     eax, V9X_I9XX_POOL_DEVICE_PNV
-    je      short V9xMini_I9xx_Pool_Alloc_Bar3
+    je      short V9xMini_I9xx_Pool_Alloc_Bar3_Junk
     cmp     eax, V9X_I9XX_POOL_DEVICE
-    jne     short V9xMini_I9xx_Pool_Alloc_Gm965
+    je      short V9xMini_I9xx_Pool_Alloc_Bar3
+    jmp     short V9xMini_I9xx_Pool_Alloc_Gm965
+    ; These two keep the GTT in its own block of DRAM (GGC's GGMS), and an
+    ; Acer NAV50's BIOS sets only the entries of stolen memory there: six of
+    ; the pool's 8,192 held a stray bit or so (GitHub issue 73). Nothing
+    ; else on Windows 98 takes these entries, so they need not match.
+V9xMini_I9xx_Pool_Alloc_Bar3_Junk:
+    mov     V9xI9xxPoolJunk, 1
 V9xMini_I9xx_Pool_Alloc_Bar3:
     mov     edx, 2
     cmp     V9xI9xxGttInBar0, 0
@@ -6239,8 +6249,9 @@ V9xMini_I9xx_Pool_Alloc_Gated:
     mov     V9xI9xxPoolCount, ecx
 
     ; Every entry the pool will take, saved as found: a failed map puts
-    ; each back. On Gen3 and Gen4 they must also all hold the first one's
-    ; value - the VBIOS's scratch PTE; Haswell's are junk.
+    ; each back. Where the VBIOS fills them with its scratch PTE they must
+    ; also all hold the first one's value; Haswell's, the G33's and
+    ; Pineview's may be junk.
     call    V9xMini_I9xx_Pool_Pte_Base
     mov     edi, OFFSET32 V9xI9xxPoolSavedAll
     cld
@@ -6250,7 +6261,7 @@ V9xMini_I9xx_Pool_Alloc_Gated:
     call    V9xMini_I9xx_Pool_Pte_Base
     mov     eax, [esi]
     mov     V9xI9xxPoolSaved, eax
-    cmp     V9xI9xxPoolGen7, 0
+    cmp     V9xI9xxPoolJunk, 0
     jne     short V9xMini_I9xx_Pool_Alloc_Uniform_Done
 V9xMini_I9xx_Pool_Alloc_Uniform:
     cmp     [esi], eax

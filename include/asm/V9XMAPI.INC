@@ -746,7 +746,8 @@ V9XMINI_FN_RS690_MMIO_MAP   EQU 002Bh
 ;   PTE the pool's entries held, ESI = PTEs that failed to read back.
 ; POOL_ALLOC in: EBX = first entry, ECX = page count (at most 8192). Refuses
 ;   unless the state is 0, the entries lie in the GTT and all hold one
-;   value. Allocates fixed, zeroed pages and copies their page table. Out
+;   value (not asked of Haswell, the G33 or Pineview, whose BIOS may leave
+;   them unset). Allocates fixed, zeroed pages and copies their page table. Out
 ;   AX=1, or AX=0 and EDX = reason: 1 state, 2 no GTT, 3 device, 4 bounds,
 ;   5 entries differ, 6 allocation, 7 page table.
 ; POOL_CHUNK in: CX = chunk; out EBX/ECX/EDX/ESI = four page-table entries

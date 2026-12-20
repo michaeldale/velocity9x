@@ -6,6 +6,16 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.10.0 - not yet released
 
+- **Intel GMA 3150: the panel's own size when the BIOS leaves it out** (GitHub
+  issue 73). An Acer NAV50 stopped at 800x600 on a 1024x600 panel. The fix the
+  GMA 950 and X3100 laptops have now covers this chip. It appears after two
+  restarts. Not run on a GMA 3150 yet
+  ([record](docs/decisions/2026-12-17-pineview-panel-slot-patch.md)).
+- **Intel GMA 3150 and 3100: the extra texture memory is no longer refused over
+  entries the BIOS never set** (GitHub issue 73). On the NAV50 that left 8 MB
+  for everything, and 3DMark 2001 SE drew white textures. Not run on a GMA 3150
+  yet ([record](docs/issues/2026-12-17-gma3150-texture-pool-refused-junk-gtt.md)).
+
 ## 1.9.0 - 2026-12-17
 
 - **`vm` package: 3D on VMware, drawn by the host's graphics card** (GitHub

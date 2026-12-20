@@ -227,6 +227,10 @@ the ROM image already in the survey:
   `0x0160`-`0x0171`;
 - find why `4F01h` returns an empty ModeInfoBlock for those modes.
 
+**Answered 2026-12-17:** those modes' slots are blank in the Acer's BIOS, and
+the first route below is built, not run on the chip
+([record](../decisions/2026-12-17-pineview-panel-slot-patch.md)).
+
 That decides between two routes:
 
 - **Patch the shadowed mode table** the way 915resolution does. The VBIOS then
