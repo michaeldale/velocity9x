@@ -332,6 +332,10 @@ typedef struct v9x_d3d_context {
     DWORD stage2_alpha_op;
     DWORD stage2_alpha_arg1;
     DWORD stage2_alpha_arg2;
+    /* D3DTSS_COLORARG0 and ALPHAARG0 of stages 0 to 2, raw: read only by
+     * the stages' pixel program, for MULTIPLYADD (v9x_d3d_ps_fixed).
+     * ContextCreate sets CURRENT, Direct3D's default. */
+    DWORD stage_arg0[3][2];
     /* DDI 7 (docs\plans\hardware-tnl.md step 5): set when the context was
      * made for a DDI 7 driver object, which names its surfaces by
      * CreateSurfaceEx handle within dd_local, the DirectDraw local object

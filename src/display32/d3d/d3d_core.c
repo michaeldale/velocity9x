@@ -3384,6 +3384,14 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
             context->stage2_alpha_op = V9X_D3DTOP_DISABLE;
             context->stage2_alpha_arg1 = V9X_D3DTA_TEXTURE;
             context->stage2_alpha_arg2 = V9X_D3DTA_CURRENT;
+            {
+                v9x_u32 s;
+
+                for (s = 0ul; s < 3ul; ++s) {
+                    context->stage_arg0[s][0] = V9X_D3DTA_CURRENT;
+                    context->stage_arg0[s][1] = V9X_D3DTA_CURRENT;
+                }
+            }
             context->active = 1ul;
             v9x_d3d_logo_enabled[index] = v9x_d3d_logo_requested();
             if (v9x_d3d_logo_enabled[index]) {
@@ -6435,6 +6443,12 @@ static void v9x_d3d_dp2_stage_state(void *opaque, v9x_u32 stage,
             &v9x_d3d_ps9_state(context)->stage[stage], state, value);
     }
     if (stage > 2ul || (stage != 0ul && !user->two_stages)) {
+        return;
+    }
+    /* The third arguments, which only the stages' program reads. */
+    if (state == V9X_D3DTSS_COLORARG0 || state == V9X_D3DTSS_ALPHAARG0) {
+        context->stage_arg0[stage][state - V9X_D3DTSS_COLORARG0] =
+            (DWORD)value;
         return;
     }
     if (stage == 2ul) {
@@ -9732,6 +9746,14 @@ static v9x_u32 v9x_d3d_ps_fixed_tokens(
     stages[2].alpha_op = context->stage2_alpha_op;
     stages[2].alpha_arg1 = context->stage2_alpha_arg1;
     stages[2].alpha_arg2 = context->stage2_alpha_arg2;
+    {
+        v9x_u32 s;
+
+        for (s = 0ul; s < V9X_D3D_PS_FIXED_STAGES; ++s) {
+            stages[s].color_arg0 = context->stage_arg0[s][0];
+            stages[s].alpha_arg0 = context->stage_arg0[s][1];
+        }
+    }
 
     /* DOTPRODUCT3 or a bump stage: all three stages, or nothing. */
     if (v9x_d3d_ps_fixed_needs(stages, two ? 3ul : 1ul)) {
@@ -11736,6 +11758,13 @@ static void v9x_d3d_caps8(V9X_D3DCAPS8 *caps)
              * renderer-fault.md. */
             caps->TextureOpCaps |= V9X_D3DTEXOPCAPS_BUMPENVMAP |
                                    V9X_D3DTEXOPCAPS_DOTPRODUCT3;
+            /* BLENDFACTORALPHA (drawn so since 2026-12-01, never claimed)
+             * and MULTIPLYADD, both through the same program. GTA San
+             * Andreas quits after its title without the pair: its car
+             * renderer's caps test (docs\issues\2026-12-19-cezanne-gta-
+             * sa-quits-before-menu.md). */
+            caps->TextureOpCaps |= V9X_D3DTEXOPCAPS_BLENDFACTORALPHA |
+                                   V9X_D3DTEXOPCAPS_MULTIPLYADD;
             if (ops->limits != 0 && ops->limits->bump_luminance != 0ul) {
                 caps->TextureOpCaps |= V9X_D3DTEXOPCAPS_BUMPENVMAPLUMINANCE;
             }
@@ -13245,6 +13274,9 @@ static DWORD v9x_r3d_draw_shader_body(const V9X_R3D_ABI_SHADER_DRAW *request,
     for (s = 0ul; s < V9X_D3D_PS_FIXED_STAGES; ++s) {
         const V9X_R3D_ABI_SHADER_STAGE *from = &request->stages[s];
 
+        /* The interface carries no third argument: Direct3D's default. */
+        stages[s].color_arg0 = V9X_D3DTA_CURRENT;
+        stages[s].alpha_arg0 = V9X_D3DTA_CURRENT;
         if (s >= request->stage_count) {
             stages[s].color_op = V9X_R3D_ABI_D3DTOP_DISABLE;
             stages[s].color_arg1 = 0ul;

@@ -253,6 +253,7 @@ static void table_tests(void)
 #define TOP_BUMPENVMAP 22ul
 #define TOP_BUMPENVMAPLUMINANCE 23ul
 #define TOP_DOT3       24ul
+#define TOP_MULTIPLYADD 25ul
 #define TA_DIFFUSE     0ul
 #define TA_CURRENT     1ul
 #define TA_TEXTURE     2ul
@@ -268,6 +269,9 @@ static void ff_stage(V9X_D3D_STATE_STAGE *s, v9x_u32 cop, v9x_u32 c1,
     s->alpha_op = aop;
     s->alpha_arg1 = a1;
     s->alpha_arg2 = a2;
+    /* Direct3D's default for both third arguments. */
+    s->color_arg0 = TA_CURRENT;
+    s->alpha_arg0 = TA_CURRENT;
 }
 
 /* Stages 0 and 1 through the generator's array form: `two` draws both. */
@@ -725,6 +729,40 @@ static void fixed_blend_factor_tests(void)
 }
 
 /*
+ * MULTIPLYADD: Arg0 + Arg1 x Arg2, saturated. GTA San Andreas will not
+ * start without the cap for it (with BLENDFACTORALPHA's): its car
+ * renderer's caps test, 5D8980h in gta_sa.exe 1.0
+ * (docs\issues\2026-12-19-cezanne-gta-sa-quits-before-menu.md). No unit
+ * pair has the op, so it needs the stages' program.
+ */
+static void fixed_multiply_add_tests(void)
+{
+    V9X_D3D_STATE_STAGE three[3];
+    v9x_u32 tokens[V9X_D3D_PS_FIXED_DWORDS];
+    float out[4];
+
+    ff_stage(&three[0], TOP_SELECT1, TA_TEXTURE, TA_CURRENT,
+             TOP_SELECT1, TA_TEXTURE, TA_CURRENT);
+    ff_stage(&three[1], TOP_MULTIPLYADD, TA_TEXTURE, TA_DIFFUSE,
+             TOP_MULTIPLYADD, TA_TEXTURE, TA_DIFFUSE);
+    ff_stage(&three[2], TOP_DISABLE, TA_TEXTURE, TA_CURRENT,
+             TOP_DISABLE, TA_TEXTURE, TA_CURRENT);
+    CHECK(v9x_d3d_ps_fixed_needs(three, 3ul));
+    /* Arg0 CURRENT, stage 0's texel (0.25, 0.5, 0.75, 0.5), plus stage
+     * 1's (0.5, 0.25, 0, 1) times the vertex colour (0.5, 0.5, 1, 0.5). */
+    CHECK(ff3_run(three, 0ul, out) &&
+          ff_is(out, 0.5f, 0.625f, 0.75f, 1.0f));
+    /* Arg0 the texture factor: black with alpha 1, the alpha saturated. */
+    three[1].color_arg0 = TA_TFACTOR;
+    three[1].alpha_arg0 = TA_TFACTOR;
+    CHECK(ff3_run(three, 0xff000000ul, out) &&
+          ff_is(out, 0.25f, 0.125f, 0.0f, 1.0f));
+    /* An Arg0 with a modifier has no translation: refused whole. */
+    three[1].color_arg0 = TA_CURRENT | TA_COMPLEMENT;
+    CHECK(v9x_d3d_ps_fixed(three, 3ul, 0, tokens) == 0ul);
+}
+
+/*
  * DirectX 8's MIPFILTER numbering (D3DTEXF_NONE 0, POINT 1, LINEAR 2,
  * ANISOTROPIC 3, FLATCUBIC 4, GAUSSIANCUBIC 5; d3d8types.h) into DirectX 7's
  * (D3DTFP_NONE 1, POINT 2, LINEAR 3; d3dtypes.h), which the core's fold
@@ -810,6 +848,7 @@ unsigned int v9x_run_d3d_ps_tests(void)
     fixed_tests();
     fixed_bump_tests();
     fixed_blend_factor_tests();
+    fixed_multiply_add_tests();
     fixed_texture_factor_tests();
     return failures;
 }
