@@ -10260,6 +10260,92 @@ static void v9x_d3d_ps9_begin(const V9X_D3D_ENGINE_OPS *ops,
  * cannot be resolved or that names memory outside its buffers draws
  * nothing and is counted; the rest of the call goes on.
  */
+/*
+ * A probe: where the runtime puts D3DFVF_FOG's separate fog value, which
+ * no document states (v9x_dp2_fvf_layout refuses such a vertex). GTA San
+ * Andreas's fogged draws arrive so on the Cezanne (FVF 21C4h, boot 253;
+ * docs\issues\2026-12-19-cezanne-gta-sa-quits-before-menu.md). For the
+ * first V9X_D3D_FOG_PROBE_DRAWS refused draws with the bit: one "fog"
+ * line (FVF, stride, op, the byte offset read from), then two vertices'
+ * dwords, three to a "fog-v" line led by vertex << 8 | first dword. The
+ * draw stays refused. Its own file, so the busy V9XD7.LOG's cap cannot
+ * leave it out.
+ */
+#define V9X_D3D_FOG_PROBE_LOG   "C:\\V9XDIAG\\V9XFOG.LOG"
+#define V9X_D3D_FOG_PROBE_DRAWS 8ul
+#define V9X_D3D_FOG_PROBE_FVF   0x2000ul
+#define V9X_D3D_FOG_PROBE_MAX_DWORDS 16ul
+
+static DWORD v9x_d3d_fog_probe_draws;
+
+static void v9x_d3d_fog_probe(V9X_D3D_DP2_USER *user, v9x_u32 op,
+                              const DWORD *words)
+{
+    V9X_D3D_CONTEXT *context = user->context;
+    const BYTE *stream;
+    DWORD stream_bytes = 0ul;
+    DWORD stride = context->ddi8_stream_stride;
+    DWORD offset = 0ul;
+    DWORD dwords;
+    DWORD v;
+    DWORD i;
+
+    if ((context->ddi8_fvf & V9X_D3D_FOG_PROBE_FVF) == 0ul ||
+        v9x_d3d_fog_probe_draws >= V9X_D3D_FOG_PROBE_DRAWS) {
+        return;
+    }
+    ++v9x_d3d_fog_probe_draws;
+
+    /* The "2" records and CLIPPEDTRIANGLEFAN carry a byte offset into the
+     * stream (v9x_d3d_ddi8_draw); the rest are read from its start. */
+    if (op == V9X_DP2OP_CLIPPEDTRIANGLEFAN) {
+        offset = words[0];
+    } else if (op == V9X_DP2OP_DRAWPRIMITIVE2 ||
+               op == V9X_DP2OP_DRAWINDEXEDPRIMITIVE2) {
+        offset = words[1];
+    }
+    v9x_d3d_log_line(V9X_D3D_FOG_PROBE_LOG, "fog", context->ddi8_fvf,
+                     stride, op, offset);
+
+    if (context->ddi8_stream_user != 0ul) {
+        stream = user->call_vertices;
+        stream_bytes = user->call_vertex_count * stride;
+    } else {
+        stream = v9x_d3d_ddi8_buffer(context, context->ddi8_stream,
+                                     V9X_D3D_PROBE_STREAM, &stream_bytes);
+        if (stream != 0 && context->ddi9_stream_offset < stream_bytes) {
+            stream += context->ddi9_stream_offset;
+            stream_bytes -= context->ddi9_stream_offset;
+        } else {
+            stream = 0;
+        }
+    }
+    if (stream == 0 || stride == 0ul || (stride & 3ul) != 0ul ||
+        offset > stream_bytes || stream_bytes - offset < 2ul * stride ||
+        !v9x_d3d_dp2_readable(V9X_D3D_PROBE_VERTICES, stream + offset,
+                              2ul * stride)) {
+        v9x_d3d_log_line(V9X_D3D_FOG_PROBE_LOG, "fog-unread",
+                         stream_bytes, offset, stride,
+                         context->ddi8_stream_user);
+        return;
+    }
+
+    dwords = stride / 4ul;
+    if (dwords > V9X_D3D_FOG_PROBE_MAX_DWORDS) {
+        dwords = V9X_D3D_FOG_PROBE_MAX_DWORDS;
+    }
+    for (v = 0ul; v < 2ul; ++v) {
+        const DWORD *vertex = (const DWORD *)(stream + offset + v * stride);
+
+        for (i = 0ul; i < dwords; i += 3ul) {
+            v9x_d3d_log_line(V9X_D3D_FOG_PROBE_LOG, "fog-v", (v << 8) | i,
+                             vertex[i],
+                             i + 1ul < dwords ? vertex[i + 1ul] : 0ul,
+                             i + 2ul < dwords ? vertex[i + 2ul] : 0ul);
+        }
+    }
+}
+
 static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
                               const DWORD *words)
 {
@@ -10326,6 +10412,7 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
         ++d->dp2_refused_fvf;
         d->dp2_fvf_last = context->ddi8_fvf;
         v9x_d3d_ddi7_log("dx8-fvf", context->ddi8_fvf, op, 0ul, 0ul);
+        v9x_d3d_fog_probe(user, op, words);
         return;
     }
     stride = context->ddi8_stream_stride;
