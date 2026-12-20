@@ -341,3 +341,32 @@ Next: place the fog value by measurement. Log the stride and the first
 vertex's dwords of a refused FOG draw, then lay it out (between
 specular and the texture coordinates, if the bytes say so) instead of
 refusing it.
+
+## Boots 255-256: the fog value placed; the world draws, slowly
+
+Boot 255, 9208b750 (the probe): `V9XFOG.LOG` logged eight refused
+draws, all FVF 21C4h, stride 36, op 3Ch. Dword 6 of each vertex,
+between specular and the coordinates, is the same for vertices at one
+position whatever their colour, and falls with distance linearly in
+1/rhw (0.9844 at 36.1, 0.9805 at 43.9): the fog factor. Dwords 7-8 are
+the coordinates. The owner's photo of that build
+(`owner-photo-boot255-fog-refused.jpg`): sky, a few poles, flat grey;
+the in-game intro (the drive into Los Santos) black with sound.
+
+Boot 256, c419621f (the value placed, carried as the specular alpha):
+`Dp2RefusedFvf=0`; 8,738,117 triangles drawn, 1,866 flips. The owner's
+photo (`owner-photo-boot256-fog-placed.jpg`
+[here](../probe/cezanne-gta-sa-2026-12-19/boot256-fog/)): the street at
+Grove Street drawn and textured, CJ, walls, trees, the bike. A blue band
+stands where the far buildings should be. "now its better but its not
+perfect. It's slow. And not everything is drawing"; "The gameintro
+shows only 2 frames. It's crucial slow".
+
+Open, not yet looked into:
+- **The speed.** No profile taken. On the same run:
+  `DrawsIntoPresented=98829` (submitted batches aimed at the page the
+  panel was last told to show), and **259 Direct3D contexts created and
+  destroyed** by one run of the game. Either may cost time; neither is
+  shown to.
+- The far buildings (the blue band).
+- `Dp2Unparsed=257`, last op 81 (BLT).
