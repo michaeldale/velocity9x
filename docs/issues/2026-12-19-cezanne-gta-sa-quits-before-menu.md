@@ -465,3 +465,25 @@ timeouts or resets, `DrawsIntoPresented=0`. The counters show nothing
 of the flicker. A video was asked for.
 
 Open: the hard flicker and the glitches, and the far buildings.
+
+## Boot 261: the flicker was the BLT copying the shown page
+
+The owner's FLICKER4.MP4 (boot 260), 16 consecutive frames at 60 fps
+([sheet](../probe/cezanne-gta-sa-2026-12-19/boot260-sdma-blt/FLICKER4-16-consecutive-frames.png)):
+the colour grading alternates frame by frame, the sky pink then a pale
+green-white, and a light bar at the top centre comes and goes. SDMA
+ordering was ruled out by reading: the CP is drained before a copy, and
+the next CP batch settles SDMA and syncs its caches.
+
+1725663e takes a BLT source in the flip chain as the context's bound
+target, the frame being drawn, as `v9x_d3d_ddi7_set_target` already
+rebinds a target that names the shown page. Boot 261: all eight logged
+`dx9-blt-rebound` lines are handle 4 naming surface 831D846C while the
+bound target was 831BD8C0
+([lines](../probe/cezanne-gta-sa-2026-12-19/boot261-rebound/)). So the
+handle did name the other page, and GTA's filter had blended the
+previous, already-filtered frame. The owner: **"Ite flicker is gone.
+The graphical issues still exits ... I mean the glitches"**.
+
+Open: the glitches (the white, untextured-looking blocks in the
+courtyard in FLICKER4.MP4) and the far buildings (the blue band).
