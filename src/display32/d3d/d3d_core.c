@@ -10832,6 +10832,164 @@ static void v9x_d3d_ps9_set_ints_bools(V9X_D3D_PS9_STATE *ps9, int ints,
     }
 }
 
+/*
+ * DDI 9's BLT (D3DHAL_DP2BLT, 52 bytes: source handle, RECTL, mip level;
+ * destination handle, RECTL, mip level; flags): StretchRect. Handed back
+ * to the runtime it cost the device: GTA San Andreas's colour filter
+ * copies its back buffer each frame, and every unparsed BLT was followed
+ * by a reset (contexts 21/259/1525 against BLTs 14/257/1522 on M-VEYK4N
+ * boots 253, 256, 257; docs\issues\2026-12-19-cezanne-gta-sa-quits-
+ * before-menu.md), the picture frozen between resets.
+ *
+ * Copied by the CPU once the engine has finished, as TEXBLT is: rows of
+ * plain pixels (no DXT, no depth, no held lightweight entry), the same
+ * pixel size on both sides, nearest-point where the rectangles differ.
+ * Anything else is 0, back to the runtime as before, before any entry is
+ * copied. The first V9X_D3D_DDI9_BLT_LOGS records are logged (dx9-blt).
+ */
+#define V9X_D3D_DDI9_BLT_DWORDS 13ul
+#define V9X_D3D_DDI9_BLT_LOGS   8ul
+
+static DWORD v9x_d3d_ddi9_blt_logged;
+
+typedef struct v9x_d3d_ddi9_blt_side {
+    const V9X_DD_SURFACE_LCL *surface;
+    long left;
+    long top;
+    long right;
+    long bottom;
+} V9X_D3D_DDI9_BLT_SIDE;
+
+/* One side of a BLT entry, resolved to its level's surface and checked;
+ * 0 with the reason logged when it cannot be copied by rows. */
+static int v9x_d3d_ddi9_blt_side(V9X_D3D_CONTEXT *context,
+                                 const DWORD *side,
+                                 V9X_D3D_DDI9_BLT_SIDE *out, DWORD *bytes)
+{
+    V9X_D3D_SURFACE_HANDLE *entry = v9x_d3d_ddi7_surface(context, side[0]);
+    const V9X_DD_SURFACE_LCL *surface;
+    DWORD level;
+    DWORD edge;
+
+    if (entry == 0 || entry->held != 0ul || entry->surface == 0) {
+        v9x_d3d_ddi7_log("dx9-blt-no", 1ul, side[0], 0ul, 0ul);
+        return 0;
+    }
+    surface = (const V9X_DD_SURFACE_LCL *)entry->surface;
+    for (level = 0ul; level < side[5] && surface != 0; ++level) {
+        surface = v9x_d3d_mip_next(surface);
+    }
+    if (surface == 0 || surface->lpGbl == 0 ||
+        surface->lpGbl->fpVidMem == 0ul ||
+        (surface->ddsCaps & V9X_DDSCAPS_ZBUFFER) != 0ul) {
+        v9x_d3d_ddi7_log("dx9-blt-no", 2ul, side[0], side[5], 0ul);
+        return 0;
+    }
+    v9x_d3d_surface_cell(surface, &edge, bytes);
+    out->surface = surface;
+    out->left = (long)side[1];
+    out->top = (long)side[2];
+    out->right = (long)side[3];
+    out->bottom = (long)side[4];
+    if (edge != 1ul || *bytes == 0ul || out->left < 0l || out->top < 0l ||
+        out->right <= out->left || out->bottom <= out->top ||
+        out->right > (long)surface->lpGbl->wWidth ||
+        out->bottom > (long)surface->lpGbl->wHeight) {
+        v9x_d3d_ddi7_log("dx9-blt-no", 3ul, side[0],
+                         ((DWORD)out->right << 16) | (DWORD)out->bottom,
+                         (edge << 16) | *bytes);
+        return 0;
+    }
+    return 1;
+}
+
+/* One checked entry: rows, nearest-point when the sizes differ. */
+static void v9x_d3d_ddi9_blt_copy(const V9X_D3D_DDI9_BLT_SIDE *from,
+                                  const V9X_D3D_DDI9_BLT_SIDE *to,
+                                  DWORD bytes)
+{
+    const V9X_DD_SURFACE_GBL *fg = from->surface->lpGbl;
+    const V9X_DD_SURFACE_GBL *tg = to->surface->lpGbl;
+    long from_w = from->right - from->left;
+    long from_h = from->bottom - from->top;
+    long to_w = to->right - to->left;
+    long to_h = to->bottom - to->top;
+    long y;
+
+    for (y = 0l; y < to_h; ++y) {
+        long sy = from->top + (y * from_h) / to_h;
+        const BYTE *src = (const BYTE *)fg->fpVidMem + sy * fg->lPitch +
+                          from->left * (long)bytes;
+        BYTE *dst = (BYTE *)tg->fpVidMem + (to->top + y) * tg->lPitch +
+                    to->left * (long)bytes;
+        long x;
+        DWORD k;
+
+        if (from_w == to_w && bytes == 4ul) {
+            const DWORD *s = (const DWORD *)src;
+            DWORD *d = (DWORD *)dst;
+
+            for (x = 0l; x < to_w; ++x) {
+                d[x] = s[x];
+            }
+            continue;
+        }
+        for (x = 0l; x < to_w; ++x) {
+            const BYTE *p = src + ((x * from_w) / to_w) * (long)bytes;
+
+            for (k = 0ul; k < bytes; ++k) {
+                dst[x * (long)bytes + (long)k] = p[k];
+            }
+        }
+    }
+}
+
+static int v9x_d3d_ddi9_blt(V9X_D3D_CONTEXT *context, const DWORD *words,
+                            v9x_u32 count)
+{
+    V9X_D3D_DDI9_BLT_SIDE from;
+    V9X_D3D_DDI9_BLT_SIDE to;
+    DWORD from_bytes;
+    DWORD to_bytes;
+    v9x_u32 i;
+
+    /* Every entry checked first, so a refusal hands back none copied. */
+    for (i = 0ul; i < count; ++i) {
+        const DWORD *e = words + i * V9X_D3D_DDI9_BLT_DWORDS;
+
+        if (v9x_d3d_ddi9_blt_logged < V9X_D3D_DDI9_BLT_LOGS) {
+            ++v9x_d3d_ddi9_blt_logged;
+            v9x_d3d_ddi7_log("dx9-blt", e[0], (e[3] << 16) | (e[4] & 0xfffful),
+                             e[6], (e[9] << 16) | (e[10] & 0xfffful));
+            v9x_d3d_ddi7_log("dx9-blt-b", (e[1] << 16) | (e[2] & 0xfffful),
+                             (e[7] << 16) | (e[8] & 0xfffful),
+                             (e[5] << 16) | (e[11] & 0xfffful), e[12]);
+        }
+        if (!v9x_d3d_ddi9_blt_side(context, e, &from, &from_bytes) ||
+            !v9x_d3d_ddi9_blt_side(context, e + 6, &to, &to_bytes)) {
+            return 0;
+        }
+        if (from_bytes != to_bytes) {
+            v9x_d3d_ddi7_log("dx9-blt-no", 4ul, from_bytes, to_bytes, 0ul);
+            return 0;
+        }
+    }
+
+    v9x_d3d_dp2_draw_run();
+    (void)v9x_render_drain(1);
+    for (i = 0ul; i < count; ++i) {
+        const DWORD *e = words + i * V9X_D3D_DDI9_BLT_DWORDS;
+
+        (void)v9x_d3d_ddi9_blt_side(context, e, &from, &from_bytes);
+        (void)v9x_d3d_ddi9_blt_side(context, e + 6, &to, &to_bytes);
+        v9x_d3d_surface_written(to.surface);
+        v9x_d3d_cpu_access(to.surface);
+        v9x_d3d_cpu_access(from.surface);
+        v9x_d3d_ddi9_blt_copy(&from, &to, from_bytes);
+    }
+    return 1;
+}
+
 static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
                            const v9x_u8 *payload, v9x_u32 bytes)
 {
@@ -11042,12 +11200,21 @@ static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
         return 1;
 
     case V9X_DP2OP_BLT:
+        /* StretchRect: arrives, and refused it lost the device
+         * (v9x_d3d_ddi9_blt). */
+        if (bytes == count * V9X_D3D_DDI9_BLT_DWORDS * 4ul &&
+            v9x_d3d_ddi9_blt(context, words, count)) {
+            return 1;
+        }
+        v9x_d3d_dp2_draw_run();
+        return 0;
+
     case V9X_DP2OP_SURFACEBLT:
     case V9X_DP2OP_COLORFILL:
     case V9X_DP2OP_GENERATEMIPSUBLEVELS:
-        /* StretchRect, UpdateSurface, ColorFill and mip generation are not
-         * claimed (spec question 4): back to the runtime's parser, as
-         * DDI 8's VOLUMEBLT is. */
+        /* UpdateSurface, ColorFill and mip generation are not claimed
+         * (spec question 4): back to the runtime's parser, as DDI 8's
+         * VOLUMEBLT is. */
         v9x_d3d_dp2_draw_run();
         return 0;
 
