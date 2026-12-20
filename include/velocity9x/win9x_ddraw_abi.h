@@ -146,6 +146,16 @@ typedef void (FAR PASCAL *V9X_DD_CODE_PTR)();
  * (DDERR_NOCOLORKEYHW); see blt_key.h. */
 #define V9X_DDCAPS_COLORKEY          0x00400000ul
 #define V9X_DDCKEYCAPS_SRCBLT        0x00000200ul
+/* Overlays (DDRAW.H): the driver shows overlay surfaces, stretched, with
+ * their stride aligned to dwAlignStrideAlign. Claimed only for the
+ * Cezanne's DCN 2.1 (dd16.c). */
+#define V9X_DDCAPS_ALIGNSTRIDE       0x00000020ul
+#define V9X_DDCAPS_OVERLAY           0x00000800ul
+#define V9X_DDCAPS_OVERLAYSTRETCH    0x00004000ul
+#define V9X_DDSCAPS_OVERLAY          0x00000080ul
+/* IDirectDrawSurface::UpdateOverlay's dwFlags (DDRAW.H DDOVER_*). */
+#define V9X_DDOVER_HIDE              0x00000200ul
+#define V9X_DDOVER_SHOW              0x00004000ul
 /* DDRAW.H:1840, a dwCaps2 bit: video-memory surfaces may be wider than the
  * primary. */
 #define V9X_DDCAPS2_WIDESURFACES     0x00001000ul
@@ -194,6 +204,8 @@ typedef void (FAR PASCAL *V9X_DD_CODE_PTR)();
 #define V9X_DDHAL_SURFCB32_ADDATTACHEDSURFACE 0x00000080ul
 #define V9X_DDHAL_SURFCB32_GETBLTSTATUS  0x00000100ul
 #define V9X_DDHAL_SURFCB32_GETFLIPSTATUS 0x00000200ul
+#define V9X_DDHAL_SURFCB32_UPDATEOVERLAY 0x00000400ul
+#define V9X_DDHAL_SURFCB32_SETOVERLAYPOSITION 0x00000800ul
 
 #define V9X_DDFLIP_NOVSYNC           0x00000008ul
 #define V9X_DDFLIP_DONOTWAIT         0x00000020ul
@@ -1685,6 +1697,38 @@ typedef struct v9x_ddhal_setcolorkeydata {
     DWORD ddRVal;
     DWORD SetColorKey;
 } V9X_DDHAL_SETCOLORKEYDATA;
+
+/*
+ * DDHAL_UPDATEOVERLAYDATA (DDK ddrawi.h): the destination (the primary) and
+ * source (the overlay) surfaces, each with its RECTL, the DDOVER_* flags and
+ * a DDOVERLAYFX (fourteen DWORDs: size, alpha fields, the destination and
+ * source colour keys, DDFX and flags), then the result and the entry.
+ */
+#define V9X_DDOVERLAYFX_DWORDS 14
+
+typedef struct v9x_ddhal_updateoverlaydata {
+    DWORD lpDD;
+    V9X_DD_SURFACE_LCL *lpDDDestSurface;
+    LONG rDest[4];
+    V9X_DD_SURFACE_LCL *lpDDSrcSurface;
+    LONG rSrc[4];
+    DWORD dwFlags;
+    DWORD overlayFX[V9X_DDOVERLAYFX_DWORDS];
+    DWORD ddRVal;
+    DWORD UpdateOverlay;
+} V9X_DDHAL_UPDATEOVERLAYDATA;
+
+/* DDHAL_SETOVERLAYPOSITIONDATA (DDK ddrawi.h): the overlay's new top left
+ * on the destination, its size kept. */
+typedef struct v9x_ddhal_setoverlaypositiondata {
+    DWORD lpDD;
+    V9X_DD_SURFACE_LCL *lpDDSrcSurface;
+    V9X_DD_SURFACE_LCL *lpDDDestSurface;
+    LONG lXPos;
+    LONG lYPos;
+    DWORD ddRVal;
+    DWORD SetOverlayPosition;
+} V9X_DDHAL_SETOVERLAYPOSITIONDATA;
 
 typedef struct v9x_ddhal_bltdata {
     DWORD lpDD;

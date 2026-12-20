@@ -1168,6 +1168,30 @@ WORD FAR PASCAL V9xDdCreateDriverObject(WORD reset)
         v9x_dd_info16.dwFlags |= V9X_DDHALINFO_GETDRIVERINFO2;
     }
 
+    /* An overlay, on the Cezanne alone: DCN 2.1's pipe 1 above the desktop
+     * (docs\plans\ati-cezanne-dcn21-overlay.md, ddhal_overlay.c). Every
+     * engine_caps bit is taken, and the Cezanne is the only ATI_SOC15
+     * engine; its scanout code is gated the same way. One visible
+     * overlay, rows in 256-byte steps (the scanout's rule), and a stretch
+     * the scaler takes on any desktop the panel shows: 16 up and 4 down on
+     * the panel (Linux dcn21_resource.c), with pipe 0's own stretch between
+     * 1 and 4, so 1/4 to 4 times on the desktop. Compiled into the ATI
+     * family alone: in every family it put Intel's _TEXT 35 bytes past its
+     * budget (57,379 of 57,344). */
+#ifdef V9X_ATI_FAMILY
+    if (v9x_dd_shared->engine.engine_type == V9X_DD_ENGINE_TYPE_ATI_SOC15 &&
+        (v9x_dd_shared->engine.engine_caps & V9X_DD_ENGINE_CAP_FLIP) != 0ul) {
+        v9x_dd_info16.ddCaps.dwCaps |= V9X_DDCAPS_OVERLAY |
+                                       V9X_DDCAPS_OVERLAYSTRETCH |
+                                       V9X_DDCAPS_ALIGNSTRIDE;
+        v9x_dd_info16.ddCaps.ddsCaps |= V9X_DDSCAPS_OVERLAY;
+        v9x_dd_info16.ddCaps.dwMaxVisibleOverlays = 1ul;
+        v9x_dd_info16.ddCaps.dwAlignStrideAlign = 256ul;
+        v9x_dd_info16.ddCaps.dwMinOverlayStretch = 250ul;
+        v9x_dd_info16.ddCaps.dwMaxOverlayStretch = 4000ul;
+    }
+#endif
+
     /* The shared HAL binary describes the ViRGE feature set. A family whose
      * engine does not claim D3D keeps the scanout and vertical-blank services
      * but has neither the new-MMIO window nor the S3D engine, so the

@@ -108,6 +108,8 @@ $sources = @(
     "src\display32\win16lock.c",
     # How each program using the HAL ends: exit, message box, fault filter.
     "src\display32\ddhal_watch.c",
+    # DirectDraw overlays, on the Cezanne's DCN 2.1 pipe 1 alone.
+    "src\display32\ddhal_overlay.c",
     "src\display32\blt_cpu.c",
     "src\display32\engines\vga_scanout.c",
     # The vm family's DISPI flips, and the policy that places them.
@@ -197,6 +199,7 @@ $sources = @(
     # The Cezanne's DCN 2.1 flips, and their host-tested arithmetic.
     "src\display32\engines\soc15_scanout.c",
     "src\chipsets\ati\soc15\dcn21_scanout.c",
+    "src\chipsets\ati\soc15\dcn21_overlay.c",
     "src\chipsets\ati\rs690\rs690_2d.c",
     # The RV280's 2D engine: the same builder, the pre-R300 flush; flips
     # on its legacy CRTC.

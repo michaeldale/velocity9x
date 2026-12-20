@@ -21,6 +21,9 @@
  *                         (desktop pixels), the whole desktop if left out;
  *                         drawn at the source size and stretched to fit
  *   V9XOVL blank | gate   the last two steps of removal, one at a time
+ *   V9XOVL dd [same as show]
+ *                         the pattern through DirectDraw's UpdateOverlay
+ *                         and SetOverlayPosition: the driver's own path
  *
  * The surface is an off-screen DirectDraw surface in video memory, the
  * desktop's size and format, filled with colour bars, a white frame and a
@@ -51,6 +54,7 @@
 #include <stddef.h>
 
 #include "velocity9x/diagpaths.h"
+#include "velocity9x/dcn21_overlay.h"
 
 #ifndef V9X_BUILD_ID
 #define V9X_BUILD_ID "local"
@@ -105,6 +109,16 @@
 #define V9X_HUBPREQ1_EARLIEST_HIGH     0x0ef08ul
 #define V9X_DPP_TOP1_DPP_CONTROL       0x10bc0ul
 #define V9X_DSCL1_AUTOCAL              0x10ca0ul
+#define V9X_DSCL1_H_RATIO              0x10c70ul
+#define V9X_DSCL1_H_INIT               0x10c74ul
+#define V9X_DSCL1_H_RATIO_C            0x10c78ul
+#define V9X_DSCL1_H_INIT_C             0x10c7cul
+#define V9X_DSCL1_V_RATIO              0x10c80ul
+#define V9X_DSCL1_V_INIT               0x10c84ul
+#define V9X_DSCL1_V_INIT_BOT           0x10c88ul
+#define V9X_DSCL1_V_RATIO_C            0x10c8cul
+#define V9X_DSCL1_V_INIT_C             0x10c90ul
+#define V9X_DSCL1_V_INIT_BOT_C         0x10c94ul
 #define V9X_DSCL1_RECOUT_START         0x10cb4ul
 #define V9X_DSCL1_RECOUT_SIZE          0x10cb8ul
 #define V9X_HUBP1_SEC_VIEWPORT_DIM     0x0ee28ul
@@ -607,25 +621,38 @@ static void v9x_pattern(BYTE *bits, DWORD pitch, DWORD width, DWORD height,
     }
 }
 
-/* up A, under OTG 0's lock. */
-/* Desktop pixels to panel pixels along one axis, by pipe 0's own
- * viewport-to-RECOUT ratio. */
-static DWORD v9x_to_panel(DWORD value, DWORD desktop, DWORD panel)
+/* Where the surface lands, by the driver's own placement (dcn21_overlay.c,
+ * host-tested): the whole surface into the rectangle. Returns nonzero when
+ * the hardware can show it. */
+static int v9x_place(DWORD pitch_bytes, DWORD bytes_per_pixel,
+                     struct v9x_dcn21_overlay_place *place)
 {
-    return (value * panel) / desktop;
+    struct v9x_dcn21_overlay_request request;
+
+    request.desktop_w = v9x_pipe0_viewport & V9X_FIELD_LOW;
+    request.desktop_h = (v9x_pipe0_viewport >> 16) & V9X_FIELD_LOW;
+    request.panel_w = v9x_pipe0_recout & V9X_FIELD_LOW;
+    request.panel_h = (v9x_pipe0_recout >> 16) & V9X_FIELD_LOW;
+    request.surface_w = v9x_src_w;
+    request.surface_h = v9x_src_h;
+    request.pitch_bytes = pitch_bytes;
+    request.bytes_per_pixel = bytes_per_pixel;
+    request.src.left = 0l;
+    request.src.top = 0l;
+    request.src.right = (long)v9x_src_w;
+    request.src.bottom = (long)v9x_src_h;
+    request.dst.left = (long)v9x_rect_x;
+    request.dst.top = (long)v9x_rect_y;
+    request.dst.right = (long)(v9x_rect_x + v9x_rect_w);
+    request.dst.bottom = (long)(v9x_rect_y + v9x_rect_h);
+    return v9x_dcn21_overlay_place(&request, place) ==
+           V9X_DCN21_OVERLAY_SHOW;
 }
 
-static void v9x_build_up_a(DWORD low, DWORD high, DWORD pitch_pixels)
+/* up A, under OTG 0's lock. */
+static void v9x_build_up_a(DWORD low, DWORD high,
+                           const struct v9x_dcn21_overlay_place *place)
 {
-    DWORD desk_w = v9x_pipe0_viewport & V9X_FIELD_LOW;
-    DWORD desk_h = (v9x_pipe0_viewport >> 16) & V9X_FIELD_LOW;
-    DWORD panel_w = v9x_pipe0_recout & V9X_FIELD_LOW;
-    DWORD panel_h = (v9x_pipe0_recout >> 16) & V9X_FIELD_LOW;
-    DWORD out_x = v9x_to_panel(v9x_rect_x, desk_w, panel_w);
-    DWORD out_y = v9x_to_panel(v9x_rect_y, desk_h, panel_h);
-    DWORD out_w = v9x_to_panel(v9x_rect_w, desk_w, panel_w);
-    DWORD out_h = v9x_to_panel(v9x_rect_h, desk_h, panel_h);
-
     v9x_begin();
     v9x_lock();
 
@@ -639,7 +666,7 @@ static void v9x_build_up_a(DWORD low, DWORD high, DWORD pitch_pixels)
                     V9X_HUBP_STRIDE, "copy HUBP");
     v9x_copy(V9X_HUBPREQ1_FLIP_CONTROL, V9X_PIPE0(V9X_HUBPREQ1_FLIP_CONTROL),
              ~V9X_FLIP_PENDING, 0ul, "copy FLIP_CONTROL");
-    v9x_rmw(V9X_HUBPREQ1_PITCH, ~V9X_PITCH, pitch_pixels, "pitch");
+    v9x_rmw(V9X_HUBPREQ1_PITCH, ~V9X_PITCH, place->pitch_pixels, "pitch");
     v9x_rmw(V9X_HUBPREQ1_ADDRESS_HIGH, 0ul, high, "address high");
     v9x_rmw(V9X_HUBPREQ1_ADDRESS, 0ul, low, "address");
     v9x_rmw(V9X_HUBP1_DCHUBP_CNTL, ~V9X_HUBP_VTG_SEL, 0ul, "VTG_SEL OTG0");
@@ -648,18 +675,31 @@ static void v9x_build_up_a(DWORD low, DWORD high, DWORD pitch_pixels)
                     V9X_DPP_STRIDE, "copy DPP");
 
     /* The rectangle: the source is the whole surface (the viewport, PRI
-     * and SEC alike), its place on the panel DPP1's RECOUT. The scaler
-     * stays in autoscale, as copied from pipe 0, and derives the ratio
-     * from the two. MPC_SIZE stays pipe 0's (the stream's size): outside
-     * RECOUT, MPCC1 passes MPCC0 through. */
-    v9x_rmw(V9X_HUBP1_PRI_VIEWPORT_DIM, 0ul, (v9x_src_h << 16) | v9x_src_w,
-            "viewport size");
-    v9x_rmw(V9X_HUBP1_SEC_VIEWPORT_DIM, 0ul, (v9x_src_h << 16) | v9x_src_w,
-            "secondary viewport size");
-    v9x_rmw(V9X_DSCL1_RECOUT_START, 0ul, (out_y << 16) | out_x,
-            "RECOUT start");
-    v9x_rmw(V9X_DSCL1_RECOUT_SIZE, 0ul, (out_h << 16) | out_w,
-            "RECOUT size");
+     * and SEC alike), its place on the panel DPP1's RECOUT. MPC_SIZE stays
+     * pipe 0's (the stream's size): outside RECOUT, MPCC1 passes MPCC0
+     * through. The scaler is set by hand with its autocal off: copied in
+     * autoscale from pipe 0 it did not stretch to RECOUT (boot 242's
+     * photos; dcn21_overlay.h). */
+    v9x_rmw(V9X_HUBP1_PRI_VIEWPORT_DIM, 0ul,
+            (place->view_h << 16) | place->view_w, "viewport size");
+    v9x_rmw(V9X_HUBP1_SEC_VIEWPORT_DIM, 0ul,
+            (place->view_h << 16) | place->view_w, "secondary viewport size");
+    v9x_rmw(V9X_DSCL1_RECOUT_START, 0ul,
+            (place->out_y << 16) | place->out_x, "RECOUT start");
+    v9x_rmw(V9X_DSCL1_RECOUT_SIZE, 0ul,
+            (place->out_h << 16) | place->out_w, "RECOUT size");
+    v9x_rmw(V9X_DSCL1_AUTOCAL, ~V9X_AUTOCAL_MODE, 0ul, "autocal off");
+    v9x_rmw(V9X_DSCL1_H_RATIO, 0ul, place->h_ratio, "H ratio");
+    v9x_rmw(V9X_DSCL1_H_RATIO_C, 0ul, place->h_ratio, "H ratio C");
+    v9x_rmw(V9X_DSCL1_V_RATIO, 0ul, place->v_ratio, "V ratio");
+    v9x_rmw(V9X_DSCL1_V_RATIO_C, 0ul, place->v_ratio, "V ratio C");
+    v9x_rmw(V9X_DSCL1_H_INIT, 0ul, place->h_init, "H init");
+    v9x_rmw(V9X_DSCL1_H_INIT_C, 0ul, place->h_init, "H init C");
+    v9x_rmw(V9X_DSCL1_V_INIT, 0ul, place->v_init, "V init");
+    v9x_rmw(V9X_DSCL1_V_INIT_BOT, 0ul, place->v_init_bot, "V init bottom");
+    v9x_rmw(V9X_DSCL1_V_INIT_C, 0ul, place->v_init, "V init C");
+    v9x_rmw(V9X_DSCL1_V_INIT_BOT_C, 0ul, place->v_init_bot,
+            "V init bottom C");
 
     /* MPCC1 above MPCC0 (mpc1_insert_plane, insert above): DPP1 on top,
      * MPCC0 below, OPP 0, blending with MPCC0's alpha settings (global
@@ -875,6 +915,7 @@ static UINT v9x_show(DWORD seconds)
     DWORD high;
     UINT code = 0u;
     int up_a;
+    struct v9x_dcn21_overlay_place place;
 
     if (!v9x_pre()) {
         v9x_text("Report", "Result", "PRE-CHECK-FAILED");
@@ -983,7 +1024,16 @@ static UINT v9x_show(DWORD seconds)
         goto release;
     }
 
-    v9x_build_up_a(low, high, pitch / (bpp / 8ul));
+    if (!v9x_place(pitch, bpp / 8ul, &place)) {
+        v9x_text("Report", "Result", "PLACEMENT-REFUSED");
+        code = 8u;
+        goto release;
+    }
+    v9x_key("Report", "HRatio", place.h_ratio);
+    v9x_key("Report", "VRatio", place.v_ratio);
+    v9x_key("Report", "HInit", place.h_init);
+    v9x_key("Report", "VInit", place.v_init);
+    v9x_build_up_a(low, high, &place);
     up_a = v9x_run("up A");
     if ((v9x_result.status & V9X_ST_OPS_RUN) == 0ul) {
         /* OVL.VXD runs a list whole or not at all: nothing was written,
@@ -1051,6 +1101,131 @@ release:
     return code;
 }
 
+/*
+ * dd: the same pattern through DirectDraw's own overlay calls, so through
+ * the driver (ddhal_overlay.c), with no register written here. Reports
+ * the caps the driver claims, the overlay surface's pitch, and every
+ * result. The rectangle and source size are show's.
+ */
+static UINT v9x_dd_overlay(DWORD seconds)
+{
+    HMODULE module;
+    V9X_DD_CREATE create;
+    LPDIRECTDRAW dd = 0;
+    LPDIRECTDRAWSURFACE primary = 0;
+    LPDIRECTDRAWSURFACE overlay = 0;
+    DDSURFACEDESC desc;
+    DDCAPS caps;
+    RECT src;
+    RECT dst;
+    HRESULT hr;
+    UINT code = 0u;
+
+    module = LoadLibraryA("DDRAW.DLL");
+    create = module ? (V9X_DD_CREATE)GetProcAddress(module,
+                                                     "DirectDrawCreate") : 0;
+    if (create == 0 || create(0, &dd, 0) != DD_OK) {
+        v9x_text("Report", "Result", "NO-DIRECTDRAW");
+        return 4u;
+    }
+    IDirectDraw_SetCooperativeLevel(dd, 0, DDSCL_NORMAL);
+
+    v9x_zero(&caps, sizeof(caps));
+    caps.dwSize = sizeof(caps);
+    hr = IDirectDraw_GetCaps(dd, &caps, 0);
+    v9x_key("DirectDraw", "GetCapsHr", (DWORD)hr);
+    v9x_key("DirectDraw", "Caps", caps.dwCaps);
+    v9x_key("DirectDraw", "SurfaceCaps", caps.ddsCaps.dwCaps);
+    v9x_key("DirectDraw", "MaxVisibleOverlays", caps.dwMaxVisibleOverlays);
+    v9x_key("DirectDraw", "MinOverlayStretch", caps.dwMinOverlayStretch);
+    v9x_key("DirectDraw", "MaxOverlayStretch", caps.dwMaxOverlayStretch);
+    v9x_key("DirectDraw", "AlignStrideAlign", caps.dwAlignStrideAlign);
+    if ((caps.dwCaps & DDCAPS_OVERLAY) == 0ul) {
+        v9x_text("Report", "Result", "NO-OVERLAY-CAP");
+        code = 20u;
+        goto release;
+    }
+
+    v9x_zero(&desc, sizeof(desc));
+    desc.dwSize = sizeof(desc);
+    desc.dwFlags = DDSD_CAPS;
+    desc.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE;
+    hr = IDirectDraw_CreateSurface(dd, &desc, &primary, 0);
+    v9x_key("DirectDraw", "PrimaryHr", (DWORD)hr);
+    if (hr != DD_OK) {
+        code = 5u;
+        goto release;
+    }
+
+    v9x_zero(&desc, sizeof(desc));
+    desc.dwSize = sizeof(desc);
+    desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+    desc.dwWidth = v9x_src_w;
+    desc.dwHeight = v9x_src_h;
+    desc.ddsCaps.dwCaps = DDSCAPS_OVERLAY | DDSCAPS_VIDEOMEMORY;
+    hr = IDirectDraw_CreateSurface(dd, &desc, &overlay, 0);
+    v9x_key("DirectDraw", "OverlayHr", (DWORD)hr);
+    if (hr != DD_OK) {
+        v9x_text("Report", "Result", "OVERLAY-NOT-CREATED");
+        code = 21u;
+        goto release;
+    }
+    v9x_zero(&desc, sizeof(desc));
+    desc.dwSize = sizeof(desc);
+    hr = IDirectDrawSurface_Lock(overlay, 0, &desc, DDLOCK_WAIT, 0);
+    v9x_key("DirectDraw", "LockHr", (DWORD)hr);
+    if (hr != DD_OK) {
+        code = 22u;
+        goto release;
+    }
+    v9x_key("DirectDraw", "OverlayPitch", (DWORD)desc.lPitch);
+    v9x_pattern((BYTE *)desc.lpSurface, (DWORD)desc.lPitch, v9x_src_w,
+                v9x_src_h, desc.ddpfPixelFormat.dwRGBBitCount);
+    IDirectDrawSurface_Unlock(overlay, 0);
+
+    src.left = 0;
+    src.top = 0;
+    src.right = (LONG)v9x_src_w;
+    src.bottom = (LONG)v9x_src_h;
+    dst.left = (LONG)v9x_rect_x;
+    dst.top = (LONG)v9x_rect_y;
+    dst.right = (LONG)(v9x_rect_x + v9x_rect_w);
+    dst.bottom = (LONG)(v9x_rect_y + v9x_rect_h);
+    hr = IDirectDrawSurface_UpdateOverlay(overlay, &src, primary, &dst,
+                                          DDOVER_SHOW, 0);
+    v9x_key("DirectDraw", "ShowHr", (DWORD)hr);
+    if (hr != DD_OK) {
+        v9x_text("Report", "Result", "SHOW-REFUSED");
+        code = 23u;
+        goto release;
+    }
+    Sleep(seconds * 500ul);
+
+    /* Half way, a move: the box a quarter of its size left and up. */
+    hr = IDirectDrawSurface_SetOverlayPosition(
+        overlay, (LONG)(v9x_rect_x - v9x_rect_w / 4ul),
+        (LONG)(v9x_rect_y - v9x_rect_h / 4ul));
+    v9x_key("DirectDraw", "MoveHr", (DWORD)hr);
+    Sleep(seconds * 500ul);
+
+    hr = IDirectDrawSurface_UpdateOverlay(overlay, 0, primary, 0,
+                                          DDOVER_HIDE, 0);
+    v9x_key("DirectDraw", "HideHr", (DWORD)hr);
+    v9x_text("Report", "Result", hr == DD_OK ? "SHOWN-MOVED-HIDDEN"
+                                             : "HIDE-REFUSED");
+    code = hr == DD_OK ? 0u : 24u;
+
+release:
+    if (overlay != 0) {
+        IDirectDrawSurface_Release(overlay);
+    }
+    if (primary != 0) {
+        IDirectDrawSurface_Release(primary);
+    }
+    IDirectDraw_Release(dd);
+    return code;
+}
+
 void __stdcall V9xCezanneOverlayEntry(void)
 {
     const char *verb;
@@ -1083,6 +1258,23 @@ void __stdcall V9xCezanneOverlayEntry(void)
     if (v9x_word_is(verb, "show")) {
         v9x_text("Report", "Verb", "show");
         v9x_finish(v9x_show(v9x_show_args(rest)));
+    }
+    if (v9x_word_is(verb, "dd")) {
+        DWORD seconds;
+
+        v9x_text("Report", "Verb", "dd");
+        seconds = v9x_show_args(rest);
+        if (v9x_rect_w == 0ul || v9x_rect_h == 0ul) {
+            v9x_rect_x = 256ul;
+            v9x_rect_y = 192ul;
+            v9x_rect_w = 512ul;
+            v9x_rect_h = 384ul;
+        }
+        if (v9x_src_w == 0ul || v9x_src_h == 0ul) {
+            v9x_src_w = v9x_rect_w;
+            v9x_src_h = v9x_rect_h;
+        }
+        v9x_finish(v9x_dd_overlay(seconds));
     }
     /* The rest of "down", a step at a time, for a pipe "show" left out of
      * the tree but not yet blanked or gated (MPCC1 never read idle on

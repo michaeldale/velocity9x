@@ -1830,6 +1830,9 @@ DWORD __stdcall V9xHalCanCreateSurface(
         v9x_depth_stencil_refused(desc)) {
         result = V9X_DDERR_INVALIDPIXELFORMAT;
     }
+    if (result == V9X_DD_OK && data != 0) {
+        result = v9x_overlay_can_create(caps, data->bIsDifferentPixelFormat);
+    }
     if (data != 0) {
         data->ddRVal = result;
     }
@@ -1939,6 +1942,7 @@ DWORD __stdcall V9xHalCreateSurface(V9X_DDHAL_CREATESURFACEDATA *data)
     handled = v9x_d3d_create_surface(data);
     if (data != 0 && handled == V9X_DDHAL_DRIVER_NOTHANDLED) {
         v9x_request_back_buffer_blocks(data);
+        v9x_overlay_request_blocks(data);
     }
     v9x_trace_exit(V9X_TRACE_CREATESURFACE, V9X_DD_OK);
     V9X_TIME_END(V9X_TIME_CREATESURFACE, started);
@@ -1972,6 +1976,7 @@ DWORD __stdcall V9xHalDestroySurface(V9X_DDHAL_DESTROYSURFACEDATA *data)
             (const V9X_DD_SURFACE_LCL *)data->lpDDSurface);
         v9x_d3d_contexts_forget_surface(
             (const V9X_DD_SURFACE_LCL *)data->lpDDSurface);
+        v9x_overlay_forget((const V9X_DD_SURFACE_LCL *)data->lpDDSurface);
         /* A placed Gen3 block may still be named by a submitted batch. Keep
          * it allocated unless completion was observed: leaking after a lost
          * completion channel is safer than handing live storage to a new
@@ -2048,6 +2053,13 @@ DWORD __stdcall V9xHalFlip(V9X_DDHAL_FLIPDATA *data)
 
     v9x_win16_sample(V9X_WIN16_SITE_FLIP);
     V9X_DP2_RING_EVENT(V9X_DP2R_FLIP, 0ul, 0ul);
+    /* An overlay's chain flips pipe 1, not the screen (ddhal_overlay.c). */
+    if (data != 0 && data->lpSurfCurr != 0 &&
+        (data->lpSurfCurr->ddsCaps & V9X_DDSCAPS_OVERLAY) != 0ul) {
+        data->ddRVal = v9x_overlay_flip(data->lpSurfCurr, data->lpSurfTarg);
+        V9X_TIME_END(V9X_TIME_FLIP, started);
+        return V9X_DDHAL_DRIVER_HANDLED;
+    }
     /* The frame's last DrawPrimitives2 triangles, before it is shown. */
     v9x_d3d_dp2_flush_pending();
     /* The first flip of the session, for the slow-start bracket. */
@@ -3673,7 +3685,16 @@ DWORD __stdcall DriverInit(DWORD context)
         V9X_DDHAL_SURFCB32_FLIP | V9X_DDHAL_SURFCB32_GETFLIPSTATUS |
         V9X_DDHAL_SURFCB32_LOCK | V9X_DDHAL_SURFCB32_UNLOCK |
         V9X_DDHAL_SURFCB32_BLT | V9X_DDHAL_SURFCB32_ADDATTACHEDSURFACE |
-        V9X_DDHAL_SURFCB32_GETBLTSTATUS | V9X_DDHAL_SURFCB32_SETCOLORKEY;
+        V9X_DDHAL_SURFCB32_GETBLTSTATUS | V9X_DDHAL_SURFCB32_SETCOLORKEY |
+        V9X_DDHAL_SURFCB32_UPDATEOVERLAY |
+        V9X_DDHAL_SURFCB32_SETOVERLAYPOSITION;
+    /* Published for every engine, as the others are: DirectDraw calls them
+     * only for a driver that claims DDCAPS_OVERLAY, which dd16.c does for
+     * the Cezanne alone, and each declines anywhere else. */
+    shared->surface_callbacks.UpdateOverlay =
+        (V9X_DD_CODE_PTR)V9xHalUpdateOverlay;
+    shared->surface_callbacks.SetOverlayPosition =
+        (V9X_DD_CODE_PTR)V9xHalSetOverlayPosition;
     shared->surface_callbacks.DestroySurface =
         (V9X_DD_CODE_PTR)V9xHalDestroySurface;
     shared->surface_callbacks.SetColorKey =

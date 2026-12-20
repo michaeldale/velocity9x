@@ -90,7 +90,8 @@ if (-not [Text.Encoding]::ASCII.GetString($vxdBytes).Contains('OVL_DDB')) {
 
 # The publisher.
 $sources = @(
-    (Join-Path $repoRoot 'tools\diag\cezanne_overlay_probe_win32.c')
+    (Join-Path $repoRoot 'tools\diag\cezanne_overlay_probe_win32.c'),
+    (Join-Path $repoRoot 'src\chipsets\ati\soc15\dcn21_overlay.c')
 )
 $objects = @()
 foreach ($source in $sources) {

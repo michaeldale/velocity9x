@@ -60,6 +60,9 @@ unsigned int v9x_run_gfxhub9_tests(void);
 unsigned int v9x_run_sdma41_tests(void);
 unsigned int v9x_run_gfx9_cp_tests(void);
 unsigned int v9x_run_dcn21_scanout_tests(void);
+/* tests\host\test_dcn21_overlay.c: the DCN 2.1 overlay's placement on
+ * M-VEYK4N's desktop and panel, same convention. */
+unsigned int v9x_run_dcn21_overlay_tests(void);
 /* tests\host\test_gfx9_zorder.c: GFX9's SW_4KB_Z layout against addrlib's
  * Morton route, same convention. */
 unsigned int v9x_run_gfx9_zorder_tests(void);
@@ -1673,6 +1676,7 @@ int main(int argc, char **argv)
     failures += v9x_run_sdma41_tests();
     failures += v9x_run_gfx9_cp_tests();
     failures += v9x_run_dcn21_scanout_tests();
+    failures += v9x_run_dcn21_overlay_tests();
     failures += v9x_run_gfx9_zorder_tests();
     failures += v9x_run_gfx9_standard_tests();
     failures += v9x_run_atom_ddc_tests();

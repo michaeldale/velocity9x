@@ -711,6 +711,33 @@ int v9x_dcn21_set_display_start(DWORD byte_offset);
 int v9x_dcn21_flip_pending(void);
 void v9x_dcn21_note_flip_done(void);
 void v9x_dcn21_scanout_reset(void);
+/* The DirectDraw overlay on DCN 2.1's pipe 1, in engines/soc15_scanout.c
+ * (the placement is velocity9x/dcn21_overlay.h). geometry gives pipe 0's
+ * desktop and panel sizes, zero when the overlay cannot be placed; show
+ * brings the plane up or moves it; flip changes its address alone. */
+struct v9x_soc15_addr;
+struct v9x_dcn21_overlay_place;
+int v9x_dcn21_overlay_geometry(DWORD *desktop_w, DWORD *desktop_h,
+                               DWORD *panel_w, DWORD *panel_h);
+int v9x_dcn21_overlay_show(const struct v9x_soc15_addr *address,
+                           const struct v9x_dcn21_overlay_place *place);
+int v9x_dcn21_overlay_flip(const struct v9x_soc15_addr *address);
+int v9x_dcn21_overlay_is_shown(void);
+void v9x_dcn21_overlay_hide(void);
+/* DirectDraw's side of the overlay, in ddhal_overlay.c: the callbacks,
+ * and the hooks ddhal_core.c calls on surface creation, destruction and
+ * flips. Every one declines or does nothing unless the engine has the
+ * Cezanne's DCN 2.1. */
+int v9x_overlay_available(void);
+DWORD __stdcall V9xHalUpdateOverlay(V9X_DDHAL_UPDATEOVERLAYDATA *data);
+DWORD __stdcall V9xHalSetOverlayPosition(
+    V9X_DDHAL_SETOVERLAYPOSITIONDATA *data);
+DWORD v9x_overlay_can_create(DWORD caps, DWORD different_format);
+void v9x_overlay_request_blocks(V9X_DDHAL_CREATESURFACEDATA *data);
+void v9x_overlay_forget(const V9X_DD_SURFACE_LCL *surface);
+DWORD v9x_overlay_flip(const V9X_DD_SURFACE_LCL *current,
+                       const V9X_DD_SURFACE_LCL *target);
+void v9x_overlay_reset(void);
 /* engines/eng_soc15.c, for soc15_scanout.c: the heap's GPU address and
  * size once SDMA0 is validated and idle; zero when it cannot be given. */
 struct v9x_soc15_addr;
