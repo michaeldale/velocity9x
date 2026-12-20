@@ -404,7 +404,6 @@ static void v9x_d3d_vol_log(const char *tag, DWORD a, DWORD b, DWORD c,
 static int v9x_d3d_ddi9_for_object(void);
 static void v9x_d3d_ddi9_summary(const V9X_D3D_CONTEXT *context);
 static DWORD v9x_d3d_surface_handle_of(const V9X_DD_SURFACE_LCL *lcl);
-static void v9x_d3d_held_forget_memory(const V9X_DD_SURFACE_LCL *origin);
 static void v9x_d3d_zcensus_vertices_of(const V9X_D3DTLVERTEX *vertices,
                                         DWORD count);
 
@@ -1897,10 +1896,9 @@ void v9x_d3d_textures_forget_surface(const V9X_DD_SURFACE_LCL *surface)
     if (surface == 0) {
         return;
     }
-    /* A DDI 7 handle naming it names nothing now; nor a held copy of it. */
+    /* A DDI 7 handle naming it names nothing now. */
     if (v9x_d3d_handles_here(0) != 0) {
         (void)v9x_d3d_handles_drop_surface(v9x_d3d_handles_here(0), surface);
-        v9x_d3d_held_forget_memory(surface);
     }
     /* Compared as the value resolved at creation. Reading the wrapper here
      * is what intel55 measured (site 1, twice in one boot): a wrapper freed
@@ -7787,55 +7785,6 @@ static void v9x_d3d_held_drop(V9X_D3D_HANDLES *table, const void *local,
     v9x_d3d_textures_forget_surface((const V9X_DD_SURFACE_LCL *)held);
     (void)v9x_d3d_handles_drop(table, local, handle);
     (void)HeapFree(GetProcessHeap(), 0ul, held);
-}
-
-/*
- * The runtime's surface `destroyed` is going away: every held copy of its
- * memory goes, entry and heap block. DestroySurface names the runtime's
- * surface, and v9x_d3d_handles_drop_surface compares the entry's own
- * pointer, which for a held entry is the copy, so these were never freed.
- * GTA San Andreas streams textures; on M-VEYK4N (boot 261) the 4,096
- * entries filled, CreateSurfaceEx logged csex-full 109 times, and 155,380
- * draws were refused for buffers no handle named (white blocks, missing
- * buildings).
- *
- * Matched by the top level's memory, not by the runtime's local half: that
- * half is the runtime's only during CreateSurfaceEx and is reused for other
- * surfaces after (the note above), while two live surfaces never share
- * memory, and a copy of memory being freed names nothing.
- */
-static void v9x_d3d_held_forget_memory(const V9X_DD_SURFACE_LCL *destroyed)
-{
-    /* v9x_d3d_held_drop forgets the copy through
-     * v9x_d3d_textures_forget_surface, which calls here with the copy,
-     * whose memory matches the entry being dropped: not entered twice. */
-    static int busy;
-    V9X_D3D_HANDLES *table = v9x_d3d_handles_here(0);
-    DWORD memory;
-    unsigned int i;
-
-    if (busy || table == 0 || destroyed == 0 ||
-        IsBadReadPtr(destroyed, sizeof(*destroyed)) ||
-        destroyed->lpGbl == 0 ||
-        IsBadReadPtr(destroyed->lpGbl, sizeof(*destroyed->lpGbl))) {
-        return;
-    }
-    memory = destroyed->lpGbl->fpVidMem;
-    if (memory == 0ul) {
-        return;
-    }
-    busy = 1;
-    for (i = 0u; i < V9X_D3D_SURFACE_HANDLES; ++i) {
-        V9X_D3D_SURFACE_HANDLE *entry = &table->entry[i];
-
-        if (entry->handle != 0ul && entry->held != 0ul &&
-            entry->surface != 0 && entry->surface != (void *)destroyed &&
-            ((const V9X_D3D_HELD *)entry->surface)->gbl[0].fpVidMem ==
-                memory) {
-            v9x_d3d_held_drop(table, entry->local, entry->handle);
-        }
-    }
-    busy = 0;
 }
 
 /*
