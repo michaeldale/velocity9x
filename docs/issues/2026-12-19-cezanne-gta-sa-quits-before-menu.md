@@ -370,3 +370,43 @@ Open, not yet looked into:
   shown to.
 - The far buildings (the blue band).
 - `Dp2Unparsed=257`, last op 81 (BLT).
+
+## Boots 256-257: the speed was uncached video memory; the picture freezes
+
+V9XPROF on boot 256 (c419621f; GTA started by the profiler, the owner
+playing; 349,194 samples, none lost;
+[evidence](../probe/cezanne-gta-sa-2026-12-19/boot257-wc/)). From 60 s
+on, **97% of samples in V9XHAL.DLL**, under 1% in the game and D3D9.DLL.
+By exact function (wdis listings of the build's objects):
+
+| Share | Function |
+|---|---|
+| 36.5% | `d3d_core!v9x_d3d_texblt_chain`, on its byte-copy store into video memory |
+| 21.7% | `d3d_vi!v9x_d3d_vi_arena_copy`, each draw's vertices and programs |
+| 18.3% | `d3d_vi!v9x_d3d_vi_texture_write_cells` |
+| 13.3% | `gfx9_standard!v9x_gfx9_standard_offset` |
+
+All are CPU stores to the frame buffer. The Cezanne row had never opted
+in to write-combining. Its BIOS covers E0000000 up with an explicit UC
+MTRR (`Mtrr0=e0000000 e0000800`, `MtrrWrite=refused`), and the 16 MiB
+`PatWrite` came from elsewhere. 8485f817 gives the row Carrizo's
+settings: BAR256, the PAT fallback, and the CP window's cover. Boot
+257's `V9XBOOT.INI`: **`PatWrite=ok pages=0000EC00`**, the whole
+236 MiB.
+
+The owner on boot 257: **"The game itself seems to run fluently but i
+am totally blind and can just trigger frames by reentering from the
+menu"** (pressing Enter to resume). So the speed is fixed, and the
+display is a separate fault. The snapshot after that run:
+- `D3dContextCreates=1525` (259 on the shorter boot 256 run, 17 on
+  boot 253): the count grows with time in game.
+- `FlipHandled=3445`, few for minutes of play.
+- `DrawsIntoPresented=901219`.
+- V9XD7.LOG has 58 `gdi2-caps9` lines this boot; the runtime reads the
+  caps at each device creation and reset.
+
+Read together, the game seems to lose and reset its device over and
+over, a frame drawn at each reset. That is a hypothesis: neither the
+reason for a reset nor where an in-game frame goes is measured yet. The
+present trace keeps only its last 32 events, which were the menu's
+normal flips.

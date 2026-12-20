@@ -1,0 +1,118 @@
+﻿Samples 349194 of 349194 in [0, 2147483647) ms
+
+By module:
+  86.0%    300159  V9XHAL.DLL
+  12.6%     44017  KERNEL32.DLL
+   0.6%      1993  GTA_SA.EXE
+   0.2%       747  D3D9.DLL
+   0.2%       734  16-bit cs=17CF base=80769000
+   0.1%       503  16-bit cs=033F base=80718000
+   0.1%       336  16-bit cs=16F7 base=80781000
+   0.0%       165  16-bit cs=015F base=000107A0
+   0.0%       149  16-bit cs=003B base=FFFFFFFF
+   0.0%       122  WINMM.DLL
+   0.0%       106  DDRAW.DLL
+   0.0%        27  ADVAPI32.DLL
+   0.0%        25  MSSIP32.DLL
+   0.0%        21  DSOUND.DLL
+   0.0%        16  16-bit cs=0167 base=00091200
+   0.0%        13  DINPUT8.DLL
+   0.0%        13  unknown
+   0.0%         6  16-bit cs=034F base=8072A000
+   0.0%         5  16-bit cs=173F base=8070A7E0
+   0.0%         5  CRYPT32.DLL
+   0.0%         4  SETUPAPI.DLL
+   0.0%         3  MSOSS.DLL
+   0.0%         3  16-bit cs=0397 base=80736000
+   0.0%         2  16-bit cs=17B7 base=000629C0
+   0.0%         2  OLE32.DLL
+   0.0%         2  16-bit cs=0217 base=80715000
+   0.0%         2  EAX.DLL
+   0.0%         2  VORBIS.DLL
+   0.0%         2  USER32.DLL
+   0.0%         2  COMDLG32.DLL
+
+V9XHAL.DLL by object (share of all samples):
+  30.0%    104925  d3d_core
+  18.5%     64439  d3d_vi_map
+  15.2%     53239  d3d_vi
+  10.6%     36904  gfx9_standard
+   6.3%     22132  rs690_scanout
+   2.5%      8765  eng_soc15
+   0.7%      2533  vi_sdma
+   0.5%      1901  vi_3d
+   0.5%      1641  eg_mc_seq
+   0.4%      1425  d3d_handles
+   0.3%      1055  d3d_dp2
+   0.1%       269  r3d_records
+   0.1%       232  vi_cp
+   0.1%       208  d3d_ps
+   0.0%       137  r3d_clip
+   0.0%       123  r3d_cull
+   0.0%        60  d3d_ps11
+   0.0%        25  vi_shader
+   0.0%        24  vi_ps11
+   0.0%        20  eg_scanout
+   0.0%        15  d3d_sblock
+   0.0%        14  soc15_scanout
+   0.0%        14  i9xx_scanout
+   0.0%        12  r128_scanout
+   0.0%         8  d3d_select
+   0.0%         8  gfx9_cp
+   0.0%         7  d3d_state
+   0.0%         7  ddhal_core
+   0.0%         4  gfx9_zorder
+   0.0%         4  d3d_fog
+
+V9XHAL.DLL by nearest public symbol:
+  29.9%    104281  d3d_core!v9x_d3d_dp2_flush_pending_
+  18.4%     64340  d3d_vi_map!v9x_d3d_vi_gfx9_layout_
+  15.2%     53239  d3d_vi!v9x_d3d_vi_color_fill_
+  10.5%     36781  gfx9_standard!v9x_gfx9_standard_offset_
+   6.3%     22123  rs690_scanout!v9x_rs690_scanout_reset_
+   2.4%      8441  eng_soc15!v9x_soc15_cp_put_
+   0.7%      2533  vi_sdma!v9x_vi_fb_start_
+   0.5%      1641  eg_mc_seq!v9x_eg_mc_seq_start_
+   0.3%      1182  d3d_handles!v9x_d3d_handles_find_
+   0.3%       910  vi_3d!v9x_vi_3d_start_
+   0.2%       683  vi_3d!v9x_vi_3d_tl_draw_
+   0.1%       246  d3d_dp2!v9x_dp2_fvf_color_
+   0.1%       242  d3d_handles!v9x_d3d_handles_drop_surface_
+   0.1%       228  eng_soc15!v9x_soc15_flip_heap_
+   0.1%       221  r3d_records!v9x_r3d_records_flush_
+   0.1%       217  d3d_dp2!v9x_dp2_sized_point_quad_
+   0.1%       186  d3d_core!v9x_d3d_textures_forget_surface_
+   0.1%       186  vi_cp!v9x_vi_cp_vertex_space_
+   0.0%       152  d3d_dp2!v9x_dp2_decl_layout_
+   0.0%       148  d3d_dp2!v9x_dp2_fvf_convert_set_
+   0.0%       148  d3d_core!_V9xD3dDrawOneIndexedPrimitive@4
+   0.0%       138  vi_3d!v9x_vi_pm4_init_
+   0.0%       131  d3d_dp2!v9x_dp2_fvf_fog_
+   0.0%       123  r3d_cull!v9x_r3d_cull_triangle_
+   0.0%       120  gfx9_standard!v9x_gfx9_standard_block_
+   0.0%       114  vi_3d!v9x_vi_pm4_put_
+   0.0%       110  d3d_core!_V9xD3dTextureGetSurf@4
+   0.0%        93  d3d_vi_map!v9x_d3d_vi_map_draw_
+   0.0%        90  eng_soc15!v9x_soc15_hdp_invalidate_
+   0.0%        84  d3d_dp2!v9x_dp2_walk_
+
+Timeline (20000 ms windows): top three modules
+    0.0s  V9XHAL.DLL 51%, KERNEL32.DLL 43%, GTA_SA.EXE 3%
+   20.0s  KERNEL32.DLL 72%, V9XHAL.DLL 26%, GTA_SA.EXE 2%
+   40.0s  V9XHAL.DLL 52%, KERNEL32.DLL 43%, GTA_SA.EXE 2%
+   60.0s  V9XHAL.DLL 97%, KERNEL32.DLL 3%, D3D9.DLL 0%
+   80.0s  V9XHAL.DLL 90%, KERNEL32.DLL 8%, GTA_SA.EXE 1%
+  100.0s  V9XHAL.DLL 97%, KERNEL32.DLL 3%, D3D9.DLL 0%
+  120.0s  V9XHAL.DLL 97%, KERNEL32.DLL 3%, D3D9.DLL 0%
+  140.0s  V9XHAL.DLL 97%, KERNEL32.DLL 2%, GTA_SA.EXE 0%
+  160.0s  V9XHAL.DLL 97%, KERNEL32.DLL 3%, GTA_SA.EXE 0%
+  180.0s  V9XHAL.DLL 97%, KERNEL32.DLL 2%, GTA_SA.EXE 0%
+  200.0s  V9XHAL.DLL 98%, KERNEL32.DLL 2%, D3D9.DLL 0%
+  220.0s  V9XHAL.DLL 97%, KERNEL32.DLL 2%, GTA_SA.EXE 0%
+  240.0s  V9XHAL.DLL 97%, KERNEL32.DLL 2%, D3D9.DLL 0%
+  260.0s  V9XHAL.DLL 97%, KERNEL32.DLL 2%, D3D9.DLL 0%
+  280.0s  V9XHAL.DLL 97%, KERNEL32.DLL 2%, D3D9.DLL 0%
+  300.0s  V9XHAL.DLL 97%, KERNEL32.DLL 3%, D3D9.DLL 0%
+  320.0s  V9XHAL.DLL 96%, KERNEL32.DLL 3%, D3D9.DLL 1%
+  340.0s  V9XHAL.DLL 62%, KERNEL32.DLL 33%, 16-bit cs=17CF base=80769000 2%
+
