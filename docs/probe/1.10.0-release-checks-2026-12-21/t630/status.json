@@ -1,0 +1,19 @@
+{
+    "Name":  "t630",
+    "Family":  "ati",
+    "Baseline":  false,
+    "BootBefore":  19,
+    "BootAfter":  20,
+    "Installed":  9,
+    "Error":  null,
+    "Offline":  false,
+    "Agent":  "0.20.1",
+    "Boot":  19,
+    "Desktop":  true,
+    "AnswerSeconds":  0,
+    "ThreeDMark":  null,
+    "Counters":  null,
+    "CounterFlags":  null,
+    "Adapter":  "1002:9874",
+    "AdapterMismatch":  false
+}
