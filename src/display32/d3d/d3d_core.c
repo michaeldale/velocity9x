@@ -13928,6 +13928,25 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
                         (V9X_D3D_CAPS9_TAIL *)&caps.DevCaps2);
                 }
             }
+            /* Hardware vertex processing and vs_1_1 where the engine
+             * runs vertex programs (draw_shader9_vs; steps 4-6 of
+             * docs\plans\ati-gcn-hardware-vertex-processing.md): shaders
+             * through vi_vs.c, fixed function as d3d_ffvs.c's programs
+             * with the stages' pixel program. DirectX 9 only: a DDI 8
+             * context has no such path, so D3DCAPS8 (GETD3DCAPS8 and
+             * DX8's own query) keeps software processing. Lights:
+             * directional and positional with material sources and a
+             * local viewer (VertexProcessingCaps 3Ah); no TEXGEN, which
+             * the route refuses. The figures are the measurement
+             * branch's, under which V9XD9 /hwvs passed on the t630. */
+            if (ops != 0 && ops->draw_shader9_vs != 0) {
+                caps.dx8.DevCaps |= V9X_D3DDEVCAPS_HWTRANSFORMANDLIGHT;
+                caps.dx8.VertexShaderVersion = V9X_D3DVS_VERSION(1, 1);
+                caps.dx8.MaxVertexShaderConst = V9X_D3D_CAPS9_VS_CONSTANTS;
+                caps.dx8.MaxStreams = V9X_D3D_CAPS9_VS_STREAMS;
+                caps.dx8.MaxActiveLights = V9X_D3D_CAPS9_VS_LIGHTS;
+                caps.dx8.VertexProcessingCaps = V9X_D3D_CAPS9_VS_PROCESSING;
+            }
         }
         for (at = 0ul; at < copy; ++at) {
             ((BYTE *)gdi2)[at] = ((const BYTE *)&caps)[at];

@@ -71,6 +71,17 @@ void v9x_d3d_caps9_ps30(V9X_D3D_CAPS9_TAIL *tail);
  * max1x). The 1.1 path on the same engine still holds to [-1, 1]. */
 #define V9X_D3D_CAPS9_PS1X_MAX 8.0f
 
+/* Hardware vertex processing's figures (docs\plans\ati-gcn-hardware-
+ * vertex-processing.md): vs_1_1's 96 constants (the translator takes
+ * 256; 96 is the 1.1 minimum and what the measurement claimed), the
+ * sixteen streams SETSTREAMSOURCE2 binds, the eight lights the T&L key
+ * holds (r3d_tnl.h), and D3DVTXPCAPS MATERIALSOURCE7 | DIRECTIONALLIGHTS
+ * | POSITIONALLIGHTS | LOCALVIEWER, without TEXGEN or TWEENING. */
+#define V9X_D3D_CAPS9_VS_CONSTANTS  96ul
+#define V9X_D3D_CAPS9_VS_STREAMS    16ul
+#define V9X_D3D_CAPS9_VS_LIGHTS     8ul
+#define V9X_D3D_CAPS9_VS_PROCESSING 0x0000003Aul
+
 /* MaxAnisotropy with V9X_D3D_DX9_SAMPLER: 16, the PS 3.0 list's and the
  * S#'s largest MAX_ANISO_RATIO. */
 #define V9X_D3D_CAPS9_MAX_ANISOTROPY 16ul
