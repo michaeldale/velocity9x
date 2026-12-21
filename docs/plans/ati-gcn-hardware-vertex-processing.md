@@ -1,6 +1,12 @@
 # GCN: hardware vertex processing for DirectX 8 and 9, Carrizo first
 
-Status: proposed 2026-12-21. Nothing built. Claims about the tree cite
+Status: proposed 2026-12-21. Phase 0 measured the same day
+([record](../decisions/2026-12-21-gcn-hwvp-phase0-runtime.md)): the 9x
+DX9 runtime creates a hardware vertex device under the claimed caps and
+sends declarations, vs_1_1 tokens, constants, sixteen streams and
+untransformed fixed-function draws as assumed. How its buffers get into
+driver memory is not found, so step 1 has two routes to choose from.
+Nothing on main is built. Claims about the tree cite
 files at `76f7bc5a`. Claims about the hardware or the runtime that nothing
 here has measured are marked **unmeasured**. Five decisions are owed
 (end of the plan).

@@ -1,0 +1,46 @@
+[V9xOds]Build=ods-capture-local
+Command=C:\V9XDIAG\V9XD9H.EXE /hwvp
+[17] Direct3D9: :====> ENTER: DLLMAIN(009a15d0): Process Attach: fff9eb65, tid=fff998cd
+[18] 
+[18] Direct3D9: :====> EXIT: DLLMAIN(009a15d0): Process Attach: fff9eb65
+[20] 
+[20] Direct3D9: (INFO) :Direct3D9 Debug Runtime selected.
+[22] 
+[24] Direct3D9: :createDC(\\.\Display1)
+[24] 
+[122] Direct3D9: :Device doesn't support mip-maps
+[123] 
+[123] Direct3D9: (ERROR) :No hardware acceleration is available in the current mode
+[124] 
+[125] Direct3D9: :Parsing PCI\VEN_1002&DEV_9874&SUBSYS_8158103C&REV_88\BUS_00&DEV_01&FUNC_00
+[126] 
+[130] Direct3D9: :Device doesn't support mip-maps
+[131] 
+[131] Direct3D9: (ERROR) :No hardware acceleration is available in the current mode
+[132] 
+[498] Direct3D9: :Device doesn't support mip-maps
+[499] 
+[501] Direct3D9: (ERROR) :No hardware acceleration is available in the current mode
+[503] 
+[889] Direct3D9: (ERROR) :No ddraw acceleration is available in the current mode
+[896] 
+[897] Direct3D9: :Parsing PCI\VEN_1002&DEV_9874&SUBSYS_8158103C&REV_88\BUS_00&DEV_01&FUNC_00
+[898] 
+[971] Direct3D9: :DeleteDC 0xcc6
+[973] 
+[973] D3D9 Helper: Enhanced D3DDebugging disabled; Application was not compiled with D3D_DEBUG_INFO
+[1216] Direct3D9: :createDC(\\.\Display1)
+[1217] 
+[1333] Direct3D9: :DeleteDC 0xcb6
+[1370] 
+[1380] Direct3D9: :createDC(\\.\Display1)
+[1381] 
+[1487] Direct3D9: :DeleteDC 0xcb6
+[1494] 
+[1504] Direct3D9: :====> ENTER: DLLMAIN(009a15d0): Process Detach fff9eb65, tid=fff998cd
+[1506] 
+[1506] Direct3D9: (INFO) :MemFini!
+[1507] 
+[1508] Direct3D9: :====> EXIT: DLLMAIN(009a15d0): Process Detach fff9eb65
+[1509] 
+Result=EXITED code=0 ms=1514
