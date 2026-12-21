@@ -68,7 +68,50 @@ claim until the "program" failures are understood and fixed, and the
 vs_2_0 question is answered: vs_2_0 in the translator, or no claim where an
 application needs it.
 
+## Second round (2026-12-22): the causes, one run each
+
+Michael chose to keep the claim on main and fix forward. Each row is one
+3DMark03 run on the t630 after a reset into that build; counts are from
+V9XD7.LOG (`*-counts.txt` in the evidence folder).
+
+| Build | Change | Shader draws drawn | Not drawn, and why | Outcome |
+|---|---|---|---|---|
+| main `ce937381` | the "program" fate split | 286,022 | 1,082,187 no declaration; 0 parse; 0 inputs | dialog, ~4 min |
+| main `18a5e363` | FVF codes as declarations | 285,953 | 1,077,259 no declaration | dialog, ~4 min |
+| main `a5f57e98` | `dx9-vs-why`/`dx9-vs-decl` past the log's allowance | (same) | `dx9-vs-decl`: no slot selected, no FVF, 31 of 32 slots parsed, 165 declarations with no slot | dialog, ~4 min |
+| main `f45f7f02` | 256 declaration slots | 603,319 | 0 program/declaration/inputs; 47,229 shape; 16,491 engine | dialog, ~4 min |
+| branch `gcn-hwvp-vs20-measure` `abe6b8f0` (never merged) | also vs_2_0 and point sizes claimed | 760,832 | 83,347 no declaration (`dx9-vs-decl`: 255 parsed, 252 with no slot); 19,074 inputs (vs_2_0, which the matcher refuses); 56,000 shape; 25,095 engine | **completes**, score window 2312 |
+
+What this settles:
+
+- **The "program" failures were the declaration table.** 3DMark03 makes
+  more vertex declarations than the VP state kept: at least 197 against
+  32, and more than 256 by game test 4 (252 with no slot when the run
+  was read). Draws under a declaration the state had no slot for were
+  dropped. **Hypothesis killed:** SetFVF (`18a5e363` changed nothing;
+  the FVF declarations stay, since a shader under SetFVF needs them).
+- **The dialog is game test 4's vs_2_0.** Claiming vs_2_0 (and point
+  sizes) was the one change, and 3DMark03 ran to its score. Point sizes
+  alone did not (`4ffa9e08`, the first round), so vs_2_0 is the cause.
+- **2312 is not a score of this driver.** That run left 83,347 draws
+  undrawn for want of a declaration slot, 19,074 vs_2_0 draws, and every
+  point draw (56,000 shape). Draws not made cost nothing, so the number
+  is an upper bound at best. No frame was seen: agent screenshots of a
+  full-screen Direct3D test are black (`run-4min.png`).
+
+What main needs before 3DMark03 runs on it under the claim:
+
+1. A declaration table that holds what an application creates: 3DMark03
+   needs more than 256.
+2. vs_2_0 in the translator (step 4's reference and `vi_vs.c` are 1.1
+   only), or game test 4 stops at creation.
+3. Point sprites, or the contrails are not drawn (and with point sizes
+   not claimed, their shader may not create).
+4. A frame seen, for fixed function and shaders both: a windowed run or
+   a frame capture.
+
 ## State left on the t630
 
-Boot 50 runs the measurement branch's `ati` package (`4ffa9e08-dirty`).
-The desktop is back at 1920x1080x16, and 3DMark03 is closed.
+Boot 55 runs the measurement branch `gcn-hwvp-vs20-measure`'s `ati`
+package (`abe6b8f0`). The desktop is back at 1920x1080x16, and 3DMark03
+is closed.

@@ -1,0 +1,35 @@
+commit abe6b8f06d38ca9edcaed4dbe6e8f4cd2b25a53a
+Author: Michael Dale <mdale@dalegroup.net>
+Date:   Tue Dec 22 00:24:23 2026 +1100
+
+    Claim vs_2_0 and point sizes (measurement branch, never merge)
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/src/display32/d3d/d3d_core.c b/src/display32/d3d/d3d_core.c
+index a1f6fd64..fa607893 100644
+--- a/src/display32/d3d/d3d_core.c
++++ b/src/display32/d3d/d3d_core.c
+@@ -13996,6 +13996,22 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
+                 caps.dx8.MaxStreams = V9X_D3D_CAPS9_VS_STREAMS;
+                 caps.dx8.MaxActiveLights = V9X_D3D_CAPS9_VS_LIGHTS;
+                 caps.dx8.VertexProcessingCaps = V9X_D3D_CAPS9_VS_PROCESSING;
++                /* MEASUREMENT ONLY (branch gcn-hwvp-vs20-measure, never
++                 * merged): vs_2_0 and point sizes, to see whether 3DMark03
++                 * then gets past its "could not create vertex shader".
++                 * vs_2_0 draws are not translated; they end in the
++                 * input fate (v9x_vp_vs_inputs takes 1.x only). Figures
++                 * are vs_2_0's minimums: 256 constants, 12 temporaries,
++                 * static flow control depth 1, 65535 executed. */
++                caps.dx8.VertexShaderVersion = V9X_D3DVS_VERSION(2, 0);
++                caps.dx8.MaxVertexShaderConst = 256ul;
++                caps.dx8.MaxPointSize = 64.0f;
++                caps.dx8.FVFCaps |= V9X_D3DFVFCAPS_PSIZE;
++                ((V9X_D3D_CAPS9_TAIL *)&caps.DevCaps2)->VS20NumTemps = 12ul;
++                ((V9X_D3D_CAPS9_TAIL *)&caps.DevCaps2)
++                    ->VS20StaticFlowControlDepth = 1ul;
++                ((V9X_D3D_CAPS9_TAIL *)&caps.DevCaps2)
++                    ->MaxVShaderInstructionsExecuted = 65535ul;
+             }
+         }
+         for (at = 0ul; at < copy; ++at) {
