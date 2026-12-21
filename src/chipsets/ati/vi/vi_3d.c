@@ -1691,8 +1691,17 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
      * the texture's descriptors or nothing (vi_shader.h). GFX6 has no
      * FLAT: its TL VS (si_shader.h) loads through MUBUF, so its four user
      * SGPRs are a V# over the vertices. A GFX9 draw with vertex_resource
-     * runs si_shader.h's GFX9 MUBUF programs over the same V#. */
-    if (v9x_vi_3d_vertex_resource(stream, draw)) {
+     * runs si_shader.h's GFX9 MUBUF programs over the same V#. The fetch
+     * VS (vi_vsfetch.h) loads its V#s from a table instead: two user
+     * SGPRs, its address. */
+    if (draw->vs_table_low != 0ul) {
+        v9x_vi_3d_program_sgprs(stream, VI_SPI_SHADER_PGM_RSRC3_VS, 1,
+                                draw->vs_low, draw->shader_high,
+                                draw->vs_vgprs, 2ul, draw->vs_sgprs);
+        values[0] = draw->vs_table_low;
+        values[1] = draw->vertex_high;
+        v9x_vi_pm4_set_sh(stream, VI_SPI_SHADER_USER_DATA_VS, values, 2ul);
+    } else if (v9x_vi_3d_vertex_resource(stream, draw)) {
         vs_sgprs = draw->vertex1_low != 0ul ? 8ul : 4ul;
         v9x_vi_3d_program(stream, VI_SPI_SHADER_PGM_RSRC3_VS, 1, draw->vs_low,
                           draw->shader_high,

@@ -770,9 +770,173 @@ static void test_state_decls(void)
     VCHECK(v9x_vp_record(&vp_state, 52u, 1u, rec, rec_used) == V9X_VP_OK);
 }
 
+/*
+ * v9x_vp_fetch_draw against the walker it runs: the same draw through
+ * v9x_dp2_draw into a sink that records each triangle's vertex numbers,
+ * and the fetch's (first + index) triples, must agree corner for corner.
+ */
+#define FD_POOL     24u
+#define FD_STRIDE   16u
+#define FD_MAX_TRIS 64u
+
+static v9x_u8 fd_pool[FD_POOL * FD_STRIDE];
+static v9x_u32 fd_walked[FD_MAX_TRIS * 3u];
+static v9x_u32 fd_walked_count;
+static v9x_u16 fd_indices[FD_MAX_TRIS * 3u];
+
+static v9x_u32 fd_number(const v9x_u8 *vertex)
+{
+    return (v9x_u32)(vertex - fd_pool) / FD_STRIDE;
+}
+
+static void fd_triangle(void *user, const v9x_u8 *a, const v9x_u8 *b,
+                        const v9x_u8 *c)
+{
+    (void)user;
+    fd_walked[fd_walked_count++] = fd_number(a);
+    fd_walked[fd_walked_count++] = fd_number(b);
+    fd_walked[fd_walked_count++] = fd_number(c);
+}
+
+static void fd_list(void *user, const v9x_u8 *first, v9x_u32 triangles)
+{
+    v9x_u32 i;
+
+    for (i = 0u; i < triangles * 3u; ++i) {
+        (void)user;
+        fd_walked[fd_walked_count++] = fd_number(first) + i;
+    }
+}
+
+static void fd_fan(void *user, const v9x_u8 *first, v9x_u32 vertices)
+{
+    v9x_u32 i;
+
+    for (i = 1u; i + 1u < vertices; ++i) {
+        fd_triangle(user, first, first + i * FD_STRIDE,
+                    first + (i + 1u) * FD_STRIDE);
+    }
+}
+
+static void fd_check(const char *name, const V9X_DP2_DRAW *draw)
+{
+    V9X_DP2_SINK sink;
+    V9X_DP2_RESULT result;
+    V9X_VP_FETCH_DRAW fetch;
+    v9x_u32 i;
+    int same = 1;
+
+    memset(&sink, 0, sizeof(sink));
+    sink.triangle = fd_triangle;
+    sink.list = fd_list;
+    sink.fan = fd_fan;
+    fd_walked_count = 0u;
+    memset(&result, 0, sizeof(result));
+    VCHECK(v9x_dp2_draw(draw, &sink, &result) == V9X_DP2_OK);
+
+    VCHECK(v9x_vp_fetch_draw(draw, fd_indices, FD_MAX_TRIS * 3u, &fetch) ==
+           V9X_VP_OK);
+    VCHECK(fetch.triangles == draw->count);
+    if (fetch.index_count == 0u) {
+        VCHECK(fetch.vertices == fd_walked_count);
+        for (i = 0u; i < fd_walked_count; ++i) {
+            same = same && fd_walked[i] == fetch.first + i;
+        }
+    } else {
+        VCHECK(fetch.index_count == fd_walked_count);
+        for (i = 0u; i < fd_walked_count && i < fetch.index_count; ++i) {
+            same = same && fd_walked[i] == fetch.first + fd_indices[i] &&
+                   fd_indices[i] < fetch.vertices;
+        }
+    }
+    if (!same) {
+        printf("FAIL %s: the fetch's triangles are not the walker's\n", name);
+        ++vp_failures;
+    }
+}
+
+static void test_fetch_draw(void)
+{
+    static const v9x_u16 list16[] = { 5u, 6u, 7u, 7u, 6u, 9u, 2u, 3u, 4u };
+    static const v9x_u32 list32[] = { 1u, 2u, 3u };
+    V9X_DP2_DRAW draw;
+    V9X_VP_FETCH_DRAW fetch;
+
+    memset(&draw, 0, sizeof(draw));
+    draw.vertices = fd_pool;
+    draw.vertex_count = FD_POOL;
+    draw.vertex_stride = FD_STRIDE;
+    draw.index_bytes = 2u;
+
+    draw.primitive = V9X_D3DPT_TRIANGLELIST;
+    draw.first = 2u;
+    draw.count = 3u;
+    fd_check("list", &draw);
+
+    draw.primitive = V9X_D3DPT_TRIANGLESTRIP;
+    draw.first = 1u;
+    draw.count = 5u;
+    fd_check("strip", &draw);
+
+    draw.primitive = V9X_D3DPT_TRIANGLEFAN;
+    draw.first = 4u;
+    draw.count = 4u;
+    fd_check("fan", &draw);
+
+    /* Indexed: base 3, from index 1. */
+    draw.primitive = V9X_D3DPT_TRIANGLELIST;
+    draw.indices = (const v9x_u8 *)list16;
+    draw.index_count = 9u;
+    draw.base = 3l;
+    draw.first = 0u;
+    draw.count = 3u;
+    fd_check("indexed-list", &draw);
+
+    draw.primitive = V9X_D3DPT_TRIANGLESTRIP;
+    draw.first = 1u;
+    draw.count = 4u;
+    fd_check("indexed-strip", &draw);
+
+    draw.primitive = V9X_D3DPT_TRIANGLEFAN;
+    draw.first = 2u;
+    draw.count = 3u;
+    fd_check("indexed-fan", &draw);
+
+    /* 32-bit indices: taken, rebased into 16. */
+    draw.primitive = V9X_D3DPT_TRIANGLELIST;
+    draw.indices = (const v9x_u8 *)list32;
+    draw.index_bytes = 4u;
+    draw.index_count = 3u;
+    draw.base = 0l;
+    draw.first = 0u;
+    draw.count = 1u;
+    fd_check("indexed-32", &draw);
+
+    /* An index past the pool: malformed, as the walker says. */
+    draw.index_bytes = 2u;
+    draw.indices = (const v9x_u8 *)list16;
+    draw.index_count = 9u;
+    draw.base = 20l;
+    draw.count = 3u;
+    VCHECK(v9x_vp_fetch_draw(&draw, fd_indices, FD_MAX_TRIS * 3u, &fetch) ==
+           V9X_VP_INVALID);
+
+    /* Too many indices for the room given. */
+    draw.base = 0l;
+    VCHECK(v9x_vp_fetch_draw(&draw, fd_indices, 6u, &fetch) ==
+           V9X_VP_UNSUPPORTED);
+
+    /* Points and lines are not the fetch's. */
+    draw.indices = 0;
+    draw.primitive = V9X_D3DPT_POINTLIST;
+    VCHECK(v9x_vp_fetch_draw(&draw, fd_indices, FD_MAX_TRIS * 3u, &fetch) ==
+           V9X_VP_UNSUPPORTED);
+}
+
 unsigned int v9x_run_d3d_vp_tests(void)
 {
     vp_failures = 0u;
+    test_fetch_draw();
     test_state_streams();
     test_state_indices();
     test_state_decls();

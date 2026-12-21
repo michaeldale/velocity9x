@@ -28,6 +28,10 @@
 #include "r3d/r3d.h"
 #include "d3d_fog.h"
 #include "d3d_ps.h"
+#include "d3d_vp.h"
+
+/* d3d_internal.h's draw_shader9_fetch takes one; defined after the ops. */
+struct v9x_d3d_fetch9;
 
 #define V9X_D3D_CONTEXT_COUNT 16u
 /* Live texture handles across every context. 256 was too few: 3DMark 99's
@@ -1097,7 +1101,39 @@ typedef struct v9x_d3d_engine_ops {
      * initialisers get by omission.
      */
     void (*cpu_access)(const V9X_DD_SURFACE_LCL *surface);
+
+    /*
+     * A PS 2.0/3.0 draw whose vertices the runtime has transformed, read
+     * in place, APPENDED 2026-12-21 under the same rule (step 3 of
+     * docs\plans\ati-gcn-hardware-vertex-processing.md): the engine copies
+     * fetch->vertices as they are and a fetch VS reads them as the plan
+     * says, instead of the core converting each vertex to the wide
+     * vertex. The core asks only for a triangle list its CPU path would
+     * draw unchanged: no table fog, no point or line, no viewport smaller
+     * than the target, every z on [0, 1]. -1 declines with nothing
+     * submitted, and the core draws the call its own way; 1 drawn; 0 a
+     * submission failed. Null for an engine without one.
+     */
+    int (*draw_shader9_fetch)(const V9X_R3D_DRAW *draw,
+                              const V9X_R3D_SHADER9 *shader,
+                              const struct v9x_d3d_fetch9 *fetch);
 } V9X_D3D_ENGINE_OPS;
+
+/*
+ * draw_shader9_fetch's vertices (step 3). vertex_bytes from `vertices`,
+ * vertex_count of them `stride` apart, the plan's offsets within each.
+ * Vertex 0 is the draw's first. With indices, index_count 16-bit indices
+ * already rebased to vertex 0 and made a triangle list by the core;
+ * without, vertex_count vertices drawn as one.
+ */
+typedef struct v9x_d3d_fetch9 {
+    const v9x_u8 *vertices;
+    DWORD vertex_bytes;
+    DWORD vertex_count;
+    const v9x_u16 *indices;
+    DWORD index_count;
+    V9X_VP_WIDE9_PLAN plan;
+} V9X_D3D_FETCH9;
 
 /* The engine for the chip this HAL was handed, or null when it has none. */
 const V9X_D3D_ENGINE_OPS *v9x_d3d_engine(void);

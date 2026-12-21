@@ -8084,6 +8084,24 @@ static void v9x_d3d_vol_log(const char *tag, DWORD a, DWORD b, DWORD c,
     v9x_d3d_log_line(V9X_D3D_DDI7_LOG, tag, a, b, c, d);
 }
 
+/*
+ * Step 3's in-place draw counts, to the DDI log under an allowance of
+ * their own: V9XD9 alone fills the shared 1,000 lines a boot, and the
+ * counts that matter are the ones a benchmark leaves after it.
+ */
+#define V9X_D3D_FETCH_LOG_LINES 64ul
+static DWORD v9x_d3d_fetch_log_lines;
+
+static void v9x_d3d_fetch_log(const char *tag, DWORD a, DWORD b, DWORD c,
+                              DWORD d)
+{
+    if (v9x_d3d_fetch_log_lines >= V9X_D3D_FETCH_LOG_LINES) {
+        return;
+    }
+    ++v9x_d3d_fetch_log_lines;
+    v9x_d3d_log_line(V9X_D3D_DDI7_LOG, tag, a, b, c, d);
+}
+
 /* count DWORDs at words, four to a line under tag; a short last line is
  * padded with zeros. */
 static void v9x_d3d_ps_log_words(const char *tag, const DWORD *words,
@@ -10941,6 +10959,84 @@ static void v9x_d3d_ps9_begin(const V9X_D3D_ENGINE_OPS *ops,
 }
 
 /*
+ * Step 3 of docs\plans\ati-gcn-hardware-vertex-processing.md: a draw under
+ * a 2.0/3.0 shader handed to the engine with its vertices as the runtime
+ * left them, instead of one wide vertex built per corner. Taken only where
+ * the CPU path would draw the draw's triangles unchanged: no table fog
+ * (the CPU writes its factor per vertex), no viewport smaller than the
+ * target (the CPU clips to it), and, under the depth cut, every vertex
+ * the draw reads already on 0 <= z <= 1 (checked here: one compare a
+ * vertex, not a conversion). The rest, and anything the engine declines,
+ * go the CPU way. Counted for the dx9 summary.
+ */
+#define V9X_D3D_FETCH_INDICES 49152ul
+static v9x_u16 v9x_d3d_fetch_indices[V9X_D3D_FETCH_INDICES];
+static DWORD v9x_d3d_fetch_drawn;
+static DWORD v9x_d3d_fetch_declined;
+static DWORD v9x_d3d_fetch_depth;
+
+/* The XYZRHW position's z, a float at byte 8 of every layout the core
+ * takes (v9x_dp2_fvf_layout, v9x_dp2_decl_layout). */
+#define V9X_D3D_FETCH_Z_OFFSET 8ul
+
+static int v9x_d3d_ps9_fetch(const V9X_D3D_ENGINE_OPS *ops,
+                             V9X_D3D_CONTEXT *context,
+                             const V9X_DP2_DRAW *draw)
+{
+    V9X_D3D_PS9_BATCH *batch = &v9x_d3d_ps9_batch;
+    V9X_R3D_RECT viewport;
+    V9X_VP_FETCH_DRAW split;
+    V9X_D3D_FETCH9 fetch;
+    DWORD stride = draw->vertex_stride;
+    DWORD vertex;
+    int drawn;
+
+    if (ops->draw_shader9_fetch == 0 || batch->table_fog ||
+        v9x_d3d_viewport_rect(context, &viewport) != 0) {
+        return 0;
+    }
+    if (v9x_vp_wide9_plan(batch->layout, batch->sets, &fetch.plan) !=
+            V9X_VP_OK ||
+        v9x_vp_fetch_draw(draw, v9x_d3d_fetch_indices, V9X_D3D_FETCH_INDICES,
+                          &split) != V9X_VP_OK) {
+        ++v9x_d3d_fetch_declined;
+        return 0;
+    }
+    fetch.plan.stride = stride;
+    fetch.vertices = draw->vertices + split.first * stride;
+    fetch.vertex_count = split.vertices;
+    fetch.vertex_bytes = split.vertices * stride;
+    fetch.indices = split.index_count != 0ul ? v9x_d3d_fetch_indices : 0;
+    fetch.index_count = split.index_count;
+
+    if (v9x_d3d_depth_clipped(context)) {
+        for (vertex = 0ul; vertex < split.vertices; ++vertex) {
+            float z = v9x_d3d_bits_float(*(const DWORD *)(
+                fetch.vertices + vertex * stride + V9X_D3D_FETCH_Z_OFFSET));
+
+            /* NaN fails both, as it should: the CPU path cuts it. */
+            if (!(z >= 0.0f && z <= 1.0f)) {
+                ++v9x_d3d_fetch_depth;
+                return 0;
+            }
+        }
+    }
+
+    drawn = ops->draw_shader9_fetch(&batch->draw, &batch->shader, &fetch);
+    if (drawn < 0) {
+        ++v9x_d3d_fetch_declined;
+        return 0;
+    }
+    if (drawn != 0) {
+        ++v9x_d3d_fetch_drawn;
+        v9x_d3d_ps9_state(context)->triangles += split.triangles;
+    } else {
+        ++v9x_d3d_ps9_state(context)->dropped;
+    }
+    return 1;
+}
+
+/*
  * One DDI 8 draw: stream 0 and the indices resolved to memory, the draw
  * record turned into a V9X_DP2_DRAW, and drawn by v9x_dp2_draw through
  * the walk's own sink, under SETVERTEXSHADER's vertex format. Offsets in
@@ -11237,8 +11333,15 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
         v9x_d3d_dp2_draw_run();
         v9x_d3d_ps9_begin(ops, context, shader9, &layout, user->sink,
                           &shader_sink);
-        status = v9x_dp2_draw(&draw, &shader_sink, &result);
-        v9x_d3d_ps9_flush();
+        /* In place where the engine takes it (step 3); otherwise each
+         * corner built on the CPU, as before. */
+        if (v9x_d3d_ps9_fetch(ops, context, &draw)) {
+            status = V9X_DP2_OK;
+            result.triangles = draw.count;
+        } else {
+            status = v9x_dp2_draw(&draw, &shader_sink, &result);
+            v9x_d3d_ps9_flush();
+        }
     } else if (shader != 0) {
         /* The fixed-function runs before it first, so order holds. */
         v9x_d3d_dp2_draw_run();
@@ -12047,6 +12150,11 @@ static void v9x_d3d_ddi9_summary(const V9X_D3D_CONTEXT *context)
 
     v9x_d3d_ddi7_log("dx9-summary", (DWORD)context, context->ddi9_target,
                      context->ddi9_depth, 0ul);
+    /* Step 3's in-place draws since boot: drawn, declined (plan, split or
+     * engine), and left to the CPU for a z off [0, 1]. */
+    v9x_d3d_fetch_log("dx9-fetch", v9x_d3d_fetch_drawn,
+                      v9x_d3d_fetch_declined, v9x_d3d_fetch_depth,
+                      v9x_d3d_ps9_state(context)->triangles);
     for (at = 0ul; at < V9X_D3D_DDI9_OP_SLOTS; ++at) {
         if (v9x_d3d_ddi9_op_counts[at] != 0ul) {
             v9x_d3d_ddi7_log("dx9-count", V9X_D3D_DDI9_OP_FIRST + at,

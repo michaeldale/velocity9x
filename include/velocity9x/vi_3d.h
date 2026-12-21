@@ -352,6 +352,15 @@ struct v9x_vi_tl_draw {
      * texture under stream->gfx9 is taken only in SW_4KB_S
      * (texture_tile_mode_index V9X_GFX9_SW_4KB_S, gfx9_standard.h). */
     v9x_u32 texture_max_mip;
+    /* APPENDED for step 3 of docs\plans\ati-gcn-hardware-vertex-
+     * processing.md; zero keeps the meaning above. Nonzero: the VS is the
+     * fetch VS (vi_vsfetch.h). Its two user SGPRs are this V# table's
+     * address (vertex_high its high half), and vs_sgprs its SGPR count
+     * for RSRC1. vertex_resource, vertex_stride and vertex1_* are not
+     * read; vertex_count is the auto-indexed count, or the records an
+     * indexed draw may name. */
+    v9x_u32 vs_table_low;
+    v9x_u32 vs_sgprs;
 };
 
 /*

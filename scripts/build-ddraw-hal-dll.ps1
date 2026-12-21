@@ -298,6 +298,10 @@ $sources = @(
     "src\chipsets\ati\vi\vi_clear_state.c",
     "src\chipsets\ati\vi\vi_3d.c",
     "src\chipsets\ati\vi\vi_shader.c",
+    # GCN vertex fetch: declaration types to V# words, and the fetch VS
+    # (step 3 of docs\plans\ati-gcn-hardware-vertex-processing.md).
+    "src\chipsets\ati\vi\vi_fetch.c",
+    "src\chipsets\ati\vi\vi_vsfetch.c",
     "src\chipsets\ati\vi\vi_ps11.c",
     "src\display32\d3d\d3d_vi_map.c",
     "src\display32\d3d\d3d_vi.c",

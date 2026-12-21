@@ -18,9 +18,12 @@ on 3DMark 2001 SE's own tokens
 Step 3's first slice is on main: `v9x_vp_wide9_plan` and the GCN fetch
 vertex shader (`vi_vsfetch.c`). In the host's GCN model it reads
 software-processed vertices in place and exports what the CPU's
-`v9x_d3d_ps9_wide_vertex` builds. It is not yet wired into the HAL. Table
-fog and depth clipping stay CPU-only and will be declined to today's
-path. Claims about the tree cite
+`v9x_d3d_ps9_wide_vertex` builds. It is wired in on GFX8 and GFX9.
+On the t630, V9XD9 passes all 158 rows, and 112,599 of 3DMark03's
+shader draws went in place
+([record](../decisions/2026-12-21-gcn-hwvp-step3-fetch-wired.md)).
+Table fog, small viewports and z off [0, 1] (33,189 draws) still go the
+CPU way. Claims about the tree cite
 files at `76f7bc5a`. Claims about the hardware or the runtime that nothing
 here has measured are marked **unmeasured**. Five decisions are owed
 (end of the plan).

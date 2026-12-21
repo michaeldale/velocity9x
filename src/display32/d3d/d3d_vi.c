@@ -33,6 +33,8 @@
 #include "velocity9x/gfx9_standard.h"
 #include "d3d_caps9.h"
 #include "velocity9x/blt_mask.h"
+#include "velocity9x/vi_fetch.h"
+#include "velocity9x/vi_vsfetch.h"
 
 /* Triangles a batch takes from one call: the arena holds 2 MiB, this is
  * 48 KiB of vertices. */
@@ -1279,6 +1281,35 @@ static DWORD v9x_d3d_vi_arena_copy(const v9x_u32 *words, DWORD count,
     return gpu_low;
 }
 
+/* bytes into the arena, read no further than the last: the runtime's
+ * vertex and index buffers end where they end, and a dword copy of a
+ * length not a multiple of four would read past one (step 3 of docs\
+ * plans\ati-gcn-hardware-vertex-processing.md). Its GPU low half, or 0. */
+static DWORD v9x_d3d_vi_arena_bytes(const v9x_u8 *from, DWORD bytes)
+{
+    volatile DWORD *linear;
+    DWORD gpu_low;
+    DWORD whole = bytes / 4ul;
+    DWORD index;
+    DWORD tail = 0ul;
+
+    if (!v9x_vi_cp_vertex_space(bytes, &linear, &gpu_low)) {
+        return 0ul;
+    }
+    /* Whole dwords as dwords: x86 reads them at any alignment, and this
+     * is the copy the profile's per-vertex conversion becomes. */
+    for (index = 0ul; index < whole; ++index) {
+        linear[index] = ((const DWORD *)from)[index];
+    }
+    for (index = 0ul; index < (bytes & 3ul); ++index) {
+        tail |= (DWORD)from[4ul * whole + index] << (8u * (unsigned)index);
+    }
+    if ((bytes & 3ul) != 0ul) {
+        linear[whole] = tail;
+    }
+    return gpu_low;
+}
+
 /*
  * Slice 5f3's border colour table: one 16-byte entry (four floats) for
  * each unit, entry n for unit or sampler n, whose S# names it with
@@ -2143,15 +2174,23 @@ static void v9x_d3d_vi_ps9_declared(const V9X_SM_PROGRAM *program,
     }
 }
 
-static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
-                                   const V9X_R3D_SHADER9 *shader,
-                                   const float *vertices,
-                                   DWORD triangle_count)
+/*
+ * What every PS 2.0/3.0 draw shares, whichever VS feeds it: the fixed-
+ * function map into state, each declared sampler's T# and S# and the
+ * constants into v9x_d3d_vi_ps9_table, and the compiled PS in *entry.
+ * The VS, its vertices and the draw are the caller's: the wide9 VS over
+ * the core's wide vertices (v9x_d3d_vi_draw_shader9), or the fetch VS
+ * over the runtime's own (v9x_d3d_vi_draw_shader9_fetch). Zero, counted,
+ * when the draw is refused.
+ */
+static int v9x_d3d_vi_ps9_prepare(const V9X_R3D_DRAW *draw,
+                                  const V9X_R3D_SHADER9 *shader,
+                                  struct v9x_vi_tl_draw *out,
+                                  V9X_D3D_VI_PS9_ENTRY **entry_out)
 {
     struct v9x_vi_tl_draw state;
     struct v9x_vi_tl_draw unit;
     struct v9x_vi_d3d_ps built;
-    struct v9x_vi_pm4 stream;
     V9X_D3D_VI_TEXTURE none;
     V9X_D3D_VI_TEXTURE resolved;
     V9X_D3D_VI_PS9_ENTRY *entry;
@@ -2166,23 +2205,16 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     DWORD unbound = 0ul;
     DWORD sampler;
     DWORD index;
-    DWORD chunk;
-    DWORD started;
-    DWORD ps_low;
-    DWORD table_low;
-    DWORD gpu_low;
-    int synced;
     int ps1x;
 
     if (draw == 0 || shader == 0 || shader->program == 0 ||
-        shader->constants == 0 || vertices == 0 || triangle_count == 0ul ||
+        shader->constants == 0 ||
         !v9x_d3d_vi_ready() || !v9x_d3d_vi_mubuf() ||
         !v9x_vi_cp_addresses(&high, &heap_low)) {
         return 0;
     }
     ps1x = shader->program->major == 1ul;
     v9x_d3d_vi_flip_guard(draw);
-    started = V9X_TIME_BEGIN();
 
     /* The fixed-function map for target, depth, blend, and the alpha
      * test's and fog's terms, as the 1.1 path takes it (the same static
@@ -2207,7 +2239,6 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     reason = v9x_d3d_vi_gfx9_pass(reason, &state);
     if (reason != V9X_D3D_VI_REFUSE_NONE) {
         v9x_d3d_vi_count_refusal(draw, reason);
-        V9X_TIME_END(V9X_TIME_DECODE, started);
         return 0;
     }
 
@@ -2239,7 +2270,6 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
             (resolved.volume != 0ul) !=
                 ((volumes & (1ul << sampler)) != 0ul)) {
             v9x_d3d_vi_count_refusal(draw, V9X_D3D_VI_REFUSE_STATE);
-            V9X_TIME_END(V9X_TIME_DECODE, started);
             return 0;
         }
         reason = v9x_d3d_vi_map_shader_unit(&shader->texture[sampler],
@@ -2247,12 +2277,10 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
         reason = v9x_d3d_vi_gfx9_pass(reason, &unit);
         if (reason != V9X_D3D_VI_REFUSE_NONE) {
             v9x_d3d_vi_count_refusal(draw, reason);
-            V9X_TIME_END(V9X_TIME_DECODE, started);
             return 0;
         }
         /* Fenced as a group (vi_cp.c), as the 1.1 path's stages. */
         if (!v9x_vi_cp_before_read(unit.texture_low)) {
-            V9X_TIME_END(V9X_TIME_DECODE, started);
             return 0;
         }
         v9x_d3d_vi_border_note(&unit, sampler);
@@ -2298,7 +2326,6 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
                                  ps1x ? shader->projected : 0ul);
     if (entry == 0) {
         v9x_d3d_vi_count_refusal(draw, V9X_D3D_VI_REFUSE_STATE);
-        V9X_TIME_END(V9X_TIME_DECODE, started);
         return 0;
     }
 
@@ -2306,10 +2333,6 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     state.target_swap = draw->target.format == V9X_R3D_FORMAT_RGB565
                             ? V9X_VI_CB_SWAP_STD_REV : V9X_VI_CB_SWAP_ALT;
     v9x_d3d_vi_export_rgba(&state);
-    state.vs_low = v9x_vi_cp_shader_low(V9X_VI_CP_SLOT_VS_WIDE9);
-    state.vs_vgprs = V9X_SI_WIDE9_VS_VGPRS;
-    state.vertex_stride = V9X_SI_WIDE9_VERTEX_BYTES;
-    state.vertex_resource = v9x_d3d_vi_vertex_resource();
     state.params = V9X_SI_WIDE9_PARAMS;
     state.ps_vgprs = entry->vgprs;
     state.ps_sgprs = entry->sgprs;
@@ -2321,6 +2344,39 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     state.vertex_high = state.target_high;
     state.fence_high = state.target_high;
     state.ps_table_high = state.target_high;
+    *out = state;
+    *entry_out = entry;
+    return 1;
+}
+
+static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
+                                   const V9X_R3D_SHADER9 *shader,
+                                   const float *vertices,
+                                   DWORD triangle_count)
+{
+    struct v9x_vi_tl_draw state;
+    struct v9x_vi_pm4 stream;
+    V9X_D3D_VI_PS9_ENTRY *entry;
+    DWORD chunk;
+    DWORD started;
+    DWORD ps_low;
+    DWORD table_low;
+    DWORD gpu_low;
+    int synced;
+
+    if (vertices == 0 || triangle_count == 0ul) {
+        return 0;
+    }
+    started = V9X_TIME_BEGIN();
+    if (!v9x_d3d_vi_ps9_prepare(draw, shader, &state, &entry)) {
+        V9X_TIME_END(V9X_TIME_DECODE, started);
+        return 0;
+    }
+    /* The wide9 VS over the core's wide vertices (si_shader.h). */
+    state.vs_low = v9x_vi_cp_shader_low(V9X_VI_CP_SLOT_VS_WIDE9);
+    state.vs_vgprs = V9X_SI_WIDE9_VS_VGPRS;
+    state.vertex_stride = V9X_SI_WIDE9_VERTEX_BYTES;
+    state.vertex_resource = v9x_d3d_vi_vertex_resource();
 
     while (triangle_count != 0ul) {
         chunk = triangle_count > V9X_D3D_VI_PS9_CHUNK ? V9X_D3D_VI_PS9_CHUNK
@@ -2377,6 +2433,218 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
         triangle_count -= chunk;
     }
     V9X_TIME_END(V9X_TIME_DECODE, started);
+    return 1;
+}
+
+/*
+ * Step 3 of docs\plans\ati-gcn-hardware-vertex-processing.md: the
+ * runtime's transformed vertices read in place. The fetch VS for a plan
+ * is built once and kept, round robin. Its words are a function of the
+ * plan alone, so a slot another process filled is as good as one of this
+ * process's (HAL statics are shared).
+ */
+#define V9X_D3D_VI_VSFETCH_SLOTS 4ul
+/* A draw's vertices and indices each go into one arena allocation, which
+ * vi_cp.c caps at a quarter of the arena; a draw past this is declined to
+ * the core's own path. */
+#define V9X_D3D_VI_FETCH_BYTES_MAX (256ul * 1024ul)
+/* The V#s' STRIDE, 14 bits (vi_3d.c's VI_GFX6_STRIDE_MAX). */
+#define V9X_D3D_VI_FETCH_STRIDE_MAX 0x3ffful
+
+typedef struct v9x_d3d_vi_vsfetch_slot {
+    DWORD words;
+    struct v9x_vi_vsfetch key;
+    v9x_u32 code[V9X_VI_VSFETCH_MAX];
+} V9X_D3D_VI_VSFETCH_SLOT;
+
+static V9X_D3D_VI_VSFETCH_SLOT
+    v9x_d3d_vi_vsfetch_slots[V9X_D3D_VI_VSFETCH_SLOTS];
+static DWORD v9x_d3d_vi_vsfetch_next;
+
+static const V9X_D3D_VI_VSFETCH_SLOT *v9x_d3d_vi_vsfetch(
+    const V9X_VP_WIDE9_PLAN *plan)
+{
+    struct v9x_vi_vsfetch key;
+    V9X_D3D_VI_VSFETCH_SLOT *slot;
+    DWORD index;
+    DWORD quad;
+
+    for (index = 0ul; index < sizeof(key); ++index) {
+        ((BYTE *)&key)[index] = 0u;
+    }
+    key.loaded = plan->loaded;
+    for (quad = 0ul; quad < V9X_VI_VSFETCH_QUADS; ++quad) {
+        if ((plan->loaded & (1ul << quad)) != 0ul) {
+            key.offset[quad] = plan->offset[quad];
+        }
+    }
+    for (index = 0ul; index < V9X_D3D_VI_VSFETCH_SLOTS; ++index) {
+        slot = &v9x_d3d_vi_vsfetch_slots[index];
+        if (slot->words != 0ul && slot->key.loaded == key.loaded) {
+            for (quad = 0ul; quad < V9X_VI_VSFETCH_QUADS; ++quad) {
+                if (slot->key.offset[quad] != key.offset[quad]) {
+                    break;
+                }
+            }
+            if (quad == V9X_VI_VSFETCH_QUADS) {
+                return slot;
+            }
+        }
+    }
+    slot = &v9x_d3d_vi_vsfetch_slots[v9x_d3d_vi_vsfetch_next];
+    v9x_d3d_vi_vsfetch_next =
+        (v9x_d3d_vi_vsfetch_next + 1ul) % V9X_D3D_VI_VSFETCH_SLOTS;
+    slot->words = 0ul;
+    slot->key = key;
+    slot->words = v9x_vi_shader_vsfetch(&key, slot->code);
+    return slot->words != 0ul ? slot : 0;
+}
+
+/*
+ * The draw, on GFX8 and GFX9 (the fetch VS is GCN 3 words; GFX6's rewrite
+ * is not done). -1, nothing submitted, for anything the fetch does not
+ * take, so the core draws it as before.
+ */
+static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
+                                         const V9X_R3D_SHADER9 *shader,
+                                         const V9X_D3D_FETCH9 *fetch)
+{
+    struct v9x_vi_tl_draw state;
+    struct v9x_vi_pm4 stream;
+    V9X_D3D_VI_PS9_ENTRY *entry;
+    const V9X_D3D_VI_VSFETCH_SLOT *vs;
+    v9x_u32 sharps[4ul * V9X_VI_VSFETCH_QUADS];
+    v9x_u32 word3;
+    DWORD stride;
+    DWORD records;
+    DWORD quad;
+    DWORD high;
+    DWORD heap_low;
+    DWORD started;
+    DWORD ps_low;
+    DWORD table_low;
+    DWORD vs_low;
+    DWORD vertex_low;
+    DWORD sharps_low;
+    DWORD index_low = 0ul;
+    int synced;
+
+    if (fetch == 0 || fetch->vertices == 0 || fetch->vertex_count == 0ul ||
+        fetch->vertex_bytes == 0ul ||
+        fetch->vertex_bytes > V9X_D3D_VI_FETCH_BYTES_MAX ||
+        (!v9x_d3d_vi_gfx8() && !v9x_d3d_vi_gfx9()) ||
+        !v9x_vi_cp_addresses(&high, &heap_low)) {
+        return -1;
+    }
+    stride = fetch->plan.stride;
+    if (stride == 0ul || stride > V9X_D3D_VI_FETCH_STRIDE_MAX) {
+        return -1;
+    }
+    if (fetch->index_count != 0ul
+            ? (fetch->indices == 0 ||
+               fetch->index_count > V9X_D3D_VI_INDEXED_INDICES ||
+               (fetch->index_count % 3ul) != 0ul)
+            : (fetch->vertex_count % 3ul) != 0ul) {
+        return -1;
+    }
+    vs = v9x_d3d_vi_vsfetch(&fetch->plan);
+    if (vs == 0) {
+        return -1;
+    }
+
+    /* A V# per fetched quad, over the one copy of the vertices: its
+     * stride the application's, its records the draw's vertices, counted
+     * in bytes on GFX8 as the wide VS's are (vi_3d.c, V9XD32 T12 on the
+     * t630). */
+    for (quad = 0ul; quad < 4ul * V9X_VI_VSFETCH_QUADS; ++quad) {
+        sharps[quad] = 0ul;
+    }
+    records = v9x_d3d_vi_gfx9() ? fetch->vertex_count
+                                : fetch->vertex_count * stride;
+
+    started = V9X_TIME_BEGIN();
+    if (!v9x_d3d_vi_ps9_prepare(draw, shader, &state, &entry)) {
+        V9X_TIME_END(V9X_TIME_DECODE, started);
+        return -1;
+    }
+    ps_low = v9x_d3d_vi_arena_copy(entry->at, entry->words,
+                                   V9X_VI_CP_SHADER_PAD);
+    table_low = ps_low != 0ul
+                    ? v9x_d3d_vi_arena_copy(v9x_d3d_vi_ps9_table,
+                                            entry->table_dwords, 0ul)
+                    : 0ul;
+    vs_low = table_low != 0ul
+                 ? v9x_d3d_vi_arena_copy(vs->code, vs->words,
+                                         V9X_VI_CP_SHADER_PAD)
+                 : 0ul;
+    vertex_low = vs_low != 0ul
+                     ? v9x_d3d_vi_arena_bytes(fetch->vertices,
+                                              fetch->vertex_bytes)
+                     : 0ul;
+    if (vertex_low == 0ul) {
+        V9X_TIME_END(V9X_TIME_DECODE, started);
+        return -1;
+    }
+    for (quad = 0ul; quad < V9X_VI_VSFETCH_QUADS; ++quad) {
+        if ((fetch->plan.loaded & (1ul << quad)) == 0ul) {
+            continue;
+        }
+        if (!v9x_vi_fetch_word3(fetch->plan.type[quad], &word3)) {
+            V9X_TIME_END(V9X_TIME_DECODE, started);
+            return -1;
+        }
+        sharps[4ul * quad] = vertex_low;
+        sharps[4ul * quad + 1ul] = (high & 0x0000fffful) | (stride << 16);
+        sharps[4ul * quad + 2ul] = records;
+        sharps[4ul * quad + 3ul] = word3;
+    }
+    sharps_low = v9x_d3d_vi_arena_copy(sharps, 4ul * V9X_VI_VSFETCH_QUADS,
+                                       0ul);
+    if (sharps_low != 0ul && fetch->index_count != 0ul) {
+        index_low = v9x_d3d_vi_arena_bytes((const v9x_u8 *)fetch->indices,
+                                           fetch->index_count * 2ul);
+    }
+    if (sharps_low == 0ul ||
+        (fetch->index_count != 0ul && index_low == 0ul) ||
+        !v9x_d3d_vi_border_put(&state)) {
+        V9X_TIME_END(V9X_TIME_DECODE, started);
+        return -1;
+    }
+
+    state.vs_low = vs_low;
+    state.vs_vgprs = V9X_VI_VSFETCH_VGPRS;
+    state.vs_sgprs = V9X_VI_VSFETCH_SGPRS;
+    state.vs_table_low = sharps_low;
+    state.vertex_resource = 0ul;
+    state.vertex_stride = 0ul;
+    state.ps_low = ps_low;
+    state.ps_table_low = table_low;
+    state.vertex_low = vertex_low;
+    state.vertex_count = fetch->vertex_count;
+    state.index_low = index_low;
+    state.index_count = fetch->index_count;
+    state.no_fence = 1ul;
+    synced = v9x_vi_cp_sync_due();
+    state.no_cache_sync = synced ? 0ul : 1ul;
+
+    v9x_d3d_vi_stream_init(&stream);
+    if (v9x_vi_3d_tl_draw(&stream, &state) != V9X_STATUS_OK) {
+        v9x_d3d_vi_count_refusal(draw, V9X_D3D_VI_REFUSE_STATE);
+        V9X_TIME_END(V9X_TIME_DECODE, started);
+        return -1;
+    }
+    v9x_vi_pm4_pad(&stream);
+    if (stream.overflow != 0ul) {
+        v9x_d3d_vi_count_refusal(draw, V9X_D3D_VI_REFUSE_OVERFLOW);
+        V9X_TIME_END(V9X_TIME_DECODE, started);
+        return -1;
+    }
+    V9X_TIME_END(V9X_TIME_DECODE, started);
+    if (!v9x_vi_cp_submit_open(stream.dwords, stream.count, state.target_low,
+                               state.depth_low, synced)) {
+        return 0;
+    }
+    v9x_present_note_submission();
     return 1;
 }
 
@@ -3738,7 +4006,10 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_carrizo = {
     1ul,                                /* ddi9 */
     v9x_d3d_vi_draw_shader9,            /* draw_shader9: step 2 */
     v9x_d3d_vi_texture_level,           /* texture_level: DDI 9's chains */
-    v9x_d3d_vi_texture_write_cells      /* texture_write_cells: DXT tiles */
+    v9x_d3d_vi_texture_write_cells,     /* texture_write_cells: DXT tiles */
+    0,                                  /* volume_slice */
+    0,                                  /* cpu_access */
+    v9x_d3d_vi_draw_shader9_fetch       /* draw_shader9_fetch: HW VP step 3 */
 };
 
 /* The Oland's: the same functions under its two-stage limits, and pixel
@@ -3790,5 +4061,8 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_gfx9 = {
     1ul,                                /* ddi9 */
     v9x_d3d_vi_draw_shader9,            /* draw_shader9 */
     v9x_d3d_vi_texture_level,           /* texture_level */
-    v9x_d3d_vi_texture_write_cells      /* texture_write_cells: SW_4KB_S */
+    v9x_d3d_vi_texture_write_cells,     /* texture_write_cells: SW_4KB_S */
+    0,                                  /* volume_slice */
+    0,                                  /* cpu_access */
+    v9x_d3d_vi_draw_shader9_fetch       /* draw_shader9_fetch: HW VP step 3 */
 };

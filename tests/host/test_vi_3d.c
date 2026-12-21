@@ -1626,6 +1626,46 @@ static void test_tl_indexed(void)
     CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_INVALID_ARGUMENT);
 }
 
+/* The fetch VS (step 3 of docs\plans\ati-gcn-hardware-vertex-
+ * processing.md): two user SGPRs, the V# table's address and vertex_high,
+ * in place of an inline V#; RSRC1's SGPRS for 52 and VCC's two, granules
+ * of eight less one, 6; RSRC2's USER_SGPR 2. On GFX8 and GFX9 alike. */
+static void test_tl_vs_table(void)
+{
+    struct v9x_vi_pm4 stream;
+    struct v9x_vi_tl_draw draw;
+    v9x_u32 at;
+    int pass;
+
+    for (pass = 0; pass < 2; ++pass) {
+        base_tl(&draw);
+        draw.no_fence = 1ul;
+        draw.vertex_count = 3ul;
+        draw.vs_table_low = 0x0f80d000ul;
+        draw.vs_sgprs = 52ul;
+        draw.vs_vgprs = 49ul;
+        draw.vertex_high = 0xf4ul;
+        v9x_vi_pm4_init(&stream, buffer, 2048ul);
+        stream.gfx9 = pass != 0 ? 1ul : 0ul;
+        CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+        CHECK(walk(buffer, stream.count) != 0ul);
+        at = find_sh(buffer, stream.count, 0x2c4cul);
+        CHECK(at < stream.count);
+        if (at < stream.count) {
+            CHECK(((buffer[at] >> 16) & 0x3ffful) == 2ul);
+            CHECK(buffer[at + 2ul] == 0x0f80d000ul);
+            CHECK(buffer[at + 3ul] == 0xf4ul);
+        }
+        at = find_sh(buffer, stream.count, 0x2c46ul);
+        CHECK(at < stream.count);
+        if (at < stream.count) {
+            CHECK(((buffer[at + 6ul] >> 6) & 0xful) == 6ul);
+            CHECK((buffer[at + 6ul] & 0x3ful) == (49ul + 3ul) / 4ul - 1ul);
+            CHECK(((buffer[at + 7ul] >> 1) & 0x1ful) == 2ul);
+        }
+    }
+}
+
 /* With a depth buffer: Z16 in Carrizo's 1D depth tile mode 5, the size of
  * the target, LESS with writes; HiZ, HiS and compression forced off. */
 static void test_tl_depth(void)
@@ -2776,6 +2816,7 @@ unsigned int v9x_run_vi_3d_tests(void)
     test_tl_draw();
     test_tl_open_and_fence();
     test_tl_indexed();
+    test_tl_vs_table();
     test_tl_depth();
     test_texture_shaders();
     test_specular_shaders();

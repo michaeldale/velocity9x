@@ -220,6 +220,27 @@ typedef struct v9x_vp_wide9_plan {
     v9x_u32 stride;
 } V9X_VP_WIDE9_PLAN;
 
+/*
+ * A triangle draw as the fetch takes it: the vertices it reads, vertex
+ * numbers first to first + vertices - 1 of the draw's pool, and, unless
+ * it is a plain list of them, index_count 16-bit indices rebased to
+ * `first`, in the corner order the core's walker gives the CPU path
+ * (v9x_dp2_draw: a strip's odd triangles with their first two swapped,
+ * a fan about vertex 0). Found by running that walker, so its order and
+ * checks are the walker's own. V9X_VP_UNSUPPORTED for points, lines, 32-bit
+ * indices whose span passes 65536 vertices, or more indices than
+ * max_indices; V9X_VP_INVALID for a draw the walker finds malformed.
+ */
+typedef struct v9x_vp_fetch_draw {
+    v9x_u32 first;
+    v9x_u32 vertices;
+    v9x_u32 index_count;
+    v9x_u32 triangles;
+} V9X_VP_FETCH_DRAW;
+
+v9x_u32 v9x_vp_fetch_draw(const V9X_DP2_DRAW *draw, v9x_u16 *indices,
+                          v9x_u32 max_indices, V9X_VP_FETCH_DRAW *out);
+
 /* V9X_VP_OK, or V9X_VP_UNSUPPORTED for a layout a fetch cannot read as
  * the CPU does (a coordinate set wider than four floats, a stride past
  * the fetch's 12-bit offsets). */

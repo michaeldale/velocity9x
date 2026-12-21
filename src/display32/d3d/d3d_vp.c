@@ -317,6 +317,153 @@ v9x_u32 v9x_vp_wide9_plan(const V9X_DP2_FVF *layout,
     return V9X_VP_OK;
 }
 
+/*
+ * The walker's sink for v9x_vp_fetch_draw. Pass 0 finds the lowest and
+ * highest vertex number the triangles use; pass 1 writes each corner as
+ * its number less the lowest. A corner's number is its address's place
+ * in the pool: the walker hands every sink draw->vertices + number *
+ * stride (d3d_dp2.c, v9x_dp2_draw_vertex).
+ */
+typedef struct v9x_vp_fetch_walk {
+    const V9X_DP2_DRAW *draw;
+    v9x_u32 pass;
+    v9x_u32 low;
+    v9x_u32 high;
+    v9x_u32 corners;
+    v9x_u16 *indices;
+    v9x_u32 max_indices;
+    v9x_u32 overflow;
+} V9X_VP_FETCH_WALK;
+
+static void v9x_vp_fetch_corner(V9X_VP_FETCH_WALK *walk,
+                                const v9x_u8 *vertex)
+{
+    v9x_u32 number = (v9x_u32)(vertex - walk->draw->vertices) /
+                     walk->draw->vertex_stride;
+
+    if (walk->pass == 0u) {
+        if (walk->corners == 0u || number < walk->low) {
+            walk->low = number;
+        }
+        if (walk->corners == 0u || number > walk->high) {
+            walk->high = number;
+        }
+    } else if (walk->corners < walk->max_indices) {
+        walk->indices[walk->corners] = (v9x_u16)(number - walk->low);
+    } else {
+        walk->overflow = 1u;
+    }
+    ++walk->corners;
+}
+
+static void v9x_vp_fetch_triangle(void *user, const v9x_u8 *a,
+                                  const v9x_u8 *b, const v9x_u8 *c)
+{
+    V9X_VP_FETCH_WALK *walk = (V9X_VP_FETCH_WALK *)user;
+
+    v9x_vp_fetch_corner(walk, a);
+    v9x_vp_fetch_corner(walk, b);
+    v9x_vp_fetch_corner(walk, c);
+}
+
+static void v9x_vp_fetch_list(void *user, const v9x_u8 *first,
+                              v9x_u32 triangles)
+{
+    V9X_VP_FETCH_WALK *walk = (V9X_VP_FETCH_WALK *)user;
+    v9x_u32 corner;
+
+    for (corner = 0u; corner < triangles * 3u; ++corner) {
+        v9x_vp_fetch_corner(walk,
+                            first + corner * walk->draw->vertex_stride);
+    }
+}
+
+static void v9x_vp_fetch_fan(void *user, const v9x_u8 *first,
+                             v9x_u32 vertices)
+{
+    V9X_VP_FETCH_WALK *walk = (V9X_VP_FETCH_WALK *)user;
+    v9x_u32 stride = walk->draw->vertex_stride;
+    v9x_u32 i;
+
+    for (i = 1u; i + 1u < vertices; ++i) {
+        v9x_vp_fetch_triangle(user, first, first + i * stride,
+                              first + (i + 1u) * stride);
+    }
+}
+
+/* The largest vertex span 16-bit indices can name. */
+#define V9X_VP_INDEX16_SPAN 0x10000ul
+
+v9x_u32 v9x_vp_fetch_draw(const V9X_DP2_DRAW *draw, v9x_u16 *indices,
+                          v9x_u32 max_indices, V9X_VP_FETCH_DRAW *out)
+{
+    V9X_VP_FETCH_WALK walk;
+    V9X_DP2_SINK sink;
+    V9X_DP2_RESULT result;
+    v9x_u32 index;
+
+    if (draw == 0 || out == 0 || draw->vertex_stride == 0u) {
+        return V9X_VP_INVALID;
+    }
+    if (draw->primitive != V9X_D3DPT_TRIANGLELIST &&
+        draw->primitive != V9X_D3DPT_TRIANGLESTRIP &&
+        draw->primitive != V9X_D3DPT_TRIANGLEFAN) {
+        return V9X_VP_UNSUPPORTED;
+    }
+    if (draw->count == 0u) {
+        return V9X_VP_EMPTY;
+    }
+
+    for (index = 0u; index < sizeof(sink); ++index) {
+        ((v9x_u8 *)&sink)[index] = 0u;
+    }
+    sink.user = &walk;
+    sink.triangle = v9x_vp_fetch_triangle;
+    sink.list = v9x_vp_fetch_list;
+    sink.fan = v9x_vp_fetch_fan;
+
+    walk.draw = draw;
+    walk.pass = 0u;
+    walk.low = 0u;
+    walk.high = 0u;
+    walk.corners = 0u;
+    walk.indices = indices;
+    walk.max_indices = max_indices;
+    walk.overflow = 0u;
+    result.triangles = 0u;
+    result.points = 0u;
+    result.lines = 0u;
+    result.undrawn = 0u;
+    if (v9x_dp2_draw(draw, &sink, &result) != V9X_DP2_OK) {
+        return V9X_VP_INVALID;
+    }
+    if (walk.corners == 0u) {
+        return V9X_VP_EMPTY;
+    }
+
+    out->first = walk.low;
+    out->vertices = walk.high - walk.low + 1u;
+    out->triangles = walk.corners / 3u;
+    out->index_count = 0u;
+
+    /* A list without indices reads its vertices in order: no index list. */
+    if (draw->primitive == V9X_D3DPT_TRIANGLELIST && draw->indices == 0) {
+        return V9X_VP_OK;
+    }
+    if (out->vertices > V9X_VP_INDEX16_SPAN || indices == 0 ||
+        walk.corners > max_indices) {
+        return V9X_VP_UNSUPPORTED;
+    }
+    walk.pass = 1u;
+    walk.corners = 0u;
+    if (v9x_dp2_draw(draw, &sink, &result) != V9X_DP2_OK ||
+        walk.overflow != 0u) {
+        return V9X_VP_INVALID;
+    }
+    out->index_count = walk.corners;
+    return V9X_VP_OK;
+}
+
 v9x_u32 v9x_vp_prim_vertices(v9x_u32 type, v9x_u32 primitives)
 {
     if (primitives == 0u) {
