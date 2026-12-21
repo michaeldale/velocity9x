@@ -850,6 +850,29 @@ foreach ($engine in @(Get-ChildItem -LiteralPath (Join-Path $repoRoot "src\displ
                "V9X_D3D_ENGINE_OPS and nothing else.")
     }
 }
+# Every engine the core can select is named by the render interface's
+# describe, which gives the ICD, Glide and 3DCIF its engine and, for a
+# hardware engine, its surface textures. An engine missing there reports
+# engine 0 and no surface textures, so every textured interface draw goes to
+# the CPU and is refused: the Cezanne's v9x_d3d_engine_vi_gfx9 was, and
+# V9XGLIDP's five texture checks read 0000 (1.10.0 release checks,
+# docs\issues\2026-12-21-cezanne-glide-textures-black.md).
+$d3dInternal = Get-Content -LiteralPath (Join-Path $repoRoot "src\display32\d3d\d3d_internal.h") -Raw
+$describeMatch = [regex]::Match($d3dCore,
+    '(?s)static DWORD v9x_r3d_describe_body\(.*?\n\}\r?\n')
+if (-not $describeMatch.Success) {
+    throw "src\display32\d3d\d3d_core.c no longer defines v9x_r3d_describe_body."
+}
+foreach ($opsName in @([regex]::Matches($d3dInternal,
+                           'extern const V9X_D3D_ENGINE_OPS (v9x_d3d_engine_\w+);') |
+                       ForEach-Object { $_.Groups[1].Value })) {
+    if ($describeMatch.Value -notmatch ('&' + [regex]::Escape($opsName) + '\b')) {
+        throw ("v9x_r3d_describe_body in d3d_core.c does not name $opsName. " +
+               "The render interface would describe that engine as engine 0 " +
+               "with no surface textures; give it its engine id and texture " +
+               "branch.")
+    }
+}
 
 # The probe carries its own DirectDraw vocabulary on purpose - it must run
 # against any driver - so Velocity9x's private render state number is written
