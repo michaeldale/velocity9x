@@ -88,11 +88,76 @@ static void ff_setup(void)
     }
 }
 
+/* Lighting constants that light the vertex: identity model-view and
+ * normal rows, so the eye position is the vertex's (1, -2, 3.5) and its
+ * normal (0, 0, 1); a material; a point light at (3, -1, 5); a spot at
+ * (1, -2, 6) whose axis leans 37 degrees off the line to the vertex, so
+ * rho is 0.8, part-way between its cone's cosines 0.9 and 0.7 (factor
+ * ((0.8 - 0.7) x 5)^1 = 0.5); a directional light toward +z and +x. */
+static void ff_lights(void)
+{
+    static const float eye_rows[4][4] = {
+        { 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f, 0.0f },
+        { 0.0f, 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f }
+    };
+    V9X_R3D_TNL_LIGHT *l;
+    V9X_R3D_TNL_MATERIAL *m = &ff_constants.material[0];
+    v9x_u32 i;
+    v9x_u32 k;
+
+    memcpy(ff_constants.model_view, eye_rows, sizeof(eye_rows));
+    for (i = 0u; i < 3u; ++i) {
+        for (k = 0u; k < 4u; ++k) {
+            ff_constants.normal[i][k] = eye_rows[i][k];
+        }
+    }
+    ff_input.normal[0] = 0.0f;
+    ff_input.normal[1] = 0.0f;
+    ff_input.normal[2] = 1.0f;
+    ff_input.normal[3] = 0.0f;
+    for (k = 0u; k < 4u; ++k) {
+        m->ambient[k] = 0.2f;
+        m->specular[k] = 1.0f;
+        ff_constants.scene_ambient[k] = 0.1f;
+    }
+    m->diffuse[0] = 0.8f; m->diffuse[1] = 0.6f;
+    m->diffuse[2] = 0.4f; m->diffuse[3] = 0.9f;
+    m->emissive[0] = 0.05f; m->emissive[1] = 0.0f;
+    m->emissive[2] = 0.0f; m->emissive[3] = 0.0f;
+    m->power[0] = 8.0f;
+    ff_constants.viewer[0] = 0.0f;
+    ff_constants.viewer[1] = 0.0f;
+    ff_constants.viewer[2] = 1.0f;
+    for (i = 0u; i < 3u; ++i) {
+        l = &ff_constants.light[i];
+        memset(l, 0, sizeof(*l));
+        for (k = 0u; k < 4u; ++k) {
+            l->ambient[k] = 0.05f * (float)(i + 1u);
+            l->diffuse[k] = 0.5f + 0.1f * (float)i;
+            l->specular[k] = 0.7f;
+        }
+        l->attenuation[0] = 1.0f;
+        l->attenuation[1] = 0.1f;
+        l->attenuation[2] = 0.01f;
+        l->attenuation[3] = 100.0f;
+    }
+    l = &ff_constants.light[0];
+    l->position[0] = 3.0f; l->position[1] = -1.0f; l->position[2] = 5.0f;
+    l = &ff_constants.light[1];
+    l->position[0] = 1.0f; l->position[1] = -2.0f; l->position[2] = 6.0f;
+    l->direction[0] = 0.6f; l->direction[2] = -0.8f;
+    l->spot[0] = 0.9f; l->spot[1] = 0.7f; l->spot[2] = 1.0f;
+    l->spot[3] = 5.0f;
+    l = &ff_constants.light[2];
+    l->position[0] = 0.6f; l->position[2] = 0.8f;
+}
+
 /* The input register a declared v_n reads. */
 static const float *ff_register(v9x_u32 n)
 {
     switch (n) {
     case 0u: return ff_input.position;
+    case 1u: return ff_input.normal;
     case 2u: return ff_input.color[0];
     case 3u: return ff_input.color[1];
     case 4u: return ff_input.texture[0];
@@ -238,8 +303,56 @@ unsigned int v9x_run_d3d_ffvs_tests(void)
     key.fog_distance = V9X_R3D_TNL_FOG_DEPTH;
     ff_compare("exp2-depth", &key);
 
-    /* A lit key is not this slice's. */
+    /* Lit, Direct3D's model. One directional light, a normal, the
+     * material for every term, no specular. */
+    ff_lights();
+    memset(&key, 0, sizeof(key));
+    key.model = V9X_R3D_TNL_MODEL_D3D7;
     key.flags = V9X_R3D_TNL_LIGHTING;
+    key.inputs = V9X_R3D_TNL_IN_NORMAL;
+    key.light_count = 1u;
+    key.light_types = V9X_R3D_TNL_LIGHT_DIRECTIONAL;
+    ff_compare("lit-directional", &key);
+
+    /* Point, spot and directional with specular, a local viewer,
+     * normalisation, colours as the diffuse and specular sources, fog. */
+    key.flags = V9X_R3D_TNL_LIGHTING | V9X_R3D_TNL_SPECULAR |
+                V9X_R3D_TNL_LOCAL_VIEWER | V9X_R3D_TNL_NORMALIZE;
+    key.inputs = V9X_R3D_TNL_IN_NORMAL | V9X_R3D_TNL_IN_COLOR0 |
+                 V9X_R3D_TNL_IN_COLOR1;
+    key.light_count = 3u;
+    key.light_types = V9X_R3D_TNL_LIGHT_POINT |
+                      (V9X_R3D_TNL_LIGHT_SPOT << 2) |
+                      (V9X_R3D_TNL_LIGHT_DIRECTIONAL << 4);
+    key.material_sources = V9X_R3D_TNL_SOURCE_COLOR0 |
+                           (V9X_R3D_TNL_SOURCE_COLOR1 << 2);
+    key.fog_mode = V9X_R3D_TNL_FOG_LINEAR;
+    ff_compare("lit-three-specular", &key);
+
+    /* An infinite viewer; a colour source the vertex lacks (its default);
+     * the point light past its range, and a spot from outside its cone. */
+    key.flags = V9X_R3D_TNL_LIGHTING | V9X_R3D_TNL_SPECULAR;
+    key.inputs = V9X_R3D_TNL_IN_NORMAL;
+    key.material_sources = V9X_R3D_TNL_SOURCE_COLOR1 << 4;
+    key.fog_mode = V9X_R3D_TNL_FOG_NONE;
+    /* A fourth light behind the surface, (0.8, 0, -0.6): n.l < 0, so the
+     * reference adds neither its diffuse nor its specular, though with
+     * the infinite viewer n.h is 0.45. */
+    key.light_count = 4u;
+    key.light_types |= V9X_R3D_TNL_LIGHT_DIRECTIONAL << 6;
+    memset(&ff_constants.light[3], 0, sizeof(ff_constants.light[3]));
+    ff_constants.light[3].position[0] = 0.8f;
+    ff_constants.light[3].position[2] = -0.6f;
+    ff_constants.light[3].diffuse[0] = 0.5f;
+    ff_constants.light[3].specular[0] = 0.9f;
+    ff_constants.light[3].specular[1] = 0.9f;
+    ff_constants.light[0].attenuation[3] = 0.5f;
+    ff_constants.light[1].spot[0] = 0.999f;
+    ff_constants.light[1].spot[1] = 0.998f;
+    ff_compare("lit-out-of-range", &key);
+
+    /* OpenGL's model and two-sided lighting are refused. */
+    key.model = V9X_R3D_TNL_MODEL_GL11;
     memset(&program, 0, sizeof(program));
     program.inst = ff_room;
     program.room = V9X_D3D_FFVS_INSTS;

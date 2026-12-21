@@ -30,9 +30,37 @@
 #define FFVS_R_EYE 0u
 #define FFVS_R_FOG 1u
 
-/* The program's own constants: c90 (log2 e, 0, 0, 0). */
+/* The program's own constants: c90 (log2 e, FLT_MAX, 0, 1) and c91
+ * (1e-20, 0, 0, 0), the floor a light's attenuation denominator is
+ * raised to before its reciprocal (a denominator at or below zero gives
+ * no light, by its mask, rather than an infinity). */
 #define FFVS_C_LOG2E      V9X_D3D_FFVS_DEF_FIRST
+#define FFVS_C_SMALL      (V9X_D3D_FFVS_DEF_FIRST + 1u)
 #define FFVS_LOG2E_BITS   0x3fb8aa3bul     /* 1.442695f */
+#define FFVS_FLT_MAX_BITS 0x7f7ffffful
+#define FFVS_ONE_BITS     0x3f800000ul
+#define FFVS_SMALL_BITS   0x1e3ce508ul     /* 1e-20f */
+
+/* More temporaries, for lighting: the normal, the diffuse sum, the
+ * specular sum, L, two work registers (the second's x the light's
+ * factor), the view vector, H, lit's register and a colour product. */
+#define FFVS_R_NORMAL   2u
+#define FFVS_R_SUM      3u
+#define FFVS_R_SPEC     4u
+#define FFVS_R_L        5u
+#define FFVS_R_WORK     6u
+#define FFVS_R_FACTOR   7u
+#define FFVS_R_VIEW     8u
+#define FFVS_R_HALF     9u
+#define FFVS_R_LIT      10u
+#define FFVS_R_PRODUCT  11u
+#define FFVS_C          V9X_SM_FILE_CONST
+#define FFVS_R          V9X_SM_FILE_TEMP
+#define FFVS_XYZ        0x7u
+/* Swizzles for c90's channels: FLT_MAX y, zero z, one w. */
+#define FFVS_MAX_SWZ    FFVS_YYYY
+#define FFVS_ZERO_SWZ   FFVS_ZZZZ
+#define FFVS_ONE_SWZ    FFVS_WWWW
 
 #define FFVS_XYZW 0xe4u
 #define FFVS_XXXX 0x00u
@@ -112,6 +140,288 @@ static void ffvs_op(FFVS_GEN *g, v9x_u32 op, v9x_u32 dfile, v9x_u32 dindex,
     }
 }
 
+/* mad dst, a, b, c. */
+static void ffvs_mad(FFVS_GEN *g, v9x_u32 dfile, v9x_u32 dindex,
+                     v9x_u32 mask, v9x_u32 afile, v9x_u32 aindex,
+                     v9x_u32 aswz, v9x_u32 bfile, v9x_u32 bindex,
+                     v9x_u32 bswz, v9x_u32 cfile, v9x_u32 cindex,
+                     v9x_u32 cswz)
+{
+    V9X_SM_INST *inst = ffvs_inst(g, V9X_SM_OP_MAD, 3u);
+
+    if (inst == 0) {
+        return;
+    }
+    ffvs_dst(inst, dfile, dindex, mask, 0);
+    ffvs_src(inst, 0u, afile, aindex, aswz, 0);
+    ffvs_src(inst, 1u, bfile, bindex, bswz, 0);
+    ffvs_src(inst, 2u, cfile, cindex, cswz, 0);
+}
+
+/* Shorthands over temporaries and constants. */
+static void ffvs_rr(FFVS_GEN *g, v9x_u32 op, v9x_u32 d, v9x_u32 mask,
+                    v9x_u32 af, v9x_u32 a, v9x_u32 as, int an, v9x_u32 bf,
+                    v9x_u32 b, v9x_u32 bs, int bn)
+{
+    ffvs_op(g, op, FFVS_R, d, mask, 0, af, a, as, an, bf, b, bs, bn, 2u);
+}
+
+static void ffvs_r1(FFVS_GEN *g, v9x_u32 op, v9x_u32 d, v9x_u32 mask,
+                    v9x_u32 af, v9x_u32 a, v9x_u32 as, int an)
+{
+    ffvs_op(g, op, FFVS_R, d, mask, 0, af, a, as, an, 0u, 0u, 0u, 0, 1u);
+}
+
+/* v (xyz) to unit length, a zero vector staying zero: times
+ * min(rsq(v . v), FLT_MAX), so 0 meets FLT_MAX, not infinity. */
+static void ffvs_normalize(FFVS_GEN *g, v9x_u32 v, v9x_u32 work_ch_mask,
+                           v9x_u32 work_swz)
+{
+    ffvs_rr(g, V9X_SM_OP_DP3, FFVS_R_WORK, work_ch_mask, FFVS_R, v,
+            FFVS_XYZW, 0, FFVS_R, v, FFVS_XYZW, 0);
+    ffvs_r1(g, V9X_SM_OP_RSQ, FFVS_R_WORK, work_ch_mask, FFVS_R,
+            FFVS_R_WORK, work_swz, 0);
+    ffvs_rr(g, V9X_SM_OP_MIN, FFVS_R_WORK, work_ch_mask, FFVS_R,
+            FFVS_R_WORK, work_swz, 0, FFVS_C, FFVS_C_LOG2E, FFVS_MAX_SWZ, 0);
+    ffvs_rr(g, V9X_SM_OP_MUL, v, FFVS_XYZ, FFVS_R, v, FFVS_XYZW, 0, FFVS_R,
+            FFVS_R_WORK, work_swz, 0);
+}
+
+/* Where a material term reads (v9x_tnl_term): the front material's
+ * vec4, a vertex colour, or that colour's default when absent. */
+static void ffvs_term(const V9X_R3D_TNL_KEY *key, v9x_u32 term,
+                      v9x_u32 *file, v9x_u32 *index)
+{
+    static const v9x_u32 field[4] = {
+        V9X_R3D_TNL_MF_DIFFUSE, V9X_R3D_TNL_MF_SPECULAR,
+        V9X_R3D_TNL_MF_AMBIENT, V9X_R3D_TNL_MF_EMISSIVE
+    };
+    v9x_u32 source = V9X_R3D_TNL_SOURCE(key->material_sources, term);
+
+    if (source == V9X_R3D_TNL_SOURCE_COLOR0 ||
+        source == V9X_R3D_TNL_SOURCE_COLOR1) {
+        v9x_u32 c = source == V9X_R3D_TNL_SOURCE_COLOR0 ? 0u : 1u;
+
+        if ((key->inputs & (V9X_R3D_TNL_IN_COLOR0 << c)) != 0ul) {
+            *file = V9X_SM_FILE_INPUT;
+            *index = FFVS_V_COLOR0 + c;
+        } else {
+            *file = FFVS_C;
+            *index = V9X_R3D_TNL_VEC4_DEFAULT(c);
+        }
+        return;
+    }
+    *file = FFVS_C;
+    *index = V9X_R3D_TNL_VEC4_MATERIAL(0u) + field[term];
+}
+
+/*
+ * Direct3D's lighting (v9x_tnl_light_face, MODEL_D3D7), branch-free: a
+ * light out of range, with a denominator at or below zero, outside its
+ * cone, facing away or with N.H at or below zero contributes zero through
+ * a 0/1 mask (sge, slt) or lit's zero, as the reference's continue does.
+ * r0 holds the eye position. oD0 the clamped sum with the diffuse
+ * source's alpha, oD1 the clamped specular with alpha 0.
+ */
+static void ffvs_light(FFVS_GEN *g, const V9X_R3D_TNL_KEY *key)
+{
+    v9x_u32 dfile;
+    v9x_u32 dindex;
+    v9x_u32 sfile;
+    v9x_u32 sindex;
+    v9x_u32 afile;
+    v9x_u32 aindex;
+    v9x_u32 efile;
+    v9x_u32 eindex;
+    v9x_u32 i;
+
+    ffvs_term(key, V9X_R3D_TNL_TERM_DIFFUSE, &dfile, &dindex);
+    ffvs_term(key, V9X_R3D_TNL_TERM_SPECULAR, &sfile, &sindex);
+    ffvs_term(key, V9X_R3D_TNL_TERM_AMBIENT, &afile, &aindex);
+    ffvs_term(key, V9X_R3D_TNL_TERM_EMISSIVE, &efile, &eindex);
+
+    /* The eye normal: the normal rows against v1, or zero. */
+    if ((key->inputs & V9X_R3D_TNL_IN_NORMAL) != 0ul) {
+        ffvs_op(g, V9X_SM_OP_M3X3, FFVS_R, FFVS_R_NORMAL, FFVS_XYZ, 0,
+                V9X_SM_FILE_INPUT, FFVS_V_NORMAL, FFVS_XYZW, 0, FFVS_C,
+                V9X_R3D_TNL_VEC4_NORMAL, FFVS_XYZW, 0, 2u);
+        if ((key->flags & V9X_R3D_TNL_NORMALIZE) != 0ul) {
+            ffvs_normalize(g, FFVS_R_NORMAL, 0x1u, FFVS_XXXX);
+        }
+    } else {
+        ffvs_r1(g, V9X_SM_OP_MOV, FFVS_R_NORMAL, FFVS_XYZ, FFVS_C,
+                FFVS_C_LOG2E, FFVS_ZERO_SWZ, 0);
+    }
+
+    /* The view vector: toward the eye from the vertex, or the constant. */
+    if ((key->flags & V9X_R3D_TNL_LOCAL_VIEWER) != 0ul) {
+        ffvs_r1(g, V9X_SM_OP_MOV, FFVS_R_VIEW, FFVS_XYZ, FFVS_R, FFVS_R_EYE,
+                FFVS_XYZW, 1);
+        ffvs_normalize(g, FFVS_R_VIEW, 0x1u, FFVS_XXXX);
+    } else {
+        ffvs_r1(g, V9X_SM_OP_MOV, FFVS_R_VIEW, FFVS_XYZ, FFVS_C,
+                V9X_R3D_TNL_VEC4_VIEWER, FFVS_XYZW, 0);
+    }
+
+    /* sum = emissive + ambient x scene ambient; specular 0. */
+    ffvs_mad(g, FFVS_R, FFVS_R_SUM, FFVS_XYZ, afile, aindex, FFVS_XYZW,
+             FFVS_C, V9X_R3D_TNL_VEC4_SCENE_AMBIENT, FFVS_XYZW, efile,
+             eindex, FFVS_XYZW);
+    ffvs_r1(g, V9X_SM_OP_MOV, FFVS_R_SPEC, FFVS_XYZ, FFVS_C, FFVS_C_LOG2E,
+            FFVS_ZERO_SWZ, 0);
+
+    for (i = 0u; i < key->light_count; ++i) {
+        v9x_u32 base = V9X_R3D_TNL_VEC4_LIGHT(i);
+        v9x_u32 type = V9X_R3D_TNL_LIGHT_TYPE(key->light_types, i);
+        v9x_u32 att = base + V9X_R3D_TNL_LF_ATTENUATION;
+        v9x_u32 spot = base + V9X_R3D_TNL_LF_SPOT;
+
+        if (type == V9X_R3D_TNL_LIGHT_DIRECTIONAL) {
+            ffvs_r1(g, V9X_SM_OP_MOV, FFVS_R_L, FFVS_XYZ, FFVS_C,
+                    base + V9X_R3D_TNL_LF_POSITION, FFVS_XYZW, 0);
+            ffvs_r1(g, V9X_SM_OP_MOV, FFVS_R_FACTOR, 0x1u, FFVS_C,
+                    FFVS_C_LOG2E, FFVS_ONE_SWZ, 0);
+        } else {
+            /* L = position - eye; d = 1 / rsq; L to unit length. */
+            ffvs_rr(g, V9X_SM_OP_ADD, FFVS_R_L, FFVS_XYZ, FFVS_C,
+                    base + V9X_R3D_TNL_LF_POSITION, FFVS_XYZW, 0, FFVS_R,
+                    FFVS_R_EYE, FFVS_XYZW, 1);
+            ffvs_rr(g, V9X_SM_OP_DP3, FFVS_R_WORK, 0x1u, FFVS_R, FFVS_R_L,
+                    FFVS_XYZW, 0, FFVS_R, FFVS_R_L, FFVS_XYZW, 0);
+            ffvs_r1(g, V9X_SM_OP_RSQ, FFVS_R_WORK, 0x2u, FFVS_R,
+                    FFVS_R_WORK, FFVS_XXXX, 0);
+            ffvs_rr(g, V9X_SM_OP_MIN, FFVS_R_WORK, 0x2u, FFVS_R,
+                    FFVS_R_WORK, FFVS_YYYY, 0, FFVS_C, FFVS_C_LOG2E,
+                    FFVS_MAX_SWZ, 0);
+            ffvs_rr(g, V9X_SM_OP_MUL, FFVS_R_L, FFVS_XYZ, FFVS_R, FFVS_R_L,
+                    FFVS_XYZW, 0, FFVS_R, FFVS_R_WORK, FFVS_YYYY, 0);
+            ffvs_r1(g, V9X_SM_OP_RCP, FFVS_R_WORK, 0x4u, FFVS_R,
+                    FFVS_R_WORK, FFVS_YYYY, 0);
+            /* In range: range >= d. */
+            ffvs_rr(g, V9X_SM_OP_SGE, FFVS_R_WORK, 0x8u, FFVS_C, att,
+                    FFVS_WWWW, 0, FFVS_R, FFVS_R_WORK, FFVS_ZZZZ, 0);
+            /* denom = (a2 d + a1) d + a0; valid = 0 < denom. */
+            ffvs_mad(g, FFVS_R, FFVS_R_FACTOR, 0x1u, FFVS_C, att, FFVS_ZZZZ,
+                     FFVS_R, FFVS_R_WORK, FFVS_ZZZZ, FFVS_C, att, FFVS_YYYY);
+            ffvs_mad(g, FFVS_R, FFVS_R_FACTOR, 0x1u, FFVS_R, FFVS_R_FACTOR,
+                     FFVS_XXXX, FFVS_R, FFVS_R_WORK, FFVS_ZZZZ, FFVS_C, att,
+                     FFVS_XXXX);
+            ffvs_rr(g, V9X_SM_OP_SLT, FFVS_R_FACTOR, 0x2u, FFVS_C,
+                    FFVS_C_LOG2E, FFVS_ZERO_SWZ, 0, FFVS_R, FFVS_R_FACTOR,
+                    FFVS_XXXX, 0);
+            ffvs_rr(g, V9X_SM_OP_MAX, FFVS_R_FACTOR, 0x1u, FFVS_R,
+                    FFVS_R_FACTOR, FFVS_XXXX, 0, FFVS_C, FFVS_C_SMALL,
+                    FFVS_XXXX, 0);
+            ffvs_r1(g, V9X_SM_OP_RCP, FFVS_R_FACTOR, 0x1u, FFVS_R,
+                    FFVS_R_FACTOR, FFVS_XXXX, 0);
+            ffvs_rr(g, V9X_SM_OP_MUL, FFVS_R_FACTOR, 0x1u, FFVS_R,
+                    FFVS_R_FACTOR, FFVS_XXXX, 0, FFVS_R, FFVS_R_FACTOR,
+                    FFVS_YYYY, 0);
+            ffvs_rr(g, V9X_SM_OP_MUL, FFVS_R_FACTOR, 0x1u, FFVS_R,
+                    FFVS_R_FACTOR, FFVS_XXXX, 0, FFVS_R, FFVS_R_WORK,
+                    FFVS_WWWW, 0);
+            if (type == V9X_R3D_TNL_LIGHT_SPOT) {
+                /* rho = -(L . axis); t = (rho - spot.y) spot.w;
+                 * p = t^falloff where t > 0 (lit); inside = rho > spot.y;
+                 * full = rho > spot.x; spot = p inside + full (1 - it). */
+                ffvs_rr(g, V9X_SM_OP_DP3, FFVS_R_WORK, 0x1u, FFVS_R,
+                        FFVS_R_L, FFVS_XYZW, 0, FFVS_C,
+                        base + V9X_R3D_TNL_LF_DIRECTION, FFVS_XYZW, 0);
+                ffvs_rr(g, V9X_SM_OP_ADD, FFVS_R_LIT, 0x2u, FFVS_R,
+                        FFVS_R_WORK, FFVS_XXXX, 1, FFVS_C, spot, FFVS_YYYY,
+                        1);
+                ffvs_rr(g, V9X_SM_OP_MUL, FFVS_R_LIT, 0x2u, FFVS_R,
+                        FFVS_R_LIT, FFVS_YYYY, 0, FFVS_C, spot, FFVS_WWWW,
+                        0);
+                ffvs_r1(g, V9X_SM_OP_MOV, FFVS_R_LIT, 0x1u, FFVS_C,
+                        FFVS_C_LOG2E, FFVS_ONE_SWZ, 0);
+                ffvs_r1(g, V9X_SM_OP_MOV, FFVS_R_LIT, 0x8u, FFVS_C, spot,
+                        FFVS_ZZZZ, 0);
+                ffvs_r1(g, V9X_SM_OP_LIT, FFVS_R_LIT, 0xfu, FFVS_R,
+                        FFVS_R_LIT, FFVS_XYZW, 0);
+                ffvs_rr(g, V9X_SM_OP_SLT, FFVS_R_WORK, 0x2u, FFVS_C, spot,
+                        FFVS_YYYY, 0, FFVS_R, FFVS_R_WORK, FFVS_XXXX, 1);
+                ffvs_rr(g, V9X_SM_OP_MUL, FFVS_R_LIT, 0x4u, FFVS_R,
+                        FFVS_R_LIT, FFVS_ZZZZ, 0, FFVS_R, FFVS_R_WORK,
+                        FFVS_YYYY, 0);
+                ffvs_rr(g, V9X_SM_OP_SLT, FFVS_R_WORK, 0x4u, FFVS_C, spot,
+                        FFVS_XXXX, 0, FFVS_R, FFVS_R_WORK, FFVS_XXXX, 1);
+                ffvs_rr(g, V9X_SM_OP_ADD, FFVS_R_WORK, 0x8u, FFVS_C,
+                        FFVS_C_LOG2E, FFVS_ONE_SWZ, 0, FFVS_R, FFVS_R_LIT,
+                        FFVS_ZZZZ, 1);
+                ffvs_mad(g, FFVS_R, FFVS_R_LIT, 0x4u, FFVS_R, FFVS_R_WORK,
+                         FFVS_ZZZZ, FFVS_R, FFVS_R_WORK, FFVS_WWWW, FFVS_R,
+                         FFVS_R_LIT, FFVS_ZZZZ);
+                ffvs_rr(g, V9X_SM_OP_MUL, FFVS_R_FACTOR, 0x1u, FFVS_R,
+                        FFVS_R_FACTOR, FFVS_XXXX, 0, FFVS_R, FFVS_R_LIT,
+                        FFVS_ZZZZ, 0);
+            }
+        }
+
+        /* sum += factor x light ambient x ambient source. */
+        ffvs_rr(g, V9X_SM_OP_MUL, FFVS_R_PRODUCT, FFVS_XYZ, FFVS_C,
+                base + V9X_R3D_TNL_LF_AMBIENT, FFVS_XYZW, 0, afile, aindex,
+                FFVS_XYZW, 0);
+        ffvs_mad(g, FFVS_R, FFVS_R_SUM, FFVS_XYZ, FFVS_R, FFVS_R_PRODUCT,
+                 FFVS_XYZW, FFVS_R, FFVS_R_FACTOR, FFVS_XXXX, FFVS_R,
+                 FFVS_R_SUM, FFVS_XYZW);
+        /* n.l, kept where above 0: r6.x factor n.l, r6.y the mask. */
+        ffvs_rr(g, V9X_SM_OP_DP3, FFVS_R_WORK, 0x1u, FFVS_R, FFVS_R_NORMAL,
+                FFVS_XYZW, 0, FFVS_R, FFVS_R_L, FFVS_XYZW, 0);
+        ffvs_rr(g, V9X_SM_OP_SLT, FFVS_R_WORK, 0x2u, FFVS_C, FFVS_C_LOG2E,
+                FFVS_ZERO_SWZ, 0, FFVS_R, FFVS_R_WORK, FFVS_XXXX, 0);
+        ffvs_rr(g, V9X_SM_OP_MUL, FFVS_R_WORK, 0x1u, FFVS_R, FFVS_R_WORK,
+                FFVS_XXXX, 0, FFVS_R, FFVS_R_WORK, FFVS_YYYY, 0);
+        ffvs_rr(g, V9X_SM_OP_MUL, FFVS_R_WORK, 0x1u, FFVS_R, FFVS_R_WORK,
+                FFVS_XXXX, 0, FFVS_R, FFVS_R_FACTOR, FFVS_XXXX, 0);
+        ffvs_rr(g, V9X_SM_OP_MUL, FFVS_R_PRODUCT, FFVS_XYZ, FFVS_C,
+                base + V9X_R3D_TNL_LF_DIFFUSE, FFVS_XYZW, 0, dfile, dindex,
+                FFVS_XYZW, 0);
+        ffvs_mad(g, FFVS_R, FFVS_R_SUM, FFVS_XYZ, FFVS_R, FFVS_R_PRODUCT,
+                 FFVS_XYZW, FFVS_R, FFVS_R_WORK, FFVS_XXXX, FFVS_R,
+                 FFVS_R_SUM, FFVS_XYZW);
+
+        if ((key->flags & V9X_R3D_TNL_SPECULAR) != 0ul) {
+            /* H = unit(L + view); (n.h)^power where n.h > 0 (lit), times
+             * the factor and the n.l mask. */
+            ffvs_rr(g, V9X_SM_OP_ADD, FFVS_R_HALF, FFVS_XYZ, FFVS_R,
+                    FFVS_R_L, FFVS_XYZW, 0, FFVS_R, FFVS_R_VIEW, FFVS_XYZW,
+                    0);
+            ffvs_normalize(g, FFVS_R_HALF, 0x4u, FFVS_ZZZZ);
+            ffvs_rr(g, V9X_SM_OP_DP3, FFVS_R_LIT, 0x2u, FFVS_R,
+                    FFVS_R_NORMAL, FFVS_XYZW, 0, FFVS_R, FFVS_R_HALF,
+                    FFVS_XYZW, 0);
+            ffvs_r1(g, V9X_SM_OP_MOV, FFVS_R_LIT, 0x1u, FFVS_C,
+                    FFVS_C_LOG2E, FFVS_ONE_SWZ, 0);
+            ffvs_r1(g, V9X_SM_OP_MOV, FFVS_R_LIT, 0x8u, FFVS_C,
+                    V9X_R3D_TNL_VEC4_MATERIAL(0u) + V9X_R3D_TNL_MF_POWER,
+                    FFVS_XXXX, 0);
+            ffvs_r1(g, V9X_SM_OP_LIT, FFVS_R_LIT, 0xfu, FFVS_R, FFVS_R_LIT,
+                    FFVS_XYZW, 0);
+            ffvs_rr(g, V9X_SM_OP_MUL, FFVS_R_LIT, 0x4u, FFVS_R, FFVS_R_LIT,
+                    FFVS_ZZZZ, 0, FFVS_R, FFVS_R_FACTOR, FFVS_XXXX, 0);
+            ffvs_rr(g, V9X_SM_OP_MUL, FFVS_R_LIT, 0x4u, FFVS_R, FFVS_R_LIT,
+                    FFVS_ZZZZ, 0, FFVS_R, FFVS_R_WORK, FFVS_YYYY, 0);
+            ffvs_rr(g, V9X_SM_OP_MUL, FFVS_R_PRODUCT, FFVS_XYZ, FFVS_C,
+                    base + V9X_R3D_TNL_LF_SPECULAR, FFVS_XYZW, 0, sfile,
+                    sindex, FFVS_XYZW, 0);
+            ffvs_mad(g, FFVS_R, FFVS_R_SPEC, FFVS_XYZ, FFVS_R,
+                     FFVS_R_PRODUCT, FFVS_XYZW, FFVS_R, FFVS_R_LIT,
+                     FFVS_ZZZZ, FFVS_R, FFVS_R_SPEC, FFVS_XYZW);
+        }
+    }
+
+    /* The alphas: the diffuse source's, and 0. Then out, clamped. */
+    ffvs_op(g, V9X_SM_OP_MOV, FFVS_R, FFVS_R_SUM, 0x8u, 0, dfile, dindex,
+            FFVS_XYZW, 0, 0u, 0u, 0u, 0, 1u);
+    ffvs_r1(g, V9X_SM_OP_MOV, FFVS_R_SPEC, 0x8u, FFVS_C, FFVS_C_LOG2E,
+            FFVS_ZERO_SWZ, 0);
+    ffvs_op(g, V9X_SM_OP_MOV, V9X_SM_FILE_ATTROUT, 0u, 0xfu, 1, FFVS_R,
+            FFVS_R_SUM, FFVS_XYZW, 0, 0u, 0u, 0u, 0, 1u);
+    ffvs_op(g, V9X_SM_OP_MOV, V9X_SM_FILE_ATTROUT, 1u, 0xfu, 1, FFVS_R,
+            FFVS_R_SPEC, FFVS_XYZW, 0, 0u, 0u, 0u, 0, 1u);
+}
+
 v9x_status v9x_d3d_ffvs_build(const V9X_R3D_TNL_KEY *key,
                               V9X_SM_PROGRAM *program)
 {
@@ -123,7 +433,9 @@ v9x_status v9x_d3d_ffvs_build(const V9X_R3D_TNL_KEY *key,
 
     if (key == 0 || program == 0 || program->inst == 0 ||
         v9x_r3d_tnl_key_check(key) != V9X_STATUS_OK ||
-        (key->flags & V9X_R3D_TNL_LIGHTING) != 0ul) {
+        ((key->flags & V9X_R3D_TNL_LIGHTING) != 0ul &&
+         (key->model != V9X_R3D_TNL_MODEL_D3D7 ||
+          (key->flags & V9X_R3D_TNL_TWO_SIDED) != 0ul))) {
         return V9X_STATUS_UNSUPPORTED;
     }
     g->program = program;
@@ -136,6 +448,10 @@ v9x_status v9x_d3d_ffvs_build(const V9X_R3D_TNL_KEY *key,
 
     /* The inputs the key reads. */
     ffvs_dcl(g, FFVS_V_POSITION, FFVS_USAGE_POSITION, 0u);
+    if ((key->flags & V9X_R3D_TNL_LIGHTING) != 0ul &&
+        (key->inputs & V9X_R3D_TNL_IN_NORMAL) != 0ul) {
+        ffvs_dcl(g, FFVS_V_NORMAL, FFVS_USAGE_NORMAL, 0u);
+    }
     for (c = 0u; c < 2u; ++c) {
         if ((key->inputs & (V9X_R3D_TNL_IN_COLOR0 << c)) != 0ul) {
             ffvs_dcl(g, FFVS_V_COLOR0 + c, FFVS_USAGE_COLOR, c);
@@ -144,26 +460,47 @@ v9x_status v9x_d3d_ffvs_build(const V9X_R3D_TNL_KEY *key,
     for (unit = 0u; unit < key->texture_count; ++unit) {
         ffvs_dcl(g, FFVS_V_TEXTURE0 + unit, FFVS_USAGE_TEXCOORD, unit);
     }
-    /* def c90, log2 e, 0, 0, 0 */
+    /* def c90, log2 e, FLT_MAX, 0, 1; def c91, 1e-20, 0, 0, 0 */
     def = ffvs_inst(g, V9X_SM_OP_DEF, 0u);
     if (def != 0) {
         ffvs_dst(def, V9X_SM_FILE_CONST, FFVS_C_LOG2E, 0xfu, 0);
         def->imm[0] = FFVS_LOG2E_BITS;
+        def->imm[1] = FFVS_FLT_MAX_BITS;
+        def->imm[3] = FFVS_ONE_BITS;
+    }
+    def = ffvs_inst(g, V9X_SM_OP_DEF, 0u);
+    if (def != 0) {
+        ffvs_dst(def, V9X_SM_FILE_CONST, FFVS_C_SMALL, 0xfu, 0);
+        def->imm[0] = FFVS_SMALL_BITS;
     }
 
     /* m4x4 oPos, v0, c[MVP] */
     ffvs_op(g, V9X_SM_OP_M4X4, V9X_SM_FILE_RASTOUT, FFVS_POS, 0xfu, 0,
             V9X_SM_FILE_INPUT, FFVS_V_POSITION, FFVS_XYZW, 0,
             V9X_SM_FILE_CONST, V9X_R3D_TNL_VEC4_MVP, FFVS_XYZW, 0, 2u);
+    /* The eye position, for lighting and fog. */
+    if ((key->flags & V9X_R3D_TNL_LIGHTING) != 0ul ||
+        key->fog_mode != V9X_R3D_TNL_FOG_NONE) {
+        ffvs_op(g, V9X_SM_OP_M4X4, V9X_SM_FILE_TEMP, FFVS_R_EYE, 0xfu, 0,
+                V9X_SM_FILE_INPUT, FFVS_V_POSITION, FFVS_XYZW, 0,
+                V9X_SM_FILE_CONST, V9X_R3D_TNL_VEC4_MODEL_VIEW, FFVS_XYZW,
+                0, 2u);
+    }
 
-    /* mov_sat oD_c, v_c or the default. */
-    for (c = 0u; c < 2u; ++c) {
-        int present = (key->inputs & (V9X_R3D_TNL_IN_COLOR0 << c)) != 0ul;
+    if ((key->flags & V9X_R3D_TNL_LIGHTING) != 0ul) {
+        ffvs_light(g, key);
+    } else {
+        /* mov_sat oD_c, v_c or the default. */
+        for (c = 0u; c < 2u; ++c) {
+            int present =
+                (key->inputs & (V9X_R3D_TNL_IN_COLOR0 << c)) != 0ul;
 
-        ffvs_op(g, V9X_SM_OP_MOV, V9X_SM_FILE_ATTROUT, c, 0xfu, 1,
-                present ? V9X_SM_FILE_INPUT : V9X_SM_FILE_CONST,
-                present ? FFVS_V_COLOR0 + c : V9X_R3D_TNL_VEC4_DEFAULT(c),
-                FFVS_XYZW, 0, 0u, 0u, 0u, 0, 1u);
+            ffvs_op(g, V9X_SM_OP_MOV, V9X_SM_FILE_ATTROUT, c, 0xfu, 1,
+                    present ? V9X_SM_FILE_INPUT : V9X_SM_FILE_CONST,
+                    present ? FFVS_V_COLOR0 + c
+                            : V9X_R3D_TNL_VEC4_DEFAULT(c),
+                    FFVS_XYZW, 0, 0u, 0u, 0u, 0, 1u);
+        }
     }
 
     /* The texture sets: passed, or through their matrix. */
@@ -184,10 +521,6 @@ v9x_status v9x_d3d_ffvs_build(const V9X_R3D_TNL_KEY *key,
     if (key->fog_mode != V9X_R3D_TNL_FOG_NONE) {
         v9x_u32 fog = V9X_R3D_TNL_VEC4_FOG;
 
-        ffvs_op(g, V9X_SM_OP_M4X4, V9X_SM_FILE_TEMP, FFVS_R_EYE, 0xfu, 0,
-                V9X_SM_FILE_INPUT, FFVS_V_POSITION, FFVS_XYZW, 0,
-                V9X_SM_FILE_CONST, V9X_R3D_TNL_VEC4_MODEL_VIEW, FFVS_XYZW,
-                0, 2u);
         if (key->fog_distance == V9X_R3D_TNL_FOG_RANGE) {
             /* dp3 r1.x, r0, r0; rsq r1.x, r1.x; rcp r1.x, r1.x */
             ffvs_op(g, V9X_SM_OP_DP3, V9X_SM_FILE_TEMP, FFVS_R_FOG, 0x1u, 0,

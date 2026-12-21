@@ -13,7 +13,11 @@
  * reads it. Its outputs are oPos, oD0, oD1 (each colour clamped to 0..1),
  * oT0-oT1 and oFog (1 when the key has no fog).
  *
- * This slice takes keys without lighting; a lit key is refused.
+ * Lighting is Direct3D's (MODEL_D3D7): point, spot and directional lights,
+ * material sources, specular, a local or infinite viewer, normalisation.
+ * OpenGL's model and two-sided lighting are refused (the D3D front end
+ * makes neither). The spot falloff and the specular power go through
+ * lit, which holds its power to +-127.9961 where the reference does not.
  */
 #ifndef VELOCITY9X_D3D_FFVS_H
 #define VELOCITY9X_D3D_FFVS_H
@@ -25,11 +29,12 @@
 
 #define V9X_D3D_FFVS_DEF_FIRST V9X_R3D_TNL_VEC4S
 /* Instructions the longest key takes, with room. */
-#define V9X_D3D_FFVS_INSTS     64u
+#define V9X_D3D_FFVS_INSTS     384u
 
 /* key into program (its inst pointing at room for V9X_D3D_FFVS_INSTS).
  * V9X_STATUS_OK, or V9X_STATUS_UNSUPPORTED for a key this does not build
- * (lit, or one that fails v9x_r3d_tnl_key_check). */
+ * (OpenGL's model or two-sided lighting, or one that fails
+ * v9x_r3d_tnl_key_check). */
 v9x_status v9x_d3d_ffvs_build(const V9X_R3D_TNL_KEY *key,
                               V9X_SM_PROGRAM *program);
 
