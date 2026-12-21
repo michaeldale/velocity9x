@@ -4053,7 +4053,7 @@ DWORD __stdcall V9xD3dContextDestroy(V9X_D3DHAL_CONTEXTDESTROYDATA *data)
         V9X_VP_STATE *vp = (V9X_VP_STATE *)context->vp;
 
         v9x_d3d_ddi7_log("vp-summary", vp->refused, vp->full,
-                         vp->decl_valid, vp->current);
+                         v9x_vp_decls_parsed(vp), vp->current);
         (void)VirtualFree(vp, 0ul, MEM_RELEASE);
     }
     context->vp = 0;
@@ -11680,7 +11680,7 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
              * 1,000 lines, which 3DMark03 has used before its first game
              * test. Program: the parse status, its token position, the
              * version (0 for a fixed-function build). Declaration: the
-             * slot, FVF, parsed set and declarations with no slot.
+             * slot, FVF, parsed count and declarations with no slot.
              * Inputs: the input, the element count, the first two
              * elements' usage and index. */
             if (kind == 0ul) {
@@ -11692,7 +11692,8 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
             } else if (kind == 1ul) {
                 v9x_d3d_log_line(V9X_D3D_DDI7_LOG, "dx9-vs-decl",
                                  vp->current,
-                                 vp->fvf, vp->decl_valid, vp->full);
+                                 vp->fvf, v9x_vp_decls_parsed(vp),
+                                 vp->full);
             } else {
                 v9x_d3d_log_line(
                     V9X_D3D_DDI7_LOG, "dx9-vs-why", vs->inputs.missing,

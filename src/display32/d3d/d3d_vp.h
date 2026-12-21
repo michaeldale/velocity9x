@@ -163,7 +163,10 @@ v9x_u32 v9x_vp_index_range(v9x_u32 buffer_bytes, v9x_u32 index_bytes,
  * time. A stream SETSTREAMSOURCEUM bound reads the DP2 call's own vertices
  * (its bit in stream_user).
  */
-#define V9X_VP_DECLS 32u
+/* Declarations kept: 3DMark03 makes at least 197 (31 kept and 165 with no
+ * slot at 32, the t630, docs\decisions\2026-12-21-gcn-hwvp-claim-first-
+ * 3dmark03.md). */
+#define V9X_VP_DECLS 256u
 #define V9X_VP_NONE  0xFFFFFFFFul
 /* Vertex shader functions kept, and the tokens each may have: a vs_1_1's
  * 128 instructions at up to five tokens, its declarations, defs and
@@ -180,7 +183,7 @@ typedef struct v9x_vp_state {
     v9x_u32 index_handle;
     v9x_u32 index_bytes;
     v9x_u32 decl_handle[V9X_VP_DECLS];  /* 0: a free slot */
-    v9x_u32 decl_valid;                 /* bit k: decls[k] parsed */
+    v9x_u8 decl_parsed[V9X_VP_DECLS];   /* 1: decls[k] parsed */
     V9X_VP_DECL decls[V9X_VP_DECLS];
     v9x_u32 current;                    /* slot, or NONE for an FVF */
     v9x_u32 fvf;                        /* the FVF when current is NONE */
@@ -264,6 +267,9 @@ const V9X_VP_DECL *v9x_vp_current_decl(const V9X_VP_STATE *state);
  * NORMAL, PSIZE, COLOR0, COLOR1, TEXCOORD0-7 by their sizes.
  * V9X_VP_UNSUPPORTED for a position the FVF does not define. */
 v9x_u32 v9x_vp_fvf_decl(v9x_u32 fvf, V9X_VP_DECL *out);
+
+/* How many declaration slots hold a parsed declaration, for the logs. */
+v9x_u32 v9x_vp_decls_parsed(const V9X_VP_STATE *state);
 
 /*
  * Step 3, for vertices the runtime has already transformed (software

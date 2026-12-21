@@ -748,10 +748,10 @@ void v9x_vp_state_init(V9X_VP_STATE *state)
     state->index_bytes = 0u;
     for (index = 0u; index < V9X_VP_DECLS; ++index) {
         state->decl_handle[index] = 0u;
+        state->decl_parsed[index] = 0u;
         state->decls[index].count = 0u;
         state->decls[index].streams_used = 0ul;
     }
-    state->decl_valid = 0ul;
     state->current = V9X_VP_NONE;
     state->fvf = 0u;
     state->fvf_decl_for = 0u;
@@ -1095,12 +1095,12 @@ static v9x_u32 v9x_vp_create_decls(V9X_VP_STATE *state, v9x_u32 count,
             ++state->full;
         } else {
             state->decl_handle[slot] = handle;
-            state->decl_valid &= ~(1ul << slot);
+            state->decl_parsed[slot] = 0u;
             /* The parser takes the count and the elements: the entry
              * less its handle. */
             if (v9x_vp_decl_parse(payload + at + 4u, size - 4u,
                                   &state->decls[slot]) == V9X_VP_OK) {
-                state->decl_valid |= 1ul << slot;
+                state->decl_parsed[slot] = 1u;
             }
         }
         at += size;
@@ -1144,11 +1144,11 @@ static v9x_u32 v9x_vp_create_shaders(V9X_VP_STATE *state, v9x_u32 count,
             ++state->full;
         } else {
             state->decl_handle[slot] = handle;
-            state->decl_valid &= ~(1ul << slot);
+            state->decl_parsed[slot] = 0u;
             if (v9x_vp_decl_parse_dx8(payload + at + V9X_VP_SHADER_HEAD,
                                       decl_bytes, &state->decls[slot],
                                       &constants) == V9X_VP_OK) {
-                state->decl_valid |= 1ul << slot;
+                state->decl_parsed[slot] = 1u;
             }
         }
         at += V9X_VP_SHADER_HEAD + decl_bytes + code_bytes;
@@ -1280,7 +1280,7 @@ v9x_u32 v9x_vp_record(V9X_VP_STATE *state, v9x_u32 op, v9x_u32 count,
             slot = v9x_vp_decl_slot(state, word0, 0);
             if (slot != V9X_VP_NONE && word0 != 0u) {
                 state->decl_handle[slot] = 0u;
-                state->decl_valid &= ~(1ul << slot);
+                state->decl_parsed[slot] = 0u;
                 if (state->current == slot) {
                     state->current = V9X_VP_NONE;
                 }
@@ -1340,10 +1340,21 @@ const V9X_VP_DECL *v9x_vp_current_decl(const V9X_VP_STATE *state)
         return &state->fvf_decl;
     }
     if (state == 0 || state->current >= V9X_VP_DECLS ||
-        (state->decl_valid & (1ul << state->current)) == 0ul) {
+        state->decl_parsed[state->current] == 0u) {
         return 0;
     }
     return &state->decls[state->current];
+}
+
+v9x_u32 v9x_vp_decls_parsed(const V9X_VP_STATE *state)
+{
+    v9x_u32 slot;
+    v9x_u32 count = 0u;
+
+    for (slot = 0u; state != 0 && slot < V9X_VP_DECLS; ++slot) {
+        count += state->decl_parsed[slot];
+    }
+    return count;
 }
 
 v9x_u32 v9x_vp_index_range(v9x_u32 buffer_bytes, v9x_u32 index_bytes,
