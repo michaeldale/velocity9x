@@ -337,4 +337,39 @@ v9x_u32 v9x_sm_run(const V9X_SM_PROGRAM *program,
                    const V9X_SM_QUAD *quad, v9x_sm_sample_fn sample,
                    void *user, V9X_SM_RESULT *result);
 
+/*
+ * The vertex shader reference (host only, d3d_shader9_vs_ref.c): a 1.1
+ * vertex shader over one vertex, which the GCN translator (vi_vs.h) is
+ * held to. Its inputs v0-v15 as the declaration fetched them; its
+ * outputs, each bit of written one register the program wrote (oPos 0,
+ * oFog 1, oPts 2, oD0-oD1 3-4, oT0-oT7 5-12). Constants are c_count
+ * registers; any other index, a relative one included, reads 0.
+ */
+#define V9X_SM_VS_INPUTS      16u
+#define V9X_SM_VS_WROTE_POS   0x001u
+#define V9X_SM_VS_WROTE_FOG   0x002u
+#define V9X_SM_VS_WROTE_PTS   0x004u
+#define V9X_SM_VS_WROTE_D0    0x008u
+#define V9X_SM_VS_WROTE_T0    0x020u
+
+typedef struct v9x_sm_vs_input {
+    float v[V9X_SM_VS_INPUTS][4];
+} V9X_SM_VS_INPUT;
+
+typedef struct v9x_sm_vs_output {
+    float pos[4];
+    float fog;
+    float pts;
+    float d[2][4];
+    float t[8][4];
+    v9x_u32 written;
+} V9X_SM_VS_OUTPUT;
+
+/* Run program, a vs_1_1, on input. V9X_SM_OK, or V9X_SM_UNSUPPORTED for a
+ * program it does not run (another version, an op vs_1_1 lacks). */
+v9x_u32 v9x_sm_run_vs(const V9X_SM_PROGRAM *program,
+                      const V9X_SM_CONSTANTS *constants,
+                      const V9X_SM_VS_INPUT *input,
+                      V9X_SM_VS_OUTPUT *output);
+
 #endif

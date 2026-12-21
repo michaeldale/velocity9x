@@ -23,7 +23,14 @@ On the t630, V9XD9 passes all 158 rows, and 112,599 of 3DMark03's
 shader draws went in place
 ([record](../decisions/2026-12-21-gcn-hwvp-step3-fetch-wired.md)).
 Table fog, small viewports and z off [0, 1] (33,189 draws) still go the
-CPU way. Claims about the tree cite
+CPU way. Since then the in-place path clips z on the GPU and takes large
+draws in pieces ([record](../decisions/2026-12-21-gcn-driver-cut.md)).
+Step 4 has started: its first slice, the vs_1_1 reference interpreter
+(`v9x_sm_run_vs`, `d3d_shader9_vs_ref.c`), is on main with host tests.
+The translator is next. It is written beside `vi_ps20.c` rather than
+lifting that translator's helpers first, so the shipping pixel path is
+not refactored before a second user exists; the lift is owed once both
+are tested. Claims about the tree cite
 files at `76f7bc5a`. Claims about the hardware or the runtime that nothing
 here has measured are marked **unmeasured**. Five decisions are owed
 (end of the plan).
