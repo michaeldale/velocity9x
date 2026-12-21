@@ -1626,6 +1626,112 @@ static void test_tl_indexed(void)
     CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_INVALID_ARGUMENT);
 }
 
+/* A stream with a shadow (vi_3d.h): a SET packet that would change
+ * nothing the shadow knows is not built, any new value builds the whole
+ * packet, a register written twice in a stream is tracked in order, a
+ * zeroed or forgotten shadow knows nothing, and registers past it are
+ * always written. Then two identical draws: the second builds a fraction,
+ * ends with its draw, and a new vertex address brings its user data
+ * back. */
+static struct v9x_vi_pm4_shadow shadow_regs;
+
+static void test_pm4_shadow(void)
+{
+    struct v9x_vi_pm4 stream;
+    struct v9x_vi_tl_draw draw;
+    v9x_u32 two[2];
+    v9x_u32 first;
+    v9x_u32 at;
+    int pass;
+
+    two[0] = 1ul;
+    two[1] = 2ul;
+    /* Zeroed: knows nothing, learns nothing. */
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.shadow = &shadow_regs;
+    v9x_vi_pm4_set_context(&stream, 0xa010ul, two, 2ul);
+    v9x_vi_pm4_set_context(&stream, 0xa010ul, two, 2ul);
+    CHECK(stream.count == 8ul);
+
+    v9x_vi_pm4_shadow_forget(&shadow_regs);
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.shadow = &shadow_regs;
+    v9x_vi_pm4_set_context(&stream, 0xa010ul, two, 2ul);
+    v9x_vi_pm4_set_sh(&stream, 0x2c05ul, two, 1ul);
+    CHECK(stream.count == 7ul);
+    CHECK(buffer[0] == V9X_VI_PACKET3(V9X_VI_P3_SET_CONTEXT_REG, 2ul));
+    CHECK(buffer[1] == 0x10ul && buffer[2] == 1ul && buffer[3] == 2ul);
+    /* The same again: nothing built. */
+    v9x_vi_pm4_set_context(&stream, 0xa010ul, two, 2ul);
+    v9x_vi_pm4_set_sh(&stream, 0x2c05ul, two, 1ul);
+    CHECK(stream.count == 7ul);
+    /* Context and SH spaces apart: the same offset in the other space is
+     * new. */
+    v9x_vi_pm4_set_sh(&stream, 0x2c10ul, two, 1ul);
+    CHECK(stream.count == 10ul);
+    /* One value new: the whole packet. */
+    two[1] = 3ul;
+    v9x_vi_pm4_set_context(&stream, 0xa010ul, two, 2ul);
+    CHECK(stream.count == 14ul);
+    CHECK(buffer[12] == 1ul && buffer[13] == 3ul);
+    /* Written to 9 and back to 1 in one stream: both built. */
+    two[0] = 9ul;
+    v9x_vi_pm4_set_context(&stream, 0xa010ul, two, 1ul);
+    two[0] = 1ul;
+    v9x_vi_pm4_set_context(&stream, 0xa010ul, two, 1ul);
+    CHECK(stream.count == 20ul);
+    v9x_vi_pm4_set_context(&stream, 0xa010ul, two, 1ul);
+    CHECK(stream.count == 20ul);
+    /* Past the shadow: always built. */
+    v9x_vi_pm4_set_context(&stream, 0xa000ul + V9X_VI_PM4_SHADOW_REGS - 1ul,
+                           two, 2ul);
+    v9x_vi_pm4_set_context(&stream, 0xa000ul + V9X_VI_PM4_SHADOW_REGS - 1ul,
+                           two, 2ul);
+    CHECK(stream.count == 28ul);
+    /* Forgotten: built again. */
+    v9x_vi_pm4_shadow_forget(&shadow_regs);
+    v9x_vi_pm4_set_context(&stream, 0xa010ul, two, 1ul);
+    CHECK(stream.count == 31ul);
+    /* No shadow: always built. */
+    stream.shadow = 0;
+    v9x_vi_pm4_set_context(&stream, 0xa010ul, two, 1ul);
+    CHECK(stream.count == 34ul);
+    /* A packet that does not fit: overflow, nothing partial after. */
+    v9x_vi_pm4_init(&stream, buffer, 3ul);
+    v9x_vi_pm4_set_context(&stream, 0xa020ul, two, 2ul);
+    CHECK(stream.overflow != 0ul);
+
+    for (pass = 0; pass < 2; ++pass) {
+        v9x_vi_pm4_shadow_forget(&shadow_regs);
+        base_tl(&draw);
+        draw.no_fence = 1ul;
+        draw.vertex_count = 3ul;
+        v9x_vi_pm4_init(&stream, buffer, 2048ul);
+        stream.gfx9 = pass != 0 ? 1ul : 0ul;
+        stream.shadow = &shadow_regs;
+        CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+        first = stream.count;
+        CHECK(walk(buffer, stream.count) != 0ul);
+
+        v9x_vi_pm4_init(&stream, buffer, 2048ul);
+        stream.gfx9 = pass != 0 ? 1ul : 0ul;
+        stream.shadow = &shadow_regs;
+        CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+        CHECK(stream.count != 0ul && stream.count * 4ul < first);
+        CHECK(walk(buffer, stream.count) != 0ul);
+        at = stream.count >= 3ul ? stream.count - 3ul : 0ul;
+        CHECK(buffer[at] == V9X_VI_PACKET3(V9X_VI_P3_DRAW_INDEX_AUTO, 1ul));
+        CHECK(find_sh(buffer, stream.count, 0x2c4cul) >= stream.count);
+
+        draw.vertex_low += 0x100ul;
+        v9x_vi_pm4_init(&stream, buffer, 2048ul);
+        stream.gfx9 = pass != 0 ? 1ul : 0ul;
+        stream.shadow = &shadow_regs;
+        CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+        CHECK(find_sh(buffer, stream.count, 0x2c4cul) < stream.count);
+    }
+}
+
 /* The fetch VS (step 3 of docs\plans\ati-gcn-hardware-vertex-
  * processing.md): two user SGPRs, the V# table's address and vertex_high,
  * in place of an inline V#; RSRC1's SGPRS for 52 and VCC's two, granules
@@ -2817,6 +2923,7 @@ unsigned int v9x_run_vi_3d_tests(void)
     test_tl_open_and_fence();
     test_tl_indexed();
     test_tl_vs_table();
+    test_pm4_shadow();
     test_tl_depth();
     test_texture_shaders();
     test_specular_shaders();

@@ -555,6 +555,10 @@ typedef struct v9x_r3d_shader9 {
     float bump[V9X_R3D_SHADER9_BUMP][4];
     float luminance[V9X_R3D_SHADER9_BUMP][2];
     v9x_u32 projected;
+    /* Changes whenever constants, ints or bools may have: the same
+     * nonzero value means the same values, so an engine may keep what it
+     * made of them. 0: unknown, made again each draw. */
+    v9x_u32 constants_version;
 } V9X_R3D_SHADER9;
 
 /*

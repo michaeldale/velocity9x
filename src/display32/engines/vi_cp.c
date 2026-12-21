@@ -445,6 +445,13 @@ static DWORD v9x_vi_cp_parts_closing;
  * batches the quarter's fence will cover, while the count is unchanged
  * (v9x_vi_cp_vertex_epoch). */
 static DWORD v9x_vi_cp_epoch;
+/* The registers the open batches' streams left (vi_3d.h's shadow),
+ * forgotten whenever the CP starts. Every other ring writer runs before
+ * that (the start streams, eng_soc15.c's once-a-session checks) or writes
+ * no register (a group's closing fence). attached: a stream was built
+ * against it and has not reached v9x_vi_cp_submit_open yet. */
+static struct v9x_vi_pm4_shadow v9x_vi_cp_shadow;
+static int v9x_vi_cp_shadow_attached;
 /* Puts, for sampling the write pointer's readback (v9x_vi_cp_put). */
 #define V9X_VI_CP_WPTR_CHECK_EVERY 16ul
 static DWORD v9x_vi_cp_puts;
@@ -490,6 +497,7 @@ static void v9x_vi_cp_parts_reset(void)
 
     v9x_vi_cp_part_current = 0ul;
     ++v9x_vi_cp_epoch;
+    v9x_vi_pm4_shadow_forget(&v9x_vi_cp_shadow);
     v9x_vi_cp_parts_closing = 0ul;
     for (part = 0ul; part < V9X_VI_CP_VERTEX_PARTS; ++part) {
         v9x_vi_cp_part_fenced[part] = 0;
@@ -1627,10 +1635,18 @@ int v9x_vi_cp_submit_open(const v9x_u32 *dwords, DWORD count, DWORD target,
     DWORD index;
     int close = 0;
 
+    /* A stream not built against the shadow wrote registers it does not
+     * know. */
+    if (!v9x_vi_cp_shadow_attached) {
+        v9x_vi_pm4_shadow_forget(&v9x_vi_cp_shadow);
+    }
+    v9x_vi_cp_shadow_attached = 0;
     if (dwords == 0 || !v9x_vi_cp_start()) {
+        v9x_vi_pm4_shadow_forget(&v9x_vi_cp_shadow);
         return 0;
     }
     if (!v9x_vi_cp_dma_settle()) {
+        v9x_vi_pm4_shadow_forget(&v9x_vi_cp_shadow);
         return 0;
     }
     if (!v9x_vi_cp_put(dwords, count)) {
@@ -1853,6 +1869,21 @@ int v9x_vi_cp_vertex_space(DWORD bytes, volatile DWORD **linear,
 DWORD v9x_vi_cp_vertex_epoch(void)
 {
     return v9x_vi_cp_epoch;
+}
+
+/*
+ * The shadow for a stream about to be built for v9x_vi_cp_submit_open:
+ * its SET packets that would change nothing are left out. A stream built
+ * against it that never reached the ring (refused after it was built) may
+ * have taught it values the GPU never got, so it is forgotten first.
+ */
+struct v9x_vi_pm4_shadow *v9x_vi_cp_shadow_attach(void)
+{
+    if (v9x_vi_cp_shadow_attached || v9x_vi_cp_shadow.epoch == 0ul) {
+        v9x_vi_pm4_shadow_forget(&v9x_vi_cp_shadow);
+    }
+    v9x_vi_cp_shadow_attached = 1;
+    return &v9x_vi_cp_shadow;
 }
 
 /* The heap's and the window's GPU address, from the SDMA engine's

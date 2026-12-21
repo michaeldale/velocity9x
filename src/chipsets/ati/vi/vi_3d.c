@@ -358,6 +358,7 @@ void v9x_vi_pm4_init(struct v9x_vi_pm4 *stream, v9x_u32 *dwords,
     stream->overflow = 0ul;
     stream->gfx6 = 0ul;
     stream->gfx9 = 0ul;
+    stream->shadow = 0;
 }
 
 void v9x_vi_pm4_put(struct v9x_vi_pm4 *stream, v9x_u32 value)
@@ -369,17 +370,90 @@ void v9x_vi_pm4_put(struct v9x_vi_pm4 *stream, v9x_u32 value)
     stream->dwords[stream->count++] = value;
 }
 
+void v9x_vi_pm4_shadow_forget(struct v9x_vi_pm4_shadow *shadow)
+{
+    ++shadow->epoch;
+    /* 0 is every stamp's value in a zeroed shadow: never an epoch. */
+    if (shadow->epoch == 0ul) {
+        shadow->epoch = 1ul;
+    }
+}
+
+/*
+ * Whether writing count values from offset (registers from the space's
+ * start) changes nothing the shadow knows; either way the shadow learns
+ * the values, which is right for a packet that is put and harmless for
+ * one that is not (the registers held them). Registers past the shadow
+ * are never known.
+ */
+static int v9x_vi_pm4_redundant(v9x_u32 offset, const v9x_u32 *values,
+                                v9x_u32 count, v9x_u32 *stamp,
+                                v9x_u32 *value, v9x_u32 epoch)
+{
+    v9x_u32 index;
+    int same = 1;
+
+    if (epoch == 0ul || count == 0ul || offset >= V9X_VI_PM4_SHADOW_REGS ||
+        count > V9X_VI_PM4_SHADOW_REGS - offset) {
+        return 0;
+    }
+    stamp += offset;
+    value += offset;
+    for (index = 0ul; index < count; ++index) {
+        if (stamp[index] != epoch || value[index] != values[index]) {
+            same = 0;
+            stamp[index] = epoch;
+            value[index] = values[index];
+        }
+    }
+    return same;
+}
+
+/*
+ * A SET packet. Every draw's stream sets the whole render state, about 70
+ * context registers, though a run of draws changes few: building and
+ * putting it was a fifth of a GCN draw's CPU on the t630 (docs\decisions\
+ * 2026-12-21-gcn-per-draw-cost.md). GCN's context and SH registers hold
+ * their values between draws and batches (radeonsi writes only those that
+ * change), so with a shadow a packet that would change nothing is not
+ * built at all. Dropping such packets from a built stream instead cost
+ * more than it saved (parsed and copied twice).
+ */
 static void v9x_vi_pm4_set(struct v9x_vi_pm4 *stream, v9x_u32 opcode,
                            v9x_u32 start, v9x_u32 reg,
                            const v9x_u32 *values, v9x_u32 count)
 {
+    struct v9x_vi_pm4_shadow *shadow = stream->shadow;
+    v9x_u32 *out;
     v9x_u32 index;
 
-    v9x_vi_pm4_put(stream, V9X_VI_PACKET3(opcode, count));
-    v9x_vi_pm4_put(stream, reg - start);
-    for (index = 0ul; index < count; ++index) {
-        v9x_vi_pm4_put(stream, values[index]);
+    if (shadow != 0) {
+        if (opcode == V9X_VI_P3_SET_CONTEXT_REG &&
+            v9x_vi_pm4_redundant(reg - start, values, count,
+                                 shadow->context_stamp,
+                                 shadow->context_value, shadow->epoch)) {
+            return;
+        }
+        if (opcode == V9X_VI_P3_SET_SH_REG &&
+            v9x_vi_pm4_redundant(reg - start, values, count,
+                                 shadow->sh_stamp, shadow->sh_value,
+                                 shadow->epoch)) {
+            return;
+        }
     }
+    if (count + 2ul > stream->capacity - stream->count ||
+        stream->count > stream->capacity) {
+        stream->overflow = 1ul;
+        stream->count = stream->capacity;
+        return;
+    }
+    out = stream->dwords + stream->count;
+    out[0] = V9X_VI_PACKET3(opcode, count);
+    out[1] = reg - start;
+    for (index = 0ul; index < count; ++index) {
+        out[2ul + index] = values[index];
+    }
+    stream->count += count + 2ul;
 }
 
 void v9x_vi_pm4_set_context(struct v9x_vi_pm4 *stream, v9x_u32 reg,

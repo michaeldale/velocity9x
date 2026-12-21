@@ -74,6 +74,11 @@ struct v9x_vi_pm4 {
      * block differ (docs\plans\ati-cezanne-gfx9-3d.md); solid rectangles
      * only so far. Set by the caller after v9x_vi_pm4_init. */
     v9x_u32 gfx9;
+    /* Non-null: a SET_CONTEXT_REG or SET_SH_REG that would write only
+     * what the shadow says the registers hold is not put, and the shadow
+     * learns every one that is. The caller sees that the stream reaches
+     * the GPU, or forgets the shadow. Null after v9x_vi_pm4_init. */
+    struct v9x_vi_pm4_shadow *shadow;
 };
 
 void v9x_vi_pm4_init(struct v9x_vi_pm4 *stream, v9x_u32 *dwords,
@@ -91,6 +96,24 @@ void v9x_vi_pm4_set_config(struct v9x_vi_pm4 *stream, v9x_u32 reg,
                            v9x_u32 value);
 /* NOPs to the ring's 16-dword boundary. */
 void v9x_vi_pm4_pad(struct v9x_vi_pm4 *stream);
+
+/*
+ * What the GPU's context and SH registers hold after the batches put so
+ * far: a value per register, known when its stamp is the shadow's epoch.
+ * v9x_vi_pm4_shadow_forget makes every register unknown (a new epoch);
+ * a shadow of zeros is a forgotten one.
+ */
+#define V9X_VI_PM4_SHADOW_REGS 1024ul
+
+struct v9x_vi_pm4_shadow {
+    v9x_u32 epoch;
+    v9x_u32 context_stamp[V9X_VI_PM4_SHADOW_REGS];
+    v9x_u32 context_value[V9X_VI_PM4_SHADOW_REGS];
+    v9x_u32 sh_stamp[V9X_VI_PM4_SHADOW_REGS];
+    v9x_u32 sh_value[V9X_VI_PM4_SHADOW_REGS];
+};
+
+void v9x_vi_pm4_shadow_forget(struct v9x_vi_pm4_shadow *shadow);
 
 /* cp_gfx_start's stream: the clear-state preamble with vi_cs_data and
  * Carrizo's PA_SC_RASTER_CONFIG, CLEAR_STATE, and the CE partitions. */

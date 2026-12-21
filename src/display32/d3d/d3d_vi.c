@@ -624,6 +624,9 @@ static void v9x_d3d_vi_stream_init(struct v9x_vi_pm4 *stream)
     v9x_vi_pm4_init(stream, v9x_d3d_vi_stream, V9X_D3D_VI_STREAM_DWORDS);
     stream->gfx6 = v9x_d3d_vi_gfx6() ? 1ul : 0ul;
     stream->gfx9 = v9x_d3d_vi_gfx9() ? 1ul : 0ul;
+    /* Every stream built here goes to v9x_vi_cp_submit_open, or is
+     * dropped: register writes the GPU already holds are left out. */
+    stream->shadow = v9x_vi_cp_shadow_attach();
 }
 
 /*
@@ -2145,6 +2148,11 @@ static DWORD v9x_d3d_vi_ps9_next = 0ul;
 static v9x_u32 v9x_d3d_vi_ps9_long[V9X_VI_PS20_WORDS_MAX];
 static DWORD v9x_d3d_vi_ps9_long_owner = V9X_D3D_VI_PS9_NO_OWNER;
 static v9x_u32 v9x_d3d_vi_ps9_table[V9X_VI_PS20_TABLE30_DWORDS];
+/* What the table's constants, ints and bools were last made from
+ * (v9x_d3d_vi_ps9_prepare); a version of 0 matches no draw. */
+static v9x_u32 v9x_d3d_vi_ps9_made_version;
+static const V9X_SM_PROGRAM *v9x_d3d_vi_ps9_made_program;
+static v9x_u32 v9x_d3d_vi_ps9_made_serial;
 
 /* The entry for this shader and draw: found, or the next one taken and
  * its program translated for SI. Null when it does not translate. */
@@ -2316,6 +2324,7 @@ static int v9x_d3d_vi_ps9_prepare(const V9X_R3D_DRAW *draw,
     DWORD sampler;
     DWORD index;
     int ps1x;
+    int keep_constants;
 
     if (draw == 0 || shader == 0 || shader->program == 0 ||
         shader->constants == 0 ||
@@ -2352,9 +2361,26 @@ static int v9x_d3d_vi_ps9_prepare(const V9X_R3D_DRAW *draw,
         return 0;
     }
 
+    /* The constants, ints and bools as the last draw made them when they
+     * are the same values for the same program (constants_version, r3d.h):
+     * their conversion was a sixth of a draw on the t630 (docs\decisions\
+     * 2026-12-21-gcn-per-draw-cost.md). The draw's own terms after them
+     * (fog, alpha reference, bump, luminance) are written every draw. */
+    keep_constants = shader->constants_version != 0ul &&
+                     shader->constants_version ==
+                         v9x_d3d_vi_ps9_made_version &&
+                     shader->program == v9x_d3d_vi_ps9_made_program &&
+                     shader->serial == v9x_d3d_vi_ps9_made_serial;
+
     /* Each declared sampler's T# and S#; a sampler with no texture is
      * unbound. */
-    for (index = 0ul; index < V9X_VI_PS20_TABLE_DWORDS; ++index) {
+    if (!keep_constants) {
+        v9x_d3d_vi_ps9_made_version = 0ul;  /* until made again below */
+    }
+    for (index = 0ul;
+         index < (keep_constants ? V9X_VI_PS20_CONST_TABLE
+                                 : V9X_VI_PS20_TABLE_DWORDS);
+         ++index) {
         v9x_d3d_vi_ps9_table[index] = 0ul;
     }
     v9x_d3d_vi_ps9_declared(shader->program, &declared, &cubes, &volumes);
@@ -2404,13 +2430,18 @@ static int v9x_d3d_vi_ps9_prepare(const V9X_R3D_DRAW *draw,
                                  index] = sharps[8ul + index];
         }
     }
-    v9x_vi_ps20_constants(shader->program, shader->constants,
-                          V9X_R3D_SHADER9_CONSTANTS,
+    if (!keep_constants) {
+        v9x_vi_ps20_constants(shader->program, shader->constants,
+                              V9X_R3D_SHADER9_CONSTANTS,
+                              v9x_d3d_vi_ps9_table + V9X_VI_PS20_CONST_TABLE);
+        v9x_vi_ps20_ints(shader->program, shader->ints,
+                         v9x_d3d_vi_ps9_table + V9X_VI_PS20_CONST_TABLE);
+        v9x_vi_ps20_bools(shader->program, shader->bools,
                           v9x_d3d_vi_ps9_table + V9X_VI_PS20_CONST_TABLE);
-    v9x_vi_ps20_ints(shader->program, shader->ints,
-                     v9x_d3d_vi_ps9_table + V9X_VI_PS20_CONST_TABLE);
-    v9x_vi_ps20_bools(shader->program, shader->bools,
-                      v9x_d3d_vi_ps9_table + V9X_VI_PS20_CONST_TABLE);
+        v9x_d3d_vi_ps9_made_version = shader->constants_version;
+        v9x_d3d_vi_ps9_made_program = shader->program;
+        v9x_d3d_vi_ps9_made_serial = shader->serial;
+    }
     if (ps1x) {
         v9x_vi_ps20_bump((const float (*)[4])shader->bump,
                          v9x_d3d_vi_ps9_table + V9X_VI_PS20_CONST_TABLE);

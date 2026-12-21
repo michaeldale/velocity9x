@@ -229,9 +229,23 @@ typedef struct v9x_d3d_ps9_state {
     V9X_D3D_PS_STAGE stage[V9X_D3D_PS9_SAMPLERS];
     DWORD triangles;
     DWORD dropped;
+    /* V9X_R3D_SHADER9's constants_version: set from the counter below
+     * by every write of constants, ints or bools (v9x_d3d_ps9_touch). */
+    DWORD version;
 } V9X_D3D_PS9_STATE;
 
 static V9X_D3D_PS9_STATE v9x_d3d_ps9_states[V9X_D3D_CONTEXT_COUNT];
+static DWORD v9x_d3d_ps9_versions;
+
+/* ps9's constants, ints or bools were written: a version no other state
+ * or earlier write has had, never 0. */
+static void v9x_d3d_ps9_touch(V9X_D3D_PS9_STATE *ps9)
+{
+    if (++v9x_d3d_ps9_versions == 0ul) {
+        ++v9x_d3d_ps9_versions;
+    }
+    ps9->version = v9x_d3d_ps9_versions;
+}
 
 static V9X_D3D_PS9_STATE *v9x_d3d_ps9_state(const V9X_D3D_CONTEXT *context)
 {
@@ -3783,6 +3797,7 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
                         }
                         ps9->bools[s] = 0ul;
                     }
+                    v9x_d3d_ps9_touch(ps9);
                     for (s = 0ul; s < V9X_D3D_PS9_SAMPLERS; ++s) {
                         v9x_d3d_ps_stage_reset(&ps9->stage[s], s);
                     }
@@ -10930,6 +10945,7 @@ static void v9x_d3d_ps9_begin(const V9X_D3D_ENGINE_OPS *ops,
     batch->shader.ints =
         (const v9x_s32 (*)[4])v9x_d3d_ps9_state(context)->ints;
     batch->shader.bools = v9x_d3d_ps9_state(context)->bools;
+    batch->shader.constants_version = v9x_d3d_ps9_state(context)->version;
     /* t N reads the set stage N's TEXCOORDINDEX names, except under a
      * ps_3_0, whose inputs are matched by semantic: TEXCOORDk is set k,
      * whatever the stages say (the wide vertex's slot k, which the
@@ -11543,6 +11559,7 @@ static int v9x_d3d_dp2_dx8(void *opaque, v9x_u32 op, v9x_u32 count,
                 (void)v9x_d3d_ps9_set_constants(
                     v9x_d3d_ps9_state(context)->constants, entry[0], entry[1],
                     (const v9x_u32 *)(entry + 2));
+                v9x_d3d_ps9_touch(v9x_d3d_ps9_state(context));
             }
             at += 8ul + entry[1] * 16ul;
         }
@@ -11623,6 +11640,7 @@ static void v9x_d3d_ps9_set_ints_bools(V9X_D3D_PS9_STATE *ps9, int ints,
     v9x_u32 r;
     v9x_u32 k;
 
+    v9x_d3d_ps9_touch(ps9);
     for (i = 0ul; i < count; ++i) {
         const DWORD *entry = (const DWORD *)(payload + at);
         const DWORD *values = entry + 2;
