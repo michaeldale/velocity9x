@@ -329,24 +329,56 @@ typedef struct v9x_vp_fetch_draw {
     /* V9X_D3DPT_TRIANGLELIST, _STRIP or _FAN: the draw's own, which the
      * GPU draws from the indices (or vertices) in their order. */
     v9x_u32 primitive;
+    /* v9x_vp_fetch_points_lines: 1 when each index is vertex * 8 +
+     * corner of a point drawn as two triangles; 0 otherwise. */
+    v9x_u32 point_corners;
 } V9X_VP_FETCH_DRAW;
 
 v9x_u32 v9x_vp_fetch_draw(const V9X_DP2_DRAW *draw, v9x_u16 *indices,
                           v9x_u32 max_indices, V9X_VP_FETCH_DRAW *out);
 
 /*
+ * Points and lines under hardware vertex processing, which the GPU path
+ * draws as triangles and lines (docs\decisions\2026-12-21-gcn-hwvp-
+ * claim-first-3dmark03.md: 3DMark03's contrails). Lines as
+ * v9x_vp_fetch_draw takes triangles: the draw's own primitive, indices
+ * rebased. A point list becomes a triangle list, each point two
+ * triangles whose six indices are vertex * V9X_VP_POINT_STEP + corner
+ * (0 top left, 1 top right, 2 bottom left, 3 bottom right; corners 0 1 2
+ * and 2 1 3), vertex rebased to `first` or counted from it; the vertex
+ * shader (vi_vs.h's point mode) splits the two and places the corner.
+ * point_corners is then 1. V9X_VP_UNSUPPORTED for another primitive, a
+ * point span past V9X_VP_POINT_SPAN vertices (16-bit indices) or more
+ * indices than max_indices: smaller pieces may fit.
+ */
+#define V9X_VP_POINT_STEP    8u
+#define V9X_VP_POINT_INDICES 6u
+#define V9X_VP_POINT_SPAN    (0x10000u / V9X_VP_POINT_STEP)
+
+v9x_u32 v9x_vp_fetch_points_lines(const V9X_DP2_DRAW *draw,
+                                  v9x_u16 *indices, v9x_u32 max_indices,
+                                  V9X_VP_FETCH_DRAW *out);
+
+/*
  * A vertex shader's inputs from a declaration (step 4's wiring): for each
  * v_n the program declares (dcl_usageN v_n), the element with that usage
  * and index, its stream, byte offset and D3DDECLTYPE. Matched on usage
  * and index as the runtime's software path matches them (vertex
- * declaration page). V9X_VP_UNSUPPORTED when an input has no element, an
- * element's method is not the default, or the program is not a vertex
- * shader of 1.1.
+ * declaration page). An input the declaration has no element for is
+ * not fetched and reads (0, 0, 0, 1): its bit is in defaulted, not
+ * inputs. The value is the fetch's own for missing components, a choice:
+ * Direct3D 9 leaves such an input undefined, and what the runtime's
+ * software path gives was not measured. 3DMark03 declares one
+ * (dcl_texcoord6) in 8,574 draws (docs\decisions\2026-12-21-gcn-hwvp-
+ * claim-first-3dmark03.md). V9X_VP_UNSUPPORTED when an element's method
+ * is not the default, or the program is not a vertex shader of 1.x or
+ * 2.x.
  */
 #define V9X_VP_VS_INPUT_REGS 16u
 
 typedef struct v9x_vp_vs_inputs {
-    v9x_u32 inputs;                     /* bit n: v_n declared */
+    v9x_u32 inputs;                     /* bit n: v_n declared, fetched */
+    v9x_u32 defaulted;                  /* bit n: declared, no element */
     v9x_u32 stream[V9X_VP_VS_INPUT_REGS];
     v9x_u32 offset[V9X_VP_VS_INPUT_REGS];
     v9x_u32 type[V9X_VP_VS_INPUT_REGS];

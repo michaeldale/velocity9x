@@ -4707,6 +4707,9 @@ static void v9x_d3d_apply_state(V9X_D3D_CONTEXT *context, DWORD type,
     case V9X_D3DRS_POINTSPRITEENABLE:
         context->point_sprite = argument != 0ul;
         break;
+    case V9X_D3DRS_POINTSCALEENABLE:
+        context->point_scale = argument != 0ul;
+        break;
     default:
         break;
     }
@@ -4755,6 +4758,7 @@ static void v9x_d3d_context_stencil_defaults(V9X_D3D_CONTEXT *context)
     context->point_size_min = V9X_D3D_FLOAT_ONE;
     context->point_size_max = V9X_D3D_CAPS9_MAX_POINT_SIZE_BITS;
     context->point_sprite = 0ul;
+    context->point_scale = 0ul;
 }
 
 DWORD __stdcall V9xD3dRenderState(V9X_D3DHAL_RENDERSTATEDATA *data)
@@ -11381,6 +11385,23 @@ static void v9x_d3d_fog_probe(V9X_D3D_DP2_USER *user, v9x_u32 op,
 #define V9X_D3D_VS9_DECL     6u
 #define V9X_D3D_VS9_INPUTS   7u
 #define V9X_D3D_VS9_FATES    8u
+/* SHAPE and ENGINE split, after 3DMark03 left 61,510 and 29,984 of them
+ * unexplained (docs\decisions\2026-12-21-gcn-hwvp-claim-first-
+ * 3dmark03.md). Shape: no input fetched; a draw op other than
+ * DRAWPRIMITIVE / DRAWINDEXEDPRIMITIVE; a stream with nothing bound or
+ * readable; no index buffer; points; lines; another range the fetch
+ * refused; a stream shorter than the vertices. Engine: the op's answer,
+ * -1 to -9 (V9X_D3D_FETCH_TOO_LARGE), any other in the last. */
+#define V9X_D3D_VS9_SHAPE_NO_INPUT 0u
+#define V9X_D3D_VS9_SHAPE_OP       1u
+#define V9X_D3D_VS9_SHAPE_STREAM   2u
+#define V9X_D3D_VS9_SHAPE_INDICES  3u
+#define V9X_D3D_VS9_SHAPE_POINTS   4u
+#define V9X_D3D_VS9_SHAPE_LINES    5u
+#define V9X_D3D_VS9_SHAPE_RANGE    6u
+#define V9X_D3D_VS9_SHAPE_SHORT    7u
+#define V9X_D3D_VS9_SHAPE_WHYS     8u
+#define V9X_D3D_VS9_ENGINE_WHYS    10u
 
 static V9X_SM_INST v9x_d3d_vs9_room[V9X_D3D_VS9_PROGRAMS]
                                    [V9X_D3D_VS9_INSTS];
@@ -11390,6 +11411,14 @@ static DWORD v9x_d3d_vs9_serial[V9X_D3D_VS9_PROGRAMS];
 static DWORD v9x_d3d_vs9_next;
 /* [0] draws under a function, [1] fixed-function draws (step 6). */
 static DWORD v9x_d3d_vs9_fate[2][V9X_D3D_VS9_FATES];
+static DWORD v9x_d3d_vs9_shape_why[2][V9X_D3D_VS9_SHAPE_WHYS];
+static DWORD v9x_d3d_vs9_engine_why[2][V9X_D3D_VS9_ENGINE_WHYS];
+#define V9X_D3D_VS9_SHAPE_IS(fate, why)                                   \
+    do {                                                                  \
+        ++(fate)[V9X_D3D_VS9_SHAPE];                                      \
+        ++v9x_d3d_vs9_shape_why[(fate) == v9x_d3d_vs9_fate[0] ? 0 : 1]   \
+                               [why];                                     \
+    } while (0)
 static V9X_D3D_VS9 v9x_d3d_vs9_draw_desc;
 /* The last parse's status and token position, and how many failures of
  * the program, declaration and input kinds were logged (V9XD7.LOG
@@ -11713,6 +11742,15 @@ static void v9x_d3d_ff9_pixel_constants(DWORD factor)
     }
 }
 
+static void v9x_d3d_vs9_pieces(V9X_D3D_CONTEXT *context,
+                               const V9X_D3D_ENGINE_OPS *ops,
+                               const V9X_D3D_PS9_SHADER *shader9,
+                               const V9X_VP_DECL *decl,
+                               const V9X_DP2_DRAW *draw,
+                               const BYTE *const *base_data,
+                               const DWORD *base_bytes, DWORD at,
+                               v9x_u32 depth);
+
 static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
                             const DWORD *words)
 {
@@ -11723,11 +11761,9 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
     const V9X_D3D_PS9_SHADER *shader9;
     const V9X_VP_DECL *decl;
     const v9x_u32 *tokens = 0;
-    V9X_VP_FETCH_DRAW split;
+    const BYTE *base_data[V9X_D3D_VS9_STREAMS];
+    DWORD base_bytes[V9X_D3D_VS9_STREAMS];
     V9X_DP2_DRAW draw;
-    V9X_DP2_SINK walk;
-    V9X_DP2_SINK sink;
-    V9X_DP2_FVF layout;
     DWORD dwords = 0ul;
     DWORD serial = 0ul;
     DWORD s;
@@ -11735,7 +11771,6 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
     DWORD *fate;
     V9X_D3D_TNL_LAYOUT ff_layout;
     v9x_u32 ff = V9X_VP_EMPTY;
-    int drawn;
 
     if (context->ddi9 == 0ul || vp == 0 ||
         context->pid != GetCurrentProcessId()) {
@@ -11835,7 +11870,9 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
     if (n == V9X_VP_VS_INPUT_REGS ||
         (op != V9X_DP2OP_DRAWPRIMITIVE &&
          op != V9X_DP2OP_DRAWINDEXEDPRIMITIVE)) {
-        ++fate[V9X_D3D_VS9_SHAPE];
+        V9X_D3D_VS9_SHAPE_IS(fate, n == V9X_VP_VS_INPUT_REGS
+                                         ? V9X_D3D_VS9_SHAPE_NO_INPUT
+                                         : V9X_D3D_VS9_SHAPE_OP);
         return 1;
     }
     for (s = 0ul; s < V9X_D3D_VS9_STREAMS; ++s) {
@@ -11854,15 +11891,27 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
         if (s >= V9X_VP_STREAMS || vp->streams[s].bound == 0u ||
             vs->stream_data[s] != 0) {
             if (s >= V9X_VP_STREAMS || vp->streams[s].bound == 0u) {
-                ++fate[V9X_D3D_VS9_SHAPE];
+                V9X_D3D_VS9_SHAPE_IS(fate, V9X_D3D_VS9_SHAPE_STREAM);
                 return 1;
             }
             continue;
         }
-        data = v9x_d3d_ddi8_buffer(context, vp->stream_handle[s],
-                                   V9X_D3D_PROBE_STREAM, &bytes);
+        /* SETSTREAMSOURCEUM's stream: the call's own vertices
+         * (DrawPrimitiveUP), its stride apart, as the CPU path reads
+         * them (v9x_d3d_ddi8_draw). */
+        if ((vp->stream_user & (1ul << s)) != 0ul) {
+            data = user->call_vertices;
+            bytes = user->call_vertex_count * vp->streams[s].stride;
+            if (data != 0 &&
+                !v9x_d3d_dp2_readable(V9X_D3D_PROBE_VERTICES, data, bytes)) {
+                data = 0;
+            }
+        } else {
+            data = v9x_d3d_ddi8_buffer(context, vp->stream_handle[s],
+                                       V9X_D3D_PROBE_STREAM, &bytes);
+        }
         if (data == 0 || vp->streams[s].offset >= bytes) {
-            ++fate[V9X_D3D_VS9_SHAPE];
+            V9X_D3D_VS9_SHAPE_IS(fate, V9X_D3D_VS9_SHAPE_STREAM);
             return 1;
         }
         vs->stream_data[s] = data + vp->streams[s].offset;
@@ -11897,7 +11946,7 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
 
         if (indices == 0 || (context->ddi8_index_stride != 2ul &&
                              context->ddi8_index_stride != 4ul)) {
-            ++fate[V9X_D3D_VS9_SHAPE];
+            V9X_D3D_VS9_SHAPE_IS(fate, V9X_D3D_VS9_SHAPE_INDICES);
             return 1;
         }
         draw.base = (v9x_s32)words[1];
@@ -11907,9 +11956,74 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
         draw.index_bytes = context->ddi8_index_stride;
         draw.index_count = index_bytes / context->ddi8_index_stride;
     }
-    if (v9x_vp_fetch_draw(&draw, v9x_d3d_fetch_indices,
-                          V9X_D3D_FETCH_INDICES, &split) != V9X_VP_OK) {
-        ++fate[V9X_D3D_VS9_SHAPE];
+    for (s = 0ul; s < V9X_D3D_VS9_STREAMS; ++s) {
+        base_data[s] = vs->stream_data[s];
+        base_bytes[s] = vs->stream_bytes[s];
+    }
+    v9x_d3d_vs9_pieces(context, ops, shader9, decl, &draw, base_data,
+                       base_bytes, tokens == 0 ? 1ul : 0ul, 0u);
+    return 1;
+}
+
+/* v9x_d3d_vs9_piece's answer for a draw too large for one go. */
+#define V9X_D3D_VS9_TOO_LARGE 2
+
+/*
+ * One piece of a vertex shader draw: its range and indices (the fetch's),
+ * each stream from base cut to the vertices it needs, the viewport, the
+ * pixel half, and the engine's draw; counted in fate[at]. 1 counted,
+ * V9X_D3D_VS9_TOO_LARGE for one too large in one go (more indices than
+ * the fetch's room or a 16-bit span, or more bytes than the engine's
+ * largest copy), which v9x_d3d_vs9_pieces halves.
+ */
+static int v9x_d3d_vs9_piece(V9X_D3D_CONTEXT *context,
+                             const V9X_D3D_ENGINE_OPS *ops,
+                             const V9X_D3D_PS9_SHADER *shader9,
+                             const V9X_VP_DECL *decl,
+                             const V9X_DP2_DRAW *draw,
+                             const BYTE *const *base_data,
+                             const DWORD *base_bytes, DWORD at)
+{
+    V9X_D3D_VS9 *vs = &v9x_d3d_vs9_draw_desc;
+    DWORD *fate = v9x_d3d_vs9_fate[at];
+    V9X_VP_FETCH_DRAW split;
+    V9X_DP2_SINK walk;
+    V9X_DP2_SINK sink;
+    V9X_DP2_FVF layout;
+    v9x_u32 status;
+    DWORD s;
+    DWORD n;
+    int drawn;
+
+    status = v9x_vp_fetch_draw(draw, v9x_d3d_fetch_indices,
+                               V9X_D3D_FETCH_INDICES, &split);
+    /* Points and lines: as two triangles a point (vi_vs.h's point mode)
+     * and as lines. Fixed function's points with POINTSCALEENABLE are
+     * not: its programs do not scale by distance. */
+    if (status == V9X_VP_UNSUPPORTED &&
+        (draw->primitive == V9X_D3DPT_POINTLIST ||
+         draw->primitive == V9X_D3DPT_LINELIST ||
+         draw->primitive == V9X_D3DPT_LINESTRIP)) {
+        if (draw->primitive == V9X_D3DPT_POINTLIST && at != 0ul &&
+            context->point_scale != 0ul) {
+            V9X_D3D_VS9_SHAPE_IS(fate, V9X_D3D_VS9_SHAPE_POINTS);
+            return 1;
+        }
+        status = v9x_vp_fetch_points_lines(draw, v9x_d3d_fetch_indices,
+                                           V9X_D3D_FETCH_INDICES, &split);
+    }
+    if (status != V9X_VP_OK) {
+        if (status == V9X_VP_UNSUPPORTED &&
+            draw->primitive != V9X_D3DPT_TRIANGLEFAN) {
+            return V9X_D3D_VS9_TOO_LARGE;
+        }
+        V9X_D3D_VS9_SHAPE_IS(
+            fate, draw->primitive == V9X_D3DPT_POINTLIST
+                      ? V9X_D3D_VS9_SHAPE_POINTS
+                      : draw->primitive == V9X_D3DPT_LINELIST ||
+                                draw->primitive == V9X_D3DPT_LINESTRIP
+                            ? V9X_D3D_VS9_SHAPE_LINES
+                            : V9X_D3D_VS9_SHAPE_RANGE);
         return 1;
     }
     /* Each stream from the first vertex, as much as the vertices need. */
@@ -11917,6 +12031,8 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
         DWORD stride = vs->stream_stride[s];
         DWORD need;
 
+        vs->stream_data[s] = base_data[s];
+        vs->stream_bytes[s] = base_bytes[s];
         if (vs->stream_data[s] == 0) {
             continue;
         }
@@ -11924,7 +12040,7 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
         if (need > vs->stream_bytes[s] ||
             (split.first > 0ul && stride != 0ul &&
              split.first > (vs->stream_bytes[s] - need) / stride)) {
-            ++fate[V9X_D3D_VS9_SHAPE];
+            V9X_D3D_VS9_SHAPE_IS(fate, V9X_D3D_VS9_SHAPE_SHORT);
             return 1;
         }
         vs->stream_data[s] += split.first * stride;
@@ -11959,6 +12075,33 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
                           ? v9x_d3d_bits_float(context->zrange_max) : 1.0f;
     vs->cull = context->cull_mode;
     vs->z_clip = context->clipping;
+    /* Points: each two triangles, placed by the VS. Their size is
+     * POINTSIZE (or oPts), held to POINTSIZE_MIN and to POINTSIZE_MAX no
+     * larger than the caps' MaxPointSize (v9x_dp2_point_size's rule);
+     * a point and a line are not culled. */
+    vs->points = 0ul;
+    if (split.point_corners != 0ul) {
+        float largest = v9x_d3d_bits_float(context->point_size_max);
+
+        if (largest > V9X_D3D_CAPS9_MAX_POINT_SIZE) {
+            largest = V9X_D3D_CAPS9_MAX_POINT_SIZE;
+        }
+        vs->points = V9X_D3D_VS9_POINTS |
+                     (context->point_sprite != 0ul ? V9X_D3D_VS9_SPRITE
+                                                   : 0ul);
+        vs->point_fig[0] = vs->viewport[2] > 0.0f ? 1.0f / vs->viewport[2]
+                                                  : 0.0f;
+        vs->point_fig[1] = vs->viewport[3] > 0.0f ? 1.0f / vs->viewport[3]
+                                                  : 0.0f;
+        vs->point_fig[2] = v9x_d3d_bits_float(context->point_size_min);
+        vs->point_fig[3] = largest;
+        vs->point_fig[4] = v9x_d3d_bits_float(context->point_size);
+    }
+    if (split.point_corners != 0ul ||
+        split.primitive == V9X_D3DPT_LINELIST ||
+        split.primitive == V9X_D3DPT_LINESTRIP) {
+        vs->cull = V9X_D3D_VS9_CULL_NONE;
+    }
 
     /* The pixel half: the PS 2.0 batch's draw and shader. */
     for (n = 0ul; n < sizeof(walk); ++n) {
@@ -11978,8 +12121,15 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
     }
     drawn = ops->draw_shader9_vs(&v9x_d3d_ps9_batch.draw,
                                  &v9x_d3d_ps9_batch.shader, vs);
+    if (drawn == V9X_D3D_FETCH_TOO_LARGE) {
+        return V9X_D3D_VS9_TOO_LARGE;
+    }
     if (drawn < 0) {
         ++fate[V9X_D3D_VS9_ENGINE];
+        ++v9x_d3d_vs9_engine_why[at]
+                                [-drawn < (int)V9X_D3D_VS9_ENGINE_WHYS
+                                     ? -drawn - 1
+                                     : V9X_D3D_VS9_ENGINE_WHYS - 1ul];
     } else if (drawn == 0) {
         ++fate[V9X_D3D_VS9_FAILED];
     } else {
@@ -11987,6 +12137,55 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
         v9x_d3d_ps9_state(context)->triangles += split.triangles;
     }
     return 1;
+}
+
+/*
+ * A vertex shader draw in pieces, as v9x_d3d_ps9_pieces cuts a shader
+ * draw: a list or strip too large for one go halved (a strip at an even
+ * triangle, so each piece keeps its winding; a fan not cut), each half
+ * offered again, to V9X_D3D_PS9_PIECE_DEPTH halvings. One still too
+ * large is counted as the engine's V9X_D3D_FETCH_TOO_LARGE.
+ */
+static void v9x_d3d_vs9_pieces(V9X_D3D_CONTEXT *context,
+                               const V9X_D3D_ENGINE_OPS *ops,
+                               const V9X_D3D_PS9_SHADER *shader9,
+                               const V9X_VP_DECL *decl,
+                               const V9X_DP2_DRAW *draw,
+                               const BYTE *const *base_data,
+                               const DWORD *base_bytes, DWORD at,
+                               v9x_u32 depth)
+{
+    V9X_DP2_DRAW half;
+    v9x_u32 first;
+
+    if (v9x_d3d_vs9_piece(context, ops, shader9, decl, draw, base_data,
+                          base_bytes, at) != V9X_D3D_VS9_TOO_LARGE) {
+        return;
+    }
+    first = draw->count / 2ul;
+    if (draw->primitive == V9X_D3DPT_TRIANGLESTRIP) {
+        first &= ~1ul;
+    }
+    if (depth >= V9X_D3D_PS9_PIECE_DEPTH || first == 0ul ||
+        draw->primitive == V9X_D3DPT_TRIANGLEFAN) {
+        ++v9x_d3d_vs9_fate[at][V9X_D3D_VS9_ENGINE];
+        ++v9x_d3d_vs9_engine_why[at][(DWORD)(-V9X_D3D_FETCH_TOO_LARGE) - 1ul];
+        return;
+    }
+    half = *draw;
+    half.count = first;
+    v9x_d3d_vs9_pieces(context, ops, shader9, decl, &half, base_data,
+                       base_bytes, at, depth + 1u);
+    /* The second half starts past the first's vertices (or indices): 3 a
+     * listed triangle, 2 a listed line, 1 a point or a strip's step. */
+    half = *draw;
+    half.first = draw->first +
+                 (draw->primitive == V9X_D3DPT_TRIANGLELIST ? 3ul * first
+                  : draw->primitive == V9X_D3DPT_LINELIST   ? 2ul * first
+                                                            : first);
+    half.count = draw->count - first;
+    v9x_d3d_vs9_pieces(context, ops, shader9, decl, &half, base_data,
+                       base_bytes, at, depth + 1u);
 }
 
 static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
@@ -13036,6 +13235,29 @@ static void v9x_d3d_ddi9_summary(const V9X_D3D_CONTEXT *context)
                           fate[1], fate[2], fate[3]);
         v9x_d3d_fetch_log(at == 0ul ? "dx9-vs2" : "dx9-ff2", fate[4],
                           fate[5], fate[6], fate[7]);
+        v9x_d3d_fetch_log(at == 0ul ? "dx9-vs-shp" : "dx9-ff-shp",
+                          v9x_d3d_vs9_shape_why[at][0],
+                          v9x_d3d_vs9_shape_why[at][1],
+                          v9x_d3d_vs9_shape_why[at][2],
+                          v9x_d3d_vs9_shape_why[at][3]);
+        v9x_d3d_fetch_log(at == 0ul ? "dx9-vs-sh4" : "dx9-ff-sh4",
+                          v9x_d3d_vs9_shape_why[at][4],
+                          v9x_d3d_vs9_shape_why[at][5],
+                          v9x_d3d_vs9_shape_why[at][6],
+                          v9x_d3d_vs9_shape_why[at][7]);
+        v9x_d3d_fetch_log(at == 0ul ? "dx9-vs-eng" : "dx9-ff-eng",
+                          v9x_d3d_vs9_engine_why[at][0],
+                          v9x_d3d_vs9_engine_why[at][1],
+                          v9x_d3d_vs9_engine_why[at][2],
+                          v9x_d3d_vs9_engine_why[at][3]);
+        v9x_d3d_fetch_log(at == 0ul ? "dx9-vs-en5" : "dx9-ff-en5",
+                          v9x_d3d_vs9_engine_why[at][4],
+                          v9x_d3d_vs9_engine_why[at][5],
+                          v9x_d3d_vs9_engine_why[at][6],
+                          v9x_d3d_vs9_engine_why[at][7]);
+        v9x_d3d_fetch_log(at == 0ul ? "dx9-vs-en9" : "dx9-ff-en9",
+                          v9x_d3d_vs9_engine_why[at][8],
+                          v9x_d3d_vs9_engine_why[at][9], 0ul, 0ul);
     }
     for (at = 0ul; at < V9X_D3D_DDI9_OP_SLOTS; ++at) {
         if (v9x_d3d_ddi9_op_counts[at] != 0ul) {

@@ -2834,6 +2834,10 @@ static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
 typedef struct v9x_d3d_vi_vs_slot {
     const void *owner;
     DWORD serial;
+    /* The inputs' byte offsets and which are defaulted: the code bakes
+     * them in, and one function may be drawn under several
+     * declarations. */
+    struct v9x_vi_vs_desc desc;
     struct v9x_vi_vs_info info;
     v9x_u32 code[V9X_VI_VS_WORDS_MAX];
 } V9X_D3D_VI_VS_SLOT;
@@ -2855,11 +2859,30 @@ static const V9X_D3D_VI_VS_SLOT *v9x_d3d_vi_vs_translate(
     V9X_D3D_VI_VS_SLOT *slot;
     struct v9x_vi_vs_desc desc;
     DWORD index;
+    DWORD n;
 
+    /* Offsets of inputs not fetched are 0, so they do not split slots. */
+    for (n = 0ul; n < V9X_VI_VS_INPUTS; ++n) {
+        desc.offset[n] = (vs->inputs.inputs & (1ul << n)) != 0ul
+                             ? vs->inputs.offset[n] : 0ul;
+    }
+    desc.defaulted = vs->inputs.defaulted;
+    desc.points = ((vs->points & V9X_D3D_VS9_POINTS) != 0ul
+                       ? V9X_VI_VS_POINTS : 0ul) |
+                  ((vs->points & V9X_D3D_VS9_SPRITE) != 0ul
+                       ? V9X_VI_VS_SPRITE : 0ul);
     for (index = 0ul; index < V9X_D3D_VI_VS_SLOTS; ++index) {
         slot = &v9x_d3d_vi_vs_slots[index];
-        if (slot->info.words != 0ul && slot->owner == vs->owner &&
-            slot->serial == vs->serial) {
+        if (slot->info.words == 0ul || slot->owner != vs->owner ||
+            slot->serial != vs->serial ||
+            slot->desc.defaulted != desc.defaulted ||
+            slot->desc.points != desc.points) {
+            continue;
+        }
+        for (n = 0ul; n < V9X_VI_VS_INPUTS &&
+                      slot->desc.offset[n] == desc.offset[n]; ++n) {
+        }
+        if (n == V9X_VI_VS_INPUTS) {
             return slot;
         }
     }
@@ -2867,9 +2890,6 @@ static const V9X_D3D_VI_VS_SLOT *v9x_d3d_vi_vs_translate(
     v9x_d3d_vi_vs_next = (v9x_d3d_vi_vs_next + 1ul) % V9X_D3D_VI_VS_SLOTS;
     slot->info.words = 0ul;
     ++v9x_d3d_vi_code_generation;
-    for (index = 0ul; index < V9X_VI_VS_INPUTS; ++index) {
-        desc.offset[index] = vs->inputs.offset[index];
-    }
     if (v9x_vi_vs_build(slot->code, V9X_VI_VS_WORDS_MAX, vs->program, &desc,
                         &slot->info) != V9X_STATUS_OK) {
         slot->info.words = 0ul;
@@ -2877,6 +2897,7 @@ static const V9X_D3D_VI_VS_SLOT *v9x_d3d_vi_vs_translate(
     }
     slot->owner = vs->owner;
     slot->serial = vs->serial;
+    slot->desc = desc;
     return slot;
 }
 
@@ -2888,7 +2909,7 @@ static int v9x_d3d_vi_draw_shader9_vs(const V9X_R3D_DRAW *draw,
     struct v9x_vi_pm4 stream;
     V9X_D3D_VI_PS9_ENTRY *entry;
     const V9X_D3D_VI_VS_SLOT *code;
-    v9x_u32 table[4ul * (V9X_VI_VS_TABLE_CONST_SHARP + 1ul)];
+    v9x_u32 table[4ul * V9X_VI_VS_TABLE_ENTRIES];
     DWORD stream_low[V9X_D3D_VS9_STREAMS];
     DWORD high;
     DWORD heap_low;
@@ -2912,6 +2933,8 @@ static int v9x_d3d_vi_draw_shader9_vs(const V9X_R3D_DRAW *draw,
     prim = vs->primitive == V9X_D3DPT_TRIANGLESTRIP ? V9X_VI_PRIM_TRISTRIP
            : vs->primitive == V9X_D3DPT_TRIANGLEFAN ? V9X_VI_PRIM_TRIFAN
            : vs->primitive == V9X_D3DPT_TRIANGLELIST ? 0ul
+           : vs->primitive == V9X_D3DPT_LINELIST ? V9X_VI_PRIM_LINELIST
+           : vs->primitive == V9X_D3DPT_LINESTRIP ? V9X_VI_PRIM_LINESTRIP
            : 0xfffffffful;
     if (prim == 0xfffffffful ||
         (vs->index_count != 0ul &&
@@ -2999,7 +3022,7 @@ static int v9x_d3d_vi_draw_shader9_vs(const V9X_R3D_DRAW *draw,
     /* The table: a V# per input, its stream's copy, stride and records
      * (in bytes on GFX8 when strided, as the fetch VS's), the element's
      * format; the constants' V# over the block. */
-    for (n = 0ul; n < 4ul * (V9X_VI_VS_TABLE_CONST_SHARP + 1ul); ++n) {
+    for (n = 0ul; n < 4ul * V9X_VI_VS_TABLE_ENTRIES; ++n) {
         table[n] = 0ul;
     }
     for (n = 0ul; n < V9X_VI_VS_INPUTS; ++n) {
@@ -3028,8 +3051,20 @@ static int v9x_d3d_vi_draw_shader9_vs(const V9X_R3D_DRAW *draw,
     table[4ul * V9X_VI_VS_TABLE_CONST_SHARP + 2ul] =
         16ul * V9X_VI_VS_CONSTANTS;
     table[4ul * V9X_VI_VS_TABLE_CONST_SHARP + 3ul] = word3;
+    /* Point mode's figures, entries 17 and 18 (vi_vs.h). */
+    if (vs->points != 0ul) {
+        union {
+            float f;
+            v9x_u32 u;
+        } fig;
+
+        for (n = 0ul; n < 5ul; ++n) {
+            fig.f = vs->point_fig[n];
+            table[4ul * V9X_VI_VS_TABLE_POINT + n] = fig.u;
+        }
+    }
     table_low = v9x_d3d_vi_arena_copy(
-        table, 4ul * (V9X_VI_VS_TABLE_CONST_SHARP + 1ul), 0ul);
+        table, 4ul * V9X_VI_VS_TABLE_ENTRIES, 0ul);
     if (table_low != 0ul && vs->index_count != 0ul) {
         index_low = v9x_d3d_vi_arena_bytes((const v9x_u8 *)vs->indices,
                                            vs->index_count * 2ul);

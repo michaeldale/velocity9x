@@ -114,6 +114,22 @@
 #define VS_EXP         V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_EXP_F32)
 #define VS_LOG         V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_LOG_F32)
 #define VS_FRACT       V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_FRACT_F32)
+#define VS_LSHRREV     V9X_VI_VOP3_FROM_VOP2(0x10ul) /* v_lshrrev_b32 */
+#define VS_AND         V9X_VI_VOP3_FROM_VOP2(V9X_VI_VOP2_AND_B32)
+#define VS_UBYTE0      V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_CVT_F32_UBYTE0)
+#define VS_INT_1       0x81ul
+#define VS_INT_2       0x82ul
+#define VS_INT_3       0x83ul
+#define VS_TWO         0xf4ul           /* inline 2.0 */
+/* Point mode's SGPRs, after the windows: s80-s87 the table's entries 17
+ * and 18 (vi_vs.h). */
+#define VS_S_POINT     VS_SGPRS
+#define VS_POINT_SX    (VS_S_POINT + 0ul)
+#define VS_POINT_SY    (VS_S_POINT + 1ul)
+#define VS_POINT_MIN   (VS_S_POINT + 2ul)
+#define VS_POINT_MAX   (VS_S_POINT + 3ul)
+#define VS_POINT_SIZE  (VS_S_POINT + 4ul)
+#define VS_POINT_SGPRS 8ul
 #define VS_SIN         V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_SIN_F32)
 #define VS_COS         V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_COS_F32)
 #define VS_MINUS_ONE   0xf3ul           /* inline -1.0 */
@@ -149,6 +165,9 @@ typedef struct vs_gen {
     v9x_u32 fog1;
     v9x_u32 vgprs;
     v9x_u32 relative;
+    /* Point mode: the vertex index the inputs are fetched at (v0 >> 3),
+     * and v0 itself for its corner; VS_INDEX_VGPR otherwise. */
+    v9x_u32 fetch_index;
     /* The constant windows: which register each holds (VS_NONE), when it
      * was last needed. */
     v9x_u32 holds[VS_WINDOWS];
@@ -874,6 +893,73 @@ static void vs_fill(VS_GEN *g, v9x_u32 at, v9x_u32 x, v9x_u32 y, v9x_u32 z,
     vs_put(g, v9x_vi_vop1(V9X_VI_VOP1_MOV_B32, at + 3ul, w));
 }
 
+/*
+ * Point mode, after the program (vi_vs.h): v0's corner, bit 0 right and
+ * bit 1 bottom, places this vertex at its corner of the point's square.
+ * The size, oPts or the default, held to min then max, is the square's
+ * side in pixels; half of it is size / viewport width in clip x (the
+ * viewport maps 2 units to its width), times W, rightward for a right
+ * corner; clip y is up, so a bottom corner moves down. With sprites,
+ * every oT# takes (u, v) = (right, bottom) as 0 or 1.
+ */
+static void vs_point(VS_GEN *g, v9x_u32 sprite)
+{
+    v9x_u32 res = g->result;
+    v9x_u32 size = g->work;
+    v9x_u32 n;
+
+    if (g->pos == VS_NONE) {
+        return;
+    }
+    if (g->pts != VS_NONE) {
+        vs_copy(g, size, V9X_VI_VGPR(g->pts), 0ul);
+    } else {
+        vs_put(g, v9x_vi_vop1(V9X_VI_VOP1_MOV_B32, size, VS_POINT_SIZE));
+    }
+    vs_alu(g, VS_MAX, size, V9X_VI_VGPR(size), VS_POINT_MIN, VS_ZERO, 0ul);
+    vs_alu(g, VS_MIN, size, V9X_VI_VGPR(size), VS_POINT_MAX, VS_ZERO, 0ul);
+
+    /* u = v0 & 1 and v = (v0 & 2) / 2, as floats. */
+    vs_alu(g, VS_AND, res, VS_INT_1, V9X_VI_VGPR(VS_INDEX_VGPR), VS_ZERO,
+           0ul);
+    vs_alu(g, VS_UBYTE0, res, V9X_VI_VGPR(res), VS_ZERO, VS_ZERO, 0ul);
+    vs_alu(g, VS_AND, res + 1ul, VS_INT_2, V9X_VI_VGPR(VS_INDEX_VGPR),
+           VS_ZERO, 0ul);
+    vs_alu(g, VS_UBYTE0, res + 1ul, V9X_VI_VGPR(res + 1ul), VS_ZERO,
+           VS_ZERO, 0ul);
+    vs_alu(g, VS_MUL, res + 1ul, V9X_VI_VGPR(res + 1ul), VS_HALF, VS_ZERO,
+           0ul);
+
+    /* x += (2u - 1) size sx W; y += (1 - 2v) size sy W. */
+    vs_alu(g, V9X_VI_VOP3_MAD_F32, res + 2ul, V9X_VI_VGPR(res), VS_TWO,
+           VS_MINUS_ONE, 0ul);
+    vs_alu(g, VS_MUL, res + 2ul, V9X_VI_VGPR(res + 2ul), V9X_VI_VGPR(size),
+           VS_ZERO, 0ul);
+    vs_alu(g, VS_MUL, res + 2ul, V9X_VI_VGPR(res + 2ul), VS_POINT_SX,
+           VS_ZERO, 0ul);
+    vs_alu(g, V9X_VI_VOP3_MAD_F32, g->pos, V9X_VI_VGPR(res + 2ul),
+           V9X_VI_VGPR(g->pos + 3ul), V9X_VI_VGPR(g->pos), 0ul);
+    vs_alu(g, V9X_VI_VOP3_MAD_F32, res + 3ul, V9X_VI_VGPR(res + 1ul),
+           VS_TWO | VS_NEGATE, VS_ONE, 0ul);
+    vs_alu(g, VS_MUL, res + 3ul, V9X_VI_VGPR(res + 3ul), V9X_VI_VGPR(size),
+           VS_ZERO, 0ul);
+    vs_alu(g, VS_MUL, res + 3ul, V9X_VI_VGPR(res + 3ul), VS_POINT_SY,
+           VS_ZERO, 0ul);
+    vs_alu(g, V9X_VI_VOP3_MAD_F32, g->pos + 1ul, V9X_VI_VGPR(res + 3ul),
+           V9X_VI_VGPR(g->pos + 3ul), V9X_VI_VGPR(g->pos + 1ul), 0ul);
+
+    if (!sprite) {
+        return;
+    }
+    for (n = 0ul; n < VS_OUT_TEX; ++n) {
+        if (g->t[n] == VS_NONE) {
+            continue;
+        }
+        vs_copy(g, g->t[n], V9X_VI_VGPR(res), 0ul);
+        vs_copy(g, g->t[n] + 1ul, V9X_VI_VGPR(res + 1ul), 0ul);
+    }
+}
+
 static void vs_export(VS_GEN *g, v9x_u32 target, int done, v9x_u32 v)
 {
     v9x_u32 w[2];
@@ -986,13 +1072,20 @@ v9x_status v9x_vi_vs_build(v9x_u32 *words, v9x_u32 capacity,
     }
     for (n = 0ul; n < V9X_VI_VS_INPUTS; ++n) {
         if ((inputs & (1ul << n)) != 0ul &&
+            (desc->defaulted & (1ul << n)) == 0ul &&
             desc->offset[n] > VS_OFFSET_MAX) {
             return V9X_STATUS_UNSUPPORTED;
         }
     }
 
+    /* Sprites replace every oT#'s u and v, written or not. */
+    if ((desc->points & V9X_VI_VS_SPRITE) != 0ul) {
+        written |= 0xfful << 5;
+    }
+
     /* The VGPRs, in the order the header gives. */
     g->vgprs = VS_INDEX_VGPR + 1ul;
+    g->fetch_index = desc->points != 0ul ? vs_alloc(g, 1ul) : VS_INDEX_VGPR;
     for (n = 0ul; n < V9X_VI_VS_INPUTS; ++n) {
         g->input[n] = (inputs & (1ul << n)) != 0ul ? vs_alloc(g, 4ul)
                                                    : VS_NONE;
@@ -1025,6 +1118,20 @@ v9x_status v9x_vi_vs_build(v9x_u32 *words, v9x_u32 capacity,
         g->holds[n] = VS_NONE;
     }
 
+    /* Point mode: the vertex is v0 >> 3, and the point's figures (the
+     * table's entries 17 and 18) in s80-s87. */
+    if (desc->points != 0ul) {
+        v9x_u32 w[2];
+
+        vs_alu(g, VS_LSHRREV, g->fetch_index, VS_INT_3,
+               V9X_VI_VGPR(VS_INDEX_VGPR), VS_ZERO, 0ul);
+        if (v9x_vi_s_load(8ul, VS_S_POINT, VS_S_TABLE,
+                          VS_ENTRY_BYTES * V9X_VI_VS_TABLE_POINT, w) == 0ul) {
+            return V9X_STATUS_UNSUPPORTED;
+        }
+        vs_put2(g, w);
+    }
+
     /* The inputs: each V# (two SGPR slots in turn, each load waited for),
      * then its format load; the constants' V#. */
     for (n = 0ul; n < V9X_VI_VS_INPUTS; ++n) {
@@ -1032,6 +1139,11 @@ v9x_status v9x_vi_vs_build(v9x_u32 *words, v9x_u32 capacity,
         v9x_u32 w[2];
 
         if (g->input[n] == VS_NONE) {
+            continue;
+        }
+        /* No element: (0, 0, 0, 1), not fetched (vi_vs.h). */
+        if ((desc->defaulted & (1ul << n)) != 0ul) {
+            vs_fill(g, g->input[n], VS_ZERO, VS_ZERO, VS_ZERO, VS_ONE);
             continue;
         }
         if (v9x_vi_s_load(4ul, sharp, VS_S_TABLE, VS_ENTRY_BYTES * n, w) ==
@@ -1043,7 +1155,7 @@ v9x_status v9x_vi_vs_build(v9x_u32 *words, v9x_u32 capacity,
         vs_put(g, VS_MUBUF | (VS_LOAD_XYZW << VS_MUBUF_OP) | VS_IDXEN |
                   (desc->offset[n] & VS_OFFSET_MAX));
         vs_put(g, VS_SOFFSET_0 | ((sharp / 4ul) << 16) |
-                  (g->input[n] << 8) | VS_INDEX_VGPR);
+                  (g->input[n] << 8) | g->fetch_index);
         slot ^= 1ul;
     }
     if (g->relative != 0ul) {
@@ -1099,6 +1211,11 @@ v9x_status v9x_vi_vs_build(v9x_u32 *words, v9x_u32 capacity,
     if (g->unsupported != 0ul) {
         return V9X_STATUS_UNSUPPORTED;
     }
+    if (desc->points != 0ul) {
+        /* The SGPR loads made before the inputs: waited for by the
+         * inputs' own waits, or the last one before the defaults. */
+        vs_point(g, desc->points & V9X_VI_VS_SPRITE);
+    }
 
     /* The wide vertex's parameters, then the position, done. */
     vs_export(g, V9X_VI_EXP_PARAM0, 0,
@@ -1120,8 +1237,8 @@ v9x_status v9x_vi_vs_build(v9x_u32 *words, v9x_u32 capacity,
     }
     info->words = g->count;
     info->vgprs = g->vgprs;
-    info->sgprs = VS_SGPRS;
-    info->inputs = inputs;
+    info->sgprs = VS_SGPRS + (desc->points != 0ul ? VS_POINT_SGPRS : 0ul);
+    info->inputs = inputs & ~desc->defaulted;
     info->relative = g->relative;
     return V9X_STATUS_OK;
 }

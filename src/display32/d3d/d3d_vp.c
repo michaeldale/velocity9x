@@ -484,16 +484,69 @@ static v9x_u32 v9x_vp_index_at(const V9X_DP2_DRAW *draw, v9x_u32 at)
  * v9x_dp2_draw_number checks it, so a draw the walker finds malformed is
  * malformed here.
  */
+/*
+ * The lowest and highest index of span indices from the draw's first, as
+ * stored, each checked as the walker's v9x_dp2_draw_number checks it:
+ * vertex number = index + base, within the pool. A negative base takes
+ * *below off; a positive one adds *above, so an index must be under
+ * vertex_count - above. V9X_VP_INVALID for a draw the walker finds
+ * malformed.
+ */
+static v9x_u32 v9x_vp_index_span(const V9X_DP2_DRAW *draw, v9x_u32 span,
+                                 v9x_u32 *low, v9x_u32 *high,
+                                 v9x_u32 *below, v9x_u32 *above)
+{
+    v9x_u32 limit;
+    v9x_u32 raw;
+    v9x_u32 i;
+
+    *low = 0xffffffffu;
+    *high = 0u;
+    *below = 0u;
+    *above = 0u;
+    if ((draw->index_bytes != 2u && draw->index_bytes != 4u) ||
+        draw->first > draw->index_count ||
+        span > draw->index_count - draw->first) {
+        return V9X_VP_INVALID;
+    }
+    if (draw->base < 0l) {
+        *below = (v9x_u32)(-(draw->base + 1l)) + 1u;
+        limit = draw->vertex_count;
+        if (limit > 0xffffffffu - *below) {
+            limit = 0xffffffffu;
+        } else {
+            limit += *below;
+        }
+    } else {
+        *above = (v9x_u32)draw->base;
+        if (*above >= draw->vertex_count) {
+            return V9X_VP_INVALID;
+        }
+        limit = draw->vertex_count - *above;
+    }
+    for (i = 0u; i < span; ++i) {
+        raw = v9x_vp_index_at(draw, draw->first + i);
+        if (raw < *below || raw >= limit) {
+            return V9X_VP_INVALID;
+        }
+        if (raw < *low) {
+            *low = raw;
+        }
+        if (raw > *high) {
+            *high = raw;
+        }
+    }
+    return V9X_VP_OK;
+}
+
 v9x_u32 v9x_vp_fetch_draw(const V9X_DP2_DRAW *draw, v9x_u16 *indices,
                           v9x_u32 max_indices, V9X_VP_FETCH_DRAW *out)
 {
     v9x_u32 span;
     v9x_u32 below = 0u;
     v9x_u32 above = 0u;
-    v9x_u32 limit;
     v9x_u32 low = 0xffffffffu;
     v9x_u32 high = 0u;
-    v9x_u32 raw;
     v9x_u32 i;
 
     if (draw == 0 || out == 0 || draw->vertex_stride == 0u) {
@@ -515,6 +568,7 @@ v9x_u32 v9x_vp_fetch_draw(const V9X_DP2_DRAW *draw, v9x_u16 *indices,
     out->primitive = draw->primitive;
     out->triangles = draw->count;
     out->index_count = 0u;
+    out->point_corners = 0u;
 
     /* Without indices: vertices first to first + span - 1, in order. */
     if (draw->indices == 0) {
@@ -527,40 +581,9 @@ v9x_u32 v9x_vp_fetch_draw(const V9X_DP2_DRAW *draw, v9x_u16 *indices,
         return V9X_VP_OK;
     }
 
-    if ((draw->index_bytes != 2u && draw->index_bytes != 4u) ||
-        draw->first > draw->index_count ||
-        span > draw->index_count - draw->first) {
+    if (v9x_vp_index_span(draw, span, &low, &high, &below, &above) !=
+        V9X_VP_OK) {
         return V9X_VP_INVALID;
-    }
-    /* Vertex number = index + base, within the pool. A negative base
-     * takes `below` off; a positive one adds `above`, so an index must be
-     * under vertex_count - above. */
-    if (draw->base < 0l) {
-        below = (v9x_u32)(-(draw->base + 1l)) + 1u;
-        limit = draw->vertex_count;
-        if (limit > 0xffffffffu - below) {
-            limit = 0xffffffffu;
-        } else {
-            limit += below;
-        }
-    } else {
-        above = (v9x_u32)draw->base;
-        if (above >= draw->vertex_count) {
-            return V9X_VP_INVALID;
-        }
-        limit = draw->vertex_count - above;
-    }
-    for (i = 0u; i < span; ++i) {
-        raw = v9x_vp_index_at(draw, draw->first + i);
-        if (raw < below || raw >= limit) {
-            return V9X_VP_INVALID;
-        }
-        if (raw < low) {
-            low = raw;
-        }
-        if (raw > high) {
-            high = raw;
-        }
     }
     out->first = low - below + above;
     out->vertices = high - low + 1u;
@@ -573,6 +596,101 @@ v9x_u32 v9x_vp_fetch_draw(const V9X_DP2_DRAW *draw, v9x_u16 *indices,
                                low);
     }
     out->index_count = span;
+    return V9X_VP_OK;
+}
+
+/* A point's two triangles, by corner: 0 top left, 1 top right, 2 bottom
+ * left, 3 bottom right (corner bit 0 right, bit 1 bottom). */
+static const v9x_u8 v9x_vp_point_corners[V9X_VP_POINT_INDICES] = {
+    0u, 1u, 2u, 2u, 1u, 3u
+};
+
+v9x_u32 v9x_vp_fetch_points_lines(const V9X_DP2_DRAW *draw,
+                                  v9x_u16 *indices, v9x_u32 max_indices,
+                                  V9X_VP_FETCH_DRAW *out)
+{
+    v9x_u32 span;
+    v9x_u32 below = 0u;
+    v9x_u32 above = 0u;
+    v9x_u32 low;
+    v9x_u32 high;
+    v9x_u32 i;
+    v9x_u32 c;
+    int points;
+
+    if (draw == 0 || out == 0 || draw->vertex_stride == 0u) {
+        return V9X_VP_INVALID;
+    }
+    if (draw->primitive != V9X_D3DPT_POINTLIST &&
+        draw->primitive != V9X_D3DPT_LINELIST &&
+        draw->primitive != V9X_D3DPT_LINESTRIP) {
+        return V9X_VP_UNSUPPORTED;
+    }
+    if (draw->count == 0u) {
+        return V9X_VP_EMPTY;
+    }
+    if (draw->count > V9X_VP_DRAW_MAX_PRIMITIVES) {
+        return V9X_VP_INVALID;
+    }
+    points = draw->primitive == V9X_D3DPT_POINTLIST;
+    span = points ? draw->count
+                  : (draw->primitive == V9X_D3DPT_LINELIST
+                         ? 2u * draw->count : draw->count + 1u);
+    out->primitive = points ? V9X_D3DPT_TRIANGLELIST : draw->primitive;
+    out->triangles = points ? 2u * draw->count : draw->count;
+    out->index_count = 0u;
+    out->point_corners = points ? 1u : 0u;
+
+    if (draw->indices == 0) {
+        if (draw->first >= draw->vertex_count ||
+            span > draw->vertex_count - draw->first) {
+            return V9X_VP_INVALID;
+        }
+        low = draw->first;
+        high = draw->first + span - 1u;
+        out->first = draw->first;
+    } else {
+        if (v9x_vp_index_span(draw, span, &low, &high, &below, &above) !=
+            V9X_VP_OK) {
+            return V9X_VP_INVALID;
+        }
+        out->first = low - below + above;
+    }
+    out->vertices = high - low + 1u;
+
+    /* Lines: the draw's own, its indices rebased as a triangle draw's. */
+    if (!points) {
+        if (draw->indices == 0) {
+            return V9X_VP_OK;
+        }
+        if (out->vertices > V9X_VP_INDEX16_SPAN || indices == 0 ||
+            span > max_indices) {
+            return V9X_VP_UNSUPPORTED;
+        }
+        for (i = 0u; i < span; ++i) {
+            indices[i] = (v9x_u16)(v9x_vp_index_at(draw, draw->first + i) -
+                                   low);
+        }
+        out->index_count = span;
+        return V9X_VP_OK;
+    }
+
+    /* Points: six indices each, vertex * 8 + corner. */
+    if (out->vertices > V9X_VP_POINT_SPAN || indices == 0 ||
+        span > max_indices / V9X_VP_POINT_INDICES) {
+        return V9X_VP_UNSUPPORTED;
+    }
+    for (i = 0u; i < span; ++i) {
+        v9x_u32 v = draw->indices != 0
+                        ? v9x_vp_index_at(draw, draw->first + i) - low
+                        : i;
+
+        for (c = 0u; c < V9X_VP_POINT_INDICES; ++c) {
+            indices[V9X_VP_POINT_INDICES * i + c] =
+                (v9x_u16)(v * V9X_VP_POINT_STEP + v9x_vp_point_corners[c]);
+        }
+    }
+    out->index_count = V9X_VP_POINT_INDICES * span;
     return V9X_VP_OK;
 }
 
@@ -1471,6 +1589,7 @@ v9x_u32 v9x_vp_vs_inputs(const V9X_SM_PROGRAM *program,
         return V9X_VP_UNSUPPORTED;
     }
     out->inputs = 0u;
+    out->defaulted = 0u;
     out->missing = 0u;
     for (i = 0u; i < program->count; ++i) {
         const V9X_SM_INST *inst = &program->inst[i];
@@ -1491,10 +1610,13 @@ v9x_u32 v9x_vp_vs_inputs(const V9X_SM_PROGRAM *program,
                 break;
             }
         }
-        if (e == decl->count ||
-            decl->elements[e].method != V9X_VP_METHOD_DEFAULT) {
+        if (e == decl->count) {
+            out->defaulted |= 1ul << n;
+            continue;
+        }
+        if (decl->elements[e].method != V9X_VP_METHOD_DEFAULT) {
             out->missing = (inst->imm[0] << 8) | (inst->imm[1] & 0xFFu) |
-                           (e == decl->count ? 0u : 0x10000ul);
+                           0x10000ul;
             return V9X_VP_UNSUPPORTED;
         }
         out->inputs |= 1ul << n;

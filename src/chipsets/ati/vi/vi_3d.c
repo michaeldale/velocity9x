@@ -48,6 +48,11 @@
 #define VI_PA_SU_SC_MODE_CNTL       0xa205ul
 #define VI_PA_CL_VTE_CNTL           0xa206ul
 #define VI_PA_CL_VS_OUT_CNTL        0xa207ul
+/* PA_SU_LINE_CNTL (Mesa sid.h R_028A08_PA_SU_LINE_CNTL, context 282h):
+ * WIDTH 15:0, half the line's width in 12.4 fixed point; 8 is one
+ * pixel. */
+#define VI_PA_SU_LINE_CNTL          0xa282ul
+#define VI_LINE_WIDTH_1PX           0x00000008ul
 #define VI_VGT_GS_MODE              0xa290ul
 #define VI_VGT_SHADER_STAGES_EN     0xa2d5ul
 #define VI_PA_SU_VTX_CNTL           0xa2f9ul
@@ -1618,6 +1623,23 @@ static int v9x_vi_3d_vertex_resource(const struct v9x_vi_pm4 *stream,
     return stream->gfx6 || draw->vertex_resource != 0ul;
 }
 
+/* Whether count vertices (or indices) make whole primitives of prim: a
+ * list (0, the triangle list) a multiple of 3, a line list of 2; a strip
+ * or fan 3 or more, a line strip 2. */
+static int v9x_vi_3d_count_ok(v9x_u32 prim, v9x_u32 count)
+{
+    switch (prim) {
+    case 0ul:
+        return (count % 3ul) == 0ul;
+    case V9X_VI_PRIM_LINELIST:
+        return count != 0ul && (count % 2ul) == 0ul;
+    case V9X_VI_PRIM_LINESTRIP:
+        return count >= 2ul;
+    default:
+        return count >= 3ul;
+    }
+}
+
 v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
                              const struct v9x_vi_tl_draw *draw)
 {
@@ -1647,15 +1669,15 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
         draw->vertex_count == 0ul ||
         (draw->primitive != 0ul &&
          draw->primitive != V9X_VI_PRIM_TRISTRIP &&
-         draw->primitive != V9X_VI_PRIM_TRIFAN) ||
-        /* A list counts whole triangles; a strip or fan any 3 or more. */
-        (draw->index_count == 0ul &&
-         (draw->primitive == 0ul ? (draw->vertex_count % 3ul) != 0ul
-                                 : draw->vertex_count < 3ul)) ||
-        (draw->index_count != 0ul &&
-         ((draw->primitive == 0ul ? (draw->index_count % 3ul) != 0ul
-                                  : draw->index_count < 3ul) ||
-          (draw->index_low & 1ul) != 0ul)) ||
+         draw->primitive != V9X_VI_PRIM_TRIFAN &&
+         draw->primitive != V9X_VI_PRIM_LINELIST &&
+         draw->primitive != V9X_VI_PRIM_LINESTRIP) ||
+        /* A list counts whole triangles (or lines); a strip or fan any 3
+         * or more (a line strip 2). */
+        !v9x_vi_3d_count_ok(draw->primitive,
+                            draw->index_count != 0ul ? draw->index_count
+                                                     : draw->vertex_count) ||
+        (draw->index_count != 0ul && (draw->index_low & 1ul) != 0ul) ||
         (draw->depth_low & VI_SHADER_ALIGN) != 0ul ||
         draw->depth_func > V9X_VI_ZFUNC_ALWAYS ||
         (stream->gfx6 && draw->depth_low != 0ul && draw->depth_linear != 0ul) ||
@@ -1981,6 +2003,13 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
                           ps_sgprs);
     }
 
+    /* Lines one pixel wide: PA_SU_LINE_CNTL's WIDTH is half the width in
+     * 12.4 fixed point (Mesa sid.h R_028A08, radeonsi
+     * si_pack_float_12p4(line_width / 2)). */
+    if (draw->primitive == V9X_VI_PRIM_LINELIST ||
+        draw->primitive == V9X_VI_PRIM_LINESTRIP) {
+        v9x_vi_context1(stream, VI_PA_SU_LINE_CNTL, VI_LINE_WIDTH_1PX);
+    }
     v9x_vi_3d_draw_and_fence(stream,
                              draw->primitive != 0ul ? draw->primitive
                                                     : VI_DI_PT_TRILIST,

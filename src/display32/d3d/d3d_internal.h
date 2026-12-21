@@ -279,12 +279,16 @@ typedef struct v9x_d3d_context {
     /* Slice 5f6: D3DRS_CLIPPING (136; default on), POINTSIZE (154),
      * POINTSIZE_MIN (155) and POINTSIZE_MAX (166), floats as their bits
      * (defaults 1, 1 and V9X_D3D_CAPS9_MAX_POINT_SIZE), and
-     * POINTSPRITEENABLE (156; default off). */
+     * POINTSPRITEENABLE (156; default off). POINTSCALEENABLE (157;
+     * default off): fixed function's distance scaling, which the GPU
+     * fixed-function programs do not compute, so their points are not
+     * drawn with it on. */
     DWORD clipping;
     DWORD point_size;
     DWORD point_size_min;
     DWORD point_size_max;
     DWORD point_sprite;
+    DWORD point_scale;
     /*
      * Texture stage 0 as DrawPrimitives2 states it (D3DTSS_*), kept so the
      * stage can be re-expressed as the DX5 fields above whenever one of its
@@ -1172,7 +1176,20 @@ typedef struct v9x_d3d_vs9 {
     DWORD vport_rect[4];
     DWORD cull;
     DWORD z_clip;
+    /* APPENDED: a point list drawn as two triangles a point, each index
+     * vertex * 8 + corner (d3d_vp.h's v9x_vp_fetch_points_lines), the
+     * engine's VS placing the corner: V9X_D3D_VS9_POINTS, with
+     * V9X_D3D_VS9_SPRITE for sprite coordinates; point_fig 1 / viewport
+     * width, 1 / viewport height, size min, size max, size default. 0
+     * for any other draw. */
+    DWORD points;
+    float point_fig[5];
 } V9X_D3D_VS9;
+
+#define V9X_D3D_VS9_POINTS    1ul
+#define V9X_D3D_VS9_SPRITE    2ul
+/* cull's D3DCULL_NONE. */
+#define V9X_D3D_VS9_CULL_NONE 1ul
 
 /* The reasons an engine's draw_shader9_fetch may give, -1 to -this. */
 #define V9X_D3D_FETCH_ENGINE_WHYS 9u

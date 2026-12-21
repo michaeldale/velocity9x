@@ -55,8 +55,8 @@ static unsigned int vs_failures;
  * VERTEX_AT, each input at 16 bytes a register, a vertex VERTEX_STRIDE. */
 #define TABLE_LOW      0x00400000ul
 #define VERTEX_AT      0x2000ul
-/* The constant block, after the table's seventeen entries. */
-#define CONSTS_AT      0x110ul
+/* The constant block, after the table's nineteen entries (vi_vs.h). */
+#define CONSTS_AT      0x130ul
 #define VERTEX_STRIDE  256ul
 #define MEMORY_DWORDS  0x1000ul
 #define D3DDECLTYPE_FLOAT4 3ul
@@ -70,6 +70,13 @@ static V9X_SM_INST flat_room[512];
 static V9X_SM_PROGRAM flat;
 /* The integer and boolean constants a 2.0 comparison runs under. */
 static V9X_SM_CONSTANTS vs_ints;
+/* Inputs the declaration has no element for (struct v9x_vi_vs_desc). */
+static v9x_u32 vs_defaulted;
+/* Point mode: the desc's points, the corner (v0 for vertex 0), and the
+ * table's entries 17 and 18 (sx, sy, min, max; default size). */
+static v9x_u32 vs_points;
+static v9x_u32 vs_corner;
+static float vs_point_fig[5];
 static V9X_SM_VS_INPUT input;
 static V9X_SM_VS_OUTPUT want;
 static struct v9x_gcn_sim sim;
@@ -108,17 +115,50 @@ static void vs_compare(const char *name, const v9x_u32 *tokens,
     v9x_u32 n;
     v9x_u32 ch;
     int same = 1;
-
     const V9X_SM_PROGRAM *built = &program;
 
     memset(&program, 0, sizeof(program));
     program.inst = room;
     program.room = 128u;
     VCHECK(v9x_sm_parse(tokens, count, &program, &where) == V9X_SM_OK);
+    /* An input with no element reads (0, 0, 0, 1) (d3d_vp.h). The
+     * model's memory holds other values there, so a fetch would show. */
+    for (n = 0u; n < V9X_VI_VS_INPUTS; ++n) {
+        if ((vs_defaulted & (1ul << n)) != 0ul) {
+            input.v[n][0] = 0.0f;
+            input.v[n][1] = 0.0f;
+            input.v[n][2] = 0.0f;
+            input.v[n][3] = 1.0f;
+        }
+    }
     k = vs_ints;
     k.c = c;
     k.c_count = c_count;
     VCHECK(v9x_sm_run_vs(&program, &k, &input, &want) == V9X_SM_OK);
+
+    /* Point mode's corner, worked from the reference's vertex by the
+     * rule vi_vs.h states: the size (oPts or the default) held to min
+     * then max; x moved (2u - 1) size sx W, y (1 - 2v) size sy W; with
+     * sprites every oT# takes (u, v). */
+    if (vs_points != 0ul) {
+        float u = (float)(long)(vs_corner & 1ul);
+        float v = (float)(long)((vs_corner >> 1) & 1ul);
+        float size = (want.written & V9X_SM_VS_WROTE_PTS) != 0u
+                         ? want.pts : vs_point_fig[4];
+
+        size = size < vs_point_fig[2] ? vs_point_fig[2] : size;
+        size = size > vs_point_fig[3] ? vs_point_fig[3] : size;
+        want.pos[0] += (2.0f * u - 1.0f) * size * vs_point_fig[0] *
+                       want.pos[3];
+        want.pos[1] += (1.0f - 2.0f * v) * size * vs_point_fig[1] *
+                       want.pos[3];
+        if ((vs_points & V9X_VI_VS_SPRITE) != 0ul) {
+            for (n = 0u; n < 8u; ++n) {
+                want.t[n][0] = u;
+                want.t[n][1] = v;
+            }
+        }
+    }
 
     /* A 2.0 program: its flow control unrolled under the same
      * constants, as the draw path does, and that translated. */
@@ -137,6 +177,8 @@ static void vs_compare(const char *name, const v9x_u32 *tokens,
     for (n = 0u; n < V9X_VI_VS_INPUTS; ++n) {
         desc.offset[n] = 16u * n;
     }
+    desc.defaulted = vs_defaulted;
+    desc.points = vs_points;
     memset(&info, 0, sizeof(info));
     if (v9x_vi_vs_build(code, V9X_VI_VS_WORDS_MAX, built, &desc,
                         &info) != V9X_STATUS_OK) {
@@ -155,7 +197,9 @@ static void vs_compare(const char *name, const v9x_u32 *tokens,
         memory[4u * n + 2u] = 1u;
         memory[4u * n + 3u] = word3;
         for (ch = 0u; ch < 4u; ++ch) {
-            vs_float_put(VERTEX_AT / 4u + 4u * n + ch, input.v[n][ch]);
+            vs_float_put(VERTEX_AT / 4u + 4u * n + ch,
+                         (vs_defaulted & (1ul << n)) != 0ul ? 7.0f
+                                                          : input.v[n][ch]);
         }
     }
     memory[4u * V9X_VI_VS_TABLE_CONST_SHARP] =
@@ -166,9 +210,12 @@ static void vs_compare(const char *name, const v9x_u32 *tokens,
     v9x_vi_vs_constants(built, c, c_count,
                         memory + CONSTS_AT / 4u,
                         V9X_VI_VS_CONSTANTS);
+    for (n = 0u; n < 5u; ++n) {
+        vs_float_put(4u * V9X_VI_VS_TABLE_POINT + n, vs_point_fig[n]);
+    }
 
     v9x_gcn_sim_reset(&sim);
-    sim.v[0][0] = 0u;
+    sim.v[0][0] = vs_points != 0ul ? vs_corner : 0u;
     sim.s[0] = TABLE_LOW;
     sim.s[1] = 0u;
     sim.s[2] = TABLE_LOW + CONSTS_AT;
@@ -476,6 +523,87 @@ static void test_vs20_flow(void)
     memset(&vs_ints, 0, sizeof(vs_ints));
 }
 
+/* An input the declaration lacks (dcl_texcoord6 v6 in 3DMark03): read
+ * as (0, 0, 0, 1), not fetched. */
+static void test_vs_defaulted(void)
+{
+    static const v9x_u32 t[] = {
+        VS(2, 0), DCL2(0, 0u), DCL2(6, 5u | (6ul << 16)),
+        OP(1, 2), DST(RAST, 0, 0xf), SRC(V, 0, XYZW),
+        OP(2, 3), DST(TEX, 0, 0xf), SRC(V, 6, XYZW), SRC(V, 0, XYZW),
+        OP(1, 2), DST(TEX, 1, 0xf), SRC(V, 6, WZYX),
+        END
+    };
+
+    vs_inputs();
+    memset(&vs_ints, 0, sizeof(vs_ints));
+    vs_defaulted = 1ul << 6;
+    vs_compare("defaulted input", t, COUNT(t), zeros, 16u);
+    vs_defaulted = 0ul;
+}
+
+/*
+ * Point mode: 3DMark03's contrail shader's shape (the vs_1_1 in
+ * docs\probe\gcn-hwvp-claim-2026-12-21\3dmark03-exe-opts-shaders.txt):
+ * oPos by a matrix whose W is not 1, oPts from v1.x over the eye depth,
+ * held by the shader to c5's range; each corner, with and without
+ * sprites. Then a program without oPts: the default size, held to the
+ * table's min and max from both sides.
+ */
+static void test_vs_points(void)
+{
+    static const float c[6][4] = {
+        { 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f, 0.0f },
+        { 0.0f, 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 0.5f, 1.5f },
+        { 0.0f, 0.0f, 1.0f, 0.0f }, { 1.0f, 64.0f, 32.0f, 0.0f }
+    };
+    static const v9x_u32 contrail[] = {
+        VS(1, 1), DCL_V(0, 0u), DCL_V(1, 4u), DCL_V(2, 10u),
+        OP(20, 0), DST(RAST, 0, 0xf), SRC(V, 0, XYZW), SRC(C, 0, XYZW),
+        OP(9, 0), DST(R, 0, 0x4), SRC(V, 0, XYZW), SRC(C, 4, XYZW),
+        OP(6, 0), DST(R, 0, 0x4), SRC(R, 0, 0xaaul),
+        OP(5, 0), DST(R, 1, 0x1), SRC(V, 1, XXXX), SRC(R, 0, 0xaaul),
+        OP(5, 0), DST(R, 1, 0x1), SRC(C, 5, 0xaaul), SRC(R, 1, XXXX),
+        OP(11, 0), DST(R, 1, 0x1), SRC(R, 1, XXXX), SRC(C, 5, XXXX),
+        OP(10, 0), DST(RAST, 2, 0x1), SRC(R, 1, XXXX), SRC(C, 5, YYYY),
+        OP(1, 0), DST(ATTR, 0, 0xf), SRC(V, 2, XYZW),
+        OP(1, 0), DST(TEX, 1, 0x3), SRC(V, 0, XYZW),
+        END
+    };
+    static const v9x_u32 fixed[] = {
+        VS(1, 1), DCL_V(0, 0u),
+        OP(20, 0), DST(RAST, 0, 0xf), SRC(V, 0, XYZW), SRC(C, 0, XYZW),
+        END
+    };
+    char name[48];
+    v9x_u32 corner;
+
+    vs_inputs();
+    memset(&vs_ints, 0, sizeof(vs_ints));
+    vs_point_fig[0] = 1.0f / 640.0f;
+    vs_point_fig[1] = 1.0f / 480.0f;
+    vs_point_fig[2] = 1.0f;
+    vs_point_fig[3] = 64.0f;
+    vs_point_fig[4] = 3.0f;
+    for (corner = 0u; corner < 4u; ++corner) {
+        vs_corner = corner;
+        vs_points = V9X_VI_VS_POINTS;
+        sprintf(name, "point corner %lu", (unsigned long)corner);
+        vs_compare(name, contrail, COUNT(contrail), c, 6u);
+        vs_points = V9X_VI_VS_POINTS | V9X_VI_VS_SPRITE;
+        sprintf(name, "sprite corner %lu", (unsigned long)corner);
+        vs_compare(name, contrail, COUNT(contrail), c, 6u);
+    }
+    vs_corner = 3u;
+    vs_compare("sprite, default size", fixed, COUNT(fixed), c, 6u);
+    vs_point_fig[4] = 100.0f;
+    vs_compare("sprite, size past max", fixed, COUNT(fixed), c, 6u);
+    vs_point_fig[4] = 0.25f;
+    vs_compare("sprite, size under min", fixed, COUNT(fixed), c, 6u);
+    vs_points = 0ul;
+    vs_corner = 0ul;
+}
+
 static void test_vs_refused(void)
 {
     struct v9x_vi_vs_desc desc;
@@ -505,6 +633,8 @@ unsigned int v9x_run_vi_vs_tests(void)
     test_vs_relative();
     test_vs20_ops();
     test_vs20_flow();
+    test_vs_defaulted();
+    test_vs_points();
     test_vs_refused();
     printf("vi_vs: %s\n", vs_failures == 0u ? "all passed" : "FAILED");
     return vs_failures;

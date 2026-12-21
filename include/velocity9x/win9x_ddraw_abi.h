@@ -1378,6 +1378,7 @@ typedef char v9x_assert_d3dcaps9_size[
 #define V9X_D3DRS_POINTSIZE             154ul
 #define V9X_D3DRS_POINTSIZE_MIN         155ul
 #define V9X_D3DRS_POINTSPRITEENABLE     156ul
+#define V9X_D3DRS_POINTSCALEENABLE      157ul
 #define V9X_D3DRS_POINTSIZE_MAX         166ul
 #define V9X_D3DFVFCAPS_PSIZE            0x00100000ul
 #define V9X_D3DPMISCCAPS_CLIPTLVERTS    0x00000200ul

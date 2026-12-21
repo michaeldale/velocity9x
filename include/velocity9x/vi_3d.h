@@ -432,7 +432,10 @@ struct v9x_vi_tl_draw {
 void v9x_vi_3d_viewport(float x, float y, float width, float height,
                         float min_z, float max_z, v9x_u32 vport[6]);
 
-/* tl_draw's primitive (Mesa sid.h V_008958_DI_PT_*). */
+/* tl_draw's primitive (Mesa sid.h V_008958_DI_PT_*). Lines are one pixel
+ * wide, Direct3D 9's only width (PA_SU_LINE_CNTL set for them). */
+#define V9X_VI_PRIM_LINELIST  0x02ul
+#define V9X_VI_PRIM_LINESTRIP 0x03ul
 #define V9X_VI_PRIM_TRILIST  0x04ul
 #define V9X_VI_PRIM_TRIFAN   0x05ul
 #define V9X_VI_PRIM_TRISTRIP 0x06ul

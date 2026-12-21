@@ -487,8 +487,8 @@ static void put_dx8_shader(v9x_u32 handle, const v9x_u32 *decl,
 /* v9x_vp_vs_inputs: dcl_position v0 and dcl_color v3 against a
  * declaration with POSITION FLOAT3 on stream 0 at 0 and COLOR D3DCOLOR on
  * stream 1 at 12: inputs 0 and 3, each its element's stream, offset and
- * type. A dcl_texcoord the declaration lacks is refused; so is a
- * non-default method. */
+ * type. A dcl_texcoord the declaration lacks is defaulted; a
+ * non-default method is refused. */
 static void test_vs_inputs(void)
 {
     static const v9x_u32 tokens[] = {
@@ -535,7 +535,9 @@ static void test_vs_inputs(void)
     program.inst = room;
     program.room = 8u;
     VCHECK(v9x_sm_parse(texcoord, 5u, &program, &where) == V9X_SM_OK);
-    VCHECK(v9x_vp_vs_inputs(&program, &decl, &in) == V9X_VP_UNSUPPORTED);
+    /* dcl_texcoord v1 with no such element: not fetched, defaulted. */
+    VCHECK(v9x_vp_vs_inputs(&program, &decl, &in) == V9X_VP_OK);
+    VCHECK(in.inputs == 0u && in.defaulted == 0x2u);
 
     /* A vs_2_0's dcl is matched the same way (its length field set). */
     {
@@ -1331,6 +1333,91 @@ static void fd_check(const char *name, const V9X_DP2_DRAW *draw)
     }
 }
 
+/*
+ * Points and lines (v9x_vp_fetch_points_lines). Points, indexed with base
+ * 3 over indices 7 5 9: vertices 8..12, first 8, each point six indices
+ * (vertex - 8) * 8 + corner 0 1 2 2 1 3; unindexed from 4, vertices 4 5
+ * counted from 0. Lines: a strip of 2 from 1 unindexed; an indexed list
+ * rebased. Triangles refused; a point span past 8192 refused.
+ */
+static void test_fetch_points_lines(void)
+{
+    static const v9x_u16 idx[] = { 7u, 5u, 9u, 6u };
+    static const v9x_u16 corners[6] = { 0u, 1u, 2u, 2u, 1u, 3u };
+    static const v9x_u16 far_idx[] = { 0u, 9000u };
+    V9X_DP2_DRAW draw;
+    V9X_VP_FETCH_DRAW fetch;
+    v9x_u32 i;
+    int same = 1;
+
+    memset(&draw, 0, sizeof(draw));
+    draw.vertices = fd_pool;
+    draw.vertex_count = FD_POOL;
+    draw.vertex_stride = FD_STRIDE;
+    draw.index_bytes = 2u;
+
+    draw.primitive = V9X_D3DPT_POINTLIST;
+    draw.indices = (const v9x_u8 *)idx;
+    draw.index_count = 4u;
+    draw.base = 3l;
+    draw.first = 0u;
+    draw.count = 3u;
+    VCHECK(v9x_vp_fetch_points_lines(&draw, fd_indices, FD_MAX_TRIS * 3u,
+                                     &fetch) == V9X_VP_OK);
+    VCHECK(fetch.first == 8u && fetch.vertices == 5u);
+    VCHECK(fetch.primitive == V9X_D3DPT_TRIANGLELIST &&
+           fetch.triangles == 6u && fetch.index_count == 18u &&
+           fetch.point_corners == 1u);
+    for (i = 0u; i < 18u; ++i) {
+        same = same && fd_indices[i] ==
+                           (v9x_u16)((idx[i / 6u] - 5u) * 8u + corners[i % 6u]);
+    }
+    VCHECK(same);
+
+    draw.indices = 0;
+    draw.first = 4u;
+    draw.count = 2u;
+    VCHECK(v9x_vp_fetch_points_lines(&draw, fd_indices, FD_MAX_TRIS * 3u,
+                                     &fetch) == V9X_VP_OK);
+    VCHECK(fetch.first == 4u && fetch.vertices == 2u &&
+           fetch.index_count == 12u && fd_indices[6] == 8u &&
+           fd_indices[11] == 11u);
+    /* Room for one point's six only. */
+    VCHECK(v9x_vp_fetch_points_lines(&draw, fd_indices, 6u, &fetch) ==
+           V9X_VP_UNSUPPORTED);
+
+    draw.primitive = V9X_D3DPT_LINESTRIP;
+    draw.first = 1u;
+    draw.count = 2u;
+    VCHECK(v9x_vp_fetch_points_lines(&draw, fd_indices, FD_MAX_TRIS * 3u,
+                                     &fetch) == V9X_VP_OK);
+    VCHECK(fetch.primitive == V9X_D3DPT_LINESTRIP && fetch.first == 1u &&
+           fetch.vertices == 3u && fetch.index_count == 0u &&
+           fetch.point_corners == 0u);
+
+    draw.primitive = V9X_D3DPT_LINELIST;
+    draw.indices = (const v9x_u8 *)idx;
+    draw.base = 0l;
+    draw.first = 0u;
+    draw.count = 2u;
+    VCHECK(v9x_vp_fetch_points_lines(&draw, fd_indices, FD_MAX_TRIS * 3u,
+                                     &fetch) == V9X_VP_OK);
+    VCHECK(fetch.first == 5u && fetch.vertices == 5u &&
+           fetch.index_count == 4u && fd_indices[0] == 2u &&
+           fd_indices[1] == 0u && fd_indices[2] == 4u && fd_indices[3] == 1u);
+
+    draw.primitive = V9X_D3DPT_TRIANGLELIST;
+    VCHECK(v9x_vp_fetch_points_lines(&draw, fd_indices, FD_MAX_TRIS * 3u,
+                                     &fetch) == V9X_VP_UNSUPPORTED);
+
+    draw.primitive = V9X_D3DPT_POINTLIST;
+    draw.indices = (const v9x_u8 *)far_idx;
+    draw.index_count = 2u;
+    draw.vertex_count = 10000u;
+    VCHECK(v9x_vp_fetch_points_lines(&draw, fd_indices, FD_MAX_TRIS * 3u,
+                                     &fetch) == V9X_VP_UNSUPPORTED);
+}
+
 static void test_fetch_draw(void)
 {
     static const v9x_u16 list16[] = { 5u, 6u, 7u, 7u, 6u, 9u, 2u, 3u, 4u };
@@ -1454,6 +1541,7 @@ unsigned int v9x_run_d3d_vp_tests(void)
 {
     vp_failures = 0u;
     test_fetch_draw();
+    test_fetch_points_lines();
     test_state_streams();
     test_state_indices();
     test_state_decls();

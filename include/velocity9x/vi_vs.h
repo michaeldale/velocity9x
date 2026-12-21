@@ -48,7 +48,27 @@
 
 struct v9x_vi_vs_desc {
     v9x_u32 offset[V9X_VI_VS_INPUTS];
+    /* Bit n: v_n has no element in the declaration; it is not fetched
+     * and reads (0, 0, 0, 1) (d3d_vp.h's V9X_VP_VS_INPUTS), and is not
+     * in info->inputs. */
+    v9x_u32 defaulted;
+    /* Point mode (V9X_VI_VS_POINTS; d3d_vp.h's v9x_vp_fetch_points_lines):
+     * v0 is vertex * 8 + corner; inputs are fetched for the vertex; after
+     * the program, the corner moves oPos by half the point's size in
+     * pixels each way, in clip space (times its W), and with
+     * V9X_VI_VS_SPRITE every oT# exported takes the corner's (u, v):
+     * (0, 0) top left to (1, 1) bottom right. The size is oPts where the
+     * program writes it, else the table's default, held to its min and
+     * max. 0: an ordinary draw. */
+    v9x_u32 points;
 };
+
+#define V9X_VI_VS_POINTS 1u
+#define V9X_VI_VS_SPRITE 2u
+/* Point mode's table entries: 17 (1 / viewport width, 1 / viewport
+ * height, size min, size max) and 18 (size default, 0, 0, 0), floats. */
+#define V9X_VI_VS_TABLE_POINT   17u
+#define V9X_VI_VS_TABLE_ENTRIES 19u
 
 struct v9x_vi_vs_info {
     v9x_u32 words;

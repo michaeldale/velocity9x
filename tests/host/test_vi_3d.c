@@ -1679,10 +1679,40 @@ static void test_tl_strip(void)
         CHECK(v9x_vi_3d_tl_draw(&stream, &draw) ==
               V9X_STATUS_INVALID_ARGUMENT);
         draw.index_count = 0ul;
-        draw.primitive = 0x03ul;
+        /* A point list is not the GPU's (points are drawn as triangles,
+         * vi_vs.h's point mode). */
+        draw.primitive = 0x01ul;
         v9x_vi_pm4_init(&stream, buffer, 2048ul);
         CHECK(v9x_vi_3d_tl_draw(&stream, &draw) ==
               V9X_STATUS_INVALID_ARGUMENT);
+
+        /* Lines: a list of whole lines, a strip of 2 or more, the VGT's
+         * own primitive, one pixel wide. */
+        draw.primitive = V9X_VI_PRIM_LINELIST;
+        draw.index_count = 4ul;
+        v9x_vi_pm4_init(&stream, buffer, 2048ul);
+        stream.gfx9 = pass != 0 ? 1ul : 0ul;
+        CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+        CHECK(strip_prim_written(buffer, stream.count,
+                                 V9X_VI_PRIM_LINELIST));
+        CHECK(find_context(buffer, stream.count, 0xa282ul) != 0ul &&
+              buffer[find_context(buffer, stream.count, 0xa282ul)] == 8ul);
+        draw.index_count = 3ul;
+        v9x_vi_pm4_init(&stream, buffer, 2048ul);
+        CHECK(v9x_vi_3d_tl_draw(&stream, &draw) ==
+              V9X_STATUS_INVALID_ARGUMENT);
+        draw.primitive = V9X_VI_PRIM_LINESTRIP;
+        draw.index_count = 2ul;
+        v9x_vi_pm4_init(&stream, buffer, 2048ul);
+        stream.gfx9 = pass != 0 ? 1ul : 0ul;
+        CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+        CHECK(strip_prim_written(buffer, stream.count,
+                                 V9X_VI_PRIM_LINESTRIP));
+        draw.index_count = 1ul;
+        v9x_vi_pm4_init(&stream, buffer, 2048ul);
+        CHECK(v9x_vi_3d_tl_draw(&stream, &draw) ==
+              V9X_STATUS_INVALID_ARGUMENT);
+        draw.index_count = 0ul;
     }
 }
 

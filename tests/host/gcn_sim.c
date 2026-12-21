@@ -519,7 +519,8 @@ static int sim_valu_known(v9x_u32 op)
     }
     switch (op) {
     case 0x100ul: case 0x101ul: case 0x102ul: case 0x103ul: case 0x104ul:
-    case 0x105ul: case 0x10aul: case 0x10bul: case 0x112ul: case 0x113ul:
+    case 0x105ul: case 0x10aul: case 0x10bul: case 0x110ul: case 0x112ul:
+    case 0x113ul:
     case 0x116ul: case 0x119ul: case 0x11cul: case 0x141ul: case 0x151ul:
     case 0x152ul: case 0x153ul: case 0x154ul: case 0x15bul: case 0x160ul:
     case 0x161ul: case 0x162ul: case 0x164ul: case 0x169ul: case 0x16aul:
@@ -582,6 +583,9 @@ static void sim_valu(struct v9x_gcn_sim *sim, v9x_u32 lane, v9x_u32 op,
     case 0x105ul: result = a * b; break;    /* v_mul_f32 */
     case 0x10aul: result = sim_min(a, b); break;
     case 0x10bul: result = sim_max(a, b); break;
+    case 0x110ul:   /* v_lshrrev_b32: src1 >> src0 (GCN3 VOP2 10h) */
+        v[vdst] = src[1] >> (src[0] & 31ul);
+        return;
     case 0x112ul:   /* v_lshlrev_b32: src1 << src0 */
         v[vdst] = src[1] << (src[0] & 31ul);
         return;
