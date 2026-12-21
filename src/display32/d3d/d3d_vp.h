@@ -133,4 +133,47 @@ v9x_u32 v9x_vp_index_range(v9x_u32 buffer_bytes, v9x_u32 index_bytes,
                            v9x_u32 start_index, v9x_u32 indices,
                            v9x_u32 *from, v9x_u32 *bytes);
 
+/*
+ * A DDI 9 context's streams and declarations as the records set them
+ * (step 2): all sixteen streams, not only stream 0, and each declaration
+ * as its elements, not the FVF the software path collapses it to. Kept in
+ * the creating process's memory by d3d_core.c, beside the software path's
+ * own state, which it does not replace.
+ *
+ * A stream's buffer is a CreateSurfaceEx handle; its size is the handle
+ * table's, which the caller fills into streams[].buffer_bytes at draw
+ * time. A stream SETSTREAMSOURCEUM bound reads the DP2 call's own vertices
+ * (its bit in stream_user).
+ */
+#define V9X_VP_DECLS 32u
+#define V9X_VP_NONE  0xFFFFFFFFul
+
+typedef struct v9x_vp_state {
+    v9x_u32 stream_handle[V9X_VP_STREAMS];
+    V9X_VP_STREAM streams[V9X_VP_STREAMS];
+    v9x_u32 stream_user;
+    v9x_u32 index_handle;
+    v9x_u32 index_bytes;
+    v9x_u32 decl_handle[V9X_VP_DECLS];  /* 0: a free slot */
+    v9x_u32 decl_valid;                 /* bit k: decls[k] parsed */
+    V9X_VP_DECL decls[V9X_VP_DECLS];
+    v9x_u32 current;                    /* slot, or NONE for an FVF */
+    v9x_u32 fvf;                        /* the FVF when current is NONE */
+    v9x_u32 refused;                    /* records not taken, counted */
+    v9x_u32 full;                       /* declarations with no slot */
+} V9X_VP_STATE;
+
+void v9x_vp_state_init(V9X_VP_STATE *state);
+
+/* One DP2 record run (op, count entries, bytes of payload) the state
+ * cares about; any other op is ignored. V9X_VP_INVALID for a malformed
+ * one, which the caller logs: the software path's handling is separate
+ * and goes on. */
+v9x_u32 v9x_vp_record(V9X_VP_STATE *state, v9x_u32 op, v9x_u32 count,
+                      const v9x_u8 *payload, v9x_u32 bytes);
+
+/* The declaration SETVERTEXSHADERDECL selected, or 0 when the context
+ * draws by FVF or the declaration did not parse. */
+const V9X_VP_DECL *v9x_vp_current_decl(const V9X_VP_STATE *state);
+
 #endif

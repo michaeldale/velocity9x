@@ -54,6 +54,7 @@ typedef char v9x_d3d_assert_caps9_tail[
 #include "d3d_handles.h"
 #include "d3d_sblock.h"
 #include "d3d_tnl.h"
+#include "d3d_vp.h"
 #include "velocity9x/diag_identity.h"
 #include "velocity9x/diag_log.h"
 #include "velocity9x/diagpaths.h"
@@ -407,6 +408,9 @@ static void v9x_d3d_ps_log(const char *tag, DWORD a, DWORD b, DWORD c,
 static void v9x_d3d_ps_log(const char *tag, DWORD a, DWORD b, DWORD c,
                            DWORD d);
 static int v9x_d3d_ddi_for_object(void);
+static void v9x_d3d_vp_feed(const V9X_D3D_CONTEXT *context, v9x_u32 op,
+                            v9x_u32 count, const v9x_u8 *payload,
+                            v9x_u32 bytes);
 static void v9x_d3d_vol_log(const char *tag, DWORD a, DWORD b, DWORD c,
                             DWORD d);
 static int v9x_d3d_ddi9_for_object(void);
@@ -3803,6 +3807,19 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
                 }
                 context->sblock = store;
             }
+            /* Hardware vertex processing's record state (step 2), for a
+             * DDI 9 context, in the creating process's memory as the
+             * blocks above. */
+            context->vp = 0;
+            if (context->ddi9 != 0ul && targeted) {
+                V9X_VP_STATE *vp = (V9X_VP_STATE *)VirtualAlloc(
+                    0, sizeof(V9X_VP_STATE), MEM_COMMIT, PAGE_READWRITE);
+
+                if (vp != 0) {
+                    v9x_vp_state_init(vp);
+                }
+                context->vp = vp;
+            }
             if (!targeted) {
                 data->ddrval = 0x80070057ul;
                 ++v9x_hal->d3d_diagnostics.context_rejects;
@@ -4008,6 +4025,16 @@ DWORD __stdcall V9xD3dContextDestroy(V9X_D3DHAL_CONTEXTDESTROYDATA *data)
         (void)VirtualFree(store, 0ul, MEM_RELEASE);
     }
     context->sblock = 0;
+    /* The vertex processing state's summary and memory, on the same rule:
+     * what it could not take, and declarations that found no slot. */
+    if (context->vp != 0 && context->pid == GetCurrentProcessId()) {
+        V9X_VP_STATE *vp = (V9X_VP_STATE *)context->vp;
+
+        v9x_d3d_ddi7_log("vp-summary", vp->refused, vp->full,
+                         vp->decl_valid, vp->current);
+        (void)VirtualFree(vp, 0ul, MEM_RELEASE);
+    }
+    context->vp = 0;
     if (context->ddi9 != 0ul) {
         v9x_d3d_ddi9_summary(context);
         v9x_d3d_ps_log("ps9-summary", (DWORD)context,
@@ -11286,6 +11313,7 @@ static int v9x_d3d_dp2_dx8(void *opaque, v9x_u32 op, v9x_u32 count,
     const DWORD *words = (const DWORD *)payload;
     v9x_u32 i;
 
+    v9x_d3d_vp_feed(context, op, count, payload, bytes);
     if ((v9x_d3d_ddi7_ops_logged[op >> 5] & (1ul << (op & 31ul))) == 0ul) {
         v9x_d3d_ddi7_ops_logged[op >> 5] |= 1ul << (op & 31ul);
         v9x_d3d_ddi7_log("dx8-op", op, count, bytes,
@@ -11744,6 +11772,7 @@ static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
     if (op - V9X_D3D_DDI9_OP_FIRST < V9X_D3D_DDI9_OP_SLOTS) {
         v9x_d3d_ddi9_op_counts[op - V9X_D3D_DDI9_OP_FIRST] += count;
     }
+    v9x_d3d_vp_feed(context, op, count, payload, bytes);
     if ((v9x_d3d_ddi7_ops_logged[op >> 5] & (1ul << (op & 31ul))) == 0ul) {
         v9x_d3d_ddi7_ops_logged[op >> 5] |= 1ul << (op & 31ul);
         v9x_d3d_ddi7_log("dx9-op", op, count, bytes,
@@ -11977,6 +12006,34 @@ static int v9x_d3d_dp2_dx9(void *opaque, v9x_u32 op, v9x_u32 count,
          * shader's integer and boolean constants: nothing reads them
          * with VS 0. */
         return 1;
+    }
+}
+
+/*
+ * A DX8 or DX9 record run into the context's vertex processing state
+ * (step 2 of docs\plans\ati-gcn-hardware-vertex-processing.md), beside
+ * the software path's handling, which it does not change. Only in the
+ * process that made the context: the state is that process's memory, and
+ * a flush from another (DDHELP) must not touch it (docs\decisions\
+ * 2026-10-27-haswell-tnl-step6-d3d-device.md). The first refusals are
+ * logged; the rest are counted in the state and summed at destroy.
+ */
+#define V9X_D3D_VP_REFUSALS_LOGGED 8ul
+static DWORD v9x_d3d_vp_refusals_logged;
+
+static void v9x_d3d_vp_feed(const V9X_D3D_CONTEXT *context, v9x_u32 op,
+                            v9x_u32 count, const v9x_u8 *payload,
+                            v9x_u32 bytes)
+{
+    if (context->vp == 0 || context->pid != GetCurrentProcessId()) {
+        return;
+    }
+    if (v9x_vp_record((V9X_VP_STATE *)context->vp, op, count, payload,
+                      bytes) != V9X_VP_OK &&
+        v9x_d3d_vp_refusals_logged < V9X_D3D_VP_REFUSALS_LOGGED) {
+        ++v9x_d3d_vp_refusals_logged;
+        v9x_d3d_ddi7_log("vp-refused", op, count, bytes,
+                         bytes >= 4ul ? *(const DWORD *)payload : 0ul);
     }
 }
 

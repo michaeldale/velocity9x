@@ -8,8 +8,12 @@ untransformed fixed-function draws as assumed. How its buffers get into
 driver memory is not found. Michael chose the bulk copy for step 1 the
 same day. The first slice is on main: the chip-neutral declarations and
 per-draw stream ranges (`d3d_vp.c`) and the GCN fetch word table
-(`vi_fetch.c`), both pure and host-tested, neither wired into the HAL
-yet. Claims about the tree cite
+(`vi_fetch.c`), both pure and host-tested. Step 2 is on main too: every
+DDI 9 context keeps its streams and declarations as the records set them,
+with nothing refused through V9XD9 and 3DMark03 on the t630
+([record](../decisions/2026-12-21-gcn-hwvp-step2-record-state.md)). The
+DX8 runtime's D3DVSD declarations are not parsed yet. Claims about the
+tree cite
 files at `76f7bc5a`. Claims about the hardware or the runtime that nothing
 here has measured are marked **unmeasured**. Five decisions are owed
 (end of the plan).

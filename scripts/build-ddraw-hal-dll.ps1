@@ -389,6 +389,9 @@ $sources = @(
     # The Direct3D 7 T&L device's front end; pure and host-tested in
     # tests\host\test_d3d_tnl.c.
     "src\display32\d3d\d3d_tnl.c",
+    # Hardware vertex processing's streams and declarations, kept per DDI 9
+    # context; pure and host-tested in tests\host\test_d3d_vp.c.
+    "src\display32\d3d\d3d_vp.c",
     # A temporary instrument, d3d_dp2_ring.h.
     "src\display32\d3d\d3d_dp2_ring.c",
     "src\display32\d3d\d3d_select.c",

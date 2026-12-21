@@ -296,9 +296,250 @@ static void test_index_range(void)
            V9X_VP_EMPTY);
 }
 
+/* DP2 opcodes (d3dhal.h), as the core's d3d_dp2.h numbers them. */
+#define OP_SETSTREAMSOURCE    49u
+#define OP_SETSTREAMSOURCEUM  50u
+#define OP_SETINDICES         51u
+#define OP_CREATEDECL         71u
+#define OP_DELETEDECL         72u
+#define OP_SETDECL            73u
+#define OP_SETSTREAMSOURCE2   80u
+
+static V9X_VP_STATE vp_state;
+
+/* CREATEVERTEXSHADERDECL's entry: handle, element count, elements. The
+ * Phase 0 fixed-function declaration (FLOAT3 POSITION, D3DCOLOR COLOR). */
+static void put_phase0_decl(v9x_u32 handle)
+{
+    put32(handle);
+    put32(2u);
+    put_element(0u, 0u, V9X_VP_TYPE_FLOAT3, 0u, 0u, 0u);
+    put_element(0u, 12u, V9X_VP_TYPE_D3DCOLOR, 0u, 10u, 0u);
+}
+
+static void test_state_streams(void)
+{
+    unsigned int i;
+
+    v9x_vp_state_init(&vp_state);
+    VCHECK(vp_state.current == V9X_VP_NONE);
+    VCHECK(v9x_vp_current_decl(&vp_state) == 0);
+    VCHECK(vp_state.streams[0].bound == 0u);
+
+    /* Phase 0: one SetStreamSource sent SETSTREAMSOURCE2 for all sixteen
+     * streams, the others with handle 0. */
+    rec_used = 0u;
+    for (i = 0u; i < V9X_VP_STREAMS; ++i) {
+        put32(i);
+        put32(i == 0u ? 8u : 0u);
+        put32(0u);
+        put32(i == 0u ? 16u : 0u);
+    }
+    VCHECK(v9x_vp_record(&vp_state, OP_SETSTREAMSOURCE2, V9X_VP_STREAMS,
+                         rec, rec_used) == V9X_VP_OK);
+    VCHECK(vp_state.streams[0].bound == 1u);
+    VCHECK(vp_state.stream_handle[0] == 8u);
+    VCHECK(vp_state.streams[0].stride == 16u);
+    VCHECK(vp_state.streams[0].offset == 0u);
+    VCHECK(vp_state.streams[1].bound == 0u);
+    VCHECK(vp_state.streams[15].bound == 0u);
+
+    /* SETSTREAMSOURCE2's offset. */
+    rec_used = 0u;
+    put32(2u);
+    put32(11u);
+    put32(64u);
+    put32(12u);
+    VCHECK(v9x_vp_record(&vp_state, OP_SETSTREAMSOURCE2, 1u, rec,
+                         rec_used) == V9X_VP_OK);
+    VCHECK(vp_state.streams[2].offset == 64u);
+    VCHECK(vp_state.streams[2].stride == 12u);
+
+    /* The DX8 record: no offset. */
+    rec_used = 0u;
+    put32(1u);
+    put32(10u);
+    put32(4u);
+    VCHECK(v9x_vp_record(&vp_state, OP_SETSTREAMSOURCE, 1u, rec,
+                         rec_used) == V9X_VP_OK);
+    VCHECK(vp_state.streams[1].bound == 1u);
+    VCHECK(vp_state.stream_handle[1] == 10u);
+    VCHECK(vp_state.streams[1].stride == 4u);
+    VCHECK(vp_state.streams[1].offset == 0u);
+
+    /* User memory: the call's own vertices, no handle. */
+    rec_used = 0u;
+    put32(0u);
+    put32(12u);
+    VCHECK(v9x_vp_record(&vp_state, OP_SETSTREAMSOURCEUM, 1u, rec,
+                         rec_used) == V9X_VP_OK);
+    VCHECK((vp_state.stream_user & 1ul) != 0ul);
+    VCHECK(vp_state.streams[0].bound == 1u);
+    VCHECK(vp_state.stream_handle[0] == 0u);
+    VCHECK(vp_state.streams[0].stride == 12u);
+
+    /* A buffer again clears it. */
+    rec_used = 0u;
+    put32(0u);
+    put32(8u);
+    put32(0u);
+    put32(16u);
+    VCHECK(v9x_vp_record(&vp_state, OP_SETSTREAMSOURCE2, 1u, rec,
+                         rec_used) == V9X_VP_OK);
+    VCHECK((vp_state.stream_user & 1ul) == 0ul);
+
+    /* A stream past the sixteen: refused and counted. */
+    rec_used = 0u;
+    put32(16u);
+    put32(8u);
+    put32(0u);
+    put32(16u);
+    VCHECK(v9x_vp_record(&vp_state, OP_SETSTREAMSOURCE2, 1u, rec,
+                         rec_used) == V9X_VP_INVALID);
+    VCHECK(vp_state.refused == 1u);
+
+    /* A run shorter than its count. */
+    VCHECK(v9x_vp_record(&vp_state, OP_SETSTREAMSOURCE2, 2u, rec,
+                         rec_used) == V9X_VP_INVALID);
+}
+
+static void test_state_indices(void)
+{
+    v9x_vp_state_init(&vp_state);
+    rec_used = 0u;
+    put32(9u);
+    put32(2u);
+    VCHECK(v9x_vp_record(&vp_state, OP_SETINDICES, 1u, rec, rec_used) ==
+           V9X_VP_OK);
+    VCHECK(vp_state.index_handle == 9u);
+    VCHECK(vp_state.index_bytes == 2u);
+
+    rec_used = 0u;
+    put32(0u);
+    put32(0u);
+    VCHECK(v9x_vp_record(&vp_state, OP_SETINDICES, 1u, rec, rec_used) ==
+           V9X_VP_OK);
+    VCHECK(vp_state.index_handle == 0u);
+
+    rec_used = 0u;
+    put32(9u);
+    put32(3u);
+    VCHECK(v9x_vp_record(&vp_state, OP_SETINDICES, 1u, rec, rec_used) ==
+           V9X_VP_INVALID);
+    VCHECK(vp_state.refused == 1u);
+}
+
+static void test_state_decls(void)
+{
+    const V9X_VP_DECL *decl;
+    v9x_u32 handle;
+
+    v9x_vp_state_init(&vp_state);
+
+    /* Phase 0's sequence: create 3, select it. */
+    rec_used = 0u;
+    put_phase0_decl(3u);
+    VCHECK(v9x_vp_record(&vp_state, OP_CREATEDECL, 1u, rec, rec_used) ==
+           V9X_VP_OK);
+    rec_used = 0u;
+    put32(3u);
+    VCHECK(v9x_vp_record(&vp_state, OP_SETDECL, 1u, rec, rec_used) ==
+           V9X_VP_OK);
+    decl = v9x_vp_current_decl(&vp_state);
+    VCHECK(decl != 0);
+    if (decl != 0) {
+        VCHECK(decl->count == 2u);
+        VCHECK(decl->extent[0] == 16u);
+    }
+
+    /* Two in one run, of different lengths. */
+    rec_used = 0u;
+    put32(5u);
+    put32(1u);
+    put_element(0u, 0u, V9X_VP_TYPE_FLOAT3, 0u, 0u, 0u);
+    put32(7u);
+    put32(2u);
+    put_element(0u, 0u, V9X_VP_TYPE_FLOAT3, 0u, 0u, 0u);
+    put_element(1u, 0u, V9X_VP_TYPE_D3DCOLOR, 0u, 10u, 0u);
+    VCHECK(v9x_vp_record(&vp_state, OP_CREATEDECL, 2u, rec, rec_used) ==
+           V9X_VP_OK);
+    rec_used = 0u;
+    put32(7u);
+    VCHECK(v9x_vp_record(&vp_state, OP_SETDECL, 1u, rec, rec_used) ==
+           V9X_VP_OK);
+    decl = v9x_vp_current_decl(&vp_state);
+    VCHECK(decl != 0 && decl->streams_used == 3ul);
+
+    /* Deleting the one in use leaves none selected. */
+    rec_used = 0u;
+    put32(7u);
+    VCHECK(v9x_vp_record(&vp_state, OP_DELETEDECL, 1u, rec, rec_used) ==
+           V9X_VP_OK);
+    VCHECK(vp_state.current == V9X_VP_NONE);
+    VCHECK(v9x_vp_current_decl(&vp_state) == 0);
+
+    /* An FVF instead: bit 0 clear. */
+    rec_used = 0u;
+    put32(0x42u);
+    VCHECK(v9x_vp_record(&vp_state, OP_SETDECL, 1u, rec, rec_used) ==
+           V9X_VP_OK);
+    VCHECK(vp_state.current == V9X_VP_NONE);
+    VCHECK(vp_state.fvf == 0x42u);
+
+    /* Re-creating a handle replaces it in its slot. */
+    rec_used = 0u;
+    put32(3u);
+    put32(1u);
+    put_element(0u, 0u, V9X_VP_TYPE_FLOAT4, 0u, 0u, 0u);
+    VCHECK(v9x_vp_record(&vp_state, OP_CREATEDECL, 1u, rec, rec_used) ==
+           V9X_VP_OK);
+    rec_used = 0u;
+    put32(3u);
+    VCHECK(v9x_vp_record(&vp_state, OP_SETDECL, 1u, rec, rec_used) ==
+           V9X_VP_OK);
+    decl = v9x_vp_current_decl(&vp_state);
+    VCHECK(decl != 0 && decl->extent[0] == 16u && decl->count == 1u);
+
+    /* One that does not parse keeps its handle, and selects nothing. */
+    rec_used = 0u;
+    put32(9u);
+    put32(1u);
+    put_element(0u, 0u, V9X_VP_TYPE_FLOAT3, 1u, 0u, 0u);
+    VCHECK(v9x_vp_record(&vp_state, OP_CREATEDECL, 1u, rec, rec_used) ==
+           V9X_VP_OK);
+    rec_used = 0u;
+    put32(9u);
+    VCHECK(v9x_vp_record(&vp_state, OP_SETDECL, 1u, rec, rec_used) ==
+           V9X_VP_OK);
+    VCHECK(v9x_vp_current_decl(&vp_state) == 0);
+
+    /* An entry counting more elements than the run holds. */
+    rec_used = 0u;
+    put32(11u);
+    put32(4u);
+    put_element(0u, 0u, V9X_VP_TYPE_FLOAT3, 0u, 0u, 0u);
+    VCHECK(v9x_vp_record(&vp_state, OP_CREATEDECL, 1u, rec, rec_used) ==
+           V9X_VP_INVALID);
+
+    /* More declarations than slots: the extra counted, not stored. */
+    v9x_vp_state_init(&vp_state);
+    for (handle = 1u; handle <= (V9X_VP_DECLS + 1u) * 2u; handle += 2u) {
+        rec_used = 0u;
+        put_phase0_decl(handle);
+        (void)v9x_vp_record(&vp_state, OP_CREATEDECL, 1u, rec, rec_used);
+    }
+    VCHECK(vp_state.full == 1u);
+
+    /* An op the state does not keep is ignored. */
+    VCHECK(v9x_vp_record(&vp_state, 52u, 1u, rec, rec_used) == V9X_VP_OK);
+}
+
 unsigned int v9x_run_d3d_vp_tests(void)
 {
     vp_failures = 0u;
+    test_state_streams();
+    test_state_indices();
+    test_state_decls();
     test_type_bytes();
     test_decl_phase0();
     test_decl_two_streams();

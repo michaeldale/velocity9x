@@ -215,6 +215,259 @@ v9x_u32 v9x_vp_draw_ranges(const V9X_VP_DECL *decl,
     return V9X_VP_OK;
 }
 
+/* DP2 records the state keeps (d3dhal.h; d3d_dp2.h's V9X_DP2OP_*). */
+#define V9X_VP_OP_SETSTREAMSOURCE   49u
+#define V9X_VP_OP_SETSTREAMSOURCEUM 50u
+#define V9X_VP_OP_SETINDICES        51u
+#define V9X_VP_OP_CREATEDECL        71u
+#define V9X_VP_OP_DELETEDECL        72u
+#define V9X_VP_OP_SETDECL           73u
+#define V9X_VP_OP_SETSTREAMSOURCE2  80u
+
+/* Fixed record sizes: D3DHAL_DP2SETSTREAMSOURCE {stream, handle,
+ * stride}, ...UM {stream, stride}, SETINDICES {handle, stride},
+ * SETSTREAMSOURCE2 {stream, handle, offset, stride}, and the one-DWORD
+ * handle records. CREATEVERTEXSHADERDECL is {handle, count} and count
+ * elements. */
+#define V9X_VP_SS_BYTES   12u
+#define V9X_VP_SSUM_BYTES 8u
+#define V9X_VP_SI_BYTES   8u
+#define V9X_VP_SS2_BYTES  16u
+#define V9X_VP_DECL_HEAD  8u
+
+/* "A legacy FVF handle or a DX9 declaration handle. Bit 0 is set for DX9
+ * declaration" (d3dhal.h, SETVERTEXSHADERDECL). */
+#define V9X_VP_DECL_HANDLE_BIT 1ul
+
+void v9x_vp_state_init(V9X_VP_STATE *state)
+{
+    v9x_u32 index;
+
+    for (index = 0u; index < V9X_VP_STREAMS; ++index) {
+        state->stream_handle[index] = 0u;
+        state->streams[index].bound = 0u;
+        state->streams[index].buffer_bytes = 0u;
+        state->streams[index].offset = 0u;
+        state->streams[index].stride = 0u;
+    }
+    state->stream_user = 0ul;
+    state->index_handle = 0u;
+    state->index_bytes = 0u;
+    for (index = 0u; index < V9X_VP_DECLS; ++index) {
+        state->decl_handle[index] = 0u;
+        state->decls[index].count = 0u;
+        state->decls[index].streams_used = 0ul;
+    }
+    state->decl_valid = 0ul;
+    state->current = V9X_VP_NONE;
+    state->fvf = 0u;
+    state->refused = 0u;
+    state->full = 0u;
+}
+
+/* A stream bound to a buffer (handle 0 unbinds it) or, for user, to the
+ * call's own vertices. */
+static v9x_u32 v9x_vp_bind(V9X_VP_STATE *state, v9x_u32 stream,
+                           v9x_u32 handle, v9x_u32 offset, v9x_u32 stride,
+                           int user)
+{
+    if (stream >= V9X_VP_STREAMS) {
+        ++state->refused;
+        return V9X_VP_INVALID;
+    }
+    state->stream_handle[stream] = user ? 0u : handle;
+    state->streams[stream].bound = (user || handle != 0u) ? 1u : 0u;
+    state->streams[stream].offset = offset;
+    state->streams[stream].stride = stride;
+    if (user) {
+        state->stream_user |= 1ul << stream;
+    } else {
+        state->stream_user &= ~(1ul << stream);
+    }
+    return V9X_VP_OK;
+}
+
+/* The slot holding handle, or a free one, or NONE. */
+static v9x_u32 v9x_vp_decl_slot(const V9X_VP_STATE *state, v9x_u32 handle,
+                                int free_too)
+{
+    v9x_u32 slot;
+    v9x_u32 free_slot = V9X_VP_NONE;
+
+    for (slot = 0u; slot < V9X_VP_DECLS; ++slot) {
+        if (state->decl_handle[slot] == handle) {
+            return slot;
+        }
+        if (free_too && free_slot == V9X_VP_NONE &&
+            state->decl_handle[slot] == 0u) {
+            free_slot = slot;
+        }
+    }
+    return free_slot;
+}
+
+/* A CREATEVERTEXSHADERDECL run: each entry parsed into its slot. One that
+ * does not parse keeps the handle with no valid declaration, so selecting
+ * it selects nothing rather than an older declaration. */
+static v9x_u32 v9x_vp_create_decls(V9X_VP_STATE *state, v9x_u32 count,
+                                   const v9x_u8 *payload, v9x_u32 bytes)
+{
+    v9x_u32 at = 0u;
+    v9x_u32 entry;
+
+    for (entry = 0u; entry < count; ++entry) {
+        v9x_u32 handle;
+        v9x_u32 elements;
+        v9x_u32 size;
+        v9x_u32 slot;
+
+        if (bytes - at < V9X_VP_DECL_HEAD) {
+            ++state->refused;
+            return V9X_VP_INVALID;
+        }
+        handle = v9x_vp_read32(payload + at);
+        elements = v9x_vp_read32(payload + at + 4u);
+        if (elements > V9X_VP_ELEMENTS ||
+            bytes - at - V9X_VP_DECL_HEAD <
+                elements * V9X_VP_ELEMENT_BYTES) {
+            ++state->refused;
+            return V9X_VP_INVALID;
+        }
+        size = V9X_VP_DECL_HEAD + elements * V9X_VP_ELEMENT_BYTES;
+
+        slot = v9x_vp_decl_slot(state, handle, 1);
+        if (slot == V9X_VP_NONE) {
+            ++state->full;
+        } else {
+            state->decl_handle[slot] = handle;
+            state->decl_valid &= ~(1ul << slot);
+            /* The parser takes the count and the elements: the entry
+             * less its handle. */
+            if (v9x_vp_decl_parse(payload + at + 4u, size - 4u,
+                                  &state->decls[slot]) == V9X_VP_OK) {
+                state->decl_valid |= 1ul << slot;
+            }
+        }
+        at += size;
+    }
+    return V9X_VP_OK;
+}
+
+v9x_u32 v9x_vp_record(V9X_VP_STATE *state, v9x_u32 op, v9x_u32 count,
+                      const v9x_u8 *payload, v9x_u32 bytes)
+{
+    v9x_u32 entry;
+    v9x_u32 result = V9X_VP_OK;
+    v9x_u32 size;
+
+    if (state == 0 || (payload == 0 && count != 0u)) {
+        return V9X_VP_INVALID;
+    }
+
+    switch (op) {
+    case V9X_VP_OP_SETSTREAMSOURCE:
+        size = V9X_VP_SS_BYTES;
+        break;
+    case V9X_VP_OP_SETSTREAMSOURCEUM:
+        size = V9X_VP_SSUM_BYTES;
+        break;
+    case V9X_VP_OP_SETINDICES:
+        size = V9X_VP_SI_BYTES;
+        break;
+    case V9X_VP_OP_SETSTREAMSOURCE2:
+        size = V9X_VP_SS2_BYTES;
+        break;
+    case V9X_VP_OP_DELETEDECL:
+    case V9X_VP_OP_SETDECL:
+        size = 4u;
+        break;
+    case V9X_VP_OP_CREATEDECL:
+        return v9x_vp_create_decls(state, count, payload, bytes);
+    default:
+        return V9X_VP_OK;
+    }
+
+    /* Every fixed-size run: whole before any entry is applied. */
+    if (count > bytes / size) {
+        ++state->refused;
+        return V9X_VP_INVALID;
+    }
+
+    for (entry = 0u; entry < count; ++entry) {
+        const v9x_u8 *at = payload + entry * size;
+        v9x_u32 word0 = v9x_vp_read32(at);
+        v9x_u32 slot;
+
+        switch (op) {
+        case V9X_VP_OP_SETSTREAMSOURCE:
+            if (v9x_vp_bind(state, word0, v9x_vp_read32(at + 4u), 0u,
+                            v9x_vp_read32(at + 8u), 0) != V9X_VP_OK) {
+                result = V9X_VP_INVALID;
+            }
+            break;
+        case V9X_VP_OP_SETSTREAMSOURCEUM:
+            if (v9x_vp_bind(state, word0, 0u, 0u, v9x_vp_read32(at + 4u),
+                            1) != V9X_VP_OK) {
+                result = V9X_VP_INVALID;
+            }
+            break;
+        case V9X_VP_OP_SETSTREAMSOURCE2:
+            if (v9x_vp_bind(state, word0, v9x_vp_read32(at + 4u),
+                            v9x_vp_read32(at + 8u), v9x_vp_read32(at + 12u),
+                            0) != V9X_VP_OK) {
+                result = V9X_VP_INVALID;
+            }
+            break;
+        case V9X_VP_OP_SETINDICES:
+        {
+            v9x_u32 stride = v9x_vp_read32(at + 4u);
+
+            /* Handle 0 unbinds, whatever its stride says. */
+            if (word0 != 0u && stride != 2u && stride != 4u) {
+                ++state->refused;
+                result = V9X_VP_INVALID;
+                break;
+            }
+            state->index_handle = word0;
+            state->index_bytes = word0 != 0u ? stride : 0u;
+            break;
+        }
+        case V9X_VP_OP_DELETEDECL:
+            slot = v9x_vp_decl_slot(state, word0, 0);
+            if (slot != V9X_VP_NONE && word0 != 0u) {
+                state->decl_handle[slot] = 0u;
+                state->decl_valid &= ~(1ul << slot);
+                if (state->current == slot) {
+                    state->current = V9X_VP_NONE;
+                }
+            }
+            break;
+        case V9X_VP_OP_SETDECL:
+            if ((word0 & V9X_VP_DECL_HANDLE_BIT) == 0ul) {
+                state->current = V9X_VP_NONE;
+                state->fvf = word0;
+                break;
+            }
+            state->fvf = 0u;
+            slot = v9x_vp_decl_slot(state, word0, 0);
+            state->current = slot;
+            break;
+        default:
+            break;
+        }
+    }
+    return result;
+}
+
+const V9X_VP_DECL *v9x_vp_current_decl(const V9X_VP_STATE *state)
+{
+    if (state == 0 || state->current >= V9X_VP_DECLS ||
+        (state->decl_valid & (1ul << state->current)) == 0ul) {
+        return 0;
+    }
+    return &state->decls[state->current];
+}
+
 v9x_u32 v9x_vp_index_range(v9x_u32 buffer_bytes, v9x_u32 index_bytes,
                            v9x_u32 start_index, v9x_u32 indices,
                            v9x_u32 *from, v9x_u32 *bytes)
