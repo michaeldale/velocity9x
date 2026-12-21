@@ -757,6 +757,7 @@ void v9x_vp_state_init(V9X_VP_STATE *state)
     state->fvf_decl_for = 0u;
     state->refused = 0u;
     state->full = 0u;
+    state->deleted = 0u;
     for (index = 0u; index < V9X_VP_FUNCS; ++index) {
         state->func_handle[index] = 0u;
         state->func_dwords[index] = 0u;
@@ -1042,13 +1043,25 @@ static v9x_u32 v9x_vp_bind(V9X_VP_STATE *state, v9x_u32 stream,
     return V9X_VP_OK;
 }
 
-/* The slot holding handle, or a free one, or NONE. */
+/* The slot holding handle, or a free one, or NONE. A handle is looked for
+ * first at its home slot (its low bits; V9X_VP_DECLS is a power of two),
+ * and a new one goes there when it is free: SETDECL comes with every draw
+ * batch, and a scan of all the slots each time would cost more than the
+ * draw's own state work. Only a miss at home scans, so a handle that had
+ * to go elsewhere is still found, and never stored twice. */
 static v9x_u32 v9x_vp_decl_slot(const V9X_VP_STATE *state, v9x_u32 handle,
                                 int free_too)
 {
     v9x_u32 slot;
+    v9x_u32 home = handle & (V9X_VP_DECLS - 1u);
     v9x_u32 free_slot = V9X_VP_NONE;
 
+    if (state->decl_handle[home] == handle) {
+        return home;
+    }
+    if (free_too && state->decl_handle[home] == 0u) {
+        free_slot = home;
+    }
     for (slot = 0u; slot < V9X_VP_DECLS; ++slot) {
         if (state->decl_handle[slot] == handle) {
             return slot;
@@ -1279,6 +1292,7 @@ v9x_u32 v9x_vp_record(V9X_VP_STATE *state, v9x_u32 op, v9x_u32 count,
         case V9X_VP_OP_DELETESHADER:
             slot = v9x_vp_decl_slot(state, word0, 0);
             if (slot != V9X_VP_NONE && word0 != 0u) {
+                ++state->deleted;
                 state->decl_handle[slot] = 0u;
                 state->decl_parsed[slot] = 0u;
                 if (state->current == slot) {

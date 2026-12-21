@@ -163,10 +163,13 @@ v9x_u32 v9x_vp_index_range(v9x_u32 buffer_bytes, v9x_u32 index_bytes,
  * time. A stream SETSTREAMSOURCEUM bound reads the DP2 call's own vertices
  * (its bit in stream_user).
  */
-/* Declarations kept: 3DMark03 makes at least 197 (31 kept and 165 with no
- * slot at 32, the t630, docs\decisions\2026-12-21-gcn-hwvp-claim-first-
- * 3dmark03.md). */
-#define V9X_VP_DECLS 256u
+/* Declarations kept: 3DMark03 holds at least 197 by game test 3 (31 kept
+ * and 165 with no slot at 32) and more than 507 in game test 4 (255 kept
+ * and 252 with no slot at 256), the t630, docs\decisions\2026-12-21-gcn-
+ * hwvp-claim-first-3dmark03.md. A power of two: v9x_vp_decl_slot's home
+ * slot is the handle's low bits. 1024 is about 600 KiB of the context's
+ * VirtualAlloc. */
+#define V9X_VP_DECLS 1024u
 #define V9X_VP_NONE  0xFFFFFFFFul
 /* Vertex shader functions kept, and the tokens each may have: a vs_1_1's
  * 128 instructions at up to five tokens, its declarations, defs and
@@ -193,6 +196,7 @@ typedef struct v9x_vp_state {
     v9x_u32 fvf_decl_for;
     v9x_u32 refused;                    /* records not taken, counted */
     v9x_u32 full;                       /* declarations with no slot */
+    v9x_u32 deleted;                    /* declarations deleted, counted */
     /* DX9 vertex shader functions (step 4's wiring): CREATEVERTEXSHADERFUNC
      * (74) keeps a copy of each one's tokens under its handle, with a
      * serial no other function in the state has had; DELETE (75) frees

@@ -1134,6 +1134,48 @@ static void test_state_decls(void)
     }
     VCHECK(vp_state.full == 1u);
 
+    /* 3DMark03's game test 4 holds more than 507 at once (255 kept and
+     * 252 with no slot at 256, the t630): 600 distinct handles all
+     * selectable, including two that share a home slot. */
+    v9x_vp_state_init(&vp_state);
+    for (handle = 1u; handle <= 1199u; handle += 2u) {
+        rec_used = 0u;
+        put_phase0_decl(handle);
+        (void)v9x_vp_record(&vp_state, OP_CREATEDECL, 1u, rec, rec_used);
+    }
+    rec_used = 0u;
+    put_phase0_decl(1u + 2u * V9X_VP_DECLS);
+    (void)v9x_vp_record(&vp_state, OP_CREATEDECL, 1u, rec, rec_used);
+    VCHECK(vp_state.full == 0u);
+    VCHECK(v9x_vp_decls_parsed(&vp_state) == 601u);
+    for (handle = 1u; handle <= 1199u; handle += 2u) {
+        rec_used = 0u;
+        put32(handle);
+        (void)v9x_vp_record(&vp_state, OP_SETDECL, 1u, rec, rec_used);
+        if (v9x_vp_current_decl(&vp_state) == 0 ||
+            vp_state.decl_handle[vp_state.current] != handle) {
+            VCHECK(handle == 0u);
+            break;
+        }
+    }
+    rec_used = 0u;
+    put32(1u + 2u * V9X_VP_DECLS);
+    (void)v9x_vp_record(&vp_state, OP_SETDECL, 1u, rec, rec_used);
+    VCHECK(v9x_vp_current_decl(&vp_state) != 0 &&
+           vp_state.decl_handle[vp_state.current] ==
+               1u + 2u * V9X_VP_DECLS);
+
+    /* Deletes are counted, and free their slots for reuse. */
+    rec_used = 0u;
+    put32(1u);
+    (void)v9x_vp_record(&vp_state, OP_DELETEDECL, 1u, rec, rec_used);
+    VCHECK(vp_state.deleted == 1u);
+    VCHECK(v9x_vp_decls_parsed(&vp_state) == 600u);
+    rec_used = 0u;
+    put32(1u);
+    (void)v9x_vp_record(&vp_state, OP_SETDECL, 1u, rec, rec_used);
+    VCHECK(v9x_vp_current_decl(&vp_state) == 0);
+
     /* An op the state does not keep is ignored. */
     VCHECK(v9x_vp_record(&vp_state, 52u, 1u, rec, rec_used) == V9X_VP_OK);
 }

@@ -423,6 +423,8 @@ static V9X_D3D_HANDLES *v9x_d3d_handles_here(int make)
 
 static void v9x_d3d_ddi7_log(const char *tag, DWORD a, DWORD b, DWORD c,
                              DWORD d);
+static void v9x_d3d_ddi7_log_always(const char *tag, DWORD a, DWORD b,
+                                    DWORD c, DWORD d);
 static void v9x_d3d_ps_log(const char *tag, DWORD a, DWORD b, DWORD c,
                            DWORD d);
 static void v9x_d3d_ps_log(const char *tag, DWORD a, DWORD b, DWORD c,
@@ -4048,12 +4050,14 @@ DWORD __stdcall V9xD3dContextDestroy(V9X_D3DHAL_CONTEXTDESTROYDATA *data)
     }
     context->sblock = 0;
     /* The vertex processing state's summary and memory, on the same rule:
-     * what it could not take, and declarations that found no slot. */
+     * what it could not take, declarations that found no slot, those
+     * still held, and those deleted. Past the DDI log's shared allowance,
+     * which a long run spends before its contexts end: one line each. */
     if (context->vp != 0 && context->pid == GetCurrentProcessId()) {
         V9X_VP_STATE *vp = (V9X_VP_STATE *)context->vp;
 
-        v9x_d3d_ddi7_log("vp-summary", vp->refused, vp->full,
-                         v9x_vp_decls_parsed(vp), vp->current);
+        v9x_d3d_ddi7_log_always("vp-summary", vp->refused, vp->full,
+                                v9x_vp_decls_parsed(vp), vp->deleted);
         (void)VirtualFree(vp, 0ul, MEM_RELEASE);
     }
     context->vp = 0;
@@ -8121,6 +8125,14 @@ static void v9x_d3d_ddi7_log(const char *tag, DWORD a, DWORD b, DWORD c,
         return;
     }
     ++v9x_d3d_ddi7_log_lines;
+    v9x_d3d_log_line(V9X_D3D_DDI7_LOG, tag, a, b, c, d);
+}
+
+/* A V9XD7.LOG line outside the shared allowance, for one a context writes
+ * once (its end), which a long run would otherwise never show. */
+static void v9x_d3d_ddi7_log_always(const char *tag, DWORD a, DWORD b,
+                                    DWORD c, DWORD d)
+{
     v9x_d3d_log_line(V9X_D3D_DDI7_LOG, tag, a, b, c, d);
 }
 
