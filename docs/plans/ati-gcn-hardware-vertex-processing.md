@@ -11,9 +11,11 @@ per-draw stream ranges (`d3d_vp.c`) and the GCN fetch word table
 (`vi_fetch.c`), both pure and host-tested. Step 2 is on main too: every
 DDI 9 context keeps its streams and declarations as the records set them,
 with nothing refused through V9XD9 and 3DMark03 on the t630
-([record](../decisions/2026-12-21-gcn-hwvp-step2-record-state.md)). The
-DX8 runtime's D3DVSD declarations are not parsed yet. Claims about the
-tree cite
+([record](../decisions/2026-12-21-gcn-hwvp-step2-record-state.md)), and
+DirectX 8's D3DVSD declarations are parsed into the same state, tested
+on 3DMark 2001 SE's own tokens
+([record](../decisions/2026-12-21-gcn-hwvp-dx8-declarations.md)).
+Claims about the tree cite
 files at `76f7bc5a`. Claims about the hardware or the runtime that nothing
 here has measured are marked **unmeasured**. Five decisions are owed
 (end of the plan).
