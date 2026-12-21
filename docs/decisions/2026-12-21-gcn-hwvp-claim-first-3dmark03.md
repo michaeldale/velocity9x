@@ -110,8 +110,43 @@ What main needs before 3DMark03 runs on it under the claim:
 4. A frame seen, for fixed function and shaders both: a windowed run or
    a frame capture.
 
+## Third round (2026-12-22): 1024 declarations, then vs_2_0 on main
+
+| Build | Change | Shader draws drawn | Not drawn, and why | Outcome |
+|---|---|---|---|---|
+| main `c112f6b6` (package `4e488a34-dirty`, same code) | 1024 declaration slots; deletes counted | 605,154 | 0 program/declaration/inputs; 47,143 shape; 16,769 engine | dialog at game test 4 (VS 1.1 claimed), `decls1024-c112f6b6-3dmark03-dialog.png` |
+| main `1253ef5a` (package `c112f6b6-dirty`, same code) | vs_2_0: reference, unroller, translator; VS 2.0 claimed | 788,002 | 0 program, 0 declaration; 8,574 inputs; 61,510 shape; 29,984 engine; 0 failed | **completes**, score window after 11 min, 2029 3DMarks (`vs20-1253ef5a-3dmark03-score.png`) |
+
+What this settles:
+
+- **Declarations are deleted.** `vp-summary` (now with the delete
+  count) shows the runtime deleting them: 196, 83, 119 and 5 in the
+  `c112f6b6` run's contexts, one left at each end. The 507 held at once
+  on the vs20 branch was game test 4's own set; 1024 slots left none
+  without a slot in either run.
+- **vs_2_0 creates and runs.** Under the VS 2.0 claim no shader failed
+  to parse or unroll (0 "program"), and the run reached its score.
+  V9XD9 on the same build: 158 PASS / 0 FAIL, `/hwvs` 4 PASS
+  (`vs20-1253ef5a-*.TXT`); those GPU tests are vs_1_1, so vs_2_0 is
+  checked against the reference only in the host's GCN model.
+- **2029 is not yet a score of this driver either.** 100,068 shader
+  draws were not drawn (inputs, shape, engine), and no frame was seen.
+
+What is left, from the counts:
+
+1. **Inputs (8,574).** `dx9-vs-why 00000506`: a shader declares
+   `dcl_texcoord6` (once `texcoord1`) that the declaration (normal,
+   position, one more) does not give. The matcher refuses the draw;
+   Direct3D gives such an input a value instead. Which value the
+   runtime's software path gives was not checked.
+2. **Shape (61,510).** Points and draw ops other than DRAWPRIMITIVE /
+   DRAWINDEXEDPRIMITIVE; point sprites are not drawn on this path.
+3. **Engine (29,984).** The engine declined; its reasons were not
+   split in this run.
+4. A frame seen.
+
 ## State left on the t630
 
-Boot 55 runs the measurement branch `gcn-hwvp-vs20-measure`'s `ati`
-package (`abe6b8f0`). The desktop is back at 1920x1080x16, and 3DMark03
-is closed.
+Boot 57 runs main `1253ef5a`'s code (`ati` package built as
+`c112f6b6-dirty`, the same sources). The desktop is back at
+1920x1080x16, and 3DMark03 is closed.
