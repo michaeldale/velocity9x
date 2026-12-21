@@ -628,3 +628,45 @@ right the sky cannot both write and test at those states and that
 depth. Unexplained: what differs. 3a398e80 and the next build log the
 sky's vertices, every render state and every VIEWPORTINFO and ZRANGE in
 sequence.
+
+## Boot 277: the target switch turns depth on
+
+With d6ac384e (render states in sequence), all six in-game frames:
+each frame ends with ZWRITEENABLE 0, ZENABLE 0, ZFUNC ALWAYS (the
+HUD), and GTA sends no depth state again until after the sky. Between,
+it renders to texture targets with no depth and switches back to the
+back buffer with its D24S8. The draws on the texture targets log 0/0,
+the sky 1/1. `v9x_d3d_set_target_lcl` applies the DDK's DX5
+SetRenderTarget rule (a depth surface attached turns depth test and
+write on); at DDI 8 the runtime owns both states and a target switch
+changes neither.
+
+Fixed in eacec512: `v9x_d3d_ddi7_set_target` keeps ZENABLE and
+ZWRITEENABLE for a DDI 8 context, and `v9x_d3d_describe_draw` drops
+depth test and write when no depth surface is bound. e6981c5f does the
+same in the DX6 `V9xD3dSetRenderTarget` callback and logs every
+binding.
+
+## Boots 278-279: fixed
+
+- Boot 278 (eacec512): the owner, "YESSSSSSS", "It's fully working",
+  "Even Inside houses": the indoor blackness of boot 271 is gone too
+  ([cutscene](../probe/cezanne-gta-sa-2026-12-19/boot279-fixed/boot278-indoor-cutscene-960.png)).
+  Grabs 1, 2, 3 and 5 draw the sky at 0/0. Grab 7, at night, still drew
+  it at 1/1 with holes
+  ([frame](../probe/cezanne-gta-sa-2026-12-19/boot279-fixed/boot278-night-holes-960.png))
+  after the same records as grab 5; nothing logged sets ZENABLE there.
+  Not explained.
+- Boot 279 (e6981c5f), two runs: every sky of eleven in-game frames at
+  0/0, every binding through the DP2 records, none through the callback.
+  So the callback is not what grab 7 took; the cause of grab 7 is not
+  found and did not recur. The night run's pictures are whole at night
+  ([02:01](../probe/cezanne-gta-sa-2026-12-19/boot279-fixed/night-0201-960.png))
+  and at dawn
+  ([05:37](../probe/cezanne-gta-sa-2026-12-19/boot279-fixed/dawn-0537-960.png)).
+
+Left open from the owner (chat, 2026-12-21): the radar glitches
+sometimes on entering a house ("a heisenbug"); not looked at. Their
+list for other programs: ATI3DCIF, OpenGL and Glide untested; no
+256-colour modes (Anno 1602); sound on one output only, none on HDMI or
+the second output; Moorfrosch slow and crashing; Settlers IV.
