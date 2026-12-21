@@ -1,0 +1,49 @@
+﻿Samples 16980 of 684798 in [700000, 720000) ms
+
+By module:
+  93.2%     15818  V9XHAL.DLL
+   3.8%       652  D3D9.DLL
+   1.2%       201  KERNEL32.DLL
+   1.0%       163  unknown
+   0.4%        74  WINMM.DLL
+   0.1%        22  16-bit cs=033F base=80703000
+   0.1%        12  16-bit cs=014F base=000177A0
+   0.1%        10  16-bit cs=0157 base=0008E200
+   0.1%         9  16-bit cs=044F base=80744000
+   0.0%         4  3DMARK03.EXE
+   0.0%         3  16-bit cs=03A7 base=80728000
+   0.0%         2  16-bit cs=034F base=80715000
+   0.0%         2  16-bit cs=0397 base=80721000
+   0.0%         1  16-bit cs=015F base=8094A120
+
+V9XHAL.DLL by object (share of all samples):
+  21.3%      3620  d3d_vi_map
+  18.9%      3202  d3d_ps9
+  18.0%      3049  d3d_core
+  11.4%      1943  d3d_shader9
+  10.3%      1753  d3d_dp2
+   3.4%       582  d3d_vp
+   2.4%       408  eg_scanout
+   2.1%       358  r3d_clip
+   1.8%       303  vi_3d
+   1.4%       237  eg_mc_seq
+   1.1%       195  vi_ps20
+   0.4%        67  d3d_select
+   0.3%        46  vi_ps11
+   0.1%        25  vi_cp
+
+V9XHAL.DLL by nearest public symbol:
+  20.1%      3421  d3d_vi_map!v9x_d3d_vi_gfx9_layout_
+  13.3%      2253  d3d_core!v9x_d3d_dp2_flush_pending_
+  12.7%      2164  d3d_ps9!v9x_d3d_ps9_wide_vertex_
+  11.4%      1943  d3d_shader9!v9x_sm_parse_
+   7.9%      1333  d3d_dp2!v9x_dp2_sized_point_quad_
+   5.9%      1010  d3d_ps9!v9x_d3d_ps9_cache_find_
+   3.4%       581  d3d_vp!v9x_vp_wide9_plan_
+   2.9%       488  d3d_core!v9x_d3d_logo_draw_
+   2.0%       343  d3d_dp2!v9x_dp2_draw_
+   1.9%       331  eg_scanout!v9x_eg_scanout_live_
+   1.4%       238  r3d_clip!v9x_r3d_clip_wide_floats_
+   1.4%       237  eg_mc_seq!v9x_eg_mc_seq_start_
+   1.0%       178  d3d_core!v9x_d3d_context_texture_surface_
+   1.0%       176  vi_3d!v9x_vi_pm4_put_

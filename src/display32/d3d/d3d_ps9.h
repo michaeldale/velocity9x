@@ -128,6 +128,7 @@ typedef struct v9x_d3d_ps9_shader {
  * which it takes too (step 4e: an engine's 2.0 lowering runs them by
  * the 1.x rules). 1.0 and 1.1 keep d3d_ps.h's table. */
 #define V9X_D3D_PS9_VERSION_MIN 0xffff0200ul
+#define V9X_D3D_PS9_VERSION_11  0xffff0101ul
 #define V9X_D3D_PS9_VERSION_12  0xffff0102ul
 #define V9X_D3D_PS9_VERSION_14  0xffff0104ul
 

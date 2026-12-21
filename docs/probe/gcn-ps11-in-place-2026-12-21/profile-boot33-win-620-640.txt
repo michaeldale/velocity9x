@@ -1,0 +1,49 @@
+﻿Samples 16846 of 684798 in [620000, 640000) ms
+
+By module:
+  88.1%     14834  V9XHAL.DLL
+   5.6%       938  WINMM.DLL
+   3.8%       642  KERNEL32.DLL
+   1.1%       187  3DMARK03.EXE
+   0.5%        76  16-bit cs=033F base=80703000
+   0.2%        31  16-bit cs=014F base=000177A0
+   0.2%        31  16-bit cs=0157 base=0008E200
+   0.2%        26  16-bit cs=044F base=80744000
+   0.1%        11  MSVCRT.DLL
+   0.0%         8  D3D9.DLL
+   0.0%         7  16-bit cs=17C7 base=0005F9A0
+   0.0%         5  16-bit cs=0397 base=80721000
+   0.0%         5  DINPUT8.DLL
+   0.0%         5  16-bit cs=17EF base=80750000
+
+V9XHAL.DLL by object (share of all samples):
+  60.4%     10179  eg_scanout
+  24.5%      4131  eg_mc_seq
+   0.7%       113  ddhal_core
+   0.5%        86  i9xx_scanout
+   0.4%        72  d3d_core
+   0.3%        58  r128_scanout
+   0.3%        51  hsw_scanout
+   0.2%        42  d3d_eg
+   0.1%        16  vi_3d
+   0.1%        16  r3d_clip
+   0.1%        14  d3d_vi_map
+   0.1%        12  vi_cp
+   0.1%        11  eng_vi
+   0.0%         8  d3d_dp2
+
+V9XHAL.DLL by nearest public symbol:
+  52.2%      8795  eg_scanout!v9x_eg_scanout_live_
+  24.5%      4131  eg_mc_seq!v9x_eg_mc_seq_start_
+   7.1%      1188  eg_scanout!v9x_eg_flip_pending_
+   1.0%       168  eg_scanout!v9x_eg_scanout_active_
+   0.6%        94  ddhal_core!v9x_present_trace_
+   0.3%        51  hsw_scanout!v9x_hsw_scanout_active_
+   0.3%        45  i9xx_scanout!v9x_scanout_vblank_available_
+   0.2%        42  d3d_eg!v9x_d3d_eg_depth_fill_
+   0.2%        41  i9xx_scanout!v9x_scanout_hw_flip_pending_
+   0.2%        38  d3d_core!v9x_d3d_dp2_flush_pending_
+   0.2%        32  r128_scanout!v9x_r128_scanout_reset_
+   0.2%        28  eg_scanout!v9x_eg_flip_queues_
+   0.2%        26  r128_scanout!v9x_r128_scanout_active_
+   0.1%        19  ddhal_core!v9x_flip_wait_done_

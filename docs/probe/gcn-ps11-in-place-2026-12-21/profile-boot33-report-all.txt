@@ -1,0 +1,82 @@
+﻿Samples 684798 of 684798 in [0, 2147483647) ms
+
+By module:
+  55.1%    377185  V9XHAL.DLL
+  20.6%    141069  KERNEL32.DLL
+  10.4%     70969  3DMARK03.EXE
+   4.5%     30736  D3D9.DLL
+   3.7%     25394  MSVCR70.DLL
+   2.8%     18966  unknown
+   2.0%     13382  WINMM.DLL
+   0.6%      3806  MSVCP70.DLL
+   0.1%       863  16-bit cs=033F base=80703000
+   0.1%       416  16-bit cs=014F base=000177A0
+   0.1%       363  16-bit cs=003B base=FFFFFFFF
+   0.0%       272  16-bit cs=0157 base=0008E200
+   0.0%       248  16-bit cs=044F base=80744000
+   0.0%       200  16-bit cs=03A7 base=80728000
+   0.0%       198  IJL15.DLL
+   0.0%       143  DDRAW.DLL
+   0.0%        73  MSVCRT.DLL
+   0.0%        53  16-bit cs=17C7 base=0005F9A0
+   0.0%        48  16-bit cs=0397 base=80721000
+   0.0%        44  MFC70.DLL
+   0.0%        42  16-bit cs=174F base=806EFC60
+   0.0%        30  16-bit cs=034F base=80715000
+   0.0%        29  16-bit cs=015F base=8094A120
+   0.0%        29  16-bit cs=1707 base=8076C000
+   0.0%        26  16-bit cs=17DF base=80754000
+
+V9XHAL.DLL by object (share of all samples):
+  11.5%     78907  d3d_ps
+   9.0%     61409  d3d_vi_map
+   8.2%     55960  eg_scanout
+   8.0%     54461  d3d_dp2
+   4.7%     32278  d3d_core
+   3.3%     22633  d3d_ps11
+   2.1%     14477  eg_mc_seq
+   1.9%     12748  vi_3d
+   1.4%      9443  d3d_ps9
+   1.2%      8337  r3d_clip
+   1.0%      6589  d3d_vp
+   0.9%      5935  d3d_shader9
+   0.6%      4076  r3d_records
+   0.3%      2060  vi_ps11
+   0.2%      1429  d3d_select
+   0.2%      1249  vi_ps20
+   0.1%       794  vi_cp
+   0.1%       788  ddhal_core
+   0.1%       782  vi_vsfetch
+   0.1%       415  d3d_handles
+   0.1%       399  i9xx_scanout
+   0.1%       390  r3d_cull
+   0.1%       353  r128_scanout
+   0.1%       345  d3d_eg
+   0.0%       285  d3d_state
+
+V9XHAL.DLL by nearest public symbol:
+   7.7%     52917  d3d_vi_map!v9x_d3d_vi_gfx9_layout_
+   7.4%     50589  d3d_ps!v9x_d3d_ps_wide_vertex_
+   6.6%     44987  eg_scanout!v9x_eg_scanout_live_
+   4.1%     28020  d3d_ps!v9x_d3d_ps_env_
+   3.6%     24381  d3d_dp2!v9x_dp2_sized_point_quad_
+   3.3%     22633  d3d_ps11!v9x_ps11_parse_
+   2.3%     15807  d3d_core!v9x_d3d_dp2_flush_pending_
+   2.1%     14477  eg_mc_seq!v9x_eg_mc_seq_start_
+   1.8%     12393  d3d_dp2!v9x_dp2_fvf_color_
+   1.5%     10029  eg_scanout!v9x_eg_flip_pending_
+   1.1%      7619  vi_3d!v9x_vi_pm4_put_
+   0.9%      6384  d3d_vp!v9x_vp_wide9_plan_
+   0.9%      6155  d3d_ps9!v9x_d3d_ps9_wide_vertex_
+   0.9%      5984  d3d_dp2!v9x_dp2_draw_
+   0.9%      5935  d3d_shader9!v9x_sm_parse_
+   0.8%      5506  d3d_dp2!v9x_dp2_fvf_project_
+   0.7%      4887  r3d_clip!v9x_r3d_clip_wide_floats_
+   0.6%      4355  d3d_vi_map!v9x_d3d_vi_map_draw_
+   0.6%      4260  d3d_core!v9x_d3d_context_texture_surface_
+   0.6%      4129  d3d_vi_map!v9x_d3d_vi_map_shader_unit_
+   0.5%      3266  d3d_core!_V9xD3dDrawOneIndexedPrimitive@4
+   0.4%      3055  d3d_ps9!v9x_d3d_ps9_cache_find_
+   0.4%      2970  r3d_records!v9x_r3d_records_flush_
+   0.4%      2496  d3d_core!v9x_d3d_logo_draw_
+   0.4%      2484  d3d_dp2!v9x_dp2_fvf_convert_set_
