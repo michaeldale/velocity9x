@@ -1954,6 +1954,41 @@ static void test_pm4_shadow(void)
  * processing.md): two user SGPRs, the V# table's address and vertex_high,
  * in place of an inline V#; RSRC1's SGPRS for 52 and VCC's two, granules
  * of eight less one, 6; RSRC2's USER_SGPR 2. On GFX8 and GFX9 alike. */
+/* A translated VS's constant block (vs_consts_low): USER_DATA_VS takes
+ * four SGPRs, table and block with vertex_high each, and RSRC2's
+ * USER_SGPR (5:1) says 4. */
+static void test_tl_vs_consts(void)
+{
+    struct v9x_vi_pm4 stream;
+    struct v9x_vi_tl_draw draw;
+    v9x_u32 at;
+
+    base_tl(&draw);
+    draw.no_fence = 1ul;
+    draw.vertex_count = 3ul;
+    draw.vs_table_low = 0x0f80d000ul;
+    draw.vs_consts_low = 0x0f80e000ul;
+    draw.vs_sgprs = 80ul;
+    draw.vs_vgprs = 40ul;
+    draw.vertex_high = 0xf4ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    at = find_sh(buffer, stream.count, 0x2c4cul);
+    CHECK(at < stream.count);
+    if (at < stream.count) {
+        CHECK(((buffer[at] >> 16) & 0x3ffful) == 4ul);
+        CHECK(buffer[at + 2ul] == 0x0f80d000ul &&
+              buffer[at + 3ul] == 0xf4ul &&
+              buffer[at + 4ul] == 0x0f80e000ul &&
+              buffer[at + 5ul] == 0xf4ul);
+    }
+    at = find_sh(buffer, stream.count, 0x2c46ul);
+    CHECK(at < stream.count);
+    if (at < stream.count) {
+        CHECK(((buffer[at + 7ul] >> 1) & 0x1ful) == 4ul);
+    }
+}
+
 static void test_tl_vs_table(void)
 {
     struct v9x_vi_pm4 stream;
@@ -3141,6 +3176,7 @@ unsigned int v9x_run_vi_3d_tests(void)
     test_tl_open_and_fence();
     test_tl_indexed();
     test_tl_vs_table();
+    test_tl_vs_consts();
     test_pm4_shadow();
     test_tl_strip();
     test_tl_clip_space();

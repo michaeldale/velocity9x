@@ -33,7 +33,8 @@
  * outputs not written, a quad each: (1 1 1 1), (0 0 0 1), (0 0 0 0) and
  * the fog's (1 0 0 0).
  *
- * SGPRs: s0:s1 the table; s4-s7 and s8-s11 the inputs' V#s, loaded in
+ * SGPRs: s0:s1 the table, s2:s3 the constant block; s4-s7 and s8-s11
+ * the inputs' V#s, loaded in
  * turn; s12-s15 the constants' V#; from s16 the constant windows, four
  * SGPRs a register, the least recently needed replaced and never one the
  * same instruction reads.
@@ -45,6 +46,7 @@
 #define VS_INDEX_VGPR  0ul
 
 #define VS_S_TABLE     0ul
+#define VS_S_CONSTS    2ul      /* the constant block, s2:s3 */
 #define VS_S_SHARP     4ul      /* two slots, 4 and 8 */
 #define VS_S_CONST     12ul
 #define VS_S_WINDOW    16ul
@@ -237,7 +239,7 @@ static void vs_literal(VS_GEN *g, v9x_u32 op, v9x_u32 vdst, v9x_u32 literal)
 static void vs_smem_x4(VS_GEN *g, v9x_u32 sdst, v9x_u32 offset)
 {
     vs_put(g, VS_SMEM | (VS_SMEM_X4 << 18) | VS_SMEM_IMM | (sdst << 6) |
-              (VS_S_TABLE / 2ul));
+              (VS_S_CONSTS / 2ul));
     vs_put(g, offset & VS_SMEM_OFFSET);
 }
 
@@ -412,7 +414,7 @@ static void vs_need(VS_GEN *g, const V9X_SM_INST *inst)
         g->holds[oldest] = need[n];
         g->used[oldest] = g->stamp;
         vs_smem_x4(g, VS_S_WINDOW + 4ul * oldest,
-                   V9X_VI_VS_TABLE_CONSTANTS + 16ul * need[n]);
+                   16ul * need[n]);
         ++loads;
     }
     if (loads != 0ul && rel_loads != 0ul) {

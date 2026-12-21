@@ -55,6 +55,8 @@ static unsigned int vs_failures;
  * VERTEX_AT, each input at 16 bytes a register, a vertex VERTEX_STRIDE. */
 #define TABLE_LOW      0x00400000ul
 #define VERTEX_AT      0x2000ul
+/* The constant block, after the table's seventeen entries. */
+#define CONSTS_AT      0x110ul
 #define VERTEX_STRIDE  256ul
 #define MEMORY_DWORDS  0x1000ul
 #define D3DDECLTYPE_FLOAT4 3ul
@@ -136,18 +138,20 @@ static void vs_compare(const char *name, const v9x_u32 *tokens,
         }
     }
     memory[4u * V9X_VI_VS_TABLE_CONST_SHARP] =
-        TABLE_LOW + V9X_VI_VS_TABLE_CONSTANTS;
+        TABLE_LOW + CONSTS_AT;
     memory[4u * V9X_VI_VS_TABLE_CONST_SHARP + 1u] = 0u;
     memory[4u * V9X_VI_VS_TABLE_CONST_SHARP + 2u] = 16u * c_count;
     memory[4u * V9X_VI_VS_TABLE_CONST_SHARP + 3u] = word3;
     v9x_vi_vs_constants(&program, c, c_count,
-                        memory + V9X_VI_VS_TABLE_CONSTANTS / 4u,
+                        memory + CONSTS_AT / 4u,
                         V9X_VI_VS_CONSTANTS);
 
     v9x_gcn_sim_reset(&sim);
     sim.v[0][0] = 0u;
     sim.s[0] = TABLE_LOW;
     sim.s[1] = 0u;
+    sim.s[2] = TABLE_LOW + CONSTS_AT;
+    sim.s[3] = 0u;
     sim.memory = memory;
     sim.memory_low = TABLE_LOW;
     sim.memory_high = 0u;

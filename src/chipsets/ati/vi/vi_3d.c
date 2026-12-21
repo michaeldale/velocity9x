@@ -1905,12 +1905,18 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
      * VS (vi_vsfetch.h) loads its V#s from a table instead: two user
      * SGPRs, its address. */
     if (draw->vs_table_low != 0ul) {
+        /* A translated vertex shader (vi_vs.h) takes its constant block's
+         * address too: four user SGPRs. */
+        vs_sgprs = draw->vs_consts_low != 0ul ? 4ul : 2ul;
         v9x_vi_3d_program_sgprs(stream, VI_SPI_SHADER_PGM_RSRC3_VS, 1,
                                 draw->vs_low, draw->shader_high,
-                                draw->vs_vgprs, 2ul, draw->vs_sgprs);
+                                draw->vs_vgprs, vs_sgprs, draw->vs_sgprs);
         values[0] = draw->vs_table_low;
         values[1] = draw->vertex_high;
-        v9x_vi_pm4_set_sh(stream, VI_SPI_SHADER_USER_DATA_VS, values, 2ul);
+        values[2] = draw->vs_consts_low;
+        values[3] = draw->vertex_high;
+        v9x_vi_pm4_set_sh(stream, VI_SPI_SHADER_USER_DATA_VS, values,
+                          vs_sgprs);
     } else if (v9x_vi_3d_vertex_resource(stream, draw)) {
         vs_sgprs = draw->vertex1_low != 0ul ? 8ul : 4ul;
         v9x_vi_3d_program(stream, VI_SPI_SHADER_PGM_RSRC3_VS, 1, draw->vs_low,

@@ -411,6 +411,10 @@ struct v9x_vi_tl_draw {
     v9x_u32 vport_rect[4];
     v9x_u32 vport_z[2];
     v9x_u32 cull;
+    /* APPENDED: with vs_table_low, nonzero for a translated vertex shader
+     * (vi_vs.h): its constant block's address, user SGPRs 2:3 (the high
+     * half vertex_high's). */
+    v9x_u32 vs_consts_low;
 };
 
 /* tl_draw's cull, Direct3D's D3DCULL values. */
