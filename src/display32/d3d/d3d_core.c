@@ -1161,6 +1161,32 @@ static void v9x_d3d_drawlog_view(const V9X_D3D_CONTEXT *context, v9x_u32 op,
     }
 }
 
+/*
+ * A target binding in the frame's sequence: 1 V9X_D3D_DRAWLOG_TARGET |
+ * route << 8 (1 the DP2 records, 2 the SetRenderTarget callback); 2 the
+ * context's DDI 8 flag; 3 ZENABLE | ZWRITEENABLE << 8 before the binding;
+ * 6 the same field after it, as every record's; 14 and 15 the new target
+ * and depth. GTA's sky still drew with depth on in one frame of boot 278
+ * after the DP2 route kept the states; which route bound that frame's
+ * target is the question.
+ */
+#define V9X_D3D_DRAWLOG_TARGET          0xfcul
+#define V9X_D3D_DRAWLOG_TARGET_DP2      1ul
+#define V9X_D3D_DRAWLOG_TARGET_CALLBACK 2ul
+
+static void v9x_d3d_drawlog_target(const V9X_D3D_CONTEXT *context,
+                                   DWORD route, DWORD z_enable, DWORD z_write)
+{
+    DWORD *record = v9x_d3d_drawlog_slot(context);
+
+    if (record == 0) {
+        return;
+    }
+    record[1] = V9X_D3D_DRAWLOG_TARGET | (route << 8);
+    record[2] = context->ddi8;
+    record[3] = (z_enable & 0xfful) | ((z_write & 0xfful) << 8);
+}
+
 static void v9x_d3d_drawlog_record(const V9X_D3D_CONTEXT *context,
                                    v9x_u32 op, DWORD path,
                                    const V9X_DP2_DRAW *draw)
@@ -5151,13 +5177,31 @@ DWORD __stdcall V9xD3dSetRenderTarget(
 {
     V9X_D3D_CONTEXT *context = data != 0
         ? v9x_d3d_context_from_handle(data->dwhContext) : 0;
+    DWORD z_enable = 0ul;
+    DWORD z_write = 0ul;
+    int set;
 
     v9x_d3d_dp2_flush_pending();
     V9X_DP2_RING_EVENT(V9X_DP2R_SET_TARGET, 0ul, 0ul);
     v9x_trace_enter(V9X_TRACE_D3D_SETRENDERTARGET,
                     data != 0 ? data->dwhContext : 0ul);
-    if (context == 0 ||
-        !v9x_d3d_set_target(context, data->lpDDS, data->lpDDSZ)) {
+    if (context != 0) {
+        z_enable = context->z_enable;
+        z_write = context->z_write;
+    }
+    set = context != 0 &&
+          v9x_d3d_set_target(context, data->lpDDS, data->lpDDSZ);
+    /* A DDI 8 context's depth states are the runtime's, whichever entry
+     * binds its target (v9x_d3d_ddi7_set_target says why). */
+    if (context != 0) {
+        if (context->ddi8 != 0ul) {
+            context->z_enable = z_enable;
+            context->z_write = z_write;
+        }
+        v9x_d3d_drawlog_target(context, V9X_D3D_DRAWLOG_TARGET_CALLBACK,
+                               z_enable, z_write);
+    }
+    if (!set) {
         if (data != 0) {
             data->ddrval = 0x80070057ul;
         }
@@ -9318,6 +9362,8 @@ static void v9x_d3d_ddi7_set_target(V9X_D3D_CONTEXT *context,
         context->z_enable = z_enable;
         context->z_write = z_write;
     }
+    v9x_d3d_drawlog_target(context, V9X_D3D_DRAWLOG_TARGET_DP2, z_enable,
+                           z_write);
     /* Where the binding landed, in order with the flips and the first
      * draw after each. */
     v9x_present_trace(V9X_PRESENT_TRACE_SETRT, traced,

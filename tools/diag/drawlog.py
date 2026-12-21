@@ -65,6 +65,13 @@ def main():
                 '%s=%X' % (STATES.get(r[2 + k * 2], str(r[2 + k * 2])),
                            r[3 + k * 2]) for k in range(pairs))))
             continue
+        if (r[1] & 0xff) == 0xfc:
+            route = {1: 'dp2', 2: 'callback'}.get((r[1] >> 8) & 0xff, '?')
+            print('%4d TARGET via %s ddi8=%d z %d/%d -> %d/%d target %08X '
+                  'depth %08X' % (i, route, r[2], r[3] & 0xff,
+                                  (r[3] >> 8) & 0xff, r[6] & 0xff,
+                                  (r[6] >> 8) & 0xff, r[14], r[15]))
+            continue
         if (r[1] & 0xff) == 0xfd:
             if (r[1] >> 8) & 0xff == 0x20:
                 print('%4d ZRANGE min %.6f max %.6f' % (i, lo, hi))
