@@ -282,6 +282,8 @@ unsigned int v9x_run_vi_fetch_tests(void);
 /* tests\host\test_vi_vsfetch.c: the GCN fetch vertex shader against the
  * CPU's wide vertex, in the GCN model. */
 unsigned int v9x_run_vi_vsfetch_tests(void);
+/* tests\host\test_vi_vs.c: the vs_1_1 translator against the reference. */
+unsigned int v9x_run_vi_vs_tests(void);
 
 /* tests\host\test_d3d_select.c: the fail-closed D3D engine selector for
  * every engine type, validity and the software override. */
@@ -1773,6 +1775,7 @@ int main(int argc, char **argv)
     failures += v9x_run_d3d_vp_tests();
     failures += v9x_run_vi_fetch_tests();
     failures += v9x_run_vi_vsfetch_tests();
+    failures += v9x_run_vi_vs_tests();
     failures += v9x_run_d3d_select_tests();
     failures += v9x_run_d3d_mach64_map_tests();
     failures += v9x_run_d3d_sis6326_map_tests();

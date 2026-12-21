@@ -25,9 +25,14 @@ shader draws went in place
 Table fog, small viewports and z off [0, 1] (33,189 draws) still go the
 CPU way. Since then the in-place path clips z on the GPU and takes large
 draws in pieces ([record](../decisions/2026-12-21-gcn-driver-cut.md)).
-Step 4 has started: its first slice, the vs_1_1 reference interpreter
-(`v9x_sm_run_vs`, `d3d_shader9_vs_ref.c`), is on main with host tests.
-The translator is next. It is written beside `vi_ps20.c` rather than
+Step 4 has started: the vs_1_1 reference interpreter
+(`v9x_sm_run_vs`, `d3d_shader9_vs_ref.c`) and the translator
+(`vi_vs.c`: every vs_1_1 op, the macros, relative constants through the
+constants' V#, outputs in the wide9 order) are on main. In the host's
+GCN model the translator's exports match the reference on every test
+program. It is not wired in: nothing on a card has run it, and the draw
+state for clip-space positions (step 5) is next. It is written beside
+`vi_ps20.c` rather than
 lifting that translator's helpers first, so the shipping pixel path is
 not refactored before a second user exists; the lift is owed once both
 are tested. Claims about the tree cite

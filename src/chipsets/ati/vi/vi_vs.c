@@ -1,0 +1,993 @@
+/*
+ * Vertex shader 1.1 as a GCN 3 vertex shader. See velocity9x\vi_vs.h for
+ * what the program expects; the rules are the reference's
+ * (d3d_shader9_vs_ref.c). Written beside vi_ps20.c, not over shared
+ * helpers lifted out of it, so the pixel path is not refactored before
+ * this translator is tested; the lift is owed (the HW VP plan's status).
+ *
+ * The lowering follows vi_ps20.c's: one VOP3 a channel, negation as its
+ * input modifier, saturate as its CLAMP; a VALU reads at most one SGPR
+ * (the constant bus), so a second scalar source is moved to a VGPR first.
+ * Every vector instruction computes its channels into the result VGPRs
+ * and copies them to the destination after, so a destination that is
+ * also a source reads what was there; the scalar instructions compute
+ * into one VGPR and copy it to each channel the mask names.
+ *
+ * Where GCN differs from the rule, the lowering adds what the rule needs:
+ *   rsq      of |x|.
+ *   log      of |x|, then max with -FLT_MAX (v_log_f32 gives -infinity
+ *            for 0).
+ *   lit      power held to +-127.9961 with literal max and min; the
+ *            power through v_mul_legacy_f32 (0 x -infinity = 0, so 0^0 =
+ *            1); z kept only where x > 0 and y > 0, by v_cndmask.
+ *   mov a0   floor, then to an integer, then times 16: a0 is kept as the
+ *            byte offset of c[a0.x] from c0.
+ *   rcp      1/-0 is -infinity on GCN where the reference gives +infinity
+ *            (vi_ps20.c's note); not reconciled.
+ *
+ * VGPRs, allocated in this order as the program needs them: v0 the vertex
+ * index; a quad for each input read; each temporary named; each output
+ * written; a0 (relative programs); the result quad; two work VGPRs; two
+ * for the constant bus; the relative constants (24: four for src0 and
+ * src2, sixteen for src1's rows); and the defaults the exports use for
+ * outputs not written, a quad each: (1 1 1 1), (0 0 0 1), (0 0 0 0) and
+ * the fog's (1 0 0 0).
+ *
+ * SGPRs: s0:s1 the table; s4-s7 and s8-s11 the inputs' V#s, loaded in
+ * turn; s12-s15 the constants' V#; from s16 the constant windows, four
+ * SGPRs a register, the least recently needed replaced and never one the
+ * same instruction reads.
+ */
+#include "velocity9x/vi_vs.h"
+#include "velocity9x/vi_shader.h"
+
+#define VS_NONE        0xfffffffful
+#define VS_INDEX_VGPR  0ul
+
+#define VS_S_TABLE     0ul
+#define VS_S_SHARP     4ul      /* two slots, 4 and 8 */
+#define VS_S_CONST     12ul
+#define VS_S_WINDOW    16ul
+#define VS_WINDOWS     16ul
+#define VS_SGPRS       (VS_S_WINDOW + 4ul * VS_WINDOWS)
+
+#define VS_TEMPS       12ul
+#define VS_OUT_TEX     8ul
+/* The RASTOUT registers. */
+#define VS_RAST_POS    0u
+#define VS_RAST_FOG    1u
+#define VS_RAST_PTS    2u
+
+/* The table's entries, 16 bytes each. */
+#define VS_ENTRY_BYTES 16ul
+
+/* GCN 3 MUBUF: OFFSET 11:0, OFFEN 12, IDXEN 13, op 24:18; then VADDR,
+ * VDATA, SRSRC/4 and SOFFSET (80h, inline 0). */
+#define VS_MUBUF       0xe0000000ul
+#define VS_MUBUF_OP    18u
+#define VS_LOAD_DWORD  0x14ul
+#define VS_LOAD_XYZW   0x03ul
+#define VS_OFFEN       0x00001000ul
+#define VS_IDXEN       0x00002000ul
+#define VS_OFFSET_MAX  0x00000ffful
+#define VS_SOFFSET_0   0x80000000ul
+
+/* GFX8 SMEM s_load_dwordx4 with its 20-bit byte offset (gfx8_asm_smem.s):
+ * 110000 op[25:18] imm[17] sdata[12:6] sbase/2[5:0]. */
+#define VS_SMEM        0xc0000000ul
+#define VS_SMEM_X4     2ul
+#define VS_SMEM_IMM    0x00020000ul
+#define VS_SMEM_OFFSET 0x000ffffful
+
+/* s_waitcnt: everything; and lgkmcnt alone (VMCNT all ones at 3:0 and
+ * 15:14, EXPCNT 6:4 all ones, LGKMCNT 11:8 zero). */
+#define VS_WAIT_ALL    V9X_VI_WAITCNT_ALL
+#define VS_WAIT_LGKM   0xc07ful
+
+/* Operands: the 9-bit field, and negation. */
+#define VS_FIELD       0x1fful
+#define VS_NEGATE      0x10000ul
+#define VS_ABSOLUTE    0x20000ul
+
+/* Inline constants. */
+#define VS_ZERO        0x80ul
+#define VS_ONE         0xf2ul
+#define VS_INT_4       0x84ul
+#define VS_FLT_ONE     0x3f800000ul
+#define VS_NEG_FLT_MAX 0xff7ffffful
+#define VS_LIT_LIMIT   0x42fffefaul     /* 127.9961f */
+#define VS_NEG_LIT     0xc2fffefaul
+
+#define VS_ADD         V9X_VI_VOP3_FROM_VOP2(V9X_VI_VOP2_ADD_F32)
+#define VS_SUB         V9X_VI_VOP3_FROM_VOP2(V9X_VI_VOP2_SUB_F32)
+#define VS_MUL         V9X_VI_VOP3_FROM_VOP2(V9X_VI_VOP2_MUL_F32)
+#define VS_MUL_LEGACY  V9X_VI_VOP3_FROM_VOP2(V9X_VI_VOP2_MUL_LEGACY_F32)
+#define VS_MIN         V9X_VI_VOP3_FROM_VOP2(V9X_VI_VOP2_MIN_F32)
+#define VS_MAX         V9X_VI_VOP3_FROM_VOP2(V9X_VI_VOP2_MAX_F32)
+#define VS_CNDMASK     V9X_VI_VOP3_FROM_VOP2(V9X_VI_VOP2_CNDMASK_B32)
+#define VS_LSHLREV     V9X_VI_VOP3_FROM_VOP2(V9X_VI_VOP2_LSHLREV_B32)
+#define VS_RCP         V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_RCP_F32)
+#define VS_RSQ         V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_RSQ_F32)
+#define VS_EXP         V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_EXP_F32)
+#define VS_LOG         V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_LOG_F32)
+#define VS_FRACT       V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_FRACT_F32)
+#define VS_FLOOR       V9X_VI_VOP3_FROM_VOP1(0x1ful)     /* v_floor_f32 */
+#define VS_CVT_I32     V9X_VI_VOP3_FROM_VOP1(0x08ul)     /* v_cvt_i32_f32 */
+
+typedef struct vs_gen {
+    v9x_u32 *words;
+    v9x_u32 capacity;
+    v9x_u32 count;
+    v9x_u32 unsupported;
+    const struct v9x_vi_vs_desc *desc;
+    /* Each register's first VGPR, VS_NONE where the program has none. */
+    v9x_u32 input[V9X_VI_VS_INPUTS];
+    v9x_u32 temp[VS_TEMPS];
+    v9x_u32 pos;
+    v9x_u32 fog;            /* a quad: (oFog, 0, 0, 0) */
+    v9x_u32 pts;
+    v9x_u32 d[2];
+    v9x_u32 t[VS_OUT_TEX];
+    v9x_u32 a0;
+    v9x_u32 result;
+    v9x_u32 work;
+    v9x_u32 bus;
+    v9x_u32 rel;
+    v9x_u32 white;
+    v9x_u32 w1;
+    v9x_u32 zero;
+    v9x_u32 fog1;
+    v9x_u32 vgprs;
+    v9x_u32 relative;
+    /* The constant windows: which register each holds (VS_NONE), when it
+     * was last needed. */
+    v9x_u32 holds[VS_WINDOWS];
+    v9x_u32 used[VS_WINDOWS];
+    v9x_u32 stamp;
+} VS_GEN;
+
+static void vs_put(VS_GEN *g, v9x_u32 word)
+{
+    if (g->count < g->capacity) {
+        g->words[g->count] = word;
+    }
+    ++g->count;
+}
+
+static void vs_put2(VS_GEN *g, const v9x_u32 *w)
+{
+    vs_put(g, w[0]);
+    vs_put(g, w[1]);
+}
+
+static v9x_u32 vs_alloc(VS_GEN *g, v9x_u32 n)
+{
+    v9x_u32 at = g->vgprs;
+
+    g->vgprs += n;
+    return at;
+}
+
+/* An SGPR, VCC or EXEC: what the constant bus carries. */
+static int vs_scalar(v9x_u32 field)
+{
+    return field < 104ul || field == V9X_VCC || field == V9X_VCC + 1ul;
+}
+
+/* A VOP3: vdst (an SGPR pair for a compare), three operands (an unused
+ * one VS_ZERO), mods (V9X_VI_CLAMP). A second distinct scalar is moved to
+ * a VGPR first; v_cndmask reads VCC, so any other scalar is. */
+static void vs_alu(VS_GEN *g, v9x_u32 op, v9x_u32 vdst, v9x_u32 a,
+                   v9x_u32 b, v9x_u32 c, v9x_u32 mods)
+{
+    v9x_u32 operand[3];
+    v9x_u32 w[2];
+    v9x_u32 kept = op == VS_CNDMASK ? V9X_VCC : VS_NONE;
+    v9x_u32 spill = 0ul;
+    v9x_u32 n;
+
+    operand[0] = a;
+    operand[1] = b;
+    operand[2] = c;
+    for (n = 0ul; n < 3ul; ++n) {
+        v9x_u32 field = operand[n] & VS_FIELD;
+
+        if (!vs_scalar(field) || field == kept) {
+            continue;
+        }
+        if (kept == VS_NONE) {
+            kept = field;
+            continue;
+        }
+        vs_put(g, v9x_vi_vop1(V9X_VI_VOP1_MOV_B32, g->bus + spill, field));
+        operand[n] = V9X_VI_VGPR(g->bus + spill) | (operand[n] & ~VS_FIELD);
+        ++spill;
+    }
+    for (n = 0ul; n < 3ul; ++n) {
+        if ((operand[n] & VS_NEGATE) != 0ul) {
+            mods |= V9X_VI_NEG(n);
+        }
+        if ((operand[n] & VS_ABSOLUTE) != 0ul) {
+            mods |= V9X_VI_ABS(n);
+        }
+    }
+    v9x_vi_vop3(op, vdst, operand[0] & VS_FIELD, operand[1] & VS_FIELD,
+                operand[2] & VS_FIELD, mods, w);
+    vs_put2(g, w);
+}
+
+/* vdst = operand, clamped by mods: v_mov_b32, or a multiply by 1 for a
+ * negated or clamped one (v_mov_b32 is a bit move). */
+static void vs_copy(VS_GEN *g, v9x_u32 vdst, v9x_u32 operand, v9x_u32 mods)
+{
+    if ((operand & ~VS_FIELD) != 0ul || mods != 0ul) {
+        vs_alu(g, VS_MUL, vdst, operand, VS_ONE, VS_ZERO, mods);
+        return;
+    }
+    vs_put(g, v9x_vi_vop1(V9X_VI_VOP1_MOV_B32, vdst, operand));
+}
+
+/* A VOP2 with a literal src0: vdst = op(literal, vdst). */
+static void vs_literal(VS_GEN *g, v9x_u32 op, v9x_u32 vdst, v9x_u32 literal)
+{
+    vs_put(g, v9x_vi_vop2(op, vdst, V9X_VI_LITERAL, vdst));
+    vs_put(g, literal);
+}
+
+static void vs_smem_x4(VS_GEN *g, v9x_u32 sdst, v9x_u32 offset)
+{
+    vs_put(g, VS_SMEM | (VS_SMEM_X4 << 18) | VS_SMEM_IMM | (sdst << 6) |
+              (VS_S_TABLE / 2ul));
+    vs_put(g, offset & VS_SMEM_OFFSET);
+}
+
+/* ---- Registers ----------------------------------------------------- */
+
+static v9x_u32 vs_rows(v9x_u32 op)
+{
+    switch (op) {
+    case V9X_SM_OP_M4X4:
+    case V9X_SM_OP_M3X4:
+        return 4ul;
+    case V9X_SM_OP_M4X3:
+    case V9X_SM_OP_M3X3:
+        return 3ul;
+    case V9X_SM_OP_M3X2:
+        return 2ul;
+    default:
+        return 0ul;
+    }
+}
+
+/* The relative VGPRs of source s, row r. */
+static v9x_u32 vs_rel_vgpr(const VS_GEN *g, v9x_u32 s, v9x_u32 r)
+{
+    return g->rel + (s == 0ul ? 0ul : s == 1ul ? 4ul + 4ul * r : 20ul);
+}
+
+/* The window holding c_k, or VS_NONE. */
+static v9x_u32 vs_window_of(const VS_GEN *g, v9x_u32 k)
+{
+    v9x_u32 w;
+
+    for (w = 0ul; w < VS_WINDOWS; ++w) {
+        if (g->holds[w] == k) {
+            return w;
+        }
+    }
+    return VS_NONE;
+}
+
+/* Raw channel ch of source s's register, row r on: a VGPR, or an SGPR
+ * for a direct constant (loaded by vs_need). */
+static v9x_u32 vs_register(VS_GEN *g, const V9X_SM_REG *reg, v9x_u32 s,
+                           v9x_u32 r, v9x_u32 ch)
+{
+    v9x_u32 index = (v9x_u32)reg->index + r;
+    v9x_u32 w;
+
+    switch (reg->file) {
+    case V9X_SM_FILE_TEMP:
+        if (index < VS_TEMPS && g->temp[index] != VS_NONE) {
+            return V9X_VI_VGPR(g->temp[index] + ch);
+        }
+        break;
+    case V9X_SM_FILE_INPUT:
+        if (index < V9X_VI_VS_INPUTS && g->input[index] != VS_NONE) {
+            return V9X_VI_VGPR(g->input[index] + ch);
+        }
+        break;
+    case V9X_SM_FILE_CONST:
+        if (reg->rel != 0u) {
+            return V9X_VI_VGPR(vs_rel_vgpr(g, s, r) + ch);
+        }
+        w = vs_window_of(g, index);
+        if (w != VS_NONE) {
+            return VS_S_WINDOW + 4ul * w + ch;
+        }
+        break;
+    default:
+        break;
+    }
+    g->unsupported = 1ul;
+    return VS_ZERO;
+}
+
+/* Channel k of source s (row r): swizzled, then negated. */
+static v9x_u32 vs_source(VS_GEN *g, const V9X_SM_INST *inst, v9x_u32 s,
+                         v9x_u32 r, v9x_u32 k)
+{
+    const V9X_SM_REG *reg = &inst->src[s];
+    v9x_u32 ch = ((v9x_u32)reg->swizzle >> (2u * (unsigned)k)) & 3ul;
+    v9x_u32 operand = vs_register(g, reg, s, r, ch);
+
+    if (reg->mod == V9X_SM_SRC_NEG) {
+        return operand | VS_NEGATE;
+    }
+    if (reg->mod != V9X_SM_SRC_NONE) {
+        g->unsupported = 1ul;
+    }
+    return operand;
+}
+
+/*
+ * Before inst: each direct constant it reads in a window (an s_load for
+ * each missing, then one wait), and each relative one in its VGPRs, four
+ * buffer_load_dword a row at a0's byte offset plus the register's, then
+ * one wait.
+ */
+static void vs_need(VS_GEN *g, const V9X_SM_INST *inst)
+{
+    v9x_u32 need[16];
+    v9x_u32 needs = 0ul;
+    v9x_u32 loads = 0ul;
+    v9x_u32 rel_loads = 0ul;
+    v9x_u32 s;
+    v9x_u32 r;
+    v9x_u32 n;
+    v9x_u32 w;
+
+    ++g->stamp;
+    for (s = 0ul; s < inst->sources && s < 3ul; ++s) {
+        const V9X_SM_REG *reg = &inst->src[s];
+        v9x_u32 rows = s == 1ul && vs_rows(inst->op) != 0ul
+                           ? vs_rows(inst->op) : 1ul;
+
+        if (reg->file != V9X_SM_FILE_CONST) {
+            continue;
+        }
+        for (r = 0ul; r < rows; ++r) {
+            v9x_u32 k = (v9x_u32)reg->index + r;
+
+            if (reg->rel != 0u) {
+                for (n = 0ul; n < 4ul; ++n) {
+                    v9x_u32 offset = 16ul * k + 4ul * n;
+
+                    if (offset > VS_OFFSET_MAX) {
+                        g->unsupported = 1ul;
+                        continue;
+                    }
+                    vs_put(g, VS_MUBUF | (VS_LOAD_DWORD << VS_MUBUF_OP) |
+                              VS_OFFEN | offset);
+                    vs_put(g, VS_SOFFSET_0 | ((VS_S_CONST / 4ul) << 16) |
+                              ((vs_rel_vgpr(g, s, r) + n) << 8) | g->a0);
+                    ++rel_loads;
+                }
+                continue;
+            }
+            if (k >= V9X_VI_VS_CONSTANTS) {
+                g->unsupported = 1ul;
+                continue;
+            }
+            if (needs < 16ul) {
+                need[needs++] = k;
+            }
+        }
+    }
+    /* Those already held stay; mark them needed now. */
+    for (n = 0ul; n < needs; ++n) {
+        w = vs_window_of(g, need[n]);
+        if (w != VS_NONE) {
+            g->used[w] = g->stamp;
+        }
+    }
+    for (n = 0ul; n < needs; ++n) {
+        v9x_u32 oldest = VS_NONE;
+
+        if (vs_window_of(g, need[n]) != VS_NONE) {
+            continue;
+        }
+        for (w = 0ul; w < VS_WINDOWS; ++w) {
+            if (g->used[w] == g->stamp) {
+                continue;
+            }
+            if (oldest == VS_NONE || g->used[w] < g->used[oldest]) {
+                oldest = w;
+            }
+        }
+        if (oldest == VS_NONE) {
+            g->unsupported = 1ul;
+            return;
+        }
+        g->holds[oldest] = need[n];
+        g->used[oldest] = g->stamp;
+        vs_smem_x4(g, VS_S_WINDOW + 4ul * oldest,
+                   V9X_VI_VS_TABLE_CONSTANTS + 16ul * need[n]);
+        ++loads;
+    }
+    if (loads != 0ul && rel_loads != 0ul) {
+        vs_put(g, v9x_vi_s_waitcnt(VS_WAIT_ALL));
+    } else if (loads != 0ul) {
+        vs_put(g, v9x_vi_s_waitcnt(VS_WAIT_LGKM));
+    } else if (rel_loads != 0ul) {
+        vs_put(g, v9x_vi_s_waitcnt(VS_WAIT_ALL));
+    }
+}
+
+/* The VGPR of channel k of inst's destination; VS_NONE for none. */
+static v9x_u32 vs_dst(const VS_GEN *g, const V9X_SM_REG *dst, v9x_u32 k)
+{
+    v9x_u32 index = dst->index;
+
+    switch (dst->file) {
+    case V9X_SM_FILE_TEMP:
+        return index < VS_TEMPS && g->temp[index] != VS_NONE
+                   ? g->temp[index] + k : VS_NONE;
+    case V9X_SM_FILE_RASTOUT:
+        if (index == VS_RAST_POS) {
+            return g->pos + k;
+        }
+        if (index == VS_RAST_FOG) {
+            return k == 0ul ? g->fog : VS_NONE;
+        }
+        if (index == VS_RAST_PTS) {
+            return k == 0ul ? g->pts : VS_NONE;
+        }
+        return VS_NONE;
+    case V9X_SM_FILE_ATTROUT:
+        return index < 2ul ? g->d[index] + k : VS_NONE;
+    case V9X_SM_FILE_OUTPUT:
+        return index < VS_OUT_TEX ? g->t[index] + k : VS_NONE;
+    default:
+        return VS_NONE;
+    }
+}
+
+/* value (an operand) into channel k of inst's destination, if its mask
+ * names it; oFog and oPts take channel 0 alone. */
+static void vs_write(VS_GEN *g, const V9X_SM_INST *inst, v9x_u32 k,
+                     v9x_u32 value)
+{
+    v9x_u32 vdst = vs_dst(g, &inst->dst, k);
+    v9x_u32 clamp = (inst->dst.mod & V9X_SM_DST_SAT) != 0u ? V9X_VI_CLAMP
+                                                            : 0ul;
+
+    if ((inst->dst.mask & (1u << k)) == 0u || vdst == VS_NONE) {
+        return;
+    }
+    vs_copy(g, vdst, value, clamp);
+}
+
+/* ---- Instructions -------------------------------------------------- */
+
+/* work = a . b over n channels, b's row r. */
+static void vs_dot(VS_GEN *g, const V9X_SM_INST *inst, v9x_u32 vdst,
+                   v9x_u32 r, v9x_u32 n)
+{
+    v9x_u32 k;
+
+    vs_alu(g, VS_MUL, vdst, vs_source(g, inst, 0ul, 0ul, 0ul),
+           vs_source(g, inst, 1ul, r, 0ul), VS_ZERO, 0ul);
+    for (k = 1ul; k < n; ++k) {
+        vs_alu(g, V9X_VI_VOP3_MAD_F32, vdst,
+               vs_source(g, inst, 0ul, 0ul, k),
+               vs_source(g, inst, 1ul, r, k), V9X_VI_VGPR(vdst), 0ul);
+    }
+}
+
+static void vs_instruction(VS_GEN *g, const V9X_SM_INST *inst)
+{
+    v9x_u32 res = g->result;
+    v9x_u32 work = g->work;
+    v9x_u32 rows = vs_rows(inst->op);
+    v9x_u32 k;
+
+    vs_need(g, inst);
+
+    /* mov a0.x: floor, to an integer, times 16 (a byte offset). */
+    if (inst->dst.file == V9X_SM_FILE_ADDR) {
+        if (inst->op != V9X_SM_OP_MOV || g->a0 == VS_NONE) {
+            g->unsupported = 1ul;
+            return;
+        }
+        vs_alu(g, VS_FLOOR, work, vs_source(g, inst, 0ul, 0ul, 0ul),
+               VS_ZERO, VS_ZERO, 0ul);
+        vs_alu(g, VS_CVT_I32, g->a0, V9X_VI_VGPR(work), VS_ZERO, VS_ZERO,
+               0ul);
+        vs_alu(g, VS_LSHLREV, g->a0, VS_INT_4, V9X_VI_VGPR(g->a0), VS_ZERO,
+               0ul);
+        return;
+    }
+
+    switch (inst->op) {
+    case V9X_SM_OP_MOV:
+    case V9X_SM_OP_ADD:
+    case V9X_SM_OP_SUB:
+    case V9X_SM_OP_MUL:
+    case V9X_SM_OP_MAD:
+    case V9X_SM_OP_MIN:
+    case V9X_SM_OP_MAX:
+    case V9X_SM_OP_SLT:
+    case V9X_SM_OP_SGE:
+    case V9X_SM_OP_FRC:
+        for (k = 0ul; k < 4ul; ++k) {
+            v9x_u32 a;
+            v9x_u32 b = VS_ZERO;
+
+            if ((inst->dst.mask & (1u << k)) == 0u) {
+                continue;
+            }
+            a = vs_source(g, inst, 0ul, 0ul, k);
+            if (inst->sources > 1u) {
+                b = vs_source(g, inst, 1ul, 0ul, k);
+            }
+            switch (inst->op) {
+            case V9X_SM_OP_MOV:
+                vs_copy(g, res + k, a, 0ul);
+                break;
+            case V9X_SM_OP_ADD:
+                vs_alu(g, VS_ADD, res + k, a, b, VS_ZERO, 0ul);
+                break;
+            case V9X_SM_OP_SUB:
+                vs_alu(g, VS_SUB, res + k, a, b, VS_ZERO, 0ul);
+                break;
+            case V9X_SM_OP_MUL:
+                vs_alu(g, VS_MUL, res + k, a, b, VS_ZERO, 0ul);
+                break;
+            case V9X_SM_OP_MAD:
+                vs_alu(g, V9X_VI_VOP3_MAD_F32, res + k, a, b,
+                       vs_source(g, inst, 2ul, 0ul, k), 0ul);
+                break;
+            case V9X_SM_OP_MIN:
+                vs_alu(g, VS_MIN, res + k, a, b, VS_ZERO, 0ul);
+                break;
+            case V9X_SM_OP_MAX:
+                vs_alu(g, VS_MAX, res + k, a, b, VS_ZERO, 0ul);
+                break;
+            case V9X_SM_OP_SLT:
+            case V9X_SM_OP_SGE:
+                vs_alu(g, inst->op == V9X_SM_OP_SLT ? V9X_VI_VOPC_CMP_LT_F32
+                                                    : V9X_VI_VOPC_CMP_GE_F32,
+                       V9X_VCC, a, b, VS_ZERO, 0ul);
+                vs_alu(g, VS_CNDMASK, res + k, VS_ZERO, VS_ONE, V9X_VCC,
+                       0ul);
+                break;
+            default:    /* frc */
+                vs_alu(g, VS_FRACT, res + k, a, VS_ZERO, VS_ZERO, 0ul);
+                break;
+            }
+        }
+        for (k = 0ul; k < 4ul; ++k) {
+            vs_write(g, inst, k, V9X_VI_VGPR(res + k));
+        }
+        return;
+
+    case V9X_SM_OP_DP3:
+    case V9X_SM_OP_DP4:
+    case V9X_SM_OP_RCP:
+    case V9X_SM_OP_RSQ:
+    case V9X_SM_OP_EXP:
+    case V9X_SM_OP_LOG:
+    case V9X_SM_OP_LOGP:
+        switch (inst->op) {
+        case V9X_SM_OP_DP3:
+        case V9X_SM_OP_DP4:
+            vs_dot(g, inst, work, 0ul,
+                   inst->op == V9X_SM_OP_DP4 ? 4ul : 3ul);
+            break;
+        case V9X_SM_OP_RCP:
+            vs_alu(g, VS_RCP, work, vs_source(g, inst, 0ul, 0ul, 0ul),
+                   VS_ZERO, VS_ZERO, 0ul);
+            break;
+        case V9X_SM_OP_RSQ:
+            vs_alu(g, VS_RSQ, work,
+                   (vs_source(g, inst, 0ul, 0ul, 0ul) & ~VS_NEGATE) |
+                       VS_ABSOLUTE,
+                   VS_ZERO, VS_ZERO, 0ul);
+            break;
+        case V9X_SM_OP_EXP:
+            vs_alu(g, VS_EXP, work, vs_source(g, inst, 0ul, 0ul, 0ul),
+                   VS_ZERO, VS_ZERO, 0ul);
+            break;
+        default:    /* log, logp */
+            vs_alu(g, VS_LOG, work,
+                   (vs_source(g, inst, 0ul, 0ul, 0ul) & ~VS_NEGATE) |
+                       VS_ABSOLUTE,
+                   VS_ZERO, VS_ZERO, 0ul);
+            vs_literal(g, V9X_VI_VOP2_MAX_F32, work, VS_NEG_FLT_MAX);
+            break;
+        }
+        for (k = 0ul; k < 4ul; ++k) {
+            vs_write(g, inst, k, V9X_VI_VGPR(work));
+        }
+        return;
+
+    case V9X_SM_OP_EXPP:
+    {
+        v9x_u32 a = vs_source(g, inst, 0ul, 0ul, 0ul);
+
+        vs_alu(g, VS_FLOOR, work, a, VS_ZERO, VS_ZERO, 0ul);
+        vs_alu(g, VS_EXP, res, V9X_VI_VGPR(work), VS_ZERO, VS_ZERO, 0ul);
+        vs_alu(g, VS_SUB, res + 1ul, a, V9X_VI_VGPR(work), VS_ZERO, 0ul);
+        vs_alu(g, VS_EXP, res + 2ul, a, VS_ZERO, VS_ZERO, 0ul);
+        vs_copy(g, res + 3ul, VS_ONE, 0ul);
+        for (k = 0ul; k < 4ul; ++k) {
+            vs_write(g, inst, k, V9X_VI_VGPR(res + k));
+        }
+        return;
+    }
+
+    case V9X_SM_OP_LIT:
+    {
+        v9x_u32 x = vs_source(g, inst, 0ul, 0ul, 0ul);
+        v9x_u32 y = vs_source(g, inst, 0ul, 0ul, 1ul);
+        v9x_u32 w = vs_source(g, inst, 0ul, 0ul, 3ul);
+
+        /* z: y^power where x > 0 and y > 0, else 0. */
+        vs_copy(g, work, w, 0ul);
+        vs_literal(g, V9X_VI_VOP2_MIN_F32, work, VS_LIT_LIMIT);
+        vs_literal(g, V9X_VI_VOP2_MAX_F32, work, VS_NEG_LIT);
+        vs_alu(g, VS_LOG, res + 2ul, y, VS_ZERO, VS_ZERO, 0ul);
+        vs_alu(g, VS_MUL_LEGACY, res + 2ul, V9X_VI_VGPR(work),
+               V9X_VI_VGPR(res + 2ul), VS_ZERO, 0ul);
+        vs_alu(g, VS_EXP, res + 2ul, V9X_VI_VGPR(res + 2ul), VS_ZERO,
+               VS_ZERO, 0ul);
+        vs_alu(g, VS_MIN, work, x, y, VS_ZERO, 0ul);
+        vs_alu(g, V9X_VI_VOPC_CMP_GT_F32, V9X_VCC, V9X_VI_VGPR(work),
+               VS_ZERO, VS_ZERO, 0ul);
+        vs_alu(g, VS_CNDMASK, res + 2ul, VS_ZERO, V9X_VI_VGPR(res + 2ul),
+               V9X_VCC, 0ul);
+        /* y: max(x, 0); x and w: 1. */
+        vs_alu(g, VS_MAX, res + 1ul, x, VS_ZERO, VS_ZERO, 0ul);
+        vs_copy(g, res, VS_ONE, 0ul);
+        vs_copy(g, res + 3ul, VS_ONE, 0ul);
+        for (k = 0ul; k < 4ul; ++k) {
+            vs_write(g, inst, k, V9X_VI_VGPR(res + k));
+        }
+        return;
+    }
+
+    case V9X_SM_OP_DST:
+        vs_copy(g, res, VS_ONE, 0ul);
+        vs_alu(g, VS_MUL, res + 1ul, vs_source(g, inst, 0ul, 0ul, 1ul),
+               vs_source(g, inst, 1ul, 0ul, 1ul), VS_ZERO, 0ul);
+        vs_copy(g, res + 2ul, vs_source(g, inst, 0ul, 0ul, 2ul), 0ul);
+        vs_copy(g, res + 3ul, vs_source(g, inst, 1ul, 0ul, 3ul), 0ul);
+        for (k = 0ul; k < 4ul; ++k) {
+            vs_write(g, inst, k, V9X_VI_VGPR(res + k));
+        }
+        return;
+
+    default:
+        if (rows == 0ul) {
+            g->unsupported = 1ul;
+            return;
+        }
+        for (k = 0ul; k < rows; ++k) {
+            vs_dot(g, inst, res + k, k,
+                   inst->op == V9X_SM_OP_M4X4 || inst->op == V9X_SM_OP_M4X3
+                       ? 4ul : 3ul);
+        }
+        for (k = 0ul; k < rows; ++k) {
+            vs_write(g, inst, k, V9X_VI_VGPR(res + k));
+        }
+        return;
+    }
+}
+
+/* ---- The program --------------------------------------------------- */
+
+/* Whether op is one vs_1_1 has that this translates. */
+static int vs_known(v9x_u32 op)
+{
+    switch (op) {
+    case V9X_SM_OP_MOV: case V9X_SM_OP_ADD: case V9X_SM_OP_SUB:
+    case V9X_SM_OP_MUL: case V9X_SM_OP_MAD: case V9X_SM_OP_MIN:
+    case V9X_SM_OP_MAX: case V9X_SM_OP_SLT: case V9X_SM_OP_SGE:
+    case V9X_SM_OP_FRC: case V9X_SM_OP_DP3: case V9X_SM_OP_DP4:
+    case V9X_SM_OP_RCP: case V9X_SM_OP_RSQ: case V9X_SM_OP_EXP:
+    case V9X_SM_OP_LOG: case V9X_SM_OP_LOGP: case V9X_SM_OP_EXPP:
+    case V9X_SM_OP_LIT: case V9X_SM_OP_DST: case V9X_SM_OP_M4X4:
+    case V9X_SM_OP_M4X3: case V9X_SM_OP_M3X4: case V9X_SM_OP_M3X3:
+    case V9X_SM_OP_M3X2:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/* A quad of VGPRs set to (x y z w), each an inline operand. */
+static void vs_fill(VS_GEN *g, v9x_u32 at, v9x_u32 x, v9x_u32 y, v9x_u32 z,
+                    v9x_u32 w)
+{
+    vs_put(g, v9x_vi_vop1(V9X_VI_VOP1_MOV_B32, at, x));
+    vs_put(g, v9x_vi_vop1(V9X_VI_VOP1_MOV_B32, at + 1ul, y));
+    vs_put(g, v9x_vi_vop1(V9X_VI_VOP1_MOV_B32, at + 2ul, z));
+    vs_put(g, v9x_vi_vop1(V9X_VI_VOP1_MOV_B32, at + 3ul, w));
+}
+
+static void vs_export(VS_GEN *g, v9x_u32 target, int done, v9x_u32 v)
+{
+    v9x_u32 w[2];
+
+    (void)v9x_vi_exp(target, done, 0, v, v + 1ul, v + 2ul, v + 3ul, w);
+    vs_put2(g, w);
+}
+
+v9x_status v9x_vi_vs_build(v9x_u32 *words, v9x_u32 capacity,
+                           const V9X_SM_PROGRAM *program,
+                           const struct v9x_vi_vs_desc *desc,
+                           struct v9x_vi_vs_info *info)
+{
+    static VS_GEN gen;
+    VS_GEN *g = &gen;
+    v9x_u32 written = 0ul;      /* bit: pos 0, fog 1, pts 2, d 3-4, t 5- */
+    v9x_u32 inputs = 0ul;
+    v9x_u32 temps = 0ul;
+    v9x_u32 slot = 0ul;
+    v9x_u32 i;
+    v9x_u32 s;
+    v9x_u32 n;
+
+    if (words == 0 || program == 0 || desc == 0 || info == 0 ||
+        program->pixel != 0u || program->major != 1u) {
+        return V9X_STATUS_UNSUPPORTED;
+    }
+    for (i = 0ul; i < sizeof(gen); ++i) {
+        ((v9x_u8 *)&gen)[i] = 0u;
+    }
+    g->words = words;
+    g->capacity = capacity;
+    g->desc = desc;
+
+    /* What the program reads and writes. */
+    for (i = 0ul; i < program->count; ++i) {
+        const V9X_SM_INST *inst = &program->inst[i];
+
+        switch (inst->op) {
+        case V9X_SM_OP_DCL:
+        case V9X_SM_OP_DEF:
+        case V9X_SM_OP_NOP:
+        case V9X_SM_OP_COMMENT:
+        case V9X_SM_OP_END:
+            continue;
+        default:
+            break;
+        }
+        if (!vs_known(inst->op) ||
+            (inst->flags & V9X_SM_INST_PREDICATED) != 0u) {
+            return V9X_STATUS_UNSUPPORTED;
+        }
+        for (s = 0ul; s < inst->sources && s < 3ul; ++s) {
+            const V9X_SM_REG *reg = &inst->src[s];
+            v9x_u32 rows = s == 1ul && vs_rows(inst->op) != 0ul
+                               ? vs_rows(inst->op) : 1ul;
+
+            for (n = 0ul; n < rows; ++n) {
+                v9x_u32 index = (v9x_u32)reg->index + n;
+
+                if (reg->file == V9X_SM_FILE_INPUT &&
+                    index < V9X_VI_VS_INPUTS) {
+                    inputs |= 1ul << index;
+                } else if (reg->file == V9X_SM_FILE_TEMP &&
+                           index < VS_TEMPS) {
+                    temps |= 1ul << index;
+                }
+            }
+            if (reg->rel != 0u) {
+                g->relative = 1ul;
+            }
+        }
+        switch (inst->dst.file) {
+        case V9X_SM_FILE_TEMP:
+            if (inst->dst.index < VS_TEMPS) {
+                temps |= 1ul << inst->dst.index;
+            }
+            break;
+        case V9X_SM_FILE_RASTOUT:
+            if (inst->dst.index <= VS_RAST_PTS) {
+                written |= 1ul << inst->dst.index;
+            }
+            break;
+        case V9X_SM_FILE_ATTROUT:
+            if (inst->dst.index < 2u) {
+                written |= 8ul << inst->dst.index;
+            }
+            break;
+        case V9X_SM_FILE_OUTPUT:
+            if (inst->dst.index < VS_OUT_TEX) {
+                written |= 32ul << inst->dst.index;
+            }
+            break;
+        case V9X_SM_FILE_ADDR:
+            g->relative = 1ul;
+            break;
+        default:
+            return V9X_STATUS_UNSUPPORTED;
+        }
+    }
+    for (n = 0ul; n < V9X_VI_VS_INPUTS; ++n) {
+        if ((inputs & (1ul << n)) != 0ul &&
+            desc->offset[n] > VS_OFFSET_MAX) {
+            return V9X_STATUS_UNSUPPORTED;
+        }
+    }
+
+    /* The VGPRs, in the order the header gives. */
+    g->vgprs = VS_INDEX_VGPR + 1ul;
+    for (n = 0ul; n < V9X_VI_VS_INPUTS; ++n) {
+        g->input[n] = (inputs & (1ul << n)) != 0ul ? vs_alloc(g, 4ul)
+                                                   : VS_NONE;
+    }
+    for (n = 0ul; n < VS_TEMPS; ++n) {
+        g->temp[n] = (temps & (1ul << n)) != 0ul ? vs_alloc(g, 4ul)
+                                                 : VS_NONE;
+    }
+    g->white = VS_NONE;
+    g->pos = (written & 1ul) != 0ul ? vs_alloc(g, 4ul) : VS_NONE;
+    g->fog = (written & 2ul) != 0ul ? vs_alloc(g, 4ul) : VS_NONE;
+    g->pts = (written & 4ul) != 0ul ? vs_alloc(g, 1ul) : VS_NONE;
+    for (n = 0ul; n < 2ul; ++n) {
+        g->d[n] = (written & (8ul << n)) != 0ul ? vs_alloc(g, 4ul) : VS_NONE;
+    }
+    for (n = 0ul; n < VS_OUT_TEX; ++n) {
+        g->t[n] = (written & (32ul << n)) != 0ul ? vs_alloc(g, 4ul)
+                                                 : VS_NONE;
+    }
+    g->a0 = g->relative != 0ul ? vs_alloc(g, 1ul) : VS_NONE;
+    g->result = vs_alloc(g, 4ul);
+    g->work = vs_alloc(g, 2ul);
+    g->bus = vs_alloc(g, 2ul);
+    g->rel = g->relative != 0ul ? vs_alloc(g, 24ul) : VS_NONE;
+    g->white = vs_alloc(g, 4ul);
+    g->w1 = vs_alloc(g, 4ul);
+    g->zero = vs_alloc(g, 4ul);
+    g->fog1 = vs_alloc(g, 4ul);
+    for (n = 0ul; n < VS_WINDOWS; ++n) {
+        g->holds[n] = VS_NONE;
+    }
+
+    /* The inputs: each V# (two SGPR slots in turn, each load waited for),
+     * then its format load; the constants' V#. */
+    for (n = 0ul; n < V9X_VI_VS_INPUTS; ++n) {
+        v9x_u32 sharp = VS_S_SHARP + 4ul * slot;
+        v9x_u32 w[2];
+
+        if (g->input[n] == VS_NONE) {
+            continue;
+        }
+        if (v9x_vi_s_load(4ul, sharp, VS_S_TABLE, VS_ENTRY_BYTES * n, w) ==
+            0ul) {
+            return V9X_STATUS_UNSUPPORTED;
+        }
+        vs_put2(g, w);
+        vs_put(g, v9x_vi_s_waitcnt(VS_WAIT_LGKM));
+        vs_put(g, VS_MUBUF | (VS_LOAD_XYZW << VS_MUBUF_OP) | VS_IDXEN |
+                  (desc->offset[n] & VS_OFFSET_MAX));
+        vs_put(g, VS_SOFFSET_0 | ((sharp / 4ul) << 16) |
+                  (g->input[n] << 8) | VS_INDEX_VGPR);
+        slot ^= 1ul;
+    }
+    if (g->relative != 0ul) {
+        v9x_u32 w[2];
+
+        if (v9x_vi_s_load(4ul, VS_S_CONST, VS_S_TABLE,
+                          VS_ENTRY_BYTES * V9X_VI_VS_TABLE_CONST_SHARP,
+                          w) == 0ul) {
+            return V9X_STATUS_UNSUPPORTED;
+        }
+        vs_put2(g, w);
+        vs_put(g, v9x_vi_vop1(V9X_VI_VOP1_MOV_B32, g->a0, VS_ZERO));
+    }
+
+    /* The defaults, and each written output's starting value (the
+     * reference's, shader9.h). */
+    vs_fill(g, g->white, VS_ONE, VS_ONE, VS_ONE, VS_ONE);
+    vs_fill(g, g->w1, VS_ZERO, VS_ZERO, VS_ZERO, VS_ONE);
+    vs_fill(g, g->zero, VS_ZERO, VS_ZERO, VS_ZERO, VS_ZERO);
+    vs_fill(g, g->fog1, VS_ONE, VS_ZERO, VS_ZERO, VS_ZERO);
+    if (g->pos != VS_NONE) {
+        vs_fill(g, g->pos, VS_ZERO, VS_ZERO, VS_ZERO, VS_ZERO);
+    }
+    if (g->fog != VS_NONE) {
+        vs_fill(g, g->fog, VS_ONE, VS_ZERO, VS_ZERO, VS_ZERO);
+    }
+    if (g->d[0] != VS_NONE) {
+        vs_fill(g, g->d[0], VS_ONE, VS_ONE, VS_ONE, VS_ONE);
+    }
+    if (g->d[1] != VS_NONE) {
+        vs_fill(g, g->d[1], VS_ZERO, VS_ZERO, VS_ZERO, VS_ZERO);
+    }
+    for (n = 0ul; n < VS_OUT_TEX; ++n) {
+        if (g->t[n] != VS_NONE) {
+            vs_fill(g, g->t[n], VS_ZERO, VS_ZERO, VS_ZERO, VS_ONE);
+        }
+    }
+    vs_put(g, v9x_vi_s_waitcnt(VS_WAIT_ALL));
+
+    for (i = 0ul; i < program->count && g->unsupported == 0ul; ++i) {
+        const V9X_SM_INST *inst = &program->inst[i];
+
+        if (inst->op == V9X_SM_OP_DCL || inst->op == V9X_SM_OP_DEF ||
+            inst->op == V9X_SM_OP_NOP || inst->op == V9X_SM_OP_COMMENT ||
+            inst->op == V9X_SM_OP_END) {
+            continue;
+        }
+        vs_instruction(g, inst);
+    }
+    if (g->unsupported != 0ul) {
+        return V9X_STATUS_UNSUPPORTED;
+    }
+
+    /* The wide vertex's parameters, then the position, done. */
+    vs_export(g, V9X_VI_EXP_PARAM0, 0,
+              g->d[0] != VS_NONE ? g->d[0] : g->white);
+    vs_export(g, V9X_VI_EXP_PARAM0 + 1ul, 0,
+              g->d[1] != VS_NONE ? g->d[1] : g->zero);
+    for (n = 0ul; n < VS_OUT_TEX; ++n) {
+        vs_export(g, V9X_VI_EXP_PARAM0 + 2ul + n, 0,
+                  g->t[n] != VS_NONE ? g->t[n] : g->w1);
+    }
+    vs_export(g, V9X_VI_EXP_PARAM0 + 10ul, 0,
+              g->fog != VS_NONE ? g->fog : g->fog1);
+    vs_export(g, V9X_VI_EXP_POS0, 1,
+              g->pos != VS_NONE ? g->pos : g->zero);
+    vs_put(g, V9X_VI_S_ENDPGM);
+
+    if (g->count > capacity) {
+        return V9X_STATUS_INSUFFICIENT_MEMORY;
+    }
+    info->words = g->count;
+    info->vgprs = g->vgprs;
+    info->sgprs = VS_SGPRS;
+    info->inputs = inputs;
+    info->relative = g->relative;
+    return V9X_STATUS_OK;
+}
+
+void v9x_vi_vs_constants(const V9X_SM_PROGRAM *program, const float (*c)[4],
+                         v9x_u32 c_count, v9x_u32 *table, v9x_u32 count)
+{
+    union {
+        float f;
+        v9x_u32 bits;
+    } u;
+    v9x_u32 i;
+    v9x_u32 k;
+
+    if (table == 0) {
+        return;
+    }
+    for (i = 0ul; i < count; ++i) {
+        for (k = 0ul; k < 4ul; ++k) {
+            u.bits = 0ul;
+            if (c != 0 && i < c_count) {
+                u.f = c[i][k];
+            }
+            table[4ul * i + k] = u.bits;
+        }
+    }
+    if (program == 0) {
+        return;
+    }
+    for (i = 0ul; i < program->count; ++i) {
+        const V9X_SM_INST *inst = &program->inst[i];
+
+        if (inst->op != V9X_SM_OP_DEF || inst->dst.index >= count) {
+            continue;
+        }
+        for (k = 0ul; k < 4ul; ++k) {
+            table[4ul * inst->dst.index + k] = inst->imm[k];
+        }
+    }
+}

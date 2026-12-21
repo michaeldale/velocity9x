@@ -523,6 +523,7 @@ static int sim_valu_known(v9x_u32 op)
     case 0x116ul: case 0x119ul: case 0x11cul: case 0x141ul: case 0x151ul:
     case 0x152ul: case 0x153ul: case 0x154ul: case 0x15bul: case 0x160ul:
     case 0x161ul: case 0x162ul: case 0x164ul: case 0x169ul: case 0x16aul:
+    case 0x148ul: case 0x15ful:
     case 0x1c1ul: case 0x1c4ul: case 0x1c5ul: case 0x1c6ul: case 0x1c7ul:
     case 0x296ul:
         return 1;
@@ -611,6 +612,10 @@ static void sim_valu(struct v9x_gcn_sim *sim, v9x_u32 lane, v9x_u32 op,
         v[vdst] = sim_u((float)(long)((src[0] >> (8u * (unsigned)(op - 0x151ul))) & 0xfful));
         return;
     case 0x15bul: result = a - (float)floor(a); break;  /* v_fract_f32 */
+    case 0x15ful: result = (float)floor(a); break;      /* v_floor_f32 */
+    case 0x148ul:   /* v_cvt_i32_f32: toward zero, as the ISA guide */
+        v[vdst] = (v9x_u32)(long)a;
+        return;
     /* The GCN 3 ISA guide's transcendentals: v_exp_f32 2^x, v_log_f32
      * log2 x (0 gives -infinity), v_rsq_f32 1/sqrt(x), and v_sin_f32 and
      * v_cos_f32 of S0 * 2 pi, their argument in revolutions. The model
@@ -1160,13 +1165,43 @@ int v9x_gcn_sim_run(struct v9x_gcn_sim *sim, const v9x_u32 *code,
             v9x_u32 vdata = (next >> 8) & 0xfful;
             v9x_u32 vaddr = next & 0xfful;
 
+            if ((next >> 16 & 0x1ful) * 4ul + 4ul > V9X_GCN_SIM_SGPRS) {
+                return sim_fail(sim, pc, "MUBUF SRSRC");
+            }
+            /* buffer_load_dword (op 14h) with OFFEN, no index: one dword
+             * at base + VGPR + OFFSET, the vertex shader's relative
+             * constants (vi_vs.c). An offset at or past NUM_RECORDS, in
+             * bytes for a buffer without a stride, reads 0: the raw
+             * buffer's range check, recalled, unmeasured on a card. */
+            if (((word >> 18) & 0x7ful) == 0x14ul &&
+                (word & 0x3000ul) == 0x1000ul && (next >> 24) == 0x80ul) {
+                for (lane = 0ul; lane < lanes; ++lane) {
+                    v9x_u32 offset = sim->v[lane][vaddr] + (word & 0xffful);
+                    v9x_u32 bits = 0ul;
+
+                    if (!sim_lane_on(sim, lane)) {
+                        continue;
+                    }
+                    if (offset < records) {
+                        if (base_high != sim->buffer_high ||
+                            base_low < sim->buffer_low || sim->buffer == 0 ||
+                            base_low - sim->buffer_low + offset + 4ul >
+                                sim->buffer_bytes) {
+                            return sim_fail(sim, pc, "MUBUF dword address");
+                        }
+                        bits = sim_buffer_bits(sim->buffer + base_low -
+                                                   sim->buffer_low + offset,
+                                               4ul);
+                    }
+                    sim->v[lane][vdata] = bits;
+                }
+                pc += 2ul;
+                continue;
+            }
             if (((word >> 18) & 0x7ful) != 3ul ||
                 (word & 0x3000ul) != 0x2000ul ||
                 (next >> 24) != 0x80ul) {
                 return sim_fail(sim, pc, "MUBUF form");
-            }
-            if ((next >> 16 & 0x1ful) * 4ul + 4ul > V9X_GCN_SIM_SGPRS) {
-                return sim_fail(sim, pc, "MUBUF SRSRC");
             }
             for (lane = 0ul; lane < lanes; ++lane) {
                 v9x_u32 index = sim->v[lane][vaddr];

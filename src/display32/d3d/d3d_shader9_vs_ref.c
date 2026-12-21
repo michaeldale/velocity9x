@@ -209,6 +209,7 @@ static int v9x_sm_vs_compute(const V9X_SM_VS_STATE *s,
         }
         return 1;
     case V9X_SM_OP_ADD:
+    case V9X_SM_OP_SUB:
     case V9X_SM_OP_MUL:
     case V9X_SM_OP_MAD:
     case V9X_SM_OP_MIN:
@@ -219,6 +220,7 @@ static int v9x_sm_vs_compute(const V9X_SM_VS_STATE *s,
         for (k = 0u; k < 4u; ++k) {
             switch (inst->op) {
             case V9X_SM_OP_ADD: out[k] = a[k] + b[k];                 break;
+            case V9X_SM_OP_SUB: out[k] = a[k] - b[k];                 break;
             case V9X_SM_OP_MUL: out[k] = a[k] * b[k];                 break;
             case V9X_SM_OP_MAD: out[k] = a[k] * b[k] + c[k];          break;
             case V9X_SM_OP_MIN: out[k] = a[k] < b[k] ? a[k] : b[k];   break;
@@ -333,6 +335,18 @@ v9x_u32 v9x_sm_run_vs(const V9X_SM_PROGRAM *program,
     for (i = 0u; i < sizeof(*output); ++i) {
         ((v9x_u8 *)output)[i] = 0u;
     }
+    /* What a register the program does not write holds, and the channels
+     * a partial write leaves: oD0 white, oT# (0, 0, 0, 1), oFog 1 (no
+     * fog), the rest 0. The CPU path's wide-vertex defaults where it has
+     * them (vi_vsfetch.c); a choice, unmeasured against the runtime's
+     * software path. The translator (vi_vs.c) holds the same. */
+    for (k = 0u; k < 4u; ++k) {
+        output->d[0][k] = 1.0f;
+    }
+    for (i = 0u; i < V9X_SM_VS_TEXOUT; ++i) {
+        output->t[i][3] = 1.0f;
+    }
+    output->fog = 1.0f;
     s.input = input;
     s.output = output;
     s.c_count = V9X_SM_VS_CONSTS;

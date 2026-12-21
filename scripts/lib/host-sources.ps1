@@ -450,6 +450,9 @@ function Get-V9xHostSourceNames {
         # CPU's wide vertex.
         'src\chipsets\ati\vi\vi_vsfetch.c',
         'tests\host\test_vi_vsfetch.c',
+        # The vs_1_1 translator, held to the vertex reference.
+        'src\chipsets\ati\vi\vi_vs.c',
+        'tests\host\test_vi_vs.c',
         # Which D3D engine serves the chip, at publish time and every call.
         'src\display32\d3d\d3d_select.c',
         'tests\host\test_d3d_select.c',
