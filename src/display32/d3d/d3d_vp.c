@@ -1238,6 +1238,7 @@ v9x_u32 v9x_vp_vs_inputs(const V9X_SM_PROGRAM *program,
         return V9X_VP_UNSUPPORTED;
     }
     out->inputs = 0u;
+    out->missing = 0u;
     for (i = 0u; i < program->count; ++i) {
         const V9X_SM_INST *inst = &program->inst[i];
         v9x_u32 n = inst->dst.index;
@@ -1259,6 +1260,8 @@ v9x_u32 v9x_vp_vs_inputs(const V9X_SM_PROGRAM *program,
         }
         if (e == decl->count ||
             decl->elements[e].method != V9X_VP_METHOD_DEFAULT) {
+            out->missing = (inst->imm[0] << 8) | (inst->imm[1] & 0xFFu) |
+                           (e == decl->count ? 0u : 0x10000ul);
             return V9X_VP_UNSUPPORTED;
         }
         out->inputs |= 1ul << n;

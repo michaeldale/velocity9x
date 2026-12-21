@@ -11351,7 +11351,12 @@ static void v9x_d3d_fog_probe(V9X_D3D_DP2_USER *user, v9x_u32 op,
 #define V9X_D3D_VS9_SHAPE    3u
 #define V9X_D3D_VS9_ENGINE   4u
 #define V9X_D3D_VS9_FAILED   5u
-#define V9X_D3D_VS9_FATES    6u
+/* Split out of PROGRAM after 3DMark03 (docs\decisions\2026-12-21-gcn-
+ * hwvp-claim-first-3dmark03.md): no declaration, and inputs the
+ * declaration does not give. PROGRAM is then the parse (or build). */
+#define V9X_D3D_VS9_DECL     6u
+#define V9X_D3D_VS9_INPUTS   7u
+#define V9X_D3D_VS9_FATES    8u
 
 static V9X_SM_INST v9x_d3d_vs9_room[V9X_D3D_VS9_PROGRAMS]
                                    [V9X_D3D_VS9_INSTS];
@@ -11362,6 +11367,13 @@ static DWORD v9x_d3d_vs9_next;
 /* [0] draws under a function, [1] fixed-function draws (step 6). */
 static DWORD v9x_d3d_vs9_fate[2][V9X_D3D_VS9_FATES];
 static V9X_D3D_VS9 v9x_d3d_vs9_draw_desc;
+/* The last parse's status and token position, and how many failures of
+ * the program, declaration and input kinds were logged (V9XD7.LOG
+ * dx9-vs-why: kind, then three words of detail). */
+#define V9X_D3D_VS9_WHY_LOGGED 6ul
+static v9x_u32 v9x_d3d_vs9_parse_status;
+static v9x_u32 v9x_d3d_vs9_parse_where;
+static DWORD v9x_d3d_vs9_why_logged[3];
 
 /* The function's parsed program, or 0 for one that does not parse. */
 static const V9X_SM_PROGRAM *v9x_d3d_vs9_parse(const void *owner,
@@ -11386,7 +11398,10 @@ static const V9X_SM_PROGRAM *v9x_d3d_vs9_parse(const void *owner,
     program->inst = v9x_d3d_vs9_room[slot];
     program->room = V9X_D3D_VS9_INSTS;
     program->count = 0ul;
-    if (v9x_sm_parse(tokens, dwords, program, &where) != V9X_SM_OK) {
+    v9x_d3d_vs9_parse_status = v9x_sm_parse(tokens, dwords, program,
+                                            &where);
+    v9x_d3d_vs9_parse_where = where;
+    if (v9x_d3d_vs9_parse_status != V9X_SM_OK) {
         return 0;
     }
     v9x_d3d_vs9_owner[slot] = owner;
@@ -11655,7 +11670,34 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
     }
     if (vs->program == 0 || decl == 0 ||
         v9x_vp_vs_inputs(vs->program, decl, &vs->inputs) != V9X_VP_OK) {
-        ++fate[V9X_D3D_VS9_PROGRAM];
+        DWORD kind = vs->program == 0 ? 0ul : decl == 0 ? 1ul : 2ul;
+
+        ++fate[kind == 0ul ? V9X_D3D_VS9_PROGRAM
+               : kind == 1ul ? V9X_D3D_VS9_DECL : V9X_D3D_VS9_INPUTS];
+        if (v9x_d3d_vs9_why_logged[kind] < V9X_D3D_VS9_WHY_LOGGED) {
+            ++v9x_d3d_vs9_why_logged[kind];
+            /* Program: the parse status, its token position, the
+             * version (0 for a fixed-function build). Declaration: the
+             * slot and the parsed set. Inputs: the input, the element
+             * count, the first two elements' usage and index. */
+            if (kind == 0ul) {
+                v9x_d3d_ddi7_log("dx9-vs-why", kind,
+                                 tokens != 0 ? v9x_d3d_vs9_parse_status
+                                             : 0xfffffffful,
+                                 tokens != 0 ? v9x_d3d_vs9_parse_where : 0ul,
+                                 tokens != 0 ? tokens[0] : 0ul);
+            } else if (kind == 1ul) {
+                v9x_d3d_ddi7_log("dx9-vs-why", kind, vp->current,
+                                 vp->decl_valid, tokens != 0 ? 1ul : 0ul);
+            } else {
+                v9x_d3d_ddi7_log(
+                    "dx9-vs-why", kind, vs->inputs.missing, decl->count,
+                    ((DWORD)decl->elements[0].usage << 24) |
+                        ((DWORD)decl->elements[0].usage_index << 16) |
+                        ((DWORD)decl->elements[1].usage << 8) |
+                        (DWORD)decl->elements[1].usage_index);
+            }
+        }
         return 1;
     }
     vs->owner = vp;
@@ -12860,14 +12902,15 @@ static void v9x_d3d_ddi9_summary(const V9X_D3D_CONTEXT *context)
     v9x_d3d_fetch_log("dx9-fetch-en8", v9x_d3d_fetch_engine_why[7],
                       v9x_d3d_fetch_engine_why[8], 0ul, 0ul);
     /* Vertex shader draws (step 4's wiring): drawn, no path, program,
-     * shape; engine declined, submission failed. */
+     * shape; engine declined, submission failed, no declaration, inputs
+     * the declaration lacks. */
     for (at = 0ul; at < 2ul; ++at) {
         const DWORD *fate = v9x_d3d_vs9_fate[at];
 
         v9x_d3d_fetch_log(at == 0ul ? "dx9-vs" : "dx9-ff", fate[0],
                           fate[1], fate[2], fate[3]);
         v9x_d3d_fetch_log(at == 0ul ? "dx9-vs2" : "dx9-ff2", fate[4],
-                          fate[5], 0ul, 0ul);
+                          fate[5], fate[6], fate[7]);
     }
     for (at = 0ul; at < V9X_D3D_DDI9_OP_SLOTS; ++at) {
         if (v9x_d3d_ddi9_op_counts[at] != 0ul) {

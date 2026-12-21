@@ -321,6 +321,10 @@ typedef struct v9x_vp_vs_inputs {
     v9x_u32 stream[V9X_VP_VS_INPUT_REGS];
     v9x_u32 offset[V9X_VP_VS_INPUT_REGS];
     v9x_u32 type[V9X_VP_VS_INPUT_REGS];
+    /* On V9X_VP_UNSUPPORTED for an input: its usage << 8 | usage index,
+     * and 0x10000 when an element matched but its method is not the
+     * default; for the diagnostics. */
+    v9x_u32 missing;
 } V9X_VP_VS_INPUTS;
 
 v9x_u32 v9x_vp_vs_inputs(const V9X_SM_PROGRAM *program,
