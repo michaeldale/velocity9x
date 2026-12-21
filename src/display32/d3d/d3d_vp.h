@@ -184,6 +184,10 @@ typedef struct v9x_vp_state {
     V9X_VP_DECL decls[V9X_VP_DECLS];
     v9x_u32 current;                    /* slot, or NONE for an FVF */
     v9x_u32 fvf;                        /* the FVF when current is NONE */
+    /* The FVF's elements as a declaration (v9x_vp_fvf_decl), and the FVF
+     * they were made for; 0 when none or the code was not taken. */
+    V9X_VP_DECL fvf_decl;
+    v9x_u32 fvf_decl_for;
     v9x_u32 refused;                    /* records not taken, counted */
     v9x_u32 full;                       /* declarations with no slot */
     /* DX9 vertex shader functions (step 4's wiring): CREATEVERTEXSHADERFUNC
@@ -248,9 +252,18 @@ void v9x_vp_tnl_render_state(V9X_VP_STATE *state, v9x_u32 rs,
 v9x_u32 v9x_vp_ff_layout(const V9X_VP_STATE *state, const V9X_VP_DECL *decl,
                          V9X_D3D_TNL_LAYOUT *layout);
 
-/* The declaration SETVERTEXSHADERDECL selected, or 0 when the context
- * draws by FVF or the declaration did not parse. */
+/* The declaration SETVERTEXSHADERDECL selected, its FVF code's elements
+ * when it named one (3DMark03 draws shaders under SetFVF), or 0 when
+ * there is none, the FVF was not taken or the declaration did not parse.
+ */
 const V9X_VP_DECL *v9x_vp_current_decl(const V9X_VP_STATE *state);
+
+/* An FVF code's elements in stream 0, in the order and sizes the FVF lays
+ * them out (d3d9types.h): XYZ / XYZW / XYZRHW (POSITIONT) / XYZB1-5 with
+ * BLENDWEIGHT and, under LASTBETA_UBYTE4 or _D3DCOLOR, BLENDINDICES;
+ * NORMAL, PSIZE, COLOR0, COLOR1, TEXCOORD0-7 by their sizes.
+ * V9X_VP_UNSUPPORTED for a position the FVF does not define. */
+v9x_u32 v9x_vp_fvf_decl(v9x_u32 fvf, V9X_VP_DECL *out);
 
 /*
  * Step 3, for vertices the runtime has already transformed (software

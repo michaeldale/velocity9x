@@ -707,6 +707,70 @@ static void test_ff_layout(void)
     VCHECK(v9x_vp_ff_layout(&vp_state, 0, &layout) == V9X_VP_EMPTY);
 }
 
+/*
+ * An FVF code as a declaration (3DMark03 draws its shaders under SetFVF:
+ * docs\decisions\2026-12-21-gcn-hwvp-claim-first-3dmark03.md), and the
+ * state answering it for SETVERTEXSHADERDECL with the code.
+ */
+static void check_element(const V9X_VP_DECL *decl, v9x_u32 i,
+                          v9x_u32 offset, v9x_u32 type, v9x_u32 usage,
+                          v9x_u32 index)
+{
+    const V9X_VP_ELEMENT *e = &decl->elements[i];
+
+    VCHECK(e->stream == 0u && e->offset == offset && e->type == type &&
+           e->usage == usage && e->usage_index == index &&
+           e->method == 0u);
+}
+
+static void test_fvf_decl(void)
+{
+    V9X_VP_DECL decl;
+    const V9X_VP_DECL *current;
+
+    /* XYZ | NORMAL | DIFFUSE | TEX2, set 1 of three floats. */
+    VCHECK(v9x_vp_fvf_decl(0x0002u | 0x10u | 0x40u | 0x200u | (1u << 18),
+                           &decl) == V9X_VP_OK);
+    VCHECK(decl.count == 5u);
+    check_element(&decl, 0u, 0u, 2u, 0u, 0u);   /* FLOAT3 POSITION   */
+    check_element(&decl, 1u, 12u, 2u, 3u, 0u);  /* FLOAT3 NORMAL     */
+    check_element(&decl, 2u, 24u, 4u, 10u, 0u); /* D3DCOLOR COLOR0   */
+    check_element(&decl, 3u, 28u, 1u, 5u, 0u);  /* FLOAT2 TEXCOORD0  */
+    check_element(&decl, 4u, 36u, 2u, 5u, 1u);  /* FLOAT3 TEXCOORD1  */
+    VCHECK(decl.extent[0] == 48u && decl.streams_used == 1u);
+
+    /* XYZB3 | LASTBETA_UBYTE4 | PSIZE | SPECULAR | TEX1 of one float:
+     * two weights, then the indices. */
+    VCHECK(v9x_vp_fvf_decl(0x000Au | 0x1000u | 0x20u | 0x80u | 0x100u |
+                               (3u << 16),
+                           &decl) == V9X_VP_OK);
+    VCHECK(decl.count == 6u);
+    check_element(&decl, 1u, 12u, 1u, 1u, 0u);  /* FLOAT2 BLENDWEIGHT */
+    check_element(&decl, 2u, 20u, 5u, 2u, 0u);  /* UBYTE4 BLENDINDICES */
+    check_element(&decl, 3u, 24u, 0u, 4u, 0u);  /* FLOAT1 PSIZE       */
+    check_element(&decl, 4u, 28u, 4u, 10u, 1u); /* D3DCOLOR COLOR1    */
+    check_element(&decl, 5u, 32u, 0u, 5u, 0u);  /* FLOAT1 TEXCOORD0   */
+
+    /* XYZRHW: a transformed position; XYZW four floats; none at all. */
+    VCHECK(v9x_vp_fvf_decl(0x0004u | 0x40u, &decl) == V9X_VP_OK);
+    check_element(&decl, 0u, 0u, 3u, 9u, 0u);
+    VCHECK(v9x_vp_fvf_decl(0x4002u, &decl) == V9X_VP_OK);
+    check_element(&decl, 0u, 0u, 3u, 0u, 0u);
+    VCHECK(v9x_vp_fvf_decl(0x40u, &decl) == V9X_VP_UNSUPPORTED);
+
+    /* SETVERTEXSHADERDECL (73) with an FVF code, then with none. */
+    v9x_vp_state_init(&vp_state);
+    rec_used = 0u;
+    put32(0x0002u | 0x40u);
+    VCHECK(v9x_vp_record(&vp_state, 73u, 1u, rec, rec_used) == V9X_VP_OK);
+    current = v9x_vp_current_decl(&vp_state);
+    VCHECK(current != 0 && current->count == 2u);
+    rec_used = 0u;
+    put32(0u);
+    VCHECK(v9x_vp_record(&vp_state, 73u, 1u, rec, rec_used) == V9X_VP_OK);
+    VCHECK(v9x_vp_current_decl(&vp_state) == 0);
+}
+
 static void test_state_funcs(void)
 {
     const v9x_u32 *tokens = 0;
@@ -1316,6 +1380,7 @@ unsigned int v9x_run_d3d_vp_tests(void)
     test_state_funcs();
     test_state_tnl();
     test_ff_layout();
+    test_fvf_decl();
     test_vs_inputs();
     test_type_bytes();
     test_decl_phase0();

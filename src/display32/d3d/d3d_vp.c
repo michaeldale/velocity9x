@@ -43,6 +43,141 @@ v9x_u32 v9x_vp_type_bytes(v9x_u32 type)
     return v9x_vp_type_size[type];
 }
 
+/* D3DFVF bits (d3d9types.h) and the element types and usages they
+ * become (D3DDECLTYPE, D3DDECLUSAGE). */
+#define V9X_VP_FVF_POSITION_MASK   0x400Eul
+#define V9X_VP_FVF_XYZ             0x0002ul
+#define V9X_VP_FVF_XYZRHW          0x0004ul
+#define V9X_VP_FVF_XYZB1           0x0006ul
+#define V9X_VP_FVF_XYZB5           0x000Eul
+#define V9X_VP_FVF_XYZW            0x4002ul
+#define V9X_VP_FVF_NORMAL          0x0010ul
+#define V9X_VP_FVF_PSIZE           0x0020ul
+#define V9X_VP_FVF_DIFFUSE         0x0040ul
+#define V9X_VP_FVF_SPECULAR        0x0080ul
+#define V9X_VP_FVF_TEXCOUNT_SHIFT  8u
+#define V9X_VP_FVF_LASTBETA_UBYTE4 0x1000ul
+#define V9X_VP_FVF_LASTBETA_COLOR  0x8000ul
+#define V9X_VP_FVF_TEXSIZE_SHIFT   16u
+#define V9X_VP_DT_FLOAT1   0u
+#define V9X_VP_DT_FLOAT3   2u
+#define V9X_VP_DT_FLOAT4   3u
+#define V9X_VP_DT_D3DCOLOR 4u
+#define V9X_VP_DT_UBYTE4   5u
+#define V9X_VP_DU_POSITION     0u
+#define V9X_VP_DU_BLENDWEIGHT  1u
+#define V9X_VP_DU_BLENDINDICES 2u
+#define V9X_VP_DU_NORMAL       3u
+#define V9X_VP_DU_PSIZE        4u
+#define V9X_VP_DU_TEXCOORD     5u
+#define V9X_VP_DU_POSITIONT    9u
+#define V9X_VP_DU_COLOR        10u
+
+static void v9x_vp_fvf_element(V9X_VP_DECL *out, v9x_u32 *offset,
+                               v9x_u32 type, v9x_u32 usage, v9x_u32 index)
+{
+    V9X_VP_ELEMENT *element = &out->elements[out->count++];
+
+    element->stream = 0u;
+    element->offset = (v9x_u16)*offset;
+    element->type = (v9x_u8)type;
+    element->method = V9X_VP_METHOD_DEFAULT;
+    element->usage = (v9x_u8)usage;
+    element->usage_index = (v9x_u8)index;
+    *offset += v9x_vp_type_size[type];
+    out->extent[0] = *offset;
+    out->streams_used = 1ul;
+}
+
+v9x_u32 v9x_vp_fvf_decl(v9x_u32 fvf, V9X_VP_DECL *out)
+{
+    v9x_u32 position = fvf & V9X_VP_FVF_POSITION_MASK;
+    v9x_u32 offset = 0u;
+    v9x_u32 betas = 0u;
+    v9x_u32 sets;
+    v9x_u32 n;
+
+    if (out == 0) {
+        return V9X_VP_INVALID;
+    }
+    out->count = 0u;
+    out->streams_used = 0ul;
+    for (n = 0u; n < V9X_VP_STREAMS; ++n) {
+        out->extent[n] = 0u;
+    }
+
+    if (position == V9X_VP_FVF_XYZ) {
+        v9x_vp_fvf_element(out, &offset, V9X_VP_DT_FLOAT3,
+                           V9X_VP_DU_POSITION, 0u);
+    } else if (position == V9X_VP_FVF_XYZW) {
+        v9x_vp_fvf_element(out, &offset, V9X_VP_DT_FLOAT4,
+                           V9X_VP_DU_POSITION, 0u);
+    } else if (position == V9X_VP_FVF_XYZRHW) {
+        v9x_vp_fvf_element(out, &offset, V9X_VP_DT_FLOAT4,
+                           V9X_VP_DU_POSITIONT, 0u);
+    } else if (position >= V9X_VP_FVF_XYZB1 &&
+               position <= V9X_VP_FVF_XYZB5) {
+        /* XYZB1-5: one to five betas after the position; with a
+         * LASTBETA flag the last is the blend indices, the rest the
+         * weights (FLOAT1 to FLOAT4 by their count). */
+        v9x_vp_fvf_element(out, &offset, V9X_VP_DT_FLOAT3,
+                           V9X_VP_DU_POSITION, 0u);
+        betas = (position - V9X_VP_FVF_XYZB1) / 2u + 1u;
+        if ((fvf & (V9X_VP_FVF_LASTBETA_UBYTE4 |
+                    V9X_VP_FVF_LASTBETA_COLOR)) != 0ul) {
+            --betas;
+        }
+        if (betas > 4u) {
+            return V9X_VP_UNSUPPORTED;
+        }
+        if (betas != 0u) {
+            v9x_vp_fvf_element(out, &offset, V9X_VP_DT_FLOAT1 + betas - 1u,
+                               V9X_VP_DU_BLENDWEIGHT, 0u);
+        }
+        if ((fvf & V9X_VP_FVF_LASTBETA_UBYTE4) != 0ul) {
+            v9x_vp_fvf_element(out, &offset, V9X_VP_DT_UBYTE4,
+                               V9X_VP_DU_BLENDINDICES, 0u);
+        } else if ((fvf & V9X_VP_FVF_LASTBETA_COLOR) != 0ul) {
+            v9x_vp_fvf_element(out, &offset, V9X_VP_DT_D3DCOLOR,
+                               V9X_VP_DU_BLENDINDICES, 0u);
+        }
+    } else {
+        return V9X_VP_UNSUPPORTED;
+    }
+
+    if ((fvf & V9X_VP_FVF_NORMAL) != 0ul) {
+        v9x_vp_fvf_element(out, &offset, V9X_VP_DT_FLOAT3, V9X_VP_DU_NORMAL,
+                           0u);
+    }
+    if ((fvf & V9X_VP_FVF_PSIZE) != 0ul) {
+        v9x_vp_fvf_element(out, &offset, V9X_VP_DT_FLOAT1, V9X_VP_DU_PSIZE,
+                           0u);
+    }
+    if ((fvf & V9X_VP_FVF_DIFFUSE) != 0ul) {
+        v9x_vp_fvf_element(out, &offset, V9X_VP_DT_D3DCOLOR,
+                           V9X_VP_DU_COLOR, 0u);
+    }
+    if ((fvf & V9X_VP_FVF_SPECULAR) != 0ul) {
+        v9x_vp_fvf_element(out, &offset, V9X_VP_DT_D3DCOLOR,
+                           V9X_VP_DU_COLOR, 1u);
+    }
+    /* Coordinate set n's size in bits 16 + 2n: 0 two floats, 1 three,
+     * 2 four, 3 one (D3DFVF_TEXCOORDSIZEn). */
+    sets = (fvf >> V9X_VP_FVF_TEXCOUNT_SHIFT) & 0xFul;
+    if (sets > 8u) {
+        return V9X_VP_UNSUPPORTED;
+    }
+    for (n = 0u; n < sets; ++n) {
+        static const v9x_u32 type[4] = { 1u, 2u, 3u, 0u };
+
+        v9x_vp_fvf_element(out, &offset,
+                           type[(fvf >> (V9X_VP_FVF_TEXSIZE_SHIFT + 2u * n)) &
+                                3ul],
+                           V9X_VP_DU_TEXCOORD, n);
+    }
+    return V9X_VP_OK;
+}
+
 v9x_u32 v9x_vp_decl_parse(const v9x_u8 *payload, v9x_u32 bytes,
                           V9X_VP_DECL *out)
 {
@@ -619,6 +754,7 @@ void v9x_vp_state_init(V9X_VP_STATE *state)
     state->decl_valid = 0ul;
     state->current = V9X_VP_NONE;
     state->fvf = 0u;
+    state->fvf_decl_for = 0u;
     state->refused = 0u;
     state->full = 0u;
     for (index = 0u; index < V9X_VP_FUNCS; ++index) {
@@ -1157,6 +1293,14 @@ v9x_u32 v9x_vp_record(V9X_VP_STATE *state, v9x_u32 op, v9x_u32 count,
             if ((word0 & V9X_VP_DECL_HANDLE_BIT) == 0ul) {
                 state->current = V9X_VP_NONE;
                 state->fvf = word0;
+                /* The FVF's elements, for a shader or fixed function
+                 * reading it by usage (v9x_vp_current_decl). */
+                state->fvf_decl_for =
+                    word0 != 0u &&
+                            v9x_vp_fvf_decl(word0, &state->fvf_decl) ==
+                                V9X_VP_OK
+                        ? word0
+                        : 0u;
                 break;
             }
             state->fvf = 0u;
@@ -1191,6 +1335,10 @@ v9x_u32 v9x_vp_record(V9X_VP_STATE *state, v9x_u32 op, v9x_u32 count,
 
 const V9X_VP_DECL *v9x_vp_current_decl(const V9X_VP_STATE *state)
 {
+    if (state != 0 && state->current == V9X_VP_NONE && state->fvf != 0u &&
+        state->fvf_decl_for == state->fvf) {
+        return &state->fvf_decl;
+    }
     if (state == 0 || state->current >= V9X_VP_DECLS ||
         (state->decl_valid & (1ul << state->current)) == 0ul) {
         return 0;
