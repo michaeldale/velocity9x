@@ -453,6 +453,9 @@ function Get-V9xHostSourceNames {
         # The vs_1_1 translator, held to the vertex reference.
         'src\chipsets\ati\vi\vi_vs.c',
         'tests\host\test_vi_vs.c',
+        # Fixed function as a vs_1_1 program, held to the T&L reference.
+        'src\display32\d3d\d3d_ffvs.c',
+        'tests\host\test_d3d_ffvs.c',
         # Which D3D engine serves the chip, at publish time and every call.
         'src\display32\d3d\d3d_select.c',
         'tests\host\test_d3d_select.c',

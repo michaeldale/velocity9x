@@ -36,8 +36,12 @@ program. Step 5's draw state is in `vi_3d.c` too (`tl_draw`'s
 (`draw_shader9_vs`), and on the t630 a measurement build that claims
 vs_1_1 drew V9XD9 `/hwvs`'s vertex shader right, scaled and culled
 ([record](../decisions/2026-12-21-gcn-first-vertex-shader.md)). Main
-claims no vertex shader until fixed function runs on the GPU too
-(step 6, next). It is written beside
+claims no vertex shader until fixed function runs on the GPU too.
+Step 6 has started: `d3d_ffvs.c` turns a T&L key (`r3d_tnl.h`, the
+Haswell device's front end) into a vs_1_1 program the translator runs,
+held to the T&L reference in the host model; keys without lighting so
+far, lighting next, then the DDI 9 contexts' T&L state and the pixel
+half of fixed function. It is written beside
 `vi_ps20.c` rather than
 lifting that translator's helpers first, so the shipping pixel path is
 not refactored before a second user exists; the lift is owed once both
