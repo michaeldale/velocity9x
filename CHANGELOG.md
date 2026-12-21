@@ -6,6 +6,19 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.11.0 - not yet released
 
+- **`ati` package, Cezanne: textured Glide draws are no longer black, and
+  OpenGL textures are drawn by the GPU instead of the CPU** (GitHub issue 27).
+  The driver did not tell Glide and OpenGL that this chip takes textures in
+  video memory
+  ([issue](docs/issues/2026-12-21-cezanne-glide-textures-black.md)). Not yet
+  run on the owner's machine.
+- **Every package: live mode switches close the display VDD's mode change
+  once, and a failed switch closes it too.** The VDD was told twice that a
+  successful switch had finished, and not at all that a failed one had.
+  Switching and a DOS box afterwards measured on the HD 4600, GMA 950 and
+  Carrizo
+  ([issue](docs/issues/2026-12-19-vdd-mode-change-bracket-unbalanced.md)).
+
 ## 1.10.0 - 2026-12-21
 
 - **`ati` package, Ryzen 5000 graphics (Cezanne): Direct3D up to DirectX 9,

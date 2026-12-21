@@ -1629,16 +1629,27 @@ static WORD v9x_build_pdevice(LPVOID device_info,
         v9x_serial_write("V9X-DRV enable-fail stage=vdd-pre-mode\r\n");
         return 0u;
     }
+    /*
+     * From here every return closes the VDD_PRE_MODE_CHANGE above: a
+     * successful (re-)registration sends VDD_POST_MODE_CHANGE itself
+     * (runtime.asm), and each failure sends it through V9xVddPostMode,
+     * which does nothing while the driver is not registered. Left open, the
+     * master VDD believes a mode change is still in flight; a failed live
+     * switch then sent a second PRE for the revert
+     * (docs\issues\2026-12-19-vdd-mode-change-bracket-unbalanced.md).
+     */
     v9x_screen_selector = V9xHardwareEnable();
     if (v9x_screen_selector == 0u) {
         v9x_trace_hardware_failure();
         v9x_serial_write("V9X-DRV enable-fail stage=mode-map\r\n");
+        V9xVddPostMode();
         return 0u;
     }
     if ((v9x_reenabling != 0u ? V9xVddReregister()
                               : V9xVddRegister()) == 0u) {
         v9x_boot_trace("fail-vdd-register");
         v9x_serial_write("V9X-DRV enable-fail stage=vdd-register\r\n");
+        V9xVddPostMode();
         if (v9x_reenabling == 0u) {
             V9xHardwareDisable();
             v9x_screen_selector = 0u;
@@ -2132,12 +2143,12 @@ WORD __loadds FAR PASCAL ReEnable(LPVOID destination_device,
      * runtime's SetInfo reset callback. */
     (void)V9xDdCreateDriverObject(1u);
     /*
-     * Close the mode change with the master VDD. v9x_build_pdevice opened it
-     * with VDD_PRE_MODE_CHANGE, and until the matching VDD_POST_MODE_CHANGE
-     * arrives the VDD believes a mode change is still in flight. The
-     * unchanged-mode branch above has always paired them; this path never did.
+     * No V9xVddPostMode here: v9x_build_pdevice's VDD_PRE_MODE_CHANGE was
+     * closed inside it, by V9xVddReregister's VDD_POST_MODE_CHANGE and
+     * VDD_SAVE_DRIVER_STATE (runtime.asm). A call here sent both a second
+     * time (docs\issues\2026-12-19-vdd-mode-change-bracket-unbalanced.md).
+     * The unchanged-mode branch above sends no PRE and keeps its one call.
      */
-    V9xVddPostMode();
     v9x_serial_write_mode("V9X-DRV switch-ok mode=");
     v9x_serial_write("\r\n");
     /*
