@@ -163,6 +163,12 @@ v9x_u32 v9x_vp_index_range(v9x_u32 buffer_bytes, v9x_u32 index_bytes,
  */
 #define V9X_VP_DECLS 32u
 #define V9X_VP_NONE  0xFFFFFFFFul
+/* Vertex shader functions kept, and the tokens each may have: a vs_1_1's
+ * 128 instructions at up to five tokens, its declarations, defs and
+ * comments fit. */
+#define V9X_VP_FUNCS        48u
+#define V9X_VP_FUNC_DWORDS  1024u
+#define V9X_VP_VS_CONSTANTS 256u
 
 typedef struct v9x_vp_state {
     v9x_u32 stream_handle[V9X_VP_STREAMS];
@@ -177,7 +183,28 @@ typedef struct v9x_vp_state {
     v9x_u32 fvf;                        /* the FVF when current is NONE */
     v9x_u32 refused;                    /* records not taken, counted */
     v9x_u32 full;                       /* declarations with no slot */
+    /* DX9 vertex shader functions (step 4's wiring): CREATEVERTEXSHADERFUNC
+     * (74) keeps a copy of each one's tokens under its handle, with a
+     * serial no other function in the state has had; DELETE (75) frees
+     * the slot; SET (76) chooses one, handle 0 none (fixed function).
+     * One past V9X_VP_FUNC_DWORDS tokens is not kept, and a draw under it
+     * has no function to run (func_current NONE, counted in refused). */
+    v9x_u32 func_handle[V9X_VP_FUNCS];  /* 0: a free slot */
+    v9x_u32 func_dwords[V9X_VP_FUNCS];
+    v9x_u32 func_serial[V9X_VP_FUNCS];
+    v9x_u32 funcs[V9X_VP_FUNCS][V9X_VP_FUNC_DWORDS];
+    v9x_u32 func_current;               /* slot, or NONE */
+    v9x_u32 func_serials;
+    /* SETVERTEXSHADERCONST (48): c0-c255 as float bits, and a version
+     * that changes with every write, never 0. */
+    v9x_u32 vs_const[V9X_VP_VS_CONSTANTS][4];
+    v9x_u32 vs_const_version;
 } V9X_VP_STATE;
+
+/* The current vertex shader function's tokens, their count and serial;
+ * 0 when none is set (fixed function) or it was not kept. */
+int v9x_vp_current_func(const V9X_VP_STATE *state, const v9x_u32 **tokens,
+                        v9x_u32 *dwords, v9x_u32 *serial);
 
 void v9x_vp_state_init(V9X_VP_STATE *state);
 

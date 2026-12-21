@@ -569,6 +569,14 @@ v9x_u32 v9x_vp_draw_ranges(const V9X_VP_DECL *decl,
 #define V9X_VP_OP_DELETEDECL        72u
 #define V9X_VP_OP_SETDECL           73u
 #define V9X_VP_OP_SETSTREAMSOURCE2  80u
+#define V9X_VP_OP_SETVSCONST        48u
+#define V9X_VP_OP_CREATEFUNC        74u
+#define V9X_VP_OP_DELETEFUNC        75u
+#define V9X_VP_OP_SETFUNC           76u
+/* CREATEVERTEXSHADERFUNC's {handle, size}; SETVERTEXSHADERCONST's
+ * {register, count}. */
+#define V9X_VP_FUNC_HEAD  8u
+#define V9X_VP_CONST_HEAD 8u
 
 /* Fixed record sizes: D3DHAL_DP2SETSTREAMSOURCE {stream, handle,
  * stride}, ...UM {stream, stride}, SETINDICES {handle, stride},
@@ -609,6 +617,155 @@ void v9x_vp_state_init(V9X_VP_STATE *state)
     state->fvf = 0u;
     state->refused = 0u;
     state->full = 0u;
+    for (index = 0u; index < V9X_VP_FUNCS; ++index) {
+        state->func_handle[index] = 0u;
+        state->func_dwords[index] = 0u;
+        state->func_serial[index] = 0u;
+    }
+    state->func_current = V9X_VP_NONE;
+    state->func_serials = 0u;
+    for (index = 0u; index < V9X_VP_VS_CONSTANTS; ++index) {
+        state->vs_const[index][0] = 0u;
+        state->vs_const[index][1] = 0u;
+        state->vs_const[index][2] = 0u;
+        state->vs_const[index][3] = 0u;
+    }
+    state->vs_const_version = 1u;
+}
+
+/* The slot holding function handle, or with make a free one for it;
+ * NONE when there is neither. */
+static v9x_u32 v9x_vp_func_slot(V9X_VP_STATE *state, v9x_u32 handle,
+                                int make)
+{
+    v9x_u32 slot;
+
+    for (slot = 0u; slot < V9X_VP_FUNCS; ++slot) {
+        if (state->func_handle[slot] == handle && handle != 0u) {
+            return slot;
+        }
+    }
+    if (!make) {
+        return V9X_VP_NONE;
+    }
+    for (slot = 0u; slot < V9X_VP_FUNCS; ++slot) {
+        if (state->func_handle[slot] == 0u) {
+            return slot;
+        }
+    }
+    return V9X_VP_NONE;
+}
+
+/* CREATEVERTEXSHADERFUNC: count entries of {handle, size} and size bytes
+ * of tokens each (d3dhal.h D3DHAL_DP2CREATEVERTEXSHADERFUNC). Each is
+ * kept whole or not at all; a slot reused takes a new serial, so nothing
+ * made from the old tokens is taken for the new. */
+static v9x_u32 v9x_vp_create_funcs(V9X_VP_STATE *state, v9x_u32 count,
+                                   const v9x_u8 *payload, v9x_u32 bytes)
+{
+    v9x_u32 at = 0u;
+    v9x_u32 entry;
+    v9x_u32 i;
+
+    for (entry = 0u; entry < count; ++entry) {
+        v9x_u32 handle;
+        v9x_u32 size;
+        v9x_u32 slot;
+
+        if (at > bytes || bytes - at < V9X_VP_FUNC_HEAD) {
+            ++state->refused;
+            return V9X_VP_INVALID;
+        }
+        handle = v9x_vp_read32(payload + at);
+        size = v9x_vp_read32(payload + at + 4u);
+        at += V9X_VP_FUNC_HEAD;
+        if (size > bytes - at || (size & 3u) != 0u) {
+            ++state->refused;
+            return V9X_VP_INVALID;
+        }
+        slot = v9x_vp_func_slot(state, handle, 1);
+        if (slot == V9X_VP_NONE || size / 4u > V9X_VP_FUNC_DWORDS ||
+            handle == 0u) {
+            /* Not kept: a draw under it finds no function. */
+            slot = v9x_vp_func_slot(state, handle, 0);
+            if (slot != V9X_VP_NONE) {
+                state->func_handle[slot] = 0u;
+            }
+            ++state->refused;
+        } else {
+            for (i = 0u; i < size / 4u; ++i) {
+                state->funcs[slot][i] = v9x_vp_read32(payload + at + 4u * i);
+            }
+            state->func_handle[slot] = handle;
+            state->func_dwords[slot] = size / 4u;
+            if (++state->func_serials == 0u) {
+                ++state->func_serials;
+            }
+            state->func_serial[slot] = state->func_serials;
+        }
+        at += size;
+    }
+    return V9X_VP_OK;
+}
+
+/* SETVERTEXSHADERCONST: count entries of {register, count} and four
+ * floats a register. Registers past c255 are dropped. */
+static v9x_u32 v9x_vp_set_consts(V9X_VP_STATE *state, v9x_u32 count,
+                                 const v9x_u8 *payload, v9x_u32 bytes)
+{
+    v9x_u32 at = 0u;
+    v9x_u32 entry;
+
+    for (entry = 0u; entry < count; ++entry) {
+        v9x_u32 reg;
+        v9x_u32 n;
+        v9x_u32 r;
+        v9x_u32 k;
+
+        if (at > bytes || bytes - at < V9X_VP_CONST_HEAD) {
+            ++state->refused;
+            return V9X_VP_INVALID;
+        }
+        reg = v9x_vp_read32(payload + at);
+        n = v9x_vp_read32(payload + at + 4u);
+        at += V9X_VP_CONST_HEAD;
+        if (n > (bytes - at) / 16u) {
+            ++state->refused;
+            return V9X_VP_INVALID;
+        }
+        for (r = 0u; r < n; ++r) {
+            if (reg + r >= V9X_VP_VS_CONSTANTS || reg + r < reg) {
+                break;
+            }
+            for (k = 0u; k < 4u; ++k) {
+                state->vs_const[reg + r][k] =
+                    v9x_vp_read32(payload + at + 16u * r + 4u * k);
+            }
+        }
+        at += 16u * n;
+        if (++state->vs_const_version == 0u) {
+            ++state->vs_const_version;
+        }
+    }
+    return V9X_VP_OK;
+}
+
+int v9x_vp_current_func(const V9X_VP_STATE *state, const v9x_u32 **tokens,
+                        v9x_u32 *dwords, v9x_u32 *serial)
+{
+    v9x_u32 slot;
+
+    if (state == 0 || state->func_current == V9X_VP_NONE) {
+        return 0;
+    }
+    slot = state->func_current;
+    if (state->func_handle[slot] == 0u) {
+        return 0;
+    }
+    *tokens = state->funcs[slot];
+    *dwords = state->func_dwords[slot];
+    *serial = state->func_serial[slot];
+    return 1;
 }
 
 /* A stream bound to a buffer (handle 0 unbinds it) or, for user, to the
@@ -781,6 +938,14 @@ v9x_u32 v9x_vp_record(V9X_VP_STATE *state, v9x_u32 op, v9x_u32 count,
         return v9x_vp_create_decls(state, count, payload, bytes);
     case V9X_VP_OP_CREATESHADER:
         return v9x_vp_create_shaders(state, count, payload, bytes);
+    case V9X_VP_OP_CREATEFUNC:
+        return v9x_vp_create_funcs(state, count, payload, bytes);
+    case V9X_VP_OP_SETVSCONST:
+        return v9x_vp_set_consts(state, count, payload, bytes);
+    case V9X_VP_OP_DELETEFUNC:
+    case V9X_VP_OP_SETFUNC:
+        size = 4u;
+        break;
     default:
         return V9X_VP_OK;
     }
@@ -853,6 +1018,25 @@ v9x_u32 v9x_vp_record(V9X_VP_STATE *state, v9x_u32 op, v9x_u32 count,
             state->fvf = 0u;
             slot = v9x_vp_decl_slot(state, word0, 0);
             state->current = slot;
+            break;
+        case V9X_VP_OP_DELETEFUNC:
+            slot = v9x_vp_func_slot(state, word0, 0);
+            if (slot != V9X_VP_NONE) {
+                state->func_handle[slot] = 0u;
+                if (state->func_current == slot) {
+                    state->func_current = V9X_VP_NONE;
+                }
+            }
+            break;
+        case V9X_VP_OP_SETFUNC:
+            /* Handle 0 is none: fixed function. One never kept is none
+             * too, counted. */
+            state->func_current = word0 != 0u
+                                      ? v9x_vp_func_slot(state, word0, 0)
+                                      : V9X_VP_NONE;
+            if (word0 != 0u && state->func_current == V9X_VP_NONE) {
+                ++state->refused;
+            }
             break;
         default:
             break;

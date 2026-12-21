@@ -484,6 +484,91 @@ static void put_dx8_shader(v9x_u32 handle, const v9x_u32 *decl,
     }
 }
 
+/* DX9 vertex shader functions and constants (74-76, 48): kept by
+ * handle with a fresh serial, chosen and unchosen, deleted, an oversized
+ * one not kept, a truncated run refused; constants by register with a
+ * version that moves, past c255 dropped. */
+static void test_state_funcs(void)
+{
+    const v9x_u32 *tokens = 0;
+    v9x_u32 dwords = 0u;
+    v9x_u32 serial = 0u;
+    v9x_u32 first;
+    v9x_u32 version;
+    v9x_u32 i;
+
+    v9x_vp_state_init(&vp_state);
+    VCHECK(!v9x_vp_current_func(&vp_state, &tokens, &dwords, &serial));
+
+    /* Handles 1 (three tokens) and 2 (two) in one run. */
+    rec_used = 0u;
+    put32(1u); put32(12u);
+    put32(0xfffe0101u); put32(0x11111111u); put32(0x0000ffffu);
+    put32(2u); put32(8u);
+    put32(0xfffe0101u); put32(0x0000ffffu);
+    VCHECK(v9x_vp_record(&vp_state, 74u, 2u, rec, rec_used) == V9X_VP_OK);
+
+    rec_used = 0u;
+    put32(1u);
+    VCHECK(v9x_vp_record(&vp_state, 76u, 1u, rec, rec_used) == V9X_VP_OK);
+    VCHECK(v9x_vp_current_func(&vp_state, &tokens, &dwords, &serial));
+    VCHECK(dwords == 3u && tokens[1] == 0x11111111u);
+    first = serial;
+
+    /* Handle 0: fixed function, no function. */
+    rec_used = 0u;
+    put32(0u);
+    VCHECK(v9x_vp_record(&vp_state, 76u, 1u, rec, rec_used) == V9X_VP_OK);
+    VCHECK(!v9x_vp_current_func(&vp_state, &tokens, &dwords, &serial));
+
+    /* Recreated under handle 1: new tokens, a new serial. */
+    rec_used = 0u;
+    put32(1u); put32(8u);
+    put32(0xfffe0101u); put32(0x0000ffffu);
+    VCHECK(v9x_vp_record(&vp_state, 74u, 1u, rec, rec_used) == V9X_VP_OK);
+    rec_used = 0u;
+    put32(1u);
+    VCHECK(v9x_vp_record(&vp_state, 76u, 1u, rec, rec_used) == V9X_VP_OK);
+    VCHECK(v9x_vp_current_func(&vp_state, &tokens, &dwords, &serial));
+    VCHECK(dwords == 2u && serial != first);
+
+    /* Deleted while current: none. */
+    rec_used = 0u;
+    put32(1u);
+    VCHECK(v9x_vp_record(&vp_state, 75u, 1u, rec, rec_used) == V9X_VP_OK);
+    VCHECK(!v9x_vp_current_func(&vp_state, &tokens, &dwords, &serial));
+
+    /* A size past the payload: refused. */
+    rec_used = 0u;
+    put32(3u); put32(64u); put32(0xfffe0101u);
+    VCHECK(v9x_vp_record(&vp_state, 74u, 1u, rec, rec_used) ==
+           V9X_VP_INVALID);
+
+    /* Constants: c2-c3, then c255 and c256 (dropped). */
+    version = vp_state.vs_const_version;
+    rec_used = 0u;
+    put32(2u); put32(2u);
+    for (i = 0u; i < 8u; ++i) {
+        put32(0x3f800000u + i);
+    }
+    VCHECK(v9x_vp_record(&vp_state, 48u, 1u, rec, rec_used) == V9X_VP_OK);
+    VCHECK(vp_state.vs_const[2][0] == 0x3f800000u &&
+           vp_state.vs_const[3][3] == 0x3f800007u);
+    VCHECK(vp_state.vs_const_version != version && version != 0u);
+    rec_used = 0u;
+    put32(255u); put32(2u);
+    for (i = 0u; i < 8u; ++i) {
+        put32(0x40000000u + i);
+    }
+    VCHECK(v9x_vp_record(&vp_state, 48u, 1u, rec, rec_used) == V9X_VP_OK);
+    VCHECK(vp_state.vs_const[255][3] == 0x40000003u);
+    /* A count past the payload: refused. */
+    rec_used = 0u;
+    put32(0u); put32(4u); put32(0u);
+    VCHECK(v9x_vp_record(&vp_state, 48u, 1u, rec, rec_used) ==
+           V9X_VP_INVALID);
+}
+
 static void test_state_dx8(void)
 {
     static const v9x_u32 simple[] = {
@@ -1009,6 +1094,7 @@ unsigned int v9x_run_d3d_vp_tests(void)
     test_decl_dx8_measured();
     test_decl_dx8_recalled();
     test_state_dx8();
+    test_state_funcs();
     test_type_bytes();
     test_decl_phase0();
     test_decl_two_streams();
