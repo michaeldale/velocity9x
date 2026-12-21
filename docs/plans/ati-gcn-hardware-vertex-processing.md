@@ -42,9 +42,11 @@ Haswell device's front end) into a vs_1_1 program the translator runs,
 held to the T&L reference in the host model, Direct3D lighting
 included (point, spot, directional, specular). DDI 9 contexts keep the
 T&L state, and fixed-function draws under hardware vertex processing
-are routed to these programs (counted as dx9-ff); next
-the pixel
-half of fixed function. It is written beside
+are routed to these programs (counted as dx9-ff), with fixed-function
+pixels drawn as v9x_d3d_ps_fixed's ps.1.1 program (stages 0-2, no bump
+stages yet); next the caps claim on main and its measurement, then
+the rest
+of fixed function. It is written beside
 `vi_ps20.c` rather than
 lifting that translator's helpers first, so the shipping pixel path is
 not refactored before a second user exists; the lift is owed once both

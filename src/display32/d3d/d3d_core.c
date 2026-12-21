@@ -10495,29 +10495,12 @@ static int v9x_d3d_stage_is_cube(V9X_D3D_CONTEXT *context, DWORD handle)
     return entry != 0 && (entry->caps2 & V9X_DDSCAPS2_CUBEMAP) != 0ul;
 }
 
-/*
- * The program for a DDI 8 context's stages as they stand, where the engine
- * runs shaders and the stages want one: a cube bound, or an op only the
- * program draws - DOTPRODUCT3, BUMPENVMAP (v9x_d3d_ps_fixed_needs). The
- * token count, 0 for stages the fixed-function path keeps. A draw and
- * ValidateTextureStageState both ask, the latter with `whole`: only a
- * program that is every stage the application set is one pass.
- */
-static v9x_u32 v9x_d3d_ps_fixed_tokens(
-    const V9X_D3D_ENGINE_OPS *ops, V9X_D3D_CONTEXT *context, int whole,
-    v9x_u32 tokens[V9X_D3D_PS_FIXED_DWORDS])
+/* Stages 0 to 2's combine as the context keeps them, for
+ * v9x_d3d_ps_fixed. */
+static void v9x_d3d_stage_list(const V9X_D3D_CONTEXT *context,
+                               V9X_D3D_STATE_STAGE
+                                   stages[V9X_D3D_PS_FIXED_STAGES])
 {
-    V9X_D3D_STATE_STAGE stages[V9X_D3D_PS_FIXED_STAGES];
-    int specular = context->specular_enable != 0ul;
-    int two;
-
-    if (ops == 0 || ops->draw_shader == 0 || ops->limits == 0 ||
-        context->ddi8 == 0ul) {
-        return 0ul;
-    }
-    /* Stages 1 and 2 are kept only on an engine that draws two stages
-     * (v9x_d3d_dp2_stage_state); elsewhere stage 0 is all there is. */
-    two = ops->limits->texture_stages >= 2ul;
     stages[0].color_op = context->stage_color_op;
     stages[0].color_arg1 = context->stage_color_arg1;
     stages[0].color_arg2 = context->stage_color_arg2;
@@ -10544,6 +10527,32 @@ static v9x_u32 v9x_d3d_ps_fixed_tokens(
             stages[s].alpha_arg0 = context->stage_arg0[s][1];
         }
     }
+}
+
+/*
+ * The program for a DDI 8 context's stages as they stand, where the engine
+ * runs shaders and the stages want one: a cube bound, or an op only the
+ * program draws - DOTPRODUCT3, BUMPENVMAP (v9x_d3d_ps_fixed_needs). The
+ * token count, 0 for stages the fixed-function path keeps. A draw and
+ * ValidateTextureStageState both ask, the latter with `whole`: only a
+ * program that is every stage the application set is one pass.
+ */
+static v9x_u32 v9x_d3d_ps_fixed_tokens(
+    const V9X_D3D_ENGINE_OPS *ops, V9X_D3D_CONTEXT *context, int whole,
+    v9x_u32 tokens[V9X_D3D_PS_FIXED_DWORDS])
+{
+    V9X_D3D_STATE_STAGE stages[V9X_D3D_PS_FIXED_STAGES];
+    int specular = context->specular_enable != 0ul;
+    int two;
+
+    if (ops == 0 || ops->draw_shader == 0 || ops->limits == 0 ||
+        context->ddi8 == 0ul) {
+        return 0ul;
+    }
+    /* Stages 1 and 2 are kept only on an engine that draws two stages
+     * (v9x_d3d_dp2_stage_state); elsewhere stage 0 is all there is. */
+    two = ops->limits->texture_stages >= 2ul;
+    v9x_d3d_stage_list(context, stages);
 
     /* DOTPRODUCT3 or a bump stage: all three stages, or nothing. */
     if (v9x_d3d_ps_fixed_needs(stages, two ? 3ul : 1ul)) {
@@ -11475,6 +11484,108 @@ static const V9X_SM_PROGRAM *v9x_d3d_ff9_prepare(V9X_VP_STATE *vp,
     return program;
 }
 
+/*
+ * Step 6's pixel half: fixed-function pixels behind a GPU vertex program
+ * (a generated one, or an application's under no pixel shader). Stages 0
+ * to 2 (1 on a one-stage engine) as v9x_d3d_ps_fixed's ps.1.1 program,
+ * which the engine's 2.0 lowering runs as it runs an application's 1.1
+ * (vi_ps20.c): t N is stage N's sampler at oT N, v0 and v1 the vertex
+ * colours. Parsed once per token stream into a few slots of their own,
+ * with serials from the 2.0 table's counter so no engine cache takes one
+ * for another. A bump stage is refused for now: texbem reads its matrix
+ * from the sampled stage, where Direct3D keeps it on the bump map's
+ * (v9x_d3d_ps_fixed_env), and the batch gives each stage its own. The
+ * texture factor goes in c0 and, signed, c1 (v9x_d3d_ps_fixed).
+ */
+#define V9X_D3D_FF9_PIXELS      4ul
+#define V9X_D3D_FF9_PIXEL_INSTS 64ul
+/* D3DTOP_BUMPENVMAP and BUMPENVMAPLUMINANCE (d3d8types.h). */
+#define V9X_D3D_FF9_TOP_BUMPENVMAP          22ul
+#define V9X_D3D_FF9_TOP_BUMPENVMAPLUMINANCE 23ul
+
+static V9X_SM_INST v9x_d3d_ff9_pixel_room[V9X_D3D_FF9_PIXELS]
+                                         [V9X_D3D_FF9_PIXEL_INSTS];
+static V9X_D3D_PS9_SHADER v9x_d3d_ff9_pixel[V9X_D3D_FF9_PIXELS];
+static v9x_u32 v9x_d3d_ff9_pixel_tokens[V9X_D3D_FF9_PIXELS]
+                                       [V9X_D3D_PS_FIXED_DWORDS];
+static DWORD v9x_d3d_ff9_pixel_dwords[V9X_D3D_FF9_PIXELS];
+static DWORD v9x_d3d_ff9_pixel_next;
+static float v9x_d3d_ff9_pixel_c[V9X_D3D_PS9_CONSTANTS][4];
+
+static const V9X_D3D_PS9_SHADER *v9x_d3d_ff9_pixel_shader(
+    const V9X_D3D_ENGINE_OPS *ops, const V9X_D3D_CONTEXT *context)
+{
+    V9X_D3D_STATE_STAGE stages[V9X_D3D_PS_FIXED_STAGES];
+    v9x_u32 tokens[V9X_D3D_PS_FIXED_DWORDS];
+    V9X_D3D_PS9_SHADER *shader;
+    v9x_u32 where = 0ul;
+    DWORD count;
+    DWORD dwords;
+    DWORD slot;
+
+    count = ops->limits != 0 && ops->limits->texture_stages >= 2ul
+                ? V9X_D3D_PS_FIXED_STAGES : 1ul;
+    v9x_d3d_stage_list(context, stages);
+    for (slot = 0ul; slot < count; ++slot) {
+        if (stages[slot].color_op == V9X_D3DTOP_DISABLE) {
+            break;
+        }
+        if (stages[slot].color_op == V9X_D3D_FF9_TOP_BUMPENVMAP ||
+            stages[slot].color_op == V9X_D3D_FF9_TOP_BUMPENVMAPLUMINANCE) {
+            return 0;
+        }
+    }
+    dwords = v9x_d3d_ps_fixed(stages, count,
+                              context->specular_enable != 0ul, tokens);
+    if (dwords == 0ul) {
+        return 0;
+    }
+
+    for (slot = 0ul; slot < V9X_D3D_FF9_PIXELS; ++slot) {
+        if (v9x_d3d_ff9_pixel_dwords[slot] == dwords &&
+            memcmp(v9x_d3d_ff9_pixel_tokens[slot], tokens,
+                   dwords * sizeof(tokens[0])) == 0) {
+            return &v9x_d3d_ff9_pixel[slot];
+        }
+    }
+    slot = v9x_d3d_ff9_pixel_next;
+    v9x_d3d_ff9_pixel_next = (slot + 1ul) % V9X_D3D_FF9_PIXELS;
+    shader = &v9x_d3d_ff9_pixel[slot];
+    v9x_d3d_ff9_pixel_dwords[slot] = 0ul;
+    shader->program.inst = v9x_d3d_ff9_pixel_room[slot];
+    shader->program.room = V9X_D3D_FF9_PIXEL_INSTS;
+    shader->program.count = 0ul;
+    if (v9x_sm_parse(tokens, dwords, &shader->program, &where) !=
+        V9X_SM_OK) {
+        return 0;
+    }
+    memcpy(v9x_d3d_ff9_pixel_tokens[slot], tokens,
+           dwords * sizeof(tokens[0]));
+    v9x_d3d_ff9_pixel_dwords[slot] = dwords;
+    shader->owner = v9x_d3d_ff9_pixel;
+    shader->handle = 0ul;
+    if (++v9x_d3d_ps_serial == 0ul) {
+        ++v9x_d3d_ps_serial;
+    }
+    shader->serial = v9x_d3d_ps_serial;
+    return shader;
+}
+
+/* c0 the texture factor (D3DCOLOR, alpha on top) as r g b a in [0, 1],
+ * c1 the same signed, 2x - 1 (v9x_d3d_ps_fixed_env's meaning). */
+static void v9x_d3d_ff9_pixel_constants(DWORD factor)
+{
+    static const DWORD shift[4] = { 16ul, 8ul, 0ul, 24ul };
+    DWORD k;
+
+    for (k = 0ul; k < 4ul; ++k) {
+        float value = (float)(long)((factor >> shift[k]) & 0xfful) / 255.0f;
+
+        v9x_d3d_ff9_pixel_c[0][k] = value;
+        v9x_d3d_ff9_pixel_c[1][k] = 2.0f * value - 1.0f;
+    }
+}
+
 static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
                             const DWORD *words)
 {
@@ -11521,6 +11632,11 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
                                      V9X_D3D_PS9_TABLE_SLOTS, context,
                                      context->ddi8_ps)
                   : 0;
+    /* No pixel shader: the stages', as a program (step 6). */
+    if (context->ddi8_ps == 0ul && ops != 0 && ops->draw_shader9_vs != 0 &&
+        ops->draw_shader9 != 0) {
+        shader9 = v9x_d3d_ff9_pixel_shader(ops, context);
+    }
     if (ops == 0 || ops->draw_shader9_vs == 0 || ops->draw_shader9 == 0 ||
         shader9 == 0) {
         ++fate[V9X_D3D_VS9_NO_PATH];
@@ -11685,6 +11801,14 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
         ((BYTE *)&layout)[n] = 0u;
     }
     v9x_d3d_ps9_begin(ops, context, shader9, &layout, &walk, &sink);
+    /* The stages' program reads its own constants, not the application's
+     * pixel shader constants; made every draw (version 0), being two. */
+    if (context->ddi8_ps == 0ul) {
+        v9x_d3d_ff9_pixel_constants(context->texture_factor);
+        v9x_d3d_ps9_batch.shader.constants =
+            (const float (*)[4])v9x_d3d_ff9_pixel_c;
+        v9x_d3d_ps9_batch.shader.constants_version = 0ul;
+    }
     drawn = ops->draw_shader9_vs(&v9x_d3d_ps9_batch.draw,
                                  &v9x_d3d_ps9_batch.shader, vs);
     if (drawn < 0) {

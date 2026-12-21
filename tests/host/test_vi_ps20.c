@@ -27,6 +27,7 @@
 #include "velocity9x/shader9.h"
 #include "velocity9x/vi_ps20.h"
 #include "velocity9x/vi_shader.h"
+#include "../../src/display32/d3d/d3d_ps.h"
 #include "svga_ps_check.h"
 
 /* V9XD9's SM3 shaders as fxc compiled them (scripts\compile-sm3-
@@ -2163,6 +2164,67 @@ static void build_everything(void)
     emit(END);
 }
 
+/*
+ * Step 6's pixel half (docs\plans\ati-gcn-hardware-vertex-processing.md):
+ * fixed-function stages as v9x_d3d_ps_fixed writes them, through the
+ * translator the GCN engine runs them with, held to the reference as an
+ * application's 1.1 is. D3DTA: DIFFUSE 0, CURRENT 1, TEXTURE 2, TFACTOR 3,
+ * SPECULAR 4. D3DTOP: DISABLE 1, SELECTARG1 2, MODULATE 4, MODULATE2X 5,
+ * ADD 7, DOTPRODUCT3 24, MULTIPLYADD 25.
+ */
+static void ff_stage(V9X_D3D_STATE_STAGE *s, v9x_u32 cop, v9x_u32 c1,
+                     v9x_u32 c2, v9x_u32 aop, v9x_u32 a1, v9x_u32 a2)
+{
+    s->color_op = cop;
+    s->color_arg1 = c1;
+    s->color_arg2 = c2;
+    s->alpha_op = aop;
+    s->alpha_arg1 = a1;
+    s->alpha_arg2 = a2;
+    s->color_arg0 = 1ul;
+    s->alpha_arg0 = 1ul;
+}
+
+static void ff_check(const char *name, const V9X_D3D_STATE_STAGE *stages,
+                     int specular)
+{
+    v9x_u32 tokens[V9X_D3D_PS_FIXED_DWORDS];
+    v9x_u32 dwords = v9x_d3d_ps_fixed(stages, V9X_D3D_PS_FIXED_STAGES,
+                                      specular, tokens);
+
+    CHECK(dwords != 0ul);
+    if (dwords != 0ul) {
+        check(name, tokens, dwords, TOLERANCE, 0ul);
+    }
+}
+
+static void test_ff_stages(void)
+{
+    V9X_D3D_STATE_STAGE st[V9X_D3D_PS_FIXED_STAGES];
+
+    memset(st, 0, sizeof(st));
+    /* The common case: texture times diffuse, specular added. */
+    ff_stage(&st[0], 4ul, 2ul, 0ul, 4ul, 2ul, 0ul);
+    ff_stage(&st[1], 1ul, 2ul, 1ul, 1ul, 2ul, 1ul);
+    ff_stage(&st[2], 1ul, 2ul, 1ul, 1ul, 2ul, 1ul);
+    ff_check("ff modulate, specular", st, 1);
+
+    /* Three stages: a light map added, the factor doubling it. */
+    ff_stage(&st[1], 7ul, 2ul, 1ul, 2ul, 1ul, 1ul);
+    ff_stage(&st[2], 5ul, 3ul, 1ul, 2ul, 2ul, 1ul);
+    ff_check("ff three stages, tfactor", st, 0);
+
+    /* DOTPRODUCT3, then MULTIPLYADD over CURRENT. */
+    ff_stage(&st[0], 24ul, 2ul, 0ul, 2ul, 0ul, 0ul);
+    ff_stage(&st[1], 25ul, 2ul, 0ul, 25ul, 2ul, 0ul);
+    ff_stage(&st[2], 1ul, 2ul, 1ul, 1ul, 2ul, 1ul);
+    ff_check("ff dot3, multiplyadd", st, 0);
+
+    /* Stage 0 disabled: the diffuse colour, specular added. */
+    ff_stage(&st[0], 1ul, 2ul, 0ul, 1ul, 2ul, 0ul);
+    ff_check("ff disabled, specular", st, 1);
+}
+
 /* v9x_vi_ps20_constants: a def wins, then the application's, then 0. */
 static void test_constants(void)
 {
@@ -2549,6 +2611,7 @@ unsigned int v9x_run_vi_ps20_tests(void)
     REFUSED("an unknown sampler type", ps_unknown_sampler,
             V9X_STATUS_UNSUPPORTED);
     test_constants();
+    test_ff_stages();
 
     CHECK(derivatives_checked != 0ul);
     v9x_report_svga_ps();
