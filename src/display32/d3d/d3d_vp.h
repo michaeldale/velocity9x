@@ -16,6 +16,7 @@
 
 #include "velocity9x/types.h"
 #include "d3d_dp2.h"
+#include "velocity9x/shader9.h"
 
 /* Streams a draw may read: what MaxStreams claims (Phase 0 claimed 16 and
  * the runtime sent sixteen SETSTREAMSOURCE2 records for one binding). */
@@ -271,6 +272,27 @@ typedef struct v9x_vp_fetch_draw {
 
 v9x_u32 v9x_vp_fetch_draw(const V9X_DP2_DRAW *draw, v9x_u16 *indices,
                           v9x_u32 max_indices, V9X_VP_FETCH_DRAW *out);
+
+/*
+ * A vertex shader's inputs from a declaration (step 4's wiring): for each
+ * v_n the program declares (dcl_usageN v_n), the element with that usage
+ * and index, its stream, byte offset and D3DDECLTYPE. Matched on usage
+ * and index as the runtime's software path matches them (vertex
+ * declaration page). V9X_VP_UNSUPPORTED when an input has no element, an
+ * element's method is not the default, or the program is not a vertex
+ * shader of 1.1.
+ */
+#define V9X_VP_VS_INPUT_REGS 16u
+
+typedef struct v9x_vp_vs_inputs {
+    v9x_u32 inputs;                     /* bit n: v_n declared */
+    v9x_u32 stream[V9X_VP_VS_INPUT_REGS];
+    v9x_u32 offset[V9X_VP_VS_INPUT_REGS];
+    v9x_u32 type[V9X_VP_VS_INPUT_REGS];
+} V9X_VP_VS_INPUTS;
+
+v9x_u32 v9x_vp_vs_inputs(const V9X_SM_PROGRAM *program,
+                         const V9X_VP_DECL *decl, V9X_VP_VS_INPUTS *out);
 
 /* V9X_VP_OK, or V9X_VP_UNSUPPORTED for a layout a fetch cannot read as
  * the CPU does (a coordinate set wider than four floats, a stride past

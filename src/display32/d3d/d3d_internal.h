@@ -32,6 +32,7 @@
 
 /* d3d_internal.h's draw_shader9_fetch takes one; defined after the ops. */
 struct v9x_d3d_fetch9;
+struct v9x_d3d_vs9;
 
 #define V9X_D3D_CONTEXT_COUNT 16u
 /* Live texture handles across every context. 256 was too few: 3DMark 99's
@@ -120,6 +121,12 @@ typedef struct v9x_d3d_context {
     DWORD viewport_y;
     DWORD viewport_width;
     DWORD viewport_height;
+    /* The last ZRANGE (MinZ, MaxZ float bits), or zrange_set zero for 0 to
+     * 1: what a vertex shader draw's depth is mapped to (step 4's
+     * wiring). Recorded for every context, as the viewport is. */
+    DWORD zrange_set;
+    DWORD zrange_min;
+    DWORD zrange_max;
     /*
      * The render target's channel layout, as one of the two values below.
      *
@@ -1119,7 +1126,53 @@ typedef struct v9x_d3d_engine_ops {
     int (*draw_shader9_fetch)(const V9X_R3D_DRAW *draw,
                               const V9X_R3D_SHADER9 *shader,
                               const struct v9x_d3d_fetch9 *fetch);
+    /*
+     * A draw under a vertex shader (hardware vertex processing, step 4
+     * of docs\plans\ati-gcn-hardware-vertex-processing.md), APPENDED
+     * 2026-12-21: the engine runs vs's program on its untransformed
+     * vertices and shader's pixel shader on the result. Answers as
+     * draw_shader9_fetch: negative declined with nothing submitted, 1
+     * drawn, 0 a submission failed. Null for an engine without one.
+     */
+    int (*draw_shader9_vs)(const V9X_R3D_DRAW *draw,
+                           const V9X_R3D_SHADER9 *shader,
+                           const struct v9x_d3d_vs9 *vs);
 } V9X_D3D_ENGINE_OPS;
+
+/*
+ * draw_shader9_vs's draw (step 4's wiring). program is the vertex
+ * shader, owner and serial its identity (the context's VP state and the
+ * serial it gave the function), inputs where each v_n comes from. Each
+ * stream an input reads: stream_data its bytes from the draw's first
+ * vertex, stream_bytes of them, stream_stride apart. vertex_count
+ * vertices; with indices, index_count 16-bit indices rebased to the first,
+ * in the draw's order; primitive the draw's own V9X_D3DPT_TRIANGLELIST,
+ * _STRIP or _FAN. constants c0-c255 as float bits, constants_version
+ * their version (d3d_vp.h). viewport x, y, width, height, MinZ, MaxZ;
+ * vport_rect its pixels (left, top, right, bottom); cull Direct3D's
+ * CULLMODE; z_clip D3DRS_CLIPPING.
+ */
+#define V9X_D3D_VS9_STREAMS 16u
+
+typedef struct v9x_d3d_vs9 {
+    const V9X_SM_PROGRAM *program;
+    const void *owner;
+    DWORD serial;
+    V9X_VP_VS_INPUTS inputs;
+    const v9x_u8 *stream_data[V9X_D3D_VS9_STREAMS];
+    DWORD stream_bytes[V9X_D3D_VS9_STREAMS];
+    DWORD stream_stride[V9X_D3D_VS9_STREAMS];
+    DWORD vertex_count;
+    const v9x_u16 *indices;
+    DWORD index_count;
+    DWORD primitive;
+    const v9x_u32 (*constants)[4];
+    DWORD constants_version;
+    float viewport[6];
+    DWORD vport_rect[4];
+    DWORD cull;
+    DWORD z_clip;
+} V9X_D3D_VS9;
 
 /* The reasons an engine's draw_shader9_fetch may give, -1 to -this. */
 #define V9X_D3D_FETCH_ENGINE_WHYS 9u

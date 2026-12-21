@@ -35,6 +35,7 @@
 #include "velocity9x/blt_mask.h"
 #include "velocity9x/vi_fetch.h"
 #include "velocity9x/vi_vsfetch.h"
+#include "velocity9x/vi_vs.h"
 
 /* Triangles a batch takes from one call: the arena holds 2 MiB, this is
  * 48 KiB of vertices. */
@@ -2816,6 +2817,287 @@ static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
     return 1;
 }
 
+/*
+ * Step 4's wiring: a draw under a vs_1_1, translated by vi_vs.c, its
+ * untransformed vertices fetched by declaration, its constants a block of
+ * their own, the clip-space draw state of step 5. Translations are kept
+ * by the program's identity (the context's VP state and the function's
+ * serial), round robin; a rebuilt slot bumps the code generation, so an
+ * arena copy of the old code is not taken for the new
+ * (v9x_d3d_vi_arena_reuse).
+ */
+#define V9X_D3D_VI_VS_SLOTS 4ul
+/* The constants' V# format: four floats a register (D3DDECLTYPE_FLOAT4),
+ * as test_vi_vs gives it; buffer_load_dword reads a dword of it. */
+#define V9X_D3D_VI_VS_CONST_TYPE 3ul
+
+typedef struct v9x_d3d_vi_vs_slot {
+    const void *owner;
+    DWORD serial;
+    struct v9x_vi_vs_info info;
+    v9x_u32 code[V9X_VI_VS_WORDS_MAX];
+} V9X_D3D_VI_VS_SLOT;
+
+static V9X_D3D_VI_VS_SLOT v9x_d3d_vi_vs_slots[V9X_D3D_VI_VS_SLOTS];
+static DWORD v9x_d3d_vi_vs_next;
+/* The constant block last made, and what it was made from: kept in the
+ * arena while its epoch holds (v9x_d3d_vi_arena_reuse's rule). */
+static v9x_u32 v9x_d3d_vi_vs_block[4ul * V9X_VI_VS_CONSTANTS];
+static const void *v9x_d3d_vi_vs_block_owner;
+static DWORD v9x_d3d_vi_vs_block_version;
+static DWORD v9x_d3d_vi_vs_block_serial;
+static DWORD v9x_d3d_vi_vs_block_epoch;
+static DWORD v9x_d3d_vi_vs_block_low;
+
+static const V9X_D3D_VI_VS_SLOT *v9x_d3d_vi_vs_translate(
+    const struct v9x_d3d_vs9 *vs)
+{
+    V9X_D3D_VI_VS_SLOT *slot;
+    struct v9x_vi_vs_desc desc;
+    DWORD index;
+
+    for (index = 0ul; index < V9X_D3D_VI_VS_SLOTS; ++index) {
+        slot = &v9x_d3d_vi_vs_slots[index];
+        if (slot->info.words != 0ul && slot->owner == vs->owner &&
+            slot->serial == vs->serial) {
+            return slot;
+        }
+    }
+    slot = &v9x_d3d_vi_vs_slots[v9x_d3d_vi_vs_next];
+    v9x_d3d_vi_vs_next = (v9x_d3d_vi_vs_next + 1ul) % V9X_D3D_VI_VS_SLOTS;
+    slot->info.words = 0ul;
+    ++v9x_d3d_vi_code_generation;
+    for (index = 0ul; index < V9X_VI_VS_INPUTS; ++index) {
+        desc.offset[index] = vs->inputs.offset[index];
+    }
+    if (v9x_vi_vs_build(slot->code, V9X_VI_VS_WORDS_MAX, vs->program, &desc,
+                        &slot->info) != V9X_STATUS_OK) {
+        slot->info.words = 0ul;
+        return 0;
+    }
+    slot->owner = vs->owner;
+    slot->serial = vs->serial;
+    return slot;
+}
+
+static int v9x_d3d_vi_draw_shader9_vs(const V9X_R3D_DRAW *draw,
+                                      const V9X_R3D_SHADER9 *shader,
+                                      const struct v9x_d3d_vs9 *vs)
+{
+    struct v9x_vi_tl_draw state;
+    struct v9x_vi_pm4 stream;
+    V9X_D3D_VI_PS9_ENTRY *entry;
+    const V9X_D3D_VI_VS_SLOT *code;
+    v9x_u32 table[4ul * (V9X_VI_VS_TABLE_CONST_SHARP + 1ul)];
+    DWORD stream_low[V9X_D3D_VS9_STREAMS];
+    DWORD high;
+    DWORD heap_low;
+    DWORD ps_low;
+    DWORD ps_table_low;
+    DWORD vs_low;
+    DWORD table_low;
+    DWORD consts_low;
+    DWORD index_low = 0ul;
+    DWORD epoch;
+    DWORD prim;
+    DWORD n;
+    v9x_u32 word3;
+    int synced;
+
+    if (vs == 0 || vs->program == 0 || vs->vertex_count == 0ul ||
+        (!v9x_d3d_vi_gfx8() && !v9x_d3d_vi_gfx9()) ||
+        !v9x_vi_cp_addresses(&high, &heap_low)) {
+        return -1;
+    }
+    prim = vs->primitive == V9X_D3DPT_TRIANGLESTRIP ? V9X_VI_PRIM_TRISTRIP
+           : vs->primitive == V9X_D3DPT_TRIANGLEFAN ? V9X_VI_PRIM_TRIFAN
+           : vs->primitive == V9X_D3DPT_TRIANGLELIST ? 0ul
+           : 0xfffffffful;
+    if (prim == 0xfffffffful ||
+        (vs->index_count != 0ul &&
+         (vs->indices == 0 ||
+          vs->index_count > V9X_D3D_VI_INDEXED_INDICES))) {
+        return -3;
+    }
+    code = v9x_d3d_vi_vs_translate(vs);
+    if (code == 0) {
+        return -4;
+    }
+    if (!v9x_d3d_vi_ps9_prepare(draw, shader, &state, &entry)) {
+        return -5;
+    }
+
+    /* The pixel shader and its table, the vertex shader's code. */
+    ps_low = v9x_d3d_vi_arena_reuse(entry->at, entry->words,
+                                    V9X_VI_CP_SHADER_PAD, 1);
+    ps_table_low = ps_low != 0ul
+                       ? v9x_d3d_vi_arena_reuse(v9x_d3d_vi_ps9_table,
+                                                entry->table_dwords, 0ul, 0)
+                       : 0ul;
+    vs_low = ps_table_low != 0ul
+                 ? v9x_d3d_vi_arena_reuse(code->code, code->info.words,
+                                          V9X_VI_CP_SHADER_PAD, 1)
+                 : 0ul;
+    if (vs_low == 0ul) {
+        return -6;
+    }
+
+    /* Each stream an input reads, once. */
+    for (n = 0ul; n < V9X_D3D_VS9_STREAMS; ++n) {
+        stream_low[n] = 0ul;
+    }
+    for (n = 0ul; n < V9X_VI_VS_INPUTS; ++n) {
+        DWORD s = vs->inputs.stream[n];
+
+        if ((code->info.inputs & (1ul << n)) == 0ul) {
+            continue;
+        }
+        if (s >= V9X_D3D_VS9_STREAMS || vs->stream_data[s] == 0 ||
+            vs->stream_bytes[s] == 0ul ||
+            vs->stream_stride[s] > V9X_D3D_VI_FETCH_STRIDE_MAX) {
+            return -1;
+        }
+        if (vs->stream_bytes[s] > V9X_D3D_VI_FETCH_BYTES_MAX) {
+            return V9X_D3D_FETCH_TOO_LARGE;
+        }
+        if (stream_low[s] == 0ul) {
+            stream_low[s] = v9x_d3d_vi_arena_bytes(vs->stream_data[s],
+                                                   vs->stream_bytes[s]);
+            if (stream_low[s] == 0ul) {
+                return -6;
+            }
+        }
+    }
+
+    /* The constant block: kept while it is the same block in the same
+     * arena epoch, else made again (the program's def over the
+     * application's) and copied. */
+    epoch = v9x_vi_cp_vertex_epoch();
+    if (v9x_d3d_vi_vs_block_low != 0ul &&
+        v9x_d3d_vi_vs_block_owner == vs->owner &&
+        v9x_d3d_vi_vs_block_version == vs->constants_version &&
+        v9x_d3d_vi_vs_block_serial == vs->serial &&
+        v9x_d3d_vi_vs_block_epoch == epoch) {
+        consts_low = v9x_d3d_vi_vs_block_low;
+    } else {
+        v9x_vi_vs_constants(vs->program, (const float (*)[4])vs->constants,
+                            V9X_VI_VS_CONSTANTS, v9x_d3d_vi_vs_block,
+                            V9X_VI_VS_CONSTANTS);
+        consts_low = v9x_d3d_vi_arena_copy(v9x_d3d_vi_vs_block,
+                                           4ul * V9X_VI_VS_CONSTANTS, 0ul);
+        if (consts_low == 0ul) {
+            return -6;
+        }
+        v9x_d3d_vi_vs_block_low = v9x_vi_cp_vertex_epoch() == epoch
+                                      ? consts_low : 0ul;
+        v9x_d3d_vi_vs_block_owner = vs->owner;
+        v9x_d3d_vi_vs_block_version = vs->constants_version;
+        v9x_d3d_vi_vs_block_serial = vs->serial;
+        v9x_d3d_vi_vs_block_epoch = epoch;
+    }
+
+    /* The table: a V# per input, its stream's copy, stride and records
+     * (in bytes on GFX8 when strided, as the fetch VS's), the element's
+     * format; the constants' V# over the block. */
+    for (n = 0ul; n < 4ul * (V9X_VI_VS_TABLE_CONST_SHARP + 1ul); ++n) {
+        table[n] = 0ul;
+    }
+    for (n = 0ul; n < V9X_VI_VS_INPUTS; ++n) {
+        DWORD s = vs->inputs.stream[n];
+        DWORD stride;
+
+        if ((code->info.inputs & (1ul << n)) == 0ul) {
+            continue;
+        }
+        stride = vs->stream_stride[s];
+        if (!v9x_vi_fetch_word3(vs->inputs.type[n], &word3)) {
+            return -7;
+        }
+        table[4ul * n] = stream_low[s];
+        table[4ul * n + 1ul] = (high & 0x0000fffful) | (stride << 16);
+        table[4ul * n + 2ul] = v9x_d3d_vi_gfx9() || stride == 0ul
+                                   ? vs->vertex_count
+                                   : vs->vertex_count * stride;
+        table[4ul * n + 3ul] = word3;
+    }
+    if (!v9x_vi_fetch_word3(V9X_D3D_VI_VS_CONST_TYPE, &word3)) {
+        return -7;
+    }
+    table[4ul * V9X_VI_VS_TABLE_CONST_SHARP] = consts_low;
+    table[4ul * V9X_VI_VS_TABLE_CONST_SHARP + 1ul] = high & 0x0000fffful;
+    table[4ul * V9X_VI_VS_TABLE_CONST_SHARP + 2ul] =
+        16ul * V9X_VI_VS_CONSTANTS;
+    table[4ul * V9X_VI_VS_TABLE_CONST_SHARP + 3ul] = word3;
+    table_low = v9x_d3d_vi_arena_copy(
+        table, 4ul * (V9X_VI_VS_TABLE_CONST_SHARP + 1ul), 0ul);
+    if (table_low != 0ul && vs->index_count != 0ul) {
+        index_low = v9x_d3d_vi_arena_bytes((const v9x_u8 *)vs->indices,
+                                           vs->index_count * 2ul);
+    }
+    if (table_low == 0ul || (vs->index_count != 0ul && index_low == 0ul) ||
+        !v9x_d3d_vi_border_put(&state)) {
+        return -6;
+    }
+
+    state.vs_low = vs_low;
+    state.vs_vgprs = code->info.vgprs;
+    state.vs_sgprs = code->info.sgprs;
+    state.vs_table_low = table_low;
+    state.vs_consts_low = consts_low;
+    state.vertex_high = state.target_high;
+    state.vertex_resource = 0ul;
+    state.vertex_stride = 0ul;
+    state.ps_low = ps_low;
+    state.ps_table_low = ps_table_low;
+    state.vertex_count = vs->vertex_count;
+    state.index_low = index_low;
+    state.index_high = state.target_high;
+    state.index_count = vs->index_count;
+    state.primitive = prim;
+    /* Step 5's state: Direct3D clip coordinates through the viewport. */
+    state.clip_space = 1ul;
+    state.viewport = 1ul;
+    v9x_vi_3d_viewport(vs->viewport[0], vs->viewport[1], vs->viewport[2],
+                       vs->viewport[3], vs->viewport[4], vs->viewport[5],
+                       state.vport);
+    for (n = 0ul; n < 4ul; ++n) {
+        state.vport_rect[n] = vs->vport_rect[n];
+    }
+    {
+        union {
+            float f;
+            v9x_u32 u;
+        } z;
+
+        z.f = vs->viewport[4];
+        state.vport_z[0] = z.u;
+        z.f = vs->viewport[5];
+        state.vport_z[1] = z.u;
+    }
+    state.cull = vs->cull;
+    state.z_clip = vs->z_clip != 0ul ? 1ul : 0ul;
+    state.no_fence = 1ul;
+    synced = v9x_vi_cp_sync_due();
+    state.no_cache_sync = synced ? 0ul : 1ul;
+
+    v9x_d3d_vi_stream_init(&stream);
+    if (v9x_vi_3d_tl_draw(&stream, &state) != V9X_STATUS_OK) {
+        v9x_d3d_vi_count_refusal(draw, V9X_D3D_VI_REFUSE_STATE);
+        return -8;
+    }
+    v9x_vi_pm4_pad(&stream);
+    if (stream.overflow != 0ul) {
+        v9x_d3d_vi_count_refusal(draw, V9X_D3D_VI_REFUSE_OVERFLOW);
+        return -8;
+    }
+    if (!v9x_vi_cp_submit_open(stream.dwords, stream.count, state.target_low,
+                               state.depth_low, synced)) {
+        return 0;
+    }
+    v9x_present_note_submission();
+    return 1;
+}
+
 /* One corner of a fill's rectangle: a flat colour, no texture. */
 static void v9x_d3d_vi_fill_vertex(V9X_R3D_VERTEX *vertex, LONG x, LONG y,
                                    float z, DWORD color)
@@ -4177,7 +4459,8 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_carrizo = {
     v9x_d3d_vi_texture_write_cells,     /* texture_write_cells: DXT tiles */
     0,                                  /* volume_slice */
     0,                                  /* cpu_access */
-    v9x_d3d_vi_draw_shader9_fetch       /* draw_shader9_fetch: HW VP step 3 */
+    v9x_d3d_vi_draw_shader9_fetch,      /* draw_shader9_fetch: HW VP step 3 */
+    v9x_d3d_vi_draw_shader9_vs          /* draw_shader9_vs: HW VP step 4 */
 };
 
 /* The Oland's: the same functions under its two-stage limits, and pixel
@@ -4232,5 +4515,6 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_gfx9 = {
     v9x_d3d_vi_texture_write_cells,     /* texture_write_cells: SW_4KB_S */
     0,                                  /* volume_slice */
     0,                                  /* cpu_access */
-    v9x_d3d_vi_draw_shader9_fetch       /* draw_shader9_fetch: HW VP step 3 */
+    v9x_d3d_vi_draw_shader9_fetch,      /* draw_shader9_fetch: HW VP step 3 */
+    v9x_d3d_vi_draw_shader9_vs          /* draw_shader9_vs: HW VP step 4 */
 };

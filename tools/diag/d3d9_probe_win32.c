@@ -5606,6 +5606,196 @@ static void d9_gputime(D9_OBJECT *d3d, HWND window)
     d9_line("GpuTime", "DONE");
 }
 
+/*
+ * "/hwvs": a vs_1_1 run by the driver (step 4 of docs\plans\ati-gcn-
+ * hardware-vertex-processing.md), on a device made with hardware vertex
+ * processing, which only a HAL that claims vertex shaders allows (the
+ * measurement build). Declaration POSITION FLOAT3, COLOR D3DCOLOR; vs_1_1
+ * dcl_position v0, dcl_color v1, m4x4 oPos, v0, c0, mov oD0, v1; ps_2_0
+ * dcl v0, mov oC0, v0. 1024 x 768, cleared blue before each check:
+ *   HwvsFull    c0-c3 the identity, a full-target quad in green: the
+ *               centre green.
+ *   HwvsScale   x and y halved: the centre green, a point an eighth in
+ *               from the left still blue.
+ *   HwvsCull    one triangle counter-clockwise on screen, CULLMODE CCW:
+ *               nothing drawn (its centroid blue); CULLMODE CW: drawn.
+ */
+#define D9_CREATE_HARDWARE_VP 0x00000040ul
+#define D9_CULL_CW 2ul
+#define D9_CULL_CCW 3ul
+
+typedef struct d9_hwvs_vertex {
+    float x;
+    float y;
+    float z;
+    DWORD color;
+} D9_HWVS_VERTEX;
+
+static void d9_hwvs_draw(D9_OBJECT *device, const D9_HWVS_VERTEX *v,
+                         UINT triangles)
+{
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, triangles, v, sizeof(D9_HWVS_VERTEX));
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+}
+
+/* Whether argb, read from the 16-bit target, is green or blue. */
+static int d9_hwvs_green(DWORD argb)
+{
+    return (argb & 0x00e0e0e0ul) == 0x0000e000ul;
+}
+
+static int d9_hwvs_blue(DWORD argb)
+{
+    return (argb & 0x00e0e0e0ul) == 0x000000e0ul;
+}
+
+static void d9_hwvs(D9_OBJECT *d3d, HWND window)
+{
+    /* D3DVERTEXELEMENT9 as WORDs: POSITION FLOAT3 at 0, COLOR D3DCOLOR
+     * (type 4, usage 10) at 12, D3DDECL_END. */
+    static const WORD elements[12] = {
+        0u, 0u, 2u, 0u,
+        0u, 12u, 4u, 10u,
+        0xffu, 0u, 17u, 0u
+    };
+    static const DWORD vs11[] = {
+        0xfffe0101ul,
+        0x0000001ful, 0x80000000ul, 0x900f0000ul,   /* dcl_position v0 */
+        0x0000001ful, 0x8000000aul, 0x900f0001ul,   /* dcl_color v1 */
+        0x00000014ul, 0xc00f0000ul, 0x90e40000ul, 0xa0e40000ul, /* m4x4 */
+        0x00000001ul, 0xd00f0000ul, 0x90e40001ul,   /* mov oD0, v1 */
+        0x0000fffful
+    };
+    static const DWORD ps20[] = {
+        0xffff0200ul,
+        0x0200001ful, 0x80000000ul, 0x900f0000ul,
+        0x02000001ul, 0x800f0800ul, 0x90e40000ul,
+        0x0000fffful
+    };
+    static const float identity[16] = {
+        1.0f, 0.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,  0.0f, 0.0f, 0.0f, 1.0f
+    };
+    static const float half[16] = {
+        0.5f, 0.0f, 0.0f, 0.0f,  0.0f, 0.5f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,  0.0f, 0.0f, 0.0f, 1.0f
+    };
+    /* The full quad, clockwise on screen (y up in clip space). */
+    static const D9_HWVS_VERTEX quad[6] = {
+        { -1.0f,  1.0f, 0.5f, 0xff00ff00ul },
+        {  1.0f,  1.0f, 0.5f, 0xff00ff00ul },
+        { -1.0f, -1.0f, 0.5f, 0xff00ff00ul },
+        {  1.0f,  1.0f, 0.5f, 0xff00ff00ul },
+        {  1.0f, -1.0f, 0.5f, 0xff00ff00ul },
+        { -1.0f, -1.0f, 0.5f, 0xff00ff00ul }
+    };
+    /* Counter-clockwise on screen: top-left, bottom-left, top-right. */
+    static const D9_HWVS_VERTEX ccw[3] = {
+        { -1.0f,  1.0f, 0.5f, 0xff00ff00ul },
+        { -1.0f, -1.0f, 0.5f, 0xff00ff00ul },
+        {  1.0f,  1.0f, 0.5f, 0xff00ff00ul }
+    };
+    static const UINT xs[3] = { 512u, 128u, 256u };
+    static const UINT ys[3] = { 384u, 384u, 192u };
+    D9_PRESENT present;
+    D9_OBJECT *device = 0;
+    D9_OBJECT *decl = 0;
+    D9_OBJECT *vs = 0;
+    D9_OBJECT *ps = 0;
+    DWORD argb[3];
+    HRESULT hr;
+
+    d9_line("Stage", "hwvs-createdevice");
+    d9_zero(&present, sizeof(present));
+    present.width = 1024u;
+    present.height = 768u;
+    present.back_buffers = 1u;
+    present.swap_effect = D9_SWAPEFFECT_COPY;
+    present.window = window;
+    present.windowed = TRUE;
+    present.flags = D9_PRESENTFLAG_LOCKABLE_BACKBUFFER;
+    present.interval = D9_PRESENT_INTERVAL_IMMEDIATE;
+    hr = ((d9_create_device_fn)d3d->vtbl[D3D9_CREATE_DEVICE])(
+        d3d, 0u, D9_DEVTYPE_HAL, window, D9_CREATE_HARDWARE_VP, &present,
+        &device);
+    d9_hx("HwvsCreateDeviceHr", (DWORD)hr);
+    if (hr != 0 || device == 0) {
+        d9_line("Hwvs", "NO-DEVICE");
+        return;
+    }
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_DECLARATION])(
+        device, (const DWORD *)elements, &decl);
+    d9_hx("HwvsDeclHr", (DWORD)hr);
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_SHADER])(
+        device, vs11, &vs);
+    d9_hx("HwvsVsHr", (DWORD)hr);
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, ps20, &ps);
+    d9_hx("HwvsPsHr", (DWORD)hr);
+    if (decl == 0 || vs == 0 || ps == 0) {
+        d9_release(decl);
+        d9_release(vs);
+        d9_release(ps);
+        d9_release(device);
+        d9_line("Hwvs", "NO-SHADER");
+        return;
+    }
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_ZENABLE,
+                                                       0ul);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_CULLMODE,
+                                                       D9_CULL_NONE);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_DECLARATION])(device, decl);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, vs);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, ps);
+
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_F])(
+        device, 0u, identity, 4u);
+    d9_hwvs_draw(device, quad, 2u);
+    if (d9_read(device, "HwvsFull", 1ul, xs, ys, argb)) {
+        d9_hx("HwvsFullPixel", argb[0]);
+        d9_line("HwvsFull", d9_hwvs_green(argb[0]) ? "PASS" : "FAIL");
+    }
+
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_F])(
+        device, 0u, half, 4u);
+    d9_hwvs_draw(device, quad, 2u);
+    if (d9_read(device, "HwvsScale", 2ul, xs, ys, argb)) {
+        d9_hx("HwvsScaleCentre", argb[0]);
+        d9_hx("HwvsScaleEdge", argb[1]);
+        d9_line("HwvsScale", d9_hwvs_green(argb[0]) && d9_hwvs_blue(argb[1])
+                                 ? "PASS" : "FAIL");
+    }
+
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_F])(
+        device, 0u, identity, 4u);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_CULLMODE,
+                                                       D9_CULL_CCW);
+    d9_hwvs_draw(device, ccw, 1u);
+    if (d9_read(device, "HwvsCullCcw", 3ul, xs, ys, argb)) {
+        d9_hx("HwvsCullCcwPixel", argb[2]);
+        d9_line("HwvsCullCcw", d9_hwvs_blue(argb[2]) ? "PASS" : "FAIL");
+    }
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_CULLMODE,
+                                                       D9_CULL_CW);
+    d9_hwvs_draw(device, ccw, 1u);
+    if (d9_read(device, "HwvsCullCw", 3ul, xs, ys, argb)) {
+        d9_hx("HwvsCullCwPixel", argb[2]);
+        d9_line("HwvsCullCw", d9_hwvs_green(argb[2]) ? "PASS" : "FAIL");
+    }
+
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, 0);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    d9_release(decl);
+    d9_release(vs);
+    d9_release(ps);
+    d9_release(device);
+    d9_line("Hwvs", "DONE");
+}
+
 void __stdcall V9xD3d9ProbeEntry(void)
 {
     HMODULE module;
@@ -5679,6 +5869,14 @@ void __stdcall V9xD3d9ProbeEntry(void)
                 d9_release(d3d);
                 DestroyWindow(window);
                 d9_finish(pass ? "PASS" : "FAIL", pass ? 0u : 1u);
+            }
+            /* "/hwvs": a vs_1_1 on the driver (measurement build). */
+            if (line[0] == '/' && line[1] == 'h' && line[2] == 'w' &&
+                line[3] == 'v' && line[4] == 's') {
+                d9_hwvs(d3d, window);
+                d9_release(d3d);
+                DestroyWindow(window);
+                d9_finish("DONE", 0u);
             }
             /* "/gputime": CPU against GPU time on known work. */
             if (line[0] == '/' && line[1] == 'g' && line[2] == 'p' &&

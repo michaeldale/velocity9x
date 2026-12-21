@@ -1082,3 +1082,45 @@ v9x_u32 v9x_vp_index_range(v9x_u32 buffer_bytes, v9x_u32 index_bytes,
     *bytes = span;
     return V9X_VP_OK;
 }
+
+v9x_u32 v9x_vp_vs_inputs(const V9X_SM_PROGRAM *program,
+                         const V9X_VP_DECL *decl, V9X_VP_VS_INPUTS *out)
+{
+    v9x_u32 i;
+    v9x_u32 e;
+
+    if (program == 0 || decl == 0 || out == 0 || program->pixel != 0u ||
+        program->major != 1u) {
+        return V9X_VP_UNSUPPORTED;
+    }
+    out->inputs = 0u;
+    for (i = 0u; i < program->count; ++i) {
+        const V9X_SM_INST *inst = &program->inst[i];
+        v9x_u32 n = inst->dst.index;
+
+        if (inst->op != V9X_SM_OP_DCL ||
+            inst->dst.file != V9X_SM_FILE_INPUT) {
+            continue;
+        }
+        if (n >= V9X_VP_VS_INPUT_REGS) {
+            return V9X_VP_UNSUPPORTED;
+        }
+        for (e = 0u; e < decl->count; ++e) {
+            const V9X_VP_ELEMENT *element = &decl->elements[e];
+
+            if (element->usage == inst->imm[0] &&
+                element->usage_index == inst->imm[1]) {
+                break;
+            }
+        }
+        if (e == decl->count ||
+            decl->elements[e].method != V9X_VP_METHOD_DEFAULT) {
+            return V9X_VP_UNSUPPORTED;
+        }
+        out->inputs |= 1ul << n;
+        out->stream[n] = decl->elements[e].stream;
+        out->offset[n] = decl->elements[e].offset;
+        out->type[n] = decl->elements[e].type;
+    }
+    return V9X_VP_OK;
+}

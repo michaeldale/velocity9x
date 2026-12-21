@@ -4085,6 +4085,7 @@ DWORD __stdcall V9xD3dContextDestroy(V9X_D3DHAL_CONTEXTDESTROYDATA *data)
     context->height = 0ul;
     /* A new target starts with the whole of it as its viewport. */
     context->viewport_set = 0ul;
+    context->zrange_set = 0ul;
     context->specular_enable = 0ul;
     context->fog_enable = 0ul;
     context->fog_color = 0ul;
@@ -9641,6 +9642,11 @@ static int v9x_d3d_dp2_dx7(void *opaque, v9x_u32 op, v9x_u32 count,
         bytes >= count * 16ul) {
         v9x_d3d_viewport_record(context, words + (count - 1ul) * 4ul);
     }
+    if (op == V9X_DP2OP_ZRANGE && count != 0ul && bytes >= count * 8ul) {
+        context->zrange_min = words[(count - 1ul) * 2ul];
+        context->zrange_max = words[(count - 1ul) * 2ul + 1ul];
+        context->zrange_set = 1ul;
+    }
     /* Outside DDI 7 the other records go back to the runtime's parser, as
      * they did when such a context had no dx7 sink; VIEWPORTINFO and ZRANGE
      * are consumed by the walker whatever this answers. */
@@ -11298,6 +11304,278 @@ static void v9x_d3d_fog_probe(V9X_D3D_DP2_USER *user, v9x_u32 op,
     }
 }
 
+/*
+ * Step 4's wiring: a draw while a DX9 vertex shader function is set
+ * (SETVERTEXSHADERFUNC). Its vertices are untransformed, which nothing
+ * on the CPU path draws, so it is the engine's (draw_shader9_vs) or it
+ * is not drawn; either way it is counted, and 1 says it was taken. 0
+ * when no function is set: the draw is the CPU path's, as before.
+ *
+ * The function is parsed once per identity (the context's VP state and
+ * the serial it gave the function) into one of a few kept programs. The
+ * pixel half is the PS 2.0 batch's (v9x_d3d_ps9_begin): only a draw
+ * under a pixel shader the engine runs is taken this slice; fixed-
+ * function pixels with a vertex shader are counted and not drawn.
+ * DRAWPRIMITIVE and DRAWINDEXEDPRIMITIVE only, as the runtime sends under
+ * hardware vertex processing (Phase 0).
+ */
+#define V9X_D3D_VS9_PROGRAMS 4ul
+#define V9X_D3D_VS9_INSTS    256ul
+/* What became of the draws: drawn; no engine op or pixel shader; the
+ * function would not parse or map to the declaration; the draw's shape;
+ * the engine declined; a submission failed. Logged with the summary. */
+#define V9X_D3D_VS9_DRAWN    0u
+#define V9X_D3D_VS9_NO_PATH  1u
+#define V9X_D3D_VS9_PROGRAM  2u
+#define V9X_D3D_VS9_SHAPE    3u
+#define V9X_D3D_VS9_ENGINE   4u
+#define V9X_D3D_VS9_FAILED   5u
+#define V9X_D3D_VS9_FATES    6u
+
+static V9X_SM_INST v9x_d3d_vs9_room[V9X_D3D_VS9_PROGRAMS]
+                                   [V9X_D3D_VS9_INSTS];
+static V9X_SM_PROGRAM v9x_d3d_vs9_program[V9X_D3D_VS9_PROGRAMS];
+static const void *v9x_d3d_vs9_owner[V9X_D3D_VS9_PROGRAMS];
+static DWORD v9x_d3d_vs9_serial[V9X_D3D_VS9_PROGRAMS];
+static DWORD v9x_d3d_vs9_next;
+static DWORD v9x_d3d_vs9_fate[V9X_D3D_VS9_FATES];
+static V9X_D3D_VS9 v9x_d3d_vs9_draw_desc;
+
+/* The function's parsed program, or 0 for one that does not parse. */
+static const V9X_SM_PROGRAM *v9x_d3d_vs9_parse(const void *owner,
+                                               DWORD serial,
+                                               const v9x_u32 *tokens,
+                                               DWORD dwords)
+{
+    V9X_SM_PROGRAM *program;
+    DWORD slot;
+    v9x_u32 where = 0ul;
+
+    for (slot = 0ul; slot < V9X_D3D_VS9_PROGRAMS; ++slot) {
+        if (v9x_d3d_vs9_owner[slot] == owner &&
+            v9x_d3d_vs9_serial[slot] == serial && owner != 0) {
+            return &v9x_d3d_vs9_program[slot];
+        }
+    }
+    slot = v9x_d3d_vs9_next;
+    v9x_d3d_vs9_next = (slot + 1ul) % V9X_D3D_VS9_PROGRAMS;
+    program = &v9x_d3d_vs9_program[slot];
+    v9x_d3d_vs9_owner[slot] = 0;
+    program->inst = v9x_d3d_vs9_room[slot];
+    program->room = V9X_D3D_VS9_INSTS;
+    program->count = 0ul;
+    if (v9x_sm_parse(tokens, dwords, program, &where) != V9X_SM_OK) {
+        return 0;
+    }
+    v9x_d3d_vs9_owner[slot] = owner;
+    v9x_d3d_vs9_serial[slot] = serial;
+    return program;
+}
+
+static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
+                            const DWORD *words)
+{
+    V9X_D3D_CONTEXT *context = user->context;
+    V9X_VP_STATE *vp = (V9X_VP_STATE *)context->vp;
+    V9X_D3D_VS9 *vs = &v9x_d3d_vs9_draw_desc;
+    const V9X_D3D_ENGINE_OPS *ops;
+    const V9X_D3D_PS9_SHADER *shader9;
+    const V9X_VP_DECL *decl;
+    const v9x_u32 *tokens = 0;
+    V9X_VP_FETCH_DRAW split;
+    V9X_DP2_DRAW draw;
+    V9X_DP2_SINK walk;
+    V9X_DP2_SINK sink;
+    V9X_DP2_FVF layout;
+    DWORD dwords = 0ul;
+    DWORD serial = 0ul;
+    DWORD s;
+    DWORD n;
+    int drawn;
+
+    if (context->ddi9 == 0ul || vp == 0 ||
+        context->pid != GetCurrentProcessId() ||
+        !v9x_vp_current_func(vp, &tokens, &dwords, &serial)) {
+        return 0;
+    }
+    v9x_d3d_dp2_draw_run();
+    ops = v9x_d3d_engine();
+    shader9 = context->ddi8_ps != 0ul
+                  ? v9x_d3d_ps9_find(v9x_d3d_ps9_table,
+                                     V9X_D3D_PS9_TABLE_SLOTS, context,
+                                     context->ddi8_ps)
+                  : 0;
+    if (ops == 0 || ops->draw_shader9_vs == 0 || ops->draw_shader9 == 0 ||
+        shader9 == 0) {
+        ++v9x_d3d_vs9_fate[V9X_D3D_VS9_NO_PATH];
+        return 1;
+    }
+    vs->program = v9x_d3d_vs9_parse(vp, serial, tokens, dwords);
+    decl = v9x_vp_current_decl(vp);
+    if (vs->program == 0 || decl == 0 ||
+        v9x_vp_vs_inputs(vs->program, decl, &vs->inputs) != V9X_VP_OK) {
+        ++v9x_d3d_vs9_fate[V9X_D3D_VS9_PROGRAM];
+        return 1;
+    }
+    vs->owner = vp;
+    vs->serial = serial;
+
+    /* The draw's range from its first input's stream; every stream the
+     * inputs read is then cut to the same vertices. */
+    for (n = 0ul; n < V9X_VP_VS_INPUT_REGS &&
+                  (vs->inputs.inputs & (1ul << n)) == 0ul; ++n) {
+    }
+    if (n == V9X_VP_VS_INPUT_REGS ||
+        (op != V9X_DP2OP_DRAWPRIMITIVE &&
+         op != V9X_DP2OP_DRAWINDEXEDPRIMITIVE)) {
+        ++v9x_d3d_vs9_fate[V9X_D3D_VS9_SHAPE];
+        return 1;
+    }
+    for (s = 0ul; s < V9X_D3D_VS9_STREAMS; ++s) {
+        vs->stream_data[s] = 0;
+        vs->stream_bytes[s] = 0ul;
+        vs->stream_stride[s] = 0ul;
+    }
+    for (n = 0ul; n < V9X_VP_VS_INPUT_REGS; ++n) {
+        DWORD bytes = 0ul;
+        const BYTE *data;
+
+        if ((vs->inputs.inputs & (1ul << n)) == 0ul) {
+            continue;
+        }
+        s = vs->inputs.stream[n];
+        if (s >= V9X_VP_STREAMS || vp->streams[s].bound == 0u ||
+            vs->stream_data[s] != 0) {
+            if (s >= V9X_VP_STREAMS || vp->streams[s].bound == 0u) {
+                ++v9x_d3d_vs9_fate[V9X_D3D_VS9_SHAPE];
+                return 1;
+            }
+            continue;
+        }
+        data = v9x_d3d_ddi8_buffer(context, vp->stream_handle[s],
+                                   V9X_D3D_PROBE_STREAM, &bytes);
+        if (data == 0 || vp->streams[s].offset >= bytes) {
+            ++v9x_d3d_vs9_fate[V9X_D3D_VS9_SHAPE];
+            return 1;
+        }
+        vs->stream_data[s] = data + vp->streams[s].offset;
+        vs->stream_bytes[s] = bytes - vp->streams[s].offset;
+        vs->stream_stride[s] = vp->streams[s].stride;
+    }
+
+    /* The range and indices: the first input's stream bounds the vertex
+     * numbers (each stream's own bound is checked below). */
+    for (n = 0ul; (vs->inputs.inputs & (1ul << n)) == 0ul; ++n) {
+    }
+    s = vs->inputs.stream[n];
+    draw.primitive = words[0];
+    draw.vertices = vs->stream_data[s];
+    draw.vertex_stride = vs->stream_stride[s] != 0ul
+                             ? vs->stream_stride[s] : 1ul;
+    draw.vertex_count = vs->stream_stride[s] != 0ul
+                            ? vs->stream_bytes[s] / vs->stream_stride[s]
+                            : 0xfffffffful;
+    draw.base = 0l;
+    draw.indices = 0;
+    draw.index_count = 0ul;
+    draw.index_bytes = 2ul;
+    if (op == V9X_DP2OP_DRAWPRIMITIVE) {
+        draw.first = words[1];
+        draw.count = words[2];
+    } else {
+        DWORD index_bytes = 0ul;
+        const BYTE *indices = v9x_d3d_ddi8_buffer(
+            context, context->ddi8_indices, V9X_D3D_PROBE_INDICES,
+            &index_bytes);
+
+        if (indices == 0 || (context->ddi8_index_stride != 2ul &&
+                             context->ddi8_index_stride != 4ul)) {
+            ++v9x_d3d_vs9_fate[V9X_D3D_VS9_SHAPE];
+            return 1;
+        }
+        draw.base = (v9x_s32)words[1];
+        draw.first = words[4];
+        draw.count = words[5];
+        draw.indices = indices;
+        draw.index_bytes = context->ddi8_index_stride;
+        draw.index_count = index_bytes / context->ddi8_index_stride;
+    }
+    if (v9x_vp_fetch_draw(&draw, v9x_d3d_fetch_indices,
+                          V9X_D3D_FETCH_INDICES, &split) != V9X_VP_OK) {
+        ++v9x_d3d_vs9_fate[V9X_D3D_VS9_SHAPE];
+        return 1;
+    }
+    /* Each stream from the first vertex, as much as the vertices need. */
+    for (s = 0ul; s < V9X_D3D_VS9_STREAMS; ++s) {
+        DWORD stride = vs->stream_stride[s];
+        DWORD need;
+
+        if (vs->stream_data[s] == 0) {
+            continue;
+        }
+        need = (split.vertices - 1ul) * stride + decl->extent[s];
+        if (need > vs->stream_bytes[s] ||
+            (split.first > 0ul && stride != 0ul &&
+             split.first > (vs->stream_bytes[s] - need) / stride)) {
+            ++v9x_d3d_vs9_fate[V9X_D3D_VS9_SHAPE];
+            return 1;
+        }
+        vs->stream_data[s] += split.first * stride;
+        vs->stream_bytes[s] = need;
+    }
+    vs->vertex_count = split.vertices;
+    vs->indices = split.index_count != 0ul ? v9x_d3d_fetch_indices : 0;
+    vs->index_count = split.index_count;
+    vs->primitive = split.primitive;
+    vs->constants = (const v9x_u32 (*)[4])vp->vs_const;
+    vs->constants_version = vp->vs_const_version;
+    if (context->viewport_set != 0ul) {
+        vs->viewport[0] = (float)(long)context->viewport_x;
+        vs->viewport[1] = (float)(long)context->viewport_y;
+        vs->viewport[2] = (float)(long)context->viewport_width;
+        vs->viewport[3] = (float)(long)context->viewport_height;
+        vs->vport_rect[0] = context->viewport_x;
+        vs->vport_rect[1] = context->viewport_y;
+        vs->vport_rect[2] = context->viewport_x + context->viewport_width;
+        vs->vport_rect[3] = context->viewport_y + context->viewport_height;
+    } else {
+        vs->viewport[0] = 0.0f;
+        vs->viewport[1] = 0.0f;
+        vs->viewport[2] = (float)(long)context->width;
+        vs->viewport[3] = (float)(long)context->height;
+        vs->vport_rect[0] = 0ul;
+        vs->vport_rect[1] = 0ul;
+        vs->vport_rect[2] = context->width;
+        vs->vport_rect[3] = context->height;
+    }
+    vs->viewport[4] = context->zrange_set != 0ul
+                          ? v9x_d3d_bits_float(context->zrange_min) : 0.0f;
+    vs->viewport[5] = context->zrange_set != 0ul
+                          ? v9x_d3d_bits_float(context->zrange_max) : 1.0f;
+    vs->cull = context->cull_mode;
+    vs->z_clip = context->clipping;
+
+    /* The pixel half: the PS 2.0 batch's draw and shader. */
+    for (n = 0ul; n < sizeof(walk); ++n) {
+        ((BYTE *)&walk)[n] = 0u;
+    }
+    for (n = 0ul; n < sizeof(layout); ++n) {
+        ((BYTE *)&layout)[n] = 0u;
+    }
+    v9x_d3d_ps9_begin(ops, context, shader9, &layout, &walk, &sink);
+    drawn = ops->draw_shader9_vs(&v9x_d3d_ps9_batch.draw,
+                                 &v9x_d3d_ps9_batch.shader, vs);
+    if (drawn < 0) {
+        ++v9x_d3d_vs9_fate[V9X_D3D_VS9_ENGINE];
+    } else if (drawn == 0) {
+        ++v9x_d3d_vs9_fate[V9X_D3D_VS9_FAILED];
+    } else {
+        ++v9x_d3d_vs9_fate[V9X_D3D_VS9_DRAWN];
+        v9x_d3d_ps9_state(context)->triangles += split.triangles;
+    }
+    return 1;
+}
+
 static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
                               const DWORD *words)
 {
@@ -11317,6 +11595,12 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
     const V9X_D3D_PS_SHADER *shader = 0;
     const V9X_D3D_PS9_SHADER *shader9 = 0;
     V9X_DP2_SINK shader_sink;
+
+    /* Under a vertex shader function (hardware vertex processing): the
+     * engine's, or not drawn. */
+    if (v9x_d3d_vs9_draw(user, op, words)) {
+        return;
+    }
 
     /* Under a 2.0 shader (DDI 9, step 4b): drawn when the engine runs
      * them, else counted and not drawn. */
@@ -12329,6 +12613,12 @@ static void v9x_d3d_ddi9_summary(const V9X_D3D_CONTEXT *context)
                       v9x_d3d_fetch_engine_why[6]);
     v9x_d3d_fetch_log("dx9-fetch-en8", v9x_d3d_fetch_engine_why[7],
                       v9x_d3d_fetch_engine_why[8], 0ul, 0ul);
+    /* Vertex shader draws (step 4's wiring): drawn, no path, program,
+     * shape; engine declined, submission failed. */
+    v9x_d3d_fetch_log("dx9-vs", v9x_d3d_vs9_fate[0], v9x_d3d_vs9_fate[1],
+                      v9x_d3d_vs9_fate[2], v9x_d3d_vs9_fate[3]);
+    v9x_d3d_fetch_log("dx9-vs2", v9x_d3d_vs9_fate[4], v9x_d3d_vs9_fate[5],
+                      0ul, 0ul);
     for (at = 0ul; at < V9X_D3D_DDI9_OP_SLOTS; ++at) {
         if (v9x_d3d_ddi9_op_counts[at] != 0ul) {
             v9x_d3d_ddi7_log("dx9-count", V9X_D3D_DDI9_OP_FIRST + at,

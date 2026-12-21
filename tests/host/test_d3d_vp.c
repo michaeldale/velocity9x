@@ -484,6 +484,60 @@ static void put_dx8_shader(v9x_u32 handle, const v9x_u32 *decl,
     }
 }
 
+/* v9x_vp_vs_inputs: dcl_position v0 and dcl_color v3 against a
+ * declaration with POSITION FLOAT3 on stream 0 at 0 and COLOR D3DCOLOR on
+ * stream 1 at 12: inputs 0 and 3, each its element's stream, offset and
+ * type. A dcl_texcoord the declaration lacks is refused; so is a
+ * non-default method. */
+static void test_vs_inputs(void)
+{
+    static const v9x_u32 tokens[] = {
+        0xfffe0101u,
+        0x0000001fu, 0x80000000u, 0x900f0000u,
+        0x0000001fu, 0x8000000au, 0x900f0003u,
+        0x0000ffffu
+    };
+    static const v9x_u32 texcoord[] = {
+        0xfffe0101u,
+        0x0000001fu, 0x80000005u, 0x900f0001u,
+        0x0000ffffu
+    };
+    static V9X_SM_INST room[8];
+    V9X_SM_PROGRAM program;
+    V9X_VP_DECL decl;
+    V9X_VP_VS_INPUTS in;
+    v9x_u32 where = 0u;
+
+    memset(&decl, 0, sizeof(decl));
+    decl.count = 2u;
+    decl.elements[0].stream = 0u;
+    decl.elements[0].offset = 0u;
+    decl.elements[0].type = 2u;
+    decl.elements[0].usage = 0u;
+    decl.elements[1].stream = 1u;
+    decl.elements[1].offset = 12u;
+    decl.elements[1].type = 4u;
+    decl.elements[1].usage = 10u;
+
+    memset(&program, 0, sizeof(program));
+    program.inst = room;
+    program.room = 8u;
+    VCHECK(v9x_sm_parse(tokens, 8u, &program, &where) == V9X_SM_OK);
+    VCHECK(v9x_vp_vs_inputs(&program, &decl, &in) == V9X_VP_OK);
+    VCHECK(in.inputs == 0x9u);
+    VCHECK(in.stream[0] == 0u && in.offset[0] == 0u && in.type[0] == 2u);
+    VCHECK(in.stream[3] == 1u && in.offset[3] == 12u && in.type[3] == 4u);
+
+    decl.elements[1].method = 1u;
+    VCHECK(v9x_vp_vs_inputs(&program, &decl, &in) == V9X_VP_UNSUPPORTED);
+
+    memset(&program, 0, sizeof(program));
+    program.inst = room;
+    program.room = 8u;
+    VCHECK(v9x_sm_parse(texcoord, 5u, &program, &where) == V9X_SM_OK);
+    VCHECK(v9x_vp_vs_inputs(&program, &decl, &in) == V9X_VP_UNSUPPORTED);
+}
+
 /* DX9 vertex shader functions and constants (74-76, 48): kept by
  * handle with a fresh serial, chosen and unchosen, deleted, an oversized
  * one not kept, a truncated run refused; constants by register with a
@@ -1095,6 +1149,7 @@ unsigned int v9x_run_d3d_vp_tests(void)
     test_decl_dx8_recalled();
     test_state_dx8();
     test_state_funcs();
+    test_vs_inputs();
     test_type_bytes();
     test_decl_phase0();
     test_decl_two_streams();
