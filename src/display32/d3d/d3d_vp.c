@@ -242,6 +242,81 @@ v9x_u32 v9x_vp_decl_parse_dx8(const v9x_u8 *tokens, v9x_u32 bytes,
     return V9X_VP_INVALID;
 }
 
+/* The fetch's offsets are MUBUF's 12 bits; a vertex longer than that is
+ * left to the CPU. */
+#define V9X_VP_FETCH_OFFSET_MAX 0x00000FFFul
+
+/* One quad fetched from offset as type. */
+static void v9x_vp_plan_quad(V9X_VP_WIDE9_PLAN *plan, v9x_u32 quad,
+                             v9x_u32 offset, v9x_u32 type)
+{
+    plan->loaded |= 1ul << quad;
+    plan->offset[quad] = offset;
+    plan->type[quad] = type;
+}
+
+/* A colour's type: a D3DCOLOR (0 floats, an FVF's) or 1-4 floats. */
+static v9x_u32 v9x_vp_colour_type(v9x_u32 floats)
+{
+    return floats == 0u ? V9X_VP_TYPE_D3DCOLOR
+                        : V9X_VP_TYPE_FLOAT1 + floats - 1u;
+}
+
+v9x_u32 v9x_vp_wide9_plan(const V9X_DP2_FVF *layout,
+                          const v9x_u32 sets[V9X_VP_WIDE9_SETS],
+                          V9X_VP_WIDE9_PLAN *plan)
+{
+    v9x_u32 n;
+
+    if (layout == 0 || sets == 0 || plan == 0) {
+        return V9X_VP_INVALID;
+    }
+    if (layout->stride > V9X_VP_FETCH_OFFSET_MAX ||
+        layout->diffuse_floats > 4u || layout->specular_floats > 4u) {
+        return V9X_VP_UNSUPPORTED;
+    }
+    plan->loaded = 0ul;
+    plan->stride = layout->stride;
+    for (n = 0u; n < V9X_VP_WIDE9_QUADS; ++n) {
+        plan->offset[n] = 0u;
+        plan->type[n] = V9X_VP_TYPE_UNUSED;
+    }
+
+    /* XYZRHW leads every layout the core accepts (v9x_dp2_fvf_layout,
+     * v9x_dp2_decl_layout). */
+    v9x_vp_plan_quad(plan, V9X_VP_WIDE9_POSITION, 0u, V9X_VP_TYPE_FLOAT4);
+    if (layout->diffuse != V9X_DP2_FVF_ABSENT) {
+        v9x_vp_plan_quad(plan, V9X_VP_WIDE9_DIFFUSE, layout->diffuse,
+                         v9x_vp_colour_type(layout->diffuse_floats));
+    }
+    if (layout->specular != V9X_DP2_FVF_ABSENT) {
+        v9x_vp_plan_quad(plan, V9X_VP_WIDE9_SPECULAR, layout->specular,
+                         v9x_vp_colour_type(layout->specular_floats));
+    }
+    if (layout->fog != V9X_DP2_FVF_ABSENT) {
+        v9x_vp_plan_quad(plan, V9X_VP_WIDE9_FOG, layout->fog,
+                         V9X_VP_TYPE_FLOAT1);
+    }
+
+    /* Each coordinate quad by its stage's set, as the CPU reads it: a set
+     * past the layout's, or one it does not hold, is the default; past
+     * four floats only the first four are read. */
+    for (n = 0u; n < V9X_VP_WIDE9_SETS; ++n) {
+        v9x_u32 s = sets[n];
+        v9x_u32 floats;
+
+        if (s >= layout->tex_sets || s >= V9X_VP_WIDE9_SETS ||
+            layout->tex[s] == V9X_DP2_FVF_ABSENT ||
+            layout->tex_floats[s] == 0u) {
+            continue;
+        }
+        floats = layout->tex_floats[s] > 4u ? 4u : layout->tex_floats[s];
+        v9x_vp_plan_quad(plan, V9X_VP_WIDE9_T0 + n, layout->tex[s],
+                         V9X_VP_TYPE_FLOAT1 + floats - 1u);
+    }
+    return V9X_VP_OK;
+}
+
 v9x_u32 v9x_vp_prim_vertices(v9x_u32 type, v9x_u32 primitives)
 {
     if (primitives == 0u) {

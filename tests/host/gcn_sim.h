@@ -67,8 +67,22 @@ struct v9x_gcn_sim {
     v9x_u32 mimg_word;
     v9x_u32 lane;
     float address[V9X_GCN_SIM_LANES][V9X_GCN_SIM_ADDRESS];
+    /* What a MUBUF load reads (vertex shaders, docs\plans\ati-gcn-
+     * hardware-vertex-processing.md step 3): buffer_bytes bytes at the
+     * 64-bit GPU address buffer_low/high. A V#'s NUM_RECORDS counts
+     * records (vertices), as GFX9 and an unstrided GFX6 count them; the
+     * GFX8 bytes rule is the engine's to apply, not modelled. */
+    const v9x_u8 *buffer;
+    v9x_u32 buffer_low;
+    v9x_u32 buffer_high;
+    v9x_u32 buffer_bytes;
     /* Results, bit n or entry n for lane n. */
     float mrt0[V9X_GCN_SIM_LANES][4];
+    /* A vertex shader's POS0 and PARAM0-31 exports. */
+    float pos[V9X_GCN_SIM_LANES][4];
+    v9x_u32 pos_exported;
+    float param[V9X_GCN_SIM_LANES][V9X_GCN_SIM_ATTRS][4];
+    v9x_u32 params_exported[V9X_GCN_SIM_LANES];
     v9x_u32 exported;       /* MRT0 was exported                      */
     int done;               /* an export with done was seen           */
     v9x_u32 killed;         /* not in EXEC at s_endpgm                */

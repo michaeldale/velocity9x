@@ -316,6 +316,105 @@ static float sim_from_half(v9x_u32 half)
     return sim_f(sign | ((exponent + 112ul) << 23) | (mantissa << 13));
 }
 
+/*
+ * One record's components for a buffer data format (BUF_DATA_FORMAT,
+ * word 3 18:15) and number format (14:12), from the GCN 3 ISA guide's
+ * buffer formats: the ones vertex fetch here uses. Components a format
+ * lacks read 0; DST_SEL picks from these.
+ */
+static v9x_u32 sim_buffer_bits(const v9x_u8 *at, v9x_u32 bytes)
+{
+    v9x_u32 value = 0ul;
+    v9x_u32 index;
+
+    for (index = 0ul; index < bytes; ++index) {
+        value |= (v9x_u32)at[index] << (8u * (unsigned)index);
+    }
+    return value;
+}
+
+static float sim_buffer_number(v9x_u32 bits, v9x_u32 width, v9x_u32 number)
+{
+    v9x_u32 top = width == 32ul ? 0xfffffffful : (1ul << width) - 1ul;
+    long signed_value;
+
+    bits &= top;
+    if (width < 32ul && (bits & (1ul << (width - 1ul))) != 0ul) {
+        signed_value = (long)bits - (long)(1ul << width);
+    } else {
+        signed_value = (long)bits;
+    }
+    switch (number) {
+    case 0ul:   /* UNORM */
+        return (float)bits / (float)top;
+    case 1ul: { /* SNORM: the most negative clamps to -1 */
+        float value = (float)signed_value /
+                      (float)((1ul << (width - 1ul)) - 1ul);
+
+        return value < -1.0f ? -1.0f : value;
+    }
+    case 2ul:   /* USCALED */
+        return (float)bits;
+    case 3ul:   /* SSCALED */
+        return (float)signed_value;
+    default:    /* FLOAT: 16- or 32-bit */
+        return width == 16ul ? sim_from_half(bits) : sim_f(bits);
+    }
+}
+
+static int sim_buffer_format(const struct v9x_gcn_sim *sim, v9x_u32 at,
+                             v9x_u32 data, v9x_u32 number, float raw[4])
+{
+    static const v9x_u32 widths_2_10_10_10[4] = { 10ul, 10ul, 10ul, 2ul };
+    v9x_u32 comps;
+    v9x_u32 width;
+    v9x_u32 bytes;
+    v9x_u32 chan;
+
+    switch (data) {
+    case 4ul:  comps = 1ul; width = 32ul; break;    /* 32 */
+    case 11ul: comps = 2ul; width = 32ul; break;    /* 32_32 */
+    case 13ul: comps = 3ul; width = 32ul; break;    /* 32_32_32 */
+    case 14ul: comps = 4ul; width = 32ul; break;    /* 32_32_32_32 */
+    case 5ul:  comps = 2ul; width = 16ul; break;    /* 16_16 */
+    case 12ul: comps = 4ul; width = 16ul; break;    /* 16_16_16_16 */
+    case 10ul: comps = 4ul; width = 8ul;  break;    /* 8_8_8_8 */
+    case 9ul:  comps = 4ul; width = 0ul;  break;    /* 2_10_10_10 */
+    default:
+        return 0;
+    }
+    if (number != 0ul && number != 1ul && number != 2ul && number != 3ul &&
+        number != 7ul) {
+        return 0;
+    }
+    /* FLOAT only for 16- and 32-bit components. */
+    if (number == 7ul && width != 16ul && width != 32ul) {
+        return 0;
+    }
+    bytes = width == 0ul ? 4ul : comps * width / 8ul;
+    if (at > sim->buffer_bytes || sim->buffer_bytes - at < bytes) {
+        return 0;
+    }
+    if (width == 0ul) {
+        v9x_u32 packed = sim_buffer_bits(sim->buffer + at, 4ul);
+        v9x_u32 shift = 0ul;
+
+        for (chan = 0ul; chan < 4ul; ++chan) {
+            raw[chan] = sim_buffer_number(packed >> shift,
+                                          widths_2_10_10_10[chan], number);
+            shift += widths_2_10_10_10[chan];
+        }
+        return 1;
+    }
+    for (chan = 0ul; chan < comps; ++chan) {
+        raw[chan] = sim_buffer_number(
+            sim_buffer_bits(sim->buffer + at + chan * width / 8ul,
+                            width / 8ul),
+            width, number);
+    }
+    return 1;
+}
+
 static float sim_min(float a, float b)
 {
     return a < b ? a : b;
@@ -979,6 +1078,36 @@ int v9x_gcn_sim_run(struct v9x_gcn_sim *sim, const v9x_u32 *code,
             if (target == 8ul && (word & 0x401ul) != 0x001ul) {
                 return sim_fail(sim, pc, "EXP MRTZ form");
             }
+            /* A vertex shader's POS0 (12) and PARAM0-31 (32-63), all four
+             * channels uncompressed. */
+            if (target == 12ul ||
+                (target >= 32ul && target < 32ul + V9X_GCN_SIM_ATTRS)) {
+                if ((word & 0x40ful) != 0x00ful) {
+                    return sim_fail(sim, pc, "EXP vertex form");
+                }
+                for (lane = 0ul; lane < lanes; ++lane) {
+                    v9x_u32 chan;
+                    float *to;
+
+                    if (!sim_lane_on(sim, lane)) {
+                        continue;
+                    }
+                    to = target == 12ul ? sim->pos[lane]
+                                        : sim->param[lane][target - 32ul];
+                    for (chan = 0ul; chan < 4ul; ++chan) {
+                        to[chan] = sim_f(sim->v[lane][(next >>
+                                                       (8u * (unsigned)chan)) &
+                                                      0xfful]);
+                    }
+                    if (target == 12ul) {
+                        sim->pos_exported |= 1ul << lane;
+                    } else {
+                        sim->params_exported[lane] |= 1ul << (target - 32ul);
+                    }
+                }
+                pc += 2ul;
+                continue;
+            }
             if (target != 0ul && target != 8ul && target != 9ul) {
                 return sim_fail(sim, pc, "EXP target");
             }
@@ -1012,6 +1141,70 @@ int v9x_gcn_sim_run(struct v9x_gcn_sim *sim, const v9x_u32 *code,
                     }
                 }
                 sim->exported |= 1ul << lane;
+            }
+            pc += 2ul;
+            continue;
+        }
+        case 0xe0000000ul: {    /* MUBUF buffer_load_format_xyzw, idxen */
+            /* GCN 3 MUBUF: OFFSET 11:0, OFFEN 12, IDXEN 13, op 24:18;
+             * VADDR 7:0, VDATA 15:8, SRSRC/4 20:16, SOFFSET 31:24 (80h
+             * inline 0). Only the indexed format load vertex fetch uses:
+             * address = base + index * STRIDE + OFFSET, the V#'s word 3
+             * giving the data and number formats and DST_SEL. */
+            const v9x_u32 *rsrc = sim->s + ((next >> 16) & 0x1ful) * 4ul;
+            v9x_u32 base_low = rsrc[0];
+            v9x_u32 base_high = rsrc[1] & 0xfffful;
+            v9x_u32 stride = (rsrc[1] >> 16) & 0x3ffful;
+            v9x_u32 records = rsrc[2];
+            v9x_u32 word3 = rsrc[3];
+            v9x_u32 vdata = (next >> 8) & 0xfful;
+            v9x_u32 vaddr = next & 0xfful;
+
+            if (((word >> 18) & 0x7ful) != 3ul ||
+                (word & 0x3000ul) != 0x2000ul ||
+                (next >> 24) != 0x80ul) {
+                return sim_fail(sim, pc, "MUBUF form");
+            }
+            if ((next >> 16 & 0x1ful) * 4ul + 4ul > V9X_GCN_SIM_SGPRS) {
+                return sim_fail(sim, pc, "MUBUF SRSRC");
+            }
+            for (lane = 0ul; lane < lanes; ++lane) {
+                v9x_u32 index = sim->v[lane][vaddr];
+                float raw[4];
+                v9x_u32 chan;
+                v9x_u32 at;
+
+                if (!sim_lane_on(sim, lane)) {
+                    continue;
+                }
+                raw[0] = raw[1] = raw[2] = raw[3] = 0.0f;
+                if (index < records) {
+                    if (base_high != sim->buffer_high ||
+                        base_low < sim->buffer_low || sim->buffer == 0) {
+                        return sim_fail(sim, pc, "MUBUF address");
+                    }
+                    at = base_low - sim->buffer_low + index * stride +
+                         (word & 0xffful);
+                    if (!sim_buffer_format(sim, at, (word3 >> 15) & 0xful,
+                                           (word3 >> 12) & 7ul, raw)) {
+                        return sim_fail(sim, pc, "MUBUF format or range");
+                    }
+                }
+                for (chan = 0ul; chan < 4ul; ++chan) {
+                    v9x_u32 sel = (word3 >> (3u * (unsigned)chan)) & 7ul;
+                    float value;
+
+                    if (sel == 0ul) {
+                        value = 0.0f;
+                    } else if (sel == 1ul) {
+                        value = 1.0f;
+                    } else if (sel >= 4ul) {
+                        value = raw[sel - 4ul];
+                    } else {
+                        return sim_fail(sim, pc, "MUBUF DST_SEL");
+                    }
+                    sim->v[lane][vdata + chan] = sim_u(value);
+                }
             }
             pc += 2ul;
             continue;

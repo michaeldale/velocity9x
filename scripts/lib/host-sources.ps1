@@ -443,6 +443,10 @@ function Get-V9xHostSourceNames {
         # GCN vertex fetch: declaration types to buffer resource words.
         'src\chipsets\ati\vi\vi_fetch.c',
         'tests\host\test_vi_fetch.c',
+        # The GCN fetch vertex shader, run in the GCN model against the
+        # CPU's wide vertex.
+        'src\chipsets\ati\vi\vi_vsfetch.c',
+        'tests\host\test_vi_vsfetch.c',
         # Which D3D engine serves the chip, at publish time and every call.
         'src\display32\d3d\d3d_select.c',
         'tests\host\test_d3d_select.c',

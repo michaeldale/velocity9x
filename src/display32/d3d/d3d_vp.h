@@ -15,6 +15,7 @@
 #define VELOCITY9X_D3D_VP_H
 
 #include "velocity9x/types.h"
+#include "d3d_dp2.h"
 
 /* Streams a draw may read: what MaxStreams claims (Phase 0 claimed 16 and
  * the runtime sent sixteen SETSTREAMSOURCE2 records for one binding). */
@@ -190,5 +191,40 @@ v9x_u32 v9x_vp_record(V9X_VP_STATE *state, v9x_u32 op, v9x_u32 count,
 /* The declaration SETVERTEXSHADERDECL selected, or 0 when the context
  * draws by FVF or the declaration did not parse. */
 const V9X_VP_DECL *v9x_vp_current_decl(const V9X_VP_STATE *state);
+
+/*
+ * Step 3, for vertices the runtime has already transformed (software
+ * vertex processing): which bytes of a vertex fill each of the twelve
+ * quads of the PS 2.0 wide vertex (d3d_ps9.h; r3d.h's V9X_R3D_SHADER9_
+ * FLOATS), so a fetch shader can read them in place instead of the CPU
+ * converting each vertex (v9x_d3d_ps9_wide_vertex, whose meaning this
+ * keeps). Quad 0 the position, 1 diffuse, 2 specular, 3-10 the eight
+ * coordinate quads by the stages' sets, 11 fog. A quad not loaded takes
+ * the CPU's default: diffuse (1,1,1,1), specular (0,0,0,1), coordinates
+ * (0,0,0,1). The fog quad is (fog, 0, 0, 0): fog from a FOG element, or
+ * else the specular's alpha. Table fog and depth clipping stay with the
+ * CPU path; this plan is not asked for those draws.
+ */
+#define V9X_VP_WIDE9_QUADS    12u
+#define V9X_VP_WIDE9_POSITION 0u
+#define V9X_VP_WIDE9_DIFFUSE  1u
+#define V9X_VP_WIDE9_SPECULAR 2u
+#define V9X_VP_WIDE9_T0       3u
+#define V9X_VP_WIDE9_FOG      11u
+#define V9X_VP_WIDE9_SETS     8u
+
+typedef struct v9x_vp_wide9_plan {
+    v9x_u32 loaded;                         /* bit q: quad q fetched  */
+    v9x_u32 offset[V9X_VP_WIDE9_QUADS];     /* byte offset in a vertex */
+    v9x_u32 type[V9X_VP_WIDE9_QUADS];       /* D3DDECLTYPE            */
+    v9x_u32 stride;
+} V9X_VP_WIDE9_PLAN;
+
+/* V9X_VP_OK, or V9X_VP_UNSUPPORTED for a layout a fetch cannot read as
+ * the CPU does (a coordinate set wider than four floats, a stride past
+ * the fetch's 12-bit offsets). */
+v9x_u32 v9x_vp_wide9_plan(const V9X_DP2_FVF *layout,
+                          const v9x_u32 sets[V9X_VP_WIDE9_SETS],
+                          V9X_VP_WIDE9_PLAN *plan);
 
 #endif
