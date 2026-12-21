@@ -11676,26 +11676,32 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
                : kind == 1ul ? V9X_D3D_VS9_DECL : V9X_D3D_VS9_INPUTS];
         if (v9x_d3d_vs9_why_logged[kind] < V9X_D3D_VS9_WHY_LOGGED) {
             ++v9x_d3d_vs9_why_logged[kind];
-            /* Program: the parse status, its token position, the
+            /* Under an allowance of their own, past the DDI log's shared
+             * 1,000 lines, which 3DMark03 has used before its first game
+             * test. Program: the parse status, its token position, the
              * version (0 for a fixed-function build). Declaration: the
-             * slot and the parsed set. Inputs: the input, the element
-             * count, the first two elements' usage and index. */
+             * slot, FVF, parsed set and declarations with no slot.
+             * Inputs: the input, the element count, the first two
+             * elements' usage and index. */
             if (kind == 0ul) {
-                v9x_d3d_ddi7_log("dx9-vs-why", kind,
-                                 tokens != 0 ? v9x_d3d_vs9_parse_status
-                                             : 0xfffffffful,
-                                 tokens != 0 ? v9x_d3d_vs9_parse_where : 0ul,
-                                 tokens != 0 ? tokens[0] : 0ul);
+                v9x_d3d_log_line(
+                    V9X_D3D_DDI7_LOG, "dx9-vs-why",
+                    tokens != 0 ? v9x_d3d_vs9_parse_status : 0xfffffffful,
+                    tokens != 0 ? v9x_d3d_vs9_parse_where : 0ul,
+                    tokens != 0 ? tokens[0] : 0ul, 0ul);
             } else if (kind == 1ul) {
-                v9x_d3d_ddi7_log("dx9-vs-why", kind, vp->current,
-                                 vp->decl_valid, tokens != 0 ? 1ul : 0ul);
+                v9x_d3d_log_line(V9X_D3D_DDI7_LOG, "dx9-vs-decl",
+                                 vp->current,
+                                 vp->fvf, vp->decl_valid, vp->full);
             } else {
-                v9x_d3d_ddi7_log(
-                    "dx9-vs-why", kind, vs->inputs.missing, decl->count,
+                v9x_d3d_log_line(
+                    V9X_D3D_DDI7_LOG, "dx9-vs-why", vs->inputs.missing,
+                    decl->count,
                     ((DWORD)decl->elements[0].usage << 24) |
                         ((DWORD)decl->elements[0].usage_index << 16) |
                         ((DWORD)decl->elements[1].usage << 8) |
-                        (DWORD)decl->elements[1].usage_index);
+                        (DWORD)decl->elements[1].usage_index,
+                    0ul);
             }
         }
         return 1;
