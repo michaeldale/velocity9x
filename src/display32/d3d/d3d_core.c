@@ -11353,7 +11353,19 @@ static void v9x_d3d_fog_probe(V9X_D3D_DP2_USER *user, v9x_u32 op,
  * hardware vertex processing (Phase 0).
  */
 #define V9X_D3D_VS9_PROGRAMS 4ul
-#define V9X_D3D_VS9_INSTS    256ul
+/* A vs_2_0 has 256 instruction slots, and its dcl and def besides. */
+#define V9X_D3D_VS9_INSTS    512ul
+/* vs_2_0 programs unrolled for the engine (v9x_sm_vs_flatten), each for
+ * the integer and boolean constants it was made under, and the
+ * instructions one may come to (vi_vs.h's V9X_VI_VS_WORDS_MAX is sized
+ * for it). Each gets a serial no function's or fixed-function program's
+ * has, so the engine's translation and constant block are its own. */
+#define V9X_D3D_VS9_FLATS       2ul
+#define V9X_D3D_VS9_FLAT_INSTS  512ul
+#define V9X_D3D_VS9_FLAT_SERIAL 0xc0000000ul
+/* The parse status logged for an unroll that failed: its own status
+ * with this added, so dx9-vs-why tells the two apart. */
+#define V9X_D3D_VS9_FLAT_WHY    0x100ul
 /* What became of the draws: drawn; no engine op or pixel shader; the
  * function would not parse or map to the declaration; the draw's shape;
  * the engine declined; a submission failed. Logged with the summary. */
@@ -11419,6 +11431,94 @@ static const V9X_SM_PROGRAM *v9x_d3d_vs9_parse(const void *owner,
     v9x_d3d_vs9_owner[slot] = owner;
     v9x_d3d_vs9_serial[slot] = serial;
     return program;
+}
+
+typedef struct v9x_d3d_vs9_flat {
+    const void *owner;
+    DWORD serial;           /* the function's */
+    DWORD flat_serial;      /* this unrolling's, for the engine */
+    v9x_s32 ints[V9X_VP_VS_INTS][4];
+    v9x_u32 bools[V9X_VP_VS_INTS];
+    V9X_SM_PROGRAM program;
+    V9X_SM_INST room[V9X_D3D_VS9_FLAT_INSTS];
+} V9X_D3D_VS9_FLAT;
+
+static V9X_D3D_VS9_FLAT v9x_d3d_vs9_flat[V9X_D3D_VS9_FLATS];
+static DWORD v9x_d3d_vs9_flat_next;
+static DWORD v9x_d3d_vs9_flat_serials;
+
+/* Whether slot was unrolled under vp's integer and boolean constants. */
+static int v9x_d3d_vs9_flat_same(const V9X_D3D_VS9_FLAT *slot,
+                                 const V9X_VP_STATE *vp)
+{
+    DWORD n;
+    DWORD k;
+
+    for (n = 0ul; n < V9X_VP_VS_INTS; ++n) {
+        if (slot->bools[n] != vp->vs_bool[n]) {
+            return 0;
+        }
+        for (k = 0ul; k < 4ul; ++k) {
+            if (slot->ints[n][k] != vp->vs_int[n][k]) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+/*
+ * A vs_2_0's program as the engine takes it: its static flow control
+ * unrolled under the context's integer and boolean constants, kept while
+ * the function and those constants stay; *flat_serial its identity for
+ * the engine. 0 when it does not unroll (v9x_d3d_vs9_parse_status then
+ * the unroller's status plus V9X_D3D_VS9_FLAT_WHY).
+ */
+static const V9X_SM_PROGRAM *v9x_d3d_vs9_unroll(const V9X_VP_STATE *vp,
+                                                DWORD serial,
+                                                const V9X_SM_PROGRAM *program,
+                                                DWORD *flat_serial)
+{
+    static V9X_SM_CONSTANTS k;
+    V9X_D3D_VS9_FLAT *slot;
+    DWORD n;
+    DWORD c;
+    v9x_u32 status;
+
+    for (n = 0ul; n < V9X_D3D_VS9_FLATS; ++n) {
+        slot = &v9x_d3d_vs9_flat[n];
+        if (slot->owner == vp && slot->serial == serial &&
+            v9x_d3d_vs9_flat_same(slot, vp)) {
+            *flat_serial = slot->flat_serial;
+            return &slot->program;
+        }
+    }
+    slot = &v9x_d3d_vs9_flat[v9x_d3d_vs9_flat_next];
+    v9x_d3d_vs9_flat_next = (v9x_d3d_vs9_flat_next + 1ul) %
+                            V9X_D3D_VS9_FLATS;
+    slot->owner = 0;
+    for (n = 0ul; n < V9X_VP_VS_INTS; ++n) {
+        for (c = 0ul; c < 4ul; ++c) {
+            k.i[n][c] = vp->vs_int[n][c];
+            slot->ints[n][c] = vp->vs_int[n][c];
+        }
+        k.b[n] = vp->vs_bool[n];
+        slot->bools[n] = vp->vs_bool[n];
+    }
+    slot->program.inst = slot->room;
+    slot->program.room = V9X_D3D_VS9_FLAT_INSTS;
+    status = v9x_sm_vs_flatten(program, &k, &slot->program);
+    if (status != V9X_SM_OK) {
+        v9x_d3d_vs9_parse_status = status + V9X_D3D_VS9_FLAT_WHY;
+        v9x_d3d_vs9_parse_where = 0ul;
+        return 0;
+    }
+    slot->owner = vp;
+    slot->serial = serial;
+    slot->flat_serial = V9X_D3D_VS9_FLAT_SERIAL |
+                        (v9x_d3d_vs9_flat_serials++ & 0x3ffffffful);
+    *flat_serial = slot->flat_serial;
+    return &slot->program;
 }
 
 /*
@@ -11672,6 +11772,12 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
     if (tokens != 0) {
         vs->program = v9x_d3d_vs9_parse(vp, serial, tokens, dwords);
         vs->serial = serial;
+        /* A vs_2_0: the engine takes it unrolled for this draw's
+         * integer and boolean constants. */
+        if (vs->program != 0 && vs->program->major == 2ul) {
+            vs->program = v9x_d3d_vs9_unroll(vp, serial, vs->program,
+                                             &vs->serial);
+        }
         vs->constants = (const v9x_u32 (*)[4])vp->vs_const;
         vs->constants_version = vp->vs_const_version;
         decl = v9x_vp_current_decl(vp);
@@ -13990,24 +14096,37 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
                         (V9X_D3D_CAPS9_TAIL *)&caps.DevCaps2);
                 }
             }
-            /* Hardware vertex processing and vs_1_1 where the engine
+            /* Hardware vertex processing and vs_2_0 where the engine
              * runs vertex programs (draw_shader9_vs; steps 4-6 of
              * docs\plans\ati-gcn-hardware-vertex-processing.md): shaders
-             * through vi_vs.c, fixed function as d3d_ffvs.c's programs
-             * with the stages' pixel program. DirectX 9 only: a DDI 8
-             * context has no such path, so D3DCAPS8 (GETD3DCAPS8 and
-             * DX8's own query) keeps software processing. Lights:
-             * directional and positional with material sources and a
-             * local viewer (VertexProcessingCaps 3Ah); no TEXGEN, which
-             * the route refuses. The figures are the measurement
-             * branch's, under which V9XD9 /hwvs passed on the t630. */
+             * through vi_vs.c, a 2.0's static flow control unrolled per
+             * draw (v9x_d3d_vs9_unroll), fixed function as d3d_ffvs.c's
+             * programs with the stages' pixel program. vs_2_0, not 1.1:
+             * 3DMark03's game test 4 will not create its shaders under
+             * 1.1 (docs\decisions\2026-12-21-gcn-hwvp-claim-first-
+             * 3dmark03.md). DirectX 9 only: a DDI 8 context has no such
+             * path, so D3DCAPS8 (GETD3DCAPS8 and DX8's own query) keeps
+             * software processing. Lights: directional and positional
+             * with material sources and a local viewer
+             * (VertexProcessingCaps 3Ah); no TEXGEN, which the route
+             * refuses. Point sizes are not claimed: points are not drawn
+             * on this path yet. */
             if (ops != 0 && ops->draw_shader9_vs != 0) {
+                V9X_D3D_CAPS9_TAIL *tail =
+                    (V9X_D3D_CAPS9_TAIL *)&caps.DevCaps2;
+
                 caps.dx8.DevCaps |= V9X_D3DDEVCAPS_HWTRANSFORMANDLIGHT;
-                caps.dx8.VertexShaderVersion = V9X_D3DVS_VERSION(1, 1);
+                caps.dx8.VertexShaderVersion = V9X_D3DVS_VERSION(2, 0);
                 caps.dx8.MaxVertexShaderConst = V9X_D3D_CAPS9_VS_CONSTANTS;
                 caps.dx8.MaxStreams = V9X_D3D_CAPS9_VS_STREAMS;
                 caps.dx8.MaxActiveLights = V9X_D3D_CAPS9_VS_LIGHTS;
                 caps.dx8.VertexProcessingCaps = V9X_D3D_CAPS9_VS_PROCESSING;
+                tail->VS20Caps = 0ul;
+                tail->VS20DynamicFlowControlDepth = 0ul;
+                tail->VS20NumTemps = V9X_D3D_CAPS9_VS20_TEMPS;
+                tail->VS20StaticFlowControlDepth = V9X_D3D_CAPS9_VS20_STATIC;
+                tail->MaxVShaderInstructionsExecuted =
+                    V9X_D3D_CAPS9_VS20_EXECUTED;
             }
         }
         for (at = 0ul; at < copy; ++at) {

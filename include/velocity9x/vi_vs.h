@@ -1,9 +1,10 @@
 /*
- * Vertex shader 1.1 as a GCN 3 vertex shader (step 4 of docs\plans\ati-
- * gcn-hardware-vertex-processing.md), held to the vs_1_1 reference
- * (v9x_sm_run_vs, shader9.h): same results within the hardware's
- * transcendental error, same defaults for what the program leaves
- * unwritten.
+ * Vertex shader 1.1 and 2.0 as a GCN 3 vertex shader (step 4 of
+ * docs\plans\ati-gcn-hardware-vertex-processing.md), held to the
+ * reference (v9x_sm_run_vs, shader9.h): same results within the
+ * hardware's transcendental error, same defaults for what the program
+ * leaves unwritten. A 2.0 program comes with its flow control unrolled
+ * (v9x_sm_vs_flatten); one with flow control left is refused.
  *
  * Interface. v0 is the vertex index. User SGPRs s0:s1 hold the address of
  * a table, and s2:s3 the address of the constant block: c0, c1, ... as
@@ -39,9 +40,11 @@
 #define V9X_VI_VS_TABLE_CONST_SHARP  16u
 #define V9X_VI_VS_CONSTANTS          256u
 #define V9X_VI_VS_USER_SGPRS         4u
-/* Words a vs_1_1 can take: 128 instructions, the macros four rows, each
- * channel a VOP3 or two, relative reads four loads a row. */
-#define V9X_VI_VS_WORDS_MAX          8192u
+/* Words a program can take: a vs_2_0 unrolled to 512 instructions
+ * (d3d_core.c's V9X_D3D_VS9_FLAT_INSTS), the macros four rows, each
+ * channel a VOP3 or two, relative reads four loads a row. A program past
+ * it is refused (V9X_STATUS_INSUFFICIENT_MEMORY), not cut. */
+#define V9X_VI_VS_WORDS_MAX          32768u
 
 struct v9x_vi_vs_desc {
     v9x_u32 offset[V9X_VI_VS_INPUTS];

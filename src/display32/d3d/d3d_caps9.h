@@ -72,15 +72,24 @@ void v9x_d3d_caps9_ps30(V9X_D3D_CAPS9_TAIL *tail);
 #define V9X_D3D_CAPS9_PS1X_MAX 8.0f
 
 /* Hardware vertex processing's figures (docs\plans\ati-gcn-hardware-
- * vertex-processing.md): vs_1_1's 96 constants (the translator takes
- * 256; 96 is the 1.1 minimum and what the measurement claimed), the
- * sixteen streams SETSTREAMSOURCE2 binds, the eight lights the T&L key
- * holds (r3d_tnl.h), and D3DVTXPCAPS MATERIALSOURCE7 | DIRECTIONALLIGHTS
- * | POSITIONALLIGHTS | LOCALVIEWER, without TEXGEN or TWEENING. */
-#define V9X_D3D_CAPS9_VS_CONSTANTS  96ul
+ * vertex-processing.md): vs_2_0's 256 constants (the VP state, the
+ * translator and its constant block take 256), the sixteen streams
+ * SETSTREAMSOURCE2 binds, the eight lights the T&L key holds
+ * (r3d_tnl.h), and D3DVTXPCAPS MATERIALSOURCE7 | DIRECTIONALLIGHTS |
+ * POSITIONALLIGHTS | LOCALVIEWER, without TEXGEN or TWEENING. */
+#define V9X_D3D_CAPS9_VS_CONSTANTS  256ul
 #define V9X_D3D_CAPS9_VS_STREAMS    16ul
 #define V9X_D3D_CAPS9_VS_LIGHTS     8ul
 #define V9X_D3D_CAPS9_VS_PROCESSING 0x0000003Aul
+/* vs_2_0's: 12 temporaries (the reference's and translator's), static
+ * flow control four deep (D3DVS20_MAX_STATICFLOWCONTROLDEPTH; the
+ * unroller nests 32 and calls V9X_SM_FLAT_CALLS = 4), no dynamic flow
+ * control or predication (VS20Caps 0), and 65535 executed, the 2.0
+ * minimum. A program that unrolls past d3d_core.c's 512 instructions
+ * is counted, not drawn. */
+#define V9X_D3D_CAPS9_VS20_TEMPS    12ul
+#define V9X_D3D_CAPS9_VS20_STATIC   4ul
+#define V9X_D3D_CAPS9_VS20_EXECUTED 65535ul
 
 /* MaxAnisotropy with V9X_D3D_DX9_SAMPLER: 16, the PS 3.0 list's and the
  * S#'s largest MAX_ANISO_RATIO. */

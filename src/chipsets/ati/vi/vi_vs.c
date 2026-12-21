@@ -1,5 +1,6 @@
 /*
- * Vertex shader 1.1 as a GCN 3 vertex shader. See velocity9x\vi_vs.h for
+ * Vertex shader 1.1 and 2.0 (unrolled) as a GCN 3 vertex shader. See
+ * velocity9x\vi_vs.h for
  * what the program expects; the rules are the reference's
  * (d3d_shader9_vs_ref.c). Written beside vi_ps20.c, not over shared
  * helpers lifted out of it, so the pixel path is not refactored before
@@ -113,6 +114,13 @@
 #define VS_EXP         V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_EXP_F32)
 #define VS_LOG         V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_LOG_F32)
 #define VS_FRACT       V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_FRACT_F32)
+#define VS_SIN         V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_SIN_F32)
+#define VS_COS         V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_COS_F32)
+#define VS_MINUS_ONE   0xf3ul           /* inline -1.0 */
+#define VS_HALF        0xf0ul           /* inline 0.5 */
+#define VS_FLT_MAX     0x7f7ffffful
+#define VS_INV_TWO_PI  0x3e22f983ul     /* 1 / (2 pi): v_sin/v_cos take
+                                           revolutions */
 #define VS_FLOOR       V9X_VI_VOP3_FROM_VOP1(0x1ful)     /* v_floor_f32 */
 #define VS_CVT_I32     V9X_VI_VOP3_FROM_VOP1(0x08ul)     /* v_cvt_i32_f32 */
 
@@ -261,6 +269,13 @@ static v9x_u32 vs_rows(v9x_u32 op)
     }
 }
 
+/* The a0 VGPR a relative register reads: the component its address token
+ * names (always x before 2.0). */
+static v9x_u32 vs_a0_of(const VS_GEN *g, const V9X_SM_REG *reg)
+{
+    return g->a0 + (reg->rel_component & 3u);
+}
+
 /* The relative VGPRs of source s, row r. */
 static v9x_u32 vs_rel_vgpr(const VS_GEN *g, v9x_u32 s, v9x_u32 r)
 {
@@ -315,7 +330,9 @@ static v9x_u32 vs_register(VS_GEN *g, const V9X_SM_REG *reg, v9x_u32 s,
     return VS_ZERO;
 }
 
-/* Channel k of source s (row r): swizzled, then negated. */
+/* Channel k of source s (row r): swizzled, then its modifier: negation,
+ * or abs and its negation (GCN takes the absolute value first, then
+ * negates, as -abs means). */
 static v9x_u32 vs_source(VS_GEN *g, const V9X_SM_INST *inst, v9x_u32 s,
                          v9x_u32 r, v9x_u32 k)
 {
@@ -323,13 +340,25 @@ static v9x_u32 vs_source(VS_GEN *g, const V9X_SM_INST *inst, v9x_u32 s,
     v9x_u32 ch = ((v9x_u32)reg->swizzle >> (2u * (unsigned)k)) & 3ul;
     v9x_u32 operand = vs_register(g, reg, s, r, ch);
 
-    if (reg->mod == V9X_SM_SRC_NEG) {
+    switch (reg->mod) {
+    case V9X_SM_SRC_NONE:
+        return operand;
+    case V9X_SM_SRC_NEG:
         return operand | VS_NEGATE;
-    }
-    if (reg->mod != V9X_SM_SRC_NONE) {
+    case V9X_SM_SRC_ABS:
+        return operand | VS_ABSOLUTE;
+    case V9X_SM_SRC_ABSNEG:
+        return operand | VS_ABSOLUTE | VS_NEGATE;
+    default:
         g->unsupported = 1ul;
+        return operand;
     }
-    return operand;
+}
+
+/* An operand's absolute value: abs set, a negation dropped. */
+static v9x_u32 vs_abs(v9x_u32 operand)
+{
+    return (operand & ~VS_NEGATE) | VS_ABSOLUTE;
 }
 
 /*
@@ -372,7 +401,8 @@ static void vs_need(VS_GEN *g, const V9X_SM_INST *inst)
                     vs_put(g, VS_MUBUF | (VS_LOAD_DWORD << VS_MUBUF_OP) |
                               VS_OFFEN | offset);
                     vs_put(g, VS_SOFFSET_0 | ((VS_S_CONST / 4ul) << 16) |
-                              ((vs_rel_vgpr(g, s, r) + n) << 8) | g->a0);
+                              ((vs_rel_vgpr(g, s, r) + n) << 8) |
+                              vs_a0_of(g, reg));
                     ++rel_loads;
                 }
                 continue;
@@ -496,18 +526,40 @@ static void vs_instruction(VS_GEN *g, const V9X_SM_INST *inst)
 
     vs_need(g, inst);
 
-    /* mov a0.x: floor, to an integer, times 16 (a byte offset). */
+    /* mov a0.x (1.x): floor; mova (2.0): each component the mask names,
+     * rounded to nearest as floor(x + 0.5), the reference's rule. Then to
+     * an integer, times 16 (a byte offset). Every source channel is read
+     * into the result VGPRs before a0 changes, so mova a0, c[a0.x] reads
+     * the old a0. */
     if (inst->dst.file == V9X_SM_FILE_ADDR) {
-        if (inst->op != V9X_SM_OP_MOV || g->a0 == VS_NONE) {
+        if ((inst->op != V9X_SM_OP_MOV && inst->op != V9X_SM_OP_MOVA) ||
+            g->a0 == VS_NONE) {
             g->unsupported = 1ul;
             return;
         }
-        vs_alu(g, VS_FLOOR, work, vs_source(g, inst, 0ul, 0ul, 0ul),
-               VS_ZERO, VS_ZERO, 0ul);
-        vs_alu(g, VS_CVT_I32, g->a0, V9X_VI_VGPR(work), VS_ZERO, VS_ZERO,
-               0ul);
-        vs_alu(g, VS_LSHLREV, g->a0, VS_INT_4, V9X_VI_VGPR(g->a0), VS_ZERO,
-               0ul);
+        for (k = 0ul; k < 4ul; ++k) {
+            if ((inst->dst.mask & (1u << k)) == 0u) {
+                continue;
+            }
+            if (inst->op == V9X_SM_OP_MOVA) {
+                vs_alu(g, VS_ADD, res + k, vs_source(g, inst, 0ul, 0ul, k),
+                       VS_HALF, VS_ZERO, 0ul);
+                vs_alu(g, VS_FLOOR, res + k, V9X_VI_VGPR(res + k), VS_ZERO,
+                       VS_ZERO, 0ul);
+            } else {
+                vs_alu(g, VS_FLOOR, res + k, vs_source(g, inst, 0ul, 0ul, k),
+                       VS_ZERO, VS_ZERO, 0ul);
+            }
+        }
+        for (k = 0ul; k < 4ul; ++k) {
+            if ((inst->dst.mask & (1u << k)) == 0u) {
+                continue;
+            }
+            vs_alu(g, VS_CVT_I32, g->a0 + k, V9X_VI_VGPR(res + k), VS_ZERO,
+                   VS_ZERO, 0ul);
+            vs_alu(g, VS_LSHLREV, g->a0 + k, VS_INT_4,
+                   V9X_VI_VGPR(g->a0 + k), VS_ZERO, 0ul);
+        }
         return;
     }
 
@@ -522,6 +574,10 @@ static void vs_instruction(VS_GEN *g, const V9X_SM_INST *inst)
     case V9X_SM_OP_SLT:
     case V9X_SM_OP_SGE:
     case V9X_SM_OP_FRC:
+    case V9X_SM_OP_LRP:
+    case V9X_SM_OP_ABS:
+    case V9X_SM_OP_SGN:
+    case V9X_SM_OP_CRS:
         for (k = 0ul; k < 4ul; ++k) {
             v9x_u32 a;
             v9x_u32 b = VS_ZERO;
@@ -530,8 +586,55 @@ static void vs_instruction(VS_GEN *g, const V9X_SM_INST *inst)
                 continue;
             }
             a = vs_source(g, inst, 0ul, 0ul, k);
-            if (inst->sources > 1u) {
+            /* sgn's two 2.0 sources are scratch registers, not read. */
+            if (inst->sources > 1u && inst->op != V9X_SM_OP_SGN) {
                 b = vs_source(g, inst, 1ul, 0ul, k);
+            }
+            switch (inst->op) {
+            /* lrp: src0 src1 + (1 - src0) src2, as src0 (src1 - src2) +
+             * src2. */
+            case V9X_SM_OP_LRP:
+                vs_alu(g, VS_SUB, work, b, vs_source(g, inst, 2ul, 0ul, k),
+                       VS_ZERO, 0ul);
+                vs_alu(g, V9X_VI_VOP3_MAD_F32, res + k, a,
+                       V9X_VI_VGPR(work), vs_source(g, inst, 2ul, 0ul, k),
+                       0ul);
+                continue;
+            case V9X_SM_OP_ABS:
+                vs_copy(g, res + k, vs_abs(a), 0ul);
+                continue;
+            /* sgn: 1 where > 0, then -1 where < 0, else 0. */
+            case V9X_SM_OP_SGN:
+                vs_alu(g, V9X_VI_VOPC_CMP_GT_F32, V9X_VCC, a, VS_ZERO,
+                       VS_ZERO, 0ul);
+                vs_alu(g, VS_CNDMASK, res + k, VS_ZERO, VS_ONE, V9X_VCC,
+                       0ul);
+                vs_alu(g, V9X_VI_VOPC_CMP_LT_F32, V9X_VCC, a, VS_ZERO,
+                       VS_ZERO, 0ul);
+                vs_alu(g, VS_CNDMASK, res + k, V9X_VI_VGPR(res + k),
+                       VS_MINUS_ONE, V9X_VCC, 0ul);
+                continue;
+            /* crs: channel k is a_i b_j - a_j b_i, i and j the next two
+             * of xyz; w is 0, as the reference leaves it. */
+            case V9X_SM_OP_CRS:
+            {
+                v9x_u32 i = (k + 1ul) % 3ul;
+                v9x_u32 j = (k + 2ul) % 3ul;
+
+                if (k == 3ul) {
+                    vs_copy(g, res + k, VS_ZERO, 0ul);
+                    continue;
+                }
+                vs_alu(g, VS_MUL, work, vs_source(g, inst, 0ul, 0ul, j),
+                       vs_source(g, inst, 1ul, 0ul, i), VS_ZERO, 0ul);
+                vs_alu(g, V9X_VI_VOP3_MAD_F32, res + k,
+                       vs_source(g, inst, 0ul, 0ul, i),
+                       vs_source(g, inst, 1ul, 0ul, j),
+                       V9X_VI_VGPR(work) | VS_NEGATE, 0ul);
+                continue;
+            }
+            default:
+                break;
             }
             switch (inst->op) {
             case V9X_SM_OP_MOV:
@@ -581,7 +684,19 @@ static void vs_instruction(VS_GEN *g, const V9X_SM_INST *inst)
     case V9X_SM_OP_EXP:
     case V9X_SM_OP_LOG:
     case V9X_SM_OP_LOGP:
+    case V9X_SM_OP_POW:
         switch (inst->op) {
+        /* pow: 2^(src1 log2|src0|), the multiply DX9's (0 x -infinity =
+         * 0), so 0^0 = 1, 0^+ = 0 and 0^- = +infinity, as the
+         * reference. */
+        case V9X_SM_OP_POW:
+            vs_alu(g, VS_LOG, work, vs_abs(vs_source(g, inst, 0ul, 0ul, 0ul)),
+                   VS_ZERO, VS_ZERO, 0ul);
+            vs_alu(g, VS_MUL_LEGACY, work, vs_source(g, inst, 1ul, 0ul, 0ul),
+                   V9X_VI_VGPR(work), VS_ZERO, 0ul);
+            vs_alu(g, VS_EXP, work, V9X_VI_VGPR(work), VS_ZERO, VS_ZERO,
+                   0ul);
+            break;
         case V9X_SM_OP_DP3:
         case V9X_SM_OP_DP4:
             vs_dot(g, inst, work, 0ul,
@@ -611,6 +726,43 @@ static void vs_instruction(VS_GEN *g, const V9X_SM_INST *inst)
         }
         for (k = 0ul; k < 4ul; ++k) {
             vs_write(g, inst, k, V9X_VI_VGPR(work));
+        }
+        return;
+
+    /* nrm: xyzw times 1/sqrt(x^2 + y^2 + z^2), held to FLT_MAX for a
+     * zero length (v_rsq_f32 gives +infinity). */
+    case V9X_SM_OP_NRM:
+        vs_alu(g, VS_MUL, work, vs_source(g, inst, 0ul, 0ul, 0ul),
+               vs_source(g, inst, 0ul, 0ul, 0ul), VS_ZERO, 0ul);
+        for (k = 1ul; k < 3ul; ++k) {
+            vs_alu(g, V9X_VI_VOP3_MAD_F32, work,
+                   vs_source(g, inst, 0ul, 0ul, k),
+                   vs_source(g, inst, 0ul, 0ul, k), V9X_VI_VGPR(work), 0ul);
+        }
+        vs_alu(g, VS_RSQ, work, V9X_VI_VGPR(work), VS_ZERO, VS_ZERO, 0ul);
+        vs_literal(g, V9X_VI_VOP2_MIN_F32, work, VS_FLT_MAX);
+        for (k = 0ul; k < 4ul; ++k) {
+            vs_alu(g, VS_MUL, res + k, vs_source(g, inst, 0ul, 0ul, k),
+                   V9X_VI_VGPR(work), VS_ZERO, 0ul);
+        }
+        for (k = 0ul; k < 4ul; ++k) {
+            vs_write(g, inst, k, V9X_VI_VGPR(res + k));
+        }
+        return;
+
+    /* sincos: x the cosine, y the sine of src0's replicate, in
+     * revolutions for GCN; z and w 0, as the reference leaves them. 2.0's
+     * two constant sources are not read. */
+    case V9X_SM_OP_SINCOS:
+        vs_copy(g, work, vs_source(g, inst, 0ul, 0ul, 0ul), 0ul);
+        vs_literal(g, V9X_VI_VOP2_MUL_F32, work, VS_INV_TWO_PI);
+        vs_alu(g, VS_COS, res, V9X_VI_VGPR(work), VS_ZERO, VS_ZERO, 0ul);
+        vs_alu(g, VS_SIN, res + 1ul, V9X_VI_VGPR(work), VS_ZERO, VS_ZERO,
+               0ul);
+        vs_copy(g, res + 2ul, VS_ZERO, 0ul);
+        vs_copy(g, res + 3ul, VS_ZERO, 0ul);
+        for (k = 0ul; k < 4ul; ++k) {
+            vs_write(g, inst, k, V9X_VI_VGPR(res + k));
         }
         return;
 
@@ -702,6 +854,10 @@ static int vs_known(v9x_u32 op)
     case V9X_SM_OP_LIT: case V9X_SM_OP_DST: case V9X_SM_OP_M4X4:
     case V9X_SM_OP_M4X3: case V9X_SM_OP_M3X4: case V9X_SM_OP_M3X3:
     case V9X_SM_OP_M3X2:
+    /* 2.0's, flow control unrolled first (v9x_sm_vs_flatten). */
+    case V9X_SM_OP_ABS: case V9X_SM_OP_SGN: case V9X_SM_OP_NRM:
+    case V9X_SM_OP_POW: case V9X_SM_OP_CRS: case V9X_SM_OP_LRP:
+    case V9X_SM_OP_SINCOS: case V9X_SM_OP_MOVA:
         return 1;
     default:
         return 0;
@@ -742,7 +898,8 @@ v9x_status v9x_vi_vs_build(v9x_u32 *words, v9x_u32 capacity,
     v9x_u32 n;
 
     if (words == 0 || program == 0 || desc == 0 || info == 0 ||
-        program->pixel != 0u || program->major != 1u) {
+        program->pixel != 0u ||
+        (program->major != 1u && program->major != 2u)) {
         return V9X_STATUS_UNSUPPORTED;
     }
     for (i = 0ul; i < sizeof(gen); ++i) {
@@ -759,12 +916,21 @@ v9x_status v9x_vi_vs_build(v9x_u32 *words, v9x_u32 capacity,
         switch (inst->op) {
         case V9X_SM_OP_DCL:
         case V9X_SM_OP_DEF:
+        case V9X_SM_OP_DEFI:
+        case V9X_SM_OP_DEFB:
         case V9X_SM_OP_NOP:
         case V9X_SM_OP_COMMENT:
         case V9X_SM_OP_END:
             continue;
         default:
             break;
+        }
+        /* Flow control, and anything still relative to aL, is the
+         * unroller's to remove first. */
+        if (inst->src[0].rel_file == V9X_SM_FILE_LOOP ||
+            inst->src[1].rel_file == V9X_SM_FILE_LOOP ||
+            inst->src[2].rel_file == V9X_SM_FILE_LOOP) {
+            return V9X_STATUS_UNSUPPORTED;
         }
         if (!vs_known(inst->op) ||
             (inst->flags & V9X_SM_INST_PREDICATED) != 0u) {
@@ -846,7 +1012,7 @@ v9x_status v9x_vi_vs_build(v9x_u32 *words, v9x_u32 capacity,
         g->t[n] = (written & (32ul << n)) != 0ul ? vs_alloc(g, 4ul)
                                                  : VS_NONE;
     }
-    g->a0 = g->relative != 0ul ? vs_alloc(g, 1ul) : VS_NONE;
+    g->a0 = g->relative != 0ul ? vs_alloc(g, 4ul) : VS_NONE;
     g->result = vs_alloc(g, 4ul);
     g->work = vs_alloc(g, 2ul);
     g->bus = vs_alloc(g, 2ul);
@@ -889,7 +1055,9 @@ v9x_status v9x_vi_vs_build(v9x_u32 *words, v9x_u32 capacity,
             return V9X_STATUS_UNSUPPORTED;
         }
         vs_put2(g, w);
-        vs_put(g, v9x_vi_vop1(V9X_VI_VOP1_MOV_B32, g->a0, VS_ZERO));
+        for (n = 0ul; n < 4ul; ++n) {
+            vs_put(g, v9x_vi_vop1(V9X_VI_VOP1_MOV_B32, g->a0 + n, VS_ZERO));
+        }
     }
 
     /* The defaults, and each written output's starting value (the
@@ -921,6 +1089,7 @@ v9x_status v9x_vi_vs_build(v9x_u32 *words, v9x_u32 capacity,
         const V9X_SM_INST *inst = &program->inst[i];
 
         if (inst->op == V9X_SM_OP_DCL || inst->op == V9X_SM_OP_DEF ||
+            inst->op == V9X_SM_OP_DEFI || inst->op == V9X_SM_OP_DEFB ||
             inst->op == V9X_SM_OP_NOP || inst->op == V9X_SM_OP_COMMENT ||
             inst->op == V9X_SM_OP_END) {
             continue;

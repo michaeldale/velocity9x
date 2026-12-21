@@ -338,9 +338,12 @@ v9x_u32 v9x_sm_run(const V9X_SM_PROGRAM *program,
                    void *user, V9X_SM_RESULT *result);
 
 /*
- * The vertex shader reference (host only, d3d_shader9_vs_ref.c): a 1.1
- * vertex shader over one vertex, which the GCN translator (vi_vs.h) is
- * held to. Its inputs v0-v15 as the declaration fetched them; its
+ * The vertex shader reference (host only, d3d_shader9_vs_ref.c): a 1.1 or
+ * 2.0 vertex shader over one vertex, which the GCN translator (vi_vs.h) is
+ * held to. 2.0's static flow control (if b#, rep and loop on i#, call,
+ * callnz b#, ret, label) runs as written, on the constants' i and b with
+ * the shader's defi and defb over them. Its inputs v0-v15 as the
+ * declaration fetched them; its
  * outputs, each bit of written one register the program wrote (oPos 0,
  * oFog 1, oPts 2, oD0-oD1 3-4, oT0-oT7 5-12). Constants are c_count
  * registers; any other index, a relative one included, reads 0. Outputs
@@ -366,11 +369,35 @@ typedef struct v9x_sm_vs_output {
     v9x_u32 written;
 } V9X_SM_VS_OUTPUT;
 
-/* Run program, a vs_1_1, on input. V9X_SM_OK, or V9X_SM_UNSUPPORTED for a
- * program it does not run (another version, an op vs_1_1 lacks). */
+/* Run program, a vs_1_1 or vs_2_0, on input. V9X_SM_OK, or
+ * V9X_SM_UNSUPPORTED for a program it does not run (another version,
+ * 2.x's dynamic flow control and predicates), V9X_SM_INVALID for one that
+ * goes wrong at run time (a call to no label, calls too deep). */
 v9x_u32 v9x_sm_run_vs(const V9X_SM_PROGRAM *program,
                       const V9X_SM_CONSTANTS *constants,
                       const V9X_SM_VS_INPUT *input,
                       V9X_SM_VS_OUTPUT *output);
+
+/*
+ * A vs_2_0's static flow control unrolled (d3d_shader9_vsflat.c, in the
+ * HAL): the instructions the program runs for these integer and boolean
+ * constants (the shader's defi and defb over constants' i and b), in the
+ * order it runs them, with no flow-control instruction left. Each
+ * register relative to aL becomes the register aL then names; a0-relative
+ * ones stay. dcl, def, defi and defb are kept, first. The GCN translator
+ * takes straight-line code only; a draw's program is this, made again
+ * when the constants it branched on change.
+ *
+ * out's inst and room are the caller's. V9X_SM_OK; V9X_SM_UNSUPPORTED for
+ * what is not static (ifc, break, breakc, setp, predicates: 2.x) or not a
+ * vertex shader 2.0 or 2.x; V9X_SM_FULL past room instructions;
+ * V9X_SM_INVALID for a call to no label, calls deeper than
+ * V9X_SM_FLAT_CALLS, or an aL-relative index below 0.
+ */
+#define V9X_SM_FLAT_CALLS 4u
+
+v9x_u32 v9x_sm_vs_flatten(const V9X_SM_PROGRAM *program,
+                          const V9X_SM_CONSTANTS *constants,
+                          V9X_SM_PROGRAM *out);
 
 #endif

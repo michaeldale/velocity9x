@@ -407,6 +407,8 @@ function Get-V9xHostSourceNames {
         # The vertex shader reference, vs_1_1, the GCN VS translator's.
         'src\display32\d3d\d3d_shader9_vs_ref.c',
         'tests\host\test_d3d_shader9_vs_ref.c',
+        # vs_2_0's static flow control unrolled for the GCN translator.
+        'src\display32\d3d\d3d_shader9_vsflat.c',
         # Pixel shader 1.0/1.1: the parser, and the host-only reference
         # interpreter the Haswell translator is held to.
         'src\display32\d3d\d3d_ps11.c',

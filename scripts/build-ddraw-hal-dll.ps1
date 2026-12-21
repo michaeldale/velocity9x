@@ -382,6 +382,9 @@ $sources = @(
     # the token parser (tests\host\test_d3d_shader9.c) and the core's PS
     # 2.0 state (tests\host\test_d3d_ps9.c).
     "src\display32\d3d\d3d_shader9.c",
+    # vs_2_0's static flow control unrolled for the GCN vertex shader
+    # translator (tests\host\test_d3d_shader9_vs_ref.c).
+    "src\display32\d3d\d3d_shader9_vsflat.c",
     "src\display32\d3d\d3d_ps9.c",
     # And its GCN lowering (tests\host\test_vi_ps20.c), step 4c.
     "src\chipsets\ati\vi\vi_ps20.c",

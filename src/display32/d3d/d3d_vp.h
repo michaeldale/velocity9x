@@ -177,6 +177,7 @@ v9x_u32 v9x_vp_index_range(v9x_u32 buffer_bytes, v9x_u32 index_bytes,
 #define V9X_VP_FUNCS        48u
 #define V9X_VP_FUNC_DWORDS  1024u
 #define V9X_VP_VS_CONSTANTS 256u
+#define V9X_VP_VS_INTS      16u
 #define V9X_VP_FF_STAGES    8u
 
 typedef struct v9x_vp_state {
@@ -213,6 +214,11 @@ typedef struct v9x_vp_state {
      * that changes with every write, never 0. */
     v9x_u32 vs_const[V9X_VP_VS_CONSTANTS][4];
     v9x_u32 vs_const_version;
+    /* SETVERTEXSHADERCONSTI (77) and ...CONSTB (83): i0-i15 and b0-b15,
+     * which a vs_2_0's static flow control branches on; registers past
+     * 15 are dropped. */
+    v9x_s32 vs_int[V9X_VP_VS_INTS][4];
+    v9x_u32 vs_bool[V9X_VP_VS_INTS];
     /* Fixed-function vertex work (step 6): the transform, light,
      * material, viewport and Z-range records as d3d_tnl.c keeps them for
      * the DDI 7 device, and its render states (v9x_vp_tnl_render_state);

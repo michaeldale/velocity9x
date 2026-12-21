@@ -63,8 +63,13 @@ static unsigned int vs_failures;
 
 static v9x_u32 memory[MEMORY_DWORDS];
 static v9x_u32 code[V9X_VI_VS_WORDS_MAX];
-static V9X_SM_INST room[64];
+static V9X_SM_INST room[128];
 static V9X_SM_PROGRAM program;
+/* A 2.0 program unrolled for the translator (v9x_sm_vs_flatten). */
+static V9X_SM_INST flat_room[512];
+static V9X_SM_PROGRAM flat;
+/* The integer and boolean constants a 2.0 comparison runs under. */
+static V9X_SM_CONSTANTS vs_ints;
 static V9X_SM_VS_INPUT input;
 static V9X_SM_VS_OUTPUT want;
 static struct v9x_gcn_sim sim;
@@ -104,20 +109,36 @@ static void vs_compare(const char *name, const v9x_u32 *tokens,
     v9x_u32 ch;
     int same = 1;
 
+    const V9X_SM_PROGRAM *built = &program;
+
     memset(&program, 0, sizeof(program));
     program.inst = room;
-    program.room = 64u;
+    program.room = 128u;
     VCHECK(v9x_sm_parse(tokens, count, &program, &where) == V9X_SM_OK);
-    memset(&k, 0, sizeof(k));
+    k = vs_ints;
     k.c = c;
     k.c_count = c_count;
     VCHECK(v9x_sm_run_vs(&program, &k, &input, &want) == V9X_SM_OK);
+
+    /* A 2.0 program: its flow control unrolled under the same
+     * constants, as the draw path does, and that translated. */
+    if (program.major == 2u) {
+        memset(&flat, 0, sizeof(flat));
+        flat.inst = flat_room;
+        flat.room = 512u;
+        if (v9x_sm_vs_flatten(&program, &k, &flat) != V9X_SM_OK) {
+            printf("FAIL %s: not unrolled\n", name);
+            ++vs_failures;
+            return;
+        }
+        built = &flat;
+    }
 
     for (n = 0u; n < V9X_VI_VS_INPUTS; ++n) {
         desc.offset[n] = 16u * n;
     }
     memset(&info, 0, sizeof(info));
-    if (v9x_vi_vs_build(code, V9X_VI_VS_WORDS_MAX, &program, &desc,
+    if (v9x_vi_vs_build(code, V9X_VI_VS_WORDS_MAX, built, &desc,
                         &info) != V9X_STATUS_OK) {
         printf("FAIL %s: not translated\n", name);
         ++vs_failures;
@@ -142,7 +163,7 @@ static void vs_compare(const char *name, const v9x_u32 *tokens,
     memory[4u * V9X_VI_VS_TABLE_CONST_SHARP + 1u] = 0u;
     memory[4u * V9X_VI_VS_TABLE_CONST_SHARP + 2u] = 16u * c_count;
     memory[4u * V9X_VI_VS_TABLE_CONST_SHARP + 3u] = word3;
-    v9x_vi_vs_constants(&program, c, c_count,
+    v9x_vi_vs_constants(built, c, c_count,
                         memory + CONSTS_AT / 4u,
                         V9X_VI_VS_CONSTANTS);
 
@@ -335,18 +356,142 @@ static void test_vs_relative(void)
     vs_compare("relative", t, COUNT(t), c, 8u);
 }
 
+/* ---- vs_2_0 ---------------------------------------------------------- */
+
+#define I 7u
+#define B 14u
+#define AL 15u
+#define L 18u
+#define NOT (13ul << 24)
+#define ABSMOD (11ul << 24)
+#define ADDR(comp) (0x80000000ul | FILEBITS(A) | ((v9x_u32)(comp) << 16))
+#define LOOPREG (0x80000000ul | FILEBITS(AL))
+#define DCL2(n, usage) OP(31, 2), (0x80000000ul | (usage)), DST(V, n, 0xf)
+#define N(x) ((v9x_u32)(x))
+
+static const float zeros[16][4];
+
+static void test_vs20_ops(void)
+{
+    /* The reference's vs_2_0 instructions (test_d3d_shader9_vs_ref.c's
+     * values), and an abs modifier on a source, and nrm of a zero
+     * vector (FLT_MAX times 0). */
+    static const v9x_u32 t[] = {
+        VS(2, 0), DCL2(0, 0u),
+        OP(81, 5), DST(C, 0, 0xf), 0xc0200000ul, F0, F3, F4,
+        OP(81, 5), DST(C, 1, 0xf), F3, F0, F4, 0x40e00000ul,
+        OP(81, 5), DST(C, 2, 0xf), F2, F2, F2, F2,
+        OP(81, 5), DST(C, 3, 0xf), F1, F2, F3, F0,
+        OP(81, 5), DST(C, 4, 0xf), F4, 0x40a00000ul, 0x40c00000ul, F0,
+        OP(81, 5), DST(C, 5, 0xf), 0x3e800000ul, 0x3e800000ul,
+            0x3e800000ul, 0x3e800000ul,
+        OP(81, 5), DST(C, 6, 0xf), F1, F1, F1, F1,
+        OP(81, 5), DST(C, 9, 0xf), 0x3fc00000ul, 0xbecccccdul, F0, F0,
+        OP(35, 2), DST(TEX, 0, 0xf), SRC(C, 0, XYZW),
+        OP(34, 4), DST(TEX, 1, 0xf), SRC(C, 0, XYZW), SRC(R, 10, XYZW),
+            SRC(R, 11, XYZW),
+        OP(36, 2), DST(TEX, 2, 0xf), SRC(C, 1, XYZW),
+        OP(32, 3), DST(TEX, 3, 0xf), SRC(C, 1, XXXX), SRC(C, 2, XXXX),
+        OP(33, 3), DST(TEX, 4, 0x7), SRC(C, 3, XYZW), SRC(C, 4, XYZW),
+        OP(18, 4), DST(TEX, 5, 0xf), SRC(C, 5, XYZW), SRC(C, 1, XYZW),
+            SRC(C, 0, XYZW),
+        OP(37, 4), DST(TEX, 6, 0x3), SRC(C, 6, XXXX), SRC(C, 7, XYZW),
+            SRC(C, 8, XYZW),
+        OP(46, 2), DST(A, 0, 0x3), SRC(C, 9, XYZW),
+        OP(1, 3), DST(TEX, 7, 0xf), SRC(C, 3, XYZW) | REL, ADDR(1),
+        OP(1, 3), DST(ATTR, 1, 0xf), SRC(C, 2, XYZW) | REL, ADDR(0),
+        OP(2, 3), DST(R, 0, 0xf), SRC(C, 0, XYZW) | ABSMOD, SRC(V, 0, XYZW),
+        OP(36, 2), DST(R, 1, 0xf), SRC(C, 10, XYZW),
+        OP(2, 3), DST(RAST, 0, 0xf), SRC(R, 0, XYZW), SRC(R, 1, XYZW),
+        OP(32, 3), DST(RAST, 1, 0x1), SRC(C, 10, XXXX), SRC(C, 10, XXXX),
+        END
+    };
+
+    vs_inputs();
+    memset(&vs_ints, 0, sizeof(vs_ints));
+    vs_compare("vs20 ops", t, COUNT(t), zeros, 16u);
+}
+
+/* The reference test's static flow control: loop over c[aL], rep, if /
+ * else on b#, callnz and call. */
+static const v9x_u32 flow[] = {
+    VS(2, 0), DCL2(0, 0u),
+    OP(48, 5), DST(I, 0, 0xf), N(3), N(2), N(1), N(0),
+    OP(47, 2), DST(B, 0, 0xf), N(1),
+    OP(27, 2), SRC(AL, 0, XYZW), SRC(I, 0, XYZW),
+        OP(2, 4), DST(R, 0, 0xf), SRC(R, 0, XYZW), SRC(C, 0, XYZW) | REL,
+            LOOPREG,
+    OP(29, 0),
+    OP(1, 2), DST(TEX, 0, 0xf), SRC(R, 0, XYZW),
+    OP(38, 1), SRC(I, 1, XYZW),
+        OP(2, 3), DST(R, 1, 0xf), SRC(R, 1, XYZW), SRC(C, 1, XYZW),
+    OP(39, 0),
+    OP(1, 2), DST(TEX, 1, 0xf), SRC(R, 1, XYZW),
+    OP(40, 1), SRC(B, 0, XXXX),
+        OP(1, 2), DST(TEX, 2, 0xf), SRC(C, 1, XYZW),
+    OP(42, 0),
+        OP(1, 2), DST(TEX, 2, 0xf), SRC(C, 2, XYZW),
+    OP(43, 0),
+    OP(40, 1), SRC(B, 1, XXXX),
+        OP(1, 2), DST(TEX, 3, 0xf), SRC(C, 1, XYZW),
+    OP(42, 0),
+        OP(1, 2), DST(TEX, 3, 0xf), SRC(C, 2, XYZW),
+    OP(43, 0),
+    OP(40, 1), SRC(B, 1, XXXX) | NOT,
+        OP(1, 2), DST(ATTR, 1, 0xf), SRC(C, 3, XYZW),
+    OP(43, 0),
+    OP(26, 2), SRC(L, 1, XXXX), SRC(B, 0, XXXX),
+    OP(26, 2), SRC(L, 2, XXXX), SRC(B, 1, XXXX),
+    OP(25, 1), SRC(L, 3, XXXX),
+    OP(1, 2), DST(RAST, 0, 0xf), SRC(V, 0, XYZW),
+    OP(28, 0),
+    OP(30, 1), SRC(L, 1, XXXX),
+        OP(1, 2), DST(TEX, 4, 0xf), SRC(C, 4, XYZW),
+    OP(28, 0),
+    OP(30, 1), SRC(L, 2, XXXX),
+        OP(1, 2), DST(TEX, 5, 0xf), SRC(C, 5, XYZW),
+    OP(28, 0),
+    OP(30, 1), SRC(L, 3, XXXX),
+        OP(1, 2), DST(TEX, 6, 0xf), SRC(C, 5, XYZW),
+    OP(28, 0),
+    END
+};
+
+static void test_vs20_flow(void)
+{
+    static const float c[6][4] = {
+        { 0.0f, 0.0f, 0.0f, 0.0f }, { 1.0f, 2.0f, 3.0f, 4.0f },
+        { 10.0f, 20.0f, 30.0f, 40.0f }, { 100.0f, 200.0f, 300.0f, 400.0f },
+        { 0.5f, 1.0f, 1.5f, 2.0f }, { -1.0f, -2.0f, -3.0f, -4.0f }
+    };
+
+    vs_inputs();
+    memset(&vs_ints, 0, sizeof(vs_ints));
+    vs_ints.i[1][0] = 2;
+    vs_compare("vs20 flow, b1 false", flow, COUNT(flow), c, 6u);
+    vs_ints.b[1] = 1u;
+    vs_ints.b[0] = 0u;
+    vs_ints.i[1][0] = 0;
+    vs_compare("vs20 flow, b1 true", flow, COUNT(flow), c, 6u);
+    memset(&vs_ints, 0, sizeof(vs_ints));
+}
+
 static void test_vs_refused(void)
 {
     struct v9x_vi_vs_desc desc;
     struct v9x_vi_vs_info info;
     v9x_u32 where = 0u;
-    static const v9x_u32 vs2[] = { VS(2, 0), END };
+    static const v9x_u32 vs3[] = { VS(3, 0), END };
 
+    /* A 3.0, and a 2.0 with its flow control left in. */
     memset(&desc, 0, sizeof(desc));
     memset(&program, 0, sizeof(program));
     program.inst = room;
-    program.room = 64u;
-    VCHECK(v9x_sm_parse(vs2, COUNT(vs2), &program, &where) == V9X_SM_OK);
+    program.room = 128u;
+    VCHECK(v9x_sm_parse(vs3, COUNT(vs3), &program, &where) == V9X_SM_OK);
+    VCHECK(v9x_vi_vs_build(code, V9X_VI_VS_WORDS_MAX, &program, &desc,
+                           &info) == V9X_STATUS_UNSUPPORTED);
+    VCHECK(v9x_sm_parse(flow, COUNT(flow), &program, &where) == V9X_SM_OK);
     VCHECK(v9x_vi_vs_build(code, V9X_VI_VS_WORDS_MAX, &program, &desc,
                            &info) == V9X_STATUS_UNSUPPORTED);
 }
@@ -358,6 +503,8 @@ unsigned int v9x_run_vi_vs_tests(void)
     test_vs_arithmetic();
     test_vs_scalar();
     test_vs_relative();
+    test_vs20_ops();
+    test_vs20_flow();
     test_vs_refused();
     printf("vi_vs: %s\n", vs_failures == 0u ? "all passed" : "FAILED");
     return vs_failures;

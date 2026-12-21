@@ -705,6 +705,8 @@ v9x_u32 v9x_vp_draw_ranges(const V9X_VP_DECL *decl,
 #define V9X_VP_OP_SETDECL           73u
 #define V9X_VP_OP_SETSTREAMSOURCE2  80u
 #define V9X_VP_OP_SETVSCONST        48u
+#define V9X_VP_OP_SETVSCONSTI       77u
+#define V9X_VP_OP_SETVSCONSTB       83u
 #define V9X_VP_OP_CREATEFUNC        74u
 #define V9X_VP_OP_DELETEFUNC        75u
 #define V9X_VP_OP_SETFUNC           76u
@@ -772,6 +774,13 @@ void v9x_vp_state_init(V9X_VP_STATE *state)
         state->vs_const[index][3] = 0u;
     }
     state->vs_const_version = 1u;
+    for (index = 0u; index < V9X_VP_VS_INTS; ++index) {
+        state->vs_int[index][0] = 0;
+        state->vs_int[index][1] = 0;
+        state->vs_int[index][2] = 0;
+        state->vs_int[index][3] = 0;
+        state->vs_bool[index] = 0u;
+    }
     v9x_d3d_tnl_init(&state->tnl);
     state->tnl_version = 1u;
     /* Direct3D's defaults: stage n reads set n, nothing transformed. */
@@ -999,6 +1008,53 @@ static v9x_u32 v9x_vp_set_consts(V9X_VP_STATE *state, v9x_u32 count,
         if (++state->vs_const_version == 0u) {
             ++state->vs_const_version;
         }
+    }
+    return V9X_VP_OK;
+}
+
+/* SETVERTEXSHADERCONSTI / B: entries of {register, count}, then count
+ * registers of four ints (16 bytes) or one BOOL (4 bytes) each, the
+ * pixel side's layout (d3d_core.c's v9x_d3d_ps9_set_ints_bools). */
+static v9x_u32 v9x_vp_set_ints_bools(V9X_VP_STATE *state, int ints,
+                                     v9x_u32 count, const v9x_u8 *payload,
+                                     v9x_u32 bytes)
+{
+    v9x_u32 size = ints ? 16u : 4u;
+    v9x_u32 at = 0u;
+    v9x_u32 entry;
+
+    for (entry = 0u; entry < count; ++entry) {
+        v9x_u32 reg;
+        v9x_u32 n;
+        v9x_u32 r;
+        v9x_u32 k;
+
+        if (at > bytes || bytes - at < V9X_VP_CONST_HEAD) {
+            ++state->refused;
+            return V9X_VP_INVALID;
+        }
+        reg = v9x_vp_read32(payload + at);
+        n = v9x_vp_read32(payload + at + 4u);
+        at += V9X_VP_CONST_HEAD;
+        if (n > (bytes - at) / size) {
+            ++state->refused;
+            return V9X_VP_INVALID;
+        }
+        for (r = 0u; r < n; ++r) {
+            if (reg + r >= V9X_VP_VS_INTS || reg + r < reg) {
+                break;
+            }
+            if (!ints) {
+                state->vs_bool[reg + r] =
+                    v9x_vp_read32(payload + at + 4u * r) != 0u ? 1u : 0u;
+                continue;
+            }
+            for (k = 0u; k < 4u; ++k) {
+                state->vs_int[reg + r][k] =
+                    (v9x_s32)v9x_vp_read32(payload + at + 16u * r + 4u * k);
+            }
+        }
+        at += size * n;
     }
     return V9X_VP_OK;
 }
@@ -1235,6 +1291,10 @@ v9x_u32 v9x_vp_record(V9X_VP_STATE *state, v9x_u32 op, v9x_u32 count,
         return v9x_vp_create_funcs(state, count, payload, bytes);
     case V9X_VP_OP_SETVSCONST:
         return v9x_vp_set_consts(state, count, payload, bytes);
+    case V9X_VP_OP_SETVSCONSTI:
+    case V9X_VP_OP_SETVSCONSTB:
+        return v9x_vp_set_ints_bools(state, op == V9X_VP_OP_SETVSCONSTI,
+                                     count, payload, bytes);
     case V9X_VP_OP_DELETEFUNC:
     case V9X_VP_OP_SETFUNC:
         size = 4u;
@@ -1407,7 +1467,7 @@ v9x_u32 v9x_vp_vs_inputs(const V9X_SM_PROGRAM *program,
     v9x_u32 e;
 
     if (program == 0 || decl == 0 || out == 0 || program->pixel != 0u ||
-        program->major != 1u) {
+        (program->major != 1u && program->major != 2u)) {
         return V9X_VP_UNSUPPORTED;
     }
     out->inputs = 0u;

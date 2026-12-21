@@ -536,6 +536,23 @@ static void test_vs_inputs(void)
     program.room = 8u;
     VCHECK(v9x_sm_parse(texcoord, 5u, &program, &where) == V9X_SM_OK);
     VCHECK(v9x_vp_vs_inputs(&program, &decl, &in) == V9X_VP_UNSUPPORTED);
+
+    /* A vs_2_0's dcl is matched the same way (its length field set). */
+    {
+        static const v9x_u32 vs20[] = {
+            0xfffe0200u,
+            0x0200001fu, 0x8000000au, 0x900f0003u,
+            0x0000ffffu
+        };
+
+        decl.elements[1].method = 0u;
+        memset(&program, 0, sizeof(program));
+        program.inst = room;
+        program.room = 8u;
+        VCHECK(v9x_sm_parse(vs20, 5u, &program, &where) == V9X_SM_OK);
+        VCHECK(v9x_vp_vs_inputs(&program, &decl, &in) == V9X_VP_OK);
+        VCHECK(in.inputs == 0x8u && in.offset[3] == 12u);
+    }
 }
 
 /* DX9 vertex shader functions and constants (74-76, 48): kept by
@@ -849,6 +866,30 @@ static void test_state_funcs(void)
     rec_used = 0u;
     put32(0u); put32(4u); put32(0u);
     VCHECK(v9x_vp_record(&vp_state, 48u, 1u, rec, rec_used) ==
+           V9X_VP_INVALID);
+
+    /* Integer constants (77): i1-i2 in one entry, then i15 and i16
+     * (dropped). Boolean (83): b0-b2 as 0, 5, 1: 5 is true. */
+    rec_used = 0u;
+    put32(1u); put32(2u);
+    for (i = 0u; i < 8u; ++i) {
+        put32(i + 1u);
+    }
+    put32(15u); put32(2u);
+    for (i = 0u; i < 8u; ++i) {
+        put32(0xffffffffu);
+    }
+    VCHECK(v9x_vp_record(&vp_state, 77u, 2u, rec, rec_used) == V9X_VP_OK);
+    VCHECK(vp_state.vs_int[1][0] == 1 && vp_state.vs_int[2][3] == 8);
+    VCHECK(vp_state.vs_int[15][2] == -1 && vp_state.vs_int[0][0] == 0);
+    rec_used = 0u;
+    put32(0u); put32(3u); put32(0u); put32(5u); put32(1u);
+    VCHECK(v9x_vp_record(&vp_state, 83u, 1u, rec, rec_used) == V9X_VP_OK);
+    VCHECK(vp_state.vs_bool[0] == 0u && vp_state.vs_bool[1] == 1u &&
+           vp_state.vs_bool[2] == 1u && vp_state.vs_bool[3] == 0u);
+    rec_used = 0u;
+    put32(0u); put32(4u); put32(1u);
+    VCHECK(v9x_vp_record(&vp_state, 83u, 1u, rec, rec_used) ==
            V9X_VP_INVALID);
 }
 
