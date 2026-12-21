@@ -309,8 +309,13 @@ static int v9x_d3d_handle_slot_ours(DWORD slot, DWORD pid)
 {
     const V9X_D3D_HANDLE_BLOCK *block = v9x_d3d_handle_tables[slot].block;
 
+    /* Only the mark and stamp are probed: the table is one allocation, so
+     * a first page that is this process's and carries this slot's stamp
+     * is the whole of it. Probing all of it (16,384 entries) walked every
+     * page on each lookup, several a draw: 16-20 % of a GCN draw on the
+     * t630 (docs\decisions\2026-12-21-gcn-per-draw-cost.md). */
     return v9x_d3d_handle_tables[slot].pid == pid && block != 0 &&
-           !IsBadWritePtr((void *)block, sizeof(*block)) &&
+           !IsBadWritePtr((void *)block, 2ul * sizeof(DWORD)) &&
            block->mark == V9X_D3D_HANDLE_MARK &&
            block->stamp == v9x_d3d_handle_tables[slot].stamp;
 }

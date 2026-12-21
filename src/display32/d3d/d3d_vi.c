@@ -1281,6 +1281,111 @@ static DWORD v9x_d3d_vi_arena_copy(const v9x_u32 *words, DWORD count,
     return gpu_low;
 }
 
+/*
+ * Shader code and constant tables copied into the arena, kept for the
+ * draws after: a pixel shader's code, its constants and the fetch VS were
+ * copied with every draw, the largest part of a draw's 20-31 us on the
+ * t630 (docs\decisions\2026-12-21-gcn-per-draw-cost.md), while a run of
+ * draws sends the same ones. A copy is used again only under the arena
+ * epoch it was made in (v9x_vi_cp_vertex_epoch says why).
+ *
+ * Shader code is known by where it is and the code generation: the
+ * caches that build it (the 1.x and 2.0 entries, the fetch VS slots)
+ * bump the generation before they write, so code at the same place under
+ * the same generation is the same code. The constant table is rebuilt in
+ * place every draw, so a host copy of its words is compared instead:
+ * comparing cached memory is cheaper than writing the arena. Code and
+ * tables over V9X_D3D_VI_REUSE_DWORDS are copied each time as before.
+ */
+#define V9X_D3D_VI_REUSE_SLOTS  6ul
+/* Covers the 3.0 table, V9X_VI_PS20_TABLE30_DWORDS (1,212). */
+#define V9X_D3D_VI_REUSE_DWORDS 1280ul
+
+typedef struct v9x_d3d_vi_reuse {
+    DWORD epoch;
+    DWORD count;
+    DWORD pad;
+    DWORD gpu_low;
+    /* Code: its source and generation; a table: 0, and its words. */
+    const v9x_u32 *source;
+    DWORD generation;
+    v9x_u32 words[V9X_D3D_VI_REUSE_DWORDS];
+} V9X_D3D_VI_REUSE;
+
+static V9X_D3D_VI_REUSE v9x_d3d_vi_reuse[V9X_D3D_VI_REUSE_SLOTS];
+static DWORD v9x_d3d_vi_reuse_next;
+static DWORD v9x_d3d_vi_code_generation;
+
+/* Whether slot holds words, count of them, copied under epoch with at
+ * least pad bytes after: as code at words (code), else word for word. */
+static int v9x_d3d_vi_reuse_matches(const V9X_D3D_VI_REUSE *slot,
+                                    const v9x_u32 *words, DWORD count,
+                                    DWORD pad, DWORD epoch, int code)
+{
+    DWORD index;
+
+    if (slot->gpu_low == 0ul || slot->epoch != epoch ||
+        slot->count != count || slot->pad < pad) {
+        return 0;
+    }
+    if (code) {
+        return slot->source == words &&
+               slot->generation == v9x_d3d_vi_code_generation;
+    }
+    if (slot->source != 0) {
+        return 0;
+    }
+    for (index = 0ul; index < count; ++index) {
+        if (slot->words[index] != words[index]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* v9x_d3d_vi_arena_copy, or the GPU low half of the same words copied
+ * earlier under this epoch; code says words is cached shader code. */
+static DWORD v9x_d3d_vi_arena_reuse(const v9x_u32 *words, DWORD count,
+                                    DWORD pad, int code)
+{
+    V9X_D3D_VI_REUSE *slot;
+    DWORD epoch = v9x_vi_cp_vertex_epoch();
+    DWORD gpu_low;
+    DWORD at;
+
+    if (count == 0ul || (!code && count > V9X_D3D_VI_REUSE_DWORDS)) {
+        return v9x_d3d_vi_arena_copy(words, count, pad);
+    }
+    for (at = 0ul; at < V9X_D3D_VI_REUSE_SLOTS; ++at) {
+        if (v9x_d3d_vi_reuse_matches(&v9x_d3d_vi_reuse[at], words, count,
+                                     pad, epoch, code)) {
+            return v9x_d3d_vi_reuse[at].gpu_low;
+        }
+    }
+
+    gpu_low = v9x_d3d_vi_arena_copy(words, count, pad);
+    /* A copy whose allocation moved the arena to another quarter may
+     * start in the one it left: not kept. */
+    if (gpu_low == 0ul || v9x_vi_cp_vertex_epoch() != epoch) {
+        return gpu_low;
+    }
+    slot = &v9x_d3d_vi_reuse[v9x_d3d_vi_reuse_next];
+    v9x_d3d_vi_reuse_next =
+        (v9x_d3d_vi_reuse_next + 1ul) % V9X_D3D_VI_REUSE_SLOTS;
+    slot->source = code ? words : 0;
+    slot->generation = v9x_d3d_vi_code_generation;
+    if (!code) {
+        for (at = 0ul; at < count; ++at) {
+            slot->words[at] = words[at];
+        }
+    }
+    slot->epoch = epoch;
+    slot->count = count;
+    slot->pad = pad;
+    slot->gpu_low = gpu_low;
+    return gpu_low;
+}
+
 /* bytes into the arena, read no further than the last: the runtime's
  * vertex and index buffers end where they end, and a dword copy of a
  * length not a multiple of four would read past one (step 3 of docs\
@@ -1740,6 +1845,8 @@ static V9X_D3D_VI_PS_ENTRY *v9x_d3d_vi_ps_entry(const V9X_R3D_SHADER *shader,
     v9x_d3d_vi_ps_next = (n + 1ul) % V9X_D3D_VI_PS_ENTRIES;
     entry = &v9x_d3d_vi_ps_cache[n];
     entry->program = 0;
+    /* Its code is about to change: arena copies of the old are not it. */
+    ++v9x_d3d_vi_code_generation;
     desc.cube = cubes;
     desc.projected = shader->env.projected;
     desc.unbound = unbound;
@@ -1922,11 +2029,12 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
     while (triangle_count != 0ul) {
         chunk = triangle_count > V9X_D3D_VI_PS_CHUNK ? V9X_D3D_VI_PS_CHUNK
                                                      : triangle_count;
-        ps_low = v9x_d3d_vi_arena_copy(entry->code, entry->words,
-                                       V9X_VI_CP_SHADER_PAD);
+        ps_low = v9x_d3d_vi_arena_reuse(entry->code, entry->words,
+                                        V9X_VI_CP_SHADER_PAD, 1);
         table_low = ps_low != 0ul
-                        ? v9x_d3d_vi_arena_copy(v9x_d3d_vi_ps_table,
-                                                V9X_VI_PS11_TABLE_DWORDS, 0ul)
+                        ? v9x_d3d_vi_arena_reuse(v9x_d3d_vi_ps_table,
+                                                 V9X_VI_PS11_TABLE_DWORDS, 0ul,
+                                                 0)
                         : 0ul;
         gpu_low = table_low != 0ul
                       ? v9x_d3d_vi_arena_copy(
@@ -2068,6 +2176,8 @@ static V9X_D3D_VI_PS9_ENTRY *v9x_d3d_vi_ps9_entry(
     v9x_d3d_vi_ps9_next = (n + 1ul) % V9X_D3D_VI_PS9_ENTRIES;
     entry = &v9x_d3d_vi_ps9_cache[n];
     entry->program = 0;
+    /* Its code, or the long buffer's, is about to change. */
+    ++v9x_d3d_vi_code_generation;
     desc.fog = fog;
     desc.unbound = unbound;
     desc.alpha_test = alpha_test;
@@ -2381,11 +2491,11 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
     while (triangle_count != 0ul) {
         chunk = triangle_count > V9X_D3D_VI_PS9_CHUNK ? V9X_D3D_VI_PS9_CHUNK
                                                       : triangle_count;
-        ps_low = v9x_d3d_vi_arena_copy(entry->at, entry->words,
-                                       V9X_VI_CP_SHADER_PAD);
+        ps_low = v9x_d3d_vi_arena_reuse(entry->at, entry->words,
+                                        V9X_VI_CP_SHADER_PAD, 1);
         table_low = ps_low != 0ul
-                        ? v9x_d3d_vi_arena_copy(v9x_d3d_vi_ps9_table,
-                                                entry->table_dwords, 0ul)
+                        ? v9x_d3d_vi_arena_reuse(v9x_d3d_vi_ps9_table,
+                                                 entry->table_dwords, 0ul, 0)
                         : 0ul;
         gpu_low = table_low != 0ul
                       ? v9x_d3d_vi_arena_copy(
@@ -2495,6 +2605,7 @@ static const V9X_D3D_VI_VSFETCH_SLOT *v9x_d3d_vi_vsfetch(
     v9x_d3d_vi_vsfetch_next =
         (v9x_d3d_vi_vsfetch_next + 1ul) % V9X_D3D_VI_VSFETCH_SLOTS;
     slot->words = 0ul;
+    ++v9x_d3d_vi_code_generation;
     slot->key = key;
     slot->words = v9x_vi_shader_vsfetch(&key, slot->code);
     return slot->words != 0ul ? slot : 0;
@@ -2567,15 +2678,15 @@ static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
         V9X_TIME_END(V9X_TIME_DECODE, started);
         return -1;
     }
-    ps_low = v9x_d3d_vi_arena_copy(entry->at, entry->words,
-                                   V9X_VI_CP_SHADER_PAD);
+    ps_low = v9x_d3d_vi_arena_reuse(entry->at, entry->words,
+                                    V9X_VI_CP_SHADER_PAD, 1);
     table_low = ps_low != 0ul
-                    ? v9x_d3d_vi_arena_copy(v9x_d3d_vi_ps9_table,
-                                            entry->table_dwords, 0ul)
+                    ? v9x_d3d_vi_arena_reuse(v9x_d3d_vi_ps9_table,
+                                             entry->table_dwords, 0ul, 0)
                     : 0ul;
     vs_low = table_low != 0ul
-                 ? v9x_d3d_vi_arena_copy(vs->code, vs->words,
-                                         V9X_VI_CP_SHADER_PAD)
+                 ? v9x_d3d_vi_arena_reuse(vs->code, vs->words,
+                                          V9X_VI_CP_SHADER_PAD, 1)
                  : 0ul;
     vertex_low = vs_low != 0ul
                      ? v9x_d3d_vi_arena_bytes(fetch->vertices,

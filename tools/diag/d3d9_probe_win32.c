@@ -5186,6 +5186,8 @@ static int d9_poolz9(D9_OBJECT *d3d, HWND window, UINT width, UINT height,
 #define D9_GT_HEIGHT       768u
 #define D9_GT_QUADS        30u
 #define D9_GT_SMALL_DRAWS  2000u
+/* The small-draw tests run this many times over ("/gputime:N" sets it). */
+static UINT d9_gt_scale = 1u;
 #define D9_GT_MADS         61u
 #define D9_FVF_XYZRHW_DIFFUSE 0x00000044ul
 #define D9_PT_TRIANGLESTRIP_GT 5ul
@@ -5448,8 +5450,10 @@ static void d9_gputime(D9_OBJECT *d3d, HWND window)
     d9_gt_use_list = 0u;
     d9_gt_run(device, fill, "FullFill", D9_GT_QUADS, full, 1u);
     d9_gt_run(device, alu, "FullAlu", D9_GT_QUADS, full, 1u);
-    d9_gt_run(device, fill, "SmallFill", D9_GT_SMALL_DRAWS, small, 64u);
-    d9_gt_run(device, alu, "SmallAlu", D9_GT_SMALL_DRAWS, small, 64u);
+    d9_gt_run(device, fill, "SmallFill", D9_GT_SMALL_DRAWS * d9_gt_scale,
+              small, 64u);
+    d9_gt_run(device, alu, "SmallAlu", D9_GT_SMALL_DRAWS * d9_gt_scale,
+              small, 64u);
 
     ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
     d9_release(alu);
@@ -5535,6 +5539,11 @@ void __stdcall V9xD3d9ProbeEntry(void)
             /* "/gputime": CPU against GPU time on known work. */
             if (line[0] == '/' && line[1] == 'g' && line[2] == 'p' &&
                 line[3] == 'u' && line[4] == 't') {
+                /* "/gputime:N" runs the small-draw tests 10 x N times
+                 * longer, enough samples for V9XPROF to split a draw. */
+                if (line[8] == ':' && line[9] >= '1' && line[9] <= '9') {
+                    d9_gt_scale = 10u * (UINT)(line[9] - '0');
+                }
                 d9_gputime(d3d, window);
                 d9_release(d3d);
                 DestroyWindow(window);

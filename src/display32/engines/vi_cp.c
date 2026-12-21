@@ -440,6 +440,11 @@ static DWORD v9x_vi_cp_part_current;
 static DWORD v9x_vi_cp_part_fence[V9X_VI_CP_VERTEX_PARTS];
 static int v9x_vi_cp_part_fenced[V9X_VI_CP_VERTEX_PARTS];
 static DWORD v9x_vi_cp_parts_closing;
+/* Counts every change of the quarter being written, and every reset:
+ * an arena copy made under one count is intact, and read only by
+ * batches the quarter's fence will cover, while the count is unchanged
+ * (v9x_vi_cp_vertex_epoch). */
+static DWORD v9x_vi_cp_epoch;
 /* Puts, for sampling the write pointer's readback (v9x_vi_cp_put). */
 #define V9X_VI_CP_WPTR_CHECK_EVERY 16ul
 static DWORD v9x_vi_cp_puts;
@@ -484,6 +489,7 @@ static void v9x_vi_cp_parts_reset(void)
     DWORD part;
 
     v9x_vi_cp_part_current = 0ul;
+    ++v9x_vi_cp_epoch;
     v9x_vi_cp_parts_closing = 0ul;
     for (part = 0ul; part < V9X_VI_CP_VERTEX_PARTS; ++part) {
         v9x_vi_cp_part_fenced[part] = 0;
@@ -1824,6 +1830,7 @@ int v9x_vi_cp_vertex_space(DWORD bytes, volatile DWORD **linear,
         }
         v9x_vi_cp_parts_closing |= 1ul << v9x_vi_cp_part_current;
         v9x_vi_cp_part_current = next;
+        ++v9x_vi_cp_epoch;
         /* A quarter written on an earlier lap: the next batch syncs the
          * shader caches (v9x_vi_cp_sync). */
         v9x_vi_cp_sync = 1;
@@ -1834,6 +1841,18 @@ int v9x_vi_cp_vertex_space(DWORD bytes, volatile DWORD **linear,
                v9x_vi_cp_vertex_at;
     v9x_vi_cp_vertex_at += rounded;
     return 1;
+}
+
+/*
+ * The arena's epoch: what was copied into it under one value may be
+ * read again by later batches while the value is unchanged. Not
+ * after: a quarter waits, before it is written again, only for the
+ * fence of the first batch submitted after it was left, which a later
+ * batch reading an old copy there would outlive.
+ */
+DWORD v9x_vi_cp_vertex_epoch(void)
+{
+    return v9x_vi_cp_epoch;
 }
 
 /* The heap's and the window's GPU address, from the SDMA engine's

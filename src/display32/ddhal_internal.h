@@ -1001,6 +1001,7 @@ int v9x_vi_cp_sync_due(void);
 int v9x_vi_cp_drain(int wait);
 int v9x_vi_cp_vertex_space(DWORD bytes, volatile DWORD **linear,
                            DWORD *gpu_low);
+DWORD v9x_vi_cp_vertex_epoch(void);
 int v9x_vi_cp_addresses(DWORD *high, DWORD *heap_low);
 DWORD v9x_vi_cp_shader_low(DWORD which);
 DWORD v9x_vi_cp_fence_low(void);
