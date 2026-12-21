@@ -1,0 +1,136 @@
+/*
+ * Hardware vertex processing's front end, the chip-neutral part (steps 1
+ * and 2 of docs\plans\ati-gcn-hardware-vertex-processing.md): a DirectX 9
+ * vertex declaration as the runtime sends it, and the bytes of each bound
+ * stream a draw can read, which the engine copies into its arena once per
+ * draw with no conversion (the bulk copy Michael chose on 2026-12-21, after
+ * Phase 0 found no route for the runtime's buffers into driver memory:
+ * docs\decisions\2026-12-21-gcn-hwvp-phase0-runtime.md).
+ *
+ * Pure, so the host tests hold it to the DDK's layouts
+ * (tests\host\test_d3d_vp.c). Nothing here knows a chip; the engine turns
+ * a declaration's types into its own fetch formats (vi_fetch.h on GCN).
+ */
+#ifndef VELOCITY9X_D3D_VP_H
+#define VELOCITY9X_D3D_VP_H
+
+#include "velocity9x/types.h"
+
+/* Streams a draw may read: what MaxStreams claims (Phase 0 claimed 16 and
+ * the runtime sent sixteen SETSTREAMSOURCE2 records for one binding). */
+#define V9X_VP_STREAMS  16u
+
+/* Elements a declaration may hold, D3DDECL_END not counted. MAXD3DDECL-
+ * LENGTH is 64 (d3d9types.h); no title Phase 0 saw used more than two. */
+#define V9X_VP_ELEMENTS 64u
+
+/* D3DDECLTYPE (d3d9types.h). UNUSED ends a declaration. */
+#define V9X_VP_TYPE_FLOAT1    0u
+#define V9X_VP_TYPE_FLOAT2    1u
+#define V9X_VP_TYPE_FLOAT3    2u
+#define V9X_VP_TYPE_FLOAT4    3u
+#define V9X_VP_TYPE_D3DCOLOR  4u
+#define V9X_VP_TYPE_UBYTE4    5u
+#define V9X_VP_TYPE_SHORT2    6u
+#define V9X_VP_TYPE_SHORT4    7u
+#define V9X_VP_TYPE_UBYTE4N   8u
+#define V9X_VP_TYPE_SHORT2N   9u
+#define V9X_VP_TYPE_SHORT4N   10u
+#define V9X_VP_TYPE_USHORT2N  11u
+#define V9X_VP_TYPE_USHORT4N  12u
+#define V9X_VP_TYPE_UDEC3     13u
+#define V9X_VP_TYPE_DEC3N     14u
+#define V9X_VP_TYPE_FLOAT16_2 15u
+#define V9X_VP_TYPE_FLOAT16_4 16u
+#define V9X_VP_TYPE_UNUSED    17u
+
+/* D3DDECLMETHOD_DEFAULT; the tessellator's methods are not claimed. */
+#define V9X_VP_METHOD_DEFAULT 0u
+
+/* D3DPRIMITIVETYPE. */
+#define V9X_VP_PRIM_POINTLIST     1u
+#define V9X_VP_PRIM_LINELIST      2u
+#define V9X_VP_PRIM_LINESTRIP     3u
+#define V9X_VP_PRIM_TRIANGLELIST  4u
+#define V9X_VP_PRIM_TRIANGLESTRIP 5u
+#define V9X_VP_PRIM_TRIANGLEFAN   6u
+
+/* One D3DVERTEXELEMENT9. */
+typedef struct v9x_vp_element {
+    v9x_u16 stream;
+    v9x_u16 offset;
+    v9x_u8 type;
+    v9x_u8 method;
+    v9x_u8 usage;
+    v9x_u8 usage_index;
+} V9X_VP_ELEMENT;
+
+typedef struct v9x_vp_decl {
+    v9x_u32 count;
+    V9X_VP_ELEMENT elements[V9X_VP_ELEMENTS];
+    /* Per stream: whether an element reads it, and the end of the last
+     * byte any element reads from a vertex's start (offset plus size). */
+    v9x_u32 streams_used;
+    v9x_u32 extent[V9X_VP_STREAMS];
+} V9X_VP_DECL;
+
+/* A stream as SETSTREAMSOURCE2 bound it: the buffer's size in bytes, the
+ * byte offset into it, and the stride (0 is legal in DirectX 9: every
+ * vertex reads the same bytes). */
+typedef struct v9x_vp_stream {
+    v9x_u32 bound;
+    v9x_u32 buffer_bytes;
+    v9x_u32 offset;
+    v9x_u32 stride;
+} V9X_VP_STREAM;
+
+/* What a draw reads from one stream: `bytes` from `from` in the buffer.
+ * The engine copies them to its arena and points the fetch at
+ * copy - bias_vertices * stride, so that vertex index i reads its own
+ * bytes, and bounds it at bias_vertices + vertices records. */
+typedef struct v9x_vp_range {
+    v9x_u32 used;
+    v9x_u32 from;
+    v9x_u32 bytes;
+    v9x_u32 bias_vertices;
+    v9x_u32 vertices;
+} V9X_VP_RANGE;
+
+/* Results. */
+#define V9X_VP_OK        0u
+#define V9X_VP_EMPTY     1u     /* nothing to draw */
+#define V9X_VP_INVALID   2u     /* malformed: refuse the record */
+#define V9X_VP_UNSUPPORTED 3u   /* well formed, not claimed here */
+#define V9X_VP_UNBOUND   4u     /* an element reads a stream not bound */
+#define V9X_VP_OUTSIDE   5u     /* the draw starts past a buffer's end */
+
+/* Bytes one element of `type` takes; 0 for UNUSED or an unknown type. */
+v9x_u32 v9x_vp_type_bytes(v9x_u32 type);
+
+/* CREATEVERTEXSHADERDECL's payload after the handle: a DWORD element
+ * count, then that many D3DVERTEXELEMENT9s (the count excludes
+ * D3DDECL_END; Phase 0's log: count 2, then two elements). */
+v9x_u32 v9x_vp_decl_parse(const v9x_u8 *payload, v9x_u32 bytes,
+                          V9X_VP_DECL *out);
+
+/* Vertices `primitives` of `type` take; 0 for an unknown type. */
+v9x_u32 v9x_vp_prim_vertices(v9x_u32 type, v9x_u32 primitives);
+
+/* The bytes each stream the declaration reads must supply for the
+ * vertices first .. first + vertices - 1. first is signed: an indexed
+ * draw's BaseVertexIndex may be negative, with MinIndex making up for it
+ * (first is their sum). A range past a buffer's end is cut to it: the
+ * fetch's bound reads zeros beyond, where Direct3D leaves the result
+ * undefined. */
+v9x_u32 v9x_vp_draw_ranges(const V9X_VP_DECL *decl,
+                           const V9X_VP_STREAM streams[V9X_VP_STREAMS],
+                           v9x_s32 first, v9x_u32 vertices,
+                           V9X_VP_RANGE ranges[V9X_VP_STREAMS]);
+
+/* The bytes of an index buffer an indexed draw reads: indices from
+ * start_index, index_bytes (2 or 4) each. */
+v9x_u32 v9x_vp_index_range(v9x_u32 buffer_bytes, v9x_u32 index_bytes,
+                           v9x_u32 start_index, v9x_u32 indices,
+                           v9x_u32 *from, v9x_u32 *bytes);
+
+#endif

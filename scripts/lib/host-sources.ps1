@@ -437,6 +437,12 @@ function Get-V9xHostSourceNames {
         # The Direct3D 7 T&L device's front end.
         'src\display32\d3d\d3d_tnl.c',
         'tests\host\test_d3d_tnl.c',
+        # Hardware vertex processing's chip-neutral front end.
+        'src\display32\d3d\d3d_vp.c',
+        'tests\host\test_d3d_vp.c',
+        # GCN vertex fetch: declaration types to buffer resource words.
+        'src\chipsets\ati\vi\vi_fetch.c',
+        'tests\host\test_vi_fetch.c',
         # Which D3D engine serves the chip, at publish time and every call.
         'src\display32\d3d\d3d_select.c',
         'tests\host\test_d3d_select.c',

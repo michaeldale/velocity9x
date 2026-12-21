@@ -5,8 +5,11 @@ Status: proposed 2026-12-21. Phase 0 measured the same day
 DX9 runtime creates a hardware vertex device under the claimed caps and
 sends declarations, vs_1_1 tokens, constants, sixteen streams and
 untransformed fixed-function draws as assumed. How its buffers get into
-driver memory is not found, so step 1 has two routes to choose from.
-Nothing on main is built. Claims about the tree cite
+driver memory is not found. Michael chose the bulk copy for step 1 the
+same day. The first slice is on main: the chip-neutral declarations and
+per-draw stream ranges (`d3d_vp.c`) and the GCN fetch word table
+(`vi_fetch.c`), both pure and host-tested, neither wired into the HAL
+yet. Claims about the tree cite
 files at `76f7bc5a`. Claims about the hardware or the runtime that nothing
 here has measured are marked **unmeasured**. Five decisions are owed
 (end of the plan).
@@ -218,22 +221,31 @@ V9XD9, a new V9XD8 probe and 3DMark03 under the DX9 debug runtime
 
 Output: a record listing each, which may change steps 1-3.
 
-### 1. Vertex and index buffers in video memory
+### 1. Vertex and index buffers: a bulk copy per draw
 
-- The execute-buffer callbacks place a buffer the runtime asks for in
-  video memory in the engine's heap, 256-byte aligned. They place none
-  when the device processes vertices in software: the runtime reads those
-  on the CPU, and uncached reads of the window are slow (DirectDraw's
-  measured 25.7 MB/s on Gen3, `video-acceleration.md`).
-- **Renaming.** A DISCARD Lock of a buffer the GPU may still read moves
-  it to a new region from a per-buffer ring and retires the old one on its
-  fence. NOOVERWRITE returns the same pointer without waiting. A plain
-  Lock waits on the buffer's last fence. Fences come from `vi_cp.c`.
-- **Budget.** Buffers share the heap with textures (128 MiB on the
-  Carrizo since 2026-12-20, 236 MiB on the Cezanne). A buffer that does
-  not fit is created in system memory. Its draws then go through the
-  arena copy as today, as one bulk copy, not a conversion.
-- Host test: the renaming ring and its fence bookkeeping.
+Phase 0 found no route for the runtime's buffers into driver memory
+([record](../decisions/2026-12-21-gcn-hwvp-phase0-runtime.md)). Michael
+chose the bulk copy first (2026-12-21); driver-allocated buffers are a
+later replacement, if a route is found.
+
+- Each draw copies, per bound stream, the byte range its vertices can
+  reference into the arena, as one copy with no conversion. For
+  DRAWPRIMITIVE that is `start` to `start + vertices`. For
+  DRAWINDEXEDPRIMITIVE it is `BaseVertex + MinIndex` for `NumVertices`.
+  In both, the range is widened to cover each element the declaration
+  places in that stream (offset plus size), and clipped to the buffer.
+  The indices used are copied the same way.
+- The V# for each stream then names the copy: base, the application's
+  own stride, and a record count from the copied range. The GPU fetches
+  in the application's layout, so the CPU converts nothing.
+- A range larger than an arena quarter (512 KiB) is split at primitive
+  boundaries, or declined to the CPU path if it cannot be.
+- Host test: the per-stream ranges for list, strip and indexed draws,
+  with base vertex, negative bases, element extents past the stride, and
+  ranges that run past the buffer.
+- **Still on the table:** buffers in video memory with DISCARD renaming
+  (the first version of this step), if the 9x path for driver-allocated
+  buffers is found.
 
 ### 2. Streams and declarations as the application gave them
 

@@ -269,6 +269,14 @@ unsigned int v9x_run_d3d_svga_ps_tests(void);
 /* tests\host\test_d3d_tnl.c: the Direct3D 7 T&L device's front end. */
 unsigned int v9x_run_d3d_tnl_tests(void);
 
+/* tests\host\test_d3d_vp.c: hardware vertex processing's declarations
+ * and per-draw stream ranges. */
+unsigned int v9x_run_d3d_vp_tests(void);
+
+/* tests\host\test_vi_fetch.c: GCN declaration types to buffer resource
+ * word 3. */
+unsigned int v9x_run_vi_fetch_tests(void);
+
 /* tests\host\test_d3d_select.c: the fail-closed D3D engine selector for
  * every engine type, validity and the software override. */
 unsigned int v9x_run_d3d_select_tests(void);
@@ -1755,6 +1763,8 @@ int main(int argc, char **argv)
     failures += v9x_run_d3d_svga_map_tests();
     failures += v9x_run_d3d_svga_ps_tests();
     failures += v9x_run_d3d_tnl_tests();
+    failures += v9x_run_d3d_vp_tests();
+    failures += v9x_run_vi_fetch_tests();
     failures += v9x_run_d3d_select_tests();
     failures += v9x_run_d3d_mach64_map_tests();
     failures += v9x_run_d3d_sis6326_map_tests();
