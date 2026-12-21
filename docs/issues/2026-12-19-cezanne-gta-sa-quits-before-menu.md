@@ -548,3 +548,125 @@ in front of distant geometry, is what GTA's lower sky band would look
 like drawn in front of the world instead of behind it (a depth test or
 an order the driver changes). The draw that makes the band is not
 identified.
+
+## Boot 271: depth grabs; the band is not corrupt depth tiles
+
+The 1.10.0 build (bd23174e grab) with `V9XTRACE -grab:900x5`, owner
+playing at 1920x1440. Five colour frames and five depth buffers
+(`SW_4KB_Z`, D24S8, cut at 8 MiB = the first 1088 rows), decoded with
+`tools/diag/zgrab.py`.
+[Frame 2](../probe/cezanne-gta-sa-2026-12-19/boot271-zgrab/frame2-960.png)
+and [frame 3](../probe/cezanne-gta-sa-2026-12-19/boot271-zgrab/frame3-960.png)
+show the fault; frame 4 looks at the ground and is clean.
+
+- The untiling is right: frame 4's depth
+  ([image](../probe/cezanne-gta-sa-2026-12-19/boot271-zgrab/frame4-depth-960.png))
+  is a smooth ground plane with CJ's silhouette where the colour frame
+  has him. No cell has bits 31:24 set.
+- Frame 3: two edges cross the full width at rows 339 and 618, at
+  x=1100, 1500 and 1800 alike. Neither is a multiple of 8 or 32. Below
+  339 the colour turns to flat sky colour and the depth to a smooth
+  plane, FD790D at row 339 to FD7A8D at row 393, rising slowly with x
+  (0.9901 of full scale). The distant scenery beside it holds FF79xx
+  (0.998). Something nearly screen-parallel wrote depth in front of the
+  far scenery there; the near hill on the left (FAxxxx) still covers it.
+- Frame 2: the cream patches carry one constant depth, FFFB4B, while
+  the scenery around them holds FFD0xx-FFD9xx, nearer. There the far
+  scenery is missing, not hidden: what shows is the background, at a
+  depth the scenery would have passed.
+
+Killed: corrupt depth tiles. The edges fall on arbitrary rows and the
+values inside the band are smooth planes, not garbage. Open, not
+distinguished by these grabs: a far-plane polygon drawn at the wrong
+depth (frame 3) and far geometry not drawn at all in screen-row bands
+(frame 2) may be one fault or two. Next: a draw capture of one faulty
+frame, to find the primitive that writes FD79xx and what its vertices
+carry.
+
+## Boot 275: the sky writes the band's depth
+
+48d6a318 logs each frame's DDI 8/9 draws beside the grab
+(`V9XDRAW<n>.BIN`, `tools/diag/drawlog.py`). Eight grabs, 650 to 1435
+draws a frame, all kept.
+
+- Draws 17-19 of every in-game frame are the sky background: FVF 144h
+  (XYZRHW, diffuse, one texture), fixed function, a list of six
+  triangles and two fans, together covering the whole screen, depth
+  0.989-0.991. States ZENABLE 1, ZWRITE 1, ZFUNC 8 (ALWAYS), blending
+  on. Draws 20-22 (sun, clouds) the same at 0.9997-1.0.
+- The far world after it: FVF 21C4h at 0.9996-0.99999, ZFUNC 4
+  (LESSEQUAL). Against the sky's 0.990 each of those fails.
+- The states are tracked: hundreds of draws a frame log ZWRITE 0. GTA
+  asks for the sky's depth write.
+
+So with nothing between them the sky would hide every far object on
+screen, not bands. Something clears depth between the sky and the
+world, and in some strips of the sky that clear loses. The boot's
+counters fit a depth clear every frame: 14512 Clear2 calls, 7002 of
+them with colour, none refused, none through the plain-depth engine
+path (`Dp2Clear2EngineDepth=0`): GTA's D24S8 clears go through
+`v9x_hal_depth_stencil_fill`, which the Cezanne draws on the CP
+(`v9x_d3d_vi_depth_fill`). Not measured yet: where that clear sits in
+the frame. 6ce42a67 logs each Clear2 in sequence.
+
+## Boot 276: no clear between the sky and the world
+
+With 6ce42a67, all seven in-game frames run the same way: a full-screen
+depth and stencil clear to 1.0, then the sky (records 19-22), then the
+world. Nothing clears depth after the sky. The killed hypothesis: a
+depth clear racing the sky's draws.
+
+Frame 5 (station, train) shows the fault: sky-coloured holes with hard
+edges behind the station building. Its depth: 0.99039 in the holes,
+the sky's value; the left building, at 0.9901-0.9908 by its draw
+(record 614), shows and holds about the same; the far objects drawn over
+the hole (records 316-317 and others, 0.9998-0.9999, LESSEQUAL) are
+missing. So the driver does what the logged states say: everything
+farther than the sky's 0.990 fails against it. With a usual projection
+0.990 is a few metres from the camera, so on hardware where GTA looks
+right the sky cannot both write and test at those states and that
+depth. Unexplained: what differs. 3a398e80 and the next build log the
+sky's vertices, every render state and every VIEWPORTINFO and ZRANGE in
+sequence.
+
+## Boot 277: the target switch turns depth on
+
+With d6ac384e (render states in sequence), all six in-game frames:
+each frame ends with ZWRITEENABLE 0, ZENABLE 0, ZFUNC ALWAYS (the
+HUD), and GTA sends no depth state again until after the sky. Between,
+it renders to texture targets with no depth and switches back to the
+back buffer with its D24S8. The draws on the texture targets log 0/0,
+the sky 1/1. `v9x_d3d_set_target_lcl` applies the DDK's DX5
+SetRenderTarget rule (a depth surface attached turns depth test and
+write on); at DDI 8 the runtime owns both states and a target switch
+changes neither.
+
+Fixed in eacec512: `v9x_d3d_ddi7_set_target` keeps ZENABLE and
+ZWRITEENABLE for a DDI 8 context, and `v9x_d3d_describe_draw` drops
+depth test and write when no depth surface is bound. e6981c5f does the
+same in the DX6 `V9xD3dSetRenderTarget` callback and logs every
+binding.
+
+## Boots 278-279: fixed
+
+- Boot 278 (eacec512): the owner, "YESSSSSSS", "It's fully working",
+  "Even Inside houses": the indoor blackness of boot 271 is gone too
+  ([cutscene](../probe/cezanne-gta-sa-2026-12-19/boot279-fixed/boot278-indoor-cutscene-960.png)).
+  Grabs 1, 2, 3 and 5 draw the sky at 0/0. Grab 7, at night, still drew
+  it at 1/1 with holes
+  ([frame](../probe/cezanne-gta-sa-2026-12-19/boot279-fixed/boot278-night-holes-960.png))
+  after the same records as grab 5; nothing logged sets ZENABLE there.
+  Not explained.
+- Boot 279 (e6981c5f), two runs: every sky of eleven in-game frames at
+  0/0, every binding through the DP2 records, none through the callback.
+  So the callback is not what grab 7 took; the cause of grab 7 is not
+  found and did not recur. The night run's pictures are whole at night
+  ([02:01](../probe/cezanne-gta-sa-2026-12-19/boot279-fixed/night-0201-960.png))
+  and at dawn
+  ([05:37](../probe/cezanne-gta-sa-2026-12-19/boot279-fixed/dawn-0537-960.png)).
+
+Left open from the owner (chat, 2026-12-21): the radar glitches
+sometimes on entering a house ("a heisenbug"); not looked at. Their
+list for other programs: ATI3DCIF, OpenGL and Glide untested; no
+256-colour modes (Anno 1602); sound on one output only, none on HDMI or
+the second output; Moorfrosch slow and crashing; Settlers IV.

@@ -162,6 +162,13 @@ static const BYTE v9x_guid_get_driver_info2[16] = {
 static V9X_D3D_PARSE_UNKNOWN_FN v9x_d3d_parse_unknown;
 
 static V9X_D3D_CONTEXT v9x_d3d_contexts[V9X_D3D_CONTEXT_COUNT];
+/* The depth grab's fallback (v9x_d3d_frame_grab_depth): the last depth
+ * surface any context bound, and the process that bound it. GTA SA draws
+ * its last full-screen passes with no depth surface, so at the flip its
+ * context holds none (M-VEYK4N boot 271: five frames grabbed, no depth).
+ * HAL statics are shared by every process; the pid keeps another's out. */
+static V9X_DD_SURFACE_LCL *v9x_d3d_grab_depth_surface;
+static DWORD v9x_d3d_grab_depth_pid;
 /* The HAL's data section is shared. An opt-in belongs to a particular
  * context slot, not to the last process that happened to open DirectDraw. */
 static int v9x_d3d_logo_enabled[V9X_D3D_CONTEXT_COUNT];
@@ -917,6 +924,382 @@ int v9x_d3d_depth_tiled(void)
 #define V9X_D3D_ZGRAB_MAX_BYTES    0x00800000ul
 
 /*
+ * The frame grab's draw half (diagnostic, same record): GTA SA's band holds
+ * a depth plane at FD79xx in front of far scenery at FF79xx (M-VEYK4N boot
+ * 271). With software vertex processing every draw arrives transformed, so
+ * each draw's depth range and screen rectangle name the one that wrote it.
+ * Recorded only while a grab is armed, the first V9X_D3D_DRAWLOG_ENTRIES
+ * draws after each flip; the grab writes the frame it shows. HAL statics
+ * are shared by every process, so each record carries its process.
+ */
+#define V9X_D3D_DRAWLOG_ENTRIES 4096u
+#define V9X_D3D_DRAWLOG_WORDS   16u
+#define V9X_D3D_DRAWLOG_MAGIC   0x57415244ul  /* "DRAW" */
+#define V9X_D3D_DRAWLOG_HEADER_WORDS 8u
+/* Vertices one record reads at most; the rest of a draw is not scanned. */
+#define V9X_D3D_DRAWLOG_SCAN_MAX 65536ul
+
+static DWORD v9x_d3d_drawlog[V9X_D3D_DRAWLOG_ENTRIES][V9X_D3D_DRAWLOG_WORDS];
+static DWORD v9x_d3d_drawlog_seq;
+/* Draws seen after flip v9x_d3d_drawlog_seq; may exceed the entries. */
+static DWORD v9x_d3d_drawlog_seen;
+/*
+ * The first V9X_D3D_DRAWLOG_VERT_DRAWS records' vertices as the draw uses
+ * them (x, y, z, rhw float bits, up to V9X_D3D_DRAWLOG_VERT_MAX each),
+ * written after the records: GTA's sky (records 19-22 on boot 276) covers
+ * the screen by its ranges, yet far scenery shows outside the band, so
+ * where its triangles fall needs the corners themselves.
+ */
+#define V9X_D3D_DRAWLOG_VERT_DRAWS 128u
+#define V9X_D3D_DRAWLOG_VERT_MAX   64u
+static DWORD v9x_d3d_drawlog_verts[V9X_D3D_DRAWLOG_VERT_DRAWS]
+                                  [V9X_D3D_DRAWLOG_VERT_MAX * 4u];
+
+/* The state record being filled (v9x_d3d_drawlog_state), 0 when the last
+ * record taken was of another kind. */
+static DWORD *v9x_d3d_drawlog_states;
+
+/* A float's bits as an unsigned key that sorts as the float does. */
+static DWORD v9x_d3d_drawlog_key(DWORD bits)
+{
+    if ((bits & 0x80000000ul) != 0ul) {
+        return ~bits;
+    }
+    return bits | 0x80000000ul;
+}
+
+static void v9x_d3d_drawlog_extend(DWORD *record, DWORD at, DWORD bits)
+{
+    if (v9x_d3d_drawlog_key(bits) < v9x_d3d_drawlog_key(record[at])) {
+        record[at] = bits;
+    }
+    if (v9x_d3d_drawlog_key(bits) > v9x_d3d_drawlog_key(record[at + 1u])) {
+        record[at + 1u] = bits;
+    }
+}
+
+/* The vertices a draw of count primitives uses (Direct3D's own counts). */
+static DWORD v9x_d3d_drawlog_vertices(DWORD primitive, DWORD count)
+{
+    switch (primitive) {
+    case V9X_D3DPT_POINTLIST:
+        return count;
+    case V9X_D3DPT_LINELIST:
+        return count * 2ul;
+    case V9X_D3DPT_LINESTRIP:
+        return count + 1ul;
+    case V9X_D3DPT_TRIANGLELIST:
+        return count * 3ul;
+    default:
+        return count + 2ul;
+    }
+}
+
+/*
+ * One record: 0 the flip it follows; 1 op | path << 8 | primitive << 16
+ * (path 0 fixed function, 1 a 1.x shader or the stages' own program, 2 a
+ * 2.0 shader); 2 primitives;
+ * 3 vertices read; 4 FVF; 5 pixel shader handle; 6 ZENABLE | ZWRITE << 8 |
+ * ZFUNC << 16 | ALPHABLENDENABLE << 24; 7 SRCBLEND | DESTBLEND << 16;
+ * 8-13 float bits of z min, z max, x min, x max, y min, y max; 14 the
+ * target's offset; 15 the depth's offset, FFFFFFFF with none. The
+ * position is the first four floats of a transformed vertex.
+ */
+/* The next record of the frame, with the fields every kind shares set
+ * (0, 6, 7, 14, 15, the ranges empty); 0 when no grab is armed or the
+ * frame's records are full. */
+static DWORD *v9x_d3d_drawlog_slot(const V9X_D3D_CONTEXT *context)
+{
+    DWORD *record;
+    DWORD seq;
+    DWORD k;
+
+    if (v9x_hal == 0 || v9x_hal->d3d_diagnostics.frame_grab_remaining == 0ul) {
+        return 0;
+    }
+    seq = v9x_present_sequence();
+    if (seq != v9x_d3d_drawlog_seq) {
+        v9x_d3d_drawlog_seq = seq;
+        v9x_d3d_drawlog_seen = 0ul;
+    }
+    if (v9x_d3d_drawlog_seen++ >= V9X_D3D_DRAWLOG_ENTRIES) {
+        return 0;
+    }
+    record = v9x_d3d_drawlog[v9x_d3d_drawlog_seen - 1ul];
+    for (k = 0u; k < V9X_D3D_DRAWLOG_WORDS; ++k) {
+        record[k] = 0ul;
+    }
+    v9x_d3d_drawlog_states = 0;
+    record[0] = seq;
+    record[6] = (context->z_enable & 0xfful) |
+                ((context->z_write & 0xfful) << 8) |
+                ((context->z_func & 0xfful) << 16) |
+                ((context->alpha_blend_enable & 0xfful) << 24);
+    record[7] = (context->src_blend & 0xfffful) |
+                ((context->dest_blend & 0xfffful) << 16);
+    /* Empty ranges: min above max, so the first vertex sets both. */
+    for (k = 8u; k < 14u; k += 2u) {
+        record[k] = 0x7f800000ul;
+        record[k + 1u] = 0xff800000ul;
+    }
+    record[14] = context->target_offset;
+    record[15] = context->zbuffer != 0 ? context->depth_offset : 0xfffffffful;
+    return record;
+}
+
+/*
+ * A Clear2 in the frame's sequence, so its place among the draws shows:
+ * 1 V9X_D3D_DRAWLOG_CLEAR | flags << 8 (D3DCLEAR_*); 2 rectangles; 4 the
+ * colour; 5 the stencil value; 8 and 9 the depth value's float bits; 10-13
+ * the rectangles' union as floats. The caller has saved the FPU.
+ */
+#define V9X_D3D_DRAWLOG_CLEAR 0xfful
+
+static void v9x_d3d_drawlog_clear(const V9X_D3D_CONTEXT *context,
+                                  const V9X_D3DHAL_CLEAR2DATA *data)
+{
+    DWORD *record = v9x_d3d_drawlog_slot(context);
+    LONG box[4];
+    float edge;
+    DWORD r;
+    DWORD k;
+
+    if (record == 0) {
+        return;
+    }
+    record[1] = V9X_D3D_DRAWLOG_CLEAR | ((data->dwFlags & 0xfful) << 8);
+    record[2] = data->dwNumRects;
+    record[4] = data->dwFillColor;
+    record[5] = data->dwFillStencil;
+    record[8] = *(const DWORD *)&data->dvFillDepth;
+    record[9] = record[8];
+    if (data->dwNumRects == 0ul) {
+        return;
+    }
+    box[0] = data->lpRects[0].x1;
+    box[1] = data->lpRects[0].y1;
+    box[2] = data->lpRects[0].x2;
+    box[3] = data->lpRects[0].y2;
+    for (r = 1ul; r < data->dwNumRects; ++r) {
+        const V9X_D3DRECT *rect = &data->lpRects[r];
+
+        box[0] = rect->x1 < box[0] ? rect->x1 : box[0];
+        box[1] = rect->y1 < box[1] ? rect->y1 : box[1];
+        box[2] = rect->x2 > box[2] ? rect->x2 : box[2];
+        box[3] = rect->y2 > box[3] ? rect->y2 : box[3];
+    }
+    /* x1, x2, y1, y2 into the x and y range fields. */
+    for (k = 0u; k < 4u; ++k) {
+        edge = (float)box[k == 0u ? 0 : (k == 1u ? 2 : (k == 2u ? 1 : 3))];
+        record[10u + k] = *(const DWORD *)&edge;
+    }
+}
+
+/*
+ * Render states in the frame's sequence: 1 V9X_D3D_DRAWLOG_STATE | pairs
+ * << 8; 2-13 up to six state, value pairs, consecutive states sharing a
+ * record. GTA's sky draws with ZWRITE on and ZFUNC ALWAYS at depth 0.990,
+ * which hides every far object after it; what the runtime sent around it
+ * is the evidence.
+ */
+#define V9X_D3D_DRAWLOG_STATE     0xfeul
+#define V9X_D3D_DRAWLOG_STATE_MAX 6ul
+
+static void v9x_d3d_drawlog_state(const V9X_D3D_CONTEXT *context,
+                                  DWORD state, DWORD value)
+{
+    DWORD *record = v9x_d3d_drawlog_states;
+    DWORD pairs;
+
+    if (record == 0 ||
+        ((record[1] >> 8) & 0xfful) >= V9X_D3D_DRAWLOG_STATE_MAX ||
+        record[0] != v9x_present_sequence()) {
+        record = v9x_d3d_drawlog_slot(context);
+        if (record == 0) {
+            return;
+        }
+        record[1] = V9X_D3D_DRAWLOG_STATE;
+        v9x_d3d_drawlog_states = record;
+    }
+    pairs = (record[1] >> 8) & 0xfful;
+    record[2ul + pairs * 2ul] = state;
+    record[3ul + pairs * 2ul] = value;
+    record[1] = V9X_D3D_DRAWLOG_STATE | ((pairs + 1ul) << 8);
+}
+
+/*
+ * VIEWPORTINFO (x, y, width, height into 2-5) or ZRANGE (MinZ, MaxZ float
+ * bits into 8 and 9) in the frame's sequence: 1 V9X_D3D_DRAWLOG_VIEW | op
+ * << 8.
+ */
+#define V9X_D3D_DRAWLOG_VIEW 0xfdul
+
+static void v9x_d3d_drawlog_view(const V9X_D3D_CONTEXT *context, v9x_u32 op,
+                                 const DWORD *words, DWORD count)
+{
+    DWORD *record;
+    const DWORD *last;
+    DWORD k;
+
+    if (count == 0ul) {
+        return;
+    }
+    record = v9x_d3d_drawlog_slot(context);
+    if (record == 0) {
+        return;
+    }
+    record[1] = V9X_D3D_DRAWLOG_VIEW | ((op & 0xfful) << 8);
+    if (op == V9X_DP2OP_ZRANGE) {
+        last = words + (count - 1ul) * 2ul;
+        record[8] = last[0];
+        record[9] = last[1];
+        return;
+    }
+    last = words + (count - 1ul) * 4ul;
+    for (k = 0ul; k < 4ul; ++k) {
+        record[2ul + k] = last[k];
+    }
+}
+
+/*
+ * A target binding in the frame's sequence: 1 V9X_D3D_DRAWLOG_TARGET |
+ * route << 8 (1 the DP2 records, 2 the SetRenderTarget callback); 2 the
+ * context's DDI 8 flag; 3 ZENABLE | ZWRITEENABLE << 8 before the binding;
+ * 6 the same field after it, as every record's; 14 and 15 the new target
+ * and depth. GTA's sky still drew with depth on in one frame of boot 278
+ * after the DP2 route kept the states; which route bound that frame's
+ * target is the question.
+ */
+#define V9X_D3D_DRAWLOG_TARGET          0xfcul
+#define V9X_D3D_DRAWLOG_TARGET_DP2      1ul
+#define V9X_D3D_DRAWLOG_TARGET_CALLBACK 2ul
+
+static void v9x_d3d_drawlog_target(const V9X_D3D_CONTEXT *context,
+                                   DWORD route, DWORD z_enable, DWORD z_write)
+{
+    DWORD *record = v9x_d3d_drawlog_slot(context);
+
+    if (record == 0) {
+        return;
+    }
+    record[1] = V9X_D3D_DRAWLOG_TARGET | (route << 8);
+    record[2] = context->ddi8;
+    record[3] = (z_enable & 0xfful) | ((z_write & 0xfful) << 8);
+}
+
+static void v9x_d3d_drawlog_record(const V9X_D3D_CONTEXT *context,
+                                   v9x_u32 op, DWORD path,
+                                   const V9X_DP2_DRAW *draw)
+{
+    DWORD *record = v9x_d3d_drawlog_slot(context);
+    DWORD slot = v9x_d3d_drawlog_seen - 1ul;
+    DWORD wanted;
+    DWORD read = 0ul;
+    DWORD k;
+
+    if (record == 0) {
+        return;
+    }
+    record[1] = (op & 0xfful) | (path << 8) | ((draw->primitive & 0xfful) << 16);
+    record[2] = draw->count;
+    record[4] = context->ddi8_fvf;
+    record[5] = context->ddi8_ps;
+
+    wanted = v9x_d3d_drawlog_vertices(draw->primitive, draw->count);
+    if (wanted > V9X_D3D_DRAWLOG_SCAN_MAX) {
+        wanted = V9X_D3D_DRAWLOG_SCAN_MAX;
+    }
+    for (k = 0ul; k < wanted; ++k) {
+        DWORD vertex;
+        const DWORD *position;
+
+        if (draw->indices != 0) {
+            DWORD at = draw->first + k;
+            v9x_s32 index;
+
+            if (at >= draw->index_count) {
+                break;
+            }
+            index = draw->index_bytes == 4ul
+                ? (v9x_s32)((const v9x_u32 *)draw->indices)[at]
+                : (v9x_s32)((const v9x_u16 *)draw->indices)[at];
+            index += draw->base;
+            if (index < 0l) {
+                continue;
+            }
+            vertex = (DWORD)index;
+        } else {
+            vertex = draw->first + k;
+        }
+        if (vertex >= draw->vertex_count) {
+            continue;
+        }
+        position = (const DWORD *)(draw->vertices +
+                                   vertex * draw->vertex_stride);
+        v9x_d3d_drawlog_extend(record, 8u, position[2]);
+        v9x_d3d_drawlog_extend(record, 10u, position[0]);
+        v9x_d3d_drawlog_extend(record, 12u, position[1]);
+        if (slot < V9X_D3D_DRAWLOG_VERT_DRAWS &&
+            read < V9X_D3D_DRAWLOG_VERT_MAX) {
+            DWORD *corner = &v9x_d3d_drawlog_verts[slot][read * 4ul];
+
+            corner[0] = position[0];
+            corner[1] = position[1];
+            corner[2] = position[2];
+            corner[3] = position[3];
+        }
+        ++read;
+    }
+    record[3] = read;
+}
+
+/* The grabbed frame's draws: those recorded after the flip before this
+ * one, when the log holds that frame. */
+static void v9x_d3d_frame_grab_draws(DWORD index)
+{
+    char path[] = V9X_DIAG_DRAWLOG_BIN;
+    DWORD header[V9X_D3D_DRAWLOG_HEADER_WORDS];
+    DWORD frame = v9x_present_sequence() - 1ul;
+    DWORD kept;
+    DWORD written = 0ul;
+    HANDLE file;
+
+    if (v9x_d3d_drawlog_seq != frame) {
+        v9x_d3d_ddi7_log("drawlog-none", index, frame, v9x_d3d_drawlog_seq,
+                         0ul);
+        return;
+    }
+    kept = v9x_d3d_drawlog_seen < V9X_D3D_DRAWLOG_ENTRIES
+        ? v9x_d3d_drawlog_seen : V9X_D3D_DRAWLOG_ENTRIES;
+    header[0] = V9X_D3D_DRAWLOG_MAGIC;
+    header[1] = V9X_D3D_DRAWLOG_WORDS;
+    header[2] = frame;
+    header[3] = v9x_d3d_drawlog_seen;
+    header[4] = kept;
+    header[5] = v9x_hal->fb.width;
+    header[6] = v9x_hal->fb.height;
+    /* The vertex block's draws; each V9X_D3D_DRAWLOG_VERT_MAX x 4 words,
+     * of which the record's word 3 (up to the maximum) are filled. */
+    header[7] = kept < V9X_D3D_DRAWLOG_VERT_DRAWS
+        ? kept : V9X_D3D_DRAWLOG_VERT_DRAWS;
+
+    path[sizeof(path) - 6u] = (char)('0' + index);
+    file = v9x_debug_file(path, 0ul, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL);
+    if (file == INVALID_HANDLE_VALUE || file == 0) {
+        v9x_d3d_ddi7_log("drawlog-open", index, 0ul, 0ul, 0ul);
+        return;
+    }
+    (void)WriteFile(file, header, sizeof(header), &written, 0);
+    (void)WriteFile(file, v9x_d3d_drawlog,
+                    kept * V9X_D3D_DRAWLOG_WORDS * sizeof(DWORD), &written, 0);
+    (void)WriteFile(file, v9x_d3d_drawlog_verts,
+                    header[7] * V9X_D3D_DRAWLOG_VERT_MAX * 4ul * sizeof(DWORD),
+                    &written, 0);
+    (void)CloseHandle(file);
+    v9x_d3d_ddi7_log("drawlog", index, frame, v9x_d3d_drawlog_seen, kept);
+}
+
+/*
  * The frame grab's depth half (diagnostic, docs\issues\2026-12-19-cezanne-
  * gta-sa-quits-before-menu.md): GTA SA's white band on the Cezanne steps in
  * 32-pixel units, the shape of SW_4KB_Z blocks, so the depth buffer as the
@@ -943,6 +1326,7 @@ void v9x_d3d_frame_grab_depth(DWORD index)
     if (v9x_hal == 0 || v9x_hal->fb.linear_base == 0ul || index > 9ul) {
         return;
     }
+    v9x_d3d_frame_grab_draws(index);
     for (i = 0ul; i < V9X_D3D_CONTEXT_COUNT; ++i) {
         if (v9x_d3d_contexts[i].active != 0ul &&
             v9x_d3d_contexts[i].pid == pid &&
@@ -950,11 +1334,20 @@ void v9x_d3d_frame_grab_depth(DWORD index)
             context = &v9x_d3d_contexts[i];
         }
     }
-    if (context == 0) {
+    /* No context of this process has depth bound at the flip: the last
+     * depth surface this process bound, which is the frame's. */
+    if (context != 0) {
+        zbuffer = context->zbuffer;
+    } else if (v9x_d3d_grab_depth_surface != 0 &&
+               v9x_d3d_grab_depth_pid == pid) {
+        zbuffer = v9x_d3d_grab_depth_surface;
+    } else {
+        v9x_d3d_ddi7_log("zgrab-none", index, pid, v9x_d3d_grab_depth_pid,
+                         (DWORD)v9x_d3d_grab_depth_surface);
         return;
     }
-    zbuffer = context->zbuffer;
     if (zbuffer->lpGbl == 0 || zbuffer->lpGbl->lPitch <= 0l) {
+        v9x_d3d_ddi7_log("zgrab-unplaced", index, (DWORD)zbuffer, 0ul, 0ul);
         return;
     }
     offset = v9x_surface_offset(zbuffer);
@@ -969,6 +1362,8 @@ void v9x_d3d_frame_grab_depth(DWORD index)
         bytes = V9X_D3D_ZGRAB_MAX_BYTES;
     }
     if (offset == 0xfffffffful || offset >= v9x_hal->fb.vram_bytes) {
+        v9x_d3d_ddi7_log("zgrab-offset", index, offset,
+                         v9x_hal->fb.vram_bytes, 0ul);
         return;
     }
     if (bytes > v9x_hal->fb.vram_bytes - offset) {
@@ -986,12 +1381,16 @@ void v9x_d3d_frame_grab_depth(DWORD index)
     path[sizeof(path) - 6u] = (char)('0' + index);
     file = v9x_debug_file(path, 0ul, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL);
     if (file == INVALID_HANDLE_VALUE || file == 0) {
+        v9x_d3d_ddi7_log("zgrab-open", index, 0ul, 0ul, 0ul);
         return;
     }
     (void)WriteFile(file, header, sizeof(header), &written, 0);
     (void)WriteFile(file, (const void *)(v9x_hal->fb.linear_base + offset),
                     bytes, &written, 0);
     (void)CloseHandle(file);
+    /* The last argument: 1 when a context had the surface bound at the
+     * flip, 0 when it came from the last binding. */
+    v9x_d3d_ddi7_log("zgrab", index, offset, bytes, context != 0 ? 1ul : 0ul);
 }
 
 /* A DDBLT_DEPTHFILL value as the fitted engine's depth buffer holds it
@@ -1233,6 +1632,13 @@ static void v9x_d3d_describe_draw(const V9X_D3D_ENGINE_OPS *ops,
     raw.stencil_ccw_zfail = context->stencil_ccw_zfail;
     raw.stencil_ccw_pass = context->stencil_ccw_pass;
     v9x_d3d_state_fill(&raw, draw);
+    /* No depth surface bound: nothing to test or write, whatever ZENABLE
+     * says. A DDI 8 context keeps its ZENABLE across a target without one
+     * (v9x_d3d_ddi7_set_target), as v9x_r3d_draw_body's path does. */
+    if (context->zbuffer == 0) {
+        draw->depth_enable = 0ul;
+        draw->depth_write = 0ul;
+    }
 
     /* A doubled stage 0 stated beside its DX5 blend, for an engine that
      * draws it (limits->modulate2x); zero otherwise, since `draw` is the
@@ -1965,6 +2371,9 @@ void v9x_d3d_contexts_forget_surface(const V9X_DD_SURFACE_LCL *surface)
         if (v9x_d3d_contexts[index].zbuffer == surface) {
             v9x_d3d_contexts[index].zbuffer = 0;
         }
+    }
+    if (v9x_d3d_grab_depth_surface == surface) {
+        v9x_d3d_grab_depth_surface = 0;
     }
 }
 
@@ -3056,6 +3465,10 @@ static int v9x_d3d_set_target_lcl(V9X_D3D_CONTEXT *context,
     }
     context->target = target;
     context->zbuffer = depth;
+    if (depth != 0) {
+        v9x_d3d_grab_depth_surface = depth;
+        v9x_d3d_grab_depth_pid = context->pid;
+    }
     context->target_offset = offset;
     context->target_format = target_format;
     context->pitch = pitch;
@@ -4764,13 +5177,31 @@ DWORD __stdcall V9xD3dSetRenderTarget(
 {
     V9X_D3D_CONTEXT *context = data != 0
         ? v9x_d3d_context_from_handle(data->dwhContext) : 0;
+    DWORD z_enable = 0ul;
+    DWORD z_write = 0ul;
+    int set;
 
     v9x_d3d_dp2_flush_pending();
     V9X_DP2_RING_EVENT(V9X_DP2R_SET_TARGET, 0ul, 0ul);
     v9x_trace_enter(V9X_TRACE_D3D_SETRENDERTARGET,
                     data != 0 ? data->dwhContext : 0ul);
-    if (context == 0 ||
-        !v9x_d3d_set_target(context, data->lpDDS, data->lpDDSZ)) {
+    if (context != 0) {
+        z_enable = context->z_enable;
+        z_write = context->z_write;
+    }
+    set = context != 0 &&
+          v9x_d3d_set_target(context, data->lpDDS, data->lpDDSZ);
+    /* A DDI 8 context's depth states are the runtime's, whichever entry
+     * binds its target (v9x_d3d_ddi7_set_target says why). */
+    if (context != 0) {
+        if (context->ddi8 != 0ul) {
+            context->z_enable = z_enable;
+            context->z_write = z_write;
+        }
+        v9x_d3d_drawlog_target(context, V9X_D3D_DRAWLOG_TARGET_CALLBACK,
+                               z_enable, z_write);
+    }
+    if (!set) {
         if (data != 0) {
             data->ddrval = 0x80070057ul;
         }
@@ -6234,6 +6665,7 @@ static void v9x_d3d_dp2_render_state(void *opaque, v9x_u32 state,
     V9X_D3D_DP2_USER *user = (V9X_D3D_DP2_USER *)opaque;
     DWORD applied = (DWORD)value;
 
+    v9x_d3d_drawlog_state(user->context, (DWORD)state, (DWORD)value);
     v9x_d3d_dp2_note_state(user, 0xfffffffful, (DWORD)state);
     /* The T&L device's own states (lighting, material sources, vertex
      * fog): a change draws the batch gathered under the old value first,
@@ -8868,6 +9300,8 @@ static void v9x_d3d_ddi7_set_target(V9X_D3D_CONTEXT *context,
         v9x_d3d_ddi7_surface(context, depth_handle);
     V9X_DD_SURFACE_LCL *holder = 0;
     DWORD traced = target_handle;
+    DWORD z_enable;
+    DWORD z_write;
     int set;
 
     v9x_d3d_dp2_draw_run();
@@ -8906,11 +9340,30 @@ static void v9x_d3d_ddi7_set_target(V9X_D3D_CONTEXT *context,
             traced |= V9X_PRESENT_SETRT_REBOUND;
         }
     }
+    /*
+     * At DDI 8 the runtime owns ZENABLE and ZWRITEENABLE: a target switch
+     * changes neither, and the runtime sends neither again while its own
+     * copy is unchanged. v9x_d3d_set_target_lcl's DDK rule (attaching a
+     * depth surface turns both on) is the DX5 SetRenderTarget callback's.
+     * Applied here it turned them on for GTA San Andreas's sky after a
+     * render-to-texture pass that had them off: the sky wrote its 0.990
+     * over the screen and hid everything farther (M-VEYK4N boot 277,
+     * records 35-40: no ZENABLE or ZWRITEENABLE between the texture draws
+     * at 0/0 and the sky at 1/1). DDI 7 keeps the rule.
+     */
+    z_enable = context->z_enable;
+    z_write = context->z_write;
     set = holder != 0 &&
           v9x_d3d_set_target_lcl(
               context, holder,
               depth != 0 ? (V9X_DD_SURFACE_LCL *)depth->surface : 0,
               depth_handle != 0ul);
+    if (context->ddi8 != 0ul) {
+        context->z_enable = z_enable;
+        context->z_write = z_write;
+    }
+    v9x_d3d_drawlog_target(context, V9X_D3D_DRAWLOG_TARGET_DP2, z_enable,
+                           z_write);
     /* Where the binding landed, in order with the flips and the first
      * draw after each. */
     v9x_present_trace(V9X_PRESENT_TRACE_SETRT, traced,
@@ -9142,6 +9595,10 @@ static int v9x_d3d_dp2_dx7(void *opaque, v9x_u32 op, v9x_u32 count,
     case V9X_DP2OP_SETMATERIAL:
     case V9X_DP2OP_VIEWPORTINFO:
     case V9X_DP2OP_ZRANGE:
+        if (op != V9X_DP2OP_SETTRANSFORM && op != V9X_DP2OP_SETLIGHT &&
+            op != V9X_DP2OP_CREATELIGHT && op != V9X_DP2OP_SETMATERIAL) {
+            v9x_d3d_drawlog_view(context, op, words, count);
+        }
         if (context->tnl != 0) {
             if (v9x_d3d_tnl_pending(context)) {
                 v9x_d3d_dp2_draw_run();
@@ -10741,6 +11198,9 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
         draw.vertex_count = (stream_bytes - offset) / stride;
     }
 
+    v9x_d3d_drawlog_record(context, op,
+                           shader9 != 0 ? 2ul : (shader != 0 ? 1ul : 0ul),
+                           &draw);
     result.triangles = 0ul;
     result.points = 0ul;
     result.lines = 0ul;
@@ -14448,6 +14908,7 @@ DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
         v9x_fpu_restore(&fpu);
         return V9X_DDHAL_DRIVER_HANDLED;
     }
+    v9x_d3d_drawlog_clear(context, data);
 
     clear.color = (void *)(v9x_hal->fb.linear_base + context->target_offset);
     clear.color_pitch = context->pitch;
