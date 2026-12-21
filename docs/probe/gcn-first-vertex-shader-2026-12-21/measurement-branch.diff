@@ -1,0 +1,28 @@
+diff --git a/src/display32/d3d/d3d_core.c b/src/display32/d3d/d3d_core.c
+index d82f870a..b2260612 100644
+--- a/src/display32/d3d/d3d_core.c
++++ b/src/display32/d3d/d3d_core.c
+@@ -13408,6 +13408,23 @@ static void v9x_d3d_caps8(V9X_D3DCAPS8 *caps)
+                              V9X_D3DPTEXTURECAPS_CUBEMAP_POW2;
+         caps->CubeTextureFilterCaps = caps->TextureFilterCaps;
+     }
++    /* MEASUREMENT ONLY (branch gcn-hwvs-measure, never merged): claim
++     * hardware vertex processing and vs_1_1 on the GCN engines with the
++     * vertex shader draw (draw_shader9_vs), so V9XD9 /hwvs can make its
++     * device. Fixed function under it is not drawn yet (step 6), so every
++     * other title would lose its fixed-function draws: not for main. */
++    {
++        const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_publish_engine();
++
++        if (ops != 0 && ops->draw_shader9_vs != 0) {
++            caps->DevCaps |= V9X_D3DDEVCAPS_HWTRANSFORMANDLIGHT;
++            caps->VertexShaderVersion = V9X_D3DVS_VERSION(1, 1);
++            caps->MaxVertexShaderConst = 96ul;
++            caps->MaxStreams = 16ul;
++            caps->MaxActiveLights = 8ul;
++            caps->VertexProcessingCaps = 0x0000003Aul;
++        }
++    }
+ }
+ 
+ /* DDI 8's format list (d3d_caps8.h): the published texture formats, the
