@@ -82,6 +82,20 @@
  * turned at 20% of the edge, where correct is 80% (M-XP7053, 2026-10-29),
  * as Cedar measured on the same PA (eg_3d.c, EG_VTE_XY_Z_DIVIDED). */
 #define VI_VTE_SCREEN_SPACE         0x00000300ul
+/* PA_CL_VTE_CNTL for a clip-space position (tl_draw's clip_space): x, y
+ * and z divided by W, W itself W (VTX_W0_FMT, bit 10), no viewport scale
+ * or offset, the positions being pixels times W. */
+#define VI_VTE_CLIP_SPACE           0x00000400ul
+/* PA_CL_CLIP_CNTL clipping: DX_CLIP_SPACE_DEF (bit 19), z in [0, W];
+ * DX_LINEAR_ATTR_CLIP_ENA (bit 24), attributes clipped linearly, as
+ * radeonsi sets it for Direct3D. */
+#define VI_CLIP_CNTL_DX_Z           0x01080000ul
+/* PA_CL_GB_VERT_CLIP_ADJ, _DISC_ADJ, HORZ_CLIP_ADJ, _DISC_ADJ: with no
+ * viewport scale, x / W is in pixels, so 8192.0 (the caps' guard band,
+ * coordinate_limit) keeps x and y from being clipped or discarded inside
+ * the band the runtime may send. */
+#define VI_PA_CL_GB_VERT_CLIP_ADJ   0xa2faul
+#define VI_GB_ADJ_8192              0x46000000ul
 /* PA_SU_VTX_CNTL: PIX_CENTER 1, ROUND_MODE X_ROUND_TO_EVEN (2), QUANT_MODE
  * 1/256th (5): radeonsi's. PIX_CENTER 0 puts pixel centres on whole
  * coordinates, Direct3D's (Gallium Nine's half_pixel_center false). */
@@ -1562,9 +1576,16 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
         ((draw->vs_low | draw->ps_low) & VI_SHADER_ALIGN) != 0ul ||
         ((draw->fence_low | draw->vertex_low) & 3ul) != 0ul ||
         draw->vertex_count == 0ul ||
-        (draw->index_count == 0ul && (draw->vertex_count % 3ul) != 0ul) ||
+        (draw->primitive != 0ul &&
+         draw->primitive != V9X_VI_PRIM_TRISTRIP &&
+         draw->primitive != V9X_VI_PRIM_TRIFAN) ||
+        /* A list counts whole triangles; a strip or fan any 3 or more. */
+        (draw->index_count == 0ul &&
+         (draw->primitive == 0ul ? (draw->vertex_count % 3ul) != 0ul
+                                 : draw->vertex_count < 3ul)) ||
         (draw->index_count != 0ul &&
-         ((draw->index_count % 3ul) != 0ul ||
+         ((draw->primitive == 0ul ? (draw->index_count % 3ul) != 0ul
+                                  : draw->index_count < 3ul) ||
           (draw->index_low & 1ul) != 0ul)) ||
         (draw->depth_low & VI_SHADER_ALIGN) != 0ul ||
         draw->depth_func > V9X_VI_ZFUNC_ALWAYS ||
@@ -1719,6 +1740,20 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
                         (draw->poly_offset != 0ul ? VI_SC_MODE_POLY_OFFSET
                                                   : 0ul));
     }
+    /* A clip-space position: the PA divides by W, and clips z when asked.
+     * The common state's screen-space VTE and no clipping otherwise. */
+    if (draw->clip_space != 0ul) {
+        v9x_vi_context1(stream, VI_PA_CL_VTE_CNTL, VI_VTE_CLIP_SPACE);
+        if (draw->z_clip != 0ul) {
+            values[0] = VI_GB_ADJ_8192;
+            values[1] = VI_GB_ADJ_8192;
+            values[2] = VI_GB_ADJ_8192;
+            values[3] = VI_GB_ADJ_8192;
+            v9x_vi_pm4_set_context(stream, VI_PA_CL_GB_VERT_CLIP_ADJ,
+                                   values, 4ul);
+            v9x_vi_context1(stream, VI_PA_CL_CLIP_CNTL, VI_CLIP_CNTL_DX_Z);
+        }
+    }
     /* The border colour table, only for a draw with a REGISTER border;
      * every other draw leaves it as it was, unread. */
     if (draw->border_low != 0ul) {
@@ -1839,7 +1874,10 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
                           ps_sgprs);
     }
 
-    v9x_vi_3d_draw_and_fence(stream, VI_DI_PT_TRILIST, draw->vertex_count,
+    v9x_vi_3d_draw_and_fence(stream,
+                             draw->primitive != 0ul ? draw->primitive
+                                                    : VI_DI_PT_TRILIST,
+                             draw->vertex_count,
                              draw->index_low, draw->index_high,
                              draw->index_count, draw->no_fence == 0ul,
                              draw->fence_low, draw->fence_high,

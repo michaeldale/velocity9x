@@ -1626,6 +1626,109 @@ static void test_tl_indexed(void)
     CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_INVALID_ARGUMENT);
 }
 
+/* tl_draw's primitive: a strip or fan of 4 vertices is taken (a list of 4
+ * is not), its VGT_PRIMITIVE_TYPE is the primitive, indexed too; an
+ * unknown primitive and a strip under 3 are refused. On GFX8 and GFX9. */
+static int strip_prim_written(const v9x_u32 *dwords, v9x_u32 count,
+                              v9x_u32 prim)
+{
+    v9x_u32 at = 0ul;
+
+    while (at + 2ul < count) {
+        if (dwords[at] == V9X_VI_PACKET3(V9X_VI_P3_SET_UCONFIG_REG, 1ul) &&
+            dwords[at + 1ul] == 0x242ul) {
+            return dwords[at + 2ul] == prim;
+        }
+        at += dwords[at] == V9X_VI_RING_NOP ? 1ul :
+              ((dwords[at] >> 16) & 0x3ffful) + 2ul;
+    }
+    return 0;
+}
+
+static void test_tl_strip(void)
+{
+    struct v9x_vi_pm4 stream;
+    struct v9x_vi_tl_draw draw;
+    int pass;
+
+    for (pass = 0; pass < 2; ++pass) {
+        base_tl(&draw);
+        draw.vertex_count = 4ul;
+        v9x_vi_pm4_init(&stream, buffer, 2048ul);
+        stream.gfx9 = pass != 0 ? 1ul : 0ul;
+        CHECK(v9x_vi_3d_tl_draw(&stream, &draw) ==
+              V9X_STATUS_INVALID_ARGUMENT);
+
+        draw.primitive = V9X_VI_PRIM_TRISTRIP;
+        v9x_vi_pm4_init(&stream, buffer, 2048ul);
+        stream.gfx9 = pass != 0 ? 1ul : 0ul;
+        CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+        CHECK(strip_prim_written(buffer, stream.count,
+                                 V9X_VI_PRIM_TRISTRIP));
+
+        draw.primitive = V9X_VI_PRIM_TRIFAN;
+        draw.index_low = 0x0f80e000ul;
+        draw.index_count = 5ul;
+        v9x_vi_pm4_init(&stream, buffer, 2048ul);
+        stream.gfx9 = pass != 0 ? 1ul : 0ul;
+        CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+        CHECK(strip_prim_written(buffer, stream.count, V9X_VI_PRIM_TRIFAN));
+
+        draw.index_count = 2ul;
+        v9x_vi_pm4_init(&stream, buffer, 2048ul);
+        CHECK(v9x_vi_3d_tl_draw(&stream, &draw) ==
+              V9X_STATUS_INVALID_ARGUMENT);
+        draw.index_count = 0ul;
+        draw.primitive = 0x03ul;
+        v9x_vi_pm4_init(&stream, buffer, 2048ul);
+        CHECK(v9x_vi_3d_tl_draw(&stream, &draw) ==
+              V9X_STATUS_INVALID_ARGUMENT);
+    }
+}
+
+/* tl_draw's clip_space: the VTE divides by W (VTX_W0_FMT) where the
+ * common state's screen space held; z_clip then clips z (DX_CLIP_SPACE_DEF,
+ * DX_LINEAR_ATTR_CLIP_ENA) with the guard band at 8192 pixels; without
+ * them the common state's values hold. */
+static void test_tl_clip_space(void)
+{
+    struct v9x_vi_pm4 stream;
+    struct v9x_vi_tl_draw draw;
+    v9x_u32 at;
+    int pass;
+
+    for (pass = 0; pass < 2; ++pass) {
+        base_tl(&draw);
+        v9x_vi_pm4_init(&stream, buffer, 2048ul);
+        stream.gfx9 = pass != 0 ? 1ul : 0ul;
+        CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+        at = find_context_last(buffer, stream.count, 0xa206ul);
+        CHECK(at != 0ul && buffer[at] == 0x00000300ul);
+        at = find_context_last(buffer, stream.count, 0xa204ul);
+        CHECK(at != 0ul && buffer[at] == 0x00090000ul);
+        CHECK(find_context_last(buffer, stream.count, 0xa2faul) == 0ul);
+
+        draw.clip_space = 1ul;
+        v9x_vi_pm4_init(&stream, buffer, 2048ul);
+        stream.gfx9 = pass != 0 ? 1ul : 0ul;
+        CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+        at = find_context_last(buffer, stream.count, 0xa206ul);
+        CHECK(at != 0ul && buffer[at] == 0x00000400ul);
+        at = find_context_last(buffer, stream.count, 0xa204ul);
+        CHECK(at != 0ul && buffer[at] == 0x00090000ul);
+
+        draw.z_clip = 1ul;
+        v9x_vi_pm4_init(&stream, buffer, 2048ul);
+        stream.gfx9 = pass != 0 ? 1ul : 0ul;
+        CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+        at = find_context_last(buffer, stream.count, 0xa204ul);
+        CHECK(at != 0ul && buffer[at] == 0x01080000ul);
+        at = find_context_last(buffer, stream.count, 0xa2faul);
+        CHECK(at != 0ul && buffer[at] == 0x46000000ul &&
+              buffer[at + 3ul] == 0x46000000ul);
+    }
+}
+
 /* A stream with a shadow (vi_3d.h): a SET packet that would change
  * nothing the shadow knows is not built, any new value builds the whole
  * packet, a register written twice in a stream is tracked in order, a
@@ -2924,6 +3027,8 @@ unsigned int v9x_run_vi_3d_tests(void)
     test_tl_indexed();
     test_tl_vs_table();
     test_pm4_shadow();
+    test_tl_strip();
+    test_tl_clip_space();
     test_tl_depth();
     test_texture_shaders();
     test_specular_shaders();

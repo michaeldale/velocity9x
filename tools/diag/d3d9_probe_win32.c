@@ -5320,6 +5320,148 @@ static void d9_gt_run(D9_OBJECT *device, D9_OBJECT *ps, const char *name,
     }
 }
 
+/*
+ * Two checks of what the in-place path does on the GPU, under a ps_2_0
+ * that writes its colour (dcl v0; mov oC0, v0), one full-target quad each:
+ *
+ * GtPersp: rhw 1 on the left edge, 0.25 on the right; red 0 left, 255
+ * right. Perspective-correct red at the centre is
+ * (0.5 x 0 x 1 + 0.5 x 255 x 0.25) / (0.5 x 1 + 0.5 x 0.25) = 51; screen-
+ * linear would be 127. PASS within 51 +/- 12.
+ *
+ * GtZClip: z -0.5 on the left edge, 0.5 on the right, D3DRS_CLIPPING on
+ * (the default): the left half lies before the near plane and is cut. The
+ * target is cleared blue first; PASS when the left quarter is still blue
+ * and the right quarter is the quad's green.
+ */
+static void d9_gt_check_quad(D9_GT_VERTEX *v, float zl, float zr,
+                             float rl, float rr, DWORD cl, DWORD cr)
+{
+    d9_gt_quad(v, -0.5f, -0.5f, (float)D9_GT_WIDTH - 0.5f,
+               (float)D9_GT_HEIGHT - 0.5f);
+    /* d9_gt_quad's corners: 0 top-left, 1 top-right, 2 bottom-left,
+     * 3 bottom-right (a strip). */
+    v[0].z = zl;
+    v[2].z = zl;
+    v[1].z = zr;
+    v[3].z = zr;
+    v[0].rhw = rl;
+    v[2].rhw = rl;
+    v[1].rhw = rr;
+    v[3].rhw = rr;
+    v[0].color = cl;
+    v[2].color = cl;
+    v[1].color = cr;
+    v[3].color = cr;
+}
+
+static void d9_gt_checks(D9_OBJECT *device)
+{
+    static const DWORD ps_colour[] = {
+        0xFFFF0200ul,
+        0x0200001Ful, 0x80000000ul, 0x900F0000ul,
+        0x02000001ul, 0x800F0800ul, 0x90E40000ul,
+        0x0000FFFFul
+    };
+    static const UINT xs[3] = { D9_GT_WIDTH / 2u, D9_GT_WIDTH / 4u,
+                                (3u * D9_GT_WIDTH) / 4u };
+    static const UINT ys[3] = { D9_GT_HEIGHT / 2u, D9_GT_HEIGHT / 2u,
+                                D9_GT_HEIGHT / 2u };
+    D9_GT_VERTEX quad[4];
+    D9_OBJECT *ps = 0;
+    DWORD argb[3];
+    DWORD red;
+    HRESULT hr;
+
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, ps_colour, &ps);
+    if (hr != 0 || ps == 0) {
+        d9_line("GtPersp", "NO-SHADER");
+        return;
+    }
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, ps);
+
+    d9_gt_check_quad(quad, 0.5f, 0.5f, 1.0f, 0.25f, 0xFF000000ul,
+                     0xFFFF0000ul);
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLESTRIP_GT, 2u, quad, sizeof(D9_GT_VERTEX));
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    if (d9_read(device, "GtPersp", 1ul, xs, ys, argb)) {
+        d9_hx("GtPerspPixel", argb[0]);
+        red = (argb[0] >> 16) & 0xfful;
+        d9_line("GtPersp", red >= 39ul && red <= 63ul ? "PASS" : "FAIL");
+    }
+
+    d9_gt_check_quad(quad, -0.5f, 0.5f, 1.0f, 1.0f, 0xFF00FF00ul,
+                     0xFF00FF00ul);
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLESTRIP_GT, 2u, quad, sizeof(D9_GT_VERTEX));
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    if (d9_read(device, "GtZClip", 3ul, xs, ys, argb)) {
+        d9_hx("GtZClipLeft", argb[1]);
+        d9_hx("GtZClipRight", argb[2]);
+        /* 16-bit target: channels compared by their top bits. */
+        d9_line("GtZClip",
+                (argb[1] & 0x00e0e0e0ul) == 0x000000e0ul &&
+                        (argb[2] & 0x00e0e0e0ul) == 0x0000e000ul
+                    ? "PASS" : "FAIL");
+    }
+    /* GtLarge: one list of 4,500 triangles (13,500 vertices, 270 KB, past
+     * the in-place path's 256 KiB copy), a 75 x 30 grid over the whole
+     * target in green: the core splits it into pieces that fit. PASS when
+     * three points across it are green. */
+    {
+        static D9_GT_VERTEX grid[75u * 30u * 6u];
+        UINT cx;
+        UINT cy;
+        UINT n = 0u;
+        float w = (float)D9_GT_WIDTH / 75.0f;
+        float h = (float)D9_GT_HEIGHT / 30.0f;
+
+        for (cy = 0u; cy < 30u; ++cy) {
+            for (cx = 0u; cx < 75u; ++cx) {
+                d9_gt_quad(quad, (float)cx * w - 0.5f, (float)cy * h - 0.5f,
+                           (float)(cx + 1u) * w - 0.5f,
+                           (float)(cy + 1u) * h - 0.5f);
+                quad[0].color = 0xFF00FF00ul;
+                quad[1].color = 0xFF00FF00ul;
+                quad[2].color = 0xFF00FF00ul;
+                quad[3].color = 0xFF00FF00ul;
+                grid[n++] = quad[0];
+                grid[n++] = quad[1];
+                grid[n++] = quad[2];
+                grid[n++] = quad[1];
+                grid[n++] = quad[3];
+                grid[n++] = quad[2];
+            }
+        }
+        ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0,
+                                                D9_CLEAR_TARGET, D9_BLUE,
+                                                1.0f, 0ul);
+        ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+        ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+            device, D9_PT_TRIANGLELIST, n / 3u, grid, sizeof(D9_GT_VERTEX));
+        ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+        if (d9_read(device, "GtLarge", 3ul, xs, ys, argb)) {
+            d9_hx("GtLargeLeft", argb[1]);
+            d9_hx("GtLargeRight", argb[2]);
+            d9_line("GtLarge",
+                    (argb[0] & 0x00e0e0e0ul) == 0x0000e000ul &&
+                            (argb[1] & 0x00e0e0e0ul) == 0x0000e000ul &&
+                            (argb[2] & 0x00e0e0e0ul) == 0x0000e000ul
+                        ? "PASS" : "FAIL");
+        }
+    }
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    d9_release(ps);
+}
+
 static void d9_gputime(D9_OBJECT *d3d, HWND window)
 {
     /* ps_2_0: mov oC0, c0. */
@@ -5454,6 +5596,8 @@ static void d9_gputime(D9_OBJECT *d3d, HWND window)
               small, 64u);
     d9_gt_run(device, alu, "SmallAlu", D9_GT_SMALL_DRAWS * d9_gt_scale,
               small, 64u);
+
+    d9_gt_checks(device);
 
     ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
     d9_release(alu);

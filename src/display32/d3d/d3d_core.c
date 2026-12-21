@@ -7795,7 +7795,21 @@ typedef struct v9x_d3d_dp2_probed {
 #define V9X_D3D_PROBE_VERTICES 1ul
 #define V9X_D3D_PROBE_STREAM   2ul
 #define V9X_D3D_PROBE_INDICES  3ul
-static V9X_D3D_DP2_PROBED v9x_d3d_dp2_probed[4];
+#define V9X_D3D_PROBE_SLOTS    4ul
+/*
+ * Ways per slot: the surfaces most recently handed over, each with its
+ * probed range. One way per slot probed a whole buffer again whenever an
+ * application went back to a buffer it had used two draws before, which
+ * 3DMark03's shader tests do draw after draw: IsBadReadPtr was 3.7 % of
+ * one on the t630 (docs\decisions\2026-12-21-gcn-3dmark03-where-the-
+ * frame-goes.md). current is the way the slot's last surface is in, whose
+ * range a probe of its memory sets; next the way a new surface takes.
+ */
+#define V9X_D3D_PROBE_WAYS     8ul
+static V9X_D3D_DP2_PROBED v9x_d3d_dp2_probed[V9X_D3D_PROBE_SLOTS]
+                                            [V9X_D3D_PROBE_WAYS];
+static DWORD v9x_d3d_dp2_probe_current[V9X_D3D_PROBE_SLOTS];
+static DWORD v9x_d3d_dp2_probe_next[V9X_D3D_PROBE_SLOTS];
 static DWORD *v9x_d3d_dp2_probed_rstates;
 
 void v9x_d3d_dp2_forget_probes(void)
@@ -7806,17 +7820,34 @@ void v9x_d3d_dp2_forget_probes(void)
     for (index = 0ul; index < sizeof(v9x_d3d_dp2_probed); ++index) {
         bytes[index] = 0u;
     }
+    for (index = 0ul; index < V9X_D3D_PROBE_SLOTS; ++index) {
+        v9x_d3d_dp2_probe_current[index] = 0ul;
+        v9x_d3d_dp2_probe_next[index] = 0ul;
+    }
     v9x_d3d_dp2_probed_rstates = 0;
 }
 
 static BYTE *v9x_d3d_dp2_memory(void *surface, DWORD slot)
 {
     V9X_DD_SURFACE_LCL *lcl = (V9X_DD_SURFACE_LCL *)surface;
-    V9X_D3D_DP2_PROBED *probed = &v9x_d3d_dp2_probed[slot];
+    V9X_D3D_DP2_PROBED *probed;
+    DWORD way;
 
     if (lcl == 0) {
         return 0;
     }
+    /* The way already holding this surface, else the next in turn. */
+    for (way = 0ul; way < V9X_D3D_PROBE_WAYS; ++way) {
+        if (v9x_d3d_dp2_probed[slot][way].surface == lcl) {
+            break;
+        }
+    }
+    if (way == V9X_D3D_PROBE_WAYS) {
+        way = v9x_d3d_dp2_probe_next[slot];
+        v9x_d3d_dp2_probe_next[slot] = (way + 1ul) % V9X_D3D_PROBE_WAYS;
+    }
+    v9x_d3d_dp2_probe_current[slot] = way;
+    probed = &v9x_d3d_dp2_probed[slot][way];
     if (lcl != probed->surface) {
         if (IsBadReadPtr(lcl, sizeof(*lcl)) || lcl->lpGbl == 0 ||
             IsBadReadPtr(lcl->lpGbl, sizeof(*lcl->lpGbl))) {
@@ -7851,19 +7882,26 @@ static BYTE *v9x_d3d_dp2_memory(void *surface, DWORD slot)
  * probe of this slot did not already cover. */
 static int v9x_d3d_dp2_readable(DWORD slot, const BYTE *start, DWORD bytes)
 {
-    V9X_D3D_DP2_PROBED *probed = &v9x_d3d_dp2_probed[slot];
+    V9X_D3D_DP2_PROBED *probed;
+    DWORD way;
 
     if (bytes == 0ul) {
         return 1;
     }
-    if (probed->range != 0 && start >= probed->range &&
-        bytes <= probed->range_bytes &&
-        (DWORD)(start - probed->range) <= probed->range_bytes - bytes) {
-        return 1;
+    /* Any way's range covers it: each was probed whole, and is dropped
+     * with the surface it lies in. */
+    for (way = 0ul; way < V9X_D3D_PROBE_WAYS; ++way) {
+        probed = &v9x_d3d_dp2_probed[slot][way];
+        if (probed->range != 0 && start >= probed->range &&
+            bytes <= probed->range_bytes &&
+            (DWORD)(start - probed->range) <= probed->range_bytes - bytes) {
+            return 1;
+        }
     }
     if (IsBadReadPtr(start, bytes)) {
         return 0;
     }
+    probed = &v9x_d3d_dp2_probed[slot][v9x_d3d_dp2_probe_current[slot]];
     probed->range = start;
     probed->range_bytes = bytes;
     return 1;
@@ -8109,7 +8147,7 @@ static void v9x_d3d_vol_log(const char *tag, DWORD a, DWORD b, DWORD c,
  * their own: V9XD9 alone fills the shared 1,000 lines a boot, and the
  * counts that matter are the ones a benchmark leaves after it.
  */
-#define V9X_D3D_FETCH_LOG_LINES 64ul
+#define V9X_D3D_FETCH_LOG_LINES 192ul
 static DWORD v9x_d3d_fetch_log_lines;
 
 static void v9x_d3d_fetch_log(const char *tag, DWORD a, DWORD b, DWORD c,
@@ -11004,11 +11042,26 @@ static v9x_u16 v9x_d3d_fetch_indices[V9X_D3D_FETCH_INDICES];
 static DWORD v9x_d3d_fetch_drawn;
 static DWORD v9x_d3d_fetch_declined;
 static DWORD v9x_d3d_fetch_depth;
+/* Why draws went the CPU way instead, since boot: table fog, a viewport
+ * smaller than the target, a layout the fetch cannot plan, a draw it
+ * cannot take (points, lines, a span or index count past its limits),
+ * and the engine's refusal. Logged with the summary. */
+#define V9X_D3D_FETCH_WHY_FOG      0u
+#define V9X_D3D_FETCH_WHY_VIEWPORT 1u
+#define V9X_D3D_FETCH_WHY_PLAN     2u
+#define V9X_D3D_FETCH_WHY_SPLIT    3u
+#define V9X_D3D_FETCH_WHY_ENGINE   4u
+#define V9X_D3D_FETCH_WHYS         5u
+static DWORD v9x_d3d_fetch_why[V9X_D3D_FETCH_WHYS];
+/* The engine's refusals by the reason it returns (-1 at index 0). */
+static DWORD v9x_d3d_fetch_engine_why[V9X_D3D_FETCH_ENGINE_WHYS];
 
-/* The XYZRHW position's z, a float at byte 8 of every layout the core
- * takes (v9x_dp2_fvf_layout, v9x_dp2_decl_layout). */
-#define V9X_D3D_FETCH_Z_OFFSET 8ul
+/* v9x_d3d_ps9_fetch's answer for a draw too large to take in one go,
+ * which v9x_d3d_ps9_pieces splits. */
+#define V9X_D3D_PS9_FETCH_TOO_LARGE 2
 
+/* 1 drawn in place, 0 to be drawn the CPU way, or
+ * V9X_D3D_PS9_FETCH_TOO_LARGE. */
 static int v9x_d3d_ps9_fetch(const V9X_D3D_ENGINE_OPS *ops,
                              V9X_D3D_CONTEXT *context,
                              const V9X_DP2_DRAW *draw)
@@ -11018,17 +11071,37 @@ static int v9x_d3d_ps9_fetch(const V9X_D3D_ENGINE_OPS *ops,
     V9X_VP_FETCH_DRAW split;
     V9X_D3D_FETCH9 fetch;
     DWORD stride = draw->vertex_stride;
-    DWORD vertex;
+    v9x_u32 status;
     int drawn;
 
-    if (ops->draw_shader9_fetch == 0 || batch->table_fog ||
-        v9x_d3d_viewport_rect(context, &viewport) != 0) {
+    if (ops->draw_shader9_fetch == 0) {
+        return 0;
+    }
+    if (batch->table_fog) {
+        ++v9x_d3d_fetch_why[V9X_D3D_FETCH_WHY_FOG];
+        return 0;
+    }
+    if (v9x_d3d_viewport_rect(context, &viewport) != 0) {
+        ++v9x_d3d_fetch_why[V9X_D3D_FETCH_WHY_VIEWPORT];
         return 0;
     }
     if (v9x_vp_wide9_plan(batch->layout, batch->sets, &fetch.plan) !=
-            V9X_VP_OK ||
-        v9x_vp_fetch_draw(draw, v9x_d3d_fetch_indices, V9X_D3D_FETCH_INDICES,
-                          &split) != V9X_VP_OK) {
+        V9X_VP_OK) {
+        ++v9x_d3d_fetch_why[V9X_D3D_FETCH_WHY_PLAN];
+        ++v9x_d3d_fetch_declined;
+        return 0;
+    }
+    status = v9x_vp_fetch_draw(draw, v9x_d3d_fetch_indices,
+                               V9X_D3D_FETCH_INDICES, &split);
+    if (status != V9X_VP_OK) {
+        ++v9x_d3d_fetch_why[V9X_D3D_FETCH_WHY_SPLIT];
+        /* A triangle draw past the index room or a 16-bit span: smaller
+         * pieces may fit. */
+        if (status == V9X_VP_UNSUPPORTED &&
+            (draw->primitive == V9X_D3DPT_TRIANGLELIST ||
+             draw->primitive == V9X_D3DPT_TRIANGLESTRIP)) {
+            return V9X_D3D_PS9_FETCH_TOO_LARGE;
+        }
         ++v9x_d3d_fetch_declined;
         return 0;
     }
@@ -11038,22 +11111,21 @@ static int v9x_d3d_ps9_fetch(const V9X_D3D_ENGINE_OPS *ops,
     fetch.vertex_bytes = split.vertices * stride;
     fetch.indices = split.index_count != 0ul ? v9x_d3d_fetch_indices : 0;
     fetch.index_count = split.index_count;
-
-    if (v9x_d3d_depth_clipped(context)) {
-        for (vertex = 0ul; vertex < split.vertices; ++vertex) {
-            float z = v9x_d3d_bits_float(*(const DWORD *)(
-                fetch.vertices + vertex * stride + V9X_D3D_FETCH_Z_OFFSET));
-
-            /* NaN fails both, as it should: the CPU path cuts it. */
-            if (!(z >= 0.0f && z <= 1.0f)) {
-                ++v9x_d3d_fetch_depth;
-                return 0;
-            }
-        }
-    }
+    fetch.primitive = split.primitive;
+    /* The depth cut on the GPU: the CPU used to read every vertex's z
+     * here, and draw a draw that left [0, 1] itself (docs\decisions\
+     * 2026-12-21-gcn-3dmark03-where-the-frame-goes.md). */
+    fetch.z_clip = v9x_d3d_depth_clipped(context) ? 1ul : 0ul;
 
     drawn = ops->draw_shader9_fetch(&batch->draw, &batch->shader, &fetch);
     if (drawn < 0) {
+        ++v9x_d3d_fetch_why[V9X_D3D_FETCH_WHY_ENGINE];
+        if ((DWORD)(-drawn) <= V9X_D3D_FETCH_ENGINE_WHYS) {
+            ++v9x_d3d_fetch_engine_why[(DWORD)(-drawn) - 1ul];
+        }
+        if (drawn == V9X_D3D_FETCH_TOO_LARGE) {
+            return V9X_D3D_PS9_FETCH_TOO_LARGE;
+        }
         ++v9x_d3d_fetch_declined;
         return 0;
     }
@@ -11064,6 +11136,70 @@ static int v9x_d3d_ps9_fetch(const V9X_D3D_ENGINE_OPS *ops,
         ++v9x_d3d_ps9_state(context)->dropped;
     }
     return 1;
+}
+
+/* Halvings of a draw too large for one go: 64 pieces at most. */
+#define V9X_D3D_PS9_PIECE_DEPTH 6u
+
+/*
+ * A shader draw: in place where the engine takes it, else each corner on
+ * the CPU through sink, as before; result counts it. A list or strip too
+ * large for one go (more vertex bytes than the arena's largest allocation,
+ * more indices than the fetch's room, a span past 16-bit indices) is
+ * halved, and each half offered again, so a large mesh goes in place in
+ * pieces instead of every vertex being converted on the CPU: 30,319 such
+ * draws in one 3DMark03 run on the t630, all past the 256 KiB copy, were
+ * about 12 % of a shader test (docs\decisions\2026-12-21-gcn-3dmark03-
+ * where-the-frame-goes.md). Each piece's indices give its own vertex range,
+ * which in a mesh is a small part of the whole. A strip is cut at an even
+ * triangle, so each piece's first triangle keeps its winding; a fan is
+ * not cut. Pieces go in draw order; one the engine declines for another
+ * reason is drawn the CPU way and flushed before the next.
+ */
+static v9x_u32 v9x_d3d_ps9_pieces(const V9X_D3D_ENGINE_OPS *ops,
+                                  V9X_D3D_CONTEXT *context,
+                                  const V9X_DP2_DRAW *draw,
+                                  const V9X_DP2_SINK *sink,
+                                  V9X_DP2_RESULT *result, v9x_u32 depth)
+{
+    V9X_DP2_DRAW half;
+    v9x_u32 first;
+    v9x_u32 status;
+    int fetched = v9x_d3d_ps9_fetch(ops, context, draw);
+
+    if (fetched == 1) {
+        result->triangles += draw->count;
+        return V9X_DP2_OK;
+    }
+    if (fetched == V9X_D3D_PS9_FETCH_TOO_LARGE &&
+        depth < V9X_D3D_PS9_PIECE_DEPTH && draw->count >= 2ul) {
+        first = draw->count / 2ul;
+        if (draw->primitive == V9X_D3DPT_TRIANGLESTRIP) {
+            first &= ~1ul;
+        }
+        if (first != 0ul) {
+            half = *draw;
+            half.count = first;
+            status = v9x_d3d_ps9_pieces(ops, context, &half, sink, result,
+                                        depth + 1u);
+            if (status != V9X_DP2_OK) {
+                return status;
+            }
+            half = *draw;
+            half.first = draw->first +
+                         (draw->primitive == V9X_D3DPT_TRIANGLELIST
+                              ? 3ul * first : first);
+            half.count = draw->count - first;
+            return v9x_d3d_ps9_pieces(ops, context, &half, sink, result,
+                                      depth + 1u);
+        }
+    }
+    if (fetched == V9X_D3D_PS9_FETCH_TOO_LARGE) {
+        ++v9x_d3d_fetch_declined;
+    }
+    status = v9x_dp2_draw(draw, sink, result);
+    v9x_d3d_ps9_flush();
+    return status;
 }
 
 /*
@@ -11365,13 +11501,8 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
                           &shader_sink);
         /* In place where the engine takes it (step 3); otherwise each
          * corner built on the CPU, as before. */
-        if (v9x_d3d_ps9_fetch(ops, context, &draw)) {
-            status = V9X_DP2_OK;
-            result.triangles = draw.count;
-        } else {
-            status = v9x_dp2_draw(&draw, &shader_sink, &result);
-            v9x_d3d_ps9_flush();
-        }
+        status = v9x_d3d_ps9_pieces(ops, context, &draw, &shader_sink,
+                                    &result, 0u);
     } else if (shader != 0) {
         /* The fixed-function runs before it first, so order holds. */
         v9x_d3d_dp2_draw_run();
@@ -12187,6 +12318,17 @@ static void v9x_d3d_ddi9_summary(const V9X_D3D_CONTEXT *context)
     v9x_d3d_fetch_log("dx9-fetch", v9x_d3d_fetch_drawn,
                       v9x_d3d_fetch_declined, v9x_d3d_fetch_depth,
                       v9x_d3d_ps9_state(context)->triangles);
+    v9x_d3d_fetch_log("dx9-fetch-why", v9x_d3d_fetch_why[0],
+                      v9x_d3d_fetch_why[1], v9x_d3d_fetch_why[2],
+                      v9x_d3d_fetch_why[3]);
+    v9x_d3d_fetch_log("dx9-fetch-eng", v9x_d3d_fetch_why[4],
+                      v9x_d3d_fetch_engine_why[0], v9x_d3d_fetch_engine_why[1],
+                      v9x_d3d_fetch_engine_why[2]);
+    v9x_d3d_fetch_log("dx9-fetch-en4", v9x_d3d_fetch_engine_why[3],
+                      v9x_d3d_fetch_engine_why[4], v9x_d3d_fetch_engine_why[5],
+                      v9x_d3d_fetch_engine_why[6]);
+    v9x_d3d_fetch_log("dx9-fetch-en8", v9x_d3d_fetch_engine_why[7],
+                      v9x_d3d_fetch_engine_why[8], 0ul, 0ul);
     for (at = 0ul; at < V9X_D3D_DDI9_OP_SLOTS; ++at) {
         if (v9x_d3d_ddi9_op_counts[at] != 0ul) {
             v9x_d3d_ddi7_log("dx9-count", V9X_D3D_DDI9_OP_FIRST + at,

@@ -128,6 +128,21 @@ v9x_u32 v9x_vi_shader_vsfetch(const struct v9x_vi_vsfetch *fetch,
     out[at++] = v9x_vi_vop1(V9X_VI_VOP1_MOV_B32, fog + 2ul, VSF_ZERO);
     out[at++] = v9x_vi_vop1(V9X_VI_VOP1_MOV_B32, fog + 3ul, VSF_ZERO);
 
+    /* The position in clip space: W = 1 / rhw, then x, y and z times W.
+     * The PA clips z against [0, W] (Direct3D's) when the draw asks, and
+     * divides by W again (vi_3d.h's clip_space), so the CPU no longer
+     * checks every vertex's depth, nor draws those that leave [0, 1]
+     * itself (docs\decisions\2026-12-21-gcn-3dmark03-where-the-frame-
+     * goes.md). */
+    v = vsf_quad_vgpr(0ul);
+    out[at++] = v9x_vi_vop1(V9X_VI_VOP1_RCP_F32, v + 3ul,
+                            V9X_VI_VGPR(v + 3ul));
+    out[at++] = v9x_vi_vop2(V9X_VI_VOP2_MUL_F32, v, V9X_VI_VGPR(v + 3ul), v);
+    out[at++] = v9x_vi_vop2(V9X_VI_VOP2_MUL_F32, v + 1ul,
+                            V9X_VI_VGPR(v + 3ul), v + 1ul);
+    out[at++] = v9x_vi_vop2(V9X_VI_VOP2_MUL_F32, v + 2ul,
+                            V9X_VI_VGPR(v + 3ul), v + 2ul);
+
     /* The wide9 VS's exports. */
     for (quad = 1ul; quad < V9X_VI_VSFETCH_QUADS; ++quad) {
         v = vsf_quad_vgpr(quad);

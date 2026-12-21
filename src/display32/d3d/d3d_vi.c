@@ -2659,6 +2659,7 @@ static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
     v9x_u32 word3;
     DWORD stride;
     DWORD records;
+    DWORD prim;
     DWORD quad;
     DWORD high;
     DWORD heap_low;
@@ -2671,27 +2672,42 @@ static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
     DWORD index_low = 0ul;
     int synced;
 
+    /* Each refusal its own negative number, which the core counts
+     * (d3d_internal.h's draw_shader9_fetch). */
     if (fetch == 0 || fetch->vertices == 0 || fetch->vertex_count == 0ul ||
         fetch->vertex_bytes == 0ul ||
-        fetch->vertex_bytes > V9X_D3D_VI_FETCH_BYTES_MAX ||
         (!v9x_d3d_vi_gfx8() && !v9x_d3d_vi_gfx9()) ||
         !v9x_vi_cp_addresses(&high, &heap_low)) {
-        return -1;
+        return -1;   /* chip or addresses */
+    }
+    if (fetch->vertex_bytes > V9X_D3D_VI_FETCH_BYTES_MAX) {
+        return V9X_D3D_FETCH_TOO_LARGE;   /* past the largest allocation */
     }
     stride = fetch->plan.stride;
     if (stride == 0ul || stride > V9X_D3D_VI_FETCH_STRIDE_MAX) {
-        return -1;
+        return -2;   /* stride */
+    }
+    /* The draw's own primitive: a strip or fan goes to the VGT as one
+     * (vi_3d.h), not rebuilt into a list on the CPU. */
+    prim = fetch->primitive == V9X_D3DPT_TRIANGLESTRIP ? V9X_VI_PRIM_TRISTRIP
+           : fetch->primitive == V9X_D3DPT_TRIANGLEFAN ? V9X_VI_PRIM_TRIFAN
+           : fetch->primitive == V9X_D3DPT_TRIANGLELIST ? 0ul
+           : 0xfffffffful;
+    if (prim == 0xfffffffful) {
+        return -3;   /* primitive */
     }
     if (fetch->index_count != 0ul
             ? (fetch->indices == 0 ||
                fetch->index_count > V9X_D3D_VI_INDEXED_INDICES ||
-               (fetch->index_count % 3ul) != 0ul)
-            : (fetch->vertex_count % 3ul) != 0ul) {
-        return -1;
+               (prim == 0ul ? (fetch->index_count % 3ul) != 0ul
+                            : fetch->index_count < 3ul))
+            : (prim == 0ul ? (fetch->vertex_count % 3ul) != 0ul
+                           : fetch->vertex_count < 3ul)) {
+        return -3;   /* count */
     }
     vs = v9x_d3d_vi_vsfetch(&fetch->plan);
     if (vs == 0) {
-        return -1;
+        return -4;   /* fetch VS */
     }
 
     /* A V# per fetched quad, over the one copy of the vertices: its
@@ -2707,7 +2723,7 @@ static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
     started = V9X_TIME_BEGIN();
     if (!v9x_d3d_vi_ps9_prepare(draw, shader, &state, &entry)) {
         V9X_TIME_END(V9X_TIME_DECODE, started);
-        return -1;
+        return -5;   /* ps9_prepare */
     }
     ps_low = v9x_d3d_vi_arena_reuse(entry->at, entry->words,
                                     V9X_VI_CP_SHADER_PAD, 1);
@@ -2725,7 +2741,7 @@ static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
                      : 0ul;
     if (vertex_low == 0ul) {
         V9X_TIME_END(V9X_TIME_DECODE, started);
-        return -1;
+        return -6;   /* arena */
     }
     for (quad = 0ul; quad < V9X_VI_VSFETCH_QUADS; ++quad) {
         if ((fetch->plan.loaded & (1ul << quad)) == 0ul) {
@@ -2733,7 +2749,7 @@ static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
         }
         if (!v9x_vi_fetch_word3(fetch->plan.type[quad], &word3)) {
             V9X_TIME_END(V9X_TIME_DECODE, started);
-            return -1;
+            return -7;   /* element type */
         }
         sharps[4ul * quad] = vertex_low;
         sharps[4ul * quad + 1ul] = (high & 0x0000fffful) | (stride << 16);
@@ -2750,7 +2766,7 @@ static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
         (fetch->index_count != 0ul && index_low == 0ul) ||
         !v9x_d3d_vi_border_put(&state)) {
         V9X_TIME_END(V9X_TIME_DECODE, started);
-        return -1;
+        return -6;   /* arena, border */
     }
 
     state.vs_low = vs_low;
@@ -2771,6 +2787,10 @@ static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
      * strips on the t630, boot 34). */
     state.index_high = state.target_high;
     state.index_count = fetch->index_count;
+    state.primitive = prim;
+    /* The fetch VS's position is in clip space; the PA cuts the depth. */
+    state.clip_space = 1ul;
+    state.z_clip = fetch->z_clip != 0ul ? 1ul : 0ul;
     state.no_fence = 1ul;
     synced = v9x_vi_cp_sync_due();
     state.no_cache_sync = synced ? 0ul : 1ul;
@@ -2779,13 +2799,13 @@ static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
     if (v9x_vi_3d_tl_draw(&stream, &state) != V9X_STATUS_OK) {
         v9x_d3d_vi_count_refusal(draw, V9X_D3D_VI_REFUSE_STATE);
         V9X_TIME_END(V9X_TIME_DECODE, started);
-        return -1;
+        return -8;   /* state */
     }
     v9x_vi_pm4_pad(&stream);
     if (stream.overflow != 0ul) {
         v9x_d3d_vi_count_refusal(draw, V9X_D3D_VI_REFUSE_OVERFLOW);
         V9X_TIME_END(V9X_TIME_DECODE, started);
-        return -1;
+        return -8;   /* overflow */
     }
     V9X_TIME_END(V9X_TIME_DECODE, started);
     if (!v9x_vi_cp_submit_open(stream.dwords, stream.count, state.target_low,

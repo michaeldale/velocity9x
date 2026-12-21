@@ -384,7 +384,23 @@ struct v9x_vi_tl_draw {
      * indexed draw may name. */
     v9x_u32 vs_table_low;
     v9x_u32 vs_sgprs;
+    /* APPENDED: 0 for a triangle list as above; V9X_VI_PRIM_TRISTRIP or
+     * V9X_VI_PRIM_TRIFAN draws the vertices (or indices) as one, the VGT
+     * making the triangles as Direct3D does. Then the count need not be a
+     * multiple of three, only 3 or more. */
+    v9x_u32 primitive;
+    /* APPENDED: nonzero, the VS exports clip-space positions (x, y and z
+     * times W, then W; vi_vsfetch.h), which the PA divides by W itself
+     * (PA_CL_VTE_CNTL VTX_W0_FMT). z_clip then clips z to [0, W] as
+     * Direct3D does, x and y only past the guard band the caps publish. */
+    v9x_u32 clip_space;
+    v9x_u32 z_clip;
 };
+
+/* tl_draw's primitive (Mesa sid.h V_008958_DI_PT_*). */
+#define V9X_VI_PRIM_TRILIST  0x04ul
+#define V9X_VI_PRIM_TRIFAN   0x05ul
+#define V9X_VI_PRIM_TRISTRIP 0x06ul
 
 /*
  * A fence on its own: what a TL draw ends with (on GFX6 the shader-cache

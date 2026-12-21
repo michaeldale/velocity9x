@@ -1108,23 +1108,32 @@ typedef struct v9x_d3d_engine_ops {
      * docs\plans\ati-gcn-hardware-vertex-processing.md): the engine copies
      * fetch->vertices as they are and a fetch VS reads them as the plan
      * says, instead of the core converting each vertex to the wide
-     * vertex. The core asks only for a triangle list its CPU path would
-     * draw unchanged: no table fog, no point or line, no viewport smaller
-     * than the target, every z on [0, 1]. -1 declines with nothing
-     * submitted, and the core draws the call its own way; 1 drawn; 0 a
-     * submission failed. Null for an engine without one.
+     * vertex. The core asks only for a triangle list, strip or fan its CPU
+     * path would draw unchanged: no table fog, no point or line, no
+     * viewport smaller than the target (fetch9's z_clip says whether z is
+     * cut to [0, 1]). A negative value declines with nothing submitted,
+     * and the core draws the call its own way, counting the value (-1 to
+     * -V9X_D3D_FETCH_ENGINE_WHYS, each a reason the engine names); 1
+     * drawn; 0 a submission failed. Null for an engine without one.
      */
     int (*draw_shader9_fetch)(const V9X_R3D_DRAW *draw,
                               const V9X_R3D_SHADER9 *shader,
                               const struct v9x_d3d_fetch9 *fetch);
 } V9X_D3D_ENGINE_OPS;
 
+/* The reasons an engine's draw_shader9_fetch may give, -1 to -this. */
+#define V9X_D3D_FETCH_ENGINE_WHYS 9u
+/* The reason that says only that the draw is too large for one go: the
+ * core splits it and offers the pieces. */
+#define V9X_D3D_FETCH_TOO_LARGE   (-9)
+
 /*
  * draw_shader9_fetch's vertices (step 3). vertex_bytes from `vertices`,
  * vertex_count of them `stride` apart, the plan's offsets within each.
  * Vertex 0 is the draw's first. With indices, index_count 16-bit indices
- * already rebased to vertex 0 and made a triangle list by the core;
- * without, vertex_count vertices drawn as one.
+ * already rebased to vertex 0, in the draw's order; without, vertex_count
+ * vertices in order. primitive is the draw's own V9X_D3DPT_TRIANGLELIST,
+ * _STRIP or _FAN, which the engine draws them as (v9x_vp_fetch_draw).
  */
 typedef struct v9x_d3d_fetch9 {
     const v9x_u8 *vertices;
@@ -1133,6 +1142,10 @@ typedef struct v9x_d3d_fetch9 {
     const v9x_u16 *indices;
     DWORD index_count;
     V9X_VP_WIDE9_PLAN plan;
+    DWORD primitive;
+    /* Nonzero: z outside [0, 1] is cut (D3DRS_CLIPPING, the core's
+     * v9x_d3d_depth_clipped), which the engine does on the GPU. */
+    DWORD z_clip;
 } V9X_D3D_FETCH9;
 
 /* The engine for the chip this HAL was handed, or null when it has none. */

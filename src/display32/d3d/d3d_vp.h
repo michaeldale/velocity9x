@@ -222,20 +222,24 @@ typedef struct v9x_vp_wide9_plan {
 
 /*
  * A triangle draw as the fetch takes it: the vertices it reads, vertex
- * numbers first to first + vertices - 1 of the draw's pool, and, unless
- * it is a plain list of them, index_count 16-bit indices rebased to
- * `first`, in the corner order the core's walker gives the CPU path
- * (v9x_dp2_draw: a strip's odd triangles with their first two swapped,
- * a fan about vertex 0). Found by running that walker, so its order and
- * checks are the walker's own. V9X_VP_UNSUPPORTED for points, lines, 32-bit
- * indices whose span passes 65536 vertices, or more indices than
- * max_indices; V9X_VP_INVALID for a draw the walker finds malformed.
+ * numbers first to first + vertices - 1 of the draw's pool; its own
+ * primitive, which the GPU draws; and for an indexed draw index_count
+ * 16-bit indices rebased to `first`, in the draw's order. A draw without
+ * indices reads its vertices in order. The triangles the GPU makes from
+ * them are the core walker's (v9x_dp2_draw: a strip's odd triangles with
+ * their first two swapped, a fan about vertex 0), and its range checks
+ * are the walker's. V9X_VP_UNSUPPORTED for points, lines, an index span
+ * past 65536 vertices, or more indices than max_indices; V9X_VP_INVALID
+ * for a draw the walker finds malformed.
  */
 typedef struct v9x_vp_fetch_draw {
     v9x_u32 first;
     v9x_u32 vertices;
     v9x_u32 index_count;
     v9x_u32 triangles;
+    /* V9X_D3DPT_TRIANGLELIST, _STRIP or _FAN: the draw's own, which the
+     * GPU draws from the indices (or vertices) in their order. */
+    v9x_u32 primitive;
 } V9X_VP_FETCH_DRAW;
 
 v9x_u32 v9x_vp_fetch_draw(const V9X_DP2_DRAW *draw, v9x_u16 *indices,

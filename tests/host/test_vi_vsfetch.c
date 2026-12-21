@@ -137,14 +137,28 @@ static void check_layout(const char *name, const V9X_DP2_FVF *layout,
 
     v9x_d3d_ps9_wide_vertex(layout, sets,
                             vsf_bytes + vertex * layout->stride, cpu);
+    /* The position is exported in clip space, W = 1 / rhw and x, y, z
+     * times W, for the PA to clip and divide again: compared after that
+     * division, with w against 1 / W, relative to the value's size. */
     for (quad = 0u; quad < V9X_VI_VSFETCH_QUADS; ++quad) {
         for (chan = 0u; chan < 4u; ++chan) {
             float gpu = quad == 0u ? vsf_sim.pos[0][chan]
                                    : vsf_sim.param[0][quad - 1u][chan];
             float want = cpu[4u * quad + chan];
-            float d = gpu - want;
+            float d;
+            float size;
 
-            if (d > 1.0e-6f || d < -1.0e-6f) {
+            if (quad == 0u) {
+                float w = vsf_sim.pos[0][3];
+
+                gpu = chan == 3u ? 1.0f / w : gpu / w;
+            }
+            d = gpu - want;
+            size = want < 0.0f ? -want : want;
+            if (size < 1.0f) {
+                size = 1.0f;
+            }
+            if (d > 1.0e-6f * size || d < -1.0e-6f * size) {
                 if (same) {
                     printf("FAIL %s: quad %lu channel %lu: %f, CPU %f\n",
                            name, (unsigned long)quad, (unsigned long)chan,

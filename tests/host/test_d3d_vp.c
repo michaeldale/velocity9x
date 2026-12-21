@@ -783,6 +783,10 @@ static v9x_u8 fd_pool[FD_POOL * FD_STRIDE];
 static v9x_u32 fd_walked[FD_MAX_TRIS * 3u];
 static v9x_u32 fd_walked_count;
 static v9x_u16 fd_indices[FD_MAX_TRIS * 3u];
+static v9x_u32 fd_sequence[FD_MAX_TRIS * 3u];
+static v9x_u32 fd_sequence_count;
+static v9x_u32 fd_made[FD_MAX_TRIS * 3u];
+static v9x_u32 fd_made_count;
 
 static v9x_u32 fd_number(const v9x_u8 *vertex)
 {
@@ -837,17 +841,38 @@ static void fd_check(const char *name, const V9X_DP2_DRAW *draw)
     VCHECK(v9x_vp_fetch_draw(draw, fd_indices, FD_MAX_TRIS * 3u, &fetch) ==
            V9X_VP_OK);
     VCHECK(fetch.triangles == draw->count);
-    if (fetch.index_count == 0u) {
-        VCHECK(fetch.vertices == fd_walked_count);
-        for (i = 0u; i < fd_walked_count; ++i) {
-            same = same && fd_walked[i] == fetch.first + i;
+    VCHECK(fetch.primitive == draw->primitive);
+    /* The fetch's vertex sequence (its indices, else first, first + 1,
+     * ...), made into triangles as the GPU makes them from its primitive:
+     * a strip's odd triangles with their first two swapped, a fan about
+     * its first. */
+    fd_sequence_count = 0u;
+    for (i = 0u; i < (fetch.index_count != 0u ? fetch.index_count
+                                              : fetch.vertices); ++i) {
+        v9x_u32 n = fetch.index_count != 0u ? fd_indices[i] : i;
+
+        same = same && n < fetch.vertices;
+        fd_sequence[fd_sequence_count++] = fetch.first + n;
+    }
+    fd_made_count = 0u;
+    for (i = 0u; i < fetch.triangles; ++i) {
+        if (fetch.primitive == V9X_D3DPT_TRIANGLELIST) {
+            fd_made[fd_made_count++] = fd_sequence[3u * i];
+            fd_made[fd_made_count++] = fd_sequence[3u * i + 1u];
+            fd_made[fd_made_count++] = fd_sequence[3u * i + 2u];
+        } else if (fetch.primitive == V9X_D3DPT_TRIANGLESTRIP) {
+            fd_made[fd_made_count++] = fd_sequence[i + ((i & 1u) ? 1u : 0u)];
+            fd_made[fd_made_count++] = fd_sequence[i + ((i & 1u) ? 0u : 1u)];
+            fd_made[fd_made_count++] = fd_sequence[i + 2u];
+        } else {
+            fd_made[fd_made_count++] = fd_sequence[0];
+            fd_made[fd_made_count++] = fd_sequence[i + 1u];
+            fd_made[fd_made_count++] = fd_sequence[i + 2u];
         }
-    } else {
-        VCHECK(fetch.index_count == fd_walked_count);
-        for (i = 0u; i < fd_walked_count && i < fetch.index_count; ++i) {
-            same = same && fd_walked[i] == fetch.first + fd_indices[i] &&
-                   fd_indices[i] < fetch.vertices;
-        }
+    }
+    VCHECK(fd_made_count == fd_walked_count);
+    for (i = 0u; i < fd_walked_count && i < fd_made_count; ++i) {
+        same = same && fd_walked[i] == fd_made[i];
     }
     if (!same) {
         printf("FAIL %s: the fetch's triangles are not the walker's\n", name);
@@ -921,10 +946,51 @@ static void test_fetch_draw(void)
     VCHECK(v9x_vp_fetch_draw(&draw, fd_indices, FD_MAX_TRIS * 3u, &fetch) ==
            V9X_VP_INVALID);
 
+    /* A negative base: index 7 at base -2 is vertex 5. */
+    draw.base = -2l;
+    draw.first = 0u;
+    draw.count = 3u;
+    fd_check("negative-base", &draw);
+    /* Below vertex 0 with it: malformed. */
+    draw.base = -6l;
+    VCHECK(v9x_vp_fetch_draw(&draw, fd_indices, FD_MAX_TRIS * 3u, &fetch) ==
+           V9X_VP_INVALID);
+    /* Indices past the index buffer: malformed. */
+    draw.base = 0l;
+    draw.first = 2u;
+    VCHECK(v9x_vp_fetch_draw(&draw, fd_indices, FD_MAX_TRIS * 3u, &fetch) ==
+           V9X_VP_INVALID);
+    draw.first = 0u;
+    /* A non-indexed draw past the pool: malformed. */
+    draw.indices = 0;
+    draw.first = FD_POOL - 2u;
+    draw.count = 1u;
+    VCHECK(v9x_vp_fetch_draw(&draw, fd_indices, FD_MAX_TRIS * 3u, &fetch) ==
+           V9X_VP_INVALID);
+    draw.indices = (const v9x_u8 *)list16;
+    draw.first = 0u;
+    draw.count = 3u;
+
     /* Too many indices for the room given. */
     draw.base = 0l;
     VCHECK(v9x_vp_fetch_draw(&draw, fd_indices, 6u, &fetch) ==
            V9X_VP_UNSUPPORTED);
+    /* A 32-bit span past 65536 vertices: not the fetch's. */
+    {
+        static const v9x_u32 wide[] = { 0u, 70000u, 1u };
+
+        draw.indices = (const v9x_u8 *)wide;
+        draw.index_bytes = 4u;
+        draw.index_count = 3u;
+        draw.vertex_count = 80000u;
+        draw.count = 1u;
+        VCHECK(v9x_vp_fetch_draw(&draw, fd_indices, FD_MAX_TRIS * 3u,
+                                 &fetch) == V9X_VP_UNSUPPORTED);
+        draw.vertex_count = FD_POOL;
+        draw.index_bytes = 2u;
+        draw.indices = (const v9x_u8 *)list16;
+        draw.index_count = 9u;
+    }
 
     /* Points and lines are not the fetch's. */
     draw.indices = 0;

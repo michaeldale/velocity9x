@@ -1,0 +1,65 @@
+[20:36:29] processes before
+[20:36:30] desktop to 1920x1080x32
+[20:36:30] put V9XPROF
+[20:36:30] start 3DMark03 under V9XPROF
+{"Success":true,"RequestId":1104422172,"AgentBuild":"v0.20.1","BootCounter":46,"Mode":"Direct","ExitCode":0,"ResultCategory":0,"NativeError":0,"ElapsedMilliseconds":5,"Stdout":"","Stderr":"","StdoutBytes":0,"StderrBytes":0,"StdoutTruncated":false,"StderrTruncated":false,"TimedOut":false,"Cancelled":false,"CaptureMode":"none","GuiWindow":true,"Detached":true,"Orphaned":false,"Pid":4294946953}
+
+
+Title                   Class                                       X    Y Width Height Foreground Minimized        Pid
+-----                   -----                                       -    - ----- ------ ---------- ---------        ---
+                        Shell_TrayWnd                              -2 1052  1924     30      False     False 4294846477
+Tip Of The Day          Afx:00400000:0:000014CE:00000000:00002F57 797  371   326    300       True     False 4294526409
+3DMark03 - Free Version Afx:00400000:0:000014CE:00000000:00002F57 618  312   684    437      False     False 4294526409
+Program Manager         Progman                                     0    0  1920   1080      False     False 4294846477
+
+
+
+[20:37:16] Tip Close
+[20:37:22] Run 3DMark
+[20:38:22] minute 1: no score yet
+[20:39:23] minute 2: no score yet
+[20:40:24] minute 3: no score yet
+[20:41:25] minute 4: no score yet
+[20:42:26] minute 5: no score yet
+[20:43:27] minute 6: no score yet
+[20:44:28] minute 7: no score yet
+[20:45:28] minute 8: no score yet
+[20:46:29] minute 9: no score yet
+[20:47:30] minute 10: no score yet
+[20:48:30] score window after 11 min
+[20:48:34] kill 3DMark03
+
+
+Success      : True
+RequestId    : 778947085
+AgentBuild   : v0.20.1
+Pid          : 4294526409
+Name         : 3DMARK03.EXE
+WasAgentJob  : False
+JobRequestId : 0
+Display      : @{CurrentMode=; SavedMode=; ModeDiffers=False; Restored=True}
+
+
+
+
+[20:48:50] desktop back to 1920x1080x16
+
+Name         Length
+----         ------
+run.log           0
+run.ps1        2302
+score.png    124078
+V9XPROF.BIN 8519724
+V9XPROF.TXT    3667
+
+
+
+[20:48:51] done=True
+
+dx9-fetch 000D3D7B 000226E7 00000000 008C506A
+dx9-fetch-why 00000000 00000000 00000000 00000865
+dx9-fetch-eng 0006D2E6 00000000 00000000 00000000
+dx9-fetch-en4 00000000 00000000 00000000 00000000
+dx9-fetch-en8 00000000 0006D2E6 00000000 00000000
+
+
