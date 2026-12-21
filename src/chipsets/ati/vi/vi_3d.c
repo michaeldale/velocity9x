@@ -96,6 +96,74 @@
  * the band the runtime may send. */
 #define VI_PA_CL_GB_VERT_CLIP_ADJ   0xa2faul
 #define VI_GB_ADJ_8192              0x46000000ul
+/* PA_CL_VTE_CNTL for Direct3D clip coordinates (tl_draw's viewport):
+ * VPORT_X/Y/Z_SCALE_ENA and _OFFSET_ENA (5:0), x y z divided by W, W
+ * itself W (VTX_W0_FMT, bit 10). */
+#define VI_VTE_VIEWPORT             0x0000043ful
+/* PA_CL_VPORT_XSCALE, the first of viewport 0's six (radeonsi's order:
+ * XSCALE, XOFFSET, YSCALE, YOFFSET, ZSCALE, ZOFFSET). */
+#define VI_PA_CL_VPORT_XSCALE       0xa10ful
+/* The largest pixel coordinate a guard band may reach: the caps'
+ * coordinate_limit (d3d_vi.c), as the pixels-times-W mode uses. */
+#define VI_GB_LIMIT                 8192.0f
+/* PA_SU_SC_MODE_CNTL CULL_FRONT (bit 0), CULL_BACK (bit 1). */
+#define VI_SC_MODE_CULL_FRONT       0x00000001ul
+#define VI_SC_MODE_CULL_BACK        0x00000002ul
+
+typedef union vi_float_bits {
+    float f;
+    v9x_u32 u;
+} VI_FLOAT_BITS;
+
+void v9x_vi_3d_viewport(float x, float y, float width, float height,
+                        float min_z, float max_z, v9x_u32 vport[6])
+{
+    VI_FLOAT_BITS b;
+
+    b.f = width * 0.5f;
+    vport[0] = b.u;
+    b.f = x + width * 0.5f;
+    vport[1] = b.u;
+    b.f = -height * 0.5f;
+    vport[2] = b.u;
+    b.f = y + height * 0.5f;
+    vport[3] = b.u;
+    b.f = max_z - min_z;
+    vport[4] = b.u;
+    b.f = min_z;
+    vport[5] = b.u;
+}
+
+/*
+ * A guard band's clip adjust for one axis, as radeonsi's
+ * si_emit_guardband: how many viewport half-widths reach the coordinate
+ * limit from the viewport's centre, (limit - |offset|) / |scale|, never
+ * below 1. Float arithmetic only, no conversion to an integer (which
+ * needs a runtime helper the HAL does not link).
+ */
+static v9x_u32 v9x_vi_3d_guard_band(v9x_u32 scale_bits, v9x_u32 offset_bits)
+{
+    VI_FLOAT_BITS scale;
+    VI_FLOAT_BITS offset;
+    VI_FLOAT_BITS adj;
+
+    scale.u = scale_bits;
+    offset.u = offset_bits;
+    if (scale.f < 0.0f) {
+        scale.f = -scale.f;
+    }
+    if (offset.f < 0.0f) {
+        offset.f = -offset.f;
+    }
+    adj.f = 1.0f;
+    if (scale.f > 0.0f && offset.f < VI_GB_LIMIT) {
+        adj.f = (VI_GB_LIMIT - offset.f) / scale.f;
+        if (!(adj.f >= 1.0f)) {
+            adj.f = 1.0f;
+        }
+    }
+    return adj.u;
+}
 /* PA_SU_VTX_CNTL: PIX_CENTER 1, ROUND_MODE X_ROUND_TO_EVEN (2), QUANT_MODE
  * 1/256th (5): radeonsi's. PIX_CENTER 0 puts pixel centres on whole
  * coordinates, Direct3D's (Gallium Nine's half_pixel_center false). */
@@ -1561,6 +1629,7 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
     v9x_u32 depth_height;
     v9x_u32 format;
     int two_sided;
+    v9x_u32 culled;
 
     if (draw == 0) {
         return V9X_STATUS_INVALID_ARGUMENT;
@@ -1733,16 +1802,48 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
      * does, clockwise front (slice 5f4), as vFace does. */
     two_sided = draw->stencil_low != 0ul && draw->stencil_enable != 0ul &&
                 draw->stencil_two_sided != 0ul;
-    if (draw->ps_face != 0ul || draw->poly_offset != 0ul || two_sided) {
+    /* Culling on the GPU (step 5): the facing as vFace's, clockwise front,
+     * so D3DCULL_CW drops the fronts and D3DCULL_CCW the backs. */
+    culled = draw->cull == V9X_VI_CULL_CW ? VI_SC_MODE_CULL_FRONT
+             : draw->cull == V9X_VI_CULL_CCW ? VI_SC_MODE_CULL_BACK
+             : 0ul;
+    if (draw->ps_face != 0ul || draw->poly_offset != 0ul || two_sided ||
+        culled != 0ul) {
         v9x_vi_context1(stream, VI_PA_SU_SC_MODE_CNTL,
-                        (draw->ps_face != 0ul || two_sided
+                        (draw->ps_face != 0ul || two_sided || culled != 0ul
                              ? VI_SC_MODE_FACE_CW : 0ul) |
                         (draw->poly_offset != 0ul ? VI_SC_MODE_POLY_OFFSET
-                                                  : 0ul));
+                                                  : 0ul) |
+                        culled);
     }
     /* A clip-space position: the PA divides by W, and clips z when asked.
      * The common state's screen-space VTE and no clipping otherwise. */
-    if (draw->clip_space != 0ul) {
+    if (draw->clip_space != 0ul && draw->viewport != 0ul) {
+        /* Direct3D clip coordinates: the viewport's scale and offset, the
+         * guard band its offsets leave inside the coordinate limit (x and
+         * y clipped only past it), whatever lies wholly outside the
+         * viewport dropped (DISC_ADJ 1), the viewport scissored, and
+         * depth held to MinZ and MaxZ. */
+        v9x_vi_context1(stream, VI_PA_CL_VTE_CNTL, VI_VTE_VIEWPORT);
+        v9x_vi_pm4_set_context(stream, VI_PA_CL_VPORT_XSCALE, draw->vport,
+                               6ul);
+        values[0] = v9x_vi_3d_guard_band(draw->vport[2], draw->vport[3]);
+        values[1] = VI_FLOAT_ONE;
+        values[2] = v9x_vi_3d_guard_band(draw->vport[0], draw->vport[1]);
+        values[3] = VI_FLOAT_ONE;
+        v9x_vi_pm4_set_context(stream, VI_PA_CL_GB_VERT_CLIP_ADJ, values,
+                               4ul);
+        v9x_vi_context1(stream, VI_PA_CL_CLIP_CNTL,
+                        draw->z_clip != 0ul ? VI_CLIP_CNTL_DX_Z
+                                            : VI_CLIP_CNTL_DISABLED);
+        values[0] = VI_WINDOW_OFFSET_DISABLE | draw->vport_rect[0] |
+                    (draw->vport_rect[1] << 16);
+        values[1] = draw->vport_rect[2] | (draw->vport_rect[3] << 16);
+        v9x_vi_pm4_set_context(stream, VI_PA_SC_VPORT_SCISSOR_0_TL, values,
+                               2ul);
+        v9x_vi_pm4_set_context(stream, VI_PA_SC_VPORT_ZMIN_0, draw->vport_z,
+                               2ul);
+    } else if (draw->clip_space != 0ul) {
         v9x_vi_context1(stream, VI_PA_CL_VTE_CNTL, VI_VTE_CLIP_SPACE);
         if (draw->z_clip != 0ul) {
             values[0] = VI_GB_ADJ_8192;

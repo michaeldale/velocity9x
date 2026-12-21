@@ -30,8 +30,11 @@ Step 4 has started: the vs_1_1 reference interpreter
 (`vi_vs.c`: every vs_1_1 op, the macros, relative constants through the
 constants' V#, outputs in the wide9 order) are on main. In the host's
 GCN model the translator's exports match the reference on every test
-program. It is not wired in: nothing on a card has run it, and the draw
-state for clip-space positions (step 5) is next. It is written beside
+program. Step 5's draw state is in `vi_3d.c` too (`tl_draw`'s
+`viewport`, `vport`, `vport_rect`, `vport_z`, `cull`;
+`v9x_vi_3d_viewport`), host-tested. Neither is wired in: nothing on a
+card has run them. The caps, the engine's draw for untransformed
+vertices, and step 6's fixed function are next. It is written beside
 `vi_ps20.c` rather than
 lifting that translator's helpers first, so the shipping pixel path is
 not refactored before a second user exists; the lift is owed once both

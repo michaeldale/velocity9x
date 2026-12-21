@@ -395,7 +395,38 @@ struct v9x_vi_tl_draw {
      * Direct3D does, x and y only past the guard band the caps publish. */
     v9x_u32 clip_space;
     v9x_u32 z_clip;
+    /* APPENDED (step 5 of docs\plans\ati-gcn-hardware-vertex-
+     * processing.md): with clip_space, nonzero viewport says the VS's
+     * positions are Direct3D clip coordinates, not pixels times W. The PA
+     * then scales and offsets by vport (float bits, PA_CL_VPORT_XSCALE,
+     * XOFFSET, YSCALE, YOFFSET, ZSCALE, ZOFFSET; v9x_vi_3d_viewport makes
+     * them), clips x and y at the guard band they leave inside the
+     * coordinate limit and drops what is wholly outside the viewport,
+     * scissors to vport_rect (left, top, right, bottom, pixels), and holds
+     * depth to vport_z (MinZ, MaxZ bits). cull is Direct3D's CULLMODE (1
+     * none, 2 CW, 3 CCW), the PA's facing taken as Direct3D's, clockwise
+     * front. */
+    v9x_u32 viewport;
+    v9x_u32 vport[6];
+    v9x_u32 vport_rect[4];
+    v9x_u32 vport_z[2];
+    v9x_u32 cull;
 };
+
+/* tl_draw's cull, Direct3D's D3DCULL values. */
+#define V9X_VI_CULL_NONE 1ul
+#define V9X_VI_CULL_CW   2ul
+#define V9X_VI_CULL_CCW  3ul
+
+/*
+ * Direct3D 9's viewport transform as the PA's six viewport registers'
+ * float bits into vport: x' = X + (1 + x) W / 2, y' = Y + (1 - y) H / 2,
+ * z' = MinZ + z (MaxZ - MinZ) (the viewport transform in the DirectX 9
+ * documentation's "Viewports and Clipping"). x, y, width and height in
+ * pixels; min_z and max_z as Direct3D gives them.
+ */
+void v9x_vi_3d_viewport(float x, float y, float width, float height,
+                        float min_z, float max_z, v9x_u32 vport[6]);
 
 /* tl_draw's primitive (Mesa sid.h V_008958_DI_PT_*). */
 #define V9X_VI_PRIM_TRILIST  0x04ul

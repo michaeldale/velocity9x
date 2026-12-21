@@ -1729,6 +1729,121 @@ static void test_tl_clip_space(void)
     }
 }
 
+/* Step 5's viewport state. v9x_vi_3d_viewport for (10, 20) 640 x 480,
+ * depth 0.25-0.75: x scale 320, offset 330; y scale -240, offset 260;
+ * z scale 0.5, offset 0.25. A draw with it: the VTE's scale and offset
+ * enables and W divide (43Fh); the six registers; guard bands (8192 -
+ * 260) / 240 vertically and (8192 - 330) / 320 across, discard 1; z
+ * clipped; the viewport scissored; ZMIN and ZMAX; and CULL_BACK for
+ * D3DCULL_CCW, CULL_FRONT for CW, clockwise front. Without z_clip the
+ * clipper is off; past the limit the band is 1. */
+static float tl_bits_float(v9x_u32 u)
+{
+    union {
+        v9x_u32 u;
+        float f;
+    } x;
+
+    x.u = u;
+    return x.f;
+}
+
+static v9x_u32 tl_float_bits(float f)
+{
+    union {
+        v9x_u32 u;
+        float f;
+    } x;
+
+    x.f = f;
+    return x.u;
+}
+
+static int tl_near(v9x_u32 bits, float want)
+{
+    float d = tl_bits_float(bits) - want;
+
+    return d < 1.0e-4f && d > -1.0e-4f;
+}
+
+static void test_tl_viewport(void)
+{
+    struct v9x_vi_pm4 stream;
+    struct v9x_vi_tl_draw draw;
+    v9x_u32 vport[6];
+    v9x_u32 at;
+    int pass;
+
+    v9x_vi_3d_viewport(10.0f, 20.0f, 640.0f, 480.0f, 0.25f, 0.75f, vport);
+    CHECK(tl_near(vport[0], 320.0f) && tl_near(vport[1], 330.0f));
+    CHECK(tl_near(vport[2], -240.0f) && tl_near(vport[3], 260.0f));
+    CHECK(tl_near(vport[4], 0.5f) && tl_near(vport[5], 0.25f));
+
+    for (pass = 0; pass < 2; ++pass) {
+        base_tl(&draw);
+        draw.clip_space = 1ul;
+        draw.viewport = 1ul;
+        draw.z_clip = 1ul;
+        memcpy(draw.vport, vport, sizeof(vport));
+        draw.vport_rect[0] = 10ul;
+        draw.vport_rect[1] = 20ul;
+        draw.vport_rect[2] = 650ul;
+        draw.vport_rect[3] = 500ul;
+        draw.vport_z[0] = tl_float_bits(0.25f);
+        draw.vport_z[1] = tl_float_bits(0.75f);
+        draw.cull = V9X_VI_CULL_CCW;
+        v9x_vi_pm4_init(&stream, buffer, 2048ul);
+        stream.gfx9 = pass != 0 ? 1ul : 0ul;
+        CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+        at = find_context_last(buffer, stream.count, 0xa206ul);
+        CHECK(at != 0ul && buffer[at] == 0x0000043ful);
+        at = find_context_last(buffer, stream.count, 0xa10ful);
+        CHECK(at != 0ul && memcmp(&buffer[at], vport, sizeof(vport)) == 0);
+        at = find_context_last(buffer, stream.count, 0xa2faul);
+        CHECK(at != 0ul && tl_near(buffer[at], (8192.0f - 260.0f) / 240.0f) &&
+              tl_near(buffer[at + 1ul], 1.0f) &&
+              tl_near(buffer[at + 2ul], (8192.0f - 330.0f) / 320.0f) &&
+              tl_near(buffer[at + 3ul], 1.0f));
+        at = find_context_last(buffer, stream.count, 0xa204ul);
+        CHECK(at != 0ul && buffer[at] == 0x01080000ul);
+        at = find_context_last(buffer, stream.count, 0xa094ul);
+        CHECK(at != 0ul && buffer[at] == (0x80000000ul | 10ul | (20ul << 16)) &&
+              buffer[at + 1ul] == (650ul | (500ul << 16)));
+        at = find_context_last(buffer, stream.count, 0xa0b4ul);
+        CHECK(at != 0ul && tl_near(buffer[at], 0.25f) &&
+              tl_near(buffer[at + 1ul], 0.75f));
+        at = find_context_last(buffer, stream.count, 0xa205ul);
+        CHECK(at != 0ul && buffer[at] == 0x00000006ul);
+
+        draw.cull = V9X_VI_CULL_CW;
+        draw.z_clip = 0ul;
+        v9x_vi_pm4_init(&stream, buffer, 2048ul);
+        stream.gfx9 = pass != 0 ? 1ul : 0ul;
+        CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+        at = find_context_last(buffer, stream.count, 0xa205ul);
+        CHECK(at != 0ul && buffer[at] == 0x00000005ul);
+        at = find_context_last(buffer, stream.count, 0xa204ul);
+        CHECK(at != 0ul && buffer[at] == 0x00090000ul);
+
+        /* No cull: the common state's 0 holds. */
+        draw.cull = V9X_VI_CULL_NONE;
+        v9x_vi_pm4_init(&stream, buffer, 2048ul);
+        stream.gfx9 = pass != 0 ? 1ul : 0ul;
+        CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+        at = find_context_last(buffer, stream.count, 0xa205ul);
+        CHECK(at != 0ul && buffer[at] == 0ul);
+
+        /* An offset past the limit: a band of 1. */
+        v9x_vi_3d_viewport(9000.0f, 0.0f, 64.0f, 64.0f, 0.0f, 1.0f,
+                           draw.vport);
+        v9x_vi_pm4_init(&stream, buffer, 2048ul);
+        stream.gfx9 = pass != 0 ? 1ul : 0ul;
+        CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+        at = find_context_last(buffer, stream.count, 0xa2faul);
+        CHECK(at != 0ul && tl_near(buffer[at + 2ul], 1.0f));
+    }
+}
+
 /* A stream with a shadow (vi_3d.h): a SET packet that would change
  * nothing the shadow knows is not built, any new value builds the whole
  * packet, a register written twice in a stream is tracked in order, a
@@ -3029,6 +3144,7 @@ unsigned int v9x_run_vi_3d_tests(void)
     test_pm4_shadow();
     test_tl_strip();
     test_tl_clip_space();
+    test_tl_viewport();
     test_tl_depth();
     test_texture_shaders();
     test_specular_shaders();
