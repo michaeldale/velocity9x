@@ -15262,6 +15262,13 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
         } else {
             name = "Velocity9x Radeon R7E";
         }
+    } else if (ops == &v9x_d3d_engine_vi_gfx9) {
+        /* The Cezanne's: the VI engine's builders in their GFX9 mode
+         * (d3d_vi.c). Left out of this list it was engine 0 with no
+         * surface textures, and V9XGLIDP's five texture checks read 0000
+         * (1.10.0 release checks, M-VEYK4N boot 271). */
+        out->engine = V9X_R3D_ABI_ENGINE_VI;
+        name = "Velocity9x Radeon Cezanne";
     } else if (ops == &v9x_d3d_engine_rs690 ||
                ops == &v9x_d3d_engine_rs690_x600) {
         out->engine = V9X_R3D_ABI_ENGINE_RS690;
@@ -15445,6 +15452,16 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
          * formats, placed by v9x_d3d_vi_create_surface with 64-byte rows
          * (V9XDDP's texture checks, M-XP7053 boot 34). CPU levels are
          * refused (d3d_vi_map.c). */
+        out->hw_texture_size_max = ops->limits->texture_size_max;
+        out->hw_texture_size_min = ops->limits->texture_size_min;
+        out->hw_texture_shape = V9X_R3D_ABI_HWTEX_POW2;
+    } else if (ops == &v9x_d3d_engine_vi_gfx9) {
+        /* The Cezanne's, as the R7E's but placed with 256-byte rows
+         * (v9x_d3d_vi_gfx9_linear_chain), the layout its Direct3D
+         * textures pass V9XD32 with. CPU levels are refused
+         * (d3d_vi_map.c) and there is no fallback, so without this branch
+         * Glide kept every texture on the CPU and no textured draw was
+         * drawn (docs\issues\2026-12-21-cezanne-glide-textures-black.md). */
         out->hw_texture_size_max = ops->limits->texture_size_max;
         out->hw_texture_size_min = ops->limits->texture_size_min;
         out->hw_texture_shape = V9X_R3D_ABI_HWTEX_POW2;

@@ -34,3 +34,34 @@ the thing to avoid.
   the live-switch path, or stop `V9xVddReregister` from sending it. Keep the
   same-mode path's single call (`ddi.c:2085`).
 - Send `POST_MODE_CHANGE` on the `fail-mode-map` return.
+
+## Fixed (2026-12-21)
+
+Both fixes as above, in `ddi.c` only; `runtime.asm` unchanged:
+
+- `ReEnable`'s live-switch path no longer calls `V9xVddPostMode` after a
+  successful `v9x_build_pdevice`: `V9xVddReregister` has already sent
+  `VDD_POST_MODE_CHANGE` and `VDD_SAVE_DRIVER_STATE`. The same-mode path
+  keeps its one call; it sends no PRE.
+- `v9x_build_pdevice` calls `V9xVddPostMode` on its `mode-map` and
+  `vdd-register` failure returns. That call does nothing while the driver
+  is unregistered, so a failed first `Enable` still leaves its PRE
+  unanswered, as before. Windows has no display driver then anyway. A
+  failed live switch is now closed before its revert sends the next PRE.
+
+Measured on build `f0942494-dirty` (gate passed; installed by
+`run-release-checks.ps1` with `reset`, every probe exit 0, V9XGLIDP and
+V9XR3DP unchanged):
+
+| Machine | Boot | V9XMSW /cycle:10 |
+|---|---|---|
+| 4570, HD 4600 | 565 | PASS 10/10, 1024x768x16 |
+| Netbook, GMA 950 | 485 | PASS 10/10, 1024x576x16 |
+| t630, Carrizo R7E | 21 | PASS 10/10, 1920x1080x16 |
+
+On the 4570, after those switches, a windowed DOS box (`COMMAND.COM /C VER`)
+ran and exited. Another `/cycle:2` then passed on the same boot, with the
+desktop ready. The failure returns were not exercised: no machine fails
+`V9xHardwareEnable` on demand.
+
+Evidence: [the run's folder](../probe/2026-12-21-vdd-bracket-and-r3d-describe/).

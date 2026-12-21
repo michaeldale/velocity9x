@@ -33,3 +33,35 @@ thing to check. Not measured.
 
 The Cezanne had no 3D before 1.10.0, so Glide had never run on it. The
 t630's Carrizo (GCN 3) passes every V9XGLIDP check in the same release run.
+
+## Cause, found by reading (2026-12-21)
+
+The same boot's V9XR3DP read `DescribeEngine=0`; every other machine in
+the run names its engine (the t630's Carrizo 13). `v9x_r3d_describe_body`
+(`d3d_core.c`) lists the VI engine's tables by name, and the Cezanne's,
+`v9x_d3d_engine_vi_gfx9`, was in neither of its lists: the engine id nor
+the surface-texture branch. So the render interface described it as engine
+0 with `hw_texture_size_max` 0, Glide kept every texture on the CPU, and
+the VI engine refuses CPU levels (`d3d_vi_map.c`) with no fallback behind
+it. Every textured Glide draw was dropped over the black clear. The X1200
+had the same omission, with the same five failures, in November
+(99c78398).
+
+OpenGL passed because the ICD has a software rasterizer behind a refused
+CPU-texture draw: on the Cezanne every textured GL draw has been drawn on
+the CPU since 1.10.0. Read from `gl_icd.c`, not measured.
+
+## Fix (2026-12-21, not yet run on the machine)
+
+- `d3d_core.c`: the describe names `v9x_d3d_engine_vi_gfx9` as
+  `V9X_R3D_ABI_ENGINE_VI` ("Velocity9x Radeon Cezanne") and gives it the
+  R7E's surface-texture terms. The textures are placed by
+  `v9x_d3d_vi_create_surface` with 256-byte rows, the layout Direct3D's
+  pass V9XD32 with.
+- `scripts/check-tree.ps1`: every `V9X_D3D_ENGINE_OPS` declared in
+  `d3d_internal.h` must be named in the describe. It failed on
+  `v9x_d3d_engine_vi_gfx9` before the fix and passes after it.
+
+Owed on M-VEYK4N: V9XGLIDP (the five checks), V9XR3DP (`DescribeEngine=13`),
+and V9XGLP. The ICD's textured draws now go to the engine instead of the
+CPU, which is a new path on that machine.
