@@ -101,6 +101,147 @@ v9x_u32 v9x_vp_decl_parse(const v9x_u8 *payload, v9x_u32 bytes,
     return V9X_VP_OK;
 }
 
+/*
+ * D3DVSD tokens (d3d8types.h). The token type is bits 31:29. STREAM's
+ * stream number is 3:0, with bit 28 for the tessellator's stream.
+ * STREAMDATA loads register 4:0 with type 19:16, or with bit 28 set skips
+ * 19:16 DWORDs (bytes when bit 27 is also set). CONSTMEM is followed by
+ * count (28:25) registers of four DWORDs, and EXT by count (28:24) DWORDs.
+ * STREAM, STREAMDATA and END were measured in 3DMark 2001 SE's
+ * declarations on the t630 (2026-12-21); SKIP, CONSTMEM and EXT are
+ * recalled.
+ */
+#define V9X_VP_VSD_TYPE(token)     ((token) >> 29)
+#define V9X_VP_VSD_NOP             0u
+#define V9X_VP_VSD_STREAM          1u
+#define V9X_VP_VSD_STREAMDATA      2u
+#define V9X_VP_VSD_TESSELLATOR     3u
+#define V9X_VP_VSD_CONSTMEM        4u
+#define V9X_VP_VSD_EXT             5u
+#define V9X_VP_VSD_END             0xFFFFFFFFul
+#define V9X_VP_VSD_STREAM_TESS     0x10000000ul
+#define V9X_VP_VSD_STREAM_MASK     0x0000000Ful
+#define V9X_VP_VSD_SKIP            0x10000000ul
+#define V9X_VP_VSD_SKIP_BYTES      0x08000000ul
+#define V9X_VP_VSD_DATA_TYPE(t)    (((t) >> 16) & 0xFul)
+#define V9X_VP_VSD_REGISTER(t)     ((t) & 0x1Ful)
+#define V9X_VP_VSD_CONST_COUNT(t)  (((t) >> 25) & 0xFul)
+#define V9X_VP_VSD_EXT_COUNT(t)    (((t) >> 24) & 0x1Ful)
+
+/* DirectX 8's input registers (v0-v15) and its eight D3DVSDT types,
+ * which are D3DDECLTYPE's first eight. */
+#define V9X_VP_DX8_REGISTERS 16u
+#define V9X_VP_DX8_TYPES     8u
+
+v9x_u32 v9x_vp_decl_parse_dx8(const v9x_u8 *tokens, v9x_u32 bytes,
+                              V9X_VP_DECL *out, v9x_u32 *constants)
+{
+    v9x_u32 words;
+    v9x_u32 at = 0u;
+    v9x_u32 stream = V9X_VP_NONE;
+    v9x_u32 position = 0u;
+    v9x_u32 index;
+
+    if (tokens == 0 || out == 0 || constants == 0) {
+        return V9X_VP_INVALID;
+    }
+    words = bytes / 4u;
+    out->count = 0u;
+    out->streams_used = 0ul;
+    for (index = 0u; index < V9X_VP_STREAMS; ++index) {
+        out->extent[index] = 0u;
+    }
+    *constants = 0u;
+
+    while (at < words) {
+        v9x_u32 token = v9x_vp_read32(tokens + at * 4u);
+        v9x_u32 kind;
+
+        ++at;
+        if (token == V9X_VP_VSD_END) {
+            return V9X_VP_OK;
+        }
+        kind = V9X_VP_VSD_TYPE(token);
+
+        if (kind == V9X_VP_VSD_NOP) {
+            continue;
+        }
+        if (kind == V9X_VP_VSD_STREAM) {
+            if ((token & V9X_VP_VSD_STREAM_TESS) != 0ul) {
+                return V9X_VP_UNSUPPORTED;
+            }
+            stream = token & V9X_VP_VSD_STREAM_MASK;
+            if (token != (((v9x_u32)V9X_VP_VSD_STREAM << 29) | stream)) {
+                return V9X_VP_INVALID;
+            }
+            position = 0u;
+            continue;
+        }
+        if (kind == V9X_VP_VSD_STREAMDATA) {
+            V9X_VP_ELEMENT *element;
+            v9x_u32 type;
+            v9x_u32 reg;
+            v9x_u32 end;
+
+            if (stream == V9X_VP_NONE) {
+                return V9X_VP_INVALID;
+            }
+            if ((token & V9X_VP_VSD_SKIP) != 0ul) {
+                position += (token & V9X_VP_VSD_SKIP_BYTES) != 0ul
+                                ? V9X_VP_VSD_DATA_TYPE(token)
+                                : V9X_VP_VSD_DATA_TYPE(token) * 4u;
+                continue;
+            }
+            type = V9X_VP_VSD_DATA_TYPE(token);
+            reg = V9X_VP_VSD_REGISTER(token);
+            if (type >= V9X_VP_DX8_TYPES || reg >= V9X_VP_DX8_REGISTERS ||
+                out->count >= V9X_VP_ELEMENTS) {
+                return V9X_VP_INVALID;
+            }
+            element = &out->elements[out->count];
+            element->stream = (v9x_u16)stream;
+            element->offset = (v9x_u16)position;
+            element->type = (v9x_u8)type;
+            element->method = V9X_VP_METHOD_DEFAULT;
+            element->usage = V9X_VP_USAGE_REGISTER;
+            element->usage_index = (v9x_u8)reg;
+            end = position + v9x_vp_type_size[type];
+            if (end > out->extent[stream]) {
+                out->extent[stream] = end;
+            }
+            out->streams_used |= 1ul << stream;
+            position = end;
+            ++out->count;
+            continue;
+        }
+        if (kind == V9X_VP_VSD_TESSELLATOR) {
+            return V9X_VP_UNSUPPORTED;
+        }
+        if (kind == V9X_VP_VSD_CONSTMEM) {
+            v9x_u32 count = V9X_VP_VSD_CONST_COUNT(token);
+
+            if (words - at < count * 4u) {
+                return V9X_VP_INVALID;
+            }
+            *constants += count;
+            at += count * 4u;
+            continue;
+        }
+        if (kind == V9X_VP_VSD_EXT) {
+            v9x_u32 count = V9X_VP_VSD_EXT_COUNT(token);
+
+            if (words - at < count) {
+                return V9X_VP_INVALID;
+            }
+            at += count;
+            continue;
+        }
+        return V9X_VP_INVALID;
+    }
+    /* No END within the bytes given. */
+    return V9X_VP_INVALID;
+}
+
 v9x_u32 v9x_vp_prim_vertices(v9x_u32 type, v9x_u32 primitives)
 {
     if (primitives == 0u) {
@@ -215,7 +356,13 @@ v9x_u32 v9x_vp_draw_ranges(const V9X_VP_DECL *decl,
     return V9X_VP_OK;
 }
 
-/* DP2 records the state keeps (d3dhal.h; d3d_dp2.h's V9X_DP2OP_*). */
+/* DP2 records the state keeps (d3dhal.h; d3d_dp2.h's V9X_DP2OP_*). DX8's
+ * vertex shader records name a shader whose declaration the state keeps
+ * in the same slots as DX9's declarations: no runtime sends both kinds
+ * to one context. */
+#define V9X_VP_OP_CREATESHADER      45u
+#define V9X_VP_OP_DELETESHADER      46u
+#define V9X_VP_OP_SETSHADER         47u
 #define V9X_VP_OP_SETSTREAMSOURCE   49u
 #define V9X_VP_OP_SETSTREAMSOURCEUM 50u
 #define V9X_VP_OP_SETINDICES        51u
@@ -353,6 +500,54 @@ static v9x_u32 v9x_vp_create_decls(V9X_VP_STATE *state, v9x_u32 count,
     return V9X_VP_OK;
 }
 
+/* A DX8 CREATEVERTEXSHADER run: each entry is {handle, declaration bytes,
+ * code bytes}, the declaration's D3DVSD tokens, then the code. The
+ * declaration goes into the shader handle's slot; the code is step 4's. */
+#define V9X_VP_SHADER_HEAD 12u
+
+static v9x_u32 v9x_vp_create_shaders(V9X_VP_STATE *state, v9x_u32 count,
+                                     const v9x_u8 *payload, v9x_u32 bytes)
+{
+    v9x_u32 at = 0u;
+    v9x_u32 entry;
+
+    for (entry = 0u; entry < count; ++entry) {
+        v9x_u32 handle;
+        v9x_u32 decl_bytes;
+        v9x_u32 code_bytes;
+        v9x_u32 constants;
+        v9x_u32 slot;
+
+        if (bytes - at < V9X_VP_SHADER_HEAD) {
+            ++state->refused;
+            return V9X_VP_INVALID;
+        }
+        handle = v9x_vp_read32(payload + at);
+        decl_bytes = v9x_vp_read32(payload + at + 4u);
+        code_bytes = v9x_vp_read32(payload + at + 8u);
+        if (decl_bytes > bytes - at - V9X_VP_SHADER_HEAD ||
+            code_bytes > bytes - at - V9X_VP_SHADER_HEAD - decl_bytes) {
+            ++state->refused;
+            return V9X_VP_INVALID;
+        }
+
+        slot = v9x_vp_decl_slot(state, handle, 1);
+        if (slot == V9X_VP_NONE) {
+            ++state->full;
+        } else {
+            state->decl_handle[slot] = handle;
+            state->decl_valid &= ~(1ul << slot);
+            if (v9x_vp_decl_parse_dx8(payload + at + V9X_VP_SHADER_HEAD,
+                                      decl_bytes, &state->decls[slot],
+                                      &constants) == V9X_VP_OK) {
+                state->decl_valid |= 1ul << slot;
+            }
+        }
+        at += V9X_VP_SHADER_HEAD + decl_bytes + code_bytes;
+    }
+    return V9X_VP_OK;
+}
+
 v9x_u32 v9x_vp_record(V9X_VP_STATE *state, v9x_u32 op, v9x_u32 count,
                       const v9x_u8 *payload, v9x_u32 bytes)
 {
@@ -379,10 +574,14 @@ v9x_u32 v9x_vp_record(V9X_VP_STATE *state, v9x_u32 op, v9x_u32 count,
         break;
     case V9X_VP_OP_DELETEDECL:
     case V9X_VP_OP_SETDECL:
+    case V9X_VP_OP_DELETESHADER:
+    case V9X_VP_OP_SETSHADER:
         size = 4u;
         break;
     case V9X_VP_OP_CREATEDECL:
         return v9x_vp_create_decls(state, count, payload, bytes);
+    case V9X_VP_OP_CREATESHADER:
+        return v9x_vp_create_shaders(state, count, payload, bytes);
     default:
         return V9X_VP_OK;
     }
@@ -433,6 +632,7 @@ v9x_u32 v9x_vp_record(V9X_VP_STATE *state, v9x_u32 op, v9x_u32 count,
             break;
         }
         case V9X_VP_OP_DELETEDECL:
+        case V9X_VP_OP_DELETESHADER:
             slot = v9x_vp_decl_slot(state, word0, 0);
             if (slot != V9X_VP_NONE && word0 != 0u) {
                 state->decl_handle[slot] = 0u;
@@ -443,6 +643,9 @@ v9x_u32 v9x_vp_record(V9X_VP_STATE *state, v9x_u32 op, v9x_u32 count,
             }
             break;
         case V9X_VP_OP_SETDECL:
+        case V9X_VP_OP_SETSHADER:
+            /* DX8's SETVERTEXSHADER the same way: bit 0 set is a shader
+             * handle, clear an FVF code (d3d_core.c's dx8 sink). */
             if ((word0 & V9X_VP_DECL_HANDLE_BIT) == 0ul) {
                 state->current = V9X_VP_NONE;
                 state->fvf = word0;

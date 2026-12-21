@@ -296,6 +296,244 @@ static void test_index_range(void)
            V9X_VP_EMPTY);
 }
 
+/*
+ * DirectX 8 declarations. The first three are as 3DMark 2001 SE sent them
+ * on the t630 (V9XPS.LOG vs-decl, 2026-12-21, docs\decisions\2026-12-21-
+ * gcn-hwvp-dx8-declarations.md). The SKIP, CONST, EXT and tessellator
+ * tokens no title sent there; their encodings are d3d8types.h's macros as
+ * recalled.
+ */
+static V9X_VP_STATE vp_state;
+
+static v9x_u32 put_tokens(const v9x_u32 *tokens, unsigned int count)
+{
+    unsigned int i;
+
+    rec_used = 0u;
+    for (i = 0u; i < count; ++i) {
+        put32(tokens[i]);
+    }
+    return rec_used;
+}
+
+static void test_decl_dx8_measured(void)
+{
+    /* The most common: FLOAT3 to v0, FLOAT2 to v1. */
+    static const v9x_u32 simple[] = {
+        0x20000000ul, 0x40020000ul, 0x40010001ul, 0xFFFFFFFFul
+    };
+    /* FLOAT3, D3DCOLOR, FLOAT2, FLOAT4. */
+    static const v9x_u32 colour[] = {
+        0x20000000ul, 0x40020000ul, 0x40040001ul, 0x40010002ul,
+        0x40030003ul, 0xFFFFFFFFul
+    };
+    /* v0-v15, the longest sent: FLOAT3 but v2 and v3 FLOAT2. */
+    static const v9x_u32 sixteen[] = {
+        0x20000000ul, 0x40020000ul, 0x40020001ul, 0x40010002ul,
+        0x40010003ul, 0x40020004ul, 0x40020005ul, 0x40020006ul,
+        0x40020007ul, 0x40020008ul, 0x40020009ul, 0x4002000Aul,
+        0x4002000Bul, 0x4002000Cul, 0x4002000Dul, 0x4002000Eul,
+        0x4002000Ful, 0xFFFFFFFFul
+    };
+    V9X_VP_DECL decl;
+    v9x_u32 constants = 99u;
+    v9x_u32 bytes;
+
+    bytes = put_tokens(simple, 4u);
+    VCHECK(v9x_vp_decl_parse_dx8(rec, bytes, &decl, &constants) ==
+           V9X_VP_OK);
+    VCHECK(constants == 0u);
+    VCHECK(decl.count == 2u);
+    VCHECK(decl.elements[0].stream == 0u);
+    VCHECK(decl.elements[0].offset == 0u);
+    VCHECK(decl.elements[0].type == V9X_VP_TYPE_FLOAT3);
+    VCHECK(decl.elements[0].usage == V9X_VP_USAGE_REGISTER);
+    VCHECK(decl.elements[0].usage_index == 0u);
+    VCHECK(decl.elements[1].offset == 12u);
+    VCHECK(decl.elements[1].type == V9X_VP_TYPE_FLOAT2);
+    VCHECK(decl.elements[1].usage_index == 1u);
+    VCHECK(decl.streams_used == 1ul);
+    VCHECK(decl.extent[0] == 20u);
+
+    bytes = put_tokens(colour, 6u);
+    VCHECK(v9x_vp_decl_parse_dx8(rec, bytes, &decl, &constants) ==
+           V9X_VP_OK);
+    VCHECK(decl.count == 4u);
+    VCHECK(decl.elements[1].type == V9X_VP_TYPE_D3DCOLOR);
+    VCHECK(decl.elements[1].offset == 12u);
+    VCHECK(decl.elements[2].offset == 16u);
+    VCHECK(decl.elements[3].offset == 24u);
+    VCHECK(decl.extent[0] == 40u);
+
+    bytes = put_tokens(sixteen, 18u);
+    VCHECK(v9x_vp_decl_parse_dx8(rec, bytes, &decl, &constants) ==
+           V9X_VP_OK);
+    VCHECK(decl.count == 16u);
+    VCHECK(decl.elements[15].usage_index == 15u);
+    VCHECK(decl.extent[0] == 14u * 12u + 2u * 8u);
+
+    /* The declaration's own byte count may run past END (the log's
+     * padding); what follows END is not read. */
+    bytes = put_tokens(simple, 4u);
+    put32(0x12345678ul);
+    VCHECK(v9x_vp_decl_parse_dx8(rec, rec_used, &decl, &constants) ==
+           V9X_VP_OK);
+    VCHECK(decl.count == 2u);
+}
+
+static void test_decl_dx8_recalled(void)
+{
+    /* Two streams, a SKIP of one DWORD, a SKIPBYTES of 2, a NOP. */
+    static const v9x_u32 streams[] = {
+        0x20000000ul, 0x40020000ul, 0x50010000ul, 0x40010001ul,
+        0x00000000ul,
+        0x20000001ul, 0x58020000ul, 0x40040002ul, 0xFFFFFFFFul
+    };
+    /* CONST(4, 2): two registers' sixteen bytes each follow it. */
+    static const v9x_u32 with_const[] = {
+        0x84000004ul, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u,
+        0x20000000ul, 0x40020000ul, 0xFFFFFFFFul
+    };
+    /* EXT with one DWORD of its own. */
+    static const v9x_u32 with_ext[] = {
+        0x20000000ul, 0xA1000000ul, 0xDEADBEEFul, 0x40020000ul,
+        0xFFFFFFFFul
+    };
+    static const v9x_u32 tessellated[] = {
+        0x20000000ul, 0x40020000ul, 0x30000000ul, 0xFFFFFFFFul
+    };
+    static const v9x_u32 no_stream[] = { 0x40020000ul, 0xFFFFFFFFul };
+    static const v9x_u32 no_end[] = { 0x20000000ul, 0x40020000ul };
+    static const v9x_u32 bad_register[] = {
+        0x20000000ul, 0x40020010ul, 0xFFFFFFFFul
+    };
+    static const v9x_u32 bad_type[] = {
+        0x20000000ul, 0x40080000ul, 0xFFFFFFFFul
+    };
+    static const v9x_u32 bad_stream[] = {
+        0x20000010ul, 0x40020000ul, 0xFFFFFFFFul
+    };
+    static const v9x_u32 short_const[] = { 0x84000004ul, 1u, 2u };
+    V9X_VP_DECL decl;
+    v9x_u32 constants = 0u;
+    v9x_u32 bytes;
+
+    bytes = put_tokens(streams, 9u);
+    VCHECK(v9x_vp_decl_parse_dx8(rec, bytes, &decl, &constants) ==
+           V9X_VP_OK);
+    VCHECK(decl.count == 3u);
+    VCHECK(decl.elements[1].offset == 16u);       /* 12, then a DWORD */
+    VCHECK(decl.elements[2].stream == 1u);
+    VCHECK(decl.elements[2].offset == 2u);        /* SKIPBYTES 2 */
+    VCHECK(decl.streams_used == 3ul);
+    VCHECK(decl.extent[0] == 24u);
+    VCHECK(decl.extent[1] == 6u);
+
+    bytes = put_tokens(with_const, 12u);
+    VCHECK(v9x_vp_decl_parse_dx8(rec, bytes, &decl, &constants) ==
+           V9X_VP_OK);
+    VCHECK(constants == 2u);
+    VCHECK(decl.count == 1u);
+
+    bytes = put_tokens(with_ext, 5u);
+    VCHECK(v9x_vp_decl_parse_dx8(rec, bytes, &decl, &constants) ==
+           V9X_VP_OK);
+    VCHECK(decl.count == 1u);
+
+    bytes = put_tokens(tessellated, 4u);
+    VCHECK(v9x_vp_decl_parse_dx8(rec, bytes, &decl, &constants) ==
+           V9X_VP_UNSUPPORTED);
+
+    bytes = put_tokens(no_stream, 2u);
+    VCHECK(v9x_vp_decl_parse_dx8(rec, bytes, &decl, &constants) ==
+           V9X_VP_INVALID);
+    bytes = put_tokens(no_end, 2u);
+    VCHECK(v9x_vp_decl_parse_dx8(rec, bytes, &decl, &constants) ==
+           V9X_VP_INVALID);
+    bytes = put_tokens(bad_register, 3u);
+    VCHECK(v9x_vp_decl_parse_dx8(rec, bytes, &decl, &constants) ==
+           V9X_VP_INVALID);
+    bytes = put_tokens(bad_type, 3u);
+    VCHECK(v9x_vp_decl_parse_dx8(rec, bytes, &decl, &constants) ==
+           V9X_VP_INVALID);
+    bytes = put_tokens(bad_stream, 3u);
+    VCHECK(v9x_vp_decl_parse_dx8(rec, bytes, &decl, &constants) ==
+           V9X_VP_INVALID);
+    bytes = put_tokens(short_const, 3u);
+    VCHECK(v9x_vp_decl_parse_dx8(rec, bytes, &decl, &constants) ==
+           V9X_VP_INVALID);
+    VCHECK(v9x_vp_decl_parse_dx8(0, 0u, &decl, &constants) ==
+           V9X_VP_INVALID);
+}
+
+/* DX8's CREATEVERTEXSHADER entry: handle, declaration bytes, code bytes,
+ * the declaration, the code. */
+static void put_dx8_shader(v9x_u32 handle, const v9x_u32 *decl,
+                           unsigned int decl_tokens, unsigned int code_tokens)
+{
+    unsigned int i;
+
+    put32(handle);
+    put32(decl_tokens * 4u);
+    put32(code_tokens * 4u);
+    for (i = 0u; i < decl_tokens; ++i) {
+        put32(decl[i]);
+    }
+    for (i = 0u; i < code_tokens; ++i) {
+        put32(i == 0u ? 0xFFFE0101ul : 0x0000FFFFul);
+    }
+}
+
+static void test_state_dx8(void)
+{
+    static const v9x_u32 simple[] = {
+        0x20000000ul, 0x40020000ul, 0x40010001ul, 0xFFFFFFFFul
+    };
+    static const v9x_u32 colour[] = {
+        0x20000000ul, 0x40020000ul, 0x40040001ul, 0xFFFFFFFFul
+    };
+    const V9X_VP_DECL *decl;
+
+    v9x_vp_state_init(&vp_state);
+
+    /* Two shaders in one run, as 3DMark 2001 SE's handles 5 and 9. */
+    rec_used = 0u;
+    put_dx8_shader(5u, simple, 4u, 14u);
+    put_dx8_shader(9u, colour, 4u, 2u);
+    VCHECK(v9x_vp_record(&vp_state, 45u, 2u, rec, rec_used) == V9X_VP_OK);
+
+    rec_used = 0u;
+    put32(9u);
+    VCHECK(v9x_vp_record(&vp_state, 47u, 1u, rec, rec_used) == V9X_VP_OK);
+    decl = v9x_vp_current_decl(&vp_state);
+    VCHECK(decl != 0 && decl->elements[1].type == V9X_VP_TYPE_D3DCOLOR);
+
+    /* An FVF instead (bit 0 clear). */
+    rec_used = 0u;
+    put32(0x142u);
+    VCHECK(v9x_vp_record(&vp_state, 47u, 1u, rec, rec_used) == V9X_VP_OK);
+    VCHECK(vp_state.current == V9X_VP_NONE);
+    VCHECK(vp_state.fvf == 0x142u);
+
+    /* Deleting a shader frees its slot. */
+    rec_used = 0u;
+    put32(5u);
+    VCHECK(v9x_vp_record(&vp_state, 46u, 1u, rec, rec_used) == V9X_VP_OK);
+    rec_used = 0u;
+    put32(5u);
+    VCHECK(v9x_vp_record(&vp_state, 47u, 1u, rec, rec_used) == V9X_VP_OK);
+    VCHECK(v9x_vp_current_decl(&vp_state) == 0);
+
+    /* An entry whose sizes run past the record. */
+    rec_used = 0u;
+    put32(13u);
+    put32(64u);
+    put32(0u);
+    put32(0x20000000ul);
+    VCHECK(v9x_vp_record(&vp_state, 45u, 1u, rec, rec_used) ==
+           V9X_VP_INVALID);
+}
+
 /* DP2 opcodes (d3dhal.h), as the core's d3d_dp2.h numbers them. */
 #define OP_SETSTREAMSOURCE    49u
 #define OP_SETSTREAMSOURCEUM  50u
@@ -304,8 +542,6 @@ static void test_index_range(void)
 #define OP_DELETEDECL         72u
 #define OP_SETDECL            73u
 #define OP_SETSTREAMSOURCE2   80u
-
-static V9X_VP_STATE vp_state;
 
 /* CREATEVERTEXSHADERDECL's entry: handle, element count, elements. The
  * Phase 0 fixed-function declaration (FLOAT3 POSITION, D3DCOLOR COLOR). */
@@ -540,6 +776,9 @@ unsigned int v9x_run_d3d_vp_tests(void)
     test_state_streams();
     test_state_indices();
     test_state_decls();
+    test_decl_dx8_measured();
+    test_decl_dx8_recalled();
+    test_state_dx8();
     test_type_bytes();
     test_decl_phase0();
     test_decl_two_streams();

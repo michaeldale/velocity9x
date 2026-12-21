@@ -3808,10 +3808,11 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
                 context->sblock = store;
             }
             /* Hardware vertex processing's record state (step 2), for a
-             * DDI 9 context, in the creating process's memory as the
-             * blocks above. */
+             * DDI 8 or 9 context (a DirectX 8 runtime's declarations come
+             * in CREATEVERTEXSHADER), in the creating process's memory as
+             * the blocks above. */
             context->vp = 0;
-            if (context->ddi9 != 0ul && targeted) {
+            if (context->ddi8 != 0ul && targeted) {
                 V9X_VP_STATE *vp = (V9X_VP_STATE *)VirtualAlloc(
                     0, sizeof(V9X_VP_STATE), MEM_COMMIT, PAGE_READWRITE);
 

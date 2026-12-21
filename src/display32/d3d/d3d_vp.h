@@ -113,6 +113,21 @@ v9x_u32 v9x_vp_type_bytes(v9x_u32 type);
 v9x_u32 v9x_vp_decl_parse(const v9x_u8 *payload, v9x_u32 bytes,
                           V9X_VP_DECL *out);
 
+/*
+ * A DirectX 8 declaration: the D3DVSD token stream CREATEVERTEXSHADER
+ * carries before the shader's code (d3d8types.h's D3DVSD_* macros).
+ * DirectX 8 names no usage: a STREAMDATA token loads input register vN.
+ * So each element is given usage V9X_VP_USAGE_REGISTER and N as its
+ * usage_index, and its offset is the running byte position in its stream
+ * (SKIP and SKIPBYTES advance it). The constants a CONSTMEM token loads
+ * are counted in *constants, not kept: step 4 needs their values. A
+ * tessellator token is well formed and not claimed.
+ */
+#define V9X_VP_USAGE_REGISTER 0xFFu
+
+v9x_u32 v9x_vp_decl_parse_dx8(const v9x_u8 *tokens, v9x_u32 bytes,
+                              V9X_VP_DECL *out, v9x_u32 *constants);
+
 /* Vertices `primitives` of `type` take; 0 for an unknown type. */
 v9x_u32 v9x_vp_prim_vertices(v9x_u32 type, v9x_u32 primitives);
 

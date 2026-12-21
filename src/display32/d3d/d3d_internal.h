@@ -354,7 +354,8 @@ typedef struct v9x_d3d_context {
     /* Hardware vertex processing step 2 (docs\plans\ati-gcn-hardware-
      * vertex-processing.md): the streams and declarations as the records
      * set them (d3d_vp.h's V9X_VP_STATE), in the creating process's
-     * memory, for every DDI 9 context; null when the allocation failed.
+     * memory, for every DDI 8 and 9 context; null when the allocation
+     * failed.
      * Kept beside the software path's own state, which it does not
      * replace; nothing draws from it yet. */
     void *vp;
