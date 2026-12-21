@@ -6,6 +6,16 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.11.0 - not yet released
 
+- **Every package: a Direct3D 8 or 9 program that switches render targets
+  keeps its own depth settings.** The driver turned depth testing and writing
+  back on at each switch, as Direct3D 7 asks, overriding a program that had
+  turned them off. In GTA San Andreas on the Cezanne that hid far roads and
+  buildings behind a white band below the horizon and darkened interiors; the
+  owner confirmed both gone, and grabbed night and dawn frames are whole
+  (GitHub issue 27,
+  [issue](docs/issues/2026-12-19-cezanne-gta-sa-quits-before-menu.md)). One
+  night frame before the second fix still showed the band, and its cause is
+  not found.
 - **`ati` package, Cezanne: textured Glide draws are no longer black, and
   OpenGL textures are drawn by the GPU instead of the CPU** (GitHub issue 27).
   The driver did not tell Glide and OpenGL that this chip takes textures in
