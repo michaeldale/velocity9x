@@ -694,6 +694,55 @@ v9x_u32 v9x_vp_fetch_points_lines(const V9X_DP2_DRAW *draw,
     return V9X_VP_OK;
 }
 
+/* A map entry: its generation in the high half, the new vertex in the
+ * low. */
+#define V9X_VP_COMPACT_GENERATIONS 0xffffu
+
+v9x_u32 v9x_vp_compact(v9x_u16 *indices, v9x_u32 count, v9x_u32 shift,
+                       v9x_u32 *map, v9x_u32 map_size,
+                       v9x_u32 *generation, v9x_u16 *order,
+                       v9x_u32 max_unique, v9x_u32 *unique)
+{
+    v9x_u32 low_mask = (1u << shift) - 1u;
+    v9x_u32 stamp;
+    v9x_u32 found = 0u;
+    v9x_u32 i;
+
+    if (indices == 0 || map == 0 || generation == 0 || order == 0 ||
+        unique == 0 || max_unique > 0x10000u) {
+        return V9X_VP_INVALID;
+    }
+    if (*generation >= V9X_VP_COMPACT_GENERATIONS) {
+        for (i = 0u; i < map_size; ++i) {
+            map[i] = 0u;
+        }
+        *generation = 0u;
+    }
+    stamp = ++*generation;
+    for (i = 0u; i < count; ++i) {
+        v9x_u32 vertex = (v9x_u32)indices[i] >> shift;
+        v9x_u32 entry;
+
+        if (vertex >= map_size) {
+            return V9X_VP_UNSUPPORTED;
+        }
+        entry = map[vertex];
+        if ((entry >> 16) != stamp) {
+            if (found >= max_unique) {
+                return V9X_VP_UNSUPPORTED;
+            }
+            order[found] = (v9x_u16)vertex;
+            entry = (stamp << 16) | found;
+            map[vertex] = entry;
+            ++found;
+        }
+        indices[i] = (v9x_u16)(((entry & 0xffffu) << shift) |
+                               ((v9x_u32)indices[i] & low_mask));
+    }
+    *unique = found;
+    return V9X_VP_OK;
+}
+
 v9x_u32 v9x_vp_prim_vertices(v9x_u32 type, v9x_u32 primitives)
 {
     if (primitives == 0u) {

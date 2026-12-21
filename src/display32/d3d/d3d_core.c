@@ -11969,6 +11969,87 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
 #define V9X_D3D_VS9_TOO_LARGE 2
 
 /*
+ * Compaction (v9x_vp_compact): a piece's vertices gathered, stream by
+ * stream, into one scratch area of V9X_D3D_VS9_COMPACT_BYTES, at their
+ * own strides, at most V9X_D3D_VS9_COMPACT_VERTICES (a point's index,
+ * vertex * 8 + corner, must stay 16 bits). The map covers every 16-bit
+ * index.
+ */
+#define V9X_D3D_VS9_COMPACT_BYTES    (256ul * 1024ul)
+#define V9X_D3D_VS9_COMPACT_VERTICES 8192ul
+#define V9X_D3D_VS9_COMPACT_MAP      0x10000ul
+
+static BYTE v9x_d3d_vs9_compact_bytes[V9X_D3D_VS9_COMPACT_BYTES];
+static v9x_u16 v9x_d3d_vs9_compact_order[V9X_D3D_VS9_COMPACT_VERTICES];
+static v9x_u32 v9x_d3d_vs9_compact_map[V9X_D3D_VS9_COMPACT_MAP];
+static v9x_u32 v9x_d3d_vs9_compact_generation;
+
+/*
+ * The draw description's streams (each from the piece's first vertex)
+ * replaced by the vertices v9x_d3d_fetch_indices names, in the order
+ * they first appear, the indices renumbered to them. Each vertex's
+ * extent bytes are copied (the declaration's reach into it); a stride of
+ * 0 reads one vertex for all and is left as it is. 0 when they do not
+ * fit.
+ */
+static int v9x_d3d_vs9_compact(const V9X_VP_DECL *decl,
+                               const V9X_VP_FETCH_DRAW *split)
+{
+    V9X_D3D_VS9 *vs = &v9x_d3d_vs9_draw_desc;
+    DWORD strides = 0ul;
+    DWORD most;
+    DWORD at = 0ul;
+    DWORD s;
+    v9x_u32 unique = 0ul;
+    v9x_u32 k;
+
+    for (s = 0ul; s < V9X_D3D_VS9_STREAMS; ++s) {
+        if (vs->stream_data[s] != 0 && vs->stream_stride[s] != 0ul) {
+            strides += vs->stream_stride[s];
+        }
+    }
+    if (strides == 0ul) {
+        return 0;
+    }
+    most = V9X_D3D_VS9_COMPACT_BYTES / strides;
+    if (most > V9X_D3D_VS9_COMPACT_VERTICES) {
+        most = V9X_D3D_VS9_COMPACT_VERTICES;
+    }
+    if (v9x_vp_compact(v9x_d3d_fetch_indices, split->index_count,
+                       split->point_corners != 0ul ? 3ul : 0ul,
+                       v9x_d3d_vs9_compact_map, V9X_D3D_VS9_COMPACT_MAP,
+                       &v9x_d3d_vs9_compact_generation,
+                       v9x_d3d_vs9_compact_order, most, &unique) !=
+            V9X_VP_OK ||
+        unique == 0ul) {
+        return 0;
+    }
+    for (s = 0ul; s < V9X_D3D_VS9_STREAMS; ++s) {
+        DWORD stride = vs->stream_stride[s];
+        DWORD extent = decl->extent[s] < stride ? decl->extent[s] : stride;
+        BYTE *to = v9x_d3d_vs9_compact_bytes + at;
+
+        if (vs->stream_data[s] == 0 || stride == 0ul) {
+            continue;
+        }
+        for (k = 0ul; k < unique; ++k) {
+            const BYTE *from = vs->stream_data[s] +
+                               (DWORD)v9x_d3d_vs9_compact_order[k] * stride;
+            DWORD b;
+
+            for (b = 0ul; b < extent; ++b) {
+                to[k * stride + b] = from[b];
+            }
+        }
+        vs->stream_data[s] = to;
+        vs->stream_bytes[s] = (unique - 1ul) * stride + extent;
+        at += unique * stride;
+    }
+    vs->vertex_count = unique;
+    return 1;
+}
+
+/*
  * One piece of a vertex shader draw: its range and indices (the fetch's),
  * each stream from base cut to the vertices it needs, the viewport, the
  * pixel half, and the engine's draw; counted in fate[at]. 1 counted,
@@ -12121,6 +12202,14 @@ static int v9x_d3d_vs9_piece(V9X_D3D_CONTEXT *context,
     }
     drawn = ops->draw_shader9_vs(&v9x_d3d_ps9_batch.draw,
                                  &v9x_d3d_ps9_batch.shader, vs);
+    /* Too many vertex bytes in one go: an indexed piece's vertices
+     * compacted to those its indices name, and offered again; one still
+     * too large is halved by v9x_d3d_vs9_pieces. */
+    if (drawn == V9X_D3D_FETCH_TOO_LARGE && split.index_count != 0ul &&
+        v9x_d3d_vs9_compact(decl, &split)) {
+        drawn = ops->draw_shader9_vs(&v9x_d3d_ps9_batch.draw,
+                                     &v9x_d3d_ps9_batch.shader, vs);
+    }
     if (drawn == V9X_D3D_FETCH_TOO_LARGE) {
         return V9X_D3D_VS9_TOO_LARGE;
     }
@@ -12139,12 +12228,23 @@ static int v9x_d3d_vs9_piece(V9X_D3D_CONTEXT *context,
     return 1;
 }
 
+static int v9x_d3d_vs9_halves(V9X_D3D_CONTEXT *context,
+                              const V9X_D3D_ENGINE_OPS *ops,
+                              const V9X_D3D_PS9_SHADER *shader9,
+                              const V9X_VP_DECL *decl,
+                              const V9X_DP2_DRAW *draw,
+                              const BYTE *const *base_data,
+                              const DWORD *base_bytes, DWORD at,
+                              v9x_u32 depth);
+
 /*
  * A vertex shader draw in pieces, as v9x_d3d_ps9_pieces cuts a shader
  * draw: a list or strip too large for one go halved (a strip at an even
  * triangle, so each piece keeps its winding; a fan not cut), each half
- * offered again, to V9X_D3D_PS9_PIECE_DEPTH halvings. One still too
- * large is counted as the engine's V9X_D3D_FETCH_TOO_LARGE.
+ * offered again, to V9X_D3D_PS9_PIECE_DEPTH halvings. The fates count
+ * pieces as the engine was offered them; a draw with any piece still too
+ * large counts once, as the engine's V9X_D3D_FETCH_TOO_LARGE (3DMark03's
+ * first run of this counted every such piece: 436,036).
  */
 static void v9x_d3d_vs9_pieces(V9X_D3D_CONTEXT *context,
                                const V9X_D3D_ENGINE_OPS *ops,
@@ -12155,12 +12255,31 @@ static void v9x_d3d_vs9_pieces(V9X_D3D_CONTEXT *context,
                                const DWORD *base_bytes, DWORD at,
                                v9x_u32 depth)
 {
+    if (v9x_d3d_vs9_halves(context, ops, shader9, decl, draw, base_data,
+                           base_bytes, at, depth)) {
+        ++v9x_d3d_vs9_fate[at][V9X_D3D_VS9_ENGINE];
+        ++v9x_d3d_vs9_engine_why[at][(DWORD)(-V9X_D3D_FETCH_TOO_LARGE) - 1ul];
+    }
+}
+
+/* v9x_d3d_vs9_pieces' halving: nonzero when some piece stayed too
+ * large. */
+static int v9x_d3d_vs9_halves(V9X_D3D_CONTEXT *context,
+                              const V9X_D3D_ENGINE_OPS *ops,
+                              const V9X_D3D_PS9_SHADER *shader9,
+                              const V9X_VP_DECL *decl,
+                              const V9X_DP2_DRAW *draw,
+                              const BYTE *const *base_data,
+                              const DWORD *base_bytes, DWORD at,
+                              v9x_u32 depth)
+{
     V9X_DP2_DRAW half;
     v9x_u32 first;
+    int left;
 
     if (v9x_d3d_vs9_piece(context, ops, shader9, decl, draw, base_data,
                           base_bytes, at) != V9X_D3D_VS9_TOO_LARGE) {
-        return;
+        return 0;
     }
     first = draw->count / 2ul;
     if (draw->primitive == V9X_D3DPT_TRIANGLESTRIP) {
@@ -12168,14 +12287,12 @@ static void v9x_d3d_vs9_pieces(V9X_D3D_CONTEXT *context,
     }
     if (depth >= V9X_D3D_PS9_PIECE_DEPTH || first == 0ul ||
         draw->primitive == V9X_D3DPT_TRIANGLEFAN) {
-        ++v9x_d3d_vs9_fate[at][V9X_D3D_VS9_ENGINE];
-        ++v9x_d3d_vs9_engine_why[at][(DWORD)(-V9X_D3D_FETCH_TOO_LARGE) - 1ul];
-        return;
+        return 1;
     }
     half = *draw;
     half.count = first;
-    v9x_d3d_vs9_pieces(context, ops, shader9, decl, &half, base_data,
-                       base_bytes, at, depth + 1u);
+    left = v9x_d3d_vs9_halves(context, ops, shader9, decl, &half, base_data,
+                              base_bytes, at, depth + 1u);
     /* The second half starts past the first's vertices (or indices): 3 a
      * listed triangle, 2 a listed line, 1 a point or a strip's step. */
     half = *draw;
@@ -12184,8 +12301,11 @@ static void v9x_d3d_vs9_pieces(V9X_D3D_CONTEXT *context,
                   : draw->primitive == V9X_D3DPT_LINELIST   ? 2ul * first
                                                             : first);
     half.count = draw->count - first;
-    v9x_d3d_vs9_pieces(context, ops, shader9, decl, &half, base_data,
-                       base_bytes, at, depth + 1u);
+    if (v9x_d3d_vs9_halves(context, ops, shader9, decl, &half, base_data,
+                           base_bytes, at, depth + 1u)) {
+        left = 1;
+    }
+    return left;
 }
 
 static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,

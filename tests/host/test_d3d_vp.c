@@ -1418,6 +1418,67 @@ static void test_fetch_points_lines(void)
                                      &fetch) == V9X_VP_UNSUPPORTED);
 }
 
+/*
+ * v9x_vp_compact: indices 900 5 900 70 5 renumber to 0 1 0 2 1, order
+ * 900 5 70; a second call (the next generation) is not confused by the
+ * first's entries; points (shift 3) keep their corners; past max_unique,
+ * or an index past the map, refused; the stamp's wrap clears the map.
+ */
+static v9x_u32 cp_map[1024];
+
+static void test_compact(void)
+{
+    v9x_u16 idx[5] = { 900u, 5u, 900u, 70u, 5u };
+    v9x_u16 again[3] = { 70u, 3u, 70u };
+    v9x_u16 points[4] = { (v9x_u16)(40u * 8u + 1u), (v9x_u16)(9u * 8u + 3u),
+                          (v9x_u16)(40u * 8u + 2u), (v9x_u16)(9u * 8u) };
+    v9x_u16 over[3] = { 1u, 2u, 3u };
+    v9x_u16 far_idx[1] = { 2000u };
+    v9x_u16 order[8];
+    v9x_u32 generation = 0u;
+    v9x_u32 unique = 0u;
+
+    memset(cp_map, 0, sizeof(cp_map));
+    VCHECK(v9x_vp_compact(idx, 5u, 0u, cp_map, 1024u, &generation, order,
+                          8u, &unique) == V9X_VP_OK);
+    VCHECK(unique == 3u && order[0] == 900u && order[1] == 5u &&
+           order[2] == 70u);
+    VCHECK(idx[0] == 0u && idx[1] == 1u && idx[2] == 0u && idx[3] == 2u &&
+           idx[4] == 1u);
+
+    VCHECK(v9x_vp_compact(again, 3u, 0u, cp_map, 1024u, &generation, order,
+                          8u, &unique) == V9X_VP_OK);
+    VCHECK(unique == 2u && order[0] == 70u && order[1] == 3u &&
+           again[0] == 0u && again[1] == 1u && again[2] == 0u);
+
+    VCHECK(v9x_vp_compact(points, 4u, 3u, cp_map, 1024u, &generation,
+                          order, 8u, &unique) == V9X_VP_OK);
+    VCHECK(unique == 2u && order[0] == 40u && order[1] == 9u &&
+           points[0] == 1u && points[1] == 8u + 3u && points[2] == 2u &&
+           points[3] == 8u);
+
+    VCHECK(v9x_vp_compact(over, 3u, 0u, cp_map, 1024u, &generation, order,
+                          2u, &unique) == V9X_VP_UNSUPPORTED);
+    VCHECK(v9x_vp_compact(far_idx, 1u, 0u, cp_map, 1024u, &generation,
+                          order, 8u, &unique) == V9X_VP_UNSUPPORTED);
+
+    /* The wrap: a map full of the last generation's stamp is cleared, not
+     * read as this one's. */
+    generation = 0xffffu;
+    {
+        v9x_u32 i;
+        v9x_u16 one[2] = { 7u, 8u };
+
+        for (i = 0u; i < 1024u; ++i) {
+            cp_map[i] = (1u << 16) | 5u;
+        }
+        VCHECK(v9x_vp_compact(one, 2u, 0u, cp_map, 1024u, &generation,
+                              order, 8u, &unique) == V9X_VP_OK);
+        VCHECK(unique == 2u && one[0] == 0u && one[1] == 1u &&
+               generation == 1u);
+    }
+}
+
 static void test_fetch_draw(void)
 {
     static const v9x_u16 list16[] = { 5u, 6u, 7u, 7u, 6u, 9u, 2u, 3u, 4u };
@@ -1542,6 +1603,7 @@ unsigned int v9x_run_d3d_vp_tests(void)
     vp_failures = 0u;
     test_fetch_draw();
     test_fetch_points_lines();
+    test_compact();
     test_state_streams();
     test_state_indices();
     test_state_decls();

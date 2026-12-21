@@ -360,6 +360,25 @@ v9x_u32 v9x_vp_fetch_points_lines(const V9X_DP2_DRAW *draw,
                                   V9X_VP_FETCH_DRAW *out);
 
 /*
+ * A draw's vertices compacted: an indexed draw whose indices span more
+ * vertex bytes than the engine copies in one go, though they name few of
+ * them (3DMark03 under hardware vertex processing: halving the indices
+ * did not narrow the span; docs\decisions\2026-12-21-gcn-hwvp-claim-
+ * first-3dmark03.md). The count indices are renumbered in place to the
+ * order their vertices first appear (vertex = index >> shift; the low
+ * shift bits, a point's corner, kept), and order[k] is new vertex k's old
+ * number; *unique how many. map is map_size words of the caller's,
+ * *generation its stamp (start it at 0): entries of another generation
+ * are stale, so the map is cleared only when the stamp wraps.
+ * V9X_VP_UNSUPPORTED past max_unique vertices or an index past map_size;
+ * the indices are then not to be used.
+ */
+v9x_u32 v9x_vp_compact(v9x_u16 *indices, v9x_u32 count, v9x_u32 shift,
+                       v9x_u32 *map, v9x_u32 map_size,
+                       v9x_u32 *generation, v9x_u16 *order,
+                       v9x_u32 max_unique, v9x_u32 *unique);
+
+/*
  * A vertex shader's inputs from a declaration (step 4's wiring): for each
  * v_n the program declares (dcl_usageN v_n), the element with that usage
  * and index, its stream, byte offset and D3DDECLTYPE. Matched on usage
