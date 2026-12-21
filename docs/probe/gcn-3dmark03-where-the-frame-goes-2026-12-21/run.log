@@ -1,0 +1,58 @@
+[18:54:19] processes before
+[18:54:19] desktop to 1920x1080x32
+[18:54:19] put V9XPROF
+[18:54:20] start 3DMark03 under V9XPROF
+{"Success":true,"RequestId":1716614173,"AgentBuild":"v0.20.1","BootCounter":40,"Mode":"Direct","ExitCode":0,"ResultCategory":0,"NativeError":0,"ElapsedMilliseconds":2,"Stdout":"","Stderr":"","StdoutBytes":0,"StderrBytes":0,"StdoutTruncated":false,"StderrTruncated":false,"TimedOut":false,"Cancelled":false,"CaptureMode":"none","GuiWindow":true,"Detached":true,"Orphaned":false,"Pid":4294553647}
+
+
+Title                   Class                                       X    Y Width Height Foreground Minimized        Pid
+-----                   -----                                       -    - ----- ------ ---------- ---------        ---
+                        Shell_TrayWnd                              -2 1052  1924     30      False     False 4294949323
+Tip Of The Day          Afx:00400000:0:000014CE:00000000:00000FBF 797  371   326    300       True     False 4294856471
+3DMark03 - Free Version Afx:00400000:0:000014CE:00000000:00000FBF 618  312   684    437      False     False 4294856471
+Program Manager         Progman                                     0    0  1920   1080      False     False 4294949323
+
+
+
+[18:55:05] Tip Close
+[18:55:11] Run 3DMark
+[18:56:12] minute 1: no score yet
+[18:57:12] minute 2: no score yet
+[18:58:13] minute 3: no score yet
+[18:59:14] minute 4: no score yet
+[19:00:14] minute 5: no score yet
+[19:01:15] minute 6: no score yet
+[19:02:16] minute 7: no score yet
+[19:03:17] minute 8: no score yet
+[19:04:18] minute 9: no score yet
+[19:05:20] minute 10: no score yet
+[19:06:21] minute 11: no score yet
+[19:07:21] score window after 12 min
+[19:07:25] kill 3DMark03
+
+
+Success      : True
+RequestId    : 511828575
+AgentBuild   : v0.20.1
+Pid          : 4294856471
+Name         : 3DMARK03.EXE
+WasAgentJob  : False
+JobRequestId : 0
+Display      : @{CurrentMode=; SavedMode=; ModeDiffers=False; Restored=True}
+
+
+
+
+[19:07:39] desktop back to 1920x1080x16
+
+Name         Length
+----         ------
+run.log           0
+run.ps1        2115
+score.png    124309
+V9XPROF.BIN 8223276
+V9XPROF.TXT    3636
+
+
+
+[19:07:40] done=True

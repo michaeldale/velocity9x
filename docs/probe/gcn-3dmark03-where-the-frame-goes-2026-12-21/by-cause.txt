@@ -1,0 +1,30 @@
+=== 70000-100000 ms, 27717 samples
+   34.3%  per-vertex convert (wide vertex, CPU path)
+   20.0%  application (3DMARK03, MSVCR, WINMM)
+   12.6%  per-vertex walk (DP2 walker, index range, depth check)
+   12.2%  per-draw state, PM4, constants, submission
+   10.5%  vertex and shader copies into the arena
+    7.9%  display flip and scanout waits
+    1.2%  uncategorised HAL
+    1.0%  KERNEL32
+    0.3%  runtime (D3D9, its generated code)
+=== 130000-190000 ms, 51733 samples
+   29.7%  application (3DMARK03, MSVCR, WINMM)
+   27.3%  per-draw state, PM4, constants, submission
+   27.1%  per-vertex walk (DP2 walker, index range, depth check)
+    5.4%  vertex and shader copies into the arena
+    5.2%  display flip and scanout waits
+    2.3%  KERNEL32
+    1.7%  per-vertex convert (wide vertex, CPU path)
+    1.2%  uncategorised HAL
+    0.1%  runtime (D3D9, its generated code)
+=== 220000-280000 ms, 51767 samples
+   31.5%  per-vertex walk (DP2 walker, index range, depth check)
+   21.2%  application (3DMARK03, MSVCR, WINMM)
+   20.8%  per-draw state, PM4, constants, submission
+   10.6%  vertex and shader copies into the arena
+    7.8%  per-vertex convert (wide vertex, CPU path)
+    4.7%  KERNEL32
+    2.1%  display flip and scanout waits
+    0.8%  uncategorised HAL
+    0.4%  runtime (D3D9, its generated code)

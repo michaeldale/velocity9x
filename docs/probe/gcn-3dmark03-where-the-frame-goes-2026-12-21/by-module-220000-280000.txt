@@ -1,0 +1,11 @@
+By module:
+  73.7%     38163  V9XHAL.DLL
+   9.9%      5115  D3D9.DLL
+   5.4%      2798  3DMARK03.EXE
+   5.4%      2771  unknown
+   4.7%      2432  KERNEL32.DLL
+   0.9%       453  WINMM.DLL
+   0.0%        11  DDRAW.DLL
+   0.0%         5  16-bit cs=014F base=000177A0
+   0.0%         4  MSVCR70.DLL
+   0.0%         3  16-bit cs=17EF base=80750000
