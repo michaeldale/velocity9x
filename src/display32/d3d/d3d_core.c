@@ -55,6 +55,7 @@ typedef char v9x_d3d_assert_caps9_tail[
 #include "d3d_sblock.h"
 #include "d3d_tnl.h"
 #include "d3d_vp.h"
+#include "d3d_ffvs.h"
 #include "velocity9x/diag_identity.h"
 #include "velocity9x/diag_log.h"
 #include "velocity9x/diagpaths.h"
@@ -11314,10 +11315,13 @@ static void v9x_d3d_fog_probe(V9X_D3D_DP2_USER *user, v9x_u32 op,
 
 /*
  * Step 4's wiring: a draw while a DX9 vertex shader function is set
- * (SETVERTEXSHADERFUNC). Its vertices are untransformed, which nothing
- * on the CPU path draws, so it is the engine's (draw_shader9_vs) or it
- * is not drawn; either way it is counted, and 1 says it was taken. 0
- * when no function is set: the draw is the CPU path's, as before.
+ * (SETVERTEXSHADERFUNC), and step 6's: one under no function whose
+ * declaration has untransformed positions (fixed function under hardware
+ * vertex processing), run as the program d3d_ffvs.c makes. Either has
+ * untransformed vertices, which nothing on the CPU path draws, so it is
+ * the engine's (draw_shader9_vs) or it is not drawn; either way it is
+ * counted, and 1 says it was taken. 0 otherwise: the draw is the CPU
+ * path's, as before.
  *
  * The function is parsed once per identity (the context's VP state and
  * the serial it gave the function) into one of a few kept programs. The
@@ -11346,7 +11350,8 @@ static V9X_SM_PROGRAM v9x_d3d_vs9_program[V9X_D3D_VS9_PROGRAMS];
 static const void *v9x_d3d_vs9_owner[V9X_D3D_VS9_PROGRAMS];
 static DWORD v9x_d3d_vs9_serial[V9X_D3D_VS9_PROGRAMS];
 static DWORD v9x_d3d_vs9_next;
-static DWORD v9x_d3d_vs9_fate[V9X_D3D_VS9_FATES];
+/* [0] draws under a function, [1] fixed-function draws (step 6). */
+static DWORD v9x_d3d_vs9_fate[2][V9X_D3D_VS9_FATES];
 static V9X_D3D_VS9 v9x_d3d_vs9_draw_desc;
 
 /* The function's parsed program, or 0 for one that does not parse. */
@@ -11380,6 +11385,96 @@ static const V9X_SM_PROGRAM *v9x_d3d_vs9_parse(const void *owner,
     return program;
 }
 
+/*
+ * Step 6: a fixed-function draw's program (d3d_ffvs.c) and constant
+ * block (the T&L block, d3d_tnl.c's), from the context's T&L state and
+ * the declaration's layout. The block is made again only when the state's
+ * version, its owner or the layout changes; programs are kept by key, a
+ * few at a time, each with a serial no function's has (those count from
+ * 1 per state), so the engine's caches by owner and serial tell them
+ * apart.
+ */
+#define V9X_D3D_FF9_PROGRAMS     4ul
+#define V9X_D3D_FF9_SERIAL_FIRST 0x80000000ul
+
+static V9X_SM_INST v9x_d3d_ff9_room[V9X_D3D_FF9_PROGRAMS]
+                                   [V9X_D3D_FFVS_INSTS];
+static V9X_SM_PROGRAM v9x_d3d_ff9_program[V9X_D3D_FF9_PROGRAMS];
+static V9X_R3D_TNL_KEY v9x_d3d_ff9_keys[V9X_D3D_FF9_PROGRAMS];
+static DWORD v9x_d3d_ff9_serial[V9X_D3D_FF9_PROGRAMS];
+static DWORD v9x_d3d_ff9_next;
+static DWORD v9x_d3d_ff9_serials = V9X_D3D_FF9_SERIAL_FIRST;
+static V9X_R3D_TNL_KEY v9x_d3d_ff9_key;
+static V9X_R3D_TNL_CONSTANTS v9x_d3d_ff9_tnl;
+static v9x_u32 v9x_d3d_ff9_block[V9X_VP_VS_CONSTANTS][4];
+static const void *v9x_d3d_ff9_block_owner;
+static DWORD v9x_d3d_ff9_block_state;
+/* The statics are shared by every process (DGROUP), and two processes'
+ * states can sit at one address with one version. */
+static DWORD v9x_d3d_ff9_block_pid;
+static V9X_D3D_TNL_LAYOUT v9x_d3d_ff9_block_layout;
+static DWORD v9x_d3d_ff9_block_version;
+
+static const V9X_SM_PROGRAM *v9x_d3d_ff9_prepare(V9X_VP_STATE *vp,
+                                                 const V9X_D3D_TNL_LAYOUT *
+                                                     layout,
+                                                 V9X_D3D_VS9 *vs)
+{
+    V9X_SM_PROGRAM *program;
+    DWORD slot;
+
+    if (vp->tnl.vertex_blend != 0ul) {
+        return 0;
+    }
+    if (v9x_d3d_ff9_block_owner != vp ||
+        v9x_d3d_ff9_block_pid != GetCurrentProcessId() ||
+        v9x_d3d_ff9_block_state != vp->tnl_version ||
+        memcmp(&v9x_d3d_ff9_block_layout, layout, sizeof(*layout)) != 0) {
+        v9x_d3d_tnl_key(&vp->tnl, layout, &v9x_d3d_ff9_key,
+                        &v9x_d3d_ff9_tnl);
+        /* c0-c89; the rest of the block stays zero. */
+        memcpy(v9x_d3d_ff9_block, &v9x_d3d_ff9_tnl,
+               sizeof(v9x_d3d_ff9_tnl));
+        v9x_d3d_ff9_block_owner = vp;
+        v9x_d3d_ff9_block_pid = GetCurrentProcessId();
+        v9x_d3d_ff9_block_state = vp->tnl_version;
+        v9x_d3d_ff9_block_layout = *layout;
+        ++v9x_d3d_ff9_block_version;
+        if (v9x_d3d_ff9_block_version == 0ul) {
+            v9x_d3d_ff9_block_version = 1ul;
+        }
+    }
+    vs->constants = (const v9x_u32 (*)[4])v9x_d3d_ff9_block;
+    vs->constants_version = v9x_d3d_ff9_block_version;
+
+    for (slot = 0ul; slot < V9X_D3D_FF9_PROGRAMS; ++slot) {
+        if (v9x_d3d_ff9_serial[slot] != 0ul &&
+            memcmp(&v9x_d3d_ff9_keys[slot], &v9x_d3d_ff9_key,
+                   sizeof(v9x_d3d_ff9_key)) == 0) {
+            vs->serial = v9x_d3d_ff9_serial[slot];
+            return &v9x_d3d_ff9_program[slot];
+        }
+    }
+    slot = v9x_d3d_ff9_next;
+    v9x_d3d_ff9_next = (slot + 1ul) % V9X_D3D_FF9_PROGRAMS;
+    program = &v9x_d3d_ff9_program[slot];
+    v9x_d3d_ff9_serial[slot] = 0ul;
+    program->inst = v9x_d3d_ff9_room[slot];
+    program->room = V9X_D3D_FFVS_INSTS;
+    program->count = 0ul;
+    if (v9x_d3d_ffvs_build(&v9x_d3d_ff9_key, program) != V9X_STATUS_OK) {
+        return 0;
+    }
+    v9x_d3d_ff9_keys[slot] = v9x_d3d_ff9_key;
+    ++v9x_d3d_ff9_serials;
+    if (v9x_d3d_ff9_serials == 0ul) {
+        v9x_d3d_ff9_serials = V9X_D3D_FF9_SERIAL_FIRST;
+    }
+    v9x_d3d_ff9_serial[slot] = v9x_d3d_ff9_serials;
+    vs->serial = v9x_d3d_ff9_serials;
+    return program;
+}
+
 static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
                             const DWORD *words)
 {
@@ -11399,13 +11494,26 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
     DWORD serial = 0ul;
     DWORD s;
     DWORD n;
+    DWORD *fate;
+    V9X_D3D_TNL_LAYOUT ff_layout;
+    v9x_u32 ff = V9X_VP_EMPTY;
     int drawn;
 
     if (context->ddi9 == 0ul || vp == 0 ||
-        context->pid != GetCurrentProcessId() ||
-        !v9x_vp_current_func(vp, &tokens, &dwords, &serial)) {
+        context->pid != GetCurrentProcessId()) {
         return 0;
     }
+    /* Under no function: fixed-function vertex work when the declaration
+     * has untransformed positions (step 6). Transformed ones, which is
+     * what software vertex processing sends, stay the CPU path's. */
+    if (!v9x_vp_current_func(vp, &tokens, &dwords, &serial)) {
+        decl = v9x_vp_current_decl(vp);
+        ff = v9x_vp_ff_layout(vp, decl, &ff_layout);
+        if (ff == V9X_VP_EMPTY) {
+            return 0;
+        }
+    }
+    fate = v9x_d3d_vs9_fate[tokens == 0 ? 1 : 0];
     v9x_d3d_dp2_draw_run();
     ops = v9x_d3d_engine();
     shader9 = context->ddi8_ps != 0ul
@@ -11415,18 +11523,26 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
                   : 0;
     if (ops == 0 || ops->draw_shader9_vs == 0 || ops->draw_shader9 == 0 ||
         shader9 == 0) {
-        ++v9x_d3d_vs9_fate[V9X_D3D_VS9_NO_PATH];
+        ++fate[V9X_D3D_VS9_NO_PATH];
         return 1;
     }
-    vs->program = v9x_d3d_vs9_parse(vp, serial, tokens, dwords);
-    decl = v9x_vp_current_decl(vp);
+    if (tokens != 0) {
+        vs->program = v9x_d3d_vs9_parse(vp, serial, tokens, dwords);
+        vs->serial = serial;
+        vs->constants = (const v9x_u32 (*)[4])vp->vs_const;
+        vs->constants_version = vp->vs_const_version;
+        decl = v9x_vp_current_decl(vp);
+    } else {
+        vs->program = ff == V9X_VP_OK ? v9x_d3d_ff9_prepare(vp, &ff_layout,
+                                                            vs)
+                                      : 0;
+    }
     if (vs->program == 0 || decl == 0 ||
         v9x_vp_vs_inputs(vs->program, decl, &vs->inputs) != V9X_VP_OK) {
-        ++v9x_d3d_vs9_fate[V9X_D3D_VS9_PROGRAM];
+        ++fate[V9X_D3D_VS9_PROGRAM];
         return 1;
     }
     vs->owner = vp;
-    vs->serial = serial;
 
     /* The draw's range from its first input's stream; every stream the
      * inputs read is then cut to the same vertices. */
@@ -11436,7 +11552,7 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
     if (n == V9X_VP_VS_INPUT_REGS ||
         (op != V9X_DP2OP_DRAWPRIMITIVE &&
          op != V9X_DP2OP_DRAWINDEXEDPRIMITIVE)) {
-        ++v9x_d3d_vs9_fate[V9X_D3D_VS9_SHAPE];
+        ++fate[V9X_D3D_VS9_SHAPE];
         return 1;
     }
     for (s = 0ul; s < V9X_D3D_VS9_STREAMS; ++s) {
@@ -11455,7 +11571,7 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
         if (s >= V9X_VP_STREAMS || vp->streams[s].bound == 0u ||
             vs->stream_data[s] != 0) {
             if (s >= V9X_VP_STREAMS || vp->streams[s].bound == 0u) {
-                ++v9x_d3d_vs9_fate[V9X_D3D_VS9_SHAPE];
+                ++fate[V9X_D3D_VS9_SHAPE];
                 return 1;
             }
             continue;
@@ -11463,7 +11579,7 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
         data = v9x_d3d_ddi8_buffer(context, vp->stream_handle[s],
                                    V9X_D3D_PROBE_STREAM, &bytes);
         if (data == 0 || vp->streams[s].offset >= bytes) {
-            ++v9x_d3d_vs9_fate[V9X_D3D_VS9_SHAPE];
+            ++fate[V9X_D3D_VS9_SHAPE];
             return 1;
         }
         vs->stream_data[s] = data + vp->streams[s].offset;
@@ -11498,7 +11614,7 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
 
         if (indices == 0 || (context->ddi8_index_stride != 2ul &&
                              context->ddi8_index_stride != 4ul)) {
-            ++v9x_d3d_vs9_fate[V9X_D3D_VS9_SHAPE];
+            ++fate[V9X_D3D_VS9_SHAPE];
             return 1;
         }
         draw.base = (v9x_s32)words[1];
@@ -11510,7 +11626,7 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
     }
     if (v9x_vp_fetch_draw(&draw, v9x_d3d_fetch_indices,
                           V9X_D3D_FETCH_INDICES, &split) != V9X_VP_OK) {
-        ++v9x_d3d_vs9_fate[V9X_D3D_VS9_SHAPE];
+        ++fate[V9X_D3D_VS9_SHAPE];
         return 1;
     }
     /* Each stream from the first vertex, as much as the vertices need. */
@@ -11525,7 +11641,7 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
         if (need > vs->stream_bytes[s] ||
             (split.first > 0ul && stride != 0ul &&
              split.first > (vs->stream_bytes[s] - need) / stride)) {
-            ++v9x_d3d_vs9_fate[V9X_D3D_VS9_SHAPE];
+            ++fate[V9X_D3D_VS9_SHAPE];
             return 1;
         }
         vs->stream_data[s] += split.first * stride;
@@ -11535,8 +11651,6 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
     vs->indices = split.index_count != 0ul ? v9x_d3d_fetch_indices : 0;
     vs->index_count = split.index_count;
     vs->primitive = split.primitive;
-    vs->constants = (const v9x_u32 (*)[4])vp->vs_const;
-    vs->constants_version = vp->vs_const_version;
     if (context->viewport_set != 0ul) {
         vs->viewport[0] = (float)(long)context->viewport_x;
         vs->viewport[1] = (float)(long)context->viewport_y;
@@ -11574,11 +11688,11 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
     drawn = ops->draw_shader9_vs(&v9x_d3d_ps9_batch.draw,
                                  &v9x_d3d_ps9_batch.shader, vs);
     if (drawn < 0) {
-        ++v9x_d3d_vs9_fate[V9X_D3D_VS9_ENGINE];
+        ++fate[V9X_D3D_VS9_ENGINE];
     } else if (drawn == 0) {
-        ++v9x_d3d_vs9_fate[V9X_D3D_VS9_FAILED];
+        ++fate[V9X_D3D_VS9_FAILED];
     } else {
-        ++v9x_d3d_vs9_fate[V9X_D3D_VS9_DRAWN];
+        ++fate[V9X_D3D_VS9_DRAWN];
         v9x_d3d_ps9_state(context)->triangles += split.triangles;
     }
     return 1;
@@ -12623,10 +12737,14 @@ static void v9x_d3d_ddi9_summary(const V9X_D3D_CONTEXT *context)
                       v9x_d3d_fetch_engine_why[8], 0ul, 0ul);
     /* Vertex shader draws (step 4's wiring): drawn, no path, program,
      * shape; engine declined, submission failed. */
-    v9x_d3d_fetch_log("dx9-vs", v9x_d3d_vs9_fate[0], v9x_d3d_vs9_fate[1],
-                      v9x_d3d_vs9_fate[2], v9x_d3d_vs9_fate[3]);
-    v9x_d3d_fetch_log("dx9-vs2", v9x_d3d_vs9_fate[4], v9x_d3d_vs9_fate[5],
-                      0ul, 0ul);
+    for (at = 0ul; at < 2ul; ++at) {
+        const DWORD *fate = v9x_d3d_vs9_fate[at];
+
+        v9x_d3d_fetch_log(at == 0ul ? "dx9-vs" : "dx9-ff", fate[0],
+                          fate[1], fate[2], fate[3]);
+        v9x_d3d_fetch_log(at == 0ul ? "dx9-vs2" : "dx9-ff2", fate[4],
+                          fate[5], 0ul, 0ul);
+    }
     for (at = 0ul; at < V9X_D3D_DDI9_OP_SLOTS; ++at) {
         if (v9x_d3d_ddi9_op_counts[at] != 0ul) {
             v9x_d3d_ddi7_log("dx9-count", V9X_D3D_DDI9_OP_FIRST + at,

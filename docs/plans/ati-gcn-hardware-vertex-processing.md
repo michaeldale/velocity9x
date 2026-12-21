@@ -40,8 +40,10 @@ claims no vertex shader until fixed function runs on the GPU too.
 Step 6 has started: `d3d_ffvs.c` turns a T&L key (`r3d_tnl.h`, the
 Haswell device's front end) into a vs_1_1 program the translator runs,
 held to the T&L reference in the host model, Direct3D lighting
-included (point, spot, directional, specular); next the DDI 9 contexts'
-T&L state and the pixel
+included (point, spot, directional, specular). DDI 9 contexts keep the
+T&L state, and fixed-function draws under hardware vertex processing
+are routed to these programs (counted as dx9-ff); next
+the pixel
 half of fixed function. It is written beside
 `vi_ps20.c` rather than
 lifting that translator's helpers first, so the shipping pixel path is

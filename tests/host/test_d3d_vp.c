@@ -613,6 +613,100 @@ static void test_state_tnl(void)
     VCHECK(vp_state.tnl_version == version);
 }
 
+/* One D3DVERTEXELEMENT9 into a declaration under test. */
+static void ff_element(V9X_VP_DECL *decl, v9x_u32 offset, v9x_u32 type,
+                       v9x_u32 usage, v9x_u32 index)
+{
+    V9X_VP_ELEMENT *e = &decl->elements[decl->count++];
+
+    e->stream = 0u;
+    e->offset = (v9x_u16)offset;
+    e->type = (v9x_u8)type;
+    e->method = 0u;
+    e->usage = (v9x_u8)usage;
+    e->usage_index = (v9x_u8)index;
+}
+
+/* A TEXTURESTAGESTATE (16) entry: stage, state, value. */
+static void ff_stage_state(v9x_u32 stage, v9x_u32 tss, v9x_u32 value)
+{
+    rec_used = 0u;
+    put32(stage | (tss << 16));
+    put32(value);
+    VCHECK(v9x_vp_record(&vp_state, 16u, 1u, rec, rec_used) == V9X_VP_OK);
+}
+
+/*
+ * Step 6's routing: which declarations are fixed-function vertex work,
+ * the layout the key is made from, and the stage states that refuse it.
+ * The first declaration is the one Phase 0's FVF draw made (FLOAT3
+ * POSITION, D3DCOLOR COLOR).
+ */
+static void test_ff_layout(void)
+{
+    V9X_VP_DECL decl;
+    V9X_D3D_TNL_LAYOUT layout;
+
+    v9x_vp_state_init(&vp_state);
+    memset(&decl, 0, sizeof(decl));
+    ff_element(&decl, 0u, 2u, 0u, 0u);      /* FLOAT3 POSITION */
+    ff_element(&decl, 12u, 4u, 10u, 0u);    /* D3DCOLOR COLOR0 */
+    VCHECK(v9x_vp_ff_layout(&vp_state, &decl, &layout) == V9X_VP_OK);
+    VCHECK(layout.diffuse == 12u);
+    VCHECK(layout.normal == V9X_D3D_TNL_ABSENT);
+    VCHECK(layout.specular == V9X_D3D_TNL_ABSENT);
+    VCHECK(layout.sets == 0u);
+
+    /* A normal, specular, sets 0 and 1 and a stray set 3. */
+    ff_element(&decl, 16u, 2u, 3u, 0u);     /* NORMAL */
+    ff_element(&decl, 28u, 4u, 10u, 1u);    /* COLOR1 */
+    ff_element(&decl, 32u, 1u, 5u, 0u);     /* TEXCOORD0 */
+    ff_element(&decl, 40u, 1u, 5u, 1u);     /* TEXCOORD1 */
+    ff_element(&decl, 48u, 1u, 5u, 3u);     /* TEXCOORD3 */
+    VCHECK(v9x_vp_ff_layout(&vp_state, &decl, &layout) == V9X_VP_OK);
+    VCHECK(layout.normal == 16u && layout.specular == 28u);
+    VCHECK(layout.sets == 2u);
+
+    /* Generated coordinates on stage 5, a transform on stage 0, stage 1
+     * reading set 0: each refused; back to the default, taken. */
+    ff_stage_state(5u, 11u, 0x00010000u | 5u);  /* CAMERASPACENORMAL */
+    VCHECK(vp_state.tex_index[5] == 0x00010005u);
+    VCHECK(v9x_vp_ff_layout(&vp_state, &decl, &layout) ==
+           V9X_VP_UNSUPPORTED);
+    ff_stage_state(5u, 11u, 5u);
+    VCHECK(v9x_vp_ff_layout(&vp_state, &decl, &layout) == V9X_VP_OK);
+    ff_stage_state(0u, 24u, 2u);                /* COUNT2 */
+    VCHECK(v9x_vp_ff_layout(&vp_state, &decl, &layout) ==
+           V9X_VP_UNSUPPORTED);
+    ff_stage_state(0u, 24u, 0u);
+    ff_stage_state(1u, 11u, 0u);
+    VCHECK(v9x_vp_ff_layout(&vp_state, &decl, &layout) ==
+           V9X_VP_UNSUPPORTED);
+    /* A stage past the sets may read any set. */
+    ff_stage_state(1u, 11u, 1u);
+    ff_stage_state(2u, 11u, 0u);
+    VCHECK(v9x_vp_ff_layout(&vp_state, &decl, &layout) == V9X_VP_OK);
+
+    /* Blend weights: fixed function, not drawn here. */
+    ff_element(&decl, 56u, 0u, 1u, 0u);
+    VCHECK(v9x_vp_ff_layout(&vp_state, &decl, &layout) ==
+           V9X_VP_UNSUPPORTED);
+
+    /* Transformed positions (software processing) and no position: not
+     * fixed-function vertex work at all. */
+    memset(&decl, 0, sizeof(decl));
+    ff_element(&decl, 0u, 3u, 9u, 0u);      /* FLOAT4 POSITIONT */
+    ff_element(&decl, 16u, 4u, 10u, 0u);
+    VCHECK(v9x_vp_ff_layout(&vp_state, &decl, &layout) == V9X_VP_EMPTY);
+    /* POSITIONT wins over a POSITION beside it: transformed is the CPU's. */
+    ff_element(&decl, 20u, 2u, 0u, 0u);
+    VCHECK(v9x_vp_ff_layout(&vp_state, &decl, &layout) == V9X_VP_EMPTY);
+    memset(&decl, 0, sizeof(decl));
+    ff_element(&decl, 0u, 4u, 10u, 0u);
+    VCHECK(v9x_vp_ff_layout(&vp_state, &decl, &layout) == V9X_VP_EMPTY);
+    VCHECK(v9x_vp_ff_layout(&vp_state, 0, &layout) == V9X_VP_EMPTY);
+}
+
 static void test_state_funcs(void)
 {
     const v9x_u32 *tokens = 0;
@@ -1221,6 +1315,7 @@ unsigned int v9x_run_d3d_vp_tests(void)
     test_state_dx8();
     test_state_funcs();
     test_state_tnl();
+    test_ff_layout();
     test_vs_inputs();
     test_type_bytes();
     test_decl_phase0();
