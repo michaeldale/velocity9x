@@ -6,6 +6,16 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.11.0 - not yet released
 
+- **`ati` package, Carrizo and Cezanne: DirectX 9 shader draws read the
+  program's vertices where they are.** Before, the driver rebuilt every
+  vertex on the CPU into its own layout, which a profile of 3DMark03 on the
+  Carrizo put at a quarter or more of its CPU time. Now the GPU fetches them
+  in the program's own layout. Draws that need table fog, a viewport smaller
+  than the screen, or depth clipping still go the old way. On the HP t630
+  (Carrizo), V9XD9 passes all 158 rows, and 112,599 of 3DMark03's draws went
+  the new way
+  ([record](docs/decisions/2026-12-21-gcn-hwvp-step3-fetch-wired.md)). Not
+  yet run on the Cezanne, and no 3DMark03 frame checked by eye.
 - **Every package: a Direct3D 8 or 9 program that switches render targets
   keeps its own depth settings.** The driver turned depth testing and writing
   back on at each switch, as Direct3D 7 asks, overriding a program that had
