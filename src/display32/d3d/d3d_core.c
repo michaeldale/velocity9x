@@ -6729,6 +6729,14 @@ static void v9x_d3d_dp2_render_state(void *opaque, v9x_u32 state,
         }
         (void)v9x_d3d_tnl_render_state(tnl, state, value, 1);
     }
+    /* A DDI 8 or 9 context's fixed-function vertex state (step 6 of
+     * docs\plans\ati-gcn-hardware-vertex-processing.md), in the creating
+     * process's memory, as v9x_d3d_vp_feed's records. */
+    if (user->context->vp != 0 &&
+        user->context->pid == GetCurrentProcessId()) {
+        v9x_vp_tnl_render_state((V9X_VP_STATE *)user->context->vp, state,
+                                value);
+    }
     /* At DDI 7 a DX5 program's TEXTUREHANDLE arrives as a CreateSurfaceEx
      * handle too (V9XD32's T6 drew white from handle 8, the 4570 boot
      * 91), and is turned into a texture record as TEXTUREMAP is. */

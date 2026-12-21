@@ -631,6 +631,25 @@ void v9x_vp_state_init(V9X_VP_STATE *state)
         state->vs_const[index][3] = 0u;
     }
     state->vs_const_version = 1u;
+    v9x_d3d_tnl_init(&state->tnl);
+    state->tnl_version = 1u;
+}
+
+/* The next version of a counter that is never 0. */
+static void v9x_vp_tnl_moved(V9X_VP_STATE *state)
+{
+    ++state->tnl_version;
+    if (state->tnl_version == 0u) {
+        state->tnl_version = 1u;
+    }
+}
+
+void v9x_vp_tnl_render_state(V9X_VP_STATE *state, v9x_u32 rs,
+                             v9x_u32 value)
+{
+    if (state != 0 && v9x_d3d_tnl_render_state(&state->tnl, rs, value, 1)) {
+        v9x_vp_tnl_moved(state);
+    }
 }
 
 /* The slot holding function handle, or with make a free one for it;
@@ -913,6 +932,12 @@ v9x_u32 v9x_vp_record(V9X_VP_STATE *state, v9x_u32 op, v9x_u32 count,
 
     if (state == 0 || (payload == 0 && count != 0u)) {
         return V9X_VP_INVALID;
+    }
+
+    /* The T&L device's records: kept as the DDI 7 device keeps them. */
+    if (v9x_d3d_tnl_record(&state->tnl, op, count, payload, bytes)) {
+        v9x_vp_tnl_moved(state);
+        return V9X_VP_OK;
     }
 
     switch (op) {

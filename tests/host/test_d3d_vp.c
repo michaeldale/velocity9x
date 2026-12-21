@@ -542,6 +542,77 @@ static void test_vs_inputs(void)
  * handle with a fresh serial, chosen and unchosen, deleted, an oversized
  * one not kept, a truncated run refused; constants by register with a
  * version that moves, past c255 dropped. */
+static void put_float(float value)
+{
+    v9x_u32 bits;
+
+    memcpy(&bits, &value, sizeof(bits));
+    put32(bits);
+}
+
+/*
+ * Step 6: the T&L records and render states a DDI 9 context keeps for
+ * fixed function. SETTRANSFORM's world as DDI 9 names it (256), a light
+ * set and enabled, a material, a lighting render state; each moves the
+ * version, a render state set to the value it has does not.
+ */
+static void test_state_tnl(void)
+{
+    v9x_u32 version;
+    v9x_u32 i;
+
+    v9x_vp_state_init(&vp_state);
+    VCHECK(vp_state.tnl_version != 0u);
+    VCHECK(vp_state.tnl.world[3][0] == 0.0f);
+
+    /* SETTRANSFORM (36): D3DTS_WORLDMATRIX(0), a translation by 5. */
+    version = vp_state.tnl_version;
+    rec_used = 0u;
+    put32(256u);
+    for (i = 0u; i < 16u; ++i) {
+        put_float(i == 12u ? 5.0f : (i % 5u == 0u ? 1.0f : 0.0f));
+    }
+    VCHECK(v9x_vp_record(&vp_state, 36u, 1u, rec, rec_used) == V9X_VP_OK);
+    VCHECK(vp_state.tnl.world[3][0] == 5.0f);
+    VCHECK(vp_state.tnl_version != version);
+
+    /* SETLIGHT (34): light 2's data (a directional light), then enable. */
+    version = vp_state.tnl_version;
+    rec_used = 0u;
+    put32(2u); put32(2u);   /* index, D3DHAL_SETLIGHT_DATA */
+    put32(3u);              /* D3DLIGHT_DIRECTIONAL */
+    for (i = 0u; i < 25u; ++i) {
+        put_float(i == 17u ? -1.0f : 0.5f);   /* direction z */
+    }
+    put32(2u); put32(0u);   /* D3DHAL_SETLIGHT_ENABLE */
+    VCHECK(v9x_vp_record(&vp_state, 34u, 2u, rec, rec_used) == V9X_VP_OK);
+    VCHECK(vp_state.tnl.light[2].type == 3u);
+    VCHECK(vp_state.tnl.light[2].direction[2] == -1.0f);
+    VCHECK((vp_state.tnl.light_enabled & 4u) != 0u);
+    VCHECK(vp_state.tnl_version != version);
+
+    /* SETMATERIAL (33): power last. */
+    rec_used = 0u;
+    for (i = 0u; i < 16u; ++i) {
+        put_float(0.25f);
+    }
+    put_float(12.0f);
+    VCHECK(v9x_vp_record(&vp_state, 33u, 1u, rec, rec_used) == V9X_VP_OK);
+    VCHECK(vp_state.tnl.material.power == 12.0f);
+
+    /* LIGHTING (137) off moves the version; off again does not. */
+    version = vp_state.tnl_version;
+    v9x_vp_tnl_render_state(&vp_state, 137u, 0u);
+    VCHECK(vp_state.tnl.lighting == 0u);
+    VCHECK(vp_state.tnl_version != version);
+    version = vp_state.tnl_version;
+    v9x_vp_tnl_render_state(&vp_state, 137u, 0u);
+    VCHECK(vp_state.tnl_version == version);
+    /* A render state the T&L work does not read. */
+    v9x_vp_tnl_render_state(&vp_state, 7u, 1u);
+    VCHECK(vp_state.tnl_version == version);
+}
+
 static void test_state_funcs(void)
 {
     const v9x_u32 *tokens = 0;
@@ -1149,6 +1220,7 @@ unsigned int v9x_run_d3d_vp_tests(void)
     test_decl_dx8_recalled();
     test_state_dx8();
     test_state_funcs();
+    test_state_tnl();
     test_vs_inputs();
     test_type_bytes();
     test_decl_phase0();

@@ -244,7 +244,8 @@ int v9x_d3d_tnl_record(V9X_D3D_TNL_STATE *state, v9x_u32 op, v9x_u32 count,
     case V9X_D3D_TNL_OP_SETTRANSFORM:
         for (i = 0ul; i < count && at + 68ul <= bytes; ++i, at += 68ul) {
             v9x_u32 type = v9x_d3d_tnl_dword(payload + at);
-            float(*m)[4] = type == V9X_D3D_TNL_WORLD ? state->world
+            float(*m)[4] = type == V9X_D3D_TNL_WORLD ||
+                                   type == V9X_D3D_TNL_WORLD9 ? state->world
                          : type == V9X_D3D_TNL_VIEW ? state->view
                          : type == V9X_D3D_TNL_PROJECTION ? state->projection
                          : 0;

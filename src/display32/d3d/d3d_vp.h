@@ -17,6 +17,7 @@
 #include "velocity9x/types.h"
 #include "d3d_dp2.h"
 #include "velocity9x/shader9.h"
+#include "d3d_tnl.h"
 
 /* Streams a draw may read: what MaxStreams claims (Phase 0 claimed 16 and
  * the runtime sent sixteen SETSTREAMSOURCE2 records for one binding). */
@@ -200,6 +201,12 @@ typedef struct v9x_vp_state {
      * that changes with every write, never 0. */
     v9x_u32 vs_const[V9X_VP_VS_CONSTANTS][4];
     v9x_u32 vs_const_version;
+    /* Fixed-function vertex work (step 6): the transform, light,
+     * material, viewport and Z-range records as d3d_tnl.c keeps them for
+     * the DDI 7 device, and its render states (v9x_vp_tnl_render_state);
+     * a version that changes with every one that does, never 0. */
+    V9X_D3D_TNL_STATE tnl;
+    v9x_u32 tnl_version;
 } V9X_VP_STATE;
 
 /* The current vertex shader function's tokens, their count and serial;
@@ -215,6 +222,11 @@ void v9x_vp_state_init(V9X_VP_STATE *state);
  * and goes on. */
 v9x_u32 v9x_vp_record(V9X_VP_STATE *state, v9x_u32 op, v9x_u32 count,
                       const v9x_u8 *payload, v9x_u32 bytes);
+
+/* A render state, for the T&L state: tnl_version moves when it is one the
+ * fixed-function work reads and its value changes. */
+void v9x_vp_tnl_render_state(V9X_VP_STATE *state, v9x_u32 rs,
+                             v9x_u32 value);
 
 /* The declaration SETVERTEXSHADERDECL selected, or 0 when the context
  * draws by FVF or the declaration did not parse. */

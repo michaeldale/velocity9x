@@ -46,6 +46,9 @@
 #define V9X_D3D_TNL_WORLD      1ul
 #define V9X_D3D_TNL_VIEW       2ul
 #define V9X_D3D_TNL_PROJECTION 3ul
+/* DDI 8 and 9 name the world matrix D3DTS_WORLDMATRIX(0) (d3d9types.h);
+ * a DDI 7 runtime never sends it, so taking both serves either. */
+#define V9X_D3D_TNL_WORLD9     256ul
 
 /* D3DLIGHT7, 104 bytes (d3dtypes.h). */
 typedef struct v9x_d3d_light7 {
