@@ -1,0 +1,25 @@
+commit 4ffa9e084556819ddd006e81abb1328a1b002401
+Author: Michael Dale <mdale@dalegroup.net>
+Date:   Mon Dec 21 23:14:31 2026 +1100
+
+    Claim point sizes too, points undrawn (measurement branch, never merge)
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/src/display32/d3d/d3d_core.c b/src/display32/d3d/d3d_core.c
+index e82eace2..422e4aca 100644
+--- a/src/display32/d3d/d3d_core.c
++++ b/src/display32/d3d/d3d_core.c
+@@ -13946,6 +13946,12 @@ static DWORD v9x_d3d_get_driver_info2(V9X_DDHAL_GETDRIVERINFODATA *data)
+                 caps.dx8.MaxStreams = V9X_D3D_CAPS9_VS_STREAMS;
+                 caps.dx8.MaxActiveLights = V9X_D3D_CAPS9_VS_LIGHTS;
+                 caps.dx8.VertexProcessingCaps = V9X_D3D_CAPS9_VS_PROCESSING;
++                /* MEASUREMENT ONLY (branch gcn-hwvp-psize-measure, never
++                 * merged): point sizes claimed so 3DMark03's contrail
++                 * shader (dcl_psize, oPts) validates; point draws are
++                 * then counted by the VS route and not drawn. */
++                caps.dx8.MaxPointSize = 64.0f;
++                caps.dx8.FVFCaps |= V9X_D3DFVFCAPS_PSIZE;
+             }
+         }
+         for (at = 0ul; at < copy; ++at) {

@@ -1,0 +1,39 @@
+== 3DMark03.exe (2,286,928 bytes), text before offset 1828138
+vs.1.1
+dcl_position0 v0
+dcl_texcoord0 v1
+dcl_texcoord1 v2
+add r1.x, c6.w, -v1.x
+mul r2.xyz, v2.xyz, r1.xxx
+add r2.xyz, r2.xyz, v0.xyz
+mov r2.w, v0.w
+m4x4 oPos, r2, c0
+mul r1.xyz, r1.xxx, c6.xyz
+add r1.xyz, r1.xyz, c7.xyz
+mul r1.xyz, r1.xyz, v1.yzw
+dp4 r0.z, v0, c4
+rcp r0.z, r0.z
+mul r1.x, r1.x, r0.z
+mul r1.x, r1.x, c5.z
+max r1.xy, r1.xy, c5.xw
+min oPts, r1.x, c5.y
+mul r1.y, r1.y, r1.y
+mov oD0, r1.zzzy
+== 3DMark03.exe (2,286,928 bytes), text before offset 1838431
+vs.1.1
+dcl_position0
+v0
+dcl_psize0
+v1
+dcl_color0
+v2
+m4x4 oPos, v0, c0
+dp4 r0.z, v0, c4
+rcp r0.z, r0.z
+mul r1.x, v1.x, r0.z
+mul r1.x, c5.z, r1.x
+max r1.x, r1.x, c5.x
+min oPts, r1.x, c5.y
+mov oD0, v2
+vs.1.1
+dcl_position
