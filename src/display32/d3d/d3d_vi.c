@@ -2622,6 +2622,12 @@ static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
     state.vertex_low = vertex_low;
     state.vertex_count = fetch->vertex_count;
     state.index_low = index_low;
+    /* The indices are in the arena, beside the vertices: its high half,
+     * as the indexed TL path sets it. Left 0 (map_draw clears the
+     * state), every indexed in-place draw read its indices from the wrong
+     * 4 GiB and drew nothing while counted as drawn (V9XD9 /gputime's
+     * strips on the t630, boot 34). */
+    state.index_high = state.target_high;
     state.index_count = fetch->index_count;
     state.no_fence = 1ul;
     synced = v9x_vi_cp_sync_due();

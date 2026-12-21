@@ -87,3 +87,11 @@ place. Everywhere else it stays as before:
   https://hwbot.org/benchmarks/3dmark03/submissions/5700700
 - TechPowerUp, Radeon R7E:
   https://techpowerup.com/gpu-specs/radeon-r7e-mobile-graphics.c4041
+
+## Correction (later on 2026-12-21)
+
+Indexed in-place draws (strips, fans, indexed lists) drew nothing on
+the builds measured here: the fetch draw never set the index buffer's
+high address. Its 3DMark03 scores and in-place counts are of a driver
+missing those draws. V9XD9 passed because its shader rows are lists. Found
+and fixed in [the GPU-side record](2026-12-21-gcn-gpu-side-measured.md).

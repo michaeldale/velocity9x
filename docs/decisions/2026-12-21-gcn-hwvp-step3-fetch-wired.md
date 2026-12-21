@@ -77,3 +77,11 @@ was rerun.
   measured cost of keeping the depth cut exact without GPU clipping (the
   plan's step 5).
 - The Cezanne (GFX9) has the entry and was not run.
+
+## Correction (later on 2026-12-21)
+
+Indexed in-place draws (strips, fans, indexed lists) drew nothing on
+the builds measured here: the fetch draw never set the index buffer's
+high address. Its 3DMark03 scores and in-place counts are of a driver
+missing those draws. V9XD9 passed because its shader rows are lists. Found
+and fixed in [the GPU-side record](2026-12-21-gcn-gpu-side-measured.md).

@@ -5173,6 +5173,291 @@ static int d9_poolz9(D9_OBJECT *d3d, HWND window, UINT width, UINT height,
     return pass;
 }
 
+/*
+ * "/gputime": where a frame's time goes, CPU or GPU, on work of known size
+ * (docs\decisions\2026-12-21-gcn-3dmark03-profile-after-fetch-and-ps11.md
+ * asked it). A 1024x768 back buffer; each test times the draw calls'
+ * return (the CPU's submission) and then a read lock of the back buffer,
+ * which waits for the GPU to finish everything before it (the GPU's
+ * tail). Pre-transformed quads under a ps_2_0, so the in-place path
+ * draws them. Times in microseconds from QueryPerformanceCounter.
+ */
+#define D9_GT_WIDTH        1024u
+#define D9_GT_HEIGHT       768u
+#define D9_GT_QUADS        30u
+#define D9_GT_SMALL_DRAWS  2000u
+#define D9_GT_MADS         61u
+#define D9_FVF_XYZRHW_DIFFUSE 0x00000044ul
+#define D9_PT_TRIANGLESTRIP_GT 5ul
+
+typedef struct d9_gt_vertex {
+    float x;
+    float y;
+    float z;
+    float rhw;
+    DWORD color;
+} D9_GT_VERTEX;
+
+static LARGE_INTEGER d9_gt_frequency;
+
+/* Ticks to microseconds through MulDiv's 64-bit intermediate: no runtime
+ * library helper (a double conversion needs Watcom's __CHP, which this
+ * probe does not link). Spans up to 2^31 ticks, half an hour at the t630's
+ * 1193180 Hz. */
+static DWORD d9_gt_us(const LARGE_INTEGER *from, const LARGE_INTEGER *to)
+{
+    DWORD ticks = (DWORD)(to->LowPart - from->LowPart);
+
+    return (DWORD)MulDiv((int)ticks, 1000000, (int)d9_gt_frequency.LowPart);
+}
+
+/* Lock and unlock the back buffer: the wait for the GPU. 1 when locked. */
+static int d9_gt_finish(D9_OBJECT *device)
+{
+    D9_OBJECT *surface = 0;
+    D9_LOCKED locked;
+    HRESULT hr;
+
+    hr = ((d9_back_buffer_fn)device->vtbl[DEV9_GET_BACK_BUFFER])(
+        device, 0u, 0u, D9_BACKBUFFER_TYPE_MONO, &surface);
+    if (hr != 0 || surface == 0) {
+        return 0;
+    }
+    d9_zero(&locked, sizeof(locked));
+    hr = ((d9_lock_fn)surface->vtbl[SURF9_LOCK_RECT])(surface, &locked, 0,
+                                                      D9_LOCK_READONLY);
+    if (hr == 0) {
+        ((d9_plain_fn)surface->vtbl[SURF9_UNLOCK_RECT])(surface);
+    }
+    d9_release(surface);
+    return hr == 0;
+}
+
+static void d9_gt_quad(D9_GT_VERTEX *v, float x0, float y0, float x1,
+                       float y1)
+{
+    UINT i;
+
+    v[0].x = x0; v[0].y = y0;
+    v[1].x = x1; v[1].y = y0;
+    v[2].x = x0; v[2].y = y1;
+    v[3].x = x1; v[3].y = y1;
+    for (i = 0u; i < 4u; ++i) {
+        v[i].z = 0.5f;
+        v[i].rhw = 1.0f;
+        v[i].color = 0xff808080ul;
+    }
+}
+
+/* The full quad as a triangle list: two triangles, six vertices. */
+static D9_GT_VERTEX d9_gt_list[6];
+static UINT d9_gt_use_list;
+
+/* One test: count strips of the four vertices at v under ps (or, with
+ * d9_gt_use_list, the six-vertex list), timed. */
+static void d9_gt_run(D9_OBJECT *device, D9_OBJECT *ps, const char *name,
+                      UINT count, const D9_GT_VERTEX *v, UINT step)
+{
+    LARGE_INTEGER start;
+    LARGE_INTEGER submitted;
+    LARGE_INTEGER finished;
+    char key[48];
+    char text[24];
+    UINT i;
+    int ok;
+
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, ps);
+    /* Settle: everything before is done before the clock starts. */
+    (void)d9_gt_finish(device);
+    QueryPerformanceCounter(&start);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    for (i = 0u; i < count; ++i) {
+        if (d9_gt_use_list) {
+            ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+                device, D9_PT_TRIANGLELIST, 2u, d9_gt_list,
+                sizeof(D9_GT_VERTEX));
+        } else {
+            ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+                device, D9_PT_TRIANGLESTRIP_GT, 2u, v + (i % step) * 4u,
+                sizeof(D9_GT_VERTEX));
+        }
+    }
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    QueryPerformanceCounter(&submitted);
+    ok = d9_gt_finish(device);
+    QueryPerformanceCounter(&finished);
+
+    wsprintfA(key, "Gt%sDraws", name);
+    wsprintfA(text, "%lu", (unsigned long)count);
+    d9_line(key, text);
+    wsprintfA(key, "Gt%sSubmitUs", name);
+    wsprintfA(text, "%lu", (unsigned long)d9_gt_us(&start, &submitted));
+    d9_line(key, text);
+    wsprintfA(key, "Gt%sWaitUs", name);
+    wsprintfA(text, "%lu", (unsigned long)d9_gt_us(&submitted, &finished));
+    d9_line(key, text);
+    wsprintfA(key, "Gt%sFinished", name);
+    d9_line(key, ok ? "1" : "0");
+
+    /* Whether the draws drew: the centre of the target for the full
+     * quads, the first small square's centre for the small ones. A time
+     * means nothing for pixels that were not written. */
+    {
+        static const UINT full_x[1] = { D9_GT_WIDTH / 2u };
+        static const UINT full_y[1] = { D9_GT_HEIGHT / 2u };
+        static const UINT small_x[1] = { 14u };
+        static const UINT small_y[1] = { 14u };
+        DWORD argb[1];
+
+        wsprintfA(key, "Gt%s", name);
+        if (d9_read(device, key, 1ul, step == 1u ? full_x : small_x,
+                    step == 1u ? full_y : small_y, argb)) {
+            wsprintfA(key, "Gt%sPixel", name);
+            d9_hx(key, argb[0]);
+        }
+    }
+}
+
+static void d9_gputime(D9_OBJECT *d3d, HWND window)
+{
+    /* ps_2_0: mov oC0, c0. */
+    static const DWORD ps_fill[] = {
+        0xFFFF0200ul,
+        0x02000001ul, 0x800F0800ul, 0xA0E40000ul,
+        0x0000FFFFul
+    };
+
+    /* The version, mov r0 and mov r1 (3 each), the mads (5 each), mov oC0
+     * (3), END. ps_2_0 reads one constant register an instruction, so c2
+     * goes through r1. */
+    static DWORD ps_alu[1u + 6u + 5u * D9_GT_MADS + 3u + 1u];
+    static D9_GT_VERTEX full[4];
+    static D9_GT_VERTEX small[64u * 4u];
+    static const float constants[12] = {
+        0.5f, 0.25f, 0.75f, 1.0f,
+        0.99f, 0.98f, 0.97f, 1.0f,
+        0.001f, 0.002f, 0.003f, 0.0f
+    };
+    D9_PRESENT present;
+    D9_OBJECT *device = 0;
+    D9_OBJECT *fill = 0;
+    D9_OBJECT *alu = 0;
+    LARGE_INTEGER start;
+    LARGE_INTEGER finished;
+    char text[24];
+    UINT at = 0u;
+    UINT i;
+    HRESULT hr;
+
+    QueryPerformanceFrequency(&d9_gt_frequency);
+    wsprintfA(text, "%lu", (unsigned long)d9_gt_frequency.LowPart);
+    d9_line("GtFrequency", text);
+
+    /* ps_2_0: mov r0, c0; mov r1, c2; 61 x mad r0, r0, c1, r1;
+     * mov oC0, r0: 64 arithmetic instructions, ps_2_0's limit. */
+    ps_alu[at++] = 0xFFFF0200ul;
+    ps_alu[at++] = 0x02000001ul;
+    ps_alu[at++] = 0x800F0000ul;
+    ps_alu[at++] = 0xA0E40000ul;
+    ps_alu[at++] = 0x02000001ul;
+    ps_alu[at++] = 0x800F0001ul;
+    ps_alu[at++] = 0xA0E40002ul;
+    for (i = 0u; i < D9_GT_MADS; ++i) {
+        ps_alu[at++] = 0x04000004ul;
+        ps_alu[at++] = 0x800F0000ul;
+        ps_alu[at++] = 0x80E40000ul;
+        ps_alu[at++] = 0xA0E40001ul;
+        ps_alu[at++] = 0x80E40001ul;
+    }
+    ps_alu[at++] = 0x02000001ul;
+    ps_alu[at++] = 0x800F0800ul;
+    ps_alu[at++] = 0x80E40000ul;
+    ps_alu[at++] = 0x0000FFFFul;
+
+    d9_gt_quad(full, -0.5f, -0.5f, (float)D9_GT_WIDTH - 0.5f,
+               (float)D9_GT_HEIGHT - 0.5f);
+    /* 8x8 squares across the target, 64 places. */
+    for (i = 0u; i < 64u; ++i) {
+        float x = (float)((i % 8u) * 100u + 10u) - 0.5f;
+        float y = (float)((i / 8u) * 90u + 10u) - 0.5f;
+
+        d9_gt_quad(small + i * 4u, x, y, x + 8.0f, y + 8.0f);
+    }
+
+    d9_line("Stage", "gputime-createdevice");
+    d9_zero(&present, sizeof(present));
+    present.width = D9_GT_WIDTH;
+    present.height = D9_GT_HEIGHT;
+    present.format = 0ul;
+    present.back_buffers = 1u;
+    present.swap_effect = D9_SWAPEFFECT_COPY;
+    present.window = window;
+    present.windowed = TRUE;
+    present.flags = D9_PRESENTFLAG_LOCKABLE_BACKBUFFER;
+    present.interval = D9_PRESENT_INTERVAL_IMMEDIATE;
+    hr = ((d9_create_device_fn)d3d->vtbl[D3D9_CREATE_DEVICE])(
+        d3d, 0u, D9_DEVTYPE_HAL, window, D9_CREATE_SOFTWARE_VERTEXPROCESSING,
+        &present, &device);
+    d9_hx("GtCreateDeviceHr", (DWORD)hr);
+    if (hr != 0 || device == 0) {
+        d9_line("GpuTime", "NO-DEVICE");
+        return;
+    }
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, ps_fill, &fill);
+    d9_hx("GtFillPsHr", (DWORD)hr);
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, ps_alu, &alu);
+    d9_hx("GtAluPsHr", (DWORD)hr);
+    if (fill == 0 || alu == 0) {
+        d9_release(fill);
+        d9_release(alu);
+        d9_release(device);
+        d9_line("GpuTime", "NO-SHADER");
+        return;
+    }
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_ZENABLE,
+                                                       0ul);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_CULLMODE,
+                                                       D9_CULL_NONE);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device, D9_FVF_XYZRHW_DIFFUSE);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+        device, 0u, constants, 3u);
+
+    /* The lock alone: what the wait costs with nothing to wait for. */
+    QueryPerformanceCounter(&start);
+    for (i = 0u; i < 10u; ++i) {
+        (void)d9_gt_finish(device);
+    }
+    QueryPerformanceCounter(&finished);
+    wsprintfA(text, "%lu", (unsigned long)(d9_gt_us(&start, &finished) /
+                                           10ul));
+    d9_line("GtLockOnlyUs", text);
+
+    /* The same quad as a list first: a strip goes in place as an indexed
+     * draw, a list as an auto-indexed one. */
+    d9_gt_list[0] = full[0];
+    d9_gt_list[1] = full[1];
+    d9_gt_list[2] = full[2];
+    d9_gt_list[3] = full[1];
+    d9_gt_list[4] = full[3];
+    d9_gt_list[5] = full[2];
+    d9_gt_use_list = 1u;
+    d9_gt_run(device, alu, "ListAlu", D9_GT_QUADS, full, 1u);
+    d9_gt_run(device, fill, "ListFill", D9_GT_QUADS, full, 1u);
+    d9_gt_use_list = 0u;
+    d9_gt_run(device, fill, "FullFill", D9_GT_QUADS, full, 1u);
+    d9_gt_run(device, alu, "FullAlu", D9_GT_QUADS, full, 1u);
+    d9_gt_run(device, fill, "SmallFill", D9_GT_SMALL_DRAWS, small, 64u);
+    d9_gt_run(device, alu, "SmallAlu", D9_GT_SMALL_DRAWS, small, 64u);
+
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    d9_release(alu);
+    d9_release(fill);
+    d9_release(device);
+    d9_line("GpuTime", "DONE");
+}
+
 void __stdcall V9xD3d9ProbeEntry(void)
 {
     HMODULE module;
@@ -5246,6 +5531,14 @@ void __stdcall V9xD3d9ProbeEntry(void)
                 d9_release(d3d);
                 DestroyWindow(window);
                 d9_finish(pass ? "PASS" : "FAIL", pass ? 0u : 1u);
+            }
+            /* "/gputime": CPU against GPU time on known work. */
+            if (line[0] == '/' && line[1] == 'g' && line[2] == 'p' &&
+                line[3] == 'u' && line[4] == 't') {
+                d9_gputime(d3d, window);
+                d9_release(d3d);
+                DestroyWindow(window);
+                d9_finish("DONE", 0u);
             }
             /* "/rtflip:N": RTFlip9's variant N alone. */
             if (line[0] == '/' && line[1] == 'r' && line[2] == 't' &&
