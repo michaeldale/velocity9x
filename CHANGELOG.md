@@ -88,8 +88,8 @@ build identifier so exact guest-tested binaries remain traceable.
   distance fog set as a fog table is drawn right.** Before, it was missing,
   or a model came out in solid fog colour. A program's first vertex shader
   could also be replaced by one from the last program or device. Measured on
-  Carrizo; not yet run on the Cezanne
-  ([record](docs/decisions/2026-12-23-gcn-vertex-shaders-under-table-fog.md)).
+  [Carrizo](docs/decisions/2026-12-23-gcn-vertex-shaders-under-table-fog.md) and
+  [Cezanne](docs/decisions/2026-12-23-cezanne-table-fog.md).
 - **`ati` package, Cezanne: textured Glide draws are no longer black, and
   OpenGL textures are drawn by the GPU instead of the CPU** (GitHub issue 27).
   The driver did not tell Glide and OpenGL that this chip takes textures in

@@ -5,8 +5,10 @@ Date: 2026-12-23. M-VEYK4N (Ryzen 9 5900HX, `1002:1638`, GitHub issue 27).
 Status: open, a regression on main, not in a release. To settle before 1.11.0.
 A fault that draws this way was found and fixed on the t630 the same day
 ([record](../decisions/2026-12-23-gcn-vertex-shaders-under-table-fog.md)): the
-GPU vertex path ignored table fog. The game has not been run on the fix, and
-the mip mapping option is unexplained.
+GPU vertex path ignored table fog. The fix is on this machine since boot 308
+and its tests pass there
+([record](../decisions/2026-12-23-cezanne-table-fog.md)). The owner has been
+asked to try the game; the mip mapping option is unexplained.
 
 ## Reported
 
@@ -18,8 +20,9 @@ By the owner, on boot 300 with the `ati` package of main `cfcc24a2`:
 - The game's mip mapping option is now greyed out.
 - Quake 3 works.
 
-They saved a picture, `regression_gta`, in `C:\V9XDIAG`. The machine was
-offline when this was written, so it has not been seen.
+Their [picture](../probe/cezanne-table-fog-5bbdb568-2026-12-23/regression-gta-boot300-960.png)
+shows every character in one flat colour, the yellow of the haze, and the
+rest of the scene textured.
 
 ## Suspected, not measured
 
@@ -36,7 +39,9 @@ the failing case.
 
 ## Next
 
-1. Fetch the picture, and a draw log of a scene with a character
+The third is done. The first two only if the game is still wrong.
+
+1. A draw log of a scene with a character
    (`V9XTRACE -grab`): the character draws' vertex shader, declaration,
    texture stages and textures.
 2. A control HAL that withholds the claim, as for 3DMark03: characters
