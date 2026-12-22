@@ -661,6 +661,12 @@ ENDIF
 V9xInt10CbOffset dd 0
 
 IFDEF V9X_INTEL_MMIO_FINGERPRINT
+; 1 when 00:02.0 is a G4x part (GM45 2A42, G45 2E22, Q45 2E12, G41 2E32):
+; its ring is brought up by V9xMini_I9xx_Ring_Open's stopped, checked and
+; retried sequence (GitHub PR 77, docs\decisions\
+; 2026-12-22-gm45-ring-head-reset.md). Set by the INT 10h guard's PCI read,
+; so a -NoInt10Guard diagnostic build brings every ring up the plain way.
+V9xGm45RingTarget db 0
 ; Standard 8-bit packed-pixel VBE modes on Haswell.
 ; Each Pipe A source-size value is (width - 1) << 16 | (height - 1).
 V9xHswDosTarget db 0
@@ -3824,6 +3830,85 @@ V9xMini_I9xx_Ring_Open_Bring:
     jne     V9xMini_I9xx_Ring_Open_Fail
     cmp     dword ptr [esi+02034h], 0
     jne     V9xMini_I9xx_Ring_Open_Fail
+    ; G4x (V9xGm45RingTarget). On some boots the GM45 left HEAD holding
+    ; START's value after the ring was written, and Direct3D drew missing or
+    ; partial geometry until a reboot (GitHub PR 77, sdz, 8086:2A42); Linux
+    ; met the same on G45 (commit 50aa253d, "G45 ring initialization fails
+    ; to reset head to zero") and rewrites HEAD after START, then checks it.
+    ; This goes further, as measured by the contributor: the ring is
+    ; stopped first, HEAD written and checked after START, the enable
+    ; checked, and HEAD watched after the stop is released, four tries.
+    ; Not reproduced here (docs\decisions\2026-12-22-gm45-ring-head-reset.md).
+    ; G45 PRM vol. 1a, MI_MODE (209Ch). Stop arbitration and
+    ; wait for parser idle before changing the empty ring. Mask only
+    ; STOP_RINGS and never take ownership of someone else's stop.
+    cmp     V9xGm45RingTarget, 1
+    jne     V9xMini_I9xx_Ring_Open_Default
+    test    dword ptr [esi+0209ch], 100h
+    jnz     V9xMini_I9xx_Ring_Open_Fail
+    mov     ecx, 4
+V9xMini_Gm45_Start:
+    mov     dword ptr [esi+0209ch], 01000100h
+    mov     eax, 10000h
+V9xMini_Gm45_WaitIdle:
+    test    dword ptr [esi+0209ch], 200h
+    jnz     short V9xMini_Gm45_Idle
+    dec     eax
+    jnz     short V9xMini_Gm45_WaitIdle
+    jmp     V9xMini_Gm45_ReleaseFail
+V9xMini_Gm45_Idle:
+    cmp     dword ptr [esi+02030h], 0
+    jne     V9xMini_Gm45_ReleaseFail
+    mov     dword ptr [esi+0203ch], 0
+    ; On 2A42, CTL reads back with bit 10 set while stopped,
+    ; even on a disabled ring (the contributor's reading; the bit is not
+    ; named for G4x in i915_reg.h). Ignore it only until STOP is cleared.
+    ; Bit 11, RING_WAIT, which the plain path ignores, cannot be set on
+    ; this empty, stopped ring.
+    test    dword ptr [esi+0203ch], 0fffffbffh
+    jne     V9xMini_Gm45_ReleaseFail
+    mov     dword ptr [esi+02030h], 0
+    ; START resets HEAD and its wrap count. Explicitly clear HEAD
+    ; afterwards and verify the offset before allowing any fetch.
+    mov     dword ptr [esi+02038h], edi
+    cmp     dword ptr [esi+02038h], edi
+    jne     V9xMini_Gm45_ReleaseFail
+    mov     dword ptr [esi+02034h], 0
+    test    dword ptr [esi+02034h], 001ffffch
+    jnz     short V9xMini_Gm45_Retry
+    cmp     dword ptr [esi+02030h], 0
+    jne     short V9xMini_Gm45_ReleaseFail
+    mov     dword ptr [esi+0203ch], 0000f001h
+    mov     eax, [esi+0203ch]
+    and     eax, 0fffffbffh
+    cmp     eax, 0000f001h
+    jne     short V9xMini_Gm45_Retry
+    mov     dword ptr [esi+0209ch], 01000000h
+    test    dword ptr [esi+0209ch], 100h
+    jnz     short V9xMini_Gm45_Retry
+
+    cmp     dword ptr [esi+0203ch], 0000f001h
+    jne     short V9xMini_Gm45_Retry
+    ; A stale HEAD can appear after release. No client has the ring yet.
+    mov     eax, 256
+V9xMini_Gm45_Check:
+    test    dword ptr [esi+02034h], 001ffffch
+    jnz     short V9xMini_Gm45_Retry
+    dec     eax
+    jnz     short V9xMini_Gm45_Check
+    jmp     V9xMini_I9xx_Ring_Open_Ready
+V9xMini_Gm45_Retry:
+    cmp     dword ptr [esi+02030h], 0
+    jne     short V9xMini_Gm45_ReleaseFail
+    mov     dword ptr [esi+0203ch], 0
+    mov     eax, [esi+0203ch]
+    dec     ecx
+    jnz     V9xMini_Gm45_Start
+V9xMini_Gm45_ReleaseFail:
+    mov     dword ptr [esi+0209ch], 01000000h
+    mov     eax, [esi+0209ch]
+    jmp     V9xMini_I9xx_Ring_Open_Fail
+V9xMini_I9xx_Ring_Open_Default:
     ; Every store read back, exactly as the armed path does: a register that
     ; does not take the value written is a ring nobody should submit to.
     mov     dword ptr [esi+0203ch], 0
@@ -8484,6 +8569,18 @@ IFDEF V9X_INTEL_MMIO_FINGERPRINT
     out     dx, eax
     mov     dx, 0cfch
     in      eax, dx
+    ; The G4x rows the family binds. One ring design, one bring-up: Linux
+    ; applies its G45 HEAD fix to every part of the generation; the
+    ; sequence below was run on the GM45 alone (2A42).
+    cmp     eax, 02a428086h
+    je      short Gm45RingKnownDevice
+    cmp     eax, 02e228086h
+    je      short Gm45RingKnownDevice
+    cmp     eax, 02e128086h
+    je      short Gm45RingKnownDevice
+    cmp     eax, 02e328086h
+Gm45RingKnownDevice:
+    sete    V9xGm45RingTarget
     ; The three Haswell graphics rows: 0412 desktop, 0416 mobile, 041E. The
     ; desktop HD 4600's BIOS advertises pages its plane cannot reach just as
     ; the mobile one does (800x600x8: 62 extra pages, row 4200 shows row 104,
