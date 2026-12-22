@@ -1,6 +1,10 @@
 # GCN: flips written and waited for by the command processor
 
-Status: proposed 2026-12-22. Step 0 (the probe) under way. Follows step 5
+Status: proposed 2026-12-22. Step 0 done the same day: the CP reads,
+waits on and writes D1's registers on the Carrizo, and its wait on the
+pending bit ends at the blank
+([record](../decisions/2026-12-22-gcn-cp-reaches-display-registers.md)).
+Next: step 1. Follows step 5
 of [ati-gcn-resident-vertex-buffers.md](ati-gcn-resident-vertex-buffers.md).
 
 ## Why

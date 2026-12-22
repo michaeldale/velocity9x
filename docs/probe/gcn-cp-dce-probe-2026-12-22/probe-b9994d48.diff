@@ -1,0 +1,221 @@
+commit b9994d486a0f64828e3428ee8edb2d80fc125351
+Author: Michael Dale <mdale@dalegroup.net>
+Date:   Tue Dec 22 15:51:50 2026 +1100
+
+    Probe whether the GCN CP reaches the display registers (measurement branch)
+    
+    Step 0 of docs/plans/ati-gcn-gpu-side-flips.md: once a boot, when the
+    CP starts, COPY_DATA of D1's GRPH_PRIMARY, GRPH_UPDATE and CRTC_STATUS
+    to memory, WAIT_REG_MEM on the vertical blank both ways, WRITE_DATA of
+    the shown address back, and a CP wait on the pending bit, each by the
+    scratch register, logged to C:\V9XDIAG\V9XCPDC.LOG. Never merged.
+    
+    run-checks.ps1 passes.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/src/display32/engines/vi_cp.c b/src/display32/engines/vi_cp.c
+index 53031825..21dda523 100644
+--- a/src/display32/engines/vi_cp.c
++++ b/src/display32/engines/vi_cp.c
+@@ -1456,6 +1456,191 @@ static const struct v9x_vi_cp_chip *v9x_vi_cp_si_chip(void)
+ }
+ 
+ /* The bring-up, once. */
++/*
++ * MEASUREMENT ONLY (branch gcn-cp-dce-probe, never merged): step 0 of
++ * docs\plans\ati-gcn-gpu-side-flips.md. Whether the CP reaches display
++ * controller D1's registers (DCE 11, eg_scanout.c's offsets): reads them
++ * into memory (COPY_DATA), waits on them (WAIT_REG_MEM) and writes the
++ * address already shown back (WRITE_DATA), each part synchronous by the
++ * scratch register, logged to C:\V9XDIAG\V9XCPDC.LOG with the CPU's own
++ * reads and the time each took (TSC ticks and GetTickCount ms). Runs once
++ * a boot, the first time the CP starts, on GFX8 only. Packets as amdgpu's
++ * gfx_v8_0: ring_emit_rreg (COPY_DATA, source a register, destination
++ * memory, write confirm), wait_reg_mem (function 3, equal, under a mask,
++ * poll interval 20h), ring_emit_wreg (WRITE_DATA, engine PFP, write
++ * confirm).
++ */
++#define V9X_VI_DCE_P3_WAIT_REG_MEM  0x3cul
++#define V9X_VI_DCE_P3_WRITE_DATA    0x37ul
++#define V9X_VI_DCE_P3_COPY_DATA     0x40ul
++#define V9X_VI_DCE_GRPH_PRIMARY     0x6810ul
++#define V9X_VI_DCE_GRPH_UPDATE      0x6844ul
++#define V9X_VI_DCE_CRTC_STATUS      0x6e8cul
++#define V9X_VI_DCE_SLOTS_AT         0x00014400ul
++#define V9X_VI_DCE_SLOTS            8ul
++#define V9X_VI_DCE_POISON           0xdeadbeeful
++
++static int v9x_vi_cp_dce_probed;
++
++static void v9x_vi_cp_dce_copy(struct v9x_vi_pm4 *stream, DWORD reg,
++                               DWORD slot)
++{
++    v9x_vi_pm4_put(stream, V9X_VI_PACKET3(V9X_VI_DCE_P3_COPY_DATA, 4ul));
++    v9x_vi_pm4_put(stream, 0ul | (5ul << 8) | (1ul << 20));
++    v9x_vi_pm4_put(stream, reg >> 2);
++    v9x_vi_pm4_put(stream, 0ul);
++    v9x_vi_pm4_put(stream, v9x_vi_cp_window_low + V9X_VI_DCE_SLOTS_AT +
++                               4ul * slot);
++    v9x_vi_pm4_put(stream, v9x_vi_cp_high & 0xfffful);
++}
++
++static void v9x_vi_cp_dce_wait(struct v9x_vi_pm4 *stream, DWORD reg,
++                               DWORD mask, DWORD value)
++{
++    v9x_vi_pm4_put(stream, V9X_VI_PACKET3(V9X_VI_DCE_P3_WAIT_REG_MEM, 5ul));
++    v9x_vi_pm4_put(stream, 3ul);
++    v9x_vi_pm4_put(stream, reg >> 2);
++    v9x_vi_pm4_put(stream, 0ul);
++    v9x_vi_pm4_put(stream, value);
++    v9x_vi_pm4_put(stream, mask);
++    v9x_vi_pm4_put(stream, 0x20ul);
++}
++
++static void v9x_vi_cp_dce_write(struct v9x_vi_pm4 *stream, DWORD reg,
++                                DWORD value)
++{
++    v9x_vi_pm4_put(stream, V9X_VI_PACKET3(V9X_VI_DCE_P3_WRITE_DATA, 3ul));
++    v9x_vi_pm4_put(stream, (1ul << 30) | (1ul << 20));
++    v9x_vi_pm4_put(stream, reg >> 2);
++    v9x_vi_pm4_put(stream, 0ul);
++    v9x_vi_pm4_put(stream, value);
++}
++
++/* One part: the stream run to its scratch value, its time and outcome
++ * logged under name. Non-zero when the scratch value landed. */
++static int v9x_vi_cp_dce_run(HANDLE file, const char *name,
++                             struct v9x_vi_pm4 *stream, DWORD value)
++{
++    DWORD ticks = GetTickCount();
++    DWORD tsc = v9x_rdtsc_low();
++    int ran = v9x_vi_cp_run_scratch(stream, value);
++
++    tsc = v9x_rdtsc_low() - tsc;
++    ticks = GetTickCount() - ticks;
++    v9x_vi_cp_log_text(file, name);
++    v9x_vi_cp_log_hex(file, "Ran=", (DWORD)ran);
++    v9x_vi_cp_log_hex(file, "Tsc=", tsc);
++    v9x_vi_cp_log_hex(file, "Ms=", ticks);
++    return ran;
++}
++
++static void v9x_vi_cp_dce_slots(HANDLE file)
++{
++    volatile DWORD *slots = v9x_vi_cp_window(V9X_VI_DCE_SLOTS_AT);
++    DWORD n;
++
++    for (n = 0ul; n < V9X_VI_DCE_SLOTS; ++n) {
++        v9x_vi_cp_log_hex(file, "Slot=", slots[n]);
++    }
++}
++
++static void v9x_vi_cp_dce_cpu(HANDLE file)
++{
++    v9x_vi_cp_log_hex(file, "CpuPrimary=",
++                      v9x_vi_cp_read32(V9X_VI_DCE_GRPH_PRIMARY));
++    v9x_vi_cp_log_hex(file, "CpuUpdate=",
++                      v9x_vi_cp_read32(V9X_VI_DCE_GRPH_UPDATE));
++    v9x_vi_cp_log_hex(file, "CpuStatus=",
++                      v9x_vi_cp_read32(V9X_VI_DCE_CRTC_STATUS));
++}
++
++static void v9x_vi_cp_dce_probe(void)
++{
++    struct v9x_vi_pm4 stream;
++    volatile DWORD *slots = v9x_vi_cp_window(V9X_VI_DCE_SLOTS_AT);
++    DWORD primary;
++    HANDLE file;
++    DWORD n;
++    int ok;
++
++    if (v9x_vi_cp_dce_probed || v9x_vi_cp_chip->gfx6 ||
++        v9x_vi_cp_soc15()) {
++        return;
++    }
++    v9x_vi_cp_dce_probed = 1;
++    file = v9x_debug_file("C:\\V9XDIAG\\V9XCPDC.LOG", FILE_SHARE_READ,
++                          CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL);
++    if (file == INVALID_HANDLE_VALUE) {
++        return;
++    }
++    for (n = 0ul; n < V9X_VI_DCE_SLOTS; ++n) {
++        slots[n] = V9X_VI_DCE_POISON;
++    }
++    v9x_vi_cp_dce_cpu(file);
++
++    /* P1: the three registers into slots 0-2. */
++    v9x_vi_cp_stream_init(&stream);
++    v9x_vi_cp_dce_copy(&stream, V9X_VI_DCE_GRPH_PRIMARY, 0ul);
++    v9x_vi_cp_dce_copy(&stream, V9X_VI_DCE_GRPH_UPDATE, 1ul);
++    v9x_vi_cp_dce_copy(&stream, V9X_VI_DCE_CRTC_STATUS, 2ul);
++    ok = v9x_vi_cp_dce_run(file, "P1\r\n", &stream, 0xc0de0001ul);
++    v9x_vi_cp_dce_slots(file);
++    v9x_vi_cp_dce_cpu(file);
++    if (!ok || slots[0] == V9X_VI_DCE_POISON) {
++        CloseHandle(file);
++        return;
++    }
++
++    /* P2: in the blank, then out of it, three times each; the status
++     * after each wait into slots 3 and 4. */
++    for (n = 0ul; n < 3ul && ok; ++n) {
++        v9x_vi_cp_stream_init(&stream);
++        v9x_vi_cp_dce_wait(&stream, V9X_VI_DCE_CRTC_STATUS, 1ul, 1ul);
++        v9x_vi_cp_dce_copy(&stream, V9X_VI_DCE_CRTC_STATUS, 3ul);
++        ok = v9x_vi_cp_dce_run(file, "P2blank\r\n", &stream,
++                               0xc0de0010ul + n);
++        if (!ok) {
++            break;
++        }
++        v9x_vi_cp_stream_init(&stream);
++        v9x_vi_cp_dce_wait(&stream, V9X_VI_DCE_CRTC_STATUS, 1ul, 0ul);
++        v9x_vi_cp_dce_copy(&stream, V9X_VI_DCE_CRTC_STATUS, 4ul);
++        ok = v9x_vi_cp_dce_run(file, "P2active\r\n", &stream,
++                               0xc0de0020ul + n);
++    }
++    v9x_vi_cp_dce_slots(file);
++    if (!ok) {
++        CloseHandle(file);
++        return;
++    }
++
++    /* P3: the shown address written back, then read into slot 5; the
++     * pending bit right after, by the CP (slot 6) and the CPU. */
++    primary = v9x_vi_cp_read32(V9X_VI_DCE_GRPH_PRIMARY);
++    v9x_vi_cp_stream_init(&stream);
++    v9x_vi_cp_dce_write(&stream, V9X_VI_DCE_GRPH_PRIMARY, primary);
++    v9x_vi_cp_dce_copy(&stream, V9X_VI_DCE_GRPH_PRIMARY, 5ul);
++    v9x_vi_cp_dce_copy(&stream, V9X_VI_DCE_GRPH_UPDATE, 6ul);
++    ok = v9x_vi_cp_dce_run(file, "P3\r\n", &stream, 0xc0de0030ul);
++    v9x_vi_cp_dce_cpu(file);
++    v9x_vi_cp_dce_slots(file);
++    if (!ok) {
++        CloseHandle(file);
++        return;
++    }
++
++    /* P4: written again, then the CP waits for the controller to take it
++     * (pending bit 2 clear); the update register after, slot 7. */
++    v9x_vi_cp_stream_init(&stream);
++    v9x_vi_cp_dce_write(&stream, V9X_VI_DCE_GRPH_PRIMARY, primary);
++    v9x_vi_cp_dce_wait(&stream, V9X_VI_DCE_GRPH_UPDATE, 4ul, 0ul);
++    v9x_vi_cp_dce_copy(&stream, V9X_VI_DCE_GRPH_UPDATE, 7ul);
++    ok = v9x_vi_cp_dce_run(file, "P4\r\n", &stream, 0xc0de0040ul);
++    v9x_vi_cp_dce_cpu(file);
++    v9x_vi_cp_dce_slots(file);
++    CloseHandle(file);
++}
++
+ static int v9x_vi_cp_start(void)
+ {
+     struct v9x_vi_pm4 stream;
+@@ -1534,6 +1719,8 @@ static int v9x_vi_cp_start(void)
+     v9x_vi_cp_sync = 1;
+     v9x_vi_cp_dirty = 0;
+     v9x_vi_cp_state = V9X_VI_CP_RUNNING;
++    /* MEASUREMENT ONLY: step 0 of docs\plans\ati-gcn-gpu-side-flips.md. */
++    v9x_vi_cp_dce_probe();
+     return 1;
+ }
+ 
