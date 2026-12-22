@@ -198,6 +198,29 @@ static void test_drop_process(void)
     BCHECK(at == 0ul);
 }
 
+static void test_forget_stamps(void)
+{
+    v9x_u32 at = 0ul;
+    v9x_u32 wait = 0ul;
+    v9x_u32 old;
+
+    /* The engine restarted: stamps begin again at small numbers, so a
+     * block retired under 500 must not wait for 500 to come round. */
+    v9x_vbpool_init(&pool, 0x20000ul);
+    (void)v9x_vbpool_create(&pool, PROC_A, 5ul, 0x10000ul, 0ul, &at);
+    old = at;
+    (void)v9x_vbpool_used(&pool, PROC_A, 5ul, 500ul);
+    (void)v9x_vbpool_lock(&pool, PROC_A, 5ul, V9X_VBPOOL_LOCK_DISCARD,
+                          499ul, &at, &wait);
+    (void)v9x_vbpool_used(&pool, PROC_A, 5ul, 501ul);
+    v9x_vbpool_forget_stamps(&pool);
+    BCHECK(v9x_vbpool_lock(&pool, PROC_A, 5ul, 0ul, 1ul, &at, &wait) ==
+           V9X_VBPOOL_READY);
+    BCHECK(v9x_vbpool_create(&pool, PROC_A, 6ul, 0x10000ul, 1ul, &at) ==
+           V9X_TRUE);
+    BCHECK(at == old);
+}
+
 static void test_stamp_wrap(void)
 {
     BCHECK(v9x_vbpool_passed(5ul, 5ul) == V9X_TRUE);
@@ -240,6 +263,7 @@ unsigned int v9x_run_d3d_vbpool_tests(void)
     test_discard_full();
     test_destroy_and_join();
     test_drop_process();
+    test_forget_stamps();
     test_stamp_wrap();
     test_many_buffers();
     return vbpool_failures;

@@ -1160,6 +1160,13 @@ WORD FAR PASCAL V9xDdCreateDriverObject(WORD reset)
     v9x_dd_info16.lpDDCallbacks = &v9x_dd_callbacks16;
     v9x_dd_info16.lpDDSurfaceCallbacks = &v9x_dd_surface_callbacks16;
     v9x_dd_info16.lpDDPaletteCallbacks = &v9x_dd_palette_callbacks16;
+    /* The execute-buffer table, a 16:16 pointer into the shared block (a
+     * DGROUP copy as above put intel-gma's _TEXT over its budget). A flat
+     * address here reached no callback (Phase 0 run D). The HAL clears
+     * its flags where the engine does not place buffers (ddhal_core.c),
+     * and the narrowing below nulls it without Direct3D. */
+    v9x_dd_info16.lpDDExeBufCallbacks =
+        &v9x_dd_shared->execute_buffer_callbacks;
     v9x_dd_info16.vmiData.pvmList = &v9x_dd_heap16[0];
     v9x_dd_info16.lpModeInfo = &v9x_dd_modes16[0];
     v9x_dd_info16.hInstance =

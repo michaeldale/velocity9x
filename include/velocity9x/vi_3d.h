@@ -415,6 +415,10 @@ struct v9x_vi_tl_draw {
      * (vi_vs.h): its constant block's address, user SGPRs 2:3 (the high
      * half vertex_high's). */
     v9x_u32 vs_consts_low;
+    /* APPENDED: nonzero with index_count, the indices are 32-bit
+     * (INDEX_TYPE 1), index_low 4-byte aligned: a resident index buffer
+     * read in place (docs\plans\ati-gcn-resident-vertex-buffers.md). */
+    v9x_u32 index_32;
 };
 
 /* tl_draw's cull, Direct3D's D3DCULL values. */

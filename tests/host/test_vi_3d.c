@@ -1624,6 +1624,29 @@ static void test_tl_indexed(void)
     draw.index_low = 0x0f80c001ul;
     draw.index_count = 6ul;
     CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_INVALID_ARGUMENT);
+
+    /* 32-bit indices (a resident index buffer read in place): INDEX_TYPE
+     * 1 on GFX8, VGT_INDEX_TYPE 1 on GFX9; the address 4-byte aligned. */
+    base_tl(&draw);
+    draw.no_fence = 1ul;
+    draw.vertex_count = 1ul;
+    draw.index_low = 0x0f80c004ul;
+    draw.index_high = 0xf4ul;
+    draw.index_count = 6ul;
+    draw.index_32 = 1ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    CHECK(buffer[stream.count - 8ul] ==
+          V9X_VI_PACKET3(V9X_VI_P3_INDEX_TYPE, 0ul));
+    CHECK(buffer[stream.count - 7ul] == 1ul);
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx9 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    CHECK(buffer[stream.count - 8ul] == 0x243ul);
+    CHECK(buffer[stream.count - 7ul] == 1ul);
+    draw.index_low = 0x0f80c002ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_INVALID_ARGUMENT);
 }
 
 /* tl_draw's primitive: a strip or fan of 4 vertices is taken (a list of 4

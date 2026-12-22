@@ -54,6 +54,11 @@ typedef struct v9x_d3d_surface_handle {
      * so at a draw a cube map is known by this (DDSCAPS2_CUBEMAP). Kept
      * and dropped as user is. */
     v9x_u32 caps2;
+    /* A vertex or index buffer the driver placed: its resident pool id
+     * (d3d_vbres.c), which a draw reads it by in place of memory, since a
+     * DISCARD lock may have moved it. 0 for every other surface. Kept and
+     * dropped as user is. */
+    v9x_u32 pool;
 } V9X_D3D_SURFACE_HANDLE;
 
 typedef struct v9x_d3d_handles {

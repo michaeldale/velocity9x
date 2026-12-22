@@ -388,11 +388,22 @@ static void v9x_ati_publish_diagnostics(const V9X_HW16_DEVICE *device,
  * the X600's 64 MiB BAR0 window, rv380_hw16.c; the Cezanne's carve-out up
  * to its TMR, cezanne_engine16.c): every other chip of the family keeps
  * the VBE's figure, which a zero leaves in place (enable16.c). */
+/* V9X_VI_VB_SPAN_BYTES and V9X_VI_VB_SPAN_MAP_BYTES in vi_sdma.h: the
+ * Carrizo's resident buffer span, the top of a full heap mapping, which
+ * the HAL places vertex and index buffers in (docs\plans\
+ * ati-gcn-resident-vertex-buffers.md). */
+#define V9X_ATI_VB_SPAN_BYTES     0x04000000ul
+#define V9X_ATI_VB_SPAN_MAP_BYTES 0x0C000000ul
+
 static unsigned long v9x_ati_measure_video_memory(unsigned long mapped_bytes,
                                                   unsigned long reported_bytes)
 {
     const V9X_HW16_DEVICE *device = v9x_hw16_active_device();
 
+    if (device == &v9x_vi_carrizo_device &&
+        mapped_bytes == V9X_ATI_VB_SPAN_MAP_BYTES) {
+        return mapped_bytes - V9X_ATI_VB_SPAN_BYTES;
+    }
     if (device == &v9x_evergreen_cedar_device ||
         device == &v9x_evergreen_cedar_68fa_device ||
         device == &v9x_evergreen_caicos_device ||

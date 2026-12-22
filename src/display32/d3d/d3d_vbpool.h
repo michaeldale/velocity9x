@@ -142,6 +142,10 @@ void v9x_vbpool_drop_process(V9X_VBPOOL *pool, v9x_u32 process);
 /* Retired blocks whose reader has passed completed become free. */
 void v9x_vbpool_reclaim(V9X_VBPOOL *pool, v9x_u32 completed);
 
+/* The engine's stamps began again and everything before was finished or
+ * dropped: every retired block is free and no buffer has a reader. */
+void v9x_vbpool_forget_stamps(V9X_VBPOOL *pool);
+
 /* Whether the GPU has passed stamp, given completed, allowing for the
  * counter's wrap. */
 v9x_u16 v9x_vbpool_passed(v9x_u32 completed, v9x_u32 stamp);

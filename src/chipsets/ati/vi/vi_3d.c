@@ -1069,14 +1069,18 @@ v9x_status v9x_vi_3d_fence(struct v9x_vi_pm4 *stream, v9x_u32 fence_low,
  * the buffer's size in indices, its address and the count, sourced by DMA
  * (DI_SRC_SEL_DMA, 0). */
 #define VI_INDEX_TYPE_16       0ul
+/* INDEX_TYPE 1, 32-bit (Mesa sid.h V_028A7C_VGT_INDEX_32). */
+#define VI_INDEX_TYPE_32       1ul
 #define VI_DI_SRC_SEL_DMA      0ul
 
 /* fenced zero: the draw alone, for a group the caller fences later. A
- * nonzero index_count draws that many 16-bit indices at index_low/high
- * in place of count auto-indexed vertices. */
+ * nonzero index_count draws that many indices, 16-bit or (index_type
+ * VI_INDEX_TYPE_32) 32-bit, at index_low/high in place of count
+ * auto-indexed vertices. */
 static void v9x_vi_3d_draw_and_fence(struct v9x_vi_pm4 *stream, v9x_u32 prim,
                                      v9x_u32 count, v9x_u32 index_low,
                                      v9x_u32 index_high, v9x_u32 index_count,
+                                     v9x_u32 index_type,
                                      int fenced, v9x_u32 fence_low,
                                      v9x_u32 fence_high, v9x_u32 fence_value)
 {
@@ -1102,11 +1106,11 @@ static void v9x_vi_3d_draw_and_fence(struct v9x_vi_pm4 *stream, v9x_u32 prim,
          * later, falling back to this. */
         if (stream->gfx9) {
             v9x_vi_pm4_set_uconfig(stream, VI_VGT_INDEX_TYPE_GFX9,
-                                   VI_INDEX_TYPE_16);
+                                   index_type);
         } else {
             v9x_vi_pm4_put(stream,
                            V9X_VI_PACKET3(V9X_VI_P3_INDEX_TYPE, 0ul));
-            v9x_vi_pm4_put(stream, VI_INDEX_TYPE_16);
+            v9x_vi_pm4_put(stream, index_type);
         }
         v9x_vi_pm4_put(stream, V9X_VI_PACKET3(V9X_VI_P3_DRAW_INDEX_2, 4ul));
         v9x_vi_pm4_put(stream, index_count);
@@ -1175,6 +1179,7 @@ v9x_status v9x_vi_3d_solid_rect(struct v9x_vi_pm4 *stream,
 
     /* Three vertices of a RECTLIST. */
     v9x_vi_3d_draw_and_fence(stream, VI_DI_PT_RECTLIST, 3ul, 0ul, 0ul, 0ul,
+                             VI_INDEX_TYPE_16,
                              1, rect->fence_low, rect->fence_high,
                              rect->fence_value);
     return stream->overflow == 0ul ? V9X_STATUS_OK : V9X_STATUS_INVALID_ARGUMENT;
@@ -1677,7 +1682,8 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
         !v9x_vi_3d_count_ok(draw->primitive,
                             draw->index_count != 0ul ? draw->index_count
                                                      : draw->vertex_count) ||
-        (draw->index_count != 0ul && (draw->index_low & 1ul) != 0ul) ||
+        (draw->index_count != 0ul &&
+         (draw->index_low & (draw->index_32 != 0ul ? 3ul : 1ul)) != 0ul) ||
         (draw->depth_low & VI_SHADER_ALIGN) != 0ul ||
         draw->depth_func > V9X_VI_ZFUNC_ALWAYS ||
         (stream->gfx6 && draw->depth_low != 0ul && draw->depth_linear != 0ul) ||
@@ -2015,7 +2021,10 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
                                                     : VI_DI_PT_TRILIST,
                              draw->vertex_count,
                              draw->index_low, draw->index_high,
-                             draw->index_count, draw->no_fence == 0ul,
+                             draw->index_count,
+                             draw->index_32 != 0ul ? VI_INDEX_TYPE_32
+                                                   : VI_INDEX_TYPE_16,
+                             draw->no_fence == 0ul,
                              draw->fence_low, draw->fence_high,
                              draw->fence_value);
     return stream->overflow == 0ul ? V9X_STATUS_OK : V9X_STATUS_INVALID_ARGUMENT;

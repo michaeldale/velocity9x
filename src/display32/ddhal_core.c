@@ -2323,15 +2323,20 @@ DWORD __stdcall V9xExeBufCanCreate(V9X_DDHAL_CANCREATESURFACEDATA *data)
     return V9X_DDHAL_DRIVER_NOTHANDLED;
 }
 
+/* Video-memory vertex and index buffers, for an engine that reads them in
+ * place (d3d_vbres.c); every other request is DirectDraw's. */
 DWORD __stdcall V9xExeBufCreate(V9X_DDHAL_CREATESURFACEDATA *data)
 {
+    DWORD handled = V9X_DDHAL_DRIVER_NOTHANDLED;
+
     v9x_trace_enter(V9X_TRACE_EXEBUF_CREATE,
                     data != 0 ? data->dwSCnt : 0ul);
     if (data != 0) {
-        data->ddRVal = V9X_DD_OK;
+        handled = v9x_d3d_vbres_create(data);
     }
-    v9x_trace_exit(V9X_TRACE_EXEBUF_CREATE, V9X_DD_OK);
-    return V9X_DDHAL_DRIVER_NOTHANDLED;
+    v9x_trace_exit(V9X_TRACE_EXEBUF_CREATE,
+                   data != 0 ? data->ddRVal : V9X_DD_OK);
+    return handled;
 }
 
 DWORD __stdcall V9xExeBufDestroy(V9X_DDHAL_DESTROYSURFACEDATA *data)
@@ -2340,6 +2345,7 @@ DWORD __stdcall V9xExeBufDestroy(V9X_DDHAL_DESTROYSURFACEDATA *data)
     v9x_d3d_dp2_flush_pending();
     v9x_d3d_dp2_forget_probes();
     if (data != 0) {
+        v9x_d3d_vbres_destroy(data);
         data->ddRVal = V9X_DD_OK;
     }
     v9x_trace_exit(V9X_TRACE_EXEBUF_DESTROY, V9X_DD_OK);
@@ -2348,13 +2354,17 @@ DWORD __stdcall V9xExeBufDestroy(V9X_DDHAL_DESTROYSURFACEDATA *data)
 
 DWORD __stdcall V9xExeBufLock(V9X_DDHAL_LOCKDATA *data)
 {
+    DWORD handled = V9X_DDHAL_DRIVER_NOTHANDLED;
+
     v9x_trace_enter(V9X_TRACE_EXEBUF_LOCK,
                     data != 0 ? data->dwFlags : 0ul);
     if (data != 0) {
         data->ddRVal = V9X_DD_OK;
+        handled = v9x_d3d_vbres_lock(data);
     }
-    v9x_trace_exit(V9X_TRACE_EXEBUF_LOCK, V9X_DD_OK);
-    return V9X_DDHAL_DRIVER_NOTHANDLED;
+    v9x_trace_exit(V9X_TRACE_EXEBUF_LOCK,
+                   data != 0 ? data->ddRVal : V9X_DD_OK);
+    return handled;
 }
 
 DWORD __stdcall V9xExeBufUnlock(V9X_DDHAL_UNLOCKDATA *data)
@@ -3747,6 +3757,21 @@ DWORD __stdcall DriverInit(DWORD context)
         (V9X_DD_CODE_PTR)V9xExeBufLock;
     shared->execute_buffer_callbacks.UnlockExecuteBuffer =
         (V9X_DD_CODE_PTR)V9xExeBufUnlock;
+    /*
+     * Video-memory vertex and index buffers, only for an engine that reads
+     * them in place (d3d_vbres.c; docs\decisions\
+     * 2026-12-22-gcn-resident-vb-route-a-works.md). Without EXECUTEBUFFER
+     * DirectDraw refuses such a buffer before any driver call, and the
+     * runtime keeps them in system memory; every other engine stays so,
+     * since one it read by the CPU from video memory cost 3DMark03 a
+     * factor of ten. dd16.c hands DDRAW16 the table; with no flags it
+     * names no callback.
+     */
+    if (v9x_d3d_vbres_claimed()) {
+        shared->info.ddCaps.ddsCaps |= V9X_DDSCAPS_EXECUTEBUFFER;
+    } else {
+        shared->execute_buffer_callbacks.dwFlags = 0ul;
+    }
 
     v9x_d3d_publish(shared);
 

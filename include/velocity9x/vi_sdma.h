@@ -105,6 +105,19 @@
  * and the fence dword sit behind it. */
 #define V9X_VI_RING_WINDOW_OFFSET       0x0f000000ul
 #define V9X_VI_RING_WINDOW_BYTES        0x00400000ul
+
+/*
+ * The resident buffer span on the Carrizo (docs\plans\
+ * ati-gcn-resident-vertex-buffers.md, steps 3 and 4): the top
+ * V9X_VI_VB_SPAN_BYTES of the 192 MiB mapping (carrizo_hw16.c), above
+ * the 128 MiB heap, taken off by the 16-bit side's measure (ati_hw16.c)
+ * only when the mapping is the full V9X_VI_VB_SPAN_MAP_BYTES. The HAL
+ * finds it where the heap ends, and only when the two add to that size
+ * again (d3d_vi.c), so a halved mapping has neither the reservation nor
+ * the span.
+ */
+#define V9X_VI_VB_SPAN_BYTES            0x04000000ul
+#define V9X_VI_VB_SPAN_MAP_BYTES        0x0C000000ul
 #define V9X_VI_SDMA_RING_LOG2_DWORDS    13ul
 #define V9X_VI_SDMA_RING_DWORDS         (1ul << V9X_VI_SDMA_RING_LOG2_DWORDS)
 #define V9X_VI_SDMA_WRITEBACK_OFFSET    (V9X_VI_SDMA_RING_DWORDS * 4ul)

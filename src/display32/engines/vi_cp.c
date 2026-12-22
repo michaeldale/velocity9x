@@ -431,6 +431,9 @@ static DWORD v9x_vi_cp_heap_low;
 static DWORD v9x_vi_cp_window_low;
 static DWORD v9x_vi_cp_vertex_at;
 static DWORD v9x_vi_cp_sequence;
+/* Counts the CP's starts: the sequence begins again at each, so stamps
+ * taken before one mean nothing after it (v9x_vi_cp_starts_count). */
+static DWORD v9x_vi_cp_starts;
 static int v9x_vi_cp_dirty;
 static v9x_u32 v9x_vi_cp_stream[V9X_VI_START_DWORDS + 64ul];
 /* The arena's quarters (v9x_vi_cp_vertex_space): the one being written,
@@ -1417,6 +1420,7 @@ static int v9x_vi_cp_start_soc15(void)
     v9x_vi_cp_state = V9X_VI_CP_FAILED;
     v9x_vi_cp_chip = &v9x_vi_cp_carrizo;
     v9x_vi_cp_sequence = 0ul;
+    ++v9x_vi_cp_starts;
     v9x_vi_cp_window(V9X_VI_CP_SOC15_FENCE)[0] = 0xfffffffful;
     if (!v9x_vi_cp_upload_shaders()) {
         return 0;
@@ -1481,6 +1485,7 @@ static int v9x_vi_cp_start(void)
     /* The fence starts at a value no batch writes, so a fence the CP never
      * writes cannot read as landed. */
     v9x_vi_cp_sequence = 0ul;
+    ++v9x_vi_cp_starts;
     v9x_vi_cp_window(V9X_VI_CP_WINDOW_FENCE)[0] = 0xfffffffful;
     if (!v9x_vi_cp_upload_shaders()) {
         return 0;
@@ -1547,6 +1552,15 @@ int v9x_vi_cp_running(void)
 /* The DMA engine was given work: the next batch syncs the shader and
  * texture caches, which may hold what it overwrites. */
 void v9x_vi_cp_note_dma(void)
+{
+    v9x_vi_cp_sync = 1;
+}
+
+/* The CPU wrote a resident vertex or index buffer (d3d_vbres.c): the next
+ * batch syncs the caches, which may hold the block's old contents from a
+ * draw that read it before. The write itself reaches memory at the next
+ * kick (write-combining drained, HDP flushed). */
+void v9x_vi_cp_note_cpu_write(void)
 {
     v9x_vi_cp_sync = 1;
 }
@@ -1921,6 +1935,53 @@ DWORD v9x_vi_cp_shader_low(DWORD which)
 DWORD v9x_vi_cp_fence_low(void)
 {
     return v9x_vi_cp_window_low + v9x_vi_cp_fence_at();
+}
+
+/*
+ * The resident buffer pool's stamps (d3d_vbres.c): a draw that reads a
+ * buffer is stamped with v9x_vi_cp_fence_next taken after its submission:
+ * the fence that will close its group if it is open, one past it if the
+ * group was closed already. Taken before, it could be passed while the
+ * draw was still to run: the draw's own arena space may close the groups
+ * before it (v9x_vi_cp_vertex_space).
+ *
+ * Completed: the newest fence passed, or, with nothing outstanding, the
+ * last one assigned. Starts: changes whenever the sequence begins again.
+ */
+DWORD v9x_vi_cp_completed(void)
+{
+    if (v9x_vi_cp_state != V9X_VI_CP_RUNNING || !v9x_vi_cp_dirty ||
+        !v9x_vi_cp_mapped()) {
+        return v9x_vi_cp_sequence;
+    }
+    return v9x_vi_cp_fence_dword();
+}
+
+DWORD v9x_vi_cp_starts_count(void)
+{
+    return v9x_vi_cp_starts;
+}
+
+/*
+ * Waits until the GPU has passed stamp: the open group closed first, since
+ * the stamp may be its fence. A stamp past every fence assigned (taken
+ * after its draw's group was already closed, which over-covers it) waits
+ * for the last one assigned, which covers everything submitted; waiting
+ * for one never written would time out and give the CP up. Zero when the
+ * wait gave the CP up.
+ */
+int v9x_vi_cp_wait_stamp(DWORD stamp)
+{
+    if (v9x_vi_cp_fence_passed(stamp)) {
+        return 1;
+    }
+    if (!v9x_vi_cp_close()) {
+        return 0;
+    }
+    if ((long)(stamp - v9x_vi_cp_sequence) > 0l) {
+        stamp = v9x_vi_cp_sequence;
+    }
+    return v9x_vi_cp_wait_fence(stamp);
 }
 
 /* The sequence the next batch's fence carries; never the 0xFFFFFFFF the

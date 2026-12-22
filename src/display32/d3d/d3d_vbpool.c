@@ -98,6 +98,31 @@ void v9x_vbpool_reclaim(V9X_VBPOOL *pool, v9x_u32 completed)
     }
 }
 
+void v9x_vbpool_forget_stamps(V9X_VBPOOL *pool)
+{
+    v9x_u32 index;
+
+    for (index = 0ul; index < V9X_VBPOOL_BUFFERS; ++index) {
+        pool->buffers[index].read = 0ul;
+    }
+    /* As reclaim, with every retired block passed. */
+    index = 0ul;
+    while (index < pool->block_count) {
+        if (pool->blocks[index].state == V9X_VBPOOL_RETIRED) {
+            pool->blocks[index].state = V9X_VBPOOL_FREE;
+            if (index > 0ul &&
+                pool->blocks[index - 1ul].state == V9X_VBPOOL_FREE) {
+                v9x_vbpool_join(pool, index);
+                --index;
+            } else {
+                v9x_vbpool_join(pool, index);
+            }
+            continue;
+        }
+        ++index;
+    }
+}
+
 /* The offset of a new live block of bytes (rounded), or NONE. First fit:
  * the buffers 3DMark03 asked for were a handful of sizes, which first fit
  * packs well, and it keeps the search short. */

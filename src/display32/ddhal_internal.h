@@ -1007,6 +1007,11 @@ int v9x_vi_cp_addresses(DWORD *high, DWORD *heap_low);
 DWORD v9x_vi_cp_shader_low(DWORD which);
 DWORD v9x_vi_cp_fence_low(void);
 DWORD v9x_vi_cp_fence_next(void);
+/* The resident buffer pool's stamps and writes (vi_cp.c says how). */
+DWORD v9x_vi_cp_completed(void);
+DWORD v9x_vi_cp_starts_count(void);
+int v9x_vi_cp_wait_stamp(DWORD stamp);
+void v9x_vi_cp_note_cpu_write(void);
 /* The last batch's fence, and whether the CP has written it or a later
  * one (non-zero also when nothing is outstanding); no wait. */
 DWORD v9x_vi_cp_last_fence(void);
@@ -1303,6 +1308,13 @@ void v9x_d3d_frame_grab_depth(DWORD index);
  * v9x_d3d_dp2_run). Called first by every entry point that touches the
  * engine, a surface or a texture; a no-op when nothing is pending. */
 void v9x_d3d_dp2_flush_pending(void);
+/* Resident vertex and index buffers, the execute-buffer callbacks' half
+ * (d3d\d3d_vbres.c): whether the engine places them, and create, destroy
+ * and lock, each answering as a DirectDraw callback does. */
+int v9x_d3d_vbres_claimed(void);
+DWORD v9x_d3d_vbres_create(V9X_DDHAL_CREATESURFACEDATA *data);
+void v9x_d3d_vbres_destroy(V9X_DDHAL_DESTROYSURFACEDATA *data);
+DWORD v9x_d3d_vbres_lock(V9X_DDHAL_LOCKDATA *data);
 /* ddhal_core.c: a depth-surface rectangle through the DEPTHFILL path. */
 int v9x_hal_depth_fill(V9X_DD_SURFACE_LCL *surface, LONG left, LONG top,
                        LONG right, LONG bottom, DWORD value);

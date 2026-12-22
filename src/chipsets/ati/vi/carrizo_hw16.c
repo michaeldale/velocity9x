@@ -58,8 +58,15 @@ extern unsigned short __far __pascal V9xMiniViMap(
  * validates. 240 MiB would fit too; 128 is the size the other rows have
  * run with. A refused mapping is halved by enable16.c's tier-0 retry and
  * the heap follows it (ati_hw16.c, v9x_ati_measure_video_memory).
+ *
+ * 192 MiB since 2026-12-22: the heap's 128 and, above it, the 64 MiB span
+ * the HAL places vertex and index buffers in (V9X_VI_VB_SPAN_BYTES in
+ * vi_sdma.h), which the measure takes off the top. 32 MiB taken from the
+ * heap's own 128 held half of 3DMark03's buffers (548 of 1,055 refused,
+ * the t630, boot 68). Still below the windows at 240 MiB and inside the
+ * write-combined BAR.
  */
-#define V9X_CARRIZO_MAP_BYTES 0x08000000ul
+#define V9X_CARRIZO_MAP_BYTES 0x0C000000ul
 
 /* How far the engine hook got, and the BARs it read, for
  * v9x_carrizo_publish_diagnostics: neither refusal leaves any other trace,

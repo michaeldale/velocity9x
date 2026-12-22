@@ -36,6 +36,7 @@
 #include "velocity9x/vi_fetch.h"
 #include "velocity9x/vi_vsfetch.h"
 #include "velocity9x/vi_vs.h"
+#include "velocity9x/vi_sdma.h"
 
 /* Triangles a batch takes from one call: the arena holds 2 MiB, this is
  * 48 KiB of vertices. */
@@ -2675,13 +2676,17 @@ static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
 
     /* Each refusal its own negative number, which the core counts
      * (d3d_internal.h's draw_shader9_fetch). */
-    if (fetch == 0 || fetch->vertices == 0 || fetch->vertex_count == 0ul ||
-        fetch->vertex_bytes == 0ul ||
+    if (fetch == 0 || fetch->vertex_count == 0ul ||
+        (fetch->resident == 0ul &&
+         (fetch->vertices == 0 || fetch->vertex_bytes == 0ul)) ||
+        (fetch->resident != 0ul &&
+         (fetch->records == 0ul || (fetch->vertex_offset & 3ul) != 0ul)) ||
         (!v9x_d3d_vi_gfx8() && !v9x_d3d_vi_gfx9()) ||
         !v9x_vi_cp_addresses(&high, &heap_low)) {
         return -1;   /* chip or addresses */
     }
-    if (fetch->vertex_bytes > V9X_D3D_VI_FETCH_BYTES_MAX) {
+    if (fetch->resident == 0ul &&
+        fetch->vertex_bytes > V9X_D3D_VI_FETCH_BYTES_MAX) {
         return V9X_D3D_FETCH_TOO_LARGE;   /* past the largest allocation */
     }
     stride = fetch->plan.stride;
@@ -2698,8 +2703,9 @@ static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
         return -3;   /* primitive */
     }
     if (fetch->index_count != 0ul
-            ? (fetch->indices == 0 ||
-               fetch->index_count > V9X_D3D_VI_INDEXED_INDICES ||
+            ? ((fetch->resident == 0ul &&
+                (fetch->indices == 0 ||
+                 fetch->index_count > V9X_D3D_VI_INDEXED_INDICES)) ||
                (prim == 0ul ? (fetch->index_count % 3ul) != 0ul
                             : fetch->index_count < 3ul))
             : (prim == 0ul ? (fetch->vertex_count % 3ul) != 0ul
@@ -2718,8 +2724,12 @@ static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
     for (quad = 0ul; quad < 4ul * V9X_VI_VSFETCH_QUADS; ++quad) {
         sharps[quad] = 0ul;
     }
-    records = v9x_d3d_vi_gfx9() ? fetch->vertex_count
-                                : fetch->vertex_count * stride;
+    /* Resident: what the buffer holds from the first vertex (an index
+     * past it reads zeros through the bound). */
+    records = fetch->resident != 0ul ? fetch->records : fetch->vertex_count;
+    if (!v9x_d3d_vi_gfx9()) {
+        records *= stride;
+    }
 
     started = V9X_TIME_BEGIN();
     if (!v9x_d3d_vi_ps9_prepare(draw, shader, &state, &entry)) {
@@ -2736,10 +2746,12 @@ static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
                  ? v9x_d3d_vi_arena_reuse(vs->code, vs->words,
                                           V9X_VI_CP_SHADER_PAD, 1)
                  : 0ul;
-    vertex_low = vs_low != 0ul
-                     ? v9x_d3d_vi_arena_bytes(fetch->vertices,
-                                              fetch->vertex_bytes)
-                     : 0ul;
+    vertex_low = vs_low == 0ul ? 0ul
+                 : fetch->resident != 0ul
+                     ? heap_low + v9x_hal->fb.vram_bytes +
+                           fetch->vertex_offset
+                     : v9x_d3d_vi_arena_bytes(fetch->vertices,
+                                              fetch->vertex_bytes);
     if (vertex_low == 0ul) {
         V9X_TIME_END(V9X_TIME_DECODE, started);
         return -6;   /* arena */
@@ -2760,8 +2772,12 @@ static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
     sharps_low = v9x_d3d_vi_arena_copy(sharps, 4ul * V9X_VI_VSFETCH_QUADS,
                                        0ul);
     if (sharps_low != 0ul && fetch->index_count != 0ul) {
-        index_low = v9x_d3d_vi_arena_bytes((const v9x_u8 *)fetch->indices,
-                                           fetch->index_count * 2ul);
+        index_low = fetch->resident != 0ul
+                        ? heap_low + v9x_hal->fb.vram_bytes +
+                              fetch->index_offset
+                        : v9x_d3d_vi_arena_bytes(
+                              (const v9x_u8 *)fetch->indices,
+                              fetch->index_count * 2ul);
     }
     if (sharps_low == 0ul ||
         (fetch->index_count != 0ul && index_low == 0ul) ||
@@ -2788,6 +2804,7 @@ static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
      * strips on the t630, boot 34). */
     state.index_high = state.target_high;
     state.index_count = fetch->index_count;
+    state.index_32 = fetch->resident != 0ul ? fetch->index_32 : 0ul;
     state.primitive = prim;
     /* The fetch VS's position is in clip space; the PA cuts the depth. */
     state.clip_space = 1ul;
@@ -2901,6 +2918,36 @@ static const V9X_D3D_VI_VS_SLOT *v9x_d3d_vi_vs_translate(
     return slot;
 }
 
+/*
+ * The resident buffer span (steps 3 and 4 of docs\plans\
+ * ati-gcn-resident-vertex-buffers.md): on the Carrizo, the
+ * V9X_VI_VB_SPAN_BYTES the 16-bit side took off the top of a full heap
+ * mapping (ati_hw16.c), found where the heap ends. Only where the heap and
+ * the span add up to the full mapping again: a halved mapping has neither.
+ * The GPU reads it at the heap's address plus the same offset.
+ */
+static int v9x_d3d_vi_buffer_span(DWORD *linear, DWORD *bytes)
+{
+    if (v9x_hal == 0 || (v9x_hal->fb.flags & V9X_DD_FB_VALID) == 0ul ||
+        !v9x_d3d_vi_gfx8() ||
+        v9x_hal->fb.vram_bytes != V9X_VI_VB_SPAN_MAP_BYTES -
+                                      V9X_VI_VB_SPAN_BYTES) {
+        return 0;
+    }
+    *linear = v9x_hal->fb.linear_base + v9x_hal->fb.vram_bytes;
+    *bytes = V9X_VI_VB_SPAN_BYTES;
+    return 1;
+}
+
+static const V9X_D3D_BUFFER_OPS v9x_d3d_vi_buffer_ops = {
+    v9x_d3d_vi_buffer_span,
+    v9x_vi_cp_fence_next,
+    v9x_vi_cp_completed,
+    v9x_vi_cp_starts_count,
+    v9x_vi_cp_wait_stamp,
+    v9x_vi_cp_note_cpu_write
+};
+
 static int v9x_d3d_vi_draw_shader9_vs(const V9X_R3D_DRAW *draw,
                                       const V9X_R3D_SHADER9 *shader,
                                       const struct v9x_d3d_vs9 *vs)
@@ -2936,8 +2983,12 @@ static int v9x_d3d_vi_draw_shader9_vs(const V9X_R3D_DRAW *draw,
            : vs->primitive == V9X_D3DPT_LINELIST ? V9X_VI_PRIM_LINELIST
            : vs->primitive == V9X_D3DPT_LINESTRIP ? V9X_VI_PRIM_LINESTRIP
            : 0xfffffffful;
+    /* Resident indices are read in place, so the copy's bound does not
+     * apply to them; a resident draw's indices made on the CPU (a point
+     * list's corners, vs->indices set) are copied as ever. */
     if (prim == 0xfffffffful ||
         (vs->index_count != 0ul &&
+         (vs->resident == 0ul || vs->indices != 0) &&
          (vs->indices == 0 ||
           vs->index_count > V9X_D3D_VI_INDEXED_INDICES))) {
         return -3;
@@ -2973,6 +3024,18 @@ static int v9x_d3d_vi_draw_shader9_vs(const V9X_R3D_DRAW *draw,
         DWORD s = vs->inputs.stream[n];
 
         if ((code->info.inputs & (1ul << n)) == 0ul) {
+            continue;
+        }
+        /* A resident stream: read where it is, in the span past the heap
+         * (v9x_d3d_vi_buffer_span), at a dword the fetch can address. */
+        if (vs->resident != 0ul) {
+            if (s >= V9X_D3D_VS9_STREAMS || vs->stream_records[s] == 0ul ||
+                vs->stream_stride[s] > V9X_D3D_VI_FETCH_STRIDE_MAX ||
+                (vs->stream_offset[s] & 3ul) != 0ul) {
+                return -1;
+            }
+            stream_low[s] = heap_low + v9x_hal->fb.vram_bytes +
+                            vs->stream_offset[s];
             continue;
         }
         if (s >= V9X_D3D_VS9_STREAMS || vs->stream_data[s] == 0 ||
@@ -3028,19 +3091,25 @@ static int v9x_d3d_vi_draw_shader9_vs(const V9X_R3D_DRAW *draw,
     for (n = 0ul; n < V9X_VI_VS_INPUTS; ++n) {
         DWORD s = vs->inputs.stream[n];
         DWORD stride;
+        DWORD records;
 
         if ((code->info.inputs & (1ul << n)) == 0ul) {
             continue;
         }
         stride = vs->stream_stride[s];
+        /* A resident stream's records are what its buffer holds from
+         * there: an index past them reads zeros through the bound
+         * (decision 3 of the plan), where Direct3D leaves it undefined. */
+        records = vs->resident != 0ul ? vs->stream_records[s]
+                                      : vs->vertex_count;
         if (!v9x_vi_fetch_word3(vs->inputs.type[n], &word3)) {
             return -7;
         }
         table[4ul * n] = stream_low[s];
         table[4ul * n + 1ul] = (high & 0x0000fffful) | (stride << 16);
         table[4ul * n + 2ul] = v9x_d3d_vi_gfx9() || stride == 0ul
-                                   ? vs->vertex_count
-                                   : vs->vertex_count * stride;
+                                   ? records
+                                   : records * stride;
         table[4ul * n + 3ul] = word3;
     }
     if (!v9x_vi_fetch_word3(V9X_D3D_VI_VS_CONST_TYPE, &word3)) {
@@ -3066,8 +3135,12 @@ static int v9x_d3d_vi_draw_shader9_vs(const V9X_R3D_DRAW *draw,
     table_low = v9x_d3d_vi_arena_copy(
         table, 4ul * V9X_VI_VS_TABLE_ENTRIES, 0ul);
     if (table_low != 0ul && vs->index_count != 0ul) {
-        index_low = v9x_d3d_vi_arena_bytes((const v9x_u8 *)vs->indices,
-                                           vs->index_count * 2ul);
+        index_low = vs->resident != 0ul && vs->indices == 0
+                        ? heap_low + v9x_hal->fb.vram_bytes +
+                              vs->index_offset
+                        : v9x_d3d_vi_arena_bytes(
+                              (const v9x_u8 *)vs->indices,
+                              vs->index_count * 2ul);
     }
     if (table_low == 0ul || (vs->index_count != 0ul && index_low == 0ul) ||
         !v9x_d3d_vi_border_put(&state)) {
@@ -3088,6 +3161,8 @@ static int v9x_d3d_vi_draw_shader9_vs(const V9X_R3D_DRAW *draw,
     state.index_low = index_low;
     state.index_high = state.target_high;
     state.index_count = vs->index_count;
+    state.index_32 = vs->resident != 0ul && vs->indices == 0 ? vs->index_32
+                                                              : 0ul;
     state.primitive = prim;
     /* Step 5's state: Direct3D clip coordinates through the viewport. */
     state.clip_space = 1ul;
@@ -4495,7 +4570,11 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_carrizo = {
     0,                                  /* volume_slice */
     0,                                  /* cpu_access */
     v9x_d3d_vi_draw_shader9_fetch,      /* draw_shader9_fetch: HW VP step 3 */
-    v9x_d3d_vi_draw_shader9_vs          /* draw_shader9_vs: HW VP step 4 */
+    v9x_d3d_vi_draw_shader9_vs,         /* draw_shader9_vs: HW VP step 4 */
+    /* buffers: resident vertex and index buffers. The Carrizo only: the
+     * Cezanne shares the draw but has not run it (docs\plans\
+     * ati-gcn-resident-vertex-buffers.md). */
+    &v9x_d3d_vi_buffer_ops
 };
 
 /* The Oland's: the same functions under its two-stage limits, and pixel

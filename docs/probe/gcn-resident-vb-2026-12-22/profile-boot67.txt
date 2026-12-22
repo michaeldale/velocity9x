@@ -1,0 +1,19 @@
+Boot 67 (resident vertex-shader draws only), resolved by hal_syms.py
+against that boot's own HAL map before the next change. Top of the list,
+as printed then:
+
+samples 1048576
+509591   48.6%  d3d_vi!v9x_d3d_vi_arena_bytes_
+104796   10.0%  other
+67604    6.4%  d3d_ps!v9x_d3d_ps_word_
+67562    6.4%  eg_scanout!v9x_eg_scanout_live_
+52657    5.0%  d3d_vp!v9x_vp_index_span_
+46368    4.4%  KERNEL32 29B30
+43761    4.2%  d3d_vp!v9x_vp_index_rebase_
+18012    1.7%  vi_cp!v9x_vi_cp_fence_dword_
+12733    1.2%  frame_grab!v9x_frame_grab_row_
+11691    1.1%  eg_scanout!v9x_eg_flip_pending_
+11100    1.1%  KERNEL32 12C0
+10167    1.0%  d3d_dp2!v9x_dp2_draw_number_
+ 6693    0.6%  d3d_ps9!v9x_d3d_ps9_word_
+ 5390    0.5%  d3d_core!v9x_d3d_vs9_compact_

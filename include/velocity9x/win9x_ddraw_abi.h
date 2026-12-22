@@ -244,6 +244,8 @@ typedef void (FAR PASCAL *V9X_DD_CODE_PTR)();
 
 #define V9X_DDSD_CAPS                0x00000001ul
 #define V9X_DDSD_PITCH               0x00000008ul
+#define V9X_DDSD_WIDTH               0x00000004ul
+#define V9X_DDSD_LINEARSIZE          0x00080000ul
 #define V9X_DDSD_PIXELFORMAT         0x00001000ul
 /* DDRAWI.H:341: fpVidMem set to this by CreateSurface asks DirectDraw to
  * allocate dwBlockSizeX bytes by dwBlockSizeY rows for the surface. */
@@ -799,6 +801,10 @@ typedef struct v9x_ddhalinfo {
  * but TEXGEN - with eight active lights.
  */
 #define V9X_D3DDEVCAPS_HWTRANSFORMANDLIGHT 0x00010000ul
+/* Driver-only DevCaps (DDK8 d3d8caps.h 1231-1232): the driver places
+ * vertex and index buffers in video memory. */
+#define V9X_D3DDEVCAPS_HWVERTEXBUFFER      0x02000000ul
+#define V9X_D3DDEVCAPS_HWINDEXBUFFER       0x04000000ul
 #define V9X_D3DVTXPCAPS_MATERIALSOURCE7    0x00000002ul
 #define V9X_D3DVTXPCAPS_VERTEXFOG          0x00000004ul
 #define V9X_D3DVTXPCAPS_DIRECTIONALLIGHTS  0x00000008ul

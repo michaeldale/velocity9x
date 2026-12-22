@@ -1,9 +1,12 @@
 # GCN: vertex and index buffers the GPU keeps between draws
 
-Status: proposed 2026-12-22. Step 1 measured the same day: route A
-works on the t630
-([record](../decisions/2026-12-22-gcn-resident-vb-route-a-works.md));
-route B not built. Follows
+Status: steps 1-4 done 2026-12-22 on the Carrizo: route A works
+([record](../decisions/2026-12-22-gcn-resident-vb-route-a-works.md)),
+route B not built, and vertex-shader and fetch draws read placed
+buffers in place
+([record](../decisions/2026-12-22-gcn-resident-vb-drawn-in-place.md)).
+The span is 64 MiB above the heap, not the 32 MiB from it designed
+below. Next: step 5, the flip wait. Follows
 [ati-gcn-hardware-vertex-processing.md](ati-gcn-hardware-vertex-processing.md),
 whose step 1 chose a bulk copy per draw until a route to driver memory
 was found. Three decisions owed (below).

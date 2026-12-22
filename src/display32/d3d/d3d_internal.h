@@ -1153,7 +1153,33 @@ typedef struct v9x_d3d_engine_ops {
     int (*draw_shader9_vs)(const V9X_R3D_DRAW *draw,
                            const V9X_R3D_SHADER9 *shader,
                            const struct v9x_d3d_vs9 *vs);
+    /*
+     * APPENDED 2026-12-22: resident vertex and index buffers (steps 3 and
+     * 4 of docs\plans\ati-gcn-resident-vertex-buffers.md), which
+     * draw_shader9_vs then reads in place (V9X_D3D_VS9's resident
+     * fields). Null for an engine without them: its buffers stay in
+     * system memory and nothing claims otherwise.
+     */
+    const struct v9x_d3d_buffer_ops *buffers;
 } V9X_D3D_ENGINE_OPS;
+
+/*
+ * An engine's resident buffers. span: the CPU's address of the range
+ * buffers are placed in and its size, 0 when there is none this boot.
+ * stamp: one that covers every submission so far, asked after a draw.
+ * completed: the newest
+ * stamp passed. starts: changes when stamps begin again (every older one
+ * is then void). wait: until stamp is passed, 0 when the engine gave up.
+ * written: the CPU wrote buffers the GPU may have cached.
+ */
+typedef struct v9x_d3d_buffer_ops {
+    int (*span)(DWORD *linear, DWORD *bytes);
+    DWORD (*stamp)(void);
+    DWORD (*completed)(void);
+    DWORD (*starts)(void);
+    int (*wait)(DWORD stamp);
+    void (*written)(void);
+} V9X_D3D_BUFFER_OPS;
 
 /*
  * draw_shader9_vs's draw (step 4's wiring). program is the vertex
@@ -1196,6 +1222,23 @@ typedef struct v9x_d3d_vs9 {
      * for any other draw. */
     DWORD points;
     float point_fig[5];
+    /*
+     * APPENDED: resident buffers (d3d_vbres.c), nonzero resident for a
+     * draw whose every stream, and indices if any, are read in place.
+     * Each stream from stream_offset bytes into the engine's span (its
+     * buffer's block, the stream offset and the first vertex added),
+     * stream_records vertices readable there; stream_data and
+     * stream_bytes are then unused. Indices, when index_count is nonzero,
+     * from index_offset into the span, 32-bit when index_32, and not
+     * rebased (vertex_count unused but nonzero); or, when indices is set
+     * (a point list's corners, made by the core), 16-bit from there as
+     * on the copy path.
+     */
+    DWORD resident;
+    DWORD stream_offset[V9X_D3D_VS9_STREAMS];
+    DWORD stream_records[V9X_D3D_VS9_STREAMS];
+    DWORD index_offset;
+    DWORD index_32;
 } V9X_D3D_VS9;
 
 #define V9X_D3D_VS9_POINTS    1ul
@@ -1228,10 +1271,32 @@ typedef struct v9x_d3d_fetch9 {
     /* Nonzero: z outside [0, 1] is cut (D3DRS_CLIPPING, the core's
      * v9x_d3d_depth_clipped), which the engine does on the GPU. */
     DWORD z_clip;
+    /*
+     * APPENDED: resident buffers (d3d_vbres.c), as V9X_D3D_VS9's. Nonzero
+     * resident: the vertices from vertex_offset in the engine's span,
+     * records of them readable there; vertices and vertex_bytes unused.
+     * With index_count, the indices from index_offset in the span, not
+     * rebased, 32-bit when index_32; indices unused, vertex_count 1.
+     */
+    DWORD resident;
+    DWORD vertex_offset;
+    DWORD records;
+    DWORD index_offset;
+    DWORD index_32;
 } V9X_D3D_FETCH9;
 
 /* The engine for the chip this HAL was handed, or null when it has none. */
 const V9X_D3D_ENGINE_OPS *v9x_d3d_engine(void);
+
+/* Resident vertex and index buffers (d3d_vbres.c says what each does;
+ * the callbacks' half is in ddhal_internal.h). */
+DWORD v9x_d3d_vbres_id(const V9X_DD_SURFACE_LCL *surface);
+const BYTE *v9x_d3d_vbres_memory(DWORD id, DWORD *offset, DWORD *bytes);
+DWORD v9x_d3d_vbres_stamp(void);
+void v9x_d3d_vbres_used(DWORD id, DWORD stamp);
+BYTE *v9x_d3d_vbres_write(DWORD id, DWORD *bytes);
+void v9x_d3d_vbres_counts(DWORD *created, DWORD *refused, DWORD *renamed,
+                          DWORD *waited, DWORD *locked);
 
 /*
  * Bytes per depth-buffer pixel for this chip, or zero when it has no D3D

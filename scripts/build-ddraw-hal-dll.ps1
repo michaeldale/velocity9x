@@ -404,6 +404,10 @@ $sources = @(
     # context; pure and host-tested in tests\host\test_d3d_vp.c.
     "src\display32\d3d\d3d_vp.c",
     "src\display32\d3d\d3d_ffvs.c",
+    # Resident vertex and index buffers: the pool (pure, host-tested in
+    # tests\host\test_d3d_vbpool.c) and the execute-buffer callbacks over it.
+    "src\display32\d3d\d3d_vbpool.c",
+    "src\display32\d3d\d3d_vbres.c",
     # A temporary instrument, d3d_dp2_ring.h.
     "src\display32\d3d\d3d_dp2_ring.c",
     "src\display32\d3d\d3d_select.c",
