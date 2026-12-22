@@ -125,6 +125,12 @@ static void plane(v9x_u32 a, v9x_u32 c, float pqr[3])
     pqr[2] = 0.15f + 0.09f * (float)((a * 3ul + c) % 7ul) - 0.2f;
 }
 
+/* tests\host\test_intel_hsw_ps20.c: the same shader through hsw_ps20.c,
+ * which draws a DirectX 9 context's ps_1_1. */
+unsigned int v9x_check_hsw_ps20_ps11(const char *name, const v9x_u32 *tokens,
+                                     v9x_u32 count, const V9X_PS11_ENV *env,
+                                     int fogged);
+
 /* Run program's kernel on eight pixels and the interpreter on each. */
 static void check_case(const char *name, const V9X_PS11_ENV *env,
                        v9x_u32 expect_killed_some)
@@ -274,6 +280,8 @@ static void check_case(const char *name, const V9X_PS11_ENV *env,
     if (bad) {
         ++failures;
     }
+    failures += v9x_check_hsw_ps20_ps11(name, words, used, env,
+                                        fog_on != 0u);
 }
 
 static void zero_env(V9X_PS11_ENV *env)

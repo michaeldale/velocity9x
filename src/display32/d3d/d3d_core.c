@@ -10029,10 +10029,12 @@ static void v9x_d3d_ddi8_create_shaders(V9X_D3D_CONTEXT *context,
          * kernels (and 3DMark 2001 SE) were measured on, except at DDI 9
          * on an engine that draws the 2.0 table's draws from the runtime's
          * vertices in place (GCN, step 3 of docs\plans\ati-gcn-hardware-
-         * vertex-processing.md): there the 1.1 path would rebuild every
+         * vertex-processing.md; the HD 4600, docs\plans\haswell-dx9-
+         * vertices-in-place.md): there the 1.1 path would rebuild every
          * vertex on the CPU, the bulk of 3DMark03's game tests on the t630
-         * (2026-12-21 profile). vi_ps20.c runs 1.1 (tests\host\
-         * test_vi_ps20.c's ps11 cases); it refuses 1.0, which stays. */
+         * (2026-12-21 profile). vi_ps20.c and hsw_ps20.c run 1.1
+         * (tests\host\test_vi_ps20.c's and test_intel_hsw_ps20.c's ps11
+         * cases); both refuse 1.0, which stays. */
         if (context->ddi9 != 0ul && entry[1] >= 4ul &&
             (entry[2] >= V9X_D3D_PS9_VERSION_MIN ||
              (entry[2] >= V9X_D3D_PS9_VERSION_12 &&
@@ -11159,6 +11161,11 @@ static DWORD v9x_d3d_fetch_depth;
 static DWORD v9x_d3d_fetch_why[V9X_D3D_FETCH_WHYS];
 /* The engine's refusals by the reason it returns (-1 at index 0). */
 static DWORD v9x_d3d_fetch_engine_why[V9X_D3D_FETCH_ENGINE_WHYS];
+/* Copied vertices, in bytes: the most one draw took in place, and the
+ * fewest an engine called too large (0: none). They say how much room the
+ * engine really had. */
+static DWORD v9x_d3d_fetch_most_bytes;
+static DWORD v9x_d3d_fetch_too_large_bytes;
 
 /* v9x_d3d_ps9_fetch's answer for a draw too large to take in one go,
  * which v9x_d3d_ps9_pieces splits. */
@@ -11333,6 +11340,10 @@ static int v9x_d3d_ps9_fetch(const V9X_D3D_ENGINE_OPS *ops,
             ++v9x_d3d_fetch_engine_why[(DWORD)(-drawn) - 1ul];
         }
         if (drawn == V9X_D3D_FETCH_TOO_LARGE) {
+            if (v9x_d3d_fetch_too_large_bytes == 0ul ||
+                fetch.vertex_bytes < v9x_d3d_fetch_too_large_bytes) {
+                v9x_d3d_fetch_too_large_bytes = fetch.vertex_bytes;
+            }
             return V9X_D3D_PS9_FETCH_TOO_LARGE;
         }
         ++v9x_d3d_fetch_declined;
@@ -11340,6 +11351,9 @@ static int v9x_d3d_ps9_fetch(const V9X_D3D_ENGINE_OPS *ops,
     }
     if (drawn != 0) {
         ++v9x_d3d_fetch_drawn;
+        if (fetch.vertex_bytes > v9x_d3d_fetch_most_bytes) {
+            v9x_d3d_fetch_most_bytes = fetch.vertex_bytes;
+        }
         v9x_d3d_ps9_state(context)->triangles += split.triangles;
         /* Its buffers are read until the stamp asked now passes. */
         if (fetch.resident != 0ul) {
@@ -13834,7 +13848,8 @@ static void v9x_d3d_ddi9_summary(const V9X_D3D_CONTEXT *context)
                       v9x_d3d_fetch_engine_why[4], v9x_d3d_fetch_engine_why[5],
                       v9x_d3d_fetch_engine_why[6]);
     v9x_d3d_fetch_log("dx9-fetch-en8", v9x_d3d_fetch_engine_why[7],
-                      v9x_d3d_fetch_engine_why[8], 0ul, 0ul);
+                      v9x_d3d_fetch_engine_why[8], v9x_d3d_fetch_most_bytes,
+                      v9x_d3d_fetch_too_large_bytes);
     /* Vertex shader draws (step 4's wiring): drawn, no path, program,
      * shape; engine declined, submission failed, no declaration, inputs
      * the declaration lacks. */

@@ -1,0 +1,8 @@
+HalBuild=1.11.0 1c123302-dirty
+BootId=2026-12-22 17:30:21.12
+MipTreeAllocs=4618
+MipTreeFrees=4843
+MipTreeDeclined=280
+MipTreeDeclinedLast=4
+MipTreeLastOffset=0x02F80000
+MipTreeLastShape=0x08000300

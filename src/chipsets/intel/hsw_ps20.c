@@ -2295,9 +2295,11 @@ static int v9x_hsw_ps20_supported(V9X_HSW_PS20_GEN *g)
     if (program->pixel == 0ul) {
         return 0;
     }
-    /* ps_1_2-1_4 (H3b); 1.0 and 1.1 stay on hsw_ps11.c. */
+    /* ps_1_1-1_4 (H3b). A DirectX 9 context's ps_1_1 comes here, where its
+     * draws' vertices are read in place; at DDI 8 it is hsw_ps11.c's, as
+     * 1.0 always is. */
     if (program->major == 1ul) {
-        if (program->minor < 2ul || program->minor > 4ul) {
+        if (program->minor < 1ul || program->minor > 4ul) {
             return 0;
         }
         g->ps1x = 1;

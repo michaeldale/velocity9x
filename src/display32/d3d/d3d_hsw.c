@@ -48,6 +48,7 @@
 #include "velocity9x/intel_hsw.h"
 #include "velocity9x/intel_hsw_3d.h"
 #include "velocity9x/intel_hsw_eu.h"
+#include "velocity9x/intel_hsw_fetch.h"
 #include "velocity9x/intel_hsw_pipe.h"
 #include "velocity9x/intel_hsw_ps11.h"
 #include "velocity9x/intel_hsw_ps20.h"
@@ -5283,6 +5284,7 @@ static int v9x_d3d_hsw_draw_shader(const V9X_R3D_DRAW *draw,
     d.attributes = V9X_HSW_WIDE_ATTRIBUTES;
     d.tl_vertices = 0u;
     d.tl_uv1 = 0u;
+    ps.fetch = 0;
     ps.constant_grfs = V9X_HSW_PS11_CONST_GRFS;
     ps.stages = (v9x_u8)V9X_R3D_SHADER_STAGES;
     ps.kill = shader->program->has_kill != 0ul ? 1u : 0u;
@@ -5737,122 +5739,105 @@ static DWORD v9x_d3d_hsw_ps20_clip(const float *triangle, float centre,
  * scratch is (HAL callbacks run on small stacks). */
 static V9X_D3D_HSW_TEXTURE v9x_d3d_hsw_ps20_units[V9X_HSW_PS20_SAMPLERS];
 
-/*
- * The draw, as v9x_d3d_hsw_draw_shader's: the fixed-function state mapped
- * with no texture of its own; each sampler the kernel sends to as a
- * texture unit, a cube where its texture is one (a 2.0 program's dcl must
- * agree; a 1.x stage is a cube by its texture), one with no texture read
- * as (0, 0, 0, 1); then pieces of whole triangles a slot at a time. A
- * kernel writing oDepth (texdepth, texm3x2depth too) sets the WM's computed
- * depth mode (V9X_HSW_WM_COMPUTED_DEPTH).
- */
-static int v9x_d3d_hsw_draw_shader9(const V9X_R3D_DRAW *draw,
-                                    const V9X_R3D_SHADER9 *shader,
-                                    const float *vertices,
-                                    DWORD triangle_count)
-{
-    V9X_R3D_DRAW plain;
+/* A PS 2.0 table draw ready for a slot: what v9x_d3d_hsw_ps20_prepare
+ * maps, _wait completes and _bind reads. */
+typedef struct v9x_d3d_hsw_ps20_draw {
     V9X_D3D_HSW_STATE state;
-    V9X_D3D_HSW_TEXTURE *units = v9x_d3d_hsw_ps20_units;
-    struct v9x_hsw_pipe_slot slot;
-    struct v9x_hsw_batch batch;
-    struct v9x_hsw_draw d;
-    struct v9x_hsw_ps11_draw ps;
     struct v9x_hsw_ps20_desc desc;
     V9X_SM_STAGES stages;
-    V9X_R3D_VERTEX corners[3];
     v9x_u32 sampled;
-    DWORD started = V9X_TIME_BEGIN();
-    DWORD reason;
-    DWORD kernel = 0ul;
-    DWORD done = 0ul;
-    DWORD count;
-    DWORD index;
-    DWORD vertex;
-    float centre;
-    int has_alpha;
+    struct v9x_hsw_draw d;
+    struct v9x_hsw_ps11_draw ps;
     int wait_after;
-    v9x_u8 kill = 0u;
-    v9x_u8 depth = 0u;
-    const v9x_u32 *source;
-    v9x_u8 pulled = 0u;
-    DWORD limit = V9X_D3D_HSW_PS20_TRIANGLES;
-    v9x_u32 *target;
+    /* The bound kernel pulls constants: the last 4 KB of the slot's vertex
+     * area is theirs. */
+    v9x_u8 pulled;
+} V9X_D3D_HSW_PS20_DRAW;
 
-    if (draw == 0 || shader == 0 || shader->program == 0 ||
-        shader->constants == 0 || vertices == 0 || triangle_count == 0ul) {
-        return 0;
-    }
+/*
+ * What a draw under a 2.0 table program needs whichever way its vertices
+ * come, nothing written yet: the fixed-function state mapped with no
+ * texture of its own; each sampler the kernel sends to as a texture unit, a
+ * cube where its texture is one (a 2.0 program's dcl must agree; a 1.x
+ * stage is a cube by its texture), one with no texture read as (0, 0, 0,
+ * 1). A V9X_D3D_HSW_REFUSE_* reason, uncounted, or NONE; with
+ * state.scissor_empty set there is nothing to draw and the rest is not
+ * filled in.
+ */
+static DWORD v9x_d3d_hsw_ps20_prepare(const V9X_R3D_DRAW *draw,
+                                      const V9X_R3D_SHADER9 *shader,
+                                      V9X_D3D_HSW_PS20_DRAW *p)
+{
+    V9X_R3D_DRAW plain;
+    V9X_D3D_HSW_TEXTURE *units = v9x_d3d_hsw_ps20_units;
+    DWORD reason;
+    DWORD index;
+    int has_alpha;
+
     if (!v9x_d3d_hsw_ready()) {
-        v9x_d3d_hsw_count_refusal(V9X_D3D_HSW_REFUSE_NOT_READY);
-        return 0;
+        return V9X_D3D_HSW_REFUSE_NOT_READY;
     }
     plain = *draw;
     plain.texture.object = 0;
     plain.texture1.object = 0;
     plain.texcoords1 = 0;
-    reason = v9x_d3d_hsw_map(&plain, &state);
-    if (reason != V9X_D3D_HSW_REFUSE_NONE) {
-        v9x_d3d_hsw_count_refusal(reason);
-        return 0;
-    }
-    if (state.scissor_empty) {
-        return 1;
+    reason = v9x_d3d_hsw_map(&plain, &p->state);
+    if (reason != V9X_D3D_HSW_REFUSE_NONE || p->state.scissor_empty) {
+        return reason;
     }
 
     /* The kernel's description: the samplers it sends to that have no
      * texture, the 1.x stages that are cubes, fog as PS 1.1's. */
-    desc.const_grf = V9X_D3D_HSW_PS11_CONST_GRF;
-    desc.setup_grf = (v9x_u8)(V9X_D3D_HSW_PS11_CONST_GRF +
-                              V9X_HSW_PS20_CONST_GRFS);
-    desc.unbound = 0ul;
-    desc.cube = 0ul;
-    desc.projected = shader->program->major == 1ul ? shader->projected : 0ul;
-    desc.max1x = V9X_D3D_CAPS9_PS1X_MAX;
+    p->desc.const_grf = V9X_D3D_HSW_PS11_CONST_GRF;
+    p->desc.setup_grf = (v9x_u8)(V9X_D3D_HSW_PS11_CONST_GRF +
+                                 V9X_HSW_PS20_CONST_GRFS);
+    p->desc.unbound = 0ul;
+    p->desc.cube = 0ul;
+    p->desc.projected = shader->program->major == 1ul ? shader->projected
+                                                      : 0ul;
+    p->desc.max1x = V9X_D3D_CAPS9_PS1X_MAX;
     /* ps_3_0's i# and b# (H5b): the kernel is built for them. The record
      * carries the application's, before the shader's defi and defb, which
      * the build applies; 2.0 and 1.x read none. */
-    desc.bools = 0ul;
+    p->desc.bools = 0ul;
     for (index = 0ul; index < 16ul; ++index) {
         DWORD c;
 
         for (c = 0ul; c < 4ul; ++c) {
-            desc.ints[index][c] = shader->program->major == 3ul &&
-                                          shader->ints != 0
-                                      ? shader->ints[index][c] : 0l;
+            p->desc.ints[index][c] = shader->program->major == 3ul &&
+                                             shader->ints != 0
+                                         ? shader->ints[index][c] : 0l;
         }
         if (shader->program->major == 3ul && shader->bools != 0 &&
             shader->bools[index] != 0ul) {
-            desc.bools |= 1ul << index;
+            p->desc.bools |= 1ul << index;
         }
     }
-    desc.fog = state.desc.fog;
+    p->desc.fog = p->state.desc.fog;
     for (index = 0ul; index < 3ul; ++index) {
-        desc.fog_rgb[index] = state.desc.fog_rgb[index];
+        p->desc.fog_rgb[index] = p->state.desc.fog_rgb[index];
     }
-    sampled = v9x_intel_hsw_ps20_samplers(shader->program);
+    p->sampled = v9x_intel_hsw_ps20_samplers(shader->program);
     for (index = 0ul; index < V9X_HSW_PS20_SAMPLERS; ++index) {
-        if ((sampled & (1ul << index)) == 0ul) {
+        if ((p->sampled & (1ul << index)) == 0ul) {
             continue;
         }
         if (shader->texture[index].object == 0) {
-            desc.unbound |= 1ul << index;
+            p->desc.unbound |= 1ul << index;
             continue;
         }
         reason = v9x_d3d_hsw_texture_unit(&shader->texture[index],
                                           &units[index], &has_alpha);
         if (reason != V9X_D3D_HSW_REFUSE_NONE) {
-            v9x_d3d_hsw_count_refusal(reason);
-            return 0;
+            return reason;
         }
         if (units[index].cube) {
-            desc.cube |= 1ul << index;
+            p->desc.cube |= 1ul << index;
         }
         /* 1.x lookups are a 2D or cube's: no volume (H5f5, as on the
          * Oland). */
         if (units[index].volume && shader->program->major == 1ul) {
-            v9x_d3d_hsw_count_refusal(V9X_D3D_HSW_REFUSE_TEXTURE_STATE);
-            return 0;
+            return V9X_D3D_HSW_REFUSE_TEXTURE_STATE;
         }
     }
     /* A 2.0 program's dcl names each sampler's type; the bound texture
@@ -5866,34 +5851,37 @@ static int v9x_d3d_hsw_draw_shader9(const V9X_R3D_DRAW *draw,
             if (inst->op != V9X_SM_OP_DCL ||
                 inst->dst.file != V9X_SM_FILE_SAMPLER ||
                 s >= V9X_HSW_PS20_SAMPLERS ||
-                (sampled & ~desc.unbound & (1ul << s)) == 0ul) {
+                (p->sampled & ~p->desc.unbound & (1ul << s)) == 0ul) {
                 continue;
             }
             if ((inst->imm[2] == 4ul) != (units[s].volume != 0u) ||
                 (inst->imm[2] == 3ul) != (units[s].cube != 0u)) {
-                v9x_d3d_hsw_count_refusal(V9X_D3D_HSW_REFUSE_TEXTURE_STATE);
-                return 0;
+                return V9X_D3D_HSW_REFUSE_TEXTURE_STATE;
             }
         }
-        desc.cube = 0ul;
+        p->desc.cube = 0ul;
     }
     for (index = 0ul; index < 8ul; ++index) {
         DWORD c;
 
         for (c = 0ul; c < 4ul; ++c) {
-            stages.bump[index][c] = shader->bump[index][c];
+            p->stages.bump[index][c] = shader->bump[index][c];
         }
-        stages.luminance[index][0] = shader->luminance[index][0];
-        stages.luminance[index][1] = shader->luminance[index][1];
+        p->stages.luminance[index][0] = shader->luminance[index][0];
+        p->stages.luminance[index][1] = shader->luminance[index][1];
     }
-    stages.projected = desc.projected;
-    stages.cube = desc.cube;
-    if (draw->fog_enable != 0ul) {
-        ++v9x_hal->d3d_diagnostics.ps11_fogged;
-    }
+    p->stages.projected = p->desc.projected;
+    p->stages.cube = p->desc.cube;
+    return V9X_D3D_HSW_REFUSE_NONE;
+}
 
+/* The blitter and the last flip waited for, and the packets' description
+ * filled in but for the kernel, the vertices and the constants. 0 when the
+ * blitter does not finish. */
+static int v9x_d3d_hsw_ps20_wait(const V9X_R3D_DRAW *draw,
+                                 V9X_D3D_HSW_PS20_DRAW *p)
+{
     if (!v9x_d3d_hsw_blitter_idle() && !v9x_engine32_hsw.wait_idle(1)) {
-        v9x_d3d_hsw_count_refusal(V9X_D3D_HSW_REFUSE_IDLE);
         return 0;
     }
     {
@@ -5906,17 +5894,112 @@ static int v9x_d3d_hsw_draw_shader9(const V9X_R3D_DRAW *draw,
             }
         }
     }
-    wait_after = v9x_d3d_hsw_draw_waits(draw);
+    p->wait_after = v9x_d3d_hsw_draw_waits(draw);
 
-    v9x_d3d_hsw_draw_desc(draw, &state, &d);
-    d.binding_table = V9X_HSW_SHADE_PS20_BINDING_TABLE;
-    d.sampler = V9X_HSW_SHADE_PS20_SAMPLER;
-    d.attributes = V9X_HSW_WIDE9_ATTRIBUTES;
-    d.tl_vertices = 0u;
-    d.tl_uv1 = 0u;
-    ps.constant_grfs = V9X_HSW_PS20_CONST_GRFS;
-    ps.stages = (v9x_u8)V9X_HSW_PS20_SAMPLERS;
-    ps.wide9 = 1u;
+    v9x_d3d_hsw_draw_desc(draw, &p->state, &p->d);
+    p->d.binding_table = V9X_HSW_SHADE_PS20_BINDING_TABLE;
+    p->d.sampler = V9X_HSW_SHADE_PS20_SAMPLER;
+    p->d.attributes = V9X_HSW_WIDE9_ATTRIBUTES;
+    p->d.tl_vertices = 0u;
+    p->d.tl_uv1 = 0u;
+    p->ps.fetch = 0;
+    p->ps.constant_grfs = V9X_HSW_PS20_CONST_GRFS;
+    p->ps.stages = (v9x_u8)V9X_HSW_PS20_SAMPLERS;
+    p->ps.wide9 = 1u;
+    return 1;
+}
+
+/* The draw's state, kernel and constants into a slot that is free, and
+ * where they are into the packets' description. A kernel writing oDepth
+ * (texdepth, texm3x2depth too) sets the WM's computed depth mode
+ * (V9X_HSW_WM_COMPUTED_DEPTH). */
+static DWORD v9x_d3d_hsw_ps20_bind(const V9X_R3D_DRAW *draw,
+                                   const V9X_R3D_SHADER9 *shader,
+                                   const struct v9x_hsw_pipe_slot *slot,
+                                   V9X_D3D_HSW_PS20_DRAW *p)
+{
+    DWORD kernel = 0ul;
+    DWORD reason = v9x_d3d_hsw_ps20_state(draw, &p->state,
+                                          v9x_d3d_hsw_ps20_units,
+                                          p->sampled & ~p->desc.unbound,
+                                          shader, &p->stages, slot);
+
+    if (reason != V9X_D3D_HSW_REFUSE_NONE) {
+        return reason;
+    }
+    if (!v9x_d3d_hsw_ps20_kernel(shader, &p->desc, slot, &kernel,
+                                 &p->ps.kill, &p->ps.depth, &p->pulled) ||
+        (p->pulled && !v9x_d3d_hsw_ps20_pull(shader, slot))) {
+        return V9X_D3D_HSW_REFUSE_STATE;
+    }
+    p->d.kernel = kernel;
+    p->ps.constants = V9X_D3D_HSW_GFX(slot->state_off +
+                                      V9X_HSW_SHADE_PS20_CONSTANTS);
+    return V9X_D3D_HSW_REFUSE_NONE;
+}
+
+/* The slot's batch for the prepared draw, submitted; reports is the
+ * breadcrumb's value. */
+static DWORD v9x_d3d_hsw_ps20_submit(const struct v9x_hsw_pipe_slot *slot,
+                                     const V9X_D3D_HSW_PS20_DRAW *p,
+                                     DWORD reports)
+{
+    struct v9x_hsw_batch batch;
+
+    v9x_intel_hsw_batch_init(&batch, v9x_d3d_hsw_reserve(slot->batch_off),
+                             slot->batch_bytes / 4ul);
+    if (v9x_d3d_hsw_workload_ps11(
+            &batch, V9X_D3D_HSW_GFX(slot->state_off),
+            V9X_D3D_HSW_TNL_STATE_BYTES(*slot), &p->d, &p->ps,
+            V9X_D3D_HSW_CRUMB_GFX, reports) != V9X_STATUS_OK) {
+        return V9X_D3D_HSW_REFUSE_WORKLOAD;
+    }
+    return v9x_d3d_hsw_submit(slot, p->wait_after)
+               ? V9X_D3D_HSW_REFUSE_NONE : V9X_D3D_HSW_REFUSE_SUBMIT;
+}
+
+/*
+ * The draw from the core's wide vertices, as v9x_d3d_hsw_draw_shader's:
+ * pieces of whole triangles, a slot at a time.
+ */
+static int v9x_d3d_hsw_draw_shader9(const V9X_R3D_DRAW *draw,
+                                    const V9X_R3D_SHADER9 *shader,
+                                    const float *vertices,
+                                    DWORD triangle_count)
+{
+    V9X_D3D_HSW_PS20_DRAW p;
+    struct v9x_hsw_pipe_slot slot;
+    V9X_R3D_VERTEX corners[3];
+    DWORD started = V9X_TIME_BEGIN();
+    DWORD reason;
+    DWORD done = 0ul;
+    DWORD count;
+    DWORD index;
+    DWORD vertex;
+    float centre;
+    const v9x_u32 *source;
+    DWORD limit;
+    v9x_u32 *target;
+
+    if (draw == 0 || shader == 0 || shader->program == 0 ||
+        shader->constants == 0 || vertices == 0 || triangle_count == 0ul) {
+        return 0;
+    }
+    reason = v9x_d3d_hsw_ps20_prepare(draw, shader, &p);
+    if (reason != V9X_D3D_HSW_REFUSE_NONE) {
+        v9x_d3d_hsw_count_refusal(reason);
+        return 0;
+    }
+    if (p.state.scissor_empty) {
+        return 1;
+    }
+    if (draw->fog_enable != 0ul) {
+        ++v9x_hal->d3d_diagnostics.ps11_fogged;
+    }
+    if (!v9x_d3d_hsw_ps20_wait(draw, &p)) {
+        v9x_d3d_hsw_count_refusal(V9X_D3D_HSW_REFUSE_IDLE);
+        return 0;
+    }
     centre = draw->centre_offset;
 
     while (done < triangle_count) {
@@ -5926,27 +6009,14 @@ static int v9x_d3d_hsw_draw_shader9(const V9X_R3D_DRAW *draw,
                                       V9X_D3D_HSW_REFUSE_PIECE);
             return 0;
         }
-        reason = v9x_d3d_hsw_ps20_state(draw, &state, units,
-                                        sampled & ~desc.unbound, shader,
-                                        &stages, &slot);
+        reason = v9x_d3d_hsw_ps20_bind(draw, shader, &slot, &p);
         if (reason != V9X_D3D_HSW_REFUSE_NONE) {
             v9x_d3d_hsw_count_refusal(reason);
             return 0;
         }
-        if (!v9x_d3d_hsw_ps20_kernel(shader, &desc, &slot, &kernel, &kill,
-                                     &depth, &pulled) ||
-            (pulled && !v9x_d3d_hsw_ps20_pull(shader, &slot))) {
-            v9x_d3d_hsw_count_refusal(V9X_D3D_HSW_REFUSE_STATE);
-            return 0;
-        }
-        limit = pulled ? V9X_D3D_HSW_PS20_PULL_TRIANGLES
-                       : V9X_D3D_HSW_PS20_TRIANGLES;
-        ps.kill = kill;
-        ps.depth = depth;
-        d.kernel = kernel;
-        d.vertices = V9X_D3D_HSW_GFX(slot.vertex_off);
-        ps.constants = V9X_D3D_HSW_GFX(slot.state_off +
-                                       V9X_HSW_SHADE_PS20_CONSTANTS);
+        limit = p.pulled ? V9X_D3D_HSW_PS20_PULL_TRIANGLES
+                         : V9X_D3D_HSW_PS20_TRIANGLES;
+        p.d.vertices = V9X_D3D_HSW_GFX(slot.vertex_off);
 
         target = v9x_d3d_hsw_reserve(slot.vertex_off);
         count = 0ul;
@@ -5989,20 +6059,160 @@ static int v9x_d3d_hsw_draw_shader9(const V9X_R3D_DRAW *draw,
         if (count == 0ul) {
             continue;
         }
-        d.vertex_count = count * 3ul;
-        v9x_intel_hsw_batch_init(&batch, v9x_d3d_hsw_reserve(slot.batch_off),
-                                 slot.batch_bytes / 4ul);
-        if (v9x_d3d_hsw_workload_ps11(
-                &batch, V9X_D3D_HSW_GFX(slot.state_off),
-                V9X_D3D_HSW_TNL_STATE_BYTES(slot), &d, &ps,
-                V9X_D3D_HSW_CRUMB_GFX, done) != V9X_STATUS_OK) {
-            v9x_d3d_hsw_count_refusal(V9X_D3D_HSW_REFUSE_WORKLOAD);
+        p.d.vertex_count = count * 3ul;
+        reason = v9x_d3d_hsw_ps20_submit(&slot, &p, done);
+        if (reason != V9X_D3D_HSW_REFUSE_NONE) {
+            v9x_d3d_hsw_count_refusal(reason);
             return 0;
         }
-        if (!v9x_d3d_hsw_submit(&slot, wait_after)) {
-            v9x_d3d_hsw_count_refusal(V9X_D3D_HSW_REFUSE_SUBMIT);
-            return 0;
+    }
+    v9x_present_note_submission();
+    V9X_TIME_END(V9X_TIME_ENGINE_DRAW, started);
+    return 1;
+}
+
+/* v9x_d3d_hsw_draw_shader9_fetch's refusals, which the core counts by
+ * number (V9X_D3D_FETCH_ENGINE_WHYS; -9 is V9X_D3D_FETCH_TOO_LARGE). */
+#define V9X_D3D_HSW_FETCH_ARGUMENT  (-1)
+#define V9X_D3D_HSW_FETCH_STRIDE    (-2)
+#define V9X_D3D_HSW_FETCH_PRIMITIVE (-3)
+#define V9X_D3D_HSW_FETCH_LAYOUT    (-4)
+#define V9X_D3D_HSW_FETCH_STATE     (-5)
+#define V9X_D3D_HSW_FETCH_WAIT      (-6)
+#define V9X_D3D_HSW_FETCH_BAND      (-7)
+#define V9X_D3D_HSW_FETCH_DEPTH     (-8)
+
+/*
+ * The draw from the vertices as the runtime left them (docs\plans\
+ * haswell-dx9-vertices-in-place.md): copied once, looked at on the way,
+ * and read by the vertex fetch through elements that make the wide vertex
+ * of them; one indexed 3DPRIMITIVE, a vertex shared by its triangles
+ * fetched once. They go in the slot's half of the engine arena or, with no
+ * arena, in the slot's own 28 KB less the pulled constants' 4 KB, where the
+ * core halves a larger mesh until its pieces fit. A negative reason,
+ * nothing submitted, for what the CPU path must draw: a vertex past the
+ * guard band or a depth to cut, neither of which is clipped here.
+ */
+static int v9x_d3d_hsw_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
+                                          const V9X_R3D_SHADER9 *shader,
+                                          const V9X_D3D_FETCH9 *fetch)
+{
+    struct v9x_hsw_fetch layout;
+    V9X_D3D_HSW_PS20_DRAW p;
+    struct v9x_hsw_pipe_slot slot;
+    DWORD started = V9X_TIME_BEGIN();
+    DWORD stride;
+    DWORD corners;
+    DWORD indices_at;
+    DWORD needed;
+    DWORD bytes;
+    DWORD offset;
+    DWORD reason;
+    v9x_u32 *to;
+    v9x_u32 gfx;
+    v9x_u16 copied;
+    int arena;
+
+    if (draw == 0 || shader == 0 || shader->program == 0 ||
+        shader->constants == 0 || fetch == 0 || fetch->resident != 0ul ||
+        fetch->vertices == 0 || fetch->vertex_count == 0ul ||
+        (fetch->index_count != 0ul && fetch->indices == 0) ||
+        v9x_hal == 0) {
+        return V9X_D3D_HSW_FETCH_ARGUMENT;
+    }
+    stride = fetch->plan.stride;
+    if (stride < 16ul || stride > 0x7fful || (stride & 3ul) != 0ul) {
+        return V9X_D3D_HSW_FETCH_STRIDE;
+    }
+    corners = fetch->index_count != 0ul ? fetch->index_count
+                                        : fetch->vertex_count;
+    if (corners < 3ul) {
+        return V9X_D3D_HSW_FETCH_PRIMITIVE;
+    }
+    if (fetch->primitive == V9X_D3DPT_TRIANGLELIST) {
+        if (corners % 3ul != 0ul) {
+            return V9X_D3D_HSW_FETCH_PRIMITIVE;
         }
+        layout.topology = V9X_HSW_PRIM_TRILIST;
+    } else if (fetch->primitive == V9X_D3DPT_TRIANGLESTRIP) {
+        layout.topology = V9X_HSW_PRIM_TRISTRIP;
+    } else if (fetch->primitive == V9X_D3DPT_TRIANGLEFAN) {
+        layout.topology = V9X_HSW_PRIM_TRIFAN;
+    } else {
+        return V9X_D3D_HSW_FETCH_PRIMITIVE;
+    }
+    layout.stride = (v9x_u16)stride;
+    if (!v9x_intel_hsw_fetch_elements(fetch->plan.loaded, fetch->plan.offset,
+                                      fetch->plan.type, layout.elements)) {
+        return V9X_D3D_HSW_FETCH_LAYOUT;
+    }
+
+    /* The indices begin a cache line, and end in one. Asked of slot 0: the
+     * slots' rooms are the same size. */
+    indices_at = (fetch->vertex_count * stride + 63ul) & ~63ul;
+    needed = indices_at + ((fetch->index_count * 2ul + 63ul) & ~63ul);
+    arena = v9x_intel_hsw_arena_slot(v9x_hal->engine.pool_offset,
+                                     v9x_hal->engine.pool_bytes, 0ul,
+                                     &offset, &bytes);
+    if (!arena) {
+        bytes = V9X_D3D_HSW_PS20_PULL_OFF;
+    }
+    if (needed > bytes) {
+        return V9X_D3D_FETCH_TOO_LARGE;
+    }
+
+    if (v9x_d3d_hsw_ps20_prepare(draw, shader, &p) !=
+        V9X_D3D_HSW_REFUSE_NONE) {
+        return V9X_D3D_HSW_FETCH_STATE;
+    }
+    if (p.state.scissor_empty) {
+        return 1;
+    }
+    if (!v9x_d3d_hsw_ps20_wait(draw, &p) || !v9x_d3d_hsw_wait_slot(&slot)) {
+        return V9X_D3D_HSW_FETCH_WAIT;
+    }
+    if (arena) {
+        (void)v9x_intel_hsw_arena_slot(v9x_hal->engine.pool_offset,
+                                       v9x_hal->engine.pool_bytes,
+                                       slot.index, &offset, &bytes);
+        to = (v9x_u32 *)(v9x_hal->fb.linear_base + offset);
+        gfx = v9x_d3d_hsw_vram(offset);
+    } else {
+        to = v9x_d3d_hsw_reserve(slot.vertex_off);
+        gfx = V9X_D3D_HSW_GFX(slot.vertex_off);
+    }
+    /* Before the state: a draw turned away here has cost only the copy. */
+    copied = v9x_intel_hsw_fetch_copy(to, (const v9x_u32 *)fetch->vertices,
+                                      fetch->vertex_count, stride,
+                                      draw->centre_offset,
+                                      fetch->z_clip != 0ul);
+    if (copied != V9X_HSW_FETCH_COPIED) {
+        return copied == V9X_HSW_FETCH_DEPTH ? V9X_D3D_HSW_FETCH_DEPTH
+                                             : V9X_D3D_HSW_FETCH_BAND;
+    }
+    if (fetch->index_count != 0ul) {
+        v9x_intel_hsw_fetch_indices(to + indices_at / 4ul, fetch->indices,
+                                    fetch->index_count);
+    }
+
+    if (v9x_d3d_hsw_ps20_bind(draw, shader, &slot, &p) !=
+        V9X_D3D_HSW_REFUSE_NONE) {
+        return V9X_D3D_HSW_FETCH_STATE;
+    }
+    p.ps.fetch = &layout;
+    p.d.vertices = gfx;
+    p.d.vertex_count = fetch->vertex_count;
+    p.d.indices = fetch->index_count != 0ul ? gfx + indices_at : 0ul;
+    p.d.index_count = fetch->index_count;
+    /* From here a failure is the draw's, not the CPU path's to repeat: the
+     * submission may have been made. */
+    reason = v9x_d3d_hsw_ps20_submit(&slot, &p, fetch->vertex_count);
+    if (reason != V9X_D3D_HSW_REFUSE_NONE) {
+        v9x_d3d_hsw_count_refusal(reason);
+        return 0;
+    }
+    if (draw->fog_enable != 0ul) {
+        ++v9x_hal->d3d_diagnostics.ps11_fogged;
     }
     v9x_present_note_submission();
     V9X_TIME_END(V9X_TIME_ENGINE_DRAW, started);
@@ -6034,10 +6244,12 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_hsw = {
     v9x_d3d_hsw_draw_shader9,           /* draw_shader9: PS 2.0, H4 */
     v9x_d3d_hsw_texture_level,          /* texture_level: DDI 9's chains */
     0,                                  /* texture_write_cells: rows */
-    v9x_d3d_hsw_volume_slice            /* volume_slice: 2^L a row, H5f5 */
+    v9x_d3d_hsw_volume_slice,           /* volume_slice: 2^L a row, H5f5 */
+    0,                                  /* cpu_access */
+    v9x_d3d_hsw_draw_shader9_fetch      /* draw_shader9_fetch: in place */
 };
 
-/* Sandy Bridge: the same entry points with its limits (two stages,
+/* Sandy Bridge:the same entry points with its limits (two stages,
  * DXT); ready() turns the builders to Gen6's by CAP_GEN6_SNB. */
 const V9X_D3D_ENGINE_OPS v9x_d3d_engine_hsw_snb = {
     &v9x_d3d_snb_limits,

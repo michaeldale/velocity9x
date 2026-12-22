@@ -4,8 +4,14 @@ Status: proposed 2026-12-22. Step 0 done the same day: the vertex fetch
 reads the runtime's layout exactly, indexed, from the engine's area, the
 heap and the pool
 ([record](../decisions/2026-12-22-haswell-vertex-fetch-reads-the-runtimes-layout.md)).
-Next: the decision below, then step 1. Claims about the tree cite
-`c54766e6`.
+Steps 1-5 built and measured the same day, with the arena recommended
+below
+([record](../decisions/2026-12-22-haswell-dx9-vertices-in-place-measured.md)).
+Step 2 became two fixed halves of the arena, one per pipeline slot, since
+only one batch is ever outstanding; with no arena a draw uses its slot's
+own area. Left: a GPU depth cut (531,604 draws of 3DMark03 went the old way
+for it), and two frames with unexplained black areas. Claims about the tree
+cite `c54766e6`.
 
 Machine: the i5-4570, HD 4600 (`8086:0412`).
 
@@ -124,7 +130,7 @@ with that; how much was not measured.
   and what the CPU writes into them. They add.
 - **Ivy Bridge and Sandy Bridge.** They have no PS 2.0 path (parked).
 
-## Decision owed
+## Decision: the arena (Michael, 2026-12-22)
 
 Where the ring lives. Step 0 drew from all three kinds of memory alike.
 Chosen for this feature alone, DirectDraw's heap looked cheapest. Chosen

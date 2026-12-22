@@ -2068,6 +2068,33 @@ static v9x_status v9x_hsw_draw_vertices(struct v9x_hsw_batch *batch,
                                      0ul);
 }
 
+/* A wide9 draw from the application's vertices (ps->fetch): its own
+ * elements, stride and topology in place of v9x_hsw_draw_vertices'. */
+static void v9x_hsw_fetch_vertices(struct v9x_hsw_batch *batch,
+                                   const struct v9x_hsw_draw *draw,
+                                   const struct v9x_hsw_fetch *fetch)
+{
+    v9x_intel_hsw_vertex_buffer(
+        batch, 0u, fetch->stride, draw->vertices,
+        draw->vertices + draw->vertex_count * (v9x_u32)fetch->stride - 1ul);
+    v9x_intel_hsw_vertex_elements(
+        batch, fetch->elements,
+        (v9x_u8)(sizeof(fetch->elements) / sizeof(fetch->elements[0])));
+    if (draw->indices == 0ul) {
+        v9x_intel_hsw_3dprimitive(batch, fetch->topology, draw->vertex_count,
+                                  0ul);
+        return;
+    }
+    /* To the end of the last index's cache line, as v9x_hsw_draw_vertices'
+     * index buffer. */
+    v9x_intel_hsw_index_buffer(
+        batch, draw->indices,
+        ((draw->indices + draw->index_count * 2ul + 0x3ful) &
+         ~(v9x_u32)0x3ful) - 1ul);
+    v9x_intel_hsw_3dprimitive_indexed(batch, fetch->topology,
+                                      draw->index_count, 0ul);
+}
+
 /* Ivy Bridge's two workaround PIPE_CONTROLs (intel_hsw_3d.h): crocus's
  * gen7_emit_cs_stall_flush and gen7_emit_vs_workaround_flush, both writing
  * 0 to the workaround dword. */
@@ -2426,7 +2453,11 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
     v9x_intel_hsw_state_pointer(batch, V9X_HSW_CMD_SAMPLER_PTRS_PS,
                                 sampler);
     if (draw != 0) {
-        v9x_hsw_draw_vertices(batch, draw, vs);
+        if (ps != 0 && ps->fetch != 0) {
+            v9x_hsw_fetch_vertices(batch, draw, ps->fetch);
+        } else {
+            v9x_hsw_draw_vertices(batch, draw, vs);
+        }
     }
 
     /* Vol 2b's MI_BATCH_BUFFER_START note ends a 3D batch with the CC
@@ -2533,7 +2564,26 @@ v9x_status v9x_intel_hsw_draw_workload_ps11(struct v9x_hsw_batch *batch,
         ps->stages > (ps->wide9 ? 16u : 4u) || (ps->depth && !ps->wide9)) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
-    /* Sequential wide vertices, a list of whole triangles; depth under
+    /* The application's vertices: a triangle topology, a stride the packet
+     * holds, and whole triangles of whichever drives the draw. */
+    if (ps->fetch != 0) {
+        v9x_u32 corners = draw->indices != 0ul ? draw->index_count
+                                               : draw->vertex_count;
+
+        if (!ps->wide9 || ps->fetch->stride < 16u ||
+            ps->fetch->stride > 0x7ffu || (ps->fetch->stride & 3u) != 0u ||
+            ps->fetch->topology < V9X_HSW_PRIM_TRILIST ||
+            ps->fetch->topology > V9X_HSW_PRIM_TRIFAN ||
+            draw->vertex_count == 0ul || (draw->indices & 0x3ful) != 0ul ||
+            corners < 3ul ||
+            (ps->fetch->topology == V9X_HSW_PRIM_TRILIST &&
+             corners % 3ul != 0ul)) {
+            return V9X_STATUS_INVALID_ARGUMENT;
+        }
+    } else if (draw->indices != 0ul || draw->vertex_count % 3ul != 0ul) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    /* Else sequential wide vertices, a list of whole triangles; depth under
      * depth_test alone, and a scissor inside the target, not inverted. */
     if ((draw->kernel & 0x3ful) != 0ul ||
         (draw->binding_table & 0x1ful) != 0ul || draw->width == 0u ||
@@ -2542,8 +2592,7 @@ v9x_status v9x_intel_hsw_draw_workload_ps11(struct v9x_hsw_batch *batch,
         draw->attributes != (ps->wide9 ? V9X_HSW_WIDE9_ATTRIBUTES
                                        : V9X_HSW_WIDE_ATTRIBUTES) ||
         draw->tl_vertices ||
-        draw->tl_uv1 || draw->indices != 0ul ||
-        draw->vertex_count % 3ul != 0ul ||
+        draw->tl_uv1 ||
         (draw->depth_buffer != 0ul && draw->depth_clear != 0ul) ||
         draw->cull > V9X_HSW_DRAW_CULL_CCW) {
         return V9X_STATUS_INVALID_ARGUMENT;

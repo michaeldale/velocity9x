@@ -289,6 +289,20 @@ v9x_status V9X_I9XX_FAR v9x_intel_hsw_decode_layout(
  * layout decode_layout refused; out is then cleared.
  */
 #define V9X_INTEL_HSW_POOL_MAPPED_BYTES ((v9x_u32)0x04000000ul)
+/*
+ * The engine arena: a pool of the full ARENA_POOL_BYTES
+ * (V9X_I9XX_POOL_BYTES) keeps its last ARENA_BYTES for the driver's own
+ * streams - Direct3D 9 vertices and indices today - and publishes the rest
+ * as DirectDraw's heap 1. A smaller pool is all textures. The HAL finds the
+ * arena from the published size (velocity9x\intel_hsw_fetch.h). System RAM
+ * already mapped rather than stolen memory, which is 32 MiB in all
+ * (docs\plans\haswell-dx9-vertices-in-place.md).
+ */
+#define V9X_INTEL_HSW_ARENA_POOL_BYTES ((v9x_u32)0x02000000ul)
+#define V9X_INTEL_HSW_ARENA_BYTES      ((v9x_u32)0x00400000ul)
+#define V9X_INTEL_HSW_POOL_HEAP_BYTES(pool) \
+    ((pool) == V9X_INTEL_HSW_ARENA_POOL_BYTES ? \
+         (pool) - V9X_INTEL_HSW_ARENA_BYTES : (pool))
 struct v9x_i9xx_pool_layout;
 v9x_status V9X_I9XX_FAR v9x_intel_hsw_pool_layout(
     const struct v9x_intel_hsw_layout *layout, v9x_u32 ram_bytes,

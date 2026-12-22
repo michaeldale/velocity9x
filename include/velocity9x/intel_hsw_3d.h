@@ -926,11 +926,24 @@ struct v9x_hsw_vs_segment {
  * VS URB takes two 8 KB units. depth: the write carries oDepth, and the
  * WM is told the pixel shader computes depth (wide9 only). Callers
  * that build the PS 1.1 form set wide9 and depth 0.
+ *
+ * fetch, null but for a wide9 draw whose vertices are the application's own
+ * (velocity9x\intel_hsw_fetch.h): the thirteen elements that read the
+ * wide9 vertex out of them, their stride and the 3DPRIMITIVE topology. The
+ * draw's vertex_count is then the vertices readable, and its indices,
+ * index_count of them, are optional.
  */
 #define V9X_HSW_WIDE9_ATTRIBUTES   ((v9x_u8)11u)
 #define V9X_HSW_WIDE9_VERTEX_BYTES ((v9x_u16)192u)
 
+struct v9x_hsw_fetch {
+    struct v9x_hsw_vertex_element elements[2u + 11u];
+    v9x_u16 stride;
+    v9x_u8 topology;    /* V9X_HSW_PRIM_TRILIST, _TRISTRIP or _TRIFAN */
+};
+
 struct v9x_hsw_ps11_draw {
+    const struct v9x_hsw_fetch *fetch;
     v9x_u32 constants;
     v9x_u8 constant_grfs;
     v9x_u8 stages;

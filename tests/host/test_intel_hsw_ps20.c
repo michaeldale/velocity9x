@@ -16,6 +16,7 @@
 #include "hsw_eu_sim.h"
 #include "velocity9x/intel_hsw_eu.h"
 #include "velocity9x/intel_hsw_ps20.h"
+#include "velocity9x/ps11.h"
 #include "velocity9x/shader9.h"
 
 /* V9XD9's SM3 shaders as fxc compiled them, as test_vi_ps20.c takes them. */
@@ -132,6 +133,7 @@ static float attribute(v9x_u32 p, v9x_u32 a, v9x_u32 c)
 #define TYPE_VOLUME 4ul
 static v9x_u32 cube_samplers;
 static v9x_u32 volume_samplers;
+static v9x_u32 unbound_samplers;
 static int lookup_by_count;
 
 /* The texture stages a 1.x program reads (H3b): cube and projected
@@ -205,6 +207,14 @@ static void interpreter_sample(void *user, const V9X_SM_TEXREQ *req,
     float bias = 0.0f;
 
     (void)user;
+    /* No texture: (0, 0, 0, 1), and the kernel sends nothing. */
+    if ((unbound_samplers & (1ul << req->sampler)) != 0ul) {
+        rgba[0] = 0.0f;
+        rgba[1] = 0.0f;
+        rgba[2] = 0.0f;
+        rgba[3] = 1.0f;
+        return;
+    }
     if (req->lod == V9X_SM_LOD_BIASED) {
         bias = req->value;
     } else if (req->lod == V9X_SM_LOD_EXPLICIT) {
@@ -362,6 +372,7 @@ static void describe(struct v9x_hsw_ps20_desc *desc)
     for (c = 0ul; c < 3ul; ++c) {
         desc->fog_rgb[c] = v9x_hsw_sim_bits(fog_rgb[c]);
     }
+    desc->unbound = unbound_samplers;
     desc->cube = stages.cube;
     desc->projected = stages.projected;
     desc->max1x = MAX1X;
@@ -595,6 +606,69 @@ static void refused(const char *name, const v9x_u32 *tokens, v9x_u32 count)
         printf("FAIL %s: not refused\n", name);
         ++failures;
     }
+}
+
+/* tokens as a ps_1_1, for the shaders written as 1.2 that use nothing 1.1
+ * lacks: a DirectX 9 context's ps_1_1 is built here too, its vertices then
+ * read in place (docs\plans\haswell-dx9-vertices-in-place.md, step 4). */
+static const v9x_u32 *as_ps11(const v9x_u32 *tokens, v9x_u32 count)
+{
+    static v9x_u32 copy[128];
+
+    CHECK(count <= 128ul);
+    if (count > 128ul) {
+        return tokens;
+    }
+    memcpy(copy, tokens, count * sizeof(copy[0]));
+    copy[0] = 0xffff0101ul;
+    return copy;
+}
+#define COUNT_OF(t) ((v9x_u32)(sizeof(t) / sizeof((t)[0])))
+#define CHECK_PS11(name, t) \
+    check((name), as_ps11((t), COUNT_OF(t)), COUNT_OF(t))
+
+/*
+ * One of test_intel_hsw_ps11.c's shaders, the 1.1 translator's own corpus,
+ * through this one and held to the interpreter under the same constants,
+ * stages and fog; a 1.0 as 1.1, which has all its instructions. The number
+ * of failures.
+ */
+unsigned int v9x_check_hsw_ps20_ps11(const char *name, const v9x_u32 *tokens,
+                                     v9x_u32 count, const V9X_PS11_ENV *env,
+                                     int fogged)
+{
+    unsigned int before = failures;
+    v9x_u32 k;
+    v9x_u32 c;
+
+    memset(app_c, 0, sizeof(app_c));
+    memset(&stages, 0, sizeof(stages));
+    for (k = 0ul; k < 8ul; ++k) {
+        for (c = 0ul; c < 4ul; ++c) {
+            app_c[k][c] = env->c[k][c];
+        }
+    }
+    for (k = 0ul; k < 4ul; ++k) {
+        for (c = 0ul; c < 4ul; ++c) {
+            stages.bump[k][c] = env->bump[k][c];
+        }
+        stages.luminance[k][0] = env->luminance[k][0];
+        stages.luminance[k][1] = env->luminance[k][1];
+    }
+    stages.projected = env->projected;
+    stages.cube = env->cube;
+    cube_samplers = env->cube;
+    volume_samplers = 0ul;
+    unbound_samplers = env->unbound;
+    lookup_by_count = 1;
+    fog_on = fogged;
+    check(name, as_ps11(tokens, count), count);
+    fog_on = 0;
+    lookup_by_count = 0;
+    unbound_samplers = 0ul;
+    cube_samplers = 0ul;
+    memset(&stages, 0, sizeof(stages));
+    return failures - before;
 }
 
 #define CHECK_PS(name, t) check((name), (t), \
@@ -1371,7 +1445,7 @@ static const v9x_u32 ps30_consts[] = {
     END
 };
 
-/* ps_1_1: hsw_ps11.c's, refused here. */
+/* ps_1_1 is built here; ps_1_0 stays hsw_ps11.c's and is refused. */
 /* vPos and vFace (H5c), test_vi_ps20.c's slice 5c shaders: the misc
  * file (17) declared with no usage; vPos read whole (z and w 0), scaled,
  * its fraction and through cmp; vFace through cmp and if. */
@@ -1771,9 +1845,20 @@ static const v9x_u32 ps30_keep_inputs[] = {
     END
 };
 
-static const v9x_u32 ps11_mov[] = {
-    0xffff0101ul,
+static const v9x_u32 ps10_mov[] = {
+    0xffff0100ul,
     1ul, DST(R, 0, 15, 0), SRC(V, 0, XYZW, 0),
+    END
+};
+
+/* texreg2ar and texreg2gb, 1.1's half of ps13_reg2. */
+static const v9x_u32 ps11_reg2[] = {
+    0xffff0101ul,
+    OP1(66), DST(T, 0, 15, 0),
+    OP1(69), DST(T, 1, 15, 0), SRC(T, 0, XYZW, 0),
+    OP1(70), DST(T, 2, 15, 0), SRC(T, 0, XYZW, 0),
+    OP1(5), DST(R, 0, 15, 0) | DSHIFT(1), SRC(T, 1, XYZW, 0),
+        SRC(T, 2, XYZW, 0),
     END
 };
 
@@ -2051,7 +2136,7 @@ unsigned int v9x_run_intel_hsw_ps20_tests(void)
     CHECK_PS("hsw ps_2_0 oDepth after a texkill", ps_depth);
 
     REFUSED("hsw ps_2_0 oC1", ps_oc1);
-    REFUSED("hsw ps_1_1 (hsw_ps11.c's)", ps11_mov);
+    REFUSED("hsw ps_1_0 (hsw_ps11.c's)", ps10_mov);
 
     /* H5b1: the EU model's flow control. */
     flow_model_tests();
@@ -2253,6 +2338,10 @@ unsigned int v9x_run_intel_hsw_ps20_tests(void)
     CHECK_PS("hsw ps_1_2 texdp3, texdp3tex, cmp pair", ps12_dp3);
     CHECK_PS("hsw ps_1_2 texm3x3, dp4", ps12_m3x3);
     CHECK_PS("hsw ps_1_2 texcoord, arithmetic into t", ps12_texreg_arith);
+    CHECK_PS11("hsw ps_1_1 mov", ps10_mov);
+    CHECK_PS("hsw ps_1_1 texreg2ar, gb", ps11_reg2);
+    CHECK_PS11("hsw ps_1_1 texm3x2tex, texkill", ps12_m3x2);
+    CHECK_PS11("hsw ps_1_1 texcoord, arithmetic into t", ps12_texreg_arith);
     stages.bump[1][0] = 0.5f;
     stages.bump[1][1] = 0.25f;
     stages.bump[1][2] = -0.5f;
@@ -2265,12 +2354,16 @@ unsigned int v9x_run_intel_hsw_ps20_tests(void)
     stages.luminance[1][1] = 0.25f;
     stages.projected = 0x2ul;
     CHECK_PS("hsw ps_1_2 texbeml projected, texbem", ps12_bem);
+    CHECK_PS11("hsw ps_1_1 texbeml projected, texbem", ps12_bem);
     memset(&stages, 0, sizeof(stages));
     stages.cube = 0x8ul;
     cube_samplers = stages.cube;
     CHECK_PS("hsw ps_1_2 texm3x3tex", ps12_m3x3tex);
     CHECK_PS("hsw ps_1_2 texm3x3spec", ps12_m3x3spec);
     CHECK_PS("hsw ps_1_2 texm3x3vspec", ps12_m3x3vspec);
+    CHECK_PS11("hsw ps_1_1 texm3x3tex", ps12_m3x3tex);
+    CHECK_PS11("hsw ps_1_1 texm3x3spec", ps12_m3x3spec);
+    CHECK_PS11("hsw ps_1_1 texm3x3vspec", ps12_m3x3vspec);
     memset(&stages, 0, sizeof(stages));
     cube_samplers = 0ul;
     CHECK_PS("hsw ps_1_2 texm3x3tex on a volume", ps12_m3x3tex);

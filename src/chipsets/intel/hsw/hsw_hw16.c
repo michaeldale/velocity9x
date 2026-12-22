@@ -605,14 +605,15 @@ static void v9x_ivb_fill_engine(unsigned long framebuffer_linear_base,
 /*
  * The texture pool intel_pool16.c mapped at Enable, for dd16.c's heap 1
  * (docs\plans\intel-haswell-system-memory-textures.md). A near call to the
- * pool's two words, which live in intel_pool16.c's data.
+ * pool's two words, which live in intel_pool16.c's data. The engine arena
+ * at the pool's end is left out of the heap (intel_hsw.h).
  */
 extern unsigned long v9x_intel_pool_offset;
 extern unsigned long v9x_intel_pool_bytes;
 
 static unsigned long v9x_hsw_engine_pool(unsigned long *bytes)
 {
-    *bytes = v9x_intel_pool_bytes;
+    *bytes = V9X_INTEL_HSW_POOL_HEAP_BYTES(v9x_intel_pool_bytes);
     return v9x_intel_pool_offset;
 }
 

@@ -1,0 +1,60 @@
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; periods 1 to 65535 ms; ended
+timeBeginPeriod(1): 0 of 1000 granted, refusal 4199896; periods 8 to 4200149 ms; ended
+timeBeginPeriod(1): 0 of 1000 granted, refusal 4199896; periods 8 to 4200149 ms; ended
+timeBeginPeriod(1): 0 of 1000 granted, refusal 4199896; periods 8 to 4200149 ms; ended
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; periods 1 to 65535 ms; ended
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; periods 1 to 65535 ms; ended
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; periods 1 to 65535 ms; ended
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; periods 1 to 65535 ms; ended
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; periods 1 to 65535 ms; ended
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; periods 1 to 65535 ms; ended
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; periods 1 to 65535 ms; ended
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; periods 1 to 65535 ms; ended
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; periods 1 to 65535 ms; ended
+timeBeginPeriod(1): 0 of 1000 granted, refusal 4199896; periods 8 to 4200149 ms; ended
+timeBeginPeriod(1): 0 of 1000 granted, refusal 4199896; periods 8 to 4200149 ms; ended
+timeBeginPeriod(1): 0 of 1000 granted, refusal 4199896; periods 8 to 4200149 ms; ended
+timeBeginPeriod(1): 0 of 1000 granted, refusal 4199896; periods 8 to 4200149 ms; ended
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; periods 1 to 65535 ms; ended
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; periods 1 to 65535 ms; ended
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; periods 1 to 65535 ms; ended
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; periods 1 to 65535 ms; ended
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; periods 1 to 65535 ms; ended
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; periods 1 to 65535 ms; ended
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; periods 1 to 65535 ms; ended
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; periods 1 to 65535 ms; ended
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; periods 1 to 65535 ms; ended
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; periods 1 to 65535 ms; ended
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; timeGetDevCaps 0, periods 1 to 65535 ms; timeGetTime moved 200 ms in 200; ended; timer works
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; timeGetDevCaps 0, periods 1 to 65535 ms; timeGetTime moved 200 ms in 200; ended; timer works
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; timeGetDevCaps 0, periods 1 to 65535 ms; timeGetTime moved 200 ms in 200; ended; timer works
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; timeGetDevCaps 0, periods 1 to 65535 ms; timeGetTime moved 200 ms in 200; ended; timer works
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; timeGetDevCaps 0, periods 1 to 65535 ms; timeGetTime moved 200 ms in 200; ended; timer works
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; timeGetDevCaps 0, periods 1 to 65535 ms; timeGetTime moved 200 ms in 200; ended; timer works
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; timeGetDevCaps 0, periods 1 to 65535 ms; timeGetTime moved 200 ms in 200; ended; timer works
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; timeGetDevCaps 0, periods 1 to 65535 ms; timeGetTime moved 200 ms in 200; ended; timer works
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; timeGetDevCaps 0, periods 1 to 65535 ms; timeGetTime moved 200 ms in 200; ended; timer works
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; timeGetDevCaps 0, periods 1 to 65535 ms; timeGetTime moved 200 ms in 200; ended; timer works
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; timeGetDevCaps 0, periods 1 to 65535 ms; timeGetTime moved 200 ms in 200; ended; timer works
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; timeGetDevCaps 0, periods 1 to 65535 ms; timeGetTime moved 200 ms in 200; ended; timer works
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; timeGetDevCaps 0, periods 1 to 65535 ms; timeGetTime moved 200 ms in 200; ended; timer works
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; timeGetDevCaps 0, periods 1 to 65535 ms; timeGetTime moved 200 ms in 200; ended; timer works
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; timeGetDevCaps 0, periods 1 to 65535 ms; timeGetTime moved 200 ms in 200; ended; timer works
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; timeGetDevCaps 0, periods 1 to 65535 ms; timeGetTime moved 200 ms in 200; ended; timer works
+timeBeginPeriod(1): 0 of 1000 granted, refusal 4199992; timeGetDevCaps 0, periods 8 to 4200245 ms; timeGetTime moved 200 ms in 200; ended; timer not answering
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; timeGetDevCaps 0, periods 1 to 65535 ms; timeGetTime moved 200 ms in 200; ended; timer works
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; timeGetDevCaps 0, periods 1 to 65535 ms; timeGetTime moved 200 ms in 200; ended; timer works
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; timeGetDevCaps 0, periods 1 to 65535 ms; timeGetTime moved 200 ms in 200; ended; timer works
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; timeGetDevCaps 0, periods 1 to 65535 ms; timeGetTime moved 200 ms in 200; ended; timer works
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; timeGetDevCaps 0, periods 1 to 65535 ms; timeGetTime moved 200 ms in 200; ended; timer works
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; timeGetDevCaps 0, periods 1 to 65535 ms; timeGetTime moved 200 ms in 200; ended; timer works
+timeBeginPeriod(1): 0 of 1000 granted, refusal 4199992; timeGetDevCaps 0, periods 8 to 4200245 ms; timeGetTime moved 214 ms in 214; ended; timer not answering
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; timeGetDevCaps 0, periods 1 to 65535 ms; timeGetTime moved 200 ms in 200; ended; timer works
+timeBeginPeriod(1): 0 of 1000 granted, refusal 4199992; timeGetDevCaps 0, periods 8 to 4200245 ms; timeGetTime moved 204 ms in 204; ended; timer not answering
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; timeGetDevCaps 0, periods 1 to 65535 ms; timeGetTime moved 200 ms in 200; ended; timer works
+timeBeginPeriod(1): 0 of 1000 granted, refusal 4199992; timeGetDevCaps 0, periods 8 to 4200245 ms; timeGetTime moved 201 ms in 201; ended; timer not answering
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; timeGetDevCaps 0, periods 1 to 65535 ms; timeGetTime moved 200 ms in 200; ended; timer works
+timeBeginPeriod(1): 0 of 1000 granted, refusal 4199992; timeGetDevCaps 0, periods 8 to 4200245 ms; timeGetTime moved 200 ms in 200; ended; timer not answering
+timeBeginPeriod(1): 0 of 1000 granted, refusal 4199992; timeGetDevCaps 0, periods 8 to 4200245 ms; timeGetTime moved 201 ms in 201; ended; timer not answering
+timeBeginPeriod(1): 0 of 1000 granted, refusal 4199992; timeGetDevCaps 0, periods 8 to 4200245 ms; timeGetTime moved 203 ms in 203; ended; timer not answering
+timeBeginPeriod(1): 255 of 1000 granted, refusal 97; timeGetDevCaps 0, periods 1 to 65535 ms; timeGetTime moved 200 ms in 200; ended; timer works

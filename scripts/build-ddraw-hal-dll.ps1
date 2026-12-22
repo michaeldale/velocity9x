@@ -339,6 +339,8 @@ $sources = @(
     "src\chipsets\intel\hsw_vs.c",
     # Pipelined render submission's slots, sequences and kernel signatures.
     "src\chipsets\intel\hsw_pipe.c",
+    # DirectX 9 vertices read from the runtime's layout, the engine arena.
+    "src\chipsets\intel\hsw_fetch.c",
     # i915's Gen7 render workarounds, written before the initialising batch.
     "src\chipsets\intel\hsw_wa.c",
     # Its plane-A flips: mechanics, then the host-tested arithmetic.

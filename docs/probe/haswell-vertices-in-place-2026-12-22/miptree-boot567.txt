@@ -1,0 +1,8 @@
+HalBuild=1.11.0 aea721d8
+BootId=2026-12-22 16:14:40.10
+MipTreeAllocs=1554
+MipTreeFrees=1650
+MipTreeDeclined=40
+MipTreeDeclinedLast=4
+MipTreeLastOffset=0x02F80000
+MipTreeLastShape=0x08000300

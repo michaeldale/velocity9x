@@ -2291,6 +2291,7 @@ static void test_ps11_workload(void)
     draw.stencil_buffer = 0ul;
     draw.stencil_pitch = 0ul;
     draw.stencil_write = 0u;
+    ps.fetch = 0;
     ps.constants = 0x01824d20ul;
     ps.constant_grfs = 7u;
     ps.stages = 4u;
@@ -2391,6 +2392,79 @@ static void test_ps11_workload(void)
     at = v9x_find_command(dw, batch.used, 0x78140001ul);
     CHECK(at < batch.used && (dw[at + 1ul] & 0x01800000ul) == 0x00800000ul);
     ps.depth = 0u;
+
+    /* The application's own vertices (ps.fetch): its stride and elements,
+     * the index buffer to the end of its last cache line, and a strip as
+     * an indexed one; then without indices, as a fan. */
+    {
+        struct v9x_hsw_fetch fetch;
+
+        memset(&fetch, 0, sizeof(fetch));
+        for (n = 0ul; n < 13ul; ++n) {
+            fetch.elements[n].format = V9X_HSW_FMT_R32G32_FLOAT;
+            fetch.elements[n].offset = (v9x_u16)(4ul * n);
+        }
+        fetch.stride = 32u;
+        fetch.topology = V9X_HSW_PRIM_TRISTRIP;
+        ps.fetch = &fetch;
+        draw.vertex_count = 10ul;
+        draw.indices = 0x03c00140ul;
+        draw.index_count = 33ul;
+        v9x_intel_hsw_batch_init(&batch, dw, 512ul);
+        CHECK(v9x_intel_hsw_draw_workload_ps11(
+                  &batch, 0x01824000ul, 0x2000ul, &draw, &ps, 0x01821028ul,
+                  0xc0de0041ul) == V9X_STATUS_OK);
+        CHECK(v9x_intel_hsw_3d_check(dw, batch.used, &check) ==
+              V9X_STATUS_OK);
+        at = v9x_find_command(dw, batch.used, 0x78080003ul);
+        CHECK(at < batch.used && dw[at + 1ul] == 0x00004020ul &&
+              dw[at + 3ul] == draw.vertices + 319ul);
+        at = v9x_find_command(dw, batch.used, 0x78090019ul);
+        CHECK(at < batch.used && dw[at + 1ul + 24ul] == 0x02850030ul);
+        at = v9x_find_command(dw, batch.used, 0x780a0101ul);
+        CHECK(at < batch.used && dw[at + 1ul] == 0x03c00140ul &&
+              dw[at + 2ul] == 0x03c001bful);
+        CHECK(at + 4ul < batch.used && dw[at + 3ul] == 0x7b000005ul &&
+              dw[at + 4ul] == 0x105ul && dw[at + 5ul] == 33ul);
+        /* A slot's batch holds it. */
+        CHECK(batch.used * 4ul <= 0x800ul);
+
+        draw.indices = 0ul;
+        draw.index_count = 0ul;
+        fetch.topology = V9X_HSW_PRIM_TRIFAN;
+        v9x_intel_hsw_batch_init(&batch, dw, 512ul);
+        CHECK(v9x_intel_hsw_draw_workload_ps11(
+                  &batch, 0x01824000ul, 0x2000ul, &draw, &ps, 0x01821028ul,
+                  0xc0de0041ul) == V9X_STATUS_OK);
+        CHECK(v9x_find_command(dw, batch.used, 0x780a0101ul) >= batch.used);
+
+        /* A list of ten corners, a misplaced index buffer, a stride no
+         * dword copy makes, and the 1.1 form are refused. */
+        fetch.topology = V9X_HSW_PRIM_TRILIST;
+        CHECK(v9x_intel_hsw_draw_workload_ps11(
+                  &batch, 0x01824000ul, 0x2000ul, &draw, &ps, 0x01821028ul,
+                  1ul) == V9X_STATUS_INVALID_ARGUMENT);
+        draw.vertex_count = 9ul;
+        fetch.stride = 30u;
+        CHECK(v9x_intel_hsw_draw_workload_ps11(
+                  &batch, 0x01824000ul, 0x2000ul, &draw, &ps, 0x01821028ul,
+                  1ul) == V9X_STATUS_INVALID_ARGUMENT);
+        fetch.stride = 32u;
+        draw.indices = 0x03c00142ul;
+        draw.index_count = 3ul;
+        CHECK(v9x_intel_hsw_draw_workload_ps11(
+                  &batch, 0x01824000ul, 0x2000ul, &draw, &ps, 0x01821028ul,
+                  1ul) == V9X_STATUS_INVALID_ARGUMENT);
+        draw.indices = 0ul;
+        draw.index_count = 0ul;
+        ps.wide9 = 0u;
+        CHECK(v9x_intel_hsw_draw_workload_ps11(
+                  &batch, 0x01824000ul, 0x2000ul, &draw, &ps, 0x01821028ul,
+                  1ul) == V9X_STATUS_INVALID_ARGUMENT);
+        ps.wide9 = 1u;
+        ps.fetch = 0;
+        draw.vertex_count = 0ul;
+    }
     /* More than sixteen samplers and the wrong attribute count are
      * refused. */
     ps.stages = 17u;

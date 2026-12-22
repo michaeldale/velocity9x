@@ -98,6 +98,8 @@ function Get-V9xHostSourceNames {
         'src\chipsets\intel\hsw_ps20.c',
         # Haswell pipelined render submission: slots, sequences, signatures.
         'src\chipsets\intel\hsw_pipe.c',
+        # Haswell DirectX 9 vertices read in place, and the engine arena.
+        'src\chipsets\intel\hsw_fetch.c',
         # Gen7 and Gen7.5 render workarounds: i915's lists, no I/O.
         'src\chipsets\intel\hsw_wa.c',
         # Haswell primary-plane scanout arithmetic (Phase F3).
@@ -595,6 +597,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_intel_hsw_3d.c',
         'tests\host\test_intel_snb_3d.c',
         'tests\host\test_intel_hsw_pipe.c',
+        'tests\host\test_intel_hsw_fetch.c',
         'tests\host\test_intel_hsw_display.c',
         'tests\host\test_panel_controls.c',
         'tests\host\test_intel_g4.c',

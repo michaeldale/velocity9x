@@ -17,6 +17,17 @@ build identifier so exact guest-tested binaries remain traceable.
   ([record](docs/decisions/2026-12-21-gcn-hwvp-step3-fetch-wired.md);
   [ps_1_1](docs/decisions/2026-12-21-gcn-3dmark03-profile-after-fetch-and-ps11.md)). Not
   yet run on the Cezanne, and no 3DMark03 frame checked by eye.
+- **`intel-gma` package, HD 4600: DirectX 9 shader draws (pixel shader 1.1 to
+  3.0) read the program's vertices where they are**, as on Carrizo above. A
+  profile of 3DMark03 had put 39 % of its main thread in the driver
+  rebuilding vertices; that work is now about 24 %. The vertices take 4 MiB
+  of the extra texture memory, so programs see 57 MiB instead of 61. Draws
+  that need depth clipping, reach far outside the screen, or use table fog or
+  a smaller viewport still go the old way. On the i5-4570, V9XD9 passes all
+  158 rows and 3DMark03 completes
+  ([record](docs/decisions/2026-12-22-haswell-dx9-vertices-in-place-measured.md)).
+  Two 3DMark03 frames have black areas that may be shadows or a fault; not
+  yet settled.
 - **Every package: a Direct3D 8 or 9 program that switches render targets
   keeps its own depth settings.** The driver turned depth testing and writing
   back on at each switch, as Direct3D 7 asks, overriding a program that had
