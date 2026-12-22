@@ -49,6 +49,13 @@ build identifier so exact guest-tested binaries remain traceable.
   full 32 MiB of extra texture memory, and takes 1 MiB of it; without that,
   drawing is as before. Measured on the GMA 950 netbook only
   ([record](docs/decisions/2026-12-22-gen3-vertex-buffer-draws-on-the-netbook.md)).
+- **`intel-gma` package, the same chips: DirectX 9 pixel shader draws use the
+  vertex buffer too,** with shapes that leave the screen cut by the driver.
+  Fog now also works after a pixel shader 2.0 program, which was not drawn
+  before; that part is tested on the host only. 3DMark03 on the GMA 950
+  still stops at Game Test 4 for want of video memory. Measured on the GMA
+  950 netbook only
+  ([record](docs/decisions/2026-12-22-gen3-dx9-draws-from-the-vertex-buffer.md)).
 - **Indexed Direct3D draws with flat shading and one colour go to the chip
   whole** on the Intel GMA 900 to 3150 and the HD 4600, as smooth
   shaded ones do. Half-Life draws most of its world so. Measured on the
