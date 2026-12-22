@@ -1,6 +1,9 @@
 # DirectX 8: pre-transformed triangles are drawn outside depth 0 to 1
 
-Date: 2026-12-23. Status: open. Measured on the HD 4600 (W9QI5A83).
+Date: 2026-12-23. Status: closed, fixed in be5bdc4a: the cut follows
+`D3DRS_CLIPPING` in DirectX 8 contexts too. `NearCut` passes on the
+HD 4600, GMA 950, VMware guest and t630; its cost was not measured
+([record](../decisions/2026-12-23-flat-shading-takes-the-right-vertex.md)).
 
 Evidence:
 [`../probe/hd4600-dispbench-vertex-path-2026-12-23/`](../probe/hd4600-dispbench-vertex-path-2026-12-23/),

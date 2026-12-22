@@ -1,7 +1,9 @@
 # Flat shading draws as Gouraud through DirectX 8 and 9 on the HD 4600
 
-Date: 2026-12-23. Status: open. Measured on the HD 4600 (W9QI5A83); the
-cause below is from reading the source, not yet confirmed by a fix.
+Date: 2026-12-23. Status: closed, fixed in be5bdc4a and cae2df91.
+Both causes below were right; fans had the wrong vertex too. Measured on
+the HD 4600, GMA 950, VMware guest and t630
+([record](../decisions/2026-12-23-flat-shading-takes-the-right-vertex.md)).
 
 Evidence:
 [`../probe/hd4600-dispbench-vertex-path-2026-12-23/`](../probe/hd4600-dispbench-vertex-path-2026-12-23/),

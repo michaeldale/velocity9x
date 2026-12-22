@@ -67,6 +67,20 @@ build identifier so exact guest-tested binaries remain traceable.
   whole** on the Intel GMA 900 to 3150 and the HD 4600, as smooth
   shaded ones do. Half-Life draws most of its world so. Measured on the
   GMA 950 only.
+- **Every package: flat-shaded Direct3D triangles have the right colour.**
+  In most DirectX 8 and 9 drawing the driver blended the corner colours
+  instead of using one, and in strips and fans it could take the wrong
+  corner's. Checked against Direct3D's own software renderer on the
+  HD 4600, GMA 950, a VMware guest and Carrizo; other cards share the fix
+  and are tested on the host only
+  ([record](docs/decisions/2026-12-23-flat-shading-takes-the-right-vertex.md)).
+- **Every package: DirectX 8 programs that send ready-placed triangles have
+  them cut at the near and far planes,** as DirectX 9 programs already did.
+  Before, the parts outside were drawn
+  ([issue](docs/issues/2026-12-23-dx8-pretransformed-depth-not-cut.md)).
+- **`ati` package, Carrizo and Cezanne: with hardware vertex processing, a
+  viewport smaller than the screen no longer draws outside itself.**
+  Measured on Carrizo; not yet run on the Cezanne.
 - **`ati` package, Cezanne: textured Glide draws are no longer black, and
   OpenGL textures are drawn by the GPU instead of the CPU** (GitHub issue 27).
   The driver did not tell Glide and OpenGL that this chip takes textures in
