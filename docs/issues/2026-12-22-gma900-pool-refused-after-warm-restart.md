@@ -84,3 +84,36 @@ No host test: the check is in the mini-VDD and reads the live GTT.
   warm restart was compared.
 - That a cold start alone gets the pool on 1.10.0 here (the owner's
   workaround until the fix ships).
+
+## On the machine (`5961f989`, 2026-12-22)
+
+The eight files the updater had installed were swapped by a `WININIT.INI`
+rename; `V9XMINI.VXD`, `V9XDISP.DRV` and `V9XHAL.DLL` match the package by
+SHA-256. Two agent `reboot`s (`ExitWindowsEx(EWX_REBOOT | EWX_FORCE)`):
+
+- Boot 12: `[IntelPool] Result=mapped`
+  (`INTELGTT-5961f989-boot12.TXT`). The GTT read before the map held the
+  scratch PTE across the whole pool window, so this boot did not test the
+  fix: boot 10, the one before, had mapped nothing.
+- Boot 13: `Result=mapped` again (`INTELGTT-5961f989-boot13.TXT`), and again
+  the window held only the scratch PTE before the map, though boot 12 had
+  mapped the pool. This BIOS **did** rewrite the GTT on both agent
+  restarts.
+
+So the leftover on boot 10 is not reproduced. The mini-VDD cannot return a
+mapped pool to state 0 within a boot (`V9xMini_I9xx_Pool_Map` releases only
+from state 1), and boot 10 read `StateBefore=0`, so the entries came from an
+earlier boot. The updater restarts with `ExitWindowsEx(EWX_REBOOT)`, the
+same call as the agent without `EWX_FORCE`. What made the BIOS skip the
+refill between boots 9 and 10 is unknown. The fix does not depend on it.
+
+3DMark 2001 SE, the owner's settings (1024x768x32, Z24, double buffer),
+Benchmark: device creation now succeeds, and the run stops one step later
+with `P_D3D::allocateMap - CreateTexture ( for a rendertarget) failed :
+D3DERR_OUTOFVIDEOMEMORY` (`3dmark2001se-5961f989-boot13-error.log`,
+`.png`). Render-target textures go to stolen memory only
+(`v9x_d3d_place_pool_wanted`, `d3d_place.c`), and at 1024x768x32 the front
+and back buffers take 6 MiB of the 6.1 MiB stolen heap. This is the
+32 bpp limit noted in the GMA 3150 record, not this defect. Placing render
+targets in the pool would be a design change, not made here. 16 bpp was
+not run.
