@@ -141,6 +141,35 @@ than the copies.
    buffer keep the copy path.
 4. **Writes found** by the chosen route: Lock/Unlock (A) or dirty pages
    (B); DISCARD a rename, NOOVERWRITE an append.
+
+   *Route A design for steps 3 and 4, which land together* (a claim
+   without the draw by address cost 3DMark03 a factor of ten on the
+   measurement branch):
+   - **The span.** The top 32 MiB of the 128 MiB BAR0 mapping
+     (`carrizo_hw16.c`), taken from DirectDraw's heap, which ends there
+     instead: already mapped for the CPU (write-combined, as the heap
+     is) and addressed by the GPU as the frame buffer's MC base plus
+     the offset. Nothing changes in the mini-VDD. The 128-240 MiB of
+     BAR0 that is not mapped stays unused.
+   - **Create.** `CreateExecuteBuffer` places a video-memory buffer
+     from the pool and answers HANDLED with `fpVidMem` set; a buffer
+     the pool refuses goes to DirectDraw's heap by
+     `PLEASEALLOC_BLOCKSIZE`, as on the measurement branch, and is drawn
+     by the copy path. Destroy and process end go to the pool.
+   - **Lock.** `LockExecuteBuffer` asks the pool; READY answers HANDLED
+     with `lpSurfData` at the block (a rename's new one), WAIT waits on
+     the CP's fence for that stamp and asks again. The CreateSurfaceEx
+     entry's memory follows the rename.
+   - **Stamps.** The CP's fence sequence (`vi_cp.c`): a draw that reads
+     a resident buffer marks it with the sequence its batch will be
+     fenced under, and an open batch is closed before a WAIT.
+   - **The claim** (`EXECUTEBUFFER`, the callbacks, the DevCaps bits)
+     only where the engine has the draw by address; every other family
+     keeps system-memory buffers.
+   - **Measure** on the t630: V9XD9 158 and `/hwvs`, the frame grabs,
+     V9XPROF on 3DMark03 (the four copy functions should leave the
+     profile for resident draws). Cezanne (GFX9) shares the path and is
+     unmeasured until its owner runs it.
 5. **The flip wait.** Independent of the rest (12.0 %): poll one
    register, or cache the scanout check, instead of two MMIO reads a
    pass. Can go first.
