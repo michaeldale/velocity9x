@@ -64,3 +64,9 @@ Gen3 still programs S4_CULLMODE_NONE, and the core culls for it; the To-do list 
 
 Moved after 1.0: listed in the 1.0 plan's "Not in 1.0". Performance
 work, listed in the 1.0 plan.
+
+## Planned, 2026-12-22
+
+[gen3-vertex-buffers.md](../plans/gen3-vertex-buffers.md) takes this on for
+indexed draws: step 0 measures which S4 value removes which winding, step 3
+uses it. Non-indexed lists stay culled in the core there.

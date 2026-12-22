@@ -33,6 +33,15 @@ The Rage 128 work this ports: 90abb40f (indexed calls whole), c696d43a
   driver - Mesa uses `PRIM3D_INDIRECT_SEQUENTIAL` only - so a Gen3
   `draw_indexed` would rest on an unused, undocumented mode.
 
+**Corrected 2026-12-22.** Mesa has two i915 drivers, and the gallium one
+does use the indexed form: `i915_vbuf_render_draw_elements`
+(`i915_prim_vbuf.c`) sends `PRIM_INDIRECT_ELTS` with inline 16-bit
+indices. So the mode has a reference driver, though still no Intel
+document. The guard band was measured and shipped in November
+([record](2026-11-07-gen3-guard-band-merge.md)). Both reasons above are
+gone; the work is planned in
+[gen3-vertex-buffers.md](../plans/gen3-vertex-buffers.md).
+
 ## Haswell: what the PRM licenses
 
 - `3DSTATE_INDEX_BUFFER` (Vol 2b): 16-bit indices, the ending address the
