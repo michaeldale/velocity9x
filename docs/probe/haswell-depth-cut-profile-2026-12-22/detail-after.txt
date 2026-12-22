@@ -1,0 +1,10 @@
+samples 583188
+d3d_cut            0.76 [('v9x_d3d_cut_kind_', 0.48), ('v9x_d3d_cut_finite_', 0.14), ('v9x_d3d_cut_side_', 0.05), ('v9x_d3d_cut_corners_', 0.03), ('v9x_d3d_cut_build_', 0.03), ('v9x_d3d_cut_polygon_', 0.01), ('v9x_d3d_cut_measure_', 0.01), ('v9x_d3d_cut_unpack_', 0.0)]
+old DX9 path       0.99 [('v9x_d3d_hsw_draw_shader9_', 0.54), ('v9x_d3d_ps9_corner_', 0.14), ('v9x_d3d_ps9_wide_vertex_', 0.12), ('v9x_d3d_ps9_cache_find_', 0.07), ('v9x_d3d_ps9_word_', 0.07), ('v9x_d3d_ps9_float_', 0.04), ('v9x_d3d_ps9_cache_reset_', 0.0)]
+in-place path      11.42 [('v9x_intel_hsw_fetch_copy_', 10.93), ('v9x_intel_hsw_fetch_indices_', 0.24), ('v9x_hsw_fetch_wide_', 0.16), ('v9x_intel_hsw_fetch_elements_', 0.04), ('v9x_d3d_hsw_draw_shader9_fetch_', 0.03), ('v9x_d3d_ps9_fetch_', 0.01), ('v9x_vp_fetch_draw_', 0.0), ('v9x_hsw_fetch_vertices_', 0.0), ('v9x_d3d_ps9_fetch_resident_', 0.0), ('v9x_intel_hsw_arena_slot_', 0.0)]
+fetch_copy hot offsets: [('5F', 35.3), ('A1', 6.0), ('9E', 5.8), ('90', 5.6), ('94', 5.4), ('96', 5.4), ('9C', 4.8), ('8C', 4.6), ('99', 4.6), ('A2', 4.6), ('35', 2.4), ('5B', 1.9), ('54', 1.6), ('4D', 1.4), ('40', 1.2), ('87', 1.2), ('67', 1.1), ('45', 0.8), ('A4', 0.7), ('AD', 0.7), ('3B', 0.6), ('23', 0.6), ('B1', 0.6), ('33', 0.5)]
+dx9-fetch-eng 00013F93 00000000 00000000 00000000
+dx9-fetch-en4 00000000 00000000 00000000 00000000
+dx9-fetch-en8 00000000 00013F93 001FC7DC 001FBD50
+dx9-fetch 0022D347 00008231 00000000 02A944BE
+dx9-fetch-why 00000000 00000000 00000000 000034E2

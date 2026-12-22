@@ -86,7 +86,7 @@ pixel comparison was made.
 
 ## Not established
 
-- What share of the main thread the cut takes, or what it saves: V9XPROF was
-  not run on it.
+- What it saves in time: [nothing measurable](2026-12-22-haswell-depth-and-band-cut-profile.md),
+  profiled afterwards.
 - Any other DirectX 9 program on the HD 4600.
 - The band cut by pixel on the card: V9XD9 has rows for depth only.
