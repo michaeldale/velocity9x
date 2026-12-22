@@ -1,0 +1,40 @@
+samples 631999
+144134   22.8%  other
+68573   10.9%  KERNEL32 29B30
+57362    9.1%  eg_scanout!v9x_eg_scanout_live_
+47858    7.6%  d3d_core!v9x_d3d_vs9_compact_
+47009    7.4%  d3d_vi!v9x_d3d_vi_arena_bytes_
+42278    6.7%  d3d_vp!v9x_vp_index_span_
+38486    6.1%  d3d_vp!v9x_vp_index_at_
+18293    2.9%  d3d_vp!v9x_vp_fetch_draw_
+17332    2.7%  d3d_vp!v9x_vp_compact_
+13308    2.1%  frame_grab!v9x_frame_grab_row_
+12679    2.0%  eg_scanout!v9x_eg_flip_pending_
+10598    1.7%  KERNEL32 12C0
+ 7669    1.2%  d3d_vi!v9x_d3d_vi_arena_copy_
+ 6629    1.0%  vi_cp!v9x_vi_cp_fence_dword_
+ 6220    1.0%  d3d_ps!v9x_d3d_ps_wide_vertex_
+ 5175    0.8%  D3D9
+ 3676    0.6%  d3d_dp2!v9x_dp2_moved_
+ 3669    0.6%  d3d_vi_map!v9x_d3d_vi_map_shader_unit_
+ 3076    0.5%  vi_vs!v9x_vi_vs_constants_
+ 3012    0.5%  KERNEL32 41E0
+ 2902    0.5%  d3d_ps!v9x_d3d_ps_word_
+ 2741    0.4%  d3d_ps!v9x_d3d_ps_float_
+ 2489    0.4%  d3d_vi_map!v9x_d3d_vi_map_draw_
+ 2353    0.4%  vi_3d!v9x_vi_pm4_redundant_
+ 2312    0.4%  d3d_vi!v9x_d3d_vi_ps9_prepare_
+ 1981    0.3%  frame_grab!v9x_frame_grab_channel_
+ 1732    0.3%  d3d_vi!v9x_d3d_vi_reuse_matches_
+ 1431    0.2%  d3d_dp2!v9x_dp2_draw_number_
+ 1351    0.2%  vi_3d!v9x_vi_pm4_set_
+ 1260    0.2%  vi_ps20!v9x_vi_ps20_constants_
+ 1256    0.2%  KERNEL32 42C0
+ 1211    0.2%  KERNEL32 B9B0
+ 1028    0.2%  d3d_core!v9x_d3d_handle_slot_ours_
+ 1011    0.2%  eg_scanout!v9x_eg_scanout_active_
+  981    0.2%  KERNEL32 42F0
+  979    0.2%  d3d_core!v9x_d3d_texblt_chain_
+  919    0.1%  r3d_records!v9x_r3d_records_put_
+  900    0.1%  d3d_vi!v9x_d3d_vi_volume_at_
+  816    0.1%  d3d_vi!v9x_d3d_vi_cube_at_
