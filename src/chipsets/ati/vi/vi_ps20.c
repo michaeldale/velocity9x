@@ -2916,8 +2916,8 @@ static v9x_u32 v9x_vi_ps20_param_vgpr(v9x_u32 p)
 }
 
 /* Parameter attr's first channels into VGPRs from vdst: p1 and p2, but the
- * first `flat` channels as the first vertex left them. SPI's FLAT_SHADE
- * alone changes nothing p1 and p2 give (measured on the Carrizo). */
+ * first `flat` channels as the first vertex left them, and then any left
+ * from PARAM_SMOOTH (vi_ps20.h). */
 static void v9x_vi_ps20_interp(V9X_VI_PS20_GEN *gen, v9x_u32 vdst,
                                v9x_u32 attr, v9x_u32 channels, v9x_u32 flat)
 {
@@ -2930,6 +2930,9 @@ static void v9x_vi_ps20_interp(V9X_VI_PS20_GEN *gen, v9x_u32 vdst,
                                                 V9X_VI_VINTRP_SRC_P0, attr,
                                                 c));
             continue;
+        }
+        if (flat != 0ul) {
+            attr = V9X_VI_PS20_PARAM_SMOOTH;
         }
         v9x_vi_ps20_put1(gen, v9x_vi_vintrp(V9X_VI_VINTRP_P1_F32, vdst + c,
                                             0ul, attr, c));

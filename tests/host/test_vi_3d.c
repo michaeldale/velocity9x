@@ -3054,6 +3054,17 @@ static void test_tl_position_face(void)
     CHECK(at != 0ul && buffer[at] == 0x401ul);
     at = find_last_context(buffer, stream.count, 0xa193ul);
     CHECK(at != 0ul && buffer[at] == 2ul);
+    /* SPI_INTERP_CONTROL_0 FLAT_SHADE_ENA: the clear state's 0 ignores
+     * those bits. One more input reads parameter 1 smooth. */
+    at = find_last_context(buffer, stream.count, 0xa1b5ul);
+    CHECK(at != 0ul && buffer[at] == 1ul);
+    at = find_last_context(buffer, stream.count, 0xa1b6ul);
+    CHECK(at != 0ul && buffer[at] >= 3ul);
+    if (at != 0ul && buffer[at] >= 3ul) {
+        at = find_last_context(buffer, stream.count,
+                               0xa191ul + buffer[at] - 1ul);
+        CHECK(at != 0ul && buffer[at] == 1ul);
+    }
     draw.flat_params = 0ul;
 
     draw.ps_position = 1ul;

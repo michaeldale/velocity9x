@@ -695,6 +695,7 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
                           &info) == V9X_STATUS_OK) {
         v9x_u32 smooth = info.words;
         v9x_u32 movs = 0ul;
+        v9x_u32 smooth_alpha = 0ul;
         v9x_u32 want = ((info.params & 1ul) != 0ul ? 4ul : 0ul) +
                        ((info.params & 2ul) != 0ul ? 3ul : 0ul);
 
@@ -706,8 +707,13 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
             if ((program_words[c] & 0xfc03f8fful) == 0xd4020002ul) {
                 ++movs;
             }
+            /* v1's alpha, p1 or p2 of input 11's w. */
+            if ((program_words[c] & 0xfc02ff00ul) == 0xd4002f00ul) {
+                ++smooth_alpha;
+            }
         }
         CHECK(movs == want && info.words == smooth - want);
+        CHECK(smooth_alpha == ((info.params & 2ul) != 0ul ? 2ul : 0ul));
         desc.flat = 0ul;
     }
     status = v9x_vi_ps20_build(program_words, PROGRAM_DWORDS, &program,

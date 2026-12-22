@@ -94,6 +94,8 @@
 #define V9X_VI_PS20_PARAM_TEXTURE  2ul
 #define V9X_VI_PS20_PARAM_FOG      10ul
 #define V9X_VI_PS20_PARAMS         11ul
+/* desc->flat only: colour 1 again, interpolated, for its alpha. */
+#define V9X_VI_PS20_PARAM_SMOOTH   V9X_VI_PS20_PARAMS
 
 /* ps_2_0's register files (um\d3dhal.h 2424-2494). */
 #define V9X_VI_PS20_SAMPLERS       16ul
@@ -187,8 +189,10 @@ struct v9x_vi_ps20_desc {
     v9x_u32 gfx9;
     /* Direct3D's flat shading, for a vertex shader on the chip: v0, and
      * v1's red, green and blue, as the triangle's first vertex left them.
-     * v1's alpha is interpolated still. The draw sets flat_params
-     * (vi_3d.h) too, without which P0 need not be the first vertex. */
+     * v1's alpha is interpolated still, from PARAM_SMOOTH: a flat input
+     * holds the vertices' own values, not the differences p1 and p2 want.
+     * The draw sets flat_params (vi_3d.h) to 2 too: without FLAT_SHADE,
+     * P0 is not always the first vertex. */
     v9x_u32 flat;
 };
 

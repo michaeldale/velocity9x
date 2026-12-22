@@ -422,7 +422,9 @@ struct v9x_vi_tl_draw {
     /* APPENDED: nonzero, PS inputs 0 to flat_params - 1 take the first
      * vertex's value (SPI_PS_INPUT_CNTL_n FLAT_SHADE; the first, as
      * PA_SU_SC_MODE_CNTL PROVOKING_VTX_LAST stays clear): Direct3D's flat
-     * shading, for a VS on the chip, whose colours the core never sees. */
+     * shading, for a VS on the chip, whose colours the core never sees.
+     * PS input number params, one more, then reads the last of them
+     * interpolated still. Below 32 params. */
     v9x_u32 flat_params;
 };
 
