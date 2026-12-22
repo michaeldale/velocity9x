@@ -717,6 +717,33 @@ static void v9x_r3d_list_append(const V9X_R3D_LIST *list,
     ++*staged;
 }
 
+#define V9X_R3D_SPECULAR_COLOR 0x00fffffful
+#define V9X_R3D_WIDE_COLORS    4u   /* diffuse, then specular's r, g, b */
+#define V9X_R3D_WIDE_COLOR_END 11u
+
+void v9x_r3d_flat_triangle(V9X_R3D_VERTEX *triangle)
+{
+    v9x_u32 corner;
+
+    for (corner = 1ul; corner < 3ul; ++corner) {
+        triangle[corner].color = triangle[0].color;
+        triangle[corner].specular =
+            (triangle[corner].specular & ~V9X_R3D_SPECULAR_COLOR) |
+            (triangle[0].specular & V9X_R3D_SPECULAR_COLOR);
+    }
+}
+
+void v9x_r3d_flat_wide(float *triangle, v9x_u32 floats)
+{
+    v9x_u32 index;
+
+    for (index = V9X_R3D_WIDE_COLORS; index < V9X_R3D_WIDE_COLOR_END;
+         ++index) {
+        triangle[floats + index] = triangle[index];
+        triangle[2ul * floats + index] = triangle[index];
+    }
+}
+
 int v9x_r3d_draw_list(const V9X_R3D_LIST *list,
                       const V9X_R3D_VERTEX *vertices,
                       v9x_u32 triangle_count)
@@ -728,7 +755,7 @@ int v9x_r3d_draw_list(const V9X_R3D_LIST *list,
     v9x_u32 run_start = 0ul;
     v9x_u32 staged = 0ul;
     v9x_u32 index;
-    int moving = list->pixel_offset != 0.0f;
+    int moving = list->pixel_offset != 0.0f || list->flat != 0ul;
     int staging_used = 0;
     int ok = 1;
 
@@ -748,7 +775,7 @@ int v9x_r3d_draw_list(const V9X_R3D_LIST *list,
         list->stats->sink_batches = 0ul;
         list->stats->triangles_refused = 0ul;
     }
-    /* A moved triangle is a copy, so it can only leave through staging:
+    /* A moved or flat triangle is a copy, so it leaves through staging:
      * every triangle goes there from the start. Without staging there is
      * nowhere to put one, and the caller's array is not written. */
     if (moving) {
@@ -772,6 +799,9 @@ int v9x_r3d_draw_list(const V9X_R3D_LIST *list,
                 moved[corner] = triangle[corner];
                 moved[corner].sx += list->pixel_offset;
                 moved[corner].sy += list->pixel_offset;
+            }
+            if (list->flat != 0ul) {
+                v9x_r3d_flat_triangle(moved);
             }
             triangle = moved;
         }

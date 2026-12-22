@@ -1346,8 +1346,8 @@ static void fd_fan(void *user, const v9x_u8 *first, v9x_u32 vertices)
     v9x_u32 i;
 
     for (i = 1u; i + 1u < vertices; ++i) {
-        fd_triangle(user, first, first + i * FD_STRIDE,
-                    first + (i + 1u) * FD_STRIDE);
+        fd_triangle(user, first + i * FD_STRIDE,
+                    first + (i + 1u) * FD_STRIDE, first);
     }
 }
 
@@ -1373,8 +1373,8 @@ static void fd_check(const char *name, const V9X_DP2_DRAW *draw)
     VCHECK(fetch.primitive == draw->primitive);
     /* The fetch's vertex sequence (its indices, else first, first + 1,
      * ...), made into triangles as the GPU makes them from its primitive:
-     * a strip's odd triangles with their first two swapped, a fan about
-     * its first. */
+     * a strip's odd triangles with their last two swapped, a fan's hub
+     * last. */
     fd_sequence_count = 0u;
     for (i = 0u; i < (fetch.index_count != 0u ? fetch.index_count
                                               : fetch.vertices); ++i) {
@@ -1390,13 +1390,13 @@ static void fd_check(const char *name, const V9X_DP2_DRAW *draw)
             fd_made[fd_made_count++] = fd_sequence[3u * i + 1u];
             fd_made[fd_made_count++] = fd_sequence[3u * i + 2u];
         } else if (fetch.primitive == V9X_D3DPT_TRIANGLESTRIP) {
-            fd_made[fd_made_count++] = fd_sequence[i + ((i & 1u) ? 1u : 0u)];
-            fd_made[fd_made_count++] = fd_sequence[i + ((i & 1u) ? 0u : 1u)];
-            fd_made[fd_made_count++] = fd_sequence[i + 2u];
+            fd_made[fd_made_count++] = fd_sequence[i];
+            fd_made[fd_made_count++] = fd_sequence[i + ((i & 1u) ? 2u : 1u)];
+            fd_made[fd_made_count++] = fd_sequence[i + ((i & 1u) ? 1u : 2u)];
         } else {
-            fd_made[fd_made_count++] = fd_sequence[0];
             fd_made[fd_made_count++] = fd_sequence[i + 1u];
             fd_made[fd_made_count++] = fd_sequence[i + 2u];
+            fd_made[fd_made_count++] = fd_sequence[0];
         }
     }
     VCHECK(fd_made_count == fd_walked_count);

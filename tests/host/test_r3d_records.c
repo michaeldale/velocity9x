@@ -99,11 +99,11 @@ static void test_texcoords1(void)
         CHECK(uv1_seen[i * 2ul] == (float)i);
         CHECK(uv1_seen[i * 2ul + 1ul] == (float)i + 0.5f);
     }
-    /* The fan's triangles: hub, k, k + 1. */
-    CHECK(uv1_seen[12] == 6.0f && uv1_seen[14] == 7.0f &&
-          uv1_seen[16] == 8.0f);
-    CHECK(uv1_seen[18] == 6.0f && uv1_seen[20] == 8.0f &&
-          uv1_seen[22] == 9.0f && uv1_seen[23] == 9.5f);
+    /* The fan's triangles: k, k + 1, hub. */
+    CHECK(uv1_seen[12] == 7.0f && uv1_seen[14] == 8.0f &&
+          uv1_seen[16] == 6.0f);
+    CHECK(uv1_seen[18] == 8.0f && uv1_seen[20] == 9.0f &&
+          uv1_seen[21] == 9.5f && uv1_seen[22] == 6.0f);
 
     uv1_used = 0ul;
     CHECK(v9x_r3d_records_append_list_uv1(&run, input, input_uv1, 65ul));
@@ -212,10 +212,12 @@ unsigned int v9x_run_r3d_records_tests(void)
     CHECK(c.calls == 0ul);
     CHECK(v9x_r3d_records_flush(&run));
     CHECK(c.calls == 1ul && c.sizes[0] == 5ul);
-    CHECK(memcmp(c.vertices, input, 9u * sizeof(input[0])) == 0);
-    for (i = 0ul; i < 9ul; ++i) CHECK(c.vertices[i].color == i);
-    CHECK(c.vertices[9].color == 6ul);
-    CHECK(c.vertices[10].color == 8ul && c.vertices[11].color == 9ul);
+    CHECK(memcmp(c.vertices, input, 6u * sizeof(input[0])) == 0);
+    for (i = 0ul; i < 6ul; ++i) CHECK(c.vertices[i].color == i);
+    CHECK(c.vertices[6].color == 7ul && c.vertices[7].color == 8ul &&
+          c.vertices[8].color == 6ul);
+    CHECK(c.vertices[9].color == 8ul);
+    CHECK(c.vertices[10].color == 9ul && c.vertices[11].color == 6ul);
     CHECK(c.vertices[12].color == 10ul);
     c.calls = c.used = 0ul;
     CHECK(v9x_r3d_records_append_list(&run, input, 60ul));
@@ -236,9 +238,9 @@ unsigned int v9x_run_r3d_records_tests(void)
     CHECK(c.calls == 4ul && c.sizes[0] == 1ul &&
           c.sizes[1] == 64ul && c.sizes[2] == 64ul && c.sizes[3] == 62ul);
     for (i = 0ul; i < 190ul; ++i) {
-        CHECK(c.vertices[3ul + i * 3ul].color == 0ul);
-        CHECK(c.vertices[4ul + i * 3ul].color == i + 1ul);
-        CHECK(c.vertices[5ul + i * 3ul].color == i + 2ul);
+        CHECK(c.vertices[3ul + i * 3ul].color == i + 1ul);
+        CHECK(c.vertices[4ul + i * 3ul].color == i + 2ul);
+        CHECK(c.vertices[5ul + i * 3ul].color == 0ul);
     }
     CHECK(v9x_r3d_records_append_list(&run, input, 1ul));
     CHECK(v9x_r3d_records_flush(&run)); CHECK(c.calls == 5ul);

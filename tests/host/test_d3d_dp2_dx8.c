@@ -353,12 +353,12 @@ static void draw_tests(void)
     CHECK(tri_count == 2ul && tri_is(0ul, 3ul, 4ul, 5ul) &&
           tri_is(1ul, 6ul, 7ul, 8ul) && r.triangles == 2ul);
 
-    /* A strip keeps one winding: odd triangles swap their first two. */
+    /* A strip keeps one winding: odd triangles swap their last two. */
     reset(); clear_result(&r);
     plain(&d, V9X_D3DPT_TRIANGLESTRIP, 0ul, 3ul);
     CHECK(v9x_dp2_draw(&d, &k, &r) == V9X_DP2_OK);
     CHECK(tri_count == 3ul && tri_is(0ul, 0ul, 1ul, 2ul) &&
-          tri_is(1ul, 2ul, 1ul, 3ul) && tri_is(2ul, 2ul, 3ul, 4ul));
+          tri_is(1ul, 1ul, 3ul, 2ul) && tri_is(2ul, 2ul, 3ul, 4ul));
 
     /* A fan from vertex 1. */
     reset(); clear_result(&r);
@@ -441,7 +441,16 @@ static void draw_tests(void)
     d.index_count = 4ul;
     CHECK(v9x_dp2_draw(&d, &k, &r) == V9X_DP2_OK);
     CHECK(tri_count == 2ul && tri_is(0ul, 5ul, 6ul, 7ul) &&
-          tri_is(1ul, 7ul, 6ul, 8ul));
+          tri_is(1ul, 6ul, 8ul, 7ul));
+
+    /* An indexed fan names its hub last (flat shading: vertex i + 1). */
+    reset(); clear_result(&r);
+    plain(&d, V9X_D3DPT_TRIANGLEFAN, 0ul, 2ul);
+    d.indices = (const v9x_u8 *)words;
+    d.index_count = 4ul;
+    CHECK(v9x_dp2_draw(&d, &k, &r) == V9X_DP2_OK);
+    CHECK(tri_count == 2ul && tri_is(0ul, 6ul, 7ul, 5ul) &&
+          tri_is(1ul, 7ul, 8ul, 5ul));
 
     /* Lines, strips of lines and points. */
     reset(); clear_result(&r);

@@ -2245,7 +2245,7 @@ static void v9x_d3d_hsw_draw_desc(const V9X_R3D_DRAW *draw,
     d->depth_clear = 0ul;
     d->depth_test = state->depth ? V9X_D3D_HSW_DS_OFF : 0ul;
     d->tl_vertices = 1u;
-    d->flat = 0u;   /* the core copies the provoking vertex */
+    d->flat = 0u;   /* the core copies the first vertex's colours */
     d->depth_format = state->depth ? state->depth_format : (v9x_u8)0u;
     d->depth_pitch = state->depth_pitch;
     d->depth_only = 0u;
@@ -3291,6 +3291,15 @@ static int v9x_d3d_hsw_draw_tnl_body(const V9X_R3D_DRAW *draw,
     d.scissor_x1 = (v9x_u16)x1;
     d.scissor_y1 = (v9x_u16)y1;
     d.cull = v9x_d3d_hsw_cull_of(tnl->cull);
+    /* The VS makes these colours, so the core cannot copy them: the chip
+     * takes the provoking vertex's. The fog factor is the specular alpha
+     * and stays interpolated, so a fogged draw's specular does too. */
+    if (draw->shade_mode == V9X_R3D_SHADE_FLAT) {
+        d.flat = V9X_HSW_DRAW_FLAT_DIFFUSE;
+        if (draw->fog_enable == 0ul) {
+            d.flat |= V9X_HSW_DRAW_FLAT_SPECULAR;
+        }
+    }
     vs.sf_clip_viewport = V9X_HSW_SHADE_VS_SF_CLIP_VIEWPORT;
     vs.cc_viewport = V9X_HSW_SHADE_VS_CC_VIEWPORT;
     vs.provoking = (v9x_u8)tnl->provoking;

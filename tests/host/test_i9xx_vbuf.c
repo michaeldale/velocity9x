@@ -87,20 +87,20 @@ static void test_packets(void)
                                  &written) == V9X_STATUS_OK);
     CHECK(written == 3ul && stream[0] == 0x7f820003ul &&
           stream[1] == 0x00040003ul && stream[2] == 0x00000005ul);
-    /* A strip unrolled: 0 1 2, then 2 1 3 (the core's swap), then 2 3 4. */
+    /* A strip unrolled: 0 1 2, then 1 3 2 (the core's swap), then 2 3 4. */
     CHECK(v9x_i9xx_build_indexed(strip, 0ul, 3ul, 1, 10ul, stream, 16ul,
                                  &written) == V9X_STATUS_OK);
     CHECK(written == 6ul && stream[0] == 0x7f820009ul);
     CHECK((stream[1] & 0xfffful) == 0ul && (stream[1] >> 16) == 1ul &&
           (stream[2] & 0xfffful) == 2ul);
-    CHECK((stream[2] >> 16) == 2ul && (stream[3] & 0xfffful) == 1ul &&
-          (stream[3] >> 16) == 3ul);
+    CHECK((stream[2] >> 16) == 1ul && (stream[3] & 0xfffful) == 3ul &&
+          (stream[3] >> 16) == 2ul);
     CHECK((stream[4] & 0xfffful) == 2ul && (stream[4] >> 16) == 3ul &&
           stream[5] == 4ul);
     /* A strip's piece keeps the parity of the whole strip. */
     CHECK(v9x_i9xx_build_indexed(strip, 1ul, 1ul, 1, 10ul, stream, 16ul,
                                  &written) == V9X_STATUS_OK);
-    CHECK(stream[1] == 0x00010002ul && stream[2] == 3ul);
+    CHECK(stream[1] == 0x00030001ul && stream[2] == 2ul);
 
     CHECK(v9x_i9xx_build_indexed(list, 0ul, 0ul, 0, 0ul, stream, 16ul,
                                  &written) != V9X_STATUS_OK);
@@ -484,11 +484,11 @@ static void test_forms(void)
                     v9x_u32 at = first + n;
                     v9x_u32 want[3];
 
-                    want[0] = form == V9X_I9XX_VBUF_FAN ? 0ul
-                            : (at & 1ul) != 0ul ? at + 1ul : at;
-                    want[1] = form == V9X_I9XX_VBUF_FAN ? at + 1ul
-                            : (at & 1ul) != 0ul ? at : at + 1ul;
-                    want[2] = at + 2ul;
+                    want[0] = form == V9X_I9XX_VBUF_FAN ? at + 1ul : at;
+                    want[1] = form == V9X_I9XX_VBUF_FAN ||
+                              (at & 1ul) != 0ul ? at + 2ul : at + 1ul;
+                    want[2] = form == V9X_I9XX_VBUF_FAN ? 0ul
+                            : (at & 1ul) != 0ul ? at + 1ul : at + 2ul;
                     for (k = 0ul; k < 3ul; ++k) {
                         v9x_u32 corner = 3ul * n + k;
                         v9x_u32 got = (stream[1ul + corner / 2ul] >>

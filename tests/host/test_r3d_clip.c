@@ -362,6 +362,7 @@ static void clip_list_setup(V9X_R3D_LIST *list, CLIP_SINK *sink,
     list->stats = 0;
     list->pixel_offset = 0.0f;
     list->clip_rect = 0;
+    list->flat = 0ul;
 }
 
 static void clip_fill_inside(V9X_R3D_VERTEX *v, unsigned int triangles)
@@ -566,6 +567,66 @@ static void test_list_pixel_offset(void)
     sink.cull_mask = 1ul << 2;
     CLCHECK(v9x_r3d_draw_list(&list, v, 4ul) == 1);
     CLCHECK(sink.captured_triangles == 4ul);
+}
+
+/*
+ * Flat shading: every triangle, whole or cut, one diffuse and one specular
+ * colour, its first vertex's; the specular alpha (the fog factor) each
+ * vertex's own; the caller's vertices not written.
+ */
+static void test_list_flat(void)
+{
+    V9X_R3D_VERTEX v[6];
+    V9X_R3D_VERTEX staging[24];
+    V9X_R3D_LIST list;
+    CLIP_SINK sink;
+    float wide[3u * V9X_R3D_SHADER_FLOATS];
+    v9x_u32 i;
+    int one = 1;
+
+    v[0] = clip_vertex(10.0f, 10.0f, 1.0f, 0xffdc2828, 0.0f, 0.0f);
+    v[1] = clip_vertex(50.0f, 10.0f, 1.0f, 0x8028c828, 1.0f, 0.0f);
+    v[2] = clip_vertex(10.0f, 50.0f, 1.0f, 0xff2828dc, 0.0f, 1.0f);
+    /* The first vertex off the target: the cut's corners are all new. */
+    v[3] = clip_vertex(680.0f, 100.0f, 1.0f, 0xff102030, 0.0f, 0.0f);
+    v[4] = clip_vertex(600.0f, 180.0f, 1.0f, 0xffffffff, 1.0f, 0.0f);
+    v[5] = clip_vertex(600.0f, 100.0f, 1.0f, 0xff000000, 0.0f, 1.0f);
+    for (i = 0ul; i < 6ul; ++i) {
+        v[i].specular = 0x10ul * (i + 1ul) << 24 | (0x010101ul * i);
+    }
+    clip_list_setup(&list, &sink, v, 1ul);
+    list.staging = staging;
+    list.staging_triangles = 8ul;
+    list.flat = 1ul;
+    CLCHECK(v9x_r3d_draw_list(&list, v, 2ul) == 1);
+    CLCHECK(sink.captured_triangles >= 3ul);
+    for (i = 0ul; i < 3ul; ++i) {
+        CLCHECK(sink.captured[i].color == 0xffdc2828ul);
+        CLCHECK(sink.captured[i].specular == 0x10ul * (i + 1ul) << 24);
+    }
+    for (i = 3ul; i < sink.captured_triangles * 3ul; ++i) {
+        if (sink.captured[i].color != 0xff102030ul ||
+            (sink.captured[i].specular & 0xfffffful) != 0x030303ul) {
+            one = 0;
+        }
+    }
+    CLCHECK(one);
+    CLCHECK(v[1].color == 0x8028c828ul && v[4].specular == 0x50040404ul);
+
+    /* The wide form: floats 4 to 10, and nothing else. */
+    for (i = 0ul; i < 3ul * V9X_R3D_SHADER_FLOATS; ++i) {
+        wide[i] = (float)i;
+    }
+    v9x_r3d_flat_wide(wide, V9X_R3D_SHADER_FLOATS);
+    for (i = 0ul; i < V9X_R3D_SHADER_FLOATS; ++i) {
+        int copied = i >= 4ul && i <= 10ul;
+
+        CLCHECK(wide[i] == (float)i);
+        CLCHECK(wide[V9X_R3D_SHADER_FLOATS + i] ==
+                (float)(copied ? i : V9X_R3D_SHADER_FLOATS + i));
+        CLCHECK(wide[2ul * V9X_R3D_SHADER_FLOATS + i] ==
+                (float)(copied ? i : 2ul * V9X_R3D_SHADER_FLOATS + i));
+    }
 }
 
 static void test_list_merge_alternating_culls(void)
@@ -1075,6 +1136,7 @@ unsigned int v9x_run_r3d_clip_tests(void)
     test_list_culled_ends_run_and_is_not_sent();
     test_list_refusals();
     test_list_counts_guard_refusal();
+    test_list_flat();
     test_list_merge_alternating_culls();
     test_list_pixel_offset();
     test_list_merge_clipped_middle_order();

@@ -78,7 +78,7 @@ static v9x_u32 v9x_d3d_cut_triangles(const V9X_D3D_CUT *cut)
 }
 
 /* Triangle n's vertices, as the core's walker makes them: a strip's odd
- * triangles with their first two swapped, a fan about vertex 0. */
+ * triangles with their last two swapped, a fan's hub last. */
 static void v9x_d3d_cut_corners(const V9X_D3D_CUT *cut, v9x_u32 n,
                                 v9x_u32 corner[3])
 {
@@ -87,15 +87,16 @@ static void v9x_d3d_cut_corners(const V9X_D3D_CUT *cut, v9x_u32 n,
     if (cut->primitive == V9X_D3DPT_TRIANGLELIST) {
         corner[0] = 3ul * n;
         corner[1] = 3ul * n + 1ul;
+        corner[2] = 3ul * n + 2ul;
     } else if (cut->primitive == V9X_D3DPT_TRIANGLESTRIP) {
-        corner[0] = n + (n & 1ul);
-        corner[1] = n + 1ul - (n & 1ul);
+        corner[0] = n;
+        corner[1] = n + 1ul + (n & 1ul);
+        corner[2] = n + 2ul - (n & 1ul);
     } else {
-        corner[0] = 0ul;
-        corner[1] = n + 1ul;
+        corner[0] = n + 1ul;
+        corner[1] = n + 2ul;
+        corner[2] = 0ul;
     }
-    corner[2] = cut->primitive == V9X_D3DPT_TRIANGLELIST ? 3ul * n + 2ul
-                                                         : n + 2ul;
     if (cut->indices != 0) {
         for (k = 0ul; k < 3ul; ++k) {
             corner[k] = cut->indices[corner[k]];

@@ -72,6 +72,8 @@
  *   T13 volume: a list, an indexed list and a strip at DirectX 5's 1024
  *      vertices a call, 48 times each, and T12's two stages over 340
  *      triangles a call: the centres drawn and nothing stray in the band.
+ *   T25 flat shading with four colours to a quad, by list, indexed list,
+ *      strip, indexed strip, fan and indexed fan (d32_flat).
  *   T14 a second copy of this program (/child) that draws, flips and exits
  *      inside a scene without releasing anything; then this one sets the
  *      mode again and draws T1's triangle.
@@ -172,6 +174,7 @@
 #define DDPF_RGB 0x00000040ul
 #define DDPF_ALPHAPIXELS 0x00000001ul
 #define D3DTEX2_GET_HANDLE 3
+#define D3DSHADE_FLAT 1ul
 #define D3DSHADE_GOURAUD 2ul
 #define D3DCULL_NONE 1ul
 #define D3DCULL_CW 2ul
@@ -2756,6 +2759,7 @@ static DWORD d32_two_stage_volume(D32_OBJECT *device3, D32_OBJECT *back)
 #define D3DDEV7_BEGIN_STATE_BLOCK 22
 #define D3DDEV7_END_STATE_BLOCK 23
 #define D3DDEV7_DRAW_PRIMITIVE 25
+#define D3DDEV7_DRAW_INDEXED_PRIMITIVE 26
 #define D3DDEV7_SET_TEXTURE 35
 #define D3DDEV7_SET_TEXTURE_STAGE_STATE 37
 #define D3DDEV7_APPLY_STATE_BLOCK 39
@@ -2806,6 +2810,9 @@ typedef HRESULT (WINAPI *d32_transform7_fn)(D32_OBJECT *, DWORD, float *);
 typedef HRESULT (WINAPI *d32_viewport7_fn)(D32_OBJECT *, D32_VIEWPORT7 *);
 typedef HRESULT (WINAPI *d32_draw7_fn)(D32_OBJECT *, DWORD, DWORD, void *,
                                        DWORD, DWORD);
+typedef HRESULT (WINAPI *d32_draw_indexed7_fn)(D32_OBJECT *, DWORD, DWORD,
+                                               void *, DWORD, WORD *, DWORD,
+                                               DWORD);
 typedef HRESULT (WINAPI *d32_end_block7_fn)(D32_OBJECT *, DWORD *);
 typedef HRESULT (WINAPI *d32_block7_fn)(D32_OBJECT *, DWORD);
 typedef HRESULT (WINAPI *d32_lock7_fn)(D32_OBJECT *, RECT *, DWORD *, DWORD,
@@ -3865,6 +3872,270 @@ release:
             ((d32_release_fn)target[d]->vtbl[COM_RELEASE])(target[d]);
         }
     }
+    if (d3d7 != 0) {
+        ((d32_release_fn)d3d7->vtbl[COM_RELEASE])(d3d7);
+    }
+    if (ddraw7 != 0) {
+        ((d32_release_fn)ddraw7->vtbl[COM_RELEASE])(ddraw7);
+    }
+    return failures;
+}
+
+/*
+ * T25: D3DSHADE_FLAT where a triangle's vertices differ in colour, which
+ * T1, T4 and T14 cannot see. One quad to a shape, its corners red, green,
+ * blue and yellow, on the HAL device and the T&L one (which skips when
+ * there is none). Direct3D gives a list's triangle its first vertex's
+ * colour, a strip's triangle i vertex i's and a fan's vertex i + 1's.
+ * Each triangle is read near its own first corner and near another, so a
+ * Gouraud blend misses at both. Untransformed vertices under identity
+ * matrices, lighting off, no cull.
+ */
+#define D32_T25_SHAPES 6ul
+#define D32_T25_HALF 32ul
+#define D32_T25_TOLERANCE 12ul
+
+typedef struct d32_t25_shape {
+    const char *name;
+    DWORD type;
+    DWORD indexed;
+    DWORD fan;          /* corners round the quad, not in two rows */
+    DWORD want[2];      /* the corner each triangle takes its colour from */
+} D32_T25_SHAPE;
+
+static const D32_T25_SHAPE d32_t25_shapes[D32_T25_SHAPES] = {
+    { "List", D3DPT_TRIANGLELIST, 0ul, 0ul, { 0ul, 3ul } },
+    { "IndexedList", D3DPT_TRIANGLELIST, 1ul, 0ul, { 0ul, 3ul } },
+    { "Strip", D3DPT_TRIANGLESTRIP, 0ul, 0ul, { 0ul, 1ul } },
+    { "IndexedStrip", D3DPT_TRIANGLESTRIP, 1ul, 0ul, { 0ul, 1ul } },
+    { "Fan", D3DPT_TRIANGLEFAN, 0ul, 1ul, { 1ul, 2ul } },
+    { "IndexedFan", D3DPT_TRIANGLEFAN, 1ul, 1ul, { 1ul, 2ul } }
+};
+
+static const DWORD d32_t25_colours[4] = {
+    0xffdc2828ul, 0xff28c828ul, 0xff2828dcul, 0xffc8c828ul
+};
+
+static DWORD d32_t25_x(DWORD shape)
+{
+    return 70ul + 100ul * shape;
+}
+
+static HRESULT d32_t25_draw(D32_OBJECT *device)
+{
+    static const WORD order[6] = { 0u, 1u, 2u, 3u, 2u, 1u };
+    static const WORD plain[4] = { 0u, 1u, 2u, 3u };
+    float identity[16];
+    D32_XYZ_DIFFUSE corner[4];
+    D32_XYZ_DIFFUSE list[6];
+    WORD words[6];
+    D32_VIEWPORT7 view;
+    DWORD shape;
+    DWORD i;
+    HRESULT hr;
+    HRESULT worst = 0;
+
+    view.dwX = 0ul;
+    view.dwY = 0ul;
+    view.dwWidth = D32_WIDTH;
+    view.dwHeight = D32_HEIGHT;
+    view.dvMinZ = 0.0f;
+    view.dvMaxZ = 1.0f;
+    ((d32_viewport7_fn)device->vtbl[D3DDEV7_SET_VIEWPORT])(device, &view);
+    for (i = 0ul; i < 16ul; ++i) {
+        identity[i] = i % 5ul == 0ul ? 1.0f : 0.0f;
+    }
+    for (i = D32_D3DTS_WORLD; i <= D32_D3DTS_PROJECTION; ++i) {
+        ((d32_transform7_fn)device->vtbl[D3DDEV7_SET_TRANSFORM])(device, i,
+                                                                identity);
+    }
+    d32_render_state7(device, D3DRENDERSTATE_ZENABLE, 0ul);
+    d32_render_state7(device, D3DRENDERSTATE_CULLMODE, D3DCULL_NONE);
+    d32_render_state7(device, D3DRENDERSTATE_DITHERENABLE, 0ul);
+    d32_render_state7(device, D3DRENDERSTATE_SHADEMODE, D3DSHADE_FLAT);
+    d32_render_state7(device, D32_D3DRENDERSTATE_LIGHTING, 0ul);
+    d32_render_state7(device, D32_RS_FOGENABLE, 0ul);
+    d32_render_state7(device, D32_RS_SPECULARENABLE, 0ul);
+    ((d32_set_texture_fn)device->vtbl[D3DDEV7_SET_TEXTURE])(device, 0ul, 0);
+
+    hr = ((d32_scene_fn)device->vtbl[D3DDEV7_BEGIN_SCENE])(device);
+    if (hr != 0) {
+        return hr;
+    }
+    for (shape = 0ul; shape < D32_T25_SHAPES; ++shape) {
+        const D32_T25_SHAPE *s = &d32_t25_shapes[shape];
+        int is_list = s->type == D3DPT_TRIANGLELIST;
+
+        /* Corners 0 top left, 1 top right, then 2 bottom left and 3 bottom
+         * right, or for a fan the other way about. */
+        for (i = 0ul; i < 4ul; ++i) {
+            int right = s->fan != 0ul ? i == 1ul || i == 2ul
+                                      : (i & 1ul) != 0ul;
+            long x = (long)d32_t25_x(shape) +
+                     (right ? (long)D32_T25_HALF : -(long)D32_T25_HALF);
+            long y = 240l + (i >= 2ul ? (long)D32_T25_HALF
+                                      : -(long)D32_T25_HALF);
+
+            corner[i].x = (float)x / 320.0f - 1.0f;
+            corner[i].y = 1.0f - (float)y / 240.0f;
+            corner[i].z = 0.5f;
+            corner[i].color = d32_t25_colours[i];
+        }
+        for (i = 0ul; i < 6ul; ++i) {
+            list[i] = corner[order[i]];
+            words[i] = is_list ? order[i] : plain[i & 3ul];
+        }
+        if (s->indexed != 0ul) {
+            hr = ((d32_draw_indexed7_fn)
+                      device->vtbl[D3DDEV7_DRAW_INDEXED_PRIMITIVE])(
+                device, s->type, D32_FVF_XYZ_DIFFUSE, corner, 4ul, words,
+                is_list ? 6ul : 4ul, 0ul);
+        } else {
+            hr = ((d32_draw7_fn)device->vtbl[D3DDEV7_DRAW_PRIMITIVE])(
+                device, s->type, D32_FVF_XYZ_DIFFUSE,
+                is_list ? list : corner, is_list ? 6ul : 4ul, 0ul);
+        }
+        if (hr != 0) {
+            worst = hr;
+        }
+    }
+    ((d32_scene_fn)device->vtbl[D3DDEV7_END_SCENE])(device);
+    return worst;
+}
+
+/* The pixels of one shape's two triangles; the count that miss. */
+static DWORD d32_t25_judge(const D32_SURFACE_DESC *desc, DWORD shape,
+                           const char *device_name)
+{
+    /* Two points inside each triangle, in eighths of the quad, x and y:
+     * for two rows (cut from bottom left to top right) and for the fan
+     * (cut from top left to bottom right). */
+    static const BYTE points[2][2][2][2] = {
+        { { { 1u, 1u }, { 5u, 1u } }, { { 7u, 7u }, { 3u, 7u } } },
+        { { { 7u, 1u }, { 3u, 1u } }, { { 1u, 7u }, { 5u, 7u } } }
+    };
+    const D32_T25_SHAPE *s = &d32_t25_shapes[shape];
+    DWORD failures = 0ul;
+    DWORD t;
+    DWORD p;
+    char key[48];
+    char value[64];
+
+    for (t = 0ul; t < 2ul; ++t) {
+        DWORD want = d32_t25_colours[s->want[t]] & 0x00fffffful;
+        DWORD got[2];
+        DWORD off = 0ul;
+
+        for (p = 0ul; p < 2ul; ++p) {
+            const BYTE *at = points[s->fan][t][p];
+            DWORD x = d32_t25_x(shape) - D32_T25_HALF +
+                      (DWORD)at[0] * (D32_T25_HALF / 4ul);
+            DWORD y = 240ul - D32_T25_HALF +
+                      (DWORD)at[1] * (D32_T25_HALF / 4ul);
+            DWORD k;
+
+            got[p] = d32_pixel(desc, x, y);
+            for (k = 0ul; k < 3ul; ++k) {
+                if (d32_difference(d32_channel(got[p], d32_masks[k]),
+                                   (want >> (16ul - 8ul * k)) & 0xfful) >
+                    D32_T25_TOLERANCE) {
+                    off = 1ul;
+                }
+            }
+        }
+        wsprintfA(key, "T25%s%s%lu", device_name, s->name, t);
+        wsprintfA(value, "want %06lX raw %06lX %06lX %s", want, got[0],
+                  got[1], off == 0ul ? "ok" : "off");
+        d32_line(key, value);
+        failures += off;
+    }
+    return failures;
+}
+
+static DWORD d32_flat(void)
+{
+    D32_OBJECT *ddraw7 = 0;
+    D32_OBJECT *d3d7 = 0;
+    DWORD desc2[D32_DESC2_DWORDS];
+    d32_create_ex_fn create_ex;
+    DWORD failures = 0ul;
+    DWORD d;
+    DWORD shape;
+    HRESULT hr;
+
+    d32_line("Stage", "10i-t25-flat");
+    create_ex = (d32_create_ex_fn)GetProcAddress(
+        GetModuleHandleA("DDRAW.DLL"), "DirectDrawCreateEx");
+    hr = create_ex != 0 ? create_ex(0, (void **)&ddraw7, &d32_iid_ddraw7, 0)
+                        : (HRESULT)0x80004002ul;
+    if (hr == 0) {
+        hr = ((d32_cooperate_fn)ddraw7->vtbl[DD7_SET_COOPERATIVE_LEVEL])(
+            ddraw7, 0, D32_DDSCL_NORMAL);
+    }
+    if (hr == 0) {
+        hr = ((d32_query_fn)ddraw7->vtbl[COM_QUERY_INTERFACE])(
+            ddraw7, &d32_iid_d3d7, (void **)&d3d7);
+    }
+    if (hr != 0) {
+        d32_line("T25Result", "SKIPPED-NO-D3D7");
+        goto release;
+    }
+    for (d = 0ul; d < 2ul; ++d) {
+        const char *name = d == 0ul ? "Hal" : "Tnl";
+        D32_OBJECT *target = 0;
+        D32_OBJECT *device = 0;
+
+        d32_zero(desc2, sizeof(desc2));
+        desc2[0] = sizeof(desc2);
+        desc2[1] = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+        desc2[2] = D32_HEIGHT;
+        desc2[3] = D32_WIDTH;
+        desc2[D32_DESC2_CAPS] = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE |
+                                DDSCAPS_VIDEOMEMORY;
+        hr = ((d32_create_surface7_fn)ddraw7->vtbl[DD7_CREATE_SURFACE])(
+            ddraw7, desc2, &target, 0);
+        if (hr == 0) {
+            hr = ((d32_create_device7_fn)d3d7->vtbl[D3D7_CREATE_DEVICE])(
+                d3d7, d == 0ul ? &d32_iid_d3d_hal : &d32_iid_d3d_tnl_hal,
+                target, &device);
+        }
+        d32_hx(d == 0ul ? "T25HalDeviceHr" : "T25TnlDeviceHr", (DWORD)hr);
+        if (hr == 0 && device != 0) {
+            ((d32_clear7_fn)device->vtbl[D3DDEV7_CLEAR])(
+                device, 0ul, 0, D32_D3DCLEAR_TARGET, 0xff000000ul, 1.0f, 0ul);
+            d32_hx(d == 0ul ? "T25HalDrawHr" : "T25TnlDrawHr",
+                   (DWORD)d32_t25_draw(device));
+            d32_zero(desc2, sizeof(desc2));
+            desc2[0] = sizeof(desc2);
+            hr = ((d32_lock7_fn)target->vtbl[DDS_LOCK])(target, 0, desc2,
+                                                       DDLOCK_WAIT, 0);
+            if (hr == 0 && desc2[9] != 0ul) {
+                D32_SURFACE_DESC desc;
+
+                d32_zero(&desc, sizeof(desc));
+                desc.lPitch = (LONG)desc2[4];
+                desc.lpSurface = (void *)desc2[9];
+                for (shape = 0ul; shape < D32_T25_SHAPES; ++shape) {
+                    failures += d32_t25_judge(&desc, shape, name);
+                }
+                ((d32_unlock7_fn)target->vtbl[DDS_UNLOCK])(target, 0);
+            } else {
+                d32_hx("T25LockHr", (DWORD)hr);
+                ++failures;
+            }
+        } else if (d == 0ul) {
+            ++failures;
+        }
+        if (device != 0) {
+            ((d32_release_fn)device->vtbl[COM_RELEASE])(device);
+        }
+        if (target != 0) {
+            ((d32_release_fn)target->vtbl[COM_RELEASE])(target);
+        }
+    }
+    d32_line("T25Result", failures == 0ul ? "PASS" : "FAIL");
+
+release:
     if (d3d7 != 0) {
         ((d32_release_fn)d3d7->vtbl[COM_RELEASE])(d3d7);
     }
@@ -8712,6 +8983,7 @@ void WINAPI V9xD3d32ProbeEntry(void)
     failures += d32_dx7(ddraw, back);
     failures += d32_stencil();
     failures += d32_tnl();
+    failures += d32_flat();
     d32_d3d89();
     if (offscreen != 0) {
         ((d32_release_fn)offscreen->vtbl[COM_RELEASE])(offscreen);

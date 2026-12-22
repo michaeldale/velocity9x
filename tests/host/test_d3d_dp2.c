@@ -312,12 +312,14 @@ unsigned int v9x_run_d3d_dp2_tests(void)
     CHECK(c.state_count == 2ul && c.stage_count == 1ul);
     hold_take = -1;
 
-    /* A strip swaps every odd triangle's first two vertices. */
+    /* A strip swaps every odd triangle's last two vertices: one winding,
+     * and triangle i still starts at vertex i, whose colour flat shading
+     * takes. */
     memset(&c, 0, sizeof(c)); used = 0ul;
     command(V9X_DP2OP_TRIANGLESTRIP, 3ul); put16(0ul);
     walk(&c, &r);
     CHECK(r.status == V9X_DP2_OK && c.tri_count == 3ul);
-    CHECK(tri_is(&c, 0, 0, 1, 2) && tri_is(&c, 1, 2, 1, 3) &&
+    CHECK(tri_is(&c, 0, 0, 1, 2) && tri_is(&c, 1, 1, 3, 2) &&
           tri_is(&c, 2, 2, 3, 4));
 
     /* An indexed strip is its start vertex (the DDK's D3DHAL_DP2STARTVERTEX,
@@ -334,19 +336,21 @@ unsigned int v9x_run_d3d_dp2_tests(void)
     walk(&c, &r);
     CHECK(r.status == V9X_DP2_OK && r.records == 3ul);
     CHECK(c.tri_count == 3ul && tri_is(&c, 0, 5, 6, 7) &&
-          tri_is(&c, 1, 7, 6, 8) && tri_is(&c, 2, 1, 2, 3));
+          tri_is(&c, 1, 6, 8, 7) && tri_is(&c, 2, 1, 2, 3));
     CHECK(c.state_count == 1ul && c.states[0][0] == 9ul &&
           c.states[0][1] == 2ul);
 
-    /* Fans, indexed and not, keep the first vertex as every apex; an
-     * indexed fan's indices are relative to its start vertex. */
+    /* Fans, indexed and not, keep the first vertex as every hub, named
+     * last: flat shading gives a fan's triangle i vertex i + 1's colour.
+     * An indexed fan's indices are relative to its start vertex. (The
+     * plain fan is the sink's own, on_fan here.) */
     memset(&c, 0, sizeof(c)); used = 0ul;
     command(V9X_DP2OP_INDEXEDTRIANGLEFAN, 2ul);
     put16(1ul); put16(8ul); put16(0ul); put16(1ul); put16(2ul);
     command(V9X_DP2OP_TRIANGLEFAN, 1ul); put16(10ul);
     walk(&c, &r);
     CHECK(r.status == V9X_DP2_OK && c.tri_count == 3ul);
-    CHECK(tri_is(&c, 0, 9, 1, 2) && tri_is(&c, 1, 9, 2, 3) &&
+    CHECK(tri_is(&c, 0, 1, 2, 9) && tri_is(&c, 1, 2, 3, 9) &&
           tri_is(&c, 2, 10, 11, 12));
 
     /* The two indexed-list forms: edge flags ignored, and indices relative

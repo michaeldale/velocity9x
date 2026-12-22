@@ -764,8 +764,8 @@ struct v9x_hsw_draw {
      * rhw, diffuse and specular B8G8R8A8, tu tv) fetched as they are, as
      * E's four attributes with tu tv twice; attributes must be
      * V9X_HSW_SHADE_ATTRIBUTES. vertex_count: a TRILIST of that many (a
-     * multiple of 3; 0 means 3). flat: diffuse and specular take the
-     * provoking vertex (SBE constant interpolation), Direct3D's flat
+     * multiple of 3; 0 means 3). flat: the V9X_HSW_DRAW_FLAT_* that take
+     * the provoking vertex (SBE constant interpolation), Direct3D's flat
      * shading. */
     v9x_u8 tl_vertices;
     v9x_u32 vertex_count;
@@ -1054,6 +1054,10 @@ v9x_status v9x_intel_hsw_surface_3d(v9x_u32 out[8], v9x_u16 format,
  * (d3d_hsw.c), which holds the draw's own 212 and 15 more
  * (test_vs_segments_fit). The slot's 2 KB batch area held 7. */
 #define V9X_HSW_VS_SEGMENTS_MAX 15u
+
+/* struct v9x_hsw_draw flat: which colours take the provoking vertex. */
+#define V9X_HSW_DRAW_FLAT_DIFFUSE  ((v9x_u8)1u)
+#define V9X_HSW_DRAW_FLAT_SPECULAR ((v9x_u8)2u)
 
 /* struct v9x_hsw_draw cull: which screen-space winding is discarded. */
 #define V9X_HSW_DRAW_CULL_NONE ((v9x_u8)0u)

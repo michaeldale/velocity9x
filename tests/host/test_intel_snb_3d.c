@@ -625,7 +625,7 @@ static void test_draw_workload(void)
     draw.stencil_buffer = 0ul;
     draw.stencil_pitch = 0ul;
     draw.stencil_write = 0u;
-    draw.flat = 1u;
+    draw.flat = V9X_HSW_DRAW_FLAT_DIFFUSE | V9X_HSW_DRAW_FLAT_SPECULAR;
     draw.depth_buffer = 0x00800000ul;
     draw.depth_test = V9X_HSW_SHADE_DS_LEQUAL;
     draw.depth_format = V9X_HSW_DEPTH_D16_UNORM;

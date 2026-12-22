@@ -509,6 +509,18 @@ int v9x_r3d_depth_inside_wide(const float *vertices, v9x_u32 count,
 int v9x_r3d_clip_depth_wide(const float *triangle, v9x_u32 floats,
                             float *scratch, float *result);
 
+/*
+ * D3DSHADE_FLAT for engines that interpolate: the first vertex's diffuse,
+ * and its specular's red, green and blue, into the other two. The specular
+ * alpha is the fog factor, which Direct3D interpolates under flat shading
+ * too (the D3DSHADEMODE reference), so it stays each vertex's own. Before
+ * any cut, so a cut triangle keeps its colour. The wide form is for
+ * d3d_ps.h's and d3d_ps9.h's vertices, of floats floats: diffuse at 4,
+ * specular at 8.
+ */
+void v9x_r3d_flat_triangle(V9X_R3D_VERTEX *triangle);
+void v9x_r3d_flat_wide(float *triangle, v9x_u32 floats);
+
 typedef struct v9x_r3d_shader {
     const V9X_PS11_PROGRAM *program;
     v9x_u32 serial;
@@ -655,6 +667,9 @@ typedef struct v9x_r3d_list {
      * Null: the target, [0, width] x [0, height], as before.
      */
     const V9X_R3D_RECT *clip_rect;
+    /* Nonzero: flat shading, each triangle under v9x_r3d_flat_triangle in
+     * a copy before the clip. Needs staging, as pixel_offset does. */
+    v9x_u32 flat;
 } V9X_R3D_LIST;
 
 /*

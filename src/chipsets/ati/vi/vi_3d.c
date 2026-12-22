@@ -206,6 +206,8 @@ static v9x_u32 v9x_vi_3d_guard_band(v9x_u32 scale_bits, v9x_u32 offset_bits)
  * SPI_PS_IN_CONTROL NUM_INTERP at 5:0; SPI_PS_INPUT_CNTL_n OFFSET at 5:0,
  * the VS parameter PS input n reads. */
 #define VI_VS_EXPORT_COUNT(n)       ((v9x_u32)(n) << 1)
+/* SPI_PS_INPUT_CNTL_n FLAT_SHADE (Mesa's sid.h, S_028644_FLAT_SHADE). */
+#define VI_PS_INPUT_FLAT            0x00000400ul
 #define VI_RECT_PARAMS              1ul
 /* Colour, (tu, tv) and specular (vi_shader.h). */
 #define VI_TL_PARAMS                3ul
@@ -1657,6 +1659,7 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
     v9x_u32 format;
     int two_sided;
     v9x_u32 culled;
+    v9x_u32 index;
 
     if (draw == 0) {
         return V9X_STATUS_INVALID_ARGUMENT;
@@ -1812,6 +1815,10 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
             v9x_vi_context1(stream, VI_SPI_BARYC_CNTL,
                             VI_BARYC_FRONT_FACE_ALL_BITS);
         }
+    }
+    for (index = 0ul; index < draw->flat_params; ++index) {
+        v9x_vi_context1(stream, VI_SPI_PS_INPUT_CNTL_0 + index,
+                        index | VI_PS_INPUT_FLAT);
     }
     /* The polygon offset (Direct3D's depth bias), front and back alike;
      * CLAMP 0, no clamp. PA_SU_SC_MODE_CNTL again with its enables and

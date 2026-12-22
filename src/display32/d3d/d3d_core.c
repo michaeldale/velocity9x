@@ -2225,12 +2225,13 @@ static int v9x_d3d_pool_cut(const V9X_D3D_ENGINE_OPS *ops,
 
 /*
  * Whether every vertex of pool has one colour and one specular. A flat
- * triangle takes both from its first vertex (v9x_d3d_apply_flat_shading),
- * which vertices shared between triangles cannot say, so the engines
- * decline flat indexed calls. With one colour throughout there is nothing
- * to choose: flat and Gouraud draw the same. Half-Life draws its world so,
- * and 815,302 of its calls went the long way on the GMA 950. Specular
- * whole, as its alpha is the fog factor and flat shading copies that too.
+ * triangle takes both from its first vertex (v9x_r3d_flat_triangle),
+ * which vertices shared between triangles cannot say, so flat indexed
+ * calls are declined (v9x_d3d_draw_indexed_whole). With one colour
+ * throughout there is nothing to choose: flat and Gouraud draw the same.
+ * Half-Life draws its world so, and 815,302 of its calls went the long way
+ * on the GMA 950. The specular alpha, the fog factor, is interpolated
+ * under both, so it may differ.
  */
 static int v9x_d3d_pool_one_colour(const V9X_R3D_VERTEX *pool,
                                    DWORD vertex_count)
@@ -2240,7 +2241,8 @@ static int v9x_d3d_pool_one_colour(const V9X_R3D_VERTEX *pool,
 
     for (index = 1ul; index < vertex_count; ++index) {
         if (vertex[index].color != vertex[0].color ||
-            vertex[index].specular != vertex[0].specular) {
+            ((vertex[index].specular ^ vertex[0].specular) &
+             0x00fffffful) != 0ul) {
             return 0;
         }
     }
@@ -2276,8 +2278,16 @@ static int v9x_d3d_draw_indexed_whole(
         return -1;
     }
     v9x_d3d_describe_draw(ops, context, &draw);
-    if (draw.shade_mode == V9X_R3D_SHADE_FLAT &&
-        v9x_d3d_pool_one_colour(pool, vertex_count)) {
+    /* Declined here for every engine: some interpolate a flat call, and
+     * one with a flat control of its own may take another vertex of a
+     * strip. The list path copies each triangle's colour. */
+    if (draw.shade_mode == V9X_R3D_SHADE_FLAT) {
+        if (!v9x_d3d_pool_one_colour(pool, vertex_count)) {
+            ++v9x_hal->d3d_diagnostics.indexed_decline[
+                V9X_D3D_INDEXED_DECLINE_STATE];
+            ++v9x_hal->d3d_diagnostics.indexed_engine_declined;
+            return -1;
+        }
         draw.shade_mode = V9X_R3D_SHADE_GOURAUD;
     }
     /* Stage 1's pairs, one per pool vertex (limits indexed_two_units): a
@@ -2949,10 +2959,19 @@ static int v9x_d3d_points_sized(const V9X_D3D_CONTEXT *context)
 
 /* Whether its pre-transformed triangles are cut to 0 <= z <= 1: claimed
  * CLIPTLVERTS, the runtime leaves that to the driver while D3DRS_CLIPPING
- * is on, and draws z outside the range otherwise (measured, as above). */
+ * is on, and draws z outside the range otherwise (measured, as above).
+ * DirectX 8's runtime tells programs so whatever the driver claims, and
+ * makes no cut itself (docs\issues\2026-12-23-dx8-pretransformed-depth-
+ * not-cut.md), so every DirectX 8 context is cut. */
 static int v9x_d3d_depth_clipped(const V9X_D3D_CONTEXT *context)
 {
-    return context->clipping != 0ul && v9x_d3d_points_sized(context);
+    if (context->clipping == 0ul) {
+        return 0;
+    }
+    if (context->ddi8 != 0ul && context->ddi9 == 0ul) {
+        return 1;
+    }
+    return v9x_d3d_points_sized(context);
 }
 
 static float v9x_d3d_bits_float(DWORD bits)
@@ -3110,6 +3129,7 @@ static int v9x_d3d_draw_list(const V9X_D3D_ENGINE_OPS *ops,
     /* Onto the engine's pixel centres, in the staging (v9x_d3d_centre). */
     list.pixel_offset = v9x_d3d_centre_offset(ops);
     list.clip_rect = v9x_d3d_viewport_rect(context, &viewport);
+    list.flat = context->shade_mode == V9X_D3DSHADE_FLAT ? 1ul : 0ul;
     v9x_d3d_zcensus_vertices_of(vertices, triangle_count * 3ul);
     ok = v9x_r3d_draw_list(&list, (const V9X_R3D_VERTEX *)vertices,
                            triangle_count);
@@ -4995,7 +5015,8 @@ static BYTE v9x_d3d_fog_byte(BYTE color, BYTE fog, BYTE factor)
 }
 
 /*
- * Flat shading, done here for every engine.
+ * Flat shading for RenderPrimitive, done here for every engine. The other
+ * entry points' triangles take v9x_r3d_flat_triangle and _flat_wide.
  *
  * Direct3D defines D3DSHADE_FLAT as the FIRST vertex's colour across the
  * triangle. Neither engine's flat-shade control is programmed - the Intel
@@ -5498,8 +5519,8 @@ static DWORD v9x_d3d_draw_one_primitive_body(
          * one refused and none drawn - the "missing polygons" the issue
          * reported. Both go through the record run DrawPrimitives uses for
          * its fans, so the engines see the same batches; a strip's odd
-         * triangles swap their first two vertices, as the indexed strips
-         * do, so culling sees one winding.
+         * triangles swap their last two vertices, as the indexed strips
+         * do, so culling sees one winding and flat shading vertex i.
          */
         const V9X_R3D_VERTEX *vertices =
             (const V9X_R3D_VERTEX *)data->lpvVertices;
@@ -5531,9 +5552,9 @@ static DWORD v9x_d3d_draw_one_primitive_body(
             for (i = 0ul; i < triangles && ok; ++i) {
                 V9X_R3D_VERTEX triangle[3];
 
-                triangle[0] = vertices[(i & 1ul) != 0ul ? i + 1ul : i];
-                triangle[1] = vertices[(i & 1ul) != 0ul ? i : i + 1ul];
-                triangle[2] = vertices[i + 2ul];
+                triangle[0] = vertices[i];
+                triangle[1] = vertices[i + 1ul + (i & 1ul)];
+                triangle[2] = vertices[i + 2ul - (i & 1ul)];
                 ok = v9x_r3d_records_append_list(&run, triangle, 1ul) > 0;
             }
         }
@@ -5620,6 +5641,7 @@ static int v9x_d3d_draw_two_units(const V9X_D3D_ENGINE_OPS *ops,
      * 344). */
     float offset = v9x_d3d_centre_offset(ops);
     float guard = ops->limits->coordinate_limit;
+    int flat = context->shade_mode == V9X_D3DSHADE_FLAT;
     V9X_R3D_RECT viewport;
     const V9X_R3D_RECT *rect = v9x_d3d_viewport_rect(context, &viewport);
     DWORD capacity = (DWORD)v9x_d3d_batch_triangles(ops);
@@ -5644,7 +5666,7 @@ static int v9x_d3d_draw_two_units(const V9X_D3D_ENGINE_OPS *ops,
         viewport.bottom = (float)context->height;
         rect = &viewport;
     }
-    if (mode == V9X_R3D_CULL_NONE && offset == 0.0f && rect == 0) {
+    if (mode == V9X_R3D_CULL_NONE && offset == 0.0f && rect == 0 && !flat) {
         v9x_d3d_batch_uv1 = uv1;
         ok = v9x_d3d_draw_batch(ops, context,
                                 (const V9X_D3DTLVERTEX *)vertices, triangles);
@@ -5670,6 +5692,10 @@ static int v9x_d3d_draw_two_units(const V9X_D3D_ENGINE_OPS *ops,
             moved1[word] = moved[word];
             moved1[word].tu = uv1[index * 6ul + word * 2ul];
             moved1[word].tv = uv1[index * 6ul + word * 2ul + 1ul];
+        }
+        /* moved1's colours are not read. */
+        if (flat) {
+            v9x_r3d_flat_triangle(moved);
         }
         if (rect == 0 || v9x_r3d_triangle_on_rect(moved, rect)) {
             count = 3;
@@ -5778,6 +5804,7 @@ static int v9x_d3d_records_depth(V9X_D3D_LIST_SINK *sink,
     V9X_R3D_VERTEX cut[V9X_R3D_CLIP_MAX_VERTICES];
     V9X_R3D_VERTEX cut1[V9X_R3D_CLIP_MAX_VERTICES];
     V9X_R3D_VERTEX second[3];
+    V9X_R3D_VERTEX flat[3];
     DWORD kept = 0ul;
     DWORD index;
     DWORD k;
@@ -5789,6 +5816,15 @@ static int v9x_d3d_records_depth(V9X_D3D_LIST_SINK *sink,
     for (index = 0ul; index < triangles; ++index) {
         const V9X_R3D_VERTEX *triangle = vertices + index * 3ul;
 
+        /* Flat first: the cut's first corner may be a new one, with a
+         * blend of two colours. */
+        if (sink->context->shade_mode == V9X_D3DSHADE_FLAT) {
+            for (k = 0ul; k < 3ul; ++k) {
+                flat[k] = triangle[k];
+            }
+            v9x_r3d_flat_triangle(flat);
+            triangle = flat;
+        }
         count = v9x_r3d_clip_depth(triangle, cut);
         if (count > 0 && uv1 != 0) {
             for (k = 0ul; k < 3ul; ++k) {
@@ -6131,17 +6167,18 @@ static DWORD v9x_d3d_draw_primitives_body(
                     &run, (const V9X_R3D_VERTEX *)cursor,
                     (v9x_u32)counts->wNumVertices);
             } else if (counts->wPrimitiveType == V9X_D3DPT_TRIANGLESTRIP) {
-                /* Odd triangles swap their first two vertices, as the
-                 * indexed strips do, so culling sees one winding. */
+                /* Odd triangles swap their last two vertices, as the
+                 * indexed strips do: culling sees one winding, and flat
+                 * shading vertex t. */
                 const V9X_R3D_VERTEX *v = (const V9X_R3D_VERTEX *)cursor;
                 v9x_u32 t;
 
                 for (t = 0ul; t < record_triangles; ++t) {
                     V9X_R3D_VERTEX triangle[3];
 
-                    triangle[0] = v[(t & 1ul) != 0ul ? t + 1ul : t];
-                    triangle[1] = v[(t & 1ul) != 0ul ? t : t + 1ul];
-                    triangle[2] = v[t + 2ul];
+                    triangle[0] = v[t];
+                    triangle[1] = v[t + 1ul + (t & 1ul)];
+                    triangle[2] = v[t + 2ul - (t & 1ul)];
                     (void)v9x_r3d_records_append_list(&run, triangle, 1ul);
                 }
             } else {
@@ -6266,10 +6303,10 @@ static DWORD v9x_d3d_draw_one_indexed_primitive_body(
          * never refused a single call.
          *
          * A strip of N indices is N-2 triangles sharing edges, and its
-         * winding alternates: the odd triangle takes its first two vertices
+         * winding alternates: the odd triangle takes its last two vertices
          * swapped. The swap is what gives the whole strip one winding, which
          * the core's back-face culling depends on (v9x_d3d_triangle_culled),
-         * and the order also decides which vertex provokes for flat shading.
+         * and leaves vertex i first, the one flat shading takes.
          */
         DWORD step = data->PrimitiveType == V9X_D3DPT_TRIANGLESTRIP
                          ? 1ul : 3ul;
@@ -6294,10 +6331,10 @@ static DWORD v9x_d3d_draw_one_indexed_primitive_body(
         }
         for (index = 0ul; whole < 0 && index + 2ul < data->dwNumIndices;
              index += step) {
-            DWORD swap = step == 1ul && (index & 1ul) != 0ul;
-            DWORD first = (DWORD)data->lpwIndices[index + (swap ? 1ul : 0ul)];
-            DWORD second = (DWORD)data->lpwIndices[index + (swap ? 0ul : 1ul)];
-            DWORD third = (DWORD)data->lpwIndices[index + 2ul];
+            DWORD swap = step == 1ul ? index & 1ul : 0ul;
+            DWORD first = (DWORD)data->lpwIndices[index];
+            DWORD second = (DWORD)data->lpwIndices[index + 1ul + swap];
+            DWORD third = (DWORD)data->lpwIndices[index + 2ul - swap];
 
             if (first >= data->dwNumVertices ||
                 second >= data->dwNumVertices ||
@@ -7517,8 +7554,9 @@ static void v9x_d3d_dp2_fan(void *opaque, const v9x_u8 *first,
         v9x_u32 stride = user->tnl_layout->stride;
 
         for (done = 1ul; done + 1ul < vertices; ++done) {
-            v9x_d3d_tnl_triangle(user, first, first + done * stride,
-                                 first + (done + 1ul) * stride);
+            /* The hub last, as v9x_r3d_records_append_fan. */
+            v9x_d3d_tnl_triangle(user, first + done * stride,
+                                 first + (done + 1ul) * stride, first);
         }
         return;
     }
@@ -7754,6 +7792,10 @@ static int v9x_d3d_dp2_indexed_list(void *opaque, const v9x_u8 *first,
         }
         pool = (const V9X_R3D_VERTEX *)v9x_d3d_gather;
     }
+    if (v9x_d3d_depth_clipped(context) &&
+        !v9x_r3d_depth_inside(pool, last + 1ul)) {
+        return 0;
+    }
     if (user->run->pending != 0ul) {
         v9x_d3d_dp2_draw_run();
     }
@@ -7862,11 +7904,11 @@ static void v9x_d3d_dp2_point(void *opaque, const v9x_u8 *v)
     /* Slice 5f6: its size and sprite, and under the depth cut a point
      * outside 0 <= z <= 1 goes whole, as a point is clipped by its
      * centre. */
+    if (v9x_d3d_depth_clipped(user->context) &&
+        !v9x_r3d_depth_inside(&centre, 1ul)) {
+        return;
+    }
     if (v9x_d3d_points_sized(user->context)) {
-        if (v9x_d3d_depth_clipped(user->context) &&
-            !v9x_r3d_depth_inside(&centre, 1ul)) {
-            return;
-        }
         side = v9x_d3d_point_side(user->context, user->layout, v);
         sprite = user->context->point_sprite != 0ul;
     }
@@ -10336,8 +10378,9 @@ static void v9x_d3d_ps_take(V9X_D3D_PS_BATCH *batch, float *out)
     }
 }
 
-/* The same, cut to 0 <= z <= 1 first under the depth cut (slice 5f6),
- * each of the cut's triangles then taken at the batch's next place. */
+/* The same, flat shaded first, then cut to 0 <= z <= 1 under the depth
+ * cut (slice 5f6), each of the cut's triangles then taken at the batch's
+ * next place. */
 static void v9x_d3d_ps_add(V9X_D3D_PS_BATCH *batch, float *out)
 {
     static float tri[3u * V9X_R3D_SHADER_FLOATS];
@@ -10348,6 +10391,9 @@ static void v9x_d3d_ps_add(V9X_D3D_PS_BATCH *batch, float *out)
     int count;
     int fan;
 
+    if (batch->context->shade_mode == V9X_D3DSHADE_FLAT) {
+        v9x_r3d_flat_wide(out, V9X_R3D_SHADER_FLOATS);
+    }
     if (!v9x_d3d_depth_clipped(batch->context) ||
         v9x_r3d_depth_inside_wide(out, 3ul, V9X_R3D_SHADER_FLOATS)) {
         v9x_d3d_ps_take(batch, out);
@@ -10542,8 +10588,8 @@ static void v9x_d3d_ps_fan(void *opaque, const v9x_u8 *first,
     v9x_u32 i;
 
     for (i = 1ul; i + 1ul < vertices; ++i) {
-        v9x_d3d_ps_triangle(opaque, first, first + i * stride,
-                            first + (i + 1ul) * stride);
+        v9x_d3d_ps_triangle(opaque, first + i * stride,
+                            first + (i + 1ul) * stride, first);
     }
 }
 
@@ -10904,8 +10950,8 @@ static void v9x_d3d_ps9_take(V9X_D3D_PS9_BATCH *batch, float *out)
     }
 }
 
-/* The same, cut to 0 <= z <= 1 first under the depth cut (slice 5f6;
- * v9x_d3d_ps_add). */
+/* The same, flat shaded first, then cut to 0 <= z <= 1 under the depth
+ * cut (slice 5f6; v9x_d3d_ps_add). */
 static void v9x_d3d_ps9_add(V9X_D3D_PS9_BATCH *batch, float *out)
 {
     static float tri[3u * V9X_R3D_SHADER9_FLOATS];
@@ -10916,6 +10962,9 @@ static void v9x_d3d_ps9_add(V9X_D3D_PS9_BATCH *batch, float *out)
     int count;
     int fan;
 
+    if (batch->context->shade_mode == V9X_D3DSHADE_FLAT) {
+        v9x_r3d_flat_wide(out, V9X_R3D_SHADER9_FLOATS);
+    }
     if (!v9x_d3d_depth_clipped(batch->context) ||
         v9x_r3d_depth_inside_wide(out, 3ul, V9X_R3D_SHADER9_FLOATS)) {
         v9x_d3d_ps9_take(batch, out);
@@ -11135,8 +11184,8 @@ static void v9x_d3d_ps9_fan(void *opaque, const v9x_u8 *first,
     v9x_u32 i;
 
     for (i = 1ul; i + 1ul < vertices; ++i) {
-        v9x_d3d_ps9_triangle(opaque, first, first + i * stride,
-                             first + (i + 1ul) * stride);
+        v9x_d3d_ps9_triangle(opaque, first + i * stride,
+                             first + (i + 1ul) * stride, first);
     }
 }
 
@@ -11359,7 +11408,10 @@ static int v9x_d3d_ps9_fetch(const V9X_D3D_ENGINE_OPS *ops,
     v9x_u32 status;
     int drawn;
 
-    if (ops->draw_shader9_fetch == 0) {
+    /* Flat shading copies a colour per triangle, which vertices read where
+     * they are cannot carry: the CPU way (v9x_d3d_ps9_add). */
+    if (ops->draw_shader9_fetch == 0 ||
+        context->shade_mode == V9X_D3DSHADE_FLAT) {
         return 0;
     }
     if (batch->table_fog) {

@@ -3034,6 +3034,21 @@ static void test_tl_position_face(void)
     at = find_last_context(buffer, stream.count, 0xa205ul);
     CHECK(at != 0ul && buffer[at] == 0ul);
 
+    /* Flat shading: FLAT_SHADE (bit 10) on inputs 0 and 1 only, over the
+     * common state's offsets, which every draw writes first. */
+    at = find_last_context(buffer, stream.count, 0xa191ul);
+    CHECK(at != 0ul && buffer[at] == 0ul);
+    draw.flat_params = 2ul;
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    at = find_last_context(buffer, stream.count, 0xa191ul);
+    CHECK(at != 0ul && buffer[at] == 0x400ul);
+    at = find_last_context(buffer, stream.count, 0xa192ul);
+    CHECK(at != 0ul && buffer[at] == 0x401ul);
+    at = find_last_context(buffer, stream.count, 0xa193ul);
+    CHECK(at != 0ul && buffer[at] == 2ul);
+    draw.flat_params = 0ul;
+
     draw.ps_position = 1ul;
     v9x_vi_pm4_init(&stream, buffer, 2048ul);
     CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);

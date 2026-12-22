@@ -3186,6 +3186,10 @@ static int v9x_d3d_vi_draw_shader9_vs(const V9X_R3D_DRAW *draw,
     }
     state.cull = vs->cull;
     state.z_clip = vs->z_clip != 0ul ? 1ul : 0ul;
+    /* Flat shading: the two colours, which come first; the fog factor is a
+     * parameter of its own (vi_ps20.h). */
+    state.flat_params = draw->shade_mode == V9X_R3D_SHADE_FLAT
+                            ? V9X_VI_PS20_PARAM_TEXTURE : 0ul;
     state.no_fence = 1ul;
     synced = v9x_vi_cp_sync_due();
     state.no_cache_sync = synced ? 0ul : 1ul;

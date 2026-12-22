@@ -152,13 +152,13 @@ static void compare(v9x_u32 primitive, const v9x_u16 *indices,
             corner[1] = 3ul * n + 1ul;
             corner[2] = 3ul * n + 2ul;
         } else if (primitive == V9X_D3DPT_TRIANGLESTRIP) {
-            corner[0] = (n & 1ul) != 0ul ? n + 1ul : n;
-            corner[1] = (n & 1ul) != 0ul ? n : n + 1ul;
-            corner[2] = n + 2ul;
+            corner[0] = n;
+            corner[1] = (n & 1ul) != 0ul ? n + 2ul : n + 1ul;
+            corner[2] = (n & 1ul) != 0ul ? n + 1ul : n + 2ul;
         } else {
-            corner[0] = 0ul;
-            corner[1] = n + 1ul;
-            corner[2] = n + 2ul;
+            corner[0] = n + 1ul;
+            corner[1] = n + 2ul;
+            corner[2] = 0ul;
         }
         for (k = 0ul; k < 3ul; ++k) {
             v9x_u32 v = indices != 0 ? indices[corner[k]] : corner[k];

@@ -110,12 +110,15 @@ static int v9x_r3d_records_fan(V9X_R3D_RECORDS *run,
                 return 0;
             }
         }
+        /* The hub last: Direct3D's flat shading gives a fan's triangle the
+         * colour of its first vertex after the hub. The winding is the
+         * same. */
         at = run->pending * 3ul;
-        v9x_r3d_records_put(run, at, &vertices[0], uv1);
-        v9x_r3d_records_put(run, at + 1ul, &vertices[apex],
+        v9x_r3d_records_put(run, at, &vertices[apex],
                             uv1 != 0 ? uv1 + apex * 2ul : 0);
-        v9x_r3d_records_put(run, at + 2ul, &vertices[apex + 1ul],
+        v9x_r3d_records_put(run, at + 1ul, &vertices[apex + 1ul],
                             uv1 != 0 ? uv1 + (apex + 1ul) * 2ul : 0);
+        v9x_r3d_records_put(run, at + 2ul, &vertices[0], uv1);
         ++run->pending;
     }
     run->record_ends[run->record_count++] = run->pending;

@@ -975,7 +975,8 @@ static v9x_status v9x_snb_workload(struct v9x_hsw_batch *batch,
         v9x_intel_snb_clip_screen(batch);
         v9x_intel_snb_sf(batch, V9X_HSW_SHADE_ATTRIBUTES,
                          V9X_SNB_TL_READ_OFFSET, V9X_SNB_TL_READ_LENGTH,
-                         draw->cull, draw->flat ? V9X_SNB_TL_FLAT_MASK : 0ul);
+                         draw->cull,
+                         (v9x_u32)draw->flat & V9X_SNB_TL_FLAT_MASK);
         /* The sampler count field is in groups of four. A depth-only draw
          * still dispatches; its colour writes are masked by the blend.
          * The alpha test needs Kill Pixel as Haswell's does (hsw_3d.c). */

@@ -598,13 +598,15 @@ void v9x_dp2_walk(const V9X_DP2_STREAM *stream, const V9X_DP2_SINK *sink,
             {
                 v9x_u32 start = v9x_dp2_word(data);
 
+                /* An odd triangle's last two swap: one winding, and vertex
+                 * i, whose colour flat shading takes, stays first. */
                 for (i = 0ul; i < count; ++i) {
                     v9x_u32 swap = i & 1ul;
 
                     sink->triangle(sink->user,
-                                   v9x_dp2_vertex(stream, start + i + swap),
-                                   v9x_dp2_vertex(stream, start + i + 1ul - swap),
-                                   v9x_dp2_vertex(stream, start + i + 2ul));
+                                   v9x_dp2_vertex(stream, start + i),
+                                   v9x_dp2_vertex(stream, start + i + 1ul + swap),
+                                   v9x_dp2_vertex(stream, start + i + 2ul - swap));
                 }
             }
             result->triangles += count;
@@ -630,15 +632,15 @@ void v9x_dp2_walk(const V9X_DP2_STREAM *stream, const V9X_DP2_SINK *sink,
                 sink->triangle(
                     sink->user,
                     v9x_dp2_vertex(stream,
-                                   base + v9x_dp2_word(words +
-                                                       (i + swap) * 2ul)),
+                                   base + v9x_dp2_word(words + i * 2ul)),
                     v9x_dp2_vertex(stream,
                                    base + v9x_dp2_word(words +
-                                                       (i + 1ul - swap) *
+                                                       (i + 1ul + swap) *
                                                            2ul)),
                     v9x_dp2_vertex(stream,
                                    base + v9x_dp2_word(words +
-                                                       (i + 2ul) * 2ul)));
+                                                       (i + 2ul - swap) *
+                                                           2ul)));
             }
             result->triangles += count;
             break;
@@ -660,7 +662,9 @@ void v9x_dp2_walk(const V9X_DP2_STREAM *stream, const V9X_DP2_SINK *sink,
 
         case V9X_DP2OP_INDEXEDTRIANGLEFAN:
             /* The start vertex, then count + 2 indices relative to it, as
-             * the indexed strip above. */
+             * the indexed strip above. The hub is named last: Direct3D's
+             * fan triangle i starts at vertex i + 1, the one flat shading
+             * takes. */
             need = count != 0ul ? 2ul + (count + 2ul) * 2ul : 0ul;
             if (need > left ||
                 (count != 0ul &&
@@ -674,13 +678,13 @@ void v9x_dp2_walk(const V9X_DP2_STREAM *stream, const V9X_DP2_SINK *sink,
 
                 sink->triangle(
                     sink->user,
-                    v9x_dp2_vertex(stream, base + v9x_dp2_word(words)),
                     v9x_dp2_vertex(stream,
                                    base + v9x_dp2_word(words +
                                                        (i + 1ul) * 2ul)),
                     v9x_dp2_vertex(stream,
                                    base + v9x_dp2_word(words +
-                                                       (i + 2ul) * 2ul)));
+                                                       (i + 2ul) * 2ul)),
+                    v9x_dp2_vertex(stream, base + v9x_dp2_word(words)));
             }
             result->triangles += count;
             break;
@@ -1761,9 +1765,9 @@ v9x_u32 v9x_dp2_draw(const V9X_DP2_DRAW *draw, const V9X_DP2_SINK *sink,
             v9x_u32 swap = i & 1ul;
 
             sink->triangle(sink->user,
-                           v9x_dp2_draw_vertex(draw, i + swap),
-                           v9x_dp2_draw_vertex(draw, i + 1ul - swap),
-                           v9x_dp2_draw_vertex(draw, i + 2ul));
+                           v9x_dp2_draw_vertex(draw, i),
+                           v9x_dp2_draw_vertex(draw, i + 1ul + swap),
+                           v9x_dp2_draw_vertex(draw, i + 2ul - swap));
         }
         break;
 
@@ -1774,9 +1778,9 @@ v9x_u32 v9x_dp2_draw(const V9X_DP2_DRAW *draw, const V9X_DP2_SINK *sink,
             break;
         }
         for (i = 0ul; i < draw->count; ++i) {
-            sink->triangle(sink->user, v9x_dp2_draw_vertex(draw, 0ul),
-                           v9x_dp2_draw_vertex(draw, i + 1ul),
-                           v9x_dp2_draw_vertex(draw, i + 2ul));
+            sink->triangle(sink->user, v9x_dp2_draw_vertex(draw, i + 1ul),
+                           v9x_dp2_draw_vertex(draw, i + 2ul),
+                           v9x_dp2_draw_vertex(draw, 0ul));
         }
         break;
     }

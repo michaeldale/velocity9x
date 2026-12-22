@@ -102,18 +102,19 @@ v9x_status v9x_i9xx_build_indexed(const v9x_u16 *indices,
         v9x_u32 named[3];
 
         if (form == V9X_I9XX_VBUF_STRIP) {
-            /* The odd triangle's first two swapped, as the core's own
-             * unroll (v9x_d3d_draw_one_indexed_primitive): one winding for
-             * the whole strip, which the chip's cull reads. */
+            /* The odd triangle's last two swapped, as the core's own
+             * walker (d3d_dp2.c): one winding for the whole strip, which
+             * the chip's cull reads. */
             v9x_u32 odd = at & 1ul;
 
-            named[0] = at + odd;
-            named[1] = at + 1ul - odd;
-            named[2] = at + 2ul;
+            named[0] = at;
+            named[1] = at + 1ul + odd;
+            named[2] = at + 2ul - odd;
         } else if (form == V9X_I9XX_VBUF_FAN) {
-            named[0] = 0ul;
-            named[1] = at + 1ul;
-            named[2] = at + 2ul;
+            /* The hub last, as the walker. */
+            named[0] = at + 1ul;
+            named[1] = at + 2ul;
+            named[2] = 0ul;
         } else {
             named[0] = at * 3ul;
             named[1] = at * 3ul + 1ul;

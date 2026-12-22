@@ -316,7 +316,7 @@ typedef struct v9x_vp_wide9_plan {
  * 16-bit indices rebased to `first`, in the draw's order. A draw without
  * indices reads its vertices in order. The triangles the GPU makes from
  * them are the core walker's (v9x_dp2_draw: a strip's odd triangles with
- * their first two swapped, a fan about vertex 0), and its range checks
+ * their last two swapped, a fan's hub last), and its range checks
  * are the walker's. V9X_VP_UNSUPPORTED for points, lines, an index span
  * past 65536 vertices, or more indices than max_indices; V9X_VP_INVALID
  * for a draw the walker finds malformed.

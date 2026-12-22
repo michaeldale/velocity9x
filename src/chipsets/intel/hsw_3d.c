@@ -2315,9 +2315,9 @@ static v9x_status v9x_hsw_workload(struct v9x_hsw_batch *batch,
                 v9x_intel_hsw_sbe(batch, V9X_HSW_WIDE_ATTRIBUTES, 1u, 3u);
             }
         } else if (shade) {
-            /* Flat: diffuse and specular (attributes 0 and 1) constant. */
+            /* Flat: diffuse and specular are attributes 0 and 1. */
             v9x_intel_hsw_sbe_constant(batch, V9X_HSW_SHADE_ATTRIBUTES, 1u,
-                                       2u, draw->flat ? 3ul : 0ul);
+                                       2u, (v9x_u32)draw->flat);
         } else {
             v9x_intel_hsw_sbe(batch, 1u, 1u, 1u);
         }

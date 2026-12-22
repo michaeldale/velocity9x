@@ -1207,7 +1207,7 @@ static void test_phase_f2_tl(void)
     draw.depth_test = 0ul;
     draw.tl_vertices = 1u;
     draw.vertex_count = 12ul;
-    draw.flat = 1u;
+    draw.flat = V9X_HSW_DRAW_FLAT_DIFFUSE | V9X_HSW_DRAW_FLAT_SPECULAR;
     draw.depth_format = 0u;
     draw.depth_pitch = 0ul;
     draw.depth_only = 0u;
