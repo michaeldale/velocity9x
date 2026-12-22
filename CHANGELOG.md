@@ -41,6 +41,18 @@ build identifier so exact guest-tested binaries remain traceable.
   [issue](docs/issues/2026-12-19-cezanne-gta-sa-quits-before-menu.md)). One
   night frame before the second fix still showed the band, and its cause is
   not found.
+- **`intel-gma` package, GMA 900, 950, 3100 and 3150: Direct3D up to
+  DirectX 8 draws triangles from a vertex buffer.** A vertex shared by
+  several triangles is now sent once, and the chip discards the triangles
+  facing away. In 3DMark 2001 SE on a GMA 950 the driver's own triangle work
+  fell from 26 % of the program's processor time to 17.5 %. It needs the
+  full 32 MiB of extra texture memory, and takes 1 MiB of it; without that,
+  drawing is as before. Measured on the GMA 950 netbook only
+  ([record](docs/decisions/2026-12-22-gen3-vertex-buffer-draws-on-the-netbook.md)).
+- **Indexed Direct3D draws with flat shading and one colour go to the chip
+  whole** on the Intel GMA 900 to 3150 and the HD 4600, as smooth
+  shaded ones do. Half-Life draws most of its world so. Measured on the
+  GMA 950 only.
 - **`ati` package, Cezanne: textured Glide draws are no longer black, and
   OpenGL textures are drawn by the GPU instead of the CPU** (GitHub issue 27).
   The driver did not tell Glide and OpenGL that this chip takes textures in

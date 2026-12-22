@@ -2224,6 +2224,30 @@ static int v9x_d3d_pool_cut(const V9X_D3D_ENGINE_OPS *ops,
 }
 
 /*
+ * Whether every vertex of pool has one colour and one specular. A flat
+ * triangle takes both from its first vertex (v9x_d3d_apply_flat_shading),
+ * which vertices shared between triangles cannot say, so the engines
+ * decline flat indexed calls. With one colour throughout there is nothing
+ * to choose: flat and Gouraud draw the same. Half-Life draws its world so,
+ * and 815,302 of its calls went the long way on the GMA 950. Specular
+ * whole, as its alpha is the fog factor and flat shading copies that too.
+ */
+static int v9x_d3d_pool_one_colour(const V9X_R3D_VERTEX *pool,
+                                   DWORD vertex_count)
+{
+    const V9X_D3DTLVERTEX *vertex = (const V9X_D3DTLVERTEX *)pool;
+    DWORD index;
+
+    for (index = 1ul; index < vertex_count; ++index) {
+        if (vertex[index].color != vertex[0].color ||
+            vertex[index].specular != vertex[0].specular) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/*
  * Indexed triangles to an engine that takes indices whole: index_count
  * indices into vertex_count vertices of pool, a list or a strip. -1 when
  * it declines (the caller expands them as before), otherwise its answer.
@@ -2252,6 +2276,10 @@ static int v9x_d3d_draw_indexed_whole(
         return -1;
     }
     v9x_d3d_describe_draw(ops, context, &draw);
+    if (draw.shade_mode == V9X_R3D_SHADE_FLAT &&
+        v9x_d3d_pool_one_colour(pool, vertex_count)) {
+        draw.shade_mode = V9X_R3D_SHADE_GOURAUD;
+    }
     /* Stage 1's pairs, one per pool vertex (limits indexed_two_units): a
      * unit the engine cannot describe is the list path's to draw. */
     if (uv1 != 0) {

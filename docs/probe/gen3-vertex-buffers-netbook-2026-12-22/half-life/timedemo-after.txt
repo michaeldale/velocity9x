@@ -1,0 +1,2 @@
+394 frames 8.256 seconds 47.725 fps
+393 frames 6.503 seconds 60.434 fps
