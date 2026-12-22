@@ -5940,7 +5940,6 @@ static int v9x_d3d_i9xx_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
     copy.fog_set = entry->fog != 0ul ? entry->info.fog_set
                                      : V9X_I9XX_COPY_NO_FOG;
     copy.cut = 0ul;
-    copy.cut_z = 0ul;
     copy.z_edged = 0ul;
     copy.uv_zeroed = 0ul;
     copy.unnamed = 0ul;
@@ -5968,8 +5967,9 @@ static int v9x_d3d_i9xx_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
     to = (volatile v9x_u32 *)(v9x_hal->fb.linear_base + fetch.base);
     stopped = v9x_i9xx_copy_shader_vertices(&copy, source->vertices,
                                             fetch.vertex_count, to);
-    if (stopped == V9X_I9XX_COPY_BAND ||
-        (stopped == V9X_I9XX_COPY_Z && source->z_clip != 0ul)) {
+    if (stopped != V9X_I9XX_COPY_OK) {
+        /* Perhaps at a vertex no triangle has: the runtime clips a draw
+         * itself and leaves what it cut away in the range. */
         ok = v9x_d3d_i9xx_fetch9_cut(source, (float)band, &made, &made_count,
                                      &index_count);
         if (ok < 0) {
@@ -5977,6 +5977,12 @@ static int v9x_d3d_i9xx_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
         }
         if (ok == 0) {
             return 1;
+        }
+        if (v9x_i9xx_shader_list_sound(
+                &copy, source->vertices, source->vertex_count,
+                (const v9x_u16 *)v9x_d3d_i9xx_cut_room, index_count) ==
+            V9X_FALSE) {
+            return V9X_D3D_I9XX_FETCH_VERTEX;
         }
         if (made_count > V9X_I9XX_ARENA_BYTES / 2ul / (fetch.dwords * 4ul) -
                              fetch.vertex_count) {
@@ -5990,7 +5996,6 @@ static int v9x_d3d_i9xx_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
         }
         to = (volatile v9x_u32 *)(v9x_hal->fb.linear_base + fetch.base);
         copy.cut = 1ul;
-        copy.cut_z = source->z_clip;
         copy.z_edged = 0ul;
         copy.uv_zeroed = 0ul;
         stopped = v9x_i9xx_copy_shader_vertices(&copy, source->vertices,

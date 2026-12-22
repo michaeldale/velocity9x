@@ -117,13 +117,11 @@ struct v9x_i9xx_shader_copy {
     v9x_u32 fog_set;            /* the set whose x is the fog factor, or
                                  * V9X_I9XX_COPY_NO_FOG */
     /*
-     * Nonzero after d3d_cut.h has been over the draw, when a vertex past
-     * the band, or with cut_z past the depth range, is one no index names:
-     * it is written as a point at the origin, not stopped at, so that even
-     * an index that did name it could not reach outside.
+     * Nonzero after d3d_cut.h has been over the draw, when a vertex the
+     * chip may not have is written as a point at the origin, not stopped
+     * at. v9x_i9xx_shader_list_sound says that no index names one.
      */
     v9x_u32 cut;
-    v9x_u32 cut_z;
     /* Counted by the copy. */
     v9x_u32 z_edged;
     v9x_u32 uv_zeroed;
@@ -141,6 +139,17 @@ v9x_u16 v9x_i9xx_shader_copy_takes(const struct v9x_i9xx_shader_copy *copy);
 v9x_u16 v9x_i9xx_copy_shader_vertices(struct v9x_i9xx_shader_copy *copy,
                                       const v9x_u8 *source, v9x_u32 count,
                                       volatile v9x_u32 *target);
+/*
+ * V9X_TRUE when every index below count names a vertex of source the chip
+ * may have. The runtime clips a draw itself where the driver does not claim
+ * to: it leaves the vertices it cut away in the range, their depth outside
+ * [0, 1], and names them no more. Indices from count up are the cut's own
+ * vertices, which their own copy checks.
+ */
+v9x_u16 v9x_i9xx_shader_list_sound(const struct v9x_i9xx_shader_copy *copy,
+                                   const v9x_u8 *source, v9x_u32 count,
+                                   const v9x_u16 *indices,
+                                   v9x_u32 index_count);
 
 /* src\chipsets\intel\i9xx_arena.c */
 

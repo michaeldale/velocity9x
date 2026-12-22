@@ -412,25 +412,27 @@ v9x_u16 v9x_i9xx_copy_shader_vertices(struct v9x_i9xx_shader_copy *copy,
         v9x_u32 rhw = position[3];
         v9x_u32 set;
         v9x_u32 k;
-        int named = 1;
+        v9x_u16 stop = V9X_I9XX_COPY_OK;
 
         if (V9X_I9XX_VBUF_OUTSIDE(x, right, lower) ||
             V9X_I9XX_VBUF_OUTSIDE(y, bottom, lower)) {
-            if (copy->cut == 0ul) {
-                return V9X_I9XX_COPY_BAND;
-            }
-            named = 0;
+            stop = V9X_I9XX_COPY_BAND;
         } else if (z > V9X_I9XX_VBUF_ONE) {
             z = v9x_i9xx_float_depth_edge(z);
-            if (z <= V9X_I9XX_VBUF_ONE) {
-                ++copy->z_edged;
-            } else if (copy->cut == 0ul || copy->cut_z == 0ul) {
-                return V9X_I9XX_COPY_Z;
+            if (z > V9X_I9XX_VBUF_ONE) {
+                stop = V9X_I9XX_COPY_Z;
             } else {
-                named = 0;
+                ++copy->z_edged;
             }
         }
-        if (!named) {
+        if (stop == V9X_I9XX_COPY_OK &&
+            rhw - 1ul >= V9X_I9XX_VBUF_INFINITY - 1ul) {
+            stop = V9X_I9XX_COPY_RHW;
+        }
+        if (stop != V9X_I9XX_COPY_OK) {
+            if (copy->cut == 0ul) {
+                return stop;
+            }
             *target++ = 0ul;
             *target++ = 0ul;
             *target++ = 0ul;
@@ -440,9 +442,6 @@ v9x_u16 v9x_i9xx_copy_shader_vertices(struct v9x_i9xx_shader_copy *copy,
             }
             ++copy->unnamed;
             continue;
-        }
-        if (rhw - 1ul >= V9X_I9XX_VBUF_INFINITY - 1ul) {
-            return V9X_I9XX_COPY_RHW;
         }
 
         /* Ascending, one write each: the arena is write-combined. */
@@ -489,6 +488,35 @@ v9x_u16 v9x_i9xx_copy_shader_vertices(struct v9x_i9xx_shader_copy *copy,
         }
     }
     return V9X_I9XX_COPY_OK;
+}
+
+v9x_u16 v9x_i9xx_shader_list_sound(const struct v9x_i9xx_shader_copy *copy,
+                                   const v9x_u8 *source, v9x_u32 count,
+                                   const v9x_u16 *indices,
+                                   v9x_u32 index_count)
+{
+    v9x_u32 n;
+
+    for (n = 0ul; n < index_count; ++n) {
+        const v9x_u32 *position;
+
+        if (indices[n] >= count) {
+            continue;
+        }
+        /* The rules of v9x_i9xx_copy_shader_vertices. */
+        position = (const v9x_u32 *)(source + indices[n] * copy->stride);
+        if (V9X_I9XX_VBUF_OUTSIDE(
+                v9x_i9xx_vbuf_moved(position[0], copy->centre),
+                copy->band.right_bits, copy->band.band_bits) ||
+            V9X_I9XX_VBUF_OUTSIDE(
+                v9x_i9xx_vbuf_moved(position[1], copy->centre),
+                copy->band.bottom_bits, copy->band.band_bits) ||
+            v9x_i9xx_float_depth_edge(position[2]) > V9X_I9XX_VBUF_ONE ||
+            position[3] - 1ul >= V9X_I9XX_VBUF_INFINITY - 1ul) {
+            return V9X_FALSE;
+        }
+    }
+    return V9X_TRUE;
 }
 
 #endif /* V9X_I9XX_TWO_UNITS */

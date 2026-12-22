@@ -671,28 +671,22 @@ static void test_shader_copy_rules(void)
     static const struct {
         v9x_u32 word;
         v9x_u32 bits;
-        v9x_u16 want;           /* as it is */
-        v9x_u16 cut;            /* after a cut that saw no depth */
-        v9x_u16 cut_z;          /* after one that did */
-        v9x_u32 unnamed;        /* points, by then */
+        v9x_u16 want;           /* before a cut; after one, a point */
     } rows[] = {
-        { 0u, 0x44c00000ul, V9X_I9XX_COPY_OK, V9X_I9XX_COPY_OK,
-          V9X_I9XX_COPY_OK, 0ul },
-        { 0u, 0x44c00001ul, V9X_I9XX_COPY_BAND, V9X_I9XX_COPY_OK,
-          V9X_I9XX_COPY_OK, 1ul },
-        { 1u, 0xc4800001ul, V9X_I9XX_COPY_BAND, V9X_I9XX_COPY_OK,
-          V9X_I9XX_COPY_OK, 1ul },
-        { 1u, NOT_A_NUM, V9X_I9XX_COPY_BAND, V9X_I9XX_COPY_OK,
-          V9X_I9XX_COPY_OK, 1ul },
-        { 2u, 0x3f800080ul, V9X_I9XX_COPY_OK, V9X_I9XX_COPY_OK,
-          V9X_I9XX_COPY_OK, 0ul },
-        { 2u, 0x40000000ul, V9X_I9XX_COPY_Z, V9X_I9XX_COPY_Z,
-          V9X_I9XX_COPY_OK, 1ul },
-        { 3u, 0ul, V9X_I9XX_COPY_RHW, V9X_I9XX_COPY_RHW,
-          V9X_I9XX_COPY_RHW, 0ul },
-        { 3u, INFINITE, V9X_I9XX_COPY_RHW, V9X_I9XX_COPY_RHW,
-          V9X_I9XX_COPY_RHW, 0ul }
+        { 0u, 0x44c00000ul, V9X_I9XX_COPY_OK },
+        { 0u, 0x44c00001ul, V9X_I9XX_COPY_BAND },
+        { 1u, 0xc4800001ul, V9X_I9XX_COPY_BAND },
+        { 1u, NOT_A_NUM, V9X_I9XX_COPY_BAND },
+        { 2u, 0x3f800080ul, V9X_I9XX_COPY_OK },
+        { 2u, 0x40000000ul, V9X_I9XX_COPY_Z },
+        { 2u, 0xbf000000ul, V9X_I9XX_COPY_Z },
+        { 2u, NOT_A_NUM, V9X_I9XX_COPY_Z },
+        { 3u, 0ul, V9X_I9XX_COPY_RHW },
+        { 3u, 0xbf800000ul, V9X_I9XX_COPY_RHW },
+        { 3u, INFINITE, V9X_I9XX_COPY_RHW }
     };
+    /* Vertex 1 is the row's; 2 is a cut's own, past the two of source. */
+    static const v9x_u16 names[] = { 0u, 0u, 2u, 0u, 1u, 0u };
     struct v9x_i9xx_shader_copy copy;
     v9x_u32 offset[QUADS];
     v9x_u32 type[QUADS];
@@ -730,18 +724,19 @@ static void test_shader_copy_rules(void)
 
         source[7ul + rows[n].word] = rows[n].bits;
         copy.cut = 0ul;
-        copy.cut_z = 0ul;
         CHECK(v9x_i9xx_copy_shader_vertices(&copy, (const v9x_u8 *)source,
                                             2ul, target) == rows[n].want);
         copy.cut = 1ul;
-        CHECK(v9x_i9xx_copy_shader_vertices(&copy, (const v9x_u8 *)source,
-                                            2ul, target) == rows[n].cut);
-        copy.cut_z = 1ul;
         copy.unnamed = 0ul;
         CHECK(v9x_i9xx_copy_shader_vertices(&copy, (const v9x_u8 *)source,
-                                            2ul, target) == rows[n].cut_z);
-        CHECK(copy.unnamed == rows[n].unnamed);
-        if (rows[n].unnamed != 0ul) {
+                                            2ul, target) == V9X_I9XX_COPY_OK);
+        CHECK(copy.unnamed == (rows[n].want != V9X_I9XX_COPY_OK));
+        CHECK(v9x_i9xx_shader_list_sound(&copy, (const v9x_u8 *)source, 2ul,
+                                         names, 4ul) == V9X_TRUE);
+        CHECK(v9x_i9xx_shader_list_sound(&copy, (const v9x_u8 *)source, 2ul,
+                                         names, 6ul) ==
+              (rows[n].want == V9X_I9XX_COPY_OK ? V9X_TRUE : V9X_FALSE));
+        if (rows[n].want != V9X_I9XX_COPY_OK) {
             for (k = 0ul; k < 10ul; ++k) {
                 CHECK(target[10ul + k] == (k == 3ul ? ONE : 0ul));
             }
