@@ -1,6 +1,10 @@
 # HD 4600: draw DirectX 9 vertices where the runtime left them
 
-Status: proposed 2026-12-22, nothing built. Claims about the tree cite
+Status: proposed 2026-12-22. Step 0 done the same day: the vertex fetch
+reads the runtime's layout exactly, indexed, from the engine's area, the
+heap and the pool
+([record](../decisions/2026-12-22-haswell-vertex-fetch-reads-the-runtimes-layout.md)).
+Next: the decision below, then step 1. Claims about the tree cite
 `c54766e6`.
 
 Machine: the i5-4570, HD 4600 (`8086:0412`).
@@ -65,11 +69,10 @@ with that; how much was not measured.
   it is stored back, as the slots are.
 - **Indices** go into the same ring, padded to the cache line the packet
   wants. Shared vertices are then transformed and stored once.
-- **Half a pixel.** Vertices no longer pass through the CPU, so the
-  offset has to come from the pipeline: SF's viewport transform with a
-  scale of 1 and a translation of the offset, or a pixel location at the
-  upper-left corner. Neither has been run with clipping in its
-  screen-space mode. Step 0 decides.
+- **Half a pixel.** The scan below reads x and y while it copies, so the
+  copy writes them back with the offset added. (As first written, this
+  asked the pipeline for the offset, on the mistaken ground that vertices
+  no longer pass through the CPU.) Measured exact in step 0.
 - **The guard band.** Drawing coordinates past 8,192, or a triangle that
   spans more, need the CPU's clip today. The first version scans x and y
   of the vertices used while copying them: all within the limit and the
@@ -82,8 +85,9 @@ with that; how much was not measured.
 
 ## Steps
 
-0. **Questions first** (measurement branch, the 4570). Each with a pixel
-   readback:
+0. **Questions first** (measurement branch, the 4570). *Done 2026-12-22,
+   boot 569: every row exact, the control different.* As planned, each
+   with a pixel readback:
    - the half-pixel offset by each route above, against today's draw;
    - D3DCOLOR as B8G8R8A8_UNORM and the lone alpha byte as R8_UNORM in a
      vertex element, by value;
@@ -122,9 +126,20 @@ with that; how much was not measured.
 
 ## Decision owed
 
-Where the ring lives, after step 0: a larger engine reserve takes video
-memory from DirectDraw's heap on every HD 4600; the texture pool takes
-system memory already set aside, but only where the pool was granted.
+Where the ring lives. Step 0 drew from all three kinds of memory alike, so
+the choice is about cost and lifetime:
+
+- **DirectDraw's heap, while a DX9 context exists (recommended).** About
+  1 MiB from DDRAW.DLL's own `DDHAL32_VidMemAlloc`, as `d3d_place.c`
+  places surfaces, freed with the context. Costs nothing to programs that
+  are not DX9, and changes nothing in the mini-VDD. A full heap falls
+  back to the CPU path. To be right about: DirectDraw's
+  ContextDestroyAll for a program that died, and a mode change.
+- **A larger engine reserve.** Simplest lifetime, but the memory leaves
+  the heap on every HD 4600 at every boot, and the mini-VDD's constants
+  and mapping change with it.
+- **The texture pool.** System memory already set aside, but only where
+  the pool was granted, and it competes with textures there.
 
 ## Risks
 

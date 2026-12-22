@@ -1,0 +1,515 @@
+diff --git a/include/velocity9x/intel_hsw_3d.h b/include/velocity9x/intel_hsw_3d.h
+index 8a7f3a9a..adfeeb61 100644
+--- a/include/velocity9x/intel_hsw_3d.h
++++ b/include/velocity9x/intel_hsw_3d.h
+@@ -359,6 +359,10 @@ v9x_status v9x_intel_hsw_vertex_elements(
+     struct v9x_hsw_batch *batch,
+     const struct v9x_hsw_vertex_element *elements, v9x_u8 count);
+ 
++/* MEASUREMENT ONLY: hsw_3d.c says what it replaces. */
++void v9x_intel_hsw_probe_layout(const struct v9x_hsw_vertex_element *elements,
++                                v9x_u16 stride);
++
+ /* Sequential, one instance ("[DevHSW]: Instance Count = 1"). */
+ v9x_status v9x_intel_hsw_3dprimitive(struct v9x_hsw_batch *batch,
+                                      v9x_u8 topology, v9x_u32 vertices,
+diff --git a/src/chipsets/intel/hsw_3d.c b/src/chipsets/intel/hsw_3d.c
+index d0a835b6..62028281 100644
+--- a/src/chipsets/intel/hsw_3d.c
++++ b/src/chipsets/intel/hsw_3d.c
+@@ -1915,6 +1915,21 @@ static void v9x_hsw_vs_segments(struct v9x_hsw_batch *batch,
+     }
+ }
+ 
++/*
++ * MEASUREMENT ONLY (branch hsw-in-place-probe, never merged; step 0 of
++ * docs\plans\haswell-dx9-vertices-in-place.md): the wide9 draw's thirteen
++ * elements and stride replaced, and its indices allowed, while set.
++ */
++static const struct v9x_hsw_vertex_element *v9x_hsw_probe_elements;
++static v9x_u16 v9x_hsw_probe_stride;
++
++void v9x_intel_hsw_probe_layout(const struct v9x_hsw_vertex_element *elements,
++                                v9x_u16 stride)
++{
++    v9x_hsw_probe_elements = elements;
++    v9x_hsw_probe_stride = stride;
++}
++
+ static v9x_status v9x_hsw_draw_vertices(struct v9x_hsw_batch *batch,
+                                         const struct v9x_hsw_draw *draw,
+                                         const struct v9x_hsw_vs_draw *vs)
+@@ -2007,6 +2022,14 @@ static v9x_status v9x_hsw_draw_vertices(struct v9x_hsw_batch *batch,
+         }
+     }
+ 
++    /* MEASUREMENT ONLY (branch hsw-in-place-probe). */
++    if (wide9 && v9x_hsw_probe_elements != 0) {
++        for (index = 0ul; index < count; ++index) {
++            elements[index] = v9x_hsw_probe_elements[index];
++        }
++        stride = v9x_hsw_probe_stride;
++    }
++
+     if (draw->depth_buffer != 0ul && draw->depth_clear != 0ul) {
+         /* The clear, then the scene under the depth test; a pointer change
+          * between primitives needs no flush. */
+@@ -2542,8 +2565,9 @@ v9x_status v9x_intel_hsw_draw_workload_ps11(struct v9x_hsw_batch *batch,
+         draw->attributes != (ps->wide9 ? V9X_HSW_WIDE9_ATTRIBUTES
+                                        : V9X_HSW_WIDE_ATTRIBUTES) ||
+         draw->tl_vertices ||
+-        draw->tl_uv1 || draw->indices != 0ul ||
+-        draw->vertex_count % 3ul != 0ul ||
++        draw->tl_uv1 ||
++        (v9x_hsw_probe_elements == 0 &&
++         (draw->indices != 0ul || draw->vertex_count % 3ul != 0ul)) ||
+         (draw->depth_buffer != 0ul && draw->depth_clear != 0ul) ||
+         draw->cull > V9X_HSW_DRAW_CULL_CCW) {
+         return V9X_STATUS_INVALID_ARGUMENT;
+diff --git a/src/display32/d3d/d3d_hsw.c b/src/display32/d3d/d3d_hsw.c
+index ce92cee5..f9846b05 100644
+--- a/src/display32/d3d/d3d_hsw.c
++++ b/src/display32/d3d/d3d_hsw.c
+@@ -5737,6 +5737,392 @@ static DWORD v9x_d3d_hsw_ps20_clip(const float *triangle, float centre,
+  * scratch is (HAL callbacks run on small stacks). */
+ static V9X_D3D_HSW_TEXTURE v9x_d3d_hsw_ps20_units[V9X_HSW_PS20_SAMPLERS];
+ 
++/*
++ * MEASUREMENT ONLY (branch hsw-in-place-probe, never merged): step 0 of
++ * docs\plans\haswell-dx9-vertices-in-place.md. At the first DX9 shader
++ * draw into a target tall enough, a quad under a one-instruction ps_2_0
++ * is drawn by the shipped path (wide vertices) and then again from the
++ * runtime's layout - XYZRHW, diffuse, specular, one uv pair, 32 bytes, the
++ * half-pixel offset added while copying - with 16-bit indices, and the
++ * two compared pixel by pixel. The vertices sit in the slot's area, in
++ * heap memory (rows of the target itself, saved and put back) and in the
++ * texture pool's last page (the same). C:\V9XDIAG\V9XVBIP.LOG.
++ */
++#define V9X_HSW_IP_EDGE   48ul  /* compared region, from (8, 8) */
++#define V9X_HSW_IP_AT     8ul
++#define V9X_HSW_IP_ROW    0ul   /* the heap home: rows above the quad */
++#define V9X_HSW_IP_BYTES  192ul /* 4 vertices of 32, indices in a line */
++#define V9X_HSW_IP_SLOT   0ul
++#define V9X_HSW_IP_HEAP   1ul
++#define V9X_HSW_IP_POOL   2ul
++#define V9X_HSW_IP_STRIP  1ul
++#define V9X_HSW_IP_FOG    2ul
++#define V9X_HSW_IP_WRONG  4ul   /* control: v0 fetched from v1's bytes */
++#define V9X_HSW_IP_NO_V0  8ul   /* no diffuse: (1, 1, 1, 1) */
++
++typedef struct v9x_hsw_ip_row {
++    const char *name;
++    DWORD shader;               /* 0 v0, 1 v1, 2 t0 */
++    DWORD home;
++    DWORD flags;
++} V9X_HSW_IP_ROW_DESC;
++
++static const V9X_HSW_IP_ROW_DESC v9x_hsw_ip_rows[] = {
++    { "slot v0    ", 0ul, V9X_HSW_IP_SLOT, 0ul },
++    { "slot v1    ", 1ul, V9X_HSW_IP_SLOT, 0ul },
++    { "slot t0    ", 2ul, V9X_HSW_IP_SLOT, 0ul },
++    { "slot fog   ", 0ul, V9X_HSW_IP_SLOT, V9X_HSW_IP_FOG },
++    { "slot no-v0 ", 0ul, V9X_HSW_IP_SLOT, V9X_HSW_IP_NO_V0 },
++    { "slot strip ", 0ul, V9X_HSW_IP_SLOT, V9X_HSW_IP_STRIP },
++    { "heap v0    ", 0ul, V9X_HSW_IP_HEAP, 0ul },
++    { "heap fog   ", 0ul, V9X_HSW_IP_HEAP, V9X_HSW_IP_FOG },
++    { "pool v0    ", 0ul, V9X_HSW_IP_POOL, 0ul },
++    { "pool fog   ", 0ul, V9X_HSW_IP_POOL, V9X_HSW_IP_FOG },
++    { "CONTROL v0 ", 0ul, V9X_HSW_IP_SLOT, V9X_HSW_IP_WRONG }
++};
++
++static int v9x_hsw_ip_ran;
++/* Non-null while the in-place draw of a row is being built. */
++static const V9X_HSW_IP_ROW_DESC *v9x_hsw_ip_row;
++static DWORD v9x_hsw_ip_home;   /* offset from the frame buffer's base */
++static v9x_u32 v9x_hsw_ip_data[V9X_HSW_IP_BYTES / 4ul];
++static struct v9x_hsw_vertex_element v9x_hsw_ip_elements[13];
++static DWORD v9x_hsw_ip_ref[V9X_HSW_IP_EDGE * V9X_HSW_IP_EDGE];
++static DWORD v9x_hsw_ip_save[V9X_HSW_IP_EDGE * V9X_HSW_IP_EDGE];
++static float v9x_hsw_ip_wide[6][V9X_R3D_SHADER9_FLOATS];
++static float v9x_hsw_ip_constants[V9X_R3D_SHADER9_CONSTANTS][4];
++static V9X_SM_INST v9x_hsw_ip_inst[8];
++static V9X_R3D_SHADER9 v9x_hsw_ip_shader;
++
++static int v9x_d3d_hsw_draw_shader9(const V9X_R3D_DRAW *draw,
++                                    const V9X_R3D_SHADER9 *shader,
++                                    const float *vertices,
++                                    DWORD triangle_count);
++
++static v9x_u32 v9x_hsw_ip_bits(float value)
++{
++    return *(const v9x_u32 *)&value;
++}
++
++/* The quad: fractional edges, a different rhw, colour and fog a corner. */
++static void v9x_hsw_ip_make(const V9X_HSW_IP_ROW_DESC *row, float centre)
++{
++    static const float at[4][4] = {
++        { 12.25f, 11.5f, 0.5f, 1.0f }, { 50.5f, 13.0f, 0.5f, 0.5f },
++        { 49.75f, 50.25f, 0.5f, 0.25f }, { 10.0f, 47.5f, 0.5f, 0.8f }
++    };
++    static const v9x_u32 v0[4] = { 0xff10e040ul, 0xffe02080ul,
++                                   0xff4060f0ul, 0xfff0d010ul };
++    static const v9x_u32 v1[4] = { 0x20ff8000ul, 0xc00080fful,
++                                   0xff30a030ul, 0x709020c0ul };
++    static const float uv[4][2] = { { 0.1f, 0.2f }, { 0.9f, 0.15f },
++                                    { 0.8f, 0.95f }, { 0.05f, 0.7f } };
++    static const v9x_u16 list[6] = { 0u, 1u, 2u, 0u, 2u, 3u };
++    /* The strip's two triangles are the list's: 1 0 2 3 is 1 0 2 and,
++     * reversed, 2 0 3... with the first corner kept for both. */
++    static const v9x_u16 strip[4] = { 1u, 0u, 2u, 3u };
++    v9x_u16 *indices = (v9x_u16 *)(v9x_hsw_ip_data + 32);
++    struct v9x_hsw_vertex_element *e = v9x_hsw_ip_elements;
++    DWORD n;
++    DWORD i;
++    int is_strip = (row->flags & V9X_HSW_IP_STRIP) != 0ul;
++
++    for (n = 0ul; n < V9X_HSW_IP_BYTES / 4ul; ++n) {
++        v9x_hsw_ip_data[n] = 0ul;
++    }
++    for (n = 0ul; n < 4ul; ++n) {
++        v9x_u32 *raw = v9x_hsw_ip_data + 8ul * n;
++
++        raw[0] = v9x_hsw_ip_bits(at[n][0] + centre);
++        raw[1] = v9x_hsw_ip_bits(at[n][1] + centre);
++        raw[2] = v9x_hsw_ip_bits(at[n][2]);
++        raw[3] = v9x_hsw_ip_bits(at[n][3]);
++        raw[4] = v0[n];
++        raw[5] = v1[n];
++        raw[6] = v9x_hsw_ip_bits(uv[n][0]);
++        raw[7] = v9x_hsw_ip_bits(uv[n][1]);
++    }
++    /* The reference's triangles, corner for corner the GPU's. */
++    for (n = 0ul; n < 6ul; ++n) {
++        static const v9x_u16 strip_corners[6] = { 1u, 0u, 2u, 2u, 0u, 3u };
++        DWORD c = is_strip ? strip_corners[n] : list[n];
++        float *w = v9x_hsw_ip_wide[n];
++
++        for (i = 0ul; i < V9X_R3D_SHADER9_FLOATS; ++i) {
++            w[i] = 0.0f;
++        }
++        for (i = 0ul; i < 4ul; ++i) {
++            static const DWORD shift[4] = { 16ul, 8ul, 0ul, 24ul };
++
++            w[i] = at[c][i];
++            w[4ul + i] = (row->flags & V9X_HSW_IP_NO_V0) != 0ul
++                ? 1.0f : (float)(long)((v0[c] >> shift[i]) & 255ul) / 255.0f;
++            w[8ul + i] =
++                (float)(long)((v1[c] >> shift[i]) & 255ul) / 255.0f;
++        }
++        for (i = 0ul; i < 8ul; ++i) {
++            w[12ul + 4ul * i + 3ul] = 1.0f;
++        }
++        w[12] = uv[c][0];
++        w[13] = uv[c][1];
++        w[44] = w[11];
++    }
++    for (n = 0ul; n < (is_strip ? 4ul : 6ul); ++n) {
++        indices[n] = is_strip ? strip[n] : list[n];
++    }
++
++    /* Header zeros, position, v0, v1, t0, t1-t7 by default, fog. */
++    for (n = 0ul; n < 13ul; ++n) {
++        e[n].buffer = 0u;
++        e[n].format = V9X_HSW_FMT_R32G32B32A32_FLOAT;
++        e[n].offset = 0u;
++        for (i = 0ul; i < 4ul; ++i) {
++            e[n].component[i] = n == 1ul || n == 2ul || n == 3ul
++                                    ? V9X_HSW_VFCOMP_STORE_SRC
++                                    : (n >= 4ul && n < 12ul && i == 3ul
++                                           ? V9X_HSW_VFCOMP_STORE_1_FP
++                                           : V9X_HSW_VFCOMP_STORE_0);
++        }
++    }
++    e[2].format = V9X_HSW_FMT_B8G8R8A8_UNORM;
++    e[2].offset = (row->flags & V9X_HSW_IP_WRONG) != 0ul ? 20u : 16u;
++    if ((row->flags & V9X_HSW_IP_NO_V0) != 0ul) {
++        for (i = 0ul; i < 4ul; ++i) {
++            e[2].component[i] = V9X_HSW_VFCOMP_STORE_1_FP;
++        }
++    }
++    e[3].format = V9X_HSW_FMT_B8G8R8A8_UNORM;
++    e[3].offset = 20u;
++    e[4].format = V9X_HSW_FMT_R32G32_FLOAT;
++    e[4].offset = 24u;
++    e[4].component[0] = V9X_HSW_VFCOMP_STORE_SRC;
++    e[4].component[1] = V9X_HSW_VFCOMP_STORE_SRC;
++    /* Fog: the specular's alpha, its fourth byte. */
++    e[12].format = V9X_HSW_FMT_R8_UNORM;
++    e[12].offset = 23u;
++    e[12].component[0] = V9X_HSW_VFCOMP_STORE_SRC;
++}
++
++/* The compared region copied out (put 0) or put back, a dword a pixel. */
++static void v9x_hsw_ip_region(const V9X_R3D_DRAW *draw, DWORD *pixels,
++                              int put, int fill)
++{
++    DWORD wide = draw->target.format == V9X_R3D_FORMAT_XRGB8888 ? 4ul : 2ul;
++    DWORD x;
++    DWORD y;
++
++    for (y = 0ul; y < V9X_HSW_IP_EDGE; ++y) {
++        BYTE *line = (BYTE *)(v9x_hal->fb.linear_base + draw->target.offset +
++                              (V9X_HSW_IP_AT + y) * draw->target.pitch +
++                              V9X_HSW_IP_AT * wide);
++
++        for (x = 0ul; x < V9X_HSW_IP_EDGE; ++x) {
++            DWORD *p = &pixels[y * V9X_HSW_IP_EDGE + x];
++
++            if (wide == 4ul) {
++                volatile DWORD *at = (volatile DWORD *)line + x;
++
++                if (put) {
++                    *at = fill ? 0x005a5a5aul : *p;
++                } else {
++                    *p = *at;
++                }
++            } else {
++                volatile WORD *at = (volatile WORD *)line + x;
++
++                if (put) {
++                    *at = fill ? (WORD)0x5a5au : (WORD)*p;
++                } else {
++                    *p = (DWORD)*at;
++                }
++            }
++        }
++    }
++    v9x_wc_drain();
++}
++
++static void v9x_hsw_ip_text(HANDLE file, const char *text)
++{
++    DWORD written;
++    DWORD length = 0ul;
++
++    while (text[length] != '\0') {
++        ++length;
++    }
++    (void)WriteFile(file, text, length, &written, 0);
++}
++
++static void v9x_hsw_ip_hex(HANDLE file, const char *key, DWORD value)
++{
++    static const char digits[] = "0123456789ABCDEF";
++    char text[9];
++    DWORD n;
++
++    for (n = 0ul; n < 8ul; ++n) {
++        text[n] = digits[(value >> (28ul - 4ul * n)) & 15ul];
++    }
++    text[8] = '\0';
++    v9x_hsw_ip_text(file, key);
++    v9x_hsw_ip_text(file, text);
++}
++
++static void v9x_hsw_ip_run(const V9X_R3D_DRAW *draw)
++{
++    /* dcl then mov oC0 from it, for v0, v1 and t0. */
++    static const v9x_u32 inputs[3][2] = {
++        { 0x900f0000ul, 0x90e40000ul }, { 0x900f0001ul, 0x90e40001ul },
++        { 0xb00f0000ul, 0xb0e40000ul }
++    };
++    static V9X_SM_PROGRAM program;
++    v9x_u32 save_home[V9X_HSW_IP_BYTES / 4ul];
++    v9x_u32 tokens[8];
++    V9X_R3D_DRAW own = *draw;
++    v9x_u32 where = 0ul;
++    HANDLE file;
++    DWORD r;
++    DWORD n;
++
++    file = v9x_debug_file("C:\\V9XDIAG\\V9XVBIP.LOG", FILE_SHARE_READ,
++                          CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL);
++    if (file == INVALID_HANDLE_VALUE) {
++        return;
++    }
++    own.depth_enable = 0ul;
++    own.depth_write = 0ul;
++    own.blend_enable = 0ul;
++    own.alpha_test_enable = 0ul;
++    own.color_write_off = 0ul;
++    own.color_key_enable = 0ul;
++    own.explicit_state = 0ul;
++    own.stencil.enable = 0ul;
++    own.texture.object = 0;
++    own.texture1.object = 0;
++    own.texcoords1 = 0;
++    own.fog_color = 0x00204080ul;
++    v9x_hsw_ip_hex(file, "format=", own.target.format);
++    v9x_hsw_ip_hex(file, " pitch=", own.target.pitch);
++    v9x_hsw_ip_hex(file, " centre=", v9x_hsw_ip_bits(own.centre_offset));
++    v9x_hsw_ip_hex(file, " pool=", v9x_hal->engine.pool_offset);
++    v9x_hsw_ip_hex(file, "/", v9x_hal->engine.pool_bytes);
++    v9x_hsw_ip_text(file, "\r\n");
++    if (!v9x_d3d_hsw_wait_rcs()) {
++        CloseHandle(file);
++        return;
++    }
++    v9x_hsw_ip_region(&own, v9x_hsw_ip_save, 0, 0);
++
++    for (r = 0ul; r < sizeof(v9x_hsw_ip_rows) / sizeof(v9x_hsw_ip_rows[0]);
++         ++r) {
++        const V9X_HSW_IP_ROW_DESC *row = &v9x_hsw_ip_rows[r];
++        volatile v9x_u32 *home = 0;
++        DWORD drawn = 0ul;
++        DWORD differ = 0ul;
++        DWORD first = 0xfffffffful;
++        int reference;
++        int in_place = 0;
++
++        v9x_hsw_ip_text(file, row->name);
++        if (row->home == V9X_HSW_IP_POOL) {
++            if (v9x_hal->engine.pool_bytes < 4096ul) {
++                v9x_hsw_ip_text(file, "no pool\r\n");
++                continue;
++            }
++            v9x_hsw_ip_home = v9x_hal->engine.pool_offset +
++                              v9x_hal->engine.pool_bytes - 4096ul;
++        } else if (row->home == V9X_HSW_IP_HEAP) {
++            v9x_hsw_ip_home = (own.target.offset +
++                               V9X_HSW_IP_ROW * own.target.pitch + 63ul) &
++                              ~63ul;
++        }
++        if (row->home != V9X_HSW_IP_SLOT) {
++            home = (volatile v9x_u32 *)(v9x_hal->fb.linear_base +
++                                        v9x_hsw_ip_home);
++            for (n = 0ul; n < V9X_HSW_IP_BYTES / 4ul; ++n) {
++                save_home[n] = home[n];
++            }
++        }
++
++        tokens[0] = 0xffff0200ul;
++        tokens[1] = 0x0200001ful;
++        tokens[2] = 0x80000000ul;
++        tokens[3] = inputs[row->shader][0];
++        tokens[4] = 0x02000001ul;
++        tokens[5] = 0x800f0800ul;
++        tokens[6] = inputs[row->shader][1];
++        tokens[7] = 0x0000fffful;
++        program.inst = v9x_hsw_ip_inst;
++        program.room = sizeof(v9x_hsw_ip_inst) / sizeof(v9x_hsw_ip_inst[0]);
++        n = v9x_sm_parse(tokens, 8ul, &program, &where);
++        if (n != V9X_SM_OK) {
++            v9x_hsw_ip_hex(file, "parse=", n);
++            v9x_hsw_ip_hex(file, " at=", where);
++            v9x_hsw_ip_text(file, "\r\n");
++            continue;
++        }
++        v9x_hsw_ip_shader.program = &program;
++        v9x_hsw_ip_shader.serial = 0xe0000001ul + row->shader;
++        v9x_hsw_ip_shader.constants = (const float (*)[4])v9x_hsw_ip_constants;
++        own.fog_enable = (row->flags & V9X_HSW_IP_FOG) != 0ul ? 1ul : 0ul;
++        v9x_hsw_ip_make(row, own.centre_offset);
++
++        v9x_hsw_ip_region(&own, v9x_hsw_ip_ref, 1, 1);
++        reference = v9x_d3d_hsw_draw_shader9(
++                        &own, &v9x_hsw_ip_shader,
++                        (const float *)v9x_hsw_ip_wide, 2ul) &&
++                    v9x_d3d_hsw_wait_rcs();
++        v9x_hsw_ip_region(&own, v9x_hsw_ip_ref, 0, 0);
++        for (n = 0ul; n < V9X_HSW_IP_EDGE * V9X_HSW_IP_EDGE; ++n) {
++            if (v9x_hsw_ip_ref[n] !=
++                (own.target.format == V9X_R3D_FORMAT_XRGB8888 ? 0x005a5a5aul
++                                                              : 0x5a5aul)) {
++                ++drawn;
++            }
++        }
++
++        if (reference) {
++            static DWORD got[V9X_HSW_IP_EDGE * V9X_HSW_IP_EDGE];
++
++            v9x_hsw_ip_region(&own, v9x_hsw_ip_ref, 1, 1);
++            v9x_hsw_ip_row = row;
++            v9x_intel_hsw_probe_layout(v9x_hsw_ip_elements, 32u);
++            in_place = v9x_d3d_hsw_draw_shader9(
++                           &own, &v9x_hsw_ip_shader,
++                           (const float *)v9x_hsw_ip_wide, 2ul) &&
++                       v9x_d3d_hsw_wait_rcs();
++            v9x_intel_hsw_probe_layout(0, 0u);
++            v9x_hsw_ip_row = 0;
++            v9x_hsw_ip_region(&own, got, 0, 0);
++            for (n = 0ul; n < V9X_HSW_IP_EDGE * V9X_HSW_IP_EDGE; ++n) {
++                if (got[n] != v9x_hsw_ip_ref[n]) {
++                    if (first == 0xfffffffful) {
++                        first = n;
++                    }
++                    ++differ;
++                }
++            }
++            n = 24ul * V9X_HSW_IP_EDGE + 24ul;
++            v9x_hsw_ip_hex(file, "ref=", v9x_hsw_ip_ref[n]);
++            v9x_hsw_ip_hex(file, " got=", got[n]);
++        }
++        v9x_hsw_ip_hex(file, " ran=", (DWORD)(reference * 2 + in_place));
++        v9x_hsw_ip_hex(file, " drawn=", drawn);
++        v9x_hsw_ip_hex(file, " differ=", differ);
++        v9x_hsw_ip_hex(file, " first=", first);
++        v9x_hsw_ip_text(file, "\r\n");
++        if (home != 0) {
++            for (n = 0ul; n < V9X_HSW_IP_BYTES / 4ul; ++n) {
++                home[n] = save_home[n];
++            }
++        }
++        if (!reference || !in_place) {
++            break;
++        }
++    }
++    v9x_hsw_ip_region(&own, v9x_hsw_ip_save, 1, 0);
++    v9x_hsw_ip_text(file, "done\r\n");
++    CloseHandle(file);
++}
++
+ /*
+  * The draw, as v9x_d3d_hsw_draw_shader's: the fixed-function state mapped
+  * with no texture of its own; each sampler the kernel sends to as a
+@@ -5787,6 +6173,12 @@ static int v9x_d3d_hsw_draw_shader9(const V9X_R3D_DRAW *draw,
+         v9x_d3d_hsw_count_refusal(V9X_D3D_HSW_REFUSE_NOT_READY);
+         return 0;
+     }
++    /* MEASUREMENT ONLY: once a boot, before the draw. */
++    if (!v9x_hsw_ip_ran && !v9x_d3d_hsw_on_gen6() && draw->target.width >= 64ul &&
++        draw->target.height >= 64ul) {
++        v9x_hsw_ip_ran = 1;
++        v9x_hsw_ip_run(draw);
++    }
+     plain = *draw;
+     plain.texture.object = 0;
+     plain.texture1.object = 0;
+@@ -5950,6 +6342,27 @@ static int v9x_d3d_hsw_draw_shader9(const V9X_R3D_DRAW *draw,
+ 
+         target = v9x_d3d_hsw_reserve(slot.vertex_off);
+         count = 0ul;
++        /* MEASUREMENT ONLY: the row's raw vertices and indices, in its
++         * home, instead of wide triangles. */
++        if (v9x_hsw_ip_row != 0) {
++            volatile v9x_u32 *home =
++                v9x_hsw_ip_row->home == V9X_HSW_IP_SLOT
++                    ? (volatile v9x_u32 *)target
++                    : (volatile v9x_u32 *)(v9x_hal->fb.linear_base +
++                                           v9x_hsw_ip_home);
++
++            for (index = 0ul; index < V9X_HSW_IP_BYTES / 4ul; ++index) {
++                home[index] = v9x_hsw_ip_data[index];
++            }
++            if (v9x_hsw_ip_row->home != V9X_HSW_IP_SLOT) {
++                d.vertices = v9x_d3d_hsw_vram(v9x_hsw_ip_home);
++            }
++            d.indices = d.vertices + 128ul;
++            d.strip = (v9x_hsw_ip_row->flags & V9X_HSW_IP_STRIP) != 0ul;
++            d.index_count = d.strip ? 4ul : 6ul;
++            done = triangle_count;
++            count = 1ul;
++        }
+         while (done < triangle_count &&
+                count + V9X_R3D_MAX_FAN_TRIANGLES <= limit) {
+             const float *triangle =
+@@ -5989,7 +6402,7 @@ static int v9x_d3d_hsw_draw_shader9(const V9X_R3D_DRAW *draw,
+         if (count == 0ul) {
+             continue;
+         }
+-        d.vertex_count = count * 3ul;
++        d.vertex_count = v9x_hsw_ip_row != 0 ? 4ul : count * 3ul;
+         v9x_intel_hsw_batch_init(&batch, v9x_d3d_hsw_reserve(slot.batch_off),
+                                  slot.batch_bytes / 4ul);
+         if (v9x_d3d_hsw_workload_ps11(
