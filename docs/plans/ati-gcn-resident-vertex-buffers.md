@@ -176,6 +176,21 @@ than the copies.
 5. **The flip wait.** Independent of the rest (12.0 %): poll one
    register, or cache the scanout check, instead of two MMIO reads a
    pass. Can go first.
+   *Measured 2026-12-22, boot 69 (V9XSNA7.INI after 3DMark03):* of
+   11,332 flips, 11,301 had a Blt wait on the pending flip
+   (`BltFlipWaited`, `v9x_blt_flip_guard`): the frame's clear into the
+   buffer being taken off the screen. No draw waited
+   (`DrawsFlipWaited` 0). That wait lasts until the GPU has finished the
+   last frame (the queued flip's fence) and the controller has taken the
+   address at the vertical blank, so it is time the display takes, not
+   time the polls take: fewer reads a poll would not end it sooner.
+   What would is not waiting on the CPU: the flip's address written by
+   the CP after the frame's end-of-pipe fence, and the clear (and any
+   draw into the retiring buffer) put behind a GPU-side wait for the
+   flip, so the CPU builds the next frame meanwhile. That needs the CP
+   to write and poll display controller registers (amdgpu's CP writes
+   and polls GMC registers this way; DCE ones are not measured), and
+   the clear to run on the CP, or SDMA to poll the same register.
 6. **Measure.** V9XPROF on 3DMark03 (the HAL's share and the per-draw
    functions), V9XD9 `/gputime` per-draw cost against index count,
    frame grabs against the software-processing control, V9XD9 158 rows
