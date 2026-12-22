@@ -222,7 +222,16 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_i9xx_limits = {
     0ul,                        /* dx9_features           */
     /* COLR_BUF_ARGB8888 keeps the alpha drawn; DST_ALPHA reads it where
      * the target is A8R8G8B8 (v9x_d3d_i9xx_target_alpha). */
-    1ul                         /* alpha_targets          */
+    1ul,                        /* alpha_targets          */
+    0ul,                        /* luminance16            */
+    0ul,                        /* depth32_shift          */
+    0ul,                        /* color_input            */
+    0ul,                        /* specular_fog_program   */
+    0ul,                        /* cube_textures_off      */
+    /* Render-target textures stolen memory has no room for go in the pool
+     * (v9x_d3d_i9xx_create_texture), and draws bound them by its end
+     * (docs\plans\gen3-render-targets-in-the-pool.md). */
+    1ul                         /* pool_targets           */
 };
 
 /*
@@ -1718,6 +1727,28 @@ static DWORD v9x_d3d_i9xx_create_texture(V9X_DDHAL_CREATESURFACEDATA *data)
     }
     reason = v9x_d3d_i9xx_place_block(data, tree.pitch, tree.rows,
                                       tree.level_offset, &base);
+    /*
+     * A render-target texture goes to stolen memory first, where targets
+     * have always been and are measured (v9x_d3d_place_pool_wanted keeps it
+     * out of the pool on the first call), and to the texture pool when
+     * stolen memory has no room, as Z does (v9x_d3d_i9xx_create_depth). At
+     * 1024x768x32 on 8 MiB the front and back buffers leave none, and
+     * 3DMark 2001 SE stopped at its first render-target texture
+     * (docs\plans\gen3-render-targets-in-the-pool.md). The core resolves
+     * and bounds a target there because this engine sets pool_targets.
+     */
+    if (reason != 0ul &&
+        (surface->ddsCaps & V9X_DDSCAPS_3DDEVICE) != 0ul &&
+        v9x_hal->engine.pool_bytes != 0ul) {
+        reason = v9x_d3d_place_block_pool(data, V9X_I9XX_SANDBOX_PAGE_BYTES,
+                                          tree.pitch, tree.rows,
+                                          tree.level_offset, &base);
+        if (reason != 0ul) {
+            ++v9x_hal->d3d_diagnostics.target_pool_refused;
+        } else {
+            ++v9x_hal->d3d_diagnostics.target_pool_placed;
+        }
+    }
     if (reason != 0ul) {
         return v9x_d3d_i9xx_unplaced(data, surface, reason);
     }
@@ -2111,6 +2142,20 @@ static DWORD v9x_d3d_i9xx_sample_limit(DWORD offset)
         return v9x_hal->engine.pool_offset + v9x_hal->engine.pool_bytes;
     }
     return v9x_hal->fb.vram_bytes;
+}
+
+/*
+ * Where a render target at `offset` must end: stolen memory's end for one
+ * there, the texture pool's for one in the pool (a render-target texture
+ * stolen memory had no room for, v9x_d3d_i9xx_create_texture), and zero -
+ * refused by the bind - for any other address. Stricter than the sample
+ * limit: an offset in the scratch-mapped gap between the two is no range.
+ */
+static DWORD v9x_d3d_i9xx_target_limit(DWORD offset)
+{
+    return v9x_d3d_i9xx_range_end(offset, v9x_hal->fb.vram_bytes,
+                                  v9x_hal->engine.pool_offset,
+                                  v9x_hal->engine.pool_bytes);
 }
 
 static int v9x_d3d_i9xx_bind_texture(const V9X_R3D_TEXTURE *texture,
@@ -3422,7 +3467,8 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
                                     draw->target.format ==
                                             V9X_R3D_FORMAT_XRGB8888
                                         ? 4ul : 2ul,
-                                    v9x_hal->fb.vram_bytes,
+                                    v9x_d3d_i9xx_target_limit(
+                                        draw->target.offset),
                                     &identity, &address) == V9X_FALSE) {
         return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_TARGET);
     }
@@ -4750,7 +4796,8 @@ static int v9x_d3d_i9xx_shader_draw(const V9X_R3D_DRAW *draw,
                                     draw->target.format ==
                                             V9X_R3D_FORMAT_XRGB8888
                                         ? 4ul : 2ul,
-                                    v9x_hal->fb.vram_bytes,
+                                    v9x_d3d_i9xx_target_limit(
+                                        draw->target.offset),
                                     &identity, &address) == V9X_FALSE) {
         return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_TARGET);
     }

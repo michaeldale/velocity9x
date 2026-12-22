@@ -332,6 +332,10 @@ unsigned int v9x_run_diag_identity_tests(void);
 unsigned int v9x_run_i9xx_cover_tests(void);
 unsigned int v9x_run_i9xx_depth_tests(void);
 unsigned int v9x_run_i9xx_wm_tests(void);
+/* tests\host\test_surface_range.c: a render target's footprint against
+ * stolen memory and the texture pool
+ * (docs\plans\gen3-render-targets-in-the-pool.md). */
+unsigned int v9x_run_surface_range_tests(void);
 /* tests\host\test_i9xx_pool.c: the Gen3 texture pool's size, place and
  * page-list checks (docs\plans\intel-gen3-system-memory-textures.md). */
 unsigned int v9x_run_i9xx_pool_tests(void);
@@ -1793,6 +1797,7 @@ int main(int argc, char **argv)
     failures += v9x_run_i9xx_cover_tests();
     failures += v9x_run_i9xx_depth_tests();
     failures += v9x_run_i9xx_wm_tests();
+    failures += v9x_run_surface_range_tests();
     failures += v9x_run_i9xx_pool_tests();
     failures += v9x_run_frame_grab_tests();
     failures += v9x_run_blt_key_tests();

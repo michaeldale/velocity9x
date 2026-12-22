@@ -2033,6 +2033,9 @@ void __stdcall V9xTraceDumpEntry(void)
     v9x_write_hex("ClipGuardLastX", snapshot.d3d.clip_guard_last_x);
     v9x_write_hex("ClipGuardLastY", snapshot.d3d.clip_guard_last_y);
     v9x_write_uint("FlipCloneMoves", snapshot.d3d.flip_clone_moves);
+    v9x_write_uint("TargetPoolPlaced", snapshot.d3d.target_pool_placed);
+    v9x_write_uint("TargetPoolRefused", snapshot.d3d.target_pool_refused);
+    v9x_write_uint("TargetPoolBound", snapshot.d3d.target_pool_bound);
     v9x_write_uint("IndexedEngineCalls", snapshot.d3d.indexed_engine_calls);
     v9x_write_uint("IndexedEngineDeclined",
                    snapshot.d3d.indexed_engine_declined);

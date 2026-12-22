@@ -33,6 +33,7 @@
 #include "velocity9x/r3d_abi.h"
 #include "velocity9x/startup_logo.h"
 #include "velocity9x/blt_mask.h"
+#include "velocity9x/surface_range.h"
 #include "velocity9x/texfmt.h"
 /* V9X_PCI_DEVICE_TURKS_675D, for the Evergreen renderer name. */
 #include "velocity9x/ati_mach64.h"
@@ -1457,14 +1458,35 @@ DWORD v9x_d3d_depth_fill_value(DWORD value, DWORD bytes_per_pixel)
  * size and format are the chain's, identical on both pages; an offset the
  * registers cannot express keeps the validated one rather than a sentinel.
  */
+/*
+ * A render target's offset: in stolen memory, or in the texture pool where
+ * the engine renders there (limits->pool_targets, Gen3) and the surface is
+ * not one the display scans out. A primary or flip-chain buffer is never
+ * placed in the pool, and is not looked for there either. The caller still
+ * bounds the footprint (v9x_surface_range_fits).
+ */
+static DWORD v9x_d3d_target_offset(const V9X_D3D_ENGINE_LIMITS *limits,
+                                   const V9X_DD_SURFACE_LCL *target)
+{
+    if (limits != 0 && limits->pool_targets != 0ul &&
+        (target->ddsCaps & (V9X_DDSCAPS_PRIMARYSURFACE |
+                            V9X_DDSCAPS_BACKBUFFER |
+                            V9X_DDSCAPS_FLIP)) == 0ul) {
+        return v9x_surface_sample_offset(target);
+    }
+    return v9x_surface_offset(target);
+}
+
 static void v9x_d3d_refresh_target(V9X_D3D_CONTEXT *context)
 {
+    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
     DWORD offset;
 
     if (context->target == 0) {
         return;
     }
-    offset = v9x_surface_offset(context->target);
+    offset = v9x_d3d_target_offset(ops != 0 ? ops->limits : 0,
+                                   context->target);
     if (offset == 0xfffffffful) {
         return;
     }
@@ -3269,7 +3291,7 @@ static int v9x_d3d_set_target_lcl(V9X_D3D_CONTEXT *context,
     }
     limits = ops->limits;
     global = target->lpGbl;
-    offset = v9x_surface_offset(target);
+    offset = v9x_d3d_target_offset(limits, target);
     primary = (target->ddsCaps & V9X_DDSCAPS_PRIMARYSURFACE) != 0ul;
     display_layout = (target->ddsCaps &
         (V9X_DDSCAPS_PRIMARYSURFACE | V9X_DDSCAPS_BACKBUFFER)) != 0ul;
@@ -3359,9 +3381,17 @@ static int v9x_d3d_set_target_lcl(V9X_D3D_CONTEXT *context,
         return 0;
     }
     last_byte = (height - 1ul) * pitch + width * pixel_bytes;
-    if (last_byte > v9x_hal->fb.vram_bytes ||
-        offset > v9x_hal->fb.vram_bytes - last_byte) {
+    /* Wholly in stolen memory, or wholly in the texture pool where the
+     * engine renders there; never across the two. */
+    if (v9x_surface_range_fits(offset, last_byte, v9x_hal->fb.vram_bytes,
+                               v9x_hal->engine.pool_offset,
+                               v9x_hal->engine.pool_bytes,
+                               limits->pool_targets) == V9X_FALSE) {
         return 0;
+    }
+    if (offset >= v9x_hal->fb.vram_bytes) {
+        ++v9x_hal->d3d_diagnostics.target_pool_bound;
+        v9x_d3d_ddi7_log("target-in-pool", offset, pitch, width, height);
     }
     if (depth != 0) {
         /* The surface's own cell (v9x_d3d_depth_cell_bytes): 4 for a 32-bit

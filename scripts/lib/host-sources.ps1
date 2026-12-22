@@ -73,6 +73,8 @@ function Get-V9xHostSourceNames {
         'src\common\i9xx_depth.c',
         'src\common\i9xx_wm.c',
         'src\common\i9xx_pool.c',
+        # A render target's footprint against stolen memory and the pool.
+        'src\common\surface_range.c',
         # The flip-path frame grab: read plan, pixel decode, BMP, schedule.
         'src\common\frame_grab.c',
         # Source colour-keyed blits, the CPU path behind DDBLT_KEYSRC.
@@ -573,6 +575,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_i9xx_cover.c',
         'tests\host\test_i9xx_depth.c',
         'tests\host\test_i9xx_wm.c',
+        'tests\host\test_surface_range.c',
         'tests\host\test_i9xx_pool.c',
         'tests\host\test_frame_grab.c',
         'tests\host\test_blt_key.c',

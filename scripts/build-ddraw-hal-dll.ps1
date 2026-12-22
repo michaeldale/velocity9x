@@ -73,6 +73,9 @@ $sources = @(
     "src\common\i9xx_cover.c",
     "src\common\i9xx_depth.c",
     "src\common\i9xx_wm.c",
+    # A render target's footprint against stolen memory and the texture
+    # pool: pure, and host-tested in tests\host\test_surface_range.c.
+    "src\common\surface_range.c",
     # The flip-path frame grab's arithmetic: pure, and host-tested in
     # tests\host\test_frame_grab.c.
     "src\common\frame_grab.c",

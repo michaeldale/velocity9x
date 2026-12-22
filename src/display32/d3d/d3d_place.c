@@ -240,8 +240,9 @@ DWORD v9x_d3d_place_block(V9X_DDHAL_CREATESURFACEDATA *data, DWORD align,
 
 /*
  * The same in the texture pool, for a surface the pool does not take by
- * itself: Gen3's Z buffer once stolen memory has no room for it
- * (v9x_d3d_i9xx_create_depth). V9X_D3D_PLACE_ALLOC with no pool.
+ * itself: Gen3's Z buffer or render-target texture once stolen memory has
+ * no room for it (v9x_d3d_i9xx_create_depth, v9x_d3d_i9xx_create_texture).
+ * V9X_D3D_PLACE_ALLOC with no pool.
  */
 DWORD v9x_d3d_place_block_pool(V9X_DDHAL_CREATESURFACEDATA *data,
                                DWORD align, DWORD pitch, DWORD rows,

@@ -4468,6 +4468,17 @@ typedef struct v9x_d3d_diagnostics {
      * 2026112001.
      */
     DWORD flip_clone_moves;
+
+    /*
+     * Gen3 render-target textures in the texture pool
+     * (docs\plans\gen3-render-targets-in-the-pool.md): placed there because
+     * stolen memory had no room; refused because neither had; and render
+     * targets the core accepted there. Appended 2026-12-22 within ABI
+     * 2026112001; the driver set deploys together.
+     */
+    DWORD target_pool_placed;
+    DWORD target_pool_refused;
+    DWORD target_pool_bound;
 } V9X_D3D_DIAGNOSTICS;
 
 #define V9X_D3D_LOCK_KIND_PRIMARY  0u  /* the primary surface            */

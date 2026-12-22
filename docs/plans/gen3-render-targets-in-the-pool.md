@@ -1,6 +1,32 @@
 # Intel Gen3: render-target textures in the texture pool
 
-Date: 2026-12-22. Status: proposed, three decisions below are Michael's.
+Date: 2026-12-22. Status: decisions taken 2026-12-22 (Michael took the
+three proposed defaults: stolen first, render-target textures only,
+netbook first with the stop rule). Phases 1-2 done the same day, gates
+green, not run on any machine:
+
+- `src/common/surface_range.c`, `v9x_surface_range_fits`, test-first
+  (`tests/host/test_surface_range.c` failed six checks against a stub,
+  then passed).
+- `V9X_D3D_ENGINE_LIMITS.pool_targets`, set by Gen3 alone.
+- The core resolves a non-scanout target with `v9x_d3d_target_offset`
+  and bounds it with the range check.
+- Gen3's two target binds use `v9x_d3d_i9xx_target_limit`
+  (`v9x_d3d_i9xx_range_end`).
+- `v9x_d3d_i9xx_create_texture` falls back to the pool for a
+  `TEXTURE | 3DDEVICE` surface.
+- Diagnostics `TargetPoolPlaced`, `TargetPoolRefused` and
+  `TargetPoolBound` in V9XTRACE; V9XD7.LOG logs `target-in-pool`.
+
+Piece 4 needed no code. The DX8 clear runs the CPU clear through the
+aperture when the engine fill refuses, and a DirectDraw colour-fill blit
+to a pool surface returns NOTHANDLED to the emulation. Piece 5 is
+unchanged as planned: the Gen3 stream decoder matches the stream to the
+validated target and has no stolen bound. The diagnostics struct grew,
+so the whole driver set deploys together.
+
+Next: phase 3, the V9XD9 `/poolrt:N` row and the netbook run, with an
+operator present.
 
 ## Why
 

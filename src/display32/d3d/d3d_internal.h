@@ -782,6 +782,18 @@ typedef struct v9x_d3d_engine_limits {
      */
     DWORD cube_textures_off;
     /*
+     * Nonzero when the engine renders into the texture pool
+     * (engine.pool_offset, pool_bytes) as into stolen memory: the core then
+     * resolves and bounds a render target there as well
+     * (v9x_d3d_target_offset, v9x_surface_range_fits). Gen3, whose pool Z
+     * already showed the render cache writing pool pages
+     * (docs\plans\gen3-render-targets-in-the-pool.md). Zero keeps targets
+     * in stolen memory, and VMware's pool, below the frame buffer, out of
+     * reach. Appended 2026-12-22; an initialiser that stops short leaves it
+     * zero.
+     */
+    DWORD pool_targets;
+    /*
      * APPEND ONLY, and the reason is not style. The initialisers below are
      * positional - C89 has no designated form - and every member is an
      * arithmetic type, so inserting a field in the middle silently reassigns
