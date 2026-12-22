@@ -1,4 +1,4 @@
-# HD 4600: the depth and band cut saves no measurable time; a third of the vertex copy sits on one instruction
+# HD 4600: the depth and band cut saves no measurable time; a third of the vertex copy sits on one instruction, and fixing that returns a quarter of it
 
 Date: 2026-12-22
 
@@ -64,7 +64,32 @@ so it waits until that store has reached the cache, behind the write to the
 pool. That fits the peak, but it is a reading of the code: nothing was changed
 and measured. Masking a copy held in a register would avoid it.
 
+## The fix, measured the same day
+
+The mask now goes in a variable of its own, and the listing shows it done in
+a register. Boot 581, the same run once more:
+
+| Share of the main thread | Before the fix | After |
+|---|---:|---:|
+| `v9x_intel_hsw_fetch_copy` | 10.93 % | 9.86 % |
+| of it, the x and y loop with the tests | 5.55 % | 3.76 % |
+| of it, the loop copying the other dwords | 5.31 % | 6.10 % |
+| driver, per vertex and per draw | 40.0 % | 39.4 % |
+
+The 35 % peak is gone, so it did come from that instruction pair. Only about
+a quarter of its 3.9 % came back. The next loop takes 0.8 points more, which
+suggests much of the wait was for the writes to the pool, and those are still
+there.
+
+This run did slightly more work: at the last point both logs reach it had
+drawn 2,155,694 draws in place against 2,098,451. (Its log stops before the
+last contexts, so the totals are not comparable.) V9XD9 passes on this build
+with 93 draws in place, `run-checks.ps1` passed, and 3DMark03 completed at
+1484, recorded and not compared.
+
 ## Not established
 
-- That the stall is the cause, or how much of the 3.9 % a fix returns.
-- Run-to-run spread: one run each side.
+- How the copy's remaining 9.86 % splits between the pool's write speed and
+  the compiler's loop.
+- Run-to-run spread: one run each. The 0.6 points on the driver's total could
+  be within it; the vanished peak is not.

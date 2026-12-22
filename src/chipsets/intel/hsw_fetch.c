@@ -181,6 +181,7 @@ v9x_u16 v9x_intel_hsw_fetch_copy(v9x_u32 *to, const v9x_u32 *from,
     v9x_u32 largest = 0ul;
     v9x_u32 i;
     v9x_u32 k;
+    v9x_u32 bits;
     v9x_u16 answer = V9X_HSW_FETCH_COPIED;
     union {
         float value;
@@ -192,10 +193,15 @@ v9x_u16 v9x_intel_hsw_fetch_copy(v9x_u32 *to, const v9x_u32 *from,
     for (i = 0ul; i < vertices; ++i) {
         for (k = 0ul; k < 2ul; ++k) {
             moved.value = ((const float *)source)[k] + centre;
-            to[k] = moved.bits;
-            moved.bits &= V9X_HSW_FETCH_MAGNITUDE;
-            if (moved.bits > largest) {
-                largest = moved.bits;
+            /* The sign goes in a variable of its own: masking the union, Open
+             * Watcom changes one byte in memory and loads all four back,
+             * which waits for the store (docs\decisions\
+             * 2026-12-22-haswell-depth-and-band-cut-profile.md). */
+            bits = moved.bits;
+            to[k] = bits;
+            bits &= V9X_HSW_FETCH_MAGNITUDE;
+            if (bits > largest) {
+                largest = bits;
             }
         }
         if (z_clip && source[2] > V9X_HSW_FETCH_ONE &&
