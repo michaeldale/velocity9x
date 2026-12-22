@@ -81,3 +81,50 @@ holds for RenderPrimitive only.
    indexed. T1, T4 and T14's flat triangles have one colour each, so none
    of them could see this.
 5. Re-run `DB3D8 /only:Draw` on the HD 4600 and the GMA 950.
+
+## 2026-12-23, second fault: a strip's odd triangles take the wrong vertex
+
+The same tests on the VMware guest (VM-W98SE, SVGA3D, dispbench 0.13.0,
+DirectX 8 and 9 at 16 and 32 bpp;
+[`../probe/vm-dispbench-vertex-path-2026-12-23/`](../probe/vm-dispbench-vertex-path-2026-12-23/)).
+That engine passes the shade mode to the host, so flat shading works and
+the indexed lists pass. `FlatIndexed.Strip` fails on every path. At 32 bpp,
+vertices red, green, blue, yellow, indices 0 1 2 3:
+
+| Triangle | Expected | Read |
+|---|---|---|
+| first (0, 1, 2) | vertex 0, DC2828 | DC2828 |
+| second (1, 2, 3) | vertex 1, 28C828 | **vertex 2, 2828DC** |
+
+The second triangle is one colour throughout, the wrong one. Windows 11
+gives vertex 1's, as Direct3D defines it: a strip's triangle i takes
+vertex i.
+
+**Cause, by reading (at 1d232dc4).** Strips become lists with each odd
+triangle's first two vertices swapped, to keep one winding: (i + 1, i,
+i + 2). That puts vertex i + 1 first, and the first is the one flat
+shading reads. Swapping the last two instead, (i, i + 2, i + 1), has the
+same winding and leaves vertex i first. The swap is in:
+
+- `d3d_dp2.c`: `V9X_DP2OP_TRIANGLESTRIP`,
+  `V9X_DP2OP_INDEXEDTRIANGLESTRIP`, and the `V9X_D3DPT_TRIANGLESTRIP` case
+  of the DirectX 8 and 9 draw walker;
+- `d3d_core.c`: the DrawOneIndexedPrimitive expansion, whose comment says
+  the order decides the provoking vertex.
+
+`tests/host/test_d3d_dp2.c` asserts the present order ("A strip swaps every
+odd triangle's first two vertices") and must change with it.
+
+**Bearing on the first fault.** The walker is shared by every engine. With
+the first-vertex copy added to the list path alone, the HD 4600's strips
+would still show this one. The two should be fixed together.
+
+**Not known.** Engines that take a strip whole, or unroll it themselves
+(Haswell's `draw_indexed` pieces), were not read for this. Fans were not
+tested. The guest's driver build was not recorded; it last restarted on
+2026-12-21, and the SVGA3D engine's own sources have not changed since
+2026-12-16.
+
+**To do, added.** Change the swap in all four places and the host test;
+give V9XD32's new flat case a strip and a fan; re-run `DB3D8 /only:Draw` on
+the VMware guest as well, and `Cull` with it, as the winding must not move.
