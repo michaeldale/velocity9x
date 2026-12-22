@@ -44,7 +44,7 @@ with that; how much was not measured.
   stage off: the vertex fetch writes the whole record (header, position,
   eleven attributes) and the kernels interpolate it. The same can come
   from the runtime's layout, one element a quad.
-- **Packets.** `v9x_intel_hsw_vertex_buffers`, `_vertex_elements` (with
+- **Packets.** `v9x_intel_hsw_vertex_buffer`, `_vertex_elements` (with
   per-component store 0 or 1.0) and `_index_buffer` (16-bit).
 
 ## Design
