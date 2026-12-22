@@ -470,34 +470,26 @@ static v9x_u32 v9x_vp_index_at(const V9X_DP2_DRAW *draw, v9x_u32 at)
 }
 
 /*
- * The draw as the GPU draws it: its own primitive, its vertex range and
- * its indices rebased to that range, in their own order. A strip or fan
- * stays one (the VGT makes its triangles as Direct3D does), so nothing is
- * rebuilt into a list.
- *
- * This replaces two passes of the core's walker over every corner, each
- * with a callback and a divide, which with the depth check were 27-32 % of
- * 3DMark03's shader tests on the t630 (docs\decisions\2026-12-21-gcn-
- * 3dmark03-where-the-frame-goes.md). The range is found from the indices,
- * not taken from DRAWINDEXEDPRIMITIVE2's MinIndex and NumVertices, which
- * Direct3D calls hints. Every vertex number is checked as the walker's
- * v9x_dp2_draw_number checks it, so a draw the walker finds malformed is
- * malformed here.
- */
-/*
  * The lowest and highest index of span indices from the draw's first, as
  * stored, each checked as the walker's v9x_dp2_draw_number checks it:
  * vertex number = index + base, within the pool. A negative base takes
  * *below off; a positive one adds *above, so an index must be under
  * vertex_count - above. V9X_VP_INVALID for a draw the walker finds
  * malformed.
+ *
+ * Every index is within those bounds exactly when the lowest and highest
+ * are, so the loop only finds the two, one loop per index size: a call
+ * per index (v9x_vp_index_at) with this and the copy after it was 15.7 %
+ * of 3DMark03 on the t630 under hardware vertex processing
+ * (docs\decisions\2026-12-21-gcn-hwvp-claim-first-3dmark03.md). The
+ * indices are read as little-endian words, which x86, the one target
+ * and host, stores them as.
  */
 static v9x_u32 v9x_vp_index_span(const V9X_DP2_DRAW *draw, v9x_u32 span,
                                  v9x_u32 *low, v9x_u32 *high,
                                  v9x_u32 *below, v9x_u32 *above)
 {
     v9x_u32 limit;
-    v9x_u32 raw;
     v9x_u32 i;
 
     *low = 0xffffffffu;
@@ -524,20 +516,85 @@ static v9x_u32 v9x_vp_index_span(const V9X_DP2_DRAW *draw, v9x_u32 span,
         }
         limit = draw->vertex_count - *above;
     }
-    for (i = 0u; i < span; ++i) {
-        raw = v9x_vp_index_at(draw, draw->first + i);
-        if (raw < *below || raw >= limit) {
-            return V9X_VP_INVALID;
+    if (draw->index_bytes == 2u) {
+        const v9x_u16 *p = (const v9x_u16 *)draw->indices + draw->first;
+        v9x_u32 lo = 0xffffu;
+        v9x_u32 hi = 0u;
+
+        for (i = 0u; i < span; ++i) {
+            v9x_u32 raw = p[i];
+
+            if (raw < lo) {
+                lo = raw;
+            }
+            if (raw > hi) {
+                hi = raw;
+            }
         }
-        if (raw < *low) {
-            *low = raw;
+        *low = lo;
+        *high = hi;
+    } else {
+        const v9x_u32 *p = (const v9x_u32 *)draw->indices + draw->first;
+        v9x_u32 lo = 0xffffffffu;
+        v9x_u32 hi = 0u;
+
+        for (i = 0u; i < span; ++i) {
+            v9x_u32 raw = p[i];
+
+            if (raw < lo) {
+                lo = raw;
+            }
+            if (raw > hi) {
+                hi = raw;
+            }
         }
-        if (raw > *high) {
-            *high = raw;
-        }
+        *low = lo;
+        *high = hi;
+    }
+    if (span != 0u && (*low < *below || *high >= limit)) {
+        return V9X_VP_INVALID;
     }
     return V9X_VP_OK;
 }
+
+/* span indices from the draw's first, less low, into out. */
+static void v9x_vp_index_rebase(const V9X_DP2_DRAW *draw, v9x_u32 span,
+                                v9x_u32 low, v9x_u16 *out)
+{
+    v9x_u32 i;
+
+    if (draw->index_bytes == 2u) {
+        const v9x_u16 *p = (const v9x_u16 *)draw->indices + draw->first;
+
+        for (i = 0u; i < span; ++i) {
+            out[i] = (v9x_u16)(p[i] - low);
+        }
+        return;
+    }
+    {
+        const v9x_u32 *p = (const v9x_u32 *)draw->indices + draw->first;
+
+        for (i = 0u; i < span; ++i) {
+            out[i] = (v9x_u16)(p[i] - low);
+        }
+    }
+}
+
+/*
+ * The draw as the GPU draws it: its own primitive, its vertex range and
+ * its indices rebased to that range, in their own order. A strip or fan
+ * stays one (the VGT makes its triangles as Direct3D does), so nothing is
+ * rebuilt into a list.
+ *
+ * This replaces two passes of the core's walker over every corner, each
+ * with a callback and a divide, which with the depth check were 27-32 % of
+ * 3DMark03's shader tests on the t630 (docs\decisions\2026-12-21-gcn-
+ * 3dmark03-where-the-frame-goes.md). The range is found from the indices,
+ * not taken from DRAWINDEXEDPRIMITIVE2's MinIndex and NumVertices, which
+ * Direct3D calls hints. Every vertex number is checked as the walker's
+ * v9x_dp2_draw_number checks it, so a draw the walker finds malformed is
+ * malformed here.
+ */
 
 v9x_u32 v9x_vp_fetch_draw(const V9X_DP2_DRAW *draw, v9x_u16 *indices,
                           v9x_u32 max_indices, V9X_VP_FETCH_DRAW *out)
@@ -547,7 +604,6 @@ v9x_u32 v9x_vp_fetch_draw(const V9X_DP2_DRAW *draw, v9x_u16 *indices,
     v9x_u32 above = 0u;
     v9x_u32 low = 0xffffffffu;
     v9x_u32 high = 0u;
-    v9x_u32 i;
 
     if (draw == 0 || out == 0 || draw->vertex_stride == 0u) {
         return V9X_VP_INVALID;
@@ -591,10 +647,7 @@ v9x_u32 v9x_vp_fetch_draw(const V9X_DP2_DRAW *draw, v9x_u16 *indices,
         span > max_indices) {
         return V9X_VP_UNSUPPORTED;
     }
-    for (i = 0u; i < span; ++i) {
-        indices[i] = (v9x_u16)(v9x_vp_index_at(draw, draw->first + i) -
-                               low);
-    }
+    v9x_vp_index_rebase(draw, span, low, indices);
     out->index_count = span;
     return V9X_VP_OK;
 }
@@ -667,10 +720,7 @@ v9x_u32 v9x_vp_fetch_points_lines(const V9X_DP2_DRAW *draw,
             span > max_indices) {
             return V9X_VP_UNSUPPORTED;
         }
-        for (i = 0u; i < span; ++i) {
-            indices[i] = (v9x_u16)(v9x_vp_index_at(draw, draw->first + i) -
-                                   low);
-        }
+        v9x_vp_index_rebase(draw, span, low, indices);
         out->index_count = span;
         return V9X_VP_OK;
     }

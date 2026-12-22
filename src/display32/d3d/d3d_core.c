@@ -12032,13 +12032,32 @@ static int v9x_d3d_vs9_compact(const V9X_VP_DECL *decl,
         if (vs->stream_data[s] == 0 || stride == 0ul) {
             continue;
         }
-        for (k = 0ul; k < unique; ++k) {
-            const BYTE *from = vs->stream_data[s] +
-                               (DWORD)v9x_d3d_vs9_compact_order[k] * stride;
-            DWORD b;
+        /* Whole dwords where the stride and extent allow (every
+         * declaration type is a multiple of 4 bytes but UBYTE4 and the
+         * 16-bit pairs, which still make whole dwords in a vertex), else
+         * bytes: a byte loop was 7.6 % of 3DMark03 (the t630). */
+        if ((stride & 3ul) == 0ul && (extent & 3ul) == 0ul) {
+            for (k = 0ul; k < unique; ++k) {
+                const DWORD *from = (const DWORD *)(
+                    vs->stream_data[s] +
+                    (DWORD)v9x_d3d_vs9_compact_order[k] * stride);
+                DWORD *into = (DWORD *)(to + k * stride);
+                DWORD b;
 
-            for (b = 0ul; b < extent; ++b) {
-                to[k * stride + b] = from[b];
+                for (b = 0ul; b < extent / 4ul; ++b) {
+                    into[b] = from[b];
+                }
+            }
+        } else {
+            for (k = 0ul; k < unique; ++k) {
+                const BYTE *from = vs->stream_data[s] +
+                                   (DWORD)v9x_d3d_vs9_compact_order[k] *
+                                       stride;
+                DWORD b;
+
+                for (b = 0ul; b < extent; ++b) {
+                    to[k * stride + b] = from[b];
+                }
             }
         }
         vs->stream_data[s] = to;
@@ -12075,6 +12094,7 @@ static int v9x_d3d_vs9_piece(V9X_D3D_CONTEXT *context,
     DWORD s;
     DWORD n;
     int drawn;
+    int compacted;
 
     status = v9x_vp_fetch_draw(draw, v9x_d3d_fetch_indices,
                                V9X_D3D_FETCH_INDICES, &split);
@@ -12200,13 +12220,21 @@ static int v9x_d3d_vs9_piece(V9X_D3D_CONTEXT *context,
             (const float (*)[4])v9x_d3d_ff9_pixel_c;
         v9x_d3d_ps9_batch.shader.constants_version = 0ul;
     }
+    /* An indexed piece whose vertex span is more than twice its indices
+     * names at least half vertices it does not use: compacted first, so
+     * the engine copies only the used ones (each draw copies its
+     * vertices; v9x_d3d_vi_arena_bytes was 7.4 % of 3DMark03 on the
+     * t630, with these spans among them). */
+    compacted = split.index_count != 0ul &&
+                split.vertices / 2ul > split.index_count &&
+                v9x_d3d_vs9_compact(decl, &split);
     drawn = ops->draw_shader9_vs(&v9x_d3d_ps9_batch.draw,
                                  &v9x_d3d_ps9_batch.shader, vs);
     /* Too many vertex bytes in one go: an indexed piece's vertices
      * compacted to those its indices name, and offered again; one still
      * too large is halved by v9x_d3d_vs9_pieces. */
     if (drawn == V9X_D3D_FETCH_TOO_LARGE && split.index_count != 0ul &&
-        v9x_d3d_vs9_compact(decl, &split)) {
+        !compacted && v9x_d3d_vs9_compact(decl, &split)) {
         drawn = ops->draw_shader9_vs(&v9x_d3d_ps9_batch.draw,
                                      &v9x_d3d_ps9_batch.shader, vs);
     }
