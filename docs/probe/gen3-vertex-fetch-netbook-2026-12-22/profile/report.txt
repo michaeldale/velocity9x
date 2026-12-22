@@ -1,0 +1,167 @@
+Samples 369434 of 369434 in [0, 2147483647) ms
+
+By module:
+  56.4%    208393  V9XHAL.DLL
+  12.3%     45405  D3D8.DLL
+  11.4%     42174  KERNEL32.DLL
+   8.1%     29889  3DMARK2001SE.EXE
+   2.4%      8900  MSVCRT.DLL
+   2.2%      8167  E2MFC.DLL
+   1.9%      6926  WINMM.DLL
+   1.5%      5486  RLMFC.DLL
+   1.2%      4308  unknown
+   0.9%      3325  16-bit cs=036F base=81104000
+   0.7%      2622  GRPHMFC.DLL
+   0.3%      1014  16-bit cs=003B base=FFFFFFFF
+   0.1%       467  16-bit cs=0177 base=00091200
+   0.1%       456  16-bit cs=0357 base=810E4000
+   0.1%       434  16-bit cs=044F base=811325C0
+   0.1%       353  16-bit cs=016F base=000167A0
+   0.1%       317  DDRAW.DLL
+   0.1%       236  MSSIP32.DLL
+   0.0%       169  16-bit cs=0367 base=810FA000
+   0.0%       113  MFC42.DLL
+   0.0%        53  16-bit cs=045F base=81138000
+   0.0%        31  QUARTZ.DLL
+   0.0%        29  MSVCP60.DLL
+   0.0%        23  16-bit cs=172F base=810D45E0
+   0.0%        21  ADVAPI32.DLL
+   0.0%        12  16-bit cs=047F base=000838E0
+   0.0%        12  16-bit cs=17BF base=81150000
+   0.0%        11  DINPUT8.DLL
+   0.0%        11  16-bit cs=03AF base=81115000
+   0.0%        10  16-bit cs=17A7 base=000629A0
+   0.0%         8  16-bit cs=03B7 base=8111A000
+   0.0%         6  16-bit cs=03BF base=8111C000
+   0.0%         6  16-bit cs=03E7 base=810CEEE0
+   0.0%         5  GDI32.DLL
+   0.0%         5  16-bit cs=2C47 base=810B99A0
+   0.0%         5  16-bit cs=0587 base=00073EC0
+   0.0%         5  16-bit cs=017F base=81339BA0
+   0.0%         5  16-bit cs=17CF base=81144000
+   0.0%         4  USER32.DLL
+   0.0%         4  16-bit cs=0487 base=00082AC0
+   0.0%         2  16-bit cs=2C27 base=810B74E0
+   0.0%         2  16-bit cs=058F base=00072980
+   0.0%         2  16-bit cs=01C7 base=000998E0
+   0.0%         1  16-bit cs=176F base=00039EC0
+   0.0%         1  16-bit cs=17AF base=0006AD80
+   0.0%         1  16-bit cs=178F base=0004DC60
+   0.0%         1  16-bit cs=19AF base=810BF660
+   0.0%         1  SETUPAPI.DLL
+   0.0%         1  CRYPT32.DLL
+   0.0%         1  16-bit cs=17B7 base=8115B000
+   0.0%         1  16-bit cs=046F base=0008A180
+
+V9XHAL.DLL by object (share of all samples):
+  17.8%     65664  d3d_i9xx
+   8.9%     32969  d3d_dp2
+   7.1%     26097  d3d_core
+   4.9%     17929  i9xx_scanout
+   3.1%     11527  r3d_records
+   3.0%     11043  i9xx_float
+   2.7%     10078  i9xx_3d_decode
+   2.5%      9098  r3d_clip
+   1.6%      5978  i9xx_vertex
+   1.3%      4779  i9xx_multitex
+   0.7%      2608  r3d_cull
+   0.6%      2248  d3d_handles
+   0.5%      1857  i9xx_ring
+   0.3%      1192  d3d_i9xx_target
+   0.2%       768  i9xx_texture
+   0.2%       734  i9xx_3d
+   0.2%       698  ddhal_core
+   0.1%       425  d3d_state
+   0.1%       347  d3d_ps
+   0.1%       218  soc15_scanout
+   0.1%       198  rv280_scanout
+   0.1%       191  eg_scanout
+   0.1%       188  i9xx_shader
+   0.0%       175  d3d_vp
+   0.0%       174  d3d_select
+   0.0%       157  i9xx_depth
+   0.0%       145  rs690_scanout
+   0.0%       133  i9xx_flip
+   0.0%       103  r128_scanout
+   0.0%       100  hsw_scanout
+   0.0%        98  d3d_tnl
+   0.0%        92  i9xx_fragprog
+   0.0%        79  i9xx_fog
+   0.0%        68  i9xx_scanline
+   0.0%        49  drawnote
+   0.0%        48  trace_fold
+   0.0%        42  d3d_fog
+   0.0%        29  d3d_sblock
+   0.0%        16  i9xx_blt
+   0.0%        10  d3d_dp2_ring
+   0.0%        10  i9xx_ps11
+   0.0%         9  win16lock
+   0.0%         8  eng_s3_virge
+   0.0%         5  eng_mga
+   0.0%         3  m64_scanout
+   0.0%         3  texfmt
+   0.0%         1  ddhal_overlay
+   0.0%         1  d3d_caps8
+   0.0%         1  d3d_place
+
+V9XHAL.DLL by nearest public symbol:
+   9.2%     33998  d3d_i9xx!v9x_d3d_i9xx_render_drain_
+   4.6%     16856  d3d_i9xx!v9x_d3d_i9xx_ring_submit_mode_
+   2.9%     10674  d3d_dp2!v9x_dp2_fvf_convert_set_
+   2.7%      9912  d3d_core!v9x_d3d_draw_two_units_
+   2.5%      9399  i9xx_3d_decode!v9x_i9xx_decode_body_
+   2.2%      7960  i9xx_scanout!v9x_i9xx_scanout_frame_now_
+   2.1%      7865  d3d_dp2!v9x_dp2_draw_number_
+   1.9%      7012  r3d_records!v9x_r3d_records_put_
+   1.8%      6544  d3d_i9xx!v9x_d3d_i9xx_draw_triangles_body_
+   1.7%      6406  i9xx_scanout!v9x_i9xx_scanout_pipe_
+   1.6%      5937  r3d_clip!v9x_r3d_draw_list_
+   1.2%      4288  i9xx_vertex!v9x_i9xx_build_runtime_run_common_
+   1.2%      4288  r3d_records!v9x_r3d_records_list_
+   1.1%      4042  i9xx_multitex!v9x_i9xx_build_two_unit_run_
+   1.1%      4024  d3d_core!v9x_d3d_dp2_vertex_
+   1.1%      3923  i9xx_float!v9x_i9xx_float_finite_
+   1.0%      3670  i9xx_float!v9x_i9xx_float_in_span_
+   0.8%      3140  d3d_dp2!v9x_dp2_draw_vertex_
+   0.7%      2659  d3d_dp2!v9x_dp2_fvf_texcoords_
+   0.7%      2633  d3d_dp2!v9x_dp2_fvf_project_
+   0.7%      2589  r3d_cull!v9x_r3d_cull_triangle_
+   0.7%      2494  d3d_core!v9x_d3d_dp2_triangle_
+   0.6%      2260  i9xx_scanout!v9x_scanout_hw_flip_pending_
+   0.6%      2179  r3d_clip!v9x_r3d_list_copy_triangle_
+   0.6%      2139  d3d_handles!v9x_d3d_handles_drop_surface_
+   0.5%      1982  d3d_dp2!v9x_dp2_draw_
+   0.5%      1914  d3d_core!v9x_d3d_zcensus_vertices_of_
+   0.5%      1891  d3d_i9xx!v9x_d3d_i9xx_draw_classified_
+   0.4%      1629  d3d_i9xx!v9x_d3d_i9xx_finite_uv_
+   0.4%      1579  i9xx_vertex!v9x_i9xx_band_holds_
+   0.4%      1438  d3d_core!v9x_d3d_dp2_pair_
+   0.4%      1393  d3d_dp2!v9x_dp2_fog_specular_
+   0.4%      1322  d3d_dp2!v9x_dp2_put_
+   0.3%      1279  d3d_i9xx!v9x_d3d_i9xx_note_make_up_
+   0.3%      1198  i9xx_float!v9x_i9xx_float_positive_finite_
+   0.3%      1025  i9xx_float!v9x_i9xx_float_in_range_
+   0.2%       833  i9xx_ring!v9x_i9xx_ring_plan_
+   0.2%       828  d3d_dp2!v9x_dp2_fvf_fog_
+   0.2%       795  d3d_core!v9x_d3d_list_culled_
+   0.2%       747  i9xx_float!v9x_i9xx_float_from_int_
+   0.2%       572  d3d_i9xx!v9x_d3d_i9xx_allocate_sequence_
+   0.1%       488  i9xx_3d_decode!v9x_i9xx_decode_two_unit_program_
+   0.1%       480  i9xx_float!v9x_i9xx_float_depth_edge_
+   0.1%       469  d3d_core!v9x_d3d_dp2_settle_
+   0.1%       432  i9xx_ring!v9x_i9xx_sequence_reached_
+   0.1%       405  r3d_clip!v9x_r3d_clip_triangle_rect_
+   0.1%       386  i9xx_ring!v9x_i9xx_ring_free_space_
+   0.1%       372  d3d_i9xx!v9x_d3d_i9xx_bind_texture_
+   0.1%       362  i9xx_scanout!v9x_scanout_vblank_available_
+   0.1%       344  r3d_clip!v9x_r3d_list_append_
+   0.1%       328  d3d_core!v9x_d3d_describe_draw_
+   0.1%       317  d3d_i9xx_target!v9x_d3d_i9xx_footprint_fits_
+   0.1%       284  d3d_core!v9x_d3d_ddi8_draw_
+   0.1%       261  i9xx_scanout!v9x_i9xx_scanout_reg_
+   0.1%       257  d3d_i9xx!v9x_d3d_i9xx_mip_levels_
+   0.1%       245  d3d_core!v9x_d3d_dp2_append_list_
+   0.1%       245  d3d_dp2!v9x_dp2_walk_
+   0.1%       243  d3d_i9xx!v9x_d3d_i9xx_unit_bits_
+   0.1%       230  d3d_core!v9x_d3d_dp2_draw_run_
+   0.1%       227  i9xx_texture!v9x_i9xx_build_map_state_

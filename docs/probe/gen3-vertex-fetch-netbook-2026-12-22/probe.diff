@@ -1,0 +1,569 @@
+diff --git a/src/display32/d3d/d3d_i9xx.c b/src/display32/d3d/d3d_i9xx.c
+index 412bc697..8d3bb6a1 100644
+--- a/src/display32/d3d/d3d_i9xx.c
++++ b/src/display32/d3d/d3d_i9xx.c
+@@ -3017,6 +3017,8 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
+                                             const V9X_D3DTLVERTEX *vertices,
+                                             DWORD triangle_count);
+ 
++#include "d3d_i9xx_vbprobe.h"
++
+ /*
+  * The previous submission's state, to count how much of each reload
+  * repeats it (i9xx_state_*). A block longer than this is counted but not
+@@ -3437,6 +3439,7 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
+                         (omit & V9X_D3D_I9XX_OMIT_INSET) != 0ul)
+                            ? V9X_D3D_I9XX_GUARD_INSET : 0ul;
+ 
++    v9x_vb_poll(draw); /* MEASUREMENT ONLY */
+     if (draw == 0 || vertices == 0 || triangle_count == 0ul) {
+         return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_ARGUMENTS);
+     }
+@@ -4052,6 +4055,14 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
+         }
+     }
+ 
++    if (v9x_vb_row != 0) {
++        at = v9x_vb_rewrite(stream, state_begin, state_end, prim_dwords, at,
++                            count);
++        if (at == 0ul) {
++            v9x_d3d_i9xx_breadcrumb_expected = 0ul;
++            return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_CAPACITY);
++        }
++    }
+     v9x_d3d_i9xx_note_make_up(stream + state_begin, state_end - state_begin,
+                               prim_dwords);
+     v9x_present_note_submission();
+diff --git a/src/display32/d3d/d3d_i9xx_vbprobe.h b/src/display32/d3d/d3d_i9xx_vbprobe.h
+new file mode 100644
+index 00000000..c312e154
+--- /dev/null
++++ b/src/display32/d3d/d3d_i9xx_vbprobe.h
+@@ -0,0 +1,527 @@
++/*
++ * MEASUREMENT ONLY (branch gen3-vb-probe, never merged): step 0 of
++ * docs\plans\gen3-vertex-buffers.md. Included by d3d_i9xx.c alone, before
++ * v9x_d3d_i9xx_draw_triangles_body.
++ *
++ * Armed by V9XTRACE -omit:<0x400 + stage * 0x1000>. At the first textured
++ * draw into a target tall enough, each row of the stage draws a grid by the
++ * shipped inline path, then again with the same state and the same vertex
++ * dwords fetched from the last pages of the texture pool, and compares the
++ * two pixel by pixel. The indirect stream is the inline one after its
++ * decoder passed it, with only the primitive replaced, so the fetch is the
++ * one thing that differs. C:\V9XDIAG\V9XVBUF.LOG, flushed before each draw.
++ *
++ * Encodings from Mesa gallium i915_reg.h and i915_prim_vbuf.c.
++ */
++#define V9X_VB_OMIT_ARM     0x400ul
++#define V9X_VB_STAGE_SHIFT  12
++#define V9X_VB_STAGE_MASK   0xful
++
++#define V9X_VB_LOAD_S0      0x10ul
++#define V9X_VB_LOAD_S1      0x20ul
++#define V9X_VB_INDIRECT     0x00800000ul
++#define V9X_VB_ELTS         0x00020000ul
++/* The S2-S6 load v9x_i9xx_emit_pipeline writes; S4 is its third value. */
++#define V9X_VB_PIPELINE     0x7d0407c4ul
++#define V9X_VB_CULL_MASK    0x00006000ul
++
++#define V9X_VB_EDGE         64ul  /* compared region, from (8, 8) */
++#define V9X_VB_AT           8ul
++#define V9X_VB_MAX_VERTICES 192ul
++#define V9X_VB_MAX_BYTES    (V9X_VB_MAX_VERTICES * 40ul)
++
++/* Row flags. */
++#define V9X_VB_TEX       0x001ul
++#define V9X_VB_FOG       0x002ul
++#define V9X_VB_TWO       0x004ul
++#define V9X_VB_ELT       0x008ul  /* indexed, the vertices stored reversed */
++#define V9X_VB_HIGH      0x010ul  /* the last index is 65,535 */
++#define V9X_VB_START     0x020ul  /* sequential, starting at vertex 96 */
++#define V9X_VB_REWRITE   0x040ul  /* other vertices drawn from there first */
++#define V9X_VB_STALE     0x080ul  /* CONTROL: and not replaced */
++#define V9X_VB_KEEP_S0   0x100ul  /* second draw loads no S0 or S1 */
++#define V9X_VB_FLIPPED   0x200ul  /* anticlockwise on screen */
++#define V9X_VB_CULL      0x400ul  /* S4's cull field from the row */
++#define V9X_VB_MOVED     0x800ul  /* CONTROL: one vertex's x changed */
++
++typedef struct v9x_vb_row {
++    const char *name;
++    DWORD stage;
++    DWORD flags;
++    DWORD triangles;
++    DWORD indices;   /* 0: three a triangle; more, padded in front */
++    DWORD cull;
++} V9X_VB_ROW;
++
++#define V9X_VB_FULL (V9X_VB_TEX | V9X_VB_FOG)
++
++static const V9X_VB_ROW v9x_vb_rows[] = {
++    { "seq 5dw 1 tri      ", 1ul, 0ul, 1ul, 0ul, 0ul },
++    { "seq 8dw 1 tri      ", 1ul, V9X_VB_FULL, 1ul, 0ul, 0ul },
++    { "seq 5dw 64         ", 2ul, 0ul, 64ul, 0ul, 0ul },
++    { "seq 7dw 64         ", 2ul, V9X_VB_TEX, 64ul, 0ul, 0ul },
++    { "seq 8dw 64         ", 2ul, V9X_VB_FULL, 64ul, 0ul, 0ul },
++    { "seq 10dw 64        ", 2ul, V9X_VB_FULL | V9X_VB_TWO, 64ul, 0ul, 0ul },
++    { "seq 8dw start 96   ", 2ul, V9X_VB_FULL | V9X_VB_START, 64ul, 0ul, 0ul },
++    { "elt 5dw 64         ", 2ul, V9X_VB_ELT, 64ul, 0ul, 0ul },
++    { "elt 8dw 1 tri      ", 2ul, V9X_VB_FULL | V9X_VB_ELT, 1ul, 0ul, 0ul },
++    { "elt 8dw 64         ", 2ul, V9X_VB_FULL | V9X_VB_ELT, 64ul, 0ul, 0ul },
++    { "elt 10dw 64        ", 2ul, V9X_VB_FULL | V9X_VB_TWO | V9X_VB_ELT,
++      64ul, 0ul, 0ul },
++    { "CONTROL elt moved  ", 2ul, V9X_VB_FULL | V9X_VB_ELT | V9X_VB_MOVED,
++      64ul, 0ul, 0ul },
++    { "cull 0 cw          ", 3ul, V9X_VB_FULL | V9X_VB_ELT | V9X_VB_CULL,
++      64ul, 0ul, 0x0000ul },
++    { "cull 0 ccw         ", 3ul, V9X_VB_FULL | V9X_VB_ELT | V9X_VB_CULL |
++      V9X_VB_FLIPPED, 64ul, 0ul, 0x0000ul },
++    { "cull 1 cw          ", 3ul, V9X_VB_FULL | V9X_VB_ELT | V9X_VB_CULL,
++      64ul, 0ul, 0x2000ul },
++    { "cull 1 ccw         ", 3ul, V9X_VB_FULL | V9X_VB_ELT | V9X_VB_CULL |
++      V9X_VB_FLIPPED, 64ul, 0ul, 0x2000ul },
++    { "cull 2 cw          ", 3ul, V9X_VB_FULL | V9X_VB_ELT | V9X_VB_CULL,
++      64ul, 0ul, 0x4000ul },
++    { "cull 2 ccw         ", 3ul, V9X_VB_FULL | V9X_VB_ELT | V9X_VB_CULL |
++      V9X_VB_FLIPPED, 64ul, 0ul, 0x4000ul },
++    { "cull 3 cw          ", 3ul, V9X_VB_FULL | V9X_VB_ELT | V9X_VB_CULL,
++      64ul, 0ul, 0x6000ul },
++    { "cull 3 ccw         ", 3ul, V9X_VB_FULL | V9X_VB_ELT | V9X_VB_CULL |
++      V9X_VB_FLIPPED, 64ul, 0ul, 0x6000ul },
++    { "rewrite elt        ", 4ul, V9X_VB_FULL | V9X_VB_ELT | V9X_VB_REWRITE,
++      64ul, 0ul, 0ul },
++    { "rewrite seq        ", 4ul, V9X_VB_FULL | V9X_VB_REWRITE,
++      64ul, 0ul, 0ul },
++    { "rewrite elt keep S0", 4ul, V9X_VB_FULL | V9X_VB_ELT | V9X_VB_REWRITE |
++      V9X_VB_KEEP_S0, 64ul, 0ul, 0ul },
++    { "rewrite 1 tri keep ", 4ul, V9X_VB_FULL | V9X_VB_ELT | V9X_VB_REWRITE |
++      V9X_VB_KEEP_S0, 1ul, 0ul, 0ul },
++    { "CONTROL stale      ", 4ul, V9X_VB_FULL | V9X_VB_ELT | V9X_VB_REWRITE |
++      V9X_VB_STALE, 64ul, 0ul, 0ul },
++    { "high 8dw           ", 5ul, V9X_VB_FULL | V9X_VB_ELT | V9X_VB_HIGH,
++      64ul, 0ul, 0ul },
++    { "high 10dw          ", 5ul, V9X_VB_FULL | V9X_VB_TWO | V9X_VB_ELT |
++      V9X_VB_HIGH, 64ul, 0ul, 0ul },
++    { "1188 indices       ", 5ul, V9X_VB_FULL | V9X_VB_ELT,
++      64ul, 1188ul, 0ul },
++    { "1536 indices       ", 5ul, V9X_VB_FULL | V9X_VB_ELT,
++      64ul, 1536ul, 0ul },
++    { "1536 indices 10dw  ", 5ul, V9X_VB_FULL | V9X_VB_TWO | V9X_VB_ELT,
++      64ul, 1536ul, 0ul }
++};
++
++/* The stage last run, so each arming runs once. */
++static DWORD v9x_vb_ran;
++/* Non-null while a row is drawn; indirect says how. */
++static const V9X_VB_ROW *v9x_vb_row;
++static int v9x_vb_indirect;
++static DWORD v9x_vb_mode;       /* the flags of this draw */
++static DWORD v9x_vb_dwords;     /* the vertex size the last row had */
++static V9X_D3DTLVERTEX v9x_vb_vertices[V9X_VB_MAX_VERTICES];
++static float v9x_vb_uv1[V9X_VB_MAX_VERTICES * 2ul];
++static DWORD v9x_vb_save[V9X_VB_EDGE * V9X_VB_EDGE];
++static DWORD v9x_vb_ref[V9X_VB_EDGE * V9X_VB_EDGE];
++static DWORD v9x_vb_got[V9X_VB_EDGE * V9X_VB_EDGE];
++static DWORD v9x_vb_home_save[V9X_VB_MAX_BYTES / 4ul];
++static V9X_R3D_DRAW v9x_vb_own;
++
++/* The pool's end, where the vertices always finish: high indices reach it
++ * with S0 far below, and nothing below the vertices is written. */
++static DWORD v9x_vb_end(void)
++{
++    return v9x_hal->engine.pool_offset + v9x_hal->engine.pool_bytes;
++}
++
++/*
++ * The body's hook: `at` dwords of a stream its decoder has passed, the
++ * primitive at `prim`. Returns the new length, or 0 to refuse.
++ */
++static DWORD v9x_vb_rewrite(DWORD *stream, DWORD state, DWORD prim,
++                            DWORD prim_dwords, DWORD at, DWORD count)
++{
++    DWORD tail[32];
++    DWORD tail_dwords = at - prim - prim_dwords;
++    DWORD size = (prim_dwords - 1ul) / count;
++    DWORD first = 0ul;
++    DWORD home;
++    DWORD base;
++    DWORD n;
++    DWORD k;
++
++    if ((v9x_vb_mode & V9X_VB_CULL) != 0ul) {
++        for (n = state; n + 5ul < prim; ++n) {
++            if (stream[n] == V9X_VB_PIPELINE) {
++                stream[n + 3ul] = (stream[n + 3ul] & ~V9X_VB_CULL_MASK) |
++                                  v9x_vb_row->cull;
++                break;
++            }
++        }
++        if (n + 5ul >= prim) {
++            return 0ul;
++        }
++    }
++    if (!v9x_vb_indirect) {
++        return at;
++    }
++    if (tail_dwords > 32ul || size * count + 1ul != prim_dwords ||
++        count > V9X_VB_MAX_VERTICES || size > 10ul) {
++        return 0ul;
++    }
++    v9x_vb_dwords = size;
++    for (n = 0ul; n < tail_dwords; ++n) {
++        tail[n] = stream[prim + prim_dwords + n];
++    }
++
++    home = v9x_vb_end() - size * count * 4ul;
++    if ((v9x_vb_mode & V9X_VB_STALE) == 0ul) {
++        volatile DWORD *to =
++            (volatile DWORD *)(v9x_hal->fb.linear_base + home);
++
++        for (n = 0ul; n < count; ++n) {
++            /* Reversed for an indexed draw, so indices taken as 0, 1, 2...
++             * would draw another picture. */
++            DWORD from = (v9x_vb_mode & V9X_VB_ELT) != 0ul
++                             ? count - 1ul - n : n;
++
++            for (k = 0ul; k < size; ++k) {
++                to[n * size + k] = stream[prim + 1ul + from * size + k];
++            }
++        }
++        if ((v9x_vb_mode & V9X_VB_MOVED) != 0ul) {
++            /* Vertex 0's place, corner 0 of the last triangle's end. */
++            to[0] = 0x41400000ul; /* 12.0f */
++        }
++        v9x_wc_drain();
++    }
++    if ((v9x_vb_mode & V9X_VB_HIGH) != 0ul) {
++        first = 65536ul - count;
++    } else if ((v9x_vb_mode & V9X_VB_START) != 0ul) {
++        first = 96ul;
++    }
++    base = home - first * size * 4ul;
++
++    at = prim;
++    if ((v9x_vb_mode & V9X_VB_KEEP_S0) == 0ul) {
++        stream[at++] = V9X_I9XX_3DSTATE_LOAD_STATE_IMM1 | V9X_VB_LOAD_S0 |
++                       V9X_VB_LOAD_S1 | 1ul;
++        stream[at++] = base & 0x0ffffffcul;
++        stream[at++] = (size << 24) | (size << 16);
++    }
++    if ((v9x_vb_mode & V9X_VB_ELT) != 0ul) {
++        DWORD total = v9x_vb_row->indices != 0ul ? v9x_vb_row->indices
++                                                 : count;
++        DWORD pad = total - count;
++
++        stream[at++] = V9X_I9XX_3DPRIMITIVE_INLINE | V9X_VB_INDIRECT |
++                       V9X_VB_ELTS | V9X_I9XX_PRIM3D_TRILIST | total;
++        for (n = 0ul; n < total; n += 2ul) {
++            DWORD low = n < pad ? first : first + count - 1ul - (n - pad);
++            DWORD high = 0ul;
++
++            if (n + 1ul < total) {
++                high = n + 1ul < pad ? first
++                                     : first + count - 1ul - (n + 1ul - pad);
++            }
++            stream[at++] = low | (high << 16);
++        }
++    } else {
++        stream[at++] = V9X_I9XX_3DPRIMITIVE_INLINE | V9X_VB_INDIRECT |
++                       V9X_I9XX_PRIM3D_TRILIST | count;
++        stream[at++] = first;
++    }
++    for (n = 0ul; n < tail_dwords; ++n) {
++        stream[at++] = tail[n];
++    }
++    if ((at & 1ul) != 0ul) {
++        stream[at++] = V9X_I9XX_MI_NOOP;
++    }
++    return at;
++}
++
++/* A grid of 8 by 4 cells over the region, two triangles a cell, clockwise
++ * on screen; every corner its own colour, fog, rhw and coordinates. */
++static void v9x_vb_make(const V9X_VB_ROW *row, DWORD variant)
++{
++    static const DWORD corner_x[6] = { 0ul, 1ul, 1ul, 0ul, 1ul, 0ul };
++    static const DWORD corner_y[6] = { 0ul, 0ul, 1ul, 0ul, 1ul, 1ul };
++    static const float rhw[4] = { 1.0f, 0.5f, 0.25f, 0.8f };
++    DWORD n;
++
++    for (n = 0ul; n < row->triangles * 3ul; ++n) {
++        DWORD c = n % 6ul;
++        DWORD cell = n / 6ul;
++        DWORD gx;
++        DWORD gy;
++        DWORD mix;
++        V9X_D3DTLVERTEX *v = &v9x_vb_vertices[n];
++
++        if ((row->flags & V9X_VB_FLIPPED) != 0ul && c % 3ul != 0ul) {
++            c = c % 3ul == 1ul ? c + 1ul : c - 1ul;
++        }
++        gx = (cell & 7ul) + corner_x[c];
++        gy = (cell >> 3) + corner_y[c];
++        mix = gx * 5ul + gy * 11ul + variant * 7ul;
++        /* The variant moves every edge as well as every colour. */
++        v->sx = 9.25f + (float)(long)(gx * 7ul) +
++                (float)(long)(variant * 3ul);
++        v->sy = 9.5f + (float)(long)(gy * 14ul) + (float)(long)variant;
++        v->sz = 0.5f;
++        v->rhw = rhw[mix & 3ul];
++        v->color = 0xff000000ul | (((mix * 37ul) & 255ul) << 16) |
++                   (((mix * 91ul + 40ul) & 255ul) << 8) |
++                   ((mix * 13ul + 90ul) & 255ul);
++        v->specular = (((mix * 29ul + 60ul) & 255ul) << 24);
++        v->tu = 0.05f + (float)(long)gx * 0.11f;
++        v->tv = 0.07f + (float)(long)gy * 0.21f;
++        v9x_vb_uv1[n * 2ul] = 0.9f - (float)(long)gx * 0.1f;
++        v9x_vb_uv1[n * 2ul + 1ul] = 0.1f + (float)(long)gy * 0.17f;
++    }
++}
++
++/* The compared region copied out (put 0), put back, or filled. */
++static void v9x_vb_region(DWORD *pixels, int put, int fill)
++{
++    DWORD wide =
++        v9x_vb_own.target.format == V9X_R3D_FORMAT_XRGB8888 ? 4ul : 2ul;
++    DWORD x;
++    DWORD y;
++
++    for (y = 0ul; y < V9X_VB_EDGE; ++y) {
++        BYTE *line = (BYTE *)(v9x_hal->fb.linear_base +
++                              v9x_vb_own.target.offset +
++                              (V9X_VB_AT + y) * v9x_vb_own.target.pitch +
++                              V9X_VB_AT * wide);
++
++        for (x = 0ul; x < V9X_VB_EDGE; ++x) {
++            DWORD *p = &pixels[y * V9X_VB_EDGE + x];
++
++            if (wide == 4ul) {
++                volatile DWORD *cell = (volatile DWORD *)line + x;
++
++                if (put) {
++                    *cell = fill ? 0x005a5a5aul : *p;
++                } else {
++                    *p = *cell;
++                }
++            } else {
++                volatile WORD *cell = (volatile WORD *)line + x;
++
++                if (put) {
++                    *cell = fill ? (WORD)0x5a5au : (WORD)*p;
++                } else {
++                    *p = (DWORD)*cell;
++                }
++            }
++        }
++    }
++    v9x_wc_drain();
++}
++
++static void v9x_vb_text(HANDLE file, const char *text)
++{
++    DWORD written;
++    DWORD length = 0ul;
++
++    while (text[length] != '\0') {
++        ++length;
++    }
++    (void)WriteFile(file, text, length, &written, 0);
++}
++
++static void v9x_vb_hex(HANDLE file, const char *key, DWORD value)
++{
++    static const char digits[] = "0123456789ABCDEF";
++    char text[9];
++    DWORD n;
++
++    for (n = 0ul; n < 8ul; ++n) {
++        text[n] = digits[(value >> (28ul - 4ul * n)) & 15ul];
++    }
++    text[8] = '\0';
++    v9x_vb_text(file, key);
++    v9x_vb_text(file, text);
++}
++
++/* Everything submitted has drawn. */
++static int v9x_vb_idle(void)
++{
++    DWORD tries;
++
++    for (tries = 0ul; tries < 64ul; ++tries) {
++        int state = v9x_d3d_i9xx_render_drain(1);
++
++        if (state == V9X_RENDER_DRAIN_DONE) {
++            return 1;
++        }
++        if (state == V9X_RENDER_DRAIN_ABANDONED) {
++            return 0;
++        }
++    }
++    return 0;
++}
++
++static int v9x_vb_draw(const V9X_VB_ROW *row, int indirect, DWORD mode)
++{
++    int ok;
++
++    v9x_vb_row = row;
++    v9x_vb_indirect = indirect;
++    v9x_vb_mode = mode;
++    ok = v9x_d3d_i9xx_draw_triangles_body(&v9x_vb_own, v9x_vb_vertices,
++                                          row->triangles);
++    v9x_vb_row = 0;
++    return ok && v9x_vb_idle();
++}
++
++static void v9x_vb_run(const V9X_R3D_DRAW *draw, DWORD stage)
++{
++    static const V9X_R3D_DRAW zero;
++    volatile DWORD *home;
++    HANDLE file;
++    DWORD r;
++    DWORD n;
++
++    file = v9x_debug_file("C:\\V9XDIAG\\V9XVBUF.LOG", FILE_SHARE_READ,
++                          CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL);
++    if (file == INVALID_HANDLE_VALUE) {
++        return;
++    }
++    v9x_vb_own = *draw;
++    v9x_vb_own.depth_enable = 0ul;
++    v9x_vb_own.depth_write = 0ul;
++    v9x_vb_own.blend_enable = 0ul;
++    v9x_vb_own.alpha_test_enable = 0ul;
++    v9x_vb_own.specular_enable = 0ul;
++    v9x_vb_own.color_key_enable = 0ul;
++    v9x_vb_own.explicit_state = 0ul;
++    v9x_vb_own.stencil = zero.stencil;
++    v9x_vb_own.fog_color = 0x00204080ul;
++    v9x_vb_own.texture.op = V9X_R3D_TEXOP_MODULATEALPHA;
++    v9x_vb_own.texture.color_op = V9X_I9XX_COMBINE_MODULATE;
++    v9x_vb_own.texture.alpha_op = V9X_I9XX_ALPHA_MODULATE;
++    v9x_vb_hex(file, "stage=", stage);
++    v9x_vb_hex(file, " format=", v9x_vb_own.target.format);
++    v9x_vb_hex(file, " target=", v9x_vb_own.target.offset);
++    v9x_vb_hex(file, " pool=", v9x_hal->engine.pool_offset);
++    v9x_vb_hex(file, "/", v9x_hal->engine.pool_bytes);
++    v9x_vb_text(file, "\r\n");
++    if (v9x_hal->engine.pool_bytes < 0x00800000ul || !v9x_vb_idle()) {
++        v9x_vb_text(file, "no pool, or busy\r\n");
++        CloseHandle(file);
++        return;
++    }
++    home = (volatile DWORD *)(v9x_hal->fb.linear_base + v9x_vb_end() -
++                              V9X_VB_MAX_BYTES);
++    for (n = 0ul; n < V9X_VB_MAX_BYTES / 4ul; ++n) {
++        v9x_vb_home_save[n] = home[n];
++    }
++    v9x_vb_region(v9x_vb_save, 0, 0);
++
++    for (r = 0ul; r < sizeof(v9x_vb_rows) / sizeof(v9x_vb_rows[0]); ++r) {
++        const V9X_VB_ROW *row = &v9x_vb_rows[r];
++        DWORD empty = v9x_vb_own.target.format == V9X_R3D_FORMAT_XRGB8888
++                          ? 0x005a5a5aul : 0x5a5aul;
++        DWORD drawn = 0ul;
++        DWORD got = 0ul;
++        DWORD differ = 0ul;
++        DWORD again = 0ul;
++        int reference;
++        int indirect = 0;
++
++        if (row->stage != stage) {
++            continue;
++        }
++        v9x_vb_text(file, row->name);
++        FlushFileBuffers(file);
++
++        v9x_vb_own.fog_enable = (row->flags & V9X_VB_FOG) != 0ul ? 1ul : 0ul;
++        v9x_vb_own.texture = draw->texture;
++        v9x_vb_own.texture.op = V9X_R3D_TEXOP_MODULATEALPHA;
++        v9x_vb_own.texture.color_op = V9X_I9XX_COMBINE_MODULATE;
++        v9x_vb_own.texture.alpha_op = V9X_I9XX_ALPHA_MODULATE;
++        if ((row->flags & V9X_VB_TEX) == 0ul) {
++            v9x_vb_own.texture.object = 0;
++        }
++        v9x_vb_own.texture1 = v9x_vb_own.texture;
++        v9x_vb_own.texcoords1 =
++            (row->flags & V9X_VB_TWO) != 0ul ? v9x_vb_uv1 : 0;
++
++        /* The inline reference, twice: its own repeatability. */
++        v9x_vb_make(row, 0ul);
++        v9x_vb_region(v9x_vb_ref, 1, 1);
++        reference = v9x_vb_draw(row, 0, row->flags);
++        v9x_vb_region(v9x_vb_ref, 0, 0);
++        if (reference) {
++            v9x_vb_region(v9x_vb_got, 1, 1);
++            reference = v9x_vb_draw(row, 0, row->flags);
++            v9x_vb_region(v9x_vb_got, 0, 0);
++        }
++        for (n = 0ul; n < V9X_VB_EDGE * V9X_VB_EDGE; ++n) {
++            if (v9x_vb_ref[n] != empty) {
++                ++drawn;
++            }
++            if (v9x_vb_ref[n] != v9x_vb_got[n]) {
++                ++again;
++            }
++        }
++        if (reference) {
++            v9x_vb_text(file, "inline ok ");
++            FlushFileBuffers(file);
++            v9x_vb_region(v9x_vb_got, 1, 1);
++            indirect = 1;
++            if ((row->flags & V9X_VB_REWRITE) != 0ul) {
++                /* Others first, from the same addresses. */
++                v9x_vb_make(row, 1ul);
++                indirect = v9x_vb_draw(
++                    row, 1, row->flags & ~(V9X_VB_STALE | V9X_VB_KEEP_S0));
++                v9x_vb_make(row, 0ul);
++                v9x_vb_region(v9x_vb_got, 1, 1);
++            }
++            indirect = indirect && v9x_vb_draw(row, 1, row->flags);
++            v9x_vb_region(v9x_vb_got, 0, 0);
++            for (n = 0ul; n < V9X_VB_EDGE * V9X_VB_EDGE; ++n) {
++                if (v9x_vb_got[n] != empty) {
++                    ++got;
++                }
++                if (v9x_vb_got[n] != v9x_vb_ref[n]) {
++                    ++differ;
++                }
++            }
++        }
++        v9x_vb_hex(file, "ran=", (DWORD)(reference * 2 + indirect));
++        v9x_vb_hex(file, " dw=", v9x_vb_dwords);
++        v9x_vb_hex(file, " inline=", drawn);
++        v9x_vb_hex(file, " again=", again);
++        v9x_vb_hex(file, " fetched=", got);
++        v9x_vb_hex(file, " differ=", differ);
++        v9x_vb_text(file, "\r\n");
++        FlushFileBuffers(file);
++        if (!reference || !indirect) {
++            break;
++        }
++    }
++    v9x_vb_region(v9x_vb_save, 1, 0);
++    for (n = 0ul; n < V9X_VB_MAX_BYTES / 4ul; ++n) {
++        home[n] = v9x_vb_home_save[n];
++    }
++    v9x_wc_drain();
++    v9x_vb_text(file, "done\r\n");
++    CloseHandle(file);
++}
++
++/* Called at the top of the body, before it uses its scratch. */
++static void v9x_vb_poll(const V9X_R3D_DRAW *draw)
++{
++    DWORD omit = v9x_hal->hsw_flush_omit;
++    DWORD stage = (omit >> V9X_VB_STAGE_SHIFT) & V9X_VB_STAGE_MASK;
++
++    if ((omit & V9X_VB_OMIT_ARM) == 0ul) {
++        v9x_vb_ran = 0ul;
++        return;
++    }
++    if (v9x_vb_row != 0 || stage == 0ul || stage == v9x_vb_ran ||
++        draw == 0 || draw->texture.object == 0 ||
++        draw->target.width < 96ul || draw->target.height < 96ul) {
++        return;
++    }
++    v9x_vb_ran = stage;
++    v9x_vb_run(draw, stage);
++}

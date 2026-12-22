@@ -1,7 +1,9 @@
 # Intel Gen3: vertices from a buffer, indices and cull on the chip
 
-Status: proposed 2026-12-22, nothing built or run. Four decisions owed
-(end of file). Claims about the tree cite `b00ffe03`.
+Status: step 0 passed on the netbook 2026-12-22
+([record](../decisions/2026-12-22-gen3-vertex-fetch-indices-and-cull-work.md));
+steps 1-7 not started. The four proposals at the end of the file were
+accepted the same day. Claims about the tree cite `b00ffe03`.
 
 Machine: the netbook (945GSE / GMA 950, Atom N280). The GMA 900, 3100 and
 3150 share the engine and take the change with it.
@@ -45,8 +47,8 @@ is the limit, nothing here helps: 3DMark03's Game Test 3 drew at about
 
 From Mesa's gallium i915 driver, read 2026-12-22 (`i915_prim_vbuf.c`,
 `i915_state_immediate.c`, `i915_state.c`, `i915_reg.h`). Intel published
-no Gen3 3D reference, so none of this is Intel's word, and none is
-measured here.
+no Gen3 3D reference, so none of this is Intel's word, and step 0
+measured each point below on the netbook.
 
 - **Vertex buffer.** S0 holds its address, S1 the vertex width (bits
   24-29) and pitch (bits 16-21). Mesa sets both to the vertex size in
@@ -124,7 +126,9 @@ draw adds its second pair: 10 dwords.
 
 ## Steps
 
-0. **Questions first,** on the netbook, on a measurement branch, each with
+0. **Done 2026-12-22: every question answered yes** (record above).
+   1,536 indices in one primitive draw too, so a 512-triangle call need
+   not be split. As planned: **questions first,** on the netbook, on a measurement branch, each with
    a pixel readback and a control that must differ. Read the 945
    specification update for vertex-buffer errata before the first run.
    - sequential and indexed draws from the pool at 8 and 10 dwords match
@@ -194,6 +198,8 @@ Steps 1-4 are one piece of work and land before any game is measured.
 - Gen4, which has its own engine.
 
 ## Decisions (Michael)
+
+All four taken as proposed, 2026-12-22.
 
 1. **Arena size.** Proposed: 1 MiB. That is 32,768 one-unit vertices, and
    it leaves 31 MiB for textures. The HD 4600 took 4 of 32.

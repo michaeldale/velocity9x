@@ -1,0 +1,4 @@
+stage=00000001 format=00000005 target=0012C000 pool=00800000/02000000
+seq 5dw 1 tri      inline ok ran=00000003 dw=00000005 inline=00000031 again=00000000 fetched=00000031 differ=00000000
+seq 8dw 1 tri      inline ok ran=00000003 dw=00000008 inline=00000031 again=00000000 fetched=00000031 differ=00000000
+done

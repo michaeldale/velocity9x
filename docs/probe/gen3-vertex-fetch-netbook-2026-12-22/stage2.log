@@ -1,0 +1,12 @@
+stage=00000002 format=00000005 target=0012C000 pool=00800000/02000000
+seq 5dw 64         inline ok ran=00000003 dw=00000005 inline=00000C40 again=00000000 fetched=00000C40 differ=00000000
+seq 7dw 64         inline ok ran=00000003 dw=00000007 inline=00000C40 again=00000000 fetched=00000C40 differ=00000000
+seq 8dw 64         inline ok ran=00000003 dw=00000008 inline=00000C40 again=00000000 fetched=00000C40 differ=00000000
+seq 10dw 64        inline ok ran=00000003 dw=0000000A inline=00000C40 again=00000000 fetched=00000C40 differ=00000000
+seq 8dw start 96   inline ok ran=00000003 dw=00000008 inline=00000C40 again=00000000 fetched=00000C40 differ=00000000
+elt 5dw 64         inline ok ran=00000003 dw=00000005 inline=00000C40 again=00000000 fetched=00000C40 differ=00000000
+elt 8dw 1 tri      inline ok ran=00000003 dw=00000008 inline=00000031 again=00000000 fetched=00000031 differ=00000000
+elt 8dw 64         inline ok ran=00000003 dw=00000008 inline=00000C40 again=00000000 fetched=00000C40 differ=00000000
+elt 10dw 64        inline ok ran=00000003 dw=0000000A inline=00000C40 again=00000000 fetched=00000C40 differ=00000000
+CONTROL elt moved  inline ok ran=00000003 dw=00000008 inline=00000C40 again=00000000 fetched=00000C40 differ=0000015A
+done

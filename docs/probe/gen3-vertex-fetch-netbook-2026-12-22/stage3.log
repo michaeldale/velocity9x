@@ -1,0 +1,10 @@
+stage=00000003 format=00000005 target=0012C000 pool=00800000/02000000
+cull 0 cw          inline ok ran=00000003 dw=00000008 inline=00000000 again=00000000 fetched=00000000 differ=00000000
+cull 0 ccw         inline ok ran=00000003 dw=00000008 inline=00000000 again=00000000 fetched=00000000 differ=00000000
+cull 1 cw          inline ok ran=00000003 dw=00000008 inline=00000C40 again=00000000 fetched=00000C40 differ=00000000
+cull 1 ccw         inline ok ran=00000003 dw=00000008 inline=00000C40 again=00000000 fetched=00000C40 differ=00000000
+cull 2 cw          inline ok ran=00000003 dw=00000008 inline=00000000 again=00000000 fetched=00000000 differ=00000000
+cull 2 ccw         inline ok ran=00000003 dw=00000008 inline=00000C40 again=00000000 fetched=00000C40 differ=00000000
+cull 3 cw          inline ok ran=00000003 dw=00000008 inline=00000C40 again=00000000 fetched=00000C40 differ=00000000
+cull 3 ccw         inline ok ran=00000003 dw=00000008 inline=00000000 again=00000000 fetched=00000000 differ=00000000
+done
