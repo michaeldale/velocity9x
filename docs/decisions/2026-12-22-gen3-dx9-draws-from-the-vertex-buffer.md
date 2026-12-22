@@ -75,8 +75,10 @@ position, which also shows that no triangle did name one.
 - **The driver gave up waiting for the chip twice** in each 3DMark03 run
   (`BreadcrumbAbandoned=2` on 496 and 498). It then does without the status
   page, and so without the arena, until the next session: the "no arena"
-  rows. No counters were taken on boot 495, so whether the old path does it
-  too is not known. `BreadcrumbAbandoned` was 0 in the run of 2026-12-07.
+  rows. Not from this change: on 2026-12-23 the boot 495 HAL, run again
+  with counters (boot 501), did it twice too. The limit is about 0.64 s,
+  shorter than a frame here:
+  [issue](../issues/2026-12-23-gen3-drain-gives-up-on-a-busy-chip.md).
 - **Game Tests 2 and 3 have large white areas**, on boot 495 as well, so not
   from this change:
   [issue](../issues/2026-12-22-gen3-3dmark03-white-areas.md).
