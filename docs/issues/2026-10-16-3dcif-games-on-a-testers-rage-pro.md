@@ -165,3 +165,9 @@ On 2026-10-16, A8U4I5's Rage XL ran the keyed-draw fix in Formula 1: the race dr
 Moved after 1.0: listed in the 1.0 plan's "Not in 1.0". The keyed-draw
 fix is measured on the Rage XL; what remains is in the 3DCIF gaps listed
 in the 1.0 plan.
+
+## A second report, 2026-12-22
+
+A Rage XL owner on 1.10.0 sees constant polygon flicker and under 20 FPS
+in Tomb Raider
+([report](2026-12-22-vogons-rage-xl-k6-2-field-report.md)). Cause unknown.

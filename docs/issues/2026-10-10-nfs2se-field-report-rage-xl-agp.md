@@ -99,3 +99,11 @@ which.
 Stays open for 1.0 and is named in the README's known issues. One
 reporter, never reproduced, no later evidence. Named in the README's
 Mach64-class entry.
+
+## A second report, 2026-12-22
+
+Another Rage XL owner, on 1.10.0, also has no visible in-game menu and
+missing interface parts
+([report](2026-12-22-vogons-rage-xl-k6-2-field-report.md)). The likely
+cause is planned in
+[mach64-texel-times-vertex-alpha.md](../plans/mach64-texel-times-vertex-alpha.md).

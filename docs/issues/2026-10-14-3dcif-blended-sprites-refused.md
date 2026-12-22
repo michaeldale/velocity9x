@@ -47,3 +47,10 @@ each demo they cover.
 
 Moved after 1.0: listed in the 1.0 plan's "Not in 1.0". Part of the
 3DCIF gaps listed in the 1.0 plan.
+
+## Planned, 2026-12-22
+
+On the Rage Pro class a fifth choice may exist: `ALPHA_MOD_MSB`, one pass,
+exact for a keyed 1555 texture if the chip does what the LT Pro register
+reference says. Unmeasured
+([plan](../plans/mach64-texel-times-vertex-alpha.md)).

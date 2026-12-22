@@ -61,3 +61,10 @@ the policy.
 
 Stays open for 1.0 and is named in the README's known issues. Still
 refused; named in the README's Mach64-class entry.
+
+## Planned, 2026-12-22
+
+[Plan](../plans/mach64-texel-times-vertex-alpha.md). For the Rage Pro
+class, the LT Pro register reference has a bit not considered above,
+`ALPHA_MOD_MSB`, which should give the product for one-bit texel alpha.
+Unmeasured. The Rage IIC does not have the register.
