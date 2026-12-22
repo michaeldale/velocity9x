@@ -27,21 +27,24 @@ so the whole driver set deploys together.
 
 Phase 3's tool is written: V9XD9 row PoolRT9, run only as `/poolrt:N`
 and not yet part of the default run. It uses a full-screen X8R8G8B8 device
-at the desktop's size with no depth buffer. 256 x 256 offscreen plain
-surfaces fill stolen memory (`PoolRT9Fillers`), then a 256 x 256
+at the desktop's size with no depth buffer. 40 render-target textures of
+256 x 256 fill stolen memory (`PoolRT9Fillers`), then a 256 x 256
 X8R8G8B8 render-target texture is made, which can then only go in the
 pool. The stages:
 
 1. Made and released.
 2. Set as the target and cleared blue.
-3. A red quad drawn over its left half.
+3. A red square drawn over its top-left quarter.
 4. The whole row: sampled onto the back buffer with point filtering. It
-   expects red at (8, 32) and blue at (56, 32).
+   expects red at (8, 16) and blue at (56, 16) and (8, 48).
 
-Run on the netbook with the driver set from `bc1fd2f5` or later, stages
-1 to 4 in order. Take a V9XTRACE snapshot before and after each stage
-(`TargetPoolPlaced`, `TargetPoolBound`, `Dp2Clear2Refused`), read
-V9XD7.LOG for `target-in-pool`, and stop at the first hang. Not run yet.
+**Phase 3, PoolRT9 part: PASS on the netbook, 2026-12-22** (`45829815`,
+boot 486, no hang;
+[record](../decisions/2026-12-22-gen3-render-target-in-the-pool-netbook.md)).
+Stages 2 and 3 never reach the driver, because nothing flushes the
+runtime's buffer before release; stage 4 is the test. Still owed from
+phase 3: 3DMark 2001 SE at 1024 x 576 x 32 and 3DMark03 on the netbook,
+and PoolRT9 joining the default V9XD9 run.
 
 ## Why
 

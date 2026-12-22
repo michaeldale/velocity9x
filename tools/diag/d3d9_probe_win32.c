@@ -5177,10 +5177,14 @@ static int d9_poolz9(D9_OBJECT *d3d, HWND window, UINT width, UINT height,
  * PoolRT9: a render-target texture in the Gen3 texture pool
  * (docs\plans\gen3-render-targets-in-the-pool.md, phase 3). A full-screen
  * HAL device at the desktop's size, X8R8G8B8, one back buffer and no
- * depth, so only the target is in play. Offscreen plain surfaces, which
- * only stolen memory takes, are made until one fails (PoolRT9Fillers), so
- * the 256 x 256 render-target texture made next has no room there and the
- * driver places it in the pool. The program cannot see where it went: the
+ * depth, so only the target is in play. 256 x 256 render-target textures,
+ * which the driver places in stolen memory while it has room and in the
+ * pool after, are made first (PoolRT9Fillers, ten MiB, more than 8 MiB of
+ * stolen memory holds beside the front and back buffers), so the one made
+ * next lies in the pool. Offscreen plain surfaces were the first fillers;
+ * the 9.0c runtime refused the first with D3DERR_INVALIDCALL on the
+ * netbook (boot 486) and the target went to stolen memory. The program
+ * cannot see where it went: the
  * driver's TargetPoolPlaced and TargetPoolBound (V9XTRACE) and its
  * target-in-pool line in V9XD7.LOG say.
  *
@@ -5191,24 +5195,23 @@ static int d9_poolz9(D9_OBJECT *d3d, HWND window, UINT width, UINT height,
  *   1  the fillers and the texture made and released;
  *   2  and the texture set as the target and cleared blue (the CPU clear
  *      through the aperture: Gen3's fill does not reach the pool);
- *   3  and a red quad drawn over its left half (the GPU writing pool
- *      pages through the render cache);
+ *   3  and a red square drawn over its top-left quarter (the GPU writing
+ *      pool pages through the render cache);
  *   4  the whole row: the back buffer set as the target again, and the
- *      texture sampled onto it with point filtering. Left of the middle
- *      reads red, right reads blue.
+ *      texture sampled onto it with point filtering. The top-left quarter
+ *      reads red, the rest blue.
+ *
+ * Stages 2 and 3 end without anything that makes the runtime flush its
+ * command buffer, so on the netbook (boot 486) neither the clear nor the
+ * draw reached the driver before the device was released; they show the
+ * setup and teardown only. Stage 4's back-buffer lock flushes it.
  *
  * Not in the default V9XD9 run until the netbook has passed it with an
  * operator present (the plan's stop rule). Skipped when the device or
  * the texture cannot be made. 1 when right, or skipped.
  */
-#define DEV9_CREATE_OFFSCREEN_PLAIN_SURFACE 36
 #define D9_POOLRT_SIDE 256u
-#define D9_POOLRT_FILLER_SIDE 256u
-#define D9_POOLRT_FILLERS_MAX 64u
-
-typedef HRESULT (WINAPI *d9_create_offscreen_fn)(D9_OBJECT *, UINT, UINT,
-                                                 DWORD, DWORD, D9_OBJECT **,
-                                                 void *);
+#define D9_POOLRT_FILLERS_MAX 40u
 
 static void d9_poolrt9_sample(D9_OBJECT *device, D9_OBJECT *texture)
 {
@@ -5249,10 +5252,16 @@ static void d9_poolrt9_sample(D9_OBJECT *device, D9_OBJECT *texture)
 static int d9_poolrt9(D9_OBJECT *d3d, HWND window, UINT width, UINT height,
                       int stage)
 {
-    /* Inside the 64-pixel quad: texel columns 32 and 224 of 256. */
-    static const UINT x[2] = { 8u, 56u };
-    static const UINT y[2] = { 32u, 32u };
-    static const DWORD want[2] = { D9_RED, D9_BLUE };
+    /*
+     * Inside the 64-pixel quad, which maps the 256-texel target four to a
+     * pixel. The red square covers texels 0-127 both ways: (8, 16) reads
+     * texel (34, 66), red; (56, 16) texel (226, 66) and (8, 48) texel
+     * (34, 194), blue. The first reads were at y 32, texel row 130, just
+     * below the square: both blue whatever the GPU did (netbook boot 486).
+     */
+    static const UINT x[3] = { 8u, 56u, 8u };
+    static const UINT y[3] = { 16u, 16u, 48u };
+    static const DWORD want[3] = { D9_RED, D9_BLUE, D9_BLUE };
     D9_OBJECT *fillers[D9_POOLRT_FILLERS_MAX];
     D9_OBJECT *device = 0;
     D9_OBJECT *texture = 0;
@@ -5285,12 +5294,11 @@ static int d9_poolrt9(D9_OBJECT *d3d, HWND window, UINT width, UINT height,
     }
     d9_hx("PoolRT9Stage", (DWORD)stage);
 
-    /* Stolen memory, filled. */
+    /* Stolen memory, filled with targets like the one under test. */
     while (count < D9_POOLRT_FILLERS_MAX) {
         fillers[count] = 0;
-        hr = ((d9_create_offscreen_fn)
-                  device->vtbl[DEV9_CREATE_OFFSCREEN_PLAIN_SURFACE])(
-            device, D9_POOLRT_FILLER_SIDE, D9_POOLRT_FILLER_SIDE,
+        hr = ((d9_create_texture_fn)device->vtbl[DEV9_CREATE_TEXTURE])(
+            device, D9_POOLRT_SIDE, D9_POOLRT_SIDE, 1u, D9_USAGE_RENDERTARGET,
             D9_FMT_X8R8G8B8, D9_POOL_DEFAULT, &fillers[count], 0);
         if (hr != 0 || fillers[count] == 0) {
             d9_hx("PoolRT9FillerStopHr", (DWORD)hr);
@@ -5363,7 +5371,7 @@ static int d9_poolrt9(D9_OBJECT *d3d, HWND window, UINT width, UINT height,
             ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(
                 device, 0ul, 0, D9_CLEAR_TARGET, 0xff000000ul, 1.0f, 0ul);
             d9_poolrt9_sample(device, texture);
-            pass = d9_points_are(device, "PoolRT9Sampled", 2ul, x, y, want);
+            pass = d9_points_are(device, "PoolRT9Sampled", 3ul, x, y, want);
         }
     }
 
