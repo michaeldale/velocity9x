@@ -3,6 +3,10 @@
 Date: 2026-12-23. M-VEYK4N (Ryzen 9 5900HX, `1002:1638`, GitHub issue 27).
 
 Status: open, a regression on main, not in a release. To settle before 1.11.0.
+A fault that draws this way was found and fixed on the t630 the same day
+([record](../decisions/2026-12-23-gcn-vertex-shaders-under-table-fog.md)): the
+GPU vertex path ignored table fog. The game has not been run on the fix, and
+the mip mapping option is unexplained.
 
 ## Reported
 

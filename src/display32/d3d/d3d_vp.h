@@ -200,7 +200,7 @@ typedef struct v9x_vp_state {
     v9x_u32 deleted;                    /* declarations deleted, counted */
     /* DX9 vertex shader functions (step 4's wiring): CREATEVERTEXSHADERFUNC
      * (74) keeps a copy of each one's tokens under its handle, with a
-     * serial no other function in the state has had; DELETE (75) frees
+     * serial no other function in any state has had; DELETE (75) frees
      * the slot; SET (76) chooses one, handle 0 none (fixed function).
      * One past V9X_VP_FUNC_DWORDS tokens is not kept, and a draw under it
      * has no function to run (func_current NONE, counted in refused). */
@@ -209,9 +209,8 @@ typedef struct v9x_vp_state {
     v9x_u32 func_serial[V9X_VP_FUNCS];
     v9x_u32 funcs[V9X_VP_FUNCS][V9X_VP_FUNC_DWORDS];
     v9x_u32 func_current;               /* slot, or NONE */
-    v9x_u32 func_serials;
     /* SETVERTEXSHADERCONST (48): c0-c255 as float bits, and a version
-     * that changes with every write, never 0. */
+     * that changes with every write, never 0 and in no other state. */
     v9x_u32 vs_const[V9X_VP_VS_CONSTANTS][4];
     v9x_u32 vs_const_version;
     /* SETVERTEXSHADERCONSTI (77) and ...CONSTB (83): i0-i15 and b0-b15,
@@ -222,7 +221,8 @@ typedef struct v9x_vp_state {
     /* Fixed-function vertex work (step 6): the transform, light,
      * material, viewport and Z-range records as d3d_tnl.c keeps them for
      * the DDI 7 device, and its render states (v9x_vp_tnl_render_state);
-     * a version that changes with every one that does, never 0. */
+     * a version that changes with every one that does, never 0 and in no
+     * other state. */
     V9X_D3D_TNL_STATE tnl;
     v9x_u32 tnl_version;
     /* TEXTURESTAGESTATE's TEXCOORDINDEX (whole, generation flags in the

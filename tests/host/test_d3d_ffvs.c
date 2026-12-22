@@ -186,6 +186,7 @@ static void ff_compare(const char *name, const V9X_R3D_TNL_KEY *key)
            V9X_STATUS_OK);
     desc.defaulted = 0u;
     desc.points = 0u;
+    desc.fog = 0u;
     for (n = 0u; n < V9X_VI_VS_INPUTS; ++n) {
         desc.offset[n] = 16u * n;
     }

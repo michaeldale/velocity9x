@@ -61,14 +61,29 @@ struct v9x_vi_vs_desc {
      * program writes it, else the table's default, held to its min and
      * max. 0: an ordinary draw. */
     v9x_u32 points;
+    /* Table fog (V9X_VI_VS_FOG_*): the fog parameter is worked from the
+     * position the program wrote, in place of its oFog, which Direct3D
+     * ignores under a fog table. With d the depth (z / W, or W with
+     * V9X_VI_VS_FOG_W) and t = a + b d from the table's entry 18: t for
+     * LINEAR, 2^t for EXP, 2^(-t t) for EXP2, held to [0, 1]. 0: the
+     * program's oFog, or 1. */
+    v9x_u32 fog;
 };
 
 #define V9X_VI_VS_POINTS 1u
 #define V9X_VI_VS_SPRITE 2u
+#define V9X_VI_VS_FOG_LINEAR 1u
+#define V9X_VI_VS_FOG_EXP    2u
+#define V9X_VI_VS_FOG_EXP2   3u
+#define V9X_VI_VS_FOG_MODE   3u
+#define V9X_VI_VS_FOG_W      4u
 /* Point mode's table entries: 17 (1 / viewport width, 1 / viewport
- * height, size min, size max) and 18 (size default, 0, 0, 0), floats. */
+ * height, size min, size max) and 18 (size default, table fog's a and b,
+ * 0), floats. */
 #define V9X_VI_VS_TABLE_POINT   17u
 #define V9X_VI_VS_TABLE_ENTRIES 19u
+/* Table fog's a, as a dword of the table; b follows it. */
+#define V9X_VI_VS_TABLE_FOG     73u
 
 struct v9x_vi_vs_info {
     v9x_u32 words;

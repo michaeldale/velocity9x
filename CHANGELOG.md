@@ -84,6 +84,12 @@ build identifier so exact guest-tested binaries remain traceable.
   viewport smaller than the screen no longer draws outside itself.**
   Measured on both
   ([Cezanne](docs/decisions/2026-12-23-cezanne-glide-textures-and-flat-shading.md)).
+- **`ati` package, Carrizo and Cezanne: with hardware vertex processing,
+  distance fog set as a fog table is drawn right.** Before, it was missing,
+  or a model came out in solid fog colour. A program's first vertex shader
+  could also be replaced by one from the last program or device. Measured on
+  Carrizo; not yet run on the Cezanne
+  ([record](docs/decisions/2026-12-23-gcn-vertex-shaders-under-table-fog.md)).
 - **`ati` package, Cezanne: textured Glide draws are no longer black, and
   OpenGL textures are drawn by the GPU instead of the CPU** (GitHub issue 27).
   The driver did not tell Glide and OpenGL that this chip takes textures in

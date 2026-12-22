@@ -11876,8 +11876,8 @@ static const V9X_SM_PROGRAM *v9x_d3d_vs9_unroll(const V9X_VP_STATE *vp,
  * block (the T&L block, d3d_tnl.c's), from the context's T&L state and
  * the declaration's layout. The block is made again only when the state's
  * version, its owner or the layout changes; programs are kept by key, a
- * few at a time, each with a serial no function's has (those count from
- * 1 per state), so the engine's caches by owner and serial tell them
+ * few at a time, each with a serial no function's has (those stay below
+ * V9X_D3D_FF9_SERIAL_FIRST), so the engine's caches by owner and serial tell them
  * apart.
  */
 #define V9X_D3D_FF9_PROGRAMS     4ul
@@ -12759,6 +12759,16 @@ static int v9x_d3d_vs9_piece(V9X_D3D_CONTEXT *context,
                           ? v9x_d3d_bits_float(context->zrange_min) : 0.0f;
     vs->viewport[5] = context->zrange_set != 0ul
                           ? v9x_d3d_bits_float(context->zrange_max) : 1.0f;
+    /* A fog table replaces vertex fog: under one, Direct3D ignores the
+     * factor the program writes. Without this a program writing 0 drew
+     * solid fog colour (V9XD9's HwvsFogSkin, 2026-12-23). */
+    vs->fog = 0ul;
+    if (v9x_d3d_fog_table_active(context->fog_enable,
+                                 &context->fog_table)) {
+        vs->fog = v9x_d3d_fog_table_program(
+            &context->fog_table, vs->viewport[5] - vs->viewport[4],
+            vs->viewport[4], vs->fog_fig);
+    }
     vs->cull = context->cull_mode;
     vs->z_clip = context->clipping;
     /* Points: each two triangles, placed by the VS. Their size is

@@ -916,6 +916,32 @@ static void test_state_funcs(void)
     VCHECK(v9x_vp_record(&vp_state, 75u, 1u, rec, rec_used) == V9X_VP_OK);
     VCHECK(!v9x_vp_current_func(&vp_state, &tokens, &dwords, &serial));
 
+    /* A state made again in the same memory, as a second device's is:
+     * its functions and versions are not the first's, which caches
+     * keyed on the state's address and these would take them for (the
+     * t630, 2026-12-23: a device's first shader ran as the last
+     * device's first). */
+    {
+        v9x_u32 consts = vp_state.vs_const_version;
+        v9x_u32 tnl = vp_state.tnl_version;
+
+        v9x_vp_state_init(&vp_state);
+        VCHECK(vp_state.vs_const_version != consts &&
+               vp_state.vs_const_version != 0u);
+        VCHECK(vp_state.tnl_version != tnl && vp_state.tnl_version != 0u);
+        rec_used = 0u;
+        put32(1u); put32(8u);
+        put32(0xfffe0101u); put32(0x0000ffffu);
+        VCHECK(v9x_vp_record(&vp_state, 74u, 1u, rec, rec_used) ==
+               V9X_VP_OK);
+        rec_used = 0u;
+        put32(1u);
+        VCHECK(v9x_vp_record(&vp_state, 76u, 1u, rec, rec_used) ==
+               V9X_VP_OK);
+        VCHECK(v9x_vp_current_func(&vp_state, &tokens, &dwords, &serial));
+        VCHECK(serial != first && serial != 0u);
+    }
+
     /* A size past the payload: refused. */
     rec_used = 0u;
     put32(3u); put32(64u); put32(0xfffe0101u);

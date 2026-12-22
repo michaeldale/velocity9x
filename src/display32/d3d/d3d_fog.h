@@ -59,6 +59,23 @@ float v9x_d3d_fog_table_depth(const V9X_D3D_FOG_TABLE *table, float sz,
 v9x_u32 v9x_d3d_fog_table_factor(const V9X_D3D_FOG_TABLE *table,
                                  float depth);
 
+/*
+ * The same factor for an engine that works it in a vertex shader
+ * (V9X_VI_VS_FOG_*, vi_vs.h), from the clip-space position: z_scale and
+ * z_offset are the viewport's, sz = z / W * z_scale + z_offset. The mode
+ * is returned, with V9X_D3D_FOG_PROGRAM_W where the depth is W, by
+ * v9x_d3d_fog_table_depth's rule; fig gets a and b of t = a + b d: the
+ * factor is t for LINEAR, 2^t for EXP and 2^(-t t) for EXP2, held to
+ * [0, 1]. 0 for no table.
+ */
+#define V9X_D3D_FOG_PROGRAM_LINEAR 1ul
+#define V9X_D3D_FOG_PROGRAM_EXP    2ul
+#define V9X_D3D_FOG_PROGRAM_EXP2   3ul
+#define V9X_D3D_FOG_PROGRAM_W      4ul
+v9x_u32 v9x_d3d_fog_table_program(const V9X_D3D_FOG_TABLE *table,
+                                  float z_scale, float z_offset,
+                                  float fig[2]);
+
 /* Every vertex's specular alpha replaced by its table factor; the
  * specular RGB is left alone. */
 void v9x_d3d_fog_table_apply(const V9X_D3D_FOG_TABLE *table,

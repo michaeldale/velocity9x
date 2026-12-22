@@ -6464,6 +6464,292 @@ static void d9_hwvs(D9_OBJECT *d3d, HWND window)
     d9_line("Hwvs", "DONE");
 }
 
+/*
+ * "/hwvs", second half: a green texture under a vs_1_1 or fixed function
+ * with no pixel shader, 50 units from the eye, under each kind of fog, the
+ * fog colour red. Run on a hardware vertex processing device (Hwvs...) and,
+ * as the control, a software one (Swvs...), where the runtime runs the
+ * shader and the driver sees transformed vertices.
+ *   Plain      no fog: green.
+ *   VtxFull    no table mode, the shader's oFog 0: red.
+ *   TabNear    linear table 100-200, oFog 0: the table replaces oFog, and
+ *              50 is nearer than its start: green. A driver that takes
+ *              oFog draws it red, as GTA San Andreas's characters looked
+ *              on the Cezanne (docs\issues\2026-12-23-cezanne-gta-sa-
+ *              characters-untextured.md).
+ *   TabMid     linear table 10-110, no oFog written: 0.6 green.
+ *   TabFar     linear table 10-20, oFog 1: red.
+ *   TabZ       linear table 0-1, so device z, 0.5: half and half.
+ *   TabExp     exponential table, density 0.01: exp(-0.5), 0.607 green.
+ *   TabExp2    squared, density 0.02: exp(-1), 0.368 green.
+ *   Skin       the position's matrix read as c[a0.x + n] by a D3DCOLOR
+ *              blend index, table fog as TabNear: green. Not UBYTE4: the
+ *              driver's DeclTypes does not claim it, so the runtime
+ *              refuses the declaration for hardware vertex processing.
+ *   FfNear, FfMid   TabNear and TabMid under fixed function.
+ */
+typedef struct d9_fog_vertex {
+    float x;
+    float y;
+    float z;
+    float u;
+    float v;
+    DWORD index;
+} D9_FOG_VERTEX;
+
+typedef struct d9_fog_row {
+    const char *name;
+    UINT shader;            /* 0 fixed function, else d9_hwvs_fog's vs[] */
+    DWORD enable;
+    DWORD mode;
+    float start;
+    float end;
+    float density;
+    float ofog;
+    DWORD green;            /* the green expected, of 255; red the rest */
+} D9_FOG_ROW;
+
+#define D9_CREATE_SOFTWARE_VP 0x00000020ul
+#define D9_RS_FOG_ENABLE      28ul
+#define D9_RS_FOG_COLOR       34ul
+#define D9_RS_FOG_TABLEMODE   35ul
+#define D9_RS_FOG_START       36ul
+#define D9_RS_FOG_END         37ul
+#define D9_RS_FOG_DENSITY     38ul
+#define D9_RS_FOG_VERTEXMODE  140ul
+#define D9_FOG_NEAR_ENOUGH    16l
+
+static DWORD d9_fog_bits(float value)
+{
+    union {
+        float f;
+        DWORD d;
+    } u;
+
+    u.f = value;
+    return u.d;
+}
+
+static void d9_hwvs_fog(D9_OBJECT *d3d, HWND window, int hardware)
+{
+    /* POSITION FLOAT3, TEXCOORD0 FLOAT2; and with BLENDINDICES
+     * D3DCOLOR. */
+    static const WORD plain_elements[12] = {
+        0u, 0u, 2u, 0u,
+        0u, 12u, 1u, 5u,
+        0xffu, 0u, 17u, 0u
+    };
+    static const WORD skin_elements[16] = {
+        0u, 0u, 2u, 0u,
+        0u, 12u, 1u, 5u,
+        0u, 20u, 4u, 2u,
+        0xffu, 0u, 17u, 0u
+    };
+    /* dcl_position v0, dcl_texcoord v1; m4x4 oPos, v0, c0; mov oT0, v1;
+     * mov oD0, c5; and mov oFog, c6.x. */
+    static const DWORD vs_ofog[] = {
+        0xfffe0101ul,
+        0x0000001ful, 0x80000000ul, 0x900f0000ul,
+        0x0000001ful, 0x80000005ul, 0x900f0001ul,
+        0x00000014ul, 0xc00f0000ul, 0x90e40000ul, 0xa0e40000ul,
+        0x00000001ul, 0xe00f0000ul, 0x90e40001ul,
+        0x00000001ul, 0xd00f0000ul, 0xa0e40005ul,
+        0x00000001ul, 0xc00f0001ul, 0xa0000006ul,
+        0x0000fffful
+    };
+    /* The same with no oFog. */
+    static const DWORD vs_none[] = {
+        0xfffe0101ul,
+        0x0000001ful, 0x80000000ul, 0x900f0000ul,
+        0x0000001ful, 0x80000005ul, 0x900f0001ul,
+        0x00000014ul, 0xc00f0000ul, 0x90e40000ul, 0xa0e40000ul,
+        0x00000001ul, 0xe00f0000ul, 0x90e40001ul,
+        0x00000001ul, 0xd00f0000ul, 0xa0e40005ul,
+        0x0000fffful
+    };
+    /* dcl_blendindices v2 too; mul r0, v2, c7; mov a0.x, r0.x; four
+     * dp4s of v0 and c[a0.x + 8..11]; oFog as the first. The index is
+     * the colour's red, 4, scaled back by c7's 255.01: c12-c15. */
+    static const DWORD vs_skin[] = {
+        0xfffe0101ul,
+        0x0000001ful, 0x80000000ul, 0x900f0000ul,
+        0x0000001ful, 0x80000005ul, 0x900f0001ul,
+        0x0000001ful, 0x80000002ul, 0x900f0002ul,
+        0x00000005ul, 0x800f0000ul, 0x90e40002ul, 0xa0e40007ul,
+        0x00000001ul, 0xb0010000ul, 0x80000000ul,
+        0x00000009ul, 0xc0010000ul, 0x90e40000ul, 0xa0e42008ul,
+        0x00000009ul, 0xc0020000ul, 0x90e40000ul, 0xa0e42009ul,
+        0x00000009ul, 0xc0040000ul, 0x90e40000ul, 0xa0e4200aul,
+        0x00000009ul, 0xc0080000ul, 0x90e40000ul, 0xa0e4200bul,
+        0x00000001ul, 0xe00f0000ul, 0x90e40001ul,
+        0x00000001ul, 0xd00f0000ul, 0xa0e40005ul,
+        0x00000001ul, 0xc00f0001ul, 0xa0000006ul,
+        0x0000fffful
+    };
+    static const DWORD *const code[3] = { vs_ofog, vs_none, vs_skin };
+    /* x and y by 50, z 25, w 50: the screen-filling quad 50 away, device
+     * z 0.5. As the shader's rows, and transposed as a projection. */
+    static const float rows[16] = {
+        50.0f, 0.0f, 0.0f, 0.0f,  0.0f, 50.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 0.0f, 25.0f,  0.0f, 0.0f, 0.0f, 50.0f
+    };
+    static const float projection[16] = {
+        50.0f, 0.0f, 0.0f, 0.0f,  0.0f, 50.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 0.0f, 0.0f,   0.0f, 0.0f, 25.0f, 50.0f
+    };
+    static const float nothing[16];
+    static const float white[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+    static const float scale[4] = { 255.01f, 255.01f, 255.01f, 255.01f };
+    static const D9_FOG_VERTEX quad[4] = {
+        { -1.0f,  1.0f, 0.0f, 0.0f, 0.0f, 0x00040000ul },
+        {  1.0f,  1.0f, 0.0f, 1.0f, 0.0f, 0x00040000ul },
+        {  1.0f, -1.0f, 0.0f, 1.0f, 1.0f, 0x00040000ul },
+        { -1.0f, -1.0f, 0.0f, 0.0f, 1.0f, 0x00040000ul }
+    };
+    static const D9_FOG_ROW table[11] = {
+        { "Plain",   1u, 0ul, 0ul, 0.0f, 1.0f, 1.0f, 0.0f, 255ul },
+        { "VtxFull", 1u, 1ul, 0ul, 0.0f, 1.0f, 1.0f, 0.0f, 0ul },
+        { "TabNear", 1u, 1ul, 3ul, 100.0f, 200.0f, 1.0f, 0.0f, 255ul },
+        { "TabMid",  2u, 1ul, 3ul, 10.0f, 110.0f, 1.0f, 0.0f, 153ul },
+        { "TabFar",  1u, 1ul, 3ul, 10.0f, 20.0f, 1.0f, 1.0f, 0ul },
+        { "TabZ",    2u, 1ul, 3ul, 0.0f, 1.0f, 1.0f, 0.0f, 128ul },
+        { "TabExp",  2u, 1ul, 1ul, 0.0f, 1.0f, 0.01f, 0.0f, 155ul },
+        { "TabExp2", 2u, 1ul, 2ul, 0.0f, 1.0f, 0.02f, 0.0f, 94ul },
+        { "Skin",    3u, 1ul, 3ul, 100.0f, 200.0f, 1.0f, 0.0f, 255ul },
+        { "FfNear",  0u, 1ul, 3ul, 100.0f, 200.0f, 1.0f, 0.0f, 255ul },
+        { "FfMid",   0u, 1ul, 3ul, 10.0f, 110.0f, 1.0f, 0.0f, 153ul }
+    };
+    static const UINT xs[1] = { 512u };
+    static const UINT ys[1] = { 384u };
+    const char *prefix = hardware ? "HwvsFog" : "SwvsFog";
+    D9_PRESENT present;
+    D9_OBJECT *device = 0;
+    D9_OBJECT *plain = 0;
+    D9_OBJECT *skin = 0;
+    D9_OBJECT *vs[3];
+    D9_OBJECT *green;
+    char key[40];
+    HRESULT hr;
+    UINT n;
+
+    d9_zero(&present, sizeof(present));
+    present.width = 1024u;
+    present.height = 768u;
+    present.back_buffers = 1u;
+    present.swap_effect = D9_SWAPEFFECT_COPY;
+    present.window = window;
+    present.windowed = TRUE;
+    present.flags = D9_PRESENTFLAG_LOCKABLE_BACKBUFFER;
+    present.interval = D9_PRESENT_INTERVAL_IMMEDIATE;
+    hr = ((d9_create_device_fn)d3d->vtbl[D3D9_CREATE_DEVICE])(
+        d3d, 0u, D9_DEVTYPE_HAL, window,
+        hardware ? D9_CREATE_HARDWARE_VP : D9_CREATE_SOFTWARE_VP, &present,
+        &device);
+    wsprintfA(key, "%sDeviceHr", prefix);
+    d9_hx(key, (DWORD)hr);
+    if (hr != 0 || device == 0) {
+        return;
+    }
+    (void)((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_DECLARATION])(
+        device, (const DWORD *)plain_elements, &plain);
+    (void)((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_DECLARATION])(
+        device, (const DWORD *)skin_elements, &skin);
+    for (n = 0u; n < 3u; ++n) {
+        vs[n] = 0;
+        hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_SHADER])(
+            device, code[n], &vs[n]);
+        if (hr != 0) {
+            wsprintfA(key, "%sVs%uHr", prefix, n);
+            d9_hx(key, (DWORD)hr);
+        }
+    }
+    wsprintfA(key, "%sTexHr", prefix);
+    green = d9_texture(device, 0xff00ff00ul, key);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_ZENABLE,
+                                                       0ul);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_CULLMODE,
+                                                       D9_CULL_NONE);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_LIGHTING,
+                                                       0ul);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0u, green);
+    ((d9_set_transform_fn)device->vtbl[DEV9_SET_TRANSFORM])(device, 3ul,
+                                                            projection);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_F])(
+        device, 0u, rows, 4u);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_F])(
+        device, 5u, white, 1u);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_F])(
+        device, 7u, scale, 1u);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_F])(
+        device, 8u, nothing, 4u);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_F])(
+        device, 12u, rows, 4u);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+        device, D9_RS_FOG_COLOR, 0x00ff0000ul);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+        device, D9_RS_FOG_VERTEXMODE, 0ul);
+
+    for (n = 0u; n < sizeof(table) / sizeof(table[0]); ++n) {
+        const D9_FOG_ROW *row = &table[n];
+        float ofog[4];
+        DWORD argb[1];
+        LONG red;
+        LONG level;
+
+        ofog[0] = row->ofog;
+        ofog[1] = row->ofog;
+        ofog[2] = row->ofog;
+        ofog[3] = row->ofog;
+        ((d9_ps_const_fn)device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_F])(
+            device, 6u, ofog, 1u);
+        ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_DECLARATION])(
+            device, row->shader == 3u ? skin : plain);
+        ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(
+            device, row->shader != 0u ? vs[row->shader - 1u] : 0);
+        ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+            device, D9_RS_FOG_ENABLE, row->enable);
+        ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+            device, D9_RS_FOG_TABLEMODE, row->mode);
+        ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+            device, D9_RS_FOG_START, d9_fog_bits(row->start));
+        ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+            device, D9_RS_FOG_END, d9_fog_bits(row->end));
+        ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+            device, D9_RS_FOG_DENSITY, d9_fog_bits(row->density));
+        ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(
+            device, 0ul, 0, D9_CLEAR_TARGET, D9_BLUE, 1.0f, 0ul);
+        ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+        ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+            device, D9_PT_TRIANGLEFAN, 2u, quad, sizeof(quad[0]));
+        ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+        wsprintfA(key, "%s%s", prefix, row->name);
+        if (!d9_read(device, key, 1ul, xs, ys, argb)) {
+            continue;
+        }
+        red = (LONG)((argb[0] >> 16) & 0xfful) - (255l - (LONG)row->green);
+        level = (LONG)((argb[0] >> 8) & 0xfful) - (LONG)row->green;
+        d9_line(key, red <= D9_FOG_NEAR_ENOUGH && red >= -D9_FOG_NEAR_ENOUGH &&
+                             level <= D9_FOG_NEAR_ENOUGH &&
+                             level >= -D9_FOG_NEAR_ENOUGH &&
+                             (argb[0] & 0xfful) <= (DWORD)D9_FOG_NEAR_ENOUGH
+                         ? "PASS" : "FAIL");
+        wsprintfA(key, "%s%sPixel", prefix, row->name);
+        d9_hx(key, argb[0]);
+    }
+
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0u, 0);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, 0);
+    d9_release(green);
+    for (n = 0u; n < 3u; ++n) {
+        d9_release(vs[n]);
+    }
+    d9_release(plain);
+    d9_release(skin);
+    d9_release(device);
+}
+
+
 void __stdcall V9xD3d9ProbeEntry(void)
 {
     HMODULE module;
@@ -6554,6 +6840,8 @@ void __stdcall V9xD3d9ProbeEntry(void)
             if (line[0] == '/' && line[1] == 'h' && line[2] == 'w' &&
                 line[3] == 'v' && line[4] == 's') {
                 d9_hwvs(d3d, window);
+                d9_hwvs_fog(d3d, window, 1);
+                d9_hwvs_fog(d3d, window, 0);
                 d9_release(d3d);
                 DestroyWindow(window);
                 d9_finish("DONE", 0u);

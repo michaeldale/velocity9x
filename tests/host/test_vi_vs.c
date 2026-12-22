@@ -5,6 +5,7 @@
  * and the vertex live in one block of the model's memory, which its s_load
  * and its buffer loads both read.
  */
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "gcn_sim.h"
@@ -77,6 +78,9 @@ static v9x_u32 vs_defaulted;
 static v9x_u32 vs_points;
 static v9x_u32 vs_corner;
 static float vs_point_fig[5];
+/* Table fog: the desc's fog and entry 18's a and b. */
+static v9x_u32 vs_fog;
+static float vs_fog_fig[2];
 static V9X_SM_VS_INPUT input;
 static V9X_SM_VS_OUTPUT want;
 static struct v9x_gcn_sim sim;
@@ -160,6 +164,22 @@ static void vs_compare(const char *name, const v9x_u32 *tokens,
         }
     }
 
+    /* Table fog's factor, by the rule vi_vs.h states, whatever the
+     * program wrote to oFog. */
+    if (vs_fog != 0ul) {
+        double d = (vs_fog & V9X_VI_VS_FOG_W) != 0ul
+                       ? (double)want.pos[3]
+                       : (double)want.pos[2] / (double)want.pos[3];
+        double f = (double)vs_fog_fig[0] + (double)vs_fog_fig[1] * d;
+
+        if ((vs_fog & V9X_VI_VS_FOG_MODE) == V9X_VI_VS_FOG_EXP) {
+            f = pow(2.0, f);
+        } else if ((vs_fog & V9X_VI_VS_FOG_MODE) == V9X_VI_VS_FOG_EXP2) {
+            f = pow(2.0, -f * f);
+        }
+        want.fog = (float)(f < 0.0 ? 0.0 : f > 1.0 ? 1.0 : f);
+    }
+
     /* A 2.0 program: its flow control unrolled under the same
      * constants, as the draw path does, and that translated. */
     if (program.major == 2u) {
@@ -179,6 +199,7 @@ static void vs_compare(const char *name, const v9x_u32 *tokens,
     }
     desc.defaulted = vs_defaulted;
     desc.points = vs_points;
+    desc.fog = vs_fog;
     memset(&info, 0, sizeof(info));
     if (v9x_vi_vs_build(code, V9X_VI_VS_WORDS_MAX, built, &desc,
                         &info) != V9X_STATUS_OK) {
@@ -213,6 +234,8 @@ static void vs_compare(const char *name, const v9x_u32 *tokens,
     for (n = 0u; n < 5u; ++n) {
         vs_float_put(4u * V9X_VI_VS_TABLE_POINT + n, vs_point_fig[n]);
     }
+    vs_float_put(V9X_VI_VS_TABLE_FOG, vs_fog_fig[0]);
+    vs_float_put(V9X_VI_VS_TABLE_FOG + 1u, vs_fog_fig[1]);
 
     v9x_gcn_sim_reset(&sim);
     sim.v[0][0] = vs_points != 0ul ? vs_corner : 0u;
@@ -604,6 +627,72 @@ static void test_vs_points(void)
     vs_corner = 0ul;
 }
 
+/* Table fog over a program that writes oFog 0 and one that writes none,
+ * at W and at z / W, and with point mode sharing its table entry. */
+static void test_vs_fog(void)
+{
+    /* Position (v0.x, v0.y, 25, 50): z / W 0.5; c4 zero for oFog. */
+    static const float c[5][4] = {
+        { 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f, 0.0f },
+        { 0.0f, 0.0f, 0.0f, 25.0f }, { 0.0f, 0.0f, 0.0f, 50.0f },
+        { 0.0f, 0.0f, 0.0f, 0.0f }
+    };
+    static const v9x_u32 writes[] = {
+        VS(1, 1), DCL_V(0, 0u),
+        OP(20, 0), DST(RAST, 0, 0xf), SRC(V, 0, XYZW), SRC(C, 0, XYZW),
+        OP(1, 0), DST(RAST, 1, 0xf), SRC(C, 4, XYZW),
+        END
+    };
+    static const v9x_u32 none[] = {
+        VS(1, 1), DCL_V(0, 0u),
+        OP(20, 0), DST(RAST, 0, 0xf), SRC(V, 0, XYZW), SRC(C, 0, XYZW),
+        END
+    };
+    static const struct {
+        const char *name;
+        v9x_u32 fog;
+        float a;
+        float b;
+    } rows[] = {
+        { "fog linear W", V9X_VI_VS_FOG_LINEAR | V9X_VI_VS_FOG_W,
+          1.1f, -0.01f },
+        { "fog linear W, near", V9X_VI_VS_FOG_LINEAR | V9X_VI_VS_FOG_W,
+          2.0f, -0.01f },
+        { "fog linear W, far", V9X_VI_VS_FOG_LINEAR | V9X_VI_VS_FOG_W,
+          2.0f, -0.1f },
+        { "fog linear z", V9X_VI_VS_FOG_LINEAR, 1.0f, -0.75f },
+        { "fog exp W", V9X_VI_VS_FOG_EXP | V9X_VI_VS_FOG_W,
+          0.0f, -0.0144f },
+        { "fog exp z", V9X_VI_VS_FOG_EXP, -0.1f, -1.5f },
+        { "fog exp2 W", V9X_VI_VS_FOG_EXP2 | V9X_VI_VS_FOG_W,
+          0.0f, 0.024f },
+        { "fog exp2 z", V9X_VI_VS_FOG_EXP2, 0.1f, 1.5f }
+    };
+    v9x_u32 n;
+
+    vs_inputs();
+    input.v[0][3] = 1.0f;
+    memset(&vs_ints, 0, sizeof(vs_ints));
+    for (n = 0u; n < COUNT(rows); ++n) {
+        vs_fog = rows[n].fog;
+        vs_fog_fig[0] = rows[n].a;
+        vs_fog_fig[1] = rows[n].b;
+        vs_compare(rows[n].name, writes, COUNT(writes), c, 5u);
+        vs_compare(rows[n].name, none, COUNT(none), c, 5u);
+    }
+    vs_points = V9X_VI_VS_POINTS;
+    vs_corner = 3u;
+    vs_point_fig[0] = 1.0f / 640.0f;
+    vs_point_fig[1] = 1.0f / 480.0f;
+    vs_point_fig[2] = 1.0f;
+    vs_point_fig[3] = 64.0f;
+    vs_point_fig[4] = 3.0f;
+    vs_compare("fog on a point", none, COUNT(none), c, 5u);
+    vs_points = 0ul;
+    vs_corner = 0ul;
+    vs_fog = 0ul;
+}
+
 static void test_vs_refused(void)
 {
     struct v9x_vi_vs_desc desc;
@@ -635,6 +724,7 @@ unsigned int v9x_run_vi_vs_tests(void)
     test_vs20_flow();
     test_vs_defaulted();
     test_vs_points();
+    test_vs_fog();
     test_vs_refused();
     printf("vi_vs: %s\n", vs_failures == 0u ? "all passed" : "FAILED");
     return vs_failures;

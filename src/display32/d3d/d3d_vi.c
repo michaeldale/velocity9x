@@ -2892,12 +2892,15 @@ static const V9X_D3D_VI_VS_SLOT *v9x_d3d_vi_vs_translate(
                        ? V9X_VI_VS_POINTS : 0ul) |
                   ((vs->points & V9X_D3D_VS9_SPRITE) != 0ul
                        ? V9X_VI_VS_SPRITE : 0ul);
+    /* The core's fog modes are the translator's (d3d_fog.h, vi_vs.h). */
+    desc.fog = vs->fog;
     for (index = 0ul; index < V9X_D3D_VI_VS_SLOTS; ++index) {
         slot = &v9x_d3d_vi_vs_slots[index];
         if (slot->info.words == 0ul || slot->owner != vs->owner ||
             slot->serial != vs->serial ||
             slot->desc.defaulted != desc.defaulted ||
-            slot->desc.points != desc.points) {
+            slot->desc.points != desc.points ||
+            slot->desc.fog != desc.fog) {
             continue;
         }
         for (n = 0ul; n < V9X_VI_VS_INPUTS &&
@@ -3138,6 +3141,17 @@ static int v9x_d3d_vi_draw_shader9_vs(const V9X_R3D_DRAW *draw,
         for (n = 0ul; n < 5ul; ++n) {
             fig.f = vs->point_fig[n];
             table[4ul * V9X_VI_VS_TABLE_POINT + n] = fig.u;
+        }
+    }
+    if (vs->fog != 0ul) {
+        union {
+            float f;
+            v9x_u32 u;
+        } fig;
+
+        for (n = 0ul; n < 2ul; ++n) {
+            fig.f = vs->fog_fig[n];
+            table[V9X_VI_VS_TABLE_FOG + n] = fig.u;
         }
     }
     table_low = v9x_d3d_vi_arena_copy(

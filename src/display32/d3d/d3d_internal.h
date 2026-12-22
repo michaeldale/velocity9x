@@ -1247,6 +1247,11 @@ typedef struct v9x_d3d_vs9 {
     DWORD stream_records[V9X_D3D_VS9_STREAMS];
     DWORD index_offset;
     DWORD index_32;
+    /* APPENDED: table fog, which replaces the program's own factor:
+     * v9x_d3d_fog_table_program's mode and figures (d3d_fog.h), 0 for
+     * none. */
+    DWORD fog;
+    float fog_fig[2];
 } V9X_D3D_VS9;
 
 #define V9X_D3D_VS9_POINTS    1ul

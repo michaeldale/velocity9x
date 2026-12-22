@@ -129,7 +129,12 @@
 #define VS_POINT_MIN   (VS_S_POINT + 2ul)
 #define VS_POINT_MAX   (VS_S_POINT + 3ul)
 #define VS_POINT_SIZE  (VS_S_POINT + 4ul)
+/* Table fog's a and b, in the same eight. */
+#define VS_FOG_A       (VS_S_POINT + 5ul)
+#define VS_FOG_B       (VS_S_POINT + 6ul)
 #define VS_POINT_SGPRS 8ul
+/* The least W table fog divides z by: a vertex at or behind the eye. */
+#define VS_FOG_W_MIN   0x358637bdul     /* 1e-6f */
 #define VS_SIN         V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_SIN_F32)
 #define VS_COS         V9X_VI_VOP3_FROM_VOP1(V9X_VI_VOP1_COS_F32)
 #define VS_MINUS_ONE   0xf3ul           /* inline -1.0 */
@@ -960,6 +965,41 @@ static void vs_point(VS_GEN *g, v9x_u32 sprite)
     }
 }
 
+/*
+ * Table fog, after the program (vi_vs.h): the fog quad's x from the
+ * position. A vertex at or behind the eye has no z / W; dividing by the
+ * least W instead leaves it far in front of the near plane, so the part
+ * of the triangle that is drawn runs from no fog there.
+ */
+static void vs_table_fog(VS_GEN *g, v9x_u32 fog)
+{
+    v9x_u32 res = g->result;
+    v9x_u32 depth;
+
+    if (g->pos == VS_NONE) {
+        return;
+    }
+    if ((fog & V9X_VI_VS_FOG_W) != 0ul) {
+        depth = V9X_VI_VGPR(g->pos + 3ul);
+    } else {
+        vs_copy(g, res, V9X_VI_VGPR(g->pos + 3ul), 0ul);
+        vs_literal(g, V9X_VI_VOP2_MAX_F32, res, VS_FOG_W_MIN);
+        vs_alu(g, VS_RCP, res, V9X_VI_VGPR(res), VS_ZERO, VS_ZERO, 0ul);
+        vs_alu(g, VS_MUL, res, V9X_VI_VGPR(g->pos + 2ul),
+               V9X_VI_VGPR(res), VS_ZERO, 0ul);
+        depth = V9X_VI_VGPR(res);
+    }
+    vs_alu(g, V9X_VI_VOP3_MAD_F32, res, depth, VS_FOG_B, VS_FOG_A, 0ul);
+    if ((fog & V9X_VI_VS_FOG_MODE) == V9X_VI_VS_FOG_EXP2) {
+        vs_alu(g, VS_MUL, res, V9X_VI_VGPR(res) | VS_NEGATE,
+               V9X_VI_VGPR(res), VS_ZERO, 0ul);
+    }
+    if ((fog & V9X_VI_VS_FOG_MODE) != V9X_VI_VS_FOG_LINEAR) {
+        vs_alu(g, VS_EXP, res, V9X_VI_VGPR(res), VS_ZERO, VS_ZERO, 0ul);
+    }
+    vs_copy(g, g->fog, V9X_VI_VGPR(res), V9X_VI_CLAMP);
+}
+
 static void vs_export(VS_GEN *g, v9x_u32 target, int done, v9x_u32 v)
 {
     v9x_u32 w[2];
@@ -1082,6 +1122,10 @@ v9x_status v9x_vi_vs_build(v9x_u32 *words, v9x_u32 capacity,
     if ((desc->points & V9X_VI_VS_SPRITE) != 0ul) {
         written |= 0xfful << 5;
     }
+    /* Table fog takes oFog's quad, written or not. */
+    if (desc->fog != 0ul) {
+        written |= 1ul << VS_RAST_FOG;
+    }
 
     /* The VGPRs, in the order the header gives. */
     g->vgprs = VS_INDEX_VGPR + 1ul;
@@ -1118,13 +1162,15 @@ v9x_status v9x_vi_vs_build(v9x_u32 *words, v9x_u32 capacity,
         g->holds[n] = VS_NONE;
     }
 
-    /* Point mode: the vertex is v0 >> 3, and the point's figures (the
-     * table's entries 17 and 18) in s80-s87. */
+    /* Point mode: the vertex is v0 >> 3. The point's figures and table
+     * fog's (the table's entries 17 and 18) in s80-s87. */
     if (desc->points != 0ul) {
-        v9x_u32 w[2];
-
         vs_alu(g, VS_LSHRREV, g->fetch_index, VS_INT_3,
                V9X_VI_VGPR(VS_INDEX_VGPR), VS_ZERO, 0ul);
+    }
+    if (desc->points != 0ul || desc->fog != 0ul) {
+        v9x_u32 w[2];
+
         if (v9x_vi_s_load(8ul, VS_S_POINT, VS_S_TABLE,
                           VS_ENTRY_BYTES * V9X_VI_VS_TABLE_POINT, w) == 0ul) {
             return V9X_STATUS_UNSUPPORTED;
@@ -1216,6 +1262,9 @@ v9x_status v9x_vi_vs_build(v9x_u32 *words, v9x_u32 capacity,
          * inputs' own waits, or the last one before the defaults. */
         vs_point(g, desc->points & V9X_VI_VS_SPRITE);
     }
+    if (desc->fog != 0ul) {
+        vs_table_fog(g, desc->fog);
+    }
 
     /* The wide vertex's parameters, then the position, done. */
     vs_export(g, V9X_VI_EXP_PARAM0, 0,
@@ -1237,7 +1286,9 @@ v9x_status v9x_vi_vs_build(v9x_u32 *words, v9x_u32 capacity,
     }
     info->words = g->count;
     info->vgprs = g->vgprs;
-    info->sgprs = VS_SGPRS + (desc->points != 0ul ? VS_POINT_SGPRS : 0ul);
+    info->sgprs = VS_SGPRS +
+                  (desc->points != 0ul || desc->fog != 0ul
+                       ? VS_POINT_SGPRS : 0ul);
     info->inputs = inputs & ~desc->defaulted;
     info->relative = g->relative;
     return V9X_STATUS_OK;

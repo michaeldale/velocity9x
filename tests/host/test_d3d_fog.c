@@ -5,6 +5,7 @@
  * 255 and rounded: linear (end - d) / (end - start), EXP e^-(d*density),
  * EXP2 e^-((d*density)^2), clamped to 0..1.
  */
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -169,6 +170,69 @@ static void test_apply(void)
     FCHECK(vertices[0].sz == 0.25f);
 }
 
+/* The vertex shader's figures against the per-vertex factor, at the
+ * depths a vertex can have, for each mode and both depths. */
+static void test_program(void)
+{
+    static const struct {
+        v9x_u32 mode;
+        float start;
+        float end;
+        float density;
+        v9x_u32 want;
+    } rows[] = {
+        { V9X_D3D_FOG_LINEAR, 100.0f, 500.0f, 1.0f,
+          V9X_D3D_FOG_PROGRAM_LINEAR | V9X_D3D_FOG_PROGRAM_W },
+        { V9X_D3D_FOG_LINEAR, 0.25f, 0.75f, 1.0f,
+          V9X_D3D_FOG_PROGRAM_LINEAR },
+        { V9X_D3D_FOG_LINEAR, 30.0f, 30.0f, 1.0f,
+          V9X_D3D_FOG_PROGRAM_LINEAR | V9X_D3D_FOG_PROGRAM_W },
+        { V9X_D3D_FOG_EXP, 0.0f, 1.0f, 0.0107f,
+          V9X_D3D_FOG_PROGRAM_EXP | V9X_D3D_FOG_PROGRAM_W },
+        { V9X_D3D_FOG_EXP, 0.0f, 1.0f, 2.0f, V9X_D3D_FOG_PROGRAM_EXP },
+        { V9X_D3D_FOG_EXP2, 0.0f, 1.0f, 0.0107f,
+          V9X_D3D_FOG_PROGRAM_EXP2 | V9X_D3D_FOG_PROGRAM_W },
+        { V9X_D3D_FOG_EXP2, 0.0f, 1.0f, 4.0f, V9X_D3D_FOG_PROGRAM_EXP2 }
+    };
+    V9X_D3D_FOG_TABLE table;
+    float fig[2];
+    unsigned int n;
+    unsigned int k;
+
+    v9x_d3d_fog_table_init(&table);
+    FCHECK(v9x_d3d_fog_table_program(&table, 1.0f, 0.0f, fig) == 0ul);
+    for (n = 0u; n < sizeof(rows) / sizeof(rows[0]); ++n) {
+        v9x_u32 mode;
+
+        fog_set(&table, rows[n].mode, rows[n].start, rows[n].end,
+                rows[n].density);
+        /* A viewport of MinZ 0.1, MaxZ 0.9. */
+        mode = v9x_d3d_fog_table_program(&table, 0.8f, 0.1f, fig);
+        FCHECK(mode == rows[n].want);
+        for (k = 0u; k <= 16u; ++k) {
+            float w = 1.0f + 40.0f * (float)k;
+            float z = (float)k / 16.0f;
+            double t = (double)fig[0] +
+                       (double)fig[1] *
+                           (double)((mode & V9X_D3D_FOG_PROGRAM_W) != 0ul
+                                        ? w : z);
+            long want = (long)v9x_d3d_fog_table_factor(
+                &table, v9x_d3d_fog_table_depth(
+                            &table, z * 0.8f + 0.1f, 1.0f / w));
+            long got;
+
+            if ((mode & 3ul) == V9X_D3D_FOG_PROGRAM_EXP) {
+                t = pow(2.0, t);
+            } else if ((mode & 3ul) == V9X_D3D_FOG_PROGRAM_EXP2) {
+                t = pow(2.0, -t * t);
+            }
+            t = t < 0.0 ? 0.0 : t > 1.0 ? 1.0 : t;
+            got = (long)(t * 255.0 + 0.5);
+            FCHECK(got - want <= 1l && want - got <= 1l);
+        }
+    }
+}
+
 unsigned int v9x_run_d3d_fog_tests(void)
 {
     fog_failures = 0u;
@@ -177,6 +241,7 @@ unsigned int v9x_run_d3d_fog_tests(void)
     test_exponential();
     test_depth_rule();
     test_apply();
+    test_program();
     if (fog_failures == 0u) {
         puts("PASS: Direct3D table fog per vertex");
     }

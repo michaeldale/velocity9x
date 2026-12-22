@@ -951,6 +951,27 @@ v9x_u32 v9x_vp_draw_ranges(const V9X_VP_DECL *decl,
  * declaration" (d3dhal.h, SETVERTEXSHADERDECL). */
 #define V9X_VP_DECL_HANDLE_BIT 1ul
 
+/*
+ * The next serial or version, from one count over every state. The
+ * caches these key (d3d_core.c's programs, the engine's code and
+ * constant block) tell states apart by address, and a new device's state
+ * is often put where the last one's was: counted from 1 per state, its
+ * first shader was taken for the last device's first (the t630,
+ * 2026-12-23). The HAL's data is one copy for all processes, so neither
+ * is another program's taken. Kept below the ranges d3d_core.c gives its
+ * own serials (V9X_D3D_FF9_SERIAL_FIRST on).
+ */
+#define V9X_VP_SERIAL_LAST 0x7ffffffful
+
+static v9x_u32 v9x_vp_serials;
+
+static v9x_u32 v9x_vp_next_serial(void)
+{
+    v9x_vp_serials = v9x_vp_serials >= V9X_VP_SERIAL_LAST
+                         ? 1ul : v9x_vp_serials + 1ul;
+    return v9x_vp_serials;
+}
+
 void v9x_vp_state_init(V9X_VP_STATE *state)
 {
     v9x_u32 index;
@@ -983,14 +1004,13 @@ void v9x_vp_state_init(V9X_VP_STATE *state)
         state->func_serial[index] = 0u;
     }
     state->func_current = V9X_VP_NONE;
-    state->func_serials = 0u;
     for (index = 0u; index < V9X_VP_VS_CONSTANTS; ++index) {
         state->vs_const[index][0] = 0u;
         state->vs_const[index][1] = 0u;
         state->vs_const[index][2] = 0u;
         state->vs_const[index][3] = 0u;
     }
-    state->vs_const_version = 1u;
+    state->vs_const_version = v9x_vp_next_serial();
     for (index = 0u; index < V9X_VP_VS_INTS; ++index) {
         state->vs_int[index][0] = 0;
         state->vs_int[index][1] = 0;
@@ -999,7 +1019,7 @@ void v9x_vp_state_init(V9X_VP_STATE *state)
         state->vs_bool[index] = 0u;
     }
     v9x_d3d_tnl_init(&state->tnl);
-    state->tnl_version = 1u;
+    state->tnl_version = v9x_vp_next_serial();
     /* Direct3D's defaults: stage n reads set n, nothing transformed. */
     for (index = 0u; index < V9X_VP_FF_STAGES; ++index) {
         state->tex_index[index] = index;
@@ -1098,10 +1118,7 @@ v9x_u32 v9x_vp_ff_layout(const V9X_VP_STATE *state, const V9X_VP_DECL *decl,
 /* The next version of a counter that is never 0. */
 static void v9x_vp_tnl_moved(V9X_VP_STATE *state)
 {
-    ++state->tnl_version;
-    if (state->tnl_version == 0u) {
-        state->tnl_version = 1u;
-    }
+    state->tnl_version = v9x_vp_next_serial();
 }
 
 void v9x_vp_tnl_render_state(V9X_VP_STATE *state, v9x_u32 rs,
@@ -1177,10 +1194,7 @@ static v9x_u32 v9x_vp_create_funcs(V9X_VP_STATE *state, v9x_u32 count,
             }
             state->func_handle[slot] = handle;
             state->func_dwords[slot] = size / 4u;
-            if (++state->func_serials == 0u) {
-                ++state->func_serials;
-            }
-            state->func_serial[slot] = state->func_serials;
+            state->func_serial[slot] = v9x_vp_next_serial();
         }
         at += size;
     }
@@ -1222,9 +1236,7 @@ static v9x_u32 v9x_vp_set_consts(V9X_VP_STATE *state, v9x_u32 count,
             }
         }
         at += 16u * n;
-        if (++state->vs_const_version == 0u) {
-            ++state->vs_const_version;
-        }
+        state->vs_const_version = v9x_vp_next_serial();
     }
     return V9X_VP_OK;
 }

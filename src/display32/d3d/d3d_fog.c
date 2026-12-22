@@ -29,6 +29,10 @@ static long v9x_d3d_fog_to_long(float value)
 /* 255, as a float, for the factor's scale. */
 #define V9X_D3D_FOG_FACTOR_ONE 255.0f
 
+/* log2(e), and its square root: e^-x as a power of two, and e^-(x x). */
+#define V9X_D3D_FOG_LOG2_E      1.4426950f
+#define V9X_D3D_FOG_ROOT_LOG2_E 1.2011224f
+
 /* The bits of 1.0f, Direct3D's default FOGTABLEEND and FOGTABLEDENSITY. */
 #define V9X_D3D_FOG_FLOAT_ONE 0x3f800000ul
 
@@ -149,6 +153,50 @@ v9x_u32 v9x_d3d_fog_table_factor(const V9X_D3D_FOG_TABLE *table,
         return 255ul;
     }
     return (v9x_u32)v9x_d3d_fog_to_long((float)f * V9X_D3D_FOG_FACTOR_ONE);
+}
+
+v9x_u32 v9x_d3d_fog_table_program(const V9X_D3D_FOG_TABLE *table,
+                                  float z_scale, float z_offset,
+                                  float fig[2])
+{
+    v9x_u32 mode;
+    float a = 1.0f;
+    float b = 0.0f;
+
+    if (table->mode == V9X_D3D_FOG_LINEAR) {
+        float start = v9x_d3d_fog_float(table->start);
+        float end = v9x_d3d_fog_float(table->end);
+
+        mode = V9X_D3D_FOG_PROGRAM_LINEAR;
+        /* No range: unfogged, as v9x_d3d_fog_table_factor has it. */
+        if (end != start) {
+            a = end / (end - start);
+            b = -1.0f / (end - start);
+        }
+    } else if (table->mode == V9X_D3D_FOG_EXP) {
+        mode = V9X_D3D_FOG_PROGRAM_EXP;
+        a = 0.0f;
+        b = -V9X_D3D_FOG_LOG2_E * v9x_d3d_fog_float(table->density);
+    } else if (table->mode == V9X_D3D_FOG_EXP2) {
+        mode = V9X_D3D_FOG_PROGRAM_EXP2;
+        a = 0.0f;
+        b = V9X_D3D_FOG_ROOT_LOG2_E * v9x_d3d_fog_float(table->density);
+    } else {
+        fig[0] = 1.0f;
+        fig[1] = 0.0f;
+        return 0ul;
+    }
+
+    /* Which depth: the rule itself asked with a z and a W that differ. */
+    if (v9x_d3d_fog_table_depth(table, 0.0f, 1.0f) != 0.0f) {
+        mode |= V9X_D3D_FOG_PROGRAM_W;
+    } else {
+        a += b * z_offset;
+        b *= z_scale;
+    }
+    fig[0] = a;
+    fig[1] = b;
+    return mode;
 }
 
 void v9x_d3d_fog_table_apply(const V9X_D3D_FOG_TABLE *table,
