@@ -126,20 +126,61 @@ with that; how much was not measured.
 
 ## Decision owed
 
-Where the ring lives. Step 0 drew from all three kinds of memory alike, so
-the choice is about cost and lifetime:
+Where the ring lives. Step 0 drew from all three kinds of memory alike.
+Chosen for this feature alone, DirectDraw's heap looked cheapest. Chosen
+for what is to come on this chip, it is not.
 
-- **DirectDraw's heap, while a DX9 context exists (recommended).** About
-  1 MiB from DDRAW.DLL's own `DDHAL32_VidMemAlloc`, as `d3d_place.c`
-  places surfaces, freed with the context. Costs nothing to programs that
-  are not DX9, and changes nothing in the mini-VDD. A full heap falls
-  back to the CPU path. To be right about: DirectDraw's
-  ContextDestroyAll for a program that died, and a mode change.
-- **A larger engine reserve.** Simplest lifetime, but the memory leaves
-  the heap on every HD 4600 at every boot, and the mini-VDD's constants
-  and mapping change with it.
-- **The texture pool.** System memory already set aside, but only where
-  the pool was granted, and it competes with textures there.
+**What later work wants from the same place:**
+
+| Work | Needs |
+|---|---|
+| this plan | vertices and indices, a few MiB, written once and read once |
+| several draws to a batch | larger state, batch and vertex areas |
+| vertex shaders | up to 256 constants a draw, pulled from memory |
+| the runtime's own buffers in place (as on the Carrizo) | tens of MiB that live for many frames |
+| DX7, DX8, OpenGL, Glide | the same ring, from any process |
+
+**What the machine has.** The 4570's stolen memory is 32 MiB. DirectDraw's
+heap ends at 1EA0000h (30.6 MiB), of which 1024x768x32 surfaces with
+depth take about 12. The texture pool is 32 MiB of system RAM the mini-VDD
+allocates at boot and maps through the GTT, at 32-64 MiB of the aperture.
+On this chip stolen memory and RAM are the same DRAM.
+
+**Recommended: an engine arena at the top of the pool.** The last 4 MiB of
+the pool's 32 are kept from DirectDraw's heap 1 and belong to the driver.
+
+- It costs no video memory, and 4 MiB of about 60 for textures.
+- No mini-VDD change: those pages are already allocated and mapped, and
+  step 0 fetched vertices and indices from the last of them.
+- It lives as long as the boot and belongs to no process, so nothing is
+  freed when a program dies, and DX8, OpenGL and Glide can use it.
+- It has one interface, an offset and a size. When the runtime's buffers
+  are to live in place, the pool and the aperture mapping grow behind it
+  and the users do not change.
+- With no pool, or a small one, there is no arena and draws go today's
+  way. It keeps an eighth of a pool of 32 MiB and nothing of a smaller
+  one.
+
+To build it: the 16-bit side stamps a pool smaller by the arena, and the
+HAL finds the arena above it, as the Carrizo's buffer span is found above
+its heap. Not measured: the engine reading state, constants or batches
+from pool pages. Only vertices, indices and textures have been.
+
+**Not chosen:**
+
+- *DirectDraw's heap, while a DX9 context exists.* Takes scarce video
+  memory from the program that needs it most, belongs to one process, and
+  its lifetime has to survive crashes and mode changes. Each later feature
+  would repeat that work.
+- *A larger engine reserve.* Permanent and simple, but video memory again,
+  and the mini-VDD's constants and mapping change each time it grows.
+
+**Further on: cached pages.** Haswell's GPU shares the CPU's last-level
+cache, so pages mapped as cacheable would let the CPU read what it wrote at
+full speed and need no aperture. That removes the slow CPU reads the
+Carrizo pays for buffers in video memory. The pool was deliberately mapped
+uncached ([plan](intel-haswell-system-memory-textures.md), decision 2);
+it needs its own measurement before the runtime's buffers move in.
 
 ## Risks
 
