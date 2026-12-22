@@ -53,6 +53,12 @@ build identifier so exact guest-tested binaries remain traceable.
   Switching and a DOS box afterwards measured on the HD 4600, GMA 950 and
   Carrizo
   ([issue](docs/issues/2026-12-19-vdd-mode-change-bracket-unbalanced.md)).
+- **`ati` package, Rage Pro, Rage XL and Rage Mobility: a translucent
+  triangle with a texture that has no transparency of its own is drawn.**
+  The driver refused it when the program asked for the two transparencies to
+  be multiplied. Textures with their own transparency are still refused
+  ([plan](docs/plans/mach64-texel-times-vertex-alpha.md)). Host-tested only;
+  not yet run on a card.
 
 ## 1.10.0 - 2026-12-21
 

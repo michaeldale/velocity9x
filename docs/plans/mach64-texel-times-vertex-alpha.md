@@ -1,6 +1,7 @@
 # Mach64: draw a translucent texture on a translucent triangle
 
-Status: proposed 2026-12-22, nothing built or measured. Scope: the Rage Pro
+Status: step 1 done in source 2026-12-22, not run on a card. Next: step 0,
+which needs a Rage XL fitted. Scope: the Rage Pro
 class (Rage Pro, Rage XL, Rage Mobility-M). The Rage IIC has the same gap
 but not the register this plan starts from; see the end.
 
@@ -80,6 +81,19 @@ decide whether step 4 is worth building.
 XRGB1555, MODULATEALPHA, SRCALPHA blend, translucent vertices, watched
 failing, then accepted as MODULATE. An alpha test that the engine would run
 on texel alpha stays refused.
+
+Done in source 2026-12-22 (`mach64_policy.c`), host-tested, not run on a
+card. Item 10 measured the output on RGB565; for XRGB1555 it is assumed,
+as the rest of the policy does, because the engine samples it with
+`TEX_MAP_AEN` off. A test that can discard is now refused as
+`ALPHA_TEST`, not `TEXTURE_OP`, so the refusal counts move with it.
+
+One gap found on the way, not fixed: a Glide or OpenGL draw passes a check
+that knows only whether every vertex is opaque, not the least alpha
+(`v9x_d3d_mach64_accepts`). A translucent batch with a harmless test, such
+as greater than 0, is therefore still refused there, though the draw path
+would drop the test. Direct3D's one-texture draws do not pass that check.
+Step 0 should count these.
 
 **2. Measure the two register bits.** Extend the Phase 4 texture
 environment tool (`ati_mach64_phase4_texenv_table_win32.c`) with scenes on

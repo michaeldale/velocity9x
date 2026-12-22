@@ -457,6 +457,48 @@ static void test_modulatealpha_equivalence(void)
     CHECK(check(&request) == V9X_M64_REFUSE_NONE);
 }
 
+/*
+ * A texture without alpha has At = 1, and item 10 measured the engine's
+ * MODULATE giving A = Af there, so MODULATEALPHA is exact whatever the
+ * vertices' alpha. The alpha test is another matter: its vertex-alpha
+ * source has no scene, so one that can discard stays refused, as the test
+ * and not as the op.
+ */
+static void test_modulatealpha_without_texel_alpha(void)
+{
+    static const v9x_u32 formats[2] = { 0ul, 3ul }; /* RGB565, XRGB1555 */
+    struct v9x_m64_draw_request request;
+    struct v9x_m64_draw_decision decision;
+    unsigned int index;
+
+    for (index = 0u; index < 2u; ++index) {
+        textured(&request, formats[index]);
+        request.texture_op = T_TEXOP_MODULATEALPHA;
+        request.vertex_alpha_opaque = 0ul;
+        request.vertex_alpha_min = 77ul;
+        request.blend_enable = 1ul;
+        request.src_blend = T_BLEND_SRCALPHA;
+        request.dst_blend = T_BLEND_INVSRCALPHA;
+        CHECK(v9x_m64_check_draw(&request, &decision) ==
+              V9X_M64_REFUSE_NONE);
+        CHECK(decision.light_fcn == V9X_M64_TEX_LIGHT_FCN_MODULATE);
+        CHECK(decision.texture_alpha == 0ul);
+        request.dst_blend = T_BLEND_ONE;
+        CHECK(check(&request) == V9X_M64_REFUSE_NONE);
+
+        /* GREATER 0 passes from 77 up: dropped, and the draw accepted. */
+        request.alpha_test_enable = 1ul;
+        request.alpha_func = 5ul;
+        request.alpha_ref = 0ul;
+        CHECK(v9x_m64_check_draw(&request, &decision) ==
+              V9X_M64_REFUSE_NONE);
+        CHECK(decision.alpha_test_dropped == 1ul);
+        /* GREATER 128 can discard. */
+        request.alpha_ref = 128ul;
+        CHECK(check(&request) == V9X_M64_REFUSE_ALPHA_TEST);
+    }
+}
+
 static void test_alpha_test(void)
 {
     struct v9x_m64_draw_request request;
@@ -810,6 +852,7 @@ unsigned int v9x_run_mach64_policy_tests(void)
     test_texture_shape_and_sampling();
     test_texture_ops();
     test_modulatealpha_equivalence();
+    test_modulatealpha_without_texel_alpha();
     test_alpha_test();
     test_fog_and_unmeasured_knobs();
     test_measured_scenes_accept();

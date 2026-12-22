@@ -246,8 +246,9 @@ static v9x_u32 v9x_m64_policy_texture(
      * is D3D's MODULATE and not MODULATEALPHA) and ALPHA_DECAL.  ALPHA_DECAL
      * on RGB565 weights by vertex alpha instead of giving Ct, so DECALALPHA
      * there is REPLACE.  No mode yields A=AtAf, so MODULATEALPHA is MODULATE
-     * only where the difference cannot be seen: nothing reads the alpha, or
-     * every vertex alpha is 255 and AtAf is At.  Half-Life's Direct3D
+     * only where the difference cannot be seen: the texture has no alpha, so
+     * At is 1 and MODULATE gives A=Af (item 10, on RGB565); nothing reads
+     * the alpha; or every vertex alpha is 255 and AtAf is At.  Half-Life's Direct3D
      * renderer draws its world this way; refusing it left three quarters of
      * its batches undrawn on the Gateway (2026-10-01).
      */
@@ -261,7 +262,7 @@ static v9x_u32 v9x_m64_policy_texture(
         decision->light_fcn = V9X_M64_TEX_LIGHT_FCN_MODULATE;
         break;
     case M64_TEXOP_MODULATEALPHA:
-        if (v9x_m64_policy_fragment_alpha_read(request) &&
+        if (has_alpha && v9x_m64_policy_fragment_alpha_read(request) &&
             request->vertex_alpha_opaque == 0ul) {
             return V9X_M64_REFUSE_TEXTURE_OP;
         }
