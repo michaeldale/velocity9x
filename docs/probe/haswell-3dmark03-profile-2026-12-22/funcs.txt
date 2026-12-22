@@ -1,0 +1,41 @@
+samples 598735
+71979   12.0%  other
+53617    9.0%  KERNEL32 29B30
+47707    8.0%  d3d_hsw!v9x_d3d_hsw_draw_shader_
+46978    7.8%  d3d_hsw!v9x_d3d_hsw_wait_slot_
+35483    5.9%  hsw_scanout!v9x_hsw_scanout_live_
+34536    5.8%  d3d_hsw!v9x_d3d_hsw_draw_shader9_
+30610    5.1%  d3d_ps!v9x_d3d_ps_wide_vertex_
+20434    3.4%  hsw_ps20!v9x_intel_hsw_ps20_constants_
+17396    2.9%  hsw_scanout!v9x_hsw_scanout_transcoder_
+17386    2.9%  d3d_hsw!v9x_d3d_hsw_guard_
+16982    2.8%  d3d_ps!v9x_d3d_ps_word_
+14075    2.4%  d3d_hsw!v9x_d3d_hsw_submit_
+13240    2.2%  d3d_dp2!v9x_dp2_fvf_color_
+ 9786    1.6%  d3d_dp2!v9x_dp2_draw_number_
+ 9000    1.5%  d3d_ps!v9x_d3d_ps_float_
+ 8391    1.4%  d3d_core!v9x_d3d_ps9_corner_
+ 8164    1.4%  hsw_scanout!v9x_hsw_flip_pending_
+ 7624    1.3%  d3d_ps9!v9x_d3d_ps9_wide_vertex_
+ 6390    1.1%  KERNEL32 41E0
+ 4883    0.8%  d3d_ps!v9x_d3d_ps_color_
+ 4685    0.8%  d3d_ps9!v9x_d3d_ps9_word_
+ 4420    0.7%  d3d_ps9!v9x_d3d_ps9_cache_find_
+ 4316    0.7%  hsw_3d!v9x_intel_hsw_3d_emit_
+ 3909    0.7%  hsw_3d!v9x_intel_hsw_surface_mips_
+ 3743    0.6%  d3d_dp2!v9x_dp2_draw_vertex_
+ 3646    0.6%  frame_grab!v9x_frame_grab_row_
+ 3351    0.6%  d3d_hsw!v9x_d3d_hsw_draw_batch_
+ 3080    0.5%  d3d_hsw!v9x_d3d_hsw_ring_room_
+ 3075    0.5%  eng_hsw!v9x_hsw_idle_now_
+ 2882    0.5%  d3d_dp2!v9x_dp2_moved_
+ 2831    0.5%  d3d_dp2!v9x_dp2_draw_
+ 2821    0.5%  KERNEL32 4270
+ 2782    0.5%  hsw_3d!v9x_intel_hsw_cc_stencil_ref_
+ 2750    0.5%  KERNEL32 12C0
+ 2634    0.4%  hsw_3d!v9x_intel_hsw_depth_stencil_ops_
+ 2491    0.4%  d3d_ps9!v9x_d3d_ps9_float_
+ 2063    0.3%  hsw_3d!v9x_intel_hsw_3d_header_
+ 1931    0.3%  r3d_clip!v9x_r3d_depth_in_range_
+ 1893    0.3%  hsw_ps20!v9x_hsw_ps20_const_map_
+ 1886    0.3%  r3d_records!v9x_r3d_records_put_

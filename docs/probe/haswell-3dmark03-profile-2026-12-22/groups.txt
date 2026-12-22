@@ -1,0 +1,38 @@
+samples 598735
+ 38.7%  driver per-vertex
+        v9x_d3d_hsw_draw_shader 8.0, v9x_d3d_hsw_draw_shader9 5.8, v9x_d3d_ps_wide_vertex 5.1, v9x_d3d_hsw_guard 2.9, v9x_d3d_ps_word 2.8, v9x_dp2_fvf_color 2.2, v9x_dp2_draw_number 1.6, v9x_d3d_ps_float 1.5, v9x_d3d_ps9_corner 1.4
+ 17.3%  driver per-draw, rest
+        v9x_intel_hsw_ps20_constants 3.4, v9x_d3d_hsw_submit 2.4, v9x_intel_hsw_3d_emit 0.7, v9x_intel_hsw_surface_mips 0.7, v9x_d3d_hsw_draw_batch 0.6, v9x_intel_hsw_cc_stencil_ref 0.5, v9x_intel_hsw_depth_stencil_ops 0.4, v9x_d3d_ps9_float 0.4, v9x_intel_hsw_3d_header 0.3
+ 11.7%  KERNEL32
+ 10.4%  flip wait
+        v9x_hsw_scanout_live 5.9, v9x_hsw_scanout_transcoder 2.9, v9x_hsw_flip_pending 1.4, v9x_hsw_scanout_reg 0.1, v9x_hsw_scanout_active 0.1, v9x_flip_wait_done 0.0, v9x_flip_done 0.0, v9x_hsw_scanout_is_ivb 0.0, v9x_intel_hsw_scanout_live 0.0
+  9.1%  GPU wait
+        v9x_d3d_hsw_wait_slot 7.8, v9x_d3d_hsw_ring_room 0.5, v9x_hsw_idle_now 0.5, v9x_d3d_hsw_wait_rcs_polled 0.2, v9x_d3d_dp2_settle 0.0, v9x_d3d_hsw_draw_waits 0.0, v9x_intel_hsw_pipe_draw_waits 0.0, v9x_hsw_wait_idle 0.0
+  6.6%  program and CRT
+  3.2%  runtime D3D9 (its vertex processing)
+  2.3%  no module (generated vertex code)
+  0.7%  grabs (instrument)
+
+start s | driver per-ver | driver per-dra | KERNEL32 | flip wait | GPU wait | program and CR | runtime D3D9 ( | no module (gen | grabs (instrum
+      0 |            0.0 |            0.0 |           95.8 |            0.0 |            0.0 |            4.1 |            0.0 |            0.1 |            0.0
+     30 |            8.2 |            4.4 |           47.4 |           20.3 |            4.8 |            9.3 |            0.6 |            0.3 |            4.5
+     60 |           39.9 |           18.0 |            3.0 |           11.4 |           10.4 |            8.6 |            2.2 |            0.9 |            5.6
+     90 |           24.1 |           17.1 |            5.6 |           16.6 |           16.2 |           11.0 |            2.0 |            1.6 |            5.8
+    120 |           34.3 |           31.8 |            3.1 |            6.0 |           13.7 |            3.2 |            4.4 |            3.4 |            0.0
+    150 |           32.7 |           29.4 |            3.1 |            8.2 |           14.8 |            3.4 |            4.8 |            3.6 |            0.0
+    180 |           29.7 |           24.4 |            5.9 |           12.3 |            9.4 |           12.1 |            3.6 |            2.5 |            0.0
+    210 |           42.1 |           31.2 |            2.3 |            4.0 |           10.3 |            3.1 |            4.6 |            2.5 |            0.0
+    240 |           42.5 |           33.1 |            1.9 |            2.5 |            9.5 |            2.9 |            4.3 |            3.2 |            0.0
+    270 |           26.6 |           18.1 |            6.0 |           17.2 |            6.9 |           20.1 |            3.1 |            2.1 |            0.0
+    300 |           64.2 |           20.8 |            1.1 |            1.7 |            4.0 |            0.6 |            4.9 |            2.7 |            0.0
+    330 |           64.2 |           18.5 |            1.1 |            1.9 |            4.5 |            0.8 |            5.7 |            3.3 |            0.0
+    360 |           40.3 |           11.4 |            2.9 |           25.8 |            3.5 |           10.7 |            3.3 |            2.0 |            0.0
+    390 |           50.5 |           12.9 |            2.4 |           15.2 |            5.2 |           10.0 |            2.6 |            1.2 |            0.0
+    420 |           42.6 |           12.0 |            2.9 |           20.4 |            4.3 |           12.3 |            3.5 |            2.1 |            0.0
+    450 |           65.5 |           13.7 |            1.0 |            4.8 |            3.1 |            2.6 |            5.4 |            3.8 |            0.0
+    480 |           67.2 |           14.0 |            1.4 |            1.8 |            2.6 |            3.2 |            5.7 |            4.1 |            0.0
+    510 |            1.5 |            1.2 |            2.9 |           30.0 |           59.3 |            4.6 |            0.1 |            0.4 |            0.0
+    540 |           38.7 |            8.0 |            5.0 |           21.7 |            3.9 |           15.8 |            3.0 |            4.0 |            0.0
+    570 |           54.7 |           18.7 |            2.9 |           10.2 |            8.2 |            2.9 |            1.6 |            0.8 |            0.0
+    600 |           43.3 |           28.9 |            7.8 |            0.7 |            4.9 |            6.9 |            2.5 |            5.0 |            0.0
+    630 |            0.0 |            0.0 |          100.0 |            0.0 |            0.0 |            0.0 |            0.0 |            0.0 |            0.0
