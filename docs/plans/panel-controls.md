@@ -115,7 +115,8 @@ on hardware here.
   `v9x_gm45_panel_pwm_machines`: the E4300 (subsystem 024D:1028).
 - **Shared with Haswell.** The saved firmware palette and the gamma
   curves became external symbols in the PR (`v9x_intel_saved_palette`,
-  `v9x_hsw_panel_gamma_entry`), one copy for both backends.
+  `v9x_hsw_panel_gamma_entry`), one copy for both backends. A design
+  change under the C rules; Michael agreed to it on 2026-12-22.
 
 ## Status
 
