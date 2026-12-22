@@ -5174,6 +5174,214 @@ static int d9_poolz9(D9_OBJECT *d3d, HWND window, UINT width, UINT height,
 }
 
 /*
+ * PoolRT9: a render-target texture in the Gen3 texture pool
+ * (docs\plans\gen3-render-targets-in-the-pool.md, phase 3). A full-screen
+ * HAL device at the desktop's size, X8R8G8B8, one back buffer and no
+ * depth, so only the target is in play. Offscreen plain surfaces, which
+ * only stolen memory takes, are made until one fails (PoolRT9Fillers), so
+ * the 256 x 256 render-target texture made next has no room there and the
+ * driver places it in the pool. The program cannot see where it went: the
+ * driver's TargetPoolPlaced and TargetPoolBound (V9XTRACE) and its
+ * target-in-pool line in V9XD7.LOG say.
+ *
+ * `stage` 0 runs the whole row; 1-3 (V9XD9 /poolrt:N, alone) stop early,
+ * one more use of the pool target each, as PoolZ9's stages do, so a run
+ * that stops the machine says which use did it:
+ *
+ *   1  the fillers and the texture made and released;
+ *   2  and the texture set as the target and cleared blue (the CPU clear
+ *      through the aperture: Gen3's fill does not reach the pool);
+ *   3  and a red quad drawn over its left half (the GPU writing pool
+ *      pages through the render cache);
+ *   4  the whole row: the back buffer set as the target again, and the
+ *      texture sampled onto it with point filtering. Left of the middle
+ *      reads red, right reads blue.
+ *
+ * Not in the default V9XD9 run until the netbook has passed it with an
+ * operator present (the plan's stop rule). Skipped when the device or
+ * the texture cannot be made. 1 when right, or skipped.
+ */
+#define DEV9_CREATE_OFFSCREEN_PLAIN_SURFACE 36
+#define D9_POOLRT_SIDE 256u
+#define D9_POOLRT_FILLER_SIDE 256u
+#define D9_POOLRT_FILLERS_MAX 64u
+
+typedef HRESULT (WINAPI *d9_create_offscreen_fn)(D9_OBJECT *, UINT, UINT,
+                                                 DWORD, DWORD, D9_OBJECT **,
+                                                 void *);
+
+static void d9_poolrt9_sample(D9_OBJECT *device, D9_OBJECT *texture)
+{
+    D9_TEX_VERTEX v[6];
+    int i;
+
+    for (i = 0; i < 6; ++i) {
+        v[i].z = 0.5f;
+        v[i].rhw = 1.0f;
+    }
+    v[0].x = 0.0f;              v[0].y = 0.0f;
+    v[0].u = 0.0f;              v[0].v = 0.0f;
+    v[1].x = (float)D9_SIDE;    v[1].y = 0.0f;
+    v[1].u = 1.0f;              v[1].v = 0.0f;
+    v[2].x = 0.0f;              v[2].y = (float)D9_SIDE;
+    v[2].u = 0.0f;              v[2].v = 1.0f;
+    v[3] = v[1];
+    v[4].x = (float)D9_SIDE;    v[4].y = (float)D9_SIDE;
+    v[4].u = 1.0f;              v[4].v = 1.0f;
+    v[5] = v[2];
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0ul,
+                                                        texture);
+    ((d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE])(
+        device, 0ul, D9_SAMP_MAGFILTER, D9_TEXF_POINT);
+    ((d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE])(
+        device, 0ul, D9_SAMP_MINFILTER, D9_TEXF_POINT);
+    ((d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE])(
+        device, 0ul, D9_SAMP_MIPFILTER, D9_TEXF_NONE);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZRHW | D9_FVF_TEX1);
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLELIST, 2u, v, sizeof(D9_TEX_VERTEX));
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0ul, 0);
+}
+
+static int d9_poolrt9(D9_OBJECT *d3d, HWND window, UINT width, UINT height,
+                      int stage)
+{
+    /* Inside the 64-pixel quad: texel columns 32 and 224 of 256. */
+    static const UINT x[2] = { 8u, 56u };
+    static const UINT y[2] = { 32u, 32u };
+    static const DWORD want[2] = { D9_RED, D9_BLUE };
+    D9_OBJECT *fillers[D9_POOLRT_FILLERS_MAX];
+    D9_OBJECT *device = 0;
+    D9_OBJECT *texture = 0;
+    D9_OBJECT *level = 0;
+    D9_OBJECT *back = 0;
+    D9_PRESENT present;
+    HRESULT hr;
+    UINT count = 0u;
+    UINT i;
+    int pass = 1;
+
+    d9_line("Stage", "poolrt9");
+    d9_zero(&present, sizeof(present));
+    present.width = width;
+    present.height = height;
+    present.format = D9_FMT_X8R8G8B8;
+    present.back_buffers = 1u;
+    present.swap_effect = D9_SWAPEFFECT_COPY;
+    present.window = window;
+    present.windowed = FALSE;
+    present.flags = D9_PRESENTFLAG_LOCKABLE_BACKBUFFER;
+    present.interval = D9_PRESENT_INTERVAL_IMMEDIATE;
+    hr = ((d9_create_device_fn)d3d->vtbl[D3D9_CREATE_DEVICE])(
+        d3d, 0u, D9_DEVTYPE_HAL, window, D9_CREATE_SOFTWARE_VERTEXPROCESSING,
+        &present, &device);
+    d9_hx("PoolRT9CreateDeviceHr", (DWORD)hr);
+    if (hr != 0 || device == 0) {
+        d9_line("PoolRT9", "SKIP-NO-DEVICE");
+        return 1;
+    }
+    d9_hx("PoolRT9Stage", (DWORD)stage);
+
+    /* Stolen memory, filled. */
+    while (count < D9_POOLRT_FILLERS_MAX) {
+        fillers[count] = 0;
+        hr = ((d9_create_offscreen_fn)
+                  device->vtbl[DEV9_CREATE_OFFSCREEN_PLAIN_SURFACE])(
+            device, D9_POOLRT_FILLER_SIDE, D9_POOLRT_FILLER_SIDE,
+            D9_FMT_X8R8G8B8, D9_POOL_DEFAULT, &fillers[count], 0);
+        if (hr != 0 || fillers[count] == 0) {
+            d9_hx("PoolRT9FillerStopHr", (DWORD)hr);
+            break;
+        }
+        ++count;
+    }
+    d9_hx("PoolRT9Fillers", (DWORD)count);
+
+    hr = ((d9_create_texture_fn)device->vtbl[DEV9_CREATE_TEXTURE])(
+        device, D9_POOLRT_SIDE, D9_POOLRT_SIDE, 1u, D9_USAGE_RENDERTARGET,
+        D9_FMT_X8R8G8B8, D9_POOL_DEFAULT, &texture, 0);
+    d9_hx("PoolRT9TextureHr", (DWORD)hr);
+    if (hr != 0 || texture == 0) {
+        d9_line("PoolRT9", "SKIP-NO-TEXTURE");
+        for (i = 0u; i < count; ++i) {
+            d9_release(fillers[i]);
+        }
+        d9_release(device);
+        return 1;
+    }
+    if (stage == 1) {
+        d9_release(texture);
+        for (i = 0u; i < count; ++i) {
+            d9_release(fillers[i]);
+        }
+        d9_release(device);
+        d9_line("PoolRT9", "STAGE-DONE");
+        return 1;
+    }
+
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device,
+                                                       D9_RS_LIGHTING, 0ul);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device,
+                                                       D9_RS_CULLMODE, 1ul);
+    hr = ((d9_back_buffer_fn)device->vtbl[DEV9_GET_BACK_BUFFER])(
+        device, 0u, 0u, 0ul, &back);
+    d9_hx("PoolRT9BackBufferHr", (DWORD)hr);
+    hr = ((d9_surface_level_fn)texture->vtbl[TEX9_GET_SURFACE_LEVEL])(
+        texture, 0u, &level);
+    d9_hx("PoolRT9LevelHr", (DWORD)hr);
+    if (hr != 0 || level == 0 || back == 0) {
+        pass = 0;
+    }
+    if (pass) {
+        hr = ((d9_set_target_fn)device->vtbl[DEV9_SET_RENDER_TARGET])(
+            device, 0ul, level);
+        d9_hx("PoolRT9SetTargetHr", (DWORD)hr);
+        pass = hr == 0;
+    }
+    if (pass) {
+        hr = ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(
+            device, 0ul, 0, D9_CLEAR_TARGET, D9_BLUE, 1.0f, 0ul);
+        d9_hx("PoolRT9ClearHr", (DWORD)hr);
+        pass = hr == 0;
+    }
+    if (pass && stage != 2) {
+        /* Red over the left half of the target. */
+        pass = d9_rtflip_quad(device, (float)(D9_POOLRT_SIDE / 2u), D9_RED);
+        d9_hx("PoolRT9Drawn", (DWORD)pass);
+    }
+    if (pass && (stage == 2 || stage == 3)) {
+        d9_line("PoolRT9", "STAGE-DONE");
+    } else if (pass) {
+        hr = ((d9_set_target_fn)device->vtbl[DEV9_SET_RENDER_TARGET])(
+            device, 0ul, back);
+        d9_hx("PoolRT9BackTargetHr", (DWORD)hr);
+        pass = hr == 0;
+        if (pass) {
+            ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(
+                device, 0ul, 0, D9_CLEAR_TARGET, 0xff000000ul, 1.0f, 0ul);
+            d9_poolrt9_sample(device, texture);
+            pass = d9_points_are(device, "PoolRT9Sampled", 2ul, x, y, want);
+        }
+    }
+
+    d9_release(level);
+    d9_release(back);
+    d9_release(texture);
+    for (i = 0u; i < count; ++i) {
+        d9_release(fillers[i]);
+    }
+    d9_release(device);
+    if (pass && (stage == 2 || stage == 3)) {
+        return 1;
+    }
+    d9_line("PoolRT9", pass ? "PASS" : "FAIL");
+    return pass;
+}
+
+/*
  * "/gputime": where a frame's time goes, CPU or GPU, on work of known size
  * (docs\decisions\2026-12-21-gcn-3dmark03-profile-after-fetch-and-ps11.md
  * asked it). A 1024x768 back buffer; each test times the draw calls'
@@ -6318,6 +6526,18 @@ void __stdcall V9xD3d9ProbeEntry(void)
                 line[6] == ':' && line[7] >= '1' && line[7] <= '5') {
                 pass = d9_poolz9(d3d, window, mode.width, mode.height,
                                  line[7] - '0');
+                d9_release(d3d);
+                DestroyWindow(window);
+                d9_finish(pass ? "PASS" : "FAIL", pass ? 0u : 1u);
+            }
+            /* "/poolrt:N": PoolRT9's stage N alone, no other row; 4 is the
+             * whole row. */
+            if (line[0] == '/' && line[1] == 'p' && line[2] == 'o' &&
+                line[3] == 'o' && line[4] == 'l' && line[5] == 'r' &&
+                line[6] == 't' && line[7] == ':' && line[8] >= '1' &&
+                line[8] <= '4') {
+                pass = d9_poolrt9(d3d, window, mode.width, mode.height,
+                                  line[8] - '0');
                 d9_release(d3d);
                 DestroyWindow(window);
                 d9_finish(pass ? "PASS" : "FAIL", pass ? 0u : 1u);
