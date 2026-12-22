@@ -1,0 +1,83 @@
+# Flat shading draws as Gouraud through DirectX 8 and 9 on the HD 4600
+
+Date: 2026-12-23. Status: open. Measured on the HD 4600 (W9QI5A83); the
+cause below is from reading the source, not yet confirmed by a fix.
+
+Evidence:
+[`../probe/hd4600-dispbench-vertex-path-2026-12-23/`](../probe/hd4600-dispbench-vertex-path-2026-12-23/),
+four DB3D8 reports (DirectX 8 and 9, 16 and 32 bpp), sections
+`Test.Draw.FlatIndexed.*`.
+
+## Seen
+
+A full-screen quad of two indexed triangles, vertices A, B, C, D, indices
+0 1 2 and 3 2 1, under `D3DSHADE_FLAT`. Direct3D gives each triangle its
+first vertex's colour, so A's and D's. Every probe reads a blend of the
+corners instead. At 32 bpp, fixed pipeline, DirectX 8 and 9 alike:
+
+| Probe | Expected | Read |
+|---|---|---|
+| `First.0`, near A | DC2828 | B8383A |
+| `First.1`, near C | DC2828 | 3A38B8 |
+| `First.2`, near B | DC2828 | 3AA83A |
+| `Second.0`, near D | C8C828 | A8B83A |
+
+- The first triangle's three values are exactly what a Windows 11 PC's
+  Direct3D reads when the same test is built to ask for Gouraud.
+- It fails for mixed diffuse, for one diffuse with mixed specular, and as
+  an indexed strip; with XYZRHW vertices in the fixed pipeline, with
+  ps.1.1, and with vs.1.1 and ps.1.1.
+- `OneColour` passes, as it must: flat and Gouraud are then the same.
+- The unmodified test passes on Windows 11 through both interfaces, with
+  software and hardware vertex processing.
+
+## Cause, by reading (at e6e283f7)
+
+The core is meant to copy the first vertex's colour and specular to the
+other two, and engines rely on it: `d3d_hsw.c` sets `d->flat = 0u` with
+"the core copies the provoking vertex", and `draw_indexed` declines a flat
+call because "the list path copies the provoking vertex's colours".
+
+`v9x_d3d_apply_flat_shading` has one caller,
+`v9x_d3d_render_primitive_body`, the RenderPrimitive callback of the old
+execute-buffer interface. The list path (`v9x_d3d_draw_list`, then
+`v9x_r3d_draw_list`), which DrawPrimitives2 uses, does not call it, and
+neither does the shader path (`v9x_d3d_ps_add`, `v9x_d3d_ps_take`), which
+never reads `shade_mode`. So a flat indexed call is declined by the engine
+and then drawn as Gouraud by the list path.
+
+This is the gap the
+[2026-09-17 record](2026-09-17-flat-shading-is-claimed-and-the-provoking-vertex-is-not-programmed.md)
+was closed for: it says the core copies "before any engine draws", which
+holds for RenderPrimitive only.
+
+## Reach, by reading
+
+- Non-indexed draws take the same list path, so they should fail too. The
+  test draws indexed only.
+- Engines that leave flat shading to the core should all fail this way:
+  Haswell and Gen3 by their own comments. Others handle flat themselves
+  (Rage 128, Mach64, Matrox, SiS 6326 among them) and may be right.
+- Mostly invisible: a program that asks for flat shading often gives a
+  triangle one colour. Half-Life does (00fa027c).
+
+## Not known
+
+- Which driver build was installed. The machine's last remote restart was
+  2026-12-22 20:31, so 00fa027c (22:38, one-colour flat calls taken whole)
+  was probably not on it. That change does not alter mixed-colour calls.
+- Whether DirectX 5 to 7 programs show it. They reach the list path as
+  well.
+
+## To do
+
+1. Copy the first vertex's colour and specular where triangles are staged
+   for the list path, before the clip, so cut triangles keep the colour.
+   The cull does not reorder a triangle's first vertex.
+2. The same on the shader path, for the diffuse and specular inputs, or
+   the engine's own flat control there (`d->flat` exists on Haswell).
+3. Check that engines with their own flat handling are unchanged.
+4. Add a flat case with three vertex colours to V9XD32, non-indexed and
+   indexed. T1, T4 and T14's flat triangles have one colour each, so none
+   of them could see this.
+5. Re-run `DB3D8 /only:Draw` on the HD 4600 and the GMA 950.

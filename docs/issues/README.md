@@ -4,6 +4,8 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2026-12-23 Flat shading draws as Gouraud through DirectX 8 and 9 on the HD 4600 (dispbench DB3D8): by reading, the first-vertex colour copy is called only from RenderPrimitive, not from the DrawPrimitives2 list or shader paths, so other engines that rely on the core should fail too; not fixed](2026-12-23-flat-shading-lost-on-drawprimitives2.md)
+- [2026-12-23 DirectX 8: pre-transformed triangles are drawn outside depth 0 to 1 on the HD 4600 (dispbench DB3D8); the core's depth cut is for DirectX 9 contexts only, while the runtime tells DirectX 8 programs CLIPTLVERTS; not fixed](2026-12-23-dx8-pretransformed-depth-not-cut.md)
 - [2026-12-22 GMA 950: large white areas in 3DMark03's Game Tests 2 and 3, with DirectX 9 draws from the CPU's vertices and from the vertex buffer alike; cause unknown](2026-12-22-gen3-3dmark03-white-areas.md)
 - [2026-12-22 An indexed draw an engine takes whole was not cut to a viewport or scissor smaller than the target (every engine with `draw_indexed`); found by reading, fixed in the core by sending such calls to the list path, not measured on any machine](2026-12-22-indexed-draws-ignore-a-small-viewport.md)
 - [2026-12-22 Rage XL on a K6-2 (VOGONS report, 1.10.0): Need for Speed III's textures are all opaque, Quake II crashes the PC before its demo, Tomb Raider flickers under 20 FPS, Need for Speed II SE has no in-game menu; not reproduced; the transparency part is planned, the crash's cause is unknown](2026-12-22-vogons-rage-xl-k6-2-field-report.md)
