@@ -575,6 +575,82 @@ static void put_float(float value)
  * set and enabled, a material, a lighting render state; each moves the
  * version, a render state set to the value it has does not.
  */
+/*
+ * 3DMark03's loading draw (the V9XD9TR trace, 2026-12-22): world and view
+ * the identity, the projection a pixel-to-clip matrix in Direct3D's row
+ * vectors (rows 1/512 0 0 0, 0 -1/384 0 0, 0 0 1 0, -1 1 0 1), recorded
+ * as the DDI 9 context records them, and the declaration POSITION
+ * FLOAT3, TEXCOORD0 FLOAT2. The centre pixel (512, 384, 0.5) must reach
+ * clip (0, 0, 0.5, 1) through the constants' rows; V9XD9's HwvsFfOrtho
+ * drew nothing on the t630.
+ */
+static V9X_R3D_TNL_KEY ortho_key;
+static V9X_R3D_TNL_CONSTANTS ortho_constants;
+
+static void test_ff_ortho(void)
+{
+    static const float projection[16] = {
+        1.0f / 512.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, -1.0f / 384.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,
+        -1.0f, 1.0f, 0.0f, 1.0f
+    };
+    static const float centre[4] = { 512.0f, 384.0f, 0.5f, 1.0f };
+    static const float corner[4] = { 1024.0f, 768.0f, 0.5f, 1.0f };
+    V9X_VP_DECL decl;
+    V9X_D3D_TNL_LAYOUT layout;
+    float clip[4];
+    v9x_u32 type;
+    v9x_u32 r;
+    v9x_u32 i;
+
+    v9x_vp_state_init(&vp_state);
+    for (type = 0u; type < 3u; ++type) {
+        static const v9x_u32 types[3] = { 256u, 2u, 3u };
+
+        rec_used = 0u;
+        put32(types[type]);
+        for (i = 0u; i < 16u; ++i) {
+            put_float(types[type] == 3u ? projection[i]
+                                        : (i % 5u == 0u ? 1.0f : 0.0f));
+        }
+        VCHECK(v9x_vp_record(&vp_state, 36u, 1u, rec, rec_used) ==
+               V9X_VP_OK);
+    }
+    VCHECK(vp_state.tnl.projection[3][0] == -1.0f &&
+           vp_state.tnl.projection[3][1] == 1.0f);
+
+    memset(&decl, 0, sizeof(decl));
+    decl.count = 2u;
+    decl.elements[0].type = V9X_VP_TYPE_FLOAT3;
+    decl.elements[1].offset = 12u;
+    decl.elements[1].type = V9X_VP_TYPE_FLOAT2;
+    decl.elements[1].usage = 5u;
+    decl.streams_used = 1u;
+    decl.extent[0] = 20u;
+    VCHECK(v9x_vp_ff_layout(&vp_state, &decl, &layout) == V9X_VP_OK);
+    VCHECK(layout.sets == 1u && layout.tex[0] == 12u);
+
+    v9x_d3d_tnl_key(&vp_state.tnl, &layout, &ortho_key, &ortho_constants);
+    for (r = 0u; r < 4u; ++r) {
+        clip[r] = 0.0f;
+        for (i = 0u; i < 4u; ++i) {
+            clip[r] += ortho_constants.model_view_projection[r][i] *
+                       centre[i];
+        }
+    }
+    VCHECK(clip[0] == 0.0f && clip[1] == 0.0f && clip[2] == 0.5f &&
+           clip[3] == 1.0f);
+    for (r = 0u; r < 4u; ++r) {
+        clip[r] = 0.0f;
+        for (i = 0u; i < 4u; ++i) {
+            clip[r] += ortho_constants.model_view_projection[r][i] *
+                       corner[i];
+        }
+    }
+    VCHECK(clip[0] == 1.0f && clip[1] == -1.0f && clip[3] == 1.0f);
+}
+
 static void test_state_tnl(void)
 {
     v9x_u32 version;
@@ -1612,6 +1688,7 @@ unsigned int v9x_run_d3d_vp_tests(void)
     test_state_dx8();
     test_state_funcs();
     test_state_tnl();
+    test_ff_ortho();
     test_ff_layout();
     test_fvf_decl();
     test_vs_inputs();

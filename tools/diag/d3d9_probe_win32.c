@@ -5621,6 +5621,33 @@ static void d9_gputime(D9_OBJECT *d3d, HWND window)
  *               nothing drawn (its centroid blue); CULLMODE CW: drawn.
  */
 #define D9_CREATE_HARDWARE_VP 0x00000040ul
+/* Vertex and index buffers and the draws from them (d3d9.h's
+ * IDirect3DDevice9 and IDirect3DVertexBuffer9 / IndexBuffer9 orders). */
+#define DEV9_CREATE_VERTEX_BUFFER 26
+#define DEV9_CREATE_INDEX_BUFFER 27
+#define DEV9_DRAW_PRIMITIVE 81
+#define DEV9_DRAW_INDEXED_PRIMITIVE 82
+#define DEV9_SET_STREAM_SOURCE 100
+#define DEV9_SET_INDICES 104
+#define BUF9_LOCK 11
+#define BUF9_UNLOCK 12
+#define D9_PT_TRIANGLEFAN 6ul
+#define D9_USAGE_WRITEONLY 0x008ul
+#define D9_USAGE_DYNAMIC 0x200ul
+#define D9_FMT_INDEX16 101ul
+#define D9_LOCK_DISCARD 0x2000ul
+#define DEV9_SET_TRANSFORM 44
+typedef HRESULT (WINAPI *d9_set_transform_fn)(D9_OBJECT *, DWORD,
+                                              const float *);
+typedef HRESULT (WINAPI *d9_create_vb_fn)(D9_OBJECT *, UINT, DWORD, DWORD,
+                                          DWORD, D9_OBJECT **, void *);
+typedef HRESULT (WINAPI *d9_buf_lock_fn)(D9_OBJECT *, UINT, UINT, void **,
+                                         DWORD);
+typedef HRESULT (WINAPI *d9_set_stream_fn)(D9_OBJECT *, UINT, D9_OBJECT *,
+                                           UINT, UINT);
+typedef HRESULT (WINAPI *d9_draw_fn)(D9_OBJECT *, DWORD, UINT, UINT);
+typedef HRESULT (WINAPI *d9_draw_indexed_fn)(D9_OBJECT *, DWORD, INT, UINT,
+                                             UINT, UINT, UINT);
 #define D9_CULL_CW 2ul
 #define D9_CULL_CCW 3ul
 
@@ -5832,6 +5859,385 @@ static void d9_hwvs(D9_OBJECT *d3d, HWND window)
         if (d9_read(device, "HwvsFf", 1ul, xs, ys, argb)) {
             d9_hx("HwvsFfPixel", argb[0]);
             d9_line("HwvsFf", d9_hwvs_green(argb[0]) ? "PASS" : "FAIL");
+        }
+    }
+
+    /* Textured, as the loading screen and HUD are (still black and
+     * missing after HwvsFf passed): a green texture on stage 0 under the
+     * default stages, no diffuse in the vertex (white). HwvsTlTex
+     * pre-transformed (XYZRHW, TEX1); HwvsFfTex untransformed (XYZ,
+     * TEX1) under the identity transforms. */
+    {
+        static const D9_TEX_VERTEX tl[6] = {
+            {    0.0f,   0.0f, 0.5f, 1.0f, 0.0f, 0.0f },
+            { 1024.0f,   0.0f, 0.5f, 1.0f, 1.0f, 0.0f },
+            {    0.0f, 768.0f, 0.5f, 1.0f, 0.0f, 1.0f },
+            { 1024.0f,   0.0f, 0.5f, 1.0f, 1.0f, 0.0f },
+            { 1024.0f, 768.0f, 0.5f, 1.0f, 1.0f, 1.0f },
+            {    0.0f, 768.0f, 0.5f, 1.0f, 0.0f, 1.0f }
+        };
+        static const float ff[6][5] = {
+            { -1.0f,  1.0f, 0.5f, 0.0f, 0.0f },
+            {  1.0f,  1.0f, 0.5f, 1.0f, 0.0f },
+            { -1.0f, -1.0f, 0.5f, 0.0f, 1.0f },
+            {  1.0f,  1.0f, 0.5f, 1.0f, 0.0f },
+            {  1.0f, -1.0f, 0.5f, 1.0f, 1.0f },
+            { -1.0f, -1.0f, 0.5f, 0.0f, 1.0f }
+        };
+        D9_OBJECT *green = d9_texture(device, 0xff00ff00ul,
+                                      "HwvsTexCreateHr");
+
+        if (green == 0) {
+            d9_line("HwvsTlTex", "NO-TEXTURE");
+        } else {
+            ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0u,
+                                                                green);
+            ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(
+                device, D9_FVF_XYZRHW | D9_FVF_TEX1);
+            ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0,
+                                                    D9_CLEAR_TARGET, D9_BLUE,
+                                                    1.0f, 0ul);
+            ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+            ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+                device, D9_PT_TRIANGLELIST, 2u, tl, sizeof(D9_TEX_VERTEX));
+            ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+            if (d9_read(device, "HwvsTlTex", 1ul, xs, ys, argb)) {
+                d9_hx("HwvsTlTexPixel", argb[0]);
+                d9_line("HwvsTlTex",
+                        d9_hwvs_green(argb[0]) ? "PASS" : "FAIL");
+            }
+
+            ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(
+                device, D9_FVF_XYZ | D9_FVF_TEX1);
+            ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0,
+                                                    D9_CLEAR_TARGET, D9_BLUE,
+                                                    1.0f, 0ul);
+            ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+            ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+                device, D9_PT_TRIANGLELIST, 2u, ff, sizeof(ff[0]));
+            ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+            if (d9_read(device, "HwvsFfTex", 1ul, xs, ys, argb)) {
+                d9_hx("HwvsFfTexPixel", argb[0]);
+                d9_line("HwvsFfTex",
+                        d9_hwvs_green(argb[0]) ? "PASS" : "FAIL");
+            }
+            ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0u,
+                                                                0);
+            d9_release(green);
+        }
+
+        /* 3DMark03's loading picture: 1024 x 1024, X8R8G8B8, one level,
+         * under SELECTARG1(TEXTURE) (the V9XD9TR trace, 2026-12-22). The
+         * same in A8R8G8B8 tells format from size. */
+        {
+            static const DWORD formats[2] = { D9_FMT_X8R8G8B8,
+                                              D9_FMT_A8R8G8B8 };
+            static const char *const keys[2] = { "HwvsFfTexX8k",
+                                                 "HwvsFfTexA8k" };
+            UINT f;
+
+            ((d9_tss_fn)device->vtbl[DEV9_SET_TEXTURE_STAGE_STATE])(
+                device, 0ul, 1ul, 2ul);     /* COLOROP SELECTARG1 */
+            ((d9_tss_fn)device->vtbl[DEV9_SET_TEXTURE_STAGE_STATE])(
+                device, 0ul, 4ul, 2ul);     /* ALPHAOP SELECTARG1 */
+            for (f = 0u; f < 2u; ++f) {
+                D9_OBJECT *big = 0;
+                D9_LOCKED locked;
+                HRESULT hr2;
+                UINT x;
+                UINT y;
+
+                hr2 = ((d9_create_texture_fn)device->vtbl[DEV9_CREATE_TEXTURE])(
+                    device, 1024u, 1024u, 1u, 0ul, formats[f],
+                    D9_POOL_MANAGED, &big, 0);
+                if (hr2 != 0 || big == 0) {
+                    d9_line(keys[f], "NO-TEXTURE");
+                    continue;
+                }
+                d9_zero(&locked, sizeof(locked));
+                hr2 = ((d9_tex_lock_fn)big->vtbl[TEX9_LOCK_RECT])(
+                    big, 0u, &locked, 0, 0ul);
+                if (hr2 == 0 && locked.bits != 0) {
+                    for (y = 0u; y < 1024u; ++y) {
+                        DWORD *row = (DWORD *)((BYTE *)locked.bits +
+                                               (INT)y * locked.pitch);
+
+                        for (x = 0u; x < 1024u; ++x) {
+                            row[x] = 0xff00ff00ul;
+                        }
+                    }
+                    ((d9_tex_unlock_fn)big->vtbl[TEX9_UNLOCK_RECT])(big, 0u);
+                }
+                ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device,
+                                                                    0u, big);
+                ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(
+                    device, D9_FVF_XYZ | D9_FVF_TEX1);
+                ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0,
+                                                        D9_CLEAR_TARGET,
+                                                        D9_BLUE, 1.0f, 0ul);
+                ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+                ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+                    device, D9_PT_TRIANGLELIST, 2u, ff, sizeof(ff[0]));
+                ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+                if (d9_read(device, keys[f], 1ul, xs, ys, argb)) {
+                    char key[32];
+
+                    wsprintfA(key, "%sPixel", keys[f]);
+                    d9_hx(key, argb[0]);
+                    d9_line(keys[f],
+                            d9_hwvs_green(argb[0]) ? "PASS" : "FAIL");
+                }
+                ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device,
+                                                                    0u, 0);
+                d9_release(big);
+            }
+        }
+
+        /* As 3DMark03's loading frames draw (the trace): a fan, and an
+         * indexed list from a dynamic vertex buffer at base vertex 12,
+         * the stream's stride 20 (XYZ, TEX1). Under the green texture,
+         * SELECTARG1 as above, CULLMODE CCW as 3DMark sets it (both
+         * quads are clockwise on screen). */
+        {
+            /* Clockwise on screen: top left, top right, bottom right,
+             * bottom left. */
+            static const float fan[4][5] = {
+                { -1.0f,  1.0f, 0.5f, 0.0f, 0.0f },
+                {  1.0f,  1.0f, 0.5f, 1.0f, 0.0f },
+                {  1.0f, -1.0f, 0.5f, 1.0f, 1.0f },
+                { -1.0f, -1.0f, 0.5f, 0.0f, 1.0f }
+            };
+            static const WORD indices[6] = { 0u, 1u, 3u, 1u, 2u, 3u };
+            D9_OBJECT *tex = d9_texture(device, 0xff00ff00ul,
+                                        "HwvsFanTexHr");
+            D9_OBJECT *vb = 0;
+            D9_OBJECT *ib = 0;
+            void *bits = 0;
+            HRESULT hr2;
+
+            ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0u,
+                                                                tex);
+            ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(
+                device, D9_FVF_XYZ | D9_FVF_TEX1);
+            ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+                device, D9_RS_CULLMODE, D9_CULL_CCW);
+
+            ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0,
+                                                    D9_CLEAR_TARGET, D9_BLUE,
+                                                    1.0f, 0ul);
+            ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+            ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+                device, D9_PT_TRIANGLEFAN, 2u, fan, sizeof(fan[0]));
+            ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+            if (d9_read(device, "HwvsFfFan", 1ul, xs, ys, argb)) {
+                d9_hx("HwvsFfFanPixel", argb[0]);
+                d9_line("HwvsFfFan", d9_hwvs_green(argb[0]) ? "PASS" : "FAIL");
+            }
+
+            hr2 = ((d9_create_vb_fn)device->vtbl[DEV9_CREATE_VERTEX_BUFFER])(
+                device, 16u * 20u, D9_USAGE_WRITEONLY | D9_USAGE_DYNAMIC,
+                0ul, D9_POOL_DEFAULT, &vb, 0);
+            d9_hx("HwvsVbHr", (DWORD)hr2);
+            hr2 = ((d9_create_vb_fn)device->vtbl[DEV9_CREATE_INDEX_BUFFER])(
+                device, sizeof(indices), D9_USAGE_WRITEONLY, D9_FMT_INDEX16,
+                D9_POOL_MANAGED, &ib, 0);
+            d9_hx("HwvsIbHr", (DWORD)hr2);
+            if (vb != 0 && ib != 0 &&
+                ((d9_buf_lock_fn)vb->vtbl[BUF9_LOCK])(vb, 0u, 0u, &bits,
+                                                      0ul) == 0 &&
+                bits != 0) {
+                float *v = (float *)bits;
+                UINT n;
+
+                for (n = 0u; n < 16u * 5u; ++n) {
+                    v[n] = 0.0f;
+                }
+                for (n = 0u; n < 4u; ++n) {
+                    UINT k;
+
+                    for (k = 0u; k < 5u; ++k) {
+                        v[(12u + n) * 5u + k] = fan[n][k];
+                    }
+                }
+                ((d9_plain_fn)vb->vtbl[BUF9_UNLOCK])(vb);
+                if (((d9_buf_lock_fn)ib->vtbl[BUF9_LOCK])(ib, 0u, 0u, &bits,
+                                                          0ul) == 0 &&
+                    bits != 0) {
+                    WORD *w = (WORD *)bits;
+
+                    for (n = 0u; n < 6u; ++n) {
+                        w[n] = indices[n];
+                    }
+                    ((d9_plain_fn)ib->vtbl[BUF9_UNLOCK])(ib);
+                }
+                ((d9_set_stream_fn)device->vtbl[DEV9_SET_STREAM_SOURCE])(
+                    device, 0u, vb, 0u, 20u);
+                ((d9_set_ps_fn)device->vtbl[DEV9_SET_INDICES])(device, ib);
+                ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0,
+                                                        D9_CLEAR_TARGET,
+                                                        D9_BLUE, 1.0f, 0ul);
+                ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+                hr2 = ((d9_draw_indexed_fn)
+                           device->vtbl[DEV9_DRAW_INDEXED_PRIMITIVE])(
+                    device, D9_PT_TRIANGLELIST, 12, 0u, 4u, 0u, 2u);
+                d9_hx("HwvsFfVbIdxDrawHr", (DWORD)hr2);
+                ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+                if (d9_read(device, "HwvsFfVbIdx", 1ul, xs, ys, argb)) {
+                    d9_hx("HwvsFfVbIdxPixel", argb[0]);
+                    d9_line("HwvsFfVbIdx",
+                            d9_hwvs_green(argb[0]) ? "PASS" : "FAIL");
+                }
+
+                /* The fan from the same buffer, as DrawPrimitive. */
+                ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0,
+                                                        D9_CLEAR_TARGET,
+                                                        D9_BLUE, 1.0f, 0ul);
+                ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+                hr2 = ((d9_draw_fn)device->vtbl[DEV9_DRAW_PRIMITIVE])(
+                    device, D9_PT_TRIANGLEFAN, 12u, 2u);
+                d9_hx("HwvsFfVbFanDrawHr", (DWORD)hr2);
+                ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+                if (d9_read(device, "HwvsFfVbFan", 1ul, xs, ys, argb)) {
+                    d9_hx("HwvsFfVbFanPixel", argb[0]);
+                    d9_line("HwvsFfVbFan",
+                            d9_hwvs_green(argb[0]) ? "PASS" : "FAIL");
+                }
+                /* HwvsFfVbDiscard: the buffer drawn once holding nothing
+                 * (every vertex 0), then locked with DISCARD, as a dynamic
+                 * buffer is each frame, and the quad written and drawn: a
+                 * driver reading the buffer's old memory draws nothing. */
+                {
+                    float *v = 0;
+
+                    if (((d9_buf_lock_fn)vb->vtbl[BUF9_LOCK])(
+                            vb, 0u, 0u, (void **)&v, D9_LOCK_DISCARD) == 0 &&
+                        v != 0) {
+                        for (n = 0u; n < 16u * 5u; ++n) {
+                            v[n] = 0.0f;
+                        }
+                        ((d9_plain_fn)vb->vtbl[BUF9_UNLOCK])(vb);
+                    }
+                    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+                    (void)((d9_draw_fn)device->vtbl[DEV9_DRAW_PRIMITIVE])(
+                        device, D9_PT_TRIANGLEFAN, 12u, 2u);
+                    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+                    v = 0;
+                    if (((d9_buf_lock_fn)vb->vtbl[BUF9_LOCK])(
+                            vb, 0u, 0u, (void **)&v, D9_LOCK_DISCARD) == 0 &&
+                        v != 0) {
+                        UINT k;
+
+                        for (n = 0u; n < 16u * 5u; ++n) {
+                            v[n] = 0.0f;
+                        }
+                        for (n = 0u; n < 4u; ++n) {
+                            for (k = 0u; k < 5u; ++k) {
+                                v[(12u + n) * 5u + k] = fan[n][k];
+                            }
+                        }
+                        ((d9_plain_fn)vb->vtbl[BUF9_UNLOCK])(vb);
+                    }
+                    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(
+                        device, 0ul, 0, D9_CLEAR_TARGET, D9_BLUE, 1.0f, 0ul);
+                    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+                    (void)((d9_draw_fn)device->vtbl[DEV9_DRAW_PRIMITIVE])(
+                        device, D9_PT_TRIANGLEFAN, 12u, 2u);
+                    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+                    if (d9_read(device, "HwvsFfVbDiscard", 1ul, xs, ys,
+                                argb)) {
+                        d9_hx("HwvsFfVbDiscardPixel", argb[0]);
+                        d9_line("HwvsFfVbDiscard",
+                                d9_hwvs_green(argb[0]) ? "PASS" : "FAIL");
+                    }
+                }
+                /* HwvsFfOrtho: 3DMark03's loading draw as the trace has
+                 * it: a declaration of POSITION FLOAT3 and TEXCOORD0
+                 * FLOAT2, vertices in pixels, world and view the
+                 * identity, the projection its pixel-to-clip matrix
+                 * (rows 1/512 0 0 0, 0 -1/384 0 0, 0 0 1 0, -1 1 0 1),
+                 * indexed at base 12. */
+                {
+                    static const WORD ortho_elements[12] = {
+                        0u, 0u, 2u, 0u,
+                        0u, 12u, 1u, 5u,
+                        0xffu, 0u, 17u, 0u
+                    };
+                    static const float pixels[4][5] = {
+                        {    0.0f,   0.0f, 0.5f, 0.0f, 0.0f },
+                        { 1024.0f,   0.0f, 0.5f, 1.0f, 0.0f },
+                        { 1024.0f, 768.0f, 0.5f, 1.0f, 1.0f },
+                        {    0.0f, 768.0f, 0.5f, 0.0f, 1.0f }
+                    };
+                    static const float projection[16] = {
+                        1.0f / 512.0f, 0.0f, 0.0f, 0.0f,
+                        0.0f, -1.0f / 384.0f, 0.0f, 0.0f,
+                        0.0f, 0.0f, 1.0f, 0.0f,
+                        -1.0f, 1.0f, 0.0f, 1.0f
+                    };
+                    static const float identity4[16] = {
+                        1.0f, 0.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f, 0.0f,
+                        0.0f, 0.0f, 1.0f, 0.0f,  0.0f, 0.0f, 0.0f, 1.0f
+                    };
+                    D9_OBJECT *odecl = 0;
+                    float *v = 0;
+
+                    ((d9_create_ps_fn)device->vtbl[
+                        DEV9_CREATE_VERTEX_DECLARATION])(
+                        device, (const DWORD *)ortho_elements, &odecl);
+                    if (((d9_buf_lock_fn)vb->vtbl[BUF9_LOCK])(
+                            vb, 0u, 0u, (void **)&v, D9_LOCK_DISCARD) == 0 &&
+                        v != 0) {
+                        UINT k;
+
+                        for (n = 0u; n < 16u * 5u; ++n) {
+                            v[n] = 0.0f;
+                        }
+                        for (n = 0u; n < 4u; ++n) {
+                            for (k = 0u; k < 5u; ++k) {
+                                v[(12u + n) * 5u + k] = pixels[n][k];
+                            }
+                        }
+                        ((d9_plain_fn)vb->vtbl[BUF9_UNLOCK])(vb);
+                    }
+                    ((d9_set_transform_fn)device->vtbl[DEV9_SET_TRANSFORM])(
+                        device, 256ul, identity4);
+                    ((d9_set_transform_fn)device->vtbl[DEV9_SET_TRANSFORM])(
+                        device, 2ul, identity4);
+                    ((d9_set_transform_fn)device->vtbl[DEV9_SET_TRANSFORM])(
+                        device, 3ul, projection);
+                    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_DECLARATION])(
+                        device, odecl);
+                    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(
+                        device, 0ul, 0, D9_CLEAR_TARGET, D9_BLUE, 1.0f, 0ul);
+                    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+                    (void)((d9_draw_indexed_fn)
+                               device->vtbl[DEV9_DRAW_INDEXED_PRIMITIVE])(
+                        device, D9_PT_TRIANGLELIST, 12, 0u, 4u, 0u, 2u);
+                    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+                    if (d9_read(device, "HwvsFfOrtho", 1ul, xs, ys, argb)) {
+                        d9_hx("HwvsFfOrthoPixel", argb[0]);
+                        d9_line("HwvsFfOrtho",
+                                d9_hwvs_green(argb[0]) ? "PASS" : "FAIL");
+                    }
+                    ((d9_set_transform_fn)device->vtbl[DEV9_SET_TRANSFORM])(
+                        device, 3ul, identity4);
+                    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_DECLARATION])(
+                        device, 0);
+                    d9_release(odecl);
+                }
+                ((d9_set_stream_fn)device->vtbl[DEV9_SET_STREAM_SOURCE])(
+                    device, 0u, 0, 0u, 0u);
+                ((d9_set_ps_fn)device->vtbl[DEV9_SET_INDICES])(device, 0);
+            } else {
+                d9_line("HwvsFfVbIdx", "NO-BUFFER");
+            }
+            ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+                device, D9_RS_CULLMODE, D9_CULL_NONE);
+            ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0u,
+                                                                0);
+            d9_release(vb);
+            d9_release(ib);
+            d9_release(tex);
         }
     }
 

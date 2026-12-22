@@ -30,7 +30,11 @@
 #endif
 
 #define T_LOG_PATH      V9X_DIAG_PATH("V9XD9TR.LOG")
-#define T_LINES_MAX     20000ul
+#define T_LINES_MAX     40000ul
+/* The first device calls, every one with its arguments: what a game draws
+ * its first frames with (3DMark03's loading screen under the GPU vertex
+ * path, docs\decisions\2026-12-21-gcn-hwvp-claim-first-3dmark03.md). */
+#define T_TRACE_CALLS   15000ul
 #define T_FAILS_LOGGED  20ul
 #define T_PRESENT_EVERY 200ul
 
@@ -61,6 +65,7 @@ static DWORD t_fails[T_CLASSES][T_METHODS];
 static HANDLE t_file = INVALID_HANDLE_VALUE;
 static DWORD t_lines;
 static DWORD t_presents;
+static DWORD t_traced;
 static CRITICAL_SECTION t_lock;
 static HMODULE t_real;
 
@@ -117,9 +122,35 @@ static void t_note(unsigned cls, unsigned index, HRESULT hr, DWORD a,
     }
     /* TestCooperativeLevel answers lost devices: every one that is not OK. */
     if ((cls == T_DEV && index == 3u && hr != 0) || t_always(cls, index) ||
-        (FAILED(hr) && t_fails[cls][index] <= T_FAILS_LOGGED)) {
+        (FAILED(hr) && t_fails[cls][index] <= T_FAILS_LOGGED) ||
+        (cls == T_DEV && t_traced++ < T_TRACE_CALLS)) {
         wsprintfA(what, "%s.%u", t_class_name[cls], index);
         t_line5(what, (DWORD)hr, a, b, c, d);
+        /* Within the traced calls: SetTransform's matrix (b) as float
+         * bits, four rows; CreateVertexDeclaration's elements (a) as
+         * D3DVERTEXELEMENT9 words, to D3DDECL_END (stream 0FFh). */
+        if (cls == T_DEV && index == 44u && b != 0ul &&
+            !IsBadReadPtr((const void *)b, 64u)) {
+            const DWORD *m = (const DWORD *)b;
+            unsigned r;
+
+            for (r = 0u; r < 4u; ++r) {
+                t_line5("  matrix", r, m[4u * r], m[4u * r + 1u],
+                        m[4u * r + 2u], m[4u * r + 3u]);
+            }
+        }
+        if (cls == T_DEV && index == 86u && a != 0ul) {
+            const WORD *e = (const WORD *)a;
+            unsigned n;
+
+            for (n = 0u; n < 16u && !IsBadReadPtr(e, 8u); ++n, e += 4) {
+                t_line5("  element", n, e[0], e[1], e[2] & 0xffu,
+                        (DWORD)(e[2] >> 8) | ((DWORD)e[3] << 8));
+                if (e[0] == 0xffu) {
+                    break;
+                }
+            }
+        }
     }
 }
 

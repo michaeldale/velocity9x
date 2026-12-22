@@ -9742,6 +9742,15 @@ static int v9x_d3d_dp2_dx7(void *opaque, v9x_u32 op, v9x_u32 count,
                 &((V9X_D3D_TNL_BLOCK *)context->tnl)->state, op, count,
                 payload, bytes);
         }
+        /* And a DDI 8/9 context's own fixed-function state, which the
+         * GPU vertex path builds its programs and constants from. These
+         * records come here, not through the DX8/9 sink that feeds the
+         * rest of that state: without this the GPU's fixed function drew
+         * with identity transforms and default lights, and 3DMark03's
+         * loading screens and HUD (pixel coordinates through an
+         * orthographic projection) fell off screen (V9XD9 /hwvs's
+         * HwvsFfOrtho, the t630, 2026-12-22). */
+        v9x_d3d_vp_feed(context, op, count, payload, bytes);
         return 1;
 
     default:
