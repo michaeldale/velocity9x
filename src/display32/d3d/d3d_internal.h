@@ -1161,6 +1161,14 @@ typedef struct v9x_d3d_engine_ops {
      * system memory and nothing claims otherwise.
      */
     const struct v9x_d3d_buffer_ops *buffers;
+    /*
+     * APPENDED 2026-12-22: whether draw_indexed can take a call at all on
+     * this machine, asked before the core converts and compacts a pool for
+     * it. Gen3's draws from an arena only a full-size texture pool has
+     * (velocity9x\i9xx_vbuf.h). Null for an engine whose draw_indexed
+     * always can.
+     */
+    int (*indexed_available)(void);
 } V9X_D3D_ENGINE_OPS;
 
 /*

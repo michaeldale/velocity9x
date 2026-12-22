@@ -509,6 +509,10 @@ static void v9x_test_limits(struct v9x_i9xx_decode_limits *limits,
     limits->stencil_s5 = 0ul;
     limits->stencil_modes4 = 0ul;
     limits->target_alpha = 0ul;
+    limits->vertex_base = 0ul;
+    limits->vertex_bytes = 0ul;
+    limits->vertex_count = 0ul;
+    limits->cull = 0ul;
 }
 
 static void test_decoder_accepts_golden(void)

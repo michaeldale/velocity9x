@@ -108,6 +108,17 @@
 /* State-immediate loads. The trailing length field is (S dwords - 1), which
  * five independent use sites agree on. Audit sections 5 and 7. */
 #define V9X_I9XX_3DSTATE_LOAD_STATE_IMM1 ((v9x_u32)0x7d040000ul)
+/*
+ * S0, the vertex buffer's address, and S1, its vertices' width and pitch in
+ * dwords (i9xx_vbuf.h). Measured on the netbook:
+ * docs\decisions\2026-12-22-gen3-vertex-fetch-indices-and-cull-work.md.
+ */
+#define V9X_I9XX_I1_LOAD_S0              ((v9x_u32)0x00000010ul)
+#define V9X_I9XX_I1_LOAD_S1              ((v9x_u32)0x00000020ul)
+#define V9X_I9XX_S0_ADDRESS_MASK         ((v9x_u32)0x0ffffffcul)
+#define V9X_I9XX_S1_WIDTH_SHIFT          24u
+#define V9X_I9XX_S1_PITCH_SHIFT          16u
+#define V9X_I9XX_S1_DWORDS_MAX           ((v9x_u32)63ul)
 #define V9X_I9XX_I1_LOAD_S2              ((v9x_u32)0x00000040ul)
 #define V9X_I9XX_I1_LOAD_S3              ((v9x_u32)0x00000080ul)
 #define V9X_I9XX_I1_LOAD_S4              ((v9x_u32)0x00000100ul)
@@ -162,6 +173,11 @@
 #define V9X_I9XX_S4_VFMT_XYZW            ((v9x_u32)0x00000080ul)
 #define V9X_I9XX_S4_VFMT_COLOR           ((v9x_u32)0x00000400ul)
 #define V9X_I9XX_S4_CULLMODE_NONE        ((v9x_u32)0x00002000ul)
+/* Zero in this field, BOTH, discards every triangle. CW and CCW as seen on
+ * the monitor, y down: measured with S0 and S1 above. */
+#define V9X_I9XX_S4_CULLMODE_MASK        ((v9x_u32)0x00006000ul)
+#define V9X_I9XX_S4_CULLMODE_CW          ((v9x_u32)0x00004000ul)
+#define V9X_I9XX_S4_CULLMODE_CCW         ((v9x_u32)0x00006000ul)
 #define V9X_I9XX_S4_LINE_WIDTH_ONE       ((v9x_u32)0x00100000ul)
 #define V9X_I9XX_S4_POINT_WIDTH_ONE      ((v9x_u32)0x00800000ul)
 
@@ -410,6 +426,11 @@ v9x_u32 v9x_i9xx_blend_factor_for_target(v9x_u32 factor,
  * agree. Audit section 7. */
 #define V9X_I9XX_3DPRIMITIVE_INLINE      ((v9x_u32)0x7f000000ul)
 #define V9X_I9XX_PRIM3D_TRILIST          ((v9x_u32)0x00000000ul)
+/* Vertices from S0's buffer: with ELTS, 16-bit indices follow, two a dword,
+ * the first in the low half; without it, one dword, the first vertex. The
+ * low half of the command is then the vertex count. */
+#define V9X_I9XX_PRIM3D_INDIRECT         ((v9x_u32)0x00800000ul)
+#define V9X_I9XX_PRIM3D_ELTS             ((v9x_u32)0x00020000ul)
 
 /* ------------------------------------------------------------------ */
 /* Phase 5's own parameters.                                           */
@@ -2258,6 +2279,24 @@ struct v9x_i9xx_decode_limits {
      * Append-only, as above.
      */
     v9x_u32 target_alpha;
+    /*
+     * Vertices from a buffer (i9xx_vbuf.h). Nonzero vertex_count: the
+     * stream draws from vertex_count vertices at vertex_base, a region of
+     * vertex_bytes that is this batch's alone. It must load S0 and S1 as
+     * exactly that before it draws, and draw with an indirect primitive
+     * that names no vertex past the count. Zero, every other caller,
+     * forbids the load and both primitives. The vertices are not in the
+     * stream, so their positions are the copy's to check.
+     *
+     * cull: S4's cull field, V9X_I9XX_S4_CULLMODE_CW or _CCW, or zero for
+     * CULLMODE_NONE - not the field's own zero, which discards everything
+     * and is always refused. A runtime stream's alone.
+     * Append-only, as above.
+     */
+    v9x_u32 vertex_base;
+    v9x_u32 vertex_bytes;
+    v9x_u32 vertex_count;
+    v9x_u32 cull;
 #endif
 };
 /* The largest guard_band the decoder accepts: the engine's coordinate

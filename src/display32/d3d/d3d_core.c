@@ -2182,6 +2182,47 @@ static int v9x_d3d_draw_batch(const V9X_D3D_ENGINE_OPS *ops,
     }
 }
 
+/* Whether ops' engine takes indexed calls whole on this machine. */
+static int v9x_d3d_takes_indexed(const V9X_D3D_ENGINE_OPS *ops)
+{
+    return ops->draw_indexed != 0 && ops->draw != 0 &&
+           (ops->indexed_available == 0 || ops->indexed_available());
+}
+
+static const V9X_R3D_RECT *v9x_d3d_viewport_rect(
+    const V9X_D3D_CONTEXT *context, V9X_R3D_RECT *out);
+
+/*
+ * Whether a viewport or scissor smaller than the target would cut some
+ * vertex of pool, moved as the list path moves it. No engine's draw_indexed
+ * cuts to it, so such a call is the list path's, which does
+ * (v9x_d3d_viewport_rect). A pool vertex no index names counts too: that
+ * costs the call its short way, never its picture.
+ */
+static int v9x_d3d_pool_cut(const V9X_D3D_ENGINE_OPS *ops,
+                            const V9X_D3D_CONTEXT *context,
+                            const V9X_R3D_VERTEX *pool, DWORD vertex_count)
+{
+    V9X_R3D_RECT viewport;
+    const V9X_R3D_RECT *rect = v9x_d3d_viewport_rect(context, &viewport);
+    float offset = v9x_d3d_centre_offset(ops);
+    DWORD index;
+
+    if (rect == 0) {
+        return 0;
+    }
+    for (index = 0ul; index < vertex_count; ++index) {
+        float x = pool[index].sx + offset;
+        float y = pool[index].sy + offset;
+
+        if (!(x >= rect->left && x <= rect->right && y >= rect->top &&
+              y <= rect->bottom)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /*
  * Indexed triangles to an engine that takes indices whole: index_count
  * indices into vertex_count vertices of pool, a list or a strip. -1 when
@@ -2204,6 +2245,12 @@ static int v9x_d3d_draw_indexed_whole(
     int result;
     int submitted;
 
+    if (v9x_d3d_pool_cut(ops, context, pool, vertex_count)) {
+        ++v9x_hal->d3d_diagnostics.indexed_decline[
+            V9X_D3D_INDEXED_DECLINE_GUARD];
+        ++v9x_hal->d3d_diagnostics.indexed_engine_declined;
+        return -1;
+    }
     v9x_d3d_describe_draw(ops, context, &draw);
     /* Stage 1's pairs, one per pool vertex (limits indexed_two_units): a
      * unit the engine cannot describe is the list path's to draw. */
@@ -6205,7 +6252,7 @@ static DWORD v9x_d3d_draw_one_indexed_primitive_body(
         /* An engine that takes the indices whole gets the call first; the
          * expansion below is for one that declines it, or has no entry.
          * Table fog rewrites each vertex, so it stays on the expansion. */
-        if (ops->draw_indexed != 0 && ops->draw != 0) {
+        if (v9x_d3d_takes_indexed(ops)) {
             if (v9x_d3d_fog_table_active(context->fog_enable,
                                          &context->fog_table)) {
                 ++v9x_hal->d3d_diagnostics.indexed_decline[
@@ -7616,7 +7663,7 @@ static int v9x_d3d_dp2_indexed_list(void *opaque, const v9x_u8 *first,
     (void)base;
     /* Object-space vertices: the walker's triangle calls, which the T&L
      * batch takes with its vertex cache. */
-    if (first == 0 || ops == 0 || ops->draw_indexed == 0 || ops->draw == 0 ||
+    if (first == 0 || ops == 0 || !v9x_d3d_takes_indexed(ops) ||
         user->tnl_layout != 0) {
         return 0;
     }

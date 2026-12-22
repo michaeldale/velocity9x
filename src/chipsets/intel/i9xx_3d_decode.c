@@ -13,6 +13,7 @@
  */
 #include "velocity9x/intel_gen3_3d.h"
 #include "velocity9x/intel_gma.h"
+#include "velocity9x/i9xx_vbuf.h"
 
 /*
  * The guard band and the measurement-only inset rectangle, read in the
@@ -225,6 +226,14 @@ void v9x_i9xx_decode_limits_clear(
                                 : V9X_I9XX_VERTEX_DWORDS)))
 /* A shader stream's vertex always carries the specular colour. */
 #define V9X_I9XX_DECODE_SPECULAR(fog) ((fog) != 0ul || shader != 0)
+/* Vertices from a buffer and the cull (i9xx_vbuf.h). */
+#define V9X_I9XX_DECODE_CULL(limits) \
+    ((limits)->cull != 0ul ? (limits)->cull : V9X_I9XX_S4_CULLMODE_NONE)
+/* Whether the command is the form, inline or indirect, that the limits rule
+ * out. The 16-bit form is the bare bit test: I9XXCODE has no room. */
+#define V9X_I9XX_DECODE_WRONG_FORM(command, limits) \
+    ((((command) & V9X_I9XX_PRIM3D_INDIRECT) != 0ul) != \
+     ((limits)->vertex_count != 0ul))
 
 /*
  * THE SHADER LICENCE (step 5d of docs\plans\gen3-ps11-pixel-shaders.md).
@@ -684,6 +693,9 @@ static v9x_u32 v9x_i9xx_decode_two_unit_program(const v9x_u32 *program,
 }
 #else
 #define V9X_I9XX_DECODE_SPECULAR(fog) ((fog) != 0ul)
+#define V9X_I9XX_DECODE_CULL(limits) V9X_I9XX_S4_CULLMODE_NONE
+#define V9X_I9XX_DECODE_WRONG_FORM(command, limits) \
+    (((command) & V9X_I9XX_PRIM3D_INDIRECT) != 0ul)
 #define V9X_I9XX_DECODE_S2(textured, limits) \
     ((textured) != V9X_FALSE ? V9X_I9XX_S2_TEXTURED_UNIT0 \
                              : V9X_I9XX_S2_ALL_TEXCOORD_ABSENT)
@@ -727,6 +739,7 @@ v9x_u16 v9x_i9xx_decode_phase5_stream(
 #if V9X_I9XX_TWO_UNITS
     v9x_u16 saw_stencil_modes4 = V9X_FALSE;
     v9x_u16 saw_stencil_backface = V9X_FALSE;
+    v9x_u16 saw_vertex_buffer = V9X_FALSE;
 #endif
     /* One bit per texture quadrant painted, so the four can be required to be
      * four DIFFERENT ones rather than four of anything. */
@@ -849,6 +862,18 @@ v9x_u16 v9x_i9xx_decode_phase5_stream(
     if (limits->guard_band != 0ul &&
         v9x_i9xx_float_from_int(limits->guard_band, &band_bits) !=
             V9X_I9XX_FLOAT_OK) {
+        V9X_I9XX_REJECT(V9X_I9XX_P5_TRUNCATED, 0ul);
+    }
+    /* The vertex buffer and the cull (i9xx_vbuf.h): a runtime stream's
+     * alone, a buffer S0 can name and 16-bit indices can cover, and a cull
+     * that is one of the two directions. */
+    if ((limits->vertex_count != 0ul || limits->cull != 0ul) &&
+        (limits->kind != V9X_I9XX_SCENE_RUNTIME ||
+         limits->vertex_count > V9X_I9XX_VBUF_VERTICES_MAX ||
+         (limits->vertex_base & ~V9X_I9XX_S0_ADDRESS_MASK) != 0ul ||
+         (limits->cull != 0ul &&
+          limits->cull != V9X_I9XX_S4_CULLMODE_CW &&
+          limits->cull != V9X_I9XX_S4_CULLMODE_CCW))) {
         V9X_I9XX_REJECT(V9X_I9XX_P5_TRUNCATED, 0ul);
     }
     /*
@@ -1476,6 +1501,37 @@ v9x_u16 v9x_i9xx_decode_phase5_stream(
             if (dword_count - index < payload + 1ul) {
                 V9X_I9XX_REJECT(V9X_I9XX_P5_TRUNCATED, index);
             }
+#if V9X_I9XX_TWO_UNITS
+            /*
+             * S0 and S1, the vertex buffer (i9xx_vbuf.h): only as declared,
+             * once, and with the pitch this stream's own vertex has. Equality
+             * leaves S0's invalidate-disable bit no way through.
+             */
+            if (command == (V9X_I9XX_3DSTATE_LOAD_STATE_IMM1 |
+                            V9X_I9XX_I1_LOAD_S0 | V9X_I9XX_I1_LOAD_S1 |
+                            1ul)) {
+                v9x_u32 pitch = V9X_I9XX_DECODE_STRIDE(textured, limits) +
+                                fog_dwords;
+
+                if (limits->vertex_count == 0ul ||
+                    saw_vertex_buffer != V9X_FALSE) {
+                    V9X_I9XX_REJECT(V9X_I9XX_P5_INDIRECT_FORBIDDEN, index);
+                }
+                if (stream[index + 1ul] != limits->vertex_base ||
+                    limits->vertex_count * pitch * 4ul >
+                        limits->vertex_bytes) {
+                    V9X_I9XX_REJECT(V9X_I9XX_P5_VERTEX_RANGE, index + 1ul);
+                }
+                if (stream[index + 2ul] !=
+                        ((pitch << V9X_I9XX_S1_WIDTH_SHIFT) |
+                         (pitch << V9X_I9XX_S1_PITCH_SHIFT))) {
+                    V9X_I9XX_REJECT(V9X_I9XX_P5_VERTEX_FORMAT, index + 2ul);
+                }
+                saw_vertex_buffer = V9X_TRUE;
+                index += payload + 1ul;
+                continue;
+            }
+#endif
             /* Phase 5 loads exactly S2..S6 in one packet; any other selection
              * is a stream this decoder was not written for. */
             if (command != (V9X_I9XX_3DSTATE_LOAD_STATE_IMM1 |
@@ -1533,7 +1589,7 @@ v9x_u16 v9x_i9xx_decode_phase5_stream(
             s4 = stream[index + 3ul];
             if (s4 != (V9X_I9XX_S4_POINT_WIDTH_ONE |
                        V9X_I9XX_S4_LINE_WIDTH_ONE |
-                       V9X_I9XX_S4_CULLMODE_NONE |
+                       V9X_I9XX_DECODE_CULL(limits) |
                        V9X_I9XX_S4_VFMT_XYZW |
                        V9X_I9XX_S4_VFMT_COLOR |
                        (V9X_I9XX_DECODE_SPECULAR(fog_dwords)
@@ -2133,9 +2189,10 @@ v9x_u16 v9x_i9xx_decode_phase5_stream(
             v9x_u32 base;
             v9x_u32 stride;
             v9x_u32 vertices;
-            if ((command & 0x00800000ul) != 0ul) {
-                /* Bit 23 set is the indirect form, which would fetch vertices
-                 * from a buffer this phase does not allocate. */
+            if (V9X_I9XX_DECODE_WRONG_FORM(command, limits)) {
+                /* Bit 23 set is the indirect form, which fetches vertices
+                 * from a buffer: only a stream declaring one may, and that
+                 * stream may do nothing else. */
                 V9X_I9XX_REJECT(V9X_I9XX_P5_INDIRECT_FORBIDDEN, index);
             }
             if (((command >> 18) & 0x1ful) != V9X_I9XX_PRIM3D_TRILIST) {
@@ -2221,6 +2278,64 @@ v9x_u16 v9x_i9xx_decode_phase5_stream(
              * one's coordinates.
              */
             stride = V9X_I9XX_DECODE_STRIDE(textured, limits) + fog_dwords;
+#if V9X_I9XX_TWO_UNITS
+            if (limits->vertex_count != 0ul) {
+                /*
+                 * Vertices from the buffer. Its load came first, or the chip
+                 * would read wherever S0 last pointed; the count is whole
+                 * triangles; and every vertex named is one the buffer has.
+                 * Where those vertices are is the copy's to check
+                 * (v9x_i9xx_copy_vertices): they are not in the stream.
+                 */
+                v9x_u32 form = command & 0xffff0000ul;
+                v9x_u32 count = command & 0x0000fffful;
+                v9x_u32 last = limits->vertex_count;
+
+                if (saw_vertex_buffer == V9X_FALSE) {
+                    V9X_I9XX_REJECT(V9X_I9XX_P5_MISSING_PACKET, index);
+                }
+                if (count == 0ul || count > V9X_I9XX_VBUF_COUNT_MAX ||
+                    count % V9X_I9XX_VERTEX_COUNT != 0ul) {
+                    V9X_I9XX_REJECT(V9X_I9XX_P5_VERTEX_COUNT, index);
+                }
+                if (form == (V9X_I9XX_3DPRIMITIVE_INLINE |
+                             V9X_I9XX_PRIM3D_INDIRECT)) {
+                    if (dword_count - index < 2ul) {
+                        V9X_I9XX_REJECT(V9X_I9XX_P5_TRUNCATED, index);
+                    }
+                    if (count > last ||
+                        stream[index + 1ul] > last - count) {
+                        V9X_I9XX_REJECT(V9X_I9XX_P5_VERTEX_RANGE,
+                                        index + 1ul);
+                    }
+                    index += 2ul;
+                } else if (form == (V9X_I9XX_3DPRIMITIVE_INLINE |
+                                    V9X_I9XX_PRIM3D_INDIRECT |
+                                    V9X_I9XX_PRIM3D_ELTS)) {
+                    v9x_u32 end = index + 1ul + (count + 1ul) / 2ul;
+
+                    if (dword_count - index < end - index) {
+                        V9X_I9XX_REJECT(V9X_I9XX_P5_TRUNCATED, index);
+                    }
+                    for (++index; index < end; ++index) {
+                        if ((stream[index] & 0x0000fffful) >= last ||
+                            (stream[index] >> 16) >= last) {
+                            V9X_I9XX_REJECT(V9X_I9XX_P5_VERTEX_RANGE,
+                                            index);
+                        }
+                    }
+                    /* An odd count's last high half names nothing. */
+                    if ((count & 1ul) != 0ul &&
+                        (stream[end - 1ul] >> 16) != 0ul) {
+                        V9X_I9XX_REJECT(V9X_I9XX_P5_VERTEX_COUNT, end - 1ul);
+                    }
+                } else {
+                    V9X_I9XX_REJECT(V9X_I9XX_P5_BAD_OPCODE, index);
+                }
+                saw_primitive = V9X_TRUE;
+                continue;
+            }
+#endif
             /*
              * Vertices: three per triangle, and a depth scene draws three
              * triangles where every other kind draws one. Bounded by the

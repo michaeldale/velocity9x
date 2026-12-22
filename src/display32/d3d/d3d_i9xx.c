@@ -27,10 +27,12 @@
 #include "velocity9x/intel_g4_3d.h"
 #include "velocity9x/intel_gma.h"
 #include "velocity9x/intel_gen3_3d.h"
+#include "velocity9x/i9xx_vbuf.h"
 #include "velocity9x/r3d_abi.h"
 /* The render-target binding is a LEAF unit so the host suite can reach it;
  * this file cannot be, because it includes the DDHAL headers. */
 #include "d3d_i9xx_target.h"
+#include "r3d/r3d_cull.h"
 
 /*
  * The largest batch this engine accepts, and the buffer it builds into.
@@ -213,9 +215,13 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_i9xx_limits = {
      * wrong by 66 in a channel there, cause not found, and is not
      * published. */
     V9X_D3D_BUMP_LUM_X8L8V8U8,  /* bump_luminance         */
-    0ul,                        /* batch_triangles        */
-    0ul,                        /* indexed_pool_vertices  */
-    0ul,                        /* indexed_two_units      */
+    /* One batch from the arena (V9X_I9XX_VBUF_COUNT_MAX); without an arena
+     * v9x_d3d_i9xx_draw_run sends it in the 64 the inline arrays hold. */
+    512ul,                      /* batch_triangles        */
+    /* 320 KiB of the longest vertex, inside the half of the arena one call
+     * may have (v9x_d3d_i9xx_arena_take). */
+    8192ul,                     /* indexed_pool_vertices  */
+    1ul,                        /* indexed_two_units      */
     /* D24S8: S5's stencil test on the top byte of the D24X8 cell
      * (docs\plans\stencil-buffers.md). */
     8ul,                        /* stencil_bits           */
@@ -450,6 +456,12 @@ static DWORD v9x_d3d_i9xx_displayed = 0xfffffffful;
 static DWORD v9x_d3d_i9xx_displayed_sequence = 0ul;
 static DWORD v9x_d3d_i9xx_displayed_age = 0ul;
 static int v9x_d3d_i9xx_displayed_valid = 0;
+/* The vertex arena (velocity9x\i9xx_vbuf.h), placed at the first draw of a
+ * session, and the sequence last read for it: the page is read again only
+ * when that one does not free enough. */
+static struct v9x_i9xx_arena v9x_d3d_i9xx_arena;
+static int v9x_d3d_i9xx_arena_placed = 0;
+static DWORD v9x_d3d_i9xx_arena_seen = 0ul;
 
 static int v9x_d3d_i9xx_ring_submit_mode(const DWORD *stream, DWORD dwords,
                                          int force_sync);
@@ -726,6 +738,7 @@ void v9x_d3d_i9xx_reset(void)
     v9x_d3d_i9xx_breadcrumb_outstanding = 0ul;
     v9x_d3d_i9xx_drain_polls_spent = 0ul;
     v9x_d3d_i9xx_displayed_valid = 0;
+    v9x_d3d_i9xx_arena_placed = 0;
     if (v9x_hal != 0) {
         v9x_hal->d3d_diagnostics.async_enabled =
             v9x_d3d_i9xx_async_enabled() ? 1ul : 0ul;
@@ -3013,9 +3026,225 @@ static DWORD v9x_d3d_i9xx_unit_bits(DWORD byte)
     return unit.bits;
 }
 
+/*
+ * A draw whose vertices go to the arena and are read from there
+ * (docs\plans\gen3-vertex-buffers.md), beside the vertices and the triangle
+ * count the body takes: `vertices` is then the first of vertex_count, and a
+ * two-unit draw's pairs are theirs, one each.
+ */
+typedef struct v9x_d3d_i9xx_fetch {
+    const v9x_u16 *indices;     /* null: the vertices in order, a list */
+    int strip;                  /* the indices are a strip */
+    DWORD rebase;               /* taken off each index */
+    DWORD vertex_count;
+    DWORD cull;                 /* V9X_I9XX_S4_CULLMODE_CW, _CCW or 0 */
+    float centre;               /* the move onto pixel centres still owed */
+    /* The body's answers. */
+    DWORD base;                 /* the vertices' graphics offset */
+    DWORD dwords;               /* and what each takes */
+    DWORD sequence;             /* the last batch that reads them */
+    int submitted;              /* something went to the ring */
+    DWORD declined;             /* V9X_D3D_INDEXED_DECLINE_* */
+} V9X_D3D_I9XX_FETCH;
+
+/* A refusal in the draw body. One from the arena that has sent nothing is
+ * not a refused draw: it is drawn inline instead, and counted there. */
+static int v9x_d3d_i9xx_body_refuse(const V9X_D3D_I9XX_FETCH *fetch,
+                                    DWORD reason)
+{
+    if (fetch != 0 && !fetch->submitted) {
+        return 0;
+    }
+    return v9x_d3d_i9xx_refuse(reason);
+}
+
+/*
+ * Whether this machine has an arena, placing it the first time. It needs
+ * the status page too: a region is free when the sequence of the batch that
+ * read it has been stored there, and nothing else says so.
+ */
+static int v9x_d3d_i9xx_arena_ready(void)
+{
+    v9x_u32 offset = 0ul;
+    v9x_u32 bytes = 0ul;
+
+    if (v9x_hal == 0) {
+        return 0;
+    }
+    if (!v9x_d3d_i9xx_arena_placed) {
+        (void)v9x_i9xx_arena_place(v9x_hal->engine.pool_offset,
+                                   v9x_hal->engine.pool_bytes, &offset,
+                                   &bytes);
+        v9x_i9xx_arena_init(&v9x_d3d_i9xx_arena, offset, bytes);
+        if (bytes != 0ul && v9x_d3d_i9xx_hws_open()) {
+            volatile DWORD *crumb = v9x_d3d_i9xx_breadcrumb_linear();
+            DWORD last = crumb[V9X_I9XX_HWS_ALLOCATOR_DWORD];
+            DWORD polls;
+
+            /* The arena starts empty, so what an earlier session's batches
+             * still read from it is let finish first. The page outlives a
+             * session, and with it the last sequence given out. */
+            for (polls = 0ul; polls < V9X_I9XX_BREADCRUMB_POLLS; ++polls) {
+                v9x_d3d_i9xx_arena_seen = *crumb;
+                if (v9x_i9xx_sequence_reached(v9x_d3d_i9xx_arena_seen,
+                                              last) != V9X_FALSE) {
+                    break;
+                }
+            }
+        }
+        v9x_d3d_i9xx_arena_placed = 1;
+    }
+    return v9x_d3d_i9xx_arena.bytes != 0ul &&
+           v9x_hal->fb.linear_base != 0ul && v9x_d3d_i9xx_hws_open();
+}
+
+/*
+ * Arena room for bytes, waiting for the chip to finish with the oldest
+ * vertices when there is none: the wait the ring's own space gets, with the
+ * same bound, timed with it. 0 when there is no arena, the call is too
+ * large for it - half of it, so one call never waits for all of the others
+ * - or the wait runs out.
+ */
+static int v9x_d3d_i9xx_arena_take(DWORD bytes, DWORD *offset)
+{
+    volatile DWORD *crumb;
+    v9x_u32 at = 0ul;
+    v9x_u32 wait_for = 0ul;
+    DWORD polls;
+    DWORD started;
+    int taken = 0;
+
+    if (!v9x_d3d_i9xx_arena_ready() ||
+        bytes > V9X_I9XX_ARENA_BYTES / 2ul) {
+        return 0;
+    }
+    if (v9x_i9xx_arena_reserve(&v9x_d3d_i9xx_arena, v9x_d3d_i9xx_arena_seen,
+                               bytes, &at, &wait_for) == V9X_STATUS_OK) {
+        *offset = at;
+        return 1;
+    }
+    crumb = v9x_d3d_i9xx_breadcrumb_linear();
+    started = V9X_TIME_BEGIN();
+    for (polls = 0ul; polls < V9X_I9XX_SUBMIT_POLLS && wait_for != 0ul;
+         ++polls) {
+        v9x_d3d_i9xx_arena_seen = *crumb;
+        if (v9x_i9xx_sequence_reached(v9x_d3d_i9xx_arena_seen, wait_for) !=
+                V9X_FALSE &&
+            v9x_i9xx_arena_reserve(&v9x_d3d_i9xx_arena,
+                                   v9x_d3d_i9xx_arena_seen, bytes, &at,
+                                   &wait_for) == V9X_STATUS_OK) {
+            *offset = at;
+            taken = 1;
+            break;
+        }
+    }
+    V9X_TIME_END(V9X_TIME_RING_SPACE_WAIT, started);
+    return taken;
+}
+
+/*
+ * The draw's vertices into the arena, in the form its state will name: fog
+ * is the body's, with the specular flag; textured and pairs what it bound.
+ * 0, with the reason in fetch->declined, when there is no room or a vertex
+ * is one the inline builders would refuse or the classifier cut.
+ */
+static int v9x_d3d_i9xx_fetch_copy(V9X_D3D_I9XX_FETCH *fetch,
+                                   const V9X_R3D_DRAW *draw,
+                                   const V9X_D3DTLVERTEX *vertices,
+                                   DWORD guard_band, DWORD fog, int textured,
+                                   int two_units)
+{
+    struct v9x_i9xx_copy copy;
+    v9x_u16 stopped;
+
+    if (v9x_i9xx_band_init(&copy.band, draw->target.width,
+                           draw->target.height, guard_band) !=
+            V9X_STATUS_OK) {
+        return 0;
+    }
+    copy.centre = fetch->centre;
+    copy.specular = fog != 0ul ? 1ul : 0ul;
+    /* Without FOGENABLE the alpha is not a fog factor (the body's note). */
+    copy.specular_or = draw->fog_enable != 0ul ? 0ul : 0xff000000ul;
+    copy.textured = textured ? 1ul : 0ul;
+    copy.pairs = two_units ? (const v9x_u32 *)draw->texcoords1 : 0;
+    copy.z_edged = 0ul;
+    copy.uv_zeroed = 0ul;
+    fetch->dwords = v9x_i9xx_copy_dwords(&copy);
+    if (!v9x_d3d_i9xx_arena_take(fetch->vertex_count * fetch->dwords * 4ul,
+                                 &fetch->base)) {
+        fetch->declined = V9X_D3D_INDEXED_DECLINE_SPACE;
+        return 0;
+    }
+    stopped = v9x_i9xx_copy_vertices(
+        &copy, (const v9x_u32 *)vertices, fetch->vertex_count,
+        (volatile v9x_u32 *)(v9x_hal->fb.linear_base + fetch->base));
+    if (stopped != V9X_I9XX_COPY_OK) {
+        fetch->declined = stopped == V9X_I9XX_COPY_BAND
+                              ? V9X_D3D_INDEXED_DECLINE_GUARD
+                              : V9X_D3D_INDEXED_DECLINE_VERTEX;
+        return 0;
+    }
+    v9x_hal->d3d_diagnostics.i9xx_z_edged += copy.z_edged;
+    v9x_hal->d3d_diagnostics.i9xx_uv_zeroed += copy.uv_zeroed;
+    return 1;
+}
+
 static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
                                             const V9X_D3DTLVERTEX *vertices,
-                                            DWORD triangle_count);
+                                            DWORD triangle_count,
+                                            V9X_D3D_I9XX_FETCH *fetch);
+
+/*
+ * The body with its vertices in the arena: 1 drawn, 0 failed with something
+ * sent, -1 not drawn and nothing sent, fetch->declined saying why. Whatever
+ * was sent holds the region until its last batch has drawn, a failure
+ * part-way included.
+ */
+static int v9x_d3d_i9xx_draw_fetched(const V9X_R3D_DRAW *draw,
+                                     const V9X_D3DTLVERTEX *vertices,
+                                     DWORD triangle_count,
+                                     V9X_D3D_I9XX_FETCH *fetch)
+{
+    int ok;
+
+    fetch->sequence = 0ul;
+    fetch->submitted = 0;
+    fetch->declined = V9X_D3D_INDEXED_DECLINE_STATE;
+    if (!v9x_d3d_i9xx_arena_ready()) {
+        fetch->declined = V9X_D3D_INDEXED_DECLINE_SPACE;
+        return -1;
+    }
+    ok = v9x_d3d_i9xx_draw_triangles_body(draw, vertices, triangle_count,
+                                          fetch);
+    if (fetch->submitted) {
+        v9x_i9xx_arena_commit(&v9x_d3d_i9xx_arena, fetch->sequence);
+        return ok;
+    }
+    return -1;
+}
+
+/* A list, three vertices a triangle and already moved and culled, through
+ * the arena: v9x_d3d_i9xx_draw_fetched's answer. */
+static int v9x_d3d_i9xx_draw_sequential(const V9X_R3D_DRAW *draw,
+                                        const V9X_D3DTLVERTEX *vertices,
+                                        DWORD triangle_count,
+                                        DWORD *declined)
+{
+    V9X_D3D_I9XX_FETCH fetch;
+    int result;
+
+    fetch.indices = 0;
+    fetch.strip = 0;
+    fetch.rebase = 0ul;
+    fetch.vertex_count = triangle_count * 3ul;
+    fetch.cull = 0ul;
+    fetch.centre = 0.0f;
+    result = v9x_d3d_i9xx_draw_fetched(draw, vertices, triangle_count,
+                                       &fetch);
+    *declined = fetch.declined;
+    return result;
+}
 
 /*
  * The previous submission's state, to count how much of each reload
@@ -3225,11 +3454,11 @@ static float v9x_d3d_i9xx_clipped_uv1[2u * V9X_R3D_CLIP_MAX_VERTICES];
 static float v9x_d3d_i9xx_fan_uv1[V9X_R3D_MAX_FAN_TRIANGLES * 3u * 2u];
 static V9X_R3D_DRAW v9x_d3d_i9xx_fan_window;
 
-/* Triangles first .. first + count - 1 of the draw, with a two-unit draw's
- * pairs moved along with them. */
-static int v9x_d3d_i9xx_draw_run(const V9X_R3D_DRAW *draw,
-                                 const V9X_R3D_VERTEX *vertices,
-                                 DWORD first, DWORD count)
+/* Triangles first .. first + count - 1 of the draw inline, with a two-unit
+ * draw's pairs moved along with them. */
+static int v9x_d3d_i9xx_draw_inline(const V9X_R3D_DRAW *draw,
+                                    const V9X_R3D_VERTEX *vertices,
+                                    DWORD first, DWORD count)
 {
     const V9X_D3DTLVERTEX *run =
         (const V9X_D3DTLVERTEX *)(vertices + first * 3ul);
@@ -3238,12 +3467,74 @@ static int v9x_d3d_i9xx_draw_run(const V9X_R3D_DRAW *draw,
         return 1;
     }
     if (draw->texcoords1 == 0) {
-        return v9x_d3d_i9xx_draw_triangles_body(draw, run, count);
+        return v9x_d3d_i9xx_draw_triangles_body(draw, run, count, 0);
     }
     v9x_d3d_i9xx_window = *draw;
     v9x_d3d_i9xx_window.texcoords1 = draw->texcoords1 + first * 3ul * 2ul;
     return v9x_d3d_i9xx_draw_triangles_body(&v9x_d3d_i9xx_window, run,
-                                            count);
+                                            count, 0);
+}
+
+/*
+ * Triangles first .. first + count - 1, through the arena where from_arena
+ * says it is worth asking, or inline, as many to a batch as the inline
+ * vertex arrays hold.
+ *
+ * The core sends a run of up to batch_triangles, and draws it again record
+ * by record only when a vertex refused it with nothing sent. Past one
+ * inline batch that no longer covers the later ones, so a batch refused
+ * for a vertex is drawn a triangle at a time here, losing the triangles
+ * that have it and no other.
+ */
+static int v9x_d3d_i9xx_draw_run(const V9X_R3D_DRAW *draw,
+                                 const V9X_R3D_VERTEX *vertices,
+                                 DWORD first, DWORD count, int from_arena)
+{
+    DWORD done;
+    DWORD declined;
+    int ok = 1;
+
+    if (count == 0ul) {
+        return 1;
+    }
+    if (from_arena) {
+        const V9X_R3D_DRAW *run = draw;
+        int result;
+
+        if (draw->texcoords1 != 0) {
+            v9x_d3d_i9xx_window = *draw;
+            v9x_d3d_i9xx_window.texcoords1 =
+                draw->texcoords1 + first * 3ul * 2ul;
+            run = &v9x_d3d_i9xx_window;
+        }
+        result = v9x_d3d_i9xx_draw_sequential(
+            run, (const V9X_D3DTLVERTEX *)(vertices + first * 3ul), count,
+            &declined);
+        if (result >= 0) {
+            return result;
+        }
+    }
+    for (done = 0ul; done < count;) {
+        DWORD batch = count - done;
+        DWORD each;
+
+        if (batch > V9X_I9XX_RUNTIME_MAX_TRIANGLES) {
+            batch = V9X_I9XX_RUNTIME_MAX_TRIANGLES;
+        }
+        if (!v9x_d3d_i9xx_draw_inline(draw, vertices, first + done, batch)) {
+            ok = 0;
+            if (count > V9X_I9XX_RUNTIME_MAX_TRIANGLES &&
+                v9x_hal->d3d_diagnostics.i9xx_refuse_last ==
+                    V9X_I9XX_REFUSE_VERTICES) {
+                for (each = 0ul; each < batch; ++each) {
+                    (void)v9x_d3d_i9xx_draw_inline(draw, vertices,
+                                                   first + done + each, 1ul);
+                }
+            }
+        }
+        done += batch;
+    }
+    return ok;
 }
 
 static int v9x_d3d_i9xx_draw_classified(const V9X_R3D_DRAW *draw,
@@ -3253,18 +3544,39 @@ static int v9x_d3d_i9xx_draw_classified(const V9X_R3D_DRAW *draw,
     struct v9x_i9xx_band band;
     DWORD run_start = 0ul;
     DWORD index;
+    DWORD declined = V9X_D3D_INDEXED_DECLINE_SPACE;
+    int from_arena;
     int ok = 1;
 
     /* Nothing to classify: the body refuses it as it always did. */
     if (draw == 0 || vertices == 0 || triangle_count == 0ul ||
         v9x_hal == 0) {
         return v9x_d3d_i9xx_draw_triangles_body(
-            draw, (const V9X_D3DTLVERTEX *)vertices, triangle_count);
+            draw, (const V9X_D3DTLVERTEX *)vertices, triangle_count, 0);
     }
     if (v9x_i9xx_band_init(&band, draw->target.width, draw->target.height,
                            v9x_d3d_i9xx_guard_band()) != V9X_STATUS_OK) {
         return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_ARGUMENTS);
     }
+
+    /*
+     * The whole list from the arena first: the copy checks each vertex as
+     * it writes it, so a list that needs no cut is read once. One that has
+     * a vertex past the band is classified below, and its uncut runs go
+     * from the arena in their turn. A stream the engine itself would not
+     * send is counted with the indexed calls' declines, since the inline
+     * draw that follows would hide it.
+     */
+    ok = v9x_d3d_i9xx_draw_sequential(
+        draw, (const V9X_D3DTLVERTEX *)vertices, triangle_count, &declined);
+    if (ok >= 0) {
+        return ok;
+    }
+    ok = 1;
+    if (declined == V9X_D3D_INDEXED_DECLINE_STATE) {
+        ++v9x_hal->d3d_diagnostics.indexed_decline[declined];
+    }
+    from_arena = declined == V9X_D3D_INDEXED_DECLINE_GUARD ? 1 : 0;
 
     for (index = 0ul; index < triangle_count; ++index) {
         const V9X_R3D_VERTEX *triangle = &vertices[index * 3ul];
@@ -3285,7 +3597,7 @@ static int v9x_d3d_i9xx_draw_classified(const V9X_R3D_DRAW *draw,
         }
 
         if (!v9x_d3d_i9xx_draw_run(draw, vertices, run_start,
-                                   index - run_start)) {
+                                   index - run_start, from_arena)) {
             ok = 0;
         }
         run_start = index + 1ul;
@@ -3336,18 +3648,18 @@ static int v9x_d3d_i9xx_draw_classified(const V9X_R3D_DRAW *draw,
             v9x_d3d_i9xx_fan_window.texcoords1 = v9x_d3d_i9xx_fan_uv1;
             if (!v9x_d3d_i9xx_draw_triangles_body(
                     &v9x_d3d_i9xx_fan_window,
-                    (const V9X_D3DTLVERTEX *)v9x_d3d_i9xx_fan, fans)) {
+                    (const V9X_D3DTLVERTEX *)v9x_d3d_i9xx_fan, fans, 0)) {
                 ok = 0;
             }
         } else if (fans != 0ul &&
                    !v9x_d3d_i9xx_draw_triangles_body(
                        draw, (const V9X_D3DTLVERTEX *)v9x_d3d_i9xx_fan,
-                       fans)) {
+                       fans, 0)) {
             ok = 0;
         }
     }
     if (!v9x_d3d_i9xx_draw_run(draw, vertices, run_start,
-                               triangle_count - run_start)) {
+                               triangle_count - run_start, from_arena)) {
         ok = 0;
     }
     return ok;
@@ -3376,9 +3688,186 @@ static int v9x_d3d_i9xx_draw(const V9X_R3D_DRAW *draw,
     return ok;
 }
 
+/*
+ * What follows a batch's primitive: the flush, the breadcrumb and the pad,
+ * then the allowlist over the whole stream, then the ring. unit1 is null
+ * for a stream of one texture or none. 1 when the ring took it.
+ */
+static int v9x_d3d_i9xx_send(V9X_D3D_I9XX_FETCH *fetch, DWORD *stream,
+                             DWORD at, DWORD state_begin,
+                             DWORD state_end, DWORD prim_dwords,
+                             struct v9x_i9xx_decode_limits *limits,
+                             const struct v9x_i9xx_decode_unit1 *unit1)
+{
+    DWORD rejected = 0ul;
+
+    /*
+     * An MI_FLUSH after the draw, so the wait below means "drawn" and not
+     * only "parsed".
+     *
+     * The submit waits for RING_HEAD to reach the tail, which is the parser
+     * having consumed the commands; the pixels of the last primitive can
+     * still be in the render cache when a Flip then moves the scanout to
+     * them. intel64 measured the flip itself clean - 738 Flips handled, none
+     * declined or abandoned - and the operator still saw a little flicker,
+     * which is the shape of frames presented a few pixels short. The scene
+     * streams put an MI_FLUSH after every blit for the same reason; the
+     * decoder already accepts the dword anywhere. UNMEASURED as a fix.
+     */
+    if (at >= V9X_I9XX_SUBMIT_DWORDS) {
+        return v9x_d3d_i9xx_body_refuse(fetch, V9X_I9XX_REFUSE_CAPACITY);
+    }
+    stream[at++] = V9X_I9XX_MI_FLUSH;
+    /*
+     * The breadcrumb, behind the flush: a sequence number stored to the
+     * status page when everything ahead of it has drawn. The submit waits
+     * for it after the head; see the diagnostics comment (intel80).
+     */
+    if (at + V9X_I9XX_BREADCRUMB_STREAM_DWORDS > V9X_I9XX_SUBMIT_DWORDS) {
+        return v9x_d3d_i9xx_body_refuse(fetch, V9X_I9XX_REFUSE_CAPACITY);
+    }
+    if (v9x_d3d_i9xx_hws_open()) {
+        /* A timed-out predecessor that has landed since is resolved here,
+         * without waiting: drawing behind unfinished drawing is in order on
+         * one engine. Only the CPU and the flip have to wait. */
+        (void)v9x_d3d_i9xx_render_drain(0);
+        v9x_d3d_i9xx_breadcrumb_expected =
+            v9x_d3d_i9xx_allocate_sequence();
+        if (v9x_d3d_i9xx_breadcrumb_expected == 0ul) {
+            return v9x_d3d_i9xx_body_refuse(fetch, V9X_I9XX_REFUSE_SUBMIT);
+        }
+        if (fetch != 0) {
+            fetch->sequence = v9x_d3d_i9xx_breadcrumb_expected;
+        }
+        {
+            DWORD produced_crumb = 0ul;
+
+            if (v9x_i9xx_build_breadcrumb_stream(
+                    v9x_d3d_i9xx_breadcrumb_offset(),
+                    v9x_d3d_i9xx_breadcrumb_expected, stream + at,
+                    V9X_I9XX_SUBMIT_DWORDS - at,
+                    &produced_crumb) != V9X_STATUS_OK) {
+                v9x_d3d_i9xx_breadcrumb_expected = 0ul;
+                return v9x_d3d_i9xx_body_refuse(fetch,
+                                                V9X_I9XX_REFUSE_CAPACITY);
+            }
+            at += produced_crumb;
+        }
+    } else if (fetch != 0) {
+        /* Lost since the arena was asked for: nothing would say when the
+         * vertices are free. */
+        return v9x_d3d_i9xx_body_refuse(fetch, V9X_I9XX_REFUSE_SUBMIT);
+    } else {
+        /* No status page: the batch goes without a breadcrumb and the
+         * submit waits on the head alone, as every build before intel81. */
+        v9x_d3d_i9xx_breadcrumb_expected = 0ul;
+    }
+    /* The ring tail must land qword aligned, and the plan refuses an odd
+     * count rather than padding one - so the pad is here, where the stream is
+     * still being built and a NOOP is a dword nobody will miss. */
+    if ((at & 1ul) != 0ul) {
+        if (at >= V9X_I9XX_SUBMIT_DWORDS) {
+            return v9x_d3d_i9xx_body_refuse(fetch, V9X_I9XX_REFUSE_CAPACITY);
+        }
+        stream[at++] = V9X_I9XX_MI_NOOP;
+    }
+
+    /*
+     * THE ALLOWLIST, applied by the engine to its own stream.
+     *
+     * The sustained-3D amendment gave up the combined-CRC gate and named this
+     * as what replaces it. Running it here rather than trusting the builders
+     * is the whole point: the builders and the decoder are two opinions, and
+     * a stream that reaches the ring has passed both.
+     */
+    limits->breadcrumb_offset = v9x_d3d_i9xx_breadcrumb_expected != 0ul
+                                   ? v9x_d3d_i9xx_breadcrumb_offset() : 0ul;
+    {
+        DWORD decode_started = V9X_TIME_BEGIN();
+        v9x_u16 decoded = unit1 != 0
+            ? v9x_i9xx_decode_two_unit_stream(stream, at, limits, unit1,
+                                              &rejected)
+            : v9x_i9xx_decode_phase5_stream(stream, at, limits, &rejected);
+
+        V9X_TIME_END(V9X_TIME_DECODE, decode_started);
+        if (decoded != V9X_I9XX_P5_OK) {
+            v9x_d3d_i9xx_breadcrumb_expected = 0ul;
+            return v9x_d3d_i9xx_body_refuse(fetch, V9X_I9XX_REFUSE_DECODER);
+        }
+    }
+
+    v9x_d3d_i9xx_note_make_up(stream + state_begin, state_end - state_begin,
+                              prim_dwords);
+    v9x_present_note_submission();
+    /* Before the ring is asked: a submit that answers no may still have
+     * moved its tail. */
+    if (fetch != 0) {
+        fetch->submitted = 1;
+    }
+    if (!v9x_d3d_i9xx_ring_submit(stream, at)) {
+        v9x_d3d_i9xx_breadcrumb_expected = 0ul;
+        return v9x_d3d_i9xx_body_refuse(fetch, V9X_I9XX_REFUSE_SUBMIT);
+    }
+    v9x_d3d_i9xx_breadcrumb_expected = 0ul;
+    return 1;
+}
+
+/*
+ * The arena's vertices drawn, V9X_I9XX_VBUF_COUNT_MAX indices or vertices
+ * to a batch. Each batch is the same state block, already in stream up to
+ * state_end, and its own primitive: a batch must carry all its state, since
+ * nothing this driver does says it survives.
+ */
+static int v9x_d3d_i9xx_send_pieces(V9X_D3D_I9XX_FETCH *fetch, DWORD *stream,
+                                    DWORD state_begin, DWORD state_end,
+                                    DWORD triangles,
+                                    struct v9x_i9xx_decode_limits *limits,
+                                    const struct v9x_i9xx_decode_unit1 *unit1)
+{
+    DWORD done = 0ul;
+
+    while (done < triangles) {
+        DWORD batch = triangles - done;
+        DWORD at = state_end;
+        DWORD produced = 0ul;
+        v9x_status status;
+
+        if (batch > V9X_I9XX_VBUF_COUNT_MAX / 3ul) {
+            batch = V9X_I9XX_VBUF_COUNT_MAX / 3ul;
+        }
+        if (v9x_i9xx_build_vertex_buffer(fetch->base, fetch->dwords,
+                                         stream + at,
+                                         V9X_I9XX_SUBMIT_DWORDS - at,
+                                         &produced) != V9X_STATUS_OK) {
+            return v9x_d3d_i9xx_body_refuse(fetch, V9X_I9XX_REFUSE_CAPACITY);
+        }
+        at += produced;
+        if (fetch->indices != 0) {
+            status = v9x_i9xx_build_indexed(
+                fetch->indices, done, batch, fetch->strip, fetch->rebase,
+                stream + at, V9X_I9XX_SUBMIT_DWORDS - at, &produced);
+        } else {
+            status = v9x_i9xx_build_sequential(
+                done * 3ul, batch * 3ul, stream + at,
+                V9X_I9XX_SUBMIT_DWORDS - at, &produced);
+        }
+        if (status != V9X_STATUS_OK) {
+            return v9x_d3d_i9xx_body_refuse(fetch, V9X_I9XX_REFUSE_CAPACITY);
+        }
+        at += produced;
+        if (!v9x_d3d_i9xx_send(fetch, stream, at, state_begin, state_end,
+                               at - state_end, limits, unit1)) {
+            return 0;
+        }
+        done += batch;
+    }
+    return 1;
+}
+
 static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
                                             const V9X_D3DTLVERTEX *vertices,
-                                            DWORD triangle_count)
+                                            DWORD triangle_count,
+                                            V9X_D3D_I9XX_FETCH *fetch)
 {
     struct v9x_i9xx_decode_limits limits;
     struct v9x_i9xx_decode_unit1 unit1;
@@ -3408,7 +3897,6 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
     DWORD address = 0ul;
     DWORD at = 0ul;
     DWORD produced = 0ul;
-    DWORD rejected = 0ul;
     DWORD vertex;
     DWORD count;
     int textured;
@@ -3438,18 +3926,20 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
                            ? V9X_D3D_I9XX_GUARD_INSET : 0ul;
 
     if (draw == 0 || vertices == 0 || triangle_count == 0ul) {
-        return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_ARGUMENTS);
+        return v9x_d3d_i9xx_body_refuse(fetch, V9X_I9XX_REFUSE_ARGUMENTS);
     }
     /*
      * Both bounds, and they are different numbers for different reasons: the
      * vertex arrays hold 192, and the run builders multiply the triangle
      * count in sixteen bits and refuse anything past their own maximum. The
      * smaller wins and saying so here means a batch that would be refused
-     * deeper is refused with a reason instead.
+     * deeper is refused with a reason instead. Neither holds a vertex that
+     * goes to the arena.
      */
-    if (triangle_count > (V9X_I9XX_SUBMIT_VERTICES / 3ul) ||
-        triangle_count > V9X_I9XX_RUNTIME_MAX_TRIANGLES) {
-        return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_BATCH);
+    if (fetch == 0 &&
+        (triangle_count > (V9X_I9XX_SUBMIT_VERTICES / 3ul) ||
+         triangle_count > V9X_I9XX_RUNTIME_MAX_TRIANGLES)) {
+        return v9x_d3d_i9xx_body_refuse(fetch, V9X_I9XX_REFUSE_BATCH);
     }
     count = triangle_count * 3ul;
     /* The run builders' band: zero, on the target only, unless the
@@ -3470,7 +3960,7 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
                                     v9x_d3d_i9xx_target_limit(
                                         draw->target.offset),
                                     &identity, &address) == V9X_FALSE) {
-        return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_TARGET);
+        return v9x_d3d_i9xx_body_refuse(fetch, V9X_I9XX_REFUSE_TARGET);
     }
     /*
      * A flip still pending means the panel is still fetching the buffer
@@ -3560,7 +4050,7 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
             !v9x_d3d_i9xx_bind_texture(&draw->texture1, &maps[1],
                                        &map1_bytes)) {
             if (draw->explicit_state != 0ul) {
-                return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_STATE);
+                return v9x_d3d_i9xx_body_refuse(fetch, V9X_I9XX_REFUSE_STATE);
             }
             two_units = 0;
         }
@@ -3584,7 +4074,7 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
                         V9X_I9XX_DEPTH_FRMT_24_FIXED_8_OTHER;
     }
     if (!v9x_d3d_i9xx_stencil(draw, depthed, &stencil_s5, &stencil_modes4)) {
-        return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_STATE);
+        return v9x_d3d_i9xx_body_refuse(fetch, V9X_I9XX_REFUSE_STATE);
     }
     v9x_d3d_i9xx_bind_blend(draw, &blend_src, &blend_dst);
     /*
@@ -3621,7 +4111,7 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
         }
     }
 
-    for (vertex = 0ul; vertex < count; ++vertex) {
+    for (vertex = 0ul; fetch == 0 && vertex < count; ++vertex) {
         /* The DDHAL vertex is floats; the stream is bit patterns. A union is
          * the only portable way across, and the HAL links without a runtime
          * so a cast through a pointer is what there is. */
@@ -3677,6 +4167,13 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
         }
     }
 
+    /* The arena's vertices are copied once their form is known, below. */
+    if (fetch != 0 && draw->specular_enable != 0ul) {
+        for (vertex = 0ul; vertex < fetch->vertex_count; ++vertex) {
+            specular_any |= vertices[vertex].specular;
+        }
+    }
+
     /*
      * SPECULARENABLE, where some vertex has a specular colour: the fog
      * stream, with the program's specular form (V9X_I9XX_FOG_SPECULAR).
@@ -3688,12 +4185,17 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
      */
     if (draw->specular_enable != 0ul &&
         (specular_any & 0x00fffffful) != 0ul) {
-        if (fog == 0ul) {
+        if (fog == 0ul && fetch == 0) {
             for (vertex = 0ul; vertex < count; ++vertex) {
                 speculars[vertex] |= 0xff000000ul;
             }
         }
         fog |= 1ul | V9X_I9XX_FOG_SPECULAR;
+    }
+    if (fetch != 0 &&
+        !v9x_d3d_i9xx_fetch_copy(fetch, draw, vertices, guard_band, fog,
+                                 textured, two_units)) {
+        return 0;
     }
 
     /*
@@ -3715,7 +4217,7 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
      * (i915_gem_execbuffer / intel_ring_flush, v4.4). UNMEASURED as a fix.
      */
     if (at >= V9X_I9XX_SUBMIT_DWORDS) {
-        return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_CAPACITY);
+        return v9x_d3d_i9xx_body_refuse(fetch, V9X_I9XX_REFUSE_CAPACITY);
     }
     state_begin = at;
     stream[at++] = V9X_I9XX_MI_FLUSH_READ;
@@ -3730,7 +4232,7 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
      * nothing else this driver does says the state survives.
      */
     if (V9X_I9XX_SUBMIT_DWORDS - at < 2ul) {
-        return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_CAPACITY);
+        return v9x_d3d_i9xx_body_refuse(fetch, V9X_I9XX_REFUSE_CAPACITY);
     }
     stream[at++] = V9X_I9XX_3DSTATE_STIPPLE;
     stream[at++] = V9X_I9XX_STIPPLE_OFF;
@@ -3740,7 +4242,7 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
                                                V9X_I9XX_SUBMIT_DWORDS - at,
                                                stencil_modes4);
         if (produced == 0ul) {
-            return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_CAPACITY);
+            return v9x_d3d_i9xx_body_refuse(fetch, V9X_I9XX_REFUSE_CAPACITY);
         }
         at += produced;
     }
@@ -3773,24 +4275,28 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
                  v9x_d3d_i9xx_keep_alpha(draw)) != V9X_STATUS_OK) ||
             (stencil_s5 != 0ul &&
              v9x_i9xx_stencil_state(stream + at, produced, stencil_s5) !=
+                 V9X_STATUS_OK) ||
+            (fetch != 0 && fetch->cull != 0ul &&
+             v9x_i9xx_cull_state(stream + at, produced, fetch->cull) !=
                  V9X_STATUS_OK)) {
-            return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_STATE);
+            return v9x_d3d_i9xx_body_refuse(fetch, V9X_I9XX_REFUSE_STATE);
         }
         at += produced;
         if (v9x_i9xx_build_two_unit_constants(
                 combine, fog, rgb, stream + at,
                 V9X_I9XX_SUBMIT_DWORDS - at, &produced) != V9X_STATUS_OK) {
-            return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_PROGRAM);
+            return v9x_d3d_i9xx_body_refuse(fetch, V9X_I9XX_REFUSE_PROGRAM);
         }
         at += produced;
         if (v9x_i9xx_build_two_unit_program(
                 combine, fog, stream + at, V9X_I9XX_SUBMIT_DWORDS - at,
                 &produced) != V9X_STATUS_OK) {
-            return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_PROGRAM);
+            return v9x_d3d_i9xx_body_refuse(fetch, V9X_I9XX_REFUSE_PROGRAM);
         }
         at += produced;
         state_end = at;
-        if (v9x_i9xx_build_two_unit_run(
+        produced = 0ul;
+        if (fetch == 0 && v9x_i9xx_build_two_unit_run(
                 xyzw, colors, fog != 0ul ? speculars : 0, uv,
                 v9x_d3d_i9xx_uv1, triangle_count, draw->target.width,
                 draw->target.height, stream + at,
@@ -3820,8 +4326,11 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
              v9x_d3d_i9xx_keep_alpha(draw)) != V9X_STATUS_OK) ||
         (stencil_s5 != 0ul &&
          v9x_i9xx_stencil_state(stream + at, produced, stencil_s5) !=
+             V9X_STATUS_OK) ||
+        (fetch != 0 && fetch->cull != 0ul &&
+         v9x_i9xx_cull_state(stream + at, produced, fetch->cull) !=
              V9X_STATUS_OK)) {
-        return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_STATE);
+        return v9x_d3d_i9xx_body_refuse(fetch, V9X_I9XX_REFUSE_STATE);
     }
     /* The INSET variant's rectangle: DRAW_RECT follows DST_BUF_VARS in the
      * block (v9x_i9xx_emit_target), and the decoder requires this one. */
@@ -3832,7 +4341,7 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
             stream[rect] != V9X_I9XX_3DSTATE_DRAW_RECT ||
             draw_inset + draw_inset >= draw->target.width ||
             draw_inset + draw_inset >= draw->target.height) {
-            return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_STATE);
+            return v9x_d3d_i9xx_body_refuse(fetch, V9X_I9XX_REFUSE_STATE);
         }
         stream[rect + 2ul] = (draw_inset << 16) | draw_inset;
         stream[rect + 3ul] =
@@ -3848,7 +4357,7 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
                 v9x_d3d_i9xx_unit_bits(draw->fog_color & 0xfful),
                 stream + at, V9X_I9XX_SUBMIT_DWORDS - at,
                 &produced) != V9X_STATUS_OK) {
-            return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_PROGRAM);
+            return v9x_d3d_i9xx_body_refuse(fetch, V9X_I9XX_REFUSE_PROGRAM);
         }
         at += produced;
     }
@@ -3868,7 +4377,7 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
                  : v9x_i9xx_build_fog_program(
                        form, stream + at, V9X_I9XX_SUBMIT_DWORDS - at,
                        &produced)) != V9X_STATUS_OK) {
-            return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_PROGRAM);
+            return v9x_d3d_i9xx_body_refuse(fetch, V9X_I9XX_REFUSE_PROGRAM);
         }
     } else if ((textured != 0
             ? v9x_i9xx_build_texture_program(program, stream + at,
@@ -3877,11 +4386,14 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
             : v9x_i9xx_build_fragment_program(stream + at,
                                               V9X_I9XX_SUBMIT_DWORDS - at,
                                               &produced)) != V9X_STATUS_OK) {
-        return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_PROGRAM);
+        return v9x_d3d_i9xx_body_refuse(fetch, V9X_I9XX_REFUSE_PROGRAM);
     }
     at += produced;
     state_end = at;
-    if (fog != 0ul) {
+    if (fetch != 0) {
+        /* Its primitives follow the limits, a batch at a time. */
+        produced = 0ul;
+    } else if (fog != 0ul) {
         if (v9x_i9xx_build_fogged_runtime_run(
                 xyzw, colors, speculars, textured != 0 ? uv : 0,
                 triangle_count, draw->target.width, draw->target.height,
@@ -3908,77 +4420,6 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
     at += produced;
     prim_dwords = produced;
     }
-    /*
-     * An MI_FLUSH after the draw, so the wait below means "drawn" and not
-     * only "parsed".
-     *
-     * The submit waits for RING_HEAD to reach the tail, which is the parser
-     * having consumed the commands; the pixels of the last primitive can
-     * still be in the render cache when a Flip then moves the scanout to
-     * them. intel64 measured the flip itself clean - 738 Flips handled, none
-     * declined or abandoned - and the operator still saw a little flicker,
-     * which is the shape of frames presented a few pixels short. The scene
-     * streams put an MI_FLUSH after every blit for the same reason; the
-     * decoder already accepts the dword anywhere. UNMEASURED as a fix.
-     */
-    if (at >= V9X_I9XX_SUBMIT_DWORDS) {
-        return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_CAPACITY);
-    }
-    stream[at++] = V9X_I9XX_MI_FLUSH;
-    /*
-     * The breadcrumb, behind the flush: a sequence number stored to the
-     * status page when everything ahead of it has drawn. The submit waits
-     * for it after the head; see the diagnostics comment (intel80).
-     */
-    if (at + V9X_I9XX_BREADCRUMB_STREAM_DWORDS > V9X_I9XX_SUBMIT_DWORDS) {
-        return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_CAPACITY);
-    }
-    if (v9x_d3d_i9xx_hws_open()) {
-        /* A timed-out predecessor that has landed since is resolved here,
-         * without waiting: drawing behind unfinished drawing is in order on
-         * one engine. Only the CPU and the flip have to wait. */
-        (void)v9x_d3d_i9xx_render_drain(0);
-        v9x_d3d_i9xx_breadcrumb_expected =
-            v9x_d3d_i9xx_allocate_sequence();
-        if (v9x_d3d_i9xx_breadcrumb_expected == 0ul) {
-            return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_SUBMIT);
-        }
-        {
-            DWORD produced_crumb = 0ul;
-
-            if (v9x_i9xx_build_breadcrumb_stream(
-                    v9x_d3d_i9xx_breadcrumb_offset(),
-                    v9x_d3d_i9xx_breadcrumb_expected, stream + at,
-                    V9X_I9XX_SUBMIT_DWORDS - at,
-                    &produced_crumb) != V9X_STATUS_OK) {
-                v9x_d3d_i9xx_breadcrumb_expected = 0ul;
-                return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_CAPACITY);
-            }
-            at += produced_crumb;
-        }
-    } else {
-        /* No status page: the batch goes without a breadcrumb and the
-         * submit waits on the head alone, as every build before intel81. */
-        v9x_d3d_i9xx_breadcrumb_expected = 0ul;
-    }
-    /* The ring tail must land qword aligned, and the plan refuses an odd
-     * count rather than padding one - so the pad is here, where the stream is
-     * still being built and a NOOP is a dword nobody will miss. */
-    if ((at & 1ul) != 0ul) {
-        if (at >= V9X_I9XX_SUBMIT_DWORDS) {
-            return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_CAPACITY);
-        }
-        stream[at++] = V9X_I9XX_MI_NOOP;
-    }
-
-    /*
-     * THE ALLOWLIST, applied by the engine to its own stream.
-     *
-     * The sustained-3D amendment gave up the combined-CRC gate and named this
-     * as what replaces it. Running it here rather than trusting the builders
-     * is the whole point: the builders and the decoder are two opinions, and
-     * a stream that reaches the ring has passed both.
-     */
     limits.target_offset = draw->target.offset;
     limits.target_bytes = draw->target.pitch * draw->target.height;
     limits.target_pitch = draw->target.pitch;
@@ -4021,8 +4462,6 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
     limits.texture_cylinder = cylinder;
     limits.texture_mip_filter = textured != 0 ? map.mip_filter : 0ul;
     limits.texture_max_lod = textured != 0 ? map.max_lod : 0ul;
-    limits.breadcrumb_offset = v9x_d3d_i9xx_breadcrumb_expected != 0ul
-                                   ? v9x_d3d_i9xx_breadcrumb_offset() : 0ul;
     /* The second unit's declaration, for the 32-bit decoder's licence. */
     if (two_units) {
         unit1.offset = maps[1].offset;
@@ -4038,28 +4477,22 @@ static int v9x_d3d_i9xx_draw_triangles_body(const V9X_R3D_DRAW *draw,
         unit1.max_lod = maps[1].max_lod;
         unit1.constants_mask = v9x_i9xx_two_unit_constants_mask(combine, fog);
     }
-    {
-        DWORD decode_started = V9X_TIME_BEGIN();
-        v9x_u16 decoded = two_units
-            ? v9x_i9xx_decode_two_unit_stream(stream, at, &limits, &unit1,
-                                              &rejected)
-            : v9x_i9xx_decode_phase5_stream(stream, at, &limits, &rejected);
-
-        V9X_TIME_END(V9X_TIME_DECODE, decode_started);
-        if (decoded != V9X_I9XX_P5_OK) {
-            v9x_d3d_i9xx_breadcrumb_expected = 0ul;
-            return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_DECODER);
-        }
+    /* The arena region the chip may read, for the decoder to hold the
+     * stream to; none for inline vertices. */
+    limits.vertex_base = fetch != 0 ? fetch->base : 0ul;
+    limits.vertex_count = fetch != 0 ? fetch->vertex_count : 0ul;
+    limits.vertex_bytes =
+        fetch != 0 ? fetch->vertex_count * fetch->dwords * 4ul : 0ul;
+    limits.cull = fetch != 0 ? fetch->cull : 0ul;
+    if (!(fetch != 0
+              ? v9x_d3d_i9xx_send_pieces(fetch, stream, state_begin,
+                                         state_end, triangle_count, &limits,
+                                         two_units ? &unit1 : 0)
+              : v9x_d3d_i9xx_send(0, stream, at, state_begin, state_end,
+                                  prim_dwords, &limits,
+                                  two_units ? &unit1 : 0))) {
+        return 0;
     }
-
-    v9x_d3d_i9xx_note_make_up(stream + state_begin, state_end - state_begin,
-                              prim_dwords);
-    v9x_present_note_submission();
-    if (!v9x_d3d_i9xx_ring_submit(stream, at)) {
-        v9x_d3d_i9xx_breadcrumb_expected = 0ul;
-        return v9x_d3d_i9xx_refuse(V9X_I9XX_REFUSE_SUBMIT);
-    }
-    v9x_d3d_i9xx_breadcrumb_expected = 0ul;
 #if V9X_I9XX_SCAN_WATCH
     if (v9x_hal->d3d_diagnostics.i9xx_draws_submitted == 0ul) {
         v9x_d3d_i9xx_watch_scanout();
@@ -4266,6 +4699,106 @@ static int v9x_d3d_i9xx_accepts(const V9X_R3D_DRAW *draw)
         }
     }
     return 1;
+}
+
+/* A declined indexed call, counted by why (win9x_ddraw_abi.h). */
+static int v9x_d3d_i9xx_decline(DWORD reason, DWORD started)
+{
+    if (reason < V9X_D3D_INDEXED_DECLINE_REASONS) {
+        ++v9x_hal->d3d_diagnostics.indexed_decline[reason];
+    }
+    V9X_TIME_END(V9X_TIME_ENGINE_DRAW, started);
+    return -1;
+}
+
+/*
+ * An indexed list or strip whole (V9X_D3D_ENGINE_OPS.draw_indexed): the
+ * vertices the indices span copied once to the arena, the indices in the
+ * stream, the cull the chip's own. Nothing is cut here. A vertex past the
+ * band, or one the inline builders would refuse, declines the call with
+ * nothing sent, and the core expands it for the list path, which cuts.
+ */
+static int v9x_d3d_i9xx_draw_indexed(const V9X_R3D_DRAW *draw,
+                                     const V9X_R3D_VERTEX *pool,
+                                     DWORD vertex_count,
+                                     const v9x_u16 *indices,
+                                     DWORD index_count, int strip,
+                                     DWORD cull_mode)
+{
+    V9X_D3D_I9XX_FETCH fetch;
+    V9X_R3D_DRAW window;
+    const V9X_R3D_DRAW *whole = draw;
+    DWORD started = V9X_TIME_BEGIN();
+    DWORD first = 0xfffffffful;
+    DWORD last = 0ul;
+    DWORD index;
+    int result;
+
+    if (draw == 0 || pool == 0 || indices == 0 || index_count < 3ul ||
+        (!strip && index_count % 3ul != 0ul) || !v9x_d3d_i9xx_ready()) {
+        return v9x_d3d_i9xx_decline(V9X_D3D_INDEXED_DECLINE_SHAPE, started);
+    }
+    /* A flat triangle is one colour, its first vertex's; a vertex several
+     * triangles share has only its own. The core copies it per triangle. */
+    if (draw->shade_mode == V9X_R3D_SHADE_FLAT) {
+        return v9x_d3d_i9xx_decline(V9X_D3D_INDEXED_DECLINE_STATE, started);
+    }
+    /* A pair the two-unit program has no form for is drawn with one unit
+     * by the core (v9x_d3d_dispatch_engine). */
+    if (draw->texcoords1 != 0 && !v9x_d3d_i9xx_accepts(draw)) {
+        return v9x_d3d_i9xx_decline(V9X_D3D_INDEXED_DECLINE_STATE, started);
+    }
+    for (index = 0ul; index < index_count; ++index) {
+        DWORD vertex = (DWORD)indices[index];
+
+        if (vertex >= vertex_count) {
+            return v9x_d3d_i9xx_decline(V9X_D3D_INDEXED_DECLINE_INDEX,
+                                        started);
+        }
+        if (vertex < first) {
+            first = vertex;
+        }
+        if (vertex > last) {
+            last = vertex;
+        }
+    }
+
+    fetch.indices = indices;
+    fetch.strip = strip;
+    fetch.rebase = first;
+    fetch.vertex_count = last - first + 1ul;
+    fetch.cull = cull_mode == V9X_R3D_CULL_CW ? V9X_I9XX_S4_CULLMODE_CW
+               : (cull_mode == V9X_R3D_CULL_CCW ? V9X_I9XX_S4_CULLMODE_CCW
+                                                : 0ul);
+    /* The pool arrives unmoved, unlike a list: the core moves those in its
+     * staging, and centre_in_engine is 0 here. */
+    fetch.centre = v9x_d3d_i9xx_limits.pixel_centre_half != 0ul ? 0.5f
+                                                                : 0.0f;
+    if (draw->texcoords1 != 0 && first != 0ul) {
+        window = *draw;
+        window.texcoords1 = draw->texcoords1 + first * 2ul;
+        whole = &window;
+    }
+    v9x_d3d_i9xx_last_head_cycles = 0ul;
+    result = v9x_d3d_i9xx_draw_fetched(
+        whole, (const V9X_D3DTLVERTEX *)(pool + first),
+        strip ? index_count - 2ul : index_count / 3ul, &fetch);
+    if (result < 0) {
+        if (fetch.declined == V9X_D3D_INDEXED_DECLINE_SPACE &&
+            fetch.vertex_count >
+                v9x_hal->d3d_diagnostics.indexed_decline_range_max) {
+            v9x_hal->d3d_diagnostics.indexed_decline_range_max =
+                fetch.vertex_count;
+        }
+        return v9x_d3d_i9xx_decline(fetch.declined, started);
+    }
+    if (fetch.vertex_count >
+            v9x_hal->d3d_diagnostics.indexed_drawn_range_max) {
+        v9x_hal->d3d_diagnostics.indexed_drawn_range_max =
+            fetch.vertex_count;
+    }
+    V9X_TIME_END(V9X_TIME_ENGINE_DRAW, started);
+    return result;
 }
 
 /*
@@ -5198,7 +5731,7 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_i9xx = {
     v9x_d3d_i9xx_destroy_surface,
     v9x_d3d_i9xx_draw,
     v9x_d3d_i9xx_accepts,
-    0,                                  /* draw_indexed */
+    v9x_d3d_i9xx_draw_indexed,          /* draw_indexed: from the arena */
     0,                                  /* draw_tnl */
     0,                                  /* tnl_available */
     0,                                  /* lock_surface */
@@ -5209,5 +5742,12 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_i9xx = {
      * docs\plans\gen3-ps20-pixel-shaders.md). */
     1ul,                                /* ddi9 */
     v9x_d3d_i9xx_draw_shader9,          /* draw_shader9: step G4b */
-    v9x_d3d_i9xx_texture_level          /* texture_level: DDI 9's chains */
+    v9x_d3d_i9xx_texture_level,         /* texture_level: DDI 9's chains */
+    0,                                  /* texture_write_cells */
+    0,                                  /* volume_slice */
+    0,                                  /* cpu_access */
+    0,                                  /* draw_shader9_fetch */
+    0,                                  /* draw_shader9_vs */
+    0,                                  /* buffers */
+    v9x_d3d_i9xx_arena_ready            /* indexed_available */
 };

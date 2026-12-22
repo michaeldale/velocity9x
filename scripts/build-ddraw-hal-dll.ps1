@@ -489,6 +489,9 @@ $sources = @(
     "src\chipsets\intel\i9xx_fog.c"
     # The two-unit program, constants and vertex run: HAL only, likewise.
     "src\chipsets\intel\i9xx_multitex.c"
+    # Vertices from a buffer: the packets, the copy and the arena. HAL only.
+    "src\chipsets\intel\i9xx_vbuf.c"
+    "src\chipsets\intel\i9xx_arena.c"
     # Pixel shaders (docs\plans\gen3-ps11-pixel-shaders.md): the fragment
     # program encoder, the PS 1.1 translator, and the shader stream's
     # constants and vertex run. HAL only, likewise.

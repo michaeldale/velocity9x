@@ -1,5 +1,6 @@
 #include "velocity9x/hw16.h"
 #include "velocity9x/intel_gma.h"
+#include "velocity9x/i9xx_vbuf.h"
 #include "velocity9x/engine_abi.h"
 #include "velocity9x/pat.h"
 
@@ -87,6 +88,15 @@ extern unsigned long v9x_intel_pool_offset;
 extern unsigned long v9x_intel_pool_bytes;
 
 static unsigned long v9x_gma950_engine_pool(unsigned long *bytes)
+{
+    /* Gen3 draws vertices from the end of a full-size pool
+     * (velocity9x\i9xx_vbuf.h), so the heap stops short of it. */
+    *bytes = V9X_I9XX_POOL_HEAP_BYTES(v9x_intel_pool_bytes);
+    return v9x_intel_pool_offset;
+}
+
+/* The GM965's: Gen4 draws from its own reserve and gives textures all. */
+static unsigned long v9x_gm965_engine_pool(unsigned long *bytes)
 {
     *bytes = v9x_intel_pool_bytes;
     return v9x_intel_pool_offset;
@@ -892,7 +902,7 @@ const V9X_HW16_DEVICE v9x_gm965_device = {
     v9x_i9xx_write_combine,
     0u,
     /* The texture pool intel_pool16.c mapped at Enable, if any. */
-    v9x_gma950_engine_pool
+    v9x_gm965_engine_pool
 };
 
 /*
