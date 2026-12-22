@@ -1,6 +1,9 @@
 # GCN: vertex and index buffers the GPU keeps between draws
 
-Status: proposed 2026-12-22, nothing built. Follows
+Status: proposed 2026-12-22. Step 1 measured the same day: route A
+works on the t630
+([record](../decisions/2026-12-22-gcn-resident-vb-route-a-works.md));
+route B not built. Follows
 [ati-gcn-hardware-vertex-processing.md](ati-gcn-hardware-vertex-processing.md),
 whose step 1 chose a bulk copy per draw until a route to driver memory
 was found. Three decisions owed (below).
