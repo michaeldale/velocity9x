@@ -199,6 +199,19 @@ v9x_u32 v9x_d3d_ps_fixed(const V9X_D3D_STATE_STAGE *stages, v9x_u32 count,
                          int specular,
                          v9x_u32 tokens[V9X_D3D_PS_FIXED_DWORDS]);
 
+/*
+ * The same, where bit N of white says stage N has no texture: its
+ * TEXTURE then reads (1, 1, 1, 1), as fixed function reads a missing
+ * texture, from c2, which the program defines itself; the stage samples
+ * nothing. (An engine's unbound sampler reads (0, 0, 0, 1), the shader
+ * rule: under the GPU vertex path the stages' program over an untextured
+ * draw drew black, V9XD9 /hwvs's HwvsFf on the t630, 2026-12-22.) A bump
+ * stage, and the stage it moves, are kept as they are.
+ */
+v9x_u32 v9x_d3d_ps_fixed_white(const V9X_D3D_STATE_STAGE *stages,
+                               v9x_u32 count, int specular, v9x_u32 white,
+                               v9x_u32 tokens[V9X_D3D_PS_FIXED_DWORDS]);
+
 /* 1 when the stages that are drawn want what only the program above
  * draws: DOTPRODUCT3, BLENDFACTORALPHA or a bump op as a colour op,
  * MULTIPLYADD as either op, or the texture factor read by any op. */

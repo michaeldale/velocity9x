@@ -11678,6 +11678,7 @@ static const V9X_D3D_PS9_SHADER *v9x_d3d_ff9_pixel_shader(
     DWORD count;
     DWORD dwords;
     DWORD slot;
+    v9x_u32 white = 0ul;
 
     count = ops->limits != 0 && ops->limits->texture_stages >= 2ul
                 ? V9X_D3D_PS_FIXED_STAGES : 1ul;
@@ -11691,8 +11692,16 @@ static const V9X_D3D_PS9_SHADER *v9x_d3d_ff9_pixel_shader(
             return 0;
         }
     }
-    dwords = v9x_d3d_ps_fixed(stages, count,
-                              context->specular_enable != 0ul, tokens);
+    /* A stage with no texture reads white, as fixed function does; the
+     * engine's unbound sampler would read (0, 0, 0, 1). */
+    for (slot = 0ul; slot < count; ++slot) {
+        if (context->ddi8_stage_texture[slot] == 0ul) {
+            white |= 1ul << slot;
+        }
+    }
+    dwords = v9x_d3d_ps_fixed_white(stages, count,
+                                    context->specular_enable != 0ul, white,
+                                    tokens);
     if (dwords == 0ul) {
         return 0;
     }

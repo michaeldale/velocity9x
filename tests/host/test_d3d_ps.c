@@ -346,6 +346,87 @@ static int ff_is(const float out[4], float r, float g, float b, float a)
     return out[0] == r && out[1] == g && out[2] == b && out[3] == a;
 }
 
+/* A sampler that fails the test if it is called: a stage with no texture
+ * must sample nothing. */
+static int ff_sampled;
+
+static void ff_no_sample(void *user, v9x_u32 stage, v9x_u32 count,
+                         const float *coords, float rgba[4])
+{
+    (void)user;
+    (void)stage;
+    (void)count;
+    (void)coords;
+    ++ff_sampled;
+    rgba[0] = rgba[1] = rgba[2] = 0.0f;
+    rgba[3] = 1.0f;
+}
+
+/*
+ * v9x_d3d_ps_fixed_white: stages with no texture read TEXTURE as white.
+ * MODULATE(TEXTURE, DIFFUSE) on stage 0 is then the diffuse colour, as
+ * fixed function draws an untextured triangle (V9XD9 /hwvs's HwvsFf drew
+ * black on the t630 before this); ADD(TEXTURE, CURRENT) on stage 1
+ * saturates to one. Nothing is sampled. Stage 0's texture present (white
+ * bit clear) samples as before.
+ */
+static void fixed_white_tests(void)
+{
+    V9X_D3D_STATE_STAGE st[2];
+    v9x_u32 tokens[V9X_D3D_PS_FIXED_DWORDS];
+    V9X_PS11_PROGRAM program;
+    V9X_PS11_ENV env;
+    V9X_PS11_PIXEL pixel;
+    float out[4];
+    v9x_u32 dwords;
+    v9x_u32 where;
+    v9x_u32 i;
+    int has_tex = 0;
+
+    ff_stage(&st[0], TOP_MODULATE, TA_TEXTURE, TA_DIFFUSE,
+             TOP_MODULATE, TA_TEXTURE, TA_DIFFUSE);
+    ff_stage(&st[1], TOP_DISABLE, TA_TEXTURE, TA_CURRENT,
+             TOP_DISABLE, TA_TEXTURE, TA_CURRENT);
+    memset(&env, 0, sizeof(env));
+    memset(&pixel, 0, sizeof(pixel));
+    pixel.v[0][0] = 0.5f; pixel.v[0][1] = 0.25f;
+    pixel.v[0][2] = 1.0f; pixel.v[0][3] = 0.75f;
+
+    dwords = v9x_d3d_ps_fixed_white(st, 2ul, 0, 1ul, tokens);
+    CHECK(dwords != 0ul);
+    for (i = 1ul; i < dwords; ++i) {
+        if (tokens[i] == 66ul) {        /* tex */
+            has_tex = 1;
+        }
+    }
+    CHECK(!has_tex);
+    ff_sampled = 0;
+    CHECK(dwords != 0ul &&
+          v9x_ps11_parse(tokens, dwords, &program, &where) == V9X_PS11_OK &&
+          v9x_ps11_run(&program, &env, &pixel, ff_no_sample, 0, out) &&
+          ff_is(out, 0.5f, 0.25f, 1.0f, 0.75f));
+    CHECK(ff_sampled == 0);
+
+    /* Stage 1 adds a missing texture: white, saturated. */
+    ff_stage(&st[1], TOP_ADD, TA_TEXTURE, TA_CURRENT,
+             TOP_SELECT2, TA_TEXTURE, TA_CURRENT);
+    dwords = v9x_d3d_ps_fixed_white(st, 2ul, 0, 3ul, tokens);
+    CHECK(dwords != 0ul &&
+          v9x_ps11_parse(tokens, dwords, &program, &where) == V9X_PS11_OK &&
+          v9x_ps11_run(&program, &env, &pixel, ff_no_sample, 0, out) &&
+          ff_is(out, 1.0f, 1.0f, 1.0f, 0.75f));
+    CHECK(ff_sampled == 0);
+
+    /* Stage 0 textured: the texel times diffuse, as fixed_tests has it;
+     * the mask's clear bit leaves it be. */
+    st[1].color_op = TOP_DISABLE;
+    dwords = v9x_d3d_ps_fixed_white(st, 2ul, 0, 2ul, tokens);
+    CHECK(dwords != 0ul &&
+          v9x_ps11_parse(tokens, dwords, &program, &where) == V9X_PS11_OK &&
+          v9x_ps11_run(&program, &env, &pixel, ff_sample, 0, out) &&
+          ff_is(out, 0.125f, 0.125f, 0.75f, 0.375f));
+}
+
 /*
  * Fixed-function stages as a ps.1.1 program (v9x_d3d_ps_fixed), judged by
  * the reference interpreter against D3D's stage arithmetic: each stage
@@ -846,6 +927,7 @@ unsigned int v9x_run_d3d_ps_tests(void)
     wide_tests();
     table_tests();
     fixed_tests();
+    fixed_white_tests();
     fixed_bump_tests();
     fixed_blend_factor_tests();
     fixed_multiply_add_tests();

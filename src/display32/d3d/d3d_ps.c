@@ -374,11 +374,17 @@ void v9x_d3d_ps_forget(V9X_D3D_PS_SHADER *table, v9x_u32 slots,
  * signed for DOTPRODUCT3. */
 #define V9X_D3D_PSF_C_FACTOR        0ul
 #define V9X_D3D_PSF_C_FACTOR_SIGNED 1ul
+/* A missing texture's white (v9x_d3d_ps_fixed_white), by the program's
+ * own def. */
+#define V9X_D3D_PSF_C_WHITE         2ul
+#define V9X_D3D_PSF_OP_DEF          81ul
+#define V9X_D3D_PSF_FLOAT_ONE       0x3f800000ul
 
 typedef struct v9x_d3d_psf {
     v9x_u32 *tokens;
     v9x_u32 count;
     int failed;
+    v9x_u32 white;          /* stages with no texture */
 } V9X_D3D_PSF;
 
 static void v9x_d3d_psf_put(V9X_D3D_PSF *b, v9x_u32 word)
@@ -396,9 +402,15 @@ static v9x_u32 v9x_d3d_psf_reg(v9x_u32 file, v9x_u32 reg)
 }
 
 /* An argument as a source register token for stage `stage`; 0 for one
- * that has no register here. */
-static v9x_u32 v9x_d3d_psf_source(v9x_u32 arg, v9x_u32 stage)
+ * that has no register here. A stage in `white` has no texture: its
+ * TEXTURE reads c2, (1, 1, 1, 1), as fixed function reads a missing
+ * texture (v9x_d3d_ps_fixed_white). */
+static v9x_u32 v9x_d3d_psf_source(v9x_u32 white, v9x_u32 arg, v9x_u32 stage)
 {
+    if (arg == V9X_D3D_PSF_TA_TEXTURE && (white & (1ul << stage)) != 0ul) {
+        return v9x_d3d_psf_reg(V9X_PS11_FILE_CONST, V9X_D3D_PSF_C_WHITE) |
+               V9X_D3D_PSF_XYZW;
+    }
     if ((arg & ~V9X_D3D_PSF_TA_SELECTOR) != 0ul) {
         return 0ul;
     }
@@ -427,14 +439,15 @@ static v9x_u32 v9x_d3d_psf_source(v9x_u32 arg, v9x_u32 stage)
 /* The same argument read signed, as DOTPRODUCT3 reads both of its: _bx2
  * on a register, and for the factor the constant that already holds it
  * signed, so no constant carries a modifier. */
-static v9x_u32 v9x_d3d_psf_source_signed(v9x_u32 arg, v9x_u32 stage)
+static v9x_u32 v9x_d3d_psf_source_signed(v9x_u32 white, v9x_u32 arg,
+                                         v9x_u32 stage)
 {
     if (arg == V9X_D3D_PSF_TA_TFACTOR) {
         return v9x_d3d_psf_reg(V9X_PS11_FILE_CONST,
                                V9X_D3D_PSF_C_FACTOR_SIGNED) |
                V9X_D3D_PSF_XYZW;
     }
-    return v9x_d3d_psf_source(arg, stage) | V9X_D3D_PSF_SIGNED;
+    return v9x_d3d_psf_source(white, arg, stage) | V9X_D3D_PSF_SIGNED;
 }
 
 /* A bump op of either form. */
@@ -474,9 +487,9 @@ static int v9x_d3d_psf_op_reads(v9x_u32 op, int *reads1, int *reads2)
 /* Whether one combine (op, args) is translatable on `stage`, and whether
  * it samples the stage's texture. DOTPRODUCT3 is a colour op only: dp3
  * cannot write alpha alone in 1.1. MULTIPLYADD alone reads arg0. */
-static int v9x_d3d_psf_check(v9x_u32 op, v9x_u32 arg0, v9x_u32 arg1,
-                             v9x_u32 arg2, v9x_u32 stage, int is_alpha,
-                             int *samples)
+static int v9x_d3d_psf_check(v9x_u32 white, v9x_u32 op, v9x_u32 arg0,
+                             v9x_u32 arg1, v9x_u32 arg2, v9x_u32 stage,
+                             int is_alpha, int *samples)
 {
     int reads0 = op == V9X_D3D_PSF_TOP_MULTIPLYADD;
     int reads1;
@@ -486,9 +499,9 @@ static int v9x_d3d_psf_check(v9x_u32 op, v9x_u32 arg0, v9x_u32 arg1,
         return 0;
     }
     if (!v9x_d3d_psf_op_reads(op, &reads1, &reads2) ||
-        (reads0 && v9x_d3d_psf_source(arg0, stage) == 0ul) ||
-        (reads1 && v9x_d3d_psf_source(arg1, stage) == 0ul) ||
-        (reads2 && v9x_d3d_psf_source(arg2, stage) == 0ul)) {
+        (reads0 && v9x_d3d_psf_source(white, arg0, stage) == 0ul) ||
+        (reads1 && v9x_d3d_psf_source(white, arg1, stage) == 0ul) ||
+        (reads2 && v9x_d3d_psf_source(white, arg2, stage) == 0ul)) {
         return 0;
     }
     if ((reads0 && arg0 == V9X_D3D_PSF_TA_TEXTURE) ||
@@ -505,6 +518,7 @@ static void v9x_d3d_psf_combine(V9X_D3D_PSF *b, v9x_u32 op, v9x_u32 arg0,
                                 v9x_u32 arg1, v9x_u32 arg2, v9x_u32 stage,
                                 v9x_u32 mask, int coissue)
 {
+    v9x_u32 white = b->white;
     v9x_u32 opcode = V9X_D3D_PSF_OP_MOV;
     v9x_u32 shift = 0ul;
     v9x_u32 dst;
@@ -524,8 +538,8 @@ static void v9x_d3d_psf_combine(V9X_D3D_PSF *b, v9x_u32 op, v9x_u32 arg0,
          * of the half-biased ones. */
         v9x_d3d_psf_put(b, V9X_D3D_PSF_OP_DP3);
         v9x_d3d_psf_put(b, dst);
-        v9x_d3d_psf_put(b, v9x_d3d_psf_source_signed(arg1, stage));
-        v9x_d3d_psf_put(b, v9x_d3d_psf_source_signed(arg2, stage));
+        v9x_d3d_psf_put(b, v9x_d3d_psf_source_signed(white, arg1, stage));
+        v9x_d3d_psf_put(b, v9x_d3d_psf_source_signed(white, arg2, stage));
         return;
     }
     if (op == V9X_D3D_PSF_TOP_BLENDFACTORALPHA) {
@@ -537,8 +551,8 @@ static void v9x_d3d_psf_combine(V9X_D3D_PSF *b, v9x_u32 op, v9x_u32 arg0,
         v9x_d3d_psf_put(b, v9x_d3d_psf_reg(V9X_PS11_FILE_CONST,
                                            V9X_D3D_PSF_C_FACTOR) |
                                V9X_D3D_PSF_WWWW);
-        v9x_d3d_psf_put(b, v9x_d3d_psf_source(arg1, stage));
-        v9x_d3d_psf_put(b, v9x_d3d_psf_source(arg2, stage));
+        v9x_d3d_psf_put(b, v9x_d3d_psf_source(white, arg1, stage));
+        v9x_d3d_psf_put(b, v9x_d3d_psf_source(white, arg2, stage));
         return;
     }
     if (op == V9X_D3D_PSF_TOP_MULTIPLYADD) {
@@ -546,20 +560,20 @@ static void v9x_d3d_psf_combine(V9X_D3D_PSF *b, v9x_u32 op, v9x_u32 arg0,
         v9x_d3d_psf_put(b, V9X_D3D_PSF_OP_MAD |
                                (coissue ? V9X_D3D_PSF_COISSUE : 0ul));
         v9x_d3d_psf_put(b, dst);
-        v9x_d3d_psf_put(b, v9x_d3d_psf_source(arg1, stage));
-        v9x_d3d_psf_put(b, v9x_d3d_psf_source(arg2, stage));
-        v9x_d3d_psf_put(b, v9x_d3d_psf_source(arg0, stage));
+        v9x_d3d_psf_put(b, v9x_d3d_psf_source(white, arg1, stage));
+        v9x_d3d_psf_put(b, v9x_d3d_psf_source(white, arg2, stage));
+        v9x_d3d_psf_put(b, v9x_d3d_psf_source(white, arg0, stage));
         return;
     }
     v9x_d3d_psf_put(b, opcode | (coissue ? V9X_D3D_PSF_COISSUE : 0ul));
     v9x_d3d_psf_put(b, dst);
     if (op == V9X_D3D_PSF_TOP_SELECT2) {
-        v9x_d3d_psf_put(b, v9x_d3d_psf_source(arg2, stage));
+        v9x_d3d_psf_put(b, v9x_d3d_psf_source(white, arg2, stage));
         return;
     }
-    v9x_d3d_psf_put(b, v9x_d3d_psf_source(arg1, stage));
+    v9x_d3d_psf_put(b, v9x_d3d_psf_source(white, arg1, stage));
     if (opcode != V9X_D3D_PSF_OP_MOV) {
-        v9x_d3d_psf_put(b, v9x_d3d_psf_source(arg2, stage));
+        v9x_d3d_psf_put(b, v9x_d3d_psf_source(white, arg2, stage));
     }
 }
 
@@ -615,10 +629,18 @@ v9x_u32 v9x_d3d_ps_fixed(const V9X_D3D_STATE_STAGE *stages, v9x_u32 count,
                          int specular,
                          v9x_u32 tokens[V9X_D3D_PS_FIXED_DWORDS])
 {
+    return v9x_d3d_ps_fixed_white(stages, count, specular, 0ul, tokens);
+}
+
+v9x_u32 v9x_d3d_ps_fixed_white(const V9X_D3D_STATE_STAGE *stages,
+                               v9x_u32 count, int specular, v9x_u32 white,
+                               v9x_u32 tokens[V9X_D3D_PS_FIXED_DWORDS])
+{
     V9X_D3D_PSF b;
     int enabled[V9X_D3D_PS_FIXED_STAGES];
     int bump[V9X_D3D_PS_FIXED_STAGES];
     int samples[V9X_D3D_PS_FIXED_STAGES];
+    int reads_white = 0;
     v9x_u32 i;
 
     if (count > V9X_D3D_PS_FIXED_STAGES) {
@@ -637,7 +659,8 @@ v9x_u32 v9x_d3d_ps_fixed(const V9X_D3D_STATE_STAGE *stages, v9x_u32 count,
         if (!enabled[i] || bump[i]) {
             continue;
         }
-        if (!v9x_d3d_psf_check(s->color_op, s->color_arg0, s->color_arg1,
+        if (!v9x_d3d_psf_check(white, s->color_op, s->color_arg0,
+                               s->color_arg1,
                                s->color_arg2, i, 0, &samples[i])) {
             return 0ul;
         }
@@ -653,7 +676,8 @@ v9x_u32 v9x_d3d_ps_fixed(const V9X_D3D_STATE_STAGE *stages, v9x_u32 count,
             continue;
         }
         if (s->alpha_op != V9X_D3D_PSF_TOP_DISABLE &&
-            !v9x_d3d_psf_check(s->alpha_op, s->alpha_arg0, s->alpha_arg1,
+            !v9x_d3d_psf_check(white, s->alpha_op, s->alpha_arg0,
+                               s->alpha_arg1,
                                s->alpha_arg2, i, 1, &samples[i])) {
             return 0ul;
         }
@@ -671,11 +695,36 @@ v9x_u32 v9x_d3d_ps_fixed(const V9X_D3D_STATE_STAGE *stages, v9x_u32 count,
             samples[i] = samples[i + 1ul];
         }
     }
+    /* A stage with no texture samples nothing: its TEXTURE is c2's white
+     * (v9x_d3d_psf_source). Not a bump stage or the one it moves, whose
+     * lookups are the point. */
+    for (i = 0ul; i < V9X_D3D_PS_FIXED_STAGES; ++i) {
+        if ((white & (1ul << i)) == 0ul || bump[i] ||
+            (i != 0ul && bump[i - 1ul])) {
+            white &= ~(1ul << i);
+            continue;
+        }
+        if (samples[i]) {
+            samples[i] = 0;
+            reads_white = 1;
+        }
+    }
 
     b.tokens = tokens;
     b.count = 0ul;
     b.failed = 0;
+    b.white = white;
     v9x_d3d_psf_put(&b, V9X_D3D_PSF_VERSION);
+    if (reads_white) {
+        v9x_d3d_psf_put(&b, V9X_D3D_PSF_OP_DEF);
+        v9x_d3d_psf_put(&b, v9x_d3d_psf_reg(V9X_PS11_FILE_CONST,
+                                            V9X_D3D_PSF_C_WHITE) |
+                                (V9X_D3D_PSF_MASK_ALL << 16));
+        v9x_d3d_psf_put(&b, V9X_D3D_PSF_FLOAT_ONE);
+        v9x_d3d_psf_put(&b, V9X_D3D_PSF_FLOAT_ONE);
+        v9x_d3d_psf_put(&b, V9X_D3D_PSF_FLOAT_ONE);
+        v9x_d3d_psf_put(&b, V9X_D3D_PSF_FLOAT_ONE);
+    }
     /* 1.1 samples before any arithmetic. */
     for (i = 0ul; i < V9X_D3D_PS_FIXED_STAGES; ++i) {
         if (!samples[i]) {

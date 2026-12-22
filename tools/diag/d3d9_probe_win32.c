@@ -5789,6 +5789,52 @@ static void d9_hwvs(D9_OBJECT *d3d, HWND window)
 
     ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, 0);
     ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+
+    /* HwvsTl: on the same hardware vertex processing device, with no
+     * shader, pre-transformed vertices (XYZRHW, DIFFUSE) over the whole
+     * target in green, as 3DMark03's loading screen and HUD draw: under
+     * the GPU path those frames came out black on the t630 where the
+     * software path showed them (docs\decisions\2026-12-21-gcn-hwvp-
+     * claim-first-3dmark03.md). HwvsFf: untransformed XYZ and DIFFUSE
+     * under fixed function, transforms the identity, lighting off, the
+     * same quad in green. */
+    {
+        static const D9_VERTEX tl[6] = {
+            {    0.0f,   0.0f, 0.5f, 1.0f, 0xff00ff00ul },
+            { 1024.0f,   0.0f, 0.5f, 1.0f, 0xff00ff00ul },
+            {    0.0f, 768.0f, 0.5f, 1.0f, 0xff00ff00ul },
+            { 1024.0f,   0.0f, 0.5f, 1.0f, 0xff00ff00ul },
+            { 1024.0f, 768.0f, 0.5f, 1.0f, 0xff00ff00ul },
+            {    0.0f, 768.0f, 0.5f, 1.0f, 0xff00ff00ul }
+        };
+
+        ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+            device, D9_RS_CULLMODE, D9_CULL_NONE);
+        ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+            device, D9_RS_LIGHTING, 0ul);
+        ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(
+            device, D9_FVF_XYZRHW | D9_FVF_DIFFUSE);
+        ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0,
+                                                D9_CLEAR_TARGET, D9_BLUE,
+                                                1.0f, 0ul);
+        ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+        ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+            device, D9_PT_TRIANGLELIST, 2u, tl, sizeof(D9_VERTEX));
+        ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+        if (d9_read(device, "HwvsTl", 1ul, xs, ys, argb)) {
+            d9_hx("HwvsTlPixel", argb[0]);
+            d9_line("HwvsTl", d9_hwvs_green(argb[0]) ? "PASS" : "FAIL");
+        }
+
+        ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(
+            device, D9_FVF_XYZ | D9_FVF_DIFFUSE);
+        d9_hwvs_draw(device, quad, 2u);
+        if (d9_read(device, "HwvsFf", 1ul, xs, ys, argb)) {
+            d9_hx("HwvsFfPixel", argb[0]);
+            d9_line("HwvsFf", d9_hwvs_green(argb[0]) ? "PASS" : "FAIL");
+        }
+    }
+
     d9_release(decl);
     d9_release(vs);
     d9_release(ps);
