@@ -6209,19 +6209,23 @@ V9xMini_I9xx_Pool_Alloc_Not_Hsw:
     cmp     eax, V9X_I9XX_POOL_DEVICE_GMA900G
     je      short V9xMini_I9xx_Pool_Alloc_Bar3
     cmp     eax, V9X_I9XX_POOL_DEVICE_G33
-    je      short V9xMini_I9xx_Pool_Alloc_Bar3_Junk
+    je      short V9xMini_I9xx_Pool_Alloc_Bar3
     cmp     eax, V9X_I9XX_POOL_DEVICE_PNV
-    je      short V9xMini_I9xx_Pool_Alloc_Bar3_Junk
+    je      short V9xMini_I9xx_Pool_Alloc_Bar3
     cmp     eax, V9X_I9XX_POOL_DEVICE
     je      short V9xMini_I9xx_Pool_Alloc_Bar3
     jmp     short V9xMini_I9xx_Pool_Alloc_Gm965
-    ; These two keep the GTT in its own block of DRAM (GGC's GGMS), and an
+    ; None of the BAR3 parts is asked for uniform entries. The G33 and
+    ; Pineview keep the GTT in its own block of DRAM (GGC's GGMS), and an
     ; Acer NAV50's BIOS sets only the entries of stolen memory there: six of
-    ; the pool's 8,192 held a stray bit or so (GitHub issue 73). Nothing
-    ; else on Windows 98 takes these entries, so they need not match.
-V9xMini_I9xx_Pool_Alloc_Bar3_Junk:
-    mov     V9xI9xxPoolJunk, 1
+    ; the pool's 8,192 held a stray bit or so (GitHub issue 73). An Acer
+    ; 915GM's BIOS leaves the GTT alone across a warm restart, so the boot
+    ; after one finds the previous boot's own pool there, one run of RAM
+    ; pages, and was refused (M-NGMX0T, docs\issues\2026-12-22-gma900-pool-
+    ; refused-after-warm-restart.md); any 945-design BIOS may do the same.
+    ; Nothing else on Windows 98 takes these entries, so they need not match.
 V9xMini_I9xx_Pool_Alloc_Bar3:
+    mov     V9xI9xxPoolJunk, 1
     mov     edx, 2
     cmp     V9xI9xxGttInBar0, 0
     jne     V9xMini_I9xx_Pool_Alloc_Refused
@@ -6250,8 +6254,8 @@ V9xMini_I9xx_Pool_Alloc_Gated:
 
     ; Every entry the pool will take, saved as found: a failed map puts
     ; each back. Where the VBIOS fills them with its scratch PTE they must
-    ; also all hold the first one's value; Haswell's, the G33's and
-    ; Pineview's may be junk.
+    ; also all hold the first one's value; Haswell's and every BAR3 part's
+    ; may hold anything (above). Only the GM965 is still checked.
     call    V9xMini_I9xx_Pool_Pte_Base
     mov     edi, OFFSET32 V9xI9xxPoolSavedAll
     cld

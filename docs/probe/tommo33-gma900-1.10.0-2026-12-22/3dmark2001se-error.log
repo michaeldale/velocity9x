@@ -1,0 +1,355 @@
+Application info
+----------------
+
+Name          3DMark2001 SE Pro
+Build         330
+
+Error log
+---------
+
+setFullscreen - creating the device failed : D3DERR_OUTOFVIDEOMEMORY
+
+System info available: yes
+Project available:     yes
+
+
+
+Result file
+-----------
+
+3DMARK2001 PROJECT FILE
+
+PROJECT
+Name	My Benchmark
+Description	
+Registration Name	Futuremark
+Registration Key	
+3DMark Version	330
+
+DISPLAY
+Platform	Velocity9x Intel GMA 900 (915GM)
+CPU Optimization	D3D Software T&L
+Width	1024
+Height	768
+Depth	32 bit
+Z-Buffering	24 bit
+Texture Format	Compressed
+Buffering	Double
+Refresh Rate	Default
+FSAA Mode	None
+
+OPTIONS
+Show Title Screens	Yes
+Continuous Benchmark	No
+Benchmark Run Count	1
+Demo Sounds Enabled	Yes
+Continuous Demo	No
+Game Sound Effects Enabled	Yes
+Game Music Enabled	Yes
+Game Detail Level	Low
+
+RESULTS
+3DMark Score	N/A
+Game 1 - Car Chase - Low Detail	N/A
+Game 1 - Car Chase - High Detail	N/A
+Game 2 - Dragothic - Low Detail	N/A
+Game 2 - Dragothic - High Detail	N/A
+Game 3 - Lobby - Low Detail	N/A
+Game 3 - Lobby - High Detail	N/A
+Game 4 - Nature	N/A
+Fill Rate (Single-Texturing)	N/A
+Fill Rate (Multi-Texturing)	N/A
+High Polygon Count (1 Light)	N/A
+High Polygon Count (8 Lights)	N/A
+Environment Bump Mapping	N/A
+DOT3 Bump Mapping	N/A
+Vertex Shader	N/A
+Pixel Shader	N/A
+Advanced Pixel Shader	N/A
+Point Sprites	N/A
+
+SYSTEM INFO
+
+System Info Version	2.2
+Installation ID	0x00000000
+OEM ID	
+
+CPU INFO
+CENTRAL PROCESSING UNITS
+Manufacturer	Intel
+Family	<unknown>
+Internal Clock	1.50 GHz
+Internal Clock Maximum	1.50 GHz
+External Clock	100 MHz
+Socket Designation	U1
+Type	<unknown>
+Upgrade	<unknown>
+Capabilities	MMX, CMov, RDTSC, SSE, SSE2
+Version	A0
+CPUID	0x000006d8
+
+CACHES
+Level	1 
+Capacity	32 KB
+Type	Internal
+Type Details	Asynchronous
+Error Correction Type	None
+Associativity	<unknown>
+
+Level	2 
+Capacity	1 MB
+Type	Instruction, Data, Internal
+Type Details	Burst
+Error Correction Type	Single-bit ECC
+Associativity	<unknown>
+
+DIRECTX INFO
+DirectX Version	9.0
+
+DIRECTDRAW INFO
+DirectDraw Version 	4.09.00.0904
+
+DISPLAY DEVICES
+Description	Primary Display Driver
+Manufacturer	Velocity9x
+Name	Velocity9x Intel GMA 900 (915GM)
+Total Local Video Memory	8 MB
+Total Local Texture Memory	8 MB
+Total AGP Memory	0  bytes
+Display Driver	v9xdisp.drv
+Display Driver Version	1.10.0 (824ab1e6)
+Driver WHQL Certified	No
+Max Texture Width 	2048 
+Max Texture Height	2048 
+Max User Clipping Planes	0 
+Max Active Hardware Lights	0 
+Max Texture Blending Stages	4 
+Textures In Single Pass	4 
+Vertex Shader Version	N/A
+Pixel Shader Version	1.1
+Max Vertex Blend Matrices	0 
+Max Texture Coordinates	4 
+Vendor ID	0x8086
+Device ID	0x2592
+Sub-System ID	0x006a1025
+Revision	0x03
+
+DISPLAY MODES
+Resolution	640x480x16-bit RGB [565]
+Resolution	800x600x16-bit RGB [565]
+Resolution	1024x768x16-bit RGB [565]
+Resolution	640x480x32-bit RGB [888]
+Resolution	800x600x32-bit RGB [888]
+Resolution	1024x768x32-bit RGB [888]
+
+TEXTURE FORMATS
+Pixel Format	32-bit ARGB [8888]
+Pixel Format	32-bit RGB [888]
+Pixel Format	16-bit RGB [565]
+Pixel Format	16-bit ARGB [1555]
+Pixel Format	16-bit ARGB [4444]
+Pixel Format	FourCC [DXT1]
+Pixel Format	FourCC [DXT3]
+Pixel Format	FourCC [DXT5]
+3D Capabilities	Subpixel Accurate Rasterizing, Stencil Buffers, Table Fog, Vertex Fog, Specular Gouraud Shading, Bilinear Filtering, Point Sampling, Trilinear Filtering, Additive Texture Blending, Dot3 Texture Blending, Multiplicative Texture Blending, Environmental Bump Mapping, Environmental Bump Mapping With Luminance, Cube Mapping, Factor Alpha Blending, Texture Alpha Blending, Texture Clamping, Texture Mirroring, Texture Wrapping, Guard Band Support, Rendering to a Window, DXT Compressed Textures
+
+DIRECTSHOW INFO
+DirectShow Version	6.05.01.0900
+
+REGISTERED DIRECTSHOW FILTERS
+Filter	.RAM file Parser
+Filter	AC3 Parser Filter
+Filter	ACELP.net Sipro Lab Audio Decoder
+Filter	ACM Wrapper
+Filter	ASF ACM Handler
+Filter	ASF DIB Handler
+Filter	ASF DJPEG Handler
+Filter	ASF ICM Handler
+Filter	ASF JPEG Handler
+Filter	ASF URL Handler
+Filter	ASF embedded stuff Handler
+Filter	ASX file Parser
+Filter	ASX v.2 file Parser
+Filter	AVI Decompressor
+Filter	AVI Draw
+Filter	AVI Splitter
+Filter	AVI/WAV File Source
+Filter	BDA MPEG2 Transport Information Filter
+Filter	ClearVideo® Decompression Filter
+Filter	Color Space Converter
+Filter	DV Muxer
+Filter	DV Splitter
+Filter	DV Video Decoder
+Filter	Default DirectSound Device
+Filter	Default MidiOut Device
+Filter	File Source (Async.)
+Filter	File Source (Netshow URL)
+Filter	File Source (URL)
+Filter	File stream renderer
+Filter	IVF source filter
+Filter	Indeo(R) audio software
+Filter	Indeo® video 4.3 Decompression Filter
+Filter	Indeo® video 5.04 Decompression Filter
+Filter	Internal LMRT Renderer
+Filter	Internal Script Command Renderer
+Filter	Line 21 Decoder
+Filter	Line 21 Decoder 2
+Filter	Lyric Parser
+Filter	MIDI Parser
+Filter	MJPEG Decompressor
+Filter	MPEG Audio Decoder
+Filter	MPEG Layer-3 Decoder
+Filter	MPEG Video Decoder
+Filter	MPEG-2 Demultiplexer
+Filter	MPEG-2 Sections and Tables
+Filter	MPEG-2 Splitter
+Filter	MPEG-I Stream Splitter
+Filter	Microsoft MPEG-4 Video Decompressor
+Filter	Multi-file Parser
+Filter	NSC file Parser
+Filter	Overlay Mixer2
+Filter	QT Decompressor
+Filter	QuickTime Movie Parser
+Filter	SAMI (CC) Parser
+Filter	TrueMotion 2.0 Decompressor
+Filter	URL StreamRenderer
+Filter	VBI Surface Allocator
+Filter	VGA 16 Color Ditherer
+Filter	VIVO Audio Decoder Filter
+Filter	VIVO Video Decoder Filter
+Filter	Video Renderer
+Filter	Voxware MetaSound Audio Decoder
+Filter	Voxware MetaVoice Audio Decoder
+Filter	WM ASF Reader
+Filter	WM ASF Writer
+Filter	WST Decoder
+Filter	Wave Parser
+Filter	Windows Media Multiplexer
+Filter	Windows Media source filter
+Filter	XML Playlist
+
+MEMORY INFO
+Total Physical Memory	1 GB
+Free Physical Memory	823.44 MB
+Total Pagefile Memory	1 GB
+Free Pagefile Memory	1 GB
+
+MEMORY ARRAYS
+Max Module Capacity	1 GB
+Location	System Board
+Use	System
+Supported Error D&C	None
+Supported Speeds	<unknown>
+Supported Types	<unknown>
+Supported Voltages	<unknown>
+
+MEMORY SLOTS
+Installed & Enabled Size	2 GB
+Form Factor	DIMM
+Frequency	0 Hz
+Slot	M1 [Bank 0]
+Manufacturer	
+Type	<unknown>
+Type Details	Synchronous
+Enabled Size	2 GB
+Total Bit Width	64 
+Data Bit Width	64 
+
+Installed & Enabled Size	256 MB
+Form Factor	DIMM
+Frequency	0 Hz
+Slot	M2 [Bank 1]
+Manufacturer	
+Type	<unknown>
+Type Details	Synchronous
+Enabled Size	256 MB
+Total Bit Width	64 
+Data Bit Width	64 
+
+MOTHERBOARD INFO
+Manufacturer	Acer
+Model	Garda-910                           
+Version	Rev            
+BIOS Vendor	Phoenix Technologies LTD
+BIOS Version	V1.06     
+BIOS Release Date	05/23/2006
+BIOS Properties	Plug and Play, Flash, AGP
+
+CARD SLOTS
+Number	0 
+Designation	PCMCIA Slot J07
+Type	PCMCIA
+Characteristics	5.0V, 3.3V, PC Card-16, CardBus
+Data Bus Width	32 
+Details	Long
+Device Class	<unknown>
+Device Name	
+Device Manufacturer	
+Device Driver Date	
+Device Vendor ID	0x0000
+Device ID	0x0000
+Device Sub-System ID	0x00000000
+Device Revision	0x00
+IRQ	0 
+
+SYSTEM DEVICES
+Description	Mobile Intel 915GM/PM/GMS/910GML Express Processor to DRAM Controller - 2590
+Manufacturer	Intel
+Vendor ID	0x8086
+Device ID	0x2590
+Subsystem ID	0x006a1025
+Revision	0x03
+
+Description	Intel 82801BAM/CAM/DBM/FB PCI Bridge - 2448
+Manufacturer	Intel
+Vendor ID	0x8086
+Device ID	0x2448
+Subsystem ID	0x00000000
+Revision	0xd3
+
+Description	Intel 82801FBM LPC Interface Controller - 2641
+Manufacturer	Intel
+Vendor ID	0x8086
+Device ID	0x2641
+Subsystem ID	0x006a1025
+Revision	0x03
+
+Description	Intel 82801FB/FBM SMBus Controller - 266A
+Manufacturer	Intel
+Vendor ID	0x8086
+Device ID	0x266a
+Subsystem ID	0x006a1025
+Revision	0x03
+
+Revision	N/A
+Rate	<unknown>
+Aperture Size	0  bytes
+Sideband Addressing	<unknown>
+Fast Write	<unknown>
+
+MONITOR INFO
+MONITORS
+Name	Plug and Play Monitor
+Manufacturer	(Standard monitor types)
+Max Width	1024 
+Max Height	768 
+
+POWER SUPPLY INFO
+BATTERIES
+
+OPERATING SYSTEM INFO
+Operating System	Microsoft Windows 98
+Version	4.10.2222  A 
+Service Pack	 A 
+Locale	US
+Desktop Width	1024 
+Desktop Height	768 
+Desktop BPP	32 
+
+HARD DISK INFO
+HARD DISKS
+Name	ST9402112A
+Manufacturer	(Standard disk drives)
+Capacity	37.25 GB
+Model	<unknown>
+Interface Type	<unknown>
