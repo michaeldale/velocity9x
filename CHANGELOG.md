@@ -47,8 +47,9 @@ build identifier so exact guest-tested binaries remain traceable.
   facing away. In 3DMark 2001 SE on a GMA 950 the driver's own triangle work
   fell from 26 % of the program's processor time to 17.5 %. It needs the
   full 32 MiB of extra texture memory, and takes 1 MiB of it; without that,
-  drawing is as before. Measured on the GMA 950 netbook only
-  ([record](docs/decisions/2026-12-22-gen3-vertex-buffer-draws-on-the-netbook.md)).
+  drawing is as before. Checked on the GMA 950 and a GMA 900 laptop
+  ([GMA 950](docs/decisions/2026-12-22-gen3-vertex-buffer-draws-on-the-netbook.md),
+  [GMA 900](docs/decisions/2026-12-23-gma900-vertex-buffer-draws.md)).
 - **`intel-gma` package, the same chips: DirectX 9 pixel shader draws use the
   vertex buffer too,** with shapes that leave the screen cut by the driver.
   Fog now also works after a pixel shader 2.0 program, which was not drawn
@@ -60,7 +61,7 @@ build identifier so exact guest-tested binaries remain traceable.
   takes a busy chip for a stopped one.** It gave up after about 0.64 s on one
   frame, then drew without its faster paths until the next mode change; it now
   gives up only when the chip finishes nothing for that long. Measured on the
-  GMA 950 only
+  GMA 950 and 900 only
   ([issue](docs/issues/2026-12-23-gen3-drain-gives-up-on-a-busy-chip.md)).
 - **Indexed Direct3D draws with flat shading and one colour go to the chip
   whole** on the Intel GMA 900 to 3150 and the HD 4600, as smooth

@@ -6,7 +6,9 @@ steps 1-5 done the same day on the netbook
 ([record](../decisions/2026-12-22-gen3-vertex-buffer-draws-on-the-netbook.md));
 step 6 the same day
 ([record](../decisions/2026-12-22-gen3-dx9-draws-from-the-vertex-buffer.md));
-step 7 not started. The four proposals at the end of the file were
+step 7 done for the GMA 900 on 2026-12-23
+([record](../decisions/2026-12-23-gma900-vertex-buffer-draws.md)); the GMA 3100
+and 3150 machines were offline. The four proposals at the end of the file were
 accepted the same day. Claims about the tree cite `b00ffe03`.
 
 Machine: the netbook (945GSE / GMA 950, Atom N280). The GMA 900, 3100 and
