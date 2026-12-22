@@ -275,6 +275,10 @@ unsigned int v9x_run_d3d_tnl_tests(void);
  * and per-draw stream ranges. */
 unsigned int v9x_run_d3d_vp_tests(void);
 
+/* tests\host\test_d3d_vbpool.c: the resident buffer pool's blocks,
+ * renames and stamps. */
+unsigned int v9x_run_d3d_vbpool_tests(void);
+
 /* tests\host\test_vi_fetch.c: GCN declaration types to buffer resource
  * word 3. */
 unsigned int v9x_run_vi_fetch_tests(void);
@@ -1779,6 +1783,7 @@ int main(int argc, char **argv)
     failures += v9x_run_d3d_svga_ps_tests();
     failures += v9x_run_d3d_tnl_tests();
     failures += v9x_run_d3d_vp_tests();
+    failures += v9x_run_d3d_vbpool_tests();
     failures += v9x_run_vi_fetch_tests();
     failures += v9x_run_vi_vsfetch_tests();
     failures += v9x_run_vi_vs_tests();

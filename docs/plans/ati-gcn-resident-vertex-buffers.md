@@ -123,6 +123,13 @@ than the copies.
    the heap, its size, a version; least-recently-drawn eviction when the
    heap is short; a fence per upload so a region the GPU may still read
    is not overwritten (a rename instead, as DISCARD's).
+   *Done 2026-12-22* as `src/display32/d3d/d3d_vbpool.c`
+   (`tests/host/test_d3d_vbpool.c`), not yet built into the HAL: blocks
+   in a span the driver owns, first fit, retired blocks freed when the
+   engine's stamp passes; DISCARD on a busy buffer renames, NOOVERWRITE
+   writes in place, any other lock waits. No eviction: under route A the
+   block is the buffer's only copy, so a create the span cannot hold is
+   refused and that buffer is placed as before.
 3. **The draw by address.** Each stream's V# names the resident copy:
    base plus the stream offset, the application's stride, records the
    buffer's size. Indices from the resident index buffer, the base

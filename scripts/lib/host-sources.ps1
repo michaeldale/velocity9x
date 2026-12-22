@@ -447,6 +447,9 @@ function Get-V9xHostSourceNames {
         # Hardware vertex processing's chip-neutral front end.
         'src\display32\d3d\d3d_vp.c',
         'tests\host\test_d3d_vp.c',
+        # The resident buffer pool: blocks, renames, stamps.
+        'src\display32\d3d\d3d_vbpool.c',
+        'tests\host\test_d3d_vbpool.c',
         # GCN vertex fetch: declaration types to buffer resource words.
         'src\chipsets\ati\vi\vi_fetch.c',
         'tests\host\test_vi_fetch.c',
