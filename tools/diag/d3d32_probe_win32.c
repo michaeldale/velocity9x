@@ -129,6 +129,7 @@
 #define DDSCAPS_OFFSCREENPLAIN 0x00000040ul
 #define DDSCAPS_PRIMARYSURFACE 0x00000200ul
 #define DDSCAPS_3DDEVICE 0x00002000ul
+#define D32_DDSCAPS_SYSTEMMEMORY 0x00000800ul
 #define DDSCAPS_VIDEOMEMORY 0x00004000ul
 #define DDSCAPS_ZBUFFER 0x00020000ul
 #define DDSCL_FULLSCREEN 0x00000001ul
@@ -3889,8 +3890,16 @@ release:
  * colour, a strip's triangle i vertex i's and a fan's vertex i + 1's.
  * Each triangle is read near its own first corner and near another, so a
  * Gouraud blend misses at both. Untransformed vertices under identity
- * matrices, lighting off, no cull.
+ * matrices, lighting off, no cull. Direct3D's own RGB software device
+ * draws the same into system memory first, recorded and not judged: it is
+ * the reference for which vertex a strip or fan takes.
  */
+static const GUID d32_iid_d3d_rgb = {
+    0xa4665c60ul, 0x2673, 0x11cf,
+    { 0xa3, 0x1a, 0x00, 0xaa, 0x00, 0xb9, 0x33, 0x56 }
+};
+
+#define D32_T25_DEVICES 3ul
 #define D32_T25_SHAPES 6ul
 #define D32_T25_HALF 32ul
 #define D32_T25_TOLERANCE 12ul
@@ -4080,8 +4089,14 @@ static DWORD d32_flat(void)
         d32_line("T25Result", "SKIPPED-NO-D3D7");
         goto release;
     }
-    for (d = 0ul; d < 2ul; ++d) {
-        const char *name = d == 0ul ? "Hal" : "Tnl";
+    for (d = 0ul; d < D32_T25_DEVICES; ++d) {
+        static const char *const names[D32_T25_DEVICES] = {
+            "Rgb", "Hal", "Tnl"
+        };
+        const GUID *guid = d == 0ul ? &d32_iid_d3d_rgb
+                         : d == 1ul ? &d32_iid_d3d_hal
+                                    : &d32_iid_d3d_tnl_hal;
+        char key[32];
         D32_OBJECT *target = 0;
         D32_OBJECT *device = 0;
 
@@ -4091,20 +4106,21 @@ static DWORD d32_flat(void)
         desc2[2] = D32_HEIGHT;
         desc2[3] = D32_WIDTH;
         desc2[D32_DESC2_CAPS] = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE |
-                                DDSCAPS_VIDEOMEMORY;
+                                (d == 0ul ? D32_DDSCAPS_SYSTEMMEMORY
+                                          : DDSCAPS_VIDEOMEMORY);
         hr = ((d32_create_surface7_fn)ddraw7->vtbl[DD7_CREATE_SURFACE])(
             ddraw7, desc2, &target, 0);
         if (hr == 0) {
             hr = ((d32_create_device7_fn)d3d7->vtbl[D3D7_CREATE_DEVICE])(
-                d3d7, d == 0ul ? &d32_iid_d3d_hal : &d32_iid_d3d_tnl_hal,
-                target, &device);
+                d3d7, guid, target, &device);
         }
-        d32_hx(d == 0ul ? "T25HalDeviceHr" : "T25TnlDeviceHr", (DWORD)hr);
+        wsprintfA(key, "T25%sDeviceHr", names[d]);
+        d32_hx(key, (DWORD)hr);
         if (hr == 0 && device != 0) {
             ((d32_clear7_fn)device->vtbl[D3DDEV7_CLEAR])(
                 device, 0ul, 0, D32_D3DCLEAR_TARGET, 0xff000000ul, 1.0f, 0ul);
-            d32_hx(d == 0ul ? "T25HalDrawHr" : "T25TnlDrawHr",
-                   (DWORD)d32_t25_draw(device));
+            wsprintfA(key, "T25%sDrawHr", names[d]);
+            d32_hx(key, (DWORD)d32_t25_draw(device));
             d32_zero(desc2, sizeof(desc2));
             desc2[0] = sizeof(desc2);
             hr = ((d32_lock7_fn)target->vtbl[DDS_LOCK])(target, 0, desc2,
@@ -4116,14 +4132,16 @@ static DWORD d32_flat(void)
                 desc.lPitch = (LONG)desc2[4];
                 desc.lpSurface = (void *)desc2[9];
                 for (shape = 0ul; shape < D32_T25_SHAPES; ++shape) {
-                    failures += d32_t25_judge(&desc, shape, name);
+                    DWORD off = d32_t25_judge(&desc, shape, names[d]);
+
+                    failures += d != 0ul ? off : 0ul;
                 }
                 ((d32_unlock7_fn)target->vtbl[DDS_UNLOCK])(target, 0);
             } else {
                 d32_hx("T25LockHr", (DWORD)hr);
                 ++failures;
             }
-        } else if (d == 0ul) {
+        } else if (d == 1ul) {
             ++failures;
         }
         if (device != 0) {

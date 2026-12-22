@@ -2128,6 +2128,7 @@ typedef struct v9x_d3d_vi_ps9_entry {
     DWORD alpha_func;
     DWORD cube;             /* 1.x: the stages that are cubes */
     DWORD projected;        /* 1.x: the projected stages */
+    DWORD flat;             /* flat shading, the VS on the chip */
     DWORD words;
     DWORD sgprs;
     DWORD vgprs;
@@ -2160,7 +2161,8 @@ static v9x_u32 v9x_d3d_vi_ps9_made_serial;
  * its program translated for SI. Null when it does not translate. */
 static V9X_D3D_VI_PS9_ENTRY *v9x_d3d_vi_ps9_entry(
     const V9X_R3D_SHADER9 *shader, DWORD unbound, DWORD fog,
-    DWORD alpha_test, DWORD alpha_func, DWORD cube, DWORD projected)
+    DWORD alpha_test, DWORD alpha_func, DWORD cube, DWORD projected,
+    DWORD flat)
 {
     union {
         float f;
@@ -2178,7 +2180,7 @@ static V9X_D3D_VI_PS9_ENTRY *v9x_d3d_vi_ps9_entry(
             entry->serial == shader->serial && entry->unbound == unbound &&
             entry->fog == fog && entry->alpha_test == alpha_test &&
             entry->alpha_func == alpha_func && entry->cube == cube &&
-            entry->projected == projected) {
+            entry->projected == projected && entry->flat == flat) {
             return entry;
         }
     }
@@ -2195,6 +2197,7 @@ static V9X_D3D_VI_PS9_ENTRY *v9x_d3d_vi_ps9_entry(
     desc.cube = cube;
     desc.projected = projected;
     desc.gfx9 = v9x_d3d_vi_gfx9() ? 1ul : 0ul;
+    desc.flat = flat;
     max1x.f = V9X_D3D_CAPS9_PS1X_MAX;
     desc.max1x = max1x.bits;
     entry->at = entry->code;
@@ -2225,6 +2228,7 @@ static V9X_D3D_VI_PS9_ENTRY *v9x_d3d_vi_ps9_entry(
     entry->alpha_func = alpha_func;
     entry->cube = cube;
     entry->projected = projected;
+    entry->flat = flat;
     entry->words = info.words;
     entry->sgprs = info.sgprs;
     entry->vgprs = info.vgprs;
@@ -2304,7 +2308,7 @@ static void v9x_d3d_vi_ps9_declared(const V9X_SM_PROGRAM *program,
  * when the draw is refused.
  */
 static int v9x_d3d_vi_ps9_prepare(const V9X_R3D_DRAW *draw,
-                                  const V9X_R3D_SHADER9 *shader,
+                                  const V9X_R3D_SHADER9 *shader, DWORD flat,
                                   struct v9x_vi_tl_draw *out,
                                   V9X_D3D_VI_PS9_ENTRY **entry_out)
 {
@@ -2466,7 +2470,7 @@ static int v9x_d3d_vi_ps9_prepare(const V9X_R3D_DRAW *draw,
                                  built.alpha_test != 0ul ? built.alpha_func
                                                          : 0ul,
                                  ps1x ? cubes : 0ul,
-                                 ps1x ? shader->projected : 0ul);
+                                 ps1x ? shader->projected : 0ul, flat);
     if (entry == 0) {
         v9x_d3d_vi_count_refusal(draw, V9X_D3D_VI_REFUSE_STATE);
         return 0;
@@ -2511,7 +2515,7 @@ static int v9x_d3d_vi_draw_shader9(const V9X_R3D_DRAW *draw,
         return 0;
     }
     started = V9X_TIME_BEGIN();
-    if (!v9x_d3d_vi_ps9_prepare(draw, shader, &state, &entry)) {
+    if (!v9x_d3d_vi_ps9_prepare(draw, shader, 0ul, &state, &entry)) {
         V9X_TIME_END(V9X_TIME_DECODE, started);
         return 0;
     }
@@ -2732,7 +2736,7 @@ static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
     }
 
     started = V9X_TIME_BEGIN();
-    if (!v9x_d3d_vi_ps9_prepare(draw, shader, &state, &entry)) {
+    if (!v9x_d3d_vi_ps9_prepare(draw, shader, 0ul, &state, &entry)) {
         V9X_TIME_END(V9X_TIME_DECODE, started);
         return -5;   /* ps9_prepare */
     }
@@ -2997,7 +3001,11 @@ static int v9x_d3d_vi_draw_shader9_vs(const V9X_R3D_DRAW *draw,
     if (code == 0) {
         return -4;
     }
-    if (!v9x_d3d_vi_ps9_prepare(draw, shader, &state, &entry)) {
+    /* Flat shading: the core never sees these colours to copy them. */
+    if (!v9x_d3d_vi_ps9_prepare(draw, shader,
+                                draw->shade_mode == V9X_R3D_SHADE_FLAT
+                                    ? 1ul : 0ul,
+                                &state, &entry)) {
         return -5;
     }
 

@@ -89,6 +89,9 @@ static void test_encodings(void)
           0xd4288300ul);
     CHECK(v9x_vi_vintrp(V9X_VI_VINTRP_P2_F32, 3ul, 1ul, 0ul, 1ul) ==
           0xd40d0101ul);
+    /* v_interp_mov_f32 v1, p0, attr0.x [02 00 06 d4]. */
+    CHECK(v9x_vi_vintrp(V9X_VI_VINTRP_MOV_F32, 1ul, V9X_VI_VINTRP_SRC_P0,
+                        0ul, 0ul) == 0xd4060002ul);
     /* gfx8_asm_sop1.s: s_mov_b32 m0, s1 [01 00 fc be]; gfx8_asm_sopp.s:
      * s_nop 0x3141 [41 31 80 bf]. */
     CHECK(v9x_vi_s_mov_m0(1ul) == 0xbefc0001ul);
@@ -1862,6 +1865,10 @@ static void test_tl_viewport(void)
         at = find_context_last(buffer, stream.count, 0xa094ul);
         CHECK(at != 0ul && buffer[at] == (0x80000000ul | 10ul | (20ul << 16)) &&
               buffer[at + 1ul] == (650ul | (500ul << 16)));
+        /* PA_SC_MODE_CNTL_0 VPORT_SCISSOR_ENABLE (bit 1): the clear
+         * state's 0 leaves that rectangle unread. */
+        at = find_context_last(buffer, stream.count, 0xa292ul);
+        CHECK(at != 0ul && buffer[at] == 0x00000002ul);
         at = find_context_last(buffer, stream.count, 0xa0b4ul);
         CHECK(at != 0ul && tl_near(buffer[at], 0.25f) &&
               tl_near(buffer[at + 1ul], 0.75f));

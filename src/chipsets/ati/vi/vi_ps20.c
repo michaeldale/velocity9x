@@ -2915,13 +2915,22 @@ static v9x_u32 v9x_vi_ps20_param_vgpr(v9x_u32 p)
     return V9X_VI_PS20_R_COLOR + 4ul * (p - V9X_VI_PS20_PARAM_COLOR);
 }
 
-/* p1 and p2 of parameter attr's first channels into VGPRs from vdst. */
+/* Parameter attr's first channels into VGPRs from vdst: p1 and p2, but the
+ * first `flat` channels as the first vertex left them. SPI's FLAT_SHADE
+ * alone changes nothing p1 and p2 give (measured on the Carrizo). */
 static void v9x_vi_ps20_interp(V9X_VI_PS20_GEN *gen, v9x_u32 vdst,
-                               v9x_u32 attr, v9x_u32 channels)
+                               v9x_u32 attr, v9x_u32 channels, v9x_u32 flat)
 {
     v9x_u32 c;
 
     for (c = 0ul; c < channels; ++c) {
+        if (c < flat) {
+            v9x_vi_ps20_put1(gen, v9x_vi_vintrp(V9X_VI_VINTRP_MOV_F32,
+                                                vdst + c,
+                                                V9X_VI_VINTRP_SRC_P0, attr,
+                                                c));
+            continue;
+        }
         v9x_vi_ps20_put1(gen, v9x_vi_vintrp(V9X_VI_VINTRP_P1_F32, vdst + c,
                                             0ul, attr, c));
         v9x_vi_ps20_put1(gen, v9x_vi_vintrp(V9X_VI_VINTRP_P2_F32, vdst + c,
@@ -3702,7 +3711,12 @@ v9x_status v9x_vi_ps20_build(v9x_u32 *words, v9x_u32 capacity,
     for (i = 0ul; i < V9X_VI_PS20_PARAMS; ++i) {
         if ((params & (1ul << i)) != 0ul) {
             v9x_vi_ps20_interp(&gen, v9x_vi_ps20_param_vgpr(i), i,
-                               i == V9X_VI_PS20_PARAM_FOG ? 1ul : 4ul);
+                               i == V9X_VI_PS20_PARAM_FOG ? 1ul : 4ul,
+                               desc->flat == 0ul ||
+                                       i >= V9X_VI_PS20_PARAM_TEXTURE
+                                   ? 0ul
+                                   : i == V9X_VI_PS20_PARAM_COLOR ? 4ul
+                                                                  : 3ul);
         }
     }
     v9x_vi_ps20_put1(&gen, v9x_vi_s_waitcnt(V9X_VI_WAITCNT_ALL));

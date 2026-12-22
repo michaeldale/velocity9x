@@ -62,6 +62,11 @@
 #define V9X_VI_VOP2_ADDC_U32    0x1cul
 #define V9X_VI_VINTRP_P1_F32    0ul
 #define V9X_VI_VINTRP_P2_F32    1ul
+/* The parameter as a vertex left it, no interpolation; vsrc names which:
+ * P10 0, P20 1, P0 2, P0 the first vertex's (SIISelLowering's INTERP_MOV,
+ * vintrp.s). */
+#define V9X_VI_VINTRP_MOV_F32   2ul
+#define V9X_VI_VINTRP_SRC_P0    2ul
 #define V9X_VI_VOP2_CNDMASK_B32 0x00ul
 #define V9X_VI_VOP2_LSHLREV_B32 0x12ul
 #define V9X_VI_VOP2_AND_B32     0x13ul

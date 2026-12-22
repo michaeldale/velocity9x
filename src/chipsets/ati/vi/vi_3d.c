@@ -108,6 +108,11 @@
 /* PA_CL_VPORT_XSCALE, the first of viewport 0's six (radeonsi's order:
  * XSCALE, XOFFSET, YSCALE, YOFFSET, ZSCALE, ZOFFSET). */
 #define VI_PA_CL_VPORT_XSCALE       0xa10ful
+/* PA_SC_MODE_CNTL_0 (gfx_6_0_d.h; the same place in clearstate_ci.h and
+ * _vi.h) VPORT_SCISSOR_ENABLE, bit 1. The clear state's 0 leaves
+ * PA_SC_VPORT_SCISSOR_0 unread. */
+#define VI_PA_SC_MODE_CNTL_0        0xa292ul
+#define VI_SC_MODE_VPORT_SCISSOR    0x00000002ul
 /* The largest pixel coordinate a guard band may reach: the caps'
  * coordinate_limit (d3d_vi.c), as the pixels-times-W mode uses. */
 #define VI_GB_LIMIT                 8192.0f
@@ -1876,6 +1881,10 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
         values[1] = draw->vport_rect[2] | (draw->vport_rect[3] << 16);
         v9x_vi_pm4_set_context(stream, VI_PA_SC_VPORT_SCISSOR_0_TL, values,
                                2ul);
+        /* Left on after: every other draw's common state makes that
+         * rectangle the whole target. */
+        v9x_vi_context1(stream, VI_PA_SC_MODE_CNTL_0,
+                        VI_SC_MODE_VPORT_SCISSOR);
         v9x_vi_pm4_set_context(stream, VI_PA_SC_VPORT_ZMIN_0, draw->vport_z,
                                2ul);
     } else if (draw->clip_space != 0ul) {

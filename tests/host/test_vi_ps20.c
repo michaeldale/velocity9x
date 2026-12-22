@@ -687,6 +687,29 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count,
     desc.max1x = as_bits(MAX1X);
     desc.projected = stages14.projected;
     desc.gfx9 = gfx9_on;
+    /* Flat: only which vertex the colours come from changes, seven
+     * v_interp_movs from P0 for v0 and v1.rgb in place of p1 p2 pairs.
+     * The model gives an input its value either way. */
+    desc.flat = 0ul;
+    if (v9x_vi_ps20_build(program_words, PROGRAM_DWORDS, &program, &desc,
+                          &info) == V9X_STATUS_OK) {
+        v9x_u32 smooth = info.words;
+        v9x_u32 movs = 0ul;
+        v9x_u32 want = ((info.params & 1ul) != 0ul ? 4ul : 0ul) +
+                       ((info.params & 2ul) != 0ul ? 3ul : 0ul);
+
+        desc.flat = 1ul;
+        CHECK(v9x_vi_ps20_build(program_words, PROGRAM_DWORDS, &program,
+                                &desc, &info) == V9X_STATUS_OK);
+        for (c = 0ul; c < info.words; ++c) {
+            /* VINTRP, op 2, P0, attribute 0 or 1. */
+            if ((program_words[c] & 0xfc03f8fful) == 0xd4020002ul) {
+                ++movs;
+            }
+        }
+        CHECK(movs == want && info.words == smooth - want);
+        desc.flat = 0ul;
+    }
     status = v9x_vi_ps20_build(program_words, PROGRAM_DWORDS, &program,
                                &desc, &info);
     if (status != V9X_STATUS_OK) {
@@ -950,6 +973,7 @@ static void refused(const char *name, const v9x_u32 *tokens, v9x_u32 count,
     desc.max1x = 0ul;
     desc.projected = 0ul;
     desc.gfx9 = gfx9_on;
+    desc.flat = 0ul;
     got = v9x_vi_ps20_build(program_words, PROGRAM_DWORDS, &program, &desc,
                             &info);
     if (got != status) {

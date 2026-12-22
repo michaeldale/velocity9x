@@ -185,6 +185,11 @@ struct v9x_vi_ps20_desc {
      * v_movrels_b32, which GFX9 does not have (vi_shader.h). Every other
      * word is the same: docs/decisions/2026-12-19-gfx9-shader-words.md. */
     v9x_u32 gfx9;
+    /* Direct3D's flat shading, for a vertex shader on the chip: v0, and
+     * v1's red, green and blue, as the triangle's first vertex left them.
+     * v1's alpha is interpolated still. The draw sets flat_params
+     * (vi_3d.h) too, without which P0 need not be the first vertex. */
+    v9x_u32 flat;
 };
 
 /* What a built program needs from the draw beside its code. */
