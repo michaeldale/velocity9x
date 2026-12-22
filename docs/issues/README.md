@@ -4,6 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2026-12-23 Cezanne (GitHub issue 27): GTA San Andreas characters drawn without textures on main cfcc24a2, a regression since e6981c5f; GCN's hardware vertex processing claim suspected, not measured; settle before 1.11.0](2026-12-23-cezanne-gta-sa-characters-untextured.md)
 - [2026-12-23 GMA 950, DirectX 8: a pre-transformed triangle reaching past 4096 pixels is not drawn (dispbench DB3D8 GuardBand); by reading, the list builder drops it where the DirectX 9 path cuts it; there before the flat-shading change](2026-12-23-gen3-dx8-drops-triangles-past-the-limit.md)
 - [2026-12-22 GMA 950: large white areas in 3DMark03's Game Tests 2 and 3, with DirectX 9 draws from the CPU's vertices and from the vertex buffer alike; cause unknown](2026-12-22-gen3-3dmark03-white-areas.md)
 - [2026-12-22 An indexed draw an engine takes whole was not cut to a viewport or scissor smaller than the target (every engine with `draw_indexed`); found by reading, fixed in the core by sending such calls to the list path, not measured on any machine](2026-12-22-indexed-draws-ignore-a-small-viewport.md)
