@@ -117,3 +117,44 @@ and back buffers take 6 MiB of the 6.1 MiB stolen heap. This is the
 32 bpp limit noted in the GMA 3150 record, not this defect. Placing render
 targets in the pool would be a design change, not made here. 16 bpp was
 not run.
+
+## With render-target textures in the pool (`45829815`, 2026-12-22)
+
+That design change was planned and built
+([plan](../plans/gen3-render-targets-in-the-pool.md)), and passed V9XD9
+PoolRT9 on the netbook
+([record](../decisions/2026-12-22-gen3-render-target-in-the-pool-netbook.md)).
+It was installed here by WININIT, with DRV, VxD and HAL hash-matched; one
+agent reboot, boot 14, pool `Result=mapped`. The owner had hit the
+render-target error again on 5961f989 just before.
+
+3DMark 2001 SE with the owner's settings (1024x768x32, Z24, double buffer,
+all 17 tests), run by the agent: **268 3DMarks**, finished at 14:38. Every
+test produced a number (`3dmark2001se-45829815-results*.png`):
+
+| Test | Result |
+|---|---|
+| Car Chase low / high | 4.7 / 2.0 fps |
+| Dragothic low / high | 5.1 / 2.7 fps |
+| Lobby low / high | 3.2 / 1.4 fps |
+| Nature | 0.8 fps |
+| Fill rate single / multi | 32.4 / 52.5 MTexels/s |
+| High polygon 1 / 8 lights | 0.8 / 0.8 MTriangles/s |
+| EMBM / DOT3 | 4.6 / 1.8 fps |
+| Vertex shader / pixel shader / advanced PS | 4.9 / 7.6 / 1.6 fps |
+| Point sprites | 0.4 MSprites/s |
+
+The driver's counters after the run (`V9XSNA7-45829815-after-3dmark2001.INI`):
+
+- `TargetPoolPlaced=323`, `TargetPoolRefused=0`, `TargetPoolBound=1259`;
+  346 `target-in-pool` lines in V9XD7.LOG.
+- The Z buffer went to the pool too (`depth-in-pool 00800000`).
+- `I9xxDrawsSubmitted=879933`, `I9xxDrawsRefused=89`.
+- `Dp2Clear2Refused=28`, `D3dTextureRefusedBounds=16`,
+  `DrawsIntoPresented=458`.
+
+These numbers are recorded, not compared. The refusals are not traced.
+No frame was grabbed or looked at, so whether the render-to-texture
+effects draw right is not shown. 3DMark's score window says "Not enough
+tests run for a 3DMark score" in a hidden static, which belongs to its
+own layout; the 268 is shown.

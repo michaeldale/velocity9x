@@ -42,7 +42,14 @@ pool. The stages:
 boot 486, no hang;
 [record](../decisions/2026-12-22-gen3-render-target-in-the-pool-netbook.md)).
 Stages 2 and 3 never reach the driver, because nothing flushes the
-runtime's buffer before release; stage 4 is the test. Still owed from
+runtime's buffer before release; stage 4 is the test.
+
+**Phase 4: Tom's GMA 900 runs 3DMark 2001 SE at 1024x768x32 to a score**
+(268, every test a number, 323 targets in the pool, none refused;
+2026-12-22,
+[record](../issues/2026-12-22-gma900-pool-refused-after-warm-restart.md)).
+Picture correctness is not checked, and 89 refused draws and 28 refused
+clears are not traced. Still owed from
 phase 3: 3DMark 2001 SE at 1024 x 576 x 32 and 3DMark03 on the netbook,
 and PoolRT9 joining the default V9XD9 run.
 
