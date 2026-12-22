@@ -28,7 +28,7 @@
  * what is added to a new vertex's x and y, as the copy of the others was.
  * z_clip: cut to 0 <= z <= 1. band: a triangle with x and y in +/-band that
  * spans less than band either way is drawn as it is; any other is cut to
- * +/-band / 2, which must hold the whole target. */
+ * +/-edge, which must hold the whole target and be no more than band. */
 typedef struct v9x_d3d_cut {
     const v9x_u8 *vertices;
     v9x_u32 vertex_count;
@@ -39,6 +39,7 @@ typedef struct v9x_d3d_cut {
     float centre;
     int z_clip;
     float band;
+    float edge;
 } V9X_D3D_CUT;
 
 /* A triangle through six planes has nine corners at most: that many new

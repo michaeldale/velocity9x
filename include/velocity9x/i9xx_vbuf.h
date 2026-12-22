@@ -42,15 +42,19 @@ v9x_status v9x_i9xx_build_vertex_buffer(v9x_u32 address,
 v9x_status v9x_i9xx_build_sequential(v9x_u32 first, v9x_u32 count,
                                      v9x_u32 *stream, v9x_u32 capacity,
                                      v9x_u32 *written);
+/* What a draw's indices, or its vertices in order, make. */
+#define V9X_I9XX_VBUF_LIST  ((v9x_u32)0ul)
+#define V9X_I9XX_VBUF_STRIP ((v9x_u32)1ul)
+#define V9X_I9XX_VBUF_FAN   ((v9x_u32)2ul)
+
 /*
- * count indices as a triangle list, less rebase each. With strip nonzero
- * the indices are a strip and count is still three a triangle: triangle
- * first_triangle on, unrolled, the odd ones turned back as the core's own
- * unroll does. A list starts at triangle first_triangle likewise.
+ * Triangles first_triangle on as an indexed triangle list, each index less
+ * rebase. A strip or a fan is unrolled, a strip's odd triangles turned back
+ * as the core's own unroll does. indices null: the vertices in order, 0 on.
  */
 v9x_status v9x_i9xx_build_indexed(const v9x_u16 *indices,
                                   v9x_u32 first_triangle, v9x_u32 triangles,
-                                  int strip, v9x_u32 rebase,
+                                  v9x_u32 form, v9x_u32 rebase,
                                   v9x_u32 *stream, v9x_u32 capacity,
                                   v9x_u32 *written);
 /*
@@ -93,6 +97,50 @@ v9x_u32 v9x_i9xx_copy_dwords(const struct v9x_i9xx_copy *copy);
 v9x_u16 v9x_i9xx_copy_vertices(struct v9x_i9xx_copy *copy,
                                const v9x_u32 *source, v9x_u32 count,
                                volatile v9x_u32 *target);
+
+/*
+ * The copy for a draw under a DirectX 9 pixel shader: vertices as the
+ * runtime laid them out, described by the core's plan (d3d_vp.h,
+ * V9X_VP_WIDE9_PLAN), into the one order Gen3 reads - x y z rhw, diffuse,
+ * specular, then `sets` sets of four floats. What the plan does not load,
+ * and the floats an element is short of, take the wide vertex's defaults
+ * (v9x_d3d_ps9_wide_vertex).
+ */
+struct v9x_i9xx_shader_copy {
+    struct v9x_i9xx_band band;  /* where x and y may be */
+    float centre;               /* added to x and y */
+    v9x_u32 loaded;             /* the plan's: bit q, quad q is there */
+    const v9x_u32 *offset;      /* its bytes into a vertex */
+    const v9x_u32 *type;        /* its D3DDECLTYPE */
+    v9x_u32 stride;             /* bytes, a multiple of four */
+    v9x_u32 sets;               /* coordinate sets out, 0 to 8 */
+    v9x_u32 fog_set;            /* the set whose x is the fog factor, or
+                                 * V9X_I9XX_COPY_NO_FOG */
+    /*
+     * Nonzero after d3d_cut.h has been over the draw, when a vertex past
+     * the band, or with cut_z past the depth range, is one no index names:
+     * it is written as a point at the origin, not stopped at, so that even
+     * an index that did name it could not reach outside.
+     */
+    v9x_u32 cut;
+    v9x_u32 cut_z;
+    /* Counted by the copy. */
+    v9x_u32 z_edged;
+    v9x_u32 uv_zeroed;
+    v9x_u32 unnamed;            /* written as the point */
+};
+#define V9X_I9XX_COPY_NO_FOG ((v9x_u32)0xfffffffful)
+/* Dwords of a vertex with that many sets. */
+#define V9X_I9XX_COPY_SHADER_DWORDS(sets) (6ul + 4ul * (sets))
+
+/* V9X_TRUE when the copy can read such a plan: the position four floats at
+ * 0, each type one to four floats or, a colour's, D3DCOLOR. */
+v9x_u16 v9x_i9xx_shader_copy_takes(const struct v9x_i9xx_shader_copy *copy);
+/* count vertices, after shader_copy_takes. V9X_I9XX_COPY_*, as
+ * v9x_i9xx_copy_vertices and under its rules. */
+v9x_u16 v9x_i9xx_copy_shader_vertices(struct v9x_i9xx_shader_copy *copy,
+                                      const v9x_u8 *source, v9x_u32 count,
+                                      volatile v9x_u32 *target);
 
 /* src\chipsets\intel\i9xx_arena.c */
 

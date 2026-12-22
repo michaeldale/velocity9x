@@ -553,21 +553,22 @@ static void test_licence(void)
 
 /*
  * For test_i9xx_ps11.c: a translated program in a whole stream, stages in
- * `units` sampled from 16x16 maps (those in `cubes` cubes), four sets,
+ * `units` sampled from 16x16 maps (those in `cubes` cubes), `sets` sets,
  * `constants` constant registers; the licence's answer.
  */
 v9x_u16 v9x_test_shader_licence(const v9x_u32 *program, v9x_u32 dwords,
-                                v9x_u32 units, v9x_u32 cubes,
+                                v9x_u32 units, v9x_u32 cubes, v9x_u32 sets,
                                 v9x_u32 constants, v9x_u32 *where)
 {
     static struct shader_case c;
     v9x_u32 values[V9X_I9XX_SHADER_CONSTANTS_MAX * 4ul];
-    float wide[3ul * V9X_I9XX_WIDE_FLOATS];
+    float wide[3ul * 48ul];
     v9x_u32 produced = 0ul;
     v9x_u32 at = 0ul;
     v9x_u32 stage;
     v9x_u32 index;
 
+    memset(wide, 0, sizeof(wide));
     memset(&c, 0, sizeof(c));
     for (stage = 0ul; stage < V9X_I9XX_SHADER_STAGES; ++stage) {
         if ((units & (1ul << stage)) != 0ul) {
@@ -584,14 +585,14 @@ v9x_u16 v9x_test_shader_licence(const v9x_u32 *program, v9x_u32 dwords,
     c.limits.kind = V9X_I9XX_SCENE_RUNTIME;
     c.shader.units = units;
     c.shader.cubes = cubes;
-    c.shader.sets = 4ul;
+    c.shader.sets = sets;
     c.shader.constants = constants;
 
     c.stream[at++] = V9X_I9XX_MI_FLUSH_READ;
     c.stream[at++] = V9X_I9XX_3DSTATE_STIPPLE;
     c.stream[at++] = V9X_I9XX_STIPPLE_OFF;
     if (v9x_i9xx_build_shader_state(TARGET, TARGET_P, TARGET_W, TARGET_H,
-                                    c.maps, units, cubes, 4ul, 0ul, 0ul, 0ul,
+                                    c.maps, units, cubes, sets, 0ul, 0ul, 0ul,
                                     0ul, 0ul, 0ul, 0ul, c.stream + at,
                                     CAPACITY - at, &produced) !=
         V9X_STATUS_OK) {
@@ -611,11 +612,12 @@ v9x_u16 v9x_test_shader_licence(const v9x_u32 *program, v9x_u32 dwords,
         c.stream[at++] = program[index];
     }
     wide_vertex(&wide[0], 10.0f, 10.0f);
-    wide_vertex(&wide[V9X_I9XX_WIDE_FLOATS], 100.0f, 10.0f);
-    wide_vertex(&wide[2ul * V9X_I9XX_WIDE_FLOATS], 10.0f, 100.0f);
-    if (v9x_i9xx_build_shader_run(wide, 1ul, 4ul, TARGET_W, TARGET_H,
-                                  c.stream + at, CAPACITY - at,
-                                  &produced) != V9X_STATUS_OK) {
+    wide_vertex(&wide[48ul], 100.0f, 10.0f);
+    wide_vertex(&wide[2ul * 48ul], 10.0f, 100.0f);
+    if (v9x_i9xx_build_shader_run_wide(wide, 48ul, 1ul, sets, TARGET_W,
+                                       TARGET_H, c.stream + at,
+                                       CAPACITY - at, &produced) !=
+        V9X_STATUS_OK) {
         return 0xffffu;
     }
     at += produced;

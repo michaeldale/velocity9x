@@ -131,6 +131,7 @@ static void compare(v9x_u32 primitive, const v9x_u16 *indices,
     cut.centre = centre;
     cut.z_clip = 1;
     cut.band = 8192.0f;
+    cut.edge = 4096.0f;
     CHECK(v9x_d3d_cut_measure(&cut, inside, crossing) == V9X_TRUE);
     memset(list, 0x5a, sizeof(list));
     CHECK(v9x_d3d_cut_build(&cut,
@@ -275,6 +276,7 @@ static void plain(V9X_D3D_CUT *cut, V9X_VP_WIDE9_PLAN *plan,
     cut->plan = plan;
     cut->z_clip = z_clip;
     cut->band = 8192.0f;
+    cut->edge = 4096.0f;
 }
 
 static int build(const V9X_D3D_CUT *cut, v9x_u32 *made, v9x_u32 *listed)
@@ -285,8 +287,9 @@ static int build(const V9X_D3D_CUT *cut, v9x_u32 *made, v9x_u32 *listed)
 }
 
 /* The band: against v9x_r3d_clip_wide_floats, which cuts to a rectangle.
- * No depth cut, so z is left alone wherever it is. */
-static void test_band(void)
+ * No depth cut, so z is left alone wherever it is. Haswell's band and edge,
+ * and Gen3's, whose edge is its band. */
+static void test_band(float band, float edge)
 {
     static float tri[3u * WIDE];
     static float scratch[2u * V9X_R3D_CLIP_MAX_VERTICES * WIDE];
@@ -304,22 +307,24 @@ static void test_band(void)
     v9x_u32 i;
     int count;
 
-    rect.left = rect.top = -4096.0f;
-    rect.right = rect.bottom = 4096.0f;
+    rect.left = rect.top = -edge;
+    rect.right = rect.bottom = edge;
     for (round = 0ul; round < 400ul; ++round) {
         fill(-0.5f, 1.5f);
         memset(tri, 0, sizeof(tri));
         for (k = 0ul; k < 3ul; ++k) {
             float *v = vertices + k * DWORDS;
 
-            v[0] = random_float(-20000.0f, 20000.0f);
-            v[1] = random_float(-20000.0f, 20000.0f);
+            v[0] = random_float(-5.0f * edge, 5.0f * edge);
+            v[1] = random_float(-5.0f * edge, 5.0f * edge);
             for (i = 0ul; i < 4ul; ++i) {
                 tri[k * WIDE + i] = v[i];
                 tri[k * WIDE + 4ul + i] = v[7ul + i];
             }
         }
         plain(&cut, &plan, 3ul, 0);
+        cut.band = band;
+        cut.edge = edge;
         CHECK(v9x_d3d_cut_measure(&cut, &inside, &crossing) == V9X_TRUE);
         CHECK(build(&cut, &made, &listed));
         count = v9x_r3d_clip_wide_floats(tri, WIDE, 1.0e9f, &rect, scratch,
@@ -338,8 +343,8 @@ static void test_band(void)
         for (k = 0ul; k < made; ++k) {
             const float *got = vertices + (3ul + k) * DWORDS;
 
-            CHECK(got[0] >= -4096.0f && got[0] <= 4096.0f);
-            CHECK(got[1] >= -4096.0f && got[1] <= 4096.0f);
+            CHECK(got[0] >= -edge && got[0] <= edge);
+            CHECK(got[1] >= -edge && got[1] <= edge);
             for (i = 0ul; i < 4ul; ++i) {
                 CHECK(near_to(got[i], result[k * WIDE + i],
                               i < 2ul ? 0.01f : 0.0001f));
@@ -557,7 +562,8 @@ unsigned int v9x_run_d3d_cut_tests(void)
 {
     failures = 0u;
     test_against_the_wide_path();
-    test_band();
+    test_band(8192.0f, 4096.0f);
+    test_band(1024.0f, 1024.0f);
     test_behind_the_eye();
     test_refusals();
     if (failures == 0u) {

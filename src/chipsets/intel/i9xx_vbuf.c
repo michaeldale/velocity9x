@@ -65,7 +65,7 @@ v9x_status v9x_i9xx_build_sequential(v9x_u32 first, v9x_u32 count,
 
 v9x_status v9x_i9xx_build_indexed(const v9x_u16 *indices,
                                   v9x_u32 first_triangle, v9x_u32 triangles,
-                                  int strip, v9x_u32 rebase,
+                                  v9x_u32 form, v9x_u32 rebase,
                                   v9x_u32 *stream, v9x_u32 capacity,
                                   v9x_u32 *written)
 {
@@ -78,8 +78,18 @@ v9x_status v9x_i9xx_build_indexed(const v9x_u16 *indices,
         return V9X_STATUS_INVALID_ARGUMENT;
     }
     *written = 0ul;
-    if (stream == 0 || indices == 0 || triangles == 0ul ||
+    if (stream == 0 || triangles == 0ul || form > V9X_I9XX_VBUF_FAN ||
         triangles > V9X_I9XX_VBUF_COUNT_MAX / 3ul) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    /* With no indices a corner is its own number, which must fit 16 bits;
+     * the last triangle's last corner is the highest. */
+    if (indices == 0 &&
+        (first_triangle > V9X_I9XX_VBUF_VERTICES_MAX ||
+         (form == V9X_I9XX_VBUF_LIST
+              ? (first_triangle + triangles) * 3ul
+              : first_triangle + triangles + 2ul) >
+             V9X_I9XX_VBUF_VERTICES_MAX)) {
         return V9X_STATUS_INVALID_ARGUMENT;
     }
     count = triangles * 3ul;
@@ -91,19 +101,28 @@ v9x_status v9x_i9xx_build_indexed(const v9x_u16 *indices,
         v9x_u32 at = first_triangle + triangle;
         v9x_u32 named[3];
 
-        if (strip) {
+        if (form == V9X_I9XX_VBUF_STRIP) {
             /* The odd triangle's first two swapped, as the core's own
              * unroll (v9x_d3d_draw_one_indexed_primitive): one winding for
              * the whole strip, which the chip's cull reads. */
             v9x_u32 odd = at & 1ul;
 
-            named[0] = indices[at + odd];
-            named[1] = indices[at + 1ul - odd];
-            named[2] = indices[at + 2ul];
+            named[0] = at + odd;
+            named[1] = at + 1ul - odd;
+            named[2] = at + 2ul;
+        } else if (form == V9X_I9XX_VBUF_FAN) {
+            named[0] = 0ul;
+            named[1] = at + 1ul;
+            named[2] = at + 2ul;
         } else {
-            named[0] = indices[at * 3ul];
-            named[1] = indices[at * 3ul + 1ul];
-            named[2] = indices[at * 3ul + 2ul];
+            named[0] = at * 3ul;
+            named[1] = at * 3ul + 1ul;
+            named[2] = at * 3ul + 2ul;
+        }
+        if (indices != 0) {
+            named[0] = indices[named[0]];
+            named[1] = indices[named[1]];
+            named[2] = indices[named[2]];
         }
         for (corner = 0ul; corner < 3ul; ++corner) {
             if (named[corner] < rebase) {
@@ -255,6 +274,219 @@ v9x_u16 v9x_i9xx_copy_vertices(struct v9x_i9xx_copy *copy,
             pairs += 2;
         }
         source += V9X_I9XX_VBUF_SOURCE_DWORDS;
+    }
+    return V9X_I9XX_COPY_OK;
+}
+
+/* The plan's quads and types (d3d_vp.h: V9X_VP_WIDE9_*, V9X_VP_TYPE_*). */
+#define V9X_I9XX_VBUF_QUADS     12ul
+#define V9X_I9XX_VBUF_QUAD_POS  0ul
+#define V9X_I9XX_VBUF_QUAD_DIFF 1ul
+#define V9X_I9XX_VBUF_QUAD_SPEC 2ul
+#define V9X_I9XX_VBUF_QUAD_T0   3ul
+#define V9X_I9XX_VBUF_QUAD_FOG  11ul
+#define V9X_I9XX_VBUF_FLOAT4    3ul
+#define V9X_I9XX_VBUF_D3DCOLOR  4ul
+#define V9X_I9XX_VBUF_SETS_MAX  8ul
+
+typedef union v9x_i9xx_vbuf_float {
+    v9x_u32 bits;
+    float value;
+} V9X_I9XX_VBUF_FLOAT;
+
+/*
+ * A colour channel's float as a byte: [0, 1] to 0-255, rounded, NaN 0, as
+ * the inline run's v9x_i9xx_shader_byte. Compared by bits, which order
+ * NaN; and rounded by adding 1.5 * 2^23, after which the low bits of the
+ * stored float are the whole number: a cast would pull in a runtime the
+ * HAL does not link.
+ */
+static v9x_u32 v9x_i9xx_vbuf_byte(v9x_u32 bits)
+{
+    V9X_I9XX_VBUF_FLOAT whole;
+
+    if (bits == 0ul || bits > V9X_I9XX_VBUF_INFINITY) {
+        return 0ul;
+    }
+    if (bits >= V9X_I9XX_VBUF_ONE) {
+        return 255ul;
+    }
+    whole.bits = bits;
+    whole.value = whole.value * 255.0f + 12582912.0f;
+    return whole.bits & 0xfful;
+}
+
+/* A colour element as the vertex's ARGB dword; a missing float is 0, or 1
+ * for alpha. */
+static v9x_u32 v9x_i9xx_vbuf_colour(const v9x_u32 *from, v9x_u32 type)
+{
+    if (type == V9X_I9XX_VBUF_D3DCOLOR) {
+        return from[0];
+    }
+    return (v9x_i9xx_vbuf_byte(type >= 3ul ? from[3]
+                                           : V9X_I9XX_VBUF_ONE) << 24) |
+           (v9x_i9xx_vbuf_byte(from[0]) << 16) |
+           ((type >= 1ul ? v9x_i9xx_vbuf_byte(from[1]) : 0ul) << 8) |
+           (type >= 2ul ? v9x_i9xx_vbuf_byte(from[2]) : 0ul);
+}
+
+v9x_u16 v9x_i9xx_shader_copy_takes(const struct v9x_i9xx_shader_copy *copy)
+{
+    v9x_u32 quad;
+
+    if (copy->stride < 16ul || (copy->stride & 3ul) != 0ul ||
+        copy->sets > V9X_I9XX_VBUF_SETS_MAX ||
+        (copy->fog_set != V9X_I9XX_COPY_NO_FOG &&
+         copy->fog_set >= copy->sets) ||
+        (copy->loaded & 1ul) == 0ul ||
+        copy->offset[V9X_I9XX_VBUF_QUAD_POS] != 0ul ||
+        copy->type[V9X_I9XX_VBUF_QUAD_POS] != V9X_I9XX_VBUF_FLOAT4) {
+        return V9X_FALSE;
+    }
+    for (quad = 1ul; quad < V9X_I9XX_VBUF_QUADS; ++quad) {
+        v9x_u32 type = copy->type[quad];
+        v9x_u32 bytes;
+
+        if ((copy->loaded & (1ul << quad)) == 0ul) {
+            continue;
+        }
+        if (type == V9X_I9XX_VBUF_D3DCOLOR) {
+            if (quad != V9X_I9XX_VBUF_QUAD_DIFF &&
+                quad != V9X_I9XX_VBUF_QUAD_SPEC) {
+                return V9X_FALSE;
+            }
+            bytes = 4ul;
+        } else if (type <= V9X_I9XX_VBUF_FLOAT4) {
+            bytes = 4ul * (type + 1ul);
+        } else {
+            return V9X_FALSE;
+        }
+        if ((copy->offset[quad] & 3ul) != 0ul ||
+            copy->offset[quad] > copy->stride ||
+            bytes > copy->stride - copy->offset[quad]) {
+            return V9X_FALSE;
+        }
+    }
+    return V9X_TRUE;
+}
+
+/* The fog factor's bits: its own element, else the specular's alpha, else
+ * 1; not finite, 0. */
+static v9x_u32 v9x_i9xx_vbuf_fog(const struct v9x_i9xx_shader_copy *copy,
+                                 const v9x_u8 *source)
+{
+    V9X_I9XX_VBUF_FLOAT fog;
+    v9x_u32 type = copy->type[V9X_I9XX_VBUF_QUAD_SPEC];
+
+    fog.bits = V9X_I9XX_VBUF_ONE;
+    if ((copy->loaded & (1ul << V9X_I9XX_VBUF_QUAD_FOG)) != 0ul) {
+        fog.bits = *(const v9x_u32 *)(source +
+                                      copy->offset[V9X_I9XX_VBUF_QUAD_FOG]);
+    } else if ((copy->loaded & (1ul << V9X_I9XX_VBUF_QUAD_SPEC)) != 0ul) {
+        const v9x_u32 *from = (const v9x_u32 *)(
+            source + copy->offset[V9X_I9XX_VBUF_QUAD_SPEC]);
+
+        if (type == V9X_I9XX_VBUF_D3DCOLOR) {
+            fog.value = (float)(from[0] >> 24) / 255.0f;
+        } else if (type == V9X_I9XX_VBUF_FLOAT4) {
+            fog.bits = from[3];
+        }
+    }
+    return V9X_I9XX_VBUF_NOT_FINITE(fog.bits) ? 0ul : fog.bits;
+}
+
+v9x_u16 v9x_i9xx_copy_shader_vertices(struct v9x_i9xx_shader_copy *copy,
+                                      const v9x_u8 *source, v9x_u32 count,
+                                      volatile v9x_u32 *target)
+{
+    const v9x_u32 right = copy->band.right_bits;
+    const v9x_u32 bottom = copy->band.bottom_bits;
+    const v9x_u32 lower = copy->band.band_bits;
+    const v9x_u32 sets = copy->sets;
+
+    for (; count != 0ul; --count, source += copy->stride) {
+        const v9x_u32 *position = (const v9x_u32 *)source;
+        v9x_u32 x = v9x_i9xx_vbuf_moved(position[0], copy->centre);
+        v9x_u32 y = v9x_i9xx_vbuf_moved(position[1], copy->centre);
+        v9x_u32 z = position[2];
+        v9x_u32 rhw = position[3];
+        v9x_u32 set;
+        v9x_u32 k;
+        int named = 1;
+
+        if (V9X_I9XX_VBUF_OUTSIDE(x, right, lower) ||
+            V9X_I9XX_VBUF_OUTSIDE(y, bottom, lower)) {
+            if (copy->cut == 0ul) {
+                return V9X_I9XX_COPY_BAND;
+            }
+            named = 0;
+        } else if (z > V9X_I9XX_VBUF_ONE) {
+            z = v9x_i9xx_float_depth_edge(z);
+            if (z <= V9X_I9XX_VBUF_ONE) {
+                ++copy->z_edged;
+            } else if (copy->cut == 0ul || copy->cut_z == 0ul) {
+                return V9X_I9XX_COPY_Z;
+            } else {
+                named = 0;
+            }
+        }
+        if (!named) {
+            *target++ = 0ul;
+            *target++ = 0ul;
+            *target++ = 0ul;
+            *target++ = V9X_I9XX_VBUF_ONE;
+            for (k = 2ul + 4ul * sets; k != 0ul; --k) {
+                *target++ = 0ul;
+            }
+            ++copy->unnamed;
+            continue;
+        }
+        if (rhw - 1ul >= V9X_I9XX_VBUF_INFINITY - 1ul) {
+            return V9X_I9XX_COPY_RHW;
+        }
+
+        /* Ascending, one write each: the arena is write-combined. */
+        *target++ = x;
+        *target++ = y;
+        *target++ = z;
+        *target++ = rhw;
+        *target++ = (copy->loaded & (1ul << V9X_I9XX_VBUF_QUAD_DIFF)) != 0ul
+            ? v9x_i9xx_vbuf_colour(
+                  (const v9x_u32 *)(source +
+                                    copy->offset[V9X_I9XX_VBUF_QUAD_DIFF]),
+                  copy->type[V9X_I9XX_VBUF_QUAD_DIFF])
+            : 0xfffffffful;
+        *target++ = (copy->loaded & (1ul << V9X_I9XX_VBUF_QUAD_SPEC)) != 0ul
+            ? v9x_i9xx_vbuf_colour(
+                  (const v9x_u32 *)(source +
+                                    copy->offset[V9X_I9XX_VBUF_QUAD_SPEC]),
+                  copy->type[V9X_I9XX_VBUF_QUAD_SPEC])
+            : 0xff000000ul;
+        for (set = 0ul; set < sets; ++set) {
+            v9x_u32 quad = V9X_I9XX_VBUF_QUAD_T0 + set;
+            v9x_u32 have = (copy->loaded & (1ul << quad)) != 0ul
+                               ? copy->type[quad] + 1ul : 0ul;
+            const v9x_u32 *from = (const v9x_u32 *)(source +
+                                                    copy->offset[quad]);
+
+            if (set == copy->fog_set) {
+                *target++ = v9x_i9xx_vbuf_fog(copy, source);
+                *target++ = 0ul;
+                *target++ = 0ul;
+                *target++ = V9X_I9XX_VBUF_ONE;
+                continue;
+            }
+            for (k = 0ul; k < 4ul; ++k) {
+                v9x_u32 value = k < have ? from[k]
+                              : (k == 3ul ? V9X_I9XX_VBUF_ONE : 0ul);
+
+                if (V9X_I9XX_VBUF_NOT_FINITE(value)) {
+                    value = 0ul;
+                    ++copy->uv_zeroed;
+                }
+                *target++ = value;
+            }
+        }
     }
     return V9X_I9XX_COPY_OK;
 }

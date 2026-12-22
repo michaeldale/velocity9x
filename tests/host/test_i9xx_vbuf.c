@@ -457,6 +457,414 @@ static void test_copy(void)
     }
 }
 
+/* Strips and fans, with indices and without: every triangle against the
+ * winding the core's walker gives it. */
+static void test_forms(void)
+{
+    static const v9x_u16 named[8] = { 40u, 7u, 21u, 3u, 90u, 55u, 12u, 60u };
+    v9x_u32 stream[32];
+    v9x_u32 written = 0ul;
+    v9x_u32 form;
+    v9x_u32 indexed;
+    v9x_u32 first;
+    v9x_u32 n;
+    v9x_u32 k;
+
+    for (form = V9X_I9XX_VBUF_STRIP; form <= V9X_I9XX_VBUF_FAN; ++form) {
+        for (indexed = 0ul; indexed < 2ul; ++indexed) {
+            for (first = 0ul; first < 3ul; ++first) {
+                v9x_u32 rebase = indexed != 0ul ? 3ul : 0ul;
+
+                CHECK(v9x_i9xx_build_indexed(indexed != 0ul ? named : 0,
+                                             first, 4ul, form, rebase,
+                                             stream, 32ul, &written) ==
+                      V9X_STATUS_OK);
+                CHECK(written == 7ul && stream[0] == (0x7f820000ul | 12ul));
+                for (n = 0ul; n < 4ul; ++n) {
+                    v9x_u32 at = first + n;
+                    v9x_u32 want[3];
+
+                    want[0] = form == V9X_I9XX_VBUF_FAN ? 0ul
+                            : (at & 1ul) != 0ul ? at + 1ul : at;
+                    want[1] = form == V9X_I9XX_VBUF_FAN ? at + 1ul
+                            : (at & 1ul) != 0ul ? at : at + 1ul;
+                    want[2] = at + 2ul;
+                    for (k = 0ul; k < 3ul; ++k) {
+                        v9x_u32 corner = 3ul * n + k;
+                        v9x_u32 got = (stream[1ul + corner / 2ul] >>
+                                       ((corner & 1ul) * 16ul)) & 0xfffful;
+
+                        CHECK(got == (indexed != 0ul
+                                          ? named[want[k]] - rebase
+                                          : want[k]));
+                    }
+                }
+            }
+        }
+    }
+    /* A list in order; the last corner 16 bits name, and one past it. */
+    CHECK(v9x_i9xx_build_indexed(0, 1ul, 1ul, V9X_I9XX_VBUF_LIST, 0ul, stream,
+                                 32ul, &written) == V9X_STATUS_OK);
+    CHECK(stream[1] == 0x00040003ul && stream[2] == 5ul);
+    CHECK(v9x_i9xx_build_indexed(0, 65533ul, 1ul, V9X_I9XX_VBUF_FAN, 0ul,
+                                 stream, 32ul, &written) == V9X_STATUS_OK);
+    CHECK(v9x_i9xx_build_indexed(0, 65534ul, 1ul, V9X_I9XX_VBUF_FAN, 0ul,
+                                 stream, 32ul, &written) != V9X_STATUS_OK);
+    CHECK(v9x_i9xx_build_indexed(0, 21845ul, 1ul, V9X_I9XX_VBUF_LIST, 0ul,
+                                 stream, 32ul, &written) != V9X_STATUS_OK);
+    CHECK(v9x_i9xx_build_indexed(0, 0ul, 1ul, 3ul, 0ul, stream, 32ul,
+                                 &written) != V9X_STATUS_OK);
+}
+
+/* The quads and types of the core's plan. */
+#define QUADS      12ul
+#define D3DCOLOR_T 4ul
+
+static v9x_u32 bits_of(float value)
+{
+    v9x_u32 bits;
+
+    memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+/*
+ * The re-laying copy against the inline path: the core's own wide vertex
+ * (its defaults, and its colours as floats) through the run builder gives
+ * the dwords the copy must write.
+ */
+static void test_shader_copy(void)
+{
+    static const float colours[8] = {
+        -0.25f, 0.0f, 0.1f, 0.4999f, 0.5f, 0.73f, 1.0f, 1.5f
+    };
+    struct v9x_i9xx_shader_copy copy;
+    v9x_u32 offset[QUADS];
+    v9x_u32 type[QUADS];
+    v9x_u32 source[3ul * 64ul];
+    v9x_u32 target[3ul * 38ul + 1ul];
+    v9x_u32 inline_run[1ul + 3ul * 38ul];
+    float wide[3][48];
+    v9x_u32 round;
+    v9x_u32 quad;
+    v9x_u32 v;
+    v9x_u32 k;
+    v9x_u32 written = 0ul;
+    v9x_u32 random = 7ul;
+
+    v9x_i9xx_vertex_set_band(1024ul);
+    for (round = 0ul; round < 2000ul; ++round) {
+        v9x_u32 at = 4ul;
+        v9x_u32 stride;
+        v9x_u32 sets;
+
+        memset(&copy, 0, sizeof(copy));
+        CHECK(v9x_i9xx_band_init(&copy.band, WIDTH, HEIGHT, 1024ul) ==
+              V9X_STATUS_OK);
+        copy.offset = offset;
+        copy.type = type;
+        copy.loaded = 1ul;
+        for (quad = 0ul; quad < QUADS; ++quad) {
+            offset[quad] = 0ul;
+            type[quad] = 17ul;
+            random = random * 1103515245ul + 12345ul;
+            if (quad == 0ul) {
+                type[quad] = 3ul;
+            } else if (((random >> 16) & 3ul) != 0ul) {
+                copy.loaded |= 1ul << quad;
+                type[quad] = quad == 11ul ? 0ul
+                           : (random >> 18) % (quad <= 2ul ? 5ul : 4ul);
+                offset[quad] = at * 4ul;
+                at += type[quad] == D3DCOLOR_T ? 1ul : type[quad] + 1ul;
+            }
+        }
+        stride = at + (round & 1ul);
+        copy.stride = stride * 4ul;
+        sets = (random >> 21) % 9ul;
+        copy.sets = sets;
+        copy.fog_set = sets == 0ul || (random & 0x01000000ul) != 0ul
+                           ? V9X_I9XX_COPY_NO_FOG : (random >> 25) % sets;
+        CHECK(v9x_i9xx_shader_copy_takes(&copy) == V9X_TRUE);
+
+        for (v = 0ul; v < 3ul; ++v) {
+            v9x_u32 *vertex = &source[v * stride];
+            float fog = 1.0f;
+
+            for (k = 0ul; k < 48ul; ++k) {
+                wide[v][k] = 0.0f;
+            }
+            wide[v][0] = 10.0f + 100.0f * (float)v;
+            wide[v][1] = -30.0f + 7.0f * (float)v;
+            wide[v][2] = 0.25f * (float)v;
+            wide[v][3] = 0.5f + (float)v;
+            for (k = 0ul; k < 4ul; ++k) {
+                vertex[k] = bits_of(wide[v][k]);
+                wide[v][4ul + k] = 1.0f;
+            }
+            for (quad = 2ul; quad < 11ul; ++quad) {
+                wide[v][4ul * quad + 3ul] = 1.0f;
+            }
+            for (quad = 1ul; quad < QUADS; ++quad) {
+                v9x_u32 *to = &vertex[offset[quad] / 4ul];
+
+                if ((copy.loaded & (1ul << quad)) == 0ul) {
+                    continue;
+                }
+                if (type[quad] == D3DCOLOR_T) {
+                    random = random * 1103515245ul + 12345ul;
+                    *to = random ^ (random << 13);
+                    wide[v][4ul * quad] =
+                        (float)((*to >> 16) & 0xfful) / 255.0f;
+                    wide[v][4ul * quad + 1ul] =
+                        (float)((*to >> 8) & 0xfful) / 255.0f;
+                    wide[v][4ul * quad + 2ul] = (float)(*to & 0xfful) / 255.0f;
+                    wide[v][4ul * quad + 3ul] = (float)(*to >> 24) / 255.0f;
+                    continue;
+                }
+                /* Short of floats: 0, 0 and 1 make up the rest. */
+                for (k = 0ul; k < 4ul; ++k) {
+                    float value = quad <= 2ul
+                        ? colours[(round + 3ul * v + 5ul * quad + k) & 7ul]
+                        : 0.3f * (float)k - 1.7f * (float)quad + (float)v;
+
+                    if (k <= type[quad]) {
+                        to[k] = bits_of(value);
+                        wide[v][4ul * quad + k] = value;
+                    } else {
+                        wide[v][4ul * quad + k] = k == 3ul ? 1.0f : 0.0f;
+                    }
+                }
+            }
+            /* The factor: its element, else the specular's alpha. */
+            fog = (copy.loaded & (1ul << 11)) != 0ul ? wide[v][44]
+                                                     : wide[v][11];
+            if (copy.fog_set != V9X_I9XX_COPY_NO_FOG) {
+                wide[v][12ul + 4ul * copy.fog_set] = fog;
+                wide[v][13ul + 4ul * copy.fog_set] = 0.0f;
+                wide[v][14ul + 4ul * copy.fog_set] = 0.0f;
+                wide[v][15ul + 4ul * copy.fog_set] = 1.0f;
+            }
+        }
+        CHECK(v9x_i9xx_build_shader_run_wide(&wide[0][0], 48ul, 1ul, sets,
+                                             WIDTH, HEIGHT, inline_run,
+                                             1ul + 3ul * 38ul, &written) ==
+              V9X_STATUS_OK);
+        k = 3ul * V9X_I9XX_COPY_SHADER_DWORDS(sets);
+        CHECK(written == k + 1ul);
+        target[k] = 0xeeeeeeeeul;
+        CHECK(v9x_i9xx_copy_shader_vertices(&copy, (const v9x_u8 *)source,
+                                            3ul, target) == V9X_I9XX_COPY_OK);
+        CHECK(target[k] == 0xeeeeeeeeul);
+        if (memcmp(target, inline_run + 1, k * 4ul) != 0) {
+            printf("FAIL shader copy round %lu differs from the inline run\n",
+                   (unsigned long)round);
+            ++failures;
+            break;
+        }
+    }
+    v9x_i9xx_vertex_set_band(0ul);
+}
+
+/* The rules, the points a cut leaves, and the plans it cannot read. */
+static void test_shader_copy_rules(void)
+{
+    static const struct {
+        v9x_u32 word;
+        v9x_u32 bits;
+        v9x_u16 want;           /* as it is */
+        v9x_u16 cut;            /* after a cut that saw no depth */
+        v9x_u16 cut_z;          /* after one that did */
+        v9x_u32 unnamed;        /* points, by then */
+    } rows[] = {
+        { 0u, 0x44c00000ul, V9X_I9XX_COPY_OK, V9X_I9XX_COPY_OK,
+          V9X_I9XX_COPY_OK, 0ul },
+        { 0u, 0x44c00001ul, V9X_I9XX_COPY_BAND, V9X_I9XX_COPY_OK,
+          V9X_I9XX_COPY_OK, 1ul },
+        { 1u, 0xc4800001ul, V9X_I9XX_COPY_BAND, V9X_I9XX_COPY_OK,
+          V9X_I9XX_COPY_OK, 1ul },
+        { 1u, NOT_A_NUM, V9X_I9XX_COPY_BAND, V9X_I9XX_COPY_OK,
+          V9X_I9XX_COPY_OK, 1ul },
+        { 2u, 0x3f800080ul, V9X_I9XX_COPY_OK, V9X_I9XX_COPY_OK,
+          V9X_I9XX_COPY_OK, 0ul },
+        { 2u, 0x40000000ul, V9X_I9XX_COPY_Z, V9X_I9XX_COPY_Z,
+          V9X_I9XX_COPY_OK, 1ul },
+        { 3u, 0ul, V9X_I9XX_COPY_RHW, V9X_I9XX_COPY_RHW,
+          V9X_I9XX_COPY_RHW, 0ul },
+        { 3u, INFINITE, V9X_I9XX_COPY_RHW, V9X_I9XX_COPY_RHW,
+          V9X_I9XX_COPY_RHW, 0ul }
+    };
+    struct v9x_i9xx_shader_copy copy;
+    v9x_u32 offset[QUADS];
+    v9x_u32 type[QUADS];
+    v9x_u32 source[14];
+    v9x_u32 target[20];
+    v9x_u32 n;
+    v9x_u32 k;
+
+    memset(&copy, 0, sizeof(copy));
+    memset(offset, 0, sizeof(offset));
+    memset(type, 0, sizeof(type));
+    CHECK(v9x_i9xx_band_init(&copy.band, WIDTH, HEIGHT, 1024ul) ==
+          V9X_STATUS_OK);
+    copy.offset = offset;
+    copy.type = type;
+    copy.loaded = 9ul;                  /* position and set 0 */
+    type[0] = 3ul;
+    offset[3] = 16ul;
+    type[3] = 1ul;
+    copy.stride = 28ul;
+    copy.sets = 1ul;
+    copy.fog_set = V9X_I9XX_COPY_NO_FOG;
+    CHECK(v9x_i9xx_shader_copy_takes(&copy) == V9X_TRUE);
+    memset(source, 0, sizeof(source));
+    source[0] = 0x43200000ul;
+    source[1] = 0x42f00000ul;
+    source[2] = HALF;
+    source[3] = ONE;
+    source[4] = NOT_A_NUM;
+    source[5] = 0xbf800000ul;
+    memcpy(source + 7, source, 7u * sizeof(source[0]));
+
+    for (n = 0ul; n < sizeof(rows) / sizeof(rows[0]); ++n) {
+        v9x_u32 saved = source[7ul + rows[n].word];
+
+        source[7ul + rows[n].word] = rows[n].bits;
+        copy.cut = 0ul;
+        copy.cut_z = 0ul;
+        CHECK(v9x_i9xx_copy_shader_vertices(&copy, (const v9x_u8 *)source,
+                                            2ul, target) == rows[n].want);
+        copy.cut = 1ul;
+        CHECK(v9x_i9xx_copy_shader_vertices(&copy, (const v9x_u8 *)source,
+                                            2ul, target) == rows[n].cut);
+        copy.cut_z = 1ul;
+        copy.unnamed = 0ul;
+        CHECK(v9x_i9xx_copy_shader_vertices(&copy, (const v9x_u8 *)source,
+                                            2ul, target) == rows[n].cut_z);
+        CHECK(copy.unnamed == rows[n].unnamed);
+        if (rows[n].unnamed != 0ul) {
+            for (k = 0ul; k < 10ul; ++k) {
+                CHECK(target[10ul + k] == (k == 3ul ? ONE : 0ul));
+            }
+        }
+        source[7ul + rows[n].word] = saved;
+    }
+    /* A coordinate that is no number, as 0 and counted; the centre. */
+    copy.cut = 0ul;
+    copy.uv_zeroed = 0ul;
+    copy.centre = 0.5f;
+    CHECK(v9x_i9xx_copy_shader_vertices(&copy, (const v9x_u8 *)source, 1ul,
+                                        target) == V9X_I9XX_COPY_OK);
+    CHECK(copy.uv_zeroed == 1ul && target[6] == 0ul &&
+          target[7] == 0xbf800000ul && target[8] == 0ul && target[9] == ONE);
+    CHECK(target[0] == 0x43208000ul && target[1] == 0x42f10000ul);
+    CHECK(target[4] == 0xfffffffful && target[5] == 0xff000000ul);
+
+    /* Not plans it reads. */
+    copy.stride = 20ul;
+    CHECK(v9x_i9xx_shader_copy_takes(&copy) == V9X_FALSE);
+    copy.stride = 26ul;
+    CHECK(v9x_i9xx_shader_copy_takes(&copy) == V9X_FALSE);
+    copy.stride = 28ul;
+    type[3] = D3DCOLOR_T;
+    CHECK(v9x_i9xx_shader_copy_takes(&copy) == V9X_FALSE);
+    type[3] = 5ul;
+    CHECK(v9x_i9xx_shader_copy_takes(&copy) == V9X_FALSE);
+    type[3] = 1ul;
+    offset[3] = 18ul;
+    CHECK(v9x_i9xx_shader_copy_takes(&copy) == V9X_FALSE);
+    offset[3] = 0xfffffff8ul;
+    CHECK(v9x_i9xx_shader_copy_takes(&copy) == V9X_FALSE);
+    offset[3] = 16ul;
+    copy.sets = 9ul;
+    CHECK(v9x_i9xx_shader_copy_takes(&copy) == V9X_FALSE);
+    copy.sets = 1ul;
+    copy.fog_set = 1ul;
+    CHECK(v9x_i9xx_shader_copy_takes(&copy) == V9X_FALSE);
+    copy.fog_set = 0ul;
+    CHECK(v9x_i9xx_shader_copy_takes(&copy) == V9X_TRUE);
+    type[0] = 2ul;
+    CHECK(v9x_i9xx_shader_copy_takes(&copy) == V9X_FALSE);
+    type[0] = 3ul;
+    copy.loaded = 8ul;
+    CHECK(v9x_i9xx_shader_copy_takes(&copy) == V9X_FALSE);
+}
+
+/*
+ * A shader's stream drawing from the buffer: the shader decoder with the
+ * buffer declared, its pitch the shader vertex's for each set count.
+ */
+static void test_shader_decoder(void)
+{
+    static const v9x_u16 list[6] = { 0u, 1u, 2u, 2u, 1u, 3u };
+    struct v9x_i9xx_texture maps[V9X_I9XX_SHADER_STAGES];
+    struct v9x_i9xx_decode_shader shader;
+    struct v9x_i9xx_decode_limits limits;
+    v9x_u32 stream[400];
+    v9x_u32 sets;
+    v9x_u32 rejected = 0ul;
+
+    memset(maps, 0, sizeof(maps));
+    for (sets = 0ul; sets <= 8ul; ++sets) {
+        v9x_u32 dwords = V9X_I9XX_COPY_SHADER_DWORDS(sets);
+        v9x_u32 at = 0ul;
+        v9x_u32 load;
+        v9x_u32 prim;
+        v9x_u32 saved;
+        v9x_u32 produced = 0ul;
+
+        memset(&shader, 0, sizeof(shader));
+        shader.sets = sets;
+        v9x_i9xx_decode_limits_clear(&limits);
+        limits.target_offset = TARGET;
+        limits.target_bytes = PITCH * HEIGHT;
+        limits.target_pitch = PITCH;
+        limits.target_width = WIDTH;
+        limits.target_height = HEIGHT;
+        limits.kind = V9X_I9XX_SCENE_RUNTIME;
+        limits.guard_band = 1024ul;
+        limits.vertex_base = BUFFER;
+        limits.vertex_bytes = 4ul * dwords * 4ul;
+        limits.vertex_count = 4ul;
+        stream[at++] = V9X_I9XX_MI_FLUSH_READ;
+        CHECK(v9x_i9xx_build_shader_state(
+                  TARGET, PITCH, WIDTH, HEIGHT, maps, 0ul, 0ul, sets, 0ul,
+                  0ul, 0ul, V9X_I9XX_COMPAREFUNC_LESS, 0ul, 0ul, 0ul,
+                  stream + at, 300ul, &produced) == V9X_STATUS_OK);
+        at += produced;
+        CHECK(v9x_i9xx_build_fragment_program(stream + at, 100ul,
+                                              &produced) == V9X_STATUS_OK);
+        at += produced;
+        load = at;
+        CHECK(v9x_i9xx_build_vertex_buffer(BUFFER, dwords, stream + at, 16ul,
+                                           &produced) == V9X_STATUS_OK);
+        at += produced;
+        prim = at;
+        CHECK(v9x_i9xx_build_indexed(list, 0ul, 2ul, V9X_I9XX_VBUF_LIST, 0ul,
+                                     stream + at, 16ul, &produced) ==
+              V9X_STATUS_OK);
+        at += produced;
+        stream[at++] = V9X_I9XX_MI_FLUSH;
+#define DECODE_SHADER() v9x_i9xx_decode_shader_stream( \
+            stream, at, &limits, &shader, &rejected)
+        CHECK(DECODE_SHADER() == V9X_I9XX_P5_OK);
+        limits.vertex_bytes -= 4ul;
+        CHECK(DECODE_SHADER() == V9X_I9XX_P5_VERTEX_RANGE);
+        limits.vertex_bytes += 4ul;
+        saved = stream[load + 2ul];
+        stream[load + 2ul] += 0x01010000ul;
+        CHECK(DECODE_SHADER() == V9X_I9XX_P5_VERTEX_FORMAT);
+        stream[load + 2ul] = saved;
+        saved = stream[prim + 2ul];
+        stream[prim + 2ul] = (saved & 0xfffful) | 0x00040000ul;
+        CHECK(DECODE_SHADER() == V9X_I9XX_P5_VERTEX_RANGE);
+        stream[prim + 2ul] = saved;
+        limits.vertex_count = 0ul;
+        CHECK(DECODE_SHADER() != V9X_I9XX_P5_OK);
+        limits.vertex_count = 4ul;
+        CHECK(DECODE_SHADER() == V9X_I9XX_P5_OK);
+    }
+}
+
 /* Constants, so the compiler is the test. */
 typedef char v9x_assert_i9xx_arena_sizes[
     (V9X_I9XX_ARENA_POOL_BYTES == V9X_I9XX_POOL_BYTES &&
@@ -667,6 +1075,10 @@ unsigned int v9x_run_i9xx_vbuf_tests(void)
     test_packets();
     test_decoder();
     test_copy();
+    test_forms();
+    test_shader_copy();
+    test_shader_copy_rules();
+    test_shader_decoder();
     test_arena_place();
     test_arena();
     test_arena_run();

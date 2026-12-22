@@ -6208,6 +6208,7 @@ static int v9x_d3d_hsw_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
         cut.centre = draw->centre_offset;
         cut.z_clip = fetch->z_clip != 0ul;
         cut.band = V9X_HSW_FETCH_BAND;
+        cut.edge = V9X_HSW_FETCH_BAND * 0.5f;
         if (!v9x_d3d_cut_measure(&cut, &inside, &crossing)) {
             return V9X_D3D_HSW_FETCH_FINITE;
         }

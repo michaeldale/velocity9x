@@ -32,9 +32,9 @@
  * pow, nrm, crs, sincos (a series, about 1e-3) and the m#x# macros;
  * texld, texldp, texldb, texkill; oDepth.
  *
- * And ps_1_2-1_4 (G3b), which DDI 9 sends to this path; 1.0 and 1.1
- * stay on i9xx_ps11.c. For those the map differs: R0-R5 r0-r5; at 1.2
- * and 1.3 R6-R9 the texture registers t0-t3 and T N stage N's set; at
+ * And ps_1_1-1_4 (G3b), which DDI 9 sends to this path; 1.0 and DDI 8's 1.1
+ * stay on i9xx_ps11.c. For those the map differs: R0-R5 r0-r5; at 1.1,
+ * 1.2 and 1.3 R6-R9 the texture registers t0-t3 and T N stage N's set; at
  * 1.4 T0-T5 the sets; R10 texm3x2/3x3's rows; R11 a co-issued pair's
  * first result; stage N on unit N; C0-C25 the 1.x block (below). The
  * result is r0, into oC.
@@ -48,7 +48,7 @@
 
 #define V9X_I9XX_PS20_CONSTANTS 32u
 
-/* What a ps_1_2-1_4 program takes from the texture stages (G3b): bit N
+/* What a ps_1_1-1_4 program takes from the texture stages (G3b): bit N
  * of cube says stage N holds a cube map, of projected that its tex and
  * texbem divide u and v by w; max1x is PixelShader1xMaxValue, the range
  * 1.x results are held to. 2.0 programs read none of it. */
@@ -56,6 +56,11 @@ struct v9x_i9xx_ps20_desc {
     v9x_u32 cube;
     v9x_u32 projected;
     float max1x;
+    /* Every version's. Bit s of unbound: D3D sampler s (a 1.x program's
+     * stage) has no texture, and reads (0, 0, 0, 1) with no unit. fog
+     * nonzero: Direct3D's fog after the shader (info's fog_ fields). */
+    v9x_u32 unbound;
+    v9x_u32 fog;
 };
 
 /* Gen3 has eight texture units (i9xx_texture.c); ps_2_0 names sixteen
@@ -67,6 +72,19 @@ struct v9x_i9xx_ps20_desc {
 struct v9x_i9xx_ps20_info {
     v9x_u32 units;
     v9x_u32 unit_sampler[V9X_I9XX_PS20_UNITS];
+    v9x_u32 samplers;       /* bit s: it reads sampler s, bound or not */
+    /*
+     * With desc's fog: the result held to [0, 1], then its colour
+     * (c - fog) f + fog. f is x of coordinate set fog_set, one the shader
+     * does not declare, and fog the x, y and z of constant fog_constant,
+     * one it does not read: the caller fills both, w of the constant with
+     * anything. A set and not v1's alpha, where the 1.1 programs have it:
+     * a declaration may give fog an element of its own and v1 another
+     * alpha, and a D3DCOLOR has 8 bits. A 2.0 shader that leaves no set,
+     * constant or temporary free is refused.
+     */
+    v9x_u32 fog_set;
+    v9x_u32 fog_constant;
 };
 
 /*
@@ -75,7 +93,7 @@ struct v9x_i9xx_ps20_info {
  * 2.0: c0-c31, each the shader's def where it has one, else the
  * application's (app, at least V9X_I9XX_PS20_CONSTANTS registers).
  *
- * 1.2-1.4 (G3b), which read c0-c7 only, so the rest is the lowering's:
+ * 1.1-1.4 (G3b), which read c0-c7 only, so the rest is the lowering's:
  *   C0-C7    c0-c7, def over the application's, held to [-1, 1] (the
  *            1.x registers page)
  *   C8 + N   stage N's bump matrix m00 m01 m10 m11 (texbem, bem)
@@ -88,6 +106,7 @@ struct v9x_i9xx_ps20_info {
 #define V9X_I9XX_PS20_C1X_FIXED     16u
 #define V9X_I9XX_PS20_C1X_FIXED2    17u
 #define V9X_I9XX_PS20_C1X_LUMINANCE 18u
+#define V9X_I9XX_PS20_C1X_FOG       26u     /* a 1.x program's fog_constant */
 
 void v9x_i9xx_ps20_constants(const V9X_SM_PROGRAM *program,
                              const float (*app)[4],

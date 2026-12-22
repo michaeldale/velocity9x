@@ -20,7 +20,9 @@
 #include "i9xx_fs_sim.h"
 #include "velocity9x/i9xx_fs.h"
 #include "velocity9x/i9xx_ps11.h"
+#include "velocity9x/i9xx_ps20.h"
 #include "velocity9x/ps11.h"
+#include "velocity9x/shader9.h"
 
 static unsigned int failures;
 #define CHECK(e) do { if (!(e)) { ++failures; \
@@ -74,7 +76,7 @@ static unsigned int failures;
 /* test_i9xx_shader.c: the program in a whole stream through the shader
  * licence (step 5d). */
 v9x_u16 v9x_test_shader_licence(const v9x_u32 *program, v9x_u32 dwords,
-                                v9x_u32 units, v9x_u32 cubes,
+                                v9x_u32 units, v9x_u32 cubes, v9x_u32 sets,
                                 v9x_u32 constants, v9x_u32 *where);
 
 static v9x_u32 words[128];
@@ -223,7 +225,7 @@ static void check_program(const char *name, const V9X_PS11_PROGRAM *program,
             }
         }
         answer = v9x_test_shader_licence(program_words, dwords, units,
-                                         env->cube & units,
+                                         env->cube & units, 4ul,
                                          V9X_I9XX_PS11_CONST_REGS, &where);
         if (answer != licence_expect) {
             printf("FAIL %s: licence %u at dword %lu, expected %u\n", name,
@@ -318,6 +320,171 @@ static void check_program(const char *name, const V9X_PS11_PROGRAM *program,
     }
 }
 
+/*
+ * The same shader as a DirectX 9 context's: through the 2.0 lowering
+ * (i9xx_ps20.c), which takes those once draw_shader9_fetch is set (step 6
+ * of docs\plans\gen3-vertex-buffers.md), and held to the same 1.1
+ * interpreter on the same pixels. A 1.0 as 1.1, which has all its
+ * instructions. Results held to [-1, 1], the interpreter's range.
+ */
+static void check_ps20(const char *name, const V9X_PS11_PROGRAM *program,
+                       const V9X_PS11_ENV *env)
+{
+    static struct v9x_i9xx_fs_sim sim;
+    static V9X_SM_INST parsed[128];
+    static float app[32][4];
+    v9x_u32 tokens[128];
+    v9x_u32 block[V9X_I9XX_PS20_CONSTANTS * 4u];
+    V9X_SM_PROGRAM sm;
+    V9X_SM_STAGES stages;
+    struct v9x_i9xx_ps20_desc desc;
+    struct v9x_i9xx_ps20_info info;
+    v9x_u32 dwords = 0ul;
+    v9x_u32 where = 0ul;
+    v9x_u32 units = 0ul;
+    v9x_u32 sets = 0ul;
+    v9x_u32 at;
+    v9x_u32 p;
+    v9x_u32 a;
+    v9x_u32 c;
+    v9x_u16 answer;
+    int bad = 0;
+
+    memcpy(tokens, words, used * sizeof(words[0]));
+    tokens[0] = VER(1ul, 1ul);
+    memset(&sm, 0, sizeof(sm));
+    sm.inst = parsed;
+    sm.room = 128ul;
+    if (v9x_sm_parse(tokens, used, &sm, &where) != V9X_SM_OK) {
+        printf("FAIL %s (2.0 path): does not parse at %lu\n", name,
+               (unsigned long)where);
+        ++failures;
+        return;
+    }
+    memset(app, 0, sizeof(app));
+    memset(&stages, 0, sizeof(stages));
+    memcpy(app, env->c, sizeof(env->c));
+    memcpy(stages.bump, env->bump, sizeof(env->bump));
+    memcpy(stages.luminance, env->luminance, sizeof(env->luminance));
+    stages.projected = env->projected;
+    stages.cube = env->cube;
+    desc.cube = env->cube;
+    desc.projected = env->projected;
+    desc.max1x = 1.0f;
+    desc.unbound = env->unbound;
+    desc.fog = fog_on;
+    if (v9x_i9xx_ps20_build(program_words, PROGRAM_DWORDS, &sm, &desc,
+                            &dwords, &info) != V9X_STATUS_OK) {
+        printf("FAIL %s (2.0 path): does not build\n", name);
+        ++failures;
+        return;
+    }
+    v9x_i9xx_ps20_constants(&sm, (const float (*)[4])app, &stages, 1.0f,
+                            block);
+
+    /* What it declares: only the sets it reads, which is what a vertex
+     * then holds, and the licence on it. */
+    for (at = 1ul; at + 2ul < dwords; at += 3ul) {
+        v9x_u32 type = (program_words[at] >> 19) & 7ul;
+        v9x_u32 nr = (program_words[at] >> 14) & 0x1ful;
+
+        if ((program_words[at] & 0x1f000000ul) != 0x19000000ul) {
+            continue;
+        }
+        if (type == 3ul) {
+            units |= 1ul << nr;
+        } else if (type == 1ul && nr < 8ul && nr + 1ul > sets) {
+            sets = nr + 1ul;
+        }
+    }
+    CHECK(sets <= 4ul + fog_on);
+    CHECK((units & env->unbound) == 0ul);
+    answer = v9x_test_shader_licence(program_words, dwords, units,
+                                     env->cube & units, sets,
+                                     V9X_I9XX_PS20_CONSTANTS, &where);
+    if (answer != licence_expect) {
+        printf("FAIL %s (2.0 path): licence %u at dword %lu, expected %u\n",
+               name, (unsigned int)answer, (unsigned long)where,
+               (unsigned int)licence_expect);
+        ++failures;
+    }
+
+    memset(&sim, 0, sizeof(sim));
+    sim.sample = sim_texel;
+    for (a = 0ul; a < V9X_I9XX_PS20_CONSTANTS; ++a) {
+        for (c = 0ul; c < 4ul; ++c) {
+            sim.c[a][c] = as_float(block[4ul * a + c]);
+        }
+    }
+    if (fog_on) {
+        CHECK(info.fog_set < 8ul && info.fog_constant < 32ul);
+        for (c = 0ul; c < 3ul; ++c) {
+            sim.c[info.fog_constant][c] = fog_rgb[c];
+        }
+        sim.c[info.fog_constant][3] = 77.0f;
+    }
+    for (p = 0ul; p < PIXELS; ++p) {
+        V9X_PS11_PIXEL pixel;
+        float out[4];
+        int kept;
+
+        for (a = 0ul; a < ATTRIBUTES; ++a) {
+            for (c = 0ul; c < 4ul; ++c) {
+                float value = attribute(p, a, c);
+
+                if (a < 2ul) {
+                    pixel.v[a][c] = value;
+                    sim.t[8ul + a][c] = value;
+                } else {
+                    pixel.tc[a - 2ul][c] = value;
+                    sim.t[a - 2ul][c] = value;
+                }
+            }
+        }
+        if (fog_on) {
+            /* A factor v1's alpha does not hold. */
+            sim.t[info.fog_set][0] = 0.1f + 0.1f * (float)p;
+        }
+        kept = v9x_ps11_run(program, env, &pixel, interpreter_texel, 0, out);
+        v9x_i9xx_fs_sim_reset(&sim);
+        if (!v9x_i9xx_fs_sim_run(&sim, program_words, dwords)) {
+            printf("FAIL %s (2.0 path): the model stopped at dword %lu\n",
+                   name, (unsigned long)sim.error_at);
+            ++failures;
+            return;
+        }
+        if (kept != !sim.killed) {
+            printf("FAIL %s (2.0 path): pixel %lu kill differs\n", name,
+                   (unsigned long)p);
+            bad = 1;
+        }
+        if (!kept) {
+            continue;
+        }
+        if (fog_on) {
+            float f = 0.1f + 0.1f * (float)p;
+
+            for (c = 0ul; c < 4ul; ++c) {
+                out[c] = out[c] < 0.0f ? 0.0f : out[c] > 1.0f ? 1.0f : out[c];
+            }
+            for (c = 0ul; c < 3ul; ++c) {
+                out[c] = (out[c] - fog_rgb[c]) * f + fog_rgb[c];
+            }
+        }
+        for (c = 0ul; c < 4ul; ++c) {
+            if (fabs((double)(sim.oc[c] - out[c])) > (double)TOLERANCE) {
+                printf("FAIL %s (2.0 path): pixel %lu channel %lu: program "
+                       "%f, interpreter %f\n", name, (unsigned long)p,
+                       (unsigned long)c, (double)sim.oc[c], (double)out[c]);
+                bad = 1;
+            }
+        }
+    }
+    if (bad) {
+        ++failures;
+    }
+}
+
 static void check_case(const char *name, const V9X_PS11_ENV *env,
                        v9x_u32 expect_killed_some)
 {
@@ -331,6 +498,7 @@ static void check_case(const char *name, const V9X_PS11_ENV *env,
         return;
     }
     check_program(name, &program, env, expect_killed_some);
+    check_ps20(name, &program, env);
 }
 
 static void cases(void)

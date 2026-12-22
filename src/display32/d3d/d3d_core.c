@@ -10105,11 +10105,12 @@ static void v9x_d3d_ddi8_create_shaders(V9X_D3D_CONTEXT *context,
          * on an engine that draws the 2.0 table's draws from the runtime's
          * vertices in place (GCN, step 3 of docs\plans\ati-gcn-hardware-
          * vertex-processing.md; the HD 4600, docs\plans\haswell-dx9-
-         * vertices-in-place.md): there the 1.1 path would rebuild every
-         * vertex on the CPU, the bulk of 3DMark03's game tests on the t630
-         * (2026-12-21 profile). vi_ps20.c and hsw_ps20.c run 1.1
-         * (tests\host\test_vi_ps20.c's and test_intel_hsw_ps20.c's ps11
-         * cases); both refuse 1.0, which stays. */
+         * vertices-in-place.md; Gen3, step 6 of docs\plans\gen3-vertex-
+         * buffers.md): there the 1.1 path would rebuild every vertex on
+         * the CPU, the bulk of 3DMark03's game tests on the t630
+         * (2026-12-21 profile). vi_ps20.c, hsw_ps20.c and i9xx_ps20.c run
+         * 1.1 (tests\host\test_vi_ps20.c's, test_intel_hsw_ps20.c's and
+         * test_i9xx_ps11.c's cases); all refuse 1.0, which stays. */
         if (context->ddi9 != 0ul && entry[1] >= 4ul &&
             (entry[2] >= V9X_D3D_PS9_VERSION_MIN ||
              (entry[2] >= V9X_D3D_PS9_VERSION_12 &&

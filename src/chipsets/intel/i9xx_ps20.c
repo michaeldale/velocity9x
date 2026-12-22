@@ -52,7 +52,7 @@
 #define V9X_I9XX_PS20_U_DEPTH   3ul
 #define V9X_I9XX_PS20_NO_UNIT   0xfffffffful
 
-/* 1.2-1.4 (G3b): 1.2 and 1.3's texture registers t0-t3, the pad rows
+/* 1.1-1.4 (G3b): 1.1 to 1.3's texture registers t0-t3, the pad rows
  * of texm3x2 and texm3x3 (x, y; z the third row), and a co-issued
  * pair's first result until the second has read its sources. */
 #define V9X_I9XX_PS20_R_TR      6ul
@@ -72,6 +72,12 @@ typedef struct v9x_i9xx_ps20_gen {
     v9x_u32 ps14;           /* a 1.4 program: t# are coordinates       */
     v9x_u32 pads;           /* texm3x2/3x3 pad rows so far             */
     v9x_u32 hold;           /* the result goes to R11 (a pair's first) */
+    v9x_u32 samplers;       /* bit s: sampler s is read                */
+    /* With desc's fog: its set, its constant, and the temporary a 2.0
+     * shader's oC0 waits in for it. */
+    v9x_u32 fog_set;
+    v9x_u32 fog_constant;
+    v9x_u32 fog_colour;
     v9x_status failed;
 } V9X_I9XX_PS20_GEN;
 
@@ -178,6 +184,21 @@ static v9x_u32 v9x_i9xx_ps20_zero(void)
         V9X_I9XX_FS_SRC(V9X_I9XX_FS_REG_TYPE_CONST, 0ul),
         V9X_I9XX_FS_SEL_ZERO, V9X_I9XX_FS_SEL_ZERO, V9X_I9XX_FS_SEL_ZERO,
         V9X_I9XX_FS_SEL_ZERO);
+}
+
+/* (0, 0, 0, 1), the same way: what a sampler with no texture reads. */
+static v9x_u32 v9x_i9xx_ps20_unbound_texel(void)
+{
+    return v9x_i9xx_fs_swizzle(
+        V9X_I9XX_FS_SRC(V9X_I9XX_FS_REG_TYPE_CONST, 0ul),
+        V9X_I9XX_FS_SEL_ZERO, V9X_I9XX_FS_SEL_ZERO, V9X_I9XX_FS_SEL_ZERO,
+        V9X_I9XX_FS_SEL_ONE);
+}
+
+/* Whether D3D sampler s, below 16, has no texture. */
+static int v9x_i9xx_ps20_unbound(const V9X_I9XX_PS20_GEN *g, v9x_u32 s)
+{
+    return (g->desc->unbound & (1ul << s)) != 0ul;
 }
 
 static void v9x_i9xx_ps20_fail(V9X_I9XX_PS20_GEN *g, v9x_status status)
@@ -329,18 +350,23 @@ static void v9x_i9xx_ps20_emit(V9X_I9XX_PS20_GEN *g, v9x_u32 opcode,
 static int v9x_i9xx_ps20_dest(V9X_I9XX_PS20_GEN *g, const V9X_SM_REG *dst,
                               v9x_u32 *type, v9x_u32 *nr)
 {
-    if (dst->file == V9X_SM_FILE_TEMP &&
-        dst->index < V9X_I9XX_PS20_R_SHADER) {
-        if ((g->defined & (1ul << dst->index)) == 0ul &&
+    int fogged = g->desc->fog != 0ul && dst->file == V9X_SM_FILE_COLOROUT &&
+                 dst->index == 0u;
+
+    if (fogged || (dst->file == V9X_SM_FILE_TEMP &&
+                   dst->index < V9X_I9XX_PS20_R_SHADER)) {
+        v9x_u32 to = fogged ? g->fog_colour : dst->index;
+
+        if ((g->defined & (1ul << to)) == 0ul &&
             dst->mask != V9X_I9XX_FS_MASK_XYZW) {
             v9x_i9xx_fs_alu(&g->fs, V9X_I9XX_FS_A0_MOV,
-                            V9X_I9XX_FS_REG_TYPE_R, dst->index,
+                            V9X_I9XX_FS_REG_TYPE_R, to,
                             V9X_I9XX_FS_MASK_XYZW, V9X_FALSE,
                             v9x_i9xx_ps20_zero(), 0ul, 0ul);
         }
-        g->defined |= 1ul << dst->index;
+        g->defined |= 1ul << to;
         *type = V9X_I9XX_FS_REG_TYPE_R;
-        *nr = dst->index;
+        *nr = to;
         return 1;
     }
     if (dst->file == V9X_SM_FILE_COLOROUT && dst->index == 0u) {
@@ -743,8 +769,21 @@ static void v9x_i9xx_ps20_texld(V9X_I9XX_PS20_GEN *g,
     v9x_u32 unit;
 
     if (inst->sources < 2u || inst->src[1].file != V9X_SM_FILE_SAMPLER ||
-        inst->src[1].index >= V9X_I9XX_PS20_SAMPLERS ||
-        g->unit_of[inst->src[1].index] == V9X_I9XX_PS20_NO_UNIT) {
+        inst->src[1].index >= V9X_I9XX_PS20_SAMPLERS) {
+        v9x_i9xx_ps20_fail(g, V9X_STATUS_UNSUPPORTED);
+        return;
+    }
+    if (v9x_i9xx_ps20_unbound(g, inst->src[1].index)) {
+        if (!v9x_i9xx_ps20_dest(g, &inst->dst, &type, &nr)) {
+            v9x_i9xx_ps20_fail(g, V9X_STATUS_UNSUPPORTED);
+            return;
+        }
+        v9x_i9xx_ps20_emit(g, V9X_I9XX_FS_A0_MOV, type, nr, inst->dst.mask,
+                           V9X_FALSE, v9x_i9xx_ps20_unbound_texel(), 0ul,
+                           0ul);
+        return;
+    }
+    if (g->unit_of[inst->src[1].index] == V9X_I9XX_PS20_NO_UNIT) {
         v9x_i9xx_ps20_fail(g, V9X_STATUS_UNSUPPORTED);
         return;
     }
@@ -834,6 +873,12 @@ static void v9x_i9xx_ps20_declare(V9X_I9XX_PS20_GEN *g)
                 v9x_i9xx_ps20_fail(g, V9X_STATUS_UNSUPPORTED);
                 break;
             }
+            if (inst->dst.index < V9X_I9XX_PS20_SAMPLERS) {
+                g->samplers |= 1ul << inst->dst.index;
+                if (v9x_i9xx_ps20_unbound(g, inst->dst.index)) {
+                    break;
+                }
+            }
             if (inst->dst.index >= V9X_I9XX_PS20_SAMPLERS ||
                 unit >= V9X_I9XX_PS20_UNITS ||
                 g->unit_of[inst->dst.index] != V9X_I9XX_PS20_NO_UNIT) {
@@ -854,7 +899,7 @@ static void v9x_i9xx_ps20_declare(V9X_I9XX_PS20_GEN *g)
 }
 
 /* ------------------------------------------------------------------ */
-/* Pixel shaders 1.2-1.4 (G3b)                                         */
+/* Pixel shaders 1.1-1.4 (G3b)                                         */
 /* ------------------------------------------------------------------ */
 
 /*
@@ -870,7 +915,7 @@ static void v9x_i9xx_ps20_declare(V9X_I9XX_PS20_GEN *g)
  *   - a co-issued pair reads its sources before either writes: the first
  *     result waits in R11 until the second is done;
  *   - a register read before any write reads zero;
- *   - at 1.2 and 1.3, t N is the register stage N's texture instruction
+ *   - at 1.1 to 1.3, t N is the register stage N's texture instruction
  *     writes (R6 + N), at stage N's coordinate set (T N); at 1.4, t N is
  *     coordinate set N and texld writes r N from stage N;
  *   - at 1.4 the phase marker zeroes every temporary's alpha (the page
@@ -1218,12 +1263,18 @@ static void v9x_i9xx_ps20_row1x(V9X_I9XX_PS20_GEN *g, v9x_u32 stage,
 static void v9x_i9xx_ps20_look1x(V9X_I9XX_PS20_GEN *g, v9x_u32 opcode,
                                  v9x_u32 stage, v9x_u32 type, v9x_u32 nr)
 {
-    v9x_i9xx_fs_tex(&g->fs, opcode, V9X_I9XX_FS_REG_TYPE_R,
-                    V9X_I9XX_PS20_R_TR + stage, stage, type, nr);
+    if (v9x_i9xx_ps20_unbound(g, stage)) {
+        v9x_i9xx_fs_alu(&g->fs, V9X_I9XX_FS_A0_MOV, V9X_I9XX_FS_REG_TYPE_R,
+                        V9X_I9XX_PS20_R_TR + stage, V9X_I9XX_FS_MASK_XYZW,
+                        V9X_FALSE, v9x_i9xx_ps20_unbound_texel(), 0ul, 0ul);
+    } else {
+        v9x_i9xx_fs_tex(&g->fs, opcode, V9X_I9XX_FS_REG_TYPE_R,
+                        V9X_I9XX_PS20_R_TR + stage, stage, type, nr);
+    }
     g->defined |= 1ul << (V9X_I9XX_PS20_R_TR + stage);
 }
 
-/* The 1.2-1.3 texture instructions (the interpreter's
+/* The 1.1-1.3 texture instructions (the interpreter's
  * v9x_sm_ref_texture1x, case by case). */
 static void v9x_i9xx_ps20_texture1x(V9X_I9XX_PS20_GEN *g,
                                     const V9X_SM_INST *inst)
@@ -1584,9 +1635,17 @@ static void v9x_i9xx_ps20_texture14(V9X_I9XX_PS20_GEN *g,
             v9x_i9xx_ps20_fail(g, V9X_STATUS_UNSUPPORTED);
             return;
         }
-        v9x_i9xx_ps20_coord14(g, &inst->src[0], &type, &nr);
-        v9x_i9xx_fs_tex(&g->fs, V9X_I9XX_T0_TEXLD, V9X_I9XX_FS_REG_TYPE_R,
-                        inst->dst.index, inst->dst.index, type, nr);
+        if (v9x_i9xx_ps20_unbound(g, inst->dst.index)) {
+            v9x_i9xx_fs_alu(&g->fs, V9X_I9XX_FS_A0_MOV,
+                            V9X_I9XX_FS_REG_TYPE_R, inst->dst.index,
+                            V9X_I9XX_FS_MASK_XYZW, V9X_FALSE,
+                            v9x_i9xx_ps20_unbound_texel(), 0ul, 0ul);
+        } else {
+            v9x_i9xx_ps20_coord14(g, &inst->src[0], &type, &nr);
+            v9x_i9xx_fs_tex(&g->fs, V9X_I9XX_T0_TEXLD,
+                            V9X_I9XX_FS_REG_TYPE_R, inst->dst.index,
+                            inst->dst.index, type, nr);
+        }
         g->defined |= 1ul << inst->dst.index;
         break;
 
@@ -1681,6 +1740,10 @@ static void v9x_i9xx_ps20_declare1x(V9X_I9XX_PS20_GEN *g)
             v9x_i9xx_ps20_fail(g, V9X_STATUS_UNSUPPORTED);
             return;
         }
+        g->samplers |= 1ul << stage;
+        if (v9x_i9xx_ps20_unbound(g, stage)) {
+            continue;
+        }
         cube = v9x_i9xx_ps20_stage_cube(g, stage);
         if (inst->op == V9X_SM_OP_TEXM3X3TEX ||
             inst->op == V9X_SM_OP_TEXM3X3SPEC ||
@@ -1706,9 +1769,6 @@ static void v9x_i9xx_ps20_declare1x(V9X_I9XX_PS20_GEN *g)
             used = stage + 1ul;
         }
     }
-    for (k = 0ul; k < 8ul; ++k) {
-        v9x_i9xx_fs_dcl_t(&g->fs, k, V9X_I9XX_FS_MASK_XYZW);
-    }
     v9x_i9xx_fs_dcl_t(&g->fs, V9X_I9XX_PS20_T_COLOUR,
                       V9X_I9XX_FS_MASK_XYZW);
     v9x_i9xx_fs_dcl_t(&g->fs, V9X_I9XX_PS20_T_COLOUR + 1ul,
@@ -1723,7 +1783,7 @@ static void v9x_i9xx_ps20_declare1x(V9X_I9XX_PS20_GEN *g)
     g->units = used;
 }
 
-/* Whether op is one of the 1.2-1.3 texture instructions. */
+/* Whether op is one of the 1.1-1.3 texture instructions. */
 static int v9x_i9xx_ps20_is_texture1x(v9x_u32 op)
 {
     switch (op) {
@@ -1751,13 +1811,171 @@ static int v9x_i9xx_ps20_is_texture1x(v9x_u32 op)
     }
 }
 
-/* A 1.2-1.4 program's body, then r0 into oC. */
+/*
+ * The coordinate sets a 1.x program reads, and no others: each one
+ * declared is four dwords of every vertex, and fog wants one left over.
+ * At 1.1 to 1.3 a texture instruction reads its own stage's set, except
+ * the texreg2 ones and a lookup on a stage with no texture; the three
+ * texm3x3vspec takes w from are its own and its two pads'. At 1.4 they
+ * are the t registers named.
+ */
+static void v9x_i9xx_ps20_sets1x(V9X_I9XX_PS20_GEN *g)
+{
+    v9x_u32 i;
+    v9x_u32 k;
+
+    for (i = 0ul; i < g->program->count; ++i) {
+        const V9X_SM_INST *inst = &g->program->inst[i];
+
+        if (g->ps14) {
+            for (k = 0ul; k < inst->sources && k < 3ul; ++k) {
+                if (inst->src[k].file == V9X_SM_FILE_TEXTURE &&
+                    inst->src[k].index < V9X_I9XX_PS20_T_SETS) {
+                    v9x_i9xx_fs_dcl_t(&g->fs, inst->src[k].index,
+                                      V9X_I9XX_FS_MASK_XYZW);
+                }
+            }
+            if (inst->op != V9X_SM_OP_TEXKILL ||
+                inst->dst.file != V9X_SM_FILE_TEXTURE) {
+                continue;
+            }
+        } else if (!v9x_i9xx_ps20_is_texture1x(inst->op) ||
+                   inst->op == V9X_SM_OP_TEXREG2AR ||
+                   inst->op == V9X_SM_OP_TEXREG2GB ||
+                   inst->op == V9X_SM_OP_TEXREG2RGB ||
+                   (inst->op == V9X_SM_OP_TEX &&
+                    inst->dst.index < V9X_I9XX_PS20_STAGES &&
+                    v9x_i9xx_ps20_unbound(g, inst->dst.index))) {
+            continue;
+        }
+        if (inst->dst.index < V9X_I9XX_PS20_T_SETS) {
+            v9x_i9xx_fs_dcl_t(&g->fs, inst->dst.index,
+                              V9X_I9XX_FS_MASK_XYZW);
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Fog                                                                 */
+/* ------------------------------------------------------------------ */
+
+/* The highest bit below `count` that used does not have, or count. */
+static v9x_u32 v9x_i9xx_ps20_highest_free(v9x_u32 used, v9x_u32 count)
+{
+    v9x_u32 n;
+
+    for (n = count; n != 0ul; --n) {
+        if ((used & (1ul << (n - 1ul))) == 0ul) {
+            return n - 1ul;
+        }
+    }
+    return count;
+}
+
+/*
+ * The set, constant and (at 2.0) temporary fog takes, after the shader's
+ * own declarations and before its first instruction. The lowest set free:
+ * a vertex holds every set up to the highest declared. A 2.0 shader's
+ * registers are read off its instructions; a matrix macro reads the rows
+ * after the one it names.
+ */
+static void v9x_i9xx_ps20_fog_declare(V9X_I9XX_PS20_GEN *g)
+{
+    v9x_u32 constants = 0ul;
+    v9x_u32 temps = 0ul;
+    v9x_u32 i;
+    v9x_u32 k;
+    v9x_u32 row;
+
+    for (k = 0ul; k < V9X_I9XX_PS20_T_SETS; ++k) {
+        if ((g->fs.t_declared & (1ul << k)) == 0ul) {
+            break;
+        }
+    }
+    g->fog_set = k;
+    g->fog_constant = V9X_I9XX_PS20_C1X_FOG;
+    if (g->program->major != 1ul) {
+        for (i = 0ul; i < g->program->count; ++i) {
+            const V9X_SM_INST *inst = &g->program->inst[i];
+            v9x_u32 rows = inst->op == V9X_SM_OP_M4X4 ||
+                           inst->op == V9X_SM_OP_M4X3 ||
+                           inst->op == V9X_SM_OP_M3X4 ||
+                           inst->op == V9X_SM_OP_M3X3 ||
+                           inst->op == V9X_SM_OP_M3X2 ? 4ul : 1ul;
+
+            if (inst->op == V9X_SM_OP_DEF) {
+                continue;
+            }
+            if (inst->dst.file == V9X_SM_FILE_TEMP &&
+                inst->dst.index < V9X_I9XX_PS20_R_SHADER) {
+                temps |= 1ul << inst->dst.index;
+            }
+            for (k = 0ul; k < inst->sources && k < 4ul; ++k) {
+                if (inst->src[k].file == V9X_SM_FILE_TEMP &&
+                    inst->src[k].index < V9X_I9XX_PS20_R_SHADER) {
+                    temps |= 1ul << inst->src[k].index;
+                }
+                for (row = 0ul; row < rows; ++row) {
+                    if (inst->src[k].file == V9X_SM_FILE_CONST &&
+                        inst->src[k].index + row <
+                            V9X_I9XX_PS20_CONSTANTS) {
+                        constants |= 1ul << (inst->src[k].index + row);
+                    }
+                }
+            }
+        }
+        g->fog_constant = v9x_i9xx_ps20_highest_free(
+            constants, V9X_I9XX_PS20_CONSTANTS);
+        g->fog_colour = v9x_i9xx_ps20_highest_free(temps,
+                                                   V9X_I9XX_PS20_R_SHADER);
+    }
+    if (g->fog_set >= V9X_I9XX_PS20_T_SETS ||
+        g->fog_constant >= V9X_I9XX_PS20_CONSTANTS ||
+        g->fog_colour >= V9X_I9XX_PS20_R_SHADER) {
+        v9x_i9xx_ps20_fail(g, V9X_STATUS_UNSUPPORTED);
+        return;
+    }
+    v9x_i9xx_fs_dcl_t(&g->fs, g->fog_set, V9X_I9XX_FS_MASK_XYZW);
+}
+
+/* The shader's colour, in R fog_colour, fogged into oC: (sat(c) - fog) f
+ * + fog, i9xx_ps11.c's rule; alpha, whose fog is 0 and factor 1, as it
+ * is. */
+static void v9x_i9xx_ps20_fog(V9X_I9XX_PS20_GEN *g)
+{
+    v9x_u32 work = v9x_i9xx_ps20_r(V9X_I9XX_PS20_R_WORK);
+    v9x_u32 u3 = v9x_i9xx_ps20_u(V9X_I9XX_PS20_U_RESULT);
+    v9x_u32 fog = v9x_i9xx_fs_swizzle(
+        V9X_I9XX_FS_SRC(V9X_I9XX_FS_REG_TYPE_CONST, g->fog_constant),
+        V9X_I9XX_FS_SEL_X, V9X_I9XX_FS_SEL_Y, V9X_I9XX_FS_SEL_Z,
+        V9X_I9XX_FS_SEL_ZERO);
+    v9x_u32 factor = v9x_i9xx_fs_swizzle(
+        V9X_I9XX_FS_SRC(V9X_I9XX_FS_REG_TYPE_T, g->fog_set),
+        V9X_I9XX_FS_SEL_X, V9X_I9XX_FS_SEL_X, V9X_I9XX_FS_SEL_X,
+        V9X_I9XX_FS_SEL_ONE);
+
+    v9x_i9xx_ps20_define(g, g->fog_colour);
+    v9x_i9xx_ps20_emit(g, V9X_I9XX_FS_A0_MOV, V9X_I9XX_FS_REG_TYPE_R,
+                       V9X_I9XX_PS20_R_WORK, V9X_I9XX_FS_MASK_XYZW, V9X_TRUE,
+                       v9x_i9xx_ps20_r(g->fog_colour), 0ul, 0ul);
+    v9x_i9xx_ps20_u_op(g, V9X_I9XX_FS_A0_ADD, V9X_I9XX_PS20_U_RESULT,
+                       V9X_I9XX_FS_MASK_XYZW, work,
+                       v9x_i9xx_fs_negate(fog, V9X_I9XX_FS_MASK_XYZW), 0ul);
+    v9x_i9xx_ps20_emit(g, V9X_I9XX_FS_A0_MAD, V9X_I9XX_FS_REG_TYPE_OC, 0ul,
+                       V9X_I9XX_FS_MASK_XYZW, V9X_FALSE, u3, factor, fog);
+}
+
+/* A 1.1-1.4 program's body, then r0 into oC, or into fog. */
 static void v9x_i9xx_ps20_body1x(V9X_I9XX_PS20_GEN *g)
 {
     const V9X_SM_PROGRAM *program = g->program;
     v9x_u32 i;
 
+    v9x_i9xx_ps20_sets1x(g);
     v9x_i9xx_ps20_declare1x(g);
+    if (g->desc->fog != 0ul) {
+        v9x_i9xx_ps20_fog_declare(g);
+    }
     for (i = 0ul; i < program->count && g->failed == V9X_STATUS_OK; ++i) {
         const V9X_SM_INST *inst = &program->inst[i];
         const V9X_SM_INST *next = i + 1ul < program->count
@@ -1805,7 +2023,7 @@ static void v9x_i9xx_ps20_body1x(V9X_I9XX_PS20_GEN *g)
         }
         v9x_i9xx_ps20_arith1x(g, inst);
     }
-    if (g->failed == V9X_STATUS_OK) {
+    if (g->failed == V9X_STATUS_OK && g->desc->fog == 0ul) {
         V9X_SM_REG reg;
 
         reg.file = V9X_SM_FILE_TEMP;
@@ -1833,7 +2051,7 @@ v9x_status v9x_i9xx_ps20_build(v9x_u32 *out, v9x_u32 capacity,
     info->units = 0ul;
     if (program == 0 || desc == 0 || program->pixel == 0ul ||
         !((program->major == 2ul && program->minor == 0ul) ||
-          (program->major == 1ul && program->minor >= 2ul &&
+          (program->major == 1ul && program->minor >= 1ul &&
            program->minor <= 4ul))) {
         return V9X_STATUS_UNSUPPORTED;
     }
@@ -1844,6 +2062,10 @@ v9x_status v9x_i9xx_ps20_build(v9x_u32 *out, v9x_u32 capacity,
     g.ps14 = program->major == 1ul && program->minor == 4ul;
     g.pads = 0ul;
     g.hold = 0ul;
+    g.samplers = 0ul;
+    g.fog_set = 0ul;
+    g.fog_constant = 0ul;
+    g.fog_colour = 0ul;
     for (i = 0ul; i < V9X_I9XX_PS20_SAMPLERS; ++i) {
         g.unit_of[i] = V9X_I9XX_PS20_NO_UNIT;
     }
@@ -1853,6 +2075,9 @@ v9x_status v9x_i9xx_ps20_build(v9x_u32 *out, v9x_u32 capacity,
         v9x_i9xx_ps20_body1x(&g);
     } else {
         v9x_i9xx_ps20_declare(&g);
+        if (desc->fog != 0ul) {
+            v9x_i9xx_ps20_fog_declare(&g);
+        }
     }
 
     for (i = 0ul; program->major == 2ul && i < program->count &&
@@ -1907,6 +2132,9 @@ v9x_status v9x_i9xx_ps20_build(v9x_u32 *out, v9x_u32 capacity,
             break;
         }
     }
+    if (desc->fog != 0ul && g.failed == V9X_STATUS_OK) {
+        v9x_i9xx_ps20_fog(&g);
+    }
     status = v9x_i9xx_fs_end(&g.fs, used);
     if (g.failed != V9X_STATUS_OK) {
         *used = 0ul;
@@ -1917,6 +2145,9 @@ v9x_status v9x_i9xx_ps20_build(v9x_u32 *out, v9x_u32 capacity,
         return status;
     }
     info->units = g.units;
+    info->samplers = g.samplers;
+    info->fog_set = g.fog_set;
+    info->fog_constant = g.fog_constant;
     for (i = 0ul; i < V9X_I9XX_PS20_UNITS; ++i) {
         info->unit_sampler[i] = i < g.units ? g.unit_sampler[i] : 0ul;
     }

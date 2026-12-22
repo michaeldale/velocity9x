@@ -109,7 +109,7 @@ static v9x_u32 v9x_d3d_cut_kind(const V9X_D3D_CUT *cut,
 {
     float low[2];
     float high[2];
-    float edge = cut->band * 0.5f;
+    float edge = cut->edge;
     v9x_u32 every = V9X_CUT_BELOW | V9X_CUT_ABOVE;
     v9x_u32 any = V9X_CUT_IN;
     int behind = 0;
@@ -360,7 +360,7 @@ static int v9x_d3d_cut_inside(const float *vertex, v9x_u32 plane, float edge)
 static v9x_u16 v9x_d3d_cut_polygon(const V9X_D3D_CUT *cut,
                                    const float **polygon, v9x_u32 *corners)
 {
-    float edge = cut->band * 0.5f;
+    float edge = cut->edge;
     float *input = v9x_d3d_cut_buffers[0];
     float *output = v9x_d3d_cut_buffers[1];
     v9x_u32 count = 3ul;

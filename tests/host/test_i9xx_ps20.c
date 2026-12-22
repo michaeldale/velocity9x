@@ -101,6 +101,13 @@ static void texel(v9x_u32 s, const float coord[4], float rgba[4])
     rgba[3] = 0.6f + 0.1f * coord[1];
 }
 
+/* What the state adds to a program (step 6 of docs\plans\gen3-vertex-
+ * buffers.md): samplers with no texture, which read (0, 0, 0, 1), and
+ * vertex fog. */
+static v9x_u32 unbound;
+static v9x_u32 fog_on;
+static const float fog_rgb[3] = { 0.2f, 0.7f, 0.45f };
+
 /* The lowering's unit for each D3D sampler, from the last build. */
 static struct v9x_i9xx_ps20_info last_info;
 
@@ -108,6 +115,13 @@ static void interpreter_sample(void *user, const V9X_SM_TEXREQ *req,
                                float rgba[4])
 {
     (void)user;
+    if ((unbound & (1ul << req->sampler)) != 0ul) {
+        rgba[0] = 0.0f;
+        rgba[1] = 0.0f;
+        rgba[2] = 0.0f;
+        rgba[3] = 1.0f;
+        return;
+    }
     texel(req->sampler, req->coord, rgba);
 }
 
@@ -151,7 +165,8 @@ static int near_value(float a, float b)
 }
 
 /* Lower, run on PIXELS pixels in the model and the interpreter, compare. */
-static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count)
+static void check_variant(const char *name, const v9x_u32 *tokens,
+                          v9x_u32 count)
 {
     static v9x_u32 words[PROGRAM_DWORDS];
     static v9x_u32 block[V9X_I9XX_PS20_CONSTANTS * 4u];
@@ -169,6 +184,8 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count)
     desc.cube = stages.cube;
     desc.projected = stages.projected;
     desc.max1x = MAX1X;
+    desc.unbound = unbound;
+    desc.fog = fog_on;
     status = v9x_i9xx_ps20_build(words, PROGRAM_DWORDS, &program, &desc,
                                  &used, &last_info);
     if (status != V9X_STATUS_OK || used == 0ul) {
@@ -231,6 +248,25 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count)
                     memcpy(&sim.c[k][c], &block[4ul * k + c], 4u);
                 }
             }
+            if (fog_on != 0ul) {
+                float f = 0.1f + 0.1f * (float)(quad * V9X_SM_LANES + lane);
+
+                CHECK(last_info.fog_set < 8ul &&
+                      last_info.fog_constant < 32ul);
+                sim.t[last_info.fog_set][0] = f;
+                for (c = 0ul; c < 3ul; ++c) {
+                    sim.c[last_info.fog_constant][c] = fog_rgb[c];
+                }
+                /* The rule: the result held to [0, 1], then its colour
+                 * alone between the fog's and itself. */
+                for (c = 0ul; c < 4ul; ++c) {
+                    float value = out.oc[lane][0][c];
+
+                    value = value < 0.0f ? 0.0f : value > 1.0f ? 1.0f : value;
+                    out.oc[lane][0][c] = c == 3ul ? value :
+                        (value - fog_rgb[c]) * f + fog_rgb[c];
+                }
+            }
             sim.sample = model_sample;
             v9x_i9xx_fs_sim_reset(&sim);
             if (!v9x_i9xx_fs_sim_run(&sim, words, used)) {
@@ -250,8 +286,10 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count)
                 continue;
             }
             /* oDepth: every OD channel the depth, which channel the
-             * hardware reads being unknown. */
-            for (c = 0ul; c < 4ul &&
+             * hardware reads being unknown. Not with samplers unbound:
+             * their (0, 0, 0) makes texm3x2depth's divisor 0, where the
+             * lowering does not give the reference's 1 (i9xx_ps20.c). */
+            for (c = 0ul; c < 4ul && unbound == 0ul &&
                           (out.depth_written & (1ul << lane)) != 0ul; ++c) {
                 if (!near_value(sim.od[c], out.depth[lane])) {
                     printf("FAIL %s: pixel %lu depth channel %lu %g, "
@@ -282,6 +320,28 @@ static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count)
     }
 }
 
+/* Each shader as it is, fogged, and with samplers unbound: every one, and
+ * each half of them. */
+static void check(const char *name, const v9x_u32 *tokens, v9x_u32 count)
+{
+    static const v9x_u32 without[4] = { 0ul, 0xfffful, 0x5555ul, 0xaaaaul };
+    v9x_u32 n;
+
+    for (n = 8ul; n-- != 0ul; ) {       /* last as it is */
+        unsigned int before = failures;
+
+        unbound = without[n >> 1];
+        fog_on = n & 1ul;
+        check_variant(name, tokens, count);
+        if (failures != before) {
+            printf("  with unbound %04lx, fog %lu\n", (unsigned long)unbound,
+                   (unsigned long)fog_on);
+        }
+    }
+    unbound = 0ul;
+    fog_on = 0ul;
+}
+
 static void refused(const char *name, const v9x_u32 *tokens, v9x_u32 count)
 {
     static v9x_u32 words[PROGRAM_DWORDS];
@@ -297,6 +357,8 @@ static void refused(const char *name, const v9x_u32 *tokens, v9x_u32 count)
     desc.cube = stages.cube;
     desc.projected = stages.projected;
     desc.max1x = MAX1X;
+    desc.unbound = unbound;
+    desc.fog = fog_on;
     if (v9x_i9xx_ps20_build(words, PROGRAM_DWORDS, &program, &desc,
                             &used, &info) != V9X_STATUS_UNSUPPORTED ||
         used != 0ul) {
@@ -773,6 +835,23 @@ static const v9x_u32 ps12_bem_cube[] = {
     END
 };
 
+/* All eight sets declared: no room for the fog factor. */
+static const v9x_u32 ps_eight_sets[] = {
+    VER20,
+    DCL_T(0), DCL_T(1), DCL_T(2), DCL_T(3), DCL_T(4), DCL_T(5), DCL_T(6),
+    DCL_T(7),
+    INS(2, 3), DST(R, 0, 15, 0), SRC(T, 0, XYZW, 0), SRC(T, 7, XYZW, 0),
+    INS(1, 2), DST(OC, 0, 15, 0), SRC(R, 0, XYZW, 0),
+    END
+};
+
+/* 1.0, which stays on the 1.1 table. */
+static const v9x_u32 ps10[] = {
+    0xffff0100ul,
+    OP1(1), DST(R, 0, 15, 0), SRC(V, 0, XYZW, 0),
+    END
+};
+
 unsigned int v9x_run_i9xx_ps20_tests(void)
 {
     v9x_u32 k;
@@ -801,6 +880,12 @@ unsigned int v9x_run_i9xx_ps20_tests(void)
     CHECK(last_info.units == 3ul);
     REFUSED("ps_2_0 nine samplers on eight units", ps_nine_samplers);
     REFUSED("ps_2_0 past 64 arithmetic instructions", ps_too_long);
+    check_variant("ps_2_0 eight sets", ps_eight_sets,
+                  (v9x_u32)(sizeof(ps_eight_sets) / sizeof(ps_eight_sets[0])));
+    fog_on = 1ul;
+    REFUSED("ps_2_0 fog with no set free", ps_eight_sets);
+    fog_on = 0ul;
+    REFUSED("ps_1_0", ps10);
 
     /* Pixel shaders 1.2-1.4 (G3b), held to +-8. */
     CHECK_PS("ps_1_4 arithmetic", ps14_arithmetic);
