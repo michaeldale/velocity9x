@@ -169,7 +169,6 @@ static struct {
     V9X_HSW_PANEL_MATRIX old_matrix;
     V9X_HSW_PANEL_MATRIX new_matrix;
     v9x_u32 csc_mode;
-    v9x_u32 old_palette[V9X_HSW_PALETTE_ENTRIES];
     v9x_u16 gamma;
     v9x_u16 old_gamma;
     V9X_HSW_PANEL_WINDOW old_window;
@@ -177,6 +176,9 @@ static struct {
     v9x_u32 old_pwm;
     v9x_u32 new_pwm;
 } v9x_hsw_panel_owned;
+
+/* The driver binds one adapter. GM45 and Haswell never run together. */
+v9x_u32 v9x_intel_saved_palette[V9X_HSW_PALETTE_ENTRIES];
 
 static v9x_u16 v9x_hsw_panel_pwm_listed(void)
 {
@@ -194,7 +196,7 @@ static v9x_u16 v9x_hsw_panel_pwm_listed(void)
 
 /* One palette entry for GAMMA preset (1-5). Preset 3 is gamma 1.0, the
  * identity, so the table holds only the other four curves. */
-static v9x_u32 v9x_hsw_panel_gamma_entry(v9x_u16 preset, v9x_u16 index)
+v9x_u32 v9x_hsw_panel_gamma_entry(v9x_u16 preset, v9x_u16 index)
 {
     v9x_u16 level;
 
@@ -930,7 +932,7 @@ void v9x_intel_hsw_panel_restore(void)
         v9x_hsw_panel_known_gamma(route.palette) == v9x_hsw_panel_owned.gamma) {
         for (index = 0u; index < V9X_HSW_PALETTE_ENTRIES; ++index) {
             v9x_intel_hsw_panel_write(route.palette + 4ul * index,
-                                      v9x_hsw_panel_owned.old_palette[index]);
+                                      v9x_intel_saved_palette[index]);
         }
         v9x_hsw_panel_plane_bit(&route, V9X_HSW_PLANE_GAMMA,
                                 v9x_hsw_panel_owned.firmware_ctl);
@@ -1005,7 +1007,7 @@ static void v9x_hsw_panel_apply_gamma(const V9X_HSW_PANEL_ROUTE *route,
             : V9X_PANEL_GAMMA_NEUTRAL;
     for (index = 0u; index < V9X_HSW_PALETTE_ENTRIES; ++index) {
         entry = route->palette + 4ul * index;
-        v9x_hsw_panel_owned.old_palette[index] = v9x_intel_hsw_panel_read(entry);
+        v9x_intel_saved_palette[index] = v9x_intel_hsw_panel_read(entry);
         v9x_intel_hsw_panel_write(
             entry, v9x_hsw_panel_gamma_entry(v9x_hsw_panel_owned.gamma, index));
     }

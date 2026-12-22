@@ -84,6 +84,39 @@ new index, or a new field) does change all three, together.
 - **Diagnostics.** V9XHW.INI's `PanelControls` is the QUERY answer: 0 with
   no panel or no engine, `52xx` with the capability bits.
 
+## GM45 backend, what is known
+
+From sdz's GitHub PR 76, for the GMA 4500MHD (8086:2A42) in a Dell
+Latitude E4300 (1280x800 LVDS), reworked here on 2026-12-22 as PR 51 was:
+the C rules (names, named register fields with their i915_reg.h names,
+comments), the backlight's machine in a table, shorter wait bounds. The
+behaviour is the contribution's, held by its host test unchanged. Not run
+on hardware here.
+
+- **Route.** LVDS's pipe select chooses the pipe. Any other output
+  enabled (VGA, SDVO, DisplayPort) and the backend reports nothing.
+- **Image size and filter.** The panel fitter in its automatic modes:
+  fill, preserve aspect (pillar- or letterbox), and the filter. Three new
+  capability bits say what the page may offer: `AUTO_ONLY` (no
+  programmed ratios), `CENTER` and `RGB`.
+- **Centred 1:1.** Made without the fitter: the active size reduced and
+  the blank and sync moved by half the difference, so LVDS's border fills
+  the rest. It powers the panel off, stops the pipe, writes the timings
+  and brings it all back, so the screen goes dark for a moment; it is
+  offered only in the one arrangement measured (border on, panel settled,
+  the other pipe off) and undone at once if the pipe does not read back
+  as programmed.
+- **Colour.** No CSC on this pipe, so contrast, gamma and the red, green
+  and blue gains are folded into the 8-bit palette (`RGB`), and
+  saturation is hidden. Only for a 5:6:5 or X8:8:8:8 desktop whose
+  palette is bypassed or the backend's own. Turning the plane's gamma on
+  or off blanks the plane for one frame.
+- **Backlight.** BLC_PWM_CTL in combination mode, only on machines in
+  `v9x_gm45_panel_pwm_machines`: the E4300 (subsystem 024D:1028).
+- **Shared with Haswell.** The saved firmware palette and the gamma
+  curves became external symbols in the PR (`v9x_intel_saved_palette`,
+  `v9x_hsw_panel_gamma_entry`), one copy for both backends.
+
 ## Status
 
 - Host tests: profile parse and format, and the Haswell backend against

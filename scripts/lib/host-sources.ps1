@@ -105,6 +105,7 @@ function Get-V9xHostSourceNames {
         # Built-in panel controls: the profile string and the Haswell
         # backend's register sequences (docs\plans\panel-controls.md).
         'src\common\panel_profile.c',
+        'src\chipsets\intel\gm45_panel.c',
         'src\chipsets\intel\hsw\hsw_panel.c',
         # Gen4 (GM965) 3D state and command builders, EU encoder and kernels.
         'src\chipsets\intel\g4_3d.c',

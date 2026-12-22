@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "velocity9x/intel_hsw_panel.h"
+#include "velocity9x/intel_gm45_panel.h"
 #include "velocity9x/panel_controls.h"
 
 #define V9X_TEST_PANEL_REGISTER_BYTES 0xd0000ul
@@ -30,12 +31,21 @@ static unsigned v9x_test_panel_failures;
 
 v9x_u32 v9x_intel_hsw_panel_read(v9x_u32 offset)
 {
+    if ((offset == 0x70000ul || offset == 0x71000ul) && REG(offset)) {
+        REG(offset) = REG(offset) == 1ul ? 2ul : 1ul;
+    }
     return REG(offset);
 }
 
 void v9x_intel_hsw_panel_write(v9x_u32 offset, v9x_u32 value)
 {
     ++v9x_test_panel_writes;
+    if (offset == 0x61204ul) {
+        REG(0x61200) = (value & 1u) ? 0xc0000008ul : 0ul;
+    }
+    if ((offset == 0x70008ul || offset == 0x71008ul) && value == 0x80000000ul) {
+        value |= 0x40000000ul;
+    }
     REG(offset) = value;
 }
 
@@ -185,10 +195,154 @@ static void v9x_test_panel_hsw(void)
     CHECK((REG(pwm) & 65535ul) == 1000ul);
 }
 
+/* E4300, 1024x768 fitted to the internal 1280x800 display. */
+static void v9x_test_panel_gm45(void)
+{
+    V9X_PANEL_READINGS reading;
+    v9x_u8 profile[V9X_PANEL_FIELD_COUNT] = {2u, 2u, 9u};
+    v9x_u16 status;
+
+    memset(v9x_test_panel_registers, 0, sizeof(v9x_test_panel_registers));
+    v9x_test_panel_subsystem_id = 0x024d1028ul;
+    v9x_test_panel_writes = 0;
+    REG(0x61180) = 0x82208300ul;
+    REG(0x70008) = 0xc0000000ul;
+    REG(0x71400) = 0x8224008eul;
+    REG(0x61230) = 0x80000000ul;
+    REG(0x61250) = 0xc0000000ul;
+    REG(0x61254) = 0x00cb00cbul;
+    REG(0x60000) = 0x058904fful;
+    REG(0x6000c) = 0x0336031ful;
+    REG(0x6001c) = 0x03ff02fful;
+    status = v9x_gm45_panel(V9X_PANEL_OP_QUERY, profile, 0);
+    CHECK((status & V9X_PANEL_CAP_LIGHT) != 0u);
+    CHECK(v9x_test_panel_writes == 0);
+    v9x_gm45_panel(V9X_PANEL_OP_APPLY, profile, 0);
+    CHECK(REG(0x61230) == 0x89000000ul);
+    CHECK(REG(0x61254) == 0x00cb0066ul);
+    v9x_gm45_panel(V9X_PANEL_OP_READBACK, 0, &reading);
+    CHECK(reading.brightness_percent == 100u);
+    CHECK(reading.steps[V9X_PANEL_FIELD_FILTER] == 3u);
+    CHECK(reading.steps[V9X_PANEL_FIELD_SIZE] == V9X_PANEL_SIZE_FILL);
+    REG(0x70180) = 0x94000000ul;
+    REG(0x6014) = 0x98046c00ul;
+    REG(0x60004) = 0x058904fful;
+    REG(0x60008) = 0x054f052ful;
+    REG(0x60010) = 0x0336031ful;
+    REG(0x60014) = 0x03280322ul;
+    REG(0x70000) = 1u;
+    REG(0x61200) = 0xc0000008ul;
+    REG(0x61204) = 0xabcd0001ul;
+    profile[1] = V9X_PANEL_SIZE_CENTRED;
+    status = v9x_gm45_panel(V9X_PANEL_OP_APPLY, profile, 0);
+    CHECK(status & V9X_PANEL_CAP_CENTER);
+    CHECK(REG(0x61230) == 0u && REG(0x60000) == 0x058903fful);
+    CHECK(REG(0x60004) == 0x0509047ful && REG(0x60008) == 0x04cf04aful);
+    CHECK(REG(0x6000c) == 0x033602fful && REG(0x60010) == 0x0326030ful);
+    CHECK(REG(0x60014) == 0x03180312ul);
+    v9x_gm45_panel(V9X_PANEL_OP_READBACK, 0, &reading);
+    CHECK(!reading.native_size && reading.steps[1] == V9X_PANEL_SIZE_FILL);
+    v9x_gm45_panel(V9X_PANEL_OP_RELEASE, 0, 0);
+    CHECK(REG(0x60000) == 0x058904fful && REG(0x60014) == 0x03280322ul);
+    CHECK(REG(0x61230) == 0x80000000ul && REG(0x70008) == 0xc0000000ul);
+    REG(0x61204) = 0u;
+    v9x_gm45_panel(V9X_PANEL_OP_APPLY, profile, 0);
+    CHECK(REG(0x60000) == 0x058904fful);
+    REG(0x70000) = 0u;
+    profile[1] = V9X_PANEL_SIZE_ASPECT;
+    REG(0xa200) = 0x123456ul;
+    profile[V9X_PANEL_FIELD_BLUE] = 1u;
+    profile[V9X_PANEL_FIELD_GAMMA] = 5u;
+    profile[V9X_PANEL_FIELD_CONTRAST] = 9u;
+    v9x_gm45_panel(V9X_PANEL_OP_APPLY, profile, 0);
+    CHECK(REG(0x70180) == 0x94000000ul && REG(0xa200) == 0x123456ul);
+    REG(0x70000) = 1ul;
+    status = v9x_gm45_panel(V9X_PANEL_OP_APPLY, profile, 0);
+    CHECK((status & V9X_PANEL_CAP_RGB) && !(status & V9X_PANEL_CAP_CSC));
+    CHECK(REG(0x70180) == 0xd4000000ul && REG(0xa3fc) == 0xffff80ul);
+    CHECK((REG(0xa200) >> 16) > 128ul);
+    REG(0x61254) = 0x00cb0044ul;
+    v9x_gm45_panel(V9X_PANEL_OP_RELEASE, 0, 0);
+    CHECK(REG(0x61230) == 0x80000000ul);
+    CHECK(REG(0x61254) == 0x00cb0044ul);
+    CHECK(REG(0x70180) == 0x94000000ul && REG(0xa200) == 0x123456ul);
+
+    v9x_test_panel_writes = 0;
+    REG(0x61100) = 0x80000000ul;
+    CHECK(v9x_gm45_panel(V9X_PANEL_OP_APPLY, profile, 0) == 0u);
+    REG(0x61100) = 0ul;
+    REG(0x6001c) = 0x04ff031ful;
+    v9x_test_panel_subsystem_id = 0ul;
+    status = v9x_gm45_panel(V9X_PANEL_OP_APPLY, profile, &reading);
+    CHECK(reading.native_size && !(status & V9X_PANEL_CAP_LIGHT));
+    CHECK((status & V9X_PANEL_CAP_RGB) && REG(0x70180) == 0xd4000000ul);
+    CHECK(REG(0x61254) == 0x00cb0044ul);
+    v9x_gm45_panel(V9X_PANEL_OP_RELEASE, 0, 0);
+
+    /* Non-Dell LVDS on B. Leave pipe A stopped, including its clock
+     * and line counter, so using either by mistake fails this test. */
+    REG(0x61180) = 0xc2208300ul;
+    REG(0x70008) = REG(0x70180) = REG(0x6014) = REG(0x70000) = 0ul;
+    REG(0x71008) = 0xc0000000ul;
+    REG(0x71180) = 0x99000000ul;
+    REG(0x6018) = 0x98046c00ul;
+    REG(0x71000) = 1ul;
+    REG(0x61000) = 0x058904fful;
+    REG(0x6100c) = 0x0336031ful;
+    REG(0x6101c) = 0x03ff02fful;
+    REG(0x61230) = 0xa0000000ul;
+    REG(0xaa00) = 0x112233ul;
+    status = v9x_gm45_panel(V9X_PANEL_OP_APPLY, profile, &reading);
+    CHECK((status & V9X_PANEL_CAP_RGB) && !(status & V9X_PANEL_CAP_LIGHT));
+    CHECK(REG(0x71180) == 0xd9000000ul && REG(0xabfc) == 0xffff80ul);
+    CHECK(REG(0x61230) == 0xa9000000ul && REG(0x61254) == 0x00cb0044ul);
+    CHECK(REG(0x70180) == 0ul && REG(0xa200) == 0x123456ul);
+    v9x_gm45_panel(V9X_PANEL_OP_RELEASE, 0, 0);
+    CHECK(REG(0x71180) == 0x99000000ul && REG(0xaa00) == 0x112233ul);
+    CHECK(REG(0x61230) == 0xa0000000ul);
+
+    REG(0x61204) = 0xabcd0001ul;
+    REG(0x61004) = REG(0x60004);
+    REG(0x61008) = REG(0x60008);
+    REG(0x61010) = REG(0x60010);
+    REG(0x61014) = REG(0x60014);
+    profile[1] = V9X_PANEL_SIZE_CENTRED;
+    v9x_gm45_panel(V9X_PANEL_OP_APPLY, profile, 0);
+    CHECK(REG(0x61000) == 0x058903fful && REG(0x61014) == 0x03180312ul);
+    CHECK(REG(0x60000) == 0x058904fful && REG(0x70008) == 0ul);
+    profile[1] = V9X_PANEL_SIZE_ASPECT;
+    v9x_gm45_panel(V9X_PANEL_OP_APPLY, profile, 0);
+    CHECK(REG(0x61000) == 0x058904fful && REG(0x61230) == 0xa9000000ul);
+    v9x_gm45_panel(V9X_PANEL_OP_RELEASE, 0, 0);
+
+    REG(0x700c0) = 0x04000000ul;
+    CHECK(!(v9x_gm45_panel(V9X_PANEL_OP_QUERY, 0, 0) & V9X_PANEL_CAP_RGB));
+    REG(0x700c0) = 0ul;
+    REG(0x71180) = 0x89000000ul;
+    CHECK(!(v9x_gm45_panel(V9X_PANEL_OP_QUERY, 0, 0) & V9X_PANEL_CAP_RGB));
+
+    /* A matching curve on another pipe is still not ours to restore. */
+    REG(0x71180) = 0x95000000ul;
+    v9x_gm45_panel(V9X_PANEL_OP_APPLY, profile, 0);
+    CHECK(REG(0x71180) == 0xd5000000ul);
+    memcpy(&REG(0xa000), &REG(0xa800), 256u * sizeof(v9x_u32));
+    REG(0x61180) = 0x82208300ul;
+    REG(0x71180) = 0x01000000ul;
+    REG(0x70180) = 0xd4000000ul;
+    REG(0x70008) = 0xc0000000ul;
+    REG(0x6014) = 0x98046c00ul;
+    REG(0x70000) = 1ul;
+    v9x_gm45_panel(V9X_PANEL_OP_RELEASE, 0, 0);
+    CHECK(REG(0x70180) == 0xd4000000ul && REG(0xa3fc) == 0xffff80ul);
+    REG(0x61180) = 0ul;
+    CHECK(v9x_gm45_panel(V9X_PANEL_OP_QUERY, 0, 0) == 0u);
+}
+
 unsigned v9x_run_panel_controls_tests(void)
 {
     v9x_test_panel_failures = 0u;
     v9x_test_panel_profile();
     v9x_test_panel_hsw();
+    v9x_test_panel_gm45();
     return v9x_test_panel_failures;
 }
