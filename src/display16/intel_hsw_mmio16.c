@@ -164,7 +164,10 @@ unsigned short V9X_LEAF_FAR v9x_intel_panel_controls(
         DWORD bar0;
         DWORD bar3;
 
-        /* The mini-VDD returns the existing mapping without opening a ring. */
+        /* The family's one panel hook picks the chip's backend: the GM45's
+         * registers through the same window, bound to the i9xx register
+         * BAR the mini-VDD already mapped (V9xMiniI9xxEngineMap only
+         * reports it; it opens no ring). */
         if (!V9xMiniI9xxEngineMap(&bar0, &bar3) || !bar0) {
             return 0u;
         }

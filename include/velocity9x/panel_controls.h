@@ -50,10 +50,16 @@
 #define V9X_PANEL_CAP_CSC 0x04u
 #define V9X_PANEL_CAP_LUT 0x08u
 #define V9X_PANEL_CAP_LIGHT 0x10u
-/* Automatic fitting only. No timing changes for centred or custom sizes. */
-#define V9X_PANEL_CAP_RGB 0x40u /* contrast and gains without saturation */
-#define V9X_PANEL_CAP_CENTER 0x80u
+/* AUTO_ONLY: the fitter takes only its automatic modes, so SIZE offers
+ * fill and preserve-aspect, and centred only with CENTER. The page hides
+ * the options a backend did not name, and saturation with no CSC. */
 #define V9X_PANEL_CAP_AUTO_ONLY 0x20u
+/* RGB: contrast and the red, green and blue gains through the palette,
+ * without a CSC (so no saturation). GM45 (gm45_panel.c). */
+#define V9X_PANEL_CAP_RGB 0x40u
+/* CENTER: a centred 1:1 image, made by moving the pipe's blank and sync
+ * with the panel briefly off (gm45_panel.c's v9x_gm45_panel_centre). */
+#define V9X_PANEL_CAP_CENTER 0x80u
 
 /*
  * Profile fields, in profile order. Each holds an option index; 0 means

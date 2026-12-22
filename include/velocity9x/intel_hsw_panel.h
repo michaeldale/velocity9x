@@ -13,8 +13,14 @@
 #include "velocity9x/types.h"
 #include "velocity9x/panel_controls.h"
 
+/*
+ * Shared by the Intel panel backends, which never run together (the driver
+ * binds one adapter): the firmware's palette while a backend's own is
+ * loaded, and the gamma presets' curves (1-5, 3 the identity). External
+ * since GitHub PR 76, for the GM45 backend (gm45_panel.c); one copy each
+ * keeps the 16-bit image's data within its budget.
+ */
 extern v9x_u32 v9x_intel_saved_palette[256];
-/* Shared gamma presets for the Intel panel backends. */
 v9x_u32 v9x_hsw_panel_gamma_entry(v9x_u16 preset, v9x_u16 index);
 
 /* One dword at a GTTMMADR offset. */
