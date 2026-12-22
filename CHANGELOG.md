@@ -15,8 +15,10 @@ build identifier so exact guest-tested binaries remain traceable.
   (Carrizo), V9XD9 passes all 158 rows, and 340,507 of 3DMark03's draws went
   the new way
   ([record](docs/decisions/2026-12-21-gcn-hwvp-step3-fetch-wired.md);
-  [ps_1_1](docs/decisions/2026-12-21-gcn-3dmark03-profile-after-fetch-and-ps11.md)). Not
-  yet run on the Cezanne, and no 3DMark03 frame checked by eye.
+  [ps_1_1](docs/decisions/2026-12-21-gcn-3dmark03-profile-after-fetch-and-ps11.md)). On
+  the Cezanne V9XD9 passes all 158 rows too
+  ([record](docs/decisions/2026-12-23-cezanne-glide-textures-and-flat-shading.md)).
+  No 3DMark03 frame was checked by eye.
 - **`intel-gma` package, HD 4600: DirectX 9 shader draws (pixel shader 1.1 to
   3.0) read the program's vertices where they are**, as on Carrizo above. A
   profile of 3DMark03 had put 39 % of its main thread in the driver
@@ -71,7 +73,7 @@ build identifier so exact guest-tested binaries remain traceable.
   In most DirectX 8 and 9 drawing the driver blended the corner colours
   instead of using one, and in strips and fans it could take the wrong
   corner's. Checked against Direct3D's own software renderer on the
-  HD 4600, GMA 950, a VMware guest and Carrizo; other cards share the fix
+  HD 4600, GMA 950, a VMware guest, Carrizo and Cezanne; other cards share the fix
   and are tested on the host only
   ([record](docs/decisions/2026-12-23-flat-shading-takes-the-right-vertex.md)).
 - **Every package: DirectX 8 programs that send ready-placed triangles have
@@ -80,13 +82,15 @@ build identifier so exact guest-tested binaries remain traceable.
   ([issue](docs/issues/2026-12-23-dx8-pretransformed-depth-not-cut.md)).
 - **`ati` package, Carrizo and Cezanne: with hardware vertex processing, a
   viewport smaller than the screen no longer draws outside itself.**
-  Measured on Carrizo; not yet run on the Cezanne.
+  Measured on both
+  ([Cezanne](docs/decisions/2026-12-23-cezanne-glide-textures-and-flat-shading.md)).
 - **`ati` package, Cezanne: textured Glide draws are no longer black, and
   OpenGL textures are drawn by the GPU instead of the CPU** (GitHub issue 27).
   The driver did not tell Glide and OpenGL that this chip takes textures in
   video memory
-  ([issue](docs/issues/2026-12-21-cezanne-glide-textures-black.md)). Not yet
-  run on the owner's machine.
+  ([issue](docs/issues/2026-12-21-cezanne-glide-textures-black.md)). The
+  Glide and OpenGL probes pass on the owner's machine; no game tried yet
+  ([record](docs/decisions/2026-12-23-cezanne-glide-textures-and-flat-shading.md)).
 - **Every package: live mode switches close the display VDD's mode change
   once, and a failed switch closes it too.** The VDD was told twice that a
   successful switch had finished, and not at all that a failed one had.

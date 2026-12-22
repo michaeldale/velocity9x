@@ -1,0 +1,19 @@
+{
+    "Name":  "cezanne",
+    "Family":  "ati",
+    "Baseline":  false,
+    "BootBefore":  299,
+    "BootAfter":  300,
+    "Installed":  9,
+    "Error":  null,
+    "Offline":  false,
+    "Agent":  "0.20.1",
+    "Boot":  299,
+    "Desktop":  true,
+    "AnswerSeconds":  6,
+    "ThreeDMark":  null,
+    "Counters":  null,
+    "CounterFlags":  null,
+    "Adapter":  "1002:1638",
+    "AdapterMismatch":  false
+}

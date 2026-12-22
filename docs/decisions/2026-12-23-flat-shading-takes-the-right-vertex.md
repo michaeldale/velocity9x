@@ -89,6 +89,7 @@ cae2df91 at boot 75. The two later commits change GCN code only.
 - **Every other family.** Rage, Matrox, S3, SiS, NVIDIA, 3dfx, and the
   Radeon engines other than Carrizo get the new vertex order and the core's
   copy, checked by host tests only.
-- **The Cezanne.** It shares the t630's changes and was offline.
+- **The Cezanne** was offline for these runs. It passes the same tests
+  since ([record](2026-12-23-cezanne-glide-textures-and-flat-shading.md)).
 - **DirectX 8 with hardware vertex processing.** The driver does not offer
   it; the t630 refuses the device.

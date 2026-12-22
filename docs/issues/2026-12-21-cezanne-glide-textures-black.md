@@ -2,7 +2,10 @@
 
 Date: 2026-12-21
 
-Status: open. Found by the 1.10.0 release checks; cause not looked into.
+Status: closed 2026-12-23, fixed. Found by the 1.10.0 release checks. All
+five checks pass on the machine at boot 300, `DescribeEngine=13`, and V9XGLP
+passes
+([record](../decisions/2026-12-23-cezanne-glide-textures-and-flat-shading.md)).
 
 ## What was seen
 
