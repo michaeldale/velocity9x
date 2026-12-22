@@ -145,8 +145,40 @@ What is left, from the counts:
    split in this run.
 4. A frame seen.
 
+## Fourth round (2026-12-22): every shader draw drawn
+
+| Build | Change | Shader draws drawn (VS / FF) | Not drawn | Outcome |
+|---|---|---|---|---|
+| main `48e11d09` | missing inputs read (0, 0, 0, 1); DrawPrimitiveUP streams; points as two triangles each placed by the VS; lines on the GPU; too-large draws halved; shape and engine split by reason | 589,715 / 16,690 | 0 shape, inputs, declaration, program; engine: only "too large", 436,036 counted (every halved piece, not draws) | score window after 11 min, 962 3DMarks |
+| main `df4d37a3` | too-large indexed pieces compacted to the vertices their indices name; a draw still too large counted once | 603,036 / 20,800 | **0 of every kind**, in every summary line of the run | score window after 11 min, 978 3DMarks |
+
+Evidence: `undrawn-48e11d09-*`, `compact-df4d37a3-*`. V9XD9 on
+`48e11d09`: 158 PASS / 0 FAIL, `/hwvs` 4 PASS; not run again on
+`df4d37a3`, whose change is confined to draws the engine called too
+large. The pre-transformed fetch path's own engine declines
+(`dx9-fetch-eng`, 78,756) are drawn by the CPU, not lost.
+
+What this settles:
+
+- **The "too large" draws were indexed draws whose indices reach a wide
+  vertex span.** Halving them did not help (the span stays); compacting
+  each piece's vertices did: none was left.
+- **Counts across these rounds are not draw-for-draw comparable**: the
+  fates count pieces as offered to the engine, and 3DMark03 draws more
+  frames when it runs faster.
+
+What is unmeasured:
+
+1. **No frame has been seen.** Every draw now reaches the GPU, but
+   whether each draws the right pixels is unchecked: the vs_2_0
+   translation on the card (host model only), point sprites'
+   orientation (top-left (0, 0) is assumed), line rasterisation, and
+   the (0, 0, 0, 1) default for a missing input.
+2. Fixed function's points with POINTSCALEENABLE are refused (counted
+   as shape points); none came in this run.
+
 ## State left on the t630
 
-Boot 57 runs main `1253ef5a`'s code (`ati` package built as
-`c112f6b6-dirty`, the same sources). The desktop is back at
+Boot 59 runs main `df4d37a3`'s code (package built as
+`48e11d09-dirty`, the same sources). The desktop is back at
 1920x1080x16, and 3DMark03 is closed.
