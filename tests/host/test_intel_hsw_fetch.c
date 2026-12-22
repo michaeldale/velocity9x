@@ -204,12 +204,22 @@ static void test_copy(void)
 
     /* Depth: only under the cut; -0 is on the range. */
     from[7] = 1.001f;
-    CHECK(copy(from, to, 1) == V9X_HSW_FETCH_DEPTH);
+    CHECK(copy(from, to, 1) == V9X_HSW_FETCH_CUT);
     CHECK(copy(from, to, 0) == V9X_HSW_FETCH_COPIED);
     from[7] = -0.001f;
-    CHECK(copy(from, to, 1) == V9X_HSW_FETCH_DEPTH);
+    CHECK(copy(from, to, 1) == V9X_HSW_FETCH_CUT);
     bits[7] = 0x7fc00000ul;
-    CHECK(copy(from, to, 1) == V9X_HSW_FETCH_DEPTH);
+    CHECK(copy(from, to, 1) == V9X_HSW_FETCH_CUT);
+    /* All are copied all the same, past the band too. */
+    from[7] = 1.001f;
+    from[5] = 90000.0f;
+    memset(to, 0, sizeof(to));
+    CHECK(copy(from, to, 1) == V9X_HSW_FETCH_CUT);
+    CHECK(to[5] == 90000.5f && to[7] == 1.001f && to[14] == from[14]);
+    memset(to, 0, sizeof(to));
+    CHECK(copy(from, to, 0) == V9X_HSW_FETCH_CUT);
+    CHECK(to[5] == 90000.5f && to[7] == 1.001f && to[14] == from[14]);
+    from[5] = 50.0f;
     bits[7] = 0x80000000ul;
     CHECK(copy(from, to, 1) == V9X_HSW_FETCH_COPIED);
 
@@ -219,11 +229,11 @@ static void test_copy(void)
     from[10] = 8000.0f;
     CHECK(copy(from, to, 0) == V9X_HSW_FETCH_COPIED);
     from[5] = 8191.5f;
-    CHECK(copy(from, to, 0) == V9X_HSW_FETCH_BAND);
+    CHECK(copy(from, to, 0) == V9X_HSW_FETCH_CUT);
     bits[5] = 0x7fc00000ul;
-    CHECK(copy(from, to, 0) == V9X_HSW_FETCH_BAND);
+    CHECK(copy(from, to, 0) == V9X_HSW_FETCH_CUT);
     bits[5] = 0xff800000ul;
-    CHECK(copy(from, to, 0) == V9X_HSW_FETCH_BAND);
+    CHECK(copy(from, to, 0) == V9X_HSW_FETCH_CUT);
     from[5] = 100.0f;
 
     /* The span: each vertex inside, the draw 8192 across, by y too. */
@@ -231,11 +241,11 @@ static void test_copy(void)
     from[10] = 4095.0f;
     CHECK(copy(from, to, 0) == V9X_HSW_FETCH_COPIED);
     from[10] = 4096.0f;
-    CHECK(copy(from, to, 0) == V9X_HSW_FETCH_BAND);
+    CHECK(copy(from, to, 0) == V9X_HSW_FETCH_CUT);
     from[0] = 0.0f;
     from[1] = -5000.0f;
     from[11] = 3500.0f;
-    CHECK(copy(from, to, 0) == V9X_HSW_FETCH_BAND);
+    CHECK(copy(from, to, 0) == V9X_HSW_FETCH_CUT);
 }
 
 static void test_indices(void)

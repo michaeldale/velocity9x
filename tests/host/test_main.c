@@ -390,6 +390,9 @@ unsigned int v9x_run_intel_hsw_pipe_tests(void);
  * the runtime's layout, against the CPU's conversion. */
 unsigned int v9x_run_intel_hsw_fetch_tests(void);
 
+/* tests\host\test_d3d_cut.c: the depth cut for draws read in place. */
+unsigned int v9x_run_d3d_cut_tests(void);
+
 /* tests\host\test_intel_hsw_display.c: Haswell plane base and vblank. */
 unsigned int v9x_run_intel_hsw_display_tests(void);
 /* tests\host\test_panel_controls.c: the panel profile and the Haswell
@@ -1822,6 +1825,7 @@ int main(int argc, char **argv)
     failures += v9x_run_intel_snb_3d_tests();
     failures += v9x_run_intel_hsw_pipe_tests();
     failures += v9x_run_intel_hsw_fetch_tests();
+    failures += v9x_run_d3d_cut_tests();
     failures += v9x_run_intel_hsw_display_tests();
     failures += v9x_run_panel_controls_tests();
     failures += v9x_run_intel_g4_tests();

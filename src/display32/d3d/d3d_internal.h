@@ -1269,7 +1269,8 @@ typedef struct v9x_d3d_fetch9 {
     V9X_VP_WIDE9_PLAN plan;
     DWORD primitive;
     /* Nonzero: z outside [0, 1] is cut (D3DRS_CLIPPING, the core's
-     * v9x_d3d_depth_clipped), which the engine does on the GPU. */
+     * v9x_d3d_depth_clipped), which the engine does: GCN on the GPU,
+     * Haswell with d3d_cut.h, which says why. */
     DWORD z_clip;
     /*
      * APPENDED: resident buffers (d3d_vbres.c), as V9X_D3D_VS9's. Nonzero

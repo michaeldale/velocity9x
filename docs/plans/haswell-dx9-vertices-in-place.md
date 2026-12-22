@@ -9,9 +9,10 @@ below
 ([record](../decisions/2026-12-22-haswell-dx9-vertices-in-place-measured.md)).
 Step 2 became two fixed halves of the arena, one per pipeline slot, since
 only one batch is ever outstanding; with no arena a draw uses its slot's
-own area. Left: a GPU depth cut (531,604 draws of 3DMark03 went the old way
-for it), and two frames with unexplained black areas. Claims about the tree
-cite `c54766e6`.
+own area. The depth cut followed the same day, on the CPU and with the guard
+band, for the crossing triangles only
+([record](../decisions/2026-12-22-haswell-depth-and-band-cut-in-place.md)).
+Claims about the tree cite `c54766e6`.
 
 Machine: the i5-4570, HD 4600 (`8086:0412`).
 

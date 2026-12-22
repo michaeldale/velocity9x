@@ -22,12 +22,15 @@ build identifier so exact guest-tested binaries remain traceable.
   profile of 3DMark03 had put 39 % of its main thread in the driver
   rebuilding vertices; that work is now about 24 %. The vertices take 4 MiB
   of the extra texture memory, so programs see 57 MiB instead of 61. Draws
-  that need depth clipping, reach far outside the screen, or use table fog or
-  a smaller viewport still go the old way. On the i5-4570, V9XD9 passes all
-  158 rows and 3DMark03 completes
-  ([record](docs/decisions/2026-12-22-haswell-dx9-vertices-in-place-measured.md)).
-  Two 3DMark03 frames have black areas that may be shadows or a fault; not
-  yet settled.
+  that use table fog or a smaller viewport still go the old way. Triangles
+  that cross the near or far plane, or reach far outside the screen, are cut
+  on the way; the old way left out any that reached more than 8192 pixels
+  out. In 3DMark03 1.4 % of these draws still go the old way. On the i5-4570,
+  V9XD9 passes all 158 rows and 3DMark03 completes
+  ([record](docs/decisions/2026-12-22-haswell-dx9-vertices-in-place-measured.md),
+  [cutting](docs/decisions/2026-12-22-haswell-depth-and-band-cut-in-place.md)).
+  Some solid black areas in 3DMark03 were there before this change; whether
+  they are right is not known.
 - **Every package: a Direct3D 8 or 9 program that switches render targets
   keeps its own depth settings.** The driver turned depth testing and writing
   back on at each switch, as Direct3D 7 asks, overriding a program that had

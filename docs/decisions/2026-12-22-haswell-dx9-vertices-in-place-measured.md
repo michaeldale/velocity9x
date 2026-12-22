@@ -2,6 +2,10 @@
 
 Date: 2026-12-22
 
+Later the same day: the depth cut was built, and the black areas below were
+found in the driver from before this change too
+([record](2026-12-22-haswell-depth-and-band-cut-in-place.md)).
+
 Status: **works on one machine.** The i5-4570 (HD 4600, 8086:0412), boots
 571-575, builds `1c123302-dirty` (this change, before its commit). Plan:
 [haswell-dx9-vertices-in-place.md](../plans/haswell-dx9-vertices-in-place.md).

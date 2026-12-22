@@ -405,6 +405,8 @@ $sources = @(
     # Hardware vertex processing's streams and declarations, kept per DDI 9
     # context; pure and host-tested in tests\host\test_d3d_vp.c.
     "src\display32\d3d\d3d_vp.c",
+    # The depth cut for draws read in place; tests\host\test_d3d_cut.c.
+    "src\display32\d3d\d3d_cut.c",
     "src\display32\d3d\d3d_ffvs.c",
     # Resident vertex and index buffers: the pool (pure, host-tested in
     # tests\host\test_d3d_vbpool.c) and the execute-buffer callbacks over it.

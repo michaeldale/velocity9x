@@ -48,16 +48,18 @@ v9x_u16 v9x_intel_hsw_fetch_elements(
 
 /* v9x_intel_hsw_fetch_copy's answers. */
 #define V9X_HSW_FETCH_COPIED 0u
-#define V9X_HSW_FETCH_BAND   1u  /* a vertex, or the span, past the band  */
-#define V9X_HSW_FETCH_DEPTH  2u  /* z outside [0, 1] under the depth cut  */
+#define V9X_HSW_FETCH_CUT    1u  /* copied, to be cut before it is drawn  */
+
+/* Vol 7's guard band, for d3d_cut.h: how far out x and y may be, and what
+ * a triangle must span less than. */
+#define V9X_HSW_FETCH_BAND 8192.0f
 
 /*
  * The vertices copied as they are, centre added to x and y, and looked at
- * on the way: every x and y finite and inside +/-8192, the draw spanning
- * less than 8192 each way (Vol 7's guard band, which d3d_hsw.c clips to),
- * and with z_clip every z on [0, 1]. Anything else is the CPU path's, which
- * clips; to may then hold part of the vertices. stride is a multiple of
- * four, at least sixteen.
+ * on the way. COPIED: every x and y is finite and inside +/-8192, the draw
+ * spans less than 8192 each way, and with z_clip every z is on [0, 1]. CUT:
+ * not so; all are copied, and triangles may have to be cut or dropped.
+ * stride is a multiple of four, at least sixteen.
  */
 v9x_u16 v9x_intel_hsw_fetch_copy(v9x_u32 *to, const v9x_u32 *from,
                                  v9x_u32 vertices, v9x_u32 stride,

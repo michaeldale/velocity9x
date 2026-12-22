@@ -449,6 +449,8 @@ function Get-V9xHostSourceNames {
         'tests\host\test_d3d_tnl.c',
         # Hardware vertex processing's chip-neutral front end.
         'src\display32\d3d\d3d_vp.c',
+        'src\display32\d3d\d3d_cut.c',
+        'tests\host\test_d3d_cut.c',
         'tests\host\test_d3d_vp.c',
         # The resident buffer pool: blocks, renames, stamps.
         'src\display32\d3d\d3d_vbpool.c',

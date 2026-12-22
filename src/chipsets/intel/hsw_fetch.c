@@ -181,11 +181,14 @@ v9x_u16 v9x_intel_hsw_fetch_copy(v9x_u32 *to, const v9x_u32 *from,
     v9x_u32 largest = 0ul;
     v9x_u32 i;
     v9x_u32 k;
+    v9x_u16 answer = V9X_HSW_FETCH_COPIED;
     union {
         float value;
         v9x_u32 bits;
     } moved;
 
+    /* Every vertex, whatever the answer: a draw to cut keeps the triangles
+     * that need none, and they read these. */
     for (i = 0ul; i < vertices; ++i) {
         for (k = 0ul; k < 2ul; ++k) {
             moved.value = ((const float *)source)[k] + centre;
@@ -195,14 +198,9 @@ v9x_u16 v9x_intel_hsw_fetch_copy(v9x_u32 *to, const v9x_u32 *from,
                 largest = moved.bits;
             }
         }
-        /* Not a break out of a test at the end: a mesh with one vertex past
-         * the band is found out as soon as it is read. */
-        if (largest >= V9X_HSW_FETCH_8192) {
-            return V9X_HSW_FETCH_BAND;
-        }
         if (z_clip && source[2] > V9X_HSW_FETCH_ONE &&
             source[2] != V9X_HSW_FETCH_MINUS_0) {
-            return V9X_HSW_FETCH_DEPTH;
+            answer = V9X_HSW_FETCH_CUT;
         }
         for (k = 2ul; k < step; ++k) {
             to[k] = source[k];
@@ -211,11 +209,12 @@ v9x_u16 v9x_intel_hsw_fetch_copy(v9x_u32 *to, const v9x_u32 *from,
         source += step;
     }
     /* All inside +/-4096: no two can be 8192 apart. */
-    if (largest >= V9X_HSW_FETCH_4096 &&
-        v9x_hsw_fetch_wide(from, vertices, step)) {
-        return V9X_HSW_FETCH_BAND;
+    if (largest >= V9X_HSW_FETCH_8192 ||
+        (largest >= V9X_HSW_FETCH_4096 && answer == V9X_HSW_FETCH_COPIED &&
+         v9x_hsw_fetch_wide(from, vertices, step))) {
+        return V9X_HSW_FETCH_CUT;
     }
-    return V9X_HSW_FETCH_COPIED;
+    return answer;
 }
 
 /* A cache line of 16-bit indices, as dwords. */

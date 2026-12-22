@@ -45,6 +45,7 @@
 #include "d3d_hsw_map.h"
 #include "d3d_state.h"
 #include "d3d_caps9.h"
+#include "d3d_cut.h"
 #include "velocity9x/intel_hsw.h"
 #include "velocity9x/intel_hsw_3d.h"
 #include "velocity9x/intel_hsw_eu.h"
@@ -6079,8 +6080,8 @@ static int v9x_d3d_hsw_draw_shader9(const V9X_R3D_DRAW *draw,
 #define V9X_D3D_HSW_FETCH_LAYOUT    (-4)
 #define V9X_D3D_HSW_FETCH_STATE     (-5)
 #define V9X_D3D_HSW_FETCH_WAIT      (-6)
-#define V9X_D3D_HSW_FETCH_BAND      (-7)
-#define V9X_D3D_HSW_FETCH_DEPTH     (-8)
+#define V9X_D3D_HSW_FETCH_CUT       (-7) /* a cut that came out wrong */
+#define V9X_D3D_HSW_FETCH_FINITE    (-8) /* a position not finite     */
 
 /*
  * The draw from the vertices as the runtime left them (docs\plans\
@@ -6089,9 +6090,10 @@ static int v9x_d3d_hsw_draw_shader9(const V9X_R3D_DRAW *draw,
  * of them; one indexed 3DPRIMITIVE, a vertex shared by its triangles
  * fetched once. They go in the slot's half of the engine arena or, with no
  * arena, in the slot's own 28 KB less the pulled constants' 4 KB, where the
- * core halves a larger mesh until its pieces fit. A negative reason,
- * nothing submitted, for what the CPU path must draw: a vertex past the
- * guard band or a depth to cut, neither of which is clipped here.
+ * core halves a larger mesh until its pieces fit. Triangles that leave the
+ * depth range or the guard band are cut into new vertices after the copy
+ * (d3d_cut.h), the draw then a list. A negative reason, nothing submitted,
+ * for what the CPU path must draw: a position not finite, say.
  */
 static int v9x_d3d_hsw_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
                                           const V9X_R3D_SHADER9 *shader,
@@ -6100,7 +6102,13 @@ static int v9x_d3d_hsw_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
     struct v9x_hsw_fetch layout;
     V9X_D3D_HSW_PS20_DRAW p;
     struct v9x_hsw_pipe_slot slot;
+    V9X_D3D_CUT cut;
     DWORD started = V9X_TIME_BEGIN();
+    DWORD vertex_count;
+    DWORD index_count;
+    DWORD inside;
+    DWORD crossing;
+    DWORD added;
     DWORD stride;
     DWORD corners;
     DWORD indices_at;
@@ -6186,13 +6194,52 @@ static int v9x_d3d_hsw_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
                                       fetch->vertex_count, stride,
                                       draw->centre_offset,
                                       fetch->z_clip != 0ul);
-    if (copied != V9X_HSW_FETCH_COPIED) {
-        return copied == V9X_HSW_FETCH_DEPTH ? V9X_D3D_HSW_FETCH_DEPTH
-                                             : V9X_D3D_HSW_FETCH_BAND;
-    }
-    if (fetch->index_count != 0ul) {
+    vertex_count = fetch->vertex_count;
+    index_count = fetch->index_count;
+    if (copied == V9X_HSW_FETCH_CUT) {
+        v9x_u16 *list;
+
+        cut.vertices = fetch->vertices;
+        cut.vertex_count = fetch->vertex_count;
+        cut.indices = fetch->index_count != 0ul ? fetch->indices : 0;
+        cut.index_count = fetch->index_count;
+        cut.primitive = fetch->primitive;
+        cut.plan = &fetch->plan;
+        cut.centre = draw->centre_offset;
+        cut.z_clip = fetch->z_clip != 0ul;
+        cut.band = V9X_HSW_FETCH_BAND;
+        if (!v9x_d3d_cut_measure(&cut, &inside, &crossing)) {
+            return V9X_D3D_HSW_FETCH_FINITE;
+        }
+        if (inside == 0ul && crossing == 0ul) {
+            return 1;
+        }
+        /* Room for the most the cut can make. Too much of it, or numbers
+         * past 16 bits, and the core offers the draw in halves. */
+        added = crossing * V9X_D3D_CUT_VERTICES;
+        index_count = 3ul * inside + crossing * V9X_D3D_CUT_INDICES;
+        indices_at = ((vertex_count + added) * stride + 63ul) & ~63ul;
+        if (vertex_count + added > 0x10000ul ||
+            indices_at + ((index_count * 2ul + 63ul) & ~63ul) > bytes) {
+            return V9X_D3D_FETCH_TOO_LARGE;
+        }
+        list = (v9x_u16 *)(to + indices_at / 4ul);
+        if (!v9x_d3d_cut_build(&cut, (v9x_u8 *)to + vertex_count * stride,
+                               list, &added, &index_count)) {
+            return V9X_D3D_HSW_FETCH_CUT;
+        }
+        if (index_count == 0ul) {
+            return 1;
+        }
+        vertex_count += added;
+        layout.topology = V9X_HSW_PRIM_TRILIST;
+        /* Zeros to the end of the last line, as the other indices have. */
+        for (added = index_count; (added & 31ul) != 0ul; ++added) {
+            list[added] = 0u;
+        }
+    } else if (index_count != 0ul) {
         v9x_intel_hsw_fetch_indices(to + indices_at / 4ul, fetch->indices,
-                                    fetch->index_count);
+                                    index_count);
     }
 
     if (v9x_d3d_hsw_ps20_bind(draw, shader, &slot, &p) !=
@@ -6201,9 +6248,9 @@ static int v9x_d3d_hsw_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
     }
     p.ps.fetch = &layout;
     p.d.vertices = gfx;
-    p.d.vertex_count = fetch->vertex_count;
-    p.d.indices = fetch->index_count != 0ul ? gfx + indices_at : 0ul;
-    p.d.index_count = fetch->index_count;
+    p.d.vertex_count = vertex_count;
+    p.d.indices = index_count != 0ul ? gfx + indices_at : 0ul;
+    p.d.index_count = index_count;
     /* From here a failure is the draw's, not the CPU path's to repeat: the
      * submission may have been made. */
     reason = v9x_d3d_hsw_ps20_submit(&slot, &p, fetch->vertex_count);
