@@ -427,9 +427,11 @@ static int v9x_d3d_i9xx_ring_base(DWORD *linear_out, DWORD *bytes_out)
  * saves thousands of per-batch waits when it does not. */
 #define V9X_I9XX_SELFTEST_POLLS 200000ul
 
-/* Polls a drain may spend, summed across calls, on one outstanding
- * sequence before the channel is declared dead (review R1): seconds, not
- * forever, and never inside one call. */
+/* Polls a drain may spend, summed across calls, without the chip storing
+ * any sequence before the channel is declared dead (review R1): 0.64 s on
+ * the netbook at 266 cycles a poll, and never inside one call. It counted
+ * polls of one sequence until 2026-12-23, and 3DMark03's frames outlast
+ * that on a chip that is only busy. */
 #define V9X_I9XX_DRAIN_ABANDON_POLLS 4000000ul
 
 #define V9X_I9XX_HWS_UNTRIED 0ul
@@ -451,7 +453,7 @@ static DWORD v9x_d3d_i9xx_breadcrumb_expected = 0ul;
 /* The latest sequence issued and not yet seen in the page; 0 when none.
  * A completion the driver still owes to Flip, Lock and Blt (review R1). */
 static DWORD v9x_d3d_i9xx_breadcrumb_outstanding = 0ul;
-static DWORD v9x_d3d_i9xx_drain_polls_spent = 0ul;
+static struct v9x_i9xx_wait v9x_d3d_i9xx_drain_wait;
 static DWORD v9x_d3d_i9xx_hws_state = V9X_I9XX_HWS_UNTRIED;
 /* The displayed buffer as the census last read it from the plane base, and
  * what the read is good for (v9x_d3d_i9xx_displayed_offset). */
@@ -478,7 +480,7 @@ static int v9x_d3d_i9xx_async_enabled(void)
 static void v9x_d3d_i9xx_note_outstanding(DWORD sequence)
 {
     if (sequence != v9x_d3d_i9xx_breadcrumb_outstanding) {
-        v9x_d3d_i9xx_drain_polls_spent = 0ul;
+        v9x_i9xx_wait_begin(&v9x_d3d_i9xx_drain_wait);
     }
     v9x_d3d_i9xx_breadcrumb_outstanding = sequence;
     v9x_hal->d3d_diagnostics.breadcrumb_outstanding = sequence;
@@ -674,10 +676,10 @@ static int v9x_d3d_i9xx_hws_open(void)
  *
  * Nothing outstanding: yes. The outstanding sequence in the page: yes, and
  * a timed-out sequence seen now is counted once as a late arrival (R2).
- * Otherwise, with wait, one bounded poll; the polls spent on this sequence
- * accumulate across calls and past the abandon bound the channel is declared
- * dead: recorded, breadcrumbs stop, and the answer is ABANDONED because
- * completion was never observed. Without wait, or before the bound: BUSY,
+ * Otherwise, with wait, one bounded poll; the polls spent since the chip last
+ * stored a sequence add up across calls, and past the abandon bound the
+ * channel is declared dead: recorded, breadcrumbs stop, and the answer is
+ * ABANDONED because completion was never observed. Without wait, or before the bound: BUSY,
  * and the caller answers WASSTILLDRAWING so DirectDraw retries -
  * the wait is DirectDraw's loop, never an unbounded one here.
  */
@@ -687,6 +689,7 @@ int v9x_d3d_i9xx_render_drain(int wait)
     DWORD polls;
     DWORD observed;
     DWORD phase_started;
+    int ok;
 
     if (v9x_d3d_i9xx_breadcrumb_outstanding == 0ul) {
         return V9X_RENDER_DRAIN_DONE;
@@ -719,8 +722,17 @@ int v9x_d3d_i9xx_render_drain(int wait)
         }
     }
     V9X_TIME_END(V9X_TIME_RENDER_DRAIN, phase_started);
-    v9x_d3d_i9xx_drain_polls_spent += polls;
-    if (v9x_d3d_i9xx_drain_polls_spent >= V9X_I9XX_DRAIN_ABANDON_POLLS) {
+    /* The longest wait for one sequence, in the field the other Intel
+     * engines' drains keep theirs in: past the limit with nothing abandoned
+     * is a busy chip that used to be given up on. */
+    ok = v9x_i9xx_wait_stopped(&v9x_d3d_i9xx_drain_wait, observed, polls,
+                               V9X_I9XX_DRAIN_ABANDON_POLLS) == V9X_FALSE;
+    if (v9x_d3d_i9xx_drain_wait.total >
+        v9x_hal->d3d_diagnostics.breadcrumb_lag_polls_max) {
+        v9x_hal->d3d_diagnostics.breadcrumb_lag_polls_max =
+            v9x_d3d_i9xx_drain_wait.total;
+    }
+    if (!ok) {
         ++v9x_hal->d3d_diagnostics.breadcrumb_abandoned;
         v9x_hal->d3d_diagnostics.hws_value_last = *crumb;
         v9x_d3d_i9xx_note_outstanding(0ul);
@@ -739,7 +751,7 @@ void v9x_d3d_i9xx_reset(void)
     v9x_d3d_i9xx_hws_state = V9X_I9XX_HWS_UNTRIED;
     v9x_d3d_i9xx_breadcrumb_expected = 0ul;
     v9x_d3d_i9xx_breadcrumb_outstanding = 0ul;
-    v9x_d3d_i9xx_drain_polls_spent = 0ul;
+    v9x_i9xx_wait_begin(&v9x_d3d_i9xx_drain_wait);
     v9x_d3d_i9xx_displayed_valid = 0;
     v9x_d3d_i9xx_arena_placed = 0;
     if (v9x_hal != 0) {

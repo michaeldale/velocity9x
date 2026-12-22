@@ -121,4 +121,22 @@ void v9x_i9xx_arena_commit(struct v9x_i9xx_arena *arena, v9x_u32 sequence)
     arena->reserved_end = 0ul;
 }
 
+void v9x_i9xx_wait_begin(struct v9x_i9xx_wait *wait)
+{
+    wait->still = 0ul;
+    wait->total = 0ul;
+}
+
+v9x_u16 v9x_i9xx_wait_stopped(struct v9x_i9xx_wait *wait, v9x_u32 observed,
+                              v9x_u32 polls, v9x_u32 limit)
+{
+    wait->total += polls;
+    wait->still += polls;
+    if (observed != wait->seen) {
+        wait->seen = observed;
+        wait->still = 0ul;
+    }
+    return wait->still >= limit ? V9X_TRUE : V9X_FALSE;
+}
+
 #endif /* V9X_I9XX_TWO_UNITS */

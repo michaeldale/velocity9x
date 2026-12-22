@@ -4,7 +4,6 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
-- [2026-12-23 GMA 950: the driver gives up waiting for the chip twice in each 3DMark03 run, with DirectX 9 draws from the vertex buffer or not; the limit is about 0.64 s and does not look at progress, while a frame takes seconds; likely a busy chip taken for a stopped one, not proved, not fixed](2026-12-23-gen3-drain-gives-up-on-a-busy-chip.md)
 - [2026-12-23 Flat shading draws as Gouraud through DirectX 8 and 9 on the HD 4600 (dispbench DB3D8): by reading, the first-vertex colour copy is called only from RenderPrimitive, not from the DrawPrimitives2 list or shader paths, so other engines that rely on the core should fail too; not fixed](2026-12-23-flat-shading-lost-on-drawprimitives2.md)
 - [2026-12-23 DirectX 8: pre-transformed triangles are drawn outside depth 0 to 1 on the HD 4600 (dispbench DB3D8); the core's depth cut is for DirectX 9 contexts only, while the runtime tells DirectX 8 programs CLIPTLVERTS; not fixed](2026-12-23-dx8-pretransformed-depth-not-cut.md)
 - [2026-12-22 GMA 950: large white areas in 3DMark03's Game Tests 2 and 3, with DirectX 9 draws from the CPU's vertices and from the vertex buffer alike; cause unknown](2026-12-22-gen3-3dmark03-white-areas.md)
@@ -201,6 +200,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Closed/explained
 
+- [2026-12-23 GMA 950: the driver gave up waiting for the chip twice in each 3DMark03 run after about 0.64 s, though it was only busy; FIXED: the limit now counts from the last batch the chip finished; boot 503 gives up on none, its longest wait about 1.0 s; Gen4 shares the code and was not measured](2026-12-23-gen3-drain-gives-up-on-a-busy-chip.md)
 - [2026-11-17 Riva 128 (M-7V636C): V9XD32 T22's A8R8G8B8 and X8R8G8B8 textures are created and drawn without error but every judged pixel is black; first T22 run on this card; cause open; 1.0 re-read 2026-11-26: README known issue (RIVA 128ZX, Experimental); closed 2026-11-28: refused at creation, T22 skipped on the card (boot 77)](2026-11-17-riva128-t22-32bit-textures-draw-black.md)
 - [2026-11-15 HD 4600, Tux Racer 0.61a on 0.51.0 (report V9X-VK1M80): the game calls glGenLists, glNewList, glEndList, glCallList, glTexGeni and glTexGenfv, all stubs in the ICD (312,320 stub calls in one session), so anything kept in a display list or textured by texgen is not drawn as asked; also Minecraft on the HD 2500 (report V9X-JVGQM2, 0.59.0); closed 2026-11-28: display lists and texgen implemented, shipped in 1.1.0; Tux Racer on the i5-4570 draws its terrain textured and its speed dial with no stub reached; Minecraft not run](2026-11-15-tux-racer-display-lists-and-texgen-are-stubs.md)
 

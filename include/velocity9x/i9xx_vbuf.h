@@ -215,4 +215,25 @@ v9x_status v9x_i9xx_arena_reserve(struct v9x_i9xx_arena *arena,
 /* The reserved region is read by batches up to sequence. */
 void v9x_i9xx_arena_commit(struct v9x_i9xx_arena *arena, v9x_u32 sequence);
 
+/*
+ * How long the driver has waited for one sequence, over as many calls as it
+ * takes, and whether the chip is still storing earlier ones. A frame can
+ * hold more work than any limit fit for a stopped chip (3DMark03 on the GMA
+ * 950, docs\issues\2026-12-23-gen3-drain-gives-up-on-a-busy-chip.md), so
+ * the limit is on the polls since the stored sequence last moved. What is
+ * in the ring is finite, so a wait still ends.
+ */
+struct v9x_i9xx_wait {
+    v9x_u32 seen;               /* the sequence last read */
+    v9x_u32 still;              /* polls since it last moved */
+    v9x_u32 total;              /* polls for this wait */
+};
+
+/* A wait for another sequence. seen is kept: it is the chip's. */
+void v9x_i9xx_wait_begin(struct v9x_i9xx_wait *wait);
+/* polls more, observed read at their end. V9X_TRUE when the chip has stood
+ * still for limit of them. */
+v9x_u16 v9x_i9xx_wait_stopped(struct v9x_i9xx_wait *wait, v9x_u32 observed,
+                              v9x_u32 polls, v9x_u32 limit);
+
 #endif /* VELOCITY9X_I9XX_VBUF_H */

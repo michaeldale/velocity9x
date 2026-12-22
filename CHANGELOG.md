@@ -56,6 +56,12 @@ build identifier so exact guest-tested binaries remain traceable.
   still stops at Game Test 4 for want of video memory. Measured on the GMA
   950 netbook only
   ([record](docs/decisions/2026-12-22-gen3-dx9-draws-from-the-vertex-buffer.md)).
+- **`intel-gma` package, GMA 900 to X3100 and GM45: the driver no longer
+  takes a busy chip for a stopped one.** It gave up after about 0.64 s on one
+  frame, then drew without its faster paths until the next mode change; it now
+  gives up only when the chip finishes nothing for that long. Measured on the
+  GMA 950 only
+  ([issue](docs/issues/2026-12-23-gen3-drain-gives-up-on-a-busy-chip.md)).
 - **Indexed Direct3D draws with flat shading and one colour go to the chip
   whole** on the Intel GMA 900 to 3150 and the HD 4600, as smooth
   shaded ones do. Half-Life draws most of its world so. Measured on the

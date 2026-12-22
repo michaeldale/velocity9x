@@ -47,3 +47,29 @@ would prove it.
 Start the count again whenever the stored sequence has moved, so that only a
 chip making no progress is given up on, and count how often that saved one.
 The drain is shared with Gen4 (`v9x_d3d_g4_drain_all`).
+
+## Fixed, 2026-12-23
+
+`v9x_i9xx_wait_stopped` (`i9xx_arena.c`, host-tested) counts polls since the
+stored sequence last moved. The limit is still 4,000,000. What the ring
+holds is finite, so a wait still ends. The longest wait for one sequence is
+kept in `BreadcrumbLagPollsMax`, which Gen3 had left at 0.
+
+Boot 503 on the netbook, the same probes and 3DMark03 run:
+
+| | Boot 498 | Boot 503 |
+|---|---:|---:|
+| `BreadcrumbAbandoned` | 2 | 0 |
+| `BreadcrumbLagPollsMax` | not kept | 6,520,000 |
+| DirectX 9 draws with no arena | 1,080 | 0 |
+| State refusals | 126 | 4 |
+| Sent back to the CPU path in all | 2,132 | 1,002 |
+| From the arena | 65,918 | 68,720 |
+
+The longest wait, about 1.0 s, is past the old limit and ended with the chip
+done: it was busy, not stopped. The probes read as before (V9XD9 with its
+seven known failures).
+
+Not measured: Gen4, which shares the drain; a chip that has in fact stopped,
+which only the host test covers; and a single batch longer than 0.64 s,
+which would still be given up on.

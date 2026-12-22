@@ -2000,7 +2000,8 @@ DWORD __stdcall V9xHalDestroySurface(V9X_DDHAL_DESTROYSURFACEDATA *data)
          * fill-heavy batch outlasts that; taking BUSY as "keep" leaked a
          * block per slow destroy. DestroySurface cannot answer
          * WASSTILLDRAWING, so it waits here until DONE or ABANDONED - the
-         * abandon bound, which accumulates across calls, ends the loop. */
+         * abandon bound, which accumulates across calls while the chip
+         * stands still, ends the loop. */
         {
             int drained = v9x_render_drain(1);
 

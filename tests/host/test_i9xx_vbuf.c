@@ -1065,6 +1065,44 @@ static void test_arena_run(void)
     CHECK(stuck == 0ul);
 }
 
+/* A busy chip is waited for however long the frame, a stopped one until the
+ * limit. */
+static void test_wait(void)
+{
+    struct v9x_i9xx_wait wait;
+    v9x_u32 n;
+
+    memset(&wait, 0, sizeof(wait));
+
+    /* Five times the limit, a batch finishing every third call. */
+    v9x_i9xx_wait_begin(&wait);
+    for (n = 0ul; n < 50ul; ++n) {
+        CHECK(v9x_i9xx_wait_stopped(&wait, 0xfffffff8ul + n / 3ul, 10ul,
+                                    100ul) == V9X_FALSE);
+    }
+    CHECK(wait.total == 500ul);
+
+    /* Then it stops: the limit from where it last moved, not from here. */
+    for (n = 0ul; n < 40ul; ++n) {
+        if (v9x_i9xx_wait_stopped(&wait, 0xfffffff8ul + 16ul, 10ul,
+                                  100ul) != V9X_FALSE) {
+            break;
+        }
+    }
+    CHECK(n == 8ul);
+
+    /* Another sequence, the chip never having moved. */
+    v9x_i9xx_wait_begin(&wait);
+    CHECK(wait.total == 0ul);
+    for (n = 0ul; n < 40ul; ++n) {
+        if (v9x_i9xx_wait_stopped(&wait, 0xfffffff8ul + 16ul, 10ul,
+                                  100ul) != V9X_FALSE) {
+            break;
+        }
+    }
+    CHECK(n == 9ul && wait.total == 100ul);
+}
+
 unsigned int v9x_run_i9xx_vbuf_tests(void)
 {
     test_packets();
@@ -1077,5 +1115,6 @@ unsigned int v9x_run_i9xx_vbuf_tests(void)
     test_arena_place();
     test_arena();
     test_arena_run();
+    test_wait();
     return failures;
 }

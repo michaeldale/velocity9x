@@ -77,12 +77,13 @@ position, which also shows that no triangle did name one.
   page, and so without the arena, until the next session: the "no arena"
   rows. Not from this change: on 2026-12-23 the boot 495 HAL, run again
   with counters (boot 501), did it twice too. The limit is about 0.64 s,
-  shorter than a frame here:
+  shorter than a frame here. Fixed the same day; the next run gave up on
+  none and lost no draw to it:
   [issue](../issues/2026-12-23-gen3-drain-gives-up-on-a-busy-chip.md).
 - **Game Tests 2 and 3 have large white areas**, on boot 495 as well, so not
   from this change:
   [issue](../issues/2026-12-22-gen3-3dmark03-white-areas.md).
-- The 126 state refusals.
+- The 126 state refusals. With the wait fixed there were 4.
 
 ## Not covered
 
