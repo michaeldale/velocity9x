@@ -201,6 +201,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Closed/explained
 
+- [2026-12-23 OpenGL triangles transformed on the CPU were not drawn, on main only and never released: FIXED; the flat-shading change left a field of the triangle list unset on the path OpenGL and Glide use; seen on the HD 4600 and GMA 950 with V9XGLP, both back to their 1.10.0 figures](2026-12-23-hd4600-opengl-cpu-draws-missing.md)
 - [2026-12-23 Cezanne (GitHub issue 27): GTA San Andreas character shadows were flickering grey squares; FIXED: the ring did not wait for a texture's flush before sampling it; reproduced by V9XD9 HwvsShadow, the owner confirms the game, boot 313](2026-12-23-cezanne-gta-sa-shadows-squares.md)
 - [2026-12-23 Cezanne (GitHub issue 27): GTA San Andreas characters drawn without textures, a regression on main never released; FIXED: the game's skinning shaders write a reversed fog value, and the driver now claims eye-depth table fog to DirectX 9; the owner confirms, boot 310](2026-12-23-cezanne-gta-sa-characters-untextured.md)
 - [2026-12-21 Cezanne: every textured Glide draw came out black; FIXED: the render interface did not name this chip's engine, so Glide kept its textures on the CPU; all five checks pass on the owner's machine, 2026-12-23](2026-12-21-cezanne-glide-textures-black.md)

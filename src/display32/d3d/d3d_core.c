@@ -16340,6 +16340,11 @@ static DWORD V9X_R3D_CALL v9x_r3d_draw_body(const V9X_R3D_ABI_DRAW *request,
     list.stats = 0;
     /* Already on the contract's pixel centres. */
     list.pixel_offset = 0.0f;
+    /* The caller has copied its provoking vertex's colour. Left unset, a
+     * stray value asked for a flat copy, which needs staging, and the whole
+     * draw was refused (docs\issues\2026-12-23-hd4600-opengl-cpu-draws-
+     * missing.md). */
+    list.flat = 0ul;
     /* The render interface states its own scissor; no viewport. */
     list.clip_rect = 0;
     if (v9x_r3d_draw_list(&list, (const V9X_R3D_VERTEX *)request->vertices,
