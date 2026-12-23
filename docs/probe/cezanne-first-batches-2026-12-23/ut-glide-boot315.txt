@@ -1,0 +1,112 @@
+== V9XGLIDE.LOG, this process
+1 pid=FFF9AD21 t=264432 attach instance=02C00000 version=1.11.0 V9XGLIDE build=5bbdb568 time=2026-12-23 10:26:55 uptime-ms=264429 exe=C:\TOURNAMENTDEMO\SYSTEM\UNREALTOURNAMENT.EXE
+2 pid=FFF9AD21 t=264434 grGlideGetVersion#1 buffer=0062D000 -> 2.4
+3 pid=FFF9AD21 t=264434 grSstQueryBoards#1 config=030D00BC -> boards=1
+4 pid=FFF9AD21 t=264434 grGlideInit#1 
+5 pid=FFF9AD21 t=264434 stub first-call grErrorSetCallback
+6 pid=FFF9AD21 t=264434 grSstQueryHardware#1 config=030D00BC -> voodoo fb=4MiB tmus=1 tmu0=2MiB
+7 pid=FFF9AD21 t=264434 grSstSelect#1 sst=0
+8 pid=FFF9AD21 t=264434 device: window=000003BC ours=0
+9 pid=FFF9AD21 t=264883 device: describe result=5 engine=0 generation=0
+10 pid=FFF9AD21 t=264883 device: target formats=00000000 texture formats=00000000 hw max=0
+11 pid=FFF9AD21 t=265384 device: closed
+12 pid=FFF9AD21 t=265384 grSstWinOpen#1 hwnd=000003BC res=7 refresh=0 cformat=1 origin=0 colbuf=3 auxbuf=1 -> 0
+13 pid=FFF9AD21 t=265384 device: window=000003BC ours=0
+14 pid=FFF9AD21 t=265775 device: describe result=0 engine=13 generation=3
+15 pid=FFF9AD21 t=265775 device: target formats=00000002 texture formats=0000001A hw max=4096
+16 pid=FFF9AD21 t=265775 device: open 640x480 buffers=3
+17 pid=FFF9AD21 t=265775 device: target 555=0
+18 pid=FFF9AD21 t=265775 grSstWinOpen#2 hwnd=000003BC res=7 refresh=0 cformat=1 origin=0 colbuf=2 auxbuf=1 -> 1
+19 pid=FFF9AD21 t=265775 grDepthBufferMode#1 mode=00000002
+20 pid=FFF9AD21 t=265775 grDepthMask#1 enable=00000001
+21 pid=FFF9AD21 t=265775 grDitherMode#1 mode=00000001
+22 pid=FFF9AD21 t=265775 grChromakeyValue#1 color=00000000
+23 pid=FFF9AD21 t=265775 grChromakeyMode#1 mode=00000000
+24 pid=FFF9AD21 t=265775 grAlphaTestReferenceValue#1 ref=0000007F
+25 pid=FFF9AD21 t=265775 grDepthBiasLevel#1 bias=00000010
+26 pid=FFF9AD21 t=265775 grDepthBufferFunction#1 func=00000003
+27 pid=FFF9AD21 t=265775 grHints#1 type=0 mask=00000000
+28 pid=FFF9AD21 t=265775 stub first-call guFogTableIndexToW
+29 pid=FFF9AD21 t=265775 grFogTable#1 0-31 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000
+30 pid=FFF9AD21 t=265775 grFogTable#1 32-63 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000
+31 pid=FFF9AD21 t=265775 grFogColorValue#1 color=00000000
+32 pid=FFF9AD21 t=265775 grFogMode#1 mode=00000000
+33 pid=FFF9AD21 t=265775 grTexMinAddress#1 tmu=0 -> 00000000
+34 pid=FFF9AD21 t=265775 grTexMaxAddress#1 tmu=0 -> 00200000
+35 pid=FFF9AD21 t=265775 grTexMinAddress#2 tmu=0 -> 00000000
+36 pid=FFF9AD21 t=265775 stub first-call grTexLodBiasValue
+37 pid=FFF9AD21 t=265775 grTexClampMode#1 tmu=0 s=0 t=0
+38 pid=FFF9AD21 t=265775 stub first-call guTexCombineFunction
+39 pid=FFF9AD21 t=265775 grTexMipMapMode#1 tmu=0 mode=1 lodblend=0
+40 pid=FFF9AD21 t=265775 grTexFilterMode#1 tmu=0 min=1 mag=1
+41 pid=FFF9AD21 t=265775 stub first-call grSstScreenHeight
+42 pid=FFF9AD21 t=265775 stub first-call grSstScreenWidth
+43 pid=FFF9AD21 t=265775 grGammaCorrectionValue#1 gamma-bits=3FA00000
+44 pid=FFF9AD21 t=271553 grSstWinClose#1 
+45 pid=FFF9AD21 t=271553 census winclose swaps=0
+83 pid=FFF9AD21 t=271555 device: closed
+84 pid=FFF9AD21 t=271555 grGlideShutdown#1 
+85 pid=FFF9AD21 t=271555 census shutdown swaps=0
+124 pid=FFF9AD21 t=294841 grGlideGetVersion#2 buffer=0062EC80 -> 2.4
+125 pid=FFF9AD21 t=294841 grSstQueryBoards#2 config=00BD00BC -> boards=1
+126 pid=FFF9AD21 t=294841 grGlideInit#2 
+127 pid=FFF9AD21 t=294841 grSstQueryHardware#2 config=00BD00BC -> voodoo fb=4MiB tmus=1 tmu0=2MiB
+128 pid=FFF9AD21 t=294841 grSstSelect#2 sst=0
+129 pid=FFF9AD21 t=294841 device: window=000003BC ours=0
+130 pid=FFF9AD21 t=295080 device: describe result=0 engine=13 generation=4
+131 pid=FFF9AD21 t=295080 device: target formats=00000002 texture formats=0000001A hw max=4096
+132 pid=FFF9AD21 t=295080 device: open 640x480 buffers=4
+133 pid=FFF9AD21 t=295080 device: target 555=0
+134 pid=FFF9AD21 t=295080 grSstWinOpen#3 hwnd=000003BC res=7 refresh=0 cformat=1 origin=0 colbuf=3 auxbuf=1 -> 1
+135 pid=FFF9AD21 t=295080 grDepthBufferMode#2 mode=00000002
+136 pid=FFF9AD21 t=295080 grDepthMask#2 enable=00000001
+137 pid=FFF9AD21 t=295080 grDitherMode#2 mode=00000001
+138 pid=FFF9AD21 t=295080 grChromakeyValue#2 color=00000000
+139 pid=FFF9AD21 t=295080 grChromakeyMode#2 mode=00000000
+140 pid=FFF9AD21 t=295080 grAlphaTestReferenceValue#2 ref=0000007F
+141 pid=FFF9AD21 t=295080 grDepthBiasLevel#2 bias=00000010
+142 pid=FFF9AD21 t=295080 grDepthBufferFunction#2 func=00000003
+143 pid=FFF9AD21 t=295080 grHints#2 type=0 mask=00000000
+144 pid=FFF9AD21 t=295080 grFogTable#2 0-31 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000
+145 pid=FFF9AD21 t=295080 grFogTable#2 32-63 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000
+146 pid=FFF9AD21 t=295080 grFogColorValue#2 color=00000000
+147 pid=FFF9AD21 t=295080 grFogMode#2 mode=00000000
+148 pid=FFF9AD21 t=295080 grTexMinAddress#3 tmu=0 -> 00000000
+149 pid=FFF9AD21 t=295080 grTexMaxAddress#2 tmu=0 -> 00200000
+150 pid=FFF9AD21 t=295080 grTexMinAddress#4 tmu=0 -> 00000000
+151 pid=FFF9AD21 t=295080 grTexClampMode#2 tmu=0 s=0 t=0
+152 pid=FFF9AD21 t=295080 grTexMipMapMode#2 tmu=0 mode=1 lodblend=0
+153 pid=FFF9AD21 t=295080 grTexFilterMode#2 tmu=0 min=1 mag=1
+154 pid=FFF9AD21 t=295081 grGammaCorrectionValue#2 gamma-bits=3FA00000
+155 pid=FFF9AD21 t=297711 grSstWinClose#2 
+156 pid=FFF9AD21 t=297711 census winclose swaps=0
+195 pid=FFF9AD21 t=297716 device: closed
+196 pid=FFF9AD21 t=297716 grGlideShutdown#2 
+197 pid=FFF9AD21 t=297716 census shutdown swaps=0
+236 pid=FFF9AD21 t=304413 detach: process exiting=1
+237 pid=FFF9AD21 t=304413 census detach swaps=0
+
+== UnrealTournament.log, selected lines
+Log: Log file open, 12/23/26 10:26:55
+Init: Version: 338
+Log: Bound to GlideDrv.dll
+Init: Initializing Glide...
+Init: Found Glide: 2.4
+Init: Glide info: Type=0, fbRam=4 fbiRev=2 nTexelfx=1 Sli=0
+Init: Glide: Color buffers 3 failed, falling back...
+Init: Glide tmu 0: tmuRev=1 tmuRam=2 Space=2097152
+Log: Flushed Glide TMU 0
+Log: Viewport WindowsViewport0: WM_DisplayChange
+Exit: Shutting down Glide...
+Exit: Glide shut down
+Init: Initializing Glide...
+Init: Found Glide: 2.4
+Init: Glide info: Type=0, fbRam=4 fbiRev=2 nTexelfx=1 Sli=0
+Init: Glide tmu 0: tmuRev=1 tmuRam=2 Space=2097152
+Log: Flushed Glide TMU 0
+Log: Viewport WindowsViewport0: WM_DisplayChange
+Exit: Shutting down Glide...
+Exit: Glide shut down
+Log: appRequestExit(0)
+Log: Unbound to GlideDrv.dll
+Uninitialized: Log file closed, 12/23/26 10:27:35

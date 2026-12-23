@@ -14,6 +14,10 @@ build identifier so exact guest-tested binaries remain traceable.
   changes were measured on an i5-4570 over VGA with the records made by hand;
   not yet run on a DVI monitor (GitHub issue 81,
   [record](docs/decisions/2026-12-23-hd4600-vbios-modes.md)).
+- **`ati` package, Cezanne: the fix for the first draws after a restart is
+  confirmed.** It shipped in 1.11.0 without having run on the machine. V9XD9
+  `/hwvs`, run first after a restart, now passes all 34 rows
+  ([issue](docs/issues/2026-12-23-cezanne-first-shader-draws-after-boot-missing.md)).
 
 ## 1.11.0 - 2026-12-23
 

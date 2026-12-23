@@ -2,8 +2,8 @@
 
 Date: 2026-12-23. M-VEYK4N (Ryzen 9 5900HX, `1002:1638`, GitHub issue 27).
 
-Status: open. Fixed in the source, not yet run on the machine. Found by a
-probe; no program is known to show it.
+Status: closed 2026-12-23. Fixed, and confirmed on the machine (end of this
+file). Found by a probe; no program is known to show it.
 
 ## Measured
 
@@ -67,3 +67,11 @@ this session. No host test: the engine file is not built for the host.
 
 `/hwvs` as the first Direct3D program after a restart of M-VEYK4N with the
 fixed HAL. The machine was offline when this was written.
+
+## Confirmed on the machine, 2026-12-23
+
+Boot 316, HAL `cb8bd03d` (hash checked after the restart), `/hwvs` as the
+first Direct3D program: 34 `Hwvs` rows pass and none fail. HwvsFull,
+HwvsScale and HwvsCullCw read the drawn colour. The snapshot after it has
+`Dp2RefusedBuffers=0`. Evidence:
+[`../probe/cezanne-first-batches-2026-12-23/`](../probe/cezanne-first-batches-2026-12-23/).
