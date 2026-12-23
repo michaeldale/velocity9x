@@ -2279,8 +2279,9 @@ static void v9x_d3d_hsw_draw_desc(const V9X_R3D_DRAW *draw,
  * the target or the explicit scissor, are not drawn ("Drawing Rectangle
  * Clipping"). So a triangle inside +/- coordinate_limit (8192, well inside
  * the clamp) whose span is under 8K is drawn as it is; one whose span
- * reaches 8K is clipped; one past the band is refused, as the core's
- * clipper refuses it.
+ * reaches 8K is clipped; one past the band is refused, though the core's
+ * clipper could cut it (docs\issues\2026-12-23-gen3-dx8-drops-triangles-
+ * past-the-limit.md).
  */
 #define V9X_D3D_HSW_SPAN_LIMIT 8192.0f
 #define V9X_D3D_HSW_GUARD_DRAW 0
@@ -2519,9 +2520,8 @@ static int v9x_d3d_hsw_draw_batch(const V9X_R3D_DRAW *draw,
                 }
                 ++count;
             } else if (kind == V9X_D3D_HSW_GUARD_CLIP && !d.tl_uv1) {
-                int corners = v9x_r3d_clip_triangle(
-                    triangle, v9x_d3d_hsw_limits.coordinate_limit, width,
-                    height, clipped);
+                int corners = v9x_r3d_clip_triangle(triangle, width, height,
+                                                    clipped);
                 int fan;
 
                 for (fan = 1; fan + 1 < corners; ++fan) {
@@ -2539,9 +2539,8 @@ static int v9x_d3d_hsw_draw_batch(const V9X_R3D_DRAW *draw,
                  * dropped, leaving holes in the floor. */
                 const float *pair = draw->texcoords1 + done * 3ul * 2ul;
                 int corners = v9x_r3d_clip_triangle_uv1(
-                    triangle, pair, v9x_d3d_hsw_limits.coordinate_limit,
-                    width, height, v9x_d3d_hsw_uv1_scratch, clipped,
-                    v9x_d3d_hsw_uv1_clipped);
+                    triangle, pair, width, height, v9x_d3d_hsw_uv1_scratch,
+                    clipped, v9x_d3d_hsw_uv1_clipped);
                 int fan;
                 int pick;
                 DWORD corner;
@@ -5157,9 +5156,8 @@ static DWORD v9x_d3d_hsw_ps11_clip(const float *triangle, float centre,
         v9x_d3d_hsw_ps11_moved[index * V9X_R3D_SHADER_FLOATS] += centre;
         v9x_d3d_hsw_ps11_moved[index * V9X_R3D_SHADER_FLOATS + 1ul] += centre;
     }
-    corners = v9x_r3d_clip_wide(v9x_d3d_hsw_ps11_moved,
-                                v9x_d3d_hsw_limits.coordinate_limit, width,
-                                height, v9x_d3d_hsw_ps11_scratch,
+    corners = v9x_r3d_clip_wide(v9x_d3d_hsw_ps11_moved, width, height,
+                                v9x_d3d_hsw_ps11_scratch,
                                 v9x_d3d_hsw_ps11_clipped);
     if (corners < 0) {
         ++v9x_hal->d3d_diagnostics.ps11_triangles_dropped;
@@ -5724,9 +5722,8 @@ static DWORD v9x_d3d_hsw_ps20_clip(const float *triangle, float centre,
     rect.right = width;
     rect.bottom = height;
     corners = v9x_r3d_clip_wide_floats(v9x_d3d_hsw_ps20_moved,
-                                       V9X_R3D_SHADER9_FLOATS,
-                                       v9x_d3d_hsw_limits.coordinate_limit,
-                                       &rect, v9x_d3d_hsw_ps20_scratch,
+                                       V9X_R3D_SHADER9_FLOATS, &rect,
+                                       v9x_d3d_hsw_ps20_scratch,
                                        v9x_d3d_hsw_ps20_clipped);
     if (corners < 0) {
         ++v9x_hal->d3d_diagnostics.ps11_triangles_dropped;

@@ -2782,8 +2782,7 @@ DWORD __stdcall V9xD3dRenderPrimitive(
 3d
 3d_clip.c, since Phase 1a of the OpenGL plan
  * (2026-09-26); what stays here is the Direct3D context's part of each
- * call - the executing engine's guard band and the render target's size -
- * and the two decisions the list builder asks the front end for. The
+ * call - the render target's size - and the two decisions the list builder asks the front end for. The
  * V9X_D3DTLVERTEX arrays are handed over as V9X_R3D_VERTEX, the same layout
  * field for field: the size is asserted here, the offsets on the host.
  */
@@ -2898,13 +2897,10 @@ static int v9x_d3d_clip_triangle(const V9X_D3D_CONTEXT *context,
                                  const V9X_D3DTLVERTEX *triangle,
                                  V9X_D3DTLVERTEX *result)
 {
-    const V9X_D3D_ENGINE_OPS *ops = v9x_d3d_engine();
-
-    if (ops == 0) {
+    if (v9x_d3d_engine() == 0) {
         return -1;
     }
     return v9x_r3d_clip_triangle((const V9X_R3D_VERTEX *)triangle,
-                                 ops->limits->coordinate_limit,
                                  (float)context->width,
                                  (float)context->height,
                                  (V9X_R3D_VERTEX *)result);
@@ -3116,7 +3112,6 @@ static int v9x_d3d_draw_list(const V9X_D3D_ENGINE_OPS *ops,
     sink.cull_mode = v9x_d3d_cull_mode(context);
     sink.uv1_base = 0;
     sink.uv1 = 0;
-    list.guard_limit = ops->limits->coordinate_limit;
     list.width = (float)context->width;
     list.height = (float)context->height;
     list.clip_in_core = ops->limits->clip_in_core;
@@ -5640,7 +5635,6 @@ static int v9x_d3d_draw_two_units(const V9X_D3D_ENGINE_OPS *ops,
      * shader draw had unmoved (boot 303), and none with the move (boot
      * 344). */
     float offset = v9x_d3d_centre_offset(ops);
-    float guard = ops->limits->coordinate_limit;
     int flat = context->shade_mode == V9X_D3DSHADE_FLAT;
     V9X_R3D_RECT viewport;
     const V9X_R3D_RECT *rect = v9x_d3d_viewport_rect(context, &viewport);
@@ -5704,13 +5698,13 @@ static int v9x_d3d_draw_two_units(const V9X_D3D_ENGINE_OPS *ops,
                 clipped1[word] = moved1[word];
             }
         } else {
-            count = v9x_r3d_clip_triangle_rect(moved, guard, rect, clipped);
+            count = v9x_r3d_clip_triangle_rect(moved, rect, clipped);
             if (count < 0) {
                 v9x_d3d_note_guard_drop(moved);
                 ok = 0;
                 continue;
             }
-            if (v9x_r3d_clip_triangle_rect(moved1, guard, rect, clipped1) !=
+            if (v9x_r3d_clip_triangle_rect(moved1, rect, clipped1) !=
                 count) {
                 ok = 0;
                 continue;
@@ -10351,8 +10345,7 @@ static void v9x_d3d_ps_take(V9X_D3D_PS_BATCH *batch, float *out)
         for (index = 0ul; index < 3ul * V9X_R3D_SHADER_FLOATS; ++index) {
             tri[index] = out[index];
         }
-        count = v9x_r3d_clip_wide_rect(
-            tri, batch->ops->limits->coordinate_limit, rect, scratch, cut);
+        count = v9x_r3d_clip_wide_rect(tri, rect, scratch, cut);
         if (count < 0) {
             ++batch->context->ddi8_ps_dropped;
             return;
@@ -10927,9 +10920,8 @@ static void v9x_d3d_ps9_take(V9X_D3D_PS9_BATCH *batch, float *out)
     for (index = 0ul; index < 3ul * V9X_R3D_SHADER9_FLOATS; ++index) {
         tri[index] = out[index];
     }
-    count = v9x_r3d_clip_wide_floats(
-        tri, V9X_R3D_SHADER9_FLOATS, batch->ops->limits->coordinate_limit,
-        rect, scratch, cut);
+    count = v9x_r3d_clip_wide_floats(tri, V9X_R3D_SHADER9_FLOATS, rect,
+                                     scratch, cut);
     if (count < 0) {
         ++v9x_d3d_ps9_state(batch->context)->dropped;
         return;
@@ -14620,8 +14612,7 @@ static void v9x_d3d_extended_caps7(V9X_D3DHAL_D3DEXTENDEDCAPS7 *caps)
      * calling DrawPrimitives2 - and Half-Life ran 32 % slower on the Rage
      * XL than at DDI 5 while the driver did less work (2026-10-06). The
      * core already clips to the target for an engine that needs it
-     * (clip_in_core) and refuses a vertex past coordinate_limit, which is
-     * exactly what the runtime is now told it may send.
+     * (clip_in_core), so the runtime need not.
      */
     /*
      * For an engine the core clips for, and for one that draws inside its
@@ -16338,7 +16329,6 @@ static DWORD V9X_R3D_CALL v9x_r3d_draw_body(const V9X_R3D_ABI_DRAW *request,
     sink.ops = ops;
     sink.draw = &draw;
     sink.submitted = 0ul;
-    list.guard_limit = ops->limits->coordinate_limit;
     list.width = (float)v9x_r3d_context.width;
     list.height = (float)v9x_r3d_context.height;
     list.clip_in_core = ops->limits->clip_in_core;
@@ -16358,7 +16348,7 @@ static DWORD V9X_R3D_CALL v9x_r3d_draw_body(const V9X_R3D_ABI_DRAW *request,
         return V9X_R3D_RESULT_OK;
     }
     /* An engine that declines a batch does not say how much of it reached
-     * the hardware, and a triangle refused by the guard band ends nothing
+     * the hardware, and a triangle the clipper refuses ends nothing
      * but itself; either way the target's contents are no longer known. */
     outcome->submitted = sink.submitted;
     return V9X_R3D_RESULT_INDETERMINATE;

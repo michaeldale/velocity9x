@@ -514,10 +514,11 @@ typedef struct v9x_d3d_engine_limits {
     DWORD texture_size_min;
     DWORD texture_size_max;
     /*
-     * Screen coordinates outside +/- this are refused before clipping. The
-     * clipper's output is fed to the engine's fixed-point conversion, so a
-     * vertex beyond the converter's range has to be rejected rather than
-     * wrapped.
+     * The range of the engine's own fixed-point conversion, +/- this many
+     * pixels: a vertex beyond it wraps. The clipper's output is always
+     * inside it, so the clipper does not ask; an engine sent triangles
+     * whole (clip_in_core zero) keeps to it itself, and the runtime is told
+     * it as the guard band.
      */
     float coordinate_limit;
     /*

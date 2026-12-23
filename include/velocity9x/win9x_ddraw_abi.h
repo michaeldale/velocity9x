@@ -4404,7 +4404,7 @@ typedef struct v9x_d3d_diagnostics {
      * docs\plans\intel-gen3-guard-band.md): triangles with a vertex past
      * the band, cut to the target by the core's clipper and drawn as a
      * fan, and triangles dropped - refused by the clipper (not finite, or
-     * past coordinate_limit), or a two-unit triangle past the band, which
+     * past V9X_R3D_CLIP_REACH), or a two-unit triangle past the band, which
      * the clipper cannot carry. Appended 2026-11-04 within ABI 2026102002.
      */
     DWORD i9xx_guard_cut;
@@ -4458,7 +4458,8 @@ typedef struct v9x_d3d_diagnostics {
     /*
      * Direct3D triangles the core's clipper refused and did not draw, on
      * every engine the core clips for: a vertex not finite, or past the
-     * engine's coordinate_limit. The vertex of the last one farthest from
+     * clipper's reach (V9X_R3D_CLIP_REACH; until 2026-12-23, past the
+     * engine's coordinate_limit). The vertex of the last one farthest from
      * the target, as float bits. For System Shock 2's and Final Reality's
      * top of screen on the X1300, whose 2048 limit was never measured
      * (2026-12-05). Appended 2026-12-05 within ABI 2026112001.

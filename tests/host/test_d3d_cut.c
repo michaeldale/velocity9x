@@ -327,7 +327,7 @@ static void test_band(float band, float edge)
         cut.edge = edge;
         CHECK(v9x_d3d_cut_measure(&cut, &inside, &crossing) == V9X_TRUE);
         CHECK(build(&cut, &made, &listed));
-        count = v9x_r3d_clip_wide_floats(tri, WIDE, 1.0e9f, &rect, scratch,
+        count = v9x_r3d_clip_wide_floats(tri, WIDE, &rect, scratch,
                                          result);
         if (inside != 0ul) {
             CHECK(made == 0ul && listed == 3ul);

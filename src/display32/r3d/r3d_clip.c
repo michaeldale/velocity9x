@@ -1,9 +1,8 @@
 /*
  * Screen-space clipping and the triangle-list builder, moved out of
  * d3d_core.c in Phase 1a of the OpenGL plan with the arithmetic unchanged.
- * Two things were parameters of the D3D context there and are arguments
- * here: the guard band, which is the executing engine's, and the target
- * size. The batch sink and the cull decision are callbacks, because where a
+ * The target size was the D3D context's there and is an argument here. The
+ * batch sink and the cull decision are callbacks, because where a
  * batch goes and what "culled" means are the front end's.
  *
  * No DDHAL or OS header: this file compiles on the host and
@@ -125,8 +124,21 @@ static int v9x_r3d_coordinate_finite(float value)
            V9X_R3D_FLOAT_EXPONENT_MASK ? 1 : 0;
 }
 
+/*
+ * Whether a vertex may be cut: finite, and within the clipper's own reach
+ * (V9X_R3D_CLIP_REACH). The finite test comes first, from the bits, since
+ * the range test cannot be trusted with a NaN.
+ */
+static int v9x_r3d_in_reach(float x, float y)
+{
+    if (!v9x_r3d_coordinate_finite(x) || !v9x_r3d_coordinate_finite(y)) {
+        return 0;
+    }
+    return x >= -V9X_R3D_CLIP_REACH && x < V9X_R3D_CLIP_REACH &&
+           y >= -V9X_R3D_CLIP_REACH && y < V9X_R3D_CLIP_REACH;
+}
+
 int v9x_r3d_clip_triangle(const V9X_R3D_VERTEX *triangle,
-                          float guard_limit,
                           float width,
                           float height,
                           V9X_R3D_VERTEX *result)
@@ -137,7 +149,7 @@ int v9x_r3d_clip_triangle(const V9X_R3D_VERTEX *triangle,
     rect.top = 0.0f;
     rect.right = width;
     rect.bottom = height;
-    return v9x_r3d_clip_triangle_rect(triangle, guard_limit, &rect, result);
+    return v9x_r3d_clip_triangle_rect(triangle, &rect, result);
 }
 
 /* The edge-th side of rect, in the order left, right, top, bottom. */
@@ -156,7 +168,7 @@ static float v9x_r3d_rect_edge(const V9X_R3D_RECT *rect, v9x_u32 edge)
 }
 
 int v9x_r3d_clip_triangle_rect(const V9X_R3D_VERTEX *triangle,
-                               float guard_limit, const V9X_R3D_RECT *rect,
+                               const V9X_R3D_RECT *rect,
                                V9X_R3D_VERTEX *result)
 {
     V9X_R3D_VERTEX buffers[2][V9X_R3D_CLIP_MAX_VERTICES];
@@ -166,19 +178,14 @@ int v9x_r3d_clip_triangle_rect(const V9X_R3D_VERTEX *triangle,
     v9x_u32 edge;
     v9x_u32 index;
 
-    /* The guard band belongs to the engine, not to the clipper: a vertex
-     * outside it overflows that engine's fixed-point coordinate conversion,
-     * so it is refused here rather than wrapped there. A non-finite one is
-     * refused from its bits before the range test sees it. */
+    /* The engine's coordinate range is no reason to refuse a vertex here:
+     * every vertex that leaves is on rect, so none reaches the engine's
+     * fixed-point conversion from outside it. Until 2026-12-23 one past
+     * that range was refused, and the triangle was missing from the screen
+     * (docs\issues\2026-12-23-gen3-dx8-drops-triangles-past-the-
+     * limit.md). */
     for (index = 0ul; index < 3ul; ++index) {
-        if (!v9x_r3d_coordinate_finite(triangle[index].sx) ||
-            !v9x_r3d_coordinate_finite(triangle[index].sy)) {
-            return -1;
-        }
-        if (!(triangle[index].sx >= -guard_limit &&
-              triangle[index].sx < guard_limit &&
-              triangle[index].sy >= -guard_limit &&
-              triangle[index].sy < guard_limit)) {
+        if (!v9x_r3d_in_reach(triangle[index].sx, triangle[index].sy)) {
             return -1;
         }
         input[index] = triangle[index];
@@ -315,8 +322,7 @@ static int v9x_r3d_wide_inside(const float *vertex, v9x_u32 edge,
 }
 
 int v9x_r3d_clip_triangle_uv1(const V9X_R3D_VERTEX *triangle,
-                              const float *uv1, float guard_limit,
-                              float width, float height,
+                              const float *uv1, float width, float height,
                               V9X_R3D_VERTEX *scratch,
                               V9X_R3D_VERTEX *result, float *result_uv1)
 {
@@ -325,8 +331,7 @@ int v9x_r3d_clip_triangle_uv1(const V9X_R3D_VERTEX *triangle,
     int count;
     int index;
 
-    count = v9x_r3d_clip_triangle(triangle, guard_limit, width, height,
-                                  result);
+    count = v9x_r3d_clip_triangle(triangle, width, height, result);
     if (count <= 0) {
         return count;
     }
@@ -336,8 +341,7 @@ int v9x_r3d_clip_triangle_uv1(const V9X_R3D_VERTEX *triangle,
         second[index].tv = uv1[2 * index + 1];
     }
     /* The same positions take the same cuts in the same order. */
-    if (v9x_r3d_clip_triangle(second, guard_limit, width, height,
-                              second_out) != count) {
+    if (v9x_r3d_clip_triangle(second, width, height, second_out) != count) {
         return -1;
     }
     for (index = 0; index < count; ++index) {
@@ -347,8 +351,8 @@ int v9x_r3d_clip_triangle_uv1(const V9X_R3D_VERTEX *triangle,
     return count;
 }
 
-int v9x_r3d_clip_wide(const float *triangle, float guard_limit, float width,
-                      float height, float *scratch, float *result)
+int v9x_r3d_clip_wide(const float *triangle, float width, float height,
+                      float *scratch, float *result)
 {
     V9X_R3D_RECT rect;
 
@@ -356,21 +360,19 @@ int v9x_r3d_clip_wide(const float *triangle, float guard_limit, float width,
     rect.top = 0.0f;
     rect.right = width;
     rect.bottom = height;
-    return v9x_r3d_clip_wide_rect(triangle, guard_limit, &rect, scratch,
-                                  result);
+    return v9x_r3d_clip_wide_rect(triangle, &rect, scratch, result);
 }
 
-int v9x_r3d_clip_wide_rect(const float *triangle, float guard_limit,
-                           const V9X_R3D_RECT *rect, float *scratch,
-                           float *result)
+int v9x_r3d_clip_wide_rect(const float *triangle, const V9X_R3D_RECT *rect,
+                           float *scratch, float *result)
 {
-    return v9x_r3d_clip_wide_floats(triangle, V9X_R3D_SHADER_FLOATS,
-                                    guard_limit, rect, scratch, result);
+    return v9x_r3d_clip_wide_floats(triangle, V9X_R3D_SHADER_FLOATS, rect,
+                                    scratch, result);
 }
 
 int v9x_r3d_clip_wide_floats(const float *triangle, v9x_u32 floats,
-                             float guard_limit, const V9X_R3D_RECT *rect,
-                             float *scratch, float *result)
+                             const V9X_R3D_RECT *rect, float *scratch,
+                             float *result)
 {
     float *input = scratch;
     float *output = scratch + V9X_R3D_CLIP_MAX_VERTICES * floats;
@@ -383,16 +385,11 @@ int v9x_r3d_clip_wide_floats(const float *triangle, v9x_u32 floats,
         return -1;
     }
 
-    /* The guard band and the finite test, as v9x_r3d_clip_triangle. */
+    /* What may be cut, as v9x_r3d_clip_triangle. */
     for (index = 0ul; index < 3ul; ++index) {
         const float *vertex = triangle + index * floats;
 
-        if (!v9x_r3d_coordinate_finite(vertex[0]) ||
-            !v9x_r3d_coordinate_finite(vertex[1])) {
-            return -1;
-        }
-        if (!(vertex[0] >= -guard_limit && vertex[0] < guard_limit &&
-              vertex[1] >= -guard_limit && vertex[1] < guard_limit)) {
+        if (!v9x_r3d_in_reach(vertex[0], vertex[1])) {
             return -1;
         }
         v9x_r3d_copy_wide(input + index * floats, vertex, floats);
@@ -622,7 +619,7 @@ int v9x_r3d_clip_depth_wide(const float *triangle, v9x_u32 floats,
 /*
  * Whether all three vertices lie on the render target, edges included.
  *
- * A NaN coordinate answers no and goes to the clipper, whose guard-band test
+ * A NaN coordinate answers no and goes to the clipper, whose finite test
  * refuses it, rather than answering yes and reaching the engine's fixed-point
  * conversion. That is decided from the bits: the range test below, compiled
  * by Open Watcom, passed a NaN on all four comparisons.
@@ -677,7 +674,7 @@ int v9x_r3d_triangle_on_rect(const V9X_R3D_VERTEX *triangle,
  * caller's array, so the common case costs one bounds test per triangle and
  * no copy. Only a triangle that crosses an edge is cut, and its fan is drawn
  * on its own between the runs either side of it. A refused triangle - past
- * the guard band, or one the sink declines - is counted by the caller as a
+ * the clipper's reach, or one the sink declines - is counted by the caller as a
  * refused batch and the rest of the list is still drawn.
  *
  * A culled triangle ends the run the same way a clipped one does, and is then
@@ -838,8 +835,8 @@ int v9x_r3d_draw_list(const V9X_R3D_LIST *list,
             continue;
         }
 
-        clipped_count = v9x_r3d_clip_triangle_rect(triangle, list->guard_limit,
-                                                   &target, clipped);
+        clipped_count = v9x_r3d_clip_triangle_rect(triangle, &target,
+                                                   clipped);
         if (clipped_count < 0) {
             if (list->stats != 0) {
                 ++list->stats->triangles_refused;

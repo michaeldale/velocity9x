@@ -50,18 +50,23 @@ typedef char v9x_r3d_assert_vertex_32[sizeof(V9X_R3D_VERTEX) == 32 ? 1 : -1];
 #define V9X_R3D_MAX_FAN_TRIANGLES 6u
 
 /*
+ * How far off the target the clipper takes a vertex, in pixels either way.
+ * The clipper's own bound and no engine's: an edge is cut in single
+ * precision, 24 bits, so at 2^20 a cut lands within a sixteenth of a pixel
+ * along the edge, and beyond it the error grows to whole pixels.
+ */
+#define V9X_R3D_CLIP_REACH 1048576.0f
+
+/*
  * Clip one triangle to the rectangle [0, width) x [0, height), Sutherland-
  * Hodgman against the four edges in the order left, right, top, bottom,
  * with perspective-correct texture coordinates at each cut.
  *
- * A vertex whose sx or sy is not finite, or lies outside +/- guard_limit,
- * refuses the whole triangle with -1: the guard band is the executing
- * engine's fixed-point range, and a coordinate past it would wrap in the
- * engine's converter rather than clip. Otherwise the result holds the
+ * A vertex whose sx or sy is not finite, or lies outside
+ * +/- V9X_R3D_CLIP_REACH, refuses the whole triangle with -1. Otherwise the result holds the
  * clipped polygon and the count (0 when nothing is left) is returned.
  */
 int v9x_r3d_clip_triangle(const V9X_R3D_VERTEX *triangle,
-                          float guard_limit,
                           float width,
                           float height,
                           V9X_R3D_VERTEX *result);
@@ -79,7 +84,7 @@ typedef struct v9x_r3d_rect {
 } V9X_R3D_RECT;
 
 int v9x_r3d_clip_triangle_rect(const V9X_R3D_VERTEX *triangle,
-                               float guard_limit, const V9X_R3D_RECT *rect,
+                               const V9X_R3D_RECT *rect,
                                V9X_R3D_VERTEX *result);
 
 /*
@@ -93,8 +98,7 @@ int v9x_r3d_clip_triangle_rect(const V9X_R3D_VERTEX *triangle,
  * on small stacks.
  */
 int v9x_r3d_clip_triangle_uv1(const V9X_R3D_VERTEX *triangle,
-                              const float *uv1, float guard_limit,
-                              float width, float height,
+                              const float *uv1, float width, float height,
                               V9X_R3D_VERTEX *scratch,
                               V9X_R3D_VERTEX *result, float *result_uv1);
 
@@ -454,7 +458,7 @@ typedef struct v9x_r3d_draw {
 #define V9X_R3D_SHADER_FLOATS 28u
 
 /*
- * v9x_r3d_clip_triangle for three of those vertices: the same guard band,
+ * v9x_r3d_clip_triangle for three of those vertices: the same reach,
  * edges and answers, with every float after rhw - colours as well as
  * coordinates - perspective-correct at a cut, since a pixel shader's
  * inputs are interpolated so (intel_hsw_ps11.h), and a plain blend where
@@ -462,13 +466,12 @@ typedef struct v9x_r3d_draw {
  * vertices and result V9X_R3D_CLIP_MAX_VERTICES, both the caller's: HAL
  * callbacks run on small stacks.
  */
-int v9x_r3d_clip_wide(const float *triangle, float guard_limit, float width,
-                      float height, float *scratch, float *result);
+int v9x_r3d_clip_wide(const float *triangle, float width, float height,
+                      float *scratch, float *result);
 
 /* The same cut to rect (v9x_r3d_clip_triangle_rect). */
-int v9x_r3d_clip_wide_rect(const float *triangle, float guard_limit,
-                           const V9X_R3D_RECT *rect, float *scratch,
-                           float *result);
+int v9x_r3d_clip_wide_rect(const float *triangle, const V9X_R3D_RECT *rect,
+                           float *scratch, float *result);
 
 /* The same for vertices of floats floats each, 5 to
  * V9X_R3D_WIDE_MAX_FLOATS (PS 2.0's 45-float vertex, d3d_ps9.h); scratch
@@ -477,8 +480,8 @@ int v9x_r3d_clip_wide_rect(const float *triangle, float guard_limit,
 #define V9X_R3D_WIDE_MAX_FLOATS 48u
 
 int v9x_r3d_clip_wide_floats(const float *triangle, v9x_u32 floats,
-                             float guard_limit, const V9X_R3D_RECT *rect,
-                             float *scratch, float *result);
+                             const V9X_R3D_RECT *rect, float *scratch,
+                             float *result);
 
 /*
  * Slice 5f6 of docs\plans\directx9c-shader-model-3.md: pre-transformed
@@ -629,14 +632,13 @@ typedef struct v9x_r3d_list_stats {
     v9x_u32 triangles_clipped;
     v9x_u32 sink_batches;
     /* Triangles the clipper refused (a vertex not finite or past
-     * guard_limit), not drawn; the last of them as it arrived. refused is
+     * V9X_R3D_CLIP_REACH), not drawn; the last of them as it arrived. refused is
      * written only when triangles_refused is non-zero. */
     v9x_u32 triangles_refused;
     V9X_R3D_VERTEX refused[3];
 } V9X_R3D_LIST_STATS;
 
 typedef struct v9x_r3d_list {
-    float guard_limit;
     float width;
     float height;
     /* Non-zero when a triangle off the target must be cut before the sink

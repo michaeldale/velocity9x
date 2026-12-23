@@ -508,8 +508,8 @@ static int v9x_d3d_r128_bits_in_band(DWORD bits, DWORD limit_bits)
  * draw's centre_offset: every coordinate finite, rhw positive and the
  * texture coordinates finite when it is textured, and x and y inside the
  * guard band, which the scissor then cuts at the target's edges - the core
- * hands over unclipped triangles, and a vertex past the band is the one its
- * clipper would refuse. V9X_D3D_R128_VERTEX_OK, or the reason it is not.
+ * hands over unclipped triangles, and one with a vertex past the band is
+ * not drawn. V9X_D3D_R128_VERTEX_OK, or the reason it is not.
  */
 #define V9X_D3D_R128_VERTEX_OK 0xfffffffful
 
@@ -766,8 +766,7 @@ static int v9x_d3d_r128_draw(const V9X_R3D_DRAW *draw,
     }
 
     /* Each packet: one primitive header, the triangles that pass, the
-     * flush. A triangle that fails is dropped alone, as the core's clipper
-     * would refuse it. */
+     * flush. A triangle that fails is dropped alone. */
     limit_bits = v9x_d3d_r128_bits(v9x_d3d_r128_limits.coordinate_limit);
     vertex_dwords = v9x_d3d_r128_vertex_dwords(draw);
     while (triangle_count != 0ul) {

@@ -69,6 +69,12 @@ build identifier so exact guest-tested binaries remain traceable.
   whole** on the Intel GMA 900 to 3150 and the HD 4600, as smooth
   shaded ones do. Half-Life draws most of its world so. Measured on the
   GMA 950 only.
+- **Every package: a triangle reaching far off the screen is cut to it
+  instead of left out.** On the GMA 900 and 950, the Voodoo5 and the RIVA
+  128ZX, a triangle with a corner more than 4096 or 2048 pixels out was
+  missing. Checked on the GMA 950, and on the HD 4600 for no harm. The Rage
+  128 still leaves such triangles out
+  ([issue](docs/issues/2026-12-23-gen3-dx8-drops-triangles-past-the-limit.md)).
 - **Every package: flat-shaded Direct3D triangles have the right colour.**
   In most DirectX 8 and 9 drawing the driver blended the corner colours
   instead of using one, and in strips and fans it could take the wrong

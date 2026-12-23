@@ -3,7 +3,7 @@
  *
  * Written as characterisation of what d3d_core.c did before Phase 1a of the
  * OpenGL plan moved the code: each case states the behaviour the D3D
- * regression set on the guests depends on - the guard band refusing a NaN
+ * regression set on the guests depends on - the clipper refusing a NaN
  * with a count, the right and bottom edges at width and height rather than
  * the last pixel, perspective-correct texture coordinates at a cut only when
  * rhw differs, runs of on-target triangles going through as windows on the
@@ -31,7 +31,6 @@ static unsigned int clip_failures = 0u;
 
 #define CLIP_WIDTH  640.0f
 #define CLIP_HEIGHT 480.0f
-#define CLIP_GUARD  2048.0f
 
 static V9X_R3D_VERTEX clip_vertex(float x, float y, float rhw,
                                   unsigned long color, float u, float v)
@@ -96,24 +95,24 @@ static void test_on_target_edges_included(void)
     CLCHECK(v9x_r3d_triangle_on_target(tri, CLIP_WIDTH, CLIP_HEIGHT) == 0);
 }
 
-static void test_guard_band_and_nan_refuse(void)
+static void test_reach_and_nan_refuse(void)
 {
     V9X_R3D_VERTEX tri[3];
     V9X_R3D_VERTEX out[V9X_R3D_CLIP_MAX_VERTICES];
 
     tri[0] = clip_vertex(10.0f, 10.0f, 1.0f, 0xffffffff, 0.0f, 0.0f);
-    tri[1] = clip_vertex(CLIP_GUARD, 10.0f, 1.0f, 0xffffffff, 1.0f, 0.0f);
+    tri[1] = clip_vertex(V9X_R3D_CLIP_REACH, 10.0f, 1.0f, 0xffffffff, 1.0f, 0.0f);
     tri[2] = clip_vertex(10.0f, 50.0f, 1.0f, 0xffffffff, 0.0f, 1.0f);
-    /* The band is half-open: exactly +limit is outside, -limit is inside. */
-    CLCHECK(v9x_r3d_clip_triangle(tri, CLIP_GUARD, CLIP_WIDTH, CLIP_HEIGHT, out) == -1);
-    tri[1].sx = -CLIP_GUARD;
-    CLCHECK(v9x_r3d_clip_triangle(tri, CLIP_GUARD, CLIP_WIDTH, CLIP_HEIGHT, out) >= 0);
+    /* The reach is half-open: exactly +limit is outside, -limit is inside. */
+    CLCHECK(v9x_r3d_clip_triangle(tri, CLIP_WIDTH, CLIP_HEIGHT, out) == -1);
+    tri[1].sx = -V9X_R3D_CLIP_REACH;
+    CLCHECK(v9x_r3d_clip_triangle(tri, CLIP_WIDTH, CLIP_HEIGHT, out) >= 0);
 
     tri[1].sx = clip_nan();
-    CLCHECK(v9x_r3d_clip_triangle(tri, CLIP_GUARD, CLIP_WIDTH, CLIP_HEIGHT, out) == -1);
+    CLCHECK(v9x_r3d_clip_triangle(tri, CLIP_WIDTH, CLIP_HEIGHT, out) == -1);
     tri[1].sx = 100.0f;
     tri[1].sy = clip_nan();
-    CLCHECK(v9x_r3d_clip_triangle(tri, CLIP_GUARD, CLIP_WIDTH, CLIP_HEIGHT, out) == -1);
+    CLCHECK(v9x_r3d_clip_triangle(tri, CLIP_WIDTH, CLIP_HEIGHT, out) == -1);
 }
 
 static void test_inside_triangle_is_unchanged(void)
@@ -125,7 +124,7 @@ static void test_inside_triangle_is_unchanged(void)
     tri[0] = clip_vertex(10.0f, 10.0f, 1.0f, 0xff112233, 0.0f, 0.0f);
     tri[1] = clip_vertex(100.0f, 20.0f, 0.5f, 0xff445566, 1.0f, 0.0f);
     tri[2] = clip_vertex(30.0f, 90.0f, 2.0f, 0xff778899, 0.0f, 1.0f);
-    count = v9x_r3d_clip_triangle(tri, CLIP_GUARD, CLIP_WIDTH, CLIP_HEIGHT, out);
+    count = v9x_r3d_clip_triangle(tri, CLIP_WIDTH, CLIP_HEIGHT, out);
     CLCHECK(count == 3);
     CLCHECK(out[0].sx == 10.0f && out[1].sx == 100.0f && out[2].sy == 90.0f);
     CLCHECK(out[1].color == 0xff445566ul && out[2].rhw == 2.0f);
@@ -143,7 +142,7 @@ static void test_cut_at_width_not_last_pixel(void)
     tri[0] = clip_vertex(600.0f, 100.0f, 1.0f, 0xff000000, 0.0f, 0.0f);
     tri[1] = clip_vertex(680.0f, 100.0f, 1.0f, 0xff000000, 1.0f, 0.0f);
     tri[2] = clip_vertex(600.0f, 180.0f, 1.0f, 0xff000000, 0.0f, 1.0f);
-    count = v9x_r3d_clip_triangle(tri, CLIP_GUARD, CLIP_WIDTH, CLIP_HEIGHT, out);
+    count = v9x_r3d_clip_triangle(tri, CLIP_WIDTH, CLIP_HEIGHT, out);
     CLCHECK(count == 4);
     for (index = 0; index < count; ++index) {
         CLCHECK(out[index].sx <= CLIP_WIDTH);
@@ -168,7 +167,7 @@ static void test_covering_triangle_becomes_target(void)
     tri[0] = clip_vertex(-100.0f, -100.0f, 1.0f, 0xffffffff, 0.0f, 0.0f);
     tri[1] = clip_vertex(1300.0f, -100.0f, 1.0f, 0xffffffff, 1.0f, 0.0f);
     tri[2] = clip_vertex(-100.0f, 1300.0f, 1.0f, 0xffffffff, 0.0f, 1.0f);
-    count = v9x_r3d_clip_triangle(tri, CLIP_GUARD, CLIP_WIDTH, CLIP_HEIGHT, out);
+    count = v9x_r3d_clip_triangle(tri, CLIP_WIDTH, CLIP_HEIGHT, out);
     CLCHECK(count == 4);
     for (index = 0; index < count; ++index) {
         CLCHECK(out[index].sx >= 0.0f && out[index].sx <= CLIP_WIDTH);
@@ -185,7 +184,7 @@ static void test_offscreen_triangle_is_empty(void)
     tri[0] = clip_vertex(700.0f, 10.0f, 1.0f, 0xffffffff, 0.0f, 0.0f);
     tri[1] = clip_vertex(800.0f, 10.0f, 1.0f, 0xffffffff, 1.0f, 0.0f);
     tri[2] = clip_vertex(700.0f, 90.0f, 1.0f, 0xffffffff, 0.0f, 1.0f);
-    CLCHECK(v9x_r3d_clip_triangle(tri, CLIP_GUARD, CLIP_WIDTH, CLIP_HEIGHT, out) == 0);
+    CLCHECK(v9x_r3d_clip_triangle(tri, CLIP_WIDTH, CLIP_HEIGHT, out) == 0);
 }
 
 /*
@@ -205,7 +204,7 @@ static void test_cut_interpolation(void)
     tri[0] = clip_vertex(560.0f, 100.0f, 1.0f, 0xff000000, 0.0f, 0.0f);
     tri[1] = clip_vertex(720.0f, 100.0f, 1.0f, 0xff808080, 1.0f, 0.0f);
     tri[2] = clip_vertex(560.0f, 200.0f, 1.0f, 0xff000000, 0.0f, 1.0f);
-    count = v9x_r3d_clip_triangle(tri, CLIP_GUARD, CLIP_WIDTH, CLIP_HEIGHT, out);
+    count = v9x_r3d_clip_triangle(tri, CLIP_WIDTH, CLIP_HEIGHT, out);
     for (index = 0; index < count; ++index) {
         if (out[index].sx == CLIP_WIDTH && out[index].sy == 100.0f) {
             CLCHECK(out[index].color == 0xff404040ul);
@@ -219,7 +218,7 @@ static void test_cut_interpolation(void)
      * is 2, and tu = ((0*1) + (1*3 - 0) * 0.5) / 2 = 0.75, not 0.5. */
     found = 0;
     tri[1].rhw = 3.0f;
-    count = v9x_r3d_clip_triangle(tri, CLIP_GUARD, CLIP_WIDTH, CLIP_HEIGHT, out);
+    count = v9x_r3d_clip_triangle(tri, CLIP_WIDTH, CLIP_HEIGHT, out);
     for (index = 0; index < count; ++index) {
         if (out[index].sx == CLIP_WIDTH && out[index].sy == 100.0f) {
             CLCHECK(out[index].rhw == 2.0f);
@@ -259,9 +258,9 @@ static void test_cut_second_unit(void)
     uv1[2] = 4.0f; uv1[3] = 4.0f;
     uv1[4] = 2.0f; uv1[5] = 8.0f;
 
-    count = v9x_r3d_clip_triangle(tri, CLIP_GUARD, CLIP_WIDTH, CLIP_HEIGHT,
+    count = v9x_r3d_clip_triangle(tri, CLIP_WIDTH, CLIP_HEIGHT,
                                   one);
-    CLCHECK(v9x_r3d_clip_triangle_uv1(tri, uv1, CLIP_GUARD, CLIP_WIDTH,
+    CLCHECK(v9x_r3d_clip_triangle_uv1(tri, uv1, CLIP_WIDTH,
                                       CLIP_HEIGHT, scratch, two, out_uv1) ==
             count);
     for (index = 0; index < count; ++index) {
@@ -284,9 +283,9 @@ static void test_cut_second_unit(void)
     }
     CLCHECK(cut && kept);
 
-    /* Refused as the one-unit clip refuses: a vertex past the band. */
-    tri[1].sx = CLIP_GUARD;
-    CLCHECK(v9x_r3d_clip_triangle_uv1(tri, uv1, CLIP_GUARD, CLIP_WIDTH,
+    /* Refused as the one-unit clip refuses: a vertex past the reach. */
+    tri[1].sx = V9X_R3D_CLIP_REACH;
+    CLCHECK(v9x_r3d_clip_triangle_uv1(tri, uv1, CLIP_WIDTH,
                                       CLIP_HEIGHT, scratch, two, out_uv1) ==
             -1);
 }
@@ -350,7 +349,6 @@ static void clip_list_setup(V9X_R3D_LIST *list, CLIP_SINK *sink,
     sink->cull_mask = 0ul;
     sink->base = base;
     sink->captured_triangles = 0ul;
-    list->guard_limit = CLIP_GUARD;
     list->width = CLIP_WIDTH;
     list->height = CLIP_HEIGHT;
     list->clip_in_core = clip_in_core;
@@ -472,13 +470,13 @@ static void test_list_refusals(void)
 }
 
 /*
- * A triangle the clipper refuses - a vertex past the guard band - is
+ * A triangle the clipper refuses - a vertex past its reach - is
  * counted, and the last one refused is kept, so a snapshot can say how far
  * out a game's vertices went (System Shock 2's top of screen on the X1300,
  * 2026-12-05). The refused triangle still counts among those sent to the
  * clipper; a triangle the clipper cut is not counted as refused.
  */
-static void test_list_counts_guard_refusal(void)
+static void test_list_counts_refusal(void)
 {
     V9X_R3D_VERTEX v[12];
     V9X_R3D_LIST list;
@@ -486,13 +484,13 @@ static void test_list_counts_guard_refusal(void)
     CLIP_SINK sink;
 
     clip_fill_list(v);
-    v[7].sy = -5000.0f;
+    v[7].sy = -2.0e6f;
     clip_list_setup(&list, &sink, v, 1ul);
     list.stats = &stats;
     CLCHECK(v9x_r3d_draw_list(&list, v, 4ul) == 0);
     CLCHECK(stats.triangles_refused == 1ul);
     CLCHECK(stats.triangles_clipped == 2ul);
-    CLCHECK(stats.refused[1].sy == -5000.0f && stats.refused[0].sx == 100.0f);
+    CLCHECK(stats.refused[1].sy == -2.0e6f && stats.refused[0].sx == 100.0f);
 
     clip_fill_list(v);
     clip_list_setup(&list, &sink, v, 1ul);
@@ -747,7 +745,62 @@ static int clip_near(float a, float b)
 }
 
 /*
- * The pixel shader draw's clipper: the same edges and guard band as the
+ * DispBench's GuardBand check: a corner 4,320 pixels out, past what Gen3
+ * (4,096) and the 2,048 engines take, its long edge through the target.
+ * What is left lies on the target, so no engine's range is a reason to
+ * refuse it (docs\issues\2026-12-23-gen3-dx8-drops-triangles-past-the-
+ * limit.md). Every corner made is on the target, and one is where the long
+ * edge crosses x = 640.
+ */
+static void test_far_vertex_is_cut(void)
+{
+    static float wide[3u * V9X_R3D_SHADER_FLOATS];
+    static float wide_out[V9X_R3D_CLIP_MAX_VERTICES * V9X_R3D_SHADER_FLOATS];
+    static float scratch[2u * V9X_R3D_CLIP_MAX_VERTICES *
+                         V9X_R3D_SHADER_FLOATS];
+    V9X_R3D_VERTEX tri[3];
+    V9X_R3D_VERTEX out[V9X_R3D_CLIP_MAX_VERTICES];
+    int count;
+    int wide_count;
+    int index;
+    int crossing = 0;
+
+    /* The long edge runs from (-3680, 240) to (4320, 240). */
+    tri[0] = clip_vertex(-3680.0f, 240.0f, 1.0f, 0xffffffff, 0.0f, 0.0f);
+    tri[1] = clip_vertex(4320.0f, 240.0f, 1.0f, 0xffffffff, 1.0f, 0.0f);
+    tri[2] = clip_vertex(320.0f, 4240.0f, 1.0f, 0xffffffff, 0.0f, 1.0f);
+    count = v9x_r3d_clip_triangle(tri, CLIP_WIDTH, CLIP_HEIGHT,
+                                  out);
+    CLCHECK(count == 4);
+    for (index = 0; index < count; ++index) {
+        CLCHECK(out[index].sx >= 0.0f && out[index].sx <= CLIP_WIDTH &&
+                out[index].sy >= 0.0f && out[index].sy <= CLIP_HEIGHT);
+        if (out[index].sx == CLIP_WIDTH &&
+            clip_near(out[index].sy, 240.0f) &&
+            clip_near(out[index].tu, 0.54f)) {
+            crossing = 1;
+        }
+    }
+    CLCHECK(crossing);
+
+    /* The pixel shaders' wide vertex, cut the same. */
+    clip_wide(&wide[0], -3680.0f, 240.0f, 1.0f, 0.0f);
+    clip_wide(&wide[V9X_R3D_SHADER_FLOATS], 4320.0f, 240.0f, 1.0f, 1.0f);
+    clip_wide(&wide[2u * V9X_R3D_SHADER_FLOATS], 320.0f, 4240.0f, 1.0f,
+              0.0f);
+    wide_count = v9x_r3d_clip_wide(wide, CLIP_WIDTH, CLIP_HEIGHT,
+                                   scratch, wide_out);
+    CLCHECK(wide_count == 4);
+    for (index = 0; index < wide_count && index < count; ++index) {
+        CLCHECK(wide_out[(unsigned int)index * V9X_R3D_SHADER_FLOATS] ==
+                    out[index].sx &&
+                wide_out[(unsigned int)index * V9X_R3D_SHADER_FLOATS + 1u] ==
+                    out[index].sy);
+    }
+}
+
+/*
+ * The pixel shader draw's clipper: the same edges and reach as the
  * 32-byte one, and every attribute after rhw perspective-correct at a cut,
  * colours included - the PS 1.1 kernels interpolate them all with
  * perspective (intel_hsw_ps11.h) - and a plain blend when rhw is equal.
@@ -763,19 +816,19 @@ static void test_wide_clip(void)
     int at = -1;
     unsigned int k;
 
-    /* Past the guard band, or not finite: refused. */
+    /* Past the reach, or not finite: refused. */
     clip_wide(&tri[0], 10.0f, 10.0f, 1.0f, 0.0f);
-    clip_wide(&tri[V9X_R3D_SHADER_FLOATS], 3000.0f, 10.0f, 1.0f, 0.0f);
+    clip_wide(&tri[V9X_R3D_SHADER_FLOATS], V9X_R3D_CLIP_REACH, 10.0f, 1.0f, 0.0f);
     clip_wide(&tri[2u * V9X_R3D_SHADER_FLOATS], 10.0f, 300.0f, 1.0f, 0.0f);
-    CLCHECK(v9x_r3d_clip_wide(tri, CLIP_GUARD, CLIP_WIDTH, CLIP_HEIGHT,
+    CLCHECK(v9x_r3d_clip_wide(tri, CLIP_WIDTH, CLIP_HEIGHT,
                               scratch, out) == -1);
     tri[V9X_R3D_SHADER_FLOATS] = clip_nan();
-    CLCHECK(v9x_r3d_clip_wide(tri, CLIP_GUARD, CLIP_WIDTH, CLIP_HEIGHT,
+    CLCHECK(v9x_r3d_clip_wide(tri, CLIP_WIDTH, CLIP_HEIGHT,
                               scratch, out) == -1);
 
     /* Inside: three vertices, unchanged. */
     clip_wide(&tri[V9X_R3D_SHADER_FLOATS], 600.0f, 10.0f, 0.5f, 100.0f);
-    count = v9x_r3d_clip_wide(tri, CLIP_GUARD, CLIP_WIDTH, CLIP_HEIGHT,
+    count = v9x_r3d_clip_wide(tri, CLIP_WIDTH, CLIP_HEIGHT,
                               scratch, out);
     CLCHECK(count == 3);
     for (k = 0u; k < 3u * V9X_R3D_SHADER_FLOATS; ++k) {
@@ -788,7 +841,7 @@ static void test_wide_clip(void)
     clip_wide(&tri[0], 0.0f, 100.0f, 1.0f, 0.0f);
     clip_wide(&tri[V9X_R3D_SHADER_FLOATS], 1280.0f, 100.0f, 0.25f, 100.0f);
     clip_wide(&tri[2u * V9X_R3D_SHADER_FLOATS], 0.0f, 200.0f, 1.0f, 0.0f);
-    count = v9x_r3d_clip_wide(tri, CLIP_GUARD, CLIP_WIDTH, CLIP_HEIGHT,
+    count = v9x_r3d_clip_wide(tri, CLIP_WIDTH, CLIP_HEIGHT,
                               scratch, out);
     CLCHECK(count == 4);
     for (i = 0; i < count; ++i) {
@@ -815,7 +868,7 @@ static void test_wide_clip(void)
 
     /* Equal rhw: the plain blend, halfway. */
     tri[V9X_R3D_SHADER_FLOATS + 3u] = 1.0f;
-    count = v9x_r3d_clip_wide(tri, CLIP_GUARD, CLIP_WIDTH, CLIP_HEIGHT,
+    count = v9x_r3d_clip_wide(tri, CLIP_WIDTH, CLIP_HEIGHT,
                               scratch, out);
     CLCHECK(count == 4);
     for (i = 0; i < count; ++i) {
@@ -850,7 +903,7 @@ static void test_rect_clip(void)
     tri[1] = clip_vertex(600.0f, 100.0f, 1.0f, 0xffffffff, 1.0f, 0.0f);
     tri[2] = clip_vertex(400.0f, 300.0f, 1.0f, 0xffffffff, 0.0f, 1.0f);
     CLCHECK(v9x_r3d_triangle_on_rect(tri, &right_half) == 0);
-    count = v9x_r3d_clip_triangle_rect(tri, CLIP_GUARD, &right_half, out);
+    count = v9x_r3d_clip_triangle_rect(tri, &right_half, out);
     CLCHECK(count == 3);
     for (i = 0; i < count; ++i) {
         CLCHECK(out[i].sx >= 512.0f && out[i].sx <= 1024.0f);
@@ -863,7 +916,7 @@ static void test_rect_clip(void)
 
     /* Wholly in the left half: nothing left. */
     tri[1].sx = 500.0f;
-    CLCHECK(v9x_r3d_clip_triangle_rect(tri, CLIP_GUARD, &right_half, out) == 0);
+    CLCHECK(v9x_r3d_clip_triangle_rect(tri, &right_half, out) == 0);
 
     /* Inside: on the rectangle, unchanged by the clip. */
     tri[0].sx = 600.0f;
@@ -875,7 +928,7 @@ static void test_rect_clip(void)
     clip_wide(&wide[0], 400.0f, 100.0f, 1.0f, 0.0f);
     clip_wide(&wide[V9X_R3D_SHADER_FLOATS], 600.0f, 100.0f, 1.0f, 0.0f);
     clip_wide(&wide[2u * V9X_R3D_SHADER_FLOATS], 400.0f, 300.0f, 1.0f, 0.0f);
-    count = v9x_r3d_clip_wide_rect(wide, CLIP_GUARD, &right_half, scratch,
+    count = v9x_r3d_clip_wide_rect(wide, &right_half, scratch,
                                    wide_out);
     CLCHECK(count == 3);
     for (i = 0; i < count; ++i) {
@@ -963,11 +1016,11 @@ static void test_wide_clip_floats(void)
 
     /* Too wide a vertex is refused. */
     CLCHECK(v9x_r3d_clip_wide_floats(tri, V9X_R3D_WIDE_MAX_FLOATS + 1ul,
-                                     CLIP_GUARD, &rect, scratch, out) == -1);
+                                     &rect, scratch, out) == -1);
 
-    count = v9x_r3d_clip_wide_floats(tri, floats, CLIP_GUARD, &rect, scratch,
+    count = v9x_r3d_clip_wide_floats(tri, floats, &rect, scratch,
                                      out);
-    count28 = v9x_r3d_clip_wide_rect(narrow, CLIP_GUARD, &rect, scratch,
+    count28 = v9x_r3d_clip_wide_rect(narrow, &rect, scratch,
                                      out28);
     CLCHECK(count == 4 && count28 == 4);
     for (i = 0; i < count && i < count28; ++i) {
@@ -1125,7 +1178,8 @@ unsigned int v9x_run_r3d_clip_tests(void)
     clip_failures = 0u;
     test_vertex_matches_tlvertex();
     test_on_target_edges_included();
-    test_guard_band_and_nan_refuse();
+    test_reach_and_nan_refuse();
+    test_far_vertex_is_cut();
     test_inside_triangle_is_unchanged();
     test_cut_at_width_not_last_pixel();
     test_covering_triangle_becomes_target();
@@ -1135,7 +1189,7 @@ unsigned int v9x_run_r3d_clip_tests(void)
     test_list_runs_and_fans();
     test_list_culled_ends_run_and_is_not_sent();
     test_list_refusals();
-    test_list_counts_guard_refusal();
+    test_list_counts_refusal();
     test_list_flat();
     test_list_merge_alternating_culls();
     test_list_pixel_offset();

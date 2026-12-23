@@ -3449,7 +3449,7 @@ static void v9x_d3d_i9xx_note_batch(const V9X_D3DTLVERTEX *vertices,
  * ends the run and is cut to the target by the core's clipper, its fan
  * drawn as a batch of its own: what the core's list builder did for every
  * triangle off the target until 2026-11-04. One the clipper refuses (not
- * finite, past coordinate_limit) is dropped, as the list builder dropped
+ * finite, past V9X_R3D_CLIP_REACH) is dropped, as the list builder dropped
  * it, and the draw answers 0 once the rest is drawn. A two-unit triangle
  * past the band is dropped the same way: the clipper cannot carry its
  * second pair, and the ICD clips those to the drawable before they come.
@@ -3623,15 +3623,13 @@ static int v9x_d3d_i9xx_draw_classified(const V9X_R3D_DRAW *draw,
         if (draw->texcoords1 != 0) {
             corners = v9x_r3d_clip_triangle_uv1(
                 triangle, draw->texcoords1 + index * 3ul * 2ul,
-                v9x_d3d_i9xx_limits.coordinate_limit,
                 (float)draw->target.width, (float)draw->target.height,
                 v9x_d3d_i9xx_uv1_scratch, v9x_d3d_i9xx_clipped,
                 v9x_d3d_i9xx_clipped_uv1);
         } else {
             corners = v9x_r3d_clip_triangle(
-                triangle, v9x_d3d_i9xx_limits.coordinate_limit,
-                (float)draw->target.width, (float)draw->target.height,
-                v9x_d3d_i9xx_clipped);
+                triangle, (float)draw->target.width,
+                (float)draw->target.height, v9x_d3d_i9xx_clipped);
         }
         if (corners < 0) {
             ++v9x_hal->d3d_diagnostics.i9xx_guard_dropped;
@@ -5113,10 +5111,8 @@ static DWORD v9x_d3d_i9xx_ps_append(const float *source, DWORD floats,
         target.top = 0.0f;
         target.right = width;
         target.bottom = height;
-        corners = v9x_r3d_clip_wide_floats(triangle, floats,
-                                           v9x_d3d_i9xx_limits.
-                                               coordinate_limit,
-                                           &target, v9x_d3d_i9xx_ps_scratch,
+        corners = v9x_r3d_clip_wide_floats(triangle, floats, &target,
+                                           v9x_d3d_i9xx_ps_scratch,
                                            v9x_d3d_i9xx_ps_clipped);
         if (corners < 0) {
             ++v9x_hal->d3d_diagnostics.ps11_triangles_dropped;

@@ -1489,7 +1489,7 @@ static int v9x_d3d_nv50_draw(const V9X_R3D_DRAW *draw,
         for (index = 0ul; index < chunk * 3ul; index += 3ul) {
             /* The core no longer clips (clip_in_core 0): a triangle past
              * the guard band, or with a coordinate that is not finite, is
-             * dropped and counted, as the clipper refused it. */
+             * dropped and counted. */
             if (!v9x_d3d_nv50_guard(&vertices[index])) {
                 v9x_d3d_nv50_count_refusal(draw, V9X_D3D_NV50_DROP_GUARD);
                 continue;
