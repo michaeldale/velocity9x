@@ -34,7 +34,8 @@ typedef struct v9x_glide_state {
     v9x_u32 depth_mode;
     v9x_u32 depth_func;
     v9x_u32 depth_mask;
-    v9x_u32 color_mask;     /* grColorMask's rgb: nonzero writes colour */
+    v9x_u32 depth_bias;     /* grDepthBiasLevel, signed in its low 16 bits */
+    v9x_u32 color_mask;    /* grColorMask's rgb: nonzero writes colour */
     v9x_u32 alpha_func;
     v9x_u32 alpha_ref;
     v9x_u32 blend_src;
@@ -76,6 +77,11 @@ typedef struct v9x_glide_draw_setup {
     v9x_u32 key_alpha;      /* alpha_op takes the texture's alpha for the
                                key alone; valid only where the converted
                                alpha is the key (texfmt_key_alpha_only) */
+    v9x_u32 alpha_read;     /* a blend factor or the alpha test reads the
+                               fragment's alpha */
+    v9x_u32 fade_constant;  /* the texel fades to the constant colour as the
+                               vertex alpha falls: drawn as fog, whose colour
+                               the caller sets to that constant */
     v9x_u32 recognized;     /* V9X_FALSE: drawn with the closest mapping */
 } V9X_GLIDE_DRAW_SETUP;
 
@@ -91,6 +97,15 @@ void v9x_glide_state_init(V9X_GLIDE_STATE *state, v9x_u32 width,
 
 void v9x_glide_state_map(const V9X_GLIDE_STATE *state,
                          V9X_GLIDE_DRAW_SETUP *out);
+
+/*
+ * The alpha op for a texture of an ABI format: the setup's, except beside a
+ * modulated colour whose alpha nothing reads, where it is the one Direct3D's
+ * MODULATE means for that format (the texel's alpha if it has one, the
+ * fragment's if not). The single-unit engines have no other such pair.
+ */
+v9x_u32 v9x_glide_alpha_op_for(const V9X_GLIDE_DRAW_SETUP *setup,
+                               v9x_u32 abi_format);
 
 /* What grBufferClear writes. */
 typedef struct v9x_glide_clear_plan {
@@ -124,6 +139,12 @@ v9x_u32 v9x_glide_argb_to_color(v9x_u32 argb, v9x_u32 color_format);
  * combine grColorCombine would set; V9X_FALSE, and `out` untouched, for a
  * preset this does not know. */
 v9x_u16 v9x_glide_gu_color_combine(v9x_u32 preset, V9X_GLIDE_COMBINE *out);
+
+/* guAlphaSource's preset (GrAlphaSource_t: the constant's alpha, the
+ * vertex's, the texture's, the texture's by the vertex's) as the alpha
+ * combine grAlphaCombine would set; V9X_FALSE, and `out` untouched, for any
+ * other value. */
+v9x_u16 v9x_glide_gu_alpha_source(v9x_u32 source, V9X_GLIDE_COMBINE *out);
 
 /*
  * Whether guColorCombineFunction's preset turns delta0 on: the iterated

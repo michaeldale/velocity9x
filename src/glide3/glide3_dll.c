@@ -571,8 +571,7 @@ V9X_GLIDE3_STATE1(grDepthBufferMode, "mode", v9x_glide_state.depth_mode = value)
 V9X_GLIDE3_STATE1(grDepthBufferFunction, "func",
                   v9x_glide_state.depth_func = value)
 V9X_GLIDE3_STATE1(grDepthMask, "enable", v9x_glide_state.depth_mask = value)
-/* No render-interface field. */
-V9X_GLIDE3_STATE1(grDepthBiasLevel, "bias", (void)value)
+V9X_GLIDE3_STATE1(grDepthBiasLevel, "bias", v9x_glide_state.depth_bias = value)
 /* The engines dither 16-bit targets as they choose. */
 V9X_GLIDE3_STATE1(grDitherMode, "mode", (void)value)
 V9X_GLIDE3_STATE1(grAlphaTestFunction, "func", v9x_glide_state.alpha_func = value)

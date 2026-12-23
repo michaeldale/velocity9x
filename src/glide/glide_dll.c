@@ -15,8 +15,8 @@
  * All 130 retail exports exist (src\glide\glide_entrypoints.psd1). The 50
  * that NFS2SEA.EXE imports are written here: each logs its arguments and
  * returns what a working Voodoo Graphics board would, closely enough that
- * the game carries on. The other 80 are generated stubs that log their
- * first call and return zero.
+ * the game carries on. Later games added more; the rest are generated stubs
+ * that log their first call and return zero.
  *
  * The log is C:\V9XDIAG\V9XGLIDE.LOG, appended a line at a time with the
  * file opened and closed each time, so a game that dies mid-run leaves
@@ -285,6 +285,33 @@ v9x_u32 __stdcall grSstStatus(void)
     return status;
 }
 
+/*
+ * The screen grSstWinOpen opened, in pixels. Unreal Tournament sizes its
+ * viewport by these after every open; as stubs they gave it 0x0, and it sat
+ * on a black window drawing nothing (M-VEYK4N and the netbook, 2026-12-23).
+ */
+v9x_u32 __stdcall grSstScreenWidth(void)
+{
+    v9x_u32 call = v9x_glide_count(V9X_GLIDE_IX_grSstScreenWidth);
+
+    if (v9x_glide_noted(V9X_GLIDE_IX_grSstScreenWidth, v9x_glide_state.width)) {
+        v9x_glide_logf(V9X_GLIDE_IX_grSstScreenWidth, call, "-> %lu",
+                       v9x_glide_state.width);
+    }
+    return v9x_glide_state.width;
+}
+
+v9x_u32 __stdcall grSstScreenHeight(void)
+{
+    v9x_u32 call = v9x_glide_count(V9X_GLIDE_IX_grSstScreenHeight);
+
+    if (v9x_glide_noted(V9X_GLIDE_IX_grSstScreenHeight, v9x_glide_state.height)) {
+        v9x_glide_logf(V9X_GLIDE_IX_grSstScreenHeight, call, "-> %lu",
+                       v9x_glide_state.height);
+    }
+    return v9x_glide_state.height;
+}
+
 /* ---- buffers ------------------------------------------------------- */
 
 void __stdcall grBufferClear(v9x_u32 color, v9x_u32 alpha, v9x_u32 depth)
@@ -372,8 +399,7 @@ void __stdcall grColorMask(v9x_u32 rgb, v9x_u32 alpha)
 }
 
 V9X_GLIDE_STATE1(grCullMode, "mode", v9x_glide_state.cull_mode = value)
-/* Not used by NFS II SE (census); no render-interface field. */
-V9X_GLIDE_STATE1(grDepthBiasLevel, "bias", (void)value)
+V9X_GLIDE_STATE1(grDepthBiasLevel, "bias", v9x_glide_state.depth_bias = value)
 V9X_GLIDE_STATE1(grDepthBufferFunction, "func",
                  v9x_glide_state.depth_func = value)
 V9X_GLIDE_STATE1(grDepthBufferMode, "mode", v9x_glide_state.depth_mode = value)
@@ -492,6 +518,28 @@ void __stdcall grAlphaCombine(v9x_u32 function, v9x_u32 factor, v9x_u32 local,
     }
     v9x_glide_store_combine(&v9x_glide_state.alpha, function, factor, local,
                             other, invert);
+}
+
+/* The utility library's alpha presets (glide_state.c). An unknown one is
+ * logged and leaves the combine as it was. */
+void __stdcall guAlphaSource(v9x_u32 source)
+{
+    v9x_u32 call = v9x_glide_count(V9X_GLIDE_IX_guAlphaSource);
+    v9x_u16 known = v9x_glide_gu_alpha_source(source, &v9x_glide_state.alpha);
+
+    if (v9x_glide_noted(V9X_GLIDE_IX_guAlphaSource, source)) {
+        v9x_glide_logf(V9X_GLIDE_IX_guAlphaSource, call, "source=%lu known=%lu",
+                       source, (v9x_u32)known);
+    }
+}
+
+/* The W a fog table entry applies at (glide_vertex.h). Unreal Tournament
+ * builds its fog table from it. */
+float __stdcall guFogTableIndexToW(v9x_u32 index)
+{
+    (void)v9x_glide_count(V9X_GLIDE_IX_guFogTableIndexToW);
+    return v9x_glide_fog_index_to_w((unsigned int)(
+        index < V9X_GLIDE_FOG_TABLE_SIZE ? index : V9X_GLIDE_FOG_TABLE_SIZE - 1u));
 }
 
 void __stdcall grFogTable(const v9x_u32 *table)
@@ -636,20 +684,33 @@ void __stdcall grHints(v9x_u32 type, v9x_u32 mask)
     }
 }
 
-void __stdcall grTexCombineFunction(v9x_u32 tmu, v9x_u32 function)
+/* grTexCombineFunction and guTexCombineFunction are one call under two
+ * names (Reference Manual); ix is the one the game used, for the log. */
+static void v9x_glide_tex_combine_preset(unsigned int ix, v9x_u32 tmu,
+                                         v9x_u32 function)
 {
-    v9x_u32 call = v9x_glide_count(V9X_GLIDE_IX_grTexCombineFunction);
+    v9x_u32 call = v9x_glide_count(ix);
     v9x_u32 unit;
 
-    if (v9x_glide_noted(V9X_GLIDE_IX_grTexCombineFunction,
-                        v9x_glide_key(tmu, function, 0ul, 0ul))) {
-        v9x_glide_logf(V9X_GLIDE_IX_grTexCombineFunction, call,
-                       "tmu=%lu func=%lu", tmu, function);
+    if (v9x_glide_noted(ix, v9x_glide_key(tmu, function, 0ul, 0ul))) {
+        v9x_glide_logf(ix, call, "tmu=%lu func=%lu", tmu, function);
     }
     unit = function == V9X_GLIDE_TEXTURECOMBINE_DECAL ?
            V9X_GLIDE_COMBINE_FUNCTION_LOCAL : V9X_GLIDE_COMBINE_FUNCTION_OTHER;
     v9x_glide_state.tex_rgb_function = unit;
     v9x_glide_state.tex_alpha_function = unit;
+}
+
+void __stdcall grTexCombineFunction(v9x_u32 tmu, v9x_u32 function)
+{
+    v9x_glide_tex_combine_preset(V9X_GLIDE_IX_grTexCombineFunction, tmu,
+                                 function);
+}
+
+void __stdcall guTexCombineFunction(v9x_u32 tmu, v9x_u32 function)
+{
+    v9x_glide_tex_combine_preset(V9X_GLIDE_IX_guTexCombineFunction, tmu,
+                                 function);
 }
 
 v9x_u32 __stdcall grTexMinAddress(v9x_u32 tmu)
@@ -782,6 +843,57 @@ void __stdcall grTexDownloadMipMap(v9x_u32 tmu, v9x_u32 address,
                    info[4]);
 }
 
+/*
+ * One mip level, or rows of one: Unreal Tournament sends every texture so,
+ * each level as a chain of its own at an address it works out itself.
+ */
+static void v9x_glide_level_download(unsigned int ix, v9x_u32 tmu,
+                                     v9x_u32 address, v9x_u32 this_lod,
+                                     v9x_u32 large_lod, v9x_u32 aspect,
+                                     v9x_u32 format, v9x_u32 even_odd,
+                                     const v9x_u8 *data, v9x_u32 first_row,
+                                     v9x_u32 last_row)
+{
+    v9x_u32 call = v9x_glide_count(ix);
+    v9x_u32 written = v9x_glide_texture_download_partial(
+        address, this_lod, large_lod, aspect, format, even_odd, data,
+        first_row, last_row);
+
+    if (v9x_glide_noted(ix, v9x_glide_key(address, this_lod ^ (large_lod << 8),
+                                          aspect ^ (format << 8),
+                                          first_row ^ (last_row << 16)))) {
+        v9x_glide_logf(ix, call,
+                       "tmu=%lu addr=%08lX lod=%lu of %lu aspect=%lu format=%lu evenodd=%lu rows=%lu..%lu -> %lu",
+                       tmu, address, this_lod, large_lod, aspect, format,
+                       even_odd, first_row, last_row, written);
+    }
+}
+
+void __stdcall grTexDownloadMipMapLevel(v9x_u32 tmu, v9x_u32 address,
+                                        v9x_u32 this_lod, v9x_u32 large_lod,
+                                        v9x_u32 aspect, v9x_u32 format,
+                                        v9x_u32 even_odd, const v9x_u8 *data)
+{
+    /* Every row: the core clips the last to the level's. */
+    v9x_glide_level_download(V9X_GLIDE_IX_grTexDownloadMipMapLevel, tmu,
+                             address, this_lod, large_lod, aspect, format,
+                             even_odd, data, 0ul, V9X_GLIDE_LOD_EDGE - 1ul);
+}
+
+void __stdcall grTexDownloadMipMapLevelPartial(v9x_u32 tmu, v9x_u32 address,
+                                               v9x_u32 this_lod,
+                                               v9x_u32 large_lod,
+                                               v9x_u32 aspect, v9x_u32 format,
+                                               v9x_u32 even_odd,
+                                               const v9x_u8 *data,
+                                               v9x_u32 first_row,
+                                               v9x_u32 last_row)
+{
+    v9x_glide_level_download(V9X_GLIDE_IX_grTexDownloadMipMapLevelPartial, tmu,
+                             address, this_lod, large_lod, aspect, format,
+                             even_odd, data, first_row, last_row);
+}
+
 void __stdcall grTexDownloadTable(v9x_u32 tmu, v9x_u32 type,
                                   const v9x_u32 *data)
 {
@@ -895,6 +1007,79 @@ void __stdcall grDrawPoint(const v9x_u32 *a)
     v9x_glide_logf(V9X_GLIDE_IX_grDrawPoint, call, "swap=%lu",
                    v9x_glide_swap_count());
     v9x_glide_vertex(V9X_GLIDE_IX_grDrawPoint, call, 'a', a);
+}
+
+/*
+ * A convex polygon as a fan from its first vertex. `list` is GrVertex
+ * structures end to end, taken in order or, when `order` is given, by its
+ * indexes. The structure is retail GLIDE2X.DLL's, built for two TMUs: nine
+ * floats and two GrTmuVertex of three. Unreal Tournament's polygons are 60
+ * bytes a vertex (GlideDrv.dll, 2026-12-23).
+ */
+#define V9X_GLIDE_GRVERTEX_DWORDS 15u
+
+static const v9x_u32 *v9x_glide_polygon_vertex(const v9x_u32 *order,
+                                               const v9x_u32 *list,
+                                               v9x_u32 index)
+{
+    return list + (order != 0 ? order[index] : index) *
+                  V9X_GLIDE_GRVERTEX_DWORDS;
+}
+
+static void v9x_glide_polygon(unsigned int ix, v9x_u32 count,
+                              const v9x_u32 *order, const v9x_u32 *list)
+{
+    v9x_u32 call = v9x_glide_count(ix);
+    v9x_u32 index;
+
+    /* The count is a signed int to the game: below three draws nothing. */
+    if (list == 0 || count < 3ul || (count & 0x80000000ul) != 0ul) {
+        return;
+    }
+    for (index = 2ul; index < count; ++index) {
+        v9x_glide_triangle(
+            (const float *)v9x_glide_polygon_vertex(order, list, 0ul),
+            (const float *)v9x_glide_polygon_vertex(order, list, index - 1ul),
+            (const float *)v9x_glide_polygon_vertex(order, list, index));
+    }
+    if (!v9x_glide_sampled(call)) {
+        return;
+    }
+    v9x_glide_logf(ix, call, "swap=%lu vertices=%lu", v9x_glide_swap_count(),
+                   count);
+    v9x_glide_vertex(ix, call, 'a', v9x_glide_polygon_vertex(order, list, 0ul));
+    v9x_glide_vertex(ix, call, 'b', v9x_glide_polygon_vertex(order, list, 1ul));
+    v9x_glide_vertex(ix, call, 'c', v9x_glide_polygon_vertex(order, list, 2ul));
+}
+
+/* The planar forms promise the vertices share one plane, which lets the
+ * Voodoo set up once; they draw the same. */
+void __stdcall grDrawPolygon(v9x_u32 count, const v9x_u32 *order,
+                             const v9x_u32 *list)
+{
+    if (order != 0) {
+        v9x_glide_polygon(V9X_GLIDE_IX_grDrawPolygon, count, order, list);
+    }
+}
+
+void __stdcall grDrawPlanarPolygon(v9x_u32 count, const v9x_u32 *order,
+                                   const v9x_u32 *list)
+{
+    if (order != 0) {
+        v9x_glide_polygon(V9X_GLIDE_IX_grDrawPlanarPolygon, count, order, list);
+    }
+}
+
+void __stdcall grDrawPolygonVertexList(v9x_u32 count, const v9x_u32 *list)
+{
+    v9x_glide_polygon(V9X_GLIDE_IX_grDrawPolygonVertexList, count, 0, list);
+}
+
+void __stdcall grDrawPlanarPolygonVertexList(v9x_u32 count,
+                                             const v9x_u32 *list)
+{
+    v9x_glide_polygon(V9X_GLIDE_IX_grDrawPlanarPolygonVertexList, count, 0,
+                      list);
 }
 
 /* ---- the DLL ------------------------------------------------------- */

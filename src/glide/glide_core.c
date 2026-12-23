@@ -1057,6 +1057,9 @@ static int v9x_glide_texture_bind(const V9X_GLIDE_DRAW_SETUP *setup,
     if (entry != 0) {
         out->storage = V9X_R3D_ABI_TEXTURE_HW;
         out->format = entry->abi_format;
+        if (!setup->alpha_read) {
+            out->alpha_op = v9x_glide_alpha_op_for(setup, entry->abi_format);
+        }
         out->surface.surface = entry->surface;
         v9x_glide_bound.source = v9x_glide_source;
         v9x_glide_bound.variant = variant;
@@ -1162,7 +1165,9 @@ static void v9x_glide_vertex_setup(const V9X_GLIDE_DRAW_SETUP *draw,
                                                 v9x_glide_color_format);
     vs->delta0 = v9x_glide_state.delta0;
     vs->delta0_argb = v9x_glide_state.delta0_argb;
-    vs->fog_mode = v9x_glide_state.fog_mode & V9X_GLIDE_FOG_SOURCE_MASK;
+    vs->depth_bias = v9x_glide_state.depth_bias;
+    vs->fog_mode = draw->fade_constant ? V9X_GLIDE_FOG_INVERSE_ALPHA :
+                   v9x_glide_state.fog_mode & V9X_GLIDE_FOG_SOURCE_MASK;
     vs->fog_table = v9x_glide_fog;
     vs->textured = draw->textured ? 1ul : 0ul;
     vs->tmu0_w = (v9x_glide_state.stw_hint &
@@ -1214,6 +1219,11 @@ static int v9x_glide_prepare(V9X_GLIDE_DRAW_SETUP *setup,
 
     v9x_glide_state_map(&v9x_glide_state, setup);
     v9x_glide_note_unrecognized(setup);
+    if (setup->fade_constant) {
+        setup->state.fog_color =
+            v9x_glide_color_to_argb(v9x_glide_state.constant_color,
+                                    v9x_glide_color_format) & 0x00FFFFFFul;
+    }
     if (!setup->textured) {
         v9x_glide_zero(texture, sizeof(*texture));
         v9x_glide_zero(level, sizeof(*level));

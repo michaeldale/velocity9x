@@ -42,6 +42,10 @@
 #define V9X_GLIDE_FOG_ITERATED_ALPHA 1ul
 #define V9X_GLIDE_FOG_TABLE          2ul
 #define V9X_GLIDE_FOG_SOURCE_MASK    0xfful
+/* Not Glide's: this DLL's own fog source for a combine that fades to the
+ * constant colour (glide_state.h, fade_constant). Outside the source mask,
+ * so no game's grFogMode can name it. */
+#define V9X_GLIDE_FOG_INVERSE_ALPHA  0x100ul
 #define V9X_GLIDE_FOG_TABLE_SIZE     64u
 
 /* GrChromakeyMode_t. */
@@ -70,10 +74,12 @@
 #define V9X_GLIDE_COMBINE_FUNCTION_LOCAL       1ul
 #define V9X_GLIDE_COMBINE_FUNCTION_LOCAL_ALPHA 2ul
 #define V9X_GLIDE_COMBINE_FUNCTION_SCALE_OTHER 3ul
+#define V9X_GLIDE_COMBINE_FUNCTION_BLEND       7ul
 
 /* GrCombineFactor_t (the ones mapped). */
 #define V9X_GLIDE_COMBINE_FACTOR_ZERO          0ul
 #define V9X_GLIDE_COMBINE_FACTOR_LOCAL         1ul
+#define V9X_GLIDE_COMBINE_FACTOR_LOCAL_ALPHA   3ul
 #define V9X_GLIDE_COMBINE_FACTOR_TEXTURE_ALPHA 4ul
 #define V9X_GLIDE_COMBINE_FACTOR_ONE           8ul
 

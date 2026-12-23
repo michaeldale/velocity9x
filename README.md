@@ -343,9 +343,6 @@ New in 1.0.0:
   leaves copies, with or without the overlay; Settlers IV's mouse leaves
   black marks, likely the same fault
   ([issue](docs/issues/2026-12-20-cezanne-pointer-trails-during-video.md)).
-- **Cezanne, Unreal Tournament in 3dfx mode:** a black window; Direct3D mode
-  works
-  ([issue](docs/issues/2026-12-23-cezanne-unreal-tournament-glide-black-window.md)).
 - **Voodoo5:** Direct3D draws with fog turned on do not appear
   ([issue](docs/issues/2026-12-23-voodoo5-fogged-draws-vanish.md)).
 - **HD 7570, Voodoo5 and RIVA 128ZX, DirectX 8:** an indexed draw with a

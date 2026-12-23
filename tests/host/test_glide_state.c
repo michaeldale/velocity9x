@@ -283,6 +283,129 @@ static void test_texture_alpha_factor(void)
     SCHECK(!d.recognized);
 }
 
+/*
+ * guAlphaSource's four presets, as Unreal Tournament's GlideDrv.dll sets its
+ * alpha (2026-12-23), and its LOCAL_ALPHA alpha combine, which on the alpha
+ * unit is LOCAL.
+ */
+static void test_gu_alpha_source(void)
+{
+    V9X_GLIDE_STATE s;
+    V9X_GLIDE_DRAW_SETUP d;
+
+    v9x_glide_state_init(&s, 640ul, 480ul, V9X_GLIDE_ORIGIN_UPPER_LEFT);
+    SCHECK(v9x_glide_gu_color_combine(4ul, &s.color));
+    s.blend_src = V9X_GLIDE_BLEND_SRC_ALPHA;
+    s.blend_dst = V9X_GLIDE_BLEND_ONE_MINUS_SRC_ALPHA;
+
+    SCHECK(v9x_glide_gu_alpha_source(0ul, &s.alpha));   /* CC_ALPHA */
+    v9x_glide_state_map(&s, &d);
+    SCHECK(d.alpha_source == V9X_GLIDE_SOURCE_CONSTANT);
+    SCHECK(d.alpha_op == V9X_R3D_ABI_ALPHAOP_FRAGMENT);
+    SCHECK(v9x_glide_gu_alpha_source(1ul, &s.alpha));   /* ITERATED */
+    v9x_glide_state_map(&s, &d);
+    SCHECK(d.alpha_source == V9X_GLIDE_SOURCE_ITERATED);
+    SCHECK(d.alpha_op == V9X_R3D_ABI_ALPHAOP_FRAGMENT);
+    SCHECK(v9x_glide_gu_alpha_source(2ul, &s.alpha));   /* TEXTURE */
+    v9x_glide_state_map(&s, &d);
+    SCHECK(d.recognized && d.alpha_op == V9X_R3D_ABI_ALPHAOP_REPLACE);
+    SCHECK(v9x_glide_gu_alpha_source(3ul, &s.alpha));   /* TEXTURE x ITERATED */
+    v9x_glide_state_map(&s, &d);
+    SCHECK(d.recognized && d.alpha_op == V9X_R3D_ABI_ALPHAOP_MODULATE);
+    SCHECK(d.alpha_source == V9X_GLIDE_SOURCE_ITERATED);
+    SCHECK(!v9x_glide_gu_alpha_source(4ul, &s.alpha));
+
+    combine(&s.alpha, V9X_GLIDE_COMBINE_FUNCTION_LOCAL_ALPHA,
+            V9X_GLIDE_COMBINE_FACTOR_ONE, V9X_GLIDE_COMBINE_LOCAL_ITERATED,
+            V9X_GLIDE_COMBINE_OTHER_CONSTANT);
+    v9x_glide_state_map(&s, &d);
+    SCHECK(d.recognized && d.alpha_source == V9X_GLIDE_SOURCE_ITERATED);
+}
+
+/*
+ * Unreal Tournament's detail texture: BLEND by LOCAL_ALPHA with other
+ * TEXTURE and local CONSTANT, the texel fading to the constant (0x808080) as
+ * the vertex alpha falls. Fog to the constant by the inverse of that alpha
+ * is the same sum. With the game's own fog on there is only one fog to have.
+ */
+static void test_fade_to_constant(void)
+{
+    V9X_GLIDE_STATE s;
+    V9X_GLIDE_DRAW_SETUP d;
+
+    v9x_glide_state_init(&s, 640ul, 480ul, V9X_GLIDE_ORIGIN_UPPER_LEFT);
+    combine(&s.color, V9X_GLIDE_COMBINE_FUNCTION_BLEND,
+            V9X_GLIDE_COMBINE_FACTOR_LOCAL_ALPHA,
+            V9X_GLIDE_COMBINE_LOCAL_CONSTANT, V9X_GLIDE_COMBINE_OTHER_TEXTURE);
+    combine(&s.alpha, V9X_GLIDE_COMBINE_FUNCTION_LOCAL_ALPHA,
+            V9X_GLIDE_COMBINE_FACTOR_ONE, V9X_GLIDE_COMBINE_LOCAL_ITERATED,
+            V9X_GLIDE_COMBINE_OTHER_CONSTANT);
+    s.blend_src = V9X_GLIDE_BLEND_COLOR;
+    s.blend_dst = V9X_GLIDE_BLEND_COLOR;
+    v9x_glide_state_map(&s, &d);
+    SCHECK(d.recognized && d.textured && d.fade_constant);
+    SCHECK(d.color_op == V9X_R3D_ABI_COLOROP_REPLACE);
+    SCHECK(d.state.fog_enable == 1ul);
+
+    s.fog_mode = V9X_GLIDE_FOG_TABLE;
+    v9x_glide_state_map(&s, &d);
+    SCHECK(!d.recognized && !d.fade_constant);
+
+    s.fog_mode = V9X_GLIDE_FOG_DISABLE;
+    SCHECK(v9x_glide_gu_color_combine(4ul, &s.color));
+    v9x_glide_state_map(&s, &d);
+    SCHECK(!d.fade_constant && d.state.fog_enable == 0ul);
+}
+
+/*
+ * A modulated colour beside an alpha nothing reads takes the alpha op D3D's
+ * MODULATE has for the texture's format, the pair every single-unit engine
+ * draws. Unreal Tournament leaves guAlphaSource at the texture's alpha for
+ * its opaque walls and lightmaps: on RGB565 that pair is no engine's, and
+ * Gen3 refused 35,222 of 235,029 triangles to the CPU (netbook, 2026-12-23).
+ */
+static void test_unread_alpha(void)
+{
+    V9X_GLIDE_STATE s;
+    V9X_GLIDE_DRAW_SETUP d;
+
+    v9x_glide_state_init(&s, 640ul, 480ul, V9X_GLIDE_ORIGIN_UPPER_LEFT);
+    combine(&s.color, V9X_GLIDE_COMBINE_FUNCTION_SCALE_OTHER,
+            V9X_GLIDE_COMBINE_FACTOR_LOCAL, V9X_GLIDE_COMBINE_LOCAL_CONSTANT,
+            V9X_GLIDE_COMBINE_OTHER_TEXTURE);
+    SCHECK(v9x_glide_gu_alpha_source(2ul, &s.alpha));
+    s.blend_src = V9X_GLIDE_BLEND_COLOR;
+    s.blend_dst = V9X_GLIDE_BLEND_COLOR;
+    v9x_glide_state_map(&s, &d);
+    SCHECK(d.color_op == V9X_R3D_ABI_COLOROP_MODULATE && !d.alpha_read);
+    SCHECK(v9x_glide_alpha_op_for(&d, V9X_R3D_ABI_FORMAT_RGB565) ==
+           V9X_R3D_ABI_ALPHAOP_FRAGMENT);
+    SCHECK(v9x_glide_alpha_op_for(&d, V9X_R3D_ABI_FORMAT_ARGB1555) ==
+           V9X_R3D_ABI_ALPHAOP_REPLACE);
+
+    /* The vertex's alpha beside a texture that has one: the same pairs. */
+    SCHECK(v9x_glide_gu_alpha_source(1ul, &s.alpha));
+    v9x_glide_state_map(&s, &d);
+    SCHECK(v9x_glide_alpha_op_for(&d, V9X_R3D_ABI_FORMAT_ARGB4444) ==
+           V9X_R3D_ABI_ALPHAOP_REPLACE);
+
+    /* A blend, a test or the chroma key reads it: left alone. */
+    SCHECK(v9x_glide_gu_alpha_source(2ul, &s.alpha));
+    s.blend_src = V9X_GLIDE_BLEND_SRC_ALPHA;
+    v9x_glide_state_map(&s, &d);
+    SCHECK(d.alpha_read);
+    SCHECK(v9x_glide_alpha_op_for(&d, V9X_R3D_ABI_FORMAT_RGB565) ==
+           V9X_R3D_ABI_ALPHAOP_REPLACE);
+    s.blend_src = V9X_GLIDE_BLEND_COLOR;
+    s.alpha_func = 4ul;
+    v9x_glide_state_map(&s, &d);
+    SCHECK(d.alpha_read);
+    s.alpha_func = V9X_GLIDE_CMP_ALWAYS;
+    s.chroma_mode = V9X_GLIDE_CHROMAKEY_ENABLE;
+    v9x_glide_state_map(&s, &d);
+    SCHECK(d.alpha_read);
+}
+
 static void test_chroma_and_fog(void)
 {
     V9X_GLIDE_STATE s;
@@ -613,6 +736,9 @@ unsigned int v9x_run_glide_state_tests(void)
     test_combine();
     test_texture_alpha_factor();
     test_gu_color_combine();
+    test_gu_alpha_source();
+    test_fade_to_constant();
+    test_unread_alpha();
     test_chroma_and_fog();
     test_chroma_alpha_source();
     test_clip_and_texture();

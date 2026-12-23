@@ -35,6 +35,7 @@ static void setup_default(V9X_GLIDE_VERTEX_SETUP *setup)
     setup->origin = V9X_GLIDE_ORIGIN_UPPER_LEFT;
     setup->height = 480.0f;
     setup->depth_mode = V9X_GLIDE_DEPTH_WBUFFER;
+    setup->depth_bias = 0ul;
     setup->s_scale = 1.0f / 256.0f;
     setup->t_scale = 1.0f / 256.0f;
     setup->color_source = V9X_GLIDE_SOURCE_ITERATED;
@@ -391,6 +392,62 @@ static void test_fog(void)
     VCHECK(out.specular == 0xBF000000ul);
 }
 
+/*
+ * grDepthBiasLevel adds to the depth compared: Unreal Tournament draws
+ * everything at 16 and its detail textures at 0, so they lie in front of the
+ * wall they are on (2026-12-23). A bias of zero changes nothing.
+ */
+static void test_depth_bias(void)
+{
+    V9X_GLIDE_VERTEX_SETUP setup;
+    V9X_R3D_ABI_VERTEX plain;
+    V9X_R3D_ABI_VERTEX biased;
+    float in[V9X_GLIDE_VERTEX_FLOATS];
+
+    setup_default(&setup);
+    vertex_in(in, 0.0f, 0.0f, 0.01f);   /* W 100 */
+    v9x_glide_vertex_convert(&setup, in, &plain);
+    setup.depth_bias = 0x10ul;
+    v9x_glide_vertex_convert(&setup, in, &biased);
+    /* 16 of the W-buffer's 4,096 steps an octave: a 256th of W. */
+    VCHECK(biased.sz > plain.sz);
+    VCHECK(biased.sz - plain.sz > 0.000035f &&
+           biased.sz - plain.sz < 0.000043f);
+    VCHECK(biased.rhw == plain.rhw);
+    /* Signed 16 bits: -16 is nearer. */
+    setup.depth_bias = 0xFFF0ul;
+    v9x_glide_vertex_convert(&setup, in, &biased);
+    VCHECK(biased.sz < plain.sz);
+
+    /* The Z buffer takes it in its own 65,535 steps, clamped. */
+    setup.depth_mode = V9X_GLIDE_DEPTH_ZBUFFER;
+    setup.depth_bias = 655ul;
+    in[V9X_GLIDE_VERTEX_OOZ] = 6553.5f;
+    v9x_glide_vertex_convert(&setup, in, &biased);
+    VCHECK(approx(biased.sz, 0.1f + 655.0f / 65535.0f));
+    in[V9X_GLIDE_VERTEX_OOZ] = 65535.0f;
+    v9x_glide_vertex_convert(&setup, in, &biased);
+    VCHECK(biased.sz == 1.0f);
+}
+
+/* The fade to the constant colour: fog by what the vertex alpha lacks. */
+static void test_fade_fog(void)
+{
+    V9X_GLIDE_VERTEX_SETUP setup;
+    V9X_R3D_ABI_VERTEX out;
+    float in[V9X_GLIDE_VERTEX_FLOATS];
+
+    setup_default(&setup);
+    vertex_in(in, 0.0f, 0.0f, 0.5f);
+    setup.fog_mode = V9X_GLIDE_FOG_INVERSE_ALPHA;
+    in[V9X_GLIDE_VERTEX_A] = 255.0f;
+    v9x_glide_vertex_convert(&setup, in, &out);
+    VCHECK(out.specular == 0xFF000000ul);
+    in[V9X_GLIDE_VERTEX_A] = 64.0f;
+    v9x_glide_vertex_convert(&setup, in, &out);
+    VCHECK(out.specular == 0x40000000ul);
+}
+
 static void test_cull(void)
 {
     V9X_R3D_ABI_VERTEX a;
@@ -540,6 +597,8 @@ unsigned int v9x_run_glide_vertex_tests(void)
     test_color();
     test_delta0();
     test_fog();
+    test_depth_bias();
+    test_fade_fog();
     test_cull();
     test_line();
     test_clip_rect();

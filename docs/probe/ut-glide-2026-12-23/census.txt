@@ -1,0 +1,39 @@
+== GMA 950 netbook, Unreal Tournament DM-Deck16][, the fixed library
+13 t=16322907 grSstWinOpen#1 hwnd=000004B0 res=7 refresh=0 cformat=1 origin=0 colbuf=3 auxbuf=1 -> 1
+35 t=16322908 grSstScreenHeight#1 -> 480
+36 t=16322908 grSstScreenWidth#1 -> 640
+9243 t=16337246 census   grSstScreenWidth calls=1 lines=1
+9261 t=16352268 census periodic swaps=848
+9262 t=16352268 census   draws: drawn=878431 refused=0 culled=0 skipped-textured=0
+9263 t=16352268 census   draws: fog-dropped=0 cpu-copies=0 uploads=91 surface-hits=107 evictions=0
+9264 t=16352268 census   draws: surfaces-lost=0
+9266 t=16352268 census   cycles(Mc): frame=23820 entry=6457 prepare=951 upload=0 submit=2884 swap=3891 clear=9283 batches=56325
+9297 t=16352268 census   grSstScreenHeight calls=1 lines=1
+9298 t=16352268 census   grSstScreenWidth calls=1 lines=1
+
+== GMA 950 netbook, Need for Speed II SE, the fixed library
+10 t=16809317 grSstWinOpen#1 hwnd=00000000 res=7 refresh=0 cformat=0 origin=0 colbuf=2 auxbuf=1 -> 1
+1832 t=16823861 census periodic swaps=238
+1833 t=16823861 census   draws: drawn=130763 refused=0 culled=0 skipped-textured=0
+1877 t=16838870 census   draws: fog-dropped=0 cpu-copies=0 uploads=6337 surface-hits=21446 evictions=0
+1878 t=16838871 census   draws: surfaces-lost=0
+1880 t=16838871 census   cycles(Mc): frame=23793 entry=11010 prepare=5045 upload=769 submit=5982 swap=484 clear=4831 batches=131615
+3536 t=16853933 census periodic swaps=931
+3537 t=16853933 census   draws: drawn=954430 refused=0 culled=96288 skipped-textured=0
+3538 t=16853933 census   draws: fog-dropped=0 cpu-copies=0 uploads=8028 surface-hits=26577 evictions=0
+3539 t=16853933 census   draws: surfaces-lost=0
+3541 t=16853933 census   cycles(Mc): frame=23877 entry=13209 prepare=2452 upload=253 submit=8326 swap=159 clear=4398 batches=181434
+
+== M-VEYK4N Cezanne, Unreal Tournament demo, the fixed library (owner playing)
+18137 t=1192372 census winclose swaps=2376
+18138 t=1192376 census   draws: drawn=1935728 refused=0 culled=106 skipped-textured=0
+18139 t=1192378 census   draws: fog-dropped=0 cpu-copies=0 uploads=6398 surface-hits=38729 evictions=0
+18232 t=1192432 census   grSstScreenHeight calls=1 lines=1
+18233 t=1192432 census   grSstScreenWidth calls=1 lines=1
+18254 t=1192464 census   draws: drawn=1935728 refused=0 culled=106 skipped-textured=0
+18255 t=1192464 census   draws: fog-dropped=0 cpu-copies=0 uploads=6398 surface-hits=38729 evictions=0
+18256 t=1192464 census   draws: surfaces-lost=0
+18258 t=1192464 census   cycles(Mc): frame=0 entry=0 prepare=0 upload=0 submit=0 swap=0 clear=0 batches=0
+18290 t=1192470 census   grSstScreenHeight calls=1 lines=1
+18291 t=1192470 census   grSstScreenWidth calls=1 lines=1
+

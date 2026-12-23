@@ -54,6 +54,24 @@ static int v9x_glide_oow_read(const V9X_GLIDE_VERTEX_SETUP *setup)
            setup->fog_mode == V9X_GLIDE_FOG_TABLE;
 }
 
+/*
+ * grDepthBiasLevel's bias, a signed 16-bit count of depth-buffer steps the
+ * Voodoo adds to each pixel's depth (Reference Manual). A Z step is a
+ * 65,535th. The W-buffer's 16 bits are a float with a 12-bit mantissa, so a
+ * step is between a 4,096th and an 8,192nd of W; the larger is taken, which
+ * keeps the order of any two biases. It scales W, and 1 - 1/W follows.
+ */
+#define V9X_GLIDE_W_STEPS 4096.0f
+
+static float v9x_glide_bias_steps(v9x_u32 bias)
+{
+    bias &= 0xFFFFul;
+    if ((bias & 0x8000ul) != 0ul) {
+        return -(float)(0x10000ul - bias);
+    }
+    return (float)bias;
+}
+
 void v9x_glide_vertex_convert(const V9X_GLIDE_VERTEX_SETUP *setup,
                               const float *in, V9X_R3D_ABI_VERTEX *out)
 {
@@ -79,9 +97,27 @@ void v9x_glide_vertex_convert(const V9X_GLIDE_VERTEX_SETUP *setup,
      * (plan, hazards). */
     out->rhw = setup->textured != 0ul ? texture_w : oow;
     if (setup->depth_mode == V9X_GLIDE_DEPTH_WBUFFER) {
-        out->sz = oow >= 1.0f ? 0.0f : (oow <= 0.0f ? 1.0f : 1.0f - oow);
+        float depth_oow = oow;
+
+        if (setup->depth_bias != 0ul) {
+            float scale = 1.0f + v9x_glide_bias_steps(setup->depth_bias) /
+                                 V9X_GLIDE_W_STEPS;
+
+            /* A bias of an octave or more towards the eye is the near plane. */
+            depth_oow = scale > 0.0f ? oow / scale : 1.0f;
+        }
+        out->sz = depth_oow >= 1.0f ? 0.0f :
+                  (depth_oow <= 0.0f ? 1.0f : 1.0f - depth_oow);
     } else if (setup->depth_mode == V9X_GLIDE_DEPTH_ZBUFFER) {
         out->sz = in[V9X_GLIDE_VERTEX_OOZ] / 65535.0f;
+        if (setup->depth_bias != 0ul) {
+            out->sz += v9x_glide_bias_steps(setup->depth_bias) / 65535.0f;
+            if (out->sz < 0.0f) {
+                out->sz = 0.0f;
+            } else if (out->sz > 1.0f) {
+                out->sz = 1.0f;
+            }
+        }
     } else {
         out->sz = 0.0f;
     }
@@ -124,6 +160,8 @@ void v9x_glide_vertex_convert(const V9X_GLIDE_VERTEX_SETUP *setup,
         fog = v9x_glide_fog_amount(setup->fog_table, 1.0f / oow);
     } else if (setup->fog_mode == V9X_GLIDE_FOG_ITERATED_ALPHA) {
         fog = v9x_channel_byte(in[V9X_GLIDE_VERTEX_A]);
+    } else if (setup->fog_mode == V9X_GLIDE_FOG_INVERSE_ALPHA) {
+        fog = 255ul - v9x_channel_byte(in[V9X_GLIDE_VERTEX_A]);
     }
     out->specular = (255ul - fog) << 24;
 }

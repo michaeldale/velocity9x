@@ -24,8 +24,11 @@ $script:V9xGlideExportCount = 130
 # NFS II SE's 50 imports, plus grHints, grConstantColorValue,
 # grConstantColorValue4, guColorCombineFunction and grTexTextureMemRequired
 # for Carmageddon II (2026-10-11), and its grColorMask and guTexSource
-# (2026-10-12), and grSstQueryBoards for Descent 3 (2026-12-05).
-$script:V9xGlideWrittenCount = 58
+# (2026-10-12), grSstQueryBoards for Descent 3 (2026-12-05), and eleven for
+# Unreal Tournament (2026-12-23): the screen size, the four polygon calls,
+# the two single-level downloads, guAlphaSource, guTexCombineFunction and
+# guFogTableIndexToW.
+$script:V9xGlideWrittenCount = 69
 
 function Get-V9xGlideEntries {
     param([Parameter(Mandatory = $true)][string]$RepoRoot)
@@ -56,7 +59,7 @@ function Get-V9xGlideEntries {
     }
     $written = @($entries | Where-Object { $_.Kind -eq 'Written' }).Count
     if ($written -ne $script:V9xGlideWrittenCount) {
-        throw "glide_entrypoints.psd1 has $written Written entries; expected $script:V9xGlideWrittenCount (NFS2SEA.EXE's imports, Carmageddon II's seven and Descent 3's one)."
+        throw "glide_entrypoints.psd1 has $written Written entries; expected $script:V9xGlideWrittenCount (NFS2SEA.EXE's imports, Carmageddon II's seven, Descent 3's one and Unreal Tournament's eleven)."
     }
     return $entries
 }

@@ -2,7 +2,7 @@
 
 Date: 2026-12-23. M-VEYK4N (Ryzen 9 5900HX, `1002:1638`, GitHub issue 27).
 
-Status: open. The owner's repeat on the newer HAL is owed.
+Status: fixed 2026-12-23 and confirmed by the owner. See the end.
 
 ## Reported
 
@@ -44,3 +44,14 @@ So it is not a crash inside the driver as far as these files show.
 
 The owner's repeat on `cb8bd03d` (boot 316), waiting 30 seconds without
 touching anything; asked in the machine's chat.
+
+## Found and fixed (2026-12-23, later)
+
+The repeat on `cb8bd03d` showed the same black window. The GMA 950 netbook
+shows it too, so it was never the Cezanne's engine: our Glide 2 library
+answered 0 for the screen's width and height, and the game drew into a
+viewport of no size. Those calls and the others the game needs are now there.
+
+On the fixed library the owner played the demo: 2,376 frames, 1,935,728
+triangles, none refused. "YESSS WORKING."
+([record](../decisions/2026-12-23-unreal-tournament-glide.md))

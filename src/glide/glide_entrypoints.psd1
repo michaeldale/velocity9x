@@ -49,11 +49,11 @@
         @{ Name = 'grDisableAllEffects'; Bytes = 0; Return = 'void'; Kind = 'Stub' }
         @{ Name = 'grDitherMode'; Bytes = 4; Return = 'void'; Kind = 'Written' }
         @{ Name = 'grDrawLine'; Bytes = 8; Return = 'void'; Kind = 'Written' }
-        @{ Name = 'grDrawPlanarPolygon'; Bytes = 12; Return = 'void'; Kind = 'Stub' }
-        @{ Name = 'grDrawPlanarPolygonVertexList'; Bytes = 8; Return = 'void'; Kind = 'Stub' }
+        @{ Name = 'grDrawPlanarPolygon'; Bytes = 12; Return = 'void'; Kind = 'Written' }
+        @{ Name = 'grDrawPlanarPolygonVertexList'; Bytes = 8; Return = 'void'; Kind = 'Written' }
         @{ Name = 'grDrawPoint'; Bytes = 4; Return = 'void'; Kind = 'Written' }
-        @{ Name = 'grDrawPolygon'; Bytes = 12; Return = 'void'; Kind = 'Stub' }
-        @{ Name = 'grDrawPolygonVertexList'; Bytes = 8; Return = 'void'; Kind = 'Stub' }
+        @{ Name = 'grDrawPolygon'; Bytes = 12; Return = 'void'; Kind = 'Written' }
+        @{ Name = 'grDrawPolygonVertexList'; Bytes = 8; Return = 'void'; Kind = 'Written' }
         @{ Name = 'grDrawTriangle'; Bytes = 12; Return = 'void'; Kind = 'Written' }
         @{ Name = 'grErrorSetCallback'; Bytes = 4; Return = 'void'; Kind = 'Stub' }
         @{ Name = 'grFogColorValue'; Bytes = 4; Return = 'void'; Kind = 'Written' }
@@ -87,8 +87,8 @@
         @{ Name = 'grSstQueryBoards'; Bytes = 4; Return = 'u32'; Kind = 'Written' }
         @{ Name = 'grSstQueryHardware'; Bytes = 4; Return = 'u32'; Kind = 'Written' }
         @{ Name = 'grSstResetPerfStats'; Bytes = 0; Return = 'void'; Kind = 'Stub' }
-        @{ Name = 'grSstScreenHeight'; Bytes = 0; Return = 'u32'; Kind = 'Stub' }
-        @{ Name = 'grSstScreenWidth'; Bytes = 0; Return = 'u32'; Kind = 'Stub' }
+        @{ Name = 'grSstScreenHeight'; Bytes = 0; Return = 'u32'; Kind = 'Written' }
+        @{ Name = 'grSstScreenWidth'; Bytes = 0; Return = 'u32'; Kind = 'Written' }
         @{ Name = 'grSstSelect'; Bytes = 4; Return = 'void'; Kind = 'Written' }
         @{ Name = 'grSstStatus'; Bytes = 0; Return = 'u32'; Kind = 'Written' }
         @{ Name = 'grSstVideoLine'; Bytes = 0; Return = 'u32'; Kind = 'Stub' }
@@ -102,8 +102,8 @@
         @{ Name = 'grTexCombineFunction'; Bytes = 8; Return = 'void'; Kind = 'Written' }
         @{ Name = 'grTexDetailControl'; Bytes = 16; Return = 'void'; Kind = 'Stub' }
         @{ Name = 'grTexDownloadMipMap'; Bytes = 16; Return = 'void'; Kind = 'Written' }
-        @{ Name = 'grTexDownloadMipMapLevel'; Bytes = 32; Return = 'void'; Kind = 'Stub' }
-        @{ Name = 'grTexDownloadMipMapLevelPartial'; Bytes = 40; Return = 'void'; Kind = 'Stub' }
+        @{ Name = 'grTexDownloadMipMapLevel'; Bytes = 32; Return = 'void'; Kind = 'Written' }
+        @{ Name = 'grTexDownloadMipMapLevelPartial'; Bytes = 40; Return = 'void'; Kind = 'Written' }
         @{ Name = 'grTexDownloadTable'; Bytes = 12; Return = 'void'; Kind = 'Written' }
         @{ Name = 'grTexDownloadTablePartial'; Bytes = 20; Return = 'void'; Kind = 'Stub' }
         @{ Name = 'grTexFilterMode'; Bytes = 12; Return = 'void'; Kind = 'Written' }
@@ -120,7 +120,7 @@
         @{ Name = 'gu3dfGetInfo'; Bytes = 8; Return = 'u32'; Kind = 'Stub' }
         @{ Name = 'gu3dfLoad'; Bytes = 8; Return = 'u32'; Kind = 'Stub' }
         @{ Name = 'guAADrawTriangleWithClip'; Bytes = 12; Return = 'void'; Kind = 'Stub' }
-        @{ Name = 'guAlphaSource'; Bytes = 4; Return = 'void'; Kind = 'Stub' }
+        @{ Name = 'guAlphaSource'; Bytes = 4; Return = 'void'; Kind = 'Written' }
         @{ Name = 'guColorCombineFunction'; Bytes = 4; Return = 'void'; Kind = 'Written' }
         @{ Name = 'guDrawPolygonVertexListWithClip'; Bytes = 8; Return = 'void'; Kind = 'Stub' }
         @{ Name = 'guDrawTriangleWithClip'; Bytes = 12; Return = 'void'; Kind = 'Stub' }
@@ -130,7 +130,7 @@
         @{ Name = 'guFogGenerateExp'; Bytes = 8; Return = 'void'; Kind = 'Written' }
         @{ Name = 'guFogGenerateExp2'; Bytes = 8; Return = 'void'; Kind = 'Stub' }
         @{ Name = 'guFogGenerateLinear'; Bytes = 12; Return = 'void'; Kind = 'Stub' }
-        @{ Name = 'guFogTableIndexToW'; Bytes = 4; Return = 'float'; Kind = 'Stub' }
+        @{ Name = 'guFogTableIndexToW'; Bytes = 4; Return = 'float'; Kind = 'Written' }
         @{ Name = 'guMovieSetName'; Bytes = 4; Return = 'void'; Kind = 'Stub' }
         @{ Name = 'guMovieStart'; Bytes = 0; Return = 'void'; Kind = 'Stub' }
         @{ Name = 'guMovieStop'; Bytes = 0; Return = 'void'; Kind = 'Stub' }
@@ -140,7 +140,7 @@
         @{ Name = 'guMPTexSource'; Bytes = 8; Return = 'void'; Kind = 'Stub' }
         @{ Name = 'guTexAllocateMemory'; Bytes = 60; Return = 'u32'; Kind = 'Stub' }
         @{ Name = 'guTexChangeAttributes'; Bytes = 48; Return = 'u32'; Kind = 'Stub' }
-        @{ Name = 'guTexCombineFunction'; Bytes = 8; Return = 'void'; Kind = 'Stub' }
+        @{ Name = 'guTexCombineFunction'; Bytes = 8; Return = 'void'; Kind = 'Written' }
         @{ Name = 'guTexCreateColorMipMap'; Bytes = 0; Return = 'u32'; Kind = 'Stub' }
         @{ Name = 'guTexDownloadMipMap'; Bytes = 12; Return = 'void'; Kind = 'Stub' }
         @{ Name = 'guTexDownloadMipMapLevel'; Bytes = 12; Return = 'void'; Kind = 'Stub' }

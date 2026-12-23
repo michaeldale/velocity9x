@@ -45,6 +45,7 @@ typedef struct v9x_glide_vertex_setup {
     v9x_u32 origin;         /* V9X_GLIDE_ORIGIN_* */
     float height;           /* the screen's lines, for the lower-left origin */
     v9x_u32 depth_mode;     /* V9X_GLIDE_DEPTH_* */
+    v9x_u32 depth_bias;     /* grDepthBiasLevel, signed in its low 16 bits */
     float s_scale;          /* texture units per Glide s unit */
     float t_scale;
     v9x_u32 color_source;   /* V9X_GLIDE_SOURCE_* */
@@ -52,7 +53,8 @@ typedef struct v9x_glide_vertex_setup {
     v9x_u32 constant_argb;  /* grConstantColorValue, ARGB */
     v9x_u32 delta0;         /* iterated colour and alpha are delta0_argb */
     v9x_u32 delta0_argb;    /* grConstantColorValue4, ARGB */
-    v9x_u32 fog_mode;      /* V9X_GLIDE_FOG_*, source byte */
+    v9x_u32 fog_mode;      /* V9X_GLIDE_FOG_*, source byte, or
+                              V9X_GLIDE_FOG_INVERSE_ALPHA */
     const v9x_u8 *fog_table; /* V9X_GLIDE_FOG_TABLE_SIZE entries, or null */
     v9x_u32 textured;       /* the combine samples a texture */
     v9x_u32 tmu0_w;         /* GR_STWHINT_W_DIFF_TMU0: texture W is TMU 0's */

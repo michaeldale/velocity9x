@@ -6,6 +6,13 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.12.0 - not yet released
 
+- **Glide 2, every package that has it: Unreal Tournament runs in 3dfx
+  mode.** It showed a black window: our library answered 0 for the screen
+  size, and ten other calls the game uses were missing. Depth bias now works,
+  in Glide 3 as well. Played on the GMA 950 netbook (30 frames a second
+  standing in DM-Deck16][) and on a Cezanne by its owner, with no draw
+  refused in either match
+  ([record](docs/decisions/2026-12-23-unreal-tournament-glide.md)).
 - **`intel-gma` package, Ivy Bridge and Haswell: more sizes on a monitor the
   video BIOS cannot drive at its own size.** With a 2560x1440 monitor on DVI
   the BIOS offered nothing past 1024x768. The driver now gives it the largest

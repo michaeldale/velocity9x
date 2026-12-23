@@ -40,6 +40,7 @@ void v9x_glide_state_init(V9X_GLIDE_STATE *state, v9x_u32 width,
     state->depth_mode = V9X_GLIDE_DEPTH_DISABLE;
     state->depth_func = 1ul;    /* LESS */
     state->depth_mask = 1ul;
+    state->depth_bias = 0ul;
     state->color_mask = 1ul;
     state->alpha_func = V9X_GLIDE_CMP_ALWAYS;
     state->alpha_ref = 0ul;
@@ -141,7 +142,10 @@ static unsigned int v9x_glide_combine_result(const V9X_GLIDE_COMBINE *c,
     if (c->invert || c->local > V9X_GLIDE_COMBINE_LOCAL_CONSTANT) {
         return V9X_GLIDE_RESULT_UNKNOWN;
     }
-    if (c->function == V9X_GLIDE_COMBINE_FUNCTION_LOCAL) {
+    /* On the alpha unit the local value is an alpha already, so LOCAL_ALPHA
+     * is LOCAL: Unreal Tournament's detail pass sets it (2026-12-23). */
+    if (c->function == V9X_GLIDE_COMBINE_FUNCTION_LOCAL ||
+        (alpha_unit && c->function == V9X_GLIDE_COMBINE_FUNCTION_LOCAL_ALPHA)) {
         return local_constant ? V9X_GLIDE_RESULT_CONSTANT :
                                 V9X_GLIDE_RESULT_ITERATED;
     }
@@ -189,6 +193,26 @@ static v9x_u32 v9x_glide_result_source(unsigned int result)
 
 static v9x_u16 v9x_glide_blend_reads_alpha(v9x_u32 factor);
 
+/*
+ * Whether the colour unit fades the texture to the constant colour by the
+ * vertex alpha: BLEND by LOCAL_ALPHA (the alpha unit's local input), other
+ * TEXTURE, local CONSTANT. That is texel * a + constant * (1 - a), which no
+ * texture op here says but fog does, with the constant as its colour. Unreal
+ * Tournament's detail textures are drawn so (GlideDrv.dll, 2026-12-23). Only
+ * while the game's own fog is off, since a draw has one fog.
+ */
+static v9x_u16 v9x_glide_fades_to_constant(const V9X_GLIDE_STATE *state)
+{
+    return (state->color.function == V9X_GLIDE_COMBINE_FUNCTION_BLEND &&
+            state->color.factor == V9X_GLIDE_COMBINE_FACTOR_LOCAL_ALPHA &&
+            state->color.local == V9X_GLIDE_COMBINE_LOCAL_CONSTANT &&
+            state->color.other == V9X_GLIDE_COMBINE_OTHER_TEXTURE &&
+            !state->color.invert && state->delta0 == 0ul &&
+            state->alpha.local == V9X_GLIDE_COMBINE_LOCAL_ITERATED &&
+            (state->fog_mode & V9X_GLIDE_FOG_SOURCE_MASK) ==
+                V9X_GLIDE_FOG_DISABLE) ? V9X_TRUE : V9X_FALSE;
+}
+
 static void v9x_glide_map_combine(const V9X_GLIDE_STATE *state,
                                   V9X_GLIDE_DRAW_SETUP *out)
 {
@@ -198,6 +222,12 @@ static void v9x_glide_map_combine(const V9X_GLIDE_STATE *state,
                           v9x_glide_blend_reads_alpha(state->blend_src) ||
                           v9x_glide_blend_reads_alpha(state->blend_dst)) ?
                          V9X_TRUE : V9X_FALSE;
+
+    if (v9x_glide_fades_to_constant(state)) {
+        color = V9X_GLIDE_RESULT_TEXTURE;
+        out->fade_constant = V9X_TRUE;
+        out->state.fog_enable = 1ul;
+    }
 
     /* An alpha nothing reads cannot make a draw textured. Carmageddon II
      * leaves its alpha as the texture's for opaque geometry with no
@@ -370,6 +400,31 @@ v9x_u16 v9x_glide_gu_color_combine(v9x_u32 preset, V9X_GLIDE_COMBINE *out)
     return V9X_TRUE;
 }
 
+/* GR_ALPHASOURCE_CC_ALPHA (0) to _TEXTURE_ALPHA_TIMES_ITERATED_ALPHA (3), in
+ * the columns of the colour presets above and from the same sources. */
+static const v9x_u8 v9x_glide_gu_alphas[4][5] = {
+    { 1u, 0u, 1u, 2u, 0u },     /* the constant */
+    { 1u, 0u, 0u, 2u, 0u },     /* the vertex */
+    { 3u, 8u, 1u, 1u, 0u },     /* the texture */
+    { 3u, 1u, 0u, 1u, 0u }      /* the texture by the vertex */
+};
+
+v9x_u16 v9x_glide_gu_alpha_source(v9x_u32 source, V9X_GLIDE_COMBINE *out)
+{
+    const v9x_u8 *row;
+
+    if (source >= sizeof(v9x_glide_gu_alphas) / sizeof(v9x_glide_gu_alphas[0])) {
+        return V9X_FALSE;
+    }
+    row = v9x_glide_gu_alphas[source];
+    out->function = row[0];
+    out->factor = row[1];
+    out->local = row[2];
+    out->other = row[3];
+    out->invert = row[4];
+    return V9X_TRUE;
+}
+
 #define V9X_GLIDE_GU_ITRGB_DELTA0               3ul
 #define V9X_GLIDE_GU_TEXTURE_TIMES_ITRGB_DELTA0 7ul
 
@@ -431,6 +486,7 @@ void v9x_glide_state_map(const V9X_GLIDE_STATE *state,
     out->alpha_op = V9X_R3D_ABI_ALPHAOP_FRAGMENT;
     out->key_texture = V9X_FALSE;
     out->key_alpha = V9X_FALSE;
+    out->fade_constant = V9X_FALSE;
 
     abi->depth_enable = state->depth_mode != V9X_GLIDE_DEPTH_DISABLE ? 1ul : 0ul;
     abi->depth_write = abi->depth_enable && state->depth_mask ? 1ul : 0ul;
@@ -519,6 +575,12 @@ void v9x_glide_state_map(const V9X_GLIDE_STATE *state,
         out->color_source = V9X_GLIDE_SOURCE_WHITE;
     }
 
+    /* After the chroma key, whose alpha test reads the texel's. */
+    out->alpha_read = (abi->alpha_test_enable ||
+                       v9x_glide_blend_reads_alpha(state->blend_src) ||
+                       v9x_glide_blend_reads_alpha(state->blend_dst)) ?
+                      V9X_TRUE : V9X_FALSE;
+
     out->address = (state->clamp_s == V9X_GLIDE_TEXTURE_CLAMP &&
                     state->clamp_t == V9X_GLIDE_TEXTURE_CLAMP) ?
                    V9X_R3D_ABI_ADDRESS_CLAMP : V9X_R3D_ABI_ADDRESS_WRAP;
@@ -529,6 +591,18 @@ void v9x_glide_state_map(const V9X_GLIDE_STATE *state,
                       V9X_R3D_ABI_FILTER_NEAREST : V9X_R3D_ABI_FILTER_LINEAR;
     out->mag_filter = state->mag_filter == V9X_GLIDE_TEXTURE_POINT ?
                       V9X_R3D_ABI_FILTER_NEAREST : V9X_R3D_ABI_FILTER_LINEAR;
+}
+
+v9x_u32 v9x_glide_alpha_op_for(const V9X_GLIDE_DRAW_SETUP *setup,
+                               v9x_u32 abi_format)
+{
+    /* MODULATE beside MODULATE is a pair the engines have already. */
+    if (setup->alpha_read || setup->alpha_op == V9X_R3D_ABI_ALPHAOP_MODULATE ||
+        setup->color_op != V9X_R3D_ABI_COLOROP_MODULATE) {
+        return setup->alpha_op;
+    }
+    return abi_format == V9X_R3D_ABI_FORMAT_RGB565 ?
+           V9X_R3D_ABI_ALPHAOP_FRAGMENT : V9X_R3D_ABI_ALPHAOP_REPLACE;
 }
 
 v9x_u32 v9x_glide_refusal_next(v9x_u32 result, v9x_u32 storage,
