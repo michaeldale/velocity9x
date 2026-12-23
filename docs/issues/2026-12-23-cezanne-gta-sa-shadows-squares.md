@@ -3,8 +3,9 @@
 Date: 2026-12-23. M-VEYK4N (Ryzen 9 5900HX, `1002:1638`, GitHub issue 27).
 
 Status: FIXED, confirmed by the owner in the game at boot 313
-([record](../decisions/2026-12-23-gcn-ring-waits-before-sampling.md)). It was
-never in a release.
+([record](../decisions/2026-12-23-gcn-ring-waits-before-sampling.md)). The
+squares were seen only on main, but the missing wait dates from `390f9dfa`
+(2026-11-18) and is in the releases since.
 
 ## Reported
 
