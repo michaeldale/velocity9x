@@ -122,3 +122,28 @@ given to the VM, and 26H2 itself are all open. Asked on issue 40 the same day,
 with this machine's setup and results: Ryzen 7 7700, 64 GB, RTX 4060 (which
 VMware uses through Vulkan), hardware version 19, 1 processor, 256 MB of
 graphics memory.
+
+### The failing tests are the four Image Quality ones; they draw right on 26.0.1
+
+ferrellsl, later the same day: 3DMark 2001 SE Pro lists 21 tests, and tests
+18-21 fail. On 26H2 they "display a handful of frames and then get
+scrambled"; one, a Tudor village, was fine on 26H1u1. The reporter suspects
+26H2. Their driver changed between the two runs as well (1.10.0, then a test
+build), so that is not shown. PC: i9-11980HK, RTX 3080, 64 GB; VM: 512 MB,
+DirectX 9.0c.
+
+The unregistered 3DMark run above leaves those four out ("Pro Version Tests:
+0 of 4"). Registered with the key UL publishes on its legacy benchmarks page,
+the four were run alone on VMware 26.0.1 (26H1u1) with 1.11.0 (`d7914d7c`),
+1024x768x32, boot 88. All four completed, and the pictures 3DMark saves are
+right in all four:
+[frames](../probe/vm-3dmark2001-image-quality-2026-12-23/vmware-26.0.1.jpg).
+
+- Each test draws one still, shown for under a second between loading
+  screens, so moving on quickly is normal.
+- 3DMark writes the stills to `C:\WINDOWS\TEMP\Quality` as
+  `IQ01I_LastI.bmp` to `IQ04I_LastI.bmp`: the reporter's copies would show
+  whether the drawing or only the screen is scrambled.
+
+So 1.11.0 does not scramble them on 26H1u1 here. Not run yet: 26H2, whose
+installer needs a Broadcom sign-in.
