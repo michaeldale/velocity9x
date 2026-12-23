@@ -97,11 +97,14 @@ static BYTE v9x_reply[V9X_REPLY_MAX];
  * absent on every other chip: issue 6 (2026-10-14) needed it and no report
  * carried it, because every snapshot sent was dumped before DirectDraw ran.
  * V9XCIF.LOG is ATI3DCIF.DLL's: a 3DCIF report (Cubes clearing blue,
- * 2026-10-15) turns on its "display is 5:6:5" line, and no report had it. */
+ * 2026-10-15) turns on its "display is 5:6:5" line, and no report had it.
+ * V9XCLK.TXT is the Radeon clock record (eg_, si_ and tn_clock_apply.c):
+ * V9X-Z2XSWB (2026-12-22) listed it and did not carry it. With the snapshot
+ * these fill V9X_REPORT_FILES_MAX, which is also the server's limit. */
 static const char *const v9x_report_names[] = {
     "V9XTRACE.INI", "V9XBOOT.INI", "V9XHW.INI", "V9XDD.INI", "V9XGL.LOG",
     "V9XGLIDE.LOG", "V9XGLD3.LOG", "V9XCIF.LOG", "INTELMM.TXT",
-    "V9XUPD.INI"
+    "V9XCLK.TXT", "V9XUPD.INI"
 };
 
 static DWORD v9x_length(const char *text)

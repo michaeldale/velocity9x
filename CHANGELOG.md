@@ -121,6 +121,10 @@ build identifier so exact guest-tested binaries remain traceable.
   be multiplied. Textures with their own transparency are still refused
   ([plan](docs/plans/mach64-texel-times-vertex-alpha.md)). Host-tested only;
   not yet run on a card.
+- **Every package: a report sent from V9XTRACE includes the Radeon clock
+  record, `V9XCLK.TXT`, when there is one.** It holds the clock speeds the
+  driver found and set
+  ([issue](docs/issues/2026-12-16-leftovers-from-closed-github-issues.md)).
 
 ## 1.10.0 - 2026-12-21
 

@@ -9,9 +9,9 @@ their GitHub issues were closed.
   both (`eg_clock_apply.c`, every discrete Evergreen) and writes
   `C:\V9XDIAG\V9XCLK.TXT`. Report V9X-Z2XSWB (1.10.0, 3DMark 2001 SE 2674,
   VSync=2) lists that file at 713 bytes but does not carry it: V9XUPD's list
-  of files to send lacks it. The length fits a card already at its
+  of files to send lacked it. The length fits a card already at its
   performance clocks and never raised, and not a raise to 850/1200; that is
-  inference, not a reading. The slower HD 5450 scored 2934 in the i5-4570, so
+  inference, not a reading. Reports carry it from 1.11.0 on. The slower HD 5450 scored 2934 in the i5-4570, so
   the graphics chip is probably not the limit; the driver does this card's
   vertex work on the CPU. Next step: the owner's V9XCLK.TXT.
 - **HD 5770 unstable above 1 GB of RAM** (GitHub 21, then 66). Windows Me with
