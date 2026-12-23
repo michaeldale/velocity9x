@@ -43,3 +43,23 @@ does not reach; a larger one may be lost there too.
 Cut the triangle to the limit in the list builder, as the DirectX 9 path
 does, instead of dropping it; then re-run `DB3D8 /dx8 /only:Draw` on the
 GMA 950.
+
+## 2026-12-23, later: not only Gen3
+
+Evidence:
+[`../probe/remote-dispbench-direct3d-2026-12-23/`](../probe/remote-dispbench-direct3d-2026-12-23/).
+The same check on five remote-help machines, DirectX 8:
+
+| Chip | Driver | `coordinate_limit` | Large triangle |
+|---|---|---|---|
+| GMA 900 | 1.11.0, unreleased | 4096 | **missing**, 16 and 32 bpp |
+| Voodoo5 | 1.10.0 | 2048 | **missing**, 16 bpp |
+| RIVA 128ZX | 1.10.0 | 2048 | **missing**, 16 bpp |
+| Radeon HD 7570 | 1.10.0 | 8192 | drawn |
+| HD 2500 | 1.9.0 | 8192 | drawn |
+
+This agrees with the cause above: it is lost wherever the limit is below
+the triangle's 4320. By reading, `v9x_r3d_clip_triangle_rect`
+(`r3d_clip.c`) returns nothing for a vertex past `guard_limit`. The NV34
+and Rage 128 limits are 2048 as well, so they should lose it too; neither
+was run.
