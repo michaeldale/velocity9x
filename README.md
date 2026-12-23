@@ -816,6 +816,8 @@ built on the same chip design:
 - the rest of the Rage II and Rage Pro lines;
 - the Voodoo5, using one of its two chips;
 - the Intel HD Graphics 4400 (`8086:041E`), using the HD 4600's code;
+- from 1.11.0, the Intel HD Graphics in low-power Haswell Celerons
+  (`8086:0A0E`, such as the 2961Y), using the HD 4600's code;
 - from 1.9.0, the desktop Intel GMA 900 (915G and 915GV, `8086:2582`),
   using the laptop GMA 900's code (one owner has run it: both 3DMarks and
   Quake 2 are right; from 1.10.0 Unreal Tournament and Might and Magic 8

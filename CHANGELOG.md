@@ -75,6 +75,11 @@ build identifier so exact guest-tested binaries remain traceable.
   missing. Checked on the GMA 950, and on the HD 4600 for no harm. The Rage
   128 still leaves such triangles out
   ([issue](docs/issues/2026-12-23-gen3-dx8-drops-triangles-past-the-limit.md)).
+- **`intel-gma` package: the Intel HD Graphics in low-power Haswell
+  Celerons (`8086:0A0E`) installs.** It uses the HD 4600's code with this
+  smaller chip's own limit on vertex threads. Added from one owner's DOS
+  survey (GitHub issue 80); nobody has run it yet
+  ([record](docs/decisions/2026-12-23-haswell-ult-gt1-0a0e.md)).
 - **Every package: flat-shaded Direct3D triangles have the right colour.**
   In most DirectX 8 and 9 drawing the driver blended the corner colours
   instead of using one, and in strips and fans it could take the wrong

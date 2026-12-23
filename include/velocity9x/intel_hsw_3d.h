@@ -65,9 +65,11 @@ v9x_status v9x_intel_hsw_3d_set_chip(v9x_u8 chip,
  * 48 PS threads where GT2 has 128 and 172 (Mesa intel_device_info.c,
  * ivb_gt1 and ivb_gt2). With gt1 non-zero, on Ivy Bridge, 3DSTATE_VS DW5
  * asks for 36 threads in Gen7's field, 31:25 (gen7.xml: bits 185-191),
- * and 3DSTATE_PS DW4 for 48 at 31:24. Every other word is unchanged,
- * GT2's and Haswell's included. Set by the HAL beside the chip, from the
- * engine's PCI id; ignored on Haswell.
+ * and 3DSTATE_PS DW4 for 48 at 31:24. On Haswell GT1 (0x0A0E, one subslice
+ * of ten EUs) 3DSTATE_VS DW5 asks for 70 threads, the PRM's limit for it
+ * (Vol 2b, "DevHSW:GT1"; GT2's is 280); the PS's 64 are inside its 102.
+ * Every other word is unchanged, GT2's included. Set by the HAL beside the
+ * chip, from the engine's PCI id.
  */
 void v9x_intel_hsw_3d_set_gt1(int gt1);
 

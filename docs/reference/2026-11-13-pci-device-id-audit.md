@@ -7,6 +7,13 @@ refreshed for the chips claimed since (see
 Research only: no driver, manifest or binding changed. The working tree already
 contained unrelated changes, including `gma950_hw16.c`.
 
+## Update, 2026-12-23
+
+Claimed on this date: `8086:0A0E` (Haswell GT1, ULT) from a survey, with
+its own vertex thread limit
+([record](../decisions/2026-12-23-haswell-ult-gt1-0a0e.md)). The other
+Haswell GT1 ids stay unclaimed.
+
 ## Update, 2026-12-15
 
 Claimed on this date: `8086:2582` from a survey

@@ -12,7 +12,7 @@
  * stride is re-asserted (4F06h), because a start is measured in that
  * stride.
  *
- * Every Haswell row, not only the 0416 it was seen on: the three share
+ * Every Haswell row, not only the 0416 it was seen on: they share
  * one display engine and one VBIOS design. Gen3-Gen7 rows have not shown
  * the fault and are left alone.
  *
@@ -23,6 +23,7 @@
 #define V9X_INTEL_HSW_DESKTOP_DEVICE 0x0412u
 #define V9X_INTEL_HSW_HD4400_DEVICE 0x041eu
 #define V9X_INTEL_HSW_MOBILE_DEVICE 0x0416u
+#define V9X_INTEL_HSW_ULT_GT1_DEVICE 0x0a0eu
 
 /* VBE 4F07h, BL=00h (set during vertical retrace not requested), CX=DX=0. */
 static void v9x_intel_vbe_display_origin(void);
@@ -41,7 +42,8 @@ void V9X_LEAF_FAR v9x_intel_after_mode_set(const V9X_HW16_DEVICE *device)
     }
     if (device->device_id != V9X_INTEL_HSW_DESKTOP_DEVICE &&
         device->device_id != V9X_INTEL_HSW_HD4400_DEVICE &&
-        device->device_id != V9X_INTEL_HSW_MOBILE_DEVICE) {
+        device->device_id != V9X_INTEL_HSW_MOBILE_DEVICE &&
+        device->device_id != V9X_INTEL_HSW_ULT_GT1_DEVICE) {
         return;
     }
     v9x_intel_vbe_display_origin();

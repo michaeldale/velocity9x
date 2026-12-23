@@ -2228,7 +2228,9 @@ static void test_ivb_variant(void)
               V9X_STATUS_OK &&
           surface[7] == 0x09770000ul);
 
-    /* GT1 is ignored on Haswell: its PS and VS words are unchanged. */
+    /* Haswell GT1 (0A0E): 70 VS threads (Vol 2b 3DSTATE_VS, "[0,69]
+     * DevHSW:GT1"), 69 at 31:23, 22800401h. The PS word keeps its 64
+     * threads, inside GT1's 102. Clearing GT1 gives GT2's 280 back. */
     v9x_intel_hsw_3d_set_gt1(1);
     v9x_intel_hsw_batch_init(&batch, dw, 512ul);
     CHECK(v9x_intel_hsw_ps_simd8(&batch, 0x00004000ul, 1u, 0u, 1u, 4u) ==
@@ -2236,8 +2238,11 @@ static void test_ivb_variant(void)
     CHECK(dw[4] == 0x1f801401ul);
     v9x_intel_hsw_batch_init(&batch, dw, 512ul);
     CHECK(v9x_intel_hsw_vs(&batch, 0x1b40ul, 3u) == V9X_STATUS_OK);
-    CHECK(dw[5] == 0x8b800401ul);
+    CHECK(batch.used == 6ul && dw[5] == 0x22800401ul);
     v9x_intel_hsw_3d_set_gt1(0);
+    v9x_intel_hsw_batch_init(&batch, dw, 512ul);
+    CHECK(v9x_intel_hsw_vs(&batch, 0x1b40ul, 3u) == V9X_STATUS_OK);
+    CHECK(dw[5] == 0x8b800401ul);
 }
 
 /*

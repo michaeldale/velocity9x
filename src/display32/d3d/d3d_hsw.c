@@ -939,7 +939,8 @@ static int v9x_d3d_hsw_ready(void)
                                  (DWORD)V9X_PCI_DEVICE_HD2500_IVB);
     } else {
         (void)v9x_intel_hsw_3d_set_chip(V9X_HSW_3D_CHIP_HASWELL, 0ul);
-        v9x_intel_hsw_3d_set_gt1(0);
+        v9x_intel_hsw_3d_set_gt1(v9x_hal->engine.pci_device ==
+                                 (DWORD)V9X_PCI_DEVICE_HD_HSW_ULT_GT1);
     }
     return v9x_d3d_hsw_initialise();
 }

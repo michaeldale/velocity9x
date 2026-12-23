@@ -97,6 +97,7 @@ static const struct v9x_backend_registry_row v9x_backend_registry_rows[] = {
     { 0x8086u, 0x0412u, v9x_intel_gma_backend }, /* intel-gma / hd4600-hsw */
     { 0x8086u, 0x041Eu, v9x_intel_gma_backend }, /* intel-gma / hd4600-hsw alias */
     { 0x8086u, 0x0416u, v9x_intel_gma_backend }, /* intel-gma / hd4600-hsw alias */
+    { 0x8086u, 0x0A0Eu, v9x_intel_gma_backend }, /* intel-gma / hd4600-hsw alias */
     { 0x8086u, 0x0162u, v9x_intel_gma_backend }, /* intel-gma / hd4000-ivb */
     { 0x8086u, 0x0166u, v9x_intel_gma_backend }, /* intel-gma / hd4000-ivb alias */
     { 0x8086u, 0x0152u, v9x_intel_gma_backend }, /* intel-gma / hd4000-ivb alias */

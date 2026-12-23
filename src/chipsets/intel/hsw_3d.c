@@ -113,7 +113,7 @@ static int v9x_hsw_3d_is_ivb(void)
     return v9x_hsw_3d_chip == V9X_HSW_3D_CHIP_IVYBRIDGE;
 }
 
-/* Ivy Bridge GT1's thread limits (intel_hsw_3d.h). */
+/* GT1's thread limits, Ivy Bridge's or Haswell's (intel_hsw_3d.h). */
 static int v9x_hsw_3d_gt1 = 0;
 
 void v9x_intel_hsw_3d_set_gt1(int gt1)
@@ -2613,6 +2613,8 @@ v9x_status v9x_intel_hsw_draw_workload_ps11(struct v9x_hsw_batch *batch,
  * Threads 31:23 as the count less one (GT2: 280), Statistics Enable 10,
  * VS Function Enable 0. */
 #define V9X_HSW_VS_MAX_THREADS_FIELD ((v9x_u32)279ul)
+/* Haswell GT1: "[0,69] indicating thread count of [1,70]", the same field. */
+#define V9X_HSW_GT1_VS_MAX_THREADS_FIELD ((v9x_u32)69ul)
 /* Ivy Bridge GT1: 36 threads (Mesa max_vs_threads - 1) in Gen7's field,
  * 31:25 (gen7.xml bits 185-191; Gen7.5's is 31:23). GT2 keeps the word
  * above, which Gen7 reads as 70 threads, under its 128. */
@@ -2625,20 +2627,25 @@ v9x_status v9x_intel_hsw_vs(struct v9x_hsw_batch *batch, v9x_u32 kernel,
                             v9x_u8 read_length)
 {
     v9x_u32 payload[5];
+    v9x_u32 threads;
 
     if ((kernel & 0x3ful) != 0ul || read_length == 0u || read_length > 63u) {
         return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    if (v9x_hsw_3d_is_ivb_gt1()) {
+        threads = V9X_IVB_GT1_VS_MAX_THREADS_FIELD <<
+                  V9X_IVB_VS_MAX_THREADS_SHIFT;
+    } else if (!v9x_hsw_3d_is_ivb() && v9x_hsw_3d_gt1) {
+        threads = V9X_HSW_GT1_VS_MAX_THREADS_FIELD << 23;
+    } else {
+        threads = V9X_HSW_VS_MAX_THREADS_FIELD << 23;
     }
     payload[0] = kernel;
     payload[1] = 0ul;   /* dual dispatch, IEEE, no samplers or bindings */
     payload[2] = 0ul;   /* no scratch */
     payload[3] = ((v9x_u32)V9X_HSW_VS_DISPATCH_GRF << 20) |
                  ((v9x_u32)read_length << 11);
-    payload[4] = (v9x_hsw_3d_is_ivb_gt1() ?
-                      (V9X_IVB_GT1_VS_MAX_THREADS_FIELD <<
-                       V9X_IVB_VS_MAX_THREADS_SHIFT) :
-                      (V9X_HSW_VS_MAX_THREADS_FIELD << 23)) |
-                 V9X_HSW_VS_STATISTICS | V9X_HSW_VS_ENABLE;
+    payload[4] = threads | V9X_HSW_VS_STATISTICS | V9X_HSW_VS_ENABLE;
     return v9x_intel_hsw_3d_emit(batch, V9X_HSW_CMD_VS, payload, 5ul);
 }
 

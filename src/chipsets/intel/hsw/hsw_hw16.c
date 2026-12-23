@@ -694,6 +694,31 @@ const V9X_HW16_DEVICE v9x_hsw_hd4600_mobile_device = {
 };
 
 /*
+ * Haswell GT1 in the low-power parts, 8086:0A0E: ten EUs where the 0412 has
+ * twenty. The HAL takes its vertex thread limit from the id; the rest is
+ * the 0412's. Its DOS survey (a Celeron 2961Y) shows the same BAR layout,
+ * GGC encoding and VBE framebuffer in BAR2. It has not run this driver
+ * (docs\decisions\2026-12-23-haswell-ult-gt1-0a0e.md).
+ */
+const V9X_HW16_DEVICE v9x_hsw_ult_gt1_device = {
+    0x8086u, 0x0A0Eu,
+    "Intel HD Graphics (Haswell ULT GT1)",
+    "8086", "0A0E",
+    "haswell-rps-ddr3",
+    "vbe-lfb",
+    "directdraw-fill-blt",
+    "hardware-gen75",
+    0,
+    v9x_hsw_fill_engine,
+    2u,
+    1u,
+    V9X_HSW_MAP_BYTES,
+    v9x_hsw_reserve_offset,
+    1u,
+    v9x_hsw_write_combine
+};
+
+/*
  * Ivy Bridge GT2 desktop on the same path. The heap layout is Haswell's:
  * i915 decodes 1082C0h the same way on Gen7 and Gen7.5
  * (gen7_get_stolen_reserved). Its Direct3D word names Gen7 rather than
