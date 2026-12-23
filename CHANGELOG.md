@@ -99,8 +99,8 @@ build identifier so exact guest-tested binaries remain traceable.
 - **`ati` package, GCN cards: a texture a program has just drawn is finished
   before the next draw reads it.** On the Cezanne small copies from texture
   to texture read the old contents, which turned character shadows in GTA San
-  Andreas into flickering squares. Probes pass on Cezanne and Carrizo; the
-  game is not yet confirmed
+  Andreas into flickering squares. The owner confirms the game; probes pass
+  on Cezanne and Carrizo
   ([record](docs/decisions/2026-12-23-gcn-ring-waits-before-sampling.md)).
 - **`ati` package, Cezanne: textured Glide draws are no longer black, and
   OpenGL textures are drawn by the GPU instead of the CPU** (GitHub issue 27).

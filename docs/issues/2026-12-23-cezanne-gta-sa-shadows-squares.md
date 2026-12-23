@@ -2,9 +2,9 @@
 
 Date: 2026-12-23. M-VEYK4N (Ryzen 9 5900HX, `1002:1638`, GitHub issue 27).
 
-Status: cause found with a probe and fixed
-([record](../decisions/2026-12-23-gcn-ring-waits-before-sampling.md)); the
-owner's answer on the game owed. To settle before 1.11.0.
+Status: FIXED, confirmed by the owner in the game at boot 313
+([record](../decisions/2026-12-23-gcn-ring-waits-before-sampling.md)). It was
+never in a release.
 
 ## Reported
 
@@ -27,3 +27,9 @@ GPU's command processor did not wait for that flush. On this chip the small
 copies read the old contents. V9XD9 `/hwvs` now rebuilds the chain
 (`HwvsShadow`, `SwvsShadow`): wrong in all 8 frames before the fix, in none
 after.
+
+## Closed, boot 313
+
+The owner: "Yes It's working", "I see clear shadows". They also say the game
+feels smoother and that a small stutter they always had is gone. Nothing was
+timed, so that is their account only.

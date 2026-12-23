@@ -60,3 +60,7 @@ The owner says the characters have their textures again. The mip mapping
 option can be changed after starting the game, and is grey only once a game
 has been loaded. That may be the game's own behaviour; it was not compared
 with another driver.
+
+Later the same day the owner said mip mapping is on, and that they think the
+game refuses to change it while a game is running; they had not looked at
+the option closely before.

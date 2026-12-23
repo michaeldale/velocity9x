@@ -68,8 +68,13 @@ before it, fails the same three
 
 ## Not shown
 
-- **The game.** Installed at boot 313, hash matched; the owner has been asked.
 - **Why the older driver's shadows were right.** The gap is older than the
   regression. Hardware vertex processing changed the timing between the
   steps, which would fit, but was not measured.
-- **The cost.** No frame rate was taken with the wait.
+- **The cost.** No frame rate was taken with the wait. The owner says the
+  game feels smoother and a small stutter is gone.
+
+## The game
+
+Installed on M-VEYK4N at boot 313, hash matched. The owner: "I see clear
+shadows."
