@@ -75,3 +75,8 @@ driver from before the fix as well (boot 46). With the fix it is the same
 
 `run-checks.ps1` passes. Not run: the three failed-Enable paths, 26H2, and the
 two reporters' machines. The beep is still unexplained.
+
+The whole `c291c6e8` `vm` package was then installed on the VMware guest (boot
+83): 6 of 6 probe runs finished, no verdict changed since 1.9.0, and MS-DOS
+mode and back worked again (boot 84). Posted on GitHub issue 40 as a test build
+(SHA-256 `1b96fc31...`); no answer yet.
