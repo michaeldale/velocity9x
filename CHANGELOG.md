@@ -137,6 +137,12 @@ build identifier so exact guest-tested binaries remain traceable.
   driver found and set
   ([issue](docs/issues/2026-12-16-leftovers-from-closed-github-issues.md)).
 
+- **Every package: an MS-DOS window switched to full screen shows its text
+  at once.** It showed only a cursor until a key was pressed or the program
+  printed something, because the text font was loaded that late. Seen and
+  fixed on VMware, QEMU and the HD 4600; the same code is in every package
+  but was not run on other cards
+  ([record](docs/issues/2026-12-15-vm-dos-box-text-without-glyphs.md)).
 - **`vm` package, VMware: Restart in MS-DOS mode shows DOS.** The screen stayed
   on an empty desktop while DOS ran behind it, which looked like a lock-up
   (GitHub issue 40). The closing screen now shows at shutdown too. Checked on

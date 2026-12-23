@@ -1,6 +1,6 @@
 # Full-screen DOS text shows the cursor but no characters on the vm family (2026-12-15)
 
-**Status: open.** Not vm-specific: today's vbe shows the same (control below). Found during the Phase 1 DOS box round trip
+**Status: fixed 2026-12-23** (last section). Not vm-specific: today's vbe shows the same (control below). Found during the Phase 1 DOS box round trip
 ([2026-12-15-vm-dos-box-round-trip.md](../decisions/2026-12-15-vm-dos-box-round-trip.md)).
 
 ## What happens
@@ -69,3 +69,50 @@ The devnode was put back on `vm` afterwards.
    measured, to learn whether real-hardware-style VGA shows glyphs there.
 2. Whether a DOS box started full screen (a PIF) shows text.
 3. The VDD's font handling in the DDK (`VDD` save/restore of plane 2).
+
+## 2026-12-23: cause and fix
+
+**The letters were late, not lost.** On VMware (`c291c6e8`) a full-screen box
+showed no letters
+([capture](../probe/dos-box-font-2026-12-23/vmware-old-no-key.png)); one key
+press brought them all
+([capture](../probe/dos-box-font-2026-12-23/vmware-old-after-a-key.png)).
+
+Cause: our own INT 10h guard in the mini-VDD. While a box is in a window the
+guard holds back its text mode set, because the video BIOS would reprogram
+the desktop's screen. It ran the held set at the box's first INT 10h in full
+screen. That mode set is what loads the text font, so a box that was waiting
+and printing nothing never got one. `CHOICE` waits, which is why the first
+tests saw no letters at all. The guesses above about the VDD's font save are
+not needed to explain it.
+
+Fix (`src/minivdd32/loader.asm`): the mini-VDD now handles
+`Set_Device_Focus`. When a VM with a held mode set takes the display focus,
+it schedules an event in that VM, and the event runs the set once the VM owns
+the screen. If the VM was interrupted inside the video BIOS, or is still in a
+window, the set stays held and the first INT 10h runs it as before. The code
+is in every package's mini-VDD.
+
+`V9XFONT.EXE` (`scripts/build-dos-font-check.ps1`) waits, then reads the
+letter A back from plane 2, without an INT 10h of its own:
+
+| Machine | Before | After |
+|---|---|---|
+| QEMU std, `vm` | [blank](../probe/dos-box-font-2026-12-23/font-qemu-old.txt) (boot 50) | [A](../probe/dos-box-font-2026-12-23/font-qemu-new.txt) (boot 51) |
+| i5-4570, HD 4600, `intel-gma` | [blank](../probe/dos-box-font-2026-12-23/font-hsw-old.txt) (boot 589) | [A](../probe/dos-box-font-2026-12-23/font-hsw-new.txt) (boot 590) |
+| VMware 26, `vm` | not run; the captures above | [A](../probe/dos-box-font-2026-12-23/font-vmware-new.txt) (boot 85) |
+
+So the fault was on real hardware too. The box must open in a window for the
+check to mean anything: one that opens full screen has its font from the
+start. Two i5-4570 runs passed for that reason and were not counted.
+
+Also seen on VMware with the fix: letters with no key press
+([capture](../probe/dos-box-font-2026-12-23/vmware-new-no-key.png)), and
+again after going back to a window and out once more; a box started full
+screen from a PIF shows its text; a mode 13h program draws correctly, both
+started in full screen and switched while running
+([capture](../probe/dos-box-font-2026-12-23/vmware-new-mode13-switched-while-running.png)).
+V9XD32 passes afterwards on VMware and on the i5-4570.
+
+Not checked: any other family or card, Windows 95 and Me, and what the
+i5-4570's monitor showed (only its font plane was read).

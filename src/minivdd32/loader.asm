@@ -643,8 +643,10 @@ V9xInt10GuardCount dd 0
 V9xInt10DeferredCount dd 0
 ; Each VM's deferred mode set, in its control block: a word, the AX to run or
 ; 0 for none, then the BIOS data area's mode byte as it was when the set was
-; skipped. _Allocate_Device_CB_Area's offset; 0 = no block, no deferral.
+; skipped, then 1 while V9xMini_Int10_Focus_Event is scheduled for the VM.
+; _Allocate_Device_CB_Area's offset; 0 = no block, no deferral.
 V9X_INT10_CB_BDA_MODE equ 2
+V9X_INT10_CB_EVENT    equ 3
 IFDEF V9X_INTEL_MMIO_FINGERPRINT
 ; Per-VM state for the observed page sequence. VMM zeroes this on VM creation.
 HDF_LENGTH  equ 4
@@ -1271,14 +1273,17 @@ IFNDEF V9X_NO_INT10_GUARD
 ; believing it switched.
 ;
 ; Deferred, not dropped: a skipped AH=00h is remembered in the VM's control
-; block, with bit 7 set so the BIOS keeps the VM's text. The first INT 10h the
-; VM makes once it owns the CRTC (full screen) runs that mode set first,
-; nested, then its own call. The skipped set is what used to program a
+; block, with bit 7 set so the BIOS keeps the VM's text. It runs when the VM
+; goes full screen (V9xMini_Int10_Focus_Event below); failing that, the first
+; INT 10h the VM makes once it owns the CRTC runs it, nested, before its own
+; call. The skipped set is what used to program a
 ; chip's own text-mode path - the Intel VGA plane - and the VDD issues no
 ; BIOS mode set at the switch to full screen (HD 4600: no INT 10h and no
 ; I/O BAR access across Alt+Enter), so without this a full-screen box showed
-; the VM's text memory through the desktop's plane. DOS writes its console
-; through INT 10h, so the deferred set runs at the box's first output.
+; the VM's text memory through the desktop's plane. It also loads the text
+; font: waiting for the box's first output alone left a full-screen box with
+; a cursor and no letters until a key was pressed (docs\issues\2026-12-15-vm-
+; dos-box-text-without-glyphs.md).
 ;
 ; Not virtualized: what a skipped AH=00h would have done to the VM's own BIOS
 ; data area and virtual registers, such as clearing the window. A DOS program
@@ -1405,6 +1410,56 @@ ENDIF
     cmp     [ebp.Client_AH], V9X_INT10_SET_MODE
     je      V9xMini_Int10_Pass
 
+    call    V9xMini_Int10_Run_Deferred
+    jmp     short V9xMini_Int10_Pass
+
+V9xMini_Int10_Windowed:
+IFDEF V9X_INTEL_MMIO_FINGERPRINT
+    mov     edi, V9xInt10CbOffset
+    test    edi, edi
+    jz      short HswDosWindowDone
+    mov     byte ptr [esi+edi+HDF_LENGTH], 0
+HswDosWindowDone:
+ENDIF
+    cmp     [ebp.Client_AH], V9X_INT10_SET_MODE
+    je      short V9xMini_Int10_Defer
+    cmp     [ebp.Client_AX], V9X_INT10_VBE_SET_MODE
+    jne     short V9xMini_Int10_Pass
+    mov     [ebp.Client_AX], V9X_INT10_VBE_REFUSED
+    jmp     short V9xMini_Int10_Serviced
+
+    ; AH=00h, so AX is the mode in AL; bit 7 also makes it non-zero.
+V9xMini_Int10_Defer:
+    mov     edi, V9xInt10CbOffset
+    test    edi, edi
+    jz      short V9xMini_Int10_Serviced
+    movzx   eax, [ebp.Client_AL]
+    or      eax, V9X_INT10_NO_CLEAR
+    mov     word ptr [esi + edi], ax
+    mov     edx, [esi.CB_High_Linear]
+    mov     al, [edx + V9X_BDA_MODE]
+    mov     [esi + edi + V9X_INT10_CB_BDA_MODE], al
+
+V9xMini_Int10_Serviced:
+    inc     V9xInt10GuardCount
+    pop     edi
+    pop     esi
+    pop     ebx
+    clc
+    ret
+
+V9xMini_Int10_Pass:
+    pop     edi
+    pop     esi
+    pop     ebx
+    stc
+    ret
+EndProc V9xMini_Int10_Hook
+
+; Run the mode set a VM is owed. ESI = the VM, the current one, which owns the
+; CRTC; EDI = V9xInt10CbOffset; EAX = the AX to run, already taken out of the
+; control block; EBP -> its client registers. Destroys EAX, ECX, EDX, EDI.
+BeginProc V9xMini_Int10_Run_Deferred
     ; The set is stale if the BIOS has changed this VM's mode since it was
     ; skipped: a game can reach mode 13h by a route that does not clear the
     ; deferral, and replaying the box's first text mode then threw it back
@@ -1415,10 +1470,10 @@ ENDIF
     mov     edx, [esi.CB_High_Linear]
     mov     cl, [edx + V9X_BDA_MODE]
     cmp     cl, [esi + edi + V9X_INT10_CB_BDA_MODE]
-    jne     V9xMini_Int10_Pass
+    jne     V9xMini_Int10_Run_Done
 
     ; A BIOS mode set homes the cursor even with AL bit 7 set, and this one
-    ; runs at the box's first output, long after DOS put its prompt
+    ; runs long after DOS put its prompt
     ; somewhere else: the first thing typed in full screen landed at row 0
     ; over the banner, and the next command was appended to it after the
     ; return (Win86SE, 2026-11-10). So the BIOS data area's cursor state is
@@ -1475,50 +1530,79 @@ ENDIF
     Pop_Client_State
     add     esp, 20
     inc     V9xInt10DeferredCount
-    jmp     short V9xMini_Int10_Pass
+V9xMini_Int10_Run_Done:
+    ret
+EndProc V9xMini_Int10_Run_Deferred
 
-V9xMini_Int10_Windowed:
-IFDEF V9X_INTEL_MMIO_FINGERPRINT
+; Set_Device_Focus: EBX = the VM taking the focus, EDX = the device, 0 for all
+; of them. A VM owed a mode set may be about to own the display. The switch is
+; the main VDD's to make and the BIOS has to run in that VM, so this only
+; schedules the event that looks.
+V9X_VDD_DEVICE_ID        equ 0ah
+
+BeginProc MiniVDD_Set_Device_Focus
+    test    edx, edx
+    jz      short V9xMini_Focus_Display
+    cmp     edx, V9X_VDD_DEVICE_ID
+    jne     short V9xMini_Focus_Done
+V9xMini_Focus_Display:
+    pushad
     mov     edi, V9xInt10CbOffset
     test    edi, edi
-    jz      short HswDosWindowDone
-    mov     byte ptr [esi+edi+HDF_LENGTH], 0
-HswDosWindowDone:
-ENDIF
-    cmp     [ebp.Client_AH], V9X_INT10_SET_MODE
-    je      short V9xMini_Int10_Defer
-    cmp     [ebp.Client_AX], V9X_INT10_VBE_SET_MODE
-    jne     short V9xMini_Int10_Pass
-    mov     [ebp.Client_AX], V9X_INT10_VBE_REFUSED
-    jmp     short V9xMini_Int10_Serviced
-
-    ; AH=00h, so AX is the mode in AL; bit 7 also makes it non-zero.
-V9xMini_Int10_Defer:
-    mov     edi, V9xInt10CbOffset
-    test    edi, edi
-    jz      short V9xMini_Int10_Serviced
-    movzx   eax, [ebp.Client_AL]
-    or      eax, V9X_INT10_NO_CLEAR
-    mov     word ptr [esi + edi], ax
-    mov     edx, [esi.CB_High_Linear]
-    mov     al, [edx + V9X_BDA_MODE]
-    mov     [esi + edi + V9X_INT10_CB_BDA_MODE], al
-
-V9xMini_Int10_Serviced:
-    inc     V9xInt10GuardCount
-    pop     edi
-    pop     esi
-    pop     ebx
+    jz      short V9xMini_Focus_Pop
+    cmp     word ptr [ebx + edi], 0
+    je      short V9xMini_Focus_Pop
+    cmp     byte ptr [ebx + edi + V9X_INT10_CB_EVENT], 0
+    jne     short V9xMini_Focus_Pop
+    mov     byte ptr [ebx + edi + V9X_INT10_CB_EVENT], 1
+    ; Not inside another nested call, a critical section or a CLI: the event
+    ; runs the video BIOS in the VM.
+    xor     eax, eax
+    mov     ecx, PEF_WAIT_FOR_STI OR PEF_WAIT_NOT_CRIT OR PEF_WAIT_NOT_NESTED_EXEC
+    xor     edx, edx
+    mov     esi, OFFSET32 V9xMini_Int10_Focus_Event
+    xor     edi, edi
+    VMMcall Call_Restricted_Event
+V9xMini_Focus_Pop:
+    popad
+V9xMini_Focus_Done:
     clc
     ret
+EndProc MiniVDD_Set_Device_Focus
 
-V9xMini_Int10_Pass:
-    pop     edi
+; The event: EBX = the VM, now current, EBP -> its client registers. Does
+; nothing for a VM that is still in a window, whose first INT 10h in full
+; screen runs the set as before.
+BeginProc V9xMini_Int10_Focus_Event
+    pushad
+    mov     esi, ebx
+    mov     edi, V9xInt10CbOffset
+    mov     byte ptr [esi + edi + V9X_INT10_CB_EVENT], 0
+    cmp     word ptr [esi + edi], 0
+    je      short V9xMini_Focus_Event_Done
+    push    esi
+    VxDCall VDD_Get_VM_Info             ; EDI = CRTC owner
     pop     esi
-    pop     ebx
-    stc
+    cmp     edi, esi
+    jne     short V9xMini_Focus_Event_Done
+
+    ; Interrupted inside the video BIOS (segment C000h to C7FFh)? It is not
+    ; re-entrant. Leave the set for the VM's next INT 10h.
+    test    [ebp.Client_EFlags], VM_MASK
+    jz      short V9xMini_Focus_Event_Run
+    movzx   eax, [ebp.Client_CS]
+    sub     eax, 0c000h
+    cmp     eax, 800h
+    jb      short V9xMini_Focus_Event_Done
+V9xMini_Focus_Event_Run:
+    mov     edi, V9xInt10CbOffset
+    movzx   eax, word ptr [esi + edi]
+    mov     word ptr [esi + edi], 0
+    call    V9xMini_Int10_Run_Deferred
+V9xMini_Focus_Event_Done:
+    popad
     ret
-EndProc V9xMini_Int10_Hook
+EndProc V9xMini_Int10_Focus_Event
 
 IFDEF V9X_INTEL_MMIO_FINGERPRINT
 ; ESI = fullscreen VM, EDI = private VM data. Carry set chains the original
@@ -8689,6 +8773,9 @@ VxD_LOCKED_CODE_SEG
 Begin_Control_Dispatch MiniVDD
     Control_Dispatch Device_Init, MiniVDD_Dynamic_Init
     Control_Dispatch Sys_Dynamic_Device_Init, MiniVDD_Dynamic_Init
+IFNDEF V9X_NO_INT10_GUARD
+    Control_Dispatch Set_Device_Focus, MiniVDD_Set_Device_Focus
+ENDIF
 IFDEF V9X_IO_TRACE
     Control_Dispatch Sys_VM_Init, MiniVDD_Sys_VM_Init
     Control_Dispatch W32_DeviceIoControl, MiniVDD_W32_DeviceIoControl
