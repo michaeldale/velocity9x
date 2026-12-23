@@ -9,6 +9,9 @@
 #define V9X_D3DCAPS2_DYNAMICTEXTURES 0x20000000ul
 /* D3DPRASTERCAPS_SCISSORTEST, d3d9caps.h 139. */
 #define V9X_D3DPRASTERCAPS_SCISSORTEST 0x01000000ul
+/* D3DPRASTERCAPS_FOGTABLE and _WFOG, d3d9caps.h 170 and 176. */
+#define V9X_D3DPRASTERCAPS_FOGTABLE 0x00000100ul
+#define V9X_D3DPRASTERCAPS_WFOG     0x00100000ul
 
 void v9x_d3d_caps9_tail(V9X_D3D_CAPS9_TAIL *tail, v9x_u32 adapter_ordinal)
 {
@@ -111,8 +114,14 @@ v9x_u32 v9x_d3d_caps9_caps2(v9x_u32 caps2)
 }
 
 /* The scissor test: the debug runtime disables a DDI 9 HAL without it,
- * "DX9 Device has to support Scissor test" (the 4570, boot 349). */
+ * "DX9 Device has to support Scissor test" (the 4570, boot 349). WFOG:
+ * a title may ask for table fog only where it finds it, and hand its
+ * vertex shader's oFog a ramp that is no fog factor otherwise (GTA San
+ * Andreas, the Cezanne, boot 309). */
 v9x_u32 v9x_d3d_caps9_raster(v9x_u32 raster)
 {
+    if ((raster & V9X_D3DPRASTERCAPS_FOGTABLE) != 0ul) {
+        raster |= V9X_D3DPRASTERCAPS_WFOG;
+    }
     return raster | V9X_D3DPRASTERCAPS_SCISSORTEST;
 }

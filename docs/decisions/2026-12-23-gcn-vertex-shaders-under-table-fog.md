@@ -61,7 +61,8 @@ passed.
 
 - **That this is GTA's fault.** The colours the owner describes, white or
   yellow by day and black by night, are its fog's, and Skin fails that way.
-  The game has not been run on the fix.
+  The game has not been run on the fix. Answered the same day: it is not.
+  The owner saw no change on it; [the next record](2026-12-23-dx9-claims-eye-depth-fog.md).
 - **The greyed mip mapping option.** Nothing here explains it.
 - `DeclTypes` is 0 in the caps, so the runtime refuses `UBYTE4` elements on a
   hardware vertex processing device. Seen while writing the rows; not

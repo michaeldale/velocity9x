@@ -80,6 +80,8 @@ static void value_tests(void)
     /* RasterCaps gains D3DPRASTERCAPS_SCISSORTEST (d3d9caps.h 139): "DX9
      * Device has to support Scissor test" (the 4570, boot 349). */
     CHECK(v9x_d3d_caps9_raster(0x00000011ul) == 0x01000011ul);
+    /* Table fog brings the eye-depth claim, WFOG, with it. */
+    CHECK(v9x_d3d_caps9_raster(0x00000190ul) == 0x01100190ul);
 
     /* PS 2.0 (step 4d): D3DPSHADERCAPS2_0 at ps_2_0's own limits, no
      * extended caps, no flow control (d3d9caps.h 299-312; ps_2_0's

@@ -35,7 +35,6 @@ The fog rows were not run here before the fix, so this machine has no
 
 ## Not shown
 
-- **The game on the fix.** The owner has been asked; the
-  [issue](../issues/2026-12-23-cezanne-gta-sa-characters-untextured.md) stays
-  open until they answer.
+- **The game on the fix.** Answered the same day: "Nothing changed". Table
+  fog was not GTA's fault; [what was](2026-12-23-dx9-claims-eye-depth-fog.md).
 - **The greyed mip mapping option.** Unexplained.

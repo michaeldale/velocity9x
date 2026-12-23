@@ -12292,6 +12292,122 @@ static int v9x_d3d_vs9_resident(const V9X_D3D_CONTEXT *context,
     return 1;
 }
 
+/*
+ * The frame grab's vertex shader half (diagnostic, docs\issues\2026-12-23-
+ * cezanne-gta-sa-characters-untextured.md): with hardware vertex processing
+ * the draw log above sees no transformed vertices, and the program is the
+ * application's. While a grab is armed, the first draw under each of its
+ * programs is appended to V9X_DIAG_VSLOG_BIN: the header below, then the
+ * tokens, the declaration's elements, c0-c255, i0-i15, b0-b15, the
+ * fixed-function state (the fog states among it) and the first bytes of
+ * each stream. tools\diag\vslog.py reads it.
+ */
+#define V9X_D3D_VSLOG_MAGIC        0x474f4c56ul  /* "VLOG" */
+#define V9X_D3D_VSLOG_HEADER_WORDS 40u
+#define V9X_D3D_VSLOG_PROGRAMS     64u
+#define V9X_D3D_VSLOG_STREAM_BYTES 512ul
+
+static DWORD v9x_d3d_vslog_serials[V9X_D3D_VSLOG_PROGRAMS];
+static DWORD v9x_d3d_vslog_count;
+
+static void v9x_d3d_vslog_draw(const V9X_D3D_CONTEXT *context,
+                               const V9X_VP_STATE *vp,
+                               const V9X_VP_DECL *decl,
+                               const v9x_u32 *tokens, DWORD dwords,
+                               DWORD serial, v9x_u32 op, const DWORD *words)
+{
+    DWORD header[V9X_D3D_VSLOG_HEADER_WORDS];
+    const BYTE *data[2];
+    DWORD bytes[2];
+    DWORD written = 0ul;
+    DWORD n;
+    HANDLE file;
+
+    if (v9x_hal == 0 || v9x_hal->d3d_diagnostics.frame_grab_remaining == 0ul) {
+        v9x_d3d_vslog_count = 0ul;
+        return;
+    }
+    for (n = 0ul; n < v9x_d3d_vslog_count; ++n) {
+        if (v9x_d3d_vslog_serials[n] == serial) {
+            return;
+        }
+    }
+    if (v9x_d3d_vslog_count >= V9X_D3D_VSLOG_PROGRAMS) {
+        return;
+    }
+    file = v9x_debug_file(V9X_DIAG_VSLOG_BIN, FILE_SHARE_READ,
+                          v9x_d3d_vslog_count == 0ul ? CREATE_ALWAYS
+                                                     : OPEN_ALWAYS,
+                          FILE_ATTRIBUTE_NORMAL);
+    v9x_d3d_vslog_serials[v9x_d3d_vslog_count++] = serial;
+    if (file == INVALID_HANDLE_VALUE || file == 0) {
+        return;
+    }
+    SetFilePointer(file, 0l, 0, FILE_END);
+
+    for (n = 0ul; n < V9X_D3D_VSLOG_HEADER_WORDS; ++n) {
+        header[n] = 0ul;
+    }
+    /* The streams as the CPU path reads them; a user one is the call's
+     * own and is left out. */
+    for (n = 0ul; n < 2ul; ++n) {
+        data[n] = 0;
+        bytes[n] = 0ul;
+        if (vp->streams[n].bound != 0u &&
+            (vp->stream_user & (1ul << n)) == 0ul) {
+            data[n] = v9x_d3d_ddi8_buffer(context, vp->stream_handle[n],
+                                          V9X_D3D_PROBE_STREAM, &bytes[n]);
+        }
+        header[28ul + 4ul * n] = vp->streams[n].offset;
+        header[29ul + 4ul * n] = vp->streams[n].stride;
+        header[30ul + 4ul * n] = bytes[n];
+        if (data[n] == 0 || vp->streams[n].offset >= bytes[n]) {
+            bytes[n] = 0ul;
+        } else {
+            data[n] += vp->streams[n].offset;
+            bytes[n] -= vp->streams[n].offset;
+            if (bytes[n] > V9X_D3D_VSLOG_STREAM_BYTES) {
+                bytes[n] = V9X_D3D_VSLOG_STREAM_BYTES;
+            }
+        }
+        header[31ul + 4ul * n] = bytes[n];
+    }
+    header[0] = V9X_D3D_VSLOG_MAGIC;
+    header[1] = V9X_D3D_VSLOG_HEADER_WORDS;
+    header[2] = serial;
+    header[3] = dwords;
+    header[4] = decl->count;
+    header[5] = sizeof(vp->tnl);
+    header[6] = op;
+    for (n = 0ul; n < (op == V9X_DP2OP_DRAWPRIMITIVE ? 3ul : 6ul); ++n) {
+        header[7ul + n] = words[n];
+    }
+    header[13] = context->fog_enable;
+    header[14] = context->fog_color;
+    header[15] = context->fog_table.mode;
+    header[16] = context->fog_table.start;
+    header[17] = context->fog_table.end;
+    header[18] = context->fog_table.density;
+    header[19] = context->ddi8_ps;
+    header[20] = context->viewport_width;
+    header[21] = context->viewport_height;
+    header[22] = context->texture_factor;
+    (void)WriteFile(file, header, sizeof(header), &written, 0);
+    (void)WriteFile(file, tokens, dwords * 4ul, &written, 0);
+    (void)WriteFile(file, decl->elements,
+                    decl->count * sizeof(decl->elements[0]), &written, 0);
+    (void)WriteFile(file, vp->vs_const, sizeof(vp->vs_const), &written, 0);
+    (void)WriteFile(file, vp->vs_int, sizeof(vp->vs_int), &written, 0);
+    (void)WriteFile(file, vp->vs_bool, sizeof(vp->vs_bool), &written, 0);
+    (void)WriteFile(file, &vp->tnl, sizeof(vp->tnl), &written, 0);
+    for (n = 0ul; n < 2ul; ++n) {
+        if (bytes[n] != 0ul) {
+            (void)WriteFile(file, data[n], bytes[n], &written, 0);
+        }
+    }
+    (void)CloseHandle(file);
+}
+
 static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
                             const DWORD *words)
 {
@@ -12402,6 +12518,10 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
         return 1;
     }
     vs->owner = vp;
+    if (tokens != 0) {
+        v9x_d3d_vslog_draw(context, vp, decl, tokens, dwords, serial, op,
+                           words);
+    }
 
     /* The draw's range from its first input's stream; every stream the
      * inputs read is then cut to the same vertices. */

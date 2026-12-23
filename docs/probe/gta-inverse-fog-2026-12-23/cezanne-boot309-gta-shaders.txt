@@ -1,0 +1,302 @@
+=== serial 67855 op 53 words [5, 0, 0, 405, 0, 1189]
+  fog_enable=0 fog_color=FF8B9497 table_mode=0 table_start=413C09BC table_end=448B2E39 table_density=3F800000 ps=0 view_w=80 view_h=80 tfactor=28444132
+  table start 11.7524 end 1113.44 density 1
+  stream 0 at 0 type 2 method 0 position0
+  stream 0 at 12 type 2 method 0 normal0
+  stream 0 at 24 type 4 method 0 texcoord0
+  stream 0 at 28 type 4 method 0 blendweight0
+  stream 0 at 32 type 7 method 0 blendindices0
+  vs_2_0
+  dcl_position0 v0
+  dcl_blendweight0 v1
+  dcl_blendindices0 v2
+  dcl_texcoord0 v5
+  mova a0.xyz, v2
+  m4x3 r5.xyz, v0, c5[a0]
+  mul r3.xyz, v1.x, r5.xyzz
+  m4x3 r5.xyz, v0, c5[a0]
+  mad r3.xyz, v1.y, r5.xyzz, r3.xyzz
+  m4x3 r5.xyz, v0, c5[a0]
+  mad r3.xyz, v1.z, r5.xyzz, r3.xyzz
+  mov r3.w, v0.w
+  m4x4 oPos, r3, c0
+  mov oD0, c4
+  mov oT0.xy, v5
+  c0 = 0.4599173 0.650041 0 -0.03231812
+  c1 = 0 0 -0.7962896 -0.1078453
+  c2 = 0.3251831 -0.2300737 0 0.4779053
+  c3 = 0 0 0 1
+  c4 = 0 0 0 1
+  stream 0 offset 0 stride 40 buffer 131080
+    3E1BA98F 39966A86 3D8C3A62 3F7C7A78 BC04DD32 BE28BBBD FF41FC00 00CB1A1A 00480006 00000054
+    BD8CD0BB BA02F7A4 3DA5ACCF BF7EAF3E 3AB3F3E3 3DCF549F FFBAFA00 00CB1A1A 00540006 00000048
+    3DE5D507 3DD7E79D 3D819D05 3F3F76C2 3F296362 BD5864EE FF63FB00 00CB1A1A 00540006 00000048
+  stream 1 offset 77780 stride 20 buffer 0
+  tnl 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 3F800000 3F800000 0 3F800000 0 0 0 3F800000 0 0 0 3F800000 0 0 0 3F800000 0 0 FFFFFF00 0 0 0 1 0 0 1 0 0 0 3 0 413C09BC 448B2E39 3F800000 0 1 0 0 80 80 0 3F800000 0 0
+=== serial 111993 op 53 words [5, 0, 0, 405, 0, 1189]
+  fog_enable=1 fog_color=FF8B9498 table_mode=0 table_start=413C09BC table_end=448B2E14 table_density=3F800000 ps=0 view_w=578 view_h=41A tfactor=28444132
+  table start 11.7524 end 1113.44 density 1
+  stream 0 at 0 type 2 method 0 position0
+  stream 0 at 12 type 2 method 0 normal0
+  stream 0 at 24 type 4 method 0 texcoord0
+  stream 0 at 28 type 4 method 0 blendweight0
+  stream 0 at 32 type 7 method 0 blendindices0
+  vs_2_0
+  dcl_position0 v0
+  dcl_blendweight0 v1
+  dcl_blendindices0 v2
+  dcl_normal0 v3
+  dcl_texcoord0 v5
+  mova a0.xyz, v2
+  mul r8, v1.x, c8[a0]
+  mul r9, v1.x, c9[a0]
+  mul r10, v1.x, c10[a0]
+  mad r8, v1.y, c8[a0], r8
+  mad r9, v1.y, c9[a0], r9
+  mad r10, v1.y, c10[a0], r10
+  mad r8, v1.z, c8[a0], r8
+  mad r9, v1.z, c9[a0], r9
+  mad r10, v1.z, c10[a0], r10
+  m4x3 r3.xyz, v0, r8
+  m3x3 r5.xyz, v3, r8
+  mov r3.w, v0.w
+  m4x4 oPos, r3, c0
+  dp4 r0.w, r3, c3
+  mad oFog, r0.w, c7.x, c7.y
+  dp3 r5.w, r5, r5
+  rsq r5.w, r5.w
+  mul r5.xyz, r5, r5.w
+  mov r11, c4
+  dp3 r6.x, c5, r5
+  max r6.x, c5.w, -r6.x
+  mad oD0, c6, r6.x, r11
+  mov oT0.xy, v5
+  c0 = 1.428148 5.960464e-08 0 0
+  c1 = -3.72529e-09 0.1250277 2.535849 -1.522552
+  c2 = -1.490116e-08 0.9990559 -0.04925753 3.223022
+  c3 = -1.490116e-08 0.9987866 -0.04924425 3.522095
+  c4 = 0.4034859 0.385329 0.371207 1
+  c5 = -0.5923063 -0.3862296 -0.7071068 0
+  c6 = 0 0 0 0
+  c7 = 0.0009081792 -0.01067736 0 1
+  stream 0 offset 0 stride 40 buffer 131080
+    3E1BA98F 39966A86 3D8C3A62 3F7C7A78 BC04DD32 BE28BBBD FF41FC00 00CB1A1A 00480006 00000054
+    BD8CD0BB BA02F7A4 3DA5ACCF BF7EAF3E 3AB3F3E3 3DCF549F FFBAFA00 00CB1A1A 00540006 00000048
+    3DE5D507 3DD7E79D 3D819D05 3F3F76C2 3F296362 BD5864EE FF63FB00 00CB1A1A 00540006 00000048
+  stream 1 offset 51820 stride 20 buffer 131080
+    3F23A790 3C15EB03 C0385AB9 3A02F400 407FC6B8
+    3F23A790 3C15EB03 C0385AB9 3F7FDF43 407FC6B8
+    3F4BDFEC BDA708CA C0385AB9 3A02F600 407FC6B8
+  tnl 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 3F800000 3F800000 3F800000 3F800000 3D109091 3CC0C0C2 3C008081 3F800000 0 0 0 3F800000 3C9121B3 3C418245 3B810183 3F800000 0 1 FFFFFFFF 0 0 0 1 0 0 0 1 1 0 3 0 413C09BC 448B2E14 3F800000 0 1 0 0 578 41A 0 3F800000 0 0
+=== serial 133749 op 53 words [4, 1239, 0, 76, 0, 54]
+  fog_enable=1 fog_color=FF8B9498 table_mode=0 table_start=413C1C38 table_end=448B1B8E table_density=3F800000 ps=0 view_w=578 view_h=41A tfactor=12FFFFFF
+  table start 11.7569 end 1112.86 density 1
+  stream 0 at 0 type 2 method 0 position0
+  stream 0 at 12 type 2 method 0 normal0
+  stream 0 at 24 type 1 method 0 texcoord0
+  stream 0 at 32 type 4 method 0 blendweight0
+  stream 0 at 36 type 7 method 0 blendindices0
+  vs_2_0
+  dcl_position0 v0
+  dcl_blendweight0 v1
+  dcl_blendindices0 v2
+  dcl_normal0 v3
+  dcl_texcoord0 v5
+  mova a0, v2
+  mul r8, v1.x, c8[a0]
+  mul r9, v1.x, c9[a0]
+  mul r10, v1.x, c10[a0]
+  mad r8, v1.y, c8[a0], r8
+  mad r9, v1.y, c9[a0], r9
+  mad r10, v1.y, c10[a0], r10
+  mad r8, v1.z, c8[a0], r8
+  mad r9, v1.z, c9[a0], r9
+  mad r10, v1.z, c10[a0], r10
+  mad r8, v1.w, c8[a0], r8
+  mad r9, v1.w, c9[a0], r9
+  mad r10, v1.w, c10[a0], r10
+  m4x3 r3.xyz, v0, r8
+  m3x3 r5.xyz, v3, r8
+  mov r3.w, v0.w
+  m4x4 oPos, r3, c0
+  dp4 r0.w, r3, c3
+  mad oFog, r0.w, c7.x, c7.y
+  dp3 r5.w, r5, r5
+  rsq r5.w, r5.w
+  mul r5.xyz, r5, r5.w
+  mov r11, c4
+  dp3 r6.x, c5, r5
+  max r6.x, c5.w, -r6.x
+  mad oD0, c6, r6.x, r11
+  mov oT0.xy, v5
+  c0 = 1.389603 -0.003636851 -0.329657 -9.702148
+  c1 = -0.0222239 2.536012 -0.1216572 1.409943
+  c2 = -0.2307386 -0.0486571 -0.9720954 30.54919
+  c3 = -0.2306764 -0.04864399 -0.9718333 30.84094
+  c4 = 0.3413944 0.3260316 0.3140828 1
+  c5 = -0.489 -0.705802 0.5124903 0
+  c6 = 0 0 0 0
+  c7 = 0.0009081792 -0.01067736 0 1
+  stream 0 offset 0 stride 44 buffer 131076
+    3E0A8BEE 3DCC719B 3B94FBDC BDAAF741 3F7F19F9 BBCC289D 3F2E8972 3EA12892 008C7300 00090006 00000045
+    3E0A8BEE 3DCC719B 3B94FBDC BDAAF741 3F7F19F9 BBCC289D 3F2E8D0E 3EA12658 008C7300 00090006 00000045
+    3E0A8BEE 3DCC719B 3B94FBDC BDAAF741 3F7F19F9 BBCC289D 3F34B1B7 3EA12658 008C7300 00090006 00000045
+  stream 1 offset 77780 stride 20 buffer 131080
+    BF5B1553 BCB668B9 BF99E15B 3F000000 40400000
+    BF524986 BCB668B9 BF99E15B BE800000 40400000
+    BF524986 BCB668B9 BF99E15B BE800000 40400000
+  tnl 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 3F800000 3EEE60F1 3EEE60F1 3EEE60F1 3F800000 0 0 0 3F800000 41F00001 1 FFFFFFFF 0 0 0 0 0 0 0 0 1 0 3 0 413C1C38 448B1B8E 3F800000 0 1 0 0 578 41A 0 3F800000 0 0
+=== serial 118058 op 53 words [4, 1923, 0, 987, 0, 1196]
+  fog_enable=1 fog_color=FF87949B table_mode=0 table_start=41418448 table_end=448501C7 table_density=3F800000 ps=0 view_w=578 view_h=41A tfactor=13FFFFFF
+  table start 12.0948 end 1064.06 density 1
+  stream 0 at 0 type 2 method 0 position0
+  stream 0 at 12 type 2 method 0 normal0
+  stream 0 at 24 type 4 method 0 texcoord0
+  stream 0 at 28 type 4 method 0 blendweight0
+  stream 0 at 32 type 7 method 0 blendindices0
+  vs_2_0
+  dcl_position0 v0
+  dcl_blendweight0 v1
+  dcl_blendindices0 v2
+  dcl_normal0 v3
+  dcl_texcoord0 v5
+  mova a0, v2
+  mul r8, v1.x, c9[a0]
+  mul r9, v1.x, c10[a0]
+  mul r10, v1.x, c11[a0]
+  mad r8, v1.y, c9[a0], r8
+  mad r9, v1.y, c10[a0], r9
+  mad r10, v1.y, c11[a0], r10
+  mad r8, v1.z, c9[a0], r8
+  mad r9, v1.z, c10[a0], r9
+  mad r10, v1.z, c11[a0], r10
+  mad r8, v1.w, c9[a0], r8
+  mad r9, v1.w, c10[a0], r9
+  mad r10, v1.w, c11[a0], r10
+  m4x3 r3.xyz, v0, r8
+  m3x3 r5.xyz, v3, r8
+  mov r3.w, v0.w
+  m4x4 oPos, r3, c0
+  dp4 r0.w, r3, c3
+  mad oFog, r0.w, c8.x, c8.y
+  dp3 r5.w, r5, r5
+  rsq r5.w, r5.w
+  mul r5.xyz, r5, r5.w
+  mov r11, c4
+  dp3 r6.x, c5, r5
+  max r6.x, c5.w, -r6.x
+  mad r11.xyz, c6.xyzz, r6.x, r11.xyzz
+  mul oD0, r11, c7
+  mov oT0.xy, v5
+  c0 = -0.6003782 -1.798374e-06 -1.295821 -9.597168
+  c1 = -0.0783366 2.537462 0.03629129 2.022064
+  c2 = -0.9070749 -0.03401396 0.4202648 45.67773
+  c3 = -0.9068191 -0.03400437 0.4201463 45.96484
+  c4 = 0.4055033 0.3853289 0.371207 1
+  c5 = 0.4999993 -0.7071061 0.5000017 0
+  c6 = 0 0 0 0
+  c7 = 1 1 1 0.0627451
+  c8 = 0.0009506058 -0.01149738 0 1
+  stream 0 offset 0 stride 40 buffer 131080
+    BF50B67F 3F58A40B 3ECA87B1 BE709946 3EFF99E9 3F5581A9 3CB1184B 3FABB80E 00000000 00000000
+    BF7CB02B 3FB9EE52 3EB18DC6 3EDD8235 3DB3D802 3F65B454 3E1E2380 3FABB738 00000000 00000000
+    BF7EB14C 3F493EB5 3EC6CD7D 3D888EE4 3E9AF50A 3F73656B 3B742DB8 3FABB80E 00000000 00000000
+  stream 1 offset 50160 stride 20 buffer 131080
+    C26D501E 4263AC0C 3F943750 3F7FDF45 3F7FDF44
+    C26D501E 4263AC0C 40F6E7ED 3F7FDF45 3A02F000
+    C2659370 4228E74D 40F6E7ED 3A02F600 3A02F000
+  tnl 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 3F800000 3F800000 3F800000 3F800000 3D109091 3CC0C0C2 3C008081 3F800000 0 0 0 3F800000 3D109091 3CC0C0C3 3C008081 3F800000 0 1 FFFFFFFF 0 0 0 1 0 0 0 1 1 0 3 0 41418448 448501C7 3F800000 0 1 0 0 578 41A 0 3F800000 0 0
+=== serial 122098 op 53 words [4, 1709, 0, 1211, 0, 1172]
+  fog_enable=1 fog_color=FF86949B table_mode=0 table_start=41421904 table_end=44844D55 table_density=3F800000 ps=0 view_w=578 view_h=41A tfactor=13FFFFFF
+  table start 12.1311 end 1058.42 density 1
+  stream 0 at 0 type 2 method 0 position0
+  stream 0 at 12 type 2 method 0 normal0
+  stream 0 at 24 type 4 method 0 texcoord0
+  stream 0 at 28 type 4 method 0 blendweight0
+  stream 0 at 32 type 7 method 0 blendindices0
+  vs_2_0
+  dcl_position0 v0
+  dcl_blendweight0 v1
+  dcl_blendindices0 v2
+  dcl_normal0 v3
+  dcl_texcoord0 v5
+  mova a0.xyz, v2
+  mul r8, v1.x, c9[a0]
+  mul r9, v1.x, c10[a0]
+  mul r10, v1.x, c11[a0]
+  mad r8, v1.y, c9[a0], r8
+  mad r9, v1.y, c10[a0], r9
+  mad r10, v1.y, c11[a0], r10
+  mad r8, v1.z, c9[a0], r8
+  mad r9, v1.z, c10[a0], r9
+  mad r10, v1.z, c11[a0], r10
+  m4x3 r3.xyz, v0, r8
+  m3x3 r5.xyz, v3, r8
+  mov r3.w, v0.w
+  m4x4 oPos, r3, c0
+  dp4 r0.w, r3, c3
+  mad oFog, r0.w, c8.x, c8.y
+  dp3 r5.w, r5, r5
+  rsq r5.w, r5.w
+  mul r5.xyz, r5, r5.w
+  mov r11, c4
+  dp3 r6.x, c5, r5
+  max r6.x, c5.w, -r6.x
+  mad r11.xyz, c6.xyzz, r6.x, r11.xyzz
+  mul oD0, r11, c7
+  mov oT0.xy, v5
+  c0 = -1.009572 -1.403514e-06 -1.010135 -29.15118
+  c1 = -0.0681093 2.537103 0.06806779 2.460449
+  c2 = -0.7069955 -0.03793687 0.7066014 46.06787
+  c3 = -0.7067951 -0.03792611 0.7064011 46.35498
+  c4 = 0.1558954 0.1481394 0.1427102 1
+  c5 = 0.4999993 -0.7071061 0.5000017 0
+  c6 = 0 0 0 0
+  c7 = 1 1 1 0.0627451
+  c8 = 0.0009557621 -0.01159445 0 1
+  stream 0 offset 0 stride 40 buffer 131080
+    3E31D537 3E356858 BBEC99EC 3E0DF052 3F7D7F74 BC7D591B FF6CE400 00807F00 00090006 00000045
+    3E2F1B77 BDC36AF7 3B8657DF 3CD7A5DE BF7FE94A B91A166E FF61E500 00807F00 00090006 00000045
+    3EB351FA BDFADD33 3B865A42 BDA4D664 BF7F2B5E 3A189A1D FF61CF00 00FF0000 003F0009 00000042
+  stream 1 offset 50160 stride 20 buffer 131080
+    C26D501E 4263AC0C 3F943750 3F7FDF45 3F7FDF44
+    C26D501E 4263AC0C 40F6E7ED 3F7FDF45 3A02F000
+    C2659370 4228E74D 40F6E7ED 3A02F600 3A02F000
+  tnl 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 3F800000 3F800000 3F800000 3F800000 3D109091 3CC0C0C2 3C008081 3F800000 0 0 0 3F800000 3D109091 3CC0C0C3 3C008081 3F800000 0 1 FFFFFFFF 0 0 0 1 0 0 0 1 1 0 3 0 41421904 44844D55 3F800000 0 1 0 0 578 41A 0 3F800000 0 0
+=== serial 216287 op 53 words [4, 1923, 0, 987, 0, 1196]
+  fog_enable=0 fog_color=FF8094A0 table_mode=0 table_start=414517B9 table_end=4478838E table_density=3F800000 ps=0 view_w=80 view_h=80 tfactor=DFFFFFF
+  table start 12.3183 end 994.056 density 1
+  stream 0 at 0 type 2 method 0 position0
+  stream 0 at 12 type 2 method 0 normal0
+  stream 0 at 24 type 4 method 0 texcoord0
+  stream 0 at 28 type 4 method 0 blendweight0
+  stream 0 at 32 type 7 method 0 blendindices0
+  vs_2_0
+  dcl_position0 v0
+  dcl_blendweight0 v1
+  dcl_blendindices0 v2
+  dcl_texcoord0 v5
+  mova a0, v2
+  m4x3 r5.xyz, v0, c5[a0]
+  mul r3.xyz, v1.x, r5.xyzz
+  m4x3 r5.xyz, v0, c5[a0]
+  mad r3.xyz, v1.y, r5.xyzz, r3.xyzz
+  m4x3 r5.xyz, v0, c5[a0]
+  mad r3.xyz, v1.z, r5.xyzz, r3.xyzz
+  m4x3 r5.xyz, v0, c5[a0]
+  mad r3.xyz, v1.w, r5.xyzz, r3.xyzz
+  mov r3.w, v0.w
+  m4x4 oPos, r3, c0
+  mov oD0, c4
+  mov oT0.xy, v5
+  c0 = -0.756937 -4.41186e-07 -0.3181334 -0.05065918
+  c1 = 9.620801e-21 -0.8210739 1.138665e-06 0.0141468
+  c2 = 0.1591463 -5.25123e-07 -0.3786578 0.4613037
+  c3 = 0 0 0 1
+  c4 = 0 0 0 1
+  stream 0 offset 0 stride 40 buffer 131080
+    BF50B67F 3F58A40B 3ECA87B1 BE709946 3EFF99E9 3F5581A9 3CB1184B 3FABB80E 00000000 00000000
+    BF7CB02B 3FB9EE52 3EB18DC6 3EDD8235 3DB3D802 3F65B454 3E1E2380 3FABB738 00000000 00000000
+    BF7EB14C 3F493EB5 3EC6CD7D 3D888EE4 3E9AF50A 3F73656B 3B742DB8 3FABB80E 00000000 00000000
+  stream 1 offset 77780 stride 20 buffer 0
+  tnl 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 3F800000 3F800000 0 3F800000 0 0 0 3F800000 0 0 0 3F800000 0 0 0 3F800000 0 0 FFFFFF00 0 0 0 1 0 0 1 0 0 0 3 0 414517B9 4478838E 3F800000 0 1 0 0 80 80 0 3F800000 0 0

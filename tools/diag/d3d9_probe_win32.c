@@ -6507,6 +6507,7 @@ typedef struct d9_fog_row {
     float density;
     float ofog;
     DWORD green;            /* the green expected, of 255; red the rest */
+    DWORD vertex_mode;      /* D3DRS_FOGVERTEXMODE */
 } D9_FOG_ROW;
 
 #define D9_CREATE_SOFTWARE_VP 0x00000020ul
@@ -6606,18 +6607,23 @@ static void d9_hwvs_fog(D9_OBJECT *d3d, HWND window, int hardware)
         {  1.0f, -1.0f, 0.0f, 1.0f, 1.0f, 0x00040000ul },
         { -1.0f, -1.0f, 0.0f, 0.0f, 1.0f, 0x00040000ul }
     };
-    static const D9_FOG_ROW table[11] = {
-        { "Plain",   1u, 0ul, 0ul, 0.0f, 1.0f, 1.0f, 0.0f, 255ul },
-        { "VtxFull", 1u, 1ul, 0ul, 0.0f, 1.0f, 1.0f, 0.0f, 0ul },
-        { "TabNear", 1u, 1ul, 3ul, 100.0f, 200.0f, 1.0f, 0.0f, 255ul },
-        { "TabMid",  2u, 1ul, 3ul, 10.0f, 110.0f, 1.0f, 0.0f, 153ul },
-        { "TabFar",  1u, 1ul, 3ul, 10.0f, 20.0f, 1.0f, 1.0f, 0ul },
-        { "TabZ",    2u, 1ul, 3ul, 0.0f, 1.0f, 1.0f, 0.0f, 128ul },
-        { "TabExp",  2u, 1ul, 1ul, 0.0f, 1.0f, 0.01f, 0.0f, 155ul },
-        { "TabExp2", 2u, 1ul, 2ul, 0.0f, 1.0f, 0.02f, 0.0f, 94ul },
-        { "Skin",    3u, 1ul, 3ul, 100.0f, 200.0f, 1.0f, 0.0f, 255ul },
-        { "FfNear",  0u, 1ul, 3ul, 100.0f, 200.0f, 1.0f, 0.0f, 255ul },
-        { "FfMid",   0u, 1ul, 3ul, 10.0f, 110.0f, 1.0f, 0.0f, 153ul }
+    static const D9_FOG_ROW table[] = {
+        { "Plain",   1u, 0ul, 0ul, 0.0f, 1.0f, 1.0f, 0.0f, 255ul, 0ul },
+        { "VtxFull", 1u, 1ul, 0ul, 0.0f, 1.0f, 1.0f, 0.0f, 0ul, 0ul },
+        { "TabNear", 1u, 1ul, 3ul, 100.0f, 200.0f, 1.0f, 0.0f, 255ul, 0ul },
+        { "TabMid",  2u, 1ul, 3ul, 10.0f, 110.0f, 1.0f, 0.0f, 153ul, 0ul },
+        { "TabFar",  1u, 1ul, 3ul, 10.0f, 20.0f, 1.0f, 1.0f, 0ul, 0ul },
+        { "TabZ",    2u, 1ul, 3ul, 0.0f, 1.0f, 1.0f, 0.0f, 128ul, 0ul },
+        { "TabExp",  2u, 1ul, 1ul, 0.0f, 1.0f, 0.01f, 0.0f, 155ul, 0ul },
+        { "TabExp2", 2u, 1ul, 2ul, 0.0f, 1.0f, 0.02f, 0.0f, 94ul, 0ul },
+        { "Skin",    3u, 1ul, 3ul, 100.0f, 200.0f, 1.0f, 0.0f, 255ul, 0ul },
+        { "FfNear",  0u, 1ul, 3ul, 100.0f, 200.0f, 1.0f, 0.0f, 255ul, 0ul },
+        { "FfMid",   0u, 1ul, 3ul, 10.0f, 110.0f, 1.0f, 0.0f, 153ul, 0ul },
+        { "VmFull",  1u, 1ul, 0ul, 10.0f, 110.0f, 1.0f, 0.0f, 0ul, 3ul },
+        { "VmNone",  1u, 1ul, 0ul, 10.0f, 110.0f, 1.0f, 1.0f, 255ul, 3ul },
+        { "VmHalf",  1u, 1ul, 0ul, 10.0f, 110.0f, 1.0f, 0.25f, 64ul, 3ul },
+        { "VmNoFog", 2u, 1ul, 0ul, 10.0f, 110.0f, 1.0f, 0.0f, 255ul, 3ul },
+        { "VmFf",    0u, 1ul, 0ul, -50.0f, 50.0f, 1.0f, 0.0f, 128ul, 3ul }
     };
     static const UINT xs[1] = { 512u };
     static const UINT ys[1] = { 384u };
@@ -6711,6 +6717,8 @@ static void d9_hwvs_fog(D9_OBJECT *d3d, HWND window, int hardware)
             device, D9_RS_FOG_ENABLE, row->enable);
         ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
             device, D9_RS_FOG_TABLEMODE, row->mode);
+        ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+            device, D9_RS_FOG_VERTEXMODE, row->vertex_mode);
         ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
             device, D9_RS_FOG_START, d9_fog_bits(row->start));
         ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(

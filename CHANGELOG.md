@@ -90,6 +90,11 @@ build identifier so exact guest-tested binaries remain traceable.
   could also be replaced by one from the last program or device. Measured on
   [Carrizo](docs/decisions/2026-12-23-gcn-vertex-shaders-under-table-fog.md) and
   [Cezanne](docs/decisions/2026-12-23-cezanne-table-fog.md).
+- **DirectX 9 programs are told that table fog goes by distance from the
+  eye,** on the chips with the full DirectX 9 driver. GTA San Andreas's
+  character shaders give a fog value that only makes sense with that.
+  Probes pass on Carrizo and the HD 4600; the game is not yet confirmed
+  ([record](docs/decisions/2026-12-23-dx9-claims-eye-depth-fog.md)).
 - **`ati` package, Cezanne: textured Glide draws are no longer black, and
   OpenGL textures are drawn by the GPU instead of the CPU** (GitHub issue 27).
   The driver did not tell Glide and OpenGL that this chip takes textures in

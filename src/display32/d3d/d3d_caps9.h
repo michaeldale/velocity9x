@@ -124,7 +124,9 @@ v9x_u32 v9x_d3d_caps9_caps2(v9x_u32 caps2);
 
 /* D3DCAPS8's RasterCaps as DDI 9 answers it: with the scissor test, which
  * the DirectX 9.0c runtime requires of a DDI 9 driver, and which the core
- * honours by cutting to the scissor rectangle (v9x_d3d_viewport_rect). */
+ * honours by cutting to the scissor rectangle (v9x_d3d_viewport_rect); and,
+ * with table fog, D3DPRASTERCAPS_WFOG, which v9x_d3d_fog_table_depth
+ * honours for a range in eye units. */
 v9x_u32 v9x_d3d_caps9_raster(v9x_u32 raster);
 
 #endif

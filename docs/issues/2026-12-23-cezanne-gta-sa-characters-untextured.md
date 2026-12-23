@@ -3,12 +3,15 @@
 Date: 2026-12-23. M-VEYK4N (Ryzen 9 5900HX, `1002:1638`, GitHub issue 27).
 
 Status: open, a regression on main, not in a release. To settle before 1.11.0.
-A fault that draws this way was found and fixed on the t630 the same day
-([record](../decisions/2026-12-23-gcn-vertex-shaders-under-table-fog.md)): the
-GPU vertex path ignored table fog. The fix is on this machine since boot 308
-and its tests pass there
-([record](../decisions/2026-12-23-cezanne-table-fog.md)). The owner has been
-asked to try the game; the mip mapping option is unexplained.
+The first fix, table fog on the GPU vertex path
+([record](../decisions/2026-12-23-gcn-vertex-shaders-under-table-fog.md)), was
+not the cause: on it, at boot 308, the owner says "Nothing changed". The
+game's own shaders, recorded at boot 309, write a fog value that runs the
+wrong way, which fogs near characters fully
+([record](../decisions/2026-12-23-dx9-claims-eye-depth-fog.md)). The driver now
+tells DirectX 9 of eye-depth table fog, so that the game need not use that
+value; installed at boot 310, the owner's answer owed. The mip mapping option
+is unexplained.
 
 ## Reported
 
@@ -39,7 +42,8 @@ the failing case.
 
 ## Next
 
-The third is done. The first two only if the game is still wrong.
+The first is done, with a recorder that sees shader draws. The second only
+if the game is still wrong on boot 310's build.
 
 1. A draw log of a scene with a character
    (`V9XTRACE -grab`): the character draws' vertex shader, declaration,

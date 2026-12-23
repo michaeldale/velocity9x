@@ -115,6 +115,8 @@
 /* V9XDRAW0.BIN to V9XDRAW9.BIN beside each grab: the DDI 8/9 draws of the
  * grabbed frame, one record each; the digit is the character before ".BIN". */
 #define V9X_DIAG_DRAWLOG_BIN V9X_DIAG_PATH("V9XDRAW0.BIN")  /* d3d_core.c */
+/* While a grab is armed: the first draw under each vertex shader. */
+#define V9X_DIAG_VSLOG_BIN   V9X_DIAG_PATH("V9XVSLOG.BIN")  /* d3d_core.c */
 /* The replacement is built here and moved over the one above only once it is
  * complete. Opening the real file with CREATE_ALWAYS truncated a good image
  * before the new one was known to be writable, so a failure part-way through
