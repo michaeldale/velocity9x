@@ -74,8 +74,13 @@ subsystem, and the panel controls, which are the 0416's.
   it. The chip's frame is the right one; the CPU's was empty, an older
   fault filed and fixed in
   [the issue](../issues/2026-12-23-hd4600-opengl-cpu-draws-missing.md).
-  Only the HAL was swapped; the 16-bit driver and mini-VDD of this build
-  were not run. Reports: `docs/probe/haswell-gt1-control-2026-12-23/`.
+  Only the HAL was swapped in those runs.
+  Reports: `docs/probe/haswell-gt1-control-2026-12-23/`.
+- i5-4570, boot 589: the whole `cb8bd03d` package, driver and mini-VDD
+  included (9 of 9 files match). `run-release-checks.ps1` finished 9 of 9
+  probe runs, with no verdict changed since the 1.9.0 checks.
+- That package was posted on issue 80 as a test build on 2026-12-23
+  (SHA-256 `9bf05534...`). No result yet.
 
 ## Not established
 
