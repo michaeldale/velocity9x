@@ -4,6 +4,10 @@
  */
 #include "velocity9x/i9xx_wm.h"
 
+/* The desktop parts v9x_i9xx_wm_keep_bios names. */
+#define V9X_I9XX_WM_PCI_915G ((v9x_u32)0x2582ul)
+#define V9X_I9XX_WM_PCI_945G ((v9x_u32)0x2772ul)
+
 /*
  * DSPARB's plane-start fields, as i915 reads them in i9xx_get_fifo_size:
  * BSTART in bits 6:0 and CSTART in 13:7, each a count of FIFO entries. So
@@ -146,6 +150,15 @@ v9x_u32 v9x_i9xx_wm_fw_blc_merge(v9x_u32 existing, v9x_u32 plane_a_wm,
     return (existing & ~V9X_I9XX_WM_FW_BLC_MANAGED) |
            (v9x_i9xx_wm_fw_blc(plane_a_wm, plane_b_wm) &
             V9X_I9XX_WM_FW_BLC_MANAGED);
+}
+
+v9x_u16 v9x_i9xx_wm_keep_bios(v9x_u32 pci_device)
+{
+    if (pci_device == V9X_I9XX_WM_PCI_915G ||
+        pci_device == V9X_I9XX_WM_PCI_945G) {
+        return V9X_TRUE;
+    }
+    return V9X_FALSE;
 }
 
 v9x_u16 v9x_i9xx_wm_fifo_split(v9x_u32 dsparb, v9x_u32 *plane_a,

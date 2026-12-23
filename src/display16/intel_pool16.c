@@ -32,6 +32,9 @@
 #define V9X_POOL_FN_MAP     0x002Fu
 #define V9X_POOL_ACCEPT     0x4C4F4F50ul
 #define V9X_POOL_STATE_MAPPED 2ul
+/* POOL_ALLOC's reason for _PageAllocate giving nothing: the one refusal a
+ * smaller request can answer. */
+#define V9X_POOL_ALLOC_NO_PAGES 6ul
 
 /* The gate: MICHAEL-NETBOOK's 945GSE, and every GM965, measured on TOMMOHP
  * (docs\decisions\2026-11-14-intel-gm965-texture-pool-decisions.md). The
@@ -258,6 +261,9 @@ void V9X_LEAF_FAR v9x_intel_pool_setup(unsigned short device_id)
     /* A ReEnable finds the pool this boot already mapped: keep it. The
      * mode set does not touch its PTEs (Phase 2 record). */
     if (v9x_i9xx_pool_regs[1] == V9X_POOL_STATE_MAPPED) {
+        /* What is mapped may be less than the plan (the retry below). */
+        (void)v9x_i9xx_pool_keep(&plan, v9x_i9xx_pool_regs[2]);
+        v9x_pool_hex("PlanBytes", plan.bytes);
         v9x_intel_pool_offset = plan.aperture_offset;
         v9x_intel_pool_bytes = plan.bytes;
         v9x_pool_result("kept", 0ul);
@@ -267,10 +273,17 @@ void V9X_LEAF_FAR v9x_intel_pool_setup(unsigned short device_id)
         v9x_pool_release();
     }
 
-    if (V9xMiniI9xxPoolCall(V9X_POOL_FN_ALLOC, plan.first_entry,
-                            plan.entry_count, 0ul) == 0u) {
-        v9x_pool_result("refused-alloc", v9x_i9xx_pool_regs[2]);
-        return;
+    /* Windows may not have that many fixed pages to give: an 8 MiB 915GM
+     * was refused 32 MiB and ran with no pool at all (GitHub 83). A smaller
+     * pool is worth having, so ask for half until the minimum. */
+    while (V9xMiniI9xxPoolCall(V9X_POOL_FN_ALLOC, plan.first_entry,
+                               plan.entry_count, 0ul) == 0u) {
+        if (v9x_i9xx_pool_regs[2] != V9X_POOL_ALLOC_NO_PAGES ||
+            v9x_i9xx_pool_halve(&plan) == V9X_FALSE) {
+            v9x_pool_result("refused-alloc", v9x_i9xx_pool_regs[2]);
+            return;
+        }
+        v9x_pool_hex("PlanBytes", plan.bytes);
     }
     reason = v9x_pool_check_pages(&layout, plan.entry_count, &refused_at);
     if (reason != V9X_I9XX_POOL_OK) {

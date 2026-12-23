@@ -129,6 +129,41 @@ v9x_u16 v9x_i9xx_pool_size(const struct v9x_i9xx_pool_layout *layout,
     return V9X_I9XX_POOL_OK;
 }
 
+static void v9x_i9xx_pool_set_entries(struct v9x_i9xx_pool_plan *plan,
+                                      v9x_u32 entries)
+{
+    plan->entry_count = entries;
+    plan->bytes = entries * V9X_I9XX_POOL_PAGE_BYTES;
+}
+
+v9x_u16 v9x_i9xx_pool_halve(struct v9x_i9xx_pool_plan *plan)
+{
+    v9x_u32 bytes;
+
+    if (plan == 0) {
+        return V9X_FALSE;
+    }
+    bytes = (plan->bytes / 2ul) & ~(V9X_I9XX_POOL_GRAIN_BYTES - 1ul);
+    if (bytes < V9X_I9XX_POOL_MIN_BYTES) {
+        return V9X_FALSE;
+    }
+    v9x_i9xx_pool_set_entries(plan, bytes / V9X_I9XX_POOL_PAGE_BYTES);
+    return V9X_TRUE;
+}
+
+v9x_u16 v9x_i9xx_pool_keep(struct v9x_i9xx_pool_plan *plan,
+                           v9x_u32 mapped_entries)
+{
+    if (plan == 0 || mapped_entries == 0ul ||
+        mapped_entries > plan->entry_count ||
+        (mapped_entries & (V9X_I9XX_POOL_GRAIN_BYTES /
+                           V9X_I9XX_POOL_PAGE_BYTES - 1ul)) != 0ul) {
+        return V9X_FALSE;
+    }
+    v9x_i9xx_pool_set_entries(plan, mapped_entries);
+    return V9X_TRUE;
+}
+
 static void v9x_i9xx_pool_sift(v9x_u32 *pages, v9x_u32 root, v9x_u32 count)
 {
     v9x_u32 child;

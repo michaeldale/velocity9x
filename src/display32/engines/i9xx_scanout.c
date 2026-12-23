@@ -190,10 +190,6 @@ static int v9x_i9xx_pipestat_baselined = 0;
  */
 #define V9X_I9XX_FRAME_READ_TRIES 4ul
 
-/* The desktop 915G/915GV/910GL's GMA 900 (gma950_hw16.c's 2582 row), whose
- * FW_BLC the watermark path leaves as the BIOS set it. */
-#define V9X_I9XX_PCI_915G_DESKTOP 0x2582ul
-
 /* Whether the last frame_now composed a consistent pair. A read that ran
  * out of tries is not a frame count, and a flip is kept pending on it
  * rather than completed against a number that may be off by 256. */
@@ -631,17 +627,18 @@ static void v9x_i9xx_note_watermarks(void)
         return;
     }
     /*
-     * The desktop 915G/915GV (8086:2582) keeps the BIOS's FW_BLC, 8 in every
-     * mode on both machines that reported (GitHub 56 and 75). At 640x480
-     * this function's 22, then 20, left Unreal Tournament's picture shifted
-     * sideways on GitHub 56, the second also underrunning (PIPEASTAT bit
-     * 31), while 800x600 and 1024x768 worked with ours. A test of whether
-     * the write is the cause, not a finding: the 915GM, whose watermarks
-     * have run clean on M-8Z30ST, still gets them. Decided here and not by
-     * an engine cap because the 16-bit driver's _TEXT has no room left
-     * (docs\issues\2026-12-17-github-56-915gv-640x480-shifted-and-blank.md).
+     * The desktop 915G/915GV (8086:2582) and 945G (2772) keep the BIOS's
+     * FW_BLC, 8 in every mode. At 640x480 this function's 22, then 20, left
+     * Unreal Tournament's picture shifted sideways on GitHub 56, the second
+     * also underrunning (PIPEASTAT bit 31); leaving the BIOS's value fixed
+     * it. GitHub 84's 945G has the same BIOS values, got the same 20 and
+     * underran the same way. The mobile parts, whose watermarks have run
+     * clean, still get ours. Decided here and not by an engine cap because
+     * the 16-bit driver's _TEXT has no room left
+     * (docs\issues\2026-12-17-github-56-915gv-640x480-shifted-and-blank.md,
+     * docs\issues\2026-12-24-github-84-945g-640x480-unsteady.md).
      */
-    if (v9x_hal->engine.pci_device == V9X_I9XX_PCI_915G_DESKTOP) {
+    if (v9x_i9xx_wm_keep_bios(v9x_hal->engine.pci_device) != V9X_FALSE) {
         return;
     }
     if (want != 0ul && want != fw_blc) {

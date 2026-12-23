@@ -6271,12 +6271,13 @@ IFDEF V9X_INTEL_MMIO_FINGERPRINT
 ; every PTE read back after. Proved as G3PM.VXD on the netbook first
 ; (docs\decisions\2026-11-12-intel-gen3-texture-pool-phase2.md).
 
-; Out: EBX = physical pages, ECX = state, EDX = saved PTE, ESI = mismatches.
+; Out: EBX = physical pages, ECX = state, EDX = pages in the pool,
+; ESI = mismatches.
 BeginProc V9xMini_I9xx_Pool_Info
     VMMcall _GetDemandPageInfo,<<OFFSET32 V9xI9xxPoolDemand>,0>
     mov     ebx, V9xI9xxPoolDemand[4]   ; DIPhys_Count, VMM.INC DemandInfoStruc
     mov     ecx, V9xI9xxPoolState
-    mov     edx, V9xI9xxPoolSaved
+    mov     edx, V9xI9xxPoolCount
     mov     esi, V9xI9xxPoolBad
     ret
 EndProc V9xMini_I9xx_Pool_Info

@@ -102,6 +102,21 @@ struct v9x_i9xx_pool_plan {
 v9x_u16 v9x_i9xx_pool_size(const struct v9x_i9xx_pool_layout *layout,
                            struct v9x_i9xx_pool_plan *plan);
 
+/*
+ * Halve PLAN, for when Windows has not that many fixed pages to give (GitHub
+ * issue 83). V9X_FALSE, with PLAN untouched, once half would be under
+ * V9X_I9XX_POOL_MIN_BYTES.
+ */
+v9x_u16 v9x_i9xx_pool_halve(struct v9x_i9xx_pool_plan *plan);
+
+/*
+ * Cut PLAN to the MAPPED_ENTRIES an earlier Enable of this boot mapped.
+ * V9X_FALSE, with PLAN untouched, for a count no plan of ours gives: none,
+ * more than PLAN's, or part of a grain.
+ */
+v9x_u16 v9x_i9xx_pool_keep(struct v9x_i9xx_pool_plan *plan,
+                           v9x_u32 mapped_entries);
+
 /* Sort a page list ascending, in place (heapsort: no recursion, no
  * allocation). The GTT order of the pool's pages does not matter; sorting
  * is what lets the check below find a page listed twice in one pass. */

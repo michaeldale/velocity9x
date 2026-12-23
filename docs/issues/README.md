@@ -4,6 +4,8 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2026-12-24 GMA 900, Dell D410 (GitHub issue 83): Windows refused the texture pool's 32 MiB of fixed pages (reason 6) and the driver ran with none; it now asks for half down to 4 MiB; retry run on the netbook with the refusal forced, the D410 not run](2026-12-24-github-83-gma900-pool-pages-refused.md)
+- [2026-12-24 Desktop GMA 950 (GitHub issue 84): unsteady picture at 640x480; the driver's watermark starves the display as on the 915GV of GitHub 56; fixed in source by leaving the BIOS's FW_BLC on the 945G too, not run on one](2026-12-24-github-84-945g-640x480-unsteady.md)
 - [2026-12-23 DirectX 8: an indexed draw with a negative base vertex draws nothing on the HD 7570, Voodoo5 and RIVA 128ZX, the three without pixel shaders (dispbench DB3D8 IndexRange.NegativeBase); cause unknown, the DDI log owed](2026-12-23-dx8-negative-base-vertex-draws-nothing.md)
 - [2026-12-23 Voodoo5: a draw with fog enabled is not drawn at all (dispbench DB3D FillFog); fog is not built or claimed for 3dfx and the draw is refused whole](2026-12-23-voodoo5-fogged-draws-vanish.md)
 - [2026-12-23 GMA 950, GMA 900, Voodoo5 and RIVA 128ZX: a triangle reaching past the engine's limit (4096 or 2048 pixels) was not drawn. Fixed: the core's clipper refused it before cutting it (measured on the GMA 950). Open, by reading, for the Rage 128 (2048), and for NV50 and the HD 4600 past 8192](2026-12-23-gen3-dx8-drops-triangles-past-the-limit.md)

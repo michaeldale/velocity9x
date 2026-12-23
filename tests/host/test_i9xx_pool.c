@@ -453,8 +453,70 @@ static void test_property(void)
     CHECK(accepted >= 200ul);
 }
 
+/*
+ * GitHub issue 83: Windows refused 32 MiB of fixed pages on a 915GM and the
+ * driver ran with no pool. It asks again for half, down to the minimum.
+ */
+static void test_halve(void)
+{
+    struct v9x_i9xx_pool_layout layout;
+    struct v9x_i9xx_pool_plan plan;
+
+    netbook_layout(&layout);
+    CHECK(v9x_i9xx_pool_size(&layout, &plan) == V9X_I9XX_POOL_OK);
+    CHECK(v9x_i9xx_pool_halve(&plan) == V9X_TRUE);
+    CHECK(plan.bytes == 16ul * MIB && plan.entry_count == 4096ul);
+    CHECK(plan.first_entry == 2048ul && plan.aperture_offset == 8ul * MIB);
+    CHECK(v9x_i9xx_pool_check_plan(&layout, &plan) == V9X_I9XX_POOL_OK);
+    CHECK(v9x_i9xx_pool_halve(&plan) == V9X_TRUE);
+    CHECK(plan.bytes == 8ul * MIB && plan.entry_count == 2048ul);
+    CHECK(v9x_i9xx_pool_halve(&plan) == V9X_TRUE);
+    CHECK(plan.bytes == 4ul * MIB && plan.entry_count == 1024ul);
+    /* Below the minimum: refused, and the plan left as it was. */
+    CHECK(v9x_i9xx_pool_halve(&plan) == V9X_FALSE);
+    CHECK(plan.bytes == 4ul * MIB && plan.entry_count == 1024ul);
+
+    /* An odd size stays a whole number of four-page grains. */
+    layout.mapped_bytes = 17ul * MIB + 16ul * 1024ul;
+    CHECK(v9x_i9xx_pool_size(&layout, &plan) == V9X_I9XX_POOL_OK);
+    CHECK(v9x_i9xx_pool_halve(&plan) == V9X_TRUE);
+    CHECK((plan.entry_count & 3ul) == 0ul);
+    CHECK(plan.bytes == plan.entry_count * 4096ul);
+
+    CHECK(v9x_i9xx_pool_halve(0) == V9X_FALSE);
+}
+
+/*
+ * A mode change plans from the layout again and must publish what is mapped,
+ * not what was first asked for: the entries past a smaller pool are not its.
+ */
+static void test_keep(void)
+{
+    struct v9x_i9xx_pool_layout layout;
+    struct v9x_i9xx_pool_plan plan;
+
+    netbook_layout(&layout);
+    CHECK(v9x_i9xx_pool_size(&layout, &plan) == V9X_I9XX_POOL_OK);
+    CHECK(v9x_i9xx_pool_keep(&plan, 8192ul) == V9X_TRUE);
+    CHECK(plan.bytes == 32ul * MIB && plan.entry_count == 8192ul);
+    CHECK(v9x_i9xx_pool_keep(&plan, 2048ul) == V9X_TRUE);
+    CHECK(plan.bytes == 8ul * MIB && plan.entry_count == 2048ul);
+    CHECK(plan.first_entry == 2048ul && plan.aperture_offset == 8ul * MIB);
+
+    /* More than the plan, none, or part of a grain: not a pool this driver
+     * mapped (an older mini-VDD answers with a PTE there). */
+    CHECK(v9x_i9xx_pool_keep(&plan, 4096ul) == V9X_FALSE);
+    CHECK(v9x_i9xx_pool_keep(&plan, 0ul) == V9X_FALSE);
+    CHECK(v9x_i9xx_pool_keep(&plan, 1026ul) == V9X_FALSE);
+    CHECK(v9x_i9xx_pool_keep(&plan, 0x7ffbe001ul) == V9X_FALSE);
+    CHECK(v9x_i9xx_pool_keep(0, 2048ul) == V9X_FALSE);
+    CHECK(plan.bytes == 8ul * MIB && plan.entry_count == 2048ul);
+}
+
 unsigned int v9x_run_i9xx_pool_tests(void)
 {
+    test_halve();
+    test_keep();
     test_size_netbook();
     test_size_limits();
     test_size_bad_layout();

@@ -227,8 +227,27 @@ static void test_a_live_plane_leaves_room_for_a_burst(void)
             V9X_I9XX_WM_MIN_BURST);
 }
 
+/*
+ * The two desktop chips whose BIOS keeps 8 in every mode, and where ours at
+ * 640x480 starved the pipe: the 915GV of GitHub issue 56 and the 945G of
+ * issue 84 (PIPEASTAT bit 31 on both). Every other part still gets the
+ * arithmetic: the netbook's 27AE, whose BIOS value underran, the 915GM and
+ * the G31.
+ */
+static void test_the_desktop_chips_keep_the_bios_watermark(void)
+{
+    WMCHECK(v9x_i9xx_wm_keep_bios(0x2582ul) == V9X_TRUE);
+    WMCHECK(v9x_i9xx_wm_keep_bios(0x2772ul) == V9X_TRUE);
+    WMCHECK(v9x_i9xx_wm_keep_bios(0x27aeul) == V9X_FALSE);
+    WMCHECK(v9x_i9xx_wm_keep_bios(0x27a2ul) == V9X_FALSE);
+    WMCHECK(v9x_i9xx_wm_keep_bios(0x2592ul) == V9X_FALSE);
+    WMCHECK(v9x_i9xx_wm_keep_bios(0x29c2ul) == V9X_FALSE);
+    WMCHECK(v9x_i9xx_wm_keep_bios(0ul) == V9X_FALSE);
+}
+
 unsigned int v9x_run_i9xx_wm_tests(void)
 {
+    test_the_desktop_chips_keep_the_bios_watermark();
     test_a_live_plane_leaves_room_for_a_burst();
     test_merge_preserves_the_unknown();
     test_cpp_from_dspcntr();

@@ -77,6 +77,14 @@ v9x_u32 v9x_i9xx_wm_plane(v9x_u32 pixel_rate_khz, v9x_u32 cpp,
                           v9x_u32 fifo_size, v9x_u32 latency_ns);
 
 /*
+ * Whether PCI_DEVICE keeps the FW_BLC its BIOS set: V9X_TRUE for the desktop
+ * 915G/915GV (2582) and 945G/GZ/GC (2772). Their BIOS leaves 8 in every
+ * mode, and the arithmetic's 20 at 640x480 ran the pipe dry on both
+ * (GitHub issues 56 and 84).
+ */
+v9x_u16 v9x_i9xx_wm_keep_bios(v9x_u32 pci_device);
+
+/*
  * FW_BLC as i915 composes it: plane A in bits 5:0, plane B in 21:16, and
  * the two burst-length bits at 8 and 24 that say a fetch is eight
  * cachelines.

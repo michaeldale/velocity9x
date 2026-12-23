@@ -743,7 +743,8 @@ V9XMINI_FN_RS690_MMIO_MAP   EQU 002Bh
 ;
 ; POOL_INFO: out AX=1, EBX = physical pages (_GetDemandPageInfo
 ;   DIPhys_Count), ECX = state (0 none, 1 allocated, 2 mapped), EDX = the
-;   PTE the pool's entries held, ESI = PTEs that failed to read back.
+;   pages asked for last, the pool's own once the state is not 0, ESI = PTEs
+;   that failed to read back.
 ; POOL_ALLOC in: EBX = first entry, ECX = page count (at most 8192). Refuses
 ;   unless the state is 0, the entries lie in the GTT and all hold one
 ;   value (not asked of Haswell, the G33 or Pineview, whose BIOS may leave
