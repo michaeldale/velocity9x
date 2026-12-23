@@ -1,0 +1,9 @@
+UT2004 Build UT2004_Build_[2004-09-21_19.13]
+Windows 98 4.10 (Build: 67766446)
+GenuineIntel PentiumPro-class processor @ 1666 MHz with 1023MB RAM
+Velocity9x Intel GMA 950 (945GSE) (0)
+
+dm-rankin?spectatoronly=1?numbots=12?quickstart=1?attractcam=1 -benchmark -seconds=77 -exec=..\Benchmark\Stuff\botmatchexec.txt -nosound
+
+4.044985 / 9.946356 / 32.699112 fps         rand[11503]
+Score = 9.973630

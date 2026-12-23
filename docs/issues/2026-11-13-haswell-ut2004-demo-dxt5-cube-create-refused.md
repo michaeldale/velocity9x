@@ -559,3 +559,6 @@ The D3D8 logging proxy (`d3d8log3`, measurement only) and the real
 Closed. Each fix above was measured. Two things carry on: whether the
 reflections look right (not judged), and Gen3 drawing a doubled single
 stage as MODULATE, which is listed after 1.0 in the 1.0 plan.
+
+**2026-12-23:** the same botmatch on the netbook with 1.11.0 runs 9.95 and 9.91 fps
+([record](../decisions/2026-12-23-netbook-quake3-ut2004-on-1.11.0.md)).

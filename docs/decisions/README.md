@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-23 GMA 950 netbook on 1.11.0: the UT2004 demo's botmatch runs 9.9 fps against 4.2 in November (two runs, nothing refused, frames right), Quake 3's demo001 18.7 against 14.8 in October; which change did it was not separated](2026-12-23-netbook-quake3-ut2004-on-1.11.0.md)
 - [2026-12-23 1.11.0 release checks on `d7914d7c`: nine machines (HD 4600, HD 2500, GMA 950, GMA 900, HD 7570, t630 Carrizo, Voodoo5, RIVA 128ZX, VMware); nothing that passed in 1.10.0 fails, the known RIVA 128ZX and Voodoo5 failures remain; the Cezanne was offline](2026-12-23-1.11.0-release-checks.md)
 - [2026-12-23 Haswell GT1 in the low-power parts (8086:0A0E, GitHub issue 80) binds on a DOS survey as the HD 4600 with 70 vertex threads, the PRM's GT1 limit, where the 0412 asks for 280; not run on one](2026-12-23-haswell-ult-gt1-0a0e.md)
 - [2026-12-23 GCN: the ring now waits for a surface's flush before a draw samples it; GTA San Andreas's shadow chain, rebuilt in V9XD9, was wrong in 8 of 8 frames on the Cezanne and is right with the wait; the t630 never showed it; the owner confirms the game, boot 313](2026-12-23-gcn-ring-waits-before-sampling.md)

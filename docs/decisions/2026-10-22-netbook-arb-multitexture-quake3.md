@@ -72,3 +72,6 @@ path, in two bursts of 22 at the end of each demo, not examined.
 - **Quake 2 and Half-Life**, which may now take the ARB path where they
   took SGIS. Not run.
 - **The HD 4600**, the plan's other step 5 machine. Not run.
+
+**2026-12-23:** the same demo on 1.11.0 runs 18.7 and 18.8 fps
+([record](2026-12-23-netbook-quake3-ut2004-on-1.11.0.md)).
