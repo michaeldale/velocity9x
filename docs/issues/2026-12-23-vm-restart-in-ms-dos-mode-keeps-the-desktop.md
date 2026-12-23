@@ -85,7 +85,7 @@ mode and back worked again (boot 84). Posted on GitHub issue 40 as a test build
 
 ferrellsl ran the `c291c6e8` test build, on VMware 26H2 by their earlier
 comment: "you fixed the blank desktop and I get dropped to the DOS prompt as
-expected." They did not say whether `exit` brought Windows back.
+expected." They later added that `exit` brings Windows back.
 
 - The beep is still there, about a second long, and does not bother them.
   With the prompt showing, it is not from keys pressed at a stuck screen.
@@ -118,4 +118,7 @@ refused draw. One picture was looked at, Car Chase, and it was right.
 
 So the missing tests are not a fault this build has here. What differs on the
 reporter's machine is not known: which tests, the DirectX version, the memory
-given to the VM, and 26H2 itself are all open. Not asked yet.
+given to the VM, and 26H2 itself are all open. Asked on issue 40 the same day,
+with this machine's setup and results: Ryzen 7 7700, 64 GB, RTX 4060 (which
+VMware uses through Vulkan), hardware version 19, 1 processor, 256 MB of
+graphics memory.
