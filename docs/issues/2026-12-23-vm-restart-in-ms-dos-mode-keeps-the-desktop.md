@@ -80,3 +80,27 @@ The whole `c291c6e8` `vm` package was then installed on the VMware guest (boot
 83): 6 of 6 probe runs finished, no verdict changed since 1.9.0, and MS-DOS
 mode and back worked again (boot 84). Posted on GitHub issue 40 as a test build
 (SHA-256 `1b96fc31...`); no answer yet.
+
+## 2026-12-23, later: confirmed by a reporter, and a second test build
+
+ferrellsl ran the `c291c6e8` test build, on VMware 26H2 by their earlier
+comment: "you fixed the blank desktop and I get dropped to the DOS prompt as
+expected." They did not say whether `exit` brought Windows back.
+
+- The beep is still there, about a second long, and does not bother them.
+  With the prompt showing, it is not from keys pressed at a stuck screen.
+  Cause unknown.
+- 3DMark 2001 went from about 3400 to 4300 for them, with VMware also
+  updated between the two runs, so the gain is not the driver's by this.
+- Some 3DMark 2001 tests did not run and gave a "missing hardware error".
+  They are not sure whether that is new. Which tests, not said. Our VMware
+  26.0.1 guest ran all 17 on 2026-12-16
+  ([record](../decisions/2026-12-16-vm-pixel-shaders.md)); it has not been
+  run on a build since then for this.
+
+A second test build, `0abd9dd0`, was posted at the same minute (SHA-256
+`38b88616...`). It adds the full-screen DOS box fix
+([record](2026-12-15-vm-dos-box-text-without-glyphs.md)). The whole package
+was installed on the VMware guest first (boot 86): 6 of 6 probe runs, no
+verdict changed since 1.9.0, a full-screen DOS box showed its text with no
+key press, and MS-DOS mode and back worked (boot 87). No answer on it yet.
