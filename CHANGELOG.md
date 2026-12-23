@@ -4,8 +4,22 @@ All notable Velocity9x changes are recorded here. The project uses semantic
 version numbers for product milestones; diagnostic builds retain a separate
 build identifier so exact guest-tested binaries remain traceable.
 
-## 1.11.0 - not yet released
+## 1.11.0 - 2026-12-23
 
+- **`ati` package, Carrizo and Cezanne: DirectX 9 programs get hardware
+  vertex processing, with vertex shader 2.0.** The GPU runs the program's
+  vertex shaders, and its transforms and lighting when it has none; before,
+  DirectX did both on the CPU. DirectX 8 programs still use the CPU. On the
+  Carrizo the program's vertex and index buffers are also kept in video
+  memory and drawn from there. 3DMark03 completes on the HP t630 (2691; 287
+  on 1.10.0), and its grabbed frames match a run with the vertex work on the
+  CPU. The hardware vertex probe passes on both chips
+  ([frames](docs/decisions/2026-12-22-gcn-hwvp-frame-check-and-profile.md),
+  [buffers](docs/decisions/2026-12-22-gcn-resident-vb-drawn-in-place.md),
+  [Cezanne](docs/decisions/2026-12-23-cezanne-table-fog.md)). On the Cezanne
+  the first draws after a restart could be missing; that is fixed in the
+  source and not yet run there
+  ([issue](docs/issues/2026-12-23-cezanne-first-shader-draws-after-boot-missing.md)).
 - **`ati` package, Carrizo and Cezanne: DirectX 9 shader draws (pixel
   shader 1.1 to 3.0) read the program's vertices where they are.** Before, the driver rebuilt every
   vertex on the CPU into its own layout, which a profile of 3DMark03 on the
@@ -18,7 +32,6 @@ build identifier so exact guest-tested binaries remain traceable.
   [ps_1_1](docs/decisions/2026-12-21-gcn-3dmark03-profile-after-fetch-and-ps11.md)). On
   the Cezanne V9XD9 passes all 158 rows too
   ([record](docs/decisions/2026-12-23-cezanne-glide-textures-and-flat-shading.md)).
-  No 3DMark03 frame was checked by eye.
 - **`intel-gma` package, HD 4600: DirectX 9 shader draws (pixel shader 1.1 to
   3.0) read the program's vertices where they are**, as on Carrizo above. A
   profile of 3DMark03 had put 39 % of its main thread in the driver
@@ -59,6 +72,20 @@ build identifier so exact guest-tested binaries remain traceable.
   still stops at Game Test 4 for want of video memory. Measured on the GMA
   950 netbook only
   ([record](docs/decisions/2026-12-22-gen3-dx9-draws-from-the-vertex-buffer.md)).
+- **`intel-gma` package, GMA 900 and 950: the extra texture memory is no
+  longer lost after a warm restart, and pictures a program draws into can use
+  it.** On one owner's GMA 900 laptop 3DMark 2001 SE could not start at
+  1024x768 in 32-bit colour; it now runs every test (268, later 288). The GMA
+  3100 and 3150 also get the second part, not run
+  ([issue](docs/issues/2026-12-22-gma900-pool-refused-after-warm-restart.md),
+  [record](docs/decisions/2026-12-22-gen3-render-target-in-the-pool-netbook.md)).
+- **`intel-gma` package, GMA 4500MHD: laptop panel controls** (brightness,
+  scaling and gamma) on the settings page. Contributed by sdz (GitHub PR 76)
+  and reworked here; the reworked version has not been run on the chip.
+- **`intel-gma` package, GMA 4500, X4500 and 4500MHD: the 3D command ring is
+  checked and retried when it starts.** Contributed by sdz (GitHub PR 77) for
+  the 4500MHD and extended to its sister chips; not run on one here
+  ([record](docs/decisions/2026-12-22-gm45-ring-head-reset.md)).
 - **`intel-gma` package, GMA 900 to X3100 and GM45: the driver no longer
   takes a busy chip for a stopped one.** It gave up after about 0.64 s on one
   frame, then drew without its faster paths until the next mode change; it now
@@ -136,7 +163,6 @@ build identifier so exact guest-tested binaries remain traceable.
   record, `V9XCLK.TXT`, when there is one.** It holds the clock speeds the
   driver found and set
   ([issue](docs/issues/2026-12-16-leftovers-from-closed-github-issues.md)).
-
 - **Every package: an MS-DOS window switched to full screen shows its text
   at once.** It showed only a cursor until a key was pressed or the program
   printed something, because the text font was loaded that late. Seen and
