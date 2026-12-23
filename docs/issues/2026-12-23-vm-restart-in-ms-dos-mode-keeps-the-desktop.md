@@ -95,8 +95,8 @@ expected." They did not say whether `exit` brought Windows back.
 - Some 3DMark 2001 tests did not run and gave a "missing hardware error".
   They are not sure whether that is new. Which tests, not said. Our VMware
   26.0.1 guest ran all 17 on 2026-12-16
-  ([record](../decisions/2026-12-16-vm-pixel-shaders.md)); it has not been
-  run on a build since then for this.
+  ([record](../decisions/2026-12-16-vm-pixel-shaders.md)); checked again
+  below.
 
 A second test build, `0abd9dd0`, was posted at the same minute (SHA-256
 `38b88616...`). It adds the full-screen DOS box fix
@@ -104,3 +104,18 @@ A second test build, `0abd9dd0`, was posted at the same minute (SHA-256
 was installed on the VMware guest first (boot 86): 6 of 6 probe runs, no
 verdict changed since 1.9.0, a full-screen DOS box showed its text with no
 key press, and MS-DOS mode and back worked (boot 87). No answer on it yet.
+
+### 3DMark 2001 SE checked here: all 17 tests run
+
+The same day, on the posted `0abd9dd0` package (VMware 26.0.1, 512 MiB,
+DirectX 9.0c, boot 87), 3DMark 2001 SE at its defaults (1024x768x32) finished
+with a result for all 17 tests, Nature, both bump mapping tests and both pixel
+shader tests among them
+([details](../probe/vm-3dmark2001-2026-12-23/details-boot87.png), score 11,703,
+recorded and not compared). The
+[snapshot](../probe/vm-3dmark2001-2026-12-23/V9XSNA-boot87.INI) counts no
+refused draw. One picture was looked at, Car Chase, and it was right.
+
+So the missing tests are not a fault this build has here. What differs on the
+reporter's machine is not known: which tests, the DirectX version, the memory
+given to the VM, and 26H2 itself are all open. Not asked yet.
