@@ -183,3 +183,8 @@ replacement for the BIOS's copy of that timing and a 1440x900 slot
 ([record](../decisions/2026-12-23-hd4600-vbios-modes.md)). The BIOS changes
 are measured on the i5-4570 with hand-made records; the driver's own plan and
 a digital output are not run.
+
+Test build `velocity9x-1.12.0-test-1d7dca79-intel-gma.zip` (SHA-256
+`d88a33cd...bbd5050d56`) posted on the issue the same day
+([comment](https://github.com/michaeldale/velocity9x/issues/81#issuecomment-7986915405)).
+That build boots on the i5-4570. The reporter's answer over DVI is owed.
