@@ -4,6 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2026-12-23 VMware (GitHub issue 40): Restart in MS-DOS mode leaves the empty desktop on screen; reproduced; DOS runs behind it and `exit` returns to Windows; `Disable` never turns SVGA II off; fix not built](2026-12-23-vm-restart-in-ms-dos-mode-keeps-the-desktop.md)
 - [2026-12-23 Cezanne (GitHub issue 27): the first vertex shader draws after a boot are not drawn (V9XD9 HwvsFull, HwvsScale, HwvsCullCw fail on a first run, pass on a second), with and without the ring wait; Direct3D refused batches until 2D work had started the engine; fixed in the source, run on the machine owed](2026-12-23-cezanne-first-shader-draws-after-boot-missing.md)
 - [2026-12-23 DirectX 8: an indexed draw with a negative base vertex draws nothing on the HD 7570, Voodoo5 and RIVA 128ZX, the three without pixel shaders (dispbench DB3D8 IndexRange.NegativeBase); cause unknown, the DDI log owed](2026-12-23-dx8-negative-base-vertex-draws-nothing.md)
 - [2026-12-23 Voodoo5: a draw with fog enabled is not drawn at all (dispbench DB3D FillFog); fog is not built or claimed for 3dfx and the draw is refused whole](2026-12-23-voodoo5-fogged-draws-vanish.md)

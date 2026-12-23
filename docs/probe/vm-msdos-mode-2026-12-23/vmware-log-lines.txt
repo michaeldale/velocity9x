@@ -1,0 +1,11 @@
+2026-12-23T04:59:21.052Z Guest: toolbox: VMware Tools Service Shutdown.
+2026-12-23T04:59:21.052Z Guest: toolbox: VMware Tools Service Stopping.
+2026-12-23T04:59:22.326Z VMMouse: Disabling VMMouse mode
+2026-12-23T04:59:42.421Z Tools: Tools heartbeat timeout.
+2026-12-23T05:01:11.156Z VMMouse: CMD Read ID
+2026-12-23T05:01:18.837Z SWBScreen: Screen 1 Destroyed: xywh(0, 0, 1024, 768) flags=0x2
+2026-12-23T05:01:18.837Z SWBScreen: Screen 1 Defined: xywh(0, 0, 1024, 768) flags=0x2
+2026-12-23T05:04:14.060Z SWBScreen: Screen 1 Destroyed: xywh(0, 0, 1024, 768) flags=0x2
+2026-12-23T05:04:14.062Z SWBScreen: Screen 0 Defined: xywh(0, 0, 720, 400) flags=0x3
+2026-12-23T05:04:32.073Z SWBScreen: Screen 0 Destroyed: xywh(0, 0, 720, 400) flags=0x3
+2026-12-23T05:04:32.073Z SWBScreen: Screen 1 Defined: xywh(0, 0, 1024, 768) flags=0x2
