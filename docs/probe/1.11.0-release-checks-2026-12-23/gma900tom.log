@@ -1,0 +1,14 @@
+[+0:03] agent 0.20.1, boot 15, desktop True
+[+0:17] display card present: 8086:2592, 8086:2792
+[+0:40] staged 9 files; resetting (reset)
+[+1:58] reset: boot 15 -> 16
+[+2:17] installed: 9 of 9
+[+2:31] probes in place: sent 7 of 7
+[+2:54] V9XD32 default exit=0
+[+3:08] V9XD32 ddi6 exit=0
+[+3:23] V9XD32 ddi5 exit=0
+[+3:32] V9XGLP.EXE exit=0
+[+3:38] V9XGLIDP.EXE exit=0
+[+3:40] V9XR3DP.EXE exit=0
+[+3:42] V9XWPRS.EXE exit=0
+[+3:45] V9XFBCMP.EXE exit=0

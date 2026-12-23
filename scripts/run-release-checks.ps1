@@ -1124,7 +1124,9 @@ if (-not $Previous) {
     $Previous = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'docs\probe') -Directory |
         Where-Object { $_.Name -match '^\d+\.\d+\.\d+-release-checks-\d{4}-\d{2}-\d{2}$' -and
                        $_.FullName -ne $OutDir } |
-        Sort-Object Name | Select-Object -Last 1 | ForEach-Object { $_.FullName })[0]
+        # By version number: as text, 1.9.0 sorts after 1.10.0.
+        Sort-Object { [version]($_.Name -replace '-release-checks-.*$', '') }, Name |
+        Select-Object -Last 1 | ForEach-Object { $_.FullName })[0]
 }
 
 $folderNames = @($machines | ForEach-Object { if ($Baseline) { "$($_.Name)-before" } else { $_.Name } })
