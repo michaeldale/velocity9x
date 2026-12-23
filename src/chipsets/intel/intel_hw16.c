@@ -2,9 +2,14 @@
 #include "velocity9x/intel16.h"
 #include "velocity9x/intel_hsw_mmio16.h"
 #include "velocity9x/leaf16.h"
+#include "velocity9x/types.h"
 
 /* src\display16\intel_panel16.c, in LEAFCODE. */
 extern void V9X_LEAF_FAR v9x_intel_plan_panel(unsigned short device_id);
+extern void V9X_LEAF_FAR v9x_intel_plan_monitor(unsigned short device_id,
+                                                v9x_u16 listed);
+extern const V9X_HW16_MODE *v9x_modes16_edid_mode(
+    unsigned short bits_per_pixel);
 extern void V9X_LEAF_FAR v9x_intel_pool_setup(unsigned short device_id);
 extern void V9X_LEAF_FAR v9x_intel_after_mode_set(
     const V9X_HW16_DEVICE *device);
@@ -274,6 +279,10 @@ static void v9x_intel_publish_diagnostics(const V9X_HW16_DEVICE *device,
      * plane configuration, timing and source words, at offsets Ironlake's
      * CPU display keeps; no counter. */
     if (v9x_intel_is_gen7()) {
+        /* 8 bpp stands for all three depths: the smallest of them. */
+        v9x_intel_plan_monitor(device->device_id,
+                               v9x_modes16_edid_mode(8u) != 0 ?
+                               V9X_TRUE : V9X_FALSE);
         v9x_hsw_publish_layout(write);
         /* The texture pool, after HSW_ENGINE_OPEN has mapped the GTT its
          * PTEs go into (docs\plans\intel-haswell-system-memory-

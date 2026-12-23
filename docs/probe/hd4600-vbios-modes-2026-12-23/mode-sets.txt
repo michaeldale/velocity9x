@@ -1,0 +1,48 @@
+Build=a77a42f2-dirty
+Result=PASS
+RequestW=1440
+RequestH=900
+RequestBpp=16
+ChangeResult=0
+RequestId          : 1441985097
+Width              : 1440
+Height             : 900
+PipeSource=matches
+PipeSourceFound=059F0383
+
+Build=a77a42f2-dirty
+Result=PASS
+RequestW=1440
+RequestH=900
+RequestBpp=32
+ChangeResult=0
+RequestId          : 1031996008
+Width              : 1440
+Height             : 900
+PipeSource=matches
+PipeSourceFound=059F0383
+
+Build=a77a42f2-dirty
+Result=PASS
+RequestW=1920
+RequestH=1080
+RequestBpp=32
+ChangeResult=0
+RequestId          : 230395508
+Width              : 1920
+Height             : 1080
+PipeSource=matches
+PipeSourceFound=077F0437
+
+Build=a77a42f2-dirty
+Result=PASS
+RequestW=1024
+RequestH=768
+RequestBpp=16
+ChangeResult=0
+RequestId          : 1392523328
+Width              : 1024
+Height             : 768
+PipeSource=matches
+PipeSourceFound=03FF02FF
+

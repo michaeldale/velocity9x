@@ -174,3 +174,12 @@ which also asks for the Standard VGA comparison and Verdana's version
 The NAV50 named at the top has this layout with all six slots blank. The patch
 is on for `8086:A011` now, not run on the chip
 ([record](../decisions/2026-12-17-pineview-panel-slot-patch.md)).
+
+## Haswell and Ivy Bridge desktops (GitHub issue 81), 2026-12-23
+
+An HD 4600 with a 2560x1440 monitor on DVI is offered nothing past 1024x768:
+the BIOS passes over a timing above 165 MHz. The driver now plans a
+replacement for the BIOS's copy of that timing and a 1440x900 slot
+([record](../decisions/2026-12-23-hd4600-vbios-modes.md)). The BIOS changes
+are measured on the i5-4570 with hand-made records; the driver's own plan and
+a digital output are not run.

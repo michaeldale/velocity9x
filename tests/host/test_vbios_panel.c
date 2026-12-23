@@ -505,6 +505,187 @@ static void test_vbios_refuses_a_bad_vbt(void)
     VBIOSCHECK(plan_vbt(&patch) == V9X_VBIOS_PANEL_NOT_ROM);
 }
 
+/* A 2560x1440 monitor's preferred timing, 241.50 MHz, as the Ironlake's BIOS
+ * holds it (docs\probe\w9qi2f4f-ironlake-audit-2026-10-22\VIDEOROM.BIN). */
+static const v9x_u8 timing_1440p[18] = {
+    0x56u, 0x5eu, 0x00u, 0xa0u, 0xa0u, 0xa0u, 0x29u, 0x50u, 0x30u,
+    0x20u, 0x35u, 0x00u, 0xbbu, 0x89u, 0x21u, 0x00u, 0x00u, 0x1au
+};
+static const v9x_u8 timing_1080p[18] = {
+    0x02u, 0x3au, 0x80u, 0x18u, 0x71u, 0x38u, 0x2du, 0x40u, 0x58u,
+    0x2cu, 0x45u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x1eu
+};
+static const v9x_u8 timing_900[18] = {
+    0x9au, 0x29u, 0xa0u, 0xd0u, 0x51u, 0x84u, 0x22u, 0x30u, 0x50u,
+    0x98u, 0x36u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x1cu
+};
+
+#define EDID_COPY 0x7AEBu
+
+static void seal(v9x_u8 *block)
+{
+    unsigned int index;
+    unsigned int sum = 0u;
+
+    for (index = 0u; index < 127u; ++index) {
+        sum += block[index];
+    }
+    block[127] = (v9x_u8)(0x100u - (sum & 0xffu));
+}
+
+static void make_1440p(v9x_u8 *edid, v9x_u8 *ext)
+{
+    make_edid(edid, 2560u, 1440u);
+    memcpy(edid + 54, timing_1440p, 18);
+    seal(edid);
+    /* A CTA block with an audio block, then VICs 4 and 16 (native). */
+    memset(ext, 0, 128);
+    ext[0] = 2u;
+    ext[1] = 3u;
+    ext[2] = 11u;
+    ext[4] = 0x23u;
+    ext[8] = 0x42u;
+    ext[9] = 4u;
+    ext[10] = 0x90u;
+    seal(ext);
+    make_rom(SLOT_768, SLOT_800);
+    memcpy(&rom[EDID_COPY], timing_1440p, 18);
+}
+
+static void test_vbios_replaces_a_timing_past_the_link(void)
+{
+    v9x_u8 edid[128];
+    v9x_u8 ext[128];
+    struct v9x_vbios_patch patch;
+
+    make_1440p(edid, ext);
+    VBIOSCHECK(v9x_vbios_edid_plan(rom, ROM_BYTES, edid, ext, V9X_FALSE,
+                                   &patch) ==
+               V9X_VBIOS_PANEL_PLANNED);
+    VBIOSCHECK(patch.rom_offset == EDID_COPY);
+    VBIOSCHECK(patch.pam_register == 0x81u && patch.pam_rw == 0x30u);
+    VBIOSCHECK(patch.width == 1920u && patch.height == 1080u);
+    VBIOSCHECK(memcmp(patch.old_bytes, timing_1440p, 18) == 0);
+    VBIOSCHECK(memcmp(patch.new_bytes, timing_1080p, 18) == 0);
+
+    /* The next boot finds the replacement in the copy's place. */
+    memcpy(&rom[EDID_COPY], timing_1080p, 18);
+    VBIOSCHECK(v9x_vbios_edid_plan(rom, ROM_BYTES, edid, ext, V9X_FALSE,
+                                   &patch) ==
+               V9X_VBIOS_PANEL_ALREADY);
+
+    /* No extension: a standard timing, the largest of those declared. */
+    make_1440p(edid, ext);
+    edid[38] = 0x95u; edid[39] = 0x00u;
+    edid[40] = 0xb3u; edid[41] = 0x00u;
+    seal(edid);
+    VBIOSCHECK(v9x_vbios_edid_plan(rom, ROM_BYTES, edid, 0, V9X_FALSE,
+                                   &patch) ==
+               V9X_VBIOS_PANEL_PLANNED);
+    VBIOSCHECK(patch.width == 1680u && patch.height == 1050u);
+
+    /* The monitor's own second descriptor, and a 1080p30 one passed over. */
+    make_1440p(edid, ext);
+    memcpy(edid + 72, timing_900, 18);
+    memcpy(edid + 90, timing_1080p, 18);
+    put_word(edid + 90, 7425u);
+    seal(edid);
+    VBIOSCHECK(v9x_vbios_edid_plan(rom, ROM_BYTES, edid, 0, V9X_FALSE,
+                                   &patch) ==
+               V9X_VBIOS_PANEL_PLANNED);
+    VBIOSCHECK(patch.width == 1440u && patch.height == 900u);
+}
+
+static void test_vbios_edid_refusals(void)
+{
+    v9x_u8 edid[128];
+    v9x_u8 ext[128];
+    struct v9x_vbios_patch patch;
+
+    /* A monitor the BIOS can drive as it is: listed at its own size, as
+     * HDMI allows, or within the limit. */
+    make_1440p(edid, ext);
+    VBIOSCHECK(v9x_vbios_edid_plan(rom, ROM_BYTES, edid, ext, V9X_TRUE,
+                                   &patch) == V9X_VBIOS_PANEL_IN_LIMIT);
+    VBIOSCHECK(patch.width == 0u);
+    make_1440p(edid, ext);
+    memcpy(edid + 54, timing_1080p, 18);
+    seal(edid);
+    VBIOSCHECK(v9x_vbios_edid_plan(rom, ROM_BYTES, edid, ext, V9X_FALSE,
+                                   &patch) ==
+               V9X_VBIOS_PANEL_IN_LIMIT);
+    /* Nothing else declared, and an extension that does not add up. */
+    make_1440p(edid, ext);
+    VBIOSCHECK(v9x_vbios_edid_plan(rom, ROM_BYTES, edid, 0, V9X_FALSE,
+                                   &patch) ==
+               V9X_VBIOS_PANEL_NO_OTHER);
+    ext[127] ^= 1u;
+    VBIOSCHECK(v9x_vbios_edid_plan(rom, ROM_BYTES, edid, ext, V9X_FALSE,
+                                   &patch) ==
+               V9X_VBIOS_PANEL_NO_OTHER);
+    /* A data block that runs past the detailed timings' offset. */
+    make_1440p(edid, ext);
+    ext[8] = 0x5fu;
+    seal(ext);
+    VBIOSCHECK(v9x_vbios_edid_plan(rom, ROM_BYTES, edid, ext, V9X_FALSE,
+                                   &patch) ==
+               V9X_VBIOS_PANEL_NO_OTHER);
+    /* No copy, two copies, and one across a PAM half. */
+    make_1440p(edid, ext);
+    memset(&rom[EDID_COPY], 0, 18);
+    VBIOSCHECK(v9x_vbios_edid_plan(rom, ROM_BYTES, edid, ext, V9X_FALSE,
+                                   &patch) ==
+               V9X_VBIOS_PANEL_NO_COPY);
+    VBIOSCHECK(patch.width == 0u);
+    make_1440p(edid, ext);
+    memcpy(&rom[0x6000u], timing_1440p, 18);
+    VBIOSCHECK(v9x_vbios_edid_plan(rom, ROM_BYTES, edid, ext, V9X_FALSE,
+                                   &patch) ==
+               V9X_VBIOS_PANEL_COPIES);
+    make_1440p(edid, ext);
+    memset(&rom[EDID_COPY], 0, 18);
+    memcpy(&rom[0x7ff8u], timing_1440p, 18);
+    VBIOSCHECK(v9x_vbios_edid_plan(rom, ROM_BYTES, edid, ext, V9X_FALSE,
+                                   &patch) ==
+               V9X_VBIOS_PANEL_SPLIT);
+    /* Not an EDID, not a ROM. */
+    make_1440p(edid, ext);
+    rom[0] = 0u;
+    VBIOSCHECK(v9x_vbios_edid_plan(rom, ROM_BYTES, edid, ext, V9X_FALSE,
+                                   &patch) ==
+               V9X_VBIOS_PANEL_NOT_ROM);
+    edid[127] ^= 1u;
+    VBIOSCHECK(v9x_vbios_edid_plan(rom, ROM_BYTES, edid, ext, V9X_FALSE,
+                                   &patch) ==
+               V9X_VBIOS_PANEL_NO_EDID);
+}
+
+/* The HD 4600's slots: the first headed 848x480, the rest blank. */
+static void test_vbios_adds_a_1440x900_slot(void)
+{
+    struct v9x_vbios_patch patch;
+    char text[8];
+
+    make_rom(0x1246u, 0x1260u);
+    put_slot(0x1246u, 848u, 480u);
+    put_blank_slot(0x1260u);
+    VBIOSCHECK(v9x_vbios_extra_plan(rom, ROM_BYTES, &patch) ==
+               V9X_VBIOS_PANEL_BLANK);
+    VBIOSCHECK(patch.header_offset == 0x1260u);
+    VBIOSCHECK(patch.rom_offset == 0x1268u);
+    VBIOSCHECK(patch.pam_register == 0x81u && patch.pam_rw == 0x03u);
+    VBIOSCHECK(patch.mode == 0x63u);
+    VBIOSCHECK(memcmp(patch.new_bytes, timing_900, 18) == 0);
+
+    memcpy(&rom[0x1260u], patch.header_new, 8);
+    memcpy(&rom[0x1268u], patch.new_bytes, 18);
+    VBIOSCHECK(v9x_vbios_extra_plan(rom, ROM_BYTES, &patch) ==
+               V9X_VBIOS_PANEL_ALREADY);
+    VBIOSCHECK(patch.mode == 0x63u);
+    v9x_vbios_format_mode(&patch, text);
+    VBIOSCHECK(strcmp(text, "0163") == 0);
+}
+
 static void test_vbios_formats_the_header_record(void)
 {
     struct v9x_vbios_patch patch;
@@ -558,6 +739,9 @@ unsigned int v9x_run_vbios_panel_tests(void)
     test_vbios_fills_the_pineview_slot();
     test_vbios_takes_the_timing_from_the_vbt();
     test_vbios_refuses_a_bad_vbt();
+    test_vbios_replaces_a_timing_past_the_link();
+    test_vbios_edid_refusals();
+    test_vbios_adds_a_1440x900_slot();
     test_vbios_formats_the_header_record();
     return vbios_failures;
 }

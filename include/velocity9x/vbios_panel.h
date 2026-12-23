@@ -67,6 +67,10 @@
 #define V9X_VBIOS_PAM_LOW_RW ((v9x_u8)0x03u)
 #define V9X_VBIOS_PAM_HIGH_RW ((v9x_u8)0x30u)
 #define V9X_VBIOS_PAM_HALF_BYTES ((v9x_u16)0x4000u)
+/* The same registers with the same bits, moved, on Ivy Bridge and Haswell
+ * (3rd generation Core datasheet vol 2 2.5.22; 4th generation Core datasheet
+ * vol 2, 328898, 3.1.22: PAM1 at 81h). */
+#define V9X_VBIOS_PAM1_GEN7 ((v9x_u8)0x81u)
 
 /* What v9x_vbios_panel_plan found. */
 #define V9X_VBIOS_PANEL_PLANNED  ((v9x_u16)1u)  /* a patch to apply */
@@ -80,6 +84,10 @@
 #define V9X_VBIOS_PANEL_SPLIT    ((v9x_u16)9u)  /* crosses a 16 KiB PAM half */
 #define V9X_VBIOS_PANEL_BLANK    ((v9x_u16)10u) /* a blank slot to fill */
 #define V9X_VBIOS_PANEL_NO_VBT   ((v9x_u16)11u) /* no usable panel timing */
+#define V9X_VBIOS_PANEL_IN_LIMIT ((v9x_u16)12u) /* the BIOS can use it as is */
+#define V9X_VBIOS_PANEL_NO_OTHER ((v9x_u16)13u) /* no usable timing declared */
+#define V9X_VBIOS_PANEL_NO_COPY  ((v9x_u16)14u) /* the BIOS holds no copy */
+#define V9X_VBIOS_PANEL_COPIES   ((v9x_u16)15u) /* more than one copy */
 
 /*
  * The panel's timing where there is no EDID: the BIOS's own tables, as
@@ -108,6 +116,8 @@ struct v9x_vbios_patch {
     v9x_u16 header_offset;
     v9x_u8 header_old[8];
     v9x_u8 header_new[8];
+    /* The first mode-table number of the slot, 60h and up; 0 if no slot. */
+    v9x_u8 mode;
 };
 
 /*
@@ -133,6 +143,48 @@ v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan_vbt(const v9x_u8 *rom,
                                               struct v9x_vbios_patch *patch);
 
 /*
+ * The monitor's timing in the BIOS's own copy of its EDID.
+ *
+ * Ivy Bridge's and Haswell's BIOSes derive everything they offer from the
+ * detailed timings they copied into shadow RAM at POST: modes 17Dh-17Fh are
+ * the first one usable, and the VBE list starts at the largest standard mode
+ * inside it. One above 165 MHz (single-link DVI) is passed over, so a
+ * 2560x1440 monitor on DVI is offered nothing past 1024x768 (GitHub issue
+ * 81; docs\decisions\2026-12-23-hd4600-vbios-modes.md).
+ *
+ * This plans the replacement of that one descriptor, found by its own 18
+ * bytes, with the largest timing within the limit that the monitor itself
+ * declares: a detailed timing in either block, a standard timing, or 1080p60
+ * in the CTA extension. Nothing the monitor does not declare is ever planned.
+ * ext is the first extension block, or null. The record is the one below;
+ * width and height are the replacement's.
+ *
+ * listed says the BIOS already offers the monitor's own size, which HDMI and
+ * DisplayPort allow past 165 MHz: then nothing is planned.
+ */
+#define V9X_VBIOS_CLOCK_LIMIT ((v9x_u16)16500u)   /* 10 kHz units */
+
+v9x_u16 V9X_LEAF_FAR v9x_vbios_edid_plan(const v9x_u8 *rom,
+                                         v9x_u16 rom_bytes,
+                                         const v9x_u8 *edid,
+                                         const v9x_u8 *ext,
+                                         v9x_u16 listed,
+                                         struct v9x_vbios_patch *patch);
+
+/*
+ * A 1440x900 slot beside it, planned as v9x_vbios_panel_plan plans a panel's.
+ * The monitor's own timing carries it on a digital output (the BIOS scales),
+ * the DMT 60 Hz timing on VGA. These BIOSes never list a slot, so the record
+ * of its mode number tells the mini-VDD to ask about it.
+ */
+#define V9X_VBIOS_EXTRA_WIDTH  ((v9x_u16)1440u)
+#define V9X_VBIOS_EXTRA_HEIGHT ((v9x_u16)900u)
+
+v9x_u16 V9X_LEAF_FAR v9x_vbios_extra_plan(const v9x_u8 *rom,
+                                          v9x_u16 rom_bytes,
+                                          struct v9x_vbios_patch *patch);
+
+/*
  * The SYSTEM.INI record the mini-VDD parses, fixed width so the assembly
  * reads it by position: "OOOO PP MM " then the old and the new descriptor as
  * 36 hex digits each, separated by a space. Upper-case hex.
@@ -140,6 +192,9 @@ v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan_vbt(const v9x_u8 *rom,
 #define V9X_VBIOS_PATCH_TEXT_BYTES ((v9x_u16)85u)
 #define V9X_VBIOS_PATCH_SECTION "Velocity9x"
 #define V9X_VBIOS_PATCH_KEY "VbiosPanelPatch"
+#define V9X_VBIOS_EDID_KEY "VbiosEdidPatch"
+/* The filled slot's first VBE mode number, in hex: three modes from it. */
+#define V9X_VBIOS_MODES_KEY "VbiosPanelModes"
 
 void V9X_LEAF_FAR v9x_vbios_panel_format(const struct v9x_vbios_patch *patch,
                                          char *text);
@@ -154,5 +209,10 @@ void V9X_LEAF_FAR v9x_vbios_panel_format(const struct v9x_vbios_patch *patch,
 
 void V9X_LEAF_FAR v9x_vbios_panel_format_header(
     const struct v9x_vbios_patch *patch, char *text);
+
+/* V9X_VBIOS_MODES_KEY's value, "0163": VBE numbers are 100h up. Writes five
+ * bytes with the terminator. */
+void V9X_LEAF_FAR v9x_vbios_format_mode(const struct v9x_vbios_patch *patch,
+                                        char *text);
 
 #endif

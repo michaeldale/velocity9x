@@ -33,6 +33,50 @@
 #define V9X_VBIOS_SLOT_WIDTH ((v9x_u16)2u)
 #define V9X_VBIOS_SLOT_HEIGHT ((v9x_u16)4u)
 
+/* Standard timings and CTA codes this can stand in for, as VESA DMT 1.0 and
+ * CTA-861 (VIC 16) time them, largest first. standard is the EDID standard
+ * timing's two bytes, 60 Hz. */
+struct v9x_vbios_known {
+    v9x_u16 width;
+    v9x_u16 height;
+    v9x_u8 standard[2];
+    v9x_u8 timing[18];
+};
+
+#define V9X_VBIOS_KNOWN_COUNT ((v9x_u16)4u)
+#define V9X_VBIOS_KNOWN_1080P ((v9x_u16)0u)
+#define V9X_VBIOS_KNOWN_EXTRA ((v9x_u16)3u)     /* 1440x900 */
+
+static const struct v9x_vbios_known v9x_vbios_known[4] = {
+    /* 148.50 MHz, 2200 x 1125, +/+ */
+    { 1920u, 1080u, { 0xD1u, 0xC0u },
+      { 0x02u, 0x3Au, 0x80u, 0x18u, 0x71u, 0x38u, 0x2Du, 0x40u, 0x58u,
+        0x2Cu, 0x45u, 0u, 0u, 0u, 0u, 0u, 0u, 0x1Eu } },
+    /* 146.25 MHz, 2240 x 1089, -/+ */
+    { 1680u, 1050u, { 0xB3u, 0x00u },
+      { 0x21u, 0x39u, 0x90u, 0x30u, 0x62u, 0x1Au, 0x27u, 0x40u, 0x68u,
+        0xB0u, 0x36u, 0u, 0u, 0u, 0u, 0u, 0u, 0x1Cu } },
+    /* 108.00 MHz, 1800 x 1000, reduced blanking, +/+ */
+    { 1600u, 900u, { 0xA9u, 0xC0u },
+      { 0x30u, 0x2Au, 0x40u, 0xC8u, 0x60u, 0x84u, 0x64u, 0x30u, 0x18u,
+        0x50u, 0x13u, 0u, 0u, 0u, 0u, 0u, 0u, 0x1Eu } },
+    /* 106.50 MHz, 1904 x 934, -/+ */
+    { 1440u, 900u, { 0x95u, 0x00u },
+      { 0x9Au, 0x29u, 0xA0u, 0xD0u, 0x51u, 0x84u, 0x22u, 0x30u, 0x50u,
+        0x98u, 0x36u, 0u, 0u, 0u, 0u, 0u, 0u, 0x1Cu } }
+};
+
+/* EDID 1.3 table 3.18: eight standard timings of two bytes. */
+#define V9X_VBIOS_EDID_STANDARD ((v9x_u16)38u)
+#define V9X_VBIOS_STANDARD_COUNT ((v9x_u16)8u)
+/* CTA-861 extension: tag, revision, offset of the detailed timings, flags,
+ * then data blocks of a tag-and-length byte. A video block holds VICs. */
+#define V9X_VBIOS_CTA_TAG        ((v9x_u8)2u)
+#define V9X_VBIOS_CTA_DATA       ((v9x_u16)4u)
+#define V9X_VBIOS_CTA_VIDEO      ((v9x_u8)0x40u)
+#define V9X_VBIOS_CTA_VIC_1080P  ((v9x_u8)16u)
+#define V9X_VBIOS_EDID_CHECKSUM  ((v9x_u16)127u)
+
 static v9x_u16 v9x_vbios_word(const v9x_u8 *at)
 {
     return (v9x_u16)((v9x_u16)at[0] | ((v9x_u16)at[1] << 8));
@@ -300,13 +344,45 @@ static v9x_u16 v9x_vbios_find_timing(const v9x_u8 *rom, v9x_u16 rom_bytes)
     return (v9x_u16)timing;
 }
 
+/* Where a write goes, and the PAM half that opens it. */
+static void v9x_vbios_place(struct v9x_vbios_patch *patch, v9x_u16 offset,
+                            v9x_u8 pam1)
+{
+    patch->rom_offset = offset;
+    patch->pam_register = (v9x_u8)(pam1 +
+                                   (offset / (V9X_VBIOS_PAM_HALF_BYTES * 2u)));
+    patch->pam_rw = ((offset / V9X_VBIOS_PAM_HALF_BYTES) & 1u) != 0u ?
+                    V9X_VBIOS_PAM_HIGH_RW : V9X_VBIOS_PAM_LOW_RW;
+}
+
+/* The first mode number whose entry points at slot. */
+static v9x_u8 v9x_vbios_slot_mode(const v9x_u8 *rom, v9x_u16 rom_bytes,
+                                  v9x_u16 table, v9x_u16 slot)
+{
+    v9x_u16 entry;
+
+    for (entry = 0u; entry < V9X_VBIOS_MODE_TABLE_MAX; ++entry) {
+        v9x_u16 at = (v9x_u16)(table + entry * V9X_VBIOS_MODE_ENTRY_BYTES);
+
+        if ((v9x_u32)at + V9X_VBIOS_MODE_ENTRY_BYTES > (v9x_u32)rom_bytes ||
+            rom[at] == V9X_VBIOS_MODE_END) {
+            break;
+        }
+        if (rom[at] >= V9X_VBIOS_PANEL_MODE_FIRST &&
+            v9x_vbios_word(&rom[at + 2u]) == slot) {
+            return rom[at];
+        }
+    }
+    return 0u;
+}
+
 /*
  * The plan for a panel of width x height whose descriptor is at timing, 18
  * bytes. rom_bytes is v9x_vbios_length's answer.
  */
 static v9x_u16 v9x_vbios_plan_timing(const v9x_u8 *rom, v9x_u16 rom_bytes,
                                      const v9x_u8 *timing, v9x_u16 width,
-                                     v9x_u16 height,
+                                     v9x_u16 height, v9x_u8 pam1,
                                      struct v9x_vbios_patch *patch)
 {
     v9x_u16 table;
@@ -349,11 +425,8 @@ static v9x_u16 v9x_vbios_plan_timing(const v9x_u8 *rom, v9x_u16 rom_bytes,
         return V9X_VBIOS_PANEL_SPLIT;
     }
 
-    patch->rom_offset = offset;
-    patch->pam_register = (v9x_u8)(V9X_VBIOS_PAM1 +
-                                   (offset / (V9X_VBIOS_PAM_HALF_BYTES * 2u)));
-    patch->pam_rw = ((offset / V9X_VBIOS_PAM_HALF_BYTES) & 1u) != 0u ?
-                    V9X_VBIOS_PAM_HIGH_RW : V9X_VBIOS_PAM_LOW_RW;
+    v9x_vbios_place(patch, offset, pam1);
+    patch->mode = v9x_vbios_slot_mode(rom, rom_bytes, table, slot);
     patch->width = width;
     patch->height = height;
     for (index = 0u; index < V9X_VBIOS_DTD_BYTES; ++index) {
@@ -404,7 +477,8 @@ v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan(const v9x_u8 *rom,
     }
     return v9x_vbios_plan_timing(rom, rom_bytes, &edid[V9X_VBIOS_EDID_DTD],
                                  summary.preferred_width,
-                                 summary.preferred_height, patch);
+                                 summary.preferred_height, V9X_VBIOS_PAM1,
+                                 patch);
 }
 
 v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan_vbt(const v9x_u8 *rom,
@@ -439,7 +513,211 @@ v9x_u16 V9X_LEAF_FAR v9x_vbios_panel_plan_vbt(const v9x_u8 *rom,
         return V9X_VBIOS_PANEL_NO_VBT;
     }
     return v9x_vbios_plan_timing(rom, rom_bytes, timing, width, height,
-                                 patch);
+                                 V9X_VBIOS_PAM1, patch);
+}
+
+/* Take timing for the replacement when it is larger than the one held. */
+static void v9x_vbios_offer(struct v9x_vbios_patch *patch,
+                            const v9x_u8 *timing, v9x_u16 width,
+                            v9x_u16 height)
+{
+    v9x_u16 index;
+
+    if (V9X_LEAF_MUL16(width, (v9x_u32)height) <=
+        V9X_LEAF_MUL16(patch->width, (v9x_u32)patch->height)) {
+        return;
+    }
+    patch->width = width;
+    patch->height = height;
+    for (index = 0u; index < V9X_VBIOS_DTD_BYTES; ++index) {
+        patch->new_bytes[index] = timing[index];
+    }
+}
+
+/*
+ * Offer a detailed timing: progressive, within the clock limit, and at least
+ * 50 Hz, so that a 24 or 30 Hz film mode is never a desktop. clock is in
+ * 10 kHz, so 50 Hz is clock x 200 >= the pixels of a frame with blanking.
+ */
+static void v9x_vbios_offer_dtd(struct v9x_vbios_patch *patch,
+                                const v9x_u8 *dtd)
+{
+    v9x_u16 clock = v9x_vbios_word(dtd);
+    v9x_u16 width = (v9x_u16)(dtd[2] | ((v9x_u16)(dtd[4] & 0xF0u) << 4));
+    v9x_u16 h_blank = (v9x_u16)(dtd[3] | ((v9x_u16)(dtd[4] & 0x0Fu) << 8));
+    v9x_u16 height = (v9x_u16)(dtd[5] | ((v9x_u16)(dtd[7] & 0xF0u) << 4));
+    v9x_u16 v_blank = (v9x_u16)(dtd[6] | ((v9x_u16)(dtd[7] & 0x0Fu) << 8));
+
+    if (clock == 0u || clock > V9X_VBIOS_CLOCK_LIMIT || width == 0u ||
+        height == 0u || (dtd[17] & 0x80u) != 0u) {
+        return;
+    }
+    if (V9X_LEAF_MUL16(clock, 200ul) <
+        V9X_LEAF_MUL16((v9x_u16)(width + h_blank),
+                       (v9x_u32)(v9x_u16)(height + v_blank))) {
+        return;
+    }
+    v9x_vbios_offer(patch, dtd, width, height);
+}
+
+/* What a CTA extension declares: VIC 16, and its detailed timings. */
+static void v9x_vbios_offer_cta(struct v9x_vbios_patch *patch,
+                                const v9x_u8 *ext)
+{
+    v9x_u16 at;
+    v9x_u16 end;
+    v9x_u8 sum = 0u;
+
+    for (at = 0u; at < V9X_EDID_BLOCK_BYTES; ++at) {
+        sum = (v9x_u8)(sum + ext[at]);
+    }
+    end = (v9x_u16)ext[2];
+    if (sum != 0u || ext[0] != V9X_VBIOS_CTA_TAG ||
+        end < V9X_VBIOS_CTA_DATA || end > V9X_VBIOS_EDID_CHECKSUM) {
+        return;
+    }
+
+    at = V9X_VBIOS_CTA_DATA;
+    while (at < end) {
+        v9x_u8 head = ext[at];
+        v9x_u16 next = (v9x_u16)(at + 1u + (head & 0x1Fu));
+
+        if (next > end) {
+            break;
+        }
+        if ((head & 0xE0u) == V9X_VBIOS_CTA_VIDEO) {
+            for (++at; at < next; ++at) {
+                /* Bit 7 marks a native mode. */
+                if ((ext[at] & 0x7Fu) == V9X_VBIOS_CTA_VIC_1080P) {
+                    v9x_vbios_offer(
+                        patch, v9x_vbios_known[V9X_VBIOS_KNOWN_1080P].timing,
+                        v9x_vbios_known[V9X_VBIOS_KNOWN_1080P].width,
+                        v9x_vbios_known[V9X_VBIOS_KNOWN_1080P].height);
+                }
+            }
+        }
+        at = next;
+    }
+    for (at = end; at + V9X_VBIOS_DTD_BYTES <= V9X_VBIOS_EDID_CHECKSUM;
+         at = (v9x_u16)(at + V9X_VBIOS_DTD_BYTES)) {
+        v9x_vbios_offer_dtd(patch, &ext[at]);
+    }
+}
+
+/* Where the 18 bytes of timing stand in the ROM; *count says how often. */
+static v9x_u16 v9x_vbios_find_copy(const v9x_u8 *rom, v9x_u16 rom_bytes,
+                                   const v9x_u8 *timing, v9x_u16 *count)
+{
+    v9x_u16 at;
+    v9x_u16 found = 0u;
+
+    *count = 0u;
+    if (rom_bytes < V9X_VBIOS_DTD_BYTES) {
+        return 0u;
+    }
+    for (at = 0u; at <= (v9x_u16)(rom_bytes - V9X_VBIOS_DTD_BYTES); ++at) {
+        v9x_u16 index = 0u;
+
+        while (index < V9X_VBIOS_DTD_BYTES &&
+               rom[at + index] == timing[index]) {
+            ++index;
+        }
+        if (index == V9X_VBIOS_DTD_BYTES) {
+            if (*count == 0u) {
+                found = at;
+            }
+            ++*count;
+        }
+    }
+    return found;
+}
+
+v9x_u16 V9X_LEAF_FAR v9x_vbios_edid_plan(const v9x_u8 *rom,
+                                         v9x_u16 rom_bytes,
+                                         const v9x_u8 *edid,
+                                         const v9x_u8 *ext,
+                                         v9x_u16 listed,
+                                         struct v9x_vbios_patch *patch)
+{
+    struct v9x_edid_summary summary;
+    const v9x_u8 *preferred = &edid[V9X_VBIOS_EDID_DTD];
+    v9x_u16 index;
+    v9x_u16 known;
+    v9x_u16 at;
+    v9x_u16 count;
+    v9x_u16 code = V9X_VBIOS_PANEL_PLANNED;
+
+    v9x_vbios_zero(patch);
+    if (v9x_edid_parse(edid, &summary) != V9X_TRUE) {
+        return V9X_VBIOS_PANEL_NO_EDID;
+    }
+    if (listed == V9X_TRUE ||
+        v9x_vbios_word(preferred) <= V9X_VBIOS_CLOCK_LIMIT) {
+        return V9X_VBIOS_PANEL_IN_LIMIT;
+    }
+    rom_bytes = v9x_vbios_length(rom, rom_bytes);
+    if (rom_bytes == 0u) {
+        return V9X_VBIOS_PANEL_NOT_ROM;
+    }
+
+    for (index = 0u; index < V9X_VBIOS_STANDARD_COUNT; ++index) {
+        const v9x_u8 *standard = &edid[V9X_VBIOS_EDID_STANDARD + index * 2u];
+
+        for (known = 0u; known < V9X_VBIOS_KNOWN_COUNT; ++known) {
+            if (standard[0] == v9x_vbios_known[known].standard[0] &&
+                standard[1] == v9x_vbios_known[known].standard[1]) {
+                v9x_vbios_offer(patch, v9x_vbios_known[known].timing,
+                                v9x_vbios_known[known].width,
+                                v9x_vbios_known[known].height);
+            }
+        }
+    }
+    /* The base block's other three descriptors. */
+    for (index = 1u; index < 4u; ++index) {
+        v9x_vbios_offer_dtd(patch, &preferred[index * V9X_VBIOS_DTD_BYTES]);
+    }
+    if (ext != 0) {
+        v9x_vbios_offer_cta(patch, ext);
+    }
+    if (patch->width == 0u) {
+        return V9X_VBIOS_PANEL_NO_OTHER;
+    }
+
+    at = v9x_vbios_find_copy(rom, rom_bytes, preferred, &count);
+    if (count == 0u) {
+        /* Replaced at this boot, or not a BIOS that keeps one. */
+        at = v9x_vbios_find_copy(rom, rom_bytes, patch->new_bytes, &count);
+        code = V9X_VBIOS_PANEL_ALREADY;
+    }
+    if (count != 1u) {
+        v9x_vbios_zero(patch);
+        return count == 0u ? V9X_VBIOS_PANEL_NO_COPY : V9X_VBIOS_PANEL_COPIES;
+    }
+    if ((at / V9X_VBIOS_PAM_HALF_BYTES) !=
+        ((at + V9X_VBIOS_DTD_BYTES - 1u) / V9X_VBIOS_PAM_HALF_BYTES)) {
+        v9x_vbios_zero(patch);
+        return V9X_VBIOS_PANEL_SPLIT;
+    }
+    v9x_vbios_place(patch, at, V9X_VBIOS_PAM1_GEN7);
+    for (index = 0u; index < V9X_VBIOS_DTD_BYTES; ++index) {
+        patch->old_bytes[index] = rom[at + index];
+    }
+    return code;
+}
+
+v9x_u16 V9X_LEAF_FAR v9x_vbios_extra_plan(const v9x_u8 *rom,
+                                          v9x_u16 rom_bytes,
+                                          struct v9x_vbios_patch *patch)
+{
+    v9x_vbios_zero(patch);
+    rom_bytes = v9x_vbios_length(rom, rom_bytes);
+    if (rom_bytes == 0u) {
+        return V9X_VBIOS_PANEL_NOT_ROM;
+    }
+    return v9x_vbios_plan_timing(
+        rom, rom_bytes, v9x_vbios_known[V9X_VBIOS_KNOWN_EXTRA].timing,
+        V9X_VBIOS_EXTRA_WIDTH, V9X_VBIOS_EXTRA_HEIGHT, V9X_VBIOS_PAM1_GEN7,
+        patch);
 }
 
 static char v9x_vbios_hex_digit(v9x_u16 value)
@@ -496,4 +774,10 @@ void V9X_LEAF_FAR v9x_vbios_panel_format_header(
 {
     v9x_vbios_record(patch, patch->header_offset, patch->header_old,
                      patch->header_new, V9X_VBIOS_PANEL_HEADER_BYTES, text);
+}
+
+void V9X_LEAF_FAR v9x_vbios_format_mode(const struct v9x_vbios_patch *patch,
+                                        char *text)
+{
+    text[v9x_vbios_hex(text, 0u, (v9x_u16)(0x100u + patch->mode), 4u)] = '\0';
 }

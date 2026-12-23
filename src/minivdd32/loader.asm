@@ -764,8 +764,11 @@ V9xDebugOutput   dd 1
 V9xVbiosKey      db 'VbiosPanelPatch', 0
 V9xVbiosHeaderKey db 'VbiosPanelHeader', 0
 V9xVbiosTimingKey db 'VbiosTimingPatch', 0
+V9xVbiosEdidKey  db 'VbiosEdidPatch', 0
+V9xVbiosModesKey db 'VbiosPanelModes', 0
 V9xVbiosLen      dd 0
 V9xVbiosApplied  dd 0
+V9xVbiosSlotMode dd 0                        ; its first VBE number, 0 for none
 V9xVbiosOffset   dd 0
 V9xVbiosPam      dd 0
 V9xVbiosRw       dd 0
@@ -7662,6 +7665,26 @@ V9xMini_Vbe_Collect_List_Flagged:
 V9xMini_Vbe_Collect_List_Terminated:
     or      V9xVbeStatus, V9X_VBE_ST_LIST_TERM + V9X_VBE_ST_LIST_VALID
 
+    ; The slot filled above, when its record names its modes. The HD 4600's
+    ; BIOS answers 4F01h and 4F02h for a slot but never lists one: its list
+    ; is fixed (docs\decisions\2026-12-23-hd4600-vbios-modes.md). Only these
+    ; three are asked about: a blank slot answers 014Fh, which would mark the
+    ; whole scan incomplete.
+    mov     eax, V9xVbiosSlotMode
+    test    eax, eax
+    jz      short V9xMini_Vbe_Collect_Slots_Done
+    mov     ecx, 3
+V9xMini_Vbe_Collect_Slot_Next:
+    cmp     edi, V9X_VBE_MODE_LIST_MAX
+    jae     short V9xMini_Vbe_Collect_Slots_Done
+    mov     V9xVbeListStage[edi*2], ax
+    inc     edi
+    inc     V9xVbeListed
+    inc     eax
+    dec     ecx
+    jnz     short V9xMini_Vbe_Collect_Slot_Next
+V9xMini_Vbe_Collect_Slots_Done:
+
     xor     edi, edi                   ; staged-list index
 V9xMini_Vbe_Collect_List_Next:
     cmp     di, V9xVbeListed
@@ -8174,8 +8197,9 @@ ENDIF
 ; only while the ROM still holds its old bytes, so a
 ; different BIOS, a different panel or a record from another machine changes
 ; nothing. Shadow RAM is unlocked through the one PAM half the record names
-; (0:0.0 config 91h or 92h, bits 03h or 30h), written, flushed, read back,
-; and the PAM register is restored to the value it had.
+; (0:0.0 config 91h or 92h, or 81h or 82h on Ivy Bridge and Haswell; bits
+; 03h or 30h), written, flushed, read back, and the PAM register is restored to the
+; value it had.
 ;
 ; Device_Init only, ring 0, before any VM can run the BIOS. Never fails the
 ; init.
@@ -8187,6 +8211,10 @@ V9X_VBIOS_TIMING_BYTES equ 20           ; atom_vesa.h V9X_ATOM_VESA_PATCH_BYTES
 V9X_VBIOS_RECORD_BYTES equ 92           ; the longest: 12 + 4 x 20
 V9X_VBIOS_PAM_LOW      equ 91h
 V9X_VBIOS_PAM_HIGH     equ 92h
+V9X_VBIOS_PAM_LOW_G7   equ 81h          ; vbios_panel.h V9X_VBIOS_PAM1_GEN7
+V9X_VBIOS_PAM_HIGH_G7  equ 82h
+V9X_VBIOS_SLOT_FIRST   equ 160h         ; the panel slots' VBE numbers
+V9X_VBIOS_SLOT_LAST    equ 171h
 V9X_VBIOS_RW_LOW       equ 03h
 V9X_VBIOS_RW_HIGH      equ 30h
 V9X_PCI_HOST_BRIDGE    equ 80000000h    ; bus 0, device 0, function 0
@@ -8283,13 +8311,19 @@ V9xMini_Hex_Dtd_Done:
     ret
 EndProc V9xMini_Hex_Dtd
 
-; The descriptor record, then the header record only if the descriptor went
-; in or was there already. Then, on its own, the AtomBIOS timing record
+; The BIOS's copy of the monitor's preferred timing first, on its own
+; (vbios_panel.h v9x_vbios_edid_plan). The descriptor record, then the header
+; record only if the descriptor went in or was there already, and with it the
+; slot's mode number for V9xMini_Vbe_Collect. Then, on its
+; own, the AtomBIOS timing record
 ; (include\velocity9x\atom_vesa.h, route M on ATI): 20 bytes of one
 ; StandardVESA_Timing entry, through the same checks and PAM handling.
 BeginProc V9xMini_Vbios_Patch
     push    ebx
     push    edi
+    mov     edi, OFFSET32 V9xVbiosEdidKey
+    mov     ebx, V9X_VBIOS_DTD_BYTES
+    call    V9xMini_Vbios_Apply
     mov     edi, OFFSET32 V9xVbiosKey
     mov     ebx, V9X_VBIOS_DTD_BYTES
     call    V9xMini_Vbios_Apply
@@ -8298,6 +8332,17 @@ BeginProc V9xMini_Vbios_Patch
     mov     edi, OFFSET32 V9xVbiosHeaderKey
     mov     ebx, V9X_VBIOS_HEADER_BYTES
     call    V9xMini_Vbios_Apply
+    cmp     V9xVbiosApplied, 0
+    je      short V9xMini_Vbios_Panel_Done
+    mov     esi, OFFSET32 V9xVbiosSection
+    mov     edi, OFFSET32 V9xVbiosModesKey
+    xor     eax, eax
+    VMMcall Get_Profile_Hex_Int
+    cmp     eax, V9X_VBIOS_SLOT_FIRST
+    jb      short V9xMini_Vbios_Panel_Done
+    cmp     eax, V9X_VBIOS_SLOT_LAST - 2
+    ja      short V9xMini_Vbios_Panel_Done
+    mov     V9xVbiosSlotMode, eax
 V9xMini_Vbios_Panel_Done:
     mov     edi, OFFSET32 V9xVbiosTimingKey
     mov     ebx, V9X_VBIOS_TIMING_BYTES
@@ -8351,6 +8396,10 @@ V9xMini_Vbios_Measured:
     cmp     al, V9X_VBIOS_PAM_LOW
     je      short V9xMini_Vbios_Pam_Ok
     cmp     al, V9X_VBIOS_PAM_HIGH
+    je      short V9xMini_Vbios_Pam_Ok
+    cmp     al, V9X_VBIOS_PAM_LOW_G7
+    je      short V9xMini_Vbios_Pam_Ok
+    cmp     al, V9X_VBIOS_PAM_HIGH_G7
     jne     V9xMini_Vbios_Bad
 V9xMini_Vbios_Pam_Ok:
     movzx   eax, al

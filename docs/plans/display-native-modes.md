@@ -178,7 +178,9 @@ repaired. Then they are checked on a remote machine.
    is waiting (the GM45's and Trinity's 1920x1080 monitors). This needs a
    ring-0 or 16-bit way to run AtomBIOS tables, or Intel's mode-table
    patch generalised. Plan it as its own document once step 1 says how
-   many machines it reaches.
+   many machines it reaches. 2026-12-23: the mode-table patch now covers
+   Ivy Bridge and Haswell monitors past the BIOS's 165 MHz limit
+   ([record](../decisions/2026-12-23-hd4600-vbios-modes.md)).
 5a. **The 16-colour trap** (section above): Enable's fallback and the
    boot-time repair. This must ship before step 6.
 6. **The default.** Today the new size only appears in Display

@@ -36,6 +36,9 @@ extern DWORD v9x_minivdd_edid3;
 #define V9X_PANEL_DEVICE_945GSE 0x27AEu
 #define V9X_PANEL_DEVICE_945GM 0x27A2u
 #define V9X_PANEL_DEVICE_PNV 0xA011u
+/* Ivy Bridge's lowest id; Haswell's are above it. Both read: builds 2137
+ * (03/2012, two machines) and the i5-4570's (2026-12-23). */
+#define V9X_PANEL_DEVICE_IVB_FIRST 0x0150u
 
 /* A readable ROM window: the selector's limit. */
 #define V9X_PANEL_ROM_BYTES ((v9x_u16)0xFFFFu)
@@ -43,21 +46,36 @@ extern DWORD v9x_minivdd_edid3;
 #define V9X_PANEL_SYSTEM_INI "SYSTEM.INI"
 #define V9X_PANEL_HW_SECTION "Velocity9xHardware"
 #define V9X_PANEL_HW_KEY "VbiosPanel"
+#define V9X_PANEL_HW_EDID_KEY "VbiosEdid"
+
+/* The first of the mini-VDD's EDID chunks of block 1 (V9XMAPI.INC). */
+#define V9X_PANEL_EXT_CHUNK ((WORD)8u)
 
 static const char *const v9x_panel_codes[] = {
     "?", "planned", "already", "no-edid", "not-rom", "no-table", "tables",
-    "no-slot", "slots", "split", "planned-blank", "no-vbt"
+    "no-slot", "slots", "split", "planned-blank", "no-vbt", "in-limit",
+    "no-other-timing", "no-copy", "copies"
 };
 
-/* The EDID base block the mini-VDD collected, 16 bytes a call. */
-static WORD v9x_panel_read_edid(v9x_u8 *block)
+/* The two plans' working storage, one set for both: a chip runs one plan or
+ * the other, and DGROUP has no room for two. */
+static v9x_u8 v9x_panel_edid[V9X_EDID_BLOCK_BYTES];
+static v9x_u8 v9x_panel_ext[V9X_EDID_BLOCK_BYTES];
+static struct v9x_vbios_patch v9x_panel_patch;
+static char v9x_panel_record_buf[V9X_VBIOS_PATCH_TEXT_BYTES];
+static char v9x_panel_header_buf[V9X_VBIOS_HEADER_TEXT_BYTES];
+static char v9x_panel_note_buf[V9X_VBIOS_PATCH_TEXT_BYTES +
+                               V9X_VBIOS_HEADER_TEXT_BYTES + 24];
+
+/* One EDID block the mini-VDD collected, 16 bytes a call from chunk first. */
+static WORD v9x_panel_read_edid(v9x_u8 *block, WORD first)
 {
     WORD chunk;
 
     for (chunk = 0u; chunk < (WORD)(V9X_EDID_BLOCK_BYTES / 16u); ++chunk) {
         DWORD *slice = (DWORD *)&block[chunk * 16u];
 
-        if (V9xMiniVbeEdidChunk(chunk) == 0u) {
+        if (V9xMiniVbeEdidChunk((WORD)(first + chunk)) == 0u) {
             return 0u;
         }
         slice[0] = v9x_minivdd_edid0;
@@ -74,14 +92,105 @@ static void v9x_panel_note(const char *text)
                               V9X_DIAG_HW_INI);
 }
 
+static WORD v9x_panel_text(char *text, WORD at, const char *from)
+{
+    while (*from != '\0') {
+        text[at++] = *from++;
+    }
+    text[at] = '\0';
+    return at;
+}
+
+static const char *v9x_panel_code_name(v9x_u16 code)
+{
+    return code < (v9x_u16)(sizeof(v9x_panel_codes) /
+                            sizeof(v9x_panel_codes[0])) ?
+           v9x_panel_codes[code] : v9x_panel_codes[0];
+}
+
+/* A null value removes the key. */
+static void v9x_panel_record(const char *key, const char *value)
+{
+    WritePrivateProfileString(V9X_VBIOS_PATCH_SECTION, key, value,
+                              V9X_PANEL_SYSTEM_INI);
+}
+
+/*
+ * Ivy Bridge and Haswell: a monitor whose own timing is past what the BIOS
+ * will drive (velocity9x\vbios_panel.h, v9x_vbios_edid_plan; GitHub issue
+ * 81). The BIOS's copy of that timing gets one the monitor also declares, and
+ * a 1440x900 slot goes beside it when that is a smaller size. listed says the
+ * BIOS offers the monitor's own size already.
+ *
+ * The plan is remade at every Enable, so a monitor that does not need it
+ * takes the records away again. With no EDID nothing is known about the
+ * monitor and they stay: the first applies only over the old monitor's bytes.
+ */
+void V9X_LEAF_FAR v9x_intel_plan_monitor(unsigned short device_id,
+                                         v9x_u16 listed)
+{
+    const v9x_u8 *rom;
+    WORD selector;
+    WORD have_ext;
+    WORD at;
+    v9x_u16 code;
+
+    /* Sandy Bridge (01xxh below 0150h) shares the caller's path; its BIOS
+     * has not been read. */
+    if (device_id < V9X_PANEL_DEVICE_IVB_FIRST) {
+        return;
+    }
+    if (v9x_panel_read_edid(v9x_panel_edid, 0u) == 0u) {
+        return;
+    }
+    selector = V9xRomSelector();
+    if (selector == 0u) {
+        return;
+    }
+    rom = (const v9x_u8 *)MAKELP(selector, 0);
+    have_ext = v9x_panel_read_edid(v9x_panel_ext, V9X_PANEL_EXT_CHUNK);
+
+    code = v9x_vbios_edid_plan(rom, V9X_PANEL_ROM_BYTES, v9x_panel_edid,
+                               have_ext != 0u ? v9x_panel_ext : 0, listed,
+                               &v9x_panel_patch);
+    at = v9x_panel_text(v9x_panel_note_buf, 0u, v9x_panel_code_name(code));
+    if (code == V9X_VBIOS_PANEL_PLANNED || code == V9X_VBIOS_PANEL_ALREADY) {
+        v9x_vbios_panel_format(&v9x_panel_patch, v9x_panel_record_buf);
+        v9x_panel_note_buf[at++] = ' ';
+        (void)v9x_panel_text(v9x_panel_note_buf, at, v9x_panel_record_buf);
+    }
+    WritePrivateProfileString(V9X_PANEL_HW_SECTION, V9X_PANEL_HW_EDID_KEY,
+                              v9x_panel_note_buf, V9X_DIAG_HW_INI);
+    if (code == V9X_VBIOS_PANEL_PLANNED) {
+        v9x_panel_record(V9X_VBIOS_EDID_KEY, v9x_panel_record_buf);
+    } else if (code != V9X_VBIOS_PANEL_ALREADY) {
+        v9x_panel_record(V9X_VBIOS_EDID_KEY, 0);
+    }
+
+    if ((code != V9X_VBIOS_PANEL_PLANNED &&
+         code != V9X_VBIOS_PANEL_ALREADY) ||
+        v9x_panel_patch.width <= V9X_VBIOS_EXTRA_WIDTH ||
+        v9x_panel_patch.height < V9X_VBIOS_EXTRA_HEIGHT) {
+        v9x_panel_record(V9X_VBIOS_PATCH_KEY, 0);
+        v9x_panel_record(V9X_VBIOS_HEADER_KEY, 0);
+        v9x_panel_record(V9X_VBIOS_MODES_KEY, 0);
+        return;
+    }
+
+    code = v9x_vbios_extra_plan(rom, V9X_PANEL_ROM_BYTES, &v9x_panel_patch);
+    v9x_panel_note(v9x_panel_code_name(code));
+    if (code == V9X_VBIOS_PANEL_BLANK) {
+        v9x_vbios_panel_format(&v9x_panel_patch, v9x_panel_record_buf);
+        v9x_panel_record(V9X_VBIOS_PATCH_KEY, v9x_panel_record_buf);
+        v9x_vbios_panel_format_header(&v9x_panel_patch, v9x_panel_record_buf);
+        v9x_panel_record(V9X_VBIOS_HEADER_KEY, v9x_panel_record_buf);
+        v9x_vbios_format_mode(&v9x_panel_patch, v9x_panel_record_buf);
+        v9x_panel_record(V9X_VBIOS_MODES_KEY, v9x_panel_record_buf);
+    }
+}
+
 void V9X_LEAF_FAR v9x_intel_plan_panel(unsigned short device_id)
 {
-    static v9x_u8 edid[V9X_EDID_BLOCK_BYTES];
-    static struct v9x_vbios_patch patch;
-    static char record[V9X_VBIOS_PATCH_TEXT_BYTES];
-    static char header[V9X_VBIOS_HEADER_TEXT_BYTES];
-    static char note[V9X_VBIOS_PATCH_TEXT_BYTES +
-                     V9X_VBIOS_HEADER_TEXT_BYTES + 24];
     const v9x_u8 *rom;
     WORD selector;
     v9x_u16 code;
@@ -104,15 +213,17 @@ void V9X_LEAF_FAR v9x_intel_plan_panel(unsigned short device_id)
     /* The EDID first: it is the panel's own word. Without one, the timing
      * the BIOS itself sets the panel to, which "vbt " marks in the note. */
     code = V9X_VBIOS_PANEL_NO_EDID;
-    if (v9x_panel_read_edid(edid) != 0u) {
-        code = v9x_vbios_panel_plan(rom, V9X_PANEL_ROM_BYTES, edid, &patch);
+    if (v9x_panel_read_edid(v9x_panel_edid, 0u) != 0u) {
+        code = v9x_vbios_panel_plan(rom, V9X_PANEL_ROM_BYTES, v9x_panel_edid,
+                                    &v9x_panel_patch);
     }
     if (code == V9X_VBIOS_PANEL_NO_EDID) {
-        code = v9x_vbios_panel_plan_vbt(rom, V9X_PANEL_ROM_BYTES, &patch);
-        note[at++] = 'v';
-        note[at++] = 'b';
-        note[at++] = 't';
-        note[at++] = ' ';
+        code = v9x_vbios_panel_plan_vbt(rom, V9X_PANEL_ROM_BYTES,
+                                        &v9x_panel_patch);
+        v9x_panel_note_buf[at++] = 'v';
+        v9x_panel_note_buf[at++] = 'b';
+        v9x_panel_note_buf[at++] = 't';
+        v9x_panel_note_buf[at++] = ' ';
     }
 
     /* The code's name, then the record when there is one: what was planned,
@@ -121,29 +232,29 @@ void V9X_LEAF_FAR v9x_intel_plan_panel(unsigned short device_id)
                             sizeof(v9x_panel_codes[0])) ?
            v9x_panel_codes[code] : v9x_panel_codes[0];
     while (*name != '\0') {
-        note[at++] = *name++;
+        v9x_panel_note_buf[at++] = *name++;
     }
     if (code == V9X_VBIOS_PANEL_PLANNED || code == V9X_VBIOS_PANEL_ALREADY ||
         code == V9X_VBIOS_PANEL_BLANK) {
         WORD index = 0u;
 
-        v9x_vbios_panel_format(&patch, record);
-        note[at++] = ' ';
-        while (record[index] != '\0') {
-            note[at++] = record[index++];
+        v9x_vbios_panel_format(&v9x_panel_patch, v9x_panel_record_buf);
+        v9x_panel_note_buf[at++] = ' ';
+        while (v9x_panel_record_buf[index] != '\0') {
+            v9x_panel_note_buf[at++] = v9x_panel_record_buf[index++];
         }
     }
     if (code == V9X_VBIOS_PANEL_BLANK) {
         WORD index = 0u;
 
-        v9x_vbios_panel_format_header(&patch, header);
-        note[at++] = ' ';
-        while (header[index] != '\0') {
-            note[at++] = header[index++];
+        v9x_vbios_panel_format_header(&v9x_panel_patch, v9x_panel_header_buf);
+        v9x_panel_note_buf[at++] = ' ';
+        while (v9x_panel_header_buf[index] != '\0') {
+            v9x_panel_note_buf[at++] = v9x_panel_header_buf[index++];
         }
     }
-    note[at] = '\0';
-    v9x_panel_note(note);
+    v9x_panel_note_buf[at] = '\0';
+    v9x_panel_note(v9x_panel_note_buf);
 
     /* Only a new plan is stored. "Already" leaves the records that produced
      * it in place, and a refusal leaves any earlier record to the mini-VDD's
@@ -151,12 +262,12 @@ void V9X_LEAF_FAR v9x_intel_plan_panel(unsigned short device_id)
      * records; the mini-VDD writes the header only after the descriptor. */
     if (code == V9X_VBIOS_PANEL_PLANNED || code == V9X_VBIOS_PANEL_BLANK) {
         WritePrivateProfileString(V9X_VBIOS_PATCH_SECTION,
-                                  V9X_VBIOS_PATCH_KEY, record,
+                                  V9X_VBIOS_PATCH_KEY, v9x_panel_record_buf,
                                   V9X_PANEL_SYSTEM_INI);
     }
     if (code == V9X_VBIOS_PANEL_BLANK) {
         WritePrivateProfileString(V9X_VBIOS_PATCH_SECTION,
-                                  V9X_VBIOS_HEADER_KEY, header,
+                                  V9X_VBIOS_HEADER_KEY, v9x_panel_header_buf,
                                   V9X_PANEL_SYSTEM_INI);
     }
 }

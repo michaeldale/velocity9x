@@ -6,6 +6,15 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.12.0 - not yet released
 
+- **`intel-gma` package, Ivy Bridge and Haswell: more sizes on a monitor the
+  video BIOS cannot drive at its own size.** With a 2560x1440 monitor on DVI
+  the BIOS offered nothing past 1024x768. The driver now gives it the largest
+  size the monitor also accepts within the DVI limit, usually 1920x1080, and
+  adds 1440x900. The new sizes appear after the second restart. The BIOS
+  changes were measured on an i5-4570 over VGA with the records made by hand;
+  not yet run on a DVI monitor (GitHub issue 81,
+  [record](docs/decisions/2026-12-23-hd4600-vbios-modes.md)).
+
 ## 1.11.0 - 2026-12-23
 
 - **`ati` package, Carrizo and Cezanne: DirectX 9 programs get hardware
