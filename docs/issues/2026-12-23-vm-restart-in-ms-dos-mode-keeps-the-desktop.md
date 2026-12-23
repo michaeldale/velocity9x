@@ -1,7 +1,7 @@
 # VMware: Restart in MS-DOS mode leaves the empty desktop on screen
 
 Date: 2026-12-23
-Status: **open**, reproduced; cause read from the source, no fix built.
+Status: **fixed** 2026-12-23 (see the end), for 1.11.0.
 Reported on GitHub issue 40 by two people: lord-muad-dib, and ferrellsl on
 Workstation 26H1u1 and 26H2 with the 1.10.0 `vm` package.
 
@@ -51,3 +51,27 @@ shares the hook.
   beeps, which would fit someone pressing keys at a screen that looks dead.
 - Whether characters show in real MS-DOS mode once the text screen appears.
 - QEMU: not run.
+
+## Fixed, 2026-12-23
+
+`ddi.c` `v9x_release_hardware` calls `leave_mode`, then does the INT 10h mode
+set. `Disable` and the three failed-Enable paths use it. Only the `vm` family
+has the hook, so no other driver changes.
+
+VMware Workstation 26.0.1, the driver and HAL of the tree this was committed
+from (`f3da656b-dirty`), boots 80 to 82:
+
+- Restart in MS-DOS mode: vmware.log goes from 1024x768 to 720x400, and the
+  prompt is there **with its characters**
+  ([picture](../probe/vm-msdos-mode-2026-12-23/fixed-msdos-mode.png)). `dir`
+  works; `exit` returned to Windows (boot 81). So the cause above is right,
+  and the missing characters are the DOS box's alone.
+- After that, V9XD32 passes, V9XMSW `/cycle:3` passes, and V9XD32 passes again.
+- Shut Down: the closing screen shows (640x400) and the machine powers off.
+
+QEMU 11 `-vga std` never had the fault: MS-DOS mode showed its text with the
+driver from before the fix as well (boot 46). With the fix it is the same
+(boot 48).
+
+`run-checks.ps1` passes. Not run: the three failed-Enable paths, 26H2, and the
+two reporters' machines. The beep is still unexplained.

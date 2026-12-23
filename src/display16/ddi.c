@@ -1578,6 +1578,24 @@ static WORD v9x_fill_gdi_info(V9X_GDI_INFO FAR *info,
     return V9X_GDIINFO_SIZE;
 }
 
+/*
+ * Give the screen back to VGA text mode: every path that stops driving the
+ * display ends here. INT 10h AX=0003h alone is not enough on an adapter
+ * whose own mode overrides the VGA (hw16.h leave_mode): on VMware, Restart
+ * in MS-DOS mode ran DOS behind a picture of the empty desktop (GitHub issue
+ * 40, docs\issues\2026-12-23-vm-restart-in-ms-dos-mode-keeps-the-desktop.md).
+ * The adapter lets go first, so the BIOS sets a mode that can be seen.
+ */
+static void v9x_release_hardware(void)
+{
+#ifdef V9X_HW16_SET_MODE
+    if (v9x_hw16.leave_mode != 0) {
+        v9x_hw16.leave_mode();
+    }
+#endif
+    V9xHardwareDisable();
+}
+
 static WORD v9x_build_pdevice(LPVOID device_info,
                               LPSTR destination_type,
                               LPSTR output_file,
@@ -1651,7 +1669,7 @@ static WORD v9x_build_pdevice(LPVOID device_info,
         v9x_serial_write("V9X-DRV enable-fail stage=vdd-register\r\n");
         V9xVddPostMode();
         if (v9x_reenabling == 0u) {
-            V9xHardwareDisable();
+            v9x_release_hardware();
             v9x_screen_selector = 0u;
         }
         return 0u;
@@ -1663,7 +1681,7 @@ static WORD v9x_build_pdevice(LPVOID device_info,
         v9x_serial_write("V9X-DRV enable-fail stage=dib-enable\r\n");
         if (v9x_reenabling == 0u) {
             V9xVddUnregister();
-            V9xHardwareDisable();
+            v9x_release_hardware();
             v9x_screen_selector = 0u;
         }
         return 0u;
@@ -1761,7 +1779,7 @@ static WORD v9x_build_pdevice(LPVOID device_info,
 #endif
         if (v9x_reenabling == 0u) {
             V9xVddUnregister();
-            V9xHardwareDisable();
+            v9x_release_hardware();
             v9x_screen_selector = 0u;
             v9x_color_table = 0;
         }
@@ -1948,7 +1966,7 @@ WORD __loadds FAR PASCAL Disable(LPVOID destination_device)
     v9x_shadow16_disable();
 #endif
     v9x_dosbox_trace("disable-pre-hardware");
-    V9xHardwareDisable();
+    v9x_release_hardware();
     v9x_screen_selector = 0u;
     v9x_release_display();
     v9x_serial_write("V9X-DRV disable\r\n");

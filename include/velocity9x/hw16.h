@@ -686,7 +686,9 @@ typedef struct v9x_hw16_ops {
      * SVGA II was left enabled (docs\plans\vm-family.md Phase 1). The
      * return calls set_mode through the reset path. This is MINIVDD's
      * PreHiResToVGA duty, "restore your hardware to a standard VGA mode",
-     * done from the driver, which knows the registers. Present under the
+     * done from the driver, which knows the registers. Also called when
+     * the driver stops driving the display (ddi.c v9x_release_hardware):
+     * Restart in MS-DOS mode, shutdown, a failed Enable. Present under the
      * same define.
      */
     void (V9X_LEAF_FAR *leave_mode)(void);

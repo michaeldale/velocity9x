@@ -137,6 +137,12 @@ build identifier so exact guest-tested binaries remain traceable.
   driver found and set
   ([issue](docs/issues/2026-12-16-leftovers-from-closed-github-issues.md)).
 
+- **`vm` package, VMware: Restart in MS-DOS mode shows DOS.** The screen stayed
+  on an empty desktop while DOS ran behind it, which looked like a lock-up
+  (GitHub issue 40). The closing screen now shows at shutdown too. Checked on
+  VMware Workstation 26; QEMU did not have the fault
+  ([issue](docs/issues/2026-12-23-vm-restart-in-ms-dos-mode-keeps-the-desktop.md)).
+
 ## 1.10.0 - 2026-12-21
 
 - **`ati` package, Ryzen 5000 graphics (Cezanne): Direct3D up to DirectX 9,
