@@ -2553,9 +2553,28 @@ static DWORD v9x_s15_cp_pending(void)
            (V9X_GFX9_CP_RING_DWORDS - 1ul);
 }
 
+/*
+ * The CP starts with the engine, and the engine at its first use in a
+ * session. Direct3D can be that use: a batch that arrives before any fill,
+ * copy or lock starts it here. A passive test refused those batches, and a
+ * DirectX 9 program's first one creates its shaders, so they were lost for
+ * the program's life (docs\issues\
+ * 2026-12-23-cezanne-first-shader-draws-after-boot-missing.md).
+ *
+ * Only while the CP has not been tried: afterwards the answer is what the
+ * trial left, and a mode set's restart stays v9x_s15_validate's callers',
+ * whose check writes the ring.
+ */
 int v9x_soc15_cp_ready(void)
 {
-    return v9x_s15_ready() && v9x_s15_cp_running;
+    if (!v9x_s15_ready()) {
+        return 0;
+    }
+    if (!v9x_s15_cp_running &&
+        (v9x_hal->engine_firmware & V9X_DD_FIRMWARE_CP_TRIED) == 0ul) {
+        (void)v9x_s15_validate();
+    }
+    return v9x_s15_cp_running;
 }
 
 /* The heap's and the window's GPU address once the engine is validated
