@@ -93,8 +93,15 @@ build identifier so exact guest-tested binaries remain traceable.
 - **DirectX 9 programs are told that table fog goes by distance from the
   eye,** on the chips with the full DirectX 9 driver. GTA San Andreas's
   character shaders give a fog value that only makes sense with that.
-  Probes pass on Carrizo and the HD 4600; the game is not yet confirmed
+  Probes pass on Carrizo and the HD 4600, and the owner of the Cezanne
+  confirms the game's characters
   ([record](docs/decisions/2026-12-23-dx9-claims-eye-depth-fog.md)).
+- **`ati` package, GCN cards: a texture a program has just drawn is finished
+  before the next draw reads it.** On the Cezanne small copies from texture
+  to texture read the old contents, which turned character shadows in GTA San
+  Andreas into flickering squares. Probes pass on Cezanne and Carrizo; the
+  game is not yet confirmed
+  ([record](docs/decisions/2026-12-23-gcn-ring-waits-before-sampling.md)).
 - **`ati` package, Cezanne: textured Glide draws are no longer black, and
   OpenGL textures are drawn by the GPU instead of the CPU** (GitHub issue 27).
   The driver did not tell Glide and OpenGL that this chip takes textures in

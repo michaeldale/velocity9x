@@ -280,6 +280,13 @@ static v9x_u32 v9x_vi_3d_guard_band(v9x_u32 scale_bits, v9x_u32 offset_bits)
 #define VI_COHER_SIZE_ALL           0xfffffffful
 #define VI_COHER_POLL_INTERVAL      0x0000000aul
 
+/* WAIT_REG_MEM's control (gfx_v6_0, gfx_v8_0 and gfx_v9_0's wait on a
+ * fence): FUNCTION 2:0, greater or equal (5); MEM_SPACE memory (bit 4);
+ * ENGINE the ME (9:8, 0). Linux compares for equality (3); a fence passed
+ * by a later one would then never match. Its poll interval is 4. */
+#define VI_WAIT_MEM_GEQUAL          0x00000015ul
+#define VI_WAIT_POLL_INTERVAL       0x00000004ul
+
 /* GFX9 (the Cezanne; Linux v6.12 soc15d.h, gfx_v9_0.c, gc_9_0_offset.h,
  * gc_9_0_sh_mask.h). ACQUIRE_MEM takes SURFACE_SYNC's place with the same
  * CP_COHER_CNTL bits and a CP_COHER_SIZE_HI of FFFFFFh
@@ -1074,6 +1081,23 @@ v9x_status v9x_vi_3d_fence(struct v9x_vi_pm4 *stream, v9x_u32 fence_low,
     }
     v9x_vi_3d_fence_packets(stream, fence_low, fence_high, fence_value);
     return stream->overflow == 0ul ? V9X_STATUS_OK : V9X_STATUS_INVALID_ARGUMENT;
+}
+
+v9x_status v9x_vi_3d_fence_wait(struct v9x_vi_pm4 *stream, v9x_u32 fence_low,
+                                v9x_u32 fence_high, v9x_u32 fence_value)
+{
+    if (stream == 0 || (fence_low & 3ul) != 0ul) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    v9x_vi_pm4_put(stream, V9X_VI_PACKET3(V9X_VI_P3_WAIT_REG_MEM, 5ul));
+    v9x_vi_pm4_put(stream, VI_WAIT_MEM_GEQUAL);
+    v9x_vi_pm4_put(stream, fence_low);
+    v9x_vi_pm4_put(stream, fence_high & 0xfffful);
+    v9x_vi_pm4_put(stream, fence_value);
+    v9x_vi_pm4_put(stream, 0xfffffffful);
+    v9x_vi_pm4_put(stream, VI_WAIT_POLL_INTERVAL);
+    return stream->overflow == 0ul ? V9X_STATUS_OK
+                                   : V9X_STATUS_INVALID_ARGUMENT;
 }
 
 /* radeonsi's indexed draw: INDEX_TYPE 0 (16-bit), then DRAW_INDEX_2 with

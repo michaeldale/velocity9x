@@ -2,7 +2,8 @@
 
 Date: 2026-12-23. M-VEYK4N (Ryzen 9 5900HX, `1002:1638`, GitHub issue 27).
 
-Status: open, a regression on main, not in a release. To settle before 1.11.0.
+Status: FIXED, confirmed by the owner at boot 310 on `d8e91116`: "The
+characters are back", with their textures. It was never in a release.
 The first fix, table fog on the GPU vertex path
 ([record](../decisions/2026-12-23-gcn-vertex-shaders-under-table-fog.md)), was
 not the cause: on it, at boot 308, the owner says "Nothing changed". The
@@ -10,8 +11,8 @@ game's own shaders, recorded at boot 309, write a fog value that runs the
 wrong way, which fogs near characters fully
 ([record](../decisions/2026-12-23-dx9-claims-eye-depth-fog.md)). The driver now
 tells DirectX 9 of eye-depth table fog, so that the game need not use that
-value; installed at boot 310, the owner's answer owed. The mip mapping option
-is unexplained.
+value. The shadows, wrong on the same build, have their own
+[record](2026-12-23-cezanne-gta-sa-shadows-squares.md).
 
 ## Reported
 
@@ -52,3 +53,10 @@ if the game is still wrong on boot 310's build.
    right there would confirm the path.
 3. A V9XD9 `/hwvs` row that fails the same way, then the fix. The Carrizo
    shares the code, so the row can run on the t630.
+
+## Closed, boot 310
+
+The owner says the characters have their textures again. The mip mapping
+option can be changed after starting the game, and is grey only once a game
+has been loaded. That may be the game's own behaviour; it was not compared
+with another driver.

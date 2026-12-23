@@ -6757,6 +6757,660 @@ static void d9_hwvs_fog(D9_OBJECT *d3d, HWND window, int hardware)
     d9_release(device);
 }
 
+/*
+ * "/hwvs", third part: a texture drawn into and sampled at once, 64 times
+ * a frame, as GTA San Andreas makes a character's shadow (a 128x128
+ * target, then quads reading it; docs\issues\2026-12-23-cezanne-gta-sa-
+ * shadows-squares.md). Each pass covers the target D9_RTT_LAYERS deep in
+ * one draw under a 64-instruction ps_2_0, green and red by turns, and the
+ * next draw copies it to a tile of the back buffer with nothing between
+ * the two that waits for the GPU. A copy that reads before the pass is
+ * finished shows the pass before it, the other colour.
+ *   RttVs   the target drawn under a vs_1_1.
+ *   RttTl   the same quads pre-transformed, the CPU path.
+ * Wrong counts the points that hold another colour, of two a tile.
+ */
+#define D9_RTT_SIDE   128u
+#define D9_RTT_TILE   64u
+#define D9_RTT_ACROSS 8u
+#define D9_RTT_TILES  64u
+#define D9_RTT_LAYERS 256u
+
+static void d9_hwvs_rtt_case(D9_OBJECT *device, const char *key,
+                             D9_OBJECT *level, D9_OBJECT *back,
+                             D9_OBJECT *texture, D9_OBJECT *decl,
+                             D9_OBJECT *vs, D9_OBJECT *ps)
+{
+    static const float corners[6][2] = {
+        { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 0.0f, 1.0f },
+        { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.0f, 1.0f }
+    };
+    static const float green[12] = {
+        0.0f, 1.0f, 0.0f, 1.0f,  1.0f, 1.0f, 1.0f, 1.0f,
+        0.0f, 0.0f, 0.0f, 0.0f
+    };
+    static const float red[12] = {
+        1.0f, 0.0f, 0.0f, 1.0f,  1.0f, 1.0f, 1.0f, 1.0f,
+        0.0f, 0.0f, 0.0f, 0.0f
+    };
+    static D9_HWVS_VERTEX clip[6u * D9_RTT_LAYERS];
+    static D9_VERTEX flat[6u * D9_RTT_LAYERS];
+    static UINT xs[2u * D9_RTT_TILES];
+    static UINT ys[2u * D9_RTT_TILES];
+    static DWORD argb[2u * D9_RTT_TILES];
+    D9_TEX_VERTEX copy[6];
+    char text[40];
+    DWORD wrong = 0ul;
+    UINT tile;
+    UINT i;
+
+    for (i = 0u; i < 6u * D9_RTT_LAYERS; ++i) {
+        clip[i].x = corners[i % 6u][0] * 2.0f - 1.0f;
+        clip[i].y = 1.0f - corners[i % 6u][1] * 2.0f;
+        clip[i].z = 0.5f;
+        clip[i].color = 0xfffffffful;
+        d9_vertex(&flat[i], corners[i % 6u][0] * (float)D9_RTT_SIDE - 0.5f,
+                  corners[i % 6u][1] * (float)D9_RTT_SIDE - 0.5f,
+                  0xfffffffful);
+    }
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    for (tile = 0u; tile < D9_RTT_TILES; ++tile) {
+        float left = (float)((tile % D9_RTT_ACROSS) * D9_RTT_TILE) - 0.5f;
+        float top = (float)((tile / D9_RTT_ACROSS) * D9_RTT_TILE) - 0.5f;
+
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0ul, 0);
+        ((d9_set_target_fn)device->vtbl[DEV9_SET_RENDER_TARGET])(device, 0ul,
+                                                                 level);
+        ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, ps);
+        ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+            device, 0u, (tile & 1u) != 0u ? red : green, 3u);
+        if (vs != 0) {
+            ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_DECLARATION])(device,
+                                                                      decl);
+            ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, vs);
+            ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+                device, D9_PT_TRIANGLELIST, 2u * D9_RTT_LAYERS, clip,
+                sizeof(D9_HWVS_VERTEX));
+            ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, 0);
+        } else {
+            ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(
+                device, D9_FVF_XYZRHW | D9_FVF_DIFFUSE);
+            ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+                device, D9_PT_TRIANGLELIST, 2u * D9_RTT_LAYERS, flat,
+                sizeof(D9_VERTEX));
+        }
+
+        for (i = 0u; i < 6u; ++i) {
+            copy[i].x = left + corners[i][0] * (float)D9_RTT_TILE;
+            copy[i].y = top + corners[i][1] * (float)D9_RTT_TILE;
+            copy[i].z = 0.5f;
+            copy[i].rhw = 1.0f;
+            copy[i].u = corners[i][0];
+            copy[i].v = corners[i][1];
+        }
+        ((d9_set_target_fn)device->vtbl[DEV9_SET_RENDER_TARGET])(device, 0ul,
+                                                                 back);
+        ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0ul,
+                                                            texture);
+        ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(
+            device, D9_FVF_XYZRHW | D9_FVF_TEX1);
+        ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+            device, D9_PT_TRIANGLELIST, 2u, copy, sizeof(D9_TEX_VERTEX));
+
+        xs[2u * tile] = (tile % D9_RTT_ACROSS) * D9_RTT_TILE + 8u;
+        ys[2u * tile] = (tile / D9_RTT_ACROSS) * D9_RTT_TILE + 8u;
+        xs[2u * tile + 1u] = xs[2u * tile] + 48u;
+        ys[2u * tile + 1u] = ys[2u * tile] + 48u;
+    }
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0ul, 0);
+
+    if (!d9_read(device, key, 2ul * D9_RTT_TILES, xs, ys, argb)) {
+        d9_line(key, "NO-READ");
+        return;
+    }
+    for (i = 0u; i < 2u * D9_RTT_TILES; ++i) {
+        if (!d9_matches(argb[i], ((i / 2u) & 1u) != 0u ? 0xffff0000ul
+                                                       : 0xff00ff00ul)) {
+            ++wrong;
+        }
+    }
+    wsprintfA(text, "%sWrong", key);
+    d9_hx(text, wrong);
+    d9_line(key, wrong == 0ul ? "PASS" : "FAIL");
+}
+
+static void d9_hwvs_rtt(D9_OBJECT *d3d, HWND window)
+{
+    static const WORD elements[12] = {
+        0u, 0u, 2u, 0u,
+        0u, 12u, 4u, 10u,
+        0xffu, 0u, 17u, 0u
+    };
+    /* dcl_position v0; mov oPos, v0 (its w reads 1). */
+    static const DWORD vs11[] = {
+        0xfffe0101ul,
+        0x0000001ful, 0x80000000ul, 0x900f0000ul,
+        0x00000001ul, 0xc00f0000ul, 0x90e40000ul,
+        0x0000fffful
+    };
+    /* /gputime's: mov r0, c0; mov r1, c2; 61 x mad r0, r0, c1, r1;
+     * mov oC0, r0. With c1 one and c2 zero it writes c0. */
+    static DWORD ps_long[1u + 6u + 5u * D9_GT_MADS + 3u + 1u];
+    D9_PRESENT present;
+    D9_OBJECT *device = 0;
+    D9_OBJECT *decl = 0;
+    D9_OBJECT *vs = 0;
+    D9_OBJECT *ps = 0;
+    D9_OBJECT *texture = 0;
+    D9_OBJECT *level = 0;
+    D9_OBJECT *back = 0;
+    UINT at = 0u;
+    UINT i;
+    HRESULT hr;
+
+    ps_long[at++] = 0xffff0200ul;
+    ps_long[at++] = 0x02000001ul;
+    ps_long[at++] = 0x800f0000ul;
+    ps_long[at++] = 0xa0e40000ul;
+    ps_long[at++] = 0x02000001ul;
+    ps_long[at++] = 0x800f0001ul;
+    ps_long[at++] = 0xa0e40002ul;
+    for (i = 0u; i < D9_GT_MADS; ++i) {
+        ps_long[at++] = 0x04000004ul;
+        ps_long[at++] = 0x800f0000ul;
+        ps_long[at++] = 0x80e40000ul;
+        ps_long[at++] = 0xa0e40001ul;
+        ps_long[at++] = 0x80e40001ul;
+    }
+    ps_long[at++] = 0x02000001ul;
+    ps_long[at++] = 0x800f0800ul;
+    ps_long[at++] = 0x80e40000ul;
+    ps_long[at++] = 0x0000fffful;
+
+    d9_line("Stage", "hwvs-rtt");
+    d9_zero(&present, sizeof(present));
+    present.width = 1024u;
+    present.height = 768u;
+    present.back_buffers = 1u;
+    present.swap_effect = D9_SWAPEFFECT_COPY;
+    present.window = window;
+    present.windowed = TRUE;
+    present.flags = D9_PRESENTFLAG_LOCKABLE_BACKBUFFER;
+    present.interval = D9_PRESENT_INTERVAL_IMMEDIATE;
+    hr = ((d9_create_device_fn)d3d->vtbl[D3D9_CREATE_DEVICE])(
+        d3d, 0u, D9_DEVTYPE_HAL, window, D9_CREATE_HARDWARE_VP, &present,
+        &device);
+    d9_hx("RttDeviceHr", (DWORD)hr);
+    if (hr != 0 || device == 0) {
+        return;
+    }
+    (void)((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_DECLARATION])(
+        device, (const DWORD *)elements, &decl);
+    (void)((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_SHADER])(
+        device, vs11, &vs);
+    (void)((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, ps_long, &ps);
+    (void)((d9_create_texture_fn)device->vtbl[DEV9_CREATE_TEXTURE])(
+        device, D9_RTT_SIDE, D9_RTT_SIDE, 1u, D9_USAGE_RENDERTARGET,
+        D9_FMT_X8R8G8B8, D9_POOL_DEFAULT, &texture, 0);
+    if (texture == 0) {
+        /* A 16-bit desktop takes no 32-bit target. */
+        (void)((d9_create_texture_fn)device->vtbl[DEV9_CREATE_TEXTURE])(
+            device, D9_RTT_SIDE, D9_RTT_SIDE, 1u, D9_USAGE_RENDERTARGET,
+            D9_FMT_R5G6B5, D9_POOL_DEFAULT, &texture, 0);
+    }
+    (void)((d9_back_buffer_fn)device->vtbl[DEV9_GET_BACK_BUFFER])(
+        device, 0u, 0u, 0ul, &back);
+    if (texture != 0) {
+        (void)((d9_surface_level_fn)texture->vtbl[TEX9_GET_SURFACE_LEVEL])(
+            texture, 0u, &level);
+    }
+    if (decl != 0 && vs != 0 && ps != 0 && level != 0 && back != 0) {
+        ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+            device, D9_RS_ZENABLE, 0ul);
+        ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+            device, D9_RS_CULLMODE, D9_CULL_NONE);
+        ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+            device, D9_RS_LIGHTING, 0ul);
+        d9_hwvs_rtt_case(device, "RttVs", level, back, texture, decl, vs,
+                         ps);
+        d9_hwvs_rtt_case(device, "RttTl", level, back, texture, decl, 0,
+                         ps);
+    } else {
+        d9_line("Rtt", "NO-OBJECTS");
+        d9_hx("RttMissing", (decl == 0 ? 1ul : 0ul) | (vs == 0 ? 2ul : 0ul) |
+                                (ps == 0 ? 4ul : 0ul) |
+                                (texture == 0 ? 8ul : 0ul) |
+                                (level == 0 ? 16ul : 0ul) |
+                                (back == 0 ? 32ul : 0ul));
+    }
+    d9_release(level);
+    d9_release(back);
+    d9_release(texture);
+    d9_release(ps);
+    d9_release(vs);
+    d9_release(decl);
+    d9_release(device);
+}
+
+/*
+ * "/hwvs", fourth part: a character's shadow as GTA San Andreas makes one,
+ * step by step from the Cezanne's draw log (docs\issues\2026-12-23-
+ * cezanne-gta-sa-shadows-squares.md): a 128x128 target cleared white; the
+ * body drawn black by the game's own four-bone vs_2_0, indexed from
+ * buffers; the target inverted in place; copied to a 64x64 one and back
+ * and forth between two, six times; multiplied by a texture black at its
+ * rim; a black line around the edge; and the result laid over grey under
+ * fixed function, one less the source's colour, its coordinates running
+ * past the texture and clamped, which is what the black edge is for.
+ *   Body    the first target: white in the body, black outside.
+ *   Small   the last: white in the middle, black in the corner.
+ *   Ground  black in the middle, the grey untouched past the edge.
+ * Each word's digit pairs count the frames, of D9_SHADOW_FRAMES, whose
+ * point was wrong: inside, then outside.
+ */
+#define D9_SHADOW_FRAMES 8u
+#define D9_SHADOW_BIG    128u
+#define D9_SHADOW_SMALL  64u
+#define D9_BLEND_SRCCOLOR    3ul
+#define D9_BLEND_INVSRCCOLOR 4ul
+#define D9_BLEND_INVDESTCOLOR 10ul
+#define D9_PT_LINESTRIP_SHADOW 3ul
+#define D9_SHADOW_GREY 0xff808080ul
+
+typedef struct d9_body_vertex {
+    float x;
+    float y;
+    float z;
+    DWORD weights;
+    short bones[4];
+    float u;
+    float v;
+} D9_BODY_VERTEX;
+
+typedef struct d9_quad_vertex {
+    float x;
+    float y;
+    float z;
+    float rhw;
+    DWORD colour;
+    float u;
+    float v;
+} D9_QUAD_VERTEX;
+
+typedef struct d9_ground_vertex {
+    float x;
+    float y;
+    float z;
+    DWORD colour;
+    float u;
+    float v;
+} D9_GROUND_VERTEX;
+
+static void d9_shadow_target(D9_OBJECT *device, D9_OBJECT *level)
+{
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0ul, 0);
+    ((d9_set_target_fn)device->vtbl[DEV9_SET_RENDER_TARGET])(device, 0ul,
+                                                             level);
+}
+
+/* A strip over the square at (x, y), side pixels, texture whole. */
+static void d9_shadow_quad(D9_OBJECT *device, D9_OBJECT *texture, float x,
+                           float y, float side, DWORD src, DWORD dst)
+{
+    D9_QUAD_VERTEX v[4];
+    UINT i;
+
+    for (i = 0u; i < 4u; ++i) {
+        v[i].x = x + ((i & 1u) != 0u ? side : 0.0f);
+        v[i].y = y + ((i & 2u) != 0u ? side : 0.0f);
+        v[i].z = 0.0f;
+        v[i].rhw = 1.0f;
+        v[i].colour = 0xfffffffful;
+        v[i].u = (i & 1u) != 0u ? 1.0f : 0.0f;
+        v[i].v = (i & 2u) != 0u ? 1.0f : 0.0f;
+    }
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+        device, D9_RS_ALPHABLENDENABLE, 1ul);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device,
+                                                       D9_RS_SRCBLEND, src);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device,
+                                                       D9_RS_DESTBLEND, dst);
+    ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0ul,
+                                                        texture);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(
+        device, D9_FVF_XYZRHW | D9_FVF_DIFFUSE | D9_FVF_TEX1);
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLESTRIP_GT, 2u, v, sizeof(v[0]));
+}
+
+static void d9_hwvs_shadow(D9_OBJECT *d3d, HWND window, int hardware)
+{
+    static const WORD elements[24] = {
+        0u, 0u, 2u, 0u,         /* POSITION FLOAT3 */
+        0u, 12u, 4u, 1u,        /* BLENDWEIGHT D3DCOLOR */
+        0u, 16u, 7u, 2u,        /* BLENDINDICES SHORT4 */
+        0u, 24u, 1u, 5u,        /* TEXCOORD FLOAT2 */
+        0xffu, 0u, 17u, 0u,
+        0u, 0u, 0u, 0u
+    };
+    /* The game's, serial 216287 of cezanne-boot309-gta-V9XVSLOG.BIN. */
+    static const DWORD skin[] = {
+        0xfffe0200ul,
+        0x0200001ful, 0x80000000ul, 0x900f0000ul,
+        0x0200001ful, 0x80000001ul, 0x900f0001ul,
+        0x0200001ful, 0x80000002ul, 0x900f0002ul,
+        0x0200001ful, 0x80000005ul, 0x900f0005ul,
+        0x0200002eul, 0xb00f0000ul, 0x90e40002ul,
+        0x04000015ul, 0x80070005ul, 0x90e40000ul, 0xa0e42005ul, 0xb0000000ul,
+        0x03000005ul, 0x80070003ul, 0x90000001ul, 0x80a40005ul,
+        0x04000015ul, 0x80070005ul, 0x90e40000ul, 0xa0e42005ul, 0xb0550000ul,
+        0x04000004ul, 0x80070003ul, 0x90550001ul, 0x80a40005ul, 0x80a40003ul,
+        0x04000015ul, 0x80070005ul, 0x90e40000ul, 0xa0e42005ul, 0xb0aa0000ul,
+        0x04000004ul, 0x80070003ul, 0x90aa0001ul, 0x80a40005ul, 0x80a40003ul,
+        0x04000015ul, 0x80070005ul, 0x90e40000ul, 0xa0e42005ul, 0xb0ff0000ul,
+        0x04000004ul, 0x80070003ul, 0x90ff0001ul, 0x80a40005ul, 0x80a40003ul,
+        0x02000001ul, 0x80080003ul, 0x90ff0000ul,
+        0x03000014ul, 0xc00f0000ul, 0x80e40003ul, 0xa0e40000ul,
+        0x02000001ul, 0xd00f0000ul, 0xa0e40004ul,
+        0x02000001ul, 0xe0030000ul, 0x90e40005ul,
+        0x0000fffful
+    };
+    static const short bones[4] = { 6, 72, 84, 33 };
+    static const float camera[20] = {
+        1.0f, 0.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 0.5f, 0.5f,  0.0f, 0.0f, 0.0f, 1.0f,
+        0.0f, 0.0f, 0.0f, 1.0f
+    };
+    static const float bone[12] = {
+        1.0f, 0.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f
+    };
+    static const float identity[16] = {
+        1.0f, 0.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,  0.0f, 0.0f, 0.0f, 1.0f
+    };
+    /* Inside and outside of Body, Small and Ground on the back buffer. */
+    static const UINT xs[6] = { 64u, 8u, 232u, 204u, 640u, 526u };
+    static const UINT ys[6] = { 64u, 8u, 32u, 4u, 384u, 270u };
+    static const DWORD want[6] = {
+        0xfffffffful, 0xff000000ul, 0xfffffffful, 0xff000000ul,
+        0xff000000ul, D9_SHADOW_GREY
+    };
+    static const char *const names[3] = { "Body", "Small", "Ground" };
+    const char *prefix = hardware ? "HwvsShadow" : "SwvsShadow";
+    D9_PRESENT present;
+    D9_OBJECT *device = 0;
+    D9_OBJECT *decl = 0;
+    D9_OBJECT *vs = 0;
+    D9_OBJECT *vb = 0;
+    D9_OBJECT *ib = 0;
+    D9_OBJECT *rim = 0;
+    D9_OBJECT *back = 0;
+    D9_OBJECT *texture[3];
+    D9_OBJECT *level[3];
+    D9_BODY_VERTEX *body = 0;
+    WORD *index = 0;
+    D9_LOCKED locked;
+    DWORD wrong[6];
+    DWORD argb[6];
+    DWORD last[6];
+    char key[48];
+    UINT frame;
+    UINT i;
+    UINT x;
+    HRESULT hr;
+
+    d9_line("Stage", prefix);
+    for (i = 0u; i < 3u; ++i) {
+        texture[i] = 0;
+        level[i] = 0;
+    }
+    for (i = 0u; i < 6u; ++i) {
+        wrong[i] = 0ul;
+        last[i] = 0ul;
+    }
+    d9_zero(&present, sizeof(present));
+    present.width = 1024u;
+    present.height = 768u;
+    present.format = D9_FMT_X8R8G8B8;
+    present.back_buffers = 1u;
+    present.swap_effect = D9_SWAPEFFECT_COPY;
+    present.window = window;
+    present.windowed = FALSE;
+    present.flags = D9_PRESENTFLAG_LOCKABLE_BACKBUFFER;
+    present.interval = D9_PRESENT_INTERVAL_IMMEDIATE;
+    hr = ((d9_create_device_fn)d3d->vtbl[D3D9_CREATE_DEVICE])(
+        d3d, 0u, D9_DEVTYPE_HAL, window,
+        hardware ? D9_CREATE_HARDWARE_VP : D9_CREATE_SOFTWARE_VP, &present,
+        &device);
+    wsprintfA(key, "%sDeviceHr", prefix);
+    d9_hx(key, (DWORD)hr);
+    if (hr != 0 || device == 0) {
+        return;
+    }
+    (void)((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_DECLARATION])(
+        device, (const DWORD *)elements, &decl);
+    (void)((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_SHADER])(
+        device, skin, &vs);
+    (void)((d9_create_vb_fn)device->vtbl[DEV9_CREATE_VERTEX_BUFFER])(
+        device, 4u * sizeof(D9_BODY_VERTEX), D9_USAGE_WRITEONLY, 0ul,
+        D9_POOL_MANAGED, &vb, 0);
+    (void)((d9_create_vb_fn)device->vtbl[DEV9_CREATE_INDEX_BUFFER])(
+        device, 4u * sizeof(WORD), D9_USAGE_WRITEONLY, D9_FMT_INDEX16,
+        D9_POOL_MANAGED, &ib, 0);
+    for (i = 0u; i < 3u; ++i) {
+        UINT side = i == 0u ? D9_SHADOW_BIG : D9_SHADOW_SMALL;
+
+        (void)((d9_create_texture_fn)device->vtbl[DEV9_CREATE_TEXTURE])(
+            device, side, side, 1u, D9_USAGE_RENDERTARGET, D9_FMT_X8R8G8B8,
+            D9_POOL_DEFAULT, &texture[i], 0);
+        if (texture[i] != 0) {
+            (void)((d9_surface_level_fn)
+                       texture[i]->vtbl[TEX9_GET_SURFACE_LEVEL])(
+                texture[i], 0u, &level[i]);
+        }
+    }
+    (void)((d9_create_texture_fn)device->vtbl[DEV9_CREATE_TEXTURE])(
+        device, D9_SHADOW_SMALL, D9_SHADOW_SMALL, 1u, 0ul, D9_FMT_A8R8G8B8,
+        D9_POOL_MANAGED, &rim, 0);
+    (void)((d9_back_buffer_fn)device->vtbl[DEV9_GET_BACK_BUFFER])(
+        device, 0u, 0u, 0ul, &back);
+    if (vb != 0) {
+        (void)((d9_buf_lock_fn)vb->vtbl[BUF9_LOCK])(vb, 0u, 0u,
+                                                    (void **)&body, 0ul);
+    }
+    if (ib != 0) {
+        (void)((d9_buf_lock_fn)ib->vtbl[BUF9_LOCK])(ib, 0u, 0u,
+                                                    (void **)&index, 0ul);
+    }
+    d9_zero(&locked, sizeof(locked));
+    if (rim != 0) {
+        (void)((d9_tex_lock_fn)rim->vtbl[TEX9_LOCK_RECT])(rim, 0u, &locked, 0,
+                                                          0ul);
+    }
+    if (decl == 0 || vs == 0 || body == 0 || index == 0 ||
+        locked.bits == 0 || level[0] == 0 || level[1] == 0 ||
+        level[2] == 0 || back == 0) {
+        d9_line(prefix, "NO-OBJECTS");
+        goto done;
+    }
+    for (i = 0u; i < 4u; ++i) {
+        body[i].x = (i & 1u) != 0u ? 0.5f : -0.5f;
+        body[i].y = (i & 2u) != 0u ? -0.8f : 0.8f;
+        body[i].z = 0.0f;
+        body[i].weights = 0x40404040ul;
+        for (x = 0u; x < 4u; ++x) {
+            body[i].bones[x] = bones[x];
+        }
+        body[i].u = 0.0f;
+        body[i].v = 0.0f;
+        index[i] = (WORD)i;
+    }
+    ((d9_plain_fn)vb->vtbl[BUF9_UNLOCK])(vb);
+    ((d9_plain_fn)ib->vtbl[BUF9_UNLOCK])(ib);
+    for (i = 0u; i < D9_SHADOW_SMALL; ++i) {
+        DWORD *row = (DWORD *)((BYTE *)locked.bits + (INT)i * locked.pitch);
+
+        for (x = 0u; x < D9_SHADOW_SMALL; ++x) {
+            row[x] = x < 4u || i < 4u || x >= D9_SHADOW_SMALL - 4u ||
+                             i >= D9_SHADOW_SMALL - 4u
+                         ? 0xff000000ul : 0xfffffffful;
+        }
+    }
+    ((d9_tex_unlock_fn)rim->vtbl[TEX9_UNLOCK_RECT])(rim, 0u);
+
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_ZENABLE,
+                                                       0ul);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_CULLMODE,
+                                                       D9_CULL_NONE);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_LIGHTING,
+                                                       0ul);
+    ((d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE])(
+        device, 0ul, D9_SAMP_MAGFILTER, D9_TEXF_LINEAR);
+    ((d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE])(
+        device, 0ul, D9_SAMP_MINFILTER, D9_TEXF_LINEAR);
+    ((d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE])(
+        device, 0ul, D9_SAMP_ADDRESSU, D9_TADDRESS_CLAMP);
+    ((d9_sampler_fn)device->vtbl[DEV9_SET_SAMPLER_STATE])(
+        device, 0ul, D9_SAMP_ADDRESSV, D9_TADDRESS_CLAMP);
+    ((d9_set_transform_fn)device->vtbl[DEV9_SET_TRANSFORM])(device, 256ul,
+                                                            identity);
+    ((d9_set_transform_fn)device->vtbl[DEV9_SET_TRANSFORM])(device, 2ul,
+                                                            identity);
+    ((d9_set_transform_fn)device->vtbl[DEV9_SET_TRANSFORM])(device, 3ul,
+                                                            identity);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_F])(
+        device, 0u, camera, 5u);
+    for (i = 0u; i < 4u; ++i) {
+        ((d9_ps_const_fn)device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_F])(
+            device, 5u + (UINT)bones[i], bone, 3u);
+    }
+
+    for (frame = 0u; frame < D9_SHADOW_FRAMES; ++frame) {
+        D9_QUAD_VERTEX edge[5];
+        D9_GROUND_VERTEX ground[4];
+
+        ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+        /* The body, black on white. */
+        d9_shadow_target(device, level[0]);
+        ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(
+            device, 0ul, 0, D9_CLEAR_TARGET, 0x00fffffful, 1.0f, 0ul);
+        ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+            device, D9_RS_ALPHABLENDENABLE, 0ul);
+        ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_DECLARATION])(device,
+                                                                  decl);
+        ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, vs);
+        ((d9_set_stream_fn)device->vtbl[DEV9_SET_STREAM_SOURCE])(
+            device, 0u, vb, 0u, sizeof(D9_BODY_VERTEX));
+        ((d9_set_ps_fn)device->vtbl[DEV9_SET_INDICES])(device, ib);
+        ((d9_draw_indexed_fn)device->vtbl[DEV9_DRAW_INDEXED_PRIMITIVE])(
+            device, D9_PT_TRIANGLESTRIP_GT, 0, 0u, 4u, 0u, 2u);
+        ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, 0);
+
+        /* Inverted, shrunk, passed back and forth, its rim blacked. */
+        d9_shadow_quad(device, 0, 0.0f, 0.0f, (float)D9_SHADOW_BIG,
+                       D9_BLEND_INVDESTCOLOR, D9_BLEND_ZERO);
+        d9_shadow_target(device, level[1]);
+        d9_shadow_quad(device, texture[0], 0.0f, 0.0f,
+                       (float)D9_SHADOW_SMALL, D9_BLEND_ONE, D9_BLEND_ZERO);
+        for (i = 0u; i < 6u; ++i) {
+            d9_shadow_target(device, level[(i & 1u) != 0u ? 1u : 2u]);
+            d9_shadow_quad(device, texture[(i & 1u) != 0u ? 2u : 1u], 0.0f,
+                           0.0f, (float)D9_SHADOW_SMALL, D9_BLEND_ONE,
+                           D9_BLEND_ZERO);
+        }
+        d9_shadow_quad(device, rim, 0.0f, 0.0f, (float)D9_SHADOW_SMALL,
+                       D9_BLEND_ZERO, D9_BLEND_SRCCOLOR);
+        ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+            device, D9_RS_ALPHABLENDENABLE, 0ul);
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0ul, 0);
+        for (i = 0u; i < 5u; ++i) {
+            edge[i].x = i == 1u || i == 2u ? 63.0f : 0.0f;
+            edge[i].y = i == 2u || i == 3u ? 63.0f : 0.0f;
+            edge[i].z = 0.0f;
+            edge[i].rhw = 1.0f;
+            edge[i].colour = 0xff000000ul;
+            edge[i].u = 0.0f;
+            edge[i].v = 0.0f;
+        }
+        ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+            device, D9_PT_LINESTRIP_SHADOW, 4u, edge, sizeof(edge[0]));
+
+        /* Over grey, under fixed function: the square (512, 256) to (768,
+         * 512), coordinates -0.5 to 1.5. */
+        d9_shadow_target(device, back);
+        ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(
+            device, 0ul, 0, D9_CLEAR_TARGET, D9_SHADOW_GREY, 1.0f, 0ul);
+        for (i = 0u; i < 4u; ++i) {
+            ground[i].x = (i & 1u) != 0u ? 0.5f : 0.0f;
+            ground[i].y = (i & 2u) != 0u ? -1.0f / 3.0f : 1.0f / 3.0f;
+            ground[i].z = 0.5f;
+            ground[i].colour = 0xfffffffful;
+            ground[i].u = (i & 1u) != 0u ? 1.5f : -0.5f;
+            ground[i].v = (i & 2u) != 0u ? 1.5f : -0.5f;
+        }
+        ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+            device, D9_RS_ALPHABLENDENABLE, 1ul);
+        ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+            device, D9_RS_SRCBLEND, D9_BLEND_ZERO);
+        ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+            device, D9_RS_DESTBLEND, D9_BLEND_INVSRCCOLOR);
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0ul,
+                                                            texture[1]);
+        ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(
+            device, D9_FVF_XYZ | D9_FVF_DIFFUSE | D9_FVF_TEX1);
+        ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+            device, D9_PT_TRIANGLESTRIP_GT, 2u, ground, sizeof(ground[0]));
+        /* The two textures as they stand. */
+        d9_shadow_quad(device, texture[0], 0.0f, 0.0f, (float)D9_SHADOW_BIG,
+                       D9_BLEND_ONE, D9_BLEND_ZERO);
+        d9_shadow_quad(device, texture[1], 200.0f, 0.0f,
+                       (float)D9_SHADOW_SMALL, D9_BLEND_ONE, D9_BLEND_ZERO);
+        ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+        ((d9_set_texture_fn)device->vtbl[DEV9_SET_TEXTURE])(device, 0ul, 0);
+
+        if (!d9_read(device, prefix, 6ul, xs, ys, argb)) {
+            d9_line(prefix, "NO-READ");
+            break;
+        }
+        for (i = 0u; i < 6u; ++i) {
+            last[i] = argb[i];
+            if (!d9_matches(argb[i], want[i])) {
+                ++wrong[i];
+            }
+        }
+    }
+    for (i = 0u; i < 3u; ++i) {
+        wsprintfA(key, "%s%s", prefix, names[i]);
+        d9_line(key, wrong[2u * i] == 0ul && wrong[2u * i + 1u] == 0ul
+                         ? "PASS" : "FAIL");
+        wsprintfA(key, "%s%sWrong", prefix, names[i]);
+        d9_hx(key, (wrong[2u * i] << 8) | wrong[2u * i + 1u]);
+        wsprintfA(key, "%s%sIn", prefix, names[i]);
+        d9_hx(key, last[2u * i]);
+        wsprintfA(key, "%s%sOut", prefix, names[i]);
+        d9_hx(key, last[2u * i + 1u]);
+    }
+
+done:
+    for (i = 0u; i < 3u; ++i) {
+        d9_release(level[i]);
+        d9_release(texture[i]);
+    }
+    d9_release(back);
+    d9_release(rim);
+    d9_release(ib);
+    d9_release(vb);
+    d9_release(vs);
+    d9_release(decl);
+    d9_release(device);
+}
+
 
 void __stdcall V9xD3d9ProbeEntry(void)
 {
@@ -6850,6 +7504,9 @@ void __stdcall V9xD3d9ProbeEntry(void)
                 d9_hwvs(d3d, window);
                 d9_hwvs_fog(d3d, window, 1);
                 d9_hwvs_fog(d3d, window, 0);
+                d9_hwvs_rtt(d3d, window);
+                d9_hwvs_shadow(d3d, window, 1);
+                d9_hwvs_shadow(d3d, window, 0);
                 d9_release(d3d);
                 DestroyWindow(window);
                 d9_finish("DONE", 0u);

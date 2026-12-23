@@ -441,6 +441,75 @@ static void test_vs_relative(void)
 
 static const float zeros[16][4];
 
+/*
+ * GTA San Andreas's two shadow programs, as the Cezanne recorded them
+ * (docs\probe\gta-inverse-fog-2026-12-23): a position skinned by m4x3
+ * over c5[a0.x], c5[a0.y], c5[a0.z] and, in the second, c5[a0.w], one
+ * bone each. Every row of the constants differs, so a row read through
+ * the wrong component shows.
+ */
+static void test_vs_gta_shadow(void)
+{
+    static const v9x_u32 three[] = {
+        0xfffe0200ul, 0x0200001ful, 0x80000000ul, 0x900f0000ul, 0x0200001ful,
+        0x80000001ul, 0x900f0001ul, 0x0200001ful, 0x80000002ul, 0x900f0002ul,
+        0x0200001ful, 0x80000005ul, 0x900f0005ul, 0x0200002eul, 0xb0070000ul,
+        0x90e40002ul, 0x04000015ul, 0x80070005ul, 0x90e40000ul, 0xa0e42005ul,
+        0xb0000000ul, 0x03000005ul, 0x80070003ul, 0x90000001ul, 0x80a40005ul,
+        0x04000015ul, 0x80070005ul, 0x90e40000ul, 0xa0e42005ul, 0xb0550000ul,
+        0x04000004ul, 0x80070003ul, 0x90550001ul, 0x80a40005ul, 0x80a40003ul,
+        0x04000015ul, 0x80070005ul, 0x90e40000ul, 0xa0e42005ul, 0xb0aa0000ul,
+        0x04000004ul, 0x80070003ul, 0x90aa0001ul, 0x80a40005ul, 0x80a40003ul,
+        0x02000001ul, 0x80080003ul, 0x90ff0000ul, 0x03000014ul, 0xc00f0000ul,
+        0x80e40003ul, 0xa0e40000ul, 0x02000001ul, 0xd00f0000ul, 0xa0e40004ul,
+        0x02000001ul, 0xe0030000ul, 0x90e40005ul, 0x0000fffful
+    };
+    static const v9x_u32 four[] = {
+        0xfffe0200ul, 0x0200001ful, 0x80000000ul, 0x900f0000ul, 0x0200001ful,
+        0x80000001ul, 0x900f0001ul, 0x0200001ful, 0x80000002ul, 0x900f0002ul,
+        0x0200001ful, 0x80000005ul, 0x900f0005ul, 0x0200002eul, 0xb00f0000ul,
+        0x90e40002ul, 0x04000015ul, 0x80070005ul, 0x90e40000ul, 0xa0e42005ul,
+        0xb0000000ul, 0x03000005ul, 0x80070003ul, 0x90000001ul, 0x80a40005ul,
+        0x04000015ul, 0x80070005ul, 0x90e40000ul, 0xa0e42005ul, 0xb0550000ul,
+        0x04000004ul, 0x80070003ul, 0x90550001ul, 0x80a40005ul, 0x80a40003ul,
+        0x04000015ul, 0x80070005ul, 0x90e40000ul, 0xa0e42005ul, 0xb0aa0000ul,
+        0x04000004ul, 0x80070003ul, 0x90aa0001ul, 0x80a40005ul, 0x80a40003ul,
+        0x04000015ul, 0x80070005ul, 0x90e40000ul, 0xa0e42005ul, 0xb0ff0000ul,
+        0x04000004ul, 0x80070003ul, 0x90ff0001ul, 0x80a40005ul, 0x80a40003ul,
+        0x02000001ul, 0x80080003ul, 0x90ff0000ul, 0x03000014ul, 0xc00f0000ul,
+        0x80e40003ul, 0xa0e40000ul, 0x02000001ul, 0xd00f0000ul, 0xa0e40004ul,
+        0x02000001ul, 0xe0030000ul, 0x90e40005ul, 0x0000fffful
+    };
+    static float c[100][4];
+    v9x_u32 n;
+    v9x_u32 ch;
+
+    for (n = 0u; n < 100u; ++n) {
+        for (ch = 0u; ch < 4u; ++ch) {
+            c[n][ch] = (float)(long)((n * 7u + ch * 13u) % 31u) * 0.125f -
+                       1.5f;
+        }
+    }
+    vs_inputs();
+    /* The first vertex drawn: its place, weights and bones. */
+    input.v[0][0] = 0.152f;
+    input.v[0][1] = 0.0003f;
+    input.v[0][2] = 0.0685f;
+    input.v[0][3] = 1.0f;
+    input.v[1][0] = 0.796f;
+    input.v[1][1] = 0.102f;
+    input.v[1][2] = 0.0625f;
+    input.v[1][3] = 0.04f;
+    input.v[2][0] = 6.0f;
+    input.v[2][1] = 72.0f;
+    input.v[2][2] = 84.0f;
+    input.v[2][3] = 33.0f;
+    vs_compare("gta shadow, three bones", three, COUNT(three),
+               (const float (*)[4])c, 100u);
+    vs_compare("gta shadow, four bones", four, COUNT(four),
+               (const float (*)[4])c, 100u);
+}
+
 static void test_vs20_ops(void)
 {
     /* The reference's vs_2_0 instructions (test_d3d_shader9_vs_ref.c's
@@ -720,6 +789,7 @@ unsigned int v9x_run_vi_vs_tests(void)
     test_vs_arithmetic();
     test_vs_scalar();
     test_vs_relative();
+    test_vs_gta_shadow();
     test_vs20_ops();
     test_vs20_flow();
     test_vs_defaulted();

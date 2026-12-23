@@ -4,7 +4,8 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
-- [2026-12-23 Cezanne (GitHub issue 27): GTA San Andreas characters drawn without textures on main cfcc24a2, a regression since e6981c5f; the game's skinning shaders write a reversed fog value; eye-depth table fog now claimed to DirectX 9, installed at boot 310, the owner's answer owed; settle before 1.11.0](2026-12-23-cezanne-gta-sa-characters-untextured.md)
+- [2026-12-23 Cezanne (GitHub issue 27): GTA San Andreas character shadows are flickering grey squares, right in the older driver; the ring did not wait for a texture's flush before sampling it; reproduced by V9XD9 HwvsShadow and fixed, the owner's answer on the game owed; settle before 1.11.0](2026-12-23-cezanne-gta-sa-shadows-squares.md)
+- [2026-12-23 Cezanne (GitHub issue 27): the first vertex shader draws after a boot are not drawn (V9XD9 HwvsFull, HwvsScale, HwvsCullCw fail on a first run, pass on a second), with and without the ring wait; cause unknown, no program known to show it](2026-12-23-cezanne-first-shader-draws-after-boot-missing.md)
 - [2026-12-23 DirectX 8: an indexed draw with a negative base vertex draws nothing on the HD 7570, Voodoo5 and RIVA 128ZX, the three without pixel shaders (dispbench DB3D8 IndexRange.NegativeBase); cause unknown, the DDI log owed](2026-12-23-dx8-negative-base-vertex-draws-nothing.md)
 - [2026-12-23 Voodoo5: a draw with fog enabled is not drawn at all (dispbench DB3D FillFog); fog is not built or claimed for 3dfx and the draw is refused whole](2026-12-23-voodoo5-fogged-draws-vanish.md)
 - [2026-12-23 GMA 950, GMA 900, Voodoo5 and RIVA 128ZX, DirectX 8: a pre-transformed triangle reaching past the engine's limit (4096 or 2048 pixels) is not drawn (dispbench DB3D8 GuardBand); by reading, the list builder drops it where the DirectX 9 path cuts it; there before the flat-shading change](2026-12-23-gen3-dx8-drops-triangles-past-the-limit.md)
@@ -201,6 +202,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Closed/explained
 
+- [2026-12-23 Cezanne (GitHub issue 27): GTA San Andreas characters drawn without textures, a regression on main never released; FIXED: the game's skinning shaders write a reversed fog value, and the driver now claims eye-depth table fog to DirectX 9; the owner confirms, boot 310](2026-12-23-cezanne-gta-sa-characters-untextured.md)
 - [2026-12-21 Cezanne: every textured Glide draw came out black; FIXED: the render interface did not name this chip's engine, so Glide kept its textures on the CPU; all five checks pass on the owner's machine, 2026-12-23](2026-12-21-cezanne-glide-textures-black.md)
 - [2026-12-23 Flat shading drew as Gouraud through DirectX 8 and 9, and a strip's odd triangles and every fan took the wrong vertex's colour; FIXED in the core and measured on the HD 4600, GMA 950, VMware and t630 (be5bdc4a, cae2df91)](2026-12-23-flat-shading-lost-on-drawprimitives2.md)
 - [2026-12-23 DirectX 8: pre-transformed triangles were drawn outside depth 0 to 1; FIXED: the core's cut follows D3DRS_CLIPPING there too (be5bdc4a), measured on the same four machines, cost not measured](2026-12-23-dx8-pretransformed-depth-not-cut.md)

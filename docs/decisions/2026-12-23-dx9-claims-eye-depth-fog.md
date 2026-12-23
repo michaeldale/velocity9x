@@ -65,7 +65,13 @@ The probe rows show nothing broke. They do not show the game's choice.
 
 ## Not shown
 
-- **The game on this build.** Installed on M-VEYK4N at boot 310, hash
-  matched; the owner has been asked.
-- **The greyed mip mapping option.** Unexplained. The owner says it is grey
-  "just after starting the game".
+- **The game's own choice.** That it asks for both fog capabilities is
+  inferred from the result below, not read from its code.
+
+## The game on this build
+
+Installed on M-VEYK4N at boot 310, hash matched. The owner: "The characters
+are back." The mip mapping option can be changed at the start and is grey
+only once a game is loaded. Character shadows were wrong on this build, a
+separate fault
+([issue](../issues/2026-12-23-cezanne-gta-sa-shadows-squares.md)).

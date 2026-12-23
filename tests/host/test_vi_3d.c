@@ -1545,6 +1545,24 @@ static void test_tl_open_and_fence(void)
     CHECK(buffer[8] == V9X_VI_PACKET3(V9X_VI_P3_EVENT_WRITE_EOP, 4ul));
     CHECK(buffer[9] == 0x00000514ul);
 
+    /* The ring's wait for that fence: WAIT_REG_MEM on memory (bit 4),
+     * greater or equal (5), the ME; the address, the value, a whole mask
+     * and a poll interval. The same on every chip. */
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_fence_wait(&stream, 0x0f808100ul, 0xf4ul,
+                               0x12345678ul) == V9X_STATUS_OK);
+    CHECK(stream.count == 7ul);
+    CHECK(buffer[0] == V9X_VI_PACKET3(V9X_VI_P3_WAIT_REG_MEM, 5ul));
+    CHECK(buffer[1] == 0x00000015ul);
+    CHECK(buffer[2] == 0x0f808100ul);
+    CHECK(buffer[3] == 0xf4ul);
+    CHECK(buffer[4] == 0x12345678ul);
+    CHECK(buffer[5] == 0xfffffffful);
+    CHECK(buffer[6] == 0x00000004ul);
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    CHECK(v9x_vi_3d_fence_wait(&stream, 0x0f808102ul, 0xf4ul, 1ul) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+
     /* An unaligned fence address is refused. */
     v9x_vi_pm4_init(&stream, buffer, 2048ul);
     CHECK(v9x_vi_3d_fence(&stream, 0x0f808102ul, 0xf4ul, 1ul) ==

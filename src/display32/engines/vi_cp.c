@@ -481,6 +481,19 @@ static DWORD v9x_vi_cp_open;
 static DWORD v9x_vi_cp_open_surface[V9X_VI_CP_OPEN_SURFACES];
 static DWORD v9x_vi_cp_open_surfaces;
 /*
+ * Surfaces a closed group drew into, whose flush the ring has not waited
+ * for: the fence is written end of pipe, and the batches behind it start
+ * without it. One of them sampling such a surface read it before the
+ * flush: GTA San Andreas's character shadows on the Cezanne, small copies
+ * from one texture to the next, came out as squares (docs\issues\2026-12-
+ * 23-cezanne-gta-sa-shadows-squares.md). any: more than the list holds, so
+ * every sampled surface counts as one.
+ */
+#define V9X_VI_CP_UNWAITED_SURFACES 8ul
+static DWORD v9x_vi_cp_unwaited_surface[V9X_VI_CP_UNWAITED_SURFACES];
+static DWORD v9x_vi_cp_unwaited_surfaces;
+static int v9x_vi_cp_unwaited_any;
+/*
  * The shader-cache SURFACE_SYNC a batch begins with is due (v9x_vi_cp_
  * sync_due) only after the CP starts and when the arena enters another
  * quarter: the SQ's instruction and constant caches, and TC, can hold
@@ -493,6 +506,40 @@ static DWORD v9x_vi_cp_open_surfaces;
 static int v9x_vi_cp_sync;
 
 static DWORD v9x_vi_cp_scratch_reg(void);
+
+/* Nothing is left to wait for: the ring waited, or the CP is idle. */
+static void v9x_vi_cp_unwaited_reset(void)
+{
+    v9x_vi_cp_unwaited_surfaces = 0ul;
+    v9x_vi_cp_unwaited_any = 0;
+}
+
+/* The group is fenced: its surfaces go from open to unwaited. */
+static void v9x_vi_cp_group_fenced(void)
+{
+    DWORD from;
+    DWORD index;
+
+    for (from = 0ul; from < v9x_vi_cp_open_surfaces; ++from) {
+        for (index = 0ul; index < v9x_vi_cp_unwaited_surfaces; ++index) {
+            if (v9x_vi_cp_unwaited_surface[index] ==
+                v9x_vi_cp_open_surface[from]) {
+                break;
+            }
+        }
+        if (index < v9x_vi_cp_unwaited_surfaces) {
+            continue;
+        }
+        if (index == V9X_VI_CP_UNWAITED_SURFACES) {
+            v9x_vi_cp_unwaited_any = 1;
+            break;
+        }
+        v9x_vi_cp_unwaited_surface[v9x_vi_cp_unwaited_surfaces++] =
+            v9x_vi_cp_open_surface[from];
+    }
+    v9x_vi_cp_open = 0ul;
+    v9x_vi_cp_open_surfaces = 0ul;
+}
 
 static void v9x_vi_cp_parts_reset(void)
 {
@@ -1429,6 +1476,7 @@ static int v9x_vi_cp_start_soc15(void)
     v9x_vi_cp_parts_reset();
     v9x_vi_cp_open = 0ul;
     v9x_vi_cp_open_surfaces = 0ul;
+    v9x_vi_cp_unwaited_reset();
     v9x_vi_cp_sync = 1;
     v9x_vi_cp_dirty = 0;
     v9x_vi_cp_state = V9X_VI_CP_RUNNING;
@@ -1531,6 +1579,7 @@ static int v9x_vi_cp_start(void)
     v9x_vi_cp_parts_reset();
     v9x_vi_cp_open = 0ul;
     v9x_vi_cp_open_surfaces = 0ul;
+    v9x_vi_cp_unwaited_reset();
     v9x_vi_cp_sync = 1;
     v9x_vi_cp_dirty = 0;
     v9x_vi_cp_state = V9X_VI_CP_RUNNING;
@@ -1594,8 +1643,7 @@ int v9x_vi_cp_submit(const v9x_u32 *dwords, DWORD count, DWORD fence)
     /* Its stream began with the shader-cache sync (no caller of this sets
      * no_cache_sync), and its fence covers the open batches before it. */
     v9x_vi_cp_sync = 0;
-    v9x_vi_cp_open = 0ul;
-    v9x_vi_cp_open_surfaces = 0ul;
+    v9x_vi_cp_group_fenced();
     return 1;
 }
 
@@ -1627,8 +1675,7 @@ int v9x_vi_cp_close(void)
                        v9x_vi_cp_vertex_at);
     v9x_vi_cp_sequence = fence;
     v9x_vi_cp_close_parts(fence);
-    v9x_vi_cp_open = 0ul;
-    v9x_vi_cp_open_surfaces = 0ul;
+    v9x_vi_cp_group_fenced();
     return 1;
 }
 
@@ -1691,6 +1738,8 @@ int v9x_vi_cp_submit_open(const v9x_u32 *dwords, DWORD count, DWORD target,
             continue;
         }
         if (v9x_vi_cp_open_surfaces == V9X_VI_CP_OPEN_SURFACES) {
+            /* Fenced by the close below, but in no list. */
+            v9x_vi_cp_unwaited_any = 1;
             close = 1;
             continue;
         }
@@ -1703,23 +1752,54 @@ int v9x_vi_cp_submit_open(const v9x_u32 *dwords, DWORD count, DWORD target,
     return 1;
 }
 
-/* Closes the group when an open batch drew into the surface at low, which
- * a batch about to be submitted samples: the end-of-pipe event is what
- * flushes the colour and depth caches to memory and invalidates the
- * texture caches that would read it. */
+/* The ring held until the last fence put in it is written, so that what
+ * follows reads what the fence flushed. The CPU does not wait. */
+static int v9x_vi_cp_ring_wait(void)
+{
+    struct v9x_vi_pm4 stream;
+
+    v9x_vi_cp_stream_init(&stream);
+    if (v9x_vi_3d_fence_wait(&stream, v9x_vi_cp_fence_low(), v9x_vi_cp_high,
+                             v9x_vi_cp_sequence) != V9X_STATUS_OK) {
+        return 0;
+    }
+    v9x_vi_pm4_pad(&stream);
+    if (stream.overflow != 0ul) {
+        return 0;
+    }
+    if (!v9x_vi_cp_put(stream.dwords, stream.count)) {
+        v9x_vi_cp_quarantine(V9X_VI_CP_FAULT_PUT);
+        return 0;
+    }
+    v9x_vi_cp_remember(stream.dwords, stream.count, v9x_vi_cp_sequence,
+                       v9x_vi_cp_vertex_at);
+    v9x_vi_cp_unwaited_reset();
+    return 1;
+}
+
+/* Before a batch that samples the surface at low: when an open batch drew
+ * into it the group is closed, and when its flush has not been waited for
+ * the ring waits. The end-of-pipe event is what flushes the colour and
+ * depth caches to memory and invalidates the texture caches that would
+ * read it. */
 int v9x_vi_cp_before_read(DWORD low)
 {
     DWORD index;
 
-    if (low == 0ul) {
+    if (low == 0ul || v9x_vi_cp_state != V9X_VI_CP_RUNNING) {
         return 1;
     }
     for (index = 0ul; index < v9x_vi_cp_open_surfaces; ++index) {
         if (v9x_vi_cp_open_surface[index] == low) {
-            return v9x_vi_cp_close();
+            return v9x_vi_cp_close() && v9x_vi_cp_ring_wait();
         }
     }
-    return 1;
+    for (index = 0ul; index < v9x_vi_cp_unwaited_surfaces; ++index) {
+        if (v9x_vi_cp_unwaited_surface[index] == low) {
+            return v9x_vi_cp_ring_wait();
+        }
+    }
+    return v9x_vi_cp_unwaited_any ? v9x_vi_cp_ring_wait() : 1;
 }
 
 /* Non-zero: the next batch must begin with the shader-cache sync. Asked
@@ -1753,6 +1833,7 @@ int v9x_vi_cp_drain(int wait)
         v9x_vi_cp_write32(V9X_VI_CP_HDP_DEBUG0, 1ul);
     }
     v9x_vi_cp_dirty = 0;
+    v9x_vi_cp_unwaited_reset();
     return 1;
 }
 

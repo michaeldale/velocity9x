@@ -22,6 +22,7 @@
 #define V9X_VI_P3_CONTEXT_CONTROL   0x28ul
 #define V9X_VI_P3_DRAW_INDEX_AUTO   0x2dul
 #define V9X_VI_P3_NUM_INSTANCES     0x2ful
+#define V9X_VI_P3_WAIT_REG_MEM      0x3cul
 #define V9X_VI_P3_SURFACE_SYNC      0x43ul
 #define V9X_VI_P3_DRAW_INDEX_2      0x27ul
 #define V9X_VI_P3_INDEX_TYPE        0x2aul
@@ -459,6 +460,14 @@ void v9x_vi_3d_viewport(float x, float y, float width, float height,
  */
 v9x_status v9x_vi_3d_fence(struct v9x_vi_pm4 *stream, v9x_u32 fence_low,
                            v9x_u32 fence_high, v9x_u32 fence_value);
+/*
+ * The ring held until fence_low/high holds fence_value or a later one. The
+ * fence is written end of pipe, and what follows it in the ring does not
+ * wait for that: a batch that samples what the fence flushes needs this
+ * between the two.
+ */
+v9x_status v9x_vi_3d_fence_wait(struct v9x_vi_pm4 *stream, v9x_u32 fence_low,
+                                v9x_u32 fence_high, v9x_u32 fence_value);
 #define V9X_VI_TEXTURE_SHARP_DWORDS 12ul
 /*
  * The T# (eight dwords) and S# (four) draw's texture_* fields describe,
