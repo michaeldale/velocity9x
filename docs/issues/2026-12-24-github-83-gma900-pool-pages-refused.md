@@ -3,8 +3,7 @@
 Filed 2026-12-24.
 
 Status: fixed in source; the retry ran on the GMA 950 netbook with the
-refusal forced. Not run on the reporter's laptop. A test build has not been
-posted.
+refusal forced. Not run on the reporter's laptop. Test build posted.
 
 ## Report
 
@@ -69,3 +68,11 @@ through the batch, as before 1.11.0.
   2000's bump mapping test then runs.
 - Memory pressure from the pool: a grant that leaves Windows short of fixed
   pages was not looked for.
+
+## Test build posted (2026-12-24)
+
+`velocity9x-1.12.0-test-4761fe3c-intel-gma.zip` (SHA-256
+`e37056a0...b481e581`), on the issue
+([comment](https://github.com/michaeldale/velocity9x/issues/83#issuecomment-8013195245)). The same
+files run on the netbook (boot 512), all 7 probe runs exit 0. The reporter's
+answer is owed.
