@@ -78,3 +78,8 @@ either during a full-screen 3D program, which is when it stopped. The
 stop could also be the new vertex code's and the monitor a coincidence.
 The t630 still answers nothing; which output its monitor was on, and
 whether it stops again, are not known.
+
+**Deferred by Michael the same day, to be tested later:** on the i5-4570,
+plug and unplug the monitor on the HD 4600 output while 3DMark03 runs, and
+note the time of each move. On the t630, power it on, note whether it had
+frozen or switched off, and which output the monitor uses.
