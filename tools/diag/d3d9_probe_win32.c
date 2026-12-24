@@ -6997,6 +6997,205 @@ static void d9_hwvs_fog(D9_OBJECT *d3d, HWND window, int hardware)
 }
 
 /*
+ * "/hwvs": a vertex shader's oD0, oD1 and oFog written outside 0..1, on a
+ * hardware vertex processing device (HwvsRange) and on a software one
+ * (SwvsRange), where Direct3D runs the program itself: that second set
+ * says what the rule is. The pixel shader draws v# x c0 + c1, so what
+ * reaches it unheld shows (3DMark03's Mother Nature adds an oD0 of about
+ * -13 to a rock's textures; docs\issues\
+ * 2026-12-24-gcn-hwvp-colour-not-clamped.md).
+ *   D0P1, D1P1        (3, -3, 0, 1) in oD0, oD1, under a ps_1_1.
+ *   D0P2, D1P2        the same under a ps_2_0.
+ *   FogOver, FogUnder oFog 3 and -3, towards grey.
+ */
+typedef struct d9_range_row {
+    const char *name;
+    UINT shader;            /* d9_hwvs_range's ps[] */
+    DWORD fog;
+    float ofog;
+    float red;              /* the colours' red and green, both of them */
+    float green;
+    DWORD want;             /* 0x00rrggbb */
+} D9_RANGE_ROW;
+
+static void d9_hwvs_range(D9_OBJECT *d3d, HWND window, int hardware)
+{
+    static const WORD elements[8] = {
+        0u, 0u, 2u, 0u,
+        0xffu, 0u, 17u, 0u
+    };
+    /* dcl_position v0; mov oPos, v0; mov oD0, c5; mov oD1, c5;
+     * mov oFog, c6.x. */
+    static const DWORD vs_code[] = {
+        0xfffe0101ul,
+        0x0000001ful, 0x80000000ul, 0x900f0000ul,
+        0x00000001ul, 0xc00f0000ul, 0x90e40000ul,
+        0x00000001ul, 0xd00f0000ul, 0xa0e40005ul,
+        0x00000001ul, 0xd00f0001ul, 0xa0e40005ul,
+        0x00000001ul, 0xc00f0001ul, 0xa0000006ul,
+        0x0000fffful
+    };
+    /* mad r0, v#, c0, c1; under 2.0 a mul and an add (the runtime
+     * refused a mad of two constants). */
+    static const DWORD ps11_v0[] = {
+        0xffff0101ul,
+        0x00000004ul, 0x800f0000ul, 0x90e40000ul, 0xa0e40000ul, 0xa0e40001ul,
+        0x0000fffful
+    };
+    static const DWORD ps11_v1[] = {
+        0xffff0101ul,
+        0x00000004ul, 0x800f0000ul, 0x90e40001ul, 0xa0e40000ul, 0xa0e40001ul,
+        0x0000fffful
+    };
+    static const DWORD ps20_v0[] = {
+        0xffff0200ul,
+        0x0200001ful, 0x80000000ul, 0x900f0000ul,
+        0x03000005ul, 0x800f0000ul, 0x90e40000ul, 0xa0e40000ul,
+        0x03000002ul, 0x800f0000ul, 0x80e40000ul, 0xa0e40001ul,
+        0x02000001ul, 0x800f0800ul, 0x80e40000ul,
+        0x0000fffful
+    };
+    static const DWORD ps20_v1[] = {
+        0xffff0200ul,
+        0x0200001ful, 0x80000000ul, 0x900f0001ul,
+        0x03000005ul, 0x800f0000ul, 0x90e40001ul, 0xa0e40000ul,
+        0x03000002ul, 0x800f0000ul, 0x80e40000ul, 0xa0e40001ul,
+        0x02000001ul, 0x800f0800ul, 0x80e40000ul,
+        0x0000fffful
+    };
+    static const DWORD *const code[4] = { ps11_v0, ps11_v1, ps20_v0,
+                                          ps20_v1 };
+    static const float ps_c[8] = { 0.25f, 1.0f, 0.0f, 0.0f,
+                                   0.0f, 1.0f, 0.0f, 1.0f };
+    static const float quad[12] = {
+        -1.0f,  1.0f, 0.5f,   1.0f,  1.0f, 0.5f,
+         1.0f, -1.0f, 0.5f,  -1.0f, -1.0f, 0.5f
+    };
+    /* Held: red a quarter of 1, green 0 + 1. Not held: red three
+     * quarters, green 1 - 3. */
+    static const D9_RANGE_ROW table[] = {
+        { "D0P1", 0u, 0ul, 1.0f, 3.0f, -3.0f, 0x0040ff00ul },
+        { "D1P1", 1u, 0ul, 1.0f, 3.0f, -3.0f, 0x0040ff00ul },
+        { "D0P2", 2u, 0ul, 1.0f, 3.0f, -3.0f, 0x0040ff00ul },
+        { "D1P2", 3u, 0ul, 1.0f, 3.0f, -3.0f, 0x0040ff00ul },
+        { "FogOver", 0u, 1ul, 3.0f, 1.0f, 0.0f, 0x0040ff00ul },
+        { "FogUnder", 0u, 1ul, -3.0f, 1.0f, 0.0f, 0x00808080ul }
+    };
+    static const UINT xs[1] = { 512u };
+    static const UINT ys[1] = { 384u };
+    const char *prefix = hardware ? "HwvsRange" : "SwvsRange";
+    D9_PRESENT present;
+    D9_OBJECT *device = 0;
+    D9_OBJECT *decl = 0;
+    D9_OBJECT *vs = 0;
+    D9_OBJECT *ps[4];
+    char key[40];
+    HRESULT hr;
+    UINT n;
+
+    d9_zero(&present, sizeof(present));
+    present.width = 1024u;
+    present.height = 768u;
+    present.back_buffers = 1u;
+    present.swap_effect = D9_SWAPEFFECT_COPY;
+    present.window = window;
+    present.windowed = TRUE;
+    present.flags = D9_PRESENTFLAG_LOCKABLE_BACKBUFFER;
+    present.interval = D9_PRESENT_INTERVAL_IMMEDIATE;
+    hr = ((d9_create_device_fn)d3d->vtbl[D3D9_CREATE_DEVICE])(
+        d3d, 0u, D9_DEVTYPE_HAL, window,
+        hardware ? D9_CREATE_HARDWARE_VP : D9_CREATE_SOFTWARE_VP, &present,
+        &device);
+    wsprintfA(key, "%sDeviceHr", prefix);
+    d9_hx(key, (DWORD)hr);
+    if (hr != 0 || device == 0) {
+        return;
+    }
+    (void)((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_DECLARATION])(
+        device, (const DWORD *)elements, &decl);
+    hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_SHADER])(
+        device, vs_code, &vs);
+    wsprintfA(key, "%sVsHr", prefix);
+    d9_hx(key, (DWORD)hr);
+    for (n = 0u; n < 4u; ++n) {
+        ps[n] = 0;
+        hr = ((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+            device, code[n], &ps[n]);
+        if (hr != 0) {
+            wsprintfA(key, "%sPs%uHr", prefix, n);
+            d9_hx(key, (DWORD)hr);
+        }
+    }
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_ZENABLE,
+                                                       0ul);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_CULLMODE,
+                                                       D9_CULL_NONE);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+        device, D9_RS_FOG_COLOR, 0x00808080ul);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+        device, D9_RS_FOG_TABLEMODE, 0ul);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+        device, D9_RS_FOG_VERTEXMODE, 0ul);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_DECLARATION])(device, decl);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, vs);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_PIXEL_SHADER_CONSTANT_F])(
+        device, 0u, ps_c, 2u);
+
+    for (n = 0u; n < sizeof(table) / sizeof(table[0]); ++n) {
+        const D9_RANGE_ROW *row = &table[n];
+        float vs_c[8];
+        DWORD argb[1];
+        DWORD shift;
+        int pass = 1;
+
+        vs_c[0] = row->red;
+        vs_c[1] = row->green;
+        vs_c[2] = 0.0f;
+        vs_c[3] = 1.0f;
+        vs_c[4] = row->ofog;
+        vs_c[5] = row->ofog;
+        vs_c[6] = row->ofog;
+        vs_c[7] = row->ofog;
+        ((d9_ps_const_fn)device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_F])(
+            device, 5u, vs_c, 2u);
+        ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device,
+                                                            ps[row->shader]);
+        ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+            device, D9_RS_FOG_ENABLE, row->fog);
+        ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(
+            device, 0ul, 0, D9_CLEAR_TARGET, D9_BLUE, 1.0f, 0ul);
+        ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+        ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+            device, D9_PT_TRIANGLEFAN, 2u, quad, 3u * sizeof(quad[0]));
+        ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+        wsprintfA(key, "%s%s", prefix, row->name);
+        if (!d9_read(device, key, 1ul, xs, ys, argb)) {
+            continue;
+        }
+        for (shift = 0ul; shift < 24ul; shift += 8ul) {
+            LONG off = (LONG)((argb[0] >> shift) & 0xfful) -
+                       (LONG)((row->want >> shift) & 0xfful);
+
+            if (off > D9_FOG_NEAR_ENOUGH || off < -D9_FOG_NEAR_ENOUGH) {
+                pass = 0;
+            }
+        }
+        d9_line(key, pass ? "PASS" : "FAIL");
+        wsprintfA(key, "%s%sPixel", prefix, row->name);
+        d9_hx(key, argb[0]);
+    }
+
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, 0);
+    for (n = 0u; n < 4u; ++n) {
+        d9_release(ps[n]);
+    }
+    d9_release(vs);
+    d9_release(decl);
+    d9_release(device);
+}
+
+/*
  * "/hwvs", third part: a texture drawn into and sampled at once, 64 times
  * a frame, as GTA San Andreas makes a character's shadow (a 128x128
  * target, then quads reading it; docs\issues\2026-12-23-cezanne-gta-sa-
@@ -7743,6 +7942,8 @@ void __stdcall V9xD3d9ProbeEntry(void)
                 d9_hwvs(d3d, window);
                 d9_hwvs_fog(d3d, window, 1);
                 d9_hwvs_fog(d3d, window, 0);
+                d9_hwvs_range(d3d, window, 1);
+                d9_hwvs_range(d3d, window, 0);
                 d9_hwvs_rtt(d3d, window);
                 d9_hwvs_shadow(d3d, window, 1);
                 d9_hwvs_shadow(d3d, window, 0);

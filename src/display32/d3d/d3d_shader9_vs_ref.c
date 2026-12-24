@@ -612,6 +612,33 @@ static int v9x_sm_vs_is_flow(v9x_u32 op)
     }
 }
 
+/*
+ * The range the rasterizer takes from a vertex shader before 3.0: each
+ * channel of oD0 and oD1, and oFog, held to 0..1 however the program wrote
+ * it. 3DMark03's Mother Nature lights a rock with an oD0 of about -13 and
+ * adds its textures to it: black if the -13 reaches the pixel shader.
+ */
+static float v9x_sm_vs_unit(float value)
+{
+    if (!(value > 0.0f)) {
+        return 0.0f;
+    }
+    return value > 1.0f ? 1.0f : value;
+}
+
+static void v9x_sm_vs_range(V9X_SM_VS_OUTPUT *output)
+{
+    v9x_u32 i;
+    v9x_u32 k;
+
+    for (i = 0u; i < 2u; ++i) {
+        for (k = 0u; k < 4u; ++k) {
+            output->d[i][k] = v9x_sm_vs_unit(output->d[i][k]);
+        }
+    }
+    output->fog = v9x_sm_vs_unit(output->fog);
+}
+
 v9x_u32 v9x_sm_run_vs(const V9X_SM_PROGRAM *program,
                       const V9X_SM_CONSTANTS *constants,
                       const V9X_SM_VS_INPUT *input,
@@ -714,6 +741,7 @@ v9x_u32 v9x_sm_run_vs(const V9X_SM_PROGRAM *program,
         case V9X_SM_OP_COMMENT:
             continue;
         case V9X_SM_OP_END:
+            v9x_sm_vs_range(output);
             return V9X_SM_OK;
         default:
             break;
@@ -737,5 +765,6 @@ v9x_u32 v9x_sm_run_vs(const V9X_SM_PROGRAM *program,
             v9x_sm_vs_write(&s, inst, value);
         }
     }
+    v9x_sm_vs_range(output);
     return V9X_SM_OK;
 }

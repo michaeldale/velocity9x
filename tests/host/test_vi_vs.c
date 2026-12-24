@@ -551,7 +551,7 @@ static void test_vs20_ops(void)
             SRC(C, 8, XYZW),
         OP(46, 2), DST(A, 0, 0x3), SRC(C, 9, XYZW),
         OP(1, 3), DST(TEX, 7, 0xf), SRC(C, 3, XYZW) | REL, ADDR(1),
-        OP(1, 3), DST(ATTR, 1, 0xf), SRC(C, 2, XYZW) | REL, ADDR(0),
+        OP(1, 3), DST(TEX, 6, 0xc), SRC(C, 2, XYZW) | REL, ADDR(0),
         OP(2, 3), DST(R, 0, 0xf), SRC(C, 0, XYZW) | ABSMOD, SRC(V, 0, XYZW),
         OP(36, 2), DST(R, 1, 0xf), SRC(C, 10, XYZW),
         OP(2, 3), DST(RAST, 0, 0xf), SRC(R, 0, XYZW), SRC(R, 1, XYZW),
@@ -590,7 +590,7 @@ static const v9x_u32 flow[] = {
         OP(1, 2), DST(TEX, 3, 0xf), SRC(C, 2, XYZW),
     OP(43, 0),
     OP(40, 1), SRC(B, 1, XXXX) | NOT,
-        OP(1, 2), DST(ATTR, 1, 0xf), SRC(C, 3, XYZW),
+        OP(1, 2), DST(TEX, 7, 0xf), SRC(C, 3, XYZW),
     OP(43, 0),
     OP(26, 2), SRC(L, 1, XXXX), SRC(B, 0, XXXX),
     OP(26, 2), SRC(L, 2, XXXX), SRC(B, 1, XXXX),
@@ -775,6 +775,54 @@ static void test_vs_fog(void)
     vs_fog = 0ul;
 }
 
+/* oD0, oD1 and oFog written outside 0..1 leave held to it; oT# do not.
+ * The first is the rock of 3DMark03's Mother Nature, lit by an oD0 of
+ * about -13 (docs\issues\2026-12-24-gcn-hwvp-colour-not-clamped.md),
+ * whole and with one channel written. */
+static void test_vs_output_range(void)
+{
+    static const float c[3][4] = {
+        { -13.276f, -29.11f, -0.60887f, 0.0f },
+        { 3.0f, -3.0f, 0.25f, 1.5f },
+        { -2.0f, 2.0f, 0.5f, 0.0f }
+    };
+    static const v9x_u32 rock[] = {
+        VS(1, 1), DCL_V(0, 0u), DCL_V(1, 3u),
+        OP(1, 0), DST(RAST, 0, 0xf), SRC(V, 0, XYZW),
+        OP(8, 0), DST(ATTR, 0, 0x7), SRC(C, 0, XYZW), SRC(V, 1, XYZW),
+        END
+    };
+    static const v9x_u32 over[] = {
+        VS(1, 1), DCL_V(0, 0u),
+        OP(1, 0), DST(RAST, 0, 0xf), SRC(V, 0, XYZW),
+        OP(1, 0), DST(ATTR, 0, 0xf), SRC(C, 1, XYZW),
+        OP(1, 0), DST(ATTR, 1, 0xf), SRC(C, 2, XYZW),
+        OP(1, 0), DST(RAST, 1, 0xf), SRC(C, 1, XXXX),
+        OP(1, 0), DST(TEX, 0, 0xf), SRC(C, 0, XYZW),
+        END
+    };
+    static const v9x_u32 under[] = {
+        VS(1, 1), DCL_V(0, 0u),
+        OP(1, 0), DST(RAST, 0, 0xf), SRC(V, 0, XYZW),
+        OP(1, 0), DST(RAST, 1, 0xf), SRC(C, 2, XXXX),
+        END
+    };
+
+    vs_inputs();
+    input.v[1][0] = 0.5431f;
+    input.v[1][1] = 0.211f;
+    input.v[1][2] = -0.8128f;
+    memset(&vs_ints, 0, sizeof(vs_ints));
+    vs_compare("range, a dark oD0", rock, COUNT(rock), c, 3u);
+    VCHECK(want.d[0][0] == 0.0f && want.d[0][3] == 1.0f);
+    vs_compare("range, both colours and oFog over", over, COUNT(over), c, 3u);
+    VCHECK(want.d[0][0] == 1.0f && want.d[0][1] == 0.0f &&
+           want.d[0][2] == 0.25f && want.d[1][1] == 1.0f &&
+           want.fog == 1.0f && want.t[0][0] == -13.276f);
+    vs_compare("range, oFog under", under, COUNT(under), c, 3u);
+    VCHECK(want.fog == 0.0f);
+}
+
 static void test_vs_refused(void)
 {
     struct v9x_vi_vs_desc desc;
@@ -808,6 +856,7 @@ unsigned int v9x_run_vi_vs_tests(void)
     test_vs_defaulted();
     test_vs_points();
     test_vs_fog();
+    test_vs_output_range();
     test_vs_refused();
     printf("vi_vs: %s\n", vs_failures == 0u ? "all passed" : "FAILED");
     return vs_failures;

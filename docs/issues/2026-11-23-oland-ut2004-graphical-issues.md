@@ -54,3 +54,10 @@ menu on 2026-11-20. Evidence:
 
 Moved after 1.0: listed in the 1.0 plan's "Not in 1.0". Already listed
 under "To test for 1.1" in the 1.0 plan.
+
+## 2026-12-24: a botmatch with nothing wrong seen
+
+R7 250 in the i5-4570, boot 609, hardware vertex processing: a `dm-rankin`
+botmatch ran to its end and exited by itself, no Critical Error, and 24
+grabbed frames look right. The issues reported were never described, so
+this does not close them.

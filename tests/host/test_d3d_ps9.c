@@ -145,6 +145,15 @@ static void wide_vertex_tests(void)
         CHECK(four(out + V9X_D3D_PS9_WIDE_T + 12u, 0.75f, 0.125f, 0.0f,
                    1.0f));
         CHECK(out[V9X_D3D_PS9_WIDE_FOG] == 0.4f);
+        /* A factor outside 0..1, which the runtime's software vertex
+         * processing passes on as the program wrote it, is held to it
+         * (V9XD9 SwvsRangeFogOver and FogUnder on the R7 250). */
+        put(vertex + 40u, bits(3.0f));
+        v9x_d3d_ps9_wide_vertex(&layout, set, vertex, out);
+        CHECK(out[V9X_D3D_PS9_WIDE_FOG] == 1.0f);
+        put(vertex + 40u, bits(-3.0f));
+        v9x_d3d_ps9_wide_vertex(&layout, set, vertex, out);
+        CHECK(out[V9X_D3D_PS9_WIDE_FOG] == 0.0f);
     }
 }
 

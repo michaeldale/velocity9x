@@ -33,6 +33,8 @@
 
 /* The inline constant 0 (and 0.0f: the same bits). */
 #define VSF_ZERO               0x80ul
+/* The inline constant 1.0f. */
+#define VSF_ONE                0xf2ul
 
 /* Table base in s0:s1; V#s from s4; quad q in v[1 + 4q]; v0 the index. */
 #define VSF_TABLE_SGPR         0ul
@@ -75,6 +77,7 @@ v9x_u32 v9x_vi_shader_vsfetch(const struct v9x_vi_vsfetch *fetch,
     v9x_u32 at = 0ul;
     v9x_u32 quad;
     v9x_u32 fog;
+    v9x_u32 from;
     v9x_u32 v;
 
     if (fetch == 0 || out == 0 || (fetch->loaded & 1ul) == 0ul) {
@@ -117,13 +120,16 @@ v9x_u32 v9x_vi_shader_vsfetch(const struct v9x_vi_vsfetch *fetch,
     out[at++] = v9x_vi_s_waitcnt(V9X_VI_WAITCNT_ALL);
 
     /* Fog: (fog, 0, 0, 0). A FOG element's FLOAT1 loads as (f, 0, 0, 1);
-     * without one the CPU takes the specular's alpha, its default 1. */
+     * without one the CPU takes the specular's alpha, its default 1.
+     * Held to 0..1 as the CPU's conversion holds it: the runtime's
+     * software vertex processing passes on what the program wrote
+     * (d3d_ps9.c), and the pixel shader's blend does not clamp it. */
     fog = vsf_quad_vgpr(V9X_VI_VSFETCH_FOG);
-    if ((fetch->loaded & (1ul << V9X_VI_VSFETCH_FOG)) == 0ul) {
-        out[at++] = v9x_vi_vop1(
-            V9X_VI_VOP1_MOV_B32, fog,
-            V9X_VI_VGPR(vsf_quad_vgpr(V9X_VI_VSFETCH_SPECULAR) + 3ul));
-    }
+    from = (fetch->loaded & (1ul << V9X_VI_VSFETCH_FOG)) != 0ul
+               ? fog : vsf_quad_vgpr(V9X_VI_VSFETCH_SPECULAR) + 3ul;
+    at += v9x_vi_vop3(V9X_VI_VOP3_FROM_VOP2(V9X_VI_VOP2_MUL_F32), fog,
+                      V9X_VI_VGPR(from), VSF_ONE, VSF_ZERO, V9X_VI_CLAMP,
+                      out + at);
     out[at++] = v9x_vi_vop1(V9X_VI_VOP1_MOV_B32, fog + 1ul, VSF_ZERO);
     out[at++] = v9x_vi_vop1(V9X_VI_VOP1_MOV_B32, fog + 2ul, VSF_ZERO);
     out[at++] = v9x_vi_vop1(V9X_VI_VOP1_MOV_B32, fog + 3ul, VSF_ZERO);

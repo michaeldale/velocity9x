@@ -87,3 +87,24 @@ clear the new code. The monitor is
 ## Not run
 
 3DMark 2001 SE, any game, V9XD9 at 32 bpp on this build.
+
+## Run later the same day
+
+The runs listed above, and Game Tests 1 and 4, which had not been looked
+at. They found a fault in this work.
+
+- **Game Test 4 drew a rock black.** A vertex shader's colours were not
+  held to 0..1. Fixed and checked on boot 612:
+  [the issue](../issues/2026-12-24-gcn-hwvp-colour-not-clamped.md).
+- Game Test 1's grabbed frames look right.
+- V9XD9 at 32 bpp, before that fix: 158 rows pass, `/hwvs` 56, `/lost`
+  none missing and none wrong. After it, at 16 bpp: 158 and 68 (12 new).
+- 3DMark 2001 SE completes. Every scene draws, and the Nature trees have
+  their leaves in every frame grabbed. Its score, 1814, was taken with
+  frames being grabbed.
+- UT2004 demo: a `dm-rankin` botmatch ran to its end and closed itself
+  with no error; the grabbed frames look right.
+- The machine did not stop again in seven 3DMark03 runs with the monitor
+  left alone. Moving it during a run is still to be tested.
+
+2001 SE and UT2004 ran before the colour fix and were not repeated.

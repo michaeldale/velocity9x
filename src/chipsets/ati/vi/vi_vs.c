@@ -1000,6 +1000,34 @@ static void vs_table_fog(VS_GEN *g, v9x_u32 fog)
     vs_copy(g, g->fog, V9X_VI_VGPR(res), V9X_VI_CLAMP);
 }
 
+/*
+ * What the rasterizer takes of a shader before 3.0: oD0, oD1 and oFog held
+ * to 0..1 (V9XD9's SwvsRange rows: Direct3D's own vertex processing holds
+ * the colours so). The parameters are interpolated as they are exported
+ * and no pixel shader clamps its v#, so it is done here: 3DMark03's Mother
+ * Nature adds an oD0 of about -13 to a rock's textures, which drew it
+ * black. table_fog says the factor is vs_table_fog's, held already. Once
+ * at the end, not at each write: a program may write an output in pieces,
+ * and cannot read one.
+ */
+static void vs_output_range(VS_GEN *g, int table_fog)
+{
+    v9x_u32 n;
+    v9x_u32 k;
+
+    for (n = 0ul; n < 2ul; ++n) {
+        if (g->d[n] == VS_NONE) {
+            continue;
+        }
+        for (k = 0ul; k < 4ul; ++k) {
+            vs_copy(g, g->d[n] + k, V9X_VI_VGPR(g->d[n] + k), V9X_VI_CLAMP);
+        }
+    }
+    if (g->fog != VS_NONE && !table_fog) {
+        vs_copy(g, g->fog, V9X_VI_VGPR(g->fog), V9X_VI_CLAMP);
+    }
+}
+
 static void vs_export(VS_GEN *g, v9x_u32 target, int done, v9x_u32 v)
 {
     v9x_u32 w[2];
@@ -1265,6 +1293,7 @@ v9x_status v9x_vi_vs_build(v9x_u32 *words, v9x_u32 capacity,
     if (desc->fog != 0ul) {
         vs_table_fog(g, desc->fog);
     }
+    vs_output_range(g, desc->fog != 0ul);
 
     /* The wide vertex's parameters, then the position, done. */
     vs_export(g, V9X_VI_EXP_PARAM0, 0,

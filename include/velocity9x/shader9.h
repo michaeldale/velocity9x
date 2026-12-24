@@ -348,6 +348,7 @@ v9x_u32 v9x_sm_run(const V9X_SM_PROGRAM *program,
  * oFog 1, oPts 2, oD0-oD1 3-4, oT0-oT7 5-12). Constants are c_count
  * registers; any other index, a relative one included, reads 0. Outputs
  * not written hold oD0 (1, 1, 1, 1), oT# (0, 0, 0, 1), oFog 1, the rest 0.
+ * oD0, oD1 and oFog are what the rasterizer takes: held to 0..1.
  */
 #define V9X_SM_VS_INPUTS      16u
 #define V9X_SM_VS_WROTE_POS   0x001u

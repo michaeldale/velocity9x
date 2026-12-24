@@ -4,6 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2026-12-24 `ati`, GCN hardware vertex processing: a vertex shader's oD0 and oD1 were not held to 0..1, so 3DMark03's Game Test 4 drew a rock black; fixed and checked on the R7 250, the Carrizo and Cezanne not run; the same for a fog factor outside 0..1, still open on the GMA 950 and, by reading, Haswell](2026-12-24-gcn-hwvp-colour-not-clamped.md)
 - [2026-12-24 `ati`: the t630 (Carrizo) and the i5-4570 (R7 250) both stopped around their monitor being moved, the second during 3DMark03; no fault record, not reproduced on purpose, cause unknown; the same 3DMark03 run completed with the monitor left alone](2026-12-24-ati-machines-stop-when-the-monitor-is-moved.md)
 - [2026-12-24 GMA 900, Dell D410 (GitHub issue 83): Windows refused the texture pool's 32 MiB of fixed pages (reason 6) and the driver ran with none; it now asks for half down to 4 MiB; retry run on the netbook with the refusal forced, the D410 not run](2026-12-24-github-83-gma900-pool-pages-refused.md)
 - [2026-12-24 Desktop GMA 950 (GitHub issue 84): unsteady picture at 640x480; the driver's watermark starves the display as on the 915GV of GitHub 56; fixed in source by leaving the BIOS's FW_BLC on the 945G too, not run on one](2026-12-24-github-84-945g-640x480-unsteady.md)

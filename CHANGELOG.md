@@ -17,6 +17,12 @@ build identifier so exact guest-tested binaries remain traceable.
   on the R7 250, where about one draw in 1,000 of a test went missing. The
   Carrizo has shared the code since 1.11.0; no missing draw was seen there,
   and the fix has not run on one (same record).
+- **`ati` package, Carrizo and Cezanne: a DirectX 9 object could be drawn
+  black.** A vertex shader's colours are now held to 0..1, as Direct3D
+  holds them. In 1.11.0 since DirectX 9 vertex shaders began running on the
+  GPU. Found and checked on the R7 250, on a rock in 3DMark03; not run on
+  the other two. Vertex fog is held the same way
+  ([issue](docs/issues/2026-12-24-gcn-hwvp-colour-not-clamped.md)).
 - **Glide 2, every package that has it: Unreal Tournament runs in 3dfx
   mode.** It showed a black window: our library answered 0 for the screen
   size, and ten other calls the game uses were missing. Depth bias now works,

@@ -152,7 +152,7 @@ static void test_arithmetic(void)
      * min r3, c0, c1        (1 0.5 -1 0.5); max -> oT1 (2 2 3 4)
      * slt r4, c0, c1        (1 0 0 0); sge -> oT2 (0 1 1 1)
      * dp3 r5, c0, c1        2 + 1 - 3 = 0; dp4 -> oT3 2
-     * mov oD1, r0; oT4 r1; oT5 r2; oT6 r3; oT7 r4; oFog r5.x */
+     * mov oT0, r0; oT4 r1; oT5 r2; oT6 r3; oT7 r4; oFog r5.x */
     static const v9x_u32 t[] = {
         VS(1, 1),
         OP(DEF, 0), DST(C, 0, 0xf), F1, F2, F3, F4,
@@ -168,7 +168,7 @@ static void test_arithmetic(void)
         OP(SGE, 0), DST(TEX, 2, 0xf), SRC(C, 0, XYZW), SRC(C, 1, XYZW),
         OP(DP3, 0), DST(R, 5, 0xf), SRC(C, 0, XYZW), SRC(C, 1, XYZW),
         OP(DP4, 0), DST(TEX, 3, 0xf), SRC(C, 0, XYZW), SRC(C, 1, XYZW),
-        OP(MOV, 0), DST(ATTR, 1, 0xf), SRC(R, 0, XYZW),
+        OP(MOV, 0), DST(TEX, 0, 0xf), SRC(R, 0, XYZW),
         OP(MOV, 0), DST(TEX, 4, 0xf), SRC(R, 1, XYZW),
         OP(MOV, 0), DST(TEX, 5, 0xf), SRC(R, 2, XYZW),
         OP(MOV, 0), DST(TEX, 6, 0xf), SRC(R, 3, XYZW),
@@ -178,7 +178,7 @@ static void test_arithmetic(void)
     };
 
     CHECK(run(t, COUNT(t), 0) == V9X_SM_OK);
-    CHECK(quad_is(out.d[1], 3.0f, 2.5f, 2.0f, 4.5f));
+    CHECK(quad_is(out.t[0], 3.0f, 2.5f, 2.0f, 4.5f));
     CHECK(quad_is(out.t[4], -2.0f, -1.0f, 3.0f, -2.0f));
     CHECK(quad_is(out.t[5], 3.0f, 3.0f, 0.0f, 6.0f));
     CHECK(quad_is(out.t[6], 1.0f, 0.5f, -1.0f, 0.5f));
@@ -401,7 +401,7 @@ static void test_vs20_ops(void)
             SRC(C, 8, XYZW),
         OP(MOVA, 2), DST(A, 0, 0x3), SRC(C, 9, XYZW),
         OP(MOV, 3), DST(TEX, 7, 0xf), SRC(C, 3, XYZW) | REL, ADDR(1),
-        OP(MOV, 3), DST(ATTR, 1, 0xf), SRC(C, 2, XYZW) | REL, ADDR(0),
+        OP(MOV, 3), DST(TEX, 6, 0xc), SRC(C, 2, XYZW) | REL, ADDR(0),
         END
     };
 
@@ -416,7 +416,7 @@ static void test_vs20_ops(void)
     CHECK(close_to(out.t[6][0], 0.54030231f) &&
           close_to(out.t[6][1], 0.84147098f));
     CHECK(quad_is(out.t[7], 1.0f, 2.0f, 3.0f, 0.0f));
-    CHECK(quad_is(out.d[1], 4.0f, 5.0f, 6.0f, 0.0f));
+    CHECK(out.t[6][2] == 6.0f && out.t[6][3] == 0.0f);
 }
 
 /*
@@ -455,7 +455,7 @@ static const v9x_u32 flow[] = {
         OP(MOV, 2), DST(TEX, 3, 0xf), SRC(C, 2, XYZW),
     OP(ENDIF, 0),
     OP(IF, 1), SRC(B, 1, XXXX) | NOT,
-        OP(MOV, 2), DST(ATTR, 1, 0xf), SRC(C, 3, XYZW),
+        OP(MOV, 2), DST(TEX, 7, 0xf), SRC(C, 3, XYZW),
     OP(ENDIF, 0),
     OP(CALLNZ, 2), SRC(L, 1, XXXX), SRC(B, 0, XXXX),
     OP(CALLNZ, 2), SRC(L, 2, XXXX), SRC(B, 1, XXXX),
@@ -496,7 +496,7 @@ static void test_vs20_flow(void)
     CHECK(quad_is(out.t[1], 2.0f, 4.0f, 6.0f, 8.0f));
     CHECK(quad_is(out.t[2], 1.0f, 2.0f, 3.0f, 4.0f));
     CHECK(quad_is(out.t[3], 10.0f, 20.0f, 30.0f, 40.0f));
-    CHECK(quad_is(out.d[1], 100.0f, 200.0f, 300.0f, 400.0f));
+    CHECK(quad_is(out.t[7], 100.0f, 200.0f, 300.0f, 400.0f));
     CHECK(quad_is(out.t[4], 0.5f, 1.0f, 1.5f, 2.0f));
     CHECK(quad_is(out.t[5], 0.0f, 0.0f, 0.0f, 1.0f));
     CHECK(quad_is(out.t[6], -1.0f, -2.0f, -3.0f, -4.0f));

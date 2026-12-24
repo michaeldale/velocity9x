@@ -53,6 +53,14 @@ void v9x_d3d_ps9_wide_vertex(const V9X_DP2_FVF *layout,
         layout->fog != V9X_DP2_FVF_ABSENT
             ? v9x_d3d_ps9_float(v9x_d3d_ps9_word(source + layout->fog))
             : out[V9X_D3D_PS9_WIDE_V1 + 3ul];
+    /* Direct3D holds the factor to 0..1 before the rasterizer; its
+     * software vertex processing leaves that to the driver, and a pixel
+     * shader's fog blend goes past both colours otherwise. */
+    if (!(out[V9X_D3D_PS9_WIDE_FOG] > 0.0f)) {
+        out[V9X_D3D_PS9_WIDE_FOG] = 0.0f;
+    } else if (out[V9X_D3D_PS9_WIDE_FOG] > 1.0f) {
+        out[V9X_D3D_PS9_WIDE_FOG] = 1.0f;
+    }
     for (i = V9X_D3D_PS9_WIDE_FOG + 1ul; i < V9X_D3D_PS9_WIDE_FLOATS; ++i) {
         out[i] = 0.0f;
     }
