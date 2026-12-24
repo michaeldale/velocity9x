@@ -128,4 +128,5 @@ has not run this build.
 The same reporter's desktop GMA 950 (`8086:2772`, GitHub 84) underran the
 same way at 640x480 on 1.11.0, with the same BIOS value and the same 20 from
 us. It now keeps the BIOS's value as well
-([record](2026-12-24-github-84-945g-640x480-unsteady.md)).
+([record](2026-12-24-github-84-945g-640x480-unsteady.md)). The reporter
+confirmed it the same day: steady at 640x480, no underrun (`4761fe3c`).

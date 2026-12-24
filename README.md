@@ -845,8 +845,9 @@ built on the same chip design:
   at 640x480 too);
 - from 1.9.0, the Intel GMA 950 in 945GM laptops (`8086:27A2`, run by one
   owner on a Fujitsu P1620: the desktop at 1280x768, Quake III and 3DMark
-  2001 SE are right) and 945G desktops (`8086:2772`), using the 945GSE's
-  code;
+  2001 SE are right) and 945G desktops (`8086:2772`, run by one owner:
+  3DMark 2001 SE completes, and from 1.12.0 its picture is steady at
+  640x480), using the 945GSE's code;
 - from 1.9.0, the Radeon HD 6450, 7450 and R5 230 (`1002:6779`), using the
   HD 7470's code, and the HD 7350, 8350 and R5 220 (`1002:68FA`), using
   the HD 5450's;

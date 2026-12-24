@@ -39,10 +39,10 @@ build identifier so exact guest-tested binaries remain traceable.
   not yet run on a DVI monitor (GitHub issue 81,
   [record](docs/decisions/2026-12-23-hd4600-vbios-modes.md)).
 - **`intel-gma` package, desktop GMA 950 (945G): full-screen programs at
-  640x480 should hold a steady picture.** The driver raised a display
-  setting the video BIOS had right, and the screen ran out of pixels. It now
-  leaves that setting alone, as it already does on the 915G. Not yet run on a
-  945G (GitHub issue 84,
+  640x480 hold a steady picture.** The driver raised a display setting the
+  video BIOS had right, and the screen ran out of pixels. It now leaves that
+  setting alone, as it already does on the 915G. Confirmed by a 945G's owner
+  in 3DMark 2001 SE (GitHub issue 84,
   [issue](docs/issues/2026-12-24-github-84-945g-640x480-unsteady.md)).
 - **`intel-gma` package: a smaller texture memory when Windows will not give
   32 MiB.** On a GMA 900 laptop with 8 MiB of its own the driver asked once,
