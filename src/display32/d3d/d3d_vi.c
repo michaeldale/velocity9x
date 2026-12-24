@@ -2645,12 +2645,16 @@ static const V9X_D3D_VI_VSFETCH_SLOT *v9x_d3d_vi_vsfetch(
     ++v9x_d3d_vi_code_generation;
     slot->key = key;
     slot->words = v9x_vi_shader_vsfetch(&key, slot->code);
+    /* SI's words on the Oland, as the pixel shaders'. */
+    if (slot->words != 0ul && v9x_d3d_vi_gfx6() &&
+        v9x_si_shader_from_vi(slot->code, slot->words, 0) != V9X_STATUS_OK) {
+        slot->words = 0ul;
+    }
     return slot->words != 0ul ? slot : 0;
 }
 
 /*
- * The draw, on GFX8 and GFX9 (the fetch VS is GCN 3 words; GFX6's rewrite
- * is not done). -1, nothing submitted, for anything the fetch does not
+ * The draw, on GFX6, GFX8 and GFX9 (Mullins, GFX7, has not run it). -1, nothing submitted, for anything the fetch does not
  * take, so the core draws it as before.
  */
 static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
@@ -2685,7 +2689,7 @@ static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
          (fetch->vertices == 0 || fetch->vertex_bytes == 0ul)) ||
         (fetch->resident != 0ul &&
          (fetch->records == 0ul || (fetch->vertex_offset & 3ul) != 0ul)) ||
-        (!v9x_d3d_vi_gfx8() && !v9x_d3d_vi_gfx9()) ||
+        (!v9x_d3d_vi_gfx6() && !v9x_d3d_vi_gfx8() && !v9x_d3d_vi_gfx9()) ||
         !v9x_vi_cp_addresses(&high, &heap_low)) {
         return -1;   /* chip or addresses */
     }
@@ -2731,7 +2735,7 @@ static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
     /* Resident: what the buffer holds from the first vertex (an index
      * past it reads zeros through the bound). */
     records = fetch->resident != 0ul ? fetch->records : fetch->vertex_count;
-    if (!v9x_d3d_vi_gfx9()) {
+    if (v9x_d3d_vi_gfx8()) {
         records *= stride;
     }
 
@@ -2919,6 +2923,16 @@ static const V9X_D3D_VI_VS_SLOT *v9x_d3d_vi_vs_translate(
         slot->info.words = 0ul;
         return 0;
     }
+    /* SI's words on the Oland. A constant past c63 is out of reach of its
+     * load's immediate, so its offset goes through one SGPR more. */
+    if (v9x_d3d_vi_gfx6()) {
+        if (v9x_si_vertex_from_vi(slot->code, slot->info.words,
+                                  slot->info.sgprs, 0) != V9X_STATUS_OK) {
+            slot->info.words = 0ul;
+            return 0;
+        }
+        ++slot->info.sgprs;
+    }
     slot->owner = vs->owner;
     slot->serial = vs->serial;
     slot->desc = desc;
@@ -2927,7 +2941,7 @@ static const V9X_D3D_VI_VS_SLOT *v9x_d3d_vi_vs_translate(
 
 /*
  * The resident buffer span (steps 3 and 4 of docs\plans\
- * ati-gcn-resident-vertex-buffers.md): on the Carrizo, the
+ * ati-gcn-resident-vertex-buffers.md): on the Carrizo and Oland, the
  * V9X_VI_VB_SPAN_BYTES the 16-bit side took off the top of a full heap
  * mapping (ati_hw16.c), found where the heap ends. Only where the heap and
  * the span add up to the full mapping again: a halved mapping has neither.
@@ -2936,7 +2950,7 @@ static const V9X_D3D_VI_VS_SLOT *v9x_d3d_vi_vs_translate(
 static int v9x_d3d_vi_buffer_span(DWORD *linear, DWORD *bytes)
 {
     if (v9x_hal == 0 || (v9x_hal->fb.flags & V9X_DD_FB_VALID) == 0ul ||
-        !v9x_d3d_vi_gfx8() ||
+        (!v9x_d3d_vi_gfx6() && !v9x_d3d_vi_gfx8()) ||
         v9x_hal->fb.vram_bytes != V9X_VI_VB_SPAN_MAP_BYTES -
                                       V9X_VI_VB_SPAN_BYTES) {
         return 0;
@@ -2980,7 +2994,7 @@ static int v9x_d3d_vi_draw_shader9_vs(const V9X_R3D_DRAW *draw,
     int synced;
 
     if (vs == 0 || vs->program == 0 || vs->vertex_count == 0ul ||
-        (!v9x_d3d_vi_gfx8() && !v9x_d3d_vi_gfx9()) ||
+        (!v9x_d3d_vi_gfx6() && !v9x_d3d_vi_gfx8() && !v9x_d3d_vi_gfx9()) ||
         !v9x_vi_cp_addresses(&high, &heap_low)) {
         return -1;
     }
@@ -3118,9 +3132,9 @@ static int v9x_d3d_vi_draw_shader9_vs(const V9X_R3D_DRAW *draw,
         }
         table[4ul * n] = stream_low[s];
         table[4ul * n + 1ul] = (high & 0x0000fffful) | (stride << 16);
-        table[4ul * n + 2ul] = v9x_d3d_vi_gfx9() || stride == 0ul
-                                   ? records
-                                   : records * stride;
+        table[4ul * n + 2ul] = v9x_d3d_vi_gfx8() && stride != 0ul
+                                   ? records * stride
+                                   : records;
         table[4ul * n + 3ul] = word3;
     }
     if (!v9x_vi_fetch_word3(V9X_D3D_VI_VS_CONST_TYPE, &word3)) {
@@ -4597,8 +4611,8 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_carrizo = {
     0,                                  /* cpu_access */
     v9x_d3d_vi_draw_shader9_fetch,      /* draw_shader9_fetch: HW VP step 3 */
     v9x_d3d_vi_draw_shader9_vs,         /* draw_shader9_vs: HW VP step 4 */
-    /* buffers: resident vertex and index buffers. The Carrizo only: the
-     * Cezanne shares the draw but has not run it (docs\plans\
+    /* buffers: resident vertex and index buffers. The Carrizo and the
+     * Oland: the Cezanne shares the draw but has not run it (docs\plans\
      * ati-gcn-resident-vertex-buffers.md). */
     &v9x_d3d_vi_buffer_ops
 };
@@ -4627,7 +4641,12 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi_oland = {
     1ul,                                /* ddi9 */
     v9x_d3d_vi_draw_shader9,            /* draw_shader9: DX9 step 4c */
     v9x_d3d_vi_texture_level,           /* texture_level: DDI 9's chains */
-    v9x_d3d_vi_texture_write_cells      /* texture_write_cells: DXT tiles */
+    v9x_d3d_vi_texture_write_cells,     /* texture_write_cells: DXT tiles */
+    0,                                  /* volume_slice */
+    0,                                  /* cpu_access */
+    v9x_d3d_vi_draw_shader9_fetch,      /* draw_shader9_fetch */
+    v9x_d3d_vi_draw_shader9_vs,         /* draw_shader9_vs */
+    &v9x_d3d_vi_buffer_ops              /* buffers */
 };
 
 /* The Cezanne's: the Oland's functions under its GFX9 limits (Phase 5b

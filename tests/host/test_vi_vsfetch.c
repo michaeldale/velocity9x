@@ -14,6 +14,7 @@
 #include "gcn_sim.h"
 #include "velocity9x/vi_fetch.h"
 #include "velocity9x/vi_vsfetch.h"
+#include "velocity9x/cik_shader.h"
 #include "../../src/display32/d3d/d3d_vp.h"
 #include "../../src/display32/d3d/d3d_ps9.h"
 
@@ -34,6 +35,7 @@ static unsigned int vsf_failures;
 static v9x_u8 vsf_bytes[512];
 static v9x_u32 vsf_table[4u * V9X_VI_VSFETCH_QUADS];
 static v9x_u32 vsf_code[V9X_VI_VSFETCH_MAX];
+static v9x_u32 vsf_si_code[V9X_VI_VSFETCH_MAX];
 static struct v9x_gcn_sim vsf_sim;
 
 static void put_float(v9x_u32 at, float value)
@@ -111,6 +113,9 @@ static void check_layout(const char *name, const V9X_DP2_FVF *layout,
     }
     words = v9x_vi_shader_vsfetch(&fetch, vsf_code);
     SCHECK(words != 0u && words <= V9X_VI_VSFETCH_MAX);
+    /* And whole into GCN 1's words, the Oland's. */
+    memcpy(vsf_si_code, vsf_code, words * sizeof(vsf_code[0]));
+    SCHECK(v9x_si_shader_from_vi(vsf_si_code, words, 0) == V9X_STATUS_OK);
 
     v9x_gcn_sim_reset(&vsf_sim);
     vsf_sim.v[0][0] = vertex;

@@ -6,6 +6,17 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.12.0 - not yet released
 
+- **`ati` package, Radeon R7 240 and R7 250 class (Oland): DirectX 9
+  programs get hardware vertex processing, with vertex shader 2.0.** The GPU
+  runs the program's vertex shaders, or its transforms and lighting, and
+  reads vertex buffers in place. Measured on an R7 250 in an i5-4570:
+  3DMark03 completes at 2451, 1104 before. Other Oland cards share the code
+  and have not run it
+  ([record](docs/decisions/2026-12-24-oland-hardware-vertex-processing.md)).
+- **`ati` package, Carrizo: a DirectX 9 draw could use old vertices.** Found
+  on the R7 250, where about one draw in 1,000 of a test went missing. The
+  Carrizo has shared the code since 1.11.0; no missing draw was seen there,
+  and the fix has not run on one (same record).
 - **Glide 2, every package that has it: Unreal Tournament runs in 3dfx
   mode.** It showed a black window: our library answered 0 for the screen
   size, and ten other calls the game uses were missing. Depth bias now works,

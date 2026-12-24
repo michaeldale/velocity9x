@@ -10,6 +10,7 @@
 #include <string.h>
 #include "gcn_sim.h"
 #include "velocity9x/vi_vs.h"
+#include "velocity9x/cik_shader.h"
 #include "velocity9x/vi_fetch.h"
 
 static unsigned int vs_failures;
@@ -64,6 +65,9 @@ static unsigned int vs_failures;
 
 static v9x_u32 memory[MEMORY_DWORDS];
 static v9x_u32 code[V9X_VI_VS_WORDS_MAX];
+/* The same program in GCN 1's words: held to rewriting whole, which is
+ * all the model can say of it (gcn_sim.h runs GCN 3). */
+static v9x_u32 si_code[V9X_VI_VS_WORDS_MAX];
 static V9X_SM_INST room[128];
 static V9X_SM_PROGRAM program;
 /* A 2.0 program unrolled for the translator (v9x_sm_vs_flatten). */
@@ -206,6 +210,15 @@ static void vs_compare(const char *name, const v9x_u32 *tokens,
         printf("FAIL %s: not translated\n", name);
         ++vs_failures;
         return;
+    }
+
+    memcpy(si_code, code, info.words * sizeof(code[0]));
+    if (v9x_si_vertex_from_vi(si_code, info.words, info.sgprs, &n) !=
+        V9X_STATUS_OK) {
+        printf("FAIL %s: word %lu (%08lx) has no GCN 1 form\n", name,
+               (unsigned long)n, (unsigned long)code[n]);
+        ++vs_failures;
+        same = 0;
     }
 
     /* The table: a V# per input over the one vertex, the constants' V#,

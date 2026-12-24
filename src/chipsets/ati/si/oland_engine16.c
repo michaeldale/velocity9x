@@ -183,9 +183,9 @@ extern void v9x_oland_fill_engine(unsigned long framebuffer_linear_base,
                                   unsigned long *ring_linear_base,
                                   unsigned long *ring_bytes);
 
-/* The Oland row's 128 MiB of BAR0 (oland_hw16.c says why), which assumes
+/* The Oland row's 192 MiB of BAR0 (oland_hw16.c says why), which assumes
  * the same 256 MiB BAR0 these surveys did not size. */
-#define V9X_SI_FIREPRO_MAP_BYTES 0x08000000ul
+#define V9X_SI_FIREPRO_MAP_BYTES 0x0C000000ul
 
 #define V9X_SI_FIREPRO_TAIL \
     "ati-si-unavailable-v1", \

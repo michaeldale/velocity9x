@@ -25,6 +25,9 @@
  *   SMEM    s_load_dwordx2/x4/x8, two dwords, becomes the one-dword SMRD
  *           (byte offset to dwords) and an s_nop, so lengths still hold.
  *           An offset SMRD cannot hold, or GLC, is refused.
+ *   MUBUF   buffer_load_dword and _dwordx4 renumbered (bits 24:18);
+ *           buffer_load_format_xyzw, the address modes and the second
+ *           dword unchanged. GLC, SLC, LDS and TFE are refused.
  *   VOP1    v_movrels_b32 renumbered too (37h to 43h).
  *   DS      ds_swizzle_b32 only: op 3Dh at 24:17 becomes 35h at 25:18,
  *           GDS 16 becomes 17; offset and the second word unchanged.
@@ -57,5 +60,16 @@ v9x_status v9x_cik_shader_from_vi(v9x_u32 *words, v9x_u32 count,
  */
 v9x_status v9x_si_shader_from_vi(v9x_u32 *words, v9x_u32 count,
                                  v9x_u32 *failed_at);
+
+/*
+ * The same for a vertex program, whose constant loads reach past the 1020
+ * bytes SMRD's immediate holds (vi_vs.c reads c0-c255, 4080 bytes). Such a
+ * load becomes s_movk_i32 scratch, offset and an SMRD with that SGPR for
+ * its byte offset: two dwords, as SMEM was. scratch is an SGPR below 104
+ * the program does not use and its allocation covers; another value is
+ * V9X_STATUS_INVALID_ARGUMENT.
+ */
+v9x_status v9x_si_vertex_from_vi(v9x_u32 *words, v9x_u32 count,
+                                 v9x_u32 scratch, v9x_u32 *failed_at);
 
 #endif

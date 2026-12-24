@@ -14182,6 +14182,7 @@ DWORD __stdcall V9xD3dDrawPrimitives2(V9X_D3DHAL_DRAWPRIMITIVES2DATA *data)
         triangles_before = v9x_hal->d3d_diagnostics.dp2_triangles;
     }
     v9x_d3d_dp2_ring_entry = ring;
+    v9x_d3d_vbres_call();
     result = v9x_d3d_draw_primitives2_body(data);
     v9x_d3d_dp2_ring_entry = 0;
     if (ring != 0) {

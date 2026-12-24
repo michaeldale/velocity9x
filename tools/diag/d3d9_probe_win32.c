@@ -5833,6 +5833,9 @@ static void d9_gputime(D9_OBJECT *d3d, HWND window)
  *               centre green.
  *   HwvsScale   x and y halved: the centre green, a point an eighth in
  *               from the left still blue.
+ *   HwvsConst   the same through c92-c95, c0-c3 zero: past c63 GCN 1's
+ *               scalar load takes its offset from a register, not the
+ *               instruction (cik_shader.c).
  *   HwvsCull    one triangle counter-clockwise on screen, CULLMODE CCW:
  *               nothing drawn (its centroid blue); CULLMODE CW: drawn.
  */
@@ -5913,12 +5916,21 @@ static void d9_hwvs(D9_OBJECT *d3d, HWND window)
         0x00000001ul, 0xd00f0000ul, 0x90e40001ul,   /* mov oD0, v1 */
         0x0000fffful
     };
+    static const DWORD vs11_high[] = {
+        0xfffe0101ul,
+        0x0000001ful, 0x80000000ul, 0x900f0000ul,   /* dcl_position v0 */
+        0x0000001ful, 0x8000000aul, 0x900f0001ul,   /* dcl_color v1 */
+        0x00000014ul, 0xc00f0000ul, 0x90e40000ul, 0xa0e4005cul, /* c92 */
+        0x00000001ul, 0xd00f0000ul, 0x90e40001ul,   /* mov oD0, v1 */
+        0x0000fffful
+    };
     static const DWORD ps20[] = {
         0xffff0200ul,
         0x0200001ful, 0x80000000ul, 0x900f0000ul,
         0x02000001ul, 0x800f0800ul, 0x90e40000ul,
         0x0000fffful
     };
+    static const float zero[16] = { 0.0f };
     static const float identity[16] = {
         1.0f, 0.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f, 0.0f,
         0.0f, 0.0f, 1.0f, 0.0f,  0.0f, 0.0f, 0.0f, 1.0f
@@ -5948,6 +5960,7 @@ static void d9_hwvs(D9_OBJECT *d3d, HWND window)
     D9_OBJECT *device = 0;
     D9_OBJECT *decl = 0;
     D9_OBJECT *vs = 0;
+    D9_OBJECT *vs_high = 0;
     D9_OBJECT *ps = 0;
     DWORD argb[3];
     HRESULT hr;
@@ -6012,6 +6025,24 @@ static void d9_hwvs(D9_OBJECT *d3d, HWND window)
         d9_line("HwvsScale", d9_hwvs_green(argb[0]) && d9_hwvs_blue(argb[1])
                                  ? "PASS" : "FAIL");
     }
+
+    (void)((d9_create_ps_fn)device->vtbl[DEV9_CREATE_VERTEX_SHADER])(
+        device, vs11_high, &vs_high);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_F])(
+        device, 0u, zero, 4u);
+    ((d9_ps_const_fn)device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_F])(
+        device, 92u, half, 4u);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, vs_high);
+    d9_hwvs_draw(device, quad, 2u);
+    if (d9_read(device, "HwvsConst", 2ul, xs, ys, argb)) {
+        d9_hx("HwvsConstCentre", argb[0]);
+        d9_hx("HwvsConstEdge", argb[1]);
+        d9_line("HwvsConst", vs_high != 0 && d9_hwvs_green(argb[0]) &&
+                                     d9_hwvs_blue(argb[1])
+                                 ? "PASS" : "FAIL");
+    }
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, vs);
+    d9_release(vs_high);
 
     ((d9_ps_const_fn)device->vtbl[DEV9_SET_VERTEX_SHADER_CONSTANT_F])(
         device, 0u, identity, 4u);
@@ -6462,6 +6493,214 @@ static void d9_hwvs(D9_OBJECT *d3d, HWND window)
     d9_release(ps);
     d9_release(device);
     d9_line("Hwvs", "DONE");
+}
+
+/*
+ * "/lost": draws that go missing. V9XD9's Sampler9PsAniso once read its
+ * clear colour on the Oland, its draw not there, and passed in every run
+ * after (docs\decisions\2026-12-24-oland-hardware-vertex-processing.md),
+ * so this counts instead of asking once:
+ *   LostOne   clear blue, one small quad with DrawPrimitiveUP, read a
+ *             pixel of it, D9_LOST_ONE times: a V9XD9 row's own pattern;
+ *   LostGrid  12,288 quads of 8 x 8, a DrawPrimitiveUP each, and the
+ *             whole target read once, D9_LOST_GRIDS times: draws following
+ *             each other through one vertex buffer while the GPU runs.
+ * Each on a software and a hardware vertex processing device (Sw, Hw), the
+ * vertices pre-transformed. The colour changes every pass, so an earlier
+ * pass's pixel counts as wrong, not as drawn. Missing: still the clear
+ * colour. The first miss's number is kept, to show whether they repeat.
+ */
+#define D9_LOST_ONE    2000u
+#define D9_LOST_GRIDS  6u
+#define D9_LOST_COLUMNS 128u
+#define D9_LOST_ROWS   96u
+
+static void d9_lost_count(const char *name, const char *what, DWORD value)
+{
+    char key[40];
+    char text[16];
+
+    wsprintfA(key, "%s%s", name, what);
+    wsprintfA(text, "%lu", (unsigned long)value);
+    d9_line(key, text);
+}
+
+/* The back buffer read at columns x rows cells' centres: how many are the
+ * clear colour (*missing) and how many neither that nor expected. 0 when
+ * it cannot be locked. */
+static int d9_lost_read(D9_OBJECT *device, UINT columns, UINT rows,
+                        DWORD bytes, int red, DWORD *missing, DWORD *wrong,
+                        DWORD *first)
+{
+    D9_OBJECT *surface = 0;
+    D9_LOCKED locked;
+    HRESULT hr;
+    UINT x;
+    UINT y;
+
+    hr = ((d9_back_buffer_fn)device->vtbl[DEV9_GET_BACK_BUFFER])(
+        device, 0u, 0u, D9_BACKBUFFER_TYPE_MONO, &surface);
+    if (hr != 0 || surface == 0) {
+        return 0;
+    }
+    d9_zero(&locked, sizeof(locked));
+    hr = ((d9_lock_fn)surface->vtbl[SURF9_LOCK_RECT])(surface, &locked, 0,
+                                                      D9_LOCK_READONLY);
+    if (hr != 0) {
+        d9_release(surface);
+        return 0;
+    }
+    for (y = 0u; y < rows; ++y) {
+        const BYTE *row = (const BYTE *)locked.bits +
+                          (LONG)(y * 8u + 4u) * locked.pitch;
+
+        for (x = 0u; x < columns; ++x) {
+            const BYTE *p = row + (x * 8u + 4u) * bytes;
+            DWORD value = bytes == 2ul ? *(const WORD *)p
+                                       : *(const DWORD *)p & 0xfffffful;
+            DWORD blue = bytes == 2ul ? 0x001ful : 0x0000fful;
+            DWORD want = bytes == 2ul ? (red ? 0xf800ul : 0x07e0ul)
+                                      : (red ? 0xff0000ul : 0x00ff00ul);
+
+            if (value == blue) {
+                if (*missing == 0ul) {
+                    *first = y * columns + x;
+                }
+                ++*missing;
+            } else if (value != want) {
+                ++*wrong;
+            }
+        }
+    }
+    ((d9_plain_fn)surface->vtbl[SURF9_UNLOCK_RECT])(surface);
+    d9_release(surface);
+    return 1;
+}
+
+static void d9_lost_draw(D9_OBJECT *device, UINT column, UINT row, int red)
+{
+    D9_GT_VERTEX v[4];
+    float x = (float)(column * 8u) - 0.5f;
+    float y = (float)(row * 8u) - 0.5f;
+    UINT i;
+
+    d9_gt_quad(v, x, y, x + 8.0f, y + 8.0f);
+    for (i = 0u; i < 4u; ++i) {
+        v[i].color = red ? 0xffff0000ul : 0xff00ff00ul;
+    }
+    ((d9_draw_up_fn)device->vtbl[DEV9_DRAW_PRIMITIVE_UP])(
+        device, D9_PT_TRIANGLESTRIP_GT, 2u, v, sizeof(D9_GT_VERTEX));
+}
+
+static void d9_lost(D9_OBJECT *d3d, HWND window, int hardware, DWORD format)
+{
+    static const DWORD ps20[] = {
+        0xffff0200ul,
+        0x0200001ful, 0x80000000ul, 0x900f0000ul,
+        0x02000001ul, 0x800f0800ul, 0x90e40000ul,
+        0x0000fffful
+    };
+    const char *one = hardware ? "LostOneHw" : "LostOneSw";
+    const char *grid = hardware ? "LostGridHw" : "LostGridSw";
+    D9_PRESENT present;
+    D9_OBJECT *device = 0;
+    D9_OBJECT *ps = 0;
+    DWORD bytes = format == 0x17ul ? 2ul : 4ul;
+    DWORD missing = 0ul;
+    DWORD wrong = 0ul;
+    DWORD first = 0ul;
+    DWORD first_pass = 0ul;
+    UINT pass;
+    UINT x;
+    UINT y;
+    HRESULT hr;
+
+    d9_zero(&present, sizeof(present));
+    present.width = D9_GT_WIDTH;
+    present.height = D9_GT_HEIGHT;
+    present.back_buffers = 1u;
+    present.swap_effect = D9_SWAPEFFECT_COPY;
+    present.window = window;
+    present.windowed = TRUE;
+    present.flags = D9_PRESENTFLAG_LOCKABLE_BACKBUFFER;
+    present.interval = D9_PRESENT_INTERVAL_IMMEDIATE;
+    hr = ((d9_create_device_fn)d3d->vtbl[D3D9_CREATE_DEVICE])(
+        d3d, 0u, D9_DEVTYPE_HAL, window,
+        hardware ? D9_CREATE_HARDWARE_VP
+                 : D9_CREATE_SOFTWARE_VERTEXPROCESSING,
+        &present, &device);
+    if (hr != 0 || device == 0) {
+        d9_line(one, "NO-DEVICE");
+        return;
+    }
+    (void)((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, ps20, &ps);
+    if (ps == 0) {
+        d9_line(one, "NO-SHADER");
+        d9_release(device);
+        return;
+    }
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_ZENABLE,
+                                                       0ul);
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(device, D9_RS_CULLMODE,
+                                                       D9_CULL_NONE);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device, D9_FVF_XYZRHW_DIFFUSE);
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, ps);
+
+    d9_line("Stage", one);
+    for (pass = 0u; pass < D9_LOST_ONE; ++pass) {
+        DWORD before = missing;
+
+        ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0,
+                                                D9_CLEAR_TARGET, D9_BLUE,
+                                                1.0f, 0ul);
+        ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+        d9_lost_draw(device, 0u, 0u, (int)(pass & 1u));
+        ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+        if (!d9_lost_read(device, 1u, 1u, bytes, (int)(pass & 1u), &missing,
+                          &wrong, &first)) {
+            break;
+        }
+        if (before == 0ul && missing != 0ul) {
+            first_pass = pass;
+        }
+    }
+    d9_lost_count(one, "Passes", pass);
+    d9_lost_count(one, "Missing", missing);
+    d9_lost_count(one, "Wrong", wrong);
+    d9_lost_count(one, "FirstPass", first_pass);
+    d9_line(one, pass == D9_LOST_ONE && missing == 0ul && wrong == 0ul
+                     ? "PASS" : "FAIL");
+
+    d9_line("Stage", grid);
+    missing = 0ul;
+    wrong = 0ul;
+    for (pass = 0u; pass < D9_LOST_GRIDS; ++pass) {
+        ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0,
+                                                D9_CLEAR_TARGET, D9_BLUE,
+                                                1.0f, 0ul);
+        ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+        for (y = 0u; y < D9_LOST_ROWS; ++y) {
+            for (x = 0u; x < D9_LOST_COLUMNS; ++x) {
+                d9_lost_draw(device, x, y, (int)(pass & 1u));
+            }
+        }
+        ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+        if (!d9_lost_read(device, D9_LOST_COLUMNS, D9_LOST_ROWS, bytes,
+                          (int)(pass & 1u), &missing, &wrong, &first)) {
+            break;
+        }
+    }
+    d9_lost_count(grid, "Passes", pass);
+    d9_lost_count(grid, "Missing", missing);
+    d9_lost_count(grid, "Wrong", wrong);
+    d9_lost_count(grid, "FirstCell", first);
+    d9_line(grid, pass == D9_LOST_GRIDS && missing == 0ul && wrong == 0ul
+                      ? "PASS" : "FAIL");
+
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    d9_release(ps);
+    d9_release(device);
 }
 
 /*
@@ -7507,6 +7746,15 @@ void __stdcall V9xD3d9ProbeEntry(void)
                 d9_hwvs_rtt(d3d, window);
                 d9_hwvs_shadow(d3d, window, 1);
                 d9_hwvs_shadow(d3d, window, 0);
+                d9_release(d3d);
+                DestroyWindow(window);
+                d9_finish("DONE", 0u);
+            }
+            /* "/lost": draws that go missing, counted. */
+            if (line[0] == '/' && line[1] == 'l' && line[2] == 'o' &&
+                line[3] == 's' && line[4] == 't') {
+                d9_lost(d3d, window, 0, mode.format);
+                d9_lost(d3d, window, 1, mode.format);
                 d9_release(d3d);
                 DestroyWindow(window);
                 d9_finish("DONE", 0u);

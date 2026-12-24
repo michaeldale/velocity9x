@@ -25,6 +25,7 @@
 #define CIK_CI_VINTRP       0xc8000000ul
 #define CIK_FLAT_PREFIX     0xdc000000ul
 #define CIK_MIMG_PREFIX     0xf0000000ul
+#define CIK_MUBUF_PREFIX    0xe0000000ul
 
 /* src0 of 0FFh: a 32-bit literal follows the instruction. */
 #define CIK_LITERAL         0x0fful
@@ -58,6 +59,23 @@
 #define CIK_VI_DS_SWIZZLE    0x3dul
 #define CIK_CI_DS_SWIZZLE    0x35ul
 
+/* MUBUF: op 24:18 on both, and offset, offen, idxen and the second dword's
+ * addresses in the same places. Bits 17:14 (GLC, LDS, and SLC where GCN 1
+ * and 2 have none; ADDR64 at 15 is theirs alone) and the second dword's
+ * 23:22 (SLC on GCN 1 and 2, TFE) are not used by any shader here. */
+#define CIK_MUBUF_OP_SHIFT   18u
+#define CIK_MUBUF_OP_MASK    0x7ful
+#define CIK_MUBUF_FLAGS      0x0003c000ul
+#define CIK_MUBUF_FLAGS2     0x00c00000ul
+
+/* s_movk_i32 (SOPK 0): sdst 22:16, a signed 16-bit immediate. */
+#define CIK_S_MOVK_I32       0xb0000000ul
+#define CIK_S_MOVK_MAX       0x7ffful
+/* GCN 1 has s0-s103. */
+#define CIK_SI_SGPRS         104ul
+/* No scratch SGPR: a constant load past SMRD's immediate is refused. */
+#define CIK_NO_SCRATCH       0xfffffffful
+
 struct cik_op_map {
     v9x_u32 vi;
     v9x_u32 ci;
@@ -82,7 +100,10 @@ static const struct cik_op_map cik_vop2[] = {
     { 0x0bul, 0x10ul },     /* v_max_f32 */
     /* Pixel shader 2.0 (docs\plans\directx9c-shader-model-3.md step 3a):
      * VOP2_Real_e32e64_vi against VOP2_Real_gfx6_gfx7_gfx10. */
-    { 0x04ul, 0x07ul }      /* v_mul_legacy_f32 */
+    { 0x04ul, 0x07ul },     /* v_mul_legacy_f32 */
+    /* Vertex shaders (docs\plans\ati-gcn-hardware-vertex-processing.md
+     * step 10): a point's corner. */
+    { 0x10ul, 0x16ul }      /* v_lshrrev_b32 */
 };
 
 /* VOP1Instructions.td: the same numbers on both up to the conversions;
@@ -104,7 +125,10 @@ static const struct cik_op_map cik_vop1[] = {
     { 0x2aul, 0x36ul },     /* v_cos_f32 */
     /* Pixel shader 3.0, v#[aL]: V_MOVRELS_B32, VOP1_Real_vi 37h against
      * VOP1_Real_gfx6_gfx7 43h. */
-    { 0x37ul, 0x43ul }      /* v_movrels_b32 */
+    { 0x37ul, 0x43ul },     /* v_movrels_b32 */
+    /* Vertex shaders: expp, frc and the address register. */
+    { 0x08ul, 0x08ul },     /* v_cvt_i32_f32 */
+    { 0x1ful, 0x24ul }      /* v_floor_f32 */
 };
 
 /* VOP3Instructions.td / VOP2Instructions.td: VI's VOP3-only
@@ -191,6 +215,14 @@ static const struct cik_op_map cik_flat[] = {
     { 0x17ul, 0x0eul }      /* flat_load_dwordx4 */
 };
 
+/* BUFInstructions.td: MUBUF_Real_vi against MUBUF_Real_gfx6_gfx7; the
+ * vertex shaders' loads (vi_vs.c, vi_vsfetch.c). */
+static const struct cik_op_map cik_mubuf[] = {
+    { 0x03ul, 0x03ul },     /* buffer_load_format_xyzw */
+    { 0x14ul, 0x0cul },     /* buffer_load_dword */
+    { 0x17ul, 0x0eul }      /* buffer_load_dwordx4 */
+};
+
 #define CIK_COUNT(table) (sizeof(table) / sizeof(table[0]))
 
 /* The CI opcode for vi, or 0xFFFFFFFF if the table has none. */
@@ -244,9 +276,11 @@ static v9x_u32 cik_vop3_op(v9x_u32 op)
 /*
  * One instruction at words[at]. Returns its length in dwords (literal
  * included), or 0 if it cannot be translated. remaining is how many
- * words are left from at.
+ * words are left from at; scratch an SGPR for a load's offset, or
+ * CIK_NO_SCRATCH.
  */
-static v9x_u32 cik_one(v9x_u32 *words, v9x_u32 remaining, int gfx6)
+static v9x_u32 cik_one(v9x_u32 *words, v9x_u32 remaining, int gfx6,
+                       v9x_u32 scratch)
 {
     v9x_u32 word = words[0];
     v9x_u32 op;
@@ -374,16 +408,27 @@ static v9x_u32 cik_one(v9x_u32 *words, v9x_u32 remaining, int gfx6)
     }
 
     /* SMEM, two dwords, becomes SMRD and an s_nop, so the program keeps
-     * its length and every branch its target. Only an immediate offset
-     * SMRD can hold, without GLC. */
+     * its length and every branch its target. Only an immediate offset,
+     * without GLC. One SMRD's immediate cannot hold goes through the
+     * scratch SGPR where there is one: s_movk_i32, then SMRD with the
+     * SGPR as a byte offset, two dwords again. */
     if ((word & CIK_SMEM_MASK) == CIK_SMEM_PREFIX) {
         v9x_u32 offset = words[1];
 
         op = (word >> 18) & 0xfful;
         if (op < 1ul || op > 3ul || (word & CIK_SMEM_IMM) == 0ul ||
-            (word & CIK_SMEM_GLC) != 0ul || (offset & 3ul) != 0ul ||
-            offset > CIK_SMRD_OFFSET_MAX) {
+            (word & CIK_SMEM_GLC) != 0ul || (offset & 3ul) != 0ul) {
             return 0ul;
+        }
+        if (offset > CIK_SMRD_OFFSET_MAX) {
+            if (scratch == CIK_NO_SCRATCH || offset > CIK_S_MOVK_MAX) {
+                return 0ul;
+            }
+            words[0] = CIK_S_MOVK_I32 | (scratch << 16) | offset;
+            words[1] = CIK_SMRD_PREFIX | (op << 22) |
+                       (((word >> 6) & 0x7ful) << 15) |
+                       ((word & 0x3ful) << 9) | scratch;
+            return 2ul;
         }
         words[0] = CIK_SMRD_PREFIX | (op << 22) |
                    (((word >> 6) & 0x7ful) << 15) | ((word & 0x3ful) << 9) |
@@ -398,6 +443,18 @@ static v9x_u32 cik_one(v9x_u32 *words, v9x_u32 remaining, int gfx6)
             op != CIK_MIMG_SAMPLE_L && op != CIK_MIMG_SAMPLE_D) {
             return 0ul;
         }
+        return 2ul;
+    }
+
+    if ((word & CIK_FORMAT6_MASK) == CIK_MUBUF_PREFIX) {
+        op = (word >> CIK_MUBUF_OP_SHIFT) & CIK_MUBUF_OP_MASK;
+        ci = cik_map(cik_mubuf, CIK_COUNT(cik_mubuf), op);
+        if (ci == 0xfffffffful || (word & CIK_MUBUF_FLAGS) != 0ul ||
+            (words[1] & CIK_MUBUF_FLAGS2) != 0ul) {
+            return 0ul;
+        }
+        words[0] = (word & ~(CIK_MUBUF_OP_MASK << CIK_MUBUF_OP_SHIFT)) |
+                   (ci << CIK_MUBUF_OP_SHIFT);
         return 2ul;
     }
 
@@ -418,7 +475,8 @@ static v9x_u32 cik_one(v9x_u32 *words, v9x_u32 remaining, int gfx6)
 }
 
 static v9x_status cik_translate(v9x_u32 *words, v9x_u32 count,
-                                v9x_u32 *failed_at, int gfx6)
+                                v9x_u32 *failed_at, int gfx6,
+                                v9x_u32 scratch)
 {
     v9x_u32 at = 0ul;
     v9x_u32 length;
@@ -427,7 +485,7 @@ static v9x_status cik_translate(v9x_u32 *words, v9x_u32 count,
         return V9X_STATUS_INVALID_ARGUMENT;
     }
     while (at < count) {
-        length = cik_one(words + at, count - at, gfx6);
+        length = cik_one(words + at, count - at, gfx6, scratch);
         if (length == 0ul || length > count - at) {
             if (failed_at != 0) {
                 *failed_at = at;
@@ -442,11 +500,20 @@ static v9x_status cik_translate(v9x_u32 *words, v9x_u32 count,
 v9x_status v9x_cik_shader_from_vi(v9x_u32 *words, v9x_u32 count,
                                   v9x_u32 *failed_at)
 {
-    return cik_translate(words, count, failed_at, 0);
+    return cik_translate(words, count, failed_at, 0, CIK_NO_SCRATCH);
 }
 
 v9x_status v9x_si_shader_from_vi(v9x_u32 *words, v9x_u32 count,
                                  v9x_u32 *failed_at)
 {
-    return cik_translate(words, count, failed_at, 1);
+    return cik_translate(words, count, failed_at, 1, CIK_NO_SCRATCH);
+}
+
+v9x_status v9x_si_vertex_from_vi(v9x_u32 *words, v9x_u32 count,
+                                 v9x_u32 scratch, v9x_u32 *failed_at)
+{
+    if (scratch >= CIK_SI_SGPRS) {
+        return V9X_STATUS_INVALID_ARGUMENT;
+    }
+    return cik_translate(words, count, failed_at, 1, scratch);
 }

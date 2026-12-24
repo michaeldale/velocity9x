@@ -36,6 +36,16 @@ static DWORD v9x_d3d_vbres_span_bytes;
 static DWORD v9x_d3d_vbres_starts;
 /* The next id: never 0, which marks a buffer the pool does not hold. */
 static DWORD v9x_d3d_vbres_next_id;
+/*
+ * A DrawPrimitives2 call has begun and no draw of it has read the pool yet.
+ * A lock is not notice of every write: the DX9 runtime locks the buffer
+ * behind DrawPrimitiveUP once and appends to it draw after draw (279 locks
+ * for 302,912 draws), so new vertices reach a cache line the GPU fetched
+ * with the last draw's. What a call draws was written before the call, so
+ * one sync before its first read covers it (docs\decisions\
+ * 2026-12-24-oland-hardware-vertex-processing.md).
+ */
+static int v9x_d3d_vbres_unsynced;
 
 /* What happened, for V9XD7.LOG's summary (v9x_d3d_vbres_log). */
 static DWORD v9x_d3d_vbres_created;
@@ -105,6 +115,12 @@ DWORD v9x_d3d_vbres_id(const V9X_DD_SURFACE_LCL *surface)
     return surface->lpGbl->dwReserved1;
 }
 
+/* A DrawPrimitives2 call begins (v9x_d3d_vbres_unsynced). */
+void v9x_d3d_vbres_call(void)
+{
+    v9x_d3d_vbres_unsynced = 1;
+}
+
 /* A buffer's current block: its CPU address, its offset in the span and
  * the size asked for. Null when the pool does not hold id. */
 const BYTE *v9x_d3d_vbres_memory(DWORD id, DWORD *offset, DWORD *bytes)
@@ -117,6 +133,14 @@ const BYTE *v9x_d3d_vbres_memory(DWORD id, DWORD *offset, DWORD *bytes)
     buffer = v9x_vbpool_find(&v9x_d3d_vbres_pool, GetCurrentProcessId(), id);
     if (buffer == 0) {
         return 0;
+    }
+    if (v9x_d3d_vbres_unsynced) {
+        const V9X_D3D_BUFFER_OPS *buffers = v9x_d3d_vbres_ops();
+
+        if (buffers != 0) {
+            buffers->written();
+        }
+        v9x_d3d_vbres_unsynced = 0;
     }
     *offset = buffer->offset;
     *bytes = buffer->bytes;

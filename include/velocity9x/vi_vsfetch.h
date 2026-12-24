@@ -12,8 +12,8 @@
  * engine fills for the quads fetched: the copied stream's base less the
  * draw's first vertex times the stride, the stride, the records, and
  * vi_fetch.h's word 3 for the element's type. Quad q lands in v[1 + 4q],
- * as in the wide9 VS. GCN 3 words, which GFX9 runs as they are; the GFX6
- * rewrite is not done yet.
+ * as in the wide9 VS. GCN 3 words, which GFX9 runs as they are; GFX6
+ * through v9x_si_shader_from_vi (cik_shader.h).
  */
 #ifndef VELOCITY9X_VI_VSFETCH_H
 #define VELOCITY9X_VI_VSFETCH_H

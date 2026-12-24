@@ -47,8 +47,13 @@ void v9x_ati_write_combine(unsigned long linear, unsigned long bytes,
  * 240 MiB, and the card's 2 GiB is more than the mini-VDD's map requires.
  * The family's measure_video_memory hook takes the whole mapping as the
  * heap for this chip (ati_hw16.c).
+ *
+ * 192 MiB since 2026-12-24, as the Carrizo's (carrizo_hw16.c): the heap's
+ * 128 and, above it, the 64 MiB span the HAL places vertex and index
+ * buffers in (V9X_VI_VB_SPAN_BYTES in vi_sdma.h). Still below the ring
+ * window at 240 MiB.
  */
-#define V9X_OLAND_MAP_BYTES 0x08000000ul
+#define V9X_OLAND_MAP_BYTES 0x0C000000ul
 
 /* oland_engine16.c, in LEAFCODE. */
 extern void V9X_LEAF_FAR v9x_oland_fill_engine_leaf(
@@ -119,7 +124,7 @@ const V9X_HW16_DEVICE v9x_si_oland_device = {
     0,                      /* engine_reserve_offset */
     /* Write-combined over the whole 256 MiB BAR0, the ring window at 240
      * MiB included: eng_vi.c and vi_cp.c drain the write-combining buffers
-     * before every kick. Over the 128 MiB mapping alone the window stayed
+     * before every kick. Over the 128 MiB mapping it then had the window stayed
      * uncached (boot 101, MtrrWrite b=d0000001 m=f8000800), and the CPU
      * copied vertices into it at about 400 MB/s (docs\decisions\
      * 2026-11-18-gcn-batch-cost.md). */

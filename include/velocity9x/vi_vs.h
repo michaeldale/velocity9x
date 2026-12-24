@@ -27,7 +27,8 @@
  * vertex's order (si_shader.h): oD0, oD1, oT0-oT7, then (oFog, 0, 0, 0).
  * oPts is computed and not exported (points are step 9).
  *
- * GCN 3 words, which GFX9 runs as they are. GFX6's rewrite is not done.
+ * GCN 3 words, which GFX9 runs as they are; GFX6 through
+ * v9x_si_vertex_from_vi (cik_shader.h), with one SGPR past info's.
  */
 #ifndef VELOCITY9X_VI_VS_H
 #define VELOCITY9X_VI_VS_H

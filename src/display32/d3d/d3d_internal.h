@@ -1306,6 +1306,7 @@ const V9X_D3D_ENGINE_OPS *v9x_d3d_engine(void);
 /* Resident vertex and index buffers (d3d_vbres.c says what each does;
  * the callbacks' half is in ddhal_internal.h). */
 DWORD v9x_d3d_vbres_id(const V9X_DD_SURFACE_LCL *surface);
+void v9x_d3d_vbres_call(void);
 const BYTE *v9x_d3d_vbres_memory(DWORD id, DWORD *offset, DWORD *bytes);
 DWORD v9x_d3d_vbres_stamp(void);
 void v9x_d3d_vbres_used(DWORD id, DWORD stamp);

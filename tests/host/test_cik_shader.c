@@ -235,6 +235,69 @@ static void test_opcode_maps(void)
             v9x_vi_vop1(V9X_VI_VOP1_MOV_B32, 3ul, 0x104ul));
 }
 
+/* The vertex shaders' words (docs\plans\ati-gcn-hardware-vertex-
+ * processing.md step 10): MUBUF's loads, the shift and floor the
+ * translator uses, and a constant load past what SMRD's immediate holds.
+ * Opcodes from BUFInstructions.td, VOP1Instructions.td and
+ * VOP2Instructions.td, gfx6_gfx7 against vi. */
+static void test_vertex_encodings(void)
+{
+    v9x_u32 words[2];
+    v9x_u32 at = 9ul;
+
+    /* buffer_load_format_xyzw idxen: op 3 on both. */
+    expect2(0xe00c2010ul, 0x80010100ul, 0xe00c2010ul, 0x80010100ul);
+    /* buffer_load_dword offen: 14h against 0Ch. */
+    expect2(0xe0501004ul, 0x80030a09ul, 0xe0301004ul, 0x80030a09ul);
+    /* buffer_load_dwordx4 idxen: 17h against 0Eh. */
+    expect2(0xe05c2000ul, 0x80000100ul, 0xe0382000ul, 0x80000100ul);
+    /* v_lshrrev_b32_e64 v1, 3, v0: VOP2 10h against 16h. */
+    expect2(0xd1100001ul, 0x00020083ul, 0xd22c0001ul, 0x00020083ul);
+    /* v_floor_f32_e64 v1, v2: VOP1 1Fh against 24h. */
+    expect2(0xd15f0001ul, 0x00000102ul, 0xd3480001ul, 0x00000102ul);
+    /* v_cvt_i32_f32_e64 v1, v2: VOP1 8 on both. */
+    expect2(0xd1480001ul, 0x00000102ul, 0xd3100001ul, 0x00000102ul);
+
+    /* Another MUBUF op (a store), SLC (17 on GCN 3) and LDS (16) are
+     * refused, as is the rest of what no shader here uses. */
+    words[0] = 0xe0702000ul;
+    words[1] = 0x80000100ul;
+    CHECK(v9x_si_shader_from_vi(words, 2ul, 0) == V9X_STATUS_UNSUPPORTED);
+    words[0] = 0xe00e2000ul;
+    CHECK(v9x_si_shader_from_vi(words, 2ul, 0) == V9X_STATUS_UNSUPPORTED);
+    words[0] = 0xe00d2000ul;
+    CHECK(v9x_si_shader_from_vi(words, 2ul, 0) == V9X_STATUS_UNSUPPORTED);
+
+    /* s_load_dwordx4 s[16:19], s[2:3], 0x3f0 (c63): still the immediate,
+     * and an s_nop. */
+    words[0] = 0xc00a0401ul;
+    words[1] = 0x3f0ul;
+    CHECK(v9x_si_vertex_from_vi(words, 2ul, 88ul, 0) == V9X_STATUS_OK);
+    CHECK(words[0] == 0xc08803fcul);
+    CHECK(words[1] == 0xbf800000ul);
+    /* The same of c255 (FF0h): s_movk_i32 s88, 0xff0, then the load with
+     * s88 for its byte offset. The length holds. */
+    words[0] = 0xc00a0401ul;
+    words[1] = 0xff0ul;
+    CHECK(v9x_si_vertex_from_vi(words, 2ul, 88ul, 0) == V9X_STATUS_OK);
+    CHECK(words[0] == 0xb0580ff0ul);
+    CHECK(words[1] == 0xc0880258ul);
+    /* Without a scratch register it is refused, as before. */
+    words[0] = 0xc00a0401ul;
+    words[1] = 0xff0ul;
+    CHECK(v9x_si_shader_from_vi(words, 2ul, &at) == V9X_STATUS_UNSUPPORTED);
+    CHECK(at == 0ul);
+    /* Past s_movk_i32's positive range, and a scratch that is no SGPR. */
+    words[0] = 0xc00a0401ul;
+    words[1] = 0x8000ul;
+    CHECK(v9x_si_vertex_from_vi(words, 2ul, 88ul, 0) ==
+          V9X_STATUS_UNSUPPORTED);
+    words[0] = 0xc00a0401ul;
+    words[1] = 0xff0ul;
+    CHECK(v9x_si_vertex_from_vi(words, 2ul, 104ul, 0) ==
+          V9X_STATUS_INVALID_ARGUMENT);
+}
+
 static void test_literal(void)
 {
     v9x_u32 words[3];
@@ -371,6 +434,7 @@ unsigned int v9x_run_cik_shader_tests(void)
     test_ps20_encodings();
     test_branch_encodings();
     test_opcode_maps();
+    test_vertex_encodings();
     test_literal();
     test_refusals();
     test_whole_shaders();

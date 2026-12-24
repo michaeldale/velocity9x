@@ -6,7 +6,10 @@ route B not built, and vertex-shader and fetch draws read placed
 buffers in place
 ([record](../decisions/2026-12-22-gcn-resident-vb-drawn-in-place.md)).
 The span is 64 MiB above the heap, not the 32 MiB from it designed
-below. Next: step 5, the flip wait. Follows
+below. The R7 250 (GCN 1) has it too since 2026-12-24, with a cache sync
+at each DrawPrimitives2 call that both chips needed
+([record](../decisions/2026-12-24-oland-hardware-vertex-processing.md)).
+Next: step 5, the flip wait. Follows
 [ati-gcn-hardware-vertex-processing.md](ati-gcn-hardware-vertex-processing.md),
 whose step 1 chose a bulk copy per draw until a route to driver memory
 was found. Three decisions owed (below).

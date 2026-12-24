@@ -409,9 +409,10 @@ later replacement, if a route is found.
 
 ### 10. The other GCN chips, and DX7 and OpenGL
 
-- Oland (GFX6): through the SI word rewrite, with MUBUF opcode 0Eh.
-  Mullins (CIK): has no MUBUF vertex words yet (2026-12-20 record), so it
-  needs the rewrite first. Cezanne (GFX9): the gfx9 encodings already
+- Oland (GFX6): **done 2026-12-24 on the R7 250**, through the SI word
+  rewrite, with resident buffers
+  ([record](../decisions/2026-12-24-oland-hardware-vertex-processing.md)).
+  Mullins (CIK): the rewrite has MUBUF words now; no CIK draw uses them. Cezanne (GFX9): the gfx9 encodings already
   switched in `vi_3d.c` and `vi_shader.c`.
 - `draw_tnl` and `tnl_available` on GCN, with step 6's generator. The DX7
   T&L device's offer follows Decision 1's rule. The ICD takes the T&L
