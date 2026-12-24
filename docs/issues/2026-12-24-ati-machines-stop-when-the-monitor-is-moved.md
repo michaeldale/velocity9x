@@ -56,3 +56,25 @@ the idle desktop, boot 609
 2. If that survives, the same during a full-screen 3D program.
 3. If it stops, the same under the `vbe` driver, to separate our driver
    from the BIOS.
+
+## 2026-12-24, later: unplugged at the idle desktop, no stop
+
+Michael corrected the setup: the i5-4570's monitor was connected to the
+processor's own HD 4600 output, not to the R7 250. So the card had no
+monitor throughout, which is why neither of its connectors sensed one, and
+moving the cable cannot have raised a hot-plug event on it. That rules out
+the first hypothesis for this machine's Radeon. An event on the HD 4600's
+side is still possible.
+
+With the cable pulled at the idle desktop the machine stayed up: boot 609,
+27 minutes in, still answering a minute after the check
+([snapshot](../probe/monitor-unplug-2026-12-24/V9XSIMM-oland-boot609-unplugged.INI)).
+The hot-plug registers read as before. The other registers that differ
+between the two snapshots are ones the 3D engine's start and the clocks
+change: the first was taken before any 3D ran.
+
+So an idle unplug alone does not stop it. Not tried: plugging back in, and
+either during a full-screen 3D program, which is when it stopped. The
+stop could also be the new vertex code's and the monitor a coincidence.
+The t630 still answers nothing; which output its monitor was on, and
+whether it stops again, are not known.
