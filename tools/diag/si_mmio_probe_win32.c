@@ -274,6 +274,23 @@ static const struct v9x_simm_register v9x_global[] = {
     { 0x05428ul, "CONFIG_MEMSIZE" },
     { 0x05430ul, "CONFIG_APER_SIZE" },
     { 0x05490ul, "BIF_FB_EN" },
+    { 0x03e00ul, "IH_RB_CNTL" },
+    { 0x03e18ul, "IH_CNTL" },
+    { 0x03e20ul, "IH_STATUS" },
+    { 0x05468ul, "INTERRUPT_CNTL" },
+    { 0x0601cul, "DC_HPD1_INT_STATUS" },
+    { 0x06020ul, "DC_HPD1_INT_CONTROL" },
+    { 0x06028ul, "DC_HPD2_INT_STATUS" },
+    { 0x0602cul, "DC_HPD2_INT_CONTROL" },
+    { 0x06034ul, "DC_HPD3_INT_STATUS" },
+    { 0x06038ul, "DC_HPD3_INT_CONTROL" },
+    { 0x06040ul, "DC_HPD4_INT_STATUS" },
+    { 0x06044ul, "DC_HPD4_INT_CONTROL" },
+    { 0x0604cul, "DC_HPD5_INT_STATUS" },
+    { 0x06050ul, "DC_HPD5_INT_CONTROL" },
+    { 0x06058ul, "DC_HPD6_INT_STATUS" },
+    { 0x0605cul, "DC_HPD6_INT_CONTROL" },
+    { 0x060f4ul, "DISP_INTERRUPT_STATUS" },
     { 0x08000ul, "GRBM_CNTL" },
     { 0x08008ul, "GRBM_STATUS2" },
     { 0x08010ul, "GRBM_STATUS" },
@@ -1063,6 +1080,7 @@ void __stdcall V9xOlandMmioEntry(void)
     v9x_key("Report", "Id", v9x_config_read(config, 0x00ul));
     v9x_key("Report", "CommandStatus", v9x_config_read(config, 0x04ul));
     v9x_key("Report", "ClassRevision", v9x_config_read(config, 0x08ul));
+    v9x_key("Report", "InterruptLine", v9x_config_read(config, 0x3cul));
     v9x_key("Report", "Bar0", v9x_config_read(config, 0x10ul));
     v9x_key("Report", "Bar0High", v9x_config_read(config, 0x14ul));
     v9x_key("Report", "Bar2", v9x_config_read(config, 0x18ul));

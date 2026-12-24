@@ -185,6 +185,14 @@ SIWindows label dword
     dd 5424h, 542ch     ; CONFIG_CNTL, CONFIG_MEMSIZE
     dd 5430h, 5434h     ; CONFIG_APER_SIZE
     dd 5490h, 5494h     ; BIF_FB_EN
+    ; Hot plug and the interrupt controller (dce_6_0_d.h, oss_1_0_d.h,
+    ; bif_3_0_d.h): what a monitor's removal raises.
+    dd 3e00h, 3e04h     ; IH_RB_CNTL
+    dd 3e18h, 3e1ch     ; IH_CNTL
+    dd 3e20h, 3e24h     ; IH_STATUS
+    dd 5468h, 546ch     ; INTERRUPT_CNTL
+    dd 601ch, 6064h     ; DC_HPD1-6_INT_STATUS, _INT_CONTROL, _CONTROL
+    dd 60f4h, 60f8h     ; DISP_INTERRUPT_STATUS
     dd 8000h, 801ch     ; GRBM_CNTL .. GRBM_STATUS_SE1
     dd 8020h, 8024h     ; GRBM_SOFT_RESET
     dd 802ch, 8030h     ; GRBM_GFX_INDEX
@@ -238,7 +246,7 @@ SIWindows label dword
     dd 7a8ch, 7a9ch
     dd 7aa0h, 7aa4h
     dd 7ad4h, 7ad8h
-SI_WINDOW_COUNT         equ 100
+SI_WINDOW_COUNT         equ 106
 
 SIResult label dword
     dd SI_MAGIC                 ; 00 magic
