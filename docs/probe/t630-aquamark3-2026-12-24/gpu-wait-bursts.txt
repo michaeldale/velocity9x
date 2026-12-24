@@ -1,0 +1,10 @@
+ranges [('0xb04509d8', '0xb04509f3'), ('0xb04510c7', '0xb04510ea')]
+window ms 190447 samples 190200 waiting 49.9%
+bursts 2517 a second 13.2
+     0-   2 ms:   1131 bursts    1131 ms   0.6% of window
+     2-   5 ms:    120 bursts     303 ms   0.2% of window
+     5-  10 ms:     16 bursts     101 ms   0.1% of window
+    10-  20 ms:     42 bursts     607 ms   0.3% of window
+    20-  50 ms:    362 bursts   12768 ms   6.7% of window
+    50- 100 ms:    394 bursts   27958 ms  14.7% of window
+   100-1000 ms:    452 bursts   53225 ms  27.9% of window

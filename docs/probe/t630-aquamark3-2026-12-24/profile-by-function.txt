@@ -1,0 +1,50 @@
+records 1011967 last tick 1016477
+samples 190200
+-- module
+ 157104  82.6%  V9XHAL.DLL
+  21779  11.5%  AQUAMARK.EXE
+   4339   2.3%  D3D9.DLL
+   3866   2.0%  KERNEL32.DLL
+   2945   1.5%  WINMM.DLL
+     89   0.0%  16-bit 003B
+     69   0.0%  DDRAW.DLL
+      5   0.0%  unknown
+      4   0.0%  16-bit 014F
+-- HAL function
+  51528  27.1%  vi_cp!v9x_vi_cp_fence_dword_
+  43302  22.8%  vi_cp!v9x_vi_cp_pending_
+   8380   4.4%  eg_scanout!v9x_eg_scanout_live_
+   3302   1.7%  d3d_vi!v9x_d3d_vi_ps9_prepare_
+   2624   1.4%  vi_ps20!v9x_vi_ps20_constants_
+   2431   1.3%  vi_3d!v9x_vi_pm4_redundant_
+   2415   1.3%  d3d_vi_map!v9x_d3d_vi_map_shader_unit_
+   2142   1.1%  eg_scanout!v9x_eg_flip_pending_
+   1890   1.0%  d3d_vi!v9x_d3d_vi_arena_copy_
+   1850   1.0%  d3d_vi_map!v9x_d3d_vi_map_draw_
+   1521   0.8%  d3d_vi!v9x_d3d_vi_arena_reuse_
+   1513   0.8%  vi_3d!v9x_vi_pm4_set_
+   1100   0.6%  d3d_vi!v9x_d3d_vi_reuse_matches_
+   1089   0.6%  vi_ps20!v9x_vi_ps20_ints_
+   1063   0.6%  d3d_vi!v9x_d3d_vi_draw_shader9_vs_
+    969   0.5%  d3d_dp2!v9x_dp2_walk_
+    855   0.4%  d3d_core!v9x_d3d_ff9_prepare_
+    777   0.4%  d3d_vi!v9x_d3d_vi_cube_at_
+    762   0.4%  d3d_vi!v9x_d3d_vi_volume_at_
+    721   0.4%  d3d_core!v9x_d3d_vs9_piece_
+    710   0.4%  vi_cp!v9x_vi_cp_put_
+    676   0.4%  d3d_core!v9x_d3d_handle_slot_ours_
+    667   0.4%  d3d_vp!v9x_vp_set_consts_
+    665   0.3%  d3d_core!v9x_d3d_ps_texture_
+    645   0.3%  d3d_core!v9x_d3d_ps9_begin_
+    630   0.3%  vi_cp!v9x_vi_cp_soc15_
+    572   0.3%  d3d_core!v9x_d3d_vs9_resident_
+    548   0.3%  d3d_vp!v9x_vp_read32_
+-- other hot spots
+   4060   2.1%  AQUAMARK.EXE+4177E0
+   2945   1.5%  WINMM.DLL+BFDF62C0
+   1262   0.7%  KERNEL32.DLL+BFF741E0
+   1204   0.6%  KERNEL32.DLL+BFF712C0
+    728   0.4%  AQUAMARK.EXE+4137C0
+    444   0.2%  AQUAMARK.EXE+4C7AC0
+    349   0.2%  D3D9.DLL+E39F6A0
+    339   0.2%  AQUAMARK.EXE+46BF50

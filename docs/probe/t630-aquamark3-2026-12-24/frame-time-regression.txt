@@ -1,0 +1,32 @@
+5207 gfx mean 153.9 cpu mean 11.7 pct 5/25/50/75/95/99 [61.4, 111.9, 150.4, 197.1, 253.9, 299.9]
+NumOfTriangles             mean    333228 r 0.07
+NumOfVertices              mean    263440 r 0.11
+NumOfShadedPixelNoPS       mean         0 r 0.00
+NumOfShadedPixelPS1        mean         0 r 0.00
+NumOfShadedPixelPS2        mean         0 r 0.00
+NumOfVisibleTopLevelObjects mean       416 r 0.09
+NumOfRenderedObjects       mean       150 r 0.16
+NumOfCulledObjects         mean       220 r -0.07
+NumOfVisibleParticles      mean      1268 r 0.03
+NumOfVisiblePlants         mean      1800 r 0.12
+NumOfDrawPrimitiveCalls    mean      1124 r 0.28
+NumOfVertexBufferChanges   mean       186 r 0.17
+NumOfIndexBufferChanges    mean       186 r 0.17
+NumOfPixelShaderChanges    mean       271 r -0.02
+NumOfVertexShaderChanges   mean       330 r 0.03
+NumOfTextureChanges        mean       929 r 0.14
+fit R2 0.01
+   NumOfVertices              3.3672e-05 ms each = 8.9 ms/frame
+   const                      145.02 ms each = 145.0 ms/frame
+fit R2 0.08
+   NumOfDrawPrimitiveCalls    0.028547 ms each = 32.1 ms/frame
+   const                      121.81 ms each = 121.8 ms/frame
+fit R2 0.08
+   NumOfVertices              2.0342e-07 ms each = 0.1 ms/frame
+   NumOfDrawPrimitiveCalls    0.02852 ms each = 32.0 ms/frame
+   const                      121.79 ms each = 121.8 ms/frame
+fit R2 0.08
+   NumOfVertices              -4.5362e-06 ms each = -1.2 ms/frame
+   NumOfDrawPrimitiveCalls    0.031278 ms each = 35.1 ms/frame
+   NumOfVisibleParticles      -0.002934 ms each = -3.7 ms/frame
+   const                      123.66 ms each = 123.7 ms/frame
