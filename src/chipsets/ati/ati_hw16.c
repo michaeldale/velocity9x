@@ -70,7 +70,8 @@ void v9x_cezanne_publish_diagnostics(v9x_hw16_write_fn write);
 /* carrizo_hw16.c: the SDMA engine hook's outcome. */
 void v9x_carrizo_publish_diagnostics(v9x_hw16_write_fn write);
 extern const V9X_HW16_DEVICE v9x_cik_mullins_device;
-/* mullins_hw16.c: the same, for the Mullins row. */
+extern const V9X_HW16_DEVICE v9x_cik_mullins_9850_device;
+/* mullins_hw16.c: the same, for the Mullins rows. */
 void v9x_mullins_publish_diagnostics(v9x_hw16_write_fn write);
 extern const V9X_HW16_DEVICE v9x_si_oland_device;
 extern const V9X_HW16_DEVICE v9x_si_oland_6611_device;
@@ -253,7 +254,8 @@ static const V9X_HW16_DEVICE * const v9x_ati_devices[] = {
     &v9x_evergreen_caicos_6779_device,
     &v9x_si_verde_w4100_device,
     &v9x_si_pitcairn_w7000_device,
-    &v9x_si_tahiti_w9000_device
+    &v9x_si_tahiti_w9000_device,
+    &v9x_cik_mullins_9850_device
 };
 
 /*
@@ -365,7 +367,8 @@ static void v9x_ati_publish_diagnostics(const V9X_HW16_DEVICE *device,
     if (device == &v9x_vi_carrizo_device) {
         v9x_carrizo_publish_diagnostics(write);
     }
-    if (device == &v9x_cik_mullins_device) {
+    if (device == &v9x_cik_mullins_device ||
+        device == &v9x_cik_mullins_9850_device) {
         v9x_mullins_publish_diagnostics(write);
     }
     if (device == &v9x_soc15_cezanne_device) {

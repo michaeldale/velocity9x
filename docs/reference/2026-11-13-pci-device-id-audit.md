@@ -7,6 +7,12 @@ refreshed for the chips claimed since (see
 Research only: no driver, manifest or binding changed. The working tree already
 contained unrelated changes, including `gma950_hw16.c`.
 
+## Update, 2026-12-24
+
+Claimed on this date: `1002:9850` (Mullins, the A4-6210's Radeon R3) from a
+survey ([record](../decisions/2026-12-24-mullins-9850-a4-6210.md)). The other
+Mullins ids stay unclaimed.
+
 ## Update, 2026-12-23
 
 Claimed on this date: `8086:0A0E` (Haswell GT1, ULT) from a survey, with

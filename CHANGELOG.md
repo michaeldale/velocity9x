@@ -54,6 +54,11 @@ build identifier so exact guest-tested binaries remain traceable.
   confirmed.** It shipped in 1.11.0 without having run on the machine. V9XD9
   `/hwvs`, run first after a restart, now passes all 34 rows
   ([issue](docs/issues/2026-12-23-cezanne-first-shader-draws-after-boot-missing.md)).
+- **`ati` package: the Radeon R3 in the AMD A4-6210 (Beema, `1002:9850`) is
+  claimed.** It is the R3E's chip under another id and uses its code: Direct3D
+  with one texture stage, OpenGL, and DirectDraw on the graphics chip. Added
+  from a DOS survey; not yet run on one (GitHub issue 86,
+  [record](docs/decisions/2026-12-24-mullins-9850-a4-6210.md)).
 
 ## 1.11.0 - 2026-12-23
 

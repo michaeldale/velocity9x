@@ -292,6 +292,9 @@ const V9X_HW16_DEVICE v9x_vi_carrizo_device = {
 const V9X_HW16_DEVICE v9x_cik_mullins_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
 };
+const V9X_HW16_DEVICE v9x_cik_mullins_9850_device = {
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_other_engine
+};
 const V9X_HW16_DEVICE v9x_si_oland_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, v9x_stub_si_engine
 };

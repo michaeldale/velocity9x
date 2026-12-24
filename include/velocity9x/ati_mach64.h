@@ -65,6 +65,9 @@
 /* AMD Mullins (Radeon R3E, GCN 2), the GX-412HC's GPU: Carrizo's SDMA
  * engine with its own microcode; see mullins_hw16.c. */
 #define V9X_PCI_DEVICE_MULLINS_9854     ((v9x_u16)0x9854u)
+/* The same Mullins as the A4-6210's Radeon R3; surveyed, not run (docs\
+ * decisions\2026-12-24-mullins-9850-a4-6210.md). */
+#define V9X_PCI_DEVICE_MULLINS_9850     ((v9x_u16)0x9850u)
 /* AMD Oland XT (GCN 1): SI's DMA engine through Carrizo's engine type; see
  * oland_hw16.c. Read from W9QI0DAD's Dell board (subsystem 1028:2120). */
 #define V9X_PCI_DEVICE_OLAND_6610       ((v9x_u16)0x6610u)

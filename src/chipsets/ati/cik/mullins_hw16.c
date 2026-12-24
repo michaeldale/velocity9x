@@ -181,3 +181,27 @@ const V9X_HW16_DEVICE v9x_cik_mullins_device = {
      * vbe until the shadow (docs\decisions\2026-11-12-ati-screen-shadow.md). */
     V9X_HW16_SCREEN_SHADOW
 };
+
+/*
+ * The alias: Mullins as the desktop A4-6210's Radeon R3. Linux has one
+ * configuration for CHIP_MULLINS, whichever id it carries. From a DOS
+ * survey, not run (docs\decisions\2026-12-24-mullins-9850-a4-6210.md).
+ */
+const V9X_HW16_DEVICE v9x_cik_mullins_9850_device = {
+    0x1002u, 0x9850u,
+    "AMD Radeon R3 (Beema)",
+    "1002", "9850",
+    "ati-cik-unavailable-v1",
+    "vbe-lfb",
+    "directdraw-fill-copy",
+    "hardware-vi-cp",
+    0,
+    v9x_mullins_fill_engine,
+    0u,                     /* framebuffer_bar: BAR0 */
+    0u,                     /* packed_pitch */
+    0ul,                    /* map_bytes: the family's 16 MiB */
+    0,                      /* engine_reserve_offset */
+    V9X_HW16_WC_BAR256,     /* as the 9854's */
+    v9x_ati_write_combine,  /* write_combine_fallback: PAT (ati_hw16.c) */
+    V9X_HW16_SCREEN_SHADOW  /* as the 9854's */
+};

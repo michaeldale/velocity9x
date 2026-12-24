@@ -701,6 +701,15 @@
                 Forbidden = @()
             }
             MapSymbols = @('v9x_cik_mullins_device')
+
+            # The same Mullins as the desktop A4-6210's Radeon R3. Claimed
+            # on a DOS survey of an ASUS K30DA (GitHub issue 86), not run:
+            # docs\decisions\2026-12-24-mullins-9850-a4-6210.md.
+            Aliases = @(
+                @{ DeviceId = '9850'
+                   Name = 'AMD Radeon R3 (Beema)'
+                   DeviceDesc = 'Velocity9x AMD Radeon R3 (Beema)' }
+            )
         }
         @{
             Id = 'oland'
@@ -1453,7 +1462,7 @@
         # The package's Status line (MANIFEST.TXT, the release README's
         # Tested column): what the latest release check measured, and its
         # record. Changed only together with a new record.
-        TestedStatus = 'Supported: Oland XT 6610 (V9XD32 passes, 2026-11-25), R3E, R7E, HD 7660D, X1200 and X1300, release probes passing (2026-11-21 to 25, 0.61.0 tree); Rage 128 Pro (2026-11-27), Rage XL and Rage IIC (2026-11-26) in A8U4I5 and HD 5450 (2026-11-26), release probes run on the 0.61.0 tree; Radeon 9250 (2026-11-16), HD 7470 (2026-11-23) and Rage Mobility-M on their last run, not run for 1.0; HD 2600 XT and HD 2400 Pro on their last run, the cards gone; HD 5770 from a reporter (GitHub issue 21 open), Oland 6611 on our probes, Mach64 VT2 on 86Box only. Recognised, not run: HD 7350 68FA, HD 6450 6779, HD 5570, HD 7570, Radeon 9200 5961 and 5962, FirePro W4100, W7000 and W9000'
+        TestedStatus = 'Supported: Oland XT 6610 (V9XD32 passes, 2026-11-25), R3E, R7E, HD 7660D, X1200 and X1300, release probes passing (2026-11-21 to 25, 0.61.0 tree); Rage 128 Pro (2026-11-27), Rage XL and Rage IIC (2026-11-26) in A8U4I5 and HD 5450 (2026-11-26), release probes run on the 0.61.0 tree; Radeon 9250 (2026-11-16), HD 7470 (2026-11-23) and Rage Mobility-M on their last run, not run for 1.0; HD 2600 XT and HD 2400 Pro on their last run, the cards gone; HD 5770 from a reporter (GitHub issue 21 open), Oland 6611 on our probes, Mach64 VT2 on 86Box only. Recognised, not run: R3 9850 (A4-6210), HD 7350 68FA, HD 6450 6779, HD 5570, HD 7570, Radeon 9200 5961 and 5962, FirePro W4100, W7000 and W9000'
         CheckRecord = @(
             'docs/decisions/2026-11-21-1.0-baseline-checks.md'
             'docs/decisions/2026-11-23-1.0-b1-b3-b12-checks.md'
@@ -1466,7 +1475,7 @@
         Include = $true
         Folder = 'ATI'
         Order = 3
-        HardwareIdHint = 'PCI 1002:5654, 1002:4C4D, 1002:4757, 1002:5046, 1002:68F9, 1002:68FA, 1002:6778, 1002:6779, 1002:68B8, 1002:68D9, 1002:675D, 1002:9901, 1002:9874, 1002:9854, 1002:6610, 1002:6611, 1002:682C, 1002:6808, 1002:6780, 1002:7146, 1002:7149, 1002:1638, 1002:5B62, and the Rage II, Rage Pro and VT3/VT4 aliases'
+        HardwareIdHint = 'PCI 1002:5654, 1002:4C4D, 1002:4757, 1002:5046, 1002:68F9, 1002:68FA, 1002:6778, 1002:6779, 1002:68B8, 1002:68D9, 1002:675D, 1002:9901, 1002:9874, 1002:9854, 1002:9850, 1002:6610, 1002:6611, 1002:682C, 1002:6808, 1002:6780, 1002:7146, 1002:7149, 1002:1638, 1002:5B62, and the Rage II, Rage Pro and VT3/VT4 aliases'
         # Installed files that ride a third disk, which the floppy INF names
         # as a second source disk: disk 1 went 408 bytes over with the
         # Rage 128's indexed primitives (Michael, 2026-10-24: "third disk is

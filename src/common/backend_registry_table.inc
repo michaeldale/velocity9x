@@ -62,6 +62,7 @@ static const struct v9x_backend_registry_row v9x_backend_registry_rows[] = {
     { 0x1002u, 0x9901u, v9x_ati_mach64_backend }, /* ati / trinity */
     { 0x1002u, 0x9874u, v9x_ati_mach64_backend }, /* ati / carrizo */
     { 0x1002u, 0x9854u, v9x_ati_mach64_backend }, /* ati / mullins */
+    { 0x1002u, 0x9850u, v9x_ati_mach64_backend }, /* ati / mullins alias */
     { 0x1002u, 0x6610u, v9x_ati_mach64_backend }, /* ati / oland */
     { 0x1002u, 0x6611u, v9x_ati_mach64_backend }, /* ati / oland alias */
     { 0x1002u, 0x682Cu, v9x_ati_mach64_backend }, /* ati / oland alias */

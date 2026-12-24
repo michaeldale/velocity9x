@@ -851,6 +851,8 @@ built on the same chip design:
 - from 1.9.0, the Radeon HD 6450, 7450 and R5 230 (`1002:6779`), using the
   HD 7470's code, and the HD 7350, 8350 and R5 220 (`1002:68FA`), using
   the HD 5450's;
+- from 1.12.0, the Radeon R3 in the AMD A4-6210 (`1002:9850`), using the
+  R3E's code;
 - from 1.9.0, the GeForce 205, 310, 315, 405, 505 and 8400 GS Rev. 3,
   using the GeForce 210's code.
 
