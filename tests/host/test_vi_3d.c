@@ -1545,6 +1545,21 @@ static void test_tl_open_and_fence(void)
     CHECK(buffer[8] == V9X_VI_PACKET3(V9X_VI_P3_EVENT_WRITE_EOP, 4ul));
     CHECK(buffer[9] == 0x00000514ul);
 
+    /* GFX7 (gfx_v7_0.c): GFX8's packets without the L2 write-back actions,
+     * TC_WB_ACTION_ENA (18) and EOP_TC_WB_ACTION_EN (15). */
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx7 = 1ul;
+    CHECK(v9x_vi_3d_fence(&stream, 0x0f808100ul, 0xf4ul, 0x12345678ul) ==
+          V9X_STATUS_OK);
+    CHECK(stream.count == 6ul);
+    CHECK(buffer[1] == 0x00030514ul);
+    base_tl(&draw);
+    v9x_vi_pm4_init(&stream, buffer, 2048ul);
+    stream.gfx7 = 1ul;
+    CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
+    CHECK(buffer[0] == V9X_VI_PACKET3(V9X_VI_P3_SURFACE_SYNC, 3ul));
+    CHECK(buffer[1] == 0x28c00000ul);
+
     /* The ring's wait for that fence: WAIT_REG_MEM on memory (bit 4),
      * greater or equal (5), the ME; the address, the value, a whole mask
      * and a poll interval. The same on every chip. */

@@ -77,7 +77,8 @@ struct v9x_vi_pm4 {
     v9x_u32 gfx9;
     /* Non-zero: GFX7 (Mullins). Its packets and registers are GFX8's; a
      * strided V#'s NUM_RECORDS counts vertices, as GFX6's does, not bytes
-     * (radeonsi si_make_buffer_descriptor). Set as gfx9 is. */
+     * (radeonsi si_make_buffer_descriptor), and its cache actions have no
+     * L2 write-back. Set as gfx9 is. */
     v9x_u32 gfx7;
     /* Non-null: a SET_CONTEXT_REG or SET_SH_REG that would write only
      * what the shadow says the registers hold is not put, and the shadow

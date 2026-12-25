@@ -251,6 +251,9 @@ static v9x_u32 v9x_vi_3d_guard_band(v9x_u32 scale_bits, v9x_u32 offset_bits)
  * EOP_TC_WB_ACTION_EN, CACHE_FLUSH_AND_INV_TS_EVENT (14h), EVENT_INDEX 5;
  * DATA_SEL 1 (32 bits), INT_SEL 0. */
 #define VI_EOP_FLUSH_EVENT          0x00038514ul
+/* gfx_v7_0_ring_emit_fence_gfx: the same less EOP_TC_WB_ACTION_EN. GFX7
+ * has no L2 write-back (Mesa ac_barrier.c). */
+#define VI_EOP_FLUSH_EVENT_GFX7     0x00030514ul
 #define VI_EOP_DATA_SEL_32          (1ul << 29)
 
 /* gfx_v8_0_emit_mem_sync's CP_COHER_CNTL: TC_WB_ACTION_ENA (18),
@@ -258,8 +261,9 @@ static v9x_u32 v9x_vi_3d_guard_band(v9x_u32 scale_bits, v9x_u32 offset_bits)
  * SH_ICACHE_ACTION_ENA (29); the whole address range, vid.h's poll
  * interval. */
 #define VI_COHER_SHADER_CACHES      0x28c40000ul
-/* GFX6 (gfx_v6_0_ring_emit_fence): the same less TC_WB, which SI lacks. */
-#define VI_COHER_SHADER_CACHES_GFX6 0x28c00000ul
+/* GFX6 (gfx_v6_0_ring_emit_fence) and GFX7 (gfx_v7_0_emit_mem_sync): the
+ * same less TC_WB, which neither has. */
+#define VI_COHER_SHADER_CACHES_GCN1 0x28c00000ul
 /* GFX6's EVENT_WRITE_EOP event dword: CACHE_FLUSH_AND_INV_TS_EVENT (14h),
  * EVENT_INDEX 5, no action bits; the caches go by SURFACE_SYNC first. */
 #define VI_EOP_FLUSH_EVENT_GFX6     0x00000514ul
@@ -707,8 +711,9 @@ static void v9x_vi_3d_cache_sync(struct v9x_vi_pm4 *stream)
         v9x_vi_pm4_set_config(stream, VI_CP_COHER_CNTL2_GFX6, 0ul);
     }
     v9x_vi_pm4_put(stream, V9X_VI_PACKET3(V9X_VI_P3_SURFACE_SYNC, 3ul));
-    v9x_vi_pm4_put(stream, stream->gfx6 ? VI_COHER_SHADER_CACHES_GFX6 :
-                                          VI_COHER_SHADER_CACHES);
+    v9x_vi_pm4_put(stream, stream->gfx6 || stream->gfx7
+                               ? VI_COHER_SHADER_CACHES_GCN1
+                               : VI_COHER_SHADER_CACHES);
     v9x_vi_pm4_put(stream, VI_COHER_SIZE_ALL);
     v9x_vi_pm4_put(stream, 0ul);
     v9x_vi_pm4_put(stream, VI_COHER_POLL_INTERVAL);
@@ -1067,6 +1072,7 @@ static void v9x_vi_3d_fence_packets(struct v9x_vi_pm4 *stream,
     }
     v9x_vi_pm4_put(stream, V9X_VI_PACKET3(V9X_VI_P3_EVENT_WRITE_EOP, 4ul));
     v9x_vi_pm4_put(stream, stream->gfx6 ? VI_EOP_FLUSH_EVENT_GFX6 :
+                           stream->gfx7 ? VI_EOP_FLUSH_EVENT_GFX7 :
                                           VI_EOP_FLUSH_EVENT);
     v9x_vi_pm4_put(stream, fence_low & ~3ul);
     v9x_vi_pm4_put(stream, (fence_high & 0xfffful) | VI_EOP_DATA_SEL_32);
