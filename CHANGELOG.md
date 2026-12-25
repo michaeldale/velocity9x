@@ -23,6 +23,11 @@ build identifier so exact guest-tested binaries remain traceable.
   GPU. Found and checked on the R7 250, on a rock in 3DMark03; not run on
   the other two. Vertex fog is held the same way
   ([issue](docs/issues/2026-12-24-gcn-hwvp-colour-not-clamped.md)).
+- **`nvidia` package: GeForce 9800 GT (`10DE:0605`, `0601`, `0614`,
+  `0414`) recognised.** It takes the 9500 GT's path, without page flips
+  until the card's video BIOS has been read, and stays at its start-up
+  clocks. Not run on a card
+  ([issue](docs/issues/2026-12-25-9800-gt-installed-as-9500-gt.md)).
 - **Glide 2, every package that has it: Unreal Tournament runs in 3dfx
   mode.** It showed a black window: our library answered 0 for the screen
   size, and ten other calls the game uses were missing. Depth bias now works,

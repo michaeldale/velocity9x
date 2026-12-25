@@ -165,7 +165,7 @@ static void v9x_tesla_write_combine(unsigned long linear, unsigned long bytes,
 }
 
 /* BAR0 mapped by the mini-VDD, which hands the window over only if
- * PMC_BOOT_0 names chipset A8h or 96h; 0 when it did not. No register is
+ * PMC_BOOT_0 names chipset A8h, 96h or 92h; 0 when it did not. No register is
  * touched from here. */
 static unsigned long v9x_tesla_map_bar0(unsigned long *control_linear_base,
                                         unsigned long *mapped_aperture_bytes,
@@ -424,4 +424,76 @@ const V9X_HW16_DEVICE v9x_g96_device = {
     0u,                     /* screen_shadow: GDI has the engine */
     0,                      /* engine_pool */
     1u                      /* aperture_from_bar */
+};
+
+/*
+ * NVIDIA GeForce 9800 GT, a G92 (nouveau's NV92, chipset 92h), under the
+ * four ids pci.ids gives that name. Not surveyed and not run (docs\issues\
+ * 2026-12-25-9800-gt-installed-as-9500-gt.md): the 9500 GT's row on the
+ * grounds that the engine code takes the chipset from PMC_BOOT_0 and the
+ * shader clusters and memory partitions from PBUS 1540h. Assumed, as for
+ * the GT218's aliases: 128 MiB of linear BAR1 and the G96's VBE layout.
+ *
+ * No FLIP: the flip writes the VGA start address and CR3F as the GT218's
+ * and G96's own BIOSes do, and this card's BIOS has not been read. Until it
+ * is, DirectDraw presents with the copy, as the GT218 did before its flips.
+ */
+static void v9x_g92_fill_engine(unsigned long framebuffer_linear_base,
+                                unsigned long *control_linear_base,
+                                unsigned long *mapped_aperture_bytes,
+                                unsigned long *engine_type,
+                                unsigned long *engine_caps,
+                                unsigned long *gtt_linear_base,
+                                unsigned long *ring_linear_base,
+                                unsigned long *ring_bytes)
+{
+    v9x_g96_fill_engine(framebuffer_linear_base, control_linear_base,
+                        mapped_aperture_bytes, engine_type, engine_caps,
+                        gtt_linear_base, ring_linear_base, ring_bytes);
+    *engine_caps &= ~V9X_DD_ENGINE_CAP_FLIP;
+}
+
+#define V9X_G92_TAIL \
+    "nvidia-g92-unavailable-v1", \
+    "vbe-lfb", \
+    "directdraw-fill-copy", \
+    "hardware-nv50", \
+    0, \
+    v9x_g92_fill_engine, \
+    V9X_GT218_FRAMEBUFFER_BAR, \
+    0u, \
+    V9X_GT218_MAP_BYTES, \
+    v9x_gt218_reserve_offset, \
+    V9X_HW16_WC_VRAM, \
+    v9x_tesla_write_combine, \
+    0u, \
+    0, \
+    1u
+
+const V9X_HW16_DEVICE v9x_g92_device = {
+    0x10deu, 0x0605u,
+    "NVIDIA GeForce 9800 GT",
+    "10DE", "0605",
+    V9X_G92_TAIL
+};
+
+const V9X_HW16_DEVICE v9x_g92_0601_device = {
+    0x10deu, 0x0601u,
+    "NVIDIA GeForce 9800 GT (0601)",
+    "10DE", "0601",
+    V9X_G92_TAIL
+};
+
+const V9X_HW16_DEVICE v9x_g92_0614_device = {
+    0x10deu, 0x0614u,
+    "NVIDIA GeForce 9800 GT (0614)",
+    "10DE", "0614",
+    V9X_G92_TAIL
+};
+
+const V9X_HW16_DEVICE v9x_g92_0414_device = {
+    0x10deu, 0x0414u,
+    "NVIDIA GeForce 9800 GT (0414)",
+    "10DE", "0414",
+    V9X_G92_TAIL
 };

@@ -20,6 +20,12 @@ its own vertex thread limit
 ([record](../decisions/2026-12-23-haswell-ult-gt1-0a0e.md)). The other
 Haswell GT1 ids stay unclaimed.
 
+## Update, 2026-12-25
+
+Claimed from `pci.ids` alone: `10DE:0605`, `0601`, `0614` and `0414`, the
+GeForce 9800 GT (G92)
+([issue](../issues/2026-12-25-9800-gt-installed-as-9500-gt.md)).
+
 ## Update, 2026-12-15
 
 Claimed on this date: `8086:2582` from a survey

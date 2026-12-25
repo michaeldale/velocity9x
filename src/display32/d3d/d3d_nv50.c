@@ -554,18 +554,19 @@ static V9X_D3D_NV50_SHADOW *v9x_d3d_nv50_shadow_owning(DWORD owner)
  * Z16 needs the NVA0 3D class or later: Mesa's nv50_screen.c refuses
  * PIPE_FORMAT_Z16_UNORM below it, and the G96's NV84_3D raised a PGRAPH
  * ERROR on its first Z16 depth setup (ZETA_HORIZ, M-Z2T02D boot 12). On
- * that chip the Z is kept as Z24S8, four bytes a pixel, through the
+ * that chip, and the G92 with the same class, the Z is kept as Z24S8, four bytes a pixel, through the
  * kind-28h window the channel already maps. The application still sees
  * a 16-bit Z buffer; it is tiled, so not readable as one either way.
  */
 static int v9x_d3d_nv50_z24(void)
 {
     return v9x_hal->engine.pci_device ==
-           (DWORD)V9X_PCI_DEVICE_G96_GEFORCE9500GT;
+               (DWORD)V9X_PCI_DEVICE_G96_GEFORCE9500GT ||
+           V9X_NVIDIA_IS_G92(v9x_hal->engine.pci_device);
 }
 
 /* Whether a shadow's Z is Z24S8: every 4-byte cell, and every cell on
- * the G96. */
+ * the G96 and the G92. */
 static int v9x_d3d_nv50_shadow_z24(const V9X_D3D_NV50_SHADOW *shadow)
 {
     return shadow->cell_bytes == 4ul || v9x_d3d_nv50_z24();

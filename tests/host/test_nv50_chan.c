@@ -459,15 +459,16 @@ static void test_push(void)
  * (8697h) for AFh. The 2D object is 502Dh on all of them. */
 static void test_class_by_chipset(void)
 {
-    static const v9x_u32 chipsets[] = { 0x84ul, 0x96ul, 0x98ul, 0xa0ul,
+    static const v9x_u32 chipsets[] = { 0x84ul, 0x92ul, 0x96ul, 0x98ul, 0xa0ul,
                                         0xa3ul, 0xa8ul, 0xaful };
     static const v9x_u32 classes[] = { 0x8297ul, 0x8297ul, 0x8297ul,
+                                       0x8297ul,
                                        0x8397ul, 0x8597ul, 0x8597ul,
                                        0x8697ul };
     struct v9x_nv50_grctx_input input;
     v9x_u32 index;
 
-    for (index = 0ul; index < 7ul; ++index) {
+    for (index = 0ul; index < 8ul; ++index) {
         input.chipset = chipsets[index];
         input.units = 0xf3010001ul;
         input.gddr5 = 0ul;

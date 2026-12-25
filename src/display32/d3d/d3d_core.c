@@ -17499,11 +17499,13 @@ static DWORD v9x_r3d_describe_body(V9X_R3D_ABI_DESCRIBE *out)
         }
     } else if (ops == &v9x_d3d_engine_nv50) {
         out->engine = V9X_R3D_ABI_ENGINE_NV50;
-        /* The G96 shares the engine and carries no identity bit; its PCI
-         * id names it. */
+        /* The G96 and the G92 share the engine and carry no identity bit;
+         * their PCI ids name them. */
         if (v9x_hal->engine.pci_device ==
             (DWORD)V9X_PCI_DEVICE_G96_GEFORCE9500GT) {
             name = "Velocity9x GeForce 9500 GT";
+        } else if (V9X_NVIDIA_IS_G92(v9x_hal->engine.pci_device)) {
+            name = "Velocity9x GeForce 9800 GT";
         } else {
             name = "Velocity9x GeForce 210";
         }

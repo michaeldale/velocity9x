@@ -436,6 +436,18 @@ const V9X_HW16_DEVICE v9x_gt218_10c5_device = {
 const V9X_HW16_DEVICE v9x_g96_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
 };
+const V9X_HW16_DEVICE v9x_g92_device = {
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
+const V9X_HW16_DEVICE v9x_g92_0601_device = {
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
+const V9X_HW16_DEVICE v9x_g92_0614_device = {
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
+const V9X_HW16_DEVICE v9x_g92_0414_device = {
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
 const V9X_HW16_DEVICE v9x_nv34_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
 };

@@ -184,6 +184,14 @@ static void test_variants(void)
                                             0x001d07fful));
     CHECK(find_write(0ul, 0x408900ul) != list.count);
 
+    /* The G92 (92h, not run) with eight clusters, an assumed mask: the
+     * list fits, and the eighth cluster's traps are reset. */
+    CHECK(build_for(0x92ul, 0x030f00fful, V9X_NV50_INIT_OPS_MAX) ==
+          V9X_STATUS_OK);
+    at = find_write(0ul, 0x100c90ul);
+    CHECK(at != list.count && ops[at].value == 0x801d07fful);
+    CHECK(find_write(0ul, 0x40f900ul) != list.count);
+
     /* A0h itself: zcull 802h. */
     CHECK(build_for(0xa0ul, 0xf3010001ul, V9X_NV50_INIT_OPS_MAX) ==
           V9X_STATUS_OK);

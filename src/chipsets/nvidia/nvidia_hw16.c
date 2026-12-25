@@ -39,6 +39,10 @@ extern const V9X_HW16_DEVICE v9x_gt218_0a7b_device;
 extern const V9X_HW16_DEVICE v9x_gt218_10c3_device;
 extern const V9X_HW16_DEVICE v9x_gt218_10c5_device;
 extern const V9X_HW16_DEVICE v9x_g96_device;
+extern const V9X_HW16_DEVICE v9x_g92_device;
+extern const V9X_HW16_DEVICE v9x_g92_0601_device;
+extern const V9X_HW16_DEVICE v9x_g92_0614_device;
+extern const V9X_HW16_DEVICE v9x_g92_0414_device;
 extern const V9X_HW16_DEVICE v9x_nv34_device;
 /* gt218_hw16.c: the GT218's heap, the whole of its BAR1 mapping. */
 extern unsigned long v9x_gt218_measure_video_memory(
@@ -82,10 +86,14 @@ static const V9X_HW16_DEVICE * const v9x_nvidia_devices[] = {
     &v9x_gt218_10c3_device,
     &v9x_gt218_10c5_device,
     &v9x_g96_device,
+    &v9x_g92_device,
+    &v9x_g92_0601_device,
+    &v9x_g92_0614_device,
+    &v9x_g92_0414_device,
     &v9x_nv34_device
 };
 #define V9X_NVIDIA_TESLA_FIRST 1u
-#define V9X_NVIDIA_TESLA_COUNT 10u
+#define V9X_NVIDIA_TESLA_COUNT 14u
 
 /*
  * The VESA-standard rows. Every mode number is in the STB Velocity 128 ZXV

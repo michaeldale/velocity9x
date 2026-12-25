@@ -229,6 +229,56 @@
             MapSymbols = @('v9x_g96_device')
         }
         @{
+            Id = 'g92'
+            Name = 'NVIDIA GeForce 9800 GT'
+            VendorId = '10DE'
+            DeviceId = '0605'
+            # Not surveyed, not run: the 9500 GT's row on a G92, whose
+            # engine code reads the chipset and unit counts from the card
+            # (docs\issues\2026-12-25-9800-gt-installed-as-9500-gt.md).
+            DeviceDesc = 'Velocity9x NVIDIA GeForce 9800 GT'
+            Adapter = 'NVIDIA GeForce 9800 GT'
+            ClockDetector = 'nvidia-g92-unavailable-v1'
+            ModeSwitching = 'vbe-lfb'
+            Acceleration = 'directdraw-fill-copy'
+            Direct3D = 'hardware-nv50'
+            EngineType = 'NV50'
+            # No FLIP until this card's BIOS has been read (gt218_hw16.c).
+            EngineCaps = @('SOLID_FILL', 'SCREEN_COPY', 'D3D')
+            # The G96's; this card's 4F00h answer is not known.
+            VideoMemoryBytes = 14680064
+
+            Modes = @(
+                @{ BitsPerPixel = 8; Width = 640; Height = 480; RefreshRate = 60; VbeMode = '0101' }
+                @{ BitsPerPixel = 8; Width = 800; Height = 600; RefreshRate = 60; VbeMode = '0103' }
+                @{ BitsPerPixel = 8; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0105' }
+                @{ BitsPerPixel = 8; Width = 640; Height = 400; RefreshRate = 60; VbeMode = '0100' }
+                @{ BitsPerPixel = 16; Width = 640; Height = 480; RefreshRate = 60; VbeMode = '0111' }
+                @{ BitsPerPixel = 16; Width = 800; Height = 600; RefreshRate = 60; VbeMode = '0114' }
+                @{ BitsPerPixel = 16; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0117' }
+            )
+
+            Objects = @('gt218_hw16', 'gt218_reserve')
+
+            Audit = @{
+                Required = @()
+                Forbidden = @()
+            }
+            MapSymbols = @('v9x_g92_device')
+            # pci.ids gives all four ids this name.
+            Aliases = @(
+                @{ DeviceId = '0601'
+                   Name = 'NVIDIA GeForce 9800 GT (0601)'
+                   DeviceDesc = 'Velocity9x NVIDIA GeForce 9800 GT (0601)' }
+                @{ DeviceId = '0614'
+                   Name = 'NVIDIA GeForce 9800 GT (0614)'
+                   DeviceDesc = 'Velocity9x NVIDIA GeForce 9800 GT (0614)' }
+                @{ DeviceId = '0414'
+                   Name = 'NVIDIA GeForce 9800 GT (0414)'
+                   DeviceDesc = 'Velocity9x NVIDIA GeForce 9800 GT (0414)' }
+            )
+        }
+        @{
             Id = 'nv34'
             Name = 'NVIDIA GeForce FX 5200'
             VendorId = '10DE'
@@ -391,6 +441,7 @@
         DispatchSymbol = 'v9x_hw16'
         BackendSymbols = @('v9x_riva128_device', 'v9x_gt218_device',
                            'v9x_gt218_g210_device', 'v9x_g96_device',
+                           'v9x_g92_device',
                            'v9x_nv34_device')
     }
 
@@ -414,7 +465,7 @@
         # The package's Status line (MANIFEST.TXT, the release README's
         # Tested column): what the latest release check measured, and its
         # record. Changed only together with a new record.
-        TestedStatus = 'Supported: GeForce 210 (GT218), release probes passing (2026-11-25, 0.61.0 tree). Experimental: RIVA 128ZX, with its known V9XD32 and Glide BlendHalf failures (2026-11-21); GeForce 9500 GT (G96), DirectDraw, GDI, flips, Direct3D and OpenGL (V9XGLP, Quake 3 demo), V9XD32 failing only its 16-bit depth-precision check (the Z is 24-bit) (2026-11-28). Recognised, not run: the other GT218 boards (GeForce 205, 310, 315, 405, 505 and 8400 GS Rev. 3)'
+        TestedStatus = 'Supported: GeForce 210 (GT218), release probes passing (2026-11-25, 0.61.0 tree). Experimental: RIVA 128ZX, with its known V9XD32 and Glide BlendHalf failures (2026-11-21); GeForce 9500 GT (G96), DirectDraw, GDI, flips, Direct3D and OpenGL (V9XGLP, Quake 3 demo), V9XD32 failing only its 16-bit depth-precision check (the Z is 24-bit) (2026-11-28). Recognised, not run: the other GT218 boards (GeForce 205, 310, 315, 405, 505 and 8400 GS Rev. 3) and the GeForce 9800 GT (G92)'
         CheckRecord = @(
             'docs/decisions/2026-11-21-1.0-baseline-checks.md'
             'docs/decisions/2026-11-25-gt218-cube-levels-dxt-pool-counters.md'
@@ -429,7 +480,7 @@
         Include = $true
         Folder = 'NVIDIA'
         Order = 8
-        HardwareIdHint = 'PCI 12D2:0018, 10DE:0A65, 10DE:0A60, 10DE:0A62, 10DE:0A63, 10DE:0A66, 10DE:0A67, 10DE:0A7B, 10DE:10C3, 10DE:10C5, 10DE:0640, 10DE:0322'
+        HardwareIdHint = 'PCI 12D2:0018, 10DE:0A65, 10DE:0A60, 10DE:0A62, 10DE:0A63, 10DE:0A66, 10DE:0A67, 10DE:0A7B, 10DE:10C3, 10DE:10C5, 10DE:0640, 10DE:0605, 10DE:0601, 10DE:0614, 10DE:0414, 10DE:0322'
         # Installed files that ride a third disk, as every other family's do.
         ThirdDisk = @('V9XUPD.EXE', 'V9XTRACE.EXE', 'GLIDE3X.DLL',
                       'ATI3DCIF.DLL')

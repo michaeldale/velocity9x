@@ -88,6 +88,13 @@
  * default pass only; the other modes' offsets and windows are the
  * GT218's and unchecked on a G96. */
 #define V9X_G96_ID           0x064010deul
+/* GeForce 9800 GT, a G92 (docs\issues\2026-12-25-9800-gt-installed-as-9500-
+ * gt.md), under the four ids pci.ids gives that name; the default pass and
+ * /rom only. */
+#define V9X_G92_0605_ID      0x060510deul
+#define V9X_G92_0601_ID      0x060110deul
+#define V9X_G92_0614_ID      0x061410deul
+#define V9X_G92_0414_ID      0x041410deul
 #define V9X_NV50_CHIPSET_GT218 0xa8ul
 #define V9X_NV50_CHIPSET_G96   0x96ul
 
@@ -217,6 +224,7 @@ static const struct v9x_n5mm_register v9x_global[] = {
     { 0x100204ul, "PFB_CONFIG_1" },
     { 0x100208ul, "PFB_208" },
     { 0x10020cul, "PFB_MEM_SIZE" },
+    { 0x100250ul, "PFB_RBLOCK_TRIPLE" },
     { 0x100714ul, "PFB_MEM_TYPE" },
     { 0x101000ul, "PSTRAPS" },
     { 0x610020ul, "PDISP_INTR_0" },
@@ -822,7 +830,7 @@ static void v9x_publish_pramin(void)
     }
 }
 
-/* The first GT218 or G96 on buses 0-7, function 0; 0 if none. */
+/* The first GT218, G96 or G92 on buses 0-7, function 0; 0 if none. */
 static DWORD v9x_find_gt218(void)
 {
     DWORD bus;
@@ -834,7 +842,11 @@ static DWORD v9x_find_gt218(void)
         for (slot = 0ul; slot < V9X_PCI_DEVICES; ++slot) {
             config = V9X_PCI_ENABLE | (bus << 16) | (slot << 11);
             id = v9x_config_read(config, 0ul);
-            if (id == V9X_GT218_ID || id == V9X_G96_ID) {
+            if (id == V9X_GT218_ID || id == V9X_G96_ID ||
+                id == V9X_G92_0605_ID ||
+                id == V9X_G92_0601_ID ||
+                id == V9X_G92_0614_ID ||
+                id == V9X_G92_0414_ID) {
                 return config;
             }
         }

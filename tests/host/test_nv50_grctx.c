@@ -190,7 +190,7 @@ static void test_units(void)
  * pre-A0h branches give a program that ends, has every branch resolved
  * and inside it, and an image that fits the channel's context slot
  * (V9X_NV50_GRCTX_MAX_BYTES, 512 KiB). */
-static void test_g96_program(void)
+static void check_pre_a0_program(v9x_u32 chipset, v9x_u32 units)
 {
     struct v9x_nv50_grctx_input input;
     v9x_u32 words = 0ul;
@@ -200,8 +200,8 @@ static void test_g96_program(void)
     v9x_u32 target;
     v9x_u32 bad = 0ul;
 
-    input.chipset = 0x96ul;
-    input.units = GT218_UNITS;
+    input.chipset = chipset;
+    input.units = units;
     input.gddr5 = 0ul;
     CHECK(v9x_nv50_grctx_build(&input, program_a, &words, image_a,
                                IMAGE_MAX, &image_words) == V9X_STATUS_OK);
@@ -224,14 +224,30 @@ static void test_g96_program(void)
         }
     }
     CHECK(bad == 0ul);
-    printf("INFO nv50_grctx 96 program: %lu words, image %lu words\n",
+    printf("INFO nv50_grctx %02lX units %08lX: program %lu words, image "
+           "%lu words\n", (unsigned long)chipset, (unsigned long)units,
            (unsigned long)words, (unsigned long)image_words);
+}
+
+static void test_g96_program(void)
+{
+    check_pre_a0_program(0x96ul, GT218_UNITS);
+}
+
+/* The G92 (chipset 92h, the GeForce 9800 GT) with seven and with eight
+ * shader clusters and four memory partitions. The unit masks are assumed,
+ * not read from a card. */
+static void test_g92_program(void)
+{
+    check_pre_a0_program(0x92ul, 0x030f007ful);
+    check_pre_a0_program(0x92ul, 0x030f00fful);
 }
 
 unsigned int v9x_run_nv50_grctx_tests(void)
 {
     failures = 0u;
     test_g96_program();
+    test_g92_program();
     test_gt218_program();
     test_passes_agree();
     test_refusals();
