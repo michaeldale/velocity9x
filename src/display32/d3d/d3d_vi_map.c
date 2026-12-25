@@ -738,6 +738,16 @@ v9x_u32 v9x_d3d_vi_map_draw(const V9X_R3D_DRAW *draw,
     out->height = draw->target.height;
     out->tile_mode_index = V9X_VI_TILE_LINEAR_ALIGNED;
     out->d3d_pixel_centres = 1ul;
+    /* Rows longer than the target is wide: clipped at the width, as Cedar's
+     * and the R600's are. The builder's own scissors reach the row's end,
+     * and a pixel there has no depth of its own when the Z buffer's rows
+     * are shorter: the DB wraps it onto the next tile row's first columns.
+     * 800x600's 832-pixel flip chain over an 800-pixel Z buffer drew
+     * x 0-31 against such depth (M-JJN1ZZ, 2026-12-24). */
+    if (out->pitch_pixels > draw->target.width) {
+        out->scissor_right = draw->target.width;
+        out->scissor_bottom = draw->target.height;
+    }
 
     /* An explicit draw's scissor must be a non-empty rectangle inside the
      * target; one that is not goes to the fallback rather than be clamped.

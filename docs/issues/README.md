@@ -4,6 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2026-12-24 A4-6210 Beema (GitHub issue 86): the first run on a 9850 works, but 3DMark2001 SE objects flicker at 800x600 only; the flip address is not cut short; the R3E shows two faults at that size and neither at 1024x768: 3,926 batches refused over textures DirectDraw placed, and a wrong 32-pixel left edge; 2026-12-25: both fixed in source, the left edge measured fixed on the t630, the refused batches not measured because M-JJN1ZZ did not come back from the install reset](2026-12-24-github-86-9850-3dmark2001-800x600-flicker.md)
 - [2026-12-24 `ati`: AquaMark 3 draws its test scenes wrong on the t630 (Carrizo, 1.11.0): quarters, an enlarged blocky picture, flat white; menus right, nothing refused, cause unknown, the day's two GCN fixes not run there](2026-12-24-t630-aquamark3-scenes-wrong.md)
 - [2026-12-24 `ati`, GCN hardware vertex processing: a vertex shader's oD0 and oD1 were not held to 0..1, so 3DMark03's Game Test 4 drew a rock black; fixed and checked on the R7 250, the Carrizo and Cezanne not run; the same for a fog factor outside 0..1, still open on the GMA 950 and, by reading, Haswell](2026-12-24-gcn-hwvp-colour-not-clamped.md)
 - [2026-12-24 `ati`: the t630 (Carrizo) and the i5-4570 (R7 250) both stopped around their monitor being moved, the second during 3DMark03; no fault record, not reproduced on purpose, cause unknown; the same 3DMark03 run completed with the monitor left alone](2026-12-24-ati-machines-stop-when-the-monitor-is-moved.md)

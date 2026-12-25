@@ -57,8 +57,19 @@ build identifier so exact guest-tested binaries remain traceable.
 - **`ati` package: the Radeon R3 in the AMD A4-6210 (Beema, `1002:9850`) is
   claimed.** It is the R3E's chip under another id and uses its code: Direct3D
   with one texture stage, OpenGL, and DirectDraw on the graphics chip. Added
-  from a DOS survey; not yet run on one (GitHub issue 86,
+  from a DOS survey; its owner reports the desktop and Quake III Arena right
+  (GitHub issue 86,
   [record](docs/decisions/2026-12-24-mullins-9850-a4-6210.md)).
+- **`ati` package, GCN Radeons: the left 32 pixels of 3D scenes at 800x600
+  are right.** Drawing past the screen's right edge left wrong depth values at
+  its left, so parts of the scene were missing there. Seen in 3DMark2001 SE on
+  the R3E and the HP t630, and gone on the t630; not run on the others (GitHub
+  issue 86,
+  [issue](docs/issues/2026-12-24-github-86-9850-3dmark2001-800x600-flicker.md)).
+- **`ati` package, GCN Radeons: a program is told when there is no room for a
+  texture.** Before, Windows placed the texture where the chip could not read
+  it, and everything drawn with it was dropped. Not yet run on a card short of
+  video memory (same issue).
 
 ## 1.11.0 - 2026-12-23
 

@@ -3547,6 +3547,26 @@ static DWORD v9x_d3d_vi_volume_depth(const V9X_DD_SURFACE_LCL *surface)
 }
 
 /*
+ * The answer for a texture this engine would sample and could not place.
+ * No room in the heap is out of video memory, not NOTHANDLED: declined,
+ * DirectDraw places the levels itself, one by one and on 8 bytes, where a
+ * T# (a base on 256 bytes) cannot reach them, and every draw with that
+ * texture is refused. 3DMark2001 SE at 800x600x32 on M-JJN1ZZ (R3E,
+ * 16 MiB) lost 3,926 batches so in one Game 1 run (2026-12-24). Told, the
+ * runtime evicts managed textures and tries again, as on the RIVA 128
+ * (d3d_nv3.c). Any other reason is DirectDraw's to place, as before.
+ */
+static DWORD v9x_d3d_vi_unplaced(V9X_DDHAL_CREATESURFACEDATA *data,
+                                 DWORD reason)
+{
+    if (reason == V9X_D3D_PLACE_ALLOC) {
+        data->ddRVal = V9X_DDERR_OUTOFVIDEOMEMORY;
+        return V9X_DDHAL_DRIVER_HANDLED;
+    }
+    return V9X_DDHAL_DRIVER_NOTHANDLED;
+}
+
+/*
  * A video-memory volume (slice 5f5), placed whole in
  * v9x_vi_3d_volume_layout's order: the runtime hands the chain as one
  * list, level 0 first, each level its width and height with its depth in
@@ -3574,6 +3594,7 @@ static DWORD v9x_d3d_vi_create_volume(V9X_DDHAL_CREATESURFACEDATA *data,
     DWORD d = depth;
     DWORD level;
     DWORD base;
+    DWORD reason;
     DWORD pitch_unit = bytes;
 
     if (V9X_VI_IMG_FORMAT_IS_BC(format) || depth == 0ul ||
@@ -3623,10 +3644,13 @@ static DWORD v9x_d3d_vi_create_volume(V9X_DDHAL_CREATESURFACEDATA *data,
             break;
         }
     }
-    if (slot == 0 ||
-        v9x_d3d_place_chain(data, V9X_D3D_VI_SURFACE_ALIGN, total, offsets,
-                            pitches, &base) != 0ul) {
+    if (slot == 0) {
         return V9X_DDHAL_DRIVER_NOTHANDLED;
+    }
+    reason = v9x_d3d_place_chain(data, V9X_D3D_VI_SURFACE_ALIGN, total,
+                                 offsets, pitches, &base);
+    if (reason != 0ul) {
+        return v9x_d3d_vi_unplaced(data, reason);
     }
     for (level = 0ul; level < levels; ++level) {
         list[level]->lpGbl->dwBlockSizeY = slices[level];
@@ -3667,6 +3691,7 @@ static DWORD v9x_d3d_vi_create_cube(V9X_DDHAL_CREATESURFACEDATA *data,
     DWORD face;
     DWORD level;
     DWORD base;
+    DWORD reason;
     DWORD pitch_unit = bytes;
 
     if (data->dwSCnt % V9X_VI_CUBE_FACES != 0ul || levels == 0ul ||
@@ -3767,9 +3792,10 @@ static DWORD v9x_d3d_vi_create_cube(V9X_DDHAL_CREATESURFACEDATA *data,
         offsets[index] = level_offsets[level] + face * slices[level];
         pitches[index] = level_pitches[level] * pitch_unit;
     }
-    if (v9x_d3d_place_chain(data, V9X_D3D_VI_SURFACE_ALIGN, total, offsets,
-                            pitches, &base) != 0ul) {
-        return V9X_DDHAL_DRIVER_NOTHANDLED;
+    reason = v9x_d3d_place_chain(data, V9X_D3D_VI_SURFACE_ALIGN, total,
+                                 offsets, pitches, &base);
+    if (reason != 0ul) {
+        return v9x_d3d_vi_unplaced(data, reason);
     }
     slot->base = base;
     slot->side = side;
@@ -3811,6 +3837,7 @@ static DWORD v9x_d3d_vi_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
     DWORD height;
     DWORD level;
     DWORD base;
+    DWORD reason;
 
     if (v9x_hal == 0 || data == 0 || data->dwSCnt == 0ul ||
         data->lplpSList == 0) {
@@ -3943,10 +3970,13 @@ static DWORD v9x_d3d_vi_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
          * rounded to whole tiles, which DirectDraw cannot size. */
         if (V9X_VI_IMG_FORMAT_IS_BC(format) && data->dwSCnt == 1ul) {
             if (!v9x_d3d_vi_chain_layout(format, bytes, width, height, 1ul,
-                                         offsets, pitches, &total) ||
-                v9x_d3d_place_chain(data, V9X_D3D_VI_SURFACE_ALIGN, total,
-                                    offsets, pitches, &base) != 0ul) {
+                                         offsets, pitches, &total)) {
                 return V9X_DDHAL_DRIVER_NOTHANDLED;
+            }
+            reason = v9x_d3d_place_chain(data, V9X_D3D_VI_SURFACE_ALIGN,
+                                         total, offsets, pitches, &base);
+            if (reason != 0ul) {
+                return v9x_d3d_vi_unplaced(data, reason);
             }
             ++v9x_hal->d3d_diagnostics.texture_placed;
             v9x_hal->d3d_diagnostics.texture_placed_bytes += total;
@@ -3975,9 +4005,10 @@ static DWORD v9x_d3d_vi_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
                                          &total)) {
                 return V9X_DDHAL_DRIVER_NOTHANDLED;
             }
-            if (v9x_d3d_place_chain(data, V9X_D3D_VI_SURFACE_ALIGN, total,
-                                    offsets, pitches, &base) != 0ul) {
-                return V9X_DDHAL_DRIVER_NOTHANDLED;
+            reason = v9x_d3d_place_chain(data, V9X_D3D_VI_SURFACE_ALIGN,
+                                         total, offsets, pitches, &base);
+            if (reason != 0ul) {
+                return v9x_d3d_vi_unplaced(data, reason);
             }
             ++v9x_hal->d3d_diagnostics.texture_placed;
             v9x_hal->d3d_diagnostics.texture_placed_bytes += total;
@@ -4027,6 +4058,14 @@ static DWORD v9x_d3d_vi_create_surface(V9X_DDHAL_CREATESURFACEDATA *data)
                          ~(V9X_D3D_VI_ROW_ALIGN - 1ul);
         }
         rows[0] = height;
+        reason = v9x_d3d_place_each(data, V9X_D3D_VI_SURFACE_ALIGN, pitches,
+                                    rows);
+        if (reason != 0ul) {
+            return v9x_d3d_vi_unplaced(data, reason);
+        }
+        ++v9x_hal->d3d_diagnostics.texture_placed;
+        data->ddRVal = V9X_DD_OK;
+        return V9X_DDHAL_DRIVER_HANDLED;
     }
     if (v9x_d3d_place_each(data, V9X_D3D_VI_SURFACE_ALIGN, pitches,
                            rows) != 0ul) {

@@ -135,6 +135,40 @@ static void test_target(void)
     CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_EXPLICIT);
 }
 
+/* A target whose rows are longer than it is wide is clipped at its width.
+ * An 800x600 flip chain has 832-pixel rows and its Z buffer 800: drawn to
+ * the row's end, x 800-831 wrote depth into the next tile row's x 0-31
+ * (M-JJN1ZZ, 2026-12-24). An explicit draw keeps its own rectangle. */
+static void test_target_padding(void)
+{
+    V9X_R3D_DRAW draw;
+    struct v9x_vi_tl_draw out;
+    v9x_u32 ps;
+
+    base_draw(&draw);
+    draw.target.width = 800ul;
+    draw.target.height = 600ul;
+    draw.target.pitch = 3328ul;
+    CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.pitch_pixels == 832ul);
+    CHECK(out.scissor_left == 0ul && out.scissor_top == 0ul);
+    CHECK(out.scissor_right == 800ul && out.scissor_bottom == 600ul);
+
+    draw.explicit_state = 1ul;
+    draw.scissor_left = 8ul;
+    draw.scissor_top = 16ul;
+    draw.scissor_right = 600ul;
+    draw.scissor_bottom = 400ul;
+    draw.write_mask = V9X_D3D_VI_WRITE_RED;
+    CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.scissor_left == 8ul && out.scissor_right == 600ul);
+
+    /* Rows as long as the target is wide need no scissor of their own. */
+    base_draw(&draw);
+    CHECK(map(&draw, 0, 0ul, &out, &ps) == V9X_D3D_VI_REFUSE_NONE);
+    CHECK(out.scissor_right == 0ul);
+}
+
 /* The render interface's explicit draws: the scissor carried, the write
  * mask to CB_TARGET_MASK's B, G, R bits, none written as no mask at all;
  * a scissor outside the target, a second unit or CPU levels refused. */
@@ -1685,6 +1719,7 @@ unsigned int v9x_run_d3d_vi_map_tests(void)
     test_gfx9_layout();
     test_gfx9_bc_chain();
     test_target();
+    test_target_padding();
     test_depth();
     test_texture();
     test_mips();
