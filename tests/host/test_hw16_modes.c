@@ -976,13 +976,23 @@ static void test_ati_heap_follows_the_mapping(void)
     v9x_test_active_device = &v9x_vi_carrizo_device;
     HCHECK("ati",
            v9x_hw16_ati.measure_video_memory(mapped, reported) == mapped);
-    /* Mullins, both ids: the 128 MiB mullins_hw16.c maps. */
+    /* Mullins, both ids. */
     v9x_test_active_device = &v9x_cik_mullins_device;
     HCHECK("ati",
            v9x_hw16_ati.measure_video_memory(mapped, reported) == mapped);
     v9x_test_active_device = &v9x_cik_mullins_9850_device;
     HCHECK("ati",
            v9x_hw16_ati.measure_video_memory(mapped, reported) == mapped);
+    /* The full 192 MiB map: its top 64 MiB is the buffer span, not heap
+     * (V9X_VI_VB_SPAN_BYTES), on every row whose HAL places buffers. */
+    HCHECK("ati", v9x_hw16_ati.measure_video_memory(
+                      0x0c000000ul, reported) == 0x08000000ul);
+    v9x_test_active_device = &v9x_cik_mullins_device;
+    HCHECK("ati", v9x_hw16_ati.measure_video_memory(
+                      0x0c000000ul, reported) == 0x08000000ul);
+    v9x_test_active_device = &v9x_vi_carrizo_device;
+    HCHECK("ati", v9x_hw16_ati.measure_video_memory(
+                      0x0c000000ul, reported) == 0x08000000ul);
     v9x_test_active_device = 0;
 }
 

@@ -24,11 +24,18 @@ build identifier so exact guest-tested binaries remain traceable.
   the other two. Vertex fog is held the same way
   ([issue](docs/issues/2026-12-24-gcn-hwvp-colour-not-clamped.md)).
 - **`ati` package, Radeon R3E and R3 (`1002:9854`, `1002:9850`): DirectX 9
-  with pixel shaders up to 3.0.** Also two textures in one pass, compressed
-  textures, stencil, cube and volume textures, and 128 MiB of video memory
-  instead of 16. The CPU still processes the vertices. Run on the 9854,
-  where 3DMark 2001 SE and 3DMark03 complete; not yet on the 9850
-  ([record](docs/decisions/2026-12-26-mullins-directx9.md)).
+  with pixel shaders up to 3.0 and vertex shader 2.0.** Also two textures in
+  one pass, compressed textures, stencil, cube and volume textures, and
+  128 MiB of video memory instead of 16. The GPU processes the vertices. Run
+  on the 9854, where 3DMark 2001 SE and 3DMark03 complete (1393); not yet on
+  the 9850 ([record](docs/decisions/2026-12-26-mullins-directx9.md),
+  [vertices](docs/decisions/2026-12-26-mullins-hardware-vertices.md)).
+- **`ati` package, GCN Radeons: the driver no longer gives up on a chip that
+  is only slow.** It halted the 3D engine when everything queued took longer
+  than a fixed wait. It now gives up only when the chip stops making
+  progress. Seen on the R3E in a test, whose PC also stopped twice around
+  it; checked there and on an R7 250 and a Carrizo, not on the Cezanne
+  ([record](docs/decisions/2026-12-26-mullins-hardware-vertices.md)).
 - **`ati` package, Radeon R3E and R3: the drawing engine starts at every
   mode change.** Now and then it did not, and the first frame of a game
   could keep the old depth buffer, after a pause

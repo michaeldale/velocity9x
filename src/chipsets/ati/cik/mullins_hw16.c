@@ -54,10 +54,13 @@ extern unsigned short __far __pascal V9xMiniViMap(
  * 2026-12-20-carrizo-128-mib-heap.md). It ends below the ring window at
  * BAR0 + 240 MiB and inside the write-combined BAR. The family's 16 MiB
  * ran out in 3DMark2001 SE at 800x600 (GitHub 86). A refused mapping is
- * halved by enable16.c and the heap follows it. No resident buffer span
- * (the Carrizo's 192 MiB): this chip has no hardware vertex draws yet.
+ * halved by enable16.c and the heap follows it.
+ *
+ * 192 MiB as the Carrizo's: above the heap's 128, the 64 MiB span the HAL
+ * places vertex and index buffers in (V9X_VI_VB_SPAN_BYTES in vi_sdma.h).
+ * Still below the ring window at 240 MiB.
  */
-#define V9X_MULLINS_MAP_BYTES 0x08000000ul
+#define V9X_MULLINS_MAP_BYTES 0x0C000000ul
 
 /* How far the engine hook got, and the BARs it read, for
  * v9x_mullins_publish_diagnostics, as Carrizo's row records them. */

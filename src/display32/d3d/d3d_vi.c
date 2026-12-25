@@ -2662,17 +2662,17 @@ static const V9X_D3D_VI_VSFETCH_SLOT *v9x_d3d_vi_vsfetch(
     ++v9x_d3d_vi_code_generation;
     slot->key = key;
     slot->words = v9x_vi_shader_vsfetch(&key, slot->code);
-    /* SI's words on the Oland, as the pixel shaders'. */
-    if (slot->words != 0ul && v9x_d3d_vi_gfx6() &&
-        v9x_si_shader_from_vi(slot->code, slot->words, 0) != V9X_STATUS_OK) {
+    /* The Oland's and Mullins' words, as the pixel shaders'. */
+    if (slot->words != 0ul &&
+        !v9x_d3d_vi_chip_words(slot->code, slot->words)) {
         slot->words = 0ul;
     }
     return slot->words != 0ul ? slot : 0;
 }
 
 /*
- * The draw, on GFX6, GFX8 and GFX9 (Mullins, GFX7, has not run it). -1, nothing submitted, for anything the fetch does not
- * take, so the core draws it as before.
+ * The draw. -1, nothing submitted, for anything the fetch does not take, so
+ * the core draws it as before.
  */
 static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
                                          const V9X_R3D_SHADER9 *shader,
@@ -2706,9 +2706,8 @@ static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
          (fetch->vertices == 0 || fetch->vertex_bytes == 0ul)) ||
         (fetch->resident != 0ul &&
          (fetch->records == 0ul || (fetch->vertex_offset & 3ul) != 0ul)) ||
-        (!v9x_d3d_vi_gfx6() && !v9x_d3d_vi_gfx8() && !v9x_d3d_vi_gfx9()) ||
         !v9x_vi_cp_addresses(&high, &heap_low)) {
-        return -1;   /* chip or addresses */
+        return -1;   /* addresses */
     }
     if (fetch->resident == 0ul &&
         fetch->vertex_bytes > V9X_D3D_VI_FETCH_BYTES_MAX) {
@@ -2940,9 +2939,10 @@ static const V9X_D3D_VI_VS_SLOT *v9x_d3d_vi_vs_translate(
         slot->info.words = 0ul;
         return 0;
     }
-    /* SI's words on the Oland. A constant past c63 is out of reach of its
-     * load's immediate, so its offset goes through one SGPR more. */
-    if (v9x_d3d_vi_gfx6()) {
+    /* SI's words on the Oland and Mullins, whose SMRD is the same. A
+     * constant past c63 is out of reach of its load's immediate, so its
+     * offset goes through one SGPR more. */
+    if (v9x_d3d_vi_gfx6() || v9x_d3d_vi_gfx7()) {
         if (v9x_si_vertex_from_vi(slot->code, slot->info.words,
                                   slot->info.sgprs, 0) != V9X_STATUS_OK) {
             slot->info.words = 0ul;
@@ -2958,7 +2958,7 @@ static const V9X_D3D_VI_VS_SLOT *v9x_d3d_vi_vs_translate(
 
 /*
  * The resident buffer span (steps 3 and 4 of docs\plans\
- * ati-gcn-resident-vertex-buffers.md): on the Carrizo and Oland, the
+ * ati-gcn-resident-vertex-buffers.md): on every row but the Cezanne's, the
  * V9X_VI_VB_SPAN_BYTES the 16-bit side took off the top of a full heap
  * mapping (ati_hw16.c), found where the heap ends. Only where the heap and
  * the span add up to the full mapping again: a halved mapping has neither.
@@ -2967,7 +2967,7 @@ static const V9X_D3D_VI_VS_SLOT *v9x_d3d_vi_vs_translate(
 static int v9x_d3d_vi_buffer_span(DWORD *linear, DWORD *bytes)
 {
     if (v9x_hal == 0 || (v9x_hal->fb.flags & V9X_DD_FB_VALID) == 0ul ||
-        (!v9x_d3d_vi_gfx6() && !v9x_d3d_vi_gfx8()) ||
+        v9x_d3d_vi_gfx9() ||
         v9x_hal->fb.vram_bytes != V9X_VI_VB_SPAN_MAP_BYTES -
                                       V9X_VI_VB_SPAN_BYTES) {
         return 0;
@@ -3011,7 +3011,6 @@ static int v9x_d3d_vi_draw_shader9_vs(const V9X_R3D_DRAW *draw,
     int synced;
 
     if (vs == 0 || vs->program == 0 || vs->vertex_count == 0ul ||
-        (!v9x_d3d_vi_gfx6() && !v9x_d3d_vi_gfx8() && !v9x_d3d_vi_gfx9()) ||
         !v9x_vi_cp_addresses(&high, &heap_low)) {
         return -1;
     }
@@ -4621,10 +4620,9 @@ static int v9x_d3d_vi_texture_level(const V9X_DD_SURFACE_LCL *surface,
     return 1;
 }
 
-/* Mullins': the Oland's functions without the hardware vertex draws and
- * the resident buffers, which it has not run (docs\plans\
- * ati-mullins-dx9.md); DirectX 9 vertices are processed by the CPU.
- * Positional: V9X_D3D_ENGINE_OPS is append-only (d3d_internal.h). */
+/* Mullins': the Oland's functions under its own limits (docs\plans\
+ * ati-mullins-dx9.md), the hardware vertex draws and the resident buffers
+ * among them. Positional: V9X_D3D_ENGINE_OPS is append-only (d3d_internal.h). */
 const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi = {
     &v9x_d3d_vi_limits,
     v9x_d3d_vi_texture_format,
@@ -4645,7 +4643,12 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi = {
     1ul,                                /* ddi9 */
     v9x_d3d_vi_draw_shader9,            /* draw_shader9 */
     v9x_d3d_vi_texture_level,           /* texture_level: DDI 9's chains */
-    v9x_d3d_vi_texture_write_cells      /* texture_write_cells: DXT tiles */
+    v9x_d3d_vi_texture_write_cells,     /* texture_write_cells: DXT tiles */
+    0,                                  /* volume_slice */
+    0,                                  /* cpu_access */
+    v9x_d3d_vi_draw_shader9_fetch,      /* draw_shader9_fetch */
+    v9x_d3d_vi_draw_shader9_vs,         /* draw_shader9_vs */
+    &v9x_d3d_vi_buffer_ops              /* buffers */
 };
 
 /* The Carrizo's: the Oland's functions under its own limits (docs\plans\

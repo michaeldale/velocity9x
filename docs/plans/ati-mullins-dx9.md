@@ -2,9 +2,10 @@
 
 Date: 2026-12-25
 
-Status: steps 1 to 3 done 2026-12-26 on the 9854
-([record](../decisions/2026-12-26-mullins-directx9.md)); step 4 next. The
-9850 has not run it.
+Status: done 2026-12-26 on the 9854: steps 1 to 3
+([record](../decisions/2026-12-26-mullins-directx9.md)) and step 4
+([record](../decisions/2026-12-26-mullins-hardware-vertices.md)). The 9850
+has not run it.
 
 Target: `1002:9854` in M-JJN1ZZ (remote help), and `1002:9850`, the
 A4-6210 of GitHub issue 86, which shares the row's code. Today the R3E
