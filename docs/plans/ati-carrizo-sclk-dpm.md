@@ -133,7 +133,9 @@ undocumented NB request. Records:
 [NB P-state](../decisions/2026-12-13-carrizo-nb-pstate.md),
 [NB P1](../decisions/2026-12-13-carrizo-nb-p1.md).
 4. **The other GCN APUs.** Mullins (R3E) and the Cezanne, each with its own
-   SMU, measured the same way before anything is claimed.
+   SMU, measured the same way before anything is claimed. Mullins read on
+   2026-12-26: already at 360 MHz, nothing to raise at its voltage
+   ([record](../decisions/2026-12-26-mullins-clock-pool-cache.md)).
 
 ## Decisions owed
 

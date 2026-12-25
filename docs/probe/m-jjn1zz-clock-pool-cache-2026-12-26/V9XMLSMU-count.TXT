@@ -1,0 +1,6 @@
+Build=ef8d1a9c-dirty
+Engine=C Caps=10803017
+PerfCntl=00000000 Select=00000000
+Cycles=71867427 High=0
+Ticks=238643 TicksPerSecond=1193180
+Done=1
