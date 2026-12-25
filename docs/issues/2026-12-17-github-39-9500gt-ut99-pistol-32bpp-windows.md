@@ -62,6 +62,35 @@ first run of the VBIOS parser on a real image. The memory is already at level
 3; HWiNFO's 370 was not what our decode reads. Core and shader are still 150
 and 575 MHz short, because the reclock knows one board's coefficients only.
 
+## 2026-12-25: Direct3D only, and a suspect
+
+The reporter answered on 2026-12-24, still on 1.8.0:
+
+- All four videos are Direct3D at the same settings. The pistol flickers in
+  Direct3D and not in OpenGL; on Windows 2000 with NVIDIA's driver both are
+  right.
+- `V9XENG.INI` says `Result=filled`, `Hr=0`, `Build=fbfe582b`, so the helper
+  brought the channel up at logon. The file does not say which depth that boot
+  used, so CPU copies at 32 bpp stay the first suspect for section 2, weaker
+  than before. `V9XGDI /accel /noinject` at 32 bpp is still the measurement.
+
+**Suspect for the pistol, by reading only:** `d3d_nv50.c` drops a whole
+triangle when any corner is past `V9X_D3D_NV50_GUARD` (16384 pixels), and
+these chips do not go through the core clipper that was fixed for the same
+kind of loss on 2026-12-23
+([record](2026-12-23-gen3-dx8-drops-triangles-past-the-limit.md)). A weapon
+held at the camera could produce such triangles. Not shown for UT99.
+
+Each drop is counted under reason 19, `M64Policy19` in a V9XTRACE snapshot,
+in 1.8.0 too. Above 0 after the flicker supports the suspect; 0 rules it out;
+another `M64PolicyNN` count would show refused draws. The counts run from the
+boot, so the run must start with a restart.
+
+The reporter was
+[asked for that report](https://github.com/michaeldale/velocity9x/issues/39#issuecomment-8035197233)
+on 2026-12-25. They are waiting for a stable mains supply, for this, the
+32 bpp test and remote help alike.
+
 ## Machines
 
 No Tesla card is online: Avon1's 9500 GT came out on 2026-12-02. Avon1 asked
