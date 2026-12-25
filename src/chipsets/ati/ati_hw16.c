@@ -386,8 +386,8 @@ static void v9x_ati_publish_diagnostics(const V9X_HW16_DEVICE *device,
     }
 }
 
-/* Only the Evergreen chips, the R6xx ones, the GCN 1 rows, the Carrizo,
- * the X600 and the Cezanne answer, each with what its row maps (128 MiB;
+/* Only the Evergreen chips, the R6xx ones, the GCN 1 rows, Mullins, the
+ * Carrizo, the X600 and the Cezanne answer, each with what its row maps (128 MiB;
  * the X600's 64 MiB BAR0 window, rv380_hw16.c; the Cezanne's carve-out up
  * to its TMR, cezanne_engine16.c): every other chip of the family keeps
  * the VBE's figure, which a zero leaves in place (enable16.c). */
@@ -422,6 +422,8 @@ static unsigned long v9x_ati_measure_video_memory(unsigned long mapped_bytes,
         device == &v9x_rv380_x600_device ||
         device == &v9x_soc15_cezanne_device ||
         device == &v9x_vi_carrizo_device ||
+        device == &v9x_cik_mullins_device ||
+        device == &v9x_cik_mullins_9850_device ||
         v9x_ati_si_row(device)) {
         return v9x_cedar_measure_video_memory(mapped_bytes, reported_bytes);
     }

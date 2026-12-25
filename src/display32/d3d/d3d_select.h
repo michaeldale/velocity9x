@@ -71,7 +71,7 @@
 #define V9X_D3D_SELECT_VI_GFX9   26ul
 /* The Carrizo (GFX8) on the GCN engine: its own limits, the Oland's
  * DirectX 9 set as each piece passes on the t630 (d3d_vi.c, docs\plans\
- * ati-carrizo-dx9-3dmark03.md). Mullins keeps V9X_D3D_SELECT_VI. */
+ * ati-carrizo-dx9-3dmark03.md). Mullins has V9X_D3D_SELECT_VI. */
 #define V9X_D3D_SELECT_VI_CARRIZO 27ul
 
 /*

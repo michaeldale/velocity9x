@@ -976,6 +976,13 @@ static void test_ati_heap_follows_the_mapping(void)
     v9x_test_active_device = &v9x_vi_carrizo_device;
     HCHECK("ati",
            v9x_hw16_ati.measure_video_memory(mapped, reported) == mapped);
+    /* Mullins, both ids: the 128 MiB mullins_hw16.c maps. */
+    v9x_test_active_device = &v9x_cik_mullins_device;
+    HCHECK("ati",
+           v9x_hw16_ati.measure_video_memory(mapped, reported) == mapped);
+    v9x_test_active_device = &v9x_cik_mullins_9850_device;
+    HCHECK("ati",
+           v9x_hw16_ati.measure_video_memory(mapped, reported) == mapped);
     v9x_test_active_device = 0;
 }
 

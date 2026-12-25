@@ -1055,6 +1055,7 @@ static void v9x_vi_cp_stream_init(struct v9x_vi_pm4 *stream)
     v9x_vi_pm4_init(stream, v9x_vi_cp_stream,
                     sizeof(v9x_vi_cp_stream) / sizeof(v9x_vi_cp_stream[0]));
     stream->gfx6 = v9x_vi_cp_chip->gfx6 ? 1ul : 0ul;
+    stream->gfx7 = v9x_vi_cp_chip->gcn2_shaders ? 1ul : 0ul;
     stream->gfx9 = v9x_vi_cp_soc15() ? 1ul : 0ul;
 }
 
@@ -1360,8 +1361,9 @@ static int v9x_vi_cp_upload_shaders(void)
     DWORD index;
 
     for (which = 0ul; which < V9X_VI_CP_SLOT_COUNT; ++which) {
-        /* The TL2 and wide VSs are SI's (two units and pixel shaders,
-         * the Oland's engine table alone). */
+        /* The TL2 and wide VSs, for two units and pixel shaders: SI's
+         * words on the Oland and on Mullins, whose MUBUF, EXP and other
+         * encodings here are the same (LLVM's gfx6_gfx7 tables). */
         if (which == V9X_VI_CP_SLOT_VS2 || which == V9X_VI_CP_SLOT_VS_WIDE ||
             which == V9X_VI_CP_SLOT_VS_WIDE9) {
             /* The Cezanne and the Carrizo: the same three in GFX9 MUBUF
@@ -1369,8 +1371,7 @@ static int v9x_vi_cp_upload_shaders(void)
              * GCN 3 encodes them alike: LLVM's gfx8_asm_mubuf.s gives
              * "buffer_load_dwordx4 v[5:8], v0, s[8:11], s3 idxen
              * offset:4095" as E05C2FFF 03020500, as gfx9_asm_mubuf.s
-             * does, and the rest of each program is GCN 3's words.
-             * Mullins (GCN 2) has no such words yet. */
+             * does, and the rest of each program is GCN 3's words. */
             if (v9x_vi_cp_soc15() ||
                 (!v9x_vi_cp_chip->gfx6 && !v9x_vi_cp_chip->gcn2_shaders)) {
                 if ((which == V9X_VI_CP_SLOT_VS2 &&
@@ -1389,9 +1390,6 @@ static int v9x_vi_cp_upload_shaders(void)
                 for (index = 0ul; index < count; ++index) {
                     slot[index] = words[index];
                 }
-                continue;
-            }
-            if (!v9x_vi_cp_chip->gfx6) {
                 continue;
             }
             if (which == V9X_VI_CP_SLOT_VS2 &&

@@ -75,7 +75,11 @@ static const DWORD v9x_d3d_vi_ps_slot[V9X_D3D_VI_PS_COUNT] = {
  * that band: V9XD32's T10 and three 3DMark 2000 runs drew with it on
  * M-XP7053 (boots 31 and 33). It was tried for 3DMark's lines along
  * triangle edges and did not change them; those were the sampler's level
- * of detail outside whole-quad mode (vi_shader.c). */
+ * of detail outside whole-quad mode (vi_shader.c).
+ *
+ * Mullins alone draws with this table. The two stages and the DirectX 9
+ * features are the Carrizo's and the Oland's, given together on what
+ * those two measured (docs\plans\ati-mullins-dx9.md). */
 static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_limits = {
     16ul,           /* target_bits_per_pixel */
     32752ul,        /* target_pitch_max */
@@ -95,18 +99,23 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_limits = {
     65504ul,        /* target_pitch_max_xrgb8888 */
     24ul,           /* depth32_bits: Z_24 in the low 24 bits */
     0ul,            /* centre_in_engine */
-    1ul,            /* texture_stages */
+    2ul,            /* texture_stages: the TL2 VS in SI's words */
     1ul,            /* guard_band_ddi6 */
-    0ul,            /* dxt_textures */
+    /* dxt_textures: BC1-3 through V9X_VI_TILE_BC; GB_TILE_MODE13 is
+     * 00400008h in Mullins' table, ARRAY_1D_TILED_THIN1 with thin
+     * micro-tiling, as the Carrizo's (cik_gpu_init_tables.c) */
+    1ul,
     0ul,            /* modulate2x */
     0ul,            /* bump_luminance */
     V9X_D3D_VI_CHUNK_TRIANGLES, /* batch_triangles: the CP's chunk */
-    0ul,            /* indexed_pool_vertices */
-    0ul,            /* indexed_two_units */
-    0ul,            /* stencil_bits */
-    0ul,            /* dx9_features */
-    0ul,            /* alpha_targets */
-    0ul,            /* luminance16 */
+    8192ul,         /* indexed_pool_vertices: v9x_d3d_vi_draw_indexed's */
+    1ul,            /* indexed_two_units */
+    8ul,            /* stencil_bits: D24S8's plane, as the Carrizo's */
+    V9X_D3D_DX9_BLEND | V9X_D3D_DX9_BIAS | V9X_D3D_DX9_SAMPLER |
+        V9X_D3D_DX9_SIZE | V9X_D3D_DX9_STENCIL | V9X_D3D_DX9_VOLUME |
+        V9X_D3D_DX9_POINT | V9X_D3D_DX9_PS30,
+    1ul,            /* alpha_targets */
+    1ul,            /* luminance16 */
     0ul,            /* depth32_shift */
     /* color_input: the built PS's V9X_VI_PS_INPUT, measured on the
      * Cezanne (V9XD9 TexAlpha9Decal, boot 227) and the same map and
@@ -181,10 +190,8 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_carrizo_limits = {
 /*
  * The Oland's: the same, with two texture stages in one pass, the
  * two-unit PS and si_shader.h's TL2 VS (step 4 of docs\plans\
- * ati-gcn-ps11.md). Mullins keeps one until its machine runs the step's
- * gate: the TL2 VS has no GCN 2 words. The core's two-stage conditions
- * hold for all three: clip_in_core 0, and no pixel-centre move to make
- * (pixel_centre_half 0).
+ * ati-gcn-ps11.md). The core's two-stage conditions hold for all three:
+ * clip_in_core 0, and no pixel-centre move to make (pixel_centre_half 0).
  */
 static const V9X_D3D_ENGINE_LIMITS v9x_d3d_vi_oland_limits = {
     16ul,           /* target_bits_per_pixel */
@@ -605,26 +612,50 @@ static int v9x_d3d_vi_gfx8(void)
                0ul;
 }
 
-/* A V# draw names it (vertex_resource, vi_3d.h) on GFX8 and GFX9; GFX6
+/* Mullins (GFX7): GFX8's registers and packets, and GCN 2's shader words,
+ * which are SI's for everything but FLAT (cik_shader.h). */
+static int v9x_d3d_vi_gfx7(void)
+{
+    return (v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_VI_MULLINS) !=
+           0ul;
+}
+
+/* Built GCN 3 words into the chip's: SI's on the Oland, GCN 2's on
+ * Mullins, left as built elsewhere. Nonzero on success; on a refusal the
+ * words must not be used. */
+static int v9x_d3d_vi_chip_words(v9x_u32 *words, v9x_u32 count)
+{
+    if (v9x_d3d_vi_gfx6()) {
+        return v9x_si_shader_from_vi(words, count, 0) == V9X_STATUS_OK;
+    }
+    if (v9x_d3d_vi_gfx7()) {
+        return v9x_cik_shader_from_vi(words, count, 0) == V9X_STATUS_OK;
+    }
+    return 1;
+}
+
+/* A V# draw names it (vertex_resource, vi_3d.h) on GFX7, 8 and 9; GFX6
  * reads through one always. */
 static v9x_u32 v9x_d3d_vi_vertex_resource(void)
 {
-    return v9x_d3d_vi_gfx8() || v9x_d3d_vi_gfx9() ? 1ul : 0ul;
+    return v9x_d3d_vi_gfx6() ? 0ul : 1ul;
 }
 
 /* The vertex shaders that read through a V# (si_shader.h: TL2, wide,
- * wide9) exist for this chip: SI's words on the Oland, GFX9's on the
- * Cezanne and the Carrizo, which runs them as GCN 3's (vi_cp.c). Two
- * units and pixel shaders need them. */
+ * wide9) exist for this chip: SI's words on the Oland and Mullins, GFX9's
+ * on the Cezanne and the Carrizo, which runs them as GCN 3's (vi_cp.c).
+ * Two units and pixel shaders need them. */
 static int v9x_d3d_vi_mubuf(void)
 {
-    return v9x_d3d_vi_gfx6() || v9x_d3d_vi_gfx8() || v9x_d3d_vi_gfx9();
+    return v9x_d3d_vi_gfx6() || v9x_d3d_vi_gfx7() || v9x_d3d_vi_gfx8() ||
+           v9x_d3d_vi_gfx9();
 }
 
 static void v9x_d3d_vi_stream_init(struct v9x_vi_pm4 *stream)
 {
     v9x_vi_pm4_init(stream, v9x_d3d_vi_stream, V9X_D3D_VI_STREAM_DWORDS);
     stream->gfx6 = v9x_d3d_vi_gfx6() ? 1ul : 0ul;
+    stream->gfx7 = v9x_d3d_vi_gfx7() ? 1ul : 0ul;
     stream->gfx9 = v9x_d3d_vi_gfx9() ? 1ul : 0ul;
     /* Every stream built here goes to v9x_vi_cp_submit_open, or is
      * dropped: register writes the GPU already holds are left out. */
@@ -1224,18 +1255,9 @@ static int v9x_d3d_vi_prepare(const V9X_R3D_DRAW *draw,
     if (ps == V9X_D3D_VI_PS_BUILT) {
         p->ps_dwords = v9x_vi_shader_d3d_ps_built(&built,
                                                   v9x_d3d_vi_built_ps);
-        /* Mullins runs GCN 2: the built shader is rewritten in place, and
-         * one the translation refuses goes to the software path. */
-        if ((v9x_hal->engine.engine_caps &
-             V9X_DD_ENGINE_CAP_VI_MULLINS) != 0ul &&
-            v9x_cik_shader_from_vi(v9x_d3d_vi_built_ps, p->ps_dwords, 0) !=
-                V9X_STATUS_OK) {
-            return 0;
-        }
-        /* Oland runs GCN 1: the same, with FLAT refused. */
-        if (v9x_d3d_vi_gfx6() &&
-            v9x_si_shader_from_vi(v9x_d3d_vi_built_ps, p->ps_dwords, 0) !=
-                V9X_STATUS_OK) {
+        /* GCN 1 and 2: the built shader is rewritten in place, and one
+         * the translation refuses goes to the software path. */
+        if (!v9x_d3d_vi_chip_words(v9x_d3d_vi_built_ps, p->ps_dwords)) {
             return 0;
         }
     } else {
@@ -1644,9 +1666,8 @@ static int v9x_d3d_vi_draw(const V9X_R3D_DRAW *draw,
 
 /*
  * A whole indexed list or strip (d3d_internal.h, draw_indexed), on the
- * Oland, the Carrizo and the Cezanne, whose two-unit vertex shaders read
- * through a V# (the index type by INDEX_TYPE on GFX6-8, by VGT_INDEX_TYPE
- * on the Cezanne, vi_3d.c); Mullins' GCN 2 has no such shader words yet.
+ * chips whose two-unit vertex shaders read through a V# (the index type
+ * by INDEX_TYPE on GFX6-8, by VGT_INDEX_TYPE on the Cezanne, vi_3d.c).
  * The pool's vertices
  * into the arena once, the indices of the
  * triangles the list path would draw - a strip's odd triangles swapped
@@ -1679,8 +1700,7 @@ static int v9x_d3d_vi_draw_indexed(const V9X_R3D_DRAW *draw,
     DWORD i;
 
     if (draw == 0 || pool == 0 || indices == 0 || !v9x_d3d_vi_ready() ||
-        !(v9x_d3d_vi_gfx6() || v9x_d3d_vi_gfx8() || v9x_d3d_vi_gfx9()) ||
-        vertex_count == 0ul ||
+        !v9x_d3d_vi_mubuf() || vertex_count == 0ul ||
         vertex_count > V9X_D3D_VI_INDEXED_VERTICES || index_count < 3ul ||
         (strip ? index_count - 2ul : index_count / 3ul) * 3ul >
             V9X_D3D_VI_INDEXED_INDICES) {
@@ -1858,14 +1878,13 @@ static V9X_D3D_VI_PS_ENTRY *v9x_d3d_vi_ps_entry(const V9X_R3D_SHADER *shader,
     desc.fog = fog;
     desc.alpha_test = alpha_test;
     desc.alpha_func = alpha_func;
-    /* SI's words on the Oland; GFX9 runs the GCN 3 words as built (docs\
-     * decisions\2026-12-19-gfx9-shader-words.md). Rewritten for SI on
-     * the Cezanne they hung its CP (2026-12-19, boot 219). */
+    /* SI's or GCN 2's words where the chip needs them; GFX9 runs the
+     * GCN 3 words as built (docs\decisions\2026-12-19-gfx9-shader-
+     * words.md). Rewritten for SI on the Cezanne they hung its CP
+     * (2026-12-19, boot 219). */
     if (v9x_vi_ps11_build(entry->code, V9X_D3D_VI_PS_CODE_MAX,
                           shader->program, &desc, &info) != V9X_STATUS_OK ||
-        (v9x_d3d_vi_gfx6() &&
-         v9x_si_shader_from_vi(entry->code, info.words, 0) !=
-             V9X_STATUS_OK)) {
+        !v9x_d3d_vi_chip_words(entry->code, info.words)) {
         return 0;
     }
     entry->program = shader->program;
@@ -2213,11 +2232,9 @@ static V9X_D3D_VI_PS9_ENTRY *v9x_d3d_vi_ps9_entry(
                                    V9X_VI_PS20_WORDS_MAX, shader->program,
                                    &desc, &info);
     }
-    /* SI's words on the Oland only, as the 1.x entry's. */
+    /* The chip's words, as the 1.x entry's. */
     if (status != V9X_STATUS_OK ||
-        (v9x_d3d_vi_gfx6() &&
-         v9x_si_shader_from_vi((v9x_u32 *)entry->at, info.words, 0) !=
-             V9X_STATUS_OK)) {
+        !v9x_d3d_vi_chip_words((v9x_u32 *)entry->at, info.words)) {
         return 0;
     }
     entry->program = shader->program;
@@ -4604,7 +4621,10 @@ static int v9x_d3d_vi_texture_level(const V9X_DD_SURFACE_LCL *surface,
     return 1;
 }
 
-/* Positional: V9X_D3D_ENGINE_OPS is append-only (d3d_internal.h). */
+/* Mullins': the Oland's functions without the hardware vertex draws and
+ * the resident buffers, which it has not run (docs\plans\
+ * ati-mullins-dx9.md); DirectX 9 vertices are processed by the CPU.
+ * Positional: V9X_D3D_ENGINE_OPS is append-only (d3d_internal.h). */
 const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi = {
     &v9x_d3d_vi_limits,
     v9x_d3d_vi_texture_format,
@@ -4615,11 +4635,17 @@ const V9X_D3D_ENGINE_OPS v9x_d3d_engine_vi = {
     v9x_d3d_vi_destroy_surface,
     v9x_d3d_vi_draw,
     v9x_d3d_vi_accepts,
-    0,                                  /* draw_indexed */
+    v9x_d3d_vi_draw_indexed,            /* draw_indexed */
     0,                                  /* draw_tnl */
     0,                                  /* tnl_available */
     v9x_d3d_vi_lock_surface,
-    v9x_d3d_vi_unlock_surface
+    v9x_d3d_vi_unlock_surface,
+    v9x_d3d_vi_draw_shader,             /* draw_shader */
+    0,                                  /* surface_written */
+    1ul,                                /* ddi9 */
+    v9x_d3d_vi_draw_shader9,            /* draw_shader9 */
+    v9x_d3d_vi_texture_level,           /* texture_level: DDI 9's chains */
+    v9x_d3d_vi_texture_write_cells      /* texture_write_cells: DXT tiles */
 };
 
 /* The Carrizo's: the Oland's functions under its own limits (docs\plans\

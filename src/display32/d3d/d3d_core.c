@@ -17066,6 +17066,50 @@ static long v9x_d3d_to_long(double value);
     "pop eax" \
     parm [8087] value [eax] modify exact [eax];
 
+/*
+ * A clear refused, counted and named in V9XD7.LOG: where (1 the arguments,
+ * 2 the engine's depth, stencil or colour fill, 3 the engine would not
+ * drain, 4 the CPU clear), the flags and the first rectangle, then the
+ * target's and the depth surface's sizes. The counter alone cannot say
+ * whether a rectangle did not fit its surface or the engine gave no room.
+ * The first V9X_D3D_CLEAR2_LOG_MAX of a boot are written, outside the shared
+ * allowance, which a benchmark spends before its later tests.
+ */
+#define V9X_D3D_CLEAR2_LOG_MAX 32ul
+static DWORD v9x_d3d_clear2_logged;
+
+static void v9x_d3d_clear2_note_refused(DWORD where,
+                                        const V9X_D3D_CONTEXT *context,
+                                        const V9X_D3DHAL_CLEAR2DATA *data)
+{
+    DWORD corner = 0ul;
+    DWORD size = 0ul;
+    DWORD depth_size = 0ul;
+
+    ++v9x_hal->d3d_diagnostics.dp2_clear2_refused;
+    if (v9x_d3d_clear2_logged >= V9X_D3D_CLEAR2_LOG_MAX) {
+        return;
+    }
+    ++v9x_d3d_clear2_logged;
+    if (where != 1ul && data->dwNumRects != 0ul) {
+        corner = ((DWORD)data->lpRects[0].x2 << 16) |
+                 ((DWORD)data->lpRects[0].y2 & 0xfffful);
+    }
+    if (context != 0) {
+        size = ((DWORD)context->width << 16) |
+               ((DWORD)context->height & 0xfffful);
+        if (context->zbuffer != 0 && context->zbuffer->lpGbl != 0) {
+            depth_size = ((DWORD)context->zbuffer->lpGbl->wWidth << 16) |
+                         (DWORD)context->zbuffer->lpGbl->wHeight;
+        }
+    }
+    v9x_d3d_ddi7_log_always("clear2-refused", where, data->dwFlags,
+                            data->dwNumRects, corner);
+    v9x_d3d_ddi7_log_always("clear2-refused-size", size, depth_size,
+                            context != 0 ? context->depth_offset : 0ul,
+                            context != 0 ? context->target_offset : 0ul);
+}
+
 DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
 {
     V9X_FPU_AREA fpu;
@@ -17093,7 +17137,7 @@ DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
           IsBadReadPtr(data->lpRects,
                        data->dwNumRects * sizeof(V9X_D3DRECT))))) {
         if (v9x_hal != 0) {
-            ++v9x_hal->d3d_diagnostics.dp2_clear2_refused;
+            v9x_d3d_clear2_note_refused(1ul, 0, data);
         }
         data->ddrval = 0x80070057ul;
         v9x_fpu_restore(&fpu);
@@ -17261,7 +17305,7 @@ DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
     }
     if (!clear.clear_color && !clear.clear_depth) {
         if (!ok) {
-            ++v9x_hal->d3d_diagnostics.dp2_clear2_refused;
+            v9x_d3d_clear2_note_refused(2ul, context, data);
         }
         data->ddrval = ok ? V9X_DD_OK : 0x80070057ul;
         v9x_fpu_restore(&fpu);
@@ -17280,7 +17324,7 @@ DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
         }
     }
     if (drained != V9X_RENDER_DRAIN_DONE) {
-        ++v9x_hal->d3d_diagnostics.dp2_clear2_refused;
+        v9x_d3d_clear2_note_refused(3ul, context, data);
         data->ddrval = 0x80070057ul;
         v9x_fpu_restore(&fpu);
         return V9X_DDHAL_DRIVER_HANDLED;
@@ -17319,7 +17363,7 @@ DWORD __stdcall V9xD3dClear2(V9X_D3DHAL_CLEAR2DATA *data)
         }
     }
     if (!ok) {
-        ++v9x_hal->d3d_diagnostics.dp2_clear2_refused;
+        v9x_d3d_clear2_note_refused(4ul, context, data);
     }
     data->ddrval = ok ? V9X_DD_OK : 0x80070057ul;
     v9x_fpu_restore(&fpu);

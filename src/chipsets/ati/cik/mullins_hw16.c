@@ -48,6 +48,16 @@ extern unsigned short __far __pascal V9xMiniViMap(
 /* V9X_VI_RING_WINDOW_BYTES in vi_sdma.h: the window SDMA's ring and the
  * graphics CP's ring, shaders and vertex arena share. */
 #define V9X_MULLINS_RING_WINDOW_BYTES 0x00400000ul
+/*
+ * The heap: 128 MiB of the 256 MiB carve-out from BAR0's start, as the
+ * Carrizo's first DirectX 9 heap (docs\decisions\
+ * 2026-12-20-carrizo-128-mib-heap.md). It ends below the ring window at
+ * BAR0 + 240 MiB and inside the write-combined BAR. The family's 16 MiB
+ * ran out in 3DMark2001 SE at 800x600 (GitHub 86). A refused mapping is
+ * halved by enable16.c and the heap follows it. No resident buffer span
+ * (the Carrizo's 192 MiB): this chip has no hardware vertex draws yet.
+ */
+#define V9X_MULLINS_MAP_BYTES 0x08000000ul
 
 /* How far the engine hook got, and the BARs it read, for
  * v9x_mullins_publish_diagnostics, as Carrizo's row records them. */
@@ -107,9 +117,10 @@ static void v9x_mullins_fill_engine(unsigned long framebuffer_linear_base,
     /* Direct3D through the GFX7 CP, which engines\vi_cp.c brings up with
      * Mullins' microcode, gpu_init and start of stream and GCN 2 shaders
      * (docs\decisions\2026-11-08-mullins-first-3d-draws.md): only when
-     * the mini-VDD mapped the whole window, as on Carrizo. */
+     * the mini-VDD mapped the whole window, as on Carrizo. DDI 8 for the
+     * pixel shaders the HAL builds (docs\plans\ati-mullins-dx9.md). */
     if (bytes >= V9X_MULLINS_RING_WINDOW_BYTES) {
-        *engine_caps |= V9X_DD_ENGINE_CAP_D3D;
+        *engine_caps |= V9X_DD_ENGINE_CAP_D3D | V9X_DD_ENGINE_CAP_D3D_DDI8;
     }
     (void)v9x_ati_write_combine_window_leaf(ring, bytes);
     *ring_linear_base = ring;
@@ -164,11 +175,11 @@ const V9X_HW16_DEVICE v9x_cik_mullins_device = {
     v9x_mullins_fill_engine,
     0u,                     /* framebuffer_bar: BAR0 */
     0u,                     /* packed_pitch */
-    0ul,                    /* map_bytes: the family's 16 MiB */
+    V9X_MULLINS_MAP_BYTES,
     0,                      /* engine_reserve_offset */
     /* Write-combined as Carrizo's row is (5dfe395c): the same eng_vi.c and
      * vi_cp.c drain the write-combining buffers before every SDMA and CP
-     * kick, and the 16 MiB mapping lies inside BAR0, whose SDMA and CP
+     * kick, and the mapping lies inside BAR0, whose SDMA and CP
      * windows at 240 and 248 MiB are mapped apart from it. Uncached, the
      * frame buffer took writes at 31.7 MB/s on M-JJN1ZZ, and with the
      * screen shadow every GDI call ran at about 30 MB/s
@@ -199,7 +210,7 @@ const V9X_HW16_DEVICE v9x_cik_mullins_9850_device = {
     v9x_mullins_fill_engine,
     0u,                     /* framebuffer_bar: BAR0 */
     0u,                     /* packed_pitch */
-    0ul,                    /* map_bytes: the family's 16 MiB */
+    V9X_MULLINS_MAP_BYTES,
     0,                      /* engine_reserve_offset */
     V9X_HW16_WC_BAR256,     /* as the 9854's */
     v9x_ati_write_combine,  /* write_combine_fallback: PAT (ati_hw16.c) */

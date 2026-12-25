@@ -23,6 +23,16 @@ build identifier so exact guest-tested binaries remain traceable.
   GPU. Found and checked on the R7 250, on a rock in 3DMark03; not run on
   the other two. Vertex fog is held the same way
   ([issue](docs/issues/2026-12-24-gcn-hwvp-colour-not-clamped.md)).
+- **`ati` package, Radeon R3E and R3 (`1002:9854`, `1002:9850`): DirectX 9
+  with pixel shaders up to 3.0.** Also two textures in one pass, compressed
+  textures, stencil, cube and volume textures, and 128 MiB of video memory
+  instead of 16. The CPU still processes the vertices. Run on the 9854,
+  where 3DMark 2001 SE and 3DMark03 complete; not yet on the 9850
+  ([record](docs/decisions/2026-12-26-mullins-directx9.md)).
+- **`ati` package, Radeon R3E and R3: the drawing engine starts at every
+  mode change.** Now and then it did not, and the first frame of a game
+  could keep the old depth buffer, after a pause
+  ([record](docs/decisions/2026-12-26-mullins-directx9.md)).
 - **`nvidia` package: GeForce 9800 GT (`10DE:0605`, `0601`, `0614`,
   `0414`) recognised.** It takes the 9500 GT's path, without page flips
   until the card's video BIOS has been read, and stays at its start-up

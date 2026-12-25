@@ -61,6 +61,9 @@
 
 /* CANBLT's non-blocking poll. */
 #define V9X_VI_QUICK_READS 16ul
+/* Status reads that make Linux's 50 us either side of a soft reset, as
+ * vi_cp.c's delay: a register read is well under 1 us here. */
+#define V9X_VI_RESET_READS 2000ul
 
 /* BAR0 is 256 MiB aligned: a physical address's offset into it. */
 #define V9X_VI_BAR0_OFFSET_MASK 0x0ffffffful
@@ -299,6 +302,32 @@ static void v9x_vi_si_start(void)
     v9x_vi_write32(V9X_SI_DMA_RB_CNTL, rb_cntl | V9X_SI_DMA_RB_ENABLE);
 }
 
+/*
+ * Mullins: SDMA0 through SRBM's soft reset, as radeon's cik_sdma_gfx_stop
+ * does on every stop and amdgpu's cik_sdma_resume before a restart. The
+ * engine is still running from the mode before when a new mode starts it,
+ * and halting it is not enough: after some mode sets it came back out of
+ * the halt with the ring on and work in it and never fetched (RPTR 0, no
+ * fence), 21 starts in one 3DMark 2001 SE run on M-JJN1ZZ. The start timed
+ * out, and the call that needed the engine, often a device's first clear,
+ * was refused (docs\decisions\2026-12-26-mullins-directx9.md).
+ */
+static void v9x_vi_soft_reset(void)
+{
+    DWORD value;
+    DWORD reads;
+
+    value = v9x_vi_read32(V9X_VI_SRBM_SOFT_RESET) | V9X_VI_SOFT_RESET_SDMA0;
+    v9x_vi_write32(V9X_VI_SRBM_SOFT_RESET, value);
+    for (reads = V9X_VI_RESET_READS; reads != 0ul; --reads) {
+        (void)v9x_vi_read32(V9X_VI_SRBM_STATUS2);
+    }
+    v9x_vi_write32(V9X_VI_SRBM_SOFT_RESET, value & ~V9X_VI_SOFT_RESET_SDMA0);
+    for (reads = V9X_VI_RESET_READS; reads != 0ul; --reads) {
+        (void)v9x_vi_read32(V9X_VI_SRBM_STATUS2);
+    }
+}
+
 /* sdma_v3_0_start for SDMA0 with the microcode loaded directly: the golden
  * settings, the image through SDMA0_UCODE_DATA, then gfx_resume's ring
  * registers and the unhalt. TILING_CONFIG is GB_ADDR_CONFIG & 70h, and
@@ -312,6 +341,10 @@ static void v9x_vi_start(void)
     mullins = (v9x_hal->engine.engine_caps &
                V9X_DD_ENGINE_CAP_VI_MULLINS) != 0ul;
     v9x_vi_halt();
+    if (mullins) {
+        v9x_vi_soft_reset();
+        v9x_vi_halt();
+    }
     v9x_vi_modify32(V9X_VI_SDMA0_CNTL, V9X_VI_AUTO_CTXSW, 0ul);
 
     /* Mullins: cik_sdma_start's settings and image; the registers are
@@ -376,6 +409,9 @@ static void v9x_vi_start(void)
     v9x_vi_modify32(V9X_VI_SDMA0_F32_CNTL, V9X_VI_F32_HALT, 0ul);
 }
 
+static void v9x_vi_write_record(void);
+static int v9x_vi_start_recorded;
+
 /*
  * Once per mode: the window must be this chip's, the engine started, and
  * a fence run through the ring. Any refusal leaves the engine unclaimed
@@ -431,6 +467,12 @@ static int v9x_vi_validate(void)
     }
 
     if (!v9x_vi_submit(0, 0ul) || !v9x_vi_poll_idle(V9X_VI_WAIT_SPINS)) {
+        /* The next call starts it again, so the first failure of a boot is
+         * the only one written: the record is the whole ring. */
+        if (!v9x_vi_start_recorded) {
+            v9x_vi_start_recorded = 1;
+            v9x_vi_write_record();
+        }
         v9x_vi_halt();
         return 0;
     }

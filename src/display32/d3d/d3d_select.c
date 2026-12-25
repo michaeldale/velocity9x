@@ -104,8 +104,8 @@ v9x_u32 v9x_d3d_select_engine(int valid, v9x_u32 engine_type,
         if ((engine_caps & V9X_DD_ENGINE_CAP_VI_OLAND) != 0ul) {
             return V9X_D3D_SELECT_VI_OLAND;
         }
-        /* Mullins (GCN 2) keeps the plain device: the vertex shaders
-         * that read through a V# have no GCN 2 words yet. */
+        /* Mullins (GCN 2): the Oland's DirectX 9 set without hardware
+         * vertex processing (d3d_vi.c). */
         if ((engine_caps & V9X_DD_ENGINE_CAP_VI_MULLINS) != 0ul) {
             return V9X_D3D_SELECT_VI;
         }

@@ -463,6 +463,7 @@ void v9x_vi_pm4_init(struct v9x_vi_pm4 *stream, v9x_u32 *dwords,
     stream->overflow = 0ul;
     stream->gfx6 = 0ul;
     stream->gfx9 = 0ul;
+    stream->gfx7 = 0ul;
     stream->shadow = 0;
 }
 
@@ -2010,7 +2011,7 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
         values[2] = draw->vertex_count * V9X_VI_TL_VERTEX_BYTES;
         values[3] = VI_GFX6_TL_RESOURCE_WORD3;
         /* A strided V# for an IDXEN VS (si_shader.h's wide VS): STRIDE at
-         * word 1 29:16, NUM_RECORDS then in vertices on GFX6 and GFX9.
+         * word 1 29:16, NUM_RECORDS then in vertices on GFX6, 7 and 9.
          * GFX8's VMEM loads count it in bytes unless SWIZZLE_ENABLE is
          * set, whatever the STRIDE (radeonsi si_make_buffer_descriptor);
          * in vertices, every record but the first read 0 there (V9XD32
@@ -2018,7 +2019,7 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
         if (draw->vertex_stride != 0ul) {
             values[1] |= draw->vertex_stride << 16;
             values[2] = draw->vertex_count;
-            if (!stream->gfx6 && !stream->gfx9) {
+            if (!stream->gfx6 && !stream->gfx7 && !stream->gfx9) {
                 values[2] *= draw->vertex_stride;
             }
         }
@@ -2028,7 +2029,7 @@ v9x_status v9x_vi_3d_tl_draw(struct v9x_vi_pm4 *stream,
         values[5] = (draw->vertex1_high & VI_GFX6_RESOURCE_HIGH_MASK) |
                     (draw->vertex1_stride << 16);
         values[6] = draw->vertex_count;
-        if (!stream->gfx6 && !stream->gfx9) {
+        if (!stream->gfx6 && !stream->gfx7 && !stream->gfx9) {
             values[6] *= draw->vertex1_stride;
         }
         values[7] = VI_GFX6_TL_RESOURCE_WORD3;
