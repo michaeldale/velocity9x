@@ -64,6 +64,7 @@ function Get-V9xHostSourceNames {
         'src\common\texfmt.c',
         'src\common\vbe_crtc.c',
         'src\common\donewait.c',
+        'src\common\stallwait.c',
         'src\common\drawnote.c',
         'src\common\trace_fold.c',
         # When an appended diagnostic log rolls over to .OLD.
@@ -578,6 +579,7 @@ function Get-V9xHostSourceNames {
         'tests\host\test_cif_state.c',
         'tests\host\test_cif_texture.c',
         'tests\host\test_donewait.c',
+        'tests\host\test_stallwait.c',
         'tests\host\test_drawnote.c',
         'tests\host\test_trace_fold.c',
         'tests\host\test_diag_log.c',

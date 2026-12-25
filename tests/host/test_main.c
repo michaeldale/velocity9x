@@ -318,6 +318,7 @@ unsigned int v9x_run_d3d_mga_map_tests(void);
 /* tests\host\test_donewait.c: whether the idle wait keeps spinning for a
  * 3D-done bit the part may not have, same convention. */
 unsigned int v9x_run_donewait_tests(void);
+unsigned int v9x_run_stallwait_tests(void);
 /* tests\host\test_drawnote.c: whether the present trace records a draw,
  * which turns on a submission having happened rather than on the backend's
  * return value. */
@@ -1805,6 +1806,7 @@ int main(int argc, char **argv)
     failures += v9x_run_d3d_hsw_map_tests();
     failures += v9x_run_d3d_mga_map_tests();
     failures += v9x_run_donewait_tests();
+    failures += v9x_run_stallwait_tests();
     failures += v9x_run_drawnote_tests();
     failures += v9x_run_trace_fold_tests();
     failures += v9x_run_diag_log_tests();

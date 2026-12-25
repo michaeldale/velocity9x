@@ -44,6 +44,7 @@
  */
 #include "ddhal_internal.h"
 #include "velocity9x/diagpaths.h"
+#include "velocity9x/stallwait.h"
 #include "velocity9x/eg_dma.h"
 #include "velocity9x/vi_sdma.h"
 #include "velocity9x/sdma41.h"
@@ -2598,20 +2599,22 @@ int v9x_soc15_cp_addresses(DWORD *high, DWORD *window_low, DWORD *heap_low)
  */
 int v9x_soc15_cp_put(const v9x_u32 *dwords, DWORD count)
 {
-    DWORD spins;
+    struct v9x_stall_wait stall;
+    DWORD pending;
     DWORD index;
 
     if (!v9x_s15_cp_running || dwords == 0 || count == 0ul ||
         count >= V9X_GFX9_CP_RING_DWORDS / 2ul) {
         return 0;
     }
-    for (spins = 0ul; spins < V9X_S15_WAIT_SPINS; ++spins) {
-        if (V9X_GFX9_CP_RING_DWORDS - 1ul - v9x_s15_cp_pending() >= count) {
-            break;
+    /* A CP that still makes room is waited for (stallwait.h). */
+    pending = v9x_s15_cp_pending();
+    v9x_stall_wait_begin(&stall, pending, V9X_S15_WAIT_SPINS);
+    while (V9X_GFX9_CP_RING_DWORDS - 1ul - pending < count) {
+        if (!v9x_stall_wait_go_on(&stall, pending)) {
+            return 0;
         }
-    }
-    if (spins == V9X_S15_WAIT_SPINS) {
-        return 0;
+        pending = v9x_s15_cp_pending();
     }
     v9x_wc_drain();
     for (index = 0ul; index < count; ++index) {

@@ -33,6 +33,7 @@
  */
 #include "ddhal_internal.h"
 #include "velocity9x/diagpaths.h"
+#include "velocity9x/stallwait.h"
 #include "velocity9x/vi_3d.h"
 #include "velocity9x/vi_gfx_microcode.h"
 #include "velocity9x/vi_gpu_init.h"
@@ -81,7 +82,9 @@
     (V9X_VI_CP_VERTEX_BYTES / V9X_VI_CP_VERTEX_PARTS)
 
 /* Bounded waits, as eng_vi.c's: the probe's fences landed within a few
- * dozen polls. */
+ * dozen polls. The waits for the CP's fence and for ring space spend it on
+ * reads that see no movement (stallwait.h): a full ring of long draws takes
+ * the R3E longer than this in all. */
 #define V9X_VI_CP_SPINS       0x00200000ul
 #define V9X_VI_CP_QUICK_READS 16ul
 /* SRBM_STATUS reads standing in for Linux's udelay(50): an uncached read
@@ -975,7 +978,9 @@ static int v9x_vi_cp_put(const v9x_u32 *dwords, DWORD count)
 {
     volatile DWORD *ring = v9x_vi_cp_window(V9X_VI_CP_WINDOW_RING);
     DWORD needed = count;
+    DWORD pending;
     DWORD spins;
+    struct v9x_stall_wait stall;
     DWORD index;
 
     if (count == 0ul || count >= V9X_VI_CP_RING_DWORDS / 2ul ||
@@ -1001,13 +1006,14 @@ static int v9x_vi_cp_put(const v9x_u32 *dwords, DWORD count)
     if (v9x_vi_cp_wptr + count > V9X_VI_CP_RING_DWORDS) {
         needed += V9X_VI_CP_RING_DWORDS - v9x_vi_cp_wptr;
     }
-    for (spins = 0ul; spins < V9X_VI_CP_SPINS; ++spins) {
-        if (V9X_VI_CP_RING_DWORDS - 1ul - v9x_vi_cp_pending() >= needed) {
-            break;
+    pending = v9x_vi_cp_pending();
+    v9x_stall_wait_begin(&stall, pending, V9X_VI_CP_SPINS);
+    for (spins = 0ul; V9X_VI_CP_RING_DWORDS - 1ul - pending < needed;
+         ++spins) {
+        if (!v9x_stall_wait_go_on(&stall, pending)) {
+            return 0;
         }
-    }
-    if (spins == V9X_VI_CP_SPINS) {
-        return 0;
+        pending = v9x_vi_cp_pending();
     }
     if (spins >= V9X_VI_CP_SLOW_SPINS && !v9x_vi_cp_slow_written) {
         v9x_vi_cp_slow_written = 1;
@@ -1038,6 +1044,24 @@ static int v9x_vi_cp_poll_fence(DWORD reads)
         }
     }
     return 0;
+}
+
+/* The CP waited for until it passes fence. Zero once the fence dword has
+ * stood still for V9X_VI_CP_SPINS reads: a CP that still writes fences is
+ * working, however long all of it takes. */
+static int v9x_vi_cp_outwait_fence(DWORD fence)
+{
+    struct v9x_stall_wait stall;
+    DWORD seen = v9x_vi_cp_fence_dword();
+
+    v9x_stall_wait_begin(&stall, seen, V9X_VI_CP_SPINS);
+    while ((long)(seen - fence) < 0l) {
+        if (!v9x_stall_wait_go_on(&stall, seen)) {
+            return 0;
+        }
+        seen = v9x_vi_cp_fence_dword();
+    }
+    return 1;
 }
 
 /* SCRATCH_REG0's byte offset: a uconfig register on CI and VI, a config
@@ -1817,8 +1841,8 @@ int v9x_vi_cp_drain(int wait)
     if (!v9x_vi_cp_close()) {
         return 0;
     }
-    if (!v9x_vi_cp_poll_fence(wait ? V9X_VI_CP_SPINS
-                                   : V9X_VI_CP_QUICK_READS)) {
+    if (!(wait ? v9x_vi_cp_outwait_fence(v9x_vi_cp_sequence)
+               : v9x_vi_cp_poll_fence(V9X_VI_CP_QUICK_READS))) {
         if (wait) {
             v9x_vi_cp_quarantine(V9X_VI_CP_FAULT_DRAIN);
         }
@@ -1867,12 +1891,8 @@ int v9x_vi_cp_fence_passed(DWORD fence)
  * does not is given up, as a drain that runs out is. */
 static int v9x_vi_cp_wait_fence(DWORD fence)
 {
-    DWORD spins;
-
-    for (spins = 0ul; spins < V9X_VI_CP_SPINS; ++spins) {
-        if (v9x_vi_cp_fence_passed(fence)) {
-            return 1;
-        }
+    if (v9x_vi_cp_fence_passed(fence) || v9x_vi_cp_outwait_fence(fence)) {
+        return 1;
     }
     v9x_vi_cp_quarantine(V9X_VI_CP_FAULT_DRAIN);
     return 0;

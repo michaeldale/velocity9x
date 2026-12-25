@@ -53,6 +53,9 @@ $sources = @(
     # keep spinning for a 3D-done bit the part may not have. Pure, and
     # host-tested in tests\host\test_donewait.c.
     "src\common\donewait.c",
+    # When a wait for the GPU has stalled rather than run long. Pure, and
+    # host-tested in tests\host\test_stallwait.c.
+    "src\common\stallwait.c",
     # Policy the present trace asks rather than decides: whether a batch
     # is the frame's first draw to record, which turns on a submission
     # having happened and not on a return value. Pure, and host-tested in
