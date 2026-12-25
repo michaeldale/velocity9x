@@ -83,7 +83,12 @@ ocean shader scenes of 3DMark 2001 SE; Game Tests 1 to 4 of 3DMark03.
 ## Not known
 
 - Whether the PC's stops on boots 75 and 77 were a mode set over the halted
-  engine. The trail fits it for boot 75; nothing recorded the second.
+  engine. The trail fits it for boot 75; nothing recorded the second. The
+  owner wrote that the PC "locked up again" and was restarted by hand.
+- Whether every restart was a fault. The owner also wrote that they may have
+  restarted it once during 3DMark03, whose CPU tests show a black screen for
+  a long time while loading. Which boot is not known; it was not boot 79,
+  which ran through.
 - Whether the owner's earlier stops, or issue 86's, are this.
 - Whether the 9850 behaves the same.
 - The Cezanne has not run the new wait.
