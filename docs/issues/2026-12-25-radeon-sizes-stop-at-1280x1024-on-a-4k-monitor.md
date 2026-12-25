@@ -1,0 +1,40 @@
+# Radeon HD 6450, HD 7570 and FirePro W4100: no size above 1280x1024
+
+Date: 2026-12-25. Status: **open, reported by the owner; the monitor's own size
+is read from the driver's log for the HD 7570 only.**
+
+Machine: M-P2BQPT, the same PC and owner for all three cards
+(`v9x_Cards_Tested.txt` on its desktop, read 2026-12-25).
+
+## Seen
+
+| Card | Largest size offered | Owner's note |
+|---|---|---|
+| HD 6450 | 1280x1024 | "should be higher" |
+| HD 7570 | 1280x1024x32 | Windows XP with AMD's driver offers 1920x1200x32 |
+| FirePro W4100 | 1280x1024x32 | "should be higher" |
+| GeForce 8400 GS Rev. 3 | 1600x1200x32 | but stretched, below |
+
+The HD 7570 is fitted now, and `V9XBOOT.INI` says
+`Display=3840x2160 source=edid outcome=unpublished`: the monitor reports a 4K
+size that the video BIOS does not list.
+
+## Reading
+
+This is the gap that [route M](../plans/display-native-modes-route-m-ati.md)
+describes, an external monitor whose size the BIOS does not list. Route M has
+been built for the X1300 only; the Evergreen parts and GCN are later steps in
+that plan. Whether these three BIOSes would accept 1920x1080 on this monitor is
+not measured. The 4K size itself is not a target the BIOS route can promise.
+
+A detail for whoever builds it: the size to patch in cannot simply be the EDID's
+preferred one here. It has to be the largest the monitor accepts within the
+output's limit, as was done for the HD 4600
+([record](../decisions/2026-12-23-hd4600-vbios-modes.md)).
+
+## Beside it: the 8400 GS stretches 4:3 sizes
+
+With the 8400 GS, 1024x768 fills a 16:9 screen instead of showing as 4:3. The
+Radeons got 1:1 and aspect scaling for the same complaint (GitHub 82); `nvidia`
+has nothing like it. Whether the card or the monitor does the stretching is not
+known.

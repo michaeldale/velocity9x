@@ -1,6 +1,6 @@
 # FS98 full screen: the pointer leaves a trail of arrows over the cockpit (HD 7570, 1.4.1)
 
-Date: 2026-12-09. Status: **fixed in source 2026-12-12 (40770afb, the busy-screen trail), all release probes pass on the owner's card (boot 76); the owner's real-mouse repeat clean at boot 76; FS98: no trail, but over the 3D sky the pointer shows only while it moves (owner, 09:07Z), open.** Earlier: reopened 2026-12-11 (still on 1.6.0); fixed in the working tree, measured by the
+Date: 2026-12-09. Status: **open again 2026-12-25: trails on 1.11.0 while a button is held or a menu is open (last section).** Before that: **fixed in source 2026-12-12 (40770afb, the busy-screen trail), all release probes pass on the owner's card (boot 76); the owner's real-mouse repeat clean at boot 76; FS98: no trail, but over the 3D sky the pointer shows only while it moves (owner, 09:07Z), open.** Earlier: reopened 2026-12-11 (still on 1.6.0); fixed in the working tree, measured by the
 agent in FS98 on the owner's card (boot 59); the owner's own FS98 check
 is owed.** The first fix (the flipped-page cursor's restore, below) was
 real but not FS98's cause: FS98 never flips. The cause is the screen
@@ -409,3 +409,16 @@ reading, not measured: FS98 blits every frame over the pointer while it
 holds the screen, and nothing draws the pointer back until it moves,
 the software cursor's own limit over a full-screen blitter that never
 flips (the HAL draws GDI's cursor only into flipped pages). Open.
+
+## 2026-12-25: a trail again, on 1.11.0
+
+The owner, in `v9x_Cards_Tested.txt` on the desktop: FS98 "still shows screen
+corruption when mouse pointer moves". With the left button held, it "shows a
+trail / corruption (moves the top area around)"; with a menu open it trails
+without the button. The pointer alone moves cleanly. "This is not urgent."
+
+The PC holds the 1.11.0 `ati` set today (V9XDISP.DRV `70542DE3`, V9XHAL.DLL
+`642126E2`), which contains 40770afb, so this is a case that fix does not cover,
+not an old driver. A video, `FS98_Pointer_Corruption.mp4` (89 MB), is on the
+desktop; not fetched or watched yet. Both cases are ones where FS98 or Windows
+draws a menu or drags something, which none of the probes does. Open.

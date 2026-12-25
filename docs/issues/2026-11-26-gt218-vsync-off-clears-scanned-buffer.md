@@ -79,3 +79,10 @@ every frame whole, `FlipUnsyncedHeld` counting.
 Other backends outside `v9x_scanout_hw_flip()` (the RIVA 128, Matrox,
 S3 and Mach64) may have the same gap under `VSync=2`; not
 looked at.
+
+## 2026-12-25: a second card
+
+The owner of M-P2BQPT ran a GeForce 8400 GS Rev. 3 (`10DE:10C3`, the same GT218):
+3DMark 99 and 2000 both "run, but flickers / flipping with vsync off". The same
+symptom at the same setting; not measured there. The fix above is still not
+built.
