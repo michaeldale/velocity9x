@@ -1521,6 +1521,42 @@ static void test_fetch_points_lines(void)
 }
 
 /*
+ * v9x_vp_point_piece: a list past one piece is cut at 8192 points, by the
+ * 16-bit indices, or sooner by the index room; the pieces cover the list
+ * once, and each is one v9x_vp_fetch_points_lines takes.
+ */
+static void test_point_piece(void)
+{
+    static v9x_u16 room[49152];
+    V9X_DP2_DRAW draw;
+    V9X_VP_FETCH_DRAW fetch;
+    v9x_u32 left = 20000u;
+    v9x_u32 pieces = 0u;
+
+    VCHECK(v9x_vp_point_piece(0u, 49152u) == 0u);
+    VCHECK(v9x_vp_point_piece(1u, 49152u) == 1u);
+    VCHECK(v9x_vp_point_piece(8192u, 49152u) == 8192u);
+    VCHECK(v9x_vp_point_piece(8193u, 49152u) == 8192u);
+    VCHECK(v9x_vp_point_piece(8193u, 0xffffffffu) == 8192u);
+    VCHECK(v9x_vp_point_piece(100u, 60u) == 10u);
+    VCHECK(v9x_vp_point_piece(100u, 0u) == 1u);
+
+    memset(&draw, 0, sizeof(draw));
+    draw.primitive = V9X_D3DPT_POINTLIST;
+    draw.vertex_stride = 1u;
+    while (left != 0u && pieces < 10u) {
+        draw.count = v9x_vp_point_piece(left, 49152u);
+        draw.vertex_count = draw.count;
+        VCHECK(v9x_vp_fetch_points_lines(&draw, room, 49152u, &fetch) ==
+               V9X_VP_OK);
+        VCHECK(fetch.index_count == 6u * draw.count);
+        left -= draw.count;
+        ++pieces;
+    }
+    VCHECK(left == 0u && pieces == 3u && draw.count == 3616u);
+}
+
+/*
  * v9x_vp_compact: indices 900 5 900 70 5 renumber to 0 1 0 2 1, order
  * 900 5 70; a second call (the next generation) is not confused by the
  * first's entries; points (shift 3) keep their corners; past max_unique,
@@ -1705,6 +1741,7 @@ unsigned int v9x_run_d3d_vp_tests(void)
     vp_failures = 0u;
     test_fetch_draw();
     test_fetch_points_lines();
+    test_point_piece();
     test_compact();
     test_state_streams();
     test_state_indices();

@@ -100,4 +100,8 @@ Shares of one-minute windows:
 
 By then the game tests wait on a GPU already at its top clock. The CPU-side
 part left in them is the copy (`v9x_d3d_vi_arena_bytes`). Which draws reach
-it, and why their buffers were not resident, was not looked at.
+it, and why their buffers were not resident, was found the same day: long
+point lists ([record](2026-12-26-gcn-long-point-lists-in-place.md)). The CPU
+tests' 60 % is mostly reading vertices back from video memory, not
+converting them
+([issue](../issues/2026-12-26-gcn-cpu-reads-placed-vertex-buffers.md)).

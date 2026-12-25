@@ -12174,13 +12174,11 @@ static int v9x_d3d_vs9_resident(const V9X_D3D_CONTEXT *context,
         ++v9x_d3d_vs9_resident_why[0];
         return 0;
     }
-    /* A point list, not indexed, in one go: its vertices read in place,
-     * its corners' indices made on the CPU as the copy path makes them
-     * (v9x_vp_fetch_points_lines, in v9x_d3d_vs9_piece). Fixed function's
-     * scaled points stay refused, as there. */
+    /* A point list, not indexed: its vertices read in place, its corners'
+     * indices made on the CPU as the copy path makes them, in pieces
+     * (v9x_d3d_vs9_resident_points). Fixed function's scaled points stay
+     * refused, as there. */
     if (primitive == V9X_D3DPT_POINTLIST && indexed == 0ul && count != 0ul &&
-        count <= V9X_VP_POINT_SPAN &&
-        count <= V9X_D3D_FETCH_INDICES / V9X_VP_POINT_INDICES &&
         (ff == 0ul || context->point_scale == 0ul)) {
         vertices = count;
     }
@@ -12282,6 +12280,41 @@ static int v9x_d3d_vs9_resident(const V9X_D3D_CONTEXT *context,
     vs->vertex_count = indexed != 0ul ? 1ul : vertices;
     vs->resident = 1ul;
     return 1;
+}
+
+/*
+ * A resident point list, in pieces as long as the corners' 16-bit indices
+ * reach (v9x_vp_point_piece): each from its own first vertex in every
+ * stream's buffer. A list past one piece went to the copy path before,
+ * which reads the vertices back on the CPU, from write-combined memory:
+ * 3DMark03 sent 1,239 of them (docs\decisions\2026-12-26-gcn-long-point-
+ * lists-in-place.md).
+ */
+static void v9x_d3d_vs9_resident_points(V9X_D3D_CONTEXT *context,
+                                        const V9X_D3D_ENGINE_OPS *ops,
+                                        const V9X_D3D_PS9_SHADER *shader9,
+                                        const V9X_VP_DECL *decl,
+                                        const V9X_DP2_DRAW *draw, DWORD at)
+{
+    V9X_D3D_VS9 *vs = &v9x_d3d_vs9_draw_desc;
+    V9X_DP2_DRAW piece = *draw;
+    DWORD left = draw->count;
+    DWORD s;
+
+    while (left != 0ul) {
+        piece.count = v9x_vp_point_piece(left, V9X_D3D_FETCH_INDICES);
+        piece.vertex_count = piece.count;
+        vs->vertex_count = piece.count;
+        (void)v9x_d3d_vs9_piece(context, ops, shader9, decl, &piece, 0, 0,
+                                at);
+        left -= piece.count;
+        for (s = 0ul; left != 0ul && s < V9X_D3D_VS9_STREAMS; ++s) {
+            if (vs->stream_records[s] != 0ul) {
+                vs->stream_offset[s] += piece.count * vs->stream_stride[s];
+                vs->stream_records[s] -= piece.count;
+            }
+        }
+    }
 }
 
 /*
@@ -12542,6 +12575,11 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
         draw.indices = 0;
         draw.vertex_count = draw.count;
         draw.vertex_stride = 1ul;
+        if (draw.primitive == V9X_D3DPT_POINTLIST) {
+            v9x_d3d_vs9_resident_points(context, ops, shader9, decl, &draw,
+                                        tokens == 0 ? 1ul : 0ul);
+            return 1;
+        }
         (void)v9x_d3d_vs9_piece(context, ops, shader9, decl, &draw, 0, 0,
                                 tokens == 0 ? 1ul : 0ul);
         return 1;

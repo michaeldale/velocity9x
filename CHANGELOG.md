@@ -36,6 +36,12 @@ build identifier so exact guest-tested binaries remain traceable.
   progress. Seen on the R3E in a test, whose PC also stopped twice around
   it; checked there and on an R7 250 and a Carrizo, not on the Cezanne
   ([record](docs/decisions/2026-12-26-mullins-hardware-vertices.md)).
+- **`ati` package, GCN Radeons: long lists of points no longer stall a
+  DirectX 9 program.** Past 8,192 points the processor read them back from
+  video memory, at up to 69 ms a draw. 20 draws of 20,000 points went from
+  1,382 to 25 ms on the R3E, and as far on an R7 250 and a Carrizo; not run
+  on the Cezanne. 3DMark03's score did not change
+  ([record](docs/decisions/2026-12-26-gcn-long-point-lists-in-place.md)).
 - **`ati` package, Radeon R3E and R3: the drawing engine starts at every
   mode change.** Now and then it did not, and the first frame of a game
   could keep the old depth buffer, after a pause

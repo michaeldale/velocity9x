@@ -4,6 +4,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
+- [2026-12-26 GCN: with software vertex processing the CPU reads vertices back from write-combined video memory, most of the time in 3DMark03's CPU tests; open](2026-12-26-gcn-cpu-reads-placed-vertex-buffers.md)
 - [2026-12-25 Radeon HD 6450 (Caicos, M-P2BQPT): starting 3DMark 99 gives a black screen and stops the PC; reported only](2026-12-25-hd6450-3dmark99-black-screen-hang.md)
 - [2026-12-25 Radeon HD 6450, HD 7570 and FirePro W4100 on a 4K monitor: no size above 1280x1024, because the video BIOS lists none (route M, not built for them); beside it, the 8400 GS stretches 4:3 sizes](2026-12-25-radeon-sizes-stop-at-1280x1024-on-a-4k-monitor.md)
 - [2026-12-25 GeForce 9800 GT (G92, M-D0Q1QV): not claimed, and refused when installed as a 9500 GT; now claimed on the 9500 GT's path without page flips, built and not run, the PC offline](2026-12-25-9800-gt-installed-as-9500-gt.md)

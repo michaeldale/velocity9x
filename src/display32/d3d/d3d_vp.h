@@ -359,6 +359,11 @@ v9x_u32 v9x_vp_fetch_points_lines(const V9X_DP2_DRAW *draw,
                                   v9x_u16 *indices, v9x_u32 max_indices,
                                   V9X_VP_FETCH_DRAW *out);
 
+/* How many of the left points of an unindexed point list go in one piece
+ * that v9x_vp_fetch_points_lines takes with room for max_indices: at least
+ * 1 while any are left, so a caller's loop ends; 0 when none are. */
+v9x_u32 v9x_vp_point_piece(v9x_u32 left, v9x_u32 max_indices);
+
 /*
  * A draw's vertices compacted: an indexed draw whose indices span more
  * vertex bytes than the engine copies in one go, though they name few of

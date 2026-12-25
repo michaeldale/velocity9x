@@ -5899,6 +5899,94 @@ static int d9_hwvs_blue(DWORD argb)
     return (argb & 0x00e0e0e0ul) == 0x000000e0ul;
 }
 
+/*
+ * HwvsVbPoints: 20,000 points drawn from vertex 5 of a write-only vertex
+ * buffer under the vertex shader and constants set, more than the 8,192
+ * the driver draws in one piece. All lie outside the view but four, each
+ * a green 16-pixel square: the first, points 8,191 and 8,192 (either side
+ * of the first cut) and the last. The fifth place read is blue: nothing
+ * is there. HwvsVbPointsUs is the time of 20 such draws and a read of the
+ * target, which waits for them.
+ */
+#define D9_LONG_POINTS       20000u
+#define D9_LONG_POINTS_FIRST 5u
+#define D9_LONG_POINTS_DRAWS 20u
+
+static void d9_hwvs_vb_points(D9_OBJECT *device)
+{
+    static const UINT at[4] = { 0u, 8191u, 8192u, D9_LONG_POINTS - 1u };
+    static const UINT xs[5] = { 128u, 384u, 640u, 896u, 512u };
+    static const UINT ys[5] = { 384u, 384u, 384u, 384u, 192u };
+    LARGE_INTEGER start;
+    LARGE_INTEGER end;
+    D9_HWVS_VERTEX *v = 0;
+    D9_OBJECT *vb = 0;
+    DWORD argb[5];
+    UINT n;
+    HRESULT hr;
+
+    hr = ((d9_create_vb_fn)device->vtbl[DEV9_CREATE_VERTEX_BUFFER])(
+        device,
+        (D9_LONG_POINTS + D9_LONG_POINTS_FIRST) * sizeof(D9_HWVS_VERTEX),
+        D9_USAGE_WRITEONLY, 0ul, D9_POOL_DEFAULT, &vb, 0);
+    d9_hx("HwvsVbPointsVbHr", (DWORD)hr);
+    if (vb == 0 ||
+        ((d9_buf_lock_fn)vb->vtbl[BUF9_LOCK])(vb, 0u, 0u, (void **)&v,
+                                              0ul) != 0 || v == 0) {
+        d9_release(vb);
+        d9_line("HwvsVbPoints", "NO-BUFFER");
+        return;
+    }
+    for (n = 0u; n < D9_LONG_POINTS + D9_LONG_POINTS_FIRST; ++n) {
+        v[n].x = 4.0f;
+        v[n].y = 4.0f;
+        v[n].z = 0.5f;
+        v[n].color = 0xffff0000ul;
+    }
+    for (n = 0u; n < 4u; ++n) {
+        v[D9_LONG_POINTS_FIRST + at[n]].x =
+            (float)(long)xs[n] / 512.0f - 1.0f;
+        v[D9_LONG_POINTS_FIRST + at[n]].y = 0.0f;
+        v[D9_LONG_POINTS_FIRST + at[n]].color = 0xff00ff00ul;
+    }
+    ((d9_plain_fn)vb->vtbl[BUF9_UNLOCK])(vb);
+
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+        device, D9_RS_POINTSIZE, d9_float_bits(16.0f));
+    ((d9_set_stream_fn)device->vtbl[DEV9_SET_STREAM_SOURCE])(
+        device, 0u, vb, 0u, sizeof(D9_HWVS_VERTEX));
+    ((d9_clear_fn)device->vtbl[DEV9_CLEAR])(device, 0ul, 0, D9_CLEAR_TARGET,
+                                            D9_BLUE, 1.0f, 0ul);
+    QueryPerformanceFrequency(&d9_gt_frequency);
+    QueryPerformanceCounter(&start);
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    for (n = 0u; n < D9_LONG_POINTS_DRAWS; ++n) {
+        hr = ((d9_draw_fn)device->vtbl[DEV9_DRAW_PRIMITIVE])(
+            device, D9_PT_POINTLIST, D9_LONG_POINTS_FIRST, D9_LONG_POINTS);
+    }
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    d9_hx("HwvsVbPointsDrawHr", (DWORD)hr);
+    if (d9_read(device, "HwvsVbPoints", 5ul, xs, ys, argb)) {
+        QueryPerformanceCounter(&end);
+        d9_hx("HwvsVbPointsUs", d9_gt_us(&start, &end));
+        d9_hx("HwvsVbPoints0", argb[0]);
+        d9_hx("HwvsVbPoints8191", argb[1]);
+        d9_hx("HwvsVbPoints8192", argb[2]);
+        d9_hx("HwvsVbPointsLast", argb[3]);
+        d9_hx("HwvsVbPointsNone", argb[4]);
+        d9_line("HwvsVbPoints",
+                d9_hwvs_green(argb[0]) && d9_hwvs_green(argb[1]) &&
+                        d9_hwvs_green(argb[2]) && d9_hwvs_green(argb[3]) &&
+                        d9_hwvs_blue(argb[4])
+                    ? "PASS" : "FAIL");
+    }
+    ((d9_state_fn)device->vtbl[DEV9_SET_RENDER_STATE])(
+        device, D9_RS_POINTSIZE, d9_float_bits(1.0f));
+    ((d9_set_stream_fn)device->vtbl[DEV9_SET_STREAM_SOURCE])(device, 0u, 0,
+                                                             0u, 0u);
+    d9_release(vb);
+}
+
 static void d9_hwvs(D9_OBJECT *d3d, HWND window)
 {
     /* D3DVERTEXELEMENT9 as WORDs: POSITION FLOAT3 at 0, COLOR D3DCOLOR
@@ -6060,6 +6148,7 @@ static void d9_hwvs(D9_OBJECT *d3d, HWND window)
         d9_hx("HwvsCullCwPixel", argb[2]);
         d9_line("HwvsCullCw", d9_hwvs_green(argb[2]) ? "PASS" : "FAIL");
     }
+    d9_hwvs_vb_points(device);
 
     ((d9_set_ps_fn)device->vtbl[DEV9_SET_VERTEX_SHADER])(device, 0);
     ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);

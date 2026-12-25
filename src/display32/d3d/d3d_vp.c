@@ -658,6 +658,19 @@ static const v9x_u8 v9x_vp_point_corners[V9X_VP_POINT_INDICES] = {
     0u, 1u, 2u, 2u, 1u, 3u
 };
 
+v9x_u32 v9x_vp_point_piece(v9x_u32 left, v9x_u32 max_indices)
+{
+    v9x_u32 most = max_indices / V9X_VP_POINT_INDICES;
+
+    if (most > V9X_VP_POINT_SPAN) {
+        most = V9X_VP_POINT_SPAN;
+    }
+    if (most == 0u) {
+        most = 1u;
+    }
+    return left < most ? left : most;
+}
+
 v9x_u32 v9x_vp_fetch_points_lines(const V9X_DP2_DRAW *draw,
                                   v9x_u16 *indices, v9x_u32 max_indices,
                                   V9X_VP_FETCH_DRAW *out)
