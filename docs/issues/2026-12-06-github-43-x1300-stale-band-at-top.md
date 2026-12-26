@@ -352,3 +352,7 @@ Gates: run-checks passed on this tree (58a7bec5-dirty).
 
 The owner running Final Reality and System Shock 2 on a build with this. The
 PC (M-5CAPM3) was last online on 2026-12-15.
+
+Test build 75e43e19 (ati, 1.13.0) posted on the issue on 2026-12-26 for the
+owner to run
+([comment](https://github.com/michaeldale/velocity9x/issues/43#issuecomment-8093593636)).
