@@ -22,6 +22,14 @@
  * moves it to another block, NOOVERWRITE and READONLY write or read in
  * place, anything else waits for the GPU. The answer is the block's
  * address in lpSurfData, and fpVidMem follows a move.
+ *
+ * The span is write-combined, slow for the CPU to read, and not every draw
+ * is the GPU's to read: a buffer a draw reads with the CPU lives in cached
+ * memory of the process instead (d3d_vbpool.h's v9x_vbpool_move says when),
+ * and one of a DirectX 7 or older object does from the start, since those
+ * draws are all the CPU's (docs\issues\2026-12-26-gcn-cpu-reads-placed-
+ * vertex-buffers.md). It keeps its block, and is copied for the GPU as a
+ * system-memory buffer is.
  */
 #include "d3d_internal.h"
 #include "d3d_vbpool.h"
@@ -53,6 +61,12 @@ static DWORD v9x_d3d_vbres_refused;
 static DWORD v9x_d3d_vbres_renamed;
 static DWORD v9x_d3d_vbres_waited;
 static DWORD v9x_d3d_vbres_locked;
+/* Buffers moved to cached memory, moved back, made there, and not given
+ * any because the heap had none. */
+static DWORD v9x_d3d_vbres_to_cached;
+static DWORD v9x_d3d_vbres_to_span;
+static DWORD v9x_d3d_vbres_made_cached;
+static DWORD v9x_d3d_vbres_cache_failed;
 
 /* The engine's buffer ops, when it draws under a vertex shader too. */
 static const V9X_D3D_BUFFER_OPS *v9x_d3d_vbres_ops(void)
@@ -121,8 +135,9 @@ void v9x_d3d_vbres_call(void)
     v9x_d3d_vbres_unsynced = 1;
 }
 
-/* A buffer's current block: its CPU address, its offset in the span and
- * the size asked for. Null when the pool does not hold id. */
+/* A buffer's current block, for the GPU to read: its CPU address, its
+ * offset in the span and the size asked for. Null when the pool does not
+ * hold id, or the buffer is in cached memory. */
 const BYTE *v9x_d3d_vbres_memory(DWORD id, DWORD *offset, DWORD *bytes)
 {
     const V9X_VBPOOL_BUFFER *buffer;
@@ -131,7 +146,7 @@ const BYTE *v9x_d3d_vbres_memory(DWORD id, DWORD *offset, DWORD *bytes)
         return 0;
     }
     buffer = v9x_vbpool_find(&v9x_d3d_vbres_pool, GetCurrentProcessId(), id);
-    if (buffer == 0) {
+    if (buffer == 0 || buffer->cached != 0ul) {
         return 0;
     }
     if (v9x_d3d_vbres_unsynced) {
@@ -145,6 +160,56 @@ const BYTE *v9x_d3d_vbres_memory(DWORD id, DWORD *offset, DWORD *bytes)
     *offset = buffer->offset;
     *bytes = buffer->bytes;
     return (const BYTE *)(v9x_d3d_vbres_linear + buffer->offset);
+}
+
+/* A buffer's memory for the CPU, wherever it is, and the size asked for.
+ * Null when the pool does not hold id. */
+const BYTE *v9x_d3d_vbres_read(DWORD id, DWORD *bytes)
+{
+    const V9X_VBPOOL_BUFFER *buffer;
+
+    if (id == 0ul || !v9x_d3d_vbres_inited) {
+        return 0;
+    }
+    buffer = v9x_vbpool_find(&v9x_d3d_vbres_pool, GetCurrentProcessId(), id);
+    if (buffer == 0) {
+        return 0;
+    }
+    *bytes = buffer->bytes;
+    return (const BYTE *)(buffer->cached != 0ul
+                              ? buffer->cached
+                              : v9x_d3d_vbres_linear + buffer->offset);
+}
+
+/* A draw reads the buffer with the CPU, or a vertex shader draw wants it
+ * in place: what v9x_vbpool_move goes by. */
+void v9x_d3d_vbres_cpu_read(DWORD id)
+{
+    if (id != 0ul && v9x_d3d_vbres_inited) {
+        v9x_vbpool_cpu_read(&v9x_d3d_vbres_pool, GetCurrentProcessId(), id);
+    }
+}
+
+void v9x_d3d_vbres_shader_read(DWORD id)
+{
+    if (id != 0ul && v9x_d3d_vbres_inited) {
+        v9x_vbpool_shader_read(&v9x_d3d_vbres_pool, GetCurrentProcessId(),
+                               id);
+    }
+}
+
+/* Cached memory for the buffer, from the process's own heap: it goes with
+ * the process, as the buffer does. Its address, or 0. */
+static DWORD v9x_d3d_vbres_cache(DWORD pid, DWORD id, DWORD bytes)
+{
+    DWORD memory = (DWORD)HeapAlloc(GetProcessHeap(), 0ul, bytes);
+
+    if (memory == 0ul) {
+        ++v9x_d3d_vbres_cache_failed;
+        return 0ul;
+    }
+    v9x_vbpool_set_cached(&v9x_d3d_vbres_pool, pid, id, memory);
+    return memory;
 }
 
 /* A stamp that covers every submission so far: asked after a draw that
@@ -179,15 +244,32 @@ static BYTE *v9x_d3d_vbres_take(DWORD id, DWORD flags, int may_wait,
     DWORD offset = 0ul;
     DWORD wait = 0ul;
     DWORD before;
+    const V9X_VBPOOL_BUFFER *buffer;
     v9x_u32 answer;
 
     *busy = 0;
     if (buffers == 0) {
         return 0;
     }
-    before = v9x_vbpool_find(&v9x_d3d_vbres_pool, pid, id) != 0
-                 ? v9x_vbpool_find(&v9x_d3d_vbres_pool, pid, id)->offset
-                 : 0ul;
+    buffer = v9x_vbpool_find(&v9x_d3d_vbres_pool, pid, id);
+    if (buffer == 0) {
+        return 0;
+    }
+    before = buffer->offset;
+    switch (v9x_vbpool_move(&v9x_d3d_vbres_pool, pid, id, flags)) {
+    case V9X_VBPOOL_TO_CACHED:
+        if (v9x_d3d_vbres_cache(pid, id, buffer->bytes) != 0ul) {
+            ++v9x_d3d_vbres_to_cached;
+        }
+        break;
+    case V9X_VBPOOL_TO_SPAN:
+        (void)HeapFree(GetProcessHeap(), 0ul, (void *)buffer->cached);
+        v9x_vbpool_set_cached(&v9x_d3d_vbres_pool, pid, id, 0ul);
+        ++v9x_d3d_vbres_to_span;
+        break;
+    default:
+        break;
+    }
     answer = v9x_vbpool_lock(&v9x_d3d_vbres_pool, pid, id, flags,
                              buffers->completed(), &offset, &wait);
     if (answer == V9X_VBPOOL_WAIT) {
@@ -209,6 +291,9 @@ static BYTE *v9x_d3d_vbres_take(DWORD id, DWORD flags, int may_wait,
         ++v9x_d3d_vbres_renamed;
     }
     ++v9x_d3d_vbres_locked;
+    if (buffer->cached != 0ul) {
+        return (BYTE *)buffer->cached;
+    }
     return (BYTE *)(v9x_d3d_vbres_linear + offset);
 }
 
@@ -280,6 +365,16 @@ DWORD v9x_d3d_vbres_create(V9X_DDHAL_CREATESURFACEDATA *data)
             V9X_DD_SURFACE_GBL *global = list[0]->lpGbl;
 
             global->fpVidMem = v9x_d3d_vbres_linear + offset;
+            /* No draw of an object before DDI 8 is read in place. */
+            if (!v9x_d3d_buffers_in_place()) {
+                DWORD memory =
+                    v9x_d3d_vbres_cache(GetCurrentProcessId(), id, size);
+
+                if (memory != 0ul) {
+                    global->fpVidMem = memory;
+                    ++v9x_d3d_vbres_made_cached;
+                }
+            }
             global->lPitch = (LONG)size;
             /* lpVidMemHeap, in the union DDRAWI.H shares with
              * dwBlockSizeX: NULL is "not DirectDraw's to free". */
@@ -318,9 +413,14 @@ void v9x_d3d_vbres_destroy(V9X_DDHAL_DESTROYSURFACEDATA *data)
     const V9X_DD_SURFACE_LCL *surface =
         (const V9X_DD_SURFACE_LCL *)data->lpDDSurface;
     DWORD id = v9x_d3d_vbres_id(surface);
+    const V9X_VBPOOL_BUFFER *buffer;
 
     if (id == 0ul) {
         return;
+    }
+    buffer = v9x_vbpool_find(&v9x_d3d_vbres_pool, GetCurrentProcessId(), id);
+    if (buffer != 0 && buffer->cached != 0ul) {
+        (void)HeapFree(GetProcessHeap(), 0ul, (void *)buffer->cached);
     }
     (void)v9x_vbpool_destroy(&v9x_d3d_vbres_pool, GetCurrentProcessId(), id);
     surface->lpGbl->dwReserved1 = 0ul;
@@ -359,6 +459,16 @@ DWORD v9x_d3d_vbres_lock(V9X_DDHAL_LOCKDATA *data)
     data->lpSurfData = (DWORD)memory;
     data->ddRVal = V9X_DD_OK;
     return V9X_DDHAL_DRIVER_HANDLED;
+}
+
+/* The moves so far, as one log line. */
+void v9x_d3d_vbres_moves(DWORD *to_cached, DWORD *to_span, DWORD *made,
+                         DWORD *failed)
+{
+    *to_cached = v9x_d3d_vbres_to_cached;
+    *to_span = v9x_d3d_vbres_to_span;
+    *made = v9x_d3d_vbres_made_cached;
+    *failed = v9x_d3d_vbres_cache_failed;
 }
 
 /* The counts so far, as one log line (v9x_d3d_ddi7_log_always). */

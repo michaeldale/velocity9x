@@ -4,7 +4,6 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Open
 
-- [2026-12-26 GCN: with software vertex processing the CPU reads vertices back from write-combined video memory, most of the time in 3DMark03's CPU tests; open](2026-12-26-gcn-cpu-reads-placed-vertex-buffers.md)
 - [2026-12-25 Radeon HD 6450 (Caicos, M-P2BQPT): starting 3DMark 99 gives a black screen and stops the PC; reported only](2026-12-25-hd6450-3dmark99-black-screen-hang.md)
 - [2026-12-25 Radeon HD 6450, HD 7570 and FirePro W4100 on a 4K monitor: no size above 1280x1024, because the video BIOS lists none (route M, not built for them); beside it, the 8400 GS stretches 4:3 sizes](2026-12-25-radeon-sizes-stop-at-1280x1024-on-a-4k-monitor.md)
 - [2026-12-25 GeForce 9800 GT (G92, M-D0Q1QV): not claimed, and refused when installed as a 9500 GT; now claimed on the 9500 GT's path without page flips, built and not run, the PC offline](2026-12-25-9800-gt-installed-as-9500-gt.md)
@@ -213,6 +212,7 @@ An issue record is a dated defect report or investigation. Its body is appended 
 
 ## Closed/explained
 
+- [2026-12-26 GCN: with software vertex processing the CPU read vertices back from write-combined video memory, most of the time in 3DMark03's CPU tests. Fixed 2026-12-26: such a buffer moves to cached memory; CPU Test 1 on the t630 0.2 to 6.8 fps](2026-12-26-gcn-cpu-reads-placed-vertex-buffers.md)
 - [2026-12-23 Unreal Tournament in 3dfx mode showed a black window (reported on the Cezanne, GitHub issue 27; the same on the GMA 950); FIXED: our Glide 2 library answered 0 for the screen size; the owner confirms, 1,935,728 triangles and none refused](2026-12-23-cezanne-unreal-tournament-glide-black-window.md)
 - [2026-12-23 Cezanne (GitHub issue 27): the first vertex shader draws after a boot were not drawn; FIXED: Direct3D refused batches until 2D work had started the engine; confirmed on boot 316, V9XD9 /hwvs 34 of 34 as the first program](2026-12-23-cezanne-first-shader-draws-after-boot-missing.md)
 - [2026-12-23 VMware (GitHub issue 40): Restart in MS-DOS mode left the empty desktop on screen; FIXED: the driver now turns SVGA II off when it stops driving the display; MS-DOS mode, shutdown and the way back checked on VMware 26 and QEMU 11](2026-12-23-vm-restart-in-ms-dos-mode-keeps-the-desktop.md)

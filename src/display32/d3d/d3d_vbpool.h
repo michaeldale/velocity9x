@@ -90,6 +90,13 @@ typedef struct v9x_vbpool_buffer {
     v9x_u32 last_use;
     v9x_u32 read;
     v9x_u32 slot;
+    /* The buffer's memory outside the span, which the CPU reads fast and
+     * the GPU not at all, or 0 when it is its block (v9x_vbpool_move). */
+    v9x_u32 cached;
+    /* A draw read it with the CPU; a vertex shader draw wanted it in
+     * place. Both stay set. */
+    v9x_u32 cpu_read;
+    v9x_u32 shader_read;
 } V9X_VBPOOL_BUFFER;
 
 typedef struct v9x_vbpool {
@@ -130,6 +137,40 @@ v9x_u16 v9x_vbpool_used(V9X_VBPOOL *pool, v9x_u32 process, v9x_u32 handle,
 v9x_u32 v9x_vbpool_lock(V9X_VBPOOL *pool, v9x_u32 process, v9x_u32 handle,
                         v9x_u32 flags, v9x_u32 completed, v9x_u32 *offset,
                         v9x_u32 *wait_stamp);
+
+/*
+ * Where a buffer should live. The span is write-combined: the GPU reads
+ * it, but a CPU read costs a trip to memory for every dword, and software
+ * vertex processing's draws are partly the CPU's to read (docs\issues\
+ * 2026-12-26-gcn-cpu-reads-placed-vertex-buffers.md). So a buffer a draw
+ * has read with the CPU goes to cached memory, unless a vertex shader draw
+ * wants it: those are drawn in place or copied whole, with every other
+ * stream they name. One slow read costs more than a hundred cached copies
+ * of the same bytes, so a single one decides it.
+ *
+ * It moves only at a DISCARD lock, which throws the contents away and
+ * gives the writer a new address: the runtime keeps writing through an
+ * old one after any other.
+ */
+#define V9X_VBPOOL_STAY      0u
+#define V9X_VBPOOL_TO_CACHED 1u
+#define V9X_VBPOOL_TO_SPAN   2u
+
+void v9x_vbpool_cpu_read(V9X_VBPOOL *pool, v9x_u32 process,
+                         v9x_u32 handle);
+void v9x_vbpool_shader_read(V9X_VBPOOL *pool, v9x_u32 process,
+                            v9x_u32 handle);
+
+/* What the caller does with the buffer before a lock under flags: nothing,
+ * give it cached memory, or take that away (v9x_vbpool_set_cached). */
+v9x_u32 v9x_vbpool_move(const V9X_VBPOOL *pool, v9x_u32 process,
+                        v9x_u32 handle, v9x_u32 flags);
+
+/* The buffer's memory is at address, the caller's, or back in its block
+ * (0), which it keeps meanwhile. A lock of a cached buffer is always READY:
+ * no submitted draw reads it. */
+void v9x_vbpool_set_cached(V9X_VBPOOL *pool, v9x_u32 process,
+                           v9x_u32 handle, v9x_u32 address);
 
 /* The buffer is gone; its block is freed once its last reader passes.
  * V9X_FALSE when unknown. */

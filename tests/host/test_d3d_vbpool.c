@@ -254,6 +254,68 @@ static void test_many_buffers(void)
            V9X_FALSE);
 }
 
+/*
+ * Where a buffer lives: moved to cached memory only at a DISCARD lock and
+ * only once the CPU has read it, never when a vertex shader draw reads it,
+ * and back to its own block when one starts to. A cached buffer's lock
+ * never waits, though a draw of its block is still in flight.
+ */
+static void test_cached(void)
+{
+    v9x_u32 at = 0ul;
+    v9x_u32 block = 0ul;
+    v9x_u32 wait = 0ul;
+
+    v9x_vbpool_init(&pool, 0x10000ul);
+    BCHECK(v9x_vbpool_create(&pool, PROC_A, 7ul, 0x1000ul, 0ul, &block) ==
+           V9X_TRUE);
+    BCHECK(v9x_vbpool_move(&pool, PROC_A, 7ul, V9X_VBPOOL_LOCK_DISCARD) ==
+           V9X_VBPOOL_STAY);
+    v9x_vbpool_cpu_read(&pool, PROC_A, 7ul);
+    BCHECK(v9x_vbpool_move(&pool, PROC_A, 7ul, 0ul) == V9X_VBPOOL_STAY);
+    BCHECK(v9x_vbpool_move(&pool, PROC_A, 7ul,
+                           V9X_VBPOOL_LOCK_NOOVERWRITE) == V9X_VBPOOL_STAY);
+    BCHECK(v9x_vbpool_move(&pool, PROC_A, 7ul,
+                           V9X_VBPOOL_LOCK_DISCARD |
+                               V9X_VBPOOL_LOCK_NOOVERWRITE) ==
+           V9X_VBPOOL_STAY);
+    BCHECK(v9x_vbpool_move(&pool, PROC_A, 7ul, V9X_VBPOOL_LOCK_DISCARD) ==
+           V9X_VBPOOL_TO_CACHED);
+    BCHECK(v9x_vbpool_move(&pool, PROC_B, 7ul, V9X_VBPOOL_LOCK_DISCARD) ==
+           V9X_VBPOOL_STAY);
+
+    (void)v9x_vbpool_used(&pool, PROC_A, 7ul, 9ul);
+    BCHECK(v9x_vbpool_lock(&pool, PROC_A, 7ul, 0ul, 8ul, &at, &wait) ==
+           V9X_VBPOOL_WAIT);
+    v9x_vbpool_set_cached(&pool, PROC_A, 7ul, 0x00401000ul);
+    BCHECK(v9x_vbpool_find(&pool, PROC_A, 7ul)->cached == 0x00401000ul);
+    BCHECK(v9x_vbpool_lock(&pool, PROC_A, 7ul, 0ul, 8ul, &at, &wait) ==
+           V9X_VBPOOL_READY);
+    BCHECK(v9x_vbpool_move(&pool, PROC_A, 7ul, V9X_VBPOOL_LOCK_DISCARD) ==
+           V9X_VBPOOL_STAY);
+
+    /* A vertex shader draw wants it: back, still under its old reader. */
+    v9x_vbpool_shader_read(&pool, PROC_A, 7ul);
+    BCHECK(v9x_vbpool_move(&pool, PROC_A, 7ul, 0ul) == V9X_VBPOOL_STAY);
+    BCHECK(v9x_vbpool_move(&pool, PROC_A, 7ul, V9X_VBPOOL_LOCK_DISCARD) ==
+           V9X_VBPOOL_TO_SPAN);
+    v9x_vbpool_set_cached(&pool, PROC_A, 7ul, 0ul);
+    BCHECK(v9x_vbpool_lock(&pool, PROC_A, 7ul, V9X_VBPOOL_LOCK_DISCARD, 8ul,
+                           &at, &wait) == V9X_VBPOOL_READY);
+    BCHECK(at != block);
+    BCHECK(v9x_vbpool_move(&pool, PROC_A, 7ul, V9X_VBPOOL_LOCK_DISCARD) ==
+           V9X_VBPOOL_STAY);
+
+    /* The slot used again starts afresh. */
+    v9x_vbpool_set_cached(&pool, PROC_A, 7ul, 0x00401000ul);
+    BCHECK(v9x_vbpool_destroy(&pool, PROC_A, 7ul) == V9X_TRUE);
+    BCHECK(v9x_vbpool_create(&pool, PROC_A, 7ul, 0x1000ul, 9ul, &at) ==
+           V9X_TRUE);
+    BCHECK(v9x_vbpool_find(&pool, PROC_A, 7ul)->cached == 0ul);
+    BCHECK(v9x_vbpool_move(&pool, PROC_A, 7ul, V9X_VBPOOL_LOCK_DISCARD) ==
+           V9X_VBPOOL_STAY);
+}
+
 unsigned int v9x_run_d3d_vbpool_tests(void)
 {
     vbpool_failures = 0u;
@@ -266,5 +328,6 @@ unsigned int v9x_run_d3d_vbpool_tests(void)
     test_forget_stamps();
     test_stamp_wrap();
     test_many_buffers();
+    test_cached();
     return vbpool_failures;
 }

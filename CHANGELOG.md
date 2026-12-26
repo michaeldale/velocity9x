@@ -42,6 +42,12 @@ build identifier so exact guest-tested binaries remain traceable.
   1,382 to 25 ms on the R3E, and as far on an R7 250 and a Carrizo; not run
   on the Cezanne. 3DMark03's score did not change
   ([record](docs/decisions/2026-12-26-gcn-long-point-lists-in-place.md)).
+- **`ati` package, GCN Radeons: programs that transform vertices on the
+  processor no longer crawl.** The processor read them back from video
+  memory. 3DMark03's CPU Test 1 went from 0.2 to 6.8 frames a second on a
+  Carrizo and CPU Test 2 from 1.8 to 2.4; its score does not count them. Also
+  run on the R3E and an R7 250, not on the Cezanne
+  ([record](docs/decisions/2026-12-26-gcn-cached-vertex-buffers.md)).
 - **`ati` package, Radeon R3E and R3: the drawing engine starts at every
   mode change.** Now and then it did not, and the first frame of a game
   could keep the old depth buffer, after a pause

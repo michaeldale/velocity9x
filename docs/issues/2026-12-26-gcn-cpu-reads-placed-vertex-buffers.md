@@ -1,6 +1,7 @@
 # GCN: with software vertex processing the CPU reads vertices back from video memory
 
-Status: open. Found by profile on the R3E; affects speed, not the picture.
+Status: fixed the same day by way 1 below, measured on the R3E, R7 250 and
+t630 (see the end). Affected speed, not the picture.
 
 ## What was seen
 
@@ -46,3 +47,15 @@ vertex processing on a GCN Radeon would see it.
 3. Give the converted draws an in-place path.
 
 Evidence: `docs/probe/gcn-long-point-lists-2026-12-26/3dmark03-after-cpu-test-*.txt`.
+
+## Fixed, 2026-12-26
+
+A buffer a draw reads with the CPU moves to cached memory at its next DISCARD
+lock ([record](../decisions/2026-12-26-gcn-cached-vertex-buffers.md)).
+3DMark03's CPU Test 1 on the t630 goes from 0.2 to 6.8 fps and CPU Test 2 from
+1.8 to 2.4, which confirms the read as the cause.
+
+Why the 4,700 draws were not read in place was not found; the counters added
+here (`vb-fwhy`) name it from now on. Left as they are: a buffer written once
+and never locked with DISCARD, and the copy per draw that buffers in cached
+memory need.

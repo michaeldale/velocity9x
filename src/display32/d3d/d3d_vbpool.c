@@ -265,6 +265,9 @@ v9x_u16 v9x_vbpool_create(V9X_VBPOOL *pool, v9x_u32 process,
     buffer->version = 0ul;
     buffer->last_use = 0ul;
     buffer->read = 0ul;
+    buffer->cached = 0ul;
+    buffer->cpu_read = 0ul;
+    buffer->shader_read = 0ul;
     ++pool->buffer_count;
     *offset = place;
     return V9X_TRUE;
@@ -295,6 +298,13 @@ v9x_u32 v9x_vbpool_lock(V9X_VBPOOL *pool, v9x_u32 process, v9x_u32 handle,
         return V9X_VBPOOL_UNKNOWN;
     }
     buffer = &pool->buffers[at];
+
+    /* In cached memory: no submitted draw reads it. */
+    if (buffer->cached != 0ul) {
+        ++buffer->version;
+        *offset = buffer->offset;
+        return V9X_VBPOOL_READY;
+    }
 
     /* The application promises not to write what is in flight. Checked
      * first: the runtime may send both flags, and NOOVERWRITE is the
@@ -332,6 +342,55 @@ v9x_u32 v9x_vbpool_lock(V9X_VBPOOL *pool, v9x_u32 process, v9x_u32 handle,
 
     *wait_stamp = buffer->last_use;
     return V9X_VBPOOL_WAIT;
+}
+
+void v9x_vbpool_cpu_read(V9X_VBPOOL *pool, v9x_u32 process,
+                         v9x_u32 handle)
+{
+    v9x_u32 at = v9x_vbpool_slot(pool, process, handle);
+
+    if (at != V9X_VBPOOL_NONE) {
+        pool->buffers[at].cpu_read = 1ul;
+    }
+}
+
+void v9x_vbpool_shader_read(V9X_VBPOOL *pool, v9x_u32 process,
+                            v9x_u32 handle)
+{
+    v9x_u32 at = v9x_vbpool_slot(pool, process, handle);
+
+    if (at != V9X_VBPOOL_NONE) {
+        pool->buffers[at].shader_read = 1ul;
+    }
+}
+
+v9x_u32 v9x_vbpool_move(const V9X_VBPOOL *pool, v9x_u32 process,
+                        v9x_u32 handle, v9x_u32 flags)
+{
+    const V9X_VBPOOL_BUFFER *buffer = v9x_vbpool_find(pool, process, handle);
+
+    /* NOOVERWRITE with it keeps what is there, as v9x_vbpool_lock reads
+     * the pair. */
+    if (buffer == 0 || (flags & V9X_VBPOOL_LOCK_DISCARD) == 0ul ||
+        (flags & V9X_VBPOOL_LOCK_NOOVERWRITE) != 0ul) {
+        return V9X_VBPOOL_STAY;
+    }
+    if (buffer->cached != 0ul) {
+        return buffer->shader_read != 0ul ? V9X_VBPOOL_TO_SPAN
+                                          : V9X_VBPOOL_STAY;
+    }
+    return buffer->cpu_read != 0ul && buffer->shader_read == 0ul
+               ? V9X_VBPOOL_TO_CACHED : V9X_VBPOOL_STAY;
+}
+
+void v9x_vbpool_set_cached(V9X_VBPOOL *pool, v9x_u32 process,
+                           v9x_u32 handle, v9x_u32 address)
+{
+    v9x_u32 at = v9x_vbpool_slot(pool, process, handle);
+
+    if (at != V9X_VBPOOL_NONE) {
+        pool->buffers[at].cached = address;
+    }
 }
 
 /* The buffer in slot at leaves the table and its block leaves use. */

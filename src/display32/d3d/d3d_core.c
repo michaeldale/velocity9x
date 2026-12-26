@@ -6681,6 +6681,14 @@ static int v9x_d3d_ddi9_for_object(void)
            v9x_d3d_ddi_for_object() == V9X_D3D_DDI8;
 }
 
+/* Whether any draw of the object can read a placed buffer where it is:
+ * the in-place paths are DDI 8's; an older object's draws are all the
+ * CPU's to read (d3d_vbres.c places its buffers by this). */
+int v9x_d3d_buffers_in_place(void)
+{
+    return v9x_d3d_ddi_for_object() == V9X_D3D_DDI8;
+}
+
 static int v9x_d3d_ddi9_decide(DWORD dx_version)
 {
     const V9X_D3D_ENGINE_OPS *engine = v9x_d3d_publish_engine();
@@ -9929,9 +9937,7 @@ static const BYTE *v9x_d3d_ddi8_buffer(const V9X_D3D_CONTEXT *context,
     }
     /* A buffer the driver placed is where its last lock left it. */
     if (entry->pool != 0ul) {
-        DWORD offset;
-
-        memory = v9x_d3d_vbres_memory(entry->pool, &offset, bytes);
+        memory = v9x_d3d_vbres_read(entry->pool, bytes);
         if (memory != 0) {
             return memory;
         }
@@ -11294,6 +11300,27 @@ static DWORD v9x_d3d_fetch_too_large_bytes;
 static DWORD v9x_d3d_fetch_resident;
 static DWORD v9x_d3d_fetch_resident_ids[2];
 static DWORD v9x_d3d_fetch_resident_id_count;
+/* Why a fetch draw was not: 0 a user stream, a line or a stride; 1 its
+ * vertices not placed; 2 its indices not placed; 3 past a buffer's end. */
+static DWORD v9x_d3d_fetch_resident_why[4];
+
+/* The draw's vertices (and indices) are read by the CPU: their buffers are
+ * better out of write-combined memory (v9x_vbpool_move). */
+static void v9x_d3d_ddi8_cpu_reads(const V9X_D3D_CONTEXT *context,
+                                   const V9X_DP2_DRAW *draw)
+{
+    if (!v9x_d3d_vbres_claimed()) {
+        return;
+    }
+    if (context->ddi8_stream_user == 0ul) {
+        v9x_d3d_vbres_cpu_read(
+            v9x_d3d_ddi8_pool(context, context->ddi8_stream));
+    }
+    if (draw->indices != 0) {
+        v9x_d3d_vbres_cpu_read(
+            v9x_d3d_ddi8_pool(context, context->ddi8_indices));
+    }
+}
 
 static DWORD v9x_d3d_vs9_vertices(DWORD primitive, DWORD count);
 
@@ -11314,6 +11341,7 @@ static int v9x_d3d_ps9_fetch_resident(const V9X_D3D_CONTEXT *context,
     DWORD offset = 0ul;
     DWORD bytes = 0ul;
     DWORD start;
+    DWORD back = 0ul;
     const BYTE *memory;
 
     fetch->resident = 0ul;
@@ -11322,21 +11350,25 @@ static int v9x_d3d_ps9_fetch_resident(const V9X_D3D_CONTEXT *context,
         context->ddi8_stream_user != 0ul ||
         draw->primitive == V9X_D3DPT_LINELIST ||
         draw->primitive == V9X_D3DPT_LINESTRIP) {
+        ++v9x_d3d_fetch_resident_why[0];
         return 0;
     }
     id = v9x_d3d_ddi8_pool(context, context->ddi8_stream);
     memory = id != 0ul ? v9x_d3d_vbres_memory(id, &offset, &bytes) : 0;
     if (memory == 0 || draw->vertices < memory ||
         (DWORD)(draw->vertices - memory) >= bytes) {
+        ++v9x_d3d_fetch_resident_why[1];
         return 0;
     }
     start = (DWORD)(draw->vertices - memory);
     if (draw->indices == 0) {
         if (draw->first > (bytes - start) / stride) {
+            ++v9x_d3d_fetch_resident_why[3];
             return 0;
         }
         start += draw->first * stride;
         if ((bytes - start) / stride < vertices) {
+            ++v9x_d3d_fetch_resident_why[3];
             return 0;
         }
         fetch->index_count = 0ul;
@@ -11353,18 +11385,31 @@ static int v9x_d3d_ps9_fetch_resident(const V9X_D3D_CONTEXT *context,
                 : 0;
 
         if (indices == 0 || (size != 2ul && size != 4ul) ||
-            draw->base < 0l ||
             (const BYTE *)draw->indices < indices ||
             (DWORD)((const BYTE *)draw->indices - indices) >= index_bytes) {
+            ++v9x_d3d_fetch_resident_why[2];
             return 0;
         }
         at = (DWORD)((const BYTE *)draw->indices - indices);
         if (draw->first > (index_bytes - at) / size ||
             vertices > (index_bytes - at) / size - draw->first ||
-            (DWORD)draw->base > (bytes - start) / stride) {
+            (draw->base >= 0l &&
+             (DWORD)draw->base > (bytes - start) / stride)) {
+            ++v9x_d3d_fetch_resident_why[3];
             return 0;
         }
-        start += (DWORD)draw->base * stride;
+        if (draw->base >= 0l) {
+            start += (DWORD)draw->base * stride;
+        } else {
+            /* A negative base: index 0 names a vertex before the draw's
+             * own, which its indices do not reach. The fetch starts there,
+             * inside the span but maybe before this buffer. */
+            back = (DWORD)(-(draw->base + 1l)) + 1ul;
+            if (back > (offset + start) / stride) {
+                ++v9x_d3d_fetch_resident_why[3];
+                return 0;
+            }
+        }
         fetch->index_offset = index_offset + at + draw->first * size;
         fetch->index_32 = size == 4ul ? 1ul : 0ul;
         fetch->index_count = vertices;
@@ -11373,10 +11418,11 @@ static int v9x_d3d_ps9_fetch_resident(const V9X_D3D_CONTEXT *context,
             index_id;
     }
     if (bytes - start < stride) {
+        ++v9x_d3d_fetch_resident_why[3];
         return 0;
     }
-    fetch->vertex_offset = offset + start;
-    fetch->records = (bytes - start) / stride;
+    fetch->vertex_offset = offset + start - back * stride;
+    fetch->records = (bytes - start) / stride + back;
     fetch->vertices = 0;
     fetch->vertex_bytes = 0ul;
     fetch->indices = 0;
@@ -11425,6 +11471,7 @@ static int v9x_d3d_ps9_fetch(const V9X_D3D_ENGINE_OPS *ops,
     if (v9x_d3d_ps9_fetch_resident(context, draw, &fetch)) {
         split.triangles = draw->count;
     } else {
+        v9x_d3d_ddi8_cpu_reads(context, draw);
         status = v9x_vp_fetch_draw(draw, v9x_d3d_fetch_indices,
                                    V9X_D3D_FETCH_INDICES, &split);
         if (status != V9X_VP_OK) {
@@ -11550,6 +11597,7 @@ static v9x_u32 v9x_d3d_ps9_pieces(const V9X_D3D_ENGINE_OPS *ops,
     if (fetched == V9X_D3D_PS9_FETCH_TOO_LARGE) {
         ++v9x_d3d_fetch_declined;
     }
+    v9x_d3d_ddi8_cpu_reads(context, draw);
     status = v9x_dp2_draw(draw, sink, result);
     v9x_d3d_ps9_flush();
     return status;
@@ -12122,6 +12170,13 @@ static void v9x_d3d_vs9_resident_log(void)
     /* The in-place fetch path's draws read where they are. */
     v9x_d3d_ddi7_log_always("vb-fetch", v9x_d3d_fetch_resident,
                             v9x_d3d_fetch_drawn, 0ul, 0ul);
+    v9x_d3d_ddi7_log_always("vb-fwhy", v9x_d3d_fetch_resident_why[0],
+                            v9x_d3d_fetch_resident_why[1],
+                            v9x_d3d_fetch_resident_why[2],
+                            v9x_d3d_fetch_resident_why[3]);
+    /* Buffers moved to cached memory, back, made there, and refused it. */
+    v9x_d3d_vbres_moves(&created, &refused, &renamed, &waited);
+    v9x_d3d_ddi7_log_always("vb-cached", created, refused, renamed, waited);
 }
 
 /* The vertices a primitive count draws, 0 for a primitive this path does
@@ -12192,6 +12247,7 @@ static int v9x_d3d_vs9_resident(const V9X_D3D_CONTEXT *context,
         DWORD offset = 0ul;
         DWORD bytes = 0ul;
 
+        v9x_d3d_vbres_shader_read(id);
         /* A negative base vertex would put a stream's start before its
          * buffer; the copy path rebases it. */
         if (id == 0ul || (size != 2ul && size != 4ul) ||
@@ -12241,6 +12297,7 @@ static int v9x_d3d_vs9_resident(const V9X_D3D_CONTEXT *context,
         id = (vp->stream_user & (1ul << s)) != 0ul
                  ? 0ul
                  : v9x_d3d_ddi8_pool(context, vp->stream_handle[s]);
+        v9x_d3d_vbres_shader_read(id);
         if (id == 0ul || v9x_d3d_vbres_memory(id, &offset, &bytes) == 0) {
             ++v9x_d3d_vs9_resident_why[2];
             return 0;
@@ -13308,11 +13365,13 @@ static void v9x_d3d_ddi8_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
         v9x_d3d_dp2_draw_run();
         v9x_d3d_ps_begin(ops, context, shader, &layout, user->sink,
                          &shader_sink);
+        v9x_d3d_ddi8_cpu_reads(context, &draw);
         status = v9x_dp2_draw(&draw, &shader_sink, &result);
         v9x_d3d_ps_flush();
     } else {
         user->fvf = v9x_dp2_fvf_is_tlvertex(&layout) ? 0 : &layout;
         user->layout = &layout;
+        v9x_d3d_ddi8_cpu_reads(context, &draw);
         status = v9x_dp2_draw(&draw, user->sink, &result);
         user->fvf = saved_fvf;
         user->layout = saved_layout;

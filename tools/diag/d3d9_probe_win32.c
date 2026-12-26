@@ -5987,6 +5987,156 @@ static void d9_hwvs_vb_points(D9_OBJECT *device)
     d9_release(vb);
 }
 
+/*
+ * HwvsVbTl, HwvsVbTlPs: pre-transformed vertices from a dynamic write-only
+ * vertex buffer, 2,048 triangles in a 32 x 32 grid of tiles over the whole
+ * target, filled and drawn 20 times with a DISCARD lock each, red but for
+ * the last, which is green. The driver converts such vertices with the CPU,
+ * so this times how fast it can read a buffer it placed; Ps is under a
+ * ps_1_1. The Us rows are the 20 rounds and a read of the target.
+ * HwvsVbTlFf: the same buffer then drawn three times, a DISCARD lock each,
+ * by fixed-function vertex work the GPU does in place: the last is green.
+ */
+#define D9_TL_GRID   32u
+#define D9_TL_ROUNDS 20u
+#define D9_TL_VERTICES (D9_TL_GRID * D9_TL_GRID * 6u)
+
+static int d9_hwvs_tl_check(D9_OBJECT *device, const char *key, DWORD *argb)
+{
+    static const UINT xs[5] = { 4u, 1020u, 512u, 4u, 1020u };
+    static const UINT ys[5] = { 4u, 4u, 384u, 764u, 764u };
+    UINT n;
+
+    if (!d9_read(device, key, 5ul, xs, ys, argb)) {
+        return 0;
+    }
+    for (n = 0u; n < 5u; ++n) {
+        if (!d9_hwvs_green(argb[n])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void d9_hwvs_vb_tl(D9_OBJECT *device)
+{
+    static const DWORD ps11[] = {
+        0xffff0101ul,
+        0x00000001ul, 0x800f0000ul, 0x90e40000ul,   /* mov r0, v0 */
+        0x0000fffful
+    };
+    static const char *const keys[2] = { "HwvsVbTl", "HwvsVbTlPs" };
+    static const char *const times[2] = { "HwvsVbTlUs", "HwvsVbTlPsUs" };
+    /* The corners of a tile's two triangles. */
+    static const UINT cx[6] = { 0u, 1u, 0u, 1u, 1u, 0u };
+    static const UINT cy[6] = { 0u, 0u, 1u, 0u, 1u, 1u };
+    static const float fx[6] = { -1.0f, 1.0f, -1.0f, 1.0f, 1.0f, -1.0f };
+    static const float fy[6] = { 1.0f, 1.0f, -1.0f, 1.0f, -1.0f, -1.0f };
+    LARGE_INTEGER start;
+    LARGE_INTEGER end;
+    D9_OBJECT *vb = 0;
+    D9_OBJECT *ps = 0;
+    DWORD argb[5];
+    DWORD failed;
+    UINT mode;
+    UINT round;
+    UINT n;
+    int good;
+
+    (void)((d9_create_vb_fn)device->vtbl[DEV9_CREATE_VERTEX_BUFFER])(
+        device, D9_TL_VERTICES * sizeof(D9_VERTEX),
+        D9_USAGE_WRITEONLY | D9_USAGE_DYNAMIC, 0ul, D9_POOL_DEFAULT, &vb, 0);
+    (void)((d9_create_ps_fn)device->vtbl[DEV9_CREATE_PIXEL_SHADER])(
+        device, ps11, &ps);
+    if (vb == 0 || ps == 0) {
+        d9_release(vb);
+        d9_release(ps);
+        d9_line("HwvsVbTl", "NO-BUFFER");
+        return;
+    }
+    QueryPerformanceFrequency(&d9_gt_frequency);
+    for (mode = 0u; mode < 2u; ++mode) {
+        failed = 0ul;
+        ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(
+            device, mode != 0u ? ps : 0);
+        ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                                D9_FVF_XYZRHW_DIFFUSE);
+        ((d9_set_stream_fn)device->vtbl[DEV9_SET_STREAM_SOURCE])(
+            device, 0u, vb, 0u, sizeof(D9_VERTEX));
+        ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+        QueryPerformanceCounter(&start);
+        for (round = 0u; round < D9_TL_ROUNDS; ++round) {
+            D9_VERTEX *v = 0;
+
+            if (((d9_buf_lock_fn)vb->vtbl[BUF9_LOCK])(
+                    vb, 0u, 0u, (void **)&v, D9_LOCK_DISCARD) != 0 ||
+                v == 0) {
+                ++failed;
+                continue;
+            }
+            for (n = 0u; n < D9_TL_VERTICES; ++n) {
+                UINT tile = n / 6u;
+
+                v[n].x = (float)(long)((tile % D9_TL_GRID + cx[n % 6u]) *
+                                       32u);
+                v[n].y = (float)(long)((tile / D9_TL_GRID + cy[n % 6u]) *
+                                       24u);
+                v[n].z = 0.5f;
+                v[n].rhw = 1.0f;
+                v[n].colour = round + 1u == D9_TL_ROUNDS ? 0xff00ff00ul
+                                                         : 0xffff0000ul;
+            }
+            ((d9_plain_fn)vb->vtbl[BUF9_UNLOCK])(vb);
+            if (((d9_draw_fn)device->vtbl[DEV9_DRAW_PRIMITIVE])(
+                    device, D9_PT_TRIANGLELIST, 0u,
+                    D9_TL_VERTICES / 3u) != 0) {
+                ++failed;
+            }
+        }
+        ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+        good = d9_hwvs_tl_check(device, keys[mode], argb);
+        QueryPerformanceCounter(&end);
+        d9_hx(times[mode], d9_gt_us(&start, &end));
+        d9_line(keys[mode], good && failed == 0ul ? "PASS" : "FAIL");
+    }
+
+    ((d9_set_ps_fn)device->vtbl[DEV9_SET_PIXEL_SHADER])(device, 0);
+    ((d9_fvf_fn)device->vtbl[DEV9_SET_FVF])(device,
+                                            D9_FVF_XYZ | D9_FVF_DIFFUSE);
+    ((d9_set_stream_fn)device->vtbl[DEV9_SET_STREAM_SOURCE])(
+        device, 0u, vb, 0u, sizeof(D9_HWVS_VERTEX));
+    failed = 0ul;
+    ((d9_plain_fn)device->vtbl[DEV9_BEGIN_SCENE])(device);
+    for (round = 0u; round < 3u; ++round) {
+        D9_HWVS_VERTEX *v = 0;
+
+        if (((d9_buf_lock_fn)vb->vtbl[BUF9_LOCK])(
+                vb, 0u, 0u, (void **)&v, D9_LOCK_DISCARD) != 0 || v == 0) {
+            ++failed;
+            continue;
+        }
+        for (n = 0u; n < 6u; ++n) {
+            v[n].x = fx[n];
+            v[n].y = fy[n];
+            v[n].z = 0.5f;
+            v[n].color = round == 2u ? 0xff00ff00ul : 0xffff0000ul;
+        }
+        ((d9_plain_fn)vb->vtbl[BUF9_UNLOCK])(vb);
+        if (((d9_draw_fn)device->vtbl[DEV9_DRAW_PRIMITIVE])(
+                device, D9_PT_TRIANGLELIST, 0u, 2u) != 0) {
+            ++failed;
+        }
+    }
+    ((d9_plain_fn)device->vtbl[DEV9_END_SCENE])(device);
+    good = d9_hwvs_tl_check(device, "HwvsVbTlFf", argb);
+    d9_line("HwvsVbTlFf", good && failed == 0ul ? "PASS" : "FAIL");
+
+    ((d9_set_stream_fn)device->vtbl[DEV9_SET_STREAM_SOURCE])(device, 0u, 0,
+                                                             0u, 0u);
+    d9_release(vb);
+    d9_release(ps);
+}
+
 static void d9_hwvs(D9_OBJECT *d3d, HWND window)
 {
     /* D3DVERTEXELEMENT9 as WORDs: POSITION FLOAT3 at 0, COLOR D3DCOLOR
@@ -6196,6 +6346,7 @@ static void d9_hwvs(D9_OBJECT *d3d, HWND window)
             d9_hx("HwvsFfPixel", argb[0]);
             d9_line("HwvsFf", d9_hwvs_green(argb[0]) ? "PASS" : "FAIL");
         }
+        d9_hwvs_vb_tl(device);
     }
 
     /* Textured, as the loading screen and HUD are (still black and
