@@ -130,8 +130,27 @@ Two leads are left, both by reading, neither shown to be the pistol:
    the pistol's skin can move between the two kinds. A fault in one kind would
    come and go. No such fault is known.
 
-What the pistol does when it goes (whole, in parts, or a wrong triangle across
-the view) would tell these apart. The videos have still not been watched.
+### The videos: it is the vsync-off fault
+
+The four videos were watched on 2026-12-26, frame by frame. The pistol does not
+go as an object. It is missing in **horizontal bands with sharp edges**, at a
+different height each frame, with the world whole behind it
+([video 1](../probe/github-39-ut99-pistol-9500gt-2026-12-26/video1-pistol.jpg));
+in video 2 a floor polygon is black in such a band
+([frames](../probe/github-39-ut99-pistol-9500gt-2026-12-26/video2-floor.jpg)).
+That is a buffer on the panel while it is still being drawn: the pistol and the
+HUD come last. Neither lead above gives bands.
+
+The reports agree: the vsync setting is Off (`EngineCaps` bit 1000h), all 6,662
+and 40,992 flips were overridden to unsynced, `FlipUnsyncedHeld=0`, and the game
+flipped about 120 to 140 times a second.
+
+This is
+[the GeForce 210's open issue](2026-11-26-gt218-vsync-off-clears-scanned-buffer.md):
+NV50 is not among the scanouts whose unsynced flips are held until the panel has
+left the old buffer. The code is the same in 1.8.0 and now. **Not confirmed by a
+change**: the test is UT99 in Direct3D with vertical sync on, on the reporter's
+PC. The two leads above stay as gaps found by reading, not as this fault.
 
 ## Machines
 

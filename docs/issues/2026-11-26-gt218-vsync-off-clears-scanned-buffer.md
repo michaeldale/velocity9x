@@ -86,3 +86,11 @@ The owner of M-P2BQPT ran a GeForce 8400 GS Rev. 3 (`10DE:10C3`, the same GT218)
 3DMark 99 and 2000 both "run, but flickers / flipping with vsync off". The same
 symptom at the same setting; not measured there. The fix above is still not
 built.
+
+## 2026-12-26: a 9500 GT, on video
+
+[GitHub 39](2026-12-17-github-39-9500gt-ut99-pistol-32bpp-windows.md): UT99 in
+Direct3D on a G96 (`10DE:0640`, 1.8.0) with the setting Off, at 120 to 140 flips a
+second. The pistol, drawn last, is missing in horizontal bands. Every flip was
+unsynced and `FlipUnsyncedHeld` is 0. So the fault is on the G96 as well, and a
+game shows it as a flickering weapon, not only as a black flash.
