@@ -2498,6 +2498,16 @@ IFDEF V9X_ATI_DPMS
     pop     ecx
 V9xMini_Vesa_Post_Not_Mode:
 ENDIF
+IFDEF V9X_INTEL_MMIO_FINGERPRINT
+    ; Restore the output bit when a successful BIOS mode set clears it.
+    ; The helper refuses until the Haswell MMIO mapping exists.
+    cmp     dx, 4f02h
+    jne     short V9xMini_Vesa_Post_Not_Hsw_Mode
+    cmp     word ptr [ebp.Client_AX], 004fh
+    jne     short V9xMini_Vesa_Post_Not_Hsw_Mode
+    call    V9xMini_Hsw_Hdmi_Audio
+V9xMini_Vesa_Post_Not_Hsw_Mode:
+ENDIF
     cmp     dx, 4f10h
     jne     short V9xMini_Vesa_Post_Done
     push    eax
@@ -4204,6 +4214,61 @@ BeginProc V9xMini_Hsw_Rings_Off
     ret
 EndProc V9xMini_Hsw_Rings_Off
 
+; Enable HDMI audio output on Haswell GT1 (DDI B, transcoder A).
+; Reuse the existing MMIO mapping and validate the PCI BAR and live
+; display route. Leave ELD, timestamps and HDA codec programming alone.
+BeginProc V9xMini_Hsw_Hdmi_Audio
+    pushfd
+    pushad
+    mov     edi, V9xHswMmioLinear
+    test    edi, edi
+    jz      V9xMini_Hsw_Audio_Done
+
+    ; Keep the short PCI checks and read-modify-write together.
+    cli
+    call    V9xMini_I9xx_Pool_Igd_Id
+    cmp     eax, 00a0e8086h
+    jne     V9xMini_Hsw_Audio_Done
+    mov     eax, 80001004h
+    call    V9xMini_I9xx_Pool_Igd_Config
+    test    eax, 2
+    jz      V9xMini_Hsw_Audio_Done
+    mov     eax, 80001014h
+    call    V9xMini_I9xx_Pool_Igd_Config
+    test    eax, eax
+    jnz     V9xMini_Hsw_Audio_Done
+    mov     eax, 80001010h
+    call    V9xMini_I9xx_Pool_Igd_Config
+    and     eax, 0ffc00000h
+    cmp     eax, V9xHswMmioBase
+    jne     V9xMini_Hsw_Audio_Done
+
+    ; Require the live display power well, pipe A and HDMI DDI B route.
+    test    dword ptr [edi+045404h], 40000000h
+    jz      short V9xMini_Hsw_Audio_Done
+    test    dword ptr [edi+070008h], 80000000h
+    jz      short V9xMini_Hsw_Audio_Done
+    mov     eax, [edi+060400h]
+    and     eax, 0ff070000h
+    cmp     eax, 090030000h
+    jne     short V9xMini_Hsw_Audio_Done
+
+    ; AUD_PIN_ELD_CP_VLD, bit 2: output presence on transcoder A.
+    ; Leave all other bits intact, including ELD_VALID. Idempotent.
+    mov     eax, [edi+0650c0h]
+    cmp     eax, 0ffffffffh
+    je      short V9xMini_Hsw_Audio_Done
+    test    eax, 4
+    jnz     short V9xMini_Hsw_Audio_Done
+    or      eax, 4
+    mov     [edi+0650c0h], eax
+    mov     eax, [edi+0650c0h]        ; posting read
+V9xMini_Hsw_Audio_Done:
+    popad
+    popfd
+    ret
+EndProc V9xMini_Hsw_Hdmi_Audio
+
 ; In EBX = GTTMMADR, ECX = GMADR, EDX = BDSM, V9xHswRequestOffset = the
 ; reserve's aperture offset. Out AX = 1 with EBX = MMIO linear, ECX =
 ; reserve linear, EDX = 0 or 10h (reused); or AX = 0, EBX = ECX = 0, EDX =
@@ -4491,6 +4556,12 @@ V9xMini_Hsw_Open_Refused_Pop:
     xor     ecx, ecx
     xor     ax, ax
 V9xMini_Hsw_Open_Exit:
+    ; Cold Enable and reused DirectDraw descriptors both reach here.
+    ; A refused engine open is unchanged; audio is not a prerequisite.
+    cmp     ax, 1
+    jne     short V9xMini_Hsw_Open_No_Audio
+    call    V9xMini_Hsw_Hdmi_Audio
+V9xMini_Hsw_Open_No_Audio:
     pop     ebp
     pop     edi
     pop     esi
