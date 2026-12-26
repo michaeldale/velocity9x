@@ -4,31 +4,34 @@ All notable Velocity9x changes are recorded here. The project uses semantic
 version numbers for product milestones; diagnostic builds retain a separate
 build identifier so exact guest-tested binaries remain traceable.
 
-## 1.12.0 - not yet released
+## 1.12.0 - 2026-12-26
 
 - **`ati` package, Radeon R7 240 and R7 250 class (Oland): DirectX 9
   programs get hardware vertex processing, with vertex shader 2.0.** The GPU
   runs the program's vertex shaders, or its transforms and lighting, and
   reads vertex buffers in place. Measured on an R7 250 in an i5-4570:
-  3DMark03 completes at 2451, 1104 before. Other Oland cards share the code
-  and have not run it
-  ([record](docs/decisions/2026-12-24-oland-hardware-vertex-processing.md)).
+  3DMark03 completes at 2451, 1104 before, and at 3170 with this release's
+  later changes. The other Oland cards and the FirePro W4100, W7000 and W9000
+  share the code and have not run it
+  ([record](docs/decisions/2026-12-24-oland-hardware-vertex-processing.md),
+  [3170](docs/decisions/2026-12-26-gcn-vertex-constant-rows.md)).
 - **`ati` package, Carrizo: a DirectX 9 draw could use old vertices.** Found
   on the R7 250, where about one draw in 1,000 of a test went missing. The
-  Carrizo has shared the code since 1.11.0; no missing draw was seen there,
-  and the fix has not run on one (same record).
+  Carrizo has shared the code since 1.11.0; no missing draw was seen there.
+  It passes the driver's tests with the fix (same record).
 - **`ati` package, Carrizo and Cezanne: a DirectX 9 object could be drawn
   black.** A vertex shader's colours are now held to 0..1, as Direct3D
   holds them. In 1.11.0 since DirectX 9 vertex shaders began running on the
-  GPU. Found and checked on the R7 250, on a rock in 3DMark03; not run on
-  the other two. Vertex fog is held the same way
+  GPU. Found and checked on the R7 250, on a rock in 3DMark03; the other
+  two pass the driver's tests with it. Vertex fog is held the same way
   ([issue](docs/issues/2026-12-24-gcn-hwvp-colour-not-clamped.md)).
 - **`ati` package, Radeon R3E and R3 (`1002:9854`, `1002:9850`): DirectX 9
   with pixel shaders up to 3.0 and vertex shader 2.0.** Also two textures in
   one pass, compressed textures, stencil, cube and volume textures, and
-  128 MiB of video memory instead of 16. The GPU processes the vertices. Run
-  on the 9854, where 3DMark 2001 SE and 3DMark03 complete (1393); not yet on
-  the 9850 ([record](docs/decisions/2026-12-26-mullins-directx9.md),
+  128 MiB of video memory instead of 16. The GPU processes the vertices. On
+  the 9854 3DMark 2001 SE and 3DMark03 complete (1742); the 9850's owner
+  reports 3DMark03 completing at 1024x768
+  ([record](docs/decisions/2026-12-26-mullins-directx9.md),
   [vertices](docs/decisions/2026-12-26-mullins-hardware-vertices.md)).
 - **`ati` package, GCN Radeons: the driver no longer gives up on a chip that
   is only slow.** It halted the 3D engine when everything queued took longer
@@ -39,14 +42,14 @@ build identifier so exact guest-tested binaries remain traceable.
 - **`ati` package, GCN Radeons: long lists of points no longer stall a
   DirectX 9 program.** Past 8,192 points the processor read them back from
   video memory, at up to 69 ms a draw. 20 draws of 20,000 points went from
-  1,382 to 25 ms on the R3E, and as far on an R7 250 and a Carrizo; not run
-  on the Cezanne. 3DMark03's score did not change
+  1,382 to 25 ms on the R3E, and as far on an R7 250 and a Carrizo; not
+  timed on the Cezanne. 3DMark03's score did not change
   ([record](docs/decisions/2026-12-26-gcn-long-point-lists-in-place.md)).
 - **`ati` package, GCN Radeons: programs that transform vertices on the
   processor no longer crawl.** The processor read them back from video
   memory. 3DMark03's CPU Test 1 went from 0.2 to 6.8 frames a second on a
   Carrizo and CPU Test 2 from 1.8 to 2.4; its score does not count them. Also
-  run on the R3E and an R7 250, not on the Cezanne
+  run on the R3E and an R7 250; not timed on the Cezanne
   ([record](docs/decisions/2026-12-26-gcn-cached-vertex-buffers.md)).
 - **`ati` package, GCN Radeons: AquaMark 3 is drawn right.** Most of each
   scene was missing or covered by flat white. The driver kept 48 vertex
@@ -115,15 +118,15 @@ build identifier so exact guest-tested binaries remain traceable.
   ([issue](docs/issues/2026-12-23-cezanne-first-shader-draws-after-boot-missing.md)).
 - **`ati` package: the Radeon R3 in the AMD A4-6210 (Beema, `1002:9850`) is
   claimed.** It is the R3E's chip under another id and uses its code: Direct3D
-  with one texture stage, OpenGL, and DirectDraw on the graphics chip. Added
-  from a DOS survey; its owner reports the desktop and Quake III Arena right
-  (GitHub issue 86,
+  up to DirectX 9, OpenGL, and DirectDraw on the graphics chip. Added from a
+  DOS survey; its owner reports the desktop, Quake III Arena and 3DMark2001 SE
+  right at 640x480 to 1024x768 (GitHub issue 86,
   [record](docs/decisions/2026-12-24-mullins-9850-a4-6210.md)).
 - **`ati` package, GCN Radeons: the left 32 pixels of 3D scenes at 800x600
   are right.** Drawing past the screen's right edge left wrong depth values at
   its left, so parts of the scene were missing there. Seen in 3DMark2001 SE on
-  the R3E and the HP t630, and gone on both; not run on the others (GitHub
-  issue 86,
+  the R3E and the HP t630, and gone on both; the A4-6210's owner confirms it.
+  Not looked at on the others (GitHub issue 86,
   [issue](docs/issues/2026-12-24-github-86-9850-3dmark2001-800x600-flicker.md)).
 - **`ati` package, GCN Radeons: a program is told when there is no room for a
   texture.** Before, Windows placed the texture where the chip could not read
