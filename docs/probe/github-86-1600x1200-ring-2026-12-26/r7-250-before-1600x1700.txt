@@ -1,0 +1,10 @@
+Size=1600x1700
+Copies=600 of 600
+LastHr=00000000
+Checks=12
+BadChecks=0
+WrongRows=0
+TotalMs=1760
+SlowestMs=17
+SlowestAt=163
+Result=PASS
