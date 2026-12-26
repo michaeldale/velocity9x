@@ -269,3 +269,86 @@ Still owed: the owner watching a run (asked 2026-12-10, no reply
 yet). A trial build that waits on the RB3D cache after the drain (its
 busy bit is not checked yet) would close the gap, but only the owner
 can see whether it changes the band.
+
+## 2026-12-26: draws did not wait for the flip on this chip
+
+Status: **a fault found by reading and measured on another card; fixed in
+the core; not run on an X1300, and not shown to be the band.**
+
+`Flip` returns once the new address is written. The scanout takes it at the
+next blank, and until then the monitor is still sent the old page, which on
+a two-buffer chain is the next back buffer. Locks and Blts of that page wait
+(`v9x_lock_flip_guard`, `v9x_blt_flip_guard`). Draws waited only in the
+engines with a wait of their own: Gen3, Gen4, Haswell, ViRGE, Rage 128 and
+the GCN parts. `d3d_rs690.c` (X1200, X1300, X600) had none.
+
+`DrawsIntoPresented=0`, which the 12-06 and 12-10 entries lean on, does not
+cover this: it compares the target with the page the flip *named*, not the
+page it *released*.
+
+It fits what is known of the band, by reasoning only:
+
+- a page drawn while it is being sent shows its old picture down to where
+  the beam was when the drawing landed, and the new one below: an older
+  strip at the top;
+- a grab is taken at the flip, when the page is finished, so it is whole;
+- software rendering locks the page, and a Lock waits;
+- flips are taken in the blank, as the scan probe measured.
+
+Against it, or not explained: Final Reality clears its back buffer, and
+that clear waits. In the last frames of all three 12-10 snapshots the first
+draw came after the flip was done. `BltFlipWaited=17838` for 20,559 flips
+leaves 2,721 frames whose clear found nothing to wait for or that had none;
+which scenes those are is not recorded. The band was reported in almost
+every frame of the tunnel and ship tests.
+
+### The fix
+
+`v9x_d3d_flip_guard` (`d3d_core.c`), before every engine draw entry: a draw
+into the released page waits while the flip is pending. The Rage 128 (its
+wait is in the command stream) and Gen3 (it reads the plane base again after
+its own wait) say so in their limits (`flip_waits_itself`) and are left
+alone. `DrawsFlipWaited` in V9XTRACE counts the draws that had to wait, so a
+run on the X1300 will say how often it was exposed.
+
+A program that draws without clearing and cannot keep up with the monitor's
+rate may run slower with two buffers: its first draw now waits for the
+blank, as it does on the cards that already had the wait.
+
+### Measured on the HD 4600 (W9QI5A83, 1024x768x16, VSync=0)
+
+dispbench DB3D `FlipSafety`, with a new case, `DrawOnly`: the `Draw` case
+without its clear. `Draw` clears first, and the clear's wait hid this from
+it. Haswell's own wait was taken out for the two middle rows, so that they
+test the shared code alone.
+
+| HAL | Boot | Draw: early / judged | DrawOnly: early / judged | DrawsFlipWaited |
+|---|---|---|---|---|
+| 1.12.0 as released | 622 | 0 / 119 | 0 / 119 | (whole boot) |
+| no draw wait at all | 623 | 0 / 118 | **110 / 110** | 0 |
+| the shared wait only | 624 | 0 / 118 | **0 / 119** | 120 |
+| the fix as it is in the tree | 625 | 0 / 119 | 0 / 118 | 120 |
+
+With no wait every draw was finished 3 to 5 % of a refresh after the blank;
+with it, at 98 to 102 %. Evidence:
+[`../probe/gh43-flip-guard-2026-12-26/`](../probe/gh43-flip-guard-2026-12-26/).
+The machine is back on its released HAL (boot 626, compared byte for byte).
+
+`Lock` read 56 to 58 early of about 119 in all four runs, against 0 in
+November. All 120 found the flip pending and 58 were not for the released
+page. This machine has `StartupLogo=1`, `Lock` is the first case to run, and
+while the two-second logo is up the page on screen is the logo's, not the
+program's. That is read from `v9x_flip_body`; a run with the logo off was
+not made.
+
+Other machines tried: the HD 7570's vsync flips do not wait at all
+([its own record](2026-12-26-evergreen-hd7570-vsync-flips-do-not-wait.md)),
+so nothing could be judged there; the Voodoo5 does not flip in hardware
+(`FlipHandled=0`), so it is not exposed.
+
+Gates: run-checks passed on this tree (58a7bec5-dirty).
+
+### Owed
+
+The owner running Final Reality and System Shock 2 on a build with this. The
+PC (M-5CAPM3) was last online on 2026-12-15.

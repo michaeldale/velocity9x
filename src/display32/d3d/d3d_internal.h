@@ -795,6 +795,15 @@ typedef struct v9x_d3d_engine_limits {
      */
     DWORD pool_targets;
     /*
+     * Nonzero when the engine holds a draw off the page a pending flip is
+     * taking off the screen by itself, so the core must not wait for it
+     * first (v9x_d3d_flip_guard): the Rage 128, whose wait goes into its
+     * command stream and costs the CPU nothing, and Gen3, which reads its
+     * plane base again after a wait of its own. Appended 2026-12-26; an
+     * initialiser that stops short leaves it zero, and the core waits.
+     */
+    DWORD flip_waits_itself;
+    /*
      * APPEND ONLY, and the reason is not style. The initialisers below are
      * positional - C89 has no designated form - and every member is an
      * arithmetic type, so inserting a field in the middle silently reassigns

@@ -6,6 +6,16 @@ build identifier so exact guest-tested binaries remain traceable.
 
 ## 1.13.0 - not yet released
 
+- **Every package: with vsync on, a Direct3D, OpenGL or Glide draw no longer
+  changes the picture still on the screen.** Straight after a page flip the
+  old page is shown until the monitor's next refresh. On the Radeon X1200,
+  X1300 and X600 and several older cards, a program that did not clear the
+  screen first could draw into it during that time. The driver now waits, as
+  it already did on Intel, Rage 128 and newer Radeon cards. Measured on an
+  HD 4600 with its own wait taken out; not yet run on an X1300, where it may
+  be the cause of GitHub issue 43
+  ([record](docs/issues/2026-12-06-github-43-x1300-stale-band-at-top.md)).
+
 ## 1.12.0 - 2026-12-26
 
 - **`ati` package, Radeon R7 240 and R7 250 class (Oland): DirectX 9

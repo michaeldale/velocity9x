@@ -2009,6 +2009,42 @@ static void v9x_d3d_census_record(const V9X_R3D_DRAW *draw,
 }
 
 /*
+ * A draw into the page the last flip is taking off the screen, while that
+ * flip is pending, waits for the flip. Flip returns once the address is
+ * written; the scanout takes it at the next blank, and until then the
+ * monitor is still being sent the old page. Direct3D does not ask
+ * GetFlipStatus before it draws. A program that clears the page first is
+ * held by the clear (v9x_blt_flip_guard); one that draws over the whole
+ * screen without a clear was held only by the engines with a wait of
+ * their own, and on the rest its first draws changed the picture being
+ * shown (docs\issues\2026-12-06-github-43-x1300-stale-band-at-top.md).
+ *
+ * Here, ahead of every engine entry, so that an engine cannot miss it. An
+ * engine that still waits for itself finds nothing pending; one that must
+ * not be waited for first says so (limits flip_waits_itself). A program
+ * with three buffers never draws there. A wait that runs out goes ahead,
+ * as the Blt and Lock rules do.
+ */
+static void v9x_d3d_flip_guard(const V9X_D3D_ENGINE_OPS *ops,
+                               DWORD target_offset)
+{
+    int waited;
+
+    if (target_offset != v9x_present_retiring_offset() ||
+        (ops->limits != 0 && ops->limits->flip_waits_itself != 0ul) ||
+        !v9x_flip_pending()) {
+        return;
+    }
+    waited = v9x_flip_wait_done();
+    if (waited != V9X_FLIP_WAIT_NONE) {
+        ++v9x_hal->d3d_diagnostics.draws_flip_waited;
+        if (waited == V9X_FLIP_WAIT_TIMEOUT) {
+            ++v9x_hal->d3d_diagnostics.draws_flip_wait_timeouts;
+        }
+    }
+}
+
+/*
  * One batch to the engine, by whichever entry it serves. A batch with
  * pairs goes on two units when the engine accepts that draw; otherwise
  * it is drawn as stage 0 alone, which is what every build before this
@@ -2021,6 +2057,7 @@ static int v9x_d3d_dispatch_engine(const V9X_D3D_ENGINE_OPS *ops,
 {
     V9X_R3D_DRAW draw;
 
+    v9x_d3d_flip_guard(ops, context->target_offset);
     if (ops->draw == 0) {
         return ops->draw_triangles(context, vertices, triangle_count);
     }
@@ -2306,6 +2343,7 @@ static int v9x_d3d_draw_indexed_whole(
         v9x_d3d_census_record(&draw, (const V9X_D3DTLVERTEX *)pool,
                               vertex_count / 3ul);
     }
+    v9x_d3d_flip_guard(ops, draw.target.offset);
     result = ops->draw_indexed(&draw, pool, vertex_count, indices,
                                index_count, strip, cull);
     if (result < 0) {
@@ -7411,6 +7449,7 @@ static void v9x_d3d_tnl_flush(V9X_D3D_CONTEXT *context)
     tnl.segment_count = 0ul;
     tnl.normals = (block->key.inputs & V9X_R3D_TNL_IN_NORMAL) != 0ul
                       ? block->normals : 0;
+    v9x_d3d_flip_guard(ops, draw.target.offset);
     result = ops->draw_tnl(&draw, block->vertices, 1ul, &tnl);
     if (result < 0) {
         ++block->declined;
@@ -10292,6 +10331,7 @@ static void v9x_d3d_ps_flush(void)
     if (batch->triangles == 0ul) {
         return;
     }
+    v9x_d3d_flip_guard(batch->ops, batch->draw.target.offset);
     if (batch->ops->draw_shader(&batch->draw, &batch->shader,
                                 v9x_d3d_ps_vertices, batch->triangles)) {
         batch->context->ddi8_ps_triangles += batch->triangles;
@@ -10876,6 +10916,7 @@ static void v9x_d3d_ps9_flush(void)
     if (batch->triangles == 0ul) {
         return;
     }
+    v9x_d3d_flip_guard(batch->ops, batch->draw.target.offset);
     if (batch->ops->draw_shader9(&batch->draw, &batch->shader,
                                  v9x_d3d_ps9_vertices, batch->triangles)) {
         v9x_d3d_ps9_state(batch->context)->triangles += batch->triangles;
@@ -11497,6 +11538,7 @@ static int v9x_d3d_ps9_fetch(const V9X_D3D_ENGINE_OPS *ops,
      * 2026-12-21-gcn-3dmark03-where-the-frame-goes.md). */
     fetch.z_clip = v9x_d3d_depth_clipped(context) ? 1ul : 0ul;
 
+    v9x_d3d_flip_guard(ops, batch->draw.target.offset);
     drawn = ops->draw_shader9_fetch(&batch->draw, &batch->shader, &fetch);
     if (drawn < 0) {
         ++v9x_d3d_fetch_why[V9X_D3D_FETCH_WHY_ENGINE];
@@ -13250,6 +13292,7 @@ static int v9x_d3d_vs9_piece(V9X_D3D_CONTEXT *context,
     compacted = vs->resident == 0ul && split.index_count != 0ul &&
                 split.vertices / 2ul > split.index_count &&
                 v9x_d3d_vs9_compact(decl, &split);
+    v9x_d3d_flip_guard(ops, v9x_d3d_ps9_batch.draw.target.offset);
     drawn = ops->draw_shader9_vs(&v9x_d3d_ps9_batch.draw,
                                  &v9x_d3d_ps9_batch.shader, vs);
     /* Too many vertex bytes in one go: an indexed piece's vertices
@@ -16472,6 +16515,7 @@ static int v9x_r3d_sink_batch(void *user, const V9X_R3D_VERTEX *vertices,
 {
     V9X_R3D_SINK *sink = (V9X_R3D_SINK *)user;
 
+    v9x_d3d_flip_guard(sink->ops, sink->draw->target.offset);
     if (!sink->ops->draw(sink->draw, vertices, triangle_count)) {
         return 0;
     }
@@ -16554,6 +16598,7 @@ static DWORD v9x_r3d_draw_two_units(const V9X_D3D_ENGINE_OPS *ops,
         }
     }
     outcome->submitted = 0ul;
+    v9x_d3d_flip_guard(ops, draw->target.offset);
     if (!ops->draw(draw, vertices, request->triangle_count)) {
         return V9X_R3D_RESULT_INDETERMINATE;
     }
@@ -16835,6 +16880,7 @@ static DWORD v9x_r3d_draw_shader_body(const V9X_R3D_ABI_SHADER_DRAW *request,
         if (count > V9X_D3D_PS_TRIANGLES) {
             count = V9X_D3D_PS_TRIANGLES;
         }
+        v9x_d3d_flip_guard(ops, draw.target.offset);
         if (!ops->draw_shader(&draw, &shader,
                               request->vertices +
                                   done * 3ul * V9X_R3D_ABI_SHADER_FLOATS,
@@ -17020,6 +17066,7 @@ static DWORD v9x_r3d_draw_tnl_body(const V9X_R3D_ABI_TNL_DRAW *request,
     }
 
     outcome->submitted = 0ul;
+    v9x_d3d_flip_guard(ops, draw.target.offset);
     drawn = ops->draw_tnl(&draw, (const V9X_R3D_VERTEX *)inner->vertices,
                           inner->triangle_count, &tnl);
     if (drawn < 0) {

@@ -240,7 +240,8 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_i9xx_limits = {
     /* Render-target textures stolen memory has no room for go in the pool
      * (v9x_d3d_i9xx_create_texture), and draws bound them by its end
      * (docs\plans\gen3-render-targets-in-the-pool.md). */
-    1ul                         /* pool_targets           */
+    1ul,                        /* pool_targets           */
+    1ul                         /* flip_waits_itself      */
 };
 
 /*

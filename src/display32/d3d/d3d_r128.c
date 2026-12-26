@@ -88,7 +88,24 @@ static const V9X_D3D_ENGINE_LIMITS v9x_d3d_r128_limits = {
     32752ul,        /* target_pitch_max_xrgb8888 */
     0ul,            /* depth32_bits: Z16 only for now */
     1ul,            /* centre_in_engine: draw and draw_indexed move */
-    1ul             /* texture_stages: one, as texture_units; two with the ring */
+    1ul,            /* texture_stages: one, as texture_units; two with the ring */
+    0ul,            /* guard_band_ddi6 */
+    0ul,            /* dxt_textures */
+    0ul,            /* modulate2x */
+    0ul,            /* bump_luminance */
+    0ul,            /* batch_triangles */
+    0ul,            /* indexed_pool_vertices */
+    0ul,            /* indexed_two_units */
+    0ul,            /* stencil_bits */
+    0ul,            /* dx9_features */
+    0ul,            /* alpha_targets */
+    0ul,            /* luminance16 */
+    0ul,            /* depth32_shift */
+    0ul,            /* color_input */
+    0ul,            /* specular_fog_program */
+    0ul,            /* cube_textures_off */
+    0ul,            /* pool_targets */
+    1ul             /* flip_waits_itself: WAIT_UNTIL in the stream */
 };
 
 static DWORD v9x_d3d_r128_vram_base(void)
