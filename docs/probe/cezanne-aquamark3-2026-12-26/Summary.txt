@@ -1,0 +1,39 @@
+Benchmark 2026-12-26 11-00-23
+
+Processor:
+Vendor	AuthenticAMD
+Name	AMD Ryzen 9 5900HX with Radeon Graphics        
+Speed (MHz)	3293
+Type	0.15.0.0
+Flags	0x2FD3FBFF
+Processors	1
+Intel HyperThreading	n/a
+Memory (OS)	2147479552	2047 MB
+
+Graphics hardware:
+Description	Velocity9x VBE-generic display (any VESA VBE 2.0+ adapter)
+Vendor	4098	ATI
+Device	5688	
+SubSys	19075074
+Revision	196
+Core clock (MHz)	0
+Memory clock (MHz)	0
+Driver	V9XHAL.DLL
+Version	1.12.0.0
+Video Memory	248512512	237 MB
+Texture Memory	239075328	228 MB
+
+Operating system:
+Version	Microsoft Windows 98 SE 
+Build	2222
+
+
+Benchmark results:
+Pass	AvgFPS	MinFPS	MaxFPS	AvgFPS GFX	AvgFPS CPU	AvgTrianglesPerSecond	MinTrianglesPerSecond	MaxTrianglesPerSecond	AvgPixelPerSecond		DisplayWidth	DisplayHeight	DisplayDepth	AntialiasingMode	AntialiasingQuality	AnisotropicFiltering	DetailLevel
+1	19.8926	6.6477	60.0394	20.3335	923.8280	6628769	2599725	13219088	n/a		1024	768	32	0	1	4	5
+
+
+GFX score:	2034
+CPU score:	46192
+
+AquaMark score:	19892

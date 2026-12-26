@@ -92,4 +92,15 @@ The same build on M-VEYK4N (Ryzen 9 5900HX, GCN 5), Windows 98 SE, boot 324.
 
 - V9XD9 158 of 158, `/hwvs` 72 of 72.
 
-Only the driver's own tests were run: no 3DMark03 and no AquaMark 3.
+Later that day its owner ran AquaMark 3 themselves, on `e97c11bc` (boot 328,
+these changes plus the copy ring fix), and left the results on the machine
+([summary](../probe/cezanne-aquamark3-2026-12-26/Summary.txt)):
+
+| Score | GFX | CPU | Average | Lowest | Highest |
+|---|---|---|---|---|---|
+| 19892 | 2034 | 46192 | 19.89 fps | 6.65 | 60.04 |
+
+One run at 1024x768x32, no antialiasing, 4x anisotropic filtering, very high
+detail. "It's looking good", by the owner's account. We saw the score page and
+no frame of the scenes. There is no AquaMark 3 run on this machine from before
+the changes. 3DMark03 was not run.

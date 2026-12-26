@@ -55,9 +55,11 @@ build identifier so exact guest-tested binaries remain traceable.
   scene was missing or covered by flat white. The driver kept 48 vertex
   shaders and the program makes more than 256; it now keeps 2,048, and 256
   pixel shaders. Four more ways of mixing textures work with a vertex shader.
-  Run on a Carrizo; an R7 250 and the R3E pass the driver's tests and
-  3DMark03 with it, and the Cezanne the driver's tests
-  ([record](docs/decisions/2026-12-26-gcn-hwvp-shader-tables.md)).
+  Run on a Carrizo, and on a Cezanne by its owner, who reports it looking
+  good (19892); an R7 250 and the R3E pass the driver's tests and 3DMark03
+  with it
+  ([record](docs/decisions/2026-12-26-gcn-hwvp-shader-tables.md),
+  [Cezanne](docs/decisions/2026-12-26-gcn-vertex-constant-rows.md)).
 - **`ati` package, GCN Radeons: faster with many vertex and index buffers.**
   Past 1,024 of them the processor read the rest back from video memory for
   every draw. The limit is now 4,096. AquaMark 3 went from 6472 to 10735 on a
