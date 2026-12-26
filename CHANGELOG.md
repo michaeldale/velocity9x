@@ -10,9 +10,9 @@ build identifier so exact guest-tested binaries remain traceable.
   changes the picture still on the screen.** Straight after a page flip the
   old page is shown until the monitor's next refresh. On the Radeon X1200,
   X1300 and X600, the HD 5000 to HD 7000 cards on the same path and several
-  older cards, a program that did not clear the
-  screen first could draw into it during that time. The driver now waits, as
-  it already did on Intel, Rage 128 and newer Radeon cards. Measured on an
+  older cards, a program that did not clear the screen first could draw into
+  it during that time. The driver now waits, as it already did on Intel,
+  Rage 128 and newer Radeon cards. Measured on an
   HD 7570: 120 of 120 such draws reached the screen early with 1.12.0, none
   with this. Not yet run on an X1300, where it may be the cause of GitHub
   issue 43
