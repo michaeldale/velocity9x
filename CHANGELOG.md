@@ -133,9 +133,9 @@ build identifier so exact guest-tested binaries remain traceable.
   Copying a picture of more than about 1,100 lines could fill the copy
   engine's queue exactly, which the engine took for an empty one, and stop it.
   Shorter copies could do it when they followed each other without a pause.
-  Reported on the A4-6210, reproduced and fixed on the HP t630. The R7 250
-  and HD 7570 run the same check and never showed the fault; the other chips
-  have the check and have not run it (same issue).
+  Reported on the A4-6210, reproduced and fixed on the HP t630. The R7 250,
+  HD 7570 and Cezanne run the same check and never showed the fault; the other
+  chips have the check and have not run it (same issue).
 
 ## 1.11.0 - 2026-12-23
 

@@ -1,0 +1,10 @@
+Size=2048x2000
+Copies=300 of 300
+LastHr=00000000
+Checks=6
+BadChecks=0
+WrongRows=0
+TotalMs=139
+SlowestMs=6
+SlowestAt=81
+Result=PASS
