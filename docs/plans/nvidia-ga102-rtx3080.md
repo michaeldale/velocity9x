@@ -95,6 +95,11 @@ Gate: runlist and copy-engine registers read as real values. **If they
 are refused, the plan ends here** and the card stays on `vbe`, with
 Phase 2 still worth doing.
 
+**Built 2026-12-27, not run on the card**: `V9XNVG.EXE`, shared with the
+GT 630 and described in [its plan](nvidia-gf108-gt630.md). The runlist
+registers are found from the chip's own device table, by the VxD, which
+refuses any other address in that range.
+
 ### Phase 2: 16 bpp full-screen modes
 
 Many Windows 98 games ask for 640x480x16, and this BIOS has none, so they

@@ -76,6 +76,19 @@ the machine restarts normally afterwards.
 What it settles: whether the BIOS leaves BAR1 reaching all of video
 memory, which decides how Phase 2 gets its heap.
 
+**Built 2026-12-27, not run on the card.** `scripts/build-nvg-mmio-probe.ps1`
+makes `V9XNVG.EXE` and `NVGMM.VXD`, one tool for this card and the RTX
+3080. The report is `C:\V9XDIAG\V9XNVG.INI`. Reading video memory through
+BAR1 is a separate switch, `/bar1`, for a second run once the first is
+clean: an address BAR1 does not map may raise a fault on the card. It
+samples the first 64 MiB, not all of it.
+
+Checked without the card: the built VxD run in an emulator against a
+made-up GF108 and GA102, where it accepted every offset the tool asks for,
+refused 30 bad requests and wrote to neither; and on the t630 (Windows 98,
+no NVIDIA card), where `/selftest` passes and a plain run ends
+`NO-GF108-OR-GA102`.
+
 ### Phase 2: a device row, flips, and video memory
 
 - A `gf108` module tree beside `gt218/`, and a row in the `nvidia`
