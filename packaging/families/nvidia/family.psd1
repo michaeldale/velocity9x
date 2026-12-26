@@ -12,8 +12,8 @@
 @{
     SchemaVersion = 1
     Id = 'nvidia'
-    DisplayName = 'NVIDIA RIVA 128, GeForce 210, GeForce 9500 GT and GeForce FX 5200'
-    Description = 'NVIDIA RIVA 128 and 128ZX (PCI 12D2:0018): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8 and 32 bpp, Direct3D on the 3D engine at 16 bpp, CPU drawing otherwise. GeForce 210 (PCI 10DE:0A65, and the GeForce G210 at 10DE:0A60): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8, 16 and 32 bpp, Direct3D on the 3D engine at 16 and 32 bpp with Z16, CPU drawing otherwise. GeForce 9500 GT (PCI 10DE:0640): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy, page flips, Direct3D on the 3D engine at 16 and 32 bpp with the Z kept at 24 bits, CPU drawing otherwise. GeForce FX 5200 (PCI 10DE:0322): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy, CPU drawing otherwise.'
+    DisplayName = 'NVIDIA RIVA 128, GeForce 210, GeForce 9500 GT, GeForce FX 5200 and GeForce GT 630'
+    Description = 'NVIDIA RIVA 128 and 128ZX (PCI 12D2:0018): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8 and 32 bpp, Direct3D on the 3D engine at 16 bpp, CPU drawing otherwise. GeForce 210 (PCI 10DE:0A65, and the GeForce G210 at 10DE:0A60): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy at 8, 16 and 32 bpp, Direct3D on the 3D engine at 16 and 32 bpp with Z16, CPU drawing otherwise. GeForce 9500 GT (PCI 10DE:0640): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy, page flips, Direct3D on the 3D engine at 16 and 32 bpp with the Z kept at 24 bits, CPU drawing otherwise. GeForce FX 5200 (PCI 10DE:0322): VBE mode set, the 2D engine for DirectDraw and GDI fill and copy, CPU drawing otherwise. GeForce GT 630 (PCI 10DE:0F00): VBE mode set, page flips, CPU drawing.'
 
     Chips = @(
         @{
@@ -279,6 +279,48 @@
             )
         }
         @{
+            Id = 'gf108'
+            Name = 'NVIDIA GeForce GT 630'
+            VendorId = '10DE'
+            DeviceId = '0F00'
+            # No SubsystemId: the seen board's reads 0000:0000.
+            DeviceDesc = 'Velocity9x NVIDIA GeForce GT 630'
+            Adapter = 'NVIDIA GeForce GT 630'
+            ClockDetector = 'nvidia-gf108-unavailable-v1'
+            ModeSwitching = 'vbe-lfb'
+            # Fermi: no drawing engine until it has page tables, a channel
+            # and microcode (docs\plans\nvidia-gf108-gt630.md). Flips go
+            # through the GT218's VGA start address (eng_nv50.c), and GDI
+            # draws in the screen shadow.
+            Acceleration = 'none'
+            Direct3D = 'not-advertised'
+            EngineType = 'GF100'
+            EngineCaps = @('FLIP')
+            # What the seen card's VBE reports through 4F00h.
+            VideoMemoryBytes = 14680064
+
+            # The family's rows; every mode number is in this BIOS's list
+            # (docs\probe\rtx3080-gt630-vbe-2026-12-27\gt630\V9XSURV.INI).
+            # Its 32 bpp and 1280-wide modes come from the boot-time merge.
+            Modes = @(
+                @{ BitsPerPixel = 8; Width = 640; Height = 480; RefreshRate = 60; VbeMode = '0101' }
+                @{ BitsPerPixel = 8; Width = 800; Height = 600; RefreshRate = 60; VbeMode = '0103' }
+                @{ BitsPerPixel = 8; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0105' }
+                @{ BitsPerPixel = 8; Width = 640; Height = 400; RefreshRate = 60; VbeMode = '0100' }
+                @{ BitsPerPixel = 16; Width = 640; Height = 480; RefreshRate = 60; VbeMode = '0111' }
+                @{ BitsPerPixel = 16; Width = 800; Height = 600; RefreshRate = 60; VbeMode = '0114' }
+                @{ BitsPerPixel = 16; Width = 1024; Height = 768; RefreshRate = 60; VbeMode = '0117' }
+            )
+
+            Objects = @('gf108_hw16', 'gf108_fb')
+
+            Audit = @{
+                Required = @()
+                Forbidden = @()
+            }
+            MapSymbols = @('v9x_gf108_device')
+        }
+        @{
             Id = 'nv34'
             Name = 'NVIDIA GeForce FX 5200'
             VendorId = '10DE'
@@ -385,6 +427,8 @@
             @{ Name = 'riva128_hw16'; Path = 'src\chipsets\nvidia\riva128\riva128_hw16.c' }
             @{ Name = 'gt218_hw16'; Path = 'src\chipsets\nvidia\gt218\gt218_hw16.c' }
             @{ Name = 'gt218_reserve'; Path = 'src\chipsets\nvidia\gt218\gt218_reserve.c' }
+            @{ Name = 'gf108_hw16'; Path = 'src\chipsets\nvidia\gf108\gf108_hw16.c' }
+            @{ Name = 'gf108_fb'; Path = 'src\chipsets\nvidia\gf108\gf108_fb.c' }
             @{ Name = 'nv34_hw16'; Path = 'src\chipsets\nvidia\nv34\nv34_hw16.c' }
             @{ Name = 'nvidia_hw16'; Path = 'src\chipsets\nvidia\nvidia_hw16.c' }
             # In LEAFCODE, as on ati, since the FX 5200's text on the engine
@@ -441,7 +485,7 @@
         DispatchSymbol = 'v9x_hw16'
         BackendSymbols = @('v9x_riva128_device', 'v9x_gt218_device',
                            'v9x_gt218_g210_device', 'v9x_g96_device',
-                           'v9x_g92_device',
+                           'v9x_g92_device', 'v9x_gf108_device',
                            'v9x_nv34_device')
     }
 
@@ -465,7 +509,7 @@
         # The package's Status line (MANIFEST.TXT, the release README's
         # Tested column): what the latest release check measured, and its
         # record. Changed only together with a new record.
-        TestedStatus = 'Supported: GeForce 210 (GT218), release probes passing (2026-11-25, 0.61.0 tree). Experimental: RIVA 128ZX, with its known V9XD32 and Glide BlendHalf failures (2026-11-21); GeForce 9500 GT (G96), DirectDraw, GDI, flips, Direct3D and OpenGL (V9XGLP, Quake 3 demo), V9XD32 failing only its 16-bit depth-precision check (the Z is 24-bit) (2026-11-28). Recognised, not run: the other GT218 boards (GeForce 205, 310, 315, 405, 505 and 8400 GS Rev. 3) and the GeForce 9800 GT (G92)'
+        TestedStatus = 'Supported: GeForce 210 (GT218), release probes passing (2026-11-25, 0.61.0 tree). Experimental: RIVA 128ZX, with its known V9XD32 and Glide BlendHalf failures (2026-11-21); GeForce 9500 GT (G96), DirectDraw, GDI, flips, Direct3D and OpenGL (V9XGLP, Quake 3 demo), V9XD32 failing only its 16-bit depth-precision check (the Z is 24-bit) (2026-11-28). Recognised, not run: the other GT218 boards (GeForce 205, 310, 315, 405, 505 and 8400 GS Rev. 3), the GeForce 9800 GT (G92) and the GeForce GT 630 (GF108; page flips and CPU drawing)'
         CheckRecord = @(
             'docs/decisions/2026-11-21-1.0-baseline-checks.md'
             'docs/decisions/2026-11-25-gt218-cube-levels-dxt-pool-counters.md'
@@ -480,7 +524,7 @@
         Include = $true
         Folder = 'NVIDIA'
         Order = 8
-        HardwareIdHint = 'PCI 12D2:0018, 10DE:0A65, 10DE:0A60, 10DE:0A62, 10DE:0A63, 10DE:0A66, 10DE:0A67, 10DE:0A7B, 10DE:10C3, 10DE:10C5, 10DE:0640, 10DE:0605, 10DE:0601, 10DE:0614, 10DE:0414, 10DE:0322'
+        HardwareIdHint = 'PCI 12D2:0018, 10DE:0A65, 10DE:0A60, 10DE:0A62, 10DE:0A63, 10DE:0A66, 10DE:0A67, 10DE:0A7B, 10DE:10C3, 10DE:10C5, 10DE:0640, 10DE:0605, 10DE:0601, 10DE:0614, 10DE:0414, 10DE:0F00, 10DE:0322'
         # Installed files that ride a third disk, as every other family's do.
         ThirdDisk = @('V9XUPD.EXE', 'V9XTRACE.EXE', 'GLIDE3X.DLL',
                       'ATI3DCIF.DLL')

@@ -20,6 +20,13 @@ its own vertex thread limit
 ([record](../decisions/2026-12-23-haswell-ult-gt1-0a0e.md)). The other
 Haswell GT1 ids stay unclaimed.
 
+## Update, 2026-12-27
+
+Claimed on this date: `10DE:0F00` (GF108, GeForce GT 630) from a
+read-only probe ([record](../decisions/2026-12-27-gf108-register-probe.md)).
+The name was also sold on other chips under other ids; those stay
+unclaimed.
+
 ## Update, 2026-12-25
 
 Claimed from `pci.ids` alone: `10DE:0605`, `0601`, `0614` and `0414`, the

@@ -621,7 +621,7 @@ int v9x_nv3_scanout_active(void);
 int v9x_nv3_set_display_start(DWORD byte_offset);
 /* The GT218's start address through its VGA CRTC emulation (CR0D, CR0C,
  * CR35, CR34<5:0> behind CR3F), in engines/eng_nv50.c: active only for
- * NV50 stamped with V9X_DD_ENGINE_CAP_FLIP. */
+ * NV50 and GF100 stamped with V9X_DD_ENGINE_CAP_FLIP. */
 int v9x_nv50_scanout_active(void);
 int v9x_nv50_set_display_start(DWORD byte_offset);
 /* The FX 5200's start address (PCRTC 600800h, in bytes), in

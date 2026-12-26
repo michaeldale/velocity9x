@@ -2,11 +2,12 @@
 
 Date: 2026-12-27
 
-Status: **Proposed, nothing coded.** The card runs the generic `vbe`
-package: desktop only, no acceleration
-([record](../decisions/2026-12-27-rtx3080-gt630-tier0-vbe.md)). Every
-register fact below is read from nouveau, Mesa or the card's own BIOS
-image. None has been read from the running chip; Phase 1 does that.
+Status: **Phase 1 run; Phase 2 coded 2026-12-27, not run on the card.**
+Phases 3 to 6 are proposed. The card runs the generic `vbe` package:
+desktop only, no acceleration
+([record](../decisions/2026-12-27-rtx3080-gt630-tier0-vbe.md)). Register
+facts below are from nouveau, Mesa or the card's own BIOS image unless
+Phase 1's record measured them.
 
 ## Recommendation
 
@@ -105,6 +106,27 @@ no NVIDIA card), where `/selftest` passes and a plain run ends
   attribute index 33h, then CR11 bit 4 cleared; the lock is CR3F = 57h
   (C000:3113, C000:76EE). That is the G96's sequence.
 - Heap in BAR1, or in the 14 MiB window until Phase 3 owns the tables.
+
+**Coded 2026-12-27, not run on the card.** As built:
+
+- An engine type of its own, `GF100`, that claims flips and nothing
+  else. The HAL resolves no drawing engine for it, so the GT218's channel
+  code cannot reach this chip. Its flip is the GT218's function.
+- The heap is BAR1's first 64 MiB, the span Phase 1 read. Writes through
+  BAR1 are untried: the desktop moves from the BIOS's BAR3 window to BAR1
+  on the first boot, which is the first thing to look at.
+- GDI draws in system memory (the screen shadow), as under `vbe`. BAR1 is
+  write-combined through the PAT, which worked on the BAR3 window here.
+- The mini-VDD accepts chipset C1h. The driver uses that window only to
+  read the memory size (11020Ch, 11120Ch) for the settings page.
+- Host tests cover the heap limit, the memory size, the flip arithmetic at
+  the heap's end, and that no Direct3D engine is selected. The CRTC
+  writes and the mini-VDD's check are read, not tested.
+
+First run, on the owner's PC: the desktop through BAR1 and `PatWrite=ok`
+in `V9XBOOT.INI`; `VideoMemoryBytes=1073741824` in `V9XHW.INI`; V9XDDP's
+flips paced near 60 Hz; then someone looks at the monitor during flips.
+If the desktop is wrong, going back to `vbe` is the way out.
 
 Gate: DirectDraw flips paced by the retrace, and **a person sees the
 flipped picture** (the G96 flips record left that open).

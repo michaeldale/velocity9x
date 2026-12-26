@@ -216,6 +216,15 @@
  * mini-VDD has given the guest RAM its surfaces need.
  */
 #define V9X_DD_ENGINE_TYPE_VM_SVGA3D    23ul
+/*
+ * NVIDIA Fermi (the GeForce GT 630, a GF108): no drawing engine yet, only
+ * flips, through the GT218's VGA start address (engines\eng_nv50.c). A type
+ * of its own because NV50 builds a Tesla channel through BAR0, which this
+ * chip does not have. The HAL resolves no engine ops for it and
+ * d3d_select.c gives it none, so everything is drawn by the CPU
+ * (docs\plans\nvidia-gf108-gt630.md).
+ */
+#define V9X_DD_ENGINE_TYPE_GF100        24ul
 
 #define V9X_DD_ENGINE_CAP_SOLID_FILL    0x00000001ul
 #define V9X_DD_ENGINE_CAP_SCREEN_COPY   0x00000002ul

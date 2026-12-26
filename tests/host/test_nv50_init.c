@@ -5,6 +5,7 @@
 #include "velocity9x/gt218_reserve.h"
 #include "velocity9x/nv50_rblock.h"
 #include "velocity9x/nv50_crtc.h"
+#include "velocity9x/gf108_fb.h"
 
 /*
  * The GT218 bring-up list (src\chipsets\nvidia\gt218\nv50_init.c)
@@ -352,11 +353,48 @@ static void test_crtc_start(void)
     CHECK(v9x_nv50_build_crtc_start(0ul, 0x20000000ul, 0) != V9X_STATUS_OK);
 }
 
+/*
+ * gf108_fb.c: the GeForce GT 630, whose flips are the GT218's. The heap
+ * never passes the 64 MiB of BAR1 that were read on M-WR8B90, and the memory
+ * size is the two partitions' (200h MiB each there).
+ */
+static void test_gf108(void)
+{
+    struct v9x_nv50_crtc_start start;
+
+    CHECK(v9x_gf108_heap_bytes(0x04000000ul) == 0x04000000ul);
+    CHECK(v9x_gf108_heap_bytes(0x08000000ul) == 0x04000000ul);
+    CHECK(v9x_gf108_heap_bytes(0x01000000ul) == 0x01000000ul);
+    CHECK(v9x_gf108_heap_bytes(0ul) == 0ul);
+
+    CHECK(v9x_gf108_vram_bytes(0x200ul, 0x200ul) == 0x40000000ul);
+    /* One partition: the other reads 0 or a refusal. */
+    CHECK(v9x_gf108_vram_bytes(0x200ul, 0ul) == 0x20000000ul);
+    CHECK(v9x_gf108_vram_bytes(0x200ul, 0xbadf1002ul) == 0x20000000ul);
+    CHECK(v9x_gf108_vram_bytes(0x400ul, 0x400ul) == 0x80000000ul);
+    /* 4 GiB does not fit; a card that is not there reads all ones. */
+    CHECK(v9x_gf108_vram_bytes(0x800ul, 0x800ul) == 0ul);
+    CHECK(v9x_gf108_vram_bytes(0xfffffffful, 0xfffffffful) == 0ul);
+    CHECK(v9x_gf108_vram_bytes(0ul, 0ul) == 0ul);
+
+    /* A flip to the heap's last dword is expressible and one past it is
+     * refused: 03FFFFFCh is dword 00FFFFFFh. */
+    CHECK(v9x_nv50_build_crtc_start(V9X_GF108_MAP_BYTES - 4ul,
+                                    V9X_GF108_MAP_BYTES, &start) ==
+          V9X_STATUS_OK);
+    CHECK(start.cr34 == 0x00u && start.cr35 == 0xffu &&
+          start.cr0c == 0xffu && start.cr0d == 0xffu);
+    CHECK(v9x_nv50_build_crtc_start(V9X_GF108_MAP_BYTES,
+                                    V9X_GF108_MAP_BYTES, &start) !=
+          V9X_STATUS_OK);
+}
+
 unsigned int v9x_run_nv50_init_tests(void)
 {
     failures = 0u;
     test_crtc_start();
     test_reserve();
+    test_gf108();
     test_rblock();
     test_fifo();
     test_gr();

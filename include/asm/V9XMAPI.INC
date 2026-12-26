@@ -716,6 +716,7 @@ V9XMINI_FN_VM_POOL          EQU 0035h
 ; Since 2026-11-14 it also serves the GT218 (GeForce 210), whose BAR0 is
 ; the same 16 MiB: the window is handed over as well when PMC_BOOT_0 names
 ; chipset A8h in bits 28:20 (0A8280B1h on M-BXMFA8). The name stays NV3's.
+; Later chipsets are in loader.asm's V9X_NV50_BOOT_CHIPSET_* list.
 V9XMINI_FN_NV3_MMIO_MAP     EQU 002Ah
 
 ; ATI Radeon X1200 IGP (RS690): map the 64 KiB register BAR (BAR2) for the

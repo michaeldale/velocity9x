@@ -50,6 +50,9 @@
 /* GeForce FX 5200, an NV34, on M-28DFMK (docs\decisions\
  * 2026-12-06-m-28dfmk-nv34-fx5200-first-look.md). */
 #define V9X_PCI_DEVICE_NV34_GEFORCEFX5200 ((v9x_u16)0x0322u)
+/* GeForce GT 630, a GF108, on M-WR8B90 (docs\decisions\
+ * 2026-12-27-gf108-register-probe.md). */
+#define V9X_PCI_DEVICE_GF108_GEFORCEGT630 ((v9x_u16)0x0f00u)
 
 v9x_status v9x_nvidia_probe(
     struct v9x_backend_state *state,

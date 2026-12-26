@@ -17,6 +17,12 @@ build identifier so exact guest-tested binaries remain traceable.
   with this. Not yet run on an X1300, where it may be the cause of GitHub
   issue 43
   ([record](docs/issues/2026-12-06-github-43-x1300-stale-band-at-top.md)).
+- **`nvidia` package: GeForce GT 630 (`10DE:0F00`, GF108) recognised.** Page
+  flips and 64 MiB of video memory for DirectDraw, where the generic `vbe`
+  package has 14 MiB and no flips. The CPU draws everything: no 2D engine
+  and no hardware Direct3D. Other cards sold as GT 630 have other ids and
+  are not covered. Not run on a card
+  ([plan](docs/plans/nvidia-gf108-gt630.md)).
 
 ## 1.12.0 - 2026-12-26
 

@@ -981,12 +981,17 @@ static int v9x_nv50_can_blt(void)
  * bit 3, 60 Hz on W9QI0DAD), which the core's default timing uses; whether
  * the emulation latches the start at the retrace, as VGA does, or applies
  * it at once is not measured, and under the second this tears.
+ *
+ * The GT 630 (GF100) flips here too: its VBIOS writes the same registers
+ * behind the same lock (4F07h's writer at C000:637C). Not run there. This
+ * and the function below are all it uses of this file.
  */
 int v9x_nv50_scanout_active(void)
 {
     if (v9x_hal == 0 ||
         (v9x_hal->engine.flags & V9X_DD_ENGINE_VALID) == 0ul ||
-        v9x_hal->engine.engine_type != V9X_DD_ENGINE_TYPE_NV50) {
+        (v9x_hal->engine.engine_type != V9X_DD_ENGINE_TYPE_NV50 &&
+         v9x_hal->engine.engine_type != V9X_DD_ENGINE_TYPE_GF100)) {
         return 0;
     }
     return (v9x_hal->engine.engine_caps & V9X_DD_ENGINE_CAP_FLIP) != 0ul;

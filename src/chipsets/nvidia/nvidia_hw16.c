@@ -17,6 +17,7 @@
 #include "velocity9x/hw16.h"
 #include "velocity9x/vbe_modes.h"
 #include "velocity9x/gt218_reserve.h"
+#include "velocity9x/gf108_fb.h"
 
 /* enable16.c, filled in by the tier-0 stage-3 default from VBE 4F00h. */
 extern unsigned long v9x_vbe_vram_reported;
@@ -43,7 +44,10 @@ extern const V9X_HW16_DEVICE v9x_g92_device;
 extern const V9X_HW16_DEVICE v9x_g92_0601_device;
 extern const V9X_HW16_DEVICE v9x_g92_0614_device;
 extern const V9X_HW16_DEVICE v9x_g92_0414_device;
+extern const V9X_HW16_DEVICE v9x_gf108_device;
 extern const V9X_HW16_DEVICE v9x_nv34_device;
+/* gf108_hw16.c: BAR0, to read registers through; 0 when refused. */
+extern unsigned long v9x_gf108_control_window(void);
 /* gt218_hw16.c: the GT218's heap, the whole of its BAR1 mapping. */
 extern unsigned long v9x_gt218_measure_video_memory(
     unsigned long mapped_bytes, unsigned long reported_bytes);
@@ -90,6 +94,7 @@ static const V9X_HW16_DEVICE * const v9x_nvidia_devices[] = {
     &v9x_g92_0601_device,
     &v9x_g92_0614_device,
     &v9x_g92_0414_device,
+    &v9x_gf108_device,
     &v9x_nv34_device
 };
 #define V9X_NVIDIA_TESLA_FIRST 1u
@@ -176,10 +181,27 @@ static unsigned long v9x_nvidia_tesla_vram(const V9X_HW16_DEVICE *device)
 }
 
 /*
+ * The GT 630's, from its two partitions: 1,024 MiB on M-WR8B90, where 4F00h
+ * reports 14. 0 when BAR0 is refused.
+ */
+static unsigned long v9x_nvidia_gf108_vram(void)
+{
+    unsigned long control = v9x_gf108_control_window();
+    unsigned long part0;
+
+    if (control == 0ul || V9xNv3Selector(control) == 0u) {
+        return 0ul;
+    }
+    part0 = V9xNv3Read(V9X_GF108_PART0_MIB);
+    return v9x_gf108_vram_bytes(part0, V9xNv3Read(V9X_GF108_PART1_MIB));
+}
+
+/*
  * Key order is the diagnostic contract; see the note in s3_regs16.c. No
  * clock register is read here, so the clock key says what is true: the
  * G96's clocks are the HAL's to record (V9XN5CLK.INI, eng_nv50.c). The
- * Tesla rows' memory size is read, and follows VbeVramBytes.
+ * Tesla rows' and the GT 630's memory size is read, and follows
+ * VbeVramBytes.
  */
 static void v9x_nvidia_publish_diagnostics(const V9X_HW16_DEVICE *device,
                                            v9x_hw16_write_fn write)
@@ -202,7 +224,9 @@ static void v9x_nvidia_publish_diagnostics(const V9X_HW16_DEVICE *device,
     } else {
         write("VbeVramBytes", "unavailable");
     }
-    memory_bytes = v9x_nvidia_tesla_vram(device);
+    memory_bytes = device == &v9x_gf108_device
+                       ? v9x_nvidia_gf108_vram()
+                       : v9x_nvidia_tesla_vram(device);
     if (memory_bytes != 0ul) {
         v9x_nvidia_format_u32(number, memory_bytes);
         write("VideoMemoryBytes", number);
@@ -326,12 +350,15 @@ static unsigned long v9x_nvidia_place_desktop(unsigned short pitch_bytes)
 
 /*
  * The heap size: the GT218's whole BAR1 mapping, since its VBE reports a
- * 14 MiB window of 512 MiB; 0 keeps the 4F00h figure for the RIVA 128,
- * where it is right.
+ * 14 MiB window of 512 MiB, and the GT 630's for the same reason; 0 keeps
+ * the 4F00h figure for the RIVA 128, where it is right.
  */
 static unsigned long v9x_nvidia_measure_video_memory(
     unsigned long mapped_bytes, unsigned long reported_bytes)
 {
+    if (v9x_hw16_active_device() == &v9x_gf108_device) {
+        return v9x_gf108_heap_bytes(mapped_bytes);
+    }
     if (!v9x_nvidia_is_tesla()) {
         return 0ul;
     }

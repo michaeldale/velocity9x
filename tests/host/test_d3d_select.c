@@ -211,6 +211,14 @@ static void test_every_engine_type(void)
           V9X_D3D_SELECT_NONE },
         { 1, V9X_DD_ENGINE_TYPE_NV50, V9X_DD_ENGINE_CAP_D3D_SOFTWARE,
           V9X_D3D_SELECT_SOFTWARE },
+        /* The GT 630: flips only, so nothing but the CPU's Direct3D is
+         * ever selected, whatever a caller stamped. */
+        { 1, V9X_DD_ENGINE_TYPE_GF100, V9X_DD_ENGINE_CAP_FLIP,
+          V9X_D3D_SELECT_NONE },
+        { 1, V9X_DD_ENGINE_TYPE_GF100, V9X_DD_ENGINE_CAP_D3D,
+          V9X_D3D_SELECT_NONE },
+        { 1, V9X_DD_ENGINE_TYPE_GF100, V9X_DD_ENGINE_CAP_D3D_SOFTWARE,
+          V9X_D3D_SELECT_SOFTWARE },
         /* The RS690: the 2D engine alone selects nothing; CAP_D3D selects
          * the register-write 3D engine; software still wins. */
         { 1, V9X_DD_ENGINE_TYPE_ATI_RS690,

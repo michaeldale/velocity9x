@@ -339,6 +339,10 @@ V9X_NV50_BOOT_CHIPSET_G92   equ 09200000h
 ; The NV34 (GeForce FX 5200), 034200B1h on M-28DFMK, same chipset field
 ; (docs\decisions\2026-12-06-nv34-register-probe.md); bits 19:16 are 2.
 V9X_NV50_BOOT_CHIPSET_NV34  equ 03400000h
+; The GF108 (GeForce GT 630), 0C1000A1h on M-WR8B90
+; (docs\decisions\2026-12-27-gf108-register-probe.md); bits 19:16 are 0.
+; Only its memory size is read through the window.
+V9X_NV50_BOOT_CHIPSET_GF108 equ 0c100000h
 V9xNv3MmioBase   dd 0
 V9xNv3MmioLinear dd 0
 ENDIF
@@ -5001,8 +5005,8 @@ V9xMini_Api_Nv3MmioMap_Map:
     mov     V9xNv3MmioLinear, eax
 
     ; PMC_BOOT_0 must name chip 3, chipset A8h (the GT218), 96h (the G96),
-    ; 92h (the G92) or 34h (the NV34); a BAR whose decode is off reads all
-    ; ones and fails all five.
+    ; 92h (the G92), C1h (the GF108) or 34h (the NV34); a BAR whose decode
+    ; is off reads all ones and fails all six.
 V9xMini_Api_Nv3MmioMap_Check:
     mov     edx, V9xNv3MmioLinear
     mov     eax, [edx+V9X_NV3_PMC_BOOT_0]
@@ -5016,6 +5020,8 @@ V9xMini_Api_Nv3MmioMap_Check:
     cmp     ecx, V9X_NV50_BOOT_CHIPSET_G96
     je      short V9xMini_Api_Nv3MmioMap_Known
     cmp     ecx, V9X_NV50_BOOT_CHIPSET_G92
+    je      short V9xMini_Api_Nv3MmioMap_Known
+    cmp     ecx, V9X_NV50_BOOT_CHIPSET_GF108
     je      short V9xMini_Api_Nv3MmioMap_Known
     cmp     ecx, V9X_NV50_BOOT_CHIPSET_NV34
     jne     short V9xMini_Api_Nv3MmioMap_Refused

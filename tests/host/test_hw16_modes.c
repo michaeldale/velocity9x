@@ -448,6 +448,9 @@ const V9X_HW16_DEVICE v9x_g92_0614_device = {
 const V9X_HW16_DEVICE v9x_g92_0414_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
 };
+const V9X_HW16_DEVICE v9x_gf108_device = {
+    0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
 const V9X_HW16_DEVICE v9x_nv34_device = {
     0u, 0u, 0, 0, 0, 0, 0, 0, 0, 0, 0
 };
@@ -456,6 +459,11 @@ unsigned long v9x_gt218_measure_video_memory(unsigned long mapped_bytes,
 {
     (void)reported_bytes;
     return mapped_bytes;
+}
+/* gf108_hw16.c's BAR0 window, which needs the mini-VDD. */
+unsigned long v9x_gf108_control_window(void)
+{
+    return 0ul;
 }
 /* gt218_hw16.c's heap cut is not linked here; its arithmetic is
  * gt218_reserve.c's, tested in test_nv50_init.c. */
@@ -1058,24 +1066,34 @@ static void test_gamma_only_where_the_hook_writes_the_dac(void)
 
 /*
  * nvidia_hw16.c takes the Tesla rows as one run of its device list. Every
- * row but the RIVA 128 and the FX 5200 is one, so a row added outside the
- * run, or a count left behind, fails here: the heap hook answers for a
- * Tesla row alone.
+ * row but the RIVA 128, the FX 5200 and the GT 630 is one, so a row added
+ * outside the run, or a count left behind, fails here. The GT 630's heap
+ * is its own, the 64 MiB of BAR1 that were read (gf108_fb.h).
  */
 static void test_every_tesla_row_has_the_gt218_heap(void)
 {
     unsigned int index;
+    unsigned int gf108_rows = 0u;
 
     for (index = 0u; index < v9x_hw16_nvidia.device_count; ++index) {
         const V9X_HW16_DEVICE *device = v9x_hw16_nvidia.devices[index];
         unsigned long expected =
             device == &v9x_riva128_device || device == &v9x_nv34_device ?
-                0ul : 0x08000000ul;
+                0ul :
+            device == &v9x_gf108_device ? 0x04000000ul : 0x08000000ul;
 
         v9x_test_active_device = device;
         HCHECK("nvidia", v9x_hw16_nvidia.measure_video_memory(
                              0x08000000ul, 0x00e00000ul) == expected);
+        /* The GT 630 has no channel, so nothing is cut off its heap. */
+        if (device == &v9x_gf108_device) {
+            HCHECK("nvidia", v9x_hw16_nvidia.reserve_video_memory(
+                                 0x04000000ul, 0x00300000ul) ==
+                             0x04000000ul);
+            ++gf108_rows;
+        }
     }
+    HCHECK("nvidia", gf108_rows == 1u);
     v9x_test_active_device = 0;
 }
 
