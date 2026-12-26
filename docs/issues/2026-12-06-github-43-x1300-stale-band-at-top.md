@@ -356,3 +356,24 @@ PC (M-5CAPM3) was last online on 2026-12-15.
 Test build 75e43e19 (ati, 1.13.0) posted on the issue on 2026-12-26 for the
 owner to run
 ([comment](https://github.com/michaeldale/velocity9x/issues/43#issuecomment-8093593636)).
+
+### 2026-12-27: measured on a Radeon with no wait of its own
+
+The HD 7570 (Turks, M-P2BQPT) has its flips in hardware and had no draw
+wait. Yesterday's note that its flips do not wait was the test's error
+([record](2026-12-26-evergreen-hd7570-vsync-flips-do-not-wait.md)). With the
+test corrected, 1024x768x16, `VSync=0`, stock HAL against this fix with
+nothing taken out:
+
+| HAL | Boot | Lock: early / judged | Draw | DrawOnly | DrawsFlipWaited |
+|---|---|---|---|---|---|
+| 1.12.0 `e97c11bc` | 122 | 0 / 120 | 0 / 120 | **120 / 120** | 0 |
+| `75e43e19` | 123 | 0 / 120 | 0 / 120 | **0 / 120** | 120 |
+
+Without the wait each draw was finished 3 to 5 % of a refresh after the
+blank; with it, at 99 to 100 %. So the fault is in the released driver on a
+Radeon, and the fix cures it there. The X1300 has the same gap by reading;
+that it causes the band is still not shown.
+
+Only `V9XHAL.DLL` was changed for this; the owner's HAL and setting were put
+back.
