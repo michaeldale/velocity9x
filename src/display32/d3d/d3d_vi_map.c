@@ -661,17 +661,30 @@ int v9x_d3d_vi_luminance_format(v9x_u32 flags, v9x_u32 fourcc,
     return 1;
 }
 
+/* A draw's state cleared, a dword at a time (its fields are all dwords):
+ * by bytes this was 6 % of AquaMark 3's time on the t630, once a draw and
+ * once a sampler. */
+typedef char v9x_d3d_vi_map_dwords[
+    (sizeof(struct v9x_vi_tl_draw) & 3u) == 0u ? 1 : -1];
+
+static void v9x_d3d_vi_map_clear(struct v9x_vi_tl_draw *out)
+{
+    v9x_u32 *words = (v9x_u32 *)out;
+    v9x_u32 index;
+
+    for (index = 0ul; index < sizeof(*out) / 4ul; ++index) {
+        words[index] = 0ul;
+    }
+}
+
 v9x_u32 v9x_d3d_vi_map_shader_unit(const V9X_R3D_TEXTURE *sampler,
                                    const V9X_D3D_VI_TEXTURE *texture,
                                    v9x_u32 heap_high, v9x_u32 heap_low,
                                    struct v9x_vi_tl_draw *out)
 {
-    v9x_u32 index;
     v9x_u32 reason;
 
-    for (index = 0ul; index < sizeof(*out); ++index) {
-        ((unsigned char *)out)[index] = 0u;
-    }
+    v9x_d3d_vi_map_clear(out);
     reason = v9x_d3d_vi_map_unit(sampler, texture, heap_high, heap_low, out,
                                  0, 1);
     out->texture_rgba = 1ul;
@@ -689,19 +702,14 @@ v9x_u32 v9x_d3d_vi_map_draw(const V9X_R3D_DRAW *draw,
                             v9x_u32 *ps,
                             struct v9x_vi_d3d_ps *built)
 {
-    unsigned char *bytes = (unsigned char *)out;
     v9x_u32 bytes_per_pixel;
     v9x_u32 index;
     v9x_u32 code;
     v9x_u32 low;
 
-    for (index = 0ul; index < sizeof(*out); ++index) {
-        bytes[index] = 0u;
-    }
+    v9x_d3d_vi_map_clear(out);
     if (unit1 != 0) {
-        for (index = 0ul; index < sizeof(*unit1); ++index) {
-            ((unsigned char *)unit1)[index] = 0u;
-        }
+        v9x_d3d_vi_map_clear(unit1);
     }
     *ps = V9X_D3D_VI_PS_GOURAUD;
     /* The render interface's explicit draws (OpenGL, Glide) are drawn with

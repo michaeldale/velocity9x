@@ -1,0 +1,53 @@
+# GCN: copy only the constants a vertex shader reads: AquaMark 3 from 10735 to 12445
+
+Date: 2026-12-26. Machine: HP t630 (R7E Carrizo `1002:9874`), Windows 98 SE,
+boots 95 and 96. AquaMark 3 Basic, its score test: 1024x768x32, 4x
+anisotropy, maximum details, vertical sync as installed. It follows
+[the buffer pool](2026-12-26-gcn-buffer-pool-slots.md).
+
+## Where the time went
+
+V9XPROF, 390 s of the test on `5ca5944a`, 379,098 samples of the main thread:
+V9XHAL.DLL 74.4 %, AQUAMARK.EXE 17.9 %.
+
+| Share | What |
+|---|---|
+| 7.4 % | `v9x_vi_vs_constants` |
+| 4.9 % | `v9x_d3d_vi_arena_copy` |
+| 4.3 % and 2.4 % | `v9x_d3d_vi_map_shader_unit`, `v9x_d3d_vi_map_draw` |
+| 3.5 % | `v9x_d3d_vi_ps9_prepare` |
+| 3.2 % | `v9x_d3d_vi_reuse_matches` |
+| 2.9 % | `v9x_vi_ps20_constants` |
+| 2.8 % | `v9x_vi_pm4_redundant` |
+| 2.0 % | `v9x_vi_cp_fence_dword`, waiting for the GPU |
+
+The pool's three slow reads are gone from it.
+
+## Two changes
+
+- A changed constant had all 256 made again and copied to the arena, 4 KB.
+  The generator now reports how many rows from c0 its code can read
+  (`v9x_vi_vs_info.constants`), and only those are made and copied. A program
+  that addresses them through a0 or aL still gets all 256.
+- `v9x_vi_tl_draw` was cleared a byte at a time, once a draw and once a
+  sampler. Now a dword at a time.
+
+The host test fills every row past the reported count with junk before it
+runs each program in the model, so a program that reads further fails.
+
+## Result
+
+| | Before | After |
+|---|---|---|
+| Score | 10735 | 12445 |
+| GFX / CPU | 1227 / 4314 | 1452 / 4360 |
+| Average | 10.74 fps | 12.45 fps |
+
+One run each, neither with frames grabbed. The two changes were measured
+together, not apart. In a separate run ten frames were grabbed, 450 apart:
+the loading screen, seven lit scenes, all complete, and two dark ones with no
+caption (frames 803 and 1253), taken to be the fades between scenes.
+
+The generator is shared by the GCN engines. Run on the t630 only.
+
+Checks: `run-checks.ps1`; V9XD9 158 of 158 and `/hwvs` 72 of 72 on the t630.

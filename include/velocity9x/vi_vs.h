@@ -92,6 +92,8 @@ struct v9x_vi_vs_info {
     v9x_u32 sgprs;
     v9x_u32 inputs;         /* bit n: v_n read, its V# needed */
     v9x_u32 relative;       /* nonzero: the constants' V# needed */
+    v9x_u32 constants;      /* rows of the constant block it can read, from
+                             * c0: all of them for a relative program */
 };
 
 /* program, a vs_1_1, into words (capacity of them); V9X_STATUS_OK, or

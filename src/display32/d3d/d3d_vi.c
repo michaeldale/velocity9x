@@ -3147,11 +3147,16 @@ static int v9x_d3d_vi_draw_shader9_vs(const V9X_R3D_DRAW *draw,
         v9x_d3d_vi_vs_block_epoch == epoch) {
         consts_low = v9x_d3d_vi_vs_block_low;
     } else {
+        /* Only the rows the code reads: all 256 at every change were a
+         * tenth of AquaMark 3's time on the t630. The block is keyed on
+         * the program, so another that reads more makes its own. */
+        DWORD rows = code->info.constants != 0ul ? code->info.constants
+                                                 : 1ul;
+
         v9x_vi_vs_constants(vs->program, (const float (*)[4])vs->constants,
-                            V9X_VI_VS_CONSTANTS, v9x_d3d_vi_vs_block,
-                            V9X_VI_VS_CONSTANTS);
-        consts_low = v9x_d3d_vi_arena_copy(v9x_d3d_vi_vs_block,
-                                           4ul * V9X_VI_VS_CONSTANTS, 0ul);
+                            V9X_VI_VS_CONSTANTS, v9x_d3d_vi_vs_block, rows);
+        consts_low = v9x_d3d_vi_arena_copy(v9x_d3d_vi_vs_block, 4ul * rows,
+                                           0ul);
         if (consts_low == 0ul) {
             return -6;
         }

@@ -241,9 +241,15 @@ static void vs_compare(const char *name, const v9x_u32 *tokens,
     memory[4u * V9X_VI_VS_TABLE_CONST_SHARP + 1u] = 0u;
     memory[4u * V9X_VI_VS_TABLE_CONST_SHARP + 2u] = 16u * c_count;
     memory[4u * V9X_VI_VS_TABLE_CONST_SHARP + 3u] = word3;
+    /* The rows info says the code can read; every one past them junk, so
+     * a program that reads further is seen to. */
+    VCHECK(info.constants <= V9X_VI_VS_CONSTANTS);
+    VCHECK(info.relative == 0u || info.constants == V9X_VI_VS_CONSTANTS);
+    for (n = 4u * info.constants; n < 4u * V9X_VI_VS_CONSTANTS; ++n) {
+        vs_float_put(CONSTS_AT / 4u + n, 7777.0f);
+    }
     v9x_vi_vs_constants(built, c, c_count,
-                        memory + CONSTS_AT / 4u,
-                        V9X_VI_VS_CONSTANTS);
+                        memory + CONSTS_AT / 4u, info.constants);
     for (n = 0u; n < 5u; ++n) {
         vs_float_put(4u * V9X_VI_VS_TABLE_POINT + n, vs_point_fig[n]);
     }

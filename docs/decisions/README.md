@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-26 GCN copied all 256 vertex shader constants at every change; copying only the rows the shader reads, and clearing a draw's state by dwords, takes AquaMark 3 on the t630 from 10735 to 12445](2026-12-26-gcn-vertex-constant-rows.md)
 - [2026-12-26 The GCN buffer pool had 1,024 slots and AquaMark 3 needs more: 102 buffers refused, read back by the CPU for 2 % of the draws; at 4,096 the t630 goes from 6472 to 10735](2026-12-26-gcn-buffer-pool-slots.md)
 - [2026-12-26 GCN hardware vertices: AquaMark 3 was drawn wrong because the driver kept 48 vertex shaders and the program makes more than 256; draws under the rest went out as fixed function; 2,048 in a pool draws every scene, score 6472 on the t630](2026-12-26-gcn-hwvp-shader-tables.md)
 - [2026-12-26 A vertex buffer the CPU has to read lives in cached memory on GCN, from its next DISCARD lock: 20 rounds of 2,048 pre-transformed triangles go from 501 to 65 ms on the R3E, and 3DMark03's CPU Test 1 from 0.2 to 6.8 fps on the t630; draws sharing the buffer are copied](2026-12-26-gcn-cached-vertex-buffers.md)

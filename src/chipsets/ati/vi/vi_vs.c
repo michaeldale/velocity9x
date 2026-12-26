@@ -170,6 +170,7 @@ typedef struct vs_gen {
     v9x_u32 fog1;
     v9x_u32 vgprs;
     v9x_u32 relative;
+    v9x_u32 constants;      /* rows read directly, the highest and one */
     /* Point mode: the vertex index the inputs are fetched at (v0 >> 3),
      * and v0 itself for its corner; VS_INDEX_VGPR otherwise. */
     v9x_u32 fetch_index;
@@ -434,6 +435,9 @@ static void vs_need(VS_GEN *g, const V9X_SM_INST *inst)
             if (k >= V9X_VI_VS_CONSTANTS) {
                 g->unsupported = 1ul;
                 continue;
+            }
+            if (k >= g->constants) {
+                g->constants = k + 1ul;
             }
             if (needs < 16ul) {
                 need[needs++] = k;
@@ -1320,30 +1324,29 @@ v9x_status v9x_vi_vs_build(v9x_u32 *words, v9x_u32 capacity,
                        ? VS_POINT_SGPRS : 0ul);
     info->inputs = inputs & ~desc->defaulted;
     info->relative = g->relative;
+    info->constants = g->relative != 0ul ? V9X_VI_VS_CONSTANTS
+                                         : g->constants;
     return V9X_STATUS_OK;
 }
 
 void v9x_vi_vs_constants(const V9X_SM_PROGRAM *program, const float (*c)[4],
                          v9x_u32 c_count, v9x_u32 *table, v9x_u32 count)
 {
-    union {
-        float f;
-        v9x_u32 bits;
-    } u;
+    const v9x_u32 *from = (const v9x_u32 *)c;
+    v9x_u32 given = c == 0 ? 0ul : 4ul * (c_count < count ? c_count : count);
     v9x_u32 i;
     v9x_u32 k;
 
     if (table == 0) {
         return;
     }
-    for (i = 0ul; i < count; ++i) {
-        for (k = 0ul; k < 4ul; ++k) {
-            u.bits = 0ul;
-            if (c != 0 && i < c_count) {
-                u.f = c[i][k];
-            }
-            table[4ul * i + k] = u.bits;
-        }
+    /* As bits: a float load and store for each is slower, and may change
+     * a NaN's. */
+    for (i = 0ul; i < given; ++i) {
+        table[i] = from[i];
+    }
+    for (; i < 4ul * count; ++i) {
+        table[i] = 0ul;
     }
     if (program == 0) {
         return;

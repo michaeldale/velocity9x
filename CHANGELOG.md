@@ -59,6 +59,11 @@ build identifier so exact guest-tested binaries remain traceable.
   every draw. The limit is now 4,096. AquaMark 3 went from 6472 to 10735 on a
   Carrizo; not run on the other GCN cards
   ([record](docs/decisions/2026-12-26-gcn-buffer-pool-slots.md)).
+- **`ati` package, GCN Radeons: less processor work for each DirectX 9 draw.**
+  A vertex shader's constants are copied only as far as it reads them, not all
+  256. AquaMark 3 went from 10735 to 12445 on a Carrizo; not run on the other
+  GCN cards
+  ([record](docs/decisions/2026-12-26-gcn-vertex-constant-rows.md)).
 - **`ati` package, Radeon R3E and R3: the drawing engine starts at every
   mode change.** Now and then it did not, and the first frame of a game
   could keep the old depth buffer, after a pause
