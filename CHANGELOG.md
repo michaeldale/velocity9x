@@ -73,7 +73,9 @@ build identifier so exact guest-tested binaries remain traceable.
   sync "Always off" should no longer show half-drawn frames.** The driver let
   a game draw into the frame still on screen, seen as black flashes in 3DMark
   2001 SE and as a flickering weapon in Unreal Tournament. "Always off" now
-  goes no faster than the screen's refresh on these cards. Not yet run on one
+  goes no faster than the screen's refresh on these cards. A 9500 GT's owner
+  confirms the cause: with "Always on" the weapon stays solid (GitHub issue
+  39). The fix itself has not yet run on a card
   ([issue](docs/issues/2026-11-26-gt218-vsync-off-clears-scanned-buffer.md)).
 - **`nvidia` package: GeForce 9800 GT (`10DE:0605`, `0601`, `0614`,
   `0414`) recognised.** It takes the 9500 GT's path, without page flips
@@ -229,7 +231,8 @@ build identifier so exact guest-tested binaries remain traceable.
 - **`intel-gma` package: the Intel HD Graphics in low-power Haswell
   Celerons (`8086:0A0E`) installs.** It uses the HD 4600's code with this
   smaller chip's own limit on vertex threads. Added from one owner's DOS
-  survey (GitHub issue 80); nobody has run it yet
+  survey (GitHub issue 80); nobody had run it at release. The owner has
+  since: 1920x1080 at 32 bits, and 3DMark2001 SE completes at 2243
   ([record](docs/decisions/2026-12-23-haswell-ult-gt1-0a0e.md)).
 - **Every package: flat-shaded Direct3D triangles have the right colour.**
   In most DirectX 8 and 9 drawing the driver blended the corner colours

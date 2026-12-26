@@ -1,7 +1,9 @@
 # Haswell GT1 in the low-power parts (8086:0A0E) binds on a DOS survey: the HD 4600's path with GT1's 70 vertex threads
 
 Date: 2026-12-23
-Status: **claimed from one DOS survey, not run.** GitHub issue 80.
+Status: **claimed from one DOS survey; run by the reporter on 2026-12-24.** GitHub
+issue 80. Their account: 1920x1080x32 desktop and pointer right, 3DMark2001 SE
+completes at about 2243. Their `V9XDIAG.ZIP` has not been read.
 Machine: none here. The reporter's is a ZOTAC ZBOX CI321 nano (Celeron
 2961Y); they offer to test under Windows 98 SE, and do not say whether it
 runs on that PC yet.

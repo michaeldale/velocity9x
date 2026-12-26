@@ -1,0 +1,11 @@
+[+0:05] agent 0.20.1, boot 83, desktop True
+[+0:41] display card present: 1002:9854
+[+0:41] the list gives no PciId for jjn1zz; card not compared
+[+2:13] probes in place: sent 7 of 7
+[+3:15] V9XD32 default exit=0
+[+3:48] V9XD32 bpp16 exit=0
+[+4:06] V9XGLP.EXE exit=0
+[+4:21] V9XGLIDP.EXE exit=0
+[+4:32] V9XR3DP.EXE exit=0
+[+4:44] V9XWPRS.EXE exit=0
+[+4:56] V9XFBCMP.EXE exit=0

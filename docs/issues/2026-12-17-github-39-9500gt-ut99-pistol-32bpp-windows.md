@@ -156,6 +156,11 @@ The reporter was
 [asked to try vertical sync Always on](https://github.com/michaeldale/velocity9x/issues/39#issuecomment-8082796275)
 on 2026-12-26. The fix is in the source since that day, not run on a card.
 
+**Cause confirmed the same day:** with Always on, on 1.8.0, at the same place in
+Deck16, the pistol
+[stays solid](https://github.com/michaeldale/velocity9x/issues/39). The
+reporter still asks for the brightness slider and faster windows at 32 bpp.
+
 ## Machines
 
 No Tesla card is online: Avon1's 9500 GT came out on 2026-12-02. Avon1 asked
