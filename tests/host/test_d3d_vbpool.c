@@ -247,6 +247,8 @@ static void test_many_buffers(void)
         }
     }
     BCHECK(made == V9X_VBPOOL_BUFFERS);
+    /* AquaMark 3 was refused 102 at 1,024. */
+    BCHECK(made > 1126ul);
     BCHECK(v9x_vbpool_find(&pool, PROC_A,
                            (V9X_VBPOOL_BUFFERS - 1ul) * V9X_VBPOOL_BUFFERS +
                                3ul) != 0);

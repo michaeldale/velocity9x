@@ -37,11 +37,14 @@
 #include "velocity9x/types.h"
 
 /* Buffers the pool tracks at once: a power of two, for the home-slot
- * lookup. */
-#define V9X_VBPOOL_BUFFERS 1024ul
+ * lookup. One past them goes to DirectDraw's heap and is copied for every
+ * draw, read by the CPU from write-combined memory: AquaMark 3 was
+ * refused 102 at 1,024, which took a third of its time on the t630
+ * (2026-12-26). */
+#define V9X_VBPOOL_BUFFERS 4096ul
 
 /* Ranges the pool's span is cut into (free, live and retired blocks). */
-#define V9X_VBPOOL_BLOCKS  2048ul
+#define V9X_VBPOOL_BLOCKS  8192ul
 
 /* A block's start and size are multiples of this: a GCN buffer resource
  * takes any dword address, and 256 keeps every buffer on a line of its
