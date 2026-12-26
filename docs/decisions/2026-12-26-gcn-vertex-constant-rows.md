@@ -48,6 +48,24 @@ together, not apart. In a separate run ten frames were grabbed, 450 apart:
 the loading screen, seven lit scenes, all complete, and two dark ones with no
 caption (frames 803 and 1253), taken to be the fades between scenes.
 
-The generator is shared by the GCN engines. Run on the t630 only.
+The generator is shared by the GCN engines. It has not run on the R3E or the
+Cezanne.
 
 Checks: `run-checks.ps1`; V9XD9 158 of 158 and `/hwvs` 72 of 72 on the t630.
+
+## On the R7 250
+
+Clean build `1fe388d9`, which holds this change,
+[the shader tables](2026-12-26-gcn-hwvp-shader-tables.md) and
+[the buffer pool](2026-12-26-gcn-buffer-pool-slots.md); i5-4570, Windows 98
+SE, boot 618.
+
+- V9XD9 158 of 158, `/hwvs` 72 of 72.
+- 3DMark03 completes: 3170, one run with ten frames grabbed, 900 apart. All
+  ten look right. Every shader was kept and no buffer was refused. The 641
+  `setrt-refused` lines are the kind explained in
+  [the first 3DMark03 record](2026-12-07-r7-250-3dmark03.md).
+- It was 2451 on 2026-12-24. The point list and cached buffer changes came in
+  between as well, so the rise is not put down to any one of them.
+
+AquaMark 3 is not installed there and was not run.
