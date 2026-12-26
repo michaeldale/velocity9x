@@ -1,0 +1,7 @@
+HalBuild=1.12.0 1fe388d9
+ModeWidth=1024
+ModeHeight=768
+ModeBpp=32
+ModePitch=4096
+EngineIdleTimeouts=1
+ModeSwitching=vbe-lfb
