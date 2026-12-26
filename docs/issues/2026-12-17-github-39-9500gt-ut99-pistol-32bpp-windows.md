@@ -91,6 +91,48 @@ The reporter was
 on 2026-12-25. They are waiting for a stable mains supply, for this, the
 32 bpp test and remote help alike.
 
+## 2026-12-26: the two reports rule the guard band out
+
+The reporter posted two V9XTRACE folders, each from its own boot, on 1.8.0
+([evidence](../probe/github-39-ut99-pistol-9500gt-2026-12-26/)). `glitch`: only
+the pistol in view, no match, flickering on its own. `match`: a normal match
+with 5 bots, where it also came and went. Desktop 1280x1024x32, game 1024x768.
+
+| | glitch | match |
+|---|---|---|
+| Flips | 6,662 | 40,992 |
+| Triangles received | 4,515,808 | 33,387,268 |
+| `M64Policy19` (dropped past the guard band) | **0** | **0** |
+| Every other refusal reason | 0 | 0 |
+| `Nv50PoolRefused` | 1,285 | 1,285 |
+| Vertices with z outside 0..1 | 1,638 | 164,388 |
+| Largest z | 145.8 | 205.6 |
+| 4,096-list samples in which such vertices came | 2 of 61 | 130 of 465 |
+
+**The suspect above is dead**: no triangle was dropped and no draw refused, in
+either run. The pistol's draws reach the engine, or the game does not send
+them. The z rows are as of each log's last sample.
+
+Two leads are left, both by reading, neither shown to be the pistol:
+
+1. **Corners behind the eye.** UT99 sends vertices whose z is far past 1,
+   which on Gen3 came with a negative rhw
+   ([record](../decisions/2026-11-07-gen3-depth-edge.md)); the log here does
+   not hold the rhw. `v9x_nv50_push_d3d_vertex` draws such a vertex with a
+   weight of 1 at its mirrored place, and nothing cuts the triangle at the
+   near plane, as `d3d_cut.c` does for Haswell and Gen3. Against it: in
+   `glitch` they came in 2 samples of 61, next to each other, so they fit one
+   short disappearance and not a steady flicker.
+2. **Textures without a pool record.** The table holds 512
+   (`V9X_D3D_NV50_MIPS`); 512 and the 1,285 refused make 1,797 of the 1,801
+   surfaces the game created. Those textures are sampled from their linear
+   level 0. UT99 keeps a fixed set of surfaces and loads textures into them, so
+   the pistol's skin can move between the two kinds. A fault in one kind would
+   come and go. No such fault is known.
+
+What the pistol does when it goes (whole, in parts, or a wrong triangle across
+the view) would tell these apart. The videos have still not been watched.
+
 ## Machines
 
 No Tesla card is online: Avon1's 9500 GT came out on 2026-12-02. Avon1 asked
