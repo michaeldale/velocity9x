@@ -115,6 +115,14 @@ v9x_u32 v9x_d3d_ps9_set_constants(float c[V9X_D3D_PS9_CONSTANTS][4],
  */
 #define V9X_D3D_PS9_PROGRAM_MAX 800u
 
+/* The size of the core's own table and pool, here so the host test holds
+ * them to a real program's count: AquaMark 3 creates 63 shaders on one
+ * device, and 32 slots lost it every draw under the last 31. A slot is 40
+ * bytes and a pool entry 96, 778 KiB in all, touched only as shaders are
+ * created. */
+#define V9X_D3D_PS9_TABLE_SLOTS 256u
+#define V9X_D3D_PS9_POOL        8192u
+
 typedef struct v9x_d3d_ps9_shader {
     const void *owner;
     v9x_u32 handle;

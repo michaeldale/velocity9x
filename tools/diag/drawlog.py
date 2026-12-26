@@ -88,6 +88,28 @@ def main():
                   % (i, '+'.join(parts), r[2], lo, r[4], r[5], f(r[10]),
                      f(r[11]), f(r[12]), f(r[13]), r[14], r[15]))
             continue
+        if (r[1] & 0xff) == 0xfb:
+            # A draw the GPU transforms (v9x_d3d_vs9_drawlog).
+            flags = (r[1] >> 8) & 0xff
+            prim = (r[1] >> 16) & 0xff
+
+            def ops(word):
+                return '/'.join(str((word >> s) & 0xff) for s in (0, 8, 16))
+
+            print('%4d %s%s %d x%-5d vs %X ps %X ops %s a %s '
+                  'z %d/%d/%d ab %d %d>%d at %d fog %d '
+                  'tex %X %dx%d, %X %dx%d addr %08X tf %08X target %08X %s'
+                  % (i, 'VS' if flags & 1 else 'FF',
+                     ' LOST' if flags & 2 else '', prim, r[2], r[3], r[5],
+                     ops(r[4]), ops(r[8]),
+                     r[6] & 0xff, (r[6] >> 8) & 0xff, (r[6] >> 16) & 0xff,
+                     r[6] >> 24, r[7] & 0xffff, r[7] >> 16, r[30], r[31],
+                     r[9], r[10] & 0xffff, r[10] >> 16,
+                     r[11], r[12] & 0xffff, r[12] >> 16, r[13], r[28], r[14],
+                     ' '.join('(%.2f %.2f %.2f)' % tuple(
+                         f(b) for b in r[16 + 3 * c:19 + 3 * c])
+                         for c in range(4))))
+            continue
         if zmin is not None and hi < zmin:
             continue
         if zmax is not None and lo > zmax:

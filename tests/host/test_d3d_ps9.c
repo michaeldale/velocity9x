@@ -339,6 +339,49 @@ static void pool_tests(void)
 }
 
 /*
+ * The core's own sizes against AquaMark 3, which creates 63 shaders on one
+ * device (V9XPS.LOG on the t630, 2026-12-26) and lost every draw under the
+ * last 31 to a 32-slot table: 63 of them live at once beside one of the
+ * longest programs. Forty entries is more than its average. Then the slots
+ * run out before the pool does with short programs.
+ */
+static void capacity_tests(void)
+{
+    static V9X_D3D_PS9_SHADER core_table[V9X_D3D_PS9_TABLE_SLOTS];
+    static V9X_SM_INST core_pool[V9X_D3D_PS9_POOL];
+    static const int owner = 4;
+    v9x_u32 serial = 0ul;
+    v9x_u32 refused = 0ul;
+    v9x_u32 n;
+
+    CHECK(v9x_d3d_ps9_create(core_table, V9X_D3D_PS9_TABLE_SLOTS, core_pool,
+                             V9X_D3D_PS9_POOL, &serial, &owner, 1000ul,
+                             movs_tokens, movs(V9X_D3D_PS9_PROGRAM_MAX)) ==
+          V9X_SM_OK);
+    for (n = 1ul; n <= 63ul; ++n) {
+        if (v9x_d3d_ps9_create(core_table, V9X_D3D_PS9_TABLE_SLOTS,
+                               core_pool, V9X_D3D_PS9_POOL, &serial, &owner,
+                               n, movs_tokens, movs(40ul)) != V9X_SM_OK) {
+            ++refused;
+        }
+    }
+    CHECK(refused == 0ul);
+    for (n = 1ul; n <= 63ul; ++n) {
+        CHECK(v9x_d3d_ps9_find(core_table, V9X_D3D_PS9_TABLE_SLOTS, &owner,
+                               n) != 0);
+    }
+    for (n = 64ul; n < V9X_D3D_PS9_TABLE_SLOTS; ++n) {
+        CHECK(v9x_d3d_ps9_create(core_table, V9X_D3D_PS9_TABLE_SLOTS,
+                                 core_pool, V9X_D3D_PS9_POOL, &serial,
+                                 &owner, n, movs_tokens, movs(8ul)) ==
+              V9X_SM_OK);
+    }
+    CHECK(v9x_d3d_ps9_create(core_table, V9X_D3D_PS9_TABLE_SLOTS, core_pool,
+                             V9X_D3D_PS9_POOL, &serial, &owner, n,
+                             movs_tokens, movs(8ul)) == V9X_D3D_PS9_FULL);
+}
+
+/*
  * The per-draw wide-vertex cache: a vertex met again in the same draw is
  * found, by its address; a neighbour, a vertex a cache's length away and
  * anything after a reset are not.
@@ -394,5 +437,6 @@ unsigned int v9x_run_d3d_ps9_tests(void)
     constant_tests();
     table_tests();
     pool_tests();
+    capacity_tests();
     return failures;
 }

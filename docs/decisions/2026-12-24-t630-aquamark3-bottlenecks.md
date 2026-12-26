@@ -59,3 +59,10 @@ By reading; none of these has been timed.
 - Draws falling back to the CPU's vertices: the counters show every vertex
   shader and fixed-function draw on the GPU path, none refused.
 - Too many small synchronisations: see the wait lengths.
+
+## 2026-12-26
+
+The picture is right since
+[the shader tables' fix](2026-12-26-gcn-hwvp-shader-tables.md), and scores
+6472. "None refused" under Killed is wrong: 0x104444 vertex shader draws
+(1.07 million) had no pixel shader and were dropped.

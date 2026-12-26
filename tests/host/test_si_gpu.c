@@ -1231,9 +1231,10 @@ static void test_gfx6_wide_draw(void)
 
     /* Shader depth (DirectX 9 step 4d), Mesa's sid.h: DB_SHADER_CONTROL
      * (A203h) Z_EXPORT_ENABLE bit 0 beside KILL_ENABLE bit 6, Z_ORDER
-     * 5:4 left LATE_Z (0); SPI_SHADER_Z_FORMAT (A1C4h) SPI_SHADER_32_R
-     * (1). Without it, ZERO and no export enable, as before. */
-    CHECK(last_context(stream_dwords, stream.count, 0xa203ul) == 0x40ul);
+     * 5:4 LATE_Z (0); SPI_SHADER_Z_FORMAT (A1C4h) SPI_SHADER_32_R (1).
+     * Without it, ZERO, no export enable and Z_ORDER
+     * EARLY_Z_THEN_LATE_Z (1). */
+    CHECK(last_context(stream_dwords, stream.count, 0xa203ul) == 0x50ul);
     CHECK(last_context(stream_dwords, stream.count, 0xa1c4ul) == 0ul);
     draw.ps_z_export = 1ul;
     v9x_vi_pm4_init(&stream, stream_dwords, 2048ul);

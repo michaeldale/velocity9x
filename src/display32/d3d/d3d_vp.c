@@ -1015,8 +1015,14 @@ void v9x_vp_state_init(V9X_VP_STATE *state)
         state->func_handle[index] = 0u;
         state->func_dwords[index] = 0u;
         state->func_serial[index] = 0u;
+        state->func_at[index] = 0u;
     }
+    state->func_used = 0u;
+    state->func_live = 0u;
+    state->func_kept = 0u;
+    state->func_full = 0u;
     state->func_current = V9X_VP_NONE;
+    state->func_unkept = 0u;
     for (index = 0u; index < V9X_VP_VS_CONSTANTS; ++index) {
         state->vs_const[index][0] = 0u;
         state->vs_const[index][1] = 0u;
@@ -1143,26 +1149,79 @@ void v9x_vp_tnl_render_state(V9X_VP_STATE *state, v9x_u32 rs,
 }
 
 /* The slot holding function handle, or with make a free one for it;
- * NONE when there is neither. */
-static v9x_u32 v9x_vp_func_slot(V9X_VP_STATE *state, v9x_u32 handle,
+ * NONE when there is neither. Its home slot first, as v9x_vp_decl_slot
+ * and for its reason. */
+static v9x_u32 v9x_vp_func_slot(const V9X_VP_STATE *state, v9x_u32 handle,
                                 int make)
 {
     v9x_u32 slot;
+    v9x_u32 home = handle & (V9X_VP_FUNCS - 1u);
+    v9x_u32 free_slot = V9X_VP_NONE;
 
-    for (slot = 0u; slot < V9X_VP_FUNCS; ++slot) {
-        if (state->func_handle[slot] == handle && handle != 0u) {
-            return slot;
-        }
-    }
-    if (!make) {
+    if (handle == 0u) {
         return V9X_VP_NONE;
     }
+    if (state->func_handle[home] == handle) {
+        return home;
+    }
+    if (make && state->func_handle[home] == 0u) {
+        free_slot = home;
+    }
     for (slot = 0u; slot < V9X_VP_FUNCS; ++slot) {
-        if (state->func_handle[slot] == 0u) {
+        if (state->func_handle[slot] == handle) {
             return slot;
         }
+        if (make && free_slot == V9X_VP_NONE &&
+            state->func_handle[slot] == 0u) {
+            free_slot = slot;
+        }
     }
-    return V9X_VP_NONE;
+    return free_slot;
+}
+
+/* The slot emptied, its tokens' room dead until the pool is closed up. */
+static void v9x_vp_func_drop(V9X_VP_STATE *state, v9x_u32 slot)
+{
+    if (state->func_handle[slot] != 0u) {
+        state->func_handle[slot] = 0u;
+        state->func_live -= state->func_dwords[slot];
+        --state->func_kept;
+    }
+}
+
+/* The live functions' tokens moved down over the dead ones', lowest
+ * first so none is written over before it is moved. */
+static void v9x_vp_func_close_up(V9X_VP_STATE *state)
+{
+    v9x_u32 to = 0u;
+    v9x_u32 done = 0u;
+    v9x_u32 left;
+    v9x_u32 slot;
+    v9x_u32 lowest;
+    v9x_u32 i;
+
+    for (left = state->func_kept; left != 0u; --left) {
+        lowest = V9X_VP_NONE;
+        for (slot = 0u; slot < V9X_VP_FUNCS; ++slot) {
+            if (state->func_handle[slot] != 0u &&
+                state->func_at[slot] >= done &&
+                (lowest == V9X_VP_NONE ||
+                 state->func_at[slot] < state->func_at[lowest])) {
+                lowest = slot;
+            }
+        }
+        if (lowest == V9X_VP_NONE) {
+            break;
+        }
+        done = state->func_at[lowest] + state->func_dwords[lowest];
+        for (i = 0u; i < state->func_dwords[lowest]; ++i) {
+            state->func_pool[to + i] =
+                state->func_pool[state->func_at[lowest] + i];
+        }
+        state->func_at[lowest] = to;
+        to += state->func_dwords[lowest];
+    }
+    state->func_used = to;
 }
 
 /* CREATEVERTEXSHADERFUNC: count entries of {handle, size} and size bytes
@@ -1192,22 +1251,32 @@ static v9x_u32 v9x_vp_create_funcs(V9X_VP_STATE *state, v9x_u32 count,
             ++state->refused;
             return V9X_VP_INVALID;
         }
+        /* Made again under a handle still kept: the old one goes. */
+        slot = v9x_vp_func_slot(state, handle, 0);
+        if (slot != V9X_VP_NONE) {
+            v9x_vp_func_drop(state, slot);
+        }
         slot = v9x_vp_func_slot(state, handle, 1);
-        if (slot == V9X_VP_NONE || size / 4u > V9X_VP_FUNC_DWORDS ||
-            handle == 0u) {
+        if (slot == V9X_VP_NONE || size == 0u ||
+            size / 4u > V9X_VP_FUNC_POOL - state->func_live) {
             /* Not kept: a draw under it finds no function. */
-            slot = v9x_vp_func_slot(state, handle, 0);
-            if (slot != V9X_VP_NONE) {
-                state->func_handle[slot] = 0u;
-            }
+            ++state->func_full;
             ++state->refused;
         } else {
+            if (size / 4u > V9X_VP_FUNC_POOL - state->func_used) {
+                v9x_vp_func_close_up(state);
+            }
             for (i = 0u; i < size / 4u; ++i) {
-                state->funcs[slot][i] = v9x_vp_read32(payload + at + 4u * i);
+                state->func_pool[state->func_used + i] =
+                    v9x_vp_read32(payload + at + 4u * i);
             }
             state->func_handle[slot] = handle;
             state->func_dwords[slot] = size / 4u;
             state->func_serial[slot] = v9x_vp_next_serial();
+            state->func_at[slot] = state->func_used;
+            state->func_used += size / 4u;
+            state->func_live += size / 4u;
+            ++state->func_kept;
         }
         at += size;
     }
@@ -1313,10 +1382,15 @@ int v9x_vp_current_func(const V9X_VP_STATE *state, const v9x_u32 **tokens,
     if (state->func_handle[slot] == 0u) {
         return 0;
     }
-    *tokens = state->funcs[slot];
+    *tokens = state->func_pool + state->func_at[slot];
     *dwords = state->func_dwords[slot];
     *serial = state->func_serial[slot];
     return 1;
+}
+
+int v9x_vp_func_unkept(const V9X_VP_STATE *state)
+{
+    return state != 0 && state->func_unkept != 0u;
 }
 
 /* A stream bound to a buffer (handle 0 unbinds it) or, for user, to the
@@ -1626,7 +1700,7 @@ v9x_u32 v9x_vp_record(V9X_VP_STATE *state, v9x_u32 op, v9x_u32 count,
         case V9X_VP_OP_DELETEFUNC:
             slot = v9x_vp_func_slot(state, word0, 0);
             if (slot != V9X_VP_NONE) {
-                state->func_handle[slot] = 0u;
+                v9x_vp_func_drop(state, slot);
                 if (state->func_current == slot) {
                     state->func_current = V9X_VP_NONE;
                 }
@@ -1638,7 +1712,9 @@ v9x_u32 v9x_vp_record(V9X_VP_STATE *state, v9x_u32 op, v9x_u32 count,
             state->func_current = word0 != 0u
                                       ? v9x_vp_func_slot(state, word0, 0)
                                       : V9X_VP_NONE;
+            state->func_unkept = 0u;
             if (word0 != 0u && state->func_current == V9X_VP_NONE) {
+                state->func_unkept = 1u;
                 ++state->refused;
             }
             break;

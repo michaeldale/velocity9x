@@ -866,6 +866,88 @@ static void test_fvf_decl(void)
     VCHECK(v9x_vp_current_decl(&vp_state) == 0);
 }
 
+/*
+ * AquaMark 3 keeps more vertex shaders than the 48 there was room for
+ * (the t630, 2026-12-26): the rest, set, looked like fixed function, and
+ * its panels in pixel units covered the screen under an identity matrix.
+ * 256 were too few as well (3.1 million of a run's draws had none). And
+ * one set but not kept is told apart from none set, until another is.
+ */
+static void test_state_funcs_capacity(void)
+{
+    const v9x_u32 *tokens = 0;
+    v9x_u32 dwords = 0u;
+    v9x_u32 serial = 0u;
+    v9x_u32 i;
+
+    v9x_vp_state_init(&vp_state);
+    VCHECK(!v9x_vp_func_unkept(&vp_state));
+    for (i = 1u; i <= 2000u; ++i) {
+        rec_used = 0u;
+        put32(i); put32(12u);
+        put32(0xfffe0101u); put32(i); put32(0x0000ffffu);
+        VCHECK(v9x_vp_record(&vp_state, 74u, 1u, rec, rec_used) ==
+               V9X_VP_OK);
+    }
+    for (i = 1u; i <= 2000u; ++i) {
+        rec_used = 0u;
+        put32(i);
+        VCHECK(v9x_vp_record(&vp_state, 76u, 1u, rec, rec_used) ==
+               V9X_VP_OK);
+        VCHECK(v9x_vp_current_func(&vp_state, &tokens, &dwords, &serial) &&
+               tokens[1] == i && !v9x_vp_func_unkept(&vp_state));
+    }
+
+    /* Deleted and made again longer, round and round: the room of the
+     * dead is used again, and the ones left keep their tokens. */
+    {
+        v9x_u32 round;
+        v9x_u32 n;
+
+        for (round = 0u; round < 60u; ++round) {
+            for (i = 1u; i <= 100u; ++i) {
+                rec_used = 0u;
+                put32(i);
+                VCHECK(v9x_vp_record(&vp_state, 75u, 1u, rec, rec_used) ==
+                       V9X_VP_OK);
+                rec_used = 0u;
+                put32(i); put32(800u);
+                for (n = 0u; n < 200u; ++n) {
+                    put32(i * 1000u + round + n);
+                }
+                VCHECK(v9x_vp_record(&vp_state, 74u, 1u, rec, rec_used) ==
+                       V9X_VP_OK);
+            }
+        }
+        for (i = 1u; i <= 2000u; ++i) {
+            rec_used = 0u;
+            put32(i);
+            VCHECK(v9x_vp_record(&vp_state, 76u, 1u, rec, rec_used) ==
+                   V9X_VP_OK);
+            VCHECK(v9x_vp_current_func(&vp_state, &tokens, &dwords,
+                                       &serial));
+            if (i <= 100u) {
+                VCHECK(dwords == 200u && tokens[0] == i * 1000u + 59u &&
+                       tokens[199] == i * 1000u + 59u + 199u);
+            } else {
+                VCHECK(dwords == 3u && tokens[1] == i);
+            }
+        }
+    }
+
+    /* One never created. */
+    rec_used = 0u;
+    put32(5000u);
+    VCHECK(v9x_vp_record(&vp_state, 76u, 1u, rec, rec_used) == V9X_VP_OK);
+    VCHECK(!v9x_vp_current_func(&vp_state, &tokens, &dwords, &serial));
+    VCHECK(v9x_vp_func_unkept(&vp_state));
+    /* None: fixed function. */
+    rec_used = 0u;
+    put32(0u);
+    VCHECK(v9x_vp_record(&vp_state, 76u, 1u, rec, rec_used) == V9X_VP_OK);
+    VCHECK(!v9x_vp_func_unkept(&vp_state));
+}
+
 static void test_state_funcs(void)
 {
     const v9x_u32 *tokens = 0;
@@ -1750,6 +1832,7 @@ unsigned int v9x_run_d3d_vp_tests(void)
     test_decl_dx8_recalled();
     test_state_dx8();
     test_state_funcs();
+    test_state_funcs_capacity();
     test_state_tnl();
     test_ff_ortho();
     test_ff_layout();

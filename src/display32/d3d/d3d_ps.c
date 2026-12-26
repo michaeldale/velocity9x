@@ -358,7 +358,11 @@ void v9x_d3d_ps_forget(V9X_D3D_PS_SHADER *table, v9x_u32 slots,
 #define V9X_D3D_PSF_TOP_MODULATE2X 5ul
 #define V9X_D3D_PSF_TOP_MODULATE4X 6ul
 #define V9X_D3D_PSF_TOP_ADD        7ul
+#define V9X_D3D_PSF_TOP_BLENDDIFFUSEALPHA 12ul
+#define V9X_D3D_PSF_TOP_BLENDTEXTUREALPHA 13ul
 #define V9X_D3D_PSF_TOP_BLENDFACTORALPHA 14ul
+#define V9X_D3D_PSF_TOP_BLENDCURRENTALPHA 16ul
+#define V9X_D3D_PSF_TOP_MODULATEALPHA_ADDCOLOR 18ul
 #define V9X_D3D_PSF_TOP_BUMPENVMAP 22ul
 #define V9X_D3D_PSF_TOP_BUMPENVMAPLUMINANCE 23ul
 #define V9X_D3D_PSF_TOP_DOTPRODUCT3 24ul
@@ -473,7 +477,11 @@ static int v9x_d3d_psf_op_reads(v9x_u32 op, int *reads1, int *reads2)
     case V9X_D3D_PSF_TOP_MODULATE2X:
     case V9X_D3D_PSF_TOP_MODULATE4X:
     case V9X_D3D_PSF_TOP_ADD:
+    case V9X_D3D_PSF_TOP_BLENDDIFFUSEALPHA:
+    case V9X_D3D_PSF_TOP_BLENDTEXTUREALPHA:
     case V9X_D3D_PSF_TOP_BLENDFACTORALPHA:
+    case V9X_D3D_PSF_TOP_BLENDCURRENTALPHA:
+    case V9X_D3D_PSF_TOP_MODULATEALPHA_ADDCOLOR:
     case V9X_D3D_PSF_TOP_DOTPRODUCT3:
     case V9X_D3D_PSF_TOP_MULTIPLYADD:
         *reads1 = 1;
@@ -495,7 +503,8 @@ static int v9x_d3d_psf_check(v9x_u32 white, v9x_u32 op, v9x_u32 arg0,
     int reads1;
     int reads2;
 
-    if (is_alpha && op == V9X_D3D_PSF_TOP_DOTPRODUCT3) {
+    if (is_alpha && (op == V9X_D3D_PSF_TOP_DOTPRODUCT3 ||
+                     op == V9X_D3D_PSF_TOP_MODULATEALPHA_ADDCOLOR)) {
         return 0;
     }
     if (!v9x_d3d_psf_op_reads(op, &reads1, &reads2) ||
@@ -504,12 +513,36 @@ static int v9x_d3d_psf_check(v9x_u32 white, v9x_u32 op, v9x_u32 arg0,
         (reads2 && v9x_d3d_psf_source(white, arg2, stage) == 0ul)) {
         return 0;
     }
-    if ((reads0 && arg0 == V9X_D3D_PSF_TA_TEXTURE) ||
+    /* BLENDTEXTUREALPHA weighs by its texel, whatever its arguments. */
+    if (op == V9X_D3D_PSF_TOP_BLENDTEXTUREALPHA ||
+        (reads0 && arg0 == V9X_D3D_PSF_TA_TEXTURE) ||
         (reads1 && arg1 == V9X_D3D_PSF_TA_TEXTURE) ||
         (reads2 && arg2 == V9X_D3D_PSF_TA_TEXTURE)) {
         *samples = 1;
     }
     return 1;
+}
+
+/* Whose alpha a BLEND...ALPHA op weighs its arguments by, as an argument;
+ * 0 when op is not one of them. */
+static int v9x_d3d_psf_weight(v9x_u32 op, v9x_u32 *arg)
+{
+    switch (op) {
+    case V9X_D3D_PSF_TOP_BLENDDIFFUSEALPHA:
+        *arg = V9X_D3D_PSF_TA_DIFFUSE;
+        return 1;
+    case V9X_D3D_PSF_TOP_BLENDTEXTUREALPHA:
+        *arg = V9X_D3D_PSF_TA_TEXTURE;
+        return 1;
+    case V9X_D3D_PSF_TOP_BLENDFACTORALPHA:
+        *arg = V9X_D3D_PSF_TA_TFACTOR;
+        return 1;
+    case V9X_D3D_PSF_TOP_BLENDCURRENTALPHA:
+        *arg = V9X_D3D_PSF_TA_CURRENT;
+        return 1;
+    default:
+        return 0;
+    }
 }
 
 /* One combine into r0's `mask` channels, saturated as D3D's stages are.
@@ -521,6 +554,7 @@ static void v9x_d3d_psf_combine(V9X_D3D_PSF *b, v9x_u32 op, v9x_u32 arg0,
     v9x_u32 white = b->white;
     v9x_u32 opcode = V9X_D3D_PSF_OP_MOV;
     v9x_u32 shift = 0ul;
+    v9x_u32 weight = 0ul;
     v9x_u32 dst;
 
     if (op == V9X_D3D_PSF_TOP_ADD) {
@@ -542,17 +576,27 @@ static void v9x_d3d_psf_combine(V9X_D3D_PSF *b, v9x_u32 op, v9x_u32 arg0,
         v9x_d3d_psf_put(b, v9x_d3d_psf_source_signed(white, arg2, stage));
         return;
     }
-    if (op == V9X_D3D_PSF_TOP_BLENDFACTORALPHA) {
-        /* lrp: the factor's alpha, replicated, weighs arg1 against
-         * arg2 - Arg1 Af + Arg2 (1 - Af). */
+    if (v9x_d3d_psf_weight(op, &weight)) {
+        /* lrp: the alpha the op names, replicated, weighs arg1 against
+         * arg2 - Arg1 A + Arg2 (1 - A). */
         v9x_d3d_psf_put(b, V9X_D3D_PSF_OP_LRP |
                                (coissue ? V9X_D3D_PSF_COISSUE : 0ul));
         v9x_d3d_psf_put(b, dst);
-        v9x_d3d_psf_put(b, v9x_d3d_psf_reg(V9X_PS11_FILE_CONST,
-                                           V9X_D3D_PSF_C_FACTOR) |
+        v9x_d3d_psf_put(b, v9x_d3d_psf_source(white, weight, stage) |
                                V9X_D3D_PSF_WWWW);
         v9x_d3d_psf_put(b, v9x_d3d_psf_source(white, arg1, stage));
         v9x_d3d_psf_put(b, v9x_d3d_psf_source(white, arg2, stage));
+        return;
+    }
+    if (op == V9X_D3D_PSF_TOP_MODULATEALPHA_ADDCOLOR) {
+        /* mad: Arg1's alpha x Arg2 + Arg1. */
+        v9x_d3d_psf_put(b, V9X_D3D_PSF_OP_MAD |
+                               (coissue ? V9X_D3D_PSF_COISSUE : 0ul));
+        v9x_d3d_psf_put(b, dst);
+        v9x_d3d_psf_put(b, v9x_d3d_psf_source(white, arg1, stage) |
+                               V9X_D3D_PSF_WWWW);
+        v9x_d3d_psf_put(b, v9x_d3d_psf_source(white, arg2, stage));
+        v9x_d3d_psf_put(b, v9x_d3d_psf_source(white, arg1, stage));
         return;
     }
     if (op == V9X_D3D_PSF_TOP_MULTIPLYADD) {
@@ -802,6 +846,13 @@ int v9x_d3d_ps_fixed_needs(const V9X_D3D_STATE_STAGE *stages, v9x_u32 count)
         if (stages[i].color_op == V9X_D3D_PSF_TOP_DOTPRODUCT3 ||
             stages[i].color_op == V9X_D3D_PSF_TOP_BLENDFACTORALPHA ||
             v9x_d3d_psf_is_bump(stages[i].color_op)) {
+            return 1;
+        }
+        /* Nor any for these, which AquaMark 3 sets without asking (the
+         * t630, 2026-12-26). */
+        if (stages[i].color_op == V9X_D3D_PSF_TOP_BLENDDIFFUSEALPHA ||
+            stages[i].color_op == V9X_D3D_PSF_TOP_BLENDCURRENTALPHA ||
+            stages[i].color_op == V9X_D3D_PSF_TOP_MODULATEALPHA_ADDCOLOR) {
             return 1;
         }
         /* MULTIPLYADD in either: no unit has it, and it is claimed only

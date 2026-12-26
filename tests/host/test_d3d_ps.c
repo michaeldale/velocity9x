@@ -248,8 +248,12 @@ static void table_tests(void)
 #define TOP_MODULATE   4ul
 #define TOP_MODULATE2X 5ul
 #define TOP_ADD        7ul
+#define TOP_SUBTRACT   10ul
 #define TOP_BLENDDIFFUSEALPHA 12ul
+#define TOP_BLENDTEXTUREALPHA 13ul
 #define TOP_BLENDFACTORALPHA 14ul
+#define TOP_BLENDCURRENTALPHA 16ul
+#define TOP_MODULATEALPHA_ADDCOLOR 18ul
 #define TOP_BUMPENVMAP 22ul
 #define TOP_BUMPENVMAPLUMINANCE 23ul
 #define TOP_DOT3       24ul
@@ -491,7 +495,7 @@ static void fixed_tests(void)
     ff_stage(&s0, TOP_MODULATE, TA_TEXTURE | TA_COMPLEMENT, TA_DIFFUSE,
              TOP_SELECT1, TA_TEXTURE, TA_DIFFUSE);
     CHECK(fixed2(&s0, &s1, 1, 0, tokens) == 0ul);
-    ff_stage(&s0, TOP_BLENDDIFFUSEALPHA, TA_TEXTURE, TA_DIFFUSE,
+    ff_stage(&s0, TOP_SUBTRACT, TA_TEXTURE, TA_DIFFUSE,
              TOP_SELECT1, TA_TEXTURE, TA_DIFFUSE);
     CHECK(fixed2(&s0, &s1, 1, 0, tokens) == 0ul);
 }
@@ -810,6 +814,105 @@ static void fixed_blend_factor_tests(void)
 }
 
 /*
+ * BLENDTEXTUREALPHA: Arg1 x At + Arg2 x (1 - At), At the stage's own
+ * texel's alpha, whichever arguments it takes. Every device claims the op,
+ * and a draw on the GPU vertex path has only the stages' program: without
+ * a translation it was dropped (AquaMark 3 on the t630, 2026-12-26).
+ */
+static void fixed_blend_texture_tests(void)
+{
+    V9X_D3D_STATE_STAGE st[2];
+    v9x_u32 tokens[V9X_D3D_PS_FIXED_DWORDS];
+    V9X_PS11_PROGRAM program;
+    V9X_PS11_ENV env;
+    V9X_PS11_PIXEL pixel;
+    v9x_u32 dwords;
+    v9x_u32 where;
+    float out[4];
+
+    /* Stage 0's texel (0.25, 0.5, 0.75, 0.5) over the vertex colour
+     * (0.5, 0.25, 1, 0.75), half and half. */
+    ff_stage(&st[0], TOP_BLENDTEXTUREALPHA, TA_TEXTURE, TA_DIFFUSE,
+             TOP_BLENDTEXTUREALPHA, TA_TEXTURE, TA_DIFFUSE);
+    ff_stage(&st[1], TOP_DISABLE, TA_TEXTURE, TA_CURRENT,
+             TOP_DISABLE, TA_TEXTURE, TA_CURRENT);
+    CHECK(ff_run(&st[0], &st[1], 1, 0, out) &&
+          ff_is(out, 0.375f, 0.375f, 0.875f, 0.625f));
+
+    /* Stage 1's texel (0.5, 0.125, 0.375, 0.25) over stage 0's. */
+    ff_stage(&st[0], TOP_SELECT1, TA_TEXTURE, TA_DIFFUSE,
+             TOP_SELECT1, TA_TEXTURE, TA_DIFFUSE);
+    ff_stage(&st[1], TOP_BLENDTEXTUREALPHA, TA_TEXTURE, TA_CURRENT,
+             TOP_SELECT2, TA_TEXTURE, TA_CURRENT);
+    CHECK(ff_run(&st[0], &st[1], 1, 0, out) &&
+          ff_is(out, 0.3125f, 0.40625f, 0.65625f, 0.5f));
+
+    /* Neither argument the texture: it is sampled for its alpha alone.
+     * The vertex colour, a quarter, over stage 0's texel. */
+    ff_stage(&st[1], TOP_BLENDTEXTUREALPHA, TA_DIFFUSE, TA_CURRENT,
+             TOP_SELECT2, TA_TEXTURE, TA_CURRENT);
+    CHECK(ff_run(&st[0], &st[1], 1, 0, out) &&
+          ff_is(out, 0.3125f, 0.4375f, 0.8125f, 0.5f));
+
+    /* No texture: white, alpha 1, so Arg1 whole, and nothing sampled. */
+    dwords = v9x_d3d_ps_fixed_white(st, 2ul, 0, 3ul, tokens);
+    memset(&env, 0, sizeof(env));
+    memset(&pixel, 0, sizeof(pixel));
+    pixel.v[0][0] = 0.5f; pixel.v[0][1] = 0.25f;
+    pixel.v[0][2] = 1.0f; pixel.v[0][3] = 0.75f;
+    ff_sampled = 0;
+    CHECK(dwords != 0ul &&
+          v9x_ps11_parse(tokens, dwords, &program, &where) == V9X_PS11_OK &&
+          v9x_ps11_run(&program, &env, &pixel, ff_no_sample, 0, out) &&
+          ff_is(out, 0.5f, 0.25f, 1.0f, 1.0f));
+    CHECK(ff_sampled == 0);
+}
+
+/*
+ * The other ops AquaMark 3 sets on the GPU vertex path, logged on the
+ * t630's boot 91 as draws with no program: MODULATEALPHA_ADDCOLOR,
+ * Arg1 + Arg1's alpha x Arg2, and BLENDCURRENTALPHA; BLENDDIFFUSEALPHA is
+ * the same lrp by the vertex colour's alpha.
+ */
+static void fixed_aquamark_tests(void)
+{
+    V9X_D3D_STATE_STAGE s0;
+    V9X_D3D_STATE_STAGE s1;
+    v9x_u32 tokens[V9X_D3D_PS_FIXED_DWORDS];
+    float out[4];
+
+    ff_stage(&s1, TOP_DISABLE, TA_TEXTURE, TA_CURRENT,
+             TOP_DISABLE, TA_TEXTURE, TA_CURRENT);
+    /* The vertex colour (0.5, 0.25, 1) plus 0.75 of the texel (0.25, 0.5,
+     * 0.75), saturated. */
+    ff_stage(&s0, TOP_MODULATEALPHA_ADDCOLOR, TA_DIFFUSE, TA_TEXTURE,
+             TOP_SELECT2, TA_DIFFUSE, TA_TEXTURE);
+    CHECK(ff_run(&s0, &s1, 1, 0, out) &&
+          ff_is(out, 0.6875f, 0.625f, 1.0f, 0.5f));
+    CHECK(needs2(&s0, &s1, 1));
+    /* A colour op only. */
+    s0.alpha_op = TOP_MODULATEALPHA_ADDCOLOR;
+    CHECK(fixed2(&s0, &s1, 1, 0, tokens) == 0ul);
+
+    /* Three quarters of the texel over a quarter of the vertex colour. */
+    ff_stage(&s0, TOP_BLENDDIFFUSEALPHA, TA_TEXTURE, TA_DIFFUSE,
+             TOP_SELECT1, TA_TEXTURE, TA_DIFFUSE);
+    CHECK(ff_run(&s0, &s1, 1, 0, out) &&
+          ff_is(out, 0.3125f, 0.4375f, 0.8125f, 0.5f));
+    CHECK(needs2(&s0, &s1, 1));
+
+    /* Stage 1's texel over stage 0's, by stage 0's alpha, one half; the
+     * alpha written in the same step reads it before it changes. */
+    ff_stage(&s0, TOP_SELECT1, TA_TEXTURE, TA_DIFFUSE,
+             TOP_SELECT1, TA_TEXTURE, TA_DIFFUSE);
+    ff_stage(&s1, TOP_BLENDCURRENTALPHA, TA_TEXTURE, TA_CURRENT,
+             TOP_SELECT1, TA_TEXTURE, TA_CURRENT);
+    CHECK(ff_run(&s0, &s1, 1, 0, out) &&
+          ff_is(out, 0.375f, 0.3125f, 0.5625f, 0.25f));
+    CHECK(needs2(&s0, &s1, 1));
+}
+
+/*
  * MULTIPLYADD: Arg0 + Arg1 x Arg2, saturated. GTA San Andreas will not
  * start without the cap for it (with BLENDFACTORALPHA's): its car
  * renderer's caps test, 5D8980h in gta_sa.exe 1.0
@@ -930,6 +1033,8 @@ unsigned int v9x_run_d3d_ps_tests(void)
     fixed_white_tests();
     fixed_bump_tests();
     fixed_blend_factor_tests();
+    fixed_blend_texture_tests();
+    fixed_aquamark_tests();
     fixed_multiply_add_tests();
     fixed_texture_factor_tests();
     return failures;

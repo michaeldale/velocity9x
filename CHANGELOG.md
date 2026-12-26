@@ -48,6 +48,12 @@ build identifier so exact guest-tested binaries remain traceable.
   Carrizo and CPU Test 2 from 1.8 to 2.4; its score does not count them. Also
   run on the R3E and an R7 250, not on the Cezanne
   ([record](docs/decisions/2026-12-26-gcn-cached-vertex-buffers.md)).
+- **`ati` package, GCN Radeons: AquaMark 3 is drawn right.** Most of each
+  scene was missing or covered by flat white. The driver kept 48 vertex
+  shaders and the program makes more than 256; it now keeps 2,048, and 256
+  pixel shaders. Four more ways of mixing textures work with a vertex shader.
+  Run on a Carrizo, score 6472; not on the other GCN cards
+  ([record](docs/decisions/2026-12-26-gcn-hwvp-shader-tables.md)).
 - **`ati` package, Radeon R3E and R3: the drawing engine starts at every
   mode change.** Now and then it did not, and the first frame of a game
   could keep the old depth buffer, after a pause

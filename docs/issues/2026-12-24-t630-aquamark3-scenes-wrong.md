@@ -1,6 +1,6 @@
 # AquaMark 3's test scenes are drawn wrong on the t630
 
-Status: open, cause unknown. Seen on one machine, one build.
+Status: fixed 2026-12-26, checked on the t630. See the end.
 
 HP t630 (R7E Carrizo `1002:9874`), Windows 98 SE, boot 81, HAL `d7914d7c`
 (1.11.0), 1024x768x32.
@@ -31,3 +31,13 @@ Nothing stopped, and no draw was refused.
 
 Run main's HAL on the t630 and grab the same frames. If the quarters stay,
 look at how the 1024x1024 target is sampled.
+
+## 2026-12-26: cause and fix
+
+The driver kept 48 vertex shaders, AquaMark 3 makes more than 256, and draws
+under the rest were made as fixed function with no matrix
+([record](../decisions/2026-12-26-gcn-hwvp-shader-tables.md)). "No draw was
+refused" above is wrong: about a million a run were dropped for want of a
+pixel shader. The colour clamp and the 1024x1024 target had no part in it.
+With the fix all ten frames looked at are complete
+([scenes](../probe/t630-aquamark3-2026-12-26/scenes-fixed.png)).

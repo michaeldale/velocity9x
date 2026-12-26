@@ -171,11 +171,13 @@ v9x_u32 v9x_vp_index_range(v9x_u32 buffer_bytes, v9x_u32 index_bytes,
  * VirtualAlloc. */
 #define V9X_VP_DECLS 1024u
 #define V9X_VP_NONE  0xFFFFFFFFul
-/* Vertex shader functions kept, and the tokens each may have: a vs_1_1's
- * 128 instructions at up to five tokens, its declarations, defs and
- * comments fit. */
-#define V9X_VP_FUNCS        48u
-#define V9X_VP_FUNC_DWORDS  1024u
+/* Vertex shader functions kept, and the tokens of all of them together.
+ * AquaMark 3 sets more than 256 (the t630, 2026-12-26), each about 150
+ * tokens. Slots are looked up as declarations are, so a power of two;
+ * the pool is 2 MiB of the context's VirtualAlloc, untouched until it is
+ * used. */
+#define V9X_VP_FUNCS        2048u
+#define V9X_VP_FUNC_POOL    524288u
 #define V9X_VP_VS_CONSTANTS 256u
 #define V9X_VP_VS_INTS      16u
 #define V9X_VP_FF_STAGES    8u
@@ -202,13 +204,21 @@ typedef struct v9x_vp_state {
      * (74) keeps a copy of each one's tokens under its handle, with a
      * serial no other function in any state has had; DELETE (75) frees
      * the slot; SET (76) chooses one, handle 0 none (fixed function).
-     * One past V9X_VP_FUNC_DWORDS tokens is not kept, and a draw under it
-     * has no function to run (func_current NONE, counted in refused). */
+     * One there is no room for is not kept, and a draw under it has no
+     * function to run (func_unkept; func_full counts them). The tokens
+     * lie one after another in func_pool; a deleted one's room is had
+     * back by closing the gaps when the end is reached. */
     v9x_u32 func_handle[V9X_VP_FUNCS];  /* 0: a free slot */
     v9x_u32 func_dwords[V9X_VP_FUNCS];
     v9x_u32 func_serial[V9X_VP_FUNCS];
-    v9x_u32 funcs[V9X_VP_FUNCS][V9X_VP_FUNC_DWORDS];
+    v9x_u32 func_at[V9X_VP_FUNCS];      /* its tokens' place in the pool */
+    v9x_u32 func_pool[V9X_VP_FUNC_POOL];
+    v9x_u32 func_used;                  /* the pool's end, dwords */
+    v9x_u32 func_live;                  /* of those, not deleted */
+    v9x_u32 func_kept;                  /* functions kept now */
+    v9x_u32 func_full;                  /* and not kept, counted */
     v9x_u32 func_current;               /* slot, or NONE */
+    v9x_u32 func_unkept;                /* 1: NONE, but one was set */
     /* SETVERTEXSHADERCONST (48): c0-c255 as float bits, and a version
      * that changes with every write, never 0 and in no other state. */
     v9x_u32 vs_const[V9X_VP_VS_CONSTANTS][4];
@@ -236,6 +246,11 @@ typedef struct v9x_vp_state {
  * 0 when none is set (fixed function) or it was not kept. */
 int v9x_vp_current_func(const V9X_VP_STATE *state, const v9x_u32 **tokens,
                         v9x_u32 *dwords, v9x_u32 *serial);
+
+/* 1 when the function last set was one never kept: a draw is then not
+ * fixed function, whatever v9x_vp_current_func says, and has nothing to
+ * run. */
+int v9x_vp_func_unkept(const V9X_VP_STATE *state);
 
 void v9x_vp_state_init(V9X_VP_STATE *state);
 

@@ -2743,8 +2743,10 @@ static void test_tl_blend_kill(void)
     CHECK(v9x_vi_3d_tl_draw(&stream, &draw) == V9X_STATUS_OK);
     at = find_context(buffer, stream.count, 0xa1e0ul);
     CHECK(at != 0ul && buffer[at] == 0ul);
+    /* DB_SHADER_CONTROL: Z_ORDER EARLY_Z_THEN_LATE_Z (bits 5:4 = 1), and
+     * below with KILL_ENABLE (bit 6). */
     at = find_context(buffer, stream.count, 0xa203ul);
-    CHECK(at != 0ul && buffer[at] == 0ul);
+    CHECK(at != 0ul && buffer[at] == 0x10ul);
     at = find_context(buffer, stream.count, 0xa318ul);
     CHECK(at != 0ul && buffer[at + 4ul] == (V9X_VI_CB_FORMAT_8_8_8_8 << 2));
 
@@ -2759,7 +2761,7 @@ static void test_tl_blend_kill(void)
     at = find_context(buffer, stream.count, 0xa1e0ul);
     CHECK(at != 0ul && buffer[at] == 0x45040504ul);
     at = find_context(buffer, stream.count, 0xa203ul);
-    CHECK(at != 0ul && buffer[at] == 0x40ul);
+    CHECK(at != 0ul && buffer[at] == 0x50ul);
     at = find_context(buffer, stream.count, 0xa318ul);
     CHECK(at != 0ul &&
           buffer[at + 4ul] == ((V9X_VI_CB_FORMAT_8_8_8_8 << 2) | 0x8000ul));

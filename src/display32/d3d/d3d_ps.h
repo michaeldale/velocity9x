@@ -123,8 +123,11 @@ void v9x_d3d_ps_wide_vertex(const V9X_DP2_FVF *layout,
  * The shader table. owner is the context a shader was created on, so two
  * contexts' handles never meet; serial is unique while the HAL is loaded
  * and never 0. A full table, or a program the parser refuses, creates
- * nothing.
+ * nothing. V9X_D3D_PS_TABLE_SLOTS is the core's own table: AquaMark 3
+ * creates 33 of ps_1_1 alone.
  */
+#define V9X_D3D_PS_TABLE_SLOTS 256u
+
 typedef struct v9x_d3d_ps_shader {
     const void *owner;
     v9x_u32 handle;
@@ -159,7 +162,10 @@ void v9x_d3d_ps_forget(V9X_D3D_PS_SHADER *table, v9x_u32 slots,
  * stage 0 colour the diffuse colour and
  * alpha with nothing sampled, an alpha DISABLE under an enabled colour the
  * input's alpha, and the specular colour added last when specular. Ops
- * SELECTARG1, SELECTARG2, MODULATE, MODULATE2X, MODULATE4X and ADD over
+ * SELECTARG1, SELECTARG2, MODULATE, MODULATE2X, MODULATE4X, ADD and
+ * BLENDTEXTUREALPHA (by the stage's own texel's alpha),
+ * BLENDDIFFUSEALPHA, BLENDCURRENTALPHA and, for a colour only,
+ * MODULATEALPHA_ADDCOLOR over
  * DIFFUSE, CURRENT, TEXTURE, TFACTOR and SPECULAR, unmodified. Returns the
  * token count, or 0 for anything else, nothing to be drawn so. Host-tested
  * against the reference interpreter (tests\host\test_d3d_ps.c).

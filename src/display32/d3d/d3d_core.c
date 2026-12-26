@@ -960,7 +960,7 @@ int v9x_d3d_depth_tiled(void)
  * are shared by every process, so each record carries its process.
  */
 #define V9X_D3D_DRAWLOG_ENTRIES 4096u
-#define V9X_D3D_DRAWLOG_WORDS   16u
+#define V9X_D3D_DRAWLOG_WORDS   32u
 #define V9X_D3D_DRAWLOG_MAGIC   0x57415244ul  /* "DRAW" */
 #define V9X_D3D_DRAWLOG_HEADER_WORDS 8u
 /* Vertices one record reads at most; the rest of a draw is not scanned. */
@@ -4076,23 +4076,16 @@ DWORD __stdcall V9xD3dContextCreate(V9X_D3DHAL_CONTEXTCREATEDATA *data)
 
 /* DDI 8's pixel shader programs (step 5b; the draws that use them follow
  * v9x_d3d_ddi8_shader_draw). A context's are forgotten as it goes. */
-#define V9X_D3D_PS_TABLE_SLOTS 32u
-
 static V9X_D3D_PS_SHADER v9x_d3d_ps_table[V9X_D3D_PS_TABLE_SLOTS];
 static v9x_u32 v9x_d3d_ps_serial;
 
 /* DDI 9's pixel shader 2.0 and 3.0 programs (step 4b of docs\plans\
  * directx9c-shader-model-3.md), apart from the 1.x table so each keeps
  * its own parse. The slots hold headers; their instructions share one
- * pool (d3d_ps9.h), 2560 entries of 96 bytes, 240 KiB of the HAL's
- * shared data as the 16 slots of 160 were: one ps_3_0 of 512 slots
- * beside about 30 short programs. A create past slots or pool is logged
- * and its draws counted as dropped. Serials come from the same counter as
- * the 1.x table's, so an engine's kernel cache keyed by serial never
- * confuses the two. */
-#define V9X_D3D_PS9_TABLE_SLOTS 32u
-#define V9X_D3D_PS9_POOL        2560u
-
+ * pool (d3d_ps9.h, which sizes both). A create past slots or pool is
+ * logged and its draws counted as dropped. Serials come from the same
+ * counter as the 1.x table's, so an engine's kernel cache keyed by serial
+ * never confuses the two. */
 static V9X_D3D_PS9_SHADER v9x_d3d_ps9_table[V9X_D3D_PS9_TABLE_SLOTS];
 static V9X_SM_INST v9x_d3d_ps9_pool[V9X_D3D_PS9_POOL];
 
@@ -4182,6 +4175,10 @@ DWORD __stdcall V9xD3dContextDestroy(V9X_D3DHAL_CONTEXTDESTROYDATA *data)
 
         v9x_d3d_ddi7_log_always("vp-summary", vp->refused, vp->full,
                                 v9x_vp_decls_parsed(vp), vp->deleted);
+        /* Vertex shaders: not kept, kept at the end, and the pool's end
+         * and live dwords. */
+        v9x_d3d_ddi7_log_always("vp-funcs", vp->func_full, vp->func_kept,
+                                vp->func_used, vp->func_live);
         v9x_d3d_vs9_resident_log();
         (void)VirtualFree(vp, 0ul, MEM_RELEASE);
     }
@@ -11717,7 +11714,7 @@ static void v9x_d3d_fog_probe(V9X_D3D_DP2_USER *user, v9x_u32 op,
  * DRAWPRIMITIVE and DRAWINDEXEDPRIMITIVE only, as the runtime sends under
  * hardware vertex processing (Phase 0).
  */
-#define V9X_D3D_VS9_PROGRAMS 4ul
+#define V9X_D3D_VS9_PROGRAMS 32ul
 /* A vs_2_0 has 256 instruction slots, and its dcl and def besides. */
 #define V9X_D3D_VS9_INSTS    512ul
 /* vs_2_0 programs unrolled for the engine (v9x_sm_vs_flatten), each for
@@ -12490,6 +12487,216 @@ static void v9x_d3d_vslog_draw(const V9X_D3D_CONTEXT *context,
     (void)CloseHandle(file);
 }
 
+/*
+ * Why a draw found no pixel program, each distinct state once: the shader
+ * handle (0: the stages', which v9x_d3d_ff9_pixel_shader could not
+ * express), whether under a vertex shader, and for the stages it reads
+ * the ops, the arguments and which have a texture. AquaMark 3 lost 2.8
+ * million draws a run here with nothing to say which (docs\issues\
+ * 2026-12-24-t630-aquamark3-scenes-wrong.md).
+ */
+#define V9X_D3D_VS9_LOST_STATES 24u
+#define V9X_D3D_VS9_LOST_WORDS  8u
+
+static DWORD v9x_d3d_vs9_lost[V9X_D3D_VS9_LOST_STATES]
+                             [V9X_D3D_VS9_LOST_WORDS];
+static DWORD v9x_d3d_vs9_lost_count;
+
+static void v9x_d3d_vs9_log_lost(const V9X_D3D_CONTEXT *context,
+                                 DWORD under_vs)
+{
+    V9X_D3D_STATE_STAGE stages[V9X_D3D_PS_FIXED_STAGES];
+    DWORD state[V9X_D3D_VS9_LOST_WORDS];
+    DWORD n;
+
+    if (v9x_d3d_vs9_lost_count >= V9X_D3D_VS9_LOST_STATES) {
+        return;
+    }
+    for (n = 0ul; n < V9X_D3D_VS9_LOST_WORDS; ++n) {
+        state[n] = 0ul;
+    }
+    state[0] = context->ddi8_ps;
+    state[1] = under_vs;
+    if (context->ddi8_ps == 0ul) {
+        v9x_d3d_stage_list(context, stages);
+        for (n = 0ul; n < V9X_D3D_PS_FIXED_STAGES && n < 3ul; ++n) {
+            state[1] |= context->ddi8_stage_texture[n] != 0ul
+                            ? 0x10ul << n : 0ul;
+            state[2] |= (stages[n].color_op & 0xfful) << (8ul * n);
+            state[3] |= (stages[n].alpha_op & 0xfful) << (8ul * n);
+            state[4ul + n] = (stages[n].color_arg1 & 0xfful) |
+                             ((stages[n].color_arg2 & 0xfful) << 8) |
+                             ((stages[n].alpha_arg1 & 0xfful) << 16) |
+                             ((stages[n].alpha_arg2 & 0xfful) << 24);
+            state[7] |= ((stages[n].color_arg0 & 0xful) |
+                         ((stages[n].alpha_arg0 & 0xful) << 4)) << (8ul * n);
+        }
+    }
+    for (n = 0ul; n < v9x_d3d_vs9_lost_count; ++n) {
+        if (memcmp(v9x_d3d_vs9_lost[n], state, sizeof(state)) == 0) {
+            return;
+        }
+    }
+    memcpy(v9x_d3d_vs9_lost[v9x_d3d_vs9_lost_count++], state, sizeof(state));
+    v9x_d3d_log_line(V9X_D3D_DDI7_LOG, "dx9-lost", state[0], state[1],
+                     state[2], state[3]);
+    v9x_d3d_log_line(V9X_D3D_DDI7_LOG, "dx9-lost-arg", state[4], state[5],
+                     state[6], state[7]);
+}
+
+/* Vertex `vertex`'s position (the declaration's first element) for the
+ * draw log: projected by the MVP rows as x/w, y/w, w under fixed-function
+ * vertices, as the stream holds it under a vertex shader. */
+static void v9x_d3d_vs9_drawlog_corner(const BYTE *data, DWORD bytes,
+                                       DWORD stride, DWORD offset,
+                                       DWORD vertex, DWORD under_vs,
+                                       DWORD out[3])
+{
+    const float (*rows)[4] = (const float (*)[4])v9x_d3d_ff9_block;
+    union {
+        DWORD bits;
+        float value;
+    } cell;
+    float clip[4];
+    float position[3];
+    DWORD at = vertex * stride + offset;
+    DWORD k;
+
+    if (at + 12ul > bytes || at + 12ul < at) {
+        return;
+    }
+    memcpy(position, data + at, sizeof(position));
+    if (under_vs != 0ul) {
+        memcpy(out, position, sizeof(position));
+        return;
+    }
+    for (k = 0ul; k < 4ul; ++k) {
+        const float *row = rows[V9X_R3D_TNL_VEC4_MVP + k];
+
+        clip[k] = row[0] * position[0] + row[1] * position[1] +
+                  row[2] * position[2] + row[3];
+    }
+    for (k = 0ul; k < 3ul; ++k) {
+        cell.value = k == 2ul ? clip[3]
+                              : (clip[3] != 0.0f ? clip[k] / clip[3] : 0.0f);
+        out[k] = cell.bits;
+    }
+}
+
+/*
+ * The draw log's record of a draw whose vertices the GPU transforms, which
+ * v9x_d3d_drawlog_record never sees (kind FBh, tools\diag\drawlog.py):
+ * lost non-zero when no pixel program was found. Word 1: the kind, flags
+ * (1 under a vertex shader, 2 lost), the primitive. Then the count, the
+ * vertex shader's serial, the stages' colour ops, the pixel shader; 8 the
+ * alpha ops, 9-13 stage 0's and 1's texture handles and sizes and their
+ * address modes, 16-27 four corners, 28-31 the factor, viewport, alpha
+ * test and fog.
+ */
+static void v9x_d3d_vs9_drawlog(const V9X_D3D_DP2_USER *user, v9x_u32 op,
+                                const DWORD *words, const V9X_VP_DECL *decl,
+                                DWORD serial, DWORD under_vs, DWORD lost)
+{
+    const V9X_D3D_CONTEXT *context = user->context;
+    const V9X_VP_STATE *vp = (const V9X_VP_STATE *)context->vp;
+    DWORD *record = v9x_d3d_drawlog_slot(context);
+    V9X_D3D_STATE_STAGE stages[V9X_D3D_PS_FIXED_STAGES];
+    const BYTE *data;
+    const BYTE *indices = 0;
+    DWORD bytes = 0ul;
+    DWORD index_bytes = 0ul;
+    DWORD stream;
+    DWORD n;
+
+    if (record == 0) {
+        return;
+    }
+    record[1] = 0xfbul | (((under_vs != 0ul ? 1ul : 0ul) |
+                           (lost != 0ul ? 2ul : 0ul)) << 8) |
+                ((words[0] & 0xfful) << 16);
+    record[2] = op == V9X_DP2OP_DRAWPRIMITIVE ? words[2] : words[5];
+    record[3] = serial;
+    record[5] = context->ddi8_ps;
+    v9x_d3d_stage_list(context, stages);
+    record[8] = 0ul;
+    for (n = 0ul; n < 3ul; ++n) {
+        record[4] |= (stages[n].color_op & 0xfful) << (8ul * n);
+        record[8] |= (stages[n].alpha_op & 0xfful) << (8ul * n);
+    }
+    for (n = 9ul; n < 14ul; ++n) {
+        record[n] = 0ul;
+    }
+    for (n = 0ul; n < 2ul; ++n) {
+        const V9X_D3D_SURFACE_HANDLE *entry =
+            v9x_d3d_ddi7_surface(context, context->ddi8_stage_texture[n]);
+
+        record[9ul + 2ul * n] = context->ddi8_stage_texture[n];
+        if (entry != 0 && entry->surface != 0) {
+            const V9X_DD_SURFACE_LCL *surface =
+                (const V9X_DD_SURFACE_LCL *)entry->surface;
+
+            record[10ul + 2ul * n] = (DWORD)surface->lpGbl->wWidth |
+                                     ((DWORD)surface->lpGbl->wHeight << 16);
+        }
+        record[13] |= ((context->ddi8_ps_stage[n].address_u & 0xful) |
+                       ((context->ddi8_ps_stage[n].address_v & 0xful) << 4) |
+                       ((context->ddi8_ps_stage[n].texcoord & 0xful) << 8) |
+                       ((context->ddi8_ps_stage[n].transform & 0xful) << 12))
+                      << (16ul * n);
+    }
+    record[28] = context->texture_factor;
+    record[29] = context->viewport_width;
+    record[30] = context->alpha_test_enable;
+    record[31] = context->fog_enable;
+
+    if (decl == 0 || decl->count == 0ul) {
+        return;
+    }
+    stream = decl->elements[0].stream;
+    if (stream >= V9X_VP_STREAMS || vp->streams[stream].bound == 0u) {
+        return;
+    }
+    if ((vp->stream_user & (1ul << stream)) != 0ul) {
+        data = user->call_vertices;
+        bytes = user->call_vertex_count * vp->streams[stream].stride;
+    } else {
+        data = v9x_d3d_ddi8_buffer((V9X_D3D_CONTEXT *)context,
+                                   vp->stream_handle[stream],
+                                   V9X_D3D_PROBE_STREAM, &bytes);
+    }
+    if (data == 0 || vp->streams[stream].offset >= bytes) {
+        return;
+    }
+    if (op != V9X_DP2OP_DRAWPRIMITIVE) {
+        indices = v9x_d3d_ddi8_buffer((V9X_D3D_CONTEXT *)context,
+                                      context->ddi8_indices,
+                                      V9X_D3D_PROBE_INDICES, &index_bytes);
+        if (indices == 0) {
+            return;
+        }
+    }
+    for (n = 0ul; n < 4ul; ++n) {
+        DWORD vertex = words[1] + n;
+
+        if (indices != 0) {
+            DWORD at = words[4] + n;
+
+            if ((at + 1ul) * context->ddi8_index_stride > index_bytes) {
+                return;
+            }
+            vertex = words[1] +
+                     (context->ddi8_index_stride == 4ul
+                          ? ((const v9x_u32 *)indices)[at]
+                          : (DWORD)((const v9x_u16 *)indices)[at]);
+        }
+        v9x_d3d_vs9_drawlog_corner(data + vp->streams[stream].offset,
+                                   bytes - vp->streams[stream].offset,
+                                   vp->streams[stream].stride,
+                                   decl->elements[0].offset, vertex,
+                                   under_vs, &record[16ul + 3ul * n]);
+    }
+}
+
 static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
                             const DWORD *words)
 {
@@ -12524,6 +12731,14 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
         if (ff == V9X_VP_EMPTY) {
             return 0;
         }
+        /* Under a function that was set but never kept: its vertices mean
+         * nothing to fixed function. AquaMark 3's panels, drawn so in
+         * pixel units under an identity matrix, covered the screen. */
+        if (v9x_vp_func_unkept(vp)) {
+            ++v9x_d3d_vs9_fate[0][V9X_D3D_VS9_PROGRAM];
+            v9x_d3d_vs9_drawlog(user, op, words, 0, 0ul, 1ul, 1ul);
+            return 1;
+        }
     }
     fate = v9x_d3d_vs9_fate[tokens == 0 ? 1 : 0];
     v9x_d3d_dp2_draw_run();
@@ -12541,6 +12756,9 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
     if (ops == 0 || ops->draw_shader9_vs == 0 || ops->draw_shader9 == 0 ||
         shader9 == 0) {
         ++fate[V9X_D3D_VS9_NO_PATH];
+        v9x_d3d_vs9_log_lost(context, tokens != 0 ? 1ul : 0ul);
+        v9x_d3d_vs9_drawlog(user, op, words, 0, serial,
+                            tokens != 0 ? 1ul : 0ul, 1ul);
         return 1;
     }
     if (tokens != 0) {
@@ -12600,6 +12818,8 @@ static int v9x_d3d_vs9_draw(V9X_D3D_DP2_USER *user, v9x_u32 op,
         return 1;
     }
     vs->owner = vp;
+    v9x_d3d_vs9_drawlog(user, op, words, decl, vs->serial,
+                        tokens != 0 ? 1ul : 0ul, 0ul);
     if (tokens != 0) {
         v9x_d3d_vslog_draw(context, vp, decl, tokens, dwords, serial, op,
                            words);

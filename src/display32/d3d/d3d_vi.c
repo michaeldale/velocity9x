@@ -1324,7 +1324,13 @@ static DWORD v9x_d3d_vi_arena_copy(const v9x_u32 *words, DWORD count,
  * comparing cached memory is cheaper than writing the arena. Code and
  * tables over V9X_D3D_VI_REUSE_DWORDS are copied each time as before.
  */
-#define V9X_D3D_VI_REUSE_SLOTS  6ul
+#define V9X_D3D_VI_REUSE_TABLES 6ul
+/* Code after the tables, apart from them: it is compared by pointer, so
+ * many slots cost little to search. With six for both, AquaMark 3's 14
+ * vertex programs a frame were each copied again at every change. */
+#define V9X_D3D_VI_REUSE_CODE   64ul
+#define V9X_D3D_VI_REUSE_SLOTS  (V9X_D3D_VI_REUSE_TABLES + \
+                                 V9X_D3D_VI_REUSE_CODE)
 /* Covers the 3.0 table, V9X_VI_PS20_TABLE30_DWORDS (1,212). */
 #define V9X_D3D_VI_REUSE_DWORDS 1280ul
 
@@ -1340,7 +1346,7 @@ typedef struct v9x_d3d_vi_reuse {
 } V9X_D3D_VI_REUSE;
 
 static V9X_D3D_VI_REUSE v9x_d3d_vi_reuse[V9X_D3D_VI_REUSE_SLOTS];
-static DWORD v9x_d3d_vi_reuse_next;
+static DWORD v9x_d3d_vi_reuse_next[2];     /* a table's, code's */
 static DWORD v9x_d3d_vi_code_generation;
 
 /* Whether slot holds words, count of them, copied under epoch with at
@@ -1377,13 +1383,16 @@ static DWORD v9x_d3d_vi_arena_reuse(const v9x_u32 *words, DWORD count,
 {
     V9X_D3D_VI_REUSE *slot;
     DWORD epoch = v9x_vi_cp_vertex_epoch();
+    DWORD first = code ? V9X_D3D_VI_REUSE_TABLES : 0ul;
+    DWORD slots = code ? V9X_D3D_VI_REUSE_CODE : V9X_D3D_VI_REUSE_TABLES;
+    DWORD *next = &v9x_d3d_vi_reuse_next[code ? 1 : 0];
     DWORD gpu_low;
     DWORD at;
 
     if (count == 0ul || (!code && count > V9X_D3D_VI_REUSE_DWORDS)) {
         return v9x_d3d_vi_arena_copy(words, count, pad);
     }
-    for (at = 0ul; at < V9X_D3D_VI_REUSE_SLOTS; ++at) {
+    for (at = first; at < first + slots; ++at) {
         if (v9x_d3d_vi_reuse_matches(&v9x_d3d_vi_reuse[at], words, count,
                                      pad, epoch, code)) {
             return v9x_d3d_vi_reuse[at].gpu_low;
@@ -1396,9 +1405,8 @@ static DWORD v9x_d3d_vi_arena_reuse(const v9x_u32 *words, DWORD count,
     if (gpu_low == 0ul || v9x_vi_cp_vertex_epoch() != epoch) {
         return gpu_low;
     }
-    slot = &v9x_d3d_vi_reuse[v9x_d3d_vi_reuse_next];
-    v9x_d3d_vi_reuse_next =
-        (v9x_d3d_vi_reuse_next + 1ul) % V9X_D3D_VI_REUSE_SLOTS;
+    slot = &v9x_d3d_vi_reuse[first + *next];
+    *next = (*next + 1ul) % slots;
     slot->source = code ? words : 0;
     slot->generation = v9x_d3d_vi_code_generation;
     if (!code) {
@@ -2133,7 +2141,10 @@ static int v9x_d3d_vi_draw_shader(const V9X_R3D_DRAW *draw,
  * results are held to PixelShader1xMaxValue, as the caps answer it.
  */
 #define V9X_D3D_VI_PS9_CODE_MAX  2048ul
-#define V9X_D3D_VI_PS9_ENTRIES   8ul
+/* Kernels kept. A miss translates the program again and, by the code
+ * generation, drops every shader copy the arena holds; AquaMark 3 has 63
+ * programs live, so 8 entries could miss on each change of material. */
+#define V9X_D3D_VI_PS9_ENTRIES   64ul
 #define V9X_D3D_VI_PS9_CHUNK     128ul
 #define V9X_D3D_VI_PS9_DCL_CUBE  3ul
 #define V9X_D3D_VI_PS9_DCL_VOLUME 4ul
@@ -2867,7 +2878,14 @@ static int v9x_d3d_vi_draw_shader9_fetch(const V9X_R3D_DRAW *draw,
  * arena copy of the old code is not taken for the new
  * (v9x_d3d_vi_arena_reuse).
  */
-#define V9X_D3D_VI_VS_SLOTS 4ul
+#define V9X_D3D_VI_VS_SLOTS 64ul
+/* A vs_1_1's code fits a slot's own words; a longer program (a vs_2_0
+ * unrolled) takes one of a few long buffers, round robin, and the slot
+ * that had it is emptied. Four slots, all long, were translated again at
+ * nearly every change of material in AquaMark 3, and each miss drops
+ * every shader copy the arena holds. */
+#define V9X_D3D_VI_VS_CODE_MAX 4096ul
+#define V9X_D3D_VI_VS_LONGS    4ul
 /* The constants' V# format: four floats a register (D3DDECLTYPE_FLOAT4),
  * as test_vi_vs gives it; buffer_load_dword reads a dword of it. */
 #define V9X_D3D_VI_VS_CONST_TYPE 3ul
@@ -2879,9 +2897,14 @@ typedef struct v9x_d3d_vi_vs_slot {
      * them in, and one function may be drawn under several
      * declarations. */
     struct v9x_vi_vs_desc desc;
-    struct v9x_vi_vs_info info;
-    v9x_u32 code[V9X_VI_VS_WORDS_MAX];
+    struct v9x_vi_vs_info info;     /* words 0: an empty slot */
+    v9x_u32 *at;                    /* code, or a long buffer */
+    v9x_u32 code[V9X_D3D_VI_VS_CODE_MAX];
 } V9X_D3D_VI_VS_SLOT;
+
+static v9x_u32 v9x_d3d_vi_vs_long[V9X_D3D_VI_VS_LONGS][V9X_VI_VS_WORDS_MAX];
+static V9X_D3D_VI_VS_SLOT *v9x_d3d_vi_vs_long_owner[V9X_D3D_VI_VS_LONGS];
+static DWORD v9x_d3d_vi_vs_long_next;
 
 static V9X_D3D_VI_VS_SLOT v9x_d3d_vi_vs_slots[V9X_D3D_VI_VS_SLOTS];
 static DWORD v9x_d3d_vi_vs_next;
@@ -2901,6 +2924,7 @@ static const V9X_D3D_VI_VS_SLOT *v9x_d3d_vi_vs_translate(
     struct v9x_vi_vs_desc desc;
     DWORD index;
     DWORD n;
+    v9x_status status;
 
     /* Offsets of inputs not fetched are 0, so they do not split slots. */
     for (n = 0ul; n < V9X_VI_VS_INPUTS; ++n) {
@@ -2934,8 +2958,24 @@ static const V9X_D3D_VI_VS_SLOT *v9x_d3d_vi_vs_translate(
     v9x_d3d_vi_vs_next = (v9x_d3d_vi_vs_next + 1ul) % V9X_D3D_VI_VS_SLOTS;
     slot->info.words = 0ul;
     ++v9x_d3d_vi_code_generation;
-    if (v9x_vi_vs_build(slot->code, V9X_VI_VS_WORDS_MAX, vs->program, &desc,
-                        &slot->info) != V9X_STATUS_OK) {
+    slot->at = slot->code;
+    status = v9x_vi_vs_build(slot->code, V9X_D3D_VI_VS_CODE_MAX, vs->program,
+                             &desc, &slot->info);
+    if (status == V9X_STATUS_INSUFFICIENT_MEMORY) {
+        n = v9x_d3d_vi_vs_long_next;
+        v9x_d3d_vi_vs_long_next = (n + 1ul) % V9X_D3D_VI_VS_LONGS;
+        /* Only if its owner still runs from it: the owner may have been
+         * given a short program since. */
+        if (v9x_d3d_vi_vs_long_owner[n] != 0 &&
+            v9x_d3d_vi_vs_long_owner[n]->at == v9x_d3d_vi_vs_long[n]) {
+            v9x_d3d_vi_vs_long_owner[n]->info.words = 0ul;
+        }
+        v9x_d3d_vi_vs_long_owner[n] = slot;
+        slot->at = v9x_d3d_vi_vs_long[n];
+        status = v9x_vi_vs_build(slot->at, V9X_VI_VS_WORDS_MAX, vs->program,
+                                 &desc, &slot->info);
+    }
+    if (status != V9X_STATUS_OK) {
         slot->info.words = 0ul;
         return 0;
     }
@@ -2943,7 +2983,7 @@ static const V9X_D3D_VI_VS_SLOT *v9x_d3d_vi_vs_translate(
      * constant past c63 is out of reach of its load's immediate, so its
      * offset goes through one SGPR more. */
     if (v9x_d3d_vi_gfx6() || v9x_d3d_vi_gfx7()) {
-        if (v9x_si_vertex_from_vi(slot->code, slot->info.words,
+        if (v9x_si_vertex_from_vi(slot->at, slot->info.words,
                                   slot->info.sgprs, 0) != V9X_STATUS_OK) {
             slot->info.words = 0ul;
             return 0;
@@ -3050,7 +3090,7 @@ static int v9x_d3d_vi_draw_shader9_vs(const V9X_R3D_DRAW *draw,
                                                 entry->table_dwords, 0ul, 0)
                        : 0ul;
     vs_low = ps_table_low != 0ul
-                 ? v9x_d3d_vi_arena_reuse(code->code, code->info.words,
+                 ? v9x_d3d_vi_arena_reuse(code->at, code->info.words,
                                           V9X_VI_CP_SHADER_PAD, 1)
                  : 0ul;
     if (vs_low == 0ul) {
