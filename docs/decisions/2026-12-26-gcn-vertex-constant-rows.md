@@ -48,8 +48,7 @@ together, not apart. In a separate run ten frames were grabbed, 450 apart:
 the loading screen, seven lit scenes, all complete, and two dark ones with no
 caption (frames 803 and 1253), taken to be the fades between scenes.
 
-The generator is shared by the GCN engines. It has not run on the R3E or the
-Cezanne.
+The generator is shared by the GCN engines. It has not run on the Cezanne.
 
 Checks: `run-checks.ps1`; V9XD9 158 of 158 and `/hwvs` 72 of 72 on the t630.
 
@@ -69,3 +68,19 @@ SE, boot 618.
   between as well, so the rise is not put down to any one of them.
 
 AquaMark 3 is not installed there and was not run.
+
+## On the R3E
+
+The same build on the GX-412HC (Mullins, GCN 2, `1002:9854`), Windows 98 SE,
+boot 83.
+
+- V9XD9 158 of 158, `/hwvs` 72 of 72.
+- 3DMark03 completes: 1742, one run with eight frames grabbed, 600 apart; 1494
+  that morning on `0232c434`. Five frames are scenes, from all four game
+  tests, and look right; the other three are a loading screen and two of its
+  wipes. Every shader was kept and no buffer was refused.
+
+The water of Game Test 4 is smeared in a strip along the right and bottom
+edges, here and on the R7 250. The HD 4600 draws the same strip in
+[its frame of 2026-12-11](../probe/haswell-3dmark03-2026-12-11/), so it is
+taken to be the program's own. AquaMark 3 was not run here.
