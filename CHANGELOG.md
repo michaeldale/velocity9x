@@ -53,17 +53,17 @@ build identifier so exact guest-tested binaries remain traceable.
   shaders and the program makes more than 256; it now keeps 2,048, and 256
   pixel shaders. Four more ways of mixing textures work with a vertex shader.
   Run on a Carrizo; an R7 250 and the R3E pass the driver's tests and
-  3DMark03 with it; not run on the Cezanne
+  3DMark03 with it, and the Cezanne the driver's tests
   ([record](docs/decisions/2026-12-26-gcn-hwvp-shader-tables.md)).
 - **`ati` package, GCN Radeons: faster with many vertex and index buffers.**
   Past 1,024 of them the processor read the rest back from video memory for
   every draw. The limit is now 4,096. AquaMark 3 went from 6472 to 10735 on a
-  Carrizo. Also run on an R7 250 and the R3E, not on the Cezanne
+  Carrizo. Also run on an R7 250, the R3E and the Cezanne
   ([record](docs/decisions/2026-12-26-gcn-buffer-pool-slots.md)).
 - **`ati` package, GCN Radeons: less processor work for each DirectX 9 draw.**
   A vertex shader's constants are copied only as far as it reads them, not all
   256. AquaMark 3 went from 10735 to 12445 on a Carrizo. Also run on an
-  R7 250 and the R3E, not on the Cezanne
+  R7 250, the R3E and the Cezanne
   ([record](docs/decisions/2026-12-26-gcn-vertex-constant-rows.md)).
 - **`ati` package, Radeon R3E and R3: the drawing engine starts at every
   mode change.** Now and then it did not, and the first frame of a game
