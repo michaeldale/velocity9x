@@ -52,6 +52,12 @@ build identifier so exact guest-tested binaries remain traceable.
   mode change.** Now and then it did not, and the first frame of a game
   could keep the old depth buffer, after a pause
   ([record](docs/decisions/2026-12-26-mullins-directx9.md)).
+- **`nvidia` package, GeForce 205 to 505 class (GT218) and 9500 GT: vertical
+  sync "Always off" should no longer show half-drawn frames.** The driver let
+  a game draw into the frame still on screen, seen as black flashes in 3DMark
+  2001 SE and as a flickering weapon in Unreal Tournament. "Always off" now
+  goes no faster than the screen's refresh on these cards. Not yet run on one
+  ([issue](docs/issues/2026-11-26-gt218-vsync-off-clears-scanned-buffer.md)).
 - **`nvidia` package: GeForce 9800 GT (`10DE:0605`, `0601`, `0614`,
   `0414`) recognised.** It takes the 9500 GT's path, without page flips
   until the card's video BIOS has been read, and stays at its start-up

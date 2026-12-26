@@ -1140,7 +1140,7 @@ int v9x_scanout_flip_queued(void);
 void v9x_scanout_flip_advance(void);
 /* Non-zero when the active scanout takes a new base only at the vertical
  * blank even when it is written unsynced, so an unsynced flip is pending
- * until then (v9x_vsync_flip_stays_pending). Gen3 to Gen5's plane today. */
+ * until then (v9x_vsync_flip_stays_pending). The function lists them. */
 int v9x_scanout_unsynced_base_latches(void);
 /* The flip state machine has just declared a flip done: read the plane base
  * back and count whether it holds the offset that was flipped to. A no-op

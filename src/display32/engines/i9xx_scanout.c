@@ -1885,9 +1885,16 @@ int v9x_scanout_unsynced_base_latches(void)
      * off the screen went back to the game while still scanned: vsync off
      * flickered there as it did on Gen3 before efd2fa90. A scanout that
      * does apply the base at once reads "taken" at the first poll, so
-     * holding costs it nothing. */
+     * holding costs it nothing.
+     *
+     * NV50's start address goes through the VGA CRTC emulation, which
+     * keeps scanning the old buffer until the retrace: released at once,
+     * it was cleared (GeForce 210) and drawn into (9500 GT, UT99's weapon
+     * missing in bands) on the panel. There is no readback, so the flip is
+     * held by the retrace, as this engine's synced flips are
+     * (docs\issues\2026-11-26-gt218-vsync-off-clears-scanned-buffer.md). */
     return v9x_i9xx_scanout_active() || v9x_eg_flip_queues() ||
-           v9x_scanout_hw_flip();
+           v9x_scanout_hw_flip() || v9x_nv50_scanout_active();
 }
 
 int v9x_scanout_hw_flip(void)

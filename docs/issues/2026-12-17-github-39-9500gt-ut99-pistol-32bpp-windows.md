@@ -152,6 +152,10 @@ left the old buffer. The code is the same in 1.8.0 and now. **Not confirmed by a
 change**: the test is UT99 in Direct3D with vertical sync on, on the reporter's
 PC. The two leads above stay as gaps found by reading, not as this fault.
 
+The reporter was
+[asked to try vertical sync Always on](https://github.com/michaeldale/velocity9x/issues/39#issuecomment-8082796275)
+on 2026-12-26. The fix is in the source since that day, not run on a card.
+
 ## Machines
 
 No Tesla card is online: Avon1's 9500 GT came out on 2026-12-02. Avon1 asked

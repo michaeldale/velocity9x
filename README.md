@@ -452,7 +452,8 @@ New in 1.0.0:
 - **GeForce 210:** page flips from 0.53.1. With vsync forced off
   (`VSync=2`) frames flash black or half black, because the buffer just
   flipped away is drawn into while still on screen; with vsync on, the
-  default, frames are whole; still open
+  default, frames are whole. The GeForce 9500 GT does the same. Changed in
+  1.12.0, not yet run on a card
   ([issue](docs/issues/2026-11-26-gt218-vsync-off-clears-scanned-buffer.md)).
   3DMark 2001 SE's Nature draws its lake flat grey-blue. At
   32 bpp ten of V9XD32's pixel shader checks draw wrong (older than

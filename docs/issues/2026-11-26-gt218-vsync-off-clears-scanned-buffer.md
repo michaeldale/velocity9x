@@ -2,7 +2,7 @@
 
 Date: 2026-11-26. Machine: W9QI0DAD (GT218 `10DE:0A65`, Windows 98 SE,
 boot 158, the 0.61.0 tree's `nvidia` set), `[Velocity9x] VSync=2` in
-SYSTEM.INI. Status: open, cause read from the counters and the source,
+SYSTEM.INI. Status: fixed in source 2026-12-26, not run on a card; cause read from the counters and the source,
 not yet confirmed by a change. Deferred to 1.1 (Michael, 2026-11-26).
 Vsync on (`VSync=0` or `1`, the default) is not affected.
 
@@ -94,3 +94,20 @@ Direct3D on a G96 (`10DE:0640`, 1.8.0) with the setting Off, at 120 to 140 flips
 second. The pistol, drawn last, is missing in horizontal bands. Every flip was
 unsynced and `FlipUnsyncedHeld` is 0. So the fault is on the G96 as well, and a
 game shows it as a flickering weapon, not only as a black flash.
+
+## 2026-12-26: fixed in source, not run
+
+`v9x_scanout_unsynced_base_latches()` now names NV50, so an unsynced flip stays
+pending until the end of the next retrace (3DAh bit 3), and a Blt, a Lock, a draw
+and the next Flip wait for it. That is the path this engine's synced flips take
+already, with the same CRTC writes, and with vsync on every GT218 frame seen was
+whole.
+
+- **Cost:** Always off now flips no faster than the refresh here, as on Gen3
+  ([record](../decisions/2026-11-07-gen3-unsynced-flip-held.md)).
+- **Not host tested:** the policy has a test
+  (`test_which_flips_stay_pending`); which scanout is active does not.
+- **Not run:** no Tesla card is online. The check is above: `VSync=2`, every
+  frame whole, `FlipUnsyncedHeld` counting. If the emulation did take the start
+  at once, holding would cost a frame's wait and hide nothing.
+- The 9800 GT has no page flips, so this does not reach it.
