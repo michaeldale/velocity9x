@@ -4,6 +4,8 @@ All notable Velocity9x changes are recorded here. The project uses semantic
 version numbers for product milestones; diagnostic builds retain a separate
 build identifier so exact guest-tested binaries remain traceable.
 
+## 1.13.0 - not yet released
+
 ## 1.12.0 - 2026-12-26
 
 - **`ati` package, Radeon R7 240 and R7 250 class (Oland): DirectX 9
