@@ -60,14 +60,31 @@ monitor at its own 1440x900 and scales our 1024x768 to it. The BIOS lists
 no 1440x900 VBE mode, but native timing is already running, so a
 native-size desktop may need only the picture source changed. Untested.
 
+## BAR1 is a straight view of video memory
+
+A second run the same day with `/bar1`
+([`V9XNVG-bar1.INI`](../probe/m-wr8b90-gf108-2026-12-27/V9XNVG-bar1.INI)),
+exit 0 in 56 ms:
+
+- 128 dwords across the BIOS framebuffer's 14 MiB (BAR3 + 16 MiB) and the
+  same offsets in BAR1: **128 of 128 equal**. 100 of them lie outside the
+  desktop and hold 100 different values, so the match is not one colour
+  repeated.
+- 128 dwords across the first 64 MiB of BAR1: none refused, zero or all
+  ones. Two pairs repeat, at unrelated distances (1180000h, 1080000h), so
+  there is no sign of the window wrapping.
+
+BAR1 past 64 MiB was not read, and nothing was written through it.
+
 ## What this settles and what it does not
 
 - Phase 1's gate: the chipset is C1h, and the memory size agrees with where
-  PRAMIN sits. **The restart after the probe has not been done.**
-- BAR1 has no page table. On the GT218 that meant a straight view of video
-  memory; for this chip it is an inference until `V9XNVG /bar1` compares
-  the two. BAR1 can be 128 MiB at most here (`E8000000` to BAR3 at
-  `F0000000`), so without a table it could not reach all of the 1,024.
+  PRAMIN sits. The PC restarted normally after both
+  runs (`reboot`, boot 10 to 11, desktop ready).
+- Phase 2 can take its heap from BAR1 without page tables: at least 64 MiB
+  against the 14 of the BIOS window. BAR1 can be 128 MiB at most here
+  (`E8000000` to BAR3 at `F0000000`), so all of the 1,024 needs our own
+  table.
 - The microcontrollers (FECS, GPCCS), copy engine and TPC counts were not
   read: those engines are off, and turning them on is a write. That moves
   to Phases 3 (copy) and 4 (graphics), which first write to them.

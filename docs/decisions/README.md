@@ -1,4 +1,5 @@
 # Decision records
+- [2026-12-27 GA102 register probe on the GeForce RTX 3080: 10,240 MiB, 8 runlists and 5 copy engines whose registers answer the CPU, so the 2D plan goes on; whether they take writes is not known](2026-12-27-ga102-register-probe.md)
 - [2026-12-27 GF108 register probe on the GeForce GT 630: chipset C1h, 1,024 MiB, no BAR page tables, graphics and copy engines off, nothing refused; by nouveau's formula the memory runs at 324 MHz; the BIOS already drives the monitor at 1440x900](2026-12-27-gf108-register-probe.md)
 - [2026-12-27 The `vbe` package reaches a desktop on a GeForce RTX 3080 and a GeForce GT 630](2026-12-27-rtx3080-gt630-tier0-vbe.md)
 - [2026-12-26 1.12.0 release checks on `1fe388d9`: nine machines (GMA 950, R7 250, R3E, HD 7570, t630 Carrizo, Voodoo5, RIVA 128ZX, VMware, QEMU); nothing that passed in 1.11.0 fails; V9XR3DP's ShaderRefuse row is out of date since the driver draws BLENDDIFFUSEALPHA; no Haswell, Tesla or Cezanne run](2026-12-26-1.12.0-release-checks.md)

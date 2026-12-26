@@ -79,8 +79,8 @@ memory, which decides how Phase 2 gets its heap.
 **Run 2026-12-27, clean**
 ([record](../decisions/2026-12-27-gf108-register-probe.md)): chipset C1h,
 1,024 MiB, no BAR page tables, graphics and copy engines off, 42 degrees,
-memory at 324 MHz by nouveau's formula. Owed: `/bar1`, a restart after the
-probe, and the TPC count and microcontroller state, which need the engines
+memory at 324 MHz by nouveau's formula. BAR1 is a straight view of the
+first 64 MiB at least, so Phase 2 can take its heap there. Owed: the TPC count and microcontroller state, which need the engines
 turned on and so move to Phases 3 and 4.
 
 `scripts/build-nvg-mmio-probe.ps1`

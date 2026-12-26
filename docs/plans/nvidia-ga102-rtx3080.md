@@ -95,7 +95,12 @@ Gate: runlist and copy-engine registers read as real values. **If they
 are refused, the plan ends here** and the card stays on `vbe`, with
 Phase 2 still worth doing.
 
-**Built 2026-12-27, not run on the card**: `V9XNVG.EXE`, shared with the
+**Run 2026-12-27, gate passed for reads**
+([record](../decisions/2026-12-27-ga102-register-probe.md)): 8 runlists
+and 5 copy engines give real values, 10,240 MiB, protected memory locked.
+Whether they accept writes is Phase 3's first question.
+
+The tool is `V9XNVG.EXE`, shared with the
 GT 630 and described in [its plan](nvidia-gf108-gt630.md). The runlist
 registers are found from the chip's own device table, by the VxD, which
 refuses any other address in that range.
