@@ -1,0 +1,6 @@
+# Read on Windows 9x by Notepad and COMMAND.COM, which need CRLF whatever
+# machine checked the tree out; check-tree.ps1 asserts it for the texts.
+packaging/win98se/*.TXT text eol=crlf
+packaging/win98se/*.BAT text eol=crlf
+# Run by sh and by docker build.
+scripts/linux/* text eol=lf

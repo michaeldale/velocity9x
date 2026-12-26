@@ -745,6 +745,11 @@ void v9x_rv515_plan_timing(void)
 #undef v9x_hw16
 
 #define v9x_hw16 v9x_hw16_vm
+#ifdef __LINUX__
+/* One flat segment, so there is no DS to load, and Watcom's Linux library
+ * routine for it does not link into a flat program. */
+#define __loadds
+#endif
 #include "../../src/chipsets/vm/vm_hw16.c"
 #undef v9x_hw16
 
