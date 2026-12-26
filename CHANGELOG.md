@@ -129,6 +129,12 @@ build identifier so exact guest-tested binaries remain traceable.
   texture.** Before, Windows placed the texture where the chip could not read
   it, and everything drawn with it was dropped. In 3DMark2001 SE on the R3E,
   3,926 dropped batches became none (same issue).
+- **`ati` package, HD 2000 and later: OpenGL no longer hangs at 1600x1200.**
+  Copying a picture of more than about 1,100 lines could fill the copy
+  engine's queue exactly, which the engine took for an empty one, and stop it.
+  Shorter copies could do it when they followed each other without a pause.
+  Reported on the A4-6210, reproduced and fixed on the HP t630; the other
+  chips have the same check and have not run it (same issue).
 
 ## 1.11.0 - 2026-12-23
 

@@ -74,6 +74,8 @@
 /* One engine, so one set of statics: V9XHAL's statics are shared by every
  * process, which is what this needs. The write pointer is in dwords. */
 static DWORD v9x_eg_wptr;
+/* Dwords put since the engine was last seen idle (V9X_EG_DMA_RING_FULL). */
+static DWORD v9x_eg_outstanding;
 static DWORD v9x_eg_gpu_high;
 static DWORD v9x_eg_heap_gpu;
 static DWORD v9x_eg_ring_gpu;
@@ -129,6 +131,7 @@ static int v9x_eg_poll_idle(DWORD reads)
     while (reads-- != 0ul) {
         if (v9x_eg_read32(V9X_EG_DMA_RB_RPTR) == wptr_bytes &&
             (v9x_eg_read32(V9X_EG_SRBM_STATUS2) & V9X_EG_DMA_BUSY) == 0ul) {
+            v9x_eg_outstanding = 0ul;
             return 1;
         }
     }
@@ -153,18 +156,30 @@ static void v9x_eg_kick(void)
 static int v9x_eg_submit(const v9x_u32 *dwords, DWORD count)
 {
     volatile DWORD *ring = v9x_eg_ring();
+    DWORD needed = count + v9x_eg_dma_pad(count);
+    DWORD tail;
     DWORD index;
 
     if (count > V9X_EG_STAGE_DWORDS) {
         return 0;
     }
+    tail = v9x_eg_wptr + needed > V9X_EG_RING_DWORDS ?
+           V9X_EG_RING_DWORDS - v9x_eg_wptr : 0ul;
+    /* Never a whole lap the engine has not read: its pointers would be
+     * equal again, which says empty (V9X_EG_DMA_RING_FULL). */
+    if (V9X_EG_DMA_RING_FULL(v9x_eg_outstanding, tail + needed,
+                             V9X_EG_RING_DWORDS) &&
+        !v9x_eg_poll_idle(V9X_EG_WAIT_SPINS)) {
+        return 0;
+    }
     /* The write pointer is always on the 16-dword boundary, and a stage
      * fits the ring many times, so after a wrap there is room. */
-    if (v9x_eg_wptr + count + v9x_eg_dma_pad(count) > V9X_EG_RING_DWORDS) {
+    if (tail != 0ul) {
         while (v9x_eg_wptr < V9X_EG_RING_DWORDS) {
             ring[v9x_eg_wptr++] = V9X_EG_DMA_NOP;
         }
         v9x_eg_wptr = 0ul;
+        v9x_eg_outstanding += tail;
         v9x_eg_kick();
         if (!v9x_eg_poll_idle(V9X_EG_WAIT_SPINS)) {
             return 0;
@@ -180,8 +195,9 @@ static int v9x_eg_submit(const v9x_u32 *dwords, DWORD count)
     /* A submission ending exactly at the ring's end leaves the position
      * at 0, not at the ring's size, which the register cannot hold. Then,
      * as after the wrap above, the engine must finish the lap before the
-     * next submission writes over its start: nothing else checks space. */
+     * next submission writes over its start. */
     v9x_eg_wptr = v9x_eg_dma_ring_advance(v9x_eg_wptr, count);
+    v9x_eg_outstanding += needed;
     v9x_eg_kick();
     if (v9x_eg_wptr == 0ul && !v9x_eg_poll_idle(V9X_EG_WAIT_SPINS)) {
         return 0;
@@ -289,6 +305,7 @@ static int v9x_eg_validate(void)
         v9x_eg_write32(V9X_EG_DMA_MODE, 1ul);
     }
     v9x_eg_wptr = 0ul;
+    v9x_eg_outstanding = 0ul;
 
     ring = v9x_eg_ring();
     ring[V9X_EG_RING_FENCE_OFFSET / 4ul] = 0ul;

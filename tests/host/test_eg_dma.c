@@ -419,6 +419,36 @@ static void test_ring_helpers(void)
     CHECK(v9x_eg_dma_ring_advance(V9X_EG_RING_DWORDS - 16ul, 16ul) == 0ul);
     CHECK(v9x_eg_dma_ring_advance(V9X_EG_RING_DWORDS - 16ul, 3ul) == 0ul);
 
+    /* An engine that reads nothing while a 1200-row SDMA copy goes in, 36
+     * rows a submission of 256 dwords: the position must not come back to
+     * where it began without a wait. Unchecked, submission 32 does it. */
+    {
+        v9x_u32 position = 0ul;
+        v9x_u32 outstanding = 0ul;
+        v9x_u32 submission;
+
+        for (submission = 1ul; submission <= 34ul; ++submission) {
+            if (V9X_EG_DMA_RING_FULL(outstanding, 256ul,
+                                     V9X_EG_RING_DWORDS)) {
+                break;
+            }
+            position = v9x_eg_dma_ring_advance(position, 256ul);
+            outstanding += 256ul;
+            CHECK(position != 0ul);
+        }
+        CHECK(submission == 32ul);
+    }
+    {
+        /* Volatile, so the compiler does not fold the comparison away. */
+        volatile v9x_u32 put = 0ul;
+
+        CHECK(!V9X_EG_DMA_RING_FULL(put, V9X_EG_RING_DWORDS - 16ul,
+                                    V9X_EG_RING_DWORDS));
+        put = 16ul;
+        CHECK(V9X_EG_DMA_RING_FULL(put, V9X_EG_RING_DWORDS - 16ul,
+                                   V9X_EG_RING_DWORDS));
+    }
+
     /* A flip's scanout address: the heap's GPU base plus the surface's
      * offset, inside video memory and on the 256 bytes the GRPH surface
      * address keeps. */

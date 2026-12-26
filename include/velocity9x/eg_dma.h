@@ -173,6 +173,19 @@ v9x_u32 v9x_eg_dma_pad(v9x_u32 position);
  * leaves the position at 0. */
 v9x_u32 v9x_eg_dma_ring_advance(v9x_u32 wptr, v9x_u32 count);
 
+/*
+ * Whether needed more dwords must wait for the engine, with outstanding
+ * dwords put since it was last seen idle. The engine takes equal read and
+ * write pointers for an empty ring, so a whole lap it has not begun to
+ * read is never read: the reporter's A4-6210 stopped so in one 1200-row
+ * copy (7 dwords a row, GitHub issue 86), the t630 in three of 1080. Idle is
+ * the last fence, which the engine can write while still in the NOPs that
+ * pad its submission, so one alignment unit is kept back. For every DMA
+ * ring with this padding: Evergreen's, R600's, SI's and SDMA's.
+ */
+#define V9X_EG_DMA_RING_FULL(outstanding, needed, ring_dwords) \
+    ((outstanding) + (needed) > (ring_dwords) - V9X_EG_DMA_ALIGN_DWORDS)
+
 /* The display controller's address for a surface at offset into the
  * heap: heap_gpu + offset, refused unless the offset lies inside
  * vram_bytes, the sum does not wrap, and the address is on the 256 bytes

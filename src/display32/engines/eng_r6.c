@@ -36,6 +36,7 @@
 #include "ddhal_internal.h"
 #include "velocity9x/ati_mach64.h"
 #include "velocity9x/diagpaths.h"
+#include "velocity9x/eg_dma.h"
 #include "velocity9x/r6_dma.h"
 
 /* Bounded busy-wait. The probe's fences landed within 2 polls; this bound
@@ -63,6 +64,8 @@
  * process, which is what this needs. The write pointer is in dwords; the
  * sequence is the value the last submitted fence writes. */
 static DWORD v9x_r6_wptr;
+/* Dwords put since the engine was last seen idle (V9X_EG_DMA_RING_FULL). */
+static DWORD v9x_r6_outstanding;
 static DWORD v9x_r6_gpu_high;
 static DWORD v9x_r6_heap_gpu;
 static DWORD v9x_r6_ring_gpu;
@@ -141,6 +144,7 @@ static int v9x_r6_poll_idle(DWORD reads)
         if (v9x_r6_read32(V9X_R6_DMA_RB_RPTR) == wptr_bytes &&
             v9x_r6_fence_value() == v9x_r6_sequence &&
             (v9x_r6_read32(V9X_R6_DMA_STATUS_REG) & V9X_R6_DMA_IDLE) != 0ul) {
+            v9x_r6_outstanding = 0ul;
             return 1;
         }
     }
@@ -165,16 +169,28 @@ static void v9x_r6_kick(void)
 static int v9x_r6_submit(const v9x_u32 *dwords, DWORD count)
 {
     volatile DWORD *ring = v9x_r6_ring();
+    DWORD needed = count + v9x_r6_dma_pad(count);
+    DWORD tail;
     DWORD index;
 
     if (count > V9X_R6_STAGE_DWORDS) {
         return 0;
     }
-    if (v9x_r6_wptr + count + v9x_r6_dma_pad(count) > V9X_R6_RING_DWORDS) {
+    tail = v9x_r6_wptr + needed > V9X_R6_RING_DWORDS ?
+           V9X_R6_RING_DWORDS - v9x_r6_wptr : 0ul;
+    /* Never a whole lap the engine has not read: its pointers would be
+     * equal again, which says empty (V9X_EG_DMA_RING_FULL). */
+    if (V9X_EG_DMA_RING_FULL(v9x_r6_outstanding, tail + needed,
+                             V9X_R6_RING_DWORDS) &&
+        !v9x_r6_poll_idle(V9X_R6_WAIT_SPINS)) {
+        return 0;
+    }
+    if (tail != 0ul) {
         while (v9x_r6_wptr < V9X_R6_RING_DWORDS) {
             ring[v9x_r6_wptr++] = V9X_R6_DMA_NOP;
         }
         v9x_r6_wptr = 0ul;
+        v9x_r6_outstanding += tail;
         v9x_r6_kick();
         if (!v9x_r6_poll_idle(V9X_R6_WAIT_SPINS)) {
             return 0;
@@ -188,6 +204,7 @@ static int v9x_r6_submit(const v9x_u32 *dwords, DWORD count)
         ring[index] = V9X_R6_DMA_NOP;
     }
     v9x_r6_wptr = v9x_r6_dma_ring_advance(v9x_r6_wptr, count);
+    v9x_r6_outstanding += needed;
     v9x_r6_kick();
     if (v9x_r6_wptr == 0ul && !v9x_r6_poll_idle(V9X_R6_WAIT_SPINS)) {
         return 0;
@@ -288,6 +305,7 @@ static int v9x_r6_validate(void)
                    v9x_r6_read32(V9X_R6_DMA_CNTL) &
                    ~V9X_R6_CTXEMPTY_INT_ENABLE);
     v9x_r6_wptr = 0ul;
+    v9x_r6_outstanding = 0ul;
     v9x_r6_sequence = 0ul;
 
     v9x_r6_ring()[V9X_R6_RING_FENCE_OFFSET / 4ul] = 0ul;

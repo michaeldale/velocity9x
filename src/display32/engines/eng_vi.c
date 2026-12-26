@@ -89,6 +89,8 @@
 /* One engine, so one set of statics: V9XHAL's statics are shared by every
  * process, which is what this needs. The write pointer is in dwords. */
 static DWORD v9x_vi_wptr;
+/* Dwords put since the engine was last seen idle (V9X_EG_DMA_RING_FULL). */
+static DWORD v9x_vi_outstanding;
 static DWORD v9x_vi_sequence;
 static DWORD v9x_vi_gpu_high;
 static DWORD v9x_vi_heap_low;
@@ -169,6 +171,7 @@ static int v9x_vi_poll_idle(DWORD reads)
 {
     while (reads-- != 0ul) {
         if (v9x_vi_fence_dword() == v9x_vi_sequence) {
+            v9x_vi_outstanding = 0ul;
             return 1;
         }
     }
@@ -196,16 +199,27 @@ static int v9x_vi_submit(const v9x_u32 *dwords, DWORD count)
     volatile DWORD *ring = v9x_vi_ring();
     v9x_u32 fence[V9X_VI_SDMA_FENCE_DWORDS];
     DWORD total;
+    DWORD needed;
+    DWORD tail;
     DWORD index;
 
     if (count > V9X_VI_STAGE_DWORDS) {
         return 0;
     }
     total = count + V9X_VI_SDMA_FENCE_DWORDS;
+    needed = total + v9x_vi_sdma_pad(total);
+    tail = v9x_vi_wptr + needed > V9X_VI_SDMA_RING_DWORDS ?
+           V9X_VI_SDMA_RING_DWORDS - v9x_vi_wptr : 0ul;
+    /* Never a whole lap the engine has not read: its pointers would be
+     * equal again, which says empty (V9X_EG_DMA_RING_FULL). */
+    if (V9X_EG_DMA_RING_FULL(v9x_vi_outstanding, tail + needed,
+                             V9X_VI_SDMA_RING_DWORDS) &&
+        !v9x_vi_poll_idle(V9X_VI_WAIT_SPINS)) {
+        return 0;
+    }
     /* The write pointer is always on the 16-dword boundary, and a stage
      * fits the ring many times, so after a wrap there is room. */
-    if (v9x_vi_wptr + total + v9x_vi_sdma_pad(total) >
-        V9X_VI_SDMA_RING_DWORDS) {
+    if (tail != 0ul) {
         if (!v9x_vi_poll_idle(V9X_VI_WAIT_SPINS)) {
             return 0;
         }
@@ -213,6 +227,7 @@ static int v9x_vi_submit(const v9x_u32 *dwords, DWORD count)
             ring[v9x_vi_wptr++] = v9x_vi_nop();
         }
         v9x_vi_wptr = 0ul;
+        v9x_vi_outstanding += tail;
         v9x_vi_kick();
     }
     for (index = 0ul; index < count; ++index) {
@@ -238,10 +253,11 @@ static int v9x_vi_submit(const v9x_u32 *dwords, DWORD count)
     }
     ++v9x_vi_sequence;
     v9x_vi_wptr = v9x_vi_sdma_ring_advance(v9x_vi_wptr, total);
+    v9x_vi_outstanding += needed;
     v9x_vi_kick();
     /* A submission ending exactly at the ring's end leaves the position at
      * 0: the engine must pass its fence before the next one writes over
-     * the ring's start, and nothing else checks space. */
+     * the ring's start. */
     if (v9x_vi_wptr == 0ul && !v9x_vi_poll_idle(V9X_VI_WAIT_SPINS)) {
         return 0;
     }
@@ -445,6 +461,7 @@ static int v9x_vi_validate(void)
     /* The fence dword starts at the sequence number, so a fence the engine
      * never writes cannot read as landed. */
     v9x_vi_wptr = 0ul;
+    v9x_vi_outstanding = 0ul;
     v9x_vi_sequence = 0ul;
     v9x_vi_ring()[V9X_VI_SDMA_FENCE_OFFSET / 4ul] = 0xfffffffful;
     if (v9x_vi_oland()) {
