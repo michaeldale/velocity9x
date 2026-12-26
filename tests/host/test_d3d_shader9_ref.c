@@ -778,8 +778,8 @@ static void ps14_tests(void)
  * The sampler answers (u, v, stage, 1); t0's lookup at (0.5, 0.25)
  * gives n = (0.5, 0.25, 0, 1) in every case.
  */
-static void quad_t(v9x_u32 lane, v9x_u32 set, float x, float y, float z,
-                   float w)
+static void quad_tex(v9x_u32 lane, v9x_u32 set, float x, float y, float z,
+                     float w)
 {
     quad.t[lane][set][0] = x;
     quad.t[lane][set][1] = y;
@@ -865,7 +865,7 @@ static void ps13_tests(void)
 
     reset14();
     for (lane = 0ul; lane < 4ul; ++lane) {
-        quad_t(lane, 0ul, 0.5f, 0.25f, 0.75f, 1.0f);
+        quad_tex(lane, 0ul, 0.5f, 0.25f, 0.75f, 1.0f);
     }
     CHECK(RUN(reg2) == V9X_SM_OK);
     CHECK(oc_is(0ul, 0ul, 0.25f, 0.0f, 6.0f, 1.0f));
@@ -879,9 +879,9 @@ static void ps13_tests(void)
 
     reset14();
     for (lane = 0ul; lane < 4ul; ++lane) {
-        quad_t(lane, 0ul, 0.5f, 0.25f, 0.0f, 1.0f);
-        quad_t(lane, 1ul, 1.0f, 2.0f, 0.0f, 0.0f);
-        quad_t(lane, 2ul, 0.0f, 4.0f, 1.0f, 0.0f);
+        quad_tex(lane, 0ul, 0.5f, 0.25f, 0.0f, 1.0f);
+        quad_tex(lane, 1ul, 1.0f, 2.0f, 0.0f, 0.0f);
+        quad_tex(lane, 2ul, 0.0f, 4.0f, 1.0f, 0.0f);
     }
     CHECK(RUN(m3x2) == V9X_SM_OK);
     CHECK(oc_is(0ul, 0ul, 1.0f, 1.0f, 2.0f, 1.0f));
@@ -889,10 +889,10 @@ static void ps13_tests(void)
 
     reset14();
     for (lane = 0ul; lane < 4ul; ++lane) {
-        quad_t(lane, 0ul, 0.5f, 0.25f, 0.0f, 1.0f);
-        quad_t(lane, 1ul, 1.0f, 2.0f, 0.0f, 0.0f);
+        quad_tex(lane, 0ul, 0.5f, 0.25f, 0.0f, 1.0f);
+        quad_tex(lane, 1ul, 1.0f, 2.0f, 0.0f, 0.0f);
     }
-    quad_t(0ul, 2ul, 4.0f, 0.0f, 0.0f, 0.0f);
+    quad_tex(0ul, 2ul, 4.0f, 0.0f, 0.0f, 0.0f);
     CHECK(RUN(m3x2depth) == V9X_SM_OK);
     CHECK(close_to(result.depth[0], 0.5f) && close_to(result.depth[1], 1.0f));
     CHECK(result.depth_written == 0xful);
@@ -900,9 +900,9 @@ static void ps13_tests(void)
 
     reset14();
     for (lane = 0ul; lane < 4ul; ++lane) {
-        quad_t(lane, 0ul, 0.5f, 0.25f, 0.0f, 1.0f);
-        quad_t(lane, 1ul, 1.0f, 2.0f, 0.0f, 0.0f);
-        quad_t(lane, 2ul, 0.0f, 2.0f, 0.0f, 0.0f);
+        quad_tex(lane, 0ul, 0.5f, 0.25f, 0.0f, 1.0f);
+        quad_tex(lane, 1ul, 1.0f, 2.0f, 0.0f, 0.0f);
+        quad_tex(lane, 2ul, 0.0f, 2.0f, 0.0f, 0.0f);
     }
     CHECK(RUN(dp3) == V9X_SM_OK);
     CHECK(oc_is(0ul, 0ul, 0.5f, 0.0f, 2.0f, 1.0f));
@@ -911,10 +911,10 @@ static void ps13_tests(void)
 
     reset14();
     for (lane = 0ul; lane < 4ul; ++lane) {
-        quad_t(lane, 0ul, 0.5f, 0.25f, 0.0f, 1.0f);
-        quad_t(lane, 1ul, 1.0f, 2.0f, 0.0f, 0.0f);
-        quad_t(lane, 2ul, 0.0f, 2.0f, 0.0f, 0.0f);
-        quad_t(lane, 3ul, -1.0f, 0.0f, 0.0f, 0.0f);
+        quad_tex(lane, 0ul, 0.5f, 0.25f, 0.0f, 1.0f);
+        quad_tex(lane, 1ul, 1.0f, 2.0f, 0.0f, 0.0f);
+        quad_tex(lane, 2ul, 0.0f, 2.0f, 0.0f, 0.0f);
+        quad_tex(lane, 3ul, -1.0f, 0.0f, 0.0f, 0.0f);
     }
     CHECK(RUN(m3x3) == V9X_SM_OK);
     CHECK(oc_is(0ul, 0ul, 1.0f, 0.5f, -0.5f, 1.0f));
