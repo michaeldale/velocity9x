@@ -76,7 +76,14 @@ the machine restarts normally afterwards.
 What it settles: whether the BIOS leaves BAR1 reaching all of video
 memory, which decides how Phase 2 gets its heap.
 
-**Built 2026-12-27, not run on the card.** `scripts/build-nvg-mmio-probe.ps1`
+**Run 2026-12-27, clean**
+([record](../decisions/2026-12-27-gf108-register-probe.md)): chipset C1h,
+1,024 MiB, no BAR page tables, graphics and copy engines off, 42 degrees,
+memory at 324 MHz by nouveau's formula. Owed: `/bar1`, a restart after the
+probe, and the TPC count and microcontroller state, which need the engines
+turned on and so move to Phases 3 and 4.
+
+`scripts/build-nvg-mmio-probe.ps1`
 makes `V9XNVG.EXE` and `NVGMM.VXD`, one tool for this card and the RTX
 3080. The report is `C:\V9XDIAG\V9XNVG.INI`. Reading video memory through
 BAR1 is a separate switch, `/bar1`, for a second run once the first is

@@ -1,4 +1,6 @@
 # Decision records
+- [2026-12-27 GF108 register probe on the GeForce GT 630: chipset C1h, 1,024 MiB, no BAR page tables, graphics and copy engines off, nothing refused; by nouveau's formula the memory runs at 324 MHz; the BIOS already drives the monitor at 1440x900](2026-12-27-gf108-register-probe.md)
+- [2026-12-27 The `vbe` package reaches a desktop on a GeForce RTX 3080 and a GeForce GT 630](2026-12-27-rtx3080-gt630-tier0-vbe.md)
 - [2026-12-26 1.12.0 release checks on `1fe388d9`: nine machines (GMA 950, R7 250, R3E, HD 7570, t630 Carrizo, Voodoo5, RIVA 128ZX, VMware, QEMU); nothing that passed in 1.11.0 fails; V9XR3DP's ShaderRefuse row is out of date since the driver draws BLENDDIFFUSEALPHA; no Haswell, Tesla or Cezanne run](2026-12-26-1.12.0-release-checks.md)
 - [2026-12-26 GCN copied all 256 vertex shader constants at every change; copying only the rows the shader reads, and clearing a draw's state by dwords, takes AquaMark 3 on the t630 from 10735 to 12445](2026-12-26-gcn-vertex-constant-rows.md)
 - [2026-12-26 The GCN buffer pool had 1,024 slots and AquaMark 3 needs more: 102 buffers refused, read back by the CPU for 2 % of the draws; at 4,096 the t630 goes from 6472 to 10735](2026-12-26-gcn-buffer-pool-slots.md)
